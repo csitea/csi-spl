@@ -1,8 +1,8 @@
 # Spec 205: Qto Document Version Control Page (Version List, Side-by-Side Compare, Restore)
 
-Status: **v0.5.1 (R7 PASS `c-899`, cleared to land; owner poll `38f19445` open)** (2026-12-11). Lane `a-891` (`agy`, `specs_and_docs`). Docs only: this spec builds nothing (`../README.md` §2.4).
+Status: **v0.6 (owner poll `38f19445` settled in msg `30fbf1d7`: Q1 A, Q2 A, Q3 A; delta review pending)** (2026-12-11). Lane `a-891` (`agy`, `specs_and_docs`). Docs only: this spec builds nothing (`../README.md` §2.4).
 Epic: **SPL-2403**. Issue: **SPL-7671**. Class: `feature`. Kind: `specs_and_docs`.
-Discussion: `topic:d32ecff8-59be-46cd-9ba6-5cd288d2a84e` (`t1`, task `dispatch-qto-doc-versions`; owner poll posted in msg `38f19445`, spec stays valid for either answer on Q1–Q3).
+Discussion: `topic:d32ecff8-59be-46cd-9ba6-5cd288d2a84e` (`t1`, task `dispatch-qto-doc-versions`; owner poll `38f19445` answered in msg `30fbf1d7`: Q1 A, Q2 A, Q3 A).
 Parent spec: [113 workspace docs (Qto)](../113-workspace-docs-qto/spec.md).
 Builds on & reconciles with: [114 workspace doc privacy and sharing](../114-workspace-doc-privacy-sharing/spec.md), [120 Qto doc tree](../120-qto-doc-tree/spec.md), [125 B8 per-person doc lock](../125-netvisor-integration/spec.md), [137 Qto as the only doc editor](../137-qto-only-doc-editor/spec.md), [138 Qto section links](../138-qto-section-links/spec.md), [190 media in Qto docs](../190-qto-doc-media/spec.md), and [202 Qto docs in several languages](../202-qto-docs-multilang/spec.md).
 Build tasks: [tasks.md](tasks.md).
@@ -21,6 +21,7 @@ Paths below: `api/` = `csi-spl-api/src/go/spool-hub-api/`, `rdb/` = `csi-spl-rdb
 | `2d878190` | "aka there should be right click version control page and the actions should be perfomranble there .." |
 | `5037dd4c` | "this feature should not be implmented for mobile for now" |
 | `182ee991` (poll `7df222c0`) | **View = A**: side by side, old left, new right (Confluence); **Version = B**: changes grouped per editing session (e.g. 10 min idle ends a version); **Restore = A**: yes: restore the whole doc or one section to that version |
+| `30fbf1d7` (poll `38f19445`) | **Q1 = A**: keep versions forever (~35-60 MB/year in all; removed only with the document); **Q2 = A**: named versions, with a "Named only" filter; **Q3 = A**: anyone who can edit the document may restore (a restore is a new version, nothing is lost) |
 
 Settled constraints that bind every section below:
 
@@ -28,6 +29,9 @@ Settled constraints that bind every section below:
 - **D2 (Version = editing session):** Edits are grouped into sessions (10-minute idle timeout closes a session; a different editor starts a new session; a restore creates its own dedicated version).
 - **D3 (Restore whole doc or one section):** Both whole-document restore and single-section restore are supported; restore always appends a new version and never rewrites history.
 - **D4 (Entry points & desktop-only):** Reached by right-clicking a document in the Qto file tree and from the open document's header menu. **Desktop only for now**: no mobile layout is built, and neither menu offers the "Version control" entry on a phone (`<= 820 px`).
+- **D5 (Retention — keep forever, msg `30fbf1d7` Q1 A):** Keep all versions indefinitely (no automatic time- or count-based pruning); versions are removed only when the document itself is deleted (`ON DELETE CASCADE`).
+- **D6 (Named versions in v1, msg `30fbf1d7` Q2 A):** Editors may assign, update, or clear optional custom names (`label <= 120` chars) on versions (`PATCH .../versions/{v}`), and the Version Control list provides a "Named only" filter (`?named=1`).
+- **D7 (Restore permission — editors, msg `30fbf1d7` Q3 A):** Anyone who can edit the document (`rbac.DocsWrite` + `DocHeadOf` + doc/namespace edit ACL) may restore a whole document or a single section; read-only roles (`demo_user`) and `fs=repo` remain read-only. No workspace-admin gate is added because restore always appends a new version and never loses history.
 
 ---
 
@@ -48,7 +52,7 @@ Settled constraints that bind every section below:
 
 ### 1.2 Access control, RLS, media, and multi-language today
 
-- **Hub door (`docTreeCaller`):** `api/internal/hub/wsdoc_tree.go:178-205` checks `rbac.DocsRead` or `rbac.DocsWrite` (`internal/rbac/rbac.go:40-41`; `demo_user` holds `DocsRead` only, `:307`; workspace admin permission is `rbac.TenantSettings = "tenant.settings"`, `:27`), calls `docTreeHuman` (`api/internal/hub/wsdoc_lock.go:32-42`) to set `app.doc_human_id` only for a non-act-as signed-in human, and routes `?fs=repo` to `store.SystemTenant` (read-only unless operator-workspace admin/agent, `wsdoc_tree.go:195-220`).
+- **Hub door (`docTreeCaller`):** `api/internal/hub/wsdoc_tree.go:178-205` checks `rbac.DocsRead` or `rbac.DocsWrite` (`internal/rbac/rbac.go:40-41`; `demo_user` holds `DocsRead` only, `:307`), calls `docTreeHuman` (`api/internal/hub/wsdoc_lock.go:32-42`) to set `app.doc_human_id` only for a non-act-as signed-in human, and routes `?fs=repo` to `store.SystemTenant` (read-only unless operator-workspace admin/agent, `wsdoc_tree.go:195-220`).
 - **Database RLS:** All Qto tables carry `ENABLE` and `FORCE ROW LEVEL SECURITY`, `tenant_scope` + `operator_scope` (`0157:84-109`), `*_select_repo` (`0191_system_doc_tenant.sql:59-66`), and `human_lock AS RESTRICTIVE` (`0256:52-67`, hiding locked docs from all other humans, admins, agents, act-as clones, and operator scope).
 - **Per-node & namespace ACLs:** `workspace_doc_acl` + `workspace_doc_acl_effect(tenant, node, subjects, action)` (`0192_workspace_doc_acl.sql:28-70`) and `workspace_doc_namespace` (`0349_workspace_doc_namespace.sql`) exist in RDB; once hub routes enforce them (spec 114 / spec 137 NS-2), version routes inherit them automatically by calling the same `docTreeCaller` + `DocHeadOf` gate (§2.6).
 - **Media (`spec 190`):** `workspace_doc_media` (`0306_workspace_doc_media.sql:54-68`) tracks `qto-media/<doc>/<sha256>.<ext>` objects; `DocMediaSweep` (`store/workspace_docs_media.go:141-174`) marks a row `unnamed_since = now` when no current `workspace_doc_item` references its token and deletes row + GCS object 7 days later (spec 190 Q6 A). Legacy `qto-assets/` uses `spool_doc_asset_held(sha)` (`0307_workspace_doc_asset_held.sql:84-96`).
@@ -171,11 +175,11 @@ Key schema details:
 - **Immutability guard trigger on `workspace_doc_version` (`BEFORE UPDATE`):**
   - When `OLD.closed_at IS NULL AND NEW.closed_at IS NOT NULL`: one-time seal transition (allowed; populates `closed_at`, `tree`, `summary`, `end_doc_rev`, `doc_title`, `doc_description`, optional `label`).
   - When `OLD.closed_at IS NOT NULL`: **every column except `label` is strictly immutable**; any `UPDATE` modifying `tree`, `doc_title`, `doc_description`, `actor`, `kind`, `started_at`, `last_edit_at`, `closed_at`, `start_doc_rev`, `end_doc_rev`, `edit_count`, `summary`, `restored_from_version`, or `restored_item_id` raises `check_violation` (`workspace_doc_version_immutable`).
-  - `restored_from_version` carries no FK so it stays an immutable audit reference even if an older version is later pruned under **[Q1 B]** (the store validates that the target version exists at restore time).
+  - `restored_from_version` carries no FK so it stays an immutable audit reference across any future manual archive/maintenance (the store validates that the target version exists at restore time).
   - `'import'` is omitted from `kind` until a bulk-import writer exists on master.
 - **Runtime role grants (`runtime-grants.sql`):**
-  - `REVOKE UPDATE ON workspace_doc_item_snap FROM :"runtime_role";` (content-addressed and immutable; `INSERT ... ON CONFLICT DO NOTHING` and `SELECT` on live paths; `DELETE` via doc `ON DELETE CASCADE` or orphan GC).
-  - `REVOKE DELETE ON workspace_doc_version FROM :"runtime_role";` (doc delete cascades as table owner, matching `workspace_doc_rev_log` at `runtime-grants.sql:40`; if **[Q1 B]** pruning is chosen, a `SECURITY DEFINER` function owned by NOLOGIN `spool_doc_version_purger` handles pruning, matching `rdb/0226` `personal.purge_deleted_contacts`).
+  - `REVOKE UPDATE ON workspace_doc_item_snap FROM :"runtime_role";` (content-addressed and immutable; `INSERT ... ON CONFLICT DO NOTHING` and `SELECT` on live paths; `DELETE` via doc `ON DELETE CASCADE` or defensive orphan GC).
+  - `REVOKE DELETE ON workspace_doc_version FROM :"runtime_role";` (doc delete cascades as table owner, matching `workspace_doc_rev_log` at `runtime-grants.sql:40`; because **Q1 A** keeps all versions indefinitely, no automatic version-pruning purger role or `SECURITY DEFINER` function is created).
 
 ### 2.3 Measured `prd` Storage Baseline, Write-Cost Benchmark, and Cost Projection
 
@@ -257,17 +261,15 @@ Measured read-only on `prd` (`csi-spl-prd-pg`, 2026-12-11, `do_spl_db_query`, ex
   - Text edits (`DocItemUpdateField`): use `UPDATE workspace_doc_item n SET ... FROM workspace_doc_item o WHERE n.doc_id = $1 AND n.id = $2 AND n.rev = $4 AND o.id = n.id RETURNING o.title, o.body, o.attrs, o.updated_at, n.title, n.body, n.attrs, n.parent_id, n.ord, n.rev` (the pattern `workspace_docs_kinds.go:222` already uses for `rename`). Under lock 205, if `workspace_doc_version` has 0 rows for `doc_id`, materialize sealed Version 1 (`kind = 'baseline'`) substituting `(o.title, o.body, o.attrs)` and `o.updated_at` for `item_id`, and open Version 2 (`closed_at = NULL`, `tree = NULL`).
   - Result: the **very first edit** to any existing document immediately produces a comparable pair (`v1 Baseline` vs live `v2 Edit`) and supports instant undo via Restore.
 
-### 2.5 Retention & Lock-Serialized Snapshot Garbage Collection (`[Q1]`)
+### 2.5 Retention & Lock-Serialized Snapshot Garbage Collection (Settled: Q1 A, msg `30fbf1d7`)
 
 - **Document deletion:** `ON DELETE CASCADE` on both `workspace_doc_version` and `workspace_doc_item_snap` removes all history automatically when a document is deleted.
-- **Version retention (`[Q1]`):**
-  - **[Q1 A] (recommended):** Keep all versions indefinitely (no automatic time/count pruning; projected ~35–60 MB/year estate-wide).
-  - **[Q1 B]:** Retain the last 365 days per document (always preserving `version_no = 1`, the latest version, and any version with `label <> ''`), pruned in bounded batches by the existing DB retention sweep via a `SECURITY DEFINER` `spool_doc_version_purger` function (acquiring lock 205 per doc before pruning).
-- **Unreferenced `workspace_doc_item_snap` GC (lock-205 serialized — prevents dangling-sha race):**
-  - Under deferred-seal, mid-session typing creates **zero** orphan snaps; orphans arise only after **[Q1 B]** version pruning (or a rolled-back/aborted custom sweep).
+- **Version retention (D5, Q1 A, msg `30fbf1d7`):** Keep all versions indefinitely — **no** automatic time- or count-based version pruning and **no** `spool_doc_version_purger` role or function (projected ~35–60 MB/year estate-wide; removed only when the document is deleted).
+- **Defensive unreferenced `workspace_doc_item_snap` GC (lock-205 serialized — prevents dangling-sha race):**
+  - Under deferred-seal with **Q1 A** (no automatic version pruning), normal operation creates **zero** orphan snaps; orphans can arise only after a manual operator version deletion or a future retention policy change. The lock-205-serialized GC pass still runs in `V4` as a defensive sweeper so any such orphan is reclaimed safely.
   - **Race prevention (critical invariant):** A writer that seals a version reverting a section to text it held > 1 h ago hits `INSERT INTO workspace_doc_item_snap ... ON CONFLICT DO NOTHING` on an existing row whose `created_at` is older than 1 h; `ON CONFLICT DO NOTHING` takes no row lock, so an unlocked GC could delete that row right before the writer commits a `tree` pointing to it!
   - **Rule:** The GC pass processes one `doc_id` per short transaction and MUST acquire **`pg_try_advisory_xact_lock(hashtextextended(doc_id::text, 205))`** BEFORE deleting unreferenced snaps for that `doc_id`. If the lock is busy (a writer/sealer holds lock 205), GC skips that doc until the next tick. Only snaps referenced by NO `workspace_doc_version.tree` of that `doc_id` AND with `created_at < now() - interval '1 hour'` are deleted while lock 205 is held.
-  - **Restricted docs & GC trade-off:** Because the sweep runs without `app.doc_human_id`, `human_lock` hides restricted documents from GC. Consequently, orphan snaps of restricted documents (which can arise only under **[Q1 B]** pruning) are **never collected** — an intentional, bounded storage trade-off so no lock-bypassing delete role is introduced (no data loss, zero leak of restricted content).
+  - **Restricted docs & GC trade-off:** Because the sweep runs without `app.doc_human_id`, `human_lock` hides restricted documents from GC. Consequently, any orphan snaps of restricted documents (which cannot arise in normal **Q1 A** operation) are **never collected** — an intentional, bounded storage trade-off so no lock-bypassing delete role is introduced (no data loss, zero leak of restricted content).
 
 ### 2.6 Security, RLS, Restricted Docs, Out-of-Store Writers, and Doc ACLs
 
@@ -283,7 +285,7 @@ Measured read-only on `prd` (`csi-spl-prd-pg`, 2026-12-11, `do_spl_db_query`, ex
     ```
     Mirrors `0256_workspace_doc_restricted_to_human.sql:59-67`. Because `workspace_doc` itself carries `human_lock`, a restricted document's versions and item snapshots return **0 rows (`404 not_found`)** to every other member, admin, agent token, act-as clone, and operator scope — fail-closed at the database layer.
 - **Composite tenant FKs:** Both tables carry `FOREIGN KEY (tenant_id, doc_id) REFERENCES workspace_doc (tenant_id, id) ON DELETE CASCADE` (spec 113 §2.2 seat 5: FK checks bypass RLS, so the FK itself enforces tenant match).
-- **Hub ACL & Namespace inheritance:** Every version read calls `docTreeCaller(rbac.DocsRead)` + `DocHeadOf`; every restore/label write calls `docTreeCaller(rbac.DocsWrite)` (plus `rbac.TenantSettings` under **[Q3 B]**) + `DocHeadOf`. When spec 114 (`workspace_doc_acl_effect`) and spec 137 NS-2 (namespace readers/writers) are wired into `DocHeadOf` / `docTreeCaller`, history reads and restores automatically enforce the exact same document and namespace ACLs with zero separate policy to drift.
+- **Hub ACL & Namespace inheritance:** Every version read calls `docTreeCaller(rbac.DocsRead)` + `DocHeadOf`; every restore/label write calls `docTreeCaller(rbac.DocsWrite)` + `DocHeadOf` (D7, Q3 A, msg `30fbf1d7`). When spec 114 (`workspace_doc_acl_effect`) and spec 137 NS-2 (namespace readers/writers) are wired into `DocHeadOf` / `docTreeCaller`, history reads and restores automatically enforce the exact same document and namespace ACLs with zero separate policy to drift.
 - **Cross-workspace move, copy, purge, and tree repair:**
   - `channelmove/catalogue.go`: add `workspace_doc_version` and `workspace_doc_item_snap` (`Class: Moved, Set: "doc_id = ANY(@docs)"`).
   - `store/channel_move_docs_postgres.go`: stash and copy both tables alongside `workspace_doc_rev_log` (inserting `workspace_doc_item_snap` and `workspace_doc_version` after `workspace_doc`).
@@ -327,7 +329,7 @@ Every content write to `doc_id` by `actor` at timestamp `now` acquires version l
 | **Previous version already closed** (e.g. sealed by idle, restore, repair, or `PATCH` label) | `L.closed_at IS NOT NULL` | Insert new open `version_no = L.version_no + 1` (`kind = 'edit'`, `closed_at = NULL`, `tree = NULL`). |
 | **Restore** (`restore_doc` or `restore_section`) | Any `L` | Under `lock(113, exclusive)` -> `lock(205, exclusive)`: if `L.closed_at IS NULL`, seal `L` from pre-restore `workspace_doc_item`; execute restore; insert **immediately sealed** `version_no = L.version_no + 1` (`kind = 'restore_doc' \| 'restore_section'`, `closed_at = now`, materialized `tree` + `summary`, `restored_from_version = V`, `restored_item_id = item_id or NULL`). |
 | **Tree repair** (`do_spl_doc_tree_repair`) | Any `L` (only when `reattached + renumbered > 0`) | Under `lock(113, exclusive)` -> doc `FOR UPDATE` -> item updates -> `lock(205, exclusive)`: if `L.closed_at IS NULL`, seal `L` from pre-repair snapshot; insert immediately-sealed `kind = 'repair'` version from post-repair `workspace_doc_item` (§2.6, §3.3). |
-| **Naming an open version (`[Q2 A]`)** | `PATCH .../versions/{v}` sets non-empty `label` while `closed_at IS NULL` | Acquire `lock(113, shared)` -> `SELECT 1 FROM workspace_doc WHERE id = $1 FOR KEY SHARE` (0 rows -> `404`) -> `lock(205, exclusive)` (same deadlock-free order as a text edit, §3.3), materialize `tree` + `summary` from `workspace_doc_item`, set `label` and `closed_at = last_edit_at`. Any concurrent edit that arrives next sees `closed_at IS NOT NULL` under lock 205 and cleanly opens `v + 1` (never hits the immutability trigger!). |
+| **Naming an open version (D6, Q2 A)** | `PATCH .../versions/{v}` sets non-empty `label` while `closed_at IS NULL` | Acquire `lock(113, shared)` -> `SELECT 1 FROM workspace_doc WHERE id = $1 FOR KEY SHARE` (0 rows -> `404`) -> `lock(205, exclusive)` (same deadlock-free order as a text edit, §3.3), materialize `tree` + `summary` from `workspace_doc_item`, set `label` and `closed_at = last_edit_at`. Any concurrent edit that arrives next sees `closed_at IS NOT NULL` under lock 205 and cleanly opens `v + 1` (never hits the immutability trigger!). |
 | **Non-content operational writes** (`DocLock`; root `attrs` updates that change ONLY keys in `docOperationalRootAttrs = {topic_id, assets, goal}`) | Any `L` | **Do NOT open, fold, or seal a version.** Security locks, topic links, asset maps, and roadmap goal bindings are operational metadata, not document content revisions. |
 
 **When a seal runs inside a user's save path (and what waits):**
@@ -358,7 +360,7 @@ Every content write to `doc_id` by `actor` at timestamp `now` acquires version l
   - For an **open** version (`tree IS NULL`), `GET /versions` computes live summary counts against `v - 1` when `doc.items <= 2000`, else returns `{"live": true, "edit_count": L.edit_count}` so listing never scans a 20,000-item doc.
   - `sample_titles`: up to 2 titles of changed/added sections (truncated to 60 chars each) so the version list is scannable at a glance.
   - For `restore_doc` / `restore_section`, UI renders localized `"Restored document from v{v}"` / `"Restored section from v{v}"` alongside the counts.
-- **Named versions on top (`[Q2 A]`):** Optional `label` (`<= 120` chars, trimmed; e.g. `"Board review v1.0"`), displayed as a distinct pill on the version row and filterable via "Named only".
+- **Named versions on top (D6, Q2 A, msg `30fbf1d7`):** Optional `label` (`<= 120` chars, trimmed; e.g. `"Board review v1.0"`), displayed as a distinct pill on the version row and filterable via "Named only" (`?named=1`).
 
 ### 3.3 Deadlock-Free Lock Ordering Proof
 
@@ -413,7 +415,7 @@ Existing spec 113 lock order (`store/workspace_docs.go:113-171`, `workspace_docs
 | Comparing v9 (old)  <->  v12 (new)   [ ] Show unchanged   [Restore doc to v9]    |
 +-------------------------+--------------------------------------------------------+
 | Version history         |  OLD: v9 · FirstName · 2026-12-10 14:20  |  NEW: v12   |
-| [ ] Named only [Q2 A]   +------------------------------------------+-------------+
+| [ ] Named only          +------------------------------------------+-------------+
 |                         |  Document title (if changed):            |             |
 | Old New                 |  Old [-deleted-] title                   | New [+add+] |
 |  ○   ●  v12 [Current]   +------------------------------------------+-------------+
@@ -499,13 +501,11 @@ Restores the document to match version `V` while preserving operational metadata
 - `POST /versions/{v}/restore` requires `head_token` (explicit no-precondition applies only when `head_token == ""` and `rev == 0`, matching `DocItemDeleteSubtree`).
 - Inside the exclusive doc lock (`113` + `205`), the store computes the live `head_token` and returns **`412 stale_rev`** if either `doc.rev` OR `(latest_version_no, latest_edit_count)` moved — protecting against **both** concurrent structural ops and concurrent text edits. The WUI shows the stale reload banner and never overwrites.
 
-### 5.5 Permissions (`[Q3]`)
+### 5.5 Permissions (Settled: Q3 A, msg `30fbf1d7`)
 
 - **List, view, compare (`GET`):** `rbac.DocsRead` + `DocHeadOf` (`human_lock` + future doc/namespace `read` ACL). Includes `demo_user` and workspace readers of `fs=repo`.
-- **Restore & name version (`POST .../restore`, `PATCH .../versions/{v}`):**
-  - **[Q3 A] (recommended):** `rbac.DocsWrite` + `DocHeadOf` (+ future doc/namespace `edit` ACL); refused `403` for `demo_user`, refused `403 repo_docs_read_only` for non-operator writers on `fs=repo`.
-  - **[Q3 B]:** `rbac.TenantSettings` (`"tenant.settings"`, `api/internal/rbac/rbac.go:27` — the workspace-admin permission already used by `tenant_settings.go:130` and spec 202 `S1`) in addition to `rbac.DocsWrite`; regular editors can view and compare, only workspace admins/owners can restore.
-- **UI reflection:** Restore and Name buttons are hidden when the caller lacks the required permission or when viewing a read-only `fs=repo` document (and the hub enforces the rule independently).
+- **Restore & name version (`POST .../restore`, `PATCH .../versions/{v}` — D7, Q3 A, msg `30fbf1d7`):** Anyone who can edit the document: `rbac.DocsWrite` + `DocHeadOf` (+ future doc/namespace `edit` ACL); refused `403` for `demo_user`, refused `403 repo_docs_read_only` for non-operator writers on `fs=repo`. No workspace-admin (`rbac.TenantSettings`) gate is added because restore always creates a new version and never loses history.
+- **UI reflection:** Restore and Name buttons are hidden when the caller lacks `rbac.DocsWrite` or when viewing a read-only `fs=repo` document (and the hub enforces the rule independently).
 
 ---
 
@@ -518,14 +518,14 @@ Restores the document to match version `V` while preserving operational metadata
 | `GET /v1/workspace/doctree/{doc}/versions` | `?limit=50` (1..200), `?before=<v>`, `?named=1`, `?fs=workspace\|repo` | `DocsRead` | `{doc, rev, head_token, total, has_more, versions: [VersionMeta]}` | `400 bad_query`, `404 not_found` |
 | `GET /v1/workspace/doctree/{doc}/versions/{v}` | `?fs=workspace\|repo` | `DocsRead` | `{doc, version: VersionMeta, doc_title, doc_description, items: [docTreeItem]}` | `400`, `404`, `413 doc_too_large` |
 | `GET /v1/workspace/doctree/{doc}/versions/compare` | `?from=<vA>&to=<vB>&unchanged=0\|1&fs=...` | `DocsRead` | `{doc, head_token, from: VersionMeta, to: VersionMeta, doc_meta, preamble, stats, sections: [CompareSection]}` | `400 bad_query` (`from==to`, non-int), `404 not_found`, `413 doc_too_large` |
-| `POST /v1/workspace/doctree/{doc}/versions/{v}/restore` | `{scope: "doc"\|"section", item_id?, rev, head_token}` | `DocsWrite` (`[Q3]`) | `{rev, version_no, head_token, restored_from_version, scope, item_id?, reattached_under?}` | `400`, `403`, `404`, `412 stale_rev`, `413 doc_too_large`, `422 item_not_in_version` |
-| `PATCH /v1/workspace/doctree/{doc}/versions/{v}` (`[Q2 A]`) | `{label}` (`<= 120` chars; `""` clears; takes `lock(113, shared)` -> `doc FOR KEY SHARE` -> `lock(205, exclusive)` when sealing an open version, else `lock(205, exclusive)`) | `DocsWrite` | `{version_no, label, closed_at}` | `400 bad_request`, `403`, `404` |
+| `POST /v1/workspace/doctree/{doc}/versions/{v}/restore` | `{scope: "doc"\|"section", item_id?, rev, head_token}` | `DocsWrite` | `{rev, version_no, head_token, restored_from_version, scope, item_id?, reattached_under?}` | `400`, `403`, `404`, `412 stale_rev`, `413 doc_too_large`, `422 item_not_in_version` |
+| `PATCH /v1/workspace/doctree/{doc}/versions/{v}` | `{label}` (`<= 120` chars; `""` clears; takes `lock(113, shared)` -> `doc FOR KEY SHARE` -> `lock(205, exclusive)` when sealing an open version, else `lock(205, exclusive)`) | `DocsWrite` | `{version_no, label, closed_at}` | `400 bad_request`, `403`, `404` |
 
 `VersionMeta` JSON fields:
 `{version_no, actor, actor_name, kind, label, started_at, last_edit_at, closed_at, is_open, edit_count, doc_title, summary, restored_from_version, restored_item_id}`.
 
 **CLI parity (`cmd/spool/doctree_versions.go` + `do_spl_desk_doctree`):**
-- `spool doctree versions <doc>` (read)
+- `spool doctree versions <doc> [--named]` (read)
 - `spool doctree version-show <doc> <v>` (read)
 - `spool doctree version-restore <doc> <v> [--item <item_id>] [--rev <rev>] [--head-token <tok>]` (write; dry-run by default in `do_spl_desk_doctree` unless `DRY_RUN=0`).
 
@@ -575,29 +575,21 @@ Every build row ships with its red control proven before green:
 | **T1** | `orc/src/bash/tests/workspace-doc-versions-migration.tst.sh` | Migration DDL, `workspace_doc_content_sha` (nested + Unicode JSONB determinism, zero `pgcrypto`), `workspace_doc_version_open_closed` CHECK (`closed_at IS NULL <=> tree IS NULL`), composite tenant FKs, FORCE RLS (`tenant_scope`, `operator_scope`, `select_repo`, `human_lock`), immutability trigger on sealed versions (`closed_at IS NOT NULL`), runtime `REVOKE UPDATE` on `item_snap` & `REVOKE DELETE` on `version`, `ON DELETE CASCADE` | Dropping `human_lock` leaks a restricted doc's version to another human; removing immutability trigger permits mutating a closed version's `tree` |
 | **T2** | `api/internal/store/workspace_doc_versions_test.go` (Postgres) | Session grouping (same actor <= 10m folds O(1) with `tree = NULL`; > 10m idle seals & opens; different actor seals & opens; restore seals & writes dedicated sealed version; lazy baseline on pre-existing doc uses `greatest(doc.updated_at, max(item.updated_at))`; `DocLock` and root `attrs` writes changing only `topic_id`/`assets`/`goal` skip versioning); whole-doc restore & section restore (live, deleted with live parent, deleted with missing parent reattached, item not in version -> 422); I1–I6 invariants post-restore; operational root `attrs` (`topic_id`, `assets`, `goal`) + `restricted_to_human` preserved; `PATCH` label sealing an open version races a fold cleanly (no 500); 8-writer concurrent test (0 deadlocks, `lock_waits > 0`, latest version tree == live DB); stale `head_token` on concurrent text edit -> `412`; **latest version tree == live DB after a text edit**; **Go-vs-SQL `workspace_doc_content_sha` agreement** on nested/Unicode attrs; **enforced 500-item seal `< 50 ms` median** + printed 11,111-item seal + `doc.version.seal` log emitted; **delete-vs-sealer deadlock control** | Disabling `DocItemUpdateField` recording makes "latest version == live after text edit" fail; disabling `head_token` edit_count check allows silent overwrite of a concurrent text edit (test fails); removing `goal` from `docOperationalRootAttrs` makes the goal-preservation test fail; **delete-vs-sealer control:** a sealing save racing a plain `DELETE FROM workspace_doc` WITHOUT `SELECT 1 FROM workspace_doc WHERE id = $1 FOR KEY SHARE` first raises `40P01` (red), and commits cleanly WITH `FOR KEY SHARE` before item UPDATE (green); a save racing a concurrent delete returns `404` (`ErrDocNotFound`), never `500` |
 | **T3** | `api/internal/store/rls_test.go`, `crosstenant_test.go`, `system_tenant_test.go`, `channel_move_docs_postgres_test.go`, `channel_copy_apply_postgres_test.go`, `api/internal/store/workspace_doc_versions_gc_test.go`, `orc/src/bash/tests/spl-workspace-docs-purge.tst.sh`, `orc/src/bash/tests/spl-doc-tree-repair.tst.sh` | Cross-tenant isolation (0 rows), `system` tenant read-only, channel move preserves versions + snaps, purge exports and cascades cleanly, `do_spl_doc_tree_repair` appends a sealed `repair` version matching post-repair live tree with byte-identical `content_sha`s (0 spurious content diffs), lock-205-serialized orphan `item_snap` GC, background idle sealer (one tx/doc, `try_lock_shared(113) -> doc FOR KEY SHARE NOWAIT -> try_lock(205)`) | Removing a table from `rlsTables` or `catalogue.go` turns registry tests red; planted GC race (writer reverting to > 1 h-old unreferenced snap racing GC with lock 205 skipped) produces a dangling `content_sha` (red), passes with lock 205 (green); skipping repair version leaves latest manifest != repaired tree (red); **repair-vs-sealer deadlock control**: sealing save holding `205` + inserting snaps racing repair WITHOUT `lock(113, exclusive)` raises `40P01` (red), passes with `lock(113, exclusive)` before `doc FOR UPDATE` (green) |
-| **T4** | `api/internal/hub/wsdoc_versions_test.go` (Postgres) | All 5 HTTP routes: pagination, `compare` classification (`added`/`modified`/`deleted`/`moved`/`moved_and_modified`/`unchanged`, `unchanged=0` omits unchanged bodies, comparing against live open session works), whole-doc & section restore, `412 stale_rev` after text edit, `403` for `demo_user` restore (and non-admin under `[Q3 B]`), `403 repo_docs_read_only` for `fs=repo` restore, `404` for restricted doc by other human/admin/agent, `413` above `DocTreeMaxItems`, `PATCH` label seals open version | Removing `docTreeHuman` or `DocsWrite` check lets a foreign human / `demo_user` succeed (test fails) |
+| **T4** | `api/internal/hub/wsdoc_versions_test.go` (Postgres) | All 5 HTTP routes: pagination & `?named=1` filter, `compare` classification (`added`/`modified`/`deleted`/`moved`/`moved_and_modified`/`unchanged`, `unchanged=0` omits unchanged bodies, comparing against live open session works), whole-doc & section restore (allowed for regular editor with `DocsWrite`, no `TenantSettings` required), `412 stale_rev` after text edit, `403` for `demo_user` restore/label, `403 repo_docs_read_only` for `fs=repo` restore/label, `404` for restricted doc by other human/admin/agent, `413` above `DocTreeMaxItems`, `PATCH` label seals open version and updates/clears label on closed version | Removing `docTreeHuman` or `DocsWrite` check lets a foreign human / `demo_user` succeed (test fails) |
 | **T5** | `wui/tests/unit/doc-version-diff.test.mjs`, `doc-file-items.test.mjs`, `doc-versions-chunk.test.mjs` | Line + word LCS diff accuracy, work-cap fallback, unchanged-band collapse, `docFileItems(..., { desktop: false })` omits `versions`, `view === 'versions'` unchecks `view_doc`/`view_grid`, 0 static imports of `WorkspaceDocVersions` / `doc-version-diff` outside `defineAsyncComponent` | Adding a static import of `WorkspaceDocVersions.vue` in `WorkspaceDocsPage.vue` turns `doc-versions-chunk.test.mjs` red |
-| **T6** | `wui/tests/e2e/qto-doc-versions.test.mjs` (Chrome, mock tenant) | Desktop (1280×800): right-click tree -> Version control; doc menu -> Version control; version list & Old/New radio pair (enforces old left, new right); side-by-side `<del>`/`<ins>` diff + Added/Deleted/Moved badges + expand unchanged; section restore & whole-doc restore create new versions and update doc; stale `head_token` shows reload banner. Phone (390×844): neither tree menu nor doc menu shows Version control; direct `?view=versions` shows desktop-only notice and never mounts `WorkspaceDocVersions`. | Showing `versions` in mobile menu or swapping left/right order turns the e2e red |
+| **T6** | `wui/tests/e2e/qto-doc-versions.test.mjs` (Chrome, mock tenant) | Desktop (1280×800): right-click tree -> Version control; doc menu -> Version control; version list, naming a version, `"Named only"` filter, & Old/New radio pair (enforces old left, new right); side-by-side `<del>`/`<ins>` diff + Added/Deleted/Moved badges + expand unchanged; section restore & whole-doc restore create new versions and update doc; stale `head_token` shows reload banner. Phone (390×844): neither tree menu nor doc menu shows Version control; direct `?view=versions` shows desktop-only notice and never mounts `WorkspaceDocVersions`. | Showing `versions` in mobile menu or swapping left/right order turns the e2e red |
 
 ---
 
-## 8. Open Questions for the Owner (Poll-Ready; posted in `t1 d32ecff8` msg `38f19445`)
+## 8. Open Questions (Closed — Poll `38f19445` Answered in Msg `30fbf1d7`)
 
-Only three policy questions remain; everything else is settled by section 0. First option of each is the recommendation.
+**None remaining.** All three policy questions from poll `38f19445` (`t1` topic `d32ecff8`) were decided by HUM-10 in msg `30fbf1d7` (2026-12-11):
 
-Recommended: **Q1 A, Q2 A, Q3 A**.
-
-```poll
-Q1. How long should Qto document versions be kept?
-(A) Keep all versions forever (~35-60 MB/year across the estate; deleted only when the document is deleted)
-(B) Keep the last 365 days per document (always keeping v1, the latest version, and any named version)
-Q2. Should users be able to add optional custom names to versions (e.g. "Q4 sign-off") in v1?
-(A) Yes: include optional "Name version" labels and a "Named only" filter in v1
-(B) No: automatic session versions only in v1 (who, when, change summary)
-Q3. Who may restore a document or section to an older version?
-(A) Anyone who can edit the document (docs.write; restore creates a new version and never rewrites history)
-(B) Workspace admins / owners only (editors can view and compare; only admins can restore)
-```
+| # | question | owner decision (msg `30fbf1d7`) | build impact (`tasks.md`) |
+|---|---|---|---|
+| **Q1** | How long should Qto document versions be kept? | **A — Keep forever** (~35–60 MB/year across the estate; removed only with the document via `ON DELETE CASCADE`) | `V1`: no `spool_doc_version_purger` role or function; `V4`: defensive lock-205 orphan `item_snap` GC only, no 365-day version pruning; `V8`: document indefinite retention |
+| **Q2** | Should users be able to add optional custom names to versions in v1? | **A — Yes, named versions with a "Named only" filter** | `V1`: `label` + `workspace_doc_version_named` index; `V2`: `DocVersionSetLabel` + `namedOnly` filter; `V3`: `PATCH .../versions/{v}` + `?named=1`; `V5`: Name dialog + `"Named only"` filter; `V6`: `--named` flag on `versions`; `V7`: desktop e2e coverage; `V8`: user help docs |
+| **Q3** | Who may restore a document or section to an older version? | **A — Anyone who can edit the document** (a restore creates a new version, nothing is lost) | `V3`: `rbac.DocsWrite` + `DocHeadOf` only (no `rbac.TenantSettings` gate; `demo_user` and `fs=repo` stay `403`); `V5`: show restore/name actions for editors; `V8`: document editor restore |
 
 ---
 
@@ -624,6 +616,8 @@ Q3. Who may restore a document or section to an older version?
   - **W9**: every transaction that may `INSERT` under lock `205` (text-edit `DocItemUpdateField`, open-version `PATCH` label seal, and `bg_idle` sealer) now acquires `SELECT 1 FROM workspace_doc WHERE id = $1 FOR KEY SHARE` (with `NOWAIT` + skip in `bg_idle`) **before** any item row lock and **before** `lock(205, exclusive)` — ordering all sealers identically with the four `DELETE FROM workspace_doc` paths outside `113` (`channel_move_docs_postgres.go:128`, `workspace_doc_namespace.go:840`, `workspace_doc_node_edit.go:171`, `spl-workspace-docs-purge.func.sh:208`) without touching those four files; stated the complete ordering rule in §3.3 and added the delete-vs-sealer `40P01` red/green control to §7 T2 and `V2`.
   - **N1**: documented in §3.3 that `FOR KEY SHARE NOWAIT` before `lock(205)` in `bg_idle` also eliminates the three-way deadlock cycle (`deleter -> item row -> text edit -> 205 -> bg_idle -> doc row`).
 
-- **v0.5.1** (2026-12-11, `a-891`): R7 PASS (`c-899`, msg `bea481ae`); folded N1 T2/V2 assertion that a save racing a concurrent doc delete returns `404` (`ErrDocNotFound`), never `500`.
+- **v0.5.1** (2026-12-11, `a-891`, `b8289ef3f2`): R7 PASS (`c-899`, msg `bea481ae`); folded N1 T2/V2 assertion that a save racing a concurrent doc delete returns `404` (`ErrDocNotFound`), never `500`.
 
-<!-- version: 0.5.1 · updated: 2026-12-11 · last-edit: 2026-12-11T02:13:00Z -->
+- **v0.6** (2026-12-11, `a-891`): folded HUM-10 answers to poll `38f19445` (`t1` topic `d32ecff8`, msg `30fbf1d7`): **Q1 A** (keep versions forever; removed only with the doc; no purger role/function or 365-day pruning), **Q2 A** (named versions + "Named only" filter in v1 across `V1`–`V8`), and **Q3 A** (anyone with `rbac.DocsWrite` may restore; no `rbac.TenantSettings` admin gate). Closed §8 open questions, added D5–D7 in §0, and aligned `tasks.md` header and `V1`–`V8` rows to `v0.6`.
+
+<!-- version: 0.6 · updated: 2026-12-11 · last-edit: 2026-12-11T06:32:00Z -->

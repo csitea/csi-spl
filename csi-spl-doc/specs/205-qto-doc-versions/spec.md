@@ -1,15 +1,15 @@
 # Spec 205: Qto Document Version Control Page (Version List, Side-by-Side Compare, Restore)
 
-Status: **v0.1 (Draft for cross-vendor review & owner poll)** (2026-12-11). Lane `a-891` (`agy`, `specs_and_docs`). Docs only: this spec builds nothing (`../README.md` §2.4).
+Status: **v0.2 (Review W1–W5 and N1–N8 folded; awaiting delta review & owner poll `38f19445`)** (2026-12-11). Lane `a-891` (`agy`, `specs_and_docs`). Docs only: this spec builds nothing (`../README.md` §2.4).
 Epic: **SPL-2403**. Issue: **SPL-7671**. Class: `feature`. Kind: `specs_and_docs`.
-Discussion: `topic:d32ecff8-59be-46cd-9ba6-5cd288d2a84e` (`t1`, task `dispatch-qto-doc-versions`).
+Discussion: `topic:d32ecff8-59be-46cd-9ba6-5cd288d2a84e` (`t1`, task `dispatch-qto-doc-versions`; owner poll posted in msg `38f19445`, spec stays valid for either answer on Q1–Q3).
 Parent spec: [113 workspace docs (Qto)](../113-workspace-docs-qto/spec.md).
 Builds on & reconciles with: [114 workspace doc privacy and sharing](../114-workspace-doc-privacy-sharing/spec.md), [120 Qto doc tree](../120-qto-doc-tree/spec.md), [125 B8 per-person doc lock](../125-netvisor-integration/spec.md), [137 Qto as the only doc editor](../137-qto-only-doc-editor/spec.md), [138 Qto section links](../138-qto-section-links/spec.md), [190 media in Qto docs](../190-qto-doc-media/spec.md), and [202 Qto docs in several languages](../202-qto-docs-multilang/spec.md).
 Build tasks: [tasks.md](tasks.md).
 
 **Numbering & collision note:** Checked on `origin/master` `7551983793` (`git ls-tree --name-only origin/master csi-spl-doc/specs/ | tail -n 3` -> `202-qto-docs-multilang`, `204-qto-link-long-prompts`, `README.md`; `git ls-remote origin 'refs/heads/*' | grep -iE '205|version'` -> no `205-*` branch). `csi-spl-doc/specs/113-workspace-docs-qto/spec.md` is currently edited by live lane `a-443` (`SPL-7642`, `lane-map.sh --check` exit 3), so this WIP draft does not touch `113/spec.md`; the single link line from `113/spec.md` to `205-qto-doc-versions/spec.md` is added when landing after `a-443` finishes (or in row `V8`).
 
-Paths below: `api/` = `csi-spl-api/src/go/spool-hub-api/`, `rdb/` = `csi-spl-rdb/src/sql/postgres/spool-hub/`, `wui/` = `csi-spl-wui/`, `orc/` = `csi-spl-orc/`. Every `file:line` and `git grep` claim was verified on `origin/master` `7551983793`; every `prd` size measurement was run read-only via `do_spl_db_query` on 2026-12-11.
+Paths below: `api/` = `csi-spl-api/src/go/spool-hub-api/`, `rdb/` = `csi-spl-rdb/src/sql/postgres/spool-hub/`, `wui/` = `csi-spl-wui/`, `orc/` = `csi-spl-orc/`. Every `file:line` and `git grep` claim was verified on `origin/master` `7551983793`; every `prd` size measurement was run read-only via `do_spl_db_query` on 2026-12-11; write-latency and WAL measurements (§2.3.1) were run on a throwaway `postgres:16-alpine` container on 2026-12-11.
 
 ---
 
@@ -38,43 +38,45 @@ Settled constraints that bind every section below:
 | fact | verified location (`7551983793`) |
 |---|---|
 | Document header: `workspace_doc (id, tenant_id, title, rev, created_by, created_at, updated_at)`, plus `description`, `restricted_to_human`, `namespace_id` | `rdb/0157_workspace_docs.sql:33-42`, `0164_workspace_doc_description.sql`, `0256_workspace_doc_restricted_to_human.sql:48-50`, `0349_workspace_doc_namespace.sql:219` |
-| Document sections: `workspace_doc_item (id, tenant_id, doc_id, parent_id, ord, title <= 1000, body <= 1 000 000, attrs jsonb, rev, timestamps)`; one hidden root (`parent_id IS NULL, ord = 1`) holds preamble in `body`, topic link in `attrs.topic_id`, assets map in `attrs.assets` | `rdb/0157_workspace_docs.sql:44-69`, `api/internal/hub/wsdoc_tree.go:1038-1071`, `api/internal/store/workspace_docs_assets.go` |
+| Document sections: `workspace_doc_item (id, tenant_id, doc_id, parent_id, ord, title <= 1000, body <= 1 000 000, attrs jsonb, rev, timestamps)`; one hidden root (`parent_id IS NULL, ord = 1`) holds preamble in `body`, plus operational root `attrs` keys: `topic_id`, `assets`, and `goal` | `rdb/0157_workspace_docs.sql:44-69`, `api/internal/hub/wsdoc_tree.go:1064`, `api/internal/store/workspace_docs_assets.go`, `api/internal/hub/roadmap_goal_docs.go:216-220` |
 | Existing rev log: `workspace_doc_rev_log (tenant_id, doc_id, rev, op jsonb, actor, created_at)`, PK `(doc_id, rev)`, append-only (`REVOKE UPDATE, DELETE` for runtime login) | `rdb/0157_workspace_docs.sql:71-81`, `csi-spl-rdb/src/sql/postgres/spool-hub-roles/runtime-grants.sql:40` |
-| **Gap 1 — Text edits are NOT logged at all:** `DocItemUpdateField` (`title`, `body`, `attrs`) takes a shared advisory lock (`wsDocAdvisory(..., true)`), bumps only `workspace_doc_item.rev`, takes no `actor` argument, and writes **zero** rows to `workspace_doc_rev_log` | `api/internal/store/workspace_docs_ops.go:259-295, 307`; `api/internal/hub/wsdoc_tree.go:1010-1032` |
+| **Gap 1 — Text edits are NOT logged at all:** `DocItemUpdateField` (`title`, `body`, `attrs`) takes a shared advisory lock (`wsDocAdvisory(..., true)`), bumps only `workspace_doc_item.rev` and `workspace_doc_item.updated_at` (not `workspace_doc.updated_at`), takes no `actor` argument, and writes **zero** rows to `workspace_doc_rev_log` | `api/internal/store/workspace_docs_ops.go:241-295, 307`; `api/internal/hub/wsdoc_tree.go:1010-1032` |
 | **Gap 2 — Structural ops do not store content:** `add` logs `{kind, where, item, anchor, to_parent, to_ord}` without `title`/`body`/`attrs`; `delete` logs `{kind, item, from_parent, from_ord, items}` without the deleted subtree's rows; `rename` logs `{kind, from, to}`; `lock` logs `{kind, on}` | `api/internal/store/workspace_docs_ops.go:81-82, 146-147, 234-235`; `workspace_docs_kinds.go:233`; `workspace_doc_lock.go:44` |
-| **Gap 3 — No reader exists:** no HTTP route, CLI verb, or WUI component reads `workspace_doc_rev_log` (`git grep -n workspace_doc_rev_log -- csi-spl-api csi-spl-wui` returns only store writes, channel move/copy, and tests) | `api/internal/hub/wsdoc_tree.go:122-152` |
+| **Gap 3 — Out-of-store writer:** `orc/src/bash/run/spl-doc-tree-repair.func.sh:129,150` directly `UPDATE`s `workspace_doc_item` `parent_id`/`ord` inside its repair transaction (the only other item writers outside `workspace_docs*.go` are channel move/copy, covered in §2.6; no bulk importer exists on master) | `orc/src/bash/run/spl-doc-tree-repair.func.sh:129,150,159-170` |
+| **Gap 4 — No reader exists:** no HTTP route, CLI verb, or WUI component reads `workspace_doc_rev_log` (`git grep -n workspace_doc_rev_log -- csi-spl-api csi-spl-wui` returns only store writes, channel move/copy, and tests) | `api/internal/hub/wsdoc_tree.go:122-152` |
 | **Consequence for existing docs:** prior edits before this feature cannot be reconstructed retroactively; pre-existing documents begin their history with a lazy baseline snapshot captured before the first post-deploy write (§2.4) | — |
 
 ### 1.2 Access control, RLS, media, and multi-language today
 
-- **Hub door (`docTreeCaller`):** `api/internal/hub/wsdoc_tree.go:178-205` checks `rbac.DocsRead` or `rbac.DocsWrite` (`internal/rbac/rbac.go:40-41`; `demo_user` holds `DocsRead` only, `:307`), calls `docTreeHuman` (`api/internal/hub/wsdoc_lock.go:32-42`) to set `app.doc_human_id` only for a non-act-as signed-in human, and routes `?fs=repo` to `store.SystemTenant` (read-only unless operator-workspace admin/agent, `wsdoc_tree.go:195-220`).
+- **Hub door (`docTreeCaller`):** `api/internal/hub/wsdoc_tree.go:178-205` checks `rbac.DocsRead` or `rbac.DocsWrite` (`internal/rbac/rbac.go:40-41`; `demo_user` holds `DocsRead` only, `:307`; workspace admin permission is `rbac.TenantSettings = "tenant.settings"`, `:27`), calls `docTreeHuman` (`api/internal/hub/wsdoc_lock.go:32-42`) to set `app.doc_human_id` only for a non-act-as signed-in human, and routes `?fs=repo` to `store.SystemTenant` (read-only unless operator-workspace admin/agent, `wsdoc_tree.go:195-220`).
 - **Database RLS:** All Qto tables carry `ENABLE` and `FORCE ROW LEVEL SECURITY`, `tenant_scope` + `operator_scope` (`0157:84-109`), `*_select_repo` (`0191_system_doc_tenant.sql:59-66`), and `human_lock AS RESTRICTIVE` (`0256:52-67`, hiding locked docs from all other humans, admins, agents, act-as clones, and operator scope).
 - **Per-node & namespace ACLs:** `workspace_doc_acl` + `workspace_doc_acl_effect(tenant, node, subjects, action)` (`0192_workspace_doc_acl.sql:28-70`) and `workspace_doc_namespace` (`0349_workspace_doc_namespace.sql`) exist in RDB; once hub routes enforce them (spec 114 / spec 137 NS-2), version routes inherit them automatically by calling the same `docTreeCaller` + `DocHeadOf` gate (§2.6).
 - **Media (`spec 190`):** `workspace_doc_media` (`0306_workspace_doc_media.sql:54-68`) tracks `qto-media/<doc>/<sha256>.<ext>` objects; `DocMediaSweep` (`store/workspace_docs_media.go:141-174`) marks a row `unnamed_since = now` when no current `workspace_doc_item` references its token and deletes row + GCS object 7 days later (spec 190 Q6 A). Legacy `qto-assets/` uses `spool_doc_asset_held(sha)` (`0307_workspace_doc_asset_held.sql:84-96`).
 - **Multi-language (`spec 202`, v0.3, planned):** Each translation is its own `workspace_doc` row linked via `workspace_doc_translation (source_doc_id, lang, doc_id)` (`specs/202-qto-docs-multilang/spec.md:177-202`).
-- **Cross-cutting table registries:** Any new `workspace_doc_*` table MUST also be registered in: `api/internal/store/rls_test.go` (`TestRLSCoversEveryTenantTable`), `crosstenant_test.go`, `system_tenant_test.go`, `api/internal/channelmove/catalogue.go`, `store/channel_move_docs_postgres.go`, `store/channel_copy_apply_postgres.go`, `csi-spl-rdb/src/sql/postgres/spool-hub-roles/runtime-grants.sql`, and `orc/src/bash/run/spl-workspace-docs-purge.func.sh`.
+- **Cross-cutting table registries:** Any new `workspace_doc_*` table MUST also be registered in: `api/internal/store/rls_test.go` (`TestRLSCoversEveryTenantTable`), `crosstenant_test.go`, `system_tenant_test.go`, `api/internal/channelmove/catalogue.go`, `store/channel_move_docs_postgres.go`, `store/channel_copy_apply_postgres.go`, `csi-spl-rdb/src/sql/postgres/spool-hub-roles/runtime-grants.sql`, `orc/src/bash/run/spl-workspace-docs-purge.func.sh`, and `orc/src/bash/run/spl-doc-tree-repair.func.sh`.
 
 ### 1.3 WUI entry points, routing, and mobile detection today
 
-- **Route & chunk budget:** `/workspace/docs` (`wui/src/pages/workspace/docs.vue:1-15`) is a 15-line async shell loading `WorkspaceDocsLayout.vue` via `defineAsyncComponent`, keeping the initial entry chunk within its 160 KB ceiling (spec 113 9g: initial JS delta `<= 100 B`). `WorkspaceDocsPage.vue:114,146` switches between `view = 'doc' | 'grid'` via `?doc=<id>&view=<view>`.
-- **Left tree context menu:** `wui/src/components/workspace-docs/QtoFileTree.vue:417-451` defines `MENUS.doc` (`edit`, `rename`, `copy_link`, `copy_text`, `copy_md`, `new_tab`, `delete`) rendered with `UiPointMenu`.
-- **Doc header menu:** `wui/src/components/workspace-docs/-doc-file-items.ts:14-29` (`docFileItems(view, empty)`) feeds `WorkspaceDocFileMenu.vue` in `WorkspaceDocsPage.vue:46,172-179`.
-- **Desktop vs phone boundary:** `useMobileStack()` (`wui/src/composables/useMobileStack.ts:48`, `wui/src/utils/mobile-stack.mjs:21-22`: `MOBILE_STACK_MAX_PX = 820`; `stack.isMobile.value === true` at `<= 820 px`, `false` at `>= 821 px`). `QtoFileTree.vue:226` also has `drilling = computed(() => typeof props.drill === 'string')` for the phone drill-down list.
+- **Route & chunk budget:** `/workspace/docs` (`wui/src/pages/workspace/docs.vue:1-15`) is a 15-line async shell loading `WorkspaceDocsLayout.vue` via `defineAsyncComponent`, keeping the initial entry chunk within its 160 KB ceiling (spec 113 9g: initial JS delta `<= 100 B`). `WorkspaceDocsPage.vue:114,146` switches between `view = 'doc' | 'grid'` via `?doc=<id>&view=<view>`. Locale JSON files are loaded as their own per-locale lazy chunks (`wui/nuxt.config.ts:195`).
+- **Left tree context menu:** `wui/src/components/workspace-docs/QtoFileTree.vue:417-451` defines `MENUS.doc` (`edit`, `rename`, `copy_link`, `copy_text`, `copy_md`, `new_tab`, `delete`) rendered with `UiPointMenu`. Today `QtoFileTree.vue` uses `props.drill` (`drilling`, `:226`) and does not yet import `useMobileStack`.
+- **Doc header menu:** `wui/src/components/workspace-docs/-doc-file-items.ts:11-29` (`DocPageView = 'doc' | 'grid'`, `docFileItems(view, empty)`) feeds `WorkspaceDocFileMenu.vue` in `WorkspaceDocsPage.vue:46,172-179`, with checked view radios (`view_doc` / `view_grid`) at `:26-27`.
+- **Desktop vs phone boundary:** `useMobileStack()` (`wui/src/composables/useMobileStack.ts:48`, `wui/src/utils/mobile-stack.mjs:21-22`: `MOBILE_STACK_MAX_PX = 820`; `stack.isMobile.value === true` at `<= 820 px`, `false` at `>= 821 px`).
 - **Icons & diff libraries:** `history` already exists in `wui/src/utils/uiIcons.ts`. `wui/package.json` has zero diff libraries (no new npm dependency will be added).
 
 ---
 
 ## 2. Data Model, Storage Cost, Retention, Security, Media & Multi-Language
 
-### 2.1 Architecture decision: Hybrid Content-Addressed Snapshots + Per-Session Tree Manifest
+### 2.1 Architecture decision: Deferred-Seal Hybrid Content-Addressed Snapshots + Per-Session Tree Manifest
 
-Three storage options were evaluated:
+Four storage options were evaluated (including empirical Postgres 16 timing at 11,111 items, §2.3.1):
 
 | option | mechanism | verdict |
 |---|---|---|
-| **1. Event log only** (before/after diffs in `workspace_doc_rev_log`) | Replay ops from rev 1 or backwards from HEAD to materialize any version | **Rejected.** O(revs) replay on compare (fragile on docs with 3,120+ item edits like `csitea f5614ae4`); requires serializing text edits onto `workspace_doc.rev` exclusive lock; breaks retention pruning (cannot drop old ops without a snapshot base). |
-| **2. Full JSONB doc snapshot per session** | Copy every item's full `title`, `body`, `attrs` into every version row | **Rejected.** A 1-section edit to a 240 KiB doc duplicates 240 KiB every session (~13x larger on disk); on a 20,000-item doc (spec 113 ceiling) every session rewrite copies 20,000 full bodies. |
-| **3. Hybrid: `workspace_doc_version` (tree manifest) + `workspace_doc_item_snap` (content-addressed item blobs)** | Each version holds a compact JSONB manifest mapping every `item_id -> {p: parent_id, o: ord, s: content_sha}`; actual `(title, body, attrs)` live once per unique `content_sha` per `(tenant_id, doc_id)` | **Chosen.** O(1) random access to any version; unchanged sections are never duplicated across versions; comparing two versions reads ONLY `item_snap` rows whose `content_sha` differs; `workspace_doc_rev_log` stays 100% untouched & append-only; retention pruning + orphan snap GC are trivial and safe. |
+| **1. Event log only** (before/after diffs in `workspace_doc_rev_log`) | Replay ops from rev 1 or backwards from HEAD to materialize any version | **Rejected.** O(revs) replay on compare (fragile on docs with 3,120+ item edits like `csitea f5614ae4`); requires serializing text edits onto `workspace_doc.rev` exclusive lock; breaks retention pruning. |
+| **2. Full JSONB doc snapshot per session** | Copy every item's full `title`, `body`, `attrs` into every version row | **Rejected.** A 1-section edit to a 240 KiB doc duplicates 240 KiB every session (~13.7x larger on disk). |
+| **3a. Eager hybrid manifest** (`tree jsonb` updated on every edit via `jsonb_set` or full rebuild) | Maintain `tree jsonb` on the open session on every save | **Rejected (measured in §2.3.1).** At spec 113's 11,111-item timing target (`workspace_docs_timing_test.go:41`, 50 ms ceiling), `jsonb_set` took **65.1 ms median / 1.04 MB WAL** and full rebuild took **274.5 ms median** — breaking spec 113's 50 ms ceiling on every single save. |
+| **3b. Deferred-seal hybrid (`tree = NULL` while open; materialized ONCE on seal) + `workspace_doc_item_snap`** | While a session is **open** (`closed_at IS NULL`), `tree IS NULL`: the live `workspace_doc_item` table IS the open session's exact state, so each folded edit only updates `last_edit_at`, `end_doc_rev`, `edit_count`, and doc metadata (**O(1), +1.85 ms text / +3.51 ms add-first at 11k items**). When the session **seals**, `tree jsonb` and missing `workspace_doc_item_snap` rows are materialized **once** and sealed permanently. | **Chosen.** Meets spec 113's 50 ms ceiling at 11,111 items; creates **zero** orphan snaps during mid-session typing; ~13.7x smaller than full snapshots; O(1) compare/restore; `workspace_doc_rev_log` stays 100% untouched & append-only. |
 
 ### 2.2 Schema (`<next>_workspace_doc_versions.sql`, number claimed via `do_rdb_migration_next`)
 
@@ -99,7 +101,7 @@ CREATE TABLE workspace_doc_version (
     actor                 text        NOT NULL CHECK (length(actor) BETWEEN 1 AND 200),
     kind                  text        NOT NULL CHECK (kind IN (
                               'baseline', 'create', 'edit',
-                              'restore_doc', 'restore_section', 'import', 'repair')),
+                              'restore_doc', 'restore_section', 'repair')),
     started_at            timestamptz NOT NULL DEFAULT now(),
     last_edit_at          timestamptz NOT NULL DEFAULT now(),
     closed_at             timestamptz NULL,
@@ -112,10 +114,13 @@ CREATE TABLE workspace_doc_version (
     restored_from_version bigint      NULL CHECK (restored_from_version IS NULL OR restored_from_version >= 1),
     restored_item_id      uuid        NULL,
     summary               jsonb       NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(summary) = 'object'),
-    tree                  jsonb       NOT NULL CHECK (jsonb_typeof(tree) = 'object'),
+    tree                  jsonb       NULL,
     CONSTRAINT workspace_doc_version_pk PRIMARY KEY (doc_id, version_no),
     CONSTRAINT workspace_doc_version_doc_fk FOREIGN KEY (tenant_id, doc_id)
-        REFERENCES workspace_doc (tenant_id, id) ON DELETE CASCADE
+        REFERENCES workspace_doc (tenant_id, id) ON DELETE CASCADE,
+    CONSTRAINT workspace_doc_version_open_closed CHECK (
+        (closed_at IS NULL AND tree IS NULL) OR
+        (closed_at IS NOT NULL AND tree IS NOT NULL AND jsonb_typeof(tree) = 'object'))
 );
 
 -- At most one open editing session per document at any moment.
@@ -131,28 +136,54 @@ CREATE INDEX workspace_doc_version_named
 
 Key schema details:
 
-- **`content_sha`**: lowercase hex SHA-256 of canonical UTF-8 payload `title + "\x00" + body + "\x00" + canonical_json(attrs)` (keys sorted recursively via Go `encoding/json.Marshal` on `map[string]any` / deterministic canonicalizer). Operational root-only keys (`topic_id`, `assets`) are stripped from the root item's `attrs` before hashing so linking a discussion topic or uploading an asset never creates spurious content diffs or gets clobbered on restore (§5.2).
-- **`tree` JSONB shape**: object keyed by `item_id` (UUID string):
+- **One canonical operational root-`attrs` list (`docOperationalRootAttrs`):**
+  `{"topic_id", "assets", "goal"}` — corresponding to `wsdoc_tree.go:1064` (discussion topic link), `workspace_docs_assets.go` (asset map), and `roadmap_goal_docs.go:216-220` (roadmap goal binding). This single named list in `api/internal/store/workspace_doc_versions.go` is used in all three places:
+  1. **Hash strip:** stripped from the hidden root item's `attrs` before computing `content_sha` and storing `workspace_doc_item_snap.attrs`.
+  2. **Session exemption (§3.1):** a `DocItemUpdateField` write to the hidden root's `attrs` whose stripped `attrs` did not change does NOT open, fold, or seal a version.
+  3. **Restore preservation (§5.2, §5.3):** whole-doc and preamble restores merge the live root's `topic_id`, `assets`, and `goal` keys back so restoring content never unlinks a discussion, asset map, or roadmap goal.
+- **`content_sha`**: lowercase hex SHA-256 of canonical UTF-8 payload `title + "\x00" + body + "\x00" + canonical_json(attrs)` (recursive sorted-key JSON).
+- **`tree` JSONB shape (populated ONLY on seal; `NULL` while open):** object keyed by `item_id` (UUID string):
   ```json
   {
     "<root-uuid>": { "p": "", "o": 1, "s": "<64-hex-sha>" },
     "<sec-1-uuid>": { "p": "<root-uuid>", "o": 1, "s": "<64-hex-sha>" }
   }
   ```
-  Compact keys (`p` = parent UUID or `""` for root, `o` = sibling `ord`, `s` = `content_sha`) keep each item entry to ~115 raw bytes (~30 bytes after PostgreSQL TOAST compression). Updating one section in an open session is a single-row `jsonb_set(tree, ARRAY[$item_id, 's'], to_jsonb($sha::text))`.
-- **Immutability guard trigger on `workspace_doc_version` (`BEFORE UPDATE`)**:
-  - When `OLD.closed_at IS NOT NULL`, **every column except `label` is immutable**: any `UPDATE` changing `tree`, `doc_title`, `doc_description`, `actor`, `kind`, `started_at`, `last_edit_at`, `closed_at`, `start_doc_rev`, `end_doc_rev`, `edit_count`, `summary`, `restored_from_version`, or `restored_item_id` raises `check_violation` (`workspace_doc_version_immutable`).
-  - Once `closed_at` transitions from `NULL` to non-`NULL`, the version is sealed forever.
+  `workspace_doc_version_open_closed` guarantees in the DB that every sealed version has a complete JSONB object `tree` and every open version keeps `tree IS NULL`.
+- **Immutability guard trigger on `workspace_doc_version` (`BEFORE UPDATE`):**
+  - When `OLD.closed_at IS NULL AND NEW.closed_at IS NOT NULL`: one-time seal transition (allowed; populates `closed_at`, `tree`, `summary`, `end_doc_rev`, `doc_title`, `doc_description`, optional `label`).
+  - When `OLD.closed_at IS NOT NULL`: **every column except `label` is strictly immutable**; any `UPDATE` modifying `tree`, `doc_title`, `doc_description`, `actor`, `kind`, `started_at`, `last_edit_at`, `closed_at`, `start_doc_rev`, `end_doc_rev`, `edit_count`, `summary`, `restored_from_version`, or `restored_item_id` raises `check_violation` (`workspace_doc_version_immutable`).
   - `restored_from_version` carries no FK so it stays an immutable audit reference even if an older version is later pruned under **[Q1 B]** (the store validates that the target version exists at restore time).
-- **Runtime role grants (`runtime-grants.sql`)**:
-  - `REVOKE UPDATE ON workspace_doc_item_snap FROM :"runtime_role";` (snapshots are content-addressed and immutable; `INSERT ... ON CONFLICT DO NOTHING` and `SELECT` are the only live operations; `DELETE` occurs via `ON DELETE CASCADE` on doc delete or via the snap GC sweep).
-  - `REVOKE DELETE ON workspace_doc_version FROM :"runtime_role";` (doc delete cascades as the table owner, identical to `workspace_doc_rev_log` at `runtime-grants.sql:40`; if retention pruning is enabled under **[Q1 B]**, a `SECURITY DEFINER` function owned by a NOLOGIN `spool_doc_version_purger` role handles pruning, matching `rdb/0226` `personal.purge_deleted_contacts`).
+  - `'import'` is omitted from `kind` until a bulk-import writer exists on master.
+- **Runtime role grants (`runtime-grants.sql`):**
+  - `REVOKE UPDATE ON workspace_doc_item_snap FROM :"runtime_role";` (content-addressed and immutable; `INSERT ... ON CONFLICT DO NOTHING` and `SELECT` on live paths; `DELETE` via doc `ON DELETE CASCADE` or orphan GC).
+  - `REVOKE DELETE ON workspace_doc_version FROM :"runtime_role";` (doc delete cascades as table owner, matching `workspace_doc_rev_log` at `runtime-grants.sql:40`; if **[Q1 B]** pruning is chosen, a `SECURITY DEFINER` function owned by NOLOGIN `spool_doc_version_purger` handles pruning, matching `rdb/0226` `personal.purge_deleted_contacts`).
 
-### 2.3 Measured `prd` Storage Baseline and Cost Projection
+### 2.3 Measured `prd` Storage Baseline, Write-Cost Benchmark, and Cost Projection
+
+#### 2.3.1 Measured write latency & WAL at 11,111 items (spec 113 timing target)
+
+Measured on a throwaway `postgres:16-alpine` container (2026-12-11, `0157_workspace_docs.sql` with RLS + deferred triggers, 11,111-item fanout-10 doc + 52-item 240 KiB doc matching `prd`'s largest doc, 1 warm-up + **n = 5** committed transactions per op, per-tx `clock_timestamp()` and `pg_wal_lsn_diff`):
+
+| operation (`postgres:16-alpine`, n = 5) | median ms | max ms | median WAL | spec 113 50 ms ceiling |
+|---|---:|---:|---:|---|
+| 11,111-item **baseline text edit** (no versioning) | 6.12 ms | 6.33 ms | 248 B | baseline |
+| 11,111-item **eager `jsonb_set` text edit** (v0.1 — rejected) | 65.11 ms | 95.99 ms | up to 1,044 KB | **FAILS (> 50 ms)** |
+| 11,111-item **eager full rebuild** (v0.1 structural op — rejected) | 274.45 ms | 279.46 ms | ~1,048 KB | **FAILS (> 50 ms)** |
+| 11,111-item **deferred-seal open-fold text edit** (`tree = NULL` — **chosen**) | **7.97 ms** (+1.85 ms) | 8.78 ms | **352 B** (+104 B) | **PASSES (<< 50 ms)** |
+| 11,111-item **baseline add-first** (no versioning, 0157 triggers) | 15.26 ms | 20.68 ms | 5,968 B | baseline |
+| 11,111-item **deferred-seal open-fold add-first** (`tree = NULL` — **chosen**) | **18.77 ms** (+3.51 ms) | 20.60 ms | **8,232 B** (+2,264 B) | **PASSES (<< 50 ms)** |
+| 52-item (240 KiB, `prd` largest) **once-per-session seal** | **14.95 ms** | 28.73 ms | **7,072 B** | **PASSES (< 50 ms)** |
+| 11,111-item **once-per-session seal** (idle boundary / actor switch / restore) | 363.92 ms | 464.75 ms | 1,027 KB | once per 10 m boundary (not per op) |
+
+- **Why `TestWorkspaceDocTiming` stays green:** During a same-actor session, every edit (text or structural) takes the O(1) open-fold path (**+1.85–3.51 ms**, well under 50 ms). Even if a timing run triggers a one-time baseline seal on iteration 1, `TestWorkspaceDocTiming` gates the **median** of n = 5 runs (`workspace_docs_timing_test.go:59-64`), and iterations 2–5 fold in O(1).
+- **Documented fallback if a future workload regularly alternates editors on >5,000-item docs:** If alternating-actor co-editing on >5,000-item docs ever triggers frequent 364 ms seals, switch sealed versions to incremental per-op delta rows (`workspace_doc_version_delta`) with periodic full `tree` checkpoints every K = 20 sessions (keeping the exact same HTTP API and UI).
+
+#### 2.3.2 Measured `prd` document sizes (2026-12-11)
 
 Measured read-only on `prd` (`csi-spl-prd-pg`, 2026-12-11, `do_spl_db_query`, excluding `restricted_to_human IS NOT NULL` for individual rows, no document titles or text read):
 
-#### Top 3 largest documents across `t1` + `csitea` (by body bytes)
+##### Top 3 largest documents across `t1` + `csitea` (by body bytes)
 
 | tenant | doc (8-hex) | `rev` | items (incl. root) | `title_bytes` | `body_bytes` | `attrs_bytes` | total text+attrs | existing `rev_log` rows |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -160,7 +191,7 @@ Measured read-only on `prd` (`csi-spl-prd-pg`, 2026-12-11, `do_spl_db_query`, ex
 | `csitea` | `eb770990` | 52 | 52 | 1,446 | 239,522 | 1,443 | 242,411 B (237 KiB) | 52 |
 | `csitea` | `3947c99b` | 168 | 52 | 1,446 | 239,522 | 1,443 | 242,411 B (237 KiB) | 168 |
 
-#### Top 3 largest documents in `t1` (by body bytes)
+##### Top 3 largest documents in `t1` (by body bytes)
 
 | tenant | doc (8-hex) | `rev` | items (incl. root) | `title_bytes` | `body_bytes` | `attrs_bytes` | total text+attrs | existing `rev_log` rows |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -168,7 +199,7 @@ Measured read-only on `prd` (`csi-spl-prd-pg`, 2026-12-11, `do_spl_db_query`, ex
 | `t1` | `78e51717` | 92 | 92 | 1,656 | 64,480 | 6,498 | 72,634 B (71 KiB) | 92 |
 | `t1` | `8bb1751e` | 63 | 63 | 880 | 35,159 | 126 | 36,165 B (35 KiB) | 63 |
 
-#### Top 3 documents by item count across `t1` + `csitea` (showing text-edit volume)
+##### Top 3 documents by item count across `t1` + `csitea` (showing text-edit volume)
 
 | tenant | doc (8-hex) | `rev` | items | `sum(item.rev - 1)` (text edits) | `body_bytes` |
 |---|---|---:|---:|---:|---:|
@@ -176,7 +207,7 @@ Measured read-only on `prd` (`csi-spl-prd-pg`, 2026-12-11, `do_spl_db_query`, ex
 | `csitea` | `530ba672` | 231 | 230 | 1 | 58,870 B |
 | `csitea` | `88cfd398` | 178 | 170 | 182 | 0 B |
 
-#### Whole-estate totals (`prd`, 2026-12-11)
+##### Whole-estate totals (`prd`, 2026-12-11)
 
 | tenant | docs | items | raw text+attrs bytes | `rev_log` rows | `workspace_doc_item` total rel size | `workspace_doc_rev_log` total rel size |
 |---|---:|---:|---:|---:|---|---|
@@ -185,9 +216,9 @@ Measured read-only on `prd` (`csi-spl-prd-pg`, 2026-12-11, `do_spl_db_query`, ex
 | `t1` | 81 | 786 | 599,314 B (0.6 MiB) | 797 | — | — |
 | **Total** | **1,199** | **18,682** | **16,034,252 B (15.3 MiB)** | **27,770** | **38 MB** (all tenants) | **9,592 kB** (all tenants) |
 
-#### Storage projection (100 editing sessions per doc, 2 sections changed/session, conservative 2.5x PostgreSQL TOAST compression)
+##### Storage projection (100 editing sessions per doc, 2 sections changed/session, conservative 2.5x PostgreSQL TOAST compression)
 
-| document profile | full JSONB snapshot (not chosen) | chosen hybrid (manifest + deduped `item_snap`) | reduction |
+| document profile | full JSONB snapshot (not chosen) | chosen deferred-seal hybrid (manifest + deduped `item_snap`) | reduction |
 |---|---:|---:|---:|
 | Largest by bytes (`csitea 6d9ab068`, 52 items, 242.5 KiB) | 24.3 MB raw (~9.7 MB TOAST) | **1.77 MB raw (~0.71 MB TOAST)** | **~13.7x** |
 | Largest in `t1` (`f37919a1`, 28 items, 72.5 KiB) | 7.3 MB raw (~2.9 MB TOAST) | **0.90 MB raw (~0.36 MB TOAST)** | **~8.1x** |
@@ -198,20 +229,25 @@ Measured read-only on `prd` (`csi-spl-prd-pg`, 2026-12-11, `do_spl_db_query`, ex
 
 - Migration adds empty tables with zero data copy (`< 50 ms`, safe under `SET LOCAL lock_timeout = '5s'`).
 - On `GET /v1/workspace/doctree/{doc}/versions` for a doc with 0 rows in `workspace_doc_version`: returns `versions: []`, `has_baseline: false`, `rev: doc.rev`, `head_token: "<doc.rev>:0:0"`; the UI shows an empty state ("No version history recorded yet — changes made from now on will appear here").
-- On the **first write** to an existing doc with 0 rows in `workspace_doc_version`:
-  - Structural ops (`add`, `move`, `delete`, `rename`): inside the same exclusive transaction, **before** mutating items, capture the pre-edit state as **Version 1** (`kind = 'baseline'`, `closed_at = doc.updated_at`, `actor = coalesce(nullif(doc.created_by, ''), 'system')`, `start_doc_rev = doc.rev`, `end_doc_rev = doc.rev`, `edit_count = 0`), then apply the write as **Version 2** (`kind = 'edit'`, open).
-  - Text edits (`DocItemUpdateFieldBy`): use `UPDATE workspace_doc_item n SET ... FROM workspace_doc_item o WHERE n.doc_id = $1 AND n.id = $2 AND n.rev = $4 AND o.id = n.id RETURNING o.title, o.body, o.attrs, n.title, n.body, n.attrs, n.parent_id, n.ord, n.rev` (the pattern `workspace_docs_kinds.go:222` already uses for `rename`). Under lock 205, if `workspace_doc_version` has 0 rows for `doc_id`, build Version 1 (`kind = 'baseline'`, sealed) using the pre-edit `(o.title, o.body, o.attrs)` for `item_id`, and open Version 2 with the post-edit values.
-  - Result: the **very first edit** to any existing document immediately produces a comparable pair (`v1 Baseline` vs `v2 Edit`) and supports instant undo via Restore!
+- On the **first content write** to an existing doc with 0 rows in `workspace_doc_version`:
+  - Baseline timestamp `baseline_at = greatest(doc.updated_at, coalesce((SELECT max(updated_at) FROM workspace_doc_item WHERE doc_id = $1), doc.updated_at))` (captures the true last text edit timestamp, since text edits bump `workspace_doc_item.updated_at` without bumping `workspace_doc.updated_at`, `workspace_docs_ops.go:242-246`).
+  - Structural ops (`add`, `move`, `delete`, `rename`): inside the same exclusive transaction, **before** mutating items, acquire lock 205, insert sealed **Version 1** (`kind = 'baseline'`, `closed_at = baseline_at`, `last_edit_at = baseline_at`, `actor = coalesce(nullif(doc.created_by, ''), 'system')`, `start_doc_rev = doc.rev`, `end_doc_rev = doc.rev`, `edit_count = 0`, materialized `tree`), then apply the write and open **Version 2** (`kind = 'edit'`, `closed_at = NULL`, `tree = NULL`).
+  - Text edits (`DocItemUpdateField`): use `UPDATE workspace_doc_item n SET ... FROM workspace_doc_item o WHERE n.doc_id = $1 AND n.id = $2 AND n.rev = $4 AND o.id = n.id RETURNING o.title, o.body, o.attrs, o.updated_at, n.title, n.body, n.attrs, n.parent_id, n.ord, n.rev` (the pattern `workspace_docs_kinds.go:222` already uses for `rename`). Under lock 205, if `workspace_doc_version` has 0 rows for `doc_id`, materialize sealed Version 1 (`kind = 'baseline'`) substituting `(o.title, o.body, o.attrs)` and `o.updated_at` for `item_id`, and open Version 2 (`closed_at = NULL`, `tree = NULL`).
+  - Result: the **very first edit** to any existing document immediately produces a comparable pair (`v1 Baseline` vs live `v2 Edit`) and supports instant undo via Restore.
 
-### 2.5 Retention & Snapshot Garbage Collection (`[Q1]`)
+### 2.5 Retention & Lock-Serialized Snapshot Garbage Collection (`[Q1]`)
 
 - **Document deletion:** `ON DELETE CASCADE` on both `workspace_doc_version` and `workspace_doc_item_snap` removes all history automatically when a document is deleted.
 - **Version retention (`[Q1]`):**
   - **[Q1 A] (recommended):** Keep all versions indefinitely (no automatic time/count pruning; projected ~35–60 MB/year estate-wide).
-  - **[Q1 B]:** Retain the last 365 days per document (always preserving `version_no = 1`, the latest version, and any version with `label <> ''`), pruned in bounded batches by the existing DB retention sweep via a `SECURITY DEFINER` `spool_doc_version_purger` function.
-- **Unreferenced `workspace_doc_item_snap` GC:** An open session that saves section X five times within 10 minutes creates up to 4 intermediate `item_snap` rows that are no longer referenced once the session updates `tree[X].s` to the 5th save. A lightweight chunked pass in the existing DB maintenance/retention sweep deletes `workspace_doc_item_snap` rows whose `content_sha` is referenced by no `workspace_doc_version.tree` of that `doc_id` AND whose `created_at < now() - interval '1 hour'` (the 1-hour grace guarantees no in-flight transaction's snap is ever touched). Because the sweep runs without `app.doc_human_id`, `human_lock` hides restricted documents from it, so restricted docs' snapshots are never wrongly deleted (same fail-safe pattern as `0306` / `0307`).
+  - **[Q1 B]:** Retain the last 365 days per document (always preserving `version_no = 1`, the latest version, and any version with `label <> ''`), pruned in bounded batches by the existing DB retention sweep via a `SECURITY DEFINER` `spool_doc_version_purger` function (acquiring lock 205 per doc before pruning).
+- **Unreferenced `workspace_doc_item_snap` GC (lock-205 serialized — prevents dangling-sha race):**
+  - Under deferred-seal, mid-session typing creates **zero** orphan snaps; orphans arise only after **[Q1 B]** version pruning (or a rolled-back/aborted custom sweep).
+  - **Race prevention (critical invariant):** A writer that seals a version reverting a section to text it held > 1 h ago hits `INSERT INTO workspace_doc_item_snap ... ON CONFLICT DO NOTHING` on an existing row whose `created_at` is older than 1 h; `ON CONFLICT DO NOTHING` takes no row lock, so an unlocked GC could delete that row right before the writer commits a `tree` pointing to it!
+  - **Rule:** The GC pass processes one `doc_id` per short transaction and MUST acquire **`pg_try_advisory_xact_lock(hashtextextended(doc_id::text, 205))`** BEFORE deleting unreferenced snaps for that `doc_id`. If the lock is busy (a writer/sealer holds lock 205), GC skips that doc until the next tick. Only snaps referenced by NO `workspace_doc_version.tree` of that `doc_id` AND with `created_at < now() - interval '1 hour'` are deleted while lock 205 is held.
+  - **Restricted docs & GC trade-off:** Because the sweep runs without `app.doc_human_id`, `human_lock` hides restricted documents from GC. Consequently, orphan snaps of restricted documents (which can arise only under **[Q1 B]** pruning) are **never collected** — an intentional, bounded storage trade-off so no lock-bypassing delete role is introduced (no data loss, zero leak of restricted content).
 
-### 2.6 Security, RLS, Restricted Docs, and Doc ACLs
+### 2.6 Security, RLS, Restricted Docs, Out-of-Store Writers, and Doc ACLs
 
 - **Row-Level Security on both `workspace_doc_version` and `workspace_doc_item_snap`:**
   - `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`.
@@ -225,12 +261,13 @@ Measured read-only on `prd` (`csi-spl-prd-pg`, 2026-12-11, `do_spl_db_query`, ex
     ```
     Mirrors `0256_workspace_doc_restricted_to_human.sql:59-67`. Because `workspace_doc` itself carries `human_lock`, a restricted document's versions and item snapshots return **0 rows (`404 not_found`)** to every other member, admin, agent token, act-as clone, and operator scope — fail-closed at the database layer.
 - **Composite tenant FKs:** Both tables carry `FOREIGN KEY (tenant_id, doc_id) REFERENCES workspace_doc (tenant_id, id) ON DELETE CASCADE` (spec 113 §2.2 seat 5: FK checks bypass RLS, so the FK itself enforces tenant match).
-- **Hub ACL & Namespace inheritance:** Every version read calls `docTreeCaller(rbac.DocsRead)` + `DocHeadOf`; every restore/label write calls `docTreeCaller(rbac.DocsWrite)` (or admin check under **[Q3 B]**) + `DocHeadOf`. When spec 114 (`workspace_doc_acl_effect`) and spec 137 NS-2 (namespace readers/writers) are wired into `DocHeadOf` / `docTreeCaller`, history reads and restores automatically enforce the exact same document and namespace ACLs with zero separate policy to drift.
-- **Cross-workspace move, copy, and purge:**
+- **Hub ACL & Namespace inheritance:** Every version read calls `docTreeCaller(rbac.DocsRead)` + `DocHeadOf`; every restore/label write calls `docTreeCaller(rbac.DocsWrite)` (plus `rbac.TenantSettings` under **[Q3 B]**) + `DocHeadOf`. When spec 114 (`workspace_doc_acl_effect`) and spec 137 NS-2 (namespace readers/writers) are wired into `DocHeadOf` / `docTreeCaller`, history reads and restores automatically enforce the exact same document and namespace ACLs with zero separate policy to drift.
+- **Cross-workspace move, copy, purge, and tree repair:**
   - `channelmove/catalogue.go`: add `workspace_doc_version` and `workspace_doc_item_snap` (`Class: Moved, Set: "doc_id = ANY(@docs)"`).
   - `store/channel_move_docs_postgres.go`: stash and copy both tables alongside `workspace_doc_rev_log` (inserting `workspace_doc_item_snap` and `workspace_doc_version` after `workspace_doc`).
   - `store/channel_copy_apply_postgres.go`: register both tables in `cpCarried` as `false` (a channel snapshot copy creates brand-new `doc_id` and `item_id` UUIDs and starts fresh at v1, matching `workspace_doc_media: false` at `:80`; a channel move preserves identical IDs and carries full version history).
   - `orc/src/bash/run/spl-workspace-docs-purge.func.sh`: export `versions.json` and `item_snaps.json` counts in `spl_wsdoc_purge_export` and verify 0 rows remain after `ON DELETE CASCADE`.
+  - `orc/src/bash/run/spl-doc-tree-repair.func.sh` (row `V4`): inside its existing single `FOR UPDATE` repair transaction (`:115-175`), snapshot pre-repair items into a temp table before step 1; when `:changed` is true (`:159`), take `pg_advisory_xact_lock(hashtextextended(:'doc', 205))`, seal any currently open version using the pre-repair items, and insert an immediately-sealed `kind = 'repair'` version from the post-repair `workspace_doc_item` (upserting `workspace_doc_item_snap` `ON CONFLICT DO NOTHING`) so the latest version always matches the repaired live tree. In dry run (`DRY_RUN=1`), the transaction rolls back unchanged.
 
 ### 2.7 Interaction with Media (`spec 190`) and Multi-Language (`spec 202`)
 
@@ -248,35 +285,38 @@ Measured read-only on `prd` (`csi-spl-prd-pg`, 2026-12-11, `do_spl_db_query`, ex
 
 ## 3. Version = Editing Session (Exact Rules, Owner Poll B)
 
-### 3.1 Session boundary state machine
+### 3.1 Session boundary state machine (Deferred-Seal)
 
 Configuration key in `csi-spl-cnf/csi-spl/all.env.yaml` (following `env.hub.env.SPOOL_HUB_*` Go durations at `:582-586`):
 - `env.hub.env.SPOOL_HUB_DOC_VERSION_IDLE: "10m"` (Go duration, default `10m`, valid range `1m..24h` enforced in `api/internal/config/config.go`).
 
-Every content write to `doc_id` by `actor` at timestamp `now` acquires version lock `pg_advisory_xact_lock(hashtextextended(doc_id, 205))` inside the write's transaction and runs one deterministic decision:
+**Actor resolution for `DocItemUpdateField` (zero drift between `V2` and `V3`):**
+`DocItemUpdateField` itself records versions from the moment `V2` ships (never splitting structural vs text recording across deploys!). It reads `actor` from `store.DocActorOf(ctx)` (a context helper added in `V2`), falling back to `store.HumanOf(ctx)` (already set by `wsdoc_lock.go:36-40` for every signed-in human), else `"hub"`. `V3` attaches `store.WithDocActor(ctx, c.who)` in `docTreeCaller` so box/agent tokens also stamp their exact box/agent id.
+
+Every content write to `doc_id` by `actor` at timestamp `now` acquires version lock `pg_advisory_xact_lock(hashtextextended(doc_id::text, 205))` inside the write's transaction and runs one deterministic decision:
 
 | event | condition on current latest version `L` | action |
 |---|---|---|
-| **First write to a pre-existing doc** | No rows in `workspace_doc_version` for `doc_id` | First insert sealed `v1` (`kind = 'baseline'`, `closed_at = doc.updated_at`), then apply the event below as `v2`. |
-| **`DocCreate`** | New doc | Insert open `v1` (`kind = 'create'`, `closed_at = NULL`, `actor = creator`). Immediate `seedStarterDoc` + initial edits by the creator within 10 min fold into `v1` cleanly (no empty `v1` + starter `v2`). |
-| **Same-actor edit** (`add`, `move`, `delete`, `rename`, `edit` title/body/attrs) | `L.closed_at IS NULL` AND `L.actor == actor` AND `now - L.last_edit_at <= idle_window` | **Fold into `L`**: update `L.last_edit_at = now`, `L.end_doc_rev = doc.rev`, `L.edit_count = L.edit_count + 1`, `L.doc_title`, `L.tree` (patch single item on text edit, or rebuild/update on structural op), and recompute `L.summary` against `L - 1`. |
-| **Idle timeout elapsed** | `L.closed_at IS NULL` AND `L.actor == actor` AND `now - L.last_edit_at > idle_window` | **Seal `L`** (`SET closed_at = L.last_edit_at`), then insert new open `version_no = L.version_no + 1` (`kind = 'edit'`, `started_at = now`, `last_edit_at = now`, `closed_at = NULL`). |
-| **Different editor** | `L.closed_at IS NULL` AND `L.actor != actor` | **Seal `L`** immediately (`SET closed_at = L.last_edit_at`), then insert new open `version_no = L.version_no + 1` (`kind = 'edit'`, `actor = new_actor`). Every version always has one unambiguous `actor`. |
-| **Previous version already closed** | `L.closed_at IS NOT NULL` | Insert new open `version_no = L.version_no + 1` (`kind = 'edit'`). |
-| **Restore** (`restore_doc` or `restore_section`) | Any `L` | If `L.closed_at IS NULL`, seal `L` (`SET closed_at = L.last_edit_at`). Insert **immediately sealed** `version_no = L.version_no + 1` (`kind = 'restore_doc' \| 'restore_section'`, `closed_at = now`, `restored_from_version = V`, `restored_item_id = item_id or NULL`). Subsequent edits always start a fresh version. |
-| **Bulk import / tree repair** | Any `L` | Seal open `L` if any; insert immediately sealed version (`kind = 'import' \| 'repair'`, `closed_at = now`). |
-| **Naming an open version (`[Q2 A]`)** | `PATCH .../versions/{v}` sets non-empty `label` while `closed_at IS NULL` | Set `label` and **seal immediately** (`SET closed_at = last_edit_at`) so further edits cannot mutate a named checkpoint. |
-| **Non-content metadata writes** (`DocLock`, `PUT /topic` updating root `attrs.topic_id`, `wsdoc_assets.go` updating root `attrs.assets`) | Any `L` | **Do NOT open, fold, or seal a version.** Security locks and topic/asset links are operational metadata, not document content revisions. |
+| **First content write to a pre-existing doc** | No rows in `workspace_doc_version` for `doc_id` | First materialize & insert sealed `v1` (`kind = 'baseline'`, `closed_at = baseline_at`, §2.4), then open `v2` (`kind = 'edit'`, `closed_at = NULL`, `tree = NULL`). |
+| **`DocCreate`** | New doc | Insert open `v1` (`kind = 'create'`, `closed_at = NULL`, `tree = NULL`, `actor = creator`). Immediate `seedStarterDoc` + initial edits by the creator within 10 min fold into `v1` cleanly (no empty `v1` + starter `v2`). |
+| **Same-actor edit** (`add`, `move`, `delete`, `rename`, `edit` title/body/non-operational attrs) | `L.closed_at IS NULL` AND `L.actor == actor` AND `now - L.last_edit_at <= idle_window` | **O(1) fold into `L`**: `UPDATE workspace_doc_version SET last_edit_at = now, end_doc_rev = doc.rev, edit_count = edit_count + 1, doc_title = $title, doc_description = $desc WHERE doc_id = $1 AND version_no = L.version_no AND closed_at IS NULL`. (`tree` stays `NULL`; zero item scan, zero snap insert!) |
+| **Idle timeout elapsed** | `L.closed_at IS NULL` AND `L.actor == actor` AND `now - L.last_edit_at > idle_window` | **Seal `L`** (materialize `L.tree` + `L.summary` + upsert missing `item_snap` from pre-edit state, `SET closed_at = L.last_edit_at`), then insert new open `version_no = L.version_no + 1` (`kind = 'edit'`, `closed_at = NULL`, `tree = NULL`). |
+| **Different editor** | `L.closed_at IS NULL` AND `L.actor != actor` | **Seal `L`** immediately from pre-edit state (`SET closed_at = L.last_edit_at`), then insert new open `version_no = L.version_no + 1` (`kind = 'edit'`, `actor = new_actor`, `closed_at = NULL`, `tree = NULL`). *(Note on co-editing: two people alternating saves within 10 min create one version per actor switch so every version has a single unambiguous author; list growth is handled by pagination `?limit=50&before=<v>`.)* |
+| **Previous version already closed** (e.g. sealed by idle, restore, repair, or `PATCH` label) | `L.closed_at IS NOT NULL` | Insert new open `version_no = L.version_no + 1` (`kind = 'edit'`, `closed_at = NULL`, `tree = NULL`). |
+| **Restore** (`restore_doc` or `restore_section`) | Any `L` | Under `lock(113, exclusive)` -> `lock(205, exclusive)`: if `L.closed_at IS NULL`, seal `L` from pre-restore `workspace_doc_item`; execute restore; insert **immediately sealed** `version_no = L.version_no + 1` (`kind = 'restore_doc' \| 'restore_section'`, `closed_at = now`, materialized `tree` + `summary`, `restored_from_version = V`, `restored_item_id = item_id or NULL`). |
+| **Tree repair** (`do_spl_doc_tree_repair`) | Any `L` (only when `reattached + renumbered > 0`) | Under doc `FOR UPDATE` + `lock(205, exclusive)`: if `L.closed_at IS NULL`, seal `L` from pre-repair snapshot; insert immediately-sealed `kind = 'repair'` version from post-repair `workspace_doc_item` (§2.6). |
+| **Naming an open version (`[Q2 A]`)** | `PATCH .../versions/{v}` sets non-empty `label` while `closed_at IS NULL` | Acquire `lock(113, shared)` -> `lock(205, exclusive)` (same deadlock-free order as a text edit, §3.3), materialize `tree` + `summary` from `workspace_doc_item`, set `label` and `closed_at = last_edit_at`. Any concurrent edit that arrives next sees `closed_at IS NOT NULL` under lock 205 and cleanly opens `v + 1` (never hits the immutability trigger!). |
+| **Non-content operational writes** (`DocLock`; root `attrs` updates that change ONLY keys in `docOperationalRootAttrs = {topic_id, assets, goal}`) | Any `L` | **Do NOT open, fold, or seal a version.** Security locks, topic links, asset maps, and roadmap goal bindings are operational metadata, not document content revisions. |
 
-**Read-time active indicator:** When `GET /versions` returns a row with `closed_at IS NULL`:
-- `is_open = (now() - last_edit_at <= idle_window)`.
-- If `now() - last_edit_at > idle_window`, the API reports `is_open = false` and `effective_closed_at = last_edit_at` without requiring a background cron to sweep idle docs. (The next write seals `closed_at` in DB.)
+**Read-time active indicator & live open-session reads:**
+- When `GET /versions` returns a row with `closed_at IS NULL`: `is_open = (now() - last_edit_at <= idle_window)`. If `now() - last_edit_at > idle_window`, the API reports `is_open = false` and `effective_closed_at = last_edit_at` (the next write seals it in DB).
+- When `GET /versions/{v}` or `GET /versions/compare?from=vA&to=vB` reads an open version (`tree IS NULL`, which can only ever be the latest version `vN`), it reads the live items directly from `workspace_doc_item` (via `DocSubtree` in the same read transaction) — zero lag, 100% consistent with live edits.
 
 ### 3.2 How each version is named and summarized
 
 - **Who:** `actor` stored (`HUM-<n>` for humans, `<box>`/`<agent>` for agents); hub resolves `actor_name` live from `humans.display_name` on read (fallback to `actor` if agent or deleted human).
 - **When:** `started_at` and `last_edit_at` (RFC 3339 UTC); UI displays `last_edit_at` in local `YYYY-MM-DD HH:MM`, with hover tooltip showing session span (`started_at – last_edit_at`) and `edit_count`.
-- **Summary (`summary` jsonb):** Computed cleanly against the previous version's manifest (`v - 1`, or empty tree for `v1`):
+- **Summary (`summary` jsonb):** Computed once at seal time against the previous version's manifest (`v - 1`, or empty tree for `v1`):
   ```json
   {
     "title_changed": false,
@@ -288,8 +328,9 @@ Every content write to `doc_id` by `actor` at timestamp `now` acquires version l
     "sample_titles": ["Scope", "Data model"]
   }
   ```
+  - For an **open** version (`tree IS NULL`), `GET /versions` computes live summary counts against `v - 1` when `doc.items <= 2000`, else returns `{"live": true, "edit_count": L.edit_count}` so listing never scans a 20,000-item doc.
   - `sample_titles`: up to 2 titles of changed/added sections (truncated to 60 chars each) so the version list is scannable at a glance.
-  - Note: for `restore_doc` / `restore_section`, UI renders localized `"Restored whole document from v{n}"` / `"Restored section from v{n}"` alongside the counts.
+  - For `restore_doc` / `restore_section`, UI renders localized `"Restored document from v{v}"` / `"Restored section from v{v}"` alongside the counts.
 - **Named versions on top (`[Q2 A]`):** Optional `label` (`<= 120` chars, trimmed; e.g. `"Board review v1.0"`), displayed as a distinct pill on the version row and filterable via "Named only".
 
 ### 3.3 Deadlock-Free Lock Ordering Proof
@@ -298,16 +339,19 @@ Existing spec 113 lock order (`store/workspace_docs.go:113-171`, `workspace_docs
 - Structural ops: `wsDocAdvisory(doc, exclusive, seed=113)` -> `workspace_doc FOR UPDATE` -> `workspace_doc_item` rows.
 - Text edits (`DocItemUpdateField`): `wsDocAdvisory(doc, shared, seed=113)` -> one `workspace_doc_item` row (`WHERE doc_id = $1 AND id = $2 AND rev = $4`).
 
-With version recording added:
-1. **Structural ops & restores**: `lock(113, exclusive)` -> `workspace_doc FOR UPDATE` -> `workspace_doc_item` mutations -> `lock(205, exclusive)` -> `workspace_doc_item_snap` + `workspace_doc_version`.
-2. **Text edits (`DocItemUpdateFieldBy`)**: `lock(113, shared)` -> single-row `UPDATE workspace_doc_item` -> `lock(205, exclusive)` -> `workspace_doc_item_snap` + `workspace_doc_version`.
+With deferred-seal version recording, label sealing, and snap GC added:
+1. **Structural ops & restores**: `lock(113, exclusive)` -> `workspace_doc FOR UPDATE` -> `workspace_doc_item` mutations -> `lock(205, exclusive)` -> `workspace_doc_item_snap` + `workspace_doc_version`. (Pre-edit sealing for structural ops occurs under `lock(113, exclusive)` + `lock(205, exclusive)` before item mutations; both locks are held in the exact same `113 -> 205` order.)
+2. **Text edits (`DocItemUpdateField`)**: `lock(113, shared)` -> single-row `UPDATE workspace_doc_item` -> `lock(205, exclusive)` -> `workspace_doc_item_snap` (only on seal) + `workspace_doc_version`.
+3. **Label seal (`PATCH /versions/{v}` on an open version)**: `lock(113, shared)` -> `lock(205, exclusive)` -> read `workspace_doc_item` + upsert `item_snap` + seal `workspace_doc_version`. (On an already-closed version: `lock(205, exclusive)` -> `UPDATE workspace_doc_version SET label = ...`.)
+4. **Orphan snap GC**: `pg_try_advisory_xact_lock(205)` ONLY (non-blocking try; skips doc if busy; never touches `workspace_doc` or `workspace_doc_item`).
 
 **Why zero deadlocks are possible:**
-- A structural op (`113` exclusive) and a text edit (`113` shared) are mutually exclusive at lock `113` — they never execute concurrently on the same document.
-- Two concurrent text edits on the same doc both hold `113` shared. Each locks **at most one** `workspace_doc_item` row BEFORE acquiring `205` exclusive:
-  - If they target **different items** (`item A` vs `item B`), their row locks are disjoint, and both serialize cleanly at `205`. Under PostgreSQL `READ COMMITTED`, if opening a new version scans `workspace_doc_item` with plain `SELECT`, MVCC never blocks on row locks, and the second transaction sees the first's committed write after waiting at `205`.
-  - If they target the **same item** (`item A`), one acquires `item A`'s row lock, bumps `item.rev`, records the version at `205`, and commits; the second unblocks on `item A`, sees `rev` no longer matches (`0 rows updated` -> `412 ErrDocStale`), and rolls back without ever requesting `205`.
-- Therefore, no cycle exists in the wait-for graph. Proven empirically by the 8-writer concurrent Postgres test in §7.
+- Every path that takes both locks takes `113` BEFORE `205`; GC takes only `205` with non-blocking `try`.
+- Structural ops (`113` exclusive) never overlap text edits or label seals (`113` shared).
+- Two concurrent text edits both hold `113` shared and each locks **at most one** `workspace_doc_item` row before `205`:
+  - Disjoint items (`A` vs `B`): row locks are disjoint; both serialize at `205`. Under PostgreSQL `READ COMMITTED`, a seal's plain `SELECT` on `workspace_doc_item` never blocks on row locks, sees all committed prior writes plus `OLD` values for its own item (if sealing a prior editor's session), and commits cleanly.
+  - Same item (`A`): one updates `rev`, records at `205`, and commits; the second unblocks, sees `0 rows` (`412 ErrDocStale`), and rolls back without requesting `205`.
+- Proven empirically by the 8-writer concurrent Postgres test in §7 T2.
 
 ---
 
@@ -317,15 +361,15 @@ With version recording added:
 
 | surface | desktop (`>= 821 px`, `!stack.isMobile.value`) | phone (`<= 820 px`, `stack.isMobile.value`) |
 |---|---|---|
-| **Qto file tree right-click menu** (`QtoFileTree.vue:418-426`, `MENUS.doc`) | Includes `{ id: 'versions', icon: 'history', labelKey: 'ws_doctree.doc_menu.versions' }` ("Version control") between `rename` and `copy_link`. Clicking navigates to `/workspace/docs?doc=<id>&view=versions` (clearing `?repo=`). | **Not offered.** Omitted from `menuItems` whenever `drilling.value \|\| stack.isMobile.value`. |
-| **Document header menu** (`WorkspaceDocFileMenu.vue` / `-doc-file-items.ts`) | Includes `{ id: 'versions', icon: 'history', labelKey: 'ws_doctree.doc_menu.versions' }` when `desktop === true && view !== 'versions'`. | **Not offered.** `docFileItems(view, empty, { desktop: false })` omits it. |
+| **Qto file tree right-click menu** (`QtoFileTree.vue:418-426`, `MENUS.doc`) | Includes `{ id: 'versions', icon: 'history', labelKey: 'ws_doctree.doc_menu.versions' }` ("Version control") between `rename` and `copy_link`. Clicking navigates to `/workspace/docs?doc=<id>&view=versions` (clearing `?repo=`). | **Not offered.** `QtoFileTree.vue` imports `useMobileStack()` (added in `V5`) and omits `versions` from `menuItems` whenever `drilling.value \|\| stack.isMobile.value`. |
+| **Document header menu** (`WorkspaceDocFileMenu.vue` / `-doc-file-items.ts`) | `versions` is an **action** entry (placed alongside `print` / `export_pdf` / `export_md` / `background`, NOT a third radio in the Outline/Grid view group). Shown when `desktop === true && view !== 'versions'`. While `view === 'versions'`, `DocPageView` is `'versions'`, neither `view_doc` nor `view_grid` carries a `check` icon, and clicking either switches back to Outline or Grid. | **Not offered.** `docFileItems(view, empty, { desktop: false })` omits `versions`. |
 | **Direct URL on a phone** (e.g. a shared `/workspace/docs?doc=<id>&view=versions` link or window resized to `<= 820 px`) | Opens `WorkspaceDocVersions.vue` (lazy chunk). | **Does NOT load or render `WorkspaceDocVersions.vue`.** Renders a compact inline notice (`ws_doctree.versions.desktop_only`) with one button **Open document** (`?view=doc`). |
 
 ### 4.2 URL & navigation model
 
 - **URL:** `/workspace/docs?doc=<id>&view=versions[&from=<vA>&to=<vB>]` (respecting any `/<lang>/` prefix automatically via Vue Router).
 - **Why `?view=versions` instead of a new Nuxt page file:**
-  - Keeps `wui/src/pages/workspace/docs.vue` unchanged (0 new routes across 19 locales in `router.options.ts`, 0 B initial-chunk delta).
+  - Keeps `wui/src/pages/workspace/docs.vue` unchanged (0 new routes across 19 locales in `router.options.ts`, 0 B initial JS entry-chunk delta).
   - Automatically preserves `layouts/default.vue:378` (`docsTreePage`), `section-strip.mjs:35`, `topic-pane.mjs:110` (`routeLeavesTopic` closes the right topic pane), and `signed-out-redirect*.mjs`.
   - Keeps the collapsible left `QtoFileTree` visible on desktop so the user can jump directly to another document's Version Control via right-click or fold the tree to a strip for maximum side-by-side compare width.
 
@@ -382,7 +426,7 @@ With version recording added:
 
 ### 5.1 Non-destructive history invariant
 
-- **Restore never deletes or edits any existing version.** Every restore runs in one transaction under `wsDocAdvisory(doc, exclusive, 113)` + `workspace_doc FOR UPDATE`, bumps `workspace_doc.rev`, appends a `workspace_doc_rev_log` entry (`{"kind": "restore_doc"|"restore_section", "from_version": V, ...}`), seals any open session, and inserts a **new, immediately sealed** `workspace_doc_version` row (`version_no = prev + 1`, `restored_from_version = V`).
+- **Restore never deletes or edits any existing version.** Every restore runs in one transaction under `wsDocAdvisory(doc, exclusive, 113)` + `workspace_doc FOR UPDATE` + `lock(205, exclusive)`, bumps `workspace_doc.rev`, appends a `workspace_doc_rev_log` entry (`{"kind": "restore_doc"|"restore_section", "from_version": V, ...}`), seals any open session from the pre-restore state, and inserts a **new, immediately sealed** `workspace_doc_version` row (`version_no = prev + 1`, `restored_from_version = V`).
 - Undoing a restore is simply restoring the version immediately before it.
 
 ### 5.2 Whole-document restore (`scope: "doc"`)
@@ -393,41 +437,42 @@ Restores the document to match version `V` while preserving operational metadata
 - **Preserved (NEVER overwritten by restore):**
   - `workspace_doc.restricted_to_human` (security lock cannot be lifted by restoring an older version!)
   - `workspace_doc.namespace_id` and `workspace_doc_node` file-tree placement
-  - Live hidden root `attrs.topic_id` (linked discussion topic) and `attrs.assets` (asset registry)
+  - Live hidden root operational `attrs` keys from `docOperationalRootAttrs`: **`topic_id`**, **`assets`**, and **`goal`** (§2.2).
 - **Conflict-free SQL execution order (respects non-deferrable `ON DELETE RESTRICT` parent FK `0157:66-67` AND deferrable `sibling_ord` UNIQUE `0157:62-63`):**
   1. Check `len(V.tree) - 1 <= DocTreeMaxItems` (else `413 doc_too_large`).
   2. Check optimistic concurrency precondition `head_token` (§5.4; else `412 stale_rev`).
-  3. `SET CONSTRAINTS workspace_doc_item_sibling_ord DEFERRED`.
-  4. Park all currently live non-root items that also exist in `V` (`keep_ids`) directly under the hidden `root_id`: `UPDATE workspace_doc_item SET parent_id = $root WHERE doc_id = $1 AND parent_id IS NOT NULL AND id = ANY($keep_ids)`. Now zero surviving items point to any item scheduled for deletion.
-  5. Delete live non-root items not in `V` (`drop_ids`) **bottom-up by depth DESC** (computing depths of `drop_ids` via recursive CTE, deleting max depth down to 1 so `ON DELETE RESTRICT` never fires on a parent before its children).
-  6. Insert items present in `V` that do not exist in the live doc **top-down by depth ASC** (root's children first, then grandchildren), with their original `id` UUIDs from `V`, `rev = 1`, and snapshot `(title, body, attrs)`.
-  7. Update surviving items (`keep_ids`) to their target `(parent_id, ord, title, body, attrs)` from `V`, bumping `rev = rev + 1, updated_at = now()`.
-  8. Update hidden root `body` (merging live `topic_id` / `assets` back into root `attrs`) and `workspace_doc` (`title`, `description`).
-  9. Call `d.bump` (`workspace_doc.rev + 1` + `workspace_doc_rev_log` entry `{"kind": "restore_doc", "from_version": V, "items": n}`), seal any open version, and insert the new immediately-sealed `workspace_doc_version` (`kind = 'restore_doc'`, `restored_from_version = V`).
-  10. `COMMIT`: triggers deferred `workspace_doc_item_sibling_ord` and `workspace_doc_item_tree` checks, guaranteeing invariants I1–I6 hold atomically.
+  3. Acquire `lock(205, exclusive)`. If the latest version `L` is open (`closed_at IS NULL`), seal `L` from the live pre-restore `workspace_doc_item` before mutating any item.
+  4. `SET CONSTRAINTS workspace_doc_item_sibling_ord DEFERRED`.
+  5. Park all currently live non-root items that also exist in `V` (`keep_ids`) directly under the hidden `root_id`: `UPDATE workspace_doc_item SET parent_id = $root WHERE doc_id = $1 AND parent_id IS NOT NULL AND id = ANY($keep_ids)`. Now zero surviving items point to any item scheduled for deletion.
+  6. Delete live non-root items not in `V` (`drop_ids`) **bottom-up by depth DESC** (computing depths of `drop_ids` via recursive CTE, deleting max depth down to 1 so `ON DELETE RESTRICT` never fires on a parent before its children).
+  7. Insert items present in `V` that do not exist in the live doc **top-down by depth ASC** (root's children first, then grandchildren), with their original `id` UUIDs from `V`, `rev = 1`, and snapshot `(title, body, attrs)`.
+  8. Update surviving items (`keep_ids`) to their target `(parent_id, ord, title, body, attrs)` from `V`, bumping `rev = rev + 1, updated_at = now()`.
+  9. Update hidden root `body` (merging live `docOperationalRootAttrs` keys `topic_id`, `assets`, `goal` back into root `attrs`) and `workspace_doc` (`title`, `description`).
+  10. Call `d.bump` (`workspace_doc.rev + 1` + `workspace_doc_rev_log` entry `{"kind": "restore_doc", "from_version": V, "items": n}`), and insert the new immediately-sealed `workspace_doc_version` (`kind = 'restore_doc'`, `restored_from_version = V`, `tree = V.tree`).
+  11. `COMMIT`: triggers deferred `workspace_doc_item_sibling_ord` and `workspace_doc_item_tree` checks, guaranteeing invariants I1–I6 hold atomically.
 
 ### 5.3 Single-section restore (`scope: "section"`, `item_id`)
 
 | case | condition | behaviour |
 |---|---|---|
-| **1. Hidden root (preamble)** | `item_id == root_id` | Restores root `body` from `V`, preserving live `attrs.topic_id` and `attrs.assets`. Bumps `root.rev` and `workspace_doc.rev`; writes sealed `restore_section` version. |
-| **2. Live section** | `item_id` exists in both `V` and live doc | Updates `item_id`'s `title`, `body`, `attrs` to `V`'s snapshot (`rev = rev + 1`). Preserves current tree position so unrelated reordering done since `V` is not scrambled. Bumps `workspace_doc.rev`; writes sealed `restore_section` version. |
+| **1. Hidden root (preamble)** | `item_id == root_id` | Restores root `body` from `V`, preserving live `docOperationalRootAttrs` (`topic_id`, `assets`, `goal`). Bumps `root.rev` and `workspace_doc.rev`; seals any open session first, then writes sealed `restore_section` version. |
+| **2. Live section** | `item_id` exists in both `V` and live doc | Updates `item_id`'s `title`, `body`, `attrs` to `V`'s snapshot (`rev = rev + 1`). Preserves current tree position so unrelated reordering done since `V` is not scrambled. Bumps `workspace_doc.rev`; seals open session first, then writes sealed `restore_section` version. |
 | **3. Deleted section** | `item_id` existed in `V`, absent in live doc | Re-inserts `item_id` with its original UUID and content from `V`, **plus any descendants of `item_id` in `V` that are also absent in the live doc** (descendants that were moved elsewhere and still live are not duplicated). Placement: under `V`'s original `parent_id` at `min(V.ord, max_ord + 1)` (shifting following siblings `+1`), or if that parent was also deleted, under the nearest surviving ancestor in `V`'s chain (falling back to the hidden root at `max_ord + 1`) and returning `reattached_under: <parent_id>` so the UI notifies the user. |
 | **4. Section added after `V`** | `item_id` not present in `V` | Refused with `422 item_not_in_version`. (Deleting a newer section is done explicitly in the editor or via whole-doc restore, never hidden behind a "Restore" button.) |
 
 ### 5.4 Concurrent editor safety (`head_token`)
 
-- Because spec 113 text edits (`DocItemUpdateField`) bump `workspace_doc_item.rev` **without** bumping `workspace_doc.rev`, checking `workspace_doc.rev` alone would fail to detect a concurrent text-only edit made while a user was viewing the Version Control page!
+- Because spec 113 text edits (`DocItemUpdateField`) bump `workspace_doc_item.rev` **without** bumping `workspace_doc.rev`, checking `workspace_doc.rev` alone would fail to detect a concurrent text-only edit made while a user was viewing the Version Control page.
 - Therefore, `GET /versions` and `GET /versions/compare` return a `head_token` string: `"<doc.rev>:<latest_version_no>:<latest_edit_count>"`.
-- `POST /versions/{v}/restore` requires `head_token` (or `rev` + `head_token`; explicit no-precondition applies only when `head_token == ""` and `rev == 0`, matching `DocItemDeleteSubtree`).
-- Inside the exclusive doc lock, the store computes the live `head_token` and returns **`412 stale_rev`** if either `doc.rev` OR `(latest_version_no, latest_edit_count)` moved — protecting against **both** concurrent structural ops and concurrent text edits! The WUI shows the stale reload banner and never overwrites.
+- `POST /versions/{v}/restore` requires `head_token` (explicit no-precondition applies only when `head_token == ""` and `rev == 0`, matching `DocItemDeleteSubtree`).
+- Inside the exclusive doc lock (`113` + `205`), the store computes the live `head_token` and returns **`412 stale_rev`** if either `doc.rev` OR `(latest_version_no, latest_edit_count)` moved — protecting against **both** concurrent structural ops and concurrent text edits. The WUI shows the stale reload banner and never overwrites.
 
 ### 5.5 Permissions (`[Q3]`)
 
 - **List, view, compare (`GET`):** `rbac.DocsRead` + `DocHeadOf` (`human_lock` + future doc/namespace `read` ACL). Includes `demo_user` and workspace readers of `fs=repo`.
 - **Restore & name version (`POST .../restore`, `PATCH .../versions/{v}`):**
   - **[Q3 A] (recommended):** `rbac.DocsWrite` + `DocHeadOf` (+ future doc/namespace `edit` ACL); refused `403` for `demo_user`, refused `403 repo_docs_read_only` for non-operator writers on `fs=repo`.
-  - **[Q3 B]:** Requires workspace admin (`rbac.Admin` / `rbac.TenantSettings`) in addition to `rbac.DocsWrite`; regular editors can view and compare, only admins can restore.
+  - **[Q3 B]:** `rbac.TenantSettings` (`"tenant.settings"`, `api/internal/rbac/rbac.go:27` — the workspace-admin permission already used by `tenant_settings.go:130` and spec 202 `S1`) in addition to `rbac.DocsWrite`; regular editors can view and compare, only workspace admins/owners can restore.
 - **UI reflection:** Restore and Name buttons are hidden when the caller lacks the required permission or when viewing a read-only `fs=repo` document (and the hub enforces the rule independently).
 
 ---
@@ -442,7 +487,7 @@ Restores the document to match version `V` while preserving operational metadata
 | `GET /v1/workspace/doctree/{doc}/versions/{v}` | `?fs=workspace\|repo` | `DocsRead` | `{doc, version: VersionMeta, doc_title, doc_description, items: [docTreeItem]}` | `400`, `404`, `413 doc_too_large` |
 | `GET /v1/workspace/doctree/{doc}/versions/compare` | `?from=<vA>&to=<vB>&unchanged=0\|1&fs=...` | `DocsRead` | `{doc, head_token, from: VersionMeta, to: VersionMeta, doc_meta, preamble, stats, sections: [CompareSection]}` | `400 bad_query` (`from==to`, non-int), `404 not_found`, `413 doc_too_large` |
 | `POST /v1/workspace/doctree/{doc}/versions/{v}/restore` | `{scope: "doc"\|"section", item_id?, rev, head_token}` | `DocsWrite` (`[Q3]`) | `{rev, version_no, head_token, restored_from_version, scope, item_id?, reattached_under?}` | `400`, `403`, `404`, `412 stale_rev`, `413 doc_too_large`, `422 item_not_in_version` |
-| `PATCH /v1/workspace/doctree/{doc}/versions/{v}` (`[Q2 A]`) | `{label}` (`<= 120` chars; `""` clears) | `DocsWrite` | `{version_no, label, closed_at}` | `400 bad_request`, `403`, `404` |
+| `PATCH /v1/workspace/doctree/{doc}/versions/{v}` (`[Q2 A]`) | `{label}` (`<= 120` chars; `""` clears; takes `lock(113, shared)` + `lock(205, exclusive)` when sealing an open version, else `lock(205, exclusive)`) | `DocsWrite` | `{version_no, label, closed_at}` | `400 bad_request`, `403`, `404` |
 
 `VersionMeta` JSON fields:
 `{version_no, actor, actor_name, kind, label, started_at, last_edit_at, closed_at, is_open, edit_count, doc_title, summary, restored_from_version, restored_item_id}`.
@@ -461,17 +506,19 @@ Restores the document to match version `V` while preserving operational metadata
 | `wui/src/components/workspace-docs/WorkspaceDocVersions.vue` | Version Control page shell: sticky top bar, two-column layout, restore `UiConfirm`, stale-rev reload banner | Lazy via `defineAsyncComponent` |
 | `wui/src/components/workspace-docs/WorkspaceDocVersionList.vue` | Version timeline, Old/New radio columns, quick compare actions, named-only filter, pagination, label `UiDialog` | Lazy |
 | `wui/src/components/workspace-docs/WorkspaceDocVersionCompare.vue` | Side-by-side Old (left) vs New (right) compare canvas, doc title/preamble diff, collapsed unchanged bands, per-section diff cards & restore action | Lazy |
-| `wui/src/components/workspace-docs/-doc-file-items.ts` | Modified: accept `{ desktop?: boolean }`; add `versions` entry only when `desktop && view !== 'versions'` | Existing docs chunk |
-| `wui/src/components/workspace-docs/QtoFileTree.vue` | Modified: add `versions` entry to `MENUS.doc` only when `!drilling && !stack.isMobile`; emit `versions` | Existing docs chunk |
+| `wui/src/components/workspace-docs/-doc-file-items.ts` | Modified: `DocPageView = 'doc' \| 'grid' \| 'versions'`, accept `{ desktop?: boolean }`; add `versions` action entry only when `desktop && view !== 'versions'` | Existing docs chunk |
+| `wui/src/components/workspace-docs/QtoFileTree.vue` | Modified: import `useMobileStack`; add `versions` entry to `MENUS.doc` only when `!drilling && !stack.isMobile`; emit `versions` | Existing docs chunk |
 | `wui/src/components/workspace-docs/WorkspaceDocsLayout.vue` | Modified: handle `@versions` from `QtoFileTree` -> navigate `?doc=<id>&view=versions` | Existing docs chunk |
 | `wui/src/components/workspace-docs/WorkspaceDocsPage.vue` | Modified: `View = 'doc' \| 'grid' \| 'versions'`, async-import `WorkspaceDocVersions`, desktop-only notice on mobile | Existing docs chunk |
 | `wui/src/components/workspace-docs/-doctree-mock.ts` | Modified: mock version history, compare, restore, and stale-token handling for e2e tests | Existing lazy mock chunk |
 
 ### 6.3 Performance Budget
 
-- **First screen / initial JS entry chunk:** **0 B delta** (`pages/workspace/docs.vue` and `router.options.ts` untouched; verified by static-import unit test + `nuxt generate` 160 KB budget check).
-- **Normal `/workspace/docs` read/edit load:** **0 B delta** from `WorkspaceDocVersions.vue`, `WorkspaceDocVersionList.vue`, `WorkspaceDocVersionCompare.vue`, `doc-version-diff.mjs`, and `-doc-versions-api.ts` (loaded strictly on demand when `view === 'versions'` on desktop).
+- **Initial JS entry chunk (first screen):** **0 B delta** (`pages/workspace/docs.vue` and `router.options.ts` untouched; verified by static-import unit test + `nuxt generate` 160 KB budget check).
+- **Active-locale JSON chunk (`nuxt.config.ts:195`, loaded lazily per locale):** **+~60 keys (~3.5 KB raw / ~1.2 KB gzipped)** for the new `ws_doctree.versions.*` + `ws_doctree.doc_menu.versions` strings.
+- **Normal `/workspace/docs` read/edit JS load:** **0 B delta** from `WorkspaceDocVersions.vue`, `WorkspaceDocVersionList.vue`, `WorkspaceDocVersionCompare.vue`, `doc-version-diff.mjs`, and `-doc-versions-api.ts` (loaded strictly on demand when `view === 'versions'` on desktop).
 - **Phone load:** **0 B** — `WorkspaceDocVersions` is never mounted when `stack.isMobile.value === true`.
+- **Write-path latency (measured §2.3.1):** +1.85 ms / +104 B WAL on text edit and +3.51 ms / +2.2 KB WAL on structural op at 11,111 items (well inside spec 113's 50 ms ceiling).
 - **Compare API payload:** `unchanged=0` by default returns full text ONLY for changed/moved/added/deleted sections; unchanged sections return only `{item_id, status: "unchanged", outline, title}` so comparing two versions of a 410-section doc where 2 sections changed transfers ~5 KiB instead of 60+ KiB.
 
 ### 6.4 i18n Keys (all 19 locales, verified with `do_spl_lang_review_gct`)
@@ -493,16 +540,16 @@ Every build row ships with its red control proven before green:
 
 | # | test file | verifies | red control (must fail before fix / with planted bug) |
 |---|---|---|---|
-| **T1** | `orc/src/bash/tests/workspace-doc-versions-migration.tst.sh` | Migration DDL, composite tenant FKs, FORCE RLS (`tenant_scope`, `operator_scope`, `select_repo`, `human_lock`), immutability trigger on sealed versions (`closed_at IS NOT NULL`), runtime `REVOKE UPDATE` on `item_snap` & `REVOKE DELETE` on `version`, `ON DELETE CASCADE` | Dropping `human_lock` leaks a restricted doc's version to another human; removing immutability trigger permits mutating a closed version's `tree` |
-| **T2** | `api/internal/store/workspace_doc_versions_test.go` (Postgres) | Session grouping (same actor <= 10m folds; > 10m idle seals & opens; different actor seals & opens; restore seals & writes dedicated sealed version; lazy baseline on pre-existing doc; `DocLock`/topic/asset writes skip versioning); whole-doc restore & section restore (live, deleted with live parent, deleted with missing parent reattached, item not in version -> 422); I1–I6 invariants post-restore; operational root `attrs` + `restricted_to_human` preserved; 8-writer concurrent test (0 deadlocks, `lock_waits > 0`, latest version tree == live DB); stale `head_token` on concurrent text edit -> `412` | Disabling `head_token` edit_count check allows silent overwrite of a concurrent text edit (test fails); skipping lock 205 causes concurrent session corruption / unique violation |
-| **T3** | `api/internal/store/rls_test.go`, `crosstenant_test.go`, `system_tenant_test.go`, `channel_move_docs_postgres_test.go`, `channel_copy_apply_postgres_test.go`, `orc/src/bash/tests/spl-workspace-docs-purge.tst.sh` | Cross-tenant isolation (0 rows), `system` tenant read-only, channel move preserves versions + snaps, purge exports and cascades cleanly | Removing a table from `rlsTables` or `catalogue.go` turns the registry tests red |
-| **T4** | `api/internal/hub/wsdoc_versions_test.go` (Postgres) | All 5 HTTP routes: pagination, `compare` classification (`added`/`modified`/`deleted`/`moved`/`moved_and_modified`/`unchanged`, `unchanged=0` omits unchanged bodies), whole-doc & section restore, `412 stale_rev` after text edit, `403` for `demo_user` restore, `403 repo_docs_read_only` for `fs=repo` restore, `404` for restricted doc by other human/admin/agent, `413` above `DocTreeMaxItems`, `PATCH` label seals open version | Removing `docTreeHuman` or `DocsWrite` check lets a foreign human / `demo_user` succeed (test fails) |
-| **T5** | `wui/tests/unit/doc-version-diff.test.mjs`, `doc-file-items.test.mjs`, `doc-versions-chunk.test.mjs` | Line + word LCS diff accuracy, work-cap fallback, unchanged-band collapse, `docFileItems(..., { desktop: false })` omits `versions`, 0 static imports of `WorkspaceDocVersions` / `doc-version-diff` outside `defineAsyncComponent` | Adding a static import of `WorkspaceDocVersions.vue` in `WorkspaceDocsPage.vue` turns `doc-versions-chunk.test.mjs` red |
+| **T1** | `orc/src/bash/tests/workspace-doc-versions-migration.tst.sh` | Migration DDL, `workspace_doc_version_open_closed` CHECK (`closed_at IS NULL <=> tree IS NULL`), composite tenant FKs, FORCE RLS (`tenant_scope`, `operator_scope`, `select_repo`, `human_lock`), immutability trigger on sealed versions (`closed_at IS NOT NULL`), runtime `REVOKE UPDATE` on `item_snap` & `REVOKE DELETE` on `version`, `ON DELETE CASCADE` | Dropping `human_lock` leaks a restricted doc's version to another human; removing immutability trigger permits mutating a closed version's `tree` |
+| **T2** | `api/internal/store/workspace_doc_versions_test.go` (Postgres) | Session grouping (same actor <= 10m folds O(1) with `tree = NULL`; > 10m idle seals & opens; different actor seals & opens; restore seals & writes dedicated sealed version; lazy baseline on pre-existing doc uses `greatest(doc.updated_at, max(item.updated_at))`; `DocLock` and root `attrs` writes changing only `topic_id`/`assets`/`goal` skip versioning); whole-doc restore & section restore (live, deleted with live parent, deleted with missing parent reattached, item not in version -> 422); I1–I6 invariants post-restore; operational root `attrs` (`topic_id`, `assets`, `goal`) + `restricted_to_human` preserved; `PATCH` label sealing an open version races a fold cleanly (no 500); 8-writer concurrent test (0 deadlocks, `lock_waits > 0`, latest version tree == live DB); stale `head_token` on concurrent text edit -> `412`; **latest version tree == live DB after a text edit** | Disabling `DocItemUpdateField` recording makes "latest version == live after text edit" fail; disabling `head_token` edit_count check allows silent overwrite of a concurrent text edit (test fails); removing `goal` from `docOperationalRootAttrs` makes the goal-preservation test fail |
+| **T3** | `api/internal/store/rls_test.go`, `crosstenant_test.go`, `system_tenant_test.go`, `channel_move_docs_postgres_test.go`, `channel_copy_apply_postgres_test.go`, `api/internal/store/workspace_doc_versions_gc_test.go`, `orc/src/bash/tests/spl-workspace-docs-purge.tst.sh`, `orc/src/bash/tests/spl-doc-tree-repair.tst.sh` | Cross-tenant isolation (0 rows), `system` tenant read-only, channel move preserves versions + snaps, purge exports and cascades cleanly, `do_spl_doc_tree_repair` appends a sealed `repair` version matching post-repair live tree, lock-205-serialized orphan `item_snap` GC | Removing a table from `rlsTables` or `catalogue.go` turns registry tests red; planted GC race (writer reverting to > 1 h-old unreferenced snap racing GC with lock 205 skipped) produces a dangling `content_sha` (red), passes with lock 205 (green); skipping repair version leaves latest manifest != repaired tree (red) |
+| **T4** | `api/internal/hub/wsdoc_versions_test.go` (Postgres) | All 5 HTTP routes: pagination, `compare` classification (`added`/`modified`/`deleted`/`moved`/`moved_and_modified`/`unchanged`, `unchanged=0` omits unchanged bodies, comparing against live open session works), whole-doc & section restore, `412 stale_rev` after text edit, `403` for `demo_user` restore (and non-admin under `[Q3 B]`), `403 repo_docs_read_only` for `fs=repo` restore, `404` for restricted doc by other human/admin/agent, `413` above `DocTreeMaxItems`, `PATCH` label seals open version | Removing `docTreeHuman` or `DocsWrite` check lets a foreign human / `demo_user` succeed (test fails) |
+| **T5** | `wui/tests/unit/doc-version-diff.test.mjs`, `doc-file-items.test.mjs`, `doc-versions-chunk.test.mjs` | Line + word LCS diff accuracy, work-cap fallback, unchanged-band collapse, `docFileItems(..., { desktop: false })` omits `versions`, `view === 'versions'` unchecks `view_doc`/`view_grid`, 0 static imports of `WorkspaceDocVersions` / `doc-version-diff` outside `defineAsyncComponent` | Adding a static import of `WorkspaceDocVersions.vue` in `WorkspaceDocsPage.vue` turns `doc-versions-chunk.test.mjs` red |
 | **T6** | `wui/tests/e2e/qto-doc-versions.test.mjs` (Chrome, mock tenant) | Desktop (1280×800): right-click tree -> Version control; doc menu -> Version control; version list & Old/New radio pair (enforces old left, new right); side-by-side `<del>`/`<ins>` diff + Added/Deleted/Moved badges + expand unchanged; section restore & whole-doc restore create new versions and update doc; stale `head_token` shows reload banner. Phone (390×844): neither tree menu nor doc menu shows Version control; direct `?view=versions` shows desktop-only notice and never mounts `WorkspaceDocVersions`. | Showing `versions` in mobile menu or swapping left/right order turns the e2e red |
 
 ---
 
-## 8. Open Questions for the Owner (Poll-Ready)
+## 8. Open Questions for the Owner (Poll-Ready; posted in `t1 d32ecff8` msg `38f19445`)
 
 Only three policy questions remain; everything else is settled by section 0. First option of each is the recommendation.
 
@@ -524,6 +571,13 @@ Q3. Who may restore a document or section to an older version?
 
 ## 9. Version Log
 
-- **v0.1** (2026-12-11, `a-891`): initial draft on `origin/master` `7551983793` with read-only `prd` storage measurements, hybrid content-addressed schema, editing-session state machine, deadlock-free lock proof, Confluence-style desktop-only Version Control page design, conflict-free restore algorithm, API/WUI/i18n/test contracts, build lanes (`tasks.md`), and owner poll Q1–Q3.
+- **v0.1** (2026-12-11, `a-891`, `81fe03a32d`): initial draft on `origin/master` `7551983793` with read-only `prd` storage measurements, hybrid content-addressed schema, editing-session state machine, deadlock-free lock proof, Confluence-style desktop-only Version Control page design, conflict-free restore algorithm, API/WUI/i18n/test contracts, build lanes (`tasks.md`), and owner poll Q1–Q3.
+- **v0.2** (2026-12-11, `a-891`): folded cross-vendor Claude review `c-899` (`W1`–`W5`, `N1`–`N8`; msg `014db9ae`):
+  - **W1**: orphan `item_snap` GC acquires `pg_try_advisory_xact_lock(205)` per doc (skip if busy) + planted-race red control in `V4` (§2.5, §7 T3).
+  - **W2**: `DocItemUpdateField` itself records text edits in `V2` (via `DocActorOf(ctx)` -> `HumanOf(ctx)` -> `"hub"`, `V3` adds `WithDocActor` for agent/box ids), eliminating V2->V3 manifest drift while keeping `V2`/`V3` file-disjoint + T2 text-edit parity control (§3.1, §7 T2).
+  - **W3**: one canonical `docOperationalRootAttrs = {topic_id, assets, goal}` list covering `roadmap_goal_docs.go:216-220` across hash strip, session exemption, and restore merge + T2 goal test (§1.1, §2.2, §5.2, §5.3, §7 T2).
+  - **W4**: `orc/src/bash/run/spl-doc-tree-repair.func.sh` seals any open version and appends a sealed `repair` version inside its repair transaction (row `V4`); dropped unused `'import'` kind until an importer exists (§1.1, §2.2, §2.6, §3.1, §7 T3).
+  - **W5**: empirically benchmarked on `postgres:16-alpine` at 11,111 items (n = 5); rejected eager `jsonb_set` (65.1 ms) / full rebuild (274.5 ms) and adopted **deferred-seal** (`tree = NULL` while open, materialized once on seal: **7.97 ms text / 18.77 ms add-first**, within spec 113's 50 ms ceiling) + documented delta-row fallback (§2.1, §2.2, §2.3.1, §3.1, §6.3).
+  - **N1–N8**: `PATCH` label lock order `113 shared -> 205 exclusive` (§3.1, §3.3, §6.1); baseline `closed_at = greatest(doc.updated_at, max(item.updated_at))` (§2.4); co-editing alternating-version note (§3.1); active-locale chunk delta (~60 keys / ~1.2 KB gz) stated alongside 0 B initial JS delta (§6.3); `versions` clarified as action item in `-doc-file-items.ts` with radios unchecked when `view === 'versions'` (§4.1, §6.2); Q3 B pinned to `rbac.TenantSettings` (`rbac.go:27`, §5.5); restricted-doc GC leak trade-off stated (§2.5); `QtoFileTree.vue` `useMobileStack` import noted (§4.1, `V5`).
 
-<!-- version: 0.1.0 · updated: 2026-12-11 · last-edit: 2026-12-11T01:28:00Z -->
+<!-- version: 0.2.0 · updated: 2026-12-11 · last-edit: 2026-12-11T01:55:00Z -->

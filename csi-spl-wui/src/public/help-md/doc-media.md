@@ -112,6 +112,10 @@ The doc shows the drawing; the editor keeps the text. A block Graphviz
 cannot read shows **The diagram could not be drawn:**, the error and the
 text, so you can fix it. Print and Markdown export keep the text.
 
+On a phone one tap on a paragraph or a code block only reads it: the
+drawing stays. A double tap opens its text for editing. With a mouse a
+click edits at once.
+
 ## Not built yet
 
 - A file card shows no size: no answer of the hub carries it yet.

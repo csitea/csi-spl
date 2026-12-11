@@ -515,6 +515,20 @@ one such run waited 79 min behind a land gate. A test that sets its own
 `SPL_GATE_SLOT_DIR` still queues there; real gates queue as before. Test:
 `csi-spl-iac/src/bash/tests/gate-slot-test-sandbox.tst.sh`.
 
+Waiters are served in arrival order, with one exception: the land turn goes
+first (SPL-7731). A `do_spl_push_master` push to master runs both its own gate
+before the push (SPL-7697) and the hook with `SPL_GATE_SLOT_PRIO=land`; its tickets (`q-<seq>-land` in the slot dir) go
+ahead of every other waiting ticket and take the next free slot, land tickets
+keep arrival order among themselves, and every other waiter stays FIFO
+behind them. The mark counts only with that push's live token, so a hand
+pre-gate that sets the variable still queues in arrival order; a push to any
+other branch clears it. A slot already held is never taken back: the land
+waits for the first part to end. Before it, the lane holding the land SLOT
+queued its `orc-features` part 11th of 12 behind pre-gates of lanes that
+land later, and nothing landed for 2.5 h (2026-12-11, n=1). The waiting line
+reads `[land turn]` after the part. Test:
+`csi-spl-iac/src/bash/tests/gate-slot-land-prio.tst.sh`.
+
 <a id="ws-doc-2a614fe9-783d-4d85-bc3f-8d6843822bcf"></a>
 The land slot (SPL-7602) is the same idea one level up, across boxes: a lane
 whose `do_spl_push_master` push was refused twice by a moved master claims the

@@ -478,12 +478,14 @@ waited the 3600 s and run without a slot. Test:
 
 A short part takes no slot (SPL-7705): a slot part whose p50 run time in
 the box user's gate log (`~/.cache/csi-spl/pre-push.log`, its last
-`last_n` PASS or FAIL lines, at least `min_n` of them) is under
+`last_n` PASS lines of the run's tier, at least `min_n` of them; a FAIL
+may be a 0 s missing tool, and a full run is 6x..10x a fast one) is under
 `p50_s` runs at once, cnf `env.prepush.slot_skip` (p50_s 30, min_n 5,
 last_n 50; `PRE_PUSH_SLOT_SKIP_P50` wins, `0` = every slot part queues).
 It prints `pre-push: <part> takes no gate slot`, its PART line carries
 `slot=skip-p50`, and the suite it starts (`iac-cross` runs the iac
-`run-all-tests.sh`) takes no slot either. Measured before it on one box,
+`run-all-tests.sh`) takes no slot either; that suite's take ends the
+`skip` marker, so a heavy run it starts in turn queues again. Measured before it on one box,
 2026-12-01..12-11: `iac-cross` ran p50 5 s (n=1275) and waited 439970 s
 for a slot in all, more than any heavy part; it costs ~20 CPU-seconds a
 run (user 13.6 s + sys 6.9 s, n=3, load1 ~44 on 16 cpus). The heavy parts'

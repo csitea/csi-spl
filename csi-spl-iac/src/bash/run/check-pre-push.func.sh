@@ -445,6 +445,7 @@ _PP_SLOT_PARTS="api iac iac-cross orc orc-features wui wui-e2e lint-gosec"
 _pp_slot_take() {  # <part> <tree>; rc 3 = refused, no slot, do not run
   local rc=0
   _PP_SLOT_WAIT=0
+  _PP_SLOT_SKIP=""
   [[ -n "$1" && " ${PRE_PUSH_SLOT_PARTS-$_PP_SLOT_PARTS} " == *" $1 "* ]] || return 0
   _pp_slot_skip "$1" && return 0
   [[ -n "${_PP_SLOT_REFUSED:-}" ]] && return 3
@@ -465,15 +466,19 @@ _pp_slot_drop() {
   _PP_SLOT_SKIP=""
 }
 # A short part takes no slot (SPL-7705): a slot part whose p50 run time in
-# this box user's gate log (_PP_LOG, its last slot_skip.last_n PASS / FAIL
-# lines, at least slot_skip.min_n of them) is under slot_skip.p50_s runs at
-# once. Measured before it on one box, 2026-12-01..12-11: iac-cross ran p50
+# this box user's gate log (_PP_LOG, its last slot_skip.last_n PASS lines of
+# this run's tier, at least slot_skip.min_n of them) is under
+# slot_skip.p50_s runs at once. Only PASS counts: a FAIL may be a 0 s
+# missing tool or a syntax error, and 5 of them made wui read p50 0 s (R7
+# a-827 W1). Only the same tier counts: full runs 6x..10x longer (W2). Measured before it on one box, 2026-12-01..12-11: iac-cross ran p50
 # 5 s (n=1275) and waited 439970 s for a slot in all, more than any heavy
 # part; its CPU is ~20 s a run (user 13.6 + sys 6.9, n=3, load1 ~44 on 16
 # cpus). The cnf is env.prepush.slot_skip; PRE_PUSH_SLOT_SKIP_P50 wins, 0 =
 # every slot part queues. The PART line carries slot=skip-p50. It exports
 # SPL_GATE_SLOT_HELD=skip, so the suite the part starts (iac-cross runs the
 # iac run-all-tests.sh) does not queue inside it; _pp_slot_drop unsets it.
+# The first gate_slot_acquire under it consumes the marker (R7 a-827 N2),
+# so a heavy run that suite starts in turn still queues.
 _pp_slot_skip() {  # <part> -> rc 0 when it runs without a slot
   local k v max=0 min=5 last=50 p50 n
   [[ -z "${SPL_GATE_SLOT_HELD:-}" ]] || return 1  # an outer holder: no queue anyway
@@ -488,10 +493,10 @@ _pp_slot_skip() {  # <part> -> rc 0 when it runs without a slot
   export SPL_GATE_SLOT_HELD=skip
   echo "pre-push: $1 takes no gate slot: its p50 here is ${p50}s over its last $n runs, under ${max}s (cnf env.prepush.slot_skip.p50_s)"
 }
-_pp_part_p50() {  # <part> <last n> -> "<p50 s> <n>" of its PASS / FAIL lines in _PP_LOG
+_pp_part_p50() {  # <part> <last n> -> "<p50 s> <n>" of its PASS lines of this tier in _PP_LOG
   [[ -r "${_PP_LOG:-}" ]] || return 1
-  tail -n 20000 "$_PP_LOG" 2>/dev/null | awk -v p="$1" -v w="$2" '
-    $3 == "PART" && $4 == p && ($5 == "PASS" || $5 == "FAIL") && $6 ~ /^[0-9]+s$/ { a[n++ % w] = $6 + 0 }
+  tail -n 20000 "$_PP_LOG" 2>/dev/null | awk -v p="$1" -v w="$2" -v tier="tier=${_PP_TIER:-fast}" '
+    $3 == "PART" && $4 == p && $5 == "PASS" && $6 ~ /^[0-9]+s$/ && (" " $0 " ") ~ (" " tier " ") { a[n++ % w] = $6 + 0 }
     END { m = n < w ? n : w; for (i = 0; i < m; i++) print a[i] }' \
     | sort -n | awk '{ v[NR] = $1 } END { if (NR) print v[int((NR + 1) / 2)], NR }'
 }
@@ -1680,6 +1685,7 @@ _pp_interrupted() {  # <INT|TERM|HUP> <rc> <tree>
       echo "PART $p INTERRUPTED (signal $sig)"
       _pp_verdict "$p" INTERRUPTED "$((SECONDS - _PP_CUR_T0))" "signal=$sig"
       _pp_record "$(_pp_label "$p") (INTERRUPTED: signal $sig)" "INTR" "$((SECONDS - _PP_CUR_T0))"
+      _PP_SLOT_SKIP=""  # its slot=skip-p50 is not the later lines'
     elif [[ -n "$seen" ]]; then
       echo "PART $p SKIP-interrupted (signal $sig)"
       _pp_verdict "$p" SKIP-interrupted 0 "signal=$sig"

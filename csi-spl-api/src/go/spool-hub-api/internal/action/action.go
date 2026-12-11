@@ -69,6 +69,9 @@ type SendArgs struct {
 	// ref_task_id, never in the envelope, and the hub keeps it only when the
 	// sender may read the topic.
 	Ref string
+	// ReplyTo is the msg_id this post replies to (spec 182 v0.19 section 11,
+	// `spool send --reply-to`). Hub mode only: rides on the send frame as reply_to.
+	ReplyTo string
 	// Answers makes the send the answer to that message (spec 068 4.2,
 	// `spool send --answers <msg_id> [--if-gen <n>]`), from the seat that
 	// holds it on responsible_gen IfGen. Hub mode only, never queued: the hub
@@ -168,8 +171,8 @@ func checkRecordOf(cfg *config.Config, in SendArgs) error {
 		return fmt.Errorf("--record-of needs hub mode ($SPOOL_HUB_URL)")
 	case !refRe.MatchString(in.RecordOf):
 		return fmt.Errorf("--record-of must be the msg_id (a uuid) of the delivered message, got %q", in.RecordOf)
-	case in.ToBox != "" || in.Channel != "" || in.Answers != "" || in.TypedBy != "" || in.Ref != "":
-		return fmt.Errorf("--record-of records a message of this box: no --to-box, --channel, --answers, --typed-by or --ref")
+	case in.ToBox != "" || in.Channel != "" || in.Answers != "" || in.TypedBy != "" || in.Ref != "" || in.ReplyTo != "":
+		return fmt.Errorf("--record-of records a message of this box: no --to-box, --channel, --answers, --typed-by, --ref or --reply-to")
 	case len(in.FileIDs)+len(in.FileRefs)+len(in.DirBlobs)+len(in.DirRefs)+len(in.PutFiles) > 0:
 		return fmt.Errorf("--record-of carries no attachments")
 	}
@@ -226,6 +229,9 @@ func checkSend(cfg *config.Config, in *SendArgs) error {
 	if err := checkRef(cfg, *in); err != nil {
 		return err
 	}
+	if err := checkReplyTo(cfg, *in); err != nil {
+		return err
+	}
 	return checkFiller(in)
 }
 
@@ -244,6 +250,23 @@ func checkRef(cfg *config.Config, in SendArgs) error {
 		return fmt.Errorf("--ref names the topic a DM is about: drop --channel and reply in the topic with --task")
 	case in.Answers != "":
 		return fmt.Errorf("--ref names the topic a DM is about: drop --answers")
+	}
+	return nil
+}
+
+// checkReplyTo refuses a malformed --reply-to (spec 182 v0.19 section 11).
+func checkReplyTo(cfg *config.Config, in SendArgs) error {
+	switch {
+	case in.ReplyTo == "":
+		return nil
+	case cfg.HubURL == "":
+		return fmt.Errorf("--reply-to needs hub mode ($SPOOL_HUB_URL)")
+	case !refRe.MatchString(in.ReplyTo):
+		return fmt.Errorf("--reply-to must be a message uuid (msg_id), got %q", in.ReplyTo)
+	case in.Channel != "":
+		return fmt.Errorf("--reply-to replies to a message in a topic: drop --channel and use --task")
+	case in.Answers != "":
+		return fmt.Errorf("--reply-to cannot be combined with --answers")
 	}
 	return nil
 }
@@ -363,7 +386,7 @@ func sendHub(ctx context.Context, cfg *config.Config, in SendArgs, atts []msg.At
 	case in.Channel != "":
 		d, err = hc.SendChannelTyped(ctx, m, in.Channel, in.TypedBy)
 	default:
-		d, err = hc.SendMessageClaims(ctx, m, in.ToBox, hubclient.Claims{TypedBy: in.TypedBy, RefTaskID: in.Ref})
+		d, err = hc.SendMessageClaims(ctx, m, in.ToBox, hubclient.Claims{TypedBy: in.TypedBy, RefTaskID: in.Ref, ReplyTo: in.ReplyTo})
 	}
 	if err != nil {
 		return SendResult{}, err

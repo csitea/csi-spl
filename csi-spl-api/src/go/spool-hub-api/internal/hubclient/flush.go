@@ -287,13 +287,16 @@ const typedBySuffix = ".typed_by"
 // refTaskSuffix is typedBySuffix for the ref_task_id claim (spec 067 3.3).
 const refTaskSuffix = ".ref_task_id"
 
+// replyToSuffix is typedBySuffix for the reply_to claim (spec 182 v0.19).
+const replyToSuffix = ".reply_to"
+
 // reroutedSuffix marks a pending envelope that is already the one re-route of a
 // post to a moved topic (spec 169 T7b): it holds the workspace the post was
 // refused in. Never on the frame: it only stops a second hop.
 const reroutedSuffix = ".rerouted"
 
 // claimSuffixes are the claim files a pending envelope may carry.
-var claimSuffixes = []string{typedBySuffix, refTaskSuffix, reroutedSuffix}
+var claimSuffixes = []string{typedBySuffix, refTaskSuffix, replyToSuffix, reroutedSuffix}
 
 // removePending drops a delivered pending envelope and its claim files.
 func removePending(pending string) {
@@ -315,7 +318,7 @@ func pendingClaims(pending string) Claims {
 		}
 		return strings.TrimSpace(string(b))
 	}
-	return Claims{TypedBy: read(typedBySuffix), RefTaskID: read(refTaskSuffix), Rerouted: read(reroutedSuffix)}
+	return Claims{TypedBy: read(typedBySuffix), RefTaskID: read(refTaskSuffix), ReplyTo: read(replyToSuffix), Rerouted: read(reroutedSuffix)}
 }
 
 func (c *Client) pendingDir() string  { return filepath.Join(c.Cfg.HubDir(), "pending") }
@@ -333,7 +336,7 @@ func (c *Client) writePending(m *msg.Message, env *wire.Envelope, cl Claims) (st
 	}
 	stamp := strings.NewReplacer("-", "", ":", "").Replace(m.TS)
 	p := filepath.Join(c.pendingDir(), stamp+"--"+m.MsgID+".json")
-	for sfx, v := range map[string]string{typedBySuffix: cl.TypedBy, refTaskSuffix: cl.RefTaskID, reroutedSuffix: cl.Rerouted} {
+	for sfx, v := range map[string]string{typedBySuffix: cl.TypedBy, refTaskSuffix: cl.RefTaskID, replyToSuffix: cl.ReplyTo, reroutedSuffix: cl.Rerouted} {
 		if v == "" {
 			continue
 		}

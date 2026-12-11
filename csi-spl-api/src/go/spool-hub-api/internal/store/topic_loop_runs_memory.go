@@ -48,6 +48,37 @@ func (s *Memory) AddTopicLoopRun(_ context.Context, tenant string, r TopicLoopRu
 	return row, nil
 }
 
+// FindRunningTopicLoopRun implements TopicLoopRunStore.
+func (s *Memory) FindRunningTopicLoopRun(_ context.Context, tenant, taskID, promptMsgID, agentID string) (TopicLoopRun, bool, error) {
+	if err := checkTenant(tenant); err != nil {
+		return TopicLoopRun{}, false, err
+	}
+	if !isUUID(taskID) || !isUUID(promptMsgID) || agentID == "" {
+		return TopicLoopRun{}, false, nil
+	}
+	tid, pid := strings.ToLower(taskID), strings.ToLower(promptMsgID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	runs := s.topicLoopRunsLocked()
+	r, ok := runs[[2]string{tenant, pid}]
+	if !ok || r.TaskID != tid || r.PromptMsgID != pid || r.AgentID != agentID || r.Outcome != LoopRunRunning {
+		return TopicLoopRun{}, false, nil
+	}
+	l, hasLoop := s.topicLoopsLocked()[[2]string{tenant, r.LoopID}]
+	if !hasLoop || !l.Silent {
+		return TopicLoopRun{}, false, nil
+	}
+	for k, other := range runs {
+		if k[0] != tenant || other.LoopID != r.LoopID || other.Outcome != LoopRunRunning {
+			continue
+		}
+		if other.StartedAt.After(r.StartedAt) || (other.StartedAt.Equal(r.StartedAt) && other.RunID > r.RunID) {
+			return TopicLoopRun{}, false, nil
+		}
+	}
+	return r, true, nil
+}
+
 // FinishTopicLoopRun implements TopicLoopRunStore.
 func (s *Memory) FinishTopicLoopRun(_ context.Context, tenant string, f TopicLoopRunFinish) (TopicLoopRun, bool, error) {
 	nf, err := normTopicLoopRunFinish(tenant, f)
@@ -62,6 +93,9 @@ func (s *Memory) FinishTopicLoopRun(_ context.Context, tenant string, f TopicLoo
 	found := false
 	for k, r := range runs {
 		if k[0] != tenant || r.LoopID != nf.LoopID || r.AgentID != nf.AgentID || r.Outcome != LoopRunRunning {
+			continue
+		}
+		if nf.RunID != "" && r.RunID != nf.RunID {
 			continue
 		}
 		if !found || r.StartedAt.After(best.StartedAt) || (r.StartedAt.Equal(best.StartedAt) && r.RunID > best.RunID) {

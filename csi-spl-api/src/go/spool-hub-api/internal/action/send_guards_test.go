@@ -99,3 +99,26 @@ func TestSendGuardCheckAnswers(t *testing.T) {
 		})
 	}
 }
+
+func TestSendGuardCheckReplyTo(t *testing.T) {
+	cases := []struct {
+		name string
+		hub  string
+		in   SendArgs
+		want string
+	}{
+		{"no reply_to", "", SendArgs{}, ""},
+		{"local mode", "", SendArgs{ReplyTo: sgUUID}, "--reply-to needs hub mode ($SPOOL_HUB_URL)"},
+		{"not a uuid", sgHub, SendArgs{ReplyTo: "msg-1"}, `--reply-to must be a message uuid (msg_id), got "msg-1"`},
+		{"channel post", sgHub, SendArgs{ReplyTo: sgUUID, Channel: "ops"}, "--reply-to replies to a message in a topic: drop --channel and use --task"},
+		{"answer", sgHub, SendArgs{ReplyTo: sgUUID, Answers: sgUUID}, "--reply-to cannot be combined with --answers"},
+		{"valid", sgHub, SendArgs{ReplyTo: sgUUID, TaskID: sgUUID, To: "ALL-0"}, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := sgErr(checkReplyTo(sgCfg(c.hub), c.in)); got != c.want {
+				t.Errorf("checkReplyTo = %q, want %q", got, c.want)
+			}
+		})
+	}
+}

@@ -22,7 +22,9 @@ import (
 // prompt is revealed (messages.loop_id -> NULL + fanoutWUI) and the blocker
 // reply is stored visibly as usual (one post each).
 
-const topicLoopSilentHint = "Silent loop: reply as usual (your reply stays hidden unless it fails); send kind blocker on error so both this prompt and your reply are shown in the topic."
+func topicLoopSilentHint(promptMsgID string) string {
+	return "Silent loop: pass --reply-to " + promptMsgID + " on your reply (normal kind stays hidden; kind blocker reveals both this prompt and your reply in the topic)."
+}
 
 // loopRunStore returns the store's TopicLoopRunStore, or nil when unsupported.
 func (s *Server) loopRunStore() store.TopicLoopRunStore {
@@ -45,80 +47,99 @@ func (s *Server) loopSilentRecordStart(ctx context.Context, l store.TopicLoop, m
 	}
 }
 
-// silentReplyMatch holds the silent loops awaiting a seat's incoming reply.
+// loopSilentRecordNoTarget records a skipped silent fire when no announced
+// target seat is available (spec 182 v0.19 section 11, W4).
+func (s *Server) loopSilentRecordNoTarget(ctx context.Context, l store.TopicLoop, ev loopEvent, now time.Time) {
+	rs := s.loopRunStore()
+	if rs == nil {
+		return
+	}
+	c := s.loopCause(ctx, l, ev, now)
+	runID := loopPromptID(l, c)
+	r := store.TopicLoopRun{
+		RunID: runID, LoopID: l.LoopID, TaskID: l.TaskID,
+		StartedAt: now, FinishedAt: now, Outcome: store.LoopRunNoTarget, PromptText: l.Prompt,
+	}
+	if _, err := rs.AddTopicLoopRun(ctx, l.TenantID, r); err != nil {
+		s.o.Log.Error().Err(err).Str("loop_id", l.LoopID).Str("run_id", runID).Msg("topic loop: no_target run not recorded")
+	}
+}
+
+// silentReplyMatch holds the silent run answered by a seat's incoming reply.
 type silentReplyMatch struct {
-	loops  []store.TopicLoop
+	run    store.TopicLoopRun
 	failed bool
 }
 
+// silentReplyTarget returns the message id f replies to (reply_to, else turn_id).
+func silentReplyTarget(f wire.Frame) string {
+	if id := strings.ToLower(strings.TrimSpace(f.ReplyTo)); id != "" {
+		return id
+	}
+	return strings.ToLower(strings.TrimSpace(f.TurnID))
+}
+
 // topicLoopSilentPrepare inspects an incoming box send BEFORE commitRowTyped
-// (read-only; zero store probes when the tenant has no on loops). When the
-// reply answers an active silent loop and is NOT kind blocker, ctx is tagged
-// with withLoopID so commitRowTyped stores it hidden.
-func (s *Server) topicLoopSilentPrepare(ctx context.Context, tenant string, env *wire.Envelope, m *msg.Message) (context.Context, silentReplyMatch) {
-	ls := s.loopStore()
-	if ls == nil || !isAgentReply(env, m) || !uuidRe.MatchString(m.TaskID) || !s.topicLoopsMaybe(ctx, ls, tenant) {
+// (read-only; zero store probes when reply_to/turn_id is empty or the tenant
+// has no loops). Matches ONLY when reply_to equals the prompt_msg_id of the
+// newest running run of a silent loop for m.From on m.TaskID (even past the
+// 30 min await window: spec 182 v0.19 W2/W3/N1). Unrelated posts stay visible.
+func (s *Server) topicLoopSilentPrepare(ctx context.Context, tenant string, f wire.Frame, env *wire.Envelope, m *msg.Message) (context.Context, silentReplyMatch) {
+	ls, rs := s.loopStore(), s.loopRunStore()
+	replyTo := silentReplyTarget(f)
+	if ls == nil || rs == nil || !isAgentReply(env, m) || !uuidRe.MatchString(m.TaskID) || !uuidRe.MatchString(replyTo) || !s.topicLoopsMaybe(ctx, ls, tenant) {
 		return ctx, silentReplyMatch{}
 	}
-	loops, err := ls.TopicLoopsOn(ctx, tenant, m.TaskID)
+	run, ok, err := rs.FindRunningTopicLoopRun(ctx, tenant, m.TaskID, replyTo, m.From)
 	if err != nil {
-		s.o.Log.Error().Err(err).Str("tenant", tenant).Str("task_id", m.TaskID).Msg("topic loop: silent prepare read")
+		s.o.Log.Error().Err(err).Str("tenant", tenant).Str("task_id", m.TaskID).Str("reply_to", replyTo).Msg("topic loop: silent prepare read")
 		return ctx, silentReplyMatch{}
 	}
-	now := s.o.Now()
-	var matched []store.TopicLoop
-	for _, l := range loops {
-		if l.Silent && l.Awaiting == m.From && now.Before(l.AwaitUntil) {
-			matched = append(matched, l)
-		}
-	}
-	if len(matched) == 0 {
+	if !ok {
 		return ctx, silentReplyMatch{}
 	}
 	failed := m.Kind == blockerKind
 	if !failed {
-		ctx = withLoopID(ctx, matched[0].LoopID)
+		ctx = withLoopID(ctx, run.LoopID)
 	}
-	return ctx, silentReplyMatch{loops: matched, failed: failed}
+	return ctx, silentReplyMatch{run: run, failed: failed}
 }
 
 // topicLoopSilentFinish runs after commitRowTyped inserts the seat's reply.
 // On ok (non-blocker): marks the run ok, clears awaiting, and returns true so
 // boxSendStored skips firing any loop on the hidden reply.
-// On failed (blocker): reveals each matched run's stored prompt, marks the run
-// failed (shown=true), and returns false so boxSendStored runs loopAwaited
-// (Q10 A + N4 B) and lets non-after_agent_reply triggers (e.g. blocker_posted) see it.
+// On failed (blocker): reveals the run's stored prompt, marks the run failed
+// (shown=true), and returns false so boxSendStored runs loopAwaited (Q10 A +
+// N4 B) and lets non-after_agent_reply triggers (e.g. blocker_posted) see it.
 func (s *Server) topicLoopSilentFinish(ctx context.Context, tenant string, sm silentReplyMatch, m *msg.Message) bool {
-	if len(sm.loops) == 0 {
+	if sm.run.RunID == "" {
 		return false
 	}
 	now := s.o.Now().UTC()
-	for _, l := range sm.loops {
-		s.finishOneSilentRun(ctx, l, sm.failed, m, now)
-	}
+	s.finishOneSilentRun(ctx, sm.run, sm.failed, m, now)
 	return !sm.failed
 }
 
-func (s *Server) finishOneSilentRun(ctx context.Context, l store.TopicLoop, failed bool, m *msg.Message, now time.Time) {
+func (s *Server) finishOneSilentRun(ctx context.Context, target store.TopicLoopRun, failed bool, m *msg.Message, now time.Time) {
 	outcome := store.LoopRunOK
 	if failed {
 		outcome = store.LoopRunFailed
 	}
 	if rs := s.loopRunStore(); rs != nil {
 		f := store.TopicLoopRunFinish{
-			LoopID: l.LoopID, AgentID: m.From, Outcome: outcome, Shown: failed,
+			RunID: target.RunID, LoopID: target.LoopID, AgentID: m.From, Outcome: outcome, Shown: failed,
 			ReplyMsgID: m.MsgID, ReplyText: m.Body, At: now,
 		}
-		run, ok, err := rs.FinishTopicLoopRun(ctx, l.TenantID, f)
+		run, ok, err := rs.FinishTopicLoopRun(ctx, target.TenantID, f)
 		if err != nil {
-			s.o.Log.Error().Err(err).Str("loop_id", l.LoopID).Msg("topic loop: silent run not finished")
+			s.o.Log.Error().Err(err).Str("loop_id", target.LoopID).Str("run_id", target.RunID).Msg("topic loop: silent run not finished")
 		} else if failed && ok && run.PromptMsgID != "" {
-			s.revealSilentPrompt(ctx, rs, l.TenantID, l.LoopID, run.PromptMsgID)
+			s.revealSilentPrompt(ctx, rs, target.TenantID, target.LoopID, run.PromptMsgID)
 		}
 	}
 	if ls := s.loopStore(); !failed && ls != nil {
-		if err := ls.SetTopicLoopAwaiting(ctx, l.TenantID, l.LoopID, "", time.Time{}); err != nil {
-			s.o.Log.Error().Err(err).Str("loop_id", l.LoopID).Msg("topic loop: silent awaiting not cleared")
+		if err := ls.SetTopicLoopAwaiting(ctx, target.TenantID, target.LoopID, "", time.Time{}); err != nil {
+			s.o.Log.Error().Err(err).Str("loop_id", target.LoopID).Msg("topic loop: silent awaiting not cleared")
 		}
 	}
 }
@@ -142,16 +163,18 @@ func (s *Server) loopRunJSON(r store.TopicLoopRun, now time.Time) map[string]any
 		outcome = "no_reply"
 	}
 	out := map[string]any{
-		"run_id":        r.RunID,
-		"loop_id":       r.LoopID,
-		"task_id":       r.TaskID,
-		"agent_id":      r.AgentID,
-		"prompt_msg_id": r.PromptMsgID,
-		"started_at":    rfc(r.StartedAt),
-		"outcome":       outcome,
-		"shown":         r.Shown,
-		"prompt_text":   r.PromptText,
-		"reply_text":    r.ReplyText,
+		"run_id":      r.RunID,
+		"loop_id":     r.LoopID,
+		"task_id":     r.TaskID,
+		"agent_id":    r.AgentID,
+		"started_at":  rfc(r.StartedAt),
+		"outcome":     outcome,
+		"shown":       r.Shown,
+		"prompt_text": r.PromptText,
+		"reply_text":  r.ReplyText,
+	}
+	if r.PromptMsgID != "" {
+		out["prompt_msg_id"] = r.PromptMsgID
 	}
 	if r.ReplyMsgID != "" {
 		out["reply_msg_id"] = r.ReplyMsgID

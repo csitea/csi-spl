@@ -1188,7 +1188,8 @@
       "run_outcome_ok": "Korras",
       "run_outcome_failed": "Ebaõnnestus",
       "run_outcome_running": "Töötab",
-      "run_outcome_no_reply": "Vastus puudub"
+      "run_outcome_no_reply": "Vastus puudub",
+      "run_outcome_no_target": "Ühtegi agenti pole võrgus"
     }
   },
   "topic": {

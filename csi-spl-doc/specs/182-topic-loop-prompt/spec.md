@@ -2302,7 +2302,7 @@ is.
    keyboard at 390 x 844 and 360 x 780; no entry for a viewer who may not
    change loops; the desktop unchanged at 1440 px).
 
-## 11. Silent loops (v0.18, SPL-7654)
+## 11. Silent loops (v0.18–v0.19, SPL-7654)
 
 ### 11.0 The owner's words (HUM-10, t1 #spool-hub-ui, topic `10cc6d04`)
 
@@ -2337,67 +2337,108 @@ is.
    `GET /v1/topics/{task_id}/loops` answers `may_edit: false`. A demo
    visitor who can read the topic may read `GET .../loops` and
    `GET .../loops/{loop_id}/runs` to inspect the loop and its last runs.
+5. **Reader scope of Last runs (v0.19 N2).** `GET .../loops/{loop_id}/runs`
+   shares `priorityDoor` (`canReadTopic`). In a channel topic, replies stored
+   with `task_id = <topic>` inherit the topic's channel (`storedChannel`), so
+   every reader of the channel topic already shares read access to topic
+   replies; in a DM topic (`channel IS NULL`), `priorityDoor` restricts reads
+   to the DM's participants.
 
 ### 11.2 What "the run fails" means (and why)
 
-A silent run **fails** when the awaited target seat's reply in the topic
-within `awaiting_until` (30 minutes, `topicLoopAwait`) carries
-**`kind == "blocker"`** (`blockerKind`), measured directly on the verified
-v:1 `msg.Message` in `onSend` before `commitRowTyped`.
+A silent run **fails** when the target seat's matched reply to that run's
+prompt carries **`kind == "blocker"`** (`blockerKind`), measured directly on
+the verified v:1 `msg.Message` in `onSend` before `commitRowTyped`.
 
 | candidate | verdict | rationale |
 |---|---|---|
-| **Reply `kind == "blocker"`** | **Picked** | `kind` is a schema-validated v:1 enum (`msg.ValidKind`), parsed before storage. It never breaks on prose paraphrase, markdown formatting, non-English replies, or healthy replies mentioning "no errors". Every agent in the fleet already uses `--kind blocker` / `DESK_KIND=blocker` to report errors that need human attention, so no new v:1 field or CLI flag is required (Developer Guide 2.11.1). When firing a silent loop, the hub prepends an explicit one-line instruction after the unchanged `Loop prompt (background; ` mark telling the seat to reply normally on success (kept hidden) and send `kind: blocker` on error (revealing both prompt and reply). |
+| **Reply `kind == "blocker"`** | **Picked** | `kind` is a schema-validated v:1 enum (`msg.ValidKind`), parsed before storage. It never breaks on prose paraphrase, markdown formatting, non-English replies, or healthy replies mentioning "no errors". Every agent in the fleet already uses `--kind blocker` / `DESK_KIND=blocker` to report errors that need human attention, so no new v:1 field is required (Developer Guide 2.11.1). When firing a silent loop, the hub prepends an explicit one-line instruction after the unchanged `Loop prompt (background; ` mark telling the seat to pass `--reply-to <prompt_msg_id>` (normal kind stays hidden; `kind: blocker` reveals both prompt and reply). |
 | Fixed prose error marker in the body | Rejected | Brittle across LLM wording, translations, and false positives when a healthy status check quotes the marker (e.g. "0 occurrences of `LOOP_ERROR`"). |
-| No reply within the 30-minute window as a visible topic post | Rejected | There is no seat reply to show ("show the scheduled prompt and the reply of the ai agent", one post each), and a temporarily offline box would flood the topic on every tick. Instead, a silent run that receives no reply before `started_at + 30 min` is reported as `no_reply` in the last-runs view without posting into the topic. |
+| No reply within the 30-minute window as a visible topic post | Rejected | There is no seat reply to show ("show the scheduled prompt and the reply of the ai agent", one post each), and a temporarily offline box would flood the topic on every tick. Instead, a silent run that receives no reply before `started_at + 30 min` is reported as `no_reply` in the last-runs view without posting into the topic; if the seat later replies to that newest running run, it still finishes cleanly (11.3 step 3). |
 
-### 11.3 Where a silent run's prompt and reply live
+### 11.3 Where a silent run's prompt and reply live (v0.19 W1–W4, N1–N3)
 
-1. **On fire (`loopSend`).** When `l.Silent` is `true`, the hub stores the
-   prompt message `M_prompt` with `messages.loop_id = l.LoopID` as before
-   (hidden in all nine places of section 5.2) and inserts one row in
-   `topic_loop_runs` (`run_id = prompt_msg_id`, `outcome = 'running'`,
-   `shown = false`, `started_at = now`, `agent_id = tg.agent`,
-   `prompt_text` truncated to 2000 runes).
-2. **On success (`m.Kind != "blocker"`).** In `onSend` (`ws.go`), before
-   `commitRowTyped`, `topicLoopSilentPrepare` (read-only; 0 store probes on
-   workspaces without `on` loops via `topicLoopsMaybe`) matches the seat's
-   reply against any active silent loop on the topic awaiting `m.From`
-   before `awaiting_until`.
-   - `ctx` is tagged with `withLoopID(ctx, l.LoopID)`, so `commitRowTyped`
-     stores the seat's reply in `messages` with `loop_id = l.LoopID`.
-   - Because `loop_id IS NOT NULL`, **every one of section 5.2's nine
-     places hides it automatically**: no `fanoutWUI` frame, excluded from
-     `ViewTopic` / `ViewTopics` / search, `topic_heads`, `ViewChannelStats`
-     (zero unread increment and no newest-message change), `ViewChanges`,
-     `TopicExportRows`, fallback responder, unanswered sweep, and auto-take.
+1. **On fire (`loopSend`).**
+   - When `l.Silent` is `true` and `loopTarget` finds an announced target seat
+     `tg.agent`, the hub stores the prompt message `M_prompt` with
+     `messages.loop_id = l.LoopID` as before (hidden in all nine places of
+     section 5.2, plus Flow writes/keys and channel/tail fan-out below) and
+     inserts one row in `topic_loop_runs` (`run_id = prompt_msg_id`,
+     `outcome = 'running'`, `shown = false`, `started_at = now`,
+     `agent_id = tg.agent`, `prompt_text` truncated to 2000 runes).
+   - **Seat gone (`no_target`, v0.19 W4).** When `l.Silent` is `true` and
+     `loopTarget` finds **no announced seat** in the topic, no message is
+     stored and no cap slot is consumed, and the hub records one
+     `topic_loop_runs` row (`run_id = loopPromptID(l, cause)` for idempotency,
+     `outcome = 'no_target'`, `agent_id = ''`, `prompt_msg_id = NULL`,
+     `started_at = finished_at = now`, `shown = false`, `prompt_text`) so the
+     owner sees in Last runs that the loop fired with no online seat.
+2. **Matching a silent reply (`reply_to = prompt_msg_id`, v0.19 W2/W3/N1).**
+   - A silent reply is matched ONLY when the send frame's `reply_to`
+     (`wire.Frame.ReplyTo`, set by `spool send --reply-to <msg_id>`, outside
+     the signed envelope like `typed_by`/`ref_task_id`; falls back to
+     `wire.Frame.TurnID` when `reply_to` is empty) equals the `prompt_msg_id`
+     of a `running` row in `topic_loop_runs` for the same `(tenant, task_id,
+     agent_id = m.From)` whose loop has `silent = true` AND which is the
+     **newest `running` run of that loop** (`FindRunningTopicLoopRun`).
+   - **Unrelated posts stay visible (W3).** Any post by the awaited seat
+     without `reply_to = <run's prompt_msg_id>` (including real work in the
+     same topic) is never matched, stays 100% visible, does not finish the
+     running silent run, and is not swallowed by `loopAwaited` for the silent
+     loop.
+   - **Late replies after the 30-minute window (W2).** `FindRunningTopicLoopRun`
+     enforces no `await_until` cutoff: if a seat replies after 30 minutes with
+     `reply_to = <prompt_msg_id>` of the loop's newest running run (while
+     `GET .../runs` temporarily derived `no_reply`), the reply is still
+     matched, hidden (if non-blocker) or revealed (if `blocker`), and closes
+     that run (`ok` or `failed`) instead of leaking an orphan reply into the
+     topic.
+   - **Two silent loops awaiting the same seat (N1).** Because every fire has
+     a distinct `prompt_msg_id`, `reply_to = P1` matches and finishes only
+     loop 1's run and tags the reply with loop 1's `loop_id`, leaving loop 2's
+     run untouched until `reply_to = P2` arrives.
+3. **On success (`m.Kind != "blocker"`).** In `onSend` (`ws.go`), before
+   `commitRowTyped`, `topicLoopSilentPrepare` (0 store probes when
+   `reply_to`/`turn_id` is empty or the tenant has no `on` loops via
+   `topicLoopsMaybe`) matches the run and tags `ctx` with
+   `withLoopID(ctx, run.LoopID)`.
+   - `commitRowTyped` stores the reply with `messages.loop_id = run.LoopID`.
+   - **Zero leaks (W1 + N3 + §5.2):** because `loop_id IS NOT NULL`, every one
+     of section 5.2's nine places hides it, **AND** `flowInsertCTE`
+     (`store/flow_postgres.go`) / `flowWriteLocked` (`store/flow.go`) skip
+     writing `flow_watches` and `flow_events`, `flowChannelKeysSQL` /
+     `flowChannelKeysLocked` skip `loop_id IS NOT NULL` rows so sidebar/topic
+     unread keys stay unchanged, and `commitRowTyped` skips `routeChannel` and
+     `notifyTail` so hidden loop rows never fan out to member boxes or live
+     tail followers.
    - Only after `commitRowTyped` inserts the row (`r.inserted`),
-     `topicLoopSilentFinish` updates the open `topic_loop_runs` row to
-     `outcome = 'ok'`, `shown = false`, `reply_msg_id = m.MsgID`,
-     `reply_text` (truncated to 2000 runes), `finished_at = now`, and clears
-     `awaiting`. `boxSendStored` is skipped so a hidden silent reply fires
-     no other loop or scheduled-task post event.
-   - Result: **zero visible posts in the topic and zero unread change**.
-3. **On failure (`m.Kind == "blocker"`).**
+     `topicLoopSilentFinish` closes that exact `run_id` to `outcome = 'ok'`,
+     `shown = false`, `reply_msg_id = m.MsgID`, `reply_text` (truncated to
+     2000 runes), `finished_at = now`, clears `awaiting`, and skips
+     `boxSendStored`.
+   - Result: **zero visible posts in the topic, zero Flow inbox events, zero
+     unread/badge/key changes, and zero box/tail fan-out**.
+4. **On failure (`m.Kind == "blocker"`).**
    - `commitRowTyped` stores the seat's `blocker` reply with `loop_id = NULL`
      as an ordinary visible message (fanned out to browsers, updating
-     `topic_heads` and unread counts).
+     `topic_heads`, Flow events, and unread counts).
    - After `r.inserted`, `topicLoopSilentFinish` reveals the run's stored
      prompt message via `RevealTopicLoopMessage(ctx, tenant, run.PromptMsgID)`,
      which sets `messages.loop_id = NULL`, notifies `spool_wui` for
      multi-instance hubs, triggers `topic_head_mark_upd` / `topic_head_apply`
      (updated in `0368_topic_loops_silent.sql` to watch `loop_id`), and calls
      `fanoutWUI` on the local hub.
-   - The `topic_loop_runs` row is updated to `outcome = 'failed'`,
+   - The `topic_loop_runs` row (`run_id`) is updated to `outcome = 'failed'`,
      `shown = true`, `reply_msg_id = m.MsgID`, `reply_text`, `finished_at = now`.
-   - `boxSendStored` runs normally: `loopAwaited` sees the loop's still-set
-     `awaiting`, clears it, and sets `ev.answer = true` (preserving Q10 A
-     and N4 B).
+   - `boxSendStored` runs with `silentLoopID = run.LoopID`: `loopAwaited`
+     matches that silent loop (even after 30 min), clears `awaiting`, and sets
+     `ev.answer = true` (preserving Q10 A and N4 B while still letting
+     `blocker_posted` on other loops see it).
    - Result: **two visible posts in the topic** — the run's prompt (`T1`)
      and the seat's reply (`T2`), in chronological order, one post each.
-4. **Non-silent loops unchanged.** When `l.Silent` is `false`, no
-   `topic_loop_runs` row is written and `onSend` runs the exact pre-v0.18
-   path.
+5. **Non-silent loops unchanged.** When `l.Silent` is `false`, no
+   `topic_loop_runs` row is written and `onSend` / `loopAwaited` run the exact
+   pre-v0.18 path.
 
 ### 11.4 Store and migration (`0368_topic_loops_silent.sql`)
 
@@ -2406,6 +2447,9 @@ Forward-only, additive, idempotent migration:
 - `ALTER TABLE topic_loops ADD COLUMN IF NOT EXISTS silent boolean NOT NULL DEFAULT false;`
 - New table `topic_loop_runs` with RLS (`tenant_scope` + `operator_scope`),
   `FOREIGN KEY (tenant_id, loop_id) REFERENCES topic_loops (tenant_id, loop_id) ON DELETE CASCADE`,
+  `outcome IN ('running', 'ok', 'failed', 'no_target')`, nullable
+  `prompt_msg_id` (`CHECK (outcome = 'no_target' OR prompt_msg_id IS NOT NULL)`),
+  `agent_id` (`CHECK (length(agent_id) <= 64 AND (outcome = 'no_target' OR agent_id <> ''))`),
   and indexes `(tenant_id, loop_id, started_at DESC, run_id DESC)` and
   `(tenant_id, task_id)`. Registered in `rls_test.go`, `crosstenant_test.go`,
   `internal/channelmove/catalogue.go` (`Class: Moved`, after `topic_loops`),
@@ -2426,11 +2470,12 @@ implemented by both `Memory` and `Postgres`):
   `PromptText`, `ReplyText`).
 - Optional interface `TopicLoopRunStore`:
   - `AddTopicLoopRun(ctx, tenant, r TopicLoopRun) (TopicLoopRun, error)`
+  - `FindRunningTopicLoopRun(ctx, tenant, taskID, promptMsgID, agentID string) (TopicLoopRun, bool, error)`
   - `FinishTopicLoopRun(ctx, tenant string, f TopicLoopRunFinish) (TopicLoopRun, bool, error)`
   - `ListTopicLoopRuns(ctx, tenant, taskID, loopID string, limit int) ([]TopicLoopRun, error)`
   - `RevealTopicLoopMessage(ctx, tenant, msgID string) (Message, bool, error)`
 
-### 11.5 API and OpenAPI
+### 11.5 API, wire claim, and OpenAPI
 
 - `TopicLoop` JSON (7.1.2) gains `"silent": true` (omitted when `false`,
   matching `workdays_only`; `POST` and `PUT /v1/topics/{task_id}/loops[/{loop_id}]`
@@ -2441,26 +2486,35 @@ implemented by both `Memory` and `Postgres`):
   if store lacks `TopicLoopRunStore`). Optional `?limit=N` (default 20, max 50).
   Answers `200 {"task_id": "<uuid>", "loop_id": "<uuid>", "runs": [<run>...]}`
   where each run carries `run_id`, `loop_id`, `task_id`, `agent_id`,
-  `prompt_msg_id`, `reply_msg_id` (when replied), `started_at`, `finished_at`
-  (when finished), `outcome` (`"ok"` | `"failed"` | `"running"` | `"no_reply"`
-  when `running` and `now - started_at >= 30m`), `shown`, `prompt_text`,
-  `reply_text`.
+  `prompt_msg_id` (omitted on `no_target`), `reply_msg_id` (when replied),
+  `started_at`, `finished_at` (when finished), `outcome` (`"ok"` | `"failed"`
+  | `"running"` | `"no_reply"` when `running` and `now - started_at >= 30m` |
+  `"no_target"`), `shown`, `prompt_text`, `reply_text`.
+- Send-frame claim `reply_to` (`wire.Frame.ReplyTo`, `hubclient.Claims.ReplyTo`,
+  `spool send --reply-to <msg_id>`, persisted beside pending envelopes as
+  `.reply_to` and forwarded over the local submit socket): outside the signed
+  envelope like `typed_by` / `ref_task_id`, never echoed to boxes.
 - `internal/hub/openapi.json` adds `silent` to `TopicLoop`, POST and PUT
-  bodies, plus the `TopicLoopRun` schema and `/v1/topics/{task_id}/loops/{loop_id}/runs`.
+  bodies, plus the `TopicLoopRun` schema (including `no_target`) and
+  `/v1/topics/{task_id}/loops/{loop_id}/runs`.
 
 ### 11.6 WUI (desktop, phone 390 x 844, and 0 B first screen)
 
 - **Checkbox in the loop form (`TopicLoopsDialog.vue`).** A `"Silent: post only when a run fails"` checkbox (`data-testid="topic-loops-silent"`) sits in the form's left-column options block immediately beside/above `"Only on working days"` (visible for all triggers, unchecked by default; `loopBody` sends `silent: true` when checked, or `silent: false` when editing a previously silent loop to turn it off). Fits 1440x900, 1280x800 (no scroll), and 1280x707 (Save/Cancel in view), and 390x844 phone sheet (44 px tap target, no x-scroll).
-- **List row and Last-runs view (`TopicLoopRuns.vue`).** A silent loop row shows a `Silent` meta tag (`data-testid="topic-loops-row-silent"`) and a `Last runs` icon button (`history` glyph, `data-testid="topic-loops-runs"`, 44 px on phone, enabled for read-only and demo viewers too). Clicking it opens the Last runs panel inside the dialog (Back button to return to the list), listing recent runs with timestamp, outcome badge (`OK`, `Failed`, `Running`, `No reply`), agent, and expandable prompt + reply text.
+- **List row and Last-runs view (`TopicLoopRuns.vue`).** A silent loop row shows a `Silent` meta tag (`data-testid="topic-loops-row-silent"`) and a `Last runs` icon button (`history` glyph, `data-testid="topic-loops-runs"`, 44 px on phone, enabled for read-only and demo viewers too). Clicking it opens the Last runs panel inside the dialog (Back button to return to the list), listing recent runs with timestamp, outcome badge (`OK`, `Failed`, `Running`, `No reply`, `No seat online`), agent (omitted on `no_target`), and expandable prompt + reply text.
 - **0 B on the first screen.** `TopicLoopsDialog.vue` and `TopicLoopRuns.vue` are lazy and registered in `ON_DEMAND_COMPONENTS` (`i18n-first-screen.mjs`) gated on `te()`, so none of their strings enter the first-screen core catalogue.
-- **i18n.** New keys under `feed.loop_silent.*` added in all 19 locale files (`csi-spl-wui/i18n/locales/*.json`) and checked with `i18n-parity`, `i18n-untranslated`, `i18n-no-raw-text`, and `do_spl_lang_review_gct`.
+- **i18n.** New keys under `feed.loop_silent.*` (15 keys including `run_outcome_no_target`) added in all 19 locale files (`csi-spl-wui/i18n/locales/*.json`) and checked with `i18n-parity`, `i18n-untranslated`, `i18n-no-raw-text`, and `do_spl_lang_review_gct`.
 
 ### 11.7 Tests and red controls
 
-- **Store (Memory and Postgres, `PRE_PUSH_TIER=full`):** `TestTopicLoopSilentStore` (default `false`, add/edit toggle, `AddTopicLoopRun`, `FinishTopicLoopRun`, `ListTopicLoopRuns` ordering & limit, `RevealTopicLoopMessage` clears `loop_id` and updates `topic_heads`, cascade delete on loop delete, RLS & cross-tenant isolation).
-- **Hub (Memory and Postgres):** `TestTopicLoopSilentFlow` (silent run with `result` reply creates 0 visible posts in `ViewTopic`, 0 unread in `ViewChannelStats`, 0 browser `fanoutWUI` frames, and records `ok` in `GET .../runs`; silent run with `blocker` reply reveals prompt + shows reply = 2 visible posts in chronological order, records `failed` + `shown: true`; non-silent loop unchanged; demo visitor reads `GET .../runs` 200 and gets `403 demo_read_only` on writes; policy gate `admins` refuses developer edit).
+- **Store (Memory and Postgres, `PRE_PUSH_TIER=full`):** `TestTopicLoopSilentStore` (default `false`, add/edit toggle, `AddTopicLoopRun`, `FindRunningTopicLoopRun` matching newest running run only, `FinishTopicLoopRun`, `ListTopicLoopRuns` ordering & limit, `LoopRunNoTarget`, `RevealTopicLoopMessage` clears `loop_id` and updates `topic_heads`, `FlowRead` stays empty for `loop_id` rows across events/counts/unread/keys, cascade delete on loop delete, RLS & cross-tenant isolation).
+- **Hub (Memory and Postgres):**
+  - `TestTopicLoopSilentFlow`: W1 (`FlowRead` for watcher `HUM-1` and `@HUM-2` has 0 new events, 0 unread, 0 keys on silent ok reply — to `ALL-0` and to `HUM-1`); W3 (unrelated post by awaited seat without `reply_to` or with another `reply_to` stays visible and leaves run `running`, while reply with `reply_to = prompt_msg_id` is hidden and finishes `ok`); `blocker` reply with `reply_to = prompt_msg_id` reveals prompt + shows reply = 2 visible posts in chronological order, records `failed` + `shown: true`; W2 (late reply past 30 min with `reply_to = prompt_msg_id` is still hidden and finishes `ok`, and late `blocker` reveals prompt + reply and finishes `failed`).
+  - `TestTopicLoopSilentNoTarget`: W4 (silent loop firing when no announced seat is online records `outcome: "no_target"`, `shown: false`, `agent_id: ""`, no `prompt_msg_id`, 0 visible posts).
+  - `TestTopicLoopSilentTwoLoops`: N1 (two silent loops awaiting the same seat finish independently by `reply_to = P1` / `P2`).
+  - `TestTopicLoopNonSilentUnchanged` and `TestTopicLoopSilentPermissionsAndDemo`.
 - **WUI unit:** `tests/unit/topic-loops-silent.test.mjs` (form default, `loopBody` silent on/off, edit clear, `i18n-split` proves 0 silent/loop keys in core catalogue).
-- **WUI e2e (Chrome, 390x844 phone and 1440x900 / 1280x800 / 1280x707 desktop):** `tests/e2e/topic-loops-dialog.test.mjs` and `tests/e2e/topic-loops-silent.test.mjs` (create silent loop, edit/toggle, inspect last-runs view with ok + failed runs on desktop and 390x844 phone with 44 px targets and no x-scroll).
-- **Red controls:** (a) skip `withLoopID` in `topicLoopSilentPrepare` -> hub Memory + Postgres tests fail because the `ok` reply becomes visible in `ViewTopic` and `ViewChannelStats`; (b) skip `RevealTopicLoopMessage` on `blocker` -> hub Memory + Postgres tests fail because only 1 visible post appears instead of prompt + reply; (c) omit the silent checkbox / runs view -> WUI unit + e2e fail.
+- **WUI e2e (Chrome, 390x844 phone and 1440x900 / 1280x800 / 1280x707 desktop):** `tests/e2e/topic-loops-dialog.test.mjs` and `tests/e2e/topic-loops-silent.test.mjs` (create silent loop, edit/toggle, inspect last-runs view with ok + failed + no_target runs on desktop and 390x844 phone with 44 px targets and no x-scroll).
+- **Red controls:** (a) skip `withLoopID` in `topicLoopSilentPrepare` -> hub Memory + Postgres tests fail because the `ok` reply becomes visible in `ViewTopic` and `ViewChannelStats`; (b) drop the `loop_id` guard in `flowWriteLocked` / `flowInsertCTE` -> W1 flow assertions in `TestTopicLoopSilentFlow` fail on Memory + Postgres; (c) skip `RevealTopicLoopMessage` on `blocker` -> hub Memory + Postgres tests fail because only 1 visible post appears instead of prompt + reply; (d) omit the silent checkbox / runs view -> WUI unit + e2e fail.
 
-<!-- version: 0.18 · updated: 2026-12-10 · last-edit: 2026-12-10T12:45:00Z -->
+<!-- version: 0.19 · updated: 2026-12-11 · last-edit: 2026-12-11T08:45:00Z -->

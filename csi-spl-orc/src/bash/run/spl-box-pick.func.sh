@@ -81,7 +81,12 @@
 # @description >= N% or unknown on <boxes>`.
 # @description A vendor with no weekly limit, cnf env.box.quota.vendor_no_weekly_limit
 # @description (grok, SPL-7137, owner msg cbe8d766), is never held on its weekly
-# @description reading, nor on none: its line says "<kind> weekly N%, no weekly limit".
+# @description reading below 100%, nor on none: its line says "<kind> weekly N%, no weekly limit".
+# @description At 100% it is held all the same, review seats too (SPL-7780: g-165,
+# @description g-050 and g-191 placed on "grok weekly 100%, no weekly limit" each
+# @description hit "You hit your weekly limit"): "<kind> weekly 100% >= 100%: not
+# @description picked (no weekly limit set, but 100% is its limit hit)", and every
+# @description box like that -> `pick=hold reason=waiting: <kind> weekly >= 100%`.
 # @description With no reading for THIS box the pick reads once more first
 # @description (SPL-7097): claude's usage endpoint is asked past its 900 s
 # @description throttle, at most every LANE_QUOTA_REREAD_S (60), never before
@@ -309,7 +314,8 @@ spl_box_pick_nokind() {
 # weekly hold line (SPL-4965). WKSTRICT (true when KIND has its own weekly
 # mark, SPL-5432): a box with no KIND reading is not picked either, so an
 # unknown never places a lane past the stop the owner set. WKMAX null (KIND
-# has no weekly limit, spl_box_quota_unlimited, SPL-7137): no weekly hold.
+# has no weekly limit, spl_box_quota_unlimited, SPL-7137): no weekly hold below
+# 100%; a reading of 100% (its limit hit) holds that box all the same (SPL-7780).
 spl_box_pick_decide() {
   local lc="${18:-}"; [[ -n "$lc" ]] || lc='{"lpc":0,"lpc_str":"0","seat":false,"counts":{}}'
   jq -r --argjson seed "$3" --arg since "$4" --argjson over "${5:-200}" --argjson hl "${6:-{\}}" --argjson ci "${7:-{\}}" \
@@ -339,7 +345,7 @@ spl_box_pick_decide() {
              lanes: $ln, lcap: $lcap, lcapped: ($lc.lpc > 0 and ($lc.seat | not) and $ln >= $lcap),
              cpuover: ($p >= $band.high * $over / 100),
              nokind: ($nk | index($b) != null), wk: $wq[$b],
-             wkover: ($kind != "" and $wmax != null and (if $wq[$b] == null then $ws else $wq[$b] >= $wmax end))}
+             wkover: ($kind != "" and (if $wmax == null then ($wq[$b] != null and $wq[$b] >= 100) elif $wq[$b] == null then $ws else $wq[$b] >= $wmax end))}
           end] as $rows
     | ([$rows[] | select(.miss | not)]) as $all | [$all[] | select(.cord | not)] as $uncord | [$uncord[] | select(.dfull | not)] as $open
     | ([$open[] | select(.sick | not)] | if length == 0 then [$open[] | select(.down | not)] else . end | if length == 0 then $open else . end | map(select(.capped | not))) as $seen0
@@ -352,7 +358,7 @@ spl_box_pick_decide() {
     | "fleet load target: \($t.low)..\($t.high) % of cores (source \($t.source // "hub")), \(($t.boxes // {}) | length) per-box band(s), order \($boxes | join(" ")) (\($ord.src)), samples \($since)\(if ($t.slot // "") != "" then ", time slot \($t.slot) (UTC, the hub clock)" else "" end)",
       ($rows[] | if .miss then "WARN box \(.box): no load sample in the last \($since), skipped"
         else "BOX \(.box)  load5 \(.load5)  cpus \(.cpus)  \(.pct | floor)%  \(.state)  band \(.band.low)..\(.band.high)\(if .band.aim < .band.high then " aim \(.band.aim)" else "" end) (\(.band.src))\(if .cord then "  CORDONED (until \(.until | todate))" else "" end)\(if .dfull then "  DISK \(.disk.mount) \(.disk.pct)% >= \($dmax)%: not picked" else "" end)\(if .down then "  DEGRADED (\(.why))" elif .sick then "  RECOVERING (\(.why))" else "" end)\(if .jobs > 0 then "  ci busy: \(.jobs) jobs, cap \($cc.max_agents) (agents \(.agents // "?"))\(if .capped then ", AT CAP: not picked" else "" end)" else "" end)\(if .lcapped then "  lanes \(.lanes)/\(.lcap) (cap \($lc.lpc_str)/core), AT LANE CAP: not picked" else "" end)\(if .nokind then "  no \($kind) CLI: not picked" else "" end)\(
-          if $kind == "" or .nokind then "" elif $wmax == null then "  \($kind) weekly \(if .wk == null then "unknown" else "\(.wk)%" end), no weekly limit" elif .wk == null and $ws then "  \($kind) weekly \(unk(.box)), its own mark \($wmax)%: not picked" elif .wk == null then "  \($kind) weekly \(unk(.box))" elif .wkover then "  \($kind) weekly \(.wk)% >= \($wmax)%: not picked" else "  \($kind) weekly \(.wk)%" end)\(if $pick != null and .box == $pick.box then "  <- pick" else "" end)" end),
+          if $kind == "" or .nokind then "" elif $wmax == null and .wkover then "  \($kind) weekly \(.wk)% >= 100%: not picked (no weekly limit set, but 100% is its limit hit)" elif $wmax == null then "  \($kind) weekly \(if .wk == null then "unknown" else "\(.wk)%" end), no weekly limit" elif .wk == null and $ws then "  \($kind) weekly \(unk(.box)), its own mark \($wmax)%: not picked" elif .wk == null then "  \($kind) weekly \(unk(.box))" elif .wkover then "  \($kind) weekly \(.wk)% >= \($wmax)%: not picked" else "  \($kind) weekly \(.wk)%" end)\(if $pick != null and .box == $pick.box then "  <- pick" else "" end)" end),
       (if ($open | length) > 0 and all($open[]; .sick) then "WARN every box with a load sample is degraded or recovering: the pick ignores the bench" else empty end),
       (if $pick != null and $kind != "" and $wmax != null and $pick.wk == null then "INFO \($pick.box): \($kind) weekly usage unknown (never measured, its reset passed, it lapsed with no re-read, or its BOX-0 row is an hour old): placed anyway" else empty end),
       (if $pick == null and ($all | length) > 0 and ($uncord | length) == 0 then
@@ -364,7 +370,7 @@ spl_box_pick_decide() {
        elif $pick == null and ($seen0 | length) > 0 and ($kinded | length) == 0 then
          "pick=nokind reason=no box with room has a \($kind) CLI for the agent user (measured without it: \($nk | join(" "))): spawn nothing"
        elif $pick == null and ($kinded | length) > 0 and ($seen | length) == 0 then
-         "pick=hold reason=waiting: \($kind) weekly >= \($wmax)%\(if $ws and any($kinded[]; .wk == null) then " or unknown" else "" end) on \([$kinded[].box] | join(", ")) [\([$kinded[] | "\(.box) \(if .wk == null and $wy[.box].until != null then "\($kind) weekly \(unk(.box))" elif .wk == null then "unknown (no reading)" else "\(.wk)% \(if $wy[.box] != null then "\($wy[.box].src) read \($wy[.box].at | ago) ago" else "source not stated" end)" end)"] | join("; "))]: queue the lane, spawn nothing"
+         "pick=hold reason=waiting: \($kind) weekly >= \($wmax // 100)%\(if $ws and any($kinded[]; .wk == null) then " or unknown" else "" end) on \([$kinded[].box] | join(", ")) [\([$kinded[] | "\(.box) \(if .wk == null and $wy[.box].until != null then "\($kind) weekly \(unk(.box))" elif .wk == null then "unknown (no reading)" else "\(.wk)% \(if $wy[.box] != null then "\($wy[.box].src) read \($wy[.box].at | ago) ago" else "source not stated" end)" end)"] | join("; "))]: queue the lane, spawn nothing"
        elif $pick == null and ($seen | length) > 0 and ($pickable | length) == 0 then
          "pick=hold reason=every box with a sample is at its per-core lane cap (\([$seen[] | "\(.box) \(.lanes)/\(.lcap)"] | join(", ")); lanes_per_core \($lc.lpc_str))\(if any($seen[]; .cpuover) then "; also past overflow mark (\($over)% of high): \([$seen[] | select(.cpuover) | "\(.box) \(.pct | floor)% >= \(.band.high * $over / 100 | floor)%"] | join(", "))" else "" end): queue the lane, spawn nothing"
        elif $pick == null then

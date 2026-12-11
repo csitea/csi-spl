@@ -62,35 +62,50 @@ async function until(read, want, ms = 5000) {
  * after page.click() had taken its point: the press missed Cancel and focus
  * left the box (wf 10 run 48732257827, shard 4/8). So wait for the same box on
  * two frames in a row with the control on top at its centre, then press there.
+ * A control that is still but covered (on a hosted runner Cancel came to rest
+ * under the pane header's card-clip control, wf 10 run 48811270479, 2/2) is
+ * scrolled to the middle of its pane, as a person would scroll before
+ * pressing; it still has to be on top at its centre to be pressed. On giving
+ * up the error says why (the last frame's reason and the try count).
  */
 async function clickSteady(p, sel, ms = 10000) {
   const t0 = Date.now()
   let at = null
+  let why = 'no frame ran'
+  let tries = 0
   while (!at && Date.now() - t0 < ms) {
-    at = await p.evaluate((sel) => new Promise((done) => {
+    tries += 1
+    const got = await p.evaluate((sel) => new Promise((done) => {
       const rect = () => {
         const el = document.querySelector(sel)
         if (!el) return ''
         const r = el.getBoundingClientRect()
         return [r.x, r.y, r.width, r.height].map((n) => Math.round(n)).join()
       }
+      const name = (n) => (n ? `${n.tagName.toLowerCase()}.${String(n.className?.baseVal ?? n.className ?? '').trim().split(/\s+/).slice(0, 3).join('.')}[${n.getAttribute?.('data-test') || ''}]` : 'null')
       requestAnimationFrame(() => {
         const a = rect()
         requestAnimationFrame(() => {
           const el = document.querySelector(sel)
-          if (!el || !a || a !== rect()) return done(null)
+          const b = rect()
+          if (!el || !a) return done({ why: `absent a=${a} b=${b}` })
+          if (a !== b) return done({ why: `moved ${a} -> ${b}` })
           const r = el.getBoundingClientRect()
           const x = r.x + r.width / 2
           const y = r.y + r.height / 2
           const hit = document.elementFromPoint(x, y)
-          if (hit && el.contains(hit)) return done({ x, y })
-          if (y < 0 || y > innerHeight || x < 0 || x > innerWidth) el.scrollIntoView({ block: 'nearest' })
-          done(null)
+          if (hit && el.contains(hit)) return done({ at: { x, y } })
+          /* off screen, or covered (wf 10 run 48804385244: under the pane
+             header's card-clip control): bring it to the middle of its pane */
+          el.scrollIntoView({ block: 'center' })
+          done({ why: `centre ${Math.round(x)},${Math.round(y)} of ${b} in ${innerWidth}x${innerHeight} hits ${name(hit)}, scrolled to the centre` })
         })
       })
     }), sel)
+    if (got.at) at = got.at
+    else why = got.why
   }
-  if (!at) throw new Error(`${sel} did not hold still under the pointer in ${ms} ms`)
+  if (!at) throw new Error(`${sel} did not hold still under the pointer in ${ms} ms (${tries} tries; last: ${why})`)
   await p.mouse.click(at.x, at.y)
 }
 
@@ -257,7 +272,7 @@ try {
     ok('confirming deletes the message', !s.row, s)
   }
 } catch (e) {
-  ok('the proof ran to the end', false, String(e).slice(0, 300))
+  ok('the proof ran to the end', false, String(e).slice(0, 600))
 } finally {
   await browser.close()
   await srv.stop()

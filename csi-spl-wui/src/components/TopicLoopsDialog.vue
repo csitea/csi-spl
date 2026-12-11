@@ -20,7 +20,7 @@
      its row; its form opens on the first and says a save keeps only one. -->
 <template>
   <!-- v0.11 changes 4 and 5 (msgs e68509d5, ac0a7377): dragged by its header, 70% wide, 10% from the top -->
-  <UiDialog :open="open" :title="t('feed.topic_loops.title')" size="wide" draggable @update:open="emit('update:open', $event)">
+  <UiDialog :open="open && ready" :title="t('feed.topic_loops.title')" size="wide" draggable @update:open="emit('update:open', $event)">
     <div class="topic-loops" data-testid="topic-loops">
       <p v-if="error" class="topic-loops__error" role="alert" data-testid="topic-loops-error">{{ t(error) }}</p>
       <form v-if="form" class="topic-loops__form" data-testid="topic-loops-form" @submit.prevent="save">
@@ -115,6 +115,12 @@
              working days and a 24-hour HH:MM window in the loop's zone; off on a new loop -->
         <!-- v0.14 (SPL-6909): its own fieldset after Run it, so on a desktop it sits in the free space under
              the prompt and the whole form fits the screen; one column keeps it under the triggers -->
+        <!-- spec 182 v0.18 (SPL-7654): Silent toggle next to workdays, available on any trigger -->
+        <div class="topic-loops__opts">
+        <label class="topic-loops__silent">
+          <input v-model="form.silent" type="checkbox" :disabled="busy" data-testid="topic-loops-silent">
+          <span>{{ t('feed.loop_silent.silent') }}</span>
+        </label>
         <fieldset v-if="LOOP_TIMED.includes(form.trigger)" class="topic-loops__window" :disabled="busy" data-testid="topic-loops-window">
           <label>
             <input v-model="form.workdays" type="checkbox" data-testid="topic-loops-workdays">
@@ -165,6 +171,7 @@
           >
           <small class="topic-loops__note">{{ t('feed.topic_loops.window_note') }}</small>
         </fieldset>
+        </div>
         <!-- v0.14 R7 W1 (SPL-6909): on a desktop Save / Cancel sit in the left column under the
              prompt and the work window, so they stay in view on a 1280 x 720 screen however
              tall Run it is; one column keeps them last -->
@@ -174,6 +181,13 @@
         </div>
         </div>
       </form>
+      <LazyTopicLoopRuns
+        v-else-if="runsLoop"
+        :task-id="props.taskId"
+        :loop="runsLoop"
+        :title="loopTitle(runsLoop, t, locale)"
+        @back="runsLoop = null"
+      />
       <template v-else>
         <p v-if="loading" class="muted">{{ t('common.loading') }}</p>
         <p v-else-if="!loops.length" class="muted" data-testid="topic-loops-empty">{{ t('feed.topic_loops.empty') }}</p>
@@ -208,10 +222,14 @@
               <p class="topic-loops__prompt" data-testid="topic-loops-row-prompt">{{ loopFirstLine(l.prompt) }}</p>
               <p class="topic-loops__meta muted">
                 <span data-testid="topic-loops-row-state">{{ stateText(l) }}</span>
+                <span v-if="l.silent" data-testid="topic-loops-row-silent">{{ t('feed.loop_silent.silent_badge') }}</span>
                 <span v-if="loopWindowLabel(l)" data-testid="topic-loops-row-window">{{ windowText(l) }}</span>
                 <span>{{ t('feed.topic_loops.by', { who: people.label(l.set_by) }) }}</span>
               </p>
               <div class="topic-loops__row-actions">
+                <button v-if="l.silent" type="button" class="icon-btn" data-testid="topic-loops-runs" :disabled="busy || loading" :aria-label="t('feed.loop_silent.runs')" :title="t('feed.loop_silent.runs')" @click="openRuns(l)">
+                  <UiIcon name="history" :size="16" />
+                </button>
                 <button type="button" class="icon-btn" data-testid="topic-loops-edit" :disabled="!writable" :aria-label="t('feed.topic_loops.edit')" :title="lockTitle || t('feed.topic_loops.edit')" @click="openForm(l)">
                   <UiIcon name="pencil" :size="16" />
                 </button>
@@ -262,7 +280,8 @@ import type { TopicLoop, TopicLoopForm } from '~/utils/topic-loops'
 
 const props = defineProps<{ open: boolean, taskId: string }>()
 const emit = defineEmits<{ 'update:open': [boolean] }>()
-const { t, locale } = useI18n({ useScope: 'global' })
+const { t, te, locale } = useI18n({ useScope: 'global' })
+const ready = computed(() => te('feed.loop_silent.silent'))
 const api = useSpoolApi()
 const people = useHumanNames()
 
@@ -274,6 +293,7 @@ const error = ref('')
 /* null: the list; else the form, with the loop it edits ('' = a new one) */
 const form = ref<TopicLoopForm | null>(null)
 const editing = ref('')
+const runsLoop = ref<TopicLoop | null>(null)
 
 const writable = computed(() => mayEdit.value && !busy.value && !loading.value)
 const lockTitle = computed(() => (mayEdit.value ? undefined : t('feed.topic_loops.locked')))
@@ -339,8 +359,15 @@ async function load() {
 
 function openForm(l: TopicLoop | null) {
   error.value = ''
+  runsLoop.value = null
   editing.value = l ? l.loop_id : ''
   form.value = l ? loopForm(l, tz) : emptyLoopForm(tz)
+}
+
+function openRuns(l: TopicLoop) {
+  error.value = ''
+  form.value = null
+  runsLoop.value = l
 }
 
 function closeForm() {
@@ -451,6 +478,7 @@ function onFrame(f: unknown) {
 
 watch(() => [props.open, props.taskId], ([open]) => {
   confirmLoop.value = null
+  runsLoop.value = null
   if (open) void load()
 })
 onMounted(() => { if (props.open) void load() })
@@ -463,7 +491,7 @@ onUnmounted(() => offFrame())
 </script>
 
 <style scoped>
-.topic-loops { display: flex; flex-direction: column; gap: 12px; padding: 14px; min-width: 0; }
+.topic-loops { display: flex; flex-direction: column; gap: 10px; padding: 10px 14px; min-width: 0; }
 .topic-loops__error { color: var(--color-danger); margin: 0; }
 /* SPL-6593: no text in the dialog under the omnibox's size; fields do not inherit font-size */
 .topic-loops :is(textarea, input, select) { font-size: var(--omnibox-fs); }
@@ -476,10 +504,10 @@ onUnmounted(() => offFrame())
 @media (min-width: 601px) {
   /* v0.14 (SPL-6909): the work window under the prompt, Run it beside both */
   /* R7 W1: Run it gets 3/5 of the width, so its chips sit two (or more) a row at 1280 px */
-  .topic-loops__cols { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); grid-template-areas: "prompt run" "window run" "actions run"; grid-template-rows: auto auto 1fr; }
+  .topic-loops__cols { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); grid-template-areas: "prompt run" "window run" "actions run"; grid-template-rows: auto auto 1fr; row-gap: 8px; }
   .topic-loops__cols > .topic-loops__field { grid-area: prompt; }
   .topic-loops__cols > .topic-loops__triggers { grid-area: run; }
-  .topic-loops__cols > .topic-loops__window { grid-area: window; align-self: start; }
+  .topic-loops__cols > .topic-loops__opts { grid-area: window; align-self: start; }
   .topic-loops__cols > .topic-loops__actions { grid-area: actions; align-self: start; }
 }
 .topic-loops__triggers { border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 4px 12px 6px; display: flex; flex-direction: column; gap: 6px; }
@@ -510,7 +538,9 @@ onUnmounted(() => offFrame())
 .topic-loops__keyword { flex: 1 1 7em; min-width: 6em; }
 .topic-loops__zone { flex: 1 1 9em; min-width: 0; }
 .topic-loops__time { flex: 0 0 auto; width: 6ch; font-variant-numeric: tabular-nums; }
-.topic-loops__window { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; padding: 6px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
+.topic-loops__opts { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.topic-loops__silent { display: inline-flex; align-items: center; gap: 6px; }
+.topic-loops__window { display: flex; flex-direction: column; gap: 3px; min-width: 0; margin: 0; padding: 4px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
 .topic-loops__window > label { display: inline-flex; align-items: center; gap: 6px; }
 .topic-loops__window .topic-loops__note { padding-left: 0; }
 .topic-loops__window > .topic-loops__zone { flex: 0 0 auto; }
@@ -545,7 +575,7 @@ onUnmounted(() => offFrame())
   .topic-loops__trigger-group { grid-template-columns: minmax(0, 1fr); }
   .topic-loops__trigger-btn { min-height: var(--tap, 44px); }
   .topic-loops :is(input, textarea) { min-height: var(--tap, 44px); box-sizing: border-box; max-width: 100%; }
-  .topic-loops__window > label, .topic-loops__window .topic-loops__trigger label { min-height: var(--tap, 44px); }
+  .topic-loops__silent, .topic-loops__window > label, .topic-loops__window .topic-loops__trigger label { min-height: var(--tap, 44px); }
   .topic-loops__grip { min-width: var(--tap, 44px); min-height: var(--tap, 44px); }
   .topic-loops__row { padding-inline-end: 8px; }
   .topic-loops__row-actions { gap: 4px; }

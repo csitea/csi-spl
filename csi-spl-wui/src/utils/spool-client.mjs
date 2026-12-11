@@ -120,6 +120,7 @@ const LAZY_METHODS = [
   'editTopicLoop',
   'deleteTopicLoop',
   'orderTopicLoops',
+  'listTopicLoopRuns',
   'onMockTopicLoops',
   'listTopicTags',
   'addTopicTag',

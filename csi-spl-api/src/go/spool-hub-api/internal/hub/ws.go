@@ -722,25 +722,30 @@ func (s *Server) onSend(ctx context.Context, x *session, f wire.Frame) {
 		x.fail(ctx, id, rf.token, rf.status, rf.detail)
 		return
 	}
-	r, err := s.commitRowTyped(ctx, x.tenant, env, m, level, f.TypedBy)
-	if err != nil && undo != nil {
+	commitCtx, silent := s.topicLoopSilentPrepare(ctx, x.tenant, env, m) // spec 182 v0.18: hide non-blocker silent replies
+	r, err := s.commitRowTyped(commitCtx, x.tenant, env, m, level, f.TypedBy)
+	if err != nil {
+		s.onSendCommitErr(ctx, x, id, undo, err)
+		return
+	}
+	// specs/121 T302 (usage_events.go): meter the turn this post closes; never fails the send.
+	s.meterTurn(ctx, x.tenant, env.Channel, m.From, id, f)
+	x.write(ctx, wire.Frame{Type: wire.TSent, MsgID: id, TaskID: m.TaskID, TS: m.TS, ToBox: env.ToBox, Delivery: r.delivery}) //nolint:errcheck
+	if r.inserted && !s.topicLoopSilentFinish(ctx, x.tenant, silent, m) {                                                     // spec 182 4.2 steps 2 and 4, after the sent frame
+		s.boxSendStored(ctx, x.tenant, env, m, level)
+	}
+}
+
+func (s *Server) onSendCommitErr(ctx context.Context, x *session, id string, undo func(), err error) {
+	if undo != nil {
 		undo()
 	}
 	if errors.Is(err, store.ErrConflict) {
 		x.fail(ctx, id, "conflict_msg", http.StatusConflict, "msg_id exists with a different envelope")
 		return
 	}
-	if err != nil {
-		s.o.Log.Error().Err(err).Str("msg_id", id).Msg("store message")
-		x.fail(ctx, id, "internal", http.StatusInternalServerError, "message not stored")
-		return
-	}
-	// specs/121 T302 (usage_events.go): meter the turn this post closes; never fails the send.
-	s.meterTurn(ctx, x.tenant, env.Channel, m.From, id, f)
-	x.write(ctx, wire.Frame{Type: wire.TSent, MsgID: id, TaskID: m.TaskID, TS: m.TS, ToBox: env.ToBox, Delivery: r.delivery}) //nolint:errcheck
-	if r.inserted {                                                                                                           // spec 182 4.2 steps 2 and 4, after the sent frame (topic_loop_fire.go)
-		s.boxSendStored(ctx, x.tenant, env, m, level)
-	}
+	s.o.Log.Error().Err(err).Str("msg_id", id).Msg("store message")
+	x.fail(ctx, id, "internal", http.StatusInternalServerError, "message not stored")
 }
 
 // boxSendStored is a stored box send's event hooks, one call per feature

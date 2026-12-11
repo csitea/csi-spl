@@ -128,7 +128,10 @@ the `%ae %ce` check of rule (6), then the deploy-gate on the rebased tree
 gate's wait for a box gate slot never holds the push's SSH connection idle
 (GitHub closed it at ~311 s and git died 141 after a green gate), and the
 hook finds this exact tree passed (`PART tree PASS-tree`). A red gate ends
-`REFUSED the pre-push gate failed on <sha>, before the push`; a `wip/*` ref,
+`REFUSED the pre-push gate failed on <sha>, before the push`, and a HEAD
+that is no longer <sha> after the gate ends `REFUSED HEAD moved during the
+pre-push gate` (the push sends <sha>, the gate read HEAD); the gate's output
+goes to the worker log either way. A `wip/*` ref,
 which the hook never gates, skips it. A push refused because master
 moved while the hook ran is rebased and retried (`PUSH_RETRIES`, default 4).
 It ends with `PUSHED <sha>` plus the `FETCH --landed` exit code, `REFUSED

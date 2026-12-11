@@ -17,8 +17,20 @@
 #      before the push`, the gate's tail, the hook never ran, origin unchanged
 #   3. a wip/* ref, which the hook never gates -> no gate run by the worker,
 #      PUSHED on that ref
-#   4. the worker's gate env is the hook's: the same log-dir default and the
-#      same PRE_PUSH_* names (else the hook misses the record and re-runs)
+#   4. the worker's gate call is the hook's main one (`_pp_gate "" 1`): the
+#      whole `env -u GIT_* PRE_PUSH_*=<value> ./run` invocation, normalised,
+#      and the log-dir default, each read from its own function only. Red
+#      controls: a copy with PRE_PUSH_TIER from the wrong var, SKIP_PASSED=0,
+#      or `-u GIT_DIR` dropped no longer matches (R7 a-885 W4)
+#   5. the state dir moves during a green pregate (agent-id-retire, SPL-2264)
+#      -> PUSHED, read in the moved dir, whose log holds the gate's output
+#      (R7 a-885 W1, W2; the red: GAVE-UP, green commit unpushed)
+#   6. HEAD switches to an already-green commit during the pregate -> REFUSED
+#      `HEAD moved during the pre-push gate`, the ungated sha not on origin
+#      (R7 a-885 W3; the red: the ungated sha landed)
+#   7. a tree without csi-spl-iac/run (not the spool tree) -> no gate run by
+#      the worker, PUSHED (the hook lets such a tree through too)
+#   Case 2 also checks the red gate's output reached the worker log (W2).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -38,6 +50,12 @@ mkdir -p "$L/csi-spl-iac" "$T/hooks"
 # run with PRE_PUSH_SKIP_PASSED=1 on a recorded tree returns at once.
 cat >"$L/csi-spl-iac/run" <<STUB
 #!/bin/bash
+if [ "\${STUB_IN_HOOK:-0}" = 0 ]; then
+  case "\$(cat "$T/gate.mode" 2>/dev/null)" in
+    retire) mv "$S" "\$(cat "$T/retire.to")" ;;
+    switch) git -C .. switch -q --detach origin/master ;;
+  esac
+fi
 tree="\$(git rev-parse 'HEAD^{tree}')"
 echo "call in_hook=\${STUB_IN_HOOK:-0}" >>"$T/gate.calls"
 if [ "\${PRE_PUSH_SKIP_PASSED:-0}" = 1 ] && grep -qxF "\$tree" "\${PRE_PUSH_PASS:-/nonexistent}" 2>/dev/null; then
@@ -58,6 +76,7 @@ cat >"$T/hooks/pre-push" <<HOOK
 #!/bin/bash
 refs="\$(cat)"
 grep -qvE '^[^ ]+ [^ ]+ refs/heads/wip/' <<<"\$refs" || exit 0
+[ -x "\$(git rev-parse --show-toplevel)/csi-spl-iac/run" ] || exit 0
 d="\${SPL_PREPUSH_LOG_DIR:-\${XDG_CACHE_HOME:-\$HOME/.cache}/csi-spl}"; mkdir -p "\$d"
 echo "pre-push: running the deploy-gate"
 ( cd "\$(git rev-parse --show-toplevel)/csi-spl-iac" && STUB_IN_HOOK=1 PRE_PUSH_PASS="\$d/pre-push.tree.pass" PRE_PUSH_SKIP_PASSED=1 ./run -a do_check_pre_push ) \
@@ -98,8 +117,8 @@ reset_gate red; commit two; before="$(git --git-dir="$B" rev-parse master)"
 run >/dev/null; v="$(verdict)"; vrc=$?
 sha="$(git -C "$L" rev-parse HEAD)"; calls="$(cat "$T/gate.calls" 2>/dev/null)"
 [ "$vrc" -eq 1 ] && grep -qx "REFUSED the pre-push gate failed on $sha, before the push (SPL-7697)" <<<"$v" \
-  && grep -q GATE-RED-MARKER <<<"$v" && ! grep -q 'in_hook=1' <<<"$calls" && [ "$(git --git-dir="$B" rev-parse master)" = "$before" ] \
-  && pass "2. control: a red gate -> REFUSED before the push, the gate's tail, the hook never ran, origin unchanged" \
+  && grep -q GATE-RED-MARKER <<<"$v" && grep -q GATE-RED-MARKER "$S/log" && ! grep -q 'in_hook=1' <<<"$calls" && [ "$(git --git-dir="$B" rev-parse master)" = "$before" ] \
+  && pass "2. control: a red gate -> REFUSED before the push, the gate's tail (status and log), the hook never ran, origin unchanged" \
   || fail "2. red gate (rc $vrc: $v | calls: $(tr '\n' ';' <<<"$calls"))"
 
 # 3
@@ -111,14 +130,62 @@ run PUSH_BRANCH=wip/c-999-pregate >/dev/null; v="$(verdict)"; vrc=$?
 
 # 4
 H="$PROJ_ROOT/src/bash/features/spawn-agents/hooks/pre-push" F="$PROJ_ROOT/src/bash/run/spl-push-master.func.sh"
+# fn_body <file> <function> - the function's lines, joined across `\` continuations
+fn_body() { sed -n "/^$2() {/,/^}/p" "$1" | sed -e ':a' -e '/\\$/{N;s/\\\n//;ba' -e '}'; }
+# gate_call <body> - the `env ... do_check_pre_push` words, one space apart
+gate_call() { grep -oE 'env -u .*do_check_pre_push' <<<"$1" | tr -s ' \t' ' '; }
+hb="$(fn_body "$H" _pp_gate)"
+hcall="$(gate_call "$hb" | sed -e 's/PRE_PUSH_ONLY="\$1"/PRE_PUSH_ONLY=""/' -e 's/PRE_PUSH_SKIP_PASSED="\$2"/PRE_PUSH_SKIP_PASSED=1/' \
+  -e 's/PRE_PUSH_LOG="\$_pp_log"/PRE_PUSH_LOG="$_pp_log_dir\/pre-push.log"/' -e 's/\$_pp_log_dir/$dir/g')"
 hdef="$(sed -n 's/^_pp_log_dir="\(.*\)"$/\1/p' "$H")"
-wdef="$(sed -n 's/^  local dir="\(.*\)"$/\1/p' "$F")"
-hn="$(sed -n '/^_pp_gate() {/,/^}/p' "$H" | grep -oE 'PRE_PUSH_[A-Z_]+=' | sort -u | tr '\n' ' ')"
-wn="$(sed -n '/^_spl_push_master_pregate() {/,/^}/p' "$F" | grep -oE 'PRE_PUSH_[A-Z_]+=' | sort -u | tr '\n' ' ')"
-[ -n "$hdef" ] && [ "$hdef" = "$wdef" ] && [ -n "$hn" ] && [ "$hn" = "$wn" ] \
-  && grep -q 'PRE_PUSH_PASS="$_pp_log_dir/pre-push.tree.pass"' "$H" && grep -q 'PRE_PUSH_PASS="$dir/pre-push.tree.pass"' "$F" \
-  && pass "4. the worker's gate env is the hook's: log dir $hdef, names $hn" \
-  || fail "4. env parity (hook '$hdef' [$hn] vs worker '$wdef' [$wn])"
+parity() {  # <func file> - 0 when its pregate call and log dir equal the hook's
+  local wb wcall wdef
+  wb="$(fn_body "$1" _spl_push_master_pregate_run)"
+  wcall="$(gate_call "$wb")"
+  wdef="$(sed -n 's/^  local dir="\(.*\)"$/\1/p' <<<"$wb")"
+  [ -n "$hcall" ] && [ "$hcall" = "$wcall" ] && [ -n "$hdef" ] && [ "$hdef" = "$wdef" ]
+}
+grep -qE '^if _pp_gate "" 1; then' "$H" && grep -qxF '_pp_log="$_pp_log_dir/pre-push.log"' "$H" && parity "$F" \
+  && pass "4. the worker's gate call is the hook's main one, value for value: $hcall" \
+  || fail "4. env parity (hook [$hcall] '$hdef' vs worker [$(gate_call "$(fn_body "$F" _spl_push_master_pregate_run)")])"
+for m in 's/SPL_PREPUSH_TIER:-fast/PRE_PUSH_TIER:-fast/' 's/PRE_PUSH_SKIP_PASSED=1 /PRE_PUSH_SKIP_PASSED=0 /' 's/env -u GIT_DIR /env /'; do
+  sed "$m" "$F" >"$T/mut.func.sh"
+  ! cmp -s "$F" "$T/mut.func.sh" && ! parity "$T/mut.func.sh" && pass "4. red control: '$m' -> no longer the hook's call" || fail "4. red control '$m' still matches (or did not apply)"
+done
+
+# 5
+reset_gate retire; commit five; sha="$(git -C "$L" rev-parse HEAD)"
+TO="$T/retired/lifetime/push-master"; mkdir -p "${TO%/*}"; echo "$TO" >"$T/retire.to"
+run >/dev/null
+v="no status file in $TO"; vrc=9
+for _ in $(seq 1 120); do
+  if [ -f "$TO/status" ]; then
+    v="$(SNIPPET='do_spl_push_master' in_orc PUSH_WORKTREE="$L" PUSH_STATE_DIR="$TO" PUSH_CMD=status 2>&1)"; vrc=$?
+    [ "$vrc" -ne 3 ] && break
+  fi
+  sleep 0.5
+done
+[ "$vrc" -eq 0 ] && grep -qx "PUSHED $sha" <<<"$v" && on_ref "$sha" && [ ! -e "$S" ] \
+  && grep -q 'all parts PASSED' "$TO/log" && grep -q 'state dir moved' "$TO/log" \
+  && pass "5. state dir moved during a green pregate -> PUSHED, read in the moved dir; its log holds the gate's output" \
+  || fail "5. retire (rc $vrc: $v | log: $(tail -n 6 "$TO/log" 2>/dev/null))"
+mv "$TO" "$S"
+
+# 6
+reset_gate switch; commit six; sha="$(git -C "$L" rev-parse HEAD)"; before="$(git --git-dir="$B" rev-parse master)"
+run >/dev/null; v="$(verdict)"; vrc=$?
+[ "$vrc" -eq 1 ] && grep -q "^REFUSED HEAD moved during the pre-push gate: $sha" <<<"$v" && ! on_ref "$sha" \
+  && [ "$(git --git-dir="$B" rev-parse master)" = "$before" ] && ! grep -q 'in_hook=1' "$T/gate.calls" \
+  && pass "6. HEAD switched during the pregate -> REFUSED before the push, the ungated sha not on origin" \
+  || fail "6. switch (rc $vrc: $v)"
+git -C "$L" switch -q lane-branch
+
+# 7
+reset_gate red; git -C "$L" rm -q csi-spl-iac/run && git -C "$L" "${G[@]}" commit -qm "no gate"; sha="$(git -C "$L" rev-parse HEAD)"
+run >/dev/null; v="$(verdict)"; vrc=$?
+[ "$vrc" -eq 0 ] && grep -qx "PUSHED $sha" <<<"$v" && on_ref "$sha" && [ ! -e "$T/gate.calls" ] \
+  && pass "7. a tree without csi-spl-iac/run -> no gate run by the worker, PUSHED" \
+  || fail "7. no gate tree (rc $vrc: $v | calls: $(cat "$T/gate.calls" 2>/dev/null | tr '\n' ';'))"
 
 echo "spl-push-master-pregate: $fails failure(s)"
 [ "$fails" -eq 0 ]

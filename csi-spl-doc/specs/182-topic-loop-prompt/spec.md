@@ -2309,7 +2309,7 @@ is.
    keyboard at 390 x 844 and 360 x 780; no entry for a viewer who may not
    change loops; the desktop unchanged at 1440 px).
 
-## 11. Silent loops (v0.18–v0.19, SPL-7654)
+## 11. Silent loops (v0.18–v0.20, SPL-7654)
 
 ### 11.0 The owner's words (HUM-10, t1 #spool-hub-ui, topic `10cc6d04`)
 
@@ -2359,7 +2359,7 @@ the verified v:1 `msg.Message` in `onSend` before `commitRowTyped`.
 
 | candidate | verdict | rationale |
 |---|---|---|
-| **Reply `kind == "blocker"`** | **Picked** | `kind` is a schema-validated v:1 enum (`msg.ValidKind`), parsed before storage. It never breaks on prose paraphrase, markdown formatting, non-English replies, or healthy replies mentioning "no errors". Every agent in the fleet already uses `--kind blocker` / `DESK_KIND=blocker` to report errors that need human attention, so no new v:1 field is required (Developer Guide 2.11.1). When firing a silent loop, the hub prepends an explicit one-line instruction after the unchanged `Loop prompt (background; ` mark telling the seat to pass `--reply-to <prompt_msg_id>` (normal kind stays hidden; `kind: blocker` reveals both prompt and reply). |
+| **Reply `kind == "blocker"`** | **Picked** | `kind` is a schema-validated v:1 enum (`msg.ValidKind`), parsed before storage. It never breaks on prose paraphrase, markdown formatting, non-English replies, or healthy replies mentioning "no errors". Every agent in the fleet already uses `--kind blocker` / `DESK_KIND=blocker` to report errors that need human attention, so no new v:1 field is required (Developer Guide 2.11.1). When firing a silent loop, the hub prepends an explicit one-line hint after the unchanged `Loop prompt (background; ` mark naming the prompt id and explaining that the seat's next reply in the topic stays hidden unless sent with `kind: blocker`, which reveals both prompt and reply (no CLI flag required). |
 | Fixed prose error marker in the body | Rejected | Brittle across LLM wording, translations, and false positives when a healthy status check quotes the marker (e.g. "0 occurrences of `LOOP_ERROR`"). |
 | No reply within the 30-minute window as a visible topic post | Rejected | There is no seat reply to show ("show the scheduled prompt and the reply of the ai agent", one post each), and a temporarily offline box would flood the topic on every tick. Instead, a silent run that receives no reply before `started_at + 30 min` is reported as `no_reply` in the last-runs view without posting into the topic; if the seat later replies to that newest running run, it still finishes cleanly (11.3 step 3). |
 
@@ -2380,34 +2380,41 @@ the verified v:1 `msg.Message` in `onSend` before `commitRowTyped`.
      `outcome = 'no_target'`, `agent_id = ''`, `prompt_msg_id = NULL`,
      `started_at = finished_at = now`, `shown = false`, `prompt_text`) so the
      owner sees in Last runs that the loop fired with no online seat.
-2. **Matching a silent reply (`reply_to = prompt_msg_id`, v0.19 W2/W3/N1).**
-   - A silent reply is matched ONLY when the send frame's `reply_to`
-     (`wire.Frame.ReplyTo`, set by `spool send --reply-to <msg_id>`, outside
-     the signed envelope like `typed_by`/`ref_task_id`; falls back to
-     `wire.Frame.TurnID` when `reply_to` is empty) equals the `prompt_msg_id`
-     of a `running` row in `topic_loop_runs` for the same `(tenant, task_id,
-     agent_id = m.From)` whose loop has `silent = true` AND which is the
-     **newest `running` run of that loop** (`FindRunningTopicLoopRun`).
-   - **Unrelated posts stay visible (W3).** Any post by the awaited seat
-     without `reply_to = <run's prompt_msg_id>` (including real work in the
-     same topic) is never matched, stays 100% visible, does not finish the
-     running silent run, and is not swallowed by `loopAwaited` for the silent
-     loop.
-   - **Late replies after the 30-minute window (W2).** `FindRunningTopicLoopRun`
-     enforces no `await_until` cutoff: if a seat replies after 30 minutes with
-     `reply_to = <prompt_msg_id>` of the loop's newest running run (while
-     `GET .../runs` temporarily derived `no_reply`), the reply is still
-     matched, hidden (if non-blocker) or revealed (if `blocker`), and closes
-     that run (`ok` or `failed`) instead of leaking an orphan reply into the
-     topic.
-   - **Two silent loops awaiting the same seat (N1).** Because every fire has
-     a distinct `prompt_msg_id`, `reply_to = P1` matches and finishes only
-     loop 1's run and tags the reply with loop 1's `loop_id`, leaving loop 2's
-     run untouched until `reply_to = P2` arrives.
+2. **Matching a silent reply (v0.20 W5/W6/W2/W3/N1).**
+   - **Default unmarked matching (W5 + W6):** Production box senders
+     (`spool-send.sh`, MCP `send`) do not carry `--reply-to` today, so silent
+     matching does NOT depend on it. When a send frame carries neither
+     `reply_to` nor `turn_id`, `topicLoopSilentPrepare` (`findAwaitedSilentRun`)
+     matches the awaited seat's **first** reply in that topic: an `on` silent
+     loop with `l.Awaiting == m.From` whose newest row in `topic_loop_runs` is
+     still `running` for `m.From` (earliest `started_at` first if two silent
+     loops await the same seat). Answering that first reply clears `l.Awaiting`,
+     so **later posts by that seat in the same topic stay visible** (preserving
+     W3's intent) and `after_agent_reply` never re-fires on its own answer (W5).
+   - **Late replies after the 30-minute window (W2).** Neither the default
+     unmarked lookup (`l.Awaiting == m.From` + newest run `running`) nor
+     `FindRunningTopicLoopRun` enforces the 30-minute `await_until` cutoff: if
+     a seat replies after 30 minutes (while `GET .../runs` temporarily derived
+     `no_reply`), its first reply is still matched, hidden (if non-blocker) or
+     revealed (if `blocker`), closes that run (`ok` or `failed`), and clears
+     `l.Awaiting` so subsequent posts stay visible.
+   - **Bonus explicit `reply_to` matching (W3 + N1):** When the send frame
+     carries `reply_to` (`wire.Frame.ReplyTo`, set by `spool send --reply-to
+     <msg_id>`, outside the signed envelope like `typed_by`/`ref_task_id`;
+     falls back to `wire.Frame.TurnID`), `topicLoopSilentPrepare` matches
+     strictly via `FindRunningTopicLoopRun` on `prompt_msg_id == reply_to`
+     (newest `running` run of that silent loop). A non-matching explicit
+     `reply_to` stays visible and leaves the run `running`, while matching
+     `reply_to = P1` / `P2` targets the exact loop even out of order.
+   - **Wait clearing in `loopAwaited` (W5):** When `boxSendStored` runs (e.g.
+     on a matched `blocker` reply or an unmatched post with another
+     `reply_to`), a silent loop clears `l.Awaiting` and sets `ev.answer = true`
+     on `ev.silentLoopID == l.LoopID` (even past 30 min), OR when
+     `ev.silentLoopID == ""` on `l.Awaiting == ev.post.From && now < l.AwaitUntil`
+     (matching non-silent Q10 A + N4 B so `after_agent_reply` never self-fires).
 3. **On success (`m.Kind != "blocker"`).** In `onSend` (`ws.go`), before
-   `commitRowTyped`, `topicLoopSilentPrepare` (0 store probes when
-   `reply_to`/`turn_id` is empty or the tenant has no `on` loops via
-   `topicLoopsMaybe`) matches the run and tags `ctx` with
+   `commitRowTyped`, `topicLoopSilentPrepare` (0 store probes when the tenant
+   has no loops via `topicLoopsMaybe`) matches the run and tags `ctx` with
    `withLoopID(ctx, run.LoopID)`.
    - `commitRowTyped` stores the reply with `messages.loop_id = run.LoopID`.
    - **Zero leaks (W1 + N3 + §5.2):** because `loop_id IS NOT NULL`, every one
@@ -2416,8 +2423,11 @@ the verified v:1 `msg.Message` in `onSend` before `commitRowTyped`.
      writing `flow_watches` and `flow_events`, `flowChannelKeysSQL` /
      `flowChannelKeysLocked` skip `loop_id IS NOT NULL` rows so sidebar/topic
      unread keys stay unchanged, and `commitRowTyped` skips `routeChannel` and
-     `notifyTail` so hidden loop rows never fan out to member boxes or live
-     tail followers.
+     `notifyTail` for all `row.LoopID != ""` rows (both non-silent and
+     silent loop prompts, plus hidden silent ok replies, matching section 5.2;
+     the target box still receives every loop prompt via its `TRecv` inbox
+     delivery) so hidden loop rows never fan out to member boxes or live tail
+     followers.
    - Only after `commitRowTyped` inserts the row (`r.inserted`),
      `topicLoopSilentFinish` closes that exact `run_id` to `outcome = 'ok'`,
      `shown = false`, `reply_msg_id = m.MsgID`, `reply_text` (truncated to
@@ -2497,10 +2507,11 @@ implemented by both `Memory` and `Postgres`):
   `started_at`, `finished_at` (when finished), `outcome` (`"ok"` | `"failed"`
   | `"running"` | `"no_reply"` when `running` and `now - started_at >= 30m` |
   `"no_target"`), `shown`, `prompt_text`, `reply_text`.
-- Send-frame claim `reply_to` (`wire.Frame.ReplyTo`, `hubclient.Claims.ReplyTo`,
-  `spool send --reply-to <msg_id>`, persisted beside pending envelopes as
-  `.reply_to` and forwarded over the local submit socket): outside the signed
-  envelope like `typed_by` / `ref_task_id`, never echoed to boxes.
+- Optional bonus send-frame claim `reply_to` (`wire.Frame.ReplyTo`,
+  `hubclient.Claims.ReplyTo`, `spool send --reply-to <msg_id>`, persisted
+  beside pending envelopes as `.reply_to` and forwarded over the local submit
+  socket): outside the signed envelope like `typed_by` / `ref_task_id`, never
+  echoed to boxes; not required for silent matching.
 - `internal/hub/openapi.json` adds `silent` to `TopicLoop`, POST and PUT
   bodies, plus the `TopicLoopRun` schema (including `no_target`) and
   `/v1/topics/{task_id}/loops/{loop_id}/runs`.
@@ -2516,12 +2527,13 @@ implemented by both `Memory` and `Postgres`):
 
 - **Store (Memory and Postgres, `PRE_PUSH_TIER=full`):** `TestTopicLoopSilentStore` (default `false`, add/edit toggle, `AddTopicLoopRun`, `FindRunningTopicLoopRun` matching newest running run only, `FinishTopicLoopRun`, `ListTopicLoopRuns` ordering & limit, `LoopRunNoTarget`, `RevealTopicLoopMessage` clears `loop_id` and updates `topic_heads`, `FlowRead` stays empty for `loop_id` rows across events/counts/unread/keys, cascade delete on loop delete, RLS & cross-tenant isolation).
 - **Hub (Memory and Postgres):**
-  - `TestTopicLoopSilentFlow`: W1 (`FlowRead` for watcher `HUM-1` and `@HUM-2` has 0 new events, 0 unread, 0 keys on silent ok reply — to `ALL-0` and to `HUM-1`); W3 (unrelated post by awaited seat without `reply_to` or with another `reply_to` stays visible and leaves run `running`, while reply with `reply_to = prompt_msg_id` is hidden and finishes `ok`); `blocker` reply with `reply_to = prompt_msg_id` reveals prompt + shows reply = 2 visible posts in chronological order, records `failed` + `shown: true`; W2 (late reply past 30 min with `reply_to = prompt_msg_id` is still hidden and finishes `ok`, and late `blocker` reveals prompt + reply and finishes `failed`).
+  - `TestTopicLoopSilentFlow`: W6/W1 (`FlowRead` for watcher `HUM-1` and `@HUM-2` has 0 new events, 0 unread, 0 keys on unmarked silent ok reply — to `HUM-1` with `@HUM-2`); W3 (later unmarked post by the same seat after the wait clears stays visible); unmarked `blocker` reply reveals prompt + shows reply = 2 visible posts in chronological order, records `failed` + `shown: true`; W2 (late unmarked ok reply past 30 min is still hidden with 0 Flow leak and finishes `ok`, and a post after it stays visible); bonus explicit `reply_to` matching (non-matching `reply_to` stays visible & leaves run `running`; matching `reply_to = prompt_msg_id` hides ok reply and finishes run).
+  - `TestReviewProbeSilentUnmarkedAnswerRefires`: W5/W6 (4 unmarked seat replies on an `after_agent_reply` loop -> silent fires 2 == non-silent fires 2, 2 ok runs, only triggers visible; non-matching explicit `reply_to` still clears `Awaiting == From` in `loopAwaited` -> 2 fires).
   - `TestTopicLoopSilentNoTarget`: W4 (silent loop firing when no announced seat is online records `outcome: "no_target"`, `shown: false`, `agent_id: ""`, no `prompt_msg_id`, 0 visible posts).
-  - `TestTopicLoopSilentTwoLoops`: N1 (two silent loops awaiting the same seat finish independently by `reply_to = P1` / `P2`).
+  - `TestTopicLoopSilentTwoLoops`: N1 (two silent loops awaiting the same seat finish independently both with bonus explicit `reply_to = P1` / `P2` and with unmarked FIFO replies, leaving a 3rd unmarked post visible).
   - `TestTopicLoopNonSilentUnchanged` and `TestTopicLoopSilentPermissionsAndDemo`.
 - **WUI unit:** `tests/unit/topic-loops-silent.test.mjs` (form default, `loopBody` silent on/off, edit clear, `i18n-split` proves 0 silent/loop keys in core catalogue).
 - **WUI e2e (Chrome, 390x844 phone and 1440x900 / 1280x800 / 1280x707 desktop):** `tests/e2e/topic-loops-dialog.test.mjs` and `tests/e2e/topic-loops-silent.test.mjs` (create silent loop, edit/toggle, inspect last-runs view with ok + failed + no_target runs on desktop and 390x844 phone with 44 px targets and no x-scroll).
-- **Red controls:** (a) skip `withLoopID` in `topicLoopSilentPrepare` -> hub Memory + Postgres tests fail because the `ok` reply becomes visible in `ViewTopic` and `ViewChannelStats`; (b) drop the `loop_id` guard in `flowWriteLocked` / `flowInsertCTE` -> W1 flow assertions in `TestTopicLoopSilentFlow` fail on Memory + Postgres; (c) skip `RevealTopicLoopMessage` on `blocker` -> hub Memory + Postgres tests fail because only 1 visible post appears instead of prompt + reply; (d) omit the silent checkbox / runs view -> WUI unit + e2e fail.
+- **Red controls:** (a) skip `withLoopID` in `topicLoopSilentPrepare` -> hub Memory + Postgres tests fail because the `ok` reply becomes visible in `ViewTopic` and `ViewChannelStats`; (b) drop the `loop_id` guard in `flowWriteLocked` / `flowInsertCTE` -> W1 flow assertions in `TestTopicLoopSilentFlow` fail on Memory + Postgres; (c) skip `RevealTopicLoopMessage` on `blocker` -> hub Memory + Postgres tests fail because only 1 visible post appears instead of prompt + reply; (d) drop unmarked matching (`findAwaitedSilentRun`) or `loopAwaited`'s `Awaiting == From` fallback -> `TestReviewProbeSilentUnmarkedAnswerRefires` fails (4 fires instead of 2) on Memory + Postgres; (e) omit the silent checkbox / runs view -> WUI unit + e2e fail. `TestHotStmtCopyCurrent` guards `csi-spl-orc/src/bash/run/spl-db-hot-measure.stmt.sql` after the `flowChannelKeysSQL` filter (W7).
 
-<!-- version: 0.19 · updated: 2026-12-11 · last-edit: 2026-12-11T08:45:00Z -->
+<!-- version: 0.20 · updated: 2026-12-11 · last-edit: 2026-12-11T10:00:00Z -->

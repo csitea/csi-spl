@@ -722,7 +722,7 @@ func (s *Server) onSend(ctx context.Context, x *session, f wire.Frame) {
 		x.fail(ctx, id, rf.token, rf.status, rf.detail)
 		return
 	}
-	commitCtx, silent := s.topicLoopSilentPrepare(ctx, x.tenant, f, env, m) // spec 182 v0.19: hide non-blocker silent replies matched on reply_to
+	commitCtx, silent := s.topicLoopSilentPrepare(ctx, x.tenant, f, env, m) // spec 182 v0.20: hide non-blocker silent replies (awaited first reply or explicit reply_to)
 	r, err := s.commitRowTyped(commitCtx, x.tenant, env, m, level, f.TypedBy)
 	if err != nil {
 		s.onSendCommitErr(ctx, x, id, undo, err)

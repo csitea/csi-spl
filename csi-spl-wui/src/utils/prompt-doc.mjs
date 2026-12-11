@@ -89,9 +89,10 @@ function validHostUnescape(s, isZone) {
       const b = parseInt(hex, 16)
       if (!isZone) {
         if (b < 0x80 && b !== 0x25) return null
-      } else if (b !== 0x25 && b !== 0x20 && b < 0x80) {
+      } else if (b !== 0x25 && b !== 0x20) {
+        if (b >= 0x80 || b <= 0x20 || b === 0x7f) return null
         const c = String.fromCharCode(b)
-        if (b <= 0x20 || b === 0x7f || INVALID_HOST_ASCII_RE.test(c) || '/?#@:[]'.includes(c)) return null
+        if (INVALID_HOST_ASCII_RE.test(c) || '/?#@'.includes(c)) return null
       }
       out += String.fromCharCode(b)
       i += 2

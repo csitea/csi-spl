@@ -107,6 +107,11 @@
       "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
     },
     {
+      "name": "edge_ipv6_zone_colon_escape",
+      "in": "https://[fe80::1%25%3A]/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
       "name": "edge_non_utf8_escape_in_fragment",
       "in": "https://example.com/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5#%FF",
       "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
@@ -362,6 +367,11 @@
       "want": ""
     },
     {
+      "name": "n1_semicolon_in_later_param",
+      "in": "/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5&a=b;c",
+      "want": ""
+    },
+    {
       "name": "w1_semicolon_in_query_other_param",
       "in": "/workspace/docs?a=1;b=2&doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
       "want": ""
@@ -402,8 +412,23 @@
       "want": ""
     },
     {
+      "name": "w2_unbracketed_ipv6_host",
+      "in": "http://::1/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "w2_double_colon_port_80_80",
+      "in": "https://example.com:80:80/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
       "name": "edge_ipv4_in_brackets_refused",
       "in": "https://[127.0.0.1]/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "edge_ipv6_zone_non_ascii_escape_refused",
+      "in": "https://[fe80::1%25%FF]/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
       "want": ""
     }
   ]

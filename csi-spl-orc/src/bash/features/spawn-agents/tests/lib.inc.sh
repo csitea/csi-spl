@@ -49,6 +49,9 @@ t_sandbox() {
   export SPOOL_TMUX_SOCKET="$T_TMP/tmux.sock"
   SPOOL_BOX_USER="$(id -un)" SPOOL_AGENT_USER="$(id -un)"
   export SPOOL_BOX_USER SPOOL_AGENT_USER
+  # no detached first-call watcher outlives a test (SPL-7759); a test that
+  # checks it runs model-call-watch.sh itself
+  export SPAWN_MODEL_WATCH=0
   export SPOOL_BOX_TAG=""
   export SPAWN_TEST_SANDBOX=1
   # CLE-77923: the send/notify path refuses the live spool root under this.
@@ -84,6 +87,21 @@ t_box_env() {  # [LINE ...]
 t_cleanup() {
   tmux -S "$SPOOL_TMUX_SOCKET" kill-server 2>/dev/null || true
   rm -rf "$T_TMP"
+}
+
+# A stub `agy` first on PATH whose `agy models` lists IDS (default the cnf
+# default, the fallback and Hydrogen): a test that names AGY_BIN=agy never
+# reaches the box's real agy, whose list is the signed-in account's
+# (SPL-7759: a live read made these suites fail once that account changed).
+t_agy_stub() {  # [ID ...]
+  local d="$T_TMP/agy-stub-bin" ids=("$@") i
+  [ "${#ids[@]}" -gt 0 ] || ids=(gemini-4-neon-high gemini-4-neon-medium gemini-4-hydrogen-high claude-sonnet-5-5-high claude-opus-5-5-high)
+  mkdir -p "$d"
+  { printf '#!/usr/bin/env bash\ncase "${1:-}" in\n  --version) echo 1.5.29 ;;\n  models) cat <<'"'"'IDS'"'"'\n'
+    for i in "${ids[@]}"; do printf '%s\t%s\n' "$i" "$i"; done
+    printf 'IDS\n  ;;\nesac\n'; } >"$d/agy"
+  chmod +x "$d/agy"
+  export PATH="$d:$PATH"
 }
 
 # A private tmux server whose first window is a placeholder that stays active.

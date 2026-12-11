@@ -10,16 +10,17 @@
 #   2. the setting emptied: no --model at all, the line is today's
 #   3. the task kind of lifetime/category.json picks its by_kind cell;
 #      SPAWN_TASK_KIND beats it
-#   4. live check: a model the CLI's list does not hold starts on the CLI
-#      default with one WARN; a full claude name passes on syntax alone (G8);
+#   4. live check: a model the CLI's list does not hold is REFUSED, the
+#      line names it and the list (spec 184 11, SPL-7759: it replaces "starts
+#      on the CLI default"); a full claude name passes on syntax alone (G8);
 #      a vendor with no list (no CLI to read) skips the check
 #   5. a model failing the syntax of 7.1.2 never reaches the line
 #   6. grok: --model '<m>' from its models cache
 #   7. mistral (restore-mistral.sh): VIBE_ACTIVE_MODEL='<m>' in the env
 #      prefix, before spool-harness, with the vibe off switches kept
 #   8. lifetime/model.txt (7.1.4) after the resolve: the model started on, or
-#      cli-default when emptied, refused by the live list or for a vendor with
-#      no model words (qwen); written when lifetime/ does not exist yet
+#      cli-default when emptied or for a vendor with no model words (qwen);
+#      a refused one writes nothing; written when lifetime/ does not exist yet
 # Red control: _rs_model reading lifetime/model.txt instead -> case 1 fails.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
@@ -80,15 +81,15 @@ rm -f "$L/category.json"
 # --- 4 -----------------------------------------------------------------------------
 cnf haiku
 full="$(rc)"
-hasnt "4. a model the live list does not hold: no --model" "--model" "$(line "$full")"
-has "4. ... one WARN naming it" "WARN model haiku refused by claude, started on the CLI default" "$full"
-eq "4. ... once" 1 "$(grep -c 'WARN model haiku' <<<"$full")"
+hasnt "4. a model the live list does not hold: nothing starts" "--model" "$(line "$full")"
+has "4. ... refused, naming it and the list (spec 184 11, SPL-7759)" "claude model refused: wanted haiku, its live list offers:" "$full"
+eq "4. ... once" 1 "$(grep -c 'model refused: wanted haiku' <<<"$full")"
 cnf claude-opus-5-5
 has "4. a full claude name passes on syntax alone (G8)" "--model 'claude-opus-5-5'" "$(line "$(rc)")"
 cnf haiku
 out="$(env RESTORE_PRINT=1 CLAUDE_BIN="$B/none" bash "$T_SCRIPTS/restore-claude.sh" c-950 "$RD" s-950 2>&1)"
 has "4. no list to read (no CLI): the check is skipped, the CLI decides" "--model 'haiku'" "$(line "$out")"
-hasnt "4. ... and no WARN" "WARN model" "$out"
+hasnt "4. ... and no refusal" "model refused" "$out"
 
 # --- 5 -----------------------------------------------------------------------------
 printf 'env:\n  box:\n    agent_model:\n      default: { claude: "a b" }\n' > "$T_TMP/cnf.yaml"
@@ -122,7 +123,9 @@ eq "8. model.txt records the model the restore started on, not the spawn's sonne
 cnf ""
 eq "8. ... emptied: cli-default" cli-default "$(wm claude c-950)"
 cnf haiku
-eq "8. ... refused by the live list: cli-default" cli-default "$(wm claude c-950)"
+# refused (spec 184 11, SPL-7759): the restore stops before the write; print
+# mode, so _rs_fail exits instead of handing the pane a shell
+eq "8. ... refused by the live list: nothing written, the last record stays" cli-default "$(wm claude c-950 RESTORE_PRINT=1 </dev/null)"
 eq "8. ... qwen has no model words: cli-default, never the unpassed name" cli-default "$(wm qwen q-950 SPAWN_MODEL=qwen3-coder)"
 rm -rf "$SPOOL_ROOT/c-951"
 cnf opus

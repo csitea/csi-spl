@@ -360,3 +360,13 @@ The line needs nothing installed or checked out:
 
 Test: `csi-spl-orc/src/bash/tests/spl-box-bootstrap.tst.sh` (hermetic; it
 also runs the printed line itself with stub fetchers).
+
+The Bulgarian text (the script's lines and the message) passed the
+language check twice, Google Cloud Translation through
+`do_spl_lang_review_gct` on a scratch tree of the lines (keys `boot_*`,
+`msg_*`, `line_fallback`): round 1, 41 rows, 0 placeholder failures; its
+back translations read "paste the line" as "place the order", so the
+pasted thing is now "командата" (the command) everywhere; round 2 on the 17
+changed rows, 0 placeholder failures, every back translation keeps the
+meaning. Reports: [round 1](lang-review/third-box-paste-20261212T095351Z-5c2eaf80.json),
+[round 2](lang-review/third-box-paste-20261212T095430Z-5aaea184.json).

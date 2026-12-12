@@ -1,0 +1,210 @@
+{
+ "v": 1,
+ "engine": "gct",
+ "run_id": "20261212T095430Z-5aaea184",
+ "created_at": "2026-12-12T09:54:30Z",
+ "api": "Cloud Translation v3 translateText",
+ "project": "csi-spl-dev",
+ "identity": "project-sa",
+ "base": "HEAD",
+ "base_sha": "5261112d99ed6897f433956f25128e22208fbbb3",
+ "files": [
+  "loc/bg.json"
+ ],
+ "judge": "reference = fresh en -> lang translation; match = equal after NFC, casefold, whitespace collapse, trailing punctuation dropped; placeholder = the {tokens} differ from en (a failure)",
+ "rows": [
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "boot_s3",
+   "why": "changed",
+   "en": "[3/4] Downloading the necessary programs...",
+   "text": "[3/4] Изтегляне на необходимите програми...",
+   "reference": "[3/4] Изтегляне на необходимите програми...",
+   "back": "[3/4] Downloading the necessary programs...",
+   "mark": "match"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "boot_cut",
+   "why": "changed",
+   "en": "ERROR: The command was not pasted in full. Copy the whole command from the message again and paste it again.",
+   "text": "ГРЕШКА: Командата не е поставена изцяло. Копирайте отново цялата команда от съобщението и я поставете пак.",
+   "reference": "ГРЕШКА: Командата не е поставена изцяло. Копирайте отново цялата команда от съобщението и я поставете отново.",
+   "back": "ERROR: The command was not pasted in its entirety. Copy the entire command from the message again and paste it again.",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "boot_token",
+   "why": "changed",
+   "en": "ERROR: The access code is missing from the command. Ask {owner} for a new command.",
+   "text": "ГРЕШКА: В командата липсва кодът за достъп. Помолете {owner} за нова команда.",
+   "reference": "ГРЕШКА: Кодът за достъп липсва в командата. Помолете {owner} за нова команда.",
+   "back": "ERROR: The command is missing the access code. Ask {owner} for a new command.",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "boot_disk",
+   "why": "changed",
+   "en": "ERROR: The disk is almost full. Free up space (for example, delete old files from the \"Downloads\" folder) and paste the command again.",
+   "text": "ГРЕШКА: Дискът е почти пълен. Освободете място (например изтрийте стари файлове от папката „Изтегляния“) и поставете командата отново.",
+   "reference": "ГРЕШКА: Дискът е почти пълен. Освободете място (например, изтрийте стари файлове от папката „Изтегляния“) и поставете командата отново.",
+   "back": "ERROR: Disk is almost full. Free up some space (for example, delete old files from your Downloads folder) and retry the command.",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "boot_net",
+   "why": "changed",
+   "en": "ERROR: There is no internet connection. Check the Wi-Fi or the cable and paste the command again.",
+   "text": "ГРЕШКА: Няма връзка с интернет. Проверете Wi-Fi или кабела и поставете командата отново.",
+   "reference": "ГРЕШКА: Няма интернет връзка. Проверете Wi-Fi или кабела и поставете командата отново.",
+   "back": "ERROR: No internet connection. Check Wi-Fi or cable and enter the command again.",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "boot_pass",
+   "why": "changed",
+   "en": "ERROR: The password was not accepted. Paste the command again and carefully enter the password you use to log in to the computer.",
+   "text": "ГРЕШКА: Паролата не е приета. Поставете командата отново и въведете внимателно паролата, с която влизате в компютъра.",
+   "reference": "ГРЕШКА: Паролата не е приета. Поставете командата отново и внимателно въведете паролата, която използвате за влизане в компютъра.",
+   "back": "ERROR: Password not accepted. Please re-enter the command and carefully enter the password you use to log in to the computer.",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "boot_apt",
+   "why": "changed",
+   "en": "ERROR: Downloading the programs failed. Check the internet, restart the computer and paste the command again.",
+   "text": "ГРЕШКА: Изтеглянето на програмите не успя. Проверете интернета, рестартирайте компютъра и поставете командата отново.",
+   "reference": "ГРЕШКА: Изтеглянето на програмите не бе успешно. Проверете интернет, рестартирайте компютъра и поставете командата отново.",
+   "back": "ERROR: Downloading the programs failed. Check the internet, restart your computer, and enter the command again.",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "boot_wait",
+   "why": "changed",
+   "en": "STOPPED: {owner} has not yet confirmed the computer. When he tells you it is ready, paste the same command again.",
+   "text": "СПРЯНО: {owner} още не е потвърдил компютъра. Когато ви каже, че е готово, поставете същата команда отново.",
+   "reference": "СПРЕНО: {owner} все още не е потвърдил компютъра. Когато ви каже, че е готов, поставете същата команда отново.",
+   "back": "STOPPED: {owner} has not yet verified the computer. When it tells you it is ready, enter the same command again.",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "boot_join",
+   "why": "changed",
+   "en": "ERROR: The computer was not accepted into the fleet (the access code may have been used or expired). Ask {owner} for a new command.",
+   "text": "ГРЕШКА: Компютърът не беше приет във флота (кодът за достъп може да е използван или изтекъл). Помолете {owner} за нова команда.",
+   "reference": "ГРЕШКА: Компютърът не е приет във флота (кодът за достъп може да е използван или да е изтекъл). Помолете {owner} за нова команда.",
+   "back": "ERROR: The computer was not accepted into the fleet (the access code may have been used or expired). Ask {owner} for a new command.",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "boot_other",
+   "why": "changed",
+   "en": "ERROR: Something went wrong. Paste the command again; if the error repeats, send a picture of this window to {owner}.",
+   "text": "ГРЕШКА: Нещо се обърка. Поставете командата отново; ако грешката се повтори, изпратете снимка на този прозорец на {owner}.",
+   "reference": "ГРЕШКА: Нещо се обърка. Поставете командата отново; ако грешката се повтори, изпратете снимка на този прозорец до {owner} .",
+   "back": "ERROR: Something went wrong. Please re-enter the command; if the error occurs again, send a screenshot of this window to {owner} .",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "msg_02",
+   "why": "changed",
+   "en": "2. Copy the whole command below. It is one long line that starts with u=https",
+   "text": "2. Копирайте цялата команда по-долу. Тя е един дълъг ред, който започва с u=https",
+   "reference": "2. Копирайте цялата команда по-долу. Това е един дълъг ред, който започва с u=https",
+   "back": "2. Copy the entire command below. It is one long line that starts with u=https",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "msg_03",
+   "why": "changed",
+   "en": "3. Click in the terminal window, paste the command with Ctrl + Shift + V (or right-click and Paste) and press Enter.",
+   "text": "3. Щракнете в прозореца на терминала, поставете командата с Ctrl + Shift + V (или десен бутон и Поставяне) и натиснете Enter.",
+   "reference": "3. Щракнете в прозореца на терминала, поставете командата с Ctrl + Shift + V (или щракнете с десния бутон и поставете) и натиснете Enter.",
+   "back": "3. Click in the terminal window, paste the command with Ctrl + Shift + V (or right-click and Paste), and press Enter.",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "msg_09",
+   "why": "changed",
+   "en": "- You see a > sign at the start of the line or many lines of text, without DONE or ERROR: press Ctrl + C, copy the whole command again and paste it again.",
+   "text": "- Виждате знак > в началото на реда или много редове текст, без ГОТОВО или ГРЕШКА: натиснете Ctrl + C, копирайте отново цялата команда и я поставете пак.",
+   "reference": "- Виждате знак > в началото на реда или много редове текст, без DONE или ERROR: натиснете Ctrl + C, копирайте цялата команда отново и я поставете отново.",
+   "back": "- You see a > sign at the beginning of the line or many lines of text, without DONE or ERROR: press Ctrl + C, copy the entire command again and paste it again.",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "msg_10",
+   "why": "changed",
+   "en": "- It says there is no internet: check the Wi-Fi, then paste the command again.",
+   "text": "- Пише, че няма интернет: проверете Wi-Fi, после поставете командата отново.",
+   "reference": "- Пише, че няма интернет: проверете Wi-Fi, след което поставете командата отново.",
+   "back": "- It says there is no internet: check Wi-Fi, then enter the command again.",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "msg_11",
+   "why": "changed",
+   "en": "- You closed the window halfway or the computer stopped: open the terminal again and paste the same command. It is safe to run it more than once.",
+   "text": "- Затворили сте прозореца по средата или компютърът е спрял: отворете терминала отново и поставете същата команда. Безопасно е да я пуснете повече от веднъж.",
+   "reference": "- Затворили сте прозореца наполовина или компютърът е спрял: отворете терминала отново и поставете същата команда. Безопасно е да я изпълните повече от веднъж.",
+   "back": "- You closed the window halfway or your computer froze: open the terminal again and enter the same command. It is safe to run it more than once.",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "msg_12",
+   "why": "changed",
+   "en": "- Nothing new appears for more than 30 minutes: restart the computer and paste the command again.",
+   "text": "- Нищо ново не се появява повече от 30 минути: рестартирайте компютъра и поставете командата отново.",
+   "reference": "- Не се появява нищо ново повече от 30 минути: рестартирайте компютъра и поставете командата отново.",
+   "back": "- Nothing new appears for more than 30 minutes: restart the computer and enter the command again.",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "line_fallback",
+   "why": "changed",
+   "en": "ERROR: There is no internet or the command was not pasted in full. Check the Wi-Fi and paste the whole command again.",
+   "text": "ГРЕШКА: Няма интернет или командата не е поставена изцяло. Проверете Wi-Fi и поставете цялата команда отново.",
+   "reference": "ГРЕШКА: Няма интернет или командата не е поставена изцяло. Проверете Wi-Fi и поставете отново цялата команда.",
+   "back": "ERROR: No internet or the command was not entered completely. Check Wi-Fi and enter the entire command again.",
+   "mark": "differs"
+  }
+ ],
+ "summary": {
+  "match": 1,
+  "differs": 16,
+  "placeholder": 0,
+  "rows": 17
+ }
+}

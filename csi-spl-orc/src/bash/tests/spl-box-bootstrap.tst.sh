@@ -124,9 +124,9 @@ printf 'ID=linuxmint\nID_LIKE="ubuntu debian"\nVERSION_ID="22"\n' >"$T/os-x"; bo
 [[ -z "$bad" ]] && pass "B1 Mac, Fedora, Debian 10, Ubuntu 20.04 refused (3); Mint goes on" || fail "B1:$bad"
 # B2
 bad=""
-boot "${PAYLOAD:0:${#PAYLOAD}-30}${PAYLOAD: -12}" "$TOK"; [[ $? -eq 2 && "$(last)" == *"не е поставен изцяло"* ]] || bad+=" mid-cut"; chk_cyr
-boot "${PAYLOAD%.*}" "$TOK"; [[ $? -eq 2 && "$(last)" == *"не е поставен изцяло"* ]] || bad+=" no-crc"
-boot "" ""; [[ $? -eq 2 && "$(last)" == *"не е поставен изцяло"* ]] || bad+=" empty"
+boot "${PAYLOAD:0:${#PAYLOAD}-30}${PAYLOAD: -12}" "$TOK"; [[ $? -eq 2 && "$(last)" == *"не е поставена изцяло"* ]] || bad+=" mid-cut"; chk_cyr
+boot "${PAYLOAD%.*}" "$TOK"; [[ $? -eq 2 && "$(last)" == *"не е поставена изцяло"* ]] || bad+=" no-crc"
+boot "" ""; [[ $? -eq 2 && "$(last)" == *"не е поставена изцяло"* ]] || bad+=" empty"
 boot "$PAYLOAD" ""; [[ $? -eq 2 && "$(last)" == *"липсва кодът"* ]] || bad+=" no-token"; chk_cyr
 boot "$PAYLOAD" JOIN-TOKEN-HERE; [[ $? -eq 2 && "$(last)" == *"липсва кодът"* ]] || bad+=" placeholder"
 [[ -z "$bad" && ! -s "$T/calls.log" ]] && pass "B2 a cut line or no token: one line, rc 2, nothing called" || fail "B2:$bad $(cat "$T/calls.log")"
@@ -138,7 +138,7 @@ boot "$PAYLOAD" "$TOK" HUB_RC=7; [[ $? -eq 7 && "$(last)" == *"Сървърът 
 [[ -z "$bad" ]] && pass "B3 full disk 5, no internet 6, hub down 7" || fail "B3:$bad"
 # B4
 bad=""
-boot "$PAYLOAD" "$TOK" SUDO_RC=1; [[ $? -eq 9 && "$(last)" == *"Паролата не беше приета"* ]] || bad+=" pass"; chk_cyr
+boot "$PAYLOAD" "$TOK" SUDO_RC=1; [[ $? -eq 9 && "$(last)" == *"Паролата не е приета"* ]] || bad+=" pass"; chk_cyr
 boot "$PAYLOAD" "$TOK" SUDO_RC=1 ID_GROUPS="me users"; [[ $? -eq 8 && "$(last)" == *"няма администраторски права"* ]] || bad+=" nosudo"; chk_cyr
 [[ -z "$bad" ]] && ! grep -q ARGS "$T/calls.log" && pass "B4 wrong password 9, not a sudoer 8, no install" || fail "B4:$bad"
 # B5

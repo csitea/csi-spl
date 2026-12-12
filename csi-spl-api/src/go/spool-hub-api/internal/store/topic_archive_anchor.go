@@ -15,6 +15,8 @@ import (
 // expired stays in the table until the sweep, and would otherwise keep
 // hiding the topic its unarchive meant to bring back.
 
+// TaskAnchor answers the anchor of task: its earliest row in retention while
+// no is_parent=1 row of it is, else ErrNotFound.
 func (s *Memory) TaskAnchor(_ context.Context, tenant, task string, now time.Time) (TaskCard, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -25,6 +27,8 @@ func (s *Memory) TaskAnchor(_ context.Context, tenant, task string, now time.Tim
 	return TaskCard{MsgID: m.MsgID, Channel: m.Channel, ReceivedAt: m.ReceivedAt, IssueTopic: s.iss.isTask(tenant, task)}, nil
 }
 
+// SetTopicArchived archives task on its anchor row, or unarchives it by
+// clearing every archived row of the task.
 func (s *Memory) SetTopicArchived(ctx context.Context, tenant, task, anchor, by string, at time.Time, archived bool) (CardState, error) {
 	if archived {
 		return s.SetArchived(ctx, tenant, anchor, by, at, true)

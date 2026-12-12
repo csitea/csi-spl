@@ -22,6 +22,7 @@ const taskAnchorSQL = `SELECT m.msg_id::text, m.channel, m.received_at,
 				AND e.is_parent = 1 AND e.expires_at > $3)
 		ORDER BY m.received_at, m.msg_id LIMIT 1`
 
+// TaskAnchor answers the anchor of task (taskAnchorSQL), else ErrNotFound.
 func (s *Postgres) TaskAnchor(ctx context.Context, tenant, task string, now time.Time) (TaskCard, error) {
 	if !canonUUIDRe.MatchString(task) {
 		return TaskCard{}, ErrNotFound
@@ -48,6 +49,8 @@ const clearTopicArchivedSQL = `WITH z AS (SELECT msg_id FROM messages
 	WHERE tenant_id = $1 AND archived_at IS NOT NULL
 		AND (msg_id IN (SELECT msg_id FROM z) OR mirror_of IN (SELECT msg_id FROM z))`
 
+// SetTopicArchived archives task on its anchor row, or unarchives it by
+// clearing every archived row of the task (clearTopicArchivedSQL).
 func (s *Postgres) SetTopicArchived(ctx context.Context, tenant, task, anchor, by string, at time.Time, archived bool) (CardState, error) {
 	if !canonUUIDRe.MatchString(task) || !canonUUIDRe.MatchString(anchor) {
 		return CardState{}, ErrNotFound

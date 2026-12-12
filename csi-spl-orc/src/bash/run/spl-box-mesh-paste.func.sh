@@ -22,7 +22,7 @@
 # @param PASTE_MOVE_HOST (optional) - that box's mesh address, default `tailscale ip -4` here
 # @param PASTE_MOVE_USER (optional) - the agents' user there, default cnf env.steps.060-gcp-vm-satellite.box_agent_user
 # @param PASTE_SHA (optional) - the commit the line pins, default HEAD; it must be on a remote branch
-# @param PASTE_OWNER (optional) - the owner's name as she knows him, default собственика
+# @param PASTE_OWNER (optional) - the owner's name as she knows him, default "човека, който ви е изпратил командата"
 # @param PASTE_ENV (optional) - dev or prd, default prd
 # @param PASTE_DRY (optional) - 1: the line runs the install as a dry run (a rehearsal), default 0
 # @param PASTE_JOIN_TOKEN (optional) - the join token, put in the line (the owner's own terminal only)
@@ -47,7 +47,7 @@ do_spl_box_mesh_paste() {
   dir="$(spl_main_checkout 2>/dev/null)"; [[ -n "$dir" ]] || dir="$co"
   hub="$(spl_laptop_cnf_get "$co" "$env" env.dns.api_fqdn)"
   local line; line="$(spl_mesh_paste_line "$sha" "$(spl_mesh_paste_payload "$sha" "$dir" "$env" "$tag" "$hours" "$ten" "$mb" "$u@$host" "$hub")")" || return 2
-  spl_mesh_paste_msg "${PASTE_OWNER:-собственика}" "$line"
+  spl_mesh_paste_msg "${PASTE_OWNER:-човека, който ви е изпратил командата}" "$line"
 }
 
 # spl_mesh_paste_payload <sha> <dir> <env> <tag> <hours> <tenant> <move box>
@@ -56,7 +56,7 @@ do_spl_box_mesh_paste() {
 spl_mesh_paste_payload() {
   local b
   b="$(printf '%s\n' V=1 "SHA=$1" "REPO=$(spl_mesh_cnf repo_url)" "DIR=$2" "ENV=$3" "TAG=$4" "HOURS=$5" "TENANT=$6" \
-    "MOVE_BOX=$7" "MOVE_SSH=$8" "HUB=$9" "MINGB=$(spl_mesh_cnf min_free_gb)" "OWNER=${PASTE_OWNER:-собственика}" "DRY=${PASTE_DRY:-0}" | base64 -w0)"
+    "MOVE_BOX=$7" "MOVE_SSH=$8" "HUB=$9" "MINGB=$(spl_mesh_cnf min_free_gb)" "OWNER=${PASTE_OWNER:-човека, който ви е изпратил командата}" "DRY=${PASTE_DRY:-0}" | base64 -w0)"
   printf '%s.%s' "$b" "$(printf '%s' "$b" | cksum | cut -d' ' -f1)"
 }
 

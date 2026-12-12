@@ -25,6 +25,9 @@
 #   B6 done: the keys shown and kept in ~/spl-box-keys.txt, the marker
 #      written; a second paste: no sudo, no install, rc 0
 #   B7 every run above ends in a Cyrillic line, never FATAL or a trace
+#   B8 no run and no message names her contact by a role word: the OS lines
+#      carry the payload's name; a cut paste on a Mac or an old OS, and a
+#      message without PASTE_OWNER, say "the person who sent the command"
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -40,12 +43,12 @@ SHA="$(git -C "$APP_ROOT" rev-parse origin/master)"
 
 # G1
 paste_msg() { SNIPPET=do_spl_box_mesh_paste in_orc MESH_CHECKOUT="$CO" APP_PATH="$APP_ROOT" PASTE_BOX_TAG=box3 "PASTE_HOURS=Mon-Fri 09:00-17:00" \
-  PASTE_TENANT=t9 PASTE_MOVE_BOX=home-x PASTE_OWNER=Собственик PASTE_SHA="$SHA" "$@"; }
+  PASTE_TENANT=t9 PASTE_MOVE_BOX=home-x PASTE_OWNER=Тестер PASTE_SHA="$SHA" "$@"; }
 paste_msg PASTE_MOVE_HOST=100.101.9.9 >"$T/msg" 2>&1; rc=$?
 LINE="$(grep '^ { u=' "$T/msg")"
 [[ $rc -eq 0 ]] && [[ "$LINE" == " { u=https://raw.example.com/org/repo/$SHA/csi-spl-orc/src/bash/features/laptop-box/box-bootstrap.sh; { curl -fsSL \$u || wget -qO- \$u || echo 'echo ГРЕШКА:"* ]] \
   && [[ "$LINE" == *"} 2>/dev/null | bash -s -- "*" JOIN-TOKEN-HERE; }" ]] && grep -q '^1. Отворете Терминал' "$T/msg" && grep -q '^Ако нещо се обърка:' "$T/msg" \
-  && grep -q 'я изпратете на Собственик' "$T/msg" && pass "G1 the message: steps, the pinned line, the token slot, the help part" || fail "G1 rc=$rc $(head -c 600 "$T/msg")"
+  && grep -q 'я изпратете на Тестер' "$T/msg" && pass "G1 the message: steps, the pinned line, the token slot, the help part" || fail "G1 rc=$rc $(head -c 600 "$T/msg")"
 # G2
 bad=""
 paste_msg >/dev/null 2>&1; [[ $? -eq 2 ]] || bad+=" no-host"
@@ -101,7 +104,9 @@ last() { awk 'NF' "$T/o" | tail -n 1; }
 TOK="spj1.t9.abcDEF123"
 # Cyrillic by its UTF-8 bytes (U+0400..U+04FF lead 0xD0..0xD3): a [А-Я] range is
 # locale-bound (glibc 2.43 C.UTF-8: "Invalid collation character", CI's runner)
-cyr_ok=1; chk_cyr() { LC_ALL=C grep -q $'[\xd0-\xd3][\x80-\xbf]' <<<"$(last)" && ! grep -qE 'FATAL|Traceback|line [0-9]+:' "$T/o" || cyr_ok=0; }
+cyr_ok=1; chk_cyr() { LC_ALL=C grep -q $'[\xd0-\xd3][\x80-\xbf]' <<<"$(last)" && ! grep -qE 'FATAL|Traceback|line [0-9]+:' "$T/o" || cyr_ok=0; chk_role; }
+# the owner order: her contact is his name, never a role word ("собственика")
+role_ok=1; chk_role() { ! grep -q 'обственик' "${1:-$T/o}" || role_ok=0; }
 
 # G3 -- the line as printed, the token put in its slot
 : >"$T/calls.log"; rm -f "$T/mark"
@@ -146,7 +151,7 @@ boot "$PAYLOAD" "$TOK" SUDO_RC=1 ID_GROUPS="me users"; [[ $? -eq 8 && "$(last)" 
 # B5
 bad=""
 boot "$PAYLOAD" "$TOK" INST_RC=4 INST_OUT='To authenticate, visit:\n\n\thttps://login.example.com/a/k1\n\nWAIT https://login.example.com/a/k1'
-[[ $? -eq 4 && "$(last)" == *"още не е потвърдил"* && "$(grep -c 'https://login.example.com/a/k1' "$T/o")" == 1 ]] || bad+=" wait"; chk_cyr
+[[ $? -eq 4 && "$(last)" == *"още не е потвърден"* && "$(grep -c 'https://login.example.com/a/k1' "$T/o")" == 1 ]] || bad+=" wait"; chk_cyr
 boot "$PAYLOAD" "$TOK" INST_RC=20; [[ $? -eq 1 && "$(last)" == *"Изтеглянето на програмите"* ]] || bad+=" apt"; chk_cyr
 boot "$PAYLOAD" "$TOK" INST_RC=1 INST_OUT='FATAL spool-install as agt-u failed (exit 5)'; [[ $? -eq 1 && "$(last)" == *"не беше приет във флота"* ]] || bad+=" join"; chk_cyr
 rm -f "$T/home/spl-box-install.log"
@@ -174,6 +179,18 @@ done
 bash -n -c "$LINE" 2>/dev/null || cut_ok+=" whole"
 [[ -z "$cut_ok" ]] && pass "G5 every part of the line short of the whole is unfinished; the whole line parses" || fail "G5 complete at:$cut_ok"
 
+# B8
+bad=""; WHO="на човека, който ви е изпратил командата"
+boot "$PAYLOAD" "$TOK" UNAME_S=Darwin; [[ $? -eq 3 && "$(last)" == *"на Тестер." ]] || bad+=" mac-name"; chk_cyr
+boot "${PAYLOAD%.*}" "$TOK" UNAME_S=Darwin; [[ $? -eq 3 && "$(last)" == *"Това е Mac"*"$WHO." ]] || bad+=" mac-cut"; chk_cyr
+printf 'ID=debian\nVERSION_ID="10"\n' >"$T/os-old"; boot "${PAYLOAD:0:40}" "" BOOT_OS_RELEASE="$T/os-old"; [[ $? -eq 3 && "$(last)" == *"твърде стара"*"$WHO." ]] || bad+=" old-cut"; chk_cyr
+boot "" "" BOOT_OS_RELEASE="$T/os-old"; [[ $? -eq 3 && "$(last)" == *"$WHO." ]] || bad+=" old-empty"; chk_cyr
+SNIPPET=do_spl_box_mesh_paste in_orc MESH_CHECKOUT="$CO" APP_PATH="$APP_ROOT" PASTE_BOX_TAG=box3 "PASTE_HOURS=Mon-Sun 00:00-23:59" PASTE_TENANT=t9 \
+  PASTE_MOVE_BOX=home-x PASTE_MOVE_HOST=100.101.9.9 PASTE_SHA="$SHA" >"$T/msg0" 2>&1 || bad+=" msg-rc"
+chk_role "$T/msg0"; grep -q "$WHO" "$T/msg0" || bad+=" msg-who"
+boot "$(grep '^ { u=' "$T/msg0" | awk '{print $(NF-2)}')" "$TOK" INST_RC=4; [[ $? -eq 4 && "$(last)" == *"не е потвърден от човека"* ]] || bad+=" wait-who"; chk_cyr
+[[ -z "$bad" ]] && (( role_ok )) && pass "B8 no role word: the payload's name on a Mac, the sender phrase for a cut paste and a message without a name" \
+  || fail "B8:$bad role_ok=$role_ok $(last)"
 # B7
 (( cyr_ok )) && pass "B7 every run ends in a Bulgarian line, no FATAL or trace" || fail "B7 a run did not end in Bulgarian"
 

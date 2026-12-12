@@ -1,0 +1,89 @@
+{
+ "v": 1,
+ "engine": "gct",
+ "run_id": "20261212T181931Z-3346189f",
+ "created_at": "2026-12-12T18:19:31Z",
+ "api": "Cloud Translation v3 translateText",
+ "project": "csi-spl-dev",
+ "identity": "project-sa",
+ "base": "HEAD",
+ "base_sha": "02ac24968cd5a208a02ed3bf96566214fa835b17",
+ "files": [
+  "loc/bg.json"
+ ],
+ "judge": "reference = fresh en -> lang translation; match = equal after NFC, casefold, whitespace collapse, trailing punctuation dropped; placeholder = the {tokens} differ from en (a failure)",
+ "rows": [
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "token",
+   "why": "new",
+   "en": "ERROR: The command is missing the access code. Ask {O} for a new command.",
+   "text": "ГРЕШКА: В командата липсва кодът за достъп. Поискайте нова команда от {O}.",
+   "reference": "ГРЕШКА: В командата липсва код за достъп. Попитайте {O} за нова команда.",
+   "back": "ERROR: The command is missing the access code. Request a new command from {O} .",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "wait",
+   "why": "new",
+   "en": "STOPPED: The computer has not been approved by {O} yet. When you are told it is ready, paste the same command again.",
+   "text": "СПРЯНО: Компютърът още не е потвърден от {O}. Когато ви кажат, че е готово, поставете същата команда отново.",
+   "reference": "СПРЕНО: Компютърът все още не е одобрен от {O} . Когато ви бъде казано, че е готов, поставете същата команда отново.",
+   "back": "STOPPED: The computer has not yet been confirmed by {O} . When they tell you it is ready, enter the same command again.",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "join",
+   "why": "new",
+   "en": "ERROR: The computer was not accepted into the fleet (the access code may be used or expired). Ask {O} for a new command.",
+   "text": "ГРЕШКА: Компютърът не беше приет във флота (кодът за достъп може да е използван или изтекъл). Поискайте нова команда от {O}.",
+   "reference": "ГРЕШКА: Компютърът не е приет във флота (кодът за достъп може да е използван или да е изтекъл). Попитайте {O} за нова команда.",
+   "back": "ERROR: The computer was not accepted into the fleet (the access code may have been used or expired). Request a new command from {O} .",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "mac_who",
+   "why": "new",
+   "en": "ERROR: This is a Mac, and the installation is only for Linux (Debian or Ubuntu). Send a photo of this window to the person who sent you the command.",
+   "text": "ГРЕШКА: Това е Mac, а инсталацията е само за Linux (Debian или Ubuntu). Изпратете снимка на този прозорец на човека, който ви е изпратил командата.",
+   "reference": "ГРЕШКА: Това е Mac и инсталацията е само за Linux (Debian или Ubuntu). Изпратете снимка на този прозорец на човека, който ви е изпратил командата.",
+   "back": "ERROR: This is a Mac, and the installation is for Linux (Debian or Ubuntu) only. Send a screenshot of this window to the person who sent you the command.",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "old_who",
+   "why": "new",
+   "en": "ERROR: The system version is too old (Debian 11 or Ubuntu 22.04 and newer are needed). Send a photo of this window to the person who sent you the command.",
+   "text": "ГРЕШКА: Версията на системата е твърде стара (нужни са Debian 11 или Ubuntu 22.04 и по-нови). Изпратете снимка на този прозорец на човека, който ви е изпратил командата.",
+   "reference": "ГРЕШКА: Версията на системата е твърде стара (необходими са Debian 11 или Ubuntu 22.04 и по-нова версия). Изпратете снимка на този прозорец на човека, който ви е изпратил командата.",
+   "back": "ERROR: System version too old (Debian 11 or Ubuntu 22.04 and later required). Send a screenshot of this window to the person who sent you the command.",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "msg_who",
+   "why": "new",
+   "en": "5. If a link appears, send it to the person who sent you the command and wait for them to approve.",
+   "text": "5. Ако се появи линк, изпратете го на човека, който ви е изпратил командата и изчакайте той да потвърди.",
+   "reference": "5. Ако се появи линк, изпратете го на човека, който ви е изпратил командата, и изчакайте одобрението му.",
+   "back": "5. If a link appears, send it to the person who sent you the command and wait for them to confirm.",
+   "mark": "differs"
+  }
+ ],
+ "summary": {
+  "match": 0,
+  "differs": 6,
+  "placeholder": 0,
+  "rows": 6
+ }
+}

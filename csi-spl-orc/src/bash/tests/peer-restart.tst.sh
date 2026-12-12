@@ -476,9 +476,9 @@ M5="$(grep '^PLAN launch' "$L5/ml/spawn.out" 2>/dev/null | grep -oE -- "--model 
   pass "12a. a peer restart carries --model 'opus' once, from the seat's lifetime/category.json" || fail "12a. models '$M5': $(cat "$T/l5.out" "$L5/ml/spawn.out" 2>&1 | tail -5)"
 rm -rf "$L5"
 L5_TESTS_MODEL=retired-x PROJ_PATH="$PROJ_ROOT" "$T/l5" "$L5" >"$T/l5.out" 2>&1
-[[ "$(grep -c '^PLAN launch' "$L5/ml/spawn.out")" == 1 ]] && ! grep '^PLAN launch' "$L5/ml/spawn.out" | grep -- --model >/dev/null &&
-  [[ "$(grep -c 'WARN model retired-x refused by claude, started on the CLI default (not in its live list)' "$L5/ml/spawn.out")" == 1 ]] &&
-  pass "12b. a model outside the live list: no --model, L4's WARN once" || fail "12b. $(grep -E 'PLAN launch|WARN' "$L5/ml/spawn.out")"
+[[ "$(grep -c '^PLAN launch' "$L5/ml/spawn.out")" == 0 ]] && grep -qx 'rc=1' "$T/l5.out" &&
+  [[ "$(grep -c 'claude model refused: wanted retired-x, its live list offers: opus sonnet. The start is refused, not run on the CLI default' "$L5/ml/spawn.out")" == 1 ]] &&
+  pass "12b. a model outside the live list: the peer restart is refused, no launch, the refusal named once (spec 184 section 11)" || fail "12b. $(grep -E 'PLAN launch|refused' "$L5/ml/spawn.out"; tail -2 "$T/l5.out")"
 rm -rf "$L5"
 
 echo

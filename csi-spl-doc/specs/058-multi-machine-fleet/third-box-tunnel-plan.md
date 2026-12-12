@@ -266,3 +266,49 @@ A3, A1, A2 land first (one agent lane); A4 and A5 land with them. Then owner
 - The docker-bridge clash, and the home box's sshd listening on all
   addresses, are from c-303's report and the default config, not measured
   here; A2 checks both before any login moves.
+
+## 7. Built (SPL-7797)
+
+Section 5.1 as built: named `./run` actions in `csi-spl-orc`, the cnf block
+`env.box.mesh` (`csi-spl-cnf/csi-spl/all.env.yaml`: the two tags, the port,
+the mesh device and range, the vendor's apt repo, the approval wait), and
+one hermetic suite, `csi-spl-orc/src/bash/tests/spl-box-mesh.tst.sh`
+(tailscale, ip, docker and the root runner are stubs).
+
+| action | file | exits |
+|---|---|---|
+| `do_spl_box_mesh_join` (A1) | `src/bash/run/spl-box-mesh-join.func.sh` | 0 on (or off) the mesh, 2 usage, 3 not Debian/Ubuntu, 4 waiting for the owner's approval (the URL is printed), 1 a step failed |
+| `do_spl_box_mesh_check` (A2) | `src/bash/run/spl-box-mesh-check.func.sh` | 0 the path works, 3 no client, 4 not up, 5 peer not on the mesh, 6 the peer routed off the mesh device, 7 the clash (a route on the mesh device outside `cidr`), 8 a docker network inside `cidr`, 9 the login probe failed |
+| `do_spl_box_mesh_policy` (A3) | `src/bash/run/spl-box-mesh-policy.func.sh` | 0 printed, 2 a bad cnf value |
+| `do_spl_laptop_box_install --mesh 1` (A4) | `src/bash/run/spl-laptop-box-install.func.sh` | its own, plus 4 passed through from A1 |
+
+The helpers (the prefix math, the `up` words, the os-release read, the
+status JSON read) are in `csi-spl-orc/lib/bash/funcs/spl-box-mesh.func.sh`.
+
+What the build changed against sections 3.1 and 5.3:
+
+- **`MOVE_SSH` names the home box's mesh address, not its name.** The fixed
+  flags include `--accept-dns=false`, so the mesh's names do not resolve on
+  the third box. The home box's `100.x` address is stable for the device and
+  is read from the home box once it is on the mesh (`tailscale ip -4`).
+- **A second run is harmless.** A1 leaves a box that is already up with its
+  tag as it is; `tailscale up --reset` sets exactly the fixed flags.
+- **The approval wait.** `tailscale up` waits `env.box.mesh.up_timeout`
+  (300 s) for the owner to open the printed URL. Past it A1 exits 4; the
+  device stays pending, and the same line run again after the approval
+  finds it up.
+
+The order of section 5.4 holds: the policy (A3) to the owner, A1 on the
+home box with `MESH_ROLE=src` (the owner's go), then the line of 5.3 on the
+third box, then the grant, then A2 on both boxes:
+
+```bash
+cd csi-spl-orc && ./run -a do_spl_box_mesh_policy
+```
+
+```bash
+cd csi-spl-orc && ./run -a do_spl_box_mesh_check --mesh-role src --mesh-peer <third box tag>
+```
+
+Undo on either box: `MESH_CMD=leave DRY_RUN=0 ./run -a do_spl_box_mesh_join`,
+then delete the device in the mesh console.

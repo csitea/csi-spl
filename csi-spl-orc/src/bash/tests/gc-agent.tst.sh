@@ -65,8 +65,9 @@
 #      testing the :00 claude / :30 grok mechanics
 #  20. the weekly hold (SPL-6929, alert SPL-6850): the :30 grok slot with
 #      this box's grok reading at or over grok's mark (the box pick's reader
-#      and spl_box_quota_max, the shipped cnf's 95) = claude, one FALLBACK
-#      line naming the reading; at 94 = grok; no reading, or one whose reset
+#      and spl_box_quota_max, read here from the shipped cnf, never a literal)
+#      = claude, one FALLBACK line naming the reading; one under it = grok;
+#      no reading, or one whose reset
 #      passed = grok as today. The reading is faked through LANE_QUOTA_CMD
 #      (suite default: none), the login mode through LOGIN_STATE_DIR
 #  15. close-ask with a landed claim (SPL-3270), in a throwaway repo: a sha
@@ -495,21 +496,26 @@ gc start "$H0"
 check "17. COUNT: the :00 claude slot (the fallback) reads nothing from the hub" 'started claude && [ "$(n "$T/hub.log")" = 0 ] && ! grep -q FALLBACK "$D/gc/gc.log"'
 
 # --- 20. the weekly hold (SPL-6929) -------------------------------------------------
-reset; gc start $(( H0 + 1800 )) LANE_QUOTA_CMD="echo grok:96,claude:10"
-check "20. grok 96% >= its 95% mark: the :30 slot starts claude, one FALLBACK line names the reading" 'started claude && [ "$(n "$D/gc/gc.log" "FALLBACK 20261015T2130Z-gc-box-a grok -> claude: grok weekly 96% >= 95% on this box")" = 1 ] && ! grep -q "START .* grok" "$D/gc/gc.log"'
-reset; gc start $(( H0 + 1800 )) LANE_QUOTA_CMD="echo grok:95"
-check "20. grok at its mark (95%) = claude" 'started claude && grep -q "FALLBACK .* grok -> claude: grok weekly 95% >= 95%" "$D/gc/gc.log"'
-reset; gc start $(( H0 + 1800 )) LANE_QUOTA_CMD="echo grok:94,claude:99"
-check "20. CONTROL: grok 94% (claude 99%) = grok, no FALLBACK" 'started grok && ! grep -q FALLBACK "$D/gc/gc.log"'
+# grok's mark as the GC reads it: spl_box_quota_max on the shipped cnf (SPL-7432:
+# a literal 95 here went red when the cnf moved grok to 90)
+GM="$(unset BOX_QUOTA_WEEKLY_MAX_PCT BOX_QUOTA_WEEKLY_MAX_PCT_GROK; source "$PROJ_ROOT/lib/bash/funcs/spl-box-quota.func.sh"; spl_box_quota_max "$(dirname "$PROJ_ROOT")/csi-spl-cnf/csi-spl/all.env.yaml" grok)"
+check "20. grok's mark read from the shipped cnf is a whole % in 2..99 (got: $GM)" '[[ "$GM" =~ ^[0-9]+$ ]] && (( GM >= 2 && GM <= 99 ))'
+GO=$(( GM + 1 )) GU=$(( GM - 1 ))
+reset; gc start $(( H0 + 1800 )) LANE_QUOTA_CMD="echo grok:$GO,claude:10"
+check "20. grok $GO% >= its $GM% mark: the :30 slot starts claude, one FALLBACK line names the reading" 'started claude && [ "$(n "$D/gc/gc.log" "FALLBACK 20261015T2130Z-gc-box-a grok -> claude: grok weekly $GO% >= $GM% on this box")" = 1 ] && ! grep -q "START .* grok" "$D/gc/gc.log"'
+reset; gc start $(( H0 + 1800 )) LANE_QUOTA_CMD="echo grok:$GM"
+check "20. grok at its mark ($GM%) = claude" 'started claude && grep -q "FALLBACK .* grok -> claude: grok weekly $GM% >= $GM%" "$D/gc/gc.log"'
+reset; gc start $(( H0 + 1800 )) LANE_QUOTA_CMD="echo grok:$GU,claude:99"
+check "20. CONTROL: grok $GU% (claude 99%) = grok, no FALLBACK" 'started grok && ! grep -q FALLBACK "$D/gc/gc.log"'
 reset; gc start $(( H0 + 1800 ))
 check "20. no grok reading = grok as today, no FALLBACK" 'started grok && ! grep -q FALLBACK "$D/gc/gc.log"'
 reset; gc start $(( H0 + 1800 )) LANE_QUOTA_CMD="echo grok:99@1000"
 check "20. a reading whose reset passed = unknown = grok, no FALLBACK" 'started grok && ! grep -q FALLBACK "$D/gc/gc.log"'
 reset; kinds '{"agent_kinds_off":["grok"],"agent_kinds_paused":{}}'
-gc start $(( H0 + 1800 )) LANE_QUOTA_CMD="echo grok:96"
+gc start $(( H0 + 1800 )) LANE_QUOTA_CMD="echo grok:99"
 check "20. grok off and over: one FALLBACK line, the setting named (read first)" '[ "$(n "$D/gc/gc.log" FALLBACK)" = 1 ] && grep -q "FALLBACK .* grok -> claude: grok off" "$D/gc/gc.log"'
-reset; DRY=1 gc start $(( H0 + 1800 )) LANE_QUOTA_CMD="echo grok:96"
-check "20. a dry start says FALLBACK and plans claude, logs nothing" 'grep -q "^FALLBACK .* grok -> claude: grok weekly 96%" "$T/out" && grep -q "vendor=claude" "$T/out" && [ ! -s "$D/gc/gc.log" ]'
+reset; DRY=1 gc start $(( H0 + 1800 )) LANE_QUOTA_CMD="echo grok:99"
+check "20. a dry start says FALLBACK and plans claude, logs nothing" 'grep -q "^FALLBACK .* grok -> claude: grok weekly 99%" "$T/out" && grep -q "vendor=claude" "$T/out" && [ ! -s "$D/gc/gc.log" ]'
 reset; gc start "$H0" LANE_QUOTA_CMD="echo claude:99"
 check "20. the :00 claude slot (the fallback) is never held off" 'started claude && ! grep -q FALLBACK "$D/gc/gc.log"'
 

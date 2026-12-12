@@ -1,0 +1,67 @@
+{
+ "v": 1,
+ "engine": "gct",
+ "run_id": "20261212T185347Z-4539bf4f",
+ "created_at": "2026-12-12T18:53:47Z",
+ "api": "Cloud Translation v3 translateText",
+ "project": "csi-spl-dev",
+ "identity": "project-sa",
+ "base": "HEAD",
+ "base_sha": "98ba30dc543934131872d2665ee93d6e601d9161",
+ "files": [
+  "loc/bg.json"
+ ],
+ "judge": "reference = fresh en -> lang translation; match = equal after NFC, casefold, whitespace collapse, trailing punctuation dropped; placeholder = the {tokens} differ from en (a failure)",
+ "rows": [
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "approve_name",
+   "why": "new",
+   "en": "Send this link to {O}. Then wait for the approval (up to 5 minutes):",
+   "text": "Изпратете този линк на {O}. След това изчакайте потвърждението (до 5 минути):",
+   "reference": "Изпратете този линк до {O} . След това изчакайте одобрението (до 5 минути):",
+   "back": "Send this link to {O} . Then wait for confirmation (up to 5 minutes):",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "approve_who",
+   "why": "new",
+   "en": "Send this link to the person who sent you the command. Then wait for the approval (up to 5 minutes):",
+   "text": "Изпратете този линк на човека, който ви е изпратил командата. След това изчакайте потвърждението (до 5 минути):",
+   "reference": "Изпратете този линк на човека, който ви е изпратил командата. След това изчакайте одобрението (до 5 минути):",
+   "back": "Send this link to the person who sent you the command. Then wait for confirmation (up to 5 minutes):",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "step5_name",
+   "why": "new",
+   "en": "5. If a link appears, send it to {O}. Then wait for the approval.",
+   "text": "5. Ако се появи линк, изпратете го на {O}. След това изчакайте потвърждението.",
+   "reference": "5. Ако се появи линк, изпратете го на {O} . След това изчакайте одобрението.",
+   "back": "5. If a link appears, send it to {O} . Then wait for confirmation.",
+   "mark": "differs"
+  },
+  {
+   "file": "loc/bg.json",
+   "lang": "bg",
+   "key": "step5_who",
+   "why": "new",
+   "en": "5. If a link appears, send it to the person who sent you the command. Then wait for the approval.",
+   "text": "5. Ако се появи линк, изпратете го на човека, който ви е изпратил командата. След това изчакайте потвърждението.",
+   "reference": "5. Ако се появи линк, изпратете го на човека, който ви е изпратил командата. След това изчакайте одобрението.",
+   "back": "5. If a link appears, send it to the person who sent you the command. Then wait for confirmation.",
+   "mark": "differs"
+  }
+ ],
+ "summary": {
+  "match": 0,
+  "differs": 4,
+  "placeholder": 0,
+  "rows": 4
+ }
+}

@@ -28,8 +28,14 @@
 # @description fleet services that need no GCP key (owner Q6 = MIN): the desk
 # @description reconcile (do_spl_desk_install_service, its hub-run sidecar) and
 # @description the cross-box spawn receiver (do_spl_spawn_remote_install_cron).
+# @description With --mesh 1 (SPL-7797, spec 058 third-box-tunnel-plan.md, row
+# @description A4) it first puts the box on the fleet's mesh
+# @description (do_spl_box_mesh_join MESH_ROLE=box, named by its box tag), so
+# @description the login pull reaches the move box from behind a home NAT;
+# @description that runs once, before the timers are written.
 # @description Dry run unless DRY_RUN=0.
-# @description Exit 0 done, 2 usage, 3 not a Debian box, 1 a step failed.
+# @description Exit 0 done, 2 usage, 3 not a Debian box, 1 a step failed,
+# @description 4 the mesh waits for the owner's approval (run it again then).
 # @param BOX_TAG (required) - the laptop's box tag, e.g. lap-a
 # @param HOURS (required) - her working hours, "<days> <HH:MM>-<HH:MM>", e.g. "Mon-Fri 09:00-17:00"
 # @param TENANT_ID (required) - the workspace the box serves
@@ -44,10 +50,12 @@
 # @param AGENT_MAX (optional) - the most agents at once on this box, default 4
 # @param LAPTOP_AGENT_USER (optional) - the agents' OS user, default the satellite's (cnf env.steps.060-gcp-vm-satellite.box_agent_user): the fleet's agent user
 # @param SPOOL_JOIN_TOKEN (optional) - the join token; asked on the terminal when unset
+# @param MESH (optional) - 1: join the fleet's mesh first (do_spl_box_mesh_join); default 0
 # @param DRY_RUN (optional) - 1 (default) or 0
-# @param LAPTOP_CHECKOUT / LAPTOP_OS_RELEASE / LAPTOP_ROOT_RUN / LAPTOP_AS_USER / LAPTOP_INSTALL_SH / LAPTOP_SERVICES_CMD (tests) - the checkout root, the Debian marker file, the root runner, the run-as-user prefix, install.sh, the services step
+# @param LAPTOP_CHECKOUT / LAPTOP_OS_RELEASE / LAPTOP_ROOT_RUN / LAPTOP_AS_USER / LAPTOP_INSTALL_SH / LAPTOP_SERVICES_CMD / LAPTOP_MESH_CMD (tests) - the checkout root, the Debian marker file, the root runner, the run-as-user prefix, install.sh, the services step, the mesh join
 # @example ./run -a do_spl_laptop_box_install --box-tag lap-a --hours "Mon-Fri 09:00-17:00" --tenant-id t1 --move-box home
 # @example sudo ./run -a do_spl_laptop_box_install --box-tag lap-a --hours "Mon-Fri 09:00-17:00" --tenant-id t1 --move-box home --dry-run 0
+# @example sudo ./run -a do_spl_laptop_box_install --box-tag lap-a --hours "Mon-Fri 09:00-17:00" --tenant-id t1 --move-box home --mesh 1
 #------------------------------------------------------------------------------
 do_spl_laptop_box_install() {
   local tag="${BOX_TAG:-}" hours="${HOURS:-}" ten="${TENANT_ID:-}" env="${LAPTOP_ENV:-prd}"
@@ -58,6 +66,7 @@ do_spl_laptop_box_install() {
   [[ -z "${MOVE_SSH:-}" || "$MOVE_SSH" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$ ]] || { do_log "FATAL MOVE_SSH must be <user>@<host>, got '$MOVE_SSH'"; return 2; }
   ask+=" LAPTOP_MOVE_SSH=${MOVE_SSH:-}"
   [[ -z "$me" || "$me" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { do_log "FATAL LAPTOP_MEMBER is not a user name: '$me'"; return 2; }
+  [[ "${MESH:-0}" =~ ^[01]$ ]] || { do_log "FATAL MESH must be 0 or 1, got '$MESH'"; return 2; }
   [[ -r "${LAPTOP_OS_RELEASE:-/etc/debian_version}" ]] || { do_log "FATAL not a Debian box (no /etc/debian_version): the laptop box is Debian only"; return 3; }
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 2; dry=0; fi
   co="${LAPTOP_CHECKOUT:-$(cd "$PROJ_PATH/.." && pwd)}"
@@ -73,6 +82,7 @@ do_spl_laptop_box_install() {
   local -a cmds=()
   mapfile -t cmds < <(spl_laptop_install_root_cmds "$u" "$co" "$sr" "$g" "$tag" "$env" "$ten" "$hours" "$max" "$to" "$me" "$ask")
   if (( dry )); then
+    spl_laptop_install_mesh 1 "$tag" "$co" "$env" || return $?
     do_log "INFO DRY_RUN would run as root:"; printf '    %s\n' "${cmds[@]}"
     do_log "INFO DRY_RUN then as $u: install.sh --cli claude --fleet --env $env --tenant $ten --box $tag (hub $hub, the join token from a 0600 file)"
     do_log "INFO DRY_RUN then as $u: ENV=$env TENANT_ID=$ten do_spl_desk_install_service and do_spl_spawn_remote_install_cron (DRY_RUN=0)"
@@ -81,6 +91,7 @@ do_spl_laptop_box_install() {
   fi
   local tok; tok="$(spl_laptop_read_token)"
   [[ -n "$tok" ]] || { do_log "FATAL no join token: set SPOOL_JOIN_TOKEN or type it when asked (the workspace admin mints it)"; return 2; }
+  spl_laptop_install_mesh 0 "$tag" "$co" "$env" || return $?
   "${LAPTOP_ROOT_RUN:-_spool_root_run_as_root}" "${cmds[@]}" || return 1
   spl_laptop_install_as_user "$u" "$co" "$hub" "$env" "$ten" "$tag" "$sr" "$tok" || return 1
   spl_laptop_install_services "$u" "$co" "$env" "$ten" || return 1
@@ -89,6 +100,19 @@ do_spl_laptop_box_install() {
   do_log "OK for the workspace admin, on $to: the login key (do_spl_laptop_box_login_grant BOX_TAG=$tag): $(cat "$h/.ssh/spl-laptop-box.pub" 2>/dev/null || echo "not found")"
   do_log "OK   and the move key (LAPTOP_GRANT_CMD=grant-move): $(cat "$h/.ssh/spl-laptop-box-move.pub" 2>/dev/null || echo "not found")"
   [[ -n "$me" ]] || do_log "WARN no member user (SUDO_USER unset): the end-of-hours pop-up has no session; set LAPTOP_MEMBER and re-run"
+}
+
+# spl_laptop_install_mesh <dry> <tag> <checkout> <env>: with MESH=1, the mesh
+# join as a pulling box (row A4), once, before the root plan writes the
+# timers. Its exit 4 (the owner has not approved the box yet) passes through.
+spl_laptop_install_mesh() {
+  [[ "${MESH:-0}" == 1 ]] || return 0
+  local rc
+  MESH_ROLE=box MESH_CMD=join MESH_HOSTNAME="$2" MESH_CHECKOUT="$3" MESH_ENV="$4" DRY_RUN="$1" ${LAPTOP_MESH_CMD:-do_spl_box_mesh_join}
+  rc=$?
+  (( rc == 0 || rc == 4 )) && return $rc
+  do_log "FATAL the mesh join failed (exit $rc): re-run the same line, it is idempotent"
+  return 1
 }
 
 # spl_laptop_install_ask_lines: the LAPTOP_ASK* lines of laptop-box.env, one

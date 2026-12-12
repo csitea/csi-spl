@@ -242,7 +242,15 @@ caller crosses over), then `gh auth setup-git`; no clear-text git credential sto
 The install refuses a box without python3 (a minimal Debian image) before
 it reads the cnf, and names the apt line.
 
-Precondition, not checked by any action: the move box's ssh must be
-reachable from her network (the login pull and the lane move both use it).
-Opening it (a firewall rule or IAP) is a separate owner decision. The help
+Precondition: the move box's ssh must be reachable from her network (the
+login pull and the lane move both use it). Behind a home NAT, where neither
+box can be dialled, the install's `--mesh 1` (SPL-7797, owner poll c31bf185
+= MESH) first puts the laptop on the fleet's mesh as a pulling box
+(`do_spl_box_mesh_join MESH_ROLE=box`, before the timers are written), and
+`--move-ssh` names the move box's mesh address; the move box joins with
+`MESH_ROLE=src`. The mesh, its one-rule policy, the read-only check
+(`do_spl_box_mesh_check`) and the undo:
+[spec 058, third-box-tunnel-plan.md section 7](../058-multi-machine-fleet/third-box-tunnel-plan.md#7-built-spl-7797).
+Without the mesh, opening the path (a firewall rule or IAP) is a separate
+owner decision. The help
 page with every one-liner: `csi-spl-doc/doc/help/laptop-box.md`.

@@ -170,5 +170,24 @@ run_install BOX_TAG=lap-a "HOURS=Mon-Fri 09:00-17:00" TENANT_ID=t9 MOVE_BOX=home
 [[ $rc -eq 0 ]] && ! grep -q "ConditionUser\|spl-laptop-box-ask" "$T/o" && grep -q "enable --now spl-laptop-box-tick.timer" "$T/o" \
   && pass "9 W7 no member: no ask units" || fail "9 W7: rc=$rc $(grep -c ConditionUser "$T/o")"
 
+# 10 (SPL-7797, row A4): --mesh 1 joins the mesh once, as a pulling box named
+# by its tag, before the root plan writes the timers; without it nothing
+# changes; its exit 4 (not approved yet) ends the install before any root call
+printf '#!/usr/bin/env bash\necho "MESH role=$MESH_ROLE cmd=$MESH_CMD host=$MESH_HOSTNAME env=$MESH_ENV dry=$DRY_RUN" >>"$ROOTLOG"; exit ${MESH_RC:-0}\n' >"$T/meshstub"
+chmod +x "$T/meshstub"
+run_install "${OK[@]}" MESH=1 LAPTOP_MESH_CMD="$T/meshstub"; rc=$?
+[[ $rc -eq 0 && "$(grep -c '^MESH ' "$T/root.log")" == 1 ]] && grep -q '^MESH role=box cmd=join host=lap-a env=prd dry=1$' "$T/root.log" \
+  && pass "10 --mesh 1 dry run: the join planned once, as box lap-a, dry" || fail "10 mesh dry: rc=$rc $(cat "$T/root.log")"
+run_install "${OK[@]}" MESH=1 DRY_RUN=0 SPOOL_JOIN_TOKEN=tok LAPTOP_MESH_CMD="$T/meshstub"; rc=$?
+m="$(grep -n '^MESH ' "$T/root.log" | cut -d: -f1)"; t="$(grep -n 'enable --now spl-laptop-box-tick.timer' "$T/root.log" | cut -d: -f1)"
+[[ $rc -eq 0 && "$(grep -c '^MESH ' "$T/root.log")" == 1 && -n "$t" && "$m" -lt "$t" ]] && grep -q 'dry=0$' "$T/root.log" \
+  && pass "10 --mesh 1: the join once, before the timers" || fail "10 mesh order: rc=$rc mesh@$m timer@$t"
+run_install "${OK[@]}" MESH=1 DRY_RUN=0 SPOOL_JOIN_TOKEN=tok MESH_RC=4 LAPTOP_MESH_CMD="$T/meshstub"; rc=$?
+[[ $rc -eq 4 && "$(wc -l <"$T/root.log")" == 1 && ! -s "$T/inst.log" ]] && pass "10 not approved yet -> 4, no root plan, no install" || fail "10 mesh 4: rc=$rc $(cat "$T/root.log")"
+run_install "${OK[@]}" DRY_RUN=0 SPOOL_JOIN_TOKEN=tok LAPTOP_MESH_CMD="$T/meshstub"; rc=$?
+[[ $rc -eq 0 ]] && ! grep -q '^MESH ' "$T/root.log" && pass "10 without --mesh: no join" || fail "10 no mesh: rc=$rc"
+run_install "${OK[@]}" MESH=2; rc=$?
+[[ $rc -eq 2 ]] && pass "10 MESH=2 -> 2" || fail "10 MESH=2 rc=$rc"
+
 echo "=== spl-laptop-box-install: $fails failure(s) ==="
 (( fails == 0 ))

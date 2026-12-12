@@ -148,8 +148,10 @@ boot "$PAYLOAD" "$TOK" INST_RC=4 INST_OUT='To authenticate, visit:\n\n\thttps://
 boot "$PAYLOAD" "$TOK" INST_RC=20; [[ $? -eq 1 && "$(last)" == *"Изтеглянето на програмите"* ]] || bad+=" apt"; chk_cyr
 boot "$PAYLOAD" "$TOK" INST_RC=1 INST_OUT='FATAL spool-install as agt-u failed (exit 5)'; [[ $? -eq 1 && "$(last)" == *"не беше приет във флота"* ]] || bad+=" join"; chk_cyr
 rm -f "$T/home/spl-box-install.log"
+boot "$PAYLOAD" "$TOK" INST_RC=1 INST_OUT='FATAL spool-install as agt-u failed (exit 4)'; [[ $? -eq 1 && "$(last)" == *"Нещо се обърка"* ]] || bad+=" seated-cli"; chk_cyr
+rm -f "$T/home/spl-box-install.log"
 boot "$PAYLOAD" "$TOK" INST_RC=1; [[ $? -eq 1 && "$(last)" == *"Нещо се обърка"* ]] || bad+=" other"; chk_cyr
-[[ -z "$bad" && ! -e "$T/mark" ]] && pass "B5 the install's exits: approval URL once, wait 4, apt, join, other" || fail "B5:$bad"
+[[ -z "$bad" && ! -e "$T/mark" ]] && pass "B5 the install's exits: approval URL once, wait 4, apt, join (install.sh 5), paste again (install.sh 4), other" || fail "B5:$bad"
 SNIPPET='spl_mesh_paste_payload "$SHA" /srv/org/app prd box3 "Mon-Fri 09:00-17:00" t9 home-x agt-u@100.101.9.9 hub.example.com' \
   in_orc MESH_CHECKOUT="$CO" MESH_ENV=prd SHA="$SHA" PASTE_DRY=1 >"$T/dp" 2>&1
 boot "$(cat "$T/dp")" ""; rc=$?

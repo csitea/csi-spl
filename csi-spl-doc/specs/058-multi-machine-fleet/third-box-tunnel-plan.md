@@ -416,3 +416,28 @@ shown once, rc 4), and a run cut or repeated after a REAL install (a real
 run needs a minted join token; B6 covers the done marker). The OS check
 runs before the payload is read, so its line names the owner generically
 ("собственика"), not by the name in the payload.
+
+**A paste again after a real install (the join token is one-use).** The
+token is spent by `install.sh`'s seat step, the last one; on success
+`do_spl_desk_pin` writes `<state>/desk/<tenant>/<box>/pinned`, and every
+later run returns "already pinned" before any join, so a pinned box never
+sends the token again. `box-bootstrap.sh` writes its done marker only after
+the whole install, so the cases are:
+
+| how the first run ended | the token | what a paste again does | what she sees |
+|---|---|---|---|
+| `ГОТОВО` | spent, box pinned | nothing (the marker) | `ГОТОВО. Този компютър вече е инсталиран` |
+| a step before the seat failed | unspent | the whole install, the seat with the same token | the usual end |
+| the seat failed (`install.sh` 5) or a token of another workspace (2) | refused at the hub, or never sent | - | the join line: ask the owner for a new command |
+| a step after the seat failed (`install.sh` 4: a CLI; or the fleet services) | spent, box pinned | the install again, no join | the usual end |
+
+Proven hermetically (n = 1 run): the desk-pin suite's join case run again
+with the same token and a hub that refuses every join returned "already
+pinned", exit 0, with no `spool join` call; with the `pinned` file moved
+away the same run called `spool join` and failed (the control). The fourth
+row first showed the join line ("the code may be used or expired") for
+every `install.sh` failure; it now shows the join line only for 2 and 5
+(test B5, `seated-cli`). Not covered: a crash between the hub accepting the
+join and `pinned` being written: the re-run then sends the spent token; a
+one-use token should be refused (not checked against a real hub), and she
+sees the join line.

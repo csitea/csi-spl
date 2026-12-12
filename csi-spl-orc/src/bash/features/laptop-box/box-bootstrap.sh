@@ -161,7 +161,11 @@ boot_install() {
     4) bye wait 4 ;;
     20|21) bye apt 1 ;;
   esac
-  grep -q 'FATAL spool-install as' "$LOG" 2>/dev/null && bye join 1
+  # the join line only when install.sh says the token or the seat failed (2,
+  # 5); after the seat (4: a CLI failed) or before it the token is pinned or
+  # unspent, and the same line pasted again goes on (spl_desk_pin: a pinned
+  # box never sends the token again)
+  grep -qE 'FATAL spool-install as .* failed \(exit (2|5)\)' "$LOG" 2>/dev/null && bye join 1
   bye other 1
 }
 

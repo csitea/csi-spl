@@ -807,6 +807,9 @@ kept98; [[ "$(swap cred-a2.json $(( TC - 13 )))" == "claude:100@$FUT" ]] && [[ -
   pass "16o. CONTROL SPL-7806 a renewal of the same login stamps no change: the entry still holds" || fail "16o. renewal log: $(cat "$KEPT" "$KEPT.account")"
 kept98; [[ "$(swap no-such-cred.json $(( TC - 13 )))" == "claude:100@$FUT" ]] &&
   pass "16o. CONTROL SPL-7806 an unreadable credential stamps no change: the entry still holds" || fail "16o. none log: $(cat "$KEPT")"
+touch -d "@$TC" "$T/cred-fail.json"
+kept98; [[ "$(swap cred-fail.json $(( TC - 13 )))" == "claude:100@$FUT" ]] && [[ "$(cut -d' ' -f2 "$KEPT.account")" == - && -z "$(cut -s -d' ' -f3 "$KEPT.account")" ]] &&
+  pass "16o. CONTROL SPL-7806 a new token whose account is unknown (the profile call fails) stamps no change: the entry still holds" || fail "16o. unknown log: $(cat "$KEPT" "$KEPT.account")"
 rm -f "$KEPT" "$KEPT.account" "$CJ" "$T"/cred-*.json "$T/profile" "$T/profile-calls"
 
 # 16p. (c002) claude's reading below the limit from its OAuth usage endpoint.

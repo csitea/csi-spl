@@ -13,6 +13,10 @@
 #   5b. auto + a store change on a branch with NO merge base with the base
 #      -> tier=full; _pp_changed rc 1, never an empty "touches nothing" list
 #      (R7 W1, RED on 06d014aa8a: the diff failed, the list was empty, fast)
+#   5c. each of the 4 git listings of _pp_changed forced to fail (exit 128,
+#      a PATH wrapper) on a staged store change -> _pp_changed rc 1, tier=full
+#      (send-back 2, RED on 2c06361bfd: "diff HEAD" and "--cached" failing gave
+#      rc 0; with pipefail off, ls-files failing did too)
 #   6. review ref + an orc change           -> no orc / orc-features part; the
 #      cheap parts stay (RED on master: the review ref ran the orc part)
 #   7. PRE_PUSH_REVIEW_PARTS=all (the undo) -> the orc part again
@@ -90,6 +94,24 @@ mkdir -p "$R/csi-spl-api/src/go/spool-hub-api/internal/store"; echo z >"$R/csi-s
 git -C "$R" add -A; git -C "$R" commit -qm nomb
 _pp_changed "$R" base >/dev/null; eq "5b. no merge base -> _pp_changed rc 1" 1 "$?"
 eq "5b. auto + a store change, no merge base -> tier=full" full "$(tier_of "$(plan PRE_PUSH_TIER=auto)")"
+# 5c. a PATH wrapper fails the one git call whose args hold $PP_FAIL_GIT
+REAL_GIT="$(command -v git)"; mkdir -p "$T/fakebin"
+printf '#!/usr/bin/env bash\ncase " $* " in *"$PP_FAIL_GIT"*) echo "fatal: forced (test 5c)" >&2; exit 128 ;; esac\nexec %q "$@"\n' \
+  "$REAL_GIT" >"$T/fakebin/git"; chmod +x "$T/fakebin/git"
+lane orc csi-spl-orc/src/bash/run/x.func.sh
+mkdir -p "$R/csi-spl-api/src/go/spool-hub-api/internal/store"; echo s >"$R/csi-spl-api/src/go/spool-hub-api/internal/store/s.go"
+git -C "$R" add csi-spl-api/src/go/spool-hub-api/internal/store/s.go
+for pat in "--no-renames base...HEAD " "--no-renames HEAD " "--no-renames --cached " "ls-files --others "; do
+  for po in pipefail nopipefail; do
+    rc="$( [[ $po == nopipefail ]] && set +o pipefail
+           PATH="$T/fakebin:$PATH" PP_FAIL_GIT="$pat" _pp_changed "$R" base >/dev/null 2>&1; echo $? )"
+    eq "5c. git '${pat% }' fails ($po) -> _pp_changed rc 1" 1 "$rc"
+  done
+  eq "5c. git '${pat% }' fails -> tier=full" full \
+    "$(tier_of "$(PATH="$T/fakebin:$PATH" PP_FAIL_GIT="$pat" plan PRE_PUSH_TIER=auto)")"
+done
+eq "5c. (control) no forced failure -> _pp_changed rc 0" 0 "$(_pp_changed "$R" base >/dev/null 2>&1; echo $?)"
+git -C "$R" reset -q; rm -rf "$R/csi-spl-api"
 lane orc csi-spl-orc/src/bash/run/x.func.sh
 
 # 6-9 on the orc-only lane

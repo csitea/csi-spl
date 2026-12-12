@@ -556,7 +556,9 @@ correctness parts. Three switches of `do_check_pre_push`:
   touches `csi-spl-rdb/`, the hub store
   (`csi-spl-api/src/go/spool-hub-api/internal/store`) or the auth package
   (`.../internal/auth`), or when the change list cannot be computed (an
-  unknown base ref, or a base with no merge base with `HEAD`); else `fast`
+  unknown base ref, a base with no merge base with `HEAD`, or any of the
+  four git listings failing: the commits ahead, the worktree, the index or
+  the untracked files, each checked on its own, git's error kept); else `fast`
   (`_PP_AUTO_FULL_PATHS`). The run logs which, and why
   (`PRE_PUSH_TIER=auto -> full (touches csi-spl-rdb)`). `fast` and `full`
   set by hand still win, and no tier given is still `fast`.

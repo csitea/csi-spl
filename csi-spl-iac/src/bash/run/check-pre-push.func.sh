@@ -288,21 +288,22 @@ _pp_label() {  # <part>
 
 # What this push would carry: commits ahead of the base, plus staged, unstaged
 # and untracked working-tree changes (so it is useful before a commit too).
-# Returns 1 when the base ref is unknown, or when the list cannot be computed
-# (a base with no merge base: "fatal: no merge base", SPL-7810 R7 W1), so the
-# caller can widen to FULL; an empty list then never reads as "touches nothing".
+# Returns 1 when the base ref is unknown, or when ANY of the four git listings
+# fails (a base with no merge base: "fatal: no merge base", SPL-7810 R7 W1; an
+# unreadable blob under "diff HEAD" or "--cached": exit 128, R7 send-back 2), so
+# the caller can widen to FULL; an empty list then never reads as "touches
+# nothing". Each git call runs on its own and its status is checked, so this
+# does not lean on the caller's pipefail; git's stderr is kept for the log.
 # --no-renames: a rename lists its OLD path too, as a delete + add would, so a
 # migration moved out of its dir is still selected (SPL-5409).
 _pp_changed() {  # <tree> <base>
-  local tree="$1" base="$2" out
+  local tree="$1" base="$2" ahead wt idx untracked
   git -C "$tree" rev-parse --verify -q "$base^{commit}" >/dev/null 2>&1 || return 1
-  out="$(git -C "$tree" diff --name-only --no-renames "$base"...HEAD 2>/dev/null)" || return 1
-  {
-    [[ -n "$out" ]] && printf '%s\n' "$out"
-    git -C "$tree" diff --name-only --no-renames HEAD 2>/dev/null
-    git -C "$tree" diff --name-only --no-renames --cached 2>/dev/null
-    git -C "$tree" ls-files --others --exclude-standard 2>/dev/null
-  } | sort -u
+  ahead="$(git -C "$tree" diff --name-only --no-renames "$base"...HEAD)" || return 1
+  wt="$(git -C "$tree" diff --name-only --no-renames HEAD)" || return 1
+  idx="$(git -C "$tree" diff --name-only --no-renames --cached)" || return 1
+  untracked="$(git -C "$tree" ls-files --others --exclude-standard)" || return 1
+  printf '%s\n' "$ahead" "$wt" "$idx" "$untracked" | sed '/^$/d' | sort -u
 }
 
 # Does a changed file fall under one of a part's paths?
@@ -450,7 +451,7 @@ _PP_AUTO_FULL_PATHS="csi-spl-rdb csi-spl-api/src/go/spool-hub-api/internal/store
 _PP_REVIEW_PARTS_DEFAULT="hygiene stale-tree owner-orders commit-links lint-*"
 _pp_tier_auto() {  # <tree> <base> -> "full <why>" | "fast <why>"
   local ch p
-  ch="$(_pp_changed "$1" "$2")" || { echo "full cannot diff against '$2' (unknown ref or no merge base)"; return 0; }
+  ch="$(_pp_changed "$1" "$2")" || { echo "full cannot diff against '$2' (unknown ref, no merge base or a failed git listing)"; return 0; }
   for p in $_PP_AUTO_FULL_PATHS; do
     _pp_touches "$ch" "$p" && { echo "full touches $p"; return 0; }
   done

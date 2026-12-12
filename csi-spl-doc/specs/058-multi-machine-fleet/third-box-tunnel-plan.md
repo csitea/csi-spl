@@ -1,0 +1,268 @@
+# 058: a network path from the third box to the home box, for the login pull
+
+Status: **plan v0.1, for the owner's decision** (2026-12-12; SPL-7797, owner
+poll 79118b8b = TUNNEL, msg 2afc5b1e; follow-up of SPL-7795). Nothing in this
+file has been installed, opened or changed on any box, in GCP or at a router.
+Spec: [058](spec.md). The pull it feeds: [037, Laptop box](../037-spool-agent-install/spec.md#laptop-box-spl-6680).
+
+Words: the **home box** is the box PC that runs the fleet and holds the
+fleet's claude sign-in (spec 058 section 1); the **satellite** is the GCP VM
+(box tag `sat`); the **third box** is the 32-CPU Debian box on a home LAN
+that should take agent lanes.
+
+## 1. The problem, and what already exists
+
+The owner wants the third box to get the fleet's claude sign-in copied
+automatically from the home box. The copy itself is built (SPL-6680):
+
+- `do_spl_laptop_box_install` writes `LAPTOP_MOVE_SSH=<user>@<host>` and the
+  `spl-laptop-box-login.timer` (every 15 min).
+- `do_spl_laptop_box_login_pull` runs `do_spl_agent_cred_sync` from the move
+  box through `laptop-login-peer.sh`, which is plain
+  `ssh -i ~/.ssh/spl-laptop-box -o BatchMode=yes <user>@<host> "<op> <file>"`.
+- On the source, `do_spl_laptop_box_login_grant` adds ONE `restrict` +
+  forced-command line (`laptop-login-serve.sh`, root-owned): the read ops on
+  the cnf's claude login files only (`env.box.agent_cred_sync.claude.main`:
+  `.claude/.credentials.json` and `.claude.json`).
+
+What is missing is a `<host>` the third box can reach that lands on the home
+box's sshd. The client is the third box (it pulls); the server is the home box.
+
+Facts (c-303, SPL-7795, msg d38db37a; **relayed, not re-measured by this
+lane**, which ran on the satellite and touched no box):
+
+| | address | reachable inbound? |
+|---|---|---|
+| third box | `192.168.0.29` on a home LAN (gateway `.1`), outbound internet works | no (home NAT) |
+| home box | `10.102.173.126/24`, NATed | no |
+| satellite | GCP VM | ssh only through IAP |
+
+Neither end can be dialled from the other, so every working option either
+puts a meeting point both can dial out to, or opens a port somewhere. Lane
+traffic itself needs no tunnel: lanes are pulled outbound through the hub.
+
+`MOVE_SSH` is checked against `^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$`
+(`csi-spl-orc/src/bash/run/spl-laptop-box-install.func.sh` line 58): a user
+and a host, **no port**. A host may be an IP, a DNS name or an
+`~/.ssh/config` alias, so a non-22 port needs an alias in the agents' user's
+ssh config.
+
+## 2. The docker-bridge clash on the home box
+
+c-303 reports a local docker bridge on the home box that covers
+`192.168.0.0/20` (`192.168.0.0`-`192.168.15.255`). The third box's LAN
+address `192.168.0.29` is inside it, so on the home box any packet to that
+address goes into the bridge, never out of the box. Not verified by this
+lane.
+
+Every option below avoids it the same way:
+
+1. The home box **never addresses the third box by its LAN address**. In the
+   recommended option it only answers on its own tunnel interface.
+2. The tunnel uses addresses outside `192.168.0.0/20` (the mesh's
+   `100.64.0.0/10`, or loopback for a reverse tunnel).
+3. **No subnet route** is advertised or accepted on either end: the third
+   box's `192.168.0.0/24` is never routed to the home box, so it can never
+   meet the bridge's route.
+4. The check action (section 5.1, row A2) proves it before any login moves:
+   `ip route get <third box mesh ip>` on the home box names the mesh device,
+   and no `192.168.0.0/*` route points at it.
+
+## 3. The options (four)
+
+### 3.1 A: a hosted mesh VPN (Tailscale), recommended
+
+**How.** Both boxes run the mesh client (`tailscaled`, WireGuard inside).
+Each dials out to the vendor's coordination server; they then talk directly
+(NAT traversal) or through the vendor's encrypted relays when direct fails.
+Each gets a `100.x` address and a stable name. The third box sets
+`MOVE_SSH=<agent user>@<home box mesh name>`, port 22: no installer change.
+
+**Once.** Owner: a mesh account (or an existing one), the access policy
+(drafted from the repo, pasted by the owner), and approving the two devices.
+Agent: the named actions of section 5.1. Person at the third box: one
+command.
+
+**Moving parts.** `tailscaled` on both boxes (systemd restarts it, apt
+updates it from the vendor's signed repo); the vendor's control plane (if it
+is down, connected peers keep working; a new connection may fail); node key
+expiry (tagged devices do not expire by default; the check action reads the
+expiry anyway).
+
+**Security.**
+- Exposed: the home box's sshd, on its mesh address only, to the ONE tag of
+  the third box, port 22 only (policy below). Nothing is exposed to the
+  internet; no router port is opened.
+- On the home box the client runs with `--accept-routes=false`,
+  `--accept-dns=false`, no `--advertise-routes`, no exit node, no `--ssh`
+  (plain OpenSSH keeps the forced-command key). The home box cannot reach
+  the third box at all: the policy has no rule that way.
+- The login still crosses only ssh, under the existing `restrict` +
+  forced-command key: the mesh adds a path, not a permission.
+- Keys: a device joins by the interactive URL the owner approves in the
+  vendor's console, so no join key is written anywhere. If an auth key is
+  ever used instead, the owner types it at the box; it never goes into git,
+  the spool, a brief or a log.
+- Trust: the vendor sees device metadata (names, addresses, times), not the
+  traffic (end-to-end WireGuard). A self-hosted control plane (Headscale)
+  removes the vendor but needs a host both boxes can reach, which brings
+  back option B's problem; not proposed.
+
+The policy A3 prints, for the owner to paste:
+
+```json
+{
+  "tagOwners": { "tag:spl-login-src": ["autogroup:admin"], "tag:spl-box": ["autogroup:admin"] },
+  "acls": [ { "action": "accept", "src": ["tag:spl-box"], "dst": ["tag:spl-login-src:22"] } ]
+}
+```
+
+**Cost.** I believe, unchecked today, that the vendor's free personal plan
+covers two devices. The owner checks the price page at sign-up.
+
+**Undo.** `MESH_CMD=leave` (A1: logout, purge the package) on both boxes,
+delete both devices in the console, `LAPTOP_GRANT_CMD=revoke` on the home
+box. No router, GCP or terraform state to roll back.
+
+### 3.2 B: a reverse ssh tunnel to a reachable host
+
+**How.** One end keeps `autossh -N -R 127.0.0.1:2222:localhost:22` open to a
+host the other end can reach; the puller then ssh's to `127.0.0.1:2222` on
+that host. Nothing here is reachable today, so a meeting point must be made:
+- B1, the third box itself: a port forward on its home router to the third
+  box; the home box dials the reverse tunnel into the third box, which then
+  reads `127.0.0.1:2222` locally (an ssh config alias, since `MOVE_SSH` has
+  no port).
+- B2, a small public VM: a GCP change (owner go per step, a terraform step,
+  a firewall rule).
+
+**Once.** B1: the owner or the person at the box opens the router port and
+keeps a dynamic DNS name; an agent writes the autossh unit and the alias
+action. B2: the owner's go on a VM step, then the same.
+
+**Moving parts.** autossh on the home box; the router forward and dynamic
+DNS (B1) or a VM with its patches and firewall (B2). If the ISP puts the
+home LAN behind carrier NAT, B1 cannot work at all (not checked).
+
+**Security.** B1 exposes the third box's sshd to the internet (key-only,
+but scanned all day). The tunnel key needs `restrict` +
+`permitlisten="127.0.0.1:2222"` on the far end. B2 adds a public VM that
+holds a key reaching the home box.
+
+**Cost.** B1 none; B2 a small VM per month plus its upkeep.
+
+**Undo.** Remove the router forward and the unit (B1); destroy the step (B2).
+
+### 3.3 C: the hub relay carries the login copy (no tunnel)
+
+**How.** The home box encrypts the login to the third box's public key and
+puts it on the hub (the file API); the third box fetches and decrypts it on
+its timer. No network path between the boxes.
+
+**Once.** Agent: new code on both ends (encrypt, put, fetch, newer-only,
+replay guard) and a hub change. Owner: the go for a credential channel
+through the hub.
+
+**Moving parts.** Only the hub, which already runs.
+
+**Security.** The weakest of the four: the fleet's sign-in, even encrypted,
+lands in the hub's storage and in spool files, and the standing rule is that
+no credential goes through the spool (the data rule). A bug in the
+encryption or in who may fetch puts the login on every box and in prd
+storage. It also builds a general credential channel nobody asked for.
+
+**Cost.** No infra; the most new code.
+
+**Undo.** Revert the code, purge the stored copies from the hub's storage.
+
+### 3.4 D: ssh through the satellite's IAP
+
+**How.** The third box gets a GCP identity allowed to open an IAP tunnel to
+the satellite, then jumps on to the home box through the satellite's
+existing gated path, or pulls a login the satellite holds.
+
+**Once.** Owner: an IAM change and a service-account key (owner go,
+terraform). Agent: an ssh config alias action with a ProxyCommand.
+
+**Moving parts.** gcloud on the third box, the key's rotation, IAP, the
+satellite's own path to the home box.
+
+**Security.** c-303 advised against it: a GCP identity on a personal
+machine. Even narrowed to `iap.tunnelInstances.accessViaIAP` on one VM, it
+is a project key off the fleet's machines, against the spirit of the
+per-environment service-account rule (repo CLAUDE.md).
+
+**Cost.** IAP itself has no charge; the cost is the key's upkeep.
+
+**Undo.** Delete the key and the IAM binding (owner go), remove the alias.
+
+### 3.5 Side by side
+
+| | A mesh | B reverse ssh | C hub relay | D IAP |
+|---|---|---|---|---|
+| port opened to the internet | none | B1: the third box's sshd | none | none |
+| GCP / terraform change | none | B2: yes | a hub change | yes (IAM, key) |
+| the login leaves ssh | no | no | yes, through the hub | no, but a GCP key sits on the box |
+| new code | 3 small actions + an installer flag | a unit + an alias | the most | an alias |
+| owner's hands | account, policy, 2 approvals | router or VM go | the go for the channel | the IAM go |
+| docker clash | avoided (`100.64.0.0/10`, no routes) | avoided (loopback) | none | avoided (loopback) |
+
+## 4. Recommendation: A, the hosted mesh
+
+It opens nothing to the internet, changes nothing in GCP, keeps the login on
+the path that is already built and reviewed (ssh + forced command), and
+needs no change to the pull: `MOVE_SSH` takes the home box's mesh name as it
+is. The only new trust is the mesh vendor's control plane, which never sees
+the traffic.
+
+## 5. The steps
+
+### 5.1 Agent actions (named `./run` actions in `csi-spl-orc`, each lands with its test)
+
+| # | action | does | its test proves |
+|---|---|---|---|
+| A1 | `do_spl_box_mesh_join` | `MESH_ROLE=src\|box`: adds the vendor's signed apt repo and installs the client (through `do_box_pkg_install`, so it is recorded), then `tailscale up` with the fixed flags of section 3.1 and `--advertise-tags=tag:spl-login-src` or `tag:spl-box`; prints the approval URL. `MESH_CMD=leave` undoes it. Dry run unless `DRY_RUN=0`. | the exact `up` line: no `--advertise-routes`, no `--accept-routes`, no `--ssh`, no `--exit-node`; a dry run touches nothing; no auth key on a command line or in the log |
+| A2 | `do_spl_box_mesh_check` | read-only. On the home box: the mesh is up, `ip route get <peer mesh ip>` names the mesh device, no `192.168.0.0/*` route on it, no docker network in `100.64.0.0/10`, the node key expiry. On the third box: the same, then one `fstat` through `laptop-login-peer.sh` (exit 0 = the pull will work). | each failure has its own exit and line; the clash case (a `192.168.0.0/20` route on the mesh device) fails |
+| A3 | `do_spl_box_mesh_policy` | prints the policy JSON of section 3.1 from cnf (new `env.box.mesh`: the two tags, the source box tag, port 22). | the policy has exactly one rule, src `tag:spl-box`, dst `tag:spl-login-src:22` |
+| A4 | `do_spl_laptop_box_install --mesh 1` | runs A1 (`MESH_ROLE=box`) before its own steps, so the person at the box runs one line. | `--mesh 1` calls A1 once, before the timer is written; without it nothing changes |
+| A5 | docs | spec 037 "Laptop box" and this spec: the mesh path, the undo, the check. | the docs gate |
+
+Task kind for that lane: `simple_coding` (shell actions on an existing
+pattern).
+
+### 5.2 Owner's hands
+
+1. Sign in to the mesh vendor (or use an existing account) and paste the
+   policy A3 prints. Once.
+2. Go for A1 on the home box (`MESH_ROLE=src DRY_RUN=0`, run by an agent),
+   then approve that device in the console.
+3. Approve the third box's device after the person at the box ran 5.3.
+4. Go for `do_spl_laptop_box_login_grant` on the home box with the third
+   box's printed key (the existing action, which already needs the owner's
+   go on a live box).
+
+No router change, no GCP change, no terraform.
+
+### 5.3 The person at the third box (one command)
+
+```bash
+sudo ./run -a do_spl_laptop_box_install --box-tag <tag> --hours "<days> <HH:MM>-<HH:MM>" --tenant-id <tenant> --move-box <home box tag> --move-ssh <agent user>@<home box mesh name> --mesh 1 --dry-run 0
+```
+
+It joins the mesh (prints the URL the owner approves), installs the box, and
+prints the login key for 5.2 step 4. From then on the 15-min timer pulls the
+login on its own; A2 on the third box proves it.
+
+### 5.4 Order
+
+A3, A1, A2 land first (one agent lane); A4 and A5 land with them. Then owner
+5.2 steps 1-2; then 5.3; then 5.2 steps 3-4; then A2 on both boxes.
+
+## 6. Open points
+
+- Whether the two clients connect directly through both NATs is unknown; if
+  not, the traffic goes through the vendor's relays (slower, still
+  encrypted). The pull is a few kB every 15 min, so either is enough.
+- The docker-bridge clash, and the home box's sshd listening on all
+  addresses, are from c-303's report and the default config, not measured
+  here; A2 checks both before any login moves.

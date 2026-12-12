@@ -835,8 +835,11 @@ default was the model the owner had chosen against.
 
 Code: `lib/model-guard.inc.sh`, `scripts/model-call-watch.sh`,
 `lib/agent-models.inc.sh`, `scripts/spawn-window.sh`,
-`scripts/restore-core.inc.sh`, `csi-spl-orc/src/bash/run/spl-rotate-lib.func.sh`. Tests: `tests/test-model-guard.sh` (recorded
-transcripts in `tests/fixtures/model-guard`, no live CLI call) `tests/test-spawn-window-model-fallback.sh` and `tests/lane-rotate.tst.sh` case 37.
+`scripts/restore-core.inc.sh`, `csi-spl-orc/src/bash/run/spl-rotate-lib.func.sh`.
+Tests: `tests/test-model-guard.sh` (recorded transcripts in
+`tests/fixtures/model-guard`, no live CLI call),
+`tests/test-spawn-window-model-fallback.sh` and
+`csi-spl-orc/src/bash/tests/lane-rotate.tst.sh` case 37.
 
 ### 11.3 A login that changes account, and the daily audit
 

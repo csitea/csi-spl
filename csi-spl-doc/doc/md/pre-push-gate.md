@@ -555,7 +555,8 @@ correctness parts. Three switches of `do_check_pre_push`:
 - `PRE_PUSH_TIER=auto` picks the tier from the change: `full` when it
   touches `csi-spl-rdb/`, the hub store
   (`csi-spl-api/src/go/spool-hub-api/internal/store`) or the auth package
-  (`.../internal/auth`), or when the base ref is unknown; else `fast`
+  (`.../internal/auth`), or when the change list cannot be computed (an
+  unknown base ref, or a base with no merge base with `HEAD`); else `fast`
   (`_PP_AUTO_FULL_PATHS`). The run logs which, and why
   (`PRE_PUSH_TIER=auto -> full (touches csi-spl-rdb)`). `fast` and `full`
   set by hand still win, and no tier given is still `fast`.
@@ -571,8 +572,9 @@ correctness parts. Three switches of `do_check_pre_push`:
   the run prints `PRE_PUSH_REVIEW cut=<parts>`. The undo:
   `PRE_PUSH_REVIEW_PARTS=all` runs every selected part again.
 
-The push worker and the hook pass these from row R02; until then nothing
-sets them and the gate runs as before. Test:
+The push worker and the hook pass these from row R02. Until then nothing
+sets them and every push runs the same parts as before; the one visible
+change is the PART line, which already carries `ref=other lane=<id>`. Test:
 `csi-spl-iac/src/bash/tests/check-pre-push-auto-tier.tst.sh`.
 
 ## 2. Lint parts

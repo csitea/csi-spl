@@ -10,6 +10,9 @@
 #   3. auto + an auth package change        -> tier=full
 #   4. auto + an orc-only change            -> tier=fast
 #   5. auto + an unknown base ref           -> tier=full (never a silent fast)
+#   5b. auto + a store change on a branch with NO merge base with the base
+#      -> tier=full; _pp_changed rc 1, never an empty "touches nothing" list
+#      (R7 W1, RED on 06d014aa8a: the diff failed, the list was empty, fast)
 #   6. review ref + an orc change           -> no orc / orc-features part; the
 #      cheap parts stay (RED on master: the review ref ran the orc part)
 #   7. PRE_PUSH_REVIEW_PARTS=all (the undo) -> the orc part again
@@ -82,6 +85,12 @@ lane apiother csi-spl-api/src/go/spool-hub-api/internal/msg/x.go
 eq "4. auto + an api change outside store / auth -> tier=fast" fast "$(tier_of "$(plan PRE_PUSH_TIER=auto)")"
 lane orc csi-spl-orc/src/bash/run/x.func.sh
 eq "5. auto + an unknown base ref -> tier=full" full "$(tier_of "$(BASE=no-such-ref plan PRE_PUSH_TIER=auto)")"
+git -C "$R" checkout -q --orphan nomb; git -C "$R" rm -rqf .
+mkdir -p "$R/csi-spl-api/src/go/spool-hub-api/internal/store"; echo z >"$R/csi-spl-api/src/go/spool-hub-api/internal/store/z.go"
+git -C "$R" add -A; git -C "$R" commit -qm nomb
+_pp_changed "$R" base >/dev/null; eq "5b. no merge base -> _pp_changed rc 1" 1 "$?"
+eq "5b. auto + a store change, no merge base -> tier=full" full "$(tier_of "$(plan PRE_PUSH_TIER=auto)")"
+lane orc csi-spl-orc/src/bash/run/x.func.sh
 
 # 6-9 on the orc-only lane
 p="$(plan PRE_PUSH_REF=review)"

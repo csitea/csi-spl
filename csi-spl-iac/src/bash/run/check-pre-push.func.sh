@@ -288,14 +288,17 @@ _pp_label() {  # <part>
 
 # What this push would carry: commits ahead of the base, plus staged, unstaged
 # and untracked working-tree changes (so it is useful before a commit too).
-# Returns 1 when the base ref is unknown, so the caller can widen to FULL.
+# Returns 1 when the base ref is unknown, or when the list cannot be computed
+# (a base with no merge base: "fatal: no merge base", SPL-7810 R7 W1), so the
+# caller can widen to FULL; an empty list then never reads as "touches nothing".
 # --no-renames: a rename lists its OLD path too, as a delete + add would, so a
 # migration moved out of its dir is still selected (SPL-5409).
 _pp_changed() {  # <tree> <base>
-  local tree="$1" base="$2"
+  local tree="$1" base="$2" out
   git -C "$tree" rev-parse --verify -q "$base^{commit}" >/dev/null 2>&1 || return 1
+  out="$(git -C "$tree" diff --name-only --no-renames "$base"...HEAD 2>/dev/null)" || return 1
   {
-    git -C "$tree" diff --name-only --no-renames "$base"...HEAD 2>/dev/null
+    [[ -n "$out" ]] && printf '%s\n' "$out"
     git -C "$tree" diff --name-only --no-renames HEAD 2>/dev/null
     git -C "$tree" diff --name-only --no-renames --cached 2>/dev/null
     git -C "$tree" ls-files --others --exclude-standard 2>/dev/null
@@ -447,7 +450,7 @@ _PP_AUTO_FULL_PATHS="csi-spl-rdb csi-spl-api/src/go/spool-hub-api/internal/store
 _PP_REVIEW_PARTS_DEFAULT="hygiene stale-tree owner-orders commit-links lint-*"
 _pp_tier_auto() {  # <tree> <base> -> "full <why>" | "fast <why>"
   local ch p
-  ch="$(_pp_changed "$1" "$2")" || { echo "full base '$2' unknown"; return 0; }
+  ch="$(_pp_changed "$1" "$2")" || { echo "full cannot diff against '$2' (unknown ref or no merge base)"; return 0; }
   for p in $_PP_AUTO_FULL_PATHS; do
     _pp_touches "$ch" "$p" && { echo "full touches $p"; return 0; }
   done
@@ -898,7 +901,7 @@ _pp_part_orc() {  # <tree>
     echo "pre-push orc: the trunk re-check runs only the files that failed on your tree: $_PP_BASE_ONLY"
     envv+=(ORC_TEST_BASE="$base" ORC_TEST_FILES="$files" ORC_TEST_ALWAYS=) args=(--changed)
   elif [[ "${_PP_TIER:-fast}" != full ]]; then
-    [[ "$1" != "$_PP_TOP" ]] && files="$(_pp_changed "$_PP_TOP" "$base")"
+    [[ "$1" != "$_PP_TOP" ]] && { files="$(_pp_changed "$_PP_TOP" "$base")" || files=""; }
     envv+=(ORC_TEST_BASE="$base") args=(--changed)
     [[ -n "$files" ]] && envv+=(ORC_TEST_FILES="$files")
     plan="$(cd "$1" && "${envv[@]}" bash "$t/changed-tests.sh")"

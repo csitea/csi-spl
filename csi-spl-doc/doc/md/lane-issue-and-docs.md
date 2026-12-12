@@ -339,3 +339,32 @@ Tests: `test-lane-issue.sh` section W, `spl-lane-issue.tst.sh` (the workspace
 cases, and the box map cases of 5.6), `desk-live-proof.tst.sh` case 10
 (`LIVE_REPO` through the map) and `spl-issue-close-landed.tst.sh` case 18,
 each with a control.
+
+## 6. One issue line per instruction to a lane (spec 206 F7, R15)
+
+The owner reads what the dispatchers told a lane on its issue, not in the
+spool. Every `spool-send.sh` send whose body's first word is `GO`,
+`SEND-BACK`, `HOLD`, `ACCEPTED`, `DECLINE` (`DECLINED` too), `QUEUED` or
+`LANDED` (a trailing `:` `,` `.` and markdown emphasis allowed), to a lane
+(not a role seat 001-003, not a human, not the sender itself), writes ONE
+comment on that lane's issue:
+
+`<from> -> <lane>: <WORD> <sha12> — <why, the first line> (msg <id8>)`
+
+| step | rule | code |
+|---|---|---|
+| 6.1 the key | the lane's `lifetime/issue` (written at placement, 1.1), else the fleet lane map's `issue_key` of its live row (on the box `--to` names). No key: no comment, a `nokey` row in the log | `spl_lane_instr_key` |
+| 6.2 first line only | only the body's first non-blank line is read; the why is cut at 200 chars, the `@<box>` of an agent id dropped, a sha that opens the why not repeated | `spl_lane_instr_line` |
+| 6.3 the scrub (S3) | the line passes a secret-shape scan (key blocks, cloud / chat / git token prefixes, JWTs, `password=`-style values, long mixed-case tokens, hex longer than a sha) and the 10 ci distribution-hygiene Sweep (read out of the workflow, never a copy). A hit, or a sweep that cannot run, writes `<from> -> <lane>: <WORD> — instruction withheld: see msg <id8>` instead | `spl_lane_instr_secret`, `spl_lane_instr_hygiene` |
+| 6.4 fail-open | the comment runs DETACHED after the message is delivered, under a timeout (`SPL_LANE_INSTR_TIMEOUT`, 180 s): a failed or hung comment never blocks or fails the send. It comments as the lease's seated desk, like an end (1.5); a workspace lane's in its workspace (5.3) | `spl_lane_instr_line_bg`, `do_spl_lane_instr_line` |
+| 6.5 the log | one TSV row per tried line in `<spool root>/lane-instr-line.log`: ts, from, lane, msg id8, key, `ok` / `fail` / `nokey` (spec 206's measure: lines per state-changing instruction) | `spl_lane_instr_log` |
+| 6.6 undo | `SPOOL_SEND_ISSUE_LINE=0` in the sender's environment: no line | `spl_lane_instr_line_bg` |
+
+By hand: `cd csi-spl-orc && LANE_INSTR_FROM=c-003 LANE_INSTR_TO=c-123
+LANE_INSTR_MSG_ID=<uuid> LANE_INSTR_BODY='GO <sha>: R7 PASS' DRY_RUN=0 ./run -a
+do_spl_lane_instr_line` (a dry run says what it would write).
+
+Test: `csi-spl-orc/src/bash/tests/spl-lane-instr-line.tst.sh`, with two red
+controls: a body with a key-shaped secret is written to the issue (planted:
+no scrub), and a failed or hung comment blocks the send (planted: the comment
+in the foreground, its rc passed on).

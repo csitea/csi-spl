@@ -132,3 +132,91 @@ func TestBoxFleetLaneListState(t *testing.T) {
 		}
 	}
 }
+
+// TestBoxFleetLanePhase (spec 206 R13, F4, SPL-7811): a lane row carries a
+// phase, build (default), wait-review, wait-go or wait-land, so the box
+// limit can count only the lanes that build (R14a). The state stays live, so
+// the lane map (state live) still sees a waiting lane's files (S7).
+//   - a put of wait-land is stored and listed, state still live;
+//   - a new row with no phase reads build;
+//   - a put with no phase keeps the stored phase (a re-put of the row by the
+//     spawn path or the map never resets a wait);
+//   - a put of build turns it back; a phase outside the four is refused.
+//
+// Raw frames, as an older box or the R14a writer sends them, then the action
+// (spool lane --phase). Memory, and
+// Postgres under SPOOL_TEST_PG_DSN (PRE_PUSH_TIER=full).
+func TestBoxFleetLanePhase(t *testing.T) {
+	_, _, _, _, home, sat := boxArchiveRig(t)
+	ctx := context.Background()
+	put := func(body string) map[string]any {
+		t.Helper()
+		raw, err := home.c.Lane(ctx, "put", "main", json.RawMessage(body))
+		if err != nil {
+			t.Fatalf("put %s: %v", body, err)
+		}
+		ls, _ := archiveAnswer(t, raw)["lanes"].([]any)
+		if len(ls) != 1 {
+			t.Fatalf("put %s answered %s", body, raw)
+		}
+		return ls[0].(map[string]any)
+	}
+	listed := func(b *box, agent string) map[string]any {
+		t.Helper()
+		raw, err := b.c.Lane(ctx, "list", "main", json.RawMessage(`{"state":"live"}`))
+		if err != nil {
+			t.Fatalf("list: %v", err)
+		}
+		ls, _ := archiveAnswer(t, raw)["lanes"].([]any)
+		for _, l := range ls {
+			if r := l.(map[string]any); r["agent_id"] == agent {
+				return r
+			}
+		}
+		t.Fatalf("live list lost %s: %s", agent, raw)
+		return nil
+	}
+	row := `{"agent_id":"c-201","agent_box":"box-b","repo":"csi-spl","files":["a/b.sh"],"topic":"t-201","issue_key":"SPL-1","state":"live"`
+
+	if got := put(row + `,"phase":"wait-land"}`); got["phase"] != "wait-land" || got["state"] != "live" {
+		t.Fatalf("a put of wait-land: phase %v state %v, want wait-land live", got["phase"], got["state"])
+	}
+	other := `{"agent_id":"c-202","agent_box":"box-b","repo":"csi-spl","topic":"t-202","issue_key":"SPL-2","state":"live"}`
+	if got := put(other); got["phase"] != "build" {
+		t.Fatalf("a new row with no phase: phase %v, want build", got["phase"])
+	}
+	for _, b := range []*box{home, sat} {
+		if got := listed(b, "c-201"); got["phase"] != "wait-land" || got["state"] != "live" {
+			t.Fatalf("listed: phase %v state %v, want wait-land live (S7: a waiting lane stays on the live map)", got["phase"], got["state"])
+		}
+	}
+	if got := put(row + `}`); got["phase"] != "wait-land" {
+		t.Fatalf("a re-put with no phase reset the wait: phase %v", got["phase"])
+	}
+	for _, p := range []string{"wait-review", "wait-go", "build"} {
+		if got := put(row + `,"phase":"` + p + `"}`); got["phase"] != p {
+			t.Fatalf("a put of %s: phase %v", p, got["phase"])
+		}
+	}
+	if out, err := home.c.Lane(ctx, "put", "main", json.RawMessage(row+`,"phase":"parked"}`)); err == nil {
+		t.Fatalf("hub stored phase parked: %s", out)
+	}
+	if got := listed(home, "c-201"); got["phase"] != "build" {
+		t.Fatalf("a refused phase wrote: phase %v", got["phase"])
+	}
+
+	// the action (spool lane --phase): sends it, "" sends none, a bad one is refused before the hub
+	in := action.LaneArgs{Fleet: "main", Agent: "c-201", Box: "box-b", Repo: "csi-spl", Topic: "t-201", Issue: "SPL-1"}
+	in.Phase = "wait-go"
+	if got := laneCall(t, home, in); got.Lanes[0].Phase != "wait-go" {
+		t.Fatalf("action put of wait-go: %+v", got.Lanes[0])
+	}
+	in.Phase = ""
+	if got := laneCall(t, home, in); got.Lanes[0].Phase != "wait-go" {
+		t.Fatalf("action re-put with no phase: %+v", got.Lanes[0])
+	}
+	in.Phase, in.Hub = "parked", home.c
+	if _, err := action.Lane(ctx, home.cfg, in); err == nil {
+		t.Fatalf("action accepted phase parked")
+	}
+}

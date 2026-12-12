@@ -19,7 +19,9 @@ import (
 // collision check reads all of them. Lane frames ride a one-shot role=cli
 // session:
 //
-//	lane_op put  - upsert the row of lane.agent_id (spawn: live, exit: done)
+//	lane_op put  - upsert the row of lane.agent_id (spawn: live, exit: done);
+//	               its phase (rdb 0374, spec 206 R13) build | wait-review |
+//	               wait-go | wait-land, none = keep the stored one
 //	lane_op list - every row of the fleet, open first; a lane {"state": "live"}
 //	               (or "done") lists that state's rows only (SPL-4630); live
 //	               means open, so it lists the paused rows too, and
@@ -52,9 +54,12 @@ type LaneRow struct {
 	OriginIssue string `json:"origin_issue"`
 	State       string `json:"state"`      // live | done: a paused lane is live here (laneRow)
 	LaneState   string `json:"lane_state"` // live | paused | done, as stored (rdb 0354)
-	WriterBox   string `json:"writer_box,omitempty"`
-	UpdatedAt   string `json:"updated_at,omitempty"`
-	AgeS        int64  `json:"age_s"`
+	// Phase is build | wait-review | wait-go | wait-land (rdb 0374, spec 206
+	// R13). A put without it keeps the stored phase; a new row reads build.
+	Phase     string `json:"phase,omitempty"`
+	WriterBox string `json:"writer_box,omitempty"`
+	UpdatedAt string `json:"updated_at,omitempty"`
+	AgeS      int64  `json:"age_s"`
 	// TopicArchivedAt is set on a lane_op archived answer only (SPL-3983).
 	TopicArchivedAt string `json:"topic_archived_at,omitempty"`
 	// The topic's pause and whether it holds the row's issue, on a lane_op
@@ -103,7 +108,7 @@ func laneRow(l store.FleetLane) LaneRow {
 	}
 	return LaneRow{AgentID: l.AgentID, AgentBox: l.AgentBox, Repo: l.Repo, Branch: l.Branch, Scope: l.Scope,
 		Files: l.Files, Topic: l.Topic, IssueKey: l.IssueKey, OriginIssue: l.OriginIssue, State: state, LaneState: l.State,
-		WriterBox: l.WriterBox, UpdatedAt: l.UpdatedAt.UTC().Format(time.RFC3339), AgeS: int64(l.Age.Seconds())}
+		Phase: l.Phase, WriterBox: l.WriterBox, UpdatedAt: l.UpdatedAt.UTC().Format(time.RFC3339), AgeS: int64(l.Age.Seconds())}
 }
 
 // onLane answers a lane frame.
@@ -188,7 +193,7 @@ func (s *Server) boxLane(ctx context.Context, x *session, f wire.Frame) (laneAns
 			return laneAnswer{}, ae
 		}
 		l := store.FleetLane{Fleet: f.Fleet, AgentID: agent, AgentBox: in.AgentBox, Repo: in.Repo, Branch: in.Branch,
-			Scope: in.Scope, Files: in.Files, Topic: in.Topic, IssueKey: in.IssueKey, OriginIssue: in.OriginIssue, State: in.State}
+			Scope: in.Scope, Files: in.Files, Topic: in.Topic, IssueKey: in.IssueKey, OriginIssue: in.OriginIssue, State: in.State, Phase: in.Phase}
 		if why := store.CheckFleetLane(l); why != "" {
 			return laneAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", why}
 		}
@@ -208,7 +213,7 @@ func (s *Server) boxLane(ctx context.Context, x *session, f wire.Frame) (laneAns
 			return laneAnswer{}, &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
 		}
 		s.o.Log.Info().Str("tenant", x.tenant).Str("box", x.box).Str("fleet", f.Fleet).Str("agent", got.AgentID).
-			Str("agent_box", got.AgentBox).Str("state", got.State).Msg("fleet lane put")
+			Str("agent_box", got.AgentBox).Str("state", got.State).Str("phase", got.Phase).Msg("fleet lane put")
 		out.Lanes = append(out.Lanes, laneRow(got))
 	case "list":
 		state, ae := laneListState(f.Lane)

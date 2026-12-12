@@ -24,9 +24,12 @@ type LaneArgs struct {
 	Topic  string   `json:"topic,omitempty"`
 	Issue  string   `json:"issue_key,omitempty"` // the lane's own issue key, "" for none (spec 153 3.4)
 	// OriginIssue is the issue the lane came from, "" for none (spec 153 3.12)
-	OriginIssue string            `json:"origin_issue,omitempty"`
-	State       string            `json:"state,omitempty"`
-	Hub         *hubclient.Client `json:"-"` // nil = hubclient.New(cfg)
+	OriginIssue string `json:"origin_issue,omitempty"`
+	State       string `json:"state,omitempty"`
+	// Phase is the row's phase (rdb 0374, spec 206 R13): build, wait-review,
+	// wait-go or wait-land; "" sends none, so the hub keeps the stored one.
+	Phase string            `json:"phase,omitempty"`
+	Hub   *hubclient.Client `json:"-"` // nil = hubclient.New(cfg)
 
 	// Archived reads the live rows whose topic is archived (SPL-3983), Box's
 	// only when Box is set; with Topic set, that topic's stamp and no rows
@@ -88,13 +91,17 @@ func Lane(ctx context.Context, cfg *config.Config, in LaneArgs) (json.RawMessage
 		in.Files = []string{}
 	}
 	l := store.FleetLane{Fleet: in.Fleet, AgentID: in.Agent, AgentBox: in.Box, Repo: in.Repo, Branch: in.Branch,
-		Scope: in.Scope, Files: in.Files, Topic: in.Topic, IssueKey: in.Issue, OriginIssue: in.OriginIssue, State: in.State}
+		Scope: in.Scope, Files: in.Files, Topic: in.Topic, IssueKey: in.Issue, OriginIssue: in.OriginIssue, State: in.State, Phase: in.Phase}
 	if why := store.CheckFleetLane(l); why != "" {
 		return nil, fmt.Errorf("lane: %s", why)
 	}
-	row, err := json.Marshal(map[string]any{"agent_id": l.AgentID, "agent_box": l.AgentBox, "repo": l.Repo,
+	put := map[string]any{"agent_id": l.AgentID, "agent_box": l.AgentBox, "repo": l.Repo,
 		"branch": l.Branch, "scope": l.Scope, "files": l.Files, "topic": l.Topic, "issue_key": l.IssueKey, "origin_issue": l.OriginIssue,
-		"state": l.State})
+		"state": l.State}
+	if l.Phase != "" { // none: the hub keeps the stored phase
+		put["phase"] = l.Phase
+	}
+	row, err := json.Marshal(put)
 	if err != nil {
 		return nil, err
 	}

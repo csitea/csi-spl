@@ -30,9 +30,13 @@ type FleetLane struct {
 	// OriginIssue is the issue the lane came from, "" for none (rdb 0253, spec 153 3.12)
 	OriginIssue string
 	State       string // live | paused | done (paused: the hub's, rdb 0354)
-	WriterBox   string // the box that last wrote it (from the authenticated hello)
-	UpdatedAt   time.Time
-	Age         time.Duration
+	// Phase is what an open lane does (rdb 0374, spec 206 R13): LanePhaseBuild,
+	// or it waits for its review, its GO or its land turn. On a put, "" keeps
+	// the stored phase (a new row: build).
+	Phase     string
+	WriterBox string // the box that last wrote it (from the authenticated hello)
+	UpdatedAt time.Time
+	Age       time.Duration
 }
 
 // The lane states (rdb 0096, 0354). A box writes live or done; the hub
@@ -45,6 +49,21 @@ const (
 	LanePaused = "paused"
 	LaneDone   = "done"
 )
+
+// The lane phases (rdb 0374, spec 206 section 2.5, F4): build is the
+// default; a lane that only waits writes wait-review (its review-ready
+// pass), wait-go (review-go's PASS record) or wait-land (the land queue).
+// The state stays live, so the lane map still sees a waiting lane's files
+// (S7); the box limit counts build only (R14a).
+const (
+	LanePhaseBuild      = "build"
+	LanePhaseWaitReview = "wait-review"
+	LanePhaseWaitGo     = "wait-go"
+	LanePhaseWaitLand   = "wait-land"
+)
+
+// LanePhases is every phase 0374's CHECK accepts.
+var LanePhases = []string{LanePhaseBuild, LanePhaseWaitReview, LanePhaseWaitGo, LanePhaseWaitLand}
 
 // LaneOpen is a state of a lane not yet closed: live or paused.
 func LaneOpen(state string) bool { return state == LaneLive || state == LanePaused }
@@ -183,9 +202,16 @@ func (s *Memory) PutFleetLane(_ context.Context, tenant string, l FleetLane, box
 			delete(s.lanes, k)
 		}
 	}
+	k := [3]string{tenant, l.Fleet, l.AgentID + "@" + l.AgentBox}
+	if l.Phase == "" {
+		l.Phase = LanePhaseBuild
+		if r, ok := s.lanes[k]; ok && r.Phase != "" {
+			l.Phase = r.Phase
+		}
+	}
 	l.Files = append([]string{}, l.Files...)
 	l.WriterBox, l.UpdatedAt, l.Age = box, now, 0
-	s.lanes[[3]string{tenant, l.Fleet, l.AgentID + "@" + l.AgentBox}] = l
+	s.lanes[k] = l
 	return l, nil
 }
 
@@ -268,6 +294,8 @@ func CheckFleetLane(l FleetLane) string {
 		return "origin_issue must be an issue key like SPL-12"
 	case l.State != "live" && l.State != "done":
 		return "state must be live or done"
+	case l.Phase != "" && !slices.Contains(LanePhases, l.Phase):
+		return "phase must be build, wait-review, wait-go or wait-land"
 	}
 	for _, f := range l.Files {
 		if f == "" || len(f) > LaneFileMax || hasControl(f) {

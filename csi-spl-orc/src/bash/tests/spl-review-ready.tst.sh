@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: do_spl_review_ready (spec 206 F6, row R04, SPL-7814) on a fixture
+# repo in a temp dir. The gate is a fixture (REVIEW_READY_GATE) that plays the
+# two parts the row's red control needs: hygiene runs the REAL
+# do_check_dist_hygiene (csi-spl-iac, the real 10_ci-quality.yml sweep) over
+# the fixture tree; orc on tier full runs every csi-spl-orc/src/bash/tests
+# *.tst.sh of the fixture tree (its whole suite). It records each call's
+# PRE_PUSH_REF / TIER / REVIEW_PARTS.
+#   1. a clean docs change: PASS, rc 0, one gate call (review ref, tier fast,
+#      the cheap parts + the module parts but orc), the self-check line
+#      `self-check: <sha> PASS ran: ... | read: ... | log: ...`
+#   2. RED CONTROL a planted hygiene literal (built at run time, never in this
+#      file): a stub gate that runs no part PASSes it; the action FAILs it,
+#      rc 1, read: names distribution-hygiene
+#   3. RED CONTROL a planted orc test red: the stub gate PASSes it; the action
+#      asks the gate for the orc part on tier full and FAILs, rc 1
+#   4. the brief's C4 list: a named test that passes is run (ran: bash <path>);
+#      a named test that fails, or that is not in the tree, FAILs rc 1
+#   5. a brief naming PRE_PUSH_TIER=full: one gate call, tier full, parts all
+#   6. refusals, rc 2, no gate call: a dirty tree, no change against the
+#      base, a tree whose gate has no PRE_PUSH_REF=review (spec 206 R01)
+#   7. REVIEW_READY_PLAN=1 prints the plan and calls no gate
+#  RED on master: the action does not exist (every case fails).
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+PROJ_ROOT=$(cd "$TEST_DIR/../../.." && pwd)
+REPO_ROOT=$(cd "$PROJ_ROOT/.." && pwd)
+fails=0
+pass() { echo "PASS: $1"; }
+fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
+T=$(mktemp -d)
+trap 'rm -rf "${T:?}"' EXIT
+command -v yq >/dev/null || { echo "FAIL: yq is required (the real hygiene sweep reads the workflow with it)"; exit 1; }
+
+# The fixture gate (see Purpose). Each call: one line in $T/calls.
+cat >"$T/gate.sh" <<'G'
+#!/usr/bin/env bash
+tree="$PRE_PUSH_TREE" p="$PRE_PUSH_REVIEW_PARTS" kept="" rc=0
+echo "ref=$PRE_PUSH_REF tier=$PRE_PUSH_TIER parts=$p" >>"$GATE_CALLS"
+[[ "$p" == all || " $p " == *" hygiene "* ]] && kept="hygiene"
+git -C "$tree" diff --name-only "$PRE_PUSH_BASE...HEAD" | grep -q '^csi-spl-orc/' \
+  && [[ "$p" == all || " $p " == *" orc "* ]] && kept+=" orc"
+echo "PRE_PUSH_PLAN mode=fast tier=$PRE_PUSH_TIER parts=${kept# }"
+if [[ " $kept " == *" hygiene "* ]]; then
+  if ( cd "$REAL_IAC" && HYGIENE_TREE="$tree" HYGIENE_WORKFLOW="$REAL_WF" ./run -a do_check_dist_hygiene ) >/dev/null 2>&1
+  then echo "  PASS     1s  distribution-hygiene"; else echo "  FAIL     1s  distribution-hygiene"; rc=1; fi
+fi
+if [[ " $kept " == *" orc "* && "$PRE_PUSH_TIER" == full ]]; then
+  o=0; for t in "$tree"/csi-spl-orc/src/bash/tests/*.tst.sh; do bash "$t" >/dev/null 2>&1 || o=1; done
+  if (( o )); then echo "  FAIL     2s  csi-spl-orc suite"; rc=1; else echo "  PASS     2s  csi-spl-orc suite"; fi
+fi
+exit "$rc"
+G
+printf '#!/usr/bin/env bash\necho "ref=$PRE_PUSH_REF tier=$PRE_PUSH_TIER parts=$PRE_PUSH_REVIEW_PARTS" >>"$GATE_CALLS"\necho "PRE_PUSH_PLAN mode=fast tier=$PRE_PUSH_TIER parts="\n' >"$T/stub.sh"
+
+cat >"$T/act" <<'A'
+#!/usr/bin/env bash
+do_log() { echo "$*"; }
+source "$PROJ_PATH/src/bash/run/spl-review-go.func.sh"
+source "$PROJ_PATH/src/bash/run/spl-review-ready.func.sh"
+do_spl_review_ready
+A
+chmod +x "$T/act"
+
+R="$T/repo"
+g() { git -C "$R" -c user.name=t -c user.email=t@example.com "$@"; }
+mkdir -p "$R/csi-spl-iac" "$R/csi-spl-orc/src/bash/tests" "$R/doc"
+git -C "$R" init -q -b master
+echo keep >"$R/csi-spl-iac/README.md"; echo keep >"$R/doc/README.md"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$R/csi-spl-orc/src/bash/tests/named.tst.sh"
+g add -A; g commit -qm base
+# lane <name>: a branch off master; the caller then adds its commit
+lane() { g checkout -q master; g checkout -q -B "$1"; }
+commit() { g add -A; g commit -qm "$1"; }
+run() {  # <gate cmd> [env...]: rc in $rc, output in $out
+  local gate="$1"; shift
+  : >"$T/calls"
+  out="$(env PROJ_PATH="$PROJ_ROOT" REVIEW_READY_TREE="$R" REVIEW_READY_BASE=master \
+    REVIEW_READY_GATE="$gate" REVIEW_READY_LOG="$T/rr.log" REVIEW_READY_BRIEF="$T/none.md" \
+    GATE_CALLS="$T/calls" REAL_IAC="$REPO_ROOT/csi-spl-iac" \
+    REAL_WF="$REPO_ROOT/.github/workflows/10_ci-quality.yml" "$@" "$T/act" 2>&1)"; rc=$?
+}
+GATE="bash $T/gate.sh" STUB="bash $T/stub.sh"
+
+# 1. clean docs change
+lane ok; echo "plain words" >"$R/doc/ok.md"; commit ok; sha="$(g rev-parse HEAD)"
+run "$GATE"
+calls="$(cat "$T/calls")"
+[[ $rc == 0 && "$out" == *"self-check: $sha PASS ran: do_check_pre_push PRE_PUSH_TIER=fast parts=hygiene | read: gate tier=fast rc 0; C4: no brief"*" | log: $T/rr.log"* \
+   && "$(wc -l <<<"$calls")" == 1 && "$calls" == "ref=review tier=fast parts=hygiene stale-tree owner-orders commit-links lint-* lint-gosec "*" orc-features" \
+   && " $calls " != *" orc "* ]] \
+  && pass "1. clean docs change: PASS, one review-ref fast gate call without the orc part, the self-check line" \
+  || fail "1. rc=$rc calls=$calls out=$out"
+
+# 2. planted hygiene literal
+lane hyg; u=y; u+=sg; echo "owner /home/$u/x" >"$R/doc/bad.md"; commit hyg; sha="$(g rev-parse HEAD)"
+run "$STUB"
+[[ $rc == 0 && "$out" == *"self-check: $sha PASS"* ]] \
+  && pass "2. RED CONTROL: a stub gate that runs no part passes the planted hygiene literal" \
+  || fail "2. stub: rc=$rc out=$out"
+run "$GATE"
+[[ $rc == 1 && "$out" == *"self-check: $sha FAIL ran: do_check_pre_push PRE_PUSH_TIER=fast parts=hygiene | read: FAIL gate tier=fast rc 1: distribution-hygiene"* ]] \
+  && pass "2. the planted hygiene literal FAILs (the real sweep), rc 1" || fail "2. rc=$rc out=$out"
+
+# 3. planted orc test red
+lane orc; printf '#!/usr/bin/env bash\nexit 1\n' >"$R/csi-spl-orc/src/bash/tests/planted.tst.sh"; commit orc; sha="$(g rev-parse HEAD)"
+run "$STUB"
+[[ $rc == 0 && "$out" == *"self-check: $sha PASS"* ]] \
+  && pass "3. RED CONTROL: a stub gate passes the planted orc test red" || fail "3. stub: rc=$rc out=$out"
+run "$GATE"
+calls="$(cat "$T/calls")"
+[[ $rc == 1 && "$(sed -n 2p <<<"$calls")" == "ref=review tier=full parts=orc" \
+   && "$out" == *"self-check: $sha FAIL ran: do_check_pre_push PRE_PUSH_TIER=fast parts=hygiene ; do_check_pre_push PRE_PUSH_TIER=full parts=orc | read: gate tier=fast rc 0; FAIL gate tier=full rc 1: csi-spl-orc suite"* ]] \
+  && pass "3. an orc change runs the orc part on tier full (the whole suite): the planted red FAILs, rc 1" \
+  || fail "3. rc=$rc calls=$calls out=$out"
+
+# 4. the brief's C4 list
+lane c4; echo "c4" >"$R/doc/c4.md"; commit c4; sha="$(g rev-parse HEAD)"
+printf '# Lane brief\n\n## Do\n1. Run `named.tst.sh` before the review.\n' >"$T/b-ok.md"
+printf '# Lane brief\n\n## Do\n1. Run `named.tst.sh` and `absent.tst.sh`.\n' >"$T/b-absent.md"
+run "$GATE" REVIEW_READY_BRIEF="$T/b-ok.md"
+[[ $rc == 0 && "$out" == *"self-check: $sha PASS ran: do_check_pre_push PRE_PUSH_TIER=fast parts=hygiene ; bash csi-spl-orc/src/bash/tests/named.tst.sh | read: gate tier=fast rc 0; named.tst.sh rc 0 |"* ]] \
+  && pass "4. a brief-named test is run and named in ran:" || fail "4. ok: rc=$rc out=$out"
+run "$GATE" REVIEW_READY_BRIEF="$T/b-absent.md"
+[[ $rc == 1 && "$out" == *"self-check: $sha FAIL "*"FAIL absent.tst.sh: no such file in the tree"* ]] \
+  && pass "4. a brief-named test missing from the tree FAILs, rc 1" || fail "4. absent: rc=$rc out=$out"
+lane c4red; printf '#!/usr/bin/env bash\nexit 1\n' >"$R/csi-spl-orc/src/bash/tests/named.tst.sh"; commit c4red
+run "$GATE" REVIEW_READY_BRIEF="$T/b-ok.md"
+[[ $rc == 1 && "$out" == *"FAIL named.tst.sh rc 1"* ]] \
+  && pass "4. a brief-named test that fails FAILs, rc 1" || fail "4. red: rc=$rc out=$out"
+
+# 5. the brief asks for the full tier
+g checkout -q c4; printf '# Lane brief\n\n## Do\n1. Run `PRE_PUSH_TIER=full ./run -a do_check_pre_push`.\n' >"$T/b-full.md"
+run "$GATE" REVIEW_READY_BRIEF="$T/b-full.md"
+calls="$(cat "$T/calls")"
+[[ $rc == 0 && "$calls" == "ref=review tier=full parts=all" && "$out" == *"PASS ran: do_check_pre_push PRE_PUSH_TIER=full parts=hygiene |"* ]] \
+  && pass "5. a brief naming PRE_PUSH_TIER=full: one full-tier gate call over every touched part" \
+  || fail "5. rc=$rc calls=$calls out=$out"
+
+# 6. refusals
+g checkout -q ok; echo dirty >>"$R/doc/ok.md"
+run "$GATE"
+[[ $rc == 2 && ! -s "$T/calls" && "$out" == *"uncommitted changes"* ]] && pass "6. a dirty tree is refused, rc 2" || fail "6. dirty: rc=$rc out=$out"
+g checkout -q -- doc/ok.md; g checkout -q master
+run "$GATE"
+[[ $rc == 2 && ! -s "$T/calls" && "$out" == *"nothing to review"* ]] && pass "6. no change against the base is refused, rc 2" || fail "6. none: rc=$rc out=$out"
+g checkout -q ok
+run ""
+[[ $rc == 2 && ! -s "$T/calls" && "$out" == *"no PRE_PUSH_REF=review (spec 206 R01, SPL-7810)"* ]] \
+  && pass "6. a gate with no review ref is refused, rc 2, never run whole" || fail "6. no R01: rc=$rc out=$out"
+
+# 7. plan only
+g checkout -q orc
+run "$GATE" REVIEW_READY_PLAN=1
+[[ $rc == 0 && ! -s "$T/calls" && "$out" == *"REVIEW_READY_PLAN sha=$(g rev-parse HEAD) base=master gate=tier-fast orc=tier-full c4=none brief=none"* ]] \
+  && pass "7. REVIEW_READY_PLAN=1 prints the plan, calls no gate" || fail "7. rc=$rc out=$out"
+
+echo
+(( fails == 0 )) && { echo "ALL PASS"; exit 0; }
+echo "$fails FAILED"; exit 1

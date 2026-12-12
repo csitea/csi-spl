@@ -1,0 +1,205 @@
+#!/bin/bash
+#------------------------------------------------------------------------------
+# @description Review-ready (spec 206 F6, row R04, SPL-7814): the reviewer's
+# @description checks, run by the lane on its own review head BEFORE it asks
+# @description for the review, so a hygiene or module-suite red is found by
+# @description the lane, not by the reviewer (SPL-7775, SPL-7654 on 12-12).
+# @description Read-only: it runs checks, it writes only its own log and the
+# @description gate's usual verdict log and part cache. For the change
+# @description <base>...HEAD of a CLEAN tree it runs:
+# @description   1. the pre-push gate as a review run (PRE_PUSH_REF=review,
+# @description      tier fast): hygiene, stale-tree, owner-orders, commit-links
+# @description      and the lint parts on the touched files, plus the module
+# @description      parts the change touches (api, iac, iac-cross, cnf, wui,
+# @description      wui-vendor, wui-lang-review, wui-e2e, orc-features, blog);
+# @description      every part is a gate part, so its green verdict lands in
+# @description      the part cache the land gate reads (spec 206 F1 3)
+# @description   2. when the change touches csi-spl-orc/: the gate's orc part
+# @description      on tier full, the WHOLE orc suite (the fast tier runs only
+# @description      the tests that name a touched file)
+# @description   3. every test the lane's brief names, the C4 list of
+# @description      do_spl_review_go check [12] (read-only reuse of
+# @description      _spl_review_go_c4_missing): a *.tst.sh / test-*.sh / rc*.sh
+# @description      found in the tree runs with bash; a tests/unit *.test.mjs
+# @description      with node --test; shellcheck on the touched *.sh;
+# @description      do_check_pre_push is step 1; PRE_PUSH_TIER=full turns
+# @description      step 1 into a full-tier run of every touched part (step 2
+# @description      is then in it). A named test missing from the tree FAILs;
+# @description      an e2e file is NOT RUN (the gate's wui-e2e runs the
+# @description      mapped ones), said in read:
+# @description   4. one line for the ready-for-review result:
+# @description      self-check: <sha> PASS|FAIL ran: <a ; b> | read: <...> | log: <path>
+# @description The reviewer still reviews and runs (spec 206 S1): this adds
+# @description no waiver. Needs the gate's PRE_PUSH_REF=review (spec 206 R01,
+# @description SPL-7810); a gate without it is refused (rc 2), never run
+# @description whole in its place.
+# @description Exit: 0 PASS, 1 FAIL, 2 not run (dirty tree, unknown base, no
+# @description change, a gate with no review ref).
+# @param REVIEW_READY_TREE (optional) - the lane checkout, default $APP_PATH
+# @param REVIEW_READY_BASE (optional) - the diff base, default origin/master
+# @param REVIEW_READY_BRIEF (optional) - the lane brief for the C4 list, default $SPOOL_ROOT/$AGENT_ID/lifetime/brief.md
+# @param        (none, or not readable: the C4 step is skipped and read: says so)
+# @param REVIEW_READY_GATE (optional) - the gate command, run in <tree>/csi-spl-iac, default "./run -a do_check_pre_push"
+# @param REVIEW_READY_LOG (optional) - the run's full log, default ~/.cache/csi-spl/review-ready/<sha12>.log
+# @param REVIEW_READY_PLAN (optional) - 1 = print the steps it would run and exit 0
+# @example AGENT_ID=c-364 ./run -a do_spl_review_ready
+# @example REVIEW_READY_PLAN=1 ./run -a do_spl_review_ready
+#------------------------------------------------------------------------------
+
+# Functions only at top level, so the ./run loader keeps this file lazy
+# (run-eager-files.tst.sh). The C4 parser, _spl_review_go_c4_missing, is
+# review-go's: ./run's stub loads it on the first call; a lone source of this
+# file sources spl-review-go.func.sh too.
+
+# Step 1's parts: the cheap correctness set R01 keeps on a review ref, plus
+# every module part but orc (step 2). An exact name keeps a gate-slot part;
+# the gate still runs only the parts the change touches.
+_spl_review_ready_parts_fast() {
+  echo "hygiene stale-tree owner-orders commit-links lint-* lint-gosec blog cnf iac iac-cross api wui-vendor wui-lang-review wui wui-e2e orc-features"
+}
+
+do_spl_review_ready() {
+  local tree="${REVIEW_READY_TREE:-$APP_PATH}" base="${REVIEW_READY_BASE:-origin/master}"
+  local sha changed log brief req="" tier=fast orc=0 rc=0
+  local -a srr_ran=() srr_read=()
+  _spl_review_ready_pre "$tree" "$base" || return 2
+  sha="$(git -C "$tree" rev-parse HEAD)"
+  changed="$(git -C "$tree" diff --name-only "$base...HEAD")"
+  brief="${REVIEW_READY_BRIEF:-}"
+  [[ -n "$brief" || -z "${SPOOL_ROOT:-}" || -z "${AGENT_ID:-}" ]] || brief="$SPOOL_ROOT/$AGENT_ID/lifetime/brief.md"
+  [[ -n "$brief" && -r "$brief" ]] && req="$(_spl_review_ready_c4_list "$brief")"
+  [[ ",$req," == *",PRE_PUSH_TIER=full,"* ]] && tier=full
+  grep -q '^csi-spl-orc/' <<<"$changed" && [[ "$tier" == fast ]] && orc=1
+  if [[ "${REVIEW_READY_PLAN:-0}" == 1 ]]; then
+    echo "REVIEW_READY_PLAN sha=$sha base=$base gate=tier-$tier$( ((orc)) && echo ' orc=tier-full') c4=${req:-none} brief=$([[ -r "$brief" ]] && echo "$brief" || echo none)"
+    return 0
+  fi
+  log="${REVIEW_READY_LOG:-${XDG_CACHE_HOME:-$HOME/.cache}/csi-spl/review-ready/${sha:0:12}.log}"
+  { mkdir -p "$(dirname "$log")" && : >"$log"; } 2>/dev/null || { do_log "FATAL review-ready: cannot write $log"; return 2; }
+  if [[ "$tier" == full ]]; then
+    _spl_review_ready_gate "$tree" "$base" full all "$log" || rc=1
+  else
+    _spl_review_ready_gate "$tree" "$base" fast "$(_spl_review_ready_parts_fast)" "$log" || rc=1
+    if (( orc )); then _spl_review_ready_gate "$tree" "$base" full orc "$log" || rc=1; fi
+  fi
+  [[ -n "$brief" && -r "$brief" ]] || srr_read+=("C4: no brief readable at ${brief:-(no REVIEW_READY_BRIEF, SPOOL_ROOT or AGENT_ID)}, no brief-named test run")
+  if [[ -n "$req" ]]; then _spl_review_ready_c4_run "$tree" "$req" "$changed" "$log" || rc=1; fi
+  _spl_review_ready_line "$sha" "$rc" "$log"
+  return "$rc"
+}
+
+# _spl_review_ready_pre <tree> <base>: rc 0 when the run can start: a git
+# checkout, a clean tree (a part's cache key and the reviewed sha need it), a
+# known base, a change to check, and a gate that has PRE_PUSH_REF=review.
+_spl_review_ready_pre() {
+  local tree="$1" base="$2"
+  git -C "$tree" rev-parse --git-dir >/dev/null 2>&1 \
+    || { do_log "FATAL review-ready: $tree is not a git checkout"; return 2; }
+  [[ -z "$(git -C "$tree" status --porcelain 2>/dev/null)" ]] \
+    || { do_log "FATAL review-ready: $tree has uncommitted changes: commit them, the review is of a sha"; return 2; }
+  git -C "$tree" rev-parse -q --verify "$base^{commit}" >/dev/null 2>&1 \
+    || { do_log "FATAL review-ready: unknown base '$base'"; return 2; }
+  [[ -n "$(git -C "$tree" diff --name-only "$base...HEAD" 2>/dev/null)" ]] \
+    || { do_log "FATAL review-ready: HEAD changes nothing against $base: nothing to review"; return 2; }
+  [[ -n "${REVIEW_READY_GATE:-}" ]] && return 0
+  grep -q 'PRE_PUSH_REVIEW_PARTS' "$tree/csi-spl-iac/src/bash/run/check-pre-push.func.sh" 2>/dev/null \
+    || { do_log "FATAL review-ready: the gate in $tree has no PRE_PUSH_REF=review (spec 206 R01, SPL-7810): rebase onto a master that has it"; return 2; }
+}
+
+# _spl_review_ready_gate <tree> <base> <tier> <parts|all> <log>: one gate run
+# as a review ref. Its whole output goes to <log>; its summary lines to
+# stdout. Adds to the caller's srr_ran / srr_read; rc 1 when the gate failed.
+_spl_review_ready_gate() {
+  local tree="$1" base="$2" tier="$3" parts="$4" log="$5" rc=0 out plan
+  local gate="${REVIEW_READY_GATE:-./run -a do_check_pre_push}"
+  echo "review-ready: gate tier=$tier parts=${parts// /,}"
+  # shellcheck disable=SC2086 # $gate is a command line
+  out="$( cd "$tree/csi-spl-iac" && env -u PRE_PUSH_ONLY -u PRE_PUSH_SKIP_PASSED PRE_PUSH_TREE="$tree" \
+    PRE_PUSH_BASE="$base" PRE_PUSH_MODE=fast PRE_PUSH_TIER="$tier" PRE_PUSH_REF=review \
+    PRE_PUSH_REVIEW_PARTS="$parts" $gate </dev/null 2>&1 )" || rc=$?
+  printf '%s\n' "== gate tier=$tier parts=$parts rc=$rc" "$out" >>"$log"
+  grep -E '^  (PASS|FAIL|WARN|SKIP|INTR) ' <<<"$out"
+  plan="$(sed -n 's/^PRE_PUSH_PLAN .* parts=//p' <<<"$out" | tail -n1)"
+  srr_ran+=("do_check_pre_push PRE_PUSH_TIER=$tier parts=${plan// /,}")
+  if (( rc != 0 )); then
+    srr_read+=("FAIL gate tier=$tier rc $rc: $(grep -E '^  FAIL ' <<<"$out" | sed -E 's/^  FAIL +[0-9]+s +//' | paste -sd, -)")
+    return 1
+  fi
+  srr_read+=("gate tier=$tier rc 0")
+}
+
+# _spl_review_ready_c4_list <brief>: the brief's C4 items, comma-separated,
+# as review-go check [12] reads them (a line that ran nothing misses them all).
+_spl_review_ready_c4_list() {
+  _spl_review_go_c4_missing "$1" "self-check: - ran: none | log: -" | sed 's/, /,/g'
+}
+
+# _spl_review_ready_c4_run <tree> <items,> <changed> <log>: runs each brief-
+# named test (the header, step 3). Adds to the caller's srr_ran / srr_read.
+_spl_review_ready_c4_run() {
+  local tree="$1" changed="$3" log="$4" item rc=0
+  local -a items
+  IFS=, read -r -a items <<<"$2"
+  for item in "${items[@]}"; do
+    case "$item" in
+      ''|do_check_pre_push|PRE_PUSH_TIER=full) ;;  # step 1 ran the gate
+      shellcheck) _spl_review_ready_shellcheck "$tree" "$changed" "$log" || rc=1 ;;
+      *) _spl_review_ready_test "$tree" "$item" "$log" || rc=1 ;;
+    esac
+  done
+  return "$rc"
+}
+
+# _spl_review_ready_test <tree> <name> <log>: one brief-named test file.
+_spl_review_ready_test() {
+  local tree="$1" name="$2" log="$3" path rc=0
+  path="$(git -C "$tree" ls-files -- "$name" "*/$name")"
+  path="${path%%$'\n'*}"
+  if [[ -z "$path" ]]; then
+    echo "review-ready: FAIL $name: not in the tree"
+    srr_read+=("FAIL $name: no such file in the tree (the brief names it)"); return 1
+  fi
+  case "$path" in
+    csi-spl-wui/tests/unit/*)
+      ( cd "$tree/csi-spl-wui" && node --test "${path#csi-spl-wui/}" ) >>"$log" 2>&1 || rc=$?
+      srr_ran+=("node --test ${path#csi-spl-wui/}") ;;
+    *.test.mjs)
+      srr_read+=("NOT RUN $name: an e2e file, the gate's wui-e2e part runs the ones the change maps to"); return 0 ;;
+    *)
+      ( cd "$tree" && bash "$path" ) >>"$log" 2>&1 || rc=$?
+      srr_ran+=("bash $path") ;;
+  esac
+  echo "review-ready: $name rc $rc"
+  (( rc == 0 )) && { srr_read+=("$name rc 0"); return 0; }
+  srr_read+=("FAIL $name rc $rc"); return 1
+}
+
+# _spl_review_ready_shellcheck <tree> <changed> <log>: shellcheck on the
+# touched *.sh files that still exist.
+_spl_review_ready_shellcheck() {
+  local tree="$1" log="$3" f rc=0
+  local -a files=()
+  while IFS= read -r f; do
+    [[ "$f" == *.sh && -f "$tree/$f" ]] && files+=("$f")
+  done <<<"$2"
+  (( ${#files[@]} )) || { srr_read+=("NOT RUN shellcheck: no touched *.sh"); return 0; }
+  command -v shellcheck >/dev/null || { srr_read+=("FAIL shellcheck: not installed"); return 1; }
+  ( cd "$tree" && shellcheck "${files[@]}" ) >>"$log" 2>&1 || rc=$?
+  srr_ran+=("shellcheck ${files[*]}")
+  echo "review-ready: shellcheck rc $rc"
+  (( rc == 0 )) && { srr_read+=("shellcheck rc 0"); return 0; }
+  srr_read+=("FAIL shellcheck rc $rc"); return 1
+}
+
+# _spl_review_ready_line <sha> <rc> <log>: the self-check line (rounds-rulebook
+# 2.7.4). The log path is written from the home as ~/, as a commit-body review
+# line writes its log:.
+_spl_review_ready_line() {
+  local v=PASS lp="$3" r rd i
+  (( $2 == 0 )) || v=FAIL
+  # shellcheck disable=SC2088 # a literal ~/ is meant: the path is printed, never opened
+  [[ -n "${HOME:-}" && "$lp" == "$HOME"/* ]] && lp="~/${lp#"$HOME"/}"
+  r="${srr_ran[0]:-none}"; for i in "${srr_ran[@]:1}"; do r+=" ; $i"; done
+  rd="${srr_read[0]:--}"; for i in "${srr_read[@]:1}"; do rd+="; $i"; done
+  echo "self-check: $1 $v ran: $r | read: $rd | log: $lp"
+}

@@ -335,6 +335,12 @@ any crossing with ONE final message.
 | a filtered send hid a refusal | `spool-send.sh ... \| grep delivery` printed nothing, the send had been refused, and the reviewer was never asked | read the send's last two lines unfiltered |
 | a backtick in `--body "…"` | the shell ran it as a command and the message arrived garbled | `--body-file <file>` |
 | two seats relayed one owner post | four contradictory messages reached one lane within seconds | one seat relays; the other says so |
+| a Qto doc link that opens nothing | 2026-12-12: a post linked a Qto doc as `/docs?doc=<id>`, the repo-docs page, and the owner saw nothing (owner msg 11c829ea); another link showed a parent page that only lists its children, so the feature looked empty | a Qto doc link is `https://<ws>.<base domain>/workspace/docs?doc=<id>&view=doc`. Before linking a doc to show a feature, open it and check it holds content of that kind |
+| a review that ran only the target tests | 2026-12-12: SPL-7775 passed its review, then failed the full gate on the hygiene test `TestExportedDocs` | a review of hub API code runs the full suite, `bash csi-spl-api/src/bash/tests/run-all-tests.sh`; put it in the reviewer brief's Check list |
+| review-go holds rc 6 | 2026-12-12, several cases: the grok or agy reviewer sat on another box, so its log was there and `do_spl_review_go` held with rc 6 (all rc 0 when checked there; the red control rc 3) | ask that box's orchestrator to run `do_spl_review_line_check` before the GO; the review rule's home: `rounds-rulebook.md` 2.7.2 |
+| posting after a lease handback | 2026-12-12: after a handback the other holder had already answered in the topic | read the topic before you post in it |
+| "queued" before the ask existed | 2026-12-12: a first enqueue often fails with `no ask <id> in this fleet's book` (hub lag) and succeeds on a retry after about 15 s | never tell the owner "queued" before the enqueue printed OK with an ask id |
+| a paused lane that lost its agent | an owner-chosen feature (SPL-7594) was paused on 2026-12-10; at the resume its agent was gone, and it stayed unlanded with nobody saying so | at a resume, list each paused lane's branch and whether it is on master |
 
 | the split lease (shadow) | A shadow seat reads the lease from the feed's notes, not the spool root. | No age is defined for a lease note; trust the lease file when you can read it. |
 

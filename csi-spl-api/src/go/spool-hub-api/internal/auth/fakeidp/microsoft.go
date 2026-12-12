@@ -33,7 +33,7 @@ type msFlow struct {
 
 // AddMicrosoft registers the Microsoft app before Handler is called.
 func (f *IdP) AddMicrosoft(c Client) *IdP {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := rsa.GenerateKey(rand.Reader, 3072)
 	if err != nil {
 		// Init guard: the fake mints its signing key once, before Handler serves.
 		panic(err)

@@ -74,7 +74,7 @@ type fault struct {
 // New starts a fake holding one root commit with files, closed at test end.
 func New(t testing.TB, files map[string]string) *Server {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := rsa.GenerateKey(rand.Reader, 3072)
 	if err != nil {
 		t.Fatal(err)
 	}

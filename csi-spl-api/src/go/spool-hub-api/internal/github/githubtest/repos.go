@@ -61,7 +61,7 @@ type FakeRelease struct {
 // NewRepos starts an empty fake, closed at test end.
 func NewRepos(t testing.TB) *Repos {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := rsa.GenerateKey(rand.Reader, 3072)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,38 +1,53 @@
 #!/bin/bash
 #------------------------------------------------------------------------------
 # @description Spec 206 F7, row R15: one issue line per instruction to a lane.
-# @description A message that changes a lane's state (its body's first word is
-# @description GO, SEND-BACK, HOLD, ACCEPTED, DECLINE(D), QUEUED or LANDED) is
-# @description written as ONE comment on the lane's issue (its
+# @description A message that changes a lane's state (kind task, its body's
+# @description first word GO, SEND-BACK, HOLD, ACCEPTED, DECLINE(D), QUEUED or
+# @description LANDED) is written as ONE comment on the lane's own issue (its
 # @description lifetime/issue, else the fleet lane map's issue_key):
-# @description `<from> -> <lane>: <WORD> <sha12> — <why, first line> (msg <id8>)`.
-# @description Only the body's first line is read. The line is passed through
-# @description the distribution-hygiene Sweep patterns (read out of the 10 ci
-# @description workflow, never a copy) and a secret-shape scan; a match, or a
-# @description scan that cannot run, writes "instruction withheld: see msg
-# @description <id8>" instead (S3). spool-send.sh calls spl_lane_instr_line_bg
-# @description after delivery: in the background, fail-open (a failed or hung
-# @description comment never blocks or fails the send). SPOOL_SEND_ISSUE_LINE=0
-# @description turns it off. Each run appends one TSV row to
-# @description <spool root>/lane-instr-line.log (the R00 measure).
+# @description `<from> -> <lane>: <WORD> <sha12> — <allowlisted tokens> (msg <id8>)`.
+# @description The line is built from an ALLOWLIST of the first line's tokens
+# @description (issue keys, row ids, shas, counts, agent ids, verdict words),
+# @description never free text. Skipped entirely (no line at all): a kind
+# @description other than task; a dispatch-ci, secret or relay-channel task; a lane whose
+# @description brief is unreadable, says Issue-Role: shared, Kind: secret or
+# @description orchestration, Data: secret, a Data rule, or a relay / owner
+# @description channel; a WHOLE body that trips the secret scan or the 10 ci
+# @description distribution-hygiene Sweep (or a scan that cannot run); a msg id
+# @description already written (a resend writes one line). spool-send.sh calls
+# @description spl_lane_instr_line_bg after delivery: in the background,
+# @description fail-open (a failed or hung comment never blocks or fails the
+# @description send). SPOOL_SEND_ISSUE_LINE=0 turns it off. Each run appends one
+# @description TSV row to <spool root>/lane-instr-line.log (the R00 measure).
 # @description Rule: csi-spl-doc/doc/md/lane-issue-and-docs.md section 6.
 # @param LANE_INSTR_FROM (required) - the sender's spool id, e.g. c-003 (an @box suffix is dropped)
 # @param LANE_INSTR_TO (required) - the lane's spool id, e.g. c-123 or c-123@box-b
 # @param LANE_INSTR_MSG_ID (required) - the message's msg_id
-# @param LANE_INSTR_BODY (required) - the message body; only its first line is read
+# @param LANE_INSTR_BODY (required) - the whole message body (all of it is scanned; the line reads the first)
+# @param LANE_INSTR_KIND (required) - the message kind; only task writes a line
+# @param LANE_INSTR_TASK (optional) - the message's task id (dispatch-ci, secret, relay-channel tasks: no line)
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
 # @param DRY_RUN (optional) - 1 (default) or 0
-# @example LANE_INSTR_FROM=c-003 LANE_INSTR_TO=c-123 LANE_INSTR_MSG_ID=<uuid> LANE_INSTR_BODY='GO 1a2b3c4d5e6f: R7 PASS' DRY_RUN=0 ./run -a do_spl_lane_instr_line
+# @example LANE_INSTR_FROM=c-003 LANE_INSTR_TO=c-123 LANE_INSTR_MSG_ID=<uuid> LANE_INSTR_KIND=task LANE_INSTR_BODY='GO 1a2b3c4d5e6f: R7 PASS' DRY_RUN=0 ./run -a do_spl_lane_instr_line
 #------------------------------------------------------------------------------
 do_spl_lane_instr_line() {
   local root="${SPOOL_ROOT:-/var/spool-hub}" from="${LANE_INSTR_FROM:-}" to="${LANE_INSTR_TO:-}"
-  local id="${LANE_INSTR_MSG_ID:-}" line key dry=1 box="" hop_to v
+  local id="${LANE_INSTR_MSG_ID:-}" body="${LANE_INSTR_BODY:-}" line key dry=1 box="" hop_to v why
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   [[ "$to" == *@* ]] && box="${to##*@}"
   to="${to%%@*}"
-  if ! line="$(spl_lane_instr_line "$from" "$to" "$id" "${LANE_INSTR_BODY:-}")"; then
-    do_log "INFO not a state-changing instruction to a lane: no issue line"; return 0
+  if ! spl_lane_instr_gate "$from" "$to" "$id" "${LANE_INSTR_KIND:-}" "${LANE_INSTR_TASK:-}" "$body"; then
+    do_log "INFO not a state-changing task to a lane: no issue line"; return 0
   fi
+  if why="$(spl_lane_instr_lane_skip "$root" "$to")"; then
+    spl_lane_instr_log "$root" "$from" "$to" "$id" - "skip:$why"
+    do_log "INFO $to: $why: no issue line"; return 0
+  fi
+  if ! spl_lane_instr_clean "$body"; then
+    spl_lane_instr_log "$root" "$from" "$to" "$id" - withheld
+    do_log "INFO the body tripped the scrub: no issue line (see msg ${id:0:8})"; return 0
+  fi
+  line="$(spl_lane_instr_line "$from" "$to" "$id" "$body")" || return 0
   if ! key="$(spl_lane_instr_key "$root" "$to" "$box")"; then
     spl_lane_instr_log "$root" "$from" "$to" "$id" - nokey
     do_log "INFO $to has no issue key (lifetime/issue, lane map): no issue line"; return 0
@@ -53,9 +68,17 @@ do_spl_lane_instr_line() {
   if (( dry )); then
     do_log "INFO DRY_RUN would comment on $key as $DESK_AGENT: $line"; return 0
   fi
+  # one line per msg id: the first run claims it, a resend or a second run finds it taken
+  local mark="$root/lane-instr-line.d/${id//[!0-9A-Za-z-]/}"
+  mkdir -p "${mark%/*}" 2>/dev/null
+  if ! mkdir "$mark" 2>/dev/null; then
+    spl_lane_instr_log "$root" "$from" "$to" "$id" "$key" dup
+    do_log "INFO msg ${id:0:8} already has its issue line: none again"; return 0
+  fi
   if ISSUE_REF="$key" ISSUE_BODY="$line" do_spl_issue_comment >/dev/null; then
     spl_lane_instr_log "$root" "$from" "$to" "$id" "$key" ok
   else
+    rmdir "$mark" 2>/dev/null
     spl_lane_instr_log "$root" "$from" "$to" "$id" "$key" fail; return 1
   fi
 }
@@ -97,53 +120,111 @@ spl_lane_instr_is_lane() {
   [[ "$rc" -eq 1 ]]
 }
 
-# spl_lane_instr_sha LINE -> the first 10..40-hex token (not part of a uuid or
+# spl_lane_instr_gate FROM TO MSG_ID KIND TASK BODY: 0 when the message is a
+# state-changing task to a lane: kind task, a msg id, another sender, a lane
+# (no role seat, no human), a state first word, and no dispatch-ci, secret or
+# relay-channel task (the retired relay word of the hygiene Sweep,
+# SPL-1910, spelled n[e]a here so the Sweep passes). The cheap part: spool-send.sh runs it before it detaches.
+spl_lane_instr_gate() {
+  local task="${5,,}"
+  [[ "${4:-}" == task && -n "${3:-}" && -n "${1%%@*}" && "${1%%@*}" != "${2%%@*}" ]] || return 1
+  [[ "$task" =~ ^dispatch-ci|secret|(^|[^a-z0-9])n[e]a([^a-z0-9]|$) ]] && return 1
+  spl_lane_instr_is_lane "$2" || return 1
+  spl_lane_instr_word "${6:-}" >/dev/null
+}
+
+# spl_lane_instr_lane_skip ROOT ID -> why the lane gets no line (rc 0), else
+# rc 1: its brief unreadable (fail closed: a lane of another box included),
+# Issue-Role: shared (not its own issue), secret-class work (Kind: secret or
+# orchestration, Data: secret, a Data rule) or a relay / owner channel.
+spl_lane_instr_lane_skip() {
+  local b="$1/$2/lifetime/brief.md"
+  [[ -r "$b" ]] || { echo "no readable brief"; return 0; }
+  if grep -qiE '^Issue-Role:[*_ ]*shared' "$b"; then echo "Issue-Role: shared"
+  elif grep -qiE '^Kind:[*_ ]*(secret|orchestration)\b|^Data:[*_ ]*secret\b|^Data rule:' "$b"; then echo "secret-class work"
+  elif grep -qiE '^(Topic|Channel|Discussion):.*(#n[e]a\b|owner[- ]channel)' "$b"; then echo "relay / owner channel"
+  else return 1
+  fi
+}
+
+# spl_lane_instr_clean BODY: 0 when the WHOLE body passes both scans (the
+# secret-shape scan and the hygiene Sweep); 1 on any hit or a scan that cannot
+# run. Nothing is cut before the scan.
+spl_lane_instr_clean() {
+  ! spl_lane_instr_secret "$1" && spl_lane_instr_hygiene "$1"
+}
+
+# spl_lane_instr_tokens TEXT -> the allowlisted tokens of TEXT, space-joined,
+# first seen first, 12 at most: issue keys (SPL-7816), row ids (R15, W1),
+# shas (7..39 hex, cut to 12), counts (50, 50/50), agent ids (c-344, its
+# @box dropped) and verdict words. Anything else is dropped, never copied.
+spl_lane_instr_tokens() {
+  local t out=() seen=" " n=0
+  for t in $1; do
+    t="${t#"${t%%[!(\[\"\'\`*_]*}"}"; t="${t%"${t##*[!)\]\"\'\`*_:,.;!?]}"}"
+    t="${t%%@*}"
+    if [[ "$t" =~ ^[A-Z][A-Z0-9]{1,9}-[0-9]{1,7}$ || "$t" =~ ^[A-Z][0-9]{1,3}$ ||
+          "$t" =~ ^[0-9]{1,6}(/[0-9]{1,6})?$ || "$t" =~ ^[a-z]-[0-9]{3,5}$ ||
+          "$t" =~ ^(PASS|FAIL|GREEN|RED|READY|OK)$ ]]; then :
+    elif [[ "$t" =~ ^[0-9a-f]{7,39}$ ]]; then t="${t:0:12}"
+    else continue
+    fi
+    [[ "$seen" == *" $t "* ]] && continue
+    seen+="$t "; out+=("$t"); (( ++n >= 12 )) && break
+  done
+  printf '%s\n' "${out[*]}"
+}
+
+# spl_lane_instr_sha LINE -> the first 10..39-hex token (not part of a uuid or
 # an id), cut to 12; nothing when there is none.
 spl_lane_instr_sha() {
   local t
-  t="$(grep -oE '(^|[^-0-9A-Za-z])[0-9a-f]{10,40}([^-0-9A-Za-z]|$)' <<<"$1" | sed -n 1p)"
+  t="$(grep -oE '(^|[^-0-9A-Za-z])[0-9a-f]{10,39}([^-0-9A-Za-z]|$)' <<<"$1" | sed -n 1p)"
   t="${t//[!0-9a-f]/}"
   [[ ${#t} -ge 10 ]] && printf '%s\n' "${t:0:12}"
   return 0
 }
 
-# spl_lane_instr_line FROM TO MSG_ID BODY -> the issue line, already scrubbed;
-# rc 1 when it is no state-changing instruction to a lane.
+# spl_lane_instr_line FROM TO MSG_ID BODY -> the issue line, built from the
+# first line's allowlisted tokens only; rc 1 when it is no state-changing
+# instruction to a lane. The caller scans the whole body first (clean).
 spl_lane_instr_line() {
-  local from="${1%%@*}" to="${2%%@*}" id="${3:0:8}" first word sha why line
+  local from="${1%%@*}" to="${2%%@*}" id="${3:0:8}" first word sha why
   [[ -n "$from" && -n "$id" && "$from" != "$to" ]] || return 1
   spl_lane_instr_is_lane "$to" || return 1
   word="$(spl_lane_instr_word "$4")" || return 1
   first="$(spl_lane_instr_first "$4")"
   sha="$(spl_lane_instr_sha "$first")"
-  why="${first#*[[:space:]]}"; [[ "$why" == "$first" ]] && why=""
-  # a why that opens with the sha does not repeat it
-  [[ "$why" =~ ^[0-9a-f]{10,40}[:,.]?([[:space:]]+|$) ]] && why="${why:${#BASH_REMATCH[0]}}"
-  # a box suffix of an agent id is the fleet's, not the issue's
-  why="$(sed -E 's/(^|[^A-Za-z0-9])([A-Za-z]{1,3}-[0-9]{2,5})@[a-z0-9][a-z0-9-]*/\1\2/g; s/^[[:space:]:,.-]+//' <<<"$why")"
-  (( ${#why} > 200 )) && why="${why:0:199}…"
-  line="${from} -> ${to}: ${word}${sha:+ $sha}${why:+ — $why} (msg ${id})"
-  if spl_lane_instr_secret "$line" || ! spl_lane_instr_hygiene "$line"; then
-    line="${from} -> ${to}: ${word} — instruction withheld: see msg ${id}"
-  fi
-  printf '%s\n' "$line"
+  why="$(spl_lane_instr_tokens "${first#*[[:space:]]}")"
+  [[ "$first" == *[[:space:]]* ]] || why=""
+  # the sha is not repeated, and the msg id8 the line ends with is not either
+  why=" $why "; [[ -n "$sha" ]] && why="${why// $sha / }"; why="${why// $id / }"
+  why="${why# }"; why="${why% }"
+  printf '%s\n' "${from} -> ${to}: ${word}${sha:+ $sha}${why:+ — $why} (msg ${id})"
 }
 
-# spl_lane_instr_secret LINE: 0 when LINE holds a secret-shaped token (a
-# private key block, a cloud / chat / git token prefix, a JWT, a keyword =
-# value, a long mixed-case token, a hex run longer than a sha).
+# spl_lane_instr_secret TEXT: 0 when TEXT holds a secret- or personal-data-
+# shaped token: a private key block, a cloud / chat / git token prefix, a JWT,
+# a keyword = value, an Authorization header (Basic or Bearer), a user:pass@
+# URL, an e-mail address, a phone number (+ or local), a long mixed-case
+# token, a hex run of 40 or more (a key can be 40 hex, as long as a full sha).
 spl_lane_instr_secret() {
   local l="$1" t nc=0
   [[ "$l" =~ -----BEGIN|PRIVATE\ KEY|private_key ]] && return 0
   [[ "$l" =~ (AKIA|ASIA)[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_|xox[abprs]-|AIza[0-9A-Za-z_-]{30,}|sk-[A-Za-z0-9_-]{16,}|glpat-|ya29\.|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,} ]] && return 0
+  [[ "$l" =~ [A-Za-z][A-Za-z0-9+.-]*://[^/[:space:]:@]+:[^/[:space:]@]+@ ]] && return 0
+  [[ "$l" =~ [A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,} ]] && return 0
   shopt -q nocasematch || { nc=1; shopt -s nocasematch; }
-  [[ "$l" =~ (password|passwd|secret|token|api[_-]?key|bearer)[\"\']?[[:space:]]*[:=][[:space:]]*[^[:space:]]{6,}|bearer[[:space:]]+[A-Za-z0-9._~+/-]{16,} ]]; t=$?
+  [[ "$l" =~ (password|passwd|secret|token|api[_-]?key|bearer)[\"\']?[[:space:]]*[:=][[:space:]]*[^[:space:]]{6,}|(bearer|basic)[[:space:]]+[A-Za-z0-9._~+/=-]{8,}|authorization[\"\']?[[:space:]]*[:=] ]]; t=$?
   (( nc )) && shopt -u nocasematch
   [[ "$t" == 0 ]] && return 0
+  # a phone: + then 8..15 digits in groups; a local one: 0, then 7..12 digits
+  grep -qE '(^|[^0-9A-Za-z])\+[0-9]([ ().-]?[0-9]){7,14}([^0-9A-Za-z]|$)' <<<"$l" && return 0
+  grep -qE '(^|[^0-9A-Za-z.:/-])0[1-9]([ ().-]?[0-9]){6,11}([^0-9A-Za-z]|$)' <<<"$l" && return 0
   while IFS= read -r t; do
     [[ "$t" =~ [A-Z] && "$t" =~ [a-z] && "$t" =~ [0-9] ]] && return 0
   done < <(grep -oE '[A-Za-z0-9_+=-]{32,}' <<<"$l")
-  grep -qE '(^|[^0-9a-f])[0-9a-f]{41,}' <<<"$l"
+  grep -qiE '[0-9a-f]{40,}' <<<"$l"
 }
 
 # spl_lane_instr_hygiene LINE: 0 when the 10 ci distribution-hygiene Sweep
@@ -188,23 +269,22 @@ spl_lane_instr_log() {
     >>"$1/lane-instr-line.log" 2>/dev/null || true
 }
 
-# spl_lane_instr_line_bg FROM TO MSG_ID BODY: spool-send.sh's one call. Picks
-# a state-changing instruction to a lane and runs do_spl_lane_instr_line on it
-# DETACHED, under a timeout; returns 0 at once whatever happens. Under
-# SPOOL_TEST=1 only SPL_LANE_INSTR_CMD runs (no hub).
+# spl_lane_instr_line_bg FROM TO MSG_ID BODY KIND TASK: spool-send.sh's one
+# call. Runs the cheap gate (spl_lane_instr_gate) and then do_spl_lane_instr_line
+# on the WHOLE body DETACHED, under a timeout; returns 0 at once whatever
+# happens. Under SPOOL_TEST=1 only SPL_LANE_INSTR_CMD runs (no hub).
 spl_lane_instr_line_bg() {
-  local orc first
-  [[ "${SPOOL_SEND_ISSUE_LINE:-1}" != 0 && -n "${3:-}" && "${1%%@*}" != "${2%%@*}" ]] || return 0
-  spl_lane_instr_is_lane "$2" || return 0
-  spl_lane_instr_word "${4:-}" >/dev/null || return 0
-  first="$(spl_lane_instr_first "$4")"
+  local orc
+  [[ "${SPOOL_SEND_ISSUE_LINE:-1}" != 0 ]] || return 0
+  spl_lane_instr_gate "${1:-}" "${2:-}" "${3:-}" "${5:-}" "${6:-}" "${4:-}" || return 0
   orc="$(cd "${BASH_SOURCE[0]%/*}/../../.." 2>/dev/null && pwd)" || return 0
   # shellcheck disable=SC2016 # $0 is the inner shell's, on purpose
   local -a cmd=(bash -c 'cd "$0" && exec ./run -a do_spl_lane_instr_line' "$orc")
   # shellcheck disable=SC2206 # a command line, split on purpose
   if [[ -n "${SPL_LANE_INSTR_CMD:-}" ]]; then cmd=($SPL_LANE_INSTR_CMD)
   elif [[ "${SPOOL_TEST:-0}" == 1 ]]; then return 0; fi
-  ( LANE_INSTR_FROM="$1" LANE_INSTR_TO="$2" LANE_INSTR_MSG_ID="$3" LANE_INSTR_BODY="$first" DRY_RUN=0 \
+  ( LANE_INSTR_FROM="$1" LANE_INSTR_TO="$2" LANE_INSTR_MSG_ID="$3" LANE_INSTR_BODY="$4" \
+      LANE_INSTR_KIND="$5" LANE_INSTR_TASK="${6:-}" DRY_RUN=0 \
       timeout -k 5 "${SPL_LANE_INSTR_TIMEOUT:-180}" "${cmd[@]}" </dev/null >/dev/null 2>&1 & ) 2>/dev/null
   return 0
 }

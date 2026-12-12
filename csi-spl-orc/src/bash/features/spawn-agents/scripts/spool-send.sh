@@ -645,10 +645,11 @@ if [ "$POKE_ONLY" -eq 0 ]; then
         --msg-id "$MSGID" --task "$TASK" --body "$BODY" </dev/null >/dev/null 2>&1 & ) 2>/dev/null
   fi
   # spec 206 F7 (R15): a state-changing instruction to a lane becomes one
-  # scrubbed line on its issue, DETACHED and fail-open (SPOOL_SEND_ISSUE_LINE=0: off).
+  # scrubbed line on its issue (kind task only), DETACHED and fail-open
+  # (SPOOL_SEND_ISSUE_LINE=0: off).
   # shellcheck source=../../../run/spl-lane-instr-line.func.sh
   [ "$PEERS" -eq 1 ] || { . "$_here/../../../run/spl-lane-instr-line.func.sh" &&
-    spl_lane_instr_line_bg "$FROM" "${TO}${TO_BOX:+@$TO_BOX}" "$MSGID" "$BODY"; } 2>/dev/null || true
+    spl_lane_instr_line_bg "$FROM" "${TO}${TO_BOX:+@$TO_BOX}" "$MSGID" "$BODY" "$KIND" "$TASK"; } 2>/dev/null || true
 
   # ---- the ask record (CLE-77929) -------------------------------------------
   # Journaled HERE, synchronously, so the ask exists on disk before this

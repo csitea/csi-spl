@@ -343,28 +343,42 @@ each with a control.
 ## 6. One issue line per instruction to a lane (spec 206 F7, R15)
 
 The owner reads what the dispatchers told a lane on its issue, not in the
-spool. Every `spool-send.sh` send whose body's first word is `GO`,
-`SEND-BACK`, `HOLD`, `ACCEPTED`, `DECLINE` (`DECLINED` too), `QUEUED` or
-`LANDED` (a trailing `:` `,` `.` and markdown emphasis allowed), to a lane
-(not a role seat 001-003, not a human, not the sender itself), writes ONE
-comment on that lane's issue:
+spool. Every `spool-send.sh` send of **kind `task`** whose body's first word
+is `GO`, `SEND-BACK`, `HOLD`, `ACCEPTED`, `DECLINE` (`DECLINED` too),
+`QUEUED` or `LANDED` (a trailing `:` `,` `.` and markdown emphasis allowed),
+to a lane (not a role seat 001-003, not a human, not the sender itself),
+writes ONE comment on that lane's own issue:
 
-`<from> -> <lane>: <WORD> <sha12> — <why, the first line> (msg <id8>)`
+`<from> -> <lane>: <WORD> <sha12> — <allowlisted tokens> (msg <id8>)`
+
+The issue is visible to the workspace, so the line copies no free text: a
+denylist cannot prove absence (the R7 send-back of 95daffac4b, c-003 msg
+d02f0609). A note or a result that opens with a state word writes nothing:
+spec 2.7 counts the instructions that change a lane's state, and those are
+sent as tasks.
 
 | step | rule | code |
 |---|---|---|
-| 6.1 the key | the lane's `lifetime/issue` (written at placement, 1.1), else the fleet lane map's `issue_key` of its live row (on the box `--to` names). No key: no comment, a `nokey` row in the log | `spl_lane_instr_key` |
-| 6.2 first line only | only the body's first non-blank line is read; the why is cut at 200 chars, the `@<box>` of an agent id dropped, a sha that opens the why not repeated | `spl_lane_instr_line` |
-| 6.3 the scrub (S3) | the line passes a secret-shape scan (key blocks, cloud / chat / git token prefixes, JWTs, `password=`-style values, long mixed-case tokens, hex longer than a sha) and the 10 ci distribution-hygiene Sweep (read out of the workflow, never a copy). A hit, or a sweep that cannot run, writes `<from> -> <lane>: <WORD> — instruction withheld: see msg <id8>` instead | `spl_lane_instr_secret`, `spl_lane_instr_hygiene` |
-| 6.4 fail-open | the comment runs DETACHED after the message is delivered, under a timeout (`SPL_LANE_INSTR_TIMEOUT`, 180 s): a failed or hung comment never blocks or fails the send. It comments as the lease's seated desk, like an end (1.5); a workspace lane's in its workspace (5.3) | `spl_lane_instr_line_bg`, `do_spl_lane_instr_line` |
-| 6.5 the log | one TSV row per tried line in `<spool root>/lane-instr-line.log`: ts, from, lane, msg id8, key, `ok` / `fail` / `nokey` (spec 206's measure: lines per state-changing instruction) | `spl_lane_instr_log` |
-| 6.6 undo | `SPOOL_SEND_ISSUE_LINE=0` in the sender's environment: no line | `spl_lane_instr_line_bg` |
+| 6.1 the gate | kind `task` only; no line on a task id that starts `dispatch-ci` or names `secret` or the retired relay channel (the word the hygiene Sweep bans, SPL-1910) | `spl_lane_instr_gate` |
+| 6.2 the lane | its `lifetime/brief.md` must be readable on this box (fail closed: a lane of another box gets no line) and must not say `Issue-Role: shared` (not its own issue), `Kind: secret` / `orchestration`, `Data: secret`, `Data rule:` (secret-class work), or a `Topic:` / `Channel:` on the relay channel or an owner channel. A skip is a `skip:<why>` row in the log | `spl_lane_instr_lane_skip` |
+| 6.3 the scan (S3) | the WHOLE body, every line, nothing cut first, passes a secret / personal-data scan (key blocks, cloud / chat / git token prefixes, JWTs, `password=`-style values, an `Authorization` header, Basic or Bearer, a `user:pass@` URL, an e-mail address, a phone number with `+` or a local `0`, long mixed-case tokens, a hex run of 40 or more) and the 10 ci distribution-hygiene Sweep (read out of the workflow, never a copy). A hit, or a sweep that cannot run, writes NO line (a `withheld` row in the log). A full 40-hex sha trips it too: send a sha12 | `spl_lane_instr_clean`, `spl_lane_instr_secret`, `spl_lane_instr_hygiene` |
+| 6.4 the line | built from the first line's allowlisted tokens only: issue keys (`SPL-7816`), row ids (`R15`, `W1`), shas (7..39 hex, cut to 12), counts (`50`, `50/50`), agent ids (their `@<box>` dropped) and `PASS` `FAIL` `GREEN` `RED` `READY` `OK`; 12 at most, each once; everything else is dropped | `spl_lane_instr_line`, `spl_lane_instr_tokens` |
+| 6.5 the key | the lane's `lifetime/issue` (written at placement, 1.1), else the fleet lane map's `issue_key` of its live row (on the box `--to` names). No key: no comment, a `nokey` row | `spl_lane_instr_key` |
+| 6.6 one per msg id | the first run claims `<spool root>/lane-instr-line.d/<msg id>`; a resend or a second run writes nothing (a `dup` row); a failed comment frees it again | `do_spl_lane_instr_line` |
+| 6.7 fail-open | the comment runs DETACHED after the message is delivered, under a timeout (`SPL_LANE_INSTR_TIMEOUT`, 180 s): a failed or hung comment never blocks or fails the send. It comments as the lease's seated desk, like an end (1.5); a workspace lane's in its workspace (5.3) | `spl_lane_instr_line_bg`, `do_spl_lane_instr_line` |
+| 6.8 the log | one TSV row per tried line in `<spool root>/lane-instr-line.log`: ts, from, lane, msg id8, key, `ok` / `fail` / `nokey` / `withheld` / `dup` / `skip:<why>` (spec 206's measure: lines per state-changing instruction) | `spl_lane_instr_log` |
+| 6.9 undo | `SPOOL_SEND_ISSUE_LINE=0` in the sender's environment: no line | `spl_lane_instr_line_bg` |
 
 By hand: `cd csi-spl-orc && LANE_INSTR_FROM=c-003 LANE_INSTR_TO=c-123
-LANE_INSTR_MSG_ID=<uuid> LANE_INSTR_BODY='GO <sha>: R7 PASS' DRY_RUN=0 ./run -a
-do_spl_lane_instr_line` (a dry run says what it would write).
+LANE_INSTR_MSG_ID=<uuid> LANE_INSTR_KIND=task LANE_INSTR_BODY='GO <sha12>: R7
+PASS' DRY_RUN=0 ./run -a do_spl_lane_instr_line` (a dry run says what it
+would write).
 
-Test: `csi-spl-orc/src/bash/tests/spl-lane-instr-line.tst.sh`, with two red
+Test: `csi-spl-orc/src/bash/tests/spl-lane-instr-line.tst.sh`. Its red
 controls: a body with a key-shaped secret is written to the issue (planted:
-no scrub), and a failed or hung comment blocks the send (planted: the comment
-in the foreground, its rc passed on).
+no scrub); a failed or hung comment blocks the send (planted: the comment
+in the foreground, its rc passed on); and one per review finding: a note,
+a result, a dispatch-ci task or a shared / secret / relay-channel lane writes a line
+(W1); a `user:pass@` URL, Basic auth, a phone, an e-mail or a 40-hex run is
+written (W2); a key after char 190 or on a later line is written (W3); a
+resend writes a second line (N2).

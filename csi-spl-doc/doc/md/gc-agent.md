@@ -79,7 +79,7 @@ box started 6 grok GCs after grok read 95 %). The reading and the mark are
 the box pick's own: `spl_box_quota_from_rows` over this box's
 `spl_box_quota_known` (as `spl_box_pick_quota`), and `spl_box_quota_max`
 (cnf `env.box.quota.vendor_weekly_max_pct.<kind>`, grok 90 since SPL-7432, else
-`weekly_max_pct`). The `FALLBACK` line reads `grok weekly 96% >= 95% on this
+`weekly_max_pct`). The `FALLBACK` line reads `grok weekly 91% >= 90% on this
 box (the box pick's hold)`. No reading, or one whose reset passed, keeps the
 slot's vendor as before; the start check below still ends it on a limit
 dialog. Test: `gc-agent.tst.sh` case 20.

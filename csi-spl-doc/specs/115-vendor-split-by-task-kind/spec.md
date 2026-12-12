@@ -432,12 +432,12 @@ weekliy limit". Built 2026-11-13.
   hop dropped them, and the pick held at the cnf's mark. `BOX_QUOTA_RESET` and
   `BOX_QUOTA_REVIEW_SEAT_MAX_PCT` are not passed.
 - `do_spl_box_pick` with `BOX_PICK_KIND=grok` does not pick a box at or over
-  95 %: 94 % places, 95 % waits.
+  90 %: 89 % places, 90 % waits.
 - **A vendor with its own mark never goes to a box with no reading.** For
   other vendors "no reading" is unknown and the lane is placed, as before. For
   grok the mark would then stop nothing, so the box line says
-  `grok weekly unknown, its own mark 95%: not picked`. With every box like that,
-  the result is `pick=hold reason=waiting: grok weekly >= 95% or unknown on ...`.
+  `grok weekly unknown, its own mark 90%: not picked`. With every box like that,
+  the result is `pick=hold reason=waiting: grok weekly >= 90% or unknown on ...`.
 - **The box running the pick reads once more before it holds on unknown**
   (SPL-7097). On 2026-12-02 the claude weekly reset at 17:00Z dropped the
   main box's reading, and with claude's own mark (99) its claude lanes held
@@ -480,8 +480,8 @@ weekliy limit". Built 2026-11-13.
 - The `#alerts` weekly line names the mark that applies
   (`env.box.quota.vendor_weekly_max_pct.grok`). The disagree and lapse alarms,
   and the re-read of a kept claude hold, compare a vendor's readings to its
-  own mark too (SPL-5604): a grok reading of 92 % holds nothing under its
-  95 % mark, so it raises no alarm.
+  own mark too (SPL-5604): a claude reading of 95 % holds nothing under its
+  99 % mark, so it raises no alarm.
 
 Code: `spl_box_quota_vendor_max` and `spl_box_quota_max CNF KIND` in
 `csi-spl-orc/lib/bash/funcs/spl-box-quota.func.sh`, and `spl_box_pick_wkmax`

@@ -11,6 +11,7 @@ import (
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
 
 // The release notes surface (spec 065 L4): one row per trunk commit, the six
@@ -362,7 +363,7 @@ func (rn *releaseNotes) handleList(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := sc.rs.ListReleaseNotes(r.Context(), sc.tenant, repo, q.Get("before"), limit)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "bad_query", err.Error())
+		writeErr(w, http.StatusBadRequest, "bad_query", wire.PublicError(err).Error())
 		return
 	}
 	body := releaseListBody{Versions: groupReleaseNotes(rows)}
@@ -417,7 +418,7 @@ func (rn *releaseNotes) getNote(w http.ResponseWriter, r *http.Request, sc relea
 	rs, tenant := sc.rs, sc.tenant
 	rows, err := rs.ReleaseNotesOfVersion(r.Context(), tenant, repo, ref)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "bad_ref", err.Error())
+		writeErr(w, http.StatusBadRequest, "bad_ref", wire.PublicError(err).Error())
 		return
 	}
 	if len(rows) > 0 {
@@ -435,7 +436,7 @@ func (rn *releaseNotes) getNote(w http.ResponseWriter, r *http.Request, sc relea
 	case errors.Is(err, store.ErrAmbiguousRef):
 		writeErr(w, http.StatusConflict, "ambiguous_ref", "that sha prefix matches more than one note")
 	case err != nil:
-		writeErr(w, http.StatusBadRequest, "bad_ref", err.Error())
+		writeErr(w, http.StatusBadRequest, "bad_ref", wire.PublicError(err).Error())
 	default:
 		writeJSON(w, http.StatusOK, map[string]releaseNoteLinksJSON{"note": rn.s.withReleaseLinks(r, []store.ReleaseNote{n})[0]})
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/msg"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
 
 // Workspace CRUD by the operator workspace (spec 074 phase 1; owner HUM-10,
@@ -453,7 +454,7 @@ func (s *Server) patchWorkspace(w http.ResponseWriter, r *http.Request, a opActo
 	}
 	if cfg, set := req.config(); set {
 		if err := s.setWorkspaceConfig(r, ws.ID, cfg); err != nil {
-			writeErr(w, http.StatusBadRequest, "bad_settings", "settings not saved: "+err.Error())
+			writeErr(w, http.StatusBadRequest, "bad_settings", "settings not saved: "+wire.PublicError(err).Error())
 			return false
 		}
 	}

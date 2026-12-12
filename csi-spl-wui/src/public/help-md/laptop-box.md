@@ -127,7 +127,6 @@ Check the path afterwards, on either box:
 ./run -a do_spl_box_mesh_check
 ```
 
-The design: spec 058, `third-box-tunnel-plan.md` sections 7 and 8.
-
 The design: spec 037, section "Laptop box"
-(`csi-spl-doc/specs/037-spool-agent-install/spec.md`).
+(`csi-spl-doc/specs/037-spool-agent-install/spec.md`); the mesh and the one
+paste: spec 058, `third-box-tunnel-plan.md` sections 7 and 8.

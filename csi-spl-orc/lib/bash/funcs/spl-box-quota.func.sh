@@ -30,7 +30,10 @@
 #   - a reading states where it came from and when it was really read, and a
 #     kept one lapses unless re-read (SPL-4965, spl_box_quota_read): an old
 #     screen must not stop future work. A newer reading under the threshold
-#     than the one that holds is an alarm (spl_box_quota_disagree).
+#     than the one that holds is an alarm (spl_box_quota_disagree);
+#   - the transcripts are the agent user's, whatever login wrote them: a
+#     limit entry written before the login's key changed is the OLD login's
+#     and is no reading of the new one (SPL-7806, spl_box_quota_drop_stale).
 # Settings: cnf env.box.quota.weekly_max_pct, env BOX_QUOTA_WEEKLY_MAX_PCT
 # overrides, default 90. A vendor's own mark (SPL-5432, spl_box_quota_vendor_max:
 # cnf env.box.quota.vendor_weekly_max_pct.<kind>, grok 95) replaces it for that
@@ -284,18 +287,23 @@ spl_box_quota_profile_host() {
 # does the credential: its file, access token and refresh token all change at
 # every renewal of one login (refresh token measured, see the commit). The last
 # answer is kept in <kept file>.account, so the endpoint is asked once per
-# access token. That file is written 600 (umask 077 on its temp file, whatever
+# access token. When the account key changes from one known key to another, a
+# third field records when: the credential file's mtime, not this tick's time
+# (SPL-7806, spl_box_quota_key_changed_at); a renewal of the same login, an
+# unreadable credential or an unknown account carry the old one over. That
+# file is written 600 (umask 077 on its temp file, whatever
 # the caller's umask), and the kept access-token key reaches the agent-user hop
 # on its stdin, never on a command line (b33-02: ps shows a command line to
 # every user of the box). Seam (tests): LANE_QUOTA_CLAUDE_CRED reads that file
 # as this user; a test that fakes the panes (LANE_PANES_CMD) or the reading
 # (LANE_QUOTA_CMD) without it reads nothing.
 spl_box_quota_claude_key() {
-  local f c="" ak="" acct="" host out
+  local f c="" ak="" acct="" at="" host out ak2 acct2 mt=""
   f="$(spl_box_quota_keep_file)"
-  [[ -n "$f" ]] && c="$f.account" && read -r ak acct _ 2>/dev/null <"$c"
+  [[ -n "$f" ]] && c="$f.account" && read -r ak acct at _ 2>/dev/null <"$c"
   if [[ -n "${LANE_QUOTA_CLAUDE_CRED:-}" ]]; then
     out="$(spl_box_quota_cred_account "$LANE_QUOTA_CLAUDE_CRED" "$(spl_box_quota_profile_host)" "$ak" "$acct")"
+    [[ -n "$out" ]] && out+=" $(stat -c %Y "$LANE_QUOTA_CLAUDE_CRED" 2>/dev/null)"
   else
     [[ -z "${LANE_PANES_CMD:-}${LANE_QUOTA_CMD:-}" ]] || return 0
     host="$(spl_box_quota_profile_host)"
@@ -304,11 +312,16 @@ spl_box_quota_claude_key() {
     out="$(
       [ -n "${SPOOL_AGENT_USER:-}" ] || SPOOL_ENV_NO_BINS=1 spool_env_resolve >/dev/null 2>&1
       SPOOL_RUN_AS_AGENT="${SPOOL_RUN_AS_AGENT:-su-dash}"
-      spool_agent_exec "$(declare -f spl_box_quota_cred_account); read -r ak acct _; spl_box_quota_cred_account \"\$HOME/.claude/.credentials.json\" $(printf '%q' "$host") \"\$ak\" \"\$acct\"" <<<"${ak:--} $acct" 2>/dev/null
+      spool_agent_exec "$(declare -f spl_box_quota_cred_account); read -r ak acct _; o=\"\$(spl_box_quota_cred_account \"\$HOME/.claude/.credentials.json\" $(printf '%q' "$host") \"\$ak\" \"\$acct\")\"; [ -z \"\$o\" ] || echo \"\$o \$(stat -c %Y \"\$HOME/.claude/.credentials.json\" 2>/dev/null)\"" <<<"${ak:--} $acct" 2>/dev/null
     )"
   fi
+  # "<access-token key> <account key> [<credential mtime>]"
+  read -r ak2 acct2 mt _ <<<"$out"
+  out="$ak2 $acct2"
   [[ "$out" =~ ^a[0-9a-f]{12}\ (k[0-9a-f]{12}|-)$ ]] || return 0
-  [[ -n "$c" && "$out" != "$ak $acct" ]] && (umask 077; printf '%s\n' "$out" >"$c.$$" && mv -f "$c.$$" "$c") 2>/dev/null
+  [[ "$acct" =~ ^k && "$acct2" =~ ^k && "$acct2" != "$acct" && "$mt" =~ ^[0-9]+$ ]] && at="$mt"
+  [[ "$at" =~ ^[0-9]+$ ]] || at=""
+  [[ -n "$c" && "$out" != "$ak $acct" ]] && (umask 077; printf '%s%s\n' "$out" "${at:+ $at}" >"$c.$$" && mv -f "$c.$$" "$c") 2>/dev/null
   [[ "${out#* }" == - ]] || echo "${out#* }"
   return 0
 }
@@ -429,6 +442,17 @@ spl_box_quota_acct() {
   f="$(spl_box_quota_keep_file)"
   [[ -n "$f" ]] && read -r _ k _ 2>/dev/null <"$f.account"
   [[ "$k" =~ ^k[0-9a-f]{12}$ ]] && echo "$k"
+  return 0
+}
+
+# spl_box_quota_key_changed_at: the epoch the claude login's account key last
+# changed (<kept file>.account, its third field: the credential's mtime then,
+# spl_box_quota_claude_key), or nothing when no change was seen.
+spl_box_quota_key_changed_at() {
+  local f at=""
+  f="$(spl_box_quota_keep_file)"
+  [[ -n "$f" ]] && read -r _ _ at _ 2>/dev/null <"$f.account"
+  [[ "$at" =~ ^[0-9]+$ ]] && echo "$at"
   return 0
 }
 
@@ -720,14 +744,21 @@ spl_box_quota_note_lapsed() {
 # banner that a newer measure already overrules: an old banner still on a pane
 # must not re-keep its % (the gap SPL-4932 named). The same rule as for a kept
 # row (spl_box_quota_outdated, spl_box_quota_lifted), from the banner's first
-# sighting. Any other reading passes.
+# sighting. A claude limit entry from the transcripts (~log~) written before
+# the login's account key last changed (spl_box_quota_key_changed_at) is the
+# old login's, and is dropped too (SPL-7806: the main box 2026-12-12, the old
+# login's entry 13 s before the credential changed held the new one at 100).
+# Any other reading passes.
 spl_box_quota_drop_stale() {
-  local t out="" pct rt
+  local t out="" pct rt kc
+  kc="$(spl_box_quota_key_changed_at)"
   for t in ${1//,/ }; do
     if [[ "$t" =~ ^claude:([0-9]+)(@[0-9]+)?~banner~([0-9]+)$ ]]; then
       pct="${BASH_REMATCH[1]}" rt="${BASH_REMATCH[3]}"
       spl_box_quota_outdated "$pct" "$rt" "$2" "$2" "$3" "$4" && continue
       (( pct >= 100 )) && spl_box_quota_lifted "$rt" && continue
+    elif [[ -n "$kc" && "$t" =~ ^claude:[0-9]+(@[0-9]+)?~log~([0-9]+)$ ]]; then
+      (( BASH_REMATCH[2] < kc )) && continue
     fi
     out+="${out:+,}$t"
   done

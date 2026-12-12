@@ -788,6 +788,25 @@ kept98; out="$(run LANES="$T/lanes.json" LANE_BOX=box-a SPOOL_VENDOR_CLIS_CMD="e
 rm -f "$KEPT"; LANE_QUOTA_STATE="$KEPT" LANE_QUOTA_CMD="echo grok:91" LANE_QUOTA_CLAUDE_CRED="$T/cred-a.json" bash -c \
   'source "'"$PROJ_ROOT"'/lib/bash/funcs/spl-box-quota.func.sh"; spl_box_quota_known' >/dev/null
 [[ "$(awk -F'\t' '{ print NF }' "$KEPT")" == 4 ]] && pass "16o. CONTROL a grok row carries no key" || fail "16o. grok: $(cat "$KEPT")"
+# SPL-7806 (the main box 2026-12-12): the owner renewed the login by hand. The
+# old login's limit entry (09:19:41Z) was still in an agent transcript, 13 s
+# before the credential changed (09:19:54Z); the key change dropped the kept
+# 91, then that entry became the NEW login's 100 beside its 0 % ("READINGS
+# DISAGREE"). The change's time is the credential's mtime, kept in <kept>.account.
+TC=$(( NOW - 600 )); touch -d "@$TC" "$T/cred-b.json" "$T/cred-a2.json"
+swap() { cq "$1" "claude:100@$FUT~log~$2,claude:0@$FUT~usage~$NOW"; }
+dis16o() { env LANE_QUOTA_STATE="$KEPT" LANE_QUOTA_CMD=echo bash -c 'source "'"$PROJ_ROOT"'/lib/bash/funcs/spl-box-quota.func.sh"; spl_box_quota_disagree 90'; }
+kept98; [[ "$(swap cred-b.json $(( TC - 13 )))" == "claude:0@$FUT" && -z "$(dis16o)" ]] &&
+  pass "16o. RED CONTROL (FAILs on f1f7c8a49: claude:100) SPL-7806 the old login's limit entry 13 s before the credential changed: no hold, no disagree" ||
+  fail "16o. old log: $(cat "$KEPT"); $(dis16o)"
+[[ "$(swap cred-b.json $(( TC - 13 )))" == "claude:0@$FUT" ]] && [[ "$(cut -d' ' -f3 "$KEPT.account")" == "$TC" ]] &&
+  pass "16o. RED CONTROL SPL-7806 the next tick (same key now): still no hold, <kept>.account keeps the change time" || fail "16o. next: $(cat "$KEPT" "$KEPT.account")"
+kept98; [[ "$(swap cred-b.json $(( TC + 60 )))" == "claude:100@$FUT" ]] &&
+  pass "16o. CONTROL SPL-7806 a limit entry after the credential changed is the new login's: 100 holds" || fail "16o. new log: $(cat "$KEPT")"
+kept98; [[ "$(swap cred-a2.json $(( TC - 13 )))" == "claude:100@$FUT" ]] && [[ -z "$(cut -s -d' ' -f3 "$KEPT.account")" ]] &&
+  pass "16o. CONTROL SPL-7806 a renewal of the same login stamps no change: the entry still holds" || fail "16o. renewal log: $(cat "$KEPT" "$KEPT.account")"
+kept98; [[ "$(swap no-such-cred.json $(( TC - 13 )))" == "claude:100@$FUT" ]] &&
+  pass "16o. CONTROL SPL-7806 an unreadable credential stamps no change: the entry still holds" || fail "16o. none log: $(cat "$KEPT")"
 rm -f "$KEPT" "$KEPT.account" "$CJ" "$T"/cred-*.json "$T/profile" "$T/profile-calls"
 
 # 16p. (c002) claude's reading below the limit from its OAuth usage endpoint.

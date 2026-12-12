@@ -821,7 +821,15 @@ non-intelligence alert to warn when the weekly limit approaches 90% , 95% and
   `do_spl_agent_login_check` (`<state>/probe`) said `ok` after it, or a real
   model answer in the agent user's transcripts is newer than it. A probe that
   says `limited`, or no answer since, keeps it: a real limit holds until its
-  reset. A reading with no reset (grok names none) lasts
+  reset. The transcripts are the agent user's, whatever login wrote them, so a
+  limit entry written before the login's account key changed is the old
+  login's and is no reading (SPL-7806; 2026-12-12 the owner renewed the login
+  by hand, the old login's entry 13 s before the credential changed held the
+  new login at 100 % and posted `WEEKLY READINGS DISAGREE`): when the key
+  changes, `<kept file>.account` records the credential file's mtime, and a
+  `log` entry older than it is dropped. A limit entry after it still holds; a
+  renewal of the same login or an unreadable credential records no change.
+  A reading with no reset (grok names none) lasts
   `LANE_QUOTA_KEEP_S`, default 1 day: nothing says when its week ends, and a box
   held on it would never be measured again. Unknown now means never measured,
   the reading expired, or a BOX-0 row an hour old with no reset ahead.

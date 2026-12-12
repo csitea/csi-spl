@@ -208,6 +208,57 @@ li_brief_epic_spec() {
   printf '%s\n' "$out"
 }
 
+# Every new issue says why it is created (owner HUM-10, csitea 50e26cfe msg
+# 5df9edad, 2026-12-12: "From now on, I want each issue during creation to
+# have a why it is created explanation"): its description opens with a `Why:`
+# paragraph in plain words, what goes wrong or is missing today, for whom, and
+# what changes once it is done. Callers: do_spl_issue_create, do_spl_lane_issue
+# (place, discussion), do_spl_brief_header_check (the brief's `Why:` line).
+LI_WHY_RULE='every new issue opens with a Why: paragraph in plain words (owner HUM-10, csitea 50e26cfe msg 5df9edad)'
+LI_WHY_MIN_WORDS=8
+
+# li_why_of_brief FILE -> "Why: <text>": the brief's first `Why:` line (bare,
+# bold or a list item) and the lines that continue it, up to a blank line, a
+# heading or the next `Name:` line, joined into one paragraph. None: rc 1.
+li_why_of_brief() {
+  local l on=0 out="" hdr='^[-*_ >]*Why[*_ ]*:[*_` ]*(.*)$' next='^([-*_ >]*[A-Z][A-Za-z-]*[*_ ]*:|#)'
+  [ -r "${1:-}" ] || return 1
+  while IFS= read -r l || [[ -n "$l" ]]; do
+    if (( ! on )); then
+      [[ "$l" =~ $hdr ]] && { on=1; out="${BASH_REMATCH[1]}"; }
+      continue
+    fi
+    [[ -z "${l//[[:space:]]/}" || "$l" =~ $next ]] && break
+    out+=" $l"
+  done <"$1"
+  out="$(printf '%s' "$out" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')"
+  [ -n "$out" ] || return 1
+  printf 'Why: %s\n' "$out"
+}
+
+# li_why_words TEXT -> the number of words after the `Why:` of TEXT's first
+# paragraph (its lines up to the first blank one).
+li_why_words() {
+  printf '%s\n' "$1" | awk 'NF == 0 && NR > 1 { exit } { print }' |
+    sed -E '1s/^[*_ ]*Why[*_ ]*:[*_ ]*//' | wc -w | tr -d ' '
+}
+
+# li_why_opens TEXT -> rc 0 when TEXT (a description) opens with a `Why:`
+# paragraph of at least LI_WHY_MIN_WORDS words, leading blank lines skipped;
+# else one FATAL line, rc 1.
+li_why_opens() {
+  local t n want="open the description with 'Why: <what goes wrong or is missing today, for whom, and what changes once it is done>', 1-4 plain sentences, then a blank line"
+  t="$(printf '%s\n' "$1" | sed '/[^[:space:]]/,$!d')"
+  if ! [[ "$t" =~ ^[*_]*Why[*_]*: ]]; then
+    do_log "FATAL ${LI_REFUSED:-refused, nothing filed}: $LI_WHY_RULE: the description does not start with 'Why:' (it starts: '$(printf '%s' "${t%%$'\n'*}" | cut -c1-60)'). ${LI_WHY_HINT:-$want}" >&2
+    return 1
+  fi
+  n="$(li_why_words "$t")"
+  (( n >= LI_WHY_MIN_WORDS )) && return 0
+  do_log "FATAL ${LI_REFUSED:-refused, nothing filed}: $LI_WHY_RULE: its Why: paragraph has $n word(s), at least $LI_WHY_MIN_WORDS needed. ${LI_WHY_HINT:-$want}" >&2
+  return 1
+}
+
 # li_git WORKDIR ARGS: read-only git as whichever user runs the gate (the
 # agent user reads the box user's worktree: safe.directory, never a write).
 li_git() { local w="$1"; shift; git -c safe.directory='*' -C "$w" "$@"; }

@@ -224,7 +224,10 @@ The dispatcher that takes real lane work spawns it itself.
 4. Write the brief to a file under `/var/spool-hub/dispatch/` and verify it
    with `test -s`. The spawn starts even if the brief write failed. The brief
    must state the scope, the files it must NOT touch, how Done is proven, the topic it
-   reports on, and "report to the dispatch lease holder".
+   reports on, and "report to the dispatch lease holder". Its header carries a
+   `Why:` line in plain words (what goes wrong or is missing today, for whom,
+   what changes once done): it opens the issue the spawn files, and a brief
+   without it files none (SPL-7794, owner msg 5df9edad).
    A lane that works for a workspace also gets that workspace's section of
    [workspace-rules.md](workspace-rules.md), copied in.
 5. Start the lane, vendor-neutral (it prints `<id>@<box> <pane>`):

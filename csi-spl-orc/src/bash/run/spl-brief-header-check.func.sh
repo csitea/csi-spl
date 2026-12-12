@@ -11,6 +11,10 @@
 # @description            (read from the cnf on each run, never a fixed list)
 # @description   Topic:   `Topic:` or `Discussion:` naming a full uuid, its
 # @description            8 hex, `topic <uuid>` or a `dispatch-<topic8>` task
+# @description   Why:     `Why: <plain words>`, at least 8 words: what goes
+# @description            wrong or is missing today, for whom, what changes
+# @description            once done; it opens the issue the spawn files
+# @description            (owner HUM-10, csitea 50e26cfe msg 5df9edad)
 # @description   Blocker: optional; when there, `Blocker: <why>` with a reason
 # @description            (SPL-7709: a blocker lane is never held by a work
 # @description            window and places first); an empty one is refused
@@ -46,7 +50,7 @@ do_spl_brief_header_check() {
   fi
   [[ -n "$brief" ]] || { do_log "FATAL set BRIEF_FILE, BRIEF_SLUG or BRIEF_HEADER_QUEUE=1"; return 1; }
   spl_brief_header_refuse "$brief" "$cnf" || return 1
-  do_log "OK brief $brief carries Issue, Epic, Spec, Kind and Topic"
+  do_log "OK brief $brief carries Issue, Epic, Spec, Kind, Topic and Why"
 }
 
 spl_brief_header_cnf() {
@@ -105,11 +109,27 @@ spl_brief_header_missing() {  # BRIEF CNF
   v="$(spl_brief_header_value "$b" Topic)"; [[ -n "$v" ]] || v="$(spl_brief_header_value "$b" Discussion)"
   [[ "$v" =~ ^(topic[[:space:]]+|dispatch-|/t/)?$topic([^0-9a-f-]|$) ]] ||
     { spl_brief_header_bad Topic "$v" "a uuid, its 8 hex or dispatch-<topic8>" "a 'Topic:' or 'Discussion:' line"; n=$((n + 1)); }
+  spl_brief_header_why "$b" || n=$((n + 1))
   declare -F spl_ww_blocker_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-work-windows.func.sh"
   if spl_ww_blocker_r "$b" && [[ -z "$REPLY" ]]; then
     echo "Blocker: empty (want 'Blocker: <why>', a one-line reason, or no Blocker: line)"; n=$((n + 1))
   fi
   (( n == 0 ))
+}
+
+# The Why: field (owner HUM-10, csitea 50e26cfe msg 5df9edad): the brief's
+# Why: paragraph (li_why_of_brief) with at least LI_WHY_MIN_WORDS words; else
+# one verdict line, rc 1.
+spl_brief_header_why() {  # BRIEF
+  local w n
+  # shellcheck source=../features/spawn-agents/lib/lane-issue.inc.sh
+  declare -F li_why_of_brief >/dev/null || . "$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh" || return 1
+  w="$(li_why_of_brief "$1")" ||
+    { echo "Why: missing (a 'Why: <what goes wrong or is missing today, for whom, what changes once done>' line, plain words)"; return 1; }
+  n="$(li_why_words "$w")"
+  (( n >= LI_WHY_MIN_WORDS )) && return 0
+  echo "Why: too short, $n word(s) (want at least $LI_WHY_MIN_WORDS plain words: what goes wrong today, for whom, what changes)"
+  return 1
 }
 
 # The refusing form: one FATAL line naming every missing field, rc 1.

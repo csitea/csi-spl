@@ -206,6 +206,34 @@ def clip_desc(body: str, source: str) -> str:
     return body.strip()[: max(keep, 0)].rstrip() + note + tail
 
 
+def spec_why(spec: str) -> str:
+    """The Why: paragraph that opens a NEW issue's description (owner HUM-10,
+    csitea 50e26cfe msg 5df9edad: every issue says why it is created)."""
+    return (
+        f"Why: spec {spec} plans this work, but nothing tracked it yet, so nobody "
+        "could see, assign or close it; as an issue it is followed to done."
+    )
+
+
+def split_why(text: str) -> tuple:
+    """(the leading Why: paragraph or "", the rest). A reconcile compares the
+    rest only and keeps an issue's own Why:, so an existing issue is never
+    rewritten for it (the order is "from now on")."""
+    t = (text or "").lstrip()
+    if not t.startswith("Why:"):
+        return "", text or ""
+    head, _, rest = t.partition("\n\n")
+    return head, rest
+
+
+def with_why(why: str, body: str) -> str:
+    """why on top of body, body cut so the whole fits DESC_MAX."""
+    if not why:
+        return body
+    keep = DESC_MAX - len(why) - 2
+    return why + "\n\n" + (body if len(body) <= keep else body[: max(keep, 0)])
+
+
 def is_bug(sentence: str) -> bool:
     return BUG.search(sentence) is not None
 
@@ -872,7 +900,9 @@ def reconcile(plan: dict, list_doc: dict, desc_dir: Path) -> dict:
             parent_key = epic
         safe = re.sub(r"[^A-Za-z0-9._-]", "_", f"{spec}-{tid}")
         path = desc_dir / f"{safe}.md"
-        path.write_text(item["description"], encoding="utf-8")
+        have_why, have_rest = split_why((existing or {}).get("description") or "")
+        why = have_why if existing else spec_why(spec)
+        path.write_text(with_why(why, item["description"]), encoding="utf-8")
         want_labels = item["labels"]
         if existing:
             known[item["key"]] = existing["key"]
@@ -881,9 +911,7 @@ def reconcile(plan: dict, list_doc: dict, desc_dir: Path) -> dict:
                 changes.append("title")
             if (existing.get("status") or "") != item["status"]:
                 changes.append("status")
-            if (existing.get("description") or "").strip() != item[
-                "description"
-            ].strip():
+            if have_rest.strip() != item["description"].strip():
                 changes.append("description")
             have = set(existing.get("labels") or [])
             if not set(want_labels) <= have:
@@ -927,10 +955,10 @@ def reconcile(plan: dict, list_doc: dict, desc_dir: Path) -> dict:
         epic = epics.get(s["dir"])
         if not want or not epic:
             continue
-        have = (by_key.get(epic) or {}).get("description") or ""
+        have_why, have = split_why((by_key.get(epic) or {}).get("description") or "")
         row = rows[s["dir"]]
         path = desc_dir / f"epic-{re.sub(r'[^A-Za-z0-9._-]', '_', s['dir'])}.md"
-        path.write_text(want, encoding="utf-8")
+        path.write_text(with_why(have_why, want), encoding="utf-8")
         if have.strip() == want.strip():
             row["unchanged"] += 1
             action = "skip"

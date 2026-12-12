@@ -411,7 +411,8 @@ spl_ai_reopen() {
 # The issue's description: the source link and the restart card (spec 135 Q4).
 spl_ai_description() {
   jq -r --arg d "$2" --arg spec "${ALERT_ISSUE_SPEC:-csi-spl-doc/specs/146-reliability-round}" '
-    "Source: /t/\($d)\n\nSpec: \($spec)\n\nFiled by `do_spl_alert_issue_tick` (SPL-4828): a new alert fingerprint.\n\n"
+    "Why: an alert fired with a fingerprint nobody tracks yet, so it could keep firing unseen; this issue counts its repeats and holds the investigation until it is fixed.\n\n"
+    + "Source: /t/\($d)\n\nSpec: \($spec)\n\nFiled by `do_spl_alert_issue_tick` (SPL-4828): a new alert fingerprint.\n\n"
     + "- fingerprint: `fp:\(.hash)` = `\(.fp)`\n- source: \(.src)\n- alerts this tick: \(.n)\n- refs: \(.refs | join(", "))\n\n"
     + "Latest alert:\n\n> \(.text[0:600])\n\nRepeats are comments here; a lane is placed at most once per fingerprint per day."' <<<"$1"
 }

@@ -25,6 +25,9 @@
 #  10. Blocker: (SPL-7709): `Blocker: <why>` and bold `**Blocker:** <why>`
 #      pass; an empty `Blocker:` is refused and named; a Blocker: line below
 #      the first "## " heading is not a header line (passes)
+#  11. Why: (owner HUM-10, csitea 50e26cfe msg 5df9edad): a brief without
+#      a Why: line, or with one under 8 words, is refused and named; a Why:
+#      that goes on over two lines passes; bold **Why:** passes
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -47,7 +50,7 @@ env:
       beta:           { agy: 100, backup: claude }
 EOF
 U=7c0de153-0000-4000-8000-000000001930
-FULL=$'# Lane brief: x\n\nIssue: SPL-11\nEpic: SPL-2\nSpec: csi-spl-doc/specs/193-skills-per-agent-kind\nKind: alpha\nTopic: '"$U"$'\n\nDo x.'
+FULL=$'# Lane brief: x\n\nIssue: SPL-11\nEpic: SPL-2\nSpec: csi-spl-doc/specs/193-skills-per-agent-kind\nKind: alpha\nTopic: '"$U"$'\nWhy: Lanes file issues nobody can read, so the owner cannot tell what each one fixes; now each says why.\n\nDo x.'
 brief() { printf '%s\n' "$2" >"$T/briefs/$1.md"; }
 drop() { grep -v "^$1:" <<<"$FULL"; }
 
@@ -63,15 +66,15 @@ out="$(run_chk BRIEF_FILE="$T/briefs/full.md")"; rc=$?
 brief none $'# Lane brief: none\n\nDo x.'
 out="$(run_chk BRIEF_FILE="$T/briefs/none.md")"; rc=$?
 n="$(grep -c 'FATAL brief header refused' <<<"$out")"
-if [[ $rc == 1 && $n == 1 ]] && grep -q 'FATAL.*Issue: missing.*Epic: missing.*Spec: missing.*Kind: missing.*Topic: missing' <<<"$out"; then
-  pass "1. RED CONTROL: a brief with no header lines is refused, one FATAL naming all five"
+if [[ $rc == 1 && $n == 1 ]] && grep -q 'FATAL.*Issue: missing.*Epic: missing.*Spec: missing.*Kind: missing.*Topic: missing.*Why: missing' <<<"$out"; then
+  pass "1. RED CONTROL: a brief with no header lines is refused, one FATAL naming all six"
 else fail "1. empty brief: rc $rc, FATAL lines $n" "$out"; fi
 
 # 2. each field alone
-for f in Issue Epic Spec Kind Topic; do
+for f in Issue Epic Spec Kind Topic Why; do
   brief "no-$f" "$(drop "$f")"
   out="$(run_chk BRIEF_FILE="$T/briefs/no-$f.md")"; rc=$?
-  others="$(grep FATAL <<<"$out" | grep -oE '(Issue|Epic|Spec|Kind|Topic): (missing|malformed)' | cut -d: -f1 | paste -sd,)"
+  others="$(grep FATAL <<<"$out" | grep -oE '(Issue|Epic|Spec|Kind|Topic|Why): (missing|malformed)' | cut -d: -f1 | paste -sd,)"
   [[ $rc == 1 && "$others" == "$f" ]] && pass "2. no $f: refused, naming $f only" || fail "2. no $f: rc $rc named '$others'" "$out"
 done
 
@@ -86,7 +89,7 @@ out="$(run_chk BRIEF_FILE="$T/briefs/full.md" BRIEF_HEADER_CNF="$APP_ROOT/csi-sp
 [[ $rc == 1 ]] && has "3. the real cnf has no kind alpha" "Kind: malformed 'alpha'" "$out" || fail "3. real cnf rc $rc" "$out"
 
 # 4. accepted forms
-ALT=$'# Lane brief: alt\nIssue-Note: the spawn files this row\'s issue\n**Epic:** SPL-2\n- Spec: `csi-spl-doc/specs/193-skills-per-agent-kind`\n**Kind:** Beta\nDiscussion: topic '"$U"
+ALT=$'# Lane brief: alt\nIssue-Note: the spawn files this row\'s issue\n**Epic:** SPL-2\n- Spec: `csi-spl-doc/specs/193-skills-per-agent-kind`\n**Kind:** Beta\nDiscussion: topic '"$U"$'\n- Why: a list item Why line with enough plain words to pass'
 brief alt "$ALT"
 out="$(run_chk BRIEF_FILE="$T/briefs/alt.md")"; rc=$?
 [[ $rc == 0 ]] && pass "4. Issue-Note:, bold Epic/Kind, list Spec, Discussion: topic <uuid> pass" || fail "4. alt rc $rc" "$out"
@@ -178,6 +181,17 @@ out="$(run_chk BRIEF_FILE="$T/briefs/blke.md")"; rc=$?
 brief blkd "$FULL"$'\n\n## Notes\nBlocker:'
 out="$(run_chk BRIEF_FILE="$T/briefs/blkd.md")"; rc=$?
 [[ $rc == 0 ]] && has "10. an empty Blocker: below the first ## heading is no header line" "OK brief" "$out" || fail "10. body Blocker rc $rc" "$out"
+
+# 11. Why: (owner HUM-10, csitea 50e26cfe msg 5df9edad)
+brief why-short "$(sed 's/^Why: .*$/Why: fix the gate/' <<<"$FULL")"
+out="$(run_chk BRIEF_FILE="$T/briefs/why-short.md")"; rc=$?
+[[ $rc == 1 ]] && has "11. a Why: under 8 words is refused and named" "Why: too short, 3 word(s)" "$out" || fail "11. short Why rc $rc" "$out"
+brief why-two "$(sed 's/^Why: .*$/Why: the owner cannot tell what an issue is about\nfrom its description, so each new one says why./' <<<"$FULL")"
+out="$(run_chk BRIEF_FILE="$T/briefs/why-two.md")"; rc=$?
+[[ $rc == 0 ]] && has "11. a Why: over two lines passes" "OK brief" "$out" || fail "11. two-line Why rc $rc" "$out"
+brief why-bold "$(sed 's/^Why: /**Why:** /' <<<"$FULL")"
+out="$(run_chk BRIEF_FILE="$T/briefs/why-bold.md")"; rc=$?
+[[ $rc == 0 ]] && has "11. bold **Why:** passes" "OK brief" "$out" || fail "11. bold Why rc $rc" "$out"
 
 echo
 [ "$fails" -eq 0 ] && { echo "ALL PASS"; exit 0; } || { echo "$fails FAILED"; exit 1; }

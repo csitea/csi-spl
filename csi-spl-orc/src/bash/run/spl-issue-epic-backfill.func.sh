@@ -96,6 +96,8 @@ spl_epic_backfill_create() {
   local dir="$1" id="$2" st disc title desc out key
   IFS=$'\t' read -r _ st disc title desc < <(awk -F'\t' -v id="$id" '$1 == id' "$dir/epics.tsv")
   [[ -n "$title" ]] || { do_log "FATAL no planned epic $id in $dir/epics.tsv" >&2; return 1; }
+  # every new issue says why it is created (owner HUM-10, csitea 50e26cfe msg 5df9edad)
+  [[ "$desc" == Why:* ]] || desc="Why: these issues had no epic, so nobody could see them as one piece of work or close it; this epic groups them under their spec."$'\n\n'"$desc"
   out="$(
     unset ISSUE_LABELS ISSUE_PARENT ISSUE_EPIC ISSUE_REF ISSUE_DESCRIPTION_FILE ISSUE_PRIORITY ISSUE_LEVEL \
       ISSUE_ASSIGNEE ISSUE_DEADLINE ISSUE_DISCUSSIONS ISSUE_QAS_ASKED_BY

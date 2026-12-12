@@ -215,6 +215,8 @@ u='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
   pass "3. every ask topic is a full uuid (the lane row's discussion): an #alerts lane its topic" || fail "3. ask topics: $(grep ask_put "$T/calls.log")"
 [[ "$(grep -c "^alert-lane-at: $NOW\$" "$T/desc.log")" == 3 ]] && pass "3. the 3 lane issues record alert-lane-at in their description, the 4th none" ||
   fail "3. lane markers: $(grep -c alert-lane-at "$T/desc.log")"
+[[ "$(head -1 "$T/desc.log")" == "Why: an alert fired with a fingerprint nobody tracks yet,"* ]] &&
+  pass "3. SPL-7794: an alert issue's description opens with its Why: paragraph" || fail "3. why: $(head -2 "$T/desc.log")"
 [[ "$(jq '[.fps[] | select(.key | test("^SPL-"))] | length' "$ST")" == 4 ]] && pass "3. the state maps 4 fingerprints to their keys" ||
   fail "3. state: $(jq -c .fps "$ST")"
 

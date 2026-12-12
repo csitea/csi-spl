@@ -66,6 +66,8 @@ do_spl_vendor_terms_check() {
   local title desc
   title="$(python3 "$py" get-field "$tmp/report.json" title)"
   desc="$(python3 "$py" get-field "$tmp/report.json" description)"
+  # every new issue says why it is created (owner HUM-10, csitea 50e26cfe msg 5df9edad)
+  desc="Why: a vendor's terms page changed or went missing, so what the fleet agreed to may no longer hold; this issue tracks the review until the change is checked."$'\n\n'"$desc"
 
   _spl_vendor_terms_query_existing "$tmp/existing.json" "$tenant" "$agent" "$epic"
 

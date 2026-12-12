@@ -1003,7 +1003,6 @@ if { [ "$KIND" = claude ] || [ "$KIND" = codex ]; } && [ "${SPAWN_START_CHECK:-1
   sw_capture() { "${SPOOL_TM[@]}" capture-pane -p -e -t "$1" 2>/dev/null; }
   sw_gone() { [ "$("${SPOOL_TM[@]}" display-message -p -t "$1" '#{pane_dead}' 2>/dev/null || echo 1)" = 1 ]; }
   why="$(spool_start_check "$pane" "${SPAWN_START_CHECK_WAIT:-45}" sw_capture sw_gone)"; rc=$?
-  # spec 184 row L4: the CLI quit with a model on its line -> once more without.
   # spec 184 section 11: the CLI quit with a model on its line -> refused.
   sw_model_quit "$rc" "$why"
   # The pane ended or tmux went away: no session will ever ack, a failed

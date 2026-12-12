@@ -341,6 +341,7 @@ any crossing with ONE final message.
 | posting after a lease handback | 2026-12-12: after a handback the other holder had already answered in the topic | read the topic before you post in it |
 | "queued" before the ask existed | 2026-12-12: a first enqueue often fails with `no ask <id> in this fleet's book` (hub lag) and succeeds on a retry after about 15 s | never tell the owner "queued" before the enqueue printed OK with an ask id |
 | a paused lane that lost its agent | an owner-chosen feature (SPL-7594) was paused on 2026-12-10; at the resume its agent was gone, and it stayed unlanded with nobody saying so | at a resume, list each paused lane's branch and whether it is on master |
+| unfinished work called "built" | 2026-12-12: SPL-7594 was described to the owner as "built" while its agy review had FAILED (owner msg 686d9eda) | before describing unfinished work to the owner, read its review result and state it: PASS, FAIL or none, with the check that gave it |
 
 | the split lease (shadow) | A shadow seat reads the lease from the feed's notes, not the spool root. | No age is defined for a lease note; trust the lease file when you can read it. |
 

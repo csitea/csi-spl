@@ -312,3 +312,51 @@ cd csi-spl-orc && ./run -a do_spl_box_mesh_check --mesh-role src --mesh-peer <th
 
 Undo on either box: `MESH_CMD=leave DRY_RUN=0 ./run -a do_spl_box_mesh_join`,
 then delete the device in the mesh console.
+
+## 8. The one paste for the person at the box (SPL-7797, A6)
+
+The owner's ask (msgs 711fd6c3, 09df2f2e, d2f66950): the person at the box
+is an absolute beginner; the owner copy-pastes ONE message to her and it
+has to work at once. On the home box, once it is on the mesh:
+
+```bash
+cd csi-spl-orc && ./run -a do_spl_box_mesh_paste --paste-box-tag <tag> --paste-hours "<days> <HH:MM>-<HH:MM>" --paste-tenant <workspace> --paste-owner <name>
+```
+
+It prints the message, in Bulgarian: how to open a terminal, paste
+(Ctrl+Shift+V), press Enter and type the password (nothing shows while
+typing), what success looks like, and an "if something goes wrong" part.
+The owner replaces `JOIN-TOKEN-HERE` in it with a join token he minted
+(Settings -> Agents -> Join tokens); no agent ever handles the token.
+
+The line needs nothing installed or checked out:
+
+- It fetches `csi-spl-orc/src/bash/features/laptop-box/box-bootstrap.sh`
+  at a pinned commit (cnf `env.box.mesh.bootstrap_url`) with curl, else
+  wget (a fresh Ubuntu desktop has no curl), and runs it with `bash -s`.
+  If neither fetches it (no internet, a cut url), the line prints one
+  Bulgarian line instead of an English error.
+- Every value of the install (box tag, hours, workspace, move box, the move
+  box's agent user and mesh address, env, the checkout path, the hub) is
+  baked into one payload word, base64 plus a checksum, so a line pasted
+  only in part is refused. Box names and addresses are box-local values: the
+  generator reads them from its env and the mesh client, never from the
+  repository.
+- A leading space keeps the line, and the token in it, out of her shell
+  history (Debian and Ubuntu default to `HISTCONTROL=ignoreboth`); the
+  token reaches the installer through a 0600 file, never an argv.
+- The script checks the OS (Debian 11+ or Ubuntu 22.04+, derivatives by
+  `ID_LIKE`; a Mac and anything else are refused), the payload and token,
+  free disk (`env.box.mesh.min_free_gb`), the internet and the hub; asks
+  her password once (`sudo -v`); then as root installs git, python3 and
+  curl, checks out the pinned commit, and runs
+  `do_spl_laptop_box_install --mesh 1 --dry-run 0` with the payload's
+  values. While it waits for the owner's approval it shows her the URL to
+  send him.
+- Every end is ONE Bulgarian line naming her next step; the detail goes to
+  `~/spl-box-install.log`. On success it shows the two public keys for
+  `do_spl_laptop_box_login_grant` (also in `~/spl-box-keys.txt`) and writes
+  `/etc/spl-laptop-box/bootstrap.done`, so a second paste does nothing.
+
+Test: `csi-spl-orc/src/bash/tests/spl-box-bootstrap.tst.sh` (hermetic; it
+also runs the printed line itself with stub fetchers).

@@ -1,0 +1,485 @@
+# Spec 206: Delivery throughput, the owner's seven changes (F1-F7)
+
+Status: **v0.1 draft, a plan for the panel review and the owner's view**
+(2026-12-12). No build row starts before both. Docs only: this spec builds
+nothing ([specs README](../README.md) section 2.4).
+Epic: **SPL-2398**. Issue: **SPL-7817**. Class: `feature`. Kind:
+`complex_coding`. Lane `c-270`.
+Discussion: csitea `50e26cfe-fa62-4448-b2a8-393c30cd3c73` (context only; the
+owner adopted all seven in form `1dc71ae7`, answer msg `bc33e10b`).
+Source analysis: `delivery-throughput-fruits-20261212.md` on
+`origin/wip/c-042-throughput` (`e8d7156e4f`), "the analysis" below; its
+numbers are cited by section, not re-measured, unless a line says otherwise.
+Builds on: [016 land slot](../016-spool-testability/land-slot-2026-12-10.md),
+[133 CI gate analysis](../133-ci-gate-analysis/), [157 dispatch
+automation](../157-dispatch-automation/spec.md), [pre-push gate](../../doc/md/pre-push-gate.md).
+
+Every `file:line` below was read on `origin/master` `53f959e951`
+(2026-12-12T11:13Z). Paths: `iac/` = `csi-spl-iac/src/bash/`, `orc/` =
+`csi-spl-orc/src/bash/`, `api/` = `csi-spl-api/src/go/spool-hub-api/`,
+`rdb/` = `csi-spl-rdb/src/sql/postgres/spool-hub/`.
+
+Numbering: `ls csi-spl-doc/specs` on that tree ends at `205-qto-doc-versions`;
+`203` is taken by `origin/wip/a-358-spl7630-spec`
+(`203-workspace-full-delete`); no ref on origin and no local worktree holds a
+`206-*` dir (`ls -d /opt/csi/csi-spl-wt/*/csi-spl-doc/specs/20[6-9]-*` -> none).
+
+---
+
+## 0. The owner's words (form 1dc71ae7, all seven adopted)
+
+| F | the change |
+|---|---|
+| F1 | Gate a change once: quick tests before review, the full gate only when it lands, never again on a passed change. |
+| F4 | A lane that only waits gives its place back; the box limit counts only lanes that build (after F1). |
+| F2 | A clean review pass is the go, without a dispatcher. |
+| F3 | Land in trains: ready changes go in together, one gate, split only on a red. |
+| F6 | Every lane runs the reviewer's checks on itself before the review (incl. the full module suite of every module it touches: the SPL-7775 / SPL-7654 hygiene misses of 12-12). |
+| F5 | Master is never red for more than an hour: the cause fixes or reverts first. |
+| F7 | Each instruction to an agent becomes one line in its issue, and each lane ends with one post the owner can keep or overrule. |
+
+## 1. The safety rules every F keeps
+
+These hold before and after every row; a row whose test cannot show it keeps
+them is not done.
+
+| id | rule | where it lives today |
+|---|---|---|
+| S1 | No unreviewed code on master: every commit that lands has a verified cross-vendor R7 PASS on its patch-id, or is a docs-only land with its post-land R7 due in 1 h | `orc/run/spl-review-go.func.sh` (Rule 1, rc 1..12), `orc/run/spl-accepted-close.func.sh:25` (Rule 2: a pushed commit whose patch-id is not reviewed is refused) |
+| S2 | Owner-go scopes: apply, provision, `DRY_RUN=0`, `ENV=prd`, IAM, billing, keys, `/etc/` never move without the owner's message id | `spl-review-go.func.sh:939` (`_spl_review_go_owner_go`, rc 4); the gate's `owner-orders` part (`iac/run/check-pre-push.func.sh:14-19`) |
+| S3 | The data rule: secrets and personal data go only to claude / grok / mistral lanes, never into an issue line, a post or a log | global CLAUDE.md "Spawn an agent", `do_spl_lane_mix` |
+| S4 | Dev before prd: dev equals or leads prd | [fleet-rules-index.md](../../doc/md/fleet-rules-index.md) section 2 |
+| S5 | No force-push, no delete of master, no `SPL_PREPUSH_OVERRIDE` by an agent | ruleset `master-no-force`; `orc/features/spawn-agents/hooks/pre-push` |
+| S6 | Every gate has a red control; a control that turns master red runs on a throwaway branch | developer guide 2.12.1 |
+| S7 | Lane collision control sees every open lane's files | `orc/run/spl-lane-map.func.sh:98`, `:207` (reads `state live`) |
+| S8 | Rdb migrations are forward-only: never reverted, a fix goes forward | developer guide 2.8.3 |
+
+## 2. Per F: today, target, the rule it keeps, the measure, the undo
+
+### 2.1 F1: gate a change once
+
+**Today.**
+
+- The gate `do_check_pre_push` (`iac/run/check-pre-push.func.sh:1706`) runs
+  the parts a push touches; a part's green verdict is cached by the git trees
+  of the paths it reads (`_pp_key`, `:322-354`), and a whole-tree pass is
+  recorded with the merge-base in its key (`_pp_tree_key`, `:389-406`,
+  `base=$mb` at `:405`). Every rebase onto a moved master is therefore a new
+  tree-pass key; a part whose own paths moved (orc is the hot one) runs again.
+- It runs: by hand in the lane (the seed: "before EVERY push and AGAIN after
+  the mandatory rebase", `orc/features/spawn-agents/scripts/spawn-core.inc.sh:529`,
+  and INTEGRATION (3) at `:522`); in the push worker before every try, on
+  every branch but `wip/*` (`orc/run/spl-push-master.func.sh:448`), so a
+  `review/*` push runs the same heavy parts as a land; and in the hook
+  (`hooks/pre-push:176-181`), which skips only an exact tree pass.
+- The full tier (`PRE_PUSH_TIER=full`: hub-pg, go test -race, slow iac tests)
+  is chosen by hand, by the seed rule for store / migration / auth changes
+  (`spawn-core.inc.sh:529` (b)).
+- The PART log line (`_pp_verdict`, `:425-433`) names tree, HEAD and tier but
+  not the ref pushed nor the lane: runs per lane per stage cannot be counted.
+- Measured, this box, 2026-12-05T00Z..2026-12-12T12Z, tree `53f959e951`,
+  read as the box user: PART lines by verdict: 12,406 PASS, 4,923 PASS-cached,
+  215 FAIL, 22,737 SKIP-untouched; 203 whole-tree lines of which 78
+  PASS-tree. The analysis section 2: median 6 gate runs per lane tree (p90
+  20), 528 h of slot wait in the week on one box.
+
+**Target.**
+
+1. Before the review, a lane runs its touched modules' suites (F6 defines
+   the set), once per change; a `review/*` push runs only the seconds-cheap
+   correctness parts (hygiene, stale-tree, owner-orders, commit-links,
+   lint on touched files), never the heavy slotted parts.
+2. The full gate runs once, at the land, inside the push worker (or the
+   train, F3), on the exact tree that is pushed. The tier is chosen by the
+   change, not by hand: `PRE_PUSH_TIER=auto` picks `full` when the change
+   touches `csi-spl-rdb/`, the hub store or auth packages, else `fast`.
+3. "Never again on a passed change": the lane never re-runs the gate by hand
+   after a rebase; the push worker's retry after a moved master re-uses every
+   part whose paths the new master commits did not touch (the part cache
+   does this today) and re-runs only the parts they did touch.
+4. The PART line carries `ref=<review|master|other>` and `lane=<id>`.
+
+**Keeps.** S1 (the land gate and wf 10 still run every part on the pushed
+tree), S5, S6. The CLAUDE.md cheap-gate table row "anything the browser
+renders: test:e2e" stays a lane duty before the review (the analysis section
+7: 76 % of CI reds are WUI e2e).
+
+**Measure.** Before / after from the gate log (`pre-push.log`, every box)
+through the report of row R00: gate runs per lane (median 6 -> 3, p90 20 ->
+8), slot wait per box a week (528 h -> 150 h), red episodes per week on
+master (20, must not rise).
+
+**Undo.** `PRE_PUSH_REVIEW_PARTS=all` (the review push runs every touched
+part again) and `PRE_PUSH_TIER` set by hand override `auto`; the seed text
+is one revert of row R03.
+
+### 2.2 F6: review-ready before the review
+
+**Today.** Nothing makes a lane run the reviewer's checks first. The
+reviewer's checks are: the review line check (`orc/run/spl-review-line-check.func.sh`),
+the C4 test column (every test the author brief names is in `ran:`,
+`spl-review-go.func.sh` header `[12]`), and the module suites. The SPL-7775 /
+SPL-7654 misses of 12-12 were hygiene and module-suite reds a reviewer found
+that the lane could have run (the owner's form; I did not re-read those two
+issues). The analysis section 2: 32 of 196 keys needed 2+ review seats
+(16 %), 47 extra seats in the week.
+
+**Target.** One action, `do_spl_review_ready` (orc), that a lane runs on its
+`review/*` head before it asks for the review. For the change
+`origin/master..HEAD` it runs:
+
+1. `do_check_dist_hygiene` and the lint parts on the touched files;
+2. the FULL suite of every touched module (`csi-spl-api`, `-iac`, `-orc`
+   `run-all-tests.sh`; `csi-spl-wui` typecheck + unit; the mapped e2e when
+   the browser renders the change), each as a gate part so its verdict lands
+   in the part cache under the same key the land gate reads (F1 3);
+3. every test the lane's brief names (the C4 list, by the same parser
+   review-go uses, read-only reuse of `_spl_review_go_c4_missing`);
+4. prints one `self-check: <sha> PASS|FAIL ran: ... | log: ...` line the lane
+   puts in its ready-for-review result, so the reviewer sees what already ran.
+
+**Keeps.** The reviewer still runs (S1); F6 adds no waiver. S6: the action
+ships with a red control (a planted hygiene literal and a planted orc test
+red, each FAIL, then PASS).
+
+**Measure.** Keys with 2+ review seats: 16 % -> 8 % (`fleet_asks` review
+seats per key, report R00).
+
+**Undo.** The seed line that asks for it (row R03) is one revert; the action
+is read-only and can stay.
+
+### 2.3 F2: a clean review pass is the go
+
+**Today.** The GO is already automatic: `do_spl_review_go` (spec 157 Rule 1,
+cron on the lease holder's box) checks each R7 line and sends `GO <sha>`
+(`spl-review-go.func.sh:974-1032`, send at `:1562`). What still lands on a
+dispatcher is every hold (`_spl_review_go_hold`, `:1604-1617`). Measured on
+this box's `dispatch/automation.log`, 2026-12-05T00Z..2026-12-12T12:33Z,
+grouped by reason (n = refusal lines, one per review message; one box only):
+36 PASS (GO sent) and
+
+| rc | n | reason | kind |
+|---|---|---|---|
+| 1 | 121 | REVIEW FAIL | a real FAIL: stays with the dispatcher |
+| 2 | 57 | reviewer shares the author's vendor | rulebook 2.7.2: stays a hold |
+| 6 | 53 | the reviewer's log is on the other box: "run the check there (never fetched)" | **mechanical** |
+| 7 | 26 | the author's brief is on the other box | **mechanical** |
+| 3 | 16 | the reviewer's brief / placement not found here (9 of them: on the other box) | mostly **mechanical** |
+| 4 | 17 | owner-go keyword in the author brief | S2: stays a hold |
+| 12 | 15 | `ran:` misses a brief-named test (C4) | F6 removes most |
+| 5 | 5 | the branch moved since the review | real: re-review |
+
+So ~88 of the week's holds (rc 6, rc 7 and the 9 cross-box rc 3) are a
+reviewer or an author on the other box, which a dispatcher then checks by
+hand. The analysis section 2: PASS -> GO median 0.19 h, p90 4.16 h, mean
+3.2 h (n=103).
+
+**Target.**
+
+1. Every box runs a verifier for the review lines whose reviewer or author
+   lives on it: `do_spl_review_verify` (orc, new) runs
+   `do_spl_review_line_check` (and reads the author brief) where the log
+   and the brief are, and sends the lease holder one `review-verified:
+   <msg_id> <sha> line=ok|rc<n> author-brief=<sha256 of the brief>` note
+   (relayed through the hub as every cross-box message is).
+2. Review-go accepts that note in place of its own rc 6 / rc 7 / cross-box
+   rc 3 check, only when it came from the verifier of the box the reviewer's
+   (rc 6) or the author's (rc 7) `@<box>` names, for the same msg_id and sha.
+   The owner-go check [4] then runs on the brief text the note carries the
+   hash of (the brief is copied with it, never a summary).
+3. A PASS whose `read:` names an open blocking finding (`W<n>` not marked
+   closed or folded) is held, a new rc 13. Today only `FAIL W<n>` holds
+   (`_spl_review_go_read_fail`, `:292-306`).
+
+**Keeps.** Every hold that protects the owner stays as it is: owner-go scope
+(rc 4, S2), the review line check (rc 8; now also run on the other box, never
+skipped), the cross-vendor rule (rc 2), C4 (rc 12), a moved branch (rc 5),
+FAIL (rc 1). "A reviewer on another box" stays verified on that box: the
+verifier runs the same check there; nothing is waived because it is far.
+
+**Measure.** `automation.log` on the lease box, per week: rc 6 + rc 7 +
+cross-box rc 3 from ~88 to under 10; PASS -> GO p90 from 4.16 h to 0.5 h
+(report R00).
+
+**Undo.** `REVIEW_GO_REMOTE_VERIFY=0` makes review-go ignore the notes (the
+holds come back as today); the verifier cron line is removed by
+`do_install_box_crons` from its manifest row.
+
+### 2.4 F3: land in trains
+
+**Today.** One push at a time: each lane's `do_spl_push_master` worker
+rebases, runs the gate, pushes (`spl-push-master.func.sh:486-565`); a push
+refused by a moved master retries up to `PUSH_RETRIES` (4); after
+`LAND_SLOT_AFTER` (2) refusals it claims the land slot
+(`refs/land-slot/<NNNNNN>`, `orc/run/spl-land-slot.func.sh:1-30`,
+`_spl_push_master_slot_moved`, `:590-603`) and every other worker waits
+(`_spl_push_master_slot_wait`, `:579-588`). On top of that the dispatcher
+hands out a land turn by message (GO -> READY -> "SLOT is yours" -> LANDED;
+the runbook row at `csi-spl-doc/doc/md/runbook-orchestrator.md:444`). The
+analysis section 2: GO -> landed median 5.07 h, p90 23.3 h (n=144); GO ->
+READY (the re-gate) median 4.2 h; at 22:00Z on 12-11, 13 of 14 lanes on one
+box idle behind one 27-min push.
+
+**Target.** A land queue and one train worker per fleet:
+
+1. A GO'd lane's `do_spl_push_master` (branch master) enqueues its head
+   instead of pushing: `refs/land-queue/<NNNNNN>` on origin, an empty-tree
+   commit naming lane, sha, GO msg id (the same create-once, never-moved ref
+   scheme as the land slot, so the remote is the lock and either box reads
+   it). The lane then waits (F4).
+2. The train worker (`do_spl_land_train`, on the lease holder's box, the
+   only one that runs it; the land slot is its lock) takes every queued
+   entry in order, rebases each onto the stack in a scratch worktree
+   (committer = the repo identity), and checks S1 on the whole stack: every
+   commit's patch-id is in a verified PASS of `automation.log` (Rule 2's
+   check, `spl-accepted-close.func.sh:267-333`, reused). A conflict sends
+   that lane back ("rebase, delta GO") and drops it from this train.
+3. One gate on the top (tier `auto`, F1), one push of the top sha.
+   Per lane it appends that lane's own range to its `pushes.log`, so Rule 2
+   (ACCEPTED) attributes each lane's commits as today.
+4. A red gate splits the train: bisect by halves (at most log2 N extra
+   gates); the first red half's culprit lane goes back with the FAIL line,
+   the green rest lands. A `fix` / `revert` for a red master (F5) rides at the
+   front of the next train.
+5. A train has at most `LAND_TRAIN_MAX` lanes (cnf, default 4) and leaves
+   when it has 2+ entries or the oldest has waited `LAND_TRAIN_WAIT_S`
+   (default 300 s).
+
+**Keeps.** S1 (the patch-id check on the stack, and Rule 2 after the land),
+S2 (an owner-go lane is never GO'd, so never queued), S5 (the train pushes a
+fast-forward; a moved master means rebuild the train, never force), S8 (a
+stack with a migration takes the `refs/rdb-claims` number as today; two
+migrations in one train are refused, the second waits).
+
+**Measure.** GO -> landed median 5.07 h -> 1 h, p90 23.3 h -> 4 h (GO message +
+git, report R00); lost full gates to a moved master (spec 016: 16 in 2 days)
+-> 0.
+
+**Undo.** `LAND_TRAIN=0`: `do_spl_push_master` pushes itself as today (the
+land slot stays); queued refs are drained by the worker or released by hand
+(`LAND_QUEUE_CMD=release`).
+
+### 2.5 F4: the box limit counts lanes that build
+
+**Today.** `do_spl_box_pick` holds a new lane when a box's live task lanes
+reach `floor(env.box.lanes_per_core * cpus)` (`orc/run/spl-box-pick.func.sh:193-220`,
+cnf `lanes_per_core: 1.0`, `csi-spl-cnf/csi-spl/all.env.yaml:1869`). The
+count is every hub lane row in `state == "live"` (`:211`) that is not a role
+or seat row, whether it builds or waits for a review, a GO or its land turn.
+The hub lane states are `live`, `paused` (a paused topic) and `done`
+(`rdb/0354_fleet_lanes_paused.sql`). The analysis section 2: ask -> placed
+mean 8.4 h (n=292); both boxes at or over 16 lanes in 81 % / 93 % of hours.
+
+**Target.** A lane row gets a `phase`: `build` (default) or `wait-review`,
+`wait-go`, `wait-land`. The state stays `live`, so collision control (S7:
+the lane map reads `--state live`, `spl-lane-map.func.sh:98`, `:207`) still
+sees the lane's files. Who writes it:
+
+- `wait-review`: `do_spl_review_ready` (F6) when it passes and the lane
+  sends its ready result;
+- `wait-go`: review-go's PASS record for that author (the GO turns it back to
+  `build` only when the lane must still act, else straight to `wait-land`);
+- `wait-land`: the land queue enqueue (F3); `build` again on a send-back
+  (review FAIL, train red, conflict).
+
+The pick counts `phase == build` only. The CPU band and its overflow mark
+(`spl-box-pick.func.sh` header) stay the real ceiling.
+
+**Keeps.** S7 (state stays live). The 40-window ceiling of the global
+CLAUDE.md is a window count, not this cap: it is unchanged, and a waiting
+lane still holds its window.
+
+**Measure.** ask -> placed, feature: median 1.77 h -> 1 h, p90 39.9 h -> 8 h,
+with the slot wait flat (F1's measure) (report R00).
+
+**Undo.** `BOX_PICK_COUNT_PHASE=all` (cnf `env.box.lane_cap_counts`) counts
+every live lane again; the column stays, unread.
+
+**Order.** After F1 (the brief): more building lanes means more gate load;
+F4's box-side row starts only when F1's slot-wait measure is down.
+
+### 2.6 F5: master red for at most one hour
+
+**Today.** `do_report_ci_red_note` (`iac/run/report-ci-red-note.func.sh`,
+cron every 10 min, `orc/scripts/ci-red-note-cron.sh`) sends ONE blocker per
+red job per streak to the lease holder, and one note to each lane whose
+commit is in the suspect range (header `:1-30`). Nothing escalates after
+that. The analysis section 7: 20 red episodes, 45.2 h of 167 h; two of
+11.0 h and 12.7 h, each one defect repeating over 6..17 runs.
+
+**Target.**
+
+1. At red age 45 min with no fix on master, the watcher prepares
+   `revert/<first-red-sha12>` on origin: `git revert` of the suspect lane's
+   commits when the suspect range names exactly one lane, and tells the
+   holder and that lane: "fix within 15 min or this revert lands".
+2. A revert is a GO without a new R7 when review-go verifies it is a pure
+   inverse: its change set's patch-ids are the negation of commits on master
+   (a `revert:` line, the docs-only path's shape, `spl-review-go.func.sh`
+   header, the POSTLAND row and its post-land R7 within 1 h).
+3. A `fix` or `revert` head for the red job goes to the front of the land
+   queue (F3) or claims the land slot before any other lane.
+
+**Keeps.** S1 (a revert restores reviewed code; its post-land R7 still runs),
+S8 (a range with an rdb migration is never reverted: the watcher refuses
+and says "fix forward"), S2 (a range with an owner-go path, `csi-spl-cnf/`
+prd or a terraform step, is never auto-reverted: the holder is told), S6 (the
+escalation's red control runs on a temp origin, never on master).
+
+**Measure.** Red episodes over 1 h: 2 a week -> 0; red hours a week 45.2 h ->
+10 h (wf 10 runs, `do_report_ci_gate`).
+
+**Undo.** `CI_RED_REVERT=0` stops the revert branch; the note stays.
+
+### 2.7 F7: one issue line per instruction, one end post per lane
+
+**Today.** The instructions to a lane are spool messages (GO, send-back,
+HOLD, SLOT, ACCEPTED, a decline). A channel-less message is shown only to
+its sender and recipient (`api/internal/store/view_topics_head.go:345-346`:
+`m.channel IS NULL AND (m.from_id = <reader> OR m.to_id = <reader>)`). The
+analysis section 4.7: 9,086 such messages from the three role seats to 654
+lanes in the week, ~2,600 of them change a lane's state.
+`do_spl_issue_comment` (`orc/run/spl-issue-comment.func.sh`) can post a
+line on an issue; nothing calls it per instruction.
+
+**Target.**
+
+1. Every message that changes a lane's state, sent by a role seat or by the
+   automation (review-go, accepted-close, the train), writes one issue
+   comment on the lane's issue (the lane map's `issue_key`): `<from> ->
+   <lane>: <GO|SEND-BACK|HOLD|ACCEPTED|DECLINE|QUEUED|LANDED> <sha12> — <why,
+   first line> (msg <id8>)`. One call site: `spool-send.sh`, by the body's
+   first word, fail-open (a failed comment never blocks the send), in the
+   background.
+2. When a lane ends (ACCEPTED, or ended with a reason), one post in its
+   discussion through the dispatch holder's desk: outcome, sha, served on
+   dev / prd, the issue link, and a `poll` block (how-to-post section 7)
+   with "keep" and "overrule". An overrule files the follow-up issue
+   (the poll answer path of spec 157 Rule 5).
+
+**Keeps.** S3: the issue line is the first line of the body only, passed
+through the hygiene scan (`do_check_dist_hygiene`'s patterns) and a secret
+pattern scan; a line that matches is replaced by "instruction withheld: see
+msg <id8>". No owner text is written for the owner by a lane: the post goes
+through the dispatch holder (seed rule).
+
+**Measure.** Instructions with an issue line / state-changing instructions,
+per week, target 95 %+ (spool archive vs issue comments, report R00); one
+end post per landed lane (~170 a week per the analysis), not more.
+
+**Undo.** `SPOOL_SEND_ISSUE_LINE=0`; the end post is one revert of its row.
+
+## 3. Interactions
+
+1. **F1 x F6.** F1's "quick tests before review" and F6's "full module suite
+   of every touched module" are one rule: before the review the lane runs its
+   touched modules' whole suites (that is the quick part: only its modules,
+   no slow tier, no untouched part); the full gate (every touched part, lint
+   scanners, cross-module tests, tier `auto`) runs once at the land. F6 runs
+   its suites as gate parts so the land gate re-uses their verdicts when the
+   part's paths did not move (F1 3). Row R04 comes after R01 for that reason.
+2. **F2 keeps the owner's holds.** The owner-go scope (rc 4), the review line
+   check (rc 8, now run on the reviewer's own box when it is the other one,
+   never skipped), the cross-vendor rule (rc 2) and the moved-branch check
+   (rc 5) stay holds. F2 removes only the hand step of checking on the other
+   box. The analysis's "a PASS with a W" becomes rc 13.
+3. **F2 x F3.** A GO no longer starts a dispatcher's READY / SLOT exchange:
+   the lane's push enqueues, the train lands it. The runbook's land-turn
+   steps (`runbook-orchestrator.md:444`) are retired by row R11's doc change.
+4. **F3 x F5.** A red train never reaches master (the gate on the top runs
+   first); it splits by bisection and only the culprit goes back. A red
+   master (from a CI-only part or a flake) is F5's: its fix or revert rides
+   at the front of the next train, and while master is red the train lands
+   only that fix / revert and changes that touch none of the red job's paths
+   (so lanes do not land onto an unknown base).
+5. **F3 x F1.** One train = one land gate for N lanes; F1's "never again on
+   a passed change" holds per part: a lane bisected out and re-queued re-runs
+   only the parts its new base moved.
+6. **F4 x F1 x F3.** F4 adds building lanes, which adds gate load; F1 and F3
+   take it away. F4 is ordered after F1 (the brief) and its box-side row
+   starts only when report R00 shows the slot wait down.
+7. **F4 x S7.** A `waiting` *state* would drop the lane from `--state live`
+   reads and from collision control; hence a `phase` column with the state
+   kept `live`.
+8. **F7 x S3.** The issue line is visible to the workspace; the scrub and the
+   first-line rule keep secrets and long bodies out.
+9. **F3 x Rule 2.** ACCEPTED reads each lane's `pushes.log`
+   (`spl-accepted-close.func.sh:242-251`); the train writes the per-lane range
+   there, so Rule 2 changes only in reading a range that also holds other
+   lanes' commits (it already matches by patch-id).
+
+## 4. The build rows
+
+One session each. Rows in the same wave touch disjoint files and may run in
+parallel; `After:` orders the rest. Each row ships its test RED first (seen
+red on the planted defect, then green, both outputs in the commit body, S6)
+and its `csi-spl-doc/` change. Vendor per the kind table of the global
+CLAUDE.md: `complex_coding` / `simple_coding` / `tests`: claude main, agy
+backup; `specs_and_docs`: agy main, claude backup. The R7 is cross-vendor
+(agy reviews claude). The analysis (section 3, item 6) says agy is out until
+12-18: I believe, unchecked, that rows placed before then need the R7 vendor
+ruled by the orch or the owner.
+
+| row | F | what | files (only these) | test (RED first) | kind | vendor | After |
+|---|---|---|---|---|---|---|---|
+| R00 | all | read-only weekly report of every measure in section 2 (the joins of the analysis section 1): gate runs per lane, slot wait, review-go holds by rc, PASS -> GO, GO -> landed, ask -> placed, red hours, keys with 2+ seats, issue lines per instruction | `orc/run/report-delivery-throughput.func.sh` (new), `orc/tests/report-delivery-throughput.tst.sh` (new), `csi-spl-doc/doc/md/delivery-throughput-report.md` (new) | fixtures of each source; RED: a stage joined out of order is counted | `simple_coding` | claude / agy | none |
+| R01 | F1 | gate: `PRE_PUSH_TIER=auto` (full on `csi-spl-rdb/`, store, auth paths), `PRE_PUSH_REF` + lane on the PART line, `PRE_PUSH_REVIEW_PARTS` (the cheap set for a review push) | `iac/run/check-pre-push.func.sh`, `iac/tests/check-pre-push-auto-tier.tst.sh` (new), `csi-spl-doc/doc/md/pre-push-gate.md` | RED: a migration change under `auto` runs `fast`; a review ref runs the orc part | `complex_coding` | claude / agy | none |
+| R02 | F1 | push worker and hook: a `review/*` push passes `PRE_PUSH_REF=review` (cheap parts only), master passes `PRE_PUSH_TIER=auto` | `orc/run/spl-push-master.func.sh` (`_spl_push_master_pregate_run` only), `orc/features/spawn-agents/hooks/pre-push` (`_pp_gate` only), `orc/tests/spl-push-master-review-ref.tst.sh` (new), `spawn-agents/tests/test-pre-push-review-ref.sh` (new) | RED: a review push takes a gate slot | `complex_coding` | claude / agy | R01 |
+| R03 | F1 F6 | the seed: DEPLOY-GATE (a) and INTEGRATION (3) say "run `do_spl_review_ready` once before the review; the push worker runs the land gate; never re-run the gate by hand after a rebase" | `orc/features/spawn-agents/scripts/spawn-core.inc.sh` (`DEPLOY_GATE`, `INTEGRATION` (3) only), `spawn-agents/tests/test-seed-gate-once.sh` (new), `csi-spl-doc/doc/md/lane-integration-rules.md` | RED: the seed still says "AGAIN after the mandatory rebase" | `simple_coding` | claude / agy | R02, R04 |
+| R04 | F6 | `do_spl_review_ready`: hygiene, lint, touched modules' full suites as gate parts, the brief's C4 list, the `self-check:` line | `orc/run/spl-review-ready.func.sh` (new), `orc/tests/spl-review-ready.tst.sh` (new), `csi-spl-doc/doc/md/rounds-rulebook.md` (the self-check line only) | RED: a planted hygiene literal and a planted orc test red each pass a stub; then FAIL | `complex_coding` | claude / agy | R01 |
+| R05 | F2 | `do_spl_review_verify` on every box + its cron manifest row: verify the review lines whose reviewer / author is here, send `review-verified:` to the holder | `orc/run/spl-review-verify.func.sh` (new), `orc/tests/spl-review-verify.tst.sh` (new), `csi-spl-orc/cnf/box-crons/box-crons.manifest` (one row) | RED: a note for a line whose reviewer is on another box is sent | `complex_coding` | claude / agy | none |
+| R06 | F2 | review-go: accept `review-verified:` for rc 6 / 7 / cross-box 3 (same msg, sha, box), owner-go [4] on the carried brief, new rc 13 for an open W in a PASS | `orc/run/spl-review-go.func.sh`, `orc/tests/spl-review-go.tst.sh`, `csi-spl-doc/specs/157-dispatch-automation/spec.md` (Rule 1 "as built" only) | RED: a verified note from the wrong box GOs; a PASS with an open W1 GOs | `complex_coding` | claude / agy | R05 |
+| R07 | F5 | the red watcher escalates at 45 min: `revert/<sha12>` for a one-lane suspect range, never over a migration or an owner-go path; the holder and the lane told | `iac/run/report-ci-red-note.func.sh`, `iac/tests/report-ci-red-note.tst.sh`, `csi-spl-doc/doc/md/runbook-orchestrator.md` (one new section) | RED (temp origin, never master): a range with a migration gets a revert branch | `complex_coding` | claude / agy | none |
+| R08 | F5 | review-go: a `revert:` line GOs a pure inverse (patch-ids negate commits on master), POSTLAND row as docs-only | `orc/run/spl-review-go.func.sh`, `orc/tests/spl-review-go.tst.sh` | RED: a revert that also adds a line GOs | `complex_coding` | claude / agy | R06, R07 |
+| R09 | F3 | the land queue: `do_spl_land_queue` (enqueue / show / release, `refs/land-queue/<NNNNNN>`), and the hook's ungated ref pattern for it | `orc/run/spl-land-queue.func.sh` (new), `orc/tests/spl-land-queue.tst.sh` (new), `orc/features/spawn-agents/hooks/pre-push` (the ref case at `:281` only) | RED: two enqueues race to one number; a moved ref is accepted | `complex_coding` | claude / agy | R02 (same hook file) |
+| R10 | F3 | the train worker `do_spl_land_train`: stack, S1 patch-id check, one gate (tier auto), one push, per-lane `pushes.log`, bisect on red, conflict send-back, fix/revert first, `LAND_TRAIN_MAX` / `_WAIT_S` cnf | `orc/run/spl-land-train.func.sh` (new), `orc/tests/spl-land-train.tst.sh` (new), `csi-spl-cnf/csi-spl/all.env.yaml` (`env.land_train` only), `csi-spl-doc/specs/016-spool-testability/land-train.md` (new) | RED (temp origin): an unreviewed commit in the stack is pushed; a red stack pushes; the culprit is not the one sent back | `complex_coding` | claude / agy | R01, R09 |
+| R11 | F3 | `do_spl_push_master` on master with a GO enqueues (`LAND_TRAIN=1`) instead of pushing; status reads the queue; the runbook's land-turn steps retired | `orc/run/spl-push-master.func.sh`, `orc/tests/spl-push-master-train.tst.sh` (new), `csi-spl-doc/doc/md/runbook-orchestrator.md` (the land-turn rows) | RED: a GO'd master push still pushes itself | `complex_coding` | claude / agy | R02, R07 (runbook), R10 |
+| R12 | F3 | Rule 2 reads a train range that holds other lanes' commits (only its own patch-ids must be reviewed by its PASS) | `orc/run/spl-accepted-close.func.sh`, `orc/tests/spl-accepted-close.tst.sh` | RED: a lane's ACCEPTED refused because a train neighbour's commit is in its range | `complex_coding` | claude / agy | R10 |
+| R13 | F4 | rdb + hub: `fleet_lanes.phase` (`build` default, `wait-review`, `wait-go`, `wait-land`), the lane put and list carry it; tests on Postgres (`PRE_PUSH_TIER=full`) | `rdb/<next>_fleet_lanes_phase.sql` (new, number by `do_rdb_migration_next`), `api/internal/hub/box_lane.go`, `api/internal/hub/box_lane_test.go`, `api/cmd/spool/lane.go` | RED: a put of `wait-land` is refused / dropped | `complex_coding` | claude / agy | none (unread until R14) |
+| R14 | F4 | box side: the phase writers (`do_spl_lane_phase`, called by R04's pass, review-go's PASS record, the queue's enqueue, a send-back) and box-pick counts `phase == build` (`BOX_PICK_COUNT_PHASE`) | `orc/run/spl-lane-phase.func.sh` (new), `orc/tests/spl-lane-phase.tst.sh` (new), `orc/run/spl-box-pick.func.sh` (`spl_box_pick_lane_cap` only), `orc/tests/spl-box-pick-phase.tst.sh` (new) | RED: a `wait-land` lane counts against the cap; the lane map loses a waiting lane | `complex_coding` | claude / agy | R13, R03 (F1 first), R04, R06, R11 |
+| R15 | F7 | the instruction line: `spool-send.sh` calls `spl_lane_instr_line` for a state-changing first word to a lane with an issue; scrub + first line only; background, fail-open | `orc/run/spl-lane-instr-line.func.sh` (new), `orc/tests/spl-lane-instr-line.tst.sh` (new), `orc/features/spawn-agents/scripts/spool-send.sh` (one call), `csi-spl-doc/doc/md/lane-issue-and-docs.md` | RED: a body with a key-shaped secret is written to the issue; a failed comment blocks the send | `complex_coding` | claude / agy | none |
+| R16 | F7 | the end post: after ACCEPTED (or an end with a reason) one post through the holder's desk with the poll keep / overrule; an overrule files the follow-up issue | `orc/run/spl-lane-end-post.func.sh` (new), `orc/tests/spl-lane-end-post.tst.sh` (new), `orc/run/spl-accepted-close.func.sh` (one call) | RED: two posts for one lane; a post with no poll | `complex_coding` | claude / agy | R12 (same file), R15 |
+
+Waves (what may start together, once the panel and the owner have passed
+this plan):
+
+| wave | rows |
+|---|---|
+| 1 | R00, R01, R05, R07, R13, R15 |
+| 2 | R02, R04, R06 |
+| 3 | R03, R08, R09 |
+| 4 | R10 |
+| 5 | R11, R12 |
+| 6 | R14, R16 |
+
+File disjointness inside a wave, checked by hand on the table above. Wave 1:
+`report-delivery-throughput*`; `check-pre-push.func.sh` + `pre-push-gate.md`;
+`spl-review-verify*` + the cron manifest; `report-ci-red-note*` +
+`runbook-orchestrator.md`; `rdb/` + `api/`; `spl-lane-instr-line*` +
+`spool-send.sh` + `lane-issue-and-docs.md`: no file in two rows. Wave 2:
+`spl-push-master.func.sh` + `hooks/pre-push`; `spl-review-ready*` +
+`rounds-rulebook.md`; `spl-review-go*` + spec 157: disjoint. Wave 3:
+`spawn-core.inc.sh` + `lane-integration-rules.md`; `spl-review-go*`;
+`spl-land-queue*` + `hooks/pre-push`: disjoint. Waves 5 and 6 likewise
+(`spl-push-master*` + runbook vs `spl-accepted-close*`; `spl-lane-phase*` +
+`spl-box-pick*` vs `spl-lane-end-post*` + `spl-accepted-close.func.sh`).
+Before each row is placed, `lane-map.sh --check <its files>` against the live
+fleet is the placer's check; a live lane on one of them moves the row behind
+it.
+
+## 5. Open points for the panel and the owner
+
+1. F2's rc 2 (57 holds a week on one box, a reviewer of the author's vendor)
+   is left as a hold: it is the cross-vendor rule, the owner's. Whether F2
+   should GO such a review under a recorded waiver is the owner's call, not
+   this plan's.
+2. F5's thresholds (45 min to prepare the revert, 60 min to land it) and its
+   "one suspect lane" condition are proposals.
+3. F3's train size (4) and wait (300 s) are proposals; R00 measures them.
+4. F4 parks no process: a waiting lane keeps its window and its session (the
+   40-window ceiling is unchanged). Parking the session itself is a later
+   step if memory, not the cap, becomes the limit.
+5. The measures need R00 first: every "before" above is the analysis's or
+   this spec's one-box reading, with its n.
+
+<!-- version: 0.1 · updated: 2026-12-12 · last-edit: 2026-12-12T13:45:00Z -->

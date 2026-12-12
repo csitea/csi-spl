@@ -69,10 +69,20 @@ st_json() { # <state> [tags] [url]
   printf '{"BackendState":"%s","AuthURL":"%s","Self":{"HostName":"lap-x","TailscaleIPs":["100.101.1.2","fd7a::2"],"Tags":[%s],"KeyExpiry":"2027-06-01T00:00:00Z"},"Peer":{"k1":{"HostName":"home-x","DNSName":"home-x.tail1.ts.net.","TailscaleIPs":["100.101.9.9"]}}}\n' \
     "$1" "${3:-}" "${2:-}" >"$T/st.json"
 }
+# NOTS_PATH: $PATH with a box's real client hidden (a dir holding tailscale is
+# mirrored without it), so WITH_TS=0 holds on a box already on the mesh
+NOTS_PATH=""; IFS=: read -ra pdirs <<<"$PATH"
+for d in "${pdirs[@]}"; do
+  if [[ -e "$d/tailscale" ]]; then
+    m="$T/nots/$(( ${#NOTS_PATH} ))"; mkdir -p "$m"
+    for f in "$d"/*; do [[ "${f##*/}" == tailscale ]] || ln -s "$f" "$m/${f##*/}"; done; d="$m"
+  fi
+  NOTS_PATH+="${NOTS_PATH:+:}$d"
+done
 mesh() { # <SNIPPET> [VAR=v]... ; WITH_TS=0 hides the client
   local sn="$1"; shift
   : >"$T/calls.log"
-  local p="$T/stub:$PATH"; [[ "${WITH_TS:-1}" == 1 ]] && p="$T/ts:$p"
+  local p="$T/stub:$PATH"; [[ "${WITH_TS:-1}" == 1 ]] && p="$T/ts:$p" || p="$T/stub:$NOTS_PATH"
   SNIPPET="$sn" in_orc PATH="$p" MESH_CHECKOUT="$CO" MESH_ENV=prd MESH_OS_RELEASE="$T/os-debian" MESH_HOSTNAME=lap-x \
     MESH_ROOT_RUN="$T/rootrun" MESH_NO_SUDO=1 TS_STATUS="$T/st.json" TS_UP_OUT="$T/up.out" IP_GET="$T/rget" IP_SHOW="$T/rshow" "$@" >"$T/o" 2>&1
 }

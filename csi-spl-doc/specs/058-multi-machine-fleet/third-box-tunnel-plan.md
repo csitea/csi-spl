@@ -400,15 +400,15 @@ rehearsed.
 | pasted twice | the line again after the first ended | `ГОТОВО` both times | 0, 0 | nothing |
 | no internet | `--network none` | `ГРЕШКА: Няма интернет или командата не е поставена изцяло. Проверете Wi-Fi и поставете цялата команда отново.` | 1 | checks the Wi-Fi, pastes again |
 | wrong password | three wrong passwords | `ГРЕШКА: Паролата не е приета. Поставете командата отново и въведете внимателно паролата, с която влизате в компютъра.` | 9 | pastes again, types the login password |
-| not a sudoer | a user outside the sudo group | `ГРЕШКА: Вашият потребител няма администраторски права на този компютър. Изпратете снимка на този прозорец на Собственика.` | 8 | sends the photo |
+| not a sudoer | a user outside the sudo group | `ГРЕШКА: Вашият потребител няма администраторски права на този компютър. Изпратете снимка на този прозорец на <O>.` | 8 | sends the photo |
 | cut: the tail lost | the last 40 characters dropped | `ГРЕШКА: Командата не е поставена изцяло. Копирайте отново цялата команда от съобщението и я поставете пак.` (before the `{` group; with it: the `>` prompt) | 2 | pastes the whole command again |
 | cut: inside the url | the first 70 characters only | before the `{` group: nothing at all, the prompt back (fixed, G5); with it: the `>` prompt | 0 | Ctrl+C, pastes the whole command again |
 | cut: before `\|\| wget` | the line up to the brace | the `>` prompt | - | Ctrl+C, pastes the whole command again |
 | terminal interrupted | Ctrl+C at 8 s (step 4/4), then the line again | `ГОТОВО` on the second paste, no password asked again | 0 | pastes again |
-| old OS | Ubuntu 20.04 | `ГРЕШКА: Версията на системата е твърде стара (нужни са Debian 11 или Ubuntu 22.04 и по-нови). Изпратете снимка на този прозорец на собственика.` | 3 | sends the photo |
+| old OS | Ubuntu 20.04 | `ГРЕШКА: Версията на системата е твърде стара (нужни са Debian 11 или Ubuntu 22.04 и по-нови). Изпратете снимка на този прозорец на <O>.` | 3 | sends the photo |
 | full disk | `/opt` on a 64 MB tmpfs | `ГРЕШКА: Дискът е почти пълен. Освободете място (например изтрийте стари файлове от папката „Изтегляния“) и поставете командата отново.` | 5 | frees space, pastes again |
-| hub down | the hub's name pointed at 127.0.0.1 | `ГРЕШКА: Сървърът на флота не отговаря. Опитайте отново след 10 минути; ако пак не стане, изпратете снимка на този прозорец на Собственика.` | 7 | waits 10 min, pastes again, else the photo |
-| no token | the real payload, `JOIN-TOKEN-HERE` left in | `ГРЕШКА: В командата липсва кодът за достъп. Помолете Собственика за нова команда.` | 2 | asks for a new message |
+| hub down | the hub's name pointed at 127.0.0.1 | `ГРЕШКА: Сървърът на флота не отговаря. Опитайте отново след 10 минути; ако пак не стане, изпратете снимка на този прозорец на <O>.` | 7 | waits 10 min, pastes again, else the photo |
+| no token | the real payload, `JOIN-TOKEN-HERE` left in | `ГРЕШКА: В командата липсва кодът за достъп. Поискайте нова команда от <O>.` | 2 | asks for a new message |
 
 Not rehearsed in a container, covered by the hermetic suite only: a Mac
 (B1: refused, rc 3), the owner's mesh approval still pending (B5: the URL
@@ -416,14 +416,16 @@ shown once, rc 4), and a run cut or repeated after a REAL install (a real
 run needs a minted join token; B6 covers the done marker).
 
 **Her contact is named, never by a role** (owner, 2026-12-12: "Not the
-owner"). The table above was rehearsed with a role word as the name; the
-lines now read the name from the payload (`PASTE_OWNER`) before the OS
+owner"). The rehearsal above printed a role word; the table shows `<O>`
+there, and the no-token row in its new wording. The lines now read the name from the payload (`PASTE_OWNER`) before the OS
 check, so the Mac and old-OS lines carry it too. A paste too cut to read,
 and a message made without `PASTE_OWNER`, say "на човека, който ви е
 изпратил командата" (the person who sent you the command). The lines that
 name him read "Поискайте нова команда от <O>" and "Компютърът още не е
-потвърден от <O>", which work for both forms. B8 holds that no run and no
-message prints the role word; language check: gct 20261212T181931Z-3346189f.
+потвърден от <O>", and the approval line and message step 5 end on the name
+("Изпратете този линк на <O>. След това изчакайте потвърждението"), so the
+long phrase never splits a verb from its object; this works for both forms. B8 holds that no run and no
+message prints the role word; language checks: gct 20261212T181931Z-3346189f and 20261212T185347Z-4539bf4f.
 
 **A paste again after a real install (the join token is one-use).** The
 token is spent by `install.sh`'s seat step, the last one; on success

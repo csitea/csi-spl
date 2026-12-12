@@ -188,7 +188,11 @@ boot "" "" BOOT_OS_RELEASE="$T/os-old"; [[ $? -eq 3 && "$(last)" == *"$WHO." ]] 
 SNIPPET=do_spl_box_mesh_paste in_orc MESH_CHECKOUT="$CO" APP_PATH="$APP_ROOT" PASTE_BOX_TAG=box3 "PASTE_HOURS=Mon-Sun 00:00-23:59" PASTE_TENANT=t9 \
   PASTE_MOVE_BOX=home-x PASTE_MOVE_HOST=100.101.9.9 PASTE_SHA="$SHA" >"$T/msg0" 2>&1 || bad+=" msg-rc"
 chk_role "$T/msg0"; grep -q "$WHO" "$T/msg0" || bad+=" msg-who"
-boot "$(grep '^ { u=' "$T/msg0" | awk '{print $(NF-2)}')" "$TOK" INST_RC=4; [[ $? -eq 4 && "$(last)" == *"не е потвърден от човека"* ]] || bad+=" wait-who"; chk_cyr
+boot "$(grep '^ { u=' "$T/msg0" | awk '{print $(NF-2)}')" "$TOK" INST_RC=4 INST_OUT='To authenticate, visit:\n\n\thttps://login.example.com/a/k2'
+[[ $? -eq 4 && "$(last)" == *"не е потвърден от човека"* ]] || bad+=" wait-who"; chk_cyr
+# the name or the phrase ends its sentence, so a long phrase never splits a verb from its object
+grep -qx "Изпратете този линк $WHO. След това изчакайте потвърждението (до 5 минути):" "$T/o" || bad+=" approve-who"
+grep -qx "5. Ако се появи линк, изпратете го $WHO. След това изчакайте потвърждението." "$T/msg0" || bad+=" step5-who"
 [[ -z "$bad" ]] && (( role_ok )) && pass "B8 no role word: the payload's name on a Mac, the sender phrase for a cut paste and a message without a name" \
   || fail "B8:$bad role_ok=$role_ok $(last)"
 # B7

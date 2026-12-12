@@ -3,11 +3,13 @@
 # HUM-10, t1 04d9c246 msg 3e1eb819: "a special mention at the very beginning
 # of the instruction to the agents ... Verify their statements empirically").
 # Its one home is assets/seed-truth-rule.txt, read by spool_truth_rule. The
-# four seed builders, each rendered for real:
+# five seed builders, each rendered for real:
 #   1. spawn-core       every vendor's lane seed (SPAWN_DRY_RUN, SPAWN_PLAN_DIR)
 #   2. spawn-chain-core chain and task prompts (CHAIN_PRINT=1)
 #   3. lane rotation    spl_lane_rotate_prompt_head, and spawn-core with it as head
 #   4. role rotation    spl_rotate_prompt_head
+#   5. restore          _rs_fresh_kick, a role seat's NEW session (SPL-7809);
+#                       _rs_kick resumes a session that already has its seed
 # Control: the same builders with the rule's uses removed (the source before
 # SPL-2097) -> no output starts with the rule.
 set -uo pipefail
@@ -46,7 +48,8 @@ cp -r "$T_FEAT/scripts" "$T_FEAT/lib" "$T_FEAT/assets" "$CTL/features/spawn-agen
 cp "$T_RUN"/spl-lane-rotate.func.sh "$T_RUN"/spl-rotate-lib.func.sh "$T_RUN"/spl-dispatch-lease.func.sh "$CTL/run/"
 ln -s "$(cd "$T_RUN/../../../lib/bash/funcs" && pwd)" "$T_TMP/lib/bash/funcs"
 sed -i 's/\$(spool_truth_rule) //; s/"\$(spool_truth_rule)" //; s/%s\\n\\nROTATION/ROTATION/; /PROMPT="\${rule}"/d' \
-  "$CTL"/features/spawn-agents/scripts/spawn-core.inc.sh "$CTL"/features/spawn-agents/scripts/spawn-chain-core.inc.sh "$CTL"/run/*.func.sh
+  "$CTL"/features/spawn-agents/scripts/spawn-core.inc.sh "$CTL"/features/spawn-agents/scripts/spawn-chain-core.inc.sh \
+  "$CTL"/features/spawn-agents/scripts/restore-core.inc.sh "$CTL"/run/*.func.sh
 check "control: the old source renders no rule" sh -c "! grep -n 'spool_truth_rule) \|PROMPT=\"\${rule}\"' '$CTL'/features/spawn-agents/scripts/*.sh '$CTL'/run/*.sh"
 
 # --- 1. spawn-core: every vendor --------------------------------------------
@@ -105,5 +108,20 @@ eq "3. rotation seed: the rule is its first line" "$RULE" "$(printf '%s\n' "$s" 
 eq "3. rotation seed: ... once, not a second copy from the lane seed" 1 "$(copies "$s")"
 has "3. rotation seed: the ACK-COMMAND follows" "ACK-COMMAND: " "$s"
 has "3. rotation seed: the lane seed follows" "As your VERY FIRST action" "$s"
+
+# --- 5. restore: a fresh role seat starts a NEW session ---------------------
+kicks() {  # FEAT_DIR -> the fresh kick, =====, the resume kick
+  ( export SPOOL_ROOT="$T_TMP/spool"; . "$1/scripts/restore-core.inc.sh" >/dev/null 2>&1 || exit 1
+    _rs_fresh_kick c-001 /x ""; printf '\n=====\n'
+    _rs_kick c-953 "$T_TMP/repo" master "" )
+}
+k="$(kicks "$T_FEAT")"; f="${k%%$'\n'=====*}"
+eq "5. fresh kick: the rule leads it" "$RULE" "${f:0:${#RULE}}"
+eq "5. fresh kick: ... once" 1 "$(copies "$f")"
+has "5. fresh kick: the FRESH START text follows" "$RULE FRESH START: " "$f"
+hasnt "5. resume kick: no second copy (the resumed session has its seed)" "$RULE" "${k#*=====}"
+k="$(kicks "$CTL/features/spawn-agents")"
+has "5. control renders the fresh kick" "FRESH START: " "$k"
+hasnt "5. control (old source): no rule -> FAIL" "$RULE" "$k"
 
 t_done

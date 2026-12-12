@@ -89,13 +89,14 @@ _rs_kick() {  # TITLE RUNDIR BRANCH BRIEF
 }
 
 # The kick of a fresh role seat (RESTORE_SID_FRESH, '-'): no session to
-# resume, so the new one reads the role handoff, then its brief (arg 4 when a
+# resume, so the new one reads, after the truth rule (SPL-7809: a new session
+# has no seed of its own), the role handoff, then its brief (arg 4 when a
 # file, else lifetime/brief.md) and its inbox.
 _rs_fresh_kick() {  # TITLE RUNDIR ARG4
   local ho="$SPOOL_ROOT/$1/handoff.md" brief=""
   if [ -n "$3" ] && [ -f "$3" ]; then brief="$3"
   elif [ -s "$SPOOL_ROOT/$1/lifetime/brief.md" ]; then brief="$SPOOL_ROOT/$1/lifetime/brief.md"; fi
-  printf '%s' "FRESH START: the box restarted and no session of the role seat $1 was recorded, so this is a NEW session of that seat in $2, not a resume. First read your role handoff at ${ho}${brief:+, then your brief at ${brief}}, then your spool inbox (spool recv). State a 3-line status (what the role holds, what is open, what you are waiting for), then continue your role from there."
+  printf '%s' "$(spool_truth_rule) FRESH START: the box restarted and no session of the role seat $1 was recorded, so this is a NEW session of that seat in $2, not a resume. First read your role handoff at ${ho}${brief:+, then your brief at ${brief}}, then your spool inbox (spool recv). State a 3-line status (what the role holds, what is open, what you are waiting for), then continue your role from there."
 }
 
 # _rs_clear_hold ID: spec 102 6.1, the hold "does not expire; the admin's

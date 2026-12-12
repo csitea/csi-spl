@@ -196,7 +196,7 @@ const afterClose = (p, sel) => p.evaluate((sel) => ({
 /** click `sel`, read DocZoom, Tab round it, Esc, read where focus went */
 async function clickZoomEsc(p, sel) {
   await p.$eval(sel, (el) => el.scrollIntoView({ block: 'center' })).catch(() => null)
-  await p.click(sel)
+  await p.click(sel).catch(() => null)
   await p.waitForFunction(() => {
     const b = document.querySelector('[data-test=doc-zoom-box]')
     return b && b.getBoundingClientRect().width > 0
@@ -212,8 +212,9 @@ async function clickZoomEsc(p, sel) {
 /** click (or `tap`) `sel` at its centre, read the blog viewer */
 async function openLightbox(p, sel, tap = false) {
   await p.$eval(sel, (el) => el.scrollIntoView({ block: 'center' })).catch(() => null)
-  if (tap) await p.tap(sel)
-  else await p.click(sel)
+  /* a missing element (a RED run) is a failed check, not a crash */
+  if (tap) await p.tap(sel).catch(() => null)
+  else await p.click(sel).catch(() => null)
   await waitLightbox(p)
   return lightbox(p)
 }
@@ -287,12 +288,12 @@ try {
 
   console.log('-- a video (review W1)')
   /* the clip is 64x48, all of it under a player's 48px control bar: shown 320 wide, as a real video is */
-  await p.$eval(VID, (v) => { v.style.width = '320px' })
+  await p.$eval(VID, (v) => { v.style.width = '320px' }).catch(() => null)
   const vid = await openLightbox(p, VID)
   ok('a click on the video\'s frame opens it in the viewer (3 / 3), in a player', vid.open && vid.kind === 'video' && vid.count === '3 / 3', vid)
   const vesc = await escLightbox(p, VID)
   ok('Esc closes it, focus is back on the video, nothing is being edited', vesc.closed && vesc.back && !vesc.editing, vesc)
-  const bar = await p.$eval(VID, (v) => { const r = v.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.bottom - 10 } })
+  const bar = await p.$eval(VID, (v) => { const r = v.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.bottom - 10 } }).catch(() => ({ x: 0, y: 0 }))
   await p.mouse.click(bar.x, bar.y)
   const barOpen = await p.waitForSelector('dialog[data-test=blog-lightbox][open], [data-test=doc-zoom]', { timeout: 1500 }).then(() => true, () => false)
   ok('a click on its control bar stays the player\'s: no viewer, no editor', !barOpen && !(await afterClose(p, VID)).editing, { barOpen })
@@ -304,17 +305,17 @@ try {
   ok('a click on the diagram opens DocZoom, a modal dialog', svg.open && svg.kind === 'svg' && svg.modal, svg)
   ok('the diagram fills the viewport as far as it fits, its viewBox ratio 4:1 within 1% (not its 200x150 page box)', svg.open && inside(svg) && fills(svg) && ratioOk(svg, 4), svg)
   ok('Tab stays in it; Esc closes it, focus is back on the diagram, the paragraph stays read', svg.trapped && svg.closed && svg.back && !svg.editing, svg)
-  await p.click(DIA)
+  await p.click(DIA).catch(() => null)
   await p.waitForSelector('[data-test=doc-zoom]', { timeout: STEP }).catch(() => null)
   await p.evaluate(() => history.back())
   ok('Back closes DocZoom', await waitGone(p, '[data-test=doc-zoom]'))
 
   console.log('-- the code blocks')
-  const cardFont = await p.$eval(`[data-id="${D.code}"] [data-test=ws-doc-para] .code-block pre`, (el) => parseFloat(getComputedStyle(el).fontSize))
+  const cardFont = await p.$eval(`[data-id="${D.code}"] [data-test=ws-doc-para] .code-block pre`, (el) => parseFloat(getComputedStyle(el).fontSize)).catch(() => 0)
   const fence = await clickZoomEsc(p, `[data-id="${D.code}"] [data-test=ws-doc-para] .code-block pre`)
   ok('a click on a fenced code block opens DocZoom, inside the viewport', fence.open && fence.kind === 'code' && inside(fence), fence)
   ok('it shows the whole source with its line breaks (30 lines; the card shows 20), wrapped, no sideways scroll',
-    fence.text === FENCE_LINES.join('\n') && !fence.sideways, { lines: fence.text.split('\n').length, sideways: fence.sideways })
+    fence.text === FENCE_LINES.join('\n') && !fence.sideways, { lines: (fence.text ?? '').split('\n').length, sideways: fence.sideways })
   ok('at a larger font than the card', fence.font > cardFont, { card: cardFont, viewer: fence.font })
   ok('Esc closes it, focus is back on the block, the paragraph stays read', fence.closed && fence.back && !fence.editing, fence)
 
@@ -326,13 +327,13 @@ try {
   ok('W2: after an empty fence (2 blocks drawn), a click on the second block shows ITS source', blocks === 2 && empty.open && empty.text === 'ls -la', { blocks, open: empty.open, text: empty.text })
 
   const srcSel = `[data-id="${D.code}"] [data-test=ws-doc-src-view] pre`
-  await p.click(srcSel)
+  await p.click(srcSel).catch(() => null)
   await p.waitForSelector('[data-test=doc-zoom-edit]', { visible: true, timeout: STEP }).catch(() => null)
   const src = await viewer(p)
   ok('a click on a section code block opens DocZoom with its source', src.open && src.text === SECTION_SRC, src)
   await p.mouse.click(4, 400)
   ok('a click on the backdrop closes it', await waitGone(p, '[data-test=doc-zoom]'))
-  await p.click(srcSel)
+  await p.click(srcSel).catch(() => null)
   await p.waitForSelector('[data-test=doc-zoom-edit]', { visible: true, timeout: STEP }).catch(() => null)
   await p.click('[data-test=doc-zoom-edit]').catch(() => null)
   const edited = await p.waitForFunction((id) => document.activeElement === document.querySelector(`[data-id="${id}"] [data-test=ws-doc-src]`), { timeout: STEP }, D.code).then(() => true, () => false)

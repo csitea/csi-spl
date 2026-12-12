@@ -546,6 +546,35 @@ under a running gate. Hand claims, the queue and the cap: `cd csi-spl-orc &&
 [land slot](../../specs/016-spool-testability/land-slot-2026-12-10.md). Test:
 `csi-spl-orc/src/bash/tests/spl-land-slot.tst.sh`.
 
+### 1.5 Gate a change once: the auto tier and the review push
+
+Spec 206 F1 (SPL-7810), row R01, the gate half: the heavy parts run once, at
+the land, on the tree that is pushed; a push for review runs only the cheap
+correctness parts. Three switches of `do_check_pre_push`:
+
+- `PRE_PUSH_TIER=auto` picks the tier from the change: `full` when it
+  touches `csi-spl-rdb/`, the hub store
+  (`csi-spl-api/src/go/spool-hub-api/internal/store`) or the auth package
+  (`.../internal/auth`), or when the base ref is unknown; else `fast`
+  (`_PP_AUTO_FULL_PATHS`). The run logs which, and why
+  (`PRE_PUSH_TIER=auto -> full (touches csi-spl-rdb)`). `fast` and `full`
+  set by hand still win, and no tier given is still `fast`.
+- `PRE_PUSH_REF=review|master|other` (default `other`) names the ref the run
+  gates. Every PART line carries it with the lane, after `tier=`:
+  `... tier=fast ref=review lane=c-338 <detail>`; the lane is `AGENT_ID`,
+  else `SPOOL_AGENT_ID`, else `-`. Gate runs per lane and per stage can then
+  be counted from `pre-push.log`.
+- With `PRE_PUSH_REF=review` only the parts in `PRE_PUSH_REVIEW_PARTS` run,
+  default `hygiene stale-tree owner-orders commit-links lint-*`. A glob such
+  as `lint-*` never keeps a gate-slot part (`PRE_PUSH_SLOT_PARTS`, e.g.
+  `lint-gosec`); an exact name does. A part it drops logs `SKIP-review` and
+  the run prints `PRE_PUSH_REVIEW cut=<parts>`. The undo:
+  `PRE_PUSH_REVIEW_PARTS=all` runs every selected part again.
+
+The push worker and the hook pass these from row R02; until then nothing
+sets them and the gate runs as before. Test:
+`csi-spl-iac/src/bash/tests/check-pre-push-auto-tier.tst.sh`.
+
 ## 2. Lint parts
 
 **Lint parts** (CLE-77829, owner 2026-10-01: "why cannot they be ran via

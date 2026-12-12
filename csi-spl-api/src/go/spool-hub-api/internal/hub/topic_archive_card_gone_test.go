@@ -129,4 +129,21 @@ func TestBrowserArchiveCardGone(t *testing.T) {
 	if !listedTasks(t, e, tid, "HUM-2")[task] {
 		t.Fatal("unarchived card-gone topic not listed")
 	}
+	// everyone: the same member archives and unarchives on the anchor.
+	everyone := store.ArchivePolicyEveryone
+	if err := e.st.(store.TenantSettings).SetTenantConfig(context.Background(), tid, store.TenantConfigPatch{TopicArchivePolicy: &everyone}); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := call(t, e, tid, http.MethodPut, path, "HUM-2", nil); code != http.StatusOK || out["archived"] != true || out["task_id"] != task {
+		t.Fatalf("member archive under everyone: %d %v", code, out)
+	}
+	if listedTasks(t, e, tid, "HUM-2")[task] {
+		t.Fatal("member-archived card-gone topic still listed")
+	}
+	if code, out := call(t, e, tid, http.MethodDelete, path, "HUM-2", nil); code != http.StatusOK || out["archived"] != false {
+		t.Fatalf("member unarchive under everyone: %d %v", code, out)
+	}
+	if !listedTasks(t, e, tid, "HUM-2")[task] {
+		t.Fatal("member-unarchived card-gone topic not listed")
+	}
 }

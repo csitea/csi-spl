@@ -1,4 +1,5 @@
 #!/bin/bash
+#------------------------------------------------------------------------------
 # @description Put a spawn request in line (owner HUM-10, t1 c9beaa77; rdb
 # @description 0180): the ask goes queued on the hub with its position, and its
 # @description sender is told on its task "queued, position N of M, placed when
@@ -87,6 +88,7 @@
 # @example ASK_ID=8a70dfd7 SPAWN_CLASS=bug ASK_DISCUSSION=59f725e4-08ca-4e6e-8490-1902a708eba3 ./run -a do_spl_spawn_enqueue
 # @example ASK_ID=8a70dfd7 SPAWN_CLASS=feature SPAWN_BYPASS=8cb6cc7d-7628-4ac3-be00-86e427bb3487 ./run -a do_spl_spawn_enqueue
 # @example ASK_ID=de5714db SPAWN_CLASS=bug SPAWN_BYPASS=994f2257-8ad1-4010-88c8-4f0a16230937 SPAWN_PLACE=agy:c002-ar1-05-agy-r7-reviewer ./run -a do_spl_spawn_enqueue
+#------------------------------------------------------------------------------
 
 do_spl_spawn_enqueue() {
   local by id row pos len rc=0

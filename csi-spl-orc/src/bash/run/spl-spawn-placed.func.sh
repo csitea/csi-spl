@@ -1,4 +1,5 @@
 #!/bin/bash
+#------------------------------------------------------------------------------
 # @description Close a spawn request as placed (owner HUM-10, t1 c9beaa77;
 # @description rdb 0180): the ask goes done with the reason "placed:
 # @description <ID>@<box>", its carrying message leaves the inbox, and its
@@ -13,6 +14,7 @@
 # @param ASK_BY (optional) - the acting agent, <ID>@<box>; default this machine's orchestrator
 # @param ASKS_FLEET ASKS_ENV ASKS_TENANT ASKS_DESK_BOX ASKS_HUB_CMD (optional) - as do_spl_asks_open
 # @example ASK_ID=8a70dfd7 PLACED_AS=c-281@box-b ./run -a do_spl_spawn_placed
+#------------------------------------------------------------------------------
 
 do_spl_spawn_placed() {
   local as="${PLACED_AS:-}" by id

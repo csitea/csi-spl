@@ -8,8 +8,5 @@
 # Measured on 4a863a155 (2026-11-01, SPL-4572): 765 action files, 55 missing,
 # 4 long-example.
 [missing]
-csi-spl-orc/src/bash/run/spl-spawn-enqueue.func.sh
-csi-spl-orc/src/bash/run/spl-spawn-group-put.func.sh
-csi-spl-orc/src/bash/run/spl-spawn-placed.func.sh
 [long-example]
 csi-spl-iac/src/bash/run/provision-firebase-dns.func.sh

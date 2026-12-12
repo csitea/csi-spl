@@ -1,4 +1,5 @@
 #!/bin/bash
+#------------------------------------------------------------------------------
 # @description Put a work group in line (SPL-2370; owner HUM-10, t1 d4c0c0a8
 # @description msgs 09958ea6, e8b2b36a: "When there is one, there will always
 # @description be many"). A group is keyed by its epic and holds ordered rows,
@@ -45,6 +46,7 @@
 # @param SPAWN_PLACE_BRIEF_DIR (optional) - as do_spl_spawn_place
 # @param ASKS_FLEET ASKS_ENV ASKS_TENANT ASKS_DESK_BOX ASKS_HUB_CMD (optional) - as do_spl_asks_open
 # @example GROUP_EPIC=SPL-2151 GROUP_WIDTH=2 GROUP_ROWS=/tmp/spl-2151.rows ./run -a do_spl_spawn_group_put
+#------------------------------------------------------------------------------
 
 SPL_SPAWN_GROUP_RUN_DIR="${BASH_SOURCE[0]%/*}"
 

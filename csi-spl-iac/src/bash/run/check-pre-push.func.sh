@@ -73,7 +73,14 @@
 # @description WARN-pre-existing (with the trunk sha), FAIL or SKIP-untouched,
 # @description with its duration.
 # @param PRE_PUSH_MODE (optional) - fast (default: parts the push touches) | full (every part)
-# @param PRE_PUSH_TIER (optional) - fast (default: the hook tier) | full (also the CI-only slow checks)
+# @param PRE_PUSH_TIER (optional) - fast (default: the hook tier) | full (also the CI-only slow checks) |
+# @param        auto = full when the change touches csi-spl-rdb/, the hub store or auth package
+# @param        (_PP_AUTO_FULL_PATHS) or its base is unknown, else fast (spec 206 F1, SPL-7810)
+# @param PRE_PUSH_REF (optional) - review | master | other (default): the ref this run gates. Written on every
+# @param        PART line as ref=, with lane=<AGENT_ID or SPOOL_AGENT_ID>; review = only PRE_PUSH_REVIEW_PARTS run
+# @param PRE_PUSH_REVIEW_PARTS (optional) - the parts a PRE_PUSH_REF=review run keeps, default
+# @param        "hygiene stale-tree owner-orders commit-links lint-*" (a glob never keeps a gate-slot part,
+# @param        an exact name does); all = every selected part (the undo); the rest log SKIP-review
 # @param PRE_PUSH_BASE (optional) - diff base, default origin/master
 # @param PRE_PUSH_PLAN (optional) - 1 = print the selected parts and exit 0
 # @param PRE_PUSH_TREE (optional) - checkout root, default $APP_PATH
@@ -115,6 +122,7 @@
 # @example ./run -a do_check_pre_push
 # @example PRE_PUSH_MODE=full PRE_PUSH_TIER=full ./run -a do_check_pre_push
 # @example PRE_PUSH_PLAN=1 ./run -a do_check_pre_push
+# @example PRE_PUSH_TIER=auto PRE_PUSH_REF=review ./run -a do_check_pre_push
 # @description STOPPING A RUN: ./run -a do_stop_pre_push (by the pidfile above),
 # @description never `pkill -f do_check_pre_push` -- the action name is on every
 # @description agent's argv (2026-10-06: 15 claude sessions killed in 0.7 s).
@@ -429,7 +437,52 @@ _pp_verdict() {  # <part> <VERDICT> <secs> [detail]
   [[ -z "$dir" || "$dir" == "$_PP_LOG" || -d "$dir" ]] || mkdir -p "$dir" 2>/dev/null || true
   local sw=""; [[ "${_PP_SLOT_WAIT:-0}" -gt 0 ]] && sw=" slot-wait=${_PP_SLOT_WAIT}s"
   [[ -n "${_PP_SLOT_SKIP:-}" ]] && sw+=" slot=skip-p50"
-  printf '%s\n' "$now $who PART $1 $2 ${3}s tree=$_PP_TOP HEAD=$_PP_HEAD tier=${_PP_TIER:-fast}${4:+ $4}$sw" >>"$_PP_LOG" 2>/dev/null || true
+  printf '%s\n' "$now $who PART $1 $2 ${3}s tree=$_PP_TOP HEAD=$_PP_HEAD tier=${_PP_TIER:-fast}${_PP_REF:+ ref=$_PP_REF lane=${_PP_LANE:--}}${4:+ $4}$sw" >>"$_PP_LOG" 2>/dev/null || true
+}
+
+# spec 206 F1 (SPL-7810): gate a change once. PRE_PUSH_TIER=auto picks the
+# full tier (hub-pg on Postgres, go test -race, the slow iac tests) only for
+# a change these paths hold; the seed rule (b) chose it by hand before.
+_PP_AUTO_FULL_PATHS="csi-spl-rdb csi-spl-api/src/go/spool-hub-api/internal/store csi-spl-api/src/go/spool-hub-api/internal/auth"
+_PP_REVIEW_PARTS_DEFAULT="hygiene stale-tree owner-orders commit-links lint-*"
+_pp_tier_auto() {  # <tree> <base> -> "full <why>" | "fast <why>"
+  local ch p
+  ch="$(_pp_changed "$1" "$2")" || { echo "full base '$2' unknown"; return 0; }
+  for p in $_PP_AUTO_FULL_PATHS; do
+    _pp_touches "$ch" "$p" && { echo "full touches $p"; return 0; }
+  done
+  echo "fast touches no store, auth or rdb path"
+}
+# Sets the caller's _PP_TIER (auto resolved), _PP_REF and _PP_LANE; rc 2 on a bad value.
+_pp_ref_tier_setup() {  # <tree> <base>
+  local t
+  _PP_REF="${PRE_PUSH_REF:-other}"
+  case "$_PP_REF" in review|master|other) ;; *) do_log "FATAL pre-push: PRE_PUSH_REF must be review, master or other (got '$_PP_REF')"; return 2 ;; esac
+  _PP_LANE="${AGENT_ID:-${SPOOL_AGENT_ID:--}}"
+  [[ "$_PP_LANE" =~ ^[A-Za-z0-9@._-]+$ ]] || _PP_LANE=-
+  case "$_PP_TIER" in fast|full) return 0 ;; auto) ;; *) do_log "FATAL pre-push: PRE_PUSH_TIER must be fast, full or auto (got '$_PP_TIER')"; return 2 ;; esac
+  t="$(_pp_tier_auto "$1" "$2")"
+  _PP_TIER="${t%% *}"
+  do_log "INFO pre-push: PRE_PUSH_TIER=auto -> $_PP_TIER (${t#* })"
+}
+# A review push keeps only the cheap correctness parts (PRE_PUSH_REVIEW_PARTS);
+# the land gate runs the rest on the tree that is pushed. Sets the caller's
+# parts and _PP_REVIEW_CUT (the parts it dropped, logged SKIP-review).
+_pp_review_cut() {
+  local keep="${PRE_PUSH_REVIEW_PARTS:-$_PP_REVIEW_PARTS_DEFAULT}" p k kept=""
+  _PP_REVIEW_CUT=""
+  [[ "$_PP_REF" == review && "$keep" != all ]] || return 0
+  for p in $parts; do
+    for k in $keep; do
+      # shellcheck disable=SC2053 # k may be a glob (lint-*)
+      if [[ "$p" == "$k" ]] || { [[ "$k" == *'*'* && "$p" == $k ]] && [[ " ${PRE_PUSH_SLOT_PARTS-$_PP_SLOT_PARTS} " != *" $p "* ]]; }; then
+        kept+=" $p"; continue 2
+      fi
+    done
+    _PP_REVIEW_CUT+=" $p"
+  done
+  parts="${kept# }"; _PP_REVIEW_CUT="${_PP_REVIEW_CUT# }"
+  [[ -z "$_PP_REVIEW_CUT" ]] || echo "PRE_PUSH_REVIEW cut=${_PP_REVIEW_CUT// /,} -- the land gate runs them (PRE_PUSH_REVIEW_PARTS=all keeps them)"
 }
 
 # The heavy parts take one of the box's gate slots (SPL-7125,
@@ -1629,6 +1682,8 @@ _pp_run_parts() {  # <tree> <base> <only> <changed>
     if [[ " $parts " == *" $p "* ]]; then
       _PP_CUR="$p" _PP_CUR_T0="$SECONDS"
       _pp_run "$(_pp_label "$p")" "$(_pp_fn "$p")" "$tree" "$base" "$p"
+    elif [[ " ${_PP_REVIEW_CUT:-} " == *" $p "* ]]; then
+      _pp_verdict "$p" SKIP-review 0
     else
       _pp_verdict "$p" SKIP-untouched 0
     fi
@@ -1707,12 +1762,12 @@ do_check_pre_push() {
   [[ $- == *e* ]] && { set +e; trap 'set -e; trap - RETURN' RETURN; do_log "WARN pre-push: errexit (set -e) leaked in from a sourced file -- off for this gate, back on when it returns"; }
   local tree="${PRE_PUSH_TREE:-$APP_PATH}"
   local mode="${PRE_PUSH_MODE:-fast}" base="${PRE_PUSH_BASE:-origin/master}"
-  local _PP_TIER="${PRE_PUSH_TIER:-fast}"
+  local _PP_TIER="${PRE_PUSH_TIER:-fast}" _PP_REF _PP_LANE _PP_REVIEW_CUT=""
   case "$mode" in fast|full) ;; *) do_log "FATAL pre-push: PRE_PUSH_MODE must be fast or full (got '$mode')"; return 2 ;; esac
-  case "$_PP_TIER" in fast|full) ;; *) do_log "FATAL pre-push: PRE_PUSH_TIER must be fast or full (got '$_PP_TIER')"; return 2 ;; esac
-  _pp_budgets_load  # once, so every part's $(_pp_budget) subshell reads it, not the cnf
   git -C "$tree" rev-parse --git-dir >/dev/null 2>&1 \
     || { do_log "FATAL pre-push: $tree is not a git checkout"; return 2; }
+  _pp_ref_tier_setup "$tree" "$base" || return 2
+  _pp_budgets_load  # once, so every part's $(_pp_budget) subshell reads it, not the cnf
   # A git hook can inherit a stripped PATH (measured 2026-10-01: a lane's push
   # FAILed missing-tool=yq with yq in /usr/local/bin). APPEND the usual install
   # dirs, as _pp_pnpm does, so a present tool is found; an absent one still FAILs.
@@ -1734,6 +1789,7 @@ do_check_pre_push() {
   local -A _PPL_FILES=()
   local _PPL_SELECTED="" _PPE_FILES="" _PPE_CUT="" _PPF_FEATS="" _PPX_TESTS=""
   _pp_plan_parts "$tree" "$base" "$only"
+  [[ -n "$only" ]] || _pp_review_cut
 
   # A machine-readable plan line (also the whole of PLAN mode's output).
   echo "PRE_PUSH_PLAN mode=$mode tier=$_PP_TIER parts=$parts"

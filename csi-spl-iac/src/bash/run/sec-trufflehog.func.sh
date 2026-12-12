@@ -16,6 +16,12 @@
 # @param SEC_TRUFFLEHOG_BIN (optional) - override the tool, used by the hermetic test
 # @param SEC_TRUFFLEHOG_FILES (optional) - newline list of root-relative files to scan
 # @param        INSTEAD of the working tree (the pre-push lint part: the pushed diff)
+# @param SEC_TRUFFLEHOG_FILES_FROM (optional) - path of a file holding that list, one per
+# @param        line; wins over SEC_TRUFFLEHOG_FILES. The pre-push lint part passes the
+# @param        list this way: the full mode's whole-tree list (~700 KB) in one env var
+# @param        broke every exec with E2BIG (one env string is capped at 128 KB)
+# @param SEC_TRUFFLEHOG_BATCH (optional) - targets per trufflehog call, default 1000, so
+# @param        the argv of a long list stays under the kernel's ARG_MAX
 # @example ./run -a do_sec_trufflehog
 #------------------------------------------------------------------------------
 
@@ -112,15 +118,24 @@ do_sec_trufflehog() {
   local exclude; exclude=$(mktemp)
   printf '%s\n' '(^|/)node_modules/' '(^|/)\.git/' '(^|/)tpl-gen/' '(^|/)bin/' >"$exclude"
   local out; out=$(mktemp)
-  local targets=("$root") f
-  if [[ -n "${SEC_TRUFFLEHOG_FILES:-}" ]]; then
+  local targets=("$root") f list="${SEC_TRUFFLEHOG_FILES_FROM:-}"
+  if [[ -n "$list" && ! -r "$list" ]]; then
+    do_log "FATAL trufflehog: SEC_TRUFFLEHOG_FILES_FROM=$list is not a readable file -- the scan proved nothing"
+    rm -f "$exclude" "$out"; return 1
+  fi
+  if [[ -n "$list" || -n "${SEC_TRUFFLEHOG_FILES:-}" ]]; then
     targets=()
-    while IFS= read -r f; do [[ -n "$f" && -f "$root/$f" ]] && targets+=("$root/$f"); done <<<"$SEC_TRUFFLEHOG_FILES"
+    while IFS= read -r f; do [[ -n "$f" && -f "$root/$f" ]] && targets+=("$root/$f"); done \
+      < <(if [[ -n "$list" ]]; then cat -- "$list"; else printf '%s\n' "$SEC_TRUFFLEHOG_FILES"; fi)
     [[ "${#targets[@]}" -gt 0 ]] || { do_log "INFO trufflehog: none of the listed files exist -- nothing to scan"; rm -f "$exclude" "$out"; return 0; }
   fi
+  local batch="${SEC_TRUFFLEHOG_BATCH:-1000}" i
+  [[ "$batch" =~ ^[1-9][0-9]*$ ]] || batch=1000
   do_log "INFO trufflehog filesystem --only-verified on ${#targets[@]} target(s) under $root"
-  SEC_TRUFFLEHOG_PHASE=scan "$bin" filesystem "${targets[@]}" --only-verified --no-update \
-    --exclude-paths="$exclude" --json >"$out" 2>/dev/null || true
+  for ((i = 0; i < ${#targets[@]}; i += batch)); do
+    SEC_TRUFFLEHOG_PHASE=scan "$bin" filesystem "${targets[@]:i:batch}" --only-verified --no-update \
+      --exclude-paths="$exclude" --json >>"$out" 2>/dev/null || true
+  done
   n=$(_sec_trufflehog_count <"$out")
   rm -f "$exclude"
   if [[ "${n:-0}" -eq 0 ]]; then

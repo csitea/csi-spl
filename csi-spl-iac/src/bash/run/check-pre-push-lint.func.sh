@@ -446,7 +446,14 @@ _ppl_run_one() {  # <scanner> <tree>
     lint-actionlint) SEC_ACTIONLINT_ROOT="$tree" SEC_ACTIONLINT_FILES="$files" do_sec_actionlint || rc=$? ;;
     lint-hadolint)   SEC_HADOLINT_ROOT="$tree" SEC_HADOLINT_FILES="$files" do_sec_hadolint || rc=$? ;;
     lint-eslint)     SEC_ESLINT_DIR="$(_ppl_eslint_dir)" SEC_ESLINT_ROOT="$tree" SEC_ESLINT_FILES="$files" do_sec_eslint || rc=$? ;;
-    lint-trufflehog) SEC_TRUFFLEHOG_ROOT="$tree" SEC_TRUFFLEHOG_FILES="$files" do_sec_trufflehog || rc=$? ;;
+    lint-trufflehog)
+      # The list goes through a file: full mode's whole-tree list in one env
+      # var is over the 128 KB cap of an env string, and every exec then fails
+      # with E2BIG ("Argument list too long") before the scanner starts.
+      local tlist; tlist="$(mktemp)" || return 1
+      printf '%s\n' "$files" >"$tlist"
+      SEC_TRUFFLEHOG_ROOT="$tree" SEC_TRUFFLEHOG_FILES_FROM="$tlist" do_sec_trufflehog || rc=$?
+      rm -f "$tlist" ;;
     lint-mdlinks)
       local -a mds=(); mapfile -t mds <<<"$files"
       ( cd "$tree" && python3 "$(_ppl_scripts)/md-rel-links.py" "${mds[@]}" ) || rc=$? ;;

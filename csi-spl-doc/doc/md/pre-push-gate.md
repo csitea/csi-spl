@@ -608,7 +608,7 @@ command that reproduces it.
 | `lint-actionlint` | 85 | `do_sec_actionlint`, with a control proving its shellcheck leg ran | hook |
 | `lint-hadolint` | 66 | `do_sec_hadolint` vs `.hadolint.yaml` | hook |
 | `lint-eslint` | 63 | `do_sec_eslint` vs `.eslint-security-baseline.txt` | hook |
-| `lint-trufflehog` | 64 | `do_sec_trufflehog` --only-verified, every touched file | hook |
+| `lint-trufflehog` | 64 | `do_sec_trufflehog` --only-verified, every touched file (`PRE_PUSH_MODE=full`: every tracked file). The list reaches the action as a file (`SEC_TRUFFLEHOG_FILES_FROM`), never one env var: the whole tree (~700 KB) is over the kernel's 128 KB cap on one env string, and every exec then failed with `Argument list too long` before the scanner started (SPL-7827). The targets go to trufflehog in argv batches (`SEC_TRUFFLEHOG_BATCH`, default 1000) | hook |
 | `lint-mdlinks` | — | relative links in touched `.md`, and in the `.md` that link to a deleted/renamed path | hook |
 | `lint-typos` | — | typos-cli 1.50.3 + root `_typos.toml`, ADDED lines only; WARN, never blocks (a real word goes in `_typos.toml`) | hook |
 | `release-note` | 10 | every commit in the pushed range carries the six release-note trailers or a special form ([release-notes.md](../help/release-notes.md)); REFUSES the push when one lacks its note (spec 065 L11), naming the commit and the missing trailers; prints `RELEASE_NOTE_CHECK mode=refuse ... commits=<n> warn=<n>`; `PRE_PUSH_LINT=0` and the override skip it, and the CI job `release-note` of wf 10 is their backstop; alone: `./run -a do_check_release_note` | hook + CI |

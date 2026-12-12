@@ -3,6 +3,9 @@
 # Purpose: do_sec_trufflehog fails closed, its negative control can fail, and a
 #          VERIFIED secret reddens the gate. TruffleHog here is a stub emitting
 #          JSON. The real tool runs from .github/workflows/64_trufflehog.yml.
+#          SPL-7827: a file list over the 128 KB cap of one env string (the
+#          pre-push full mode's whole tree) reaches the scan through a file
+#          (SEC_TRUFFLEHOG_FILES_FROM) and in argv batches, never E2BIG.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -98,6 +101,62 @@ th && th; rc=$?
 set -e
 c=$(ctl_calls)
 [[ "$rc" -eq 0 && "$c" -eq 2 ]] && pass "an unwritable cache only costs the control run" || fail "unwritable cache: rc=$rc, $c control calls (want 0, 2)"
+export XDG_CACHE_HOME="$T/cache"
+
+# --- SPL-7827: a whole-tree list goes through a file, never one env var ------
+# The pre-push full mode lists every tracked file (~700 KB on the tree). In one
+# env var that is over MAX_ARG_STRLEN (32 pages = 128 KB): every exec, mktemp
+# first, failed with E2BIG and the scanner never started.
+BIG="$T/big"; mkdir -p "$BIG"
+pad=$(printf 'p%.0s' {1..150})
+for i in $(seq 1 1200); do : >"$BIG/f-$i-$pad.txt"; done
+biglist=$(cd "$BIG" && ls -1)
+[[ "${#biglist}" -gt 131072 ]] && pass "SPL-7827 setup: the list is ${#biglist} B, over the 128 KB env-string cap" \
+  || fail "SPL-7827 setup: list only ${#biglist} B, the RED leg below proves nothing"
+# The scan stub records each scan call's target count (args before the flags).
+SCANS="$T/scans"
+stub trufflehog "if [[ \"\${SEC_TRUFFLEHOG_PHASE:-}\" == control ]]; then echo '{\"DetectorName\":\"AWS\"}'; exit 0; fi
+n=0; for a in \"\$@\"; do [[ \"\$a\" == --* ]] && break; [[ -f \"\$a\" ]] && n=\$((n+1)); done; echo \"\$n\" >>\"$SCANS\""
+export XDG_CACHE_HOME="$T/cache-big"
+# RED: the old form (the list itself in the env) cannot even start a process.
+set +e
+out=$( (export SEC_TRUFFLEHOG_FILES="$biglist"; /bin/true) 2>&1 ); rc=$?
+set -e
+[[ "$rc" -ne 0 ]] && grep -qi 'argument list too long' <<<"$out" \
+  && pass "RED: the list in one env var fails every exec with E2BIG" \
+  || fail "RED: the list in one env var did not E2BIG (rc=$rc) -- the GREEN leg proves nothing"
+# GREEN: the pre-push lint part's runner (full-mode selection) scans them all.
+# shellcheck source=../run/check-pre-push-lint.func.sh
+source "$PROJ_ROOT/src/bash/run/check-pre-push-lint.func.sh"
+declare -A _PPL_FILES=([lint-trufflehog]="$biglist")
+: >"$SCANS"
+set +e
+out=$(PATH="$T/bin:$PATH" _ppl_run_one lint-trufflehog "$BIG" 2>&1); rc=$?
+set -e
+got=$(awk '{s+=$1} END {print s+0}' "$SCANS")
+[[ "$rc" -eq 0 && "$got" -eq 1200 ]] && grep -q 'no verified' <<<"$out" \
+  && pass "GREEN: the lint part starts and scans all 1200 files of the long list" \
+  || { fail "GREEN: long list rc=$rc scanned=$got (want 0, 1200)"; sed 's/^/    | /' <<<"$out" | tail -5; }
+# argv batches: 1200 targets at 500 per call is 3 calls, 1200 targets in all.
+: >"$SCANS"
+printf '%s\n' "$biglist" >"$T/big.list"
+out=$(PATH="$T/bin:$PATH" SEC_TRUFFLEHOG_ROOT="$BIG" SEC_TRUFFLEHOG_FILES_FROM="$T/big.list" SEC_TRUFFLEHOG_BATCH=500 do_sec_trufflehog 2>&1) || true
+[[ "$(wc -l <"$SCANS")" -eq 3 && "$(paste -sd' ' "$SCANS")" == "500 500 200" ]] \
+  && pass "the targets go to trufflehog in argv batches (500 500 200)" \
+  || fail "batches: $(paste -sd' ' "$SCANS") (want 500 500 200)"
+# touched-files mode unchanged: SEC_TRUFFLEHOG_FILES still names the files.
+set +e; : >"$SCANS"; f1=$(head -1 <<<"$biglist"); f2=$(sed -n 2p <<<"$biglist")
+out=$(PATH="$T/bin:$PATH" SEC_TRUFFLEHOG_ROOT="$BIG" SEC_TRUFFLEHOG_FILES="$f1"$'\n'"$f2"$'\n'"gone.txt" do_sec_trufflehog 2>&1); rc=$?
+set -e
+[[ "$rc" -eq 0 && "$(paste -sd' ' "$SCANS")" == "2" ]] \
+  && pass "SEC_TRUFFLEHOG_FILES (touched files) scans the 2 present files in one call" \
+  || fail "touched mode: rc=$rc scans=$(paste -sd' ' "$SCANS") (want 0, 2)"
+# a list file that is not there fails closed, never a skip.
+set +e
+out=$(PATH="$T/bin:$PATH" SEC_TRUFFLEHOG_ROOT="$BIG" SEC_TRUFFLEHOG_FILES_FROM="$T/no-such.list" do_sec_trufflehog 2>&1); rc=$?
+set -e
+[[ "$rc" -ne 0 ]] && grep -q 'not a readable file' <<<"$out" \
+  && pass "a missing SEC_TRUFFLEHOG_FILES_FROM fails closed" || fail "missing list file accepted (rc=$rc)"
 export XDG_CACHE_HOME="$T/cache"
 
 # --- the workflow actually invokes the action -------------------------------

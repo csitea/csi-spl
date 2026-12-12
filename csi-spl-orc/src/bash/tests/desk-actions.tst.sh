@@ -733,7 +733,11 @@ mkdir -p "$T/specs/csi-spl-doc/specs/135-work-process" && echo '# Spec 135' >"$T
 git -C "$T/specs" add -A && git -C "$T/specs" -c user.name='FirstName LastName' -c user.email=dev@example.com commit -q -m s &&
   git -C "$T/specs" remote add origin "$T/specs.git" && git -C "$T/specs" push -q origin master 2>/dev/null
 export LI_SPEC_REPO="$T/specs"
-SPEC_LINE='Spec: csi-spl-doc/specs/135-work-process'
+# Every new issue opens with a Why: paragraph (owner HUM-10, csitea 50e26cfe
+# msg 5df9edad), so the fixtures' descriptions start with one.
+WHY='Why: the owner cannot tell what an issue is about, so each new one says why.'
+SPEC_LINE="$WHY"$'\n\nSpec: csi-spl-doc/specs/135-work-process'
+WCARD="$WHY"$'\n\ncard'
 for a in do_spl_issue_create do_spl_issue_update do_spl_issue_comment do_spl_issue_list do_spl_issue_delete; do
   SNIPPET="$a" in_orc TENANT_ID=t1 DESK_AGENT=CLE-00 ISSUE_TITLE=t ISSUE_DISCUSSIONS=0f8fad5b-d9cb-469f-a165-70867728950e ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION="$SPEC_LINE" ISSUE_REF=SPL-7 ISSUE_BODY=b ISSUE_STATUS=todo >"$T/o" 2>&1
   grep -q 'DRY_RUN' "$T/o" && pass "$a: the dry run says what it would do" || fail "$a: no DRY_RUN line: $(cat "$T/o")"
@@ -763,7 +767,7 @@ done
 # 5863d0d6; it ends W16 of spec 047, a level-2 issue standing alone). Each
 # refusal reaches no spool; its control adds the missing field and files.
 es_create() { : >"$T/issue.log"; SNIPPET="${ISS}do_spl_issue_create" in_orc FAKE="$T/fakeissue" FAKE_LOG="$T/issue.log" TENANT_ID=t1 DESK_AGENT=CLE-00 \
-  ISSUE_TITLE=lone ISSUE_DISCUSSIONS=0f8fad5b-d9cb-469f-a165-70867728950e DRY_RUN=0 "$@" >"$T/o" 2>&1; rc=$?; }
+  ISSUE_TITLE=lone ISSUE_DISCUSSIONS=0f8fad5b-d9cb-469f-a165-70867728950e ISSUE_DESCRIPTION="$WHY" DRY_RUN=0 "$@" >"$T/o" 2>&1; rc=$?; }
 es_refused() {  # LABEL WANT
   [[ $rc -ne 0 && ! -s "$T/issue.log" ]] && grep -q "FATAL refused, nothing filed: no issue without an epic and a git spec (owner HUM-10, t1 7a98c2d1 msg 5863d0d6): $2" "$T/o" &&
     pass "$1" || fail "$1 (rc=$rc): $(cat "$T/o") / $(cat "$T/issue.log")"
@@ -772,11 +776,29 @@ es_create ISSUE_DESCRIPTION="$SPEC_LINE"
 es_refused "do_spl_issue_create refuses a level-2 issue with no epic" "set ISSUE_EPIC=SPL-<n>"
 es_create ISSUE_EPIC=SPL-1
 es_refused "do_spl_issue_create refuses an issue whose description names no spec" "no spec folder named"
-es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION='Spec: csi-spl-doc/specs/098-nowhere'
+es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION="$WHY"$'\n\nSpec: csi-spl-doc/specs/098-nowhere'
 es_refused "do_spl_issue_create refuses a spec folder that is not on origin/master" "csi-spl-doc/specs/098-nowhere is not a folder on origin/master"
-dfile="$T/desc-spec.md"; printf 'card\n\n%s\n' "$SPEC_LINE" >"$dfile"
+dfile="$T/desc-spec.md"; printf 'card\n\n%s\n' "${SPEC_LINE##*$'\n'}" >"$dfile"
+# SPL-7794: no Why: paragraph on top (the file is sent over ISSUE_DESCRIPTION):
+# refused, nothing filed; a Why: below the first paragraph, a Why: of too few
+# words and an epic with none, the same; the control below files it.
+es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION_FILE="$dfile"
+[[ $rc -ne 0 && ! -s "$T/issue.log" ]] && grep -q "FATAL refused, nothing filed: every new issue opens with a Why: paragraph in plain words (owner HUM-10, csitea 50e26cfe msg 5df9edad): the description does not start with 'Why:' (it starts: 'card')" "$T/o" &&
+  pass "SPL-7794 RED: a description that does not open with Why: is refused, nothing filed" || fail "why missing (rc=$rc): $(cat "$T/o") / $(cat "$T/issue.log")"
+es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION=$'Spec: csi-spl-doc/specs/135-work-process\n\nWhy: below the spec line is not the opening paragraph at all.'
+[[ $rc -ne 0 && ! -s "$T/issue.log" ]] && grep -q "the description does not start with 'Why:' (it starts: 'Spec: " "$T/o" &&
+  pass "SPL-7794: a Why: that is not the first paragraph is refused" || fail "why late (rc=$rc): $(cat "$T/o")"
+es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION=$'Why: fix it\n\nSpec: csi-spl-doc/specs/135-work-process'
+[[ $rc -ne 0 && ! -s "$T/issue.log" ]] && grep -q "its Why: paragraph has 2 word(s), at least 8 needed" "$T/o" &&
+  pass "SPL-7794: a Why: of 2 words is refused" || fail "why short (rc=$rc): $(cat "$T/o")"
+es_create ISSUE_KIND=epic ISSUE_DESCRIPTION='An epic with no why'
+[[ $rc -ne 0 && ! -s "$T/issue.log" ]] && grep -q "does not start with 'Why:'" "$T/o" &&
+  pass "SPL-7794: an epic needs the Why: too (any kind, any level)" || fail "epic why (rc=$rc): $(cat "$T/o")"
+printf '%s\n\ncard\n\n%s\n' "$WHY" "${SPEC_LINE##*$'\n'}" >"$dfile"
 es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION_FILE="$dfile"
 [[ $rc -eq 0 ]] && grep -q -- '|--epic|SPL-1|' "$T/issue.log" && pass "control: the epic and a spec in ISSUE_DESCRIPTION_FILE file it" || fail "es control (rc=$rc): $(cat "$T/o")"
+[[ "$(head -1 "$dfile")" == "$WHY" && "$(sed -n 2p "$dfile")" == "" ]] && grep -q -- "|--description-file|$dfile|" "$T/issue.log" &&
+  pass "SPL-7794 GREEN: with the Why: it is filed, and the Why: is the description's first paragraph" || fail "why first: $(cat "$T/issue.log")"
 # A workspace of the box map (its own repo, workspace-repo.inc.sh): the epic
 # is still needed, no csi-spl spec.
 printf 'acme\tdev\tacme-site\t/srv/acme\t-\thttps://site.example.com\tCLE-00\tbox-desk\n' >"$T/ws-map.tsv"
@@ -830,71 +852,71 @@ go_refused() {  # LABEL WANT: refused, one FATAL naming why, no issue create rea
   [[ $rc -ne 0 ]] && ! grep -q '^issue|create|' "$T/issue.log" && grep -q "FATAL refused, nothing filed: .*$2" "$T/o" &&
     pass "$1" || fail "$1 (rc=$rc): $(cat "$T/o") / $(cat "$T/issue.log")"
 }
-go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="$GO_HUM" ISSUE_DESCRIPTION=card
-[[ $rc -eq 0 && "$(sed 1d "$T/issue.log")" == $'issue|create|--as|CLE-00|--title|owner|--description|Owner order: '"$GO_HUM"$'\n\ncard|--epic|CSI-1|--discussions|'"$GO_TOPIC"'|' ]] &&
+go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="$GO_HUM" ISSUE_DESCRIPTION="$WCARD"
+[[ $rc -eq 0 && "$(sed 1d "$T/issue.log")" == $'issue|create|--as|CLE-00|--title|owner|--description|'"$WHY"$'\n\nOwner order: '"$GO_HUM"$'\n\ncard|--epic|CSI-1|--discussions|'"$GO_TOPIC"'|' ]] &&
   grep -q "^hub-tail|--task|$GO_TOPIC|--json|" "$T/issue.log" && grep -q "INFO owner go $GO_HUM from HUM-10 in csitea: the git-spec check is skipped" "$T/o" &&
   pass "an owner go from a HUM-n in the linked discussion files it with no spec, first line 'Owner order: <uuid>'" ||
   fail "owner go (rc=$rc): $(cat "$T/o") / $(cat "$T/issue.log")"
 [[ "$(cat "$T/db.log")" == "db|dev|csitea|$GO_HUM|" ]] && pass "...its messages row is read once, in the desk's env and tenant (T11b)" ||
   fail "owner go row read: $(cat "$T/db.log")"
-go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="$GO_COPY" ISSUE_DESCRIPTION=card
+go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="$GO_COPY" ISSUE_DESCRIPTION="$WCARD"
 go_refused "T11b a HUM-n go whose row is a spec 169 copy is refused" "ISSUE_OWNER_GO $GO_COPY is a spec 169 copy, nobody's word in csitea"
-go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="$GO_NOM" ISSUE_DESCRIPTION=card
+go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="$GO_NOM" ISSUE_DESCRIPTION="$WCARD"
 go_refused "T11b a go whose row does not say whether it is a copy is refused" "ISSUE_OWNER_GO $GO_NOM: its messages row in the dev hub (csitea) could not be read or does not say whether it is a copy"
-go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="$GO_ERR" ISSUE_DESCRIPTION=card
+go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="$GO_ERR" ISSUE_DESCRIPTION="$WCARD"
 go_refused "T11b a row read that fails files nothing" "ISSUE_OWNER_GO $GO_ERR: its messages row in the dev hub (csitea) could not be read"
-go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="$GO_AGT" ISSUE_DESCRIPTION=card
+go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="$GO_AGT" ISSUE_DESCRIPTION="$WCARD"
 go_refused "the same go from an agent sender is refused" "ISSUE_OWNER_GO $GO_AGT is from 'c-001', not a human member"
 [[ ! -s "$T/db.log" ]] && pass "...before its messages row is read: a non-human sender costs no DB read (SPL-4871)" ||
   fail "an agent go read the row: $(cat "$T/db.log")"
-go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO=06f343a5 ISSUE_DESCRIPTION=card
+go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO=06f343a5 ISSUE_DESCRIPTION="$WCARD"
 go_refused "an id8 go is refused" "ISSUE_OWNER_GO '06f343a5' is not a full lowercase message uuid"
 [[ ! -s "$T/issue.log" ]] && pass "...before any hub call" || fail "id8 read the hub: $(cat "$T/issue.log")"
-go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="${GO_HUM^^}" ISSUE_DESCRIPTION=card
+go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="${GO_HUM^^}" ISSUE_DESCRIPTION="$WCARD"
 go_refused "an upper-case uuid go is refused" "is not a full lowercase message uuid"
-go_create ISSUE_OWNER_GO="$GO_HUM" ISSUE_DESCRIPTION=card
+go_create ISSUE_OWNER_GO="$GO_HUM" ISSUE_DESCRIPTION="$WCARD"
 go_refused "a go with no ISSUE_EPIC is refused: the epic rule stays" "set ISSUE_EPIC=SPL-<n>"
-go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO=aaaaaaaa-1111-4222-8333-444455556666 ISSUE_DESCRIPTION=card
+go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO=aaaaaaaa-1111-4222-8333-444455556666 ISSUE_DESCRIPTION="$WCARD"
 go_refused "a go that is no message of the linked discussions is refused" "is not a message of the linked discussions ($GO_TOPIC) in csitea"
 [[ ! -s "$T/db.log" ]] && pass "...and reads no messages row" || fail "an outside go read the row: $(cat "$T/db.log")"
-go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="$GO_HUM" ISSUE_DESCRIPTION=$'Owner order: '"$GO_AGT"$'\ncard'
+go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="$GO_HUM" ISSUE_DESCRIPTION="$WHY"$'\n\nOwner order: '"$GO_AGT"$'\ncard'
 go_refused "a description whose first line cites another order is refused" "the description's first line cites another order"
-go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="$GO_HUM" ISSUE_DISCUSSIONS="/t/$GO_TOPIC" ISSUE_DESCRIPTION=$'Owner order: '"$GO_HUM"$'\ncard'
-[[ $rc -eq 0 && "$(sed 1d "$T/issue.log")" == *$'|--description|Owner order: '"$GO_HUM"$'\ncard|'* ]] &&
+go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="$GO_HUM" ISSUE_DISCUSSIONS="/t/$GO_TOPIC" ISSUE_DESCRIPTION="$WHY"$'\n\nOwner order: '"$GO_HUM"$'\ncard'
+[[ $rc -eq 0 && "$(sed 1d "$T/issue.log")" == *"|--description|$WHY"$'\n\nOwner order: '"$GO_HUM"$'\ncard|'* ]] &&
   pass "a first line that already cites the same go is kept, a /t/<id> discussion is read" || fail "same first line (rc=$rc): $(cat "$T/o") / $(cat "$T/issue.log")"
-printf 'card\n' >"$T/go-desc.md"
+printf '%s\n' "$WCARD" >"$T/go-desc.md"
 go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="$GO_HUM" ISSUE_DESCRIPTION_FILE="$T/go-desc.md"
 gofile="$(tail -1 "$T/issue.log" | sed -n 's/.*|--description-file|\([^|]*\)|.*/\1/p')"
-[[ $rc -eq 0 && -n "$gofile" && "$gofile" != "$T/go-desc.md" && ! -e "$gofile" && "$(cat "$T/go-desc.md")" == card ]] &&
+[[ $rc -eq 0 && -n "$gofile" && "$gofile" != "$T/go-desc.md" && ! -e "$gofile" && "$(cat "$T/go-desc.md")" == "$WCARD" ]] &&
   pass "ISSUE_DESCRIPTION_FILE: a copy with the first line is sent, removed after, the file is untouched" || fail "go file (rc=$rc): $(cat "$T/o") / $(cat "$T/issue.log")"
-go_create ISSUE_EPIC=CSI-1 ISSUE_DESCRIPTION=card
+go_create ISSUE_EPIC=CSI-1 ISSUE_DESCRIPTION="$WCARD"
 go_refused "CONTROL no go and no spec: refused as before" "no spec folder named"
 # R7 c-126 W1: spool files ISSUE_DESCRIPTION_FILE over ISSUE_DESCRIPTION, so a
 # go with both would check one text and file the other: refused.
-printf 'Owner order: %s\ncard\n' "$GO_AGT" >"$T/go-other.md"
-go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="$GO_HUM" ISSUE_DESCRIPTION=card ISSUE_DESCRIPTION_FILE="$T/go-other.md"
+printf '%s\n\nOwner order: %s\ncard\n' "$WHY" "$GO_AGT" >"$T/go-other.md"
+go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="$GO_HUM" ISSUE_DESCRIPTION="$WCARD" ISSUE_DESCRIPTION_FILE="$T/go-other.md"
 go_refused "a go with both ISSUE_DESCRIPTION and ISSUE_DESCRIPTION_FILE is refused" "set ISSUE_DESCRIPTION or ISSUE_DESCRIPTION_FILE, not both"
 [[ ! -s "$T/issue.log" ]] && pass "...before any hub call" || fail "both inputs read the hub: $(cat "$T/issue.log")"
 go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="$GO_HUM" ISSUE_DESCRIPTION_FILE="$T/go-other.md"
 go_refused "a description file whose first line cites another order is refused" "the description's first line cites another order"
 # W2: t1 is csi-spl's own workspace; its issues keep the git-spec rule.
-go_create ISSUE_EPIC=SPL-1 ISSUE_OWNER_GO="$GO_HUM" ISSUE_DESCRIPTION=card TENANT_ID=t1
+go_create ISSUE_EPIC=SPL-1 ISSUE_OWNER_GO="$GO_HUM" ISSUE_DESCRIPTION="$WCARD" TENANT_ID=t1
 go_refused "a go in t1 is refused: csi-spl's own issues name a git spec" "t1 is csi-spl's own workspace"
 [[ ! -s "$T/issue.log" ]] && pass "...before any hub call" || fail "t1 go read the hub: $(cat "$T/issue.log")"
 # N3: a malformed go is refused at every level, not silently ignored.
 go_create ISSUE_KIND=epic ISSUE_OWNER_GO=bad
 go_refused "an epic with a malformed go is refused" "ISSUE_OWNER_GO 'bad' is not a full lowercase message uuid"
-go_create ISSUE_KIND=epic ISSUE_OWNER_GO="$GO_HUM"
+go_create ISSUE_KIND=epic ISSUE_OWNER_GO="$GO_HUM" ISSUE_DESCRIPTION="$WCARD"
 [[ $rc -eq 0 ]] && grep -q '^issue|create|' "$T/issue.log" && pass "CONTROL an epic with a well-formed go is filed (level 1 needs no spec)" || fail "epic go (rc=$rc): $(cat "$T/o")"
 # N1: a dry run reads nothing and says what DRY_RUN=0 would check.
-go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="$GO_AGT" ISSUE_DESCRIPTION=card DRY_RUN=1
+go_create ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO="$GO_AGT" ISSUE_DESCRIPTION="$WCARD" DRY_RUN=1
 [[ $rc -eq 0 && ! -s "$T/issue.log" ]] && grep -q "INFO DRY_RUN owner go $GO_AGT is not read: with DRY_RUN=0 it must be a HUM-<n>'s message" "$T/o" &&
   ! grep -q "check is skipped" "$T/o" && [[ ! -s "$T/db.log" ]] && pass "a dry run reads no hub and says the go would be checked, not that it was" || fail "dry go (rc=$rc): $(cat "$T/o") / $(cat "$T/issue.log") / $(cat "$T/db.log")"
 : >"$T/issue.log"
 mkdir -p "$T/state/dev/desk/t1/box-desk/spool/CLE-00"
 echo pub >"$T/state/dev/desk/t1/box-desk/pinned"
 out=$(SNIPPET="${ISS}do_spl_issue_create" in_orc FAKE="$T/fakeissue" FAKE_LOG="$T/issue.log" TENANT_ID=t1 DESK_AGENT=CLE-00 \
-  ISSUE_TITLE='Rotate the key' ISSUE_DESCRIPTION="$SPEC_LINE" ISSUE_DISCUSSIONS=0f8fad5b-d9cb-469f-a165-70867728950e ISSUE_EPIC=SPL-17 ISSUE_PRIORITY=2 ISSUE_LEVEL=2 ISSUE_DEADLINE=2026-10-01T15:00:00Z DRY_RUN=0 2>&1); rc=$?
+  ISSUE_TITLE='Rotate the key' ISSUE_DESCRIPTION="${SPEC_LINE//$'\n\n'/ }" ISSUE_DISCUSSIONS=0f8fad5b-d9cb-469f-a165-70867728950e ISSUE_EPIC=SPL-17 ISSUE_PRIORITY=2 ISSUE_LEVEL=2 ISSUE_DEADLINE=2026-10-01T15:00:00Z DRY_RUN=0 2>&1); rc=$?
 [[ $rc -eq 0 && "$out" == *'"key": "SPL-7"'* && "$out" == *'"op": "create"'* ]] && pass "do_spl_issue_create files through the desk's spool" ||
   fail "do_spl_issue_create (rc=$rc): $out"
 tail -1 "$T/issue.log" | grep '^issue|create|--as|CLE-00|' >/dev/null && tail -1 "$T/issue.log" | grep '|--title|Rotate the key|' >/dev/null &&
@@ -967,7 +989,7 @@ out=$(SNIPPET="${ISS}do_spl_issue_create" in_orc FAKE="$T/fakeissue" FAKE_LOG="$
   fail "discussions create (rc=$rc): $out / $(cat "$T/issue.log")"
 : >"$T/issue.log"
 out=$(SNIPPET="${ISS}do_spl_issue_create" in_orc FAKE="$T/fakeissue" FAKE_LOG="$T/issue.log" TENANT_ID=t1 DESK_AGENT=CLE-00 \
-  ISSUE_TITLE=t ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION=$'Source: /t/0f8fad5b-d9cb-469f-a165-70867728950e\n\ncard\n'"$SPEC_LINE" DRY_RUN=0 2>&1); rc=$?
+  ISSUE_TITLE=t ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION="$WHY"$'\n\nSource: /t/0f8fad5b-d9cb-469f-a165-70867728950e\n\ncard\n'"${SPEC_LINE##*$'\n'}" DRY_RUN=0 2>&1); rc=$?
 [[ $rc -eq 0 && "$(cat "$T/issue.log")" != *--discussions* ]] &&
   pass "a /t/<id> link in the description stands in for ISSUE_DISCUSSIONS (the hub reads it)" ||
   fail "description link (rc=$rc): $out / $(cat "$T/issue.log")"
@@ -981,8 +1003,8 @@ out=$(SNIPPET="${ISS}do_spl_issue_update" in_orc FAKE="$T/fakeissue" FAKE_LOG="$
 # still reach spool (a newline-delimited stream dropped --priority and --epic).
 : >"$T/issue.log"
 out=$(SNIPPET="${ISS}do_spl_issue_create" in_orc FAKE="$T/fakeissue" FAKE_LOG="$T/issue.log" TENANT_ID=t1 DESK_AGENT=CLE-00 \
-  ISSUE_TITLE=t ISSUE_DESCRIPTION=$'line1\n\n'"$SPEC_LINE" ISSUE_PRIORITY=1 ISSUE_EPIC=SPL-10 ISSUE_DISCUSSIONS=0f8fad5b-d9cb-469f-a165-70867728950e DRY_RUN=0 2>&1); rc=$?
-[[ $rc -eq 0 && "$(cat "$T/issue.log")" == $'issue|create|--as|CLE-00|--title|t|--description|line1\n\n'"$SPEC_LINE"'|--priority|1|--epic|SPL-10|--discussions|0f8fad5b-d9cb-469f-a165-70867728950e|' ]] &&
+  ISSUE_TITLE=t ISSUE_DESCRIPTION="$SPEC_LINE"$'\n\nline1' ISSUE_PRIORITY=1 ISSUE_EPIC=SPL-10 ISSUE_DISCUSSIONS=0f8fad5b-d9cb-469f-a165-70867728950e DRY_RUN=0 2>&1); rc=$?
+[[ $rc -eq 0 && "$(cat "$T/issue.log")" == $'issue|create|--as|CLE-00|--title|t|--description|'"$SPEC_LINE"$'\n\nline1|--priority|1|--epic|SPL-10|--discussions|0f8fad5b-d9cb-469f-a165-70867728950e|' ]] &&
   pass "do_spl_issue_create keeps a multi-line description whole and the flags after it" ||
   fail "multi-line create (rc=$rc): $out / $(cat "$T/issue.log")"
 : >"$T/issue.log"

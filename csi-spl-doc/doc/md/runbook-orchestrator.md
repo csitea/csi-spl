@@ -248,7 +248,9 @@ No line means no live hang. `ScheduleWakeup` is a wait the seat asked for, so it
    lease holder, on the topic's `dispatch-<topic8>` task). It must include
    "commits as the repo's `Commits:` identity, no AI trailers, never
    force-push". For private customer data, it also says "push nothing to
-   csi-spl" and "work under `/var/spool-hub/dispatch/<topic>/work/`".
+   csi-spl" and "work under `/var/spool-hub/dispatch/<topic>/work/`". Its
+   header carries a `Why:` line in plain words, which opens the issue the
+   spawn files; without it nothing is filed (SPL-7794, owner msg 5df9edad).
 6. Placement: let the fleet pick (`auto`, `do_spl_box_pick`). Never pin
    `SPAWN_BOX` by habit: a pin on one box once starved CI of its runners.
    `pick=hold` (exit 10): every box is full, queue it and say so. A box out

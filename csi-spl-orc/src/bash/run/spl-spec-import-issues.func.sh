@@ -320,7 +320,9 @@ _spl_spec_create_missing_epics() {
       unset ISSUE_LABELS ISSUE_PARENT ISSUE_STATUS ISSUE_DESCRIPTION_FILE ISSUE_REF ISSUE_EPIC
       ISSUE_KIND=epic
       ISSUE_TITLE="Spec $mspec - $mhead"
-      export ISSUE_KIND ISSUE_TITLE
+      # every new issue says why it is created (owner HUM-10, csitea 50e26cfe msg 5df9edad)
+      ISSUE_DESCRIPTION="Why: spec $mspec plans work that no epic groups yet, so its rows cannot be filed or followed as one piece; this epic holds them."
+      export ISSUE_KIND ISSUE_TITLE ISSUE_DESCRIPTION
       do_spl_issue_create
     ) >/dev/null || { do_log "FATAL could not create epic 'Spec $mspec'"; return 1; }
     do_log "INFO created epic: Spec $mspec - $mhead"

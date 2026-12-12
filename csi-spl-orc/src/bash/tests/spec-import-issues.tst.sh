@@ -117,6 +117,15 @@ if sub["action"] != "create" or sub["parent_item"] != "001-sample-checklist/T004
     print("FAIL: subtask parent", sub); ok = False
 else:
     print("PASS: subtask points at its task until that task has a key")
+# SPL-7794: a create opens with the spec's Why: paragraph; an existing issue
+# with none (T001) is compared without it and not rewritten for it.
+made = [o for o in doc["ops"] if o["action"] == "create"]
+if made and all(open(o["description_path"], encoding="utf-8").read().startswith("Why: spec " + o["spec"] + " plans this work") for o in made):
+    print("PASS: SPL-7794 every create opens with the spec's Why: paragraph")
+else:
+    print("FAIL: SPL-7794 a create without the Why:", [open(o["description_path"]).read()[:60] for o in made]); ok = False
+if "Why:" in open(ops[("001", "T001")]["description_path"], encoding="utf-8").read():
+    print("FAIL: SPL-7794 the existing T001 got a Why:"); ok = False
 # second reconcile once the creates exist: zero creates
 for op in list(doc["ops"]):
     if op["action"] != "create":
@@ -131,6 +140,11 @@ if creates:
     print("FAIL: second run created", [(c["spec"], c["id"]) for c in creates]); ok = False
 else:
     print("PASS: second run creates 0")
+redesc = [(o["spec"], o["id"]) for o in doc2["ops"] if "description" in o["changes"]]
+if redesc:
+    print("FAIL: SPL-7794 a filed issue's Why: reads as a description change", redesc); ok = False
+else:
+    print("PASS: SPL-7794 the second run keeps each filed Why: (no description update)")
 raise SystemExit(0 if ok else 1)
 PY
 then pass "reconcile idempotence"; else fail "reconcile idempotence"; fi

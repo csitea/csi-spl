@@ -16,6 +16,11 @@ is kept up to date as well, just like a regular software project."
   a brief that files one carries a `Spec: csi-spl-doc/specs/<NNN-slug>` line
   (a folder on origin/master) and an `Epic: SPL-<n>` line; without them the
   enqueue and the issue filing refuse.
+- Every new issue says why it is created (HUM-10, csitea 50e26cfe msg
+  5df9edad): its description opens with a `Why:` paragraph in plain words,
+  what goes wrong or is missing today, for whom, and what changes once it is
+  done. A brief that files one carries a `Why:` line; the discussion's issue
+  takes `LANE_ISSUE_WHY`. Without it the enqueue and the issue filing refuse.
 - Every discussion carries one issue, drafted with the owner, even when the
   work is an evaluation or answers the owner's questions (HUM-10, t1 5ea2e615 msg
   fe5ae542): "Maybe spawn one issue always, and the agents should discuss with

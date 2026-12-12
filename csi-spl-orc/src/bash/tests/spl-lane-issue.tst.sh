@@ -35,7 +35,9 @@ sg add -A && sg commit -q -m specs && sg remote add origin "$SR/origin.git" && s
 mkdir -p "$SR/repo/csi-spl-doc/specs/099-local-only" && echo x >"$SR/repo/csi-spl-doc/specs/099-local-only/spec.md"
 sg add -A && sg commit -q -m local-only
 export LI_SPEC_REPO="$SR/repo"
-ES=$'Spec: csi-spl-doc/specs/135-work-process\nEpic: SPL-1'
+# Every filed issue opens with the brief's Why: paragraph (SPL-7794).
+WHY='Why: the widget is grey, so users miss it; once blue, they see it at once.'
+ES=$'Spec: csi-spl-doc/specs/135-work-process\nEpic: SPL-1\n'"$WHY"
 mkdir -p "$S/dispatch" "$S/c-123/lifetime" "$T/state/dev/desk/t1/box-a/spool/c-002"
 printf '%s\n' LEASE_MASTER=c-002 LEASE_ORCH=c-001 LEASE_ENV=dev LEASE_TENANT=t1 >"$S/dispatch/lease.conf"
 cat >"$T/brief.md" <<'EOF'
@@ -45,6 +47,7 @@ Owner HUM-10, t1 topic 5ea2e615-ca23-451f-9fea-e1b87c369476: "make it blue".
 
 Spec: csi-spl-doc/specs/135-work-process
 Epic: SPL-1
+Why: the widget is grey, so users miss it; once blue, they see it at once.
 
 ## Task
 Paint it.
@@ -71,7 +74,7 @@ spl_desk_issue_run() {
   [[ "$1" == link && "${LINK_FAIL:-0}" == 1 ]] && { echo "FATAL spool issue link as c-002: hub refused: unknown_discussion"; return 1; }
   if [[ "$1" == create && "${REFUSE_TOPIC:-0}" == 1 ]]; then
     local j; for ((j = 1; j <= $#; j++)); do [[ "${!j}" == --description-file ]] && { j=$((j + 1)); break; }; done
-    [[ "$(sed -n 2p "${!j}")" == /t/8af34b9c-d2e7-e4e9-65b1-9b765c75ca9d ]] || { echo "FATAL spool issue create as c-002: hub refused: unknown_discussion"; return 1; }
+    [[ "$(sed -n "/^## Source$/{n;p;q}" "${!j}")" == /t/8af34b9c-d2e7-e4e9-65b1-9b765c75ca9d ]] || { echo "FATAL spool issue create as c-002: hub refused: unknown_discussion"; return 1; }
   fi
   local ds=""; [[ -n "${RESOLVE:-}" ]] && ds=", \"discussions\": [{\"task_id\": \"$RESOLVE\"}]"
   [[ "$1" == create ]] && echo "{\"op\": \"create\", \"result\": {\"key\": \"SPL-42\", \"epic\": \"SPL-1\"$ds}}"
@@ -79,6 +82,7 @@ spl_desk_issue_run() {
 }
 do_spl_desk_reply() { printf "post|%s|%s|%s|\n" "$DESK_TASK" "$DRY_RUN" "$DESK_BODY" >>"$STUB_LOG"; }
 '
+src_line() { sed -n '/^## Source$/{n;p;q}' "$1"; }  # the card's topic line
 run() {  # VAR=value... -> output in $T/o, rc in $rc
   : >"$T/calls.log"; : >"$T/calls.log.as"; : >"$T/calls.log.tenant"; rm -f "$T/calls.log.archived"
   SNIPPET="${STUBS}do_spl_lane_issue" in_orc SPOOL_ROOT="$S" SPOOL_DESK_BOX=box-a TENANT_ID= "$@" >"$T/o" 2>&1; rc=$?
@@ -103,10 +107,10 @@ grep -qx 'Issue: SPL-42' "$S/c-123/lifetime/brief.md" && pass "... the recorded 
 
 # Q4A (spec 135 section 7.1): the card starts the description, names its own
 # key once filed, and the key is posted back in the topic.
-[[ "$(sed -n 1,4p "$T/desc.md.create")" == $'## Source\n/t/5ea2e615-ca23-451f-9fea-e1b87c369476\n\n## Restart' ]] &&
+[[ "$(sed -n 1,6p "$T/desc.md.create")" == "$WHY"$'\n\n## Source\n/t/5ea2e615-ca23-451f-9fea-e1b87c369476\n\n## Restart' ]] &&
   grep -qx -- '- key: <new>' "$T/desc.md.create" && grep -qx -- '- last citing sha: none' "$T/desc.md.create" &&
   grep -qx -- '- spec: csi-spl-doc/specs/135-work-process' "$T/desc.md.create" &&
-  pass "card: ## Source /t/<topic> then ## Restart at the top of the description" || fail "card: $(head -16 "$T/desc.md.create")"
+  pass "card: the brief's Why: paragraph, then ## Source /t/<topic> and ## Restart at the top of the description (SPL-7794)" || fail "card: $(head -16 "$T/desc.md.create")"
 grep -q '^update|--ref|SPL-42|--description-file|' "$T/calls.log" && grep -qx -- '- key: SPL-42' "$T/desc.md.update" &&
   grep -q '"make it blue"' "$T/desc.md.update" && pass "... once filed, the card names SPL-42" || fail "card key: $(cat "$T/calls.log")"
 # SPL-6912 (t1 78f0138c msg d4ebf6f8): a placed lane is building, so its
@@ -121,6 +125,25 @@ run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_POST=0 DRY_RUN=0
 run AGENT_ID=c-123 BRIEF="$T/brief.md"
 [[ $rc -eq 0 && ! -s "$T/calls.log" ]] && grep -q 'would: post' "$T/o" &&
   pass "dry run: plans the post, posts nothing" || fail "dry post (rc=$rc): $(cat "$T/o")"
+
+# SPL-7794 (owner HUM-10, csitea 50e26cfe msg 5df9edad): a brief with no
+# Why: line, or one too short, files nothing; LANE_ISSUE_WHY stands in for it.
+# RED on origin/master 55c3d0f52: both were filed.
+grep -v '^Why:' "$T/brief.md" >"$T/brief-nowhy.md"
+run AGENT_ID=c-123 BRIEF="$T/brief-nowhy.md" DRY_RUN=0
+[[ $rc -ne 0 ]] && ! grep -q '^create|' "$T/calls.log" && grep -q "FATAL refused, nothing filed: every new issue opens with a Why: paragraph in plain words (owner HUM-10, csitea 50e26cfe msg 5df9edad): .*add a 'Why: <what goes wrong or is missing today, for whom, and what changes once it is done>' line to the brief $T/brief-nowhy.md" "$T/o" &&
+  pass "SPL-7794 RED: a brief with no Why: line files nothing, one FATAL naming the brief" || fail "no why (rc=$rc): $(cat "$T/o") / $(cat "$T/calls.log")"
+sed 's/^Why: .*/Why: blue is nicer/' "$T/brief.md" >"$T/brief-shortwhy.md"
+run AGENT_ID=c-123 BRIEF="$T/brief-shortwhy.md" DRY_RUN=0
+[[ $rc -ne 0 ]] && ! grep -q '^create|' "$T/calls.log" && grep -q "its Why: paragraph has 3 word(s), at least 8 needed" "$T/o" &&
+  pass "SPL-7794: a Why: of 3 words files nothing" || fail "short why (rc=$rc): $(cat "$T/o")"
+run AGENT_ID=c-123 BRIEF="$T/brief-nowhy.md" LANE_ISSUE_WHY='the widget is grey, so users miss it on the page' DESC_COPY="$T/dw.md" LANE_ISSUE_POST=0 DRY_RUN=0
+[[ $rc -eq 0 && "$(sed -n 1p "$T/dw.md.create")" == 'Why: the widget is grey, so users miss it on the page' && -z "$(sed -n 2p "$T/dw.md.create")" ]] &&
+  pass "SPL-7794 GREEN: LANE_ISSUE_WHY (Why: added) opens the description" || fail "why env (rc=$rc): $(cat "$T/o") / $(head -3 "$T/dw.md.create")"
+run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=5ea2e615-ca23-451f-9fea-e1b87c369476 LANE_ISSUE_TITLE='Evaluate the runner' LANE_ISSUE_SPEC=csi-spl-doc/specs/135-work-process LANE_ISSUE_EPIC=SPL-1 DRY_RUN=0
+[[ $rc -ne 0 ]] && ! grep -q '^create|' "$T/calls.log" && grep -q "does not start with 'Why:'.*(or set LANE_ISSUE_WHY)" "$T/o" &&
+  pass "SPL-7794: a discussion's issue with no LANE_ISSUE_WHY files nothing" || fail "discussion no why (rc=$rc): $(cat "$T/o")"
+rm -f "$S/c-123/lifetime/issue"
 
 # A key: linked, never a second issue.
 run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 DRY_RUN=0
@@ -689,17 +712,17 @@ grep -q '^create|--title|evaluate the bug|.*|--labels|answer,bug|' "$T/calls.log
   pass "Kind: answer + Class: bug: both labels, one --labels" || fail "answer + class (rc=$rc): $(cat "$T/calls.log")"
 
 # discussion: the first answer files the discussion's issue (owner Q1A).
-run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=5ea2e615-ca23-451f-9fea-e1b87c369476 LANE_ISSUE_TITLE='Evaluate the runner' LANE_ISSUE_TEXT='"is the VM dead?"' LANE_ISSUE_ANSWER=1 LANE_ISSUE_SPEC=csi-spl-doc/specs/135-work-process LANE_ISSUE_EPIC=SPL-1 DESC_COPY="$T/d2.md" DRY_RUN=0
+run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_WHY="$WHY" LANE_ISSUE_TOPIC=5ea2e615-ca23-451f-9fea-e1b87c369476 LANE_ISSUE_TITLE='Evaluate the runner' LANE_ISSUE_TEXT='"is the VM dead?"' LANE_ISSUE_ANSWER=1 LANE_ISSUE_SPEC=csi-spl-doc/specs/135-work-process LANE_ISSUE_EPIC=SPL-1 DESC_COPY="$T/d2.md" DRY_RUN=0
 [[ $rc -eq 0 ]] && grep -q '^create|--title|Evaluate the runner|.*|--status|eval|--labels|answer|--epic|SPL-1|--assignee|c-002|' "$T/calls.log" &&
   grep -qx 'SPL-42' "$T/o" && grep -qx -- '- Topic: https://wui.invalid/t/5ea2e615-ca23-451f-9fea-e1b87c369476' "$T/d2.md.create" && grep -q 'is the VM dead' "$T/d2.md.create" &&
   grep -qx '## Source' "$T/d2.md.create" && grep -qx 'post|5ea2e615-ca23-451f-9fea-e1b87c369476|0|\*\*Planned, not built yet.\*\* Tracked as \*\*SPL-42\*\*: Evaluate the runner (lane c-002).|' "$T/calls.log" &&
   pass "discussion: eval, answer label, the taker assigned, the card, the key printed and posted back" || fail "discussion (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
 ! grep -q '^post|.*In progress' "$T/calls.log" &&
   pass "... a discussion's first answer builds nothing: its post-back stays Planned, never In progress (SPL-6912)" || fail "discussion post says In progress: $(cat "$T/calls.log")"
-run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=5ea2e615-ca23-451f-9fea-e1b87c369476 DRY_RUN=0
+run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_WHY="$WHY" LANE_ISSUE_TOPIC=5ea2e615-ca23-451f-9fea-e1b87c369476 DRY_RUN=0
 [[ $rc -ne 0 && ! -s "$T/calls.log" ]] && grep -q 'acks, chatter and announcements file no issue' "$T/o" &&
   pass "discussion with no title (an ack): refused, nothing filed" || fail "no title (rc=$rc): $(cat "$T/o")"
-run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=nope LANE_ISSUE_TITLE=x DRY_RUN=0
+run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_WHY="$WHY" LANE_ISSUE_TOPIC=nope LANE_ISSUE_TITLE=x DRY_RUN=0
 [[ $rc -ne 0 && ! -s "$T/calls.log" ]] && pass "discussion with a bad topic: refused" || fail "bad topic (rc=$rc)"
 
 # SPL-1593 (rdb 0194): every issue links a discussion; a placement never
@@ -709,19 +732,19 @@ run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=nope LANE_ISSUE_TIT
 # tenant, and the card and the post-back then use the full id.
 printf '# Brief: short topic\n\nOwner on dispatch-0a1b2c3d: "do it".\n%s\n' "$ES" >"$T/short.md"
 run AGENT_ID=c-126 BRIEF="$T/short.md" DESC_COPY="$T/s.md" RESOLVE=0a1b2c3d-0000-4000-8000-000000000001 DRY_RUN=0
-[[ $rc -eq 0 && "$(sed -n 2p "$T/s.md.create")" == /t/0a1b2c3d ]] && [[ "$(sed -n 2p "$T/s.md.update")" == /t/0a1b2c3d-0000-4000-8000-000000000001 ]] &&
+[[ $rc -eq 0 && "$(src_line "$T/s.md.create")" == /t/0a1b2c3d ]] && [[ "$(src_line "$T/s.md.update")" == /t/0a1b2c3d-0000-4000-8000-000000000001 ]] &&
   grep -q '^post|0a1b2c3d-0000-4000-8000-000000000001|0|' "$T/calls.log" && ! grep -q 'WARN brief' "$T/o" &&
   pass "short id: the card sends /t/0a1b2c3d; the resolved full id goes into the card and the post-back" || fail "short id (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
 # (3) No topic: the tenant's default (t1: its Issue backlog topic 8af34b9c, rdb 0310), one WARN naming the brief, no post-back.
 printf '# Brief: no topic at all\n\nJust do it.\n%s\n' "$ES" >"$T/none.md"
 run AGENT_ID=c-127 BRIEF="$T/none.md" DESC_COPY="$T/n.md" DRY_RUN=0
-[[ $rc -eq 0 && "$(sed -n 2p "$T/n.md.create")" == /t/8af34b9c-d2e7-e4e9-65b1-9b765c75ca9d ]] &&
+[[ $rc -eq 0 && "$(src_line "$T/n.md.create")" == /t/8af34b9c-d2e7-e4e9-65b1-9b765c75ca9d ]] &&
   [[ "$(grep -c "WARN brief $T/none.md names no topic" "$T/o")" == 1 ]] && ! grep -q '^post|' "$T/calls.log" &&
   [[ "$(cat "$S/c-127/lifetime/issue")" == SPL-42 ]] &&
   pass "no topic: links t1's default, its backlog topic 8af34b9c, one WARN line names the brief, no post-back" || fail "no topic (rc=$rc): $(cat "$T/o") / $(cat "$T/calls.log")"
 # A topic the hub does not resolve: one WARN naming the brief, then the default; the placement stands.
 run AGENT_ID=c-128 BRIEF="$T/short.md" DESC_COPY="$T/u.md" REFUSE_TOPIC=1 DRY_RUN=0
-[[ $rc -eq 0 && "$(grep -c '^create|' "$T/calls.log")" == 2 && "$(sed -n 2p "$T/u.md.create")" == /t/8af34b9c-d2e7-e4e9-65b1-9b765c75ca9d ]] &&
+[[ $rc -eq 0 && "$(grep -c '^create|' "$T/calls.log")" == 2 && "$(src_line "$T/u.md.create")" == /t/8af34b9c-d2e7-e4e9-65b1-9b765c75ca9d ]] &&
   [[ "$(grep -c "WARN brief $T/short.md: topic /t/0a1b2c3d did not resolve in t1 (unknown_discussion)" "$T/o")" == 1 ]] &&
   [[ "$(cat "$S/c-128/lifetime/issue")" == SPL-42 ]] &&
   pass "an unresolved topic: one WARN naming the brief, the create again on the default, the lane keeps SPL-42" || fail "unresolved (rc=$rc): $(cat "$T/o") / $(cat "$T/calls.log")"
@@ -730,14 +753,14 @@ want="$(printf 'spool-issue-backlog:acme' | sha256sum | cut -c1-32)"
 want="${want:0:8}-${want:8:4}-${want:12:4}-${want:16:4}-${want:20:12}"
 mkdir -p "$T/state/dev/desk/acme/box-a/spool/c-002"
 run AGENT_ID=c-129 BRIEF="$T/none.md" DESC_COPY="$T/a.md" TENANT_ID=acme DRY_RUN=0
-[[ "$(sed -n 2p "$T/a.md.create" 2>/dev/null)" == "/t/$want" ]] &&
+[[ "$(src_line "$T/a.md.create" 2>/dev/null)" == "/t/$want" ]] &&
   pass "tenant acme: the default is its backlog topic $want" || fail "acme default (rc=$rc): $(head -3 "$T/a.md.create" 2>/dev/null) / $(cat "$T/o")"
 
 # No issue without an epic and a git spec (owner HUM-10, t1 7a98c2d1 msg
 # 5863d0d6). Each refusal: one FATAL line naming the order, no create; its
 # control is the same brief with the missing line added, which files.
 eb() {  # FILE LINES...: a brief with those extra lines
-  local f="$1"; shift; { printf '# Brief: epic and spec\n\nOwner on t1 topic 5ea2e615-ca23-451f-9fea-e1b87c369476.\n'; printf '%s\n' "$@"; } >"$f"
+  local f="$1"; shift; { printf '# Brief: epic and spec\n\nOwner on t1 topic 5ea2e615-ca23-451f-9fea-e1b87c369476.\n%s\n' "$WHY"; printf '%s\n' "$@"; } >"$f"
 }
 refused_es() {  # LABEL WANT
   [[ $rc -ne 0 ]] && ! grep -q '^create|' "$T/calls.log" && [[ ! -e "$S/c-130/lifetime/issue" ]] &&
@@ -792,7 +815,7 @@ run AGENT_ID=c-130 BRIEF="$T/es-nospec.md"
 run AGENT_ID=c-130 BRIEF="$T/es-nospec.md" LANE_ISSUE_KEY=SPL-7 DRY_RUN=0
 [[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-7|--status|wip|--assignee|c-130|' "$T/calls.log" &&
   pass "an existing key is linked, not filed: no spec or epic asked" || fail "key with no spec (rc=$rc): $(cat "$T/o")"
-run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=5ea2e615-ca23-451f-9fea-e1b87c369476 LANE_ISSUE_TITLE='Evaluate' LANE_ISSUE_EPIC=SPL-1 DRY_RUN=0
+run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_WHY="$WHY" LANE_ISSUE_TOPIC=5ea2e615-ca23-451f-9fea-e1b87c369476 LANE_ISSUE_TITLE='Evaluate' LANE_ISSUE_EPIC=SPL-1 DRY_RUN=0
 [[ $rc -ne 0 ]] && ! grep -q '^create|' "$T/calls.log" && grep -q 'no spec folder named' "$T/o" &&
   pass "discussion with no LANE_ISSUE_SPEC: refused, nothing filed" || fail "discussion nospec (rc=$rc): $(cat "$T/o")"
 
@@ -944,6 +967,7 @@ cat >"$T/ws-brief.md" <<'EOF_WS'
 
 Workspace: acme
 Owner HUM-10, acme topic 8fb04ca9-e5d5-4000-af23-c92177d8e4a6: "new prices".
+Why: the price table shows last year's prices, so buyers are quoted wrong amounts.
 
 ## Do
 Edit the page.
@@ -980,7 +1004,7 @@ rm -f "$S/workspace-repos.tsv"
 origin_of() { cat "$S/c-123/lifetime/origin-issue" 2>/dev/null; }
 sed '1s/.*/# Brief: make it blue (row 3 of SPL-4420) (one lane)/' "$T/brief.md" >"$T/o-row.md"
 run AGENT_ID=c-123 BRIEF="$T/o-row.md" DESC_COPY="$T/o1.md" LANE_ISSUE_POST=0 DRY_RUN=0
-[[ $rc -eq 0 && "$(origin_of)" == SPL-4420 ]] && [[ "$(sed -n 1,3p "$T/o1.md.create")" == $'## Source\n/t/5ea2e615-ca23-451f-9fea-e1b87c369476\norigin issue: https://wui.invalid/issues?issue=SPL-4420' ]] &&
+[[ $rc -eq 0 && "$(origin_of)" == SPL-4420 ]] && [[ "$(sed -n '/^## Source$/,+2p' "$T/o1.md.create")" == $'## Source\n/t/5ea2e615-ca23-451f-9fea-e1b87c369476\norigin issue: https://wui.invalid/issues?issue=SPL-4420' ]] &&
   pass "origin: 'row N of KEY' in the heading: lifetime/origin-issue and both links under ## Source" || fail "origin row (rc=$rc): $(origin_of) / $(head -4 "$T/o1.md.create")"
 { echo 'Origin-Issue: SPL-77'; sed '1s/.*/# Brief: R7 review of SPL-4320/' "$T/brief.md"; } >"$T/o-line.md"
 sed -i '1{h;d};2{G}' "$T/o-line.md"
@@ -992,7 +1016,7 @@ run AGENT_ID=c-123 BRIEF="$T/o-rev.md" LANE_ISSUE_POST=0 DRY_RUN=0
 # CONTROL: an epic, a prose key and a key the lane files itself are no origin.
 { cat "$T/brief.md"; echo; echo 'See SPL-999 for the old shape, row 3 of SPL-998 in the body.'; } >"$T/o-none.md"
 run AGENT_ID=c-123 BRIEF="$T/o-none.md" DESC_COPY="$T/o2.md" LANE_ISSUE_POST=0 DRY_RUN=0
-[[ $rc -eq 0 && -z "$(origin_of)" && ! -e "$S/c-123/lifetime/origin-issue" ]] && [[ "$(sed -n 3p "$T/o2.md.create")" == "" ]] &&
+[[ $rc -eq 0 && -z "$(origin_of)" && ! -e "$S/c-123/lifetime/origin-issue" ]] && [[ "$(sed -n '/^## Source$/{n;n;p;q}' "$T/o2.md.create")" == "" ]] &&
   pass "origin: none named shows nothing, not a guess (epic, prose keys and the filed key stay out)" || fail "origin none: $(origin_of) / $(head -4 "$T/o2.md.create")"
 # A lane placed on an existing issue came from it; its description gains the
 # missing links under ## Source, keeps the rest, and is not written twice.

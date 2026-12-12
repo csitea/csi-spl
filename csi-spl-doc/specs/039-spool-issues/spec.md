@@ -123,6 +123,27 @@ Refined the same morning (binding where it differs from the first request):
   issue, over its own box socket, as itself (the agent must be one its box
   announced). Talk stays in topics and messages. Front ends: `spool issue`,
   the MCP tool, `do_spl_issue_*` desk actions.
+- **FR-008a** Every new issue says why it is created (SPL-7794; owner
+  HUM-10, csitea topic 50e26cfe, msg 5df9edad, 2026-12-12: "From now on, I
+  want each issue during creation to have a why it is created explanation";
+  the example was an issue whose description held only a restart card). Its
+  description opens with a `Why:` paragraph in plain words: what goes wrong
+  or is missing today, for whom, and what changes once it is done (1-4
+  sentences, at least 8 words, no ids needed to follow it), then a blank
+  line. "From now on": existing issues are not rewritten.
+  - The desk actions refuse a create without it, one FATAL line, nothing
+    filed (`li_why_opens`, `csi-spl-orc/src/bash/features/spawn-agents/lib/lane-issue.inc.sh`):
+    `do_spl_issue_create` (any kind and level; with `ISSUE_OWNER_GO` the
+    `Owner order:` line goes right under the Why:), and `do_spl_lane_issue`
+    `place` (the brief's `Why:` line, or `LANE_ISSUE_WHY`) and `discussion`
+    (`LANE_ISSUE_WHY`). A brief that files an issue carries a `Why:` header
+    line; `do_spl_brief_header_check` names it missing (spec 193 O3).
+  - Code that files issues writes its own Why: the alert tick, the vendor
+    terms check, the epic backfill, the spec import (on a create only; a
+    re-import compares the text below an issue's Why: and keeps it), and the
+    hub's blocker issue, blocker epic and failed-cascade bug.
+  - Not enforced: a create typed straight into `spool issue create` or
+    made in the web UI; the hub's create route checks no description.
 - **FR-009** Delete (SPL-1027, revises "no delete"): a row action, confirmed
   with the one destructive confirm (UiConfirm, SPL-1001). The hub soft
   deletes (rdb 0071 `deleted_at` / `deleted_by`; the number stays taken, the

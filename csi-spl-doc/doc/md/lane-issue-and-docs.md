@@ -33,14 +33,17 @@ on top, the key printed and posted back in the topic. An evaluation or an answer
 announcements file none (no `LANE_ISSUE_TITLE`: refused).
 
 ```bash
-cd csi-spl-orc && AGENT_ID=<taker> LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=<topic uuid> LANE_ISSUE_TITLE='<the work>' LANE_ISSUE_ANSWER=1 DRY_RUN=0 ./run -a do_spl_lane_issue
+cd csi-spl-orc && AGENT_ID=<taker> LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=<topic uuid> LANE_ISSUE_TITLE='<the work>' LANE_ISSUE_WHY='<what goes wrong today, for whom, what changes>' LANE_ISSUE_ANSWER=1 DRY_RUN=0 ./run -a do_spl_lane_issue
 ```
 
 <a id="ws-doc-fa5a0388-7fa7-451f-a746-4b5a794e8fb8"></a>
 ### 0.1 The card and the key in the topic
 
 Every issue this code files (0, and 1.1 with no key) starts its description
-with the spec 135 section 7.1 card, the owner's words below it:
+with its Why: paragraph (0.5), then the spec 135 section 7.1 card, the
+owner's words below it:
+
+    Why: <what goes wrong or is missing today, for whom, what changes>
 
     ## Source
     /t/<topic uuid>
@@ -195,6 +198,36 @@ Code: `csi-spl-orc/src/bash/run/spl-spec-import-issues.func.sh`
 (`_spl_spec_make_plan`), `csi-spl-orc/src/bash/scripts/spec-import-issues.py`
 (`parse_plan`); test `csi-spl-orc/src/bash/tests/spec-import-issues.tst.sh`
 (C126).
+
+### 0.5 Every new issue says why it is created (SPL-7794)
+
+Owner HUM-10, csitea topic 50e26cfe (2026-12-12), msg 5df9edad: "From now
+on, I want each issue during creation to have a why it is created
+explanation". The issue he pointed at held only a restart card: nothing said
+what problem it solves or for whom. So every issue filed from now on opens
+with a `Why:` paragraph in plain words: what goes wrong or is missing today,
+for whom, and what changes once it is done (1-4 sentences, at least 8 words),
+then a blank line. Existing issues are not rewritten.
+
+- `do_spl_lane_issue` place: the brief's `Why:` line (it may go on over the
+  next lines, up to a blank line or the next `Name:` line), or
+  `LANE_ISSUE_WHY`; discussion: `LANE_ISSUE_WHY`. Missing or short: one
+  `FATAL refused, nothing filed: every new issue opens with a Why: ...`
+  line naming the brief, nothing filed.
+- `do_spl_issue_create`: the description (`ISSUE_DESCRIPTION_FILE`, else
+  `ISSUE_DESCRIPTION`) must open with it, any kind and level. An owner go's
+  `Owner order: <uuid>` line goes right under it.
+- At enqueue: `do_spl_brief_header_check` names a brief with no `Why:` line,
+  or one under 8 words (spec 193 O3; `SPAWN_HEADER_CHECK=refuse` refuses it).
+- The code that files issues by itself writes its own Why: the alert tick,
+  the vendor terms check, the epic backfill, the spec import (creates only)
+  and the hub's blocker issues, blocker epic and failed-cascade bug.
+- Not covered: a create typed straight into `spool issue create` or made in
+  the web UI.
+
+The check: `li_why_opens` in
+`csi-spl-orc/src/bash/features/spawn-agents/lib/lane-issue.inc.sh`; tests
+`spl-lane-issue.tst.sh`, `desk-actions.tst.sh`, `spl-brief-header-check.tst.sh`.
 
 <a id="ws-doc-33e2dfe3-ac34-4c97-a628-cbcb87906328"></a>
 ## 1. The life of a lane's issue

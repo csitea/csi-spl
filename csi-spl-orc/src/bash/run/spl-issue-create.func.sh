@@ -18,7 +18,11 @@
 # @description check, outside t1 (csi-spl's own workspace), when that message
 # @description is in a linked discussion of TENANT_ID (read as the desk,
 # @description hub-tail) from a HUM-<n>, with ONE description source; the epic is still
-# @description needed and the description's first line becomes `Owner order: <uuid>`.
+# @description needed and the line after the Why: paragraph becomes `Owner order: <uuid>`.
+# @description Every new issue says why it is created (owner HUM-10, csitea
+# @description 50e26cfe msg 5df9edad): the description (ISSUE_DESCRIPTION_FILE,
+# @description else ISSUE_DESCRIPTION) opens with a `Why:` paragraph of at
+# @description least 8 words, any kind and level; else one FATAL line, nothing filed.
 # @param ENV (required) - dev or prd, or self (a self-hosted hub: do_spl_desk_cnf)
 # @param TENANT_ID (required) - the tenant the desk is seated in
 # @param DESK_AGENT (required) - the agent filing it (the pane's id)
@@ -28,7 +32,7 @@
 # @param ISSUE_OWNER_GO (optional) - the full lowercase uuid of the owner's (HUM-<n>) message that ordered this issue, in one of ISSUE_DISCUSSIONS (or a /t/<id> of the description): a level-2 issue then needs no git spec (SPL-4443); refused in t1 and with both ISSUE_DESCRIPTION and ISSUE_DESCRIPTION_FILE; an original post, never a spec 169 copy (its messages row, do_spl_db_message_show as the env SA, says copied_from null); read from the hub only when DRY_RUN=0
 # @param ISSUE_PARENT (optional) - a level-2 issue's key: the new issue is its subtask (level 3)
 # @param ISSUE_KIND (optional) - issue (default) | epic | feature (epics and features are level 1)
-# @param ISSUE_DESCRIPTION (needed for a level-2 issue: it names the spec, `Spec: csi-spl-doc/specs/NNN-<slug>`) - markdown, no fence needed (csi-spl-doc/doc/help/how-to-post.md); or ISSUE_DESCRIPTION_FILE
+# @param ISSUE_DESCRIPTION (needed: it opens with `Why: <plain words>`, and for a level-2 issue it names the spec, `Spec: csi-spl-doc/specs/NNN-<slug>`) - markdown, no fence needed (csi-spl-doc/doc/help/how-to-post.md); or ISSUE_DESCRIPTION_FILE
 # @param ISSUE_STATUS (optional) - eval (default) | todo | wip | diss | blocked | onhold | qas | done  (01-eval, 02-todo, 03-wip, 03-diss, 05-blocked, 06-onhold, 07-qas, 09-done)
 # @param ISSUE_QAS_ASKED_BY (optional) - needed with ISSUE_STATUS=qas: the human (HUM-n) or the msg id that asked for the review (spec 135 Q7)
 # @param ISSUE_PRIORITY (optional) - prio 1 (highest) .. 5 (lowest); unset: the highest prio set on a linked discussion, else the class label (alert 1, bug/refactor 2), else 5 (SPL-4725, SPL-5930)
@@ -38,7 +42,7 @@
 # @param ISSUE_DEADLINE (optional) - RFC 3339 with a zone, e.g. 2026-10-01T15:00:00Z
 # @param DESK_BOX (optional) - default box-desk
 # @param DRY_RUN (optional) - 1 (default) or 0
-# @example ENV=dev TENANT_ID=t1 DESK_AGENT=<agent id> ISSUE_TITLE='<title>' ISSUE_DISCUSSIONS=<topic id> ISSUE_EPIC=SPL-17 ISSUE_DESCRIPTION='Spec: <spec dir>' DRY_RUN=0 ./run -a do_spl_issue_create
+# @example ENV=dev TENANT_ID=t1 DESK_AGENT=<agent id> ISSUE_TITLE='<title>' ISSUE_DISCUSSIONS=<topic id> ISSUE_EPIC=SPL-17 ISSUE_DESCRIPTION_FILE=<Why: para, Spec: line> DRY_RUN=0 ./run -a do_spl_issue_create
 # @example ENV=prd TENANT_ID=csitea DESK_AGENT=<id> ISSUE_TITLE=<title> ISSUE_DISCUSSIONS=<topic> ISSUE_EPIC=CSI-1 ISSUE_OWNER_GO=<uuid> ISSUE_DESCRIPTION=<card> DRY_RUN=0 ./run -a do_spl_issue_create
 #------------------------------------------------------------------------------
 do_spl_issue_create() {
@@ -48,12 +52,27 @@ do_spl_issue_create() {
   spl_issue_qas_guard create || return 1
   local SPL_ISSUE_GO_TMP=""
   spl_issue_create_epic_spec || { rm -f "$SPL_ISSUE_GO_TMP"; return 1; }
+  spl_issue_create_why || { rm -f "$SPL_ISSUE_GO_TMP"; return 1; }
   local args=()
   mapfile -d '' -t args < <(spl_issue_field_args create)
   spl_desk_issue create "${args[@]}" || { rm -f "$SPL_ISSUE_GO_TMP"; return 1; }
   rm -f "$SPL_ISSUE_GO_TMP"
   [[ "${DRY_RUN:-1}" == 0 ]] && do_log "OK ${DESK_AGENT} filed an issue in ${TENANT_ID}"
   return 0
+}
+
+# spl_issue_desc_text: the description that is sent: the file when set (spool
+# sends it over ISSUE_DESCRIPTION), else ISSUE_DESCRIPTION.
+spl_issue_desc_text() {
+  if [[ -n "${ISSUE_DESCRIPTION_FILE:-}" ]]; then cat "$ISSUE_DESCRIPTION_FILE" 2>/dev/null; else printf '%s\n' "${ISSUE_DESCRIPTION:-}"; fi
+}
+
+# spl_issue_create_why: the description opens with a `Why:` paragraph
+# (li_why_opens, lane-issue.inc.sh), whatever the kind or level.
+spl_issue_create_why() {
+  # shellcheck source=../features/spawn-agents/lib/lane-issue.inc.sh
+  declare -F li_why_opens >/dev/null || . "$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh" || return 1
+  li_why_opens "$(spl_issue_desc_text)"
 }
 
 # spl_issue_create_epic_spec: a level-2 issue has an epic and names a spec
@@ -93,18 +112,15 @@ spl_issue_owner_go_shape() {
 }
 
 # spl_issue_owner_go: ISSUE_OWNER_GO (SPL-4443, shape checked above): the
-# description's first line is, or becomes, `Owner order: <uuid>`; with
+# description's first line after its Why: paragraph is, or becomes,
+# `Owner order: <uuid>`; with
 # DRY_RUN=0 the message is read through the desk (spl_issue_owner_go_from),
 # must come from a HUM-<n>, and only then is its messages row read
 # (spl_issue_owner_go_copy): a non-human sender costs no DB read. One log line
 # names the uuid, pass or refusal.
 spl_issue_owner_go() {
   local go="$ISSUE_OWNER_GO" no="FATAL refused, nothing filed: ISSUE_OWNER_GO" first from
-  if [[ -n "${ISSUE_DESCRIPTION+x}" || -z "${ISSUE_DESCRIPTION_FILE:-}" ]]; then
-    first="${ISSUE_DESCRIPTION:-}"; first="${first%%$'\n'*}"
-  else
-    first="$(head -n1 "$ISSUE_DESCRIPTION_FILE")"
-  fi
+  first="$(spl_issue_desc_text | spl_issue_after_why | sed -n 1p)"
   [[ "$first" =~ ^Owner\ order: && "$first" != "Owner order: $go" ]] &&
     { do_log "$no $go: the description's first line cites another order: $first"; return 1; }
   if [[ "${DRY_RUN:-1}" != 0 ]]; then
@@ -119,17 +135,27 @@ spl_issue_owner_go() {
   do_log "INFO owner go $go from $from in $TENANT_ID: the git-spec check is skipped (SPL-4443), the epic $ISSUE_EPIC stays"
 }
 
-# spl_issue_owner_go_line <uuid>: put `Owner order: <uuid>` on top of the
-# description that is sent: ISSUE_DESCRIPTION, else a copy of the file
-# (SPL_ISSUE_GO_TMP, removed by do_spl_issue_create).
+# spl_issue_after_why: stdin less its leading blank lines and its first
+# paragraph (the Why:) and the blank lines after it.
+spl_issue_after_why() {
+  awk 'p == 0 && NF == 0 { next } p == 0 { p = 1 } p == 1 && NF == 0 { p = 2; next } p == 2 && NF == 0 { next } p == 2 { p = 3 } p == 3 { print }'
+}
+
+# spl_issue_owner_go_line <uuid>: put `Owner order: <uuid>` under the Why:
+# paragraph of the description that is sent: ISSUE_DESCRIPTION, else a copy of
+# the file (SPL_ISSUE_GO_TMP, removed by do_spl_issue_create).
 spl_issue_owner_go_line() {
-  local line="Owner order: $1"
+  local line="Owner order: $1" text out
+  text="$(spl_issue_desc_text)"
+  out="$(printf '%s\n' "$text" | awk 'NF { print; n++; next } n { exit }')"$'\n\n'"$line"
+  text="$(printf '%s\n' "$text" | spl_issue_after_why)"
+  [[ -z "$text" ]] || out+=$'\n\n'"$text"
   if [[ -n "${ISSUE_DESCRIPTION+x}" || -z "${ISSUE_DESCRIPTION_FILE:-}" ]]; then
-    ISSUE_DESCRIPTION="$line${ISSUE_DESCRIPTION:+$'\n\n'$ISSUE_DESCRIPTION}"
+    ISSUE_DESCRIPTION="$out"
     return 0
   fi
   SPL_ISSUE_GO_TMP="$(mktemp)" || return 1
-  { printf '%s\n\n' "$line"; cat "$ISSUE_DESCRIPTION_FILE"; } >"$SPL_ISSUE_GO_TMP" || return 1
+  printf '%s\n' "$out" >"$SPL_ISSUE_GO_TMP" || return 1
   ISSUE_DESCRIPTION_FILE="$SPL_ISSUE_GO_TMP"
 }
 

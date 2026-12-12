@@ -97,6 +97,7 @@ has all of these lines, bare or bold (`**Kind:**`):
 | Spec | `Spec: csi-spl-doc/specs/<NNN-slug>` |
 | Kind | one of the keys of cnf `env.box.agent_split_by_kind`, read from `csi-spl-cnf/csi-spl/all.env.yaml` on each run and never hard-coded (`BRIEF_HEADER_CNF` overrides the path) |
 | Topic | `Topic:` or `Discussion:` with a full uuid, its 8 hex, `topic <uuid>` or `dispatch-<topic8>` |
+| Why | `Why: <plain words>`, at least 8 words (it may go on over the next lines): what goes wrong or is missing today, for whom, and what changes once done. It opens the issue the spawn files (SPL-7794; owner HUM-10, csitea 50e26cfe msg 5df9edad) |
 
 A brief that misses any of them is refused with rc 1 and one FATAL line
 naming every missing or malformed field. If the cnf has no kinds, the check

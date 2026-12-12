@@ -25,13 +25,18 @@
 # @description     SPL-74" in spec.md), else the tenant's one epic titled
 # @description     "Spec NNN - ..." (the spec import's mapping). Missing:
 # @description     refused in one FATAL line, nothing filed.
+# @description     Every filed issue says why it is created (owner HUM-10, csitea
+# @description     50e26cfe msg 5df9edad): its description opens with the
+# @description     brief's `Why:` paragraph (LANE_ISSUE_WHY overrides), at
+# @description     least 8 words, above the card; none: refused in one FATAL
+# @description     line, nothing filed (li_why_opens, lane-issue.inc.sh).
 # @description     A brief line `Kind: answer` (or LANE_ISSUE_ANSWER=1) labels
 # @description     a filed issue `answer`: an evaluation or an answer to the owner.
 # @description   LANE_ISSUE_OP=discussion (whoever takes a discussion, at its
 # @description     first answer; owner Q1A, spec 135 section 9): files the
 # @description     discussion's issue, status eval, assignee AGENT_ID, title
-# @description     LANE_ISSUE_TITLE, description LANE_ISSUE_TEXT + the topic
-# @description     link, under the same card; `answer` label with
+# @description     LANE_ISSUE_TITLE, description LANE_ISSUE_WHY (required, as
+# @description     above), then the same card, LANE_ISSUE_TEXT and the topic link; `answer` label with
 # @description     LANE_ISSUE_ANSWER=1; LANE_ISSUE_SPEC and LANE_ISSUE_EPIC as
 # @description     the brief's lines above. Acks, chatter and announcements file
 # @description     none. Prints the key and posts it back in the topic.
@@ -118,6 +123,7 @@
 # @param LANE_ISSUE_POST (optional, place/discussion) - 0: do not post a filed key back in its topic (default 1)
 # @param LANE_ISSUE_ANSWER (optional, place/discussion) - 1: label the filed issue `answer` (an evaluation, an answer to the owner)
 # @param LANE_ISSUE_TITLE (needed, discussion) - what the work is
+# @param LANE_ISSUE_WHY (needed, discussion; place: default the brief's Why: line) - 'Why: <what goes wrong or is missing today, for whom, what changes once done>', the description's first paragraph
 # @param LANE_ISSUE_TEXT (optional, discussion) - the owner's words that ask for it
 # @param LANE_ISSUE_STATUS (optional, end) - diss (default) | onhold (alias paused) | blocked | done (landed in another repo, or applied)
 # @param LANE_ISSUE_REASON (needed, end; optional with done) - why the lane ends without landing
@@ -131,7 +137,7 @@
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example AGENT_ID=c-123 BRIEF=/var/spool-hub/dispatch/x/brief.md DRY_RUN=0 ./run -a do_spl_lane_issue
-# @example AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=<uuid> LANE_ISSUE_TITLE='Evaluate the runner VM' LANE_ISSUE_ANSWER=1 DRY_RUN=0 ./run -a do_spl_lane_issue
+# @example AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=<uuid> LANE_ISSUE_TITLE=<the work> LANE_ISSUE_WHY=<Why: ...> DRY_RUN=0 ./run -a do_spl_lane_issue
 # @example AGENT_ID=c-123 LANE_ISSUE_OP=end LANE_ISSUE_REASON='superseded by c-130' DRY_RUN=0 ./run -a do_spl_lane_issue
 # @example AGENT_ID=c-123 LANE_ISSUE_OP=end LANE_ISSUE_STATUS=done LANE_LANDED_REPO=dvn-web LANE_LANDED_SHA=9c74186 DRY_RUN=0 ./run -a do_spl_lane_issue
 # @example AGENT_ID=c-123 LANE_ISSUE_OP=end LANE_ISSUE_STATUS=done LANE_APPLIED_EVIDENCE='owner=<uuid> accepted=<uuid>' DRY_RUN=0 ./run -a do_spl_lane_issue
@@ -408,7 +414,7 @@ spl_lane_issue_reviews() {
 }
 
 spl_lane_issue_place() {
-  local root="$1" id="$2" life="$1/$2/lifetime" brief key topic topic0 title desc out rc=0 st=wip keep
+  local root="$1" id="$2" life="$1/$2/lifetime" brief key topic topic0 title why desc out rc=0 st=wip keep
   SLI_DRY="$3"
   rm -f "$life/issue-assignee-pending.new"
   brief="${BRIEF:-$life/brief.md}"
@@ -436,12 +442,14 @@ spl_lane_issue_place() {
     fi
     title="$(grep -m1 -E '^#+ ' "$brief" | sed -E 's/^#+ +//; s/^Brief: *//' | cut -c1-200)"
     [[ -n "$title" ]] || { do_log "FATAL the brief $brief has no heading to title the issue with"; return 1; }
+    why="$(spl_lane_issue_why "$brief")" || return 1
     [[ -n "$topic" ]] || {
       topic="$(spl_lane_issue_default_topic)"
       do_log "WARN brief $brief names no topic: the issue links the default discussion $topic of $TENANT_ID (SPL-1593)" >&2
     }
     desc="$(mktemp)"
-    { spl_lane_issue_card '<new>' "$topic" "$brief" 'the lane starts from its brief'
+    { printf '%s\n\n' "$why"
+      spl_lane_issue_card '<new>' "$topic" "$brief" 'the lane starts from its brief'
       awk 'NR > 1 && /^## / { exit } NR > 1 { n += length($0) + 1; if (n > 1500) exit; print }' "$brief"
       printf '\n- Lane: %s\n' "$id"
       [[ "$topic" =~ ^[0-9a-f]{8}-[0-9a-f-]{27}$ ]] && printf -- '- Topic: %s\n' "$(spl_lane_issue_link "$topic")"
@@ -500,13 +508,13 @@ spl_lane_issue_file() {
   def="$(spl_lane_issue_default_topic)"
   if (( rc != 0 )) && [[ "$(cat "$err")" =~ (discussion_required|unknown_discussion|ambiguous_discussion) ]] &&
     ! grep -qx "/t/$def" "$3"; then
-    do_log "WARN brief ${4:-<none>}: topic $(sed -n '2p' "$3") did not resolve in $TENANT_ID (${BASH_REMATCH[1]}): the issue links the default discussion $def (SPL-1593)" >&2
-    sed -i "2s|.*|/t/$def|" "$3"
+    do_log "WARN brief ${4:-<none>}: topic $(sed -n '/^## Source$/{n;p}' "$3") did not resolve in $TENANT_ID (${BASH_REMATCH[1]}): the issue links the default discussion $def (SPL-1593)" >&2
+    sed -i "/^## Source\$/{n;s|.*|/t/$def|}" "$3"
     rc=0; out="$(spl_lane_issue_assign create --title "$2" --description-file "$3" --status "$1" "${lab[@]}" "${ep[@]}" 2>"$err")" || rc=$?
   fi
   cat "$err" >&2; rm -f "$err"
   (( rc == 0 )) || return 1
-  (( SLI_DRY )) && { printf '<new>\t%s\n' "$(sed -n '2s|^/t/||p' "$3")"; return 0; }
+  (( SLI_DRY )) && { printf '<new>\t%s\n' "$(sed -n '/^## Source$/{n;s|^/t/||p}' "$3")"; return 0; }
   key="$(printf '%s' "$out" | python3 -c 'import json,sys
 j = [l for l in sys.stdin.read().splitlines() if l.startswith("{")]
 r = json.loads(j[-1]).get("result") or {}
@@ -615,16 +623,18 @@ spl_lane_issue_label() {
 # spl_lane_issue_discussion ROOT ID DRY: the first answer in a discussion files
 # its issue (owner Q1A): eval, the taker assigned, the topic linked.
 spl_lane_issue_discussion() {
-  local id="$2" topic="${LANE_ISSUE_TOPIC:-}" title desc key out rc=0
+  local id="$2" topic="${LANE_ISSUE_TOPIC:-}" title why desc key out rc=0
   SLI_DRY="$3"
   [[ "$topic" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
     { do_log "FATAL LANE_ISSUE_TOPIC must be the discussion's topic uuid, got: '$topic'"; return 1; }
   title="$(printf '%s' "${LANE_ISSUE_TITLE:-}" | tr '\t\n\r' '   ' | sed 's/^ *//; s/ *$//' | cut -c1-200)"
   [[ -n "$title" ]] || { do_log "FATAL LANE_ISSUE_TITLE must name the work (an evaluation or an answer counts: LANE_ISSUE_ANSWER=1); acks, chatter and announcements file no issue"; return 1; }
   spl_lane_issue_guard "${LANE_ISSUE_SPEC:-}" "${LANE_ISSUE_EPIC:-}" || return 1
+  why="$(spl_lane_issue_why '')" || return 1
   desc="$(mktemp)"
   SLI_ORIGIN=""
-  { spl_lane_issue_card '<new>' "$topic" '' 'the first answer in the topic'
+  { printf '%s\n\n' "$why"
+    spl_lane_issue_card '<new>' "$topic" '' 'the first answer in the topic'
     [[ -n "${LANE_ISSUE_TEXT:-}" ]] && printf '%s\n\n' "$LANE_ISSUE_TEXT"
     printf -- '- Taken by: %s\n- Topic: %s\n' "$id" "$(spl_lane_issue_link "$topic")"
   } >"$desc"
@@ -1083,12 +1093,25 @@ spl_lane_issue_card() {
   printf -- '- test: see the brief\n- last citing sha: none\n- next: %s\n- open question: none\n- docs: none yet\n\n' "$4"
 }
 
+# spl_lane_issue_why BRIEF -> the Why: paragraph that opens a filed issue's
+# description: LANE_ISSUE_WHY (a leading `Why:` is added when missing), else
+# the brief's `Why:` line (li_why_of_brief). Missing or under
+# LI_WHY_MIN_WORDS words: one FATAL line naming the fix, rc 1.
+spl_lane_issue_why() {
+  local w="${LANE_ISSUE_WHY:-}"
+  w="$(printf '%s' "$w" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')"
+  [[ -z "$w" || "$w" =~ ^[*_]*Why[*_]*: ]] || w="Why: $w"
+  [[ -n "$w" || -z "$1" ]] || w="$(li_why_of_brief "$1")"
+  LI_WHY_HINT="add a 'Why: <what goes wrong or is missing today, for whom, and what changes once it is done>' line${1:+ to the brief $1} (or set LANE_ISSUE_WHY)" li_why_opens "$w" || return 1
+  printf '%s\n' "$w"
+}
+
 # spl_lane_issue_keyed KEY DESC_FILE [TOPIC]: the filed issue's card names
 # its own key, unknown until the create, and the topic the hub linked (a short
 # id resolved). A failure warns: the issue stands.
 spl_lane_issue_keyed() {
   (( SLI_DRY )) && return 0
-  [[ "${3:-}" =~ ^[0-9a-f]{8}-[0-9a-f-]{27}$ ]] && sed -i "2s|.*|/t/$3|" "$2"
+  [[ "${3:-}" =~ ^[0-9a-f]{8}-[0-9a-f-]{27}$ ]] && sed -i "/^## Source\$/{n;s|.*|/t/$3|}" "$2"
   sed -i "0,/^- key: <new>\$/s//- key: $1/" "$2" &&
     RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub update --ref "$1" --description-file "$2" >/dev/null 2>&1 ||
     do_log "WARN $1 is filed, but its card still says key <new>: spool issue update --ref $1 --description-file <the card>" >&2

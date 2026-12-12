@@ -17,9 +17,11 @@ the fleet box named at install (the move box), where its session resumes.
    section 9). Give it to her out of band; she types it when the install asks.
 2. **The move box's ssh is reachable from her network.** The laptop pulls
    the fleet's Claude login from the move box and moves its lanes there over
-   ssh. Check it from her network before the install; if it is not
-   reachable, opening it (a firewall rule or IAP) is a separate decision of
-   the workspace owner, and the laptop box does not work until it is made.
+   ssh. Check it from her network before the install. Behind a home router,
+   where it is not reachable, the install's `--mesh 1` puts the laptop on
+   the fleet's private mesh first (section 5); otherwise opening it (a
+   firewall rule or IAP) is a separate decision of the workspace owner, and
+   the laptop box does not work until it is made.
 3. **Her values** for the install line: a box tag (`lap-a`, lower case),
    her hours, the workspace id, the move box's tag and its
    `<user>@<host>`.
@@ -94,6 +96,38 @@ BOX_TAG=lap-a LAPTOP_GRANT_CMD=revoke DRY_RUN=0 ./run -a do_spl_laptop_box_login
 ```
 
 Removing the laptop also needs its seat revoked: Monitoring -> Boxes.
+
+## 5. Behind a home router: the mesh and the one paste
+
+When neither box can be dialled, both join the fleet's private mesh. On the
+move box, the workspace admin prints the mesh's one access rule and joins it
+(the owner's go), then prints the ready message for her:
+
+```bash
+./run -a do_spl_box_mesh_policy
+```
+
+```bash
+MESH_ROLE=src DRY_RUN=0 ./run -a do_spl_box_mesh_join
+```
+
+```bash
+./run -a do_spl_box_mesh_paste --paste-box-tag lap-a --paste-hours "Mon-Fri 09:00-17:00" --paste-tenant <workspace> --paste-owner <name>
+```
+
+The message, in Bulgarian, tells her how to open a terminal and paste ONE
+line; it needs nothing installed beforehand and asks only her password.
+Put the join token in place of `JOIN-TOKEN-HERE` before sending it. The line
+joins the mesh (she sends you the approval link it shows), installs the
+box, and ends with the two key lines of section 4. Every problem ends in
+one Bulgarian sentence telling her what to do; pasting it twice is safe.
+Check the path afterwards, on either box:
+
+```bash
+./run -a do_spl_box_mesh_check
+```
+
+The design: spec 058, `third-box-tunnel-plan.md` sections 7 and 8.
 
 The design: spec 037, section "Laptop box"
 (`csi-spl-doc/specs/037-spool-agent-install/spec.md`).

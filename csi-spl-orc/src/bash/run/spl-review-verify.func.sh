@@ -1,0 +1,194 @@
+#!/bin/bash
+#------------------------------------------------------------------------------
+# @description The review-line verifier of every box that does not hold the
+# @description dispatch lease (spec 206 F2, row R05, SPL-7812): review-go
+# @description runs on the lease box and holds an R7 PASS whose reviewer log
+# @description (rc 6), author brief (rc 7) or reviewer brief (rc 3) is on
+# @description another box. This action runs on that other box, where they
+# @description are. It reads this box's spool mailboxes ($SPOOL_ROOT/<id>/
+# @description {outbox,inbox,archive}, every agent dir, newer than
+# @description REVIEW_VERIFY_MAX_AGE minutes) for result / note messages
+# @description holding a `review: <id>@<box> <vendor> PASS <sha> ...` line
+# @description sent by the reviewer it names (the scan review-go uses), and
+# @description verifies a line only when its reviewer (the message's from
+# @description box; bare = this box) or its author (the reviewer brief's
+# @description row, as review-go reads it) is on this box. A line of two
+# @description other boxes is never sent (logged SKIP once).
+# @description For each such line it runs do_spl_review_line_check: `line=ok`
+# @description only when that check exits 0, else `line=rc<n>` (its exit code,
+# @description review-go holds it as rc 8). `author-brief=` is the sha256 of
+# @description the author brief the reviewer read: the reviewer brief's
+# @description `Author brief:` / `Author's brief:` line (a dispatch/briefs/
+# @description file), else the author's lifetime brief here, else `none`.
+# @description Then one note goes to the lease holder (<id>@<box>, relayed
+# @description through the hub like every cross-box message), kind note,
+# @description task review-verify, sent ONLY as this box's role seat 1
+# @description (spl_role_seat 1): first line `review-verified: <msg_id> <sha>
+# @description line=ok|rc<n> author-brief=<sha256|none>`, then the brief's
+# @description text, so review-go can check the hash and run its owner-go
+# @description check [4] on it. Review-go accepts the note (spec 206 row R06)
+# @description only from <role seat 1 of B>@B, B the box the line names.
+# @description A sent note is logged `VERIFIED <ts> <msg_id> <sha> line=..
+# @description author-brief=.. to=<holder>` in $SPOOL_ROOT/dispatch/
+# @description review-verify.log and never sent again; a failed send logs
+# @description nothing (the next run tries again). Nothing happens (rc 0)
+# @description when the lease is none, stale or held on this box (review-go
+# @description reads this box itself). Dry run unless DRY_RUN=0: PLAN lines.
+# @description The cron line: box-crons.manifest row review-verify.
+# @param REVIEW_VERIFY_MAX_AGE (optional) - minutes; older messages are not read, default 60
+# @param REVIEW_VERIFY_MSG (optional) - one message file: verify it alone (tests, a re-run by hand)
+# @param REVIEW_VERIFY_SEND (optional) - the sender script, default spawn-agents/scripts/spool-send.sh (tests)
+# @param SPOOL_ROOT (optional) - the spool root, default /var/spool-hub (the cron line sets none)
+# @param DRY_RUN (optional) - 1 (default) or 0
+# @example ./run -a do_spl_review_verify
+# @example DRY_RUN=0 ./run -a do_spl_review_verify
+# @example REVIEW_VERIFY_MSG=/var/spool-hub/g-401/outbox/<file>.json ./run -a do_spl_review_verify
+#------------------------------------------------------------------------------
+do_spl_review_verify() {
+  do_require_bin python3 || return 1
+  local max="${REVIEW_VERIFY_MAX_AGE:-60}" dry="${DRY_RUN:-1}" log rows mid task from line n=0 rc
+  [[ "$max" =~ ^[1-9][0-9]*$ ]] || { do_log "FATAL REVIEW_VERIFY_MAX_AGE must be minutes (a positive integer), got: '$max'"; return 1; }
+  [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1"; return 1; }
+  SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
+  spl_lease_init ro || return 1
+  spl_lease_conf
+  _spl_review_verify_holder || return 0
+  log="$LEASE_DIR/review-verify.log"
+  if [[ "$dry" == 0 ]]; then
+    if ! { mkdir -p "$LEASE_DIR" && touch "$log"; }; then do_log "FATAL cannot write $log"; return 1; fi
+    exec 7>"$LEASE_DIR/review-verify.lock"
+    flock -n 7 || { do_log "INFO another review verify run holds $LEASE_DIR/review-verify.lock - skipped"; return 0; }
+  fi
+  rows="$(_spl_review_verify_scan "$max" "${REVIEW_VERIFY_MSG:-}")" || { do_log "WARN could not read the mailboxes of $SPOOL_ROOT"; return 1; }
+  while IFS=$'\t' read -r mid task from line; do
+    [[ -n "$mid" ]] || continue
+    grep -qE "^(VERIFIED|SKIP) [^ ]+ $mid " "$log" 2>/dev/null && continue
+    rc=0; _spl_review_verify_one "$mid" "$task" "$from" "$line" "$log" "$dry" || rc=$?
+    (( rc == 0 )) && n=$((n + 1))
+  done <<<"$rows"
+  do_log "OK review verify: holder $LH, $n note(s) sent$([[ "$dry" == 1 ]] && echo ' (DRY_RUN: planned, nothing sent)')"
+}
+
+# _spl_review_verify_holder: sets LH (the live lease holder, <id>@<box>);
+# rc 1 with an INFO when there is none, it is stale, or it is on this box.
+_spl_review_verify_holder() {
+  local show age
+  show="$(LEASE_CMD=show do_spl_dispatch_lease 2>/dev/null)" || { do_log "INFO the dispatch lease cannot be read: nothing to do"; return 1; }
+  read -r LH age <<<"$show"
+  if [[ -z "$LH" || "$LH" == none || ! "$age" =~ ^[0-9]+$ ]] || (( age > LEASE_STALE )); then
+    do_log "INFO no live dispatch lease holder (${show:-empty}): nothing to do"; return 1
+  fi
+  spl_lease_remote || { do_log "INFO the dispatch lease is held on this box ($LH): review-go verifies this box itself"; return 1; }
+}
+
+# _spl_review_verify_scan <max minutes> [message file]: one TSV row per
+# result / note message whose body holds a `review: <id>@<box> <vendor> PASS
+# <40-hex>` line sent by the reviewer it names: msg_id task_id from line,
+# oldest first, one row per msg_id (a message is in its sender's outbox and
+# its receiver's inbox). Read: every agent dir's outbox, inbox and archive,
+# by the delivery time its file names open with; REVIEW_VERIFY_NOW pins the
+# clock (tests). A message file: that file alone.
+_spl_review_verify_scan() {
+  { [[ -n "${SPOOL_NOTE_KINDS:-}" ]] && declare -F spool_kind_in >/dev/null; } || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
+  python3 - "$1" "$SPOOL_ROOT" "${2:-}" "${REVIEW_VERIFY_NOW:-}" "result|$SPOOL_NOTE_KINDS" <<'EOF_PY'
+import datetime as dt, json, os, re, sys
+mins, root, one, now = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+kinds = set(sys.argv[5].split("|"))
+now = dt.datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") if now else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+cut = (now - dt.timedelta(minutes=mins)).strftime("%Y%m%dT%H%M%SZ")
+files = [one] if one else []
+AGENT = re.compile(r"[acgmq]-[0-9]{3,}(@[A-Za-z0-9._-]+)?")
+for a in ([] if one else sorted(os.listdir(root))):
+    if not AGENT.fullmatch(a):
+        continue
+    for sub in ("outbox", "inbox", "archive"):
+        d = os.path.join(root, a, sub)
+        try:
+            files += [os.path.join(d, n) for n in os.listdir(d) if n.endswith(".json") and n[:16] >= cut]
+        except OSError:
+            pass
+LINE = re.compile(r"^review: ([acgmq]-[0-9]{3,})@\S+ [a-z]+ PASS [0-9a-f]{40} ")
+rows = {}
+for f in files:
+    try:
+        with open(f) as fh:
+            m = json.load(fh)
+    except (OSError, ValueError):
+        continue
+    if not isinstance(m, dict) or m.get("kind") not in kinds:
+        continue
+    line = next((l.strip() for l in str(m.get("body", "")).split("\n") if l.startswith("review: ")), "")
+    who, frm, mid = LINE.match(line), str(m.get("from", "")), str(m.get("msg_id", ""))
+    task = str(m.get("task_id", ""))
+    if not (who and frm.split("@")[0] == who.group(1) and "\t" not in line):
+        continue
+    if re.fullmatch(r"[0-9a-f-]{8,36}", mid) and re.fullmatch(r"[A-Za-z0-9._-]+", task):
+        rows.setdefault(mid, (str(m.get("ts", "")), mid, task, frm, line))
+for r in sorted(rows.values()):
+    print("\t".join(r[1:]))
+EOF_PY
+}
+
+# _spl_review_verify_one <msg> <task> <from> <line> <log> <dry>: verify one
+# PASS line when its reviewer or its author is on this box, then the note.
+# rc 0 a note sent (or planned), 1 skipped (another box's line), 9 a failed send.
+_spl_review_verify_one() {
+  local mid="$1" task="$2" from="$3" line="$4" log="$5" dry="$6" here mbox rid sha="" brief abox="" author="" rest
+  local abrief="" hash=none lrc=0 lstate
+  here="$(_spl_review_go_here)" mbox="${from##*@}"
+  [[ "$from" == *@* ]] || mbox="$here"
+  rid="${line#review: }" rid="${rid%%@*}"
+  [[ "$line" =~ \ PASS\ ([0-9a-f]{40})\  ]] && sha="${BASH_REMATCH[1]}"
+  brief="$(_spl_review_go_brief "$rid" "$mbox" "$sha" "$task" 2>/dev/null)" || brief=""
+  if [[ -n "$brief" && -s "$brief" ]]; then
+    IFS=$'\037' read -r author abox rest < <(_spl_review_go_row "$brief" "$sha" "$task" | tr '\t' '\037')
+    [[ -z "${author:-}" || -n "${abox:-}" || ! -s "$SPOOL_ROOT/${author:-none}/lifetime/brief.md" ]] || abox="$here"
+  fi
+  if [[ "$mbox" != "$here" && ( -z "${author:-}" || "${abox:-}" != "$here" ) ]]; then
+    [[ "$dry" == 1 ]] && { echo "PLAN SKIP msg $mid: reviewer $rid@$mbox and author ${author:-unknown}@${abox:-unknown} are not on this box $here"; return 1; }
+    printf 'SKIP %s %s reviewer=%s@%s author=%s@%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$mid" "$rid" "$mbox" "${author:-unknown}" "${abox:-unknown}" >>"$log"
+    return 1
+  fi
+  [[ -n "$brief" ]] && abrief="$(_spl_review_verify_abrief "$brief" "${author:-}" "${abox:-}" "$here")"
+  [[ -n "$abrief" ]] && hash="$(sha256sum "$abrief" | cut -d' ' -f1)"
+  REVIEW_LINE="$line" do_spl_review_line_check >/dev/null 2>&1 || lrc=$?
+  lstate="rc$lrc"; (( lrc == 0 )) && lstate=ok
+  _spl_review_verify_send "$mid" "$sha" "$lstate" "$hash" "$abrief" "$log" "$dry"
+}
+
+# _spl_review_verify_abrief <reviewer brief> <author> <author box> <here>: the
+# author brief the reviewer read: its `Author brief:` / `Author's brief:` line
+# (a file of $SPOOL_ROOT/dispatch/briefs/, as review-go reads it), else the
+# author's lifetime brief when the author is on this box; nothing when neither.
+_spl_review_verify_abrief() {
+  local p
+  p="$(sed -nE "s/.*Author('s)? brief:[[:space:]]*\`?([^[:space:];,\`]+\.md).*/\2/p" "$1" 2>/dev/null)"
+  p="${p%%$'\n'*}"
+  if [[ "$p" == "$SPOOL_ROOT/dispatch/briefs/${p##*/}" && "${p##*/}" =~ ^[A-Za-z0-9._-]+\.md$ && -s "$p" ]]; then echo "$p"; return 0; fi
+  [[ -n "$2" && "$3" == "$4" && -s "$SPOOL_ROOT/$2/lifetime/brief.md" ]] && echo "$SPOOL_ROOT/$2/lifetime/brief.md"
+  return 0
+}
+
+# _spl_review_verify_send <msg> <sha> <line state> <hash> <brief|""> <log>
+# <dry>: the review-verified note to the lease holder, from this box's role
+# seat 1 only; the VERIFIED record after a send that delivered (exit 0, or
+# 5 / 6 / 7: delivered, the pane not rung, as review-go counts them).
+_spl_review_verify_send() {
+  local seat send="${REVIEW_VERIFY_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}" head body src=0
+  seat="$(spl_role_seat 1)" || { do_log "WARN msg $1: no role seat 1 on this box: no note"; return 9; }
+  head="review-verified: $1 $2 line=$3 author-brief=$4"
+  body="$head"
+  [[ -n "$5" ]] && body+=$'\n\n'"--- author brief (sha256 $4) ---"$'\n'"$(cat "$5")"
+  if [[ "$7" == 1 ]]; then
+    echo "PLAN NOTE to $LH from $seat: $head"
+    return 0
+  fi
+  SPOOL_ROOT="$SPOOL_ROOT" bash "$send" --from "$seat" --to "$LH" --kind note --task review-verify --body "$body" \
+    >/dev/null 2>&1 7>&- 8>&- 9>&- || src=$?
+  case "$src" in
+    0 | 5 | 6 | 7) ;;
+    *) do_log "WARN msg $1: the review-verified note to $LH failed (rc $src); the next run tries again"; return 9 ;;
+  esac
+  printf 'VERIFIED %s %s %s line=%s author-brief=%s to=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$3" "$4" "$LH" >>"$6"
+  do_log "OK msg $1: $head sent to $LH as $seat"
+}

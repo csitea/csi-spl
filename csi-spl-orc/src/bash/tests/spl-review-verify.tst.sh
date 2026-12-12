@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: do_spl_review_verify (spec 206 F2, row R05, SPL-7812): the box that
+#          does not hold the dispatch lease verifies the R7 PASS lines whose
+#          reviewer or author is on it, and sends the lease holder one
+#          `review-verified:` note as its role seat 1 only. A sandbox: its own
+#          SPOOL_ROOT (lease on boxa, this box boxb), a repo with the reviewed
+#          sha, a reviewer session log; the sender is a stub that logs its
+#          args. do_spl_review_line_check runs for real. No network, no hub,
+#          no live spool.
+#     1. GREEN a PASS from a reviewer on this box (its outbox), the author
+#        here: one note from role seat 1 to the holder, task review-verify,
+#        `review-verified: <msg> <sha> line=ok author-brief=<sha256>`, the
+#        brief's text with it, a VERIFIED row; the next run sends nothing
+#     2. RED CONTROL a line whose reviewer and author are on another box: no
+#        note, one SKIP row, never looked at again
+#     3. the author here, the reviewer on another box (its PASS in a local
+#        inbox): a note, and `line=rc2` (the log is not here), never ok
+#     4. RED CONTROL the line check exits non-zero (the log never ran the
+#        test): `line=rc<n>`, never line=ok
+#     5. the author brief the reviewer read: its `Author brief:` line
+#        (dispatch/briefs) wins over the lifetime brief; neither -> none
+#     6. the sender is role seat 1 only: LEASE_ORCH of another seat number is
+#        not used; the seat follows lease.conf's LEASE_ORCH when it is seat 1
+#     7. the lease on this box, stale, none -> nothing read, nothing sent
+#     8. the dry run prints PLAN, sends and writes nothing
+#     9. a failed send writes no VERIFIED row: the next run tries again;
+#        an exit 6 (delivered, pane not rung) counts as sent
+#    10. the scan: a FAIL is not read; a message older than
+#        REVIEW_VERIFY_MAX_AGE is not read; one message in both the sender's
+#        outbox and a receiver's inbox -> one note; a line whose sender is not
+#        its reviewer is not read
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+source "$TEST_DIR/test-lib.inc.sh"
+fails=0
+FUNC="${REVIEW_VERIFY_FUNC:-$PROJ_ROOT/src/bash/run/spl-review-verify.func.sh}"
+NOW=2026-12-12T12:00:00Z
+TASK=1c120227-ce10-5ffd-895a-2168872fce83
+S="$T/s/spool"
+VLOG="$S/dispatch/review-verify.log"
+G=(git -c user.name=t -c user.email=t@example.com -c init.defaultBranch=master)
+printf '#!/bin/sh\necho "SEND $*" >>"$SEND_LOG"\nexit "${SEND_RC:-0}"\n' >"$T/send.sh"
+"${G[@]}" init -q "$T/repo"
+echo a >"$T/repo/a.txt" && "${G[@]}" -C "$T/repo" add a.txt && "${G[@]}" -C "$T/repo" commit -qm base
+SHA=$("${G[@]}" -C "$T/repo" rev-parse HEAD)
+reset() {
+  rm -rf "$T/s" && mkdir -p "$S/dispatch/briefs" "$T/s/logs"
+  printf '%s %s\n' "${1:-c-002@boxa}" "$(( $(date +%s) - ${2:-5} ))" >"$S/dispatch/lease"
+  printf 'LEASE_ORCH=%s\nLEASE_MACHINE=%s\nLEASE_ENV=prd\n' "${3:-c-001}" "${4:-boxb}" >"$S/dispatch/lease.conf"
+  : >"$T/s/sent.log"
+  rbrief g-111 "c-222@boxb (claude), SPL-1"
+  abrief c-222 "Do: a small orc fix. Tests green."
+  rlog g-111 "bash csi-spl-orc/src/bash/tests/foo.tst.sh"
+}
+rbrief() {
+  mkdir -p "$S/$1/lifetime"
+  printf '# Lane brief: review\n\n| author | review branch | sha | task |\n|---|---|---|---|\n| %s | review/c-222-x | %s | %s |\n%s\n' \
+    "$2" "${SHA:0:12}" "$TASK" "${3:-}" >"$S/$1/lifetime/brief.md"
+}
+abrief() { mkdir -p "$S/$1/lifetime"; printf '# Lane brief\n\n%s\n' "$2" >"$S/$1/lifetime/brief.md"; }
+rlog() {
+  mkdir -p "$T/s/logs/-opt-csi-csi-spl-wt-$1"
+  python3 -c 'import json,sys; print(json.dumps({"type":"assistant","input":{"command":sys.argv[1]}}))' "$2" \
+    >"$T/s/logs/-opt-csi-csi-spl-wt-$1/s.jsonl"
+}
+line() {
+  printf 'review: %s@%s grok %s %s ran: bash csi-spl-orc/src/bash/tests/foo.tst.sh | read: 1 PASS 0 failures | log: %s@%s:%s' \
+    "$1" "${2:-boxb}" "${3:-PASS}" "$SHA" "$1" "${2:-boxb}" "$T/s/logs/-opt-csi-csi-spl-wt-$1/s.jsonl"
+}
+# msg <stamp> <from> <body> <msg_id> <mailbox dir> [kind]
+msg() {
+  mkdir -p "$S/$5"
+  local f="$S/$5/$1--${2%@*}--review-${4:0:8}.json"
+  python3 -c 'import json,sys; print(json.dumps({"body":sys.argv[1],"files":[],"from":sys.argv[2],"kind":sys.argv[5],
+    "msg_id":sys.argv[3],"task_id":sys.argv[4],"to":"c-002@boxa","ts":sys.argv[6],"v":1}))' \
+    "$3" "$2" "$4" "$TASK" "${6:-result}" "${1:0:4}-${1:4:2}-${1:6:2}T${1:9:2}:${1:11:2}:${1:13:2}Z" >"$f"
+  echo "$f"
+}
+run() {
+  # shellcheck disable=SC2016 # the script is single-quoted on purpose
+  env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPOOL_ROOT="$S" SPL_STATE_DIR="$T/s/state" \
+    REVIEW_VERIFY_NOW="$NOW" REVIEW_VERIFY_SEND="$T/send.sh" SEND_LOG="$T/s/sent.log" REVIEW_LINE_REPO="$T/repo" \
+    REVIEW_LINE_BOX=boxb SPL_ROLE_VENDOR=claude DRY_RUN=0 "$@" bash -c '
+    set -uo pipefail
+    do_log() { read -r type_of_msg action rest_of_msg <<<"$*"; msg=" [$type_of_msg] $*"; echo "$*"; }
+    do_require_bin() { return 0; }
+    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$0" || { echo "FATAL cannot source $0"; exit 97; }
+    _spl_review_go_lanes() { return 1; }
+    eval "${RUN_PRE:-}"
+    do_spl_review_verify' "$FUNC" >"$T/out" 2>&1
+}
+count() { local n; n=$(grep -c -- "${2:-.}" "$1" 2>/dev/null); echo "${n:-0}"; }
+notes() { count "$T/s/sent.log" ' --kind note --task review-verify '; }
+hash_of() { sha256sum "$1" | cut -d' ' -f1; }
+M1=01000000-0000-4000-8000-000000000001
+
+# --- 1. GREEN: reviewer and author here -------------------------------------
+reset
+msg 20261212T115900Z g-111 "$(line g-111)"$'\n\nN1 none.' "$M1" g-111/outbox >/dev/null
+run; rc=$?
+want="review-verified: $M1 $SHA line=ok author-brief=$(hash_of "$S/c-222/lifetime/brief.md")"
+if (( rc == 0 )) && [[ $(notes) == 1 ]] && grep -qF -- "SEND --from c-001 --to c-002@boxa --kind note --task review-verify --body $want" "$T/s/sent.log" &&
+  grep -qF 'Do: a small orc fix. Tests green.' "$T/s/sent.log"; then
+  pass "1. GREEN: one review-verified note from role seat 1 to the holder, line=ok, the brief hash and text"
+else fail "1. rc=$rc sent=$(cat "$T/s/sent.log") out=$(tail -4 "$T/out")"; fi
+grep -qE "^VERIFIED [^ ]+ $M1 $SHA line=ok author-brief=[0-9a-f]{64} to=c-002@boxa$" "$VLOG" &&
+  pass "1. the VERIFIED row" || fail "1. log=$(cat "$VLOG" 2>/dev/null)"
+run; [[ $(notes) == 1 ]] && pass "1. the next run sends nothing more" || fail "1. resent: $(cat "$T/s/sent.log")"
+
+# --- 2. RED CONTROL: reviewer and author on other boxes ----------------------
+reset
+rbrief g-111 "c-222@boxc (claude), SPL-1"
+msg 20261212T115900Z g-111@boxc "$(line g-111 boxc)" "$M1" c-444/inbox >/dev/null
+run RUN_PRE='_spl_review_go_brief() { echo "$SPOOL_ROOT/g-111/lifetime/brief.md"; }'; rc=$?
+if [[ $(notes) == 0 && $(count "$VLOG" "^SKIP [^ ]* $M1 reviewer=g-111@boxc author=c-222@boxc") == 1 ]]; then
+  pass "2. RED CONTROL: a line whose reviewer and author are on another box: no note, one SKIP row"
+else fail "2. rc=$rc sent=$(cat "$T/s/sent.log") log=$(cat "$VLOG" 2>/dev/null) out=$(tail -3 "$T/out")"; fi
+run RUN_PRE='_spl_review_go_brief() { echo "$SPOOL_ROOT/g-111/lifetime/brief.md"; }'
+[[ $(notes) == 0 && $(count "$VLOG" "^SKIP ") == 1 ]] && pass "2. a skipped line is not looked at again" || fail "2. log=$(cat "$VLOG")"
+reset
+rm -rf "$S/c-222"
+msg 20261212T115900Z g-111@boxc "$(line g-111 boxc)" "$M1" c-444/inbox >/dev/null
+run; [[ $(notes) == 0 && $(count "$VLOG" "author=unknown@unknown") == 1 ]] &&
+  pass "2. a remote reviewer whose brief is unread here: no note" || fail "2. unknown sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"
+
+# --- 3. the author here, the reviewer elsewhere ------------------------------
+reset
+msg 20261212T115900Z g-111@boxc "$(line g-111 boxc)" "$M1" c-222/inbox >/dev/null
+run RUN_PRE='_spl_review_go_brief() { echo "$SPOOL_ROOT/g-111/lifetime/brief.md"; }'
+if [[ $(notes) == 1 ]] && grep -qF "review-verified: $M1 $SHA line=rc2 author-brief=$(hash_of "$S/c-222/lifetime/brief.md")" "$T/s/sent.log"; then
+  pass "3. the author here, the log on boxc: a note with line=rc2, the author's brief hash"
+else fail "3. sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"; fi
+
+# --- 4. RED CONTROL: the line check exits non-zero ----------------------------
+reset
+rlog g-111 "git status"
+msg 20261212T115900Z g-111 "$(line g-111)" "$M1" g-111/outbox >/dev/null
+run
+if [[ $(notes) == 1 ]] && grep -qE "review-verified: $M1 $SHA line=rc[1-9][0-9]* " "$T/s/sent.log" &&
+  ! grep -q 'line=ok' "$T/s/sent.log" "$VLOG"; then
+  pass "4. RED CONTROL: the line check failed (the test never ran): line=rc<n>, never line=ok"
+else fail "4. sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"; fi
+
+# --- 5. which author brief ---------------------------------------------------
+reset
+printf '# Placed brief of c-222\n\nDo the placed thing.\n' >"$S/dispatch/briefs/c-222-x.md"
+rbrief g-111 "c-222@boxb (claude), SPL-1" "Author brief: \`$S/dispatch/briefs/c-222-x.md\`"
+msg 20261212T115900Z g-111 "$(line g-111)" "$M1" g-111/outbox >/dev/null
+run
+grep -qF "author-brief=$(hash_of "$S/dispatch/briefs/c-222-x.md")" "$T/s/sent.log" && grep -qF 'Do the placed thing.' "$T/s/sent.log" &&
+  pass "5. the reviewer brief's Author brief: line wins: its hash and text" || fail "5. sent=$(cat "$T/s/sent.log")"
+reset
+rm -rf "$S/c-222"
+msg 20261212T115900Z g-111 "$(line g-111)" "$M1" g-111/outbox >/dev/null
+run
+grep -qF "review-verified: $M1 $SHA line=ok author-brief=none" "$T/s/sent.log" && ! grep -q -- '--- author brief' "$T/s/sent.log" &&
+  pass "5. no author brief here: author-brief=none, no text" || fail "5. none sent=$(cat "$T/s/sent.log")"
+
+# --- 6. role seat 1 only -----------------------------------------------------
+reset c-002@boxa 5 c-003
+msg 20261212T115900Z g-111 "$(line g-111)" "$M1" g-111/outbox >/dev/null
+run
+grep -qF -- 'SEND --from c-001 --to c-002@boxa ' "$T/s/sent.log" && ! grep -qF -- '--from c-003' "$T/s/sent.log" &&
+  pass "6. LEASE_ORCH naming seat 003: the note still goes from role seat 1 (c-001)" || fail "6. sent=$(cat "$T/s/sent.log")"
+reset c-002@boxa 5 g-001
+msg 20261212T115900Z g-111 "$(line g-111)" "$M1" g-111/outbox >/dev/null
+run
+grep -qF -- 'SEND --from g-001 --to c-002@boxa ' "$T/s/sent.log" && pass "6. LEASE_ORCH g-001 (seat 1 on another vendor): sent as g-001" ||
+  fail "6. g-001 sent=$(cat "$T/s/sent.log")"
+
+# --- 7. the lease ------------------------------------------------------------
+for c in "c-002@boxb 5:held on this box" "c-002@boxa 99999:stale" "none 5:none"; do
+  reset "${c%% *}" "$(cut -d' ' -f2 <<<"${c%%:*}")"
+  msg 20261212T115900Z g-111 "$(line g-111)" "$M1" g-111/outbox >/dev/null
+  run; rc=$?
+  (( rc == 0 )) && [[ $(notes) == 0 && ! -s "$VLOG" ]] || fail "7. lease ${c#*:}: rc=$rc sent=$(cat "$T/s/sent.log")"
+done
+pass "7. the lease on this box, stale or none: nothing sent, nothing written"
+
+# --- 8. dry run --------------------------------------------------------------
+reset
+msg 20261212T115900Z g-111 "$(line g-111)" "$M1" g-111/outbox >/dev/null
+run DRY_RUN=1
+[[ $(notes) == 0 && ! -s "$VLOG" ]] && grep -qF "PLAN NOTE to c-002@boxa from c-001: review-verified: $M1 $SHA line=ok" "$T/out" &&
+  pass "8. dry run: PLAN only, nothing sent or written" || fail "8. out=$(cat "$T/out")"
+
+# --- 9. send failures --------------------------------------------------------
+reset
+msg 20261212T115900Z g-111 "$(line g-111)" "$M1" g-111/outbox >/dev/null
+run SEND_RC=1
+[[ $(notes) == 1 && ! -s "$VLOG" ]] && pass "9. a failed send writes no VERIFIED row" || fail "9. log=$(cat "$VLOG" 2>/dev/null)"
+run; [[ $(notes) == 2 && $(count "$VLOG" '^VERIFIED ') == 1 ]] && pass "9. the next run tries again and records it" || fail "9. retry log=$(cat "$VLOG")"
+reset
+msg 20261212T115900Z g-111 "$(line g-111)" "$M1" g-111/outbox >/dev/null
+run SEND_RC=6; run
+[[ $(notes) == 1 && $(count "$VLOG" '^VERIFIED ') == 1 ]] && pass "9. exit 6 (delivered, pane not rung) counts as sent" || fail "9. rc6 sent=$(cat "$T/s/sent.log")"
+
+# --- 10. the scan ------------------------------------------------------------
+reset
+msg 20261212T115900Z g-111 "$(line g-111 boxb FAIL)" 02000000-0000-4000-8000-000000000002 g-111/outbox >/dev/null
+msg 20261212T100000Z g-111 "$(line g-111)" 03000000-0000-4000-8000-000000000003 g-111/outbox >/dev/null
+msg 20261212T115800Z c-444 "$(line g-111)" 04000000-0000-4000-8000-000000000004 c-444/outbox >/dev/null
+msg 20261212T115900Z g-111 "$(line g-111)" "$M1" g-111/outbox >/dev/null
+msg 20261212T115901Z g-111 "$(line g-111)" "$M1" c-222/inbox note >/dev/null
+run
+if [[ $(notes) == 1 ]] && grep -qF "review-verified: $M1 " "$T/s/sent.log" && [[ $(count "$VLOG") == 1 ]]; then
+  pass "10. FAIL, too old, not sent by its reviewer: not read; one message in outbox and inbox: one note"
+else fail "10. sent=$(cat "$T/s/sent.log") log=$(cat "$VLOG" 2>/dev/null)"; fi
+run REVIEW_VERIFY_MAX_AGE=180
+[[ $(notes) == 2 ]] && grep -qF 'review-verified: 03000000-0000-4000-8000-000000000003 ' "$T/s/sent.log" &&
+  pass "10. a wider REVIEW_VERIFY_MAX_AGE reads the older one" || fail "10. wide sent=$(cat "$T/s/sent.log")"
+
+echo "spl-review-verify: ${fails} failure(s)"
+[ "$fails" -eq 0 ]

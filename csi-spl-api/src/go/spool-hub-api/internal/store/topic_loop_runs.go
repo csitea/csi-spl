@@ -12,16 +12,28 @@ import (
 // prompt msg_id (run_id = prompt_msg_id); the seat's reply closes it as ok
 // (hidden) or failed (prompt revealed + reply visible).
 
+// The outcomes of a silent loop run (topic_loop_runs.outcome).
 const (
-	LoopRunRunning  = "running"
-	LoopRunOK       = "ok"
-	LoopRunFailed   = "failed"
+	// LoopRunRunning is a fired run whose seat has not replied yet.
+	LoopRunRunning = "running"
+	// LoopRunOK is a run whose reply closed it as ok; it stays hidden.
+	LoopRunOK = "ok"
+	// LoopRunFailed is a run whose reply closed it as failed; its prompt is revealed.
+	LoopRunFailed = "failed"
+	// LoopRunNoTarget is a run that found no seat to send the prompt to.
 	LoopRunNoTarget = "no_target"
+)
 
-	LoopRunPromptMax     = 2000 // runes stored in prompt_text
-	LoopRunReplyMax      = 2000 // runes stored in reply_text
+// The limits of the run history.
+const (
+	// LoopRunPromptMax is the most runes stored in prompt_text.
+	LoopRunPromptMax = 2000
+	// LoopRunReplyMax is the most runes stored in reply_text.
+	LoopRunReplyMax = 2000
+	// LoopRunsDefaultLimit is the rows a runs list returns when no limit is asked.
 	LoopRunsDefaultLimit = 20
-	LoopRunsMaxLimit     = 50
+	// LoopRunsMaxLimit is the most rows a runs list returns.
+	LoopRunsMaxLimit = 50
 )
 
 // ErrBadTopicLoopRun reports an invalid silent loop run write.

@@ -386,7 +386,9 @@ func TestBlockerRelayedTitleAndAuthor(t *testing.T) {
 	if i.Title != "Real blocker subject" || i.CreatedBy != "c-001" || i.Assignee != r.agent {
 		t.Fatalf("relayed blocker issue: title %q created_by %q assignee %q", i.Title, i.CreatedBy, i.Assignee)
 	}
-	if strings.Contains(i.Description, "from_agent:") || !strings.Contains(i.Description, "Unanswered blocker from c-001 ") {
+	// SPL-7794: every new issue opens with its Why: paragraph
+	if strings.Contains(i.Description, "from_agent:") || !strings.Contains(i.Description, "Unanswered blocker from c-001 ") ||
+		!strings.HasPrefix(i.Description, "Why: an agent asked a question it cannot go on without") {
 		t.Fatalf("relayed blocker description: %q", i.Description)
 	}
 }

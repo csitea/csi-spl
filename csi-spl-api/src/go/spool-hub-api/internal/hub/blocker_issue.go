@@ -459,8 +459,13 @@ func blockerTitle(p store.BlockerPost) string {
 	return "Blocker from " + p.FromID
 }
 
+// blockerWhy opens every blocker issue's description: each new issue says why
+// it is created (owner HUM-10, csitea 50e26cfe msg 5df9edad, SPL-7794).
+const blockerWhy = "Why: an agent asked a question it cannot go on without and nobody answered it, " +
+	"so its work is stuck; this issue keeps the question in sight until the answer comes.\n\n"
+
 func blockerDescription(p store.BlockerPost, a string, n int) string {
-	return fmt.Sprintf("Unanswered blocker from %s to @%s: no answer in %d min, so it became this issue.\n\n%s\n\n"+
+	return blockerWhy + fmt.Sprintf("Unanswered blocker from %s to @%s: no answer in %d min, so it became this issue.\n\n%s\n\n"+
 		"[Open the message](/m/%s) in topic `%s`. An answer by @%s in that discussion resolves this issue; "+
 		"resolving it clears the blocker mark.", p.FromID, bareAgentID(a), n, blockerQuote(p.Body), p.MsgID, p.TaskID, bareAgentID(a))
 }

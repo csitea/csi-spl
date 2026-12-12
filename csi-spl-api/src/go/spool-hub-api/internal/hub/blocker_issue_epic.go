@@ -23,7 +23,9 @@ import (
 // BlockerEpicTitle is the title the blocker epic is found by, exactly.
 const BlockerEpicTitle = "Area: unanswered blockers - issues with no spec"
 
-const blockerEpicDescription = "Every issue the hub makes of an unanswered blocker (the blocker sweep, " +
+const blockerEpicDescription = "Why: issues made of unanswered blockers have no spec, so without a home " +
+	"nobody would see them together; this epic groups them (SPL-7794: every new issue says why).\n\n" +
+	"Every issue the hub makes of an unanswered blocker (the blocker sweep, " +
 	"or \"Make an issue\" on the message) goes under this epic: such an issue has no spec of its own. " +
 	"The hub finds this epic by its exact title. It closes by itself when its last open issue closes; the next blocker then starts a new one."
 

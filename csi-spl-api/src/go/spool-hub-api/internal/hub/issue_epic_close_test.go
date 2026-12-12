@@ -188,7 +188,7 @@ func TestEpicCloseArchivesIssues(t *testing.T) {
 	}
 	desc := issueOf(t, out)["description"].(string)
 	if bs[0]["assignee"] != dev || !strings.Contains(desc, "/issues?issue="+h.key) || !strings.Contains(desc, hi.key) ||
-		!strings.Contains(desc, "forced") {
+		!strings.Contains(desc, "forced") || !strings.HasPrefix(desc, "Why: the close of epic "+h.key+" left issues") {
 		t.Fatalf("the bug: %v", bs[0])
 	}
 }

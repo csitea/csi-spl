@@ -61,7 +61,8 @@ func TestOwnerMakesIssueOfBlocker(t *testing.T) {
 	}
 	i := is[0]
 	if i.Assignee != owner || i.CreatedBy != owner || i.Status != store.IssueTodo || i.Title != "Rotate the prd key?" ||
-		!strings.Contains(i.Description, "(/m/"+id+")") || i.TaskID != store.BlockerIssueTask(r.tid, id, owner) {
+		!strings.Contains(i.Description, "(/m/"+id+")") || i.TaskID != store.BlockerIssueTask(r.tid, id, owner) ||
+		!strings.HasPrefix(i.Description, "Why: ") {
 		t.Fatalf("issue %+v", i)
 	}
 	if code, out := call(t, r.e, r.tid, http.MethodPost, path, owner, nil); code != http.StatusOK ||

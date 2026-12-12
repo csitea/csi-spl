@@ -129,7 +129,7 @@ func makeIssueAssignee(tagged []string, want, caller string) (string, bool) {
 }
 
 func blockerOwnerDescription(p store.BlockerPost, a, owner string) string {
-	return fmt.Sprintf("Blocker from %s to @%s: %s made it this issue.\n\n%s\n\n"+
+	return blockerWhy + fmt.Sprintf("Blocker from %s to @%s: %s made it this issue.\n\n%s\n\n"+
 		"[Open the message](/m/%s) in topic `%s`. An answer by @%s in that discussion resolves this issue; "+
 		"resolving it clears the blocker mark.", p.FromID, bareAgentID(a), owner, blockerQuote(p.Body), p.MsgID, p.TaskID, bareAgentID(a))
 }

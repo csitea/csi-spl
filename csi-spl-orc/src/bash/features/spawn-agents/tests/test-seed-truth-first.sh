@@ -22,7 +22,13 @@ copies() { grep -oF -- "$RULE" <<<"$1" | wc -l; }
 
 check "the rule's one home exists" test -s "$RULE_FILE"
 check "the rule opens with TRUTH FIRST" [ "${RULE#TRUTH FIRST (owner order): }" != "$RULE" ]
-check "the rule is at most 300 bytes (got $(printf '%s' "$RULE" | wc -c))" [ "$(printf '%s' "$RULE" | wc -c)" -le 300 ]
+# 500: +200 for the errors sentence (SPL-7809; owner csitea 11a45283, msgs
+# e0ae155e "DO NOT LIE !!! and report all of the errors as soon as they are
+# asked" and 40c4c546 "add this to the DevOps prompt for each agent")
+check "the rule is at most 500 bytes (got $(printf '%s' "$RULE" | wc -c))" [ "$(printf '%s' "$RULE" | wc -c)" -le 500 ]
+has "the rule bans lying" "Never lie or soften." "$RULE"
+has "the rule asks for every error at once" "Report every error you made, at once and unasked" "$RULE"
+has "the rule asks for the review result" "state its review result (PASS, FAIL or none)" "$RULE"
 eq "the rule is one line" 1 "$(wc -l <"$RULE_FILE")"
 
 echo brief >"$T_TMP/brief.md"

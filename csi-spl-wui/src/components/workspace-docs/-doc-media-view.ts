@@ -18,6 +18,7 @@
 import { defineComponent, h, onBeforeUnmount, onMounted, ref, type PropType } from 'vue'
 import { DocTreeError, type DocSession } from './-doctree-api'
 import type { DocMediaShown } from './-doc-pics'
+import { onVideoBar } from '~/composables/useDocZoom'
 
 /** how long before its expiry a signed URL is replaced (C8) */
 export const DOC_MEDIA_RENEW_MS = 60_000
@@ -100,8 +101,11 @@ export const DocMediaFigure = defineComponent({
       clearTimeout(timer)
     })
 
-    /* a click on the player's controls must not open the paragraph's text */
-    const stop = (e: Event) => e.stopPropagation()
+    /* a click on the player's controls must not open the paragraph's text: an audio is all controls, a video has its
+       bar; a click on a picture or on a video's frame goes on to the paragraph, which enlarges it (SPL-7594, review W1) */
+    const stop = (e: MouseEvent) => {
+      if (p.shown === 'audio' || (e.currentTarget instanceof Element && onVideoBar(e.currentTarget, e.clientY))) e.stopPropagation()
+    }
     function player() {
       const common = { key: gen.value, ref: el, src: src.value, 'data-test': `ws-doc-media-${p.shown === 'image' ? 'img' : p.shown}`, onError, onClick: stop }
       if (p.shown === 'image') return h('img', { ...common, alt: p.caption, loading: 'lazy', onLoad: onLoaded })

@@ -16,10 +16,12 @@
 //   source, never a blank;
 // - no CSP violation on the page.
 // - SPL-7706 (owner HUM-10, msg 8ef72b3c, "Does not work on mobile"): at
-//   390x844 with touch the read view draws the diagram too, one tap on it
-//   leaves it drawn (no editor, no source box) and a double tap edits; on
-//   desktop a mouse click still edits at once.
+//   390x844 with touch the read view draws the diagram too; one tap on the
+//   paragraph leaves it drawn (no editor, no source box) and a double tap
+//   edits; on desktop a mouse click on its text still edits at once.
 //   Red on master 7084255f9: one tap opens the source box.
+// - SPL-7594 (owner HUM-10, msg 36181bd7): a click or one tap on the diagram
+//   enlarges it (DocZoom), still no editor; the viewer's Edit opens the text.
 // - CONTROL: the same bundle with the worker rule left out (the worker under
 //   the pages' policy): the valid block cannot be drawn (WebAssembly refused)
 //   and shows its source and an error, so the worker's own policy is what
@@ -238,9 +240,21 @@ try {
     const violations = await p.evaluate(() => window.__cspViolations)
     ok('no CSP violation on the page', violations.length === 0, violations)
     await p.click('[data-test=ws-doc-para] [data-test=qto-dot] svg')
+    const zoomed = await p.waitForSelector('[data-test=doc-zoom][data-kind=svg] [data-test=doc-zoom-edit]', { timeout: STEP }).then(() => true, () => false)
+    const big = await readDrawn(p)
+    ok('desktop: a mouse click on the diagram enlarges it (SPL-7594), no editor', zoomed && big.read && !big.editing, big)
+    await p.click('[data-test=doc-zoom-edit]').catch(() => {})
     await p.waitForSelector('[data-test=ws-doc-text]:focus', { timeout: STEP }).catch(() => {})
     const desk = await readDrawn(p)
-    ok('desktop: a mouse click on the diagram still opens its text for editing', desk.focus === 'ws-doc-text' && !desk.read, desk)
+    ok('desktop: the viewer\'s Edit opens the diagram\'s text for editing', desk.focus === 'ws-doc-text' && !desk.read, desk)
+    await p.click('[data-test=ws-doc-text]')
+    await p.evaluate(() => document.activeElement?.blur())
+    await p.waitForSelector('[data-test=ws-doc-para] [data-test=ws-doc-md] p', { timeout: STEP }).catch(() => {})
+    const text = await (await p.$('[data-test=ws-doc-para] [data-test=ws-doc-md] p'))?.boundingBox()
+    if (text) await p.mouse.click(text.x + 8, text.y + text.height / 2)
+    await p.waitForSelector('[data-test=ws-doc-text]:focus', { timeout: STEP }).catch(() => {})
+    const deskText = await readDrawn(p)
+    ok('desktop: a mouse click on the paragraph\'s text still opens it for editing', Boolean(text) && deskText.focus === 'ws-doc-text', deskText)
     await p.close()
   }
   {
@@ -252,11 +266,20 @@ try {
       d?.state === 'ok' && /\bqto-diagram\b/.test(d.cls) && ['plan', 'build', 'ship', 'test'].every((n) => d.nodes.includes(n)), d)
     ok('phone 390x844: the Graphviz worker was fetched once', workers.length === 1, workers)
     const box = await (await p.$('[data-test=ws-doc-para] [data-test=qto-dot] svg')).boundingBox()
-    const tap = () => p.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
+    await p.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
+    const zoomed = await p.waitForSelector('[data-test=doc-zoom][data-kind=svg]', { timeout: STEP }).then(() => true, () => false)
+    const big = await readDrawn(p)
+    ok('phone 390x844: one tap on the diagram enlarges it (SPL-7594), no editor, no source box', zoomed && big.read && !big.editing && big.focus !== 'ws-doc-text', big)
+    await p.tap('[data-test=doc-zoom-close]').catch(() => {})
+    await p.waitForFunction(() => !document.querySelector('[data-test=doc-zoom]'), { timeout: STEP }).catch(() => {})
+    /* SPL-7706 on the paragraph's text, beside the diagram */
+    const text = await (await p.$('[data-test=ws-doc-para] [data-test=ws-doc-md] p')).boundingBox()
+    const tap = () => p.touchscreen.tap(text.x + 8, text.y + text.height / 2)
+    await new Promise((r) => setTimeout(r, 500))
     await tap()
     await frames(p)
     const one = await readDrawn(p)
-    ok('phone 390x844: one tap on the diagram leaves it drawn (no editor, no source box)', one.read && !one.editing && one.focus !== 'ws-doc-text', one)
+    ok('phone 390x844: one tap on the paragraph leaves the diagram drawn (no editor, no source box)', one.read && !one.editing && one.focus !== 'ws-doc-text', one)
     /* a second tap after the double tap window is one more single tap: still read */
     await new Promise((r) => setTimeout(r, 500))
     await tap()

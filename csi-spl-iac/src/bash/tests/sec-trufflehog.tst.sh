@@ -151,12 +151,58 @@ set -e
 [[ "$rc" -eq 0 && "$(paste -sd' ' "$SCANS")" == "2" ]] \
   && pass "SEC_TRUFFLEHOG_FILES (touched files) scans the 2 present files in one call" \
   || fail "touched mode: rc=$rc scans=$(paste -sd' ' "$SCANS") (want 0, 2)"
+# N2: a listed file that is not on disk (deleted in the range) stays skipped,
+# but the count is logged, so scanned != listed is visible.
+grep -q 'listed 3, scanned 2, absent 1' <<<"$out" \
+  && pass "N2: the log says listed 3, scanned 2, absent 1" \
+  || fail "N2: no 'listed 3, scanned 2, absent 1' line: $(grep -m1 'trufflehog' <<<"$out")"
 # a list file that is not there fails closed, never a skip.
 set +e
 out=$(PATH="$T/bin:$PATH" SEC_TRUFFLEHOG_ROOT="$BIG" SEC_TRUFFLEHOG_FILES_FROM="$T/no-such.list" do_sec_trufflehog 2>&1); rc=$?
 set -e
 [[ "$rc" -ne 0 ]] && grep -q 'not a readable file' <<<"$out" \
   && pass "a missing SEC_TRUFFLEHOG_FILES_FROM fails closed" || fail "missing list file accepted (rc=$rc)"
+# W1: an empty but readable list file is a broken caller: it fails closed.
+: >"$T/empty.list"
+set +e
+out=$(PATH="$T/bin:$PATH" SEC_TRUFFLEHOG_ROOT="$BIG" SEC_TRUFFLEHOG_FILES_FROM="$T/empty.list" do_sec_trufflehog 2>&1); rc=$?
+set -e
+[[ "$rc" -ne 0 ]] && grep -q 'lists no file' <<<"$out" \
+  && pass "W1: an empty SEC_TRUFFLEHOG_FILES_FROM fails closed" || fail "W1: empty list file accepted (rc=$rc)"
+# W2: a batch whose trufflehog call dies (exit 1 = scanner error; a finding
+# exits 0 without --fail) fails the part, never a PASS by scanning less.
+stub trufflehog "if [[ \"\${SEC_TRUFFLEHOG_PHASE:-}\" == control ]]; then echo '{\"DetectorName\":\"AWS\"}'; exit 0; fi
+echo x >>\"$SCANS\"; [[ \$(wc -l <\"$SCANS\") -eq 2 ]] && { echo 'boom: batch died' >&2; exit 1; }; exit 0"
+: >"$SCANS"
+set +e
+out=$(PATH="$T/bin:$PATH" SEC_TRUFFLEHOG_ROOT="$BIG" SEC_TRUFFLEHOG_FILES_FROM="$T/big.list" SEC_TRUFFLEHOG_BATCH=500 do_sec_trufflehog 2>&1); rc=$?
+set -e
+[[ "$rc" -ne 0 && "$(wc -l <"$SCANS")" -eq 3 ]] && grep -q 'batch 2 (targets 501..1000) exited 1' <<<"$out" && grep -q 'boom: batch died' <<<"$out" \
+  && pass "W2: trufflehog exits 1 in batch 2 of 3 -> the part FAILs and names the batch" \
+  || { fail "W2: a dead batch 2 gave rc=$rc after $(wc -l <"$SCANS") call(s) (want non-zero, 3)"; sed 's/^/    | /' <<<"$out" | tail -4; }
+# W3: the lint part hands the list over as /dev/fd/N, never a TMPDIR file a
+# killed run would leave behind; the TMPDIR is empty after the run.
+stub trufflehog "if [[ \"\${SEC_TRUFFLEHOG_PHASE:-}\" == control ]]; then echo '{\"DetectorName\":\"AWS\"}'; exit 0; fi
+printf '%s\\n' \"\${SEC_TRUFFLEHOG_FILES_FROM:-unset}\" >>\"$SCANS\""
+: >"$SCANS"; mkdir -p "$T/tmpd"
+_PPL_FILES[lint-trufflehog]="$f1"
+set +e
+out=$(TMPDIR="$T/tmpd" PATH="$T/bin:$PATH" _ppl_run_one lint-trufflehog "$BIG" 2>&1); rc=$?
+set -e
+[[ "$rc" -eq 0 && "$(head -1 "$SCANS")" == /dev/fd/* && -z "$(ls -A "$T/tmpd")" ]] \
+  && pass "W3: the lint part passes the list as $(head -1 "$SCANS"), TMPDIR empty after" \
+  || fail "W3: list via '$(head -1 "$SCANS")' rc=$rc, TMPDIR left: $(ls -A "$T/tmpd" | paste -sd' ' -)"
+# N1: the FAIL's reproduce line carries the list via /dev/fd too: run with the
+# full 1200-file list (over the 128 KB cap) it reaches the action, no E2BIG.
+_PPL_FILES[lint-trufflehog]="$biglist"
+repro=$(_ppl_repro lint-trufflehog)
+probe="${repro#cd csi-spl-iac && }"; probe="${probe% ./run -a do_sec_trufflehog} /bin/sh -c 'cat \"\$SEC_TRUFFLEHOG_FILES_FROM\"'"
+set +e
+got=$(cd "$BIG" && bash <<<"$probe" 2>&1); rc=$?  # stdin: as pasted, the line is never one argv
+set -e
+[[ "$repro" != *"SEC_TRUFFLEHOG_FILES="* && "$rc" -eq 0 && "$got" == "$biglist" ]] \
+  && pass "N1: the reproduce line passes the 1200-file list via SEC_TRUFFLEHOG_FILES_FROM, no E2BIG" \
+  || fail "N1: reproduce line rc=$rc, list match=$([[ "$got" == "$biglist" ]] && echo y || echo n): ${repro:0:120}"
 export XDG_CACHE_HOME="$T/cache"
 
 # --- the workflow actually invokes the action -------------------------------

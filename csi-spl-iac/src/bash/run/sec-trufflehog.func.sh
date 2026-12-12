@@ -105,6 +105,29 @@ _sec_trufflehog_control() {
   return 0
 }
 
+# Scan <targets> in argv batches of <batch>, appending JSON to <out>.
+# trufflehog 3.90.8 without --fail exits 0 on a finding too (183 only with
+# --fail) and 1 on an error, so any non-zero exit is a scanner ERROR: that
+# batch scanned nothing. Returns 1 if any batch failed (never a PASS by
+# scanning less), after running every batch.
+_sec_trufflehog_scan_batches() {  # <bin> <exclude> <out> <batch> <target>...
+  local bin="$1" exclude="$2" out="$3" batch="$4" err brc bad=0 i k
+  shift 4
+  local targets=("$@"); err=$(mktemp)
+  for ((i = 0; i < ${#targets[@]}; i += batch)); do
+    brc=0
+    SEC_TRUFFLEHOG_PHASE=scan "$bin" filesystem "${targets[@]:i:batch}" --only-verified --no-update \
+      --exclude-paths="$exclude" --json >>"$out" 2>"$err" || brc=$?
+    if [[ "$brc" -ne 0 ]]; then
+      bad=1; k=$((${#targets[@]} - i)); ((k > batch)) && k=$batch
+      do_log "FATAL trufflehog: batch $((i / batch + 1)) (targets $((i + 1))..$((i + k))) exited $brc -- a scanner error, not a finding; its files were not scanned:"
+      tail -n 5 "$err" | sed 's/^/  | /'
+    fi
+  done
+  rm -f "$err"
+  return "$bad"
+}
+
 do_sec_trufflehog() {
   local bin="${SEC_TRUFFLEHOG_BIN:-trufflehog}"
   _sec_trufflehog_need "$bin" || return 1
@@ -125,23 +148,37 @@ do_sec_trufflehog() {
   fi
   if [[ -n "$list" || -n "${SEC_TRUFFLEHOG_FILES:-}" ]]; then
     targets=()
-    while IFS= read -r f; do [[ -n "$f" && -f "$root/$f" ]] && targets+=("$root/$f"); done \
-      < <(if [[ -n "$list" ]]; then cat -- "$list"; else printf '%s\n' "$SEC_TRUFFLEHOG_FILES"; fi)
+    local listed=0 absent=0
+    while IFS= read -r f; do
+      [[ -n "$f" ]] || continue
+      listed=$((listed + 1))
+      if [[ -f "$root/$f" ]]; then targets+=("$root/$f"); else absent=$((absent + 1)); fi
+    done < <(if [[ -n "$list" ]]; then cat -- "$list"; else printf '%s\n' "$SEC_TRUFFLEHOG_FILES"; fi)
+    # An empty list FILE is a broken caller (the lint part never passes one: it
+    # returns early on no files), so it fails closed instead of a quiet PASS.
+    if [[ -n "$list" && "$listed" -eq 0 ]]; then
+      do_log "FATAL trufflehog: SEC_TRUFFLEHOG_FILES_FROM=$list lists no file -- the scan proved nothing"
+      rm -f "$exclude" "$out"; return 1
+    fi
+    do_log "INFO trufflehog: listed $listed, scanned ${#targets[@]}, absent $absent (a listed path not on disk: deleted in the range)"
     [[ "${#targets[@]}" -gt 0 ]] || { do_log "INFO trufflehog: none of the listed files exist -- nothing to scan"; rm -f "$exclude" "$out"; return 0; }
   fi
   local batch="${SEC_TRUFFLEHOG_BATCH:-1000}" i
   [[ "$batch" =~ ^[1-9][0-9]*$ ]] || batch=1000
   do_log "INFO trufflehog filesystem --only-verified on ${#targets[@]} target(s) under $root"
-  for ((i = 0; i < ${#targets[@]}; i += batch)); do
-    SEC_TRUFFLEHOG_PHASE=scan "$bin" filesystem "${targets[@]:i:batch}" --only-verified --no-update \
-      --exclude-paths="$exclude" --json >>"$out" 2>/dev/null || true
-  done
+  local bad=0
+  _sec_trufflehog_scan_batches "$bin" "$exclude" "$out" "$batch" "${targets[@]}" || bad=1
   n=$(_sec_trufflehog_count <"$out")
   rm -f "$exclude"
-  if [[ "${n:-0}" -eq 0 ]]; then
+  if [[ "${n:-0}" -eq 0 && "$bad" -eq 0 ]]; then
     do_log "INFO trufflehog: no verified (live) secrets"
     rm -f "$out"
     return 0
+  fi
+  if [[ "${n:-0}" -eq 0 ]]; then
+    do_log "FATAL trufflehog: a batch failed -- the scan proved nothing for its files"
+    rm -f "$out"
+    return 1
   fi
   do_log "FATAL trufflehog: $n VERIFIED (live) secret(s) -- detector/file only, secret redacted:"
   python3 -c 'import sys,json

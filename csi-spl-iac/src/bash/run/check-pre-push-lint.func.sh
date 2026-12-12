@@ -285,7 +285,8 @@ _ppl_repro() {  # <scanner>
     lint-actionlint) var=SEC_ACTIONLINT_FILES act=do_sec_actionlint ;;
     lint-hadolint)   var=SEC_HADOLINT_FILES act=do_sec_hadolint ;;
     lint-eslint)     var=SEC_ESLINT_FILES act=do_sec_eslint ;;
-    lint-trufflehog) var=SEC_TRUFFLEHOG_FILES act=do_sec_trufflehog ;;
+    lint-trufflehog)  # the list via /dev/fd (printf is a builtin): no E2BIG on the full list
+      echo "cd csi-spl-iac && SEC_TRUFFLEHOG_FILES_FROM=<(printf '%s\\n' $(printf '%s\n' "$sel" | paste -sd' ' -)) ./run -a do_sec_trufflehog"; return 0 ;;
     lint-semgrep)    var=SEC_SEMGREP_DIRS act=do_sec_semgrep ;;
     lint-gomod)      echo "cd csi-spl-api/src/go/spool-hub-api && go mod tidy -diff"; return 0 ;;
     lint-checkov)    act=do_sec_checkov ;; lint-gosec) act=do_sec_gosec ;;
@@ -449,11 +450,10 @@ _ppl_run_one() {  # <scanner> <tree>
     lint-trufflehog)
       # The list goes through a file: full mode's whole-tree list in one env
       # var is over the 128 KB cap of an env string, and every exec then fails
-      # with E2BIG ("Argument list too long") before the scanner starts.
-      local tlist; tlist="$(mktemp)" || return 1
-      printf '%s\n' "$files" >"$tlist"
-      SEC_TRUFFLEHOG_ROOT="$tree" SEC_TRUFFLEHOG_FILES_FROM="$tlist" do_sec_trufflehog || rc=$?
-      rm -f "$tlist" ;;
+      # with E2BIG ("Argument list too long") before the scanner starts. A
+      # process substitution (/dev/fd/N), not a temp file: a killed run leaves
+      # nothing behind in TMPDIR.
+      SEC_TRUFFLEHOG_ROOT="$tree" SEC_TRUFFLEHOG_FILES_FROM=<(printf '%s\n' "$files") do_sec_trufflehog || rc=$? ;;
     lint-mdlinks)
       local -a mds=(); mapfile -t mds <<<"$files"
       ( cd "$tree" && python3 "$(_ppl_scripts)/md-rel-links.py" "${mds[@]}" ) || rc=$? ;;

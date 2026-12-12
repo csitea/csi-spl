@@ -979,7 +979,7 @@ ROTATE_HANDOFF="$1/handoff.md" ROTATE_ACK_TIMEOUT=900 PROJ_PATH="$PROJ_PATH"
 echo "# Task brief of c-951" >"$SPOOL_ROOT/c-951/lifetime/brief.md"
 spl_lane_rotate_seed c-951 "$1/seed.md"
 if [ "$2" = quit ]; then ml_model_stub; ROTATE_SPAWN="$ML/bin/spawn-model"; else ROTATE_SPAWN="$ML/bin/spawn-dry"; fi
-spl_rotate_spawn c-951 "$1/seed.md"; echo "rc=$?"
+spl_rotate_spawn c-951 "$1/seed.md"; echo "rc=$?"; echo "err=$ROTATE_ERR"
 EOF5
 chmod +x "$T/bin/l5"
 L5="$T/l5"; rm -rf "$L5"
@@ -989,13 +989,13 @@ check "37a. rotated: the launch carries --model 'opus' once (by_kind.tests, from
 check "37a. ...through the respawn's record, SPAWN_REUSE_ID=1, SPAWN_START_CHECK=0" 'grep -q "^PLAN category .*work_kind tests <- .*c-951/lifetime/category.json (respawn, record kept)" "$L5/ml/spawn.out" && ! grep -q "Kind:" "$L5/seed.md"'
 rm -rf "$L5"
 L5_TESTS_MODEL=retired-x PROJ_PATH="$PROJ_ROOT" "$T/bin/l5" "$L5" dry >"$T/l5.out" 2>&1
-check "37b. a model outside the live list: the rotated launch goes without --model" '[ "$(grep -c "^PLAN launch" "$L5/ml/spawn.out")" = 1 ] && ! grep "^PLAN launch" "$L5/ml/spawn.out" | grep -- --model >/dev/null'
-check "37b. ...with L4's WARN, once" '[ "$(grep -c "WARN model retired-x refused by claude, started on the CLI default (not in its live list)" "$L5/ml/spawn.out")" = 1 ]'
+check "37b. a model outside the live list: the rotation is refused, no launch at all (spec 184 section 11)" '[ "$(grep -c "^PLAN launch" "$L5/ml/spawn.out")" = 0 ] && grep -qx "rc=1" "$T/l5.out"'
+check "37b. ...spawn-window names the refusal, once" '[ "$(grep -c "claude model refused: wanted retired-x, its live list offers: opus sonnet. The start is refused, not run on the CLI default" "$L5/ml/spawn.out")" = 1 ]'
 rm -rf "$L5"
 PROJ_PATH="$PROJ_ROOT" "$T/bin/l5" "$L5" quit >"$T/l5.out" 2>&1
-W5="WARN model opus refused by claude, started on the CLI default (the CLI quit at start)"
-check "37c. the CLI quit with the model: ONE more start, on the CLI default, both respawns" '[ "$(paste -sd"|" "$L5/ml/launches")" = "opus 1|cli-default 1" ]'
-check "37c. ...one WARN in rotate.log output and one in the lane journal" '[ "$(grep -cF "$W5" "$T/l5.out")" = 1 ] && [ "$(grep -cF "$W5" "$L5/ml/spool/c-951/lifetime/journal.log")" = 1 ]'
+W5="claude model refused: wanted opus, the CLI quit at start with it on its line. The rotation is refused, not run on the CLI default (owner 5d24fb2f, SPL-7759)"
+check "37c. the CLI quit with the model: refused, ONE start and no respawn on the CLI default" '[ "$(paste -sd"|" "$L5/ml/launches")" = "opus 1" ] && grep -qx "rc=1" "$T/l5.out"'
+check "37c. ...the reason is ROTATE_ERR (the FAIL row) and one line in the lane journal" 'grep -qxF "err=$W5" "$T/l5.out" && [ "$(grep -cF "$W5" "$L5/ml/spool/c-951/lifetime/journal.log")" = 1 ]'
 rm -rf "$L5"
 L5_CNF=/dev/null PROJ_PATH="$PROJ_ROOT" "$T/bin/l5" "$L5" quit >"$T/l5.out" 2>&1
 check "37c. CONTROL: no model on the line: one start, no WARN, no journal" '[ "$(paste -sd"|" "$L5/ml/launches")" = "cli-default 1" ] && ! grep -q "WARN model" "$T/l5.out" && [ ! -e "$L5/ml/spool/c-951/lifetime/journal.log" ]'

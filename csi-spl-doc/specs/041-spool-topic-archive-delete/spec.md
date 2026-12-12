@@ -1,6 +1,6 @@
 # Feature Specification: Archive and Delete a Topic
 
-**Feature ID**: `041-spool-topic-archive-delete` · **Milestone**: M3 · **Status**: Implemented (live dev + prd, `tasks.md` T001–T011); §3.5 (SPL-986) `tasks.md` T012–T016; §7 (SPL-5520) the daily archive suggestion, default off
+**Feature ID**: `041-spool-topic-archive-delete` · **Milestone**: M3 · **Status**: Implemented (live dev + prd, `tasks.md` T001–T011); §3.5 (SPL-986) `tasks.md` T012–T016; §3.1 card past retention (SPL-7775) `tasks.md` T017; §7 (SPL-5520) the daily archive suggestion, default off
 **Created**: 2026-09-26 · **Lane**: TOPIC-ARCHIVE (hub + DB + browser) · **Issue**: SPL-983 (epic 51, spec 033)
 **Authority**: this file for the rule; `contracts/topic-archive-v1.md` for the wire; `tasks.md` for what is built and where.
 
@@ -68,17 +68,42 @@ Two additions the same evening (relayed by CLE-001):
   Gmail glyph) opens `/archive`: every archived card of the tenant the viewer may read,
   newest archived first, each with **Unarchive**. There is no **Delete** here: the owner's
   order above refuses it on an archived topic, so a person unarchives first (SPL-4993).
-- **A card past retention cannot be archived** (SPL-7367, measured on prd t1
-  2026-12-06). The flag lives on the card row, so a topic whose card has expired
-  (7 days) answers `404 not_found` to the browser and to a box (`do_spl_topic_archive`),
-  even while later replies still list it; it leaves the lists when those replies expire.
-  The 9 #alerts topics the owner asked on 11-28 to archive, tried from desks on 12-05,
-  were refused this way: 3 had only replies left (no `is_parent = 1` row), 6 had no
-  row left at all. Desk membership was not the cause: the box route answers
-  `not_found` when `TaskCard` finds no live card (`hub/box_archive.go`, the first
-  `not_found`), before its read door is asked, and 2 siblings of the same batch were
-  archived on 11-28 while their cards were live (the dispatch holder's record).
-  Archiving a topic with no card is a rule change this spec does not make.
+- **A card past retention: the topic is archived on its anchor** (SPL-7775; it was
+  refused before, SPL-7367). The flag lives on a row, and a card past its 7 days is
+  gone from every read, while later replies still list the topic. c-033's walk of
+  csitea on prd (2026-12-11) found 65 of 66 finished topics refused this way. Now,
+  when the task has no `is_parent = 1` row in retention, its **anchor** stands for the
+  card: its earliest row in retention, no loop row (`store.TaskAnchor`,
+  `CardState.Anchor`). A stamp on the anchor hides the topic as a stamp on the card
+  does (the lists hide a task with any archived row).
+  - A box archives and unarchives it by task id (`do_spl_topic_archive`,
+    `hub/box_archive.go` `boxTopicCard`), behind the same read door (the box sent, is
+    addressed or was delivered the anchor, or seats a member of its channel) and the
+    same setting, except that **starter** refuses an anchor: the starter's card is
+    gone, and the anchor's sender only replied.
+  - The browser archives, unarchives and sizes it on the anchor's msg_id
+    (`PUT` / `DELETE /v1/messages/{anchor}/archive`); the author rule reads no author,
+    so under starter only the tenant owner or an admin may. A **delete** still needs
+    the card (`409 not_a_card`); a later reply is no anchor (`409 not_a_card`).
+  - **Unarchive clears every archived row of the task** (and the row whose msg_id is
+    the task, and their mirrors: `SetTopicArchived`), so a card archived before it
+    expired, still in the table until the sweep, no longer hides the topic.
+  - The WUI needs no change: a topic row asks the hub about the topic's oldest message
+    in retention first (`utils/topic-archive.mjs` `rowCardCandidates`), which is the
+    anchor when the card is gone, and the Archive view lists the anchor with its
+    Unarchive. Proven on the hub routes (`hub/topic_archive_card_gone_test.go`), not
+    yet in a browser.
+- **The head says what the lists hide** (SPL-7775, rdb 0373). `topic_heads.card_archived`
+  probed only the row whose msg_id is the task id, the shape of a browser-opened
+  topic; a box-opened topic's card has its own msg_id, so its archive raised
+  `archived_rows` and left `card_archived` false. A reader of the flag alone (the
+  zombie list of section 7, the channel loop's open topics, a count) took it as open:
+  287 csitea heads read open where the WUI listed 63 (c-033's numbers). Now
+  `card_archived` = the card probe OR `archived_rows > 0`; the lobby, whose archived
+  rows are archived lobby cards, is listed by the hub whatever its flags
+  (`store/view_topics_head.go` `headArchived`). 0373 rebuilds every head whose flag
+  differs. Test: `TestTopicHeadOpenCountIsListed` (the heads not `card_archived` are
+  the listed topics).
 - **Restored** by **Unarchive** (the card menu in the Archive view, or the row button),
   which clears both columns.
 
@@ -185,6 +210,7 @@ transaction, after the set is walked in the same transaction (§2).
 | FR-TA-011 | WUI: a topic row of the left-rail Topics section, of Flow and of the Topics home offers the card menu's Archive and Delete by right-click and by its ⋯ button, once the hub's `GET …/topic` said the caller may (§3.5) | Implemented — `tasks.md` T012 |
 | FR-TA-012 | WUI: an archived / deleted topic leaves those lists at once and on the `topic_archived` / `topic_deleted` frames | Implemented — `tasks.md` T012 |
 | FR-TA-013 | no new strings, no hub change: the entries, words, icons, dialog and endpoints are SPL-983's | Implemented — `tasks.md` T012 |
+| FR-TA-015 | a topic whose card is past retention archives and unarchives on its anchor, from a box by task id and from the browser on the anchor's msg_id, under the same read door and setting (starter: owner / admin only); its unarchive clears every archived row of the task; `topic_heads.card_archived` is true for every topic the lists hide (SPL-7775, rdb 0373) | Implemented — `tasks.md` T017 |
 | FR-TA-014 | a person's input to an archived topic is refused by the hub (`topic_archived`); the WUI draws no composer on it and a short line instead; an agent still posts; Unarchive lifts it (SPL-4954) | Implemented — `tasks.md` T016 |
 
 ## 6. Success criteria

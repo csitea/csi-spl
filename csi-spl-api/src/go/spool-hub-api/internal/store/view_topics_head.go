@@ -320,11 +320,13 @@ func (b *topicsSQL) shape() headShape {
 
 // headArchived is the archived hide on the head (spec 2): the card rule and
 // any archived row outside the lobby, expired or not, as
-// archivedTopicHideSQL reads it from messages. The channel walk reads the
-// head by its primary key (claude-2 F10).
+// archivedTopicHideSQL reads it from messages. The lobby is kept whatever
+// its flags: since rdb 0373 card_archived also counts archived rows, and
+// an archived lobby card hides only its own thread (SPL-7775). The channel
+// walk reads the head by its primary key (claude-2 F10).
 func (b *topicsSQL) headArchived(sh headShape, lobby string) string {
 	keep := func(a string) string {
-		return "NOT " + a + ".card_archived AND (" + a + ".archived_rows = 0 OR " + a + ".task_id::text = " + lobby + ")"
+		return "(" + a + ".task_id::text = " + lobby + " OR (NOT " + a + ".card_archived AND " + a + ".archived_rows = 0))"
 	}
 	if sh.from == "topic_heads" {
 		return " AND " + keep("l")

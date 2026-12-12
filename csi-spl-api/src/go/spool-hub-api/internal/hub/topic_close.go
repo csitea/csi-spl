@@ -79,7 +79,7 @@ func (s *Server) topicClose(w http.ResponseWriter, r *http.Request, act string) 
 		writeErr(w, http.StatusInternalServerError, "internal", "free-up request not stored; the topic is not archived")
 		return
 	}
-	st, err := s.archiveCard(ctx, q.t.ID, q.card, q.from, q.task, true)
+	st, err := s.archiveCard(ctx, q.t.ID, q.card, q.from, q.task, true, false)
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("task", q.task).Msg("topic close: archive")
 		writeErr(w, http.StatusInternalServerError, "internal", "agents freed, but the topic is not archived")

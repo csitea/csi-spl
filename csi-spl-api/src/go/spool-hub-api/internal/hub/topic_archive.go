@@ -59,6 +59,7 @@ type topicCard struct {
 	m          store.EditableMessage
 	st         store.CardState
 	ownTask    string // the card's task, or "" for a lobby card (store.TopicArchive)
+	anchor     bool   // m stands for a topic whose card is past retention (SPL-7775)
 	may        bool   // author, tenant owner or admin (spec §3.3)
 	mayArchive bool   // archive per tenants.topic_archive_policy (CLE-77819)
 }
@@ -69,7 +70,7 @@ func (s *Server) resolveCard(w http.ResponseWriter, r *http.Request, need cardCa
 	var c topicCard
 	hum, ok := s.cardCaller(w, r, need, &c)
 	ok = ok && s.cardLookup(w, r, &c) && s.messageDoor(w, r, c.t.ID, c.m) &&
-		s.cardOpening(w, &c) && s.cardAllowed(w, r, need, hum, &c)
+		s.cardOpening(w, need, &c) && s.cardAllowed(w, r, need, hum, &c)
 	return c, ok
 }
 
@@ -125,10 +126,13 @@ func (s *Server) cardLookup(w http.ResponseWriter, r *http.Request, c *topicCard
 }
 
 // cardOpening holds the message to a topic's opening card (not_a_card) that
-// is no issue's discussion (issue_topic), and sets c.ownTask.
-func (s *Server) cardOpening(w http.ResponseWriter, c *topicCard) bool {
+// is no issue's discussion (issue_topic), and sets c.ownTask. A topic whose
+// card is past retention is archived, unarchived and sized on its anchor
+// (SPL-7775, store.CardState.Anchor); a delete still needs the card.
+func (s *Server) cardOpening(w http.ResponseWriter, need cardCap, c *topicCard) bool {
 	lobby := s.o.LobbyTaskID != "" && c.m.TaskID == s.o.LobbyTaskID
-	if c.st.IsParent != 1 || (!lobby && !c.st.FirstOfTask) {
+	c.anchor = c.st.Anchor && !lobby && need != capDelete
+	if !c.anchor && (c.st.IsParent != 1 || (!lobby && !c.st.FirstOfTask)) {
 		writeErr(w, http.StatusConflict, "not_a_card", "only a topic's opening card can be archived or deleted")
 		return false
 	}
@@ -145,7 +149,11 @@ func (s *Server) cardOpening(w http.ResponseWriter, c *topicCard) bool {
 // cardAllowed is the capability gate: c.may and c.mayArchive, then the 403
 // the need asks for.
 func (s *Server) cardAllowed(w http.ResponseWriter, r *http.Request, need cardCap, hum string, c *topicCard) bool {
-	c.may = s.mayChangeTopic(r.Context(), c.t.ID, hum, c.from, c.m.FromID)
+	author := c.m.FromID
+	if c.anchor { // the starter's card is gone: the tenant owner or an admin only
+		author = ""
+	}
+	c.may = s.mayChangeTopic(r.Context(), c.t.ID, hum, c.from, author)
 	// Archive follows the workspace "Who can archive topics" setting
 	// (CLE-77819); delete keeps the narrower c.may rule.
 	c.mayArchive = s.mayArchiveByPolicy(r.Context(), c.t.ID, hum, s.archivePolicy(c.t), c.may)
@@ -201,7 +209,7 @@ func (s *Server) handleArchiveTopic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	archive := r.Method == http.MethodPut
-	st, err := s.archiveCard(r.Context(), c.t.ID, c.m, c.from, c.ownTask, archive)
+	st, err := s.archiveCard(r.Context(), c.t.ID, c.m, c.from, c.ownTask, archive, c.anchor)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, http.StatusNotFound, "not_found", "no such message")
@@ -218,13 +226,14 @@ func (s *Server) handleArchiveTopic(w http.ResponseWriter, r *http.Request) {
 // runs what follows an archive: the pause lifted first (spec 179 7.2), the
 // topic's loops paused, the frame, the flow counts and the linked issues
 // (SPL-5284). The archive route and Close / Discard (topic_close.go) share
-// it. A store error has changed nothing after the pause.
-func (s *Server) archiveCard(ctx context.Context, tenant string, m store.EditableMessage, from, ownTask string, archive bool) (store.CardState, error) {
+// it. A store error has changed nothing after the pause. anchor: m is the
+// anchor of ownTask, whose card is past retention (SPL-7775, storeArchive).
+func (s *Server) archiveCard(ctx context.Context, tenant string, m store.EditableMessage, from, ownTask string, archive, anchor bool) (store.CardState, error) {
 	if archive && ownTask != "" {
 		s.pauseBeforeArchive(ctx, tenant, m, from) // spec 179 7.2, topic_pause.go
 	}
 	now := s.o.Now().UTC().Truncate(time.Second)
-	st, err := s.o.Store.SetArchived(ctx, tenant, m.MsgID, from, now, archive)
+	st, err := s.storeArchive(ctx, tenant, anchorTask(anchor, ownTask), m.MsgID, from, now, archive)
 	if err != nil {
 		return st, err
 	}

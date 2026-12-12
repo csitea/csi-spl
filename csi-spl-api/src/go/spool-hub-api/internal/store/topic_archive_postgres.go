@@ -21,7 +21,7 @@ func (s *Postgres) CardState(ctx context.Context, tenant, msgID string, now time
 	var at *time.Time
 	var by *string
 	err := s.queryRowTenant(ctx, tenant, cardStateSQL, []any{tenant, msgID, optTime(now)},
-		&c.MsgID, &c.TaskID, &c.IsParent, &at, &by, &c.FirstOfTask, &c.IssueTopic)
+		&c.MsgID, &c.TaskID, &c.IsParent, &at, &by, &c.FirstOfTask, &c.IssueTopic, &c.Anchor)
 	if err = cardStateDone(err, at, by, &c); err != nil {
 		return CardState{}, err
 	}
@@ -29,11 +29,16 @@ func (s *Postgres) CardState(ctx context.Context, tenant, msgID string, now time
 }
 
 // cardStateSQL reads one CardState ($1 tenant, $2 msg id, $3 now or NULL,
-// which skips the retention check: a state read right after a write).
+// which skips the retention check: a state read right after a write, and
+// answers Anchor false). Anchor is TaskAnchor's rule on this row (SPL-7775).
 const cardStateSQL = `SELECT m.msg_id::text, m.task_id::text, m.is_parent, m.archived_at, m.archived_by,
 			NOT EXISTS (SELECT 1 FROM messages e WHERE e.tenant_id = m.tenant_id AND e.task_id = m.task_id
 				AND e.is_parent = 1 AND (e.received_at, e.msg_id) < (m.received_at, m.msg_id)),
-			EXISTS (SELECT 1 FROM issues i WHERE i.tenant_id = m.tenant_id AND i.task_id = m.task_id)
+			EXISTS (SELECT 1 FROM issues i WHERE i.tenant_id = m.tenant_id AND i.task_id = m.task_id),
+			$3::timestamptz IS NOT NULL AND m.loop_id IS NULL
+				AND NOT EXISTS (SELECT 1 FROM messages e WHERE e.tenant_id = m.tenant_id AND e.task_id = m.task_id
+					AND e.expires_at > $3 AND (e.is_parent = 1
+						OR (e.loop_id IS NULL AND (e.received_at, e.msg_id) < (m.received_at, m.msg_id))))
 		FROM messages m
 		WHERE m.tenant_id = $1 AND m.msg_id = $2 AND ($3::timestamptz IS NULL OR m.expires_at > $3)`
 
@@ -43,7 +48,7 @@ func scanCard(ctx context.Context, tx pgx.Tx, tenant, msgID string, now time.Tim
 	var at *time.Time
 	var by *string
 	err := tx.QueryRow(ctx, cardStateSQL, tenant, msgID, optTime(now)).
-		Scan(&c.MsgID, &c.TaskID, &c.IsParent, &at, &by, &c.FirstOfTask, &c.IssueTopic)
+		Scan(&c.MsgID, &c.TaskID, &c.IsParent, &at, &by, &c.FirstOfTask, &c.IssueTopic, &c.Anchor)
 	return cardStateDone(err, at, by, c)
 }
 

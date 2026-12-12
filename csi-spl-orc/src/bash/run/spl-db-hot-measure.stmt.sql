@@ -355,12 +355,12 @@ WITH RECURSIVE pm AS (SELECT u.ch, u.at, u.id FROM unnest($3::text[], $4::timest
 		SELECT h.channel, count(*)::int FROM h
 		WHERE h.expires_at > $2 AND ($6::text IS NULL OR h.from_id IS DISTINCT FROM $6)
 		GROUP BY h.channel
--- @@stmt walk_all_head sha256=a8ab8d09b9529c3722bb7f51e922ff07fbf376c795ff860f3555a7166cda1bd6 scope=head exec=:'t',now(),:'r',:'pub',:'mine',:'lobby',51
+-- @@stmt walk_all_head sha256=2695e5d7dbb041c9e8d21dc75b5d09b15efd23d979d0bfa2e2594bebae56d3fd scope=head exec=:'t',now(),:'r',:'pub',:'mine',:'lobby',51
 -- @@scope SELECT set_config('app.tenant_id', $1, true), set_config('jit', 'off', true), set_config('plan_cache_mode', 'force_custom_plan', true), set_config('enable_bitmapscan', 'on', true), set_config('enable_sort', 'on', true)
 WITH w (task_id, received_at) AS (
 			SELECT l.task_id, l.k FROM (
 				SELECT l.task_id, l.last_at AS k FROM topic_heads l
-				WHERE l.tenant_id = $1 AND l.valid_until > $2 AND EXISTS (SELECT 1 FROM topic_head_parts d WHERE d.tenant_id = $1 AND d.task_id = l.task_id AND (d.channel = ANY($4::text[]) OR d.channel = ANY($5::text[]) OR (d.channel IS NULL AND (d.dm_a = $3 OR d.dm_b = $3)))) AND NOT l.card_archived AND (l.archived_rows = 0 OR l.task_id::text = $6)
+				WHERE l.tenant_id = $1 AND l.valid_until > $2 AND EXISTS (SELECT 1 FROM topic_head_parts d WHERE d.tenant_id = $1 AND d.task_id = l.task_id AND (d.channel = ANY($4::text[]) OR d.channel = ANY($5::text[]) OR (d.channel IS NULL AND (d.dm_a = $3 OR d.dm_b = $3)))) AND (l.task_id::text = $6 OR (NOT l.card_archived AND l.archived_rows = 0))
 				ORDER BY l.last_at DESC, l.task_id DESC OFFSET 0
 			) l
 			WHERE true AND (SELECT f.parent_task_id IS NULL FROM messages f WHERE f.tenant_id = $1 AND f.expires_at > $2 AND f.loop_id IS NULL AND f.task_id = l.task_id ORDER BY f.received_at, f.msg_id::text LIMIT 1) AND (SELECT true FROM issues i WHERE i.tenant_id = $1 AND i.task_id = l.task_id LIMIT 1) IS NULL
@@ -390,12 +390,12 @@ WITH w (task_id, received_at) AS (
 			ORDER BY m.received_at, m.msg_id::text LIMIT 1
 		) f ON true
 		ORDER BY w.received_at DESC, w.task_id::text DESC
--- @@stmt walk_dm_head sha256=3a1d25e231ece21f34c421456f13b2a5c20d1e597e57f5f76399d5c6aff21d91 scope=head exec=:'t',now(),:'r',:'pub',:'mine',:'lobby',51
+-- @@stmt walk_dm_head sha256=c3ba133085a50d8d9f34487b3beef890656443a4b8e6058a4523c7e1afd16e45 scope=head exec=:'t',now(),:'r',:'pub',:'mine',:'lobby',51
 -- @@scope SELECT set_config('app.tenant_id', $1, true), set_config('jit', 'off', true), set_config('plan_cache_mode', 'force_custom_plan', true), set_config('enable_bitmapscan', 'on', true), set_config('enable_sort', 'on', true)
 WITH w (task_id, received_at) AS (
 			SELECT l.task_id, l.k FROM (
 				SELECT l.task_id, l.dm_last_at AS k FROM topic_heads l
-				WHERE l.tenant_id = $1 AND l.dm_last_at IS NOT NULL AND l.valid_until > $2 AND EXISTS (SELECT 1 FROM topic_head_parts d WHERE d.tenant_id = $1 AND d.task_id = l.task_id AND ((d.channel IS NULL AND (d.dm_a = $3 OR d.dm_b = $3)))) AND NOT l.card_archived AND (l.archived_rows = 0 OR l.task_id::text = $6)
+				WHERE l.tenant_id = $1 AND l.dm_last_at IS NOT NULL AND l.valid_until > $2 AND EXISTS (SELECT 1 FROM topic_head_parts d WHERE d.tenant_id = $1 AND d.task_id = l.task_id AND ((d.channel IS NULL AND (d.dm_a = $3 OR d.dm_b = $3)))) AND (l.task_id::text = $6 OR (NOT l.card_archived AND l.archived_rows = 0))
 				ORDER BY l.dm_last_at DESC, l.task_id DESC OFFSET 0
 			) l
 			WHERE true AND (SELECT f.parent_task_id IS NULL FROM messages f WHERE f.tenant_id = $1 AND f.expires_at > $2 AND f.loop_id IS NULL AND f.channel IS NULL AND f.task_id = l.task_id ORDER BY f.received_at, f.msg_id::text LIMIT 1) AND (SELECT true FROM issues i WHERE i.tenant_id = $1 AND i.task_id = l.task_id LIMIT 1) IS NULL
@@ -425,12 +425,12 @@ WITH w (task_id, received_at) AS (
 			ORDER BY m.received_at, m.msg_id::text LIMIT 1
 		) f ON true
 		ORDER BY w.received_at DESC, w.task_id::text DESC
--- @@stmt walk_dm_head_worst sha256=3a1d25e231ece21f34c421456f13b2a5c20d1e597e57f5f76399d5c6aff21d91 scope=head exec=:'t',now(),:'w',:'pub',:'wmine',:'lobby',51
+-- @@stmt walk_dm_head_worst sha256=c3ba133085a50d8d9f34487b3beef890656443a4b8e6058a4523c7e1afd16e45 scope=head exec=:'t',now(),:'w',:'pub',:'wmine',:'lobby',51
 -- @@scope SELECT set_config('app.tenant_id', $1, true), set_config('jit', 'off', true), set_config('plan_cache_mode', 'force_custom_plan', true), set_config('enable_bitmapscan', 'on', true), set_config('enable_sort', 'on', true)
 WITH w (task_id, received_at) AS (
 			SELECT l.task_id, l.k FROM (
 				SELECT l.task_id, l.dm_last_at AS k FROM topic_heads l
-				WHERE l.tenant_id = $1 AND l.dm_last_at IS NOT NULL AND l.valid_until > $2 AND EXISTS (SELECT 1 FROM topic_head_parts d WHERE d.tenant_id = $1 AND d.task_id = l.task_id AND ((d.channel IS NULL AND (d.dm_a = $3 OR d.dm_b = $3)))) AND NOT l.card_archived AND (l.archived_rows = 0 OR l.task_id::text = $6)
+				WHERE l.tenant_id = $1 AND l.dm_last_at IS NOT NULL AND l.valid_until > $2 AND EXISTS (SELECT 1 FROM topic_head_parts d WHERE d.tenant_id = $1 AND d.task_id = l.task_id AND ((d.channel IS NULL AND (d.dm_a = $3 OR d.dm_b = $3)))) AND (l.task_id::text = $6 OR (NOT l.card_archived AND l.archived_rows = 0))
 				ORDER BY l.dm_last_at DESC, l.task_id DESC OFFSET 0
 			) l
 			WHERE true AND (SELECT f.parent_task_id IS NULL FROM messages f WHERE f.tenant_id = $1 AND f.expires_at > $2 AND f.loop_id IS NULL AND f.channel IS NULL AND f.task_id = l.task_id ORDER BY f.received_at, f.msg_id::text LIMIT 1) AND (SELECT true FROM issues i WHERE i.tenant_id = $1 AND i.task_id = l.task_id LIMIT 1) IS NULL
@@ -460,11 +460,11 @@ WITH w (task_id, received_at) AS (
 			ORDER BY m.received_at, m.msg_id::text LIMIT 1
 		) f ON true
 		ORDER BY w.received_at DESC, w.task_id::text DESC
--- @@stmt walk_parent_head sha256=897ece28ab061784ed9785893fbfdfaabc4350e04f728c8fb4704b9a42d94402 scope=head exec=:'t',now(),:'r',:'pub',:'mine','',:'parent',51
+-- @@stmt walk_parent_head sha256=09a4acdcc72f4d3b42764f169667bee7a7d50ad02c22f86635ee38ec7c347d9c scope=head exec=:'t',now(),:'r',:'pub',:'mine','',:'parent',51
 -- @@scope SELECT set_config('app.tenant_id', $1, true), set_config('jit', 'off', true), set_config('plan_cache_mode', 'force_custom_plan', true), set_config('enable_bitmapscan', 'on', true), set_config('enable_sort', 'on', true)
 WITH w (task_id, received_at) AS (
 			SELECT l.task_id, l.last_at FROM topic_heads l
-			WHERE l.tenant_id = $1 AND l.valid_until > $2 AND EXISTS (SELECT 1 FROM topic_head_parts d WHERE d.tenant_id = $1 AND d.task_id = l.task_id AND (d.channel = ANY($4::text[]) OR d.channel = ANY($5::text[]) OR (d.channel IS NULL AND (d.dm_a = $3 OR d.dm_b = $3)))) AND NOT l.card_archived AND (l.archived_rows = 0 OR l.task_id::text = $6) AND l.task_id IN (SELECT p.task_id FROM messages p WHERE p.tenant_id = $1 AND p.parent_task_id = $7::uuid) AND (SELECT f.parent_task_id IS NOT DISTINCT FROM $7::uuid FROM messages f WHERE f.tenant_id = $1 AND f.expires_at > $2 AND f.loop_id IS NULL AND f.task_id = l.task_id ORDER BY f.received_at, f.msg_id::text LIMIT 1)
+			WHERE l.tenant_id = $1 AND l.valid_until > $2 AND EXISTS (SELECT 1 FROM topic_head_parts d WHERE d.tenant_id = $1 AND d.task_id = l.task_id AND (d.channel = ANY($4::text[]) OR d.channel = ANY($5::text[]) OR (d.channel IS NULL AND (d.dm_a = $3 OR d.dm_b = $3)))) AND (l.task_id::text = $6 OR (NOT l.card_archived AND l.archived_rows = 0)) AND l.task_id IN (SELECT p.task_id FROM messages p WHERE p.tenant_id = $1 AND p.parent_task_id = $7::uuid) AND (SELECT f.parent_task_id IS NOT DISTINCT FROM $7::uuid FROM messages f WHERE f.tenant_id = $1 AND f.expires_at > $2 AND f.loop_id IS NULL AND f.task_id = l.task_id ORDER BY f.received_at, f.msg_id::text LIMIT 1)
 			ORDER BY l.last_at DESC, l.task_id DESC LIMIT $8
 		)
 		SELECT w.task_id::text, f.channel, f.parent, f.first_at, w.received_at, a.n, a.kinds, a.parties, f.first_msg,

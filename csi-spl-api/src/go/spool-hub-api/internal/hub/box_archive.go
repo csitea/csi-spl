@@ -73,11 +73,7 @@ func (s *Server) boxArchive(ctx context.Context, x *session, f wire.Frame) (map[
 		return nil, &issueErr{http.StatusConflict, "not_a_card", "the lobby is one task of many cards: archive a lobby card from the WUI"}
 	}
 	now := s.o.Now()
-	card, err := s.o.Store.TaskCard(ctx, x.tenant, task, now)
-	var m store.EditableMessage
-	if err == nil {
-		m, err = s.o.Store.GetEditable(ctx, x.tenant, card.MsgID, now)
-	}
+	card, m, anchor, err := s.boxTopicCard(ctx, x.tenant, task, now)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return nil, &issueErr{http.StatusNotFound, "not_found", "no such topic"}
@@ -92,14 +88,14 @@ func (s *Server) boxArchive(ctx context.Context, x *session, f wire.Frame) (map[
 	if card.IssueTopic {
 		return nil, &issueErr{http.StatusConflict, "issue_topic", "an issue's discussion is archived with its issue, not here"}
 	}
-	if !boxMayArchive(t.TopicArchivePolicy, m, x.box) {
+	if !boxMayArchive(t.TopicArchivePolicy, m, x.box) || (anchor && store.EffectiveArchivePolicy(t.TopicArchivePolicy) == store.ArchivePolicyStarter) {
 		return nil, &issueErr{http.StatusForbidden, "not_allowed", "this workspace does not let " + x.box + " archive this topic"}
 	}
 	archive := f.ArchiveOp == "archive"
 	if archive {
 		s.pauseBeforeArchive(ctx, x.tenant, m, f.As) // spec 179 7.2, topic_pause.go
 	}
-	st, err := s.o.Store.SetArchived(ctx, x.tenant, m.MsgID, f.As, now.UTC().Truncate(time.Second), archive)
+	st, err := s.storeArchive(ctx, x.tenant, anchorTask(anchor, task), m.MsgID, f.As, now.UTC().Truncate(time.Second), archive)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return nil, &issueErr{http.StatusNotFound, "not_found", "no such topic"}
@@ -116,6 +112,43 @@ func (s *Server) boxArchive(ctx context.Context, x *session, f wire.Frame) (map[
 	s.fanoutTopic(ctx, x.tenant, m, withType(topicArchivedFrame, m, out))
 	s.afterIssueFollow(ctx, x.tenant, f.As, st.Followed) // SPL-5284
 	return out, nil
+}
+
+// boxTopicCard is the row that stands for the topic: its opening card, else,
+// when the card is past retention, its anchor (SPL-7775, store.TaskAnchor;
+// anchor = true). The read door and the setting then ask about that row,
+// except that under "starter" an anchor is refused: the starter's card is
+// gone, and a replier is no starter.
+func (s *Server) boxTopicCard(ctx context.Context, tenant, task string, now time.Time) (store.TaskCard, store.EditableMessage, bool, error) {
+	anchor := false
+	card, err := s.o.Store.TaskCard(ctx, tenant, task, now)
+	if errors.Is(err, store.ErrNotFound) {
+		card, err = s.o.Store.TaskAnchor(ctx, tenant, task, now)
+		anchor = true
+	}
+	var m store.EditableMessage
+	if err == nil {
+		m, err = s.o.Store.GetEditable(ctx, tenant, card.MsgID, now)
+	}
+	return card, m, anchor, err
+}
+
+// anchorTask is storeArchive's anchorTask: task when the row is its anchor.
+func anchorTask(anchor bool, task string) string {
+	if anchor {
+		return task
+	}
+	return ""
+}
+
+// storeArchive writes the flag: on the card (anchorTask "", SetArchived),
+// or on the anchor of anchorTask, whose unarchive clears every archived row
+// of that task (SetTopicArchived, SPL-7775).
+func (s *Server) storeArchive(ctx context.Context, tenant, anchorTask, msgID, by string, at time.Time, archive bool) (store.CardState, error) {
+	if anchorTask != "" {
+		return s.o.Store.SetTopicArchived(ctx, tenant, anchorTask, msgID, by, at, archive)
+	}
+	return s.o.Store.SetArchived(ctx, tenant, msgID, by, at, archive)
 }
 
 // boxReadsCard is the tail rule on the card: this box sent it, it is

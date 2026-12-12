@@ -38,6 +38,10 @@ type CardState struct {
 	// IssueTopic: the task is an issue's discussion (rdb 0047), which
 	// keeps its own lifecycle (specs/041 §3.2).
 	IssueTopic bool
+	// Anchor: the task has no is_parent=1 row in retention, and this is its
+	// earliest row in retention (no loop row): it stands for the topic whose
+	// card is gone (SPL-7775, TaskAnchor). Only a read with a clock sets it.
+	Anchor     bool
 	ArchivedAt time.Time // zero = not archived
 	ArchivedBy string
 	// Followed is what SetArchived did to the open issues the topic links
@@ -98,6 +102,17 @@ type TopicArchive interface {
 	// and reopen on the unarchive (SPL-5284, CardState.Followed). ErrNotFound
 	// when the row is gone.
 	SetArchived(ctx context.Context, tenantID, msgID, by string, at time.Time, archived bool) (CardState, error)
+	// TaskAnchor answers the row that stands for taskID when its opening
+	// card is past retention (SPL-7775): its earliest row in retention, no
+	// loop row, while no is_parent=1 row of the task is in retention.
+	// ErrNotFound when the task has a card in retention or no row at all.
+	TaskAnchor(ctx context.Context, tenantID, taskID string, now time.Time) (TaskCard, error)
+	// SetTopicArchived archives taskID by its anchor (SetArchived on it), or
+	// unarchives it: every archived row of the task, the row whose msg_id is
+	// the task (an expired card) and their mirrors are cleared, so a card
+	// archived before it expired no longer hides the topic (SPL-7775). It
+	// answers the anchor's state; ErrNotFound when the anchor is gone.
+	SetTopicArchived(ctx context.Context, tenantID, taskID, anchor, by string, at time.Time, archived bool) (CardState, error)
 	// TopicOf walks the card's topic (see the package note) and answers it.
 	TopicOf(ctx context.Context, tenantID, msgID, ownTask string) (TopicSet, error)
 	// DeleteTopic walks the topic and deletes every row of it in ONE
@@ -176,7 +191,9 @@ func (s *Memory) CardState(_ context.Context, tenant, msgID string, now time.Tim
 	if !ok || !m.ExpiresAt.After(now) {
 		return CardState{}, ErrNotFound
 	}
-	return s.cardStateLocked(tenant, m), nil
+	c := s.cardStateLocked(tenant, m)
+	c.Anchor = s.anchorLocked(tenant, m.TaskID, now) == m
+	return c, nil
 }
 
 func (s *Memory) cardStateLocked(tenant string, m *Message) CardState {
@@ -190,6 +207,23 @@ func (s *Memory) cardStateLocked(tenant string, m *Message) CardState {
 	}
 	return CardState{MsgID: m.MsgID, TaskID: m.TaskID, IsParent: parentBit(m.IsParent), FirstOfTask: first, IssueTopic: s.iss.isTask(tenant, m.TaskID),
 		ArchivedAt: m.ArchivedAt, ArchivedBy: m.ArchivedBy}
+}
+
+// anchorLocked is TaskAnchor's row on the map rows, nil when there is none.
+func (s *Memory) anchorLocked(tenant, task string, now time.Time) *Message {
+	var first *Message
+	for k, m := range s.messages {
+		if k[0] != tenant || m.TaskID != task || !m.ExpiresAt.After(now) {
+			continue
+		}
+		if parentBit(m.IsParent) == 1 {
+			return nil
+		}
+		if m.LoopID == "" && (first == nil || newer(first.ReceivedAt, first.MsgID, m.ReceivedAt, m.MsgID)) {
+			first = m
+		}
+	}
+	return first
 }
 
 func (s *Memory) SetArchived(_ context.Context, tenant, msgID, by string, at time.Time, archived bool) (CardState, error) {

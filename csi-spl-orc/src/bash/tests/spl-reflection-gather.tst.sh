@@ -108,6 +108,9 @@
 #      Red control: master's template renders none, so a lane on it links
 #      only the backlog topic and its push fails commit-links (SPL-5826).
 #      A night with no live owner topic is one (none line
+#  17g. the reflection lane's own issue is filed on the template's Topic:
+#      line (the backlog), never on a topic of section 4 (SPL-7826); red
+#      control: master's template resolves to a section 4 topic.
 #  18. section 6 reads the zombie sweep log under SPL_VAR_APP_DIR, as the
 #      cron that writes it (r65-01): REFLECTION_ZOMBIE_LOG unset and
 #      SPL_VAR_APP_DIR=$T/v gives the summary in $T/v/zombie-topics/cron.log;
@@ -644,6 +647,24 @@ reset; rm -f "$T/archived.log"; run "$NIGHT_NOW" DRY_RUN=0 SPAWN_PLACE_ARCHIVED_
   grep -qx '(not read: 3 topic(s) whose archive state was not read (no answer, or past the cap of 1 reads): left out)' "$T/briefs/$SLUG.md" &&
   pass "17. REFLECTION_ORIGIN_MAX=1: one archive read, the newest live topic listed, the rest counted not read" ||
   fail "17. cap: '$(origin_of "$T/briefs/$SLUG.md")' reads $(gather_reads | wc -l) $(grep '^(not read' "$T/briefs/$SLUG.md")"
+# 17g (SPL-7826): the placer files the reflection lane's own issue on the
+# brief's first "topic <uuid>" (spl_lane_issue_topic): the template's Topic:
+# line, the backlog fallback, never a topic of the pasted section 4
+# ("- msg <id>, topic <uuid>, <ts>"). Red control: master's template (no
+# Topic: line) resolves to a section 4 topic, as SPL-7823 was filed on 14994187.
+cp "$T/owner-origin.tsv" "$T/owner.tsv"
+RB="$T/briefs/$SLUG.md"
+reset; run "$NIGHT_NOW" DRY_RUN=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived"
+s4="$(grep -cE '^- msg [^,]+, topic [0-9a-f-]{36}, ' "$RB" 2>/dev/null)"
+[[ $rc == 0 && "$s4" -gt 0 && "$(issue_topic_of "$RB")" == "$DISC" && "$(disc_of "$RB")" == "$DISC" ]] &&
+  pass "17g. section 4 lists $s4 owner msg(s): the reflection's issue topic is still the backlog $DISC, never a section 4 topic (SPL-7826)" ||
+  fail "17g. issue topic: rc=$rc s4=$s4 topic '$(issue_topic_of "$RB")' discussion '$(disc_of "$RB")'"
+grep -vx 'Topic: {DISCUSSION}' "$TPL" >"$T/m7826.tpl.md"
+reset; run "$NIGHT_NOW" DRY_RUN=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived" REFLECTION_TPL="$T/m7826.tpl.md"
+got="$(issue_topic_of "$RB")"
+[[ "$(wc -l <"$T/m7826.tpl.md")" -lt "$(wc -l <"$TPL")" && -n "$got" && "$got" != "$DISC" ]] && grep -qE "^- msg [^,]+, topic $got, " "$RB" &&
+  pass "17g. red control: master's template (no Topic: line) files the issue on the section 4 topic $got" ||
+  fail "17g. red control did not go red: issue topic '$got'"
 cp "$T/owner.keep" "$T/owner.tsv"
 
 # --- 18. section 6: the zombie log under SPL_VAR_APP_DIR (r65-01) -------------------

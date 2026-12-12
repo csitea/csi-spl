@@ -6,6 +6,7 @@ Class: refactor
 Kind: specs_and_docs
 Epic: SPL-2129
 Spec: csi-spl-doc/specs/166-orchestrator-daily-rhythm
+Topic: {DISCUSSION}
 Discussion: {DISCUSSION}
 
 Queued by `do_spl_reflection_gather` (spec 166 row B8, section 3.3), placement
@@ -32,9 +33,11 @@ topics. They are for the page and the rows only: name them on the page as
 links, and on a proposed row's `Topic:` and `Discussion:` lines. Your own
 issue never links them (owner HUM-10, t1 8bdf63d0 msg 8eb8b0e9, SPL-7694:
 "the reflection links only its own page, never the topics it read").
-`Discussion: {DISCUSSION}` above is only the placer's fallback: it is the
-workspace's backlog topic, and the commit-links gate refuses a commit whose
-issue links nothing else (owner HUM-10, t1 ef94396b msg 61bf7791; SPL-5829).
+`Topic:` and `Discussion: {DISCUSSION}` above are only the placer's
+fallback: the workspace's backlog topic. The placer files your issue on the
+brief's first `topic <uuid>`, so the `Topic:` line keeps it off the topics of
+section 4 below (SPL-7826). The commit-links gate refuses a commit whose issue
+links nothing else (owner HUM-10, t1 ef94396b msg 61bf7791; SPL-5829).
 
 {ORIGIN_TOPICS}
 

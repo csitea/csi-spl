@@ -952,7 +952,7 @@ source library". There was none (no graphviz, viz.js or mermaid in
   `MarkdownBlock`. Messages, the repo docs and help pages keep a ```dot
   block as code.
 - The SVG carries the class `qto-diagram` and keeps its `viewBox`, so the
-  enlarge viewer (SPL-7594, lane `c-051`) can target it. No viewer here.
+  enlarge viewer (SPL-7594, section 11) can target it.
 - Not built: **Print document** and **Export to Markdown** keep the block as
   its source text; a section code block (`attrs.src`, the section's **Code**)
   tagged `dot` stays code.
@@ -1037,3 +1037,52 @@ DOM calls, never `v-html`.
   under the pages' policy, WebAssembly is refused, and the block shows its
   source and an error.
 
+## 11. Enlarge a picture, video, diagram or code block (SPL-7594)
+
+Owner HUM-10, topic a07661cf, msg 36181bd7: a click on any picture, video,
+diagram or code block of a Qto doc "covers as much as possible the screen
+area without distorting the relations in the picture". Owner msg c844d92c:
+"we have the same feature in the blog with the carousel, clone it"; msg
+04814f80: "just make it lazy loading". Help: `csi-spl-doc/doc/help/doc-media.md`.
+
+### 11.1 What it does
+
+- A click (on a phone one tap) on a picture of the read view (a section
+  image, a picture of the text, an imported page's
+  `![..](<page>.assets/<file>)`, a media picture) or on a video's frame
+  opens the blog's viewer, `BlogLightbox.vue` (SPL-7028), with the doc's
+  pictures and videos, in page order, as its set: arrows, swipe, the arrow
+  keys, **Actual size**, Esc, the X, a click outside and Back. A video plays
+  there with its controls from the page player's time; the page player
+  pauses. A click on the bottom 48 px of a video (its control bar) stays the
+  player's (`utils/doc-zoom.ts` `VIDEO_BAR_PX`); an audio player never opens
+  the viewer.
+- A click on a diagram (`svg.qto-diagram`) or a code block's lines opens
+  `DocZoom.vue`: the diagram as large as fits with its `viewBox` ratio, the
+  code whole (the card holds a 20-line preview), wrapped, at 1.125rem. Esc,
+  the X, the backdrop and Back close it; its **Edit** opens the code's
+  editor, or for a diagram its paragraph's text.
+- Which block's whole source: the block's place among its run's
+  `.code-block` elements, looked up in that run's markdown tree drawn as
+  `MarkdownBlock` draws it (`codeBlocksOf`): an empty fence is a block, a
+  `dot` fence is a diagram, so neither shifts the index (review W2).
+- On a phone one tap on a picture, video, diagram or code block enlarges
+  it; one tap on text still reads and a double tap edits (SPL-7706).
+- Both viewers are lazy chunks (`defineAsyncComponent`), loaded on the
+  first click; neither is in `index.html`, and the home budget is unchanged.
+- Focus goes back to what was clicked when the viewer closes.
+
+### 11.2 Tests
+
+- `csi-spl-wui/tests/unit/doc-zoom.test.mjs`: the fit, `codeBlocksOf`
+  (empty fence, dot fence, a 30-line fence), the video bar.
+- `csi-spl-wui/tests/e2e/qto-doc-zoom.test.mjs` on the generated bundle:
+  picture, asset picture and video in the blog viewer (count, Next, ratio,
+  Esc, outside, Back, focus back), a click on the video bar opens nothing,
+  diagram and code in DocZoom (fit, whole source, empty fence, Edit,
+  backdrop, Back), a phone tap on a picture opens it and edits nothing.
+- `csi-spl-wui/tests/e2e/qto-dot-diagram.test.mjs`: a click or a tap on a
+  drawn diagram enlarges it; Edit, a click on its text, or a double tap on
+  its text edits.
+- `csi-spl-wui/tests/e2e/blog-lightbox.test.mjs` stays green: the blog's
+  viewer is unchanged for pictures.

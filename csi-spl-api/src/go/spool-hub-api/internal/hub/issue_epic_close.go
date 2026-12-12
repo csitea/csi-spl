@@ -157,6 +157,9 @@ func (s *Server) fileCascadeBug(ctx context.Context, tenant, actor string, epic 
 	}
 	title := fmt.Sprintf("Epic %s of %s left %d issues behind", op, epic.Key(), len(failed))
 	var b strings.Builder
+	// SPL-7794: every new issue says why it is created (owner HUM-10, csitea 50e26cfe msg 5df9edad)
+	fmt.Fprintf(&b, "Why: the %s of epic %s left issues in the wrong state, so its tree no longer says what is done; "+
+		"this bug tracks the repair.\n\n", op, epic.Key())
 	fmt.Fprintf(&b, "The %s of epic [%s](/issues?issue=%s) by %s did not complete for every issue (SPL-1643).\n\n", op, epic.Key(), epic.Key(), actor)
 	if len(keys) > 0 {
 		fmt.Fprintf(&b, "Issues: %s\n\n", strings.Join(keys, ", "))

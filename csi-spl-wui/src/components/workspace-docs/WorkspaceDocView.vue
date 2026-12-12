@@ -324,7 +324,9 @@
       </nav>
     </div>
 
-    <!-- SPL-7594: the full-screen viewer, a lazy chunk loaded on the first click -->
+    <!-- SPL-7594: the full-screen viewers, lazy chunks loaded on the first click or tap: a picture or video opens the
+         blog's (owner msg c844d92c), the doc's pictures and videos its set; a diagram or code block opens DocZoom -->
+    <BlogLightbox v-if="zoomPics" :pictures="zoomPics.pictures" :start="zoomPics.start" @close="zoomer.close" />
     <DocZoom v-if="zoomItem" :item="zoomItem" :title="title" @close="zoomer.close" @edit="zoomer.edit" />
     <input
       ref="fileEl"
@@ -427,12 +429,16 @@ const tapEdit = useTapToEdit()
 const doomed = ref<DocItem | null>(null)
 /* SPL-7594 (owner msg 36181bd7): a click on a picture, video, diagram or code block opens it full screen */
 const DocZoom = defineAsyncComponent(() => import('./DocZoom.vue'))
-const zoomer = useDocZoom()
+const BlogLightbox = defineAsyncComponent(() => import('~/components/BlogLightbox.vue'))
+const zoomer = useDocZoom(rootEl)
 const zoomItem = zoomer.item
+const zoomPics = zoomer.pics
+/* a paragraph's markdown text runs, in the order its MdRun elements stand */
+const textRuns = (id: string) => (paras.value.get(id) ?? []).flatMap((r) => (r.kind === 'text' ? [r.text] : []))
 const zoomPara = (e: MouseEvent, it: DocItem) =>
-  zoomer.click(e, it.title || props.title, (el) => ({ ...fenceOf(el, it.body), edit: () => editPara(it.id) }))
+  zoomer.click(e, it.title || props.title, (el) => fenceOf(el, textRuns(it.id)), () => editPara(it.id))
 const zoomCode = (e: MouseEvent, it: DocItem) =>
-  zoomer.click(e, it.title || props.title, () => ({ text: attr(it, 'src'), lang: attr(it, 'lang'), edit: () => editCode(it.id) }))
+  zoomer.click(e, it.title || props.title, () => ({ text: attr(it, 'src'), lang: attr(it, 'lang') }), () => editCode(it.id))
 /* the bar's one status line: an unknown anchor, a copied link */
 const status = ref('')
 let statusTimer: ReturnType<typeof setTimeout> | undefined

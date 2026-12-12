@@ -419,10 +419,13 @@ export async function mockDocTreeMediaUrl(doc: string, name: string): Promise<Mo
   return { status: 200, body: { url: m.url, expires_at: new Date(Date.now() + 300_000).toISOString() } }
 }
 
-/** an uploaded image as a data: URL ('' = none) */
+/** an uploaded image as a data: URL ('' = none). A picture the mock never stored (an imported page's
+    <page>.assets/ file) a test may answer itself through globalThis.__wsDocImageUrl(path) (test hook, SPL-7594). */
 export function mockDocTreeImageUrl(path: string): Promise<string> {
   const b = images.get(path)
-  return b ? readDataUrl(b) : Promise.resolve('')
+  if (b) return readDataUrl(b)
+  const g = globalThis as unknown as { __wsDocImageUrl?: (path: string) => string }
+  return Promise.resolve(g.__wsDocImageUrl?.(path) ?? '')
 }
 
 const SORTS: Record<string, (a: Wire, b: Wire) => number> = {

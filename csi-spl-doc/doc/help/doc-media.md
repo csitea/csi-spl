@@ -43,15 +43,28 @@ A section's **Add image** takes a picture only (PNG, JPEG, GIF or WebP).
 ## Enlarge a picture, video, diagram or code block
 
 Click a picture, a video, a diagram or a code block in a doc to see it on
-the whole screen. A picture, video or diagram is drawn as large as the
-screen allows without changing its shape. A code block keeps its lines,
-wraps long ones instead of scrolling sideways and uses a larger font; a
-long block scrolls down inside the view.
+the whole screen. On a phone, one tap does the same.
 
-- **Close**: press Esc, click the dark area around it or click the X.
+- **A picture or a video** opens in the same viewer as the blog's
+  pictures. A picture shows at its own size, or smaller to fit the screen,
+  never stretched; **Actual size** shows it 1:1. The arrows (or a swipe,
+  or the arrow keys) go to the doc's previous and next picture or video. A
+  video plays there with its own controls, from where it was. A click on
+  the video's control bar in the doc plays, pauses or seeks it there
+  instead.
+- **A diagram** is drawn as large as the screen allows without changing
+  its shape.
+- **A code block** keeps its lines, wraps long ones instead of scrolling
+  sideways and uses a larger font; a long block scrolls down inside the
+  view.
+
+- **Close**: press Esc, go Back, click the dark area around it or click
+  the X.
 - **Edit a code block**: click **Edit the code block** in the enlarged
   view, or press Enter on the block. A click on the block's top bar (its
   language) also opens its editor.
+- **Edit a diagram**: click **Edit the text** in the enlarged view, or
+  click (on a phone double tap) the text beside it.
 - To edit the text around a picture, click the text, not the picture.
 
 ## Who can open the files

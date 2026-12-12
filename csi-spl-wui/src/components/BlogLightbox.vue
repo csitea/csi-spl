@@ -3,7 +3,10 @@
        it here, at its own size. A modal <dialog>: the browser keeps the focus
        inside and Esc fires `cancel`. Never upscaled: a picture smaller than
        the screen shows at its natural size; a bigger one fits the screen
-       until "Actual size" shows it 1:1 in a scrolling stage. -->
+       until "Actual size" shows it 1:1 in a scrolling stage.
+       SPL-7594: a Qto doc opens it too, for its pictures and videos (owner
+       msg c844d92c: "clone it"); a video plays here with its own controls,
+       from where the page's player was. -->
   <dialog
     ref="dlg"
     class="lb"
@@ -16,7 +19,19 @@
     @touchend="onTouchEnd"
   >
     <div class="lb__stage" :class="{ 'is-actual': actual }" data-test="blog-lightbox-stage">
+      <video
+        v-if="current.video"
+        :key="'v' + index"
+        class="lb__img"
+        :src="current.src"
+        :aria-label="current.alt || undefined"
+        controls
+        playsinline
+        data-test="blog-lightbox-video"
+        @loadedmetadata="onVideoMeta"
+      />
       <img
+        v-else
         :key="current.src"
         class="lb__img"
         :src="current.src"
@@ -46,6 +61,7 @@
         @click="step(1)"
       ><span aria-hidden="true">&rarr;</span></button>
       <button
+        v-if="!current.video"
         type="button"
         class="lb__btn lb__btn--text"
         :aria-pressed="actual"
@@ -68,7 +84,8 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { nextIndex, swipeStep } from '~/utils/blog-lightbox.mjs'
 
-export interface LightboxPicture { src: string, alt: string }
+/* a Qto doc's video (SPL-7594) plays from `time`, where the page's player was */
+export interface LightboxPicture { src: string, alt: string, video?: boolean, time?: number }
 
 const props = defineProps<{ pictures: LightboxPicture[], start: number }>()
 const emit = defineEmits<{ close: [] }>()
@@ -112,8 +129,15 @@ function onKey(e: KeyboardEvent) {
   e.preventDefault()
   step(e.key === 'ArrowLeft' ? -1 : 1)
 }
+function onVideoMeta(e: Event) {
+  const at = current.value.time ?? 0
+  if (at > 0) (e.target as HTMLVideoElement).currentTime = at
+}
+/* a finger on a video seeks it with its own bar: no swipe to the next one */
 let touchX: number | null = null
-function onTouchStart(e: TouchEvent) { touchX = e.changedTouches[0]?.clientX ?? null }
+function onTouchStart(e: TouchEvent) {
+  touchX = (e.target as Element).closest?.('video') ? null : e.changedTouches[0]?.clientX ?? null
+}
 function onTouchEnd(e: TouchEvent) {
   const s = swipeStep(touchX, e.changedTouches[0]?.clientX ?? null)
   touchX = null

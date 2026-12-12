@@ -23,6 +23,7 @@ set -uo pipefail
 # boot_txt <key>: her line, in Bulgarian; <O> is the owner's name.
 boot_txt() {
   local o="${P_OWNER:-собственика}" t
+  # shellcheck disable=SC1111 # Bulgarian quotes „ “ in her text
   case "$1" in
     start) t="Започва инсталирането на компютъра за агентите. Отнема около 10-20 минути. Не затваряйте прозореца." ;;
     s1) t="[1/4] Проверка на компютъра..." ;;

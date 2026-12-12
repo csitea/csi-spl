@@ -1,0 +1,90 @@
+# Delivery throughput report
+
+The weekly report of every measure in
+[spec 206](../../specs/206-delivery-throughput/spec.md) section 2 (row R00):
+the "before" of each of the owner's seven changes F1..F7, and the "after"
+once a change lands. Read only: it writes nothing, never calls the hub and
+never touches prd.
+
+## 1. Run it
+
+`cd csi-spl-orc && ./run -a do_report_delivery_throughput`
+
+The window is the last 7 days by default. A fixed week:
+
+`cd csi-spl-orc && SINCE=2026-12-05 UNTIL=2026-12-12 ./run -a do_report_delivery_throughput`
+
+Run it as the box user whose gate log you want (the gate log lives in that
+user's cache). A run over this box's sources takes about 40 s.
+
+## 2. The lines
+
+| line | F | what it counts | source |
+|---|---|---|---|
+| `F1 gate runs_per_lane` | F1 | gate runs per lane: distinct (HEAD, tier, hour) per lane; the lane is `lane=` on the PART line, else `tree=` (the lane's worktree) | `DT_GATE_LOG` |
+| `F1 gate ref` | F1 | the runs per `ref=` (review, master, other; `unset` until row R01 writes it) | `DT_GATE_LOG` |
+| `F1 gate slot_wait_h` | F1 | the summed `slot-wait=` of the PART lines, in hours | `DT_GATE_LOG` |
+| `F2 review_go` | F2 | GO records (`PASS` lines) and the holds (`action=refused`) by rc | `DT_REVIEW_LOG` |
+| `F4 stage ask_placed` | F4 | ask created -> placed (the ask done with reason `placed: ...`) | `DT_ASKS` |
+| `ALL stage placed_pass` | all | placed -> the first `review: <id> <vendor> PASS <sha>` line | `DT_ASKS`, `DT_MSGS` |
+| `F2 stage pass_go` | F2 | the first PASS -> the first message whose body starts with `GO` | `DT_MSGS` |
+| `F3 stage go_landed` | F3 | the first GO -> the first closing commit on master | `DT_MSGS`, `DT_GIT_LOG` |
+| `ALL stage landed_accepted` | all | landed -> the first body starting with `ACCEPTED` | `DT_GIT_LOG`, `DT_MSGS` |
+| `ALL stage placed_landed` | all | end to end | `DT_ASKS`, `DT_GIT_LOG` |
+| `F6 seats` | F6 | keys with 2 or more distinct reviewers, and the extra seats | `DT_MSGS` |
+| `F7 issue_lines` | F7 | state-changing instructions (first word GO, SLOT, ACCEPTED, HOLD, SEND-BACK, DECLINE, STOP) with an issue line on the same key within 15 min | `DT_MSGS`, `DT_ISSUE_LINES` |
+| `F5 red` | F5 | wf 10 on master: red from a failed run's end to the next green run's end; episodes, episodes over 1 h, red hours inside the window | `DT_CI_RUNS` |
+
+A stage line reads `n=<n> median_h= p90_h= mean_h= out_of_order=<n>`
+(p90 by nearest rank).
+
+## 3. How the stages are joined
+
+- Every event is tied to an issue key (`SPL-<n>`). A message takes the keys
+  its body names; one that names more than two keys (an orch summary) is
+  left out; one that names none takes the key of its task id
+  (`dispatch-spl7780` -> `SPL-7780`). An ask reads its summary, then its
+  topic.
+- "Landed" is the committer time of a `fix|feat|perf|refactor` commit with
+  the key in its scope, or with the key in its `Closes:` trailer: the two
+  forms that close an issue. A push lands 10..30 min after that time.
+- A stage takes the key's first start event and its first end event. It is
+  counted only when both exist, the end is at or after the start, and the
+  end falls inside the window. An end before its start is counted in
+  `out_of_order`, never as a duration. `DT_LOOKBACK_DAYS` (default 14) is
+  how far before the window a start is read.
+- A message is read once per `msg_id`; a reviewer counts once per key
+  however often its line is relayed.
+
+## 4. The sources
+
+Every source can be pointed at a file, so the report also runs on an
+export from another box. A source that is missing prints
+`n/a (no source: <VAR>)`, never a zero.
+
+| variable | default | form |
+|---|---|---|
+| `DT_GATE_LOG` | `$XDG_CACHE_HOME/csi-spl/pre-push.log` | the gate's own log |
+| `DT_REVIEW_LOG` | `$SPOOL_ROOT/dispatch/automation.log` | review-go's own log |
+| `DT_MSGS` | every `$SPOOL_ROOT/*/outbox/*.json` | a dir of spool messages, or one JSON message per line |
+| `DT_ASKS` | `$SPOOL_ROOT/asks` | the asks book |
+| `DT_GIT_LOG` | `git log origin/master` | TSV: committer epoch, subject, `Closes:` values |
+| `DT_CI_RUNS` | `gh run list --workflow 10_ci-quality.yml --branch master` | the JSON of `--json updatedAt,status,conclusion` |
+| `DT_ISSUE_LINES` | none | TSV: ISO time, key, the line |
+
+## 5. Limits
+
+- One box per run: the outboxes and the gate log are this box's. A review
+  or a GO sent on the other box is missing here, so `pass_go` and the seat
+  count read low until both boxes' messages are passed in `DT_MSGS`.
+- `F7 issue_lines` has no default source: the issue line is row R15's, and
+  until it ships the measure is `n/a`.
+- `F1 gate ref` reads `unset` until row R01 adds `ref=` and `lane=` to the
+  PART line.
+- A key that went through two rounds is measured from its first start to its
+  first end; a later round does not add a second duration.
+
+Code: `csi-spl-orc/src/bash/run/report-delivery-throughput.func.sh`; test:
+`csi-spl-orc/src/bash/tests/report-delivery-throughput.tst.sh`.
+
+<!-- version: 1.0 · updated: 2026-12-12 · last-edit: 2026-12-12T18:30:00Z -->

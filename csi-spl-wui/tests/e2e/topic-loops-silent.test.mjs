@@ -24,7 +24,7 @@ import { startServer } from './lib/server.mjs'
 import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
 
 const NAV = Number(process.env.NAV_TIMEOUT ?? 90000)
-const LIVE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+const LIVE_MSG = '11111111-1111-4111-8111-111111111111'
 const CLAIMS = { hum: 'HUM-1', email: 'dev@example.com', name: 'FirstName LastName', t: 't1' }
 const TAP = 44
 
@@ -220,11 +220,30 @@ try {
   await m.waitForSelector('[data-testid=sidebar-rail]', { timeout: NAV })
   await m.evaluate(async (to) => {
     await document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router.push(to)
-  }, `/lobby?topic=${LIVE}`)
-  const ENTRY = '[data-test=topic-section] [data-testid=topic-loops-entry-btn]'
-  await m.waitForSelector(ENTRY, { timeout: 15000 })
+  }, '/lobby')
+  /* a phone opens Discussion loops… from the topic card's long-press sheet
+     (SPL-7643 removed the topic-header button), as topic-loops-phone does */
+  const CARD = `.spool-main article.msg[data-msg-id="${LIVE_MSG}"]`
+  const MENU_LOOPS = '[data-testid=msg-menu] [data-testid=msg-menu-topic-loops]'
+  await m.waitForSelector(CARD, { timeout: 15000 })
   await sleep(300)
-  await m.evaluate((sel) => document.querySelector(sel)?.click(), ENTRY)
+  const pt = await m.evaluate((sel) => {
+    const row = document.querySelector(sel)
+    row.scrollIntoView({ block: 'center' })
+    const r = row.getBoundingClientRect()
+    const meta = row.querySelector('.msg-meta')?.getBoundingClientRect()
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(meta ? meta.top + meta.height / 2 : r.top + Math.min(r.height / 2, 40)) }
+  }, CARD)
+  await m.touchscreen.touchStart(pt.x, pt.y)
+  await sleep(750)
+  await m.touchscreen.touchEnd()
+  await m.waitForSelector(MENU_LOOPS, { timeout: 6000 })
+  await sleep(400) /* the sheet's slide-up animation */
+  const mp = await m.evaluate((sel) => {
+    const r = document.querySelector(sel).getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  }, MENU_LOOPS)
+  await m.touchscreen.tap(mp.x, mp.y)
   await m.waitForSelector('[data-testid=topic-loops-add]:not([disabled])', { timeout: 8000 })
   await m.click('[data-testid=topic-loops-add]')
   await m.waitForSelector('[data-testid=topic-loops-form]', { timeout: 5000 })

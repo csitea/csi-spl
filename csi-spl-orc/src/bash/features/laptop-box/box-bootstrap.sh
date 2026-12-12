@@ -3,8 +3,8 @@
 # box-bootstrap.sh <payload> [<join token>] - the ONE line the person at a new
 # box pastes (SPL-7797, spec 058 third-box-tunnel-plan.md section 8): it needs
 # nothing installed or checked out. do_spl_box_mesh_paste prints the line:
-#   u=<raw url of this file at a pinned sha>; { curl -fsSL $u || wget -qO- $u ||
-#   echo '<no-internet line>'; } 2>/dev/null | bash -s -- <payload> <token>
+#   { u=<raw url of this file at a pinned sha>; { curl -fsSL $u || wget -qO- $u ||
+#   echo '<no-internet line>'; } 2>/dev/null | bash -s -- <payload> <token>; }
 # The payload is base64 of KEY=value lines (the values of the install line,
 # baked in by the generator) plus ".<cksum>", so a line pasted only in part is
 # refused. In order: the OS (Debian or Ubuntu, never a Mac), the payload and

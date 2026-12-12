@@ -61,16 +61,19 @@ spl_mesh_paste_payload() {
 }
 
 # spl_mesh_paste_line <sha> <payload>: the one line. A leading space keeps it
-# out of her shell history (Debian and Ubuntu set HISTCONTROL=ignoreboth). If
-# neither curl nor wget fetches the script (no internet, or the url cut), bash
-# runs the echo: one Bulgarian line instead of an English error.
+# out of her shell history (Debian and Ubuntu set HISTCONTROL=ignoreboth). The
+# outer { ...; } makes every part of the line short of the whole an unfinished
+# command: a paste cut anywhere waits at the > prompt (the message says what to
+# do there), never a silent half run such as a bare u=<cut url>. If neither
+# curl nor wget fetches the script (no internet), bash runs the echo: one
+# Bulgarian line instead of an English error.
 spl_mesh_paste_line() {
   local base u tok="${PASTE_JOIN_TOKEN:-JOIN-TOKEN-HERE}"
   base="$(spl_mesh_cnf bootstrap_url)"
   [[ "$base" =~ ^https://[A-Za-z0-9./-]+$ ]] || { do_log "FATAL env.box.mesh.bootstrap_url must be an https URL, got '$base'" >&2; return 2; }
   [[ "$tok" =~ ^[A-Za-z0-9._-]+$ ]] || { do_log "FATAL PASTE_JOIN_TOKEN has characters a join token never has" >&2; return 2; }
   u="$base/$1/csi-spl-orc/src/bash/features/laptop-box/box-bootstrap.sh"
-  printf ' u=%s; { curl -fsSL $u || wget -qO- $u || echo %s; } 2>/dev/null | bash -s -- %s %s\n' "$u" \
+  printf ' { u=%s; { curl -fsSL $u || wget -qO- $u || echo %s; } 2>/dev/null | bash -s -- %s %s; }\n' "$u" \
     "'echo ГРЕШКА: Няма интернет или командата не е поставена изцяло. Проверете Wi-Fi и поставете цялата команда отново.; exit 1'" "$2" "$tok"
 }
 
@@ -80,7 +83,7 @@ spl_mesh_paste_msg() {
 Здравейте! Моля, направете следното на компютъра. Отнема 15-20 минути.
 
 1. Отворете Терминал: натиснете клавиша с логото на Windows, напишете terminal и натиснете Enter. (На Ubuntu може и с Ctrl + Alt + T.)
-2. Копирайте цялата команда по-долу. Тя е един дълъг ред, който започва с u=https
+2. Копирайте цялата команда по-долу. Тя е един дълъг ред, който започва с { u=https
 3. Щракнете в прозореца на терминала, поставете командата с Ctrl + Shift + V (или десен бутон и Поставяне) и натиснете Enter.
 4. Когато поиска парола, напишете паролата, с която влизате в компютъра, и натиснете Enter. Докато пишете, нищо не се показва - това е нормално.
 5. Ако се появи линк, изпратете го на $1 и изчакайте той да потвърди.

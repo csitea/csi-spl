@@ -42,9 +42,9 @@ SHA="$(git -C "$APP_ROOT" rev-parse origin/master)"
 paste_msg() { SNIPPET=do_spl_box_mesh_paste in_orc MESH_CHECKOUT="$CO" APP_PATH="$APP_ROOT" PASTE_BOX_TAG=box3 "PASTE_HOURS=Mon-Fri 09:00-17:00" \
   PASTE_TENANT=t9 PASTE_MOVE_BOX=home-x PASTE_OWNER=Собственик PASTE_SHA="$SHA" "$@"; }
 paste_msg PASTE_MOVE_HOST=100.101.9.9 >"$T/msg" 2>&1; rc=$?
-LINE="$(grep '^ u=' "$T/msg")"
-[[ $rc -eq 0 ]] && [[ "$LINE" == " u=https://raw.example.com/org/repo/$SHA/csi-spl-orc/src/bash/features/laptop-box/box-bootstrap.sh; { curl -fsSL \$u || wget -qO- \$u || echo 'echo ГРЕШКА:"* ]] \
-  && [[ "$LINE" == *"} 2>/dev/null | bash -s -- "*" JOIN-TOKEN-HERE" ]] && grep -q '^1. Отворете Терминал' "$T/msg" && grep -q '^Ако нещо се обърка:' "$T/msg" \
+LINE="$(grep '^ { u=' "$T/msg")"
+[[ $rc -eq 0 ]] && [[ "$LINE" == " { u=https://raw.example.com/org/repo/$SHA/csi-spl-orc/src/bash/features/laptop-box/box-bootstrap.sh; { curl -fsSL \$u || wget -qO- \$u || echo 'echo ГРЕШКА:"* ]] \
+  && [[ "$LINE" == *"} 2>/dev/null | bash -s -- "*" JOIN-TOKEN-HERE; }" ]] && grep -q '^1. Отворете Терминал' "$T/msg" && grep -q '^Ако нещо се обърка:' "$T/msg" \
   && grep -q 'я изпратете на Собственик' "$T/msg" && pass "G1 the message: steps, the pinned line, the token slot, the help part" || fail "G1 rc=$rc $(head -c 600 "$T/msg")"
 # G2
 bad=""
@@ -53,7 +53,7 @@ paste_msg PASTE_MOVE_HOST=192.168.0.5 >/dev/null 2>&1; [[ $? -eq 2 ]] || bad+=" 
 paste_msg PASTE_MOVE_HOST=100.101.9.9 PASTE_SHA=0000000000000000000000000000000000000000 >/dev/null 2>&1; [[ $? -eq 2 ]] || bad+=" sha"
 paste_msg PASTE_MOVE_HOST=100.101.9.9 PASTE_BOX_TAG='Box 3' >/dev/null 2>&1; [[ $? -eq 2 ]] || bad+=" tag"
 [[ -z "$bad" ]] && pass "G2 refused: no mesh address, a LAN address, an unpushed commit, a bad tag" || fail "G2:$bad"
-PAYLOAD="$(awk '{print $(NF-1)}' <<<"$LINE")"
+PAYLOAD="$(awk '{print $(NF-2)}' <<<"$LINE")"
 
 # the stubs: the box's tools, the sudo runner, the install step
 printf 'PRETTY_NAME=x\nID=debian\nVERSION_ID="12"\nVERSION_CODENAME=bookworm\n' >"$T/os-debian"
@@ -161,6 +161,15 @@ boot "$PAYLOAD" "$TOK" INST_OUT='OK for the workspace admin: ssh-ed25519 AAAAk1 
 KEEP_MARK=1 boot "$PAYLOAD" "$TOK"; rc=$?
 [[ $rc -eq 0 && "$(last)" == *"вече е инсталиран"* ]] && ! grep -qE 'SUDO|ARGS' "$T/calls.log" && grep -q AAAAk1 "$T/o" \
   && pass "B6 second paste: nothing run, rc 0" || fail "B6 again rc=$rc $(cat "$T/calls.log")"
+# G5 -- a paste cut anywhere is an unfinished command (bash waits at >), never
+# a silent half run such as the bare assignment of a cut url
+cut_ok=""; [[ -n "$LINE" ]] || cut_ok=" empty"
+for ((i = 2; i < ${#LINE}; i++)); do
+  bash -n -c "${LINE:0:i}" 2>/dev/null && { cut_ok+=" $i"; [[ ${#cut_ok} -gt 40 ]] && break; }
+done
+bash -n -c "$LINE" 2>/dev/null || cut_ok+=" whole"
+[[ -z "$cut_ok" ]] && pass "G5 every part of the line short of the whole is unfinished; the whole line parses" || fail "G5 complete at:$cut_ok"
+
 # B7
 (( cyr_ok )) && pass "B7 every run ends in a Bulgarian line, no FATAL or trace" || fail "B7 a run did not end in Bulgarian"
 

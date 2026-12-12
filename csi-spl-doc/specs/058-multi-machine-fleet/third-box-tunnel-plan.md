@@ -334,8 +334,14 @@ The line needs nothing installed or checked out:
 - It fetches `csi-spl-orc/src/bash/features/laptop-box/box-bootstrap.sh`
   at a pinned commit (cnf `env.box.mesh.bootstrap_url`) with curl, else
   wget (a fresh Ubuntu desktop has no curl), and runs it with `bash -s`.
-  If neither fetches it (no internet, a cut url), the line prints one
-  Bulgarian line instead of an English error.
+  If neither fetches it (no internet), the line prints one Bulgarian line
+  instead of an English error.
+- The whole line is one `{ ...; }` group, so every part of it short of the
+  whole is an unfinished command: a paste cut anywhere leaves bash waiting
+  at its `>` prompt, which the message's "if something goes wrong" part
+  covers (Ctrl+C, paste the whole command again). Without the group a paste
+  cut inside the url was the bare assignment `u=<cut url>`: no output, the
+  prompt back, nothing said (found by the rehearsal below).
 - Every value of the install (box tag, hours, workspace, move box, the move
   box's agent user and mesh address, env, the checkout path, the hub) is
   baked into one payload word, base64 plus a checksum, so a line pasted
@@ -368,5 +374,45 @@ language check twice, Google Cloud Translation through
 back translations read "paste the line" as "place the order", so the
 pasted thing is now "командата" (the command) everywhere; round 2 on the 17
 changed rows, 0 placeholder failures, every back translation keeps the
-meaning. Reports: [round 1](lang-review/third-box-paste-20261212T095351Z-5c2eaf80.json),
-[round 2](lang-review/third-box-paste-20261212T095430Z-5aaea184.json).
+meaning; round 3 on the one row the `{` group changed (step 2: the line
+"starts with { u=https"), 0 placeholder failures, the back translation
+keeps the meaning. Reports: [round 1](lang-review/third-box-paste-20261212T095351Z-5c2eaf80.json),
+[round 2](lang-review/third-box-paste-20261212T095430Z-5aaea184.json),
+[round 3](lang-review/third-box-paste-20261212T102730Z-45589443.json).
+
+### 8.1 The rehearsal on clean machines
+
+The line printed by `do_spl_box_mesh_paste` with a dry payload
+(`PASTE_DRY=1`: every check runs, nothing is installed), pinned to the
+review head `eb852cb9f`, pasted into an interactive bash in a fresh
+container through a pty (Debian 12 and Ubuntu 24.04 desktops as she gets
+them: sudo and wget, no curl, git or python3; her user in the sudo group),
+on 2026-12-12. n = 1 run per case. After the `{` group, four cases were
+run again with the new line (Debian 12, no internet, both cuts): the same
+`ГОТОВО` and no-internet line, and the `>` prompt for both cuts. That
+Ctrl+C at `>` drops the cut paste is bash's own behaviour; it was not
+rehearsed.
+
+| case | how it was provoked | what she sees (the last line) | rc | what she does |
+|---|---|---|---|---|
+| Debian 12 | as is | `ГОТОВО (пробен режим): проверките минаха, нищо не е инсталирано.` | 0 | (a real run: sends the photo of the keys) |
+| Ubuntu 24.04 | as is | the same `ГОТОВО` | 0 | the same |
+| pasted twice | the line again after the first ended | `ГОТОВО` both times | 0, 0 | nothing |
+| no internet | `--network none` | `ГРЕШКА: Няма интернет или командата не е поставена изцяло. Проверете Wi-Fi и поставете цялата команда отново.` | 1 | checks the Wi-Fi, pastes again |
+| wrong password | three wrong passwords | `ГРЕШКА: Паролата не е приета. Поставете командата отново и въведете внимателно паролата, с която влизате в компютъра.` | 9 | pastes again, types the login password |
+| not a sudoer | a user outside the sudo group | `ГРЕШКА: Вашият потребител няма администраторски права на този компютър. Изпратете снимка на този прозорец на Собственика.` | 8 | sends the photo |
+| cut: the tail lost | the last 40 characters dropped | `ГРЕШКА: Командата не е поставена изцяло. Копирайте отново цялата команда от съобщението и я поставете пак.` (before the `{` group; with it: the `>` prompt) | 2 | pastes the whole command again |
+| cut: inside the url | the first 70 characters only | before the `{` group: nothing at all, the prompt back (fixed, G5); with it: the `>` prompt | 0 | Ctrl+C, pastes the whole command again |
+| cut: before `\|\| wget` | the line up to the brace | the `>` prompt | - | Ctrl+C, pastes the whole command again |
+| terminal interrupted | Ctrl+C at 8 s (step 4/4), then the line again | `ГОТОВО` on the second paste, no password asked again | 0 | pastes again |
+| old OS | Ubuntu 20.04 | `ГРЕШКА: Версията на системата е твърде стара (нужни са Debian 11 или Ubuntu 22.04 и по-нови). Изпратете снимка на този прозорец на собственика.` | 3 | sends the photo |
+| full disk | `/opt` on a 64 MB tmpfs | `ГРЕШКА: Дискът е почти пълен. Освободете място (например изтрийте стари файлове от папката „Изтегляния“) и поставете командата отново.` | 5 | frees space, pastes again |
+| hub down | the hub's name pointed at 127.0.0.1 | `ГРЕШКА: Сървърът на флота не отговаря. Опитайте отново след 10 минути; ако пак не стане, изпратете снимка на този прозорец на Собственика.` | 7 | waits 10 min, pastes again, else the photo |
+| no token | the real payload, `JOIN-TOKEN-HERE` left in | `ГРЕШКА: В командата липсва кодът за достъп. Помолете Собственика за нова команда.` | 2 | asks for a new message |
+
+Not rehearsed in a container, covered by the hermetic suite only: a Mac
+(B1: refused, rc 3), the owner's mesh approval still pending (B5: the URL
+shown once, rc 4), and a run cut or repeated after a REAL install (a real
+run needs a minted join token; B6 covers the done marker). The OS check
+runs before the payload is read, so its line names the owner generically
+("собственика"), not by the name in the payload.

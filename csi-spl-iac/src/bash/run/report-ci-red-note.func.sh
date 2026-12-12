@@ -36,6 +36,26 @@
 # @description closed (2026-10-28: run 40735010375 re-run, then notes from the
 # @description older 40731891879). An equal id is read: a finished re-run has
 # @description new verdicts.
+# @description THE REVERT BRANCH (spec 206 F5, row R07, SPL-7815): on the
+# @description holder's box, once per red streak, a job red for
+# @description cnf env.ops_alarms.ci_red_revert.after_min (45) with no fix on
+# @description master gets revert/<first red sha12> on origin: ONE commit on
+# @description the first red sha whose tree is the last green's, so it undoes
+# @description the whole range <last green>..<first red> - only when every
+# @description commit of that range is one lane's (a lane branch of this box).
+# @description Refused, and the holder told why ("fix forward or ask the
+# @description owner"), when the range touches csi-spl-rdb/ (S8),
+# @description csi-spl-cnf/ or a terraform step, or when review-go's owner-go
+# @description classifier (_spl_review_go_owner_go, sourced from orc, run with
+# @description the Owner-go: lines removed) finds an owner-go keyword in the
+# @description range's commit messages or the lane's brief: a valid Owner-go:
+# @description line does not make it revertable. A fix or revert commit of the
+# @description job's tree on master whose run has not finished holds it. The
+# @description holder and the lane are told: "fix within land_min - after_min
+# @description min or this revert lands". The push skips the deploy gate
+# @description (--no-verify: the tree is the last green one, and the land runs
+# @description the gate) but its message passes do_check_commit_msg_hygiene
+# @description first. It never pushes master and builds no land priority.
 # @param CI_RED_NOTE_RUNS (optional) - default 40: runs read back for the range
 # @param CI_RED_NOTE_STATE (optional) - the open streaks, default
 # @param CI_RED_NOTE_STATE $XDG_STATE_HOME/csi-spl/ci-red-note.tsv
@@ -50,8 +70,16 @@
 # @param CI_RED_NOTE_HWM (optional) - the run id last read, default
 # @param CI_RED_NOTE_HWM $XDG_STATE_HOME/csi-spl/ci-red-note.hwm
 # @param CI_GATE_WORKFLOW / CI_GATE_BRANCH / CI_GATE_REPO - as do_report_ci_gate
+# @param CI_RED_REVERT (optional) - 0 = no revert branch (the notes stay), default 1
+# @param CI_RED_REVERT_AFTER_MIN (optional) - default cnf env.ops_alarms.ci_red_revert.after_min
+# @param CI_RED_REVERT_LAND_MIN (optional) - default cnf env.ops_alarms.ci_red_revert.land_min
+# @param CI_RED_REVERT_CNF (optional) - the cnf file, default <repo>/csi-spl-cnf/csi-spl/all.env.yaml
+# @param CI_RED_REVERT_STATE (optional) - the streaks already handled, default
+# @param CI_RED_REVERT_STATE $XDG_STATE_HOME/csi-spl/ci-red-revert.tsv
+# @param CI_RED_REVERT_REMOTE (optional) - where the branch goes, default origin
 # @example ./run -a do_report_ci_red_note
 # @example CI_RED_NOTE_TO=c-002 ./run -a do_report_ci_red_note
+# @example CI_RED_REVERT=0 ./run -a do_report_ci_red_note
 #------------------------------------------------------------------------------
 do_report_ci_red_note() { (
   local wf="${CI_GATE_WORKFLOW:-10_ci-quality.yml}" branch="${CI_GATE_BRANCH-master}"
@@ -95,6 +123,8 @@ do_report_ci_red_note() { (
     elif [[ "$here" == 1 && "$v" == green ]] && cut -f1 "$state" | grep -xF -- "$jname" >/dev/null; then
       _crn_close "$state" "$to" "$jname" "$rid" && sent=$((sent + 1))
     fi
+    [[ "$here" == 1 && "$v" == red ]] && _crn_revert "$tmp" "$top" "$to" "$jname"
+    [[ "$here" == 1 && "$v" == green ]] && _crn_revert_forget "$jname"
     [[ "$lanes" == 1 ]] || continue
     if [[ "$v" == red ]]; then
       told=$((told + $(_crn_lane "$tmp" "$top" "$lstate" "$to" "$jname")))
@@ -323,4 +353,197 @@ _crn_send_lane() {
   local send="${CI_RED_NOTE_SEND:-$(git rev-parse --show-toplevel)/csi-spl-orc/src/bash/features/spawn-agents/scripts/spool-send.sh}"
   bash "$send" --from "${CI_RED_NOTE_FROM:-$2}" --to "$1" --kind note \
     --task "${CI_RED_NOTE_TASK:-dispatch-ci-red}" --body "$3" >/dev/null
+}
+
+# ---- the revert branch (spec 206 F5, row R07, SPL-7815) ---------------------
+
+# _crn_revert_cnf <key> <env value> - a value of cnf
+# env.ops_alarms.ci_red_revert (after_min, land_min): the env value wins, else
+# the cnf; nothing (rc 1) when neither holds a number. No default in code: the
+# owner's choice is a cnf change (spec 206 open point 2).
+_crn_revert_cnf() {
+  local v="$2" cnf
+  if [[ -z "$v" ]]; then
+    cnf="${CI_RED_REVERT_CNF:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/csi-spl-cnf/csi-spl/all.env.yaml}"
+    v="$(awk -v k="$1:" '
+      /^[^ #]/ { e = ($0 ~ /^env:/); a = 0; r = 0; next }
+      e && /^  [^ #]/ { a = ($0 ~ /^  ops_alarms:/); r = 0; next }
+      a && /^    [^ #]/ { r = ($0 ~ /^    ci_red_revert:/); next }
+      r && $1 == k { print $2; exit }
+    ' "$cnf" 2>/dev/null)"
+  fi
+  [[ "$v" =~ ^[0-9]+$ ]] && echo "$v"
+}
+
+# _crn_revert_state - the file of the red streaks already handled.
+_crn_revert_state() {
+  echo "${CI_RED_REVERT_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/csi-spl/ci-red-revert.tsv}"
+}
+
+# _crn_revert_forget <job> - the job is green: its streak row goes.
+_crn_revert_forget() {
+  local f; f="$(_crn_revert_state)"
+  [[ -f "$f" ]] || return 0
+  awk -F'\t' -v j="$1" '$1 != j' "$f" >"$f.tmp" && mv "$f.tmp" "$f"
+}
+
+# _crn_revert <tmp> <top> <to> <job> - once per red streak of <job>: at red
+# age after_min with no fix on master, the revert branch or the refusal, the
+# holder (and the lane) told. Nothing while younger, while a fix runs, or
+# when the range is not in this clone (the next tick tries again).
+_crn_revert() {
+  local tmp="$1" top="$2" to="$3" job="$4" rstate after land age why rc br
+  local fr_rid fr_sha fr_t fr_jid lg_rid lg_sha
+  [[ "${CI_RED_REVERT:-1}" == 0 ]] && return 0
+  rstate="$(_crn_revert_state)"
+  mkdir -p "$(dirname "$rstate")" && touch "$rstate" || { echo "WARN ci-red-revert: cannot write $rstate"; return 0; }
+  after="$(_crn_revert_cnf after_min "${CI_RED_REVERT_AFTER_MIN:-}")"
+  land="$(_crn_revert_cnf land_min "${CI_RED_REVERT_LAND_MIN:-}")"
+  [[ -n "$after" && -n "$land" ]] || { echo "WARN ci-red-revert: no after_min / land_min (cnf env.ops_alarms.ci_red_revert): no revert"; return 0; }
+  IFS=$'\t' read -r fr_rid fr_sha fr_t fr_jid lg_rid lg_sha < <(_crn_streak "$tmp" "$job")
+  [[ -n "$fr_rid" ]] || return 0
+  awk -F'\t' -v j="$job" -v s="$fr_sha" '$1 == j && $2 == s { f = 1 } END { exit !f }' "$rstate" && return 0
+  age=$(( ($(date -u +%s) - $(date -u -d "$fr_t" +%s)) / 60 ))
+  (( age >= after )) || { echo "OK ci-red-revert: $job red $age min, under $after: no revert yet"; return 0; }
+  if _crn_revert_fix_pending "$tmp" "$top" "$job"; then
+    echo "OK ci-red-revert: $job: a fix on master has no finished run yet: no revert"; return 0
+  fi
+  why="$(_crn_revert_check "$tmp" "$top" "$job" "$fr_sha" "$lg_sha" "${to%@*}")"; rc=$?
+  case "$rc" in
+    0) br="$(_crn_revert_make "$tmp" "$top" "$fr_sha" "$lg_sha" "$why" "$job" "$fr_rid" "$age" "$after")"; rc=$?
+       if [[ "$rc" == 3 ]]; then echo "OK ci-red-revert: $br is already on the remote: nothing sent"
+       elif [[ "$rc" != 0 ]]; then echo "WARN ci-red-revert: $job: the revert branch was not pushed: $br"; return 0
+       else _crn_revert_tell "$tmp" "$top" "$to" "$job" "$fr_rid" "$fr_sha" "$lg_sha" "$age" "$((land - after))" "$why" "$br"
+       fi
+       printf '%s\t%s\t%s\n' "$job" "$fr_sha" "prepared $br" >>"$rstate" ;;
+    1) _crn_send "$to" "$(printf '## CI red %s min: no revert branch: %s\n\nRed since run %s (sha %s), no fix on master. No revert branch: %s. Fix forward, or ask the owner for an owner-go range (spec 206 F5).' \
+         "$age" "$job" "$fr_rid" "$fr_sha" "$why")" || return 0
+       echo "OK ci-red-revert: $job: refused: $why"
+       printf '%s\t%s\t%s\n' "$job" "$fr_sha" "refused" >>"$rstate" ;;
+    *) echo "WARN ci-red-revert: $job: $why: tried again next tick" ;;
+  esac
+  return 0
+}
+
+# _crn_revert_fix_pending <tmp> <top> <job> - 0 when master holds a fix or
+# revert commit of the job's tree whose run has not finished: the commits
+# between the newest finished run's sha and the newest run's sha.
+_crn_revert_fix_pending() {
+  local head fin dir
+  head="$(head -1 "$1/runs.tsv" | cut -f4)" fin="$(head -1 "$1/done.tsv" | cut -f4)"
+  [[ -n "$head" && -n "$fin" && "$head" != "$fin" ]] || return 1
+  dir="$(_crn_dir "$3")"
+  git -C "$2" log --format=%s "$fin..$head" -- "$dir" .github 2>/dev/null | grep -E '^(fix|revert)\b' >/dev/null
+}
+
+# _crn_revert_check <tmp> <top> <job> <first red> <last green> <holder> - rc 0
+# and the lane id when the range is revertable; rc 1 and the why when it is
+# refused; rc 2 and the why when this clone cannot tell yet.
+_crn_revert_check() {
+  local tmp="$1" top="$2" f l ids n
+  [[ -n "$5" ]] || { echo "no last green in the window, so no range"; return 1; }
+  f="$(git -C "$top" rev-parse -q --verify "$4^{commit}" 2>/dev/null)" && l="$(git -C "$top" rev-parse -q --verify "$5^{commit}" 2>/dev/null)" \
+    || { echo "$5..$4 is not in this clone"; return 2; }
+  git -C "$top" merge-base --is-ancestor "$l" "$f" || { echo "the last green $5 is not an ancestor of the first red $4"; return 1; }
+  [[ "$(git -C "$top" rev-list --count --merges "$l..$f")" == 0 ]] || { echo "the range $5..$4 has a merge commit"; return 1; }
+  git -C "$top" rev-list "$l..$f" >"$tmp/rv-range"
+  [[ -s "$tmp/rv-range" ]] || { echo "the range $5..$4 is empty"; return 1; }
+  [[ -f "$tmp/lane-shas" ]] || _crn_lane_shas "$top" >"$tmp/lane-shas"
+  n="$(awk -F'\t' 'NR == FNR { s[$1] = 1; next } !($1 in s)' "$tmp/lane-shas" "$tmp/rv-range" | wc -l)"
+  (( n == 0 )) || { echo "$n commit(s) of $5..$4 are of no lane of this box"; return 1; }
+  ids="$(awk -F'\t' 'NR == FNR { s[$1] = 1; next } ($1 in s) { print $2 }' "$tmp/rv-range" "$tmp/lane-shas" | sort -u)"
+  [[ "$(wc -l <<<"$ids")" == 1 ]] || { echo "the range $5..$4 names $(wc -l <<<"$ids") lanes ($(paste -sd, <<<"$ids"))"; return 1; }
+  _crn_revert_scope "$tmp" "$top" "$l" "$f" "$ids" "$6" || return 1
+  echo "$ids"
+}
+
+# _crn_revert_scope <tmp> <top> <last green> <first red> <lane> <holder> - 0
+# when the range is no owner's: no csi-spl-rdb/ (S8), csi-spl-cnf/ or
+# terraform path, and no owner-go keyword in its commit messages or the
+# lane's brief; else 1 and the why.
+_crn_revert_scope() {
+  local tmp="$1" top="$2" p b nb=0
+  p="$(git -C "$top" diff --name-only "$3" "$4" | grep -E '^(csi-spl-rdb/|csi-spl-cnf/|csi-spl-iac/src/terraform/)|\.tf$|\.tfvars$')"
+  p="${p%%$'\n'*}"
+  [[ -z "$p" ]] || { echo "the range touches $p (a migration, the cnf or a terraform step): fix forward"; return 1; }
+  git -C "$top" log --format=%B "$3..$4" >"$tmp/rv-msgs"
+  _crn_revert_owner_go "$tmp/rv-msgs" "$6" "$top" || { echo "owner-go range: its commit messages name an owner-go keyword"; return 1; }
+  while IFS= read -r b; do
+    nb=$((nb + 1))
+    _crn_revert_owner_go "$b" "$6" "$top" || { echo "owner-go range: the brief of $5 names an owner-go keyword ($b)"; return 1; }
+  done < <(_crn_revert_briefs "$5" "$top")
+  (( nb )) || { echo "no brief of $5 to classify"; return 1; }
+}
+
+# _crn_revert_owner_go <file> <holder> <top> - 0 only when review-go's own
+# classifier (_spl_review_go_owner_go, sourced, never copied) finds NO
+# owner-go keyword: it runs on a copy without the Owner-go: lines, so a
+# keyword is rc 1 even when a valid Owner-go: HUM message names it.
+_crn_revert_owner_go() {
+  local lib="$3/csi-spl-orc/src/bash/run/spl-review-go.func.sh" c="$1.no-owner-go"
+  [[ -r "$lib" ]] || lib="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/csi-spl-orc/src/bash/run/spl-review-go.func.sh"
+  [[ -r "$lib" ]] || return 1
+  grep -v '^Owner-go:' "$1" >"$c"
+  # shellcheck source=/dev/null
+  ( export SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"; source "$lib" >/dev/null 2>&1 || exit 1
+    _spl_review_go_owner_go "$c" "$2" >/dev/null 2>&1 )
+}
+
+# _crn_revert_briefs <lane> <top> - the lane's briefs: <SPOOL_ROOT>/<lane>/
+# lifetime/brief.md and <SPOOL_ROOT>/dispatch/briefs/<slug>.md of each of its
+# branches (<lane>-<slug>).
+_crn_revert_briefs() {
+  local sr="${SPOOL_ROOT:-/var/spool-hub}" b
+  [[ -s "$sr/$1/lifetime/brief.md" ]] && echo "$sr/$1/lifetime/brief.md"
+  git -C "$2" for-each-ref --format='%(refname:short)' "refs/heads/$1-*" 2>/dev/null | while read -r b; do
+    [[ -s "$sr/dispatch/briefs/${b#"$1"-}.md" ]] && echo "$sr/dispatch/briefs/${b#"$1"-}.md"
+  done
+}
+
+# _crn_revert_make <tmp> <top> <first red> <last green> <lane> <job> <run>
+# <age> <after> - push revert/<first red sha12>: one commit on the first red
+# sha with the last green tree. Prints the branch; rc 3 = already there, rc 1
+# = not pushed (the why printed).
+_crn_revert_make() {
+  local tmp="$1" top="$2" f l b c remote="${CI_RED_REVERT_REMOTE:-origin}" iac
+  f="$(git -C "$top" rev-parse "$3^{commit}")" l="$(git -C "$top" rev-parse "$4^{commit}")"
+  b="revert/${f:0:12}"
+  git -C "$top" ls-remote --exit-code "$remote" "refs/heads/$b" >/dev/null 2>&1 && { echo "$b"; return 3; }
+  _crn_revert_msg "$top" "$l" "$f" "$5" "$6" "$7" "$8" "$9" >"$tmp/rv-msg"
+  c="$(git -C "$top" commit-tree "$l^{tree}" -p "$f" -F "$tmp/rv-msg" 2>&1)" || { echo "commit-tree failed: $c"; return 1; }
+  iac="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+  ( cd "$iac" && HYGIENE_TREE="$top" HYGIENE_WORKFLOW="$iac/../.github/workflows/10_ci-quality.yml" HYGIENE_MSG_RANGES="$f..$c" ./run -a do_check_commit_msg_hygiene ) >"$tmp/rv-hyg" 2>&1 \
+    || { echo "its message failed do_check_commit_msg_hygiene"; return 1; }
+  git -C "$top" push --no-verify -q "$remote" "$c:refs/heads/$b" >"$tmp/rv-push" 2>&1 || { echo "git push: $(head -c 200 "$tmp/rv-push")"; return 1; }
+  echo "$b"
+}
+
+# _crn_revert_msg <top> <last green> <first red> <lane> <job> <run> <age>
+# <after> - the revert commit's message, with its release note.
+_crn_revert_msg() {
+  local dir keys area
+  dir="$(_crn_dir "$5")" area="${dir#csi-spl-}"
+  [[ "$area" == . ]] && area=all
+  keys="$(git -C "$1" log --format=%s "$2..$3" | grep -oE 'SPL-[0-9]+' | sort -u | paste -sd, | sed 's/,/, /g')"
+  printf 'revert(%s%s): undo lane %s, red %s since run %s\n\n' "$area" "${keys:+, $keys}" "$4" "$5" "$6"
+  printf 'Reverts %s..%s: one commit on the first red sha whose tree is the\nlast green tree (spec 206 F5, row R07), prepared by do_report_ci_red_note\nafter %s min red with no fix on master. Commits undone:\n' "${2:0:12}" "${3:0:12}" "$7"
+  git -C "$1" log --format='- %h %s' "$2..$3"
+  printf '\nLay-What: Undoes the change that turned the master build red.\n'
+  printf 'Lay-How: The files go back to the last version whose build passed.\n'
+  printf 'Lay-Why: Master stays red for at most an hour.\n'
+  printf 'Tech-What: revert/%s, tree = %s^{tree}, parent = %s.\n' "${3:0:12}" "${2:0:12}" "${3:0:12}"
+  printf 'Tech-How: do_report_ci_red_note after %s min red: one lane, no migration, cnf, terraform or owner-go scope.\n' "$8"
+  printf 'Tech-Why: Spec 206 F5: a one-lane red range is undone when its lane has not fixed it in time.\n'
+}
+
+# _crn_revert_tell <tmp> <top> <to> <job> <run> <first red> <last green>
+# <age> <left> <lane> <branch> - the holder's blocker and the lane's note.
+_crn_revert_tell() {
+  local tmp="$1" top="$2" to="$3" job="$4" left="$9" lane="${10}" br="${11}" undone
+  undone="$(git -C "$top" log --format='- %h %s' "$7..$6")"
+  _crn_send "$to" "$(printf '## CI red %s min: revert branch ready: %s\n\nRed since run %s (sha %s), no fix on master. `%s` is on %s: one commit on the first red sha whose tree is the last green (%s) one. It undoes lane %s:\n%s\n\nLane %s told: fix within %s min or this revert lands (review-go `revert:` line, spec 206 F5). Undo: CI_RED_REVERT=0.' \
+    "$8" "$job" "$5" "$6" "$br" "${CI_RED_REVERT_REMOTE:-origin}" "$7" "$lane" "$undone" "$lane" "$left")"
+  if _crn_retired "$lane"; then echo "skip retired $lane: no revert note for $job (spool quarantine)" >&2; return 0; fi
+  _crn_send_lane "$lane" "${to%@*}" "$(printf '## CI red %s min on master: a revert of your commits is ready\n\n%s is red since run %s (sha %s), and the range %s..%s is your lane'\''s commits only. `%s` is on %s. Fix within %s min or this revert lands (spec 206 F5).' \
+    "$8" "$job" "$5" "$6" "$7" "$6" "$br" "${CI_RED_REVERT_REMOTE:-origin}" "$left")"
 }

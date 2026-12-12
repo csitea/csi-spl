@@ -50,6 +50,29 @@
 #              from its branch, not from the commit text
 #   CONTROL e. the mark wiped before every tick of case 11 -> the re-run tick
 #              sends the stale red again, so check 11 FAILS without the mark
+#  THE REVERT BRANCH (spec 206 F5, row R07, SPL-7815). Each case has its own
+#  repo and a bare temp origin (never master); every older case runs with
+#  CI_RED_REVERT=0, so its counts are unchanged.
+#  19. a red job past after_min (the repo cnf's 45), its range one lane's:
+#      origin gets revert/<first red sha12>, ONE commit whose parent is the
+#      first red and whose tree is the last green's; the holder gets "revert
+#      branch ready ... fix within 15 min" (land_min 60 - 45), the lane its
+#      note; a second tick sends and pushes nothing more
+#  20. red 10 min (under 45): no branch; the same red with a cnf of
+#      after_min 5 / land_min 25: the branch, "fix within 20 min"
+#  21. the range adds a csi-spl-rdb/ migration (S8): no branch, the holder
+#      told "fix forward"
+#  22. the lane's brief says DRY_RUN=0: no branch (owner-go range)
+#  23. the brief says DRY_RUN=0 with an Owner-go: line naming a real HUM-10
+#      message (review-go's classifier passes it: rc 0, checked): still no
+#      branch
+#  24. a commit message of the range says DRY_RUN=0: no branch
+#  25. the range is two lanes': no branch, "names 2 lanes"
+#  26. CI_RED_REVERT=0: no branch, the red note still sent
+#  27. a fix(orc) commit on master whose run is still running: no branch
+#  28. no after_min in the cnf: no branch, one WARN line
+#  CONTROL f. the scope check planted away (_crn_revert_scope returns 0):
+#             cases 21..24 each get a branch, so each check FAILS without it
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -127,8 +150,9 @@ STATE="$T/state.tsv"
 tick() {
   ( cd "${TREE:-$R}" && env PATH="$T/stub:$PATH" GH_STUB_DIR="$T/api" CI_RED_NOTE_STATE="$STATE" CI_RED_NOTE_HWM="${HWM:-$T/hwm}" \
       CI_RED_NOTE_LANE_STATE="${LSTATE:-$T/lane.tsv}" CI_RED_NOTE_TO="${TO:-c-900@b1}" CI_RED_NOTE_BOX=b1 CI_RED_NOTE_SEND="$T/stub/send" \
-      SPOOL_ROOT="$T/spool" SPOOL_ID_QUARANTINE_H=24 \
-      bash -c 'do_log() { echo "$*"; }; source "'"$GATE"'"; source "'"$FUNC"'"; do_report_ci_red_note' ) >"$T/out" 2>&1
+      SPOOL_ROOT="$T/spool" SPOOL_ID_QUARANTINE_H=24 CI_RED_REVERT="${REVERT:-0}" CI_RED_REVERT_STATE="$T/revert.tsv" \
+      GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com PLANT="${PLANT:-}" \
+      bash -c 'do_log() { echo "$*"; }; source "'"$GATE"'"; source "'"$FUNC"'"; eval "$PLANT"; do_report_ci_red_note' ) >"$T/out" 2>&1
 }
 sends() { grep -c '^SEND .*kind=blocker' "$CRN_SENT"; }
 lanes() { grep -c '^SEND .*kind=note' "$CRN_SENT"; }
@@ -380,6 +404,126 @@ else
   fail "18. quarantine over / registered again: $(lanes) lane notes"; sed 's/^/    | /' "$CRN_SENT" "$T/out"
 fi
 rm -f "$T/spool/registry.tsv"; : >"$RET"
+
+# --- 19..28. the revert branch (spec 206 F5, row R07) ---------------------------
+# mk <name> <lane> <path> <msg> [<lane> <path> <msg> ...] - repo $RV_D with a
+# bare temp origin $RV_O: "base" on master is the last green ($RV_G); each lane
+# commits <path> on its branch <lane>-fix and fast-forwards master; the head
+# is the first red ($RV_H).
+rg() { git -c user.name=t -c user.email=t@example.com -C "$RV_D" "$@"; }
+mk() {
+  RV_D="$T/rv-$1" RV_O="$T/rv-$1.git"; shift
+  git init -q --bare "$RV_O"; mkdir -p "$RV_D/csi-spl-orc"
+  rg init -q -b master; rg remote add origin "$RV_O"
+  echo 0 >"$RV_D/csi-spl-orc/a"; rg add -A; rg commit -qm "base"
+  RV_G=$(rg rev-parse HEAD)
+  while (( $# >= 3 )); do
+    rg checkout -qb "$1-fix"; mkdir -p "$(dirname "$RV_D/$2")"; echo "$1" >>"$RV_D/$2"; rg add -A; rg commit -qm "$3"
+    rg checkout -q master; rg merge -q --ff-only "$1-fix"; shift 3
+  done
+  RV_H=$(rg rev-parse HEAD)
+}
+# brief <lane> <text> - the lane's lifetime brief in the test spool
+brief() { mkdir -p "$T/spool/$1/lifetime"; printf '%s\n' "$2" >"$T/spool/$1/lifetime/brief.md"; }
+# rvtick [<when>] - one tick with the revert on, runs 995 (red, $RV_H) / 994 (green, $RV_G)
+rvtick() {
+  local t="${1:-2026-01-05T10:10:00Z}"
+  jobs 995 "$(job 9950 "$ORC" failure)"; jobs 994 "$(job 9940 "$ORC" success)"
+  runs "${RV_RUN:+$RV_RUN,}$(row 995 failure 10 "$RV_H" | sed "s/2026-01-05T10:10:00Z/$t/")" "$(row 994 success 0 "$RV_G")"
+  : >"$STATE"; : >"$T/hwm"; : >"$LS"
+  REVERT="${REVERT:-1}" TREE="$RV_D" LSTATE="$LS" tick
+}
+rvbr() { git -C "$RV_O" rev-parse -q --verify "refs/heads/revert/${RV_H:0:12}"; }
+fresh() { : >"$CRN_SENT"; : >"$T/revert.tsv"; }
+LS="$T/lane-rv.tsv"
+CLEAN='## Do
+1. Fix the orc test.'
+
+# 19. one lane, red long past 45 min
+mk c19 c-711 csi-spl-orc/a "fix(orc, SPL-9001): lane change"; brief c-711 "$CLEAN"; fresh; rvtick
+br=$(rvbr); c19=$(grep -c '^## CI red .* min: revert branch ready' "$CRN_SENT")
+if [[ -n "$br" && "$(git -C "$RV_O" rev-list --count "$RV_H..$br")" == 1 && "$(git -C "$RV_O" rev-parse "$br^")" == "$RV_H" \
+   && "$(git -C "$RV_O" rev-parse "$br^{tree}")" == "$(rg rev-parse "$RV_G^{tree}")" && "$c19" == 1 ]] \
+   && grep -q 'fix within 15 min or this revert lands' "$CRN_SENT" \
+   && grep -qx 'SEND from=c-900 to=c-711 kind=note task=dispatch-ci-red' "$CRN_SENT" \
+   && grep -q 'a revert of your commits is ready' "$CRN_SENT" && grep -q 'Fix within 15 min' "$CRN_SENT" \
+   && git -C "$RV_O" log -1 --format=%B "$br" | grep '^Lay-What: ' >/dev/null; then
+  REVERT=1 TREE="$RV_D" LSTATE="$LS" tick
+  if [[ "$(grep -c 'revert branch ready' "$CRN_SENT")" == 1 && "$(rvbr)" == "$br" ]]; then
+    pass "19. one lane, red past 45 min: revert/${RV_H:0:12} = 1 commit on the first red with the last green tree; holder + lane told 'fix within 15 min'; a 2nd tick adds nothing"
+  else fail "19. the second tick sent or pushed again"; sed 's/^/    | /' "$CRN_SENT" "$T/out"; fi
+else
+  fail "19. no pure revert branch (br='$br', ready=$c19)"; sed 's/^/    | /' "$CRN_SENT" "$T/out"
+fi
+
+# 20. under after_min, then a cnf with a lower after_min
+mk c20 c-712 csi-spl-orc/a "fix(orc): young change"; brief c-712 "$CLEAN"; fresh
+rvtick "$(date -u -d '-10 min' +%Y-%m-%dT%H:%M:%SZ)"
+young=$(rvbr); grep -q 'red 10 min, under 45: no revert yet' "$T/out"; y=$?
+printf 'env:\n  ops_alarms:\n    ci_red_revert:\n      after_min: 5\n      land_min: 25\n' >"$T/cnf-5.yaml"
+fresh; CI_RED_REVERT_CNF="$T/cnf-5.yaml" rvtick "$(date -u -d '-10 min' +%Y-%m-%dT%H:%M:%SZ)"
+if [[ -z "$young" && "$y" == 0 && -n "$(rvbr)" ]] && grep -q 'fix within 20 min' "$CRN_SENT"; then
+  pass "20. red 10 min: no branch under the cnf's 45; a cnf of after_min 5 / land_min 25 makes it, 'fix within 20 min'"
+else
+  fail "20. young='$young' y=$y now='$(rvbr)'"; sed 's/^/    | /' "$CRN_SENT" "$T/out"
+fi
+
+# refused <label> - no branch, one 'no revert branch' blocker naming <why>
+refused() {
+  if [[ -z "$(rvbr)" && "$(grep -c '^## CI red .* min: no revert branch' "$CRN_SENT")" == 1 ]] && grep -q -- "$2" "$CRN_SENT"; then
+    pass "$1"
+  else
+    fail "$1: branch='$(rvbr)'"; sed 's/^/    | /' "$CRN_SENT" "$T/out"
+  fi
+}
+mk c21 c-713 csi-spl-rdb/src/sql/postgres/spool-hub/0999_x.sql "feat(rdb): a migration"; brief c-713 "$CLEAN"; fresh; rvtick
+refused "21. the range adds a csi-spl-rdb/ migration: no branch, the holder told 'fix forward'" 'touches csi-spl-rdb/.*fix forward'
+mk c22 c-714 csi-spl-orc/a "fix(orc): lane change"; brief c-714 $'## Do\n1. Run with DRY_RUN=0.'; fresh; rvtick
+refused "22. the lane's brief says DRY_RUN=0: no branch (owner-go range)" 'owner-go range: the brief of c-714'
+MID=6b1f2c3d-0000-4000-8000-00000000abcd
+mkdir -p "$T/spool/c-900/archive"
+printf '{"msg_id":"%s","from":"HUM-10"}\n' "$MID" >"$T/spool/c-900/archive/x-${MID:0:8}.json"
+mk c23 c-715 csi-spl-orc/a "fix(orc): lane change"; brief c-715 $'## Do\n1. Run with DRY_RUN=0.\n\nOwner-go: '"$MID"; fresh; rvtick
+OGO=$(cd "$PROJ_ROOT/.." && SPOOL_ROOT="$T/spool" bash -c 'source csi-spl-orc/src/bash/run/spl-review-go.func.sh; _spl_review_go_owner_go "$1" c-900 >/dev/null; echo $?' _ "$T/spool/c-715/lifetime/brief.md")
+[[ "$OGO" == 0 ]] && pass "23a. review-go's classifier passes that brief (rc 0: a valid Owner-go: HUM-10 message)" \
+  || fail "23a. the classifier did not pass the Owner-go brief (rc $OGO): 23 proves nothing"
+refused "23. DRY_RUN=0 with a valid Owner-go: line: still no branch (the keyword refuses)" 'owner-go range: the brief of c-715'
+mk c24 c-716 csi-spl-orc/a "fix(orc): run the cron with DRY_RUN=0"; brief c-716 "$CLEAN"; fresh; rvtick
+refused "24. a commit message says DRY_RUN=0: no branch" 'its commit messages name an owner-go keyword'
+mk c25 c-717 csi-spl-orc/a "fix(orc): one" c-718 csi-spl-orc/b "fix(orc): two"; brief c-717 "$CLEAN"; brief c-718 "$CLEAN"; fresh; rvtick
+refused "25. the range is two lanes': no branch" 'names 2 lanes (c-717,c-718)'
+
+# 26. the undo switch
+mk c26 c-719 csi-spl-orc/a "fix(orc): lane change"; brief c-719 "$CLEAN"; fresh; REVERT=0 rvtick
+[[ -z "$(rvbr)" && "$(sends)" == 1 ]] && ! grep -q 'revert' "$CRN_SENT" \
+  && pass "26. CI_RED_REVERT=0: no branch, the one red note still sent" \
+  || { fail "26. undo switch: branch='$(rvbr)' $(sends) sends"; sed 's/^/    | /' "$CRN_SENT" "$T/out"; }
+
+# 27. a fix on master whose run is still running
+mk c27 c-720 csi-spl-orc/a "fix(orc): lane change"; brief c-720 "$CLEAN"
+echo fixed >"$RV_D/csi-spl-orc/a"; rg commit -qam "fix(orc): the real fix"; FIX=$(rg rev-parse HEAD)
+fresh; RV_RUN="$(row 996 "" 20 "$FIX")" rvtick
+[[ -z "$(rvbr)" ]] && grep -q 'a fix on master has no finished run yet' "$T/out" && ! grep -q 'revert branch' "$CRN_SENT" \
+  && pass "27. a fix(orc) commit whose run is still running holds the revert" \
+  || { fail "27. pending fix: branch='$(rvbr)'"; sed 's/^/    | /' "$CRN_SENT" "$T/out"; }
+
+# 28. no value in the cnf
+mk c28 c-721 csi-spl-orc/a "fix(orc): lane change"; brief c-721 "$CLEAN"; : >"$T/cnf-none.yaml"
+fresh; CI_RED_REVERT_CNF="$T/cnf-none.yaml" rvtick
+[[ -z "$(rvbr)" ]] && grep -q 'WARN ci-red-revert: no after_min / land_min' "$T/out" \
+  && pass "28. no after_min in the cnf: no branch, one WARN line (no default in code)" \
+  || { fail "28. no cnf: branch='$(rvbr)'"; sed 's/^/    | /' "$T/out"; }
+
+# CONTROL f. the scope check planted away: 21..24 each get a branch
+cf=0
+for c in c21:c-713 c22:c-714 c23:c-715 c24:c-716; do
+  RV_D="$T/rv-${c%%:*}" RV_O="$T/rv-${c%%:*}.git"; RV_H=$(rg rev-parse HEAD); RV_G=$(rg rev-parse HEAD~1)
+  fresh; PLANT='_crn_revert_scope() { return 0; }' rvtick
+  [[ -n "$(rvbr)" ]] && cf=$((cf + 1))
+done
+[[ "$cf" == 4 ]] \
+  && pass "CONTROL f. with _crn_revert_scope planted to 0 the migration, the two briefs and the message each get a branch (4/4), so 21..24 FAIL without it" \
+  || fail "CONTROL f. only $cf of 4 got a branch without the scope check: 21..24 prove less"
 
 if [[ $fails -eq 0 ]]; then
   echo "PASS: all report-ci-red-note.tst.sh assertions"

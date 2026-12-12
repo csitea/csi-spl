@@ -176,6 +176,39 @@ No line means no live hang. `ScheduleWakeup` is a wait the seat asked for, so it
 
 - **Queued asks:** An ask that is queued on purpose still counts toward the 4-raise dead-letter. Nothing parks a queued ask today; it re-raises until closed (`do_spl_ask_close`) - track it in your handoff.
 
+
+### 3.1 A red master past 45 minutes: the revert branch
+
+Spec 206 F5, row R07 (SPL-7815). The red watcher (`do_report_ci_red_note`,
+`csi-spl-iac`, cron `ci-red-note` every 10 min) runs on the holder's box. It
+already sends one blocker per red job on task `dispatch-ci-red`. When a job
+has been red for `after_min` (cnf `env.ops_alarms.ci_red_revert.after_min`,
+45) and master has no fix for it yet, it sends ONE more blocker per red
+streak:
+
+- **`revert branch ready`**: `revert/<first red sha12>` is on origin. It is
+  one commit on the first red sha, and its tree is the last green tree, so it
+  undoes the whole range `<last green>..<first red>`. Every commit of that
+  range came from one lane of this box. That lane got a note: "fix within
+  `land_min - after_min` min (15) or this revert lands". If the lane's fix
+  has not landed by then, the revert lands through the land SLOT like a
+  trunk-red fix, first in your hand order. Its review is review-go's
+  `revert:` path (row R08); until R08 is built, it needs the normal R7.
+- **`no revert branch: <why>`**: nothing was prepared. The range touches
+  `csi-spl-rdb/` (a migration is never reverted, S8), `csi-spl-cnf/` or a
+  terraform step. Or review-go's owner-go classifier found an owner-go
+  keyword in the range's commit messages or the lane's brief. A valid
+  `Owner-go:` line does not change this: that range is the owner's. Or the
+  range has commits of two lanes, or of a lane this box cannot name. Fix
+  forward with a lane (the row "a red on trunk" above). For an owner-go
+  range, ask the owner; reverting it needs the owner's message id like any
+  owner-go change.
+
+A fix or revert commit of the job's tree whose CI run has not finished holds
+the branch until that run ends. `CI_RED_REVERT=0` in the cron's env stops the
+branch, and the notes stay. Both numbers are the spec's proposals (open point
+2); the owner's choice is a cnf change.
+
 <a id="ws-doc-346b1fd5-f336-43e6-8660-83e9ebbc9908"></a>
 ## 4 The leases and standby
 

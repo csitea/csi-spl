@@ -99,7 +99,9 @@ boot() { # <payload> <token> [VAR=v]...
 }
 last() { awk 'NF' "$T/o" | tail -n 1; }
 TOK="spj1.t9.abcDEF123"
-cyr_ok=1; chk_cyr() { [[ "$(last)" =~ [А-Яа-я] ]] && ! grep -qE 'FATAL|Traceback|line [0-9]+:' "$T/o" || cyr_ok=0; }
+# Cyrillic by its UTF-8 bytes (U+0400..U+04FF lead 0xD0..0xD3): a [А-Я] range is
+# locale-bound (glibc 2.43 C.UTF-8: "Invalid collation character", CI's runner)
+cyr_ok=1; chk_cyr() { LC_ALL=C grep -q $'[\xd0-\xd3][\x80-\xbf]' <<<"$(last)" && ! grep -qE 'FATAL|Traceback|line [0-9]+:' "$T/o" || cyr_ok=0; }
 
 # G3 -- the line as printed, the token put in its slot
 : >"$T/calls.log"; rm -f "$T/mark"

@@ -413,9 +413,17 @@ rehearsed.
 Not rehearsed in a container, covered by the hermetic suite only: a Mac
 (B1: refused, rc 3), the owner's mesh approval still pending (B5: the URL
 shown once, rc 4), and a run cut or repeated after a REAL install (a real
-run needs a minted join token; B6 covers the done marker). The OS check
-runs before the payload is read, so its line names the owner generically
-("собственика"), not by the name in the payload.
+run needs a minted join token; B6 covers the done marker).
+
+**Her contact is named, never by a role** (owner, 2026-12-12: "Not the
+owner"). The table above was rehearsed with a role word as the name; the
+lines now read the name from the payload (`PASTE_OWNER`) before the OS
+check, so the Mac and old-OS lines carry it too. A paste too cut to read,
+and a message made without `PASTE_OWNER`, say "на човека, който ви е
+изпратил командата" (the person who sent you the command). The lines that
+name him read "Поискайте нова команда от <O>" and "Компютърът още не е
+потвърден от <O>", which work for both forms. B8 holds that no run and no
+message prints the role word; language check: gct 20261212T181931Z-3346189f.
 
 **A paste again after a real install (the join token is one-use).** The
 token is spent by `install.sh`'s seat step, the last one; on success

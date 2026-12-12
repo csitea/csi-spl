@@ -20,9 +20,10 @@
 #------------------------------------------------------------------------------
 set -uo pipefail
 
-# boot_txt <key>: her line, in Bulgarian; <O> is the owner's name.
+# boot_txt <key>: her line, in Bulgarian; <O> is the owner's name from the
+# payload, else "the person who sent you the command" (never a role word).
 boot_txt() {
-  local o="${P_OWNER:-собственика}" t
+  local o="${P_OWNER:-човека, който ви е изпратил командата}" t
   # shellcheck disable=SC1111 # Bulgarian quotes „ “ in her text
   case "$1" in
     start) t="Започва инсталирането на компютъра за агентите. Отнема около 10-20 минути. Не затваряйте прозореца." ;;
@@ -39,15 +40,15 @@ boot_txt() {
     os) t="ГРЕШКА: Тази система не се поддържа (нужен е Debian или Ubuntu Linux). Изпратете снимка на този прозорец на <O>." ;;
     old) t="ГРЕШКА: Версията на системата е твърде стара (нужни са Debian 11 или Ubuntu 22.04 и по-нови). Изпратете снимка на този прозорец на <O>." ;;
     cut) t="ГРЕШКА: Командата не е поставена изцяло. Копирайте отново цялата команда от съобщението и я поставете пак." ;;
-    token) t="ГРЕШКА: В командата липсва кодът за достъп. Помолете <O> за нова команда." ;;
+    token) t="ГРЕШКА: В командата липсва кодът за достъп. Поискайте нова команда от <O>." ;;
     disk) t="ГРЕШКА: Дискът е почти пълен. Освободете място (например изтрийте стари файлове от папката „Изтегляния“) и поставете командата отново." ;;
     net) t="ГРЕШКА: Няма връзка с интернет. Проверете Wi-Fi или кабела и поставете командата отново." ;;
     hub) t="ГРЕШКА: Сървърът на флота не отговаря. Опитайте отново след 10 минути; ако пак не стане, изпратете снимка на този прозорец на <O>." ;;
     nosudo) t="ГРЕШКА: Вашият потребител няма администраторски права на този компютър. Изпратете снимка на този прозорец на <O>." ;;
     pass) t="ГРЕШКА: Паролата не е приета. Поставете командата отново и въведете внимателно паролата, с която влизате в компютъра." ;;
     apt) t="ГРЕШКА: Изтеглянето на програмите не успя. Проверете интернета, рестартирайте компютъра и поставете командата отново." ;;
-    wait) t="СПРЯНО: <O> още не е потвърдил компютъра. Когато ви каже, че е готово, поставете същата команда отново." ;;
-    join) t="ГРЕШКА: Компютърът не беше приет във флота (кодът за достъп може да е използван или изтекъл). Помолете <O> за нова команда." ;;
+    wait) t="СПРЯНО: Компютърът още не е потвърден от <O>. Когато ви кажат, че е готово, поставете същата команда отново." ;;
+    join) t="ГРЕШКА: Компютърът не беше приет във флота (кодът за достъп може да е използван или изтекъл). Поискайте нова команда от <O>." ;;
     *) t="ГРЕШКА: Нещо се обърка. Поставете командата отново; ако грешката се повтори, изпратете снимка на този прозорец на <O>." ;;
   esac
   printf '%s\n' "${t//<O>/$o}"
@@ -77,17 +78,23 @@ boot_os() {
   esac
 }
 
-# boot_payload <word> <token>: P_<KEY> from the payload; a cut line or a
-# missing token ends it.
-boot_payload() {
+# boot_read <word>: P_<KEY> from an intact payload, 1 for a cut one. It runs
+# before the OS check, so even those lines carry the owner's name.
+boot_read() {
   local w="${1:-}" b c l k v
-  [[ "$w" =~ ^([A-Za-z0-9+/=]+)\.([0-9]+)$ ]] || bye cut 2
+  [[ "$w" =~ ^([A-Za-z0-9+/=]+)\.([0-9]+)$ ]] || return 1
   b="${BASH_REMATCH[1]}"; c="${BASH_REMATCH[2]}"
-  [[ "$(printf '%s' "$b" | cksum | cut -d' ' -f1)" == "$c" ]] || bye cut 2
+  [[ "$(printf '%s' "$b" | cksum | cut -d' ' -f1)" == "$c" ]] || return 1
   while IFS= read -r l; do
     k="${l%%=*}"; v="${l#*=}"
     case "$k" in V|SHA|REPO|DIR|ENV|TAG|HOURS|TENANT|MOVE_BOX|MOVE_SSH|HUB|MINGB|OWNER|DRY) printf -v "P_$k" '%s' "$v" ;; esac
   done < <(printf '%s' "$b" | base64 -d 2>/dev/null)
+}
+
+# boot_payload <word> <token>: the payload read and checked; a cut line or a
+# missing token ends it.
+boot_payload() {
+  boot_read "${1:-}" || bye cut 2
   [[ "${P_V:-}" == 1 && "${P_SHA:-}" =~ ^[0-9a-f]{40}$ && -n "${P_TAG:-}" && -n "${P_DIR:-}" ]] || bye cut 2
   [[ "${P_DRY:-0}" == 1 || "${2:-}" == "spj1.${P_TENANT:-}."?* ]] || bye token 2
   [[ "${P_DRY:-0}" == 1 || "${2:-}" =~ ^[A-Za-z0-9._-]+$ ]] || bye token 2
@@ -173,6 +180,7 @@ main() {
   LOG="${HOME:-/tmp}/spl-box-install.log"; KEYS="${HOME:-/tmp}/spl-box-keys.txt"
   printf '\n=== %s\n' "$(date -u +%FT%TZ)" >>"$LOG" 2>/dev/null || true
   say "$(boot_txt start)"; say "$(boot_txt s1)"
+  boot_read "${1:-}"
   boot_os
   TOKEN="${2:-}"
   boot_payload "${1:-}" "$TOKEN"

@@ -119,19 +119,26 @@ async function remove(tag: string) {
 </script>
 
 <style scoped>
+/* one row in the page's fixed slot: more chips scroll sideways, never a
+   second row (a deep link's landing must not move) */
 .doc-tags {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 4px 6px;
+  gap: 6px;
+  height: 100%;
   min-width: 0;
-  padding: 4px 16px;
+  padding: 0 16px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
 }
 .doc-tags__chips {
   display: contents;
   list-style: none;
 }
 .doc-tags__chip {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   max-width: 100%;
@@ -171,7 +178,9 @@ async function remove(tag: string) {
   font-size: 0.75rem;
 }
 .doc-tags__note {
+  flex: 0 0 auto;
   color: var(--color-muted);
+  white-space: nowrap;
   font-size: 0.75rem;
 }
 :is(.doc-tags__link, .doc-tags__remove, .doc-tags__input):focus-visible {

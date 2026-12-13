@@ -5611,5 +5611,16 @@
       "forbidden": "Bu belgeyi okuma izniniz yok.",
       "load_failed": "İstem belgesi yüklenemedi. Tekrar deneyin."
     }
+  },
+  "my_computer": {
+    "title": "Bilgisayarımı bağla",
+    "hint": "Tek bir satır yazın, kendi Linux veya macOS bilgisayarınızdaki bir terminale yapıştırın ve Enter tuşuna basın. Bu işlem, {tool} aracını kurar, bilgisayarı bu çalışma alanına bağlar ve {app} uygulamanıza {tool} araçlarını sağlar. Kendi oturum açma bilgileriniz olduğu gibi kalır.",
+    "off": "Bu çalışma alanında bilgisayar bağlantısı etkinleştirilmemiştir. Bu bağlantı noktasının operatörü bu özelliği etkinleştirir.",
+    "label": "İsim (isteğe bağlı)",
+    "make": "Hattımı oluştur",
+    "once": "Bu satır yalnızca bir kez, {at} anına kadar çalışır. Paylaşmayın.",
+    "success": "İşlem başarılı olduğunda, terminalde kutunun yerleştirildiği ve {app} uygulamasının {tool} araçlarını aldığı belirtilir. Başarısız olursa, aynı satırı tekrar yapıştırın; ardından yeni bir satır oluşturun.",
+    "disconnect": "Bağlantıyı kes",
+    "failed": "Bağlantı kurulamadı. Tekrar deneyin."
   }
 }

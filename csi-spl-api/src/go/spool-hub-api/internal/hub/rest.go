@@ -415,6 +415,7 @@ func (s *Server) routePins(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/pins", s.handlePin)
 	mux.HandleFunc("DELETE /v1/pins/{box_id}", s.handleRevoke)
 	s.routeJoinTokens(mux)
+	s.routeMyBoxInstall(mux)
 }
 
 // GET /v1/pins: the tenant's active box pubkeys (authorized_keys sync).

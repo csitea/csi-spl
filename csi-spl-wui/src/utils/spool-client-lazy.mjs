@@ -663,6 +663,39 @@ async function revokeSeat(ctx, boxId) {
   return live(`/v1/tenant/agents/pins/${encodeURIComponent(b)}`, { method: 'DELETE' })
 }
 
+/**
+ * SPL-7851 "Connect my computer": POST /v1/me/box-install { label? } mints the
+ * member's own one-use join token, bound to a box id of hers; the answer
+ * carries the token once: { id, token, box_id, expires_at, hub }.
+ */
+async function mintMyBox(ctx, body = {}) {
+  const { live, mock } = ctx
+  if (mock) {
+    const r = (await joinTokensMock()).mint({ label: 'my computer', box_id: `hum-1-${body.label || 'pc'}-0001` })
+    return { id: r.id, token: r.token, box_id: r.box_id, expires_at: r.expires_at, hub: 'http://localhost:8080' }
+  }
+  return live('/v1/me/box-install', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+/** GET /v1/me/box-install: { enabled, tokens } of the member's own computers, never a token. */
+async function listMyBox(ctx) {
+  const { live, mock } = ctx
+  if (mock) return (await joinTokensMock()).list()
+  return live('/v1/me/box-install')
+}
+
+/** DELETE /v1/me/box-install/{box_id}: disconnect one of the member's own computers. */
+async function revokeMyBox(ctx, boxId) {
+  const { live, mock } = ctx
+  const b = String(boxId || '')
+  if (mock) return (await joinTokensMock()).revokeSeat(b)
+  return live(`/v1/me/box-install/${encodeURIComponent(b)}`, { method: 'DELETE' })
+}
+
 let boxLockMock = null
 const boxLockMockOf = async () => (boxLockMock ||= (await import('./box-lock.mjs')).createMockBoxLock())
 
@@ -3119,6 +3152,9 @@ export const lazySpoolMethods = {
   connectLinkedInPage,
   disconnectMarketingChannel,
   mintJoinToken,
+  mintMyBox,
+  listMyBox,
+  revokeMyBox,
   listJoinTokens,
   revokeJoinToken,
   revokeSeat,

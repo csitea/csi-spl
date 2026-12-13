@@ -24,6 +24,18 @@
 #   8. a too-old Go on PATH: the row says too-old, the installer installs one
 #   9. a source with no stable-* tag: rc 4, it names --ref; a plain http hub
 #      other than localhost: rc 2
+#  10. SPL-7851: --join seats the box DEDICATED to its workspace (a workspace
+#      whose box_join switch is on refuses a shared box, box_mode_shared):
+#      the claim ~/.spool/ws/claim names the token's workspace; a machine
+#      with its own claim (SPL_WS_BASE, or the system claim file) keeps it
+#  11. SPL-7851: hub-run comes back after a reboot. With a systemd user
+#      session: a user unit spool-hub-run.service runs it (enable --now), no
+#      nohup copy; a re-run finds it active and keeps it
+#  12. SPL-7851: no systemd user session: a crontab @reboot line, written
+#      once; with neither, one NOTE says to run the line again after a restart
+#  13. SPL-7851: no tmux and no passwordless sudo (a stock desktop) does not
+#      stop the run: nothing on this path uses tmux; its row says optional
+#      (CONTROL: a missing git still stops, case 1)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -86,7 +98,8 @@ cat >"\$3" <<'SPOOL'
 #!/usr/bin/env bash
 case "\$1" in
   keygen) echo "ed25519:STUBPUB" ;;
-  join) echo "spool join \$* env-join=\${SPOOL_JOIN_TOKEN:-none} tenant=\$SPOOL_TENANT" >>"\$STUB_LOG"; echo "seated" ;;
+  join) echo "spool join \$* env-join=\${SPOOL_JOIN_TOKEN:-none} tenant=\$SPOOL_TENANT" >>"\$STUB_LOG"
+        echo "claim base=\${SPL_WS_BASE:-unset} names=\$(cat "\${SPL_WS_BASE:-/nonexistent}/claim" 2>/dev/null || echo none)" >>"\$STUB_LOG"; echo "seated" ;;
   hub-pin) echo "spool hub-pin \$*" >>"\$STUB_LOG" ;;
   hub-run) echo "spool hub-run" >>"\$STUB_LOG"; exec sleep 300 ;;
 esac
@@ -147,6 +160,7 @@ run() {
     SPOOL_AGENT_INSTALL_REPO="file://$REPO" SPOOL_AGENT_INSTALL_GO_URL="file://$GOFX" \
     SPOOL_AGENT_INSTALL_GO_JSON="${GO_JSON:-file://$GOFX/list.json}" \
     SPOOL_AGENT_INSTALL_SUDO="$STUBS/sudo" SPOOL_AGENT_INSTALL_CLAUDE_URL="file://$T/none" \
+    SPOOL_AGENT_INSTALL_WS_CLAIM="${WS_CLAIM_FIX:-$T/nosys/claim}" ${SPL_WS_BASE_FIX:+SPL_WS_BASE="$SPL_WS_BASE_FIX"} \
     bash -s -- "$@" <"$SCRIPT" 2>&1
 }
 
@@ -269,6 +283,100 @@ out=$(run "$T/h9" --cli none --dry-run --hub http://hub.example.com --join spj1.
 has "$out" "is not an https address" "9 says https"
 out=$(run "$T/h9" --cli none --dry-run --hub http://localhost:8080 --join spj1.acme.fixture); rc=$?
 [ "$rc" = 0 ] && pass "9 CONTROL: http://localhost is allowed" || fail "9 CONTROL http://localhost rc $rc: $out"
+
+echo "--- 10. the join seats the box dedicated to its workspace (SPL-7851)"
+: >"$STUB_LOG"
+out=$(run "$T/h10" --cli none --box box-ten --hub https://hub.example.com --join spj1.acme.fixture); rc=$?
+[ "$rc" = 0 ] && pass "10 rc 0" || fail "10 rc $rc: $out"
+PID=$(cat "$T/h10/.spool/hub-run.pid" 2>/dev/null); [ -n "$PID" ] && PIDS+=("$PID")
+grep -qx "claim base=$T/h10/.spool/ws names=acme" "$STUB_LOG" && pass "10 the join reads a claim naming the token's workspace" ||
+  fail "10 claim: $(grep '^claim' "$STUB_LOG")"
+: >"$STUB_LOG"
+out=$(SPL_WS_BASE_FIX="$T/own-ws" run "$T/h10b" --cli none --box box-tenb --hub https://hub.example.com --join spj1.acme.fixture); rc=$?
+PID=$(cat "$T/h10b/.spool/hub-run.pid" 2>/dev/null); [ -n "$PID" ] && PIDS+=("$PID")
+grep -qx "claim base=$T/own-ws names=none" "$STUB_LOG" && [ ! -e "$T/h10b/.spool/ws" ] &&
+  pass "10 a machine with its own claim base keeps it, no claim written" || fail "10 own base: $(grep '^claim' "$STUB_LOG") rc $rc"
+: >"$STUB_LOG"; mkdir -p "$T/sysws"; echo other >"$T/sysws/claim"
+out=$(WS_CLAIM_FIX="$T/sysws/claim" run "$T/h10c" --cli none --box box-tenc --hub https://hub.example.com --join spj1.acme.fixture); rc=$?
+PID=$(cat "$T/h10c/.spool/hub-run.pid" 2>/dev/null); [ -n "$PID" ] && PIDS+=("$PID")
+grep -qx "claim base=unset names=none" "$STUB_LOG" && [ ! -e "$T/h10c/.spool/ws" ] &&
+  pass "10 a machine with the system claim keeps it, no claim written" || fail "10 system claim: $(grep '^claim' "$STUB_LOG") rc $rc"
+
+echo "--- 11. hub-run after a reboot: a systemd user unit (SPL-7851)"
+SYSD="$T/sysd"; mkdir -p "$SYSD"
+cat >"$SYSD/systemctl" <<'EOF'
+#!/usr/bin/env bash
+echo "systemctl $*" >>"$STUB_LOG"
+[ "$1" = --user ] || exit 1; shift
+case "$1" in
+  show-environment|daemon-reload) exit 0 ;;
+  is-active) [ -f "$HOME/.stub-unit-active" ] ;;
+  enable) [ "$2" = --now ] && touch "$HOME/.stub-unit-active"; exit 0 ;;
+  *) exit 0 ;;
+esac
+EOF
+chmod +x "$SYSD/systemctl"
+: >"$STUB_LOG"
+out=$(env -i HOME="$T/h11" PATH="$SYSD:$STUBS:$TOOLS" STUB_LOG="$STUB_LOG" LC_ALL=C \
+  SPOOL_AGENT_INSTALL_REPO="file://$REPO" SPOOL_AGENT_INSTALL_GO_URL="file://$GOFX" \
+  SPOOL_AGENT_INSTALL_GO_JSON="file://$GOFX/list.json" SPOOL_AGENT_INSTALL_SUDO="$STUBS/sudo" \
+  SPOOL_AGENT_INSTALL_CLAUDE_URL="file://$T/none" SPOOL_AGENT_INSTALL_WS_CLAIM="$T/nosys/claim" \
+  bash -s -- --cli none --box box-eleven --hub https://hub.example.com --join spj1.acme.fixture <"$SCRIPT" 2>&1); rc=$?
+[ "$rc" = 0 ] && pass "11 rc 0" || fail "11 rc $rc: $out"
+U="$T/h11/.config/systemd/user/spool-hub-run.service"
+grep -qx "ExecStart=$T/h11/.local/bin/spool hub-run" "$U" 2>/dev/null && grep -qx "Environment=SPOOL_BOX_ID=box-eleven" "$U" &&
+  grep -qx "WantedBy=default.target" "$U" && grep -qx "Restart=on-failure" "$U" &&
+  pass "11 the user unit runs spool hub-run for this box" || fail "11 unit: $(cat "$U" 2>&1)"
+grep -qx "systemctl --user enable --now spool-hub-run.service" "$STUB_LOG" && pass "11 the unit is enabled and started" || fail "11 enable: $(grep systemctl "$STUB_LOG")"
+[ ! -e "$T/h11/.spool/hub-run.pid" ] && ! grep -q '^spool hub-run' "$STUB_LOG" && pass "11 no nohup copy beside the unit" || fail "11 a nohup hub-run ran too"
+: >"$STUB_LOG"
+out=$(env -i HOME="$T/h11" PATH="$SYSD:$STUBS:$TOOLS" STUB_LOG="$STUB_LOG" LC_ALL=C \
+  SPOOL_AGENT_INSTALL_REPO="file://$REPO" SPOOL_AGENT_INSTALL_GO_URL="file://$GOFX" \
+  SPOOL_AGENT_INSTALL_GO_JSON="file://$GOFX/list.json" SPOOL_AGENT_INSTALL_SUDO="$STUBS/sudo" \
+  SPOOL_AGENT_INSTALL_CLAUDE_URL="file://$T/none" SPOOL_AGENT_INSTALL_WS_CLAIM="$T/nosys/claim" \
+  bash -s -- --cli none --hub https://hub.example.com --join spj1.acme.fixture <"$SCRIPT" 2>&1); rc=$?
+[ "$rc" = 0 ] && pass "11 re-paste of the same line rc 0" || fail "11 re-paste rc $rc: $out"
+has "$out" "Nothing changed" "11 re-paste changes nothing"
+has "$out" "spool hub-run runs as the user unit spool-hub-run.service" "11 re-paste keeps the unit"
+! grep -q '^spool join' "$STUB_LOG" && pass "11 re-paste does not join again (the token is spent)" || fail "11 joined again"
+
+echo "--- 12. hub-run after a reboot without systemd: crontab @reboot (SPL-7851)"
+CRON="$T/cron"; mkdir -p "$CRON"
+cat >"$CRON/crontab" <<'EOF'
+#!/usr/bin/env bash
+f="$HOME/.stub-crontab"
+case "$1" in -l) [ -f "$f" ] && cat "$f" || { echo "no crontab for user" >&2; exit 1; } ;; -) cat >"$f" ;; *) exit 2 ;; esac
+EOF
+chmod +x "$CRON/crontab"
+cronrun() {
+  env -i HOME="$T/h12" PATH="$CRON:$STUBS:$TOOLS" STUB_LOG="$STUB_LOG" LC_ALL=C \
+    SPOOL_AGENT_INSTALL_REPO="file://$REPO" SPOOL_AGENT_INSTALL_GO_URL="file://$GOFX" \
+    SPOOL_AGENT_INSTALL_GO_JSON="file://$GOFX/list.json" SPOOL_AGENT_INSTALL_SUDO="$STUBS/sudo" \
+    SPOOL_AGENT_INSTALL_CLAUDE_URL="file://$T/none" SPOOL_AGENT_INSTALL_WS_CLAIM="$T/nosys/claim" \
+    bash -s -- --cli none --box box-twelve --hub https://hub.example.com --join spj1.acme.fixture <"$SCRIPT" 2>&1
+}
+out=$(cronrun); rc=$?
+PID=$(cat "$T/h12/.spool/hub-run.pid" 2>/dev/null); [ -n "$PID" ] && PIDS+=("$PID")
+[ "$rc" = 0 ] && pass "12 rc 0" || fail "12 rc $rc: $out"
+[ "$(grep -c '^@reboot .*spool-hub-run' "$T/h12/.stub-crontab" 2>/dev/null)" = 1 ] &&
+  grep -q "SPOOL_BOX_ID=box-twelve .*$T/h12/.local/bin/spool hub-run" "$T/h12/.stub-crontab" &&
+  pass "12 one @reboot line starts hub-run for this box" || fail "12 crontab: $(cat "$T/h12/.stub-crontab" 2>&1)"
+out=$(cronrun); rc=$?
+[ "$(grep -c '^@reboot .*spool-hub-run' "$T/h12/.stub-crontab" 2>/dev/null)" = 1 ] && pass "12 a re-run keeps one line" || fail "12 lines: $(cat "$T/h12/.stub-crontab")"
+has "$out" "Nothing changed" "12 a re-run changes nothing"
+out=$(run "$T/h3" --cli none); rc=$?
+has "$out" "NOTE no systemd user session and no crontab here: after a restart, run the same line again" "12 neither: one NOTE"
+
+echo "--- 13. no tmux, no passwordless sudo: the run goes on (SPL-7851)"
+NOTMUX="$T/notmux"; cp -a "$TOOLS" "$NOTMUX"; rm -f "$NOTMUX/tmux"
+out=$(env -i HOME="$T/h13" PATH="$STUBS:$NOTMUX" STUB_LOG="$STUB_LOG" LC_ALL=C \
+  SPOOL_AGENT_INSTALL_REPO="file://$REPO" SPOOL_AGENT_INSTALL_GO_URL="file://$GOFX" \
+  SPOOL_AGENT_INSTALL_GO_JSON="file://$GOFX/list.json" SPOOL_AGENT_INSTALL_SUDO="$STUBS/sudo" \
+  SPOOL_AGENT_INSTALL_CLAUDE_URL="file://$T/none" SPOOL_AGENT_INSTALL_WS_CLAIM="$T/nosys/claim" \
+  bash -s -- --cli none --box box-thirteen <"$SCRIPT" 2>&1); rc=$?
+[ "$rc" = 0 ] && pass "13 rc 0 without tmux" || fail "13 rc $rc: $out"
+has "$out" "tmux     optional" "13 the tmux row says optional"
+hasnt "$out" "FATAL missing tmux" "13 no stop for tmux"
 
 echo "agent-install: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

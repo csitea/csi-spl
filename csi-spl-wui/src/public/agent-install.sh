@@ -8,8 +8,8 @@
 # It does what the Connect-an-agent block does, on a box that has none of
 # the toolchain yet:
 #   1. checks every prerequisite and prints one table (present / version /
-#      missing): bash, curl, git, tar, tmux, Go (the version the source's
-#      go.mod asks for) and the agent CLI of --cli. A missing git, tar or tmux
+#      missing): bash, curl, git, tar, tmux (optional, SPL-7851), Go (the version the source's
+#      go.mod asks for) and the agent CLI of --cli. A missing git or tar
 #      is installed with the package manager only as root or with
 #      passwordless sudo; otherwise one line says what to install, and it
 #      stops (exit 3). A missing or too old Go is installed under your home
@@ -21,6 +21,14 @@
 #      mailbox, seats the box (a join token, or --root-key <file>), starts
 #      `spool hub-run`, gives Claude Code the spool tools, and prints the
 #      next command.
+#   3. SPL-7851: a join seats the box DEDICATED to its workspace (a claim in
+#      ~/.spool/ws naming it, unless the machine has its own claim), so a
+#      workspace that takes dedicated boxes only accepts it; and hub-run
+#      comes back after a restart: a systemd user unit spool-hub-run.service
+#      when the login has a systemd user session, else one crontab @reboot
+#      line, else a NOTE to run the line again. A re-paste of the same line
+#      after the join changes nothing (the box is seated, the spent token is
+#      never used again).
 # A second run changes nothing and says so. --dry-run prints the plan and
 # changes nothing.
 #
@@ -53,6 +61,9 @@ GO_JSON="${SPOOL_AGENT_INSTALL_GO_JSON:-$GO_URL/dl/?mode=json}"
 CLAUDE_URL="${SPOOL_AGENT_INSTALL_CLAUDE_URL:-https://claude.ai/install.sh}"
 SUDO="${SPOOL_AGENT_INSTALL_SUDO:-sudo}"
 SP_HOME="${SPOOL_AGENT_INSTALL_HOME:-$HOME/.spool}"
+# the system's box claim (spec 108 3.8); a test points it elsewhere
+WS_CLAIM="${SPOOL_AGENT_INSTALL_WS_CLAIM:-/var/spool-ws/claim}"
+UNIT=spool-hub-run.service
 SRC="$SP_HOME/src"
 BIN_DIR="$HOME/.local/bin"
 SPOOL="$BIN_DIR/spool"
@@ -199,6 +210,9 @@ check_tools() {
   check_row TOOL STATUS VERSION
   for t in bash curl git tar tmux; do
     if command -v "$t" >/dev/null 2>&1; then v="$(tool_version "$t")"; check_row "$t" present "${v:--}"
+    # SPL-7851: nothing on this path uses tmux (only agents run in tmux
+    # windows do), so a desktop without it and without sudo goes on
+    elif [ "$t" = tmux ]; then check_row "$t" optional "- (only to run agents in tmux windows)"
     else check_row "$t" missing "-"; MISSING_PKGS+=("$t"); fi
   done
   check_go_row
@@ -349,6 +363,19 @@ spool_env() {
   SPOOL_HUB_URL="$HUB" SPOOL_TENANT="$TENANT" SPOOL_BOX_ID="$BOX" SPOOL_ROOT="$SP_HOME/root" "$SPOOL" "$@"
 }
 
+# claim_base: SPL-7851. A workspace whose box_join switch is on takes boxes
+# dedicated to it only (spec 108 3.8), and spool join reads that from
+# $SPL_WS_BASE/claim (default the system's, root's). On a machine with no
+# claim of its own, write one under ~/.spool/ws naming this workspace (an
+# existing one there is kept) and answer 0: join with SPL_WS_BASE there.
+# A machine with its own claim (SPL_WS_BASE set, or the system claim file)
+# answers 1 and keeps it.
+claim_base() {
+  [ -z "${SPL_WS_BASE:-}" ] && [ ! -e "$WS_CLAIM" ] || return 1
+  mkdir -p "$SP_HOME/ws" || die 4 "could not make $SP_HOME/ws"
+  [ -s "$SP_HOME/ws/claim" ] || printf '%s\n' "$TENANT" >"$SP_HOME/ws/claim" || die 4 "could not write $SP_HOME/ws/claim"
+}
+
 SEATED=0; PENDING=0
 seat_box() {
   local mark="$SP_HOME/seated" want="$BOX $TENANT $HUB" how
@@ -361,7 +388,10 @@ seat_box() {
   how="the root key $ROOT_KEY"; [ -z "$TOKEN" ] || how="the join token"
   [ "$DRY" = 1 ] && { plan "seat box $BOX on $TENANT at $HUB with $how"; return 0; }
   if [ -n "$TOKEN" ]; then
-    SPOOL_JOIN_TOKEN="$TOKEN" spool_env join --box "$BOX" "$HUB" || die 4 "spool join failed (a join token works once and expires: ask for a new one)"
+    local -a claim=()
+    claim_base && claim=(SPL_WS_BASE="$SP_HOME/ws")
+    env ${claim[@]+"${claim[@]}"} SPOOL_JOIN_TOKEN="$TOKEN" SPOOL_HUB_URL="$HUB" SPOOL_TENANT="$TENANT" SPOOL_BOX_ID="$BOX" \
+      SPOOL_ROOT="$SP_HOME/root" "$SPOOL" join --box "$BOX" "$HUB" || die 4 "spool join failed (a join token works once and expires: ask for a new one)"
   else
     spool_env hub-pin --box "$BOX" --pubkey "$(spool_env keygen)" --root-key "$ROOT_KEY" || die 4 "spool hub-pin failed"
   fi
@@ -369,8 +399,61 @@ seat_box() {
   did "seated box $BOX on $TENANT at $HUB with $how"
 }
 
+# has_user_systemd: a systemd user session answers (a desktop login has one)
+has_user_systemd() { command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; }
+
+# unit_text: the user unit that runs hub-run for this box (SPL-7851): it
+# starts at her login after every reboot and again if it stops
+unit_text() {
+  printf '%s\n' '[Unit]' "Description=spool hub-run: box $BOX on $TENANT" 'After=network-online.target' '' '[Service]' \
+    "Environment=SPOOL_HUB_URL=$HUB" "Environment=SPOOL_TENANT=$TENANT" "Environment=SPOOL_BOX_ID=$BOX" \
+    "Environment=SPOOL_ROOT=$SP_HOME/root" "WorkingDirectory=$HOME" "ExecStart=$SPOOL hub-run" \
+    'Restart=on-failure' 'RestartSec=10' '' '[Install]' 'WantedBy=default.target'
+}
+
+# start_hub_unit: hub-run as the user unit; a nohup copy this script started
+# before is stopped first, so one hub-run holds the box
+start_hub_unit() {
+  local dir="$HOME/.config/systemd/user" want pid
+  want="$(unit_text)"
+  if [ "$(cat "$dir/$UNIT" 2>/dev/null)" = "$want" ] && systemctl --user is-active "$UNIT" >/dev/null 2>&1; then
+    keep "spool hub-run runs as the user unit $UNIT"; return 0
+  fi
+  [ "$DRY" = 1 ] && { plan "run spool hub-run as the user unit $UNIT (back after every restart)"; return 0; }
+  mkdir -p "$dir" && printf '%s\n' "$want" >"$dir/$UNIT" || die 4 "could not write $dir/$UNIT"
+  pid="$(cat "$SP_HOME/hub-run.pid" 2>/dev/null)"
+  [ -z "$pid" ] || { kill "$pid" 2>/dev/null; rm -f "$SP_HOME/hub-run.pid"; }
+  systemctl --user daemon-reload && systemctl --user enable --now "$UNIT" >/dev/null 2>&1 &&
+    systemctl --user restart "$UNIT" >/dev/null 2>&1 || die 4 "could not start the user unit $UNIT (systemctl --user status $UNIT says why)"
+  did "spool hub-run runs as the user unit $UNIT (back after every restart)"
+}
+
+# cron_line: the @reboot line that starts hub-run without systemd
+cron_line() {
+  printf '@reboot cd %s && SPOOL_HUB_URL=%s SPOOL_TENANT=%s SPOOL_BOX_ID=%s SPOOL_ROOT=%s nohup %s hub-run >%s 2>&1 # spool-hub-run' \
+    "$HOME" "$HUB" "$TENANT" "$BOX" "$SP_HOME/root" "$SPOOL" "$SP_HOME/hub-run.log"
+}
+
+# keep_on_reboot: no systemd user session: one crontab @reboot line (ours is
+# replaced, every other line kept); with no crontab either, one NOTE
+keep_on_reboot() {
+  local want cur
+  if ! command -v crontab >/dev/null 2>&1; then
+    say "NOTE no systemd user session and no crontab here: after a restart, run the same line again"; return 0
+  fi
+  want="$(cron_line)"
+  cur="$(crontab -l 2>/dev/null)"
+  if grep -qxF -- "$want" <<<"$cur"; then keep "crontab starts spool hub-run after a restart"; return 0; fi
+  [ "$DRY" = 1 ] && { plan "add a crontab @reboot line that starts spool hub-run"; return 0; }
+  { grep -v '# spool-hub-run$' <<<"$cur" | grep -v '^$'; printf '%s\n' "$want"; } | crontab - ||
+    die 4 "could not write the crontab @reboot line"
+  did "crontab starts spool hub-run after a restart"
+}
+
 start_hub_run() {
   [ "$SEATED" = 1 ] || return 0
+  if has_user_systemd; then start_hub_unit; return; fi
+  keep_on_reboot
   local pidf="$SP_HOME/hub-run.pid" pid
   pid="$(cat "$pidf" 2>/dev/null)"
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then keep "spool hub-run is running (pid $pid)"; return 0; fi

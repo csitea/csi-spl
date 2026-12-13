@@ -5611,5 +5611,16 @@
       "forbidden": "Jums nav atļaujas lasīt šo dokumentu.",
       "load_failed": "Neizdevās ielādēt uzvednes dokumentu. Mēģiniet vēlreiz."
     }
+  },
+  "my_computer": {
+    "title": "Pievienot manu datoru",
+    "hint": "Izveidojiet vienu rindiņu, ielīmējiet to terminālī savā Linux vai macOS datorā un nospiediet taustiņu Enter. Tas instalē {tool}, savieno datoru ar šo darbvietu un piešķir jūsu {app} {tool} rīkus. Jūsu pašu pieteikšanās paliek nemainīga.",
+    "off": "Šai darbvietai datoru savienošana nav ieslēgta. To ieslēdz šī centrmezgla operators.",
+    "label": "Vārds (pēc izvēles)",
+    "make": "Uzraksti manu rindu",
+    "once": "Līnija darbojas vienreiz, līdz {at}. Nekopīgojiet to.",
+    "success": "Kad tas darbojās, terminālis ziņo, ka lodziņš ir ievietots un ka {app} ieguva {tool} rīkus. Ja tas neizdodas, vēlreiz ielīmējiet to pašu rindu; pēc tam izveidojiet jaunu rindu.",
+    "disconnect": "Atvienot",
+    "failed": "Līniju nevarēja izveidot. Mēģiniet vēlreiz."
   }
 }

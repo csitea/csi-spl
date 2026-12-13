@@ -5611,5 +5611,16 @@
       "forbidden": "Nemáte povolenie na čítanie tohto dokumentu.",
       "load_failed": "Nepodarilo sa načítať dokument s pokynom. Skúste to znova."
     }
+  },
+  "my_computer": {
+    "title": "Pripojiť môj počítač",
+    "hint": "Vytvorte jeden riadok, vložte ho do terminálu na vašom počítači so systémom Linux alebo macOS a stlačte Enter. Nainštaluje sa {tool}, pripojí sa počítač k tomuto pracovnému priestoru a vaša {app} získa nástroje {tool}. Vaše vlastné prihlásenie zostane zachované.",
+    "off": "Pripájanie počítačov nie je pre tento pracovný priestor zapnuté. Prevádzkovateľ tohto uzla ho zapína.",
+    "label": "Meno (voliteľné)",
+    "make": "Urob moju líniu",
+    "once": "Riadok funguje raz, do {at}. Nezdieľajte ho.",
+    "success": "Keď to fungovalo, terminál hlási, že zariadenie je nainštalované a že {app} má k dispozícii nástroje {tool}. Ak to zlyhá, vložte ten istý riadok znova; po uplynutí tejto doby vytvorte nový riadok.",
+    "disconnect": "Odpojiť sa",
+    "failed": "Linku sa nepodarilo vytvoriť. Skúste to znova."
   }
 }

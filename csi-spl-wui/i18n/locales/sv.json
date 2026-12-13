@@ -5611,5 +5611,16 @@
       "forbidden": "Du har inte behörighet att läsa det här dokumentet.",
       "load_failed": "Kunde inte läsa in instruktionsdokumentet. Försök igen."
     }
+  },
+  "my_computer": {
+    "title": "Anslut min dator",
+    "hint": "Gör en rad, klistra in den i en terminal på din egen Linux- eller macOS-dator och tryck på Enter. Det installerar {tool}, ansluter datorn till den här arbetsytan och ger din {app} verktygen för {tool}. Din egen inloggning förblir som den är.",
+    "off": "Anslutning av datorer är inte aktiverat för den här arbetsytan. Operatören av den här hubben aktiverar det.",
+    "label": "Namn (valfritt)",
+    "make": "Gör min linje",
+    "once": "Linjen fungerar en gång, tills {at}. Dela den inte.",
+    "success": "När det fungerade, säger terminalen att lådan är installerad och att {app} hämtade verktygen för {tool}. Om det misslyckas, klistra in samma rad igen; efter den tiden, skapa en ny rad.",
+    "disconnect": "Koppla från",
+    "failed": "Linjen kunde inte skapas. Försök igen."
   }
 }

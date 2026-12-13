@@ -5611,5 +5611,16 @@
       "forbidden": "Sinulla ei ole oikeutta lukea tätä dokumenttia.",
       "load_failed": "Kehotedokumenttia ei voitu ladata. Yritä uudelleen."
     }
+  },
+  "my_computer": {
+    "title": "Yhdistä tietokoneeni",
+    "hint": "Kirjoita yksi rivi, liitä se Linux- tai macOS-tietokoneesi terminaaliin ja paina Enter-näppäintä. Se asentaa {tool}, yhdistää tietokoneen tähän työtilaan ja antaa {app} {tool} -työkalut. Oma kirjautumisesi pysyy ennallaan.",
+    "off": "Tietokoneiden yhdistämistä ei ole otettu käyttöön tässä työtilassa. Tämän keskittimen operaattori ottaa sen käyttöön.",
+    "label": "Nimi (valinnainen)",
+    "make": "Tee minun viiva",
+    "once": "Rivi toimii kerran, kunnes {at}. Älä jaa sitä.",
+    "success": "Kun se toimi, pääte ilmoittaa, että laatikko on paikallaan ja että {app} on saanut {tool} -työkalut. Jos se epäonnistuu, liitä sama rivi uudelleen; sen jälkeen kirjoita uusi rivi.",
+    "disconnect": "Katkaise yhteys",
+    "failed": "Linjan muodostaminen epäonnistui. Yritä uudelleen."
   }
 }

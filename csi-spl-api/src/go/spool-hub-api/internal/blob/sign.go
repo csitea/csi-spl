@@ -202,7 +202,12 @@ func (s DirSigner) ServeSigned(w http.ResponseWriter, r *http.Request, key strin
 		http.Error(w, "signature does not match or has expired", http.StatusForbidden)
 		return
 	}
-	f, err := os.Open(s.Dir.path(key))
+	p, err := s.Dir.path(key)
+	if err != nil {
+		http.Error(w, "no such object", http.StatusNotFound)
+		return
+	}
+	f, err := os.Open(p)
 	if err != nil {
 		http.Error(w, "no such object", http.StatusNotFound)
 		return

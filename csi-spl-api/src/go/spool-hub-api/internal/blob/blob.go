@@ -23,6 +23,10 @@ import (
 // ErrNotFound is returned for an absent object.
 var ErrNotFound = errors.New("object not found")
 
+// ErrBadKey is a Dir key that would name a path outside Root: absolute, or
+// climbing out with ".." (SPL-7841, CodeQL go/path-injection).
+var ErrBadKey = errors.New("blob: key outside the store")
+
 var sha256Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // Key returns the object key of file_id in tenant, or an error for a malformed id.
@@ -83,10 +87,21 @@ type Store interface {
 // Dir stores objects under a local directory (tests / lde only).
 type Dir struct{ Root string }
 
-func (d Dir) path(key string) string { return filepath.Join(d.Root, filepath.FromSlash(key)) }
+// path is key under Root; ErrBadKey when key would leave it. The empty key
+// (a prefix naming the whole store) is Root itself.
+func (d Dir) path(key string) (string, error) {
+	rel := filepath.FromSlash(key)
+	if rel != "" && !filepath.IsLocal(rel) {
+		return "", ErrBadKey
+	}
+	return filepath.Join(d.Root, rel), nil
+}
 
 func (d Dir) Put(_ context.Context, key string, data []byte) error {
-	p := d.path(key)
+	p, err := d.path(key)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
@@ -107,7 +122,10 @@ func (d Dir) Put(_ context.Context, key string, data []byte) error {
 }
 
 func (d Dir) PutReader(_ context.Context, key string, r io.Reader) (int64, error) {
-	p := d.path(key)
+	p, err := d.path(key)
+	if err != nil {
+		return 0, err
+	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return 0, err
 	}
@@ -132,11 +150,18 @@ func (d Dir) PutReader(_ context.Context, key string, r io.Reader) (int64, error
 // Promote hard-links src to dst (fails with EEXIST when dst is present, so a
 // concurrent upload of the same bytes cannot overwrite it), then drops src.
 func (d Dir) Promote(_ context.Context, src, dst string) (bool, error) {
-	ps, pd := d.path(src), d.path(dst)
+	ps, err := d.path(src)
+	if err != nil {
+		return false, err
+	}
+	pd, err := d.path(dst)
+	if err != nil {
+		return false, err
+	}
 	if err := os.MkdirAll(filepath.Dir(pd), 0o755); err != nil {
 		return false, err
 	}
-	err := os.Link(ps, pd)
+	err = os.Link(ps, pd)
 	existed := errors.Is(err, os.ErrExist)
 	if err != nil && !existed {
 		return false, err
@@ -148,7 +173,11 @@ func (d Dir) Promote(_ context.Context, src, dst string) (bool, error) {
 }
 
 func (d Dir) Get(_ context.Context, key string) (io.ReadCloser, error) {
-	f, err := os.Open(d.path(key))
+	p, err := d.path(key)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(p)
 	if os.IsNotExist(err) {
 		return nil, ErrNotFound
 	}
@@ -156,7 +185,11 @@ func (d Dir) Get(_ context.Context, key string) (io.ReadCloser, error) {
 }
 
 func (d Dir) Exists(_ context.Context, key string) (bool, error) {
-	_, err := os.Stat(d.path(key))
+	p, err := d.path(key)
+	if err != nil {
+		return false, err
+	}
+	_, err = os.Stat(p)
 	if os.IsNotExist(err) {
 		return false, nil
 	}
@@ -164,7 +197,11 @@ func (d Dir) Exists(_ context.Context, key string) (bool, error) {
 }
 
 func (d Dir) Delete(_ context.Context, key string) error {
-	err := os.Remove(d.path(key))
+	p, err := d.path(key)
+	if err != nil {
+		return err
+	}
+	err = os.Remove(p)
 	if os.IsNotExist(err) {
 		return ErrNotFound
 	}
@@ -172,7 +209,10 @@ func (d Dir) Delete(_ context.Context, key string) error {
 }
 
 func (d Dir) PrefixBytes(_ context.Context, prefix string) (int64, error) {
-	root := d.path(prefix)
+	root, err := d.path(prefix)
+	if err != nil {
+		return 0, err
+	}
 	fi, err := os.Stat(root)
 	if os.IsNotExist(err) {
 		return 0, nil
@@ -199,7 +239,11 @@ func (d Dir) PrefixBytes(_ context.Context, prefix string) (int64, error) {
 // Uploaded is the file's mtime: Put and PutReader write a fresh file, a
 // Promote hard link keeps the tmp file's, and Touch moves it.
 func (d Dir) Uploaded(_ context.Context, key string) (time.Time, error) {
-	fi, err := os.Stat(d.path(key))
+	p, err := d.path(key)
+	if err != nil {
+		return time.Time{}, err
+	}
+	fi, err := os.Stat(p)
 	if os.IsNotExist(err) {
 		return time.Time{}, ErrNotFound
 	}
@@ -211,7 +255,11 @@ func (d Dir) Uploaded(_ context.Context, key string) (time.Time, error) {
 
 func (d Dir) Touch(_ context.Context, key string) error {
 	now := time.Now()
-	err := os.Chtimes(d.path(key), now, now)
+	p, err := d.path(key)
+	if err != nil {
+		return err
+	}
+	err = os.Chtimes(p, now, now)
 	if os.IsNotExist(err) {
 		return ErrNotFound
 	}
@@ -219,7 +267,10 @@ func (d Dir) Touch(_ context.Context, key string) error {
 }
 
 func (d Dir) List(_ context.Context, prefix string, fn func(string, time.Time) error) error {
-	root := d.path(prefix)
+	root, err := d.path(prefix)
+	if err != nil {
+		return err
+	}
 	if _, err := os.Stat(root); os.IsNotExist(err) {
 		return nil
 	}

@@ -100,7 +100,8 @@ func testUploaded(t *testing.T, s Store) {
 	}
 	if d, ok := s.(Dir); ok { // backdate, so Touch has something to move
 		old := time.Now().Add(-48 * time.Hour)
-		os.Chtimes(d.path(key), old, old) //nolint:errcheck
+		p, _ := d.path(key)
+		os.Chtimes(p, old, old) //nolint:errcheck
 		if up, _ = s.Uploaded(ctx, key); up.After(before) {
 			t.Fatalf("backdate did not stick: %v", up)
 		}

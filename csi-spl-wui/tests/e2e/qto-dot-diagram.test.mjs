@@ -175,9 +175,10 @@ const settled = (p, n) => p.waitForFunction((n) => {
 /* the click handler and its nextTick have run: two frames after the input */
 const frames = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
 /* where a mouse click hits the first `sel` once the layout holds still (SPL-7835): every diagram
-   settled, the box the same in two frames in a row and the point inside `sel`. A box read right
-   after the read view remounts was stale on the hosted runners: the click landed on the page, not
-   the paragraph (4 of 20, trace run 49128200465). null when it never holds still. */
+   settled, the box the same in two frames in a row and the point inside `sel`. On the hosted
+   runners the click landed beside the paragraph (10 of 40 on master, trace runs 49128200465 and
+   49129891704): its box was read while it was still a textarea, from another paragraph further
+   down. null when it never holds still. */
 const steadyPoint = (p, sel) => p.waitForFunction((sel) => {
   const el = document.querySelector(sel)
   const busy = [...document.querySelectorAll('[data-test=qto-dot]')].some((e) => e.dataset.state === 'loading')
@@ -265,7 +266,9 @@ try {
     ok('desktop: the viewer\'s Edit opens the diagram\'s text for editing', desk.focus === 'ws-doc-text' && !desk.read, desk)
     await p.click('[data-test=ws-doc-text]')
     await p.evaluate(() => document.activeElement?.blur())
-    const text = await steadyPoint(p, '[data-test=ws-doc-para] [data-test=ws-doc-md] p')
+    /* the diagram's own paragraph, back in its read view: until it is, the first read paragraph on
+       the page is another one further down, and a click there opens nothing (SPL-7835) */
+    const text = await steadyPoint(p, '[data-test=ws-doc-para]:has([data-test=qto-dot] svg) [data-test=ws-doc-md] p')
     if (text) await p.mouse.click(text.x, text.y)
     await p.waitForSelector('[data-test=ws-doc-text]:focus', { timeout: STEP }).catch(() => {})
     const deskText = await readDrawn(p)

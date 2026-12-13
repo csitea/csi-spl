@@ -2,6 +2,10 @@
 
 Editor: c-689 (claude). Issue: SPL-7864. Topic: 61260ef8-afec-42bd-ab3c-3214234da67c. Holder task: `dispatch-refactor-20261213` (spool task 74d540fb-621b-5323-9669-a6215f54a1ab).
 
+## Standing order for this seat and every rotation of it
+
+The dispatch holder c-003 (msg 333c7ae7, 2026-12-13T19:56:47Z): **push NOTHING to master until c-001 (the orchestrator on the holder's box) sends this seat its SLOT message**, editor-state commits included. Why: the plan v1.0 push (19:26Z) and `f00f336636` (19:30:55Z) each landed beside another lane's running land gate and restarted it (~50 min under load), holding the queue behind it. Keep editor state uncommitted, or commit it locally on the lane branch and push it only on the SLOT.
+
 ## State at the 19:45Z rotation
 
 - **Plan:** [../refactor-round-20-20261213-plan.md](../refactor-round-20-20261213-plan.md) v1.0, on master at `2223eb6c51` (landed 2026-12-13T19:26:49Z). CI on that sha at 19:30Z: wf 10, 16, 32 success; wf 12 skipped.

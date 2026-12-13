@@ -611,14 +611,18 @@ spl_lane_rotate_slot_cap_cnf() {
 # ticket (q-*: pid start agent label) and slot holder (slot-*.who: pid start
 # user agent since label) in ROTATE_LANE_GATE_SLOT_DIR naming ID, whose pid
 # still runs with that start time (gate-slot.func.sh's own liveness test).
+# A gate run via 'sudo -u <user>' has no SPOOL_AGENT_ID: its agent field is '-'
+# and the id is only the label's last word, the worktree's basename
+# ("pre-push api c-583", check-pre-push.func.sh). Both match exactly.
 spl_lane_rotate_slot_rows() {
-  local f pid st a b c rest
+  local f pid st a b c rest who
   for f in "$ROTATE_LANE_GATE_SLOT_DIR"/q-[0-9]* "$ROTATE_LANE_GATE_SLOT_DIR"/slot-*.who; do
     [[ -f "$f" ]] || continue
     read -r pid st a b c rest < "$f" 2>/dev/null || true
     [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
-    if [[ "${f##*/}" == q-* ]]; then [[ "$a" == "$1" ]] || continue; rest="$b${c:+ $c}${rest:+ $rest}"
-    else [[ "$b" == "$1" ]] || continue; fi
+    if [[ "${f##*/}" == q-* ]]; then who="$a" rest="$b${c:+ $c}${rest:+ $rest}"; else who="$b"; fi
+    [[ "$who" == "-" ]] && who="${rest##* }"
+    [[ "$who" == "$1" ]] || continue
     [[ -n "$st" && "$(spl_rotate_start "$pid")" == "$st" ]] || continue
     echo "$f $pid $st $rest"
   done

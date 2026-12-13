@@ -1054,18 +1054,30 @@ check "39. no ERR trap" '! grep -q ERRTRAP "$T/tick.out"'
 # gq <ticket> <pid> <age-s> <agent>: a waiter's ticket; gs <i> <pid> <age-s> <agent>: a slot holder
 gq() { mkdir -p "$T/slots"; echo "$2 $(( (UP - $3) * TCK )) $4 orc-features (/wt/$4)" >"$T/slots/$1"; }
 gs() { mkdir -p "$T/slots"; echo "$2 $(( (UP - $3) * TCK )) agent $4 $(( $(date +%s) - $3 )) orc (/wt/$4)" >"$T/slots/slot-$1.who"; }
+# gqd / gsd <...> <label>: the fleet's real shape, a gate run via 'sudo -u <user>' with no
+# SPOOL_AGENT_ID: agent field '-', the id only as the label's last word
+# (live slot-1.who "275175 10724326 <user> - 1797125915 pre-push api c-583", n=1, 2026-12-13)
+gqd() { mkdir -p "$T/slots"; echo "$2 $(( (UP - $3) * TCK )) - $4" >"$T/slots/$1"; }
+gsd() { mkdir -p "$T/slots"; echo "$2 $(( (UP - $3) * TCK )) user - $(( $(date +%s) - $3 )) $4" >"$T/slots/slot-$1.who"; }
 # 40a: c-068's shape, the gate backgrounded out of the lane's process tree, its
 # waiter 30 s old with a ticket; 40b: a slot held; 40c: controls in the same ticks
 reset; rm -rf "$T/slots"; lane c-401 70; lane c-402 70; lane c-403 70; lane c-404 70
-"$T/bin/proc" 4401 30 c-401 bash 1 "bash ./run -a do_check_pre_push"; gq q-000000000007 4401 30 c-401
+"$T/bin/proc" 4401 30 c-401 bash 1 "bash ./run -a do_check_pre_push"; gqd q-000000000007 4401 30 "pre-push orc c-401"
 "$T/bin/proc" 4402 900 c-402 bash 1 "bash ./run-all-tests.sh"; gs 1 4402 900 c-402
 "$T/bin/proc" 4499 60 c-499 bash 1 "bash ./run -a do_check_pre_push"; gq q-000000000008 4499 60 c-499
 gq q-000000000009 4404 60 c-404
+# 40b with the agent field '-': the slot holder named only by its label; and
+# controls: an id only as a prefix, or not the label's last word, is not c-403's
+lane c-406 70; "$T/bin/proc" 4406 900 c-406 bash 1 "bash ./run -a do_check_pre_push"; gsd 3 4406 900 "pre-push api c-406"
+"$T/bin/proc" 4497 60 c-4030 bash 1 "bash ./run -a do_check_pre_push"; gqd q-000000000011 4497 60 "pre-push orc c-4030"
+gsd 4 4497 60 "pre-push c-403 csi-spl"
 tick; tick
 check "40a. a just-started backgrounded gate with a ticket: DEFER gate, 0 spawns for it" '! grep -q "^spawn claude c-401" "$T/spawn.log" && [ "$(n "$T/tick.out" "c-401 DEFER gate: .*waits for a gate slot .*q-000000000007")" = 1 ]'
 check "40b. a lane holding a slot: DEFER gate, 0 spawns for it" '! grep -q "^spawn claude c-402" "$T/spawn.log" && [ "$(n "$T/tick.out" "c-402 DEFER gate: .*holds gate slot-1")" = 1 ]'
+check "40b. agent field '-', the id the label's last word: DEFER gate, 0 spawns" '! grep -q "^spawn claude c-406" "$T/spawn.log" && [ "$(n "$T/tick.out" "c-406 DEFER gate: .*holds gate slot-3 .*pre-push api c-406")" = 1 ]'
 check "40c. CONTROL: another lane's ticket and a dead waiter's ticket defer nothing" 'grep -q "lane-c-403 DONE OK" "$D/rotate.log" && grep -q "lane-c-404 DONE OK" "$D/rotate.log"'
 check "40c. never another lane's run or ticket" '[ -d "$T/proc/4499" ] && [ -e "$T/slots/q-000000000008" ] && [ -d "$T/proc/4401" ] && [ -d "$T/proc/4402" ]'
+check "40c. CONTROL: '-' labels ending c-4030 or naming c-403 mid-label defer nothing, touch nothing" '! grep -q "c-403 DEFER" "$T/tick.out" && [ -d "$T/proc/4497" ] && [ -e "$T/slots/q-000000000011" ] && [ -e "$T/slots/slot-4.who" ]'
 rm -rf "$T/proc/4401"
 tick
 check "40a. the gate gone: rotated on the next tick" 'grep -q "lane-c-401 DONE OK" "$D/rotate.log" && ! grep -q "lane-c-402 " "$D/rotate.log"'
@@ -1073,7 +1085,7 @@ check "40a. the gate gone: rotated on the next tick" 'grep -q "lane-c-401 DONE O
 # its run (holder and child) stopped and its ticket removed, no orphan
 reset; rm -rf "$T/slots"; lane c-405 70
 "$T/bin/proc" 4405 14500 c-405 bash 2405 "bash ./run-all-tests.sh"; "$T/bin/proc" 4505 14400 c-405 bash 4405 "bash orc-test.tst.sh"
-gq q-000000000010 4405 14500 c-405
+gqd q-000000000010 4405 14500 "pre-push orc c-405"
 "$T/bin/proc" 4498 60 c-498 bash 1 "bash ./run -a do_check_pre_push"; gs 2 4498 60 c-498
 tick
 check "40d. past the cap (cnf rotate_defer_max_s): rotated" 'grep -q "lane-c-405 DONE OK" "$D/rotate.log" && grep -q "c-405 START rotate .*gate slot .*past" "$T/tick.out"'

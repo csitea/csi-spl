@@ -2,6 +2,7 @@ import type { ComputedRef, Ref } from 'vue'
 import type { Router, RouteLocationNormalizedLoaded } from 'vue-router'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import { normalizeIssue, type Issue } from '~/utils/issues.mjs'
+import { searchQuery } from '~/utils/url-query.mjs'
 import type { IssuePickerMenu, IssuesApi } from '~/composables/issuesPageTypes'
 
 /**
@@ -26,9 +27,7 @@ export type IssueOpenOpts = {
 }
 
 export function currentQuery(): Record<string, string> {
-  const query: Record<string, string> = {}
-  new URL(window.location.href).searchParams.forEach((v, k) => { query[k] = v })
-  return query
+  return searchQuery(window.location.href)
 }
 
 function issueLinkKey(route: RouteLocationNormalizedLoaded): string {

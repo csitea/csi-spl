@@ -1,10 +1,10 @@
 import type { ComputedRef } from 'vue'
 import type { Router, RouteLocationNormalizedLoaded } from 'vue-router'
 import { useMobileStack } from '~/composables/useMobileStack'
+import { searchQuery } from '~/utils/url-query.mjs'
 
 function urlQuery(note: string): Record<string, string> {
-  const query: Record<string, string> = {}
-  new URL(window.location.href).searchParams.forEach((v, k) => { query[k] = v })
+  const query = searchQuery(window.location.href)
   if (note) query.note = note
   else delete query.note
   return query

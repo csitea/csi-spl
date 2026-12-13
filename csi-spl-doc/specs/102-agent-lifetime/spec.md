@@ -334,6 +334,20 @@ after the agent is done.
   the repo's canonical author, message `wip(<id>): <ts> handoff`, and pushes
   `--force-with-lease` to `refs/heads/wip/<lane branch>` ONLY. The push
   wrapper refuses any other refspec.
+- **Never a no-push repo** (SPL-7844, 2026-12-13): a restart's WIP step ran
+  in the worktree of a repo that is never pushed from a box and tried
+  `git push origin wip/...`; only a missing lease stopped it. The wip push
+  first matches the worktree's repo against the no-push list: cnf
+  `env.box.wip_push.no_push_repos` plus the box-local file
+  `no_push_repos_file` (`${SPL_VAR_APP_DIR}/wip-no-push-repos.txt`, one glob
+  per line, `#` comments). Each glob is matched against the repo dir name
+  (its main checkout) and the remote URL (`git remote get-url`, read only).
+  A match: `SKIP WIP <id>: ... no-push`, rc 0, no wip commit, no
+  `ls-remote`, no push; the restart's task-cap sha read skips the remote
+  too. A customer repo's name never goes in git, so it lives only in the
+  box-local file, which each box writes for itself. An unreadable cnf or
+  file refuses every wip push (FATAL, rc 1: fail closed). No repo's git
+  config is changed. Test: `csi-spl-orc/src/bash/tests/lane-wip-push-no-push.tst.sh`.
 - **Never scratch** (SPL-2191, 2026-10-16): the temporary index is the
   lane's own index plus `git add -u`, never `git add -A`. A lane's untracked
   scratch (`STATE-<id>.md`, screenshots, anything outside a `csi-spl-*/` tree) is NOT

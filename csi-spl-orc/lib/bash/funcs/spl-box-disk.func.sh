@@ -13,6 +13,9 @@
 #     caches live on the data disk where a box has one (sat: /opt,
 #     /var/spool-hub and the homes are binds of /mnt/data, so df lists only
 #     /mnt/data), else on /;
+#   - a box with its own mount list (disk_mounts, spl-box-limits.func.sh,
+#     SPL-7875) has EVERY listed mount judged, the fullest one counts: a box
+#     whose homes are their own filesystem filled /home to 87% behind a / at 53%;
 #   - every box reads every box the same way: its latest hub box_stats sample
 #     (rdb 0117), whose disks (rdb 0121, spl_lane_box_disks, every 5 min from
 #     the box-stats cron) carry used_kb / avail_kb per mount. Use % is df's:
@@ -39,20 +42,24 @@ spl_box_disk_marks() {
   echo "$h $c"
 }
 
-# spl_box_disk_from_stats STATS_JSON [MOUNTS]: each box's agent data mount from
+# spl_box_disk_from_stats STATS_JSON [MOUNTS] [LIMITS]: each box's agent data mount from
 # its latest sample, {"<box>": {"mount": "/mnt/data", "pct": 91}}. A box whose
 # sample lists none of MOUNTS (default BOX_PICK_DISK_MOUNTS, "/mnt/data /") is
-# absent: no sample, unknown.
+# absent: no sample, unknown. A box with disk_mounts in LIMITS (spl_box_limits)
+# answers its fullest listed mount, and in "missing" the listed mounts its
+# sample does not have (pct null when it has none of them).
 spl_box_disk_from_stats() {
   local m="${2:-${BOX_PICK_DISK_MOUNTS:-/mnt/data /}}"
-  jq -c --arg m "$m" '
+  jq -c --arg m "$m" --argjson own "${3:-{\}}" '
+    def use: select((.avail_kb | type) == "number")
+      | (if (.used_kb | type) == "number" then .used_kb else (.total_kb // 0) - .avail_kb end) as $u
+      | select($u + .avail_kb > 0) | {mount, pct: (($u * 100 / ($u + .avail_kb)) | ceil)};
     ($m | split(" ") | map(select(length > 0))) as $want
     | (.rows // []) | group_by(.box) | map(max_by(.at))
     | map(.box as $b | (.disks // []) as $d
-        | (first($want[] as $w | $d[] | select(.mount == $w)) // null) as $x
-        | select($x != null and ($x.avail_kb | type) == "number")
-        | (if ($x.used_kb | type) == "number" then $x.used_kb else ($x.total_kb // 0) - $x.avail_kb end) as $u
-        | select($u + $x.avail_kb > 0)
-        | {key: $b, value: {mount: $x.mount, pct: (($u * 100 / ($u + $x.avail_kb)) | ceil)}})
+        | $own[$b].disk_mounts as $mine
+        | if $mine != null then [$d[] | select(.mount as $x | $mine | index($x) != null) | use] as $hit
+            | {key: $b, value: (($hit | max_by(.pct)) // {mount: null, pct: null} | . + {missing: ($mine - [$hit[].mount])})}
+          else {key: $b, value: (first($want[] as $w | $d[] | select(.mount == $w)) // empty | use)} end)
     | from_entries' <<<"${1:-{\}}" 2>/dev/null || echo '{}'
 }

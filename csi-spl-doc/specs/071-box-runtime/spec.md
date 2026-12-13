@@ -322,6 +322,34 @@ Approved on the daily box report (owner poll `5a4af031`, msg `1078769b`):
   count (and any box also past CPU overflow). Logged review seats keep their
   bypass (`BOX_PICK_REVIEW_SEAT=1` / `env.box.fleet_load.review_seat_overflow_pct`
   in `spl-spawn-place.func.sh`). Test: `csi-spl-orc/src/bash/tests/spl-box-pick-lanes-per-core.tst.sh`.
+- **Per-box limits (SPL-7875)**: what ONE box may take, on top of the fleet
+  rules; every key is optional and a box with none is judged as before. Code
+  `csi-spl-orc/lib/bash/funcs/spl-box-limits.func.sh`, read by `do_spl_box_pick`:
+
+  | key | the box is not picked when |
+  |---|---|
+  | `max_lanes` | its live task lanes reach it (the tighter of it and the per-core cap; review seats keep their bypass of both) |
+  | `min_free_gb` | its latest sample's `mem_avail_kb` is under it, or missing; review seats and the every-box-degraded fallback do not pass it |
+  | `disk_mounts` | ANY listed mount is at or over the disk headroom mark (85 %), in place of the first of `/mnt/data`, `/` alone; a listed mount the sample lacks is named on the box's line |
+  | `review_seat_overflow_pct` | for a review seat only: its load is at or over this % of its high, in place of the fleet's `review_seat_overflow_pct`; 0 = no review seats |
+
+  Set them in the cnf, `env.box.pick.per_box.<box>`. A box id this public repo
+  may not name has them in the private overlay's list section `box_pick`, one
+  item per box, which wins per key:
+
+  ```yaml
+  box_pick:
+    - <box> max_lanes=4 min_free_gb=6 disk_mounts=/,/home review_seat_overflow_pct=100
+  ```
+
+  `OVERLAY_SECTION_FILE=<file> DRY_RUN=0 ./run -a do_spl_private_overlay_merge`
+  writes it on the overlay's master box; every box that runs the pick needs the
+  overlay (`do_spl_private_overlay_pull`), else a WARN says the limits come from
+  the cnf alone. A value that does not read holds its box (`LIMITS ...: not
+  picked`). A row pinned to a held box waits with the same reason
+  (`spl_spawn_place_pin_full`, hold class `box limits`). The sample
+  (`do_post_box_stats`) already carried the free memory and every mount. Test:
+  `csi-spl-orc/src/bash/tests/spl-box-pick-per-box.tst.sh`.
 - **`/mnt/data/tmp` age-out (C)**: `do_fleet_logrotate_install`
   (`csi-spl-utl/src/bash/run/fleet-logrotate-install.func.sh`) appends a
   `tmpfiles.d` rule (`e /mnt/data/tmp - - - 3d`, default `abcmABM` age-by so

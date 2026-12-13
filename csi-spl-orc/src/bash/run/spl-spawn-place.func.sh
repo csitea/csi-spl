@@ -875,6 +875,7 @@ spl_spawn_place_hold_class() {  # WHY
     *weekly*) echo "weekly quota" ;;
     *"agent windows"*) echo "window ceiling" ;;
     *CORDONED*) echo "box cordoned" ;;
+    *"per-box limits"*|*": box "*" MEM "*|*": box "*" LIMITS "*) echo "box limits" ;;
     *"disk headroom"*|*DISK*) echo "disk" ;;
     *DEGRADED*|*RECOVERING*|*"recovering hold"*) echo "box health" ;;
     *"overflow mark"*|*"load mark"*) echo "CPU overflow" ;;
@@ -1132,10 +1133,12 @@ spl_spawn_place_slug() {  # SLUG
 
 # Prints why the pinned BOX takes no lane now and returns 0: its BOX line is at
 # or past its overflow mark, CORDONED, DEGRADED, RECOVERING or AT CAP, or
-# do_spl_box_pick marked it "not picked" for its DISK or, with BOX_PICK_KIND,
+# do_spl_box_pick marked it "not picked" for its DISK, its own per-box limits
+# (MEM, LIMITS; SPL-7875) or, with BOX_PICK_KIND,
 # that vendor's weekly quota (SPL-6539). No line for it: returns 1
 # (spawn-window judges it). PICK_OUT is do_spl_box_pick's output when the caller
-# already read it.
+# already read it. A box's own "review-seat overflow N%" on its line (a review
+# seat's pick only) is the mark judged, in place of BOX_PICK_OVERFLOW.
 spl_spawn_place_pin_full() {  # BOX [PICK_OUT]
   local line out="${2-}"
   [[ -n "$out" ]] || out="$(spl_spawn_place_pick_out)"
@@ -1150,6 +1153,8 @@ spl_spawn_place_pin_full() {  # BOX [PICK_OUT]
     if (/DEGRADED/) { printf "box %s is DEGRADED", b; exit 0 }
     if (match($0, /RECOVERING \([^)]*\)/)) { printf "box %s is %s: no new lanes until its hold ends", b, substr($0, RSTART, RLENGTH); exit 0 }
     if (match($0, /DISK [^ ]+ [0-9]+% >= [0-9]+%: not picked/)) { printf "box %s %s", b, substr($0, RSTART, RLENGTH); exit 0 }
+    if (match($0, /  (MEM|LIMITS) [^:]+: not picked/)) { printf "box %s %s", b, substr($0, RSTART + 2, RLENGTH - 2); exit 0 }
+    if (match($0, /review-seat overflow [0-9]+%/)) over = substr($0, RSTART + 21) + 0
     if (match($0, /[a-z0-9_-]+ weekly (unknown, its own mark [0-9]+%|[0-9]+% >= [0-9]+%): not picked/)) { printf "box %s %s", b, substr($0, RSTART, RLENGTH); exit 0 }
     if (match($0, /lanes [0-9]+\/[0-9]+ \([^)]*\), AT LANE CAP: not picked/)) { printf "box %s %s", b, substr($0, RSTART, RLENGTH); exit 0 }
     if (/AT CAP/) { printf "box %s is at its CI-busy agent cap", b; exit 0 }

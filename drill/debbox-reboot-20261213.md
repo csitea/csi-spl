@@ -26,3 +26,13 @@ PASS: 4. hub age below 0: pc kept, AGE-UNKNOWN logged once in 3 ticks
 --- lease-clock-skew: 0 failure(s)
 exit code: 0
 ```
+
+## Step 3: rotation, in my own words (2026-12-13T20:18:17Z)
+
+Section 1.2 of SPEC-spool-fleet-roles.md is about refactoring rounds; the rotation is in section 4.4, so this sums up 4.4.
+
+1. Each role gets a fresh session on a fixed clock, so its context never keeps growing: the orchestrator hourly at :05, the dispatchers at :15 and :45.
+2. The agent id stays with the role; only the session behind it is new, and the master dispatcher is covered by the failover while it rotates.
+3. While an id is held for rotation, the lease skips it; a hold older than 30 minutes is ignored, with a warning in the log.
+4. If the new session does not start or acknowledge, the old one keeps the role and an alert is sent.
+5. If the successor runs on another vendor, the id's letter changes (c-001 to g-001) and the inbox moves with it, so mail to the old id still arrives.

@@ -181,6 +181,30 @@ const rl = rel.split('\n'); const cdI = rl.indexOf('cd ~/.spool/src/csi-spl-api/
 ok('the build runs in its own subshell', rl[cdI - 1] === '(' && rl[bI + 1] === ')')
 r = fullRun(rl.filter((_, i) => i !== cdI - 1 && i !== bI + 1).join('\n'))
 ok('CONTROL without that subshell the key is looked for in the source dir', r.status !== 0 && r.stderr.includes('hub-pin: no file t1.root.key'), r.stderr)
+/* SPL-7851: a workspace whose box_join switch is on takes dedicated boxes
+   only (spec 108 3.8), and spool join reads the box mode from
+   $SPL_WS_BASE/claim (default /var/spool-ws, root's). On a member's own
+   machine nothing writes that claim, so the join block was refused
+   box_mode_shared (dev t1, 2026-12-13). The block writes the claim under
+   ~/.spool/ws and points spool join at it, unless the machine already has a
+   claim (SPL_WS_BASE set, or /var/spool-ws/claim): that one is kept. */
+stub('spool', 'case $1 in join) printf "%s|" "${SPL_WS_BASE:-unset}" >"$HOME/join.log"; cat "${SPL_WS_BASE:-/nonexistent}/claim" >>"$HOME/join.log" 2>/dev/null || echo none >>"$HOME/join.log" ;; esac')
+const joinRun = (src, env = {}) => {
+  rmSync(home, { recursive: true, force: true })
+  const srcDir = join(home, '.spool/src/csi-spl-api/src/go/spool-hub-api')
+  mkdirSync(srcDir, { recursive: true }); writeFileSync(join(srcDir, 'go.mod'), goMod)
+  const r2 = spawnSync(join(bin, 'bash'), ['-c', src], { encoding: 'utf8', cwd: pasted, env: { PATH: bin, HOME: home, SHELL: '/bin/bash', GOT: GT, ...env } })
+  let jlog = ''; try { jlog = readFileSync(join(home, 'join.log'), 'utf8').trim() } catch { /* none */ }
+  return { ...r2, jlog }
+}
+const jtok = 'spj1.t1.' + 'B'.repeat(43)
+const jb = connectAgentScript({ ...o, keyFile: '', joinToken: jtok })
+r = joinRun(jb)
+ok('the join block seats as a box dedicated to its workspace: the claim names it', r.status === 0 && r.jlog === `${home}/.spool/ws|t1`, `${r.stderr} log=${r.jlog}`)
+r = joinRun(jb, { SPL_WS_BASE: join(box, 'ws-own') })
+ok('a machine with its own claim base keeps it: no claim is written for it', r.status === 0 && r.jlog === `${join(box, 'ws-own')}|none` && !existsSync(join(home, '.spool/ws/claim')), `${r.stderr} log=${r.jlog}`)
+r = joinRun(jb.split('\n').filter((l) => !l.includes('.spool/ws')).join('\n'))
+ok('CONTROL without the claim line spool join sees no claim (the hub answers box_mode_shared)', r.status === 0 && r.jlog === 'unset|none', `${r.stderr} log=${r.jlog}`)
 rmSync(box, { recursive: true, force: true })
 
 /* spec 073 4.10 (SPL-7289): the join-token block. The machine joins with a
@@ -196,7 +220,8 @@ ok('CONTROL the root-key block has no spool join, the join block no root key',
   !s.includes('spool join') && !/hub-pin|root-key|root\.key/.test(j))
 ok('the box id never comes from the hostname', !/hostname/.test(j) && !/hostname/.test(s))
 ok('the join block keeps every other line of the root-key block',
-  JSON.stringify(jl.filter((l) => !l.includes('spool join'))) === JSON.stringify(lines.filter((l) => !l.includes('hub-pin'))))
+  JSON.stringify(jl.filter((l) => !l.includes('spool join') && !l.includes('.spool/ws'))) === JSON.stringify(lines.filter((l) => !l.includes('hub-pin'))))
+ok('only the join block writes a claim (SPL-7851): the root-key block is unchanged', jl.filter((l) => l.includes('.spool/ws')).length === 1 && !s.includes('.spool/ws'))
 ok('seatLine: token -> join, else the root-key pin', seatLine({ joinToken: tok }).startsWith('SPOOL_JOIN_TOKEN=') && seatLine({ keyFile: '~/k' }).includes('--root-key "$HOME/k"'))
 ok('a join token is the hub shape only', validJoinToken(tok) && !validJoinToken('spj1.t1.short') && !validJoinToken("spj1.t1.'$(id)'" + 'A'.repeat(36)) && !validJoinToken(undefined))
 ok('channels: commas or spaces, # dropped, lower case, no repeats', JSON.stringify(channelList(' #Lobby, ops  lobby,')) === '["lobby","ops"]' && JSON.stringify(channelList('')) === '[]')

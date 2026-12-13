@@ -85,6 +85,20 @@ export function seatLine({ keyFile, joinToken }: { keyFile?: string, joinToken?:
 }
 
 /**
+ * The claim that seats a join-token box as DEDICATED to its workspace
+ * (SPL-7851, spec 108 3.8). A workspace whose box_join switch is on takes
+ * dedicated boxes only, and `spool join` reads the box mode from
+ * $SPL_WS_BASE/claim (default /var/spool-ws, root's). A member's own machine
+ * has none, so the join was refused box_mode_shared. This line writes the
+ * claim under ~/.spool/ws (no sudo) and points the join at it; a machine
+ * that already has a claim (SPL_WS_BASE set, or /var/spool-ws/claim) keeps
+ * its own, and a claim already in ~/.spool/ws is never overwritten.
+ */
+function claimLine(): string {
+  return `[ -n "\${SPL_WS_BASE:-}" ] || [ -e /var/spool-ws/claim ] || { mkdir -p ~/.spool/ws; [ -s ~/.spool/ws/claim ] || printf '%s\\n' "$SPOOL_TENANT" >~/.spool/ws/claim; export SPL_WS_BASE="$HOME/.spool/ws"; }`
+}
+
+/**
  * Go for the build (SPL-7283), run inside the cloned spool-hub-api dir. The
  * version comes from its go.mod (the `go` line is the minimum, the
  * `toolchain` line the one to install), never from a literal here, so a
@@ -160,6 +174,7 @@ export function connectAgentScript({ hubUrl, tenant, box, agent, keyFile, joinTo
     'SPOOL_ENV',
     '. ~/.spool/env',
     `mkdir -p "$SPOOL_ROOT/${agent}"`,
+    ...(joinToken ? [claimLine()] : []),
     seatLine({ keyFile, joinToken }),
     'nohup spool hub-run >~/.spool/hub-run.log 2>&1 &',
     ...mcpAddStep(agent),

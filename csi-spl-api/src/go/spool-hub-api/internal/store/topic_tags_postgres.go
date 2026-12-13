@@ -24,10 +24,12 @@ import (
 const topicTagLock = `INSERT INTO topic_tag_stamps (tenant_id, task_id, updated_at) VALUES ($1, $2::uuid, $3)
 	ON CONFLICT (tenant_id, task_id) DO UPDATE SET updated_at = EXCLUDED.updated_at`
 
-// topicTagSlugs reads a topic's slugs, sorted.
+// topicTagSlugs reads an object's slugs of kind $3, sorted. Every topic
+// read names kind 'topic' (rdb 0375): a task id is never a document's or an
+// entry's id, the predicate keeps that so if one ever is.
 const topicTagSlugs = `SELECT t.slug FROM topic_tag_links l
 	JOIN topic_tags t ON t.tenant_id = l.tenant_id AND t.tag_id = l.tag_id
-	WHERE l.tenant_id = $1 AND l.task_id = $2::uuid ORDER BY t.slug`
+	WHERE l.tenant_id = $1 AND l.task_id = $2::uuid AND l.kind = $3 ORDER BY t.slug`
 
 // AddTopicTag implements TopicTagStore.
 func (s *Postgres) AddTopicTag(ctx context.Context, tenant, taskID, raw, by string, at time.Time) (TopicTagChange, error) {
@@ -47,7 +49,7 @@ func (s *Postgres) AddTopicTag(ctx context.Context, tenant, taskID, raw, by stri
 		if ch.Changed, err = topicTagLinkTx(ctx, tx, tenant, task, tagID, by, at); err != nil {
 			return err
 		}
-		ch.Tags, err = topicTagSlugsTx(ctx, tx, tenant, task)
+		ch.Tags, err = topicTagSlugsTx(ctx, tx, tenant, TagKindTopic, task)
 		return err
 	})
 	if err != nil {
@@ -82,7 +84,7 @@ func topicTagLinkTx(ctx context.Context, tx pgx.Tx, tenant, task, tagID, by stri
 	var linked bool
 	var n int
 	err := tx.QueryRow(ctx, `SELECT coalesce(bool_or(tag_id = $3::uuid), false), count(*) FROM topic_tag_links
-		WHERE tenant_id = $1 AND task_id = $2::uuid`, tenant, task, tagID).Scan(&linked, &n)
+		WHERE tenant_id = $1 AND task_id = $2::uuid AND kind = 'topic'`, tenant, task, tagID).Scan(&linked, &n)
 	switch {
 	case err != nil:
 		return false, err
@@ -96,8 +98,8 @@ func topicTagLinkTx(ctx context.Context, tx pgx.Tx, tenant, task, tagID, by stri
 	return err == nil, err
 }
 
-func topicTagSlugsTx(ctx context.Context, tx pgx.Tx, tenant, task string) ([]string, error) {
-	rows, err := tx.Query(ctx, topicTagSlugs, tenant, task)
+func topicTagSlugsTx(ctx context.Context, tx pgx.Tx, tenant, kind, task string) ([]string, error) {
+	rows, err := tx.Query(ctx, topicTagSlugs, tenant, task, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +132,7 @@ func (s *Postgres) RemoveTopicTag(ctx context.Context, tenant, taskID, raw, _ st
 				return err
 			}
 		}
-		ch.Tags, err = topicTagSlugsTx(ctx, tx, tenant, task)
+		ch.Tags, err = topicTagSlugsTx(ctx, tx, tenant, TagKindTopic, task)
 		return err
 	})
 	if err != nil {
@@ -169,7 +171,7 @@ func (s *Postgres) TopicTagLinks(ctx context.Context, tenant string, taskIDs []s
 	}
 	err := s.queryTenant(ctx, tenant, `SELECT l.task_id::text, t.slug, l.added_by, l.added_at FROM topic_tag_links l
 		JOIN topic_tags t ON t.tenant_id = l.tenant_id AND t.tag_id = l.tag_id
-		WHERE l.tenant_id = $1 AND l.task_id = ANY($2::uuid[]) ORDER BY l.task_id, t.slug`, []any{tenant, keys},
+		WHERE l.tenant_id = $1 AND l.task_id = ANY($2::uuid[]) AND l.kind = 'topic' ORDER BY l.task_id, t.slug`, []any{tenant, keys},
 		func(r pgx.Rows) error {
 			var task string
 			var l TopicTagLink

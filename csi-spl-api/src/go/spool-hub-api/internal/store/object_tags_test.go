@@ -243,6 +243,65 @@ func TestEventTagsJoin(t *testing.T) {
 	}
 }
 
+// TestTopicReadsNameKindTopic (Postgres): a topic read names kind topic, so
+// a doc or event link that ever shared a topic's id is no tag of the topic:
+// not in its links, its slugs after an add, or a tag: walk (R7 of SPL-7830,
+// spec 196 9.2).
+// RED CONTROL: with the kind = 'topic' predicates taken out of
+// topic_tags_postgres.go, view_postgres.go and search_postgres.go the planted
+// doc link reads as the topic's tag "planted".
+func TestTopicReadsNameKindTopic(t *testing.T) {
+	pg := pgOnly(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	tid := newTenant(t, pg)
+	task := uuid.New()
+	if _, err := pg.AddTopicTag(ctx, tid, task, "mine", "HUM-1", at); err != nil {
+		t.Fatal(err)
+	}
+	doc := tagDoc(t, pg, tid)
+	if _, err := pg.AddObjectTag(ctx, ObjectTagWrite{Tenant: tid, Kind: TagKindDoc, ID: doc, Raw: "planted", By: "HUM-1", At: at}); err != nil {
+		t.Fatal(err)
+	}
+	// the doc link under the topic's id, which no writer makes
+	if err := pg.asOperator(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO topic_tag_links (tenant_id, task_id, tag_id, added_by, added_at, kind)
+			SELECT tenant_id, $2::uuid, tag_id, 'HUM-1', $3, 'doc' FROM topic_tags WHERE tenant_id = $1 AND slug = 'planted'`, tid, task, at)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	links, err := pg.TopicTagLinks(ctx, tid, []string{task})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for _, l := range links[task] {
+		got = append(got, l.Slug)
+	}
+	if !reflect.DeepEqual(got, []string{"mine"}) {
+		t.Fatalf("topic links: %v, want [mine]", got)
+	}
+	ch, err := pg.AddTopicTag(ctx, tid, task, "second", "HUM-1", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(ch.Tags, []string{"mine", "second"}) {
+		t.Fatalf("topic slugs after an add: %v, want [mine second]", ch.Tags)
+	}
+	var walked int
+	c := &sqlc{tn: "$1"}
+	c.args = []any{tid}
+	if err := pg.asOperator(ctx, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM (`+c.taggedTasks("planted")+`) x`, c.args...).Scan(&walked)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if walked != 0 {
+		t.Fatalf("tag:planted walks %d topic ids, want 0", walked)
+	}
+}
+
 // TestGlobalTagsDocsEventsBackfill (Postgres): rdb 0375 links an entry that
 // was tagged before it, and a second apply changes nothing.
 // RED CONTROL: with the backfill INSERTs removed the file's own check

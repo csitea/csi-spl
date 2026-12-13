@@ -363,7 +363,7 @@ func (b *topicsSQL) walkTags() string {
 	tags := topicTagSet(b.q.Tags)
 	return " AND l.task_id IN (SELECT ttl.task_id FROM topic_tag_links ttl JOIN topic_tags tt" +
 		" ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id WHERE ttl.tenant_id = " + b.tn +
-		" AND tt.slug = ANY(" + b.c.arg(tags) + "::text[]) GROUP BY ttl.task_id HAVING count(*) = " + b.c.arg(len(tags)) + ")"
+		" AND ttl.kind = 'topic' AND tt.slug = ANY(" + b.c.arg(tags) + "::text[]) GROUP BY ttl.task_id HAVING count(*) = " + b.c.arg(len(tags)) + ")"
 }
 
 // topicTagsColSQL is the sorted slugs of the topic task (a uuid expression)
@@ -372,7 +372,7 @@ func (b *topicsSQL) walkTags() string {
 // so Postgres and Memory list them alike.
 func topicTagsColSQL(tn, task string) string {
 	return `ARRAY(SELECT tt.slug FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
-				WHERE ttl.tenant_id = ` + tn + ` AND ttl.task_id = ` + task + ` ORDER BY tt.slug COLLATE "C")`
+				WHERE ttl.tenant_id = ` + tn + ` AND ttl.task_id = ` + task + ` AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C")`
 }
 
 // statement is the recursive walk over topics newest first, lim of them,
@@ -489,7 +489,7 @@ func (s *Postgres) ViewTopicTags(ctx context.Context, tenant string, q TopicTagL
 	out := []TopicTagCount{}
 	err := s.queryTenant(ctx, tenant, `SELECT tt.slug, count(*)::int FROM topic_tag_links ttl
 		JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
-		WHERE ttl.tenant_id = $1
+		WHERE ttl.tenant_id = $1 AND ttl.kind = 'topic'
 			AND EXISTS (SELECT 1 FROM messages d WHERE d.tenant_id = $1 AND d.task_id = ttl.task_id
 				AND d.expires_at > $2 AND d.loop_id IS NULL AND d.channel IS NOT NULL`+door+`)
 			AND NOT EXISTS (SELECT 1 FROM issues i WHERE i.tenant_id = $1 AND i.task_id = ttl.task_id)`+

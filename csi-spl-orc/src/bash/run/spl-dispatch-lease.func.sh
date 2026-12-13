@@ -68,6 +68,7 @@
 # @param LEASE_ROLE_SWITCH (optional) - fleet mode: 0 turns the in-place vendor switch off; LEASE_SWITCH_RETRY (default 120 s) between two launches for one seat; LEASE_SWITCH_RUN (tests) replaces ./run, LEASE_SWITCH_SYNC=1 runs it in the foreground; off under SPOOL_TEST=1 or a fake LEASE_PROC_ROOT unless LEASE_SWITCH_RUN is set
 # @param LEASE_SILENT_ALERT (optional) - fleet mode (SPL-7377): seconds a role may go unrenewed before the NO-LOCAL alert no longer waits for a box whose seat looks able; default LEASE_STALE + 2 LEASE_FALLBACK_WAIT per vendor + 2 LEASE_PERIOD (780)
 # @param LEASE_ROSTER_MAX_AGE (optional) - fleet mode: seconds after which the lease desk's roster cache (.hub/roster.json) no longer says which box has a role seat, default 900; LEASE_ROSTER_CMD (tests) prints the roster instead
+# @param LEASE_FALLBACK_BOXES (optional) - fleet mode (SPL-7873): the last-rank boxes, comma-separated: a listed box takes a role only when no box outside the list renews it (whatever the vendor tiers), a stale role only past every vendor step of the others, and hands it back to any other box after LEASE_HOLDDOWN; default none (env or lease.conf)
 # @param LEASE_HOLDDOWN (optional) - fleet mode: a rank handback waits until this machine's candidate has been able this many s without a break (spec 092), default 300, 0 = at once
 # @param LEASE_INTERMITTENT (optional) - fleet mode: boxes, comma-separated, that lose power routinely (a laptop): a listed box never hands back by rank, it takes a role only when empty or stale (env or lease.conf)
 # @param LEASE_DESK_GATE / LEASE_DESK_DIR (optional) - fleet mode: 0 turns off the desk gate of the dispatch role (spec 092 FR-002); LEASE_DESK_DIR replaces the desk dir it reads (default <state>/desk/LEASE_TENANT/LEASE_DESK_BOX)
@@ -156,10 +157,10 @@ spl_lease_conf() {
   [[ -f "$LEASE_CONF" ]] || return 0
   while IFS='=' read -r k v; do
     case "$k" in
-      LEASE_MASTER|LEASE_FAILOVER|LEASE_ORCH|LEASE_FLEET|LEASE_MACHINE|LEASE_PRIORITY|LEASE_PRIORITY_ORCH|LEASE_PRIORITY_DISPATCH|LEASE_ENV|LEASE_TENANT|LEASE_DESK_BOX|LEASE_INTERMITTENT|LEASE_HOLDDOWN|LEASE_ORCH_FALLBACK|LEASE_DISPATCH_FALLBACK|LEASE_VENDOR_ORDER|LEASE_FALLBACK_WAIT|LEASE_PIN_TTL)
+      LEASE_MASTER|LEASE_FAILOVER|LEASE_ORCH|LEASE_FLEET|LEASE_MACHINE|LEASE_PRIORITY|LEASE_PRIORITY_ORCH|LEASE_PRIORITY_DISPATCH|LEASE_ENV|LEASE_TENANT|LEASE_DESK_BOX|LEASE_INTERMITTENT|LEASE_FALLBACK_BOXES|LEASE_HOLDDOWN|LEASE_ORCH_FALLBACK|LEASE_DISPATCH_FALLBACK|LEASE_VENDOR_ORDER|LEASE_FALLBACK_WAIT|LEASE_PIN_TTL)
         [[ -z "${!k:-}" ]] && printf -v "$k" '%s' "$v" ;;
     esac
-  done < <(grep -E '^LEASE_(MASTER|FAILOVER|ORCH)=[A-Za-z0-9_-]+$|^LEASE_(FLEET|MACHINE|ENV|TENANT|DESK_BOX)=[a-z0-9][a-z0-9-]*$|^LEASE_PRIORITY(_ORCH|_DISPATCH)?=[a-z0-9][a-z0-9,-]*$|^LEASE_INTERMITTENT=[a-z0-9][a-z0-9,-]*$|^LEASE_HOLDDOWN=[0-9]+$|^LEASE_(ORCH|DISPATCH)_FALLBACK=[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*$|^LEASE_VENDOR_ORDER=[a-z0-9]+(,[a-z0-9]+)*$|^LEASE_(FALLBACK_WAIT|PIN_TTL)=[0-9]+$' "$LEASE_CONF")
+  done < <(grep -E '^LEASE_(MASTER|FAILOVER|ORCH)=[A-Za-z0-9_-]+$|^LEASE_(FLEET|MACHINE|ENV|TENANT|DESK_BOX)=[a-z0-9][a-z0-9-]*$|^LEASE_PRIORITY(_ORCH|_DISPATCH)?=[a-z0-9][a-z0-9,-]*$|^LEASE_(INTERMITTENT|FALLBACK_BOXES)=[a-z0-9][a-z0-9,-]*$|^LEASE_HOLDDOWN=[0-9]+$|^LEASE_(ORCH|DISPATCH)_FALLBACK=[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*$|^LEASE_VENDOR_ORDER=[a-z0-9]+(,[a-z0-9]+)*$|^LEASE_(FALLBACK_WAIT|PIN_TTL)=[0-9]+$' "$LEASE_CONF")
   return 0
 }
 
@@ -1126,6 +1127,8 @@ spl_fleet_ids() {
   done
   [[ -z "${LEASE_INTERMITTENT:-}" || "$LEASE_INTERMITTENT" =~ ^[a-z0-9][a-z0-9-]*(,[a-z0-9][a-z0-9-]*)*$ ]] ||
     { do_log "FATAL LEASE_INTERMITTENT must list boxes, comma-separated"; return 1; }
+  [[ -z "${LEASE_FALLBACK_BOXES:-}" || "$LEASE_FALLBACK_BOXES" =~ ^[a-z0-9][a-z0-9-]*(,[a-z0-9][a-z0-9-]*)*$ ]] ||
+    { do_log "FATAL LEASE_FALLBACK_BOXES must list boxes, comma-separated"; return 1; }
   [[ "${LEASE_HOLDDOWN:-300}" =~ ^[0-9]+$ ]] || { do_log "FATAL LEASE_HOLDDOWN must be seconds, got: '$LEASE_HOLDDOWN'"; return 1; }
 }
 
@@ -2276,6 +2279,35 @@ spl_fleet_seat_id() {
 # Is <box> listed in LEASE_INTERMITTENT (a box that loses power routinely)?
 spl_fleet_intermittent() { [[ ",${LEASE_INTERMITTENT:-}," == *",$1,"* ]]; }
 
+# ---- a last-rank fallback box (SPL-7873) --------------------------------------
+# Owner HUM-10 (t1 1ae1ecaf, msg 1928a0bf): a third box runs the lease loop ONLY
+# as the final fallback, after the boxes ranked before it. The vendor tier
+# outranks the box rank (SPL-2521), so without this an able claude seat there
+# took a role from a grok holder on the first box after LEASE_HOLDDOWN, and a
+# stale role before a higher box's worse vendor. A box listed in
+# LEASE_FALLBACK_BOXES (lease.conf or env; no box name in code):
+#  - takes nothing from a holder on a box outside the list that renews it,
+#    whatever the vendor tiers (LAST-RANK, logged once);
+#  - takes a stale role only past every vendor step of every other box,
+#    LEASE_STALE + (vendors + 1 + its tier) x LEASE_FALLBACK_WAIT
+#    (LEASE_PERIOD when that is 0), so a higher box's seat, its in-place
+#    switch included, takes it first (LAST-RANK-WAIT, logged once);
+#  - holding a role, hands it to any box outside the list whose seat is able
+#    for LEASE_HOLDDOWN, whatever the vendor tiers (the usual handback).
+# Among the listed boxes the rules are as before.
+
+# spl_fleet_last_rank <box>: 0 when <box> is listed in LEASE_FALLBACK_BOXES.
+spl_fleet_last_rank() { [[ -n "$1" && ",${LEASE_FALLBACK_BOXES:-}," == *",$1,"* ]]; }
+
+# spl_fleet_last_rank_wait <cand tier>: the holder's silence a last-rank box
+# waits before it takes a stale role.
+spl_fleet_last_rank_wait() {
+  local step="${LEASE_FALLBACK_WAIT:-60}" vs
+  IFS=, read -ra vs <<<"${LEASE_VENDOR_ORDER:-claude,grok,agy,claude2}"
+  (( step > 0 )) || step="${LEASE_PERIOD:-60}"
+  echo $(( LEASE_STALE + (${#vs[@]} + 1 + $1) * step ))
+}
+
 # Take-over condition 2 (owner, 27f01e16, 2026-10-02): an orchestrator (and,
 # since t1 865b7a05, a dispatch seat) that is alive and able but STUCK - idle while a message waits. On 2026-10-02
 # 16:37Z-18:27Z a stray character in its input box stopped every poke: 93
@@ -2534,6 +2566,9 @@ spl_fleet_role_hub() {
   spl_fleet_age_write "$role" "$now"
   [[ -n "$FH" ]] && ht="$(spl_fleet_tier "$FH")"
   wait=$(( LEASE_STALE + ct * ${LEASE_FALLBACK_WAIT:-60} ))
+  # SPL-7873: lr = this box is last-rank and the holder's is not; up = the reverse
+  local lr=false up=false
+  if spl_fleet_last_rank "$me"; then spl_fleet_last_rank "$hm" || { lr=true; wait="$(spl_fleet_last_rank_wait "$ct")"; }; else spl_fleet_last_rank "$hm" && up=true; fi
   if [[ -z "$cand" ]]; then
     spl_fleet_nocand "$role" "$hm" "$now"; want="$FWANT"
   elif (( FG == 0 )) || { [[ "$hm" == "$me" ]] && (( ct <= ht )); }; then
@@ -2543,13 +2578,17 @@ spl_fleet_role_hub() {
     # seat waits LEASE_FALLBACK_WAIT per vendor step, a claude seat does not
     if (( FA > wait )); then
       want="$cand@$me"
+    elif [[ "$lr" == true ]]; then
+      spl_fleet_once "$role.fallback-wait" "LAST-RANK-WAIT $role: $FH silent ${FA}s; $me is a last-rank box (LEASE_FALLBACK_BOXES): its $cand takes $role at ${wait}s unless a seat on a higher box does first"
     else
       spl_fleet_once "$role.fallback-wait" "FALLBACK-WAIT $role: $FH silent ${FA}s and this machine's best able seat is $cand ($(spl_fleet_vendor "$cand")): it takes $role at ${wait}s unless an able seat of a better vendor on any box does first ($(spl_fleet_why "$role"))"
     fi
-  elif (( ct < ht )) || { (( ct == ht )) && spl_fleet_outranks "$me" "$hm" "$role"; }; then
+  elif [[ "$lr" == true ]]; then
+    spl_fleet_once "$role.last-rank" "LAST-RANK $role: $me is a last-rank box (LEASE_FALLBACK_BOXES): $FH renews it, so $me takes nothing"
+  elif [[ "$up" == true ]] || (( ct < ht )) || { (( ct == ht )) && spl_fleet_outranks "$me" "$hm" "$role"; }; then
     # the handback (spec 092 FR-001): a returning box takes nothing back until
     # proven healthy; a better vendor (SPL-2521) outranks any machine rank
-    if (( ct == ht )) && spl_fleet_intermittent "$me" && [[ "$me" != "${!pinv:-}" ]]; then
+    if (( ct >= ht )) && spl_fleet_intermittent "$me" && [[ "$me" != "${!pinv:-}" ]]; then
       spl_fleet_once "$role.hold-int" "HOLD $role: $me is intermittent (LEASE_INTERMITTENT): it takes $role only when $FH goes stale"
     elif (( now - since < hold )); then
       spl_fleet_once "$role.hold" "HOLD $role: $me able $((now - since))s < LEASE_HOLDDOWN ${hold}s: $FH keeps it"
@@ -2557,7 +2596,7 @@ spl_fleet_role_hub() {
       want="$cand@$me" handback=true
     fi
   fi
-  [[ -n "$want" || -z "$cand" ]] && rm -f "$LEASE_DIR/fleet.$role.hold" "$LEASE_DIR/fleet.$role.hold-int" "$LEASE_DIR/fleet.$role.fallback-wait"
+  [[ -n "$want" || -z "$cand" ]] && rm -f "$LEASE_DIR/fleet.$role.hold" "$LEASE_DIR/fleet.$role.hold-int" "$LEASE_DIR/fleet.$role.fallback-wait" "$LEASE_DIR/fleet.$role.last-rank"
   [[ "$hm" == "$me" ]] || rm -f "$LEASE_DIR/fleet.$role.nolocal" "$LEASE_DIR/fleet.$role.nolocal-limit"
   [[ "$hm" == "$me" && -z "$cand" ]] || rm -f "$LEASE_DIR/fleet.$role.nolocal-alert" "$LEASE_DIR/fleet.$role.nolocal-ticks" "$LEASE_DIR/fleet.$role.nolocal-hold"
   local won=false

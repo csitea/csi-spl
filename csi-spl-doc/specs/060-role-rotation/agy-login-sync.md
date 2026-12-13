@@ -56,6 +56,9 @@ form and removes the legacy token.
 The row is installed on every box, but it runs only where box.env names
 peers. Only the box whose box.env sets `SPOOL_LOGIN_PEERS` names them, so on
 every other box a tick runs nothing and logs nothing.
+While the box's CPU guard sheds (cnf `env.box.cpu_guard.shed_jobs`,
+`csi-spl-doc/doc/md/cron-no-stack.md` section 4) the tick is skipped too;
+the next tick after it copies whatever is newer.
 
 The guards are the action's (section 4.3 of the Claude page): newer only;
 each file temp + mv as the agent user, mode 600, the old one kept as

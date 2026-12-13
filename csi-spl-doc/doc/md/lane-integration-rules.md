@@ -54,6 +54,12 @@ The same holds for verification: if item 3 of N fails, push the other N-1.
 <a id="ws-doc-e2815910-92d9-4e44-9a5a-69cd13ec06e4"></a>
 ## 2. Rebase (rule 3)
 
+Rule (3) rebases before every push and no longer asks the lane to re-run the
+module tests after it (spec 206 row R03, F1 "gate a change once", SPL-7832):
+the suites ran once before the review, in DEPLOY-GATE (a) (section 9), and
+the push worker's land gate re-runs on the rebased tree only the parts whose
+paths the new master commits touched (the part cache, `pre-push-gate.md`).
+
 <a id="ws-doc-f5d76ef1-437f-47c3-81f3-13d13194f468"></a>
 ### 2.1 Mode-only churn
 
@@ -251,3 +257,18 @@ The tiers, the scanner list and the workflow numbers are the repo CLAUDE.md's
 and `pre-push-gate.md`'s; the seed keeps only the commands. The gate exists
 because a break caught on trunk stalls every deploy (SPL-1250). A memory-only
 `go test` passes what CI's Postgres run then fails, hence (b).
+
+Rule (a) is "gate a change once" (spec 206 F1 and F6, row R03, SPL-7832). The
+lane runs `do_spl_review_ready` once, on its review head, before it asks for
+the review: hygiene, the lint parts on the touched files, the full suite of
+every touched module and the tests its brief names, each as a gate part, so
+the land gate re-uses a green verdict whose paths did not move. Its
+`self-check: <sha> PASS|FAIL ran: ... | log: ...` line goes in the
+ready-for-review result ([rounds rulebook](rounds-rulebook.md)). The land gate
+runs once more, in the push worker (`do_spl_push_master`) and the pre-push
+hook, on the exact tree that is pushed. The lane never re-runs the gate by
+hand after a rebase: before R03 the seed said "before EVERY push and AGAIN
+after the mandatory rebase", which ran the heavy parts by hand on every moved
+master (median 6 gate runs per lane tree, p90 20, the analysis of spec 206
+section 2.1). The reviewer still runs its own checks (spec 206 S1). Undo:
+revert row R03's seed commit; the action is read-only and stays.

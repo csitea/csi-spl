@@ -5616,5 +5616,16 @@
   "doc_tags": {
     "label": "Etiquetas del documento",
     "limit_reached": "Un documento tiene como máximo 10 etiquetas"
+  },
+  "my_computer": {
+    "title": "Conecta mi ordenador",
+    "hint": "Escribe una línea, pégala en una terminal de tu ordenador Linux o macOS y pulsa Intro. Esto instala {tool}, conecta el ordenador a este espacio de trabajo y proporciona a tu {app} las herramientas de {tool}. Tu inicio de sesión permanece sin cambios.",
+    "off": "La conexión de ordenadores no está habilitada para este espacio de trabajo. El operador de este hub debe habilitarla.",
+    "label": "Nombre (opcional)",
+    "make": "Haz mi línea",
+    "once": "La línea funciona una vez, hasta {at}. No la compartas.",
+    "success": "Cuando funciona, la terminal indica que la caja está instalada y que {app} obtuvo las herramientas {tool}. Si falla, vuelva a pegar la misma línea; después, escriba una nueva línea.",
+    "disconnect": "Desconectar",
+    "failed": "No se pudo crear la línea. Inténtalo de nuevo."
   }
 }

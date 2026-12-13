@@ -5616,5 +5616,16 @@
   "doc_tags": {
     "label": "Dokumendi sildid",
     "limit_reached": "Dokumendil on kuni 10 silti"
+  },
+  "my_computer": {
+    "title": "Ühenda minu arvuti",
+    "hint": "Loo üks rida, kleebi see oma Linuxi või macOS-i arvuti terminali ja vajuta Enter. See installib {tool}, ühendab arvuti selle tööruumiga ja annab sinu {app} {tool} tööriistad. Sinu enda sisselogimine jääb samaks.",
+    "off": "Selle tööruumi jaoks pole arvutite ühendamine sisse lülitatud. Selle keskuse operaator lülitab selle sisse.",
+    "label": "Nimi (valikuline)",
+    "make": "Tee minu rida",
+    "once": "Rida töötab üks kord, kuni {at}. Ära jaga seda.",
+    "success": "Kui see töötas, ütleb terminal, et kast on paigas ja {app} sai {tool} tööriistad. Kui see ebaõnnestub, kleebi sama rida uuesti; pärast seda loo uus rida.",
+    "disconnect": "Katkesta ühendus",
+    "failed": "Liini ei õnnestunud luua. Proovige uuesti."
   }
 }

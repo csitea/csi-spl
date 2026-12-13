@@ -8501,6 +8501,197 @@
         ]
       }
     },
+    "/v1/me/box-install": {
+      "get": {
+        "description": "The caller's own unexpired tokens of this route, never a token value; enabled = the workspace's box_join switch. Contract: csi-spl-api/src/go/spool-hub-api/internal/hub/my_box_install.go (SPL-7851, spec 058).",
+        "operationId": "listMyBoxInstall",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "tokens": {
+                      "items": {
+                        "properties": {
+                          "box_id": {
+                            "type": "string"
+                          },
+                          "consumed_box": {
+                            "type": "string"
+                          },
+                          "created_at": {
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "created_by": {
+                            "type": "string"
+                          },
+                          "expires_at": {
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "for_human": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "summary": "My computer join tokens",
+        "tags": [
+          "me"
+        ]
+      },
+      "post": {
+        "description": "Any member with self.keys, never an act-as clone (403 person_only); the workspace's box_join_enabled must be on (403 box_join_disabled). Mints a one-use join token for_human = the caller, bound to a fresh box id <hum>-<label>-<4 hex>. The token is in this answer only. 429 after 30 mints or revokes an hour. Contract: csi-spl-api/src/go/spool-hub-api/internal/hub/my_box_install.go (SPL-7851, spec 058).",
+        "operationId": "mintMyBoxInstall",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "label": {
+                    "description": "up to 12 of a-z, 0-9 and single dashes; default pc",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "box_id": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "hub": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "token": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The token, once."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "rate_limited"
+          }
+        },
+        "summary": "Connect my computer: mint my own one-use join token",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/box-install/{box_id}": {
+      "delete": {
+        "description": "Revokes the seat of a box id under the caller's own prefix (<hum>-) and closes its sessions; another box id is 403 not_your_box, a never-seated one 404. A second revoke is the no-op 200. Contract: csi-spl-api/src/go/spool-hub-api/internal/hub/my_box_install.go (SPL-7851, spec 058).",
+        "operationId": "revokeMyBoxInstall",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "box_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "box_id": {
+                      "type": "string"
+                    },
+                    "revoked": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Revoked."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "Disconnect one of my computers",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/v1/me/channel-order": {
       "put": {
         "operationId": "putMeChannelOrder",

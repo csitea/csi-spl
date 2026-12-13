@@ -5616,5 +5616,16 @@
   "doc_tags": {
     "label": "Document tags",
     "limit_reached": "A document has at most 10 tags"
+  },
+  "my_computer": {
+    "title": "Connect my computer",
+    "hint": "Make one line, paste it into a terminal on your own Linux or macOS computer and press Enter. It installs {tool}, connects the computer to this workspace and gives your {app} the {tool} tools. Your own sign-in stays as it is.",
+    "off": "Connecting computers is not switched on for this workspace. The operator of this hub turns it on.",
+    "label": "Name (optional)",
+    "make": "Make my line",
+    "once": "The line works once, until {at}. Do not share it.",
+    "success": "When it worked, the terminal says that the box is seated and that {app} got the {tool} tools. If it fails, paste the same line again; after that time, make a new line.",
+    "disconnect": "Disconnect",
+    "failed": "The line could not be made. Try again."
   }
 }

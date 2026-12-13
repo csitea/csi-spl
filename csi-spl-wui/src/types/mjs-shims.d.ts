@@ -116,6 +116,9 @@ declare module '~/utils/spool-client.mjs' {
     revokeTenantInvite(email: string): Promise<null>
     mintJoinToken(body: { label?: string, box_id?: string, for_human?: string, agent_id?: string, channels?: string[] }): Promise<{ id: string, token: string, expires_at: string, box_id: string, for_human: string, join_line: string, agent_id?: string, channels?: string[] }>
     listJoinTokens(): Promise<unknown>
+    mintMyBox(body: { label?: string }): Promise<{ id: string, token: string, box_id: string, expires_at: string, hub: string }>
+    listMyBox(): Promise<{ enabled?: boolean, tokens?: Array<{ id: string, box_id: string, state: string, consumed_box?: string, expires_at: string }> }>
+    revokeMyBox(boxId: string): Promise<unknown>
     revokeJoinToken(id: string): Promise<unknown>
     revokeSeat(boxId: string): Promise<unknown>
     listEmbeds(): Promise<unknown>

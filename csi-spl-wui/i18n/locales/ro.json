@@ -5616,5 +5616,16 @@
   "doc_tags": {
     "label": "Etichetele documentului",
     "limit_reached": "Un document are cel mult 10 etichete"
+  },
+  "my_computer": {
+    "title": "Conectați computerul meu",
+    "hint": "Scrieți o linie, lipiți-o într-un terminal pe propriul computer cu Linux sau macOS și apăsați Enter. Aceasta instalează {tool}, conectează computerul la acest spațiu de lucru și îi oferă aplicației {app} instrumentele {tool}. Conectarea dvs. rămâne neschimbată.",
+    "off": "Conectarea computerelor nu este activată pentru acest spațiu de lucru. Operatorul acestui hub o activează.",
+    "label": "Nume (opțional)",
+    "make": "Fă-mi linia",
+    "once": "Linia funcționează o singură dată, până la {at}. Nu o partajați.",
+    "success": "Când a funcționat, terminalul spunea că box-ul este instalat și că {app} a primit instrumentele {tool}. Dacă eșuează, lipiți din nou aceeași linie; după acest timp, creați o linie nouă.",
+    "disconnect": "Deconecta",
+    "failed": "Linia nu a putut fi creată. Încercați din nou."
   }
 }

@@ -5616,5 +5616,16 @@
   "doc_tags": {
     "label": "Dokumento žymos",
     "limit_reached": "Dokumentas turi daugiausia 10 žymų"
+  },
+  "my_computer": {
+    "title": "Prijungti mano kompiuterį",
+    "hint": "Parašykite vieną eilutę, įklijuokite ją į terminalą savo „Linux“ arba „macOS“ kompiuteryje ir paspauskite „Enter“. Tai įdiegs {tool}, prijungs kompiuterį prie šios darbo srities ir suteiks jūsų {app} {tool} įrankius. Jūsų prisijungimas liks toks pat.",
+    "off": "Šioje darbo srityje neįjungtas kompiuterių prijungimas. Jį įjungia šio mazgo operatorius.",
+    "label": "Vardas (nebūtina)",
+    "make": "Parašykite mano liniją",
+    "once": "Linija veikia vieną kartą, iki {at}. Nesidalinkite ja.",
+    "success": "Kai tai suveikė, terminalas praneša, kad dėžutė įdėta ir kad {app} gavo {tool} įrankius. Jei nepavyksta, įklijuokite tą pačią eilutę dar kartą; po to parašykite naują eilutę.",
+    "disconnect": "Atjungti",
+    "failed": "Nepavyko užmegzti linijos. Bandykite dar kartą."
   }
 }

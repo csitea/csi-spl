@@ -5616,5 +5616,16 @@
   "doc_tags": {
     "label": "Documentlabels",
     "limit_reached": "Een document heeft maximaal 10 labels"
+  },
+  "my_computer": {
+    "title": "Mijn computer aansluiten",
+    "hint": "Maak één regel, plak deze in een terminal op je eigen Linux- of macOS-computer en druk op Enter. Hiermee wordt {tool} geïnstalleerd, wordt de computer met deze werkruimte verbonden en krijgt je {app} de tools van {tool}. Je eigen aanmelding blijft ongewijzigd.",
+    "off": "De verbinding met computers is voor deze werkruimte niet ingeschakeld. De beheerder van deze hub schakelt deze functie in.",
+    "label": "Naam (optioneel)",
+    "make": "Maak mijn lijn",
+    "once": "De lijn werkt eenmalig, tot {at}. Deel hem niet.",
+    "success": "Als het werkt, geeft de terminal aan dat de box is geplaatst en dat {app} de {tool} tools heeft gekregen. Als het mislukt, plak dan dezelfde regel opnieuw; maak daarna een nieuwe regel.",
+    "disconnect": "Verbinding verbreken",
+    "failed": "De verbinding kon niet tot stand worden gebracht. Probeer het opnieuw."
   }
 }

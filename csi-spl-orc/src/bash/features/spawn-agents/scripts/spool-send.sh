@@ -646,10 +646,12 @@ if [ "$POKE_ONLY" -eq 0 ]; then
   fi
   # spec 206 F7 (R15): a state-changing instruction to a lane becomes one
   # scrubbed line on its issue (kind task only), DETACHED and fail-open
-  # (SPOOL_SEND_ISSUE_LINE=0: off).
-  # shellcheck source=../../../run/spl-lane-instr-line.func.sh
-  [ "$PEERS" -eq 1 ] || { . "$_here/../../../run/spl-lane-instr-line.func.sh" &&
-    spl_lane_instr_line_bg "$FROM" "${TO}${TO_BOX:+@$TO_BOX}" "$MSGID" "$BODY" "$KIND" "$TASK"; } 2>/dev/null || true
+  # (SPOOL_SEND_ISSUE_LINE=0: off). Its own script, launched only for a task:
+  # a note-only sender (the cpu-guard cron) never reaches the lane/desk code.
+  if [ "$PEERS" -ne 1 ] && [ "$KIND" = task ]; then
+    bash "$_here/spool-send-issue-line.sh" "$FROM" "${TO}${TO_BOX:+@$TO_BOX}" "$MSGID" "$BODY" "$KIND" "$TASK" \
+      </dev/null >/dev/null 2>&1 || true
+  fi
 
   # ---- the ask record (CLE-77929) -------------------------------------------
   # Journaled HERE, synchronously, so the ask exists on disk before this

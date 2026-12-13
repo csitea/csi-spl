@@ -88,7 +88,11 @@ GATE="bash $T/gate.sh" STUB="bash $T/stub.sh"
 lane ok; echo "plain words" >"$R/doc/ok.md"; commit ok; sha="$(g rev-parse HEAD)"
 run "$GATE"
 calls="$(cat "$T/calls")"
-[[ $rc == 0 && "$out" == *"self-check: $sha PASS ran: do_check_pre_push PRE_PUSH_TIER=fast parts=hygiene | read: gate tier=fast rc 0; C4: no brief"*" | log: $T/rr.log"* \
+# The line writes a log under $HOME as ~/ (a CI runner's temp dir is under it)
+lp="$T/rr.log"
+# shellcheck disable=SC2088 # a literal ~/ is meant, as in the action
+[[ -n "${HOME:-}" && "$lp" == "$HOME"/* ]] && lp="~/${lp#"$HOME"/}"
+[[ $rc == 0 && "$out" == *"self-check: $sha PASS ran: do_check_pre_push PRE_PUSH_TIER=fast parts=hygiene | read: gate tier=fast rc 0; C4: no brief"*" | log: $lp"* \
    && "$(wc -l <<<"$calls")" == 1 && "$calls" == "ref=review tier=fast parts=hygiene stale-tree owner-orders commit-links lint-* lint-gosec "*" orc-features" \
    && " $calls " != *" orc "* ]] \
   && pass "1. clean docs change: PASS, one review-ref fast gate call without the orc part, the self-check line" \

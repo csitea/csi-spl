@@ -78,7 +78,11 @@ of section 1 on the boxes it runs on.
 - logind reads the drop-in on its next start, or on
   `systemctl reload systemd-logind` (SIGHUP, the sessions keep running). The
   action reloads only with `NO_SLEEP_LOGIND_RELOAD=1`; until then the masked
-  targets refuse the lid's suspend.
+  targets refuse the lid's suspend. A logind that cannot reload
+  (`systemctl show systemd-logind -p CanReload` = `no`, systemd < 254, e.g.
+  Debian 12) is not reloaded, signalled or restarted: the action says so and
+  goes on to the greeter and desktop layers, and logind reads the drop-in on
+  the next boot.
 
 ### 3.1 What put the box to sleep on 2026-12-13 (measured, n=2)
 

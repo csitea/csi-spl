@@ -12,7 +12,8 @@
 #   5. show: every layer OK -> rc 0
 #   6. CONTROL: a greeter reading 'suspend' turns show RED (rc 1); so do an
 #      unmasked target and a logind key that is not ignore
-#   7. NO_SLEEP_LOGIND_RELOAD=1 reloads logind once (SIGHUP), never restarts
+#   7. NO_SLEEP_LOGIND_RELOAD=1 reloads logind once (SIGHUP), never restarts;
+#      a logind with CanReload=no (systemd < 254) is not reloaded, the run goes on
 #   8. undo: unmask, the files removed, dconf update, desktop key restored;
 #      a file that is not this action's is left alone
 #   9. ./run -a do_box_no_sleep runs end-to-end (dry run)
@@ -50,6 +51,7 @@ cat >"$BIN/systemctl" <<'STUB'
 echo "systemctl $*" >>"$CALLS"
 case "$1" in
   is-enabled) [[ -e "$ST/masked/$2" ]] && echo masked || echo static ;;
+  show) echo "${CAN_RELOAD:-yes}" ;;
   mask) shift; for u in "$@"; do touch "$ST/masked/$u"; done ;;
   unmask) shift; for u in "$@"; do rm -f "$ST/masked/$u"; done ;;
 esac
@@ -175,6 +177,12 @@ run_bns DRY_RUN=0 NO_SLEEP_LOGIND_RELOAD=1; rc=$?
 [[ $rc -eq 0 && "$(calls 'systemctl reload systemd-logind')" == 1 ]] && pass "7. NO_SLEEP_LOGIND_RELOAD=1 reloads logind once" ||
   fail "7. reload: rc=$rc $(cat "$CALLS")"
 grep -qE 'systemctl (restart|stop|kill)' "$CALLS" && fail "7. logind restarted" || pass "7. logind never restarted"
+rm -f "$DROPIN"; reset_calls
+run_bns DRY_RUN=0 NO_SLEEP_LOGIND_RELOAD=1 CAN_RELOAD=no; rc=$?
+[[ $rc -eq 0 && "$(calls 'systemctl reload')" == 0 && -e "$DROPIN" ]] && grep -q 'NOTE this systemd-logind cannot reload' "$T/o" &&
+  pass "7. CanReload=no: no reload, says so, exits 0" || fail "7. CanReload=no: rc=$rc $(cat "$T/o") $(cat "$CALLS")"
+grep -qE 'systemctl (restart|stop|kill)' "$CALLS" && fail "7. CanReload=no: logind restarted or signalled" ||
+  pass "7. CanReload=no: logind never restarted or signalled"
 
 # --- 8. undo --------------------------------------------------------------------------------
 printf 'user-db:user\n' >"$R/etc/dconf/profile/Debian-gdm"

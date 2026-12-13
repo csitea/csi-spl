@@ -204,6 +204,12 @@ bns_logind() {
     echo "NOTE logind reads the drop-in on its next start or on 'systemctl reload systemd-logind' (SIGHUP, never a restart); NO_SLEEP_LOGIND_RELOAD=1 does it. The masked targets refuse every suspend meanwhile."
     return 0
   fi
+  # systemd < 254 has no logind reload (CanReload=no): a restart is never
+  # done, so the drop-in waits for logind's next start and the run goes on.
+  if [[ "$(systemctl show systemd-logind -p CanReload --value 2>/dev/null)" != yes ]]; then
+    echo "NOTE this systemd-logind cannot reload (CanReload=no, systemd < 254): it reads the drop-in on its next start (the next boot), never restarted here. The masked targets refuse every suspend meanwhile."
+    return 0
+  fi
   if [[ "$dry" == 1 ]]; then echo "PLAN systemctl reload systemd-logind (SIGHUP)"; return 0; fi
   bns_run systemctl reload systemd-logind || { echo "FAIL systemctl reload systemd-logind"; return 1; }
   echo "INFO reloaded systemd-logind (SIGHUP, the sessions keep running)"

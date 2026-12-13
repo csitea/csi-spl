@@ -1,0 +1,85 @@
+From 1fb717e322427adfafdd585f3326f18b0243dbcf Mon Sep 17 00:00:00 2001
+From: Yordan Georgiev <yordan.georgiev@csitea.net>
+Date: Sun, 13 Dec 2026 11:43:04 +0200
+Subject: [PATCH] fix(wui, SPL-7835): a Qto paragraph's text stays open when
+ only the window loses the focus
+
+wf 10's browser e2e went red now and then on qto-dot-diagram.test.mjs
+"desktop: a mouse click on the paragraph's text still opens it for
+editing" with {"read":true,"editing":true,"focus":""} (n=2 on hosted
+runners: run 49078928811 on 851c2b8338, run 49032113199 on f378961a09;
+0 fails in 57 runs on sat). The editor had opened and focus had fallen
+to <body>. The only way back to read is leavePara (the textarea's
+@blur). A page losing its focus (another tab or window in front) fires
+blur on the focused textarea: leavePara closed it to read, the textarea
+was removed and the focus fell to the page. Reproduced on sat by
+bringing a second tab to the front right after the click: exactly the
+CI signature.
+
+Fix (product): leavePara still saves the text, but returns before
+closing when document.hasFocus() is false. The browser gives the focus
+back to the open textarea when the window returns. The click check's
+assertion is unchanged. New check: another tab in front keeps the
+paragraph open with its focus.
+
+RED (master bundle, sat, Chrome 159): the new check fails 1/1 with
+{"read":true,"editing":true,"focus":""}.
+GREEN (this tree, mock bundle): qto-dot-diagram.test.mjs 20 runs,
+0 fails (the click check 20/20; the new check 19/19, added after run 1
+started); pnpm run typecheck rc=0.
+Not yet proven: that the hosted runners lose the page focus at that
+moment. The hosted probe (branch c543-probe/spl7835) checks that.
+
+Lay-What: Editing a paragraph in a Qto document no longer closes it when you switch to another tab or window.
+Lay-How: When the browser window loses focus, the paragraph's text is saved and the editor stays open; coming back puts the cursor in it again.
+Lay-Why: Switching away closed the editor and dropped the cursor, and the same thing made an automated browser test fail now and then.
+Tech-What: useDocPictures.ts leavePara returns before paraFocus/paraEditing cleanup when !document.hasFocus(); qto-dot-diagram.test.mjs new tab-in-front check; spec 113 line.
+Tech-How: commit(it,'body',value) still runs first; the early return keeps paraEditing so the textarea stays rendered and remains document.activeElement.
+Tech-Why: a window blur fires the element's blur event; closing on it removed the focused textarea, leaving focus on body.
+---
+ csi-spl-wui/src/composables/useDocPictures.ts  | 5 ++++-
+ csi-spl-wui/tests/e2e/qto-dot-diagram.test.mjs | 8 ++++++++
+ 2 files changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/csi-spl-wui/src/composables/useDocPictures.ts b/csi-spl-wui/src/composables/useDocPictures.ts
+index 67d69ec41b..41a9af2086 100644
+--- a/csi-spl-wui/src/composables/useDocPictures.ts
++++ b/csi-spl-wui/src/composables/useDocPictures.ts
+@@ -219,11 +219,14 @@ export function useDocPictures(v: PicView) {
+   /** a figure's caption edited in place: the k-th picture's token rewritten */
+   const commitCaption = (it: DocItem, k: number, caption: string) => v.commit(it, 'body', setPicCaption(it.body, v.props.session.doc, k, caption))
+   /** a paragraph left: its text saved, then it reads again (rendered, never the old text first) unless
+-      the picker is about to insert into it or it was opened again meanwhile */
++      the picker is about to insert into it, it was opened again meanwhile, or only the window lost
++      the focus (another tab or window): the text stays open and the browser gives the focus back to it
++      on return (SPL-7835: closed, that focus fell to the page) */
+   function leavePara(it: DocItem, el: HTMLTextAreaElement) {
+     const done = v.commit(it, 'body', el.value)
+     saving = done
+     if (picFor.value?.it.id === it.id) return
++    if (!document.hasFocus()) return
+     v.paraFocus.value = ''
+     void done.finally(() => {
+       if (v.paraFocus.value !== it.id) v.editor.paraEditing.delete(it.id)
+diff --git a/csi-spl-wui/tests/e2e/qto-dot-diagram.test.mjs b/csi-spl-wui/tests/e2e/qto-dot-diagram.test.mjs
+index ec32f8a6e9..2c378641a8 100644
+--- a/csi-spl-wui/tests/e2e/qto-dot-diagram.test.mjs
++++ b/csi-spl-wui/tests/e2e/qto-dot-diagram.test.mjs
+@@ -255,6 +255,14 @@ try {
+     await p.waitForSelector('[data-test=ws-doc-text]:focus', { timeout: STEP }).catch(() => {})
+     const deskText = await readDrawn(p)
+     ok('desktop: a mouse click on the paragraph\'s text still opens it for editing', Boolean(text) && deskText.focus === 'ws-doc-text', deskText)
++    /* SPL-7835: the window losing the focus (another tab in front) blurs the text; it stays open with its focus,
++       never closed to read with the focus fallen to the page (the hosted-runner flake of the check above) */
++    const other = await browser.newPage()
++    await other.bringToFront()
++    await new Promise((r) => setTimeout(r, 300))
++    const away = await readDrawn(p)
++    await other.close()
++    ok('desktop: another tab in front keeps the paragraph open for editing, its focus kept', !away.read && away.focus === 'ws-doc-text', away)
+     await p.close()
+   }
+   {
+-- 
+2.47.3
+

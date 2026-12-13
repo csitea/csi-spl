@@ -5611,5 +5611,9 @@
       "forbidden": "Jums nav atļaujas lasīt šo dokumentu.",
       "load_failed": "Neizdevās ielādēt uzvednes dokumentu. Mēģiniet vēlreiz."
     }
+  },
+  "doc_tags": {
+    "label": "Dokumenta birkas",
+    "limit_reached": "Dokumentam ir ne vairāk kā 10 birkas"
   }
 }

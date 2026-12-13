@@ -5611,5 +5611,9 @@
       "forbidden": "Du har inte behörighet att läsa det här dokumentet.",
       "load_failed": "Kunde inte läsa in instruktionsdokumentet. Försök igen."
     }
+  },
+  "doc_tags": {
+    "label": "Dokumentets taggar",
+    "limit_reached": "Ett dokument har högst 10 taggar"
   }
 }

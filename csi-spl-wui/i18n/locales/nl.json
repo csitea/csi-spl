@@ -5611,5 +5611,9 @@
       "forbidden": "U hebt geen toestemming om dit document te lezen.",
       "load_failed": "Kon het opdrachtdocument niet laden. Probeer het opnieuw."
     }
+  },
+  "doc_tags": {
+    "label": "Documentlabels",
+    "limit_reached": "Een document heeft maximaal 10 labels"
   }
 }

@@ -17,7 +17,7 @@
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, openSync, readSync, closeSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { selectRows, maskId, failLine, isNotFound, navEntries, pickInvoicesEntry } from './lib.mjs';
+import { selectRows, maskId, failLine, isNotFound, navEntries, pickInvoicesEntry, onHost } from './lib.mjs';
 
 const env = (k) => {
   const v = process.env[k];
@@ -46,7 +46,7 @@ const fail = (id, what) => { throw new AccountFail(failLine(id, what)); };
 async function waitLoggedIn(page) {
   const until = Date.now() + LOGIN_WAIT_MS;
   let told = false;
-  while (!new URL(page.url()).hostname.startsWith('console.cloud.google.com')) {
+  while (!onHost(page.url(), 'console.cloud.google.com')) {
     if (!told) { console.log('INFO log in in the Chrome window (this script never sees your password); waiting up to 10 min'); told = true; }
     if (Date.now() > until) throw new Error('no login within 10 min');
     await page.waitForTimeout(2000);
@@ -87,7 +87,8 @@ async function documentsFrame(page, id, label) {
   let last = -1, same = 0;
   const got = await poll(page, async () => {
     if (isNotFound(await page.content())) return 'not-found';
-    const frames = page.frames().sort((a, b) => /payments\.google\.com/.test(b.url()) - /payments\.google\.com/.test(a.url()));
+    const pay = (f) => onHost(f.url(), 'payments.google.com');
+    const frames = page.frames().sort((a, b) => pay(b) - pay(a));
     for (const f of frames) {
       const n = await f.locator(ROWS).count();
       if (n <= 1) continue;

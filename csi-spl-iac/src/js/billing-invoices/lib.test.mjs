@@ -2,7 +2,7 @@
 // the row choice, on synthetic rows. No browser, no login, no network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { windowStart, parseDocDate, selectRows, maskId, failLine, htmlText, isNotFound, navEntries, pickInvoicesEntry } from './lib.mjs';
+import { windowStart, parseDocDate, selectRows, maskId, failLine, htmlText, isNotFound, navEntries, pickInvoicesEntry, onHost } from './lib.mjs';
 
 test('windowStart: 12 months back, the day clamped to the month', () => {
   assert.equal(windowStart('2026-11-10', 12), '2025-11-10');
@@ -62,4 +62,14 @@ test('navEntries + pickInvoicesEntry: Invoices first, else Payment status, else 
   assert.deepEqual(pickInvoicesEntry(nav.filter((e) => e.label !== 'Invoices')), { label: 'Payment status', href: '/b/1/ps' });
   assert.equal(pickInvoicesEntry(navEntries('<a href="/b/1/documents">Documents</a><a href="/b/1">Invoices overview</a>')), null);
   assert.equal(htmlText('<p>a&nbsp;&amp; <b>b</b></p>'), 'a & b');
+});
+
+test('onHost: the hostname itself, never a prefix, a suffix or a match inside the URL (SPL-7841)', () => {
+  assert.equal(onHost('https://console.cloud.google.com/billing/1', 'console.cloud.google.com'), true);
+  assert.equal(onHost('https://console.cloud.google.com.evil.example/', 'console.cloud.google.com'), false);
+  assert.equal(onHost('https://evil.example/?next=https://payments.google.com/', 'payments.google.com'), false);
+  assert.equal(onHost('https://xpayments.google.com/', 'payments.google.com'), false);
+  assert.equal(onHost('https://payments.google.com/doc', 'payments.google.com'), true);
+  assert.equal(onHost('', 'payments.google.com'), false);
+  assert.equal(onHost('about:blank', 'payments.google.com'), false);
 });

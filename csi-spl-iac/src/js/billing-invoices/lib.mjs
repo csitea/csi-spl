@@ -58,6 +58,14 @@ export function selectRows(texts, today, months) {
 // log line, the last 4 kept (SPL-5810).
 export const maskId = (id) => `XXXXXX-XXXXXX-XX${String(id).slice(-4)}`;
 
+// onHost(url, host) -> true when url's hostname IS host: never a prefix
+// (host.evil.example), nor host anywhere else in the URL (SPL-7841, CodeQL
+// js/incomplete-url-substring-sanitization, js/regex/missing-regexp-anchor).
+// An empty or unparsable URL (a frame not loaded yet) is on no host.
+export function onHost(url, host) {
+  try { return new URL(url).hostname === host; } catch { return false; }
+}
+
 // failLine(id, what) -> the one line a failed account prints (SPL-5810).
 export const failLine = (id, what) => `FATAL ${maskId(id)}: ${what}`;
 

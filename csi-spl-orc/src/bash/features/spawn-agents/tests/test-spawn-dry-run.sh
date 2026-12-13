@@ -256,8 +256,10 @@ has "git: deploy-gate footer requires Postgres, not memory" "must run on POSTGRE
 # SPL-3482: the override only on the owner's go (fleet rule 46), no emergency bypass.
 has "git: deploy-gate footer gives the override to the owner's go only" "SPL_PREPUSH_OVERRIDE only on the owner's go for that one push" "$prompt"
 has "git: deploy-gate footer forbids a working-around of a refused prd mutation" "do_spl_desk_up" "$prompt"
-# CLE-77829: the gate's lint parts, the re-run after the rebase, the scanner reds.
-has "git: deploy-gate footer re-runs the gate after the rebase" "AGAIN after the mandatory rebase" "$prompt"
+# CLE-77829: the gate's lint parts, the scanner reds. Spec 206 R03 (SPL-7832):
+# review-ready once before the review, never the gate again after a rebase.
+has "git: deploy-gate footer runs review-ready once" "./run -a do_spl_review_ready'" "$prompt"
+hasnt "git: deploy-gate footer no longer re-runs the gate after the rebase" "AGAIN after the mandatory rebase" "$prompt"
 has "git: deploy-gate footer names the lint parts" "do_check_pre_push_lint" "$prompt"
 has "git: deploy-gate footer names the tool installer" "do_install_lint_tools" "$prompt"
 has "git: deploy-gate footer checks the scanner workflows on the sha" "gh run list --commit <sha>': 61..67 and 85" "$prompt"

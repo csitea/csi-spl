@@ -104,7 +104,8 @@ for k in claude grok agy qwen mistral; do
   # 9500: +115 for the release-note line (INTEGRATION (2), SPL-6387 spec 065 L11, holder msg bdf8c84f; mistral 9475)
   # 9700: +200 for the BLOCKED line (owner HUM-10 ask 55f9c253, SPL-7494; mistral 9680)
   # 9900: +200 for the errors sentence of the truth rule (SPL-7809, owner msgs e0ae155e and 40c4c546; mistral 9875)
-  check "$k: seed is at most 9900 bytes at the live paths (got $n)" [ "$n" -le 9900 ]
+  # 10100: +200 for DEPLOY-GATE (a) review-ready once, never the gate again after a rebase (spec 206 R03, SPL-7832; mistral 10050)
+  check "$k: seed is at most 10100 bytes at the live paths (got $n)" [ "$n" -le 10100 ]
   # Every vendor's seed asks for the BLOCKED line (SPL-7494), in its shared spool block.
   has "$k: the seed asks for the BLOCKED line" "'BLOCKED BY <X> IN <channel / discussion / issue>, BECAUSE <explanation>'; send the same line --to orchestrator." "$prompt"
   has "$k: the sized seed carries STEP 0" "STEP 0, before any edit" "$prompt"

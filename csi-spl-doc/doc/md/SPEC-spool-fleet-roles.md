@@ -838,7 +838,10 @@ All agents run as one OS user, so the caller is read from its process chain
 - Callers treat exit 10 as "not delivered" (they test `rc >= 10`).
 - Not closed, under one uid with sudo: a raw JSON write into another agent's
   inbox, `spool send` or `spool-fleet-relay.sh` called directly, a process
-  started in a new tmux window named for another agent, a job added to cron.
+  started in a new tmux window named for another agent, a job added to cron,
+  and `--poke-only`: it writes no message (only the doorbell line), and
+  `spl_peer_ring` (`spl-peer-poll.func.sh`) rings with `--from` set to the
+  id it rings, so judging it would refuse peer rings run by another caller.
   This closes the spool-send path; `do_spl_sender_audit` reports the agent
   sends it can judge.
 - The hub cannot vouch for a seat either: it verifies the BOX's signature,

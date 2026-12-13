@@ -23,8 +23,11 @@ import (
 // mention (or, with rdb 0139, a calendar_guests row); empty Kinds /
 // Audiences match any. The answer overlaps Range, by start then id, after
 // the cursor (AfterStart, AfterID) when AfterID is set, at most Limit rows.
+// Tags keeps the entries linked to every one of those slugs in the one tag
+// table (spec 196 section 9, rdb 0375: an entry's calendar tags).
 type CalendarQuery struct {
 	Text       string
+	Tags       []string
 	Kinds      []string
 	Audiences  []string
 	Guest      string
@@ -93,12 +96,30 @@ func (s *Memory) SearchCalendarEvents(_ context.Context, tenant, viewer string, 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := s.calendarSelectLocked(tenant, func(e *CalendarEvent) bool {
-		return calendarMatches(e, viewer, q)
+		return calendarMatches(e, viewer, q) && s.calendarTaggedLocked(tenant, e, q.Tags)
 	}, byCalendarStart)
 	if n := calendarSearchLimit(q.Limit); len(out) > n {
 		out = out[:n]
 	}
 	return out, nil
+}
+
+// calendarTaggedLocked: e carries every slug of tags (Memory's twin of the
+// statement's topic_tag_links probe). The caller holds s.mu.
+func (s *Memory) calendarTaggedLocked(tenant string, e *CalendarEvent, tags []string) bool {
+	if len(tags) == 0 {
+		return true
+	}
+	have := map[string]bool{}
+	for _, l := range s.calendarEventLinksLocked(tenant, e) {
+		have[l.Slug] = true
+	}
+	for _, slug := range tags {
+		if !have[slug] {
+			return false
+		}
+	}
+	return true
 }
 
 // calendarSearchSQL is the statement for this database's shape: $1 tenant,
@@ -119,6 +140,11 @@ func calendarSearchSQL(sh calendarSQL, tenant, viewer string, q CalendarQuery) (
 			b.WriteString(` OR strpos(lower(COALESCE(props->>'location', '')), ` + t + `) > 0`)
 		}
 		b.WriteString(`)`)
+	}
+	for _, slug := range q.Tags {
+		b.WriteString(` AND event_id IN (SELECT ttl.task_id FROM topic_tag_links ttl JOIN topic_tags tt
+			ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
+			WHERE ttl.tenant_id = $1 AND ttl.kind = 'event' AND tt.slug = ` + arg(slug) + `)`)
 	}
 	if len(q.Kinds) > 0 {
 		b.WriteString(` AND kind = ANY (` + arg(q.Kinds) + `::text[])`)

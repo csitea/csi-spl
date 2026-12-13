@@ -71,8 +71,9 @@ func docTitleTSV(stored bool) string {
 // the root's also holds the document's title. title: the section heading,
 // the document's title for the root. name: the document's title, a hit on
 // its root only (one row per document). before: / after: / on: the last edit
-// of the section. Every other operator never reaches a doc section (the
-// grammar narrows the types), so it matches nothing.
+// of the section. tag: the document's tags (spec 196 section 9, rdb 0375),
+// a hit on its root only. Every other operator never reaches a doc section
+// (the grammar narrows the types), so it matches nothing.
 func (c *sqlc) docLeaf(stored bool) func(*search.Term) string {
 	return func(t *search.Term) string {
 		switch t.Op {
@@ -85,6 +86,8 @@ func (c *sqlc) docLeaf(stored bool) func(*search.Term) string {
 			return "i.parent_id IS NULL AND strpos(" + folded("d.title") + ", " + folded(c.arg(t.Value)+"::text") + ") > 0"
 		case search.OpBefore, search.OpAfter, search.OpOn:
 			return c.timeRange("i.updated_at", t)
+		case search.OpTag:
+			return "i.parent_id IS NULL AND d.id IN (" + c.taggedObjects(t.Value, TagKindDoc) + ")"
 		}
 		return "false"
 	}
@@ -96,6 +99,7 @@ func (c *sqlc) docLeaf(stored bool) func(*search.Term) string {
 func searchDocsSQL(tenant string, q SearchQuery, stored bool, ns ...string) (string, []any) {
 	c := &sqlc{}
 	t := c.arg(tenant)
+	c.tn = t
 	where := c.cond(q.Q.Root, c.docLeaf(stored))
 	if len(ns) > 0 {
 		where += " AND d.namespace_id = ANY(" + c.arg(ns) + "::uuid[])"

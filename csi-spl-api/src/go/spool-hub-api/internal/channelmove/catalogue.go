@@ -155,8 +155,8 @@ var rewrittenTables = []Entry{
 	{Table: "fleet_asks", Class: Rewritten, Refs: `issue_key = ANY(@issue_keys)`, Reason: "M11: old issue keys rewritten to the new ones"},
 	{Table: "gcal_event_map", Class: Rewritten, Refs: `event_id = ANY(@events)`,
 		Reason: "5.1a: not carried (its connection is a <SRC> member's); before P4, T5 claims the connection and deletes the Google event, then P4's cascade drops the row"},
-	{Table: "topic_tag_links", Class: Rewritten, Refs: `task_id = ANY(@tasks)`,
-		Reason: "spec 196 2.2 (rdb 0328): not carried as it is, its tag_id is a <SRC> tag; the topic_tag_stamps part relinks each slug to <DST>'s tag (made when missing) and deletes the <SRC> links, pruning unused tags"},
+	{Table: "topic_tag_links", Class: Rewritten, Refs: `task_id = ANY(@tasks) OR task_id = ANY(@docs) OR task_id = ANY(@events)`,
+		Reason: "spec 196 2.2 (rdb 0328): not carried as it is, its tag_id is a <SRC> tag; the topic_tag_stamps part relinks each slug to <DST>'s tag (made when missing) and deletes the <SRC> links, pruning unused tags; a doc's links (section 9, rdb 0375) are relinked by the workspace_doc part, and the <SRC> doc's and entry's delete triggers drop theirs"},
 	{Table: "channel_box_pins", Class: Rewritten, Refs: `channel_id = @channel`,
 		Reason: "spec 164 B1 (rdb 0246): not carried, its boxes are <SRC> pins; the <DST> channel starts unpinned (any box, 164 3.3) and the <SRC> rows go with the channel's delete (FK cascade)"},
 	{Table: "scheduled_tasks", Class: Rewritten, Refs: `@channel = ANY(scope_where) OR (action_kind = 'move' AND action_spec->>'channel' = @channel) OR ` +

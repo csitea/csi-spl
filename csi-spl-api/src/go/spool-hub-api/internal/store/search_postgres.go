@@ -346,6 +346,11 @@ func (c *sqlc) taggedTasks(slug string) string {
 		" WHERE ttl.tenant_id = " + c.tn + " AND tt.slug = " + c.arg(slug)
 }
 
+// taggedObjects is the ids of kind (rdb 0375) linked to the tag slug.
+func (c *sqlc) taggedObjects(slug, kind string) string {
+	return c.taggedTasks(slug) + " AND ttl.kind = " + c.arg(kind)
+}
+
 // topicTagScope narrows the live rows to the tagged topics when a top-level
 // conjunct is tag: (spec 196 section 8), so a tag: search aggregates only
 // those topics, not every live message of the workspace. The final WHERE

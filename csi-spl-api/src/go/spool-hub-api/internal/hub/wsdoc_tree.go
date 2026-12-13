@@ -43,6 +43,7 @@ import (
 //	PUT    /v1/workspace/doctree/{doc}/lock       {restricted, rev}: only the caller reads it (wsdoc_lock.go)
 //	POST   /v1/workspace/doctree/{doc}/images     an image's bytes: its img_http_path (wsdoc_media.go)
 //	GET    /v1/workspace/doctree/{doc}/images/{name}  one uploaded image
+//	GET    /v1/workspace/doctree/{doc}/tags       its workspace tags; POST {tag} adds, DELETE .../tags/{slug} removes (wsdoc_tags.go)
 //
 // A code block or an image is an item whose attrs carry kind "code" (src,
 // lang) or "image" (img_http_path, img_name); the store checks them on every
@@ -148,6 +149,7 @@ func (s *Server) routeDocTree(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/workspace/media-signed/{tenant}/{key...}", s.handleDocMediaSigned)   // spec 190 B1, Dir stores only (DocMediaSignedPath)
 	mux.HandleFunc("PUT /v1/workspace/doctree/{doc}/assets/{path...}", s.handleDocTreeAssetPut)
 	mux.HandleFunc("GET /v1/workspace/doctree/{doc}/assets/{path...}", s.handleDocTreeAssetGet)
+	s.routeDocTags(mux) // spec 196 section 9: /v1/workspace/doctree/{doc}/tags (wsdoc_tags.go)
 	mux.HandleFunc("OPTIONS /v1/workspace/doctree", s.docTreePreflight)
 	mux.HandleFunc("OPTIONS /v1/workspace/doctree/{rest...}", s.docTreePreflight)
 }

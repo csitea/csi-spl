@@ -91,6 +91,7 @@ printf 'OWNER_USER=ownerx\nAGENT_USER=agentx\nBOX_TAG=sat\n' >"$T/box.env"
 mkdir -p "$T/rhome/.local/bin" "$T/rhome/.gemini/antigravity-cli"
 printf '#!/bin/sh\n' >"$T/rhome/.local/bin/agy"; chmod +x "$T/rhome/.local/bin/agy"
 echo token >"$T/rhome/.gemini/antigravity-cli/antigravity-oauth-token"
+mkdir -p "$T/rhome/.config/antigravity"; echo scope >"$T/rhome/.config/antigravity/credential-user-scope"
 cat >"$T/stub/ssh" <<'EOF'
 #!/usr/bin/env bash
 while [[ "$1" == -o ]]; do shift 2; done

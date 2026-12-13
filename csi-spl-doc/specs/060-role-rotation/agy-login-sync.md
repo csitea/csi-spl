@@ -54,8 +54,8 @@ form and removes the legacy token.
 | sat -> the third box | the third box, its own cron (the owner's plan; that box's, not this repo's row) | `do_spl_agent_cred_sync` with `CRED_VENDOR=agy CRED_SRC_BOX=sat CRED_DST_BOX=<its tag> DRY_RUN=0`, run there (the copy runs from either end, the other one over ssh) |
 
 The row is installed on every box, but it runs only where box.env names
-peers. Only the refresher box names them (`env.box.login_check.refresher_role`,
-SPL-7869), so on every other box a tick runs nothing and logs nothing.
+peers. Only the box whose box.env sets `SPOOL_LOGIN_PEERS` names them, so on
+every other box a tick runs nothing and logs nothing.
 
 The guards are the action's (section 4.3 of the Claude page): newer only;
 each file temp + mv as the agent user, mode 600, the old one kept as

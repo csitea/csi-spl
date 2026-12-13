@@ -83,11 +83,13 @@ send_chain_caller() {  # ROOT CHAIN
 #     no systemd cgroup: a cron process in the chain.
 #   - anything else (a detached process, a human's shell outside tmux, a
 #     tmux window that names no agent) proves nothing.
-# Prints "<id> pane", "job <how>", "gc window", "- <why>", or nothing when
-# there is nothing to judge (SPOOL_TEST=1 without SPOOL_FROM_GUARD_PROC).
-send_caller_proof() {
+# Prints "<id> pane", "job <how>", "gc window" or "- <why>"; nothing only
+# when the seam has no fake /proc. MODE "seam" (the caller's choice, for a
+# sandbox root under SPOOL_TEST=1 only) reads SPOOL_FROM_GUARD_PROC from
+# SPOOL_FROM_GUARD_PID; anything else reads the real /proc from $$.
+send_caller_proof() {  # [MODE]
   local root=/proc pid=$$ chain last k v top="" comm="" env
-  if [ "${SPOOL_TEST:-}" = 1 ]; then root="${SPOOL_FROM_GUARD_PROC:-}"; pid="${SPOOL_FROM_GUARD_PID:-$$}"; fi
+  if [ "${1:-real}" = seam ]; then root="${SPOOL_FROM_GUARD_PROC:-}"; pid="${SPOOL_FROM_GUARD_PID:-$$}"; fi
   [ -n "$root" ] || return 0
   chain="$(send_caller_chain "$root" "$pid")"
   [ -n "$chain" ] || { echo "- no-process"; return 0; }

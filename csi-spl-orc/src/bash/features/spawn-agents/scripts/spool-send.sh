@@ -176,25 +176,35 @@ SEND_BODY_WARN=1200
 # send` called directly, a process started in a new tmux window named for
 # another agent, a job added to cron. do_spl_sender_audit reports the agent
 # sends it can judge; this closes the spool-send path.
-# Judged: a send into the fleet root (/var/spool-hub, however spelled) or a
-# desk's; a private root (a test's sandbox) is read by nobody, so a forged
-# --from there forges nothing. SPOOL_LIVE_ROOT names the fleet root only
-# under SPOOL_TEST=1, where every root is judged: a lane cannot opt out.
-# Under SPOOL_TEST=1 the chain is read from SPOOL_FROM_GUARD_PROC (a fake
-# /proc, or /proc) starting at SPOOL_FROM_GUARD_PID; unset, there is none.
-send_from_judged_root() {
-  [ "${SPOOL_TEST:-}" = 1 ] && return 0
+# Judged: a send into the fleet root (/var/spool-hub, however spelled: no
+# env names it, SPOOL_LIVE_ROOT included) or a desk's, always on the REAL
+# /proc: SPOOL_TEST=1 relaxes nothing there (R7 W2: SPOOL_TEST=1 with
+# SPOOL_LIVE_ROOT pointed away let a send into /var/spool-hub through with
+# an empty proof). A private root (a test's sandbox) is read by nobody, so a
+# forged --from there forges nothing: not judged, except under SPOOL_TEST=1
+# with SPOOL_FROM_GUARD_PROC set, where the chain is read from that fake
+# /proc starting at SPOOL_FROM_GUARD_PID (this file's test).
+send_fleet_root() {
   send_desk_root && return 0
   [ "$(realpath -m -- "$SPOOL_ROOT" 2>/dev/null)" = "$(realpath -m -- /var/spool-hub)" ]
 }
+# Prints "real" or "seam" for a judged root; 1 when not judged.
+send_from_judged_root() {
+  if send_fleet_root; then echo real
+  elif [ "${SPOOL_TEST:-}" = 1 ] && [ -n "${SPOOL_FROM_GUARD_PROC:-}" ]; then echo seam
+  else return 1
+  fi
+}
 
-# 0 = FROM may send. 1 = refused: one line on stderr.
+# 0 = FROM may send. 1 = refused: one line on stderr. An empty proof refuses.
 send_from_guard() {  # FROM
-  local from="${1%%@*}" id="" how="" gc
-  send_from_judged_root || return 0
-  read -r id how < <(send_caller_proof)
+  local from="${1%%@*}" id="" how="" gc mode
+  mode="$(send_from_judged_root)" || return 0
+  read -r id how < <(send_caller_proof "$mode")
   case "$id" in
-    ""|job) return 0 ;;
+    job) return 0 ;;
+    "") echo "ERROR: --from ${from}: the caller's process chain could not be read, so it proves no id (SPL-7850). Nothing was sent." >&2
+        return 1 ;;
     gc) gc="$(spl_role_seat 1)"
         [ "$from" = "$gc" ] && return 0
         echo "ERROR: --from ${from}: the caller is the box GC (by its window gc@<box>), which sends only as role seat 1, ${gc} (SPL-7850). Nothing was sent." >&2

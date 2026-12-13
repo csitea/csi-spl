@@ -199,8 +199,8 @@ fi
 # the live root (test-spool-test-guard.sh refuses it).
 judged() {  # ROOT [ENV...]
   local r="$1"; shift
-  env -u SPOOL_TEST "$@" SPOOL_ROOT="$r" bash -c "$(sed -n '/^send_desk_root()/,/^}/p; /^send_from_judged_root()/,/^}/p' "$SS")"'
-    send_from_judged_root && echo judged || echo free'
+  env -u SPOOL_TEST "$@" SPOOL_ROOT="$r" bash -c "$(sed -n '/^send_desk_root()/,/^}/p; /^send_fleet_root()/,/^}/p; /^send_from_judged_root()/,/^}/p' "$SS")"'
+    send_from_judged_root >/dev/null && echo judged || echo free'
 }
 eq "the fleet root /var/spool-hub: judged" judged "$(judged /var/spool-hub)"
 eq "…spelled /var/spool-hub/./: judged" judged "$(judged /var/spool-hub/./)"
@@ -210,6 +210,35 @@ eq "a private root, no SPOOL_TEST: not judged" free "$(judged "$T_TMP/priv")"
 mkdir -p "$T_TMP/priv/c-778/inbox"
 out="$(env -u SPOOL_TEST SPOOL_ROOT="$T_TMP/priv" SPOOL_LIVE_ROOT="$T_TMP/live" bash "$SS" --from c-002 --to c-778 --kind note --no-poke --body 'sandbox' 2>&1)"; rc=$?
 eq "…a send there --from c-002, no SPOOL_TEST: delivered" 0 "$rc"
+
+# ---- SPOOL_TEST=1 never relaxes the fleet root (R7 W2) ----------------------
+# g-717: SPOOL_TEST=1 with SPOOL_LIVE_ROOT pointed away lets spool-env.inc.sh
+# take SPOOL_ROOT=/var/spool-hub, and the empty proof (no fake /proc) sent
+# any --from. send_from_guard is called alone (read out of spool-send.sh),
+# so even a RED run writes nothing into the live root. The caller is this
+# run's real chain: a lane in a pane of the LIVE tmux server, not this test's
+# private one, so it proves nothing here; a cron run proves a job: skipped.
+fguard() {  # ROOT FROM [ENV...]
+  local r="$1" f="$2"; shift 2
+  env SPOOL_TEST=1 SPOOL_LIVE_ROOT="$T_TMP/away" "$@" SPOOL_ROOT="$r" bash -c '
+    . "$1/../lib/spool-env.inc.sh"; spool_env_resolve >/dev/null 2>&1
+    . "$1/../lib/spool-caller.inc.sh"
+    eval "$(sed -n "/^send_desk_root()/,/^}/p; /^send_fleet_root()/,/^}/p; /^send_from_judged_root()/,/^}/p; /^send_from_guard()/,/^}/p" "$1/spool-send.sh")"
+    send_from_guard "$2" 2>&1; echo "rc=$?"' _ "$T_SCRIPTS" "$f"
+}
+ln -sfn /var/spool-hub "$T_TMP/hub-link"
+real="$(bash -c '. "$1/../lib/spool-env.inc.sh"; . "$1/../lib/spool-caller.inc.sh"; send_caller_proof real' _ "$T_SCRIPTS" 2>/dev/null)"
+if [[ "$real" == job\ * || "$real" == c-999\ * ]]; then
+  ok "SKIP the fleet-root cases: this run proves '${real}'"
+else
+  for r in /var/spool-hub /var/spool-hub/./ //var/spool-hub "$T_TMP/hub-link"; do
+    has "SPOOL_TEST=1, SPOOL_LIVE_ROOT away, SPOOL_ROOT=$r, --from c-999: refused" "rc=1" "$(fguard "$r" c-999)"
+  done
+  has "…even with a fake /proc whose caller is a cron job (the seam is the sandbox's only)" "rc=1" \
+    "$(fguard /var/spool-hub c-999 SPOOL_FROM_GUARD_PROC="$P" SPOOL_FROM_GUARD_PID=302)"
+fi
+has "SPOOL_TEST=1, a sandbox root, the fake cron job --from c-999: still the seam's (job)" "rc=0" \
+  "$(fguard "$SPOOL_ROOT" c-999 SPOOL_FROM_GUARD_PROC="$P" SPOOL_FROM_GUARD_PID=302)"
 
 # Under SPOOL_TEST=1 with no SPOOL_FROM_GUARD_PROC there is no chain to judge:
 # every other test that sends as a seat from inside a lane keeps working.

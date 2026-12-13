@@ -811,6 +811,12 @@ All agents run as one OS user, so the caller is read from its process chain
 | reaches no pane, and the caller's own process is in the SYSTEM cron unit's cgroup (a whole line `/system.slice/cron.service` or `crond.service`; a user unit of that name, `systemd-run --user --unit=cron.service` under `user@<uid>.service`, is not one; a box with no systemd cgroup: a cron process in the chain) | a box job | any id: the crons send as seat 1 and as the lane they write to |
 | anything else: a process detached from its agent (whatever env it set), a shell outside tmux, a tmux window that names no agent | nothing | nobody: refused |
 
+- Judged: a send into the fleet root (`/var/spool-hub`, however spelled or
+  linked; no env names it) or a desk root, always on the real `/proc`:
+  `SPOOL_TEST=1` relaxes nothing there, and a chain that cannot be read
+  refuses. A private root (a test sandbox) is read by nobody and is not
+  judged, except under `SPOOL_TEST=1` with the fake-`/proc` seam
+  `SPOOL_FROM_GUARD_PROC` (the guard's own test).
 - `TMUX_PANE` is not used: it is empty in a seat's own Bash tool and `sudo -u
   <user> env` drops it. The pane is found from the chain instead.
 - The environ is not read on this path (SPL-3654 read it first): a lane sets

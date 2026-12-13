@@ -476,6 +476,46 @@ def read_panes(stream):
     return panes
 
 
+def walk_up(p, parents, members):
+    """The first of p and its ancestors that is in members, else None."""
+    seen = set()
+    while p and p not in seen and p != "0":
+        seen.add(p)
+        if p in members:
+            return p
+        p = parents.get(p, "")
+    return None
+
+
+def skip_reason(aid, env):
+    """Why an outermost agent process is left out of the facts; '' = kept."""
+    if not ID_RE.match(aid):
+        return "its environment carries no agent id (unreadable, or not a fleet agent)"
+    proot = env.get("SPOOL_ROOT", "")
+    if MAP_ROOT and proot and os.path.realpath(proot) != os.path.realpath(MAP_ROOT):
+        return "%s belongs to spool root %s, not %s" % (aid, proot, MAP_ROOT)
+    if env.get("SPOOL_TEST") == "1" and os.environ.get("SPOOL_TEST") != "1":
+        return "%s is a test's process (SPOOL_TEST=1)" % aid
+    return ""
+
+
+def session_of(proc, pid, kind, env, start, argv):
+    """(session id, cwd, session name) of one agent process."""
+    sid, cwd, sname = "", "", ""
+    if kind == "claude":
+        sid, cwd, sname = claude_session(proc, pid, env, start)
+    if not sid:
+        sid = (
+            flag(argv, "--session-id")
+            or flag(argv, "--resume")
+            or flag(argv, "--conversation")
+        )
+    cwd = cwd or proc.cwd(pid)
+    if not sid and kind == "grok":
+        sid = grok_session(proc, pid, env, start, cwd, argv)
+    return sid, cwd, sname
+
+
 def facts(proc, panes):
     """One dict per live agent process whose id the process itself carries.
     Returns (facts, skipped) - skipped names each agent process left out and why."""
@@ -491,59 +531,17 @@ def facts(proc, panes):
     for pid, (kind, start) in agents.items():
         # Only the outermost agent process of a tree (a CLI may run helpers
         # under the same argv[0]).
-        p, inner = parents.get(pid, ""), False
-        seen = set()
-        while p and p not in seen and p != "0":
-            seen.add(p)
-            if p in agents:
-                inner = True
-                break
-            p = parents.get(p, "")
-        if inner:
+        if walk_up(parents.get(pid, ""), parents, agents) is not None:
             continue
         argv, env = proc.argv(pid), proc.environ(pid)
         aid = renamed(env.get("SPOOL_AGENT_ID", "") or env.get("MCP_BOT_AGENT_ID", ""))
-        if not ID_RE.match(aid):
-            skipped.append(
-                (
-                    pid,
-                    kind,
-                    "its environment carries no agent id (unreadable, or not a fleet agent)",
-                )
-            )
+        why = skip_reason(aid, env)
+        if why:
+            skipped.append((pid, kind, why))
             continue
-        proot = env.get("SPOOL_ROOT", "")
-        if MAP_ROOT and proot and os.path.realpath(proot) != os.path.realpath(MAP_ROOT):
-            skipped.append(
-                (
-                    pid,
-                    kind,
-                    "%s belongs to spool root %s, not %s" % (aid, proot, MAP_ROOT),
-                )
-            )
-            continue
-        if env.get("SPOOL_TEST") == "1" and os.environ.get("SPOOL_TEST") != "1":
-            skipped.append((pid, kind, "%s is a test's process (SPOOL_TEST=1)" % aid))
-            continue
-        sid, cwd, sname = "", "", ""
-        if kind == "claude":
-            sid, cwd, sname = claude_session(proc, pid, env, start)
-        if not sid:
-            sid = (
-                flag(argv, "--session-id")
-                or flag(argv, "--resume")
-                or flag(argv, "--conversation")
-            )
-        cwd = cwd or proc.cwd(pid)
-        if not sid and kind == "grok":
-            sid = grok_session(proc, pid, env, start, cwd, argv)
-        pane, p, seen = None, pid, set()
-        while p and p not in seen and p != "0":
-            seen.add(p)
-            if p in by_pid:
-                pane = by_pid[p]
-                break
-            p = parents.get(p, "")
+        sid, cwd, sname = session_of(proc, pid, kind, env, start, argv)
+        p = walk_up(pid, parents, by_pid)
+        pane = by_pid[p] if p is not None else None
         perm = flag(argv, "--permission-mode") or (
             "bypassPermissions" if "--dangerously-skip-permissions" in argv else ""
         )
@@ -628,6 +626,69 @@ def now_utc():
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
+def merged_title(i, old, f):
+    """The title is what a human named the work: the session's own name
+    (/rename, --name) with any tag and id stripped - the id in it is ignored,
+    the record's id comes from the environment. Else the record's title; else,
+    once, the window name when it carries this same id."""
+    title = (old or {}).get("title")
+    # ... only when that session name CHANGED since the last record:
+    # a title set by riname (set-title) is not undone on every pass by
+    # a session name nobody touched since.
+    if f.get("session_name") and f["session_name"] != (old or {}).get("session_name"):
+        nid, t = strip_name(f["session_name"])
+        t = (
+            t
+            if nid
+            else re.sub(r"^[A-Za-z0-9][A-Za-z0-9._-]*: ", "", f["session_name"]).strip()
+        )
+        if t:
+            title = t
+    if title is None:
+        nid, t = strip_name(f.get("window_name") or "")
+        title = t if nid == i else ""
+    return title
+
+
+def live_record(i, old, f):
+    """The record of id i, carried by the one live process f."""
+    r = dict(old or {})
+    title = merged_title(i, old, f)
+    r.update(
+        {
+            k: f[k]
+            for k in (
+                "id",
+                "kind",
+                "session_id",
+                "session_name",
+                "worktree",
+                "model",
+                "permission_mode",
+                "user",
+                "pid",
+                "proc_start",
+                "tmux_session",
+                "window_id",
+                "pane_id",
+            )
+        }
+    )
+    # A pass that could not read the session store this time (the
+    # owner hop timed out) keeps what an earlier pass read from the
+    # SAME process: the session of a live process does not change.
+    if (
+        not r.get("session_id")
+        and (old or {}).get("session_id")
+        and old.get("pid") == f["pid"]
+        and old.get("proc_start") == f["proc_start"]
+    ):
+        r["session_id"] = old["session_id"]
+    r["title"] = title
+    r["alive"] = True
+    return r
+
+
 def merge(recs, live):
     """The records as they should be: (new_records, changes, conflicts).
     changes: [(id, [changed fields])]; conflicts: {id: [pids]} - an id two live
@@ -646,65 +707,7 @@ def merge(recs, live):
                 new[i] = old
             continue
         if i in per_id:
-            f = per_id[i][0]
-            r = dict(old or {})
-            # The title is what a human named the work: the session's own
-            # name (/rename, --name) with any tag and id stripped - the id in
-            # it is ignored, the record's id comes from the environment. Else
-            # the record's title; else, once, the window name when it carries
-            # this same id.
-            title = (old or {}).get("title")
-            # ... only when that session name CHANGED since the last record:
-            # a title set by riname (set-title) is not undone on every pass by
-            # a session name nobody touched since.
-            if f.get("session_name") and f["session_name"] != (old or {}).get(
-                "session_name"
-            ):
-                nid, t = strip_name(f["session_name"])
-                t = (
-                    t
-                    if nid
-                    else re.sub(
-                        r"^[A-Za-z0-9][A-Za-z0-9._-]*: ", "", f["session_name"]
-                    ).strip()
-                )
-                if t:
-                    title = t
-            if title is None:
-                nid, t = strip_name(f.get("window_name") or "")
-                title = t if nid == i else ""
-            r.update(
-                {
-                    k: f[k]
-                    for k in (
-                        "id",
-                        "kind",
-                        "session_id",
-                        "session_name",
-                        "worktree",
-                        "model",
-                        "permission_mode",
-                        "user",
-                        "pid",
-                        "proc_start",
-                        "tmux_session",
-                        "window_id",
-                        "pane_id",
-                    )
-                }
-            )
-            # A pass that could not read the session store this time (the
-            # owner hop timed out) keeps what an earlier pass read from the
-            # SAME process: the session of a live process does not change.
-            if (
-                not r.get("session_id")
-                and (old or {}).get("session_id")
-                and old.get("pid") == f["pid"]
-                and old.get("proc_start") == f["proc_start"]
-            ):
-                r["session_id"] = old["session_id"]
-            r["title"] = title
-            r["alive"] = True
+            r = live_record(i, old, per_id[i][0])
         else:
             r = dict(old)
             r["alive"] = False
@@ -1000,7 +1003,30 @@ def cmd_restore_plan(args, proc):
     names that user and the caller copies it across first; '-' = no copy."""
     live, _ = facts(proc, read_panes(sys.stdin))
     live_ids = {f["id"]: f.get("pid") for f in live}
-    running = set()  # every session id a live CLI holds
+    running = running_sessions(proc, live)
+    recs = load(args.dir)
+    want = set(args.ids.split()) if args.ids else None
+    cands = restore_candidates(args, recs, live_ids, want)
+    # A restore by id names every id it was asked for: one this box has no
+    # record of is said, not dropped (SPL-3378: "0 started" and nothing about
+    # c-001 on a box whose map never held it).
+    for i in sorted((want or set()) - set(recs)):
+        print(
+            "SKIP\t%s\tno record on this box (%s)"
+            % (i, os.path.join(args.dir, i + ".json"))
+        )
+    sid_n = {}
+    for r in cands:
+        if r.get("session_id"):
+            sid_n[r["session_id"]] = sid_n.get(r["session_id"], 0) + 1
+    for r in cands:
+        print_restore_line(args, r, sid_n, running)
+    return 0
+
+
+def running_sessions(proc, live):
+    """Every session id a live CLI holds."""
+    running = set()
     for f in live:
         if f.get("session_id"):
             running.add(f["session_id"])
@@ -1011,8 +1037,11 @@ def cmd_restore_plan(args, proc):
                 v = flag(argv, fl)
                 if v:
                     running.add(v)
-    recs = load(args.dir)
-    want = set(args.ids.split()) if args.ids else None
+    return running
+
+
+def restore_candidates(args, recs, live_ids, want):
+    """The records a restore considers; prints a SKIP line for each other one."""
     cands = []
     for i in sorted(recs):
         r = recs[i]
@@ -1047,116 +1076,131 @@ def cmd_restore_plan(args, proc):
             )
             continue
         cands.append(r)
-    # A restore by id names every id it was asked for: one this box has no
-    # record of is said, not dropped (SPL-3378: "0 started" and nothing about
-    # c-001 on a box whose map never held it).
-    for i in sorted((want or set()) - set(recs)):
+    return cands
+
+
+def fresh_start_refusal(kind, wt, handoff):
+    """Why a record with no session id cannot start fresh; '' = it can."""
+    if kind != "mistral":
+        # A role seat holds a role, not a task: with no recorded session
+        # it starts FRESH ('-') from its role handoff, as an m- lane does
+        # (sat reboot 2026-10-18: g-002 and g-003 were refused, and with
+        # the <pc box> off the roles had nowhere to fall).
+        if not os.path.isfile(handoff):
+            return (
+                "its session is unknown and it has no role handoff %s; not guessing one"
+                % handoff
+            )
+        if not wt or not os.path.isdir(wt):
+            return "its worktree %s is gone (a fresh start needs it)" % wt
+        return ""
+    # A fresh m- lane has no session id yet: its adapter takes '-'
+    # (restore-mistral.sh plans `vibe --continue` in the worktree).
+    if not wt or not os.path.isdir(wt):
+        return (
+            "its worktree %s is gone (a resume elsewhere would start a fresh conversation)"
+            % wt
+        )
+    return ""
+
+
+def claude_transcript_refusal(i, sid, wt, user, ran):
+    """(why, copy_from) for a claude resume: '' why = the transcript is there."""
+    rel = os.path.join(
+        ".claude", "projects", re.sub(r"[^A-Za-z0-9]", "-", wt), sid + ".jsonl"
+    )
+    at = ""  # the user whose home holds the transcript
+    for u in [user] + ([ran] if ran and ran != user else []):
+        home = user_home(u)
+        if home and exists_as(u, os.path.join(home, rel)):
+            at = u
+            break
+    if not at:
+        return (
+            "the transcript of %s is not under the project dir of %s" % (sid, wt),
+            "",
+        )
+    copy_from = at if at != user else ""
+    own = transcript_owner(os.path.join(user_home(at), rel), read_as(at))
+    if own and own != i:
+        return "session %s belongs to %s, not to %s" % (sid, own, i), copy_from
+    return "", copy_from
+
+
+def grok_session_refusal(sid, wt, user):
+    """Why a grok resume has no session to resume; '' = it has."""
+    rel = os.path.join(
+        ".grok",
+        "sessions",
+        urllib.parse.quote(wt, safe=""),
+        sid,
+        "summary.json",
+    )
+    home = user_home(user)
+    if not home or not exists_as(user, os.path.join(home, rel)):
+        return "the grok session %s of %s is not under %s's ~/.grok/sessions" % (
+            sid,
+            wt,
+            user,
+        )
+    return ""
+
+
+def resume_refusal(i, sid, wt, kind, ctx):
+    """(why, copy_from) for a record that names its session id."""
+    user, ran, sid_n, running = ctx
+    if sid_n.get(sid, 0) > 1:
+        return "session %s is on %d records" % (sid, sid_n[sid]), ""
+    if sid in running:
+        return "session %s is already running in another process" % sid, ""
+    if not wt or not os.path.isdir(wt):
+        return (
+            "its worktree %s is gone (a resume elsewhere would start a fresh conversation)"
+            % wt,
+            "",
+        )
+    if kind == "claude":
+        return claude_transcript_refusal(i, sid, wt, user, ran)
+    if kind == "grok":
+        return grok_session_refusal(sid, wt, user), ""
+    return "", ""
+
+
+def print_restore_line(args, r, sid_n, running):
+    """The RESTORE or REFUSE line of one candidate record."""
+    i, sid, wt, kind, ran = (
+        r["id"],
+        r.get("session_id"),
+        r.get("worktree"),
+        r.get("kind") or "claude",
+        r.get("user") or "",
+    )
+    user = args.agent_user or ran
+    why, copy_from = "", ""
+    handoff = os.path.join(os.path.dirname(os.path.abspath(args.dir)), i, "handoff.md")
+    if not sid and (kind == "mistral" or ROLE_SEAT_RE.match(i)):
+        sid = "-"
+        why = fresh_start_refusal(kind, wt, handoff)
+    elif not sid:
+        why = "its session is unknown; not guessing one"
+    else:
+        why, copy_from = resume_refusal(i, sid, wt, kind, (user, ran, sid_n, running))
+    if why:
+        print("REFUSE\t%s\t%s" % (i, why))
+    else:
         print(
-            "SKIP\t%s\tno record on this box (%s)"
-            % (i, os.path.join(args.dir, i + ".json"))
-        )
-    sid_n = {}
-    for r in cands:
-        if r.get("session_id"):
-            sid_n[r["session_id"]] = sid_n.get(r["session_id"], 0) + 1
-    for r in cands:
-        i, sid, wt, kind, ran = (
-            r["id"],
-            r.get("session_id"),
-            r.get("worktree"),
-            r.get("kind") or "claude",
-            r.get("user") or "",
-        )
-        user = args.agent_user or ran
-        why, copy_from = "", ""
-        handoff = os.path.join(
-            os.path.dirname(os.path.abspath(args.dir)), i, "handoff.md"
-        )
-        if not sid and kind != "mistral" and ROLE_SEAT_RE.match(i):
-            # A role seat holds a role, not a task: with no recorded session
-            # it starts FRESH ('-') from its role handoff, as an m- lane does
-            # (sat reboot 2026-10-18: g-002 and g-003 were refused, and with
-            # the <pc box> off the roles had nowhere to fall).
-            sid = "-"
-            if not os.path.isfile(handoff):
-                why = (
-                    "its session is unknown and it has no role handoff %s; not guessing one"
-                    % handoff
-                )
-            elif not wt or not os.path.isdir(wt):
-                why = "its worktree %s is gone (a fresh start needs it)" % wt
-        elif not sid and kind == "mistral":
-            # A fresh m- lane has no session id yet: its adapter takes '-'
-            # (restore-mistral.sh plans `vibe --continue` in the worktree).
-            sid = "-"
-            if not wt or not os.path.isdir(wt):
-                why = (
-                    "its worktree %s is gone (a resume elsewhere would start a fresh conversation)"
-                    % wt
-                )
-        elif not sid:
-            why = "its session is unknown; not guessing one"
-        elif sid_n.get(sid, 0) > 1:
-            why = "session %s is on %d records" % (sid, sid_n[sid])
-        elif sid in running:
-            why = "session %s is already running in another process" % sid
-        elif not wt or not os.path.isdir(wt):
-            why = (
-                "its worktree %s is gone (a resume elsewhere would start a fresh conversation)"
-                % wt
-            )
-        elif kind == "claude":
-            rel = os.path.join(
-                ".claude", "projects", re.sub(r"[^A-Za-z0-9]", "-", wt), sid + ".jsonl"
-            )
-            at = ""  # the user whose home holds the transcript
-            for u in [user] + ([ran] if ran and ran != user else []):
-                home = user_home(u)
-                if home and exists_as(u, os.path.join(home, rel)):
-                    at = u
-                    break
-            if not at:
-                why = "the transcript of %s is not under the project dir of %s" % (
-                    sid,
-                    wt,
-                )
-            else:
-                copy_from = at if at != user else ""
-                own = transcript_owner(os.path.join(user_home(at), rel), read_as(at))
-                if own and own != i:
-                    why = "session %s belongs to %s, not to %s" % (sid, own, i)
-        elif kind == "grok":
-            rel = os.path.join(
-                ".grok",
-                "sessions",
-                urllib.parse.quote(wt, safe=""),
+            "RESTORE\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s"
+            % (
+                i,
+                kind,
+                user or "-",
                 sid,
-                "summary.json",
+                wt,
+                r.get("tmux_session") or "-",
+                r.get("title") or "-",
+                copy_from or "-",
             )
-            home = user_home(user)
-            if not home or not exists_as(user, os.path.join(home, rel)):
-                why = "the grok session %s of %s is not under %s's ~/.grok/sessions" % (
-                    sid,
-                    wt,
-                    user,
-                )
-        if why:
-            print("REFUSE\t%s\t%s" % (i, why))
-        else:
-            print(
-                "RESTORE\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s"
-                % (
-                    i,
-                    kind,
-                    user or "-",
-                    sid,
-                    wt,
-                    r.get("tmux_session") or "-",
-                    r.get("title") or "-",
-                    copy_from or "-",
-                )
-            )
-    return 0
+        )
 
 
 def cmd_set_title(args, proc):
@@ -1298,7 +1342,7 @@ def cmd_alive(args, proc):
     return 0
 
 
-def main():
+def arg_parser():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--dir", required=True)
     ap.add_argument("--proc-root", default=os.environ.get("AI_PROC_ROOT", "/proc"))
@@ -1330,7 +1374,11 @@ def main():
     rt = sub.add_parser("retire")
     rt.add_argument("id")
     rt.add_argument("gen")
-    args = ap.parse_args()
+    return ap
+
+
+def main():
+    args = arg_parser().parse_args()
     global MAP_ROOT
     MAP_ROOT = os.path.dirname(os.path.abspath(args.dir))
     # The fleet's test guard (CLE-77923, spool_test_guard): under SPOOL_TEST=1

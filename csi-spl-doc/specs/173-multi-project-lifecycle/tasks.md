@@ -3,9 +3,12 @@
 **Feature**: `csi-spl-doc/specs/173-multi-project-lifecycle` | **Spec**: [spec.md](spec.md) | **Plan**: [plan.md](plan.md)
 **Epic**: SPL-5152 | **Issue of this plan**: SPL-7847 | **Priority**: 4 (queued 1–2 rows at a time behind bugs and refactoring)
 
-Version 0.1, 2026-12-13, by a-564 (agy). Measured on `origin/master`
-`c35d7c1f8d`. Builds on [spec-173-build-plan.md](../../doc/md/spec-173-build-plan.md)
-v0.3 (`A00`–`C07`) and prepends `T01` as the smallest owner-visible slice.
+Version 0.2, 2026-12-13, by a-564 (agy), folds R7 review `c-571@sat` W1–W3 and
+N1–N4. Measured on `origin/master` `c35d7c1f8d`. Builds on
+[spec-173-build-plan.md](../../doc/md/spec-173-build-plan.md) v0.3 (`A00`–`C07`),
+prepends `T01` as the smallest owner-visible slice, and splits `C02`
+(`T20a`/`T20b`) and `C05` (`T22a`/`T22b`) so every row stays `<= 1 day` (26
+rows total).
 Paths: `api:` = `csi-spl-api/src/go/spool-hub-api/internal/`, `orc:` =
 `csi-spl-orc/src/bash/`, `sa:` = `orc:features/spawn-agents/`, `rdb:` =
 `csi-spl-rdb/src/sql/postgres/spool-hub/`, `cnf` =
@@ -43,7 +46,7 @@ Paths: `api:` = `csi-spl-api/src/go/spool-hub-api/internal/`, `orc:` =
   - **Files**: new `wui:components/WorkspaceProjectsCard.vue`,
     `wui:pages/tenant-settings/general.vue` (async mount),
     `csi-spl-wui/i18n/locales/*.json` (19 files),
-    `csi-spl-doc/lang-review/<run>.json`, new
+    `csi-spl-wui/i18n/lang-review/<run>.json`, new
     `wui-tests/e2e/tenant-settings-projects.test.mjs` (1440 and 390 px).
   - **Test**: RED on master: `grep -in project csi-spl-wui/src/pages/tenant-settings/general.vue`
     -> 0 and e2e finds no `[data-test=workspace-projects-card]` on a 2-project
@@ -61,7 +64,8 @@ Paths: `api:` = `csi-spl-api/src/go/spool-hub-api/internal/`, `orc:` =
     msg `b4765768`, all **A**) and sections 3–4 with the drift measured in
     [plan.md](plan.md) section 3 (143 B-1..B-8 built so G9 = B-9 only;
     `do_workspace_repo_register` exists; `POST /v1/operator/deploys` accepts
-    `tenant` + `repo_slug`; `GCP_KEY_CSI_SPL` = 0 lines in workflows).
+    `tenant` + `repo_slug`; 39 workflows, 7 `workflow_call`, `GCP_KEY_CSI_SPL`
+    on 97 lines across 14 files).
   - **Files**: `csi-spl-doc/specs/173-multi-project-lifecycle/spec.md` only.
   - **Test**: RED on master: `grep -c 'b4765768' csi-spl-doc/specs/173-multi-project-lifecycle/spec.md`
     -> 0. GREEN: `>= 1`, and `do_check_dist_hygiene` exits 0.
@@ -236,7 +240,7 @@ Paths: `api:` = `csi-spl-api/src/go/spool-hub-api/internal/`, `orc:` =
     for single-project workspaces.
   - **Files**: discussion header + rail components (resolved on current tree at
     placement), `wui:utils/spool-client*.mjs`, 19 `csi-spl-wui/i18n/locales/*.json`,
-    `csi-spl-doc/lang-review/<run>.json`, unit + e2e tests (1440 and 390 px).
+    `csi-spl-wui/i18n/lang-review/<run>.json`, unit + e2e tests (1440 and 390 px).
   - **Test**: RED on master: no project selector/filter in rail; e2e asserts
     1-project workspace shows no field and 2-project filter hides other
     project's topics. GREEN: both assertions pass, `ci_home_gzip_kb` checked.
@@ -256,7 +260,7 @@ Paths: `api:` = `csi-spl-api/src/go/spool-hub-api/internal/`, `orc:` =
     no spec in its `spec_root` still files the issue. GREEN: refused when
     `spec_root` is set and missing, accepted when present or `spec_root=none`.
   - **Docs**: `csi-spl-doc/doc/md/project-gate-profile.md` (`spec_root` rule).
-  - **After**: `T14`, `T12`. **Kind**: `complex_coding`.
+  - **After**: `T12`, `T06` (no file overlap with `T14`). **Kind**: `complex_coding`.
 
 - [ ] T16 [P] Per-repo commit citation check in project pre-push hook (v0.3 `B06`, Q3 A)
   - **Does**: wires `do_spl_commit_links_check` into `sa:hooks/pre-push-project.inc.sh`
@@ -311,17 +315,29 @@ Paths: `api:` = `csi-spl-api/src/go/spool-hub-api/internal/`, `orc:` =
   - **Docs**: `csi-spl-doc/doc/md/project-gate-profile.md` (deploy section).
   - **After**: `T15`, `T16`, `T17`. **Kind**: `simple_coding`.
 
-- [ ] T20 [P] Per-repo CI runs sync via GitHub App and red-run notice (v0.3 `C02`, Q4 A)
-  - **Does**: reads workflow runs per registered repo through 143 B-6b's
-    existing GitHub App path into `repo_ci_runs` (RLS); posts once to the
-    workspace when a trunk run turns red.
-  - **Files**: new `rdb:<NNNN>_repo_ci_runs.sql`, `api:github/` (runs read),
-    `api:hub/repo_sync.go`, new `api:store/repo_ci*.go`, `api:hub/openapi.json`.
-  - **Test**: RED on master: table and sync absent; test asserts workspace B's
-    run is invisible to A and a red run never posts twice. GREEN: Postgres +
-    RLS + idempotency tests pass.
-  - **Docs**: `Docs: none (schema + API documented in openapi.json)`.
+- [ ] T20a [P] `repo_ci_runs` schema, store, and GitHub App runs reader (v0.3 `C02` part 1, Q4 A)
+  - **Does**: adds `repo_ci_runs` table (RLS, keyed by `(tenant_id, repo_slug,
+    run_id)`), Postgres + Memory store methods, and the GitHub App workflow-runs
+    read helper on top of 143 B-6b's existing installation auth.
+  - **Files**: new `rdb:<NNNN>_repo_ci_runs.sql`, `api:github/` (runs read +
+    unit test), new `api:store/repo_ci*.go` (+ Postgres + RLS tests).
+  - **Test**: RED on master: `repo_ci_runs` table and store absent; test asserts
+    workspace B's run is invisible to workspace A under RLS. GREEN: Postgres +
+    RLS + GitHub runs parser tests pass.
+  - **Docs**: `Docs: none (internal schema and store; API added in T20b)`.
   - **After**: `T18`. **Kind**: `complex_coding`.
+
+- [ ] T20b [P] Per-repo CI sync loop integration and once-only red-run notice (v0.3 `C02` part 2, Q4 A)
+  - **Does**: wires `T20a`'s runs reader into `api:hub/repo_sync.go`, exposes
+    the per-repo CI status read in `openapi.json`, and posts once to the
+    workspace when a trunk run turns red.
+  - **Files**: `api:hub/repo_sync.go`, `api:hub/repo_sync_test.go`,
+    `api:hub/openapi.json`.
+  - **Test**: RED on master: `repo_sync.go` does not sync CI runs; test asserts
+    the same red run never posts twice and workspace B's run never posts to A.
+    GREEN: idempotency, tenant isolation, and `openapi_routes_test.go` pass.
+  - **Docs**: `Docs: none (API documented in openapi.json)`.
+  - **After**: `gate: T20a`. **Kind**: `complex_coding`.
 
 - [ ] T21 [P] `do_check_deploy_lag` with `LAG_REPO` from deploy records (v0.3 `C04`)
   - **Does**: when `LAG_REPO` is set, computes deploy lag per env from the hub's
@@ -337,17 +353,28 @@ Paths: `api:` = `csi-spl-api/src/go/spool-hub-api/internal/`, `orc:` =
 
 ## Phase 7: status reports & private docs export — Order 6 (G11 + G12)
 
-- [ ] T22 [P] `fleet_lanes.project_slug`, project filters, and per-project status API (v0.3 `C05`)
-  - **Does**: adds nullable `project_slug` on `fleet_lanes` (RLS), adds project
-    filtering to lane reads, and exposes one per-project status endpoint (open
-    issues, live lanes, last release, deploy lag).
+- [ ] T22a [P] `fleet_lanes.project_slug` migration and store project filters (v0.3 `C05` part 1)
+  - **Does**: adds nullable `project_slug` on `fleet_lanes` (RLS) and adds
+    project filtering to the lane store reads and the per-project status store
+    query (open issues, live lanes, last release, deploy lag).
   - **Files**: new `rdb:<NNNN>_fleet_lanes_project.sql`, `api:store/` lane +
-    status reads, `api:hub/` reporting reads, `api:hub/openapi.json`.
-  - **Test**: RED on master: no `project_slug` on `fleet_lanes` and no status
-    endpoint; test asserts filtering by project P returns zero lanes of Q.
-    GREEN: Postgres + RLS + filter tests pass.
-  - **Docs**: `Docs: none (schema + API documented in openapi.json)`.
-  - **After**: `T20`, `T21`, `gate: T11`. **Kind**: `complex_coding`.
+    status reads and Postgres/RLS tests.
+  - **Test**: RED on master: `fleet_lanes` has no `project_slug` column; test
+    asserts filtering by project P returns zero lanes of project Q. GREEN:
+    Postgres + RLS + filter tests pass.
+  - **Docs**: `Docs: none (internal schema and store; API added in T22b)`.
+  - **After**: `T20b`, `T21`, `gate: T11`. **Kind**: `complex_coding`.
+
+- [ ] T22b [P] Per-project status HTTP route and lane project filter parameter (v0.3 `C05` part 2)
+  - **Does**: exposes `?project=` on the lane read route and adds one
+    per-project status endpoint backed by `T22a`, documented in `openapi.json`.
+  - **Files**: `api:hub/` reporting + lane handlers and tests,
+    `api:hub/openapi.json`.
+  - **Test**: RED on master: status endpoint returns 404 and `?project=` is
+    ignored; test asserts project P response excludes project Q's lanes and
+    issues. GREEN: handler + `openapi_routes_test.go` pass.
+  - **Docs**: `Docs: none (API documented in openapi.json)`.
+  - **After**: `gate: T22a`. **Kind**: `complex_coding`.
 
 - [ ] T23 [P] Private docs export mapping moved from `cnf` to hub registry (v0.3 `C07`)
   - **Does**: reads each workspace's private docs export repo from the hub
@@ -358,26 +385,26 @@ Paths: `api:` = `csi-spl-api/src/go/spool-hub-api/internal/`, `orc:` =
     `orc:run/spl-doctree-export-md.func.sh`,
     `orc:tests/doctree-export-private-repo.tst.sh` (plus migration +
     `api:store/workspace_repo_put.go` if a dedicated column is needed, never
-    touching `openapi.json` while `T22` is in flight).
+    touching `openapi.json` while `T22b` is in flight).
   - **Test**: RED on master: a workspace with no registry export row still
     exports from `cnf`. GREEN: exports only from registry row and refuses
     unregistered workspace.
   - **Docs**: `csi-spl-doc/doc/md/lane-issue-and-docs.md` (or docs export guide).
-  - **After**: `T20`, `T21`. **Kind**: `complex_coding`.
+  - **After**: `T20b`, `T21`. **Kind**: `complex_coding`.
 
 - [ ] T24 WUI per-project status view (`Reporting -> Issues` tab ready) (v0.3 `C06`)
   - **Does**: flips `issues` tab in `wui:utils/reporting-tabs.mjs` to `ready:
     true` and renders the per-project status view (open issues, live lanes,
-    last release, deploy lag) backed by `T22`; single-project workspaces see
+    last release, deploy lag) backed by `T22b`; single-project workspaces see
     the view directly without a project picker.
   - **Files**: `wui:utils/reporting-tabs.mjs`, new project status page + client,
-    19 `csi-spl-wui/i18n/locales/*.json`, `csi-spl-doc/lang-review/<run>.json`,
-    unit + e2e tests (1440 and 390 px).
+    19 `csi-spl-wui/i18n/locales/*.json`,
+    `csi-spl-wui/i18n/lang-review/<run>.json`, unit + e2e tests (1440 and 390 px).
   - **Test**: RED on master: `issues` tab has `ready: false` and no status page
     exists; e2e asserts project P view lists zero lanes of project Q. GREEN:
     renders P only, 1-project workspace shows no picker.
   - **Docs**: `csi-spl-doc/doc/help/reporting.md` + synced copy.
-  - **After**: `gate: T22`, `T14`. **Kind**: `complex_coding` (WUI, never `mistral`).
+  - **After**: `gate: T22b`, `T14`. **Kind**: `complex_coding` (WUI, never `mistral`).
 
 ## Coverage note (spec 173 gaps -> rows)
 
@@ -391,10 +418,10 @@ Paths: `api:` = `csi-spl-api/src/go/spool-hub-api/internal/`, `orc:` =
 | G4 Placement & seed | `T07`, `T09`, `T10` | `Repo:` placer + Q6 guard, non-csi-spl seed, end-to-end pilot (Q7) |
 | G5 Issue project | `T11`–`T12` | Q1 A: `issues.project_slug`, `issue_counters` stays per workspace |
 | G6 Gate profile & hook | `T06`, `T08`, `T10` | Q3 A + Q5 A defaults (`strict=1`, `branching=trunk`) |
-| G7 CI | `T18`, `T20` | Q4 A: GitHub-hosted runners + workspace's own secrets |
+| G7 CI | `T18`, `T20a`, `T20b` | Q4 A: GitHub-hosted runners + workspace's own secrets; store/runs read split from sync/notice |
 | G8 Deploy | `T19`, `T21` | Hub `POST /v1/operator/deploys` already takes `tenant` + `repo_slug`; box side only |
 | G9 Release notes & versions | — | 143 B-1..B-8 built; only 143 B-9 remains under epic SPL-2389 |
 | G10 Commit links | `T16` | Wired into `T08` project hook under Q3 A |
-| G11 Status & reports | `T22`, `T24` | Reopens 143 Q6 once `T11` lands |
+| G11 Status & reports | `T22a`, `T22b`, `T24` | Reopens 143 Q6 once `T11` lands; schema/store split from HTTP route |
 | G12 Private docs export | `T23` | Moves `docs.private_repos` out of public `cnf` |
 | G13 Agent rules split | `T17` | `any-repo` vs `csi-spl-only` enforced by `do_check_fleet_rules_drift` |

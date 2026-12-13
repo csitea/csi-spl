@@ -1,9 +1,9 @@
 # Plan 173: developing and tracking several software projects per workspace
 
-Version **0.1** (2026-12-13, by a-564 (agy), draft for the cross-vendor review).
-Spec: [spec.md](spec.md) v0.2. Tasks: [tasks.md](tasks.md). Prior build-round
-plan: [spec-173-build-plan.md](../../doc/md/spec-173-build-plan.md) v0.3
-(SPL-6816, SPL-6842, passed by grok seat `g-732`, msg `72f354bc`). Epic
+Version **0.2** (2026-12-13, by a-564 (agy), folds R7 review `c-571@sat` W1–W3
+and N1–N4). Spec: [spec.md](spec.md) v0.2. Tasks: [tasks.md](tasks.md). Prior
+build-round plan: [spec-173-build-plan.md](../../doc/md/spec-173-build-plan.md)
+v0.3 (SPL-6816, SPL-6842, passed by grok seat `g-732`, msg `72f354bc`). Epic
 SPL-5152, this plan's issue SPL-7847. Priority 4 (owner HUM-10, csitea
 `50e26cfe`, msg `b11a7c84`: "put on the pipeline to be done , with lower
 priority"). Docs only: this plan writes no product code and changes no decision
@@ -92,14 +92,14 @@ Every gap of spec 173 except G9 (covered by spec 143 B-9) is still unbuilt:
 | **Visible WUI overview** | Outside `Reporting -> Releases`, no workspace page shows registered projects | `grep -in project csi-spl-wui/src/pages/tenant-settings/general.vue` -> `0`; `git grep -l 'project_slug' origin/master -- csi-spl-wui/src` -> 0 files |
 | **G1 Registry (box half)** | No `GET /v1/operator/workspaces/{id}/repos` read; box map is still 1 row per workspace; no box-to-hub sync check | `git grep -hoE 'HandleFunc\("[A-Z]+ /v1/[^"]*repos[^"]*"' origin/master -- 'csi-spl-api/src/go/spool-hub-api/internal/hub/*.go'` -> PUT + sync only; `sa:lib/workspace-repo.inc.sh` has no `wr_row_repo` / `wr_rows`; `orc:run/workspace-repo-sync.func.sh` absent |
 | **G4 Placement & seed** | Placer ignores `Workspace:` / `Repo:` and always launches in `${SPAWN_PLACE_WORKDIR:-$APP_PATH}`; seed hardcodes `cd csi-spl-orc` / `cd csi-spl-iac` | `git grep -cE '\bwr_[a-z_]+|Workspace:|Repo:' origin/master -- csi-spl-orc/src/bash/run/spl-spawn-place.func.sh` -> 0 (`:2309,:2312`); `sa:scripts/spawn-core.inc.sh:522,529` hardcode `cd csi-spl-orc` / `cd csi-spl-iac` |
-| **G6 Gate profile & hook** | No per-repo gate profile; `pre-push-trampoline` exits 0 in any repo without `csi-spl-orc/.../hooks/pre-push` | `sa:hooks/pre-push-trampoline:27` is `exit 0`; `orc:lib/bash/funcs/spl-repo-profile.func.sh` and `sa:hooks/pre-push-project.inc.sh` absent; `check-pre-push.func.sh` has 91 `csi-spl-[a-z]+` lines |
+| **G6 Gate profile & hook** | No per-repo gate profile; `pre-push-trampoline` exits 0 in any repo without `csi-spl-orc/.../hooks/pre-push` | `sa:hooks/pre-push-trampoline:27` is `exit 0`; `csi-spl-orc/lib/bash/funcs/spl-repo-profile.func.sh` and `sa:hooks/pre-push-project.inc.sh` absent; `check-pre-push.func.sh` has 91 `csi-spl-[a-z]+` lines |
 | **G5 Issue project** | No `project_slug` column on `issues`; no `ISSUE_PROJECT` on `do_spl_issue_create` | `git grep -c 'project_slug' origin/master -- 'csi-spl-rdb/src/sql/postgres/spool-hub/*issue*' 'csi-spl-api/src/go/spool-hub-api/internal/store/issues*.go'` -> 0 |
 | **G2 Discussion project** | No `topic_projects` table, route, or WUI rail project field/filter | `ls csi-spl-rdb/src/sql/postgres/spool-hub/*topic_project*` -> absent |
 | **G3 Spec root** | `spl-issue-create.func.sh:71` and `lane-issue.inc.sh:202` bypass spec checks on any box-map row instead of reading a per-repo spec root | `git grep -hE 'csi-spl-doc/specs' origin/master -- csi-spl-orc/src | wc -l` -> 275 lines in 84 files |
 | **G10 Commit citation** | Commit-issue citation check runs only on `csi-spl` (`cnf:832-833` `commit_issue_tenant: t1`, `commit_issue_prefix: SPL`), not per project repo | `sa:hooks/pre-push-project.inc.sh` absent |
 | **G13 Fleet rules split** | The 10 rule files in `orc:features/spool-install/assets/claude/claude-md/` do not declare `any-repo` vs `csi-spl-only` scope | `ls csi-spl-orc/src/bash/features/spool-install/assets/claude/claude-md/ | wc -l` -> 10, none carry a repo-scope marker |
 | **G7 Project CI** | No reusable project CI templates or scaffold; no per-repo CI runs table/sync | `orc:run/project-ci-scaffold.func.sh` and `rdb:*repo_ci*` absent; 37 of 39 workflows name `csi-spl` |
-| **G8 Project deploy (box)** | `do_spl_deploy_record` takes no workspace/repo and restricts component to `hub\|wui`; `do_check_deploy_lag` reads workflow 30 paths on `$APP_PATH` | `git grep -ciE 'tenant\|workspace\|repo' origin/master -- csi-spl-orc/src/bash/run/spl-deploy-record.func.sh` -> 0; `orc:run/check-deploy-lag.func.sh:85,107` |
+| **G8 Project deploy (box)** | `do_spl_deploy_record` takes no workspace/repo and restricts component to `hub\|wui`; `do_check_deploy_lag` reads workflow 30 paths on `$APP_PATH` | `git grep -niE 'tenant\|workspace' c35d7c1f8d -- csi-spl-orc/src/bash/run/spl-deploy-record.func.sh` -> 0 lines; `DEPLOY_COMPONENT` restricted to `hub\|wui` at `:23,:41`; `orc:run/check-deploy-lag.func.sh:85,107` |
 | **G11 Status & reports** | `fleet_lanes` has no `project_slug`; `Reporting -> Issues` / `Lanes` tabs are `ready: false` | `wui:utils/reporting-tabs.mjs:39,42` `ready: false`; `rdb:*fleet_lanes_project*` absent |
 | **G12 Private docs export** | `docs.private_repos` still lives in public `cnf:1069` instead of the hub registry | `git grep -n 'private_repos' origin/master -- csi-spl-cnf/csi-spl/all.env.yaml` -> `:1069` |
 
@@ -116,12 +116,15 @@ None of these changes a spec decision; `origin/master` moved 3,615 commits past
 2. **Section 3 & G1 ("`do_workspace_repo_register` -> nothing; G1 to be built
    with B-6")**: false. `orc:run/workspace-repo-register.func.sh` (`e9a833b1ab`,
    SPL-5801) is built without the box-map bridge. G1 is its own rows (`T03`–`T05`).
-3. **G1 ("`project_slug` -> 3 files")**: now **22** files (11 api, 1 rdb, 0 wui,
-   10 orc: 2 `workspace-repo-register`, 8 Claude transcript slug helpers).
+3. **G1 ("`project_slug` -> 3 files")**: over spec 173's exact four paths
+   (`git grep -l project_slug c35d7c1f8d -- csi-spl-rdb csi-spl-api/src csi-spl-wui/src csi-spl-orc/src`)
+   now **22** files (11 api, 1 rdb, 0 wui, 10 `csi-spl-orc/src`: 2
+   `workspace-repo-register`, 8 Claude transcript slug helpers; the whole
+   `csi-spl-orc` tree adds 1 more in `lib/`).
 4. **G7 ("38 workflows, 2 `workflow_call`, `GCP_KEY_CSI_SPL` on 83 lines")**:
    now **39** workflows (37 name `csi-spl`), **7** use `workflow_call` (10, 15,
-   16, 22, 25, 26, 64), and `GCP_KEY_CSI_SPL` is on **0** lines (migrated off
-   static keys; workflows remain csi-spl-specific).
+   16, 22, 25, 26, 64), and `git grep -n GCP_KEY_CSI_SPL c35d7c1f8d -- .github/workflows | wc -l`
+   -> **97** lines across 14 files (up from 83; workflows remain csi-spl-specific).
 5. **G8 ("the writer is not ready" — ambiguous about hub vs orc)**: the hub
    route `POST /v1/operator/deploys` (`api:hub/operator_deploys.go:46-47,98`)
    already accepts `tenant` and `repo_slug`; only the box wrapper
@@ -165,12 +168,14 @@ None of these changes a spec decision; `origin/master` moved 3,615 commits past
      (`T08`) still runs `csi-spl`'s own `hooks/pre-push` unchanged whenever that
      path exists; a brief without `Repo:` still places in `$APP_PATH` (`T07`).
 
-## 5. Summary of rows (24 small rows, prio 4 trickle)
+## 5. Summary of rows (26 small rows, prio 4 trickle)
 
 Full per-row specification (files, RED/GREEN test, docs line, dependencies,
 task kind, migration gates) is in [tasks.md](tasks.md). This plan preserves all
-23 rows of `spec-173-build-plan.md` v0.3 (`A00`–`C07`) and adds **T01** at the
-front so the very first row is a small, zero-backend, owner-visible WUI slice:
+23 rows of `spec-173-build-plan.md` v0.3 (`A00`–`C07`), adds **T01** at the
+front so the very first row is a small, zero-backend, owner-visible WUI slice,
+and splits `C02` (`T20a`/`T20b`) and `C05` (`T22a`/`T22b`) into store/migration
+and route/notice rows so every row stays `<= 1 day`:
 
 | phase | rows | maps to v0.3 | what it delivers |
 |---|---|---|---|
@@ -179,8 +184,8 @@ front so the very first row is a small, zero-backend, owner-visible WUI slice:
 | 3. Placement, hook, seed, pilot (Order 2, G4+G6) | `T06`–`T10` | `A04`–`A08` | Gate profile, `Repo:` placer, trampoline fallback hook, non-csi-spl seed, end-to-end pilot |
 | 4. Issues & discussions (Order 3, G5+G2) | `T11`–`T14` | `B01`–`B04` | `issues.project_slug`, `ISSUE_PROJECT`, `topic_projects`, WUI discussion project field/filter |
 | 5. Spec root, citations, rules (Order 4, G3+G10+G13) | `T15`–`T17` | `B05`–`B07` | Per-repo spec root, per-repo commit citation hook, fleet rules split |
-| 6. CI & deploy (Order 5, G7+G8) | `T18`–`T21` | `C01`–`C04` | Project CI templates + scaffold, GitHub App CI run sync, `do_spl_deploy_record` workspace/repo, `do_check_deploy_lag --repo` |
-| 7. Reports & docs export (Order 6, G11+G12) | `T22`–`T24` | `C05`–`C07` | `fleet_lanes.project_slug` + status API, private docs export from registry, WUI per-project status view |
+| 6. CI & deploy (Order 5, G7+G8) | `T18`, `T19`, `T20a`, `T20b`, `T21` | `C01`, `C03`, `C02` (split), `C04` | Project CI templates + scaffold, `do_spl_deploy_record` workspace/repo, `repo_ci_runs` store + GitHub runs read, sync + red-run notice, `do_check_deploy_lag --repo` |
+| 7. Reports & docs export (Order 6, G11+G12) | `T22a`, `T22b`, `T23`, `T24` | `C05` (split), `C07`, `C06` | `fleet_lanes.project_slug` + store filters, per-project status API, private docs export from registry, WUI per-project status view |
 
 **Migration gate**: any row reading a column/table added by an earlier row's
 migration (`gate: Txx` in [tasks.md](tasks.md)) is placed only after
@@ -216,9 +221,10 @@ poll `ec2e9447`, msg `b4765768`). Three small execution choices remain:
 
 ## 7. Review and landing
 
-- **Cross-vendor review**: written by `a-564` (agy), so a `claude` or `grok`
-  seat reviews `plan.md` and `tasks.md` (re-verifying the `c35d7c1f8d`
-  measurements, row disjointness, and red controls).
+- **Cross-vendor review**: written by `a-564` (agy); reviewed by `c-571@sat`
+  (claude). v0.1 (`508e034064`) failed on W1 (`GCP_KEY_CSI_SPL` count), W2
+  (lang-review path), W3 (T20/T22 split) and nits N1–N4 (msg `927a51fe`); v0.2
+  folds all of them for re-review.
 - **Landing**: docs only, on the dispatch holder's (`c-003@sat`) GO and
   `c-001@sat`'s SLOT, as `docs(doc, SPL-7847): ...` with a `Closes: SPL-7847`
   trailer and its release note. Each row of [tasks.md](tasks.md) is filed as

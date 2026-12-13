@@ -241,6 +241,11 @@ export function useDocTree() {
       call<{ rev: number }>('DELETE', `/${enc(doc)}/items/${enc(item)}?rev=${rev}`),
     edit: (doc: string, item: string, field: DocField, value: string, rev: number) =>
       call<{ item_rev: number }>('PATCH', `/${enc(doc)}/items/${enc(item)}`, { field, value, rev }),
+    /** the document's workspace tags (spec 196 section 9), sorted */
+    tags: (doc: string) => call<{ tags: string[] }>('GET', `/${enc(doc)}/tags`).then((r) => r.tags),
+    /** add one tag (typed freely: the hub makes it a slug); answers the tags after it */
+    addTag: (doc: string, tag: string) => call<{ tags: string[], added: string }>('POST', `/${enc(doc)}/tags`, { tag }),
+    removeTag: (doc: string, slug: string) => call<{ tags: string[], removed: string }>('DELETE', `/${enc(doc)}/tags/${enc(slug)}`),
     /** Qto's search on Enter: the items of every document (doc '' ) or one, best first */
     search: (q: string, doc = '') => call<{ hits: DocHit[] }>('GET', `/search?q=${enc(q.trim())}${doc ? '&doc=' + enc(doc) : ''}`).then((r) => r.hits),
     /** test hook (mock only): another writer's raw call, behind the page's back */

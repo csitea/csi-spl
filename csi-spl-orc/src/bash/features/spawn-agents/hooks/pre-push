@@ -155,6 +155,31 @@ if [ -r "$_pp_oo" ]; then
   fi
 fi
 
+# The land queue (spec 206 F3 R09, SPL-7859) -- before every override
+# branch: SPL_PREPUSH_OVERRIDE=1 never skips it. A refs/land-queue/* push is
+# let through only when spl_land_queue_hook (the pushing tree's
+# spl-land-queue.func.sh, sourced) passes it: a new NNNNNN entry whose GO
+# (from the lease holder, to its lane, for its sha), PASS row and unlanded sha
+# check out, or a new NNNNNN-done release; a moved entry is refused. A tree
+# without that file cannot vouch for an entry: refused, never let through.
+_pp_lq=0
+if grep -qE '^[^ ]+ [^ ]+ refs/land-queue/' <<<"$_pp_refs"; then
+  _pp_lqf="$(git rev-parse --show-toplevel 2>/dev/null)/csi-spl-orc/src/bash/run/spl-land-queue.func.sh"
+  _pp_lqmsg="land-queue: REFUSED: this tree has no spl-land-queue.func.sh to check the entry"
+  if [ -r "$_pp_lqf" ]; then
+    # shellcheck source=/dev/null
+    . "$_pp_lqf"
+    _pp_lqmsg="$(spl_land_queue_hook "$(git rev-parse --show-toplevel 2>/dev/null)" "${1:-origin}" <<<"$_pp_refs" 2>&1)" && _pp_lq=1
+  fi
+  if [ "$_pp_lq" != 1 ]; then
+    _pp_logline "REFUSE $PWD remote=$_pp_remote override=$_pp_override -- $(grep -m1 REFUSED <<<"$_pp_lqmsg")"
+    printf '%s\n' "$_pp_lqmsg" >&2
+    echo "pre-push: REFUSED -- a land queue entry is enqueued only for a GO'd, unlanded sha (spec 206 F3); SPL_PREPUSH_OVERRIDE=1 does not skip this." >&2
+    exit 1
+  fi
+  _pp_logline "LAND-QUEUE $PWD remote=$_pp_remote -- $(paste -sd ';' - <<<"$_pp_lqmsg" | cut -c1-400)"
+fi
+
 # A lane's hand push to master (SPL-2211) -- after the two guards above, before
 # the gate, override included: a foreground `git push` ran the gate for 15+ min
 # and tripped the watchdog's cap (n=3, 2026-10-16). A lane lands only through
@@ -299,11 +324,15 @@ fi
 # SPL-5515), is skipped the same way: an empty-tree commit, no file to gate.
 # So is a land slot claim or release, refs/land-slot/NNNNNN[-done]
 # (do_spl_land_slot, SPL-7602), and its delete when old pairs are pruned.
+# A land queue entry or release, refs/land-queue/NNNNNN[-done], is skipped
+# only once spl_land_queue_hook passed it above (_pp_lq=1, SPL-7859).
 _pp_wip=0
 if [ "$_pp_read_rc" != 0 ] || [ -n "$_pp_refs" ]; then _pp_wip=2; fi
 while read -r _pp_lref _ _pp_rref _; do
   [ -n "${_pp_lref:-}" ] || continue
-  case "${_pp_rref:-}" in refs/heads/wip/?*|refs/rdb-claims/[0-9][0-9][0-9][0-9]|refs/land-slot/[0-9][0-9][0-9][0-9][0-9][0-9]|refs/land-slot/[0-9][0-9][0-9][0-9][0-9][0-9]-done) _pp_wip=1 ;; *) _pp_wip=2; break ;; esac
+  case "${_pp_rref:-}" in refs/heads/wip/?*|refs/rdb-claims/[0-9][0-9][0-9][0-9]|refs/land-slot/[0-9][0-9][0-9][0-9][0-9][0-9]|refs/land-slot/[0-9][0-9][0-9][0-9][0-9][0-9]-done) _pp_wip=1 ;;
+    refs/land-queue/*) if [ "$_pp_lq" = 1 ]; then _pp_wip=1; else _pp_wip=2; break; fi ;;
+    *) _pp_wip=2; break ;; esac
 done <<<"$_pp_refs"
 if [ "$_pp_wip" = 0 ]; then
   _pp_logline "SKIP-NOREFS $PWD HEAD=$head remote=$_pp_remote -- no ref line on stdin, git sends nothing"
@@ -311,7 +340,7 @@ if [ "$_pp_wip" = 0 ]; then
   exit 0
 fi
 if [ "$_pp_wip" = 1 ]; then
-  _pp_logline "SKIP-WIP $PWD HEAD=$head remote=$_pp_remote -- every ref is refs/heads/wip/*, refs/rdb-claims/NNNN or refs/land-slot/NNNNNN[-done]"
+  _pp_logline "SKIP-WIP $PWD HEAD=$head remote=$_pp_remote -- every ref is refs/heads/wip/*, refs/rdb-claims/NNNN, refs/land-slot/NNNNNN[-done] or a checked refs/land-queue/*"
   echo "pre-push: every ref is refs/heads/wip/*, refs/rdb-claims/NNNN or refs/land-slot/NNNNNN[-done] -- the deploy-gate is skipped (spec 102 5.4)" >&2
   exit 0
 fi

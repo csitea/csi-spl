@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: the land queue (spec 206 F3 row R09, SPL-7859): do_spl_land_queue
+# and the pre-push hook's land-queue check, on a temp bare origin, a fake
+# spool (the lease, the holder's outbox, dispatch/automation.log) and the REAL
+# hook (each clone's tree links csi-spl-orc to this one, so the hook sources
+# this tree's spl-land-queue.func.sh).
+#   1. a GO'd lane: GO <sha> from the holder to it + its PASS row, sha not on
+#      master -> check OK, enqueue a dry run unless DRY_RUN=0, then entry
+#      000001 (through the real hook); a second enqueue of it is a no-op
+#   2. RED: no GO -> refused, by the action and by a hand push of the ref:
+#      2a a WAIT row only (rc 10, no GO sent); 2b an owner-go hold (rc 4, no
+#      GO, no PASS row); 2c a GO but no PASS row; 2d a GO from another seat;
+#      2e a GO to another lane; 2f a GO for another sha; 2g no live lease
+#      holder; 2h the holder on another machine
+#   3. RED: an already-landed docs-only sha with its docs-only GO, its
+#      POSTLAND row and its post-land PASS row -> refused (d), by the action
+#      and by a hand push
+#   4. RED: two enqueues race to one number: lane B's first claim push loses
+#      000002 to lane C (its hook lets C in first) -> B takes 000003
+#   5. RED: a moved ref (a forced push over 000001) -> refused by the hook;
+#      a malformed entry (not empty-tree) and a misnamed ref -> refused
+#   6. show lists the queued entries; release is a dry run unless DRY_RUN=0,
+#      writes 000001-done through the hook, show drops it; a hand delete of
+#      an entry passes (it lands nothing)
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+source "$TEST_DIR/test-lib.inc.sh"
+fails=0
+unset AGENT_ID LAND_QUEUE_CMD LAND_QUEUE_GO LAND_QUEUE_SHA LAND_QUEUE_LANE LAND_QUEUE_SEQ LAND_QUEUE_REMOTE \
+  LEASE_MACHINE LEASE_STALE SPL_PREPUSH_OVERRIDE SPL_PREPUSH_TIER
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_COMMON_DIR GIT_PREFIX 2>/dev/null || true
+export IN_ORC_RUN="spl-land-queue spl-land-slot spl-dispatch-lease"
+HOOKS="$PROJ_ROOT/src/bash/features/spawn-agents/hooks"
+SR="$T/spool" BX=tb
+export SPOOL_ROOT="$SR" SPOOL_BOX_TAG="$BX" SPL_PREPUSH_LOG_DIR="$T/pplog"
+mkdir -p "$SR/dispatch" "$SR/c-003/outbox"
+: >"$SR/dispatch/automation.log"
+lease() { printf '%s %s\n' "$1" "$(($(date +%s) - ${2:-0}))" >"$SR/dispatch/lease"; }
+lease c-003
+
+B="$T/origin.git"
+G=(-c user.name=lane -c user.email=lane@example.com -c init.defaultBranch=master -c advice.detachedHead=false)
+git "${G[@]}" init -q --bare "$B"
+git "${G[@]}" clone -q "$B" "$T/seed" 2>/dev/null
+echo base >"$T/seed/base.txt"; git -C "$T/seed" add base.txt; git -C "$T/seed" "${G[@]}" commit -qm base
+echo doc >"$T/seed/doc.md"; git -C "$T/seed" add doc.md; git -C "$T/seed" "${G[@]}" commit -qm "docs(doc, SPL-1): landed docs-only"
+git -C "$T/seed" push -q origin HEAD:master
+DOCS="$(git -C "$T/seed" rev-parse HEAD)"
+# A lane clone: the real hook, the tree's csi-spl-orc a link to this one
+clone() {
+  git "${G[@]}" clone -q "$B" "$T/$1" 2>/dev/null
+  git -C "$T/$1" config user.name lane; git -C "$T/$1" config user.email lane@example.com
+  git -C "$T/$1" config core.hooksPath "${2:-$HOOKS}"
+  ln -s "$PROJ_ROOT" "$T/$1/csi-spl-orc"; echo csi-spl-orc >>"$T/$1/.git/info/exclude"
+  echo "$1" >"$T/$1/$1.txt"; git -C "$T/$1" add "$1.txt"; git -C "$T/$1" commit -qm "feat(x, SPL-1): $1"
+  git -C "$T/$1" rev-parse HEAD
+}
+A="$(clone lane-a)"; Bs="$(clone lane-b)"; C="$(clone lane-c)"
+uuid() { printf '%08x-0000-4000-8000-%012x\n' "$1" "$1"; }
+# go <n> <from> <to> <body>: a message in the holder's outbox; prints its id
+go() {
+  local id; id="$(uuid "$1")"
+  printf '{"body":"%s","files":[],"from":"%s","kind":"task","msg_id":"%s","task_id":"dispatch-x","to":"%s","ts":"2026-12-13T07:07:06Z","v":1}' \
+    "$4" "$2" "$id" "$3" >"$SR/c-003/outbox/20261213T070706Z--$2--go-${id:0:8}.json"
+  echo "$id"
+}
+passrow() { echo "PASS 2026-12-13T07:07:08Z $(uuid 9$1) dispatch-x $2 g-525 $3" >>"$SR/dispatch/automation.log"; }
+q() {  # <clone> [VAR=value]... -> the action's output, rc in $T/rc
+  local wt="$T/$1"; shift
+  SNIPPET='cd "$WT" && do_spl_land_queue' in_orc WT="$wt" SPOOL_ROOT="$SR" SPOOL_BOX_TAG="$BX" \
+    SPL_PREPUSH_LOG_DIR="$T/pplog" "$@" 2>&1
+}
+has() { grep -qF -- "$2" <<<"$3" && pass "$1" || { fail "$1"; printf '%s\n' "$3" | sed 's/^/    | /' | tail -n 12; }; }
+lacks() { grep -qF -- "$2" <<<"$3" && { fail "$1"; printf '%s\n' "$3" | sed 's/^/    | /' | tail -n 12; } || pass "$1"; }
+remote_has() { [[ -n "$(git -C "$T/seed" ls-remote "$B" "$1")" ]]; }
+# entry <clone> <seq> <lane> <sha> <go> [title]: a hand-made entry commit
+entry() {
+  git -C "$T/$1" -c user.name=x -c user.email=x@x commit-tree "$(git -C "$T/$1" mktree </dev/null)" \
+    -m "${6:-land-queue $2}" -m "lane: $3
+sha: $4
+go: $5
+at: 1"
+}
+handpush() { git -C "$T/$1" push -q origin "$2" 2>&1; }  # <clone> <refspec>
+own() { SNIPPET="_spl_land_slot_owner $1@$BX" in_orc 2>/dev/null; }
+
+# 1. a GO'd lane
+GA="$(go 1 c-003 c-101 "GO $A")"; passrow 1 c-101 "$A"
+out="$(q lane-a LAND_QUEUE_CMD=check LAND_QUEUE_GO="$GA" AGENT_ID=c-101)"
+has "1. check: GO + PASS row + unlanded -> OK" "OK LAND-QUEUE: GO $GA from c-003 to c-101" "$out"
+out="$(q lane-a LAND_QUEUE_CMD=enqueue LAND_QUEUE_GO="$GA" AGENT_ID=c-101)"
+has "1. enqueue is a dry run unless DRY_RUN=0" "DRY_RUN would enqueue" "$out"
+remote_has refs/land-queue/000001 && fail "1. the dry run pushed an entry" || pass "1. the dry run pushed nothing"
+out="$(q lane-a LAND_QUEUE_CMD=enqueue LAND_QUEUE_GO="$GA" AGENT_ID=c-101 DRY_RUN=0)"
+has "1. enqueue -> entry 000001" "as land queue entry 000001" "$out"
+remote_has refs/land-queue/000001 && pass "1. 000001 is on the origin (through the real hook)" || fail "1. 000001 is not on the origin"
+grep -q "LAND-QUEUE .*land-queue: refs/land-queue/000001: GO $GA" "$T/pplog/pre-push.log" && pass "1. the hook checked the entry" || fail "1. no LAND-QUEUE line in the hook log"
+e1="$(git -C "$T/seed" fetch -q origin 'refs/land-queue/*:refs/land-queue/*' && git -C "$T/seed" log -1 --format=%B refs/land-queue/000001)"
+has "1. the entry names the lane with a hashed box" "lane: $(own c-101)" "$e1"
+has "1. the entry names the sha and the GO" "sha: $A
+go: $GA" "$e1"
+lacks "1. the entry names no box literal" "@$BX" "$e1"
+out="$(q lane-a LAND_QUEUE_CMD=enqueue LAND_QUEUE_GO="$GA" AGENT_ID=c-101 DRY_RUN=0)"
+has "1. a second enqueue of the same sha is a no-op" "is queued already as 000001" "$out"
+
+# 2. RED: no GO
+refused() {  # <label> <expected reason> <go> [sha]: the action on lane-b, then a hand push of the same entry
+  local label="$1" why="$2" g="$3" sh="${4:-$Bs}"
+  out="$(q lane-b LAND_QUEUE_CMD=enqueue DRY_RUN=0 AGENT_ID=c-102 LAND_QUEUE_GO="$g" LAND_QUEUE_SHA="$sh")"
+  has "$label: the action refuses" "REFUSED LAND-QUEUE: $why" "$out"
+  out="$(handpush lane-b "$(entry lane-b 000009 "$(own c-102)" "$sh" "$g"):refs/land-queue/000009")"
+  has "$label: the hook refuses a hand push" "land-queue: REFUSED refs/land-queue/000009: $why" "$out"
+  remote_has refs/land-queue/000009 && fail "$label: 000009 reached the origin" || pass "$label: nothing reached the origin"
+}
+echo "WAIT 2026-12-13T07:07:08Z $(uuid 902) dispatch-x c-102 g-525 $Bs some-seat" >>"$SR/dispatch/automation.log"
+refused "2a. a WAIT row only" "(a) no message $(uuid 2) in the outbox" "$(uuid 2)"
+echo "2026-12-13T07:07:08Z review-go $(uuid 903) action=refused rc=4 task=dispatch-x holder=c-003 note_rc=0 why=owner-go" >>"$SR/dispatch/automation.log"
+refused "2b. an owner-go hold" "(a) no message $(uuid 3) in the outbox" "$(uuid 3)"
+G4="$(go 4 c-003 c-102 "GO $Bs")"
+refused "2c. a GO but no PASS row" "(b) automation.log has no PASS row for c-102" "$G4"
+passrow 2 c-102 "$Bs"
+G5="$(go 5 c-555 c-102 "GO $Bs")"
+refused "2d. a GO from another seat" "(a) message $G5 is from c-555, not the lease holder c-003" "$G5"
+G6="$(go 6 c-003 c-777 "GO $Bs")"
+refused "2e. a GO to another lane" "(a) message $G6 is to c-777@$BX, not the lane c-102" "$G6"
+G7="$(go 7 c-003 c-102 "GO $A")"
+refused "2f. a GO for another sha" "(c) GO $G7 is for ${A:0:12}, not the entry's ${Bs:0:12}" "$G7"
+lease c-003 999
+refused "2g. a stale lease" "(a) no live dispatch lease holder" "$G4"
+lease c-003@far-box
+refused "2h. the holder on another machine" "(a) the dispatch lease is held by c-003@far-box on another machine" "$G4"
+lease c-003
+G8="$(go 8 c-003 c-102@$BX "GO $Bs (the reviewed sha $Bs)")"
+out="$(q lane-b LAND_QUEUE_CMD=check AGENT_ID=c-102 LAND_QUEUE_GO="$G8")"
+has "2. control: the same lane with its GO (to <id>@<box>) and PASS row -> OK" "OK LAND-QUEUE: GO $G8" "$out"
+
+# 3. RED: a landed docs-only sha
+GD="$(go 10 c-003 c-102 "GO $DOCS")"
+echo "POSTLAND 2026-12-13T07:07:08Z $(uuid 910) dispatch-x c-102 $DOCS due=2026-12-13T08:07:08Z n=1" >>"$SR/dispatch/automation.log"
+passrow 10 c-102 "$DOCS"
+refused "3. a landed docs-only sha" "(d) ${DOCS:0:12} is on origin/master already" "$GD" "$DOCS"
+
+# 4. RED: two enqueues race to one number. Lane B's hook first lets lane C's
+# entry 000002 in (a valid one, pushed with no hook), then runs the real hook.
+GC="$(go 11 c-003 c-103 "GO $C")"; passrow 11 c-103 "$C"
+EC="$(entry lane-c 000002 "$(own c-103)" "$C" "$GC")"
+mkdir -p "$T/racehooks"
+cat >"$T/racehooks/pre-push" <<EOF
+#!/bin/bash
+if [ ! -e "$T/raced" ]; then : >"$T/raced"; git -C "$T/lane-c" -c core.hooksPath=/dev/null push -q origin "$EC:refs/land-queue/000002"; fi
+exec bash "$HOOKS/pre-push" "\$@"
+EOF
+chmod +x "$T/racehooks/pre-push"
+git -C "$T/lane-b" config core.hooksPath "$T/racehooks"
+out="$(q lane-b LAND_QUEUE_CMD=enqueue DRY_RUN=0 AGENT_ID=c-102 LAND_QUEUE_GO="$G8")"
+git -C "$T/lane-b" config core.hooksPath "$HOOKS"
+has "4. the lane that lost the race takes the next number" "as land queue entry 000003" "$out"
+[[ "$(git -C "$T/seed" ls-remote "$B" refs/land-queue/000002 | cut -f1)" == "$EC" ]] && pass "4. 000002 stays lane C's" || fail "4. 000002 is not lane C's entry"
+git -C "$T/seed" fetch -q --prune origin '+refs/land-queue/*:refs/land-queue/*'
+has "4. 000003 is lane B's" "lane: $(own c-102)" "$(git -C "$T/seed" log -1 --format=%B refs/land-queue/000003)"
+
+# 5. RED: a moved ref, a malformed entry, a misnamed ref
+EM="$(entry lane-a 000001 "$(own c-101)" "$A" "$GA")"
+out="$(handpush lane-a "+$EM:refs/land-queue/000001")"
+has "5. a forced push over 000001 -> refused" "land-queue: REFUSED refs/land-queue/000001: refs/land-queue/000001 exists on origin" "$out"
+[[ "$(git -C "$T/seed" ls-remote "$B" refs/land-queue/000001 | cut -f1)" != "$EM" ]] && pass "5. 000001 did not move" || fail "5. 000001 moved"
+out="$(handpush lane-a "$A:refs/land-queue/000020")"
+has "5. a non-empty-tree entry -> refused" "REFUSED refs/land-queue/000020: not an empty-tree, parentless 'land-queue 000020' commit" "$out"
+out="$(handpush lane-a "$EM:refs/land-queue/x1")"
+has "5. a misnamed ref -> refused" "REFUSED refs/land-queue/x1: refs/land-queue/x1 is not refs/land-queue/NNNNNN[-done]" "$out"
+out="$(SPL_PREPUSH_OVERRIDE=1 handpush lane-b "$(entry lane-b 000021 "$(own c-102)" "$Bs" "$(uuid 2)"):refs/land-queue/000021")"
+has "5. SPL_PREPUSH_OVERRIDE=1 does not skip the check" "REFUSED refs/land-queue/000021" "$out"
+
+# 6. show, release, delete
+out="$(q lane-a)"
+has "6. show lists 000001" "land queue 000001 queued c-101@$BX ${A:0:12} go ${GA:0:8}" "$out"
+has "6. show lists 000003" "land queue 000003 queued c-102@$BX ${Bs:0:12}" "$out"
+out="$(q lane-a LAND_QUEUE_CMD=release LAND_QUEUE_SEQ=000001)"
+has "6. release is a dry run unless DRY_RUN=0" "DRY_RUN would release land queue entry 000001" "$out"
+out="$(q lane-a LAND_QUEUE_CMD=release LAND_QUEUE_SEQ=000001 DRY_RUN=0)"
+has "6. release writes 000001-done" "OK released land queue entry 000001 (hand)" "$out"
+remote_has refs/land-queue/000001-done && pass "6. 000001-done is on the origin (through the real hook)" || fail "6. no 000001-done on the origin"
+lacks "6. show drops a released entry" "land queue 000001" "$(q lane-a)"
+out="$(handpush lane-a ":refs/land-queue/000003")"; rc=$?
+[[ "$rc" == 0 ]] && ! remote_has refs/land-queue/000003 && pass "6. a hand delete of an entry passes" || fail "6. the delete was refused: $out"
+
+echo "spl-land-queue: $fails failure(s)"
+[[ "$fails" == 0 ]]

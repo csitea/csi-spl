@@ -79,12 +79,12 @@ for d in "${pdirs[@]}"; do
   fi
   NOTS_PATH+="${NOTS_PATH:+:}$d"
 done
-mesh() { # <SNIPPET> [VAR=v]... ; WITH_TS=0 hides the client
+mesh() { # <SNIPPET> [VAR=v]... ; WITH_TS=0 hides the client; a caller's AGENT_ID is cleared
   local sn="$1"; shift
   : >"$T/calls.log"
   local p="$T/stub:$PATH"; [[ "${WITH_TS:-1}" == 1 ]] && p="$T/ts:$p" || p="$T/stub:$NOTS_PATH"
   SNIPPET="$sn" in_orc PATH="$p" MESH_CHECKOUT="$CO" MESH_ENV=prd MESH_OS_RELEASE="$T/os-debian" MESH_HOSTNAME=lap-x \
-    MESH_ROOT_RUN="$T/rootrun" MESH_NO_SUDO=1 TS_STATUS="$T/st.json" TS_UP_OUT="$T/up.out" IP_GET="$T/rget" IP_SHOW="$T/rshow" "$@" >"$T/o" 2>&1
+    AGENT_ID= MESH_ROOT_RUN="$T/rootrun" MESH_NO_SUDO=1 TS_STATUS="$T/st.json" TS_UP_OUT="$T/up.out" IP_GET="$T/rget" IP_SHOW="$T/rshow" "$@" >"$T/o" 2>&1
 }
 
 # P1 -- the real cnf of this checkout

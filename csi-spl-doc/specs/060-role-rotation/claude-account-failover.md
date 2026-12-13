@@ -169,6 +169,28 @@ any answer but ok puts every file back from its `.bak` and exits 1.
 `CRED_VENDOR=claude CRED_SLOT=2` of it with no box, which runs the sync of
 this section unchanged. Test: `csi-spl-orc/src/bash/tests/spl-agent-cred-sync.tst.sh`.
 
+**The box-to-box login sync is provisioned from cnf: `do_spl_box_login_provision`**
+(SPL-7869, owner HUM-10 t1 f1aa35af: "replicate the <home box> auth to the sat",
+"all its source code and the configs should be as usually in the csi-spl
+project , and there should be a script to provision it"). The copy itself
+is the every-minute login check (`do_spl_agent_login_check`, section 4.3
+rule 5): the ONE refresher names its peers in box.env `SPOOL_LOGIN_PEERS`
+and pushes the agent user's claude login to them. No extra cron row runs
+it. `cd csi-spl-orc && ./run -a do_spl_box_login_provision` (dry run unless
+`DRY_RUN=0`) writes that box's keys from cnf, idempotently, then runs
+`do_install_box_crons`: `SPOOL_AGENT_USER` from
+`env.steps.060-gcp-vm-satellite.box_agent_user` (the fleet's agent user,
+never the running user), `BOX_CRONS_ROLES` plus `BOX_PROV_ROLES_ADD` (a
+role is only added), and, only on the box whose roles name
+`env.box.login_check.refresher_role` (all.env.yaml, `home`),
+`SPOOL_LOGIN_PEERS` = `env.box.login_check.peers` (prd.env.yaml, estate
+data) less the box itself. Box tags and the user name live in cnf and
+box.env, never in code. A changed box.env is backed up
+(`.bak-login-prov-<UTC>`) and rewritten in place. Test:
+`csi-spl-orc/src/bash/tests/spl-box-login-provision.tst.sh`. The Auth
+Replicator (SPL-7854) replaces it for a third box and both ways; remove
+these keys and the action when it runs on the boxes.
+
 **An owner's go replaces a main login's account: `CRED_REPLACE_ACCOUNT`**
 (SPL-7116, owner HUM-10 t1 f6cd98ad msg 4b6e759e: one box's main claude
 login replaced with another box's account). With `CRED_REPLACE_ACCOUNT=<owner msg id>` (a
@@ -298,5 +320,6 @@ What the build changed from the design:
 | 0.4 | 2026-11-25 | section 4.3: `do_spl_agent_cred_sync`, the box-to-box login copy of any vendor; the login2 sync is its wrapper (SPL-6487) |
 | 0.5 | 2026-11-25 | section 4.3: R7 a-546 W1-W2: unreadable expiry, unreadable target and an unknown main label refused |
 | 0.6 | 2026-12-03 | section 4.3: `CRED_REPLACE_ACCOUNT=<owner msg id>` replaces a claude main login of another account (SPL-7116) |
+| 0.7 | 2026-12-13 | section 4.3: `do_spl_box_login_provision`, the login sync's box.env keys from cnf (SPL-7869) |
 
 <!-- last-edit: 2026-11-16T10:30:00Z — c-560 SPL-5695 -->

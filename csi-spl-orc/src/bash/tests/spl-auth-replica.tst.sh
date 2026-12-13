@@ -18,12 +18,18 @@
 #      one with the same login is up to date
 #   4. replicator: a fetched login of another account -> REFUSED, exit 2, the
 #      target untouched
-#   5. publish: a box the hub does not trust as the source -> exit 0, nothing
+#   5. publish: a box the hub does not trust -> exit 0, nothing
 #      sent; else the login's files reach `publish` (the account file holds
 #      oauthAccount and hasCompletedOnboarding only), the next tick is up to
 #      date with no hub call; the login renewed -> published again; a probe
 #      that is not ok -> REFUSED, nothing sent; DRY_RUN=1 plans only; no
 #      output line carries the token
+#   6. both ways (owner HUM-10 msg 57d3813f): the replicator records the
+#      login it wrote; the publisher never re-publishes it (no ping-pong), and
+#      skips a login the hub holds newer of the same account; a replica's
+#      renewal is published; the hub's not_newer / other_account / no_blob on
+#      a publish exits 0; a fetched login the sync did not take (ours is
+#      newer) is not recorded, so the next publish sends ours
 #   CONTROL (red): case 3's copy check fails when the replicator's sync runs
 #   against a directory with an older login (nothing copied)
 #------------------------------------------------------------------------------
@@ -54,12 +60,13 @@ case "${HUB_MODE:-ok}:$op" in
   untrusted:*) echo "spool: hub refused: untrusted (this box is not trusted with the sign-in)" >&2; exit 1 ;;
   stale:*) echo "spool: hub refused: stale_key (re-seal pending)" >&2; exit 1 ;;
   down:*) echo "spool: dial tcp: connection refused" >&2; exit 1 ;;
-  notsource:*) echo "spool: hub refused: not_source (trusted as replica)" >&2; exit 1 ;;
+  ok:publish) [[ -n "${PUB_REFUSE:-}" ]] && { echo "spool: hub refused: $PUB_REFUSE (the hub's rule)" >&2; exit 1; }
+    rm -rf "$T/pub"; cp -a "$dir" "$T/pub"; echo '{"kind":"claude","state":"published","sealed_to":["far-box"],"files":2,"published_at":"2026-12-13T00:00:00Z"}' ;;
   ok:fetch) mkdir -p "$dir/.claude"; cp "$FETCH_HOME/.claude/.credentials.json" "$dir/.claude/"
     jq -c '{oauthAccount, hasCompletedOnboarding}' "$FETCH_HOME/.claude.json" >"$dir/.claude.json"
     echo '{"kind":"claude","account_label":"acct-x","expires_at":"2030-01-01T00:00:00Z","published_at":"2026-12-13T00:00:00Z","files":[".claude.json",".claude/.credentials.json"]}' ;;
-  ok:recipients) echo '{"kind":"claude","recipients":[{"box":"far-box","recipient":"age1x"}],"unenrolled":[],"sealed_to":null}' ;;
-  ok:publish) rm -rf "$T/pub"; cp -a "$dir" "$T/pub"; echo '{"kind":"claude","state":"published","sealed_to":["far-box"],"files":2,"published_at":"2026-12-13T00:00:00Z"}' ;;
+  ok:recipients) [[ -n "${HUB_RCPT:-}" ]] && echo "$HUB_RCPT" ||
+    echo '{"kind":"claude","recipients":[{"box":"far-box","recipient":"age1x"}],"unenrolled":[],"sealed_to":null}' ;;
 esac
 H
 chmod +x "$T/hub"
@@ -67,12 +74,12 @@ export T HLOG
 
 common=(SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/spool/box.env" SPOOL_BOX_TAG=box-a SPOOL_AGENT_USER="$ME"
   AUTH_REPLICA_HUB_CMD="$T/hub" AUTH_REPLICA_STATE_DIR="$T/st" AUTH_REPLICA_TMP="$T/shm" AUTH_REPLICA_CNF="$CNF")
-repl() { SNIPPET=do_spl_auth_replicator in_orc "${common[@]}" CRED_AGENT_HOME="$HH" CRED_SUDO= CRED_SYNC_CNF="$CNF" FETCH_HOME="$SH" "$@" 2>&1; }
+repl() { SNIPPET=do_spl_auth_replicator in_orc "${common[@]}" AUTH_REPLICA_CRED_CMD="$T/cred" CRED_HOME="$HH" CRED_AGENT_HOME="$HH" CRED_SUDO= CRED_SYNC_CNF="$CNF" FETCH_HOME="$SH" "$@" 2>&1; }
 # the source's login helper: the real one on $SH, the probe answers FAKE_PROBE
 cat >"$T/cred" <<C
 #!/usr/bin/env bash
 [[ "\$1" == probe ]] && { echo "\${FAKE_PROBE:-ok} stub"; exit 0; }
-LOGIN_AGENT_USER=$ME LOGIN_AGENT_HOME=$SH LOGIN_SUDO= exec bash $CRED "\$@"
+LOGIN_AGENT_USER=$ME LOGIN_AGENT_HOME=\${CRED_HOME:-$SH} LOGIN_SUDO= exec bash $CRED "\$@"
 C
 chmod +x "$T/cred"
 publ() { SNIPPET=do_spl_auth_replica_publish in_orc "${common[@]}" AUTH_REPLICA_CRED_CMD="$T/cred" "$@" 2>&1; }
@@ -124,13 +131,13 @@ o="$(repl DRY_RUN=0)"; rc=$?; ALL+="$o"
 
 # 5
 reset; mkclaude "$SH" 1900000000000 u-1
-o1="$(publ HUB_MODE=notsource DRY_RUN=0)"; r1=$?
+o1="$(publ HUB_MODE=untrusted DRY_RUN=0)"; r1=$?
 o2="$(publ DRY_RUN=1)"; r2=$?
 o3="$(publ DRY_RUN=0)"; r3=$?; ALL+="$o1$o2$o3"
-if [[ $r1 == 0 && "$o1" == *"this box is not the source"* && $r2 == 0 && "$o2" == *"PLAN publish $(lab u-1)"* && $r3 == 0 && "$o3" == *"published $(lab u-1)"* ]] \
+if [[ $r1 == 0 && "$o1" == *"nothing to do: the hub answers untrusted"* && $r2 == 0 && "$o2" == *"PLAN publish $(lab u-1)"* && $r3 == 0 && "$o3" == *"published $(lab u-1)"* ]] \
   && cmp -s "$SH/.claude/.credentials.json" "$T/pub/.claude/.credentials.json" && [[ "$(jq -c 'keys' "$T/pub/.claude.json")" == '["hasCompletedOnboarding","oauthAccount"]' ]] \
   && [[ "$(grep -c '^auth-replica publish' "$HLOG")" == 1 && "$(stat -c %a "$T/pub/.claude/.credentials.json")" == 600 && -z "$(ls -A "$T/shm")" ]]; then
-  pass "5 publish: not the source exits 0, a dry run plans, then the login's files reach publish once, 600, the dir removed"
+  pass "5 publish: an untrusted box exits 0, a dry run plans, then the login's files reach publish once, 600, the dir removed"
 else fail "5 publish r=$r1/$r2/$r3"; printf '%s\n---\n%s\n---\n%s\n' "$o1" "$o2" "$o3"; cat "$HLOG"; fi
 : >"$HLOG"; o="$(publ DRY_RUN=0)"
 [[ "$o" == *"up to date"* && ! -s "$HLOG" ]] && pass "5 the next tick is up to date with no hub call" || { fail "5 up to date"; echo "$o"; cat "$HLOG"; }
@@ -139,6 +146,34 @@ mkclaude "$SH" 1950000000000 u-1; o="$(publ DRY_RUN=0)"; ALL+="$o"
 mkclaude "$SH" 1990000000000 u-1; : >"$HLOG"; o="$(publ DRY_RUN=0 FAKE_PROBE=expired)"; rc=$?
 [[ $rc == 1 && "$o" == *"REFUSED the login here does not probe ok (expired)"* ]] && ! grep -q '^auth-replica publish' "$HLOG" \
   && pass "5 a login that does not probe ok is not published" || { fail "5 probe rc=$rc"; echo "$o"; }
+
+# 6
+rcpt() { printf '{"kind":"claude","recipients":[{"box":"far-box","recipient":"age1x"}],"unenrolled":[],"sealed_to":["age1x"],"expires_at":"%s","account_label":"%s","published_by":"far-box"}' \
+  "$(date -u -d "@$1" +%FT%TZ)" "$2"; }
+reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1800000000000 u-1
+o="$(repl DRY_RUN=0)"; rc=$?; ALL+="$o"; : >"$HLOG"
+o2="$(publ DRY_RUN=0 CRED_HOME="$HH" HUB_RCPT="$(rcpt 1900000000 "$(lab u-1)")")"; ALL+="$o2"
+[[ $rc == 0 && -s "$T/st/fetched.sha" && "$o2" == *"up to date"*"fetched from the hub"* && ! -s "$HLOG" ]] \
+  && pass "6 the replicator records the login it wrote; the publisher never sends it back, no hub call" || { fail "6 no ping-pong rc=$rc"; echo "$o"; echo "$o2"; cat "$HLOG"; }
+mkclaude "$HH" 1950000000000 u-1; : >"$HLOG"
+o="$(publ DRY_RUN=0 CRED_HOME="$HH" HUB_RCPT="$(rcpt 1990000000 "$(lab u-1)")")"; ALL+="$o"
+[[ "$o" == *"the hub holds a newer sign-in of $(lab u-1)"* ]] && ! grep -q '^auth-replica publish' "$HLOG" \
+  && pass "6 a login the hub holds newer is not published" || { fail "6 hub newer"; echo "$o"; cat "$HLOG"; }
+mkclaude "$HH" 1970000000000 u-1
+o="$(publ DRY_RUN=0 CRED_HOME="$HH" HUB_RCPT="$(rcpt 1900000000 "$(lab u-1)")")"; ALL+="$o"
+[[ "$o" == *"published $(lab u-1)"* ]] && grep -q 1970000000000 "$T/pub/.claude/.credentials.json" \
+  && pass "6 a replica's own renewal is published back" || { fail "6 replica renewal"; echo "$o"; }
+bad=0
+for tok in not_newer other_account no_blob; do
+  mkclaude "$HH" "19600000000${#tok}0" u-1
+  o="$(publ DRY_RUN=0 CRED_HOME="$HH" PUB_REFUSE=$tok HUB_RCPT="$(rcpt 1900000000 "$(lab u-1)")")"; rc=$?; ALL+="$o"
+  [[ $rc == 0 && "$o" == *"nothing to do: the hub answers $tok"* ]] || { bad=1; echo "  $tok rc=$rc $o"; }
+done
+((bad == 0)) && pass "6 the hub's not_newer, other_account and no_blob on a publish exit 0" || fail "6 publish refusals"
+reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1950000000000 u-1
+o="$(repl DRY_RUN=0)"; ALL+="$o"
+[[ ! -s "$T/st/fetched.sha" ]] && grep -q 1950000000000 "$HH/.claude/.credentials.json" \
+  && pass "6 a fetched login the sync did not take (ours is newer) is not recorded" || { fail "6 not taken recorded"; echo "$o"; cat "$T/st/fetched.sha"; }
 
 [[ "$ALL" != *"$SECRET"* ]] && pass "no output line carries the token" || fail "an output line carries the token"
 echo "=== spl-auth-replica: $fails failure(s) ==="

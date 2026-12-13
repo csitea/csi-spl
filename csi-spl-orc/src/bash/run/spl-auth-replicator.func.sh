@@ -1,8 +1,9 @@
 #!/bin/bash
 #------------------------------------------------------------------------------
 # @description The Auth Replicator (SPL-7854, spec 058 "Auth Replicator"; owner
-# @description HUM-10 t1 4c62d073 msgs c5eeae69, 63d8d654, 2ab64983): on a box
-# @description an owner or admin trusted as a replica, fetch the workspace's
+# @description HUM-10 t1 4c62d073 msgs c5eeae69, 63d8d654, 2ab64983, 57d3813f):
+# @description on a box an owner or admin trusted (a replica, or the source
+# @description taking a replica's renewal back), fetch the workspace's
 # @description Claude Code sign-in from the hub and replace this box's agent
 # @description login with it only when it is newer. Every
 # @description env.box.auth_replicator.every_min minutes (cnf, default 30; the
@@ -16,8 +17,11 @@
 # @description old file kept as .bak-cred-<UTC>, a headless `claude -p` proof,
 # @description and the old files put back when the proof fails. Running
 # @description agents keep working: the same file swap the ssh sync does. The
-# @description directory is removed on every path. A box the hub does not
-# @description trust (untrusted, revoked) or with nothing published (no_blob)
+# @description directory is removed on every path. When the login here is then
+# @description the fetched one, its sha goes to <state>/fetched.sha, so
+# @description do_spl_auth_replica_publish never sends it back. A box the hub
+# @description does not trust (untrusted, revoked), with nothing published
+# @description (no_blob) or that published the stored copy itself (own_copy)
 # @description logs one line and exits 0. Prints names, the account label and
 # @description times only, never a byte of the sign-in. Dry run unless DRY_RUN=0.
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -31,7 +35,7 @@
 # @example AUTH_REPLICA_FORCE=1 DRY_RUN=0 ./run -a do_spl_auth_replicator
 #------------------------------------------------------------------------------
 do_spl_auth_replicator() {
-  local dry="${DRY_RUN:-1}" here st every last now d out rc
+  local dry="${DRY_RUN:-1}" here st every last now d out rc fsha
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   here="$(spl_box_key SPOOL_BOX_TAG)"
   [[ "$here" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$here" != auth-replica ]] || { _ar_say "FATAL box.env names no SPOOL_BOX_TAG"; return 2; }
@@ -46,11 +50,14 @@ do_spl_auth_replicator() {
   out="$(_ar_fetch "$d")"; rc=$?
   if ((rc != 0)); then rm -rf -- "$d"; _ar_refused "$out" "$now" "$st" "$dry"; return; fi
   _ar_say "fetched $(jq -r '"\(.account_label) expires \(.expires_at), published \(.published_at)"' <<<"$out" 2>/dev/null)"
+  fsha="$(sha256sum "$d/$(spl_auth_replica_files files | sed -n 1p)" 2>/dev/null | cut -c1-12)"
   CRED_VENDOR=claude CRED_SRC_BOX=auth-replica CRED_DST_BOX="$here" CRED_PEERS="auth-replica=$d" SPOOL_BOX_TAG="$here" \
     CRED_PEER_CMD="bash $PROJ_PATH/src/bash/scripts/auth-replica-peer.sh" DRY_RUN="$dry" ${AUTH_REPLICA_SYNC_CMD:-do_spl_agent_cred_sync}
   rc=$?
   rm -rf -- "$d"
   ((dry == 0 && rc == 0)) && printf '%s\n' "$now" >"$st/replicator.last"
+  ((dry == 0 && rc == 0)) && [[ -n "$fsha" && "$(spl_auth_replica_cred stat 2>/dev/null | cut -d' ' -f1)" == "$fsha" ]] &&
+    printf '%s\n' "$fsha" >"$st/fetched.sha"
   return "$rc"
 }
 
@@ -69,10 +76,10 @@ _ar_fetch() {
 # anything else fails.
 _ar_refused() {
   if [[ "$1" =~ refused:\ (stale_key) ]]; then
-    _ar_say "not yet: the hub answers stale_key, the source re-seals to this box's key at its next tick; the next tick tries again"
+    _ar_say "not yet: the hub answers stale_key, the copy's publisher re-seals to this box's key at its next tick; the next tick tries again"
     return 0
   fi
-  if [[ "$1" =~ refused:\ (untrusted|revoked|no_blob|not_replica) ]]; then
+  if [[ "$1" =~ refused:\ (untrusted|revoked|no_blob|own_copy) ]]; then
     _ar_say "nothing to do: the hub answers ${BASH_REMATCH[1]}"
     [[ "$4" == 0 ]] && printf '%s\n' "$2" >"$3/replicator.last"
     return 0

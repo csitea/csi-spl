@@ -1,19 +1,24 @@
 #!/bin/bash
 #------------------------------------------------------------------------------
-# @description The Auth Replicator's source side (SPL-7854, spec 058 "Auth
+# @description The Auth Replicator's publishing side (SPL-7854, spec 058 "Auth
 # @description Replicator"; owner HUM-10 t1 4c62d073 msg dcd766ae: "each time I
 # @description update the Claude Code on the TAK box, it should also update the
-# @description value for that endpoint"): on the box the hub trusts as the
-# @description workspace's source, publish the agent user's Claude login to the
-# @description hub whenever it changed (a refresher renewal or the owner's own
-# @description /login) or the set of trusted replicas changed. Run by the cron
-# @description row auth-replica-pub every 5 min (role home). A tick:
+# @description value for that endpoint"; both ways, poll 884e6c2e Q1 = B, msg
+# @description 57d3813f): on a box the hub trusts (the source or a replica),
+# @description publish the agent user's Claude login to the hub whenever this
+# @description box renewed it (a refresher renewal or the owner's own /login)
+# @description or the set of trusted boxes changed. Run by the cron row
+# @description auth-replica-pub every 5 min (roles home, login-replica). A tick:
 # @description   1. reads the login here (agent-login-cred.sh stat + acct);
-# @description      none, or no account label = nothing published;
-# @description   2. asks the hub which replicas to seal to (`spool auth-replica
+# @description      none, or no account label = nothing published; the login
+# @description      the replicator last wrote here (fetched.sha) is never sent
+# @description      back (no ping-pong);
+# @description   2. asks the hub which boxes to seal to (`spool auth-replica
 # @description      recipients`, as the fleet desk) at most every
 # @description      AUTH_REPLICA_RECHECK_S (600 s) while the login is unchanged;
-# @description      a box the hub does not trust as the source exits 0;
+# @description      a box the hub does not trust exits 0; the hub holding a
+# @description      newer copy of the same account = nothing to publish (the
+# @description      replicator takes it);
 # @description   3. the same login sha AND the same recipients the stored copy
 # @description      is sealed to = up to date; else the probe (`claude -p`)
 # @description      must answer ok, then the cnf login files
@@ -21,7 +26,9 @@
 # @description      0700 tmpfs directory and `spool auth-replica publish` seals
 # @description      them with age to the replicas' desk keys: the hub never
 # @description      sees the login in the clear. The directory is removed on
-# @description      every path.
+# @description      every path. The hub's own rule (no_blob, other_account,
+# @description      not_newer: a replica only renews the stored account)
+# @description      exits 0.
 # @description Prints sha prefixes, the account label, box ids and times only.
 # @description Dry run unless DRY_RUN=0.
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -34,26 +41,33 @@
 # @example DRY_RUN=0 ./run -a do_spl_auth_replica_publish
 #------------------------------------------------------------------------------
 do_spl_auth_replica_publish() {
-  local dry="${DRY_RUN:-1}" st stat sha exp label prev now rc rcp want have
+  local dry="${DRY_RUN:-1}" st stat sha exp label prev now rc rcp want have hexp
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   st="$(spl_auth_replica_state_dir)"; mkdir -p "$st" 2>/dev/null || { _arp_say "FATAL cannot create $st"; return 1; }
   stat="$(_arp_cred stat 2>/dev/null)"; label="$(_arp_cred acct 2>/dev/null)"
   read -r sha exp _ <<<"$stat"
   [[ "$sha" =~ ^[0-9a-f]{12}$ && "$exp" =~ ^[1-9][0-9]*$ && "$label" =~ ^acct-[0-9a-f]{8}$ ]] ||
     { _arp_say "nothing to publish: no Claude login with an account and an expiry here (${stat:-none}, ${label:-none})"; return 0; }
+  [[ "$(cat "$st/fetched.sha" 2>/dev/null)" == "$sha" ]] &&
+    { _arp_say "up to date ($label $sha, fetched from the hub: never sent back)"; return 0; }
   now="$(date +%s)"; prev="$(cat "$st/publish.last" 2>/dev/null)"
   if [[ "$prev" == "$sha "* ]] && (( now - ${prev##* } < ${AUTH_REPLICA_RECHECK_S:-600} )); then
     _arp_say "up to date ($label $sha, checked $(( (now - ${prev##* }) / 60 )) min ago)"; return 0
   fi
   rcp="$(spl_auth_replica_spool recipients --kind claude 2>&1)"; rc=$?
   if ((rc != 0)); then
-    [[ "$rcp" =~ refused:\ (untrusted|revoked|not_source) ]] && { _arp_say "nothing to do: the hub answers ${BASH_REMATCH[1]} (this box is not the source)"; return 0; }
+    [[ "$rcp" =~ refused:\ (untrusted|revoked) ]] && { _arp_say "nothing to do: the hub answers ${BASH_REMATCH[1]} (this box is not trusted)"; return 0; }
     _arp_say "FAILED the hub read: $(tail -n 1 <<<"$rcp")"; return 1
   fi
   rcp="$(grep -m 1 '^{' <<<"$rcp")"
   want="$(jq -r '[.recipients[].recipient] | sort | join(",")' <<<"$rcp" 2>/dev/null)"
   have="$(jq -r '(.sealed_to // []) | sort | join(",")' <<<"$rcp" 2>/dev/null)"
-  [[ -n "$want" ]] || { _arp_say "nothing to publish: no trusted replica holds a desk key yet"; _arp_keep "$st" "$sha" "$now" "$dry"; return 0; }
+  [[ -n "$want" ]] || { _arp_say "nothing to publish: no other trusted box holds a desk key yet"; _arp_keep "$st" "$sha" "$now" "$dry"; return 0; }
+  hexp="$(jq -r '.expires_at // empty' <<<"$rcp" | xargs -r -I{} date -u -d {} +%s 2>/dev/null)"
+  if [[ "$(jq -r '.account_label // empty' <<<"$rcp")" == "$label" && "$hexp" =~ ^[0-9]+$ ]] && ((hexp > exp / 1000)); then
+    _arp_say "nothing to publish: the hub holds a newer sign-in of $label (expires $(date -u -d "@$hexp" +%FT%TZ)); the replicator takes it"
+    _arp_keep "$st" "$sha" "$now" "$dry"; return 0
+  fi
   if [[ "$prev" == "$sha "* && "$want" == "$have" ]]; then
     _arp_say "up to date ($label $sha, sealed to $(jq -r '[.recipients[].box] | join(",")' <<<"$rcp"))"; _arp_keep "$st" "$sha" "$now" "$dry"; return 0
   fi
@@ -63,11 +77,7 @@ do_spl_auth_replica_publish() {
 
 _arp_say() { echo "auth-replica-publish: $*"; }
 
-# _arp_cred <op> [file]: one agent-login-cred.sh op on this box's agent login.
-_arp_cred() {
-  local helper="${AUTH_REPLICA_CRED_CMD:-$PROJ_PATH/src/bash/scripts/agent-login-cred.sh}"
-  env LOGIN_KIND=claude bash "$helper" "$@"
-}
+_arp_cred() { spl_auth_replica_cred "$@"; }
 
 # _arp_keep <state dir> <sha> <now> <dry>: the last published / checked login.
 _arp_keep() { [[ "$4" == 0 ]] && printf '%s %s\n' "$2" "$3" >"$1/publish.last"; return 0; }
@@ -91,7 +101,10 @@ _arp_publish() {
     { rm -rf -- "$d"; _arp_say "the login changed while it was read: the next tick publishes it"; return 1; }
   out="$(spl_auth_replica_spool publish --kind claude --dir "$d" --account "$3" --expires-at "$2" 2>&1)"; rc=$?
   rm -rf -- "$d"
-  ((rc == 0)) || { _arp_say "FAILED the publish: $(tail -n 1 <<<"$out")"; return 1; }
+  if ((rc != 0)); then
+    [[ "$out" =~ refused:\ (not_newer|other_account|no_blob) ]] && { _arp_say "nothing to do: the hub answers ${BASH_REMATCH[1]} (a replica only renews the stored account)"; return 0; }
+    _arp_say "FAILED the publish: $(tail -n 1 <<<"$out")"; return 1
+  fi
   _arp_say "published $3 $1 to $(grep -m 1 '^{' <<<"$out" | jq -r '"\(.sealed_to | join(",")) at \(.published_at)"' 2>/dev/null)"
 }
 

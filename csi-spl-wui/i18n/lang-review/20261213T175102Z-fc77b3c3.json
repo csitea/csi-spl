@@ -1,0 +1,79 @@
+{
+ "v": 1,
+ "engine": "gct",
+ "run_id": "20261213T175102Z-fc77b3c3",
+ "created_at": "2026-12-13T17:51:02Z",
+ "api": "Cloud Translation v3 translateText",
+ "project": "csi-spl-dev",
+ "identity": "project-sa",
+ "base": "origin/master",
+ "base_sha": "539d99c1509d035a543ce39c7efd218a076fbbed",
+ "files": [
+  "csi-spl-wui/i18n/locales/ro.json",
+  "csi-spl-wui/i18n/locales/sk.json"
+ ],
+ "judge": "reference = fresh en -> lang translation; match = equal after NFC, casefold, whitespace collapse, trailing punctuation dropped; placeholder = the {tokens} differ from en (a failure)",
+ "rows": [
+  {
+   "file": "csi-spl-wui/i18n/locales/ro.json",
+   "lang": "ro",
+   "key": "channels.feedback.name",
+   "why": "changed",
+   "en": "feedback",
+   "text": "opinii",
+   "reference": "feedback",
+   "back": "reviews",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/ro.json",
+   "lang": "ro",
+   "key": "tenant_settings.performance_device_desktop",
+   "why": "changed",
+   "en": "Desktop",
+   "text": "Calculator",
+   "reference": "Desktop",
+   "back": "Computer",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/ro.json",
+   "lang": "ro",
+   "key": "boxes.res_hardware",
+   "why": "changed",
+   "en": "Hardware",
+   "text": "Echipament",
+   "reference": "Hardware",
+   "back": "Equipment",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/sk.json",
+   "lang": "sk",
+   "key": "feed.move.filter",
+   "why": "changed",
+   "en": "Filter",
+   "text": "Filtrovať",
+   "reference": "Filter",
+   "back": "Filter",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/sk.json",
+   "lang": "sk",
+   "key": "ws_doctree.filter",
+   "why": "changed",
+   "en": "Filter",
+   "text": "Filtrovať",
+   "reference": "Filter",
+   "back": "Filter",
+   "mark": "differs"
+  }
+ ],
+ "summary": {
+  "match": 0,
+  "differs": 5,
+  "placeholder": 0,
+  "rows": 5
+ }
+}

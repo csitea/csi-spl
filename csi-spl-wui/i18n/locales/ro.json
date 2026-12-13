@@ -1463,7 +1463,7 @@
   },
   "channels": {
     "feedback": {
-      "name": "feedback",
+      "name": "opinii",
       "description": "Marcați proprietarul afacerii pentru a oferi feedback."
     },
     "properties": {
@@ -2087,7 +2087,7 @@
     "performance_metric_scroll_jank": "Fluiditatea derulării",
     "performance_metric_reconnect_live": "Reconectare după absență",
     "performance_device_phone": "Telefon",
-    "performance_device_desktop": "Desktop",
+    "performance_device_desktop": "Calculator",
     "performance_view_topic": "Subiect",
     "performance_view_channel": "Canal",
     "performance_view_dm": "Mesaj direct",
@@ -2882,7 +2882,7 @@
     "stats_pick": "Selectați o resursă pentru a vedea statisticile ei.",
     "not_reported": "Încă neraportat.",
     "res_agents": "Agenți",
-    "res_hardware": "Hardware",
+    "res_hardware": "Echipament",
     "res_os": "SO",
     "res_runtimes": "Medii de rulare",
     "agents_sum": "{total} · {online} conectați",

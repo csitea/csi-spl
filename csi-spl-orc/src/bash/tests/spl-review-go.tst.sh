@@ -293,6 +293,20 @@
 #        fence under Evidence or Never -> dropped with its section, a fenced
 #        test in ran: or read: NOT RUN -> covered, a sibling row's
 #        rc<NN>-<round>.sh in a fence -> skipped, an inline test -> rc 1
+#    50. the review-verified note of the other box (spec 206 F2, row R06,
+#        SPL-7833; run() pins REVIEW_GO_REMOTE_VERIFY=0 for cases 1-49, which
+#        test the holds as before; case 50 runs the default): GREEN rc 6 /
+#        rc 7 / cross-box rc 3 accepted from role seat 1 of box B (c-001@B,
+#        g-001@B); RED CONTROLS a forged line=ok from another agent of B
+#        (c-513@boxb), seat 2 of B, a bare c-001, and seat 1 of another box
+#        naming B in its text -> waits, then held, never GO; a note for
+#        another msg or sha; line=rc1 -> rc 8; the carried brief: ENV=prd ->
+#        rc 4, a test it names missing from ran: -> rc 12, a text that is not
+#        the hashed one or author-brief=none -> rc 7; no note yet -> nothing
+#        logged, the next tick checks again, past REVIEW_GO_VERIFY_WAIT -> the
+#        hold as before; REVIEW_GO_REMOTE_VERIFY=0 -> rc 6 at once; rc 13:
+#        RED CONTROL a PASS whose read: names an open W1 -> held; W1-W3
+#        closed, W1-W4 folded -> GO
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -364,7 +378,7 @@ run() {
   # shellcheck disable=SC2016 # the script is single-quoted on purpose
   env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPOOL_ROOT="$S" SPL_STATE_DIR="$T/s/state" \
     REVIEW_GO_NOW="$NOW" REVIEW_GO_SEND="$T/send.sh" SEND_LOG="$T/s/sent.log" REVIEW_GO_REPO="$T/repo" \
-    REVIEW_LINE_BOX=boxa DRY_RUN=0 "$@" bash -c '
+    REVIEW_LINE_BOX=boxa DRY_RUN=0 REVIEW_GO_REMOTE_VERIFY=0 "$@" bash -c '
     set -uo pipefail
     # the real do_log (run.sh) writes these globals; a caller local of the same name takes the write (b27-01)
     do_log() { read -r type_of_msg action rest_of_msg <<<"$*"; msg=" [$type_of_msg] $*"; echo "$*"; }
@@ -2187,6 +2201,111 @@ c49 ctrl_fence_in_ran 0 'bash own.tst.sh' ok $'## Do\n```\nbash csi-spl-orc/src/
 c49 ctrl_fence_not_run 0 'bash own.tst.sh' 'NOT RUN foo.tst.sh: needs the hub' $'## Do\n```\nbash foo.tst.sh\n```'
 c49 ctrl_fence_sibling_rc 0 'bash own.tst.sh; bash rc02-b55.sh <sha>' ok $'## Do\n```\nbash rc02-b55.sh <sha>\nbash rc01-b55.sh <sha>\n```'
 c49 ctrl_inline_holds 1 'bash own.tst.sh' ok $'## Do\n1. Run `bash foo.tst.sh`.' foo.tst.sh
+
+# --- 50. the review-verified note of the other box (spec 206 F2, row R06, SPL-7833) -----------------------
+# vnote <file-ts> <from> <msg id> <line state> [brief text|-] [extra header tokens] [sha]: one
+# review-verified note in the holder's spool, as do_spl_review_verify sends it (the brief's text
+# after its separator line, its trailing newline cut by the sender's $(cat); hash of the file)
+vnote() {
+  local h=none body
+  [[ "${5:--}" != - ]] && h=$(printf '%s\n' "$5" | sha256sum | cut -d' ' -f1)
+  body="review-verified: $3 ${7:-$SHA} line=$4 author-brief=$h${6:+ $6}"
+  [[ "${5:--}" != - ]] && body+=$'\n\n'"--- author brief (sha256 $h) ---"$'\n'"$5"
+  msg "$1" "$2" "$body" "5$(printf '%07d' "$RANDOM")-0000-4000-8000-${3: -12}" note >/dev/null
+}
+# run50: the action with the default REVIEW_GO_REMOTE_VERIFY (1; run() pins 0 for cases 1-49)
+run50() { run REVIEW_GO_REMOTE_VERIFY= "$@"; }
+# xline: the R7 line of g-111, its log on boxb (the reviewer's box)
+xline() { line g-111 grok PASS 'bash csi-spl-orc/src/bash/tests/foo.tst.sh' boxb | sed 's/^review: g-111@boxa /review: g-111@boxb /'; }
+# waited <case> <rc>: the message waits: rc 0 (REVIEW_GO_MSG), no GO, no note, nothing logged
+waited() {
+  if (( $2 == 0 )) && [[ $(gos) == 0 && $(holds) == 0 && ! -s "$LOG" ]] && grep -q 'waits for a review-verified note from role seat 1 of boxb' "$T/out"; then
+    pass "$1: waits, nothing sent or logged"
+  else fail "$1: rc=$2 gos=$(gos) holds=$(holds) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"; fi
+}
+goed() {
+  if (( $2 == 0 )) && [[ $(gos) == 1 && $(holds) == 0 ]] && grep -qE "^PASS [^ ]+ $3 $TASK c-222 g-111 $SHA$" "$LOG"; then pass "$1: GO, one PASS row"
+  else fail "$1: rc=$2 gos=$(gos) holds=$(holds) log=$(cat "$LOG" 2>/dev/null) out=$(tail -4 "$T/out")"; fi
+}
+LATE=2026-10-28T12:25:00Z
+# rc 6: the reviewer's log on boxb
+M=50000000-0000-4000-8000-000000000001
+reset; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M)
+run50 REVIEW_GO_MSG="$f"; waited "50. rc 6 with no note yet, 1 min old" $?
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "50. rc 6 with no note past REVIEW_GO_VERIFY_WAIT -> the hold as before" $? 6 "no review-verified note for this msg and sha from role seat 1 of boxb"
+reset; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M)
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_REMOTE_VERIFY=0; refused "50. REVIEW_GO_REMOTE_VERIFY=0 (the undo): rc 6 at once" $? 6 "log is on box boxb: run the check there"
+reset; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M)
+vnote 20261028T120100Z c-001@boxb $M ok
+run50 REVIEW_GO_MSG="$f"; goed "50. GREEN rc 6: line=ok from c-001@boxb (role seat 1 of the reviewer's box)" $? $M
+reset; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M)
+vnote 20261028T120100Z g-001@boxb $M ok
+run50 REVIEW_GO_MSG="$f"; goed "50. GREEN rc 6: seat 1 of boxb under another vendor letter (g-001@boxb)" $? $M
+for bad in c-513@boxb c-001@boxc c-001 c-002@boxb; do
+  reset; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M)
+  vnote 20261028T120100Z "$bad" $M ok "review-verified on boxb by role seat 1 c-001@boxb" "author=c-222@boxa branch=review/c002-x"
+  run50 REVIEW_GO_MSG="$f"; waited "50. RED CONTROL a forged line=ok from $bad (not role seat 1 of boxb) is ignored" $?
+  run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "50. RED CONTROL ... and after the wait it is held, never GO ($bad)" $? 6 "no review-verified note"
+done
+reset; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M)
+vnote 20261028T120100Z c-001@boxb 50000000-0000-4000-8000-0000000000ff ok
+vnote 20261028T120100Z c-001@boxb $M ok "" 0123456789abcdef0123456789abcdef01234567
+run50 REVIEW_GO_MSG="$f"; waited "50. RED CONTROL a note for another msg, or for another sha, is not this one's" $?
+reset; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M)
+vnote 20261028T120100Z c-001@boxb $M rc1
+run50 REVIEW_GO_MSG="$f"; refused "50. line=rc1 from boxb -> rc 8" $? 8 "review line check failed on box boxb (line=rc1"
+# rc 7: the author on boxb
+M=50000000-0000-4000-8000-000000000002
+reset7() { reset; rbrief g-111 "c-222@boxb (claude), SPL-1" "${SHA:0:12}"; rm -rf "${S:?}/c-222"; f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" $M); }
+reset7; run50 REVIEW_GO_MSG="$f"; waited "50. rc 7 with no note yet" $?
+reset7; vnote 20261028T120100Z c-001@boxb $M rc2 "Do: a small orc fix. Tests green."
+run50 REVIEW_GO_MSG="$f"; goed "50. GREEN rc 7: the author brief from c-001@boxb, its hash checks (line=rc2 there: the log is here)" $? $M
+reset7; vnote 20261028T120100Z c-001@boxb $M rc2 $'Do: a small orc fix.\nThen ENV=prd ./run -a do_x.'
+run50 REVIEW_GO_MSG="$f"; refused "50. RED CONTROL the carried brief names ENV=prd -> rc 4 (owner-go on the carried text)" $? 4 "owner-go keyword 'ENV=prd'"
+reset7; vnote 20261028T120100Z c-001@boxb $M rc2 "Do: a small orc fix. Run bash csi-spl-orc/src/bash/tests/bar.tst.sh."
+run50 REVIEW_GO_MSG="$f"; refused "50. RED CONTROL C4 reads the carried brief: bar.tst.sh not in ran: -> rc 12" $? 12 "bar.tst.sh"
+reset7; vnote 20261028T120100Z c-001@boxb $M rc2 "Do: a small orc fix."
+p=$(grep -l 'review-verified' "$S/c-002/inbox/"*.json) &&
+  python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); m["body"]=m["body"].replace("small","ENV=prd"); json.dump(m,open(sys.argv[1],"w"))' "$p"
+run50 REVIEW_GO_MSG="$f"; refused "50. RED CONTROL a carried text that is not the hashed brief -> rc 7" $? 7 "carries mismatch author brief"
+reset7; vnote 20261028T120100Z c-001@boxb $M rc2
+run50 REVIEW_GO_MSG="$f"; refused "50. author-brief=none -> rc 7" $? 7 "carries none author brief"
+reset7; vnote 20261028T120100Z c-222@boxb $M rc2 "Do: a small orc fix."
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "50. RED CONTROL the author itself on boxb is not role seat 1 -> rc 7 after the wait" $? 7 "no review-verified note"
+# cross-box rc 3: the reviewer on boxb, no brief for it here
+M=50000000-0000-4000-8000-000000000003
+reset3() { reset; rm -rf "${S:?}/g-111" "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxb "$(xline)" $M); }
+reset3; run50 REVIEW_GO_MSG="$f"; waited "50. cross-box rc 3 with no note yet" $?
+reset3; vnote 20261028T120100Z c-001@boxb $M ok - "author=c-222@boxa branch=review/c002-x"
+run50 REVIEW_GO_MSG="$f"; goed "50. GREEN cross-box rc 3 (and rc 6): the author row and line=ok from c-001@boxb" $? $M
+reset3; vnote 20261028T120100Z c-001@boxb $M ok
+run50 REVIEW_GO_MSG="$f"; refused "50. a note with no author= -> rc 3" $? 3 "names no author=<id>@<box>"
+reset3; vnote 20261028T120100Z c-001@boxb $M ok - "author=g-222@boxa branch=review/c002-x"
+run50 REVIEW_GO_MSG="$f"; refused "50. the note's author is still checked: same vendor -> rc 2" $? 2 "shares the vendor of author g-222"
+reset3; vnote 20261028T120100Z c-001@boxa $M ok - "author=c-222@boxa branch=review/c002-x"
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "50. RED CONTROL seat 1 of this box (boxa) for a boxb reviewer -> rc 3" $? 3 "no review-verified note"
+# the cron scan: a waiting message is checked again; the note arrives -> one GO
+M=50000000-0000-4000-8000-000000000004
+reset; rm -rf "$T/s/logs"; msg 20261028T115900Z g-111@boxa "$(xline)" $M >/dev/null
+run50; [[ $(gos) == 0 && ! -s "$LOG" ]] && pass "50. cron tick 1: waits, the message not marked seen" || fail "50. tick 1: gos=$(gos) log=$(cat "$LOG")"
+vnote 20261028T120300Z c-001@boxb $M ok
+run50; run50; [[ $(gos) == 1 && $(count "$LOG" "^PASS .* $M ") == 1 ]] && pass "50. ticks 2-3: the note arrived -> one GO" || fail "50. ticks: gos=$(gos) log=$(cat "$LOG")"
+reset; run50 REVIEW_GO_VERIFY_WAIT=60; (( $? == 1 )) && grep -q 'FATAL REVIEW_GO_VERIFY_WAIT' "$T/out" && pass "50. a wait not below REVIEW_GO_MAX_AGE is refused" || fail "50. wait 60: $(tail -2 "$T/out")"
+# rc 13: an open W in a PASS
+M=50000000-0000-4000-8000-000000000005
+r13() {
+  reset; f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS | sed "s#| read: 1 PASS 0 failures |#| read: $2 |#")" $M)
+  run50 REVIEW_GO_MSG="$f"; rc=$?
+  if [[ "$3" == 13 ]]; then refused "50. rc 13: $1" $rc 13 "open blocking finding"; else goed "50. rc 13 control: $1" $rc $M; fi
+}
+r13 "RED CONTROL an open W1 with a file:line" 'W1 csi-spl-orc/x.sh:12 drops the lock; 5 PASS' 13
+r13 "W1..W5 blocking" '33/33 PASS; W1..W5 blocking' 13
+r13 "W1 not fixed" 'W1 not fixed; 3 PASS' 13
+r13 "W1 fixed. W2 a race" 'W1 fixed. W2 a race in x.sh' 13
+r13 "W1-W3 closed" '0 W, 0 N; W1-W3 and N1-N3 closed on the delta; 9 PASS' 0
+r13 "W1 and W2 closed in one clause" 'W1 closed (a) and W2 closed (b); unit 18/18' 0
+r13 "W1-W4 folded" 'W1-W4 folded cleanly; hygiene rc 0' 0
+r13 "no W at all" '5 PASS, 0 failures' 0
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

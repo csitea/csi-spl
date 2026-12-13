@@ -411,3 +411,9 @@ the local one.
   poke and one forward per send (n = 20), each forward with its msg_id. A
   probe line starts no forward. A hub leg that hangs for 8 s does not delay
   the send. It also checks the forwarder and relay arguments.
+
+## 8. The Auth Replicator (SPL-7854)
+
+A trusted box takes the fleet's Claude Code sign-in from the hub, sealed to
+its own desk key, and the source box publishes each renewal:
+[auth-replicator.md](auth-replicator.md).

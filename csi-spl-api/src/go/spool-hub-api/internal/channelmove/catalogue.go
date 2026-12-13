@@ -194,6 +194,8 @@ var notChannelTables = concat(
 		"member_hourly_prices", "tenant_agent_model", "tenant_review_policy"),
 	notChannel("spec 192 L2: a workspace's vendor logins per box, their audit and label names; names no spool channel",
 		"workspace_vendor_login_audit", "workspace_vendor_login_labels", "workspace_vendor_login_pending"),
+	notChannel("SPL-7854: the Auth Replicator's trusted boxes, sealed sign-in copies and audit; names no spool channel",
+		"auth_replica_audit", "auth_replica_blobs", "auth_replica_boxes"),
 	notChannel("spec 192 L5: a workspace's agent kind pauses per box; names no spool channel",
 		"workspace_kind_pauses"),
 	notChannel("a workspace's repo, its commits and deploys; names no spool channel",

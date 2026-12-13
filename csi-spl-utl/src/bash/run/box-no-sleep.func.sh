@@ -1,0 +1,250 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# @description Keep a box from ever sleeping, on AC and on battery, lid open or
+# @description closed (SPL-7849, owner HUM-10 msg c138e52d: "configure one",
+# @description turn off sleep). Layers it sets, each one undone by NO_SLEEP_CMD=undo:
+# @description   1. masks sleep.target suspend.target hibernate.target
+# @description      hybrid-sleep.target: no suspend runs, whoever asks
+# @description   2. a logind drop-in <root>/etc/systemd/logind.conf.d/
+# @description      60-csi-spl-no-sleep.conf: HandleLidSwitch,
+# @description      HandleLidSwitchExternalPower, HandleLidSwitchDocked,
+# @description      HandleSuspendKey and IdleAction = ignore. It sorts after
+# @description      50-csi-spl-sleep-policy.conf (do_box_sleep_policy, SPL-2269)
+# @description      and wins over it. logind reads it on its next start or on a
+# @description      reload (SIGHUP); this action never restarts logind and
+# @description      reloads it only with NO_SLEEP_LOGIND_RELOAD=1
+# @description   3. the GDM greeter (login screen) never idle-suspends on AC
+# @description      (SPL-7860: the 2026-12-13 02:23Z suspend came from it): a
+# @description      dconf keyfile and lock under <root>/etc/dconf/db/gdm.d/,
+# @description      the gdm profiles in <root>/etc/dconf/profile/ that read
+# @description      that db, then `dconf update`
+# @description   4. the desktop user's (the caller's) gsettings
+# @description      sleep-inactive-ac-type 'nothing'; the old value is kept for undo
+# @description Never touches the network settings. NO_SLEEP_CMD=show reads every
+# @description layer back (the greeter's keys as NO_SLEEP_GDM_USER) and exits 1
+# @description when any layer still lets the box sleep.
+# @param NO_SLEEP_CMD (optional) - apply (default), undo or show
+# @param DRY_RUN (optional) - 1 (default) prints the plan, 0 applies it
+# @param NO_SLEEP_LOGIND_RELOAD (optional) - 1 reloads logind (SIGHUP) after a drop-in change, default 0
+# @param NO_SLEEP_ROOT (optional) - a prefix for /etc, default empty (tests)
+# @param NO_SLEEP_SUDO (optional) - the prefix for root commands, default "sudo -n" unless root or NO_SLEEP_ROOT is set
+# @param NO_SLEEP_GDM_USER (optional) - the greeter's OS user, default Debian-gdm
+# @param NO_SLEEP_STATE_DIR (optional) - where the user's old gsettings value is kept, default ~/.local/state/csi-spl
+# @example ./run -a do_box_no_sleep
+# @example DRY_RUN=0 ./run -a do_box_no_sleep
+# @example NO_SLEEP_CMD=show ./run -a do_box_no_sleep
+# @example NO_SLEEP_CMD=undo DRY_RUN=0 ./run -a do_box_no_sleep
+#------------------------------------------------------------------------------
+
+BNS_TARGETS=(sleep.target suspend.target hibernate.target hybrid-sleep.target)
+BNS_LOGIND_KEYS=(HandleLidSwitch HandleLidSwitchExternalPower HandleLidSwitchDocked HandleSuspendKey IdleAction)
+BNS_SCHEMA=org.gnome.settings-daemon.plugins.power
+BNS_GDM_PROFILES=(gdm Debian-gdm)
+
+do_box_no_sleep() {
+  local cmd="${NO_SLEEP_CMD:-apply}" dry="${DRY_RUN:-1}"
+  [[ "$dry" == 0 || "$dry" == 1 ]] || { echo "FAIL DRY_RUN must be 0 or 1, got '$dry'"; return 2; }
+  case "$cmd" in
+    show) bns_show; return ;;
+    apply | undo) ;;
+    *) echo "FAIL NO_SLEEP_CMD must be apply, undo or show, got '$cmd'"; return 2 ;;
+  esac
+  bns_targets "$cmd" "$dry" || return 1
+  bns_logind "$cmd" "$dry" || return 1
+  bns_greeter "$cmd" "$dry" || return 1
+  bns_user "$cmd" "$dry" || return 1
+  if [[ "$dry" == 1 ]]; then echo "DRY_RUN=1: nothing changed; DRY_RUN=0 applies"; return 0; fi
+  echo "OK no-sleep $cmd done; read it back with NO_SLEEP_CMD=show"
+}
+
+bns_root() { echo "${NO_SLEEP_ROOT:-}"; }
+bns_dropin() { echo "$(bns_root)/etc/systemd/logind.conf.d/60-csi-spl-no-sleep.conf"; }
+bns_gdm_key() { echo "$(bns_root)/etc/dconf/db/gdm.d/90-csi-spl-no-sleep"; }
+bns_gdm_lock() { echo "$(bns_root)/etc/dconf/db/gdm.d/locks/90-csi-spl-no-sleep"; }
+bns_state() { echo "${NO_SLEEP_STATE_DIR:-$HOME/.local/state/csi-spl}/box-no-sleep.user-ac-type"; }
+
+# bns_sudo: the prefix for root commands and /etc writes.
+bns_sudo() {
+  if [[ -n "${NO_SLEEP_SUDO+x}" ]]; then echo "$NO_SLEEP_SUDO"
+  elif [[ -n "${NO_SLEEP_ROOT:-}" || "$(id -u)" == 0 ]]; then echo ""
+  else echo "sudo -n"; fi
+}
+
+# bns_run <cmd...>: run a root command through the sudo prefix.
+bns_run() {
+  local su; su="$(bns_sudo)"
+  # shellcheck disable=SC2086 # $su is a command prefix: empty or "sudo -n"
+  $su "$@"
+}
+
+bns_dropin_content() {
+  local k
+  echo "# csi-spl box no-sleep (SPL-7849): the box never sleeps. Written by"
+  echo "# ./run -a do_box_no_sleep; NO_SLEEP_CMD=undo removes it. Wins over 50-*."
+  echo "[Login]"
+  for k in "${BNS_LOGIND_KEYS[@]}"; do echo "$k=ignore"; done
+}
+
+bns_gdm_key_content() {
+  echo "# csi-spl box no-sleep (SPL-7849): the greeter never idle-suspends on AC."
+  echo "[org/gnome/settings-daemon/plugins/power]"
+  echo "sleep-inactive-ac-type='nothing'"
+  echo "sleep-inactive-ac-timeout=0"
+}
+
+bns_gdm_lock_content() {
+  echo "/org/gnome/settings-daemon/plugins/power/sleep-inactive-ac-type"
+  echo "/org/gnome/settings-daemon/plugins/power/sleep-inactive-ac-timeout"
+}
+
+# The greeter profiles: Debian ships them in /usr/share with no system-db;
+# an /etc copy wins over that one and adds the gdm db.
+bns_gdm_profile_content() {
+  printf 'user-db:user\nsystem-db:gdm\nfile-db:/var/lib/gdm3/greeter-dconf-defaults\n'
+}
+
+# bns_same <file> <content-fn>: the file holds exactly what the function prints.
+bns_same() { [[ -f "$1" && "$(cat "$1")" == "$("$2")" ]]; }
+
+# bns_put <dry> <file> <content-fn>: write the file when it differs.
+# Returns 0 written (or planned), 3 unchanged, 1 failed.
+bns_put() {
+  local dry="$1" f="$2" fn="$3"
+  bns_same "$f" "$fn" && { echo "INFO $f already in place: unchanged"; return 3; }
+  if [[ "$dry" == 1 ]]; then echo "PLAN write $f:"; "$fn"; return 0; fi
+  { bns_run mkdir -p "$(dirname "$f")" && "$fn" | bns_run tee "$f" >/dev/null; } ||
+    { echo "FAIL cannot write $f"; return 1; }
+  echo "INFO wrote $f"
+}
+
+# bns_del <dry> <file> <content-fn>: remove the file only when it is ours.
+# Returns 0 removed (or planned), 3 nothing to remove, 1 failed.
+bns_del() {
+  local dry="$1" f="$2" fn="$3"
+  [[ -e "$f" ]] || { echo "INFO $f absent: nothing to undo"; return 3; }
+  bns_same "$f" "$fn" || { echo "WARN $f is not this action's: left alone"; return 3; }
+  if [[ "$dry" == 1 ]]; then echo "PLAN remove $f"; return 0; fi
+  bns_run rm -f "$f" || { echo "FAIL cannot remove $f"; return 1; }
+  echo "INFO removed $f"
+}
+
+# bns_masked <unit>: systemctl reports the unit masked.
+bns_masked() { [[ "$(systemctl is-enabled "$1" 2>/dev/null)" == masked* ]]; }
+
+# bns_targets <apply|undo> <dry>: mask or unmask the sleep targets.
+bns_targets() {
+  local cmd="$1" dry="$2" t verb=mask todo=()
+  [[ "$cmd" == undo ]] && verb=unmask
+  for t in "${BNS_TARGETS[@]}"; do
+    if bns_masked "$t"; then [[ "$cmd" == undo ]] && todo+=("$t")
+    else [[ "$cmd" == apply ]] && todo+=("$t"); fi
+  done
+  (( ${#todo[@]} )) || { echo "INFO sleep targets already ${verb}ed: unchanged"; return 0; }
+  if [[ "$dry" == 1 ]]; then echo "PLAN systemctl $verb ${todo[*]}"; return 0; fi
+  bns_run systemctl "$verb" "${todo[@]}" || { echo "FAIL systemctl $verb ${todo[*]}"; return 1; }
+  echo "INFO systemctl $verb ${todo[*]}"
+}
+
+# bns_logind <apply|undo> <dry>: the drop-in; a reload only when asked.
+bns_logind() {
+  local cmd="$1" dry="$2" rc
+  if [[ "$cmd" == apply ]]; then bns_put "$dry" "$(bns_dropin)" bns_dropin_content; rc=$?
+  else bns_del "$dry" "$(bns_dropin)" bns_dropin_content; rc=$?; fi
+  (( rc == 1 )) && return 1
+  (( rc == 3 )) && return 0
+  if [[ "${NO_SLEEP_LOGIND_RELOAD:-0}" != 1 ]]; then
+    echo "NOTE logind reads the drop-in on its next start or on 'systemctl reload systemd-logind' (SIGHUP, never a restart); NO_SLEEP_LOGIND_RELOAD=1 does it. The masked targets refuse every suspend meanwhile."
+    return 0
+  fi
+  if [[ "$dry" == 1 ]]; then echo "PLAN systemctl reload systemd-logind (SIGHUP)"; return 0; fi
+  bns_run systemctl reload systemd-logind || { echo "FAIL systemctl reload systemd-logind"; return 1; }
+  echo "INFO reloaded systemd-logind (SIGHUP, the sessions keep running)"
+}
+
+# bns_greeter <apply|undo> <dry>: the gdm dconf keyfile, lock and profiles.
+bns_greeter() {
+  local cmd="$1" dry="$2" f rc changed=0 op=bns_put
+  local -A fns=(["$(bns_gdm_key)"]=bns_gdm_key_content ["$(bns_gdm_lock)"]=bns_gdm_lock_content)
+  [[ "$cmd" == undo ]] && op=bns_del
+  for f in "${BNS_GDM_PROFILES[@]}"; do fns["$(bns_root)/etc/dconf/profile/$f"]=bns_gdm_profile_content; done
+  for f in "${!fns[@]}"; do
+    $op "$dry" "$f" "${fns[$f]}"; rc=$?
+    (( rc == 1 )) && return 1
+    (( rc == 0 )) && changed=1
+  done
+  (( changed )) || return 0
+  if [[ "$dry" == 1 ]]; then echo "PLAN dconf update"; return 0; fi
+  bns_run dconf update || { echo "FAIL dconf update"; return 1; }
+  echo "INFO dconf update: the greeter db is compiled"
+}
+
+# bns_gs <args>: gsettings on the caller's session bus when none is set.
+bns_gs() {
+  DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$(id -u)/bus}" gsettings "$@"
+}
+
+# bns_gdm_gs <key>: one greeter key, read as the greeter user under its profile.
+bns_gdm_gs() {
+  sudo -n -u "${NO_SLEEP_GDM_USER:-Debian-gdm}" env DCONF_PROFILE=gdm dbus-run-session -- \
+    gsettings get "$BNS_SCHEMA" "$1" 2>/dev/null
+}
+
+# bns_user <apply|undo> <dry>: the caller's AC idle action.
+bns_user() {
+  local cmd="$1" dry="$2" cur want st
+  st="$(bns_state)"
+  command -v gsettings >/dev/null || { echo "INFO no gsettings: no desktop idle policy"; return 0; }
+  cur="$(bns_gs get "$BNS_SCHEMA" sleep-inactive-ac-type 2>/dev/null)" ||
+    { echo "INFO no $BNS_SCHEMA for $(id -un): no desktop idle policy"; return 0; }
+  want="'nothing'"
+  if [[ "$cmd" == undo ]]; then
+    [[ -s "$st" ]] || { echo "INFO no saved desktop value: sleep-inactive-ac-type left at $cur"; return 0; }
+    want="$(cat "$st")"
+  fi
+  if [[ "$cur" == "$want" ]]; then
+    echo "INFO desktop sleep-inactive-ac-type already $cur: unchanged"
+    [[ "$cmd" == undo && "$dry" == 0 ]] && rm -f "$st"
+    return 0
+  fi
+  if [[ "$dry" == 1 ]]; then echo "PLAN gsettings set $BNS_SCHEMA sleep-inactive-ac-type ${want//\'/} (now $cur)"; return 0; fi
+  [[ "$cmd" == apply ]] && { mkdir -p "$(dirname "$st")" && echo "$cur" >"$st"; }
+  bns_gs set "$BNS_SCHEMA" sleep-inactive-ac-type "${want//\'/}" || { echo "FAIL gsettings set sleep-inactive-ac-type"; return 1; }
+  [[ "$cmd" == undo ]] && rm -f "$st"
+  echo "INFO desktop sleep-inactive-ac-type: $cur -> $want"
+}
+
+# bns_prop <name>: one live logind Manager property, or "?".
+bns_prop() {
+  local v
+  v="$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager "$1" 2>/dev/null)" || v="?"
+  v="${v#s }"; echo "${v//\"/}"
+}
+
+# bns_check <1|0> <line>: print the line as OK or RED and count the reds.
+bns_check() {
+  if [[ "$1" == 1 ]]; then echo "OK  $2"; else echo "RED $2"; BNS_RED=$((BNS_RED + 1)); fi
+}
+
+bns_show() {
+  local t k v ok
+  BNS_RED=0
+  for t in "${BNS_TARGETS[@]}"; do
+    ok=0; bns_masked "$t" && ok=1
+    bns_check "$ok" "target $t=$(systemctl is-enabled "$t" 2>/dev/null)"
+  done
+  ok=0; bns_same "$(bns_dropin)" bns_dropin_content && ok=1
+  bns_check "$ok" "logind dropin $(bns_dropin)"
+  for k in "${BNS_LOGIND_KEYS[@]}"; do
+    v="$(bns_prop "$k")"; ok=0; [[ "$v" == ignore ]] && ok=1
+    bns_check "$ok" "logind live $k=$v"
+  done
+  v="$(bns_gdm_gs sleep-inactive-ac-type || echo '?')"; ok=0; [[ "$v" == "'nothing'" ]] && ok=1
+  bns_check "$ok" "greeter ${NO_SLEEP_GDM_USER:-Debian-gdm} sleep-inactive-ac-type=$v"
+  echo "    greeter sleep-inactive-ac-timeout=$(bns_gdm_gs sleep-inactive-ac-timeout || echo '?')"
+  if command -v gsettings >/dev/null; then
+    v="$(bns_gs get "$BNS_SCHEMA" sleep-inactive-ac-type 2>/dev/null || echo '?')"; ok=0; [[ "$v" == "'nothing'" ]] && ok=1
+    bns_check "$ok" "desktop $(id -un) sleep-inactive-ac-type=$v"
+  fi
+  if (( BNS_RED )); then echo "RED $BNS_RED layer(s) still let the box sleep"; return 1; fi
+  echo "OK every layer keeps the box awake"
+}

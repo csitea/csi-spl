@@ -1,4 +1,4 @@
-# Box sleep policy: awake on AC, lid close still sleeps
+# Box sleep policy: awake on AC; never sleep (section 3)
 
 Issue SPL-2269. Owner HUM-10, poll 40d40bd0, answer A (msg 4a5233ef): "Keep it
 awake while plugged in (agents keep running; lid close still sleeps)".
@@ -49,3 +49,52 @@ whatever the idle settings are. The fix for that is on the power side: the
 charger, the cable or dock, or the load. The action leaves the UPower critical
 action alone, because without it the box powers off hard at 0 %. `show` prints
 the critical action and the battery state, so a read-back makes the risk visible.
+
+## 3. Never sleep: `do_box_no_sleep` (SPL-7849)
+
+Owner HUM-10 (topic 50e26cfe, msg c138e52d): turn sleep off on the box, which
+has no cable to move it to. It supersedes the "lid close still sleeps" choice
+of section 1 on the boxes it runs on.
+
+`cd csi-spl-utl && ./run -a do_box_no_sleep`
+(`csi-spl-utl/src/bash/run/box-no-sleep.func.sh`, test
+`csi-spl-utl/src/bash/tests/box-no-sleep.tst.sh`)
+
+| layer | setting |
+|---|---|
+| systemd | `systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target`: every suspend is refused, whoever asks |
+| logind drop-in `/etc/systemd/logind.conf.d/60-csi-spl-no-sleep.conf` | `HandleLidSwitch`, `HandleLidSwitchExternalPower`, `HandleLidSwitchDocked`, `HandleSuspendKey`, `IdleAction` = `ignore`. It sorts after the `50-` file of section 1, so it wins |
+| GDM greeter (login screen) | `/etc/dconf/db/gdm.d/90-csi-spl-no-sleep` (`sleep-inactive-ac-type='nothing'`, timeout 0) plus a lock, `/etc/dconf/profile/gdm` and `Debian-gdm` that add `system-db:gdm` (Debian's own profiles have none), then `dconf update` |
+| the desktop user (the caller) | gsettings `sleep-inactive-ac-type 'nothing'`; the old value is kept for undo |
+
+- `DRY_RUN=1` (the default) prints the plan. `DRY_RUN=0` applies it. A second
+  run changes nothing. It never touches the network settings.
+- `NO_SLEEP_CMD=undo` unmasks the targets, removes the files it wrote (a file
+  that differs from its own content is left alone), runs `dconf update` and
+  restores the desktop key.
+- `NO_SLEEP_CMD=show` reads every layer back, the greeter's keys as
+  `Debian-gdm` under `DCONF_PROFILE=gdm`, and exits 1 when any layer still
+  lets the box sleep.
+- logind reads the drop-in on its next start, or on
+  `systemctl reload systemd-logind` (SIGHUP, the sessions keep running). The
+  action reloads only with `NO_SLEEP_LOGIND_RELOAD=1`; until then the masked
+  targets refuse the lid's suspend.
+
+### 3.1 What put the box to sleep on 2026-12-13 (measured, n=2)
+
+- **02:23Z to 07:12Z, on AC.** The box rebooted at 02:08Z and nobody logged in
+  at the desktop, so the GDM greeter's power plugin ran with Debian's defaults:
+  `sleep-inactive-ac-type 'suspend'` after `sleep-inactive-ac-timeout` 900 s
+  (02:08Z + 900 s = 02:23Z; SPL-7860). The battery read `fully-charged` 97 %
+  at 02:17Z (`/var/lib/upower/history-charge-*.dat`), and the desktop user's
+  key was already `'nothing'` with logind `IdleAction=ignore`.
+- **09:50Z, hybrid sleep, on battery.** `journalctl -b -1`:
+  `09:49:55Z systemd-logind: The system will hybrid sleep now!`. The battery
+  discharged from 08:35Z (86 %) to 2 % at 09:49Z, which is UPower's
+  `PercentageAction=2.0` with `CriticalPowerAction=HybridSleep`: the case of
+  section 2. The box powered off at 0 % shortly after it woke at 09:56Z.
+
+With the targets masked, UPower's critical action is refused too, so a battery
+that drains to 0 % ends in a hard power-off instead of a hybrid sleep. The
+action does not change that: the cure for a drained battery is the power
+supply (section 2).

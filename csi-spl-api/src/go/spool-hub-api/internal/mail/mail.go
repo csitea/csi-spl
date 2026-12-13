@@ -318,7 +318,12 @@ func encodeWord(s string) string {
 	return "=?UTF-8?B?" + base64.StdEncoding.EncodeToString([]byte(s)) + "?="
 }
 
+// headerLineBreaks folds a CR, LF or CRLF into one space, so a value never
+// starts a header line of its own (SPL-7841, CodeQL go/email-injection).
+var headerLineBreaks = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")
+
 func encodeSubject(s string) string {
+	s = headerLineBreaks.Replace(s)
 	if isASCII(s) {
 		return s
 	}

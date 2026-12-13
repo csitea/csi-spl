@@ -49,7 +49,7 @@ func (s *Postgres) AddObjectTag(ctx context.Context, w ObjectTagWrite) (TopicTag
 		if ch.Changed, err = objectTagLinkTx(ctx, tx, w, tagID); err != nil {
 			return err
 		}
-		ch.Tags, err = topicTagSlugsTx(ctx, tx, w.Tenant, w.ID)
+		ch.Tags, err = topicTagSlugsTx(ctx, tx, w.Tenant, w.Kind, w.ID)
 		return err
 	})
 	if err != nil {
@@ -105,7 +105,7 @@ func (s *Postgres) RemoveObjectTag(ctx context.Context, w ObjectTagWrite) (Topic
 				return err
 			}
 		}
-		ch.Tags, err = topicTagSlugsTx(ctx, tx, w.Tenant, w.ID)
+		ch.Tags, err = topicTagSlugsTx(ctx, tx, w.Tenant, w.Kind, w.ID)
 		return err
 	})
 	if err != nil {

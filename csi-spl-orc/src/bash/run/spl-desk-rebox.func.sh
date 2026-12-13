@@ -50,7 +50,7 @@
 # @param TO_BOX (optional) - default spl_desk_box_default; never box-desk, never FROM_BOX
 # @param ROOT_KEY_JSON (optional) - pin / retire: the tenant's 0600 create JSON;
 # @param   default the newest $SPL_TENANTS_DIR/<tenant>.*.json
-# @param SPL_TENANTS_DIR (optional) - default /var/<org>/<org>-<app>/tenants/<env>
+# @param SPL_TENANTS_DIR (optional) - default <var app dir>/tenants/<env> (spl_run_paths)
 # @param DESK_NOTIFY_CMD (optional) - drain: the terminal leg, as do_spl_desk_up
 # @param DESK_MUTE (optional) - seat: as do_spl_desk_up_all
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -107,8 +107,11 @@ _spl_rebox_all() {
 # (spl_newest_tenant_key: the lexically last <tenant>.*.json).
 _spl_rebox_root_key() {
   [[ -n "${ROOT_KEY_JSON:-}" ]] && { printf '%s\n' "$ROOT_KEY_JSON"; return 0; }
-  local org="${SPL_ORG_APP%%-*}" dir k
-  dir="${SPL_TENANTS_DIR:-/var/$org/$SPL_ORG_APP/tenants/$ENV}"
+  local dir="${SPL_TENANTS_DIR:-}" k
+  if [[ -z "$dir" ]]; then
+    declare -F spl_var_app_subdir >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/bash/funcs/spl-run-paths.func.sh"
+    spl_var_app_subdir dir "tenants/$ENV" || { do_log "FATAL no root key for $1: no tenants dir (no tree for spl_run_paths): pass ROOT_KEY_JSON or set SPL_TENANTS_DIR"; return 1; }
+  fi
   # shellcheck source=../../../lib/bash/funcs/spl-newest-tenant-key.func.sh
   declare -F spl_newest_tenant_key >/dev/null ||
     source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-newest-tenant-key.func.sh"

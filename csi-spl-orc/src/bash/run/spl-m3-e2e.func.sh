@@ -70,7 +70,7 @@
 # @param   $SPL_TENANTS_DIR/<tenant>.*.json. The 0600 JSON do_spl_tenant_create
 # @param   wrote (field root_private_key); or ROOT_KEY = a root.key file instead
 # @param M3_CREATE_TENANT (optional) - prd: 1 = create the test tenant when no key JSON exists
-# @param SPL_TENANTS_DIR (optional) - default /var/<org>/<org>-<app>/tenants/<env>
+# @param SPL_TENANTS_DIR (optional) - default <var app dir>/tenants/<env> (spl_run_paths)
 # @param M3_HUMAN_EMAIL (optional) - dev default m3-e2e-human@example.com; prd a plus-address
 # @param M3_OUTSIDER_EMAIL (optional) - never invited; dev default m3-e2e-outsider@example.com
 # @param M3_HUMAN_ROLE (optional) - the invite role: dev member, prd owner
@@ -155,8 +155,11 @@ spl_m3_prd_prepare() {
   [[ "$tenant" =~ ^e2e(-[a-z0-9]+)?$ ]] || {
     do_log "FATAL prd runs only in a test tenant (^e2e(-[a-z0-9]+)?$), got '$tenant': prd tenants are real"; return 1; }
   [[ -n "${ROOT_KEY_JSON:-}${ROOT_KEY:-}" ]] && return 0
-  local org="${SPL_ORG_APP%%-*}" dir
-  dir="${SPL_TENANTS_DIR:-/var/$org/$SPL_ORG_APP/tenants/$ENV}"
+  local dir="${SPL_TENANTS_DIR:-}"
+  if [[ -z "$dir" ]]; then
+    declare -F spl_var_app_subdir >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/bash/funcs/spl-run-paths.func.sh"
+    spl_var_app_subdir dir "tenants/$ENV" || { do_log "FATAL no tenants dir for $tenant (no tree for spl_run_paths): set SPL_TENANTS_DIR (or pass ROOT_KEY_JSON)"; return 1; }
+  fi
   # shellcheck source=../../../lib/bash/funcs/spl-newest-tenant-key.func.sh
   declare -F spl_newest_tenant_key >/dev/null ||
     source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-newest-tenant-key.func.sh"

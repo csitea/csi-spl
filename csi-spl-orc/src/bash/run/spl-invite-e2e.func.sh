@@ -36,7 +36,7 @@
 # @param ROOT_KEY_JSON (optional) - the tenant's 0600 key JSON (field
 # @param   root_private_key); default the newest $SPL_TENANTS_DIR/<tenant>.*.json
 # @param   when readable. None: step 6 is SKIPPED
-# @param SPL_TENANTS_DIR (optional) - default /var/<org>/<org>-<app>/tenants/<env>
+# @param SPL_TENANTS_DIR (optional) - default <var app dir>/tenants/<env> (spl_run_paths)
 # @param INVITE_E2E_RUN_ID (optional) - the plus tag; default the CI run id, else a UTC stamp
 # @param INVITE_E2E_TIMEOUT (optional) - seconds to wait for the mail, default 240
 # @param SPL_STATE_DIR (optional) - default $HOME/.local/share/<org>-<app>/cloud/<env>
@@ -110,12 +110,16 @@ spl_invite_e2e_test_workspace() {
 # spl_invite_e2e_root_key <tenant> <state dir>: stage the tenant root key and
 # the spool CLI for step 6, when a key JSON is readable. None = step 6 SKIPPED.
 spl_invite_e2e_root_key() {
-  local tenant="$1" st="$2" json="${ROOT_KEY_JSON:-}" org="${SPL_ORG_APP%%-*}"
+  local tenant="$1" st="$2" json="${ROOT_KEY_JSON:-}" dir="${SPL_TENANTS_DIR:-}"
   if [[ -z "$json" ]]; then
     # shellcheck source=../../../lib/bash/funcs/spl-newest-tenant-key.func.sh
     declare -F spl_newest_tenant_key >/dev/null ||
       source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-newest-tenant-key.func.sh"
-    json="$(spl_newest_tenant_key "${SPL_TENANTS_DIR:-/var/$org/$SPL_ORG_APP/tenants/$ENV}" "$tenant" 2>/dev/null)" || json=""
+    if [[ -z "$dir" ]]; then
+      declare -F spl_var_app_subdir >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/bash/funcs/spl-run-paths.func.sh"
+      spl_var_app_subdir dir "tenants/$ENV" || do_log "WARN no tenants dir (no tree for spl_run_paths): set SPL_TENANTS_DIR"
+    fi
+    [[ -n "$dir" ]] && json="$(spl_newest_tenant_key "$dir" "$tenant" 2>/dev/null)" || json=""
   fi
   export M3_ROOT_KEY="" M3_SPOOL=""
   if [[ -z "$json" || ! -r "$json" ]]; then

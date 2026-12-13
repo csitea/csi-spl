@@ -75,10 +75,11 @@ tax-sync          | 43 5 * * 3      | src/bash/scripts/tax-sync-cron.sh         
 push-orphan-check | * * * * *       | src/bash/scripts/push-orphan-check-cron.sh              | push-orphan-check/cron.log |
 restore-drill-red-note | 7,37 * * * *  | src/bash/scripts/restore-drill-red-note-cron.sh         | restore-drill-red-note/cron.log |
 login2-sync       | */5 * * * *     | src/bash/scripts/login2-sync-cron.sh                    | login2-sync/cron.log  |
-# SPL-7854 (spec 058 "Auth Replicator"): the source box publishes its Claude login sealed to the trusted replicas (role home);
-# a replica fetches it every cnf env.box.auth_replicator.every_min minutes (role login-replica). Both talk to the hub as the desk.
-auth-replica-pub  | */5 * * * *     | src/bash/scripts/auth-replica-publish-cron.sh           | auth-replica/publish.log | | desk | home
-auth-replicator   | */5 * * * *     | src/bash/scripts/auth-replicator-cron.sh                | auth-replica/replicator.log | | desk | login-replica
+# SPL-7854 (spec 058 "Auth Replicator", both ways: owner HUM-10 msg 57d3813f): every trusted box publishes the Claude login it
+# renewed, sealed to the other trusted boxes, and fetches every cnf env.box.auth_replicator.every_min minutes. Both rows on
+# the source (role home) and the replicas (role login-replica); they talk to the hub as the desk.
+auth-replica-pub  | */5 * * * *     | src/bash/scripts/auth-replica-publish-cron.sh           | auth-replica/publish.log | | desk | home,login-replica
+auth-replicator   | */5 * * * *     | src/bash/scripts/auth-replicator-cron.sh                | auth-replica/replicator.log | | desk | home,login-replica
 file-streams      | * * * * *       | src/bash/scripts/file-stream-follow-cron.sh             | file-streams/cron.log | | desk:any
 weekly-limit-alert | */5 * * * *    | src/bash/scripts/weekly-limit-alert-cron.sh             | weekly-limit-alert/cron.log | | desk
 agent-model-audit | 17 6 * * *    | src/bash/scripts/agent-model-audit-cron.sh              | agent-model-audit/cron.log | | desk

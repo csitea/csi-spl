@@ -23,6 +23,13 @@ spl_auth_replica_spool() {
     SPOOL_HUB_URL="$SPL_HUB_URL" SPOOL_TENANT="$tenant" "$SPL_SPOOL" auth-replica "$@" </dev/null
 }
 
+# spl_auth_replica_cred <op> [file]: one agent-login-cred.sh op on this box's
+#   agent login (AUTH_REPLICA_CRED_CMD, tests: stands in for the helper).
+spl_auth_replica_cred() {
+  local helper="${AUTH_REPLICA_CRED_CMD:-$PROJ_PATH/src/bash/scripts/agent-login-cred.sh}"
+  env LOGIN_KIND=claude bash "$helper" "$@"
+}
+
 # spl_auth_replica_tmpdir: a fresh 0700 directory for one sign-in, on tmpfs
 # when the box has /dev/shm (the sign-in never touches a disk there); the
 # caller removes it. AUTH_REPLICA_TMP (tests) is the parent.

@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: the Auth Replicator's box side (SPL-7854, spec 058 "Auth
+# Replicator") on a temp tree, a stub hub and FAKE Claude logins (no real
+# login is read): auth-replica-peer.sh, do_spl_auth_replicator (through the
+# REAL do_spl_agent_cred_sync) and do_spl_auth_replica_publish.
+#   1. peer: the read ops on a file of a 0700 dir of this user reach the
+#      login helper with that dir as the home; a write op, a path that leaves
+#      the dir, a dir not 0700 and a bad jq path are refused (exit 2) and the
+#      helper never runs
+#   2. replicator refusals: the hub answers untrusted -> exit 0, no sync;
+#      stale_key -> exit 0, the next tick retries; the hub unreachable ->
+#      exit 1; the fetched directory is removed on every path
+#   3. replicator: a newer fetched login replaces the target's (600, the old
+#      one kept as .bak-cred-*, the claude -p proof ran), only the two
+#      .claude.json fields cross, the fetched directory is removed, no output
+#      line carries the token; the next tick inside every_min skips; a forced
+#      one with the same login is up to date
+#   4. replicator: a fetched login of another account -> REFUSED, exit 2, the
+#      target untouched
+#   5. publish: a box the hub does not trust as the source -> exit 0, nothing
+#      sent; else the login's files reach `publish` (the account file holds
+#      oauthAccount and hasCompletedOnboarding only), the next tick is up to
+#      date with no hub call; the login renewed -> published again; a probe
+#      that is not ok -> REFUSED, nothing sent; DRY_RUN=1 plans only; no
+#      output line carries the token
+#   CONTROL (red): case 3's copy check fails when the replicator's sync runs
+#   against a directory with an older login (nothing copied)
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+source "$TEST_DIR/test-lib.inc.sh"
+fails=0
+export IN_ORC_RUN="spl-auth-replicator spl-auth-replica-publish spl-agent-cred-sync"
+
+SECRET="fake-oauth-token-$$"
+ME="$(id -un)"; CRED="$PROJ_ROOT/src/bash/scripts/agent-login-cred.sh"; PEER="$PROJ_ROOT/src/bash/scripts/auth-replica-peer.sh"
+CNF="$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml"
+HH="$T/here"; SH="$T/src"; PLOG="$T/probe.log"; HLOG="$T/hub.log"
+mkclaude() { mkdir -p "$1/.claude"; printf '{"claudeAiOauth":{"accessToken":"%s-%s","expiresAt":%s}}\n' "$SECRET" "$2" "$2" >"$1/.claude/.credentials.json"
+  printf '{"oauthAccount":{"accountUuid":"%s"},"hasCompletedOnboarding":true,"projects":{"p":1}}\n' "$3" >"$1/.claude.json"; chmod 600 "$1/.claude/.credentials.json" "$1/.claude.json"; }
+lab() { printf 'acct-%s' "$(printf '%s' "$1" | sha256sum | cut -c1-8)"; }
+reset() { rm -rf "$HH" "$SH" "$T/st" "$T/shm" "$T/pub"; mkdir -p "$HH/.local/bin" "$T/st" "$T/shm"; : >"$PLOG"; : >"$HLOG"
+  printf '#!/bin/bash\necho "$*" >>%q\necho "${FAKE_PROOF_OUT:-ok}"\n' "$PLOG" >"$HH/.local/bin/claude"; chmod +x "$HH/.local/bin/claude"; }
+
+# the stub hub: fetch writes the login of $FETCH_HOME into --dir (HUB_MODE ok),
+# or refuses; recipients / publish answer as the hub does
+cat >"$T/hub" <<'H'
+#!/usr/bin/env bash
+echo "$*" >>"$HLOG"
+op="$2"; dir=""; while (($#)); do [[ "$1" == --dir ]] && dir="$2"; shift; done
+echo "$dir" >"$T/lastdir"
+case "${HUB_MODE:-ok}:$op" in
+  untrusted:*) echo "spool: hub refused: untrusted (this box is not trusted with the sign-in)" >&2; exit 1 ;;
+  stale:*) echo "spool: hub refused: stale_key (re-seal pending)" >&2; exit 1 ;;
+  down:*) echo "spool: dial tcp: connection refused" >&2; exit 1 ;;
+  notsource:*) echo "spool: hub refused: not_source (trusted as replica)" >&2; exit 1 ;;
+  ok:fetch) mkdir -p "$dir/.claude"; cp "$FETCH_HOME/.claude/.credentials.json" "$dir/.claude/"
+    jq -c '{oauthAccount, hasCompletedOnboarding}' "$FETCH_HOME/.claude.json" >"$dir/.claude.json"
+    echo '{"kind":"claude","account_label":"acct-x","expires_at":"2030-01-01T00:00:00Z","published_at":"2026-12-13T00:00:00Z","files":[".claude.json",".claude/.credentials.json"]}' ;;
+  ok:recipients) echo '{"kind":"claude","recipients":[{"box":"far-box","recipient":"age1x"}],"unenrolled":[],"sealed_to":null}' ;;
+  ok:publish) rm -rf "$T/pub"; cp -a "$dir" "$T/pub"; echo '{"kind":"claude","state":"published","sealed_to":["far-box"],"files":2,"published_at":"2026-12-13T00:00:00Z"}' ;;
+esac
+H
+chmod +x "$T/hub"
+export T HLOG
+
+common=(SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/spool/box.env" SPOOL_BOX_TAG=box-a SPOOL_AGENT_USER="$ME"
+  AUTH_REPLICA_HUB_CMD="$T/hub" AUTH_REPLICA_STATE_DIR="$T/st" AUTH_REPLICA_TMP="$T/shm" AUTH_REPLICA_CNF="$CNF")
+repl() { SNIPPET=do_spl_auth_replicator in_orc "${common[@]}" CRED_AGENT_HOME="$HH" CRED_SUDO= CRED_SYNC_CNF="$CNF" FETCH_HOME="$SH" "$@" 2>&1; }
+# the source's login helper: the real one on $SH, the probe answers FAKE_PROBE
+cat >"$T/cred" <<C
+#!/usr/bin/env bash
+[[ "\$1" == probe ]] && { echo "\${FAKE_PROBE:-ok} stub"; exit 0; }
+LOGIN_AGENT_USER=$ME LOGIN_AGENT_HOME=$SH LOGIN_SUDO= exec bash $CRED "\$@"
+C
+chmod +x "$T/cred"
+publ() { SNIPPET=do_spl_auth_replica_publish in_orc "${common[@]}" AUTH_REPLICA_CRED_CMD="$T/cred" "$@" 2>&1; }
+mkdir -p "$T/spool"; : >"$T/spool/box.env"
+ALL=""
+
+# 1
+reset; mkdir -m 700 "$T/pd"; mkclaude "$T/pd" 1900000000000 u-1
+printf '#!/usr/bin/env bash\necho "helper $* home=$LOGIN_AGENT_HOME sudo=[$LOGIN_SUDO]" >>%q\n' "$T/helper.log" >"$T/helper"; chmod +x "$T/helper"
+peer() { : >"$T/helper.log"; AUTH_REPLICA_PEER_HELPER="$T/helper" bash "$PEER" "$@" >/dev/null 2>&1; }
+peer "$T/pd" fstat .claude/.credentials.json .claudeAiOauth.expiresAt; r1=$?; l1="$(cat "$T/helper.log")"
+out="$(bash "$PEER" "$T/pd" fstat .claude/.credentials.json .claudeAiOauth.expiresAt)"
+[[ $r1 == 0 && "$l1" == "helper fstat .claude/.credentials.json .claudeAiOauth.expiresAt home=$T/pd sudo=[]" && "$out" =~ ^[0-9a-f]{12}\ 1900000000$ ]] \
+  && pass "1 peer: a read op reaches the helper on the fetched dir, no sudo" || fail "1 peer read: $r1 '$l1' '$out'"
+mkdir -m 755 "$T/open"; bad=0
+for c in "$T/pd fput .claude/.credentials.json 1" "$T/pd put" "$T/pd fget ../x" "$T/pd fget /etc/passwd" "$T/open fget .claude.json" \
+  "$T/pd fstat .claude.json \$(id)" "relative fget .claude.json" "$T/pd fget"; do
+  read -r -a a <<<"$c"; peer "${a[@]}"; rc=$?; [[ $rc == 2 && ! -s "$T/helper.log" ]] || { bad=1; echo "  not refused: '$c' rc=$rc"; }
+done
+((bad == 0)) && pass "1 peer: writes, paths out of the dir, a non-0700 dir, bad args refused, helper never run" || fail "1 peer refusals"
+
+# 2
+reset; mkclaude "$SH" 1900000000000 u-1
+o2="$(repl HUB_MODE=stale DRY_RUN=0)"; r2=$?; o3="$(repl HUB_MODE=down DRY_RUN=0)"; r3=$?; o1="$(repl HUB_MODE=untrusted DRY_RUN=0)"; r1=$?
+if [[ $r1 == 0 && "$o1" == *"nothing to do: the hub answers untrusted"* && $r2 == 0 && "$o2" == *"not yet: the hub answers stale_key"* \
+  && $r3 == 1 && "$o3" == *"FAILED the fetch"* && -z "$(ls -A "$T/shm")" && ! -e "$HH/.claude/.credentials.json" && ! -s "$PLOG" ]]; then
+  pass "2 replicator: untrusted and stale_key exit 0, a dead hub exit 1, no sync, the dir removed; stale_key and a dead hub retry at the next tick"
+else fail "2 replicator refusals r=$r1/$r2/$r3"; printf '%s\n---\n%s\n---\n%s\n' "$o1" "$o2" "$o3"; ls -A "$T/shm"; fi
+o4="$(repl HUB_MODE=untrusted DRY_RUN=0)"
+[[ "$o4" == *"skip: the last fetch was"* ]] && pass "2 an untrusted answer waits every_min too" || { fail "2 untrusted no wait"; echo "$o4"; }
+
+# 3
+c3() { reset; mkclaude "$SH" "$1" u-1; mkclaude "$HH" 1800000000000 u-1
+  out="$(repl DRY_RUN=0)"; rc=$?; ALL+="$out"
+  [[ $rc == 0 && "$out" == *"copied $(lab u-1)"* && "$out" == *"the claude -p proof is ok"* ]] && cmp -s "$SH/.claude/.credentials.json" "$HH/.claude/.credentials.json" \
+    && [[ "$(stat -c %a "$HH/.claude/.credentials.json")" == 600 ]] && grep -q 1800000000000 "$HH/.claude/.credentials.json".bak-cred-* \
+    && jq -e '.projects.p == 1' "$HH/.claude.json" >/dev/null && [[ -s "$PLOG" && -z "$(ls -A "$T/shm")" ]] || { echo "  rc=$rc out=$out"; return 1; }
+}
+c3 1900000000000 && pass "3 replicator: a newer login replaces the target's through the real sync, the dir removed" || fail "3 replicator copy"
+o="$(repl DRY_RUN=0)"; [[ "$o" == *"skip: the last fetch was 0 min ago (every 30 min)"* ]] && pass "3 the next tick inside every_min skips" || { fail "3 skip"; echo "$o"; }
+o="$(repl DRY_RUN=0 AUTH_REPLICA_FORCE=1)"; ALL+="$o"; [[ "$o" == *"up to date"* ]] && pass "3 a forced tick with the same login is up to date" || { fail "3 up to date"; echo "$o"; }
+c3 1700000000000 2>/dev/null >/dev/null && fail "3 CONTROL: an older fetched login was reported copied" || pass "3 CONTROL: an older fetched login is not copied"
+
+# 4
+reset; mkclaude "$SH" 1900000000000 u-other; mkclaude "$HH" 1800000000000 u-1; cp "$HH/.claude/.credentials.json" "$T/before"
+o="$(repl DRY_RUN=0)"; rc=$?; ALL+="$o"
+[[ $rc == 2 && "$o" == *"REFUSED the target's main login is another account"* ]] && cmp -s "$T/before" "$HH/.claude/.credentials.json" && [[ -z "$(ls -A "$T/shm")" ]] \
+  && pass "4 replicator: another account is refused, the target untouched" || { fail "4 other account rc=$rc"; echo "$o"; }
+
+# 5
+reset; mkclaude "$SH" 1900000000000 u-1
+o1="$(publ HUB_MODE=notsource DRY_RUN=0)"; r1=$?
+o2="$(publ DRY_RUN=1)"; r2=$?
+o3="$(publ DRY_RUN=0)"; r3=$?; ALL+="$o1$o2$o3"
+if [[ $r1 == 0 && "$o1" == *"this box is not the source"* && $r2 == 0 && "$o2" == *"PLAN publish $(lab u-1)"* && $r3 == 0 && "$o3" == *"published $(lab u-1)"* ]] \
+  && cmp -s "$SH/.claude/.credentials.json" "$T/pub/.claude/.credentials.json" && [[ "$(jq -c 'keys' "$T/pub/.claude.json")" == '["hasCompletedOnboarding","oauthAccount"]' ]] \
+  && [[ "$(grep -c '^auth-replica publish' "$HLOG")" == 1 && "$(stat -c %a "$T/pub/.claude/.credentials.json")" == 600 && -z "$(ls -A "$T/shm")" ]]; then
+  pass "5 publish: not the source exits 0, a dry run plans, then the login's files reach publish once, 600, the dir removed"
+else fail "5 publish r=$r1/$r2/$r3"; printf '%s\n---\n%s\n---\n%s\n' "$o1" "$o2" "$o3"; cat "$HLOG"; fi
+: >"$HLOG"; o="$(publ DRY_RUN=0)"
+[[ "$o" == *"up to date"* && ! -s "$HLOG" ]] && pass "5 the next tick is up to date with no hub call" || { fail "5 up to date"; echo "$o"; cat "$HLOG"; }
+mkclaude "$SH" 1950000000000 u-1; o="$(publ DRY_RUN=0)"; ALL+="$o"
+[[ "$o" == *"published"* ]] && grep -q 1950000000000 "$T/pub/.claude/.credentials.json" && pass "5 a renewed login is published again" || { fail "5 renewal"; echo "$o"; }
+mkclaude "$SH" 1990000000000 u-1; : >"$HLOG"; o="$(publ DRY_RUN=0 FAKE_PROBE=expired)"; rc=$?
+[[ $rc == 1 && "$o" == *"REFUSED the login here does not probe ok (expired)"* ]] && ! grep -q '^auth-replica publish' "$HLOG" \
+  && pass "5 a login that does not probe ok is not published" || { fail "5 probe rc=$rc"; echo "$o"; }
+
+[[ "$ALL" != *"$SECRET"* ]] && pass "no output line carries the token" || fail "an output line carries the token"
+echo "=== spl-auth-replica: $fails failure(s) ==="
+((fails == 0))

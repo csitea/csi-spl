@@ -1,0 +1,81 @@
+#!/bin/bash
+#------------------------------------------------------------------------------
+# @description The Auth Replicator (SPL-7854, spec 058 "Auth Replicator"; owner
+# @description HUM-10 t1 4c62d073 msgs c5eeae69, 63d8d654, 2ab64983): on a box
+# @description an owner or admin trusted as a replica, fetch the workspace's
+# @description Claude Code sign-in from the hub and replace this box's agent
+# @description login with it only when it is newer. Every
+# @description env.box.auth_replicator.every_min minutes (cnf, default 30; the
+# @description cron row ticks every 5 and skips until that much passed).
+# @description Steps: `spool auth-replica fetch` as the box's fleet desk (its
+# @description pinned key) opens the sealed copy into a fresh 0700 directory on
+# @description tmpfs; then do_spl_agent_cred_sync copies it, source = that
+# @description directory (auth-replica-peer.sh, read ops only), target = this
+# @description box, with every guard of the sync: newer only, never another
+# @description account label on the main login, temp + mv mode 600 with the
+# @description old file kept as .bak-cred-<UTC>, a headless `claude -p` proof,
+# @description and the old files put back when the proof fails. Running
+# @description agents keep working: the same file swap the ssh sync does. The
+# @description directory is removed on every path. A box the hub does not
+# @description trust (untrusted, revoked) or with nothing published (no_blob)
+# @description logs one line and exits 0. Prints names, the account label and
+# @description times only, never a byte of the sign-in. Dry run unless DRY_RUN=0.
+# @param DRY_RUN (optional) - 1 (default) or 0
+# @param AUTH_REPLICA_FORCE (optional) - 1 = run now, whatever every_min says
+# @param AUTH_REPLICA_ENV (optional) - dev or prd, default box.env SPOOL_FLEET_ENV
+# @param AUTH_REPLICA_HUB_CMD (optional, tests) - stands in for the hub: gets `auth-replica fetch --kind claude --dir <d>`
+# @param AUTH_REPLICA_SYNC_CMD (optional, tests) - the sync, default do_spl_agent_cred_sync
+# @param AUTH_REPLICA_STATE_DIR (optional) - default <var app dir>/auth-replica
+# @param AUTH_REPLICA_TMP (optional, tests) - the parent of the 0700 directory, default /dev/shm
+# @example ./run -a do_spl_auth_replicator
+# @example AUTH_REPLICA_FORCE=1 DRY_RUN=0 ./run -a do_spl_auth_replicator
+#------------------------------------------------------------------------------
+do_spl_auth_replicator() {
+  local dry="${DRY_RUN:-1}" here st every last now d out rc
+  [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
+  here="$(spl_box_key SPOOL_BOX_TAG)"
+  [[ "$here" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$here" != auth-replica ]] || { _ar_say "FATAL box.env names no SPOOL_BOX_TAG"; return 2; }
+  st="$(spl_auth_replica_state_dir)"; mkdir -p "$st" 2>/dev/null || { _ar_say "FATAL cannot create $st"; return 1; }
+  every="$(spl_auth_replica_cnf every_min 30)"
+  [[ "$every" =~ ^[1-9][0-9]*$ ]] || { _ar_say "FATAL cnf env.box.auth_replicator.every_min must be minutes, got '$every'"; return 1; }
+  now="$(date +%s)"; last="$(cat "$st/replicator.last" 2>/dev/null)"
+  if [[ "${AUTH_REPLICA_FORCE:-0}" != 1 && "$last" =~ ^[0-9]+$ ]] && ((now - last < every * 60)); then
+    _ar_say "skip: the last fetch was $(((now - last) / 60)) min ago (every $every min)"; return 0
+  fi
+  d="$(spl_auth_replica_tmpdir)" || { _ar_say "FATAL no private temp directory"; return 1; }
+  out="$(_ar_fetch "$d")"; rc=$?
+  if ((rc != 0)); then rm -rf -- "$d"; _ar_refused "$out" "$now" "$st" "$dry"; return; fi
+  _ar_say "fetched $(jq -r '"\(.account_label) expires \(.expires_at), published \(.published_at)"' <<<"$out" 2>/dev/null)"
+  CRED_VENDOR=claude CRED_SRC_BOX=auth-replica CRED_DST_BOX="$here" CRED_PEERS="auth-replica=$d" SPOOL_BOX_TAG="$here" \
+    CRED_PEER_CMD="bash $PROJ_PATH/src/bash/scripts/auth-replica-peer.sh" DRY_RUN="$dry" ${AUTH_REPLICA_SYNC_CMD:-do_spl_agent_cred_sync}
+  rc=$?
+  rm -rf -- "$d"
+  ((dry == 0 && rc == 0)) && printf '%s\n' "$now" >"$st/replicator.last"
+  return "$rc"
+}
+
+_ar_say() { echo "auth-replicator: $*"; }
+
+# _ar_fetch <dir>: the sealed copy opened into dir; the JSON answer, or the
+# refusal on stdout and exit != 0.
+_ar_fetch() {
+  local out
+  out="$(spl_auth_replica_spool fetch --kind claude --dir "$1" 2>&1)" || { printf '%s' "$out" | tail -n 1; return 1; }
+  grep -m 1 '^{' <<<"$out"
+}
+
+# _ar_refused <msg> <now> <state dir> <dry>: an untrusted, revoked or empty answer
+# is the hub's word, not a failure (exit 0, and the next try waits every_min);
+# anything else fails.
+_ar_refused() {
+  if [[ "$1" =~ refused:\ (stale_key) ]]; then
+    _ar_say "not yet: the hub answers stale_key, the source re-seals to this box's key at its next tick; the next tick tries again"
+    return 0
+  fi
+  if [[ "$1" =~ refused:\ (untrusted|revoked|no_blob|not_replica) ]]; then
+    _ar_say "nothing to do: the hub answers ${BASH_REMATCH[1]}"
+    [[ "$4" == 0 ]] && printf '%s\n' "$2" >"$3/replicator.last"
+    return 0
+  fi
+  _ar_say "FAILED the fetch: $1"; return 1
+}

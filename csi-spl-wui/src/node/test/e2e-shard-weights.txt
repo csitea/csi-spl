@@ -175,6 +175,8 @@
 # mock bundle (n=1, 2026-12-04), until a refresh measures CI.
 # qto-tree-headings-capped (SPL-7286) is new: 4 s, its one runner line on a generated
 # mock bundle (n=1, 2026-12-04), until a refresh measures CI.
+# doc-tags (spec 196 section 9, SPL-7830) is new: 35 s, the median of its two runner lines
+# (37, 32 s) on a generated mock bundle (n=2, 2026-12-13), until a refresh measures CI.
 # qto-tree-rename-capped (SPL-7249) is new: 13 s, its one runner line on a generated
 # mock bundle (n=1, 2026-12-04), until a refresh measures CI.
 # topic-menu-jump-lane (SPL-7228) is new: 4 s, its one runner line on a generated
@@ -290,6 +292,7 @@ tests/e2e/dm-remove-from-list.test.mjs 6
 tests/e2e/dm-reply-topic-to.test.mjs 11
 tests/e2e/dm-start-message.test.mjs 55
 tests/e2e/doc-path-links.test.mjs 3
+tests/e2e/doc-tags.test.mjs 35
 tests/e2e/dock-buttons.test.mjs 21
 tests/e2e/docs-dock-collapse.test.mjs 17
 tests/e2e/docs-links.test.mjs 6

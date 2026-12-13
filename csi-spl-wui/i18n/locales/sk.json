@@ -1009,7 +1009,7 @@
     "move": {
       "channel_title": "Presunúť túto tému do kanála",
       "topic_title": "Presunúť túto správu do témy",
-      "filter": "Filter",
+      "filter": "Filtrovať",
       "no_channels": "Nie je iný kanál, do ktorého môžete písať.",
       "no_topics": "Žiadna téma nevyhovuje.",
       "done_channel": "Presunuté do #{channel}",
@@ -3604,7 +3604,7 @@
     "col_title": "Názov",
     "folder_name": "Názov priečinka",
     "col_body": "Obsah",
-    "filter": "Filter",
+    "filter": "Filtrovať",
     "filter_placeholder": "Filtrovať podľa textu alebo čísla",
     "sort_by": "Zoradiť podľa: {col}",
     "grid_total": "Položky: {n}",

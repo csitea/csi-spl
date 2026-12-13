@@ -55,6 +55,8 @@ eq "the SEND path splits it for an AGY sender too" 1 "$(strips AGY-75)"
 
 # ── the agy launcher marks its pane and splits the strip at spawn ──────────
 WD="$T_TMP/wd"; mkdir -p "$WD"
+# The pane runs the launcher's dry run, no agent: the start check is not this test's.
+export SPAWN_START_CHECK=0
 out="$(bash "$T_SCRIPTS/spawn-window.sh" agy auto "$WD")"; read -r ID PANE <<<"$out"
 eq "spawn-window.sh agy marks the pane @spool_strip 1" 1 \
   "$("${TM[@]}" display-message -p -t "$PANE" '#{@spool_strip}')"

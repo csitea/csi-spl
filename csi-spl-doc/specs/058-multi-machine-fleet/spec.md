@@ -411,3 +411,25 @@ the local one.
   poke and one forward per send (n = 20), each forward with its msg_id. A
   probe line starts no forward. A hub leg that hangs for 8 s does not delay
   the send. It also checks the forwarder and relay arguments.
+
+## 8. A remote spawn says SPAWNED only for a running agent (SPL-7882)
+
+`spawn-remote.sh --serve` writes `SPAWNED` in `serve.log` and answers ok only
+when its `spawn-window.sh` exits 0, and that exit now means an agent runs in
+the pane. On 2026-12-13 (n=1) a launcher ended in `ERROR: mkdir -p ... FAILED`
+and left a bare shell in a live pane; the start check took it for a slow start
+(one WARN, exit 0), so the lane counted as placed. grok, agy, qwen and mistral
+had no check at all.
+
+| what the pane shows | `spawn-window.sh` | `serve.log`, reply |
+|---|---|---|
+| the input box (claude, codex) | exit 0, as before | `SPAWNED`, ok |
+| no box in time, or a kind with no box check, and the CLI's process runs under the pane (the same pid on two polls) | exit 0 (claude, codex: the WARN stays) | `SPAWNED`, ok |
+| the shell a failed launcher leaves | exit 4 at once, the window killed, the launcher's error line in the reason | `FAILED`, failed |
+| neither within `SPAWN_AGENT_PROC_WAIT` (120 s from the window) | exit 4, the window killed | `FAILED`, failed |
+
+Exit 4 is a failed try like any other: a claimed ask goes back in line and the
+placer closes nothing as placed. `SPAWN_START_CHECK=0` (a rotation, an agent
+restart) skips it: those callers look for the new pid themselves.
+
+Test: `csi-spl-orc/src/bash/features/spawn-agents/tests/test-spawn-remote-false-spawned.sh`.

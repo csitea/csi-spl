@@ -41,9 +41,19 @@
 # killed and the claim released. SPAWN_START_CHECK=0 skips it (the
 # rotation and the agent restart run their own after the pid is known).
 #
+# AGENT PROCESS (SPL-7882): "<ID> <PANE>" and exit 0 say an agent runs, so a
+# start whose input box was not seen (none in time, or a kind with no such
+# check: grok, agy, qwen, mistral) must show the CLI's process under the pane,
+# the same pid on two polls, within SPAWN_AGENT_PROC_WAIT (120 s) of the
+# window. A launcher that failed leaves a bare shell in a live pane: seen at
+# once, for every kind. Either is exit 4 like a pane that ended, the window
+# killed, the launcher's own ERROR line in the last line here. Before it, a
+# launcher that died on `mkdir -p ... FAILED` was one WARN and exit 0, and
+# spawn-remote wrote SPAWNED for it (2026-12-13). SPAWN_START_CHECK=0 skips it.
+#
 # Exit: 0 ok, 2 usage, 3 id taken, 4 tmux printed no pane id, the new pane
-# is gone before its seed, or it ended during the start check (all three
-# release the claim), 5 no session,
+# is gone before its seed, it ended during the start check, or no agent
+# process came up in it (all release the claim), 5 no session,
 # 6 this machine is draining (do_spl_box_leave; do_spl_box_join ends it),
 # 7 refused by the peer gate (spec 068 L5: a seat spawns only under the
 # `spawn` mutex with its fence held; do_spl_peer_gate says why), 8 the
@@ -937,6 +947,7 @@ done
 }
 sw_pane_cmd "$@"
 
+SW_WINDOW_AT="$(date +%s)"
 # The pane id is the first line that IS one: an after-new-window hook that
 # prints shares new-window -P's output.
 out="$("${SPOOL_TM[@]}" new-window -d -t "${sess}:" -n "$(spool_decorate "$TITLE")" -P -F '#{pane_id}' "$cmd")"; rc=$?
@@ -989,6 +1000,36 @@ if [ "${SPOOL_SHOW_PANE:-auto}" != 0 ]; then
   fi
 fi
 
+# shellcheck source=../lib/start-check.inc.sh
+. "$HERE/../lib/start-check.inc.sh"
+sw_pane_dead() { [ "$("${SPOOL_TM[@]}" display-message -p -t "$pane" '#{pane_dead}' 2>/dev/null || echo 1)" = 1 ]; }
+sw_pane_pid() { "${SPOOL_TM[@]}" display-message -p -t "$pane" '#{pane_pid}' 2>/dev/null; }
+sw_pane_shell() { spool_pane_fell_to_shell "$(sw_pane_pid)"; }
+# The failed start of a pane that holds no agent: exit 4 (AGENT PROCESS).
+sw_start_failed() {  # WHY
+  local err released="the claim on ${TITLE} is released"
+  err="$("${SPOOL_TM[@]}" capture-pane -p -J -S -200 -t "$pane" 2>/dev/null | spool_launch_error)"
+  "${SPOOL_TM[@]}" kill-window -t "$pane" 2>/dev/null || true
+  sw_release_claim
+  [ ! -e "${SPOOL_ROOT}/${TITLE}" ] || released="${SPOOL_ROOT}/${TITLE} stays (it holds the launch's files)"
+  echo "spawn-window: ${TITLE} ${pane}: $1${err:+: ${err}} (start check); ${released}" >&2
+  exit 4
+}
+# 0 = the agent's CLI runs in the pane; else sw_start_failed.
+sw_agent_runs() {
+  local wait="${SPAWN_AGENT_PROC_WAIT:-120}" cli="${KIND^^}_BIN" pid last=""
+  [[ "$wait" =~ ^[0-9]+$ ]] || wait=120
+  cli="${!cli:-$KIND}"
+  while :; do
+    sw_pane_dead && sw_start_failed "the pane ended before ${KIND} ran"
+    sw_pane_shell && sw_start_failed "the launcher ended and left a shell, no ${KIND} runs"
+    pid="$(spool_pane_agent_pid "$(sw_pane_pid)" "$cli")" && [ "$pid" = "$last" ] && return 0
+    last="$pid"
+    [ $(( $(date +%s) - SW_WINDOW_AT )) -lt "$wait" ] || sw_start_failed "no ${KIND} process within ${wait}s"
+    sleep "${START_CHECK_POLL:-1}"
+  done
+}
+
 # "<ID> <PANE>" goes out only once the start check has not failed the spawn:
 # the od pool, the claude handover and the peer restart grep it without
 # reading the exit code, so a pane that ended must never print it (SPL-2627).
@@ -998,10 +1039,10 @@ if { [ "$KIND" = claude ] || [ "$KIND" = codex ]; } && [ "${SPAWN_START_CHECK:-1
   # over "? for shortcuts"; its trust dialog is named before this is read.
   # shellcheck disable=SC2034  # read by spool_start_check
   [ "$KIND" = codex ] && START_CHECK_READY_RE='^› |\? for shortcuts'
-  # shellcheck source=../lib/start-check.inc.sh
-  . "$HERE/../lib/start-check.inc.sh"
   sw_capture() { "${SPOOL_TM[@]}" capture-pane -p -e -t "$1" 2>/dev/null; }
-  sw_gone() { [ "$("${SPOOL_TM[@]}" display-message -p -t "$1" '#{pane_dead}' 2>/dev/null || echo 1)" = 1 ]; }
+  # A launcher that failed ends the wait too; a CLI that ran and quit is the
+  # "session ended" dialog's, which the next poll reads (START FAIL, MODEL REFUSED).
+  sw_gone() { sw_pane_dead || { sw_pane_shell && [ -z "$(sw_capture "$1" | spool_start_dialog)" ]; }; }
   why="$(spool_start_check "$pane" "${SPAWN_START_CHECK_WAIT:-45}" sw_capture sw_gone)"; rc=$?
   # spec 184 section 11: the CLI quit with a model on its line -> refused.
   sw_model_quit "$rc" "$why"
@@ -1009,6 +1050,7 @@ if { [ "$KIND" = claude ] || [ "$KIND" = codex ]; } && [ "${SPAWN_START_CHECK:-1
   # spawn like the pane gone before its seed. Its dead window goes with the
   # claim; a server that is gone took it already.
   if [ "$rc" -eq 5 ]; then
+    sw_pane_dead || sw_start_failed "the launcher ended and left a shell, no ${KIND} runs"
     "${SPOOL_TM[@]}" kill-window -t "$pane" 2>/dev/null || true
     sw_release_claim
     echo "spawn-window: ${TITLE} ${pane}: ${why} (start check); the claim on ${TITLE} is released" >&2
@@ -1027,6 +1069,11 @@ if [ "$rc" -eq 3 ] && [ -n "${SPAWN_ASK_ID:-}" ]; then
   sw_release_claim
   echo "spawn-window: START FAIL ${TITLE} ${pane}: the session is stopped on a '${why}' dialog; nothing was answered: fix its cause$(spool_start_hint "$why"); its window is stopped so ask ${SPAWN_ASK_ID:0:8} is placed once (SPL-7510)" >&2
   exit 11
+fi
+
+# No input box seen (rc 4), or a kind the check above does not read.
+if [ "${SPAWN_START_CHECK:-1}" != 0 ] && { [ "$rc" -eq 4 ] || { [ "$KIND" != claude ] && [ "$KIND" != codex ]; }; }; then
+  sw_agent_runs
 fi
 
 printf '%s %s\n' "$TITLE" "$pane"

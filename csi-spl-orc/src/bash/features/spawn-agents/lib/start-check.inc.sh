@@ -18,6 +18,11 @@
 #                                 START_CHECK_READY_RE (optional, extended
 #                                 regex): a screen it matches also counts as
 #                                 started, for a CLI that draws no claude box
+#   spool_pane_agent_pid ROOT CLI prints the pid of the process CLI (a path or a
+#                                 name) at or below the pid ROOT, exit 1 for none
+#   spool_pane_fell_to_shell ROOT 0 = ROOT is the bare shell a launcher leaves
+#                                 behind (spawn-core: `exec ... bash --norc`)
+#   spool_launch_error            stdin: a screen; its last launcher error line
 #
 # Why: a start that sits on Claude's "Settings Warning" (an allow rule it
 # rejects, 2026-10-07 17:29Z) never acks, and the rotation found out only
@@ -151,4 +156,45 @@ spool_start_check() {
   done
   echo "no input box within ${wait}s"
   return 4
+}
+
+# Did the launcher start its agent (SPL-7882)? A launcher that failed, or whose
+# CLI ended, execs `bash --norc` so a human can read the window: the pane lives
+# on with no agent in it, and no screen text says that for every kind. So the
+# process tree under the pane is read, never the window title. /proc, because a
+# run-as hop (sudo, su) puts the CLI under another user.
+spool_pane_fell_to_shell() {  # ROOT_PID
+  local argv=()
+  { mapfile -d '' -t argv <"/proc/$1/cmdline"; } 2>/dev/null || return 1
+  [[ "${#argv[@]}" -eq 2 && "${argv[0]##*/}" == bash && "${argv[1]}" == --norc ]]
+}
+
+# The program PID runs, as a bare name: argv[0], or the script an interpreter
+# was given (node .../bin/qwen, python .../bin/vibe). A `-c` string is no script.
+_spool_pid_program() {  # PID
+  local argv=() a
+  { mapfile -d '' -t argv <"/proc/$1/cmdline"; } 2>/dev/null || return 1
+  a="${argv[0]:-}"; a="${a%% *}"; a="${a##*/}"
+  case "$a" in
+    sh|bash|dash|node|nodejs|bun|python|python[0-9]*)
+      for a in "${argv[@]:1}"; do
+        case "$a" in -c) return 1 ;; -*) ;; *) break ;; esac
+      done
+      a="${a##*/}" ;;
+  esac
+  printf '%s' "$a"
+}
+
+spool_pane_agent_pid() {  # ROOT_PID CLI
+  local pid want="${2##*/}"
+  while read -r pid; do
+    [[ "$(_spool_pid_program "$pid")" == "$want" ]] && { printf '%s\n' "$pid"; return 0; }
+  done < <(ps -eo pid=,ppid= | awk -v r="$1" '{ k[$2] = k[$2] " " $1 }
+    END { q[n = 1] = r; for (i = 1; i <= n; i++) { print q[i]; m = split(k[q[i]], c, " "); for (j = 1; j <= m; j++) q[++n] = c[j] } }')
+  return 1
+}
+
+spool_launch_error() {
+  local esc=$'\033'
+  sed -E "s/${esc}\[[0-9;?]*[A-Za-z]//g; s/[[:space:]]+$//" | grep -E '^(ERROR|FATAL|spool-harness): ?' | tail -1 | cut -c1-400
 }

@@ -111,8 +111,13 @@ hasnt "...no '<ID> <PANE>' line" "%" "$(grep -E '^c-[0-9]{3} ' <<<"$out")"
 check "...the claim on ${ID4:-none} is released" test -n "${ID4:-}" -a ! -e "$R/${ID4:-none}"
 hasnt "...and its dead window is gone" "${ID4:-none}" "$(wins)"
 eq "...journalled fail:F1" 5 "$(grep -c 'fail:F1' "$R/dispatch/attempts.tsv")"
-# CONTROL: a live pane that draws no box in time stays one WARN, exit 0.
-out="$(T_PANE_CMD='sleep 30' SPAWN_START_CHECK=1 SPAWN_START_CHECK_WAIT=1 START_CHECK_POLL=0.2 sw claude auto "$WD")"; rc=$?
+# A live pane with no agent process in it is a failed spawn (SPL-7882).
+out="$(T_PANE_CMD='sleep 30' SPAWN_AGENT_PROC_WAIT=2 SPAWN_START_CHECK=1 SPAWN_START_CHECK_WAIT=1 START_CHECK_POLL=0.2 sw claude auto "$WD")"; rc=$?
+eq "a live pane that runs no claude is exit 4" 4 "$rc"
+has "...and says so" "no claude process within 2s" "$out"
+hasnt "...no '<ID> <PANE>' line" "%" "$(grep -E '^c-[0-9]{3} ' <<<"$out")"
+# CONTROL: a live claude that draws no box in time stays one WARN, exit 0.
+out="$(T_PANE_CMD="bash -c 'exec -a claude sleep 30'" SPAWN_START_CHECK=1 SPAWN_START_CHECK_WAIT=1 START_CHECK_POLL=0.2 sw claude auto "$WD")"; rc=$?
 ID5="$(grep -oE '^c-[0-9]{3} %' <<<"$out" | sed -n '1s/ %$//p')"
 eq "CONTROL: a live pane with no input box in time is exit 0" 0 "$rc"
 has "...one WARN naming it" "WARN ${ID5:-none} %" "$out"

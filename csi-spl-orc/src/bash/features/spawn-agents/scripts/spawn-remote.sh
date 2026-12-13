@@ -60,7 +60,10 @@
 #   The brief is DATA: written to <root>/spawn-remote/briefs/<msg_id>.md and
 #   passed as a path; no field is ever evaluated. Every field is validated
 #   against a strict pattern before it reaches spawn-window.sh.
-#   Log: <root>/spawn-remote/serve.log, one line per request.
+#   Log: <root>/spawn-remote/serve.log, one line per request. SPAWNED and an
+#   ok reply only when spawn-window exits 0, which it does only with the agent
+#   running in the pane (its AGENT PROCESS, SPL-7882); else FAILED, with the
+#   launcher's error line.
 #   A request with no topic, scope or files line (an older sender) launches as
 #   it did: the launcher reads the brief. A receiver that predates those lines
 #   ignores them. The ok reply adds "warn: <line>" when this spawn wrote
@@ -378,8 +381,10 @@ handle() {  # INBOX_ID FILE
   fi
   read -r id pane <<<"$(grep -E '^[A-Za-z][A-Za-z0-9-]* (%[0-9]+|-)$' <<<"$out" | tail -1)"
   if [ "$rc" -ne 0 ] || [ -z "${id:-}" ]; then
-    log_line FAILED "$msg" "$from" "spawn-window rc=$rc: $(tail -1 <<<"$out")"
-    reply "$me" "$from" "$task" failed "reason: spawn-window rc=$rc: $(tail -1 <<<"$out")"
+    # its last line says why; the ask's way back into the queue comes after it
+    reason="spawn-window rc=$rc: $(grep -v ' is back in line (the spawn did not start)$' <<<"$out" | tail -1)"
+    log_line FAILED "$msg" "$from" "$reason"
+    reply "$me" "$from" "$task" failed "reason: $reason"
     return 0
   fi
   log_line SPAWNED "$msg" "$from" "$id@$(spool_fleet_box) $pane $kind ${slug:-} brief=${brief:-none}"

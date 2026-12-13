@@ -38,6 +38,13 @@ import (
 // sends it. No log line, error, header or audit row carries the ciphertext,
 // a token or an email: the box, the kind, the result word and the account
 // label (acct-<8 hex>) at most.
+//
+// Both ways (the return path, owner HUM-10 poll 884e6c2e Q1 = B, msg
+// 57d3813f): every live trusted box fetches and publishes, and seals to
+// every other live trusted box, the source included. A replica only renews
+// (the same account, a later expiry); the source may also switch the
+// account; store.AuthReplicaGuard checks it under the stored row's lock. A
+// box's fetch of the copy it published itself is own_copy: no ping-pong.
 
 // authReplicaAuditKind is the kind a trust row is audited under (trust is
 // per box, the audit table per kind; claude is the one kind today).
@@ -96,22 +103,20 @@ func arKind(lane json.RawMessage) (string, *issueErr) {
 	return in.Kind, nil
 }
 
-// arTrusted is box's live trust in role, else the refusal: untrusted (never
-// trusted, or another workspace's box), revoked, not_source / not_replica.
-func (s *Server) arTrusted(ctx context.Context, st store.AuthReplica, tenant, box, role string) *issueErr {
+// arTrusted is box's live trust, else the refusal: untrusted (never
+// trusted, or another workspace's box), revoked.
+func (s *Server) arTrusted(ctx context.Context, st store.AuthReplica, tenant, box string) (store.AuthReplicaBox, *issueErr) {
 	b, err := st.GetAuthReplicaBox(ctx, tenant, box)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return &issueErr{http.StatusForbidden, "untrusted", "this box is not trusted with the sign-in: an owner or admin trusts it"}
+		return b, &issueErr{http.StatusForbidden, "untrusted", "this box is not trusted with the sign-in: an owner or admin trusts it"}
 	case err != nil:
 		s.o.Log.Error().Err(err).Str("tenant", tenant).Str("box", box).Msg("auth_replica.trust_read")
-		return &issueErr{http.StatusInternalServerError, "internal", "trust lookup failed"}
+		return b, &issueErr{http.StatusInternalServerError, "internal", "trust lookup failed"}
 	case !b.Live():
-		return &issueErr{http.StatusForbidden, "revoked", "this box's trust was revoked"}
-	case b.Role != role:
-		return &issueErr{http.StatusForbidden, "not_" + role, "this box is trusted as " + b.Role + ", not " + role}
+		return b, &issueErr{http.StatusForbidden, "revoked", "this box's trust was revoked"}
 	}
-	return nil
+	return b, nil
 }
 
 // arDeskRecipient is box's desk recipient ("" = none: no live pin, or a pin
@@ -128,16 +133,17 @@ func (s *Server) arDeskRecipient(ctx context.Context, tenant, box string) (strin
 	return r, err
 }
 
-// arLiveReplicas is tenant's live replicas: their desk recipients by box,
-// and the boxes with none (no live pin, or a pin with no recipient).
-func (s *Server) arLiveReplicas(ctx context.Context, st store.AuthReplica, tenant string) ([]wire.AuthReplicaRecipient, []string, error) {
+// arPeers is tenant's live trusted boxes but self, the source included:
+// their desk recipients by box, and the boxes with none (no live pin, or a
+// pin with no recipient).
+func (s *Server) arPeers(ctx context.Context, st store.AuthReplica, tenant, self string) ([]wire.AuthReplicaRecipient, []string, error) {
 	boxes, err := st.ListAuthReplicaBoxes(ctx, tenant)
 	if err != nil {
 		return nil, nil, err
 	}
 	rc, un := []wire.AuthReplicaRecipient{}, []string{}
 	for _, b := range boxes {
-		if !b.Live() || b.Role != store.AuthReplicaReplica {
+		if !b.Live() || b.Box == self {
 			continue
 		}
 		r, err := s.arDeskRecipient(ctx, tenant, b.Box)
@@ -153,16 +159,16 @@ func (s *Server) arLiveReplicas(ctx context.Context, st store.AuthReplica, tenan
 	return rc, un, nil
 }
 
-// arRecipients answers auth_replica_recipients to the live source.
+// arRecipients answers auth_replica_recipients to a live trusted box.
 func (s *Server) arRecipients(ctx context.Context, st store.AuthReplica, x *session, lane json.RawMessage) (any, *issueErr) {
 	kind, ae := arKind(lane)
 	if ae != nil {
 		return nil, ae
 	}
-	if ae := s.arTrusted(ctx, st, x.tenant, x.box, store.AuthReplicaSource); ae != nil {
+	if _, ae := s.arTrusted(ctx, st, x.tenant, x.box); ae != nil {
 		return nil, ae
 	}
-	rc, un, err := s.arLiveReplicas(ctx, st, x.tenant)
+	rc, un, err := s.arPeers(ctx, st, x.tenant, x.box)
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("tenant", x.tenant).Msg("auth_replica.list")
 		return nil, &issueErr{http.StatusInternalServerError, "internal", "trusted boxes unavailable"}
@@ -171,6 +177,7 @@ func (s *Server) arRecipients(ctx context.Context, st store.AuthReplica, x *sess
 	switch b, err := st.GetAuthReplicaBlob(ctx, x.tenant, kind); {
 	case err == nil:
 		out.SealedTo, out.ExpiresAt = b.Recipients, b.ExpiresAt.Format(time.RFC3339)
+		out.AccountLabel, out.PublishedBy = b.AccountLabel, b.PublishedBy
 	case !errors.Is(err, store.ErrNotFound):
 		s.o.Log.Error().Err(err).Str("tenant", x.tenant).Msg("auth_replica.blob_read")
 		return nil, &issueErr{http.StatusInternalServerError, "internal", "stored copy unavailable"}
@@ -210,18 +217,21 @@ func arPutIn(lane json.RawMessage, box string, now time.Time) (store.AuthReplica
 	return b, nil
 }
 
-// arPut stores the live source's newly sealed copy. Every recipient must be
-// a live replica's current desk recipient (recipients_changed otherwise:
-// the source reads them again and re-seals).
+// arPut stores a live trusted box's newly sealed copy. Every recipient must
+// be another live trusted box's current desk recipient (recipients_changed
+// otherwise: the box reads them again and re-seals); the store's guard
+// refuses what this box's role may not store (no_blob, other_account,
+// not_newer). A refusal is one audit row too.
 func (s *Server) arPut(ctx context.Context, st store.AuthReplica, x *session, lane json.RawMessage) (any, *issueErr) {
 	b, ae := arPutIn(lane, x.box, s.o.Now())
 	if ae != nil {
 		return nil, ae
 	}
-	if ae := s.arTrusted(ctx, st, x.tenant, x.box, store.AuthReplicaSource); ae != nil {
+	tb, ae := s.arTrusted(ctx, st, x.tenant, x.box)
+	if ae != nil {
 		return nil, ae
 	}
-	rc, _, err := s.arLiveReplicas(ctx, st, x.tenant)
+	rc, _, err := s.arPeers(ctx, st, x.tenant, x.box)
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("tenant", x.tenant).Msg("auth_replica.list")
 		return nil, &issueErr{http.StatusInternalServerError, "internal", "trusted boxes unavailable"}
@@ -232,12 +242,16 @@ func (s *Server) arPut(ctx context.Context, st store.AuthReplica, x *session, la
 	}
 	for _, r := range b.Recipients {
 		if !slices.Contains(live, r) {
-			return nil, &issueErr{http.StatusConflict, "recipients_changed", "a recipient is no live trusted replica's desk key: read the recipients again"}
+			return nil, &issueErr{http.StatusConflict, "recipients_changed", "a recipient is no other live trusted box's desk key: read the recipients again"}
 		}
 	}
-	if err := st.PutAuthReplicaBlob(ctx, x.tenant, b); err != nil {
-		s.o.Log.Error().Err(err).Str("tenant", x.tenant).Str("box", x.box).Str("kind", b.Kind).Msg("auth_replica.put")
-		return nil, &issueErr{http.StatusInternalServerError, "internal", "the sealed copy was not stored"}
+	perr := st.PutAuthReplicaBlob(ctx, x.tenant, b, store.AuthReplicaGuard{Replica: tb.Role == store.AuthReplicaReplica})
+	if ae := arGuardErr(perr); ae != nil {
+		if ae.token == "internal" {
+			s.o.Log.Error().Err(perr).Str("tenant", x.tenant).Str("box", x.box).Str("kind", b.Kind).Msg("auth_replica.put")
+		}
+		s.arAudit(ctx, st, x.tenant, store.AuthReplicaAudit{Kind: b.Kind, Box: x.box, Op: "publish", Actor: x.box, Result: ae.token, AccountLabel: b.AccountLabel})
+		return nil, ae
 	}
 	s.arAudit(ctx, st, x.tenant, store.AuthReplicaAudit{Kind: b.Kind, Box: x.box, Op: "publish", Actor: x.box, Result: "ok", AccountLabel: b.AccountLabel})
 	s.o.Log.Info().Str("tenant", x.tenant).Str("box", x.box).Str("kind", b.Kind).Str("account", b.AccountLabel).
@@ -245,7 +259,22 @@ func (s *Server) arPut(ctx context.Context, st store.AuthReplica, x *session, la
 	return map[string]string{"kind": b.Kind, "published_at": b.PublishedAt.UTC().Format(time.RFC3339)}, nil
 }
 
-// arGet answers a trusted replica its sealed copy; every answer, a refusal
+// arGuardErr is the refusal of a guarded put's error, nil = stored.
+func arGuardErr(err error) *issueErr {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, store.ErrAuthReplicaNoBlob):
+		return &issueErr{http.StatusConflict, "no_blob", "no stored sign-in to renew: the source publishes first"}
+	case errors.Is(err, store.ErrAuthReplicaOtherAccount):
+		return &issueErr{http.StatusConflict, "other_account", "the stored sign-in is of another account: only the source switches it"}
+	case errors.Is(err, store.ErrAuthReplicaNotNewer):
+		return &issueErr{http.StatusConflict, "not_newer", "the stored sign-in of this account expires later"}
+	}
+	return &issueErr{http.StatusInternalServerError, "internal", "the sealed copy was not stored"}
+}
+
+// arGet answers a trusted box its sealed copy; every answer, a refusal
 // too, is one audit row.
 func (s *Server) arGet(ctx context.Context, st store.AuthReplica, x *session, lane json.RawMessage) (any, *issueErr) {
 	kind, ae := arKind(lane)
@@ -267,7 +296,7 @@ func (s *Server) arGet(ctx context.Context, st store.AuthReplica, x *session, la
 
 // arGetCopy is box's sealed copy of kind, its account label, or the refusal.
 func (s *Server) arGetCopy(ctx context.Context, st store.AuthReplica, tenant, box, kind string) (any, string, *issueErr) {
-	if ae := s.arTrusted(ctx, st, tenant, box, store.AuthReplicaReplica); ae != nil {
+	if _, ae := s.arTrusted(ctx, st, tenant, box); ae != nil {
 		return nil, "", ae
 	}
 	rcpt, err := s.arDeskRecipient(ctx, tenant, box)
@@ -285,8 +314,10 @@ func (s *Server) arGetCopy(ctx context.Context, st store.AuthReplica, tenant, bo
 	case err != nil:
 		s.o.Log.Error().Err(err).Str("tenant", tenant).Msg("auth_replica.blob_read")
 		return nil, "", &issueErr{http.StatusInternalServerError, "internal", "stored copy unavailable"}
+	case b.PublishedBy == box:
+		return nil, b.AccountLabel, &issueErr{http.StatusConflict, "own_copy", "the stored copy is the one this box published"}
 	case !slices.Contains(b.Recipients, rcpt):
-		return nil, b.AccountLabel, &issueErr{http.StatusConflict, "stale_key", "the stored copy is not sealed to this box's desk key yet: the source re-seals it"}
+		return nil, b.AccountLabel, &issueErr{http.StatusConflict, "stale_key", "the stored copy is not sealed to this box's desk key yet: its publisher re-seals it"}
 	}
 	return wire.AuthReplicaSealedCopy{Kind: kind, Sealed: b.Sealed, AccountLabel: b.AccountLabel,
 		ExpiresAt: b.ExpiresAt.Format(time.RFC3339), PublishedAt: b.PublishedAt.Format(time.RFC3339)}, b.AccountLabel, nil

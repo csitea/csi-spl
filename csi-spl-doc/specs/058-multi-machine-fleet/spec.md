@@ -415,5 +415,6 @@ the local one.
 ## 8. The Auth Replicator (SPL-7854)
 
 A trusted box takes the fleet's Claude Code sign-in from the hub, sealed to
-its own desk key, and the source box publishes each renewal:
+its own desk key; the source box publishes each renewal, and a replica
+publishes a renewal of its own back (both ways, owner msg 57d3813f):
 [auth-replicator.md](auth-replicator.md).

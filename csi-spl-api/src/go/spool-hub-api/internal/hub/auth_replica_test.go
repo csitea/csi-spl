@@ -187,13 +187,13 @@ func TestAuthReplicaRefusals(t *testing.T) {
 		name string
 		b    *box
 		want string
-	}{{"untrusted box", stranger, "untrusted"}, {"another workspace's box", twin, "untrusted"}, {"the source", src, "not_replica"}} {
+	}{{"untrusted box", stranger, "untrusted"}, {"another workspace's box", twin, "untrusted"}, {"the source, its own copy", src, "own_copy"}} {
 		if _, tok := arFetch(t, c.b); tok != c.want {
 			t.Errorf("%s fetch = %q, want %s", c.name, tok, c.want)
 		}
 	}
-	if _, err := action.AuthReplicaPublish(context.Background(), rep.cfg, arArgs(rep, arSignin(t))); arToken(err) != "not_source" {
-		t.Errorf("a replica's publish = %q, want not_source", arToken(err))
+	if tok := arPublishAs(t, rep, "acct-0123abcd", time.Now().Add(time.Hour), "older"); tok != "not_newer" {
+		t.Errorf("a replica's publish of an older sign-in = %q, want not_newer", tok)
 	}
 	// stale key: the replica re-joins with a new desk key; the stored copy is not sealed to it
 	writeDesk(t, rep, enrolDesk(t, e, tid, "far-box"))

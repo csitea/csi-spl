@@ -2182,7 +2182,7 @@
     },
     "/v1/auth-replica/boxes/{box}": {
       "delete": {
-        "description": "SPL-7854: the source's next seal leaves the box's desk key out.",
+        "description": "SPL-7854: the box fetches and publishes no more; the next seal by any trusted box leaves its desk key out.",
         "operationId": "deleteAuthReplicaBox",
         "parameters": [
           {

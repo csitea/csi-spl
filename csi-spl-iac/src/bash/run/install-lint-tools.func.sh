@@ -38,7 +38,7 @@
 _ILT_TYPOS_VER=1.50.3
 _ILT_TYPOS_SHA=aca6b5d546307092b8d0a8e0a89dd80f9da51f2f7617c5e45c5607c1684ffbf2
 # pglast 7+/8 parse the PG17/18 grammar and would pass SQL the PG16 hub rejects.
-_ILT_PGLAST_VER=6.16
+_ILT_PGLAST_VER=6.17
 # ruff 0.16 widened its default rules: lint-py always passes --select.
 _ILT_RUFF_VER=0.16.9
 _ILT_RUFF_SHA=1bfbb819b5d4f9af501748862276b60e412d336034d99387691a4d4bce7a6f13
@@ -152,9 +152,10 @@ _ilt_eslint() {
 }
 
 # pglast is a library, not a CLI: its own venv, probed by import + version.
+# Its __version__ is 'v6.17', with a v: compared without it, or every run reinstalls.
 _ilt_pglast() {
   local venv="$_ILT_VENV-pglast" ver="$_ILT_PGLAST_VER"
-  if [[ -x "$venv/bin/python" ]] && "$venv/bin/python" -c "import pglast,sys; sys.exit(0 if pglast.__version__.startswith('$ver') else 1)" 2>/dev/null; then
+  if [[ -x "$venv/bin/python" ]] && "$venv/bin/python" -c "import pglast,sys; sys.exit(0 if pglast.__version__.lstrip('v').startswith('$ver') else 1)" 2>/dev/null; then
     do_log "INFO pglast $ver already installed in $venv"; return 0
   fi
   [[ -x "$venv/bin/pip" ]] || python3 -m venv "$venv" \

@@ -15,7 +15,7 @@
 # @description It changes nothing and prints no file content. Exit 0 when all
 # @description is ok, 3 on any drift or missing, 1 on an error. Fix a drift
 # @description with do_box_os_apply (dry run first). For the daily box check.
-# @param BOX_CLASS (optional) - pc or satellite; default BOX_CLASS in $SPOOL_BOX_ENV
+# @param BOX_CLASS (optional) - pc, satellite or remote; default BOX_CLASS in $SPOOL_BOX_ENV
 # @param BOX_OS_ROOT (optional) - a fake root dir for tests, default none (/);
 # @param        under it owners are not checked
 # @param BOX_OS_DIR (optional) - default $PROJ_PATH/cnf/box-os

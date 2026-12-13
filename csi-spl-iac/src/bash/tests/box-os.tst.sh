@@ -35,6 +35,13 @@
 #             left out; an unreadable namespace
 #             refuses; after the session restarts, the fstab file applies
 #
+#         11. class remote (SPL-7885): security-only unattended upgrades and
+#             the hardware watchdog; the pc / satellite origins file is refused
+#             there and the remote files are refused on a pc. apt itself parses
+#             the installed file: no origin but Debian-Security, no automatic
+#             reboot, and every boot, unlock, kernel, driver, network and
+#             login package matches the blacklist while openssl does not
+#
 #          CONTROLS: case 7 must go red when one byte of an installed file
 #          changes, when a sysctl is reset and when a token is unset (drift
 #          caught); cases 1 and 3 go red against an apply that ignores
@@ -171,7 +178,8 @@ expect "7 bare box rc 3" '[[ $rc == 3 ]]'
 expect "7 missing file + drift sysctl + drift mode lines" '[[ "$out" == *"missing file $HARD"* && "$out" == *"drift sysctl kernel.yama.ptrace_scope want=2 have=0"* && "$out" == *"drift mode /var/tmp/csi-spl-gate-slots want=2770"* && "$out" == *"ok sysctl fs.suid_dumpable"* ]]'
 expect "7 n/a for an absent if-pkg" '[[ "$out" == *"n/a file /etc/systemd/coredump.conf.d/60-spl-nocore.conf"* ]]'
 expect "7 drift is read-only" '[[ "$(find "$R" -type f -exec md5sum {} + | sort | md5sum)" == "$sum0" ]]'
-all="$(box_os_files | tr '\n' ',')"
+# every file of class pc (a remote-only file is refused on a pc)
+all="$(while read -r f; do box_os_targets_class "$IAC_DIR/cnf/box-os/$f" pc && printf '%s,' "$f"; done < <(box_os_files))"
 STUB_PKGS="unattended-upgrades systemd-coredump" DRY_RUN=0 BOX_OS_FILES="${all%,}" do_box_os_apply >/dev/null 2>&1; rc=$?
 expect "7 apply of every pc file rc 0" '[[ $rc == 0 ]]'
 echo 2 >"$R/proc/sys/kernel/yama/ptrace_scope"; echo 10 >"$R/proc/sys/vm/swappiness"
@@ -264,6 +272,32 @@ fakeproc 201 1501 "977 1501" "$HNS" claude
 out="$(DRY_RUN=0 BOX_OS_FILES=$FST do_box_os_apply 2>&1)"; rc=$?
 expect "10 after the session restart the fstab file applies alone" '[[ $rc == 0 ]] && grep -qx "proc /proc proc defaults,nosuid,nodev,noexec,hidepid=invisible,gid=977 0 0" "$R/etc/fstab"'
 expect "10 the fstab rewrite leaves no temp file" '[[ -z "$(find "$R/etc" -name "fstab.box-os.*")" ]]'
+
+# 11. class remote: security only, never what can stop a remote box from booting
+newroot 11
+SEC=/etc/apt/apt.conf.d/52spl-unattended-upgrades WDC=/etc/systemd/system.conf.d/60-spl-watchdog.conf
+out="$(BOX_CLASS=remote STUB_PKGS=unattended-upgrades DRY_RUN=0 BOX_OS_FILES=apt-auto-upgrades.conf,apt-unattended-security-only.conf,systemd-watchdog.conf,sysctl-vm.conf do_box_os_apply 2>&1)"; rc=$?
+expect "11 the remote files apply: rc 0" '[[ $rc == 0 && -f "$R$SEC" && -f "$R$WDC" && -f "$R/etc/apt/apt.conf.d/20auto-upgrades" && -f "$R/etc/sysctl.d/60-swappiness.conf" ]]'
+expect "11 the watchdog is on" 'grep -qx "RuntimeWatchdogSec=120" "$R$WDC"'
+out="$(BOX_CLASS=remote STUB_PKGS=unattended-upgrades DRY_RUN=0 BOX_OS_FILES=apt-unattended-origins.conf do_box_os_apply 2>&1)"; rc=$?
+expect "11 CONTROL the point-update origins are refused on a remote box" '[[ $rc == 3 && "$out" == *"not remote"* ]]'
+out="$(STUB_PKGS=unattended-upgrades DRY_RUN=0 BOX_OS_FILES=apt-unattended-security-only.conf,systemd-watchdog.conf do_box_os_apply 2>&1)"; rc=$?
+expect "11 CONTROL the remote files are refused on a pc" '[[ $rc == 3 && "$out" == *"not pc"* ]]'
+# held <pkg>: rc 0 when a blacklist pattern matches as unattended-upgrades does (re.match)
+held() { python3 -I -c 'import re,sys; sys.exit(0 if any(re.match(p, sys.argv[1]) for p in sys.argv[2:]) else 1)' "$1" "${bl[@]}"; }
+if command -v apt-config >/dev/null; then
+  dump="$(APT_CONFIG=/dev/null apt-config -c "$R$SEC" dump)"
+  mapfile -t bl < <(sed -n 's/^Unattended-Upgrade::Package-Blacklist:: "\(.*\)";$/\1/p' <<<"$dump")
+  orig="$(grep '^Unattended-Upgrade::Origins-Pattern:: ' <<<"$dump")"
+  expect "11 only Debian-Security origins" '[[ -n "$orig" && -z "$(grep -v "label=Debian-Security" <<<"$orig")" ]]'
+  expect "11 no automatic reboot" 'grep -qx "Unattended-Upgrade::Automatic-Reboot \"false\";" <<<"$dump"'
+  miss=""
+  for p in linux-image-amd64 linux-headers-amd64 linux-base grub-efi-amd64 shim-signed systemd udev initramfs-tools cryptsetup-initramfs \
+    clevis-tpm2 tpm2-tools libtss2-esys-3.0.2-0 lvm2 intel-microcode firmware-iwlwifi nvidia-driver dkms virtualbox-7.0 libc6 libc-bin \
+    dbus dbus-daemon network-manager wpasupplicant openssh-server sudo libpam-modules lightdm docker-ce containerd.io tmux; do held "$p" || miss+=" $p"; done
+  expect "11 boot, unlock, kernel, driver, network and login packages are held (not held:$miss)" '[[ -z "$miss" ]]'
+  expect "11 CONTROL openssl, curl, chromium and libssl3 are not held" '! held openssl && ! held curl && ! held chromium && ! held libssl3'
+else echo "skip 11 apt parse: no apt-config on this host"; fi
 
 # 8. no class
 rm -f "$SPOOL_BOX_ENV"

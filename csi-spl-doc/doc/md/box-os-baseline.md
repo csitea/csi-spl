@@ -27,9 +27,13 @@ dry run output is what the GO is given on.
 
 ## 1. Provision a bare box
 
-The one sequence, from the repo checkout on the box. `<class>` is `pc` or
-`satellite` (also read from `BOX_CLASS=` in the box config,
-`/var/spool-hub/box.env`).
+The one sequence, from the repo checkout on the box. `<class>` is `pc`,
+`satellite` or `remote` (also read from `BOX_CLASS=` in the box config,
+`/var/spool-hub/box.env`). `remote` (SPL-7885) is a box nobody can reach by
+hand for days: security updates only, never a package that can stop it from
+booting, unlocking its disk or reaching the network, and the hardware
+watchdog on. The hardening files (H3, H4, H10) do not target it yet: each
+needs its own owner GO there.
 
 ### 1.1 Packages the baseline needs
 
@@ -112,11 +116,13 @@ it and refuses the remount until then).
 | file | classes | why | target |
 |---|---|---|---|
 | `sysctl-hardening.conf` | pc, satellite | H3: `kernel.yama.ptrace_scope=2`, `fs.suid_dumpable=0` (the seat check's ptrace and suid_dumpable) | `/etc/sysctl.d/60-spl-hardening.conf` |
-| `sysctl-vm.conf` | pc | R2: `vm.swappiness=10` | `/etc/sysctl.d/60-swappiness.conf` (the file R2 wrote by hand) |
+| `sysctl-vm.conf` | pc, remote | R2: `vm.swappiness=10` | `/etc/sysctl.d/60-swappiness.conf` (the file R2 wrote by hand) |
 | `limits-core.conf` | pc, satellite | H3: hard core limit 0 | `/etc/security/limits.d/60-spl-core.conf` |
 | `coredump.conf` | pc, satellite, only where `systemd-coredump` is installed | H3: `Storage=none` | `/etc/systemd/coredump.conf.d/60-spl-nocore.conf` |
-| `apt-auto-upgrades.conf` | pc, satellite | H2: unattended upgrades on | `/etc/apt/apt.conf.d/20auto-upgrades` |
+| `apt-auto-upgrades.conf` | pc, satellite, remote | H2: unattended upgrades on | `/etc/apt/apt.conf.d/20auto-upgrades` |
 | `apt-unattended-origins.conf` | pc, satellite | H2: Debian point updates + security, the satellite box's origins | `/etc/apt/apt.conf.d/52spl-unattended-upgrades` |
+| `apt-unattended-security-only.conf` | remote | SPL-7885: Debian-Security only, a blacklist of boot, disk unlock, kernel, driver, network and login packages, no automatic reboot. The held packages are upgraded by hand with somebody at the box | `/etc/apt/apt.conf.d/52spl-unattended-upgrades` |
+| `systemd-watchdog.conf` | remote | SPL-7885: `RuntimeWatchdogSec=120`, the board resets a machine that hangs. Only where the disk unlocks with nobody there | `/etc/systemd/system.conf.d/60-spl-watchdog.conf` |
 | `logrotate-pre-push.conf` | pc | H10: rotate the desk user's `pre-push.log` | `/etc/logrotate.d/spl-pre-push` |
 | `file-modes.tsv` | pc | H10: the gate-slot dir `2770`, group `spool-agents` | modes only, no file |
 | `group-spool-agents.tsv` | pc, satellite | H4: the box user, the agent user and `polkitd` in `spool-agents` | memberships in `/etc/group` (`usermod -aG`) |

@@ -18,7 +18,7 @@
 # @description file with @box-os-requires-group is refused while a required
 # @description member lacks that group or a forbidden user is in it.
 # @description File format and the bare-box sequence: csi-spl-doc/doc/md/box-os-baseline.md.
-# @param BOX_CLASS (optional) - pc or satellite; default BOX_CLASS in $SPOOL_BOX_ENV
+# @param BOX_CLASS (optional) - pc, satellite or remote; default BOX_CLASS in $SPOOL_BOX_ENV
 # @param BOX_OS_FILES (optional) - comma list of baseline file names; default
 # @param        all (dry run); needed with DRY_RUN=0
 # @param DRY_RUN (optional) - 1 (default) prints only; 0 writes (as root)

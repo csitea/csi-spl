@@ -1030,24 +1030,44 @@ EOF_PY
 }
 
 # _spl_review_go_open_w <line>: 0, the open W<n> refs on stdout, when the
-# line's read: part names a blocking finding W<n> that it does not mark closed
-# or folded (spec 206 F2 target 4, row R06: rc 13). The read: part is cut into
-# clauses at `;` and at a sentence's `. `; a W<n> (also W1-W3, W1..W4, W1/W2,
-# and `W 1` or `w1`, read as W1) is closed when its clause says closed,
-# folded, fixed or resolved (not after `not`). Measured on one box's PASS lines since 2026-12-01: `W1-W3 closed`,
-# `W1-W4 folded cleanly`, `W1 fixed`, `W1/N1/N2 resolved` close; `W1..W5
-# blocking`, `W1 <file>:<line> ...` stay open. rc 1 when none is open.
+# line's read: part names a blocking finding W<n> that it does not close
+# (spec 206 F2 target 4, row R06: rc 13). The read: part is normalised
+# first: every Unicode whitespace run (tab, no-break space, ...) is one
+# space, curly quotes are straight, the text is case-folded; then `w ?<n>`
+# is W<n> (`W1`, `W  1`, `w<TAB>1`, `W<NBSP>1` all read W1). It is cut into
+# clauses at `;`, a sentence's `. ` and a `,` that is not followed by a
+# ref. A W<n> is closed only when a close word (closed, folded, fixed,
+# resolved) follows the ref list that holds it (`W1-W3`, `W1..W4`,
+# `W1/N1/N2`, `W1 W2 N1-N4`, `W1, W2 and N1`, `W1+N1`), with only `of <id>`,
+# a `<file>:<line>`, `is`/`are`/`now`/`all`/`been`, `verified` or `repros`
+# between, and no negation (not, no, never, cannot, nor, without, n't)
+# before that word in its clause. Measured on 571 distinct PASS lines of
+# sat's spool archives since 2026-12-01: `W1-W3 closed`, `W1-W4 folded
+# cleanly`, `W1 W2 N1 resolved`, `W1-W3, N1-N6 closed`, `W1 <file>:<line> fixed`
+# close; `W1..W5 blocking`, `W1 <file>:<line> ...`, `W1 isn't closed`,
+# `W1 open, W2 closed` (W1) stay open. A false hold is the safe side (a
+# hand GO). rc 1 when none is open.
 _spl_review_go_open_w() {
   [[ "$1" == *" | read: "* ]] || return 1
   python3 - "$1" <<'EOF_PY'
 import re, sys
 r = sys.argv[1].split(" | read: ", 1)[1].split(" | log: ", 1)[0]
-CLOSE = re.compile(r"(?<![Nn]ot )\b(closed|folded|fixed|resolved)\b", re.I)
+r = re.sub(r"[\s​⁠﻿]+", " ", r.replace("’", "'").replace("‘", "'")).casefold()
+REF = r"[a-z]{1,2} ?[0-9]+\b"
+GROUP = REF + r"(?:(?: ?(?:-|\.\.|/|&|\+|,) ?| and | )" + REF + r")*"
+FILL = r"(?:of [a-z0-9-]+|[^ ]+:[0-9]+|is|are|was|were|now|all|both|been|has|have|verified|repros?)"
+CLOSE = re.compile(r"\b(" + GROUP + r") (?:" + FILL + r" )*(?:closed|folded|fixed|resolved)\b")
+NEG = re.compile(r"\b(?:not|no|never|cannot|nor|without)\b|n't\b")
+W = re.compile(r"\bw ?([0-9]+)\b")
 out = []
-for c in re.split(r";|\.(?:\s|$)", r):
-    ws = ["W" + n for n in re.findall(r"\b[Ww] ?([0-9]+)\b", c)]
-    if ws and not CLOSE.search(c):
-        out += [w for w in ws if w not in out]
+for c in re.split(r";|\.(?: |$)|,(?! ?" + REF + ")", r):
+    shut = set()
+    for m in CLOSE.finditer(c):
+        if not NEG.search(c[:m.end()]):
+            shut.update(W.findall(m.group(1)))
+    for n in W.findall(c):
+        if n not in shut and "W" + n not in out:
+            out.append("W" + n)
 if not out:
     sys.exit(1)
 print(" ".join(out))

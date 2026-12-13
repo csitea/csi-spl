@@ -97,16 +97,39 @@ return path, the rules of 2.2, concurrent publishes) and
 
 ## 3. Switching it on (the owner's go)
 
-Nothing replicates until a box is trusted. With the owner's go, an admin of
-the fleet workspace:
+Nothing replicates until a box is trusted. The provisioning script is
+`do_spl_auth_replica_trust` (csi-spl-orc), the shell twin of the owner
+routes of 2.3: the operator path through the Cloud SQL proxy as the env's
+project service account (like `do_spl_tenant_member_remove`), one
+transaction, every value a psql variable, `DRY_RUN=1` by default. The desks
+it trusts are cnf `env.box.auth_replicator.trust` (`source`, `replicas`),
+set per env (prd: the owner's three boxes, poll 884e6c2e); each must be a
+live pin of the workspace, and another live source is refused. `TRUST_BY`
+is the owner's or an admin's `HUM-<n>`, the audit actor.
 
-1. `PUT /v1/auth-replica/boxes/<home box desk id>` `{"role":"source"}`;
-2. `PUT /v1/auth-replica/boxes/<replica desk id>` `{"role":"replica"}` per
-   replica; the replica must be joined (pinned, with a desk key);
-3. the one per-box step: box.env names `SPOOL_AGENT_USER` (the fleet agent
+A box id that may not stand in this public repo is written there as a
+placeholder, `box-hidden-NN` (prd: the source and one replica). The action
+maps it through the private overlay of SPL-1874
+(`csi-spl-doc/doc/md/private-overlay.md`), section `boxes:`, one
+`  box-hidden-NN: <desk id>` line per placeholder. An unmapped placeholder,
+a duplicate or malformed line, or no overlay is a FATAL before any call;
+the plan and every FATAL name the placeholder, never the desk.
+
+With the owner's go:
+
+0. on the box that runs step 1, the overlay holds the `boxes:` lines, each
+   desk checked against the workspace's live pins (`AUTH_REPLICA_OP=list`
+   and the pin list, read only); no other section changes;
+1. `ENV=prd AUTH_REPLICA_OP=trust TRUST_BY=HUM-<n> ./run -a do_spl_auth_replica_trust`
+   prints the plan; again with `DRY_RUN=0` it trusts the cnf desks (a
+   second run changes nothing). `AUTH_REPLICA_OP=list` shows the trusts and
+   the stored copy, never its ciphertext; `AUTH_REPLICA_OP=revoke
+   AUTH_REPLICA_BOX=<desk>` revokes one;
+2. the one per-box step: box.env names `SPOOL_AGENT_USER` (the fleet agent
    user) and `BOX_CRONS_ROLES` (`home` on the source, `login-replica` on
    each replica); then `do_install_box_crons` there: both rows run on each.
 
-The first source tick after step 2 publishes; each replica takes it within
-`every_min`, and a renewal on any box reaches the others the same way. The ssh copy of the home box's login (`SPOOL_LOGIN_PEERS`) stays
-until the owner drops it.
+The first source tick after step 1 publishes; each replica takes it within
+`every_min`, and a renewal on any box reaches the others the same way.
+The ssh copy of the home box's login (`SPOOL_LOGIN_PEERS`) stays until the
+owner drops it.

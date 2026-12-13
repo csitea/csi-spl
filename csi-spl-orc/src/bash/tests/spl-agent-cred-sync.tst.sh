@@ -30,8 +30,18 @@
 #      proof fails -> both files put back; set on an unlabelled target ->
 #      REFUSED, exit 2; DRY_RUN=1 plans only
 #   9. do_spl_agent_login2_sync is the wrapper: CRED_* boxes in the caller's
-#      env do not reach it; no cron row runs do_spl_agent_cred_sync (owner N)
-#   CONTROL (red): cases 1, 2, 3, 4, 5, 10, 11 and 13 each FAIL on a copy of the action with
+#      env do not reach it; no cron row runs claude's cred sync (owner N); the
+#      one agy row agy-cred-sync runs its script (SPL-7877)
+#  14. (SPL-7877) agy's unified login (one token file + an empty session
+#      marker), cases 1..6 above run on the cnf legacy pair (the source has no
+#      unified token): a newer source -> the token copied and the marker made
+#      (600, empty) beside the target's legacy pair, the proof on the target;
+#      older -> nothing, the same -> up to date; the same token but no marker
+#      -> the marker made alone (no token .bak); a failed proof -> the new
+#      token and the made marker removed, exit 1
+#  15. (SPL-7877) agy-cred-sync-cron.sh: one sync per SPOOL_LOGIN_PEERS tag,
+#      this box -> the peer, DRY_RUN=0; no peers -> nothing run, no output
+#   CONTROL (red): cases 1, 2, 3, 4, 5, 10, 11, 13 and 14 each FAIL on a copy of the action with
 #   that guard taken out
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -43,6 +53,8 @@ SECRET="fake-refresh-token-$$"
 ME="$(id -un)"; CRED="$PROJ_ROOT/src/bash/scripts/agent-login-cred.sh"
 HH="$T/h"; PH="$T/p"; PLOG="$T/probe.log"
 AT=.gemini/antigravity-cli/antigravity-oauth-token; AS=.config/antigravity/credential-user-scope
+UT=.gemini/antigravity-cli/antigravity-oauth-token-unified; UM=.gemini/antigravity-unified-session
+mkuni() { mkdir -p "$1/${UT%/*}"; printf '{"token":{"refresh_token":"%s","expiry":"%s"},"unified":true}\n' "$SECRET" "$2" > "$1/$UT"; : > "$1/$UM"; }
 mkagy() { mkdir -p "$1/${AT%/*}" "$1/${AS%/*}"; printf '{"token":{"refresh_token":"%s","expiry":"%s"}}\n' "$SECRET" "$2" > "$1/$AT"; printf 'scope-%s-%s\n' "$SECRET" "$2" > "$1/$AS"; }
 mkclaude() { mkdir -p "$1/$2"; printf '{"claudeAiOauth":{"refreshToken":"%s","expiresAt":%s}}\n' "$SECRET" "$3" > "$1/$2/.credentials.json"
   printf '{"oauthAccount":{"accountUuid":"%s"},"hasCompletedOnboarding":true,"projects":{"p":1}}\n' "$4" > "$1/$5"; }
@@ -147,6 +159,34 @@ c13_dry() { local r="$1" out rc
   [[ $rc == 0 && "$out" == *"PLAN replaced the account $(lab uuid-b) with $(lab uuid-a) on the owner's go"*"(DRY_RUN)"* ]] && c13_kept && [[ ! -s "$PLOG" ]] &&
     ! ls "$PH"/.claude.json.bak-cred-* >/dev/null 2>&1 || { echo "  rc=$rc out=$out"; return 1; }
 }
+c14_newer() { local r="$1" out rc
+  reset; mkuni "$HH" 2030-01-01T00:00:00Z; mkagy "$PH" 2029-01-01T00:00:00Z
+  out="$($r CRED_VENDOR=agy CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0)"; rc=$?; ALL+="$out"
+  [[ $rc == 0 && "$out" == *"copied $(sha256sum < "$HH/$UT" | cut -c1-12), expires 2030-01-01T00:00:00Z; the agy -p proof is ok"* ]] &&
+    cmp -s "$HH/$UT" "$PH/$UT" && [[ -e "$PH/$UM" && ! -s "$PH/$UM" && "$(stat -c %a "$PH/$UT" "$PH/$UM" | tr '\n' ' ')" == "600 600 " ]] &&
+    grep -q 2029 "$PH/$AT" && [[ "$(cat "$PLOG")" == "box-b||$P1" ]] || { echo "  rc=$rc out=$out probe=$(cat "$PLOG")"; return 1; }
+}
+c14_older() { local r="$1" out rc out2
+  reset; mkuni "$HH" 2028-01-01T00:00:00Z; mkuni "$PH" 2029-01-01T00:00:00Z
+  out="$($r CRED_VENDOR=agy CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0)"; rc=$?; ALL+="$out"
+  cp -p "$PH/$UT" "$HH/$UT"
+  out2="$($r CRED_VENDOR=agy CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0)"; ALL+="$out2"
+  [[ $rc == 0 && "$out" == *"the source is not newer"*"nothing copied"* && "$out2" == *"up to date"* ]] &&
+    ! ls "$PH/$UT".bak-cred-* >/dev/null 2>&1 && [[ ! -s "$PLOG" ]] || { echo "  rc=$rc out=$out / $out2"; return 1; }
+}
+c14_mark() { local r="$1" out rc
+  reset; mkuni "$HH" 2030-01-01T00:00:00Z; mkuni "$PH" 2029-01-01T00:00:00Z; cp -p "$HH/$UT" "$PH/$UT"; rm "$PH/$UM"
+  out="$($r CRED_VENDOR=agy CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0)"; rc=$?; ALL+="$out"
+  [[ $rc == 0 && "$out" == *"the files up to date ($(sha256sum < "$HH/$UT" | cut -c1-12)), made 1 marker(s) of the login; the agy -p proof is ok"* ]] &&
+    [[ -e "$PH/$UM" && ! -s "$PH/$UM" ]] && ! ls "$PH/$UT".bak-cred-* >/dev/null 2>&1 && [[ "$(cat "$PLOG")" == "box-b||$P1" ]] ||
+    { echo "  rc=$rc out=$out probe=$(cat "$PLOG")"; return 1; }
+}
+c14_proof() { local r="$1" out rc
+  reset; mkuni "$HH" 2030-01-01T00:00:00Z; mkagy "$PH" 2029-01-01T00:00:00Z
+  out="$($r CRED_VENDOR=agy CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0 FAKE_PROOF_OUT='please run /login')"; rc=$?; ALL+="$out"
+  [[ $rc == 1 && "$out" == *"FAILED the agy -p proof on the target (expired)"*"put back from its .bak (removed removed)"* ]] &&
+    [[ ! -e "$PH/$UT" && ! -e "$PH/$UM" ]] && grep -q 2029 "$PH/$AT" || { echo "  rc=$rc out=$out"; return 1; }
+}
 c5_quiet() { local all="$1"
   [[ -n "$all" && "$all" != *"$SECRET"* && "$all" != *"$T"* && "$all" != *uuid-* && "$all" != *antigravity* && "$all" != *credentials* ]] ||
     { echo "  leaked: $all"; return 1; }
@@ -187,7 +227,10 @@ done
 out="$(SNIPPET='do_spl_agent_login2_sync' in_orc SPOOL_AGENT_USER="$ME" LOGIN2_SUDO= HOME="$T/home" SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/spool/box.env" \
   CRED_SRC_BOX=box-a CRED_DST_BOX=box-b CLAUDE2_CONFIG_DIR="$T/x" DRY_RUN=0 2>&1)"; rc=$?
 [[ $rc == 0 && "$out" == "login2-sync: WARN no source set"* ]] && pass "9. login2-sync is the wrapper: the caller's CRED_* boxes do not reach it" || fail "9. rc=$rc $out"
-! grep -q cred_sync "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" && pass "9. no cron row runs do_spl_agent_cred_sync (on demand only)" || fail "9. a cron row"
+MF="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"
+[[ "$(grep -cE 'cred.sync' "$MF")" == 1 ]] && grep -qE '^agy-cred-sync +\| \* \* \* \* \* +\| src/bash/scripts/agy-cred-sync-cron.sh ' "$MF" &&
+  grep -q 'CRED_VENDOR=agy' "$PROJ_ROOT/src/bash/scripts/agy-cred-sync-cron.sh" && ! grep -q 'CRED_VENDOR=claude' "$PROJ_ROOT/src/bash/scripts/agy-cred-sync-cron.sh" &&
+  pass "9. one cron row runs the cred sync, agy only (claude on demand)" || fail "9. the cron rows: $(grep -E 'cred.sync' "$MF")"
 
 chk c10_expiry run && pass "10. an unreadable expiry (target, source) or an unreachable target: REFUSED, exit 2" || fail "10. $(cat "$T/msg")"
 chk c11_noacct run && pass "11. claude main, a target credential with no account: REFUSED, exit 2" || fail "11. $(cat "$T/msg")"
@@ -209,6 +252,22 @@ chk c13_rollback run && pass "13. CRED_REPLACE_ACCOUNT and a failed proof: the c
 chk c13_unknown run && pass "13. CRED_REPLACE_ACCOUNT on an unlabelled main target: REFUSED, exit 2" || fail "13e. $(cat "$T/msg")"
 chk c13_dry run && pass "13. CRED_REPLACE_ACCOUNT with DRY_RUN=1: plans the replace, changes nothing" || fail "13f. $(cat "$T/msg")"
 
+chk c14_newer run && pass "14. agy unified, newer source: the token copied, the marker made (600, empty), the target's legacy pair kept, the proof" || fail "14a. $(cat "$T/msg")"
+chk c14_older run && pass "14. agy unified, older source: nothing copied; the same token: up to date, no proof" || fail "14b. $(cat "$T/msg")"
+chk c14_mark run && pass "14. agy unified, the same token but no marker: the marker made alone, no token .bak, the proof" || fail "14c. $(cat "$T/msg")"
+chk c14_proof run && pass "14. agy unified, a failed proof: the new token and the made marker removed, exit 1" || fail "14d. $(cat "$T/msg")"
+
+# 15. the cron script, its sync command stubbed: it logs the CRED_* env per call
+CRON="$PROJ_ROOT/src/bash/scripts/agy-cred-sync-cron.sh"; CLOG="$T/cron-calls.log"
+printf '#!/bin/bash\necho "$CRED_VENDOR $CRED_SRC_BOX $CRED_DST_BOX $DRY_RUN" >> %q\necho "cred-sync[stub]: up to date"\n' "$CLOG" > "$T/sync-stub"; chmod +x "$T/sync-stub"
+cronrun() { printf '%s\n' "$@" > "$T/cron-box.env"; : > "$CLOG"
+  env -u SPOOL_BOX_TAG -u SPOOL_LOGIN_PEERS SPOOL_BOX_ENV="$T/cron-box.env" AGY_SYNC_ALLOW_WORKTREE=1 AGY_SYNC_RUN_CMD="$T/sync-stub" bash "$CRON" 2>&1; }
+out="$(cronrun SPOOL_BOX_TAG=box-a 'SPOOL_LOGIN_PEERS=box-b=peer-b,box-c=peer-c')"; rc=$?
+[[ $rc == 0 && "$(cat "$CLOG")" == $'agy box-a box-b 0\nagy box-a box-c 0' && "$(grep -c 'cred-sync\[stub\]: up to date' <<<"$out")" == 2 ]] &&
+  pass "15. the cron: one agy sync per SPOOL_LOGIN_PEERS tag, this box -> the peer, DRY_RUN=0, its line logged" || fail "15a. rc=$rc out=$out calls=$(cat "$CLOG")"
+out="$(cronrun SPOOL_BOX_TAG=box-a)"; rc=$?
+[[ $rc == 0 && -z "$out" && ! -s "$CLOG" ]] && pass "15. the cron, no peers: nothing run, nothing logged" || fail "15b. rc=$rc out=$out"
+
 chk c5_quiet "$ALL" && pass "5. every output: sha prefixes and labels only, no token, path or account id" || fail "5. $(cat "$T/msg")"
 
 # ---- red controls: a copy of the orc tree whose action lost one guard
@@ -223,9 +282,15 @@ C2="$(broken newer 's/((CS_SEXP > CS_DEXP))/true/')"
 C3="$(broken missing 's/\[\[ "\$sst" =~ \^\[0-9a-f\]{12}\\ \[0-9\]+\$ \]\] ||/true ||/')"
 C4="$(broken restore 's/^_cs_restore() {/_cs_restore() { echo skipped; return; /')"
 C5="$(broken quiet 's/^_cs_say() { echo /_cs_say() { _cs_at "$CS_SRC" fget "${CS_SFILES[0]}" 2>\/dev\/null; echo /')"
+C14A="$(broken nomarker 's/^  for f in "\${CS_MNEW\[@\]}"; do$/  for f in; do/')"
+C14B="$(broken nomarkrestore 's/^  for i in "\${!CS_MMADE\[@\]}"; do$/  for i in; do/')"
+C14C="$(broken nolegacy 's/^  ((\${#CS_LEGACY\[@\]})) || return 0$/  return 0/')"
 C13A="$(broken swapall 's/-z "\${CS_REPLACE:-}"/-z "x"/')"
 C13B="$(broken uuid 's/\[\[ -z "\$CS_REPLACE" || /[[ -n x || /')"
 C13C="$(broken unlabelled 's/\[\[ "\$CS_DLAB" != none \]\] && swap=1/[[ -n "$CS_REPLACE" ]] \&\& swap=1/')"
+rc14a() { IN_ORC_RUN="spl-agent-cred-sync spl-agent-login2-sync" runner "$C14A" "$@"; }
+rc14b() { IN_ORC_RUN="spl-agent-cred-sync spl-agent-login2-sync" runner "$C14B" "$@"; }
+rc14c() { IN_ORC_RUN="spl-agent-cred-sync spl-agent-login2-sync" runner "$C14C" "$@"; }
 rc13a() { IN_ORC_RUN="spl-agent-cred-sync spl-agent-login2-sync" runner "$C13A" "$@"; }
 rc13b() { IN_ORC_RUN="spl-agent-cred-sync spl-agent-login2-sync" runner "$C13B" "$@"; }
 rc13c() { IN_ORC_RUN="spl-agent-cred-sync spl-agent-login2-sync" runner "$C13C" "$@"; }
@@ -246,6 +311,10 @@ c13_absent rc13a >/dev/null && fail "CONTROL 13a: the owner-go check taken out, 
 c13_bad rc13b >/dev/null && fail "CONTROL 13b: the UUID check taken out, case 13b still passes" || pass "CONTROL 13b: the UUID check taken out, case 13b FAILS"
 c13_unknown rc13c >/dev/null && fail "CONTROL 13e: the override lets an unlabelled target through, case 13e still passes" || pass "CONTROL 13e: the override lets an unlabelled target through, case 13e FAILS"
 c13_rollback rc4 >/dev/null && fail "CONTROL 13d: the restore taken out, case 13d still passes" || pass "CONTROL 13d: the restore taken out, case 13d FAILS"
+c14_newer rc14a >/dev/null && fail "CONTROL 14a: the marker make taken out, case 14a still passes" || pass "CONTROL 14a: the marker make taken out, case 14a FAILS"
+c14_mark rc14a >/dev/null && fail "CONTROL 14c: the marker make taken out, case 14c still passes" || pass "CONTROL 14c: the marker make taken out, case 14c FAILS"
+c14_proof rc14b >/dev/null && fail "CONTROL 14d: the marker roll back taken out, case 14d still passes" || pass "CONTROL 14d: the marker roll back taken out, case 14d FAILS"
+c1_newer rc14c >/dev/null && fail "CONTROL 14e: the legacy fallback taken out, case 1 still passes" || pass "CONTROL 14e: the legacy fallback taken out, case 1 FAILS"
 ALL=""; c1_newer rc5 >/dev/null
 c5_quiet "$ALL" >/dev/null && fail "CONTROL 5: a file printed, case 5 still passes" || pass "CONTROL 5: a file printed, case 5 FAILS"
 

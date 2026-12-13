@@ -3,7 +3,11 @@
 # @description Copy an agent CLI login (agy, claude) from one box to another
 # @description (SPL-6487; owner HUM-10 t1 2d0a9f79 msg 72a9aaee: "A - New
 # @description generic do_spl_agent_cred_sync; login2-sync becomes a wrapper",
-# @description "N - No, on demand only"): no cron row runs it. One direction,
+# @description "N - No, on demand only"); for agy the cron row agy-cred-sync
+# @description pushes this box's login to each SPOOL_LOGIN_PEERS tag every
+# @description minute (SPL-7877, owner HUM-10 2026-12-13: "make sure you have
+# @description the script which automatically updates the same auth to the sat
+# @description box"); claude stays on demand here. One direction,
 # @description CRED_SRC_BOX -> CRED_DST_BOX, box tags; one of them is this box
 # @description (SPOOL_BOX_TAG), the other a peer of box.env (SPOOL_LOGIN_PEERS
 # @description or SPOOL_LOGIN2_PEER, <tag>=<ssh dest>), reached over ssh from
@@ -17,6 +21,13 @@
 # @description      token.expiry) is later than the target's, or the target
 # @description      has none; equal files = up to date. A source file missing
 # @description      = REFUSED, exit 2.
+# @description   1b. agy (SPL-7877): cnf markers are empty files the login needs
+# @description      beside its files (agy's unified sign-in reads its token only
+# @description      with its session marker); one missing on the target is made
+# @description      (empty, 600) with the copy, or alone when the files are the
+# @description      same, and removed again by a roll back. cnf legacy is the
+# @description      file list of the older login form: used, without markers,
+# @description      when the source has no file 1 of the login.
 # @description   2. claude by account label (acct-<8 hex>): slot main is never
 # @description      written with another label (REFUSED, exit 2); slot 2 with
 # @description      another label is replaced at once (a stale account).
@@ -91,6 +102,7 @@ _cs_cnf() {
   CS_EXP="$(jq -r '.expiry // ""' <<<"$j")"; CS_ACCT="$(jq -r '.account // ""' <<<"$j")"
   CS_PROOF="$(jq -r '.proof // ""' <<<"$j")"; CS_PENV="$(jq -r '.proof_env // "-"' <<<"$j")"
   mapfile -t CS_PARGS < <(jq -r '.proof_args // [] | .[]' <<<"$j")
+  mapfile -t CS_MARKS < <(jq -r '.markers // [] | .[]' <<<"$j"); mapfile -t CS_LEGACY < <(jq -r '.legacy // [] | .[]' <<<"$j")
   [[ -n "$CS_PROOF" && -n "$CS_EXP" ]] || { _cs_say "REFUSED no cnf proof CLI or expiry for $vendor $slot"; return 1; }
   [[ ${#CS_SFILES[@]} == "${#CS_FILES[@]}" && "${CS_SACCT:+a}" == "${CS_ACCT:+a}" ]] ||
     { _cs_say "REFUSED cnf $vendor main and $slot differ in their files or account"; return 1; }
@@ -140,18 +152,40 @@ _cs_at() {
     "${CRED_AGENT_USER:+LOGIN_AGENT_USER=$(printf '%q' "$CRED_AGENT_USER") }bash -c $(printf '%q' "$(cat "$helper")") _$a"
 }
 
-# Read both sides (CS_SSHA CS_DNEW CS_SEXP CS_DEXP CS_SAME CS_SLAB CS_DLAB
+# The source has no file 1 of the login and the cnf names a legacy file
+# list: that older login form is synced, without markers.
+_cs_form() {
+  ((${#CS_LEGACY[@]})) || return 0
+  [[ "$(_cs_at "$CS_SRC" fstat "${CS_SFILES[0]}" 2>/dev/null)" == none ]] || return 0
+  CS_FILES=("${CS_LEGACY[@]}"); CS_SFILES=("${CS_LEGACY[@]}"); CS_MARKS=()
+  _cs_say "INFO the source has no file 1 of the login: its legacy form (${#CS_LEGACY[@]} files, no marker) is synced"
+}
+
+# CS_MNEW: the cnf markers the target lacks; one that cannot be read is REFUSED.
+_cs_marks() {
+  local f m
+  CS_MNEW=()
+  for f in "${CS_MARKS[@]}"; do
+    m="$(_cs_at "$CS_DST" fhas "$f" 2>/dev/null)"
+    [[ "$m" == yes ]] && continue
+    [[ "$m" == no ]] || { _cs_say "REFUSED the target's marker cannot be read (${m:-unreachable}): nothing copied"; return 2; }
+    CS_MNEW+=("$f")
+  done
+}
+
+# Read both sides (CS_SSHA CS_DSHA CS_DNEW CS_SEXP CS_DEXP CS_SAME CS_SLAB CS_DLAB
 # CS_ANEW); what cannot be read, or names no expiry at the source, is REFUSED.
 _cs_read() {
   local i f sst dst ast
-  CS_SSHA=(); CS_DNEW=(); CS_SEXP=0; CS_DEXP=0; CS_SAME=1; CS_SLAB=""; CS_DLAB=""; CS_ANEW=0
+  _cs_form; _cs_marks || return 2
+  CS_SSHA=(); CS_DSHA=(); CS_DNEW=(); CS_SEXP=0; CS_DEXP=0; CS_SAME=1; CS_SLAB=""; CS_DLAB=""; CS_ANEW=0
   for i in "${!CS_FILES[@]}"; do
     f="${CS_FILES[$i]}"
     sst="$(_cs_at "$CS_SRC" fstat "${CS_SFILES[$i]}" "$( ((i == 0)) && echo "$CS_EXP")" 2>/dev/null)"
     dst="$(_cs_at "$CS_DST" fstat "$f" "$( ((i == 0)) && echo "$CS_EXP")" 2>/dev/null)"
     [[ "$sst" =~ ^[0-9a-f]{12}\ [0-9]+$ ]] || { _cs_say "REFUSED the source has no file $((i + 1)) of ${#CS_FILES[@]} of the login (${sst:-unreachable}): nothing copied"; return 2; }
     [[ "$dst" == none || "$dst" =~ ^[0-9a-f]{12}\ [0-9]+$ ]] || { _cs_say "REFUSED the target's file $((i + 1)) cannot be read (${dst:-unreachable}): nothing copied"; return 2; }
-    CS_SSHA+=("${sst%% *}"); CS_DNEW+=("$([[ "$dst" == none ]] && echo 1 || echo 0)")
+    CS_SSHA+=("${sst%% *}"); CS_DSHA+=("${dst%% *}"); CS_DNEW+=("$([[ "$dst" == none ]] && echo 1 || echo 0)")
     [[ "${sst%% *}" == "${dst%% *}" ]] || CS_SAME=0
     ((i == 0)) && { CS_SEXP="${sst##* }"; [[ "$dst" == none ]] || CS_DEXP="${dst##* }"; }
   done
@@ -179,7 +213,8 @@ _cs_sync() {
   fi
   if ((swap)); then _cs_swap_info; what="replaced the account $CS_DLAB with $CS_SLAB on the owner's go, expires $u"
   elif ! ((main)) && [[ -n "$CS_SLAB" && "$CS_DLAB" != "$CS_SLAB" ]]; then what="replaced the stale account $CS_DLAB with $CS_SLAB"
-  elif ((CS_SAME)); then _cs_say "up to date (${CS_SLAB:+$CS_SLAB, }${CS_SSHA[*]})"; return 0
+  elif ((CS_SAME)) && ((${#CS_MNEW[@]} == 0)); then _cs_say "up to date (${CS_SLAB:+$CS_SLAB, }${CS_SSHA[*]})"; return 0
+  elif ((CS_SAME)); then what="the files up to date (${CS_SSHA[*]}), made ${#CS_MNEW[@]} marker(s) of the login"
   elif [[ "${CS_DNEW[0]}" == 1 ]]; then what="copied ${CS_SLAB:+$CS_SLAB }${CS_SSHA[*]}, expires $u"
   elif ((CS_DEXP <= 0)); then _cs_say "REFUSED the target's token names no expiry: newer cannot be told, nothing copied"; return 2
   elif ((CS_SEXP > CS_DEXP)); then what="copied ${CS_SLAB:+$CS_SLAB }${CS_SSHA[*]}, expires $u"
@@ -198,9 +233,10 @@ _cs_swap_info() {
 
 # Guard 3 and 4: every file over, then the proof on the target; not ok = restore.
 _cs_copy() {
-  local what="$1" ts i got pv
-  ts="$(date -u +%Y%m%dT%H%M%SZ)"
+  local what="$1" ts i got pv f
+  ts="$(date -u +%Y%m%dT%H%M%SZ)"; CS_MMADE=()
   for i in "${!CS_FILES[@]}"; do
+    [[ "${CS_SSHA[$i]}" == "${CS_DSHA[$i]}" ]] && continue
     got="$(_cs_at "$CS_SRC" fget "${CS_SFILES[$i]}" 2>/dev/null | _cs_at "$CS_DST" fput "${CS_FILES[$i]}" "$ts" 2>/dev/null | tail -n 1)"
     [[ "$got" == "${CS_SSHA[$i]}" ]] || { _cs_say "FAILED the copy of file $((i + 1)) ($what): $(_cs_restore "$ts" "$i")"; return 1; }
   done
@@ -208,6 +244,11 @@ _cs_copy() {
     got="$(_cs_at "$CS_SRC" facctget "$CS_SACCT" 2>/dev/null | _cs_at "$CS_DST" facctput "$CS_ACCT" "$ts" 2>/dev/null | tail -n 1)"
     [[ "$got" =~ ^acct- ]] || { _cs_say "FAILED the account fields ($what): $(_cs_restore "$ts" "${#CS_FILES[@]}" acct)"; return 1; }
   fi
+  for f in "${CS_MNEW[@]}"; do
+    got="$(: | _cs_at "$CS_DST" fput "$f" "$ts" 2>/dev/null | tail -n 1)"
+    [[ "$got" == e3b0c44298fc ]] || { _cs_say "FAILED a marker ($what): $(_cs_restore "$ts" "${#CS_FILES[@]}" acct)"; return 1; }
+    CS_MMADE+=("$f")
+  done
   pv="$(_cs_at "$CS_DST" fprobe "$CS_PROOF" "$CS_PENV" "${CS_PARGS[@]}" 2>/dev/null | sed -n 1p)"
   if [[ "${pv%% *}" != ok ]]; then
     _cs_say "FAILED the $CS_PROOF -p proof on the target (${pv%% *}): $(_cs_restore "$ts" "${#CS_FILES[@]}" acct)"; return 1
@@ -216,7 +257,8 @@ _cs_copy() {
 }
 
 # _cs_restore TS N [acct]: files 0..N (and the account file) back from
-# .bak-cred-TS; a put-back that did not answer restored|removed|kept is named.
+# .bak-cred-TS, the markers the copy made removed; a put-back that did not
+# answer restored|removed|kept is named.
 _cs_restore() {
   local ts="$1" n="$2" i new got out=() bad=()
   for ((i = 0; i <= n && i < ${#CS_FILES[@]}; i++)); do
@@ -229,6 +271,10 @@ _cs_restore() {
     got="$(_cs_at "$CS_DST" frestore "$CS_ACCT" "$ts" "${new[@]}" 2>/dev/null)"
     out+=("${got:-?}"); [[ "$got" =~ ^(restored|removed|kept)$ ]] || bad+=(account)
   fi
+  for i in "${!CS_MMADE[@]}"; do
+    got="$(_cs_at "$CS_DST" frestore "${CS_MMADE[$i]}" "$ts" new 2>/dev/null)"
+    out+=("${got:-?}"); [[ "$got" == removed ]] || bad+=("marker $((i + 1))")
+  done
   if ((${#bad[@]})); then echo "the put-back FAILED for ${bad[*]} (${out[*]}): fix the target by hand from its .bak-cred-$ts"
   else echo "the target put back from its .bak (${out[*]})"; fi
 }

@@ -41,6 +41,8 @@
 #   agent-login-cred.sh frestore FILE TS [new]  FILE.bak-cred-TS back to FILE; with
 #                                no .bak and "new" (the copy made FILE) it is removed,
 #                                else kept; prints "restored|removed|kept"
+#   agent-login-cred.sh fhas     FILE       "yes" when FILE exists (an empty one too:
+#                                a marker of the login, SPL-7877), else "no"
 #   agent-login-cred.sh fprobe   BIN ENV ARG...  the probe with <home>/.local/bin/BIN
 #                                (else BIN on PATH), ENV "NAME=<dir under home>" or "-"
 #
@@ -323,6 +325,7 @@ case "${1:-}" in
   facctput) lc_ts "${3:-}"; LC_JSON="$(lc_rel "${2:-}")"
             if lc_as test -e "$LC_JSON"; then lc_as cp -p "$LC_JSON" "$LC_JSON.bak-cred-$3" || exit 1; fi
             lc_mkparent "$LC_JSON" && lc_acctput && lc_prune "$LC_JSON" bak-cred ;;
+  fhas)  if lc_as test -e "$(lc_rel "${2:-}")"; then echo yes; else echo no; fi ;;
   frestore) lc_ts "${3:-}"; lc_frestore "$(lc_rel "${2:-}")" "$3" "${4:-}" ;;
   fprobe) shift; lc_fprobe "${1:-}" "${2:--}" "${@:3}" ;;
   stat)  lc_stat ;;

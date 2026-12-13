@@ -442,10 +442,16 @@ _spl_push_master_fetch() {
 # PRE_PUSH_* names and paths), so the hook's run finds this exact tree passed
 # and returns at once. 0 = passed or not asked (a wip/* ref, which the hook
 # never gates; a tree without csi-spl-iac/run, which the hook lets through);
-# 1 = the gate failed, nothing is pushed.
+# 1 = the gate failed, nothing is pushed. The ref it gates (spec 206 F1 R02,
+# SPL-7831), as the hook's _pp_gate reads it from its ref lines: review/<x>
+# -> PRE_PUSH_REF=review (only the cheap parts, no gate slot), master ->
+# PRE_PUSH_REF=master and tier auto, else other and tier fast;
+# SPL_PREPUSH_TIER set by hand wins.
 _spl_push_master_pregate_run() {
   local dir="${SPL_PREPUSH_LOG_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/csi-spl}"
   [[ "$1" != wip/* && -x "$PUSH_WT/csi-spl-iac/run" ]] || { : >"$2"; return 0; }
+  local ref=other tier="${SPL_PREPUSH_TIER:-fast}"
+  case "${1#refs/heads/}" in master|main) ref=master tier="${SPL_PREPUSH_TIER:-auto}" ;; review/?*) ref=review ;; esac
   echo "$(date -u +%TZ) pre-push gate on $(git rev-parse --short HEAD) before the push (SPL-7697)"
   mkdir -p "$dir" 2>/dev/null
   # The land turn (SPL-7731): this gate's slot tickets go ahead of every other
@@ -456,7 +462,7 @@ _spl_push_master_pregate_run() {
   printf '%s\n' "$tok" >"$PUSH_STATE/push.token"
   ( cd "$PUSH_WT/csi-spl-iac" && SPL_GATE_SLOT_PRIO="$prio" SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_OBJECT_DIRECTORY \
       -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_QUARANTINE_PATH -u GIT_COMMON_DIR -u GIT_PREFIX \
-      PRE_PUSH_ONLY="" PRE_PUSH_MODE="${SPL_PREPUSH_MODE:-fast}" PRE_PUSH_TIER="${SPL_PREPUSH_TIER:-fast}" \
+      PRE_PUSH_ONLY="" PRE_PUSH_MODE="${SPL_PREPUSH_MODE:-fast}" PRE_PUSH_TIER="$tier" PRE_PUSH_REF="$ref" \
       PRE_PUSH_LOG="$dir/pre-push.log" PRE_PUSH_CACHE="$dir/pre-push.parts.green" \
       PRE_PUSH_PASS="$dir/pre-push.tree.pass" PRE_PUSH_SKIP_PASSED=1 ./run -a do_check_pre_push ) </dev/null >"$2" 2>&1 || rc=$?
   rm -f "$PUSH_STATE/push.token"

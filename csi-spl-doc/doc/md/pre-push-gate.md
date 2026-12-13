@@ -576,10 +576,27 @@ correctness parts. Three switches of `do_check_pre_push`:
   the run prints `PRE_PUSH_REVIEW cut=<parts>`. The undo:
   `PRE_PUSH_REVIEW_PARTS=all` runs every selected part again.
 
-The push worker and the hook pass these from row R02. Until then nothing
-sets them and every push runs the same parts as before; the one visible
-change is the PART line, which already carries `ref=other lane=<id>`. Test:
-`csi-spl-iac/src/bash/tests/check-pre-push-auto-tier.tst.sh`.
+Test: `csi-spl-iac/src/bash/tests/check-pre-push-auto-tier.tst.sh`.
+
+Row R02 (SPL-7831), who sets them: the pre-push hook (`_pp_gate` in
+`csi-spl-orc/src/bash/features/spawn-agents/hooks/pre-push`) and the push
+worker's own gate run before the push (`_spl_push_master_pregate_run` in
+`csi-spl-orc/src/bash/run/spl-push-master.func.sh`) pass the same pair, so
+the hook's run finds the worker's tree pass:
+
+| the push | `PRE_PUSH_REF` | `PRE_PUSH_TIER` |
+|---|---|---|
+| any ref is `master` (or `main`) | `master` | `auto` |
+| every gated ref is `review/*` (`wip/*`, `refs/rdb-claims/*` and `refs/land-slot/*` are never gated and do not count) | `review` | `fast` |
+| anything else (a lane branch, `review/*` beside another ref) | `other` | `fast` |
+
+`SPL_PREPUSH_TIER` set by hand still wins over both defaults. So a
+`PUSH_BRANCH=review/<x>` push runs only the cheap parts and takes no gate
+slot; the heavy parts run once, when the change lands on master. The lane
+is `AGENT_ID` as before: the worker unsets it for the hook (SPL-1583), so a
+worker push logs `lane=-` unless `SPOOL_AGENT_ID` is set. Tests:
+`csi-spl-orc/src/bash/tests/spl-push-master-review-ref.tst.sh`,
+`csi-spl-orc/src/bash/features/spawn-agents/tests/test-pre-push-review-ref.sh`.
 
 ## 2. Lint parts
 

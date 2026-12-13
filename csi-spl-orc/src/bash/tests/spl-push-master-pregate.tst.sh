@@ -20,8 +20,8 @@
 #   4. the worker's gate call is the hook's main one (`_pp_gate "" 1`): the
 #      whole `env -u GIT_* PRE_PUSH_*=<value> ./run` invocation, normalised,
 #      and the log-dir default, each read from its own function only. Red
-#      controls: a copy with PRE_PUSH_TIER from the wrong var, SKIP_PASSED=0,
-#      or `-u GIT_DIR` dropped no longer matches (R7 a-885 W4)
+#      controls: a copy with a fixed PRE_PUSH_TIER, no PRE_PUSH_REF (spec 206
+#      R02), SKIP_PASSED=0, or `-u GIT_DIR` dropped no longer matches (R7 a-885 W4)
 #   5. the state dir moves during a green pregate (agent-id-retire, SPL-2264)
 #      -> PUSHED, read in the moved dir, whose log holds the gate's output
 #      (R7 a-885 W1, W2; the red: GAVE-UP, green commit unpushed)
@@ -148,7 +148,7 @@ parity() {  # <func file> - 0 when its pregate call and log dir equal the hook's
 grep -qE '^if _pp_gate "" 1; then' "$H" && grep -qxF '_pp_log="$_pp_log_dir/pre-push.log"' "$H" && parity "$F" \
   && pass "4. the worker's gate call is the hook's main one, value for value: $hcall" \
   || fail "4. env parity (hook [$hcall] '$hdef' vs worker [$(gate_call "$(fn_body "$F" _spl_push_master_pregate_run)")])"
-for m in 's/SPL_PREPUSH_TIER:-fast/PRE_PUSH_TIER:-fast/' 's/PRE_PUSH_SKIP_PASSED=1 /PRE_PUSH_SKIP_PASSED=0 /' 's/env -u GIT_DIR /env /'; do
+for m in 's/PRE_PUSH_TIER="\$tier" /PRE_PUSH_TIER="fast" /' 's/ PRE_PUSH_REF="\$ref"//' 's/PRE_PUSH_SKIP_PASSED=1 /PRE_PUSH_SKIP_PASSED=0 /' 's/env -u GIT_DIR /env /'; do
   sed "$m" "$F" >"$T/mut.func.sh"
   ! cmp -s "$F" "$T/mut.func.sh" && ! parity "$T/mut.func.sh" && pass "4. red control: '$m' -> no longer the hook's call" || fail "4. red control '$m' still matches (or did not apply)"
 done

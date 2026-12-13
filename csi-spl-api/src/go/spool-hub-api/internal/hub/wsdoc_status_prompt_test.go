@@ -98,6 +98,9 @@ func statusPromptEnv(t *testing.T) statusPromptFixture {
 		}
 	}
 	if pg, ok := e.st.(*store.Postgres); ok {
+		// Undo the claim at cleanup: the PG test DB is shared, and a leaked
+		// is_operator row turns later tests' admins into non-operator admins.
+		unflagOperator(t, e)
 		// Ensure tenants.is_operator points at op for this test's DB.
 		if _, err := pg.ClaimOperatorTenant(context.Background(), op); err != nil {
 			t.Fatalf("ClaimOperatorTenant: %v", err)

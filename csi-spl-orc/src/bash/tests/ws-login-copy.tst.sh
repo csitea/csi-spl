@@ -202,7 +202,7 @@ else fail "7 peer probe: rc=$rc $(report)"; fi
 
 # ---- 8. agy: both files ---------------------------------------------------------
 fresh
-mapfile -t AF < <(yq -r '.env.box.agent_cred_sync.agy.main.files[]' "$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml")
+mapfile -t AF < <(yq -r '.env.box.agent_cred_sync.agy.main | (.legacy // .files) | .[]' "$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml")
 for f in "${AF[@]}"; do mkdir -p "$T/a/ws/w1/${f%/*}"; printf '{"token":{"v":"%s"}}\n' "$TOKEN-agy" >"$T/a/ws/w1/$f"; done
 wlc DRY_RUN=0 VENDOR_KIND=agy SIGNIN_RELAY_PEERS=b WS_LOGIN_PEERS="b=b"; rc=$?
 ok=1; for f in "${AF[@]}"; do [[ "$(sha "$T/b/ws/w1/$f")" == "$(sha "$T/a/ws/w1/$f")" ]] || ok=0; done

@@ -116,12 +116,13 @@ _wlc_env() {
 }
 
 # _wlc_agy_files: agy's login files after its main one (cnf
-# env.box.agent_cred_sync.agy.main.files), each relative to the user's home.
+# env.box.agent_cred_sync.agy.main.legacy, else .files: the helper's agy file is
+# the legacy token, SPL-7877), each relative to the user's home.
 _wlc_agy_files() {
   local cnf
   [[ "$(basename "${PROJ_PATH:-}")" =~ ^([a-z]+-[a-z]+)-orc$ ]] || return 0
   cnf="$APP_PATH/${BASH_REMATCH[1]}-cnf/${BASH_REMATCH[1]}/all.env.yaml"
-  yq -r '.env.box.agent_cred_sync.agy.main.files // [] | .[1:] | .[]' "$cnf" 2>/dev/null | grep -E '^[A-Za-z0-9._/-]+$'
+  yq -r '.env.box.agent_cred_sync.agy.main | (.legacy // .files // []) | .[1:] | .[]' "$cnf" 2>/dev/null | grep -E '^[A-Za-z0-9._/-]+$'
 }
 
 # _wlc_user_ok <tenant>: the user this box binds is the one the relay bound.

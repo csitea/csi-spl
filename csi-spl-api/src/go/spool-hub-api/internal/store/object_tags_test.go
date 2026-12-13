@@ -5,9 +5,11 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"testing"
 	"time"
 
@@ -299,6 +301,75 @@ func TestTopicReadsNameKindTopic(t *testing.T) {
 	}
 	if walked != 0 {
 		t.Fatalf("tag:planted walks %d topic ids, want 0", walked)
+	}
+}
+
+// TestTopicMergeNamesKindTopic (Postgres): a merge moves, caps and deletes
+// only kind topic links, so a doc link that ever shared the source's or the
+// target's id neither fills the target's free places, nor moves to it, nor
+// goes with the source (R7 of SPL-7830, g-582 W1/W2, spec 196 9.2).
+// RED CONTROL: with the kind = 'topic' predicates taken out of
+// queueMergeTopicTags, "B after the merge" lacks a1 (the two planted doc
+// links fill its last free place) and the planted doc links are gone.
+func TestTopicMergeNamesKindTopic(t *testing.T) {
+	pg := pgOnly(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	tid, A, B := newTenant(t, pg), uuid4(), uuid4()
+	cardA := putTagCard(t, pg, tid, A, at)
+	putTagCard(t, pg, tid, B, at.Add(time.Second))
+	want := []string{"a1"}
+	for i := 1; i <= TopicTagsMax-1; i++ {
+		slug := fmt.Sprintf("b%d", i)
+		want = append(want, slug)
+		if _, err := pg.AddTopicTag(ctx, tid, B, slug, "HUM-1", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pg.AddTopicTag(ctx, tid, A, "a1", "HUM-1", at); err != nil {
+		t.Fatal(err)
+	}
+	doc := tagDoc(t, pg, tid)
+	planted := map[string][]string{A: {"planted-a"}, B: {"planted-b1", "planted-b2"}}
+	for _, slugs := range planted {
+		for _, slug := range slugs {
+			if _, err := pg.AddObjectTag(ctx, ObjectTagWrite{Tenant: tid, Kind: TagKindDoc, ID: doc, Raw: slug, By: "HUM-1", At: at}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// the doc links under the topics' ids, which no writer makes
+	if err := pg.asOperator(ctx, func(tx pgx.Tx) error {
+		for task, slugs := range planted {
+			if _, err := tx.Exec(ctx, `INSERT INTO topic_tag_links (tenant_id, task_id, tag_id, added_by, added_at, kind)
+				SELECT tenant_id, $2::uuid, tag_id, 'HUM-1', $3, 'doc' FROM topic_tags WHERE tenant_id = $1 AND slug = ANY($4)`,
+				tid, task, at, slugs); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.MergeTopic(ctx, tid, MergeTopicReq{SrcMsgID: cardA, SrcTask: A, TargetTask: B, ToChannel: "ops", By: "HUM-1", At: at.Add(2 * time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(want)
+	if got := topicTagSlugsOf(t, pg, tid, B); !reflect.DeepEqual(got, want) {
+		t.Errorf("B after the merge: %v, want %v", got, want)
+	}
+	links, err := pg.ObjectTagLinks(ctx, tid, TagKindDoc, []string{A, B})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for task, slugs := range planted {
+		got := []string{}
+		for _, l := range links[task] {
+			got = append(got, l.Slug)
+		}
+		if !reflect.DeepEqual(got, slugs) {
+			t.Errorf("planted doc links under %s after the merge: %v, want %v", task, got, slugs)
+		}
 	}
 }
 

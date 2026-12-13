@@ -118,7 +118,7 @@ func (s *Postgres) RemoveTopicTag(ctx context.Context, tenant, taskID, raw, _ st
 			return err
 		}
 		rows, err := tx.Query(ctx, `DELETE FROM topic_tag_links l USING topic_tags t
-			WHERE l.tenant_id = $1 AND l.task_id = $2::uuid AND t.tenant_id = l.tenant_id AND t.tag_id = l.tag_id AND t.slug = $3
+			WHERE l.tenant_id = $1 AND l.task_id = $2::uuid AND l.kind = 'topic' AND t.tenant_id = l.tenant_id AND t.tag_id = l.tag_id AND t.slug = $3
 			RETURNING l.tag_id::text`, tenant, task, slug)
 		if err != nil {
 			return err
@@ -193,7 +193,7 @@ func dropTopicTagsTx(ctx context.Context, tx pgx.Tx, tenant string, tasks []stri
 		tenant, tasks); err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `DELETE FROM topic_tag_links WHERE tenant_id = $1 AND task_id = ANY($2::uuid[])
+	rows, err := tx.Query(ctx, `DELETE FROM topic_tag_links WHERE tenant_id = $1 AND task_id = ANY($2::uuid[]) AND kind = 'topic'
 		RETURNING tag_id::text`, tenant, tasks)
 	if err != nil {
 		return err
@@ -223,24 +223,25 @@ func dropTopicTagsTx(ctx context.Context, tx pgx.Tx, tenant string, tasks []stri
 func queueMergeTopicTags(b *pgx.Batch, tenant, src, target string, at time.Time) {
 	b.Queue(topicTagLock, tenant, src, at.UTC())
 	b.Queue(`INSERT INTO topic_tag_stamps (tenant_id, task_id, updated_at)
-		SELECT $1, $3::uuid, $4 WHERE EXISTS (SELECT 1 FROM topic_tag_links WHERE tenant_id = $1 AND task_id = $2::uuid)
+		SELECT $1, $3::uuid, $4 WHERE EXISTS (SELECT 1 FROM topic_tag_links WHERE tenant_id = $1 AND task_id = $2::uuid AND kind = 'topic')
 		ON CONFLICT (tenant_id, task_id) DO UPDATE SET updated_at = EXCLUDED.updated_at`, tenant, src, target, at.UTC())
-	b.Queue(`INSERT INTO topic_tag_links (tenant_id, task_id, tag_id, added_by, added_at)
-		SELECT a.tenant_id, $3::uuid, a.tag_id, a.added_by, a.added_at FROM topic_tag_links a
+	b.Queue(`INSERT INTO topic_tag_links (tenant_id, task_id, tag_id, added_by, added_at, kind)
+		SELECT a.tenant_id, $3::uuid, a.tag_id, a.added_by, a.added_at, a.kind FROM topic_tag_links a
 		JOIN topic_tags t ON t.tenant_id = a.tenant_id AND t.tag_id = a.tag_id
-		WHERE a.tenant_id = $1 AND a.task_id = $2::uuid AND NOT EXISTS (SELECT 1 FROM topic_tag_links b
-			WHERE b.tenant_id = a.tenant_id AND b.task_id = $3::uuid AND b.tag_id = a.tag_id)
+		WHERE a.tenant_id = $1 AND a.task_id = $2::uuid AND a.kind = 'topic' AND NOT EXISTS (SELECT 1 FROM topic_tag_links b
+			WHERE b.tenant_id = a.tenant_id AND b.task_id = $3::uuid AND b.kind = 'topic' AND b.tag_id = a.tag_id)
 		ORDER BY a.added_at, t.slug
-		LIMIT greatest(0, $4 - (SELECT count(*) FROM topic_tag_links WHERE tenant_id = $1 AND task_id = $3::uuid))`,
+		LIMIT greatest(0, $4 - (SELECT count(*) FROM topic_tag_links WHERE tenant_id = $1 AND task_id = $3::uuid AND kind = 'topic'))`,
 		tenant, src, target, TopicTagsMax)
 	b.Queue(`SELECT 1 FROM topic_tags WHERE tenant_id = $1
-		AND tag_id IN (SELECT tag_id FROM topic_tag_links WHERE tenant_id = $1 AND task_id = $2::uuid)
+		AND tag_id IN (SELECT tag_id FROM topic_tag_links WHERE tenant_id = $1 AND task_id = $2::uuid AND kind = 'topic')
 		ORDER BY tag_id FOR UPDATE`, tenant, src)
 	b.Queue(`DELETE FROM topic_tags t WHERE t.tenant_id = $1
-		AND t.tag_id IN (SELECT tag_id FROM topic_tag_links WHERE tenant_id = $1 AND task_id = $2::uuid)
-		AND NOT EXISTS (SELECT 1 FROM topic_tag_links l WHERE l.tenant_id = t.tenant_id AND l.tag_id = t.tag_id AND l.task_id <> $2::uuid)`,
+		AND t.tag_id IN (SELECT tag_id FROM topic_tag_links WHERE tenant_id = $1 AND task_id = $2::uuid AND kind = 'topic')
+		AND NOT EXISTS (SELECT 1 FROM topic_tag_links l WHERE l.tenant_id = t.tenant_id AND l.tag_id = t.tag_id
+			AND (l.task_id <> $2::uuid OR l.kind <> 'topic'))`,
 		tenant, src)
-	b.Queue(`DELETE FROM topic_tag_links WHERE tenant_id = $1 AND task_id = $2::uuid`, tenant, src)
+	b.Queue(`DELETE FROM topic_tag_links WHERE tenant_id = $1 AND task_id = $2::uuid AND kind = 'topic'`, tenant, src)
 	b.Queue(`DELETE FROM topic_tag_stamps WHERE tenant_id = $1 AND task_id = $2::uuid`, tenant, src)
 }
 
@@ -270,7 +271,7 @@ func mvDeleteTopicTags(m *pgMove, t MoveTable) error {
 	if err := m.deleteDefault(t); err != nil {
 		return err
 	}
-	rows, err := m.tx.Query(m.ctx, `DELETE FROM topic_tag_links WHERE tenant_id = $1 AND task_id = ANY($2::uuid[])
+	rows, err := m.tx.Query(m.ctx, `DELETE FROM topic_tag_links WHERE tenant_id = $1 AND task_id = ANY($2::uuid[]) AND kind = 'topic'
 		RETURNING tag_id::text`, m.req.Src, mpNonNil(m.b.Tasks))
 	if err != nil {
 		return err

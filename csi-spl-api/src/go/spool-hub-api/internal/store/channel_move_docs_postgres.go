@@ -65,6 +65,13 @@ func mvCopyDocs(m *pgMove, _ MoveTable) error {
 			return err
 		}
 	}
+	// The docs' tags (spec 196 section 9) by slug, before the delete's
+	// trigger (rdb 0375 doc_tags_drop) takes the <SRC> links.
+	tagged, err := remapTopicTagsTx(m.ctx, m.tx, m.req.Src, m.req.Dst, docs, docs)
+	if err != nil {
+		return err
+	}
+	m.res.Copied["topic_tag_links"] += tagged
 	if err := m.dropSrcDocs(nodes); err != nil {
 		return err
 	}

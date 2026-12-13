@@ -191,6 +191,12 @@ var pvSteps = []pvStep{
 	{"PUT /v1/workspace/doctree/{doc}/topic", false, func(w *pvWalk) {
 		mustCall(w.t, w.e, w.tid, http.MethodPut, docTreeAPI+"/"+w.doc+"/topic", w.as, map[string]any{"topic_id": uuidV4()}, 200)
 	}},
+	{"POST /v1/workspace/doctree/{doc}/tags", false, func(w *pvWalk) { // spec 196 section 9: the tag table only
+		mustCall(w.t, w.e, w.tid, http.MethodPost, docTreeAPI+"/"+w.doc+"/tags", w.as, map[string]any{"tag": "pv-walk"}, 200)
+	}},
+	{"DELETE /v1/workspace/doctree/{doc}/tags/{slug}", false, func(w *pvWalk) {
+		mustCall(w.t, w.e, w.tid, http.MethodDelete, docTreeAPI+"/"+w.doc+"/tags/pv-walk", w.as, nil, 200)
+	}},
 	{"PUT /v1/workspace/doctree/{doc}/lock", false, func(w *pvWalk) {
 		for _, on := range []bool{true, false} {
 			mustCall(w.t, w.e, w.tid, http.MethodPut, docTreeAPI+"/"+w.doc+"/lock", w.as, map[string]any{"restricted": on, "rev": w.docRev()}, 200)

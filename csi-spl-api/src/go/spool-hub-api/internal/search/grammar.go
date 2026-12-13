@@ -24,8 +24,10 @@ import (
 // SPL-7443): label: on topics and messages too, from the one label
 // catalogue (spec 187 D19). 1.10 (SPL-7627): is:paused, the paused topics
 // and the on-hold issues. 1.11 (spec 196 section 8, SPL-7387): tag:, a
-// workspace tag on any object kind (topics, discussions, issues).
-const Version = "1.11"
+// workspace tag on any object kind (topics, discussions, issues). 1.12
+// (spec 196 section 9, SPL-7830): tag: on Qto documents and calendar
+// entries too; a tag: query also searches the calendar.
+const Version = "1.12"
 
 // Limits (search-v1 §1, §2.1).
 const (
@@ -236,7 +238,7 @@ var Operators = []Operator{
 	{Name: OpChanged, Values: "age", Applies: []Type{TypeTopic, TypeIssue}, Example: "changed:7d", Doc: "changed within this long (24h, 7d, 2w): a topic with a message since, an issue changed since; the inverse of idle:"},
 	{Name: OpKey, Values: "issue", Applies: []Type{TypeIssue}, Example: "key:SPL-7", Doc: "exactly this issue, by its key (key:SPL-7 is not SPL-70)"},
 	{Name: OpEpic, Values: "issue", Applies: []Type{TypeIssue}, Example: "epic:SPL-17", Doc: "the issues and subtasks under this level-1 row (an epic or feature), not the row itself (key: finds it)"},
-	{Name: OpTag, Values: "tag", Applies: []Type{TypeTopic, TypeIssue}, Example: "tag:billing", Doc: "a workspace tag (#billing or billing), on any kind: the topics and discussions, and the issues, that carry it"},
+	{Name: OpTag, Values: "tag", Applies: []Type{TypeTopic, TypeIssue, TypeDoc, TypeCalendar}, Example: "tag:billing", Doc: "a workspace tag (#billing or billing), on any kind: the topics and discussions, the issues, the Qto documents and the calendar entries that carry it"},
 }
 
 var opByName = func() map[string]*Operator {
@@ -821,11 +823,15 @@ func typeSet(ts []Type) map[Type]bool {
 // names its type, so "status:done" searches issues without a type:issue.
 // SPL-7188: issue is a default section only for a query with a free-text
 // word, so an operator-only query ("idle:30d") keeps its sections; a tag:
-// term searches issues too (spec 196 section 8: tags are global).
+// term searches issues too (spec 196 section 8: tags are global), and the
+// calendar entries, an opt-in section otherwise (section 9).
 func defaultTypes(root *Node) map[Type]bool {
 	cand := typeSet(DefaultTypes)
 	if !hasText(root) && !hasLabelTerm(root) && !hasIsPaused(root) && !hasTag(root) {
 		delete(cand, TypeIssue)
+	}
+	if hasTag(root) {
+		cand[TypeCalendar] = true
 	}
 	implied := map[Type]bool{}
 	walk(root, func(n *Node) {

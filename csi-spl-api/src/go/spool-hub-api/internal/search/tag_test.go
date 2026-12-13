@@ -8,17 +8,21 @@ import (
 
 // Grammar 1.11 (spec 196 section 8, SPL-7387): tag: is global. With no type:
 // it searches every kind a tag can be on, topics AND issues (an operator-only
-// query keeps issues out otherwise, SPL-7188); the value is the stored slug.
+// query keeps issues out otherwise, SPL-7188), Qto docs and calendar entries
+// (section 9, the calendar an opt-in section otherwise); the value is the
+// stored slug.
 // CONTROLS: without the hook tag: refuses every value; a value the tag rule
 // refuses is a bad query; a topic or issue without the tag does not match.
 func TestTagGrammar(t *testing.T) {
 	issueFixture(t)
 	now := time.Now()
 	for q, want := range map[string][]Type{
-		"tag:billing":            {TypeTopic, TypeIssue},
-		"-tag:wip":               {TypeTopic, TypeIssue},
+		"tag:billing":            {TypeTopic, TypeIssue, TypeDoc, TypeCalendar},
+		"-tag:wip":               {TypeTopic, TypeIssue, TypeDoc, TypeCalendar},
 		"tag:billing type:issue": {TypeIssue},
-		"tag:billing deploy":     {TypeTopic, TypeIssue},
+		"tag:billing deploy":     {TypeTopic, TypeIssue, TypeDoc, TypeCalendar},
+		"tag:billing type:doc":   {TypeDoc},
+		"tag:billing type:cal":   {TypeCalendar},
 		"tag:billing status:wip": {TypeIssue},
 	} {
 		p, err := Parse(q, now)

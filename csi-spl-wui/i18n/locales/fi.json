@@ -5612,5 +5612,9 @@
       "forbidden": "Sinulla ei ole oikeutta lukea tätä dokumenttia.",
       "load_failed": "Kehotedokumenttia ei voitu ladata. Yritä uudelleen."
     }
+  },
+  "doc_tags": {
+    "label": "Asiakirjan tunnisteet",
+    "limit_reached": "Asiakirjalla voi olla enintään 10 tunnistetta"
   }
 }

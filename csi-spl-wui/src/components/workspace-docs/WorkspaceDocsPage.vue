@@ -82,6 +82,8 @@
         @title="(v) => { drillTitle = v }"
       />
       <template v-if="session && root && !phoneList">
+        <!-- spec 196 section 9: the document's workspace tags, a lazy chunk -->
+        <DocTagsBar v-if="view === 'doc'" :doc="session.doc" :client="client" />
         <WorkspaceDocView v-if="view === 'doc'" ref="docView" :key="'doc' + mount" :changed="changed" :session="session" :root="root" :title="docTitle" :docs="docs" :background="docBg" @print="printBranch" @list="openList" @open="openAt" @renamed="renamed" />
         <WorkspaceGridView v-else :key="'grid' + mount" :session="session" :filter="String(route.query.q || '')" @print="printBranch" />
       </template>
@@ -93,7 +95,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import WorkspaceDocView from './WorkspaceDocView.vue'
 import WorkspaceGridView from './WorkspaceGridView.vue'
 import WorkspaceDocPrint from './WorkspaceDocPrint.vue'
@@ -103,6 +105,8 @@ import WorkspaceDocBackgroundDialog from './WorkspaceDocBackgroundDialog.vue'
 import { DOC_BG_DEFAULT, readDocBg, writeDocBg, type DocBg } from './-doc-background'
 import type { PointMenuItem } from '~/components/UiPointMenu.vue'
 import QtoFileTree from './QtoFileTree.vue'
+/* spec 196 section 9 (SPL-7830): the open document's tags, off the page's own chunk */
+const DocTagsBar = defineAsyncComponent(() => import('./DocTagsBar.vue'))
 import { createDocSession, DocTreeError, seedStarterDoc, useDocTree, useQtoFolder, type DocHead, type DocItem, type DocSession } from './-doctree-api'
 import { printImagePaths, printSettled, resolvePrintMedia, type PrintMedia } from './-doc-print-media'
 import { dotBlockCount } from '~/utils/dot-diagram'

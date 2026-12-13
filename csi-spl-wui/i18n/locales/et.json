@@ -5612,5 +5612,9 @@
       "forbidden": "Teil pole selle dokumendi lugemiseks luba.",
       "load_failed": "Viiba dokumenti ei õnnestunud laadida. Proovi uuesti."
     }
+  },
+  "doc_tags": {
+    "label": "Dokumendi sildid",
+    "limit_reached": "Dokumendil on kuni 10 silti"
   }
 }

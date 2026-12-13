@@ -5612,5 +5612,9 @@
       "forbidden": "No tienes permiso para leer este documento.",
       "load_failed": "No se pudo cargar el documento de instrucción. Inténtalo de nuevo."
     }
+  },
+  "doc_tags": {
+    "label": "Etiquetas del documento",
+    "limit_reached": "Un documento tiene como máximo 10 etiquetas"
   }
 }

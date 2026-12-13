@@ -5612,5 +5612,9 @@
       "forbidden": "Nie masz uprawnień do przeczytania tego dokumentu.",
       "load_failed": "Nie udało się wczytać dokumentu polecenia. Spróbuj ponownie."
     }
+  },
+  "doc_tags": {
+    "label": "Tagi dokumentu",
+    "limit_reached": "Dokument może mieć najwyżej 10 tagów"
   }
 }

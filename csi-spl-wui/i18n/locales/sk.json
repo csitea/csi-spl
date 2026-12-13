@@ -5612,5 +5612,9 @@
       "forbidden": "Nemáte povolenie na čítanie tohto dokumentu.",
       "load_failed": "Nepodarilo sa načítať dokument s pokynom. Skúste to znova."
     }
+  },
+  "doc_tags": {
+    "label": "Štítky dokumentu",
+    "limit_reached": "Dokument má najviac 10 štítkov"
   }
 }

@@ -5612,5 +5612,9 @@
       "forbidden": "Jūs neturite leidimo skaityti šio dokumento.",
       "load_failed": "Nepavyko įkelti užklausos dokumento. Bandykite dar kartą."
     }
+  },
+  "doc_tags": {
+    "label": "Dokumento žymos",
+    "limit_reached": "Dokumentas turi daugiausia 10 žymų"
   }
 }

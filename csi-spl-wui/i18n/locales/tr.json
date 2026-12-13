@@ -5612,5 +5612,9 @@
       "forbidden": "Bu belgeyi okuma izniniz yok.",
       "load_failed": "İstem belgesi yüklenemedi. Tekrar deneyin."
     }
+  },
+  "doc_tags": {
+    "label": "Belge etiketleri",
+    "limit_reached": "Bir belgede en fazla 10 etiket olur"
   }
 }

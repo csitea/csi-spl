@@ -40,6 +40,12 @@ Both talk to the hub as the box's fleet desk (box.env `SPOOL_FLEET_ENV`,
 desk's pinned key: the hub knows the box from its key, never from what a
 frame says.
 
+Both act on the Claude login of the fleet agent user that box.env
+`SPOOL_AGENT_USER` names, whatever user the cron runs as (the publisher
+passes it to the login helper as `LOGIN_AGENT_USER`, the replicator to the
+sync as `CRED_AGENT_USER`). A box.env without it is refused: FATAL, exit 2,
+no hub call.
+
 The replica's copy keeps every guard of the ssh copy: newer only (the token
 expiry), a main login is never written with another account label, each file
 through a temp file and a rename as the agent user, mode 600, the old file
@@ -97,8 +103,9 @@ the fleet workspace:
 1. `PUT /v1/auth-replica/boxes/<home box desk id>` `{"role":"source"}`;
 2. `PUT /v1/auth-replica/boxes/<replica desk id>` `{"role":"replica"}` per
    replica; the replica must be joined (pinned, with a desk key);
-3. `BOX_CRONS_ROLES` names `home` on the source and `login-replica` on each
-   replica, then `do_install_box_crons` there: both rows run on each.
+3. the one per-box step: box.env names `SPOOL_AGENT_USER` (the fleet agent
+   user) and `BOX_CRONS_ROLES` (`home` on the source, `login-replica` on
+   each replica); then `do_install_box_crons` there: both rows run on each.
 
 The first source tick after step 2 publishes; each replica takes it within
 `every_min`, and a renewal on any box reaches the others the same way. The ssh copy of the home box's login (`SPOOL_LOGIN_PEERS`) stays

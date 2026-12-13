@@ -29,6 +29,8 @@
 # @description      every path. The hub's own rule (no_blob, other_account,
 # @description      not_newer: a replica only renews the stored account)
 # @description      exits 0.
+# @description The login is the fleet agent user's (box.env SPOOL_AGENT_USER),
+# @description whatever user the cron runs as; none named = FATAL, exit 2.
 # @description Prints sha prefixes, the account label, box ids and times only.
 # @description Dry run unless DRY_RUN=0.
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -41,8 +43,9 @@
 # @example DRY_RUN=0 ./run -a do_spl_auth_replica_publish
 #------------------------------------------------------------------------------
 do_spl_auth_replica_publish() {
-  local dry="${DRY_RUN:-1}" st stat sha exp label prev now rc rcp want have hexp
+  local dry="${DRY_RUN:-1}" st stat sha exp label prev now rc rcp want have hexp ARP_USER
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
+  ARP_USER="$(spl_auth_replica_agent_user 2>&1)" || { _arp_say "$ARP_USER"; return 2; }
   st="$(spl_auth_replica_state_dir)"; mkdir -p "$st" 2>/dev/null || { _arp_say "FATAL cannot create $st"; return 1; }
   stat="$(_arp_cred stat 2>/dev/null)"; label="$(_arp_cred acct 2>/dev/null)"
   read -r sha exp _ <<<"$stat"
@@ -77,7 +80,7 @@ do_spl_auth_replica_publish() {
 
 _arp_say() { echo "auth-replica-publish: $*"; }
 
-_arp_cred() { spl_auth_replica_cred "$@"; }
+_arp_cred() { spl_auth_replica_cred "$ARP_USER" "$@"; }
 
 # _arp_keep <state dir> <sha> <now> <dry>: the last published / checked login.
 _arp_keep() { [[ "$4" == 0 ]] && printf '%s %s\n' "$2" "$3" >"$1/publish.last"; return 0; }

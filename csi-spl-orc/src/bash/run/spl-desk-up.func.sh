@@ -75,6 +75,7 @@
 #------------------------------------------------------------------------------
 do_spl_desk_up() {
   do_require_bin python3 yq flock || return 1
+  spl_box_env_apply || return 1
   spl_box_ws_guard "${TENANT_ID:-}" || return 1
   do_spl_desk_cnf || return 1
   local dry=1

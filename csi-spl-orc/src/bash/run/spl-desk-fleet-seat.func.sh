@@ -41,6 +41,7 @@
 # @example ENV=dev TENANT_ID=t1 DRY_RUN=0 ./run -a do_spl_desk_fleet_seat
 #------------------------------------------------------------------------------
 do_spl_desk_fleet_seat() {
+  spl_box_env_apply || return 1
   local claim; claim="$(spl_box_ws_claim)"
   [[ -z "$claim" ]] || { do_log "INFO this box belongs to workspace '$claim' alone (spec 108 3.5): the fleet seat seats nothing"; return 0; }
   do_spl_desk_cnf || return 1

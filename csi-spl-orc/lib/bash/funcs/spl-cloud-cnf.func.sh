@@ -366,6 +366,8 @@ do_spl_cloud_cnf() {
 # workspace's, so every desk action (reply, post, down, ...) finds the desk
 # do_spl_desk_up seated there.
 do_spl_desk_cnf() {
+  # SPL-7870: the box config's SPL_WS_BASE, tmux socket, fleet root and go first
+  declare -F spl_box_env_apply >/dev/null && { spl_box_env_apply || return 1; }
   declare -F spl_box_ws_guard >/dev/null && { spl_box_ws_guard "${TENANT_ID:-}" || return 1; }
   if [[ "${ENV:-}" != self ]]; then
     do_spl_cloud_cnf || return 1

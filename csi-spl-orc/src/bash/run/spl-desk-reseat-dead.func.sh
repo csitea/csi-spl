@@ -41,6 +41,7 @@
 # @example ENV=prd DESK_RESEAT_OTHERS=1 ./run -a do_spl_desk_reseat_dead
 #------------------------------------------------------------------------------
 do_spl_desk_reseat_dead() {
+  spl_box_env_apply || return 1
   do_spl_cloud_cnf || return 1
   local dry=1
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi

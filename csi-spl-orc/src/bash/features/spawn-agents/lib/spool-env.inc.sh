@@ -327,7 +327,10 @@ spool_valid_id() {  # ID
 # read no profile, so the tag lives here too, or they name windows bare.
 # SPOOL_DESK_USER (spec 069 section 8.3): the OS user whose home holds the
 # desks and who runs their sidecars; unset = SPOOL_BOX_USER, as before.
-SPOOL_BOX_ENV_KEYS="SPOOL_AGENT_USER SPOOL_RUN_AS_AGENT CLAUDE_BIN GROK_BIN AGY_BIN QWEN_BIN MISTRAL_BIN CODEX_BIN SPOOL_AGENT_ID_RANGE SPOOL_DESK_BOX SPOOL_FLEET_ENV SPOOL_FLEET_TENANT SPOOL_DIR_LAYOUT SPOOL_BOX_TAG SPOOL_LOGIN_PEERS SPOOL_DESK_USER"
+# SPL_WS_BASE, SPOOL_TMUX_SOCKET, SPOOL_FLEET_ROOT, SPL_GO_BIN (SPL-7870): a
+# fleet box with its own layout; the desk actions read them with
+# spl_box_env_apply (lib/bash/funcs/spl-box-env-apply.func.sh).
+SPOOL_BOX_ENV_KEYS="SPOOL_AGENT_USER SPOOL_RUN_AS_AGENT CLAUDE_BIN GROK_BIN AGY_BIN QWEN_BIN MISTRAL_BIN CODEX_BIN SPOOL_AGENT_ID_RANGE SPOOL_DESK_BOX SPOOL_FLEET_ENV SPOOL_FLEET_TENANT SPOOL_DIR_LAYOUT SPOOL_BOX_TAG SPOOL_LOGIN_PEERS SPOOL_DESK_USER SPL_WS_BASE SPOOL_TMUX_SOCKET SPOOL_FLEET_ROOT SPL_GO_BIN"
 
 # Fill each unset SPOOL_BOX_ENV_KEYS variable from the box config.
 _spool_box_env_load() {

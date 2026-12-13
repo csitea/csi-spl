@@ -20,11 +20,18 @@
 # @description      that db, then `dconf update`
 # @description   4. the desktop user's (the caller's) gsettings
 # @description      sleep-inactive-ac-type 'nothing'; the old value is kept for undo
+# @description   5. NO_SLEEP_CRITICAL=hybrid keeps sleep.target and hybrid-sleep.target
+# @description      unmasked for UPower's critical-battery action only: a polkit
+# @description      rule <root>/etc/polkit-1/rules.d/60-csi-spl-no-sleep.rules
+# @description      refuses login1 hibernate and hybrid sleep to every caller but
+# @description      root (UPower runs as root). Default off: every target masked,
+# @description      a drained battery then powers off hard.
 # @description Never touches the network settings. NO_SLEEP_CMD=show reads every
 # @description layer back (the greeter's keys as NO_SLEEP_GDM_USER) and exits 1
 # @description when any layer still lets the box sleep.
 # @param NO_SLEEP_CMD (optional) - apply (default), undo or show
 # @param DRY_RUN (optional) - 1 (default) prints the plan, 0 applies it
+# @param NO_SLEEP_CRITICAL (optional) - off (default, every sleep target masked) or hybrid (UPower's critical action may hybrid-sleep)
 # @param NO_SLEEP_LOGIND_RELOAD (optional) - 1 reloads logind (SIGHUP) after a drop-in change, default 0
 # @param NO_SLEEP_ROOT (optional) - a prefix for /etc, default empty (tests)
 # @param NO_SLEEP_SUDO (optional) - the prefix for root commands, default "sudo -n" unless root or NO_SLEEP_ROOT is set
@@ -33,17 +40,21 @@
 # @example ./run -a do_box_no_sleep
 # @example DRY_RUN=0 ./run -a do_box_no_sleep
 # @example NO_SLEEP_CMD=show ./run -a do_box_no_sleep
+# @example NO_SLEEP_CRITICAL=hybrid DRY_RUN=0 ./run -a do_box_no_sleep
 # @example NO_SLEEP_CMD=undo DRY_RUN=0 ./run -a do_box_no_sleep
 #------------------------------------------------------------------------------
 
-BNS_TARGETS=(sleep.target suspend.target hibernate.target hybrid-sleep.target)
-BNS_LOGIND_KEYS=(HandleLidSwitch HandleLidSwitchExternalPower HandleLidSwitchDocked HandleSuspendKey IdleAction)
+BNS_TARGETS=(sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target)
+BNS_CRIT_OPEN=(sleep.target hybrid-sleep.target)
+BNS_LOGIND_KEYS=(HandleLidSwitch HandleLidSwitchExternalPower HandleLidSwitchDocked HandleSuspendKey HandleHibernateKey IdleAction)
 BNS_SCHEMA=org.gnome.settings-daemon.plugins.power
 BNS_GDM_PROFILES=(gdm Debian-gdm)
 
 do_box_no_sleep() {
   local cmd="${NO_SLEEP_CMD:-apply}" dry="${DRY_RUN:-1}"
   [[ "$dry" == 0 || "$dry" == 1 ]] || { echo "FAIL DRY_RUN must be 0 or 1, got '$dry'"; return 2; }
+  [[ "$(bns_crit)" == off || "$(bns_crit)" == hybrid ]] ||
+    { echo "FAIL NO_SLEEP_CRITICAL must be off or hybrid, got '$(bns_crit)'"; return 2; }
   case "$cmd" in
     show) bns_show; return ;;
     apply | undo) ;;
@@ -51,6 +62,7 @@ do_box_no_sleep() {
   esac
   bns_targets "$cmd" "$dry" || return 1
   bns_logind "$cmd" "$dry" || return 1
+  bns_polkit "$cmd" "$dry" || return 1
   bns_greeter "$cmd" "$dry" || return 1
   bns_user "$cmd" "$dry" || return 1
   if [[ "$dry" == 1 ]]; then echo "DRY_RUN=1: nothing changed; DRY_RUN=0 applies"; return 0; fi
@@ -61,6 +73,8 @@ bns_root() { echo "${NO_SLEEP_ROOT:-}"; }
 bns_dropin() { echo "$(bns_root)/etc/systemd/logind.conf.d/60-csi-spl-no-sleep.conf"; }
 bns_gdm_key() { echo "$(bns_root)/etc/dconf/db/gdm.d/90-csi-spl-no-sleep"; }
 bns_gdm_lock() { echo "$(bns_root)/etc/dconf/db/gdm.d/locks/90-csi-spl-no-sleep"; }
+bns_polkit_rule() { echo "$(bns_root)/etc/polkit-1/rules.d/60-csi-spl-no-sleep.rules"; }
+bns_crit() { echo "${NO_SLEEP_CRITICAL:-off}"; }
 bns_state() { echo "${NO_SLEEP_STATE_DIR:-$HOME/.local/state/csi-spl}/box-no-sleep.user-ac-type"; }
 
 # bns_sudo: the prefix for root commands and /etc writes.
@@ -103,8 +117,20 @@ bns_gdm_profile_content() {
   printf 'user-db:user\nsystem-db:gdm\nfile-db:/var/lib/gdm3/greeter-dconf-defaults\n'
 }
 
+bns_polkit_content() {
+  echo "// csi-spl box no-sleep (SPL-7849, NO_SLEEP_CRITICAL=hybrid): hibernate and"
+  echo "// hybrid sleep are left to UPower's critical-battery action, which runs as"
+  echo "// root; every other caller is refused."
+  echo "polkit.addRule(function(action, subject) {"
+  echo "    if (action.id.indexOf(\"org.freedesktop.login1.hibernate\") === 0 && subject.user !== \"root\") {"
+  echo "        return polkit.Result.NO;"
+  echo "    }"
+  echo "});"
+}
+
 # bns_same <file> <content-fn>: the file holds exactly what the function prints.
-bns_same() { [[ -f "$1" && "$(cat "$1")" == "$("$2")" ]]; }
+# Read through the sudo prefix: /etc/polkit-1/rules.d is not world-readable.
+bns_same() { bns_run test -f "$1" && [[ "$(bns_run cat "$1")" == "$("$2")" ]]; }
 
 # bns_put <dry> <file> <content-fn>: write the file when it differs.
 # Returns 0 written (or planned), 3 unchanged, 1 failed.
@@ -121,7 +147,7 @@ bns_put() {
 # Returns 0 removed (or planned), 3 nothing to remove, 1 failed.
 bns_del() {
   local dry="$1" f="$2" fn="$3"
-  [[ -e "$f" ]] || { echo "INFO $f absent: nothing to undo"; return 3; }
+  bns_run test -e "$f" || { echo "INFO $f absent: nothing to remove"; return 3; }
   bns_same "$f" "$fn" || { echo "WARN $f is not this action's: left alone"; return 3; }
   if [[ "$dry" == 1 ]]; then echo "PLAN remove $f"; return 0; fi
   bns_run rm -f "$f" || { echo "FAIL cannot remove $f"; return 1; }
@@ -131,18 +157,40 @@ bns_del() {
 # bns_masked <unit>: systemctl reports the unit masked.
 bns_masked() { [[ "$(systemctl is-enabled "$1" 2>/dev/null)" == masked* ]]; }
 
+# bns_want_masked <apply|undo|show> <unit>: the unit should be masked.
+bns_want_masked() {
+  [[ "$1" == undo ]] && return 1
+  [[ "$(bns_crit)" == hybrid && " ${BNS_CRIT_OPEN[*]} " == *" $2 "* ]] && return 1
+  return 0
+}
+
+# bns_systemctl <dry> <mask|unmask> [unit...]: one systemctl call for the units.
+bns_systemctl() {
+  local dry="$1" verb="$2"; shift 2
+  (( $# )) || return 0
+  if [[ "$dry" == 1 ]]; then echo "PLAN systemctl $verb $*"; return 0; fi
+  bns_run systemctl "$verb" "$@" || { echo "FAIL systemctl $verb $*"; return 1; }
+  echo "INFO systemctl $verb $*"
+}
+
 # bns_targets <apply|undo> <dry>: mask or unmask the sleep targets.
 bns_targets() {
-  local cmd="$1" dry="$2" t verb=mask todo=()
-  [[ "$cmd" == undo ]] && verb=unmask
+  local cmd="$1" dry="$2" t mask=() unmask=()
   for t in "${BNS_TARGETS[@]}"; do
-    if bns_masked "$t"; then [[ "$cmd" == undo ]] && todo+=("$t")
-    else [[ "$cmd" == apply ]] && todo+=("$t"); fi
+    if bns_want_masked "$cmd" "$t"; then bns_masked "$t" || mask+=("$t")
+    else bns_masked "$t" && unmask+=("$t"); fi
   done
-  (( ${#todo[@]} )) || { echo "INFO sleep targets already ${verb}ed: unchanged"; return 0; }
-  if [[ "$dry" == 1 ]]; then echo "PLAN systemctl $verb ${todo[*]}"; return 0; fi
-  bns_run systemctl "$verb" "${todo[@]}" || { echo "FAIL systemctl $verb ${todo[*]}"; return 1; }
-  echo "INFO systemctl $verb ${todo[*]}"
+  (( ${#mask[@]} + ${#unmask[@]} )) || { echo "INFO sleep targets already as wanted: unchanged"; return 0; }
+  bns_systemctl "$dry" mask "${mask[@]}" && bns_systemctl "$dry" unmask "${unmask[@]}"
+}
+
+# bns_polkit <apply|undo> <dry>: the hybrid-sleep rule, only with NO_SLEEP_CRITICAL=hybrid.
+# polkitd reads a changed rules file by itself.
+bns_polkit() {
+  local rc
+  if [[ "$1" == apply && "$(bns_crit)" == hybrid ]]; then bns_put "$2" "$(bns_polkit_rule)" bns_polkit_content; rc=$?
+  else bns_del "$2" "$(bns_polkit_rule)" bns_polkit_content; rc=$?; fi
+  (( rc != 1 ))
 }
 
 # bns_logind <apply|undo> <dry>: the drop-in; a reload only when asked.
@@ -225,13 +273,33 @@ bns_check() {
   if [[ "$1" == 1 ]]; then echo "OK  $2"; else echo "RED $2"; BNS_RED=$((BNS_RED + 1)); fi
 }
 
-bns_show() {
-  local t k v ok
-  BNS_RED=0
+# bns_show_targets: each target masked or open as the mode wants.
+bns_show_targets() {
+  local t ok want
   for t in "${BNS_TARGETS[@]}"; do
-    ok=0; bns_masked "$t" && ok=1
-    bns_check "$ok" "target $t=$(systemctl is-enabled "$t" 2>/dev/null)"
+    want=open; bns_want_masked show "$t" && want=masked
+    ok=0; if bns_masked "$t"; then [[ "$want" == masked ]] && ok=1; else [[ "$want" == open ]] && ok=1; fi
+    bns_check "$ok" "target $t=$(systemctl is-enabled "$t" 2>/dev/null) (want $want)"
   done
+}
+
+# bns_show_critical: with NO_SLEEP_CRITICAL=hybrid, the polkit rule and UPower's action.
+bns_show_critical() {
+  local ok v
+  [[ "$(bns_crit)" == hybrid ]] || return 0
+  ok=0; bns_same "$(bns_polkit_rule)" bns_polkit_content && ok=1
+  bns_check "$ok" "polkit rule $(bns_polkit_rule)"
+  v="$(sed -n 's/^CriticalPowerAction=//p' "$(bns_root)/etc/UPower/UPower.conf" 2>/dev/null | tail -n1)"
+  ok=0; [[ "$v" == HybridSleep ]] && ok=1
+  bns_check "$ok" "upower CriticalPowerAction=${v:-?} (want HybridSleep)"
+}
+
+bns_show() {
+  local k v ok
+  BNS_RED=0
+  echo "    mode NO_SLEEP_CRITICAL=$(bns_crit)"
+  bns_show_targets
+  bns_show_critical
   ok=0; bns_same "$(bns_dropin)" bns_dropin_content && ok=1
   bns_check "$ok" "logind dropin $(bns_dropin)"
   for k in "${BNS_LOGIND_KEYS[@]}"; do

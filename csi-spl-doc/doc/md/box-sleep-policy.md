@@ -62,8 +62,8 @@ of section 1 on the boxes it runs on.
 
 | layer | setting |
 |---|---|
-| systemd | `systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target`: every suspend is refused, whoever asks |
-| logind drop-in `/etc/systemd/logind.conf.d/60-csi-spl-no-sleep.conf` | `HandleLidSwitch`, `HandleLidSwitchExternalPower`, `HandleLidSwitchDocked`, `HandleSuspendKey`, `IdleAction` = `ignore`. It sorts after the `50-` file of section 1, so it wins |
+| systemd | `systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target`: every suspend is refused, whoever asks |
+| logind drop-in `/etc/systemd/logind.conf.d/60-csi-spl-no-sleep.conf` | `HandleLidSwitch`, `HandleLidSwitchExternalPower`, `HandleLidSwitchDocked`, `HandleSuspendKey`, `HandleHibernateKey`, `IdleAction` = `ignore`. It sorts after the `50-` file of section 1, so it wins |
 | GDM greeter (login screen) | `/etc/dconf/db/gdm.d/90-csi-spl-no-sleep` (`sleep-inactive-ac-type='nothing'`, timeout 0) plus a lock, `/etc/dconf/profile/gdm` and `Debian-gdm` that add `system-db:gdm` (Debian's own profiles have none), then `dconf update` |
 | the desktop user (the caller) | gsettings `sleep-inactive-ac-type 'nothing'`; the old value is kept for undo |
 
@@ -94,7 +94,25 @@ of section 1 on the boxes it runs on.
   `PercentageAction=2.0` with `CriticalPowerAction=HybridSleep`: the case of
   section 2. The box powered off at 0 % shortly after it woke at 09:56Z.
 
-With the targets masked, UPower's critical action is refused too, so a battery
-that drains to 0 % ends in a hard power-off instead of a hybrid sleep. The
-action does not change that: the cure for a drained battery is the power
-supply (section 2).
+With every target masked (the default, `NO_SLEEP_CRITICAL=off`), UPower's
+critical action is refused too, so a battery that drains to 0 % ends in a hard
+power-off instead of a hybrid sleep. The cure for a drained battery is the
+power supply (section 2).
+
+### 3.2 `NO_SLEEP_CRITICAL=hybrid`: hybrid sleep for the critical battery only
+
+`NO_SLEEP_CRITICAL=hybrid` leaves `sleep.target` and `hybrid-sleep.target`
+unmasked, so UPower's `CriticalPowerAction=HybridSleep` still saves the
+session at 2 %. Every other path stays closed:
+
+- `suspend`, `hibernate` and `suspend-then-hibernate` targets stay masked; the
+  lid, the keys and the idle action are `ignore`; the greeter and the desktop
+  user never idle-suspend.
+- `/etc/polkit-1/rules.d/60-csi-spl-no-sleep.rules` refuses the login1
+  `hibernate*` actions, which hybrid sleep also uses, to every caller but root.
+  UPower runs as root with no capabilities (`CapabilityBoundingSet=` empty in
+  `upower.service`), so logind asks polkit for it and the rule lets it through.
+  polkitd reads the file by itself.
+- `show` in this mode wants the two targets open, the rule in place and
+  `CriticalPowerAction=HybridSleep`; anything else is RED.
+- Switching back to `off` masks the two targets again and removes the rule.

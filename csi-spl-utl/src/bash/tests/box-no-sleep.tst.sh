@@ -16,6 +16,10 @@
 #   8. undo: unmask, the files removed, dconf update, desktop key restored;
 #      a file that is not this action's is left alone
 #   9. ./run -a do_box_no_sleep runs end-to-end (dry run)
+#  10. NO_SLEEP_CRITICAL=hybrid: sleep + hybrid-sleep unmasked, the others
+#      masked, the polkit rule (root only); show OK; CONTROL: a masked
+#      hybrid-sleep, no rule or UPower not HybridSleep is RED; back to off
+#      masks them again and removes the rule; NO_SLEEP_CRITICAL=x refused
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -37,6 +41,8 @@ DROPIN="$R/etc/systemd/logind.conf.d/60-csi-spl-no-sleep.conf"
 GKEY="$R/etc/dconf/db/gdm.d/90-csi-spl-no-sleep"
 GLOCK="$R/etc/dconf/db/gdm.d/locks/90-csi-spl-no-sleep"
 GPROF="$R/etc/dconf/profile/gdm"
+PKRULE="$R/etc/polkit-1/rules.d/60-csi-spl-no-sleep.rules"
+mkdir -p "$R/etc/UPower"; printf '[UPower]\nCriticalPowerAction=HybridSleep\n' >"$R/etc/UPower/UPower.conf"
 
 # systemctl: is-enabled / mask / unmask on a dir of masked units; logs all.
 cat >"$BIN/systemctl" <<'STUB'
@@ -85,7 +91,7 @@ chmod +x "$BIN"/*
 run_bns() {
   (
     export PATH="$BIN:$PATH" NO_SLEEP_ROOT="$R" NO_SLEEP_STATE_DIR="$ST/state"
-    unset DRY_RUN NO_SLEEP_CMD NO_SLEEP_LOGIND_RELOAD
+    unset DRY_RUN NO_SLEEP_CMD NO_SLEEP_LOGIND_RELOAD NO_SLEEP_CRITICAL
     for kv in "$@"; do export "${kv?}"; done
     # shellcheck source=/dev/null
     source "$FUNC_SH" || exit 127
@@ -119,11 +125,11 @@ run_bns; rc=$?
 reset_calls
 run_bns DRY_RUN=0; rc=$?
 [[ $rc -eq 0 ]] && pass "3. DRY_RUN=0 exits 0" || fail "3. apply rc=$rc $(cat "$T/o")"
-for u in sleep.target suspend.target hibernate.target hybrid-sleep.target; do
+for u in sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target; do
   [[ -e "$ST/masked/$u" ]] && pass "3. $u masked" || fail "3. $u not masked"
 done
 for line in '[Login]' HandleLidSwitch=ignore HandleLidSwitchExternalPower=ignore HandleLidSwitchDocked=ignore \
-  HandleSuspendKey=ignore IdleAction=ignore; do
+  HandleSuspendKey=ignore HandleHibernateKey=ignore IdleAction=ignore; do
   grep -qxF "$line" "$DROPIN" 2>/dev/null && pass "3. drop-in has $line" || fail "3. drop-in lacks $line"
 done
 grep -qxF "sleep-inactive-ac-type='nothing'" "$GKEY" 2>/dev/null && grep -qx '/org/gnome/settings-daemon/plugins/power/sleep-inactive-ac-type' "$GLOCK" 2>/dev/null &&
@@ -184,6 +190,39 @@ run_bns NO_SLEEP_CMD=undo DRY_RUN=0; rc=$?
   pass "8. a profile that is not ours is left alone" || fail "8. foreign profile: $(cat "$T/o")"
 [[ "$(calls 'dconf update')" == 1 && "$(cat "$ST/user-ac")" == "'suspend'" && ! -e "$ST/state/box-no-sleep.user-ac-type" ]] &&
   pass "8. dconf update, desktop key restored" || fail "8. undo dconf/key: $(cat "$CALLS") $(cat "$ST/user-ac")"
+
+[[ ! -e "$PKRULE" ]] && pass "8. no polkit rule after undo" || fail "8. polkit rule left"
+
+# --- 10. NO_SLEEP_CRITICAL=hybrid -----------------------------------------------------------
+run_bns NO_SLEEP_CRITICAL=x; rc=$?
+[[ $rc -eq 2 ]] && pass "10. refuses NO_SLEEP_CRITICAL=x" || fail "10. CRITICAL=x rc=$rc"
+run_bns DRY_RUN=0 >/dev/null; reset_calls
+run_bns DRY_RUN=0 NO_SLEEP_CRITICAL=hybrid; rc=$?
+[[ $rc -eq 0 && ! -e "$ST/masked/sleep.target" && ! -e "$ST/masked/hybrid-sleep.target" && -e "$ST/masked/suspend.target" &&
+  -e "$ST/masked/hibernate.target" && -e "$ST/masked/suspend-then-hibernate.target" ]] &&
+  pass "10. hybrid: sleep + hybrid-sleep unmasked, suspend/hibernate/suspend-then-hibernate masked" || fail "10. hybrid targets: rc=$rc $(ls "$ST/masked") $(cat "$T/o")"
+grep -qF 'org.freedesktop.login1.hibernate' "$PKRULE" 2>/dev/null && grep -qF 'subject.user !== "root"' "$PKRULE" &&
+  grep -qF 'polkit.Result.NO' "$PKRULE" && pass "10. polkit rule refuses hibernate/hybrid sleep to all but root" || fail "10. polkit rule: $(cat "$PKRULE" 2>&1)"
+run_bns NO_SLEEP_CMD=show NO_SLEEP_CRITICAL=hybrid; rc=$?
+[[ $rc -eq 0 ]] && grep -q 'OK  upower CriticalPowerAction=HybridSleep' "$T/o" && grep -q 'OK  target hybrid-sleep.target=static (want open)' "$T/o" &&
+  pass "10. hybrid show: every layer OK" || fail "10. hybrid show: rc=$rc $(cat "$T/o")"
+run_bns NO_SLEEP_CMD=show; rc=$?
+[[ $rc -eq 1 ]] && grep -q 'RED target sleep.target=static (want masked)' "$T/o" && pass "10. CONTROL: off-mode show is RED on the open targets" || fail "10. off show: rc=$rc"
+touch "$ST/masked/hybrid-sleep.target"
+run_bns NO_SLEEP_CMD=show NO_SLEEP_CRITICAL=hybrid; rc=$?
+[[ $rc -eq 1 ]] && grep -q 'RED target hybrid-sleep.target=masked (want open)' "$T/o" && pass "10. CONTROL: a masked hybrid-sleep is RED in hybrid mode" || fail "10. masked hybrid: rc=$rc $(cat "$T/o")"
+rm -f "$ST/masked/hybrid-sleep.target"
+printf '[UPower]\nCriticalPowerAction=PowerOff\n' >"$R/etc/UPower/UPower.conf"
+run_bns NO_SLEEP_CMD=show NO_SLEEP_CRITICAL=hybrid; rc=$?
+[[ $rc -eq 1 ]] && grep -q 'RED upower CriticalPowerAction=PowerOff' "$T/o" && pass "10. CONTROL: UPower not HybridSleep is RED" || fail "10. upower: rc=$rc $(cat "$T/o")"
+printf '[UPower]\nCriticalPowerAction=HybridSleep\n' >"$R/etc/UPower/UPower.conf"
+mv "$PKRULE" "$T/rule.bak"
+run_bns NO_SLEEP_CMD=show NO_SLEEP_CRITICAL=hybrid; rc=$?
+[[ $rc -eq 1 ]] && grep -q 'RED polkit rule' "$T/o" && pass "10. CONTROL: no polkit rule is RED" || fail "10. no rule: rc=$rc $(cat "$T/o")"
+mv "$T/rule.bak" "$PKRULE"
+run_bns DRY_RUN=0; rc=$?
+[[ $rc -eq 0 && -e "$ST/masked/sleep.target" && -e "$ST/masked/hybrid-sleep.target" && ! -e "$PKRULE" ]] &&
+  pass "10. back to off: masked again, rule removed" || fail "10. back to off: rc=$rc $(cat "$T/o")"
 
 # --- 9. ./run harness -----------------------------------------------------------------------
 out_run=$(cd "$UTL_ROOT" && PATH="$BIN:$PATH" NO_SLEEP_ROOT="$R" NO_SLEEP_STATE_DIR="$ST/state" DRY_RUN=1 ./run -a do_box_no_sleep 2>&1); rc_run=$?

@@ -260,7 +260,7 @@ func mvCopyTopicTags(m *pgMove, t MoveTable) error {
 	}
 	tasks := mpNonNil(m.b.Tasks)
 	n, err := remapTopicTagsTx(m.ctx, m.tx, m.req.Src, m.req.Dst, tasks, tasks)
-	m.res.Copied["topic_tag_links"] = n
+	m.res.Copied["topic_tag_links"] += n // the workspace_doc part adds the docs'
 	return err
 }
 
@@ -282,7 +282,8 @@ func mvDeleteTopicTags(m *pgMove, t MoveTable) error {
 }
 
 // remapTopicTagsTx writes the links of the <SRC> topics olds under <DST> as
-// the topics news (parallel; a move passes the same ids), by slug. Each slug
+// the topics news (parallel; a move passes the same ids), by slug, each
+// link keeping its kind (a move's docs too, rdb 0375). Each slug
 // <DST> lacks gets a new tag_id (internal/uid, spec 196 2.1). It answers the
 // links written. Runs asOperator (both workspaces).
 func remapTopicTagsTx(ctx context.Context, tx pgx.Tx, src, dst string, olds, news []string) (int, error) {
@@ -309,8 +310,8 @@ func remapTopicTagsTx(ctx context.Context, tx pgx.Tx, src, dst string, olds, new
 		ON CONFLICT (tenant_id, slug) DO NOTHING`, dst, ids, slugs, bys); err != nil {
 		return 0, err
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO topic_tag_links (tenant_id, task_id, tag_id, added_by, added_at)
-		SELECT $2, mp.new, d.tag_id, l.added_by, l.added_at FROM topic_tag_links l
+	tag, err := tx.Exec(ctx, `INSERT INTO topic_tag_links (tenant_id, task_id, tag_id, added_by, added_at, kind)
+		SELECT $2, mp.new, d.tag_id, l.added_by, l.added_at, l.kind FROM topic_tag_links l
 		JOIN unnest($3::uuid[], $4::uuid[]) AS mp (old, new) ON mp.old = l.task_id
 		JOIN topic_tags s ON s.tenant_id = l.tenant_id AND s.tag_id = l.tag_id
 		JOIN topic_tags d ON d.tenant_id = $2 AND d.slug = s.slug

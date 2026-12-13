@@ -736,4 +736,115 @@ omnibox." Qto doc tags: "for now, do not add this UI and functionality"
   red on `origin/master`: `tag:` there is an unknown operator searched as
   text), `wui tests/unit/search.test.mjs`.
 
-<!-- version: 0.5.1 · updated: 2026-12-11 · last-edit: 2026-12-11T12:00:00Z -->
+## 9. DELTA v0.6: Qto documents and calendar entries (SPL-7830)
+
+Owner HUM-10, t1 `da6aac64` (2026-12-13, msgs 711c4a61, 57934383): "Issues,
+discussions, QTO docs, everything, calendar entries, even notes, albeit the
+notes do not have tags yet." ... "Calendar entries, everything". It replaces
+the section 8 "for now, do not add this UI and functionality" on Qto docs.
+
+### 9.1 The kinds
+
+The objects the hub stores that a person opens as a page, measured on
+`origin/master` `6a177af43`:
+
+| kind | store | tags |
+|---|---|---|
+| topic, discussion | `topic_tag_links` (rdb 0328) | sections 2, 3 |
+| issue | `issues.labels`, synced into the links (rdb 0371) | section 8 |
+| Qto document | `workspace_doc` | **9.2** |
+| calendar entry | `calendar_events.tag_ids`, its own catalogue (rdb 0296, spec 097 section 11) | **9.3** |
+| note | `personal.notes`, the person's realm, no workspace (rdb 0225) | **9.5**: waits on the owner |
+
+Left out: messages (part of a topic; `label:` covers them, rdb 0361),
+channels (a container), people, members, agents and boxes (entities, not
+documents), files, expenses and releases (machine records), goals (not
+named by the owner).
+
+### 9.2 One table, a kind column (rdb 0375)
+
+- `topic_tag_links.kind`: `topic` (the default: a topic, a discussion, an
+  issue), `doc` (`workspace_doc.id`) or `event` (`calendar_events.event_id`).
+  `task_id` keeps its name; it holds the object's id. No second table.
+- Every topic read joins a topic's own `task_id` (messages, issues), which
+  no doc or entry id is, so the topic counts (2.4) and lists are unchanged.
+- A document's tags: `store.ObjectTagStore` (`AddObjectTag`,
+  `RemoveObjectTag`, `ObjectTagLinks`; Memory and Postgres), the topic
+  writes' lock order (2.3) and cap of 10. Postgres checks the document in
+  the workspace's scope with the caller's human (rdb 0256), so a document
+  locked to another person is `ErrNotFound`.
+- `doc_tags_drop` (AFTER DELETE ON `workspace_doc`): the document's links and
+  lock row go, and the tags nothing links any more are pruned
+  (`tag_prune_unlinked`, the 2.3 order).
+- A channel move (spec 169) carries a moved document's links to `<DST>` by
+  slug before the source delete (`mvCopyDocs` -> `remapTopicTagsTx`, which
+  keeps each link's kind); the catalogue's `topic_tag_links` refs name
+  `@docs` and `@events`.
+
+### 9.3 Calendar entries: their calendar tags, joined
+
+- An entry's tags stay its calendar tags (catalogue, colours, order, spec
+  097 section 11). Each one whose name is a tag slug
+  (`calendar_tag_slug`, the 2.3 rule without combining marks; Memory:
+  `store.CalendarTagSlug`) is a link of kind `event`.
+- `calendar_event_tags_sync` (AFTER INSERT, DELETE, UPDATE OF `tag_ids`,
+  `tenant_id`, `event_id`) makes the entry's `event` links equal to its
+  `tag_ids`' slugs, whichever writer (the hub, the Google import, a channel
+  move); `calendar_tag_rename_sync` re-links the entries of a renamed tag; a
+  tag delete strips its id from the entries, which syncs them. A trashed
+  entry keeps its links (an issue keeps its, too); the search never shows
+  it. The backfill links every tagged entry and refuses the file when a pair
+  is left without a link.
+- Memory reads an entry's links from its calendar tags at the read
+  (`calendarEventLinksLocked`), the same answer.
+- **The editor is not here**: the hub has no tag route or field on an entry
+  yet (spec 097 rows T4, T5) and the WUI no picker or chips (T9..T11).
+  Calendar entries become taggable in the UI only with spec 097 T4/T5; that
+  row is filed on its own (dispatch holder, 2026-12-13). Once it lands, its
+  tags reach `tag:` with no change here.
+
+### 9.4 Hub, search and WUI
+
+- `GET /v1/workspace/doctree/{doc}/tags` (`docs.read`), `POST .../tags`
+  `{"tag"}` and `DELETE .../tags/{slug}` (`docs.write`), behind the doc
+  tree's door (`docTreeCaller`: a member with the grant or an agent token);
+  404 for a locked document of another person and for another workspace's;
+  a repo doc (`fs=repo`) carries none (403 `repo_docs_untaggable` on a read,
+  the doc tree's `repo_docs_read_only` on a write). `hub/wsdoc_tags.go`.
+- Grammar 1.12: `tag:` applies to `doc` and `calendar` too; with no `type:`,
+  a `tag:` query also searches the calendar (an opt-in section otherwise).
+  Docs: `docLeaf` matches the root section of a document linked to the tag
+  (one hit per document), through the docs section's own door (`docs.read`,
+  the reader's human). Calendar: a top-level `tag:` narrows the store read
+  (`CalendarQuery.Tags`); any `tag:` reads the page's tags once for the
+  filter (OR, `-`), through the calendar search's own audience filter.
+- WUI, Qto documents: the document page shows the document's tags as chips
+  under its title, with an add field and a remove button on each chip (the
+  topic chips' look and rules: lower case, at most 10, `#` stripped); a chip
+  opens the search `tag:<slug>`. Loaded lazily, off the home chunk.
+
+### 9.5 Notes (waits on the owner)
+
+A note is its writer's own, outside every workspace (rdb 0225: no tenant
+column, RLS refuses any workspace scope), and the one table is per
+workspace, its tag list shown to every member. The dispatch holder asked
+the owner (t1 `da6aac64`, post `8cc19198`): A, the recommendation, tags in
+the person's realm with the same rule, chips and `tag:`, seen only by the
+writer; B, the workspace table of the workspace a note is tagged from.
+Nothing is built until the answer.
+
+### 9.6 Tests
+
+| test | proves | red control |
+|---|---|---|
+| `store/object_tags_test.go` `TestDocTagsAddRemove` (Memory + Postgres) | add, cap, remove, kind kept apart, no cross-workspace read or write | no build on master; no kind written: no doc read |
+| `TestDocTagsFollowTheDoc` (Postgres) | a locked doc is another person's 404; a deleted doc's links, stamp and lone tag go | `doc_tags_drop` dropped: 2 links, 1 stamp, the tag stays |
+| `TestEventTagsJoin` (Memory + Postgres) | create, patch, rename, tag delete keep the links equal | `calendar_event_tags_sync` dropped: `created: []` |
+| `TestGlobalTagsDocsEventsBackfill` (Postgres) | the backfill, applied twice | its INSERTs removed: the file's own check raises |
+| `TestCalendarTagSlugTwins` | Memory's slug rule is the SQL one | |
+| `hub/object_tags_test.go` `TestDocTagsDoor` (Postgres) | the routes, the lock, the agent, another workspace, `tag:` in the docs section per reader | no routes on master |
+| `TestSearchTagFindsDocsAndEntries` (Memory + Postgres) | `tag:` reaches the calendar with no `type:`, private entries only for their people, rename | master: no calendars section |
+| `search/tag_test.go` | the 1.12 types | |
+| WUI e2e `doc-tags.test.mjs` | add and remove a doc tag, the chip's `tag:` search hit, 1440 and 390 | |
+
+<!-- version: 0.6.0 · updated: 2026-12-13 · last-edit: 2026-12-13T01:10:00Z -->

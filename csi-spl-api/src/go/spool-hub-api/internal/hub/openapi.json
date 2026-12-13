@@ -29930,6 +29930,251 @@
         ]
       }
     },
+    "/v1/workspace/doctree/{doc}/tags": {
+      "get": {
+        "operationId": "getWorkspaceDoctreeTags",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "description": "the document id",
+            "in": "path",
+            "name": "doc",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "The document's workspace tags, sorted. Contract: csi-spl-doc/specs/196-topic-tags/spec.md §9.",
+                  "properties": {
+                    "doc": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "tags": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "doc",
+                    "tags"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "The document's workspace tags",
+        "tags": [
+          "workspace"
+        ]
+      },
+      "post": {
+        "operationId": "postWorkspaceDoctreeTags",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "description": "the document id",
+            "in": "path",
+            "name": "doc",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "One tag, typed freely: normalised to its slug (NFC, lower case, '#' stripped, spaces '-'), 1..40 letters, digits, '-', '_' or '.'; at most 10 on a document. Contract: csi-spl-doc/specs/196-topic-tags/spec.md §9.",
+                "properties": {
+                  "tag": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "tag"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "The document's tags after the write. Contract: csi-spl-doc/specs/196-topic-tags/spec.md §9.",
+                  "properties": {
+                    "added": {
+                      "description": "the normalised slug",
+                      "type": "string"
+                    },
+                    "doc": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "set_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "set_by": {
+                      "type": "string"
+                    },
+                    "tags": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "doc",
+                    "tags",
+                    "added",
+                    "set_by",
+                    "set_at"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "Tag the document",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/v1/workspace/doctree/{doc}/tags/{slug}": {
+      "delete": {
+        "operationId": "deleteWorkspaceDoctreeTagsBySlug",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "description": "the document id",
+            "in": "path",
+            "name": "doc",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "The document's tags after the write. Contract: csi-spl-doc/specs/196-topic-tags/spec.md §9.",
+                  "properties": {
+                    "doc": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "removed": {
+                      "description": "the normalised slug",
+                      "type": "string"
+                    },
+                    "set_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "set_by": {
+                      "type": "string"
+                    },
+                    "tags": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "doc",
+                    "tags",
+                    "removed",
+                    "set_by",
+                    "set_at"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "Untag the document",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
     "/v1/workspace/doctree/{doc}/topic": {
       "put": {
         "operationId": "putWorkspaceDoctreeTopic",

@@ -592,9 +592,9 @@ file is in a live lane.
 5. The measures need R00 first: every "before" above is the analysis's or
    this spec's one-box reading, with its n.
 6. The spool sender (F2's `review-verified:` binding, R05 / R06) is as
-   trusted as `spool-send.sh` makes it: `:163-180` still lets a caller with
-   no agent id, or any role seat, send as seat 1 (g-276's N1 on v0.3). That
-   is the same trust review-go already puts in a sender (`:26`); this plan
-   does not change it. Tightening `spool-send.sh` is its own issue.
+   trusted as `spool-send.sh` makes it. It let a caller with no agent id, or
+   any role seat, send as seat 1 (g-276's N1 on v0.3); SPL-7850 closed that:
+   a sender sends only as its own proven id, seats included, a box job as
+   any (`SPEC-spool-fleet-roles.md` 4.2.1).
 
 <!-- version: 0.4 · updated: 2026-12-12 · last-edit: 2026-12-12T14:45:00Z -->

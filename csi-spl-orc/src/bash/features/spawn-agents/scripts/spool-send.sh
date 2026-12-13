@@ -109,10 +109,11 @@
 #   9   refused (nothing written, no poke): SPOOL_ROOT is a workspace desk's
 #       spool root (.../desk/<tenant>/<box>/spool) and --from is not one of
 #       its seats (a role seat, or the id a desk alias links to), SPL-3959.
-#   10  refused (nothing written, no poke): --from names a role seat (001-003,
-#       lease.conf) and the caller is an agent that is not a seat (SPL-3654,
-#       send_from_guard below); or the caller is a watcher seat and this is
-#       not a --kind note --to orchestrator from its own id (spec 165,
+#   10  refused (nothing written, no poke): --from is not the caller's own
+#       proven id: another agent's, a seat's from another seat, or a caller
+#       that proves none (SPL-3654, SPL-7850, send_from_guard below); or
+#       the caller is a watcher seat and this is not a --kind note --to
+#       orchestrator from its own id (spec 165,
 #       send_watcher_guard below). `10 + 0` never comes from the line below.
 #   10+ `spool send` failed: 10 + its exit code (nothing delivered); 13 = <to>
 #       is on neither this machine nor any box the hub knows (or no fleet desk)
@@ -148,37 +149,61 @@ usage() {
 
 SEND_BODY_WARN=1200
 
-# ---- a role seat's --from is the seat's own (SPL-3654) ----------------------
-# m-857 sent itself ACCEPTED "from" c-296 and c-001 (2026-10-12) and a-264
-# reproduced it (2026-10-26): --from was never checked against the caller, and
-# kill-your-self-report.sh takes any ACCEPTED body from a reviewer id. All
-# agents share one uid, so the caller is read from its process chain:
-#   - TMUX_PANE is no proof: it is EMPTY in a seat's own Bash tool and `sudo -u
-#     <user> env` drops it, as it drops SPOOL_AGENT_ID (measured 2026-10-27).
-#   - The ppid chain survives both: Bash tool -> claude -> su/sudo -> pane
-#     shell -> tmux server. The harness launches every agent process with
-#     SPOOL_AGENT_ID=<id> (c-001/c-002/c-003 and the lanes, measured); a lane
-#     can set it on a child, never on its own agent process. So the caller is
-#     the OUTERMOST process of the chain that carries an id; with none, the
-#     window of the first tmux pane in it; with neither (cron, a human's
-#     shell), nobody to judge, and the send goes.
-#   - Any role seat may send as any role seat: actions a seat runs default to
-#     seat 1 (ASK_BY, spl_role_seat 1), and a seat is not the forger.
-# A raw JSON write into another agent's inbox stays possible under one uid, as
-# does a send from a detached process with its environment cleared; this
-# closes the spool-send path, the one seen in the wild.
+# ---- --from is the caller's own proven id (SPL-3654, SPL-7850) --------------
+# m-857 sent itself ACCEPTED "from" c-296 and c-001 (2026-10-12): --from was
+# never checked against the caller. SPL-3654 then refused a lane sending as a
+# role seat, but trusted a chain with no agent in it and let any seat send as
+# any seat, so seat 2, a detached process or a cron-less shell still sent as
+# seat 1 (g-538, spec 206 section 5 point 6), and review-go's
+# `review-verified:` notes trust seat 1 (R06). All agents share one uid, so
+# the caller is read from its process chain (lib/spool-caller.inc.sh,
+# send_caller_proof; the why of the walk: send_caller_env_id):
+#   - an agent: its chain reaches its own tmux pane; the id is that window's,
+#     whatever the environ says (a lane exports any SPOOL_AGENT_ID it likes).
+#     TMUX_PANE is no proof (empty in a seat's Bash tool, dropped by `sudo -u
+#     <user> env`): the pane is found from the chain.
+#   - the box GC: the window gc@<box>; it sends as role seat 1 (do_spl_gc's
+#     GC_FROM default) and only as that.
+#   - a box job: no pane in the chain, and its own process is in the cron
+#     unit's cgroup (no systemd: a cron parent). It may send as any id: the
+#     crons send as seat 1 and as the lane they write to.
+#   - anything else proves nothing and sends nothing: a process detached from
+#     its agent, an env it set, a tmux window that names no agent.
+# A seat's action that defaults to seat 1 (ASK_BY, spl_role_seat 1) is
+# refused from seats 2 and 3: pass the seat's own id (ASK_BY=<id>@<box>, or
+# SPOOL_AGENT_ID through `sudo -u <user> env`).
+# Not closed, under one uid with sudo: a raw JSON write into an inbox, `spool
+# send` called directly, a process started in a new tmux window named for
+# another agent, a job added to cron. do_spl_sender_audit reports the agent
+# sends it can judge; this closes the spool-send path.
+# Judged: a send into the fleet root (/var/spool-hub, however spelled) or a
+# desk's; a private root (a test's sandbox) is read by nobody, so a forged
+# --from there forges nothing. SPOOL_LIVE_ROOT names the fleet root only
+# under SPOOL_TEST=1, where every root is judged: a lane cannot opt out.
 # Under SPOOL_TEST=1 the chain is read from SPOOL_FROM_GUARD_PROC (a fake
 # /proc, or /proc) starting at SPOOL_FROM_GUARD_PID; unset, there is none.
+send_from_judged_root() {
+  [ "${SPOOL_TEST:-}" = 1 ] && return 0
+  send_desk_root && return 0
+  [ "$(realpath -m -- "$SPOOL_ROOT" 2>/dev/null)" = "$(realpath -m -- /var/spool-hub)" ]
+}
 
 # 0 = FROM may send. 1 = refused: one line on stderr.
 send_from_guard() {  # FROM
-  local from="${1%%@*}" caller="" how=""
-  send_role_seat "$from" || return 0
-  read -r caller how < <(send_caller_id)
-  [ -n "$caller" ] || return 0
-  [ "$caller" = "$from" ] && return 0
-  send_role_seat "$caller" && return 0
-  echo "ERROR: --from ${from} is a role seat and this caller is ${caller} (by its ${how}), not a seat: only a seat sends as a seat (SPL-3654). Send --from ${caller}. Nothing was sent." >&2
+  local from="${1%%@*}" id="" how="" gc
+  send_from_judged_root || return 0
+  read -r id how < <(send_caller_proof)
+  case "$id" in
+    ""|job) return 0 ;;
+    gc) gc="$(spl_role_seat 1)"
+        [ "$from" = "$gc" ] && return 0
+        echo "ERROR: --from ${from}: the caller is the box GC (by its window gc@<box>), which sends only as role seat 1, ${gc} (SPL-7850). Nothing was sent." >&2
+        return 1 ;;
+    -) echo "ERROR: --from ${from}: this caller proves no agent id (${how}): an agent sends from its own window's process chain, a box job from cron (SPL-7850). Nothing was sent." >&2
+       return 1 ;;
+  esac
+  [ "$id" = "$from" ] && return 0
+  echo "ERROR: --from ${from} is not this caller's own id: this caller is ${id} (by its ${how}); a sender sends only as itself, seats included (SPL-3654, SPL-7850). Send --from ${id}. Nothing was sent." >&2
   return 1
 }
 

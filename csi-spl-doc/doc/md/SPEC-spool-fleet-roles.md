@@ -789,40 +789,55 @@ the sender's machine.
   script against a fake `/proc`).
 
 <a id="ws-doc-d38644ce-5148-42ba-a6cd-f7ca79f19342"></a>
-#### 4.2.1 Only a seat sends as a seat (SPL-3654)
+#### 4.2.1 A sender sends only as itself (SPL-3654, SPL-7850)
 
-`spool-send.sh --from <id>` where `<id>` is a role seat (001-003 in any vendor
-letter, a legacy `CLE-00N`, or an id `lease.conf` names) is refused when the
-caller is an agent that is not a seat: exit 10, one line on stderr, nothing
-written (no inbox, no outbox, no poke, no hub leg). On 2026-10-12 m-857 sent
-itself ACCEPTED "from" c-296 and c-001 this way and closed itself.
+`spool-send.sh --from <id>` is refused unless `<id>` is the caller's own
+proven id: exit 10, one line on stderr naming the caller and how it was
+read, nothing written (no inbox, no outbox, no poke, no hub leg). On
+2026-10-12 m-857 sent itself ACCEPTED "from" c-296 and c-001 this way and
+closed itself (SPL-3654 then refused a lane sending as a role seat). g-538
+found the rest (spec 206 section 5 point 6): a caller with no agent id, or
+any seat, still sent as seat 1, and review-go trusts `review-verified:`
+notes from seat 1 (R06). SPL-7850 closed it.
 
 All agents run as one OS user, so the caller is read from its process chain
-(`/proc/<pid>/status` PPid), up to the tmux server or pid 1:
+(`/proc/<pid>/status` PPid), up to the tmux server or pid 1
+(`send_caller_proof`, `spawn-agents/lib/spool-caller.inc.sh`):
 
-| evidence, first that answers | why it holds |
-|---|---|
-| the OUTERMOST process in the chain whose environ has `SPOOL_AGENT_ID` (else `MCP_BOT_AGENT_ID`) | the harness launches every agent process with it; a lane can set it on a child, never on its own agent process. `sudo` drops it from the child, the processes above still carry it |
-| the window of the first tmux pane in the chain | for a chain with no agent process |
-| neither (cron, a human's shell) | nobody to judge: sent |
+| the chain | proves | may send as |
+|---|---|---|
+| reaches a tmux pane whose window names an agent (a rotation's `-NNNNZ-retiring` suffix dropped) | that agent, whatever its environ says | itself only, seats included |
+| reaches the window `gc@<box>` | the box GC | role seat 1 only (`do_spl_gc`'s `GC_FROM` default) |
+| reaches no pane, and the caller's own process is in the cron unit's cgroup (`cron.service` / `crond.service`; a box with no systemd cgroup: a cron process in the chain) | a box job | any id: the crons send as seat 1 and as the lane they write to |
+| anything else: a process detached from its agent (whatever env it set), a shell outside tmux, a tmux window that names no agent | nothing | nobody: refused |
 
 - `TMUX_PANE` is not used: it is empty in a seat's own Bash tool and `sudo -u
-  <user> env` drops it.
-- Any seat may send as any seat. Actions a seat runs default to seat 1
-  (`ASK_BY`, `spl_role_seat 1`); refusing them would break the seat, not a
-  forger.
-- Cron jobs that send as c-001 keep working: no agent process is in their
-  chain.
+  <user> env` drops it. The pane is found from the chain instead.
+- The environ is not read on this path (SPL-3654 read it first): a lane sets
+  any `SPOOL_AGENT_ID` it likes on a child, and the sudo hop to read another
+  user's environ cost 0.35 s a send (sat, 2026-12-13, n=3). On sat that day
+  every live agent's `SPOOL_AGENT_ID` was its window's id (n=21).
+- `cron-no-stack.sh` detaches every cron job (`setsid`), so its cron parent
+  is gone when it sends; the cgroup stays. On 2026-12-13 (sat) every agent
+  CLI ran in a `user-<uid>.slice/session-*.scope`, the cron jobs, the
+  watchdog, the hub sidecars and the tmux server in `cron.service`.
+- A seat's action that defaults to seat 1 (`ASK_BY`, `spl_role_seat 1`) is
+  refused from seats 2 and 3: pass the seat's own id (`ASK_BY=<id>@<box>`,
+  or `SPOOL_AGENT_ID` through `sudo -u <user> env`).
+- Who sent as a seat, from the sender-audit journal (`/var/spool-hub/dispatch/sender-audit.jsonl`,
+  sat, 2026-11-09..12-13, n=177039 lines): the seat itself, cron jobs, the
+  watchdog, the GC window, and seat 2 or 3 as seat 1 (one line since
+  2026-12-08: the spawn queue's "queued, position" note). Every one of them
+  keeps sending except the last, which needs the seat's own id.
 - Callers treat exit 10 as "not delivered" (they test `rc >= 10`).
-- Not closed: a raw JSON write into another agent's inbox, a send from a
-  process detached from its agent with its environment cleared, and
-  `spool-fleet-relay.sh` called directly. Under one OS user nothing stops
-  those. This closes the spool-send path, the one used in the wild.
+- Not closed, under one uid with sudo: a raw JSON write into another agent's
+  inbox, `spool send` or `spool-fleet-relay.sh` called directly, a process
+  started in a new tmux window named for another agent, a job added to cron.
+  This closes the spool-send path; `do_spl_sender_audit` reports the agent
+  sends it can judge.
 - The hub cannot vouch for a seat either: it verifies the BOX's signature,
   and the box names the agent (`internal/spool/fromagent.go`, "the box is the
-  trust unit, not the seat"). A same-box ACCEPTED is local only: of 28
-  role-seat messages opening with ACCEPTED in `/var/spool-hub` from
-  2026-10-20 to 2026-10-27, none went through the hub.
+  trust unit, not the seat").
 - Test: `spawn-agents/tests/test-spool-send-from-guard.sh` (a fake `/proc`
   and a private tmux server).
 

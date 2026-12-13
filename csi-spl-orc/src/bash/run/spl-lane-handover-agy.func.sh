@@ -231,15 +231,19 @@ spl_handover_agy_on() {
   ${HANDOVER_SSH:-ssh -o BatchMode=yes} "$dest" "$(printf '%q ' sudo -n -u "$u" -H bash -c "$(spl_handover_agy_remote_script)" lane-handover-agy "$@")"
 }
 
-# The agy remote steps, run on the target box. session | resume | spawn
+# The agy remote steps, run on the target box: agy-ready | session | resume |
+# spawn. agy_login is agy-login.inc.sh's test, without this box's own override.
 spl_handover_agy_remote_script() {
+  # shellcheck source=../features/spawn-agents/lib/agy-login.inc.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/agy-login.inc.sh" || return 1
+  printf 'agy_login() { %s; }\n' "$(SPOOL_AGY_AUTH_MARKER='' spool_agy_login_sh)"
   cat <<'SCRIPT'
 op="$1"; shift
 case "$op" in
   agy-ready)
     b="$(command -v agy || true)"; [ -n "$b" ] || { [ -x "$HOME/.local/bin/agy" ] && b="$HOME/.local/bin/agy"; }
     [ -n "$b" ] || { echo "no agy binary (PATH, ~/.local/bin)"; exit 1; }
-    [ -s "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" ] || { echo "agy is not signed in (no ~/.gemini/antigravity-cli/antigravity-oauth-token)"; exit 1; }
+    agy_login >/dev/null || { echo "agy is not signed in (neither its unified nor its legacy login files are in ~)"; exit 1; }
     echo "agy $b, signed in as $(id -un)" ;;
   session)
     # staged beside the store, then swapped in member by member: a rerun replaces it

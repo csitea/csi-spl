@@ -61,8 +61,11 @@
 # LOGIN_KIND (claude, the default; grok; agy) picks the login of stat, get,
 # put and probe: grok's and agy's main login file under the user's home (the
 # files row L4's sign-in writes; agy's other files go through the f-ops), its
-# CLI for the probe. acct, acctget and acctput are claude's only. Slot 2 is
-# refused with LOGIN_TENANT or another kind.
+# CLI for the probe. agy has two login forms (SPL-7886): stat reads the one in
+# use (LC_AGY_LOGIN_SH); get and put carry the legacy form only, and get
+# refuses a unified login (its copy is do_spl_agent_cred_sync's, SPL-7877).
+# acct, acctget and acctput are claude's only. Slot 2 is refused with
+# LOGIN_TENANT or another kind.
 # It never prints credential content: a sha256 prefix (12 chars) at most.
 # Settings: SPOOL_ROOT or LOGIN_BOX_ENV (box.env: SPOOL_AGENT_USER,
 # SPOOL_FLEET_TENANT),
@@ -79,6 +82,11 @@ PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH
 
 LC_EXPIRED_RE='login expired|please run /login|oauth (session|token) (has )?expired|could not be refreshed|failed to authenticate|invalid api key|not logged in'
 LC_LIMITED_RE='hit your ([a-z]+ )?limit|usage limit reached|limit reached'
+
+# agy's login test: spool_agy_login_sh's output (spawn-agents/lib/agy-login.inc.sh),
+# copied because this file is sent over ssh alone; agy-login-forms.tst.sh pins it.
+# shellcheck disable=SC2016  # expanded by the inner shell
+LC_AGY_LOGIN_SH='if test -s "$HOME"/.gemini/antigravity-cli/antigravity-oauth-token-unified && test -f "$HOME"/.gemini/antigravity-unified-session; then echo .gemini/antigravity-cli/antigravity-oauth-token-unified; elif test -s "$HOME"/.gemini/antigravity-cli/antigravity-oauth-token && test -f "$HOME"/.config/antigravity/credential-user-scope; then echo .gemini/antigravity-cli/antigravity-oauth-token; else false; fi'
 
 # lc_boxenv KEY: KEY's value in box.env when it is a plain name, else nothing.
 # A peer's ssh login user may not read box.env (the satellite's): sudo -n.
@@ -165,14 +173,31 @@ esac
 # shellcheck disable=SC2086  # LC_SU is a command prefix, split on purpose
 lc_as() { $LC_SU "$@"; }
 
+# lc_agy_login: the token file of agy's login in use, relative; 1 = signed out
+lc_agy_login() { lc_as env HOME="$LC_HOME" sh -c "$LC_AGY_LOGIN_SH"; }
+
 lc_stat() {
-  lc_as test -s "$LC_FILE" || { echo none; return 0; }
-  local sha exp mt
-  sha="$(lc_as sha256sum "$LC_FILE" | cut -c1-12)"
-  exp="$(lc_as jq -r '.claudeAiOauth.expiresAt // 0' "$LC_FILE" 2>/dev/null)"
+  local sha exp mt file="$LC_FILE" rel
+  if [ "$LC_KIND" = agy ]; then
+    rel="$(lc_agy_login)" || { echo none; return 0; }
+    file="$LC_HOME/$rel"
+  fi
+  lc_as test -s "$file" || { echo none; return 0; }
+  sha="$(lc_as sha256sum "$file" | cut -c1-12)"
+  exp="$(lc_as jq -r '.claudeAiOauth.expiresAt // 0' "$file" 2>/dev/null)"
   [[ "$exp" =~ ^[0-9]+$ ]] || exp=0
-  mt="$(lc_as stat -c %Y "$LC_FILE")"
+  mt="$(lc_as stat -c %Y "$file")"
   printf '%s %s %s\n' "$sha" "$exp" "$mt"
+}
+
+# A unified agy login is never served: put would write it under the legacy
+# name, and a legacy file left beside it is not the login in use.
+lc_get() {
+  local rel
+  if [ "$LC_KIND" = agy ] && rel="$(lc_agy_login)" && [ "$LC_HOME/$rel" != "$LC_FILE" ]; then
+    echo "get: refused: agy's login here is the unified form, which get does not carry (SPL-7877)" >&2; return 1
+  fi
+  lc_as cat "$LC_FILE"
 }
 
 lc_put() {
@@ -327,7 +352,7 @@ case "${1:-}" in
   fprobe) shift; lc_fprobe "${1:-}" "${2:--}" "${@:3}" ;;
   stat)  lc_stat ;;
   probe) lc_probe ;;
-  get)   lc_as cat "$LC_FILE" ;;
+  get)   lc_get ;;
   put)   lc_put ;;
   acct | acctget | acctput)
     [ "$LC_KIND" = claude ] || { echo "usage: $1 is claude's only, LOGIN_KIND=$LC_KIND" >&2; exit 2; }

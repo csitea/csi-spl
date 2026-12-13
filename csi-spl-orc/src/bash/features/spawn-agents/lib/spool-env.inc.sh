@@ -567,11 +567,6 @@ spool_codex_auth_marker() {
   printf '%s' "${m:-.codex/auth.json}"
 }
 
-# The agy login marker, relative to the agent user's home (SPL-5078):
-# SPOOL_AGY_AUTH_MARKER, else the file agy writes when signed in. Without it a
-# lane sits at agy's login screen, so agy does not count on that box.
-spool_agy_auth_marker() { printf '%s' "${SPOOL_AGY_AUTH_MARKER:-.gemini/antigravity-cli/antigravity-oauth-token}"; }
-
 # The kinds a lane is spawned as, one launcher scripts/spawn-<kind>.sh each:
 # the ONE list spawn-window.sh and both sides of spawn-remote.sh check, so the
 # remote path cannot drift from the local one again (SPL-5343: spawn-remote
@@ -579,6 +574,12 @@ spool_agy_auth_marker() { printf '%s' "${SPOOL_AGY_AUTH_MARKER:-.gemini/antigrav
 SPOOL_SPAWN_KINDS='claude grok agy qwen mistral codex'
 # 0 when $1 is one of SPOOL_SPAWN_KINDS.
 spool_spawn_kind_ok() { [[ "${1:-}" =~ ^[a-z]+$ && " $SPOOL_SPAWN_KINDS " == *" $1 "* ]]; }
+
+# The agy login test as one line of sh, from agy-login.inc.sh beside this file.
+spool_agy_login_probe() {
+  # shellcheck source=agy-login.inc.sh
+  . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agy-login.inc.sh" && spool_agy_login_sh || echo false
+}
 
 # The vendor kinds THIS box can start (SPL-1649): one comma-separated line of
 # claude grok agy qwen mistral codex, each whose *_BIN `command -v` finds as the
@@ -606,8 +607,9 @@ spool_vendor_clis() {
       probe+="command -v $(printf '%q' "${!var}") >/dev/null 2>&1 "
       # codex counts only with its subscription login (spool_codex_auth_marker).
       [ "$kind" != codex ] || probe+="&& test -f \"\$HOME\"/$(printf '%q' "$(spool_codex_auth_marker)") "
-      # agy counts only with its login too (SPL-5078).
-      [ "$kind" != agy ] || probe+="&& test -f \"\$HOME\"/$(printf '%q' "$(spool_agy_auth_marker)") "
+      # agy counts only with its login too, either form (agy-login.inc.sh):
+      # without one a lane sits at agy's login screen (SPL-5078, SPL-7886).
+      [ "$kind" != agy ] || probe+="&& { $(spool_agy_login_probe); } >/dev/null "
       probe+="&& echo $kind; "
     done
     out="$(spool_agent_exec "${probe}echo spool-clis-end" </dev/null 2>/dev/null)" || true

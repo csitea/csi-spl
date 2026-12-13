@@ -21,6 +21,8 @@
 # or a log; a device flow reads it and drops it. Nothing here prints a token,
 # a code or the content of a login file.
 #------------------------------------------------------------------------------
+# shellcheck source=../../../src/bash/features/spawn-agents/lib/agy-login.inc.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../../src/bash/features/spawn-agents/lib/agy-login.inc.sh"
 
 spl_wsk_grok() { spl_wsk_run grok "$@"; }
 spl_wsk_agy() { spl_wsk_run agy "$@"; }
@@ -36,12 +38,22 @@ spl_wsk_flow() {
   echo no_relay
 }
 
-# spl_wsk_login_rel <kind>: the CLI's login file, relative to the user's home.
-spl_wsk_login_rel() {
+# spl_wsk_login_files <kind>: every file the CLI's login may hold, relative to
+# the user's home, one a line (agy: both its forms, agy-login.inc.sh).
+spl_wsk_login_files() {
   case "$1" in
     grok) printf '%s\n' "${SPL_WSK_GROK_LOGIN:-.grok/auth.json}" ;;
-    agy) printf '%s\n' "${SPOOL_AGY_AUTH_MARKER:-.gemini/antigravity-cli/antigravity-oauth-token}" ;;
+    agy) spool_agy_login_files ;;
   esac
+}
+
+# spl_wsk_login_file <kind> <home>: the login file in use, absolute; 1 = signed
+# out. Asked anew each time: agy's sign-in may write its other form.
+spl_wsk_login_file() {
+  local rel
+  if [[ "$1" == agy ]]; then rel="$(spool_agy_login_file "$2")" || return 1
+  else rel="$(spl_wsk_login_files "$1")"; fi
+  [[ -n "$rel" && -s "$2/$rel" ]] && printf '%s\n' "$2/$rel"
 }
 
 # spl_wsk_home <user>: the user's home from the passwd db; SPL_WSK_HOME
@@ -61,17 +73,19 @@ spl_wsk_bin() {
   printf '%s\n' "$b"
 }
 
-# spl_wsk_mark <file>: the login file's sha12, or "none".
+# spl_wsk_mark <kind> <home>: the sha12 of the login file in use, or "none".
 spl_wsk_mark() {
-  [[ -s "$1" ]] || { echo none; return; }
-  sha256sum "$1" 2>/dev/null | cut -c1-12
+  local f
+  f="$(spl_wsk_login_file "$1" "$2")" || { echo none; return; }
+  sha256sum "$f" 2>/dev/null | cut -c1-12
 }
 
-spl_wsk_changed() { local m; m="$(spl_wsk_mark "$1")"; [[ "$m" != none && "$m" != "$2" ]]; }
+# spl_wsk_changed <kind> <home> <mark>: signed in, with another login than <mark>
+spl_wsk_changed() { local m; m="$(spl_wsk_mark "$1" "$2")"; [[ "$m" != none && "$m" != "$3" ]]; }
 
 # spl_wsk_run <kind> <op> <tenant> <user> <dry>
 spl_wsk_run() {
-  local kind="$1" op="$2" t="$3" u="$4" dry="$5" flow home f s
+  local kind="$1" op="$2" t="$3" u="$4" dry="$5" flow home s
   flow="$(spl_wsk_flow "$kind")" home="$(spl_wsk_home "$u")"
   if [[ "$flow" == no_relay && "$op" =~ ^(start|input|renew)$ ]]; then
     [[ "$op" == input ]] && cat >/dev/null
@@ -79,14 +93,14 @@ spl_wsk_run() {
     spl_wsr_report failed no_relay; return 1
   fi
   [[ "$home" == /* && -d "$home" ]] || { do_log "FATAL no home for '$u'"; spl_wsr_report failed no_home; return 1; }
-  f="$home/$(spl_wsk_login_rel "$kind")" s="signin-$t-$kind"
+  s="signin-$t-$kind"
   case "$op" in
-    start) spl_wsk_start "$kind" "$flow" "$t" "$home" "$f" "$s" "$dry" ;;
-    input) spl_wsk_input "$kind" "$flow" "$t" "$f" "$s" "$dry" ;;
+    start) spl_wsk_start "$kind" "$flow" "$t" "$home" "$s" "$dry" ;;
+    input) spl_wsk_input "$kind" "$flow" "$t" "$home" "$s" "$dry" ;;
     renew) do_log "FATAL $kind shows no account id to keep: log out, then log in"; spl_wsr_report failed no_label; return 1 ;;
     end) spl_wsk_end "$t" "$s" "$dry" ;;
-    out) spl_wsk_out "$kind" "$t" "$home" "$f" "$s" "$dry" ;;
-    status) spl_wsk_status "$flow" "$f" ;;
+    out) spl_wsk_out "$kind" "$t" "$home" "$s" "$dry" ;;
+    status) spl_wsk_status "$kind" "$flow" "$home" ;;
   esac
 }
 
@@ -104,31 +118,31 @@ spl_wsk_argv() {
 # spl_wsk_pane_has <session> <text>: the login's pane shows <text>.
 spl_wsk_pane_has() { tmux -L "$SPL_WCS_SOCKET" capture-pane -p -J -t "=$1" 2>/dev/null | grep -F -- "$2" >/dev/null; }
 
-# spl_wsk_open <kind> <home> <file> <session>: a new login session, 1000
+# spl_wsk_open <kind> <home> <session>: a new login session, 1000
 # columns wide so a long URL stays on one line; agy's menu gets Enter on its
 # first entry, Google OAuth.
 spl_wsk_open() {
-  local kind="$1" home="$2" f="$3" s="$4" b w="${SPL_SIGNIN_RELAY_WAIT:-30}"
+  local kind="$1" home="$2" s="$3" b w="${SPL_SIGNIN_RELAY_WAIT:-30}"
   local -a argv=()
   b="$(spl_wsk_bin "$kind" "$home")" || return 1
   mapfile -t argv < <(spl_wsk_argv "$kind" "$home" "$b")
   tmux -L "$SPL_WCS_SOCKET" new-session -d -x 1000 -y 50 -c "$home" -s "$s" "${argv[@]}" || return 1
-  tmux -L "$SPL_WCS_SOCKET" set-option -t "=$s" @spl_mark "$(spl_wsk_mark "$f")" >/dev/null 2>&1
+  tmux -L "$SPL_WCS_SOCKET" set-option -t "=$s" @spl_mark "$(spl_wsk_mark "$kind" "$home")" >/dev/null 2>&1
   [[ "$kind" == agy ]] || return 0
   spl_wsr_wait "$w" spl_wsk_pane_has "$s" "Google OAuth" || { do_log "FATAL agy showed no login menu in $w s"; return 1; }
   tmux -L "$SPL_WCS_SOCKET" send-keys -t "=$s" Enter
 }
 
-# spl_wsk_start <kind> <flow> <tenant> <home> <file> <session> <dry>
+# spl_wsk_start <kind> <flow> <tenant> <home> <session> <dry>
 spl_wsk_start() {
-  local kind="$1" t="$3" home="$4" f="$5" s="$6" dry="$7" url=""
+  local kind="$1" t="$3" home="$4" s="$5" dry="$6" url=""
   if (( dry )); then
     do_log "OK DRY_RUN would start $kind's own login ($2) in tmux -L $SPL_WCS_SOCKET session $s"
     spl_wsr_report failed dry_run; return 0
   fi
   if ! tmux -L "$SPL_WCS_SOCKET" has-session -t "=$s" 2>/dev/null; then
-    [[ -s "$f" ]] && { do_log "FATAL '$t' is already signed in to $kind here: sign out first"; spl_wsr_report failed signed_in_already; return 1; }
-    if ! spl_wsk_open "$kind" "$home" "$f" "$s"; then
+    spl_wsk_login_file "$kind" "$home" >/dev/null && { do_log "FATAL '$t' is already signed in to $kind here: sign out first"; spl_wsr_report failed signed_in_already; return 1; }
+    if ! spl_wsk_open "$kind" "$home" "$s"; then
       tmux -L "$SPL_WCS_SOCKET" kill-session -t "=$s" >/dev/null 2>&1
       do_log "FATAL the $kind login did not start"; spl_wsr_report failed login_not_started; return 1
     fi
@@ -139,12 +153,12 @@ spl_wsk_start() {
   spl_wsr_report url "" "$url"
 }
 
-# spl_wsk_input <kind> <flow> <tenant> <file> <session> <dry>: a paste flow
+# spl_wsk_input <kind> <flow> <tenant> <home> <session> <dry>: a paste flow
 # types stdin's first line in through a tmux buffer, then Enter; a device
 # flow types nothing (reason=device while the browser confirm is pending).
 # Either way: signed_in once the login file changed.
 spl_wsk_input() {
-  local kind="$1" flow="$2" t="$3" f="$4" s="$5" dry="$6" line="" mark b="spool-signin-$3-$1"
+  local kind="$1" flow="$2" t="$3" home="$4" s="$5" dry="$6" line="" mark b="spool-signin-$3-$1"
   IFS= read -r line || [[ -n "$line" ]] || { do_log "FATAL no input on stdin"; spl_wsr_report failed no_input; return 1; }
   [[ "$flow" == device ]] && line=""
   if (( dry )); then
@@ -161,7 +175,7 @@ spl_wsk_input() {
     local rc=$?; line=""
     (( rc == 0 )) || { do_log "FATAL the input did not reach the $kind login"; spl_wsr_report failed not_delivered; return 1; }
   fi
-  if ! spl_wsr_wait "${SPL_SIGNIN_RELAY_WAIT:-30}" spl_wsk_changed "$f" "${mark:-none}"; then
+  if ! spl_wsr_wait "${SPL_SIGNIN_RELAY_WAIT:-30}" spl_wsk_changed "$kind" "$home" "${mark:-none}"; then
     if [[ "$flow" == device ]]; then
       do_log "OK no new $kind sign-in yet: the person confirms the code in the browser"; spl_wsr_report delivered device
     else do_log "OK the input reached the $kind login; no new sign-in yet"; spl_wsr_report delivered
@@ -179,10 +193,10 @@ spl_wsk_end() {
   do_log "OK the login session for '$1' is ended"; spl_wsr_report ended
 }
 
-# spl_wsk_out <kind> <tenant> <home> <file> <session> <dry>: the CLI's own
-# logout where it has one (grok), then this user's login file goes.
+# spl_wsk_out <kind> <tenant> <home> <session> <dry>: the CLI's own logout
+# where it has one (grok), then every login file of this user goes.
 spl_wsk_out() {
-  local kind="$1" t="$2" home="$3" f="$4" s="$5" dry="$6" b
+  local kind="$1" t="$2" home="$3" s="$4" dry="$5" b rel left=0
   if (( dry )); then
     do_log "OK DRY_RUN would end session $s, log $kind out and remove its login file"
     spl_wsr_report failed dry_run; return 0
@@ -191,17 +205,19 @@ spl_wsk_out() {
   if [[ "$kind" == grok ]] && b="$(spl_wsk_bin grok "$home" 2>/dev/null)"; then
     env -u XAI_API_KEY -u GROK_API_KEY HOME="$home" "$b" logout >/dev/null 2>&1 </dev/null
   fi
-  rm -f -- "$f"
-  [[ ! -e "$f" ]] || { do_log "FATAL the $kind login file of '$t' is still there"; spl_wsr_report failed not_signed_out; return 1; }
+  while IFS= read -r rel; do
+    rm -f -- "$home/$rel"; [[ ! -e "$home/$rel" ]] || left=1
+  done < <(spl_wsk_login_files "$kind")
+  (( ! left )) || { do_log "FATAL the $kind login file of '$t' is still there"; spl_wsr_report failed not_signed_out; return 1; }
   spl_wsr_after_switch "$t" "$kind" "$dry"
   do_log "OK '$t' is signed out of $kind on this box"; spl_wsr_report signed_out
 }
 
-# spl_wsk_status <flow> <file>: one non-secret line (R1): signed in or not and
+# spl_wsk_status <kind> <flow> <home>: one non-secret line (R1): signed in or not and
 # whether the login can be relayed; the rest is unknown for these CLIs.
 spl_wsk_status() {
   local in=no rel=yes
-  [[ -s "$2" ]] && in=yes
-  [[ "$1" == no_relay ]] && rel=no
-  spl_wsr_report status "" "" "signed_in=$in account=none plan=unknown expires=unknown weekly=unknown reset=unknown relayable=$rel flow=$1"
+  spl_wsk_login_file "$1" "$3" >/dev/null && in=yes
+  [[ "$2" == no_relay ]] && rel=no
+  spl_wsr_report status "" "" "signed_in=$in account=none plan=unknown expires=unknown weekly=unknown reset=unknown relayable=$rel flow=$2"
 }

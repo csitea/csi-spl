@@ -631,6 +631,24 @@ is never rewritten to swap `LEASE_MASTER` and `LEASE_FAILOVER`:
   the one line to its `lifetime/launch/extra-flags` (dir 0755, file 0644)
   before its next rotation or restore. Tests: `test-spawn-extra-flags.sh`,
   `lane-restart.tst.sh` case 10 (10b: SPL-7718).
+- **FR-065** (SPL-7886) "agy is signed in here" is ONE test,
+  `csi-spl-orc/src/bash/features/spawn-agents/lib/agy-login.inc.sh`, true for
+  either form of the login, each a token file AND its companion file under
+  the agent user's home:
+  - unified (agy 1.5.30's sign-in, which removes the legacy token file): the
+    unified token and its empty session marker. The token without the marker
+    is signed out: the CLI asks for a sign-in;
+  - legacy (the older CLI): the token and its user scope.
+
+  Its readers: `spool_vendor_clis` (the spawn refusal 13, the box pick, the
+  lane map's `cli=`), the web sign-in relay (`spl-ws-signin-kinds.func.sh`;
+  its sign-out removes every file of both forms), the agy handover's
+  `agy-ready` on the target box, and `agent-login-cred.sh stat` with
+  `LOGIN_KIND=agy`. The last one is sent over ssh alone, so it carries a copy
+  of the test that the suite pins to the helper. `SPOOL_AGY_AUTH_MARKER` (one
+  file) still replaces both forms on this box. `agent-login-cred.sh get` /
+  `put` carry the legacy form only and `get` refuses a unified login, so
+  `do_spl_ws_login_copy` does not copy one. Test: `agy-login-forms.tst.sh`.
 
 ### 4.8 Mechanical, observable, alerting
 
@@ -1012,5 +1030,6 @@ seconds as SPAWN.
 | 1.5 | 2026-12-10 | FR-064 (SPL-7686, R7 a-824): an allow-list of extra flags, the record in a box-user-only `launch/` dir and checked (owner, mode, symlink, one line), a restore never trusts an inherited `RESTORE_EXTRA_FLAGS`, the lane restart keeps the flags too |
 | 1.6 | 2026-12-11 | FR-064 (SPL-7718): `--` before the seed when extra flags are set; the variadic `--mcp-config` swallowed the seed and the c-715 lane restart started no claude |
 | 1.7 | 2026-12-11 | FR-064 (SPL-7718, R7 a-992 W2): a fresh claude restore (sid `-`) with extra flags puts `--` before its kick; "a restore needs none" held only with `--resume` |
+| 1.8 | 2026-12-14 | FR-065 (SPL-7886): one test for a signed-in agy, the unified and the legacy form; four readers knew only the legacy token file, so a box signed in with agy 1.5.30 got no agy lane |
 
 <!-- last-edit: 2026-10-02T04:40:00Z — CLE-77941 -->

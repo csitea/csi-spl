@@ -23,11 +23,23 @@ spl_auth_replica_spool() {
     SPOOL_HUB_URL="$SPL_HUB_URL" SPOOL_TENANT="$tenant" "$SPL_SPOOL" auth-replica "$@" </dev/null
 }
 
-# spl_auth_replica_cred <op> [file]: one agent-login-cred.sh op on this box's
-#   agent login (AUTH_REPLICA_CRED_CMD, tests: stands in for the helper).
+# spl_auth_replica_agent_user: the fleet agent user whose Claude login both
+#   actions read and write: SPOOL_AGENT_USER of box.env (or the env), never
+#   the user the cron runs as (owner HUM-10 via c-003 7f13ea60). None or not
+#   a user name = a message on stderr, exit 2.
+spl_auth_replica_agent_user() {
+  local u
+  u="$(spl_box_key SPOOL_AGENT_USER)"
+  [[ "$u" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "FATAL box.env names no SPOOL_AGENT_USER (the fleet agent user whose login replicates), got '$u'" >&2; return 2; }
+  printf '%s' "$u"
+}
+
+# spl_auth_replica_cred <user> <op> [file]: one agent-login-cred.sh op on
+#   <user>'s agent login (AUTH_REPLICA_CRED_CMD, tests: stands in for the
+#   helper).
 spl_auth_replica_cred() {
-  local helper="${AUTH_REPLICA_CRED_CMD:-$PROJ_PATH/src/bash/scripts/agent-login-cred.sh}"
-  env LOGIN_KIND=claude bash "$helper" "$@"
+  local helper="${AUTH_REPLICA_CRED_CMD:-$PROJ_PATH/src/bash/scripts/agent-login-cred.sh}" u="$1"; shift
+  env LOGIN_KIND=claude LOGIN_AGENT_USER="$u" bash "$helper" "$@"
 }
 
 # spl_auth_replica_tmpdir: a fresh 0700 directory for one sign-in, on tmpfs

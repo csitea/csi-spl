@@ -30,6 +30,12 @@
 #      renewal is published; the hub's not_newer / other_account / no_blob on
 #      a publish exits 0; a fetched login the sync did not take (ours is
 #      newer) is not recorded, so the next publish sends ours
+#   7. the agent user (owner HUM-10 via c-003 7f13ea60: the login is the
+#      fleet agent user's, whatever user the cron runs as): with no
+#      SPOOL_AGENT_USER in box.env both actions refuse (FATAL, exit 2, no hub
+#      call, no sync); with a placeholder user there, the login helper gets
+#      it as LOGIN_AGENT_USER and the sync as CRED_AGENT_USER, though the
+#      test runs as another user
 #   CONTROL (red): case 3's copy check fails when the replicator's sync runs
 #   against a directory with an older login (nothing copied)
 #------------------------------------------------------------------------------
@@ -78,6 +84,7 @@ repl() { SNIPPET=do_spl_auth_replicator in_orc "${common[@]}" AUTH_REPLICA_CRED_
 # the source's login helper: the real one on $SH, the probe answers FAKE_PROBE
 cat >"$T/cred" <<C
 #!/usr/bin/env bash
+echo "\${LOGIN_AGENT_USER:-none}" >>$T/creduser.log
 [[ "\$1" == probe ]] && { echo "\${FAKE_PROBE:-ok} stub"; exit 0; }
 LOGIN_AGENT_USER=$ME LOGIN_AGENT_HOME=\${CRED_HOME:-$SH} LOGIN_SUDO= exec bash $CRED "\$@"
 C
@@ -174,6 +181,19 @@ reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1950000000000 u-1
 o="$(repl DRY_RUN=0)"; ALL+="$o"
 [[ ! -s "$T/st/fetched.sha" ]] && grep -q 1950000000000 "$HH/.claude/.credentials.json" \
   && pass "6 a fetched login the sync did not take (ours is newer) is not recorded" || { fail "6 not taken recorded"; echo "$o"; cat "$T/st/fetched.sha"; }
+
+# 7
+reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1800000000000 u-1; : >"$T/creduser.log"
+o1="$(publ DRY_RUN=0 SPOOL_AGENT_USER=)"; r1=$?; o2="$(repl DRY_RUN=0 SPOOL_AGENT_USER=)"; r2=$?
+[[ $r1 == 2 && $r2 == 2 && "$o1" == *"FATAL box.env names no SPOOL_AGENT_USER"* && "$o2" == *"FATAL box.env names no SPOOL_AGENT_USER"* && ! -s "$HLOG" && ! -s "$PLOG" ]] \
+  && pass "7 no SPOOL_AGENT_USER: both actions refuse, no hub call, no sync" || { fail "7 no agent user r=$r1/$r2"; echo "$o1"; echo "$o2"; cat "$HLOG"; }
+PH=agent-placeholder; printf 'SPOOL_AGENT_USER=%s\n' "$PH" >"$T/spool/box.env"
+printf '#!/usr/bin/env bash\necho "sync user=${CRED_AGENT_USER:-none}" >>%q\n' "$T/syncuser.log" >"$T/sync"; chmod +x "$T/sync"; : >"$T/syncuser.log"; : >"$T/creduser.log"
+o1="$(publ DRY_RUN=1 SPOOL_AGENT_USER=)"; o2="$(repl DRY_RUN=0 SPOOL_AGENT_USER= AUTH_REPLICA_SYNC_CMD="$T/sync")"; ALL+="$o1$o2"
+[[ "$PH" != "$ME" && -s "$T/creduser.log" && -z "$(grep -vx "$PH" "$T/creduser.log")" && "$(cat "$T/syncuser.log")" == "sync user=$PH" ]] \
+  && pass "7 the login helper and the sync act on box.env's agent user, not the user the test runs as" \
+  || { fail "7 agent user"; echo "$o1"; echo "$o2"; cat "$T/creduser.log" "$T/syncuser.log"; }
+: >"$T/spool/box.env"
 
 [[ "$ALL" != *"$SECRET"* ]] && pass "no output line carries the token" || fail "an output line carries the token"
 echo "=== spl-auth-replica: $fails failure(s) ==="

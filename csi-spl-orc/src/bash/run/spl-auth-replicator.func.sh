@@ -23,7 +23,10 @@
 # @description does not trust (untrusted, revoked), with nothing published
 # @description (no_blob) or that published the stored copy itself (own_copy)
 # @description logs one line and exits 0. Prints names, the account label and
-# @description times only, never a byte of the sign-in. Dry run unless DRY_RUN=0.
+# @description times only, never a byte of the sign-in. The login is the fleet
+# @description agent user's (box.env SPOOL_AGENT_USER, passed to the sync as
+# @description CRED_AGENT_USER), whatever user the cron runs as; none named =
+# @description FATAL, exit 2. Dry run unless DRY_RUN=0.
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param AUTH_REPLICA_FORCE (optional) - 1 = run now, whatever every_min says
 # @param AUTH_REPLICA_ENV (optional) - dev or prd, default box.env SPOOL_FLEET_ENV
@@ -35,8 +38,9 @@
 # @example AUTH_REPLICA_FORCE=1 DRY_RUN=0 ./run -a do_spl_auth_replicator
 #------------------------------------------------------------------------------
 do_spl_auth_replicator() {
-  local dry="${DRY_RUN:-1}" here st every last now d out rc fsha
+  local dry="${DRY_RUN:-1}" here st every last now d out rc fsha user
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
+  user="$(spl_auth_replica_agent_user 2>&1)" || { _ar_say "$user"; return 2; }
   here="$(spl_box_key SPOOL_BOX_TAG)"
   [[ "$here" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$here" != auth-replica ]] || { _ar_say "FATAL box.env names no SPOOL_BOX_TAG"; return 2; }
   st="$(spl_auth_replica_state_dir)"; mkdir -p "$st" 2>/dev/null || { _ar_say "FATAL cannot create $st"; return 1; }
@@ -51,12 +55,12 @@ do_spl_auth_replicator() {
   if ((rc != 0)); then rm -rf -- "$d"; _ar_refused "$out" "$now" "$st" "$dry"; return; fi
   _ar_say "fetched $(jq -r '"\(.account_label) expires \(.expires_at), published \(.published_at)"' <<<"$out" 2>/dev/null)"
   fsha="$(sha256sum "$d/$(spl_auth_replica_files files | sed -n 1p)" 2>/dev/null | cut -c1-12)"
-  CRED_VENDOR=claude CRED_SRC_BOX=auth-replica CRED_DST_BOX="$here" CRED_PEERS="auth-replica=$d" SPOOL_BOX_TAG="$here" \
+  CRED_AGENT_USER="$user" CRED_VENDOR=claude CRED_SRC_BOX=auth-replica CRED_DST_BOX="$here" CRED_PEERS="auth-replica=$d" SPOOL_BOX_TAG="$here" \
     CRED_PEER_CMD="bash $PROJ_PATH/src/bash/scripts/auth-replica-peer.sh" DRY_RUN="$dry" ${AUTH_REPLICA_SYNC_CMD:-do_spl_agent_cred_sync}
   rc=$?
   rm -rf -- "$d"
   ((dry == 0 && rc == 0)) && printf '%s\n' "$now" >"$st/replicator.last"
-  ((dry == 0 && rc == 0)) && [[ -n "$fsha" && "$(spl_auth_replica_cred stat 2>/dev/null | cut -d' ' -f1)" == "$fsha" ]] &&
+  ((dry == 0 && rc == 0)) && [[ -n "$fsha" && "$(spl_auth_replica_cred "$user" stat 2>/dev/null | cut -d' ' -f1)" == "$fsha" ]] &&
     printf '%s\n' "$fsha" >"$st/fetched.sha"
   return "$rc"
 }

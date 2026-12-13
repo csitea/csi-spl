@@ -513,6 +513,7 @@ resource, and its age would have come from each machine's own clock.
 | holder silent > 180 s on the hub's clock | takes over |
 | ranks before the holder's machine in the role's ranking (`LEASE_PRIORITY_ORCH` / `LEASE_PRIORITY_DISPATCH`, else `LEASE_PRIORITY`), its candidate able for `LEASE_HOLDDOWN` s without a break, and the machine not in `LEASE_INTERMITTENT` | takes it back (the handback) |
 | ranks before the holder, but able for less than `LEASE_HOLDDOWN` s, or listed in `LEASE_INTERMITTENT` | holds back, logged once as `HOLD <role>: ...` |
+| listed in `LEASE_FALLBACK_BOXES`, the holder's box not, and the holder renews | takes nothing, whatever the vendor tiers; logged once as `LAST-RANK <role>: ...` (SPL-7873, below) |
 | otherwise | stands by |
 
 - **A box losing power is routine** (spec 092, owner t1 368e1565: a laptop
@@ -530,6 +531,28 @@ resource, and its age would have come from each machine's own clock.
     box never hands back by rank; it takes a role only when the role is empty
     or its holder is stale. Rank it where it should stand among the boxes
     that ARE up; the class, not the name, keeps it from taking roles back.
+- **A last-rank fallback box** (SPL-7873, owner HUM-10, t1 1ae1ecaf, msg
+  1928a0bf: a third box runs the lease loop only as the final fallback,
+  after the boxes ranked before it). The vendor tier outranks the machine
+  (below), so an able claude seat ranked last took a role from a grok
+  holder ranked first after `LEASE_HOLDDOWN`, and took a stale role before a
+  higher box's worse vendor. `LEASE_FALLBACK_BOXES` (lease.conf or env,
+  boxes comma-separated; no box name in code) lists the last-rank boxes. A
+  listed box, while the holder's box is not listed:
+  - takes nothing from a holder that renews, whatever the vendor tiers
+    (`LAST-RANK <role>: ...`, logged once);
+  - takes a stale role only once the holder has been silent past every
+    vendor step of every other box, `LEASE_STALE + (vendors + 1 + its tier)
+    x LEASE_FALLBACK_WAIT` (`LEASE_PERIOD` when that is 0; 480 s for a
+    claude seat on the defaults), so a seat on a higher box, its in-place
+    vendor switch included, takes it first (`LAST-RANK-WAIT <role>: ...`);
+  - holding a role, hands it to any box outside the list whose candidate has
+    been able for `LEASE_HOLDDOWN` s, whatever the vendor tiers (the usual
+    handback, `HOLD` until then; an intermittent box still waits for stale).
+
+  Among the listed boxes the rules are as before. Rank the box last in
+  `LEASE_PRIORITY*` too: the dead and limit hand-offs follow the ranking.
+  Test: `csi-spl-orc/src/bash/tests/fleet-lease-last-rank.tst.sh`.
 - **Vendor fallback: claude, then grok, then agy** (SPL-2521, owner HUM-10,
   t1 b3e90079, 2026-10-19: "there was login on the claude and ... grok should
   have been able to take over the orchestratio n, but it did not"; msg
@@ -596,7 +619,8 @@ resource, and its age would have come from each machine's own clock.
     spec 060 section 5.3): a fallback seat never
     takes a role from an able seat of a better vendor, and an able claude
     seat on any box takes it back from a grok or agy holder (the handback,
-    with `LEASE_HOLDDOWN`, also from an intermittent box);
+    with `LEASE_HOLDDOWN`, also from an intermittent box), except on a
+    last-rank box (`LEASE_FALLBACK_BOXES`, above);
   - **grok holds dispatch only on its boxes** (SPL-3519, owner HUM-10 t1
     99ffa592 fix B, answer msg ce2045be): cnf
     `env.box.lease.grok_dispatch_boxes` (`csi-spl-cnf/csi-spl/<env>.env.yaml`,

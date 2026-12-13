@@ -476,6 +476,8 @@ and 95% of that time (473 of 496 30-second samples) held a part that had
 waited the 3600 s and run without a slot. Test:
 `csi-spl-iac/src/bash/tests/gate-slot.tst.sh`.
 
+A lane that owns a gate ticket or slot (a `q-*` or `slot-*.who` line naming its id, foreground or backgrounded, waiting or running) is never rotated: `do_spl_lane_rotate` logs `DEFER gate` until it ends or is `env.prepush.rotate_defer_max_s` (cnf, 14400) old, and a rotation that goes ahead stops the old session's gate runs and removes their tickets, never another lane's (SPL-7829; test: case 40 of `csi-spl-orc/src/bash/tests/lane-rotate.tst.sh`).
+
 A short part takes no slot (SPL-7705): a slot part whose p50 run time in
 the box user's gate log (`~/.cache/csi-spl/pre-push.log`, its last
 `last_n` PASS lines of the run's tier, at least `min_n` of them; a FAIL

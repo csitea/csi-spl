@@ -127,6 +127,17 @@
 #      rotated on the next tick. Control: an idle lane in the same ticks
 #      rotates on time. Red control (origin/master + this case): c-381 and
 #      c-382 rotated mid-gate ("gate past ROTATE_LANE_GATE_MAX_AGE").
+#  40. SPL-7829: a lane that owns a gate ticket or slot (a q-* or slot-*.who
+#      line naming it in the gate slot dir, ROTATE_LANE_GATE_SLOT_DIR, here a
+#      temp dir) is never rotated, whatever its process tree shows: c-068's
+#      backgrounded full gate, just started and waiting for a slot, was cut at
+#      its deadline (2026-12-13 00:17Z, rc 143). DEFER gate for a ticket and
+#      for a slot; another lane's or a dead holder's line defers nothing; past
+#      the cap (cnf env.prepush.rotate_defer_max_s) it is rotated, and the
+#      old session's gate runs are stopped, their tickets removed: c-336's
+#      orc suite ran on as an orphan (ppid 1) after its rotation (2026-12-12
+#      20:53Z). Never another lane's run or ticket. Red control
+#      (origin/master + this case): 40a/40b rotated, 40d orphan left.
 #------------------------------------------------------------------------------
 # shellcheck disable=SC2034 # rc and M are read inside the check strings (eval)
 set -uo pipefail
@@ -326,7 +337,8 @@ export PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" SPOOL_BOX_ENV="$S/box.env" SPOOL_T
   ROTATE_SEND="$T/bin/send" ROTATE_AI="$T/bin/ai" ROTATE_HOLD_DIR="$T/hold" ROTATE_MEMORY_DIR="$T/mem" ROTATE_TRANSCRIPT="$T/none.jsonl" \
   ROTATE_AS_AGENT_DIRECT=1 ROTATE_POLL=1 ROTATE_IDLE_SEC=0 ROTATE_IDLE_GRACE=2 ROTATE_ESC_WAIT=2 ROTATE_START_WAIT=4 \
   ROTATE_LANE_ACK_TIMEOUT=8 ROTATE_LANE_EXIT_WAIT=2 ROTATE_TERM_WAIT=2 ROTATE_NEW_EXIT_WAIT=2 ROTATE_START_CHECK_WAIT=2 \
-  ROTATE_LANE_SYNC=1 ROTATE_LANE_PROBE_CMD="echo ok probe fine" ROTATE_LANE_LOGIN_CACHE="$T/no-cache" ROTATE_BOOT_GRACE=0
+  ROTATE_LANE_SYNC=1 ROTATE_LANE_PROBE_CMD="echo ok probe fine" ROTATE_LANE_LOGIN_CACHE="$T/no-cache" ROTATE_BOOT_GRACE=0 \
+  ROTATE_LANE_GATE_SLOT_DIR="$T/slots"
 unset SPOOL_AGENT_ID MCP_BOT_AGENT_ID TMUX TMUX_PANE
 tick() { DRY_RUN="${DRY:-0}" "$T/bin/act" >>"$T/tick.out" 2>&1; }
 n() { if [ -f "$1" ]; then grep -c -- "${2:-.}" "$1" || true; else echo 0; fi; }
@@ -1037,6 +1049,37 @@ tick
 check "39. a window that survives the kill: CLOSE FAIL names it, not OK" 'grep -q "lane-a-393 CLOSE FAIL old window @393 still up" "$D/rotate.log" && ! grep -q "lane-a-393 CLOSE OK" "$D/rotate.log"'
 check "39. never the new window: %3000 untouched in every case" 'grep -q "^%3000	" "$T/tmux/panes" && ! grep -q "^kill %3000$" "$T/tmux/log" && ! grep -q "^kill @3000$" "$T/tmux/log"'
 check "39. no ERR trap" '! grep -q ERRTRAP "$T/tick.out"'
+
+# --- 40. a lane that owns a gate ticket or slot is never cut (SPL-7829) --------------------------
+# gq <ticket> <pid> <age-s> <agent>: a waiter's ticket; gs <i> <pid> <age-s> <agent>: a slot holder
+gq() { mkdir -p "$T/slots"; echo "$2 $(( (UP - $3) * TCK )) $4 orc-features (/wt/$4)" >"$T/slots/$1"; }
+gs() { mkdir -p "$T/slots"; echo "$2 $(( (UP - $3) * TCK )) agent $4 $(( $(date +%s) - $3 )) orc (/wt/$4)" >"$T/slots/slot-$1.who"; }
+# 40a: c-068's shape, the gate backgrounded out of the lane's process tree, its
+# waiter 30 s old with a ticket; 40b: a slot held; 40c: controls in the same ticks
+reset; rm -rf "$T/slots"; lane c-401 70; lane c-402 70; lane c-403 70; lane c-404 70
+"$T/bin/proc" 4401 30 c-401 bash 1 "bash ./run -a do_check_pre_push"; gq q-000000000007 4401 30 c-401
+"$T/bin/proc" 4402 900 c-402 bash 1 "bash ./run-all-tests.sh"; gs 1 4402 900 c-402
+"$T/bin/proc" 4499 60 c-499 bash 1 "bash ./run -a do_check_pre_push"; gq q-000000000008 4499 60 c-499
+gq q-000000000009 4404 60 c-404
+tick; tick
+check "40a. a just-started backgrounded gate with a ticket: DEFER gate, 0 spawns for it" '! grep -q "^spawn claude c-401" "$T/spawn.log" && [ "$(n "$T/tick.out" "c-401 DEFER gate: .*waits for a gate slot .*q-000000000007")" = 1 ]'
+check "40b. a lane holding a slot: DEFER gate, 0 spawns for it" '! grep -q "^spawn claude c-402" "$T/spawn.log" && [ "$(n "$T/tick.out" "c-402 DEFER gate: .*holds gate slot-1")" = 1 ]'
+check "40c. CONTROL: another lane's ticket and a dead waiter's ticket defer nothing" 'grep -q "lane-c-403 DONE OK" "$D/rotate.log" && grep -q "lane-c-404 DONE OK" "$D/rotate.log"'
+check "40c. never another lane's run or ticket" '[ -d "$T/proc/4499" ] && [ -e "$T/slots/q-000000000008" ] && [ -d "$T/proc/4401" ] && [ -d "$T/proc/4402" ]'
+rm -rf "$T/proc/4401"
+tick
+check "40a. the gate gone: rotated on the next tick" 'grep -q "lane-c-401 DONE OK" "$D/rotate.log" && ! grep -q "lane-c-402 " "$D/rotate.log"'
+# 40d: c-336's shape, a suite under the old session past the cap: rotated, and
+# its run (holder and child) stopped and its ticket removed, no orphan
+reset; rm -rf "$T/slots"; lane c-405 70
+"$T/bin/proc" 4405 14500 c-405 bash 2405 "bash ./run-all-tests.sh"; "$T/bin/proc" 4505 14400 c-405 bash 4405 "bash orc-test.tst.sh"
+gq q-000000000010 4405 14500 c-405
+"$T/bin/proc" 4498 60 c-498 bash 1 "bash ./run -a do_check_pre_push"; gs 2 4498 60 c-498
+tick
+check "40d. past the cap (cnf rotate_defer_max_s): rotated" 'grep -q "lane-c-405 DONE OK" "$D/rotate.log" && grep -q "c-405 START rotate .*gate slot .*past" "$T/tick.out"'
+check "40d. no orphan: the old session's run and its child stopped, its ticket removed" '[ ! -d "$T/proc/4405" ] && [ ! -d "$T/proc/4505" ] && [ ! -e "$T/slots/q-000000000010" ] && grep -q "RETIRE WAIT gate run pid 4405" "$D/rotate.log"'
+check "40d. never another lane's: c-498's slot and run untouched" '[ -d "$T/proc/4498" ] && [ -e "$T/slots/slot-2.who" ] && ! grep -q "kill -TERM 4498" "$T/kill.log"'
+check "40. no ERR trap" '! grep -q ERRTRAP "$T/tick.out"'
 
 # --- 12. the cron row ----------------------------------------------------------------------------
 M="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"

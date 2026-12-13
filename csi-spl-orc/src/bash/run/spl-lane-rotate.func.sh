@@ -32,6 +32,12 @@
 # @description     and it is rotated on the first tick after the gate ends, at
 # @description     any age (SPL-7618: no cap by default; ROTATE_LANE_GATE_MAX_AGE
 # @description     > 0 brings one back, then a gate that old is cut);
+# @description   so is a lane that owns a gate ticket or slot (SPL-7829: a
+# @description     q-* or slot-*.who line naming it in the gate slot dir,
+# @description     foreground or backgrounded, waiting or running), DEFER gate,
+# @description     up to ROTATE_LANE_GATE_SLOT_MAX_AGE; past it the lane is
+# @description     rotated, and at RETIRE the old session's gate runs are
+# @description     stopped and their tickets removed (never another lane's);
 # @description   at most ROTATE_LANE_CAP (3) rotations run at once on a box,
 # @description     each in its own worker, each seat stopped and restored on
 # @description     its own; a seat rotated < 1 h ago (or failed < RETRY ago)
@@ -70,6 +76,8 @@
 # @param ROTATE_LANE_RUN_PROC (optional) - the proc root the run files are checked against, default /proc
 # @param ROTATE_LANE_GATE_MAX_AGE (optional) - seconds a gate may run before the deadline cuts it anyway, default 0 (never: the gate always ends first)
 # @param ROTATE_LANE_GATE_RE (optional) - the gate commands the deadline waits for, default do_check_pre_push and git push
+# @param ROTATE_LANE_GATE_SLOT_DIR (optional) - the box's gate slot dir, default SPL_GATE_SLOT_DIR, else /var/tmp/csi-spl-gate-slots
+# @param ROTATE_LANE_GATE_SLOT_MAX_AGE (optional) - seconds a gate ticket or slot of the lane defers it, default cnf env.prepush.rotate_defer_max_s, else 14400
 # @example ./run -a do_spl_lane_rotate
 # @example DRY_RUN=0 ./run -a do_spl_lane_rotate
 # @example ROTATE_CMD=handoff ID=c-123 ./run -a do_spl_lane_rotate
@@ -100,9 +108,11 @@ spl_lane_rotate_conf() {
   : "${ROTATE_LANE_SLOT:=300}" "${ROTATE_LANE_RETRY:=900}" "${ROTATE_LANE_REPORT_AGE:=3900}"
   : "${ROTATE_LANE_ACK_TIMEOUT:=600}" "${ROTATE_LANE_EXIT_WAIT:=120}" "${ROTATE_LANE_PROBE_MAX_AGE:=600}" "${ROTATE_LANE_REPORT_GRACE:=900}"
   : "${ROTATE_LANE_TMUX_TIMEOUT:=15}" "${ROTATE_LANE_LIMIT_PROOF:=300}" "${ROTATE_LANE_GATE_MAX_AGE:=0}"
+  : "${ROTATE_LANE_GATE_SLOT_DIR:=${SPL_GATE_SLOT_DIR:-${SPL_GATE_SLOT_REAL_DIR:-/var/tmp/csi-spl-gate-slots}}}"
+  [[ -n "${ROTATE_LANE_GATE_SLOT_MAX_AGE:-}" ]] || ROTATE_LANE_GATE_SLOT_MAX_AGE="$(spl_lane_rotate_slot_cap_cnf)"
   for k in ROTATE_LANE ROTATE_LANE_CAP ROTATE_LANE_WARN_AGE ROTATE_LANE_MAX_AGE ROTATE_LANE_SLOT ROTATE_LANE_RETRY \
            ROTATE_LANE_REPORT_AGE ROTATE_LANE_ACK_TIMEOUT ROTATE_LANE_EXIT_WAIT ROTATE_LANE_PROBE_MAX_AGE ROTATE_LANE_REPORT_GRACE \
-           ROTATE_LANE_TMUX_TIMEOUT ROTATE_LANE_LIMIT_PROOF ROTATE_LANE_GATE_MAX_AGE; do
+           ROTATE_LANE_TMUX_TIMEOUT ROTATE_LANE_LIMIT_PROOF ROTATE_LANE_GATE_MAX_AGE ROTATE_LANE_GATE_SLOT_MAX_AGE; do
     [[ "${!k}" =~ ^[0-9]+$ ]] || { do_log "FATAL $k must be a whole number, got: '${!k}'"; return 1; }
   done
   (( ROTATE_LANE_CAP > 0 )) || { do_log "FATAL ROTATE_LANE_CAP must be at least 1"; return 1; }
@@ -168,7 +178,7 @@ spl_lane_rotate_tick() {
 
 # spl_lane_rotate_consider ID KIND PID AGE PANE N: one agent's decision.
 spl_lane_rotate_consider() {
-  local id="$1" kind="$2" pid="$3" age="$4" pane="$5" n="$6" why forced=0 at gate
+  local id="$1" kind="$2" pid="$3" age="$4" pane="$5" n="$6" why forced=0 at gate slot
   why="$(awk -v i="$id" '$1 == i {print $2; exit}' <<<"$LR_ROLE_ROT")"
   [[ -z "$why" ]] || { spl_lane_rotate_say "$id" "SKIP role seat: the role rotation $why acts on $id"; return 0; }
   [[ "$LR_ROLES" == *" $id "* || "$LR_INFLIGHT" == *" $id "* ]] && return 0
@@ -204,6 +214,8 @@ spl_lane_rotate_consider() {
   [[ -n "$pane" && "$pane" != - ]] || { spl_lane_rotate_say "$id" "DEFER pid $pid is in no tmux pane"; return 0; }
   why="$(spl_rotate_stalled "$pane")"
   [[ -z "$why" ]] || { spl_lane_rotate_say "$id" "DEFER stalled: pane shows '$why' (the login self-heal acts)"; return 0; }
+  slot="$(spl_lane_rotate_gate_slot "$id")"
+  [[ -z "$slot" || "$slot" == past\ * ]] || { spl_lane_rotate_say "$id" "DEFER gate: $slot"; return 0; }
   why="$(spl_lane_rotate_busy "$pid" "$pane" "$(spl_lane_rotate_workdir "$id" "$pid")")"
   if [[ -n "$why" ]]; then
     (( age >= at )) || { spl_lane_rotate_say "$id" "DEFER not quiet: $why (rotated anyway from $((at / 60)) min)"; return 0; }
@@ -213,6 +225,7 @@ spl_lane_rotate_consider() {
     [[ -z "$gate" ]] || why="${gate#past }"
     forced=1
   fi
+  [[ -z "$slot" ]] || { forced=1 why="${slot#past }"; }
   if [[ "$kind" == claude ]] && ! spl_lane_rotate_login_ok; then
     LR_LOGIN_HELD+=" $id"; spl_lane_rotate_say "$id" "DEFER login: the claude probe says $LR_LOGIN"; return 0
   fi
@@ -582,6 +595,104 @@ spl_lane_rotate_gate() {
   echo "running '$best' for $((ba / 60)) min (never cut: rotated when it ends)"
 }
 
+# spl_lane_rotate_slot_cap_cnf: cnf env.prepush.rotate_defer_max_s (the cnf:
+# SPL_CNF, else <app>/<org-app>-cnf/<org-app>/all.env.yaml), else 14400.
+spl_lane_rotate_slot_cap_cnf() {
+  local cnf="${SPL_CNF:-}" oa v=""
+  if [[ -z "$cnf" && "$(basename "${PROJ_PATH:-}")" =~ ^([a-z]+-[a-z]+)-orc$ ]]; then
+    oa="${BASH_REMATCH[1]}" cnf="$(dirname "$PROJ_PATH")/$oa-cnf/$oa/all.env.yaml"
+  fi
+  [[ -r "$cnf" ]] && command -v yq >/dev/null && v="$(yq '.env.prepush.rotate_defer_max_s // ""' "$cnf" 2>/dev/null)"
+  [[ "$v" =~ ^[0-9]+$ ]] || v=14400
+  echo "$v"
+}
+
+# spl_lane_rotate_slot_rows ID: "<file> <pid> <start> <label>" for every gate
+# ticket (q-*: pid start agent label) and slot holder (slot-*.who: pid start
+# user agent since label) in ROTATE_LANE_GATE_SLOT_DIR naming ID, whose pid
+# still runs with that start time (gate-slot.func.sh's own liveness test).
+spl_lane_rotate_slot_rows() {
+  local f pid st a b c rest
+  for f in "$ROTATE_LANE_GATE_SLOT_DIR"/q-[0-9]* "$ROTATE_LANE_GATE_SLOT_DIR"/slot-*.who; do
+    [[ -f "$f" ]] || continue
+    read -r pid st a b c rest < "$f" 2>/dev/null || true
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
+    if [[ "${f##*/}" == q-* ]]; then [[ "$a" == "$1" ]] || continue; rest="$b${c:+ $c}${rest:+ $rest}"
+    else [[ "$b" == "$1" ]] || continue; fi
+    [[ -n "$st" && "$(spl_rotate_start "$pid")" == "$st" ]] || continue
+    echo "$f $pid $st $rest"
+  done
+  return 0
+}
+
+# spl_lane_rotate_gate_slot ID: why ID's gate ticket or slot defers it,
+# nothing when it owns none (SPL-7829). The process tree misses a gate run
+# that was backgrounded out of it (c-068's full gate, just started and
+# waiting for a slot, was cut at its deadline, 2026-12-13 00:17Z, rc 143),
+# the slot dir does not. The youngest live run decides; past
+# ROTATE_LANE_GATE_SLOT_MAX_AGE (cnf env.prepush.rotate_defer_max_s: the
+# slot wait 3600 s plus a full run budget 10800 s) this prints "past ..."
+# and the lane is rotated, so a stuck run cannot hold it for ever.
+spl_lane_rotate_gate_slot() {
+  local f pid st label a best="" ba=-1 cap="$ROTATE_LANE_GATE_SLOT_MAX_AGE"
+  while read -r f pid st label; do
+    [[ -n "$f" ]] || continue
+    a="$(spl_rotate_age "$pid")"; a="${a:-0}"
+    (( ba < 0 || a < ba )) || continue
+    ba="$a"
+    if [[ "${f##*/}" == q-* ]]; then best="waits for a gate slot (ticket ${f##*/}, pid $pid, $((a / 60)) min, $label)"
+    else f="${f##*/}"; best="holds gate ${f%.who} (pid $pid, $((a / 60)) min, $label)"; fi
+  done < <(spl_lane_rotate_slot_rows "$1")
+  [[ -n "$best" ]] || return 0
+  (( ba < cap )) || { echo "past $best past the cap rotate_defer_max_s ($((cap / 60)) min)"; return 0; }
+  echo "$best (never cut: rotated when it ends, or at $((cap / 60)) min of it)"
+}
+
+# spl_lane_rotate_tree PID: PID and every descendant of it, one per line.
+spl_lane_rotate_tree() {
+  local root="${LEASE_PROC_ROOT:-/proc}"
+  find "$root" -maxdepth 2 -path "$root/[0-9]*/stat" -print0 2>/dev/null |
+    { xargs -0 -r cat 2>/dev/null || true; } |
+    awk -v top="$1" '/^[0-9]+ \(/ {p = $1; sub(/^.*\) /, ""); par[p] = $2}
+      END {q[1] = top; n = 1; for (i = 1; i <= n; i++) {print q[i]; for (c in par) if (par[c] == q[i]) q[++n] = c}}'
+}
+
+# spl_lane_rotate_under PID TOP: 0 when TOP is PID or one of its ancestors.
+spl_lane_rotate_under() {
+  local p="$1" k pp hops=0 root="${LEASE_PROC_ROOT:-/proc}"
+  [[ "$2" =~ ^[0-9]+$ ]] || return 1
+  while [[ "$p" =~ ^[0-9]+$ ]] && (( p > 1 && hops++ < 64 )); do
+    [[ "$p" == "$2" ]] && return 0
+    read -r k < "$root/$p/stat" 2>/dev/null || return 1
+    k="${k##*) }"; read -r _ pp _ <<<"$k"; p="$pp"
+  done
+  return 1
+}
+
+# spl_lane_rotate_gate_stop ID: at RETIRE, every live gate run that holds a
+# ticket or slot naming ID and is not under the new session is the old
+# session's: TERM to it and its descendants (KILL after ROTATE_TERM_WAIT),
+# its ticket removed; a slot whose holder is gone is reclaimed by the next
+# waiter (gate-slot.func.sh). c-336's orc suite ran on as an orphan (ppid 1)
+# beside the new session's suite after its rotation (2026-12-12 20:53Z,
+# SPL-7829). A line naming another id is never read.
+spl_lane_rotate_gate_stop() {
+  local f pid st label p t0 kill="${ROTATE_KILL:-sudo -n kill}"
+  local -a tree
+  while read -r f pid st label; do
+    [[ -n "$f" ]] || continue
+    spl_lane_rotate_under "$pid" "${ROTATE_NEW_PID:-}" && continue
+    mapfile -t tree < <(spl_lane_rotate_tree "$pid")
+    spl_rotate_log "$ROTATE_RID" RETIRE WAIT "gate run pid $pid ($label, ${f##*/}) of the old session: stopped (pids ${tree[*]})"
+    for p in "${tree[@]}"; do $kill -TERM "$p" 2>/dev/null || true; done
+    t0=$SECONDS
+    while (( SECONDS - t0 < ${ROTATE_TERM_WAIT:-10} )) && [[ "$(spl_rotate_start "$pid")" == "$st" ]]; do sleep 1; done
+    [[ "$(spl_rotate_start "$pid")" == "$st" ]] && for p in "${tree[@]}"; do $kill -KILL "$p" 2>/dev/null || true; done
+    [[ "${f##*/}" == q-* ]] && rm -f "$f"
+  done < <(spl_lane_rotate_slot_rows "$1")
+  return 0
+}
+
 # The first descendant of PID whose command line matches ROTATE_LANE_BUSY_RE.
 spl_lane_rotate_busy_child() {
   local m
@@ -866,6 +977,7 @@ spl_lane_rotate_from_ack() {
     return 1
   fi
   spl_lane_rotate_step RETIRE OK "pid $ROTATE_OLD_PID gone"
+  spl_lane_rotate_gate_stop "$id"
   spl_lane_rotate_close "$id"
 }
 

@@ -36,3 +36,14 @@ Section 1.2 of SPEC-spool-fleet-roles.md is about refactoring rounds; the rotati
 3. While an id is held for rotation, the lease skips it; a hold older than 30 minutes is ignored, with a warning in the log.
 4. If the new session does not start or acknowledge, the old one keeps the role and an alert is sent.
 5. If the successor runs on another vendor, the id's letter changes (c-001 to g-001) and the inbox moves with it, so mail to the old id still arrives.
+
+## Step 4: after the reboot (2026-12-13T20:36:06Z)
+
+```
+uptime -s: 2026-12-13 22:35:28
+```
+
+It differs from step 1 (2026-12-13 18:41:16), so the reboot happened.
+Resumed from step 3 (commit 2e088f9), so step 4 was next.
+How I knew: the agent start script resumed my earlier conversation with an automatic restart message; the last commit in this worktree and the resume note saved on disk agreed with it.
+No person had to write to me first.

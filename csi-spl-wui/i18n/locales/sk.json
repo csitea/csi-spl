@@ -1202,6 +1202,7 @@
     "replies_label": "Odpovede, najnovšie prvé",
     "issue_chips_label": "Prepojené úlohy",
     "issue_chip_aria": "Prepojená úloha {key}: {status}",
+    "issue_chips_fold": "{n} úloha (otvorené: {open}) | Počet úloh: {n} (otvorené: {open})",
     "load_failed": "načítanie témy zlyhalo",
     "no_replies": "Zatiaľ žiadne odpovede — napíšte prvú.",
     "list_title": "Téma: {text}",

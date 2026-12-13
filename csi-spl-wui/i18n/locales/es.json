@@ -1202,6 +1202,7 @@
     "replies_label": "Respuestas, las más recientes primero",
     "issue_chips_label": "Incidencias vinculadas",
     "issue_chip_aria": "Incidencia vinculada {key}: {status}",
+    "issue_chips_fold": "{n} incidencia ({open} abiertas) | {n} incidencias ({open} abiertas)",
     "load_failed": "error al cargar el tema",
     "no_replies": "Aún no hay respuestas: escribe la primera.",
     "list_title": "Tema: {text}",

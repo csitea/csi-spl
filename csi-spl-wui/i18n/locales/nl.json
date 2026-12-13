@@ -1202,6 +1202,7 @@
     "replies_label": "Reacties, nieuwste eerst",
     "issue_chips_label": "Gekoppelde issues",
     "issue_chip_aria": "Gekoppelde issue {key}: {status}",
+    "issue_chips_fold": "{n} issue ({open} openstaand) | {n} issues ({open} openstaand)",
     "load_failed": "onderwerp laden mislukt",
     "no_replies": "Nog geen antwoorden — schrijf het eerste.",
     "list_title": "Onderwerp: {text}",

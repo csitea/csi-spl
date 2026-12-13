@@ -599,6 +599,14 @@ The view is empty of links while 207 of 212 rows carry no topic. So:
   key `topic.issue_chip_aria` ("Linked issue {key}: {status}"); the status
   code itself stays untranslated as in the issues list, its hover text the
   existing `issues.status_hint.<id>` (`wui/utils/issues-view.mjs:13,25`).
+- The chip row starts folded (SPL-7853, owner HUM-10, t1 8a5df2c8 msg
+  32558baa: "The issues bar should be collapsible. It just takes too much
+  screen area."): one line, a button `<n> issues (<k> open)` (key
+  `topic.issue_chips_fold`; open = every status but `done` and `diss`) with a
+  chevron and `aria-expanded`. A click or tap shows the chips, another folds
+  them. The choice is kept on the device per signed-in person
+  (`spool.issue-chips-open.<hum>`, `wui/utils/issue-chips-fold.mjs`, every
+  read and write try/catch); which issues show and their order do not change.
 - The lane row ALSO shows the issue keys (3.2), so the issue is one click
   away even before the topic chips land (decision P3).
 

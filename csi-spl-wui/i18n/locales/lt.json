@@ -1202,6 +1202,7 @@
     "replies_label": "Atsakymai, naujausi viršuje",
     "issue_chips_label": "Susietos užduotys",
     "issue_chip_aria": "Susieta užduotis {key}: {status}",
+    "issue_chips_fold": "{n} užduotis (atviros: {open}) | Užduočių: {n} (atvirų: {open})",
     "load_failed": "temos įkelti nepavyko",
     "no_replies": "Atsakymų kol kas nėra — parašykite pirmąjį.",
     "list_title": "Tema: {text}",

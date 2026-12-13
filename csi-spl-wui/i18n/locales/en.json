@@ -1202,6 +1202,7 @@
     "replies_label": "Replies, newest first",
     "issue_chips_label": "Linked issues",
     "issue_chip_aria": "Linked issue {key}: {status}",
+    "issue_chips_fold": "{n} issue ({open} open) | {n} issues ({open} open)",
     "load_failed": "topic load failed",
     "no_replies": "No replies yet — write the first one.",
     "list_title": "Topic: {text}",

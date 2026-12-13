@@ -3,7 +3,13 @@
      B5a's GET /v1/view/issues?discussion=<task_id>. None linked: no chip and
      no row. The status code stays untranslated, as in the issues list; its
      hover text is issues.status_hint.<id>. Mounted lazily by the topic page,
-     so the page's initial chunk does not grow. -->
+     so the page's initial chunk does not grow.
+     SPL-7853 (owner HUM-10, t1 8a5df2c8 msg 32558baa): "The issues bar should
+     be collapsible. It just takes too much screen area." The row starts folded
+     to one line, "<n> issues (<k> open)", a button with aria-expanded; a click
+     shows the chips, another folds them. The choice is kept on this device per
+     signed-in person (utils/issue-chips-fold.mjs). Which issues and their
+     order do not change. -->
 <template>
   <nav
     v-if="topic.open && chips.length"
@@ -11,25 +17,37 @@
     data-test="topic-issue-chips"
     :aria-label="t('topic.issue_chips_label')"
   >
-    <NuxtLink
-      v-for="c in chips"
-      :key="c.key"
-      class="topic-issue-chip"
-      data-test="topic-issue-chip"
-      :data-key="c.key"
-      :to="c.href"
-      :aria-label="t('topic.issue_chip_aria', { key: c.key, status: c.status })"
-      :title="t(statusHintKey(c.status))"
-    ><span class="topic-issue-chip__key">{{ c.key }}</span> <span class="topic-issue-chip__status">{{ c.status }}</span></NuxtLink>
+    <button
+      type="button"
+      class="topic-issue-chips__toggle"
+      data-test="topic-issue-chips-toggle"
+      :aria-expanded="open ? 'true' : 'false'"
+      :aria-controls="open ? LIST_ID : undefined"
+      @click="toggle"
+    ><UiIcon :name="open ? 'chevron-down' : 'chevron-right'" :size="14" /><span>{{ t('topic.issue_chips_fold', { n: summary.n, open: summary.open }, summary.n) }}</span></button>
+    <div v-if="open" :id="LIST_ID" class="topic-issue-chips__list">
+      <NuxtLink
+        v-for="c in chips"
+        :key="c.key"
+        class="topic-issue-chip"
+        data-test="topic-issue-chip"
+        :data-key="c.key"
+        :to="c.href"
+        :aria-label="t('topic.issue_chip_aria', { key: c.key, status: c.status })"
+        :title="t(statusHintKey(c.status))"
+      ><span class="topic-issue-chip__key">{{ c.key }}</span> <span class="topic-issue-chip__status">{{ c.status }}</span></NuxtLink>
+    </div>
   </nav>
 </template>
 
 <script setup lang="ts">
 import { useTopicStore } from '~/stores/topic'
+import { useSessionStore } from '~/stores/session'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { issueHref } from '~/utils/issue-key-links.mjs'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import { createMockIssues } from '~/utils/issues.mjs'
+import { chipsSummary, readChipsOpen, writeChipsOpen } from '~/utils/issue-chips-fold.mjs'
 
 const props = defineProps<{ taskId: string }>()
 
@@ -37,6 +55,7 @@ const { t } = useI18n({ useScope: 'global' })
 const localePath = useLocalePath()
 const api = useSpoolApi()
 const topic = useTopicStore()
+const session = useSessionStore()
 /* the mock hub's issues are bound by whoever reads them first (as pages/issues.vue):
    a deep link to /t/<id> reads them here before the issues page ever loads */
 if (api.mock) api.bindIssuesMock((me: string) => createMockIssues({ me }))
@@ -44,6 +63,18 @@ if (api.mock) api.bindIssuesMock((me: string) => createMockIssues({ me }))
 type Chip = { key: string, status: string, href: string }
 const chips = ref<Chip[]>([])
 const statusHintKey = (s: string) => `issues.status_hint.${s}`
+const LIST_ID = 'topic-issue-chips-list'
+const summary = computed(() => chipsSummary(chips.value))
+
+/* who the choice belongs to, as the theme and locale preferences key it */
+const who = computed(() => String(session.claims?.hum || session.claims?.email || 'in'))
+const open = ref(false)
+function toggle() {
+  open.value = !open.value
+  writeChipsOpen(who.value, open.value)
+}
+onMounted(() => { open.value = readChipsOpen(who.value) })
+watch(who, (w) => { open.value = readChipsOpen(w) })
 
 let seq = 0
 async function load(id: string) {
@@ -71,10 +102,34 @@ watch(() => props.taskId, (id) => { void load(id) }, { immediate: true })
   order: -1;
   flex: none;
   display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--color-border);
+}
+.topic-issue-chips__toggle {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  min-height: 28px;
+  padding: 2px 6px 2px 2px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.topic-issue-chips__toggle:hover {
+  color: var(--color-fg);
+}
+.topic-issue-chips__list {
+  display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--color-border);
+  padding-bottom: 2px;
 }
 .topic-issue-chip {
   display: inline-flex;

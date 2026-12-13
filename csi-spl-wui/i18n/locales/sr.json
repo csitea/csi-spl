@@ -1202,6 +1202,7 @@
     "replies_label": "Одговори, најновији први",
     "issue_chips_label": "Повезани задаци",
     "issue_chip_aria": "Повезани задатак {key}: {status}",
+    "issue_chips_fold": "{n} задатак (отворени: {open}) | Задаци: {n} (отворени: {open})",
     "load_failed": "учитавање теме није успело",
     "no_replies": "Још нема одговора — напишите први.",
     "list_title": "Тема: {text}",

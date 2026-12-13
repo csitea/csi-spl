@@ -19,13 +19,17 @@
 //   8 (SPL-7357, owner HUM-10 t1 9b4d1dd4) an old /t/<id> link lands in the
 //     channel's split view (replaced, not a 404, not the full page), and the
 //     chips of 6 sit in that split pane, above the topic's title
+//   9 (SPL-7853, owner HUM-10 t1 8a5df2c8 msg 32558baa: "The issues bar should
+//     be collapsible") the chips start folded to one line "1 issue (<k> open)",
+//     a button with aria-expanded=false and no chip; a click expands them, a
+//     second folds them back; the choice survives a reload, both ways
 // CONTROL: before SPL-1593 the issue view had no [data-test=issue-discussions]
 // and no "no longer exists" note, so 1-4 fail. Before SPL-3354 the topic page
 // had no [data-test=topic-issue-chip], so 6 fails. Before SPL-7357 /t/<id>
 // was the full page with the chips outside the split pane, so 2 and 8 fail;
 // with the chips but without
 // the `discussion` filter (origin/master's issues.mjs) every topic lists every
-// issue, so 7 fails.
+// issue, so 7 fails. Before SPL-7853 the chips had no fold button, so 9 fails.
 //
 // Run:
 //   node tests/e2e/issue-discussions.test.mjs
@@ -44,6 +48,18 @@ const ROW = '[data-test=issue-discussion]'
 const UNLINKED = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 const CHIPS = '[data-test=topic-issue-chips]'
 const CHIP = '[data-test=topic-issue-chip]'
+const FOLD = '[data-test=topic-issue-chips-toggle]'
+
+/* the fold button's state: { expanded, text, chips }, or null when absent */
+const foldState = (p) => p.evaluate((b, c) => {
+  const btn = document.querySelector(b)
+  return btn ? { expanded: btn.getAttribute('aria-expanded'), text: btn.textContent.replace(/\s+/g, ' ').trim(), chips: document.querySelectorAll(c).length } : null
+}, FOLD, CHIP)
+/* wait until the fold button reads expanded (true/false) with chips to match, then its state */
+const foldTo = (p, expanded) => p.waitForFunction((b, c, e) => {
+  const btn = document.querySelector(b)
+  return Boolean(btn) && btn.getAttribute('aria-expanded') === String(e) && (document.querySelectorAll(c).length > 0) === e
+}, { timeout: 10000 }, FOLD, CHIP, expanded).then(() => foldState(p)).catch(() => foldState(p))
 
 const results = []
 const ok = (name, pass, ev) => {
@@ -153,6 +169,19 @@ try {
     }
 
     await p.goto(`${server.base}/t/${LIVE}`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+    const folded0 = await foldTo(p, false)
+    await p.click(FOLD).catch(() => {})
+    const open1 = await foldTo(p, true)
+    await p.click(FOLD).catch(() => {})
+    const folded1 = await foldTo(p, false)
+    ok(`9a ${W}: the chips start folded to one line "1 issue (k open)", a click expands them, a second folds them`,
+      folded0?.expanded === 'false' && folded0.chips === 0 && /^1 issue \([01] open\)$/.test(folded0.text) &&
+      open1?.expanded === 'true' && open1.chips === 1 && folded1?.expanded === 'false' && folded1.chips === 0, { folded0, open1, folded1 })
+    await p.click(FOLD).catch(() => {})
+    await foldTo(p, true)
+    await p.reload({ waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+    const kept = await foldTo(p, true)
+    ok(`9b ${W}: expanded stays expanded after a reload`, kept?.expanded === 'true' && kept.chips === 1, kept)
     const chips = await p.waitForFunction((sel) => {
       const cs = [...document.querySelectorAll(sel)]
       return cs.length ? cs.map((c) => ({ key: c.dataset.key, href: c.getAttribute('href') || '', aria: c.getAttribute('aria-label') || '' })) : false
@@ -170,6 +199,11 @@ try {
     }, CHIPS)
     ok(`8 ${W}: /t/<id> lands in the channel's split view, the chips in that pane above the title`,
       /^\/channel\/[^/]+$/.test(landed.path) && landed.topic === LIVE && landed.inPane && landed.above && !landed.page, landed)
+    await p.click(FOLD).catch(() => {})
+    await foldTo(p, false)
+    await p.reload({ waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+    const keptFolded = await foldTo(p, false)
+    ok(`9c ${W}: folded stays folded after a reload`, keptFolded?.expanded === 'false' && keptFolded.chips === 0, keptFolded)
 
     await p.goto(`${server.base}/t/${UNLINKED}`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
     const shown = await p.waitForFunction(() => document.querySelector('[data-test=topic-section]'), { timeout: NAV_TIMEOUT }).then(() => true).catch(() => false)

@@ -1202,6 +1202,7 @@
     "replies_label": "Svar, nyaste först",
     "issue_chips_label": "Länkade ärenden",
     "issue_chip_aria": "Länkat ärende {key}: {status}",
+    "issue_chips_fold": "{n} ärende ({open} öppna) | {n} ärenden ({open} öppna)",
     "load_failed": "kunde inte läsa in ämnet",
     "no_replies": "Inga svar än — skriv det första.",
     "list_title": "Ämne: {text}",

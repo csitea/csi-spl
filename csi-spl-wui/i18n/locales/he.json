@@ -1202,6 +1202,7 @@
     "replies_label": "תגובות, החדשות ראשונות",
     "issue_chips_label": "משימות מקושרות",
     "issue_chip_aria": "משימה מקושרת {key}: {status}",
+    "issue_chips_fold": "משימה אחת (פתוחות: {open}) | {n} משימות (פתוחות: {open})",
     "load_failed": "טעינת הנושא נכשלה",
     "no_replies": "אין עדיין תגובות — כתבו את הראשונה.",
     "list_title": "נושא: {text}",

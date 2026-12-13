@@ -1202,6 +1202,7 @@
     "replies_label": "Vastaukset, uusimmat ensin",
     "issue_chips_label": "Linkitetyt tiketit",
     "issue_chip_aria": "Linkitetty tiketti {key}: {status}",
+    "issue_chips_fold": "{n} tiketti (avoinna: {open}) | {n} tikettiä (avoinna: {open})",
     "load_failed": "aiheen lataus epäonnistui",
     "no_replies": "Ei vielä vastauksia — kirjoita ensimmäinen.",
     "list_title": "Aihe: {text}",

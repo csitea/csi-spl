@@ -1202,6 +1202,7 @@
     "replies_label": "Vastused, uusimad eespool",
     "issue_chips_label": "Seotud ülesanded",
     "issue_chip_aria": "Seotud ülesanne {key}: {status}",
+    "issue_chips_fold": "{n} ülesanne (avatud: {open}) | {n} ülesannet (avatud: {open})",
     "load_failed": "teema laadimine ebaõnnestus",
     "no_replies": "Vastuseid veel ei ole — kirjuta esimene.",
     "list_title": "Teema: {text}",

@@ -1202,6 +1202,7 @@
     "replies_label": "Yanıtlar, en yeniler önce",
     "issue_chips_label": "Bağlı iş kayıtları",
     "issue_chip_aria": "Bağlı iş kaydı {key}: {status}",
+    "issue_chips_fold": "{n} iş kaydı ({open} açık) | {n} iş kaydı ({open} açık)",
     "load_failed": "konu yüklenemedi",
     "no_replies": "Henüz yanıt yok — ilkini siz yazın.",
     "list_title": "Konu: {text}",

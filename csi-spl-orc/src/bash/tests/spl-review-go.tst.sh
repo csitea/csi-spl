@@ -316,8 +316,8 @@
 #        the hashed one or author-brief=none -> rc 7; no note yet -> nothing
 #        logged, the next tick checks again, past REVIEW_GO_VERIFY_WAIT -> the
 #        hold as before; REVIEW_GO_REMOTE_VERIFY=0 -> rc 6 at once; rc 13:
-#        RED CONTROL a PASS whose read: names an open W1 -> held; W1-W3
-#        closed, W1-W4 folded -> GO
+#        RED CONTROL a PASS whose read: names an open W1, W 1 or w1 -> held;
+#        W1-W3 closed, W1-W4 folded, w1 closed -> GO
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -2378,6 +2378,18 @@ reset3; vnote 20261028T120100Z c-001@boxb $M ok - "author=g-222@boxa branch=revi
 run50 REVIEW_GO_MSG="$f"; refused "52. the note's author is still checked: same vendor -> rc 2" $? 2 "shares the vendor of author g-222"
 reset3; vnote 20261028T120100Z c-001@boxa $M ok - "author=c-222@boxa branch=review/c002-x"
 run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "52. RED CONTROL seat 1 of this box (boxa) for a boxb reviewer -> rc 3" $? 3 "no review-verified note"
+# the note is for the review message's own task: task= in its header, else its spool task_id
+# is the review task or review-verify (the verifier's task, no task= written yet)
+reset3; TASK=other-task vnote 20261028T120100Z c-001@boxb $M ok - "author=c-222@boxa branch=review/c002-x"
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "52. RED CONTROL a note on another task, no task= -> rc 3" $? 3 "no review-verified note"
+reset3; TASK=review-verify vnote 20261028T120100Z c-001@boxb $M ok - "author=c-222@boxa branch=review/c002-x"
+run50 REVIEW_GO_MSG="$f"; goed "52. GREEN the verifier's note on task review-verify, no task=" $? $M
+reset3; TASK=review-verify vnote 20261028T120100Z c-001@boxb $M ok - "author=c-222@boxa branch=review/c002-x task=other-task"
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "52. RED CONTROL a note whose task= names another task -> rc 3" $? 3 "no review-verified note"
+reset3; vnote 20261028T120100Z c-001@boxb $M ok - "author=c-222@boxa branch=review/c002-x task=other-task"
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "52. RED CONTROL task= beats a matching spool task_id -> rc 3" $? 3 "no review-verified note"
+RT=$TASK; reset3; TASK=review-verify vnote 20261028T120100Z c-001@boxb $M ok - "author=c-222@boxa branch=review/c002-x task=$RT"
+run50 REVIEW_GO_MSG="$f"; goed "52. GREEN a note on task review-verify whose task= names the review task" $? $M
 # the cron scan: a waiting message is checked again; the note arrives -> one GO
 M=50000000-0000-4000-8000-000000000004
 reset; rm -rf "$T/s/logs"; msg 20261028T115900Z g-111@boxa "$(xline)" $M >/dev/null
@@ -2396,6 +2408,10 @@ r13 "RED CONTROL an open W1 with a file:line" 'W1 csi-spl-orc/x.sh:12 drops the 
 r13 "W1..W5 blocking" '33/33 PASS; W1..W5 blocking' 13
 r13 "W1 not fixed" 'W1 not fixed; 3 PASS' 13
 r13 "W1 fixed. W2 a race" 'W1 fixed. W2 a race in x.sh' 13
+r13 "RED CONTROL a space between W and the digits" 'W 1 csi-spl-orc/x.sh:12 drops the lock; 5 PASS' 13
+r13 "RED CONTROL the lower-case form" 'w1 csi-spl-orc/x.sh:12 drops the lock; 5 PASS' 13
+r13 "w1 and W 2 closed" 'w1 closed; W 2 fixed; 5 PASS' 0
+r13 "a code-span W1 stays held" '`W1` csi-spl-orc/x.sh:12 drops the lock; 5 PASS' 13
 r13 "W1-W3 closed" '0 W, 0 N; W1-W3 and N1-N3 closed on the delta; 9 PASS' 0
 r13 "W1 and W2 closed in one clause" 'W1 closed (a) and W2 closed (b); unit 18/18' 0
 r13 "W1-W4 folded" 'W1-W4 folded cleanly; hygiene rc 0' 0

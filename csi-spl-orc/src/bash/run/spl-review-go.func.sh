@@ -1001,9 +1001,9 @@ EOF_PY
 # _spl_review_go_open_w <line>: 0, the open W<n> refs on stdout, when the
 # line's read: part names a blocking finding W<n> that it does not mark closed
 # or folded (spec 206 F2 target 4, row R06: rc 13). The read: part is cut into
-# clauses at `;` and at a sentence's `. `; a W<n> (also W1-W3, W1..W4, W1/W2)
-# is closed when its clause says closed, folded, fixed or resolved (not after
-# `not`). Measured on one box's PASS lines since 2026-12-01: `W1-W3 closed`,
+# clauses at `;` and at a sentence's `. `; a W<n> (also W1-W3, W1..W4, W1/W2,
+# and `W 1` or `w1`, read as W1) is closed when its clause says closed,
+# folded, fixed or resolved (not after `not`). Measured on one box's PASS lines since 2026-12-01: `W1-W3 closed`,
 # `W1-W4 folded cleanly`, `W1 fixed`, `W1/N1/N2 resolved` close; `W1..W5
 # blocking`, `W1 <file>:<line> ...` stay open. rc 1 when none is open.
 _spl_review_go_open_w() {
@@ -1014,7 +1014,7 @@ r = sys.argv[1].split(" | read: ", 1)[1].split(" | log: ", 1)[0]
 CLOSE = re.compile(r"(?<![Nn]ot )\b(closed|folded|fixed|resolved)\b", re.I)
 out = []
 for c in re.split(r";|\.(?:\s|$)", r):
-    ws = re.findall(r"\bW[0-9]+\b", c)
+    ws = ["W" + n for n in re.findall(r"\b[Ww] ?([0-9]+)\b", c)]
     if ws and not CLOSE.search(c):
         out += [w for w in ws if w not in out]
 if not out:
@@ -1056,7 +1056,7 @@ _spl_review_go_xbox() {
   local rc="$1" b="$2" why="$3" age wait="${REVIEW_GO_VERIFY_WAIT:-20}"
   shift 3
   if [[ "${REVIEW_GO_REMOTE_VERIFY:-1}" == 0 || -z "$b" || "$b" == "$here" ]]; then _spl_review_go_hold "$@" "$rc" "$why"; return "$rc"; fi
-  if ! _spl_review_go_vnote "$1" "$mid" "$sha" "$b"; then
+  if ! _spl_review_go_vnote "$1" "$mid" "$sha" "$b" "$3"; then
     age="$(_spl_review_go_age "$mts")"
     if (( age < wait )); then
       [[ "$6" == 1 ]] && echo "PLAN VERIFY-WAIT msg $mid (rc $rc): no review-verified note from role seat 1 of $b yet (${age} of ${wait} min)"
@@ -1084,12 +1084,15 @@ _spl_review_go_age() {
   echo $(( (now - t) / 60 ))
 }
 
-# _spl_review_go_vnote <holder> <msg> <sha> <box B>: the newest
+# _spl_review_go_vnote <holder> <msg> <sha> <box B> <task>: the newest
 # `review-verified: <msg> <sha> line=ok|rc<n> author-brief=<sha256|none>
-# [author=<id>@<box>] [branch=<branch>]` note (result or note kind) in the
-# holder's inbox / archive, newer than REVIEW_GO_MAX_AGE, whose spool `from`
-# is role seat 1 of B, `[acgmq]-001@B`: never a box named in the text, never
-# another agent of B (spec 206 F2 target 2). Sets VN_FROM, VN_LINE, VN_HASH,
+# [author=<id>@<box>] [branch=<branch>] [task=<task>]` note (result or note
+# kind) in the holder's inbox / archive, newer than REVIEW_GO_MAX_AGE, whose
+# spool `from` is role seat 1 of B, `[acgmq]-001@B`: never a box named in the
+# text, never another agent of B (spec 206 F2 target 2); and for the review
+# message's own task: its task= field names it or, without one, its spool
+# task_id is that task or review-verify (do_spl_review_verify's task,
+# which does not write task= yet). Sets VN_FROM, VN_LINE, VN_HASH,
 # VN_AUTHOR, VN_BRANCH and VN_BRIEF: ok (the text after the note's
 # `--- author brief (sha256 ...) ---` line hashes to author-brief=, with up to
 # 3 newlines that the sender's $(cat) cut: written to VN_FILE), none, or
@@ -1099,14 +1102,14 @@ _spl_review_go_vnote() {
   VN_FROM="" VN_LINE="" VN_HASH="" VN_AUTHOR="" VN_BRANCH="" VN_BRIEF=""
   kinds="$( { [[ -n "${SPOOL_NOTE_KINDS:-}" ]] && declare -F spool_kind_in >/dev/null; } ||
     source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh" >/dev/null 2>&1; echo "${SPOOL_NOTE_KINDS:-note}")"
-  out="$(python3 - "$SPOOL_ROOT/$1" "$2" "$3" "$4" "${VN_FILE:-/dev/null}" "${REVIEW_GO_MAX_AGE:-60}" "${REVIEW_GO_NOW:-}" "result|$kinds" <<'EOF_PY'
+  out="$(python3 - "$SPOOL_ROOT/$1" "$2" "$3" "$4" "${VN_FILE:-/dev/null}" "${REVIEW_GO_MAX_AGE:-60}" "${REVIEW_GO_NOW:-}" "result|$kinds" "${5:-}" <<'EOF_PY'
 import datetime as dt, hashlib, json, os, re, sys
 src, mid, sha, box, outf, mins, now = sys.argv[1:8]
-kinds = set(sys.argv[8].split("|"))
+kinds, task = set(sys.argv[8].split("|")), sys.argv[9]
 now = dt.datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") if now else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
 cut = (now - dt.timedelta(minutes=int(mins))).strftime("%Y%m%dT%H%M%SZ")
 FROM = re.compile(r"[acgmq]-001@" + re.escape(box))
-HDR = re.compile(r"review-verified: (\S+) ([0-9a-f]{40}) line=(ok|rc[0-9]+) author-brief=([0-9a-f]{64}|none)((?: (?:author|branch)=\S+)*)")
+HDR = re.compile(r"review-verified: (\S+) ([0-9a-f]{40}) line=(ok|rc[0-9]+) author-brief=([0-9a-f]{64}|none)((?: (?:author|branch|task)=\S+)*)")
 best = None
 for sub in ("inbox", "archive"):
     d = os.path.join(src, sub)
@@ -1124,7 +1127,10 @@ for sub in ("inbox", "archive"):
             continue
         body = str(m.get("body", ""))
         h = HDR.fullmatch(body.split("\n", 1)[0].strip())
-        if h and h.group(1) == mid and h.group(2) == sha and (best is None or str(m.get("ts", "")) > best[0]):
+        ft = dict(t.split("=", 1) for t in h.group(5).split()).get("task") if h else None
+        if not h or not task or (ft != task if ft is not None else str(m.get("task_id", "")) not in (task, "review-verify")):
+            continue
+        if h.group(1) == mid and h.group(2) == sha and (best is None or str(m.get("ts", "")) > best[0]):
             best = (str(m.get("ts", "")), str(m.get("from")), h, body)
 if best is None:
     sys.exit(1)

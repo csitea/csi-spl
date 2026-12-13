@@ -824,7 +824,10 @@ named by the owner).
 - WUI, Qto documents: the document page shows the document's tags as chips
   under its title, with an add field and a remove button on each chip (the
   topic chips' look and rules: lower case, at most 10, `#` stripped); a chip
-  opens the search `tag:<slug>`. Loaded lazily, off the home chunk.
+  opens the search `tag:<slug>`. Loaded lazily, off the home chunk. Its slot
+  is in the page's own chunk and one fixed row tall (2rem; more chips scroll
+  sideways), so neither the late chunk nor the tags arriving move a deep
+  link's landed heading (R7 of SPL-7830: it ended 39.6 px under the header).
 
 ### 9.5 Notes (waits on the owner)
 

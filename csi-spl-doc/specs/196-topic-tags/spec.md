@@ -768,6 +768,9 @@ named by the owner).
   `task_id` keeps its name; it holds the object's id. No second table.
 - Every topic read joins a topic's own `task_id` (messages, issues), which
   no doc or entry id is, so the topic counts (2.4) and lists are unchanged.
+  Each topic read and cap count also names `kind = 'topic'` (R7 of SPL-7830:
+  cheap safety should an id ever be shared); the doc and entry reads name
+  theirs (`TestTopicReadsNameKindTopic`).
 - A document's tags: `store.ObjectTagStore` (`AddObjectTag`,
   `RemoveObjectTag`, `ObjectTagLinks`; Memory and Postgres), the topic
   writes' lock order (2.3) and cap of 10. Postgres checks the document in

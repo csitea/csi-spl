@@ -338,17 +338,17 @@ func topicPausedOn(tenant string) string {
 	return "tp.tenant_id = " + tenant + " AND tp.task_id = t.task_id::uuid"
 }
 
-// taggedTasks is the task ids linked to the tag
-// slug (spec 196 section 8): one probe of topic_tags' (tenant_id, slug) key
-// and topic_tag_links_by_tag.
+// taggedTasks is the topic task ids linked to the tag slug (spec 196
+// section 8), kind 'topic' (rdb 0375).
 func (c *sqlc) taggedTasks(slug string) string {
-	return "SELECT ttl.task_id FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id" +
-		" WHERE ttl.tenant_id = " + c.tn + " AND tt.slug = " + c.arg(slug)
+	return c.taggedObjects(slug, TagKindTopic)
 }
 
-// taggedObjects is the ids of kind (rdb 0375) linked to the tag slug.
+// taggedObjects is the ids of kind (rdb 0375) linked to the tag slug: one
+// probe of topic_tags' (tenant_id, slug) key and topic_tag_links_by_tag.
 func (c *sqlc) taggedObjects(slug, kind string) string {
-	return c.taggedTasks(slug) + " AND ttl.kind = " + c.arg(kind)
+	return "SELECT ttl.task_id FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id" +
+		" WHERE ttl.tenant_id = " + c.tn + " AND tt.slug = " + c.arg(slug) + " AND ttl.kind = " + c.arg(kind)
 }
 
 // topicTagScope narrows the live rows to the tagged topics when a top-level

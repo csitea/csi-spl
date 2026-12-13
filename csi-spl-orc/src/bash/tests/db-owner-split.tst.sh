@@ -202,6 +202,9 @@ CREATE FUNCTION spool_doc_asset_held(sha text) RETURNS boolean LANGUAGE sql STAB
 CREATE ROLE spool_channel_scoped NOLOGIN NOBYPASSRLS;
 -- rdb 0157's doc revision log: runtime-grants.sql revokes UPDATE, DELETE on it by name
 CREATE TABLE workspace_doc_rev_log (tenant_id text NOT NULL REFERENCES tenants);
+-- rdb 0378's doc versions (spec 205 V1, SPL-7671): runtime-grants.sql revokes UPDATE on the snapshots, DELETE on the versions, by name
+CREATE TABLE workspace_doc_item_snap (tenant_id text NOT NULL REFERENCES tenants);
+CREATE TABLE workspace_doc_version (tenant_id text NOT NULL REFERENCES tenants);
 -- rdb 0168's personal realm (spec 119 7.5): runtime-grants.sql grants on its tables and functions by name
 CREATE SCHEMA personal;
 CREATE TABLE personal.profile (person_id text); CREATE TABLE personal.settings (person_id text);

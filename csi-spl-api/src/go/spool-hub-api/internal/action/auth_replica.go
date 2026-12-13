@@ -73,8 +73,9 @@ func (in AuthReplicaArgs) check(cfg *config.Config) error {
 	return nil
 }
 
-// AuthReplicaRecipients asks the hub which replicas to seal kind to (this
-// box must be the workspace's live source).
+// AuthReplicaRecipients asks the hub which boxes to seal kind to: every
+// other live trusted box (this box must be one), and the stored copy's
+// account and expiry.
 func AuthReplicaRecipients(ctx context.Context, cfg *config.Config, in AuthReplicaArgs) (wire.AuthReplicaRecipients, error) {
 	var out wire.AuthReplicaRecipients
 	if err := in.check(cfg); err != nil {
@@ -101,8 +102,10 @@ type AuthReplicaPublishResult struct {
 	PublishedAt string   `json:"published_at,omitempty"`
 }
 
-// AuthReplicaPublish seals in.Dir's files to the hub's live replicas and
-// stores the sealed copy. No live replica = state no_replicas, nothing sent.
+// AuthReplicaPublish seals in.Dir's files to every other live trusted box
+// and stores the sealed copy; the hub refuses what this box's role may not
+// store (no_blob, other_account, not_newer). No other live trusted box =
+// state no_replicas, nothing sent.
 func AuthReplicaPublish(ctx context.Context, cfg *config.Config, in AuthReplicaArgs) (AuthReplicaPublishResult, error) {
 	res := AuthReplicaPublishResult{Kind: in.Kind, SealedTo: []string{}}
 	if err := in.check(cfg); err != nil {

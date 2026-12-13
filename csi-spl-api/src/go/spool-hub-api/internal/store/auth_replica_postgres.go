@@ -92,21 +92,40 @@ func (s *Postgres) ListAuthReplicaBoxes(ctx context.Context, tenant string) ([]A
 	return out, err
 }
 
-// PutAuthReplicaBlob replaces a sealed copy (AuthReplica).
-func (s *Postgres) PutAuthReplicaBlob(ctx context.Context, tenant string, b AuthReplicaBlob) error {
+// PutAuthReplicaBlob replaces a sealed copy when g passes (AuthReplica):
+// the stored row is read FOR UPDATE, so a concurrent put waits and then
+// checks against the copy this one stored. With no row yet only the source
+// inserts (a replica's put is ErrAuthReplicaNoBlob) and a workspace has one
+// live source, so the insert has no racing guard to skip.
+func (s *Postgres) PutAuthReplicaBlob(ctx context.Context, tenant string, b AuthReplicaBlob, g AuthReplicaGuard) error {
 	if !b.valid() {
 		return ErrAuthReplicaRow
 	}
 	rc := append([]string(nil), b.Recipients...)
 	sort.Strings(rc)
-	_, err := s.execTenant(ctx, tenant, `INSERT INTO auth_replica_blobs
-		(tenant_id, kind, sealed, recipients, account_label, expires_at, published_by, published_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		ON CONFLICT (tenant_id, kind) DO UPDATE SET sealed = EXCLUDED.sealed, recipients = EXCLUDED.recipients,
-			account_label = EXCLUDED.account_label, expires_at = EXCLUDED.expires_at,
-			published_by = EXCLUDED.published_by, published_at = EXCLUDED.published_at`,
-		tenant, b.Kind, b.Sealed, rc, b.AccountLabel, b.ExpiresAt.UTC(), b.PublishedBy, b.PublishedAt.UTC())
-	return err
+	return s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
+		var o AuthReplicaBlob
+		var old *AuthReplicaBlob
+		err := tx.QueryRow(ctx, `SELECT account_label, expires_at, published_by FROM auth_replica_blobs
+			WHERE tenant_id = $1 AND kind = $2 FOR UPDATE`, tenant, b.Kind).Scan(&o.AccountLabel, &o.ExpiresAt, &o.PublishedBy)
+		switch {
+		case err == nil:
+			old = &o
+		case !errors.Is(err, pgx.ErrNoRows):
+			return err
+		}
+		if err := g.Check(old, b); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO auth_replica_blobs
+			(tenant_id, kind, sealed, recipients, account_label, expires_at, published_by, published_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			ON CONFLICT (tenant_id, kind) DO UPDATE SET sealed = EXCLUDED.sealed, recipients = EXCLUDED.recipients,
+				account_label = EXCLUDED.account_label, expires_at = EXCLUDED.expires_at,
+				published_by = EXCLUDED.published_by, published_at = EXCLUDED.published_at`,
+			tenant, b.Kind, b.Sealed, rc, b.AccountLabel, b.ExpiresAt.UTC(), b.PublishedBy, b.PublishedAt.UTC())
+		return err
+	})
 }
 
 // GetAuthReplicaBlob is a sealed copy (AuthReplica).

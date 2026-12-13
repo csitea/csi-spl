@@ -7,15 +7,17 @@ package wire
 // auth-replica ...`), so the hub knows the box from its pinned key and the
 // workspace from the hello; a frame cannot name another box.
 //
-//	auth_replica_recipients {kind}  -> AuthReplicaRecipients   (the source only)
-//	auth_replica_put        AuthReplicaPut -> {kind, published_at} (the source only)
-//	auth_replica_get        {kind}  -> AuthReplicaSealedCopy   (a trusted replica only)
+//	auth_replica_recipients {kind}  -> AuthReplicaRecipients   (a live trusted box)
+//	auth_replica_put        AuthReplicaPut -> {kind, published_at} (a live trusted box)
+//	auth_replica_get        {kind}  -> AuthReplicaSealedCopy   (a live trusted box)
 //
-// The sign-in itself never crosses the wire in the clear: the source seals it
-// with age to the recipients the hub listed (the trusted replicas' desk
-// recipients, pins.box_x25519), and only the box whose desk key is one of
-// them opens it. Refusal tokens: untrusted, revoked, not_source,
-// not_replica, stale_key, no_blob, recipients_changed, bad_frame.
+// The sign-in itself never crosses the wire in the clear: the publishing box
+// seals it with age to the recipients the hub listed (every other live
+// trusted box's desk recipient, pins.box_x25519), and only a box whose desk
+// key is one of them opens it. Both ways (owner HUM-10 msg 57d3813f): the
+// source publishes each renewal, a replica only a renewal of the same
+// account. Refusal tokens: untrusted, revoked, stale_key, no_blob,
+// own_copy, other_account, not_newer, recipients_changed, bad_frame.
 
 // The lane ops of the Auth Replicator.
 const (
@@ -39,6 +41,10 @@ type AuthReplicaRecipients struct {
 	Unenrolled []string               `json:"unenrolled"`
 	SealedTo   []string               `json:"sealed_to"`
 	ExpiresAt  string                 `json:"expires_at,omitempty"` // RFC 3339, the stored copy's
+	// AccountLabel and PublishedBy are the stored copy's ("" = none stored):
+	// a box skips a publish the hub already holds newer or equal.
+	AccountLabel string `json:"account_label,omitempty"`
+	PublishedBy  string `json:"published_by,omitempty"`
 }
 
 // AuthReplicaPut is the lane of auth_replica_put.

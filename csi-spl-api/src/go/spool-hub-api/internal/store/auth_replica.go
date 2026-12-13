@@ -41,6 +41,44 @@ const AuthReplicaArmor = "-----BEGIN AGE ENCRYPTED FILE-----"
 // ErrAuthReplicaRow is a row the rdb 0379 CHECKs would refuse.
 var ErrAuthReplicaRow = errors.New("auth replica row refused: a field is out of its bounds")
 
+// The refusals of AuthReplicaGuard (the return path, owner HUM-10 poll
+// 884e6c2e Q1 = B, msg 57d3813f).
+var (
+	ErrAuthReplicaNoBlob       = errors.New("auth replica: no stored copy to renew")
+	ErrAuthReplicaOtherAccount = errors.New("auth replica: the stored copy is of another account")
+	ErrAuthReplicaNotNewer     = errors.New("auth replica: the stored copy expires later")
+)
+
+// AuthReplicaGuard is the rule a put passes against the stored copy, checked
+// under the stored row's lock, so two boxes publishing at once leave the
+// newer copy stored whichever lands first.
+//   - a replica (Replica) only renews: a stored copy of the same account
+//     that expires strictly earlier, or at the same expiry its own copy
+//     (a re-seal: a box joined or left, and no other box holds that copy);
+//   - the source may switch the account (the owner's own /login), and
+//     re-seal at the same expiry (a box joined or left), never store an
+//     older copy of the same account.
+type AuthReplicaGuard struct{ Replica bool }
+
+// Check is b's refusal against old (nil = none stored), nil = b may be stored.
+func (g AuthReplicaGuard) Check(old *AuthReplicaBlob, b AuthReplicaBlob) error {
+	switch {
+	case old == nil && g.Replica:
+		return ErrAuthReplicaNoBlob
+	case old == nil:
+		return nil
+	case g.Replica && b.AccountLabel != old.AccountLabel:
+		return ErrAuthReplicaOtherAccount
+	case g.Replica && b.ExpiresAt.Equal(old.ExpiresAt) && b.PublishedBy == old.PublishedBy:
+		return nil
+	case g.Replica && !b.ExpiresAt.After(old.ExpiresAt):
+		return ErrAuthReplicaNotNewer
+	case b.AccountLabel == old.AccountLabel && b.ExpiresAt.Before(old.ExpiresAt):
+		return ErrAuthReplicaNotNewer
+	}
+	return nil
+}
+
 // AuthReplicaBox is one trusted box.
 type AuthReplicaBox struct {
 	Box, Role, TrustedBy string
@@ -102,8 +140,10 @@ type AuthReplica interface {
 	GetAuthReplicaBox(ctx context.Context, tenant, box string) (AuthReplicaBox, error)
 	// ListAuthReplicaBoxes is every trust of tenant, live and revoked, by box.
 	ListAuthReplicaBoxes(ctx context.Context, tenant string) ([]AuthReplicaBox, error)
-	// PutAuthReplicaBlob replaces kind's sealed copy.
-	PutAuthReplicaBlob(ctx context.Context, tenant string, b AuthReplicaBlob) error
+	// PutAuthReplicaBlob replaces kind's sealed copy when g passes against
+	// the stored one, atomically: ErrAuthReplicaNoBlob,
+	// ErrAuthReplicaOtherAccount, ErrAuthReplicaNotNewer otherwise.
+	PutAuthReplicaBlob(ctx context.Context, tenant string, b AuthReplicaBlob, g AuthReplicaGuard) error
 	// GetAuthReplicaBlob is kind's sealed copy. ErrNotFound: none published.
 	GetAuthReplicaBlob(ctx context.Context, tenant, kind string) (AuthReplicaBlob, error)
 	// AddAuthReplicaAudit appends one audit row.

@@ -95,12 +95,19 @@ func (s *Memory) ListAuthReplicaBoxes(_ context.Context, tenant string) ([]AuthR
 }
 
 // PutAuthReplicaBlob replaces a sealed copy (AuthReplica).
-func (s *Memory) PutAuthReplicaBlob(_ context.Context, tenant string, b AuthReplicaBlob) error {
+func (s *Memory) PutAuthReplicaBlob(_ context.Context, tenant string, b AuthReplicaBlob, g AuthReplicaGuard) error {
 	if !b.valid() {
 		return ErrAuthReplicaRow
 	}
 	memAuthReplicaMu.Lock()
 	defer memAuthReplicaMu.Unlock()
+	var old *AuthReplicaBlob
+	if o, ok := s.memAR(tenant).blobs[b.Kind]; ok {
+		old = &o
+	}
+	if err := g.Check(old, b); err != nil {
+		return err
+	}
 	b.Recipients = slices.Clone(b.Recipients)
 	sort.Strings(b.Recipients)
 	b.ExpiresAt, b.PublishedAt = b.ExpiresAt.UTC(), b.PublishedAt.UTC()

@@ -82,8 +82,13 @@
         @title="(v) => { drillTitle = v }"
       />
       <template v-if="session && root && !phoneList">
-        <!-- spec 196 section 9: the document's workspace tags, a lazy chunk -->
-        <DocTagsBar v-if="view === 'doc'" :doc="session.doc" :client="client" />
+        <!-- spec 196 section 9: the document's workspace tags, a lazy chunk.
+             Its slot is in this chunk and one fixed row tall, so the chunk
+             and the tags arriving after a deep link landed move nothing
+             (R7 of SPL-7830: the heading ended 39.6 px under the header) -->
+        <div v-if="view === 'doc'" class="wsdocs-tags" data-test="ws-docs-tags-slot">
+          <DocTagsBar :doc="session.doc" :client="client" />
+        </div>
         <WorkspaceDocView v-if="view === 'doc'" ref="docView" :key="'doc' + mount" :changed="changed" :session="session" :root="root" :title="docTitle" :docs="docs" :background="docBg" @print="printBranch" @list="openList" @open="openAt" @renamed="renamed" />
         <WorkspaceGridView v-else :key="'grid' + mount" :session="session" :filter="String(route.query.q || '')" @print="printBranch" />
       </template>
@@ -458,6 +463,8 @@ defineExpose({ docs, docId, session, newOpen, pick, openAt, refreshDocs, docMove
 .wsdocs-head__slot { display: flex; min-width: 0; }
 .wsdocs-head__tools:not(:has(button)) { display: none; }
 .wsdocs-body { display: grid; align-content: start; gap: 8px; }
+/* spec 196 section 9: the tags row, reserved before its lazy chunk loads */
+.wsdocs-tags { height: 2rem; min-width: 0; }
 /* SPL-7178: the page colour of the doc view's theme (.wsdoc--bg-<id>, -doc-background.css) */
 .wsdocs-body--sheet { background: var(--color-bg); color: var(--color-fg); }
 /* the issues page's + (issues.vue .issues-fab, SPL-978 / SPL-992), same size and look */

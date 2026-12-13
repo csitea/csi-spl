@@ -255,14 +255,6 @@ try {
     await p.waitForSelector('[data-test=ws-doc-text]:focus', { timeout: STEP }).catch(() => {})
     const deskText = await readDrawn(p)
     ok('desktop: a mouse click on the paragraph\'s text still opens it for editing', Boolean(text) && deskText.focus === 'ws-doc-text', deskText)
-    /* SPL-7835: the window losing the focus (another tab in front) blurs the text; it stays open with its focus,
-       never closed to read with the focus fallen to the page (the hosted-runner flake of the check above) */
-    const other = await browser.newPage()
-    await other.bringToFront()
-    await new Promise((r) => setTimeout(r, 300))
-    const away = await readDrawn(p)
-    await other.close()
-    ok('desktop: another tab in front keeps the paragraph open for editing, its focus kept', !away.read && away.focus === 'ws-doc-text', away)
     await p.close()
   }
   {

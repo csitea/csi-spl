@@ -219,14 +219,11 @@ export function useDocPictures(v: PicView) {
   /** a figure's caption edited in place: the k-th picture's token rewritten */
   const commitCaption = (it: DocItem, k: number, caption: string) => v.commit(it, 'body', setPicCaption(it.body, v.props.session.doc, k, caption))
   /** a paragraph left: its text saved, then it reads again (rendered, never the old text first) unless
-      the picker is about to insert into it, it was opened again meanwhile, or only the window lost
-      the focus (another tab or window): the text stays open and the browser gives the focus back to it
-      on return (SPL-7835: closed, that focus fell to the page) */
+      the picker is about to insert into it or it was opened again meanwhile */
   function leavePara(it: DocItem, el: HTMLTextAreaElement) {
     const done = v.commit(it, 'body', el.value)
     saving = done
     if (picFor.value?.it.id === it.id) return
-    if (!document.hasFocus()) return
     v.paraFocus.value = ''
     void done.finally(() => {
       if (v.paraFocus.value !== it.id) v.editor.paraEditing.delete(it.id)

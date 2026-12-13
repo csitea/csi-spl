@@ -80,6 +80,7 @@ func (s *Server) routeVendorKeys(mux *http.ServeMux) {
 	s.routeSigninRelay(mux) // spec 181 B11: /v1/signin-relay*, signin_relay.go
 	// spec 192 L2: /v1/vendor-logins*, vendor_logins.go
 	s.routeVendorLogins(mux)
+	s.routeAuthReplica(mux) // SPL-7854: /v1/auth-replica*, auth_replica.go
 	mux.HandleFunc("OPTIONS /v1/vendor-keys/{kind}", s.vendorKeysPreflight)
 	mux.HandleFunc("OPTIONS /v1/vendor-keys/managers/{human_id}", s.vendorKeysPreflight)
 }

@@ -153,6 +153,10 @@ func (s *Server) onLane(ctx context.Context, x *session, f wire.Frame) {
 		s.onBoxChannelPinsLane(ctx, x, f)
 		return
 	}
+	if isAuthReplicaLaneOp(f.LaneOp) { // SPL-7854: the Auth Replicator, auth_replica.go
+		s.onAuthReplicaLane(ctx, x, f)
+		return
+	}
 	if isAgentInvitesDropLaneOp(f.LaneOp) { // SPL-6714: a retire drops the id's channel seats on its own box
 		s.onAgentInvitesDropLane(ctx, x, f)
 		return

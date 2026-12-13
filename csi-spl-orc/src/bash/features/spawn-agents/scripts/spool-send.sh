@@ -183,9 +183,19 @@ SEND_BODY_WARN=1200
 # an empty proof). A private root (a test's sandbox) is read by nobody, so a
 # forged --from there forges nothing: not judged, except under SPOOL_TEST=1
 # with SPOOL_FROM_GUARD_PROC set, where the chain is read from that fake
-# /proc starting at SPOOL_FROM_GUARD_PID (this file's test).
+# /proc starting at SPOOL_FROM_GUARD_PID (this file's test). One desk root is
+# private too: under SPOOL_TEST=1, a desk inside a test's own mktemp dir,
+# <TMPDIR>/tmp.XXXXXXXXXX/... (spool-send-desk-root.tst.sh): a real desk lives
+# at <home>/.local/share/<app>/cloud/<env>/desk/... and has no such part,
+# whatever TMPDIR says, and the fleet root is never desk-shaped.
+send_sandbox_desk() {
+  [ "${SPOOL_TEST:-}" = 1 ] && send_desk_root || return 1
+  local r t
+  r="$(realpath -m -- "$SPOOL_ROOT" 2>/dev/null)" && t="$(realpath -m -- "${TMPDIR:-/tmp}" 2>/dev/null)" || return 1
+  [[ "$r" =~ ^"${t%/}"/tmp\.[A-Za-z0-9]{10}/ ]]
+}
 send_fleet_root() {
-  send_desk_root && return 0
+  send_desk_root && ! send_sandbox_desk && return 0
   [ "$(realpath -m -- "$SPOOL_ROOT" 2>/dev/null)" = "$(realpath -m -- /var/spool-hub)" ]
 }
 # Prints "real" or "seam" for a judged root; 1 when not judged.

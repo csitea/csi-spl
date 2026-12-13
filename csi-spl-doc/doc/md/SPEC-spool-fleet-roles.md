@@ -816,7 +816,12 @@ All agents run as one OS user, so the caller is read from its process chain
   `SPOOL_TEST=1` relaxes nothing there, and a chain that cannot be read
   refuses. A private root (a test sandbox) is read by nobody and is not
   judged, except under `SPOOL_TEST=1` with the fake-`/proc` seam
-  `SPOOL_FROM_GUARD_PROC` (the guard's own test).
+  `SPOOL_FROM_GUARD_PROC` (the guard's own test). Under `SPOOL_TEST=1` a
+  desk root inside a test's own mktemp dir, `<TMPDIR>/tmp.XXXXXXXXXX/...`,
+  is such a sandbox too (`send_sandbox_desk`; `spool-send-desk-root.tst.sh`
+  sends from a desk-shaped root there): a real desk lives under
+  `<home>/.local/share/<app>/cloud/<env>/desk/` and has no such part, whatever
+  `TMPDIR` says, and the fleet root is never desk-shaped.
 - `TMUX_PANE` is not used: it is empty in a seat's own Bash tool and `sudo -u
   <user> env` drops it. The pane is found from the chain instead.
 - The environ is not read on this path (SPL-3654 read it first): a lane sets

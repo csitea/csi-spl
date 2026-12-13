@@ -199,7 +199,7 @@ fi
 # the live root (test-spool-test-guard.sh refuses it).
 judged() {  # ROOT [ENV...]
   local r="$1"; shift
-  env -u SPOOL_TEST "$@" SPOOL_ROOT="$r" bash -c "$(sed -n '/^send_desk_root()/,/^}/p; /^send_fleet_root()/,/^}/p; /^send_from_judged_root()/,/^}/p' "$SS")"'
+  env -u SPOOL_TEST "$@" SPOOL_ROOT="$r" bash -c "$(sed -n '/^send_desk_root()/,/^}/p; /^send_sandbox_desk()/,/^}/p; /^send_fleet_root()/,/^}/p; /^send_from_judged_root()/,/^}/p' "$SS")"'
     send_from_judged_root >/dev/null && echo judged || echo free'
 }
 eq "the fleet root /var/spool-hub: judged" judged "$(judged /var/spool-hub)"
@@ -207,6 +207,19 @@ eq "…spelled /var/spool-hub/./: judged" judged "$(judged /var/spool-hub/./)"
 eq "…with SPOOL_LIVE_ROOT pointed away (no SPOOL_TEST): judged" judged "$(judged /var/spool-hub SPOOL_LIVE_ROOT="$T_TMP/x")"
 eq "a desk root: judged" judged "$(judged /x/prd/desk/t1/box-a/spool)"
 eq "a private root, no SPOOL_TEST: not judged" free "$(judged "$T_TMP/priv")"
+# A test's desk root (spool-send-desk-root.tst.sh) sits in its own mktemp dir,
+# <TMPDIR>/tmp.XXXXXXXXXX/...: under SPOOL_TEST=1 that one is a sandbox, read by
+# nobody. A real desk (<home>/.local/share/<app>/cloud/<env>/desk/...) has no
+# such part, whatever TMPDIR says; the fleet root is never desk-shaped.
+SBX="$T_TMP/cloud/prd/desk/acme/box1/spool"
+eq "a desk root in this run's mktemp dir, SPOOL_TEST=1: not judged" free "$(judged "$SBX" SPOOL_TEST=1)"
+eq "…the same root, no SPOOL_TEST: judged" judged "$(judged "$SBX")"
+eq "…SPOOL_TEST=1 but TMPDIR elsewhere: judged" judged "$(judged "$SBX" SPOOL_TEST=1 TMPDIR=/nonexistent-tmp)"
+eq "a desk root outside TMPDIR, SPOOL_TEST=1: judged" judged "$(judged /x/prd/desk/t1/box-a/spool SPOOL_TEST=1)"
+eq "a desk root under TMPDIR but in no mktemp dir, SPOOL_TEST=1: judged" judged "$(judged "${TMPDIR:-/tmp}/cloud/prd/desk/t1/box-a/spool" SPOOL_TEST=1)"
+eq "a real-shaped desk root with TMPDIR set to its home, SPOOL_TEST=1: judged" judged \
+  "$(judged /h/u/.local/share/csi-spl/cloud/prd/desk/t1/box-a/spool SPOOL_TEST=1 TMPDIR=/h/u)"
+eq "the fleet root with TMPDIR=/var, SPOOL_TEST=1: judged" judged "$(judged /var/spool-hub SPOOL_TEST=1 TMPDIR=/var)"
 mkdir -p "$T_TMP/priv/c-778/inbox"
 out="$(env -u SPOOL_TEST SPOOL_ROOT="$T_TMP/priv" SPOOL_LIVE_ROOT="$T_TMP/live" bash "$SS" --from c-002 --to c-778 --kind note --no-poke --body 'sandbox' 2>&1)"; rc=$?
 eq "…a send there --from c-002, no SPOOL_TEST: delivered" 0 "$rc"
@@ -223,7 +236,7 @@ fguard() {  # ROOT FROM [ENV...]
   env SPOOL_TEST=1 SPOOL_LIVE_ROOT="$T_TMP/away" "$@" SPOOL_ROOT="$r" bash -c '
     . "$1/../lib/spool-env.inc.sh"; spool_env_resolve >/dev/null 2>&1
     . "$1/../lib/spool-caller.inc.sh"
-    eval "$(sed -n "/^send_desk_root()/,/^}/p; /^send_fleet_root()/,/^}/p; /^send_from_judged_root()/,/^}/p; /^send_from_guard()/,/^}/p" "$1/spool-send.sh")"
+    eval "$(sed -n "/^send_desk_root()/,/^}/p; /^send_sandbox_desk()/,/^}/p; /^send_fleet_root()/,/^}/p; /^send_from_judged_root()/,/^}/p; /^send_from_guard()/,/^}/p" "$1/spool-send.sh")"
     send_from_guard "$2" 2>&1; echo "rc=$?"' _ "$T_SCRIPTS" "$f"
 }
 ln -sfn /var/spool-hub "$T_TMP/hub-link"

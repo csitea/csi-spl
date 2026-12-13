@@ -808,7 +808,7 @@ All agents run as one OS user, so the caller is read from its process chain
 |---|---|---|
 | reaches a tmux pane whose window names an agent (a rotation's `-NNNNZ-retiring` suffix dropped) | that agent, whatever its environ says | itself only, seats included |
 | reaches the window `gc@<box>` | the box GC | role seat 1 only (`do_spl_gc`'s `GC_FROM` default) |
-| reaches no pane, and the caller's own process is in the cron unit's cgroup (`cron.service` / `crond.service`; a box with no systemd cgroup: a cron process in the chain) | a box job | any id: the crons send as seat 1 and as the lane they write to |
+| reaches no pane, and the caller's own process is in the SYSTEM cron unit's cgroup (a whole line `/system.slice/cron.service` or `crond.service`; a user unit of that name, `systemd-run --user --unit=cron.service` under `user@<uid>.service`, is not one; a box with no systemd cgroup: a cron process in the chain) | a box job | any id: the crons send as seat 1 and as the lane they write to |
 | anything else: a process detached from its agent (whatever env it set), a shell outside tmux, a tmux window that names no agent | nothing | nobody: refused |
 
 - `TMUX_PANE` is not used: it is empty in a seat's own Bash tool and `sudo -u

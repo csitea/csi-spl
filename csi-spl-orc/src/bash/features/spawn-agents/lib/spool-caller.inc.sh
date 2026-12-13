@@ -118,14 +118,17 @@ send_pane_proof() {  # PANE_PID
   echo "- its tmux window '${w}' names no agent"
 }
 
-# 0 when PID is a box job: in the cron unit's cgroup, or (no systemd cgroup)
+# 0 when PID is a box job: in the system cron unit's cgroup, or (no systemd cgroup)
 # a cron process in CHAIN. Sets SEND_JOB_HOW.
 send_box_job() {  # ROOT PID CHAIN
   local cg="" l p comm
   { while IFS= read -r l; do cg+="$l"$'\n'; done 2>/dev/null <"$1/$2/cgroup"; } 2>/dev/null
   if [[ "$cg" == *.slice* || "$cg" == *.service* || "$cg" == *.scope* ]]; then
     SEND_JOB_HOW=cgroup
-    [[ "$cg" =~ /(cron|crond)\.service$'\n' ]]
+    # the SYSTEM cron unit only: a whole line ending in :/system.slice/cron.service.
+    # `systemd-run --user --unit=cron.service` lands in
+    # .../user@<uid>.service/app.slice/cron.service, which any lane can start (R7 W1).
+    [[ $'\n'"$cg" =~ $'\n'[0-9]+:[^:$'\n']*:/system\.slice/(cron|crond)\.service$'\n' ]]
     return
   fi
   SEND_JOB_HOW=cron-parent

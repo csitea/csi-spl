@@ -73,6 +73,10 @@ mkproc 310 1 bash CG="$CRON_CG" SPOOL_AGENT_ID=c-001
 # detached from a lane's session (its parent gone): with and without an id
 mkproc 320 1 bash CG="$USER_CG" SPOOL_AGENT_ID=c-001
 mkproc 321 1 bash CG="$USER_CG"
+# a user unit named cron.service (systemd-run --user --unit=cron.service, R7 W1)
+USER_CRON_CG='0::/user.slice/user-1001.slice/user@1001.service/app.slice/cron.service'
+mkproc 360 1 bash CG="$USER_CRON_CG" SPOOL_AGENT_ID=c-001
+mkproc 361 1 bash CG="$USER_CRON_CG"
 # a process the lane named "cron", detached, on a systemd box
 mkproc 350 1 cron CG="$USER_CG"
 mkproc 351 350 bash CG="$USER_CG"
@@ -135,6 +139,10 @@ send_as 321 --from c-001 --to c-778 --kind result --no-poke --body 'ACCEPTED no 
 eq "no agent id in the chain, no pane, no cron (detached, a human's shell): refused" 10 "$rc"
 send_as 351 --from c-001 --to c-778 --kind note --no-poke --body 'fake cron'
 eq "a process named cron outside cron's cgroup (systemd box): refused" 10 "$rc"
+send_as 360 --from c-001 --to c-778 --kind note --no-poke --body 'user cron unit, env'
+eq "a user unit named cron.service (user@<uid>.service), environ c-001: refused (R7 W1)" 10 "$rc"
+send_as 361 --from c-002 --to c-778 --kind note --no-poke --body 'user cron unit'
+eq "a user unit named cron.service, no environ, --from c-002: refused (R7 W1)" 10 "$rc"
 send_as 340 --from c-001 --to c-778 --kind note --no-poke --body 'no systemd, detached'
 eq "no systemd cgroup, no cron parent: refused" 10 "$rc"
 send_as 500 --from c-001 --to c-778 --kind note --no-poke --body 'new window'

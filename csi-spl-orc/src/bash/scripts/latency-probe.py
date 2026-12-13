@@ -224,7 +224,8 @@ def table(rows, title):
     return "\n".join(out), summary
 
 
-def main():
+def require_env():
+    """Refuse to start without the four ids the action sets."""
     for name, v in (
         ("LAT_AGENT", AGENT),
         ("LAT_BOX", BOX),
@@ -234,6 +235,9 @@ def main():
         if not v:
             sys.exit("%s is required" % name)
 
+
+def member_session():
+    """Log the human in. Returns (cookie, HUM id), or exits saying why not."""
     st, body, cookie = m3.native_login(m3.HUMAN, m3.TENANT, "human")
     if st != 200 or not cookie:
         sys.exit("member login failed: %s %s" % (st, str(body)[:300]))
@@ -243,85 +247,107 @@ def main():
     hum = (sess or {}).get("hum", "") if st == 200 else ""
     if not hum.startswith("HUM-"):
         sys.exit("no member session: %s %s" % (st, sess))
+    return cookie, hum
 
+
+def open_task(ws):
+    """Say hello and subscribe to a fresh task. Returns its id."""
+    ws.send({"type": "hello", "as": "latency-probe"})
+    wel = ws.wait(lambda f: f.get("type") in ("welcome", "error"))
+    if not wel or wel.get("type") != "welcome":
+        sys.exit("no welcome: %s" % wel)
+    task = str(uuid.uuid4())
+    ws.send({"type": "subscribe", "task_id": task})
+    ws.wait(lambda f: f.get("type") == "subscribed" and f.get("task_id") == task)
+    return task
+
+
+def run_singles(ws, task, report, results):
+    """Single sends, spaced: each one is an isolated round trip."""
+    singles = []
+    for i in range(N):
+        r = send_one(
+            ws, task, "latency-probe single %d %s" % (i, time.strftime("%H:%M:%S"))
+        )
+        singles.append(r)
+        time.sleep(GAP)
+    singles = [collect(r) for r in singles]
+    results["singles"] = singles
+    t, s = table(singles, "One message at a time")
+    report.append(t)
+    results["singles_summary"] = s
+
+
+def run_burst(ws, task, report, results):
+    """The burst control.
+
+    The terminal leg used to run INSIDE the sidecar's read loop, so the second
+    of two messages paid the first one's poke before its own hop started.
+    Sending with no gap is what makes that visible: if the leg is still
+    serialised, "DELIVERED AND VISIBLE" climbs with position in the burst; if
+    it is off the loop, it stays flat."""
+    burst = [send_one(ws, task, "latency-probe burst %d" % i) for i in range(BURST)]
+    burst = [collect(r) for r in burst]
+    results["burst"] = burst
+    t, s = table(burst, "A burst with no gap - the head-of-line control")
+    report.append(t)
+    results["burst_summary"] = s
+    per = [
+        (r["notify_visible"] - r["t_send"]) / 1e6
+        for r in burst
+        if r.get("notify_visible") and r.get("t_send")
+    ]
+    if len(per) >= 2:
+        report.append(
+            "Per position in the burst, delivered-and-visible: "
+            + ", ".join("#%d %.0f ms" % (i, v) for i, v in enumerate(per))
+        )
+        results["burst_by_position_ms"] = per
+        report.append("")
+        report.append(
+            "A rising series means the terminal leg is still serialised "
+            "behind the read loop; a flat one means it is not."
+        )
+
+
+def write_results(results, text):
+    """Write results.json to LAT_OUT, when the action set one."""
+    if not OUT:
+        return
+    with open(OUT, "w") as f:
+        json.dump(
+            {
+                "results": results,
+                "report_md": text,
+                "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            },
+            f,
+            indent=1,
+            sort_keys=True,
+        )
+    print("\nwrote %s" % OUT)
+
+
+def main():
+    require_env()
+    cookie, hum = member_session()
     ws = m3.WS(m3.ws_url("/v1/wui/ws"), cookie)
     report, results = (
         [],
         {"agent": AGENT, "box": BOX, "human": hum, "hub": m3.HUB, "tenant": m3.TENANT},
     )
     try:
-        ws.send({"type": "hello", "as": "latency-probe"})
-        wel = ws.wait(lambda f: f.get("type") in ("welcome", "error"))
-        if not wel or wel.get("type") != "welcome":
-            sys.exit("no welcome: %s" % wel)
-        task = str(uuid.uuid4())
-        ws.send({"type": "subscribe", "task_id": task})
-        ws.wait(lambda f: f.get("type") == "subscribed" and f.get("task_id") == task)
+        task = open_task(ws)
         results["task_id"] = task
-
-        # ---- single sends, spaced: each one is an isolated round trip -------
-        singles = []
-        for i in range(N):
-            r = send_one(
-                ws, task, "latency-probe single %d %s" % (i, time.strftime("%H:%M:%S"))
-            )
-            singles.append(r)
-            time.sleep(GAP)
-        singles = [collect(r) for r in singles]
-        results["singles"] = singles
-        t, s = table(singles, "One message at a time")
-        report.append(t)
-        results["singles_summary"] = s
-
-        # ---- the burst control ---------------------------------------------
-        # The terminal leg used to run INSIDE the sidecar's read loop, so the
-        # second of two messages paid the first one's poke before its own hop
-        # started. Sending with no gap is what makes that visible: if the leg
-        # is still serialised, "DELIVERED AND VISIBLE" climbs with position in
-        # the burst; if it is off the loop, it stays flat.
+        run_singles(ws, task, report, results)
         if BURST > 0:
-            burst = [
-                send_one(ws, task, "latency-probe burst %d" % i) for i in range(BURST)
-            ]
-            burst = [collect(r) for r in burst]
-            results["burst"] = burst
-            t, s = table(burst, "A burst with no gap - the head-of-line control")
-            report.append(t)
-            results["burst_summary"] = s
-            per = [
-                (r["notify_visible"] - r["t_send"]) / 1e6
-                for r in burst
-                if r.get("notify_visible") and r.get("t_send")
-            ]
-            if len(per) >= 2:
-                report.append(
-                    "Per position in the burst, delivered-and-visible: "
-                    + ", ".join("#%d %.0f ms" % (i, v) for i, v in enumerate(per))
-                )
-                results["burst_by_position_ms"] = per
-                report.append("")
-                report.append(
-                    "A rising series means the terminal leg is still serialised "
-                    "behind the read loop; a flat one means it is not."
-                )
+            run_burst(ws, task, report, results)
     finally:
         ws.close()
 
     text = "\n".join(report)
     print(text)
-    if OUT:
-        with open(OUT, "w") as f:
-            json.dump(
-                {
-                    "results": results,
-                    "report_md": text,
-                    "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                },
-                f,
-                indent=1,
-                sort_keys=True,
-            )
-        print("\nwrote %s" % OUT)
+    write_results(results, text)
     # A run that measured nothing must not read as a pass.
     ok = results.get("singles_summary", {}).get("DELIVERED AND VISIBLE", {}).get("n", 0)
     return 0 if ok else 1

@@ -55,7 +55,7 @@ var (
 // (fakeidp serves the same paths).
 const (
 	googleAuthURL     = "https://accounts.google.com/o/oauth2/v2/auth"
-	googleTokenURL    = "https://oauth2.googleapis.com/token"
+	googleTokenURL    = "https://oauth2.googleapis.com/token" // #nosec G101 -- a public endpoint URL, not a secret
 	googleUserinfoURL = "https://openidconnect.googleapis.com/v1/userinfo"
 	facebookDialog    = "https://www.facebook.com"
 	facebookGraph     = "https://graph.facebook.com"

@@ -269,7 +269,7 @@ const (
 // TokenFromNotAnnounced is the error token for a send whose msg.from is not
 // an agent the sending box announced. A box client that hosts
 // that agent re-announces and resends; any other sender cannot post as it.
-const TokenFromNotAnnounced = "from_not_announced"
+const TokenFromNotAnnounced = "from_not_announced" // #nosec G101 -- an error token name sent to clients, not a secret
 
 // Answer-once refusals (spec 068 4.2), both 409 on a send frame that carries
 // answers=<msg_id>: another post already answered that message, or the

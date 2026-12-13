@@ -28,7 +28,7 @@ import (
 
 // Error tokens of native-auth-v1 §4.
 const (
-	ErrTokInvalidCredentials = "invalid_credentials"
+	ErrTokInvalidCredentials = "invalid_credentials" // #nosec G101 -- an error token name sent to clients, not a secret
 	ErrTokEmailUnverified    = "email_unverified"
 	ErrTokVerifyInvalid      = "verification_token_invalid"
 	ErrTokVerifyExpired      = "verification_token_expired"

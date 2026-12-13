@@ -111,7 +111,7 @@ func jsonTruthy(raw json.RawMessage) bool {
 // xAI has none here: its endpoints are cnf (FR-012).
 const (
 	linkedinAuthURL     = "https://www.linkedin.com/oauth/v2/authorization"
-	linkedinTokenURL    = "https://www.linkedin.com/oauth/v2/accessToken"
+	linkedinTokenURL    = "https://www.linkedin.com/oauth/v2/accessToken" // #nosec G101 -- a public endpoint URL, not a secret
 	linkedinUserinfoURL = "https://api.linkedin.com/v2/userinfo"
 )
 

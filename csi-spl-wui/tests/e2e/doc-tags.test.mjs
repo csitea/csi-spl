@@ -10,8 +10,13 @@
 //   chip     the chip opens the search panel on tag:q4-plan
 //   remove   x on q4-plan leaves billing and ops, and tag:q4-plan finds it no more
 //   refusal  a word the slug rule refuses shows the bad-tag line, adds nothing
+//   landing  a cold deep link to a heading of the tagged document ends with
+//            the heading under the header (|gap| <= 2 px, the SPL-7071 rule)
+//            and the tags slot one fixed row tall (R7 of SPL-7830: the lazy
+//            bar mounting after the landing left the heading 39.6 px low)
 // Control: on master the doc page has no [data-test=doc-tags] (the add check
 // FAILs) and tag: never reaches the docs section (the search check FAILs).
+// Landing control: the bar outside its fixed slot (0929fb177) FAILs the gap.
 //
 //   BASE_URL=<generated mock bundle> node tests/e2e/doc-tags.test.mjs
 import { createRequire } from 'node:module'
@@ -133,6 +138,37 @@ async function run(browser, tag, viewport) {
   check(`${tag} remove: tag:q4-plan finds it no more`, !gone.includes(key), gone)
   const still = await searchDocs(p, 'tag:billing', (k) => k.includes(key))
   check(`${tag} remove: tag:billing still finds it`, still.includes(key), still)
+
+  /* the landing: sections enough to scroll, then a cold deep link to one far down */
+  await openDoc(p, made.id)
+  await p.waitForFunction(() => typeof window.__wsDocTreeCall === 'function', { timeout: NAV })
+  let rev = (await hub(p, 'GET', '/' + made.id)).rev
+  let far = ''
+  for (let i = 1; i <= 12; i++) {
+    const r = await hub(p, 'POST', `/${made.id}/items`, { rev, anchor: root, where: 'child', ord: i, title: `E2E part ${i}`, body: `Paragraph ${i}. `.repeat(40) })
+    rev = r.rev
+    if (i === 10) far = r.item
+  }
+  /* another page first: a goto that changes only the hash would not load the doc again */
+  await p.goto(server.base + '/workspace/docs', { waitUntil: 'networkidle2', timeout: NAV })
+  await p.goto(`${server.base}/workspace/docs?doc=${made.id}&view=doc#ws-doc-${far}`, { waitUntil: 'networkidle2', timeout: NAV })
+  await until(() => chips(p), (c) => c.length === 2)
+  await sleep(2500)
+  const land = await p.evaluate((item) => {
+    const h = document.getElementById('ws-doc-' + item)
+    const tools = document.querySelector('[data-test=ws-doc-bar]')
+    const bar = tools?.closest('.feed-header') ?? tools
+    const slot = document.querySelector('[data-test=ws-docs-tags-slot]')
+    return {
+      gap: h && bar ? Math.round((h.getBoundingClientRect().top - bar.getBoundingClientRect().bottom) * 10) / 10 : null,
+      scroll: document.querySelector('.wsdocs-page .feed-body')?.scrollTop ?? -1,
+      rem2: parseFloat(getComputedStyle(document.documentElement).fontSize) * 2,
+      slot: slot ? Math.round(slot.getBoundingClientRect().height * 10) / 10 : null,
+      bar: slot?.querySelector('[data-test=doc-tags]') ? Math.round(slot.querySelector('[data-test=doc-tags]').getBoundingClientRect().height * 10) / 10 : null,
+    }
+  }, far)
+  check(`${tag} landing: the tags slot is one fixed row, the bar fills it`, land.slot !== null && Math.abs(land.slot - land.rem2) <= 0.5 && land.bar === land.slot, land)
+  check(`${tag} landing: a deep-linked heading sits under the header`, land.gap !== null && Math.abs(land.gap) <= 2 && land.scroll > 500, land)
 
   check(`${tag} no page error`, errors.length === 0, errors)
   if (process.env.SHOT_DIR) await p.screenshot({ path: `${process.env.SHOT_DIR}/doc-tags-${tag}.png` })

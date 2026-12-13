@@ -64,7 +64,7 @@ func objectTagLinkTx(ctx context.Context, tx pgx.Tx, w ObjectTagWrite, tagID str
 	var linked bool
 	var n int
 	err := tx.QueryRow(ctx, `SELECT coalesce(bool_or(tag_id = $3::uuid), false), count(*) FROM topic_tag_links
-		WHERE tenant_id = $1 AND task_id = $2::uuid`, w.Tenant, w.ID, tagID).Scan(&linked, &n)
+		WHERE tenant_id = $1 AND task_id = $2::uuid AND kind = $4`, w.Tenant, w.ID, tagID, w.Kind).Scan(&linked, &n)
 	switch {
 	case err != nil:
 		return false, err

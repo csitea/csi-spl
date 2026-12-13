@@ -770,7 +770,12 @@ named by the owner).
   no doc or entry id is, so the topic counts (2.4) and lists are unchanged.
   Each topic read and cap count also names `kind = 'topic'` (R7 of SPL-7830:
   cheap safety should an id ever be shared); the doc and entry reads name
-  theirs (`TestTopicReadsNameKindTopic`).
+  theirs (`TestTopicReadsNameKindTopic`). The topic writes do too: a merge
+  (2.2) caps, copies (each row keeping its kind), locks and deletes only the
+  source's and target's topic links, and a topic tag remove, a topic delete
+  and a channel move's topic delete take only kind `topic`; the doc and
+  entry cap counts their own kind (`TestTopicMergeNamesKindTopic`). The
+  prune check stays kindless: a tag any object still links stays.
 - A document's tags: `store.ObjectTagStore` (`AddObjectTag`,
   `RemoveObjectTag`, `ObjectTagLinks`; Memory and Postgres), the topic
   writes' lock order (2.3) and cap of 10. Postgres checks the document in

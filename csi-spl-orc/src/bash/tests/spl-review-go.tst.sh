@@ -320,7 +320,8 @@
 #        logged, the next tick checks again, past REVIEW_GO_VERIFY_WAIT -> the
 #        hold as before; REVIEW_GO_REMOTE_VERIFY=0 -> rc 6 at once; rc 13:
 #        RED CONTROL a PASS whose read: names an open W1, W 1 or w1 -> held;
-#        W1-W3 closed, W1-W4 folded, w1 closed -> GO
+#        (also W  1, W<TAB>1, W<NBSP>1, W1 isn't closed, W1 open, W2 closed);
+#        W1-W3 closed, W1-W4 folded, w1 closed, W1 W2 N1 resolved -> GO
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -2469,6 +2470,28 @@ r13 "W1 fixed. W2 a race" 'W1 fixed. W2 a race in x.sh' 13
 r13 "RED CONTROL a space between W and the digits" 'W 1 csi-spl-orc/x.sh:12 drops the lock; 5 PASS' 13
 r13 "RED CONTROL the lower-case form" 'w1 csi-spl-orc/x.sh:12 drops the lock; 5 PASS' 13
 r13 "w1 and W 2 closed" 'w1 closed; W 2 fixed; 5 PASS' 0
+r13 "RED CONTROL two spaces between W and the digits" 'W  1 csi-spl-orc/x.sh:12 drops the lock; 5 PASS' 13
+# a tab in the line: _spl_review_go_scan drops any review line holding a tab
+# (since SPL-4101), so it never reaches a GO, before and after R06: rc 1
+reset; f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS | sed "s#| read: 1 PASS 0 failures |#| read: W\t1 x.sh:12 drops the lock; 5 PASS |#")" $M)
+run50 REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 1 )) && [[ $(gos) == 0 ]] && grep -q "holds no review line" "$T/out" &&
+  pass "53. rc 13: a tab between W and the digits: the scan drops the line, no GO (rc 1)" || fail "53. tab line rc=$rc gos=$(gos) out=$(cat "$T/out")"
+# the reader itself, called directly: every whitespace run between W and the
+# digits reads W1 (RED on 670ffbe41b: two spaces, tab, no-break space)
+ow() { bash -c 'source "$0" && _spl_review_go_open_w "$1"' "$FUNC" "review: g-111@boxa grok PASS abc ran: x | read: $1 | log: y"; }
+for v in 'W  1 x' $'W\t1 x' $'W\xc2\xa01 x' $'w \t 1 x'; do
+  got=$(ow "$v"); rc=$?
+  (( rc == 0 )) && [[ "$got" == W1 ]] && pass "53. rc 13 reader: $(printf %q "$v") reads an open W1" || fail "53. reader $(printf %q "$v") rc=$rc got=$got"
+done
+r13 "RED CONTROL a no-break space between W and the digits" $'W 1 csi-spl-orc/x.sh:12 drops the lock; 5 PASS' 13
+r13 "RED CONTROL a negated close: isn't closed" "W1 isn't closed; 5 PASS" 13
+r13 "RED CONTROL a negated close: cannot be closed" 'W1 cannot be closed; 5 PASS' 13
+r13 "RED CONTROL a comma splits clauses: W1 open, W2 closed" 'W1 open, W2 closed; 5 PASS' 13
+r13 "RED CONTROL the close word follows another ref: W1 open, W2 and N1 closed" 'W1 open, W2 and N1 closed; 5 PASS' 13
+r13 "W1, W2 and N1-N4 verified fixed" 'W1, W2 and N1-N4 verified fixed; 5 PASS' 0
+r13 "W1 W2 N1 resolved" 'W1 W2 N1 resolved; 5 PASS' 0
+r13 "W1 at a file:line fixed" 'W1 csi-spl-orc/x.sh:43 fixed; 5 PASS' 0
 r13 "a code-span W1 stays held" '`W1` csi-spl-orc/x.sh:12 drops the lock; 5 PASS' 13
 r13 "W1-W3 closed" '0 W, 0 N; W1-W3 and N1-N3 closed on the delta; 9 PASS' 0
 r13 "W1 and W2 closed in one clause" 'W1 closed (a) and W2 closed (b); unit 18/18' 0

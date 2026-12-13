@@ -5611,5 +5611,9 @@
       "forbidden": "You do not have permission to read this document.",
       "load_failed": "Could not load the prompt document. Try again."
     }
+  },
+  "doc_tags": {
+    "label": "Document tags",
+    "limit_reached": "A document has at most 10 tags"
   }
 }

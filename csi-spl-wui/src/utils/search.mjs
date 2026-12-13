@@ -52,8 +52,8 @@ function issueOperators() {
   ]
 }
 
-/** tag: (grammar 1.11, spec 196 section 8): one workspace tag on any kind,
-    topics, discussions and issues. Its values are the workspace's tags,
+/** tag: (grammar 1.12, spec 196 sections 8 and 9): one workspace tag on any
+    kind: topics, discussions, issues, Qto documents and calendar entries. Its values are the workspace's tags,
     which the caller passes to completeOperators (the tag store). */
 const TAG_OPERATOR = { op: 'tag:', example: 'tag:billing' }
 

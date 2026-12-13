@@ -6,6 +6,7 @@
    A write is kept in the tab's sessionStorage (SPL-1873: a re-order survives
    a reload, as on the hub); a new tab starts from the seed again.
    The `-` prefix keeps Nuxt from registering this file as a component. */
+import { normalizeTopicTag } from '~/utils/topic-tags'
 import { readDataUrl } from '~/utils/file-preview'
 import { authorOutline, outlineOf, siblingNumbers } from './-doc-outline'
 import { DOC_MEDIA_DENY, DOC_MEDIA_MAX, DOC_MEDIA_TYPES, docMediaExt } from './-doc-media'
@@ -13,7 +14,7 @@ import { DOC_MEDIA_DENY, DOC_MEDIA_MAX, DOC_MEDIA_TYPES, docMediaExt } from './-
 export type MockReply = { status: number, body: unknown }
 
 type Item = { id: string, parent: string, ord: number, title: string, body: string, attrs: Record<string, unknown>, rev: number }
-type Doc = { id: string, title: string, description: string, rev: number, root: string, items: Map<string, Item>, updated: string }
+type Doc = { id: string, title: string, description: string, rev: number, root: string, items: Map<string, Item>, updated: string, tags?: string[] }
 type Wire = { id: string, parent: string, ord: number, outline: string, depth: number, title: string, body: string, attrs: Record<string, unknown>, rev: number }
 type Body = Record<string, unknown>
 
@@ -604,6 +605,7 @@ function route(method: string, path: string, body: Body): MockReply {
   }
   const d = docs.get(docId || '')
   if (!d) return GONE()
+  if (sub === 'tags') return docTags(d, method, decodeURIComponent(id), body)
   if (method === 'GET') return reads(d, sub, url.searchParams)
   if (!sub && method === 'PATCH') return rename(d, body)
   if (!sub && method === 'DELETE') return removeDoc(d, Number(url.searchParams.get('rev') || 0))
@@ -618,9 +620,35 @@ function route(method: string, path: string, body: Body): MockReply {
     each section whose heading and body hold every free word of q (case-
     insensitive), the root's heading being the document's title; operators
     are left to the hub. The hub's row shape, last edited first. */
+/** the tag routes' mock twin (spec 196 section 9, hub/wsdoc_tags.go): the slug rule, at most 10, sorted */
+function docTags(d: Doc, method: string, slug: string, body: Body): MockReply {
+  const tags = d.tags ?? []
+  const answer = (key: string, s: string) => ({ status: 200, body: { doc: d.id, tags: [...(d.tags ?? [])], [key]: s, set_by: 'HUM-1', set_at: new Date().toISOString() } })
+  if (method === 'GET') return { status: 200, body: { doc: d.id, tags: [...tags] } }
+  const s = normalizeTopicTag(method === 'POST' ? str(body.tag) : slug)
+  if (!s) return fail(400, 'bad_tag', "a tag is 1..40 letters, digits, '-', '_' or '.'")
+  if (method === 'POST') {
+    if (!tags.includes(s) && tags.length >= 10) return fail(400, 'too_many_tags', 'a document has at most 10 tags')
+    d.tags = [...new Set([...tags, s])].sort()
+    return answer('added', s)
+  }
+  if (method === 'DELETE') {
+    d.tags = tags.filter((x) => x !== s)
+    return answer('removed', s)
+  }
+  return fail(405, 'method_not_allowed', 'GET, POST or DELETE')
+}
+
+/** the tag: terms of q, each as its slug ('' for one the rule refuses: it matches nothing) */
+function tagTerms(q: string): string[] {
+  return (String(q || '').match(/(?:^|\s)tag:(\S+)/gi) || []).map((m) => normalizeTopicTag(m.trim().slice(4)))
+}
+
 export function mockSearchDocs(q: string): Record<string, unknown>[] {
   seed()
   const words = String(q || '').toLowerCase().split(/\s+/).filter((w) => w && !w.includes(':'))
+  const tags = tagTerms(q)
+  if (tags.length) return mockTaggedDocs(tags, words)
   if (!words.length) return []
   const mark = (t: string) => words.flatMap((w) => {
     const i = t.toLowerCase().indexOf(w)
@@ -635,6 +663,19 @@ export function mockSearchDocs(q: string): Record<string, unknown>[] {
       out.push({ doc_id: d.id, item_id: it.id, top, doc_title: { text: d.title, highlights: mark(d.title) },
         title: { text: title, highlights: mark(title) }, snippet: { text: it.body, highlights: mark(it.body) }, updated_at: d.updated })
     }
+  }
+  return out
+}
+
+/** tag: on docs, as the hub's docLeaf: one hit per document carrying every tag (its root), the free words on its title */
+function mockTaggedDocs(tags: string[], words: string[]): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = []
+  for (const d of docs.values()) {
+    if (!tags.every((s) => s && (d.tags ?? []).includes(s))) continue
+    if (!words.every((w) => d.title.toLowerCase().includes(w))) continue
+    const top = d.items.get(d.root)
+    out.push({ doc_id: d.id, item_id: d.root, top: true, doc_title: { text: d.title, highlights: [] },
+      title: { text: d.title, highlights: [] }, snippet: { text: top?.body ?? '', highlights: [] }, updated_at: d.updated })
   }
   return out
 }

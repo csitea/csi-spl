@@ -5611,5 +5611,9 @@
       "forbidden": "Nu aveți permisiunea de a citi acest document.",
       "load_failed": "Documentul de instrucțiune nu a putut fi încărcat. Încearcă din nou."
     }
+  },
+  "doc_tags": {
+    "label": "Etichetele documentului",
+    "limit_reached": "Un document are cel mult 10 etichete"
   }
 }

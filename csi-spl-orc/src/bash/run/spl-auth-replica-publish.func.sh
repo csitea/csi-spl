@@ -1,0 +1,109 @@
+#!/bin/bash
+#------------------------------------------------------------------------------
+# @description The Auth Replicator's source side (SPL-7854, spec 058 "Auth
+# @description Replicator"; owner HUM-10 t1 4c62d073 msg dcd766ae: "each time I
+# @description update the Claude Code on the TAK box, it should also update the
+# @description value for that endpoint"): on the box the hub trusts as the
+# @description workspace's source, publish the agent user's Claude login to the
+# @description hub whenever it changed (a refresher renewal or the owner's own
+# @description /login) or the set of trusted replicas changed. Run by the cron
+# @description row auth-replica-pub every 5 min (role home). A tick:
+# @description   1. reads the login here (agent-login-cred.sh stat + acct);
+# @description      none, or no account label = nothing published;
+# @description   2. asks the hub which replicas to seal to (`spool auth-replica
+# @description      recipients`, as the fleet desk) at most every
+# @description      AUTH_REPLICA_RECHECK_S (600 s) while the login is unchanged;
+# @description      a box the hub does not trust as the source exits 0;
+# @description   3. the same login sha AND the same recipients the stored copy
+# @description      is sealed to = up to date; else the probe (`claude -p`)
+# @description      must answer ok, then the cnf login files
+# @description      (env.box.agent_cred_sync.claude.main) are copied into a
+# @description      0700 tmpfs directory and `spool auth-replica publish` seals
+# @description      them with age to the replicas' desk keys: the hub never
+# @description      sees the login in the clear. The directory is removed on
+# @description      every path.
+# @description Prints sha prefixes, the account label, box ids and times only.
+# @description Dry run unless DRY_RUN=0.
+# @param DRY_RUN (optional) - 1 (default) or 0
+# @param AUTH_REPLICA_RECHECK_S (optional) - s between hub reads while the login is unchanged, default 600
+# @param AUTH_REPLICA_HUB_CMD (optional, tests) - stands in for the hub: gets `auth-replica recipients|publish ...`
+# @param AUTH_REPLICA_CRED_CMD (optional, tests) - the login helper, default agent-login-cred.sh
+# @param AUTH_REPLICA_STATE_DIR (optional) - default <var app dir>/auth-replica
+# @param AUTH_REPLICA_TMP (optional, tests) - the parent of the 0700 directory, default /dev/shm
+# @example ./run -a do_spl_auth_replica_publish
+# @example DRY_RUN=0 ./run -a do_spl_auth_replica_publish
+#------------------------------------------------------------------------------
+do_spl_auth_replica_publish() {
+  local dry="${DRY_RUN:-1}" st stat sha exp label prev now rc rcp want have
+  [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
+  st="$(spl_auth_replica_state_dir)"; mkdir -p "$st" 2>/dev/null || { _arp_say "FATAL cannot create $st"; return 1; }
+  stat="$(_arp_cred stat 2>/dev/null)"; label="$(_arp_cred acct 2>/dev/null)"
+  read -r sha exp _ <<<"$stat"
+  [[ "$sha" =~ ^[0-9a-f]{12}$ && "$exp" =~ ^[1-9][0-9]*$ && "$label" =~ ^acct-[0-9a-f]{8}$ ]] ||
+    { _arp_say "nothing to publish: no Claude login with an account and an expiry here (${stat:-none}, ${label:-none})"; return 0; }
+  now="$(date +%s)"; prev="$(cat "$st/publish.last" 2>/dev/null)"
+  if [[ "$prev" == "$sha "* ]] && (( now - ${prev##* } < ${AUTH_REPLICA_RECHECK_S:-600} )); then
+    _arp_say "up to date ($label $sha, checked $(( (now - ${prev##* }) / 60 )) min ago)"; return 0
+  fi
+  rcp="$(spl_auth_replica_spool recipients --kind claude 2>&1)"; rc=$?
+  if ((rc != 0)); then
+    [[ "$rcp" =~ refused:\ (untrusted|revoked|not_source) ]] && { _arp_say "nothing to do: the hub answers ${BASH_REMATCH[1]} (this box is not the source)"; return 0; }
+    _arp_say "FAILED the hub read: $(tail -n 1 <<<"$rcp")"; return 1
+  fi
+  rcp="$(grep -m 1 '^{' <<<"$rcp")"
+  want="$(jq -r '[.recipients[].recipient] | sort | join(",")' <<<"$rcp" 2>/dev/null)"
+  have="$(jq -r '(.sealed_to // []) | sort | join(",")' <<<"$rcp" 2>/dev/null)"
+  [[ -n "$want" ]] || { _arp_say "nothing to publish: no trusted replica holds a desk key yet"; _arp_keep "$st" "$sha" "$now" "$dry"; return 0; }
+  if [[ "$prev" == "$sha "* && "$want" == "$have" ]]; then
+    _arp_say "up to date ($label $sha, sealed to $(jq -r '[.recipients[].box] | join(",")' <<<"$rcp"))"; _arp_keep "$st" "$sha" "$now" "$dry"; return 0
+  fi
+  [[ "$dry" == 1 ]] && { _arp_say "PLAN publish $label $sha (expires $(date -u -d "@$((exp / 1000))" +%FT%TZ)) to $(jq -r '[.recipients[].box] | join(",")' <<<"$rcp") (DRY_RUN)"; return 0; }
+  _arp_publish "$sha" "$exp" "$label" && _arp_keep "$st" "$sha" "$now" 0
+}
+
+_arp_say() { echo "auth-replica-publish: $*"; }
+
+# _arp_cred <op> [file]: one agent-login-cred.sh op on this box's agent login.
+_arp_cred() {
+  local helper="${AUTH_REPLICA_CRED_CMD:-$PROJ_PATH/src/bash/scripts/agent-login-cred.sh}"
+  env LOGIN_KIND=claude bash "$helper" "$@"
+}
+
+# _arp_keep <state dir> <sha> <now> <dry>: the last published / checked login.
+_arp_keep() { [[ "$4" == 0 ]] && printf '%s %s\n' "$2" "$3" >"$1/publish.last"; return 0; }
+
+# _arp_publish <sha> <expiresAt ms> <label>: probe, copy into a 0700 dir, publish.
+_arp_publish() {
+  local d pv out rc f acct files
+  umask 077 # every file of the login lands 0600 in the 0700 directory
+  pv="$(_arp_cred probe 2>/dev/null | sed -n 1p)"
+  [[ "${pv%% *}" == ok ]] || { _arp_say "REFUSED the login here does not probe ok (${pv%% *}): nothing published"; return 1; }
+  mapfile -t files < <(spl_auth_replica_files files)
+  acct="$(spl_auth_replica_files account)"
+  [[ ${#files[@]} -ge 1 && -n "$acct" ]] || { _arp_say "FATAL no cnf env.box.agent_cred_sync.claude.main files and account"; return 1; }
+  d="$(spl_auth_replica_tmpdir)" || { _arp_say "FATAL no private temp directory"; return 1; }
+  for f in "${files[@]}"; do
+    mkdir -p "$d/$(dirname "$f")" && _arp_cred fget "$f" >"$d/$f" 2>/dev/null && [[ -s "$d/$f" ]] ||
+      { rm -rf -- "$d"; _arp_say "FAILED reading $f of the login: nothing published"; return 1; }
+  done
+  _arp_cred facctget "$acct" >"$d/$acct" 2>/dev/null && [[ -s "$d/$acct" ]] || { rm -rf -- "$d"; _arp_say "FAILED reading the account: nothing published"; return 1; }
+  [[ "$(sha256sum "$d/${files[0]}" | cut -c1-12)" == "$1" ]] ||
+    { rm -rf -- "$d"; _arp_say "the login changed while it was read: the next tick publishes it"; return 1; }
+  out="$(spl_auth_replica_spool publish --kind claude --dir "$d" --account "$3" --expires-at "$2" 2>&1)"; rc=$?
+  rm -rf -- "$d"
+  ((rc == 0)) || { _arp_say "FAILED the publish: $(tail -n 1 <<<"$out")"; return 1; }
+  _arp_say "published $3 $1 to $(grep -m 1 '^{' <<<"$out" | jq -r '"\(.sealed_to | join(",")) at \(.published_at)"' 2>/dev/null)"
+}
+
+# spl_auth_replica_files files|account: the cnf claude main login's files
+# (one per line) or its account file (env.box.agent_cred_sync.claude.main).
+spl_auth_replica_files() {
+  local cnf="${AUTH_REPLICA_CNF:-}"
+  if [[ -z "$cnf" && "$(basename "${PROJ_PATH:-}")" =~ ^([a-z]+-[a-z]+)-orc$ ]]; then
+    cnf="$APP_PATH/${BASH_REMATCH[1]}-cnf/${BASH_REMATCH[1]}/all.env.yaml"
+  fi
+  case "$1" in
+    files) yq -r '.env.box.agent_cred_sync.claude.main.files // [] | .[]' "$cnf" 2>/dev/null ;;
+    account) yq -r '.env.box.agent_cred_sync.claude.main.account // ""' "$cnf" 2>/dev/null ;;
+  esac
+}

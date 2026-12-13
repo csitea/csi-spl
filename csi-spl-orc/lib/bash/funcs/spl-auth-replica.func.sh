@@ -1,0 +1,46 @@
+#!/bin/bash
+# spl-auth-replica.func.sh - the Auth Replicator's shared helpers (SPL-7854,
+# spec 058 "Auth Replicator"): do_spl_auth_replica_publish (the source box)
+# and do_spl_auth_replicator (a trusted replica) both talk to the hub as this
+# box's fleet desk (box.env SPOOL_FLEET_ENV / SPOOL_FLEET_TENANT, the desk id
+# spl_desk_box_default), signed by its key, with `spool auth-replica ...`.
+#
+# spl_auth_replica_spool <args...>: one `spool auth-replica <args>` as the
+#   desk; its stdout is the JSON answer, a refusal goes to stderr, exit != 0.
+#   AUTH_REPLICA_HUB_CMD (tests) stands in for the hub: it gets the args.
+spl_auth_replica_spool() {
+  if [[ -n "${AUTH_REPLICA_HUB_CMD:-}" ]]; then "$AUTH_REPLICA_HUB_CMD" auth-replica "$@"; return; fi
+  local env tenant box d
+  env="${AUTH_REPLICA_ENV:-$(spl_box_key SPOOL_FLEET_ENV)}"; tenant="$(spl_box_key SPOOL_FLEET_TENANT)"
+  box="$(spl_desk_box_default)"
+  [[ "$env" =~ ^(dev|prd)$ && -n "$tenant" ]] ||
+    { echo "auth-replica: box.env names no SPOOL_FLEET_ENV (dev|prd) and SPOOL_FLEET_TENANT" >&2; return 2; }
+  ENV="$env" TENANT_ID="$tenant" do_spl_desk_cnf >/dev/null 2>&1 && spl_host_spool >/dev/null ||
+    { echo "auth-replica: no hub URL or spool binary for $env" >&2; return 2; }
+  d="$(ENV="$env" spl_desk_dir "$tenant" "$box" "$env" 2>/dev/null)"
+  [[ -n "$d" && -d "$d/keys" ]] || { echo "auth-replica: no desk $tenant/$box in $env here" >&2; return 2; }
+  timeout -k 1 "${AUTH_REPLICA_TIMEOUT:-60}" env SPOOL_ROOT="$d/spool" SPOOL_KEYS_DIR="$d/keys" SPOOL_BOX_ID="$box" \
+    SPOOL_HUB_URL="$SPL_HUB_URL" SPOOL_TENANT="$tenant" "$SPL_SPOOL" auth-replica "$@" </dev/null
+}
+
+# spl_auth_replica_tmpdir: a fresh 0700 directory for one sign-in, on tmpfs
+# when the box has /dev/shm (the sign-in never touches a disk there); the
+# caller removes it. AUTH_REPLICA_TMP (tests) is the parent.
+spl_auth_replica_tmpdir() {
+  local p="${AUTH_REPLICA_TMP:-}"
+  [[ -n "$p" ]] || { [[ -d /dev/shm && -w /dev/shm ]] && p=/dev/shm || p="${TMPDIR:-/tmp}"; }
+  (umask 077 && mktemp -d "$p/spl-auth-replica.XXXXXXXX")
+}
+
+# spl_auth_replica_state_dir: where the two actions keep their last run.
+spl_auth_replica_state_dir() { printf '%s' "${AUTH_REPLICA_STATE_DIR:-${SPL_VAR_APP_DIR:-${SPL_STATE_DIR:-/tmp}}/auth-replica}"; }
+
+# spl_auth_replica_cnf <key> <default>: cnf env.box.auth_replicator.<key>.
+spl_auth_replica_cnf() {
+  local cnf="${AUTH_REPLICA_CNF:-}" v
+  if [[ -z "$cnf" && "$(basename "${PROJ_PATH:-}")" =~ ^([a-z]+-[a-z]+)-orc$ ]]; then
+    cnf="$APP_PATH/${BASH_REMATCH[1]}-cnf/${BASH_REMATCH[1]}/all.env.yaml"
+  fi
+  v="$(yq -r ".env.box.auth_replicator.$1 // \"\"" "$cnf" 2>/dev/null)"
+  printf '%s' "${v:-$2}"
+}

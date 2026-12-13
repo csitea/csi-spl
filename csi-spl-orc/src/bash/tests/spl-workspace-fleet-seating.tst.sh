@@ -7,9 +7,10 @@
 #          the -K header file); only gcloud and the cnf are stubbed.
 #   1. the dry run (the default) GETs the workspace, prints the PATCH and
 #      sends no write
-#   2. bad input (WS, FLEET_SEATING, FORCE, DRY_RUN) and csitea without
-#      FORCE=1 are refused before any request
-#   3. csitea with FORCE=1 passes the guard (dry run)
+#   2. bad input (WS, FLEET_SEATING, FLEET_SEATING_FORCE, DRY_RUN) and csitea without
+#      FLEET_SEATING_FORCE=1 are refused before any request; a generic FORCE=1
+#      alone opens nothing (it is ignored)
+#   3. csitea with FLEET_SEATING_FORCE=1 passes the guard (dry run)
 #   4. an unknown workspace (404) is refused, dry run and DRY_RUN=0 alike,
 #      and no PATCH is sent
 #   5. DRY_RUN=0 PATCHes {"fleet_seating":<bool>} with the bearer token and
@@ -68,7 +69,7 @@ HUB="http://127.0.0.1:$(cat "$T/port")"
 
 run() {
   : >"$T/reqs"
-  env -u WS -u FLEET_SEATING -u FORCE -u DRY_RUN PROJ_PATH="$PROJ_ROOT" ENV=prd HUB="$HUB" STATE="$T" "$@" bash -c '
+  env -u WS -u FLEET_SEATING -u FORCE -u FLEET_SEATING_FORCE -u DRY_RUN PROJ_PATH="$PROJ_ROOT" ENV=prd HUB="$HUB" STATE="$T" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
     do_require_bin() { :; }
@@ -90,8 +91,9 @@ run WS=demo FLEET_SEATING=true; rc=$?
 
 # --- 2. refusals before any request ---------------------------------------------
 for bad in "WS=Demo_X FLEET_SEATING=true" "WS= FLEET_SEATING=true" "WS=demo FLEET_SEATING=yes" \
-  "WS=demo FLEET_SEATING=true FORCE=2" "WS=demo FLEET_SEATING=true DRY_RUN=2" \
-  "WS=csitea FLEET_SEATING=true DRY_RUN=0" "WS=csitea FLEET_SEATING=false"; do
+  "WS=demo FLEET_SEATING=true FLEET_SEATING_FORCE=2" "WS=demo FLEET_SEATING=true DRY_RUN=2" \
+  "WS=csitea FLEET_SEATING=true DRY_RUN=0" "WS=csitea FLEET_SEATING=false" \
+  "WS=csitea FLEET_SEATING=true FORCE=1" "WS=csitea FLEET_SEATING=true FORCE=1 DRY_RUN=0"; do
   # shellcheck disable=SC2086 # word-split on purpose: one case is several VAR=value words
   run $bad; rc=$?
   [[ $rc -ne 0 && ! -s "$T/reqs" ]] && pass "2. $bad refused before any request" || fail "2. $bad: rc=$rc $(cat "$T/reqs" "$T/o")"
@@ -99,10 +101,10 @@ done
 run WS=csitea FLEET_SEATING=true; grep -q 'csitea is the operator workspace' "$T/o" \
   && pass "2. the csitea refusal says why" || fail "2. csitea text: $(cat "$T/o")"
 
-# --- 3. csitea with FORCE=1 ---------------------------------------------------------
-run WS=csitea FLEET_SEATING=true FORCE=1; rc=$?
+# --- 3. csitea with FLEET_SEATING_FORCE=1 ---------------------------------------
+run WS=csitea FLEET_SEATING=true FLEET_SEATING_FORCE=1; rc=$?
 [[ $rc -eq 0 ]] && grep -q '^GET /v1/operator/workspaces/csitea ' "$T/reqs" && no_patch && grep -q 'DRY_RUN would PATCH' "$T/o" \
-  && pass "3. FORCE=1 lets csitea through the guard" || fail "3. force: rc=$rc $(cat "$T/reqs" "$T/o")"
+  && pass "3. FLEET_SEATING_FORCE=1 lets csitea through the guard" || fail "3. force: rc=$rc $(cat "$T/reqs" "$T/o")"
 
 # --- 4. unknown workspace ---------------------------------------------------------
 for d in 1 0; do

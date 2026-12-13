@@ -127,8 +127,7 @@ do_spl_desk_up() {
   spl_desk_mute "$d" "$agent" "$poke"
   spl_desk_purge_pokes "$d" "$agent" "$poke"
   spl_desk_sidecar "$d" "$box" "$tenant" "$hub" "$notify" "$boxpoke" "$seat_new" || return 1
-  local pid="$SPL_DESK_PID"
-  local announced=0
+  local pid="$SPL_DESK_PID" announced=0
   spl_desk_wait_roster "$d" "$box" "$agent" "$wait" && announced=1
   local notice_pane
   notice_pane="$(spl_desk_show_pane "$d" "$agent" "$notify")"

@@ -10,28 +10,28 @@
 # @description account). The switch applies to EVERY listed fleet desk box,
 # @description not to one box. Both runs first read the workspace (GET
 # @description /v1/operator/workspaces/{id}): an unknown one is refused. The
-# @description operator workspace csitea is refused unless FORCE=1.
+# @description operator workspace csitea is refused unless FLEET_SEATING_FORCE=1.
 # @description DRY_RUN=1 (default): read the workspace, print the PATCH, send
 # @description no write. DRY_RUN=0: send it and read the stored value back
 # @description from the hub's answer; a value other than the one asked fails.
 # @param ENV (required) - dev or prd
 # @param WS (required) - the workspace slug, ^[a-z0-9][a-z0-9-]{0,31}$
 # @param FLEET_SEATING (required) - true or false
-# @param FORCE (optional) - 1 lets the run switch csitea; default 0
+# @param FLEET_SEATING_FORCE (optional) - 1 lets the run switch csitea; default 0 (scoped: a generic FORCE left in the shell is ignored)
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ENV=prd WS=demo FLEET_SEATING=true ./run -a do_spl_workspace_fleet_seating
 # @example ENV=prd WS=demo FLEET_SEATING=true DRY_RUN=0 ./run -a do_spl_workspace_fleet_seating
 #------------------------------------------------------------------------------
 do_spl_workspace_fleet_seating() {
   do_require_bin jq curl gcloud yq || return 1
-  local ws="${WS:-}" want="${FLEET_SEATING:-}" force="${FORCE:-0}" dry=1
+  local ws="${WS:-}" want="${FLEET_SEATING:-}" force="${FLEET_SEATING_FORCE:-0}" dry=1
   [[ "$ws" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] \
     || { do_log "FATAL WS must be a workspace slug ^[a-z0-9][a-z0-9-]{0,31}\$, got: '$ws'"; return 1; }
   [[ "$want" == true || "$want" == false ]] \
     || { do_log "FATAL FLEET_SEATING must be true or false, got: '$want'"; return 1; }
-  [[ "$force" == 0 || "$force" == 1 ]] || { do_log "FATAL FORCE must be 0 or 1, got: '$force'"; return 1; }
+  [[ "$force" == 0 || "$force" == 1 ]] || { do_log "FATAL FLEET_SEATING_FORCE must be 0 or 1, got: '$force'"; return 1; }
   if [[ "$ws" == csitea && "$force" == 0 ]]; then
-    do_log "FATAL csitea is the operator workspace: this run does not switch it without FORCE=1 (the owner's go). Nothing sent."
+    do_log "FATAL csitea is the operator workspace: this run does not switch it without FLEET_SEATING_FORCE=1 (the owner's go). Nothing sent."
     return 1
   fi
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi

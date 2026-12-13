@@ -444,20 +444,29 @@ _spl_push_master_fetch() {
 # never gates; a tree without csi-spl-iac/run, which the hook lets through);
 # 1 = the gate failed, nothing is pushed. The ref it gates (spec 206 F1 R02,
 # SPL-7831), as the hook's _pp_gate reads it from its ref lines: review/<x>
-# -> PRE_PUSH_REF=review (only the cheap parts, no gate slot), master ->
-# PRE_PUSH_REF=master and tier auto, else other and tier fast;
-# SPL_PREPUSH_TIER set by hand wins.
+# -> PRE_PUSH_REF=review (only the cheap parts, no gate slot), master or
+# main (bare or refs/heads/, exact lowercase) -> PRE_PUSH_REF=master, tier
+# auto and the land priority, else other and tier fast. SPL_PREPUSH_TIER set
+# by hand wins, except that a land on master is never gated LOWER than auto:
+# there only full raises it, any other value is ignored and logged (R7 g-525
+# W1, SPL-7831).
 _spl_push_master_pregate_run() {
   local dir="${SPL_PREPUSH_LOG_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/csi-spl}"
   [[ "$1" != wip/* && -x "$PUSH_WT/csi-spl-iac/run" ]] || { : >"$2"; return 0; }
-  local ref=other tier="${SPL_PREPUSH_TIER:-fast}"
-  case "${1#refs/heads/}" in master|main) ref=master tier="${SPL_PREPUSH_TIER:-auto}" ;; review/?*) ref=review ;; esac
+  local ref=other tier="${SPL_PREPUSH_TIER:-fast}" prio=""
+  case "${1#refs/heads/}" in
+    master|main) ref=master tier=auto prio=land
+      case "${SPL_PREPUSH_TIER:-auto}" in
+        auto) ;; full) tier=full ;;
+        *) echo "$(date -u +%TZ) SPL_PREPUSH_TIER=$SPL_PREPUSH_TIER ignored on a land on master: never lower than auto (SPL-7831)" ;;
+      esac ;;
+    review/?*) ref=review ;;
+  esac
   echo "$(date -u +%TZ) pre-push gate on $(git rev-parse --short HEAD) before the push (SPL-7697)"
   mkdir -p "$dir" 2>/dev/null
   # The land turn (SPL-7731): this gate's slot tickets go ahead of every other
   # pre-gate on the box; the mark counts only with a live worker token.
-  local tok rc=0 prio=""
-  [[ "$1" == master ]] && prio=land
+  local tok rc=0
   tok="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
   printf '%s\n' "$tok" >"$PUSH_STATE/push.token"
   ( cd "$PUSH_WT/csi-spl-iac" && SPL_GATE_SLOT_PRIO="$prio" SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_OBJECT_DIRECTORY \

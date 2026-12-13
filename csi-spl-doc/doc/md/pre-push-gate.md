@@ -586,11 +586,17 @@ the hook's run finds the worker's tree pass:
 
 | the push | `PRE_PUSH_REF` | `PRE_PUSH_TIER` |
 |---|---|---|
-| any ref is `master` (or `main`) | `master` | `auto` |
+| any ref is `master` or `main` (bare or `refs/heads/`, exact lowercase: `MASTER` is `other`) | `master` | `auto` |
 | every gated ref is `review/*` (`wip/*`, `refs/rdb-claims/*` and `refs/land-slot/*` are never gated and do not count) | `review` | `fast` |
 | anything else (a lane branch, `review/*` beside another ref) | `other` | `fast` |
 
-`SPL_PREPUSH_TIER` set by hand still wins over both defaults. So a
+`SPL_PREPUSH_TIER` set by hand still wins on a `review` or `other` push. On
+a `master` push it may only raise the tier: `full` gives `full`, and any
+other value (`fast`, a typo) is ignored with a log line, so the land gate is
+never lower than `auto` and a store, auth or rdb change always lands at
+`full` (R7 g-525, SPL-7831). The worker's master run also carries the land
+priority (`SPL_GATE_SLOT_PRIO=land`) for `master`, `main` and their
+`refs/heads/` forms. So a
 `PUSH_BRANCH=review/<x>` push runs only the cheap parts and takes no gate
 slot; the heavy parts run once, when the change lands on master. The lane
 is `AGENT_ID` as before: the worker unsets it for the hook (SPL-1583), so a

@@ -178,19 +178,27 @@ fi
 # rdb, store or auth change); every gated ref review/* -> PRE_PUSH_REF=review
 # (only the cheap parts, no gate slot; wip/*, rdb-claims and land-slot refs
 # are never gated, so they do not count); else other and tier fast, as
-# before. SPL_PREPUSH_TIER set by hand wins. The push worker's own run
+# before. SPL_PREPUSH_TIER set by hand wins, except that a master ref is never
+# gated LOWER than auto: there only full raises it, any other value is
+# ignored and logged (R7 g-525 W2, SPL-7831). The push worker's own run
 # (_spl_push_master_pregate_run) passes the same, so this run finds its pass.
 _pp_gate() {  # <PRE_PUSH_ONLY> <PRE_PUSH_SKIP_PASSED>
   local ref="" tier="${SPL_PREPUSH_TIER:-fast}" r rv=0 ro=0
   while read -r _ _ r _; do
     case "${r:-}" in
-      refs/heads/master|refs/heads/main) ref=master ;;
+      refs/heads/master|refs/heads/main|master|main) ref=master ;;
       refs/heads/review/?*) rv=1 ;;
       ""|refs/heads/wip/?*|refs/rdb-claims/*|refs/land-slot/*) ;;
       *) ro=1 ;;
     esac
   done <<<"$_pp_refs"
-  if [ "$ref" = master ]; then tier="${SPL_PREPUSH_TIER:-auto}"; elif [ "$rv$ro" = 10 ]; then ref=review; else ref=other; fi
+  if [ "$ref" = master ]; then
+    tier=auto
+    case "${SPL_PREPUSH_TIER:-auto}" in
+      auto) ;; full) tier=full ;;
+      *) echo "pre-push: SPL_PREPUSH_TIER=$SPL_PREPUSH_TIER ignored on a master ref: never lower than auto (SPL-7831)" >&2 ;;
+    esac
+  elif [ "$rv$ro" = 10 ]; then ref=review; else ref=other; fi
   ( cd "$top/csi-spl-iac" && env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_OBJECT_DIRECTORY \
       -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_QUARANTINE_PATH -u GIT_COMMON_DIR -u GIT_PREFIX \
       PRE_PUSH_ONLY="$1" PRE_PUSH_MODE="${SPL_PREPUSH_MODE:-fast}" PRE_PUSH_TIER="$tier" PRE_PUSH_REF="$ref" \

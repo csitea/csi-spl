@@ -17,6 +17,12 @@
 #   6. review/* + wip/*             -> review (a wip ref is never gated)
 #   7. SPL_PREPUSH_TIER=full        -> tier=full on master and on review/*
 #   8. SPL_PREPUSH_OVERRIDE=1 on review/* -> the cheap parts, still ref=review
+#   9. SPL_PREPUSH_TIER=fast (or bogus) on master -> tier=auto, one log line:
+#      a hand tier may raise a land, never lower it (R7 g-525 W2; RED on
+#      525fc7a97b: tier=fast reached the gate)
+#  10. bare master/main are master; MASTER, Master, refs/heads/MASTER other
+#  11. the REAL gate (its PLAN mode): SPL_PREPUSH_TIER=fast + a hub store
+#      change pushed to master -> tier=full (RED on 525fc7a97b: fast)
 set -uo pipefail
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_COMMON_DIR GIT_PREFIX 2>/dev/null || true
 for _v in $(compgen -v); do case "$_v" in SPL_PREPUSH_*|PRE_PUSH_*) unset "$_v" ;; esac; done
@@ -93,6 +99,58 @@ eq "7. SPL_PREPUSH_TIER=full on review/* -> tier=full, still ref=review" "ref=re
 # 8
 hook review/c-999-r02 SPL_PREPUSH_OVERRIDE=1; eq "8. override on review/* -> exit 0" 0 "$?"
 eq "8. override on review/* -> the cheap parts, ref=review" "ref=review tier=fast only=override" "$(seen)"
+
+# 9
+hook master SPL_PREPUSH_TIER=fast
+eq "9. SPL_PREPUSH_TIER=fast on master -> tier=auto" "ref=master tier=auto only=" "$(seen)"
+hook main SPL_PREPUSH_TIER=bogus
+eq "9. SPL_PREPUSH_TIER=bogus on main -> tier=auto" "ref=master tier=auto only=" "$(seen)"
+n=$((n + 1)); SEEN="$ROOT/seen$n"
+err="$( cd "$REPO" && printf 'refs/heads/x %s refs/heads/master %s\n' "$SHA" "$ZERO" \
+  | env SPL_PREPUSH_TIER=fast SEEN="$SEEN" SPL_PREPUSH_LOG_DIR="$ROOT/log$n" bash "$HOOK" origin file://x 2>&1 >/dev/null )"
+case "$err" in *"SPL_PREPUSH_TIER=fast ignored on a master ref"*) pass "9. the ignored fast is logged" ;; *) fail "9. the ignored fast is not logged" "$err" ;; esac
+
+# 10 -- raw ref names, as a hand-fed line may carry them
+raw() {  # <remote ref> [env...]
+  local r="$1"; shift; n=$((n + 1)); SEEN="$ROOT/seen$n"
+  ( cd "$REPO" && printf 'refs/heads/x %s %s %s\n' "$SHA" "$r" "$ZERO" | env "$@" SEEN="$SEEN" SPL_PREPUSH_LOG_DIR="$ROOT/log$n" bash "$HOOK" origin file://x >/dev/null 2>&1 )
+}
+for r in master main; do raw "$r"; eq "10. bare $r -> ref=master tier=auto" "ref=master tier=auto only=" "$(seen)"; done
+for r in MASTER Master refs/heads/MASTER; do raw "$r"; eq "10. $r -> ref=other tier=fast" "ref=other tier=fast only=" "$(seen)"; done
+
+# 11 -- the real gate's plan: a stub ./run that sources check-pre-push.func.sh
+# and prints its PLAN line; the hook's env reaches it unchanged
+TOP="$(git -C "$HERE" rev-parse --show-toplevel)"
+REPO2="$ROOT/repo2"; mkdir -p "$REPO2/csi-spl-iac" "$REPO2/doc"
+cat >"$REPO2/csi-spl-iac/run" <<'EOF'
+#!/usr/bin/env bash
+do_log() { echo "$*"; }
+do_check_dist_hygiene() { return 0; }
+export APP_PATH="@REPO2@"
+. "@TOP@/csi-spl-iac/src/bash/run/check-pre-push.func.sh"
+t="$(PRE_PUSH_PLAN=1 PRE_PUSH_TREE="@REPO2@" PRE_PUSH_BASE=base PRE_PUSH_EXTRA_PATH='' do_check_pre_push 2>&1 \
+  | sed -n 's/^PRE_PUSH_PLAN mode=[a-z]* \(tier=[a-z]*\) .*/\1/p')"
+echo "ref=${PRE_PUSH_REF:-} $t" >>"$SEEN"
+EOF
+sed -i "s|@REPO2@|$REPO2|g; s|@TOP@|$TOP|g" "$REPO2/csi-spl-iac/run"
+chmod +x "$REPO2/csi-spl-iac/run"
+echo seed >"$REPO2/doc/seed.md"
+git -C "$REPO2" init -q; git -C "$REPO2" add -A; git -C "$REPO2" commit -qm seed; git -C "$REPO2" branch base
+store() {  # <path> [env...] -> SEEN of a master push of one change at <path>
+  local f="$1"; shift
+  git -C "$REPO2" checkout -q -B "lane$n" base
+  mkdir -p "$REPO2/$(dirname "$f")"; echo "x$n" >"$REPO2/$f"; git -C "$REPO2" add -A; git -C "$REPO2" commit -qm "c$n"
+  n=$((n + 1)); SEEN="$ROOT/seen$n"
+  ( cd "$REPO2" && printf 'refs/heads/x %s refs/heads/master %s\n' "$(git rev-parse HEAD)" "$ZERO" \
+    | env "$@" SEEN="$SEEN" XDG_CACHE_HOME="$ROOT/xdg" SPL_PREPUSH_LOG_DIR="$ROOT/log$n" bash "$HOOK" origin file://x >/dev/null 2>&1 )
+}
+ST="csi-spl-api/src/go/spool-hub-api/internal/store/x.go"
+store "$ST" SPL_PREPUSH_TIER=fast
+eq "11. real gate: SPL_PREPUSH_TIER=fast + a store change on master -> tier=full" "ref=master tier=full" "$(seen)"
+store "$ST"
+eq "11. (control) no hand tier + a store change on master -> tier=full" "ref=master tier=full" "$(seen)"
+store "csi-spl-orc/x.sh" SPL_PREPUSH_TIER=fast
+eq "11. (control) SPL_PREPUSH_TIER=fast + an orc-only change on master -> tier=fast" "ref=master tier=fast" "$(seen)"
 
 echo "test-pre-push-review-ref: $fails failure(s)"
 [ "$fails" -eq 0 ]

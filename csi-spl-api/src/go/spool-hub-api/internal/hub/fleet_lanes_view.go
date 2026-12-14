@@ -100,6 +100,10 @@ type fleetLaneViewJSON struct {
 	// or feature) and the release that carries it (state feature)
 	LandedSHA string `json:"landed_sha,omitempty"`
 	Release   string `json:"release,omitempty"`
+	// spec 153 3.8 (SPL-8006): a queued row's brief slug, the lane id it
+	// has before it has an agent; the operator route only (a box's name for
+	// its work, as the agent box: never on the workspace route, C40)
+	Brief string `json:"brief,omitempty"`
 	// what lanesInstancePrio reads, never sent: the lane's topic, its own
 	// key and the workspace whose issues that key numbers (its lane row's)
 	prioTopic, prioKey, prioHome string
@@ -206,6 +210,7 @@ func (s *Server) fleetLanesView(ctx context.Context, tenant, fleet, reader strin
 	out.Lanes = append(out.Lanes, others...) // 3.17: every workspace's own lanes
 	for _, q := range queued {               // the queue's order, after the lanes
 		v := q.row
+		v.Brief, v.Scope = q.brief, cmp.Or(v.Scope, q.brief) // SPL-8006: no summary, the slug names the work
 		topic, mine := titles[q.topic]
 		if mine {
 			v.TopicTitle, v.TopicChannel = topic.Title, topic.Channel

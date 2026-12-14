@@ -24,19 +24,24 @@ import (
 //
 // An ask's topic is its topic when a full uuid, else the 8 hex of a
 // dispatch-<topic8> topic resolved as a lane put resolves it (laneTopic):
-// the operator's topic first, else the one topic of another workspace.
-// Anything else (gc-sat, dispatch-status-sweep) names no topic.
+// the operator's topic first, else the one topic of another workspace,
+// else (SPL-8006) the ask's discussion, the owner topic it works for: on
+// prd 2026-12-14 34 of 44 queued asks named no hub topic (a dispatch-<word>
+// or another task), 29 of them with their discussion. Neither (gc-sat with
+// no discussion) names no topic.
 
 const laneStateQueued = "queued"
 
 // askDispatchRe is an ask topic that names its hub topic by 8 hex.
 var askDispatchRe = regexp.MustCompile(`^dispatch-([0-9a-f]{8})$`)
 
-// queuedLane is one queued ask: its resolved topic, its own issue key and
-// its row before links.
+// queuedLane is one queued ask: its resolved topic, its own issue key, its
+// brief's slug (the placement after "<vendor>:", "" for none) and its row
+// before links.
 type queuedLane struct {
 	topic    string
 	issueKey string
+	brief    string
 	row      fleetLaneViewJSON
 }
 
@@ -66,7 +71,11 @@ func (s *Server) queuedLanes(ctx context.Context, op, fleet string) ([]queuedLan
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, queuedLane{topic: topic, issueKey: a.IssueKey, row: queuedRow(a, topic, now)})
+		if topic == "" && uuidRe.MatchString(a.Discussion) {
+			topic = a.Discussion // SPL-8006: a dispatch-<word> ask links its discussion
+		}
+		_, brief, _ := strings.Cut(a.Placement, ":")
+		out = append(out, queuedLane{topic: topic, issueKey: a.IssueKey, brief: brief, row: queuedRow(a, topic, now)})
 	}
 	return out, nil
 }

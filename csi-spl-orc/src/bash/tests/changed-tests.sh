@@ -50,6 +50,8 @@
 # hygiene part runs the drift check itself).
 # A test that reaches the changed file only through another file is NOT
 # selected: CI and the default mode still run the whole suite.
+# ORC_TEST_FN_SCOPE=1 (the pre-push fast tier) narrows a changed shared lib
+# to the tests of its changed functions: FUNCTION SCOPE below (SPL-7959).
 # ORC_TEST_FILES (repo paths, space or newline separated) replaces the git
 # change set, e.g. to see what a past commit would have run.
 # THE OUTSIDE MAP (ext, SPL-6198): an orc test that reads a path outside
@@ -136,6 +138,66 @@ keys() {
   return 0
 }
 
+# FUNCTION SCOPE (ORC_TEST_FN_SCOPE=1, the pre-push fast tier only; SPL-7959):
+# a shared lib such as spl-dispatch-lease.func.sh is named by every test that
+# sources it (52 tests, 883 s for a one-function fix). With the switch, a
+# changed shell source file whose change sits inside its functions selects
+# only the tests that name a changed function or a caller of one in the same
+# file (a caller of a caller too). It keeps the whole selection (basename,
+# stem, every function) when the file is new or deleted, a line outside any
+# function changed (comments and blank lines aside), only comments changed,
+# a changed function has a name too short to key, or the scoped keys select
+# no test. CI and run-all-tests.sh --changed without the switch are unchanged.
+# fnblocks: "<name>\t<body>" per top-level function (newlines as \x01), then
+# "\t<top-level code>" (no comment or blank lines); "?\t" when a body never
+# closes (a parse it cannot trust).
+fnblocks() {
+  awk '
+    function emit() { body[name] = body[name] "\001" buf; name = "" }
+    name == "" && match($0, /^(function[ \t]+)?[A-Za-z_][A-Za-z0-9_:.-]*[ \t]*\(\)/) {
+      n = substr($0, 1, RLENGTH); sub(/^function[ \t]+/, "", n); sub(/[ \t]*\(\)$/, "", n)
+      name = n; buf = $0; order[++k] = n
+      if ($0 ~ /[{(]/ && $0 ~ /[})][ \t;]*(#.*)?$/) emit()
+      next
+    }
+    name != "" { buf = buf "\001" $0; if ($0 ~ /^[})]/) emit(); next }
+    $0 !~ /^[ \t]*(#|$)/ { top = top "\001" $0 }
+    END {
+      if (name != "") { print "?\t"; exit }
+      for (i = 1; i <= k; i++) if (!(order[i] in seen)) { seen[order[i]] = 1; print order[i] "\t" body[order[i]] }
+      print "\t" top
+    }'
+}
+# scoped_keys <repo path>: the changed functions and their callers in this
+# file, one per line; prints nothing (keep the whole selection) when the
+# change cannot be scoped to functions.
+scoped_keys() {
+  local f="$1" now old fn grown=1
+  [[ "${ORC_TEST_FN_SCOPE:-}" == 1 && "$f" == *.sh && -f "$top/$f" ]] || return 0
+  case "$(basename "$f")" in *.tst.sh|test-*.sh|*.proof.sh) return 0 ;; esac
+  old=$(git -C "$top" show "$base:$f" 2>/dev/null | fnblocks) && [[ -n "$old" ]] || return 0
+  now=$(fnblocks <"$top/$f")
+  [[ "$old" != '?'$'\t'* && "$now" != '?'$'\t'* ]] || return 0
+  [[ "$(grep -m1 '^'$'\t' <<<"$old")" == "$(grep -m1 '^'$'\t' <<<"$now")" ]] || return 0
+  declare -A ch=()
+  while IFS= read -r fn; do [[ -n "$fn" ]] && ch[$fn]=1; done < <(
+    comm -3 <(grep -v '^'$'\t' <<<"$old" | sort) <(grep -v '^'$'\t' <<<"$now" | sort) | sed 's/^\t//' | cut -f1 | sort -u)
+  (( ${#ch[@]} )) || return 0
+  for fn in "${!ch[@]}"; do
+    (( ${#fn} >= 5 )) && [[ "$fn" == *[_-]* && "$dispatcher_fns" != *" $fn "* ]] || return 0
+  done
+  while (( grown )); do
+    grown=0
+    while IFS=$'\t' read -r fn body; do
+      [[ -n "$fn" && -z "${ch[$fn]:-}" ]] || continue
+      for c in "${!ch[@]}"; do
+        grep -qwF -- "$c" <<<"${body//$'\001'/$'\n'}" && { ch[$fn]=1; grown=1; break; }
+      done
+    done <<<"$(grep -v '^'$'\t' <<<"$now")"
+  done
+  printf '%s\n' "${!ch[@]}" | sort
+}
+
 declare -A why=()
 add() { [[ -n "${why[$1]:-}" ]] || why[$1]="$2"; }
 kf=$(mktemp); trap 'rm -f "$kf"' EXIT
@@ -147,9 +209,17 @@ while IFS= read -r f; do
     if [[ -f "$dir/$t" ]]; then add "$t" "changed itself"; else printf 'ignore\t%s\t%s\n' "$f" "deleted test"; fi
     continue
   fi
-  keys "$f" | sort -u >"$kf"
-  hits=""
-  [[ -s "$kf" ]] && hits=$(cd "$dir" && grep -lwF -f "$kf" -- *.tst.sh 2>/dev/null)
+  hits="" reason="names $f"
+  scoped_keys "$f" >"$kf"
+  if [[ -s "$kf" ]]; then
+    hits=$(cd "$dir" && grep -lwF -f "$kf" -- *.tst.sh 2>/dev/null)
+    reason="calls $(paste -sd, "$kf"), changed in $f"
+  fi
+  if [[ -z "$hits" ]]; then
+    reason="names $f"
+    keys "$f" | sort -u >"$kf"
+    [[ -s "$kf" ]] && hits=$(cd "$dir" && grep -lwF -f "$kf" -- *.tst.sh 2>/dev/null)
+  fi
   for r in "${ext[@]}"; do
     read -r -a w <<<"$r"
     for p in "${w[@]:1}"; do
@@ -157,7 +227,7 @@ while IFS= read -r f; do
     done
   done
   if [[ -n "$hits" ]]; then
-    while IFS= read -r t; do add "$t" "names $f"; done <<<"$hits"
+    while IFS= read -r t; do add "$t" "$reason"; done <<<"$hits"
   elif [[ "$f" == *.md ]]; then
     printf 'ignore\t%s\t%s\n' "$f" "doc"
   elif [[ "$f" == "$feat"*/tests/* && "${f#"$feat"*/}" == tests/* ]]; then

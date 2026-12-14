@@ -892,6 +892,12 @@ _pp_part_iac() {
 # back to every file (~10 min): the fast tier says so, leaves the whole suite to
 # CI and still runs the always-run list (_pp_orc_always). Before SPL-5607 a
 # `full` plan ran no orc test at all: 22% of orc pushes (n=150, SPL-5587 T2).
+# The fast tier sets ORC_TEST_FN_SCOPE=1 (SPL-7959): a change inside the
+# functions of a shared lib selects only the tests that name a changed
+# function or its caller in that file, not every test that sources the lib
+# (spl-dispatch-lease.func.sh: 52 tests, 883 s, for one function); the map's
+# header says when it keeps the whole selection. Each picked test's reason
+# is in the run-all-tests.sh "changed-only: run" line.
 # FULL tier: every file, as CI runs it. Both then run bash-cleancode.
 # The agent's SPOOL_* env is dropped (CI has none; an inherited SPOOL_BOX_TAG
 # reddens orch-rotate). On the base-ref tree nothing has changed, so it is
@@ -935,7 +941,7 @@ _pp_part_orc() {  # <tree>
     envv+=(ORC_TEST_BASE="$base" ORC_TEST_FILES="$files" ORC_TEST_ALWAYS=) args=(--changed)
   elif [[ "${_PP_TIER:-fast}" != full ]]; then
     [[ "$1" != "$_PP_TOP" ]] && { files="$(_pp_changed "$_PP_TOP" "$base")" || files=""; }
-    envv+=(ORC_TEST_BASE="$base") args=(--changed)
+    envv+=(ORC_TEST_BASE="$base" ORC_TEST_FN_SCOPE=1) args=(--changed)
     [[ -n "$files" ]] && envv+=(ORC_TEST_FILES="$files")
     plan="$(cd "$1" && "${envv[@]}" bash "$t/changed-tests.sh")"
     if grep -q '^full' <<<"$plan"; then

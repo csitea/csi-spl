@@ -155,6 +155,23 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   no orc test: 33 of 150 orc commits (22%), and whole-tree guards such as
   `run-eager-files.tst.sh` reached trunk red
   ([ci-failures-50](ci-failures-50-2026-11-15.md) T2).
+  **A shared lib keys by its changed functions** (SPL-7959, owner HUM-10
+  t1 2d80425b: "we should not be running tests which are CLEARLY not
+  related to the hot area"). The fast tier passes `ORC_TEST_FN_SCOPE=1`:
+  a changed shell file whose change sits inside its functions selects only
+  the tests that name a changed function or a caller of one in the same
+  file, not every test that sources it; the run line says so
+  (`changed-only: run <test> (calls <fn>, changed in <file>)`). It keeps
+  the whole selection when the file is new or deleted, a line outside any
+  function changed (comments and blank lines aside), only comments
+  changed, a changed function's name is too short to key, or the scoped
+  keys select no test. CI and the full tier are unchanged. Measured on the
+  three libs of the slowest named runs of 2026-12-13/14 (tests, CI weight
+  seconds of `orc-shard-weights.txt`): `spl-dispatch-lease.func.sh` 57 /
+  2503 s -> 24 / 1003 s, `spool-env.inc.sh` 40 / 1480 s -> 5 / 322 s,
+  `spl-spawn-place.func.sh` 25 / 830 s -> 10 / 432 s. A test that reaches
+  the function only through a caller in another file is no longer
+  selected by the lib's name; CI still runs it.
 - **The orc map in CI** (SPL-6385, `ci-volume-2026-11-24.md` section 3
   A3): on a wf 10 push, classify runs
   `csi-spl-orc/src/bash/scripts/ci-orc-test-plan.sh` on the orc part's base

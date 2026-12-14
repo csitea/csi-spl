@@ -7,7 +7,10 @@
 # seat (listed in peer/seats) is judged by its held set only.
 # Not a job (spec 2: a message that needs an agent): a kind=note (FYI), and
 # a message the agent's own id sent itself (the asks journal's re-raise: the
-# asks it names are their own inbox files). prog=unknown: no heartbeat and no
+# asks it names are their own inbox files), nor a relay envelope (SPL-7941:
+# a spawn-request or spawn-reply, marked "relay" by spl_wd_inbox from its
+# first body line; the box's spawn-remote --serve reads it, not the agent).
+# prog=unknown: no heartbeat and no
 # readable transcript progress, so "no progress" is unproven: ring only.
 # A tool call that still runs (wd_s1_tool_held: under WD_S1_TOOL_CAP, the
 # heartbeat's pid the live harness PID) holds the hit: it prints "S1 HELD tool=<t>
@@ -56,11 +59,12 @@ s1_plan() {
 # The inbox jobs that arrived after epoch $1 (0: all), one line each. A kind
 # in SPOOL_NOTE_KINDS (exported by spool-env.inc.sh, spec 033 K.3) is a note;
 # unset, only note is.
+# A line marked "relay" (5th field) is a relay envelope, never a job.
 s1_jobs() {
   wd_has inbox || return 0
   awk -v p="${1:-0}" -v me="$WD_ID" -v box="${WD_BOX:-}" -v nk="${SPOOL_NOTE_KINDS:-note}" '
     BEGIN { n = split(nk, a, "|"); for (i = 1; i <= n; i++) note[a[i]] = 1 }
-    $1 + 0 > p + 0 && !($3 in note) && $4 != me && !(box != "" && $4 == me "@" box)' "$WD_CTX/inbox"
+    $1 + 0 > p + 0 && !($3 in note) && $4 != me && !(box != "" && $4 == me "@" box) && $5 != "relay"' "$WD_CTX/inbox"
 }
 # An idle wait with no job in the inbox: the IDLE line and exit, or nothing.
 # $1 is the open plan line.

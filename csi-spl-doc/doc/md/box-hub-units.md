@@ -13,7 +13,11 @@ comes back 10 s after a crash, with no limit on the tries.
 Both run as the agents' OS user (`SPOOL_AGENT_USER` in `box.env`) and read
 that user's `~/.spool/env`. The scripts are root-owned copies of
 `csi-spl-orc/src/bash/features/box-hub-units/`, so a checkout that moves or
-breaks does not stop a box from connecting at boot.
+breaks does not stop a box from connecting at boot. The ring at a window
+(`SPOOL_NOTIFY_CMD`) does run from the checkout: while that is broken,
+messages still arrive in the inbox, but no window is rung. It is not copied on
+purpose: it needs four library files beside it and shares its queue files with
+the sender in the checkout, so a frozen copy would drift from the sender.
 
 ## Install and check
 

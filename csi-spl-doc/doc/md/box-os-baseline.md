@@ -121,8 +121,8 @@ it and refuses the remount until then).
 | `coredump.conf` | pc, satellite, only where `systemd-coredump` is installed | H3: `Storage=none` | `/etc/systemd/coredump.conf.d/60-spl-nocore.conf` |
 | `apt-auto-upgrades.conf` | pc, satellite, remote | H2: unattended upgrades on | `/etc/apt/apt.conf.d/20auto-upgrades` |
 | `apt-unattended-origins.conf` | pc, satellite | H2: Debian point updates + security, the satellite box's origins | `/etc/apt/apt.conf.d/52spl-unattended-upgrades` |
-| `apt-unattended-security-only.conf` | remote | SPL-7885: Debian-Security only, a blacklist of boot, disk unlock, kernel, driver, network and login packages, no automatic reboot. The held packages are upgraded by hand with somebody at the box | `/etc/apt/apt.conf.d/52spl-unattended-upgrades` |
-| `systemd-watchdog.conf` | remote | SPL-7885: `RuntimeWatchdogSec=120`, the board resets a machine that hangs. Only where the disk unlocks with nobody there | `/etc/systemd/system.conf.d/60-spl-watchdog.conf` |
+| `apt-unattended-security-only.conf` | remote | SPL-7885: Debian-Security only, a blacklist of boot, disk unlock, kernel, driver, network and login packages (every package that rebuilds the initramfs is on it), no automatic reboot. The held packages are upgraded by hand with somebody at the box | `/etc/apt/apt.conf.d/52spl-unattended-upgrades` |
+| `systemd-watchdog.conf` | remote | SPL-7885: `RuntimeWatchdogSec=120`, the board resets a machine that hangs; `RebootWatchdogSec=10min` for a shutdown that hangs. Only where the disk unlocks with nobody there. Off: `RuntimeWatchdogSec=off`, then `systemctl daemon-reexec`. No watchdog on the board: systemd logs it and goes on | `/etc/systemd/system.conf.d/60-spl-watchdog.conf` |
 | `logrotate-pre-push.conf` | pc | H10: rotate the desk user's `pre-push.log` | `/etc/logrotate.d/spl-pre-push` |
 | `file-modes.tsv` | pc | H10: the gate-slot dir `2770`, group `spool-agents` | modes only, no file |
 | `group-spool-agents.tsv` | pc, satellite | H4: the box user, the agent user and `polkitd` in `spool-agents` | memberships in `/etc/group` (`usermod -aG`) |

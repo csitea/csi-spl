@@ -278,7 +278,7 @@ newroot 11
 SEC=/etc/apt/apt.conf.d/52spl-unattended-upgrades WDC=/etc/systemd/system.conf.d/60-spl-watchdog.conf
 out="$(BOX_CLASS=remote STUB_PKGS=unattended-upgrades DRY_RUN=0 BOX_OS_FILES=apt-auto-upgrades.conf,apt-unattended-security-only.conf,systemd-watchdog.conf,sysctl-vm.conf do_box_os_apply 2>&1)"; rc=$?
 expect "11 the remote files apply: rc 0" '[[ $rc == 0 && -f "$R$SEC" && -f "$R$WDC" && -f "$R/etc/apt/apt.conf.d/20auto-upgrades" && -f "$R/etc/sysctl.d/60-swappiness.conf" ]]'
-expect "11 the watchdog is on" 'grep -qx "RuntimeWatchdogSec=120" "$R$WDC"'
+expect "11 the watchdog is on" 'grep -qx "RuntimeWatchdogSec=120" "$R$WDC" && grep -qx "RebootWatchdogSec=10min" "$R$WDC"'
 out="$(BOX_CLASS=remote STUB_PKGS=unattended-upgrades DRY_RUN=0 BOX_OS_FILES=apt-unattended-origins.conf do_box_os_apply 2>&1)"; rc=$?
 expect "11 CONTROL the point-update origins are refused on a remote box" '[[ $rc == 3 && "$out" == *"not remote"* ]]'
 out="$(STUB_PKGS=unattended-upgrades DRY_RUN=0 BOX_OS_FILES=apt-unattended-security-only.conf,systemd-watchdog.conf do_box_os_apply 2>&1)"; rc=$?
@@ -291,11 +291,17 @@ if command -v apt-config >/dev/null; then
   orig="$(grep '^Unattended-Upgrade::Origins-Pattern:: ' <<<"$dump")"
   expect "11 only Debian-Security origins" '[[ -n "$orig" && -z "$(grep -v "label=Debian-Security" <<<"$orig")" ]]'
   expect "11 no automatic reboot" 'grep -qx "Unattended-Upgrade::Automatic-Reboot \"false\";" <<<"$dump"'
-  miss=""
-  for p in linux-image-amd64 linux-headers-amd64 linux-base grub-efi-amd64 shim-signed systemd udev initramfs-tools cryptsetup-initramfs \
-    clevis-tpm2 tpm2-tools libtss2-esys-3.0.2-0 lvm2 intel-microcode firmware-iwlwifi nvidia-driver dkms virtualbox-7.0 libc6 libc-bin \
-    dbus dbus-daemon network-manager wpasupplicant openssh-server sudo libpam-modules lightdm docker-ce containerd.io tmux; do held "$p" || miss+=" $p"; done
+  names=(linux-image-amd64 linux-headers-amd64 linux-base grub-efi-amd64 shim-signed systemd libsystemd0 udev libudev1
+    initramfs-tools busybox klibc-utils libklibc kmod libkmod2 plymouth fuse3 e2fsprogs libext2fs2 mdadm btrfs-progs desktop-base
+    cryptsetup-initramfs libcryptsetup12 clevis-tpm2 jose tpm2-tools libtss2-esys-3.0.2-0 lvm2 dmsetup
+    intel-microcode amd64-microcode firmware-iwlwifi nvidia-driver dkms bbswitch-dkms bumblebee virtualbox-7.0
+    libc6 libc-bin dbus dbus-daemon libdbus-1-3 network-manager wpasupplicant openssh-server sudo libpam-modules
+    lightdm gdm3 sddm docker-ce containerd.io tmux)
+  miss="" idle=""
+  for p in "${names[@]}"; do held "$p" || miss+=" $p"; done
+  for p in "${bl[@]}"; do python3 -I -c 'import re,sys; sys.exit(0 if any(re.match(sys.argv[1], n) for n in sys.argv[2:]) else 1)' "$p" "${names[@]}" || idle+=" $p"; done
   expect "11 boot, unlock, kernel, driver, network and login packages are held (not held:$miss)" '[[ -z "$miss" ]]'
+  expect "11 every blacklist entry holds a package named here (names none:$idle)" '[[ ${#bl[@]} -gt 0 && -z "$idle" ]]'
   expect "11 CONTROL openssl, curl, chromium and libssl3 are not held" '! held openssl && ! held curl && ! held chromium && ! held libssl3'
 else echo "skip 11 apt parse: no apt-config on this host"; fi
 

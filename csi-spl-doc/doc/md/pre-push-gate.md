@@ -476,6 +476,24 @@ and 95% of that time (473 of 496 30-second samples) held a part that had
 waited the 3600 s and run without a slot. Test:
 `csi-spl-iac/src/bash/tests/gate-slot.tst.sh`.
 
+A box may have its own slot count (SPL-7913), so a small or crowded box runs
+fewer full gates at once. The place to set it is the box's `box.env`
+(`/var/spool-hub/box.env`): one line, `SPOOL_BOX_GATE_SLOTS=1`. The order,
+first usable value wins:
+
+1. `SPL_GATE_SLOTS` in the environment, for one run (`0` = no cap)
+2. `SPOOL_BOX_GATE_SLOTS` in the box's `box.env`
+3. cnf `env.prepush.gate_slots_by_box.<box>`, for a box id that may be named
+   in this public repo
+4. cnf `env.prepush.gate_slots`, else 2
+
+`sudo` drops the caller's environment, so a value set only there is lost;
+`box.env` is a file, so a run started through sudo reads it too. A value that
+is no whole number (2 and 3: 1 to 99) is refused with a WARN and the next one
+is read. A tree from before this rule reads only 1 and 4, so the cap of a box
+holds once every tree that runs a gate there has it. Test: case 12 of
+`gate-slot.tst.sh`.
+
 A lane that owns a gate ticket or slot (a `q-*` or `slot-*.who` line naming its id, foreground or backgrounded, waiting or running) is never rotated: `do_spl_lane_rotate` logs `DEFER gate` until it ends or is `env.prepush.rotate_defer_max_s` (cnf, 14400) old, and a rotation that goes ahead stops the old session's gate runs and removes their tickets, never another lane's (SPL-7829; test: case 40 of `csi-spl-orc/src/bash/tests/lane-rotate.tst.sh`).
 
 A short part takes no slot (SPL-7705): a slot part whose p50 run time in

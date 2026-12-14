@@ -62,20 +62,92 @@
 # Callers: gate_slot_acquire <label>; ...; gate_slot_release. After the take
 # GATE_SLOT_WAITED holds the seconds spent waiting.
 
-# The slot count: SPL_GATE_SLOTS, else cnf env.prepush.gate_slots, else 2.
+# The slot count, first usable one wins (SPL-7913: two full suites plus other
+# heavy work crowded one box, load5 24.31 on 25 CPUs, and an SPL_GATE_SLOTS set
+# by hand is lost through sudo, so a box's own count is read from a file too):
+#   1. SPL_GATE_SLOTS, for one run; 0 = off
+#   2. SPOOL_BOX_GATE_SLOTS in the box's box.env: the per-box place, a box id is
+#      estate data this public repo may not name (as SPOOL_BOX_CPU_HIGH_PCT)
+#   3. cnf env.prepush.gate_slots_by_box.<box>, <box> = spl_box_name
+#   4. cnf env.prepush.gate_slots, 5. 2
+# A value of 1 to 3 that is no whole number (2 and 3: 1..99) is refused with a
+# WARN on stderr and the next one is read.
 gate_slot_count() {
-  local n="${SPL_GATE_SLOTS:-}" cnf here
-  if [[ -z "$n" ]]; then
-    here="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && cd ../../../.. && pwd)"
-    cnf="${SPL_GATE_SLOT_CNF:-$here/csi-spl-cnf/csi-spl/all.env.yaml}"
-    n="$(awk '
-      /^[^ #]/ { e = ($0 ~ /^env:/); p = 0; next }
-      e && /^  [^ #]/ { p = ($0 ~ /^  prepush:/); next }
-      p && /^    gate_slots:[ ]*[0-9]+[ ]*(#.*)?$/ { print $2; exit }
-    ' "$cnf" 2>/dev/null)"
+  local n="${SPL_GATE_SLOTS:-}" cnf here box
+  if [[ -n "$n" ]]; then
+    [[ "$n" =~ ^[0-9]+$ ]] && { echo "$n"; return 0; }
+    _gs_bad SPL_GATE_SLOTS "$n"
   fi
+  n="$(_gs_box_env_row)"
+  _gs_own_ok "box.env SPOOL_BOX_GATE_SLOTS" "$n" && { echo "$n"; return 0; }
+  here="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && cd ../../../.. && pwd)"
+  cnf="${SPL_GATE_SLOT_CNF:-$here/csi-spl-cnf/csi-spl/all.env.yaml}"
+  box="$(_gs_box "$here")"
+  n="$(_gs_cnf_row "$cnf" "$box")"
+  _gs_own_ok "cnf gate_slots_by_box.$box" "$n" && { echo "$n"; return 0; }
+  n="$(awk '
+    /^[^ #]/ { e = ($0 ~ /^env:/); p = 0; next }
+    e && /^  [^ #]/ { p = ($0 ~ /^  prepush:/); next }
+    p && /^    gate_slots:[ ]*[0-9]+[ ]*(#.*)?$/ { print $2; exit }
+  ' "$cnf" 2>/dev/null)"
   [[ "$n" =~ ^[0-9]+$ ]] || n=2
   echo "$n"
+}
+
+_gs_bad() { echo "gate-slot: WARN $1 is '$2', not a whole number of slots -- ignored" >&2; }
+# <source> <value> -> rc 0 for 1..99; a WARN when it is set and is not
+_gs_own_ok() {
+  [[ "$2" =~ ^[1-9][0-9]?$ ]] && return 0
+  [[ -z "$2" ]] || _gs_bad "$1" "$2"
+  return 1
+}
+
+# SPOOL_BOX_GATE_SLOTS of the box config, the file spl_box_name reads; the live
+# one is never read under SPOOL_TEST=1. The last line of the key wins.
+_gs_box_env_row() {
+  local f="${SPOOL_BOX_ENV:-}" k v n=""
+  if [[ -z "$f" ]]; then
+    [[ "${SPOOL_TEST:-}" == 1 ]] && return 0
+    f="${SPOOL_LIVE_ROOT:-/var/spool-hub}/box.env"
+  fi
+  [[ -e "$f" ]] || return 0
+  [[ -r "$f" ]] || { echo "gate-slot: WARN cannot read $f -- the box's own slot count is not applied" >&2; return 0; }
+  while IFS='=' read -r k v || [[ -n "$k" ]]; do
+    [[ "${k#export }" == SPOOL_BOX_GATE_SLOTS ]] || continue
+    v="${v%$'\r'}"; v="${v#\"}"; v="${v%\"}"; v="${v#\'}"; n="${v%\'}"
+  done <"$f"
+  printf '%s' "$n"
+}
+
+# <app root> -> this box's id, read in a subshell so the caller keeps its own
+# functions; empty when the lib is not on the tree
+_gs_box() { (. "$1/csi-spl-orc/lib/bash/funcs/spl-desk-box.func.sh" && spl_box_name) 2>/dev/null; }
+
+# <cnf> <box> -> the box's value of env.prepush.gate_slots_by_box, block rows
+# or one {a: 1, b: 2} line; empty when the file, the map or the row is missing
+_gs_cnf_row() {
+  [[ -n "$2" && -r "$1" ]] || return 0
+  awk -v box="$2" '
+    function row(s,  k, v) {
+      sub(/(^|[ \t])#.*$/, "", s); gsub(/["\047 \t\r]/, "", s)
+      k = s; sub(/:.*/, "", k); v = s; sub(/^[^:]*:/, "", v)
+      if (k == box && v != "") { print v; exit }
+    }
+    /^[ \t]*(#.*)?$/ { next }
+    /^[^ ]/ { e = ($0 ~ /^env:/); p = 0; m = 0; next }
+    /^  [^ ]/ { p = (e && $0 ~ /^  prepush:/); m = 0; next }
+    !p { next }
+    /^    [^ ]/ {
+      m = ($0 ~ /^    gate_slots_by_box:/)
+      if (m && match($0, /[{][^}]*[}]/)) {
+        c = split(substr($0, RSTART + 1, RLENGTH - 2), kv, ",")
+        for (i = 1; i <= c; i++) row(kv[i])
+        m = 0
+      }
+      next
+    }
+    m { row($0) }
+  ' "$1" 2>/dev/null
 }
 
 _gs_starttime() {  # <pid> -> /proc stat field 22, empty when the pid is gone

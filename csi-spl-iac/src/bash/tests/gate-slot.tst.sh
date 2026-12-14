@@ -26,6 +26,12 @@
 #  11. SPL-7428: SPL_GATE_SLOT_ON_MAX=refuse at the cap returns 3, takes no
 #      slot, exports no marker and drops its ticket; the holder keeps its
 #      slot (CONTROL: case 9, the default, runs without a slot)
+#  12. SPL-7913: the count per box: SPL_GATE_SLOTS, then box.env
+#      SPOOL_BOX_GATE_SLOTS, then cnf gate_slots_by_box.<box>, then the
+#      default; each source alone, the order, and a bad value (a WARN, the next
+#      source wins); a cleared env (as through sudo) still reads box.env; two
+#      gates on a box with 1 never run at once (CONTROL: on a box with no
+#      count of its own both do)
 #   RED CONTROL: GATE_SLOT_LIB=<a copy whose take skips the flock> -> case 1
 #   reads both gates in at once, FAIL. GATE_SLOT_LIB=<the lib before
 #   SPL-7338> -> 7 and 9 FAIL (no queue order; a nested wait after the cap).
@@ -33,6 +39,9 @@
 # test-timeout: 300
 set -uo pipefail
 unset SPL_GATE_SLOT_HELD SPL_GATE_SLOTS GITHUB_ACTIONS SPL_GATE_SLOT_CNF SPL_GATE_SLOT_WAIT_MAX
+# the box's own count and id never reach a case (SPL-7913)
+unset SPOOL_DESK_BOX SPOOL_BOX_TAG SPOOL_TEST
+export SPOOL_BOX_ENV=/dev/null
 # a land's own gate runs this suite with its land mark and live token (SPL-7731)
 unset SPL_GATE_SLOT_PRIO SPL_PUSH_MASTER_TOKEN SPL_PUSH_MASTER_STATE
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -231,5 +240,77 @@ logs refuse 'REFUSED refusee waited' && logs refuse 'slot 1: x-rf' && pass "11: 
   || fail "11: the refusal line: $(cat "$T/refuse.log")"
 wait_event 5 noq && pass "11: the refused waiter's ticket was dropped" || fail "11: tickets left: $(ls "$T/slots")"
 touch "$T/rf.go"; wait_event 20 has rf.out || fail "11: the holder never ended"
+
+# 12. the count per box (SPL-7913)
+printf 'env:\n  other:\n    gate_slots_by_box:\n      boxa: 9\n  prepush:\n    gate_slots: 2\n    # a comment\n    gate_slots_by_box:\n      # why\n      boxa: 3 # crowded\n      boxa-2: 4\n      "boxq": "5"\n      boxz: 0\n      boxbad: lots\n    part_budget_s:\n      boxp: 7\n  box:\n    boxo: 6\n' >"$T/box.yaml"
+printf 'env:\n  prepush:\n    gate_slots: 2\n    gate_slots_by_box: {boxf: 1, boxg: 3} # flow\n' >"$T/flow.yaml"
+printf 'env:\n  prepush:\n    gate_slots: 2\n    gate_slots_by_box: {}\n' >"$T/empty.yaml"
+printf 'SPOOL_BOX_TAG=boxa\nSPOOL_BOX_GATE_SLOTS=1\n' >"$T/box.env"
+printf 'SPOOL_BOX_TAG=boxa\n' >"$T/tag.env"
+bcnt() { cnt SPL_GATE_SLOT_CNF="$T/box.yaml" "$@" 2>"$T/cnt.err"; }
+eq() {  # <want> <got> <what>
+  [[ "$2" == "$1" ]] && pass "12: $3 reads $1" || fail "12: $3 read '$2', want $1"
+}
+warned() { grep -q -- "WARN $1 is " "$T/cnt.err" && pass "12: $1: a WARN names it" || fail "12: $1: no WARN: $(cat "$T/cnt.err")"; }
+# each source alone, then the order
+eq 5 "$(cnt SPL_GATE_SLOT_CNF="$T/empty.yaml" SPL_GATE_SLOTS=5)" "source 1 alone (SPL_GATE_SLOTS)"
+eq 1 "$(cnt SPL_GATE_SLOT_CNF="$T/empty.yaml" SPOOL_BOX_ENV="$T/box.env")" "source 2 alone (box.env)"
+eq 3 "$(bcnt SPOOL_BOX_ENV="$T/tag.env")" "source 3 alone (the cnf row, the tag from box.env)"
+eq 2 "$(bcnt SPOOL_BOX_TAG=boxn)" "no source (a box with no count of its own)"
+eq 5 "$(bcnt SPOOL_BOX_ENV="$T/box.env" SPL_GATE_SLOTS=5)" "SPL_GATE_SLOTS over box.env and the cnf row"
+eq 0 "$(bcnt SPOOL_BOX_ENV="$T/box.env" SPL_GATE_SLOTS=0)" "SPL_GATE_SLOTS=0 (off) over box.env"
+eq 1 "$(bcnt SPOOL_BOX_ENV="$T/box.env")" "box.env over the cnf row"
+eq 1 "$(env -i PATH="$PATH" HOME="$T" SPOOL_LIVE_ROOT="$T" SPL_GATE_SLOT_CNF="$T/box.yaml" bash -c '. "$0"; gate_slot_count' "$LIB")" \
+  "a cleared env (as through sudo), the box's own box.env"
+eq 3 "$(env -i PATH="$PATH" HOME="$T" SPOOL_TEST=1 SPOOL_LIVE_ROOT="$T" SPOOL_BOX_TAG=boxa SPL_GATE_SLOT_CNF="$T/box.yaml" bash -c '. "$0"; gate_slot_count' "$LIB")" \
+  "SPOOL_TEST=1: the live box.env is not read"
+eq 3 "$(bcnt SPOOL_BOX_ENV="$T/none.env" SPOOL_BOX_TAG=boxa)" "a missing box.env"
+[[ ! -s "$T/cnt.err" ]] && pass "12: a missing box.env is no WARN" || fail "12: a missing box.env: $(cat "$T/cnt.err")"
+if (( EUID != 0 )); then  # root reads a mode-000 file
+  cp "$T/box.env" "$T/shut.env"; chmod 000 "$T/shut.env"
+  eq 3 "$(bcnt SPOOL_BOX_ENV="$T/shut.env" SPOOL_BOX_TAG=boxa)" "a box.env this user cannot read"
+  grep -q "WARN cannot read $T/shut.env" "$T/cnt.err" && pass "12: the unreadable box.env is a WARN" || fail "12: no WARN for the unreadable box.env: $(cat "$T/cnt.err")"
+fi
+# the forms of a box.env line
+for f in 'SPOOL_BOX_GATE_SLOTS="1"' "SPOOL_BOX_GATE_SLOTS='1'" 'export SPOOL_BOX_GATE_SLOTS=1' $'SPOOL_BOX_GATE_SLOTS=1\r' $'SPOOL_BOX_GATE_SLOTS=4\nSPOOL_BOX_GATE_SLOTS=1'; do
+  printf '%s' "$f" >"$T/form.env"; eq 1 "$(bcnt SPOOL_BOX_ENV="$T/form.env" SPOOL_BOX_TAG=boxa)" "box.env $(printf '%q' "$f")"
+done
+printf 'XSPOOL_BOX_GATE_SLOTS=1\nSPOOL_BOX_GATE_SLOTS_X=1\n#SPOOL_BOX_GATE_SLOTS=1\n' >"$T/form.env"
+eq 3 "$(bcnt SPOOL_BOX_ENV="$T/form.env" SPOOL_BOX_TAG=boxa)" "a box.env with only look-alike keys"
+# a bad value: a WARN, the next source wins
+eq 1 "$(bcnt SPOOL_BOX_ENV="$T/box.env" SPL_GATE_SLOTS=two)" "a bad SPL_GATE_SLOTS, then box.env"; warned SPL_GATE_SLOTS
+for v in 0 -1 1.5 two 01 100 '1 2'; do
+  printf 'SPOOL_BOX_GATE_SLOTS=%s\n' "$v" >"$T/form.env"
+  eq 3 "$(bcnt SPOOL_BOX_ENV="$T/form.env" SPOOL_BOX_TAG=boxa)" "a box.env value '$v', then the cnf row"; warned 'box.env SPOOL_BOX_GATE_SLOTS'
+done
+eq 2 "$(bcnt SPOOL_BOX_TAG=boxbad)" "a bad cnf row, then the default"; warned 'cnf gate_slots_by_box.boxbad'
+eq 2 "$(bcnt SPOOL_BOX_TAG=boxz)" "a cnf row of 0, then the default"; warned 'cnf gate_slots_by_box.boxz'
+printf 'SPOOL_BOX_GATE_SLOTS=\n' >"$T/form.env"
+eq 3 "$(bcnt SPOOL_BOX_ENV="$T/form.env" SPOOL_BOX_TAG=boxa)" "an empty box.env value"
+[[ ! -s "$T/cnt.err" ]] && pass "12: an empty value is no WARN" || fail "12: an empty value: $(cat "$T/cnt.err")"
+# the cnf map
+eq 4 "$(bcnt SPOOL_BOX_TAG=boxa-2)" "a box whose id starts with another's"
+eq 5 "$(bcnt SPOOL_BOX_TAG=boxq)" "a quoted row"
+eq 2 "$(bcnt SPOOL_BOX_TAG=box)" "a prefix of a row's id"
+eq 2 "$(bcnt SPOOL_BOX_TAG=boxp)" "a key of the next map"
+eq 2 "$(bcnt SPOOL_BOX_TAG=boxo)" "a key of the next section"
+eq 1 "$(cnt SPL_GATE_SLOT_CNF="$T/flow.yaml" SPOOL_BOX_TAG=boxf)" "a one-line map"
+eq 3 "$(cnt SPL_GATE_SLOT_CNF="$T/flow.yaml" SPOOL_BOX_TAG=boxg)" "a one-line map's second row"
+eq 2 "$(cnt SPL_GATE_SLOT_CNF="$T/empty.yaml" SPOOL_BOX_TAG=boxa)" "an empty map"
+
+# two gates on one box, no SPL_GATE_SLOTS: <prefix> [VAR=value]...
+two() {
+  local p="$1"; shift
+  gate "${p}1" "$@"; wait_event 20 has "${p}1.in" || fail "12: gate ${p}1 never started"
+  gate "${p}2" "$@"
+}
+two ba SPOOL_BOX_ENV="$T/box.env" SPL_GATE_SLOT_CNF="$T/empty.yaml" SPL_GATE_SLOT_DIR="$T/slots-a"
+wait_event 20 logs ba2 'all 1 gate slots of this box are busy' && ! has ba2.in &&
+  pass "12: a box with 1: the second gate waits" || fail "12: a box with 1 ran two gates at once: $(cat "$T/ba2.log")"
+touch "$T/ba1.go"; wait_event 20 has ba2.in && has ba1.out && pass "12: it starts once the first is done" || fail "12: gate ba2 never started"
+touch "$T/ba2.go"; wait_event 20 has ba2.out || fail "12: gate ba2 never ended"
+two bn SPOOL_BOX_TAG=boxn SPL_GATE_SLOT_CNF="$T/box.yaml" SPL_GATE_SLOT_DIR="$T/slots-n"
+wait_event 20 has bn2.in && ! has bn1.out && pass "12: control: a box with no count runs two at once" || fail "12: control: gate bn2 waited: $(cat "$T/bn2.log")"
+touch "$T/bn1.go" "$T/bn2.go"; wait_event 20 has bn2.out || fail "12: gate bn2 never ended"
 [[ "$fails" -eq 0 ]] || { echo "gate-slot: $fails failure(s)"; exit 1; }
 echo "gate-slot: all passed"

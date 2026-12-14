@@ -111,7 +111,7 @@
 # @param        (what the hook still runs under SPL_PREPUSH_OVERRIDE=1; PRE_PUSH_LINT=0 cannot drop them)
 # @param PRE_PUSH_PIDFILE (optional) - where the run records its pid for do_stop_pre_push, default ~/.cache/csi-spl/pre-push.<tree-hash>.pid
 # @param PRE_PUSH_EXTRA_PATH (optional) - dirs appended to PATH before the tool check, default /usr/local/bin:/usr/bin:/bin:~/.local/bin
-# @param SPL_GATE_SLOTS (optional) - heavy test runs at once on this box (SPL-7125), default cnf env.prepush.gate_slots (2); 0 = no cap
+# @param SPL_GATE_SLOTS (optional) - heavy test runs at once on this box (SPL-7125), default box.env SPOOL_BOX_GATE_SLOTS, else cnf env.prepush.gate_slots_by_box.<box> (SPL-7913), else cnf env.prepush.gate_slots (2); 0 = no cap
 # @param PRE_PUSH_SLOT_ON_MAX (optional) - refuse (default): a part that waited SPL_GATE_SLOT_WAIT_MAX (3600 s) for its
 # @param        gate slot FAILs as SLOT-BUSY, never runs without one (SPL-7428); run = the old unslotted run
 # @param PRE_PUSH_RUN_BUDGET (optional) - seconds of part time a whole run may spend (queue waits not counted); every

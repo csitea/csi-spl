@@ -276,7 +276,12 @@ per agent); `do_spl_desk_up_tenants` for the per-tenant desks. `do_spl_desk_chec
 2. `./run -a do_check_deploy_lag` reads current for hub and WUI.
 3. `ENV=<env> ./run -a do_spl_probe_wui_host` for the WUI host.
 4. `ENV=<env> ./run -a do_spl_m3_e2e` (prd: the test tenant `e2e` only).
-5. `ENV=<env> ./run -a do_gcp_audit_iam` shows no UNOWNED binding (the after-picture against §3.1).
+5. `ENV=<env> ./run -a do_gcp_audit_iam` shows no UNOWNED binding but the owner's known ones (the after-picture
+   against §3.1). The owner step of a project or service-account grant is read from the step's `.tf` and the env's
+   rendered tfvars, so a new `google_project_iam_member` or `google_service_account_iam_member` needs no edit of the
+   checker; a grant it cannot evaluate is listed under "terraform grants not evaluated". "Google-managed" and "GCS
+   legacy bucket default" rows are Google's own and stay listed. A "member set at plan time" row is owned by its role
+   only: check who the member is.
 
 ### 6.2 Post-mortem
 

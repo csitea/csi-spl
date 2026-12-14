@@ -5,6 +5,10 @@ usage: iam-analyze.py <cnf.json> <before.json> [<after.json>]
 
 <cnf.json> is the env's effective cnf (all + <env> merged, as JSON): every
 service-account id a step owns is read from it, none is written here.
+The project and service-account grants of every terraform step are read from
+its .tf (iam_tf_grants.py) with the env's rendered tfvars: $IAM_TFVARS_DIR,
+csi-spl-cnf/csi-spl/<env>/tf. $IAM_TF_ROOT is the steps' folder, default this
+tree's src/terraform.
 Prints markdown: each binding and the step that owns it (UNOWNED = no step
 owns it: report, never delete), user-held and deleted principals, the grants
 the steps expect but the policy lacks, and the before/after diff when two
@@ -12,8 +16,25 @@ dumps are given.
 """
 
 import json
+import os
 import re
 import sys
+
+sys.dont_write_bytecode = True  # the box user may not own this tree
+import iam_tf_grants  # noqa: E402
+
+# the Admin SDK agent's own role. Any other role on that account stays UNOWNED,
+# the project-wide serviceAccountTokenCreator too: it can act as every service
+# account of the project, and Google's account page names no such default
+# (firebase.google.com/support/guides/service-accounts, read 2026-12-14)
+FIREBASE_AGENT_ROLES = ("roles/firebase.sdkAdminServiceAgent",)
+# what GCS binds on every new bucket, to the project's own basic-role groups
+GCS_DEFAULTS = {
+    "roles/storage.legacyBucketOwner": ("projectEditor", "projectOwner"),
+    "roles/storage.legacyBucketReader": ("projectViewer",),
+    "roles/storage.legacyObjectOwner": ("projectEditor", "projectOwner"),
+    "roles/storage.legacyObjectReader": ("projectViewer",),
+}
 
 
 def flat(doc):
@@ -45,7 +66,19 @@ def sa(i, name):
     return f"serviceAccount:{name}@{i['project']}.iam.gserviceaccount.com"
 
 
-def owner(res, role, m, i):
+def platform_owner(res, role, m, i):
+    """Bindings Google makes itself: labelled, still listed."""
+    p = re.escape(i["project"])
+    agent = rf"serviceAccount:firebase-adminsdk-[a-z0-9]{{5}}@{p}\.iam\.gserviceaccount\.com"
+    if res == "project" and role in FIREBASE_AGENT_ROLES and re.fullmatch(agent, m):
+        return "Google-managed (Firebase Admin SDK service agent)"
+    groups = [f"{g}:{i['project']}" for g in GCS_DEFAULTS.get(role, ())]
+    if res.startswith("bucket:") and m in groups:
+        return "GCS legacy bucket default"
+    return "UNOWNED"
+
+
+def rule_owner(res, role, m, i):
     rules = [
         (
             res == "project" and role == "roles/owner" and m == sa(i, i["project"]),
@@ -118,7 +151,48 @@ def owner(res, role, m, i):
     for ok, name in rules:
         if ok:
             return name
-    return "UNOWNED"
+    return None
+
+
+def owner(res, role, m, i):
+    late = i["tf"]["plan_time"].get((res, role), (None,))
+    return (
+        rule_owner(res, role, m, i)
+        or i["tf"]["grants"].get((res, role, m))
+        or late[0]
+        or platform_owner(res, role, m, i)
+    )
+
+
+def flags(res, role, m, o, i):
+    flag = []
+    if m.startswith("user:"):
+        flag.append("USER-HELD")
+    if m.startswith("deleted:"):
+        flag.append("DELETED-PRINCIPAL")
+    late = i["tf"]["plan_time"].get((res, role))
+    if late and o == late[0]:
+        flag.append(f"member set at plan time (TF_VAR_{late[1]}): check who")
+    if o == "UNOWNED":
+        flag.append("no tf step owns it: report, do not delete")
+    return "; ".join(flag)
+
+
+def tf_grants(project):
+    tfvars = os.environ.get("IAM_TFVARS_DIR")
+    if not tfvars:
+        none = [("every step", "IAM_TFVARS_DIR is unset: no .tf was read")]
+        return {"grants": {}, "plan_time": {}, "unresolved": none}
+    here = os.path.dirname(os.path.abspath(__file__))
+    root = os.environ.get("IAM_TF_ROOT") or os.path.join(here, "../../terraform")
+    return iam_tf_grants.load(root, tfvars, project)
+
+
+def print_unresolved(i):
+    """A grant this report could not read: a binding of it may be UNOWNED."""
+    print("\n### terraform grants not evaluated\n\n| grant | reason |\n|---|---|")
+    for label, why in i["tf"]["unresolved"] or [("(none)", "")]:
+        print(f"| {label} | {why} |")
 
 
 def expected(i):
@@ -145,6 +219,7 @@ def main():
         print(__doc__, file=sys.stderr)
         return 2
     i = ids(json.load(open(sys.argv[1])))
+    i["tf"] = tf_grants(i["project"])
     before = json.load(open(sys.argv[2]))
     rows = flat(before)
     print(
@@ -158,14 +233,7 @@ def main():
     print("| policy | role | member | owner step | flag |\n|---|---|---|---|---|")
     for res, role, m in sorted(rows):
         o = owner(res, role, m, i)
-        flag = []
-        if m.startswith("user:"):
-            flag.append("USER-HELD")
-        if m.startswith("deleted:"):
-            flag.append("DELETED-PRINCIPAL")
-        if o == "UNOWNED":
-            flag.append("no tf step owns it: report, do not delete")
-        print(f"| {res} | {role} | `{m}` | {o} | {'; '.join(flag)} |")
+        print(f"| {res} | {role} | `{m}` | {o} | {flags(res, role, m, o, i)} |")
     miss = [e for e in expected(i) if e[:3] not in rows]
     print(
         "\n### expected by a step but absent\n\n| policy | role | member | step |\n|---|---|---|---|"
@@ -174,6 +242,7 @@ def main():
         print(f"| {res} | {role} | `{m}` | {st} |")
     if not miss:
         print("| (none) | | | |")
+    print_unresolved(i)
     if len(sys.argv) > 3:
         after = json.load(open(sys.argv[3]))
         a = flat(after)

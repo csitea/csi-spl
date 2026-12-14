@@ -9,7 +9,8 @@
 # @description policies into one JSON (an unreadable policy is recorded as
 # @description {"error":"unreadable"}, never as empty), then prints the
 # @description markdown analysis of src/bash/scripts/iam-analyze.py: the step
-# @description owning each binding (UNOWNED = report, never delete), user-held
+# @description owning each binding, read from the steps' .tf and this env's
+# @description rendered tfvars (UNOWNED = report, never delete), user-held
 # @description and deleted principals, grants a step expects but the policy
 # @description lacks, and the diff against IAM_BASELINE when given.
 # @description Every resource name comes from the effective cnf. Mutates nothing.
@@ -33,6 +34,8 @@ do_gcp_audit_iam() {
   do_spl_merged_cnf "$APP_PATH/$ORG-$APP-cnf/$ORG-$APP" "$ENV" "$cnf" || return 1
   yq -o json '.' "$cnf" >"$_spl_sdk_dir/cnf.json" || return 1
   _ia() { yq -r "$1 // \"\"" "$cnf"; }
+  local tfvars="$APP_PATH/$ORG-$APP-cnf/$ORG-$APP/$ENV/tf"
+  [[ -d "$tfvars" ]] || { do_log "FATAL no rendered tfvars at $tfvars"; return 1; }
   local files repo svc region
   files="$(_ia '.env.steps."050-gcs-files".files_bucket_name')"
   repo="$(_ia '.env.steps."028-gcp-artifact-registry".repository_id')"
@@ -85,6 +88,6 @@ PY
   do_log "INFO IAM dump of $p: $out"
   local py="$PROJ_PATH/src/bash/scripts/iam-analyze.py" args=("$_spl_sdk_dir/cnf.json" "$out")
   [[ -n "${IAM_BASELINE:-}" ]] && args=("$_spl_sdk_dir/cnf.json" "$IAM_BASELINE" "$out")
-  python3 "$py" "${args[@]}" | tee "${out%.json}.md" || { do_log "FATAL iam-analyze.py failed"; return 1; }
+  IAM_TFVARS_DIR="$tfvars" python3 "$py" "${args[@]}" | tee "${out%.json}.md" || { do_log "FATAL iam-analyze.py failed"; return 1; }
   do_log "OK IAM audit of $p: ${out%.json}.md"
 }

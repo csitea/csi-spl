@@ -51,6 +51,12 @@
 #      file and names none); so does the always-only plan the pre-push part
 #      asks for on a `full` answer. RED CONTROL: the list before SPL-7369
 #      (require-cloud-env + run-eager-files) leaves it out
+#  16. (SPL-7959) ORC_TEST_FN_SCOPE=1 (the pre-push fast tier): a change
+#      inside one function of a shared lib selects only the tests that name
+#      that function or a caller of it in the same file, not every test that
+#      sources the lib; CONTROLS: without the switch (CI) every test naming
+#      the lib runs; a change outside any function, a comment-only change and
+#      a changed function no test names keep the whole lib selection
 #------------------------------------------------------------------------------
 set -uo pipefail
 # the map reads these: a caller's (the pre-push orc part, rc01) must not steer the cases
@@ -225,6 +231,59 @@ p15=$( (cd "$R" && ORC_TEST_BASE=master ORC_TEST_FILES="$new15" \
   ORC_TEST_ALWAYS='require-cloud-env.tst.sh run-eager-files.tst.sh' bash "$D/changed-tests.sh") )
 ! grep -q 'box-name-from-cnf' <<<"$p15" && grep -q 'spl-new-lanes.tst.sh' <<<"$p15" \
   && pass "15 RED CONTROL: the list before SPL-7369 leaves box-name-from-cnf.tst.sh out" || fail "15 red control" "$p15"
+g reset -q --hard master; g clean -qfd
+# 16
+mkdir -p "$O/src/bash/run"
+lib16=csi-spl-orc/src/bash/run/spl-shared-lib.func.sh
+cat >"$R/$lib16" <<'LIB'
+# a shared lib: every test below sources it
+SHARED_LIB_X=1
+spl_shared_alpha() {
+  echo alpha
+}
+spl_shared_beta() {
+  echo beta
+}
+spl_shared_gamma() {
+  spl_shared_alpha | tr a A
+}
+spl_shared_delta() { echo delta; }
+LIB
+for t in alpha beta gamma; do
+  printf '#!/usr/bin/env bash\n. spl-shared-lib.func.sh\nspl_shared_%s\n' "$t" >"$D/shared-$t.tst.sh"
+done
+printf '#!/usr/bin/env bash\n. spl-shared-lib.func.sh\necho sources-only\n' >"$D/shared-src.tst.sh"
+g add -A; g commit -qm 'a shared lib and four tests that source it'
+plan16() { (cd "$R" && ORC_TEST_BASE=HEAD ORC_TEST_ALWAYS='' ORC_TEST_FILES="$lib16" "$@" bash "$D/changed-tests.sh"); }
+runs16() { awk -F'\t' '$1 == "run" { printf "%s ", $2 }' <<<"$1"; }
+all16='shared-alpha.tst.sh shared-beta.tst.sh shared-gamma.tst.sh shared-src.tst.sh '
+sed -i 's/echo beta/echo BETA/' "$R/$lib16"
+p16=$(plan16 env ORC_TEST_FN_SCOPE=1)
+[ "$(runs16 "$p16")" = 'shared-beta.tst.sh ' ] && grep -q "calls spl_shared_beta, changed in $lib16" <<<"$p16" \
+  && pass "16 test: a changed function of a shared lib selects only the test that calls it" || fail "16 test beta" "$p16"
+p16=$(plan16 env -u ORC_TEST_FN_SCOPE)
+[ "$(runs16 "$p16")" = "$all16" ] \
+  && pass "16 CONTROL without ORC_TEST_FN_SCOPE (CI, the full plan) every test naming the lib still runs" || fail "16 control unscoped" "$p16"
+g checkout -q -- .
+sed -i 's/echo alpha/echo ALPHA/' "$R/$lib16"
+p16=$(plan16 env ORC_TEST_FN_SCOPE=1)
+[ "$(runs16 "$p16")" = 'shared-alpha.tst.sh shared-gamma.tst.sh ' ] \
+  && pass "16 a changed function also selects the tests of its callers in the same file" || fail "16 callers" "$p16"
+g checkout -q -- .
+sed -i 's/SHARED_LIB_X=1/SHARED_LIB_X=2/' "$R/$lib16"
+p16=$(plan16 env ORC_TEST_FN_SCOPE=1)
+[ "$(runs16 "$p16")" = "$all16" ] \
+  && pass "16 CONTROL a change outside any function keeps every test naming the lib" || fail "16 control top-level" "$p16"
+g checkout -q -- .
+sed -i 's/^# a shared lib.*/# a shared lib, reworded/' "$R/$lib16"
+p16=$(plan16 env ORC_TEST_FN_SCOPE=1)
+[ "$(runs16 "$p16")" = "$all16" ] \
+  && pass "16 CONTROL a comment-only change keeps every test naming the lib" || fail "16 control comment" "$p16"
+g checkout -q -- .
+sed -i 's/echo delta/echo DELTA/' "$R/$lib16"
+p16=$(plan16 env ORC_TEST_FN_SCOPE=1)
+[ "$(runs16 "$p16")" = "$all16" ] \
+  && pass "16 CONTROL a changed function no test calls keeps every test naming the lib" || fail "16 control no caller" "$p16"
 g reset -q --hard master; g clean -qfd
 # 8
 printf 'do_foo() { echo foo4; }\n' >"$O/lib/bash/funcs/foo.func.sh"

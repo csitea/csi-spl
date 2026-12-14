@@ -428,6 +428,11 @@ had no check at all.
 | the shell a failed launcher leaves | exit 4 at once, the window killed, the launcher's error line in the reason | `FAILED`, failed |
 | neither within `SPAWN_AGENT_PROC_WAIT` (120 s from the window) | exit 4, the window killed | `FAILED`, failed |
 
+The CLI's process is matched by program name or `comm`, through the one bash
+alias list `spool_cli_kind` (`lib/proc-owner.inc.sh`) the identity map also
+reads: mistral's `vibe` titles itself `Vibe CLI`, so its binary name alone
+would have killed every healthy mistral pane at the bound.
+
 Exit 4 is a failed try like any other: a claimed ask goes back in line and the
 placer closes nothing as placed. `SPAWN_START_CHECK=0` (a rotation, an agent
 restart) skips it: those callers look for the new pid themselves.

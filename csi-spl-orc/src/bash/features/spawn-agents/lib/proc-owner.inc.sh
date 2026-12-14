@@ -16,6 +16,14 @@
 #   SPOOL_OWNER_HOP_CMD  the hop, called as `<cmd> <user> <argv...>`
 #                        default "sudo -n -u"
 
+# The agent kind a CLI's process name stands for, in REPLY (no fork: the
+# notifier's hot path reads it). The ONE bash list of the names that are not the
+# kind's own: mistral runs vibe, which renames itself "Vibe CLI" (cmdline and
+# comm). BIN_KIND of scripts/agent-identity.py says the same (a test compares).
+spool_cli_kind() {  # NAME
+  case "$1" in vibe|"Vibe CLI") REPLY=mistral ;; *) REPLY="$1" ;; esac
+}
+
 _spool_hop_mode() {  # ROOT -> prints force|on, or returns 1 (no hop)
   local m="${SPOOL_OWNER_HOP:-${AI_OWNER_HOP:-1}}"
   case "$m" in

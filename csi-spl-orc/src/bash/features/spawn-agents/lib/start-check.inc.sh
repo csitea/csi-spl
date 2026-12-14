@@ -170,11 +170,12 @@ spool_pane_fell_to_shell() {  # ROOT_PID
 }
 
 # The program PID runs, as a bare name: argv[0], or the script an interpreter
-# was given (node .../bin/qwen, python .../bin/vibe). A `-c` string is no script.
+# was given (node .../bin/qwen, python .../bin/vibe). A `-c` string is no
+# script. A title the process set itself comes whole ("Vibe CLI").
 _spool_pid_program() {  # PID
   local argv=() a
   { mapfile -d '' -t argv <"/proc/$1/cmdline"; } 2>/dev/null || return 1
-  a="${argv[0]:-}"; a="${a%% *}"; a="${a##*/}"
+  a="${argv[0]:-}"; a="${a##*/}"; a="${a%"${a##*[! ]}"}"
   case "$a" in
     sh|bash|dash|node|nodejs|bun|python|python[0-9]*)
       for a in "${argv[@]:1}"; do
@@ -185,10 +186,21 @@ _spool_pid_program() {  # PID
   printf '%s' "$a"
 }
 
-spool_pane_agent_pid() {  # ROOT_PID CLI
-  local pid want="${2##*/}"
+# The pid under ROOT_PID that is KIND's agent: its program or its comm names
+# the kind (spool_cli_kind, the alias list the identity map reads too), or its
+# program is the CLI binary a *_BIN names.
+spool_pane_agent_pid() {  # ROOT_PID KIND [CLI]
+  local pid prog comm want="${3:-$2}" REPLY
+  declare -F spool_cli_kind >/dev/null || . "${BASH_SOURCE[0]%/*}/proc-owner.inc.sh" || return 1
+  want="${want##*/}"
   while read -r pid; do
-    [[ "$(_spool_pid_program "$pid")" == "$want" ]] && { printf '%s\n' "$pid"; return 0; }
+    prog="$(_spool_pid_program "$pid")"; comm=""
+    { IFS= read -r comm <"/proc/$pid/comm"; } 2>/dev/null
+    [[ -n "$prog" && "$prog" == "$want" ]] && { printf '%s\n' "$pid"; return 0; }
+    for prog in "$prog" "$comm"; do
+      spool_cli_kind "$prog"
+      [[ "$REPLY" == "$2" ]] && { printf '%s\n' "$pid"; return 0; }
+    done
   done < <(ps -eo pid=,ppid= | awk -v r="$1" '{ k[$2] = k[$2] " " $1 }
     END { q[n = 1] = r; for (i = 1; i <= n; i++) { print q[i]; m = split(k[q[i]], c, " "); for (j = 1; j <= m; j++) q[++n] = c[j] } }')
   return 1

@@ -1023,7 +1023,7 @@ sw_agent_runs() {
   while :; do
     sw_pane_dead && sw_start_failed "the pane ended before ${KIND} ran"
     sw_pane_shell && sw_start_failed "the launcher ended and left a shell, no ${KIND} runs"
-    pid="$(spool_pane_agent_pid "$(sw_pane_pid)" "$cli")" && [ "$pid" = "$last" ] && return 0
+    pid="$(spool_pane_agent_pid "$(sw_pane_pid)" "$KIND" "$cli")" && [ "$pid" = "$last" ] && return 0
     last="$pid"
     [ $(( $(date +%s) - SW_WINDOW_AT )) -lt "$wait" ] || sw_start_failed "no ${KIND} process within ${wait}s"
     sleep "${START_CHECK_POLL:-1}"

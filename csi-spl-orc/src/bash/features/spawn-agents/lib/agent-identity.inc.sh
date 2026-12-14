@@ -147,7 +147,7 @@ ai_field() { ai_load "$1" || return 1; local v="${AI_REC[$2]:-}"; [ "$v" = null 
 # argv[1] behind a node loader, else comm), and carries SPOOL_AGENT_ID (or
 # MCP_BOT_AGENT_ID) = ID. Prints the pid.
 ai_alive_fast() {  # ID
-  local id="$1" root="${AI_PROC_ROOT:-/proc}" pid start kind st a0="" a1="" comm="" kv ok=0
+  local id="$1" root="${AI_PROC_ROOT:-/proc}" pid start kind st a0="" a1="" comm="" kv ok=0 REPLY
   local -a f
   ai_load "$id" || return 1
   [ "${AI_REC[alive]:-}" = true ] || return 1
@@ -160,9 +160,8 @@ ai_alive_fast() {  # ID
   { IFS= read -r comm < "$root/$pid/comm"; } 2>/dev/null
   a0="${a0##*/}"; a1="${a1##*/}"; a0="${a0%"${a0##*[! ]}"}"
   case "$a0" in node|nodejs|bun|deno|ld-linux*|python|python[0-9]*) a0="$a1" ;; esac
-  # mistral runs vibe, which renames itself "Vibe CLI" (cmdline and comm)
-  case "$a0" in vibe|"Vibe CLI") a0=mistral ;; esac
-  case "$comm" in vibe|"Vibe CLI") comm=mistral ;; esac
+  spool_cli_kind "$a0"; a0="$REPLY"
+  spool_cli_kind "$comm"; comm="$REPLY"
   [ "$a0" = "$kind" ] || [ "$comm" = "$kind" ] || return 1
   # Another user's agent (the agent user) through its owner (proc-owner.inc.sh);
   # a readable environ stays a builtin read, no fork.

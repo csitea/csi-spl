@@ -11,7 +11,11 @@
 #   2. the CLI is not there (the harness dies, the pane falls to the shell);
 #   3. a launcher that never starts its CLI: FAILED at the bound;
 #   4. CONTROL: an agent that runs is SPAWNED as before: claude with its input
-#      box, claude with none in time (the WARN stays), grok by its process.
+#      box, claude with none in time (the WARN stays), grok by its process;
+#   5. CONTROL: a CLI whose process is not named after its binary is SPAWNED:
+#      mistral's vibe titles itself "Vibe CLI" (R7 g-848: a healthy pane was
+#      killed at the bound), qwen runs under a node or python loader. The
+#      alias list is one: bash and agent-identity.py agree.
 # The serve runs the REAL spawn-window.sh on a PRIVATE tmux server; a tmux shim
 # runs a stub in place of spawn-<kind>.sh, so no agent is ever started.
 set -uo pipefail
@@ -25,7 +29,7 @@ printf 'c-001@box-b 1790995313\n' >"$SPOOL_ROOT/dispatch/lease.orch"
 printf 'env:\n  box:\n    agent_model:\n      default: {}\n      by_kind: {}\n' >"$T_TMP/model.yaml"
 export SPOOL_AGENT_MODEL_CNF="$T_TMP/model.yaml" RETIRE_LANE=0 SPOOL_ID_REAP_H=6 SPOOL_BIN=/opt/x/spool
 export SPAWN_BOX=local SPAWN_BOX_PICK=0 SPOOL_SHOW_PANE=0 SPAWN_HUB_DNS_CMD="echo uplink-dns ok stub"
-export CLAUDE_BIN="$T_TMP/bin/claude" GROK_BIN="$T_TMP/bin/grok"
+export CLAUDE_BIN="$T_TMP/bin/claude" GROK_BIN="$T_TMP/bin/grok" AGY_BIN="$T_TMP/bin/agy" QWEN_BIN="$T_TMP/bin/qwen" MISTRAL_BIN="$T_TMP/bin/vibe"
 unset DRY_RUN SPAWN_MODEL SPAWN_MODEL_MAP SPAWN_TASK_KIND SPAWN_ASK_ID SPAWN_ASK_CLAIM LANE_FLEET SPAWN_START_CHECK
 t_tmux
 
@@ -35,7 +39,7 @@ t_tmux
 cat >"$T_TMP/stub-launch.sh" <<EOS
 #!/usr/bin/env bash
 . "$T_SCRIPTS/spawn-core.inc.sh"
-cli="$T_TMP/bin/\$STUB_KIND"
+cli="$T_TMP/bin/\$STUB_KIND"; [ "\$STUB_KIND" != mistral ] || cli="$T_TMP/bin/vibe"
 case "\$(cat "$T_TMP/mode")" in
   mkdir-fail) mkdir -p "$T_TMP/a-file/wt" || _sp_fail "mkdir -p $T_TMP/a-file/wt FAILED" ;;
   no-cli) echo "spool-harness: agent command '\$STUB_KIND' not found" >&2
@@ -46,12 +50,17 @@ case "\$(cat "$T_TMP/mode")" in
 esac
 EOS
 printf '#!/usr/bin/env bash\nsleep 600\n' | tee "$T_TMP/bin/claude" >"$T_TMP/bin/grok"
+# vibe as measured (2.26.0): python starts it, then setproctitle rewrites the
+# cmdline to "Vibe CLI". qwen: a script its loader names in argv[1]. agy: itself.
+printf '#!/usr/bin/env bash\nexec -a "Vibe CLI" sleep 600\n' >"$T_TMP/bin/vibe"
+printf '#!/usr/bin/env python3\nimport time\ntime.sleep(600)\n' >"$T_TMP/bin/qwen"
+printf '#!/usr/bin/env bash\nexec -a agy sleep 600\n' >"$T_TMP/bin/agy"
 L="$(readlink -f "$T_SCRIPTS")"
 REAL_TMUX="$(command -v tmux)"
 cat >"$T_TMP/bin/tmux" <<EOS
 #!/usr/bin/env bash
 case " \$* " in
-  *" new-window "*) c="\${@: -1}"; for k in claude grok; do p="$L/spawn-\$k.sh"; c="\${c//"bash \$p"/"STUB_KIND=\$k bash $T_TMP/stub-launch.sh"}"; done; set -- "\${@:1:\$#-1}" "\$c" ;;
+  *" new-window "*) c="\${@: -1}"; for k in claude grok agy qwen mistral; do p="$L/spawn-\$k.sh"; c="\${c//"bash \$p"/"STUB_KIND=\$k bash $T_TMP/stub-launch.sh"}"; done; set -- "\${@:1:\$#-1}" "\$c" ;;
 esac
 exec "$REAL_TMUX" "\$@"
 EOS
@@ -81,7 +90,7 @@ serve_one() {  # MODE KIND [VAR=value...]
   REPLY="$(cat "$T_TMP/replies")"; TOOK=$((SECONDS - t0))
 }
 verdict() { cut -f2 <<<"$LOG"; }
-lanes() { "$REAL_TMUX" -S "$SPOOL_TMUX_SOCKET" list-windows -a -F '#{window_name}' | grep -cE '^[cg]-[0-9]{3}'; }
+lanes() { "$REAL_TMUX" -S "$SPOOL_TMUX_SOCKET" list-windows -a -F '#{window_name}' | grep -cE '^[acgmq]-[0-9]{3}'; }
 fails() { grep -c 'fail:F1' "$SPOOL_ROOT/dispatch/attempts.tsv" 2>/dev/null; }
 
 # --- 1. the launcher fails -----------------------------------------------------
@@ -122,5 +131,24 @@ eq "4. CONTROL: claude runs but draws no box in time: SPAWNED" SPAWNED "$(verdic
 serve_one no-box grok
 eq "4. CONTROL: grok, by its process: SPAWNED" SPAWNED "$(verdict)"
 eq "...all three windows stay" 3 "$(lanes)"
+
+# --- 5. CONTROL: a process not named after its binary -------------------------------
+n=3
+for kind in mistral agy qwen; do
+  serve_one no-box "$kind" SPAWN_AGENT_PROC_WAIT=5; n=$((n + 1))
+  eq "5. CONTROL: a healthy $kind: SPAWNED" SPAWNED "$(verdict)"
+  eq "...its window stays" "$n" "$(lanes)"
+done
+serve_one hang mistral SPAWN_AGENT_PROC_WAIT=2
+eq "5. mistral whose CLI never starts is still FAILED" FAILED "$(verdict)"
+. "$T_FEAT/lib/proc-owner.inc.sh"
+pairs="$(python3 -c 'import ast,sys
+for n in ast.parse(open(sys.argv[1]).read()).body:
+    if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "BIN_KIND":
+        for k, v in ast.literal_eval(n.value).items(): print(k + "\t" + v)' "$T_SCRIPTS/agent-identity.py")"
+has "5. agent-identity.py's BIN_KIND is read" "Vibe CLI" "$pairs"
+while IFS=$'\t' read -r name kind; do
+  spool_cli_kind "$name"; eq "...'$name' is $kind in bash too" "$kind" "$REPLY"
+done <<<"$pairs"
 
 t_done

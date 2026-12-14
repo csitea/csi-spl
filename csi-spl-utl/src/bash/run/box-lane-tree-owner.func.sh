@@ -1,11 +1,13 @@
 #!/bin/bash
 #------------------------------------------------------------------------------
-# @description One tree, one owner (SPL-7955), the working box's layout (owner
-# @description "copy sat"; dispatch holder c-002 msg a1d3624b): every lane
+# @description Lane tree owners (SPL-7955), the working box's layout (owner
+# @description msg 177fbe1b; dispatch holder c-002 msg a1d3624b): every lane
 # @description worktree of this repo (<main checkout>-wt/<id>) and its gitdir
-# @description (<common .git>/worktrees/<id>) become the main checkout's
-# @description owner:group, group-writable (g+rwX), every dir setgid (g+s);
-# @description the agent user is in that group. Only a linked worktree whose
+# @description (<common .git>/worktrees/<id>) end group-writable (g+rwX), every
+# @description dir setgid (g+s). A file owned by the main checkout's owner or by
+# @description LANE_OWNER_ALSO, in the main checkout's group, keeps its owner;
+# @description any other file becomes the main checkout's owner:group. The
+# @description agent user is in that group. Only a linked worktree whose
 # @description .git file and gitdir name each other; never the main checkout,
 # @description the common .git, a symlink or anything else. A file with more
 # @description than one hard link (node_modules in a shared package store) is
@@ -16,6 +18,7 @@
 # @param DRY_RUN (optional) - 1 (default) prints the plan, 0 repairs
 # @param LANE_OWNER_USER (optional) - the owner, default the main checkout's
 # @param LANE_OWNER_GROUP (optional) - the group, default the main checkout's
+# @param LANE_OWNER_ALSO (optional) - the second allowed owner, default the caller (the agent user)
 # @param LANE_OWNER_WT_ROOT (optional) - the lane worktree root, default <main checkout>-wt
 # @param LANE_OWNER_REPO (optional) - a checkout of the repo, default this one
 # @param LANE_OWNER_SKIP (optional) - comma list of tree names left alone, default none

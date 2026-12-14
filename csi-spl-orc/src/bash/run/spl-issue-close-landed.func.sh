@@ -15,14 +15,14 @@
 # @description   - a move that closes the issue's epic with it (SPL-1729) while
 # @description     a queued spawn ask's brief on this box names that epic
 # @description     reopens the epic: that lane files its issue under it (SPL-2508);
+# @description     a brief on another box: that box's placer reopens it (SPL-2558)
 # @description   - a landed revert ("This reverts commit <sha>") of a commit that
 # @description     closed an issue by the rule sets that issue back to wip with
 # @description     one comment naming both shas, only while it is done (not
 # @description     archived, no epic or feature); once per (issue, revert sha)
 # @description     (SPL-7896)
-# @description     a brief on another box: that box's placer reopens it (SPL-2558)
 # @description   - every (issue, sha) pair acted on goes to a ledger (closed.tsv:
-# @description     key, sha, moved | noop) and never
+# @description     key, sha, moved | reopen | noop) and never
 # @description     acts again: an issue the owner reopens is not closed again by
 # @description     the same sha (a newer commit naming it may close it)
 # @description   - a channel move renumbers its issues in <DST> (spec 169 W4,

@@ -93,7 +93,9 @@ The next switch on any box runs through `cd csi-spl-iac && GO_VERSION=<X.Y.Z> GO
 - **Agent windows and everything in them.** That covers the `claude` and
   other agent processes, their `spawn-*.sh` launchers and the
   `spool-notice-pane.sh` strips in the agent windows. They are interactive.
-  The fleet tools own them.
+  The fleet tools own them. A strip starts in its seat's `.pokes` dir, and
+  the orphan scan never lists a live seat's strip, whatever its cwd (spec
+  060 FR-076, SPL-7818).
 - **The hub.** Cloud Run (`20`), not a box process.
 - **Another box.** Each box runs its own `do_spl_pool_ctl` from its own
   checkout, state dir and spool root.

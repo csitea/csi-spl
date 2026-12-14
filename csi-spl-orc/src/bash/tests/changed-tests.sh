@@ -44,7 +44,9 @@
 # spl-work-window-lanes.func.sh only in CI, and wf 10 was red 6 h 40 min
 # (2026-12-05, 9 runs). Kept under 2 s each (n=3, load ~60): box-name-from-cnf
 # 0.6 s, func-name-unique 0.3, no-legacy-id-default 0.2, enc-dirs-untouched
-# 1.4, no-literal-paths 1.3, lease-conf-write 1.9. Left to CI (too slow):
+# 1.4, no-literal-paths 1.3, lease-conf-write 1.9; awk-no-regex-interval
+# (SPL-8000, scans every repo file that names awk) 2.1 s at load 13, n=3.
+# Left to CI (too slow):
 # run-loader-convention 17 s, desk-agent-ids 28 s, qto-private-index 12 s,
 # check-qto-doc-drift 13 s, check-fleet-rules-drift 112 s (the pre-push
 # hygiene part runs the drift check itself).
@@ -81,6 +83,7 @@ base_ref="${ORC_TEST_BASE:-origin/master}"
 always_default="require-cloud-env.tst.sh run-eager-files.tst.sh"
 always_default+=" box-name-from-cnf.tst.sh func-name-unique.tst.sh no-legacy-id-default.tst.sh"
 always_default+=" enc-dirs-untouched.tst.sh no-literal-paths.tst.sh lease-conf-write.tst.sh"
+always_default+=" awk-no-regex-interval.tst.sh"
 always="${ORC_TEST_ALWAYS-$always_default}"
 # --always: that list, the one home CI's mapped plan (ci-orc-test-plan.sh) reads
 [[ "${1:-}" == --always ]] && { echo "$always"; exit 0; }

@@ -97,6 +97,9 @@ export function fleetLanesOf(body) {
        release that carries it (feature); '' for none */
     landedSha: SHA_RE.test(str(l.landed_sha)) ? str(l.landed_sha) : '',
     release: str(l.release),
+    /* 3.8 (SPL-8006): a queued row's brief slug, its id until it has an agent;
+       the operator route only, '' elsewhere */
+    brief: str(l.brief),
   }))
   return { asOf: str(b.as_of), fleet: str(b.fleet), lanes }
 }
@@ -115,6 +118,11 @@ export function laneIssueText(issue, reviewOf) {
 /** The agent as the row names it: id@box (no box: the id alone); a queued row has none yet. */
 export function laneName(lane) {
   return lane.box ? lane.agentId + '@' + lane.box : lane.agentId
+}
+
+/** The id cell (3.8, SPL-8006): the agent, else a queued row's brief slug; '' = a dash. */
+export function laneIdText(lane) {
+  return laneName(lane) || str(lane.brief)
 }
 
 /* ---- 3.31 (SPL-6817; owner HUM-10, t1 e3ea5f2a, msgs 8d7bc6e7, be086799,
@@ -444,7 +452,7 @@ const timeOf = (iso) => {
 /** What a column sorts by: a time in ms, else text; null = empty (always last). */
 function sortValue(lane, col) {
   switch (col) {
-    case 'agent': return laneName(lane)
+    case 'agent': return laneIdText(lane)
     case 'state': return laneState(lane)
     case 'priority': return lane.priority || null
     case 'position': return laneState(lane) === 'queued' && lane.position > 0 ? lane.position : null
@@ -529,7 +537,7 @@ export function ageMatches(lane, age) {
 /** A text column's words (the cell as shown, its id too). */
 function laneText(lane, col) {
   switch (col) {
-    case 'agent': return laneName(lane)
+    case 'agent': return laneIdText(lane)
     case 'topic': return [lane.topicTitle, lane.topicId].filter(Boolean).join(' ')
     case 'issues': return lane.issues.map((i) => i.key).join(' ')
     case 'origin': return lane.originIssue ? lane.originIssue.key : ''
@@ -825,10 +833,10 @@ function mockQueuedRows(ago, prios) {
   const mine = set >= 1 && set <= 5 ? { priority: set, priority_source: 'discussion' } : { priority: 3, priority_source: 'default' }
   const row = (o) => ({ agent_id: '', agent_box: '', state: 'queued', topic_title: '', issues: [], last_active: '', workspace: 'mock', workspace_name: LANES_MOCK_WORKSPACE, ...o })
   const rows = [
-    row({ ask_id: '6a1e0c55-0000-4000-8000-000000000001', vendor: 'claude', scope: 'Lanes: queued requests with their position', class: 'feature',
+    row({ ask_id: '6a1e0c55-0000-4000-8000-000000000001', brief: 'c003-lanes-queue-position', vendor: 'claude', scope: 'Lanes: queued requests with their position', class: 'feature',
       topic_id: LANES_MOCK_TOPIC, topic_title: LANES_MOCK_TOPIC_TITLE, topic_channel: 'monitoring', discussion: LANES_MOCK_TOPIC,
       issues: [{ key: 'SPL-6817', status: 'wip', priority: 3 }], ...mine, prio_set: true, updated_at: ago(3000), age_s: 3000 }),
-    row({ ask_id: '6a1e0c55-0000-4000-8000-000000000002', vendor: 'agy', scope: 'Review the locale text of another workspace', class: 'bug',
+    row({ ask_id: '6a1e0c55-0000-4000-8000-000000000002', brief: 'c003-far-locale-review', vendor: 'agy', scope: 'Review the locale text of another workspace', class: 'bug',
       topic_id: LANES_MOCK_FAR_TOPIC, discussion: LANES_MOCK_FAR_TOPIC, priority: 2, priority_source: 'discussion', prio_lock: 'other_workspace',
       workspace: 'w2', workspace_name: 'Other workspace', updated_at: ago(2400), age_s: 2400 }),
     row({ ask_id: '6a1e0c55-0000-4000-8000-000000000003', vendor: 'claude', scope: 'CI: the e2e job reads the generated bundle', class: 'ci',

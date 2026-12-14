@@ -3,8 +3,9 @@
 # With an expired lane-map cache and a stale owner-topic index entry, a send
 # makes 0 lane-map reads and 0 topic probes on the path (both stubs block
 # until the test releases them, so a send that waited on one would hang),
-# starts at most ONE detached refresh of each, and n=20 same-box sends keep
-# p95 under 300 ms, or the guard-free control's p95 + 500 ms on a loaded box.
+# starts at most ONE detached refresh of each, and in n=20 same-box sends
+# paired with guard-free controls the median guarded send waits under 500 ms
+# beyond its own CPU work, load-corrected by its control (SPL-8008).
 # The refusals stay: an owner topic in the index, a wrong
 # box (re-read once, on a stale cache only). A FAKE lane map, a FAKE probe,
 # no hub. Red control: the parent commit's scripts wait on both stubs.
@@ -83,29 +84,41 @@ eq "1. the stale agent topic is probed once, by the detached refresh" "$A" "$(ca
 
 # ---- 2. n=20 more sends while the refreshes still run -------------------------
 # Each is paired with a send that runs neither guard (a bare id, no --task),
-# interleaved, so a loaded box slows both alike: the guards' share is the gap.
-lat=() base=()
+# interleaved, so a loaded box slows both alike. Each send's wall time and its
+# CPU time (user + sys, children included; the detached refresh is not waited
+# for, so not counted) are taken. The guarded send does more CPU work than the
+# bare one, and load stretches CPU work, so any wall-time gap (an additive
+# bound, a ratio) grows with the load: SPL-8008, "control p95 + 500 ms" failed
+# on unchanged master (2705 ms vs 2610 ms; on one shared CPU, n=20: 2670 vs
+# 2108, 2 of 2 red). What does not grow with load is waiting: a stub, a probe
+# or a sleep on the path adds its wall time but no CPU. So per pair, the
+# guarded send's wait = its wall time - its CPU time x the control's
+# wall / CPU (the same moment's load stretch); the bound: the median pair
+# waits under 500 ms. A wait on the path is in EVERY guarded send, so it moves
+# the median by its full size; the median drops the pairs a load burst hit.
+tsend() {  # ARGS...: "<wall ms> <cpu ms>" of one send, its children included
+  local TIMEFORMAT='%3R %3U %3S' t
+  t="$( { time bash "$SS" "$@" --no-poke >/dev/null 2>&1; } 2>&1 )"
+  awk '{ printf "%d %d\n", $1 * 1000, ($2 + $3) * 1000 }' <<<"$t"
+}
+lat=() base=() held=()
 for _ in $(seq 20); do
-  t0="$(ms)"
-  bash "$SS" --from c-370 --to c-346@box-a --kind note --task "$A" --body go --no-poke >/dev/null 2>&1
-  lat+=( $(( $(ms) - t0 )) )
-  t0="$(ms)"
-  bash "$SS" --from c-370 --to c-346 --kind note --body go --no-poke >/dev/null 2>&1
-  base+=( $(( $(ms) - t0 )) )
+  read -r gw gc < <(tsend --from c-370 --to c-346@box-a --kind note --task "$A" --body go)
+  read -r bw bc < <(tsend --from c-370 --to c-346 --kind note --body go)
+  lat+=( "$gw" ) base+=( "$bw" ) held+=( $(( gw - gc * bw / (bc > 0 ? bc : 1) )) )
 done
 p95() { printf '%s\n' "$@" | sort -n | sed -n 19p; }
 p50() { printf '%s\n' "$@" | sort -n | sed -n 10p; }
-p95g="$(p95 "${lat[@]}")" p95b="$(p95 "${base[@]}")"
-echo "    n=20 same-box sends, expired cache + stale index: p50 $(p50 "${lat[@]}") ms, p95 ${p95g} ms"
-echo "    n=20 same-box sends, no guard run (control):     p50 $(p50 "${base[@]}") ms, p95 ${p95b} ms"
-# The 300 ms bound holds on an idle runner; on a loaded one the bare send
-# alone can pass it, so the bound is the control's p95 + 500 ms when higher:
-# the guards' own share, never a multiple of the load (R7 W1: 2x let a
-# 1.4 s probe through). Measured at load ~60 on 16 cores: control p95
-# 513..1810 ms, guards +27..+356 ms over it (n=20 each). A send that waited on
-# either stub would wait seconds (the parent: guards p95 4140, control 757 ms).
-lim=$(( p95b + 500 > 300 ? p95b + 500 : 300 ))
-check "2. p95 under ${lim} ms (guards ${p95g} ms, control ${p95b} ms)" test "$p95g" -lt "$lim"
+echo "    n=20 same-box sends, expired cache + stale index: p50 $(p50 "${lat[@]}") ms, p95 $(p95 "${lat[@]}") ms"
+echo "    n=20 same-box sends, no guard run (control):     p50 $(p50 "${base[@]}") ms, p95 $(p95 "${base[@]}") ms"
+echo "    per pair, guarded wall - CPU x control stretch:   ${held[*]}"
+# Measured (SPL-8008, n=20 pairs each): idle box median 7 ms; one CPU shared
+# with 2 busy loops (control p50 ~1400 ms) -443, -418, -399 ms. Red: a planted
+# `sleep 1.4` on the send path 1404 ms idle, 1024 ms on the shared CPU (there
+# the correction undercounts a wait by ~400 ms); the parent's scripts
+# (GUARD_STUB_WAIT=30) 3012 ms idle, 2962 ms on the shared CPU.
+w50="$(p50 "${held[@]}")"
+check "2. the median guarded send waits under 500 ms beyond its own CPU work (${w50} ms)" test "$w50" -lt 500
 eq "2. still one lane-map read: one refresh at a time" 1 "$(n_map)"
 eq "2. still one probe: one refresh at a time" 1 "$(n_probe)"
 eq "2. 41 messages in the inbox" 41 "$(find "$SPOOL_ROOT/c-346/inbox" -name '*.json' | wc -l)"

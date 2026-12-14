@@ -353,12 +353,21 @@ What they do now:
 
 Measured by `spawn-agents/tests/test-spool-send-guard-latency.sh` (stub map and
 probe that block until released): with an expired cache and a stale index
-entry a send makes 0 lane-map reads and 0 probes on the path, and n=20
-same-box sends run at p95 under 300 ms, or under the guard-free control's
-p95 + 500 ms on a loaded box (an additive allowance: a synchronous probe of
-~1.4 s still fails it). On the parent commit the same test waits on both
-stubs. Its section 6 (SPL-7018) pipes `2>&1 | tail -1` with a probe that
-hangs 40 s: a stale index entry returns in under 10 s (545 ms) with the
+entry a send makes 0 lane-map reads and 0 probes on the path, and in n=20
+same-box sends, each paired with an interleaved guard-free control, the
+median guarded send waits under 500 ms beyond its own CPU work (SPL-8008).
+Per pair, wait = guarded wall time - guarded CPU time x the control's
+wall / CPU, the load stretch of that moment: load stretches CPU work, not a
+wait on a stub, a probe or a sleep. The earlier bound, the control's p95 +
+500 ms, failed under load on unchanged master (2705 ms vs a 2610 ms limit),
+since the guarded send does more CPU work than the control and that gap grows
+with the load; with the test and 2 busy loops on one CPU (n=20 pairs) the old
+bound failed 3 of 3 (e.g. 2589 vs 2068 ms) and the new one passed 3 of 3
+(median -443, -418, -399 ms; idle box 7 ms). A planted 1.4 s sleep on the
+send path fails it (median 1,404 ms idle, 1,024 ms on the shared CPU, where
+the correction undercounts a wait by ~400 ms). On the parent commit the
+same test waits on both stubs (median 3,012 ms idle, 2,962 ms loaded). Its
+section 6 (SPL-7018) pipes `2>&1 | tail -1` with a probe that hangs 40 s: a stale index entry returns in under 10 s (545 ms) with the
 refresh's probe still alive (its pid answers `kill -0`), and a topic the index
 does not hold returns within the 2 s bound it sets plus 5 s for load (2,531 ms)
 with the WARN; both messages are delivered. Its section 7 runs the real

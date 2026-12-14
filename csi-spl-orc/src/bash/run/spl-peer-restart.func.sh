@@ -266,7 +266,7 @@ spl_peer_restart_spawn() {
   fi
   if [[ "$PEER_HARNESS" == claude ]]; then
     bin="${ROTATE_CLAUDE_BIN:-${CLAUDE_BIN:-}}"
-    [[ -z "$bin" && -x "$ROTATE_AGENT_HOME/.local/bin/claude" ]] && bin="$ROTATE_AGENT_HOME/.local/bin/claude"
+    [[ -n "$bin" ]] || bin="$(spl_rotate_agent_claude)"
   fi
   out="$(env ${sess:+"SPOOL_SESSION=$sess"} SPAWN_REUSE_ID=1 SPOOL_BOX_TAG="$tag" ${bin:+"CLAUDE_BIN=$bin"} \
     SPAWN_LANE_SCOPE="seat $id (restart $ROTATE_RID)" \

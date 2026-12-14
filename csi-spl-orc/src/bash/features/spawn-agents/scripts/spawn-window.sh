@@ -651,12 +651,13 @@ fi
 # in the pane would fail on it with the window left open and no session, and
 # the start check would pass that as a WARN (exit 0). Judged as the box user,
 # who runs the launcher's git in the pane; a check that cannot run is a WARN.
+# A dir closed to the box user is judged as the agent user (SPL-7926).
 sw_git_refused() {
   local wd="$1" why rc=0 run=()
-  [ -d "$wd" ] || return 0
   [ "$(id -un)" = "$SPOOL_BOX_USER" ] || run=(sudo -n -u "$SPOOL_BOX_USER")
   # shellcheck disable=SC2016 # $1 and $2 expand in the inner shell
-  why="$("${run[@]}" bash -c '. "$1/../lib/git-refused.inc.sh" && spool_git_refused "$2"' _ "$HERE" "$wd" 2>&1)" || rc=$?
+  why="$("${run[@]}" env SPOOL_AGENT_USER="$SPOOL_AGENT_USER" SPAWN_REUSE_ID="${SPAWN_REUSE_ID:-0}" \
+    bash -c '. "$1/../lib/git-refused.inc.sh" && { spool_agent_dir "$2" >/dev/null || exit 0; spool_git_refused "$2"; }' _ "$HERE" "$wd" 2>&1)" || rc=$?
   case "$rc" in
     0) return 0 ;;
     3) echo "spawn-window: REFUSED ${TITLE/#auto/a new $KIND lane}: ${why}; nothing was claimed or spawned" >&2; return 18 ;;

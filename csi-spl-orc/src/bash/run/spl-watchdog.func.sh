@@ -964,7 +964,8 @@ spl_wd_gather() {
   if awk -v i="$id" '$1 == i {f = 1} END {exit !f}' "$SPOOL_ROOT/peer/seats" 2>/dev/null; then echo "$id" > "$ctx/seat"; fi
   spl_wd_inbox "$SPOOL_ROOT/$id/inbox" > "$ctx/inbox"
   rundir="$(awk -F'\t' -v i="$id" '$1 == i {d = $4} END {print d}' "$SPOOL_ROOT/registry.tsv" 2>/dev/null || true)"
-  if [[ "$rundir" == /* && ! -d "$rundir" ]]; then echo "$rundir" > "$ctx/rundir_gone"; fi
+  # a dir in the agent user's closed home is not gone: asked as that user (SPL-7926)
+  if [[ "$rundir" == /* && ! -d "$rundir" ]] && ! spl_rotate_as_agent test -d "$rundir" 2>/dev/null; then echo "$rundir" > "$ctx/rundir_gone"; fi
   spl_wd_lifetime "$id" "$ctx"
   spl_wd_idle_wait "$id" "$ctx"
   if [[ -n "$pid" ]]; then

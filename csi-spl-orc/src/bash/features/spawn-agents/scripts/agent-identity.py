@@ -969,15 +969,20 @@ def read_as(user):
     return rd
 
 
-def exists_as(user, path):
-    if os.path.exists(path):
+def isdir_as(user, path):
+    """Is PATH a dir to us, else to USER (its home may be closed to us)?"""
+    return os.path.isdir(path) or exists_as(user, path, "-d")
+
+
+def exists_as(user, path, test="-e"):
+    if test == "-e" and os.path.exists(path):
         return True
     if os.environ.get("AI_OWNER_HOP", "1") == "0":
         return False
     try:
         return (
             subprocess.run(
-                ["sudo", "-n", "-u", user, "test", "-e", path],
+                ["sudo", "-n", "-u", user, "test", test, path],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=5,
@@ -1083,13 +1088,13 @@ def cmd_restore_plan(args, proc):
                     "its session is unknown and it has no role handoff %s; not guessing one"
                     % handoff
                 )
-            elif not wt or not os.path.isdir(wt):
+            elif not wt or not isdir_as(user, wt):
                 why = "its worktree %s is gone (a fresh start needs it)" % wt
         elif not sid and kind == "mistral":
             # A fresh m- lane has no session id yet: its adapter takes '-'
             # (restore-mistral.sh plans `vibe --continue` in the worktree).
             sid = "-"
-            if not wt or not os.path.isdir(wt):
+            if not wt or not isdir_as(user, wt):
                 why = (
                     "its worktree %s is gone (a resume elsewhere would start a fresh conversation)"
                     % wt
@@ -1100,7 +1105,7 @@ def cmd_restore_plan(args, proc):
             why = "session %s is on %d records" % (sid, sid_n[sid])
         elif sid in running:
             why = "session %s is already running in another process" % sid
-        elif not wt or not os.path.isdir(wt):
+        elif not wt or not isdir_as(user, wt):
             why = (
                 "its worktree %s is gone (a resume elsewhere would start a fresh conversation)"
                 % wt

@@ -272,7 +272,7 @@ spl_peer_restart_spawn() {
     SPAWN_LANE_SCOPE="seat $id (restart $ROTATE_RID)" \
     bash "$ROTATE_SPAWN" "$PEER_HARNESS" "$id" "$wd" "$seed" peer-restart 2>&1 6>&- 7>&- 8>&- 9>&-)" || true
   ROTATE_NEW_PANE="$(grep -m1 -oE "^$id %[0-9]+" <<<"$out" | cut -d' ' -f2)"
-  [[ -n "$ROTATE_NEW_PANE" ]] || { ROTATE_ERR="spawn printed no pane: $(tr '\n' ' ' <<<"$out" | cut -c1-200)"; return 1; }
+  [[ -n "$ROTATE_NEW_PANE" ]] || { ROTATE_ERR="spawn printed no pane: $(spl_rotate_out_why "$out" 200)"; return 1; }
   t0=$SECONDS
   while :; do
     for pid in $(spl_peer_pids "$id"); do

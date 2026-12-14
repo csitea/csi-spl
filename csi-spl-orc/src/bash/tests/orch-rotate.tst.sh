@@ -206,6 +206,9 @@ echo "spawn $* SPAWN_REUSE_ID=${SPAWN_REUSE_ID:-} SPOOL_SESSION=${SPOOL_SESSION:
 [ -n "${SPAWN_PROMPT_HEAD_FILE:-}" ] && cp "$SPAWN_PROMPT_HEAD_FILE" "$T/head"
 mode="$(cat "$T/spawn.mode" 2>/dev/null || echo ok)"
 [ "$mode" = nopane ] && { echo "spawn-window: no pane"; exit 4; }
+# warncause (SPL-8012): a long stale-binary WARN first, the cause line last
+[ "$mode" = warncause ] && { echo "spool-env: WARN /x/bin/spool is older than its sources (built 2026-12-04T03:24:58Z, last source commit 2026-12-14T08:43:09Z); not using it. Rebuild: bash /x/csi-spl-api/src/bash/build.sh /x/csi-spl-api/src/go/spool-hub-api/bin/spool"
+  echo "REFUSED $2 (agy) on box: the lane would start here and this box has no agy CLI"; exit 13; }
 printf '%%20\t2001\t$0\t%s@box\n' "$2" >>"$T/tmux/panes"
 # dies: the CLI exits at once; the pane stays (remain-on-exit) with its last words
 [ "$mode" = dies ] && { printf "error: unexpected argument '--permission-mode' found\n" >"$T/tmux/screen.%20"; echo 2 >"$T/tmux/dead.%20"; }
@@ -444,6 +447,13 @@ world; echo nostart >"$T/spawn.mode"
 act DRY_RUN=0 >"$T/o" 2>&1; rc=$?
 [[ $rc -ne 0 ]] && grep -q 'FAIL SPAWN: no claude carrying c-900 started in %20' "$T/o" && grep -qx 'kill %20' "$T/tmux/log" &&
   pass "6. no pid: the new window closed, restored" || fail "6. nostart rc=$rc $(cat "$T/o")"
+# SPL-8012: the cause line a failing spawn prints after a long WARN is kept,
+# and the error stays bounded (it was the first 200 chars: the WARN alone)
+world; echo warncause >"$T/spawn.mode"
+act DRY_RUN=0 >"$T/o" 2>&1; rc=$?
+why="$(sed -n 's/.* FAIL FAIL SPAWN: spawn printed no pane: \(.*\); the old session (pid [0-9]*) keeps the role$/\1/p' "$T/o")"
+[[ $rc -ne 0 && "$why" == *"REFUSED c-900 (agy) on box: the lane would start here and this box has no agy CLI"* ]] && (( ${#why} <= 200 )) &&
+  pass "6. no pane after a WARN: the error keeps the cause line, ${#why} chars (<= 200)" || fail "6. warncause rc=$rc why=${#why}:$why"
 
 # --- 7. T-ORCH-EXIT-HANG -----------------------------------------------------------------------
 world; touch "$T/tmux/stubborn.%2" "$T/proc/1001/noterm"

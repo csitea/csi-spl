@@ -574,6 +574,22 @@ spl_rotate_vendor_id() {
   return 0
 }
 
+# spl_rotate_out_why TEXT MAX: a child's output as one line of at most MAX
+# chars for ROTATE_ERR (SPL-8012): its WARN lines go last, and the rest keeps
+# its tail when it is too long, so the cause a failing spawn prints after a
+# stale-binary WARN is never cut off by the head of the output.
+spl_rotate_out_why() {
+  local max="$2" line rest="" warn="" why
+  while IFS= read -r line; do
+    [[ "$line" =~ ^[[:space:]]*$ ]] && continue
+    if [[ "$line" == *WARN* ]]; then warn+="$line "; else rest+="$line "; fi
+  done <<<"$1"
+  why="$rest$warn"
+  (( ${#rest} > max )) && why="...${rest: -$((max - 3))}"
+  why="${why:0:max}"
+  printf '%s' "${why% }"
+}
+
 # spl_rotate_seat_switch OLD NEW: role-seat-switch.sh --apply (spool dir,
 # links for every other letter, registry, identity, the dev+prd desks);
 # ROTATE_SEAT_SWITCH replaces it in tests. Non-zero = failed, ROTATE_ERR.
@@ -581,7 +597,7 @@ spl_rotate_vendor_id() {
 spl_rotate_seat_switch() {
   local out
   out="$(${ROTATE_SEAT_SWITCH:-bash "$ROTATE_FEAT/scripts/role-seat-switch.sh"} --apply --desk-envs "${ROTATE_SWITCH_DESK_ENVS-dev prd}" "$1" "$2" 2>&1 7>&- 8>&- 9>&-)" ||
-    { ROTATE_ERR="the seat switch $1 -> $2 failed: $(tr '\n' ' ' <<<"$out" | cut -c1-300)"; return 1; }
+    { ROTATE_ERR="the seat switch $1 -> $2 failed: $(spl_rotate_out_why "$out" 300)"; return 1; }
   ROTATE_SWITCH_OUT="$(grep -c '^DO ' <<<"$out" || true) step(s)"
 }
 
@@ -1629,7 +1645,7 @@ spl_rotate_spawn_try() {
     SPAWN_LANE_SCOPE="${ROTATE_LANE_SCOPE:-role $id (rotation $ROTATE_RID)}" \
     bash "$ROTATE_SPAWN" "${ROTATE_KIND:-claude}" "$id" "$wd" "$seed" rotate 2>&1 7>&- 8>&- 9>&-)" || true
   ROTATE_NEW_PANE="$(grep -m1 -oE "^$id %[0-9]+" <<<"$out" | cut -d' ' -f2)"
-  [[ -n "$ROTATE_NEW_PANE" ]] || { ROTATE_ERR="spawn printed no pane: $(tr '\n' ' ' <<<"$out" | cut -c1-200)"; return 1; }
+  [[ -n "$ROTATE_NEW_PANE" ]] || { ROTATE_ERR="spawn printed no pane: $(spl_rotate_out_why "$out" 200)"; return 1; }
   spl_rotate_log "$ROTATE_RID" SPAWN WAIT "spawn-window: $(tr '\n' '|' <<<"$out" | tail -c 400)"
   # a CLI that exits at once must leave its last words: keep the pane until a pid shows
   spl_rotate_tmux set-option -p -t "$ROTATE_NEW_PANE" remain-on-exit on 2>/dev/null || true

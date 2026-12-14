@@ -22,6 +22,16 @@
 #      lease.log says once that the seat is on a vendor limit until the
 #      reset; the NO-LOCAL-AGENT line names the reset
 #   4. LEASE_HANDOFF=0 turns the dead handoff off
+#   5. SPL-7377 (cause measured in SPL-7895: two boxes with dead seats, both
+#      beating healthy, passed the orch row 10 times on 2026-12-06 and nobody
+#      was told): a box whose role seat the roster does not name cannot take
+#      the role. Both seats dead: ONE alert within 2 ticks, the row never moves
+#   6. the roster still names both (a dead seat leaves it up to an hour later):
+#      one hop out, one back, ONE alert, no second round
+#   7. CONTROL: the other box's seat is named: the row goes there, no alert
+#   8. the holder's box is off: the first healthy box with no able seat raises
+#      the alert once per episode, a third box nothing; CONTROLS: the holder's
+#      box beats healthy, the row is fresh, another box's seat may still take it
 #  Fixtures only in a mktemp root: the test refuses to run where its roots
 #  could reach the live /var/spool-hub.
 #------------------------------------------------------------------------------
@@ -174,6 +184,83 @@ both 400000
 for n in 400060 400120 400180 400240; do on_limit sat "$n" $((400060 + 3000)) c-001 c-002 c-003; tick sat "$n"; tick pc "$n" LEASE_HANDOFF=0; done
 [[ "$(hub2)" == "c-001@pc c-002@pc" && "$(logc pc HANDOFF-DEAD)" == 0 ]] &&
   pass "4. LEASE_HANDOFF=0 on pc turns the dead handoff off" || fail "4. off: hub $(hub2) $(lease_log pc)"
+
+# --- 5-8. SPL-7377: judged by an able seat, not by the beats ------------------------
+# the beats stub of fleet-lease-nolocal-hold.tst.sh; the roster stub prints $ROSTER
+cat >"$T/bin/beats" <<'STUB'
+#!/bin/sh
+m="${4%m}"
+jq -c --argjson now "$HUB_NOW" --argjson s "$((m * 60))" \
+  '{rows: [.[] | select(.e <= $now and .e > $now - $s) | {box, beat_at: (.e | todate)}]}' "$BEATS"
+STUB
+printf '#!/bin/sh\n[ -s "$ROSTER" ] && exec cat "$ROSTER"\nexit 1\n' >"$T/bin/roster"
+printf '#!/bin/sh\necho "$LEASE_MACHINE $HUB_NOW :: $(cat)" >>"$ALERTS"\n' >"$T/bin/alert"
+chmod +x "$T/bin/"*
+# beat_to <start> <end> <box>...: a beat every 15 s (40 of 60, healthy) from each box
+beat_to() {
+  local s="$1" e="$2" b; shift 2
+  for b in "$@"; do jq -nc --arg b "$b" --argjson s "$s" --argjson e "$e" '[range($s; $e; 15) | {box: $b, e: .}]'; done | jq -s add >"$T/beats.json"
+}
+PRIO=sat,pc,ox
+# dead <box>...: boxes whose role seats have no process; sat holds both rows at 500000
+dead() {
+  local m
+  rm -rf "${T:?}/sat" "${T:?}/pc" "${T:?}/ox" "${T:?}/hub" "${T:?}/alerts" "${T:?}/owner-dm"; mkdir -p "$T/hub"
+  echo "c-001@sat 7 500000" >"$T/hub/main.orch"; echo "c-002@sat 7 500000" >"$T/hub/main.dispatch"
+  for m in sat pc ox; do mkdir -p "$T/$m/proc"; done
+  for m in sat pc ox; do [[ " $* " == *" $m "* ]] || { agent "$m" 200 c-001; agent "$m" 201 c-002; agent "$m" 202 c-003; }; done
+}
+# t3 <box> <now> [env...]: tick with the beats, the roster and the alert stub
+t3() {
+  local m="$1" n="$2"; shift 2
+  tick "$m" "$n" LEASE_BEATS_CMD="$T/bin/beats" BEATS="$T/beats.json" LEASE_HEALTH_TTL=0 LEASE_ROSTER_CMD="$T/bin/roster" ROSTER="$T/roster.json" \
+    LEASE_ALERT=1 LEASE_ALERT_CMD="$T/bin/alert" ALERTS="$T/alerts" "$@"
+}
+al() { [[ -f "$T/alerts" ]] || { echo 0; return 0; }; grep -c -- "$1" "$T/alerts" || true; }
+gen() { cut -d' ' -f2 "$T/hub/main.$1"; }
+# run_to <from> <to> "<box>..." [step s, default 60]
+run_to() { local n m; for (( n = $1; n <= $2; n += ${4:-60} )); do for m in $3; do t3 "$m" "$n"; done; done; }
+
+beat_to 496000 503000 sat pc
+# 5. both boxes' seats dead and gone from the roster, both boxes beat healthy
+PRIO=sat,pc; dead sat pc; echo '{"sat":["c-777"],"pc":["c-778"]}' >"$T/roster.json"
+run_to 500000 500060 "sat pc"
+[[ "$(al 'NO-LOCAL-AGENT orch on sat') $(al 'NO-LOCAL-AGENT orch')" == "1 1" ]] &&
+  pass "5. both boxes' orch seats dead, both beat healthy: ONE orch alert within 2 ticks (n=1 episode, 2 boxes)" || fail "5. alerts: $(cat "$T/alerts" 2>&1) $(lease_log sat)"
+run_to 500160 501500 "sat pc" 120
+[[ "$(gen orch) $(gen dispatch) $(hub2)" == "7 7 c-001@sat c-002@sat" && "$(logc sat HANDOFF-DEAD) $(logc pc HANDOFF-DEAD)" == "0 0" ]] &&
+  pass "5. no ping-pong: over 25 min of ticks the rows were written 0 times (n=1)" || fail "5. moves: gen $(gen orch) $(gen dispatch) $(hub2)"
+[[ "$(al 'NO-LOCAL-AGENT orch') $(al 'NO-LOCAL-AGENT dispatch')" == "1 1" ]] && pass "5. still ONE alert per role after 25 min" || fail "5. repeats: $(cat "$T/alerts")"
+grep -q 'no other box can take it (pc: healthy, no able orch seat)' "$T/alerts" && pass "5. the alert says the other box beats but has no able seat" || fail "5. text: $(cat "$T/alerts")"
+# 6. the roster still names both dead seats: the row itself shows it
+dead sat pc; echo '{"sat":["c-001","c-002","c-003"],"pc":["c-001","c-002","c-003"]}' >"$T/roster.json"
+run_to 500000 500180 "sat pc"; run_to 500300 501500 "sat pc" 120
+[[ "$(gen orch) $(hubh orch) $(logc sat 'HANDOFF-DEAD orch') $(logc pc 'HANDOFF-DEAD orch')" == "9 c-001@sat 1 1" ]] &&
+  pass "6. a roster that still names both dead seats: one hop out, one back, then the row stays (n=1 episode, 25 min)" || fail "6. moves: gen $(gen orch) $(hub2) sat $(logc sat HANDOFF-DEAD) pc $(logc pc HANDOFF-DEAD)"
+[[ "$(al 'NO-LOCAL-AGENT orch') $(al 'NO-LOCAL-AGENT orch on sat')" == "1 1" ]] && pass "6. ONE alert, from the box the row came back to" || fail "6. alerts: $(cat "$T/alerts" 2>&1)"
+agent pc 200 c-001; run_to 501560 501620 "sat pc"
+[[ "$(hubh orch)" == c-001@pc ]] && pass "6. pc's seat is back: it takes the silent row itself, nobody has to hand it over" || fail "6. back: $(hub2) $(lease_log pc)"
+# 7. CONTROL: pc's seat lives and the roster names it
+dead sat; echo '{"pc":["g-001","c-002"]}' >"$T/roster.json"
+run_to 500000 500120 "sat pc"
+[[ "$(hubh orch) $(al 'NO-LOCAL-AGENT')" == "c-001@pc 0" ]] && pass "7. CONTROL: the next box's seat is in the roster (under another vendor's letter too): the row goes there, no alert" || fail "7. control: $(hub2) $(cat "$T/alerts" 2>&1)"
+# 8. the holder's box is off
+PRIO=sat,pc,ox; dead pc ox; beat_to 496000 500000 sat; cp "$T/beats.json" "$T/b1.json"; beat_to 496000 503000 pc ox; jq -s add "$T/b1.json" "$T/beats.json" >"$T/b2.json"; mv "$T/b2.json" "$T/beats.json"
+echo '{"sat":["c-001","c-002"],"pc":["c-778"]}' >"$T/roster.json"
+run_to 500060 500180 "pc ox"
+[[ "$(al NO-LOCAL-AGENT)" == 0 ]] && pass "8. CONTROL: the row is silent LEASE_STALE (180 s) or less: nothing yet" || fail "8. early: $(cat "$T/alerts")"
+run_to 500240 500300 "pc ox"; run_to 500420 501500 "pc ox" 120
+[[ "$(al 'NO-LOCAL-AGENT orch on pc') $(al 'NO-LOCAL-AGENT dispatch on pc') $(al 'on ox')" == "1 1 0" && "$(head -1 "$T/alerts")" == "pc 500240 :: "* ]] &&
+  pass "8. the holder's box is off and no box has an able seat: the first healthy box alerts once per role, at the first tick past LEASE_STALE, the third box not at all (n=1 episode, 24 min)" ||
+  fail "8. off: $(cat "$T/alerts" 2>&1)"
+echo "c-001@sat 8 501530" >"$T/hub/main.orch"; run_to 501560 501800 "pc ox"
+[[ "$(al 'NO-LOCAL-AGENT orch on pc') $(al 'NO-LOCAL-AGENT dispatch on pc')" == "2 1" ]] && pass "8. renewed, then silent again: a new episode, one more alert for that role only" || fail "8. episode: $(cat "$T/alerts")"
+dead pc ox; echo '{"sat":["c-001"],"pc":["c-778"],"ox":["c-001","c-002"]}' >"$T/roster.json"; run_to 500120 500720 "pc ox" 120
+[[ "$(al NO-LOCAL-AGENT)" == 0 ]] && pass "8. CONTROL: the roster still names ox's seat: it may take the row, no alert yet" || fail "8. named: $(cat "$T/alerts")"
+run_to 500780 500900 "pc ox"
+[[ "$(al 'NO-LOCAL-AGENT orch on pc') $(al 'on ox')" == "1 0" ]] && pass "8. nobody took it in the time every able seat has had (LEASE_SILENT_ALERT, 780 s): the alert, whatever the roster says" || fail "8. bound: $(cat "$T/alerts" 2>&1)"
+dead pc ox; beat_to 496000 503000 sat pc ox; echo '{"pc":["c-778"]}' >"$T/roster.json"; run_to 500120 501080 "pc ox" 120
+[[ "$(al NO-LOCAL-AGENT)" == 0 ]] && pass "8. CONTROL: the holder's box beats healthy: its own alert is the one, the others say nothing" || fail "8. healthy holder: $(cat "$T/alerts")"
 
 echo "---"
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }

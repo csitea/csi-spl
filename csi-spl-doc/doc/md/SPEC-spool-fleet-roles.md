@@ -641,6 +641,20 @@ resource, and its age would have come from each machine's own clock.
     healthy box, or no verdicts younger than `ASKS_SEAT_STALE` (300 s), the
     holder's box as before. The box that posted clears its own post, also
     after the dispatch role moved. Test: `asks.tst.sh` section 20.
+  - **A box that beats is not a box that can act** (SPL-7377): a dead
+    holder seat hands its role only to a healthy box that is not known to
+    have no able seat of it, and `NO-LOCAL-AGENT` is posted when no such box
+    is left. Known = the fleet roster (the lease desk's `.hub/roster.json`,
+    at most `LEASE_ROSTER_MAX_AGE` 900 s old) names no seat of the role on
+    that box, or the role was handed to it and came back unrenewed. On
+    2026-12-06 two boxes with dead seats, both beating healthy, passed the
+    orch row back and forth 10 times and nobody was told. A role whose
+    holder's box is itself not healthy and silent past `LEASE_STALE` gets
+    the same alert, once per episode, from the first healthy box with no able
+    seat. A roster can name a dead seat for up to
+    `env.box.agent_drop_after_minutes`, so a role nobody renewed for
+    `LEASE_SILENT_ALERT` (780 s) is alerted whatever it says. Test:
+    `fleet-lease-dead-holder.tst.sh` cases 5-8.
   - Tests: `csi-spl-orc/src/bash/tests/fleet-lease-vendor-failover.tst.sh`
     (the 2026-10-19 login expiry on two boxes, the lease side) and
     `role-failover.tst.sh` (the switch: grok, grok unable -> agy, the

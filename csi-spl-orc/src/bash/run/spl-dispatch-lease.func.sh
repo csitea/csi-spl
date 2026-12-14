@@ -66,6 +66,8 @@
 # @param LEASE_VENDOR_ORDER (optional) - fleet mode: the vendors, best first, default claude,grok,agy,claude2 (owner: "the order is claude -> grok -> agy"; claude2 = claude under the second login, SPL-2943); a holder of a better vendor outranks any machine rank (env or lease.conf)
 # @param LEASE_FALLBACK_WAIT (optional) - fleet mode: a seat switches to the next vendor (and a seat of a worse vendor takes a role) only when the holder has been silent LEASE_STALE + this many s per step down the vendor order (grok 1x, agy 2x), so an able claude seat on any box takes it first; default 60 (env or lease.conf)
 # @param LEASE_ROLE_SWITCH (optional) - fleet mode: 0 turns the in-place vendor switch off; LEASE_SWITCH_RETRY (default 120 s) between two launches for one seat; LEASE_SWITCH_RUN (tests) replaces ./run, LEASE_SWITCH_SYNC=1 runs it in the foreground; off under SPOOL_TEST=1 or a fake LEASE_PROC_ROOT unless LEASE_SWITCH_RUN is set
+# @param LEASE_SILENT_ALERT (optional) - fleet mode (SPL-7377): seconds a role may go unrenewed before the NO-LOCAL alert no longer waits for a box whose seat looks able; default LEASE_STALE + 2 LEASE_FALLBACK_WAIT per vendor + 2 LEASE_PERIOD (780)
+# @param LEASE_ROSTER_MAX_AGE (optional) - fleet mode: seconds after which the lease desk's roster cache (.hub/roster.json) no longer says which box has a role seat, default 900; LEASE_ROSTER_CMD (tests) prints the roster instead
 # @param LEASE_HOLDDOWN (optional) - fleet mode: a rank handback waits until this machine's candidate has been able this many s without a break (spec 092), default 300, 0 = at once
 # @param LEASE_INTERMITTENT (optional) - fleet mode: boxes, comma-separated, that lose power routinely (a laptop): a listed box never hands back by rank, it takes a role only when empty or stale (env or lease.conf)
 # @param LEASE_DESK_GATE / LEASE_DESK_DIR (optional) - fleet mode: 0 turns off the desk gate of the dispatch role (spec 092 FR-002); LEASE_DESK_DIR replaces the desk dir it reads (default <state>/desk/LEASE_TENANT/LEASE_DESK_BOX)
@@ -2517,7 +2519,7 @@ spl_fleet_role_tick() {
   [[ -s "$sincef" ]] && read -r since last stier < "$sincef"
   [[ "$since" =~ ^[0-9]+$ && "$last" =~ ^[0-9]+$ ]] && (( now - last <= LEASE_STALE )) &&
     [[ -z "$stier" || "$stier" == "$ct" ]] || since="$now"
-  if [[ -z "$cand" ]]; then rm -f "$sincef"; else echo "$since $now $ct" > "$sincef"; rm -f "$LEASE_DIR/fleet.$role.dead-since"; fi
+  if [[ -z "$cand" ]]; then rm -f "$sincef"; else echo "$since $now $ct" > "$sincef"; rm -f "$LEASE_DIR/fleet.$role."{dead-since,handed,away-alert,away-ticks,away-hold}; fi
   spl_fleet_role_hub
 }
 
@@ -2715,10 +2717,11 @@ spl_fleet_nocand() {
   local dead=""
   FWANT=""
   dead="$(spl_fleet_seat_dead "$1" "$3")"
+  spl_fleet_handed_renewed "$1" "$2"
   [[ "$2" == "$LEASE_MACHINE" ]] && FWANT="$(spl_fleet_handoff "$1" "$3")" && return 0
   [[ "$2" == "$LEASE_MACHINE" && -n "$dead" ]] && FWANT="$(spl_fleet_dead_handoff "$1" "$3" "$dead")" && return 0
   FWANT=""
-  [[ "$2" == "$LEASE_MACHINE" ]] && spl_fleet_nolocal "$1" "$3"
+  if [[ "$2" == "$LEASE_MACHINE" ]]; then spl_fleet_nolocal "$1" "$3"; else spl_fleet_nolocal_away "$1" "$2" "$3"; fi
   spl_fleet_switch_tick "$1"
 }
 
@@ -2732,7 +2735,8 @@ spl_fleet_nocand() {
 # that holds a role while no seat of the role has a live process here (none
 # under a rotation hold, for LEASE_DEAD_WAIT s, default 60) writes the row to
 # the role's seat on the next box of the role's ranking (the first healthy
-# one by the hub's beats, else the next ranked) at once, and it launches no
+# one by the hub's beats, else the next ranked; never one known to have no
+# able seat, SPL-7377) at once, and it launches no
 # in-place switch of a dead seat (SWITCH-DEAD): the seat's restore brings it
 # back, a switch has nothing to switch. One dead hand-off per role per
 # LEASE_DEAD_HANDOFF_EVERY s (600), so two boxes with dead seats pass the row
@@ -2757,23 +2761,26 @@ spl_fleet_seat_dead() {
 # spl_fleet_dead_handoff <role> <now> <dead for>: prints the new holder and
 # returns 0 when this machine hands its dead seat's <role> over; 1 when not.
 spl_fleet_dead_handoff() {
-  local role="$1" now="$2" last="" box="" seat m k="LEASE_PRIORITY_${1^^}" f="$LEASE_DIR/fleet.$1.dead-handoff" rc=0
+  local role="$1" now="$2" last="" box="" seat m ros k="LEASE_PRIORITY_${1^^}" f="$LEASE_DIR/fleet.$1.dead-handoff" rc=0
   [[ "${LEASE_HANDOFF:-1}" == 1 ]] || return 1
   read -r last < "$f" 2>/dev/null || true
   [[ "$last" =~ ^[0-9]+$ ]] && (( now - last < ${LEASE_DEAD_HANDOFF_EVERY:-600} )) && return 1
-  # every other box judged unhealthy by the beats: no box to go to, the
-  # NO-LOCAL alert says so (spl_fleet_nolocal); no verdicts = the next ranked
+  # every other box judged unhealthy by the beats, or with no able seat: no
+  # box to go to, the NO-LOCAL alert says so (spl_fleet_nolocal); no verdicts =
+  # the next ranked
   box="$(spl_fleet_fresh_other "$role")" || rc=$?
   (( rc == 1 )) && return 1
   (( rc == 0 )) || box=""
   if [[ -z "$box" ]]; then
     [[ -n "${!k:-}" ]] || k=LEASE_PRIORITY
+    ros="$(spl_fleet_roster)" || ros=""
     IFS=, read -ra _ranked <<<"${!k:-}"
-    for m in "${_ranked[@]}"; do [[ -n "$m" && "$m" != "$LEASE_MACHINE" ]] && { box="$m"; break; }; done
+    for m in "${_ranked[@]}"; do [[ -n "$m" && "$m" != "$LEASE_MACHINE" ]] && ! spl_fleet_seatless "$role" "$m" "$ros" && { box="$m"; break; }; done
   fi
   [[ -n "$box" ]] || return 1
   case "$role" in orch) seat="$LEASE_ORCH" ;; dispatch) seat="$LEASE_MASTER" ;; *) return 1 ;; esac
   echo "$now" > "$f"
+  spl_fleet_handed_note "$role" "$box"
   spl_lease_log "HANDOFF-DEAD $role: $(spl_fleet_role_seat "$role") has no live process on $LEASE_MACHINE $3 (no rotation hold) and no seat of $role here can act: the hub row goes to $seat@$box, the next box of the ranking, now"
   echo "$seat@$box"
 }
@@ -2838,6 +2845,7 @@ spl_fleet_handoff() {
   for m in "${_ranked[@]}"; do [[ -n "$m" && "$m" != "$LEASE_MACHINE" ]] && { box="$m"; break; }; done
   [[ -n "$box" ]] || return 1
   case "$role" in orch) seat="$LEASE_ORCH" ;; dispatch) seat="$LEASE_MASTER" ;; *) return 1 ;; esac
+  spl_fleet_handed_note "$role" "$box"
   spl_lease_log "HANDOFF $role: $(spl_fleet_role_seat "$role") cannot act until $(date -u -d "@$until" +%FT%TZ) (watchdog S2 kind=limit) and no seat of $role here can: the hub row goes to $seat@$box now, not after LEASE_STALE"
   echo "$seat@$box"
 }
@@ -2915,21 +2923,112 @@ spl_fleet_once() {
 # verdicts at all (LEASE_HEALTH=0, an unread beats list) = no judgement: the
 # log line only, as before.
 
-# spl_fleet_fresh_other <role>: prints the first OTHER box of the role's
-# ranking whose beat verdict is healthy; rc 1 when there is none, rc 2 when
+# ---- a box that beats is not a box that can act (SPL-7377) --------------------
+# 2026-12-06 (SPL-7895): the orch seats of two boxes were dead, both boxes beat
+# healthy, so each HANDOFF-DEAD judged the other able: the row went back and
+# forth 10 times, every write made it fresh again, and no alert came. "Can
+# take the role" is now a healthy box that is not known to have no able seat:
+# - the fleet roster (the lease desk's .hub/roster.json, the hub pushes it on
+#   every announce) names no seat of the role on it, any vendor letter: a box
+#   leaves a seat out once its own run report has called it dead or stuck for
+#   cnf env.box.agent_drop_after_minutes (60). An old or unread roster says
+#   nothing;
+# - or, inside that hour, the hub row itself says so: this box handed the role
+#   to it and it came back with no renewal by it (fleet.<role>.handed, "<box>
+#   <gen of the hand-off>"). An able seat here, or a renewal there, ends it.
+# A box skipped by mistake loses nothing: its able seat takes the silent row
+# itself after LEASE_STALE.
+
+# spl_fleet_roster: prints the roster, {<box>: [<agent id>, ...]}; rc 1 when it
+# is not known (no desk, unread, or older than LEASE_ROSTER_MAX_AGE).
+spl_fleet_roster() {
+  local LD LB f at out; local -a LAS=()
+  if [[ -n "${LEASE_ROSTER_CMD:-}" ]]; then
+    # shellcheck disable=SC2086 # a command line, split on purpose
+    out="$($LEASE_ROSTER_CMD 2>/dev/null)" || return 1
+  else
+    [[ -z "${LEASE_HUB_CMD:-}" && -n "${LEASE_TENANT:-}" && -n "${LEASE_DESK_BOX:-}" ]] || return 1
+    spl_fleet_desk_at "$LEASE_TENANT" 2>/dev/null || return 1
+    f="$LD/spool/.hub/roster.json"
+    at="$(spl_fleet_hop stat -c %Y "$f" 2>/dev/null)"
+    [[ "$at" =~ ^[0-9]+$ ]] && (( $(spl_lease_now) - at <= ${LEASE_ROSTER_MAX_AGE:-900} )) || return 1
+    out="$(spl_fleet_hop cat "$f" 2>/dev/null)" || return 1
+  fi
+  jq -ce 'select(type == "object" and length > 0)' 2>/dev/null <<<"$out"
+}
+
+# spl_fleet_seatless <role> <box> <roster|"">: 0 when <box> is known to have no
+# able seat of <role>; 1 when it may have one.
+spl_fleet_seatless() {
+  local b g ids="$LEASE_ORCH"
+  while read -r b g; do
+    [[ "$b" == "$2" && "$g" =~ ^[0-9]+$ ]] && (( FG > g )) && return 0
+  done < <(cat "$LEASE_DIR/fleet.$1.handed" 2>/dev/null)
+  [[ -n "$3" ]] || return 1
+  [[ "$1" == dispatch ]] && ids="$LEASE_MASTER $LEASE_FAILOVER"
+  [[ "$(jq -r --arg b "$2" --arg ids "$ids" 'def num: sub("^[^-]*-"; "");
+    ($ids | split(" ") | map(num)) as $n | [(.[$b] // [])[] | num] | any(. as $x | $n | index($x) != null)' <<<"$3" 2>/dev/null)" == false ]]
+}
+
+# spl_fleet_handed_note <role> <box>: the row goes to <box> with the next gen.
+spl_fleet_handed_note() {
+  local f="$LEASE_DIR/fleet.$1.handed"
+  { grep -v "^$2 " "$f" 2>/dev/null; echo "$2 $((FG + 1))"; } > "$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"
+}
+
+# spl_fleet_handed_renewed <role> <holder box>: a box that renewed the row it
+# was handed has an able seat: forget the hand-off.
+spl_fleet_handed_renewed() {
+  local f="$LEASE_DIR/fleet.$1.handed"
+  [[ -s "$f" && -n "$2" ]] || return 0
+  awk -v b="$2" -v g="$FG" '!($1 == b && g + 0 > $2 + 0)' "$f" > "$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"
+}
+
+# spl_fleet_silent_long: 0 when the row went unrenewed for so long that every
+# able seat of every vendor on any box has had its turn (LEASE_SILENT_ALERT):
+# nobody can take it, whatever the roster still says.
+spl_fleet_silent_long() {
+  local vs
+  IFS=, read -ra vs <<<"${LEASE_VENDOR_ORDER:-claude,grok,agy,claude2}"
+  spl_fleet_age_known && (( FA > ${LEASE_SILENT_ALERT:-$((LEASE_STALE + 2 * ${#vs[@]} * ${LEASE_FALLBACK_WAIT:-60} + 2 * ${LEASE_PERIOD:-60}))} ))
+}
+
+# spl_fleet_others <role> <verdicts> [<box to leave out>]: "<box>: <state>, ..."
+# for the alert, the other ranked boxes and why each cannot take the role.
+spl_fleet_others() {
+  local k="LEASE_PRIORITY_${1^^}" m st ros out=""
+  [[ -n "${!k:-}" ]] || k=LEASE_PRIORITY
+  ros="$(spl_fleet_roster)" || ros=""
+  IFS=, read -ra _ranked <<<"${!k:-}"
+  for m in "${_ranked[@]}"; do
+    [[ -n "$m" && "$m" != "$LEASE_MACHINE" && "$m" != "${3:-}" ]] || continue
+    st="$(jq -r --arg b "$m" '.[$b].state // "no beats"' <<<"$2" 2>/dev/null)"
+    if [[ "$st" == healthy ]]; then
+      if spl_fleet_seatless "$1" "$m" "$ros"; then st+=", no able $1 seat"; else st+=", did not take it"; fi
+    fi
+    out+="${out:+, }$m: $st"
+  done
+  echo "${out:-no other box ranked}"
+}
+
+# spl_fleet_fresh_other <role> [<box to leave out>]: prints the first OTHER box
+# of the role's ranking whose beat verdict is healthy and that may have an able
+# seat (spl_fleet_seatless); rc 1 when there is none, rc 2 when
 # the beats judged nobody (no verdicts: unknown) or a hub stall holds the box
 # alerts (spl_fleet_stall_view: a box it explains counts healthy).
 spl_fleet_fresh_other() {
-  local role="$1" v k="LEASE_PRIORITY_${1^^}" m
+  local role="$1" v k="LEASE_PRIORITY_${1^^}" m ros
   v="$(spl_fleet_health_get)"
   [[ -n "$v" && "$v" != '{}' ]] || return 2
   # a hub stall judges nobody (SPL-3196): no NO-LOCAL alert while it holds
   v="$(spl_fleet_stall_view "$v")" || return 2
   [[ -n "${!k:-}" ]] || k=LEASE_PRIORITY
+  ros="$(spl_fleet_roster)" || ros=""
   IFS=, read -ra _ranked <<<"${!k}"
   for m in "${_ranked[@]}"; do
-    [[ -n "$m" && "$m" != "$LEASE_MACHINE" ]] || continue
-    [[ "$(jq -r --arg b "$m" '.[$b].state // "none"' <<<"$v" 2>/dev/null)" == healthy ]] && { echo "$m"; return 0; }
+    [[ -n "$m" && "$m" != "$LEASE_MACHINE" && "$m" != "${2:-}" ]] || continue
+    [[ "$(jq -r --arg b "$m" '.[$b].state // "none"' <<<"$v" 2>/dev/null)" == healthy ]] &&
+      ! spl_fleet_seatless "$role" "$m" "$ros" && { echo "$m"; return 0; }
   done
   return 1
 }
@@ -2947,9 +3046,10 @@ spl_fleet_fresh_other() {
 # it. No seat with a process at all is no busy tick: the alert as before. The
 # NO-LOCAL-AGENT log line is not held.
 
-# spl_fleet_nolocal_hold <role> <now>: rc 0 holds the alert this tick.
+# spl_fleet_nolocal_hold <role> <now> [nolocal|away]: rc 0 holds the alert this
+# tick; the last names the counter (a role held here, or on another box).
 spl_fleet_nolocal_hold() {
-  local role="$1" now="$2" f="$LEASE_DIR/fleet.$1.nolocal-ticks" n="" last="" id live=false want="${LEASE_NOLOCAL_TICKS:-3}"
+  local role="$1" now="$2" f="$LEASE_DIR/fleet.$1.${3:-nolocal}-ticks" n="" last="" id live=false want="${LEASE_NOLOCAL_TICKS:-3}"
   for id in $(spl_fleet_role_agents "$role"); do
     [[ -n "$(spl_lease_agent_pid "$id")" || -n "$(spl_lease_held "$id")" ]] && { live=true; break; }
   done
@@ -2959,16 +3059,15 @@ spl_fleet_nolocal_hold() {
   n=$((n + 1)); echo "$n $now" > "$f"
   [[ "$want" =~ ^[0-9]+$ ]] || want=3
   (( n < want )) || return 1
-  spl_fleet_once "$role.nolocal-hold" "NO-LOCAL-HOLD $role: a seat of $role here still runs; the alert waits for $want ticks with no seat able (LEASE_NOLOCAL_TICKS)"
+  spl_fleet_once "$role.${3:-nolocal}-hold" "NO-LOCAL-HOLD $role: a seat of $role here still runs; the alert waits for $want ticks with no seat able (LEASE_NOLOCAL_TICKS)"
   return 0
 }
 
 # spl_fleet_nolocal <role> [now]: the NO-LOCAL-AGENT line (once), and the
 # alert when no other box can take the role (after the busy hold above).
 spl_fleet_nolocal() {
-  local role="$1" now="${2:-}" me="$LEASE_MACHINE" rc=0 to v others text k="LEASE_PRIORITY_${1^^}" lim limtxt="" until
+  local role="$1" now="${2:-}" me="$LEASE_MACHINE" rc=0 others text lim limtxt="" until
   [[ -n "$now" ]] || now="$(spl_lease_now)"
-  [[ -n "${!k:-}" ]] || k=LEASE_PRIORITY
   # every seat on a vendor limit (SPL-3345): the line names the reset, once
   # (also when the limit is read only after the first line)
   if lim="$(spl_fleet_role_limit "$role" "$now")"; then
@@ -2981,22 +3080,54 @@ spl_fleet_nolocal() {
   [[ -f "$LEASE_DIR/fleet.$role.nolocal-alert" ]] && return 0
   spl_fleet_nolocal_hold "$role" "$now" && return 0
   spl_fleet_fresh_other "$role" >/dev/null || rc=$?
-  (( rc == 1 )) || return 0
-  v="$(spl_fleet_health_get)"
-  others="$(jq -r --arg me "$me" --arg p "${!k:-}" '. as $v | [$p | split(",")[] | select(. != "" and . != $me)]
-    | map("\(.): \($v[.].state // "no beats")") | join(", ")' <<<"$v" 2>/dev/null)"
-  [[ -n "$others" ]] || others="no other box ranked"
+  (( rc == 1 )) || { (( rc == 0 )) && spl_fleet_silent_long; } || return 0
+  others="$(spl_fleet_others "$role" "$(spl_fleet_health_get)")"
   touch "$LEASE_DIR/fleet.$role.nolocal-alert"
   text="NO-LOCAL-AGENT $role on $me: it holds $role ($FH) with no seat able to act ($(spl_fleet_why "$role")), and no other box can take it ($others). Nobody acts as $role until a $role seat on $me is restarted."
   [[ -n "$lim" && -n "$limtxt" ]] && until="$(spl_fleet_utc "$lim")" &&
     text="NO-LOCAL-AGENT $role on $me: it holds $role ($FH) with no seat able to act ($(spl_fleet_why "$role"))$limtxt, and no other box can take it ($others). Nobody acts as $role until $until, when that limit resets, unless a seat of another vendor takes it first."
   spl_lease_log "NO-LOCAL-ALERT $role: no other fresh box ($others)"
+  spl_fleet_nolocal_say "$text"
+}
+
+# spl_fleet_nolocal_say <text>: the #alerts post and the orch holder's note.
+spl_fleet_nolocal_say() {
+  local text="$1" to="" me="$LEASE_MACHINE"
   spl_fleet_alert_post "$text" || true
-  to=""; [[ -r "$LEASE_DIR/fleet.orch.age" ]] && read -r to _ < "$LEASE_DIR/fleet.orch.age"
+  [[ -r "$LEASE_DIR/fleet.orch.age" ]] && read -r to _ < "$LEASE_DIR/fleet.orch.age"
   [[ "$to" == *@* && "$to" != none* ]] || to="$LEASE_ORCH"
   [[ "${to##*@}" == "$me" ]] && to="${to%@*}"
   spl_lease_tell "$to" "FLEET LEASE ALERT: $text"
   return 0
+}
+
+# spl_fleet_nolocal_away <role> <holder box> <now>: the same alert for a role
+# another box holds (SPL-7377). A box that is off cannot say that it has no
+# able seat, so nobody did. Now, when the row is silent past LEASE_STALE, the
+# holder's box is not healthy by the beats, no seat here can act (the caller's
+# case) and no third box can take it, the first healthy box of the ranking
+# says it, once until the row is renewed or a seat here is able. A holder's box
+# that beats healthy raises its own (spl_fleet_nolocal): two boxes never both.
+spl_fleet_nolocal_away() {
+  local role="$1" hm="$2" now="$3" f="$LEASE_DIR/fleet.$1.away-alert" v m first="" rc=0 k="LEASE_PRIORITY_${1^^}" others
+  (( FG > 0 )) && spl_fleet_age_known || return 0
+  (( FA > LEASE_STALE )) || { rm -f "$LEASE_DIR/fleet.$role."{away-alert,away-ticks,away-hold}; return 0; }
+  [[ ! -f "$f" ]] || return 0
+  v="$(spl_fleet_health_get)"
+  [[ -n "$v" && "$v" != '{}' ]] && v="$(spl_fleet_stall_view "$v")" || return 0
+  [[ -n "${!k:-}" ]] || k=LEASE_PRIORITY
+  IFS=, read -ra _ranked <<<"${!k:-}"
+  for m in "$hm" "${_ranked[@]}"; do
+    [[ "$(jq -r --arg b "$m" '.[$b].state // "none"' <<<"$v" 2>/dev/null)" == healthy ]] && { first="$m"; break; }
+  done
+  [[ "$first" == "$LEASE_MACHINE" ]] || return 0
+  spl_fleet_nolocal_hold "$role" "$now" away && return 0
+  spl_fleet_fresh_other "$role" "$hm" >/dev/null || rc=$?
+  (( rc == 1 )) || { (( rc == 0 )) && spl_fleet_silent_long; } || return 0
+  others="$(spl_fleet_others "$role" "$v" "$hm")"
+  touch "$f"
+  spl_lease_log "NO-LOCAL-ALERT $role: ${FH:-nobody} silent ${FA}s, no able seat here and no other box can take it ($others)"
+  spl_fleet_nolocal_say "NO-LOCAL-AGENT $role on $LEASE_MACHINE: ${FH:-nobody} holds $role and has not renewed it for $((FA / 60)) min, its box is $(jq -r --arg b "$hm" '.[$b].state // "sending no beats"' <<<"$v"), no seat here can act ($(spl_fleet_why "$role")), and no other box can take it ($others). Nobody acts as $role until a $role seat is restarted on one of these boxes."
 }
 
 # Mirror the holder locally and tell the agents a change moves.

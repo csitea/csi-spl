@@ -173,7 +173,7 @@ fallback-probe.tst.sh 10
 file-door-probe.tst.sh 8
 file-probe.tst.sh 8
 file-streams-measure.tst.sh 15
-fleet-lease-dead-holder.tst.sh 18
+fleet-lease-dead-holder.tst.sh 135
 fleet-lease-mirror-moved.tst.sh 4
 fleet-lease-slow-tick.tst.sh 85
 fleet-lease.tst.sh 308

@@ -84,8 +84,30 @@ get there: ack it the moment you start.
 | message a lane | `bash $SA/spool-send.sh --from c-001 --to <id>@<box> --kind <task\|note> --task <its task> --body-file <file>`. Read the last two lines unfiltered. Never use `--body "…"` with a backtick in it, because the shell runs it. Never use an owner topic uuid as `--task` (use `dispatch-<topic8>`) |
 | restart a lane fresh (same id, worktree, branch) | `./run -a do_spl_lane_restart` |
 | resume a seat with the current launcher flags | `IDENTITY_RESTORE_IDS=<id> DRY_RUN=0 ./run -a do_spl_agent_identity_restore` |
+| restore a seat on another box | `bash $SA/spawn-remote.sh --restore --box <box> --from <your id> <id>` (prints `<id>@<box> session=<sid> pid=<pid> pane=<pane>`); below |
 | close a finished lane | wait at least 3 minutes after its final report (its own deferred close may still run), then `bash $SA/tmux-close-window.sh --agent <id>` (`--dry-run` first if unsure; exit 3 = no provable owner, exit 4 = wrong window: it closes nothing). A lane's own close (its pane in that window, or its own id) gets exit 5 while its push-master status reads RUNNING or before its ACCEPTED (SPL-2095; the check is `kill-your-self-report.sh --gate`). Your close of another id is never gated |
 | retire its id | check `/var/spool-hub/registry.tsv`; still listed: `AGENT_ID=<id> ./run -a do_spl_agent_id_retire` |
+
+**Restore a seat on another box (SPL-7929).** For a dead seat on a box you
+cannot reach by ssh, also when every agent there is dead: the request goes
+through the hub, and the box's every-minute cron receiver
+(`spawn-remote.sh --serve`), not a seat, runs
+`do_spl_agent_identity_restore` for that one id. The seat comes back in its
+own session and worktree, as that box's agent user.
+
+- Only the orch or the dispatch lease holder may ask. The box compares the
+  sender with its own copy of the lease (`dispatch/lease.orch`,
+  `dispatch/lease`). On a box whose lease loop is off, that copy is the last
+  holder it read: a newer holder is refused there until the loop runs again.
+- Exit 0 means a live process carries the id. Exit 4 is refused or failed,
+  with the reason (an unknown id, already running with its pid, its worktree
+  is gone). Exit 5 is no reply in `--wait` seconds (default 300): the box is
+  off, its receiver cron or its desk sidecar is down, or its checkout is older
+  than this command.
+- The request expires before your wait ends, so one that a powered-off box
+  reads hours later starts nothing. Ask again when the box is back.
+- A restore by name clears the seat's hold (spec 102 section 6.1), as the
+  local command does.
 
 Every seat runs as the agent user, never as the box's human login user, and
 only in the permission mode the global rule `07` names. After any start:

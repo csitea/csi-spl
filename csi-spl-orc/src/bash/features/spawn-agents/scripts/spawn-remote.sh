@@ -96,6 +96,12 @@
 #   and only in a workspace whose map row here names this box as the desk's.
 #   Exit: 0 placed, 2 usage, 3 the send failed, 4 refused, 5 no reply in time.
 #
+# RESTORE (SPL-7929): bring a dead seat on another box back, also when no agent
+# lives there:
+#   spawn-remote.sh --restore --box <box> [--from <ID>] [--to <ID>] [--wait <secs>] <ID>
+#   "restore-request v1", served by the same tick, for the orch or the dispatch
+#   lease holder only. Contract and exits: lib/spawn-remote-restore.inc.sh.
+#
 # Test seams: SPAWN_REMOTE_WINDOW_CMD replaces "bash spawn-window.sh";
 # SPAWN_REMOTE_SEND_CMD replaces "bash spool-send.sh";
 # SPAWN_REMOTE_ISSUE_CMD replaces do_spl_lane_issue on the receiver.
@@ -115,6 +121,8 @@ HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 spool_env_resolve
 # shellcheck source=../lib/spool-fleet.inc.sh
 . "$HERE/../lib/spool-fleet.inc.sh"
+# shellcheck source=../lib/spawn-remote-restore.inc.sh
+. "$HERE/../lib/spawn-remote-restore.inc.sh"
 
 MAGIC_REQ="spawn-request v1"
 MAGIC_REP="spawn-reply v1"
@@ -779,9 +787,10 @@ serve() {
           "$MAGIC_CANCEL") note_cancel "$me" "$f" </dev/null ;;
           "$MAGIC_REQ") handle "$me" "$f" </dev/null ;;
           "$MAGIC_ISSUE") handle_issue "$me" "$f" </dev/null ;;
+          "$MAGIC_RESTORE") handle_restore "$me" "$f" </dev/null ;;
         esac
       done < <(find "$d" -maxdepth 1 -name '*.json' -mmin -1440 -print0 2>/dev/null |
-               xargs -0 -r grep -lF -e "$MAGIC_REQ" -e "$MAGIC_CANCEL" -e "$MAGIC_ISSUE" 2>/dev/null | sort)
+               xargs -0 -r grep -lF -e "$MAGIC_REQ" -e "$MAGIC_CANCEL" -e "$MAGIC_ISSUE" -e "$MAGIC_RESTORE" 2>/dev/null | sort)
     done
   done
   return 0
@@ -820,6 +829,7 @@ case "${1:-}" in
   --cancel) shift; cancel "$@" ;;
   --issue) shift; issue_request "$@" ;;
   --issue-end) shift; issue_end_request "$@" ;;
+  --restore) shift; restore_request "$@" ;;
   ""|-h|--help) usage ;;
   *) request "$@" ;;
 esac

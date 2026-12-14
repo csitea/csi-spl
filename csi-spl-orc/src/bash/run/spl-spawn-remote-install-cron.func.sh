@@ -8,7 +8,9 @@
 # @description holder asked for through the spool (spawn-remote.sh --box
 # @description <this box> on any machine) and replies with "<id>@<box> <pane>";
 # @description a request from anyone else is refused and logged in
-# @description <spool root>/spawn-remote/serve.log. Tagged
+# @description <spool root>/spawn-remote/serve.log. The same tick restores a
+# @description dead seat of this box for the orch or the dispatch lease holder
+# @description (spawn-remote.sh --restore, SPL-7929). Tagged
 # @description `# <org>-<app>:spawn-remote`, matched EXACTLY at the end of the
 # @description line; idempotent. It points at the same self-updating checkout
 # @description as the desk reconcile (<shared checkout>-desk-cron,

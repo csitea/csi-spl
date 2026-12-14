@@ -127,7 +127,7 @@ case for the one- and two-line messages agents actually send.
 | `0` | typed into the pane | delivered and visible |
 | `5` | no live window carries `<TO>` | delivered; read on the next `spool recv` |
 | `6` | REFUSED: the pane holds unsent typed text, or HELD: its poke lock stayed busy (§3.1) | delivered; never clobbered; it waits in the inbox. `spool-notify.sh` (the desk sidecar) and `spool-poke-retry.sh` queue the line for a retry; `spool-send.sh` does not, it logs `refused-<kind>` in `lifetime/input.log` and exits 6 |
-| `7` | the pane runs only shells (the agent has exited) | delivered |
+| `7` | the pane runs only shells, or sits at a bare shell prompt (the agent has exited) | delivered |
 
 Every one of them means the file was written: the notification is the second
 leg, and 002 keeps the file as the record.
@@ -213,8 +213,11 @@ cleared. By design, "human" means an attached client: a paste typed by a process
   command OUTPUT on that line far more often than type-ahead, and a false
   refusal silently drops the terminal leg.
 - Poke a pane that has lost its agent (only `bash`/`sh`/`zsh`/`dash`/`login` on
-  its tty). `sudo` and `su` on that tty are NOT that case: the launcher hops
+  its tty), or that sits at a bare shell prompt: the tty's foreground process
+  group is led by a shell with no script and no `-c`, whatever else is on the
+  tty (`spool_tty_at_shell`, SPL-7911: a child an exited CLI left behind made
+  the pane read as live). `sudo` and `su` on that tty are NOT that case: the launcher hops
   through them and the CLI runs on its own pty.
 - Send more than one line, or a line whose inertness depends on the body.
 
-<!-- version: 1.3.2 · updated: 2026-12-10 · last-edit: 2026-12-10T07:15:00Z -->
+<!-- version: 1.3.3 · updated: 2026-12-14 · last-edit: 2026-12-14T02:49:49Z -->

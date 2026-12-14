@@ -944,6 +944,24 @@ spool_id_of_window() {  # WINDOW_NAME
   return 0
 }
 
+# 0 when TTY sits at a bare shell prompt: its foreground process group is led
+# by a shell with no script and no -c. That is what a launcher leaves when its
+# agent exits (`exec ... bash --norc`, restore-core and spawn-core), and a line
+# typed there is a shell command. Other processes on the tty do not count: a
+# child the CLI left behind made "only shells on the tty" read an exited agent
+# as live (SPL-7911). A live agent, a launcher, or a CLI started by hand at that
+# prompt leads the group itself, so nothing has to be cleared on a restart.
+spool_tty_at_shell() {  # TTY
+  [ -n "${1:-}" ] || return 1
+  ps -t "${1#/dev/}" -o pid=,tpgid=,args= 2>/dev/null | awk '
+    $1 == $2 && $3 ~ /^-?([^ ]*\/)?(ba|da|z)?sh$/ {
+      bare = 1
+      for (i = 4; i <= NF; i++) if ($i !~ /^(--norc|--login|-i|-l)$/) bare = 0
+      if (bare) at = 1
+    }
+    END { exit !at }'
+}
+
 # The live pane of an agent: registry rows newest-first whose pane still
 # exists AND whose window still carries the id, else the first live window
 # named for the id. Never a window named "<ID>-<hhmm>Z-retiring": a rotation's

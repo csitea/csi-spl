@@ -67,10 +67,31 @@ sidecars, dev runs 1 sidecar. So the native path holds on both boxes.
 | `weekly-full-scan` | `0 17 * * 5` | `weekly-full-scan-cron.sh` (iac) | `do_install_weekly_full_scan_cron` (iac) | yes |
 | `box-update` | `0 0,12 * * *` (`BOX_UPDATE_CRON_SCHEDULE`) | `do_spl_box_update` | `do_spl_box_update_install_cron` (`c8ec112d0`) | not measured |
 | `box-cron:*` (4 rows) | per `cnf/box-crons/box-crons.manifest` | box sessions, graft | `do_install_box_crons` (spec 069) | no |
+| `box-cron:main-checkout-ff` | `*/5` | `main-checkout-ff-cron.sh`: the main checkout follows trunk, fast-forward only (SPL-8010) | `do_install_box_crons` | not measured |
 | `peer-restart`, `peer-distill`, `peer-ensure` | spec 068 6.2 | the peer crons; they replace the two rotations and the sweep | `do_spl_peer_crons` (`APPLY=1`, owner's go) | no |
 | `pool-serve` | `* * * * *` | `do_spl_pool_serve` | `do_spl_pool_serve_install_cron` (spec 070 L3) | not built |
 
 Measure it again: `crontab -l | grep -o '# csi-spl:[a-z0-9:-]*$'`.
+
+**Where the crons' code comes from (SPL-8010).** Two checkouts feed the
+crontabs. The `<shared checkout>-desk-cron` one moves itself: every line that
+runs from it starts with `git fetch` + `git checkout --detach origin/master`
+under its lock (`spl_desk_cron_update_pre`). Every other line (the box-cron
+rows, the sweeps, the reaps, the identity and login checks)
+runs from the MAIN checkout (`$APP_PATH`, on `master`; 26 crontab lines of the two box users on one box, 2026-12-15), which until SPL-8010
+moved only as a side effect: a spawn's `_spawn_sync_main`
+(`spawn-core.inc.sh`), a lane's closing step (5), or the 12-hourly
+`box-update` line where it is installed. On a cordoned or quiet box those
+crons ran old code for hours (2026-12-14: 04eb06272 from a 07:54Z cordon on;
+`box-update` was not in that box's crontab). The box-cron row
+`main-checkout-ff` (`*/5`, `csi-spl-orc/src/bash/scripts/main-checkout-ff-cron.sh`)
+now fetches and fast-forwards the main checkout on its own, under
+`<git dir>/main-checkout-ff.lock`. It only fast-forwards: a checkout off
+`master`, with changed tracked files, or with commits not on trunk is left as
+it is, logged every tick and reported once per state to the orchestrator.
+Install it on a box from that box's main checkout, as the user that owns it:
+`cd csi-spl-orc && BOX_CRONS_ONLY=main-checkout-ff DRY_RUN=0 ./run -a do_install_box_crons`.
+Test: `csi-spl-orc/src/bash/tests/main-checkout-ff-cron.tst.sh`.
 
 Go build caches are pruned by `do_prune_go_build_cache` on its own `*/5` crontab line (`# csi-spl:go-cache-prune`, installed like the box-stats cron by `do_setup_go_cache_prune_cron`): every hour, and on any tick where the filesystem that holds the cache is at or over 85% full. A cache whose user runs a Go build (a `go`, `compile`, `link`, `vet` or lint process of that user) is a `KEEP busy` line and loses only entries untouched for over `GO_CACHE_BUSY_MIN_AGE_MIN` (default 180 min), by the age step and then the 8G cap, oldest first; an executable entry counts by its directory's mtime and each age is checked again right before its delete (SPL-3110: Go refreshes a used entry's mtime once it is an hour old, so an entry a running build uses is never that old; SPL-2986: 2026-10-23 two pre-push api runs failed with go-build "no such file" when fresh entries were trimmed under them; skipping the whole busy cache let it reach 15G on sat the same day). A build that starts between an idle plan and its delete stops that run. On a critical disk the busy size cap goes deeper (SPL-3912): when the cache is over its cap and its filesystem is at or over the disk headroom guard's critical mark (`spl_box_disk_marks`, `DISK_HEADROOM_CRIT_PCT`, default 92), the cap step takes entries idle over 61 min instead of `GO_CACHE_BUSY_MIN_AGE_MIN`, with a `CRIT` line and `idle_min=` / `crit_pct=` on the cap `PLAN` line; the age step and a cache on a roomier disk keep the 180-min cut-off (sat 2026-10-27: an always-busy user kept 13G against the 8G cap and /mnt/data reached 93%). The busy size cap's cut-off follows the jobs that run (SPL-7353): 60 min + the oldest running go job's age + `GO_CACHE_BUSY_MARGIN_MIN` (default 10), no lower than 61 and no higher than `GO_CACHE_BUSY_MIN_AGE_MIN`, with an `INFO` line naming that job's age; a running job used an entry no earlier than its start, and Go keeps a used entry's mtime within the hour, so nothing it uses is older than that (sat 2026-12-06: some go job always ran, 15.4 GB was written in the 75 min after a reboot, the fixed 180-min cut-off let the cap take 591 MB of 15.9 GB excess and the cache sat at 24 GB against 8). Each run starts with one timestamped `START` line in `cron.out`.
 

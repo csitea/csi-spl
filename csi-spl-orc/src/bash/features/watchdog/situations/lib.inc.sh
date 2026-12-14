@@ -18,7 +18,8 @@
 #   held         a copy of <spool root>/peer/<id>/held (seats only)
 #   seat         present when <id> is a seat of <spool root>/peer/seats
 #   inbox        "<mtime epoch> <file> <kind> <from>" per <spool root>/<id>/inbox/*.json
-#                (kind, from "-" when unreadable; old two-field lines still read)
+#                [relay] (kind, from "-" when unreadable; old two-field lines still read;
+#                "relay": a spawn-request / spawn-reply envelope, SPL-7941)
 #   rundir_gone  the registry workdir of a lane that no longer exists
 #   standing     present when an idle <id> is a standing seat (<spool root>/<id>/lifetime/standing)
 #   result_wait  "<epoch> <task_id> <to>": an idle lane's newest result to another agent,

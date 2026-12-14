@@ -329,6 +329,11 @@ echo '{"v":1,"kind":"bug","from":"c-002","to":"c-990","body":"x"}' > "$J/c-990/i
 ja && fail "spl_wd_job_after: a bug from another agent read as a job" || pass "spl_wd_job_after: a bug from another agent is not a job"
 echo '{"v":1,"kind":"msg","from":"c-002","to":"c-990","body":"x"}' > "$J/c-990/inbox/m.json"
 ja && pass "spl_wd_job_after control: a msg after it is a job" || fail "spl_wd_job_after: a msg read as no job"
+rm -f "$J/c-990/inbox/"*.json
+printf '%s' '{"v":1,"kind":"result","from":"c-002@box2","to":"c-990","body":"spawn-reply v1\nstatus: ok"}' > "$J/c-990/inbox/sr.json"
+ja && fail "SPL-7941 spl_wd_job_after: a spawn-reply read as a job" || pass "SPL-7941 spl_wd_job_after: a spawn-reply after the result is not a job"
+printf '%s' '{"v":1,"kind":"result","from":"c-002@box2","to":"c-990","body":"done\nspawn-reply v1"}' > "$J/c-990/inbox/sr.json"
+ja && pass "SPL-7941 spl_wd_job_after control: a result whose first line is not the form is a job" || fail "SPL-7941 spl_wd_job_after: a plain result read as no job"
 
 # S3: a bare shell in the agent's window
 ctx s3; cp "$FX/idle.pane" "$C/pane"; echo bash > "$C/fg"; printf 'bash\n' > "$C/tree"
@@ -804,6 +809,34 @@ grep -q 'c-918 HIT S1 age=375 prog=unknown .*-> ring$' <<<"$out" && grep -q -- '
 echo '{"type":"assistant","timestamp":"2027-01-15T07:00:00Z","message":{"content":[{"type":"text","text":"done"}]}}' > "$T/tr.4018"
 NOW=$((T0 + 60)) out="$(wd)"; settle
 grep -qx 'takeover c-918 S1' "$T/takeovers" && pass "4 control: with a known stale progress the same wait is taken over" || fail "4 unknown control: $out"
+# SPL-7941 (c-001@deb dry-run 1c643e07, 2026-12-13 22:28Z, n=1): a spawn-request
+# or spawn-reply (spawn-remote.sh's relay envelopes for the box, read by
+# --serve, not work for the agent) is no S1 job; its form is the body's first
+# line, after a relayed "from_agent:" line. Control: a real task still hits.
+s1relay() {  # s1relay <id> <pid> <kind> <body>: its only inbox file 250 s unread
+  reset_box; agent "$1" %1 "$2"
+  echo '{"type":"assistant","timestamp":"2027-01-15T07:00:00Z","message":{"content":[{"type":"text","text":"done"}]}}' > "$T/tr.$2"
+  jq -n --arg k "$3" --arg b "$4" --arg to "$1" '{v: 1, kind: $k, from: "c-002@box2", to: $to, task_id: "t-1", body: $b}' > "$S/$1/inbox/q.json"
+  touch -d "@$((T0 - 250))" "$S/$1/inbox/q.json"
+  out="$(wd)"; settle
+}
+s1relay c-925 4025 task $'spawn-request v1\nkind: claude\ntitle: auto'
+grep -q 'c-925 OK' <<<"$out" && [[ ! -s "$T/sent" && ! -s "$T/takeovers" ]] && pass "4 SPL-7941 a spawn-request 250 s unread: OK, no ring, no takeover" || fail "4 spawn-request: $out / $(cat "$T/takeovers" 2>/dev/null)"
+s1relay c-925 4025 task $'from_agent: c-002@box2\nspawn-request v1\nkind: claude'
+grep -q 'c-925 OK' <<<"$out" && [[ ! -s "$T/takeovers" ]] && pass "4 SPL-7941 a relayed spawn-request (from_agent: first) 250 s unread: OK, no takeover" || fail "4 relayed spawn-request: $out"
+s1relay c-925 4025 result $'spawn-reply v1\nstatus: ok'
+grep -q 'c-925 OK' <<<"$out" && [[ ! -s "$T/takeovers" ]] && pass "4 SPL-7941 a spawn-reply 250 s unread: OK, no takeover" || fail "4 spawn-reply: $out"
+s1relay c-925 4025 reject $'spawn-reply v1\nstatus: refused'
+grep -q 'c-925 OK' <<<"$out" && [[ ! -s "$T/takeovers" ]] && pass "4 SPL-7941 a refused spawn-reply (kind reject) 250 s unread: OK, no takeover" || fail "4 spawn-reply reject: $out"
+s1relay c-925 4025 task $'please read: spawn-request v1 is the relay form\nfix it'
+grep -qx 'takeover c-925 S1' "$T/takeovers" && pass "4 SPL-7941 control: a task that only MENTIONS spawn-request v1 is a job, taken over" || fail "4 mention control: $out"
+s1relay c-925 4025 task 'do the work'
+grep -qx 'takeover c-925 S1' "$T/takeovers" && pass "4 SPL-7941 control: a real task 250 s unread is taken over" || fail "4 task control: $out"
+grep -q ' q.json task c-002@box2$' "$D/wd/ctx/c-925/inbox" && pass "4 SPL-7941 the ctx inbox of a real task carries no relay mark" || fail "4 ctx task: $(cat "$D/wd/ctx/c-925/inbox")"
+# the reader is the one form spawn-remote.sh sends: its MAGIC_REQ / MAGIC_REP
+forms="$(bash -c 'do_log() { :; }; source "$1/src/bash/run/spl-watchdog.func.sh"; printf %s "${SPL_WD_RELAY_FORMS:-}"' _ "$PROJ_ROOT")"
+magic="$(sed -nE 's/^MAGIC_(REQ|REP)="([^"]*)"$/\2/p' "$PROJ_ROOT/src/bash/features/spawn-agents/scripts/spawn-remote.sh" | paste -sd'|')"
+[[ -n "$magic" && "$forms" == "$magic" ]] && pass "SPL-7941 SPL_WD_RELAY_FORMS is spawn-remote.sh's MAGIC_REQ|MAGIC_REP ($forms)" || fail "relay forms '$forms' vs spawn-remote '$magic'"
 
 # S4: Escape, then takeover 60 s later
 reset_box; agent c-914 %1 4014

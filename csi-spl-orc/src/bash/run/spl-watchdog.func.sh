@@ -1036,34 +1036,50 @@ spl_wd_idle_wait() {
   return 0
 }
 
+# The relay envelopes of spawn-remote.sh (SPL-7941): a spawn-request or a
+# spawn-reply is read by the box's --serve tick, not by the agent, so S1
+# counts neither as a job. The form is the message's own: the first body
+# line, after a relayed "from_agent:" line, exactly as spawn-remote.sh reads
+# it (body_of | strip_from_agent | sed -n 1p); never a word anywhere in the
+# body. SPL_WD_RELAY_FORMS is its MAGIC_REQ|MAGIC_REP (a test holds them
+# equal); SPL_WD_RELAY_JQ defines `relay` for a jq that gets --arg forms.
+SPL_WD_RELAY_FORMS='spawn-request v1|spawn-reply v1'
+# shellcheck disable=SC2016 # jq source, not shell
+SPL_WD_RELAY_JQ='def relay: (.body // "" | tostring | split("\n")
+  | if ((.[0] // "") | startswith("from_agent: ")) then .[1:] else . end
+  | (.[0] // "") | sub("\r$"; "")) as $f | ($forms | split("|") | any(. == $f)); '
+
 # spl_wd_job_after ID FILE: 0 when ID's inbox or archive holds a job newer
 # than FILE: not a note (or a kind that routes as one, SPOOL_NOTE_KINDS, spec
-# 033 K.3) and not its own (S1's rule; one that does not parse counts as a job).
+# 033 K.3), not a relay envelope (SPL_WD_RELAY_JQ) and not its own (S1's rule;
+# one that does not parse counts as a job).
 spl_wd_job_after() {
   local f
   { [[ -n "${SPOOL_NOTE_KINDS:-}" ]] && declare -F spool_kind_in >/dev/null; } || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../features/spawn-agents/lib/spool-env.inc.sh"
   while IFS= read -r -d '' f; do
-    [[ "$(jq -r --arg me "$1" --arg nk "$SPOOL_NOTE_KINDS" '(.kind as $k | $nk | split("|") | any(. == $k)) or ((.from // "") | sub("@.*"; "")) == $me' "$f" 2>/dev/null)" == true ]] || return 0
+    [[ "$(jq -r --arg me "$1" --arg nk "$SPOOL_NOTE_KINDS" --arg forms "$SPL_WD_RELAY_FORMS" "$SPL_WD_RELAY_JQ"'
+      (.kind as $k | $nk | split("|") | any(. == $k)) or relay or ((.from // "") | sub("@.*"; "")) == $me' "$f" 2>/dev/null)" == true ]] || return 0
   done < <(find "$SPOOL_ROOT/$1/inbox" "$SPOOL_ROOT/$1/archive" -maxdepth 1 -type f -name '*.json' -newer "$2" -print0 2>/dev/null)
   return 1
 }
 
-# "<mtime epoch> <file> <kind> <from>" per <dir>/*.json, one jq for the
-# whole inbox; a file that does not parse reads "- -" (S1 counts it as a job).
+# "<mtime epoch> <file> <kind> <from>[ relay]" per <dir>/*.json, one jq for
+# the whole inbox; a file that does not parse reads "- -" (S1 counts it as a
+# job). " relay" marks a relay envelope (SPL_WD_RELAY_JQ), which S1 skips.
 spl_wd_inbox() {
   local dir="$1" q f
   local -a fs=()
-  q='[.kind, .from] | map(. // "-" | tostring | gsub("[[:space:]]"; "") | if . == "" then "-" else . end)
-    | "\(input_filename | sub(".*/"; "")) \(join(" "))"'
+  q="$SPL_WD_RELAY_JQ"'relay as $r | [.kind, .from] | map(. // "-" | tostring | gsub("[[:space:]]"; "") | if . == "" then "-" else . end)
+    | "\(input_filename | sub(".*/"; "")) \(join(" "))\(if $r then " relay" else "" end)"'
   mapfile -t fs < <(find "$dir" -maxdepth 1 -type f -name '*.json' 2>/dev/null)
   (( ${#fs[@]} )) || return 0
   {
     # a file that does not parse stops jq: then one jq per file
-    jq -r "$q" "${fs[@]}" 2>/dev/null ||
-      for f in "${fs[@]}"; do jq -r "$q" "$f" 2>/dev/null || true; done
+    jq -r --arg forms "$SPL_WD_RELAY_FORMS" "$q" "${fs[@]}" 2>/dev/null ||
+      for f in "${fs[@]}"; do jq -r --arg forms "$SPL_WD_RELAY_FORMS" "$q" "$f" 2>/dev/null || true; done
     echo "--"
     find "$dir" -maxdepth 1 -type f -name '*.json' -printf '%T@ %f\n' 2>/dev/null | sed 's/\.[0-9]* / /'
-  } | awk '$0 == "--" {m = 1; next} !m {k[$1] = $2 " " $3; next}
+  } | awk '$0 == "--" {m = 1; next} !m {k[$1] = $2 " " $3 (NF > 3 ? " " $4 : ""); next}
       {print $1, $2, (($2 in k) ? k[$2] : "- -")}'
   return 0
 }

@@ -23,6 +23,9 @@
 #      (rc 124) and names each file still running as FAILED: <feature>/<file>
 #      (still running at the timeout), never a file that finished (a full-tier
 #      run on a loaded sat TIMED OUT naming nothing, c-981, n=1)
+#   8. a feature test that leaves its private tmux server (it died before its
+#      EXIT trap): the part stops the server, its panes and their children
+#      and names the socket; CONTROL: a clean run names none (SPL-7947)
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset PRE_PUSH_NO_CACHE PRE_PUSH_MODE PRE_PUSH_SKIP_PASSED PRE_PUSH_ONLY PRE_PUSH_LINT PRE_PUSH_LINT_ONLY PRE_PUSH_CROSS PRE_PUSH_E2E PRE_PUSH_FEATURES 2>/dev/null || true  # SPL-5063: the caller's gate switches must not change these verdicts; a case sets its own
@@ -187,6 +190,44 @@ eq "a timeout during the listing fails with 124" 124 "$rc"
 grep -q '^FAILED: .* (still running at the timeout)$' <<<"$out" \
   && pass "a timeout during the listing still names what it stopped" || fail "a timeout during the listing names something" "$out"
 _pp_budget() { echo 60; }
+
+# 8 (SPL-7947): a feature test that dies before its EXIT trap (SIGKILL)
+# leaves its private tmux server: it has its own session, outside the
+# runner's process group (c-511's gate: a CLE-4441 test server and its
+# notice strip, ~2 h). The part stops every tmux server on a socket under
+# its TMPDIR, the server's panes and their children, by pid.
+if command -v tmux >/dev/null; then
+  T8="$ROOT/leak"; F8="$T8/csi-spl-orc/src/bash/features"; mkdir -p "$F8/leaky/tests"
+  printf 'exit 0\n' >"$F8/leaky/tests/test-leaky.sh"
+  cat >"$F8/run-ci-tests.sh" <<'EOF8'
+d="$(mktemp -d)"; s="$d/tmux.sock"
+tmux -S "$s" -f /dev/null new-session -d -s t 'sleep 600'
+tmux -S "$s" new-window -d -t t: 'sleep 600 | while read -r _; do :; done'
+{ tmux -S "$s" display-message -p '#{pid}'
+  for p in $(tmux -S "$s" list-panes -a -F '#{pane_pid}'); do echo "$p"; ps -o pid= --ppid "$p" | tr -d ' '; done
+} >>"$LEAK_PIDS"
+echo "leaky/test-leaky.sh                                     PASS           1.0"
+EOF8
+  export LEAK_PIDS="$ROOT/leak.pids"; : >"$LEAK_PIDS"
+  _PPF_FEATS="leaky"
+  out="$(_pp_part_orc_features "$T8")"; rc=$?
+  eq "8. a run that leaves a tmux server still passes" 0 "$rc"
+  [[ "$(wc -l <"$LEAK_PIDS")" -ge 3 ]] && pass "8. the leaky test started a server, a pane and its child" \
+    || fail "8. the leaky test started its processes" "$(cat "$LEAK_PIDS")"
+  left=""
+  for p in $(cat "$LEAK_PIDS"); do
+    st="$(ps -o stat= -p "$p" 2>/dev/null)"; [[ -n "$st" && "$st" != Z* ]] && left+=" $p"
+  done
+  eq "8. no process of that server is left after the part" "" "$left"
+  grep -q '^orc-features: tmux-reap: /tmp/ppf\.[^ ]*/tmux.sock [0-9]* pid(s)$' <<<"$out" \
+    && pass "8. the part names the server it stopped" || fail "8. the part names the server it stopped" "$out"
+  for p in $left; do kill -9 "$p" 2>/dev/null; done
+  _PPF_FEATS="alpha"; out="$(_pp_part_orc_features "$T")"
+  grep -q 'tmux-reap' <<<"$out" && fail "8. CONTROL: a clean run names no server" "$out" \
+    || pass "8. CONTROL: a clean run names no server"
+else
+  pass "SKIP case 8: no tmux on PATH"
+fi
 
 echo "-- check-pre-push-features.tst.sh: $fails failed"
 [[ "$fails" -eq 0 ]]

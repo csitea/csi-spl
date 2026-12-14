@@ -84,7 +84,11 @@ t_box_env() {  # [LINE ...]
   [ -d "$T_TMP" ] || { echo "t_box_env: REFUSED: $T_TMP does not exist" >&2; return 96; }
   if [ "$#" -eq 0 ]; then rm -f "$SPOOL_ROOT/box.env"; else printf '%s\n' "$@" > "$SPOOL_ROOT/box.env"; fi
 }
+# The private server and every process its panes started, by pid: kill-server
+# alone leaves a pane that ignores SIGHUP (SPL-7947, lib/tmux-server-reap.inc.sh).
 t_cleanup() {
+  # shellcheck source=../lib/tmux-server-reap.inc.sh
+  . "$T_FEAT/lib/tmux-server-reap.inc.sh" && tmux_server_reap "$SPOOL_TMUX_SOCKET" >/dev/null
   tmux -S "$SPOOL_TMUX_SOCKET" kill-server 2>/dev/null || true
   rm -rf "$T_TMP"
 }

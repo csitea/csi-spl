@@ -122,6 +122,28 @@ _pp_part_orc_features() {
   # runner, so a timed-out part never names nothing.
   [[ "$rc" -eq 124 ]] && ! grep -q '^UNFINISHED ' "$tmp.out" &&
     echo "FAILED: run-ci-tests.sh (stopped before it named a file:${feats})"
+  _ppf_reap_tmux "$tmp"
   rm -rf "$tmp" "$tmp.out"
   return "$rc"
+}
+
+# The reaper, from this checkout (the tree under test may predate it).
+_PPF_REAP_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/csi-spl-orc/src/bash/features/spawn-agents/lib/tmux-server-reap.inc.sh"
+
+# _ppf_reap_tmux <dir> - stop every tmux server on a socket under <dir>, with
+# its panes and their children, by pid (SPL-7947). A feature test that died
+# before its EXIT trap (SIGKILL) leaves its private server running: the
+# server has its own session, outside the runner's process group. c-511's
+# gate left one (a CLE-4441 test server and its notice strip) for ~2 h.
+_ppf_reap_tmux() {
+  local -a socks
+  mapfile -t socks < <(find "$1" -type s 2>/dev/null)
+  (( ${#socks[@]} )) || return 0
+  # shellcheck source=../../../../csi-spl-orc/src/bash/features/spawn-agents/lib/tmux-server-reap.inc.sh
+  if ! . "$_PPF_REAP_LIB" 2>/dev/null; then
+    echo "WARN orc-features: cannot read $_PPF_REAP_LIB; tmux sockets left under $1: ${socks[*]}"
+    return 0
+  fi
+  tmux_server_reap "${socks[@]}" | sed 's/^/orc-features: /'
+  return 0
 }

@@ -32,6 +32,18 @@
 #    10. tree fails only the new w   -> base runs the whole suite, FAIL (NEW)
 #   Red control: PP_FUNC_FROM=<check-pre-push.func.sh before p12-02>: 6d, 7, 8
 #   and 9 FAIL (base asked for the whole suite).
+#   A test's own count line (SPL-7957): git-prune-round-branches.tst.sh ends
+#   with `FAILED: <n>` before the runner's `FAILED: <file>`, so the signature
+#   holds `suite 2`. That item made the hand-over empty and the base re-ran
+#   the whole full-tier orc suite (807 files, ~3500 s on 4 jobs) after every
+#   failing full run: 4 of 5 full orc FAILs on one box, 2026-12-14, held
+#   their slot 7030..7338 s, the 5th (no such line) 4016 s.
+#    6e. _pp_sig_suites: a bare number (`suite 2`) is skipped, not a reason
+#        to re-run the whole part
+#    11. PRE_PUSH_TIER=full, tree fails b with its own `FAILED: 2` line, base
+#        too -> base asked for b only, WARN-pre-existing as before
+#   Red control: PP_FUNC_FROM=<check-pre-push.func.sh before SPL-7957>: 6e and
+#   11 FAIL (11: base asked for a b c).
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_COMMON_DIR GIT_PREFIX 2>/dev/null || true
@@ -96,7 +108,12 @@ else
 fi
 echo "$(cat "$root/which") $list" >>"$RUNLOG"
 rc=0
-for f in $list; do grep -qx "$f" "$root/red" && { echo "FAILED: $f"; rc=1; }; done
+for f in $list; do
+  grep -qx "$f" "$root/red" || continue
+  # a test that prints its own count first (git-prune-round-branches.tst.sh)
+  grep -qx "$f" "$root/selfcount" 2>/dev/null && echo "FAILED: 2"
+  echo "FAILED: $f"; rc=1
+done
 exit "$rc"
 EOF
   cat >"$c/bash-cleancode.tst.sh" <<'EOF'
@@ -115,6 +132,7 @@ recheck() {  # <base-red> <tree-red> <base-clean> <tree-clean> [<tier>]
   {
     git init -q "$R"; _fixture "$R"
     echo base >"$R/which"; printf '%s\n' "$1" >"$R/red"; echo "$3" >"$R/cleanred"
+    printf '%s\n' "${SELFCOUNT:-}" >"$R/selfcount"
     git -C "$R" add -A; git -C "$R" commit -qm base; git -C "$R" branch trunkbase
     echo tree >"$R/which"; printf '%s\n' "$2" >"$R/red"; echo "$4" >"$R/cleanred"
     echo '# changed' >>"$R/csi-spl-orc/src/bash/run/thing.func.sh"
@@ -145,6 +163,10 @@ eq "4. full tier, tree fails b -> base asked for 1 file" "b.tst.sh" "$(cut -d'|'
 eq "4. ... the verdict is WARN-pre-existing, as before" "WARN" "$(cut -d'|' -f1 <<<"$out")"
 
 eq "5. the hand-over is unset after the base run" "" "$(cut -d'|' -f3 <<<"$out")"
+
+out="$(SELFCOUNT=b.tst.sh recheck b.tst.sh b.tst.sh 0 0 full)"; echo "11: $out"
+eq "11. full tier, b fails with its own 'FAILED: 2' line -> base asked for b only" "b.tst.sh" "$(cut -d'|' -f2 <<<"$out")"
+eq "11. ... the verdict is WARN-pre-existing, as before" "WARN" "$(cut -d'|' -f1 <<<"$out")"
 
 # The iac part: base red=<base-red>, timeout=<base-timeout>; HEAD adds the
 # tree's <new> test files (space separated) and has red=<tree-red>,
@@ -190,6 +212,7 @@ if declare -F _pp_sig_suites >/dev/null; then
   eq "6b. no suite item -> empty" "" "$(_pp_sig_suites $'fail long function do_thing_x')"
   eq "6c. a suite item that is no *.tst.sh name -> empty" "" "$(_pp_sig_suites $'suite a\nsuite b.tst.sh')"
   eq "6d. a timeout item counts as a failed file" "b.tst.sh c.tst.sh" "$(_pp_sig_suites $'suite b.tst.sh\ntimeout c.tst.sh')"
+  eq "6e. a test's own count line (suite 2) is skipped" "b.tst.sh" "$(_pp_sig_suites $'suite 2\nsuite b.tst.sh')"
 else
   fail "6. _pp_sig_suites" "not defined"
 fi

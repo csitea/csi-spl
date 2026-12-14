@@ -1242,11 +1242,16 @@ _pp_record() {  # <label> <STAT> <secs>
 # space separated, for the base re-check to run alone (_PP_BASE_ONLY). Empty
 # when it names none, or names one that is not a plain *.tst.sh name (the
 # runner's live-spool-root line reads `suite a`): then the base runs the whole part.
+# A bare number is skipped (SPL-7957): it is a test's own count line, e.g.
+# git-prune-round-branches.tst.sh's `FAILED: 2`, printed just before the
+# runner's `FAILED: <file>`. It emptied the hand-over, and the base re-ran the
+# whole full-tier orc suite (807 files, ~3500 s) under the slot.
 _pp_sig_suites() {  # <tree-sig>
   local item f out=""
   while IFS= read -r item; do
     [[ "$item" == "suite "* || "$item" == "timeout "* ]] || continue
     f="${item#* }"
+    [[ "$item" == "suite "* && "$f" =~ ^[0-9]+$ ]] && continue
     [[ "$f" =~ ^[A-Za-z0-9._-]+\.tst\.sh$ ]] || return 0
     out+="${out:+ }$f"
   done <<<"$1"

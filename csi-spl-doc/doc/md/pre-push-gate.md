@@ -339,6 +339,17 @@ A `perf-*.sh` budget is report-only in the local gate too, as in CI
 prefixes that line with `::warning::`), yields no item (SPL-5330). A run
 killed by the part's timeout prints no closing line; the runner's
 `UNFINISHED` and the part's `FAILED:` lines then end the section and count.
+The orc and iac re-runs on trunk run only the test files that failed on your
+tree (their `suite <file>` / `timeout <file>` items, `_pp_sig_suites`), under
+the same gate slot. An item that is no plain `*.tst.sh` name (the runner's
+live-spool-root line reads `suite a`) makes trunk run the whole part again.
+A bare number is skipped instead (SPL-7957): it is a test's own count line,
+e.g. `git-prune-round-branches.tst.sh` prints `FAILED: 2` before the
+runner's `FAILED: <file>`. Before it, that one line made trunk re-run the
+whole full-tier orc suite (807 files, ~3500 s on 4 jobs): on one box on
+2026-12-14, 4 of 5 failing full orc runs held their slot 7030..7338 s, the
+5th, without that line, 4016 s (n=5; test
+`check-pre-push-recheck-narrow.tst.sh`, cases 6e and 11).
 See `_pp_sig` in `csi-spl-iac/src/bash/run/check-pre-push.func.sh`.
 
 <a id="ws-doc-caf371ff-0217-4092-b7c8-5f2bdc81e685"></a>

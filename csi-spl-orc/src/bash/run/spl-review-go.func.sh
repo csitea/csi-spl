@@ -1401,18 +1401,20 @@ _spl_review_go_postland_pass() {
 
 # _spl_review_go_c4_lines <author brief>: the lines check [12] reads, after a
 # first line with the brief's own `[br]NN-MM` id (from its first 12 lines;
-# empty when none); nothing when the brief is unreadable. A round row brief (a
-# plan table with a `test or red control` column) names the reviewer's tests
-# in that cell of its own row (every row when none matches) and in `## Files:
-# ONLY`: only those are printed, never its other rows' files or the author's
-# own gate (SPL-7948). Any other brief is printed whole.
+# empty when none); nothing and rc 1 when the brief is unreadable. A round
+# row brief (a plan table with a `test or red control` column) names the
+# reviewer's tests in that cell of its own row (`05`, `r20-05`, `` `05` ``;
+# every row when none matches) and in `## Files: ONLY`: only those are
+# printed, never its other rows' files or the author's own gate (SPL-7948).
+# When that cell is blank, or the table has no well-formed row with one, the
+# brief is printed whole (fails closed, R7 W1). Any other brief is printed whole.
 _spl_review_go_c4_lines() {
   python3 - "$1" <<'EOF_PY'
 import re, sys
 try:
     lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()
 except OSError:
-    sys.exit(0)
+    sys.exit(1)
 own = next((m.groups() for l in lines[:12] for m in [re.search(r"\b([br]\d{2})-(\d{2})\b", l)] if m), None)
 print(" ".join(own or ()))
 CELL = re.compile(r"(?<!\\)\|")
@@ -1424,18 +1426,19 @@ if hdr is not None:
     for l in lines[hdr + 1:]:
         if not l.lstrip().startswith("|"):
             break
-        cells = CELL.split(l)
-        if not re.fullmatch(r"[\s|:-]*", l) and len(cells) > col:
-            rows.append((cells[1].strip(), cells[col]))
-    mine = [c for n, c in rows if own and re.match(own[1] + r"\b", n)]
-    sel, files = mine or [c for _, c in rows], 0
-    for l in lines:
-        h = re.match(r"(#{1,6})\s+(.*)", l)
+        cells = CELL.split(l) + [""] * col
+        if not re.fullmatch(r"[\s|:-]*", l):
+            rows.append((cells[1].strip(" `*"), cells[col]))
+    mine = [c for n, c in rows if own and re.match(r"(?:%s-)?%s\b" % own, n)]
+    sel, files, fence = [c for c in mine or [c for _, c in rows] if c.strip()], 0, False
+    for l in lines if sel else ():
+        fence ^= bool(re.match(r"\s*(?:" + "`" * 3 + r"|~~~)", l))
+        h = not fence and re.match(r"(#{1,6})\s+(.*)", l)
         if h and not (files and len(h.group(1)) > files):
             files = len(h.group(1)) if re.match(r"(?i)files:\s*only\b", h.group(2).strip()) else 0
         elif files:
             sel.append(l)
-    lines = sel
+    lines = sel or lines
 print("\n".join(lines))
 EOF_PY
 }
@@ -1466,7 +1469,8 @@ ran, _, read = line.split(" ran: ", 1)[1].split(" | log: ", 1)[0].partition(" | 
 covered = " ; ".join([ran] + re.findall(r"(?i)\bNOT RUN\s+([^:;|]+):\s*\S", read))
 lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
 if not lines:
-    sys.exit(0)
+    print("the author brief (unreadable)")
+    sys.exit(1)
 own = tuple(lines.pop(0).split()) or None
 NARR = re.compile(r"(?i)^(why|what happened|symptoms?|evidence|background|history|trace|observed|measured|at (?:queue|brief) time|lane-map clearance)\b")
 NEVER = re.compile(r"(?i)^(?:(?:never|don['’]t|do not|out of scope|files\s+(?:you\s+)?(?:must\s+)?not\s+(?:to\s+)?touch|must not touch|owned elsewhere)\b|not\s+your(?:s|\s+files)\s*(?:\(|$))")

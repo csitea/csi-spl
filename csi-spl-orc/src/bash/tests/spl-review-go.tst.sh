@@ -2214,6 +2214,22 @@ c50 ctrl_test_column_missing 1 'go test ./...' "$B50" own.tst.sh
 c50 ctrl_own_row_missing 1 'bash other.tst.sh' "$B50M" own.tst.sh
 c50 ctrl_files_only_test_missing 1 'bash own.tst.sh' "$B50"$'\n## Files: ONLY\n- `csi-spl-orc/src/bash/tests/f.tst.sh` (new)' f.tst.sh
 c50 ctrl_pre_push_in_column 1 'bash own.tst.sh' "${B50/red control C/\`do_check_pre_push\`}" do_check_pre_push
+# R7 W1 (a-062, 0a92fb5ba): a blank own cell, a short row and a table with no
+# rows printed nothing, so `## Do`'s test was dropped (rc 0); now the brief is
+# read whole. An unreadable brief held nothing (rc 0); now it holds. N1: a
+# fenced `# x` under `## Files: ONLY` ended it; N2: a `r18-03` first cell.
+B50D=$'\n## Do\n- Run `bash own.tst.sh`.'
+c50 red_w1_blank_own_cell 1 'bash a.tst.sh' "${B50M/\`own.tst.sh\`/ }$B50D" own.tst.sh
+c50 red_w1_short_row 1 'bash a.tst.sh' $'# Row brief r18-03\n| # | row | test or red control |\n|---|---|---|\n| 03 | x |'"$B50D" own.tst.sh
+c50 red_w1_no_rows 1 'bash a.tst.sh' $'# Row brief r18-03\n| # | row | test or red control |\n|---|---|---|'"$B50D" own.tst.sh
+c50 red_n1_fenced_comment_in_files_only 1 'bash own.tst.sh' "$B50M"$'\n## Files: ONLY\n```\n# a comment\n```\n- `f.tst.sh`' f.tst.sh
+c50 red_n2_full_id_first_cell 0 'bash own.tst.sh' "${B50M//| 03 |/| \`r18-03\` |}"
+c50 ctrl_n2_full_id_own_missing 1 'bash other.tst.sh' "${B50M//| 03 |/| r18-03 |}" own.tst.sh
+got=0
+# shellcheck disable=SC2016 # the script is single-quoted on purpose
+out="$(env SPOOL_ROOT="$S" bash -c 'source "$1" || exit 97; _spl_review_go_c4_missing "$2" "$3"' _ "$FUNC" "$T/c50-none.md" "$L37" 2>&1)" || got=$?
+[[ $got == 1 && $out == *unreadable* ]] && pass "50. red_w1_unreadable_brief (c4) -> rc 1" ||
+  fail "50. red_w1_unreadable_brief (c4) rc=$got (want 1) out=$(head -c 300 <<<"$out")"
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

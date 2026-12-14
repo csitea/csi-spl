@@ -27,6 +27,8 @@
 # bundle (wall time incl. the mock serve start, n=1, 2026-12-09), until a refresh measures CI.
 # search-is-paused (SPL-7627) is new: 11 s, its one runner line on a generated mock
 # bundle (n=1, 2026-12-10), until a refresh measures CI.
+# my-computer (SPL-7851) is new: 12 s, NOT measured on a bundle: agent-keys' weight (the
+# same /settings/keys page at 1280 and 390), until a refresh measures CI.
 # search-archive-panel (spec 022 section 12, SPL-7280) is new: 15 s, NOT measured on a bundle:
 # search-panel's weight (the same panel, fewer steps), until a refresh measures CI.
 # ai-vendors (spec 192 row L6, SPL-7060) is new: 13 s, its one runner line on a
@@ -432,6 +434,7 @@ tests/e2e/multicast-draft.test.mjs 16
 tests/e2e/multicast-omnibox.test.mjs 17
 tests/e2e/multicast-phone.test.mjs 10
 tests/e2e/multicast-prompt.test.mjs 27
+tests/e2e/my-computer.test.mjs 12
 tests/e2e/names-not-ids.test.mjs 7
 tests/e2e/no-x-scroll.test.mjs 50
 tests/e2e/note-to-self.test.mjs 6

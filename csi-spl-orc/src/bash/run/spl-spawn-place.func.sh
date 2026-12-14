@@ -1345,10 +1345,10 @@ spl_spawn_topics_state() {  # KIND TOPIC...
     chunk=("${ids[@]:i:200}")
     printf -v list '%s,' "${chunk[@]}"
     rc=0; out="$(spl_lane_hub --fleet "$LANE_FLEET" "--$kind" --topics "${list%,}" 2>"$err")" || rc=$?
-    # an empty answer is never valid: jq 1.6 -e exits 0 on no input (1.7: 4), SPL-7923
-    if [[ -z "$out" ]] || ! jq -e '.topics | type == "array"' >/dev/null 2>&1 <<<"$out"; then
+    # an empty or blank answer is never valid: jq 1.6 -e exits 0 on no input (1.7: 4), SPL-7923
+    if [[ -z "${out//[[:space:]]/}" ]] || ! jq -e '.topics | type == "array"' >/dev/null 2>&1 <<<"$out"; then
       # an older hub (its lane list, no topics) or binary: per topic, as before
-      [[ -n "$out" ]] && jq -e '.lanes | type == "array"' >/dev/null 2>&1 <<<"$out" && break
+      [[ -n "${out//[[:space:]]/}" ]] && jq -e '.lanes | type == "array"' >/dev/null 2>&1 <<<"$out" && break
       (( rc == 1 )) && grep -q 'flag provided but not defined: -topics' "$err" && break
       line="$(cat - "$err" <<<"$out" | grep -v '^[[:space:]]*$' | tail -1 | cut -c1-160)"
       SPL_SPAWN_TOPICS_MEMO[@down]="2"$'\t'"$line"

@@ -47,9 +47,9 @@
 # CLAUDE_BIN GROK_BIN MISTRAL_BIN AGY_BIN CODEX_BIN (default <agent home>/.local/bin/<cli> when
 # it exists, else the bare name), as spool_resolve_bins in spool-env.inc.sh.
 
-# A model as contract 7.1.2 allows it on a command line; anything else a CLI
-# prints is dropped, never passed on.
-SPOOL_AGENT_MODEL_RX='^[A-Za-z0-9._:/-]{1,80}$'
+# A model as contract 7.1.2 allows it on a command line,
+# ^[A-Za-z0-9._:/-]{1,80}$; anything else a CLI prints is dropped, never
+# passed on (_agent_models_clean).
 
 _agent_models_home() {
   if [ -n "${SPOOL_AGENT_HOME:-}" ]; then printf '%s' "$SPOOL_AGENT_HOME"; return 0; fi
@@ -77,8 +77,10 @@ _agent_models_version() {
 }
 
 # _agent_models_clean: stdin lines -> the syntax-valid ones, first seen first.
+# Contract 7.1.2's regex is spelled without its {1,80}: an old mawk (1.3.4
+# 20200120) has no regex intervals and matched no model at all (SPL-8000).
 _agent_models_clean() {
-  awk -v rx="$SPOOL_AGENT_MODEL_RX" '{ sub(/\r$/, "") } $0 ~ rx && !seen[$0]++'
+  awk '{ sub(/\r$/, "") } length($0) <= 80 && $0 ~ /^[A-Za-z0-9._:\/-]+$/ && !seen[$0]++'
 }
 
 _agent_models_claude() {

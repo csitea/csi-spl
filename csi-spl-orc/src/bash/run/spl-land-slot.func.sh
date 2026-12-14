@@ -177,7 +177,7 @@ _spl_land_slot_claim() {
   local dir="$1" remote="$2" try top seq obj err
   for ((try = 1; try <= 20; try++)); do
     _spl_land_slot_fetch "$dir" "$remote" || { echo "FATAL LAND-SLOT: cannot fetch refs/land-slot/* from $remote" >&2; return 1; }
-    top="$(git -C "$dir" for-each-ref --format='%(refname:lstrip=2)' 'refs/land-slot/' | awk '/^[0-9]{6}$/ && $0 > t { t = $0 } END { print t }')"
+    top="$(git -C "$dir" for-each-ref --format='%(refname:lstrip=2)' 'refs/land-slot/' | awk '/^[0-9][0-9][0-9][0-9][0-9][0-9]$/ && $0 > t { t = $0 } END { print t }')"
     seq="$(printf '%06d' $((10#${top:-0} + 1)))"
     obj="$(_spl_land_slot_commit "$dir" "land-slot $seq" "agent: $3
 sha: $4

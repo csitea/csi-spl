@@ -1027,12 +1027,13 @@ spl_lane_issue_origin_line() {
 spl_lane_issue_source_msgs() {
   [[ -r "${1:-}" ]] || return 0
   awk '
+    BEGIN { h = "[0-9a-f]"; h4 = h h h h; uuid = "^" h4 h4 "-" h4 "-" h4 "-" h4 "-" h4 h4 h4 "$" }
     /^[[:space:]]*(\*\*)?[Ss][Oo][Uu][Rr][Cc][Ee]-[Mm][Ss][Gg](\*\*)?:(\*\*)?[[:space:]]*/ {
       s = tolower($0)
       sub(/^[[:space:]]*(\*\*)?source-msg(\*\*)?:(\*\*)?[[:space:]]*(\*\*)?/, "", s)
       sub(/[[:space:]].*$/, "", s)
       gsub(/^\*\*|\*\*$/, "", s)
-      if (s ~ /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/ && !seen[s]++) print s
+      if (s ~ uuid && !seen[s]++) print s
     }
   ' "$1"
 }

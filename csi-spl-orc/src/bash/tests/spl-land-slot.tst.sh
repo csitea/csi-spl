@@ -107,7 +107,7 @@ on_origin() { git --git-dir="$B" merge-base --is-ancestor "$1" master 2>/dev/nul
 logged() { grep -q "$2" "$T/state-$1/log" 2>/dev/null; }
 ref_on_origin() { git --git-dir="$B" rev-parse -q --verify "$1" >/dev/null; }
 msg_of() { git --git-dir="$B" log -1 --format=%B "$1" 2>/dev/null; }
-top_claim() { git --git-dir="$B" for-each-ref --format='%(refname:lstrip=2)' refs/land-slot/ | awk '/^[0-9]{6}$/ && $0 > t { t = $0 } END { print t }'; }
+top_claim() { git --git-dir="$B" for-each-ref --format='%(refname:lstrip=2)' refs/land-slot/ | awk '/^[0-9][0-9][0-9][0-9][0-9][0-9]$/ && $0 > t { t = $0 } END { print t }'; }
 
 # 1. the schedule
 out="$(printf '%s\n' '000001 100 50 a@x -' '000002 110 50 b@x 170' '000003 120 50 c@x -' '000004 130 50 d@x 140' |

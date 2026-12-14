@@ -84,7 +84,7 @@ while IFS= read -r wname; do
     echo "SKIP     ${id}: a window carries it but its identity record is not alive (${rec})" >&2
     continue
   fi
-  spawned="$(awk -F'\t' -v id="$id" '{ k = $1; sub(/@.*/, "", k) } k == id && $5 ~ /^[0-9]{8}T[0-9]{6}Z$/ { s = $5 } END { print s }' "$R/registry.tsv" 2>/dev/null || true)"
+  spawned="$(awk -F'\t' -v id="$id" '{ k = $1; sub(/@.*/, "", k) } k == id && $5 ~ /^[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z$/ { s = $5 } END { print s }' "$R/registry.tsv" 2>/dev/null || true)"
   [ -n "$spawned" ] || { [ -e "$R/$id" ] && spawned="$(date -u -r "$R/$id" +%Y%m%dT%H%M%SZ)"; }
   [ -n "$spawned" ] || { [ -e "$rec" ] && spawned="$(date -u -r "$rec" +%Y%m%dT%H%M%SZ)"; }
   [ -n "$spawned" ] || spawned="$(date -u +%Y%m%dT%H%M%SZ)"

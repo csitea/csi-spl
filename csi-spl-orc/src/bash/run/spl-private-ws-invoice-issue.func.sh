@@ -91,7 +91,7 @@ _spl_pwi_month_cost() {
   while [[ ! "$day" < "$first" ]]; do
     rm -f "$chunk"
     _spl_pwi_b4 "$env" "$w" "$day" "$chunk" || { do_log "FATAL B4 failed for $w, window ending $day" >&2; return 1; }
-    earliest="$(awk -F'\t' 'NR > 1 && $1 ~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/ { print $1 }' "$chunk" 2>/dev/null | sort | sed -n 1p)"
+    earliest="$(awk -F'\t' 'NR > 1 && $1 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { print $1 }' "$chunk" 2>/dev/null | sort | sed -n 1p)"
     [[ -n "$earliest" && ! "$earliest" > "$day" ]] || { do_log "FATAL B4 read no day for $w in the window ending $day" >&2; return 1; }
     awk -F'\t' -v a="$first" -v b="$day" 'NR > 1 && $1 >= a && $1 <= b' "$chunk" >>"$out"
     day="$(date -u -d "$earliest -1 day" +%F)"

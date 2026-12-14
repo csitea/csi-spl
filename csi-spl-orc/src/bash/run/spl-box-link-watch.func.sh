@@ -115,7 +115,7 @@ spl_box_link_watch_env() {  # FILE
 # workspace` row per box. A bad or missing workspace is left empty: the
 # watcher then sends nothing to another machine (SPL-4880).
 spl_box_link_watch_topics() {  # FILE
-  awk -F'\t' '!/^[[:space:]]*(#|$)/ && $2 ~ /^[0-9a-f]{8}/ {
+  awk -F'\t' '!/^[[:space:]]*(#|$)/ && $2 ~ /^[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]/ {
     ws = ($3 ~ /^[a-z0-9][a-z0-9-]*$/ && length($3) <= 32) ? $3 : ""
     printf "%s%s=%s/%s", (n++ ? "," : ""), $1, substr($2, 1, 8), ws}' "$1" 2>/dev/null
 }

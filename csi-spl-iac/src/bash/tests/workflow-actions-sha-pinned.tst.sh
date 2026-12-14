@@ -36,7 +36,7 @@ unpinned_in() {
       n = split(s, a, "@")
       if (n < 2) next
       ref = a[n]
-      if (ref !~ /^[0-9a-f]{40}$/) print FILENAME ":" NR ": " s
+      if (length(ref) != 40 || ref !~ /^[0-9a-f]+$/) print FILENAME ":" NR ": " s
     }
   ' "$file"
 }

@@ -781,7 +781,7 @@ sw_issue() {  # WORKDIR BRIEF
     out="$(AGENT_ID="$TITLE" BRIEF="$brief" LANE_ISSUE_KEY="$key" LANE_ISSUE_TOPIC="${SPAWN_LANE_TOPIC:-}" $SPAWN_ISSUE_CMD 2>&1)" || rc=$?
   else
     out="$(timeout "${SPAWN_ISSUE_TIMEOUT:-120}" "${hop[@]}" env SPOOL_ROOT="$SPOOL_ROOT" AGENT_ID="$TITLE" BRIEF="$brief" \
-      LANE_ISSUE_KEY="$key" LANE_ISSUE_TOPIC="${SPAWN_LANE_TOPIC:-}" DRY_RUN=0 \
+      LANE_ISSUE_KEY="$key" LANE_ISSUE_TOPIC="${SPAWN_LANE_TOPIC:-}" LANE_ISSUE_ASKED_BY="${LANE_ISSUE_ASKED_BY:-}" DRY_RUN=0 \
       bash "${SPAWN_ORC_RUN:-$HERE/../../../../../run}" -a do_spl_lane_issue 2>&1)" || rc=$?
   fi
   key="$(li_key_of_agent "$SPOOL_ROOT" "$TITLE")"

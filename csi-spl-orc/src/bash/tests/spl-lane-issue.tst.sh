@@ -113,8 +113,19 @@ grep -q '^update|--ref|SPL-42|--description-file|' "$T/calls.log" && grep -qx --
 # post-back says **In progress** (how-to-post.md rule 15), never Planned.
 grep -qxE 'post\|5ea2e615-ca23-451f-9fea-e1b87c369476\|0\|\*\*In progress\*\* \(lane c-123, since [0-2][0-9]:[0-5][0-9]Z\): tracked as \*\*SPL-42\*\*: make the widget blue \(one lane\)\.\|' "$T/calls.log" &&
   pass "... the key is posted back in the topic: **In progress** (lane c-123, since HH:MMZ)" || fail "post back: $(cat "$T/calls.log")"
+! grep -q 'asked by' "$T/calls.log" && pass "... a local spawn's post-back names no asker (SPL-7922)" || fail "local post names an asker: $(cat "$T/calls.log")"
 ! grep -q '^post|.*Planned, not built yet' "$T/calls.log" &&
   pass "... a placement's post-back never says Planned, not built yet (SPL-6912)" || fail "place post says Planned: $(cat "$T/calls.log")"
+# SPL-7922: a spawn another box asked for (spawn-remote.sh --serve) is noted by
+# this box's desk, the only sender the hub takes from here, so the note names
+# the lane's box and the dispatcher who asked. 2026-12-13 21:25Z: such a note
+# read as a post of this box's own idle c-003.
+run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_ASKED_BY=c-003@box-b DRY_RUN=0
+grep -qxE 'post\|5ea2e615-ca23-451f-9fea-e1b87c369476\|0\|\*\*In progress\*\* \(lane c-123@box-a, asked by c-003@box-b, since [0-2][0-9]:[0-5][0-9]Z\): tracked as \*\*SPL-42\*\*: make the widget blue \(one lane\)\.\|' "$T/calls.log" &&
+  pass "SPL-7922: a remote spawn's post-back names the dispatcher who asked and the lane's box" || fail "remote post: $(cat "$T/calls.log")"
+run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_ASKED_BY='c-003@box-b **x**' DRY_RUN=0
+[[ $rc -eq 0 ]] && grep -q '^post|.*In progress\*\* (lane c-123, since ' "$T/calls.log" && ! grep -q 'asked by' "$T/calls.log" &&
+  pass "SPL-7922: an asker that is no <id>@<box> is left out, the issue and the note stand" || fail "bad asker (rc=$rc): $(cat "$T/calls.log")"
 run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_POST=0 DRY_RUN=0
 [[ $rc -eq 0 ]] && grep -q '^create|' "$T/calls.log" && ! grep -q '^post|' "$T/calls.log" &&
   pass "control: LANE_ISSUE_POST=0 files the issue, posts nothing" || fail "post control (rc=$rc): $(cat "$T/calls.log")"

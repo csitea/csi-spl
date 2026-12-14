@@ -54,6 +54,11 @@ refresh() {
     SPOOL_REFRESH_USERS="tester other" SPOOL_REFRESH_HOMES="other=$H2" SPOOL_REFRESH_AS="$T/as" \
     SKILLS_REFRESH_CHECKOUT="$APP_ROOT" SKILLS_REFRESH_TRUNK=HEAD USER=tester "$@" 2>&1
 }
+# the action asks git about this checkout (SPL-7925)
+# shellcheck source=git-trust.inc.sh
+source "$TEST_DIR/git-trust.inc.sh"
+git_trust_file "$H1/.gitconfig"
+git_trust_file "$H2/.gitconfig"
 cfg0="$(cfg)"
 
 # 1. dry run

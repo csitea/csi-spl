@@ -51,6 +51,10 @@ refresh() {
   SNIPPET='do_spl_spool_refresh' in_orc HOME="$H" XDG_CONFIG_HOME= SPOOL_SHARED_BIN= SPOOL_INSTALL_PREFIX="$P" SPOOL_REFRESH_TRUNK=HEAD \
     SPOOL_INSTALL_BUILD="$T/build.sh" SPOOL_INSTALL_BINREV="$T/binrev" SPOOL_INSTALL_GO_ROOTS="$T/go" PATH="$T/go/bin:$PATH" USER=tester "$@" 2>&1
 }
+# the action asks git about this checkout (SPL-7925)
+# shellcheck source=git-trust.inc.sh
+source "$TEST_DIR/git-trust.inc.sh"
+git_trust_file "$H/.gitconfig"
 
 # 1. dry run
 mk_bin "$BIN" "$OLD_SHA"; cp "$BIN" "$T/old.bin"; snap

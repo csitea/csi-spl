@@ -245,7 +245,7 @@ rot_cwd() {  # <registry rundir> -> the dir the rotation's spawn runs the new se
   printf 'c-002\tclaude\t%%9\t%s\t20261002T110253Z\n' "$1" >"$G/spool/registry.tsv"
   local wd
   wd="$(env SPOOL_ROOT="$G/spool" bash -c 'do_log() { :; }; source "$1/src/bash/run/spl-rotate-lib.func.sh"; spl_rotate_workdir c-002' _ "$PROJ_ROOT")"
-  env -u TMUX -u TMUX_PANE -u SPOOL_AGENT_ID SPAWN_DRY_RUN=1 SPAWN_TEST_SANDBOX=1 SPOOL_TEST=1 SPAWN_REUSE_ID=1 SPOOL_NOW=2026-10-02T12:00:00Z \
+  env -u TMUX -u TMUX_PANE -u SPOOL_AGENT_ID -u MCP_BOT_AGENT_ID SPAWN_DRY_RUN=1 SPAWN_TEST_SANDBOX=1 SPOOL_TEST=1 SPAWN_REUSE_ID=1 SPOOL_NOW=2026-10-02T12:00:00Z \
     SPOOL_ROOT="$G/spool" SPOOL_TMUX_SOCKET="$G/tmux.sock" SPOOL_BOX_USER="$(id -un)" SPOOL_AGENT_USER="$(id -un)" SPOOL_BOX_TAG= \
     bash "$PROJ_ROOT/src/bash/features/spawn-agents/scripts/spawn-claude.sh" c-002 "$wd" "$G/brief.md" rotate 2>&1 |
     sed -nE 's/^PLAN worktree +(reuse|add) ([^ ]+).*/\2/p'

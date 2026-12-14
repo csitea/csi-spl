@@ -46,5 +46,13 @@ hops.
   user's agent.
 - Test: `csi-spl-orc/src/bash/features/spawn-agents/tests/test-spawn-tree-owner.sh`.
 
+- The one-time repair of trees made before that:
+  `cd csi-spl-utl && ./run -a do_box_lane_tree_owner` (dry run; `DRY_RUN=0`
+  chowns), run by the agent user with its sudo. It gives each lane tree and
+  its gitdir the caller as owner; only a linked worktree whose `.git` file
+  and gitdir name each other, never the main checkout, the common `.git` or a
+  symlink. `LANE_OWNER_SKIP=<id>,...` leaves named trees alone. No cron runs
+  it. Test: `csi-spl-utl/src/bash/tests/lane-tree-owner.tst.sh`.
+
 Never the fix: `chmod 777`, `safe.directory = *` in a real config, a test
 that accepts another owner, or a cron that chowns after the fact.

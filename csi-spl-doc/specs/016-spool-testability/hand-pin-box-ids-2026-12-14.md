@@ -24,12 +24,22 @@ pinned.
   separated, for a box none of those name). Longest first, so a box whose id
   starts with another box's id followed by a dash still wins over that box.
 - **The enqueue refuses a pin that names no known box.** `do_spl_spawn_enqueue`
-  checks a `SPAWN_PLACE` slug that starts `hand-` or `<letters|digits>hand-`
-  (`spl_spawn_place_pin_unknown`). When the local list misses it, the BOX
-  lines of `do_spl_box_pick` (the boxes the hub measures) are read once more.
-  Still unknown: one FATAL line that names the known boxes, nothing queued:
-  `FATAL SPAWN_PLACE=<vendor>:<slug> refused: its hand pin <slug> names no
-  known box (known: ...)`.
+  checks a `SPAWN_PLACE` slug that starts `hand-` or `<box>hand-` (a box id
+  may have dashes) (`spl_spawn_place_pin_unknown`). When the local list misses
+  it, the BOX lines of `do_spl_box_pick` (the boxes the hub measures) are read
+  once more. Still unknown: one FATAL line that names the known boxes, nothing
+  queued: `FATAL SPAWN_PLACE=<vendor>:<slug> refused: its hand pin <slug>
+  names no known box (known: ...)`.
+- **A box only the hub names passes only without a dash.** Every other reader
+  of the slug (the placer, the brief lookup, the share list) knows only the
+  local list, and its old cut reads a dash-free id whole. A dashed id only
+  `do_spl_box_pick` lists is refused at enqueue (`... names box <box>, which
+  only do_spl_box_pick lists`): add it to `lease.conf` or `SPAWN_PLACE_BOXES`
+  first (R7 W2).
+- **No BOX line: the check fails open.** When `do_spl_box_pick` prints no BOX
+  line (it is down), the box list cannot be trusted to be whole (a missing
+  `lease.conf` leaves only this box): one WARN, `the hand pin <slug> is not
+  checked`, and the pin is queued as before SPL-7944 (R7 W1).
 - **A row queued before this rule keeps the old cut.** At placement a pin that
   names no known box is read as before (letters and digits up to the first
   dash), so such a row is held or launched as it was; only new pins are
@@ -40,12 +50,16 @@ pinned.
 
 ## 3. The test
 
-`csi-spl-orc/src/bash/tests/spl-spawn-place-hand-pin.tst.sh`, n=19 checks: a
-dashed box pins whole in both forms and its brief is found; the existing pins
+`csi-spl-orc/src/bash/tests/spl-spawn-place-hand-pin.tst.sh`, n=28 checks: a
+dashed box pins whole in both forms and its brief is found, longest first when
+one box id is a prefix of another (`lab`, `lab-deb-box`); the existing pins
 (`hand-sat-x`, `sathand-x`, a plain slug) read as before; the enqueue refuses
-an unknown box, passes a known one and one only the hub names. RED on the tree
-before SPL-7944: 8 checks fail, the enqueue check missing (`PLACE_PROJ_ROOT=<an
-orc tree at that sha>` runs the file against it).
+an unknown box (also `<dashed-box>hand-`), passes a known one and a dash-free
+one only the hub names, refuses a dashed one only the hub names; with no BOX
+line (an empty list, a missing `lease.conf`, this box alone) it passes the pin
+with one WARN. RED on the tree before SPL-7944: 8 checks fail, the enqueue
+check missing (`PLACE_PROJ_ROOT=<an orc tree at that sha>` runs the file
+against it); RED on the first fix `c1fdad41c`: 5 checks (W1, W2, N1).
 
 `spl-spawn-queue.tst.sh` case 12, end to end through `do_spl_spawn_enqueue`
 and `do_spl_spawn_place`: `hand-lab-deb-box-qto-gap` launches with

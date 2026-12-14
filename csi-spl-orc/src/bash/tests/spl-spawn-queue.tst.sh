@@ -857,7 +857,7 @@ out+="$(on pc do_spl_spawn_place LAUNCH_ID=c-503 2>&1)"
   pass "SPL-7944: hand-lab-deb-box-qto-gap: the brief of qto-gap, launched with SPAWN_BOX=lab-deb-box (the whole box id)" ||
   fail "dashed pin: $out | $(hubrow "$P4") | $(cat "$T/launch.log")"
 put "$P5" c-002@box-desk dispatch-7944-b "SPAWN REQUEST pinned to no known box"
-out="$(on pc do_spl_spawn_enqueue ASK_ID="$P5" SPAWN_CLASS=bug SPAWN_PLACE=claude:hand-nobox-qto-gap 2>&1)"; rc=$?
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$P5" SPAWN_CLASS=bug SPAWN_PLACE=claude:hand-nobox-qto-gap PICK_BOXES="BOX sat  load5 1.0" 2>&1)"; rc=$?  # a BOX line: with none the pin passes unchecked (R7 W1)
 [[ $rc != 0 && "$(jq -r .state <<<"$(hubrow "$P5")")" != queued ]] &&
   grep -q "FATAL SPAWN_PLACE=claude:hand-nobox-qto-gap refused: its hand pin hand-nobox-qto-gap names no known box (known: lab-deb-box " <<<"$out" &&
   pass "SPL-7944: a pin to no known box (hand-nobox-) is refused at enqueue, one line naming the known boxes, nothing queued" ||

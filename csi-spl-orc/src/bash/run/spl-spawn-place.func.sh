@@ -1159,18 +1159,17 @@ spl_spawn_place_pin_r() {  # SLUG
 # SPL_SPAWN_PLACE_BOXES = the box ids a hand pin may name, longest first
 # (SPL-7944): this box (LEASE_MACHINE, SPOOL_DESK_BOX), the fleet lease's box
 # lists in <root>/dispatch/lease.conf (LEASE_PRIORITY, _ORCH, _DISPATCH,
-# LEASE_INTERMITTENT, LEASE_MACHINE, LEASE_DESK_BOX), SPAWN_PLACE_BOXES and
-# SPL_SPAWN_PLACE_BOXES_HUB (the hub's, spl_spawn_place_pin_unknown), comma or
-# space separated. Read again only when one of its sources changed (the key);
-# builtins only.
+# LEASE_INTERMITTENT, LEASE_MACHINE, LEASE_DESK_BOX) and SPAWN_PLACE_BOXES,
+# comma or space separated. Read again only when one of its sources changed
+# (the key); builtins only.
 spl_spawn_place_boxes_load() {
   local f="${SPOOL_ROOT:-}/dispatch/lease.conf" line b i
-  local k="$f|${LEASE_MACHINE:-}|${SPOOL_DESK_BOX:-}|${SPAWN_PLACE_BOXES:-}|${SPL_SPAWN_PLACE_BOXES_HUB:-}"
+  local k="$f|${LEASE_MACHINE:-}|${SPOOL_DESK_BOX:-}|${SPAWN_PLACE_BOXES:-}"
   local -a l=() ids=()
   local -A dup=()
   [[ "${SPL_SPAWN_PLACE_BOXES_KEY-}" == "$k" ]] && return 0
   l=("${LEASE_MACHINE:-}" "${SPOOL_DESK_BOX:-}")
-  IFS=', ' read -ra ids <<<"${SPAWN_PLACE_BOXES:-} ${SPL_SPAWN_PLACE_BOXES_HUB:-}"; l+=("${ids[@]}")
+  IFS=', ' read -ra ids <<<"${SPAWN_PLACE_BOXES:-}"; l+=("${ids[@]}")
   if [[ -r "$f" ]]; then
     while IFS= read -r line; do
       case "$line" in
@@ -1194,19 +1193,32 @@ spl_spawn_place_boxes_load() {
 
 # Prints why a hand-pinned PLACEMENT (<vendor>:<slug>) names no known box and
 # returns 0, else returns 1 (SPL-7944): the enqueue refuses it there, so a bad
-# pin never reaches a launch. A slug starting hand-, or <letters|digits>hand-,
-# is a pin. The known boxes: spl_spawn_place_boxes_load's, then for a pin they
-# miss the BOX lines of do_spl_box_pick (the boxes the hub measures).
+# pin never reaches a launch. A slug starting hand-, or <box>hand- (a box id
+# may have dashes), is a pin. The known boxes: spl_spawn_place_boxes_load's,
+# then for a pin they miss the BOX lines of do_spl_box_pick (the boxes the hub
+# measures), longest first. A box only the hub names passes when its id has no
+# dash (the placer's old cut reads it whole); a dashed one is refused, since
+# no other reader of the slug sees the hub's list: it pins once lease.conf or
+# SPAWN_PLACE_BOXES names it (R7 W2). No BOX line (the box pick down): one
+# WARN, the pin passes unchecked (R7 W1, fail open).
 spl_spawn_place_pin_unknown() {  # PLACEMENT
-  local s="${1#*:}"
-  [[ "$s" == hand-* || "$s" =~ ^[a-z0-9]+hand- ]] || return 1
+  local s="${1#*:}" b hub
+  [[ "$s" == hand-* || "$s" =~ ^[a-z0-9]+(-[a-z0-9]+)*hand- ]] || return 1
   spl_spawn_place_pin_r "$s"
   (( PIN_KNOWN )) && return 1
-  SPL_SPAWN_PLACE_BOXES_HUB="$(spl_spawn_place_pick_out | awk '$1 == "BOX" { printf "%s ", $2 }')"
-  spl_spawn_place_pin_r "$s"
-  (( PIN_KNOWN )) && return 1
+  hub="$(spl_spawn_place_pick_out | awk '$1 == "BOX" && $2 ~ /^[a-z0-9][a-z0-9-]*$/ { print length($2), $2 }' | sort -rn | cut -d' ' -f2)"
+  if [[ -z "$hub" ]]; then
+    do_log "WARN the hand pin $s is not checked: do_spl_box_pick gave no BOX line (SPL-7944, fail open)" >&2
+    return 1
+  fi
+  for b in $hub; do
+    [[ "$s" == "hand-$b-"?* || "$s" == "${b}hand-"?* ]] || continue
+    [[ "$b" == *-* ]] || return 1
+    printf '%s names box %s, which only do_spl_box_pick lists: a box id with dashes pins once lease.conf or SPAWN_PLACE_BOXES names it\n' "$s" "$b"
+    return 0
+  done
   printf '%s names no known box (known: %s); a box id is matched whole, longest first: hand-<box>-<slug> or <box>hand-<slug>\n' \
-    "$s" "${SPL_SPAWN_PLACE_BOXES[*]:-none}"
+    "$s" "$(printf '%s\n' "${SPL_SPAWN_PLACE_BOXES[@]}" $hub | awk 'NF && !d[$0]++' | paste -sd' ')"
   return 0
 }
 

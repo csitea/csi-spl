@@ -202,7 +202,7 @@ command -v jq >/dev/null || { echo "FAIL: jq is required"; exit 1; }
 command -v python3 >/dev/null || { echo "FAIL: python3 is required"; exit 1; }
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
-mkdir -p "$T/bin" "$T/hub" "$T/briefs"
+mkdir -p "$T/bin" "$T/hub" "$T/briefs" "$T/agent-home"
 export SPOOL_TEST=1
 # spec 166 rows B9 and B10: the placer runs at the wall clock here; the
 # work windows are pinned open (their own test: spl-work-windows.tst.sh)
@@ -363,6 +363,10 @@ for m in pc sat; do
   printf 'LEASE_ORCH=c-001\nLEASE_FLEET=main\n' >"$T/$m/spool/dispatch/lease.conf"
 done
 
+# SPOOL_AGENT_HOME: an agent home with no agy login. The fallback lib drops a
+# cached reading taken under another account than the agent user's newest agy
+# log names (SPL-7759), so without the pin a box with agy signed in threw
+# 13b2b's fixtures away and read agy out (SPL-7923).
 menv() {
   local m="$1" box=box-desk; [[ "$m" == sat ]] && box=sat
   printf '%s\n' "SPOOL_ROOT=$T/$m/spool" "SPOOL_BOX_ENV=$T/$m/spool/box.env" "SPOOL_DESK_BOX=$box" \
@@ -375,6 +379,7 @@ menv() {
     "SPAWN_SHARE_BANDS={\"refactor\": [20, 30], \"bug\": [20, 30], \"feature\": [40, 100]}" "RHYTHM_NOW=2026-01-15T12:00Z" \
     "TOKEN_BURN_STATE_DIR=$T/burn" "SPAWN_PLACE_BURN_CMD=$T/bin/burn" "BURN_JSON=$T/burn.json" \
     "SPAWN_PLACE_ARCHIVED_CMD=$T/bin/archived-live" "SPAWN_PLACE_PAUSED_CMD=$T/bin/archived-live" \
+    "SPOOL_AGENT_HOME=$T/agent-home" \
     "SPAWN_PLACE_BOXES=sat,box-b,lab-deb-box,bx1,bx2,bx3,bx4,bx5"  # the boxes a hand pin may name (SPL-7944): lease.conf here lists none
 }
 on() {  # <machine> <action> [env...]
@@ -3391,14 +3396,16 @@ out="$(on pc do_spl_spawn_placed ASK_ID="$K1" PLACED_AS=a-348@sat LI_HUB_REVIEWE
 # (delta R7 of dd41cf994c): the watchdog exiting while we kill its group made
 # 3 in 150 timeouts rc 143 with no line; 40 quick ones here, every one 124
 # (a stress check: on the old code it went red in 4 of 20 runs, not always)
-s45=$SECONDS
-out="$(on pc 'stall() { sleep 47.3127; echo late; }; spl_spawn_reviewer_bounded 1 stall; echo "rc=$?"
+# The sleep's length is this run's own marker: the pgrep below sees every
+# process of the user, so a fixed one read another run's live sleep (SPL-7923).
+s45=$SECONDS; m45="47.$(printf '%07d%05d' "$$" "$RANDOM")"
+out="$(on pc 'stall() { sleep "$STALL_S"; echo late; }; spl_spawn_reviewer_bounded 1 stall; echo "rc=$?"
   for i in {1..40}; do o="$(spl_spawn_reviewer_bounded 0.05 stall 2>&1)"; r=$?
-    [[ $r == 124 && "$o" == "timed out after 0.05s" ]] || echo "race $i: rc=$r [$o]"; done' 2>&1)"
+    [[ $r == 124 && "$o" == "timed out after 0.05s" ]] || echo "race $i: rc=$r [$o]"; done' STALL_S="$m45" 2>&1)"
 sleep 0.5
-[[ "$out" == $'timed out after 1s\nrc=124' ]] && (( SECONDS - s45 <= 15 )) && ! pgrep -u "$(id -u)" -fx 'sleep 47.3127' >/dev/null &&
+[[ "$out" == $'timed out after 1s\nrc=124' ]] && (( SECONDS - s45 <= 15 )) && ! pgrep -u "$(id -u)" -fx "sleep $m45" >/dev/null &&
   pass "45g. spl_spawn_reviewer_bounded kills a stalled call and its children after LI_HUB_TIMEOUT: rc 124, 41 of 41" ||
-  fail "45g. bounded: [$out] in $((SECONDS - s45))s, sleep left: $(pgrep -u "$(id -u)" -fx 'sleep 47.3127')"
+  fail "45g. bounded: [$out] in $((SECONDS - s45))s, sleep left: $(pgrep -u "$(id -u)" -fx "sleep $m45")"
 out="$(on pc 'quick() { echo ok; echo err >&2; return 3; }; spl_spawn_reviewer_bounded 5 quick; echo "rc=$?"
   set -e; spl_spawn_reviewer_bounded 5 quick || echo "under set -e rc=$?"' 2>&1)"
 [[ "$out" == $'ok\nerr\nrc=3\nok\nerr\nunder set -e rc=3' ]] &&

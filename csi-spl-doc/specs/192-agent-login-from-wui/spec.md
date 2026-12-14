@@ -96,7 +96,11 @@ So:
   not a shared one" (159 4.3, 5.2, 5.3). So:
   - the **operator workspace** (the fleet's own agents) on a fleet box: the
     box's `SPOOL_AGENT_USER` (box.env), the one user its agents run as
-    (`csi-spl-orc/src/bash/features/spool-install/assets/claude/claude-md/05-agents-run-as-agent-user.md`);
+    (`csi-spl-orc/src/bash/features/spool-install/assets/claude/claude-md/05-agents-run-as-agent-user.md`).
+    Which workspace is the operator's is the box's own fact,
+    `SPOOL_FLEET_TENANT` (box.env), never the desk's `SPOOL_TENANT`:
+    `do_spl_desk_up` sets that to each seated workspace's own slug, so a
+    fleet-seated workspace would pass a check against it (SPL-7930);
   - **any other workspace** on a fleet (`shared`) box: `<W>`'s own OS user
     there, made by 159 T3 (159 5.2); a fleet box with no such user for
     `<W>` is not one of `<W>`'s boxes for this spec and gets nothing;
@@ -423,11 +427,11 @@ when".
 | R1 | a relayed input (code or key), or an email, found in any hub table, the audit table and the label names included, or any hub or box log | the input written to the audit row's result -> the table walk on Postgres finds it (B11's walk, extended to the new tables); a label name `x@example.com` -> 400 `bad_label_name`, and with the check removed the walk finds the `@` row; an audit row whose `actor` is an email instead of the member's id -> fails |
 | R2 | a member without `vendor_logins.manage` | `GET` / `POST /v1/vendor-logins/...` -> 403; the section is absent from the nav; the permission check removed -> the test sees 200 |
 | R3 | a box or desk outside `<W>` | a fan-out for `<W>` that reaches a pin of another workspace -> the test fails; a frame for `<W>` opened by another box's desk, or by another workspace's desk on the same shared box -> refused (sealed to another recipient) |
-| R4 | the switch off (hub or box) | a log in -> 403 `signin_relay_off` and the box reports `switch_off`; the switch check removed -> 201 and the test fails |
+| R4 | the switch off (hub or box) | a log in -> 403 `signin_relay_off` and the box reports `switch_off`; the switch check removed -> 201 and the test fails. On the box a log out and a status are gated the same way (SPL-7930): with the kind off they report `switch_off` and the login file stays |
 | R5 | the copy stays inside `<W>` and off the hub [Q-2 B] | a source box whose peer list names a box that is not a pin of `<W>` -> 0 copies to it, reported; the pin check removed -> the copy reaches it and the test fails; a login file's bytes (or its sha beyond 12 hex) found in a hub table, frame or log -> fails |
 | R9 | every seat of the kind restarts after a switch [Q-4 B] | 3 seats of the kind on the box (1 stuck, 2 working), the new login probes ok -> 3 stops and 3 restores, other kinds' seats untouched; the restart limited to stuck seats -> 1 restore and the test fails; the new login probing `expired` -> 0 stops |
 | R6 | act-as | a log in under an act-as session -> 403; the check removed -> 201 |
-| R7 | the OS user is `<W>`'s | an op for a customer `<W>` aimed at the fleet agent user, or at another workspace's OS user -> refused; the operator workspace's op aimed at a customer's user -> refused; the refusal removed -> the test sees the op start |
+| R7 | the OS user is `<W>`'s | an op for a customer `<W>` aimed at the fleet agent user, or at another workspace's OS user -> refused; the operator workspace's op aimed at a customer's user -> refused; on a box with no claim, a fleet-seated `<W>` whose own desk names it (`SPOOL_TENANT` = `<W>` != box.env `SPOOL_FLEET_TENANT`), or a box with no `SPOOL_FLEET_TENANT` -> refused, its log out and status leave the main login untouched (SPL-7930); the refusal removed -> the test sees the op start |
 | R8 | the weekly switch lifts only its own (`<W>`, box) | `<W>` switched on box A, box B still at the limit -> (`<W>`, kind, B)'s pause stays, and another workspace's pause on A stays; the lift written for every box or every workspace -> the test fails |
 | R10 | two workspaces on one shared box | W1 and W2 each with an OS user on box S: W1 logs in, switches, logs out and copies -> W2's login file sha, its (W2, kind, S) pause and its seats are unchanged after each; a pause keyed without the workspace, or a `put` into W2's user -> the test fails |
 

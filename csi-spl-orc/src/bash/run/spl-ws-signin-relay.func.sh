@@ -11,7 +11,8 @@
 # @description     owner of <base>/<W>, never root or the fleet's agent user;
 # @description     the login lives in W's runtime dir (do_spl_ws_claude_signin's)
 # @description   box with no claim (operator box): the operator workspace
-# @description     only (the desk's SPOOL_TENANT), as SPOOL_AGENT_USER, its main
+# @description     only (box.env SPOOL_FLEET_TENANT, which the desk's
+# @description     SPOOL_TENANT must also name), as SPOOL_AGENT_USER, its main
 # @description     login (slot 1); a workspace hosted on this box, or with an OS
 # @description     user here, is a customer's and is refused
 # @description Any other workspace, or a caller that is not that user, is
@@ -31,8 +32,8 @@
 # @description          %, reset. Never a token, a code or an email (R1)
 # @description   copy   do_spl_ws_login_copy when loaded (row L8), else no_copy
 # @description One switch per vendor, default off: cnf env.box.signin_relay_kinds
-# @description (absent = off) must name the kind, else start, input and renew
-# @description are refused rc 3; end, out, status and copy run with it off. The
+# @description (absent = off) must name the kind, else start, input, renew, out
+# @description and status are refused rc 3 (SPL-7930); end and copy run with it off. The
 # @description hub has its own switch. claude is wired here; grok (device code)
 # @description and agy (URL + pasted code) run through row L4's kinds file
 # @description (lib/bash/funcs/spl-ws-signin-kinds.func.sh: start, input, end,
@@ -45,6 +46,7 @@
 # @param SIGNIN_RELAY_ID (optional) - the hub's relay id, logged only
 # @param SPOOL_TENANT (optional) - the desk's own workspace; needed on a box with no claim
 # @param SPOOL_AGENT_USER (optional) - the fleet's agent user (box.env); needed on a box with no claim
+# @param SPOOL_FLEET_TENANT (optional) - the operator workspace (box.env); needed on a box with no claim
 # @param SPL_SIGNIN_RELAY_KINDS (optional) - replaces the cnf switch (tests)
 # @param SPL_SIGNIN_RELAY_WAIT (optional) - seconds to wait for the URL or the sign-in (default 30)
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -64,7 +66,7 @@ do_spl_ws_signin_relay() {
   do_log "INFO sign-in relay ${SIGNIN_RELAY_ID:-<no id>}: $op $kind for '$tenant' ($WSR_MODE binding)"
   [[ "$op" == copy ]] && { spl_wsr_copy "$tenant" "$kind" "$dry"; return; }
   [[ "$op" == end && "$kind" == claude ]] && { spl_wsr_end "$tenant" "$dry"; return; }
-  if [[ "$op" =~ ^(start|input|renew)$ ]]; then
+  if [[ "$op" =~ ^(start|input|renew|out|status)$ ]]; then
     spl_wsr_switch_on "$kind" || { spl_wsr_report failed switch_off; return 3; }
   fi
   [[ "$op" == status ]] && { spl_wsr_check "$tenant" "$kind" "$dry"; return; }
@@ -111,11 +113,19 @@ spl_wsr_bind() {
 }
 
 # spl_wsr_bind_operator <tenant>: a box with no claim serves the operator
-# workspace only, as the fleet's agent user and its main login.
+# workspace only, as the fleet's agent user and its main login. The operator
+# workspace is the BOX's (SPOOL_FLEET_TENANT, box.env), never the desk's
+# SPOOL_TENANT alone: do_spl_desk_up sets that to the desk's own workspace,
+# so a fleet-seated workspace would pass a check against it (SPL-7930).
 spl_wsr_bind_operator() {
-  local t="$1" me fb=""
+  local t="$1" me fb="" op
+  op="$(spl_box_key SPOOL_FLEET_TENANT)"
   if [[ -z "${SPOOL_TENANT:-}" || "$t" != "$SPOOL_TENANT" ]]; then
     do_log "FATAL this desk serves workspace '${SPOOL_TENANT:-<none>}': a sign-in for '$t' is refused (spec 192 R7)"
+    spl_wsr_report failed other_workspace; return 1
+  fi
+  if [[ -z "$op" || "$t" != "$op" ]]; then
+    do_log "FATAL this box's operator workspace is '${op:-<unset: SPOOL_FLEET_TENANT in box.env>}': '$t' never acts on the fleet's main login (spec 192 R7)"
     spl_wsr_report failed other_workspace; return 1
   fi
   if [[ "${SPOOL_TEST:-}" == 1 && -n "${SPL_FLEET_WS_BASE+x}" ]]; then fb="$SPL_FLEET_WS_BASE"

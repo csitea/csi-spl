@@ -6,9 +6,10 @@
 #          stubs, no real login, no hub, a fake input, token and email built
 #          at run time. Box binding: SPL_WS_BASE/<tenant> + claim (a workspace
 #          box), or no claim (an operator box).
-#   1. (n=3) the switch is off by default: start and input refused rc 3 with
+#   1. (n=5) the switch is off by default: start and input refused rc 3 with
 #      `state=failed reason=switch_off`, nothing sent to tmux; a switch
-#      naming another kind refuses too
+#      naming another kind refuses too; out and status refused the same way,
+#      the login file kept and no CLI run (SPL-7930)
 #   2. (n=2) start: DRY_RUN unset makes no session; DRY_RUN=0 starts the
 #      CLI's own `auth login --claudeai` with W's CLAUDE_CONFIG_DIR and
 #      reports the https URL its pane shows
@@ -30,7 +31,11 @@
 #      the fleet agent user, a caller that is not W's user; on an operator
 #      box another tenant, a hosted customer, a caller that is not the agent
 #      user are all refused with no tmux call; the operator itself signs in
-#      as the agent user's main login (no CLAUDE_CONFIG_DIR)
+#      as the agent user's main login (no CLAUDE_CONFIG_DIR). SPL-7930
+#      (n=5): a fleet-seated workspace whose own desk names it (SPOOL_TENANT
+#      = TENANT_ID != the box's SPOOL_FLEET_TENANT), and a box with no
+#      SPOOL_FLEET_TENANT, are refused; its out and status leave the main
+#      login file and run no CLI
 #  10. (n=2) R10: two workspaces on one box: W1 start, input, out leaves W2's
 #      login file byte-identical; W1's desk aimed at W2 is refused
 #  11. (n=1) R1: the input, token and email are in no output, log or argv
@@ -38,7 +43,8 @@
 #      env.box.signin_relay_kinds is empty; W's own user on a claimed box;
 #      the agent user on an operator box, through sudo -n when the desk is
 #      another user, with SPL_CLAUDE_BIN = that user's own CLI (sudo resets
-#      PATH, R7 W1); no CLI there -> the relay stays off
+#      PATH, R7 W1); no CLI there -> the relay stays off; the operator box's
+#      command carries the box's SPOOL_FLEET_TENANT (SPL-7930)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -129,6 +135,15 @@ done
 wsr SIGNIN_RELAY_OP=start DRY_RUN=0 SPL_SIGNIN_RELAY_KINDS="grok mistral"; rc=$?
 if (( rc == 3 )) && notmux; then pass "1 a switch naming other kinds -> refused rc 3"
 else fail "1 other kinds: rc=$rc $(cat "$T/o")"; fi
+login "$D" "$D/.claude.json" u-one
+for op in out status; do
+  wsr SIGNIN_RELAY_OP=$op DRY_RUN=0; rc=$?
+  if (( rc == 3 )) && [[ "$(report)" == "SIGNIN_RELAY state=failed reason=switch_off" ]] && [[ -e "$D/.credentials.json" ]] &&
+     ! grep -q '^claude ' "$T/calls.log" && ! grep -q ' signed_in=' "$T/o"; then
+    pass "1 switch off: $op refused rc 3, switch_off, the login file kept, no CLI run (SPL-7930)"
+  else fail "1 switch off $op: rc=$rc $(cat "$T/o") calls: $(cat "$T/calls.log")"; fi
+done
+rm -rf "$D"
 
 # ---- 2. start ----------------------------------------------------------------
 echo 1 >"$T/has"
@@ -177,13 +192,13 @@ else fail "4 end: rc=$rc $(cat "$T/o")"; fi
 
 # ---- 5. out ------------------------------------------------------------------
 login "$D" "$D/.claude.json" u-one
-wsr SIGNIN_RELAY_OP=out; rc=$?
+wsr "${ON[@]}" SIGNIN_RELAY_OP=out; rc=$?
 if (( rc == 0 )) && [[ -e "$D/.credentials.json" ]] && ! grep -q 'auth logout' "$T/calls.log"; then pass "5 out DRY_RUN unset: nothing touched"
 else fail "5 out dry: rc=$rc $(cat "$T/o")"; fi
 RESTART='do_spl_ws_vendor_restart() { echo "restart $TENANT_ID $VENDOR_KIND $DRY_RUN" >>"$STUB_LOG"; }; do_spl_ws_signin_relay'
-wsr SNIPPET="$RESTART" SIGNIN_RELAY_OP=out DRY_RUN=0; rc=$?
+wsr "${ON[@]}" SNIPPET="$RESTART" SIGNIN_RELAY_OP=out DRY_RUN=0; rc=$?
 if (( rc == 0 )) && grep -qx "claude cfg=$D auth logout" "$T/calls.log" && [[ ! -e "$D" ]] && [[ "$(report)" == "SIGNIN_RELAY state=signed_out" ]]; then
-  pass "5 out: the CLI's logout under W's config dir, the dir removed, signed_out (switch off)"
+  pass "5 out: the CLI's logout under W's config dir, the dir removed, signed_out"
 else fail "5 out: rc=$rc $(cat "$T/o") calls: $(cat "$T/calls.log")"; fi
 if grep -qx "restart wsa claude 0" "$T/calls.log"; then pass "5 seam 2: the after-switch hook ran"
 else fail "5 seam 2: $(cat "$T/calls.log")"; fi
@@ -216,20 +231,20 @@ rm -f "$T/on-enter"
 
 # ---- 7. status ---------------------------------------------------------------
 login "$D" "$D/.claude.json" u-one
-wsr SIGNIN_RELAY_OP=status; rc=$?
+wsr "${ON[@]}" SIGNIN_RELAY_OP=status; rc=$?
 want="SIGNIN_RELAY state=status signed_in=yes account=$(label u-one) plan=max expires=4102444800 weekly=42 reset=4070908800"
 if (( rc == 0 )) && [[ "$(report)" == "$want" ]]; then pass "7 status: signed in, label, plan, expiry, weekly % and reset"
 else fail "7 status: rc=$rc got '$(report)' want '$want'"; fi
 login "$D" "$D/.claude.json" u-one 1000
-wsr SIGNIN_RELAY_OP=status; rc=$?
+wsr "${ON[@]}" SIGNIN_RELAY_OP=status; rc=$?
 if (( rc == 0 )) && [[ "$(report)" == *" signed_in=expired "*" expires=1 "* ]]; then pass "7 status: an old login reads expired"
 else fail "7 expired: rc=$rc $(report)"; fi
 login "$D" "$D/.claude.json" u-one
-wsr SNIPPET="$RESTART" SIGNIN_RELAY_OP=status DRY_RUN=0; rc=$?
+wsr "${ON[@]}" SNIPPET="$RESTART" SIGNIN_RELAY_OP=status DRY_RUN=0; rc=$?
 if (( rc == 0 )) && [[ "$(report)" == *" signed_in=yes "* ]] && [[ "$(grep -c '^restart ' "$T/calls.log")" == 0 ]]; then pass "7 status signed in: the after-switch seam does not run"
 else fail "7 status signed in, seam: rc=$rc $(cat "$T/calls.log")"; fi
 rm -rf "$D"
-wsr SNIPPET="$RESTART" SIGNIN_RELAY_OP=status DRY_RUN=0; rc=$?
+wsr "${ON[@]}" SNIPPET="$RESTART" SIGNIN_RELAY_OP=status DRY_RUN=0; rc=$?
 if (( rc == 0 )) && [[ "$(grep -c '^restart ' "$T/calls.log")" == 1 ]] && grep -qx "restart wsa claude 0" "$T/calls.log" &&
    [[ "$(tail -n 1 "$T/o")" == "SIGNIN_RELAY state=status signed_in=no "* ]]; then
   pass "7 status signed out: the after-switch seam re-sets the pause once; the status line stays last"
@@ -256,8 +271,22 @@ rm -rf "$D"
 r7 other_workspace "another workspace on a box claimed by wsa" TENANT_ID=wsb
 r7 wrong_user "a customer W bound to the fleet's agent user" SPOOL_AGENT_USER="$ME"
 r7 bad_user "W's binding owned by another user than W's" SPL_WS_USER=spl-other
-OP=(SPL_WS_BASE="$T/none" SPOOL_TENANT=t1 SPOOL_AGENT_USER="$ME" SPL_FLEET_WS_BASE="$T/fleet" TENANT_ID=t1)
+OP=(SPL_WS_BASE="$T/none" SPOOL_TENANT=t1 SPOOL_FLEET_TENANT=t1 SPOOL_AGENT_USER="$ME" SPL_FLEET_WS_BASE="$T/fleet" TENANT_ID=t1)
 r7 other_workspace "operator box, a tenant that is not its desk's" "${OP[@]}" TENANT_ID=wsb SPOOL_TENANT=t1
+# SPL-7930: do_spl_desk_up seats a fleet workspace with SPOOL_TENANT = its own
+# slug, so only the box's operator workspace tells it from the operator's.
+r7 other_workspace "operator box, a fleet-seated workspace its own desk names" "${OP[@]}" TENANT_ID=wsx SPOOL_TENANT=wsx
+r7 other_workspace "operator box with no SPOOL_FLEET_TENANT" "${OP[@]}" SPOOL_FLEET_TENANT=
+login "$H/.claude" "$H/.claude.json" u-main
+main="$(sha256sum "$H/.claude/.credentials.json")"
+for op in out status; do
+  wsr "${ON[@]}" SIGNIN_RELAY_OP=$op DRY_RUN=0 "${OP[@]}" TENANT_ID=wsx SPOOL_TENANT=wsx; rc=$?
+  if (( rc == 1 )) && [[ "$(report)" == "SIGNIN_RELAY state=failed reason=other_workspace" ]] &&
+     [[ "$(sha256sum "$H/.claude/.credentials.json" 2>&1)" == "$main" ]] && ! grep -q '^claude ' "$T/calls.log" && ! grep -q ' signed_in=' "$T/o"; then
+    pass "9 R7: a fleet-seated workspace's $op on an operator box -> refused, the main login untouched, no CLI run (SPL-7930)"
+  else fail "9 R7 fleet-seated $op: rc=$rc $(cat "$T/o") calls: $(cat "$T/calls.log")"; fi
+done
+rm -f "$H/.claude/.credentials.json" "$H/.claude.json"
 mkdir -p "$T/fleet/t1"
 r7 customer_user "operator box, a customer hosted on it" "${OP[@]}"
 rmdir "$T/fleet/t1"
@@ -275,7 +304,7 @@ before="$(sha256sum "$D2/.credentials.json" "$D2/.claude.json")"
 echo 1 >"$T/has"; on_enter u-one
 wsr "${ON[@]}" SIGNIN_RELAY_OP=start DRY_RUN=0 >/dev/null
 wsr "${ON[@]}" SIGNIN_RELAY_OP=input DRY_RUN=0 >/dev/null
-wsr SIGNIN_RELAY_OP=out DRY_RUN=0 >/dev/null
+wsr "${ON[@]}" SIGNIN_RELAY_OP=out DRY_RUN=0 >/dev/null
 if [[ "$(sha256sum "$D2/.credentials.json" "$D2/.claude.json" 2>&1)" == "$before" && ! -e "$D" ]]; then
   pass "10 R10: W1 start, input, out left W2's login untouched"
 else fail "10 R10: W2's login changed or W1's remains"; fi
@@ -303,8 +332,8 @@ else fail "12 off: '$got'"; fi
 got="$(cmd claude)"
 if [[ "$got" == "env ENV=dev TENANT_ID=wsa SPOOL_TENANT=wsa $RUN" ]]; then pass "12 a claimed box: the relay as the desk's own (W's) user"
 else fail "12 claimed: '$got'"; fi
-got="$(cmd claude SPL_WS_BASE="$T/none" SPOOL_AGENT_USER="$ME")"
-if [[ "$got" == "env ENV=dev TENANT_ID=wsa SPOOL_TENANT=wsa SPOOL_AGENT_USER=$ME $RUN" ]]; then pass "12 an operator box, desk = agent user: no sudo"
+got="$(cmd claude SPL_WS_BASE="$T/none" SPOOL_AGENT_USER="$ME" SPOOL_FLEET_TENANT=t1)"
+if [[ "$got" == "env ENV=dev TENANT_ID=wsa SPOOL_TENANT=wsa SPOOL_AGENT_USER=$ME SPOOL_FLEET_TENANT=t1 $RUN" ]]; then pass "12 an operator box, desk = agent user: no sudo"
 else fail "12 operator same user: '$got'"; fi
 # sudo: the agent user's login shell finds its CLI (fleetusr); nocli has none.
 cat >"$T/stub/sudo" <<'EOF2'
@@ -314,8 +343,8 @@ echo "sudo $*" >>"$STUB_LOG"
 exit 0
 EOF2
 chmod +x "$T/stub/sudo"
-got="$(cmd claude SPL_WS_BASE="$T/none" SPOOL_AGENT_USER=fleetusr)"
-if [[ "$got" == "sudo -n --preserve-env=SIGNIN_RELAY_OP,SIGNIN_RELAY_KIND,SIGNIN_RELAY_ID,SIGNIN_RELAY_PEERS,DRY_RUN -u fleetusr env ENV=dev TENANT_ID=wsa SPOOL_TENANT=wsa SPOOL_AGENT_USER=fleetusr SPL_CLAUDE_BIN=/opt/fleet-cli/bin/claude $RUN" ]]; then
+got="$(cmd claude SPL_WS_BASE="$T/none" SPOOL_AGENT_USER=fleetusr SPOOL_FLEET_TENANT=t1)"
+if [[ "$got" == "sudo -n --preserve-env=SIGNIN_RELAY_OP,SIGNIN_RELAY_KIND,SIGNIN_RELAY_ID,SIGNIN_RELAY_PEERS,DRY_RUN -u fleetusr env ENV=dev TENANT_ID=wsa SPOOL_TENANT=wsa SPOOL_AGENT_USER=fleetusr SPOOL_FLEET_TENANT=t1 SPL_CLAUDE_BIN=/opt/fleet-cli/bin/claude $RUN" ]]; then
   pass "12 an operator box, desk = another user: sudo -n to the agent user, its CLI by absolute path (sudo drops ~/.local/bin)"
 else fail "12 operator sudo: '$got'"; fi
 got="$(cmd claude SPL_WS_BASE="$T/none" SPOOL_AGENT_USER=nocli)"

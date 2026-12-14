@@ -173,9 +173,12 @@ wsr "${G[@]}" SIGNIN_RELAY_OP=status; rc=$?
 if (( rc == 0 )) && [[ "$(report)" == "SIGNIN_RELAY state=status signed_in=yes account=none plan=unknown expires=unknown weekly=unknown reset=unknown relayable=yes flow=device" ]]; then
   pass "6 grok status: signed_in=yes relayable=yes flow=device"
 else fail "6 grok status: rc=$rc $(cat "$T/o")"; fi
-wsr "${A[@]}" SIGNIN_RELAY_OP=status SPL_SIGNIN_RELAY_KINDS=""; rc=$?
-if (( rc == 0 )) && [[ "$(report)" == *" signed_in=no "*"relayable=yes flow=paste" ]]; then pass "6 agy status with the switch off: signed_in=no flow=paste"
+wsr "${A[@]}" SIGNIN_RELAY_OP=status; rc=$?
+if (( rc == 0 )) && [[ "$(report)" == *" signed_in=no "*"relayable=yes flow=paste" ]]; then pass "6 agy status: signed_in=no flow=paste"
 else fail "6 agy status: rc=$rc $(cat "$T/o")"; fi
+wsr "${A[@]}" SIGNIN_RELAY_OP=status SPL_SIGNIN_RELAY_KINDS="claude grok"; rc=$?
+if (( rc == 3 )) && [[ "$(report)" == "SIGNIN_RELAY state=failed reason=switch_off" ]]; then pass "6 agy status with its switch off: refused switch_off (SPL-7930)"
+else fail "6 agy status, switch off: rc=$rc $(cat "$T/o")"; fi
 
 # ---- 7. end --------------------------------------------------------------------
 wsr "${G[@]}" SIGNIN_RELAY_OP=end DRY_RUN=0; rc=$?

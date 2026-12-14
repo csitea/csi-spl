@@ -480,7 +480,8 @@ spl_desk_sidecar() {
 # do_spl_ws_signin_relay as the user the box binds to <tenant>: this desk's
 # own user on a claimed box (spl_box_ws_guard made it W's), the fleet's agent
 # user on a box with no claim (through `sudo -n` when the desk runs as another
-# user). The sidecar splits it on spaces and runs it with no shell.
+# user), there with the box's operator workspace (SPOOL_FLEET_TENANT). The
+# sidecar splits it on spaces and runs it with no shell.
 spl_desk_signin_relay_cmd() {
   local t="$1" kinds run au pre=""
   kinds="$(yq -r '.env.box.signin_relay_kinds // ""' "${SPL_CNF:-/dev/null}" 2>/dev/null)" || kinds=""
@@ -496,6 +497,11 @@ spl_desk_signin_relay_cmd() {
       do_log "WARN the sign-in relay stays off: no fleet agent user for this box (box.env SPOOL_AGENT_USER)" >&2; return 0
     fi
     envv+=("SPOOL_AGENT_USER=$au")
+    # SPL-7930: the relay checks the desk's workspace against the BOX's
+    # operator workspace; passed here because sudo -n drops the env that
+    # finds box.env. Unresolved: left out, and the relay reads box.env itself.
+    local ft="${SPOOL_FLEET_TENANT:-$( (SPOOL_ENV_NO_BINS=1 spool_env_resolve >/dev/null 2>&1; printf '%s' "${SPOOL_FLEET_TENANT:-}") )}"
+    [[ "$ft" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] && envv+=("SPOOL_FLEET_TENANT=$ft")
     if [[ "$(id -un)" != "$au" ]]; then
       pre="sudo -n --preserve-env=SIGNIN_RELAY_OP,SIGNIN_RELAY_KIND,SIGNIN_RELAY_ID,SIGNIN_RELAY_PEERS,DRY_RUN -u $au "
       # sudo resets PATH to secure_path, which misses the user's own

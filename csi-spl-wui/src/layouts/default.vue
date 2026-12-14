@@ -471,9 +471,10 @@ const STRIP_INPUT_MS = 600
 const STRIP_QUIET_MS = 400
 const STRIP_HOLD_MS = 250
 const stripHidden = ref(false)
-/* SPL-7384 (owner HUM-10, t1 f516f9d9): on the Qto doc view (/workspace/docs)
-   the top bar and section strip stay visible while the reader scrolls */
-const stripAway = computed(() => sectionStrip.value && !docsTreePage.value && stripHidden.value)
+/* SPL-7996 (owner HUM-10, t1 7f75b126 msg 8053fac4): the Qto doc view
+   (/workspace/docs) hides and brings back both bars like the topics view,
+   replacing the SPL-7384 "persistent bars" (t1 f516f9d9) */
+const stripAway = computed(() => sectionStrip.value && stripHidden.value)
 const stripAnchor = new WeakMap<object, number>()
 let stripInputAt = -Infinity
 let stripQuietTill = 0
@@ -491,7 +492,7 @@ const STRIP_TOUCH: [string, () => void][] = [
 /** the reader's own scroll: a swipe under the finger, or a wheel or key just now */
 const stripByReader = (now: number) => stripTouch === 'swipe' || (stripTouch === '' && now - stripInputAt <= STRIP_INPUT_MS)
 function onStripScroll(e: Event) {
-  if (!sectionStrip.value || docsTreePage.value) return
+  if (!sectionStrip.value) return
   const el = e.target instanceof Element ? e.target : document.scrollingElement
   /* SPL-6106 (owner HUM-10 t1 b08c3fa8, "as soon as I scroll, the dropdown
      list disappears"): a modal's own list (the top bar's tenant sheet) is

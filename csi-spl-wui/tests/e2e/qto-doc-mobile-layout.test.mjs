@@ -10,8 +10,12 @@
 //    every row (both parent rows with subsections and leaf rows, aligned on
 //    the same icon column; parent chevrons sit at the trailing edge).
 // 4. Scrolling the Qto doc on mobile (both the subsection list and the open
-//    document) keeps the top bar and the section strip (Docs, Archive, Help,
-//    Settings, ...) visible.
+//    document) hides the top bar and the section strip (Docs, Archive, Help,
+//    Settings, ...) as the topics view does, and a scroll up brings them back
+//    (SPL-7996, owner HUM-10 t1 7f75b126 msg 8053fac4, which replaces the
+//    "persistent bars" of SPL-7384). An open contents drop-down stays painted
+//    at its place through the swipe (the SPL-6106 rule: a sheet is never
+//    hidden or shifted by the bars).
 // 5. Open doc body: left white space is twice the right white space (28 px vs
 //    14 px on the doc container and paragraph box, 36 px vs 18 px on the
 //    table/text inside), with the section dots still on screen and no
@@ -21,6 +25,8 @@
 // wraps below Back, the Edit button is present, double-tap on a parent section
 // drills instead of opening the doc, leaf subsections sit at ~50 px from the
 // left edge, wheel-down hides both bars, and doc padding is 44 px / 8 px).
+// Control for the new point 4 on master 708c98d11: a swipe down on the drill
+// list and on the open doc leaves both bars painted (the SPL-7384 exclusion).
 //
 //   node tests/e2e/qto-doc-mobile-layout.test.mjs
 //   BASE_URL=<generated bundle> node tests/e2e/qto-doc-mobile-layout.test.mjs
@@ -113,11 +119,76 @@ const readBars = (p) => p.evaluate(() => {
   }
 })
 
-async function wheelDown(p, at, dy = 600) {
-  await p.mouse.move(at.x, at.y)
-  for (let i = 0; i < 3; i++) { await p.mouse.wheel({ deltaY: dy / 3 }); await pause(60) }
-  await p.waitForFunction(() => (document.querySelector('[data-test=ws-docs-page] .wsdocs-body')?.scrollTop ?? 0) > 80, { timeout: STEP }).catch(() => null)
-  await pause(300)
+/* a real CDP touch swipe at `at`: dy < 0 moves the finger up (scrolls down) */
+async function swipe(p, at, dy) {
+  const cdp = await p.createCDPSession()
+  const pt = (y) => [{ x: at.x, y: Math.round(y), id: 1 }]
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt(at.y) })
+  for (let i = 1; i <= 6; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pt(at.y + (dy * i) / 6) }); await pause(16) }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await cdp.detach()
+}
+
+/* waits, bounded, for both bars to reach `away` (true: hidden and not
+   painted; false: shown and painted); the last reading either way, and the
+   case asserts it */
+async function barsTo(p, away, max = 3000) {
+  const end = Date.now() + max
+  let b = await readBars(p)
+  const done = (x) => away
+    ? x.barsHidden === '1' && x.stripHidden === '1' && !x.barPainted && !x.stripPainted
+    : x.barsHidden === null && x.stripHidden === null && x.barPainted && x.stripPainted
+  while (!done(b) && Date.now() < end) { await pause(100); b = await readBars(p) }
+  return b
+}
+
+/* P4: a swipe down hides both bars, a swipe up brings them back painted at
+   the same place; the scroller's centre is re-read, the pane grew */
+async function checkSwipe(p, tag, where) {
+  const b0 = await barsTo(p, false)
+  if (!b0.scroller) { ok(`${tag} [P4 ${where}]: a doc scroller to swipe`, false, b0); return }
+  await swipe(p, b0.scroller, -320)
+  const b1 = await barsTo(p, true)
+  ok(`${tag} [P4 ${where}]: a swipe down hides the top bar and the section strip, as the topics view does`,
+    b1.scrollTop > 80 && b1.barsHidden === '1' && b1.stripHidden === '1' && !b1.barPainted && !b1.stripPainted, { before: b0, after: b1 })
+  await pause(500)
+  await swipe(p, b1.scroller ?? b0.scroller, 160)
+  const b2 = await barsTo(p, false)
+  ok(`${tag} [P4 ${where}]: a swipe up brings both bars back, painted at the same y`,
+    b2.barsHidden === null && b2.stripHidden === null && b2.barPainted && b2.stripPainted && b2.stripTop === b0.stripTop, { before: b0, after: b2 })
+}
+
+/* P4 (SPL-6106 rule): the bars going must not hide or shift a sheet over the
+   doc. The phone contents drop-down is one: open it, swipe the doc, and it is
+   still painted at the same place */
+async function checkTocStays(p, tag) {
+  const b0 = await barsTo(p, false)
+  /* a tap that lands on a fling only stops it: wait for the swipe's fling to end */
+  let y = -1
+  for (let i = 0; i < 30; i++) {
+    const now = (await readBars(p)).scrollTop
+    if (now === y) break
+    y = now
+    await pause(150)
+  }
+  await p.tap('[data-test=ws-doc-toc-toggle]')
+  const open = await p.waitForSelector('[data-test=ws-doc-toc]', { visible: true, timeout: STEP }).then(() => true, () => false)
+  const toc = () => p.evaluate(() => {
+    const el = document.querySelector('[data-test=ws-doc-toc]')
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+    return { top: Math.round(r.top), left: Math.round(r.left), painted: Boolean(hit && el.contains(hit)) }
+  })
+  const t0 = await toc()
+  /* swipe left of the drop-down, on the doc itself */
+  const at = b0.scroller && t0 ? { x: Math.max(8, Math.round(t0.left / 2)), y: b0.scroller.y } : null
+  if (at) await swipe(p, at, -320)
+  await pause(800)
+  const t1 = await toc()
+  ok(`${tag} [P4 toc]: a swipe on the doc leaves the open contents drop-down painted at the same place`,
+    open && Boolean(at) && t0?.painted && t1?.painted && t1.top === t0.top && t1.left === t0.left, { open, t0, t1, bars: await readBars(p) })
+  if (open) await p.tap('[data-test=ws-doc-toc-close]')
 }
 
 async function doubleTapRow(p, name) {
@@ -204,12 +275,8 @@ async function checkPhone(browser, vp) {
     && drill.navFits,
     { navWidth: drill.navWidth, parentIconLeft: drill.parentIconLeft, leafIconLeft: drill.leafIconLeft, iconSpread: drill.iconSpread, parentChev: drill.parentChev, siblingIconLefts: drill.siblingIconLefts })
 
-  /* P4 on Screen A: scroll subsection list down -> top bar and section strip stay visible */
-  const b0 = await readBars(p)
-  if (b0.scroller) await wheelDown(p, b0.scroller, 600)
-  const b1 = await readBars(p)
-  ok(`${tag} [P4 drill]: scrolling subsection list keeps top bar and section strip visible`,
-    b1.scrollTop > 80 && b1.barsHidden === null && b1.stripHidden === null && b1.barPainted && b1.stripPainted, { before: b0, after: b1 })
+  /* P4 on Screen A: swipe the subsection list down -> both bars away; up -> back */
+  await checkSwipe(p, tag, 'drill')
 
   /* P2 interaction: reload doc drill level at scrollTop 0, single tap drills; double-tap opens */
   await p.goto(`${server.base}/workspace/docs?in=d:${id}`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
@@ -295,13 +362,10 @@ async function checkPhone(browser, vp) {
     && docGeo.tblL !== null && docGeo.tblR > 0 && Math.abs(docGeo.tblL - 2 * docGeo.tblR) <= 2
     && docGeo.dotsL !== null && docGeo.dotsL >= 0 && docGeo.xOverflow <= 0, docGeo)
 
-  /* P4 on Screen B: scroll open doc down -> top bar and section strip stay visible */
-  const d0 = await readBars(p)
-  if (d0.scroller) await wheelDown(p, d0.scroller, 800)
-  const d1 = await readBars(p)
+  /* P4 on Screen B: swipe the open doc down -> both bars away; up -> back */
+  await checkSwipe(p, tag, 'doc')
   await shot(p, `${vp.width}-doc-scrolled`)
-  ok(`${tag} [P4 doc]: scrolling open doc keeps top bar and section strip visible`,
-    d1.scrollTop > 80 && d1.barsHidden === null && d1.stripHidden === null && d1.barPainted && d1.stripPainted, { before: d0, after: d1 })
+  await checkTocStays(p, tag)
 
   await p.close()
 }

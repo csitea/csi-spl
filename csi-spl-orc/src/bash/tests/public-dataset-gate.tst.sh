@@ -186,6 +186,7 @@ dropped() {
 }
 
 printf 'key:QZX\ndomain:planted-customer.example.invalid\nserver:zz-planted1\n' >"$T/customer.txt"
+printf 'key:ACME\n' >"$T/customer-word.txt"
 
 # --- 1. clean ----------------------------------------------------------------------
 cp "$FIX/clean.sql" "$T/clean.sql"; gate clean
@@ -243,19 +244,31 @@ mk two 'body:9:P(email)' 'body:10:P(ipv4)'; gate two
 fatal "3. 2 of 100 bodies hit (2 %, above the 1 % cap) fails the day" two 'FATAL C4 messages 2 of 100 messages dropped (2.00%), above the 1.0% cap'
 
 # --- 3b. the customer list (invented values, spec 091 5.5) -----------------------------
-for p in 'see QZX-1234 today' 'ticket qzx-77 lowercase' 'at https://jira.sub.planted-customer.example.invalid/browse' 'on zz-planted1 now' 'dangling QZX- here' 'word QZX-abc' 'mixed QZX-12a' 'link browse%2FQZX-12' 'encoded QZX%2D12' 'under QZX_12' 'space QZX 12' 'colon QZX:12' 'dot QZX.12' 'slash QZX/12' 'glued QZX12' 'url https%3A%2F%2Fplanted-customer%2Eexample%2Einvalid' 'defanged planted-customer[.]example[.]invalid'; do
+for p in 'see QZX-1234 today' 'at https://jira.sub.planted-customer.example.invalid/browse' 'at https://JIRA.Planted-Customer.example.invalid/x' 'on zz-planted1 now' 'on ZZ-Planted1 now' 'word QZX-abc' 'mixed QZX-12a' 'link browse%2FQZX-12' 'encoded QZX%2D12' 'in parens (QZX-12), and more' 'in a url https://example.invalid/browse/QZX-12?x=1' 'url https%3A%2F%2Fplanted-customer%2Eexample%2Einvalid' 'defanged planted-customer[.]example[.]invalid'; do
   n="b-cust-$((++cust_i))"; mk "$n" "body:5:$p"; gate "$n"
   dropped "3b. a customer string in a body drops the message ($n)" "$n" customer-string 1
   grep -qiE 'qzx|planted-customer|zz-planted1' "$T/$n.log" "$T/$n.report.json" && fail "3b. $n: the value reached the output" || pass "3b. $n: the class and key only in the output"
 done
+# SPL-7910: a key prefix may be a common word, so only its listed case and the
+# hyphen form match; each near form alone keeps its message
+near_i=0
+for p in 'plain ACME in prose' 'the acme of skill, Acme too' 'lower acme-123' 'title Acme-123' 'under ACME_123' 'space ACME 123' 'colon ACME:123' 'dot ACME.123' 'slash ACME/123' 'glued ACME123' 'dangling ACME- here' 'dashes ACME--123' 'longer XACME-123'; do
+  n="b-near-$((++near_i))"; mk "$n" "body:5:$p"; CUST="$T/customer-word.txt" gate "$n"
+  [[ "$(rc_of "$n")" == 0 && "$(jq -r .messages_dropped "$T/$n.report.json")" == 0 ]] \
+    && pass "3b. a near form of a common-word key keeps the message ($n)" || fail "3b. near form $n: $(cat "$T/$n.log")"
+done
+mk c-acme 'body:5:see ACME-123 today'; CUST="$T/customer-word.txt" gate c-acme
+dropped "3b. the listed key of a common word still drops its message" c-acme customer-string 1
 mk c-word 'body:5:QZX alone, QZX word, xQZX-12, notplanted-customer.example.invalid, zz-planted12'; gate c-word
 [[ "$(rc_of c-word)" == 0 && "$(jq -r .messages_dropped "$T/c-word.report.json")" == 0 ]] \
   && pass "3b. only a whole key, host or server matches" || fail "3b. edges: $(cat "$T/c-word.log")"
-python3 - "$CORE" <<'PY_PROBE' && pass "3b. a literal backslash-n and a unicode dash before a key number are seen" || fail "3b. a literal backslash-n or unicode dash form was missed"
+python3 - "$CORE" <<'PY_PROBE' && pass "3b. a literal backslash-n and a unicode hyphen before a key number are seen, an en dash is not" || fail "3b. a literal backslash-n or unicode hyphen form was missed, or a dash matched"
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("g", sys.argv[1]); g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g)
 rx, bad = g.customer_regex(["key:QZX"])
-if not g.customer_hit(rx, "dash QZX\u201312") or not g.customer_hit(rx, "nb QZX\u201112"):
+if not g.customer_hit(rx, "hyphen QZX\u201012") or not g.customer_hit(rx, "nb QZX\u201112"):
+    sys.exit(1)
+if any(g.customer_hit(rx, "dash QZX%s12" % d) for d in "\u2012\u2013\u2014\u2015\u2212"):
     sys.exit(1)
 sys.exit(0 if g.customer_hit(rx, "line one\\nQZX-12 x") and not rx.search("line one\\nQZX-12 x") else 1)
 PY_PROBE

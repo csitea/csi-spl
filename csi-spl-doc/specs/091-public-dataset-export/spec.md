@@ -266,15 +266,18 @@ public. The output goes to the PRIVATE staging bucket (§6), never straight to t
    be clean (§11 Q3: drop or fail).
 
    **Customer strings (owner HUM-10, csitea topic b996e0e5, msgs 294d0522 and bac75a85; SPL-5124).** The C4 scan also
-   matches the customer list, class `customer-string`: ticket-key prefixes (`key:`, the prefix and any dash whatever follows it, or a
-   number after at most one separator, any case), domains (`domain:`, every host under it) and server names (`server:`, whole words). The list is the
+   matches the customer list, class `customer-string`: ticket-key prefixes (`key:`, the hyphen form only: the prefix in its listed
+   case, a hyphen (ASCII, U+2010 or U+2011) and a letter or digit; SPL-7910), domains (`domain:`, every host under it, any case) and server names (`server:`, whole words, any case). The list is the
    `customer_strings` section of the private overlay (`csi-spl-doc/doc/md/private-overlay.md`), never in git; the
    runner reads it from the overlay file written from the secret `SPL_PRIVATE_CNF_YAML`. The scan also reads each value with
    percent encoding, literal `\n` or `\/`, and defanged dots undone. A missing or empty section,
    an overlay that is not valid YAML, or one malformed line (the reader's form check, not only a bad entry), fails the day. A body hit drops the message as above and counts against
    `body_drop_cap_pct`; a hit anywhere else = FATAL. Output names the class and the row key, never the value (§5.6).
-   Known limits, not matched today (invented prefix `QZX`; c-001 ruling 19fe4298, a follow-up counts them on the first real candidate): `QZX+12` (a form-encoded space),
-   `QZX#12`, `QZX=12`, `QZX~12`, two or more separators (`QZX  12`, `QZX - 12`), `(QZX)-12`, the HTML entity `QZX&#45;12`, `QZX\u002d12`, `\x2F`, percent nesting
+   A prefix can be a common word, so the key's other forms are not matched (SPL-7910; this narrows the "any such string" of
+   msg 294d0522 for `key:` only): matching any case and at most one separator hit about 5972 of 127773 messages on prd (4.7%, SPL-7842,
+   overlap not removed), above the 1% cap, so the day would fail.
+   Known limits, not matched today (invented prefix `QZX`): another case (`qzx-12`), no separator (`QZX12`), any separator but a
+   hyphen (`QZX_12`, `QZX 12`, `QZX:12`, `QZX.12`, `QZX/12`, `QZX+12`, `QZX#12`, `QZX=12`, `QZX~12`, an en dash), two or more (`QZX--12`, `QZX - 12`), `(QZX)-12`, the HTML entity `QZX&#45;12`, `QZX\u002d12`, `\x2F`, percent nesting
    deeper than 3, zero-width and full-width characters, `[dot]`, the ideographic full stop.
    A ban list proves only what it names, so `do_spl_public_dataset_customer_check` (read-only) reads the channels of
    the overlay's `customer_channels` for URL hosts and ticket prefixes and fails, with counts only, on one that is in

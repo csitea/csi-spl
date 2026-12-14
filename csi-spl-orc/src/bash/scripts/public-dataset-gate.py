@@ -164,20 +164,21 @@ NAME_EDGE = r"A-Za-z0-9_-"
 # the id in every other column, are still matched.
 BODY_WORD_IDS = ("system",)
 # customer_strings entry kind -> (the value's shape, its pattern): a key matches
-# the prefix and any dash, or a number after at most one separator ("any such
-# string", owner 294d0522), a domain every host under it, a server whole.
+# the prefix in its listed case, a hyphen (ASCII, U+2010 or U+2011) and a letter
+# or digit, no other form: a prefix may be a common word (SPL-7910). A domain
+# matches every host under it and a server whole, both in any case.
 CUSTOMER_KINDS = {
     "key": (
         re.compile(r"^[A-Z][A-Z0-9]{1,19}$"),
-        r"(?<![A-Za-z0-9])%s(?:[-\u2010-\u2015\u2212]|[\s_:./]?[0-9])",
+        r"(?<![A-Za-z0-9])%s[-\u2010\u2011][A-Za-z0-9]",
     ),
     "domain": (
         re.compile(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)+$"),
-        r"(?<![A-Za-z0-9-])%s(?![A-Za-z0-9-])",
+        r"(?i:(?<![A-Za-z0-9-])%s(?![A-Za-z0-9-]))",
     ),
     "server": (
         re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,}$"),
-        r"(?<![A-Za-z0-9_-])%s(?![A-Za-z0-9_-])",
+        r"(?i:(?<![A-Za-z0-9_-])%s(?![A-Za-z0-9_-]))",
     ),
 }
 
@@ -214,7 +215,7 @@ def customer_hit(rx, v):
 
 
 def customer_regex(lines):
-    """-> (one case-insensitive pattern or None, [bad line numbers]). None when
+    """-> (one pattern or None, [bad line numbers]). None when
     there is no entry or any line is bad: the gate never runs on part of a list."""
     alts, bad = [], []
     for i, raw in enumerate(lines, 1):
@@ -227,7 +228,7 @@ def customer_regex(lines):
             bad.append(i)
         else:
             alts.append(shape[1] % re.escape(v))
-    return (re.compile("|".join(alts), re.I) if alts and not bad else None), bad
+    return (re.compile("|".join(alts)) if alts and not bad else None), bad
 
 
 def constant_ok(kind, v, r):

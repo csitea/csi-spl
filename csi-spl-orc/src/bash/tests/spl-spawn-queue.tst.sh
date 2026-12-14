@@ -55,7 +55,10 @@
 #  12. SPL-2088: a hand-pinned slug (hand-<box>-<slug>, <box>hand-<slug>)
 #      finds the brief of <slug> and launches with SPAWN_BOX=<box>; the
 #      pinned box past its overflow mark HOLDs it (CONTROL: under it, it
-#      launches); a hand-off touches no .place.last (CONTROL: a launch does)
+#      launches); a hand-off touches no .place.last (CONTROL: a launch does);
+#      SPL-7944: a dashed box id pins whole (hand-lab-deb-box-<slug> launches
+#      with SPAWN_BOX=lab-deb-box, its brief found), and a pin that names no
+#      known box is refused at enqueue, nothing queued (RED before: box "lab")
 #  12b. SPL-4009: a head pinned to a full box blocks nothing: the unpinned
 #      row behind it is placed in the same tick (CONTROLS: every row pinned
 #      to the full box -> nothing launched, each holds; the box with room ->
@@ -367,7 +370,8 @@ menv() {
     "SPAWN_SHARE_LANES_CMD=$T/bin/lanes" "SPAWN_SHARE_DISPATCH=c-002@box-desk" \
     "SPAWN_SHARE_BANDS={\"refactor\": [20, 30], \"bug\": [20, 30], \"feature\": [40, 100]}" "RHYTHM_NOW=2026-01-15T12:00Z" \
     "TOKEN_BURN_STATE_DIR=$T/burn" "SPAWN_PLACE_BURN_CMD=$T/bin/burn" "BURN_JSON=$T/burn.json" \
-    "SPAWN_PLACE_ARCHIVED_CMD=$T/bin/archived-live" "SPAWN_PLACE_PAUSED_CMD=$T/bin/archived-live"
+    "SPAWN_PLACE_ARCHIVED_CMD=$T/bin/archived-live" "SPAWN_PLACE_PAUSED_CMD=$T/bin/archived-live" \
+    "SPAWN_PLACE_BOXES=sat,box-b,lab-deb-box,bx1,bx2,bx3,bx4,bx5"  # the boxes a hand pin may name (SPL-7944): lease.conf here lists none
 }
 on() {  # <machine> <action> [env...]
   local m="$1" a="$2"; shift 2
@@ -843,6 +847,22 @@ out="$(on pc do_spl_spawn_place 2>&1)"
   pass "a hand-off to the holder burns no SPAWN_PLACE_GAP_MIN slot (control: the launch above touched .place.last)" ||
   fail "hand-off slot: $out | $(ls -la "$T/pc/spool/asks/")"
 HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$P3" --by c-001@box-desk --reason "placed: c-499@box-desk" >/dev/null
+P4=d4d4d4d4-0000-4000-8000-000000007944; P5=d5d5d5d5-0000-4000-8000-000000007944
+put "$P4" c-002@box-desk dispatch-7944-a "SPAWN REQUEST pinned to a dashed box id"
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$P4" SPAWN_CLASS=bug SPAWN_PLACE=claude:hand-lab-deb-box-qto-gap 2>&1)"
+rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
+out+="$(on pc do_spl_spawn_place LAUNCH_ID=c-503 2>&1)"
+[[ "$(jq -r .reason <<<"$(hubrow "$P4")")" == "placed: c-503@box-desk" ]] &&
+  grep -q "^claude auto $T $T/briefs/qto-gap.md qto-gap SPAWN_BOX=lab-deb-box$" "$T/launch.log" &&
+  pass "SPL-7944: hand-lab-deb-box-qto-gap: the brief of qto-gap, launched with SPAWN_BOX=lab-deb-box (the whole box id)" ||
+  fail "dashed pin: $out | $(hubrow "$P4") | $(cat "$T/launch.log")"
+put "$P5" c-002@box-desk dispatch-7944-b "SPAWN REQUEST pinned to no known box"
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$P5" SPAWN_CLASS=bug SPAWN_PLACE=claude:hand-nobox-qto-gap 2>&1)"; rc=$?
+[[ $rc != 0 && "$(jq -r .state <<<"$(hubrow "$P5")")" != queued ]] &&
+  grep -q "FATAL SPAWN_PLACE=claude:hand-nobox-qto-gap refused: its hand pin hand-nobox-qto-gap names no known box (known: lab-deb-box " <<<"$out" &&
+  pass "SPL-7944: a pin to no known box (hand-nobox-) is refused at enqueue, one line naming the known boxes, nothing queued" ||
+  fail "unknown pin: rc=$rc $out | $(hubrow "$P5")"
+HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$P5" --by c-001@box-desk --reason "refused: no known box" >/dev/null 2>&1
 
 # 12b. SPL-4009: a row pinned to a full box blocks nothing -----------------------
 # The head pinned to sat past its overflow mark leaves this tick's line: the

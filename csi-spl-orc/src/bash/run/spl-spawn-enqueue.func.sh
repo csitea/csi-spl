@@ -48,6 +48,9 @@
 # @description (spl-spawn-after.func.sh). An unknown key or slug, a diss key, the
 # @description row's own slug or a row with no brief here is refused (one FATAL
 # @description line, nothing queued); a hand-written After: line is checked the same.
+# @description A SPAWN_PLACE hand pin (hand-<box>-<slug>, <box>hand-<slug>) that
+# @description names no known box is refused (one FATAL line naming the known
+# @description boxes, nothing queued; SPL-7944, spl_spawn_place_pin_unknown).
 # @description A docs lane on a key it does not own shares it (SPL-6167): a
 # @description SPAWN_PLACE brief of kind specs_and_docs with an `Issue: <KEY>`
 # @description line and no `Issue-Role:` line gets `Issue-Role: shared`
@@ -272,6 +275,8 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
   if [[ -n "$place" ]]; then  # the placer files the lane's issue from this brief: refuse it here, not at placement
     . "$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh" >&2 || return 1
     declare -F spl_spawn_place_brief >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
+    local unpin; unpin="$(SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" spl_spawn_place_pin_unknown "$place")" &&
+      { do_log "FATAL SPAWN_PLACE=$place refused: its hand pin $unpin (SPL-7944)" >&2; return 1; }
     local brief; brief="$(SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" spl_spawn_place_brief "${place#*:}")"
     [[ -z "$brief" ]] || LI_REFUSED="ask not queued" li_brief_epic_spec "$brief" >/dev/null || return 1
     [[ -z "$brief" ]] || spl_spawn_q_enqueue_header "$brief" || return 1  # spec 193 O3

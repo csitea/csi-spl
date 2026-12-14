@@ -277,8 +277,8 @@ spl_spawn_share_slug_brief() {  # DIR PLACEMENT
   local s="${2#*:}" c f
   REPLY=""
   [[ -n "$s" && "$s" != */* && "$s" != *..* ]] || return 0
-  c="$s"
-  [[ "$s" =~ ^hand-([a-z0-9]+)-(.+)$ || "$s" =~ ^([a-z0-9]+)hand-(.+)$ ]] && c="${BASH_REMATCH[2]}"
+  declare -F spl_spawn_place_pin_r >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place.func.sh"
+  spl_spawn_place_pin_r "$s"; c="$PIN_SLUG" REPLY=""
   for f in "$1/$s.md" "$1/c001-$s.md" "$1/$c.md" "$1/c001-$c.md"; do
     [[ -s "$f" ]] && { REPLY="$f"; return 0; }
   done

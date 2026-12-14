@@ -92,8 +92,12 @@
 # @description         "no box to start <vendor> on: <why>" in .place.wait,
 # @description         no blocker (SPL-5397, a-494 on 2026-11-10)
 # @description      HAND-PINNED SLUG (SPL-2088), the dispatcher's convention:
-# @description         hand-<box>-<slug> or <box>hand-<slug> (box id letters and
-# @description         digits only) pins the lane to <box>. Its brief is
+# @description         hand-<box>-<slug> or <box>hand-<slug> pins the lane to
+# @description         <box>, a known box id matched whole, longest first, so
+# @description         a dashed id pins (SPL-7944; the boxes of lease.conf's
+# @description         LEASE_PRIORITY* / LEASE_INTERMITTENT, this box,
+# @description         SPAWN_PLACE_BOXES; do_spl_spawn_enqueue refuses a pin
+# @description         that names none, also after the hub's BOX lines). Its brief is
 # @description         <slug>.md (the full slug's file wins when it exists), the
 # @description         launch is `SPAWN_BOX=<box> spawn-window.sh ... <slug>`;
 # @description         <box> at or past its overflow mark (do_spl_box_pick's BOX
@@ -289,6 +293,7 @@
 # @param SPAWN_PLACE_BURN_CMD (optional, tests) - prints the hub's fleet-tokens answer ({by_agent: [...]}) instead of GET /v1/operator/fleet-tokens
 # @param SPOOL_AGENT_CEILING (optional) - the agent window ceiling, default 40
 # @param SPAWN_PLACE_BRIEF_DIR (optional) - where <slug>.md (or c001-<slug>.md) is, default <spool root>/dispatch/briefs
+# @param SPAWN_PLACE_BOXES (optional) - more box ids a hand pin may name, comma or space separated, beside this box and lease.conf's LEASE_PRIORITY* / LEASE_INTERMITTENT (SPL-7944)
 # @param SPAWN_PLACE_CNF (optional) - the cnf whose mistral_ui_allowed and mistral_coding_allowed the UI and coding rules read, default <APP_PATH>/csi-spl-cnf/csi-spl/all.env.yaml
 # @param SPAWN_PLACE_WORKDIR (optional) - the launcher's WORKDIR, default the checkout this action runs from
 # @param SPAWN_PLACE_TMUX_SOCKET (optional) - the box user's tmux socket, default /tmp/tmux-<uid>/default
@@ -1124,11 +1129,85 @@ spl_spawn_place_pick_out() {
 # A hand-pinned slug (SPL-2088): hand-<box>-<slug> or <box>hand-<slug> ->
 # two lines "<box>" "<slug>"; any other slug -> "" "<slug>".
 spl_spawn_place_slug() {  # SLUG
-  if [[ "$1" =~ ^hand-([a-z0-9]+)-(.+)$ || "$1" =~ ^([a-z0-9]+)hand-(.+)$ ]]; then
-    printf '%s\n%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
-  else
-    printf '\n%s\n' "$1"
+  spl_spawn_place_pin_r "$1"
+  printf '%s\n%s\n' "$REPLY" "$PIN_SLUG"
+}
+
+# REPLY = the box a hand-pinned SLUG names, PIN_SLUG = its slug without the pin,
+# PIN_KNOWN = 1 when that box is a known one (SPL-7944). The box is matched
+# against spl_spawn_place_boxes_load's boxes, longest first, so a box id with
+# dashes pins whole: hand-lab-deb-box-x was box "lab" before, and the hub
+# refused the launch (unpinned_box, ask d53af3bb). A pin no known box names
+# keeps the old cut, letters and digits only (a row queued before the enqueue
+# refused it, spl_spawn_place_pin_unknown). No pin: REPLY "", PIN_SLUG SLUG.
+# Builtins only: the per-row loops of a tick call it.
+spl_spawn_place_pin_r() {  # SLUG
+  local b s="$1"
+  REPLY="" PIN_SLUG="$1" PIN_KNOWN=0
+  [[ "$s" == *hand-* ]] || return 0
+  spl_spawn_place_boxes_load
+  for b in "${SPL_SPAWN_PLACE_BOXES[@]}"; do
+    if [[ "$s" == "hand-$b-"?* ]]; then REPLY="$b" PIN_SLUG="${s#"hand-$b-"}" PIN_KNOWN=1; return 0; fi
+    if [[ "$s" == "${b}hand-"?* ]]; then REPLY="$b" PIN_SLUG="${s#"${b}hand-"}" PIN_KNOWN=1; return 0; fi
+  done
+  if [[ "$s" =~ ^hand-([a-z0-9]+)-(.+)$ || "$s" =~ ^([a-z0-9]+)hand-(.+)$ ]]; then
+    REPLY="${BASH_REMATCH[1]}" PIN_SLUG="${BASH_REMATCH[2]}"
   fi
+  return 0
+}
+
+# SPL_SPAWN_PLACE_BOXES = the box ids a hand pin may name, longest first
+# (SPL-7944): this box (LEASE_MACHINE, SPOOL_DESK_BOX), the fleet lease's box
+# lists in <root>/dispatch/lease.conf (LEASE_PRIORITY, _ORCH, _DISPATCH,
+# LEASE_INTERMITTENT, LEASE_MACHINE, LEASE_DESK_BOX), SPAWN_PLACE_BOXES and
+# SPL_SPAWN_PLACE_BOXES_HUB (the hub's, spl_spawn_place_pin_unknown), comma or
+# space separated. Read again only when one of its sources changed (the key);
+# builtins only.
+spl_spawn_place_boxes_load() {
+  local f="${SPOOL_ROOT:-}/dispatch/lease.conf" line b i
+  local k="$f|${LEASE_MACHINE:-}|${SPOOL_DESK_BOX:-}|${SPAWN_PLACE_BOXES:-}|${SPL_SPAWN_PLACE_BOXES_HUB:-}"
+  local -a l=() ids=()
+  local -A dup=()
+  [[ "${SPL_SPAWN_PLACE_BOXES_KEY-}" == "$k" ]] && return 0
+  l=("${LEASE_MACHINE:-}" "${SPOOL_DESK_BOX:-}")
+  IFS=', ' read -ra ids <<<"${SPAWN_PLACE_BOXES:-} ${SPL_SPAWN_PLACE_BOXES_HUB:-}"; l+=("${ids[@]}")
+  if [[ -r "$f" ]]; then
+    while IFS= read -r line; do
+      case "$line" in
+        LEASE_PRIORITY=*|LEASE_PRIORITY_ORCH=*|LEASE_PRIORITY_DISPATCH=*|LEASE_INTERMITTENT=*|LEASE_MACHINE=*|LEASE_DESK_BOX=*)
+          IFS=',' read -ra ids <<<"${line#*=}"; l+=("${ids[@]}") ;;
+      esac
+    done <"$f"
+  fi
+  SPL_SPAWN_PLACE_BOXES=()
+  for b in "${l[@]}"; do
+    [[ "$b" =~ ^[a-z0-9][a-z0-9-]*$ && -z "${dup[$b]:-}" ]] || continue
+    dup[$b]=1
+    for ((i = ${#SPL_SPAWN_PLACE_BOXES[@]}; i > 0; i--)); do
+      (( ${#SPL_SPAWN_PLACE_BOXES[i-1]} < ${#b} )) || break
+      SPL_SPAWN_PLACE_BOXES[i]="${SPL_SPAWN_PLACE_BOXES[i-1]}"
+    done
+    SPL_SPAWN_PLACE_BOXES[i]="$b"
+  done
+  SPL_SPAWN_PLACE_BOXES_KEY="$k"
+}
+
+# Prints why a hand-pinned PLACEMENT (<vendor>:<slug>) names no known box and
+# returns 0, else returns 1 (SPL-7944): the enqueue refuses it there, so a bad
+# pin never reaches a launch. A slug starting hand-, or <letters|digits>hand-,
+# is a pin. The known boxes: spl_spawn_place_boxes_load's, then for a pin they
+# miss the BOX lines of do_spl_box_pick (the boxes the hub measures).
+spl_spawn_place_pin_unknown() {  # PLACEMENT
+  local s="${1#*:}"
+  [[ "$s" == hand-* || "$s" =~ ^[a-z0-9]+hand- ]] || return 1
+  spl_spawn_place_pin_r "$s"
+  (( PIN_KNOWN )) && return 1
+  SPL_SPAWN_PLACE_BOXES_HUB="$(spl_spawn_place_pick_out | awk '$1 == "BOX" { printf "%s ", $2 }')"
+  spl_spawn_place_pin_r "$s"
+  (( PIN_KNOWN )) && return 1
+  printf '%s names no known box (known: %s); a box id is matched whole, longest first: hand-<box>-<slug> or <box>hand-<slug>\n' \
+    "$s" "${SPL_SPAWN_PLACE_BOXES[*]:-none}"
+  return 0
 }
 
 # Prints why the pinned BOX takes no lane now and returns 0: its BOX line is at
@@ -2262,7 +2341,7 @@ spl_spawn_place_brief_r() {  # SLUG
   local d="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}" f c="$1"
   REPLY=""
   [[ -n "$1" ]] || return 0
-  [[ "$1" =~ ^hand-([a-z0-9]+)-(.+)$ || "$1" =~ ^([a-z0-9]+)hand-(.+)$ ]] && c="${BASH_REMATCH[2]}"
+  spl_spawn_place_pin_r "$1"; c="$PIN_SLUG" REPLY=""
   for f in "$d/$1.md" "$d/c001-$1.md" "$d/$c.md" "$d/c001-$c.md"; do
     [[ -s "$f" ]] && { REPLY="$f"; return 0; }
   done

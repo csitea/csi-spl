@@ -293,6 +293,11 @@
 #        fence under Evidence or Never -> dropped with its section, a fenced
 #        test in ran: or read: NOT RUN -> covered, a sibling row's
 #        rc<NN>-<round>.sh in a fence -> skipped, an inline test -> rc 1
+#    50. a round row brief's C4 reads only its own plan row's test or red
+#        control cell and `## Files: ONLY` (SPL-7948): RED CONTROLS a
+#        NOT-list test, the author's do_check_pre_push, another row's test
+#        -> rc 0; CONTROLS a test in the own row, in Files: ONLY or a
+#        do_check_pre_push in the cell that ran: misses -> rc 1
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -2187,6 +2192,28 @@ c49 ctrl_fence_in_ran 0 'bash own.tst.sh' ok $'## Do\n```\nbash csi-spl-orc/src/
 c49 ctrl_fence_not_run 0 'bash own.tst.sh' 'NOT RUN foo.tst.sh: needs the hub' $'## Do\n```\nbash foo.tst.sh\n```'
 c49 ctrl_fence_sibling_rc 0 'bash own.tst.sh; bash rc02-b55.sh <sha>' ok $'## Do\n```\nbash rc02-b55.sh <sha>\nbash rc01-b55.sh <sha>\n```'
 c49 ctrl_inline_holds 1 'bash own.tst.sh' ok $'## Do\n1. Run `bash foo.tst.sh`.' foo.tst.sh
+
+# --- 50. a round row brief's C4 reads its own row's test column and Files: ONLY (SPL-7948) ----------------
+# review_go held r20-05 (a-790's PASS 6ed4a6db) rc 12 for the tests its brief
+# names under `Other open rows (do NOT touch their files)` and for the
+# author's own do_check_pre_push; on 091321769 the 3 red probes gave rc 1.
+# The controls: a test in the own row's cell or in `## Files: ONLY` that
+# ran: misses still holds.
+B50=$'# Lane brief: refactor round 20, row 05 - `refactor(r20-05-api-x)`\n\n## Your row\n| # | practice | why | sites | n | test or red control | kind |\n|---|---|---|---|---|---|---|\n| 05 `refactor(r20-05-api-x)` | split | a \\| b | `a.go` | 1 | `bash own.tst.sh`; red control C | complex_coding |\n\n## Binding\n- Before the push: `cd csi-spl-iac && ./run -a do_check_pre_push`.\n\n## Other open rows (do NOT touch their files)\n- r20-01: `csi-spl-wui/tests/unit/x.test.mjs`\n- r20-06: `csi-spl-iac/src/bash/tests/bash-cleancode.tst.sh`'
+B50M=$'# Row brief r18-03: r18-03-orc-x\n\n## The plan row, verbatim (R4)\n| # | row | F | sites | test or red control (R2) | kind |\n|---|---|---|---|---|---|\n| 02 | `refactor(r18-02-orc-y)` | F3 | `b.sh` | `other.tst.sh` | simple |\n| 03 | `refactor(r18-03-orc-x)` | F3 | `a.sh` | `own.tst.sh` | simple |\n\n## Do\n- Also `cpu-guard.tst.sh` is near; leave it.'
+# c50 <name> <want rc> <ran:> <brief body> [token]: r37 c4 with its own line
+c50() {
+  L37="review: a-790@sat agy PASS 0123456789abcdef0123456789abcdef01234567 ran: $3 | read: ok | log: a-790@sat:/nonexistent"
+  r37 c4 "$1" "$2" "$4" "${5:-}"
+}
+R37_CASE=50
+c50 red_r20_05_not_list_and_gate 0 'bash own.tst.sh' "$B50"
+c50 red_own_row_of_many 0 'bash own.tst.sh' "$B50M"
+c50 red_files_only_beside_never 0 'bash own.tst.sh' "$B50"$'\n## Files: ONLY\n- `a.go`'
+c50 ctrl_test_column_missing 1 'go test ./...' "$B50" own.tst.sh
+c50 ctrl_own_row_missing 1 'bash other.tst.sh' "$B50M" own.tst.sh
+c50 ctrl_files_only_test_missing 1 'bash own.tst.sh' "$B50"$'\n## Files: ONLY\n- `csi-spl-orc/src/bash/tests/f.tst.sh` (new)' f.tst.sh
+c50 ctrl_pre_push_in_column 1 'bash own.tst.sh' "${B50/red control C/\`do_check_pre_push\`}" do_check_pre_push
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

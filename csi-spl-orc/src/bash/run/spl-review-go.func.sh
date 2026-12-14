@@ -1425,6 +1425,30 @@ try:
 except OSError:
     sys.exit(0)
 own = next((m.groups() for l in lines[:12] for m in [re.search(r"\b([br]\d{2})-(\d{2})\b", l)] if m), None)
+# a round row brief (a plan table with a `test or red control` column) names
+# the reviewer's tests in that cell of its own row and in `## Files: ONLY`;
+# its other rows' files and the author's own gate are not read (SPL-7948)
+CELL = re.compile(r"(?<!\\)\|")
+TCOL = re.compile(r"(?i)\btest or red control\b")
+hdr = next((i for i, l in enumerate(lines) if l.lstrip().startswith("|") and TCOL.search(l)), None)
+if hdr is not None:
+    col = next(i for i, c in enumerate(CELL.split(lines[hdr])) if TCOL.search(c))
+    rows = []
+    for l in lines[hdr + 1:]:
+        if not l.lstrip().startswith("|"):
+            break
+        cells = CELL.split(l)
+        if not re.fullmatch(r"[\s|:-]*", l) and len(cells) > col:
+            rows.append((cells[1].strip(), cells[col]))
+    mine = [c for n, c in rows if own and re.match(own[1] + r"\b", n)]
+    sel, files = mine or [c for _, c in rows], 0
+    for l in lines:
+        h = re.match(r"(#{1,6})\s+(.*)", l)
+        if h and not (files and len(h.group(1)) > files):
+            files = len(h.group(1)) if re.match(r"(?i)files:\s*only\b", h.group(2).strip()) else 0
+        elif files:
+            sel.append(l)
+    lines = sel
 NARR = re.compile(r"(?i)^(why|what happened|symptoms?|evidence|background|history|trace|observed|measured|at (?:queue|brief) time|lane-map clearance)\b")
 NEVER = re.compile(r"(?i)^(?:(?:never|don['’]t|do not|out of scope|files\s+(?:you\s+)?(?:must\s+)?not\s+(?:to\s+)?touch|must not touch|owned elsewhere)\b|not\s+your(?:s|\s+files)\s*(?:\(|$))")
 # a NOT / never / except / excluding / stay off word drops the name run right

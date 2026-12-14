@@ -274,11 +274,53 @@ spl_dispatch_cnf() {
   DISPATCH_BRIEF_DIR="${DISPATCH_BRIEF_DIR:-$LEASE_DIR/briefs}"
   DISPATCH_BOX_USER="${DISPATCH_BOX_USER:-${SPOOL_BOX_USER:-$(id -un)}}"
   local org_app; org_app="$(basename "$PROJ_PATH")"; org_app="${org_app%-orc}"
-  DISPATCH_STATE_DIR="${SPL_STATE_DIR:-$HOME/.local/share/$org_app/cloud/$ENV}"
+  DISPATCH_DESK_OWNER="$(spl_dispatch_desk_owner)"
+  DISPATCH_STATE_DIR="$(spl_dispatch_state_dir "$org_app")"
   DISPATCH_DESK_BOX="${DESK_BOX:-$(spl_desk_box_default)}"
-  [[ -n "${DISPATCH_TENANTS:-}" ]] || DISPATCH_TENANTS="$(spl_dispatch_desk_tenants "$DISPATCH_STATE_DIR" "$DISPATCH_DESK_BOX")"
+  if [[ -n "${DISPATCH_TENANTS:-}" ]]; then :
+  elif spl_dispatch_owner_hop; then DISPATCH_TENANTS="$(spl_dispatch_owner_tenants "$DISPATCH_STATE_DIR" "$DISPATCH_DESK_BOX")"
+  else DISPATCH_TENANTS="$(spl_dispatch_desk_tenants "$DISPATCH_STATE_DIR" "$DISPATCH_DESK_BOX")"; fi
   [[ -n "${DISPATCH_TENANTS:-}" ]] || { do_log "FATAL no workspace: set DISPATCH_TENANTS (none pinned under $DISPATCH_STATE_DIR/desk)"; return 1; }
   SPL_DISPATCH_TMP="$(mktemp -d)" || return 1
+}
+
+# spl_dispatch_desk_owner: the OS user whose state root holds this box's desks
+# (SPL-7894): DISPATCH_DESK_USER, else spl_desk_user (SPOOL_DESK_USER), else the
+# agent user (DISPATCH_AGENT_USER, SPOOL_AGENT_USER). Empty when that is the
+# runner itself: the runner's own root, as before.
+spl_dispatch_desk_owner() {
+  local u="${DISPATCH_DESK_USER:-}"
+  [[ -n "$u" ]] || ! declare -F spl_desk_user >/dev/null || u="$(spl_desk_user)"
+  [[ -n "$u" ]] || u="${DISPATCH_AGENT_USER:-$(spl_box_key SPOOL_AGENT_USER)}"
+  [[ "$u" == "$(id -un)" ]] || printf '%s' "$u"
+}
+
+# spl_dispatch_state_dir <org-app>: SPL_STATE_DIR, else the desk owner's root
+# (spl_desk_state_root), else the runner's $HOME root. The rotation's heal runs
+# as the box user while the desks live under the agent user: under the
+# runner's $HOME it found no pinned desk and every heal failed (SPL-7894).
+spl_dispatch_state_dir() {
+  [[ -n "${SPL_STATE_DIR:-}" ]] && { printf '%s' "$SPL_STATE_DIR"; return 0; }
+  [[ -n "$DISPATCH_DESK_OWNER" ]] && SPOOL_DESK_USER="$DISPATCH_DESK_OWNER" SPL_ORG_APP="$1" spl_desk_state_root "$ENV" 2>/dev/null && return 0
+  printf '%s' "$HOME/.local/share/$1/cloud/$ENV"
+}
+
+# spl_dispatch_owner_hop: 0 when the desks are another user's and this user
+# cannot enter their desk root (0700): the desk reads and writes then run as
+# that user (sudo -n -u <owner>).
+spl_dispatch_owner_hop() {
+  [[ -n "${DISPATCH_DESK_OWNER:-}" ]] && ! spl_desk_root_enterable "$DISPATCH_STATE_DIR/desk"
+}
+
+# spl_dispatch_owner_tenants <state dir> <desk box>: spl_dispatch_desk_tenants,
+# the pinned desks listed as the desk owner.
+spl_dispatch_owner_tenants() {
+  local p d out=""
+  while IFS= read -r p; do
+    d="${p%/"$2"/pinned}"; d="${d##*/}"
+    spl_dispatch_tenant_skip "$d" || out+="${out:+ }$d"
+  done < <(sudo -n -u "$DISPATCH_DESK_OWNER" find "$1/desk" -mindepth 3 -maxdepth 3 -path "*/$2/pinned" 2>/dev/null | sort)
+  printf '%s' "$out"
 }
 
 # spl_dispatch_desk_tenants <state dir> <desk box>: the workspaces with a
@@ -469,21 +511,27 @@ spl_dispatch_spawn() {
 
 # 0 when <id> has a seat in workspace <t> on this box; a desk under a root
 # this user cannot read (spl_dispatch_desk rc 3) is no seat here.
+# Under the desk owner's root this user cannot enter, both as that owner.
 spl_dispatch_seated() {
   local d
+  if spl_dispatch_owner_hop; then
+    sudo -n -u "$DISPATCH_DESK_OWNER" test -d "$DISPATCH_STATE_DIR/desk/$2/$DISPATCH_DESK_BOX/spool/$1"; return
+  fi
   d="$(spl_dispatch_desk "$2" 2>/dev/null)" && [[ -d "$d/spool/$1" ]]
 }
 
 spl_dispatch_desks() {
-  local id="$1" t key d
+  local id="$1" t key d hop=()
+  spl_dispatch_owner_hop && hop=(sudo -n -u "$DISPATCH_DESK_OWNER")
   for t in $DISPATCH_TENANTS; do
     if spl_dispatch_seated "$id" "$t"; then spl_dispatch_ok desk "$id in $t"; continue; fi
-    d="$(spl_dispatch_desk "$t")" || return 1
     key=""
-    [[ ! -e "$d/pinned" && -n "${DISPATCH_ROOT_KEY_DIR:-}" ]] &&
-      key="$DISPATCH_ROOT_KEY_DIR/$t.json"
-    spl_dispatch_do desk "do_spl_desk_up ENV=$ENV TENANT_ID=$t DESK_AGENT=$id${key:+ ROOT_KEY_JSON=$key}" \
-      env TENANT_ID="$t" DESK_AGENT="$id" DESK_BOX="$DISPATCH_DESK_BOX" ${key:+ROOT_KEY_JSON="$key"} DRY_RUN=0 \
+    if (( ${#hop[@]} == 0 )); then
+      d="$(spl_dispatch_desk "$t")" || return 1
+      [[ ! -e "$d/pinned" && -n "${DISPATCH_ROOT_KEY_DIR:-}" ]] && key="$DISPATCH_ROOT_KEY_DIR/$t.json"
+    fi
+    spl_dispatch_do desk "${hop[*]:+${hop[*]} }do_spl_desk_up ENV=$ENV TENANT_ID=$t DESK_AGENT=$id${key:+ ROOT_KEY_JSON=$key}" \
+      "${hop[@]}" env TENANT_ID="$t" DESK_AGENT="$id" DESK_BOX="$DISPATCH_DESK_BOX" ${key:+ROOT_KEY_JSON="$key"} DRY_RUN=0 \
       "$PROJ_PATH/run" -a do_spl_desk_up || return 1
   done
 }

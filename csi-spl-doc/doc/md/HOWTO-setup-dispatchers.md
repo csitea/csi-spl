@@ -46,7 +46,12 @@ export ENV=prd CHECKOUT=/path/to/your/checkout DISPATCH_MASTER=CLE-002 DISPATCH_
 
 Optional: limit the workspaces of the desk, subscription and check steps
 (the default is every workspace with a pinned desk box on this machine,
-except the `e2e` probe workspace). It does not limit the list in the
+except the `e2e` probe workspace). The pins are read from the desk owner's
+state root (`DISPATCH_DESK_USER`, else `SPOOL_DESK_USER`, else the agent
+user `SPOOL_AGENT_USER`), not from the runner's `$HOME`; a root that is
+0700 to the runner is read, and a missing seat set up, through
+`sudo -n -u <owner>`. `SPL_STATE_DIR` still overrides it (SPL-7894: the
+rotation's heal runs as the box user and found no pin under its own home). It does not limit the list in the
 dispatchers' briefs, which `do_spl_dispatch_tenants` prints (3.2);
 `DISPATCH_SKIP_TENANTS="<workspace>"` leaves a workspace out of that list
 and out of this default.

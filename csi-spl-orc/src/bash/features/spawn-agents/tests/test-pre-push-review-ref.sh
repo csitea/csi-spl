@@ -3,7 +3,8 @@
 # hook tells the gate which ref it gates: a push of review/* refs only passes
 # PRE_PUSH_REF=review (the gate then keeps only its cheap parts and takes no
 # gate slot, R01), a push to master passes PRE_PUSH_REF=master and the auto
-# tier (full only on an rdb, store or auth change), anything else passes
+# tier (resolved to fast on master since SPL-7958; CI runs the full tier),
+# anything else passes
 # PRE_PUSH_REF=other and the fast tier, as before. SPL_PREPUSH_TIER set by hand
 # still wins. The real hook, a STUB gate that records what it got; the stub
 # plays the gate's review cut (check-pre-push-auto-tier.tst.sh proves the real
@@ -21,8 +22,10 @@
 #      a hand tier may raise a land, never lower it (R7 g-525 W2; RED on
 #      525fc7a97b: tier=fast reached the gate)
 #  10. bare master/main are master; MASTER, Master, refs/heads/MASTER other
-#  11. the REAL gate (its PLAN mode): SPL_PREPUSH_TIER=fast + a hub store
-#      change pushed to master -> tier=full (RED on 525fc7a97b: fast)
+#  11. the REAL gate (its PLAN mode): a hub store change pushed to master ->
+#      tier=fast, with SPL_PREPUSH_TIER=fast or none (owner HUM-10 2026-12-14,
+#      SPL-7958: a land runs the quick tests, CI the full tier; this case read
+#      full under SPL-7831); SPL_PREPUSH_TIER=full -> tier=full
 set -uo pipefail
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_COMMON_DIR GIT_PREFIX 2>/dev/null || true
 for _v in $(compgen -v); do case "$_v" in SPL_PREPUSH_*|PRE_PUSH_*) unset "$_v" ;; esac; done
@@ -146,9 +149,11 @@ store() {  # <path> [env...] -> SEEN of a master push of one change at <path>
 }
 ST="csi-spl-api/src/go/spool-hub-api/internal/store/x.go"
 store "$ST" SPL_PREPUSH_TIER=fast
-eq "11. real gate: SPL_PREPUSH_TIER=fast + a store change on master -> tier=full" "ref=master tier=full" "$(seen)"
+eq "11. real gate: SPL_PREPUSH_TIER=fast + a store change on master -> tier=fast (SPL-7958)" "ref=master tier=fast" "$(seen)"
 store "$ST"
-eq "11. (control) no hand tier + a store change on master -> tier=full" "ref=master tier=full" "$(seen)"
+eq "11. no hand tier + a store change on master -> tier=fast (SPL-7958)" "ref=master tier=fast" "$(seen)"
+store "$ST" SPL_PREPUSH_TIER=full
+eq "11. (control) SPL_PREPUSH_TIER=full + a store change on master -> tier=full" "ref=master tier=full" "$(seen)"
 store "csi-spl-orc/x.sh" SPL_PREPUSH_TIER=fast
 eq "11. (control) SPL_PREPUSH_TIER=fast + an orc-only change on master -> tier=fast" "ref=master tier=fast" "$(seen)"
 

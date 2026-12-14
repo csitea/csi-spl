@@ -12,6 +12,10 @@
 #                               kept as <file>.bak-login-<UTC> (the newest
 #                               LOGIN_BAK_KEEP, default 5), written to a temp
 #                               file in the same dir, then mv; prints "<sha12>"
+#   agent-login-cred.sh renew   slot 1 claude only: renewed now in a throwaway
+#                               copy (expiresAt set to now, the probe there),
+#                               then written as put does; "<sha12> <expiresAt ms>"
+#                               (SPL-7898: the refresher renews ahead of its peers)
 #   agent-login-cred.sh acct    the account label "acct-<8 hex>" (sha256 of
 #                               oauthAccount.accountUuid), or "none"
 #   agent-login-cred.sh acctget {oauthAccount, hasCompletedOnboarding} of the
@@ -264,6 +268,37 @@ lc_probe() {
   else echo "unknown rc=$rc $out"; fi
 }
 
+# lc_renew: renew the slot 1 Claude login NOW, ahead of its own refresh
+# window (SPL-7898). The login goes into a throwaway config folder under the
+# agent home (700) with its expiresAt set to now, so the probe there makes
+# claude refresh it; the renewed file must carry a refresh token and a later
+# expiry, and the live one must not have changed meanwhile; then it is
+# written over the live one as put does (temp + mv, .bak-login-<UTC>, 600).
+# The folder is always removed. Prints "<sha12> <expiresAt ms>"; 1 = not renewed.
+lc_renew() {
+  local d oexp nexp sha0 rc=1 out
+  [ "$LC_KIND" = claude ] && [ -z "$LC_DIR2" ] || { echo "usage: renew is the fleet's claude slot 1 only" >&2; exit 2; }
+  read -r sha0 oexp _ <<<"$(lc_stat)"
+  [[ "$oexp" =~ ^[1-9][0-9]*$ ]] || { echo "renew: no live login with an expiry" >&2; return 1; }
+  d="$(lc_as mktemp -d "$LC_HOME/.cred-renew.XXXXXX")" || { echo "renew: cannot make a folder" >&2; return 1; }
+  # shellcheck disable=SC2016  # expanded by the inner shell
+  if lc_as bash -c 'umask 077; chmod 700 "$1" &&
+      jq -c ".claudeAiOauth.expiresAt = (now * 1000 | floor)" "$2" >"$1/.credentials.json" &&
+      { jq -c "{oauthAccount, hasCompletedOnboarding}" "$3" 2>/dev/null || echo "{}"; } >"$1/.claude.json"' _ "$d" "$LC_FILE" "$LC_JSON"; then
+    out="$(LC_DIR2="$d" LOGIN_RENEW_DIR="$d" lc_probe | sed -n 1p)"
+    nexp="$(lc_as jq -r '.claudeAiOauth.expiresAt // 0' "$d/.credentials.json" 2>/dev/null)"
+    if [ "${out%% *}" != ok ]; then echo "renew: the probe in the copy said ${out%% *}" >&2
+    elif ! [[ "$nexp" =~ ^[0-9]+$ ]] || (( nexp <= oexp )); then echo "renew: the copy was not renewed (expiry not later)" >&2
+    elif [ "$(lc_as sha256sum "$LC_FILE" | cut -c1-12)" != "$sha0" ]; then echo "renew: the live login changed meanwhile: not written" >&2
+    else
+      lc_as cat "$d/.credentials.json" | lc_write "$LC_FILE" "$LC_BAK" "$(date -u +%Y%m%dT%H%M%SZ)" lc_is_claude_login >/dev/null &&
+        { printf '%s %s\n' "$(lc_as sha256sum "$LC_FILE" | cut -c1-12)" "$nexp"; rc=0; }
+    fi
+  fi
+  lc_as rm -rf "$d"
+  return "$rc"
+}
+
 # ---- the f-ops (SPL-6487) ----------------------------------------------------
 # lc_rel FILE: <home>/FILE for a relative path with no ".."; else usage, exit 2
 lc_rel() {
@@ -329,6 +364,7 @@ case "${1:-}" in
   probe) lc_probe ;;
   get)   lc_as cat "$LC_FILE" ;;
   put)   lc_put ;;
+  renew) lc_renew ;;
   acct | acctget | acctput)
     [ "$LC_KIND" = claude ] || { echo "usage: $1 is claude's only, LOGIN_KIND=$LC_KIND" >&2; exit 2; }
     case "$1" in
@@ -336,5 +372,5 @@ case "${1:-}" in
       acctget) lc_as jq -c '{oauthAccount, hasCompletedOnboarding}' "$LC_JSON" ;;
       *) lc_acctput ;;
     esac ;;
-  *) echo "usage: agent-login-cred.sh stat|probe|get|put|acct|acctget|acctput [1|2], or an f-op (see the header)" >&2; exit 2 ;;
+  *) echo "usage: agent-login-cred.sh stat|probe|get|put|renew|acct|acctget|acctput [1|2], or an f-op (see the header)" >&2; exit 2 ;;
 esac

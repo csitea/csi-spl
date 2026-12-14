@@ -29,6 +29,18 @@
 # @description      only. It pulls because the refresher can ssh its peers,
 # @description      a peer may not reach it (NAT). Limited = no copy, alert
 # @description      only.
+# @description   3a. early renew (SPL-7898), first in the tick, on the refresher
+# @description      only: when this box's credential expires in under
+# @description      LOGIN_RENEW_LEAD_MIN (20) minutes it is renewed at once in
+# @description      a throwaway copy (agent-login-cred.sh renew), written
+# @description      here, and pushed to the peers in the same tick, so every
+# @description      box holds the new login before any claude reaches its own
+# @description      ~5 min refresh window (12-13 17:00Z and 12-14 00:55Z: the
+# @description      refresher renewed inside that window, its push landed
+# @description      2.5 and 14.7 min later, and the peer's own claude refreshed
+# @description      with the rotated token and died). One try per
+# @description      credential; a failed try warns and the vendor's own
+# @description      refresh decides, as before.
 # @description   4. repair, only while the probe says ok: stop each stuck
 # @description      agent - its pane (and the wrapper that would relaunch
 # @description      claude in it), then ITS OWN claude pid (TERM, KILL after
@@ -60,6 +72,7 @@
 # @param LOGIN_STATE_DIR (optional) - default <SPL_VAR_APP_DIR>/agent-login-check
 # @param   (SPL_VAR_APP_DIR, spl_run_paths); the tick fails when neither is known
 # @param LOGIN_PEERS (optional) - overrides SPOOL_LOGIN_PEERS of box.env
+# @param LOGIN_RENEW_LEAD_MIN (optional) - the refresher renews its login this many minutes before its expiry, default 20 (0 = off)
 # @param LOGIN_ALERT_TO (optional) - default the dispatch lease holder
 # @param LOGIN_EXPIRY_WARN_MIN (optional) - early warning under this many minutes to expiry, default 60 (0 = off)
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
@@ -103,6 +116,7 @@ do_spl_agent_login_check() {
   LC_NOTE=() ; LC_WARN=() ; LC_WKEY="" ; LC_COPIED=0 ; LC_PULLED=0 ; LC_STOPPED=0 ; LC_RESTORED=0 ; LC_FAILED=0
 
   local stuck0 verdict0 verdict stuck1="" alerted=0
+  _lc_renew
   stuck0="$(_lc_scan)"
   verdict0="$(_lc_probe "$every" "$stuck0")"
   verdict="$verdict0"
@@ -341,6 +355,33 @@ _lc_pull() {
   fi
   LC_COPIED=$((LC_COPIED + 1)); LC_NOTE+=("pulled peer $tag $psha because $why")
   _qv="$(_lc_probe 0 "")"
+}
+
+# SPL-7898: on the refresher (a box that names peers), a credential that
+# expires in under LOGIN_RENEW_LEAD_MIN minutes is renewed now and pushed in
+# the same tick, before the scan and the probe can hold the tick (the refresher 12-13:
+# one tick held the lock 14 min). One try per credential (<state>/renew).
+_lc_renew() {
+  local lead="${LOGIN_RENEW_LEAD_MIN:-20}" now sha exp left out rc v
+  [[ "$lead" =~ ^[0-9]+$ ]] || lead=20
+  (( lead > 0 )) && [[ -n "$(_lc_peer_list)" ]] || return 0
+  now="${LOGIN_NOW:-$(date +%s)}"
+  read -r sha exp _ <<<"$($LC_CRED stat 2>/dev/null | sed -n 1p)"
+  [[ "$sha" =~ ^[0-9a-f]{12}$ && "$exp" =~ ^[0-9]+$ ]] || return 0
+  left=$(( exp / 1000 - now ))
+  (( left > 0 && left < lead * 60 )) || return 0
+  [[ "$(cat "$LC_STATE/renew" 2>/dev/null)" == "$sha" ]] && return 0
+  if [[ "$LC_DRY" == 1 ]]; then LC_NOTE+=("PLAN renew the credential $sha here ($((left / 60)) min left), then push it to the peers"); return 0; fi
+  printf '%s' "$sha" >"$LC_STATE/renew" 2>/dev/null || true
+  out="$($LC_CRED renew 2>&1)"; rc=$?; out="$(tail -n 1 <<<"$out")"
+  if [[ "$rc" == 0 && "$out" =~ ^[0-9a-f]{12}\ [0-9]+$ ]]; then
+    echo "renew login-check@${LC_TAG:-box}: renewed $sha -> ${out%% *}, $((left / 60)) min before its expiry"
+    LC_NOTE+=("renewed the credential $sha -> ${out%% *}, $((left / 60)) min before its expiry")
+    # shellcheck disable=SC2034  # read by name in _lc_peers
+    v="ok renewed"; _lc_peers v
+  else
+    LC_WARN+=("renew of the credential $sha failed (${out:-no output}): the vendor's own refresh decides, as before"); LC_WKEY+=" renew:$sha"
+  fi
 }
 
 # This box's credential, spec 132 section 3: a sample line in <state>/cred.log

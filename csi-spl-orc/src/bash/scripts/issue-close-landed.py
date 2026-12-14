@@ -42,7 +42,15 @@ Prints one TSV row per key the range names, its commits newest first:
                         a review a human asked for (spec 135 Q7) closes it,
                         and these shas never act on it again
   <key>\\tskip\\t<shas>\\t<why>
-A close or noop row's shas all go to the ledger once acted on.
+  <key>\treopen\t<revert sha>\t<reverted sha> <subject of the revert>
+A close, reopen or noop row's shas all go to the ledger once acted on.
+
+A landed revert undoes a close (SPL-7896): a revert commit whose body names
+"This reverts commit <sha>" of a commit that closes keys by the rule makes a
+reopen row for each such key that is not open here (the caller reads its
+status: only a done issue goes back to wip); an open one is a noop, a pair in
+the ledger a skip. A closing commit reverted inside the same range closes
+nothing.
 
 Moved issue keys (spec 169 W4, row T7g; owner Q2 = A, msg 333aea7b: 30 days of
 redirect and old issue key map, then nothing):
@@ -72,6 +80,7 @@ from datetime import datetime
 TYPES = ("fix", "feat", "perf", "refactor")
 SUBJECT = re.compile(r"^(?P<type>[a-z]+)\((?P<scope>[^)]*)\)!?:")
 REVERT = re.compile(r"^(Revert\b|revert(\([^)]*\))?!?:)")
+REVERTS = re.compile(r"^This reverts commit ([0-9a-f]{7,40})\b", re.MULTILINE)
 KEY = re.compile(r"\b([A-Z][A-Z0-9]{0,9}-[1-9][0-9]*)\b")
 SEP = "\x1f"
 END = "\x1e"
@@ -145,7 +154,7 @@ def commit_keys(subject, closes):
 
 
 def commits(gdir, rng):
-    """(sha, unix time, subject, [Closes values]) newest first, no merges."""
+    """(sha, unix time, subject, [Closes values], body) newest first, no merges."""
     fmt = (
         SEP.join(
             ["%H", "%ct", "%s", "%(trailers:key=Closes,valueonly,separator=%x2C)", "%b"]
@@ -163,7 +172,7 @@ def commits(gdir, rng):
         if not rec:
             continue
         sha, ct, subject, closes, body = (rec.split(SEP) + [""] * 5)[:5]
-        yield sha, int(ct or 0), subject, closes_of(closes, body)
+        yield sha, int(ct or 0), subject, closes_of(closes, body), body
 
 
 def iso_epoch(s):
@@ -343,9 +352,60 @@ def moved_verdict(k, cs, moves, dsts, done):
     return row[:3] + ("%s (moved from %s)" % (row[3], k), dst)
 
 
-def plan(issues, done, rows, extra=None, moves=None, dsts=None, mapped=False):
+def revert_target(gdir, subject, body):
+    """The full sha a revert commit's body says it reverts, else None."""
+    m = REVERTS.search(body or "") if REVERT.match(subject) else None
+    if not m:
+        return None
+    r = subprocess.run(
+        ["git", "-C", gdir, "rev-parse", "-q", "--verify", m.group(1) + "^{commit}"],
+        capture_output=True,
+        text=True,
+    )
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def reverts(gdir, rows):
+    """{reverted sha: (revert sha, revert subject)} of the reverts in rows."""
+    out = {}
+    for sha, _ct, subject, _closes, body in rows:
+        t = revert_target(gdir, subject, body)
+        if t:
+            out.setdefault(t, (sha, subject))
+    return out
+
+
+def reopen_rows(gdir, undone, inrange, issues, done):
+    """A row per key a reverted closing commit outside the range named."""
+    out = []
+    for x, (r, subject) in undone.items():
+        if x in inrange:
+            continue
+        for k in keys_of(gdir, [x]):
+            if (k, r) in done:
+                out.append(
+                    (k, "skip", r, "the revert of %s acted once already" % x[:12])
+                )
+            elif k in issues:
+                why = "open (%s): the revert of %s has nothing to reopen"
+                out.append(
+                    (k, "noop", r, why % (issues[k].get("status") or "?", x[:12]))
+                )
+            else:
+                out.append((k, "reopen", r, "%s %s" % (x, subject)))
+    return out
+
+
+def plan(
+    issues, done, rows, extra=None, moves=None, dsts=None, mapped=False, gdir=None
+):
+    rows = list(rows)
+    undone = reverts(gdir, rows) if gdir else {}
+    inrange = {c[0] for c in rows}
     named = {}
-    for sha, ct, subject, closes in rows:
+    for sha, ct, subject, closes, _body in rows:
+        if sha in undone:
+            continue
         for k in commit_keys(subject, closes):
             named.setdefault(k, []).append((sha, ct, subject))
     for k, cs in (extra or {}).items():
@@ -357,7 +417,7 @@ def plan(issues, done, rows, extra=None, moves=None, dsts=None, mapped=False):
         if mapped and k not in issues:
             row = moved_verdict(k, cs, moves, dsts or {}, done)
         out.append(row or verdict(k, cs, issues.get(k), done))
-    return out
+    return out + reopen_rows(gdir, undone, inrange, issues, done)
 
 
 def options(argv):
@@ -413,7 +473,14 @@ def main(argv):
     moves = moved_keys(mpath) if mpath is not None else None
     dsts = {t: open_issues(p) for t, p in dpaths.items()}
     rows = plan(
-        issues, done, commits(argv[2], argv[3]), extra, moves, dsts, mpath is not None
+        issues,
+        done,
+        commits(argv[2], argv[3]),
+        extra,
+        moves,
+        dsts,
+        mpath is not None,
+        argv[2],
     )
     for row in rows + bad:
         print("\t".join(x.replace("\t", " ") for x in row))

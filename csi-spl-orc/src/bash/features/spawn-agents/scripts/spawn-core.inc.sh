@@ -231,11 +231,17 @@ _spawn_sync_main() {
 }
 
 # RUNDIR REPO BRANCH WORKTREE_DIR DEFBRANCH, creating the worktree when live.
+# A WORKDIR in a checkout git REFUSES to read (dubious ownership: SPL-7907)
+# fails the spawn with git's own message; only a dir with no .git at or
+# above it runs in place (lib/git-refused.inc.sh).
 _spawn_worktree() {
-  local rv n cand safe_slug
+  local rv n cand safe_slug why
   RUNDIR="$WORKDIR"
   REPO=""; BRANCH=""; WORKTREE_DIR=""; DEFBRANCH="master"
 
+  # shellcheck source=../lib/git-refused.inc.sh
+  . "${_SP_DIR}/../lib/git-refused.inc.sh" || _sp_fail "cannot load ${_SP_DIR}/../lib/git-refused.inc.sh"
+  why="$(spool_git_refused "$WORKDIR")" || _sp_fail "$why"
   REPO="$(_spawn_main_checkout "$WORKDIR")"
   if [ -z "$REPO" ] || ! git -C "$REPO" remote get-url origin >/dev/null 2>&1; then
     REPO=""

@@ -130,6 +130,16 @@ bash csi-spl-orc/src/bash/features/spawn-agents/scripts/spawn-window.sh claude a
 A working dir that is not a git checkout gets no worktree and no git closing
 steps.
 
+A working dir in a git checkout that git REFUSES to read (e.g. `fatal:
+detected dubious ownership`: the box user does not own it and it is not in
+that user's `safe.directory`) is not that case: `spawn-window.sh` refuses it
+with exit 18 before any id claim or window, one `REFUSED` line carrying git's
+own message, and the launcher fails on it the same way (rc != 0, one `ERROR`
+line), never starting the lane in the shared checkout (SPL-7907). A dir is
+"git but refused" when a `.git` exists at or above it, or git says anything
+but "not a git repository" (`lib/git-refused.inc.sh`; test
+`tests/test-spawn-git-refused.sh`).
+
 ```bash
 SPOOL_AGENT_USER=<AGENT_USER> bash csi-spl-orc/src/bash/features/spawn-agents/scripts/spawn-window.sh grok g-004 /var/tmp/spool-work /path/to/brief.md
 ```

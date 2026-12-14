@@ -58,7 +58,9 @@
 # writable (OWNER ORDERS below), 16 another placer holds or already placed
 # this spawn request (ASK CLAIM below), here or on the box the spawn went to
 # (spawn-remote exit 16: no exit 8 and no start here instead), 17 the
-# CLI does not take the cnf model (MODEL REFUSED, spec 184 section 11).
+# CLI does not take the cnf model (MODEL REFUSED, spec 184 section 11), 18
+# WORKDIR is in a git checkout the box user's git refuses to read (GIT
+# REFUSED below, SPL-7907: nothing claimed, no window).
 # Only c-001, c-002 and c-003 (any box), or a
 # shell with no agent id, may spawn. The id is the caller's SPOOL_AGENT_ID
 # or MCP_BOT_AGENT_ID, else the window or registry row of $TMUX_PANE, else
@@ -644,6 +646,25 @@ fi
 # only when the agent user has the codex CLI and its login (spool_codex_ready);
 # else one REFUSED line and exit 13, before any claim or window.
 [ "$KIND" != codex ] || spool_codex_ready "${TITLE/#auto/a new codex lane}" || exit 13
+# GIT REFUSED (SPL-7907): a WORKDIR in a checkout git refuses to read (e.g.
+# dubious ownership) is refused here, before any claim or window: the launcher
+# in the pane would fail on it with the window left open and no session, and
+# the start check would pass that as a WARN (exit 0). Judged as the box user,
+# who runs the launcher's git in the pane; a check that cannot run is a WARN.
+sw_git_refused() {
+  local wd="$1" why rc=0 run=()
+  [ -d "$wd" ] || return 0
+  [ "$(id -un)" = "$SPOOL_BOX_USER" ] || run=(sudo -n -u "$SPOOL_BOX_USER")
+  # shellcheck disable=SC2016 # $1 and $2 expand in the inner shell
+  why="$("${run[@]}" bash -c '. "$1/../lib/git-refused.inc.sh" && spool_git_refused "$2"' _ "$HERE" "$wd" 2>&1)" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    3) echo "spawn-window: REFUSED ${TITLE/#auto/a new $KIND lane}: ${why}; nothing was claimed or spawned" >&2; return 18 ;;
+  esac
+  echo "spawn-window: WARN the git check of ${wd} as ${SPOOL_BOX_USER} did not judge (exit ${rc}: $(tail -1 <<<"$why" | cut -c1-200)): launching" >&2
+  return 0
+}
+sw_git_refused "$3" || exit $?
 if [ -f "${SPOOL_ROOT}/peer/seats" ]; then
   gate_dry=0; [ "${SPAWN_DRY_RUN:-0}" = 1 ] && gate_dry=1
   PEER_GATE_ROLE=spawn PEER_GATE_DRY="$gate_dry" SPOOL_ROOT="$SPOOL_ROOT" \

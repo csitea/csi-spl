@@ -715,7 +715,8 @@ spool_notify_strip_ghost() {  # RAW_E_LINE
 }
 
 # The poke's step 1: rc 0 (and the skip line printed) when TO's PANE runs
-# only shells, so the agent has exited; rc 1 when it may be live.
+# only shells or sits at a bare shell prompt, so the agent has exited; rc 1
+# when it may be live.
 spool_notify_pane_dead() {  # TO PANE
   local to="$1" pane="$2" pane_tty tty_cmds
   # A pane whose tty runs nothing but shells has lost its agent: the poke would
@@ -741,6 +742,13 @@ spool_notify_pane_dead() {  # TO PANE
     if [ -n "$tty_cmds" ] && ! printf '%s\n' $tty_cmds | grep -qvxE 'bash|sh|zsh|dash|login'; then
       SPOOL_POKE_LINE=""
       echo "poke: skipped - ${to} pane ${pane} runs only shells (${tty_cmds% }); the agent has exited"
+      return 0
+    fi
+    # Something else is on the tty, but the prompt itself is a bare shell's: a
+    # child the exited CLI left behind is no agent (SPL-7911).
+    if spool_tty_at_shell "$pane_tty"; then
+      SPOOL_POKE_LINE=""
+      echo "poke: skipped - ${to} pane ${pane} is at a bare shell prompt; the agent has exited"
       return 0
     fi
   fi

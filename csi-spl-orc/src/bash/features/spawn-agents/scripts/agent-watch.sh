@@ -7,6 +7,8 @@
 #   DIALOG  a confirmation prompt is waiting for a choice
 #   TYPED   unsent text sits in the prompt -> never nudged (a nudge would
 #           append to it and submit both)
+#   EXITED  the agent has exited and left a bare shell, with unread messages
+#           -> never nudged (the nudge would be a shell command, SPL-7911)
 #   MAIL    idle with unread messages -> nudged with one shell-inert line
 #
 # An agent is known by its pane's process tree (agent_of_ps: the launcher
@@ -33,7 +35,7 @@ unread() {  # ID -> "<count> <inbox dir>"
 }
 
 scan() {
-  local p pid sid args id wname role scr busy prompt_line prompt_rest n dir
+  local p pid sid args id tty wname role scr busy prompt_line prompt_rest n dir
   for p in $("${TM[@]}" list-panes -a -F '#{pane_id}' 2>/dev/null); do
     pid="$("${TM[@]}" display -p -t "$p" '#{pane_pid}' 2>/dev/null)" || continue
     sid="$(ps -o sid= -p "$pid" 2>/dev/null | tr -d ' ')"; [ -n "$sid" ] || continue
@@ -63,6 +65,11 @@ scan() {
     [ "$(classify_screen "$scr")" = busy ] && busy=1
     read -r n dir < <(unread "$id")
     if [ "$busy" = 0 ] && [ "${n:-0}" -gt 0 ]; then
+      tty="$("${TM[@]}" display -p -t "$p" '#{pane_tty}' 2>/dev/null)"
+      if spool_tty_at_shell "$tty"; then
+        echo "EXITED $id ($p) a bare shell is left, $n unread -> NOT nudged"
+        continue
+      fi
       "${TM[@]}" send-keys -t "$p" -l ": 'SPOOL ${id}: ${n} unread message(s) in ${dir}/ - read, act, archive'"
       sleep 0.2
       "${TM[@]}" send-keys -t "$p" Enter

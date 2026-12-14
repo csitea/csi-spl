@@ -24,7 +24,8 @@
 #   0   the line was typed into the recipient's pane
 #   5   no live window carries <ID> — it reads its inbox on its own
 #   6   REFUSED: the pane holds unsent typed text; nothing was typed over it
-#   7   the pane runs only bare shells (the agent has exited)
+#   7   the pane runs only bare shells, or sits at a bare shell prompt (the
+#       agent has exited)
 #   2   usage error
 set -uo pipefail
 

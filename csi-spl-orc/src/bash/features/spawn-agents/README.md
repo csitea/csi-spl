@@ -62,7 +62,7 @@ the reference does it:
 | `scripts/agent-send.sh` | one send command for every live agent, through its spool mailbox here or relayed through the hub (specs/048, specs/058); the older markdown inbox route is gone (SPL-2179) |
 | `scripts/agent-inbox.sh` | the reports an orchestrator has not seen yet, from its spool inbox |
 | `scripts/pane-scan.sh` | census of every agent prompt: RESIDUE (a poke stuck unsent; must be 0), TYPED (unsent text; never poked), clear |
-| `scripts/agent-watch.sh` | one line per agent pane that needs someone (DIALOG, TYPED), and a shell-inert nudge for an idle agent with unread mail; `--once` |
+| `scripts/agent-watch.sh` | one line per agent pane that needs someone (DIALOG, TYPED, EXITED), and a shell-inert nudge for an idle agent with unread mail; `--once` |
 | `scripts/restore-{claude,claude-plain,grok,agy,qwen}.sh`, `scripts/restore-core.inc.sh` | resume a session after a restart, in the dir it ran in, through spool-harness, with a re-orientation kick |
 | `scripts/spawn-{claude,grok}-{chain,task}.sh` | briefs in sequence in one window (commit, never push), or one brief that commits and pushes |
 | `scripts/kill-your-self-report.sh` | read-only close-out discovery for `/exit-clean` |
@@ -513,7 +513,7 @@ therefore means the message **was** delivered:
 | `0` | delivered and shown in the pane, or `--no-poke` was given |
 | `5` | delivered, but no live window carries the recipient's id |
 | `6` | delivered, but the poke was refused because the pane holds unsent typed text |
-| `7` | delivered, but the pane runs only shells because the agent has exited |
+| `7` | delivered, but the pane runs only shells, or sits at a bare shell prompt, because the agent has exited |
 
 These exit codes mean nothing was delivered:
 

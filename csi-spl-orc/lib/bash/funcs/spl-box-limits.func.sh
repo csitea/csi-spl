@@ -25,12 +25,12 @@
 # not parse, an item with no box id) is FATAL; no message prints an overlay item.
 #------------------------------------------------------------------------------
 
-declare -F spl_private_cnf_path >/dev/null ||
-  source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-iac/lib/bash/funcs/spl-private-cnf.func.sh"
-
 # spl_box_limits CNF -> {"<box>": {max_lanes, min_free_gb, disk_mounts,
 # review_seat_overflow_pct} | {bad}}, {} when no box has any.
 spl_box_limits() {
+  # in here, not at top level: the run loader then stubs this file (run-eager-files.tst.sh)
+  declare -F spl_private_cnf_path >/dev/null ||
+    source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-iac/lib/bash/funcs/spl-private-cnf.func.sh"
   local pub items=""
   pub="$(yq -o=json -I=0 '.env.box.pick.per_box // {}' "$1" 2>/dev/null)" && jq -e 'type == "object"' >/dev/null 2>&1 <<<"$pub" ||
     { do_log "FATAL cnf env.box.pick.per_box must be a map of box id -> limits" >&2; return 1; }

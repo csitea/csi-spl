@@ -29,6 +29,10 @@
 #      lines name the id and both labels), 600, .bak-cred kept; set and the
 #      proof fails -> both files put back; set on an unlabelled target ->
 #      REFUSED, exit 2; DRY_RUN=1 plans only
+#  14. (SPL-7898) grok: the cnf slot env.box.agent_cred_sync.grok.main
+#      copies ~/.grok/auth.json when the source's expires_at (ISO, the
+#      latest of its entries) is later: 600, .bak-cred-<UTC> kept, the
+#      grok -p proof on the target; an older source copies nothing
 #   9. do_spl_agent_login2_sync is the wrapper: CRED_* boxes in the caller's
 #      env do not reach it; no cron row runs do_spl_agent_cred_sync (owner N)
 #   CONTROL (red): cases 1, 2, 3, 4, 5, 10, 11 and 13 each FAIL on a copy of the action with
@@ -46,9 +50,11 @@ AT=.gemini/antigravity-cli/antigravity-oauth-token; AS=.config/antigravity/crede
 mkagy() { mkdir -p "$1/${AT%/*}" "$1/${AS%/*}"; printf '{"token":{"refresh_token":"%s","expiry":"%s"}}\n' "$SECRET" "$2" > "$1/$AT"; printf 'scope-%s-%s\n' "$SECRET" "$2" > "$1/$AS"; }
 mkclaude() { mkdir -p "$1/$2"; printf '{"claudeAiOauth":{"refreshToken":"%s","expiresAt":%s}}\n' "$SECRET" "$3" > "$1/$2/.credentials.json"
   printf '{"oauthAccount":{"accountUuid":"%s"},"hasCompletedOnboarding":true,"projects":{"p":1}}\n' "$4" > "$1/$5"; }
+GA=.grok/auth.json
+mkgrok() { mkdir -p "$1/.grok"; printf '{"https://auth.example::id":{"refresh_token":"%s","expires_at":"%s"}}\n' "$SECRET" "$2" > "$1/$GA"; }
 lab() { printf 'acct-%s' "$(printf '%s' "$1" | sha256sum | cut -c1-8)"; }
 reset() { local h b; rm -rf "$HH" "$PH" "$PLOG"; : > "$PLOG"
-  for h in "$HH" "$PH"; do mkdir -p "$h/.local/bin"; for b in agy claude; do
+  for h in "$HH" "$PH"; do mkdir -p "$h/.local/bin"; for b in agy claude grok; do
     printf '#!/bin/bash\necho "${PROBE_AT:-box-a}|${CLAUDE_CONFIG_DIR:-}|$*" >> %q\necho "${FAKE_PROOF_OUT:-ok}"\n' "$PLOG" > "$h/.local/bin/$b"; chmod +x "$h/.local/bin/$b"
   done; done; }
 P1='-p Reply with the single word ok.' 
@@ -178,11 +184,21 @@ out="$(run CRED_VENDOR=claude CRED_SLOT=2 CRED_SRC_BOX=box-a CRED_DST_BOX=box-b 
 [[ "$out" == *"up to date ($(lab uuid-a), "* ]] && pass "7. claude slot 2 again: up to date" || fail "7c. $out"
 
 for a in "CRED_SRC_BOX=box-a CRED_DST_BOX=box-a|the same box" "CRED_SRC_BOX=box-c CRED_DST_BOX=box-b|neither box is this one" \
-         "CRED_VENDOR=grok CRED_SRC_BOX=box-a CRED_DST_BOX=box-b|no cnf" "CRED_SLOT=3 CRED_SRC_BOX=box-a CRED_DST_BOX=box-b|no cnf"; do
+         "CRED_VENDOR=qwen CRED_SRC_BOX=box-a CRED_DST_BOX=box-b|no cnf" "CRED_SLOT=3 CRED_SRC_BOX=box-a CRED_DST_BOX=box-b|no cnf"; do
   # shellcheck disable=SC2086  # the case's VAR=value words
   out="$(run CRED_VENDOR=agy ${a%%|*} DRY_RUN=0)"; rc=$?
   [[ $rc == 2 && "$out" == *"REFUSED"*"${a#*|}"* ]] && pass "8. ${a%%|*}: REFUSED" || fail "8. ${a%%|*} rc=$rc $out"
 done
+
+# 14. grok (SPL-7898)
+reset; mkgrok "$HH" 2030-01-01T00:00:00.123456789Z; mkgrok "$PH" 2029-01-01T00:00:00Z
+out="$(run CRED_VENDOR=grok CRED_SRC_BOX=box-b CRED_DST_BOX=box-a DRY_RUN=0)"; rc=$?; ALL+="$out"
+[[ $rc == 0 && "$out" == *"the source is not newer"*"nothing copied"* ]] && grep -q 2030 "$HH/$GA" && [[ ! -s "$PLOG" ]] &&
+  pass "14. grok: an older source copies nothing" || fail "14. older rc=$rc $out"
+out="$(run CRED_VENDOR=grok CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0)"; rc=$?; ALL+="$out"
+[[ $rc == 0 && "$out" == *"copied $(sha256sum < "$HH/$GA" | cut -c1-12), expires 2030-01-01T00:00:00Z; the grok -p proof is ok"* ]] &&
+  cmp -s "$HH/$GA" "$PH/$GA" && [[ "$(stat -c %a "$PH/$GA")" == 600 ]] && grep -q 2029 "$PH/$GA".bak-cred-* && [[ "$(cat "$PLOG")" == "box-b||$P1" ]] &&
+  pass "14. grok: the newer auth.json copied (600, .bak-cred kept), the grok -p proof on the target" || fail "14. newer rc=$rc $out $(cat "$PLOG")"
 
 out="$(SNIPPET='do_spl_agent_login2_sync' in_orc SPOOL_AGENT_USER="$ME" LOGIN2_SUDO= HOME="$T/home" SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/spool/box.env" \
   CRED_SRC_BOX=box-a CRED_DST_BOX=box-b CLAUDE2_CONFIG_DIR="$T/x" DRY_RUN=0 2>&1)"; rc=$?

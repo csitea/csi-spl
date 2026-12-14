@@ -169,6 +169,7 @@
               <!-- 3.20 (SPL-4810): the lane opens in a dialog, its console at the end -->
               <th scope="row" class="ln-id" data-test="lanes-agent">
                 <button v-if="l.agentId" type="button" class="ln-open" :title="t('monitoring.lanes.console.open_title')" data-test="lanes-open" @click="openLane(l)">{{ laneName(l) }}</button>
+                <span v-else-if="l.brief" class="ln-mono" data-test="lanes-brief">{{ l.brief }}</span>
                 <span v-else class="muted">{{ DASH }}</span>
               </th>
               <td class="ln-box" data-test="lanes-box">{{ l.box || DASH }}</td>

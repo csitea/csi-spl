@@ -193,6 +193,16 @@ HUB_ROWS="[{topic:'cf8',el:{cursor:'1',env:{msg:{from:'x',body:'hi'},channel:'lo
 grep -q 'viewCardTasks(room.raw)' <<<"$hub_fn" && grep -q 'viewCardTasks(topics.raw)' <<<"$hub_fn" \
   && pass "hubLobbyRows counts cards over normalised hub rows" || fail "hubLobbyRows counts cards over raw hub rows (no task_id: want 0)"
 
+# 3g. SPL-7973: "t: 2" waits for the client-side /t/<task> redirect with a
+#     bounded URL poll (15 s), not a fixed nap (prd wf30 49322157449 and
+#     49336735967 judged the URL 1.5 s after networkidle2, before it moved).
+t_fn="$(awk '/^async function topicPageRun\(/{f=1} f{print} f && /^}/{exit}' "$PROOF")"
+t_wait="$(awk '/goto\(BASE \+ .\/t\/. \+ encodeURIComponent\(task\)/{f=1} f{print} f && /redirects to the channel split view/{exit}' <<<"$t_fn")"
+[[ -n "$t_wait" ]] && grep -qE 'while \(!landed && Date\.now\(\) - t0 < 15000\)' <<<"$t_wait" \
+  && pass "t: 2 polls the URL for the redirect, bounded at 15 s" || fail "t: 2 has no bounded URL poll before its verdict"
+[[ -n "$t_wait" ]] && ! grep -qE '^[[:space:]]*await sleep\(' <<<"$t_wait" \
+  && pass "t: 2 has no fixed sleep between the /t/ goto and its verdict" || fail "t: 2 still naps a fixed sleep before reading the URL"
+
 # 4. a failing proof fails the step
 act SPL_PROBE_PW="$PW" FAKE_RC=1; rc=$?
 [[ $rc -ne 0 ]] && grep -q '^::error::dev live proof failed (rc 1)' "$T/stdout" && pass "a failing proof: ::error::, rc != 0" || fail "failing proof: rc=$rc $(cat "$T/stdout")"

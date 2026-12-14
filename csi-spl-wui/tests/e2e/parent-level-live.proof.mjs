@@ -470,10 +470,20 @@ async function topicPageRun(p) {
   if (!task) return
 
   await p.goto(BASE + '/t/' + encodeURIComponent(task), { waitUntil: 'networkidle2' })
-  await sleep(1500)
-  const u = new URL(p.url())
-  const landed = u.pathname.replace(/\/$/, '') === pathFor('channel') && u.searchParams.get('topic') === task
-  step(tag('2 /t/<task> redirects to the channel split view of the topic'), landed, { url: p.url() })
+  /* SPL-7973: the redirect is client side, after the page's own hub reads,
+     and networkidle2 can return before they end: a fixed 1.5 s nap lost on
+     prd (runs 49322157449, 49336735967). Poll the URL for up to 15 s, the
+     waitFor default here; a broken redirect never changes it and still fails. */
+  const onSplit = (url) => {
+    const u = new URL(url)
+    return u.pathname.replace(/\/$/, '') === pathFor('channel') && u.searchParams.get('topic') === task
+  }
+  const t0 = Date.now()
+  let landed = onSplit(p.url())
+  while (!landed && Date.now() - t0 < 15000) { await sleep(250); landed = onSplit(p.url()) }
+  const waitedMs = Date.now() - t0
+  const stillRedirecting = landed ? false : await p.$('[data-test="topic-redirecting"]').then((el) => !!el).catch(() => null)
+  step(tag('2 /t/<task> redirects to the channel split view of the topic'), landed, { url: p.url(), waitedMs, stillRedirecting })
   if (!landed) return
   s = await waitFor(p, (x) => x.paneOpen, 10000)
   step(tag('2 the topic is open in the right pane'), s.paneOpen, { paneOpen: s.paneOpen })

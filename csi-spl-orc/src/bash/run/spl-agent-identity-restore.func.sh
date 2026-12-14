@@ -65,6 +65,7 @@
 # @description Dry run unless DRY_RUN=0: prints the socket and the plan (RESTORE / REFUSE / SKIP / FALLBACK).
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param IDENTITY_RESTORE_IDS (optional) - only these ids ("CLE-07 CLE-12"); the since rule is not applied, and each id not started is named with why (SKIP: no record on this box, already running (pid N); REFUSE ...)
+# @param IDENTITY_RESTORE_KEEP_HOLD (optional) - 1: ids named by an automatic caller, not the admin: a 6.1 hold is kept (do_spl_seat_exit_resume); default 0
 # @param IDENTITY_RESTORE_SINCE (optional) - UTC (2026-10-01T03:33:00Z); default the boot time
 # @param IDENTITY_RESTORE_WINDOW (optional) - minutes after SINCE a death still counts as the restart's, default 15
 # @param IDENTITY_RESTORE_SESSION (optional) - the tmux session for a record without one, default main
@@ -109,7 +110,8 @@ do_spl_agent_identity_restore() {
   local n=0 refused=0 failed=0 now started=() tag keep=1
   # Ids named by hand are the admin's restart (spec 102 6.1): the adapter
   # clears their hold. The automatic pass (the boot) keeps every hold.
-  [[ -n "${IDENTITY_RESTORE_IDS:-}" ]] && keep=""
+  # IDENTITY_RESTORE_KEEP_HOLD=1: a timer named the id (SPL-7919), no admin.
+  [[ -n "${IDENTITY_RESTORE_IDS:-}" && "${IDENTITY_RESTORE_KEEP_HOLD:-0}" != 1 ]] && keep=""
   # The box tag, resolved ONCE before any window exists: each agent comes back
   # as "<ID>@<tag>" (specs/058), its window and its CLI --name alike. An
   # @reboot job reads no profile, so ai_tag falls back to box.env.

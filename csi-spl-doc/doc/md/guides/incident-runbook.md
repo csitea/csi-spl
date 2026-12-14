@@ -189,6 +189,27 @@ cd csi-spl-orc && ./run -a do_spl_box_restart_check
 
 Action file: `csi-spl-orc/src/bash/run/spl-box-restart-check.func.sh`
 
+#### 4.2.7 Bring back a seat whose agent process exited
+
+Which of these brings it back depends on the box:
+
+- **The watchdog acts** (the default): its S3 check restarts the seat in a new session.
+- **The watchdog only observes** (`WD_INST_DRY=1`): `do_spl_seat_exit_resume` resumes the seat's own session, every minute, on a box with the cron role `seat-resume`. After 4 failed tries it sends the orchestrator one alert and stops.
+
+Neither brings back a seat that was retired, finished or held, and the second never one whose window was closed. The full list: spec 102 section 4.5. See what the second would do now (a dry run, it changes nothing):
+
+```bash
+cd csi-spl-orc && ./run -a do_spl_seat_exit_resume
+```
+
+After a "no more tries" alert, fix the cause it names (a dead claude login: renew it), then resume the seats by hand:
+
+```bash
+cd csi-spl-orc && IDENTITY_RESTORE_IDS="<ids>" DRY_RUN=0 ./run -a do_spl_agent_identity_restore
+```
+
+Action file: `csi-spl-orc/src/bash/run/spl-seat-exit-resume.func.sh`
+
 ### 4.3 Disk full or low headroom
 
 #### 4.3.1 Check host disk headroom against thresholds

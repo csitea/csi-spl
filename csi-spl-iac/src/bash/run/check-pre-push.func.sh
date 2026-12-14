@@ -176,13 +176,14 @@ _PP_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the unit suite no longer gave.
 _PP_WUI_EXT_RE='(csi-spl-(api|cnf|dat|doc|iac|orc|rdb|utl)|\.github)/[A-Za-z0-9_./-]*(\$\{[^}]*\}[A-Za-z0-9_./-]*)*'
 _pp_wui_external() {  # <tree>
-  local top="$1" wui="$1/csi-spl-wui" line m re q=$'[\'"`]'
+  local top="$1" wui="$1/csi-spl-wui" line m re src q=$'[\'"`]'
   [[ -d "$wui/tests/unit" ]] || return 0
   local -a srcs=("$wui"/tests/unit/*.mjs)
   if [[ -d "$wui/src/node" ]]; then
     while IFS= read -r m; do srcs+=("$m"); done < <(find "$wui/src/node" -name '*.mjs' -not -path '*/node_modules/*' 2>/dev/null | sort)
   fi
-  grep -hvE '^[[:space:]]*(//|\*)|mkdirSync|writeFileSync' "${srcs[@]}" 2>/dev/null \
+  for src in "${srcs[@]}"; do
+    grep -vE '^[[:space:]]*(//|\*)|mkdirSync|writeFileSync' "$src" 2>/dev/null \
     | grep -E "$_PP_WUI_EXT_RE" | while IFS= read -r line; do
       while IFS= read -r m; do
         [[ -n "$m" && "$m" != *...* ]] || continue
@@ -194,9 +195,32 @@ _pp_wui_external() {  # <tree>
         if [[ -f "$top/$m" ]]; then echo "$m"; continue; fi
         [[ -d "$top/$m" ]] || continue
         re="(join|readFileSync|readdirSync|existsSync|statSync|cpSync)[(]([A-Z][A-Z0-9_]*,[[:space:]]*)?${q}([.][.]/)*${m//./[.]}/?${q}"
-        [[ "$line" =~ $re ]] && echo "$m"
+        [[ "$line" =~ $re ]] && _pp_wui_dir_narrow "$src" "$line" "$m"
       done < <(grep -oE "$_PP_WUI_EXT_RE" <<<"$line")
-    done | sort -u | paste -sd' ' -
+    done
+  done | sort -u | paste -sd' ' -
+}
+
+# A dir read bound to a local name, `const api = join(WUI, '../<dir>')`, whose
+# every other use in that file is `join(api, '<file>')`, reads only those files:
+# they are the inputs, not the whole dir (SPL-7954: page-size.test.mjs's
+# `internal` read made every hub Go change select the wui part; r20-07's
+# comment-only gosec push ran it and failed on an unrelated box fault). Any
+# other use (an export, a template, a bare `api`), or none, keeps the dir.
+_pp_wui_dir_narrow() {  # <src file> <line> <dir>
+  local src="$1" line="$2" d="$3" v n uses joined l q=$'[\'"`]'
+  # the WHOLE binding is join([C, ]'<dir>'): a 3rd argument names a subdir
+  local re="^[[:space:]]*(const|let|var)[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=[[:space:]]*join[(]([A-Z][A-Z0-9_]*,[[:space:]]*)?${q}([.][.]/)*${d//./[.]}/?${q}[)]"
+  [[ "$line" =~ $re ]] || { echo "$d"; return 0; }
+  v="${BASH_REMATCH[2]}"
+  joined="$(grep -oE "join[(]${v},[[:space:]]*'[A-Za-z0-9_./-]+'[)]" "$src" | sed -E "s/^[^']*'//; s/'[)]\$//")"
+  n="$(grep -c . <<<"$joined")"
+  # every use, strings included (an extra count only keeps the dir); a path word
+  # ('csi-spl-api', '/api', 'api-x') is not a use of `api` (nor a spaceless x-api)
+  uses="$(grep -oP "(?<![\w.\$/-])${v}(?![\w\$-])" "$src" | wc -l)"
+  # a literal git would not spell the same (./, .., //, a leading /) keeps the dir
+  if (( n == 0 || uses != n + 1 )) || grep -qE '(^|/)[.]{1,2}(/|$)|//|^/' <<<"$joined"; then echo "$d"; return 0; fi
+  while IFS= read -r l; do echo "$d/${l%/}"; done <<<"$joined"
 }
 
 # Within csi-spl-wui, the e2e and bench files are never RUN by the wui part:

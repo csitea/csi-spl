@@ -55,6 +55,12 @@
 #        at most 3, then +<more>), so a load flake that passes on the next
 #        run can still be chased in pre-push.log; CONTROL: an empty
 #        signature (a timeout with no output) writes no failing= field
+#    21. (SPL-7954, r20-07 a462eb459) a dir a unit test binds to a name
+#        (const api = join(WUI, '../<dir>')) and reads only as join(api,
+#        '<file>') keys the wui part on those files: a push of a root
+#        .gosec-baseline.txt + hub Go files no unit test reads runs api, not
+#        wui. CONTROLS: a joined file, a file read directly, a dir whose name
+#        is also used another way, and a wui src file each still run wui
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset PRE_PUSH_NO_CACHE PRE_PUSH_MODE PRE_PUSH_SKIP_PASSED PRE_PUSH_ONLY PRE_PUSH_LINT PRE_PUSH_LINT_ONLY PRE_PUSH_CROSS PRE_PUSH_E2E PRE_PUSH_FEATURES 2>/dev/null || true  # SPL-5063: the caller's gate switches must not change these verdicts; a case sets its own
@@ -476,6 +482,47 @@ eq "20. five items -> 3 named, +2" "failing=go-test:TestA,go-test:TestB,test:a_b
 eq "20. CONTROL: an empty signature -> no failing= field" "" "$(_pp_sig_names '')"
 grep -q 'failing=' "$ROOT/r19.log" \
   && fail "20. CONTROL: case 19's silent timeout names nothing" "$(cat "$ROOT/r19.log")" || pass "20. CONTROL: case 19's silent timeout names nothing"
+
+# 21. SPL-7954: a named dir read narrows to the files joined onto that name
+mkgo() {  # <dir>: mkwui + the r20-07 shape (page-size.test.mjs, own-picture.test.mjs)
+  local R="$1" f; mkwui "$R"
+  for f in store/flow.go auth/idp.go auth/native.go wire/wire.go shared/s.go; do
+    mkdir -p "$(dirname "$R/csi-spl-api/internal/$f")"; echo "package x" >"$R/csi-spl-api/internal/$f"; done
+  echo "G101 a.go" >"$R/.gosec-baseline.txt"
+  printf "  it('the hub caps match', () => {\n    const api = join(WUI, '../csi-spl-api/internal')\n    assert.match(readFileSync(join(api, 'store/flow.go'), 'utf8'), /x/)\n  })\n  const idp = readFileSync(new URL('../../../csi-spl-api/internal/auth/idp.go', import.meta.url), 'utf8')\nexport const SHARED = join(WUI, '../csi-spl-api/internal/shared')\ncpSync(SHARED, tmp)\n" >"$R/csi-spl-wui/tests/unit/go.test.mjs"
+  git -C "$R" add -A; git -C "$R" commit -qm go-seed; git -C "$R" branch -f trunk HEAD
+}
+R="$ROOT/r21"; mkgo "$R" >/dev/null 2>&1; : >"$COUNT"
+ext=" $(_pp_wui_external "$R") "
+[[ "$ext" == *" csi-spl-api/internal/store/flow.go "* && "$ext" != *" csi-spl-api/internal "* ]] \
+  && pass "21. a dir bound to a name and read as join(name, file) -> the joined file is the input, not the dir" \
+  || fail "21. a dir bound to a name and read as join(name, file) -> the joined file is the input, not the dir" "$ext"
+[[ "$ext" == *" csi-spl-api/internal/shared "* ]] \
+  && pass "21. CONTROL: an exported dir name used another way stays a dir input" || fail "21. CONTROL: an exported dir name used another way stays a dir input" "$ext"
+echo "#nosec" >>"$R/csi-spl-api/internal/auth/native.go"; echo "#nosec" >>"$R/csi-spl-api/internal/wire/wire.go"
+: >"$R/.gosec-baseline.txt"; git -C "$R" commit -qam "r20-07 shape: gosec annotations + the root baseline"
+gate "$R"; eq "21. r20-07 path set (root .gosec-baseline.txt + unread hub Go) -> passes" 0 "$?"
+eq "21. ... the api part ran" 1 "$(runs csi-spl-api)"
+eq "21. ... the wui part never ran" 0 "$(runs csi-spl-wui-unit)"
+eq "21. ... wui logged SKIP-untouched" SKIP-untouched "$(verdict "$R" wui)"
+# R7 a-074 W1/N1: each shape below must KEEP the whole dir (never fail open):
+# (a) a 3-arg join binding names a subdir; (b) a './' joined literal is not
+# git's spelling of the path; N1: a use inside a template literal between two
+# apostrophes is still a use
+R="$ROOT/r21-w1"; mkgo "$R" >/dev/null 2>&1
+printf "const x = join(WUI, '../csi-spl-api/internal', 'store')\nreadFileSync(join(x, 'flow.go'), 'utf8')\nconst y = join(WUI, '../csi-spl-api/internal/auth')\nreadFileSync(join(y, './idp.go'), 'utf8')\nconst z = join(WUI, '../csi-spl-api/internal/wire')\nreadFileSync(join(z, 'wire.go'), 'utf8')\nconsole.log(\`it's \${z} that isn't\`)\n" >"$R/csi-spl-wui/tests/unit/w1.test.mjs"
+ext=" $(_pp_wui_external "$R") "
+[[ "$ext" == *" csi-spl-api/internal "* && "$ext" != *" csi-spl-api/internal/flow.go "* ]] \
+  && pass "21. W1a: a 3-arg join(C, '<dir>', 'sub') binding keeps the dir" || fail "21. W1a: a 3-arg join(C, '<dir>', 'sub') binding keeps the dir" "$ext"
+[[ "$ext" == *" csi-spl-api/internal/auth "* && "$ext" != *"/./"* ]] \
+  && pass "21. W1b: a './' joined literal keeps the dir" || fail "21. W1b: a './' joined literal keeps the dir" "$ext"
+[[ "$ext" == *" csi-spl-api/internal/wire "* ]] \
+  && pass "21. N1: a use inside a template literal between apostrophes keeps the dir" || fail "21. N1: a use inside a template literal between apostrophes keeps the dir" "$ext"
+for f in csi-spl-api/internal/store/flow.go csi-spl-api/internal/auth/idp.go csi-spl-api/internal/shared/s.go csi-spl-wui/src/a.ts; do
+  R="$ROOT/r21-$(basename "$f")"; mkgo "$R" >/dev/null 2>&1; : >"$COUNT"
+  echo x >>"$R/$f"; git -C "$R" commit -qam "$f"
+  gate "$R"; eq "21. CONTROL: a push changing $f runs the wui part" 1 "$(runs csi-spl-wui-unit)"
+done
 
 echo "-- check-pre-push-scope.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

@@ -54,9 +54,27 @@ mkdir -p "$T_TMP/plain"
 printf '# Brief: fix the widget\n\nOwner words.\n\n## Task\nDo it.\n' >"$T_TMP/nokey.md"
 printf '# Brief: fix the gadget\n\nIssue: SPL-77\n\n## Task\nDo it.\n' >"$T_TMP/key.md"
 
+# ctl_copy NAME: a copy of scripts/ and lib/ for a control, at the real depth
+# (<root>/src/bash/features/spawn-agents), every other entry of the orc tree
+# linked back. A path a script reads out of its feature dir
+# (../../../run/spl-box-cordon.func.sh, ../../../../../lib/...) then resolves as
+# in the real tree, so a control differs from it by its one cut step only.
+# A flat copy lacked the cordon lib: its cordon map was empty, and jq 1.6
+# answers `jq -e has(...)` on empty input with 0, a cordon (SPL-7960).
+T_ORC="$(cd "$T_FEAT/../../../.." && pwd)"
+ctl_copy() {  # NAME -> the copy's feature dir on stdout
+  local root="$T_TMP/$1" e
+  mkdir -p "$root/src/bash/features/spawn-agents"
+  for e in "$T_ORC"/*; do [ "${e##*/}" = src ] || ln -s "$e" "$root/"; done
+  for e in "$T_ORC"/src/*; do [ "${e##*/}" = bash ] || ln -s "$e" "$root/src/"; done
+  for e in "$T_ORC"/src/bash/*; do [ "${e##*/}" = features ] || ln -s "$e" "$root/src/bash/"; done
+  for e in "$T_ORC"/src/bash/features/*; do [ "${e##*/}" = spawn-agents ] || ln -s "$e" "$root/src/bash/features/"; done
+  cp -r "$T_FEAT/scripts" "$T_FEAT/lib" "$root/src/bash/features/spawn-agents/"
+  printf '%s\n' "$root/src/bash/features/spawn-agents"
+}
+
 # A copy of the scripts with the placement step cut out (the control).
-CTL="$T_TMP/ctl/spawn-agents"; mkdir -p "$CTL"
-cp -r "$T_FEAT/scripts" "$T_FEAT/lib" "$CTL/"
+CTL="$(ctl_copy ctl)"
 sed -i 's/^sw_issue "\$@" || .*$/:/' "$CTL/scripts/spawn-window.sh"
 sed -i 's/^  li_gate "\$SPOOL_ROOT" "\$ID" "\$WORKDIR" || return 3$/  :/' "$CTL/scripts/kill-your-self-report.sh"
 check "control: the copy has no placement step" sh -c "! grep -q '^sw_issue ' '$CTL/scripts/spawn-window.sh'"
@@ -264,8 +282,7 @@ printf 'issue-status\t%s\t%s\n' "${HUB_KEY:-$1}" "$HUB_STATUS"
 EOS
 chmod +x "$T_TMP/hub-stub"
 # A copy of the scripts with the hub step cut out: today's code before SPL-1813.
-CTL_HUB="$T_TMP/ctl-hub/spawn-agents"; mkdir -p "$CTL_HUB"
-cp -r "$T_FEAT/scripts" "$T_FEAT/lib" "$CTL_HUB/"
+CTL_HUB="$(ctl_copy ctl-hub)"
 python3 - "$CTL_HUB/lib/lane-issue.inc.sh" <<'EOP'
 import re, sys
 p = sys.argv[1]; s = open(p).read()
@@ -444,8 +461,7 @@ echo "$TENANT_ID $ENV $DESK_AGENT $1" >>"$HUB_CALLS"
 printf 'issue-status\t%s\t%s\n' "$1" "$HUB_STATUS"
 EOS
 chmod +x "$T_TMP/ws-stub"
-CTL_WS="$T_TMP/ctl-ws/spawn-agents"; mkdir -p "$CTL_WS"
-cp -r "$T_FEAT/scripts" "$T_FEAT/lib" "$CTL_WS/"
+CTL_WS="$(ctl_copy ctl-ws)"
 sed -i '/^  li_gate_ws "\$root" "\$id" || return 3$/d' "$CTL_WS/lib/lane-issue.inc.sh"
 check "control: the copy has no workspace step" sh -c "! grep -q '^  li_gate_ws ' '$CTL_WS/lib/lane-issue.inc.sh'"
 wsgate() {  # SCRIPTS ID STATUS -> rc in $RC, stderr in $T_TMP/e
@@ -542,7 +558,7 @@ eq "R1 a review lane on the author's open issue: exits" 0 "$RC"
 has "R1 ... the line names the author and that it only reviews" "issue gate: SPL-90 is c-172's, this lane only reviews it" "$(cat "$T_TMP/e")"
 eq "R1 ... the issue is untouched: no hub call" 0 "$(wc -l <"$RV_LOG")"
 check "R1 ... and no end record" test ! -e "$SPOOL_ROOT/c-090/lifetime/issue-end"
-CTL_RV="$T_TMP/ctl-rv/spawn-agents"; mkdir -p "$CTL_RV"; cp -r "$T_FEAT/scripts" "$T_FEAT/lib" "$CTL_RV/"
+CTL_RV="$(ctl_copy ctl-rv)"
 sed -i 's/^  if v="\$(li_review_lane "\$root" "\$id" "\$key")"; then$/  if false; then/' "$CTL_RV/lib/lane-issue.inc.sh"
 check "control: the copy has no review step" sh -c "! grep -q 'if v=\"\$(li_review_lane' '$CTL_RV/lib/lane-issue.inc.sh'"
 gate "$CTL_RV/scripts" c-090

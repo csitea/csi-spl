@@ -288,6 +288,43 @@ user's home (e.g. `grok`) is not executable for another user.
   `do_box_pkg_install`; you keep sudo, the action records it". Its one home
   goes into `fleet-rules-index.md`.
 
+### 5.7 The toolchain floor: `do_box_toolchain_install`
+
+`iac/src/bash/run/box-toolchain-install.func.sh` (SPL-8002). A Debian 12 box
+ships Node 20.18.1, jq 1.6 and mawk 1.3.4 20200120. That fails every gate on
+the box: the wui part stops at `nuxt prepare` (no rolldown native binding),
+the jq 1.6 tests are red, and mawk matches no `{n}` regex interval. Debian 12
+apt has no newer Node or jq. The pins and floors are cnf
+`env.box.toolchain` (their one home):
+
+| tool | floor | pinned | source |
+|---|---|---|---|
+| node | 20.19.0 | 22.24.0 | nodejs.org release tarball, sha256 from its `SHASUMS256.txt` |
+| jq | 1.7.0 | 1.7.1 | jqlang GitHub release binary, sha256 from its `sha256sum.txt` |
+| gawk | 5.2.1 | 5.2.1 | apt, through `do_box_pkg_install` (5.2) |
+
+- `TOOLCHAIN_CMD=check` (read-only): one `OK|BELOW|MISSING <tool> <have>
+  floor <floor>` line for each tool that PATH resolves, then `INFO awk is
+  <path>`. Exits 3 when any tool is below its floor.
+- `install` (default `DRY_RUN=1`: the plan, the pins and the re-run line).
+  Only the tools below their floor are installed, so a box at the floor is a
+  no-op. Node and jq: the release file, refused (exit 7, nothing installed)
+  unless its sha256 is the cnf one. It goes to
+  `/usr/local/lib/csi-spl-toolchain/<tool>-<version>` and is linked from
+  `/usr/local/bin`. Before linking, the links and files it replaces go to
+  `/var/backups/box-pkg/<UTC>-<agent>-toolchain/prev.tsv`. Each tool writes a
+  `toolchain-install` intent line and a result line to the box-pkg journal
+  (5.2 step 4). gawk runs through `do_box_pkg_install` (its simulate, flag,
+  journal and verify). Installing gawk on Debian also points the `awk`
+  alternative at gawk.
+- `undo` with `TOOLCHAIN_UNDO_DIR=<that backup>` restores each saved link or
+  file and removes each new one. It removes gawk only when that install added
+  it.
+
+A real run (`DRY_RUN=0`) is a root change on the box: it needs the owner's
+go for that box. Test: `iac/src/bash/tests/box-toolchain-install.tst.sh`
+(no network, no root).
+
 ## 6. Risks
 
 - An agent still types a raw `sudo apt-get`. Nothing stops it (the owner's
@@ -301,4 +338,4 @@ user's home (e.g. `grok`) is not executable for another user.
 - Two lanes add manifest rows at once: sorted, one row per line, the usual
   rebase.
 
-<!-- version: 0.1.0 · updated: 2026-10-17 -->
+<!-- version: 0.2.0 · updated: 2026-12-14 -->

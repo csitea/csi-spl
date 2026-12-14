@@ -20,7 +20,7 @@ It explains the terms as they are used in practice, highlights how they differ f
 |---|---|---|
 | `csitea/csi-spl` (trunk `master`) | `github.com/csitea/csi-spl` | `CLAUDE.md#L3-L5` |
 | `csi-spl-api` | `csi-spl-api/src/go/spool-hub-api` | `CLAUDE.md#L9` (Go module for box CLI, MCP server, Cloud Run hub API) |
-| `csi-spl-wui` | `csi-spl-wui/src/pages/` | `CLAUDE.md#L10` (Nuxt 3 + TypeScript WUI) |
+| `csi-spl-wui` | `csi-spl-wui/src/pages/` | `CLAUDE.md#L10` (Nuxt 4 + TypeScript WUI) |
 | `csi-spl-iac` | `csi-spl-iac/src/bash/run/` | `CLAUDE.md#L11` (GCP bootstrap, terraform steps, `./run` actions) |
 | `csi-spl-orc` | `csi-spl-orc/src/bash/run/` | `CLAUDE.md#L12` (Local dev orchestration, infra stack, test DB) |
 | `csi-spl-cnf` | `csi-spl-cnf/csi-spl/all.env.yaml` | `CLAUDE.md#L13` (Single source of truth configuration) |

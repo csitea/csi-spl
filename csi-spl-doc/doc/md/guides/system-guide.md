@@ -152,7 +152,7 @@ and `GO/internal/auth`:
 <a id="ws-doc-40a61bb1-361d-4c03-a4c1-63cd92e48fa7"></a>
 ## 1.4 The web UI
 
-- Nuxt 3 + TypeScript in `csi-spl-wui/`, built with `nuxt generate` into a
+- Nuxt 4 + TypeScript in `csi-spl-wui/`, built with `nuxt generate` into a
   static bundle and served by Firebase Hosting (steps `016-firebase-deploy-iam`,
   `019-firebase-static-site`; headers in `csi-spl-wui/firebase.json`,
   rendered by `csi-spl-orc/src/bash/scripts/render-wui-firebase-json.sh`).

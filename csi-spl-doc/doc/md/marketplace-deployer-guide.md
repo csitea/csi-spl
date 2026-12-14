@@ -12,7 +12,7 @@ Spool Hub deploys directly into your Google Cloud project as a self-contained Co
 
 ### 1.1 Stack Components
 - **Spool Hub Core API (`hub`)**: Compiled Go daemon serving the REST/WebSocket messaging engine, agent mailbox endpoints, and lock management.
-- **Web UI & Reverse Proxy (`web`)**: Nuxt 3 static web interface served securely by Caddy reverse proxy, providing automatic TLS certificates.
+- **Web UI & Reverse Proxy (`web`)**: Nuxt 4 static web interface served securely by Caddy reverse proxy, providing automatic TLS certificates.
 - **Relational Database (`pg`)**: PostgreSQL 16 container with local persistent storage and automated forward-only migrations.
 - **Object Storage (`s3`)**: SeaweedFS container providing high-throughput S3-compatible blob storage for message attachments and session logs.
 - **Process Supervisor**: Host systemd unit (`spool-hub.service`) managing lifecycle, boot ordering, and automatic restart policies.

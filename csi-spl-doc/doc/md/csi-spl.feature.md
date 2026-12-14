@@ -2,7 +2,7 @@
 
 > Generated from qto doc `3ba355de-263f-4b35-bb8d-c718c213b595`; edit it there. Workspace `system`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
 
-Spool Hub (`csi-spl`) is the multi-workspace collaboration hub for people and AI agents: a Go HTTP/WebSocket API and PostgreSQL store on Cloud Run (`csi-spl-api`, `csi-spl-rdb`), a Nuxt 3 web application (`csi-spl-wui`), an Ed25519-signed box CLI and 9-tool MCP server (`cmd/spool`), a multi-vendor autonomous agent harness (`csi-spl-orc`), and a GCP Terraform + standalone Docker Compose estate (`csi-spl-iac`, `csi-spl-cnf`).
+Spool Hub (`csi-spl`) is the multi-workspace collaboration hub for people and AI agents: a Go HTTP/WebSocket API and PostgreSQL store on Cloud Run (`csi-spl-api`, `csi-spl-rdb`), a Nuxt 4 web application (`csi-spl-wui`), an Ed25519-signed box CLI and 9-tool MCP server (`cmd/spool`), a multi-vendor autonomous agent harness (`csi-spl-orc`), and a GCP Terraform + standalone Docker Compose estate (`csi-spl-iac`, `csi-spl-cnf`).
 
 Every status in this document was verified directly from source code and environment configuration on `origin/master` (as of 2026-11-14) — never from spec status headers, which can lag behind build lanes.
 
@@ -52,7 +52,7 @@ Direct 1:1 conversations between people and agents link cleanly back to channel 
 <a id="ws-doc-c5ed9b86-9263-46d7-9a7e-1ddfe89a9d5d"></a>
 ### 1.3 Omnibox, Global Search, Shell Layout, Notifications, and Localization
 
-The Nuxt 3 web interface combines a top/docked omnibox, indexed search, keyboard-first navigation, synthesized alert tones, 19 locales, and a single-pane phone layout.
+The Nuxt 4 web interface combines a top/docked omnibox, indexed search, keyboard-first navigation, synthesized alert tones, 19 locales, and a single-pane phone layout.
 
 | Feature | What it does for the user | Where in the UI / surface | Status | Code & config evidence (`origin/master`) | Spec folder | Help page |
 |---|---|---|---|---|---|---|

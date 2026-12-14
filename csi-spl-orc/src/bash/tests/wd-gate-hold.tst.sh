@@ -17,6 +17,9 @@
 #      tree; control: a process outside that tree is untouched
 #   4. one definition: the rotation's gate pattern is spl_gate_re, and the
 #      watchdog's adds only the suite and review-ready
+#   5. S9: a note typed 1200 s ago, no progress for 1500 s, the pane still:
+#      behind a 1500 s gate S9 waits, no HIT; control: behind a plain tool
+#      past its cap S9 hits
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -101,6 +104,22 @@ out="$(s s4 "$N")"
 [[ "$out" == "HIT S4 "* ]] && pass "2 control: S4 cuts a 1500 s plain tool ($out)" || fail "2 S4 control: '$out'"
 out="$(s s1 "$N")"
 [[ "$out" == "HIT S1 "* ]] && pass "2 control: S1 hits the waiting job behind it" || fail "2 S1 control: '$out'"
+
+# ---- 5. S9 waits behind a gate, not behind a plain tool ------------------------
+# s9ctx NAME: the context dir of NAME made S9-ready: a claude heartbeat whose
+# turn began 1600 s ago, a note typed 1200 s ago, the pane still since then
+s9ctx() {
+  C="$T/ctx/$1"
+  jq --arg s "$(iso $((T0 - 1600)))" '. + {harness: "claude", turn_since: $s}' "$C/heartbeat" > "$C/hb.tmp" && mv "$C/hb.tmp" "$C/heartbeat"
+  echo "$(iso $((T0 - 1200))) note" > "$C/input_log"
+  echo 1300 > "$C/pane_age"
+  echo working > "$C/pane"
+}
+s9() { WD_CTX="$C" WD_STUCK_MIN=10 bash "$SIT/s9.sh" c-900 "$1" - 2>/dev/null; }
+s9ctx gate; out="$(s9 "$G")"
+[[ -z "$out" ]] && pass "5 S9: a note waits 1200 s behind a 1500 s gate, no HIT" || fail "5 S9 on a gate: '$out'"
+s9ctx tool; out="$(s9 "$N")"
+[[ "$out" == "HIT S9 "* ]] && pass "5 control: S9 hits behind a 1500 s plain tool ($out)" || fail "5 S9 control: '$out'"
 
 # ---- 3. a takeover leaves no process of the old tree ---------------------------
 sleep 1500 & O=$!; disown "$O"; echo "$O $(tree_of "$O" | awk 'NR == 1 {print $2}')" >> "$T/started"

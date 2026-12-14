@@ -330,6 +330,7 @@ fixture (owner af3a33cc: "a script with really simple programming handling").
 | case | why it would look stuck | the guard |
 |---|---|---|
 | a long build or test (one Bash call) | no hook fires during one tool call | `in-tool` is fresh while the tool's process lives and within S4's cap |
+| a gate run past S4's cap (SPL-7950) | g-836, an R7, was cut at the 900 s cap in the middle of its gate run and restarted (2026-12-14 00:25Z, n=1); the iac suite alone takes up to 1470 s | the gather writes `gate` (`spl_wd_gate_run`): the first process under the harness pid whose command line matches `spl_wd_gate_re` (`csi-spl-orc/src/bash/run/spl-gate-re.func.sh`: the lane rotation's gate, `do_check_pre_push` and `git push`, plus `run-all-tests` and `do_spl_review_ready`). While it is there the tool caps hold at any age: `in-tool` is fresh, S1's tool hold holds, S9 waits and S4 prints `S4 HELD ... gate pid <pid> runs: <command>` instead of a HIT, as the rotation's deadline never cuts a gate. A plain tool past its cap is cut as before. Test: `csi-spl-orc/src/bash/tests/wd-gate-hold.tst.sh` |
 | a background task, a Monitor, a CI watch | no tool call for minutes | the agent PARKS its job with a `wait_token` (T6), renewed while the seat is able; a Monitor call is `in-tool`; an idle lane holds no job to move |
 | a long model turn with no tool (thinking, a long answer, a compaction) | no hook between tools | the spinner extends fresh by at most one extra 120 s (5.3). Longer: the job moves (the fence drops a late post), but no situation fires on a moving spinner, so the session is not killed |
 | an idle agent with an empty inbox | silent for hours | S1 needs a waiting job; nothing else fires on an idle, error-free pane |
@@ -598,7 +599,7 @@ that path with another trigger and shorter waits:
 | HANDOFF | `spl_rotate_handoff` (060 section 6: terminal lines, open asks, outbox, unread inbox, live lanes, transcript path) | + a `## watchdog` section: the code, the evidence line, `heartbeat.json`, the last 40 lines of `heartbeat.log`, the last 20 transcript entries' types and error texts |
 | SEED | `spl_peer_seed` | no distill step: a stuck session cannot write one |
 | SPAWN | `spl_peer_restart_spawn` (same id, `SPAWN_REUSE_ID=1`, same harness, same workdir via `spl_rotate_workdir`, the agent user checked, adopted in the identity map) | a lane keeps its worktree and branch; its seed is its brief + the handoff |
-| RETIRE | `spl_rotate_end` | skip `/exit-clean` (a stuck model will not run it): TERM at once, KILL after `ROTATE_TERM_WAIT`. S3 has nothing to retire |
+| RETIRE | `spl_rotate_end` | skip `/exit-clean` (a stuck model will not run it): TERM at once, KILL after `ROTATE_TERM_WAIT`. S3 has nothing to retire. Every process under the old harness, read before the TERM, ends too, each by its own pid and start time (`spl_wdt_kill`: TERM, `ROTATE_TERM_WAIT`, KILL): a call's children are reparented to init when the harness dies, and g-836's gate (pid 511530) ran on orphaned after its takeover (SPL-7950) |
 | FAILED START | `spl_rotate_restore` + `spl_rotate_alert` | the id is held out (6.3), one owner DM |
 | LOG | `rotate.log` via `spl_peer_rlog` | phase names prefixed `WD-` |
 

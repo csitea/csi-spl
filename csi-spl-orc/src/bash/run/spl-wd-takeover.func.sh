@@ -23,7 +23,9 @@
 # @description             handoff; no distill (a stuck session writes none)
 # @description   SPAWN   - same id, same harness, same workdir (SPAWN_REUSE_ID=1)
 # @description   RETIRE  - no /exit-clean: TERM at once, KILL after
-# @description             ROTATE_TERM_WAIT (S3: nothing to retire)
+# @description             ROTATE_TERM_WAIT (S3: nothing to retire); every
+# @description             process under it, read before the TERM, ends too,
+# @description             each by its own pid (SPL-7950: no orphaned gate)
 # @description   BLOCKER - one blocker on task wd-<id>-<ts> to the peers (the
 # @description             orchestrator while no seat exists): the
 # @description             investigation is an agent's (8.2, 8.3)
@@ -306,15 +308,62 @@ spl_wdt_steps() {
 }
 
 # spl_wdt_kill PID: TERM at once, KILL after ROTATE_TERM_WAIT (8.1 RETIRE: a
-# stuck model runs no /exit-clean). 0 once gone.
+# stuck model runs no /exit-clean). 0 once gone. Every process under PID,
+# read before the TERM, ends with it (spl_wdt_tree_end): the harness's death
+# reparents a call's children to init, and they ran on (SPL-7950: g-836's
+# gate, pid 511530, on 2026-12-14 after its 00:25Z takeover, holding CPU and
+# maybe a gate slot until its own timeout).
 spl_wdt_kill() {
-  local pid="$1" t0
+  local pid="$1" t0 rc=1
+  local -a tree
   spl_peer_alive "$pid" || return 0
+  mapfile -t tree < <(spl_wdt_tree "$pid")
   ${ROTATE_KILL:-sudo -n kill} -TERM "$pid" 2>/dev/null || true
-  t0=$SECONDS; while (( SECONDS - t0 < ROTATE_TERM_WAIT )); do spl_peer_alive "$pid" || return 0; sleep 1; done
-  ${ROTATE_KILL:-sudo -n kill} -KILL "$pid" 2>/dev/null || true
-  t0=$SECONDS; while (( SECONDS - t0 < 5 )); do spl_peer_alive "$pid" || return 0; sleep 1; done
-  return 1
+  t0=$SECONDS; while (( SECONDS - t0 < ROTATE_TERM_WAIT )); do spl_peer_alive "$pid" || { rc=0; break; }; sleep 1; done
+  if (( rc )); then
+    ${ROTATE_KILL:-sudo -n kill} -KILL "$pid" 2>/dev/null || true
+    t0=$SECONDS; while (( SECONDS - t0 < 5 )); do spl_peer_alive "$pid" || { rc=0; break; }; sleep 1; done
+  fi
+  spl_wdt_tree_end "${tree[@]}"
+  return "$rc"
+}
+
+# spl_wdt_tree PID: "<pid> <start>" of every process under PID (not PID
+# itself), start in clock ticks since boot; one read of /proc
+# (LEASE_PROC_ROOT) stat files, nothing when it has none.
+spl_wdt_tree() {
+  local root="${LEASE_PROC_ROOT:-/proc}"
+  find "$root" -maxdepth 2 -path "$root/[0-9]*/stat" -print0 2>/dev/null |
+    { xargs -0 -r cat 2>/dev/null || true; } |
+    awk -v top="$1" '/^[0-9]+ \(/ {p = $1; sub(/^.*\) /, ""); par[p] = $2; st[p] = $20}
+      END {q[1] = top; n = 1
+        for (i = 1; i <= n; i++) for (c in par) if (par[c] == q[i] && c != top) {q[++n] = c; print c, st[c]}}'
+}
+
+# spl_wdt_same PID START: 0 while PID runs and started at START (a reused pid
+# is another process; a zombie has ended).
+spl_wdt_same() {
+  local l=""
+  local -a f
+  { read -r l < "${LEASE_PROC_ROOT:-/proc}/$1/stat"; } 2>/dev/null || return 1
+  read -r -a f <<<"${l##*) }"
+  [[ "${f[0]:-Z}" != Z && "${f[19]:-}" == "$2" ]]
+}
+
+# spl_wdt_tree_end "<pid> <start>"...: TERM to each that still runs (by its
+# own pid, never a name), KILL after ROTATE_TERM_WAIT to the ones left.
+spl_wdt_tree_end() {
+  local l t0 kill="${ROTATE_KILL:-sudo -n kill}"
+  local -a live=() left
+  for l in "$@"; do spl_wdt_same "${l%% *}" "${l#* }" && live+=("$l"); done
+  for l in "${live[@]}"; do $kill -TERM "${l%% *}" 2>/dev/null || true; done
+  t0=$SECONDS
+  while (( ${#live[@]} )) && (( SECONDS - t0 < ROTATE_TERM_WAIT )); do
+    left=(); for l in "${live[@]}"; do spl_wdt_same "${l%% *}" "${l#* }" && left+=("$l"); done
+    live=("${left[@]}"); (( ${#live[@]} )) && sleep 1
+  done
+  for l in "${live[@]}"; do $kill -KILL "${l%% *}" 2>/dev/null || true; done
+  return 0
 }
 
 # spl_wdt_alert ID RID PHASE REASON: an ask + one owner DM (spl_rotate_alert).

@@ -90,6 +90,8 @@ declare -F spl_work_window_lane_why >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-work-windows.func.sh"
 declare -F spl_wd_orch_outcome >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-wd-orch-outcome.func.sh"
+declare -F spl_gate_re >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/spl-gate-re.func.sh"
 
 # _spl_wd_deps: SPL_WD_RUN_DIR and spl_role_seat, the role seat ids in their
 # live vendor letter (SPL-1695), set on the first call, not at source time,
@@ -973,6 +975,7 @@ spl_wd_gather() {
     spl_wd_pid_pane "$pid" "$tick" > "$ctx/proc_pane"
     spl_wd_transcript "$pid" > "$ctx/transcript"
     spl_rotate_user "$pid" > "$ctx/user" 2>/dev/null || true
+    spl_wd_gate_run "$pid" "$tick/ps" > "$ctx/gate"
   fi
   [[ -n "$pane" ]] || return 0
   spl_wd_tmux capture-pane -p -t "$pane" > "$ctx/pane" 2>/dev/null || rm -f "$ctx/pane"
@@ -1078,6 +1081,27 @@ spl_wd_tree() {
   awk -v root="$1" '{ pp[$1] = $2; c[$1] = $4 }
     END { for (p in pp) { q = p
             for (k = 0; k < 64 && q > 1; k++) { if (q == root) { print c[p]; break }; q = pp[q] } } }' "$2" | sort -u
+}
+
+# spl_wd_gate_run PID PS: "<pid> <command line>" (cut to 160) of the first
+# process under PID whose command line matches spl_wd_gate_re (the pre-push
+# gate, a module suite, review-ready, a push), nothing when none; the
+# situations read it as `gate` (wd_gate: it holds the tool caps, SPL-7950).
+# PS is the tick's ps dump; each command line is read from /proc
+# (LEASE_PROC_ROOT) with no fork per process.
+spl_wd_gate_run() {
+  local root="${LEASE_PROC_ROOT:-/proc}" re d cl
+  local -a a
+  re="$(spl_wd_gate_re)"
+  while read -r d; do
+    a=()
+    { mapfile -d '' -t a < "$root/$d/cmdline"; } 2>/dev/null || continue
+    cl="${a[*]}"; cl="${cl//[$'\n\r']/ }"
+    [[ "$cl" =~ $re ]] && { echo "$d ${cl:0:160}"; return 0; }
+  done < <(awk -v root="$1" '{ pp[$1] = $2 }
+    END { for (p in pp) { q = pp[p]
+            for (k = 0; k < 64 && q > 1; k++) { if (q == root) { print p; break }; q = pp[q] } } }' "$2" 2>/dev/null)
+  return 0
 }
 
 # How long <id>'s <what> has held <text>: state <WD_DIR>/<id>.<what> keeps

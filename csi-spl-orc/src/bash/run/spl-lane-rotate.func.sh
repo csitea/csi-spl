@@ -86,6 +86,8 @@ declare -F spl_rotate_conf >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-rotate-lib.func.sh"
 declare -F spl_work_window_seed_line >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-work-windows.func.sh"
+declare -F spl_gate_re >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/spl-gate-re.func.sh"
 
 do_spl_lane_rotate() {
   spl_rotate_conf || return 1
@@ -118,7 +120,7 @@ spl_lane_rotate_conf() {
   (( ROTATE_LANE_CAP > 0 )) || { do_log "FATAL ROTATE_LANE_CAP must be at least 1"; return 1; }
   : "${ROTATE_LANE_BUSY_RE:=git (push|rebase|commit|fetch|pull)|terraform|tf-(plan|apply)|do[_-]provision|do_check_pre_push|run-all-tests|\.tst\.sh|go (test|build)|playwright|pnpm|npm (run|test)|pytest|docker (build|compose)|gh run watch|do_ci_wait_sha|make do-}"
   # a subset of ROTATE_LANE_BUSY_RE: the runs the deadline never cuts (SPL-4820)
-  : "${ROTATE_LANE_GATE_RE:=do_check_pre_push|git push}"
+  ROTATE_LANE_GATE_RE="$(spl_gate_re)"
   ROTATE_LANE_DIR="$LEASE_DIR/lane-rotate"
   mkdir -p "$ROTATE_LANE_DIR" 2>/dev/null || { do_log "FATAL cannot create $ROTATE_LANE_DIR"; return 1; }
   ROTATE_LANE_LOG="$ROTATE_LANE_DIR/lane-rotate.log"

@@ -232,7 +232,8 @@ spl_paused_seat_spawned() {
 # spare a push in flight.
 spl_paused_seat_gate() {
   [[ "$1" == *'push is RUNNING'* ]] && return 0
-  [[ "$1" == running* ]] && grep -qE -- "${ROTATE_LANE_GATE_RE:-do_check_pre_push|git push}" <<<"$1"
+  declare -F spl_gate_re >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-gate-re.func.sh"
+  [[ "$1" == running* ]] && grep -qE -- "$(spl_gate_re)" <<<"$1"
 }
 
 # spl_paused_seat_busy ROOT ID WT -> why the lane is not at a safe point: its

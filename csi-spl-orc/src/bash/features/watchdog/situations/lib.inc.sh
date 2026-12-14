@@ -28,6 +28,8 @@
 #   registry_open  the pane of its open registry.tsv row ("-": none named)
 #   proc_age     s since the harness process started; user: its OS user
 #   proc_comm    the comm of that pid; proc_pane: the pane it runs under (empty: none)
+#   gate         "<pid> <command line>" of a gate run under that pid (spl_wd_gate_run:
+#                the pre-push gate, a module suite, review-ready, a push; SPL-7950)
 #   (the ps dump names mistral's vibe `vibe`: it renames itself "Vibe CLI")
 # It prints one line `HIT <code> <evidence>` or nothing, and exits 0.
 #------------------------------------------------------------------------------
@@ -190,6 +192,7 @@ wd_fresh() {
   fi
   st="$(wd_hb state)"
   if [[ "$st" == in-tool ]]; then
+    wd_has gate && return 0
     since="$(wd_epoch "$(wd_hb tool_since)")"
     [[ -n "$since" ]] && (( WD_NOW - since <= $(wd_tool_cap "$(wd_hb tool)") )) && return 0
   fi
@@ -200,7 +203,8 @@ wd_fresh() {
 # S1's tool hold: "<tool> <s since tool_since>" and 0 while the heartbeat
 # says a tool call runs (state working or in-tool, tool and tool_since set:
 # prompts queued behind a long call flip state to working and leave the tool)
-# for less than WD_S1_TOOL_CAP s (900), and the session that wrote it still
+# for less than WD_S1_TOOL_CAP s (900), or at any age while a gate runs
+# under it (wd_gate, SPL-7950), and the session that wrote it still
 # lives: the heartbeat's pid is WD_PID, the harness process the watchdog
 # found carrying this id on this tick (a claude/grok/agy/qwen/vibe comm first).
 # Not the heartbeat's ts: nothing writes it while a call runs, so a ts window
@@ -218,8 +222,20 @@ wd_s1_tool_held() {
   since="$(wd_epoch "$(wd_hb tool_since)")"
   hp="$(wd_hb pid)"
   [[ "$since" =~ ^[0-9]+$ && "$hp" =~ ^[0-9]+$ && "$hp" == "$WD_PID" ]] || return 1
-  (( WD_NOW - since < ${WD_S1_TOOL_CAP:-900} )) || return 1
+  (( WD_NOW - since < ${WD_S1_TOOL_CAP:-900} )) || wd_has gate || return 1
   echo "$t $((WD_NOW - since))"
+}
+
+# The gate run under the harness (the gathered `gate`): "<pid> <command
+# line>", nothing when none. A gate holds every tool cap, S1's, S4's and
+# S9's, at any age, as the lane rotation's deadline waits for one
+# (ROTATE_LANE_GATE_RE, SPL-4820): the iac suite alone takes up to 1470 s,
+# and g-836 (an R7) was cut mid-gate at 900 s and restarted (SPL-7950).
+wd_gate() {
+  local l=""
+  wd_has gate || return 0
+  read -r l < "$WD_CTX/gate" || true
+  echo "$l"
 }
 
 # 0 when the input box is drawn and holds nothing: the `input` file is not

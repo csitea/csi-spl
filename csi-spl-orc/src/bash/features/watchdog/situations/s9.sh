@@ -117,6 +117,8 @@ fi
 [[ "$rule" == 2x ]] && wd_box_empty && exit 0
 if [[ -n "$prog" ]]; then (( WD_NOW - prog >= win )) || exit 0; fi
 if [[ "$(wd_hb state)" == in-tool ]]; then
+  # a gate under the harness holds the cap at any age (wd_gate, SPL-7950)
+  wd_has gate && exit 0
   since="$(wd_epoch "$(wd_hb tool_since)")"
   [[ -n "$since" ]] && (( WD_NOW - since <= $(wd_tool_cap "$(wd_hb tool)") )) && exit 0
 fi

@@ -45,6 +45,7 @@ printf '%s\n' "\$*" >>"$T_TMP/spawn.calls"
 printf 'topic=%s|scope=%s|files=%s\n' "\${SPAWN_LANE_TOPIC-<unset>}" "\${SPAWN_LANE_SCOPE-<unset>}" "\${SPAWN_LANE_FILES-<unset>}" >"$T_TMP/spawn.env"
 printf 'ask=%s|by=%s\n' "\${SPAWN_ASK_ID-<unset>}" "\${SPAWN_ASK_BY-<unset>}" >"$T_TMP/spawn.ask"
 printf 'claim=%s\n' "\${SPAWN_ASK_CLAIM-<unset>}" >"$T_TMP/spawn.claim"
+printf 'asked=%s\n' "\${LANE_ISSUE_ASKED_BY-<unset>}" >"$T_TMP/spawn.asked"
 [ -z "\${FAKE_REFUSE16:-}" ] || { echo "spawn-window: REFUSED ask-slug: ask 9123e196 is already being placed by c-001@home: not starting a second seat (hub claim, SPL-7233); nothing was spawned" >&2; exit 16; }
 [ -z "\${FAKE_RECORD:-}" ] || { mkdir -p "\$SPOOL_ROOT/c-009/lifetime"; echo "recorded by the launcher" >"\$SPOOL_ROOT/c-009/lifetime/brief.md"; }
 [ -z "\${FAKE_UNLINKED:-}" ] || { mkdir -p "\$SPOOL_ROOT/c-009"; echo "WARN: LANE ROW REFUSED: c-009 has no discussion (topic): fake" >>"\$SPOOL_ROOT/c-009/lane-unlinked.log"; }
@@ -61,7 +62,7 @@ on() {  # ROOT BOX CMD...
 }
 # The receiver is another machine: a lane variable set for the sender's side of
 # a test must not reach it through this shell, or a dropped field reads as carried.
-far_box() { ( unset SPAWN_LANE_TOPIC SPAWN_LANE_SCOPE SPAWN_LANE_FILES LANE_ISSUE_TOPIC SPAWN_ASK_CLAIM; on "$A" home "$@" 2>>"$T_TMP/serve.err" ); }
+far_box() { ( unset SPAWN_LANE_TOPIC SPAWN_LANE_SCOPE SPAWN_LANE_FILES LANE_ISSUE_TOPIC SPAWN_ASK_CLAIM SPAWN_ASKED_BY LANE_ISSUE_ASKED_BY; on "$A" home "$@" 2>>"$T_TMP/serve.err" ); }
 serve_a() { far_box bash "$SR" --serve; }
 calls() { [ -f "$T_TMP/spawn.calls" ] && wc -l <"$T_TMP/spawn.calls" || echo 0; }
 # A request from B in the background; A's receiver ticks until it is answered.
@@ -286,6 +287,27 @@ body="$(printf 'spawn-request v1\nkind: claude\ntitle: auto\nworkdir: %s\nslug: 
 on "$B" sat bash "$T_SCRIPTS/spool-send.sh" --from c-001 --to c-001@home --kind task --no-ask --no-poke --body "$body" >/dev/null 2>&1
 serve_a
 eq "18b. a claim line other than 0 is refused: nothing started" "$before" "$(calls)"
+
+# ---- 18c. the dispatcher who asked crosses the boxes (SPL-7922) ---------------
+# The placer sends as the orch holder (c-001@sat); the ask is c-003@sat's. The
+# far issue step names it, so the note is not read as the far box's own c-003.
+SPAWN_ASKED_BY=c-003@sat req_b "$T_TMP/r18g" claude auto "$WORK" "$T_TMP/nolink.md" asked-slug
+eq "18c. a request with SPAWN_ASKED_BY: exit 0" 0 "$(cat "$T_TMP/r18g.rc")"
+eq "18c. the far issue step gets the dispatcher who asked" "asked=c-003@sat" "$(cat "$T_TMP/spawn.asked")"
+eq "18c. ... the ask claim stays the sender's" "ask=<unset>|by=c-001@sat" "$(cat "$T_TMP/spawn.ask")"
+req_b "$T_TMP/r18h" claude auto "$WORK" "$T_TMP/nolink.md" asked-none
+eq "18c. without it (an older sender): the verified sender" "asked=c-001@sat" "$(cat "$T_TMP/spawn.asked")"
+n=0
+for bad in 'c-003' 'c-003@sat;id' $'c-003@sat\nkind: grok' 'x@sat'; do
+  n=$((n + 1))  # its own file: req_b stops ticking on a stale .rc
+  SPAWN_ASKED_BY="$bad" req_b "$T_TMP/r18i$n" claude auto "$WORK" "$T_TMP/nolink.md" asked-bad
+  eq "18c. a malformed asker ($(printf %q "$bad")) stops no spawn and is not carried" "0 asked=c-001@sat" "$(cat "$T_TMP/r18i$n.rc") $(cat "$T_TMP/spawn.asked")"
+done
+body="$(printf 'spawn-request v1\nkind: claude\ntitle: auto\nworkdir: %s\nslug: asked-raw\nasked_by: c-003@sat$(id)\n---\n' "$WORK")"
+on "$B" sat bash "$T_SCRIPTS/spool-send.sh" --from c-001 --to c-001@home --kind task --no-ask --no-poke --body "$body" >/dev/null 2>&1
+serve_a
+has "18c. a hand-made bad asked_by line is served" " asked-raw" "$(tail -1 "$T_TMP/spawn.calls")"
+eq "18c. ... as the verified sender's" "asked=c-001@sat" "$(cat "$T_TMP/spawn.asked")"
 
 SPAWN_LANE_SCOPE=$'one\nslug: evil\n---\nkind: grok' SPAWN_LANE_FILES=$'a/b.sh\nkind: grok' req_b "$T_TMP/r10e" claude auto "$WORK" "$T_TMP/nolink.md" row-flat
 eq "10. a scope with newlines stays on its one header line" "topic=<unset>|scope=one slug: evil --- kind: grok|files=a/b.sh kind: grok" "$(cat "$T_TMP/spawn.env")"

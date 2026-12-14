@@ -63,6 +63,11 @@ card. Then the filing desk posts the key in the topic
 
 - a placement (1.1), whose lane is already building:
   `**In progress** (lane <id>, since <HH:MM>Z): tracked as **SPL-n**: <title>.`
+  A lane another box asked for (`spawn-remote.sh`) is noted by the desk of the
+  box it runs on, since the hub takes a post only from an agent the posting box
+  announces. That note names the lane's box and the dispatcher who asked
+  (SPL-7922), so it does not read as a post of that box's own role seat:
+  `**In progress** (lane <id>@<box>, asked by <id>@<box>, since <HH:MM>Z): tracked as **SPL-n**: <title>.`
 - a discussion's first answer (0), where nothing is built yet:
   `**Planned, not built yet.** Tracked as **SPL-n**: <title> (lane <id>).`
 

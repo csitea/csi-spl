@@ -116,6 +116,7 @@
 # @param LANE_ISSUE_EPIC (optional, place/discussion) - the level-1 epic key; default the brief's Epic: line, the spec's pin, the hub's "Spec NNN - ..." epic
 # @param LANE_ISSUE_TOPIC (optional, place) - the discussion's topic id or its 8-hex short id; default the first one after "topic" (or "dispatch-") in the brief. The issue links it (SPL-1593, rdb 0194); none, or one the hub cannot resolve to exactly one topic of the tenant, links the tenant's default discussion and logs one WARN line naming the brief - a placement never fails on the link
 # @param LANE_ISSUE_POST (optional, place/discussion) - 0: do not post a filed key back in its topic (default 1)
+# @param LANE_ISSUE_ASKED_BY (optional, place) - the dispatcher another box's spawn request came from, <id>@<box> (spawn-remote.sh --serve sets it); the note in the topic names it and the lane's box; unset for a local spawn
 # @param LANE_ISSUE_ANSWER (optional, place/discussion) - 1: label the filed issue `answer` (an evaluation, an answer to the owner)
 # @param LANE_ISSUE_TITLE (needed, discussion) - what the work is
 # @param LANE_ISSUE_TEXT (optional, discussion) - the owner's words that ask for it
@@ -1126,13 +1127,19 @@ spl_lane_issue_keyed() {
 # read a placement's "Planned, not built yet" as a plan that never runs),
 # `planned` for a discussion's first answer, where nothing is built yet.
 # A failed post warns: the issue stands and the key is printed.
+# LANE_ISSUE_ASKED_BY (SPL-7922): the spawn came from another box. The hub
+# takes a post only from an agent the posting box announces, so this desk
+# posts it, and the note names the lane's box and the dispatcher who asked:
+# without them it read as a post of this box's own, idle role seat.
 spl_lane_issue_post() {
   [[ "$2" =~ ^[0-9a-f]{8}-[0-9a-f-]{27}$ && "$2" != "$(spl_lane_issue_default_topic)" && "${LANE_ISSUE_POST:-1}" != 0 ]] || return 0
   # A workspace topic is the customer's own talk: the issue links it, the
   # fleet posts nothing there for it.
   [[ -z "${SLI_WS:-}" ]] || { do_log "INFO $1 links topic $2 of workspace $SLI_WS; nothing posted there" >&2; return 0; }
   local body="**Planned, not built yet.** Tracked as **$1**: $3 (lane $id)."
-  [[ "${4:-planned}" == progress ]] && body="**In progress** (lane $id, since $(date -u +%H:%M)Z): tracked as **$1**: $3."
+  local who="lane $id"
+  [[ "${LANE_ISSUE_ASKED_BY:-}" =~ ^[A-Za-z]{1,3}-[0-9]{1,5}@[a-z0-9][a-z0-9-]*$ ]] && who="lane $id@$SLI_BOX, asked by $LANE_ISSUE_ASKED_BY"
+  [[ "${4:-planned}" == progress ]] && body="**In progress** ($who, since $(date -u +%H:%M)Z): tracked as **$1**: $3."
   if (( SLI_DRY )); then do_log "INFO DRY_RUN would: post '$body' in topic $2 (as $DESK_AGENT)" >&2; return 0; fi
   # the filing post names its issue, not an ask: DESK_PLANNED_CHECK=0 (SPL-3525)
   DESK_PLANNED_CHECK=0 DESK_TASK="$2" DESK_BODY="$body" DESK_BOX="$SLI_BOX" DRY_RUN=0 RUN_STDOUT_IS_DATA=1 do_spl_desk_reply >/dev/null 2>&1 ||

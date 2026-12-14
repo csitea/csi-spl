@@ -385,6 +385,7 @@ func (s *Server) createIssueOn(ctx context.Context, tenant, actor, task string, 
 	}
 	p.Status = nil // the create sets it, with its clock, in the store
 	store.ApplyIssuePatch(&in, p)
+	s.reporterAssignee(ctx, tenant, actor, &in) // SPL-7967: no assignee given, the reporter holds it
 	if ie := s.checkAssigneeBy(ctx, tenant, actor, in.Assignee); ie != nil {
 		return store.Issue{}, ie
 	}
@@ -434,6 +435,9 @@ func (s *Server) updateIssue(ctx context.Context, tenant, actor string, number i
 	}
 	p, ie := q.patch()
 	if ie != nil {
+		return store.Issue{}, ie
+	}
+	if ie := keepAssignee(ctx, is, tenant, number, &p); ie != nil { // SPL-7967
 		return store.Issue{}, ie
 	}
 	if p.Empty() {

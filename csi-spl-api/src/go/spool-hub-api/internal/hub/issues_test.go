@@ -160,7 +160,8 @@ func TestIssuesCreateReadPatchLive(t *testing.T) {
 		"?priority=5":                           {"SPL-4"},
 		"?level=2":                              {"SPL-3", "SPL-2", "SPL-4"},
 		"?level=1,3":                            {},
-		"?assignee=none":                        {"SPL-4"},
+		"?assignee=none":                        {}, // SPL-7967: SPL-4, filed with none, is its reporter's
+		"?assignee=" + tester:                   {"SPL-4"},
 		"?assignee=me":                          {"SPL-3"},
 		"?assignee=CLE-07":                      {"SPL-2"},
 		"?label=bug":                            {"SPL-2"},
@@ -194,9 +195,9 @@ func TestIssuesCreateReadPatchLive(t *testing.T) {
 
 	// Patch: status into done stamps completed_at; clears; the frame follows.
 	code, out = call(t, e, tid, http.MethodPatch, "/v1/issues/spl-2", tester, map[string]any{
-		"status": "done", "assignee": "", "deadline": "", "labels": []string{}})
+		"status": "done", "assignee": tester, "deadline": "", "labels": []string{}})
 	up := issueOf(t, out)
-	if code != http.StatusOK || up["status"] != "done" || up["completed_at"] == "" || up["assignee"] != "" || up["deadline"] != "" ||
+	if code != http.StatusOK || up["status"] != "done" || up["completed_at"] == "" || up["assignee"] != tester || up["deadline"] != "" ||
 		up["updated_by"] != tester || up["title"] != "Login breaks" || up["level"] != float64(2) {
 		t.Fatalf("patch: %d %v", code, out)
 	}

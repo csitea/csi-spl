@@ -318,7 +318,11 @@ test names, `go-pkg`, `gofmt` files, `file: message` diagnostics from vet,
 tsc, shellcheck and hygiene with line:col dropped, bash `FAIL:` /
 `FAILED: <file>` lines, TAP / node / playwright titles, the lint parts'
 `SYNTAX` / `LOCKFILE` / `GO MOD` lines), with the tree root, `/tmp` paths,
-hex ids and durations stripped. An item trunk does not have FAILs the push
+hex ids, clock stamps and durations stripped: an ISO stamp,
+`20261214T0212Z` and `HH:MM:SS` read `<time>`, `in|after|took 4s` and
+`4s ago|old` read `<dur>` (SPL-7912; a bare `30s` may be a limit and stays).
+Lines that become one such text are counted, `<text> (x2)`, so a case trunk
+lacks is not merged away. An item trunk does not have FAILs the push
 and is logged `NEW on your tree: <items>`, beside `pre-existing: <items>`.
 A part whose output names no item FAILs too (fail closed). On 2026-10-05
 c-304's new gofmt and `TestCleanCodeGate` failures passed as

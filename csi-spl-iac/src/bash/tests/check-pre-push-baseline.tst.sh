@@ -231,6 +231,62 @@ printf '%b\n' "$perf\nUNFINISHED spawn-agents/perf-agent-hook.sh\nFAILED: spawn-
 eq "12d. an unclosed perf section: the part's FAILED: lines after it still count" \
   "suite spawn-agents/b.tst.sh;suite spawn-agents/perf-agent-hook.sh" "$(_pp_sig "$f12" "$ROOT" | LC_ALL=C sort | paste -sd';' -)"
 
+# 13. (SPL-7912) a failure text that carries the clock or a temp path reads the
+#     same on both trees: the base runs minutes later, so 'FAIL: 13. done:
+#     2026-12-14T02:12:53Z ...' read NEW on a trunk that fails the same case
+#     (c-011, c-016, 2026-12-14). Lines of 13a from that gate run, tree then
+#     base, verbatim. Red control: PP_SIG_FROM=<the old _pp_sig>.
+t13='FAIL: 13. dry: 2026-12-14T02:12:51Z 20261214T0212Z-orch GATE PLAN pass: CLE-900 pid 1001, 7200s old, pane %2
+FAIL: 13. ack/retire: send CLE-900 -> CLE-900 result orch-rotate-20261214T0212Z-orch: ACK rotation 20261214T0212Z-orch: CLE-900 pid 2001 read the handoff and the inbox.
+FAIL: 13. fail path: 2026-12-14T02:12:54Z 20261214T0212Z-orch FAIL FAIL SPAWN: spawn printed no pane
+FAIL: probe fallback: agy is out of quota until 2026-12-14T05:13:47Z (quota probe gemini-weekly 0.000000 until 2026-12-14T05:13:47Z, read 0m ago)'
+b13='FAIL: 13. dry: 2026-12-14T02:20:00Z 20261214T0219Z-orch GATE PLAN pass: CLE-900 pid 1001, 7201s old, pane %2
+FAIL: 13. ack/retire: send CLE-900 -> CLE-900 result orch-rotate-20261214T0220Z-orch: ACK rotation 20261214T0220Z-orch: CLE-900 pid 2001 read the handoff and the inbox.
+FAIL: 13. fail path: 2026-12-14T02:20:03Z 20261214T0220Z-orch FAIL FAIL SPAWN: spawn printed no pane
+FAIL: probe fallback: agy is out of quota until 2026-12-14T05:20:51Z (quota probe gemini-weekly 0.000000 until 2026-12-14T05:20:51Z, read 1m ago)'
+eq "13a. the real clock-stamp failures on HEAD and base -> WARN" "0|WARN" "$(names "$b13" "$t13" _perf_part | cut -d'|' -f1,2)"
+out13b="$(names "$b13" "$t13\nFAIL: 14. lock: 2026-12-14T02:12:55Z held twice" _perf_part)"
+eq "13b. ... and one more stamped failure on HEAD -> FAIL" "1|FAIL" "$(cut -d'|' -f1,2 <<<"$out13b")"
+case "$out13b" in *"NEW on your tree: fail 14. lock: <time> held twice)"*) pass "13b. ... naming only that one as NEW" ;; *) fail "13b. ... naming only that one as NEW" "$out13b" ;; esac
+eq "13c. one stamped text failing twice on HEAD, once on base -> FAIL (a merged item is counted)" "1|FAIL" \
+  "$(names 'FAIL: row at 02:12:51 lost' 'FAIL: row at 02:12:51 lost\nFAIL: row at 09:30:00 lost' _perf_part | cut -d'|' -f1,2)"
+sig13() { printf 'FAIL: %s\n' "$1" >"$ROOT/sig-13.log"; _pp_sig "$ROOT/sig-13.log" "$ROOT/tree"; }
+# 13d. <a>|<b>: two texts that differ only in a stamp, a duration or a temp path
+while IFS='|' read -r a b; do
+  eq "13d. one signature: '$a'" "$(sig13 "$a")" "$(sig13 "$b")"
+done <<'PAIRS'
+at 2026-12-14T02:12:51Z: lost|at 2026-12-15T23:59:00Z: lost
+at 2026-12-14 02:12:51.123+02:00 lost|at 2026-12-14 02:12:52.9+02:00 lost
+at 2026-12-14T02:12 lost|at 2026-12-14T02:13 lost
+id x-20261214T021251Z-y|id x-20261214T021302Z-y
+02:12:51 lost|02:12:52 lost
+[02:12:51] lost|[02:13:00] lost
+from 02:12:51 02:12:52 to|from 02:12:53 02:12:59 to
+epoch 1797214371 lost|epoch 1797214402 lost
+gave up in 4s: no row|gave up in 11s: no row
+gave up after 1m 5s, no row|gave up after 58.2s, no row
+took 950ms to start|took 1.2s to start
+read 9m ago, stale|read 10m ago, stale
+in /tmp/tmp.BNEIVLE0Cc/spool no row|in /tmp/tmp.iwp4CHkLAu/spool no row
+in /var/tmp/tmp.BNEIVLE0Cc/spool no row|in /var/tmp/tmp.iwp4CHkLAu/spool no row
+PAIRS
+# 13e. <a>|<b>: two texts that are different failures, digits or not
+while IFS='|' read -r a b; do
+  if [[ "$(sig13 "$a")" != "$(sig13 "$b")" ]]; then pass "13e. two signatures: '$a' / '$b'"
+  else fail "13e. two signatures: '$a' / '$b'" "both '$(sig13 "$a")'"; fi
+done <<'PAIRS'
+at 2026-12-14T02:12:51Z row lost|at 2026-12-14T02:12:51Z row kept
+want '1' got '0'|want '1' got '2'
+pid 1001 kept|pid 2001 kept
+budget 30s kept|budget 60s kept
+in 4 steps|in 5 steps
+in 4slots|in 5slots
+ratio 10:20:301 kept|ratio 10:20:302 kept
+map a1:22:33:44 kept|map a1:22:33:45 kept
+day 2026-12-14 kept|day 2026-12-15 kept
+in /opt/a/tmp.x|in /opt/b/tmp.x
+PAIRS
+
 # 4. the per-part timeout kills a hanging suite (the tf-steps hang) instead of
 #    blocking the push forever. Point _pp_part_iac at a fake hanging suite.
 FT="$ROOT/faketree"; mkdir -p "$FT/csi-spl-iac/src/bash/tests"

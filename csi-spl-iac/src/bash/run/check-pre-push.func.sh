@@ -1529,9 +1529,14 @@ _pp_orphans_reap() {  # <tee pid>
 # A killed run prints no closing line: the runner's 'UNFINISHED ' and the
 # part's 'FAILED: ' / 'TIMED OUT ' lines end the section and still count.
 # Normalised: the tree root (a bare mention reads <tree>), /tmp and $TMPDIR
-# paths (CI's TMPDIR is not /tmp), hex ids (7+), colour codes and a
-# trailing duration are stripped, so the same failure reads the same on both
-# trees. An output with no such line yields an EMPTY signature.
+# paths (CI's TMPDIR is not /tmp), hex ids and digit runs (7+, so epoch
+# seconds too), colour codes and a trailing duration are stripped, so the same
+# failure reads the same on both trees. So is the clock (SPL-7912): an ISO
+# stamp, 20261214T0212Z and HH:MM:SS read <time>; the span in 'in|after|took
+# 4s' and '4s ago|old' reads <dur> (a bare '30s' may be a limit: kept). The
+# 2nd, 3rd ... line that ends up as one such text reads '<text> (x2)', (x3),
+# so a case trunk lacks is never merged away.
+# An output with no such line yields an EMPTY signature.
 _pp_sig() {  # <output-file> <tree-root>
   [[ -s "$1" ]] || return 0
   local tmpd="${TMPDIR:-/tmp}"
@@ -1539,15 +1544,25 @@ _pp_sig() {  # <output-file> <tree-root>
     function lit(s, a, b,   i, o) { o = ""; if (a == "" || a == "/tmp") return s
       while ((i = index(s, a)) > 0) { o = o substr(s, 1, i - 1) b; s = substr(s, i + length(a)) }
       return o s }
+    BEGIN { D = "[0-9][0-9]"; HM = "[0-2][0-9]:[0-5][0-9]"; F = "([.,][0-9]+)?"; Z = "(Z|[+-]" D ":?" D ")?"
+      T = "(" D D "-" D "-" D "[T ]" HM "(:" D F ")?" Z "|" D D D D "T" D D "(" D ")?" Z "|" HM ":[0-5][0-9]" F Z ")"
+      U = "[0-9]+(\\.[0-9]+)? ?(ms|s|sec|m|min|h)"; U = U "( ?" U ")*" }
+    # each v between a and z, on its own (no letter, digit or digit: beside it), reads w
+    function vol(s, a, v, z, w,   o, t) { o = ""
+      while (match(s, "(^|[^A-Za-z0-9:]|[^0-9]:|^:)" a v z "([^A-Za-z0-9:]|:[^0-9]|:?$)")) {
+        t = substr(s, RSTART, RLENGTH); sub(v, w, t); o = o substr(s, 1, RSTART - 1) t; s = substr(s, RSTART + RLENGTH) }
+      return o s }
     function norm(s) {
       s = lit(s, root "/", ""); s = lit(s, root, "<tree>"); s = lit(s, tmpd "/", "/tmp/")
       gsub(/\033\[[0-9;]*[A-Za-z]/, "", s); gsub(/\r/, "", s)
       gsub(/\/tmp\/[^ \t:\047")]*/, "<tmp>", s)
+      s = vol(s, "", T, "", "<time>"); s = vol(s, "(in|after|took) ", U, "", "<dur>"); s = vol(s, "", U, " (ago|old)", "<dur>")
       gsub(/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*/, "<sha>", s)
       sub(/[ \t]*\(?[0-9]+(\.[0-9]+)?m?s\)?[ \t]*$/, "", s)
       gsub(/[ \t]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s)
       return s }
-    function emit(kind, s) { s = norm(s); if (s != "") print kind " " s }
+    function emit(kind, s) { s = norm(s); if (s == "") return
+      s = kind " " s; if (s ~ /<(time|dur)>/ && ++seen[s] > 1) s = s " (x" seen[s] ")"; print s }
     function nojson(s) { sub(/[ \t]+[[{][^ \t]*[ \t]*$/, "", s); return s }
     function after(s, re) { if (match(s, re)) return substr(s, RSTART + RLENGTH); return s }
     { line = $0; gsub(/\033\[[0-9;]*[A-Za-z]/, "", line) }

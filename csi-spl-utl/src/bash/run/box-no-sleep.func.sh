@@ -12,7 +12,10 @@
 # @description      50-csi-spl-sleep-policy.conf (do_box_sleep_policy, SPL-2269)
 # @description      and wins over it. logind reads it on its next start or on a
 # @description      reload (SIGHUP); this action never restarts logind and
-# @description      reloads it only with NO_SLEEP_LOGIND_RELOAD=1
+# @description      reloads it only with NO_SLEEP_LOGIND_RELOAD=1. A logind
+# @description      that cannot reload (CanReload=no, systemd < 254, e.g.
+# @description      Debian 12) is not reloaded even then: a NOTE, the run
+# @description      goes on (spl_logind_can_reload, csi-spl-orc lib)
 # @description   3. the GDM greeter (login screen) never idle-suspends on AC
 # @description      (SPL-7860: the 2026-12-13 02:23Z suspend came from it): a
 # @description      dconf keyfile and lock under <root>/etc/dconf/db/gdm.d/,
@@ -206,7 +209,8 @@ bns_logind() {
   fi
   # systemd < 254 has no logind reload (CanReload=no): a restart is never
   # done, so the drop-in waits for logind's next start and the run goes on.
-  if [[ "$(systemctl show systemd-logind -p CanReload --value 2>/dev/null)" != yes ]]; then
+  declare -F spl_logind_can_reload >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/lib/bash/funcs/spl-logind-can-reload.func.sh"
+  if ! spl_logind_can_reload; then
     echo "NOTE this systemd-logind cannot reload (CanReload=no, systemd < 254): it reads the drop-in on its next start (the next boot), never restarted here. The masked targets refuse every suspend meanwhile."
     return 0
   fi

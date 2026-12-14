@@ -18,6 +18,11 @@ awake while plugged in (agents keep running; lid close still sleeps)".
   writes them. A second run changes nothing.
 - logind reads the drop-in on `systemctl reload systemd-logind` (SIGHUP). The
   action never restarts logind, because a restart can end the graphical session.
+  A logind that cannot reload (`systemctl show systemd-logind -p CanReload` =
+  `no`, systemd < 254, e.g. Debian 12) is not reloaded: the action prints a
+  NOTE, goes on to the GNOME layer, and logind reads the drop-in on the next
+  boot (SPL-7953). Both actions ask the same check,
+  `spl_logind_can_reload` (`csi-spl-orc/lib/bash/funcs/spl-logind-can-reload.func.sh`).
 - `SLEEP_POLICY_CMD=show` reads back logind's live properties, the drop-in,
   the gsettings keys, AC online, the battery and UPower's `CriticalPowerAction`.
 - GNOME 48's default for a user who never changed the key is

@@ -11,7 +11,10 @@
 # @description      are not touched. Skipped when no gsettings or no schema.
 # @description   3. logind picks the drop-in up by `systemctl reload
 # @description      systemd-logind` (SIGHUP), never a restart: a restart can
-# @description      end the graphical session
+# @description      end the graphical session. A logind that cannot reload
+# @description      (CanReload=no, systemd < 254, e.g. Debian 12) is not
+# @description      reloaded: a NOTE, the run goes on, logind reads the drop-in
+# @description      on its next start (SPL-7953, spl_logind_can_reload)
 # @description Idempotent: an equal file or key is left alone, no reload.
 # @description SLEEP_POLICY_CMD=show prints the effective setting: logind's
 # @description live properties, the drop-in, the gsettings keys, AC online,
@@ -65,27 +68,35 @@ EOF
 
 spl_bsp_in_place() { local f; f="$(spl_bsp_dropin)"; [[ -f "$f" && "$(cat "$f")" == "$(spl_bsp_content)" ]]; }
 
-# spl_bsp_logind <dry>: write the drop-in when it differs, then reload logind.
+# spl_bsp_logind <dry>: write the drop-in when it differs, then reload logind
+# where it can reload (spl_logind_can_reload).
 spl_bsp_logind() {
-  local dry="$1" f su
+  local dry="$1" f su reload=1
   f="$(spl_bsp_dropin)"; su="$(spl_bsp_sudo)"
   if spl_bsp_in_place; then
     do_log "INFO logind drop-in $f is already in place: unchanged, no reload"
     return 0
   fi
+  spl_logind_can_reload || reload=0
   if (( dry )); then
     do_log "INFO DRY_RUN would write $f:"
     spl_bsp_content
-    do_log "INFO DRY_RUN would run: ${su:+$su }systemctl reload systemd-logind (SIGHUP, not a restart)"
+    if (( reload )); then do_log "INFO DRY_RUN would run: ${su:+$su }systemctl reload systemd-logind (SIGHUP, not a restart)"
+    else spl_bsp_no_reload_note; fi
     return 0
   fi
   # shellcheck disable=SC2086 # $su is a command prefix: empty or "sudo -n"
   { $su mkdir -p "$(dirname "$f")" && spl_bsp_content | $su tee "$f" >/dev/null; } ||
     { do_log "FATAL cannot write $f"; return 1; }
   do_log "INFO wrote $f"
+  (( reload )) || { spl_bsp_no_reload_note; return 0; }
   # shellcheck disable=SC2086
   $su systemctl reload systemd-logind || { do_log "FATAL systemctl reload systemd-logind failed"; return 1; }
   do_log "INFO reloaded systemd-logind (SIGHUP, the session keeps running)"
+}
+
+spl_bsp_no_reload_note() {
+  do_log "NOTE this systemd-logind cannot reload (CanReload=no, systemd < 254): it reads the drop-in on its next start (the next boot), never restarted here"
 }
 
 # spl_bsp_gs <args>: gsettings on the caller's session bus when none is set.

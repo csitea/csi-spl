@@ -11,6 +11,8 @@
 #   6. no GNOME schema: skipped, still OK
 #   7. show: the drop-in in place, logind props, AC, battery, UPower action
 #   8. CONTROL: a stub call IS recorded (the "no call" checks can fail)
+#   9. a logind with CanReload=no (systemd < 254, Debian 12): no reload, a
+#      NOTE, the GNOME layer still runs, rc 0; the dry run says the same
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -24,7 +26,13 @@ printf '[UPower]\nCriticalPowerAction=HybridSleep\n' >"$R/etc/UPower/UPower.conf
 echo Mains >"$SYS/AC/type"; echo 1 >"$SYS/AC/online"
 echo Battery >"$SYS/BAT0/type"; echo Discharging >"$SYS/BAT0/status"; echo 18 >"$SYS/BAT0/capacity"
 
-orc_stub 0 systemctl
+# systemctl: logs every call; show answers CanReload from $CAN_RELOAD (default yes)
+cat >"$T/stub/systemctl" <<'STUB'
+#!/usr/bin/env bash
+echo "systemctl $*" >>"$STUB_LOG"
+[[ "$1" == show ]] && echo "${CAN_RELOAD:-yes}"
+exit 0
+STUB
 # gsettings: a one-key store in $GS_STATE; GS_NO_SCHEMA=1 plays a box without GNOME
 cat >"$T/stub/gsettings" <<'EOF'
 #!/usr/bin/env bash
@@ -39,13 +47,15 @@ cat >"$T/stub/busctl" <<'EOF'
 #!/usr/bin/env bash
 case "$5" in IdleAction) echo 's "ignore"' ;; HandleLidSwitch*) echo 's "suspend"' ;; *) exit 1 ;; esac
 EOF
-chmod +x "$T/stub/gsettings" "$T/stub/busctl"
+chmod +x "$T/stub/systemctl" "$T/stub/gsettings" "$T/stub/busctl"
 echo "'suspend'" >"$T/gs"
 
 run_bsp() {
   SNIPPET=do_box_sleep_policy in_orc SLEEP_POLICY_ROOT="$R" SLEEP_POLICY_SYS="$SYS" GS_STATE="$T/gs" "$@" >"$T/o" 2>&1
 }
 calls() { grep -c "$1" "$T/calls.log" 2>/dev/null || true; }
+# writes: every systemctl call but the read-only show
+writes() { grep -v '^systemctl show ' "$T/calls.log" 2>/dev/null | grep -c systemctl || true; }
 
 # --- 1. refusals ---------------------------------------------------------------------------
 for bad in SLEEP_POLICY_CMD=x DRY_RUN=2; do
@@ -59,7 +69,7 @@ done
 run_bsp; rc=$?
 [[ $rc -eq 0 ]] && grep -q 'DRY_RUN would write' "$T/o" && grep -q '^IdleAction=ignore$' "$T/o" &&
   pass "dry run prints the planned drop-in" || fail "dry run: rc=$rc $(cat "$T/o")"
-[[ ! -e "$DROPIN" && "$(calls systemctl)" == 0 && "$(calls 'gsettings set')" == 0 && "$(cat "$T/gs")" == "'suspend'" ]] &&
+[[ ! -e "$DROPIN" && "$(writes)" == 0 && "$(calls 'gsettings set')" == 0 && "$(cat "$T/gs")" == "'suspend'" ]] &&
   pass "dry run writes nothing, reloads nothing, sets nothing" || fail "dry run changed: $(cat "$T/calls.log")"
 grep -q 'would run: gsettings set .* sleep-inactive-ac-type nothing' "$T/o" && pass "dry run names the gsettings change" || fail "dry gsettings: $(cat "$T/o")"
 
@@ -107,5 +117,17 @@ done
 : >"$T/calls.log"
 PATH="$T/stub:$PATH" STUB_LOG="$T/calls.log" systemctl reload x
 [[ "$(calls systemctl)" == 1 ]] && pass "control: a stub call is recorded" || fail "control: stub log empty"
+
+# --- 9. CanReload=no ----------------------------------------------------------------------
+rm -f "$DROPIN"; echo "'suspend'" >"$T/gs"; : >"$T/calls.log"
+run_bsp CAN_RELOAD=no; rc=$?
+[[ $rc -eq 0 ]] && grep -q 'cannot reload' "$T/o" && ! grep -q 'would run: .*systemctl reload' "$T/o" &&
+  pass "9. CanReload=no dry run: says it cannot reload, plans no reload" || fail "9. dry: rc=$rc $(cat "$T/o")"
+: >"$T/calls.log"
+run_bsp DRY_RUN=0 CAN_RELOAD=no; rc=$?
+[[ $rc -eq 0 && -e "$DROPIN" && "$(calls 'systemctl reload')" == 0 ]] && grep -q 'NOTE .*cannot reload' "$T/o" &&
+  pass "9. CanReload=no: drop-in written, no reload, a NOTE, rc 0" || fail "9. CanReload=no: rc=$rc $(cat "$T/o") $(cat "$T/calls.log")"
+grep -qE 'systemctl (restart|stop|kill)' "$T/calls.log" && fail "9. CanReload=no: logind restarted" || pass "9. CanReload=no: logind never restarted"
+[[ "$(cat "$T/gs")" == "'nothing'" ]] && pass "9. CanReload=no: the run goes on to gsettings" || fail "9. gsettings not reached: $(cat "$T/gs")"
 
 [[ $fails -eq 0 ]] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

@@ -84,6 +84,9 @@
 # @description       Unless line's PRE_PUSH_TIER=full, nor a sibling row's
 # @description       rc<NN>-<round>.sh (the brief's own round, another row;
 # @description       another round's red control still counts)
+# @description       ; a round row brief (a plan table with a `test or red
+# @description       control` column) is read only in its own row's cell
+# @description       of that column and its `## Files: ONLY` (SPL-7948)
 # @description   [5] the row's branch on origin (git ls-remote, read only) is
 # @description       still the reviewed sha; else (SPL-5670) the sha is the
 # @description       tip of another origin ref (a re-push under a new name),
@@ -1396,38 +1399,22 @@ _spl_review_go_postland_pass() {
   do_log "OK msg $1: post-land R7 PASS by $4 for $3 ${5:0:12} recorded; no second GO (it had its docs-only GO)"
 }
 
-# _spl_review_go_c4_missing <author brief> <review line>: rc 0 when every test
-# the author brief's instruction text requires is named in ran: or as `NOT RUN
-# <item>: <why>` in read: (check [12], rulebook C4 rounds-rulebook.md:126);
-# else the missing items, comma-separated, on stdout and rc 1. A sibling row's
-# rc<NN>-<round>.sh is skipped only when <round> is the brief's own round (the
-# `[br]NN-MM` id in its first 12 lines) and <NN> is another row (b52 panel N6);
-# any other suffix after rc<NN>- (p19, foo) is required (b53-01). A test name
-# followed by sentence punctuation (`run x.tst.sh.`, `,` `;` `:` `)`) is that
-# name, in the brief and in ran:; inside a longer token (`x.tst.sh.bak`,
-# `x.tst.sh./y`) it is none. A ( ) sentence is conditional only on a
-# standalone if / when / unless, not one inside `when-ready` or
-# `--only-if-changed` (SPL-6857). The
-# narrative and never sections it skips are the same as _spl_review_go_instr's.
-# A fenced block is dropped only with the section it stands in; elsewhere its
-# lines are read like prose (b55-02, as b54-02 made it for owner-go: a test
-# the brief names only in a fenced block under `## Do` is required).
-_spl_review_go_c4_missing() {
-  python3 - "$1" "$2" <<'EOF_PY'
+# _spl_review_go_c4_lines <author brief>: the lines check [12] reads, after a
+# first line with the brief's own `[br]NN-MM` id (from its first 12 lines;
+# empty when none); nothing when the brief is unreadable. A round row brief (a
+# plan table with a `test or red control` column) names the reviewer's tests
+# in that cell of its own row (every row when none matches) and in `## Files:
+# ONLY`: only those are printed, never its other rows' files or the author's
+# own gate (SPL-7948). Any other brief is printed whole.
+_spl_review_go_c4_lines() {
+  python3 - "$1" <<'EOF_PY'
 import re, sys
-path, line = sys.argv[1:3]
-if " ran: " not in line:
-    sys.exit(0)
-ran, _, read = line.split(" ran: ", 1)[1].split(" | log: ", 1)[0].partition(" | read: ")
-covered = " ; ".join([ran] + re.findall(r"(?i)\bNOT RUN\s+([^:;|]+):\s*\S", read))
 try:
-    lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+    lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()
 except OSError:
     sys.exit(0)
 own = next((m.groups() for l in lines[:12] for m in [re.search(r"\b([br]\d{2})-(\d{2})\b", l)] if m), None)
-# a round row brief (a plan table with a `test or red control` column) names
-# the reviewer's tests in that cell of its own row and in `## Files: ONLY`;
-# its other rows' files and the author's own gate are not read (SPL-7948)
+print(" ".join(own or ()))
 CELL = re.compile(r"(?<!\\)\|")
 TCOL = re.compile(r"(?i)\btest or red control\b")
 hdr = next((i for i, l in enumerate(lines) if l.lstrip().startswith("|") and TCOL.search(l)), None)
@@ -1449,6 +1436,38 @@ if hdr is not None:
         elif files:
             sel.append(l)
     lines = sel
+print("\n".join(lines))
+EOF_PY
+}
+
+# _spl_review_go_c4_missing <author brief> <review line>: rc 0 when every test
+# the author brief's instruction text requires is named in ran: or as `NOT RUN
+# <item>: <why>` in read: (check [12], rulebook C4 rounds-rulebook.md:126);
+# else the missing items, comma-separated, on stdout and rc 1. A sibling row's
+# rc<NN>-<round>.sh is skipped only when <round> is the brief's own round (the
+# `[br]NN-MM` id in its first 12 lines) and <NN> is another row (b52 panel N6);
+# any other suffix after rc<NN>- (p19, foo) is required (b53-01). A test name
+# followed by sentence punctuation (`run x.tst.sh.`, `,` `;` `:` `)`) is that
+# name, in the brief and in ran:; inside a longer token (`x.tst.sh.bak`,
+# `x.tst.sh./y`) it is none. A ( ) sentence is conditional only on a
+# standalone if / when / unless, not one inside `when-ready` or
+# `--only-if-changed` (SPL-6857). The
+# narrative and never sections it skips are the same as _spl_review_go_instr's.
+# A fenced block is dropped only with the section it stands in; elsewhere its
+# lines are read like prose (b55-02, as b54-02 made it for owner-go: a test
+# the brief names only in a fenced block under `## Do` is required).
+_spl_review_go_c4_missing() {
+  python3 - <(_spl_review_go_c4_lines "$1") "$2" <<'EOF_PY'
+import re, sys
+path, line = sys.argv[1:3]
+if " ran: " not in line:
+    sys.exit(0)
+ran, _, read = line.split(" ran: ", 1)[1].split(" | log: ", 1)[0].partition(" | read: ")
+covered = " ; ".join([ran] + re.findall(r"(?i)\bNOT RUN\s+([^:;|]+):\s*\S", read))
+lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+if not lines:
+    sys.exit(0)
+own = tuple(lines.pop(0).split()) or None
 NARR = re.compile(r"(?i)^(why|what happened|symptoms?|evidence|background|history|trace|observed|measured|at (?:queue|brief) time|lane-map clearance)\b")
 NEVER = re.compile(r"(?i)^(?:(?:never|don['’]t|do not|out of scope|files\s+(?:you\s+)?(?:must\s+)?not\s+(?:to\s+)?touch|must not touch|owned elsewhere)\b|not\s+your(?:s|\s+files)\s*(?:\(|$))")
 # a NOT / never / except / excluding / stay off word drops the name run right

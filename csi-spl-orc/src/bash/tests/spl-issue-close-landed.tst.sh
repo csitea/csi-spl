@@ -637,4 +637,74 @@ grep -q ' STOP issue-close-landed workspace acme rc=1 why: FATAL hub unreachable
   pass "25. through the cron: a red workspace run's STOP why is the real FATAL, not the wrapper's 'failed at line' line" ||
   fail "25. STOP why (rc $rc): $(cat "$T/o23")"
 
+# 26. SPL-7896: a landed revert of the commit that closed an issue sets it
+# back to wip with one comment naming both shas, once; a revert of a docs
+# commit, a revert naming no sha, and a revert of an issue that is diss,
+# archived or open again change nothing; a fix reverted in the same range
+# closes nothing. RED on the old code: SPL-50 stays done (no update, no row).
+R26="$T/repo26"; ST26="$T/state26"
+git init -q -b master "$R26"; mkdir -p "$ST26"
+c26() { n=$((n + 1)); echo "$n" >>"$R26/f"; git -C "$R26" add f && git -C "$R26" -c user.name=t -c user.email=t@example.com commit -q -m "$1" && git -C "$R26" rev-parse HEAD; }
+c26 "chore: base" >/dev/null
+X50=$(c26 "fix(orc, SPL-50): the fix that closed it")
+D51=$(c26 "docs(doc, SPL-51): docs never close")
+X54=$(c26 "fix(orc, SPL-54): closed, then dissed")
+X55=$(c26 "fix(orc, SPL-55): closed, then reopened by hand")
+X56=$(c26 "fix(orc, SPL-56): closed and archived")
+C26=$(git -C "$R26" rev-parse HEAD)
+printf '%s\n' "$C26" >"$ST26/cursor"
+printf 'SPL-50\t%s\tmoved\n' "$X50" >"$ST26/closed.tsv"
+R50=$(c26 "revert(orc, SPL-50): undo the fix
+
+This reverts commit $X50.")
+c26 "Revert \"docs(doc, SPL-51): docs never close\"
+
+This reverts commit $D51." >/dev/null
+c26 "revert(orc, SPL-52): names no sha" >/dev/null
+X53=$(c26 "fix(orc, SPL-53): landed and reverted in one range")
+c26 "revert(orc, SPL-53): undo it
+
+This reverts commit ${X53:0:12}." >/dev/null
+for x in "$X54" "$X55" "$X56"; do c26 "Revert \"$(git -C "$R26" log -1 --format=%s "$x")\"
+
+This reverts commit $x." >/dev/null; done
+{ printf '{"env":"dev","result":{"next_cursor":"","issues":['; issue SPL-53 todo issue; printf ,; issue SPL-55 wip issue; printf ']}}\n'; } >"$T/list26.json"
+REV_STUBS='spl_desk_issue_run() {
+  [[ "$1" == moved ]] && { echo "{\"result\":{\"moved\":[]}}"; return 0; }
+  echo "hub $1 $3 ${5:-}" >>"$STUB_LOG"
+  [[ "$1" == get ]] || return 0
+  case "$3" in
+    SPL-50) echo "{\"result\":{\"issue\":{\"key\":\"SPL-50\",\"status\":\"done\",\"archived\":false,\"kind\":\"issue\"}}}" ;;
+    SPL-54) echo "{\"result\":{\"issue\":{\"key\":\"SPL-54\",\"status\":\"diss\",\"archived\":false}}}" ;;
+    SPL-56) echo "{\"result\":{\"issue\":{\"key\":\"SPL-56\",\"status\":\"done\",\"archived\":true}}}" ;;
+    *) echo "FATAL not found"; return 1 ;;
+  esac
+}
+'
+run26() {
+  : >"$T/calls.log"
+  SNIPPET="${STUBS}${REV_STUBS}do_spl_issue_close_landed" in_orc APP_PATH="$R26" LIST="$T/list26.json" TENANT_ID=t1 DESK_AGENT=c-684 \
+    ISSUE_CLOSE_REF=master ISSUE_CLOSE_FETCH=0 ISSUE_CLOSE_STATE_DIR="$ST26" ISSUE_CLOSE_WUI_URL=https://wui.example.com "$@" >"$T/o" 2>&1
+}
+run26; rc=$?
+[ "$rc" = 0 ] && [ "$(row SPL-50)" = would-reopen ] && ! grep -q '^hub \(comment\|update\)' "$T/calls.log" &&
+  [ "$(wc -l <"$ST26/closed.tsv")" = 1 ] &&
+  pass "26. dry run: the revert of SPL-50's closing fix is a would-reopen; no comment, no update, no ledger row" ||
+  fail "26. dry reopen (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
+run26 DRY_RUN=0; rc=$?
+v="$(for k in 50 51 52 53 54 55 56; do printf '%s=%s ' "$k" "$(row SPL-$k)"; done)"
+want="50=reopened 51= 52= 53= 54=noop 55=noop 56=noop "
+body="$(tr '\n' ' ' <"$T/calls.log")"
+[ "$rc" = 0 ] && [ "$v" = "$want" ] && grep -qx 'hub update SPL-50 wip' "$T/calls.log" &&
+  grep -q "hub comment SPL-50 Reopened by do_spl_issue_close_landed: ${R50:0:12} landed on master and reverts ${X50:0:12}" <<<"$body" &&
+  [ "$(grep -c '^hub \(comment\|update\)' "$T/calls.log")" = 2 ] && grep -qx "SPL-50	$R50	reopen" "$ST26/closed.tsv" &&
+  ! grep -q 'SPL-5[1-6]' <(grep '^hub \(comment\|update\)' "$T/calls.log") &&
+  pass "26. the revert of a closing fix sets the done issue back to wip with one comment naming both shas (ledger: reopen); a docs revert, a revert naming no sha, a fix reverted in the same range, a diss, a reopened and an archived issue change nothing" ||
+  fail "26. reopen (rc $rc) got '$v' want '$want': $(cat "$T/o") // $(cat "$T/calls.log")"
+run26 DRY_RUN=0 ISSUE_CLOSE_SINCE="$C26"; rc=$?
+[ "$rc" = 0 ] && [ "$(row SPL-50)" = skip ] && ! grep -q '^hub \(get\|comment\|update\) SPL-50' "$T/calls.log" &&
+  [ "$(grep -c '^SPL-50' "$ST26/closed.tsv")" = 2 ] &&
+  pass "26. a re-run over the same revert changes nothing: the ledger pair stops it before any hub call" ||
+  fail "26. re-run (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
+
 [ "$fails" = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

@@ -277,6 +277,7 @@ Owner `937e89a4`: no search, the literal `unknown`.
 | T18 | api + orc | priority: discussion -> issues -> lanes | not a link rule; it walks this chain | built | **SPL-4813** (`2bb59d807`) |
 | T19 | api | `hub/box_lane.go`: a put keeps another workspace's v5 topic | a cross-workspace discussion survives the put | built | **lane (a) SPL-4797** (`f43810f8f`) |
 | T20 | doc | spec 153 / 135, `doc/md/lane-issue-and-docs.md`, `doc/md/SPEC-spool-fleet-roles.md` | the rule's one home and its pointers | S | none |
+| T21 | orc | `scripts/issue-close-landed.py` `reopen_rows`, `spl-issue-close-landed.func.sh` `spl_icl_reopen` | a landed revert (`This reverts commit <sha>`) of the commit that closed an issue sets a `done` issue back to `wip` with one comment naming both shas, once; diss, archived and reopened issues are left alone (found 2026-12-13: the revert `4f9ec37e8` of `1fb717e32` left SPL-7835 `done`) | S | built: **SPL-7896**, test `spl-issue-close-landed.tst.sh` 26 |
 
 Effort: S = under half a day, M = about a day; nothing is L. Not yet covered:
 9 S (T1, T2, T4, T5, T6, T9, T13, T15, T20) and 6 M (T3, T7, T8, T10, T14,

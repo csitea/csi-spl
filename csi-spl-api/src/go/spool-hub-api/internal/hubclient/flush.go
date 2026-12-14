@@ -581,6 +581,11 @@ func (c *Client) Run(ctx context.Context) error {
 			return nil
 		case <-time.After(sleep):
 		}
+		// The link was lost, maybe with the local address it used: redial on
+		// new connections, not on a pooled one that died with it (SPL-7909).
+		// After the sleep, so a call cancelled with the session has left its
+		// connection; one still in use is the h2 health check's.
+		c.http().CloseIdleConnections()
 	}
 }
 

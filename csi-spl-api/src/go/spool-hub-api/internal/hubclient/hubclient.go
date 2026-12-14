@@ -217,6 +217,21 @@ const (
 	defaultDialTimeout  = 10 * time.Second
 )
 
+// The HTTP/2 health check of the default HTTP client (SPL-7909). All REST
+// calls of a Client share one pooled h2 connection. When the box's address
+// changes under it, nothing answers on it and nothing closes it, so without a
+// check every call is put on it and times out until the kernel gives up on the
+// unacknowledged bytes (tcp_retries2): ~16 min of no hub, measured on three
+// hub-run processes 2026-12-14 02:09-02:25Z. A connection with no frame read
+// for h2PingAfter is pinged, and closed when the pong takes over h2PingTimeout;
+// the next call dials. The periods are the socket keepalive's, and their sum
+// stays under defaultRESTTimeout, so a dead connection is closed before one
+// call on it times out.
+const (
+	h2PingAfter   = defaultKeepAlive
+	h2PingTimeout = defaultKeepAliveTimeout
+)
+
 // New returns a Client for cfg with production defaults.
 func New(cfg *config.Config) *Client {
 	return &Client{Cfg: cfg, Log: zerolog.Nop(), Now: time.Now, PinRefresh: defaultPinRefresh, ReadyTimeout: defaultReadyTimeout}
@@ -272,7 +287,8 @@ func (c *Client) http() *http.Client {
 // Built once per Client (CLE-35076): a fresh transport per call opened a new
 // TCP + TLS connection for every REST call of a desk sidecar - the session
 // probe every 30 s, each pin sync and file put - and left the old one idle
-// until its 90 s timeout.
+// until its 90 s timeout. One connection for every call is also why it needs
+// the health check (h2PingAfter).
 func newDefaultHTTP() *http.Client {
 	d := &net.Dialer{Timeout: defaultDialTimeout}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
@@ -282,6 +298,7 @@ func newDefaultHTTP() *http.Client {
 		}
 		return d.DialContext(ctx, network, addr)
 	}
+	tr.HTTP2 = &http.HTTP2Config{SendPingTimeout: h2PingAfter, PingTimeout: h2PingTimeout}
 	return &http.Client{Transport: tr, Timeout: 0}
 }
 

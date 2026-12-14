@@ -17,6 +17,8 @@
 #   8c. (r5-07) an orc-only change selects the orc part (no iac, no api)
 #   11. (r5-07) the real orc part on a temp repo: green on trunk, REFUSES a
 #       lane break a test names, and never runs a test naming no touched file
+#   11b. (SPL-7959) the fast tier runs only the tests of the changed function
+#       of a shared lib, not a test that sources the lib for another function
 #   12. (SPL-5607) a `full` orc plan (a touched orc file no test names): the
 #       fast tier still runs the always-run list and says so, a planted red in
 #       an always-run test fails the part, an empty list runs nothing
@@ -233,6 +235,18 @@ grep -q ran-unrelated "$O/out" && fail "11. CONTROL: a test naming no touched fi
   || pass "11. CONTROL: a test naming no touched file did not run"
 echo 'do_foo_x() { echo BROKEN; }' >"$OR/csi-spl-orc/lib/bash/funcs/foo.func.sh"
 orc && fail "11. orc part REFUSES a lane break foo.tst.sh catches" "$(cat "$O/out")" || pass "11. orc part refuses a lane break foo.tst.sh catches"
+# 11b. SPL-7959: the fast tier scopes a shared lib to the changed function.
+#      bar.tst.sh sources foo.func.sh and calls only do_foo_y; a change in
+#      do_foo_x must not run it (red before: it named the lib's basename).
+git -C "$OR" checkout -q -- .
+printf '%s\n' 'do_foo_x() {' '  echo good' '}' 'do_foo_y() {' '  echo why' '}' >"$OR/csi-spl-orc/lib/bash/funcs/foo.func.sh"
+printf '%s\n' '# sources foo.func.sh, calls do_foo_y only' 'echo ran-bar-y' >"$OD/bar.tst.sh"
+git -C "$OR" add -A; git -C "$OR" commit -qm two-fns; git -C "$OR" branch -f trunk
+sed -i 's/echo good/echo good # touched/' "$OR/csi-spl-orc/lib/bash/funcs/foo.func.sh"
+orc && grep -q 'changed-only: run foo.tst.sh (calls do_foo_x, changed in' "$O/out" \
+  && pass "11b. fast tier: a changed lib function runs the test that calls it" || fail "11b. scoped run foo.tst.sh" "$(cat "$O/out")"
+grep -q ran-bar-y "$O/out" && fail "11b. a test of another function of the lib must not run" "$(cat "$O/out")" \
+  || pass "11b. a test of another function of the same lib did not run"
 
 # 12. SPL-5607 (SPL-5587 T2): a touched orc file that no test names makes the
 #     map answer `full`. Before, the fast tier then ran NO orc test, so a

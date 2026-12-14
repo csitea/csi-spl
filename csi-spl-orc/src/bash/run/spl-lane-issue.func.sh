@@ -102,9 +102,10 @@
 # @description     seats an agent): a placement the hub refused the lane as
 # @description     assignee (bad_assignee: the hub takes only an agent its
 # @description     roster announces, and a box announces only the agents seated
-# @description     on its desk) filed the issue with NO assignee, never the
-# @description     placing desk, and wrote lifetime/issue-assignee-pending
-# @description     (key, tenant, env). This assigns the lane to that key in that
+# @description     on its desk) left the issue with its holder (a new issue:
+# @description     the placing desk, its reporter; never unassigned, SPL-7967)
+# @description     and wrote lifetime/issue-assignee-pending (key, tenant, env,
+# @description     placeholder). This assigns the lane to that key in that
 # @description     tenant and removes the file; still not announced: kept, rc 0.
 # @description Landing moves the issue on (the landed-fix rule: a commit on
 # @description master that cites the key). Dry run unless DRY_RUN=0.
@@ -302,20 +303,25 @@ spl_lane_issue_hub() {
 # and a box announces only the agents seated on its desk of that tenant: a
 # lane is seated only when it has a desk role or posts through spool_reply
 # (do_spl_desk_up_all, spool-mcp.sh --seat). Not announced (bad_assignee):
-# the call again with NO assignee, never the placing desk (SPL-7172: 21 wip
-# issues read c-002@<box>), and lifetime/issue-assignee-pending.new (a file:
-# the call runs in a $( ) subshell, where a variable is lost), from which the
-# placement writes lifetime/issue-assignee-pending; do_spl_desk_up assigns the lane once it is
-# seated (LANE_ISSUE_OP=assign). The lane stays named in the description and
-# the placement comment.
+# the call again WITHOUT --assignee, so the issue is never unassigned (owner
+# msgs fa1c4990, 5eed8c23, SPL-7967: the hub refuses to clear an assignee and
+# gives a new issue its reporter): an update keeps the current holder, a
+# create is held by the placing desk until the lane is seated. That holder is
+# a placeholder, not a keeper (SPL-7172: 21 wip issues stayed c-002@<box>):
+# lifetime/issue-assignee-pending.new (a file: the call runs in a $( )
+# subshell, where a variable is lost) holds "<id>\t<placeholder>", from which
+# the placement writes lifetime/issue-assignee-pending; do_spl_desk_up assigns
+# the lane once it is seated (LANE_ISSUE_OP=assign) and takes the issue from
+# the placeholder. The lane stays named in the description and the placement
+# comment.
 spl_lane_issue_assign() {
   local out rc=0
   (( SLI_DRY )) && { spl_lane_issue_hub "$@" --assignee "$id"; return; }
   out="$(RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub "$@" --assignee "$id" 2>&1)" || rc=$?
   if (( rc != 0 )) && [[ "$out" == *bad_assignee* ]]; then
-    do_log "WARN the hub's roster does not announce $id (a lane not seated on the $TENANT_ID desk): no assignee for now, $id is assigned when do_spl_desk_up seats it (lifetime/issue-assignee-pending)" >&2
-    mkdir -p "$SLI_LIFE" && echo "$id" >"$SLI_LIFE/issue-assignee-pending.new"
-    rc=0; out="$(RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub "$@" --assignee '' 2>&1)" || rc=$?
+    do_log "WARN the hub's roster does not announce $id (a lane not seated on the $TENANT_ID desk): the issue keeps its holder (a new one: the placing desk) until do_spl_desk_up seats $id (lifetime/issue-assignee-pending)" >&2
+    rc=0; out="$(RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub "$@" 2>&1)" || rc=$?
+    mkdir -p "$SLI_LIFE" && printf '%s\t%s\n' "$id" "$(spl_lane_issue_assignee_of <<<"$out")" >"$SLI_LIFE/issue-assignee-pending.new"
   fi
   (( rc == 0 )) || { do_log "FATAL spool issue $1 for $id: $out" >&2; return 1; }
   printf '%s\n' "$out"
@@ -323,18 +329,18 @@ spl_lane_issue_assign() {
 
 # spl_lane_issue_assign_pending ROOT ID DRY (LANE_ISSUE_OP=assign, SPL-7172):
 # the lane's pending assignee, retried. lifetime/issue-assignee-pending holds
-# "<key>\t<tenant>\t<env>" (written by a placement the hub answered
-# bad_assignee). Nothing pending, or another tenant / env: one OK line, no hub
+# "<key>\t<tenant>\t<env>\t<placeholder>" (written by a placement the hub
+# answered bad_assignee; the placeholder held it meanwhile and never keeps it). Nothing pending, or another tenant / env: one OK line, no hub
 # call. Still not announced: one INFO line, the file kept, rc 0. Assigned:
 # the file removed. do_spl_desk_up runs it after it seats an agent.
 spl_lane_issue_assign_pending() {
-  local p="$SLI_LIFE/issue-assignee-pending" key ten env out rc=0 keep
+  local p="$SLI_LIFE/issue-assignee-pending" key ten env held out rc=0 keep
   [[ -s "$p" ]] || { do_log "OK $2 has no pending assignee"; return 0; }
-  IFS=$'\t' read -r key ten env <"$p"
+  IFS=$'\t' read -r key ten env held <"$p"
   [[ "$key" =~ ^${LI_KEY_RE}$ ]] || { do_log "FATAL $p holds no issue key: '$key'"; return 1; }
   [[ "$ten" == "$TENANT_ID" && "$env" == "$ENV" ]] || { do_log "OK $key of $2 is in $ten ($env), not $TENANT_ID ($ENV): nothing assigned here"; return 0; }
   SLI_DRY="$3"
-  if keep="$(spl_lane_issue_keeper "$1" "$key" "$2" "$SLI_LIFE/brief.md")"; then
+  if keep="$(spl_lane_issue_keeper "$1" "$key" "$2" "$SLI_LIFE/brief.md" "$held")"; then
     spl_lane_issue_hub comment --ref "$key" --body "Lane $2 is seated on $key; the assignee is left as it is: $keep." >/dev/null || return 1
     (( SLI_DRY )) || rm -f "$p"
     do_log "OK $key is not assigned to $2: $keep (SPL-7723)"; return 0
@@ -342,34 +348,42 @@ spl_lane_issue_assign_pending() {
   (( SLI_DRY )) &&{ spl_lane_issue_hub update --ref "$key" --assignee "$2"; return 0; }
   out="$(RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub update --ref "$key" --assignee "$2" 2>&1)" || rc=$?
   if (( rc != 0 )) && [[ "$out" == *bad_assignee* ]]; then
-    do_log "INFO the hub's roster does not announce $2 yet: $key stays unassigned, $p kept"; return 0
+    do_log "INFO the hub's roster does not announce $2 yet: $key stays with ${held:-its holder}, $p kept"; return 0
   fi
   (( rc == 0 )) || { do_log "FATAL spool issue update --ref $key --assignee $2: $out"; return 1; }
   rm -f "$p"; do_log "OK $key is assigned to $2"
 }
 
-# spl_lane_issue_keeper ROOT KEY ID BRIEF -> why the placed key KEY keeps its
-# assignee, rc 0; rc 1: lane ID may take it (SPL-7723: SPL-7711 went c-039 ->
-# c-055 at a desk up and -> c-060 at an R7 seat's placement, SPL-7712 c-047 ->
-# c-049). Kept: BRIEF says `Issue-Role: shared` (the lane works on another
-# lane's issue), or the hub names another agent as the assignee and that agent
-# is live (spl_lane_issue_holder_live). Taken: no assignee, the lane itself, a
-# member (HUM-*), a gone agent, or an unreadable issue. A dry run reads nothing.
-spl_lane_issue_keeper() {
-  local a
-  if grep -qiE '^[-*_ >]*Issue[- ]Role[*_ ]*:[*_` ]*shared([^A-Za-z]|$)' "$4" 2>/dev/null; then
-    printf '%s\n' 'the brief says Issue-Role: shared'; return 0
-  fi
-  (( SLI_DRY )) && return 1
-  a="$(RUN_STDOUT_IS_DATA=1 spl_desk_issue_run get --ref "$2" 2>/dev/null | python3 -c '
+# spl_lane_issue_assignee_of: the assignee of the issue in a spool issue
+# answer on stdin (its last JSON line); "" when there is none or it does not parse.
+spl_lane_issue_assignee_of() {
+  python3 -c '
 import json, sys
 j = [l for l in sys.stdin.read().splitlines() if l.startswith("{")]
 try:
     r = json.loads(j[-1]).get("result") or {}
     print((r.get("issue", r) or {}).get("assignee") or "")
 except Exception:
-    pass' 2>/dev/null)"
-  [[ -n "$a" && "${a%%@*}" != "$3" && "$a" != HUM-* ]] || return 1
+    pass' 2>/dev/null
+}
+
+# spl_lane_issue_keeper ROOT KEY ID BRIEF [PLACEHOLDER] -> why the placed key KEY keeps its
+# assignee, rc 0; rc 1: lane ID may take it (SPL-7723: SPL-7711 went c-039 ->
+# c-055 at a desk up and -> c-060 at an R7 seat's placement, SPL-7712 c-047 ->
+# c-049). Kept: BRIEF says `Issue-Role: shared` (the lane works on another
+# lane's issue), or the hub names another agent as the assignee and that agent
+# is live (spl_lane_issue_holder_live). Taken: no assignee, the lane itself, a
+# member (HUM-*), a gone agent, the PLACEHOLDER (optional 5th arg: who held it
+# for the lane while the hub did not announce it, SPL-7967), or an unreadable
+# issue. A dry run reads nothing.
+spl_lane_issue_keeper() {
+  local a
+  if grep -qiE '^[-*_ >]*Issue[- ]Role[*_ ]*:[*_` ]*shared([^A-Za-z]|$)' "$4" 2>/dev/null; then
+    printf '%s\n' 'the brief says Issue-Role: shared'; return 0
+  fi
+  (( SLI_DRY )) && return 1
+  a="$(RUN_STDOUT_IS_DATA=1 spl_desk_issue_run get --ref "$2" 2>/dev/null | spl_lane_issue_assignee_of)"
+  [[ -n "$a" && "${a%%@*}" != "$3" && "$a" != HUM-* && "$a" != "${5:-}" ]] || return 1
   spl_lane_issue_holder_live "$1" "$a" || return 1
   printf '%s\n' "$a holds it, a live agent"
 }
@@ -459,7 +473,7 @@ spl_lane_issue_place() {
   chmod 0664 "$life/issue" 2>/dev/null
   rm -f "$life/origin-issue" "$life/issue-assignee-pending"
   if [[ -s "$life/issue-assignee-pending.new" ]]; then
-    printf '%s\t%s\t%s\n' "$key" "$TENANT_ID" "$ENV" >"$life/issue-assignee-pending" && chmod 0664 "$life/issue-assignee-pending" 2>/dev/null
+    printf '%s\t%s\t%s\t%s\n' "$key" "$TENANT_ID" "$ENV" "$(cut -f2 "$life/issue-assignee-pending.new")" >"$life/issue-assignee-pending" && chmod 0664 "$life/issue-assignee-pending" 2>/dev/null
   fi
   rm -f "$life/issue-assignee-pending.new"
   [[ -z "$SLI_ORIGIN" ]] || { printf '%s\n' "$SLI_ORIGIN" >"$life/origin-issue" && chmod 0664 "$life/origin-issue" 2>/dev/null; }

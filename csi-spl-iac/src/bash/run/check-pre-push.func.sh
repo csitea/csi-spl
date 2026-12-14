@@ -413,8 +413,8 @@ _pp_cache_add() {  # <key>
 #     (the parts set and lint-migration read it)
 #   the gate's own code (_PP_SELF_DIR) and _PP_CACHE_V
 #   node + pnpm when the wui part is selected (as _pp_key)
-# Written only by a run with no FAIL and no WARN-pre-existing, never by an
-# override, a lint-only run, PRE_PUSH_LINT=0 / PRE_PUSH_LINT_ONLY (fewer parts
+# Written only by a run with no FAIL (a WARN-pre-existing pass:
+# _pp_tree_pass_warn_ok), never by an override, a lint-only run, PRE_PUSH_LINT=0 / PRE_PUSH_LINT_ONLY (fewer parts
 # than the hook would run), and only when the key still holds at the end.
 _pp_gate_id() {
   cat "$_PP_SELF_DIR/check-pre-push.func.sh" "$_PP_SELF_DIR/check-pre-push-lint.func.sh" \
@@ -448,6 +448,19 @@ _pp_tree_pass_has() {  # <key>
 # Would this run, if green, vouch for the whole tree? (see the record above)
 _pp_tree_pass_eligible() {  # <only>
   [[ -z "$1" && "${PRE_PUSH_LINT:-1}" != 0 && -z "${PRE_PUSH_LINT_ONLY:-}" ]]
+}
+# A pass with WARN parts is recorded too when each one is WARN-pre-existing
+# (SPL-7924): the push worker's gate passed that way, recorded nothing, and the
+# hook re-ran the whole gate inside `git push` until GitHub hung up (git 141).
+# Only while the base's tip IS the merge-base: the key names the merge-base, so
+# the red must be proven on that commit. Never for a WARN-trunk-slow: it is this
+# run's box load, no red trunk has.
+_pp_tree_pass_warn_ok() {  # <tree> <base>; reads _PP_PREEXIST and _PP_TRUNK_SLOW
+  local tip
+  [[ "${_PP_PREEXIST:-0}" -eq 0 ]] && return 0
+  [[ "${_PP_TRUNK_SLOW:-0}" -eq 0 ]] || return 1
+  tip="$(git -C "$1" rev-parse -q --verify "$2^{commit}" 2>/dev/null)" || return 1
+  [[ "$(git -C "$1" merge-base "$2" HEAD 2>/dev/null)" == "$tip" ]]
 }
 _pp_tree_pass_add() {  # <key>
   [[ -n "$1" ]] || return 0
@@ -1397,7 +1410,7 @@ _pp_run_exec() {  # <label> <fn> <tree> <base> <part> <cache key> <start>
   rm -f "$out" ${bout:+"$bout"}
   el=$((SECONDS - start))
   if [[ -n "$slow" ]]; then
-    _pp_record "$label (TRUNK SLOW: $slow)" "WARN" "$el"; _PP_PREEXIST=$((${_PP_PREEXIST:-0} + 1))
+    _pp_record "$label (TRUNK SLOW: $slow)" "WARN" "$el"; _PP_PREEXIST=$((${_PP_PREEXIST:-0} + 1)); _PP_TRUNK_SLOW=1
     [[ -n "$part" ]] && _pp_verdict "$part" WARN-trunk-slow "$el" "$note trunk=$bsha-slow $slow"
     do_log "WARN pre-push: $label ($note) -- only files killed on their cap, and $base $bsha took over 90% of that cap on them too ($slow): box load or a slow test, not your break -- NOT blocking your push"
     return 0
@@ -1713,7 +1726,7 @@ _pp_plan_parts() {  # <tree> <base> <only>
 
 # Runs every planned part (a SKIP verdict for the rest), the advisory typos and
 # release-note checks, then prints the summary. Sets the caller's _PP_NAMES,
-# _PP_STAT, _PP_SECS, _PP_FAILED and _PP_PREEXIST through _pp_run.
+# _PP_STAT, _PP_SECS, _PP_FAILED, _PP_PREEXIST and _PP_TRUNK_SLOW through _pp_run.
 _pp_run_parts() {  # <tree> <base> <only> <changed>
   local tree="$1" base="$2" only="$3" changed="$4" p i
   _pp_baseline_reap "$tree"
@@ -1867,17 +1880,17 @@ do_check_pre_push() {
   [[ "$_PP_TIER" == fast ]] && do_log "INFO pre-push: fast tier -- go test -race, hub-pg, hub-gcs, build-stripped and the slow iac tests (terraform validate, tpl-gen renders) run in CI workflow 10/20, not here"
 
   local -a _PP_NAMES=() _PP_STAT=() _PP_SECS=()
-  local _PP_FAILED=0 _PP_PREEXIST=0
+  local _PP_FAILED=0 _PP_PREEXIST=0 _PP_TRUNK_SLOW=0
   _pp_run_parts "$tree" "$base" "$only" "$changed"
 
   if [[ "$_PP_FAILED" -gt 0 ]]; then
     do_log "FATAL pre-push: $_PP_FAILED part(s) FAILED -- do not push until green"
     return 1
   fi
-  # Record the whole-tree pass: every part PASS (a pre-existing red is not;
-  # the advisory typos WARNs are), and the tree unchanged since
-  # the plan (a part such as cnf can rewrite it).
-  if [[ -n "$tkey" && "$_PP_PREEXIST" -eq 0 ]] \
+  # Record the whole-tree pass: every part PASS or a red trunk has too
+  # (_pp_tree_pass_warn_ok; the advisory typos WARNs do not count), and the
+  # tree unchanged since the plan (a part such as cnf can rewrite it).
+  if [[ -n "$tkey" ]] && _pp_tree_pass_warn_ok "$tree" "$base" \
      && [[ "$(_pp_tree_key "$tree" "$_PP_TIER" "$parts" "$base")" == "$tkey" ]]; then
     _pp_tree_pass_add "$tkey"
   fi

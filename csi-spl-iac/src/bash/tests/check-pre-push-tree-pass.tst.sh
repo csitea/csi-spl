@@ -15,7 +15,11 @@
 #        ... uncommitted (dirty tree) -> runs, and records nothing
 #     3. a failed run -> records nothing; the hook run runs (and fails)
 #     4. an override run (PRE_PUSH_ONLY=override) -> records nothing
-#        ... nor a lint-only run, PRE_PUSH_LINT=0, nor a WARN-pre-existing pass
+#        ... nor a lint-only run, nor PRE_PUSH_LINT=0
+#     4b. a pass with a WARN-pre-existing part -> recorded like a clean pass: the
+#        worker's gate, then the hook inside git push = ONE run (SPL-7924)
+#        CONTROLS, each records nothing: 4c a NEW red beside the pre-existing one
+#        (and the hook refuses), 4d a trunk tip HEAD does not hold, 4e WARN-trunk-slow
 #     5. the gate's own code changed -> runs
 #     6. a part that rewrites the tree during the run -> records nothing
 #     7. PRE_PUSH_NO_CACHE=1 -> runs
@@ -63,7 +67,13 @@ gate() {  # [env...] -> rc; this run's verdict lines in $LOG
         _pp_release_note() { [ "${RN_WARN:-0}" = 1 ] && _pp_record "release-note (WARN only)" WARN 0; return 0; }
         _pp_part_iac() { [ -n "${SEEN:-}" ] && bash -c '"'"'echo "${PRE_PUSH_SKIP_PASSED-unset} ${PRE_PUSH_PASS-unset}"'"'"' >"$SEEN"
           [ "${MUTATE:-0}" = 1 ] && echo m >>"$1/csi-spl-iac/flag"; grep -q good "$1/csi-spl-iac/flag"; }
-        _pp_part_api() { grep -q good "$1/csi-spl-api/flag" || { echo "FAIL: api flag is not good"; return 1; }; }
+        _pp_part_api() {
+          if [ "${SLOW:-0}" = 1 ]; then
+            [ "$1" = "$PRE_PUSH_TREE" ] || { echo "--- slow.tst.sh took 290s"; return 0; }
+            echo "TIMED OUT (>300s), killed: slow.tst.sh"; return 1
+          fi
+          [ ! -e "$1/csi-spl-api/newred" ] || echo "FAIL: a red of this lane"
+          grep -q good "$1/csi-spl-api/flag" || { echo "FAIL: api flag is not good"; return 1; }; }
         do_check_pre_push' "$FUNC" ) >/dev/null 2>&1
 }
 hook() { gate PRE_PUSH_SKIP_PASSED=1 "$@"; }
@@ -105,14 +115,41 @@ gate PRE_PUSH_ONLY=lint; eq "4. lint-only run records nothing" "$n0" "$(recs)"
 gate PRE_PUSH_LINT=0; eq "4. PRE_PUSH_LINT=0 run records nothing" "$n0" "$(recs)"
 gate PRE_PUSH_LINT_ONLY=lint-migration; eq "4. PRE_PUSH_LINT_ONLY run records nothing" "$n0" "$(recs)"
 : >"$HYG"; hook PRE_PUSH_NO_CACHE=1; eq "4. after the override etc., the hook still runs" 1 "$(runs)"
-# a WARN-pre-existing pass: api red on trunk AND on the lane, same failure
+# a pass WITH a WARN-pre-existing part (SPL-7924): api red on trunk AND on the
+# lane, same failure, trunk's tip in HEAD (the push worker rebased onto it). Both
+# runs carry the hook's env, as the worker's gate and the hook inside git push do.
 git -C "$R" checkout -q trunk; echo bad >"$R/csi-spl-api/flag"; git -C "$R" commit -qam "trunk red"
 git -C "$R" checkout -q lane; git -C "$R" merge -q --no-edit trunk
 echo t >"$R/csi-spl-api/touch.go"; git -C "$R" add -A; git -C "$R" commit -qm "touch api"
-n0="$(recs)"; gate; eq "4. a WARN-pre-existing pass -> rc 0" 0 "$?"
-grep -q ' PART api WARN-pre-existing ' "$LOG" && pass "4. ... (setup) api logged WARN-pre-existing" \
-  || fail "4. ... (setup) api logged WARN-pre-existing" "$(cat "$LOG")"
-eq "4. ... records nothing" "$n0" "$(recs)"
+n0="$(recs)"; : >"$HYG"; hook; eq "4b. the worker's gate: a WARN-pre-existing pass -> rc 0" 0 "$?"
+grep -q ' PART api WARN-pre-existing ' "$LOG" && pass "4b. ... (setup) api logged WARN-pre-existing" \
+  || fail "4b. ... (setup) api logged WARN-pre-existing" "$(cat "$LOG")"
+eq "4b. ... records the tree pass" "$((n0 + 1))" "$(recs)"
+hook; eq "4b. the hook on that tree -> passes" 0 "$?"
+eq "4b. ... and the gate's parts ran ONCE for the push, not twice" 1 "$(runs)"
+eq "4b. ... logged PART tree PASS-tree" yes "$(skipped)"
+# CONTROL: a NEW red beside the pre-existing one, on a trunk that is red too
+echo new >"$R/csi-spl-api/newred"; git -C "$R" add -A; git -C "$R" commit -qm "a new red"
+n0="$(recs)"; : >"$HYG"; hook; eq "4c. CONTROL: a NEW red beside a pre-existing one -> rc 1" 1 "$?"
+grep -q ' PART api FAIL .* new=1 ' "$LOG" && pass "4c. ... (setup) api logged FAIL new=1" \
+  || fail "4c. ... (setup) api logged FAIL new=1" "$(cat "$LOG")"
+eq "4c. ... records nothing" "$n0" "$(recs)"
+hook; eq "4c. ... the hook runs again and refuses" "1 2" "$? $(runs)"
+git -C "$R" rm -q csi-spl-api/newred; git -C "$R" commit -qm "new red fixed"
+# CONTROL: the red was proven on a trunk commit HEAD does not hold: the key
+# names the merge-base, so that commit's red is not recorded for it
+git -C "$R" checkout -q trunk; echo moved >"$R/moved.txt"; git -C "$R" add -A; git -C "$R" commit -qm "trunk moves, still red"
+git -C "$R" checkout -q lane
+n0="$(recs)"; hook; eq "4d. CONTROL: trunk moved past the merge-base -> rc 0" 0 "$?"
+grep -q ' PART api WARN-pre-existing ' "$LOG" && pass "4d. ... (setup) api logged WARN-pre-existing" \
+  || fail "4d. ... (setup) api logged WARN-pre-existing" "$(cat "$LOG")"
+eq "4d. ... records nothing" "$n0" "$(recs)"
+git -C "$R" merge -q --no-edit trunk
+# CONTROL: a WARN-trunk-slow pass (box load, not a red trunk has) stays unrecorded
+n0="$(recs)"; : >"$HYG"; hook SLOW=1; eq "4e. CONTROL: a WARN-trunk-slow pass -> rc 0" 0 "$?"
+grep -q ' PART api WARN-trunk-slow ' "$LOG" && pass "4e. ... (setup) api logged WARN-trunk-slow" \
+  || fail "4e. ... (setup) api logged WARN-trunk-slow" "$(cat "$LOG")"
+eq "4e. ... records nothing" "$n0" "$(recs)"
 git -C "$R" checkout -q trunk; echo good >"$R/csi-spl-api/flag"; git -C "$R" commit -qam "trunk green"
 git -C "$R" checkout -q lane; git -C "$R" merge -q --no-edit trunk
 

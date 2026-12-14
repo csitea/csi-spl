@@ -4,7 +4,9 @@
 # @description the dispatch lease loop on EVERY machine of the fleet each tick:
 # @description   1. every machine: push its journal asks the hub has not got
 # @description      (do_spl_asks_sync), so a sender whose hub was down is heard
-# @description   2. the machine holding the DISPATCH role: ALERT the owner once
+# @description   2. ONE machine (the dispatch holder's, or the first healthy box
+# @description      of the orch ranking while that box is benched or its
+# @description      holder silent, SPL-7377): ALERT the owner once
 # @description      when no orchestrator is live on any box (the hub's orch
 # @description      holder silent past ASKS_ORCH_STALE s, from the lease loop's
 # @description      <dir>/fleet.orch.age); the alert clears itself (below)
@@ -49,7 +51,7 @@
 # @param ASKS_RERAISE_MIN (optional) - minutes an open ask may sit unacked before the re-raise, default 15 (also lease.conf)
 # @param ASKS_OWNER_MIN (optional) - minutes after which an unacked ask goes to the fallback seats, default 60 (also lease.conf; the name is kept for the lease.conf already deployed)
 # @param ASKS_ALERT_MIN (optional) - minutes the fallback seats may leave an ask unacked before the owner alert, default ASKS_OWNER_MIN (also lease.conf)
-# @param ASKS_ORCH_STALE (optional) - seconds the hub's orch holder may be silent before the no-orchestrator alert, default 600 (also lease.conf)
+# @param ASKS_ORCH_STALE (optional) - seconds the hub's orch holder may be silent before the no-orchestrator alert, default 600 (also lease.conf); a dispatch holder silent as long no longer keeps that alert to its own box
 # @param ASKS_ORCH_PAGE_MIN (optional) - minutes the no-orchestrator alert may stay open before the owner (ASKS_OWNER) gets ONE direct message, default 30, 0 = never (SPL-2521)
 # @param ASKS_LOCK_MIN (optional) - minutes an acked ask's holder may stay quiet before the lock expires, default 60, 0 = never (also lease.conf)
 # @param ASKS_MAX_RAISES (optional) - the delivery limit: raises after which an open ask is dead-lettered, default 4, 0 = never (also lease.conf)
@@ -369,7 +371,37 @@ spl_asks_fallback_alert() {  # HOLDER ROWS FALLBACK_SEATS
   spl_asks_alert fallback "$(( n > 0 ))" "$text" "${holder%@*}"
 }
 
-# e2. Run on the machine holding the DISPATCH role: no live orchestrator on
+# SPL-7377: who says it. On 2026-12-06 the alert came 462 min late: only the
+# dispatch holder's box could raise it, and that box was benched. Now ONE box is
+# picked from what every box reads alike, the hub's dispatch row and the beat
+# verdicts of the bench: the dispatch holder's box while it is not benched and
+# its holder renews, else the first healthy box of the orch ranking
+# (LEASE_PRIORITY_ORCH, else LEASE_PRIORITY), else the holder's box as before.
+# Both reads come from the lease loop's files (<dir>/fleet.health, written by
+# spl_fleet_health_get, and <dir>/fleet.dispatch.age); no dial here. One older
+# than ASKS_SEAT_STALE s is no data: a box cut off from the hub judges nobody.
+# The .alert.orch marker is per box: a pick that changes while the alert is open
+# costs one more post, from the new box, and each box clears its own.
+
+# spl_asks_orch_poster DISPATCH_HOLDER NOW: the box that says it.
+spl_asks_orch_poster() {
+  local d="$1" now="$2" box="${1##*@}" fresh="${ASKS_SEAT_STALE:-300}" at="" v="" age="" seen="" st m first=""
+  local f="$SPOOL_ROOT/dispatch"
+  [[ -r "$f/fleet.health" ]] && read -r at v <"$f/fleet.health"
+  [[ "$at" =~ ^[0-9]+$ ]] && (( now - at >= 0 && now - at <= fresh )) || v=""
+  [[ -n "$v" && "$v" != '{}' ]] || { echo "$box"; return 0; }
+  st="$(jq -r --arg b "$box" '.[$b].state // "none"' <<<"$v" 2>/dev/null)"
+  [[ -r "$f/fleet.dispatch.age" ]] && read -r _ age seen _ <"$f/fleet.dispatch.age"
+  if [[ "$age" =~ ^[0-9]+$ && "$seen" =~ ^[0-9]+$ ]] && (( now - seen >= 0 && now - seen <= fresh )) &&
+    (( age + now - seen > ${ASKS_ORCH_STALE:-600} )); then st=silent; fi
+  [[ "$st" == degraded || "$st" == recovering || "$st" == silent ]] || { echo "$box"; return 0; }
+  for m in $(tr ',' ' ' <<<"${LEASE_PRIORITY_ORCH:-${LEASE_PRIORITY:-}}"); do
+    [[ "$(jq -r --arg b "$m" '.[$b].state // "none"' <<<"$v" 2>/dev/null)" == healthy ]] && { first="$m"; break; }
+  done
+  echo "${first:-$box}"
+}
+
+# e2. Run on every machine, said by one (above): no live orchestrator on
 # any box = the hub's orch holder silent past ASKS_ORCH_STALE s. The lease
 # loop writes <dir>/fleet.orch.age "<holder> <silent s> <epoch read>" every
 # tick; without it nothing is known and nothing is said. A read older than
@@ -383,9 +415,10 @@ spl_asks_fallback_alert() {  # HOLDER ROWS FALLBACK_SEATS
 # epoch stays in <asks dir>/.orch.hub-stall: until a renewal after it, the
 # silence counts from there, not from the last renewal before the stall.
 spl_asks_orch_alert() {
-  local dh="" h="" age="" seen="" active=0 text="" now max="${ASKS_ORCH_AGE_MAX:-86400}" m="" se="" hs="$SPOOL_ROOT/dispatch/fleet.hub-stall"
+  local dh="" h="" age="" seen="" active=0 text="" now max="${ASKS_ORCH_AGE_MAX:-86400}" m="" se="" hs="$SPOOL_ROOT/dispatch/fleet.hub-stall" by said=""
   [[ -r "$SPOOL_ROOT/dispatch/lease" ]] && read -r dh _ <"$SPOOL_ROOT/dispatch/lease"
-  [[ "$dh" == *@"$ASKS_BOX" ]] || return 0
+  # none@unreachable: this box's lease loop cannot read the hub
+  [[ "$dh" == *@* && "$dh" != *@unreachable ]] || return 0
   [[ -r "$SPOOL_ROOT/dispatch/fleet.orch.age" ]] && read -r h age seen _ <"$SPOOL_ROOT/dispatch/fleet.orch.age"
   [[ "$age" =~ ^[0-9]+$ && "$seen" =~ ^[0-9]+$ ]] || return 0
   now="$(date +%s)"
@@ -401,9 +434,16 @@ spl_asks_orch_alert() {
   if [[ "$se" =~ ^[0-9]+$ ]] && (( age > now - se )); then age=$(( now - se )); elif [[ -n "$m" ]]; then rm -f "$m"; fi
   if [[ "$h" != *@* ]] || (( age > ${ASKS_ORCH_STALE:-600} )); then
     active=1
-    text="**ALERT**$(spl_asks_alert_who): no live orchestrator on any box - ${h:-nobody} has held the orch lease silent $(( age / 60 )) min. Blocks: every ask to the orchestrator, spawns and lane placement. Do: $(spl_asks_orch_do "$h")"
+    # another box says it; a post of ours stays open until its cause clears
+    [[ "$(spl_asks_orch_poster "$dh" "$now")" == "$ASKS_BOX" ]] || return 0
+    by="${dh%@*}"
+    if [[ "${dh##*@}" != "$ASKS_BOX" ]]; then
+      by="$(spl_role_seat 1)"
+      said=" Said by $ASKS_BOX: the dispatch holder $dh is silent or on a benched box."
+    fi
+    text="**ALERT**$(spl_asks_alert_who): no live orchestrator on any box - ${h:-nobody} has held the orch lease silent $(( age / 60 )) min. Blocks: every ask to the orchestrator, spawns and lane placement. Do: $(spl_asks_orch_do "$h")$said"
   fi
-  spl_asks_alert orch "$active" "$text" "${dh%@*}"
+  spl_asks_alert orch "$active" "$text" "${by:-}"
 }
 
 # The alert's "Do:": the restore runs on the box whose seat holds the orch

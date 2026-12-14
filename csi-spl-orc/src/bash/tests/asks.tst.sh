@@ -73,6 +73,13 @@
 #      sends no --source-msg flag (CONTROL, older spool binaries keep syncing);
 #      spool_ask_journal_open takes arg 9 only (ignores ambient env, N1) and
 #      refuses a bad source msg id before writing the journal
+#  20. SPL-7377: the no-orchestrator alert does not depend on the dispatch
+#      holder's box being well (2026-12-06: 462 min late, that box was
+#      benched). Three boxes read the same hub row and beats: the holder's box
+#      degraded, or the holder itself silent -> ONE post, from the first
+#      healthy box of the orch ranking, none from the other two. CONTROLS:
+#      a healthy live holder posts it alone; no healthy box, no verdicts or
+#      old ones = the holder's box as before
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -201,7 +208,7 @@ chmod +x "$T/bin/alert"
 # the live DO seats stub: $SEATS, space-separated
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" ${SEATS:-}\n' >"$T/bin/seats"; chmod +x "$T/bin/seats"
 
-for m in pc sat sq; do
+for m in pc sat sq ox; do
   mkdir -p "$T/$m/spool/c-001/inbox" "$T/$m/spool/c-002/inbox" "$T/$m/spool/c-929/inbox" "$T/$m/spool/dispatch"
   printf 'LEASE_ORCH=c-001\nLEASE_FLEET=main\n' >"$T/$m/spool/dispatch/lease.conf"
 done
@@ -210,7 +217,7 @@ done
 # (section 10 sets it), since sections 4-6 count every hand-over as a raise;
 # an agent's own SPOOL_AGENT_ID would otherwise become the default acker
 menv() {
-  local m="$1" box=box-desk; [[ "$m" == sat || "$m" == sq ]] && box=sat
+  local m="$1" box=box-desk; [[ "$m" == sat || "$m" == sq ]] && box=sat; [[ "$m" == ox ]] && box=ox
   printf '%s\n' "SPOOL_ROOT=$T/$m/spool" "SPOOL_BOX_ENV=$T/$m/spool/box.env" "SPOOL_DESK_BOX=$box" \
     "ASKS_HUB_CMD=$T/bin/hub" "HUB_DIR=$T/hub" "SPOOL_BIN=$T/bin/spool" "SPOOL_ORCHESTRATOR_ID=c-001" \
     "SPOOL_TMUX_SOCKET=$T/tmux.sock" "SPOOL_FLEET_RELAY=0" "ASKS_SEND=$T/bin/send" "SEND_LOG=$T/$m/send.log" \
@@ -720,6 +727,64 @@ rm -f "$hs"
 echo "c-001@sat 5 $(date +%s)" >"$T/pc/spool/dispatch/fleet.orch.age"
 pctick >/dev/null
 rm -f "$T/pc/spool/dispatch/lease" "$T/pc/spool/dispatch/fleet.orch.age"
+
+# 20. SPL-7377: any healthy box raises the no-orchestrator alert --------------------
+# Three boxes: pc (box-desk), sat, ox. fleet3 writes on each what its lease loop
+# would: the dispatch mirror, both hub ages and the beat verdicts.
+H='{"state":"healthy"}' D='{"state":"degraded"}' R='{"state":"recovering"}'
+v3() { printf '{"box-desk":%s,"sat":%s,"ox":%s}' "$1" "$2" "$3"; }
+fleet3() {  # DISPATCH_HOLDER ITS_AGE ORCH_HOLDER ITS_AGE VERDICTS [VERDICTS_AGE]
+  local m now; now="$(date +%s)"
+  for m in pc sat ox; do
+    echo "$1 $now" >"$T/$m/spool/dispatch/lease"
+    echo "$1 $2 $now" >"$T/$m/spool/dispatch/fleet.dispatch.age"
+    echo "$3 $4 $now" >"$T/$m/spool/dispatch/fleet.orch.age"
+    echo "$(( now - ${6:-0} )) $5" >"$T/$m/spool/dispatch/fleet.health"
+  done
+}
+tick3() {  # one tick on each box
+  local m
+  for m in pc sat ox; do
+    on "$m" do_spl_asks_tick ASKS_FLEET=main ASKS_HOLDER=c-001@nobox ASKS_ORCH_STALE=600 ASKS_OWNER=HUM-10 \
+      LEASE_PRIORITY_ORCH=box-desk,sat,ox >>"$T/out3" 2>&1
+  done
+}
+new3() { local m; for m in pc sat ox; do : >"$T/$m/alert.log"; rm -f "$T/$m/spool/asks/.alert.orch"* "$T/$m/spool/asks/.orch.hub-stall" "$T/$m/spool/dispatch/fleet.hub-stall"; done; }
+posts3() { echo "$(alerts pc post) $(alerts sat post) $(alerts ox post)"; }
+is3() {  # WANT "pc sat ox" TEXT
+  [[ "$(posts3)" == "$1" ]] && pass "20. $2 (n=1 episode, 2 ticks on each of 3 boxes: posts pc/sat/ox = $1)" || fail "20. $2: want $1, got $(posts3); $(tail -5 "$T/out3")"
+}
+new3; fleet3 c-002@box-desk 20 c-001@box-desk 900 "$(v3 "$D" "$H" "$H")"; tick3; tick3
+is3 "0 1 0" "SPL-7377: dispatch on a degraded box, orch silent 900 s: ONE post, from the next healthy box"
+al="$(jq -r 'select(.op == "post") | .text' "$T/sat/alert.log")"
+[[ "$al" == "**ALERT** @HUM-10: no live orchestrator on any box - c-001@box-desk has held the orch lease silent 15 min."* && "$al" == *"Said by sat: the dispatch holder c-002@box-desk"* && "$al" != *$'\n'* ]] &&
+  pass "20. the post says which box stands in, and for whom, on one line" || fail "20. stand-in text: $al"
+fleet3 c-002@box-desk 20 c-001@ox 5 "$(v3 "$D" "$H" "$H")"; tick3; tick3
+[[ "$(posts3)" == "0 1 0" && "$(alerts sat clear)" -eq 1 && "$(alerts pc clear) $(alerts ox clear)" == "0 0" ]] &&
+  pass "20. an orchestrator is live again: the stand-in clears its own post once, though it holds no role" || fail "20. clear: $(cat "$T/sat/alert.log")"
+new3; fleet3 c-002@box-desk 20 c-001@sat 900 "$(v3 "$H" "$H" "$H")"; tick3; tick3
+is3 "1 0 0" "CONTROL: the dispatch holder is live on a healthy box: it alone posts"
+fleet3 c-002@sat 20 c-001@ox 5 "$(v3 "$H" "$H" "$H")"; tick3
+[[ "$(alerts pc clear)" -eq 1 ]] && pass "20. a holder that posted and lost dispatch since still clears its own post" || fail "20. moved clear: $(cat "$T/pc/alert.log")"
+new3; fleet3 c-002@box-desk 20 c-001@box-desk 900 "$(v3 "$R" "$D" "$H")"; tick3; tick3
+is3 "0 0 1" "a recovering holder's box and a degraded next box: the third box posts"
+new3; fleet3 c-002@ox 900 c-001@ox 900 "$(v3 "$H" "$H" "$H")"; tick3; tick3
+is3 "1 0 0" "dispatch silent too (900 s) on a box that still beats: the first healthy box posts, not the holder's"
+new3; fleet3 c-002@ox 900 c-001@ox 900 '{"sat":{"state":"healthy"}}'; tick3; tick3
+is3 "0 1 0" "the holder's box is off so long that the beats judge it no more: the healthy box posts"
+new3; fleet3 c-002@sat 20 c-001@box-desk 900 "$(v3 "$D" "$D" "$R")"; tick3; tick3
+is3 "0 1 0" "CONTROL: no box is healthy: the dispatch holder's box posts, as before"
+new3; fleet3 c-002@box-desk 20 c-001@box-desk 900 "$(v3 "$D" "$H" "$H")" 400; tick3; tick3
+is3 "1 0 0" "CONTROL: verdicts 400 s old judge nobody: the dispatch holder's box posts, as before"
+new3; fleet3 c-002@ox 900 c-001@ox 900 "$(v3 "$H" "$H" "$H")"; for m in pc sat ox; do rm -f "$T/$m/spool/dispatch/fleet.health"; done; tick3; tick3
+is3 "0 0 1" "CONTROL: no verdicts at all: the dispatch holder's box posts, as before"
+new3; fleet3 none@unreachable 20 c-001@ox 900 "$(v3 "$D" "$H" "$H")"; tick3; tick3
+is3 "0 0 0" "CONTROL: boxes that cannot reach the hub say nothing"
+new3; fleet3 c-002@box-desk 20 c-001@box-desk 900 "$(v3 "$D" "$H" "$H")"
+for m in pc sat ox; do echo "$(( $(date +%s) - 300 )) $(date +%s) l 0" >"$T/$m/spool/dispatch/fleet.hub-stall"; done; tick3; tick3
+is3 "0 0 0" "CONTROL (SPL-3462): a hub stall holds the stand-in's alert too"
+for m in pc sat ox; do rm -f "$T/$m/spool/dispatch/"{lease,fleet.dispatch.age,fleet.orch.age,fleet.health,fleet.hub-stall}; done
+new3
 
 # R4: the 90 asks the owner was paged for on 2026-10-11..12 (the journal's
 # escalated_at, measured on the home box 2026-10-12: 90 rows, all acked_by set, 62

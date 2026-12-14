@@ -634,6 +634,13 @@ resource, and its age would have come from each machine's own clock.
     direct message; and the cleared post keeps how long it was open
     (`Cleared <ts> after 19 h 30 min open, nothing to do. Was: ...`). Test:
     `csi-spl-orc/src/bash/tests/asks.tst.sh` R2/R3.
+    One box says it (SPL-7377; on 2026-12-06 it came 462 min late, because
+    only the dispatch holder's box could raise it and that box was benched):
+    the dispatch holder's box while the beats do not bench it and its holder
+    renews; else the first healthy box of `LEASE_PRIORITY_ORCH`; with no
+    healthy box, or no verdicts younger than `ASKS_SEAT_STALE` (300 s), the
+    holder's box as before. The box that posted clears its own post, also
+    after the dispatch role moved. Test: `asks.tst.sh` section 20.
   - Tests: `csi-spl-orc/src/bash/tests/fleet-lease-vendor-failover.tst.sh`
     (the 2026-10-19 login expiry on two boxes, the lease side) and
     `role-failover.tst.sh` (the switch: grok, grok unable -> agy, the

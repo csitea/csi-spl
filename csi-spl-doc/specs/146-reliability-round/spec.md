@@ -27,7 +27,7 @@ automated msgs should go to the alerts channel and not t othe ops channel".
 | the hub's fleet token surge alert (`postFleetSurge`, `csi-spl-api/src/go/spool-hub-api/internal/hub/fleet_tokens.go`, spec 140 section 4.4.2) | none, the hub's `FleetAlertsChannel` = `store.ChannelAlerts` | `alerts` (SPL-6461; it was `fleet-alerts`, which no workspace had, so every alert was dropped) |
 
 Both keys live in `csi-spl-cnf/csi-spl/all.env.yaml`. #alerts keeps a post 7
-days (`SPOOL_HUB_RETENTION_ALERTS`), other channels 30. Test:
+days (`SPOOL_HUB_RETENTION_ALERTS`), other channels 90. Test:
 `csi-spl-orc/src/bash/tests/ops-alarm-channel.tst.sh`.
 
 ## An alarm when the fleet has stopped with work waiting (SPL-4964)

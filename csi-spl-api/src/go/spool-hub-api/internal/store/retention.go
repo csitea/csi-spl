@@ -17,8 +17,9 @@ import (
 // still uses while its message lives: BoxTaskEnvelopes and FileReadableByBox
 // (a box reads what was delivered to it) and the WUI's delivery states. The
 // default equals the longest default message retention
-// (SPOOL_HUB_RETENTION_CHANNELS, 720h), so on defaults no reader loses a row;
-// SPOOL_HUB_COMMITTED_RETENTION sets it.
+// (SPOOL_HUB_RETENTION_CHANNELS, 720h), so on defaults no reader loses a row.
+// SPOOL_HUB_COMMITTED_RETENTION sets it: a deploy that raises the channel
+// retention raises this one with it (the cnf has both at 2160h, 90 days).
 var CommittedRetention = 720 * time.Hour
 
 // pruneCommitted is Sweep's last step: it deletes committed rows past the

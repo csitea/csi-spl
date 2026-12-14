@@ -16,7 +16,7 @@ both alarms now post to **#alerts**, read from cnf `env.ops_alarms.channel`
 (`csi-spl-cnf/csi-spl/all.env.yaml`, helper
 `csi-spl-orc/lib/bash/funcs/spl-ops-alarm-channel.func.sh`); an explicit
 `DESK_CHANNEL` still wins, an unset key is a FATAL and nothing is sent. #alerts
-keeps a post 7 days (`SPOOL_HUB_RETENTION_ALERTS`), not 30. The posting desk
+keeps a post 7 days (`SPOOL_HUB_RETENTION_ALERTS`), not 90. The posting desk
 must be a member of #alerts (channel -> Agents). The #spool-hub-ops text
 below is the history of this spec.
 

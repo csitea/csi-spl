@@ -333,6 +333,11 @@ func TestBaseOptions(t *testing.T) {
 		opts.Edge.TrustedProxyHops != 2 || opts.Version != version {
 		t.Fatalf("cnf not mapped: %+v", opts)
 	}
+	// spec 003 OQ-13: each retention reaches its own option.
+	if opts.RetentionChannels != hc.RetentionChannels || opts.RetentionAlerts != hc.RetentionAlerts ||
+		opts.RetentionChannels == opts.RetentionAlerts {
+		t.Fatalf("retention not mapped: channels %v alerts %v", opts.RetentionChannels, opts.RetentionAlerts)
+	}
 	// spec 160 3.7: the cnf defaults are the store's own, and a set value
 	// reaches the hub's caps.
 	if opts.FileStreamLimits != (store.FileStreamLimits{}).Norm() {

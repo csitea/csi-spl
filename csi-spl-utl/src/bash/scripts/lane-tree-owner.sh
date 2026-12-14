@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # lane-tree-owner.sh (SPL-7955): one tree, one owner, the layout of the
-# working box (dispatch holder c-002 msg a1d3624b, owner "copy sat"). Every
+# working box (dispatch holder c-002 msg a1d3624b, owner msg 177fbe1b). Every
 # lane worktree under LANE_OWNER_WT_ROOT and its gitdir
 # (<common .git>/worktrees/<id>) have the layout: owner the box user or the
 # agent user (owner msgs c205d4cb, 714b125e: both own files), group the box

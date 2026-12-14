@@ -60,7 +60,10 @@
 # @description      classes over their band. A 24 h sample is taken when one is
 # @description      due (SPAWN_SHARE_SAMPLE_MIN), queue or not. The rule's one
 # @description      home: csi-spl-doc/doc/md/fleet-rules-index.md
-# @description   4. TAKE - the row is acked by the orch holder (placing), then
+# @description   4. TAKE - the ask is read again first: claimed since the tick
+# @description      read the queue (a hand placement) -> not placed, the tick
+# @description      ends; closed or paused since -> skipped (SPL-7908). Else
+# @description      the row is acked by the orch holder (placing), then
 # @description      a. with a placement <vendor>:<slug> and its brief file: the
 # @description         existing launcher, `spawn-window.sh <vendor> auto
 # @description         <SPAWN_PLACE_WORKDIR> <brief> <slug>`; the new id -> done
@@ -1160,9 +1163,10 @@ spl_spawn_place_pin_full() {  # BOX [PICK_OUT]
 # 4. Take the head: placing, then launch it or hand it to the holder. A head
 # pinned to a full box never gets here (spl_spawn_place_pin_hold). The launch
 # box (SPAWN_BOX) is the row's _b when a hold set one (an agy target, a review
-# seat's pin fall-over, SPL-6617), else its pin, else none. Returns 10
-# when the launcher says HOLD: .place.last is then put back as it was, a hold
-# burns no gap slot (SPL-4265).
+# seat's pin fall-over, SPL-6617), else its pin, else none. An ask claimed or
+# closed since the tick's read is not placed (spl_spawn_place_unclaimed, its
+# return code). Returns 10 when the launcher says HOLD: .place.last is then put
+# back as it was, a hold burns no gap slot (SPL-4265).
 spl_spawn_place_take() {  # HOLDER HEAD
   local holder="$1" id place brief vendor closed="" ps=() last prev rc=0 box
   spl_spawn_place_drop_archived "$holder" "$2" && return 10
@@ -1175,6 +1179,7 @@ spl_spawn_place_take() {  # HOLDER HEAD
   [[ -z "$place" || -z "$brief" ]] || closed="$(spl_spawn_place_epic_closed "$brief")"
   [[ "$closed" != *$'\t'auto-closed ]] || closed="$(spl_spawn_place_reopen "$brief" "${place#*:}" "${closed%$'\t'auto-closed}")"
   [[ -n "$closed" || -z "$place" || -z "$brief" ]] || closed="$(spl_spawn_place_no_links "$2" "$brief")"
+  spl_spawn_place_unclaimed "$id" || return $?
   spl_spawn_q_op ack "$id" "$holder" >/dev/null || return 0
   if [[ -n "$place" && -n "$brief" && -z "$closed" ]] && ! vendor="$(spl_spawn_place_vendor "${place%%:*}" "$brief" "$id")"; then
     spl_spawn_place_hand "$holder" "$2" "$vendor"
@@ -1191,6 +1196,31 @@ spl_spawn_place_take() {  # HOLDER HEAD
   else
     spl_spawn_place_hand "$holder" "$2" "$(if [[ -n "$closed" ]]; then echo "$closed"; elif [[ -z "$place" ]]; then echo "no placement was recorded"; else echo "no brief file for ${place#*:} under ${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}"; fi)"
   fi
+}
+
+# 4. Is ask ID still queued on the hub, read right before the placer's ack
+# (SPL-7908)? Every pick path (head, ci, blocker, review seat, band, the next
+# row after a HOLD) launches through spl_spawn_place_take, so through this
+# read. The hub's ack refuses another placer's claim (ask_held), but a hand
+# placement by the holder claims as the placer's own id, and a tick reads the
+# queue once, at its start: on 2026-12-13 ask 69e0998c was claimed and placed
+# by hand during a tick, and the placer then placed it again. What
+# is left of that window is the time between this read and the ack after it.
+# 0 = queued, go on; 1 = claimed (placing), or the hub did not answer: the
+# tick ends, one at a time; 10 = no longer in the queue (placed, declined,
+# paused): skipped, the next row goes.
+spl_spawn_place_unclaimed() {  # ASK_ID
+  local out state by
+  out="$(spl_asks_hub list --fleet "$LANE_FLEET" --role orch 2>/dev/null)" &&
+    out="$(jq -er --arg i "$1" '.asks | arrays | (map(select(.ask_id == $i)) | .[0] // {}) | "\(.state // "closed") \(.acked_by // "?")"' <<<"$out" 2>/dev/null)" ||
+    { do_log "WARN the hub did not answer the read of ask ${1:0:8} before its launch: nothing placed this tick"; return 1; }
+  read -r state by <<<"$out"
+  case "$state" in
+    queued) return 0 ;;
+    acked) do_log "INFO ask ${1:0:8} is claimed by $by since this tick read the queue: not placed a second time (SPL-7908)"; return 1 ;;
+  esac
+  do_log "INFO ask ${1:0:8} left the queue since this tick read it: not placed ($state, SPL-7908)"
+  return 10
 }
 
 # The topic a row works for, for the archive read: its discussion (a full or

@@ -24,6 +24,15 @@
 #      holder; SPAWN_PLACE_HOME=0 places nothing (the old behaviour)
 #   5. box-b's home tick runs no holder-only step: no holds map sent, no
 #      supply note (CONTROL: the holder's tick sends its holds map)
+#   6. SPL-7908: a hand placement claims the ask AS THE SAME id as the placer
+#      (c-001@box-a), after the tick read the queue: the hub takes the
+#      placer's ack too, and both started a seat (ask 69e0998c, 2026-12-13:
+#      a-729 by hand, a-730 by the placer). The placer reads the ask again
+#      right before its ack: claimed (acked) -> not placed by the head path,
+#      the band pick or the review-seat pick, and the tick ends; placed (done)
+#      meanwhile -> skipped, the next row goes in the same tick; a hub that
+#      does not answer that read -> nothing placed (CONTROLS: the same rows
+#      unclaimed are placed by the same pick paths)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -79,6 +88,7 @@ def save(): json.dump(rows, open(path, "w"))
 def answer(sel, created=False):
     positions(); print(json.dumps({"fleet": kv["fleet"], "created": created, "asks": [out(r) for r in sel]})); sys.exit(0)
 if op == "list":
+    if os.path.exists(os.path.join(os.environ["HUB_DIR"], "down")): print("hub down", file=sys.stderr); sys.exit(1)
     sel = [r for r in rows if (kv.get("all") or r["state"] in OPEN) and kv.get("role", "") in ("", r["role"])]
     sel.sort(key=lambda r: (r["state"] not in OPEN, r["c"]))
     answer(sel)
@@ -136,7 +146,9 @@ echo "${LAUNCH_ID:-c-281} %42"
 STUB
 chmod +x "$T/bin/launch"
 printf '#!/usr/bin/env bash\necho "{\\"lanes\\":[]}"\n' >"$T/bin/live"; chmod +x "$T/bin/live"
-printf '#!/usr/bin/env bash\necho 12\n' >"$T/bin/windows"; chmod +x "$T/bin/windows"
+# MID_TICK: a command line run once the tick has read the queue (case 6)
+# shellcheck disable=SC2016 # expanded by the stub, not here
+printf '#!/usr/bin/env bash\n[ -z "${MID_TICK:-}" ] || eval "$MID_TICK" >/dev/null\necho 12\n' >"$T/bin/windows"; chmod +x "$T/bin/windows"
 printf '#!/usr/bin/env bash\necho "pick=box-a reason=below its low mark"\n' >"$T/bin/pick"; chmod +x "$T/bin/pick"
 printf '#!/usr/bin/env bash\nprintf "issue-status\\t%%s\\twip\\n" "$1"\n' >"$T/bin/istatus"; chmod +x "$T/bin/istatus"
 for b in box-a box-b; do
@@ -165,6 +177,7 @@ on() {  # BOX ACTION [env...]
     for f in spl-lane-map spl-asks-open spl-ask-ack spl-asks-tick spl-spawn-queue spl-spawn-share spl-spawn-enqueue spl-spawn-placed spl-spawn-place; do
       source "'"$PROJ_ROOT"'/src/bash/run/$f.func.sh"
     done
+    [[ -z "${SHARE_JSON:-}" ]] || spl_spawn_share() { printf "%s" "$SHARE_JSON"; }
     '"$a"
 }
 hubrow() { jq -c --arg i "$1" '.[] | select(.ask_id == $i)' "$T/hub/main.json" 2>/dev/null; }
@@ -255,6 +268,64 @@ grep -q "^box-a {.*\"$D1\":\"its brief deadlock-row.md is not under" "$T/holds.l
   pass "5 control: the holder's tick sends its holds map (the deadlock row held on box-a)" || fail "5 control: $(cat "$T/holds.log" 2>&1)"
 ! grep -q "^box-b " "$T/holds.log" && ! grep -q "note spawn-share" "$T/send.log" &&
   pass "5 box-b's home ticks send no holds map and no supply note" || fail "5 home steps: $(cat "$T/send.log") | $(cat "$T/holds.log" 2>&1)"
+
+# 6. SPL-7908: claimed by hand, as the placer's own id, after the tick's read -----
+# Each case starts with an empty queue. hand ID OP: the hand placement's hub op.
+hand() { printf '%s ask %s --fleet main --id %s --by c-001@box-a --reason "placed: a-729@box-b"' "$T/bin/hub" "$2" "$1"; }
+fresh() { echo '[]' >"$T/hub/main.json"; : >"$T/launch.log"; rm -f "$T/hub/down"; }
+for s in claim-one claim-two claim-seat-reviewer; do brief box-a "$s"; done
+C1=73100007-0000-4000-8000-000000000007 C2=73100008-0000-4000-8000-000000000008
+# the live share with refactor over its band and bug under: the band pick takes
+# the bug row (claim-two), behind the refactor head (claim-one)
+HEAD_SHARE='{"known":10,"unknown":0,"lanes":[],"bypasses":[],"h24":{"by":{}},"by":{"refactor":{"n":9,"pct":90,"lo":20,"hi":30},"bug":{"n":0,"pct":0,"lo":20,"hi":30},"feature":{"n":1,"pct":10,"lo":0,"hi":100}}}'
+band() { tick box-a LAUNCH_ID=a-730 SHARE_JSON="$HEAD_SHARE" "$@"; }
+
+# the head path: one row, priority path off, the share unread -> the queue's order
+for how in claimed unclaimed; do
+  fresh; queue box-a "$C1" claim-one 3600
+  mid=""; [[ "$how" == claimed ]] && mid="$(hand "$C1" ack)"
+  out="$(tick box-a LAUNCH_ID=a-730 SPAWN_SHARE_LANES_CMD=false MID_TICK="$mid" 2>&1)"
+  if [[ "$how" == claimed ]]; then
+    [[ "$(launches claim-one)" == 0 && "$(field "$C1" state)" == acked ]] && grep -q "INFO ask ${C1:0:8} is claimed by c-001@box-a since this tick read the queue: not placed" <<<"$out" &&
+      pass "6 head path: a row claimed by hand under the placer's own id is not placed, its claim stays" || fail "6 head claimed: $out | $(hubrow "$C1")"
+  else
+    [[ "$(launches claim-one)" == 1 && "$(field "$C1" reason)" == "placed: a-730@box-a" ]] &&
+      pass "6 CONTROL head path: the same row unclaimed is placed" || fail "6 head control: $out | $(hubrow "$C1")"
+  fi
+done
+
+# the band pick: claim-two (bug) stands behind claim-one (refactor) in the line
+two() {
+  fresh; queue box-a "$C2" claim-two 3600
+  HUB_DIR="$T/hub" "$T/bin/hub" ask put --fleet main --id "$C1" --kind task --role orch --from c-002@box-a --topic dispatch-7c0de153 --summary "SPAWN REQUEST claim-one" >/dev/null
+  on box-a do_spl_spawn_enqueue ASK_ID="$C1" SPAWN_CLASS=refactor SPAWN_PLACE=claude:claim-one >/dev/null 2>&1
+}
+two; out="$(band 2>&1)"
+[[ "$(launches claim-two)" == 1 && "$(launches claim-one)" == 0 ]] && grep -q "INFO band pick: ask ${C2:0:8} (bug at 0%, queue position 2)" <<<"$out" &&
+  pass "6 CONTROL band pick: the unclaimed bug row is placed ahead of the refactor head" || fail "6 band control: $out | $(cat "$T/launch.log")"
+two; out="$(band MID_TICK="$(hand "$C2" ack)" 2>&1)"
+[[ "$(launches claim-two)" == 0 && "$(launches claim-one)" == 0 && "$(field "$C2" state)" == acked ]] && grep -q "INFO band pick: ask ${C2:0:8} (bug at 0%, queue position 2)" <<<"$out" &&
+  pass "6 band pick: the picked row claimed by hand is not placed, and one at a time: nothing else this tick" || fail "6 band claimed: $out | $(cat "$T/launch.log")"
+two; out="$(band MID_TICK="$(hand "$C2" ack); $(hand "$C2" "done")" 2>&1)"
+[[ "$(launches claim-two)" == 0 && "$(launches claim-one)" == 1 && "$(field "$C2" reason)" == "placed: a-729@box-b" ]] &&
+  grep -q "INFO ask ${C2:0:8} left the queue since this tick read it: not placed" <<<"$out" &&
+  pass "6 band pick: the picked row placed by hand meanwhile is skipped, the next unclaimed row goes this tick" || fail "6 band done: $out | $(cat "$T/launch.log")"
+
+# the review-seat pick (a logged seat)
+for how in claimed unclaimed; do
+  fresh; queue box-a "$C1" claim-seat-reviewer 3600
+  mid=""; [[ "$how" == claimed ]] && mid="$(hand "$C1" ack)"
+  out="$(tick box-a LAUNCH_ID=a-730 MID_TICK="$mid" 2>&1)"
+  n=1; [[ "$how" == claimed ]] && n=0
+  [[ "$(launches claim-seat-reviewer)" == "$n" ]] && grep -q "INFO review-seat pick: ask ${C1:0:8}" <<<"$out" &&
+    pass "6 review-seat pick, the row $how: launched $n times" || fail "6 seat $how: $out | $(cat "$T/launch.log")"
+done
+
+# the hub does not answer the read before the ack
+fresh; queue box-a "$C1" claim-one 3600
+out="$(tick box-a LAUNCH_ID=a-730 MID_TICK="touch $T/hub/down" 2>&1)"; rm -f "$T/hub/down"
+[[ "$(launches claim-one)" == 0 && "$(field "$C1" state)" == queued ]] && grep -q "WARN the hub did not answer the read of ask ${C1:0:8} before its launch: nothing placed" <<<"$out" &&
+  pass "6 the hub does not answer the read before the ack: nothing placed, the row stays queued" || fail "6 hub down: $out | $(hubrow "$C1")"
 
 echo "spl-spawn-place-cross-box: $fails failure(s)"
 (( fails == 0 ))

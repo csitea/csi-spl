@@ -67,7 +67,8 @@ the reference does it:
 | `scripts/spawn-{claude,grok}-{chain,task}.sh` | briefs in sequence in one window (commit, never push), or one brief that commits and pushes |
 | `scripts/kill-your-self-report.sh` | read-only close-out discovery for `/exit-clean` |
 | `scripts/tmux-sort-windows.sh` | keeps the window bar in natural order, agents first, never moving the window you look at; the tmux snippet's hooks run it |
-| `scripts/tmux-close-window.sh` | closes an agent's window by id, now or after it exits (`--defer`); never guesses the active window |
+| `scripts/tmux-close-window.sh` | closes an agent's window by id, now or after it exits (`--defer`), and ends the seat's own process tree; never guesses the active window |
+| `lib/seat-tree.inc.sh` | ends what a closed seat left running: the pids noted under its panes before the window went, never a name pattern (SPL-7931) |
 | `assets/commands/*.md`, `assets/skills/*/SKILL.md` | the slash commands and skills; `spool-install/install.sh` renders them into `~/.claude` (and `~/.qwen/skills`) |
 | `scripts/agent-top.sh`, `lib/agent-state.inc.sh` | the fleet view (`agent-top.sh`), the tmux status line (`--status-line`: `agents N  >busy ?waiting !ended .idle`) and the window badges (`--badge-loop`); reads the spool |
 | `assets/tmux-agent-status.conf` | the status line, the badge loop and the window-access keys for a fleet; the installer fills in this checkout's path and prints its `source-file` line |

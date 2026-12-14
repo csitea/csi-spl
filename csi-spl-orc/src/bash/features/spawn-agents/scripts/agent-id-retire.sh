@@ -4,6 +4,13 @@
 # (specs/061 §3.6). Run by the deferred window close of /exit-clean
 # (tmux-close-window.sh --retire) and by ./run -a do_spl_agent_id_retire.
 #
+#   process     -> the CLI the identity record proves is still <ID> (pid, start
+#                  time, id in its environment) and its descendants: ended,
+#                  SIGTERM then SIGKILL (lib/seat-tree.inc.sh, SPL-7931). Its
+#                  window is gone by then; left alive, c-018 ran on and the
+#                  identity pass wrote the retired id back as alive. Kept, with
+#                  a WARN, when tmux could not be asked, its pane is still
+#                  open under another name, or it is the caller's own CLI
 #   spool dir $SPOOL_ROOT/<ID> (or <ID>@<box> + its link)
 #       -> $SPOOL_ROOT/.retired/<ID>.<spawned-utc>/, moved whole. Unread
 #          inbox mail stays there; the next holder never sees it.
@@ -149,6 +156,10 @@ step() {
 # A window that still carries the id: the agent may be alive. Loose token scan,
 # as the allocator's rule 4 (a tag before, a badge or title after).
 spool_tmux_argv
+# The panes, or the reason they are unknown: a tmux that did not answer is not
+# "no window" for the step that ends a process (a socket that does not exist is).
+PANES="$("${SPOOL_TM[@]}" list-panes -a -F '#{pane_id}' 2>&1)" ||
+  { grep -qE '^(error connecting to .*\(No such file or directory\)|no server running on .*)$' <<<"$PANES" && PANES=""; } || PANES="unread: ${PANES%%$'\n'*}"
 if "${SPOOL_TM[@]}" list-windows -a -F '#{window_name}' 2>/dev/null \
     | grep -E "(^|[^A-Za-z0-9])${ID}([^0-9]|\$)" >/dev/null; then
   echo "agent-id-retire: a tmux window still carries ${ID}; close it first (tmux-close-window.sh --agent ${ID} --retire)" >&2
@@ -201,6 +212,34 @@ pend_open() {  # written once, before the first change
   chmod 2775 "$R/.retired" 2>/dev/null || true
   printf '%s\n%s\n' "$SPAWNED" "$alias_row" >"$PEND"
 }
+
+# ---- 0. the CLI that outlived its window (SPL-7931) --------------------------
+# Before anything moves: the record is the proof of which process it is.
+# shellcheck source=../lib/agent-identity.inc.sh
+. "$_here/../lib/agent-identity.inc.sh"
+# shellcheck source=../lib/seat-tree.inc.sh
+. "$_here/../lib/seat-tree.inc.sh"
+end_process() {
+  local pid pane p
+  [ "$(readlink -f "${AI_PROC_ROOT:-/proc}")" = /proc ] || return 0   # a test's fake /proc
+  pid="$(ai_alive_fast "$ID" 2>/dev/null)" || return 0
+  ai_load "$ID"; pane="${AI_REC[pane_id]:-}"
+  if [[ "$PANES" == unread:* ]]; then
+    echo "agent-id-retire: WARN pid ${pid} still runs as ${ID} and is left: tmux was not read (${PANES#unread: })" >&2; return 0
+  fi
+  if grep -qxF -e "${pane:-none}" <<<"$PANES"; then
+    echo "agent-id-retire: WARN pid ${pid} still runs as ${ID} in the open pane ${pane} and is left" >&2; return 0
+  fi
+  for ((p = $$; p > 1; )); do
+    [ "$p" != "$pid" ] || { echo "agent-id-retire: WARN pid ${pid} (${ID}) runs this retire and is left" >&2; return 0; }
+    p="$(ps -o ppid= -p "$p" | tr -d ' ' || true)"; p="${p:-0}"
+  done
+  step process "pid ${pid} (${AI_REC[kind]:-?}) outlived the window of ${ID}: it and its descendants end"
+  [ "$APPLY" = 1 ] || return 0
+  seat_tree_add "$pid"
+  SEAT_END_GRACE_S=0 seat_tree_end "$ID" || true
+}
+end_process
 
 # ---- 1. the spool dir -------------------------------------------------------
 if [ -n "$DIR" ] && [ -d "$DIR" ]; then

@@ -32,6 +32,10 @@
 #   9. the model (spec 184 row I1): grok's short -m and a vibe's process env
 #      VIBE_ACTIVE_MODEL are recorded as its model; --model still wins; a vibe
 #      with no env and a claude's -m record none
+#  10. a RETIRED id is never written back (SPL-7931, c-018 2026-12-14: its CLI
+#      outlived the closed window, the pass 1 min after the retire recorded it
+#      alive): no record from its old process, none restored by the boot plan;
+#      the id handed out again is recorded, its old process still is not
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -246,5 +250,40 @@ has "9. a vibe pid with VIBE_ACTIVE_MODEL records its model" '"model": "devstral
 has "9. control: a vibe with no env records none" '"model": null' "$(printf '%s\n' "$f" | grep '"m-953"')"
 has "9. control: a claude's -m is not read" '"model": null' "$(printf '%s\n' "$f" | grep '"c-954"')"
 rm -rf "$P/950" "$P/951" "$P/952" "$P/953" "$P/954"
+
+# --- 10 -------------------------------------------------------------------------
+# btime 1000000000 (2001-09-09T01:46:40Z); start ticks are 1/100 s after it.
+printf 'btime 1000000000\n' > "$P/stat"
+RR="$SPOOL_ROOT/registry.retired.tsv" RG="$SPOOL_ROOT/registry.tsv"
+proc 960 1 96000 /usr/bin/claude "$W/c-960" c-960 --session-id s-960   # started 02:02:40Z
+proc 961 1 96000 /usr/bin/claude "$W/c-961" c-961 --session-id s-961
+printf 'c-961\tclaude\t%%1\t/x\t20010909T015000Z\n' > "$RG"
+ai_record --apply >/dev/null
+eq "10. control: before the retire c-960 is recorded alive" True "$(rec c-960 alive)"
+cp "$MAP/c-960.json" "$T_TMP/c-960.json"
+printf 'c-960\tclaude\t%%1\t/x\t20010909T015000Z\t20010909T030000Z\n' > "$RR"
+rm -f "$MAP/c-960.json"
+out="$(ai_record --apply)"
+has "10. the old process of a retired id is named as retired" "SKIP pid 960 (claude): c-960 was retired 2001-09-09T03:00:00Z" "$out"
+check "10. ... and record does not write the id back" test ! -e "$MAP/c-960.json"
+ai_reconcile --apply >/dev/null 2>&1
+check "10. ... nor does reconcile, the cron pass" test ! -e "$MAP/c-960.json"
+eq "10. control: a live id with a registry row is untouched" True "$(rec c-961 alive)"
+# a record an older pass wrote back, its process killed by the reboot
+cp "$T_TMP/c-960.json" "$MAP/c-960.json"; mv "$P/960" "$T_TMP/p960"
+plan="$(ai_panes | ai_py restore-plan --since 2000-01-01T00:00:00Z)"
+has "10. the boot restore skips a retired id" "SKIP	c-960	c-960 was retired" "$plan"
+hasnt "10. ... and never starts it" "RESTORE	c-960" "$plan"
+mv "$RR" "$RR.off"
+hasnt "10. control: without the retired row it is a candidate" "c-960 was retired" "$(ai_panes | ai_py restore-plan --since 2000-01-01T00:00:00Z)"
+mv "$RR.off" "$RR"; rm -f "$MAP/c-960.json"; mv "$T_TMP/p960" "$P/960"
+# the number handed out again: a registry row, a process younger than the retire
+printf 'c-960\tclaude\t%%2\t/x\t20010909T040000Z\n' >> "$RG"
+ai_record --apply >/dev/null
+check "10. reused, only the old process runs: still not recorded" test ! -e "$MAP/c-960.json"
+proc 970 1 900000 /usr/bin/claude "$W/c-960" c-960 --session-id s-970   # 04:16:40Z
+ai_record --apply >/dev/null
+eq "10. the new holder is recorded, though the old process still runs" "970 True" "$(rec c-960 pid) $(rec c-960 alive)"
+rm -rf "$P/960" "$P/961" "$P/970" "$P/stat" "$RR" "$RG"
 
 t_done

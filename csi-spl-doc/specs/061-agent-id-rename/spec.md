@@ -151,7 +151,8 @@ the reaper for an agent dead for more than `SPOOL_ID_REAP_H` (default 6):
 |---|---|
 | spool dir `$SPOOL_ROOT/<id>/{inbox,outbox,archive}` | `$SPOOL_ROOT/.retired/<id>.<spawned-utc>/`, moved whole. Unread inbox mail is kept there and never handed to the next holder |
 | `registry.tsv` rows (one per spawn or restart) | every row of the id appended to `registry.retired.tsv` with `retired-utc`, then removed from `registry.tsv` |
-| identity record `agents/<id>.json` | `agents/retired/<id>.<spawned-utc>.json`; `index.json` re-hashed |
+| the agent's CLI, when it outlived its window | ended with its descendants, by the pid its identity record proves (spec 102 section 5, SPL-7931) |
+| identity record `agents/<id>.json` | `agents/retired/<id>.<spawned-utc>.json`; `index.json` re-hashed. The identity pass never writes it back from the old process |
 | hub lane row (0096) | closed by `do_spl_lane_put` state `done` |
 | hub channel seats (`channel_subscriptions`, a member's invite) | marked `origin = 'removed'` on every workspace desk of this box (step 4b of `agent-id-retire.sh`, SPL-6714; below). A reused id starts with no channel invites |
 | hub DM and channel history | stays. Rows keep `from = c-004`. The generation is the spawned-utc. The hub's agent seat row records `seated_at`, and the WUI shows a divider "new holder since <ts>" in a DM with a reused id (lane L10, after today) |

@@ -521,6 +521,31 @@ after the agent is done.
   (5 s on 2687 retired ids). `RETIRE_SERVERS=0` turns the step off. Test:
   `test-lane-test-server-reap.sh` (case 11 is the red control: without the
   step the scratch stays in-use).
+- **Closing a seat's window ends the seat's own process tree** (SPL-7931,
+  2026-12-14). `tmux kill-window` only hangs up the pane's tty. Where the
+  agent user is not the box user the CLI runs behind `sudo su --pty`, on a
+  second pty that su keeps open, so it never gets the hangup: measured with
+  stub seats, 6 of 6 outlived their window with no signal at all, and the
+  closed agy, claude and GC seats of one box ran on until a reboot.
+  `lib/seat-tree.inc.sh` notes the pids under the window's panes (and under
+  the recorded pid of that pane), each with its start time, BEFORE the window
+  goes; what still runs after a 2 s grace gets SIGTERM, and SIGKILL 10 s
+  later, as its owner and only while its start time is unchanged. Never a
+  name pattern: another seat of the same vendor, a process that only carries
+  the same id, and a window whose name leads with no agent id are left alone.
+  `tmux-close-window.sh` (now, `--defer`, `--retire`) and the GC's own close
+  (`do_spl_gc`) use it. `agent-id-retire.sh` also ends the CLI its identity
+  record proves (pid, start time, id) when the window went some other way; it
+  keeps it, with a WARN, when tmux cannot be read, its pane is still open, or
+  it runs the retire itself. Test: `test-close-ends-seat-tree.sh`.
+- **The identity pass never writes a retired id back** (SPL-7931): the CLI of
+  c-018 outlived its window, and the pass 1 min after the retire recorded the
+  id alive again, which the next boot restore would have started. A process
+  counts as the retired holder's when its id has a `registry.retired.tsv` row
+  and no `registry.tsv` row, or when it started before that retire. `record`
+  and `reconcile` skip it and name it; the boot restore skips a retired id's
+  leftover record (a restore by id, the admin's act, does not). Test:
+  `test-agent-identity.sh` case 10.
 
 ## 6. Limits (W3, R4, R12)
 

@@ -139,6 +139,54 @@ def load_renamed(agents_dir):
     return out
 
 
+# RETIRED: {id: the epoch of its last retire} from registry.retired.tsv (column
+# 6), and REGISTERED: the ids registry.tsv names (None: not read). A process of
+# a retired generation is never recorded (SPL-7931): c-018's CLI outlived its
+# closed window, and the pass 1 min after the retire wrote the id back as
+# alive, so the next boot restore would have started it again.
+RETIRED = {}
+REGISTERED = None
+
+
+def load_ids(agents_dir):
+    """Fill RENAMED, RETIRED and REGISTERED from AGENTS_DIR's spool root."""
+    global REGISTERED
+    RENAMED.update(load_renamed(agents_dir))
+    root = os.path.dirname(os.path.abspath(agents_dir))
+    rows = {}
+    for name in ("registry.retired.tsv", "registry.tsv"):
+        try:
+            with open(os.path.join(root, name), errors="replace") as fh:
+                rows[name] = [ln.rstrip("\n").split("\t") for ln in fh]
+        except OSError:
+            rows[name] = None
+    for cols in rows["registry.retired.tsv"] or []:
+        try:
+            at = calendar.timegm(time.strptime(cols[5], "%Y%m%dT%H%M%SZ"))
+        except (IndexError, ValueError):
+            continue
+        aid = cols[0].split("@")[0]
+        RETIRED[aid] = max(at, RETIRED.get(aid, 0))
+    reg = rows["registry.tsv"]
+    REGISTERED = None if reg is None else {c[0].split("@")[0] for c in reg}
+
+
+def retired_why(aid, proc=None, start=None):
+    """Why AID (its process in PROC with stat start START) is retired, or "".
+    An id the allocator handed out again has a registry.tsv row: only a
+    process that started before the retire is then the old holder's."""
+    at = RETIRED.get(aid)
+    if at is None:
+        return ""
+    when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
+    if REGISTERED is not None and aid not in REGISTERED:
+        return "%s was retired %s and has no registry row" % (aid, when)
+    started = proc.started(start) if proc else None
+    if started is not None and started <= at:
+        return "%s was retired %s, after this process started" % (aid, when)
+    return ""
+
+
 def renamed(aid):
     return RENAMED.get(aid, aid)
 
@@ -535,7 +583,7 @@ def facts(proc, panes):
             continue
         argv, env = proc.argv(pid), proc.environ(pid)
         aid = renamed(env.get("SPOOL_AGENT_ID", "") or env.get("MCP_BOT_AGENT_ID", ""))
-        why = skip_reason(aid, env)
+        why = skip_reason(aid, env) or retired_why(aid, proc, start)
         if why:
             skipped.append((pid, kind, why))
             continue
@@ -991,6 +1039,20 @@ def exists_as(user, path):
         return False
 
 
+def held_why(agents_dir, aid, by_id):
+    """Why a restore leaves AID's record alone, or ""."""
+    # Retired since: a record an older pass wrote back (a restore BY_ID is the
+    # admin's act and still runs).
+    gone = "" if by_id else retired_why(aid)
+    if gone:
+        return gone
+    # Closed by its work window (spec 166 B10, do_spl_work_window_lanes):
+    # the window's open edge restores it from its handoff, never a reboot.
+    root = os.path.dirname(os.path.abspath(agents_dir))
+    held = os.path.join(root, aid, "lifetime", "work-window-held")
+    return "held by its work window (%s)" % held if os.path.isfile(held) else ""
+
+
 def cmd_restore_plan(args, proc):
     """Which records a reboot restore starts again, and which it refuses.
     RESTORE<TAB>id<TAB>kind<TAB>user<TAB>session_id<TAB>worktree<TAB>tmux_session<TAB>title<TAB>copy_from
@@ -1050,16 +1112,9 @@ def restore_candidates(args, recs, live_ids, want):
         if i in live_ids:
             print("SKIP\t%s\talready running (pid %s)" % (i, live_ids[i] or "?"))
             continue
-        # Closed by its work window (spec 166 B10, do_spl_work_window_lanes):
-        # the window's open edge restores it from its handoff, never a reboot.
-        held = os.path.join(
-            os.path.dirname(os.path.abspath(args.dir)),
-            i,
-            "lifetime",
-            "work-window-held",
-        )
-        if os.path.isfile(held):
-            print("SKIP\t%s\theld by its work window (%s)" % (i, held))
+        why = held_why(args.dir, i, want is not None)
+        if why:
+            print("SKIP\t%s\t%s" % (i, why))
             continue
         # Killed by the restart: the record still says alive (no pass ran since
         # the process vanished), or the first pass after the restart flipped it
@@ -1399,7 +1454,7 @@ def main():
         )
         return 96
     proc = Proc(args.proc_root)
-    RENAMED.update(load_renamed(args.dir))
+    load_ids(args.dir)
     if args.cmd == "facts":
         live, skipped = facts(proc, read_panes(sys.stdin))
         for f in live:

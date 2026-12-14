@@ -46,8 +46,13 @@
 # A --defer (self-teardown) resolved by an agent id is REFUSED without the
 # caller's own live pane: after a role rotation the id names the NEW seat.
 #
-# Never SIGKILL agent binaries; --defer waits for claude|grok|agy|qwen|vibe to leave the
-# pane, then kill-window.
+# --defer waits for claude|grok|agy|qwen|vibe to leave the pane, then
+# kill-window. The window gone, the seat's OWN process tree is ended too
+# (lib/seat-tree.inc.sh, SPL-7931): under `sudo su --pty` the CLI never gets
+# the window's hangup and ran on until a reboot. Only for a window whose name
+# leads with an agent id, only what was noted under its panes (and under the
+# recorded pid of that pane) before the kill: SIGTERM, a wait, SIGKILL; never
+# by a name pattern. A window of no agent is only closed, as before.
 #
 # The --defer closer runs in its OWN session (setsid). agy runs every shell
 # command in a fresh pty session and kills that session when the command
@@ -94,6 +99,8 @@ SPOOL_ENV_NO_BINS=1 spool_env_resolve
 # classify_screen (the idle test of the --rebirth closer).
 # shellcheck source=../lib/agent-state.inc.sh
 . "$(dirname "$_sp_lib")/agent-state.inc.sh" || { echo "tmux-close-window: cannot load agent-state.inc.sh" >&2; exit 2; }
+# shellcheck source=../lib/seat-tree.inc.sh
+. "$(dirname "$_sp_lib")/seat-tree.inc.sh" || { echo "tmux-close-window: cannot load seat-tree.inc.sh" >&2; exit 2; }
 # shellcheck disable=SC2034 # BOX_TAG: an_tag (agent-state.inc.sh) reads it
 BOX_USER="$SPOOL_BOX_USER" BOX_TMUX_SOCKET="$SPOOL_TMUX_SOCKET" BOX_TAG="${SPOOL_BOX_TAG:-}"
 DEFER=0
@@ -698,7 +705,7 @@ is_agent_args() {
   return 1
 }
 
-# Never kill -9 these; only wait for them to leave, then kill-window.
+# The agent CLIs under the pane: --defer waits for them to leave by themselves.
 collect_agent_pids_for_pane() {
   local pane="$1"
   local pane_pid
@@ -737,6 +744,26 @@ pid_alive() {
   [[ -n "${1:-}" && -d "/proc/$1" ]] && is_agent_args "$(ps -p "$1" -o args= 2>/dev/null)"
 }
 
+# Note the process trees of a window's panes (seat-tree.inc.sh) while they can
+# still be placed. A window whose name leads with no agent id is not a seat:
+# nothing is noted, so nothing but the window is ended. The recorded pid of the
+# id counts only while its record names a pane of THIS window: after a rotation
+# the record is the new seat's.
+note_seat_tree() {  # WINDOW-TARGET NAME
+  local name id pane pid
+  name="$(an_strip "$2")"
+  [[ "$name" =~ ^(${SPOOL_AGENT_ID_RX})([^0-9]|$) ]] || return 0
+  id="${BASH_REMATCH[1]}"
+  type ai_alive_fast >/dev/null 2>&1 || . "$(dirname "$_sp_lib")/agent-identity.inc.sh" 2>/dev/null
+  while read -r pane pid; do
+    [[ "$pid" =~ ^[0-9]+$ ]] || continue
+    seat_tree_add "$pid"
+    pid="$(ai_alive_fast "$id" 2>/dev/null)" && ai_load "$id" && [[ "${AI_REC[pane_id]:-}" == "$pane" ]] &&
+      seat_tree_add "$pid"
+  done < <("${TM[@]}" list-panes -t "$1" -F '#{pane_id} #{pane_pid}' 2>/dev/null)
+  return 0
+}
+
 do_kill_window() {
   local target="$1"
   # Last line of defence: an unqualified target (":" , "" , "5") would let tmux
@@ -745,8 +772,10 @@ do_kill_window() {
     echo "tmux-close-window: REFUSED — '$target' is not a live <session>:<index> window; closed nothing" >&2
     return 3
   fi
+  note_seat_tree "$target" "$WINDOW_NAME"
   if "${TM[@]}" kill-window -t "$target" 2>/dev/null; then
     echo "tmux-close-window: killed window $target ('${WINDOW_NAME}')"
+    seat_tree_end "'${WINDOW_NAME}'"
     return 0
   fi
   # Single-pane fallback if window target already gone but pane remains.
@@ -754,6 +783,7 @@ do_kill_window() {
   # to the current pane exactly the way kill-window does.
   if [[ -n "${PANE:-}" ]] && pane_exists "$PANE" && "${TM[@]}" kill-pane -t "$PANE" 2>/dev/null; then
     echo "tmux-close-window: killed pane $PANE (window kill failed for $target)"
+    seat_tree_end "'${WINDOW_NAME}'"
     return 0
   fi
   echo "tmux-close-window: failed to kill window $target" >&2
@@ -782,8 +812,10 @@ close_id_windows() {
         continue
       fi
     fi
+    note_seat_tree "$wid" "$wname"
     if "${TM[@]}" kill-window -t "$wid" 2>/dev/null; then
       echo "tmux-close-window: killed window $wid ('${wname}'), another window of ${AGENT_ID}"
+      seat_tree_end "'${wname}'"
     else
       echo "tmux-close-window: failed to kill window $wid ('${wname}') of ${AGENT_ID}" >&2
     fi
@@ -928,6 +960,17 @@ if [[ "$REBIRTH" -eq 1 ]]; then rebirth_closer; exit 0; fi
 
 # --- immediate mode --------------------------------------------------------
 if [[ "$DEFER" -eq 0 ]]; then
+  # Run from inside the window it closes, this script would lose its caller
+  # (and its stdout) half-way, before the retire: a detached copy does it.
+  note_seat_tree "$WINDOW_TARGET" "$WINDOW_NAME"
+  if [[ -z "${TCW_DETACHED:-}" ]] && seat_tree_holds "$PPID"; then
+    LOG="${CLOSE_LOG_DIR:-/tmp}/kill-your-self-close-$$.log"
+    if TCW_DETACHED=1 setsid -f bash "$TCW_SELF" "${TCW_ARGS[@]}" </dev/null >>"$LOG" 2>&1; then
+      echo "tmux-close-window: closing $WINDOW_TARGET ('${WINDOW_NAME}'), the caller's own window, from a detached copy (log=$LOG)"
+      exit 0
+    fi
+    echo "tmux-close-window: setsid failed; closing from this session" >&2
+  fi
   do_kill_window "$WINDOW_TARGET" || exit $?
   retire_agent
   exit 0
@@ -1026,6 +1069,7 @@ type_exit_when_idle() {
   fi
   EXIT_TRIES=$((EXIT_TRIES + 1)) EXIT_SAME=0 EXIT_NEXT=$((SECONDS + 10))
   echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) ${AGY_PIDS[*]:+agy }idle at an empty prompt: typing /exit (try $EXIT_TRIES)"
+  note_seat_tree "$WINDOW_TARGET" "$WINDOW_NAME"  # what the CLI leaves behind has ppid 1 after it
   type_exit_into "$GUARD_PANE"
   EXIT_TYPED_AT=$SECONDS
 }
@@ -1035,6 +1079,7 @@ type_exit_when_idle() {
   exec >>"$LOG" 2>&1
   echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) defer-close start target=$WINDOW_TARGET name='${WINDOW_NAME}' pane=${PANE:-} source=${SOURCE} sock=$sock box=$BOX_USER timeout=${TIMEOUT}s pids=${AGENT_PIDS[*]:-none}"
 
+  note_seat_tree "$WINDOW_TARGET" "$WINDOW_NAME"
   deadline=$((SECONDS + TIMEOUT))
 
   if ((${#AGENT_PIDS[@]} > 0)); then
@@ -1079,6 +1124,7 @@ type_exit_when_idle() {
   if [[ -n "$GUARD_PANE" ]]; then
     if ! pane_exists "$GUARD_PANE"; then
       echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) pane $GUARD_PANE already gone; nothing to close"
+      seat_tree_end "'${WINDOW_NAME}'"
       retire_agent
       exit 0
     fi

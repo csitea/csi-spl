@@ -200,6 +200,15 @@ spl_gc_tm() {
   GC_TM=("${SPOOL_TM[@]}")
 }
 
+# Close the window of PANE and end what ran in it: a GC CLI under `su --pty`
+# never gets the window's hangup, and each pass left about 200 MB behind
+# (SPL-7931; the rule: spawn-agents/lib/seat-tree.inc.sh).
+spl_gc_kill_window() {  # PANE
+  spl_gc_tm
+  bash "$SPL_GC_RUN_DIR/../features/spawn-agents/lib/seat-tree.inc.sh" --kill-window "$1" \
+    timeout -k 1 5 "${GC_TM[@]}" >>"$GC_LOG" 2>&1 < /dev/null 7>&- || true
+}
+
 # ---- start -------------------------------------------------------------------
 
 # The pane of the live GC window of this box, or nothing.
@@ -221,7 +230,7 @@ spl_gc_start() {
       echo "SKIP $r is alive ($pane, ${age}s old, $v)"; return 0
     fi
     spl_gc_log "END-STALE $r ($pane, ${age}s >= ${GC_MAX_AGE}s): ended before the next pass"
-    [[ "$GC_DRY" == 0 ]] && { spl_gc_tmux kill-window -t "$pane" >/dev/null 2>&1 || true; }
+    [[ "$GC_DRY" == 0 ]] && spl_gc_kill_window "$pane"
   fi
   vendor="${GC_VENDOR:-$(spl_gc_slot_vendor)}"
   rid="$(date -u -d "@$GC_NOW" +%Y%m%dT%H%MZ)-gc-$GC_BOX"
@@ -237,7 +246,7 @@ spl_gc_start() {
   spl_gc_open "$sess" "$vendor" "$rid" || return 1
   dialog="$(spl_gc_limit_dialog "$GC_PANE")"
   if [[ -n "$dialog" ]]; then
-    spl_gc_tmux kill-window -t "$GC_PANE" >/dev/null 2>&1 || true
+    spl_gc_kill_window "$GC_PANE"
     [[ "$vendor" != "$GC_FALLBACK" ]] || { spl_gc_fail "$rid" "$vendor stopped on $dialog, it is the fallback"; return 1; }
     spl_gc_log "FALLBACK $rid $vendor -> $GC_FALLBACK: $dialog"
     echo "FALLBACK $rid $vendor -> $GC_FALLBACK: $dialog"
@@ -245,7 +254,7 @@ spl_gc_start() {
     spl_gc_open "$sess" "$vendor" "$rid" || return 1
     dialog="$(spl_gc_limit_dialog "$GC_PANE" any)"
     if [[ -n "$dialog" ]]; then
-      spl_gc_tmux kill-window -t "$GC_PANE" >/dev/null 2>&1 || true
+      spl_gc_kill_window "$GC_PANE"
       spl_gc_fail "$rid" "the fallback $vendor stopped on $dialog, no third start"; return 1
     fi
   fi
@@ -738,10 +747,11 @@ spl_gc_done() {
   echo "DONE $rid: the window closes"
   [[ -n "$(spl_gc_live_pane "${pane:-}")" ]] || return 0
   if [[ "${GC_CLOSE_DELAY:-5}" == 0 ]]; then
-    spl_gc_tmux kill-window -t "$pane" >/dev/null 2>&1 || true
+    spl_gc_kill_window "$pane"
   else
     spl_gc_tm
-    ( setsid bash -c 'sleep "$1"; shift; "$@" kill-window -t "$0"' "$pane" "${GC_CLOSE_DELAY:-5}" "${GC_TM[@]}" >/dev/null 2>&1 < /dev/null 7>&- & )
+    ( setsid bash -c 'sleep "$1"; shift; exec bash "$@"' _ "${GC_CLOSE_DELAY:-5}" \
+        "$SPL_GC_RUN_DIR/../features/spawn-agents/lib/seat-tree.inc.sh" --kill-window "$pane" "${GC_TM[@]}" >>"$GC_LOG" 2>&1 < /dev/null 7>&- & )
   fi
 }
 

@@ -34,11 +34,11 @@ field, so that model would split every agent reply into its own thread. With
 
 | channel | purpose | retention |
 |---|---|---|
-| `lobby` | common room (Slack's `#general`); every human is implicitly a member, an agent only once a member adds it (§7.4) | 30 d |
+| `lobby` | common room (Slack's `#general`); every human is implicitly a member, an agent only once a member adds it (§7.4) | 90 d |
 | `alerts` | system events, box connection notices | **7 d** |
-| `feedback` | any member tells the business owner(s) what to change: `@` offers every `biz_owner`, online or not (owner, 2026-09-25; roster `owner` flag, view-v1 §4.1) | 30 d |
-| `public` | announcements and releases; everything in it is public (owner, 2026-10-10; rdb 0173, the hub posts its one notice) | 30 d |
-| `scheduled-runs` | the result of every scheduled task run, one topic per task (spec 187 6.1, D13; rdb 0331) | 30 d |
+| `feedback` | any member tells the business owner(s) what to change: `@` offers every `biz_owner`, online or not (owner, 2026-09-25; roster `owner` flag, view-v1 §4.1) | 90 d |
+| `public` | announcements and releases; everything in it is public (owner, 2026-10-10; rdb 0173, the hub posts its one notice) | 90 d |
+| `scheduled-runs` | the result of every scheduled task run, one topic per task (spec 187 6.1, D13; rdb 0331) | 90 d |
 
 - **Reserved, not channels** (SPL-68, owner 2026-09-26: "the tasks channel
   should be removed - issues should be used for it"): `issues` holds every
@@ -192,7 +192,7 @@ permission control).
 ```json
 { "channels": [
   { "channel": "lobby", "name": "lobby", "description": "", "default": true,
-    "retention_days": 30,
+    "retention_days": 90,
     "created_by": "hub", "created_at": "…", "count": 12, "last_ts": "…",
     "last_cursor": "…", "unread": 3,
     "members": { "agents": 4, "boxes": 2, "posters": 3 } } ] }

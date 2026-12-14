@@ -26,11 +26,17 @@ number is a spec edit.
 
 | Store / Scope | Retention |
 |---|---|
-| `#alerts` channel messages | 7 days then purged |
-| Task threads, issue discussions & standard channels (`#lobby`, `#feedback`) | 30 days (cnf-configurable per plan tier) |
-| GCS `t/<tenant>/files/` (one bucket) | 30 days (lifecycle). |
+| `#alerts` channel messages | 7 days then purged (cnf `SPOOL_HUB_RETENTION_ALERTS`, 168h) |
+| Task threads, issue discussions, DMs & every other channel (`#lobby`, `#feedback`, ...) | 90 days (cnf `SPOOL_HUB_RETENTION_CHANNELS`, 2160h; owner msg 8cc3b93b, 2026-12-14, was 30) |
+| Committed `deliveries` rows | 90 days after the commit (cnf `SPOOL_HUB_COMMITTED_RETENTION`, 2160h: never shorter than the longest message retention, so no reader loses a row while its message lives) |
+| GCS `t/<tenant>/files/` (one bucket) | as long as the last message that carries the file: the hub's file sweep deletes it after that (cnf `050-gcs-files.object_max_age_days: 0`, no bucket lifecycle rule) |
 | Offline box queue (`deliveries`) | 7 days or 1,000 messages per box, whichever comes first |
 | Local `$SPOOL_ROOT` | operator’s problem; no auto-delete in 002 |
+
+The hub stamps `messages.expires_at = received_at + retention` when it
+receives a message. A changed retention therefore reaches new messages only;
+stored ones keep the expiry they were given. The hub's built-in defaults
+(a deploy that sets no cnf value) stay 168h, 720h and 720h.
 
 A `spool-get-file` after GCS expiry is a clean miss (exit `1`), not a
 partial file.
@@ -39,4 +45,4 @@ partial file.
 
 Model-token SSE (not spool).
 
-<!-- version: 0.3.1 · updated: 2026-10-22 · last-edit: 2026-10-22T13:00:00Z -->
+<!-- version: 0.4.0 · updated: 2026-12-14 · last-edit: 2026-12-14T05:04:44Z -->

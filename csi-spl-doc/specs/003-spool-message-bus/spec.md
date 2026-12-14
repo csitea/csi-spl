@@ -316,7 +316,7 @@ All fifteen are closed. OQ-07/13/14 were resolved earlier by the owner; the othe
 - **OQ-10: Box proof on `POST /v1/files`.** — **Short-lived WS-issued upload token.** The box proved its key at hello; the hub mints a capability token (TTL ~5 min, bound to `box_id` + tenant) for `POST /v1/files`. Anonymous PUT forbidden. Chosen over signed headers: no header replay window to specify.
 - **OQ-11: "Text-only if policy allows".** — **A hub cnf flag**, `hub.allow_text_only_when_file_missing`, **default false**. By default a send referencing a `file_id` the hub does not hold is refused (`400 missing_file`); a tenant/deploy opts in via cnf.
 - **OQ-12: Notify subjects.** — **N/A in M1** (WS frames only; no pub/sub). Deferred with NATS; if revived, subject = `tenant.<tenant>.box.<box_id>.inbox`.
-- ~~**OQ-13: Hub queue TTL vs Postgres retention.**~~ **Resolved**: 7-day TTL with max 1,000 queued messages per offline box; older/excess queued rows become `deliveries.state = expired` (a hub row state, not a send-result `delivery`). Tiered retention: `#alerts` purged after 7 days, task threads kept 30 days (cnf-configurable per plan).
+- ~~**OQ-13: Hub queue TTL vs Postgres retention.**~~ **Resolved**: 7-day TTL with max 1,000 queued messages per offline box; older/excess queued rows become `deliveries.state = expired` (a hub row state, not a send-result `delivery`). Tiered retention: `#alerts` purged after 7 days, task threads and every other channel kept 90 days (cnf-configurable per plan). **Amended 2026-12-14** (owner HUM-10, t1 289e549c, msg 8cc3b93b: "B — Longer, e.g. 90 days, #alerts 7 days"): 90 days, was 30. A message's expiry is stamped when the hub receives it, so one received before the new value went live keeps its 30 days. Numbers and cnf keys: `contracts/limits.md`.
 - ~~**OQ-14: Local-mode `sig` in the 002 build.**~~ **Resolved** (commit `90786cd` / `2bbe68e`): local mode strictly omits `sig`; local mail is unsigned with POSIX filesystem permissions.
 - **OQ-15: Who owns flush?** — **Box-side `internal/hubclient`**, not the server-side `internal/hub`. 004 T010 (`internal/flush`) aligns to `internal/hubclient`; 003 T019 is correct.
 
@@ -338,4 +338,6 @@ All fifteen are closed. OQ-07/13/14 were resolved earlier by the owner; the othe
 - **DDL home**: `csi-spl-rdb/src/sql/postgres/spool-hub/*.sql`, applied by `spool migrate` (`data-model.md`).
 - **Follow-up (parked)**: `msg.ValidID` must reject the `BOX-` prefix (identity-routing).
 
-<!-- version: 0.8.0 · updated: 2026-09-25 · last-edit: 2026-09-25T18:26:14Z -->
+History: 0.9.0 (2026-12-14, SPL-7921) OQ-13 amended: channels and task threads 90 days, `#alerts` 7 days (owner msg 8cc3b93b).
+
+<!-- version: 0.9.0 · updated: 2026-12-14 · last-edit: 2026-12-14T05:04:44Z -->

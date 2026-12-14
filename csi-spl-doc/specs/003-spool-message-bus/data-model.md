@@ -25,7 +25,7 @@ including two files numbered `0021`; 27 on `324a071`).
 |---|---|
 | `t/<tenant_id>/files/<sha256 hex>` | raw bytes, no metadata object; one bucket for all tenants |
 
-Lifecycle: see `contracts/limits.md` (30-day retention).
+Lifecycle: see `contracts/limits.md` (a file goes with the last message that carries it).
 
 ## 2. Postgres
 
@@ -116,7 +116,7 @@ session; the sender resolves `to_box` from it **before** signing (OQ-03).
 | `env_sig` | text | base64 box signature over the canonical envelope |
 | `env` | bytea | the canonical envelope bytes the hub verified; forwarded unchanged on `recv` / `tail_msg` |
 | `received_at` | timestamptz | server ingest clock |
-| `expires_at` | timestamptz | retention (§5): `received_at` + 7 days for channel `alerts`, else + 30 days (cnf per plan tier) |
+| `expires_at` | timestamptz | retention (§5): `received_at` + 7 days for channel `alerts`, else + 90 days (cnf per plan tier; + 30 before 2026-12-14) |
 | `edited_at` | timestamptz NULL | 0026: set on the latest edit; NULL = never edited |
 | `edited_by` | text NULL | 0026: v:1 id of the latest editor |
 | `search_tsv` | tsvector | 0020: `GENERATED ALWAYS AS (to_tsvector('simple', body)) STORED`, GIN index `messages_search` (FR-032) |
@@ -311,9 +311,10 @@ Per `contracts/limits.md` (owner `43b1050`):
 - `deliveries`: a `queued` row expires at `received_at` + 7 days, and a box
   holds at most 1,000 `queued` rows (oldest beyond the cap → `expired`).
 - `messages`: channel `alerts` purged after 7 days; task threads and standard
-  channels after 30 days (cnf per plan tier). `deliveries` rows go with them
+  channels after 90 days (cnf per plan tier). `deliveries` rows go with them
   (`ON DELETE CASCADE`).
-- GCS files: 30-day bucket lifecycle (terraform, not the sweep).
+- GCS files: deleted by the hub's file sweep once no message in retention
+  carries them (no bucket lifecycle rule).
 
 ## 6. Open
 

@@ -53,6 +53,11 @@
 # @description spool_vendor_clis, another by the cli= of its BOX-0 row; a box
 # @description nobody measured stays in. Its line says "no <kind> CLI". No box
 # @description left -> `pick=nokind reason=...` (spawn nothing, exit 13 there).
+# @description With BOX_PICK_KIND a box whose vendor deny list names that vendor
+# @description (cnf env.box.vendor_deny, the private overlay's vendor_deny;
+# @description lib/bash/funcs/spl-box-vendor-deny.func.sh, SPL-7942) is never
+# @description picked, review seats and the every-box-degraded fallback
+# @description included. Its line says "VENDOR <kind> denied (vendor_deny): not picked".
 # @description With BOX_PICK_KIND a box whose weekly usage of that vendor is at
 # @description or over cnf env.box.quota.weekly_max_pct (90) is not picked
 # @description (SPL-2035): this box by its agent panes' banner or, for claude,
@@ -131,7 +136,7 @@
 # @description review seats, 0 = none. A bad value holds the box ("LIMITS ...").
 # @param BOX_PICK_OVERFLOW (optional) - the overflow mark as % of each box's high mark, default 200 (100 = hold at high)
 # @param BOX_PICK_LANES_PER_CORE (optional) - overrides cnf env.box.lanes_per_core (default 1.0; 0 disables the per-core lane cap)
-# @param BOX_PICK_KIND (optional) - claude|grok|agy|qwen|mistral: leave out the boxes measured without its CLI or at its weekly limit
+# @param BOX_PICK_KIND (optional) - claude|grok|agy|qwen|mistral: leave out the boxes measured without its CLI, at its weekly limit or that deny it (vendor deny list)
 # @param BOX_QUOTA_WEEKLY_MAX_PCT (optional) - overrides cnf env.box.quota.weekly_max_pct, default 90
 # @param BOX_QUOTA_WEEKLY_MAX_PCT_<KIND> (optional) - overrides cnf env.box.quota.vendor_weekly_max_pct.<kind> (e.g. _GROK); set = no placement on an unknown reading
 # @param BOX_PICK_REVIEW_SEAT (optional) - 1: a logged review seat, the weekly mark is the review seats', default 0
@@ -163,10 +168,12 @@ declare -F spl_box_disk_from_stats >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-box-disk.func.sh"
 declare -F spl_box_limits >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-box-limits.func.sh"
+declare -F spl_box_vendor_deny >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-box-vendor-deny.func.sh"
 
 do_spl_box_pick() {
   do_require_bin yq || return 1
-  local since="${BOX_PICK_SINCE:-15m}" overflow="${BOX_PICK_OVERFLOW:-200}" org_app cnf target stats seed health cicnf ci rows lcap own
+  local since="${BOX_PICK_SINCE:-15m}" overflow="${BOX_PICK_OVERFLOW:-200}" org_app cnf target stats seed health cicnf ci rows lcap own deny
   [[ "$since" =~ ^[0-9]+[smhd]$ ]] || { do_log "FATAL BOX_PICK_SINCE must be a duration (15m, 1h), got '$since'"; return 1; }
   [[ "$overflow" =~ ^[0-9]+$ ]] && ((overflow >= 100)) ||
     { do_log "FATAL BOX_PICK_OVERFLOW must be a whole % of the high mark, at least 100, got '$overflow'"; return 1; }
@@ -198,7 +205,10 @@ do_spl_box_pick() {
   ci="$(spl_box_ci_from_rows "$rows" "$LANE_BOX_ROW_ID" \
     "$(jq -r .max_age_s <<<"$cicnf")" "$LANE_BOX" "$(spl_box_ci_jobs)")"
   own="$(spl_box_limits "$cnf")" || return 1
-  lcap="$(spl_box_pick_lane_cap "$cnf" "$rows")" && lcap="$(jq -c --argjson o "$own" --argjson h "$(spl_box_pick_held "$stats" "$own")" '. + {own: $o, held: $h}' <<<"$lcap")" || return 1
+  deny="$(spl_box_vendor_deny "$cnf")" || return 1
+  lcap="$(spl_box_pick_lane_cap "$cnf" "$rows")" && lcap="$(jq -c --argjson o "$own" --argjson h "$(spl_box_pick_held "$stats" "$own")" \
+    --argjson d "$deny" --arg k "${BOX_PICK_KIND:-}" '. + {own: $o, held: ($h + ($d | with_entries(select($k != "" and (.value | index($k) != null)))
+      | map_values("VENDOR \($k) denied (vendor_deny)")))}' <<<"$lcap")" || return 1
   spl_box_pick_decide "$target" "$stats" "$seed" "$since" "$overflow" "$health" "$ci" "$cicnf" \
     "$(spl_box_pick_nokind "$rows" "${BOX_PICK_KIND:-}")" "${BOX_PICK_KIND:-}" \
     "$(spl_box_pick_quota "$rows" "${BOX_PICK_KIND:-}")" \

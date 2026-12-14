@@ -350,6 +350,27 @@ Approved on the daily box report (owner poll `5a4af031`, msg `1078769b`):
   (`spl_spawn_place_pin_full`, hold class `box limits`). The sample
   (`do_post_box_stats`) already carried the free memory and every mount. Test:
   `csi-spl-orc/src/bash/tests/spl-box-pick-per-box.tst.sh`.
+- **Vendor deny list (SPL-7942)**: the vendors whose lanes never run on a box.
+  The owner answered "Not allowed" to Google collecting data from agy jobs on
+  one box (t1 `1ae1ecaf`), so no agy lane may start there, pinned or not. Code
+  `csi-spl-orc/lib/bash/funcs/spl-box-vendor-deny.func.sh`. Set it in the cnf,
+  `env.box.vendor_deny.<box>: [agy]`; a box id this public repo may not name
+  has it in the private overlay's list section `vendor_deny`, one item per box
+  (`- <box> agy[,grok...]`), joined with the cnf (denied in either is denied).
+  Whether it also holds for other boxes is one line per box. Who obeys it:
+
+  | where | what happens |
+  |---|---|
+  | `do_spl_box_pick` with `BOX_PICK_KIND` | the box is not picked for that vendor (`VENDOR <kind> denied (vendor_deny): not picked`), review seats and the every-box-degraded fallback included; other vendors are judged as before |
+  | `do_spl_spawn_enqueue` | a `SPAWN_PLACE` pinned `hand-<box>-` (or `<box>hand-`) with a denied vendor is refused, one FATAL line, nothing queued |
+  | `do_spl_spawn_place` | a queued row pinned so stays queued and is never placed; its wait line says `REFUSED, never placed: ...` (hold class `vendor denied`) |
+  | `spawn-window.sh` | a lane of a denied vendor never starts on that box, whatever chose it (`SPAWN_BOX`, the pick, the busy count, here, a respawn): `REFUSED`, exit 13 |
+
+  What does not read (an unknown vendor, a bad box id, a section that does not
+  parse) is FATAL and refuses, never "nothing denied". Write the overlay section
+  with `OVERLAY_SECTION_FILE=<file> DRY_RUN=0 ./run -a do_spl_private_overlay_merge`
+  on the overlay's master box; every box that places or spawns needs the
+  overlay. Test: `csi-spl-orc/src/bash/tests/spl-box-vendor-deny.tst.sh`.
 - **`/mnt/data/tmp` age-out (C)**: `do_fleet_logrotate_install`
   (`csi-spl-utl/src/bash/run/fleet-logrotate-install.func.sh`) appends a
   `tmpfiles.d` rule (`e /mnt/data/tmp - - - 3d`, default `abcmABM` age-by so

@@ -597,6 +597,21 @@ sw_fixed_carry() {  # BRIEF
 SW_FIXED_CARRY=""
 sw_fixed_resolve "${4:-}" || exit $?
 TARGET="$(place_box)" || exit $?
+# THE VENDOR DENY LIST (SPL-7942): a box whose deny list names KIND (cnf
+# env.box.vendor_deny, the private overlay's vendor_deny;
+# lib/bash/funcs/spl-box-vendor-deny.func.sh) never starts its lane, whatever
+# chose the box (SPAWN_BOX, the load pick, the busy count, here, a respawn):
+# REFUSED, exit 13. A deny list that does not read refuses too.
+sw_vendor_denied() {  # BOX
+  local deny
+  declare -F do_log >/dev/null || do_log() { echo "$*"; }
+  declare -F spl_box_vendor_deny >/dev/null || . "$HERE/../../../../../lib/bash/funcs/spl-box-vendor-deny.func.sh"
+  deny="$(spl_box_vendor_deny "${SPAWN_VENDOR_DENY_CNF:-$HERE/../../../../../../csi-spl-cnf/csi-spl/all.env.yaml}")" ||
+    { echo "spawn-window: REFUSED ${TITLE} (${KIND}) on $1: the vendor deny list does not read; nothing was spawned" >&2; return 0; }
+  spl_box_vendor_denied "$deny" "$1" "$KIND" || return 1
+  echo "spawn-window: REFUSED ${TITLE} (${KIND}) on $1: $(spl_box_vendor_deny_why "$1" "$KIND"); nothing was spawned" >&2
+}
+! sw_vendor_denied "${TARGET:-$(spool_fleet_box)}" || exit 13
 # codex: its own check below (CODEX OFF) names it, login included.
 if [ -z "$TARGET" ] && [ "$KIND" != codex ] && sw_lacks_kind "$(spool_fleet_box)"; then
   sw_refuse_kind "$(spool_fleet_box)" "the lane would start here and this box has no ${KIND} CLI for the agent user"; exit 13

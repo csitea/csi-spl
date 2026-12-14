@@ -868,6 +868,7 @@ spl_spawn_place_seat_take() {  # HOLDER ROWS WHY
 # the #alerts post may carry (a hold line can name a slug, a brief or a box).
 spl_spawn_place_hold_class() {  # WHY
   case "$1" in
+    *"vendor deny list"*) echo "vendor denied" ;;
     *"no reply from"*) echo "silent box" ;;
     *"no box to start"*) echo "vendor CLI missing" ;;
     *"it was queued on"*) echo "brief on another box" ;;
@@ -1153,7 +1154,7 @@ spl_spawn_place_pin_full() {  # BOX [PICK_OUT]
     if (/DEGRADED/) { printf "box %s is DEGRADED", b; exit 0 }
     if (match($0, /RECOVERING \([^)]*\)/)) { printf "box %s is %s: no new lanes until its hold ends", b, substr($0, RSTART, RLENGTH); exit 0 }
     if (match($0, /DISK [^ ]+ [0-9]+% >= [0-9]+%: not picked/)) { printf "box %s %s", b, substr($0, RSTART, RLENGTH); exit 0 }
-    if (match($0, /  (MEM|LIMITS) [^:]+: not picked/)) { printf "box %s %s", b, substr($0, RSTART + 2, RLENGTH - 2); exit 0 }
+    if (match($0, /  (MEM|LIMITS|VENDOR) [^:]+: not picked/)) { printf "box %s %s", b, substr($0, RSTART + 2, RLENGTH - 2); exit 0 }
     if (match($0, /review-seat overflow [0-9]+%/)) over = substr($0, RSTART + 21) + 0
     if (match($0, /[a-z0-9_-]+ weekly (unknown, its own mark [0-9]+%|[0-9]+% >= [0-9]+%): not picked/)) { printf "box %s %s", b, substr($0, RSTART, RLENGTH); exit 0 }
     if (match($0, /lanes [0-9]+\/[0-9]+ \([^)]*\), AT LANE CAP: not picked/)) { printf "box %s %s", b, substr($0, RSTART, RLENGTH); exit 0 }
@@ -2121,15 +2122,26 @@ spl_spawn_place_away_hold() {  # MARKED ROWS
 # SPL-7239): it holds and its hold line says why. It is judged before the
 # fall-over cache, which is per vendor and box, not per brief. Every other
 # pinned row keeps its pin.
+# A row pinned to a box whose vendor deny list names its vendor (SPL-7942,
+# spl_box_vendor_deny) is REFUSED: it stays queued, never placed, its wait line
+# says so; a deny list that does not read refuses every pinned row the same way.
 # Prints ROWS minus the held ones, the fallen-over ones with _b.
 spl_spawn_place_pin_hold() {  # MARKED ROWS
-  local id vendor slug box why kind seat rseat key ak held=() ps=() seats ovf alt stay to='{}'
+  local id vendor slug box why kind seat rseat key ak held=() ps=() seats ovf alt stay to='{}' deny
   local -A outs=() alts=()
   seats="$(spl_spawn_place_seats "$1" | jq -r '.[].ask_id')"
+  declare -F spl_box_vendor_deny >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-box-vendor-deny.func.sh"
+  deny="$(spl_box_vendor_deny "${SPAWN_PLACE_CNF:-$APP_PATH/csi-spl-cnf/csi-spl/all.env.yaml}")" || deny=""
   while IFS=$'\t' read -r id vendor slug; do
     mapfile -t ps < <(spl_spawn_place_slug "$slug")
     box="${ps[0]}"
     [[ -n "$box" ]] || continue
+    if [[ -z "$deny" ]] || spl_box_vendor_denied "$deny" "$box" "$vendor"; then
+      why="REFUSED, never placed: $(if [[ -n "$deny" ]]; then spl_box_vendor_deny_why "$box" "$vendor"; else echo "the vendor deny list does not read"; fi); re-queue it unpinned or pinned to another box"
+      spl_spawn_place_wait "$id" "pinned to $box: $why"
+      do_log "WARN ask ${id:0:8} is pinned to $box: $why" >&2
+      held+=("$id"); continue
+    fi
     seat=0; rseat=0; ovf=""
     if spl_spawn_place_pin_seat "$seats" "$id" "$slug"; then
       seat=1; ovf="$(spl_spawn_place_seat_overflow)" && rseat=1

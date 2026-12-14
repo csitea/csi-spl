@@ -69,6 +69,10 @@ t_sandbox() {
   # next-agent-id.sh rule 7); a walk under test must not skip the real list.
   # test-spawn-fixed-id.sh sets its own.
   export SPOOL_FIXED_ID_CNF="$T_TMP/no-fixed-ids.yaml"
+  # SPL-7942: spawn-window.sh reads the vendor deny list from the cnf and the
+  # private overlay; a spawn under test must not obey the box's real overlay.
+  # test-spawn-vendor-deny.sh sets its own.
+  export SPL_PRIVATE_CNF="$T_TMP/no-private-overlay.yaml"
   unset SPOOL_FIXED_AGENT_IDS SPAWN_ID_FIXED SPAWN_ID_REUSE
   mkdir -p "$SPOOL_ROOT"
   trap 't_cleanup' EXIT

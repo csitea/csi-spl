@@ -60,6 +60,10 @@
 # @description is secret or orchestration, or whose brief is under the data
 # @description rule (spl_spawn_place_data_rule), is refused (one FATAL line,
 # @description nothing queued); claude, grok, mistral and agy may take it.
+# @description The vendor deny list (SPL-7942): a SPAWN_PLACE pinned
+# @description hand-<box>- whose vendor that box denies (cnf env.box.vendor_deny,
+# @description the private overlay's vendor_deny) is refused (one FATAL line,
+# @description nothing queued).
 # @description An R7 seat (a SPAWN_PLACE slug ending in -reviewer or -r7;
 # @description a bare -review is a language review, none) sets the reviewer of its brief's `Issue:` key to the
 # @description slug (SPL-7202, spec 039 section Reviewer); the placement sets
@@ -246,6 +250,7 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
     { do_log "FATAL SPAWN_PLACE must be <vendor>:<slug> (lowercase), got '$place'" >&2; return 1; }
   spl_spawn_enqueue_mistral_ok "$place" >&2 || return 1
   spl_spawn_enqueue_data_rule_ok "$place" >&2 || return 1
+  spl_spawn_enqueue_vendor_deny_ok "$place" >&2 || return 1
   [[ "$class" =~ ^(ci|refactor|bug|feature)$ ]] ||
     { do_log "FATAL SPAWN_CLASS must be ci, refactor, bug or feature (got '$class'; no default: classify the request)" >&2; return 1; }
   declare -F spl_spawn_after_enqueue >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-after.func.sh"
@@ -499,6 +504,24 @@ spl_spawn_enqueue_data_rule_ok() {
   else dr="$(spl_spawn_place_data_rule "$brief" "$kind")"; fi
   [[ -z "$dr" ]] && return 0
   do_log "FATAL SPAWN_PLACE=$1 refused: the brief is under the data rule ($dr): claude, grok, mistral or agy only; place it as claude:${1#*:}"
+  return 1
+}
+
+# spl_spawn_enqueue_vendor_deny_ok <placement> -> refuses (one FATAL line,
+# nothing queued) a placement pinned hand-<box>- (or <box>hand-) whose vendor
+# that box's vendor deny list names (SPL-7942, spl_box_vendor_deny); a deny
+# list that does not read refuses a pinned placement too. No pin: 0.
+spl_spawn_enqueue_vendor_deny_ok() {
+  local box deny
+  [[ -n "$1" ]] || return 0
+  declare -F spl_spawn_place_slug >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
+  box="$(spl_spawn_place_slug "${1#*:}" | sed -n 1p)"
+  [[ -n "$box" ]] || return 0
+  declare -F spl_box_vendor_deny >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-box-vendor-deny.func.sh"
+  deny="$(spl_box_vendor_deny "${SPAWN_PLACE_CNF:-$APP_PATH/csi-spl-cnf/csi-spl/all.env.yaml}")" ||
+    { do_log "FATAL SPAWN_PLACE=$1 refused: it is pinned to $box and the vendor deny list does not read"; return 1; }
+  spl_box_vendor_denied "$deny" "$box" "${1%%:*}" || return 0
+  do_log "FATAL SPAWN_PLACE=$1 refused: $(spl_box_vendor_deny_why "$box" "${1%%:*}"); pin it to another box or leave it unpinned"
   return 1
 }
 

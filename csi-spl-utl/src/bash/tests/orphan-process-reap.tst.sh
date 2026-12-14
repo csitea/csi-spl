@@ -65,6 +65,10 @@
 #      provenance and never killed (W2); whole-id tokens with o-/u- prefixes
 #      (W3); a root (real or effective uid 0) or unknown-uid process is
 #      never signalled (W4)
+#  44-45. Live seats' notice strips (SPL-7818): a strip, its read loop and its
+#      tail -F of an active seat's notices.log, cwd in a retired worktree, are
+#      not flagged; a leftover, a non-live seat's strip and a tail whose
+#      parent is no strip, in the same worktree, still are
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -887,6 +891,57 @@ else
   fail "43. W4 root guard (rc=$rc kills=$(cat "$KILL_LOG") out=$out)"
 fi
 rm -f "$STAMP"; unset KILL_LOG_FILE
+
+# ---- 44-45. Live seats' notice strips in a retired worktree (SPL-7818) -------
+# On one box (advisory 29c937df) the scan named 6 processes under a retired
+# lane's kept worktree: the notice strips of two live role seats
+# (spool-notice-pane.sh, its read loop and its `tail -F` of the seat's
+# notices.log), started with their cwd there. Their environ names no id.
+STRIP_SH="/opt/csi/csi-spl-wt/c-004/csi-spl-orc/src/bash/features/spawn-agents/scripts/spool-notice-pane.sh"
+STRIP_CWD="/opt/csi/csi-spl-wt/c-004/csi-spl-orc"
+SEAT1_LOG="/var/spool-hub/c-001/.pokes/notices.log"
+SEAT3_DEV="/var/lib/csi-spl/cloud/dev/desk/spool/c-003/.pokes/notices.log"
+SEAT3_PRD="/var/lib/csi-spl/cloud/prd/desk/spool/c-003/.pokes/notices.log"
+RETIRED_LOG="/var/spool-hub/c-004/.pokes/notices.log"
+plant_strip() {  # PID PPID LOG...: the strip, its read loop (PID+1) and its tail (PID+2)
+  local pid="$1" ppid="$2" args="" l; shift 2
+  for l in "$@"; do args+=" --log $l"; done
+  plant_proc "$pid" "spool-notice-pa" "/bin/bash $STRIP_SH$args --max 50" "" "$STRIP_CWD" "$ppid"
+  plant_proc "$((pid + 1))" "spool-notice-pa" "/bin/bash $STRIP_SH$args --max 50" "" "$STRIP_CWD" "$pid"
+  plant_proc "$((pid + 2))" "tail" "tail -n +1 -F $*" "" "$STRIP_CWD" "$pid"
+}
+
+# 44: the strips of c-001 (active registry row) and c-003 (live tmux window,
+# dev + prd logs) are never orphans, whatever their cwd
+printf 'c-001\tclaude\t%%7\t/opt/csi/csi-spl-wt/c-001\t20261210T000000Z\n' >>"$ACTIVE_TSV"
+echo "c-003 dispatch" >"$TMUX_WINDOWS"
+clear_procs
+plant_strip 1601 1600 "$SEAT1_LOG"
+plant_strip 1611 1610 "$SEAT3_DEV" "$SEAT3_PRD"
+out=$(run_check 1 2>&1); rc=$?
+if ((rc == 0)) && [[ "$out" == *"orphan-process OK: 0 orphan processes found"* ]]; then
+  pass "44. Live seats' notice strips, read loops and tail -F children, cwd in a retired worktree: not flagged"
+else
+  fail "44. Live seat notice strips (rc=$rc out=$out)"
+fi
+
+# 45: controls in the same retired worktree: a real leftover, the strip of a
+# seat that is not live (c-004 itself), and a tail of a live seat's log whose
+# parent is no strip, are still flagged
+clear_procs
+plant_strip 1601 1600 "$SEAT1_LOG"
+plant_proc 1621 "node" "node serve.js" "" "$STRIP_CWD" 1
+plant_strip 1631 1630 "$RETIRED_LOG"
+plant_proc 1641 "tail" "tail -n +1 -F $SEAT1_LOG" "" "$STRIP_CWD" 1
+out=$(run_check 1 2>&1); rc=$?
+sed -i '/^c-001/d' "$ACTIVE_TSV"; : >"$TMUX_WINDOWS"
+if ((rc == 1)) && [[ "$out" == *"orphan pid=1621 "* && "$out" == *"orphan pid=1631 "* && "$out" == *"orphan pid=1632 "* &&
+  "$out" == *"orphan pid=1633 "* && "$out" == *"orphan pid=1641 "* && "$out" != *"orphan pid=160"[123]" "* ]] &&
+  [[ "$out" == *"5 orphan process(es) detected"* ]]; then
+  pass "45. Controls: a leftover, a non-live seat's strip and a stray tail in a retired worktree are still flagged"
+else
+  fail "45. Controls (rc=$rc out=$out)"
+fi
 
 echo "=========================================="
 echo "orphan-process-reap: $fails failure(s)"

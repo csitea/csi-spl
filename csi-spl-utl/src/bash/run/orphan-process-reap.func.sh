@@ -31,6 +31,9 @@
 # @description      not start after that id's latest retire (SPL-7680), AND
 # @description   An environ whose AGENT_ID or SPOOL_AGENT_ID names an active
 # @description   id keeps the pid out of every provenance (SPL-7680), AND
+# @description   A live seat's notice strip (spool-notice-pane.sh, its read loop,
+# @description   and a tail whose parent is one) whose --log names an active id
+# @description   is never an orphan, whatever its cwd (SPL-7818), AND
 # @description   3. Process is NOT on the explicit never-list:
 # @description      - tmux (server daemon and client panes, matched on comm/argv0)
 # @description      - systemd (system and user daemons, sd-pam)
@@ -115,6 +118,31 @@ orphan_process_is_never_listed() {
     return 0
   fi
 
+  return 1
+}
+
+# A live seat's notice strip is never an orphan, whatever its cwd (SPL-7818).
+# The strip (spool-notice-pane.sh, and its read loop: a fork with the same
+# command line) or a `tail` whose parent is one belongs to the seat named by
+# its --log paths, <root>/<id>/.pokes/notices.log. True when one of those ids is
+# active; a strip whose seat is not live, or names none, stays a candidate.
+# orphan_process_live_strip <proc dir> <cmdline> <comm> <ppid>; reads active_agents.
+orphan_process_live_strip() {
+  local proc_dir="$1" cmdline="$2" comm="$3" ppid="$4" w prev="" s_id
+  local -a words=()
+  if [[ "$cmdline" != *"/spool-notice-pane.sh "* ]]; then
+    [[ "$comm" == tail && -r "$proc_dir/$ppid/cmdline" ]] || return 1
+    cmdline="$(tr '\0' ' ' <"$proc_dir/$ppid/cmdline" 2>/dev/null)" || return 1
+    [[ "$cmdline" == *"/spool-notice-pane.sh "* ]] || return 1
+  fi
+  read -ra words <<<"$cmdline"
+  for w in "${words[@]}"; do
+    if [[ "$prev" == --log && "$w" =~ /([acgmoqu]-[0-9]+)(@[^/]*)?/\.pokes/notices\.log$ ]]; then
+      s_id="${BASH_REMATCH[1]}"
+      [[ -n "${active_agents[$s_id]:-}" ]] && return 0
+    fi
+    prev="$w"
+  done
   return 1
 }
 
@@ -473,6 +501,8 @@ orphan_process_filter() {
     if orphan_process_is_never_listed "$p_comm" "$p_cmdline"; then
       continue
     fi
+    # A live seat's notice strip or its tail, whatever its cwd (SPL-7818)
+    orphan_process_live_strip "$proc_dir" "$p_cmdline" "$p_comm" "$p_ppid" && continue
 
     # Fallback to extract agent ID from cwd path if environ lacked AGENT_ID
     if [[ -z "${candidate_agent[$cand_pid]:-}" ]]; then

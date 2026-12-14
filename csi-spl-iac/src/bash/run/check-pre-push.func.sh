@@ -414,8 +414,9 @@ _pp_cache_add() {  # <key>
 #   the gate's own code (_PP_SELF_DIR) and _PP_CACHE_V
 #   node + pnpm when the wui part is selected (as _pp_key)
 # Written only by a run with no FAIL (a WARN-pre-existing pass:
-# _pp_tree_pass_warn_ok), never by an override, a lint-only run, PRE_PUSH_LINT=0 / PRE_PUSH_LINT_ONLY (fewer parts
-# than the hook would run), and only when the key still holds at the end.
+# _pp_tree_pass_record), never by an override, a lint-only run, PRE_PUSH_LINT=0
+# or PRE_PUSH_LINT_ONLY (fewer parts than the hook would run), and only when
+# the key still holds at the end.
 _pp_gate_id() {
   cat "$_PP_SELF_DIR/check-pre-push.func.sh" "$_PP_SELF_DIR/check-pre-push-lint.func.sh" \
     "$_PP_SELF_DIR/check-release-note.func.sh" "$_PP_SELF_DIR/check-pre-push-stale-tree.func.sh" \
@@ -452,15 +453,25 @@ _pp_tree_pass_eligible() {  # <only>
 # A pass with WARN parts is recorded too when each one is WARN-pre-existing
 # (SPL-7924): the push worker's gate passed that way, recorded nothing, and the
 # hook re-ran the whole gate inside `git push` until GitHub hung up (git 141).
-# Only while the base's tip IS the merge-base: the key names the merge-base, so
-# the red must be proven on that commit. Never for a WARN-trunk-slow: it is this
-# run's box load, no red trunk has.
-_pp_tree_pass_warn_ok() {  # <tree> <base>; reads _PP_PREEXIST and _PP_TRUNK_SLOW
+# Its line is "<key> warn", written AND honoured only while the base's tip IS
+# the merge-base: the key names the merge-base, so the red must be proven on
+# that commit, and once the base moves on it may be fixed there (R7 W1). Never
+# for a WARN-trunk-slow: it is this run's box load, no red trunk has.
+_pp_tree_base_is_tip() {  # <tree> <base>
   local tip
-  [[ "${_PP_PREEXIST:-0}" -eq 0 ]] && return 0
-  [[ "${_PP_TRUNK_SLOW:-0}" -eq 0 ]] || return 1
   tip="$(git -C "$1" rev-parse -q --verify "$2^{commit}" 2>/dev/null)" || return 1
   [[ "$(git -C "$1" merge-base "$2" HEAD 2>/dev/null)" == "$tip" ]]
+}
+# Does a record vouch for this tree now? A clean pass always, a WARN pass as above.
+_pp_tree_pass_vouches() {  # <key> <tree> <base>
+  _pp_tree_pass_has "$1" && return 0
+  [[ -n "$1" ]] && _pp_tree_pass_has "$1 warn" && _pp_tree_base_is_tip "$2" "$3"
+}
+# Records this run's pass; reads _PP_PREEXIST and _PP_TRUNK_SLOW.
+_pp_tree_pass_record() {  # <key> <tree> <base>
+  [[ "${_PP_PREEXIST:-0}" -eq 0 ]] && { _pp_tree_pass_add "$1"; return 0; }
+  [[ "${_PP_TRUNK_SLOW:-0}" -eq 0 ]] && _pp_tree_base_is_tip "$2" "$3" && _pp_tree_pass_add "$1 warn"
+  return 0
 }
 _pp_tree_pass_add() {  # <key>
   [[ -n "$1" ]] || return 0
@@ -1870,7 +1881,7 @@ do_check_pre_push() {
   # The hook's second run on a tree this gate already passed whole: skip it.
   local tkey=""
   _pp_tree_pass_eligible "$only" && tkey="$(_pp_tree_key "$tree" "$_PP_TIER" "$parts" "$base")"
-  if [[ "$_PP_SKIP" == 1 ]] && _pp_tree_pass_has "$tkey"; then
+  if [[ "$_PP_SKIP" == 1 ]] && _pp_tree_pass_vouches "$tkey" "$tree" "$base"; then
     _pp_verdict tree PASS-tree 0 "key=${tkey:0:12} parts=${parts// /,}"
     do_log "INFO pre-push: PASS -- this exact tree ($(git -C "$tree" rev-parse --short 'HEAD^{tree}' 2>/dev/null)) already passed every part above (key ${tkey:0:12}); nothing re-run"
     return 0
@@ -1888,11 +1899,10 @@ do_check_pre_push() {
     return 1
   fi
   # Record the whole-tree pass: every part PASS or a red trunk has too
-  # (_pp_tree_pass_warn_ok; the advisory typos WARNs do not count), and the
+  # (_pp_tree_pass_record; the advisory typos WARNs do not count), and the
   # tree unchanged since the plan (a part such as cnf can rewrite it).
-  if [[ -n "$tkey" ]] && _pp_tree_pass_warn_ok "$tree" "$base" \
-     && [[ "$(_pp_tree_key "$tree" "$_PP_TIER" "$parts" "$base")" == "$tkey" ]]; then
-    _pp_tree_pass_add "$tkey"
+  if [[ -n "$tkey" && "$(_pp_tree_key "$tree" "$_PP_TIER" "$parts" "$base")" == "$tkey" ]]; then
+    _pp_tree_pass_record "$tkey" "$tree" "$base"
   fi
   do_log "INFO pre-push: all parts PASSED -- safe to push"
   return 0

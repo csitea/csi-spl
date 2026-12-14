@@ -20,6 +20,8 @@
 #        worker's gate, then the hook inside git push = ONE run (SPL-7924)
 #        CONTROLS, each records nothing: 4c a NEW red beside the pre-existing one
 #        (and the hook refuses), 4d a trunk tip HEAD does not hold, 4e WARN-trunk-slow
+#     4f. trunk moved on after a WARN pass -> that record is not honoured
+#     4g. ... after a clean pass -> still honoured
 #     5. the gate's own code changed -> runs
 #     6. a part that rewrites the tree during the run -> records nothing
 #     7. PRE_PUSH_NO_CACHE=1 -> runs
@@ -128,6 +130,17 @@ eq "4b. ... records the tree pass" "$((n0 + 1))" "$(recs)"
 hook; eq "4b. the hook on that tree -> passes" 0 "$?"
 eq "4b. ... and the gate's parts ran ONCE for the push, not twice" 1 "$(runs)"
 eq "4b. ... logged PART tree PASS-tree" yes "$(skipped)"
+# the same tree, trunk's tip moved on and green (R7 W1): that red is no longer
+# pre-existing, so the record must not be honoured. The lane commits nothing in
+# between: one more commit message would change the key and hide the case.
+x="$(git -C "$R" rev-parse trunk)"; git -C "$R" checkout -q trunk; echo good >"$R/csi-spl-api/flag"; git -C "$R" commit -qam "trunk fixes it"
+git -C "$R" checkout -q lane; n0="$(recs)"; : >"$HYG"
+hook; eq "4f. trunk moved on and green after a WARN pass -> the hook runs the gate and refuses" "1 1" "$? $(runs)"
+eq "4f. ... not skipped" no "$(skipped)"
+grep -q ' PART api FAIL ' "$LOG" && pass "4f. ... api logged FAIL" || fail "4f. ... api logged FAIL" "$(cat "$LOG")"
+eq "4f. ... records nothing" "$n0" "$(recs)"
+git -C "$R" branch -qf trunk "$x"; : >"$HYG"
+hook; eq "4f. CONTROL: trunk's tip back on that commit -> skipped again" "0 0 yes" "$? $(runs) $(skipped)"
 # CONTROL: a NEW red beside the pre-existing one, on a trunk that is red too
 echo new >"$R/csi-spl-api/newred"; git -C "$R" add -A; git -C "$R" commit -qm "a new red"
 n0="$(recs)"; : >"$HYG"; hook; eq "4c. CONTROL: a NEW red beside a pre-existing one -> rc 1" 1 "$?"
@@ -152,6 +165,12 @@ grep -q ' PART api WARN-trunk-slow ' "$LOG" && pass "4e. ... (setup) api logged 
 eq "4e. ... records nothing" "$n0" "$(recs)"
 git -C "$R" checkout -q trunk; echo good >"$R/csi-spl-api/flag"; git -C "$R" commit -qam "trunk green"
 git -C "$R" checkout -q lane; git -C "$R" merge -q --no-edit trunk
+
+# 4g. a CLEAN pass does not lean on trunk's tip: it is honoured after a move, as before SPL-7924
+gate; git -C "$R" checkout -q trunk; echo on >"$R/on.txt"; git -C "$R" add -A; git -C "$R" commit -qm "trunk moves, green"
+git -C "$R" checkout -q lane; : >"$HYG"
+hook; eq "4g. a clean pass, then trunk moves -> the hook still skips" "0 0 yes" "$? $(runs) $(skipped)"
+git -C "$R" merge -q --no-edit trunk
 
 # 5. the gate's own code changed
 gate; : >"$HYG"; hook; eq "5. (setup) the hook skips a passed tree" 0 "$(runs)"

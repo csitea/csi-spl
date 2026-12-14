@@ -1496,6 +1496,16 @@ spl_spawn_place_drop_archived() {  # HOLDER ROW
   return 0
 }
 
+# Who queued ROW, as <id>@<box> (SPL-7922): the launcher runs as the orch
+# holder, so a spawn on another box would lose the dispatcher who asked, whom
+# its issue note names. A bare id is of the box that queued the row
+# (writer_box), else of this box. No sender: nothing.
+spl_spawn_place_asker() {  # ROW
+  jq -r --arg box "$ASKS_BOX" '(.from // "") as $f
+    | if $f == "" or ($f | contains("@")) then $f
+      else $f + "@" + (if (.writer_box // "") == "" then $box else .writer_box end) end' <<<"$1"
+}
+
 # Writes the row's topic into BRIEF as its one `Ask-Topic:` line, the lane's
 # binding when its discussion is archived (do_spl_archived_seats_free): it
 # travels with the brief to another box and to lifetime/brief.md. When ROW is
@@ -2306,9 +2316,9 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN]
   # stdout is the launcher's "<ID>[@<box>] <PANE>"; its stderr names other ids
   if [[ -n "${SPAWN_PLACE_LAUNCH_CMD:-}" ]]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
-    out="$(SPAWN_ASK_ID="$id" SPAWN_BOX="${6:-}" BOX_PICK_REVIEW_SEAT="$seat" BOX_PICK_OVERFLOW="$ovf" $SPAWN_PLACE_LAUNCH_CMD "$3" auto "${SPAWN_PLACE_WORKDIR:-$APP_PATH}" "$5" "$4" 2>"$err")" || rc=$?
+    out="$(SPAWN_ASK_ID="$id" SPAWN_ASKED_BY="$(spl_spawn_place_asker "$2")" SPAWN_BOX="${6:-}" BOX_PICK_REVIEW_SEAT="$seat" BOX_PICK_OVERFLOW="$ovf" $SPAWN_PLACE_LAUNCH_CMD "$3" auto "${SPAWN_PLACE_WORKDIR:-$APP_PATH}" "$5" "$4" 2>"$err")" || rc=$?
   else
-    out="$(SPAWN_ASK_ID="$id" SPAWN_BOX="${6:-}" BOX_PICK_REVIEW_SEAT="$seat" BOX_PICK_OVERFLOW="$ovf" SPOOL_AGENT_ID="${holder%@*}" bash "$PROJ_PATH/src/bash/features/spawn-agents/scripts/spawn-window.sh" \
+    out="$(SPAWN_ASK_ID="$id" SPAWN_ASKED_BY="$(spl_spawn_place_asker "$2")" SPAWN_BOX="${6:-}" BOX_PICK_REVIEW_SEAT="$seat" BOX_PICK_OVERFLOW="$ovf" SPOOL_AGENT_ID="${holder%@*}" bash "$PROJ_PATH/src/bash/features/spawn-agents/scripts/spawn-window.sh" \
       "$3" auto "${SPAWN_PLACE_WORKDIR:-$APP_PATH}" "$5" "$4" 2>"$err" 6>&-)" || rc=$?
   fi
   out="$out"$'\n'"$(grep -m1 ' carries issue ' "$err")"$'\n'"$(tail -3 "$err")"; rm -f "$err"

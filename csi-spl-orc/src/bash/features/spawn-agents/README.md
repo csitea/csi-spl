@@ -23,9 +23,15 @@ the reference does it:
   the box user's client is attached to. No spawn ever runs `select-window`.
 - **Isolation.** Each agent gets its own git worktree, `<repo>-wt/<ID>`, on a
   branch off `origin/<trunk>`. An existing `<repo>-wt/<ID>` is reused only
-  when it is a git work tree of its own; any other dir there (a retired id's
-  leftover `.claude/`) is moved to `<repo>-wt/<ID>.stale-<UTC>`, never
-  deleted, and a fresh worktree is made (SPL-2281). A reused worktree moves
+  when it is a git work tree of its own, whichever of the box user and the
+  agent user owns it: what one user's git refuses to read ("dubious
+  ownership") is asked again as the other (`sudo -n`). A dir there with no
+  `.git` (a retired id's leftover `.claude/`) is moved to
+  `<repo>-wt/<ID>.stale-<UTC>`, never deleted, and a fresh worktree is made
+  (SPL-2281). A dir that holds a `.git` neither user's git reads, or that
+  neither can enter, may hold unpushed commits or edits: it is never moved,
+  the spawn fails with one `ERROR` line carrying git's words (SPL-7927,
+  `tests/test-spawn-stale-wt-owner.sh`). A reused worktree moves
   to the new lane's branch `<ID>-<slug>` off `origin/<trunk>`, so the seed
   and the lane map name the branch the lane works on, not the previous
   life's; the old branch keeps its commits. Kept as is: a HEAD already on

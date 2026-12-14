@@ -127,23 +127,49 @@ _spawn_main_checkout() {
   echo "$top"
 }
 
-# DIR is a git work tree of its own, not a plain dir (nor one nested in
-# some other checkout).
-_spawn_is_worktree() {
-  local top
-  [ "$(git -C "$1" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || return 1
-  top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || return 1
-  [ "$(cd "$1" && pwd -P)" = "$(cd "$top" && pwd -P)" ]
+# The hop to the user whose git reads the reused worktree: empty = this user.
+# Set by _spawn_reusable, read by _spawn_wt_git.
+_SP_WT_AS=()
+_spawn_wt_git() { "${_SP_WT_AS[@]}" git -C "$WORKTREE_DIR" "$@"; }
+
+# What DIR is, asked with the hop _SP_WT_AS: rc 0 a git work tree of its own,
+# 1 a dir with no .git of its own (a plain dir, also one nested in another
+# checkout), 2 this user cannot tell (git's or sudo's own words on stdout).
+_spawn_wt_judge() {
+  local out
+  # stdout alone decides: a warning beside the answer is not a refusal
+  [ "$("${_SP_WT_AS[@]}" git -C "$1" rev-parse --is-inside-work-tree --show-prefix 2>/dev/null)" != true ] || return 0
+  # shellcheck disable=SC2016 # $1 expands in the inner shell
+  [ "$("${_SP_WT_AS[@]}" sh -c 'cd "$1" && ls -A >/dev/null && { [ -e .git ] || [ -L .git ] || echo plain; }' _ "$1" 2>/dev/null)" != plain ] || return 1
+  out="$("${_SP_WT_AS[@]}" git -C "$1" rev-parse --is-inside-work-tree --show-prefix 2>&1)"
+  printf '%s' "$out" | tr '\t\n' '  '
+  return 2
 }
 
 # DIR is a worktree to reuse (SPL-2281). A retired id's dir the 24 h sweep
-# left behind (only .claude/) spawned with no worktree and no branch: any dir
-# that is not a work tree is moved aside, never deleted (it may hold a
-# transcript), and the caller makes a fresh worktree in its place.
+# left behind (only .claude/) spawned with no worktree and no branch: a dir
+# with no .git is moved aside, never deleted (it may hold a transcript), and
+# the caller makes a fresh worktree in its place.
+# SPL-7927: a dir this user's git cannot judge is asked again as the other of
+# the box's two users. The box user's git refused the agent user's worktree
+# ("dubious ownership") and a live lane's work was moved aside (c-006,
+# 2026-12-13). A dir that holds a .git, or that neither user can read, may
+# hold unpushed commits or edits: never moved, the spawn fails.
 _spawn_reusable() {
-  local stale
+  local stale u me rc why="" out
   [ -d "$1" ] || return 1
-  _spawn_is_worktree "$1" && return 0
+  me="$(id -un)"; _SP_WT_AS=()
+  out="$(_spawn_wt_judge "$1")"; rc=$?
+  for u in "$SPOOL_BOX_USER" "$SPOOL_AGENT_USER"; do
+    [ "$rc" = 2 ] || break
+    [ "$u" != "$me" ] || continue
+    why+="as ${me}: ${out}; "; me="$u"
+    _SP_WT_AS=(sudo -n -H -u "$u")
+    out="$(_spawn_wt_judge "$1")"; rc=$?
+  done
+  [ "$rc" != 0 ] || return 0
+  _SP_WT_AS=()
+  [ "$rc" != 2 ] || _sp_fail "${1} holds a .git or is closed to us, and git does not read it as a work tree (${why}as ${me}: ${out}): it may hold unpushed commits or edits, so it is NOT moved aside and the spawn is refused -- fix its owner or its .git, or move it by hand"
   stale="${1}.stale-$(date -u +%Y%m%dT%H%M%SZ)"
   _sp_plan worktree "stale ${1}: not a git work tree, move to ${stale}"
   _sp_live || return 1
@@ -166,19 +192,19 @@ _spawn_reusable() {
 # not an upstream: a lane pushes HEAD:master, its work is safe only there.
 _spawn_reuse_branch() {
   local cur cand n ahead
-  cur="$(git -C "$WORKTREE_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null)"
+  cur="$(_spawn_wt_git rev-parse --abbrev-ref HEAD 2>/dev/null)"
   if [ -n "$cur" ] && { [ "$cur" = "$BRANCH" ] || [[ "$cur" =~ ^${BRANCH}-[0-9]+$ ]]; }; then
     BRANCH="$cur"
     _sp_plan worktree "reuse ${WORKTREE_DIR} (branch ${BRANCH})"
     return 0
   fi
-  ahead="$(git -C "$WORKTREE_DIR" rev-list --count "origin/${DEFBRANCH}..HEAD" 2>/dev/null)"
+  ahead="$(_spawn_wt_git rev-list --count "origin/${DEFBRANCH}..HEAD" 2>/dev/null)"
   if [ "${SPAWN_REUSE_ID:-0}" = 1 ] && [ -n "$cur" ] && [ "$cur" != HEAD ] && [ "${ahead:-0}" -gt 0 ]; then
     BRANCH="$cur"
     _sp_plan worktree "reuse ${WORKTREE_DIR} (branch ${BRANCH}, ${ahead} unpushed commits kept)"
     return 0
   fi
-  if [ -n "$(git -C "$WORKTREE_DIR" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+  if [ -n "$(_spawn_wt_git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
     echo "WARN: ${WORKTREE_DIR} has tracked changes on ${cur:-?}: kept on it, not moved to ${BRANCH}" >&2
     BRANCH="${cur:-$TITLE}"
     _sp_plan worktree "reuse ${WORKTREE_DIR} (branch ${BRANCH}, tracked changes kept)"
@@ -191,7 +217,7 @@ _spawn_reuse_branch() {
   BRANCH="$cand"
   _sp_plan worktree "reuse ${WORKTREE_DIR} (branch ${cur:-?} -> ${BRANCH} off origin/${DEFBRANCH})"
   _sp_live || return 0
-  if git -C "$WORKTREE_DIR" switch -q -c "$BRANCH" "origin/${DEFBRANCH}" 2>/dev/null; then
+  if _spawn_wt_git switch -q -c "$BRANCH" "origin/${DEFBRANCH}" 2>/dev/null; then
     echo "INFO: ${WORKTREE_DIR} moved from ${cur:-?} to ${BRANCH} off origin/${DEFBRANCH}"
   else
     echo "WARN: ${WORKTREE_DIR} would not switch to ${BRANCH}: kept on ${cur:-?}" >&2
@@ -235,7 +261,7 @@ _spawn_sync_main() {
 # fails the spawn with git's own message; only a dir with no .git at or
 # above it runs in place (lib/git-refused.inc.sh).
 _spawn_worktree() {
-  local rv n cand safe_slug why
+  local rv n cand safe_slug why hook_dir
   RUNDIR="$WORKDIR"
   REPO=""; BRANCH=""; WORKTREE_DIR=""; DEFBRANCH="master"
 
@@ -263,7 +289,10 @@ _spawn_worktree() {
     RUNDIR="$WORKTREE_DIR"
     if _sp_live; then
       echo "INFO: reusing existing worktree ${WORKTREE_DIR}"
-      bash "${_SP_DIR}/install-pre-push-hook.sh" "$WORKTREE_DIR" >/dev/null 2>&1 || true
+      # The hook lives in the common git dir: a worktree only the other user's
+      # git reads gets it through REPO, which this user's git reads.
+      hook_dir="$WORKTREE_DIR"; [ "${#_SP_WT_AS[@]}" = 0 ] || hook_dir="$REPO"
+      bash "${_SP_DIR}/install-pre-push-hook.sh" "$hook_dir" >/dev/null 2>&1 || true
     fi
     # A respawn into a worktree made before SPAWN_AGENT_ACL gets it now.
     [ -z "${SPAWN_AGENT_ACL:-}" ] || _sp_agent_acl "$WORKTREE_DIR"

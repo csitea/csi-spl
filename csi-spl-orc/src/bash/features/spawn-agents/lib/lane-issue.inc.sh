@@ -570,9 +570,34 @@ li_review_lane() {
     (( rc == 2 )) && return 1
     printf '%s\n' "${a:-the owning lane}"; return 0
   fi
-  grep -m1 '^# ' "$life/brief.md" 2>/dev/null | grep -qiE '\b(R7|re-?review(er)?|reviewer|language review|review seat|review only|panel seat|doc review)\b' || return 1
+  li_review_head "$life/brief.md" || return 1
   (( rc == 0 )) || return 1
   printf '%s\n' "$a"
+}
+
+# li_review_head BRIEF: 0 when the brief's heading says review (R7, reviewer,
+# re-review, language review, review seat, review only, panel seat, doc review).
+li_review_head() {
+  grep -m1 '^# ' "$1" 2>/dev/null | grep -qiE '\b(R7|re-?review(er)?|reviewer|language review|review seat|review only|panel seat|doc review)\b'
+}
+
+# li_other_holder ROOT SELF KEY -> the first other live lane of this box (a
+# registry.tsv row) whose lifetime/issue is KEY and that has not ended it (no
+# lifetime/issue-end); rc 1: none. Lanes of other boxes are not read. Used by
+# do_spl_lane_issue's end (SPL-7824): a shared brief with no Author: line and
+# no review heading names no owner but "the owning lane"; with no such holder
+# it is that owner and may end KEY (c-024 on SPL-7557, paused: its onhold end
+# was refused, and its PAUSED exit wants that end).
+li_other_holder() {
+  local id
+  [ -r "$1/registry.tsv" ] || return 1
+  while IFS= read -r id; do
+    [ -n "$id" ] && [ "$id" != "$2" ] || continue
+    [ -e "$1/$id/lifetime/issue-end" ] && continue
+    [ "$(grep -m1 -oE "^${LI_KEY_RE}\$" "$1/$id/lifetime/issue" 2>/dev/null)" = "$3" ] || continue
+    printf '%s\n' "$id"; return 0
+  done < <(cut -f1 "$1/registry.tsv" | sed -E 's/^.*: //; s/@.*//' | awk '!seen[$0]++')
+  return 1
 }
 
 # li_author_of BRIEF SELF -> the brief's first Author: line as an owner: the

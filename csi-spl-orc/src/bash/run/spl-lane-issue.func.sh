@@ -52,6 +52,9 @@
 # @description     review heading with an Author: line naming another lane or
 # @description     a placement) is refused in one line naming the owner, any
 # @description     status, nothing changed (SPL-6099): its exit needs no end.
+# @description     A shared brief with no Author: line and no review heading
+# @description     only shares while another live lane here holds the key
+# @description     (SPL-7824: else it owns it, and may end it onhold).
 # @description   LANE_ISSUE_OP=end LANE_ISSUE_STATUS=done (SPL-2229: the lane's
 # @description     work landed in ANOTHER repo, so no csi-spl commit can close
 # @description     its key): LANE_LANDED_REPO=<name> LANE_LANDED_SHA=<sha>. The
@@ -190,10 +193,22 @@ spl_lane_issue_life() {
 # lane was placed on, and an `Issue-Role: shared` brief line, or a review
 # heading with an Author: line naming another lane or a placement. Such a
 # lane's /exit-clean passes with no end (li_gate); the owner ends or lands it.
+#
+# SPL-7824 (c-024 on SPL-7557, paused): a shared brief with no Author: line and
+# no review heading names no other owner. Unless another live lane of this box
+# holds the key (li_other_holder, then named), the lane owns it and its end
+# goes through; refused, its PAUSED exit wanted the onhold end it could not write.
 spl_lane_issue_shared() {
   local d="${SLI_LIFE%/lifetime}" key owner
   key="$(spl_lane_issue_key "$SLI_LIFE")" || return 0
   owner="$(li_review_lane "${d%/*}" "${d##*/}" "$key")" || return 0
+  if ! grep -qiE '^Author[*_ ]*:' "$SLI_LIFE/brief.md" 2>/dev/null && ! li_review_head "$SLI_LIFE/brief.md"; then
+    local root="${d%/*}"; [[ "${root##*/}" == .retired ]] && root="${root%/*}" # a retired generation: the live lanes are the root's
+    owner="$(li_other_holder "$root" "${1%%.*}" "$key")" || {
+      do_log "INFO $key: lane $1 shares it by its brief, but names no Author: and no other live lane here holds it: it owns it (SPL-7824)"
+      return 0
+    }
+  fi
   do_log "FATAL refused, nothing changed: $key is $owner's, lane $1 only reviews or shares it (lifetime/origin-issue + its brief): its /exit-clean passes with no end, and $owner lands or ends $key"
   return 1
 }

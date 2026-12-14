@@ -1035,6 +1035,49 @@ run AGENT_ID=m-486 LANE_ISSUE_OP=end LANE_ISSUE_REASON='panel seat done' DRY_RUN
   pass "control: no origin-issue (the lane filed it): the end goes through" || fail "shared control (rc=$rc): $(cat "$T/o")"
 rm -rf "$S/m-486"
 
+# SPL-7824 (c-024 on SPL-7557, paused): a lane placed on its own issue whose
+# brief got `Issue-Role: shared` (the SPL-6167 docs stamp) with no Author: line
+# and no review heading, the only live lane on it, owns it: its onhold end goes
+# through, else the PAUSED exit gate wants an onhold end this refused. RED on
+# 4ce842b78: "SPL-7557 is the owning lane's, lane c-024 only reviews or shares it".
+mkdir -p "$S/c-024/lifetime" "$S/c-025/lifetime"
+echo SPL-7557 >"$S/c-024/lifetime/issue"; echo SPL-7557 >"$S/c-024/lifetime/origin-issue"
+printf '%s\n' '# Lane brief: docs - the paused-lane runbook line (claude, one small task)' '' 'Issue: SPL-7557' 'Kind: specs_and_docs' 'Issue-Role: shared' >"$S/c-024/lifetime/brief.md"
+printf 'c-024\tclaude\t%%1\t/wt/c-024\t20261212T000000Z\tc-001\n' >"$S/registry.tsv"
+run AGENT_ID=c-024 LANE_ISSUE_OP=end LANE_ISSUE_STATUS=onhold LANE_ISSUE_REASON='paused by c-001' DRY_RUN=0
+[[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-7557|--status|onhold|' "$T/calls.log" && [[ "$(cut -f1 "$S/c-024/lifetime/issue-end" 2>/dev/null)" == onhold ]] &&
+  pass "SPL-7824: the only live lane on its placed shared key (no Author:, no review heading) ends it onhold" || fail "SPL-7824 sole lane (rc=$rc): $(cat "$T/o") / $(cat "$T/calls.log")"
+# CONTROL: another live lane here holds the key (not ended): still refused, naming it.
+rm -f "$S/c-024/lifetime/issue-end"; echo SPL-7557 >"$S/c-025/lifetime/issue"
+printf 'c-025\tclaude\t%%2\t/wt/c-025\t20261212T000001Z\tc-001\n' >>"$S/registry.tsv"
+run AGENT_ID=c-024 LANE_ISSUE_OP=end LANE_ISSUE_STATUS=onhold LANE_ISSUE_REASON='paused by c-001' DRY_RUN=0
+[[ $rc -ne 0 && ! -s "$T/calls.log" && ! -e "$S/c-024/lifetime/issue-end" ]] &&
+  grep -q "FATAL refused, nothing changed: SPL-7557 is c-025's, lane c-024 only reviews or shares it" "$T/o" &&
+  pass "SPL-7824 control: a live lane c-025 holds the key: the sharer's end is refused naming c-025" || fail "SPL-7824 holder (rc=$rc): $(cat "$T/o")"
+# ... a holder that ended its issue, or has no registry row, holds nothing.
+printf 'onhold\tx\t2026-12-12T00:00:00Z\n' >"$S/c-025/lifetime/issue-end"
+run AGENT_ID=c-024 LANE_ISSUE_OP=end LANE_ISSUE_STATUS=onhold LANE_ISSUE_REASON='paused by c-001' DRY_RUN=0
+[[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-7557|--status|onhold|' "$T/calls.log" &&
+  pass "SPL-7824: a holder that ended the key holds nothing: the end goes through" || fail "SPL-7824 ended holder (rc=$rc): $(cat "$T/o")"
+rm -f "$S/c-024/lifetime/issue-end" "$S/c-025/lifetime/issue-end"; sed -i '/^c-025/d' "$S/registry.tsv"
+run AGENT_ID=c-024 LANE_ISSUE_OP=end LANE_ISSUE_STATUS=onhold LANE_ISSUE_REASON='paused by c-001' DRY_RUN=0
+[[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-7557|--status|onhold|' "$T/calls.log" &&
+  pass "SPL-7824: a lane dir with no registry row (not live) holds nothing" || fail "SPL-7824 no row (rc=$rc): $(cat "$T/o")"
+# CONTROL: a review heading with the same shared line stays a reviewer, sole or not.
+rm -f "$S/c-024/lifetime/issue-end"
+sed -i '1s/.*/# Lane brief: R7 reviewer of SPL-7557/' "$S/c-024/lifetime/brief.md"
+run AGENT_ID=c-024 LANE_ISSUE_OP=end LANE_ISSUE_STATUS=onhold LANE_ISSUE_REASON='paused by c-001' DRY_RUN=0
+[[ $rc -ne 0 && ! -s "$T/calls.log" ]] && grep -q "FATAL refused, nothing changed: SPL-7557 is the owning lane's, lane c-024" "$T/o" &&
+  pass "SPL-7824 control: a shared R7 brief, the only live lane, is still refused" || fail "SPL-7824 R7 (rc=$rc): $(cat "$T/o")"
+# A retired generation (window closed, .retired/<id>.<utc>) reads the live lanes of the root.
+sed -i '1s/.*/# Lane brief: docs - the paused-lane runbook line (claude, one small task)/' "$S/c-024/lifetime/brief.md"
+mkdir -p "$S/.retired" && mv "$S/c-024" "$S/.retired/c-024.20261212T000000Z"
+printf 'c-025\tclaude\t%%2\t/wt/c-025\t20261212T000001Z\tc-001\n' >>"$S/registry.tsv"
+run AGENT_ID=c-024 LANE_ISSUE_OP=end LANE_ISSUE_STATUS=onhold LANE_ISSUE_REASON='paused by c-001' DRY_RUN=0
+[[ $rc -ne 0 && ! -s "$T/calls.log" ]] && grep -q "FATAL refused, nothing changed: SPL-7557 is c-025's, lane c-024" "$T/o" &&
+  pass "SPL-7824: a retired generation still sees the live holder c-025 in the root's registry" || fail "SPL-7824 retired (rc=$rc): $(cat "$T/o")"
+rm -rf "$S/.retired/c-024.20261212T000000Z" "$S/c-024" "$S/c-025" "$S/registry.tsv"
+
 # b40-02 (SPL-6294): an R7 reviewer lane (a review heading, an Author: line
 # naming the fixer) placed on a key the closer already set done leaves its
 # status and assignee alone: only the placement comment (the red control

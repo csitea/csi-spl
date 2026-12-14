@@ -9,7 +9,7 @@
 # @description   1. CI reds per job (csi-spl-iac do_report_ci_gate, its failed
 # @description      runs created in the window); a job stopped by the gate's
 # @description      fail-fast is counted on one line, not listed,
-# @description   2. reverts on master (git log --grep='^Revert' in the window),
+# @description   2. reverts on master (subject Revert ... or revert(<scope>): ...),
 # @description   3. lanes that ended without landing (issues ended diss), each
 # @description      with who set the diss when the issue list can tell,
 # @description   4. the owner's messages in the lease's workspace, ids only (a
@@ -405,7 +405,10 @@ spl_reflection_ci_reds() {
 }
 
 # spl_reflection_reverts <since iso> <until iso>: the reverts on REFLECTION_REF,
-# the commits whose SUBJECT starts with Revert (as git revert writes it).
+# the commits whose SUBJECT starts with Revert (as git revert writes it) or
+# revert(<scope>)!?: / revert: (the fleet's commit rules), the closer's REVERT
+# (issue-close-landed.py). Section 2 missed 4f9ec37e8 revert(wui, SPL-7835)
+# on 2026-12-13: the old $4 ~ /^Revert/ read one word of the subject.
 # git log --grep reads every line of the message, so a body line such as
 # "Reverted: postgres PASS" listed a feat commit (2026-11-26, 6a8907804).
 spl_reflection_reverts() {
@@ -416,7 +419,7 @@ spl_reflection_reverts() {
   fi
   out="$(git -c safe.directory='*' -C "$repo" log "$ref" --since="$1" --until="$2" --format='- %h %cI %s' 2>&1)" ||
     { echo "(not read: git log $ref: $(tail -1 <<<"$out" | cut -c1-200))"; return 0; }
-  out="$(awk '$4 ~ /^Revert/' <<<"$out")"
+  out="$(awk '{ s = $0; sub(/^- [^ ]+ [^ ]+ /, "", s) } s ~ /^(Revert([^A-Za-z0-9_]|$)|revert(\([^)]*\))?!?:)/' <<<"$out")"
   echo "${out:-(none)}"
 }
 

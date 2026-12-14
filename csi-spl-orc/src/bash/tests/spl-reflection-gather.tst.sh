@@ -138,6 +138,10 @@
 #      topics: the typed row alone is listed and is the one origin topic;
 #      one count line per generated kind. Red control: the old SQL's three
 #      columns list all six and make all six origin topics
+#  22. section 2 lists a conventional revert too (SPL-7897): a fixture repo
+#      with a Revert "x" commit, a revert(wui, SPL-1): x commit and a feat
+#      whose body has a "Reverted:" line lists exactly the first two. Red
+#      control: master's awk '$4 ~ /^Revert/' lists only the first
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -747,11 +751,32 @@ got="$(s2 "$FUNC")"
 got="$(REFLECTION_REPO="$R2" REFLECTION_REF=master REFLECTION_FETCH=0 \
   bash -c 'do_log() { :; }; source "$0"; spl_reflection_reverts 2026-01-16T00:00:00Z 2026-01-17T00:00:00Z' "$FUNC" 2>&1)"
 [[ "$got" == "(none)" ]] && pass "20. no commit in the window: (none)" || fail "20. empty: $got"
-sed -e "s|--until=\"\$2\" --format=|--until=\"\$2\" --grep='^Revert' --format=|" -e "/^  out=\"\$(awk '\$4 ~ \/^Revert\/'/d" \
+sed -e "s|--until=\"\$2\" --format=|--until=\"\$2\" --grep='^Revert' --format=|" -e "/^  out=\"\$(awk '{ s = /d" \
   "$FUNC" >"$T/reverts-old.func.sh"
 got="$(s2 "$T/reverts-old.func.sh")"
 grep -q -- "--grep='^Revert'" "$T/reverts-old.func.sh" && grep -q "^- $BODY_REV " <<<"$got" && grep -q "^- $REAL_REV " <<<"$got" &&
   pass "20. red control: master's --grep='^Revert' lists both, the body line too" || fail "20. red control: $got"
+
+# --- 22. section 2: a conventional revert(<scope>): is a revert too (SPL-7897) ----------
+R3="$T/repo-rev3"
+git init -q -b master "$R3"
+at3() { GIT_AUTHOR_DATE="$1" GIT_COMMITTER_DATE="$1" git -C "$R3" -c user.name='FirstName LastName' \
+  -c user.email=dev@example.com commit -q --allow-empty -m "$2" -m "${3:-}"; }
+at3 2026-01-15T08:00:00Z 'Revert "x"' 'This reverts commit 0000000.'
+GIT_REV="$(git -C "$R3" rev-parse --short HEAD)"
+at3 2026-01-15T09:00:00Z 'revert(wui, SPL-1): x'
+CONV_REV="$(git -C "$R3" rev-parse --short HEAD)"
+at3 2026-01-15T10:00:00Z 'feat(api, SPL-2): a body line starts with Reverted' 'Reverted: postgres PASS, memory PASS.'
+s3() { REFLECTION_REPO="$R3" REFLECTION_REF=master REFLECTION_FETCH=0 \
+  bash -c 'do_log() { :; }; spl_zombie_night() { :; }; source "$0"; spl_reflection_reverts 2026-01-15T00:00:00Z 2026-01-16T00:00:00Z' "$1" 2>&1; }
+got="$(s3 "$FUNC")"
+[[ "$got" == "- $CONV_REV 2026-01-15T09:00:00Z revert(wui, SPL-1): x
+- $GIT_REV 2026-01-15T08:00:00Z Revert \"x\"" ]] &&
+  pass "22. Revert \"x\", revert(wui, SPL-1): x and a body 'Reverted:' line: exactly the first two listed" || fail "22. reverts: $got"
+sed -e "s|^  out=\"\$(awk '{ s = .*|  out=\"\$(awk '\$4 ~ /^Revert/' <<<\"\$out\")\"|" "$FUNC" >"$T/reverts-awk4.func.sh"
+got="$(s3 "$T/reverts-awk4.func.sh")"
+grep -q "awk '\$4 ~ /^Revert/'" "$T/reverts-awk4.func.sh" && [[ "$got" == "- $GIT_REV 2026-01-15T08:00:00Z Revert \"x\"" ]] &&
+  pass "22. red control: master's awk '\$4 ~ /^Revert/' lists only Revert \"x\"" || fail "22. red control: $got"
 
 # --- 21. section 4: typed posts listed, generated ones counted (SPL-7311) ----------
 T_TY=a0000000-0000-4000-8000-0000000000a1; T_AI=a0000000-0000-4000-8000-0000000000a2

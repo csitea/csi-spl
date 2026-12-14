@@ -272,6 +272,54 @@ task measures each box's crontab before removing lines. If the owner picks
 (b), the seats keep their own hourly crons and this section is dropped;
 nothing else in the spec depends on it.
 
+### 4.5 A box whose watchdog only observes (SPL-7919)
+
+The S3 row of 4.3 needs a watchdog that acts. On a box where it only
+observes (`WD_INST_DRY=1`), a seat whose process exited stayed down until a
+reboot. There, and only there, `do_spl_seat_exit_resume`
+(`csi-spl-orc/src/bash/run/spl-seat-exit-resume.func.sh`) brings it back. It
+runs every minute from the box cron row `seat-exit-resume`, which installs
+only where `box.env` `BOX_CRONS_ROLES` names `seat-resume`. Take that role
+out before the box's watchdog is switched to act: one restart path per box.
+
+It is a `--resume` of the seat's OWN session through
+`do_spl_agent_identity_restore`: same id, same tmux window, same worktree,
+the agent user. It is not the new session of 4.1.
+
+| the tick sees | action |
+|---|---|
+| the seat's window at a bare shell prompt, no process carrying its id, none of the records below, for 120 s | resume it: at most one seat per tick, role seats first, none while the 1-min load is at 80% of the cpus |
+| a live process carries the id or holds its session, also with its window closed | nothing: never a second copy |
+| the window is gone | nothing: it was closed, or the tmux server restarted (a reboot: 10.1; by hand: `do_spl_agent_identity_restore`) |
+| something runs at the left prompt | nothing: a person is using it |
+| the box is fenced or held (10.2) | nothing starts |
+
+**Never resumed**, each read from its file on every tick:
+
+| record | says |
+|---|---|
+| no row for the id in `registry.tsv` (moved to `registry.retired.tsv`), or no `agents/<id>.json` | retired |
+| `<id>/lifetime/done`, not older than `session.json`'s start | finished (`/exit-clean`) |
+| `<id>/lifetime/rebirth` | a planned end; its new session is the watchdog's job, so on an observing box it stays down |
+| `<id>/lifetime/heldout`, `dispatch/wd/<id>.heldout` | held out (6.1) |
+| `<id>/lifetime/work-window-held` | closed by its work window (spec 166) |
+| `<id>/.human-hold`, not expired | a person holds it |
+| the recorded worktree is gone | finished |
+
+A role seat (001 to 003) gets no `done` from `/exit-clean`, so one that
+exits with no successor is resumed. A CLI ended by typing `/exit` leaves no
+record either: put a hold on the seat first (`do_spl_wd_hold`).
+
+**Tries**: 4, with 2, 10 and 30 minutes between them. A seat down again
+within the hour is a failed try, and so is a start the restore refused; a
+held id lock is not. While the login check's probe says this box's claude
+login is expired or limited, a claude seat's due try is counted without a
+start. After the last try the orchestrator gets ONE alert and the seat is
+left alone until it runs again. A dead login is one alert for the box, not
+one per seat; renewing the login does not bring back a seat already given up.
+
+Test: `csi-spl-orc/src/bash/features/spawn-agents/tests/test-seat-exit-resume.sh`.
+
 ## 5. The handoff (H1..H4, R7, W2)
 
 ### 5.1 Files, one writer each

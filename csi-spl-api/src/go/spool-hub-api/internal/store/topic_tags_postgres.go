@@ -25,7 +25,7 @@ const topicTagLock = `INSERT INTO topic_tag_stamps (tenant_id, task_id, updated_
 	ON CONFLICT (tenant_id, task_id) DO UPDATE SET updated_at = EXCLUDED.updated_at`
 
 // topicTagSlugs reads an object's slugs of kind $3, sorted. Every topic
-// read names kind 'topic' (rdb 0375): a task id is never a document's or an
+// read names kind 'topic' (rdb 0381): a task id is never a document's or an
 // entry's id, the predicate keeps that so if one ever is.
 const topicTagSlugs = `SELECT t.slug FROM topic_tag_links l
 	JOIN topic_tags t ON t.tenant_id = l.tenant_id AND t.tag_id = l.tag_id
@@ -286,7 +286,7 @@ func mvDeleteTopicTags(m *pgMove, t MoveTable) error {
 
 // remapTopicTagsTx writes the links of the <SRC> topics olds under <DST> as
 // the topics news (parallel; a move passes the same ids), by slug, each
-// link keeping its kind (a move's docs too, rdb 0375). Each slug
+// link keeping its kind (a move's docs too, rdb 0381). Each slug
 // <DST> lacks gets a new tag_id (internal/uid, spec 196 2.1). It answers the
 // links written. Runs asOperator (both workspaces).
 func remapTopicTagsTx(ctx context.Context, tx pgx.Tx, src, dst string, olds, news []string) (int, error) {

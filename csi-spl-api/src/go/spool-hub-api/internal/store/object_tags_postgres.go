@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Postgres side of object_tags.go (rdb 0375, spec 196 section 9). A write is
+// Postgres side of object_tags.go (rdb 0381, spec 196 section 9). A write is
 // AddTopicTag's, on a document: one transaction in the workspace's scope
 // with the reader's human (humanScope: a document locked to another person
 // reads as no row, rdb 0256), the document's topic_tag_stamps row first,

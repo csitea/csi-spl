@@ -1,4 +1,4 @@
--- 0375_global_tags_docs_events.sql - Qto documents and calendar entries join
+-- 0381_global_tags_docs_events.sql - Qto documents and calendar entries join
 -- the one tag table (spec 196 section 9, SPL-7830). Forward-only, idempotent
 -- (a second apply changes nothing).
 --
@@ -208,7 +208,7 @@ BEGIN
         WHERE k.tenant_id = e.tenant_id AND k.task_id = e.event_id AND k.kind = 'event'
             AND t.slug = calendar_tag_slug(c.name));
     IF missing > 0 THEN
-        RAISE EXCEPTION '0375_global_tags_docs_events: % calendar tag(s) have no tag link', missing;
+        RAISE EXCEPTION '0381_global_tags_docs_events: % calendar tag(s) have no tag link', missing;
     END IF;
 END
 $$;

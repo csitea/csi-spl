@@ -339,12 +339,12 @@ func topicPausedOn(tenant string) string {
 }
 
 // taggedTasks is the topic task ids linked to the tag slug (spec 196
-// section 8), kind 'topic' (rdb 0375).
+// section 8), kind 'topic' (rdb 0381).
 func (c *sqlc) taggedTasks(slug string) string {
 	return c.taggedObjects(slug, TagKindTopic)
 }
 
-// taggedObjects is the ids of kind (rdb 0375) linked to the tag slug: one
+// taggedObjects is the ids of kind (rdb 0381) linked to the tag slug: one
 // probe of topic_tags' (tenant_id, slug) key and topic_tag_links_by_tag.
 func (c *sqlc) taggedObjects(slug, kind string) string {
 	return "SELECT ttl.task_id FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id" +

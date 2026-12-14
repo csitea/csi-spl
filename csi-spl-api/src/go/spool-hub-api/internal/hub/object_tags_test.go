@@ -11,7 +11,7 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
-// Spec 196 section 9 (rdb 0375, SPL-7830): Qto documents and calendar
+// Spec 196 section 9 (rdb 0381, SPL-7830): Qto documents and calendar
 // entries in the one tag table. The owner (HUM-10, t1 da6aac64): "Issues,
 // discussions, QTO docs, everything, calendar entries". tag:<name> finds
 // them beside the topics and issues; each through its own door.

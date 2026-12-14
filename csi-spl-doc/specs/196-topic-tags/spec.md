@@ -761,7 +761,7 @@ channels (a container), people, members, agents and boxes (entities, not
 documents), files, expenses and releases (machine records), goals (not
 named by the owner).
 
-### 9.2 One table, a kind column (rdb 0375)
+### 9.2 One table, a kind column (rdb 0381)
 
 - `topic_tag_links.kind`: `topic` (the default: a topic, a discussion, an
   issue), `doc` (`workspace_doc.id`) or `event` (`calendar_events.event_id`).

@@ -24,7 +24,7 @@ import (
 // Audiences match any. The answer overlaps Range, by start then id, after
 // the cursor (AfterStart, AfterID) when AfterID is set, at most Limit rows.
 // Tags keeps the entries linked to every one of those slugs in the one tag
-// table (spec 196 section 9, rdb 0375: an entry's calendar tags).
+// table (spec 196 section 9, rdb 0381: an entry's calendar tags).
 type CalendarQuery struct {
 	Text       string
 	Tags       []string

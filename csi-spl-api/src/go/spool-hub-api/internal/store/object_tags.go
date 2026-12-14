@@ -13,16 +13,16 @@ import (
 )
 
 // Qto documents and calendar entries in the one tag table (spec 196 section
-// 9, rdb 0375, SPL-7830). topic_tag_links is the workspace's (object, tag)
+// 9, rdb 0381, SPL-7830). topic_tag_links is the workspace's (object, tag)
 // table; its kind says what the object is. A topic, a discussion and an
 // issue are kind topic (topic_tags.go, rdb 0371); a Qto document is kind doc,
 // tagged here; a calendar entry is kind event, and its tags are its calendar
 // tags (rdb 0296, the calendar's own editor and colours), linked by rdb
-// 0375's calendar_event_tags_sync. Who may read or tag the object is the
+// 0381's calendar_event_tags_sync. Who may read or tag the object is the
 // hub's (the doc routes' grant, the calendar's audience); the store keeps
 // every read and write in the workspace's own scope.
 
-// The kinds of topic_tag_links.kind (rdb 0375's CHECK).
+// The kinds of topic_tag_links.kind (rdb 0381's CHECK).
 const (
 	TagKindTopic = "topic"
 	TagKindDoc   = "doc"
@@ -84,7 +84,7 @@ func checkObjectTagRead(tenant, kind string) error {
 	return checkTenant(tenant)
 }
 
-// CalendarTagSlug is rdb 0375's calendar_tag_slug: the tag slug a calendar
+// CalendarTagSlug is rdb 0381's calendar_tag_slug: the tag slug a calendar
 // tag's name stands for, or "" when the name is no tag. NormalizeTopicTag's
 // rule, except that a combining mark is refused (the SQL twin's
 // [[:alnum:]] has none).

@@ -396,18 +396,28 @@ r="$(stale_run 1)"
 [[ "$r" != "0 0 free" ]] && pass "11. RED control: no fence lock fences on the stale due ($r)" ||
   fail "11. RED control: no fence lock did not fence on the stale due ($r)"
 # retry_run NOLOCK: c-050's fence wip push failed; two instances unfence at
-# once (0.3 s apart), the retry push slow (1 s); prints: c-050 pushes, retry lines,
-# UNFENCED lines, UNHELD lines
+# once: instance 3 starts once instance 2 is inside its retry push (the stub
+# marks $T/wip.in.<pid>), so 2 has taken the fence state and not yet lifted it.
+# Locked, the retry push is slow (1 s). NOLOCK (the RED control), the push
+# holds until both instances are inside it (a barrier, 50 s cap, under
+# WD_FENCE_WIP_TIMEOUT's 60): the overlap is certain, never a 0.3 s race lost
+# on a loaded runner (CI run 49326868398 read 2 1 1 0). Prints: c-050 pushes,
+# retry lines, UNFENCED lines, UNHELD lines
 retry_run() {
   local i
-  reset; rm -f "$T/net"
-  printf '#!/usr/bin/env bash\nsleep 1\necho "wip $ID" >> "$T/acts"\n' > "$T/bin/wipslow"; chmod +x "$T/bin/wipslow"
+  reset; rm -f "$T/net" "$T"/wip.in.*
+  if [[ "$1" == 1 ]]; then
+    printf '#!/usr/bin/env bash\n: > "$T/wip.in.$$"\nfor (( n = 500; n > 0; n-- )); do m=("$T"/wip.in.*); (( ${#m[@]} >= 2 )) && break; sleep 0.1; done\necho "wip $ID" >> "$T/acts"\n' > "$T/bin/wipslow"
+  else
+    printf '#!/usr/bin/env bash\n: > "$T/wip.in.$$"\nsleep 1\necho "wip $ID" >> "$T/acts"\n' > "$T/bin/wipslow"
+  fi
+  chmod +x "$T/bin/wipslow"
   ticks8 0 0 ok; ticks8 30 120 silent
   echo ok > "$T/hub"
   for i in 2 3; do
-    # instance 3 0.3 s later: its beat's tmp file is named by $$, shared here
+    # instance 3 once instance 2 is in its retry push: its beat's tmp file is named by $$, shared here
     ( fence11_tick() { WD_WIP_CMD="$T/bin/wipslow"; WD_INST=$i spl_wd_fence "$@"; }
-      (( i == 3 )) && sleep 0.3
+      (( i == 3 )) && wait_event 50 compgen -G "$T/wip.in.*" > /dev/null
       SPL_WD_FENCE_NOLOCK="$1" DRY_RUN=0 wd fence11_tick $(( T0 + 150 )) "$T/tick" ) &
   done
   wait

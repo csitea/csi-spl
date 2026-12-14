@@ -138,6 +138,15 @@
 #      orc suite ran on as an orphan (ppid 1) after its rotation (2026-12-12
 #      20:53Z). Never another lane's run or ticket. Red control
 #      (origin/master + this case): 40a/40b rotated, 40d orphan left.
+#  41. SPL-7970: c-701@sat was closed and retired (do_spl_archived_seats_free)
+#      4 min into its rotation and nobody was told. A rotation of an id with
+#      an identity record is watched; the record gone with no ACCEPTED since
+#      the rotation started = ONE note to the orch lease holder naming the
+#      retired record and the issue end; no second note; controls: an
+#      ACCEPTED since the start = INFO only, the record still there = none
+#      (the watch ends after ROTATE_LANE_LOST_WATCH), an ACCEPTED older than
+#      the rotation counts for nothing, a dry run only plans. Red control
+#      (origin/master + this case): no watch file, no note.
 #------------------------------------------------------------------------------
 # shellcheck disable=SC2034 # rc and M are read inside the check strings (eval)
 set -uo pipefail
@@ -1092,6 +1101,49 @@ check "40d. past the cap (cnf rotate_defer_max_s): rotated" 'grep -q "lane-c-405
 check "40d. no orphan: the old session's run and its child stopped, its ticket removed" '[ ! -d "$T/proc/4405" ] && [ ! -d "$T/proc/4505" ] && [ ! -e "$T/slots/q-000000000010" ] && grep -q "RETIRE WAIT gate run pid 4405" "$D/rotate.log"'
 check "40d. never another lane's: c-498's slot and run untouched" '[ -d "$T/proc/4498" ] && [ -e "$T/slots/slot-2.who" ] && ! grep -q "kill -TERM 4498" "$T/kill.log"'
 check "40. no ERR trap" '! grep -q ERRTRAP "$T/tick.out"'
+
+# --- 41. SPL-7970: a lane lost after its rotation is ONE alert, never silence ------------
+# c-701@sat 2026-12-14: rotation 0506Z (SPAWN WAIT, ACK WAIT, RETIRE WAIT),
+# then do_spl_archived_seats_free closed its window and retired the id at
+# 05:10Z (agents/<id>.json to agents/retired/, the spool dir to .retired/,
+# lifetime/issue-end onhold); the watchdog listed it no more; nobody was told.
+rec41() { mkdir -p "$S/agents"; printf '{"id":"%s","kind":"claude"}\n' "$1" >"$S/agents/$1.json"; }
+# retire41 <id>: what tmux-close-window.sh --retire leaves (agent-id-retire.sh)
+retire41() {
+  rm -rf "$T/proc/$(cat "$T/ai.$1")"
+  mkdir -p "$S/agents/retired" "$S/.retired"
+  mv "$S/agents/$1.json" "$S/agents/retired/$1.20261214T050651Z.json"
+  mv "$S/$1" "$S/.retired/$1.20261214T050651Z"
+}
+lost41() { n "$T/send.log" "note lane-rotate-lost-$1: "; }
+reset; for i in 1 2 3 4; do lane "c-41$i" 70; done; rec41 c-411; rec41 c-412; rec41 c-413
+ROTATE_LANE_CAP=4 tick
+check "41. four rotations DONE; the three with a record watched, c-414 (no record) not" '[ "$(grep -c "lane-c-41[1-4] DONE OK" "$D/rotate.log")" = 4 ] && [ -f "$D/lane-rotate/watch.c-411" ] && [ -f "$D/lane-rotate/watch.c-413" ] && [ ! -e "$D/lane-rotate/watch.c-414" ]'
+printf 'onhold\tdiscussion archived by the owner (topic 68a77df1)\t2026-12-14T05:10:20Z\n' >"$S/c-411/lifetime/issue-end"
+retire41 c-411
+# c-412: the dispatch holder ACCEPTED it, then it closed itself (/exit-clean)
+printf '{"v":1,"from":"c-002","kind":"note","body":"ACCEPTED SPL-1: landed"}\n' >"$S/c-412/inbox/acc.json"
+retire41 c-412
+tick
+check "41a. lost (record gone, no ACCEPTED since the rotation): ONE note to the orch lease holder" '[ "$(lost41 c-411)" = 1 ] && grep -q "c-900 note lane-rotate-lost-c-411: \*\*lane-rotate@.*\*\*: c-411 LOST after rotation [0-9]*T[0-9]*Z-lane-c-411: no agents/c-411.json and no close record" "$T/send.log"'
+check "41a. the note names the retired record and the issue end" 'grep "lane-rotate-lost-c-411" "$T/send.log" | grep -q "Its record: $S/agents/retired/c-411.20261214T050651Z.json. Its issue end: onhold discussion archived by the owner (topic 68a77df1)"'
+check "41b. control: closed after an ACCEPTED = an INFO line, no note" '[ "$(lost41 c-412)" = 0 ] && grep -q "c-412 INFO closed after rotation .*-lane-c-412: ACCEPTED acc.json" "$T/tick.out"'
+check "41c. control: the record still there = no note, still watched" '[ "$(lost41 c-413)" = 0 ] && [ -f "$D/lane-rotate/watch.c-413" ]'
+check "41a. the watch of c-411 and c-412 ended" '[ ! -e "$D/lane-rotate/watch.c-411" ] && [ ! -e "$D/lane-rotate/watch.c-412" ]'
+tick
+check "41d. a second tick: no second note" '[ "$(lost41 c-411)" = 1 ] && [ "$(n "$T/send.log" "lane-rotate-lost-")" = 1 ]'
+ROTATE_LANE_LOST_WATCH=0 tick
+check "41e. past ROTATE_LANE_LOST_WATCH the watch of a live record ends, no note" '[ ! -e "$D/lane-rotate/watch.c-413" ] && [ "$(lost41 c-413)" = 0 ]'
+# 41f: an ACCEPTED from BEFORE the rotation is no close record (an older one
+# of a reused id, in an older .retired generation): lost
+reset; lane c-415 70; rec41 c-415; mkdir -p "$S/.retired/c-415.20261201T000000Z/inbox"
+printf '{"body":"ACCEPTED old lane"}\n' >"$S/.retired/c-415.20261201T000000Z/inbox/old.json"; touch -d '-3 days' "$S/.retired/c-415.20261201T000000Z/inbox/old.json"
+tick; retire41 c-415
+DRY=1 tick
+check "41f. dry run: a PLAN line, no note, the watch kept" 'grep -q "PLAN lost alert to c-900: c-415" "$T/tick.out" && [ "$(lost41 c-415)" = 0 ] && [ -f "$D/lane-rotate/watch.c-415" ]'
+tick
+check "41f. an ACCEPTED older than the rotation is no close record: lost, one note" '[ "$(lost41 c-415)" = 1 ]'
+check "41. no ERR trap" '! grep -q ERRTRAP "$T/tick.out"'
 
 # --- 12. the cron row ----------------------------------------------------------------------------
 M="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"

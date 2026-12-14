@@ -715,6 +715,26 @@ automatic paths are the R-b race again). 093 6.2's suspend guard stays.
   lane rotation that fails after the fence TERMed its old session says
   so (`the old session (pid N) is gone too: ... the watchdog's restart
   (S3) owns it`), never that the old session keeps the lane.
+- **A lane lost after its rotation is told, never silent** (SPL-7970;
+  c-701 on one box, 2026-12-14: rotation `20261214T0506Z-lane-c-701`
+  reached RETIRE, then `do_spl_archived_seats_free` closed its window and
+  retired the id at 05:10Z, its brief's topic archived at 04:48Z; the
+  watchdog lists no lane id with no window and no process, so nobody was
+  told for hours). Two changes:
+  - `do_spl_archived_seats_free` skips a lane whose rotation is in flight
+    (`<id>/lifetime/rotate.lane.ctx` names a phase other than `DONE`,
+    `FAIL` or `ABORT`, written under `ARCHIVED_SEATS_ROTATE_MAX_S`, 3600 s,
+    ago): a later run decides.
+  - `do_spl_lane_rotate` watches each rotation it starts of an id with an
+    `agents/<id>.json` (`<lane-rotate dir>/watch.<id>`). Each tick, when
+    that record is gone and the id got no ACCEPTED since the rotation
+    started (the close record, in its live or `.retired/<id>.*` spool
+    dir), ONE note goes to the orch lease holder (task
+    `lane-rotate-lost-<id>`) naming the run, the retired record and the
+    issue end its closer wrote; then the watch ends. An ACCEPTED since the
+    start is one INFO line; a record still there ends the watch after
+    `ROTATE_LANE_LOST_WATCH` (3600 s). Tests: `lane-rotate.tst.sh` case 41,
+    `spl-archived-seats-free.tst.sh` case 14.
 - **A TERMed lane is judged after the unfence, window or not**
   (SPL-6638): the watchdog lists every lane with a `fence.restart.<id>`
   younger than `WD_FENCE_RESTART_TTL` (`spl_wd_fence_listed`), with no

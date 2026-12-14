@@ -2,7 +2,7 @@
 
 Status: **specified** (2026-10-02, CLE-77941). Being built in two lanes:
 orchestrator rotation CLE-77939, dispatcher rotation CLE-77940.
-Version: 1.7 (change log: section 11).
+Version: 1.9 (change log: section 11).
 Plan: [plan.md](plan.md). Tasks: [tasks.md](tasks.md).
 Related: [SPEC-spool-fleet-roles.md](../../doc/md/SPEC-spool-fleet-roles.md)
 (the roles, the leases, the ask book), [058 the fleet on many machines](../058-multi-machine-fleet/spec.md)
@@ -701,6 +701,24 @@ is never rewritten to swap `LEASE_MASTER` and `LEASE_FAILOVER`:
   read from a subject tag that is now usually an issue key rather than an
   agent, and the cause (a code red, or a GCP permission or quota only the
   owner can change) is not known when they post.
+- **FR-076** (SPL-7818) A role seat's notice strip is never an orphan. The
+  strip (`spool-notice-pane.sh`, its read loop and its `tail -F` of the
+  seat's `<root>/<id>/.pokes/notices.log`) lives as long as the seat's
+  window, whatever tree started it. One box's orphan scan (advisory
+  29c937df, 2026-12-12) named 6 such processes, the strips of both role
+  seats, by their cwd in a retired lane's kept worktree; with
+  `ORPHAN_PROCESS_KILL=1` it would have killed both notice panes. So:
+  - the strip starts in the seat's own `.pokes` dir (`tmux split-window -c`
+    and `respawn-pane -c` in `spool_show_notice_pane`), never in the cwd of
+    the pane or tree that split it;
+  - the orphan scan (`cd csi-spl-utl && ./run -a do_fleet_orphan_process_reap`)
+    never lists a strip, its read loop or a `tail` whose parent is one,
+    when a `--log` of it names an active id, whatever its cwd. A strip of
+    a seat that is not live, and every other process in a retired
+    worktree, is still listed.
+
+  Tests: `orphan-process-reap.tst.sh` (csi-spl-utl) cases 44 and 45,
+  `test-spool-poke-queue.sh` (the strip's start dir, split and respawn).
 
 ### 4.9 Rollback
 
@@ -1031,5 +1049,6 @@ seconds as SPAWN.
 | 1.6 | 2026-12-11 | FR-064 (SPL-7718): `--` before the seed when extra flags are set; the variadic `--mcp-config` swallowed the seed and the c-715 lane restart started no claude |
 | 1.7 | 2026-12-11 | FR-064 (SPL-7718, R7 a-992 W2): a fresh claude restore (sid `-`) with extra flags puts `--` before its kick; "a restore needs none" held only with `--resume` |
 | 1.8 | 2026-12-14 | FR-065 (SPL-7886): one test for a signed-in agy, the unified and the legacy form; four readers knew only the legacy token file, so a box signed in with agy 1.5.30 got no agy lane |
+| 1.9 | 2026-12-15 | FR-076 (SPL-7818): a role seat's notice strip starts in the seat's `.pokes` dir and the orphan scan never lists a live seat's strip, whatever its cwd |
 
 <!-- last-edit: 2026-10-02T04:40:00Z — CLE-77941 -->

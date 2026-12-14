@@ -298,6 +298,18 @@ lane_refused_line() {  # ID EPOCH
   return 0
 }
 
+# The lane's brief at <root>/<id>/lifetime/brief.md, where a local spawn keeps
+# it (spawn_record_brief): the exit check (lane-issue.inc.sh, Issue-Role:
+# shared), review-ready's C4 list and a restore read it there. A launcher that
+# recorded one (topic text appended) keeps its copy. SPL-8011: c-077, c-088 and
+# c-065 got none on one box, and their exits were refused.
+record_brief() {  # ID BRIEF
+  local life="$SPOOL_ROOT/$1/lifetime"
+  [ -n "$2" ] && [ ! -s "$life/brief.md" ] || return 0
+  { mkdir -p "$life" && cp -f -- "$2" "$life/brief.md" && chmod 0664 "$life/brief.md"; } 2>/dev/null \
+    || say "WARN $1: its brief is not at $life/brief.md (the exit check and review-ready read it there)"
+}
+
 # One read of a request file (b52-03): the role seat may ack it into archive/
 # between reads, so it is read once (archive/ when gone from inbox/) and parsed
 # from memory. Sets _M_MSG _M_FROM _M_TASK _M_BODY. rc 1 when unreadable or the
@@ -383,6 +395,7 @@ handle() {  # INBOX_ID FILE
     return 0
   fi
   log_line SPAWNED "$msg" "$from" "$id@$(spool_fleet_box) $pane $kind ${slug:-} brief=${brief:-none}"
+  record_brief "$id" "$brief"
   warn="$(lane_refused_line "$id" "$started")"
   reply "$me" "$from" "$task" ok "agent: $id@$(spool_fleet_box)" "pane: $pane" "request: $msg" ${warn:+"warn: $warn"}
 }

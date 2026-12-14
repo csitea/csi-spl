@@ -46,6 +46,7 @@ printf 'topic=%s|scope=%s|files=%s\n' "\${SPAWN_LANE_TOPIC-<unset>}" "\${SPAWN_L
 printf 'ask=%s|by=%s\n' "\${SPAWN_ASK_ID-<unset>}" "\${SPAWN_ASK_BY-<unset>}" >"$T_TMP/spawn.ask"
 printf 'claim=%s\n' "\${SPAWN_ASK_CLAIM-<unset>}" >"$T_TMP/spawn.claim"
 [ -z "\${FAKE_REFUSE16:-}" ] || { echo "spawn-window: REFUSED ask-slug: ask 9123e196 is already being placed by c-001@home: not starting a second seat (hub claim, SPL-7233); nothing was spawned" >&2; exit 16; }
+[ -z "\${FAKE_RECORD:-}" ] || { mkdir -p "\$SPOOL_ROOT/c-009/lifetime"; echo "recorded by the launcher" >"\$SPOOL_ROOT/c-009/lifetime/brief.md"; }
 [ -z "\${FAKE_UNLINKED:-}" ] || { mkdir -p "\$SPOOL_ROOT/c-009"; echo "WARN: LANE ROW REFUSED: c-009 has no discussion (topic): fake" >>"\$SPOOL_ROOT/c-009/lane-unlinked.log"; }
 [ -n "\${4:-}" ] && cp "\$4" "$T_TMP/spawn.brief" && stat -c %a "\$4" >"$T_TMP/spawn.brief.mode" \\
   && { getfacl -cp "\$4" 2>/dev/null || true; } >"$T_TMP/spawn.brief.acl"
@@ -606,5 +607,35 @@ for race in none cat-pre; do
   eq "17. CONTROL issue_reply, genuine refused ($race): exit 4" 4 "$(cat "$R17/iss.rc")"
   has "17. ... with its reason" "FATAL refused by home: expired" "$(cat "$R17/iss.err")"
 done
+
+# ---- 19. a remote-spawned seat finds its brief at lifetime/brief.md (SPL-8011) --
+# The exit check (li_review_lane: Issue-Role: shared, Author:) and
+# do_spl_review_ready's C4 list read <root>/<id>/lifetime/brief.md. Remote
+# seats on one box had none (c-077, c-088, c-065, 2026-12-14): the brief stayed
+# at spawn-remote/briefs/<msg>.md, a shared seat was judged the owner of the
+# author's issue (rc 3) and C4 named no test. The stub writes no lifetime file,
+# so the serve's own copy is what this measures.
+rm -rf "$A/c-009"
+printf '# brief\nIssue-Role: shared\nAuthor: c-901@sat (claude)\nRun test-spawn-remote.sh green.\n' >"$T_TMP/shared.md"
+req_b "$T_TMP/r19" claude auto "$WORK" "$T_TMP/shared.md" shared-seat
+eq "19. a shared seat placed remotely: exit 0" 0 "$(cat "$T_TMP/r19.rc")"
+check "19. ... its lifetime/brief.md is the brief" cmp -s "$T_TMP/shared.md" "$A/c-009/lifetime/brief.md"
+mkdir -p "$A/c-009/lifetime" && echo SPL-9001 >"$A/c-009/lifetime/origin-issue"
+role="$(bash -c '. "$1"; li_review_lane "$2" c-009 SPL-9001' _ "$T_FEAT/lib/lane-issue.inc.sh" "$A" 2>/dev/null)"
+eq "19. ... the exit check reads it as a seat on c-901's issue" c-901 "$role"
+R19="$T_TMP/r19-tree"
+mkdir -p "$R19/csi-spl-iac" && git -C "$R19" init -q -b master
+g19() { git -C "$R19" -c user.name=t -c user.email=t@example.com "$@"; }
+echo a >"$R19/csi-spl-iac/f" && g19 add -A && g19 commit -qm base && g19 checkout -qb lane
+echo b >"$R19/csi-spl-iac/f" && g19 commit -qam change
+c4="$(env SPOOL_ROOT="$A" AGENT_ID=c-009 PROJ_PATH="$T_REPO/csi-spl-orc" REVIEW_READY_TREE="$R19" REVIEW_READY_BASE=master \
+  REVIEW_READY_GATE=true REVIEW_READY_PLAN=1 bash -c 'do_log() { echo "$*"; }; . "$1/spl-review-go.func.sh"; . "$1/spl-review-ready.func.sh"; do_spl_review_ready' \
+  _ "$T_REPO/csi-spl-orc/src/bash/run" 2>&1)"
+has "19. ... review-ready's C4 reads the brief's test" "c4=test-spawn-remote.sh" "$c4"
+has "19. ... from lifetime/brief.md" "brief=$A/c-009/lifetime/brief.md" "$c4"
+rm -rf "$A/c-009"
+FAKE_RECORD=1 req_b "$T_TMP/r19b" claude auto "$WORK" "$T_TMP/shared.md" shared-kept
+eq "19. CONTROL a launcher that recorded the brief (topic text appended): exit 0" 0 "$(cat "$T_TMP/r19b.rc")"
+eq "19. CONTROL ... its lifetime/brief.md is left as the launcher wrote it" "recorded by the launcher" "$(cat "$A/c-009/lifetime/brief.md")"
 
 t_done

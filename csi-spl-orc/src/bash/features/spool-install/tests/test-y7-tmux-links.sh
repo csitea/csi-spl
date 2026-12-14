@@ -35,6 +35,8 @@ trap 'rm -rf "$T"' EXIT
 
 # shellcheck source=/dev/null
 . "$STEP"
+# shellcheck source=../../../tests/git-trust.inc.sh
+. "$TEST_DIR/../../../tests/git-trust.inc.sh"
 [ "${Y7_TEST_CONTROL:-}" = noop ] && spool_install_y7_tmux_links() { return 0; }
 
 GONE="$T/gone/r10/engine/ysg-box-orc/src/bash/features"
@@ -66,6 +68,7 @@ A="$T/agent" B="$T/box"
 mkdir -p "$T/opt"
 while IFS=: read -r _ tgt; do mkdir -p "$(dirname "$LIVE/$tgt")"; touch "$LIVE/$tgt"; done <<<"$LINKS"
 seed "$A" "$GONE"; seed "$B" "$LIVE"
+git_trust_file "$A/.gitconfig"  # install.sh asks git about this checkout (SPL-7925)
 SNA="$A/.local/share/spool-agent/tmux-agent-status.conf"
 SNB="$B/.local/share/spool-agent/tmux-agent-status.conf"
 {

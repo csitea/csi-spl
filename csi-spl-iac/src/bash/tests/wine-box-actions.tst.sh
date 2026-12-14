@@ -19,6 +19,9 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home"
 mkdir -p "$HOME"
+# shellcheck source=../../../../csi-spl-orc/src/bash/tests/git-trust.inc.sh
+source "$APP_ROOT/csi-spl-orc/src/bash/tests/git-trust.inc.sh"
+git_trust_file "$HOME/.gitconfig"
 unset DRY_RUN DEST ACCOUNT GCP_ACCOUNT
 export WINE_BOX_CNF_FILE="$T/dev.env.yaml"
 cat >"$WINE_BOX_CNF_FILE" <<'EOF'
@@ -94,7 +97,7 @@ pin=$(DEST="$dest" DRY_RUN=0 do_spl_wine_box_ansible_sync)
   && pass "sync copies the playbook, the examples and the roles" || fail "sync did not copy the tree"
 [[ "$(cat "$dest/README.en.md")" == "keep-me" ]] && pass "sync leaves a README in place" || fail "sync removed the README"
 sha=$(git -C "$PROJ_ROOT" rev-parse HEAD)
-grep -q "PIN csi-spl ${sha}" <<<"$pin" && pass "sync prints the csi-spl sha" || fail "sync did not print PIN csi-spl ${sha}"
+[[ -n "$sha" ]] && grep -q "PIN csi-spl ${sha}" <<<"$pin" && pass "sync prints the csi-spl sha" || fail "sync did not print PIN csi-spl ${sha}"
 ! grep -q -- '--delete' "$PROJ_ROOT/src/bash/run/spl-wine-box-ansible-sync.func.sh" \
   && pass "sync has no --delete" || fail "sync uses --delete"
 

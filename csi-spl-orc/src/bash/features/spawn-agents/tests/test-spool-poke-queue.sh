@@ -113,6 +113,11 @@ eq "the strip is as TALL as the agent's pane" \
 eq "the agent's pane still starts at column 0" 0 "$(geom "$P91" '#{pane_left}')"
 eq "…and still at row 0, so nothing it had drawn moved" 0 "$(geom "$P91" '#{pane_top}')"
 eq "the strip is the asked-for width" 40 "$(geom "$np" '#{pane_width}')"
+# The strip starts in the seat's own .pokes dir, never in the cwd of the pane
+# or tree that split it: a lane worktree that is later retired, where the
+# orphan scan named both role seats' strips by their cwd (SPL-7818).
+eq "the strip starts in the seat's .pokes dir (SPL-7818)" \
+  "$(cd "$q" && pwd -P)" "$(geom "$np" '#{pane_current_path}')"
 
 # The width knob is clamped, both ends. A strip nobody can read is not a chat
 # column, and one that takes more than half the window turns the instruction
@@ -401,6 +406,9 @@ eq "an old RENDERER version is respawned to the current one" "$SPOOL_NOTICE_PANE
 check "…and the log KEPT its records (only a record-format change may rotate)" \
   test "$(wc -l <"$log96")" -gt "$before96"
 check "…so no rotated copy was made" test ! -e "$log96.v1"
+eq "…and the respawned strip starts in the seat's .pokes dir (SPL-7818)" \
+  "$(cd "$(dirname "$log96")" && pwd -P)" \
+  "$(tmux -S "$SPOOL_TMUX_SOCKET" display-message -p -t "$marks96" '#{pane_current_path}')"
 
 # A RECORD-format change is the one that rotates: those records would repaint
 # as nonsense, so they are moved aside rather than painted or deleted.

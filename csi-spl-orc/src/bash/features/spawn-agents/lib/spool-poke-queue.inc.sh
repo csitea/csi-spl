@@ -349,7 +349,7 @@ spool_show_notice_pane() {  # ID AGENT_PANE
         : >>"$log" 2>/dev/null
       fi
       IFS=':' read -r -a logs <<<"$lset"
-      "${SPOOL_TM[@]}" respawn-pane -k -t "$p" "$(spool_notice_pane_cmd "${logs[@]}")" 2>/dev/null &&
+      "${SPOOL_TM[@]}" respawn-pane -k -t "$p" -c "$(dirname "$log")" "$(spool_notice_pane_cmd "${logs[@]}")" 2>/dev/null &&
         "${SPOOL_TM[@]}" set-option -p -t "$p" @spool_notices_v "$SPOOL_NOTICE_PANE_V" 2>/dev/null &&
         "${SPOOL_TM[@]}" set-option -p -t "$p" @spool_notices_rv "$SPOOL_NOTICE_RECORD_V" 2>/dev/null &&
         "${SPOOL_TM[@]}" set-option -p -t "$p" @spool_notices_logs "$lset" 2>/dev/null
@@ -363,8 +363,11 @@ spool_show_notice_pane() {  # ID AGENT_PANE
   cols="$(spool_strip_cols "$win")"
   # -h puts the new pane to the RIGHT of the target (owner, 2026-09-22), and
   # -d means it never takes focus, so the agent keeps the keyboard.
-  pane="$("${SPOOL_TM[@]}" split-window -d -h -l "$cols" -t "$agent_pane" -P -F '#{pane_id}' \
-            "$cmd" 2>/dev/null)" || return 1
+  # -c starts it in the seat's own .pokes dir: without it the strip took the
+  # cwd of whatever pane or tree started it, a lane worktree that is later
+  # retired, and the orphan scan named it by that cwd (SPL-7818).
+  pane="$("${SPOOL_TM[@]}" split-window -d -h -l "$cols" -t "$agent_pane" -c "$(dirname "$log")" \
+            -P -F '#{pane_id}' "$cmd" 2>/dev/null)" || return 1
   [ -n "$pane" ] || return 1
   "${SPOOL_TM[@]}" set-option -p -t "$pane" @spool_notices "$id" 2>/dev/null
   "${SPOOL_TM[@]}" set-option -p -t "$pane" @spool_notices_v "$SPOOL_NOTICE_PANE_V" 2>/dev/null

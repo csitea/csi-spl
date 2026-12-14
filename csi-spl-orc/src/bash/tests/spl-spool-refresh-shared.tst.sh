@@ -65,6 +65,11 @@ refresh() {
     SPOOL_INSTALL_BUILD="$T/build.sh" SPOOL_INSTALL_BINREV="$T/binrev" SPOOL_INSTALL_GO_ROOTS="$T/go" \
     PATH="$T/go/bin:$PATH" USER=tester "$@" 2>&1
 }
+# the action asks git about this checkout (SPL-7925)
+# shellcheck source=git-trust.inc.sh
+source "$TEST_DIR/git-trust.inc.sh"
+git_trust_file "$H1/.gitconfig"
+git_trust_file "$H2/.gitconfig"
 cfg0="$(cfg)"
 
 # 0. never adopted implicitly

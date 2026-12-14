@@ -149,7 +149,7 @@ printf '#!/bin/sh\n[ "$1" = models ] && printf "gemini-4-hydrogen-high\\tGemini 
 chmod +x "$T/agybin/agy"
 launch_resumes() {
   local id="$1" c="$2" line; shift 2
-  line="$(env -u SPOOL_AGENT_ID HOME="$REAL_HOME" PATH="$T/agybin:$PATH" SPOOL_ROOT="$T/lspool" AGY_BIN=agy RESTORE_PRINT=1 SPAWN_DRY_RUN=1 SPAWN_TEST_SANDBOX=1 \
+  line="$(env -u SPOOL_AGENT_ID -u MCP_BOT_AGENT_ID HOME="$REAL_HOME" PATH="$T/agybin:$PATH" SPOOL_ROOT="$T/lspool" AGY_BIN=agy RESTORE_PRINT=1 SPAWN_DRY_RUN=1 SPAWN_TEST_SANDBOX=1 \
     bash "$@" 2>&1 | sed -n "s/^PLAN launch *//; /spool-harness.sh' --as '$id'/p" | sed -n 1p)"
   echo "$line" >"$T/launch"
   [[ "$line" == *"'agy' --dangerously-skip-permissions --model 'gemini-4-hydrogen-high' --conversation $c "* ]] &&

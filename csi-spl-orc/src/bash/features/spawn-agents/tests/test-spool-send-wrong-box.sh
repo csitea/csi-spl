@@ -43,7 +43,11 @@ export SPOOL_FLEET_RELAY_CMD="$T_TMP/relay" SPOOL_LANE_MAP_CMD="$T_TMP/map" SPOO
 n_out() { find "$OB" -maxdepth 1 -name '*.json' 2>/dev/null | wc -l; }
 n_relay() { grep -c . "$T_TMP/relay.calls" 2>/dev/null || echo 0; }
 n_map() { grep -c . "$T_TMP/map.calls" 2>/dev/null || echo 0; }
-reset() { rm -f "$T_TMP/relay.calls" "$T_TMP/map.calls" "$SPOOL_ROOT/dispatch/lane-map-send.cache.json"; rm -rf "$OB"; }
+# A send allowed past the TTL (0 here) leaves a detached map refresh behind
+# (SPL-6512); it may write the cache after this reset and replace the case's
+# own fixture (case 12 then reads the earlier good map: 0 map reads, red
+# on a box with jq 1.6). Each case starts once every stray has ended (SPL-7960).
+reset() { wait_event 10 env_idle "SPOOL_ROOT=$SPOOL_ROOT"; rm -f "$T_TMP/relay.calls" "$T_TMP/map.calls" "$SPOOL_ROOT/dispatch/lane-map-send.cache.json"; rm -rf "$OB"; }
 send() {  # TO -> rc; stderr in $T_TMP/err
   bash "$SS" --from c-370 --to "$1" --kind note --body "go $1" --no-poke >/dev/null 2>"$T_TMP/err"
 }

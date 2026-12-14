@@ -418,3 +418,77 @@ A trusted box takes the fleet's Claude Code sign-in from the hub, sealed to
 its own desk key; the source box publishes each renewal, and a replica
 publishes a renewal of its own back (both ways, owner msg 57d3813f):
 [auth-replicator.md](auth-replicator.md).
+
+## 9. Login peers: the refresher renews early (SPL-7898)
+
+The fleet shares one Claude login. A box whose box.env names
+`SPOOL_LOGIN_PEERS` is the **one refresher**: its login-check
+(`csi-spl-orc do_spl_agent_login_check`, every minute) pushes its credential
+to each peer over ssh. A peer keeps the refresh token. Every claude process
+refreshes the login on its own when the token is about 5 min from expiry,
+and before it does, it re-reads the file.
+
+### 9.1 What broke (the peer box, 2026-12-13 and 2026-12-14)
+
+Read from the peer's `cred.log`, `cron.log` and the `.bak-login-<UTC>` names
+(the time of each push). The refresher minted the new token 8 h before its
+expiry:
+
+| cycle | old token expires | refresher minted | push landed on the peer | lag | the peer |
+|---|---|---|---|---|---|
+| 12-13 a | 01:15:48Z | 01:10:50Z | 01:11:33Z | 43 s | ok |
+| 12-13 b | 09:10:50Z | 09:05:51Z | 09:06:12Z | 21 s | ok |
+| 12-13 c | 17:05:51Z | 17:00:53Z | 17:15:37Z | 14 m 44 s | expired from 17:01Z, up to 10 seats stuck |
+| 12-14 d | 01:00:53Z | 00:55:58Z | 00:58:27Z | 2 m 29 s | expired from 00:57Z, 2 seats stuck |
+
+The refresher renewed only when its own claude did, inside the same ~5 min
+window as the peers' claudes. In cycles c and d, the peer's own claude refreshed
+the file it still held. The refresher had already rotated that file's
+refresh token, so the peer's claude failed ("could not be refreshed") and wrote a
+dead file (`expiresAt` 0). On the refresher, one login-check tick held the
+lock for 2 min (d) and 14 min (c) before the push (the refresher's own log lines).
+
+A peer whose copy has no refresh token does not survive either. A third box
+read "OAuth token revoked" at 00:57:06Z, and its seats died at the 01:00:53Z
+expiry, although the new file had landed at 01:00:09Z (n=1).
+
+### 9.2 The fix
+
+- **The refresher renews early.** On a box that names peers, the first step
+  of the tick (before the scan and the probe, which can hold the tick) checks
+  the credential. When it expires in under `LOGIN_RENEW_LEAD_MIN` minutes
+  (default 20, 0 = off), the refresher renews it at once with
+  `agent-login-cred.sh renew`:
+  - It copies the login into a throwaway config folder under the agent home
+    (mode 700), with `expiresAt` set to now.
+  - It runs the `claude -p` probe there, so claude refreshes the copy.
+  - The renewed copy must carry a refresh token and a later expiry, and the
+    live file must not have changed meanwhile. Only then is it written over
+    the live file (temp + mv, `.bak-login-<UTC>`, mode 600). The folder is
+    always removed.
+  - The same tick pushes the new credential to every peer.
+
+  Every box then holds the new login about 20 min before any claude reaches
+  its own refresh window, and each claude re-reads it there. One try per
+  credential (`<state>/renew`). A failed try warns, and the vendor's own
+  refresh decides, as before.
+- **Peers keep the refresh token.** A stripped copy is never re-read in
+  time (9.1, the third box).
+- **Grok has a cnf slot.** `env.box.agent_cred_sync.grok.main` names
+  `.grok/auth.json`, its expiry (the latest `expires_at`) and the `grok -p`
+  proof, so `do_spl_agent_cred_sync` can copy a newer grok login between
+  boxes (on demand). On 12-14, the peer's grok login expired at 01:10:22Z: no
+  grok process runs on the peer, and nothing copied the refresher's 23:56Z renewal.
+
+### 9.3 Tests
+
+- `csi-spl-orc/src/bash/tests/spl-agent-login-check.tst.sh` case 24, on fake
+  logins in a temp home with a stub `claude -p`:
+  - 10 min to expiry on the refresher: renewed, written, pushed in the same
+    tick, push after renew.
+  - Controls: 30 min to expiry, no peers, lead 0 and `DRY_RUN=1` change
+    nothing.
+  - A failed renew (expired probe, copy not renewed, live file changed)
+    writes nothing, warns, and is tried once.
+- `spl-agent-cred-sync.tst.sh` case 14: the grok slot copies a newer
+  `auth.json` and refuses an older one.

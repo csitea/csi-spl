@@ -59,6 +59,14 @@
 #  23. r90-01: with only this action's file and spool-env.inc.sh sourced and
 #      LEASE_ORCH=c-007, _lc_alert_from prints c-007 (the guard loads
 #      spl_owner_digest_lease_conf)
+#  24. SPL-7898 early renew: the refresher whose credential expires in 10 min
+#      renews it in a throwaway copy (expiresAt set to now there), writes it
+#      here (.bak-login-<UTC>, mode 600, the copy's folder gone) and pushes it
+#      to the peer in the same tick; controls: 30 min left, no peers, the
+#      lead 0, DRY_RUN=1 (plans only); a failed renew (the probe in the copy
+#      expired, or the copy not renewed, or the live login changed meanwhile)
+#      writes nothing, warns, and is tried once per credential; no
+#      credential content in any output, call or state
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -449,6 +457,58 @@ reset; echo "LEASE_ORCH=c-007" >"$T/spool/dispatch/lease.conf"
 out="$(SNIPPET='source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-env.inc.sh"; _lc_alert_from' \
   IN_ORC_RUN=spl-agent-login-check in_orc SPOOL_ROOT="$T/spool" LOGIN_FROM= 2>&1)"
 [ "$out" = c-007 ] && pass "23. this file sourced alone, LEASE_ORCH=c-007 -> _lc_alert_from prints c-007" || fail "23. sourced alone ($out)"
+
+# 24. SPL-7898: the refresher renews early and pushes in the same tick
+# RENEW_MODE (a file): ok = the probe in the copy renews it (rt-NEW, +8 h);
+# (rt-GOODNEW: still a GOOD login for the probe here); dead = the probe there says expired; same = ok but the copy is unchanged;
+# race = ok, renewed, but the live login changes meanwhile.
+NOW0="$(date +%s)"
+PROBE_KEEP="$PROBE_HERE"
+PROBE_HERE="if [ -n \"\${LOGIN_RENEW_DIR:-}\" ]; then echo renew-probe >>'$T/calls'; m=\$(cat '$T/renew-mode');
+  case \$m in dead) cat '$T/here/probe-dead'; exit 1;; same) echo ok; exit 0;; race) sed -i s/rt-GOOD-secret/rt-GOODX-secret/ '$T/here/cred.json';; esac;
+  printf '{\"claudeAiOauth\":{\"accessToken\":\"at-NEW\",\"refreshToken\":\"rt-GOODNEW-secret\",\"expiresAt\":%s}}\n' \$(( ($NOW0 + 28800) * 1000 )) >\"\$LOGIN_RENEW_DIR/.credentials.json\"; echo ok;
+  else $PROBE_KEEP; fi"
+renew_reset() { reset; mkdir -p "$T/home"; echo "${1:-ok}" >"$T/renew-mode"; cred "$T/here/cred.json" GOOD $(( (NOW0 + ${2:-600}) * 1000 )); cred "$T/peer/cred.json" GOOD 2000; }
+renews() { grep -c '^renew-probe$' "$T/calls"; }
+renew_reset ok 600
+out="$(NOW=$NOW0 tick)"; rc=$?
+[ "$rc" = 0 ] && grep -q rt-GOODNEW-secret "$T/here/cred.json" && grep -q rt-GOODNEW-secret "$T/peer/cred.json" && [ "$(renews)" = 1 ] \
+  && grep -q '^renew login-check@[^ ]*: renewed [0-9a-f]\{12\} -> [0-9a-f]\{12\}, 1[0-9] min before its expiry$' <<<"$out" && grep -q 'copied=1 ' <<<"$out" \
+  && pass "24. 10 min to expiry on the refresher: renewed in a copy, written here, pushed to the peer in the same tick" || fail "24. renew (rc $rc: $out; $(cat "$T/calls"))"
+[ "$(find "$T/here" -maxdepth 1 -name 'cred.json.bak-login-*' | wc -l)" = 1 ] && grep -q rt-GOOD "$T/here/"cred.json.bak-login-* \
+  && [ "$(stat -c %a "$T/here/cred.json")" = 600 ] && [ -z "$(find "$T/home" "$T/here" -maxdepth 1 -name '.cred-renew.*' -o -maxdepth 1 -name '.cred-in*')" ] \
+  && pass "24. ...the old one kept as .bak-login-<UTC>, mode 600, the copy's folder and temp file gone" || fail "24. files ($(ls -la "$T/here" "$T/home"))"
+[ "$(grep -E 'renew-probe|peer satellite put' "$T/calls" | awk 'NR <= 2' | tr '\n' ' ')" = 'renew-probe peer satellite put ' ] \
+  && pass "24. ...the push follows the renew" || fail "24. order ($(cat "$T/calls"))"
+printf '%s\n' "$out" >"$T/out24"
+[ "$(grep -rlE 'rt-[A-Z]+-secret|at-[A-Z]+' "$T/out24" "$T/calls" "$T/state" 2>/dev/null | wc -l)" = 0 ] \
+  && pass "24. ...no credential content in any output, call or state" || fail "24. leak"
+out="$(NOW=$NOW0 tick)"
+[ "$(renews)" = 1 ] && pass "24. the next tick: the renewed credential is not renewed again" || fail "24. again ($out; $(cat "$T/calls"))"
+renew_reset ok 1800
+out="$(NOW=$NOW0 tick)"
+grep -q rt-GOOD-secret "$T/here/cred.json" && [ "$(renews)" = 0 ] && pass "24. control: 30 min to expiry renews nothing" || fail "24. 30 min ($out)"
+renew_reset ok 600
+out="$(NOW=$NOW0 NOPEERS=1 tick)"
+grep -q rt-GOOD-secret "$T/here/cred.json" && [ "$(renews)" = 0 ] && pass "24. control: a box with no peers (not the refresher) renews nothing" || fail "24. no peers ($out)"
+renew_reset ok 600
+out="$(NOW=$NOW0 LOGIN_RENEW_LEAD_MIN=0 tick)"
+grep -q rt-GOOD-secret "$T/here/cred.json" && [ "$(renews)" = 0 ] && pass "24. control: LOGIN_RENEW_LEAD_MIN=0 renews nothing" || fail "24. lead 0 ($out)"
+renew_reset ok 600
+out="$(NOW=$NOW0 DRY=1 tick)"
+grep -q rt-GOOD-secret "$T/here/cred.json" && [ "$(renews)" = 0 ] && grep -q 'PLAN renew the credential [0-9a-f]\{12\} here (1[0-9] min left)' <<<"$out" \
+  && pass "24. DRY_RUN=1 plans the renew and changes nothing" || fail "24. dry ($out)"
+for m in dead same race; do
+  renew_reset "$m" 600
+  out="$(NOW=$NOW0 tick)"
+  ! grep -q rt-GOODNEW-secret "$T/here/cred.json" && ! grep -q rt-GOODNEW-secret "$T/peer/cred.json" && [ "$(renews)" = 1 ] \
+    && [ -z "$(find "$T/home" -maxdepth 1 -name '.cred-renew.*')" ] && grep -q 'renew of the credential [0-9a-f]\{12\} failed' "$T/calls" \
+    && pass "24. a failed renew ($m): nothing written, the copy's folder gone, one warning" || fail "24. $m ($out; $(cat "$T/calls"))"
+  [ "$m" = race ] && grep -q rt-GOODX-secret "$T/here/cred.json" && pass "24. ...race: the login written meanwhile is kept" || { [ "$m" != race ] || fail "24. race kept ($(cat "$T/here/cred.json" | wc -c))"; }
+  out="$(NOW=$NOW0 tick)"
+  [ "$(renews)" = 1 ] || [ "$m" = race ] && pass "24. ...$m: one try per credential" || fail "24. $m retried ($(renews))"
+done
+PROBE_HERE="$PROBE_KEEP"
 
 echo "spl-agent-login-check: $fails failed"
 exit $(( fails > 0 ))

@@ -115,6 +115,23 @@ _sp_agent_acl() {
   setfacl -R -m "u:${SPOOL_AGENT_USER}:${acl}" -m "d:u:${SPOOL_AGENT_USER}:${acl}" "$1" 2>/dev/null
 }
 
+# One tree, one owner (SPL-7955): a lane's worktree and its gitdir
+# (.git/worktrees/<id>) belong to the AGENT user, who writes them all its life
+# (its CLI's edits, tests, index). The spawner runs as the box user, so its git
+# writes into the lane tree hop to the agent user; none when they are the same.
+# A failed hop fails the git command: never a box-user tree for another agent.
+# DIR (the -C dir) is that one command's safe.directory, on the command line
+# only: the box user owns the main checkout, and the agent user's own config
+# must not need a wildcard for it. Rule: csi-spl-doc/doc/md/one-tree-one-owner.md.
+_sp_tree_git() {  # DIR GIT-ARGS...
+  local dir="$1"; shift
+  if [ -n "${SPOOL_AGENT_USER:-}" ] && [ "$SPOOL_AGENT_USER" != "$(id -un)" ]; then
+    sudo -n -H -u "$SPOOL_AGENT_USER" -- git -c "safe.directory=${dir}" -C "$dir" "$@"
+  else
+    git -C "$dir" "$@"
+  fi
+}
+
 # The checkout WORKDIR belongs to; inside a linked worktree, its MAIN checkout
 # (the do_spl_dispatch_setup rule): one "<repo>-wt/<TITLE>" per id. A rotation
 # restarts a dispatcher from its own worktree, and the toplevel of that made
@@ -191,7 +208,7 @@ _spawn_reuse_branch() {
   BRANCH="$cand"
   _sp_plan worktree "reuse ${WORKTREE_DIR} (branch ${cur:-?} -> ${BRANCH} off origin/${DEFBRANCH})"
   _sp_live || return 0
-  if git -C "$WORKTREE_DIR" switch -q -c "$BRANCH" "origin/${DEFBRANCH}" 2>/dev/null; then
+  if _sp_tree_git "$WORKTREE_DIR" switch -q -c "$BRANCH" "origin/${DEFBRANCH}" 2>/dev/null; then
     echo "INFO: ${WORKTREE_DIR} moved from ${cur:-?} to ${BRANCH} off origin/${DEFBRANCH}"
   else
     echo "WARN: ${WORKTREE_DIR} would not switch to ${BRANCH}: kept on ${cur:-?}" >&2
@@ -278,8 +295,8 @@ _spawn_worktree() {
 
   if _sp_live; then
     mkdir -p "$(dirname "$WORKTREE_DIR")" || _sp_fail "mkdir -p $(dirname "$WORKTREE_DIR") FAILED"
-    git -C "$REPO" worktree add -b "$BRANCH" "$WORKTREE_DIR" "origin/${DEFBRANCH}"; rv=$?
-    [ $rv -eq 0 ] || _sp_fail "git worktree add FAILED (rv=$rv)"
+    _sp_tree_git "$REPO" worktree add -b "$BRANCH" "$WORKTREE_DIR" "origin/${DEFBRANCH}"; rv=$?
+    [ $rv -eq 0 ] || _sp_fail "git worktree add as ${SPOOL_AGENT_USER:-$(id -un)} FAILED (rv=$rv)"
     echo "INFO: created worktree ${WORKTREE_DIR} on branch ${BRANCH} off origin/${DEFBRANCH}"
     # SPL-1252: install the deploy-gate pre-push hook for THIS worktree only
     # (worktree-local core.hooksPath). Non-fatal: a spawn must not fail for it.

@@ -27,7 +27,10 @@
 # @description ls reads stay unchecked),
 # @description needs a `"command"` value in the `log:` file that names it: a
 # @description claude `.jsonl`, a vibe journal file or session dir or a grok
-# @description `chat_history.jsonl` or an agy `transcript.jsonl` /
+# @description `chat_history.jsonl` (with, once grok compacted the session, the
+# @description `- command:` of each Assistant `[tool_request: ...]` in its
+# @description `compaction/segment_*.md`, in order, SPL-7949; a segment's summary,
+# @description its other turns, prose and outputs never count) or an agy `transcript.jsonl` /
 # @description `transcript_full.jsonl` (`args.CommandLine` of a `run_command`
 # @description tool call, JSON-quoted in `transcript.jsonl`); a dir is read whole (every `*.json` and
 # @description `*.jsonl` under it), but only ONE session: a dir holding 2 or more
@@ -571,6 +574,35 @@ def walk(v):
             walk(json.loads(v))
         except ValueError:
             pass
+TURN = re.compile(r"^### Turn (\d+) \((\w+)\)$")
+ARG = re.compile(r"^- (\w+): ?(.*)$")
+def segment(f):
+    with open(f, encoding="utf-8", errors="replace") as fh:
+        lines = fh.read().split("\n")
+    if "## Verbatim turns" not in lines:
+        return
+    turn, role, cur = None, None, None
+    for l in lines[lines.index("## Verbatim turns") + 1:] + ["[tool_request: end]"]:
+        m = TURN.match(l)
+        m = m if m and (turn is None or int(m.group(1)) == turn + 1) else None
+        a = ARG.match(l) if role == "Tool" else None
+        if m or a or l.startswith("[tool_request: "):
+            if cur is not None:
+                cmds.append("\n".join(cur).rstrip("\n"))
+            cur = [a.group(2)] if a and a.group(1) == "command" else None
+        if m:
+            turn, role = int(m.group(1)), m.group(2)
+        elif l.startswith("[tool_request: ") and role in ("Assistant", "Tool"):
+            role = "Tool"
+        elif cur is not None and not a:
+            cur.append(l)
+def segments(p):
+    d = p if os.path.isdir(p) else os.path.dirname(p)
+    if os.path.basename(p) != "chat_history.jsonl" and not os.path.isfile(os.path.join(d, "chat_history.jsonl")):
+        return []
+    c = os.path.join(d, "compaction")
+    fs = [x for x in (os.listdir(c) if os.path.isdir(c) else ()) if re.fullmatch(r"segment_[0-9]+\.md", x)]
+    return [os.path.join(c, x) for x in sorted(fs, key=lambda x: int(x[8:-3]))]
 ID = r"([acgmq]-[0-9]{3,})(?![0-9])"
 WT = (re.escape(wt_root) if wt_root else "-wt") + "/" + ID
 def load(f):
@@ -639,6 +671,8 @@ def read():
             if n >= 2:
                 print("FATAL log %s holds %d sessions: name the session dir of the reviewer alone" % (path, n))
                 sys.exit(1)
+        for f in segments(path):
+            segment(f)
         files = sorted(os.path.join(r, f) for r, _, fs in os.walk(path) for f in fs if f.endswith((".json", ".jsonl"))) if os.path.isdir(path) else [path]
         for f in files:
             with open(f, encoding="utf-8", errors="replace") as fh:

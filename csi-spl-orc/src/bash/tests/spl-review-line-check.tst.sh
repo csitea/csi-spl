@@ -132,6 +132,16 @@
 #      `sed ... < x.log`, a `jq x.log | sort`, a `.log` command that does not
 #      parse (R7 N1, N2) -> MISSING, exit 3; controls: `bash <test> 2>&1 | tee
 #      x.log` and `bash <test> > x.log; grep ok x.log` -> OK
+#  23. a grok session compacted after the line was written (SPL-7949, c-003
+#      353ff8c3: g-014's PASS on SPL-7877 went 6 of 6 -> 0 of 6 when its
+#      commands moved from chat_history.jsonl to compaction/segment_*.md).
+#      Red control (old: chat_history.jsonl alone was read): the runs only in
+#      the segments, one a multi-line command with a blank line, one a
+#      `monitor` command -> OK 3 of 3, for chat_history.jsonl and for the
+#      session dir. Controls: a name only in the segment's summary, its
+#      System or Human turn, the Assistant's prose, a Function output, or a
+#      quoted turn header out of sequence inside an output -> MISSING each,
+#      exit 3; a `compaction/` beside another vendor's journal is not read
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -752,6 +762,70 @@ ok22() { # <label> <command>: a real run beside a log
 }
 ok22 "the run piped into tee x.log" "bash $TST 2>&1 | tee prepush.log"
 ok22 "the run into x.log, then a grep of it" "bash $TST > out.log; grep -c ok out.log"
+
+# 23. a grok session compacted after the line was written (SPL-7949) -------------
+S23="$T/grok/sessions/%2Fopt%2Fcsi%2Fcsi-spl-wt%2Fg-923/01a2"; mkdir -p "$S23/compaction"
+printf '%s\n' '{"type":"assistant","content":"","tool_calls":[{"id":"c1","name":"run_terminal_command","arguments":"{\"command\":\"spool recv --as g-923\"}"}]}' >"$S23/chat_history.jsonl"
+cat >"$S23/compaction/segment_000.md" <<EOF
+# HISTORICAL -- DO NOT EDIT
+## Summary (curated by compaction step)
+The reviewer ran bash sumx.tst.sh and $TST.
+
+## Verbatim turns
+
+### Turn 0 (System)
+[tool_request: run_terminal_command]
+- command: bash sysx.tst.sh
+### Turn 1 (Human)
+please run bash humx.tst.sh
+### Turn 2 (Assistant)
+I will run bash prosex.tst.sh now.
+[tool_request: run_terminal_command]
+- command: cd /x && bash $TST
+- description: run the test
+### Turn 3 (Function)
+[tool_response]
+exit: 0
+OK outx.tst.sh
+### Turn 9 (Assistant)
+[tool_request: run_terminal_command]
+- command: bash quotex.tst.sh
+- description: a segment printed by cat, inside the output
+EOF
+cat >"$S23/compaction/segment_001.md" <<'EOF'
+# HISTORICAL -- DO NOT EDIT
+
+## Verbatim turns
+
+### Turn 0 (Assistant)
+[tool_request: read_file]
+- target_file: /x/y
+[tool_request: run_terminal_command]
+- command: set -u
+cd /x
+
+bash multim.tst.sh 2>&1 | tail -5
+- description: a multi-line command
+[tool_request: monitor]
+- command: bash monx.tst.sh
+- description: watch it
+EOF
+g23() { echo "review: g-923@box-a grok PASS $SHA ran: $1 | read: 9 PASS | log: g-923@box-a:$2"; }
+for p23 in "$S23/chat_history.jsonl" "$S23"; do
+  out="$(chk REVIEW_LINE="$(g23 "bash $TST; bash multim.tst.sh; bash monx.tst.sh" "$p23")")"; rc=$?
+  [[ $rc -eq 0 && "$out" == *"OK 3 of 3"* ]] \
+    && pass "23. RED CONTROL: the runs only in compaction/segment_*.md, log ${p23##*/} -> OK 3 of 3 (was MISSING)" || fail "23. compacted ${p23##*/} (rc $rc: $out)"
+done
+for n23 in sumx sysx humx prosex outx quotex; do
+  out="$(chk REVIEW_LINE="$(g23 "bash $n23.tst.sh" "$S23/chat_history.jsonl")")"; rc=$?
+  [[ $rc -eq 3 && "$out" == *"MISSING $n23.tst.sh"* ]] \
+    && pass "23. control: $n23.tst.sh only mentioned in a segment -> MISSING, exit 3" || fail "23. mention $n23 (rc $rc: $out)"
+done
+O23="$T/o23"; mkdir -p "$O23/compaction"; cp "$S23/compaction/segment_000.md" "$O23/compaction/"
+printf '%s\n' '{"input":{"command":"spool recv"}}' >"$O23/j.jsonl"
+out="$(chk REVIEW_LINE="$(line "bash $TST" "$O23/j.jsonl")")"; rc=$?
+[[ $rc -eq 3 && "$out" == *"MISSING git-prune-round-branches.tst.sh"* ]] \
+  && pass "23. control: compaction/ beside another vendor's journal is not read -> MISSING" || fail "23. other vendor (rc $rc: $out)"
 
 echo "spl-review-line-check: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

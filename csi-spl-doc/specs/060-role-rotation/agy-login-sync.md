@@ -12,6 +12,8 @@ well", and "the whole auth \"portability\" setup for the feature should be
 documented". This page is the agy part; the page for every vendor (Claude,
 agy, the Auth Replicator) is its own docs lane.
 
+grok's login sync, a replica without a renewal token: [grok-login-sync.md](grok-login-sync.md).
+
 ## 1. Which files are an agy login
 
 Measured on agy 1.5.30, 2026-12-13, by name and key only (no value read):

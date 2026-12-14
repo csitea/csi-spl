@@ -74,6 +74,8 @@ restore-drill-red-note | 7,37 * * * *  | src/bash/scripts/restore-drill-red-note
 login2-sync       | */5 * * * *     | src/bash/scripts/login2-sync-cron.sh                    | login2-sync/cron.log  |
 # SPL-7877: this box's agy login, newer only, to each SPOOL_LOGIN_PEERS tag (only the refresher box names peers)
 agy-cred-sync     | * * * * *       | src/bash/scripts/agy-cred-sync-cron.sh                  | agy-cred-sync/cron.log |
+# SPL-7971: the grok login, newer only, its renewal token taken out: pushed to SPOOL_GROK_LOGIN_PEERS or pulled from SPOOL_GROK_LOGIN_SOURCE (box.env)
+grok-cred-sync    | */10 * * * *    | src/bash/scripts/grok-cred-sync-cron.sh                 | grok-cred-sync/cron.log |
 file-streams      | * * * * *       | src/bash/scripts/file-stream-follow-cron.sh             | file-streams/cron.log | | desk:any
 weekly-limit-alert | */5 * * * *    | src/bash/scripts/weekly-limit-alert-cron.sh             | weekly-limit-alert/cron.log | | desk
 agent-model-audit | 17 6 * * *    | src/bash/scripts/agent-model-audit-cron.sh              | agent-model-audit/cron.log | | desk

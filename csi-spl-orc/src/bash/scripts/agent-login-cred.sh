@@ -30,9 +30,15 @@
 # The f-ops (SPL-6487, do_spl_agent_cred_sync) take a FILE under the agent
 # user's home, from the cnf file list of a vendor (agy, claude), in place of
 # a slot; each reuses the guard of its slot op above:
-#   agent-login-cred.sh fstat    FILE [JQ]  "<sha12> <expiry epoch s>" (JQ reads
-#                                the expiry: ms, s or an ISO time; 0 = none), or "none"
-#   agent-login-cred.sh fget     FILE       the file on stdout (only into a pipe)
+#   agent-login-cred.sh fstat    FILE [JQ] [KEY]  "<sha12> <expiry epoch s>" (JQ reads
+#                                the expiry: ms, s or an ISO time; 0 = none), or "none";
+#                                with KEY the sha12 is that of the fget FILE KEY form
+#   agent-login-cred.sh fget     FILE [KEY] the file on stdout (only into a pipe); with
+#                                KEY (a JSON login, SPL-7971: a replica's) every KEY
+#                                field taken out, at any depth (the renewal token)
+#   agent-login-cred.sh fkey     FILE KEY   "yes" when the JSON FILE holds a non-empty
+#                                KEY field at any depth, "no" when not or no FILE,
+#                                "unknown" when it is no JSON
 #   agent-login-cred.sh fput     FILE TS    stdin -> FILE as put does (temp + mv,
 #                                600, the old one kept as FILE.bak-cred-TS); "<sha12>"
 #   agent-login-cred.sh facct    FILE       the account label of a .claude.json FILE
@@ -280,16 +286,35 @@ lc_ts() { [[ "${1:-}" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || { echo "usage: TS is <yyyymm
 # shellcheck disable=SC2016  # expanded by the inner shell
 lc_mkparent() { lc_as bash -c 'umask 077; mkdir -p "$1"' _ "${1%/*}"; }
 
-# lc_fstat FILE [JQ]: "<sha12> <expiry epoch s>" or "none"
+# lc_fstat FILE [JQ] [KEY]: "<sha12> <expiry epoch s>" or "none"; with KEY
+# the sha12 of lc_fget FILE KEY (an unparseable file: none)
 lc_fstat() {
-  local f="$1" jqx="${2:-}" sha exp=""
+  local f="$1" jqx="${2:-}" k="${3:-}" sha exp=""
   lc_as test -s "$f" || { echo none; return 0; }
-  sha="$(lc_as sha256sum "$f" | cut -c1-12)"
+  if [ -n "$k" ]; then sha="$(set -o pipefail; lc_fget "$f" "$k" | sha256sum | cut -c1-12)" || { echo none; return 0; }
+  else sha="$(lc_as sha256sum "$f" | cut -c1-12)"; fi
   [ -n "$jqx" ] && exp="$(lc_as jq -r "($jqx) // empty" "$f" 2>/dev/null)"
   if [[ "$exp" =~ ^[0-9]+$ ]]; then (( exp > 100000000000 )) && exp=$(( exp / 1000 ))
   elif [ -n "$exp" ]; then exp="$(date -u -d "$exp" +%s 2>/dev/null)"; fi
   [[ "$exp" =~ ^[0-9]+$ ]] || exp=0
   printf '%s %s\n' "$sha" "$exp"
+}
+
+# lc_fget FILE [KEY]: the file, with KEY every KEY field taken out (SPL-7971)
+lc_fget() {
+  [ -n "${2:-}" ] || { lc_as cat "$1"; return; }
+  lc_key "$2"; lc_as jq -c --arg k "$2" 'del(.. | objects | select(has($k)) | .[$k])' "$1" 2>/dev/null
+}
+
+lc_key() { [[ "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "usage: KEY is a field name, got: '$1'" >&2; exit 2; }; }
+
+# lc_fkey FILE KEY: yes|no|unknown (SPL-7971: a replica target's own renewal token)
+lc_fkey() {
+  local f="$1" r
+  lc_key "${2:-}"
+  lc_as test -s "$f" || { echo no; return 0; }
+  r="$(lc_as jq -r --arg k "$2" '[.. | objects | .[$k]? | strings | select(length > 0)] | if length > 0 then "yes" else "no" end' "$f" 2>/dev/null)"
+  case "$r" in yes | no) echo "$r" ;; *) echo unknown ;; esac
 }
 
 # lc_frestore FILE TS [new]: FILE.bak-cred-TS back; with none, "new" (the
@@ -317,8 +342,9 @@ lc_fprobe() {
 }
 
 case "${1:-}" in
-  fstat) lc_fstat "$(lc_rel "${2:-}")" "${3:-}" ;;
-  fget)  lc_as cat "$(lc_rel "${2:-}")" ;;
+  fstat) lc_fstat "$(lc_rel "${2:-}")" "${3:-}" "${4:-}" ;;
+  fget)  lc_fget "$(lc_rel "${2:-}")" "${3:-}" ;;
+  fkey)  lc_fkey "$(lc_rel "${2:-}")" "${3:-}" ;;
   fput)  lc_ts "${3:-}"; f="$(lc_rel "${2:-}")"; lc_mkparent "$f" && lc_write "$f" bak-cred "$3" ;;
   facct) LC_JSON="$(lc_rel "${2:-}")"; lc_acct ;;
   facctget) lc_as jq -c '{oauthAccount, hasCompletedOnboarding}' "$(lc_rel "${2:-}")" ;;

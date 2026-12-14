@@ -1,13 +1,14 @@
 #!/bin/bash
 #------------------------------------------------------------------------------
-# @description Copy an agent CLI login (agy, claude) from one box to another
+# @description Copy an agent CLI login (agy, claude, grok) from one box to another
 # @description (SPL-6487; owner HUM-10 t1 2d0a9f79 msg 72a9aaee: "A - New
 # @description generic do_spl_agent_cred_sync; login2-sync becomes a wrapper",
 # @description "N - No, on demand only"); for agy the cron row agy-cred-sync
 # @description pushes this box's login to each SPOOL_LOGIN_PEERS tag every
 # @description minute (SPL-7877, owner HUM-10 2026-12-13: "make sure you have
 # @description the script which automatically updates the same auth to the sat
-# @description box"); claude stays on demand here. One direction,
+# @description box"); for grok the cron row grok-cred-sync (SPL-7971); claude
+# @description stays on demand here. One direction,
 # @description CRED_SRC_BOX -> CRED_DST_BOX, box tags; one of them is this box
 # @description (SPOOL_BOX_TAG), the other a peer of box.env (SPOOL_LOGIN_PEERS
 # @description or SPOOL_LOGIN2_PEER, <tag>=<ssh dest>), reached over ssh from
@@ -28,6 +29,12 @@
 # @description      same, and removed again by a roll back. cnf legacy is the
 # @description      file list of the older login form: used, without markers,
 # @description      when the source has no file 1 of the login.
+# @description   1c. grok (SPL-7971): cnf replica: true makes the target a
+# @description      replica: every cnf `renewal` field (the renewal token) is
+# @description      taken out of file 1 on the source box, before it leaves it,
+# @description      so only the source renews; newer and same compare that
+# @description      form. A target whose file 1 holds its own renewal token
+# @description      (its own sign-in) is REFUSED, exit 2, never written.
 # @description   2. claude by account label (acct-<8 hex>): slot main is never
 # @description      written with another label (REFUSED, exit 2); slot 2 with
 # @description      another label is replaced at once (a stale account).
@@ -44,7 +51,7 @@
 # @description content. CRED_VENDOR=claude CRED_SLOT=2 with no box is the
 # @description second-folder sync of box.env: do_spl_agent_login2_sync, whose
 # @description thin wrapper this is. Dry run unless DRY_RUN=0.
-# @param CRED_VENDOR (required) - agy or claude (a vendor of cnf env.box.agent_cred_sync)
+# @param CRED_VENDOR (required) - agy, claude or grok (a vendor of cnf env.box.agent_cred_sync)
 # @param CRED_SRC_BOX (optional) - the box tag the login is copied from; needed with CRED_DST_BOX
 # @param CRED_DST_BOX (optional) - the box tag the login is copied to
 # @param CRED_SLOT (optional) - the target's slot: main (default), or 2 for claude, its second config folder; the source is always its main login
@@ -103,6 +110,9 @@ _cs_cnf() {
   CS_PROOF="$(jq -r '.proof // ""' <<<"$j")"; CS_PENV="$(jq -r '.proof_env // "-"' <<<"$j")"
   mapfile -t CS_PARGS < <(jq -r '.proof_args // [] | .[]' <<<"$j")
   mapfile -t CS_MARKS < <(jq -r '.markers // [] | .[]' <<<"$j"); mapfile -t CS_LEGACY < <(jq -r '.legacy // [] | .[]' <<<"$j")
+  CS_RENEW=""; [[ "$(jq -r '.replica // false' <<<"$j")" == true ]] && CS_RENEW="$(jq -r '.renewal // ""' <<<"$j")"
+  [[ "$(jq -r '.replica // false' <<<"$j")" != true || "$CS_RENEW" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] ||
+    { _cs_say "REFUSED cnf $vendor $slot is a replica with no renewal field name"; return 1; }
   [[ -n "$CS_PROOF" && -n "$CS_EXP" ]] || { _cs_say "REFUSED no cnf proof CLI or expiry for $vendor $slot"; return 1; }
   [[ ${#CS_SFILES[@]} == "${#CS_FILES[@]}" && "${CS_SACCT:+a}" == "${CS_ACCT:+a}" ]] ||
     { _cs_say "REFUSED cnf $vendor main and $slot differ in their files or account"; return 1; }
@@ -173,15 +183,30 @@ _cs_marks() {
   done
 }
 
+# _cs_strip I: the renewal field of a replica's file 1 (fget / fstat take it
+# out on the source box), else nothing
+_cs_strip() {
+  [[ -n "$CS_RENEW" && "$1" == 0 ]] && echo "$CS_RENEW"
+}
+
+# A replica target never holds its own renewal token (its own sign-in): REFUSED.
+_cs_own() {
+  local k
+  [[ -n "$CS_RENEW" ]] || return 0
+  k="$(_cs_at "$CS_DST" fkey "${CS_FILES[0]}" "$CS_RENEW" 2>/dev/null)"
+  [[ "$k" == yes ]] && { _cs_say "REFUSED the target holds its own renewal token (its own sign-in): a replica copy never replaces it, nothing copied"; return 2; }
+  [[ "$k" == no ]] || { _cs_say "REFUSED the target's login cannot be read (${k:-unreachable}): nothing copied"; return 2; }
+}
+
 # Read both sides (CS_SSHA CS_DSHA CS_DNEW CS_SEXP CS_DEXP CS_SAME CS_SLAB CS_DLAB
 # CS_ANEW); what cannot be read, or names no expiry at the source, is REFUSED.
 _cs_read() {
   local i f sst dst ast
-  _cs_form; _cs_marks || return 2
+  _cs_form; _cs_marks || return 2; _cs_own || return 2
   CS_SSHA=(); CS_DSHA=(); CS_DNEW=(); CS_SEXP=0; CS_DEXP=0; CS_SAME=1; CS_SLAB=""; CS_DLAB=""; CS_ANEW=0
   for i in "${!CS_FILES[@]}"; do
     f="${CS_FILES[$i]}"
-    sst="$(_cs_at "$CS_SRC" fstat "${CS_SFILES[$i]}" "$( ((i == 0)) && echo "$CS_EXP")" 2>/dev/null)"
+    sst="$(_cs_at "$CS_SRC" fstat "${CS_SFILES[$i]}" "$( ((i == 0)) && echo "$CS_EXP")" "$(_cs_strip "$i")" 2>/dev/null)"
     dst="$(_cs_at "$CS_DST" fstat "$f" "$( ((i == 0)) && echo "$CS_EXP")" 2>/dev/null)"
     [[ "$sst" =~ ^[0-9a-f]{12}\ [0-9]+$ ]] || { _cs_say "REFUSED the source has no file $((i + 1)) of ${#CS_FILES[@]} of the login (${sst:-unreachable}): nothing copied"; return 2; }
     [[ "$dst" == none || "$dst" =~ ^[0-9a-f]{12}\ [0-9]+$ ]] || { _cs_say "REFUSED the target's file $((i + 1)) cannot be read (${dst:-unreachable}): nothing copied"; return 2; }
@@ -202,10 +227,10 @@ _cs_read() {
 
 # Decide (guards 1 and 2), then copy and prove.
 _cs_sync() {
-  local what main=0 swap=0 u
+  local what main=0 swap=0 u rp
   [[ "${CRED_SLOT:-main}" == main ]] && main=1
   _cs_read || return
-  u="$(_l2_utc $((CS_SEXP * 1000)))"
+  u="$(_l2_utc $((CS_SEXP * 1000)))"; rp="${CS_RENEW:+ (the renewal token taken out)}"
   if ((main)) && [[ -n "$CS_SLAB" && "$CS_DLAB" != "$CS_SLAB" ]]; then
     [[ "$CS_DLAB" != none && -z "${CS_REPLACE:-}" ]] && { _cs_say "REFUSED the target's main login is another account ($CS_DLAB, the source $CS_SLAB): a main login is never written with another label"; return 2; }
     [[ "$CS_DLAB" != none ]] && swap=1
@@ -215,9 +240,9 @@ _cs_sync() {
   elif ! ((main)) && [[ -n "$CS_SLAB" && "$CS_DLAB" != "$CS_SLAB" ]]; then what="replaced the stale account $CS_DLAB with $CS_SLAB"
   elif ((CS_SAME)) && ((${#CS_MNEW[@]} == 0)); then _cs_say "up to date (${CS_SLAB:+$CS_SLAB, }${CS_SSHA[*]})"; return 0
   elif ((CS_SAME)); then what="the files up to date (${CS_SSHA[*]}), made ${#CS_MNEW[@]} marker(s) of the login"
-  elif [[ "${CS_DNEW[0]}" == 1 ]]; then what="copied ${CS_SLAB:+$CS_SLAB }${CS_SSHA[*]}, expires $u"
+  elif [[ "${CS_DNEW[0]}" == 1 ]]; then what="copied ${CS_SLAB:+$CS_SLAB }${CS_SSHA[*]}$rp, expires $u"
   elif ((CS_DEXP <= 0)); then _cs_say "REFUSED the target's token names no expiry: newer cannot be told, nothing copied"; return 2
-  elif ((CS_SEXP > CS_DEXP)); then what="copied ${CS_SLAB:+$CS_SLAB }${CS_SSHA[*]}, expires $u"
+  elif ((CS_SEXP > CS_DEXP)); then what="copied ${CS_SLAB:+$CS_SLAB }${CS_SSHA[*]}$rp, expires $u"
   else _cs_say "the source is not newer (expires $u, the target $(_l2_utc $((CS_DEXP * 1000)))): nothing copied"; return 0
   fi
   [[ "$CS_DRY" == 1 ]] && { _cs_say "PLAN $what, then the $CS_PROOF -p proof (DRY_RUN)"; return 0; }
@@ -237,7 +262,7 @@ _cs_copy() {
   ts="$(date -u +%Y%m%dT%H%M%SZ)"; CS_MMADE=()
   for i in "${!CS_FILES[@]}"; do
     [[ "${CS_SSHA[$i]}" == "${CS_DSHA[$i]}" ]] && continue
-    got="$(_cs_at "$CS_SRC" fget "${CS_SFILES[$i]}" 2>/dev/null | _cs_at "$CS_DST" fput "${CS_FILES[$i]}" "$ts" 2>/dev/null | tail -n 1)"
+    got="$(_cs_at "$CS_SRC" fget "${CS_SFILES[$i]}" "$(_cs_strip "$i")" 2>/dev/null | _cs_at "$CS_DST" fput "${CS_FILES[$i]}" "$ts" 2>/dev/null | tail -n 1)"
     [[ "$got" == "${CS_SSHA[$i]}" ]] || { _cs_say "FAILED the copy of file $((i + 1)) ($what): $(_cs_restore "$ts" "$i")"; return 1; }
   done
   if [[ -n "$CS_ACCT" ]]; then

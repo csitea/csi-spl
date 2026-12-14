@@ -36,6 +36,8 @@
 #                          index, Outlook calendar)
 #                tunnel  - keeps the box's recorded reverse ssh tunnels up
 #                cpu-guard - a CPU band is set for the box (SPL-7524)
+#                seat-resume - the box's watchdog only observes (WD_INST_DRY=1):
+#                          exited seats are resumed by their own cron (SPL-7919)
 #
 # name              | schedule        | script                                                  | log                   | replaces | as | roles
 box-save-sessions   | * * * * *       | src/bash/features/box-sessions/scripts/save-sessions.sh | box-sessions/save.log | ysg-box-orc/src/bash/features/claude-sessions/scripts/claude-save-sessions.sh,src/bash/scripts/agent-save-sessions.sh
@@ -90,6 +92,8 @@ release-notes-lag-alarm | */15 * * * * | src/bash/scripts/release-notes-lag-alar
 # SPL-7426 (owner HUM-10 2026-12-08: a box must not overreach its CPU band): over its band high the every-minute crons of
 # cnf env.box.cpu_guard.shed_jobs skip (the switch cron-no-stack.sh reads), the box is cordoned, one note; undone below
 cpu-guard           | * * * * *          | src/bash/scripts/cpu-guard-cron.sh | cpu-guard/cron.log | | | cpu-guard
+# SPL-7919 (spec 102 4.5): a recorded seat whose agent process exited comes back in its own session; never on a box whose watchdog acts
+seat-exit-resume    | * * * * *          | src/bash/scripts/seat-exit-resume-cron.sh | seat-exit-resume/cron.log | | | seat-resume
 # reliability round (spec 146, SPL-4064): one row per box check; row 10 runs
 # in workflow 45_db-backup.yml. Cadences: csi-spl-doc/specs/146-reliability-round/tasks.md section 4.
 rel-systemd-unit    | */5 * * * *        | src/bash/scripts/rel-systemd-unit-cron.sh | rel/systemd-unit.log |

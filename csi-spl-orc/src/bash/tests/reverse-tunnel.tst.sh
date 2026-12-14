@@ -118,6 +118,10 @@ check "5. not a stale listener: no stuck stamp" '[[ ! -e $T/rt/sat.stuck ]]'
 rt REVERSE_TUNNEL_CMD=stop DRY_RUN=0
 
 # --- 7. grant ---------------------------------------------------------------------------------
+# the grant asks git whether its tree is a linked worktree (SPL-7925)
+# shellcheck source=git-trust.inc.sh
+source "$TEST_DIR/git-trust.inc.sh"
+git_trust_file "$T/home/.gitconfig"
 grant() {
   SNIPPET=do_box_peer_ssh_grant in_orc SPOOL_ROOT="$T/spool" HOME="$T/home" PEER_SSH_ALLOW_WORKTREE=1 \
     FAKE_PEER_ENV="$T/peer.env" FAKE_STUB_DIR="$T/stub" FAKE_PEER_HOME="$T/peer" "$@" >"$T/o" 2>&1
@@ -139,7 +143,16 @@ grant DRY_RUN=0
 check "7. idempotent: still one line, one Host block" '[[ $(grep -c " spl-peer:sat\$" "$AK") == 1 && $(grep -c "^Host hub1-tunnel" "$T/peer/.ssh/config") == 1 ]]'
 printf 'BOX_TAG=other\nAGENT_USER=%s\n' "$ME" >"$T/peer.env"
 check "7. a peer answering as another box is refused" '! grant DRY_RUN=0 && grep -q "answers as box .other." "$T/o"'
-check "7. the grant from a worktree is refused" '! grant DRY_RUN=0 PEER_SSH_ALLOW_WORKTREE=0 || ! git -C "$PROJ_ROOT" rev-parse --git-dir | grep -q worktrees'
+# a repo of the test's own with one linked worktree: the same two verdicts
+# wherever this suite runs (a lane worktree, a plain clone, CI)
+printf 'BOX_TAG=sat\nAGENT_USER=%s\n' "$ME" >"$T/peer.env"
+git init -q "$T/tree" && mkdir -p "$T/tree/src/bash/scripts" && cp "$PROJ_ROOT/src/bash/scripts/peer-ssh-gate.sh" "$T/tree/src/bash/scripts/"
+git -C "$T/tree" add src && git -C "$T/tree" -c user.name=t -c user.email=t@example.com commit -qm t && git -C "$T/tree" worktree add -q "$T/tree-wt"
+# shellcheck disable=SC2016 # GRANT_TREE is read by the snippet's own shell
+tree_grant() { grant DRY_RUN=0 PEER_SSH_ALLOW_WORKTREE=0 GRANT_TREE="$1" SNIPPET='PROJ_PATH="$GRANT_TREE" do_box_peer_ssh_grant'; }
+before="$(cat "$AK")"
+check "7. the grant from a linked worktree is refused, by that name, keys untouched" '! tree_grant "$T/tree-wt" && grep -q "FATAL $T/tree-wt is a linked worktree" "$T/o" && [[ "$(cat "$AK")" == "$before" ]]'
+check "7. CONTROL: the same grant from its main checkout goes through" 'tree_grant "$T/tree" && grep -q "^OK .*may run the gate verbs" "$T/o"'
 
 # --- 8. the gate ------------------------------------------------------------------------------
 GATE="$PROJ_ROOT/src/bash/scripts/peer-ssh-gate.sh"

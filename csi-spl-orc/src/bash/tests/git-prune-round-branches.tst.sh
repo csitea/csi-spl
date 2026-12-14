@@ -399,6 +399,7 @@ reuse() {
 }
 reuse ru r05 r04
 out="$(run_prune "$FUNC" "$T/ru" ROUND=05)"; rc=$?
+out="${out//+00:00/Z}"  # %cI writes UTC as Z or as +00:00, by git version (2.39: +00:00)
 got="$(grep '^REF ' <<<"$out" | cut -d' ' -f2 | sort | paste -sd' ' -)"
 if [[ $rc -eq 0 && "$got" == "$(printf '%s\n' "${NEW05[@]}" | sort | paste -sd' ' -)" && "$out" == *'WINDOW r05 W=2026-06-01T00:00:00Z'* \
   && "$out" == *'KEEP wip/c-1-r05-old before-window 2026-06-01T00:00:00Z'* && "$out" == *'KEEP c-100-r05-01-old before-window'* \
@@ -418,6 +419,7 @@ out="$(run_prune "$FUNC" "$T/rn" ROUND=05 PRUNE_SINCE=none DRY_RUN=0)"; rc=$?
   && pass "PRUNE_SINCE=none: no window, all 4 r05 heads deleted" || fail "PRUNE_SINCE=none: rc=$rc heads=$(heads "$T/rn" | paste -sd' ' -) out=$out"
 reuse rw r01 r99
 out="$(run_prune "$FUNC" "$T/rw" ROUND=01)"; rc=$?
+out="${out//+00:00/Z}"
 [[ $rc -eq 0 && "$out" == *'WINDOW r01 W=2026-06-01T00:00:00Z'* && "$(grep -c '^KEEP .* before-window' <<<"$out")" == 2 && "$(grep -c '^REF ' <<<"$out")" == 2 ]] \
   && pass "ROUND=01 after the wrap: W from docs(r99-plan, 2 KEEP before-window, 2 REF" || fail "wrap 01: rc=$rc out=$out"
 reuse rb r05 r04

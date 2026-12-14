@@ -74,6 +74,11 @@ T=$(mktemp -d)
 CTL="$TEST_DIR/../.install-ctl-$$.sh"
 trap 'rm -rf "$T" "$CTL"' EXIT
 H="$T/home"; mkdir -p "$H" "$T/stub" "$T/www"
+# install.sh asks git about this checkout (SPL-7925). As the system git config
+# (inst), not a ~/.gitconfig: the cases below assert an empty HOME.
+# shellcheck source=../../../tests/git-trust.inc.sh
+. "$TEST_DIR/../../../tests/git-trust.inc.sh"
+git_trust_file "$T/gitconfig"
 
 # ── fixtures served by the curl stub ──────────────────────────────────────────
 for c in claude agy; do
@@ -163,7 +168,7 @@ mkdir -p "$T/sys"
 for d in /usr/bin /bin; do ln -s "$d"/* "$T/sys/" 2>/dev/null; done
 rm -f "$T/sys/go" "$T/sys/gofmt" "$T/sys/yq"
 inst() {  # run install.sh in the throwaway HOME; output in $T/o
-  env -i HOME="$H" USER="$(id -un)" PATH="$T/stub:$T/sys" TERM=dumb SPOOL_INSTALL_BOX_SETTINGS_FILE="$T/box-settings.json" \
+  env -i HOME="$H" USER="$(id -un)" PATH="$T/stub:$T/sys" TERM=dumb GIT_CONFIG_SYSTEM="$T/gitconfig" SPOOL_INSTALL_BOX_SETTINGS_FILE="$T/box-settings.json" \
     SPOOL_INSTALL_URL_CLAUDE=https://vendor.test/claude SPOOL_INSTALL_URL_GROK=https://vendor.test/grok \
     SPOOL_INSTALL_URL_AGY=https://vendor.test/agy SPOOL_INSTALL_URL_GO=https://go.test \
     SPOOL_INSTALL_URL_YQ=https://yq.test SPOOL_INSTALL_GO_ROOTS="" \

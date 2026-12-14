@@ -75,7 +75,8 @@
 # @param PRE_PUSH_MODE (optional) - fast (default: parts the push touches) | full (every part)
 # @param PRE_PUSH_TIER (optional) - fast (default: the hook tier) | full (also the CI-only slow checks) |
 # @param        auto = full when the change touches csi-spl-rdb/, the hub store or auth package
-# @param        (_PP_AUTO_FULL_PATHS) or its base is unknown, else fast (spec 206 F1, SPL-7810)
+# @param        (_PP_AUTO_FULL_PATHS) or its base is unknown, else fast (spec 206 F1, SPL-7810);
+# @param        with PRE_PUSH_REF=master auto is always fast: CI runs the full tier (SPL-7958)
 # @param PRE_PUSH_REF (optional) - review | master | other (default): the ref this run gates. Written on every
 # @param        PART line as ref=, with lane=<AGENT_ID or SPOOL_AGENT_ID>; review = only PRE_PUSH_REVIEW_PARTS run
 # @param PRE_PUSH_REVIEW_PARTS (optional) - the parts a PRE_PUSH_REF=review run keeps, default
@@ -489,7 +490,14 @@ _pp_ref_tier_setup() {  # <tree> <base>
   _PP_LANE="${AGENT_ID:-${SPOOL_AGENT_ID:--}}"
   [[ "$_PP_LANE" =~ ^[A-Za-z0-9@._-]+$ ]] || _PP_LANE=-
   case "$_PP_TIER" in fast|full) return 0 ;; auto) ;; *) do_log "FATAL pre-push: PRE_PUSH_TIER must be fast, full or auto (got '$_PP_TIER')"; return 2 ;; esac
-  t="$(_pp_tier_auto "$1" "$2")"
+  # A land on master (the push worker's gate and the hook's) runs the quick
+  # tests of the changed area only; CI runs the full tier (owner HUM-10
+  # 2026-12-14, SPL-7958). PRE_PUSH_TIER=full by hand still runs it here.
+  if [[ "$_PP_REF" == master ]]; then
+    t="fast a land on master: quick tests of the changed area, CI runs the full tier (SPL-7958)"
+  else
+    t="$(_pp_tier_auto "$1" "$2")"
+  fi
   _PP_TIER="${t%% *}"
   do_log "INFO pre-push: PRE_PUSH_TIER=auto -> $_PP_TIER (${t#* })"
 }

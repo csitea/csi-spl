@@ -542,7 +542,11 @@ reads `[land turn]` after the part. Test:
 `csi-spl-iac/src/bash/tests/gate-slot-land-prio.tst.sh`.
 
 <a id="ws-doc-2a614fe9-783d-4d85-bc3f-8d6843822bcf"></a>
-The land slot (SPL-7602) is the same idea one level up, across boxes: a lane
+The land slot (SPL-7602) is OFF by default since 2026-12-14 (owner order,
+SPL-7958: git is the lock). A push to master never waits for a turn and never
+reads `refs/land-slot/*`; a push refused by a moved master is fetched, rebased
+and pushed again. `LAND_SLOT=1` on `do_spl_push_master` turns it back on, as
+follows. It is the same idea one level up, across boxes: a lane
 whose `do_spl_push_master` push was refused twice by a moved master claims the
 slot (`refs/land-slot/<NNNNNN>` on origin), and every other push to master
 waits before its next try until that lane landed, released, or reached the
@@ -567,7 +571,11 @@ correctness parts. Three switches of `do_check_pre_push`:
   the untracked files, each checked on its own, git's error kept); else `fast`
   (`_PP_AUTO_FULL_PATHS`). The run logs which, and why
   (`PRE_PUSH_TIER=auto -> full (touches csi-spl-rdb)`). `fast` and `full`
-  set by hand still win, and no tier given is still `fast`.
+  set by hand still win, and no tier given is still `fast`. With
+  `PRE_PUSH_REF=master` (a land on master), `auto` is always `fast` since
+  2026-12-14 (owner order, SPL-7958): the land runs the quick tests of the
+  changed area and CI runs the full tier; `PRE_PUSH_TIER=full` by hand still
+  runs it.
 - `PRE_PUSH_REF=review|master|other` (default `other`) names the ref the run
   gates. Every PART line carries it with the lane, after `tier=`:
   `... tier=fast ref=review lane=c-338 <detail>`; the lane is `AGENT_ID`,
@@ -597,8 +605,10 @@ the hook's run finds the worker's tree pass:
 `SPL_PREPUSH_TIER` set by hand still wins on a `review` or `other` push. On
 a `master` push it may only raise the tier: `full` gives `full`, and any
 other value (`fast`, a typo) is ignored with a log line, so the land gate is
-never lower than `auto` and a store, auth or rdb change always lands at
-`full` (R7 g-525, SPL-7831). The worker's master run also carries the land
+never lower than `auto` (R7 g-525, SPL-7831). Since SPL-7958 `auto` on a
+master ref resolves to `fast`, a store, auth or rdb change included: CI
+(workflow 10, `hub-pg`) runs its full tier; `SPL_PREPUSH_TIER=full` runs it
+before the push. The worker's master run also carries the land
 priority (`SPL_GATE_SLOT_PRIO=land`) for `master`, `main` and their
 `refs/heads/` forms. So a
 `PUSH_BRANCH=review/<x>` push runs only the cheap parts and takes no gate

@@ -15,7 +15,9 @@
 #      waits, then lands after the claim's cap
 #   4. a crashed holder: lane A's worker claims, its gate holds, the worker
 #      and its hook are killed; lane B lands after A's cap
-#   5. LAND_SLOT=0 and a review/ branch: no wait while a claim is live
+#   5. LAND_SLOT=0, LAND_SLOT unset (the default, SPL-7958) and a review/
+#      branch: no wait while a claim is live; unset reads no slot ref.
+#      Cases 2-4 set LAND_SLOT=1 (the slot is opt-in since 2026-12-14)
 #   6. do_spl_land_slot: show lists the holder and the queue; claim and
 #      release are dry runs unless DRY_RUN=0; release writes <NNNNNN>-done
 #   7. hygiene (R7 a-992 W1): a claim made on a box the sweep bans, with
@@ -122,13 +124,13 @@ out="$(printf '%s\n' '000001 100 50 a@x -' '000002 110 50 b@x 140' | SNIPPET='_s
 
 # 2. two lanes racing
 echo race2 >"$T/mode.lane-a"; echo hold >"$T/then.lane-a"; : >"$T/hook.calls"; commit lane-a a1
-run lane-a LAND_SLOT_AFTER=2 >/dev/null
+run lane-a LAND_SLOT=1 LAND_SLOT_AFTER=2 >/dev/null
 wait_event 90 test -s "$T/worker.lane-a"
 seq2="$(top_claim)"
 [ -n "$seq2" ] && grep -qx "agent: lane-a@$TB" <<<"$(msg_of "refs/land-slot/$seq2")" \
   && pass "2. lane A claimed the slot after 2 refusals by a moved master ($seq2, agent lane-a@$TB)" || fail "2. claim ($seq2): $(tail -n 5 "$T/state-lane-a/log")"
 commit lane-b b1
-run lane-b >/dev/null
+run lane-b LAND_SLOT=1 >/dev/null
 wait_event 60 logged lane-b "waiting for the land slot $seq2 (lane-a@tb" && ! grep -q '^lane-b ' "$T/hook.calls" \
   && pass "2. lane B waits while A holds the slot; its gate never started" || fail "2. B wait: $(cat "$T/state-lane-b/log")"
 touch "$T/release.lane-a"
@@ -147,7 +149,7 @@ rm -f "$T/worker.lane-a" "$T/release.lane-a" "$T/then.lane-a"; echo hold >"$T/th
 slot LAND_SLOT_CMD=claim LAND_SLOT_AGENT=ghost@tb LAND_SLOT_CAP_S=6 DRY_RUN=0 >/dev/null
 seq3="$(top_claim)"; at3="$(msg_of "refs/land-slot/$seq3" | sed -n 's/^at: //p')"
 echo ok >"$T/mode.lane-b"; commit lane-b b2
-run lane-b >/dev/null
+run lane-b LAND_SLOT=1 >/dev/null
 wait_event 30 logged lane-b "waiting for the land slot $seq3 (ghost@tb" && pass "3. B waits for the hand claim $seq3" || fail "3. wait: $(cat "$T/state-lane-b/log")"
 vb="$(verdict lane-b)"; t3="$(awk '$1 == "lane-b" { t = $2 } END { print t }' "$T/hook.calls")"
 grep -q '^PUSHED ' <<<"$vb" && [ "$t3" -ge $((at3 + 6)) ] && ! ref_on_origin "refs/land-slot/$seq3-done" \
@@ -156,14 +158,14 @@ grep -q '^PUSHED ' <<<"$vb" && [ "$t3" -ge $((at3 + 6)) ] && ! ref_on_origin "re
 # 4. a crashed holder
 git -C "$T/lane-a" fetch -q origin && git -C "$T/lane-a" "${G[@]}" rebase -q origin/master
 echo race1 >"$T/mode.lane-a"; commit lane-a a2
-run lane-a LAND_SLOT_AFTER=1 LAND_SLOT_CAP_S=8 >/dev/null
+run lane-a LAND_SLOT=1 LAND_SLOT_AFTER=1 LAND_SLOT_CAP_S=8 >/dev/null
 wait_event 90 test -s "$T/worker.lane-a"
 seq4="$(top_claim)"; at4="$(msg_of "refs/land-slot/$seq4" | sed -n 's/^at: //p')"
 wpid="$(cat "$T/worker.lane-a")"; hpid="$(pgrep -P "$(pgrep -P "$wpid" git | head -n 1)" 2>/dev/null | head -n 1)" # sigpipe-ok: small lists
 kill -9 "$wpid" 2>/dev/null; [ -n "$hpid" ] && kill "$hpid" 2>/dev/null
 wait_event 10 bash -c "! kill -0 $wpid 2>/dev/null"
 commit lane-b b3
-run lane-b >/dev/null
+run lane-b LAND_SLOT=1 >/dev/null
 wait_event 30 logged lane-b "waiting for the land slot $seq4 (lane-a@tb" && pass "4. B waits for crashed A's claim $seq4" || fail "4. wait: $(cat "$T/state-lane-b/log")"
 vb="$(verdict lane-b)"; t4="$(awk '$1 == "lane-b" { t = $2 } END { print t }' "$T/hook.calls")"
 grep -q '^PUSHED ' <<<"$vb" && grep -qx "agent: lane-a@$TB" <<<"$(msg_of "refs/land-slot/$seq4")" && [ "$seq4" != "$seq3" ] \
@@ -176,6 +178,14 @@ slot LAND_SLOT_CMD=claim LAND_SLOT_AGENT=ghost@tb LAND_SLOT_CAP_S=600 DRY_RUN=0 
 commit lane-b b4
 run lane-b LAND_SLOT=0 >/dev/null; vb="$(verdict lane-b 30)"
 grep -q '^PUSHED ' <<<"$vb" && ! logged lane-b 'waiting for the land slot' && pass "5. LAND_SLOT=0: no wait while $seq5 is live" || fail "5. off: $vb"
+# 5. the default is OFF (owner HUM-10 2026-12-14, SPL-7958: git is the lock):
+# no LAND_SLOT in the env, a live claim on the remote -> the push neither
+# waits nor reads refs/land-slot/* (lane B holds none of them afterwards)
+commit lane-b b4d
+git -C "$T/lane-b" for-each-ref --format='delete %(refname)' refs/land-slot/ | git -C "$T/lane-b" update-ref --stdin
+run lane-b >/dev/null; vb="$(verdict lane-b 30)"
+grep -q '^PUSHED ' <<<"$vb" && ! logged lane-b 'waiting for the land slot' && [ -z "$(git -C "$T/lane-b" for-each-ref refs/land-slot/)" ] \
+  && pass "5. no LAND_SLOT (default off): no wait, no refs/land-slot/* read while $seq5 is live" || fail "5. default off: $vb $(git -C "$T/lane-b" for-each-ref refs/land-slot/ | head -n 3)" # sigpipe-ok: a short list
 commit lane-b b5
 run lane-b PUSH_BRANCH=review/x >/dev/null; vb="$(verdict lane-b 30)"
 grep -q '^PUSHED ' <<<"$vb" && ! logged lane-b 'waiting for the land slot' && pass "5. a review/ branch: no wait" || fail "5. review: $vb"

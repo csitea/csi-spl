@@ -47,9 +47,11 @@
 # @description Its push is MARKED (SPL-2211: a one-push token while the worker holds the lock):
 # @description the pre-push hook refuses a lane's unmarked hand push to master before the gate.
 # @description The why: csi-spl-doc/doc/md/lane-integration-rules.md section 3.3.
-# @description A push to master also waits for the land slot (SPL-7602, do_spl_land_slot): before each try
-# @description while another lane holds it; after LAND_SLOT_AFTER (2) refusals by a moved master it claims it
-# @description and releases it at its verdict (LAND_SLOT=0: off). spec 016 land-slot-2026-12-10.md.
+# @description The land slot (SPL-7602, do_spl_land_slot) is OFF by default since 2026-12-14 (owner, SPL-7958:
+# @description git is the lock): a push to master never waits for a turn and never reads refs/land-slot/*; a push
+# @description refused by a moved master is fetched, rebased and pushed again. LAND_SLOT=1 turns it back on: it
+# @description waits before each try while another lane holds it, claims it after LAND_SLOT_AFTER (2) refusals
+# @description and releases it at its verdict. spec 016 land-slot-2026-12-10.md.
 # @description Before each push it runs the deploy-gate itself, with the hook's env (SPL-7697): the gate-slot wait
 # @description happens with no connection open (GitHub closed an idle one at ~311 s, git died 141 after a green
 # @description gate) and the hook finds the tree passed; a red gate, or a HEAD that is no longer the sha after
@@ -573,10 +575,11 @@ tries=$try"; return 0
   _spl_push_master_end "GAVE-UP $remote/$branch moved during each of $max pushes" "$out"; return 1
 }
 
-# The land slot (SPL-7602, csi-spl-doc/specs/016-spool-testability/land-slot-2026-12-10.md):
-# a push to master waits before each try while another lane holds the slot,
+# The land slot (SPL-7602, csi-spl-doc/specs/016-spool-testability/land-slot-2026-12-10.md),
+# OFF unless LAND_SLOT=1 (owner order 2026-12-14, SPL-7958: git is the lock).
+# On, a push to master waits before each try while another lane holds the slot,
 # claims it after LAND_SLOT_AFTER (2) refusals by a moved master, and releases
-# it at its verdict. LAND_SLOT=0 turns it off; any other branch never waits.
+# it at its verdict; any other branch never waits.
 
 # _spl_push_master_slot_lib - sources do_spl_land_slot's helpers once.
 _spl_push_master_slot_lib() {
@@ -587,7 +590,7 @@ _spl_push_master_slot_lib() {
 
 # _spl_push_master_slot_on <branch> - 0 when the slot applies to this push.
 _spl_push_master_slot_on() {
-  [[ "$1" == master && "${LAND_SLOT:-1}" != 0 && -n "${PUSH_LANE:-}" ]] && _spl_push_master_slot_lib
+  [[ "$1" == master && "${LAND_SLOT:-0}" == 1 && -n "${PUSH_LANE:-}" ]] && _spl_push_master_slot_lib
 }
 
 # _spl_push_master_slot_wait <remote> <branch> - waits while another lane holds the slot.

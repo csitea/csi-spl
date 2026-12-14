@@ -6,6 +6,8 @@
 #   only the seconds-cheap correctness parts (PRE_PUSH_REVIEW_PARTS), never a
 #   heavy gate-slot part; every PART line carries ref= and lane=.
 #   1. auto + a migration change            -> tier=full (RED on master: auto refused)
+#   1b. PRE_PUSH_REF=master + auto + a migration -> tier=fast (SPL-7958: a land
+#      runs the quick tests, CI the rest); PRE_PUSH_TIER=full still full
 #   2. auto + a hub store change            -> tier=full
 #   3. auto + an auth package change        -> tier=full
 #   4. auto + an orc-only change            -> tier=fast
@@ -78,6 +80,12 @@ p="$(plan PRE_PUSH_TIER=auto)"
 eq "1. auto + a migration change -> rc 0" "rc=0" "${p%% *}"
 eq "1. auto + a migration change -> tier=full" full "$(tier_of "$p")"
 eq "1. (control) no tier given -> still fast: auto is opt-in" fast "$(tier_of "$(plan)")"
+# 1b. a land on master (do_spl_push_master's gate and the hook's, both
+# PRE_PUSH_REF=master tier auto) runs the fast tier even for a migration: CI
+# runs the full one (owner HUM-10 2026-12-14, SPL-7958); full by hand still wins
+eq "1b. master ref + auto + a migration change -> tier=fast" fast "$(tier_of "$(plan PRE_PUSH_REF=master PRE_PUSH_TIER=auto)")"
+eq "1b. (control) master ref + PRE_PUSH_TIER=full -> tier=full" full "$(tier_of "$(plan PRE_PUSH_REF=master PRE_PUSH_TIER=full)")"
+eq "1b. (control) review ref + auto + a migration change -> still full" full "$(tier_of "$(plan PRE_PUSH_REF=review PRE_PUSH_TIER=auto)")"
 
 lane store csi-spl-api/src/go/spool-hub-api/internal/store/x.go
 eq "2. auto + a hub store change -> tier=full" full "$(tier_of "$(plan PRE_PUSH_TIER=auto)")"

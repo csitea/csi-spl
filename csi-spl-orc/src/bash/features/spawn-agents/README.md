@@ -419,6 +419,12 @@ new window, as the box's agent user (`SPOOL_AGENT_USER`), whatever user it ran
 as before; a transcript only that earlier user has is copied across first
 (COPY in the plan). A record that cannot be proven is refused and named.
 
+A seat whose record names a shared checkout (a repo's main checkout with an
+`origin`) is never started there (SPL-7936). A claude session moves to the
+seat's own worktree `<repo>-wt/<id>` (a `WARN` line; the transcript is copied to
+that project dir). With no such worktree, or another CLI's session, that one
+seat is a `REFUSE ... WARN` and the others start.
+
 ```bash
 ./run -a do_spl_agent_identity_restore
 ```

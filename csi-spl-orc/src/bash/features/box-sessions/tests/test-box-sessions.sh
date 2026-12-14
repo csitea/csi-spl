@@ -20,6 +20,7 @@ unset TMUX TMUX_PANE SPOOL_TMUX_SOCKET BOX_SESSIONS_AGENT_RESTORE_CMD
 T="$(mktemp -d)"
 SOCK_DIR="$T/sock"; SOCK="$SOCK_DIR/default"
 export BOX_SESSIONS_DIR="$T/state" BOX_SESSIONS_TMUX_SOCKET="$SOCK" HOME="$T/home"
+export SPOOL_ROOT="$T/spool"; mkdir -p "$SPOOL_ROOT"   # the boot reads its registry
 export BOX_SESSIONS_SOCKET_WAIT=2 BOX_SESSIONS_LOCK_WAIT=2 BOX_SESSIONS_VERIFY_SEC=0
 mkdir -p "$HOME" "$T/notes" "$T/logs" "$SOCK_DIR"; chmod 700 "$SOCK_DIR"
 tm() { tmux -u -S "$SOCK" "$@"; }
@@ -123,6 +124,35 @@ eq "retiring: boot exits 0" 0 "$rv"
 hasnt "retiring: the window is not made" "retiring" "$(windows)"
 has "retiring: the skip is logged" "a rotation's retiring window" "$boot"
 hasnt "retiring: verify does not want it" "retiring;" "$boot"
+
+# ── 5b2. a seat retired between the last save and the reboot is not wanted ─
+# box reboot 2026-12-14 01:34Z: g-012 was retired at 01:33:20Z, the last save
+# was older, and the boot ended FAILED "not back after 60s: seat g-012;" with
+# all 13 wanted seats back (SPL-7936). c-903 plays it, next to the live c-901.
+rs="$T/retired.tsv"; cp "$snap" "$rs"
+printf 'main\t9\tc-903@box review\t%s\t0\tagent\tc-903\n' "$T/notes" >> "$rs"
+row903=$'c-903\tgrok\t%31\t/w/c-903\t20261213T214416Z'
+retired_boot() {  # LOG: one boot from that state; sets rv and boot
+  tm kill-server 2>/dev/null; sleep 0.3
+  BOX_SESSIONS_VERIFY_SEC=2 BOX_SESSIONS_AGENT_RESTORE_CMD="$STUB_OK" bash "$SCRIPTS/sessions-boot.sh" --foreground --state "$rs" > "$T/$1" 2>&1; rv=$?
+  boot="$(cat "$T/$1")"
+}
+printf 'c-901\tclaude\t%%9\t/w/c-901\t20261213T211429Z\n' > "$SPOOL_ROOT/registry.tsv"
+printf '%s\t20261214T013320Z\tc-001\n' "$row903" > "$SPOOL_ROOT/registry.retired.tsv"
+retired_boot boot7.out
+eq "retired seat: boot exits 0" 0 "$rv"
+has "retired seat: the skip is an INFO line" "INFO skip seat c-903: retired since the state was saved" "$boot"
+has "retired seat: only the live seat is wanted" "and 1 agent seats present" "$boot"
+[ -e "$BOX_SESSIONS_DIR/boot-FAILED" ] && nok "retired seat: no failure marker" || ok "retired seat: no failure marker"
+# Controls: the same missing seat still fails the boot when it is wanted.
+printf '%s\n' "$row903" >> "$SPOOL_ROOT/registry.tsv"
+retired_boot boot8.out
+eq "control: an id handed out again (both tables) is wanted: exit 1" 1 "$rv"
+has "control: ... and named" "seat c-903;" "$boot"
+rm -f "$SPOOL_ROOT/registry.tsv"
+retired_boot boot9.out
+eq "control: no registry.tsv to read proves no retire: exit 1" 1 "$rv"
+rm -f "$SPOOL_ROOT/registry.retired.tsv" "$BOX_SESSIONS_DIR/boot-FAILED"
 
 # ── 5c. no override: the state dir is the run lib's spl_var_app_subdir ────
 # r77-02 (SPL-6104): BOX_SESSIONS_DIR unset, SPL_VAR_APP_DIR=$T/var (it wins

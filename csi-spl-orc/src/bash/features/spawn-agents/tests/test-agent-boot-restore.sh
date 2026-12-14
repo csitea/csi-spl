@@ -21,6 +21,13 @@
 #      "CLE-001" not "CLE-001@sat"): with no tag in the environment, as under
 #      cron, box.env's SPOOL_BOX_TAG names the window "<ID>@<tag>", reaches
 #      the adapter, and the real claude adapter passes --name '<ID>@<tag>'
+#   7. (SPL-7936, box reboot 2026-12-14: c-006's record named the shared
+#      checkout and the restore started it there) a seat recorded in a repo's
+#      main checkout starts in its own worktree <repo>-wt/<id>, its transcript
+#      copied to that project dir; with no such worktree, or a kind whose
+#      session is not moved, that ONE seat is a REFUSE ... WARN, the others
+#      start and the run exits 0. Controls: a linked worktree and a main
+#      checkout with no origin start where they were recorded
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -156,6 +163,61 @@ eq "6. the adapter gets the box tag" "CLE-61|sat" "$(cat "$T_TMP/started-tag" 2>
 hasnt "6. the reconcile strips nothing" "-> 'CLE-61" "$(printf '%s\n' "$out" | grep '^RENAMED' | grep -v "> 'CLE-61@sat")"
 out="$(env -u SPOOL_BOX_TAG -u BOX_TAG RESTORE_PRINT=1 CLAUDE_BIN=claude bash "$T_SCRIPTS/restore-claude.sh" CLE-61 "$W/CLE-61" s-61 2>&1)"
 has "6. the real claude adapter passes --name '<ID>@<tag>'" "--name 'CLE-61@sat' --dangerously-skip-permissions --resume s-61" "$out"
+tm kill-server 2>/dev/null
+
+# --- 7 ----------------------------------------------------------------------------
+rm -f "$SPOOL_ROOT/agents/"*.json "$T_TMP/started"
+MAIN="$T_TMP/org/app"; OWN="$MAIN-wt"; SOLO="$T_TMP/org/solo"
+g() { git -c user.name=t -c user.email=t@example.com -c init.defaultBranch=master "$@" >/dev/null 2>&1; }
+mkdir -p "$MAIN/sub" "$SOLO"
+g init "$MAIN"; g -C "$MAIN" commit --allow-empty -m x; g -C "$MAIN" remote add origin https://example.com/app.git
+g init "$SOLO"
+g -C "$MAIN" worktree add -b w71 "$OWN/c-971"; g -C "$MAIN" worktree add -b w73 "$OWN/c-973"
+g -C "$MAIN" worktree add -b w76 "$OWN/c-976"; g -C "$MAIN" worktree add -b w75 "$OWN/a-975"
+mkdir -p "$OWN/c-972"                                # a leftover dir, not a worktree
+check "7. fixture: c-971 has a linked worktree" test -f "$OWN/c-971/.git"
+slug7() { printf '%s' "$1" | sed 's/[^A-Za-z0-9]/-/g'; }
+rec7() {  # ID KIND WORKTREE
+  python3 - "$SPOOL_ROOT/agents/$1.json" "$1" "$2" "$3" "$AG" <<'PY'
+import json, sys
+f, i, kind, wt, user = sys.argv[1:]
+json.dump({"v": 1, "id": i, "kind": kind, "session_id": "s-" + i[-3:], "worktree": wt, "title": "t",
+           "user": user, "pid": 4000000, "proc_start": "1", "tmux_session": "main", "window_id": "@9", "pane_id": "%9",
+           "alive": True, "updated_at": "2026-10-01T02:00:00Z"}, open(f, "w"), indent=1, sort_keys=True)
+PY
+  mkdir -p "$HA/.claude/projects/$(slug7 "$3")"
+  printf '{"type":"agent-name","agentName":"%s"}\n' "$1" > "$HA/.claude/projects/$(slug7 "$3")/s-${1: -3}.jsonl"
+}
+rec7 c-971 claude "$MAIN"          # shared, has its own worktree
+rec7 c-972 claude "$MAIN"          # shared, only a leftover dir
+rec7 c-973 claude "$OWN/c-973"     # control: already in its own
+rec7 c-974 claude "$SOLO"          # control: a main checkout, no origin
+rec7 a-975 agy    "$MAIN"          # shared, its session is not moved
+rec7 c-976 claude "$MAIN/sub"      # a subdir of the shared checkout
+# An older copy from an earlier move is replaced by the newer transcript.
+mkdir -p "$HA/.claude/projects/$(slug7 "$OWN/c-976")"
+echo stale > "$HA/.claude/projects/$(slug7 "$OWN/c-976")/s-976.jsonl"
+touch -d '2026-01-01' "$HA/.claude/projects/$(slug7 "$OWN/c-976")/s-976.jsonl"
+# the fake adapter, with the directory it was given
+sed -i "2i printf '%s|%s\\\\n' \"\$1\" \"\$2\" >> \"$T_TMP/started-dir\"" "$A/restore-claude.sh"
+out="$(act)"; rc=$?
+eq "7. dry run exits 0" 0 "$rc"
+has "7. dry run plans c-971 in its own worktree" "RESTORE c-971: claude session s-971 in $OWN/c-971," "$out"
+check "7. ... and copies nothing" test ! -e "$HA/.claude/projects/$(slug7 "$OWN/c-971")/s-971.jsonl"
+out="$(act DRY_RUN=0)"; rc=$?
+dirs="$(sort "$T_TMP/started-dir" 2>/dev/null)"
+eq "7. the boot exits 0: a refused seat fails no other" 0 "$rc"
+eq "7. each seat starts in its own dir, none in the shared checkout" "c-971|$OWN/c-971
+c-973|$OWN/c-973
+c-974|$SOLO
+c-976|$OWN/c-976" "$dirs"
+has "7. c-971 is named in a WARN" "WARN    c-971: its recorded worktree $MAIN is in the shared checkout $MAIN: started in its own worktree $OWN/c-971 instead" "$out"
+has "7. c-972 is refused with a WARN" "REFUSE  c-972: WARN its recorded worktree $MAIN is in the shared checkout $MAIN and it has no worktree of its own at $OWN/c-972" "$out"
+has "7. a-975 (agy) is refused with a WARN" "REFUSE  a-975: WARN its recorded worktree $MAIN is in the shared checkout $MAIN and its agy session is not moved" "$out"
+check "7. c-971's transcript is in its own project dir" test -s "$HA/.claude/projects/$(slug7 "$OWN/c-971")/s-971.jsonl"
+check "7. c-976's older copy is replaced" grep -q '"agentName":"c-976"' "$HA/.claude/projects/$(slug7 "$OWN/c-976")/s-976.jsonl"
+eq "7. the registry row names the own worktree" "$OWN/c-971" "$(awk -F'\t' '$1 == "c-971" { w = $4 } END { print w }' "$SPOOL_ROOT/registry.tsv")"
+eq "7. ... and so does the identity record, so the next boot needs no move" "$OWN/c-971" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["worktree"])' "$SPOOL_ROOT/agents/c-971.json")"
 tm kill-server 2>/dev/null
 
 t_done

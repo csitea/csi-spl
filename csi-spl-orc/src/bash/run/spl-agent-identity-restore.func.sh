@@ -39,6 +39,12 @@
 # @description already by this run, or a live window or process carrying it,
 # @description is a SKIP; a worktree gone since the plan is a REFUSE naming the
 # @description path - never a start in another directory.
+# @description A seat whose recorded worktree is a SHARED checkout (a repo's main
+# @description worktree with an origin, the tree every other seat reads) is never
+# @description started there (SPL-7936, c-006 at a box reboot 2026-12-14): a claude
+# @description session moves to the seat's own worktree <repo>-wt/<id> when that
+# @description exists (one WARN line; its transcript is copied to that project dir),
+# @description else that one seat is a REFUSE ... WARN naming both directories.
 # @description A window named for the id is live only while a harness process
 # @description (agent CLI) carries the id (SPL-4007, spl_lease_agent_pid), not
 # @description because its pane runs "not a plain shell": a dead seat's window
@@ -105,7 +111,7 @@ do_spl_agent_identity_restore() {
   [[ "$win" =~ ^[0-9]+$ ]] || { do_log "FATAL IDENTITY_RESTORE_WINDOW must be minutes, got: '$win'"; return 1; }
   [[ -n "$since" ]] || since="$(_ai_boot_time)"
   until="$(date -u -d "$since + $win minutes" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
-  local plan line kind id user sid wt sess title from adapter brief pane dead rid why reg="${SPOOL_ROOT:-/var/spool-hub}/registry.tsv"
+  local plan line kind id user sid wt sess title from old adapter brief pane dead rid why reg="${SPOOL_ROOT:-/var/spool-hub}/registry.tsv"
   local n=0 refused=0 failed=0 now started=() tag keep=1
   # Ids named by hand are the admin's restart (spec 102 6.1): the adapter
   # clears their hold. The automatic pass (the boot) keeps every hold.
@@ -115,13 +121,14 @@ do_spl_agent_identity_restore() {
   # @reboot job reads no profile, so ai_tag falls back to box.env.
   tag="$(ai_tag)"
   plan="$(ai_panes | ai_py restore-plan --since "$since" --until "$until" --ids "${IDENTITY_RESTORE_IDS:-}" --agent-user "$agent_user")" || return 1
+  plan="$(_ai_restore_unshare <<< "$plan")" || return 1
   _ai_restore_head "$since" "$until" "$agent_user" "${tag:-none}"
   while IFS= read -r line; do
     case "$line" in
-      SKIP$'\t'*)   echo "SKIP    ${line#SKIP$'\t'}" | sed 's/\t/: /' ;;
+      SKIP$'\t'*|WARN$'\t'*) echo "${line%%$'\t'*}    ${line#*$'\t'}" | sed 's/\t/: /' ;;
       REFUSE$'\t'*) echo "REFUSE  ${line#REFUSE$'\t'}" | sed 's/\t/: /'; refused=$((refused + 1)) ;;
       RESTORE$'\t'*)
-        IFS=$'\t' read -r _ id kind user sid wt sess title from <<< "$line"
+        IFS=$'\t' read -r _ id kind user sid wt sess title from old <<< "$line"
         [[ "$user" == - ]] && user=""; [[ "$sess" == - ]] && sess=""; [[ "$title" == - ]] && title=""; [[ "$from" == - ]] && from=""
         sess="${sess:-${IDENTITY_RESTORE_SESSION:-main}}"
         adapter="${IDENTITY_RESTORE_ADAPTER_DIR:-$feat/scripts}/restore-$kind.sh"
@@ -133,11 +140,11 @@ do_spl_agent_identity_restore() {
         if [[ "$kind" == grok ]] && _ai_grok_fallback "$id" "${user:-$agent_user}" "$dry" "$rid"; then refused=$((refused + 1)); continue; fi
         dead="$(_ai_dead_pane "$id")"
         if [[ "$dry" == 1 ]]; then
-          [[ -n "$from" ]] && echo "COPY    $id: transcript $sid from $from's home to $user's"
+          [[ -n "$from" ]] && echo "COPY    $id: transcript $sid from $from's home to $user's${old:+, from the project dir of $old}"
           echo "RESTORE $id: $kind session $sid in $wt, as ${user:-the agent user}, $([[ -n "$dead" ]] || echo "new ")window '$(SPOOL_BOX_TAG="$tag" spool_decorate "$id")${title:+ $title}' $([[ -n "$dead" ]] && echo "in place of its dead pane $dead" || echo "in '$sess'")"
           continue
         fi
-        if [[ -n "$from" ]] && ! _ai_copy_transcript "$from" "$user" "$wt" "$sid"; then
+        if [[ -n "$from" ]] && ! _ai_copy_transcript "$from" "$user" "$wt" "$sid" "$old"; then
           echo "FAILED  $id: cannot copy transcript $sid from $from's home to $user's"; failed=$((failed + 1)); continue
         fi
         [[ -x "$adapter" || -r "$adapter" ]] || { echo "FAILED  $id: no adapter $adapter"; failed=$((failed + 1)); continue; }
@@ -190,6 +197,50 @@ _ai_restore_socket() {  # BOX-USER
     echo "REFUSE  tmux socket $SPOOL_TMUX_SOCKET has no owner to read and $me is not the box user $1: nothing started"; return 1
   fi
   echo "restore: tmux socket $SPOOL_TMUX_SOCKET, owner ${owner:-none yet}, run by $me"
+}
+
+# The main checkout DIR is in when that checkout is shared: the nearest .git at
+# or above DIR is a directory (a linked worktree has a .git FILE) and its
+# config names an origin, the rule a spawn makes "<repo>-wt/<id>" by. Nothing
+# for a linked worktree or a plain dir. Files only, never `git -C`: git refuses
+# a checkout another user owns, and that refusal read as "not a checkout" is
+# how c-006 was spawned in the shared one (SPL-7907).
+_ai_shared_checkout() {  # DIR
+  local top rc=0
+  top="$(_spool_git_marker_above "$1")"
+  [[ -n "$top" && -d "$top/.git" ]] || return 0
+  git config --file "$top/.git/config" --get remote.origin.url >/dev/null 2>&1 || rc=$?
+  (( rc == 1 )) || printf '%s\n' "$top"   # 1 = read, no origin; unreadable = shared
+}
+
+# The plan on stdin, with no RESTORE left in a shared checkout (SPL-7936): the
+# line gets the seat's own worktree, its old directory as field 10 and, for a
+# recorded session, a copy_from (its transcript moves project dir), after a
+# WARN line; or it becomes a REFUSE. Only claude's session moves: its
+# transcript is a file per project dir. The other CLIs tie a session to the
+# directory it ran in, or are not proven to resume elsewhere.
+_ai_restore_unshare() {
+  local line id kind user sid wt sess title from top own
+  # shellcheck source=../features/spawn-agents/lib/git-refused.inc.sh
+  source "$PROJ_PATH/src/bash/features/spawn-agents/lib/git-refused.inc.sh" || return 1
+  while IFS= read -r line; do
+    top=""
+    if [[ "$line" == RESTORE$'\t'* ]]; then
+      IFS=$'\t' read -r _ id kind user sid wt sess title from <<< "$line"
+      top="$(_ai_shared_checkout "$wt")"
+    fi
+    [[ -n "$top" ]] || { printf '%s\n' "$line"; continue; }
+    own="$top-wt/$id"
+    if [[ "$(cat "$own/.git" 2>/dev/null)" != "gitdir: $top/.git/worktrees/"* ]]; then
+      printf 'REFUSE\t%s\tWARN its recorded worktree %s is in the shared checkout %s and it has no worktree of its own at %s; not started in the shared one\n' "$id" "$wt" "$top" "$own"
+    elif [[ "$kind" != claude && ( "$kind" == mistral || "$sid" != - ) ]]; then
+      printf 'REFUSE\t%s\tWARN its recorded worktree %s is in the shared checkout %s and its %s session is not moved to its own worktree %s; not started in the shared one\n' "$id" "$wt" "$top" "$kind" "$own"
+    else
+      [[ "$sid" == - || "$from" != - ]] || from="$user"
+      printf 'WARN\t%s\tits recorded worktree %s is in the shared checkout %s: started in its own worktree %s instead\n' "$id" "$wt" "$top" "$own"
+      printf 'RESTORE\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$kind" "$user" "$sid" "$own" "$sess" "$title" "$from" "$wt"
+    fi
+  done
 }
 
 _ai_boot_time() {
@@ -363,8 +414,10 @@ _ai_home() {  # USER
 
 # FROM's transcript of SID (launch cwd WT) into TO's ~/.claude/projects, owned
 # by TO: the jsonl plus its <sid>/ dir when present. An existing copy is kept.
-_ai_copy_transcript() {  # FROM TO WT SID
-  local fh th slug own="${IDENTITY_COPY_OWNER:-$2}" su
+# OLD-WT (a seat moved out of a shared checkout): the transcript is read from
+# that directory's project dir, and a copy older than it is replaced.
+_ai_copy_transcript() {  # FROM TO WT SID [OLD-WT]
+  local fh th slug own="${IDENTITY_COPY_OWNER:-$2}" su keep=n
   if [[ -n "${IDENTITY_COPY_SUDO+x}" ]]; then su="$IDENTITY_COPY_SUDO"
   elif [[ "$(id -u)" == 0 ]]; then su=""; else su="sudo -n"; fi
   fh="$(_ai_home "$1")"; th="$(_ai_home "$2")"
@@ -372,15 +425,16 @@ _ai_copy_transcript() {  # FROM TO WT SID
   declare -F spl_claude_project_slug >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-claude-project-slug.func.sh"
   slug="$(spl_claude_project_slug "$3")"
   local src="$fh/.claude/projects/$slug" dst="$th/.claude/projects/$slug"
+  [[ -z "${5:-}" ]] || { src="$fh/.claude/projects/$(spl_claude_project_slug "$5")"; keep=u; }
   local d made=()
   # shellcheck disable=SC2086  # su is a command prefix, split on purpose
   for d in "$th/.claude" "$th/.claude/projects" "$dst"; do $su test -d "$d" || made+=("$d"); done
   # shellcheck disable=SC2086
-  $su mkdir -p "$dst" && $su cp -an "$src/$4.jsonl" "$dst/" || return 1
+  $su mkdir -p "$dst" && $su cp "-a$keep" "$src/$4.jsonl" "$dst/" || return 1
   # shellcheck disable=SC2086
   if (( ${#made[@]} )); then $su chown "$own:" "${made[@]}" || return 1; fi
   # shellcheck disable=SC2086
-  if $su test -d "$src/$4"; then $su cp -an "$src/$4" "$dst/" || return 1; fi
+  if $su test -d "$src/$4"; then $su cp "-a$keep" "$src/$4" "$dst/" || return 1; fi
   # shellcheck disable=SC2086
   $su chown "$own:" "$dst" "$dst/$4.jsonl" || return 1
   # shellcheck disable=SC2086

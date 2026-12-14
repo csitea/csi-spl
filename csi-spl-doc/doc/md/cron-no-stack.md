@@ -136,6 +136,8 @@ wrapper, which never sheds it):
    (`dispatch/cordon/<box>`, `by=cpu-guard`, `cordon_min` minutes, renewed
    every minute while shed; a cordon someone else set is kept); sends one
    note to the orchestrator (task `cpu-guard-<box>`).
+   A shed job still runs once per `max_shed_min` (60) under sustained load
+   (4.5).
    Every every-minute row of `box-crons.manifest` is shed (13 of 17) except 4 kept: `cpu-guard` (it undoes the shed), `uplink-probe` and `reverse-tunnel` (the box stays reachable), `rel-box-beat` (it stays beating); `cpu-guard.tst.sh` case 11 fails on a new one on neither list.
 4. Under high - `hysteresis_pct` (10) for `undo_after_samples` (3) ticks
    in a row: UNDO. The switch goes, its own cordon is lifted, one note.
@@ -186,7 +188,40 @@ comes from, the dry run, the switch on and off in this wrapper, and a steady
 tick that execs nothing. `run-fork-budget.tst.sh`: counting shims on PATH, a
 warm `./run` of orc, iac and utl execs no tee, no date, no hostname, no
 mkdir, at most 2 sed, and (orc) no dirname. Both were red on the tree before
-SPL-7426.
+SPL-7426. Case 13 holds the maximum shed time (4.5).
+
+### 4.5 A maximum shed time (SPL-7974)
+
+The guard renews its cordon every still-shed minute and had no maximum: under
+sustained load the 13 shed jobs never ran. With the agy login sync among them
+(`agy-cred-sync-cron.sh`, SPL-7877), a peer's agy sign-in could expire while
+the box stayed loaded (g-021's review of SPL-7877, N1).
+
+- cnf `env.box.cpu_guard.max_shed_min` (60; 0 = no maximum, the old
+  behaviour). The guard writes it into the switch's header line as
+  `max_shed_s=<min x 60>` when it sheds; a switch with no such field (an
+  older guard's) means 3600.
+- This wrapper, for a job the switch names: when the first line of the
+  job's own lock file says its last `start=` was `max_shed_s` or more ago, or
+  there is no start on record, the start writes one line
+  `SHED-OVERDUE <job>: shed, but its last start was <n> s ago` and runs the
+  job as normal. Its new record restarts the clock, so the next starts are
+  shed again: under sustained load each shed job runs once per window.
+- The cordon and the UNDO are unchanged; a job that started within the
+  window is shed as before.
+
+One knob for all shed jobs, not a per-job "run every N min" list: the cost
+under load stays bounded (at most 13 starts an hour, against 780 unshed), and
+a second per-job list would have to be kept in step with `shed_jobs` by hand.
+60 min is the brief's window, not a per-job measurement: a job that needs a
+shorter one comes off `shed_jobs` instead (the KEEP list of case 11).
+
+Test: `cpu-guard.tst.sh` case 13, 8 assertions (case 2 checks the header,
+case 11 the real cnf's value): a bad `max_shed_min` exits 2, a start 3540 s
+ago is shed, 3600 s ago runs once and the next start is shed again, no
+record runs, no field means 3600, and 120 played shed minutes run the agy
+sync 2 times at 60 min and 0 times at `max_shed_s=0`. Against the scripts
+before SPL-7974: 6 FAIL.
 
 ## 5. A frozen holder is reclaimed past its cap (SPL-7576)
 

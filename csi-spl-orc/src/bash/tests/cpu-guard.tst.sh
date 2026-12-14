@@ -23,12 +23,18 @@
 #  10. a tick under CPU_GUARD_MIN_GAP_S (30) after the last sample gives no
 #      verdict and keeps that sample (a hand run seconds after the cron's)
 #  11. the real manifest and cnf: every `* * * * *` row is in shed_jobs or on
-#      the test's KEEP list with its reason, never both (r18-01)
+#      the test's KEEP list with its reason, never both (r18-01); the real cnf
+#      sets max_shed_min (1..1440) for dev and prd (SPL-7974)
 #  12. UNDO waits for undo_after_samples (3) ticks in a row under the low
 #      mark (SPL-8027): one low sample then one over high is no UNDO and no
 #      second SHED; N-1 under then one between the marks resets the count;
 #      DRY_RUN=1 writes no counter; the band gone still UNDOes at once; a bad
 #      count exits 2
+#  13. the maximum shed time (SPL-7974): the switch's header carries the cnf's
+#      max_shed_min as max_shed_s; a bad one exits 2. cron-no-stack.sh runs a
+#      shed job once when its lock's last start= is max_shed_s old or more (a
+#      SHED-OVERDUE line), else sheds it as before; 120 shed minutes run the
+#      agy sync 2 times at max 60 min, 0 times at max 0 (today's: no maximum)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -47,6 +53,7 @@ env:
       high_pct_by_box: {}
       hysteresis_pct: 10
       cordon_min: 10
+      max_shed_min: 60
       shed_jobs: [job-a-cron.sh, job-b-cron.sh]
 EOF
 printf 'env:\n  box:\n    cpu_guard:\n      high_pct_by_box: {boxc: 60}\n' >"$cnf/prd.env.yaml"
@@ -82,6 +89,7 @@ out="$(tick $B 30 20 "${H[@]}")"
 out="$(tick $B 60 30 "${H[@]}")"
 mapfile -t L <"$T/g-$B/shed" 2>/dev/null
 [[ "$out" == *"SHED boxa us+sy 90% > 80% (env)"* && "${L[0]:-}" == "# by=cpu-guard box=boxa"* &&
+   "${L[0]:-}" == *" max_shed_s=3600" &&
    "${L[1]:-}" == job-a-cron.sh && "${L[2]:-}" == job-b-cron.sh && ${#L[@]} == 3 ]] &&
   pass "2 over the band: the switch lists the cnf's shed_jobs" || fail "2 the switch: $out / ${L[*]:-no file}"
 read -r c1 <"$T/cordon/$B" 2>/dev/null || c1=""
@@ -138,6 +146,8 @@ out="$(tick $B 80 15 CPU_GUARD_HIGH_PCT=80 DRY_RUN=1)"
 sw="$T/switch"; printf '# by=cpu-guard\njob-a-cron.sh\ncpu-guard-cron.sh\n' >"$sw"
 for j in job-a-cron.sh job-b-cron.sh cpu-guard-cron.sh; do printf '#!/usr/bin/env bash\necho RAN %s\n' "$j" >"$T/$j"; chmod +x "$T/$j"; done
 cns() { env SPOOL_ROOT="$T/spool-cns" CRON_NO_STACK_SHED_FILE="$sw" CRON_NO_STACK_ALERT_SEND_BIN=none bash "$CNS" "$T/locks/$1.lock" "${@:2}" 2>&1; }
+# a and a2 started a minute ago: not overdue (13 covers an overdue or unrecorded start)
+mkdir -p "$T/locks"; for k in a a2; do printf 'pid=1 start=%s job=job-a-cron.sh\n' "$((EPOCHSECONDS - 60))" >"$T/locks/$k.lock"; done
 out="$(cns a "$T/job-a-cron.sh")"; rc=$?
 [[ $rc == 0 && "$out" == *"SHED job-a-cron.sh"* && "$out" != *RAN* ]] && pass "8 a job the switch names is shed: SHED, exit 0, not run" || fail "8 shed by path (rc $rc): $out"
 out="$(cns a2 /bin/bash "$T/job-a-cron.sh")"
@@ -203,6 +213,11 @@ for e in dev prd; do
     pass "11 $e: each of the ${#seen[@]} every-minute rows is shed ($ns) or kept with its reason ($nk)" ||
     fail "11 $e: in neither shed_jobs nor KEEP: ${miss[*]:-none}; in both: ${both[*]:-none}; KEEP not an every-minute row: ${stale[*]:-none}; shed_jobs read: ${#SJ[@]}"
   unset SHED
+  ms="$(yq ea -r '. as $i ireduce ({}; . * $i) | .env.box.cpu_guard.max_shed_min // ""' \
+    "$cnfd/all.env.yaml" "$cnfd/$e.env.yaml" 2>/dev/null)"
+  [[ "$ms" =~ ^[0-9]{1,4}$ ]] && ((ms >= 1 && ms <= 1440)) &&
+    pass "11 $e: the cnf sets max_shed_min $ms: a shed job runs at least once per $ms min" ||
+    fail "11 $e: env.box.cpu_guard.max_shed_min is '$ms', not 1..1440"
 done
 
 # --- 12: UNDO only after undo_after_samples ticks in a row under low ----------
@@ -238,6 +253,56 @@ out="$(tick $B 30 20 "${H[@]}")"; out2="$(tick $B 30 20 "${H[@]}")"
   pass "12 the cnf's undo_after_samples (2) is the count" || fail "12 cnf count: $out / $out2"
 B=boxi; tick $B 10 10 >/dev/null; out="$(tick $B 30 20 CPU_GUARD_HIGH_PCT=80 CPU_GUARD_UNDO_AFTER=0)"; rc=$?
 [[ $rc == 2 && "$out" == *"FATAL"*"undo_after_samples"* ]] && pass "12 a bad undo_after_samples (0) is refused, exit 2" || fail "12 bad count (rc $rc): $out"
+
+# --- 13: the maximum shed time (SPL-7974) -------------------------------------
+cnf3="$T/cnf3"; mkdir -p "$cnf3"
+sed 's/max_shed_min: 60/max_shed_min: abc/' "$cnf/all.env.yaml" >"$cnf3/all.env.yaml"
+B=boxm; tick $B 10 10 CPU_GUARD_HIGH_PCT=80 >/dev/null
+out="$(tick $B 80 15 CPU_GUARD_HIGH_PCT=80 CPU_GUARD_CNF_DIR="$cnf3")"; rc=$?
+[[ $rc == 2 && "$out" == *"max_shed_min='abc'"* && ! -e "$T/g-$B/shed" ]] &&
+  pass "13 a bad max_shed_min is refused (exit 2), nothing shed" || fail "13 bad max_shed_min (rc $rc): $out"
+
+agy="$T/agy-cred-sync-cron.sh"; printf '#!/usr/bin/env bash\necho RAN agy\n' >"$agy"; chmod +x "$agy"
+mkdir -p "$T/locks"; lk="$T/locks/agy.lock"
+# rec AGE: the lock record of a run that started AGE s ago (the wrapper's form)
+rec() { printf 'pid=1 start=%s job=agy-cred-sync-cron.sh pgid=1 st=1\n' "$((EPOCHSECONDS - $1))" >"$lk"; }
+# sw MAX: the switch as the guard writes it, max_shed_s=MAX ("" = no field)
+swm() { printf '# by=cpu-guard box=boxm at=x pct=95 high=80%s\nagy-cred-sync-cron.sh\n' "${1:+ max_shed_s=$1}" >"$sw"; }
+swm 3600; rec 3540; out="$(cns agy /bin/bash "$agy")"
+[[ "$out" == *"SHED agy-cred-sync-cron.sh"* && "$out" != *RAN* ]] &&
+  pass "13 a shed job that started 3540 s ago is shed, as today (max 3600 s)" || fail "13 recent start: $out"
+rec 3600; out="$(cns agy /bin/bash "$agy")"; read -r r <"$lk"
+[[ "$out" == *"SHED-OVERDUE agy-cred-sync-cron.sh"* && "$out" == *"RAN agy"* && "$r" =~ start=([0-9]+) ]] &&
+  ((EPOCHSECONDS - BASH_REMATCH[1] < 60)) &&
+  pass "13 started 3600 s ago: SHED-OVERDUE, it runs once, its record is new" || fail "13 overdue: $out / $r"
+out="$(cns agy /bin/bash "$agy")"
+[[ "$out" == *"SHED agy-cred-sync-cron.sh"* && "$out" != *RAN* ]] &&
+  pass "13 the next start after that run is shed again" || fail "13 shed again: $out"
+rm -f "$lk"; out="$(cns agy /bin/bash "$agy")"
+[[ "$out" == *"SHED-OVERDUE"* && "$out" == *"RAN agy"* ]] &&
+  pass "13 a shed job with no start on record runs once" || fail "13 no record: $out"
+swm ""; rec 7200; out="$(cns agy /bin/bash "$agy")"
+[[ "$out" == *"SHED-OVERDUE"* && "$out" == *"RAN agy"* ]] &&
+  pass "13 a switch with no max_shed_s (an older guard's) takes 3600 s" || fail "13 default max: $out"
+
+# sustained load: 120 shed minutes, one start a minute; each minute is played
+# by moving the record's start= 60 s back (the clock the wrapper reads stays)
+sustained() {
+  local m n=0 r st
+  swm "$1"; rec 0
+  for ((m = 1; m <= 120; m++)); do
+    IFS= read -r r <"$lk"; [[ "$r" =~ start=([0-9]+) ]] && st="${BASH_REMATCH[1]}"
+    printf '%s\n' "${r/start=$st/start=$((st - 60))}" >"$lk"
+    [[ "$(cns agy /bin/bash "$agy")" == *"RAN agy"* ]] && n=$((n + 1))
+  done
+  echo "$n"
+}
+n="$(sustained 3600)"
+[[ "$n" == 2 ]] && pass "13 sustained load, 120 shed minutes, max 60 min: the agy sync ran $n times" ||
+  fail "13 sustained load at max 60 min: the agy sync ran $n times, want 2"
+n="$(sustained 0)"
+[[ "$n" == 0 ]] && pass "13 sustained load, max_shed_s=0 (no maximum, today's): ran $n times" ||
+  fail "13 sustained load at max 0: ran $n times, want 0"
 
 [[ $fails -eq 0 ]] && echo "PASS: all cpu-guard.tst.sh assertions" || echo "FAIL: $fails cpu-guard.tst.sh assertion(s)"
 exit $((fails > 0))

@@ -59,6 +59,10 @@
 #     line, the basename of the job's script; `#` lines are comments) is not
 #     run: one SHED line, exit 0. cpu-guard-cron.sh writes it while the box is
 #     over its CPU band and removes it below (SPL-7426); it never sheds itself.
+#     A maximum shed time (SPL-7974): the header's `max_shed_s=N` (default
+#     3600, 0 = none). A shed job whose lock record's last start= is N s old
+#     or more, or that has no start on record, runs once anyway: one
+#     SHED-OVERDUE line, then the normal run, whose record restarts the clock.
 #     No file: one test, no fork.
 #
 # Exit: <command>'s code, 0 on a skip or a shed, 2 usage (no lock or command, no flock,
@@ -255,14 +259,36 @@ reclaim_holder() {
 [ "$#" -ge 2 ] || { say "FATAL usage: cron-no-stack.sh <lock file> <command> [args...]"; exit 2; }
 lock="$1"; shift
 case "$lock" in /*) ;; *) say "FATAL the lock file must be an absolute path, got: '$lock'"; exit 2 ;; esac
-# The CPU guard's one switch (SPL-7426): a shed job does not start at all.
+# shed_overdue: rc 0 when the shed $job last started max_shed s ago or more
+# (its lock record's start=, read with builtins) or has no start on record:
+# it then runs once anyway (SPL-7974). max_shed 0: never (no maximum).
+shed_overdue() {
+  local r="" age
+  ((max_shed > 0)) || return 1
+  [ -f "$lock" ] && { IFS= read -r r <"$lock" || true; }
+  if [[ "$r" =~ (^|\ )start=([0-9]{1,12})(\ |$) ]]; then
+    age=$((EPOCHSECONDS - 10#${BASH_REMATCH[2]}))
+    ((age >= max_shed)) || return 1
+    say "SHED-OVERDUE $job: shed, but its last start was $age s ago (max_shed_s $max_shed, $shed_file): this start runs once"
+  else
+    say "SHED-OVERDUE $job: shed, but no start on record in $lock (max_shed_s $max_shed, $shed_file): this start runs once"
+  fi
+}
+
+# The CPU guard's one switch (SPL-7426): a shed job does not start at all,
+# unless it is overdue: its header's max_shed_s (default 3600) since its last
+# start (SPL-7974).
 shed_file="${CRON_NO_STACK_SHED_FILE:-$SPOOL_ROOT/.cpu-guard/shed}"
 if [ -f "$shed_file" ]; then
   job="${1##*/}"
   case "$job" in bash | sh) job="${2:-}"; job="${job##*/}" ;; esac
   if [ "$job" != cpu-guard-cron.sh ]; then
+    max_shed=3600
     while IFS= read -r l || [ -n "$l" ]; do
-      [ "$l" = "$job" ] && { say "SHED $job: the box is over its CPU band ($shed_file): this start exits"; exit 0; }
+      [[ "$l" =~ ^#.*\ max_shed_s=([0-9]{1,7})(\ |$) ]] && max_shed=$((10#${BASH_REMATCH[1]}))
+      [ "$l" = "$job" ] || continue
+      shed_overdue && break
+      say "SHED $job: the box is over its CPU band ($shed_file): this start exits"; exit 0
     done <"$shed_file"
   fi
 fi

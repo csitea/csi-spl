@@ -15,6 +15,11 @@
 #      0 for them with a SHED line. It cordons the box (the cordon file
 #      do_spl_box_cordon writes, by=cpu-guard, cordon_min minutes, renewed
 #      every tick while shed) and sends ONE note to the orchestrator.
+#      The switch's header carries max_shed_s (cnf
+#      env.box.cpu_guard.max_shed_min x 60, default 60 min): a shed job that
+#      has not started for that long runs once anyway, so under sustained
+#      load each shed job still runs once per window (SPL-7974; 0 = no
+#      maximum). cron-no-stack.sh reads it and logs a SHED-OVERDUE line.
 #   4. shed and under high - hysteresis_pct for undo_after_samples (3) ticks
 #      in a row (SPL-8027; the count is <guard dir>/under, reset by any tick at
 #      or over that mark and by a SHED): UNDO. It removes the switch, lifts its
@@ -70,14 +75,14 @@ boxenv() {
 
 box() { if declare -F spl_box_name >/dev/null; then spl_box_name; else printf '%s' "${HOSTNAME%%.*}"; fi; }
 
-# cnf_read: sets C_HIGH C_HYST C_MIN C_UNDO C_JOBS from the cnf, through a cache that
+# cnf_read: sets C_HIGH C_HYST C_MIN C_UNDO C_MAXSHED C_JOBS from the cnf, through a cache that
 # is read again only when a cnf file is newer than it (test -nt, no fork).
 cnf_read() {
   local dir="${CPU_GUARD_CNF_DIR:-$HERE/../../../../csi-spl-cnf/csi-spl}" envn
   envn="${CPU_GUARD_ENV:-$(boxenv SPOOL_FLEET_ENV || echo prd)}"
   local all="$dir/all.env.yaml" one="$dir/$envn.env.yaml" cache="$DIR/cnf.$envn.$BOX" l
-  C_HIGH="" C_HYST=10 C_MIN=10 C_UNDO=3 C_JOBS=""
-  [ -r "$all" ] || { say "WARN no cnf at $all: no cnf band, hysteresis 10, cordon 10 min, no job to shed"; return 0; }
+  C_HIGH="" C_HYST=10 C_MIN=10 C_UNDO=3 C_MAXSHED=60 C_JOBS=""
+  [ -r "$all" ] || { say "WARN no cnf at $all: no cnf band, hysteresis 10, cordon 10 min, max shed 60 min, no job to shed"; return 0; }
   [ -r "$one" ] || one=""
   if [ ! -f "$cache" ] || [ "$all" -nt "$cache" ] || { [ -n "$one" ] && [ "$one" -nt "$cache" ]; }; then
     command -v yq >/dev/null 2>&1 || { say "WARN yq is not installed: no cnf read"; return 0; }
@@ -87,6 +92,7 @@ cnf_read() {
       "hyst=" + ($g.hysteresis_pct // 10 | tostring),
       "min=" + ($g.cordon_min // 10 | tostring),
       "undo=" + ($g.undo_after_samples // 3 | tostring),
+      "maxshed=" + ($g.max_shed_min // 60 | tostring),
       "jobs=" + (($g.shed_jobs // []) | join(" "))] | .[]' "$all" ${one:+"$one"} >"$cache.tmp" 2>/dev/null &&
       mv -f "$cache.tmp" "$cache" || { rm -f "$cache.tmp"; say "WARN the cnf did not parse ($all${one:+ $one})"; return 0; }
   fi
@@ -94,6 +100,7 @@ cnf_read() {
     case "$l" in
       high=*) C_HIGH="${l#high=}" ;; hyst=*) C_HYST="${l#hyst=}" ;;
       min=*) C_MIN="${l#min=}" ;; undo=*) C_UNDO="${l#undo=}" ;; jobs=*) C_JOBS="${l#jobs=}" ;;
+      maxshed=*) C_MAXSHED="${l#maxshed=}" ;;
     esac
   done <"$cache"
 }
@@ -139,7 +146,7 @@ cordon_off() {
 
 shed_on() {  # PCT HIGH
   local j
-  { printf '# by=cpu-guard box=%s at=%(%Y-%m-%dT%H:%M:%SZ)T pct=%s high=%s\n' "$BOX" -1 "$1" "$2"
+  { printf '# by=cpu-guard box=%s at=%(%Y-%m-%dT%H:%M:%SZ)T pct=%s high=%s max_shed_s=%s\n' "$BOX" -1 "$1" "$2" "$((10#$C_MAXSHED * 60))"
     for j in $C_JOBS; do printf '%s\n' "$j"; done; } >"$SHED.tmp" && mv -f "$SHED.tmp" "$SHED"
 }
 
@@ -184,9 +191,9 @@ if [ -z "$high" ]; then
   exit 0
 fi
 undo_after="${CPU_GUARD_UNDO_AFTER:-$C_UNDO}"
-[[ "$high" =~ ^[0-9]{1,3}$ && "$C_HYST" =~ ^[0-9]{1,3}$ && "$C_MIN" =~ ^[0-9]{1,4}$ && "$undo_after" =~ ^[0-9]{1,3}$ ]] &&
+[[ "$high" =~ ^[0-9]{1,3}$ && "$C_HYST" =~ ^[0-9]{1,3}$ && "$C_MIN" =~ ^[0-9]{1,4}$ && "$undo_after" =~ ^[0-9]{1,3}$ && "$C_MAXSHED" =~ ^[0-9]{1,5}$ ]] &&
   ((high >= 1 && high <= 100 && C_MIN >= 1 && undo_after >= 1)) ||
-  { say "FATAL a band must be 1..100 %, hysteresis 0..999, cordon_min >= 1, undo_after_samples 1..999: high='$high' ($src) hysteresis='$C_HYST' cordon_min='$C_MIN' undo_after_samples='$undo_after'"; exit 2; }
+  { say "FATAL a band must be 1..100 %, hysteresis 0..999, cordon_min >= 1, undo_after_samples 1..999, max_shed_min 0..99999: high='$high' ($src) hysteresis='$C_HYST' cordon_min='$C_MIN' undo_after_samples='$undo_after' max_shed_min='$C_MAXSHED'"; exit 2; }
 low=$((high - C_HYST))
 
 if ((pct > high)); then

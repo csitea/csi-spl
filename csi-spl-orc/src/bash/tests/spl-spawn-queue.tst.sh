@@ -3418,7 +3418,8 @@ seat_clear
 # "<kind> topic" or "<kind> topics". TH_ARCH / TH_PAUSED: the prefixes read
 # as archived / paused; TH_NOTOPICS=1 an older hub (no topics key);
 # TH_OLDBIN=1 an older binary (refuses --topics, rc 1); TH_DOWN=1 a hub that
-# does not answer (rc 1, every read).
+# does not answer (rc 1, every read); TH_BLANK=1 one that answers only
+# spaces (rc 0).
 cat >"$T/bin/topics-hub" <<'STUB'
 #!/usr/bin/env python3
 import json, os, sys
@@ -3427,6 +3428,7 @@ kind = "archived" if "--archived" in a else "paused"
 many = "--topics" in a
 open(os.environ["TH_LOG"], "a").write("%s %s\n" % (kind, "topics" if many else "topic"))
 if os.environ.get("TH_DOWN"): print("hub: 503", file=sys.stderr); sys.exit(1)
+if os.environ.get("TH_BLANK"): print(" \t \n  "); sys.exit(0)
 if many and os.environ.get("TH_OLDBIN"): print("flag provided but not defined: -topics", file=sys.stderr); sys.exit(1)
 def st(t):
     hit = lambda ps: any(t.startswith(p) or p.startswith(t) for p in ps.split())
@@ -3507,6 +3509,14 @@ n="$(grep -c . "$T/th.log")"
   grep -q 'WARN the pause state of topic 71000000 could not be read: listed as before, no other topic read this pass. hub: 503' <<<"$got" &&
   pass "p24-02 a hub that does not answer: one batch call per kind ($n, today $nref), the same WARN lines, nothing marked" ||
   fail "p24-02 hub down: calls $n (ref $nref) | got: $got | ref: $ref"
+# SPL-7923 (R7 W1): jq 1.6 -e exits 0 on a blank answer too, so it read as a
+# valid one. RED CONTROL on jq 1.6 only: 82 calls; jq 1.7 exits 4 by itself.
+got="$(p24_view SPAWN_PLACE_ARCHIVED_CMD= SPAWN_PLACE_PAUSED_CMD= TH_BLANK=1)"
+n="$(grep -c . "$T/th.log")"
+(( n == 2 )) && [[ "$(grep -c . <<<"$got")" == 2 ]] && grep -q 'archive state of 40 queued ask(s) could not be read, so none of them is marked' <<<"$got" &&
+  grep -q 'WARN the pause state of topic 71000000 could not be read: listed as before, no other topic read this pass' <<<"$got" &&
+  pass "p24-02 a hub answer of only spaces is no answer: one batch call per kind ($n), the WARN lines, nothing marked" ||
+  fail "p24-02 blank answer: calls $n | got: $got"
 jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 
 echo

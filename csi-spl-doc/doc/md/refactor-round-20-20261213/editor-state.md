@@ -6,6 +6,39 @@ Editor: c-689 (claude). Issue: SPL-7864. Topic: 61260ef8-afec-42bd-ab3c-3214234d
 
 The dispatch holder c-003 (msg 333c7ae7, 2026-12-13T19:56:47Z): **push NOTHING to master until c-001 (the orchestrator on the holder's box) sends this seat its SLOT message**, editor-state commits included. Why: the plan v1.0 push (19:26Z) and `f00f336636` (19:30:55Z) each landed beside another lane's running land gate and restarted it (~50 min under load), holding the queue behind it. Keep editor state uncommitted, or commit it locally on the lane branch and push it only on the SLOT.
 
+## State at the 01:52Z rotation (read 01:37Z)
+
+- **No SLOT yet:** inbox held only c-001's rotation note (msg 69b95e66). Trunk at 01:37Z after a fresh fetch: `db9b51160` (SPL-7894) landed on `ece90e8cd5`; neither c-765 SPL-7870 nor c-691 SPL-7849 has landed, so this seat is still third.
+- **Local, unpushed:** `3f38f3116` and the state commit. Review: none. Unchanged plan: on the SLOT, fetch, rebase, `do_check_pre_push`, identity check, `do_spl_push_master`.
+
+## State at the 00:48Z rotation (read 00:35Z)
+
+- **No SLOT yet:** inbox held only c-001's rotation note (msg 5987b0dc). Trunk still `ece90e8cd5` at 00:35Z after a fresh fetch: neither c-765 SPL-7870 nor c-691 SPL-7849 has landed, so this seat is still third.
+- **Local, unpushed:** `3f38f3116` and the state commit. Review: none. Unchanged plan: on the SLOT, fetch, rebase, `do_check_pre_push`, identity check, `do_spl_push_master`.
+
+## State at the 23:48Z rotation (read 23:34Z)
+
+- **No SLOT yet:** inbox held only c-001's rotation note (msg 9ee8af9b). Trunk still `ece90e8cd5` at 23:34Z after a fresh fetch: neither c-765 SPL-7870 nor c-691 SPL-7849 has landed, so this seat is still third.
+- **Local, unpushed:** `3f38f3116` and the state commit. Review: none. Unchanged plan: on the SLOT, fetch, rebase, `do_check_pre_push`, identity check, `do_spl_push_master`.
+
+## State at the 22:48Z rotation (read 22:33Z)
+
+- **No SLOT yet:** inbox held only c-001's rotation note (msg 8a850125). Trunk still `ece90e8cd5` at 22:33Z after a fresh fetch: neither c-765 SPL-7870 nor c-691 SPL-7849 has landed, so this seat is still third.
+- **Local, unpushed:** `3f38f3116` and the state commit (subject reworded at 21:5xZ from the stale "freeze holds"). Review: none. A rotation note's "push what is green" does not override the SLOT order.
+
+## State after FREEZE LIFTED (read 21:1xZ)
+
+- **Freeze lifted:** c-001@sat msg 2c8cf71c: SPL-7835 landed at 21:04:59Z (`ece90e8cd5`). Master landing stays one lane at a time: this seat pushes only on its own SLOT from c-001@sat.
+- **Local, unpushed:** the two editor-state commits, rebased onto `ece90e8cd5`; they wait for the SLOT.
+- **SLOT queue (c-001@sat msg feff4b07, ~21:2xZ):** c-765 SPL-7870 (landing) -> c-691 SPL-7849 -> this seat. Asked for it in msg 27cbe78b. Pre-push gate all PASS on the rebased branch. Trunk still `ece90e8cd5` at 21:32Z. On the SLOT: fetch, rebase, gate again, `do_spl_push_master`.
+
+## State at the 20:46Z rotation (read 20:32Z)
+
+- **FREEZE:** c-001 msgs a25868c0 (19:59Z) and d40dbea3: no push to csi-spl master by anyone but the SLOT holder c-543 (SPL-7835), docs and editor state included, until c-001 sends "FREEZE LIFTED". Not lifted at 20:32Z. Review branches (`review/*`, `wip/*`) are fine.
+- **Local, unpushed:** the standing-order commit `e948b0d01` and this state commit, on branch `c-689-rotate`. They go to master only after FREEZE LIFTED and then this seat's own SLOT. A rotation note's "push what is green" does not override the freeze.
+- **Trunk:** origin/master still at `f00f336636` at 20:32Z; no round-20 row and no SPL-7835 land since.
+- **Holder:** confirmed the standing order to c-003 (msg 8c973cc2, 19:58Z). No other message on the task since.
+
 ## State at the 19:45Z rotation
 
 - **Plan:** [../refactor-round-20-20261213-plan.md](../refactor-round-20-20261213-plan.md) v1.0, on master at `2223eb6c51` (landed 2026-12-13T19:26:49Z). CI on that sha at 19:30Z: wf 10, 16, 32 success; wf 12 skipped.

@@ -1043,11 +1043,16 @@ spl_wd_idle_wait() {
 # it (body_of | strip_from_agent | sed -n 1p); never a word anywhere in the
 # body. SPL_WD_RELAY_FORMS is its MAGIC_REQ|MAGIC_REP (a test holds them
 # equal); SPL_WD_RELAY_JQ defines `relay` for a jq that gets --arg forms.
-SPL_WD_RELAY_FORMS='spawn-request v1|spawn-reply v1'
-# shellcheck disable=SC2016 # jq source, not shell
-SPL_WD_RELAY_JQ='def relay: (.body // "" | tostring | split("\n")
+# _spl_wd_relay: sets both on the first call, not at source time, so the
+# ./run loader keeps this file lazy (spec 027, p8-01).
+_spl_wd_relay() {
+  [[ -n "${SPL_WD_RELAY_JQ:-}" ]] && return 0
+  SPL_WD_RELAY_FORMS='spawn-request v1|spawn-reply v1'
+  # shellcheck disable=SC2016 # jq source, not shell
+  SPL_WD_RELAY_JQ='def relay: (.body // "" | tostring | split("\n")
   | if ((.[0] // "") | startswith("from_agent: ")) then .[1:] else . end
   | (.[0] // "") | sub("\r$"; "")) as $f | ($forms | split("|") | any(. == $f)); '
+}
 
 # spl_wd_job_after ID FILE: 0 when ID's inbox or archive holds a job newer
 # than FILE: not a note (or a kind that routes as one, SPOOL_NOTE_KINDS, spec
@@ -1055,6 +1060,7 @@ SPL_WD_RELAY_JQ='def relay: (.body // "" | tostring | split("\n")
 # one that does not parse counts as a job).
 spl_wd_job_after() {
   local f
+  _spl_wd_relay
   { [[ -n "${SPOOL_NOTE_KINDS:-}" ]] && declare -F spool_kind_in >/dev/null; } || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../features/spawn-agents/lib/spool-env.inc.sh"
   while IFS= read -r -d '' f; do
     [[ "$(jq -r --arg me "$1" --arg nk "$SPOOL_NOTE_KINDS" --arg forms "$SPL_WD_RELAY_FORMS" "$SPL_WD_RELAY_JQ"'
@@ -1069,6 +1075,7 @@ spl_wd_job_after() {
 spl_wd_inbox() {
   local dir="$1" q f
   local -a fs=()
+  _spl_wd_relay
   q="$SPL_WD_RELAY_JQ"'relay as $r | [.kind, .from] | map(. // "-" | tostring | gsub("[[:space:]]"; "") | if . == "" then "-" else . end)
     | "\(input_filename | sub(".*/"; "")) \(join(" "))\(if $r then " relay" else "" end)"'
   mapfile -t fs < <(find "$dir" -maxdepth 1 -type f -name '*.json' 2>/dev/null)

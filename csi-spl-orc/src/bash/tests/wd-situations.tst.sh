@@ -834,7 +834,7 @@ s1relay c-925 4025 task 'do the work'
 grep -qx 'takeover c-925 S1' "$T/takeovers" && pass "4 SPL-7941 control: a real task 250 s unread is taken over" || fail "4 task control: $out"
 grep -q ' q.json task c-002@box2$' "$D/wd/ctx/c-925/inbox" && pass "4 SPL-7941 the ctx inbox of a real task carries no relay mark" || fail "4 ctx task: $(cat "$D/wd/ctx/c-925/inbox")"
 # the reader is the one form spawn-remote.sh sends: its MAGIC_REQ / MAGIC_REP
-forms="$(bash -c 'do_log() { :; }; source "$1/src/bash/run/spl-watchdog.func.sh"; printf %s "${SPL_WD_RELAY_FORMS:-}"' _ "$PROJ_ROOT")"
+forms="$(bash -c 'do_log() { :; }; source "$1/src/bash/run/spl-watchdog.func.sh"; _spl_wd_relay; printf %s "${SPL_WD_RELAY_FORMS:-}"' _ "$PROJ_ROOT")"
 magic="$(sed -nE 's/^MAGIC_(REQ|REP)="([^"]*)"$/\2/p' "$PROJ_ROOT/src/bash/features/spawn-agents/scripts/spawn-remote.sh" | paste -sd'|')"
 [[ -n "$magic" && "$forms" == "$magic" ]] && pass "SPL-7941 SPL_WD_RELAY_FORMS is spawn-remote.sh's MAGIC_REQ|MAGIC_REP ($forms)" || fail "relay forms '$forms' vs spawn-remote '$magic'"
 

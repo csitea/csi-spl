@@ -41,13 +41,28 @@ sw() {  # [ENV=VAL ...] -- KIND TITLE BRIEF ; stdout+stderr, then "rc=<n>"
   env "${e[@]}" SPAWN_DRY_RUN=1 timeout 60 bash "$SW" "$1" "$2" "$T_TMP/repo" "$3" fixed-proof 2>&1
   echo "rc=$?"
 }
+# The ids a dry run plans, from the fields that name the id only: the claim,
+# the window name and the closing "<id>[@box] -" line. Never the whole output:
+# its paths (the seed's script dir) carry the worktree's own name, and a
+# worktree named c-004 would read as an auto number (SPL-7951).
+planned_ids() {  # OUTPUT -> sorted unique ids, space separated
+  printf '%s\n' "$1" | sed -nE \
+    -e 's/^PLAN claim +([a-z]-[0-9]{3}) ->.*/\1/p' \
+    -e 's/^PLAN window .* -n ([a-z]-[0-9]{3})( .*)?$/\1/p' \
+    -e 's/^([a-z]-[0-9]{3})(@[^ ]*)? -$/\1/p' | sort -u | tr '\n' ' '
+}
 
 # 1. The brief's Agent-Id line turns auto into c-333, not the next free number.
 out="$(sw -- claude auto "$B")"
 has "brief Agent-Id: dry run exits 0" "rc=0" "$out"
 has "brief Agent-Id: plans the window of c-333" "PLAN window" "$out"
 has "brief Agent-Id: the id is c-333" "c-333 -" "$out"
-hasnt "brief Agent-Id: no auto number" "c-004" "$out"
+eq "brief Agent-Id: no auto number (claim, window and id line all name c-333)" "c-333 " "$(planned_ids "$out")"
+# Red control: a brief with no Agent-Id is auto-numbered, and the same
+# fields then name that number, not c-333.
+auto="$(planned_ids "$(sw -- claude auto "$PLAIN")")"
+check "no Agent-Id: the planned id fields name one auto number, not c-333 ('$auto')" \
+  bash -c '[[ "$1" =~ ^c-[0-9]{3}\ $ ]] && [ "$1" != "c-333 " ]' _ "$auto"
 out="$(sw SPAWN_ID_FIXED=c-333 -- claude auto "$PLAIN")"
 has "SPAWN_ID_FIXED=c-333: the id is c-333" "c-333 -" "$out"
 check "the dry runs claimed nothing" test ! -e "$SPOOL_ROOT/c-333"

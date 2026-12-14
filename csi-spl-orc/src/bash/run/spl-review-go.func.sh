@@ -92,6 +92,11 @@
 # @description       else on this box's local branch of that name or in the
 # @description       HEAD of a worktree on it or named for the author ("found
 # @description       locally only"); the GO and its log line say which
+# @description  [17] the reviewer brief (the one check [3] found) carries no
+# @description       line-start `Go-after: <condition>` hold line outside a
+# @description       fenced block (``` or ~~~) or `>` quote (SPL-7945); while
+# @description       one is there, no GO is sent and the hold names the
+# @description       condition
 # @description  [10] no other review seat waits: every other dispatch/briefs/
 # @description       <slug>.md naming the same one author and the reviewed
 # @description       sha (an agy strings seat beside the grok R7, SPL-4251;
@@ -966,6 +971,42 @@ EOF_PY
   return 1
 }
 
+# _spl_review_go_after <reviewer brief>: rc 0 when the brief carries no
+# line-start `Go-after:` hold line outside a fenced code block (``` or ~~~)
+# or `>` quote (SPL-7945); rc 1, the condition text (or a reason when empty
+# or unreadable, failing closed) on stdout, otherwise.
+_spl_review_go_after() {
+  python3 - "$1" <<'EOF_PY'
+import re, sys
+# Line-start Go-after: (anchored at column 0; excludes > quotes, bullets, prose)
+GO_AFTER = re.compile(r"Go-after:[ \t]*(.*)", re.IGNORECASE)
+FENCE = re.compile(r"[ \t]*(`{3,}|~{3,})(.*)")
+try:
+    lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().split("\n")
+except OSError as e:
+    print(f"cannot read reviewer brief {sys.argv[1]}: {e.strerror or e}")
+    sys.exit(1)
+fence, conds = None, []
+for l in lines:
+    m = FENCE.fullmatch(l)
+    if fence is None:
+        if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+            fence = (m.group(1)[0], len(m.group(1)))
+            continue
+    else:
+        if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1] and not m.group(2).strip():
+            fence = None
+        continue
+    g = GO_AFTER.fullmatch(l)
+    if g:
+        val = re.sub(r"[\r\n\t]+", " ", g.group(1)).strip()
+        conds.append(val or "(no condition specified)")
+if conds:
+    print("; ".join(conds))
+    sys.exit(1)
+EOF_PY
+}
+
 # _spl_review_go_one <holder> <msg> <task> <line> <log> <dry> <from>: every
 # check of one review message (<from>: its sender, <id> or <id>@<box>); GO and
 # the PASS record on success, else the hold note and the refusal line.
@@ -1012,6 +1053,8 @@ _spl_review_go_one() {
       { _spl_review_go_hold "$@" 5 "branch '${branch:-none}' on origin is ${why:-missing}, not the reviewed ${sha:0:12}: re-review${where:+ ($where)}"; return 5; }
     do_log "INFO msg $mid: the reviewed ${sha:0:12} $where" >&2
   fi
+  why="$(_spl_review_go_after "$brief")" ||
+    { _spl_review_go_hold "$@" 17 "reviewer brief holds the GO (Go-after: $why)"; return 17; }
   why="$(_spl_review_go_siblings "$rid" "$brief" "$author" "$sha" "$log" "$holder")"
   [[ -z "$why" ]] || { _spl_review_go_wait "$@" "$author" "$rid" "$sha" "$(_spl_review_go_slug "$rid" "$brief")" "$why"; return 10; }
   _spl_review_go_postland "$author" "$sha" "$log" && { _spl_review_go_postland_pass "$mid" "$task" "$author" "$rid" "$sha" "$log" "$dry"; return 0; }

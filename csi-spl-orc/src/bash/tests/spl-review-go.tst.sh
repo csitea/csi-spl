@@ -293,6 +293,15 @@
 #        fence under Evidence or Never -> dropped with its section, a fenced
 #        test in ran: or read: NOT RUN -> covered, a sibling row's
 #        rc<NN>-<round>.sh in a fence -> skipped, an inline test -> rc 1
+#    50. reviewer brief Go-after: <condition> hold (SPL-7945): RED CONTROL
+#        a line-start Go-after: <condition> in the reviewer brief check [3]
+#        finds -> rc 17 (by hand and cron), no GO, one log line naming the
+#        condition, the holder told once (no repeat on the next cron tick),
+#        DRY_RUN prints PLAN HOLD rc 17 and writes nothing, holds before [10]
+#        so a sibling seat gets no WAIT bypass, works on a retired brief in
+#        dispatch/briefs; CONTROL without the line -> GO; parse boundaries
+#        (prefix/suffix neighbours, `>` quotes, ``` and ~~~ fences, empty
+#        value, quotes in quotes, CRLF, multi-line, missing file fail-closed)
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -2187,6 +2196,116 @@ c49 ctrl_fence_in_ran 0 'bash own.tst.sh' ok $'## Do\n```\nbash csi-spl-orc/src/
 c49 ctrl_fence_not_run 0 'bash own.tst.sh' 'NOT RUN foo.tst.sh: needs the hub' $'## Do\n```\nbash foo.tst.sh\n```'
 c49 ctrl_fence_sibling_rc 0 'bash own.tst.sh; bash rc02-b55.sh <sha>' ok $'## Do\n```\nbash rc02-b55.sh <sha>\nbash rc01-b55.sh <sha>\n```'
 c49 ctrl_inline_holds 1 'bash own.tst.sh' ok $'## Do\n1. Run `bash foo.tst.sh`.' foo.tst.sh
+
+# --- 50. reviewer brief Go-after: <condition> hold (SPL-7945) ------------------------------------------------
+# End-to-end: a line-start `Go-after: <condition>` in the reviewer brief that
+# check [3] finds holds the GO with rc 17 (by hand, cron and DRY_RUN), logs one
+# refused line naming the condition, and tells the holder once.
+COND50="api gate part passes for c-222"
+# 50a. RED CONTROL by hand (REVIEW_GO_MSG): on master this gets a GO (rc 0)
+reset
+printf '\nGo-after: %s\n' "$COND50" >>"$S/g-111/lifetime/brief.md"
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 50000000-0000-4000-8000-000000000001)
+run REVIEW_GO_MSG="$f" DRY_RUN=1; rc=$?
+if (( rc == 17 )) && grep -qF "PLAN HOLD msg 50000000-0000-4000-8000-000000000001 (rc 17):" "$T/out" &&
+  grep -qF "$COND50" "$T/out" && [[ ! -s "$T/s/sent.log" && ! -e "$LOG" ]]; then
+  pass "50. RED CONTROL dry-run (by hand): PLAN HOLD rc 17 naming the condition, nothing sent or logged"
+else fail "50. dry-run by hand rc=$rc (want 17) out=$(tail -3 "$T/out") sent=$(cat "$T/s/sent.log")"; fi
+run REVIEW_GO_MSG="$f"; refused "50. RED CONTROL by hand: Go-after line refused rc 17 naming condition" $? 17 "$COND50"
+grep -qF "$COND50" "$T/s/sent.log" && pass "50. holder note names the Go-after condition" ||
+  fail "50. holder note missing condition: $(cat "$T/s/sent.log")"
+# 50b. RED CONTROL cron scan: dry run prints refusal; live run holds once across two ticks
+reset
+printf '\nGo-after: %s\n' "$COND50" >>"$S/g-111/lifetime/brief.md"
+msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 50000000-0000-4000-8000-000000000002 >/dev/null
+run DRY_RUN=1; rc=$?
+if (( rc == 0 )) && grep -qF "PLAN HOLD msg 50000000-0000-4000-8000-000000000002 (rc 17):" "$T/out" &&
+  grep -qF "$COND50" "$T/out" && [[ ! -s "$T/s/sent.log" && ! -e "$LOG" ]]; then
+  pass "50. RED CONTROL dry-run (cron): PLAN HOLD rc 17 naming the condition, nothing sent or logged"
+else fail "50. dry-run cron rc=$rc out=$(tail -3 "$T/out") sent=$(cat "$T/s/sent.log")"; fi
+run; rc=$?
+run; rc2=$?
+if (( rc == 0 && rc2 == 0 )) && [[ $(gos) == 0 && $(holds) == 1 && $(count "$LOG" "review-go 50000000-0000-4000-8000-000000000002 action=refused rc=17 ") == 1 ]] &&
+  ! grep -q '^PASS ' "$LOG" && grep -qF "$COND50" "$LOG"; then
+  pass "50. RED CONTROL cron (two ticks): held rc 17 once, one log line naming condition, no GO"
+else fail "50. cron rc=$rc/$rc2 gos=$(gos) holds=$(holds) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"; fi
+# 50c. CONTROL: the exact same brief without the Go-after line gets its GO
+reset
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 50000000-0000-4000-8000-000000000003)
+run REVIEW_GO_MSG="$f"; rc=$?
+if (( rc == 0 )) && [[ $(gos) == 1 && $(holds) == 0 ]] && grep -q '^PASS .* 50000000-0000-4000-8000-000000000003 ' "$LOG"; then
+  pass "50. control: same brief without Go-after line gets its GO"
+else fail "50. control without Go-after rc=$rc gos=$(gos) holds=$(holds) out=$(tail -3 "$T/out")"; fi
+# 50d. retired/prose brief in dispatch/briefs/<slug>.md also honours Go-after
+reset
+mkdir -p "$S/dispatch/briefs" "$S/agents/retired"
+rm -rf "$S/g-111/lifetime"
+printf '{"id":"g-111","title":"c002-go-after-retired"}\n' >"$S/agents/retired/g-111.20261028T110000Z.json"
+printf '# Lane brief: review\n\nAuthor: c-222@boxa (claude)\nBranch `review/c002-x`\nHead `%s`\nGo-after: wait for sibling merge\n' "${SHA:0:12}" \
+  >"$S/dispatch/briefs/c002-go-after-retired.md"
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 50000000-0000-4000-8000-000000000004)
+run REVIEW_GO_MSG="$f"; refused "50. RED CONTROL retired/prose reviewer brief in dispatch/briefs: Go-after refused rc 17" $? 17 "wait for sibling merge"
+# 50e. holds before [10] WAIT so a sibling seat cannot later bypass Go-after
+reset
+mkdir -p "$S/dispatch/briefs"
+printf '\nGo-after: %s\n' "$COND50" >>"$S/g-111/lifetime/brief.md"
+printf '# Lane brief: second seat\n\nAuthor: c-222@boxa\nBranch `review/c002-x`\nHead `%s`\n' "${SHA:0:12}" \
+  >"$S/dispatch/briefs/c002-other-seat.md"
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 50000000-0000-4000-8000-000000000005)
+run REVIEW_GO_MSG="$f"; refused "50. RED CONTROL Go-after holds rc 17 before [10] WAIT (no WAIT row written)" $? 17 "$COND50"
+! grep -q '^WAIT ' "$LOG" && pass "50. no WAIT row written when Go-after holds" || fail "50. unexpected WAIT row: $(cat "$LOG")"
+# 50f. end-to-end controls: Go-after inside a > quote or fenced block (``` or ~~~) is ignored -> GO
+i50=0
+for kv in \
+  "blockquote|> Go-after: quoted condition" \
+  "backtick_fence|"$'```markdown\nGo-after: fenced example\n```' \
+  "tilde_fence|"$'~~~\nGo-after: tilde fenced example\n~~~'; do
+  i50=$((i50 + 1))
+  lbl="${kv%%|*}" snippet="${kv#*|}"
+  reset
+  printf '\n%s\n' "$snippet" >>"$S/g-111/lifetime/brief.md"
+  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" "50000000-0000-4000-8000-00000000010${i50}")
+  run REVIEW_GO_MSG="$f"; rc=$?
+  (( rc == 0 && $(gos) == 1 && $(holds) == 0 )) && pass "50. control ($lbl): Go-after ignored -> GO" ||
+    fail "50. control ($lbl) rc=$rc gos=$(gos) holds=$(holds) out=$(tail -3 "$T/out")"
+done
+# 50g. parse-boundary-cases & failure-path-cases table on _spl_review_go_after
+# c50p <name> <want rc> <brief body> [want stdout substr]
+c50p() {
+  local bf="$T/c50-$1.md" out got=0
+  printf '%s' "$3" >"$bf"
+  # shellcheck disable=SC2016 # single-quoted script expands its own args
+  out="$(env SPOOL_ROOT="$S" bash -c 'source "$1" || exit 97; _spl_review_go_after "$2"' _ "$FUNC" "$bf" 2>&1)" || got=$?
+  if [[ "$got" == "$2" && ( -z "${4:-}" || "$out" == *"$4"* ) && "$out" != *$'\r'* ]]; then
+    pass "50. parse ($1) -> rc $2"
+  else fail "50. parse ($1) rc=$got (want $2) out=$(head -c 300 <<<"$out")"; fi
+}
+c50p exact 1 $'Go-after: c-222 api gate passes\n' "c-222 api gate passes"
+c50p case_insensitive 1 $'go-after: wait for migration 014\n' "wait for migration 014"
+c50p no_space_after_colon 1 $'Go-after:wait for step 14\n' "wait for step 14"
+c50p digits_and_words 1 $'Go-after: 14 tests and c-222 pass\n' "14 tests and c-222 pass"
+c50p quotes_in_quotes 1 $'Go-after: "c-222" '\''api'\'' `gate` passes\n' '"c-222" '\''api'\'' `gate` passes'
+c50p crlf_trailing 1 $'Go-after: wait for api\r\n' "wait for api"
+c50p empty_value_fail_closed 1 $'Go-after:   \n' "(no condition specified)"
+c50p multiple_lines_joined 1 $'Go-after: first check\nGo-after: second check\n' "first check; second check"
+c50p after_closed_fence 1 $'```\nGo-after: inside\n```\nGo-after: outside real hold\n' "outside real hold"
+c50p prefix_not 0 $'Not-Go-after: ignored\n'
+c50p prefix_letter 0 $'xGo-after: ignored\n'
+c50p prefix_indent 0 $'  Go-after: indented ignored\n'
+c50p prefix_bullet 0 $'- Go-after: bullet ignored\n'
+c50p prefix_prose 0 $'See Go-after: prose ignored\n'
+c50p prefix_quote 0 $'> Go-after: quoted\n>Go-after: tight quoted\n  > Go-after: indented quote\n'
+c50p suffix_word 0 $'Go-aftermath: ignored\nGo-after2: ignored\nGo-after-all: ignored\n'
+c50p tilde_inside_backtick_fence 0 $'```\n~~~\nGo-after: still inside backtick fence\n```\n'
+c50p backtick_inside_tilde_fence 0 $'~~~\n```\nGo-after: still inside tilde fence\n~~~\n'
+c50p four_backticks_fence 0 $'````\n```\nGo-after: still inside 4-backtick fence\n````\n'
+c50p inline_triple_backtick_not_fence 1 $'```example```\nGo-after: real hold after inline code\n' "real hold after inline code"
+# failure path: unreadable/missing brief file fails closed (rc 1, names path)
+# shellcheck disable=SC2016 # single-quoted script expands its own args
+out50="$(env SPOOL_ROOT="$S" bash -c 'source "$1" || exit 97; _spl_review_go_after "$2"' _ "$FUNC" "$T/no-such-brief-50.md" 2>&1)"; rc50=$?
+if (( rc50 == 1 )) && [[ "$out50" == *"cannot read reviewer brief"* && "$out50" == *"no-such-brief-50.md"* ]]; then
+  pass "50. failure-path: missing reviewer brief fails closed (rc 1)"
+else fail "50. failure-path: missing brief rc=$rc50 (want 1) out=$out50"; fi
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

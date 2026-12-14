@@ -2377,7 +2377,8 @@ spl_lease_last_turn() {
 # conv from its `--conversation <id>` (a restore), else the cwd's row of
 # cache/last_conversations.json. A MODEL step (a reply, a tool call, a tool's
 # output) is an "assistant" entry, with isApiErrorMessage when its status is
-# ERROR (a failed call is no progress), a USER_INPUT (a poke) a "user" text,
+# ERROR or CANCELED (a failed or canceled call is no progress, SPL-7825), a
+# USER_INPUT (a poke) a "user" text,
 # the rest "system"; each carries `agy` (its step type), so the last-turn
 # readers leave it unknown, as grok's. LEASE_TRANSCRIPT_CMD (called with the
 # pid) replaces it in the tests.
@@ -2410,7 +2411,7 @@ spl_lease_transcript_tail() {
       tail -n "$4" "$f" | jq -Rc "
         fromjson? // empty | select(type == \"object\" and (.created_at | type) == \"string\")
         | {timestamp: .created_at, agy: (.type // \"\")} + (
-            if .source == \"MODEL\" then {type: \"assistant\"} + (if .status == \"ERROR\" then {isApiErrorMessage: true} else {} end)
+            if .source == \"MODEL\" then {type: \"assistant\"} + (if .status == \"ERROR\" or .status == \"CANCELED\" then {isApiErrorMessage: true} else {} end)
             elif .type == \"USER_INPUT\" then {type: \"user\", message: {content: \"\"}}
             else {type: \"system\"} end)" 2>/dev/null
       exit 0

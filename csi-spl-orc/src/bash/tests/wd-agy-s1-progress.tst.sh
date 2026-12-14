@@ -20,6 +20,8 @@
 #   6. an agy log's last turn stays unknown (no false "ok"/"error")
 #   7. a MODEL step with status ERROR (a failed call) is no progress: a seat
 #      looping on failed calls hits; a DONE step among them still counts
+#   8. a MODEL step with status CANCELED (SPL-7825) is no progress either: a
+#      seat that only cancels hits; a DONE step beside a CANCELED one counts
 # Nothing real is touched: a fake /proc (LEASE_PROC_ROOT), a fake HOME, the
 # clock is the context's `now`.
 #------------------------------------------------------------------------------
@@ -94,5 +96,14 @@ got="$(s1 400 a-992)"
 { step 200 MODEL PLANNER_RESPONSE; step 100 MODEL GENERIC ERROR; } | brain "$C1"
 got="$(s1 400 a-992)"
 [[ -z "$got" ]] && pass "7. CONTROL: a DONE step after the job still counts beside a failed one" || fail "7. done + failed: '$got'"
+# 8. canceled MODEL steps after the job are no progress (SPL-7825)
+{ step 3600 MODEL PLANNER_RESPONSE; step 250 USER_EXPLICIT USER_INPUT; step 240 MODEL PLANNER_RESPONSE CANCELED
+  step 100 MODEL GENERIC CANCELED; step 30 MODEL PLANNER_RESPONSE CANCELED; } | brain "$C1"
+got="$(s1 400 a-992)"
+[[ "$got" == "HIT S1 age=300 inbox 1800000000-c-001-aaaaaaaa.json task c-001 unread 300s, last progress 3600s ago" ]] &&
+  pass "8. an agy seat whose only recent MODEL steps are CANCELED hits ($got)" || fail "8. canceled: '$got'"
+{ step 200 MODEL PLANNER_RESPONSE; step 100 MODEL GENERIC CANCELED; } | brain "$C1"
+got="$(s1 400 a-992)"
+[[ -z "$got" ]] && pass "8. CONTROL: a DONE step after the job still counts beside a canceled one" || fail "8. done + canceled: '$got'"
 (( fails == 0 )) || { echo "FAILED: $fails"; exit 1; }
 echo "ALL PASS"

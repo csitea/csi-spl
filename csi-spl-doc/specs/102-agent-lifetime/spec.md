@@ -219,7 +219,7 @@ own failure handling.
 | 4 | WIP | push the wip ref (5.4) from the now quiet tree. Mid-rebase or mid-merge: push `ORIG_HEAD` and put the dirty diff in the handoff as a patch file, never the conflicted tree (claude-2 R-f) |
 | 5 | HANDOFF | the final compose (5.2) and, for a crash, a `## watchdog` section (code, evidence, `heartbeat.json`, `heartbeat.log` tail, the transcript's last entry types and error texts). A rebirth marker younger than 5 min = "fresh", else "stale since <ts>" (W2: only freshness differs). The rebirth marker is **consumed** here (moved to `lifetime/last-rebirth`), so a crash of the next session is never read as a rebirth (agy-1) |
 | 6 | SEED | the brief + the handoff + the lifetime text of section 3 row 0 + the rebirth and restart counts; writes a new `lifetime/session.json`. A lane's step 4 reads its own last message, the restart and rotation ACKs and notes (`restart-*`, `lane-rotate-*`) skipped: a result = FINISH, but STAND BY for a standing seat (a seat line in the brief, or the fence's `spl_wd_standing_seat` of 10.2, SPL-5334) |
-| 7 | SPAWN | same id, harness, workdir (`SPAWN_REUSE_ID=1`); a guest gets a fresh worktree (10.2). Not started within `WD_START_WAIT`: nothing runs; counted (6.1); the next tick retries |
+| 7 | SPAWN | same id, harness, workdir (`SPAWN_REUSE_ID=1`); a guest gets a fresh worktree (10.2). Not started within `WD_START_WAIT`: nothing runs; counted (6.1); the next tick retries. The session starts as the agent user, in its own dir (4.1.1) |
 | 8 | REPORT | crash: a blocker `wd-<id>-<rid>` to the peers (093 8.2). Rebirth: ONE line to the orchestrator, nothing in topics (W5): `REBORN <id>@<box> #<n> cause=<c> handoff=<path>` |
 | 9 | LOG | `rotate.log`, phases `RS-*`; one `agent_lifecycle_events` row (063 section 12) |
 
@@ -230,6 +230,29 @@ old session (TERM, KILL), REPORT, LOG. A failed start or ack keeps the old
 session (060 D2) until `HARD_END`; at `HARD_END` the old one is retired
 anyway (R2) and the next tick starts a fresh one. No WIP step: seats have no
 lane worktree.
+
+#### 4.1.1 The agent user's closed home (SPL-7926)
+
+Every start (takeover, restart, rotation, identity restore, spawn) runs the
+session as `SPOOL_AGENT_USER` of `<spool root>/box.env`, through a login shell
+(`su -` or `sudo -i`, `SPOOL_RUN_AS_AGENT`), and that shell enters the workdir.
+The box user, who owns tmux and the crons, never needs to enter or read it: on
+a box where both users' homes are 0700 a seat's dir may lie in the agent
+user's home. On 2026-12-13 such a takeover ended "no claude session carrying
+c-001 started within 120s", because the launcher ran `cd` there first.
+
+- The box user looks first; only where it is refused is the agent user asked
+  (`sudo -n`, `spawn-agents/lib/agent-dir.inc.sh`). An open dir, or a box with
+  one user, costs no sudo. No home's mode is changed.
+- "rundir gone" (4.3) means gone for both users, not "closed to the box user".
+- A respawn goes back to its own closed dir with no worktree step. A NEW lane
+  on a git checkout closed to the box user is refused (`spawn-window.sh` exit
+  18): nobody could make its worktree.
+- Not covered: the CLEANUP and WIP steps still run git as the box user, so a
+  lane whose worktree itself is closed to it logs RS-CLEANUP SKIP and RS-WIP
+  FAIL, and restarts without a wip ref.
+
+Test: `spawn-agents/tests/test-seat-start-closed-home.sh`.
 
 ### 4.2 One id lock, and slots for throughput (claude-2 H4, H6)
 

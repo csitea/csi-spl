@@ -102,14 +102,21 @@ jobs:
           grep -qE '^(dev|prd) hub lagging ' <<<"$all" && hub=true
           grep -qE '^(dev|prd) wui lagging ' <<<"$all" && wui=true
           # SPL-7520: hub before WUI. While a hub is lagging or pending (in 20's
-          # 2-hour hold, or rolling), 30 cannot deploy (its hub wait skips or
-          # times out), so the WUI is dispatched only on the tick its hubs are
-          # current: no wasted 30 every 15 min of a hold, and no 30 racing 20.
-          if [[ "$wui" == true ]] && grep -qE '^(dev|prd) hub (lagging|pending) ' <<<"$all"; then
-            wui=false
-            echo "::notice::wui lags, but a hub is lagging or pending -- 20 first; 30 is dispatched once the hubs are current"
+          # 2-hour hold, or rolling), 30 at trunk head cannot deploy (its hub
+          # wait skips or times out). SPL-8114: the WUI waits only for the hub
+          # inputs of the commit it deploys, so 21 dispatches 30 at the newest
+          # commit every hub carries (wui_sha) when a WUI still lacks a WUI
+          # input up to it; the WUI commits after it wait for 20. Each new hub
+          # commit restarts the hold, so "every hub current" could starve the
+          # WUI for good (SPL-7851 on prd, 219 min, 2026-12-15).
+          wui_sha="$sha"
+          if [[ "$wui" == true ]]; then
+            res="$(TIP="$sha" APP_PATH="$PWD" bash csi-spl-orc/src/bash/scripts/wui-catchup-target.sh <<<"$all")" || res="wui=false"
+            grep -v -E '^wui(_sha)?=' <<<"$res" || true
+            wui="$(sed -n 's/^wui=//p' <<<"$res")"; wui_sha="$(sed -n 's/^wui_sha=//p' <<<"$res")"
+            [[ "$wui" == true && "$wui_sha" =~ ^[0-9a-f]{40}$ ]] || { wui=false; wui_sha="$sha"; }
           fi
-          { echo "hub=$hub"; echo "wui=$wui"; echo "sha=$sha"; } >> "$GITHUB_OUTPUT"
+          { echo "hub=$hub"; echo "wui=$wui"; echo "sha=$sha"; echo "wui_sha=$wui_sha"; } >> "$GITHUB_OUTPUT"
           { echo "## Deploy catch-up at ${sha:0:8} (grace ${GRACE_MINUTES}m)"; echo
             echo '```'; echo "$all"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
@@ -120,6 +127,7 @@ jobs:
           HUB: ${{ steps.lag.outputs.hub }}
           WUI: ${{ steps.lag.outputs.wui }}
           SHA: ${{ steps.lag.outputs.sha }}
+          WUI_SHA: ${{ steps.lag.outputs.wui_sha }}
         run: |
           set -euo pipefail
           # STARVED is not BROKEN (c-333, 2026-10-05). On a busy trunk the
@@ -160,6 +168,11 @@ jobs:
           }
           catchup() {  # <workflow file> <component> [job name it may lose]
             local wf="$1" comp="$2" spare="${3:-}" inflight=0 dead=0 id verdict last lastsha onhead redisp dred
+            # SPL-8114: 30 deploys an older commit than trunk head when a held
+            # hub carries only that one (30's input sha; its legs are guarded
+            # as a push: environment=all)
+            local -a extra=()
+            [[ "$comp" == wui && -n "${WUI_SHA:-}" && "${WUI_SHA:-}" != "$SHA" ]] && extra=(-f "sha=$WUI_SHA")
             # an in-flight run deploys only while none of its jobs starved and
             # none of its deploy jobs already went red
             for id in $(gh run list --workflow="$wf" --branch master --limit 20 --json databaseId,status \
@@ -191,23 +204,23 @@ jobs:
             elif [[ "$dead" -gt 0 ]]; then
               if [[ "${redisp:-1}" == 0 ]]; then
                 echo "::warning::$comp lags and an in-flight $wf run already failed a deploy job -- dispatching $wf once for ${SHA:0:8}"
-                gh workflow run "$wf" --ref master -f environment=all
+                gh workflow run "$wf" --ref master -f environment=all "${extra[@]}"
               else
                 echo "::warning::$comp lags, an in-flight $wf run failed a deploy job, and ${SHA:0:8} already had its re-dispatch; not dispatching"
               fi
             elif [[ "$verdict" != success && "$verdict" != none && "$verdict" != starved ]]; then
               if [[ "$lastsha" != - && "$lastsha" != "$SHA" && "${onhead:-1}" == 0 ]]; then
                 echo "::warning::$comp: $wf run $last went $verdict at ${lastsha:0:8}, master moved on to ${SHA:0:8} with no run there -- dispatching $wf once"
-                gh workflow run "$wf" --ref master -f environment=all
+                gh workflow run "$wf" --ref master -f environment=all "${extra[@]}"
               elif dred="$(deploy_red "$last")" && [[ "$dred" -gt 0 && "$(ran_red "$last")" -le "$dred" && "${redisp:-1}" == 0 ]]; then
                 echo "::warning::$comp: $wf run $last went red only in a deploy job (suite green) -- dispatching $wf once for ${SHA:0:8}"
-                gh workflow run "$wf" --ref master -f environment=all
+                gh workflow run "$wf" --ref master -f environment=all "${extra[@]}"
               else
                 echo "::warning::$comp lags and $wf last concluded $verdict -- the deploy is broken, not starved (trunk head already had its run); not dispatching"
               fi
             else
               echo "::warning::$comp lags at ${SHA:0:8} -- dispatching $wf (environment=all, forward-guarded)"
-              gh workflow run "$wf" --ref master -f environment=all
+              gh workflow run "$wf" --ref master -f environment=all "${extra[@]}"
             fi
           }
           [[ "$HUB" == true ]] && catchup 20_hub-build-deploy.yml hub

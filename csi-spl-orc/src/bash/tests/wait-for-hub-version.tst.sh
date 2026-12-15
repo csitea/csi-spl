@@ -161,7 +161,8 @@ d=$(grep -n 'firebase-tools@13 deploy' "$WF" | sed -n 1p | cut -d: -f1)
 [[ -n "$g" && -n "$d" && "$g" -lt "$d" ]] && pass "30_wui-build-deploy.yml waits for the hub before firebase deploy" || fail "workflow 30 does not run the guard before the deploy"
 grep -q 'WANT_VERSION: \${{ steps.cfg.outputs.want_version }}' "$WF" && pass "the guard reads the repo .version via cnf step" || fail "workflow 30 guard is not fed the repo .version"
 
-grep -A1 'WANT_VERSION: \${{ steps.cfg.outputs.want_version }}' "$WF" | grep 'SHA: \${{ github.sha }}' >/dev/null && pass "the guard is fed this commit (SHA)" || fail "workflow 30 guard is not fed the commit: the floor alone passes every hub"
+# SPL-8114: the commit the leg deploys, 21's input sha or trunk head
+grep -A1 'WANT_VERSION: \${{ steps.cfg.outputs.want_version }}' "$WF" | grep -F 'SHA: ${{ inputs.sha || github.sha }}' >/dev/null && pass "the guard is fed this commit (SHA)" || fail "workflow 30 guard is not fed the commit: the floor alone passes every hub"
 grep -q 'RELEASE_CYCLE="$(spl_release_cycle_now .)" bash csi-spl-orc/src/bash/scripts/wait-for-hub-version.sh' "$WF" && pass "the guard is fed the release cycle of the v-tags" || fail "workflow 30 guard is not cycle-aware (every WUI deploy refused past the 9.9.9 wrap)"
 # SPL-7520: the wait knows a push-guarded run and wf 20's window, and a held
 # hub stops every later deploy step (they all need the forward guard's ok)

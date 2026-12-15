@@ -124,7 +124,7 @@ stub gh '
 jqf="."; args=("$@"); key=""
 for ((i = 0; i < ${#args[@]}; i++)); do [[ "${args[i]}" == --jq ]] && jqf="${args[i+1]}"; done
 case "$1 $2" in
-  "workflow run") echo "$3" >> "$FIX/dispatched"; exit 0 ;;
+  "workflow run") echo "$3" >> "$FIX/dispatched"; echo "$*" >> "$FIX/dispatched-args"; exit 0 ;;
   "run list") for a in "$@"; do [[ "$a" == --workflow=* ]] && key="list-${a#--workflow=}"; done ;;
   api*) [[ "$2" =~ /jobs/([0-9]+)/logs$ ]] && { cat "$FIX/logs-${BASH_REMATCH[1]}.txt" 2>/dev/null; exit; }
         key="$(sed -E "s#.*/runs/([0-9]+)/jobs.*#jobs-\1#" <<<"$2")" ;;
@@ -158,7 +158,8 @@ nw="$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["jobs
 lagstep="$(step_run "$W/21_hub-deploy-catchup.yml" catchup "do_check_deploy_lag (dev + prd")"
 # lag_case <dev hub state> <prd hub state> -> "hub=<b> wui=<b>" (both WUIs lagging)
 lag_case() {
-  rm -rf "$T/lw"; mkdir -p "$T/lw/csi-spl-orc"
+  rm -rf "$T/lw"; mkdir -p "$T/lw/csi-spl-orc/src/bash/scripts"
+  cp "$APP_ROOT/csi-spl-orc/src/bash/scripts/"{wui-catchup-target,hub-deploy-guard}.sh "$T/lw/csi-spl-orc/src/bash/scripts/"
   git -C "$T/lw" init -q && git -C "$T/lw" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m x
   printf '#!/usr/bin/env bash\ncase "$ENV" in dev) h=%s ;; prd) h=%s ;; esac\necho "$ENV hub $h n=1"\necho "$ENV wui lagging n=1 age=52m"\n' "$1" "$2" >"$T/lw/csi-spl-orc/run"
   chmod +x "$T/lw/csi-spl-orc/run"; : >"$T/lw/out"
@@ -171,6 +172,16 @@ lag_case() {
 [[ "$(lag_case unknown current)" == "hub=false wui=true" ]] && pass "21: an unreadable hub is no hub lag -> 30 still dispatched" || fail "21: unknown hub -> $(lag_case unknown current)"
 
 catch="$(step_run "$W/21_hub-deploy-catchup.yml" catchup "Dispatch the lagging deploys")"
+# SPL-8114: a WUI catch-up at an older commit than trunk head passes 30 its sha
+wui_disp() {  # <WUI_SHA> -> the dispatch args 21 used for 30
+  rm -rf "$FIX"; mkdir -p "$FIX"; echo '[{"databaseId":7,"status":"completed","conclusion":"success","headSha":"0123456789abcdef"}]' > "$FIX/list-30_wui-build-deploy.yml.json"
+  PATH="$T/bin:$PATH" GITHUB_REPOSITORY=o/r HUB=false WUI=true SHA=0123456789abcdef WUI_SHA="$1" bash -c "$catch" >/dev/null 2>&1
+  cat "$FIX/dispatched-args" 2>/dev/null || echo none
+}
+[[ "$(wui_disp fedcba9876543210)" == "workflow run 30_wui-build-deploy.yml --ref master -f environment=all -f sha=fedcba9876543210" ]] \
+  && pass "SPL-8114: 21 dispatches 30 at wui_sha (environment=all, guarded)" || fail "SPL-8114: 21's WUI dispatch: $(wui_disp fedcba9876543210)"
+[[ "$(wui_disp 0123456789abcdef)" == "workflow run 30_wui-build-deploy.yml --ref master -f environment=all" ]] \
+  && pass "CONTROL SPL-8114: wui_sha = trunk head -> no sha input, as before" || fail "CONTROL SPL-8114: $(wui_disp 0123456789abcdef)"
 # catch_case <list json> [<run id> <jobs json>]... -> what 21 dispatched for the hub
 catch_case() {
   rm -rf "$FIX"; mkdir -p "$FIX"; echo "$1" > "$FIX/list-20_hub-build-deploy.yml.json"; shift

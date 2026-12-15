@@ -335,11 +335,30 @@ tested *estate* recovery; A has neither.
    dev's), a push or "all" run whose hub is behind skips the WUI deploy green
    with one notice instead of failing after 30 min, and workflow 21's
    catch-up rolls the hub, then the WUI (SPL-7520, run 48069535682): 21
-   holds the WUI dispatch while a hub is lagging or pending. Only a hub
-   provably behind (it serves an ancestor without the commit's hub inputs)
-   counts as held. Tests:
+   holds the WUI dispatch at trunk head while a hub is lagging or pending.
+   Only a hub provably behind (it serves an ancestor without the commit's
+   hub inputs) counts as held. Tests:
    `csi-spl-orc/src/bash/tests/wait-for-hub-version.tst.sh`,
    `csi-spl-iac/src/bash/tests/deploy-overlap-gate.tst.sh`.
+5. The WUI waits only for the hub inputs of the commit it deploys (SPL-8114,
+   2026-12-16). Each new hub commit on master rolls dev, which restarts prd's
+   2-hour hold (held_by=dev), so "every hub current" could starve the WUI for
+   good: on 2026-12-15 SPL-7851's WUI commits were not served on prd 219 min
+   after landing (21 runs 49602774215 and 49605320090: "wui lags, but a hub
+   is lagging or pending"), though 2 hub commits that landed after them were
+   all prd's hub lacked. While a hub is lagging or pending, workflow 21 now
+   computes T, the newest commit on trunk head's line whose hub inputs every
+   held hub already carries (`hub-deploy-guard.sh carried <served> <tip>`: the
+   parent of the first hub-input commit after the served one, the cnf hub
+   keys included), and dispatches 30 at T (input `sha`, `environment=all`, so
+   the hub wait and the forward guard apply as on a push) when some env's
+   WUI still lacks a WUI input up to T
+   (`csi-spl-orc/src/bash/scripts/wui-catchup-target.sh`). A WUI commit
+   after that first hub input still waits for workflow 20: hub before WUI,
+   the 2-hour hold and dev-leads-prd are unchanged. Not dispatched when T's
+   `.github/workflows` differs from trunk head's (30 could not mint T's tag).
+   Test: `csi-spl-orc/src/bash/tests/wui-catchup-target.tst.sh` (the
+   incident's shape RED on the old 21 step, GREEN now, and the controls).
 
 For a self-hoster that is unsupportable: they can only track a trunk that
 moves ~5 tags an hour and applies migrations they cannot roll back. Proposal:

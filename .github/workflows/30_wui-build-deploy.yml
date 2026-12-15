@@ -55,6 +55,14 @@ on:
           - dev
           - prd
           - all
+      # SPL-8114: workflow 21 deploys the WUI at an older commit than trunk
+      # head while a held hub carries only that one (wui-catchup-target.sh).
+      # Empty = trunk head (github.sha). Must be on master's line.
+      sha:
+        description: 'Commit to build and deploy (40 hex on master; empty = trunk head)'
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -73,6 +81,8 @@ jobs:
         working-directory: csi-spl-wui
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.sha || github.sha }}
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
           package_json_file: csi-spl-wui/package.json
@@ -199,6 +209,9 @@ jobs:
       # its own env: in its `if`, so it lives at job level)
       HAS_KEY: ${{ secrets[format('GCP_KEY_CSI_SPL_{0}', matrix.environment == 'dev' && 'DEV' || 'PRD')] != '' }}
       HAS_OTHER_KEY: ${{ secrets[format('GCP_KEY_CSI_SPL_{0}', matrix.environment == 'dev' && 'PRD' || 'DEV')] != '' }}
+      # the commit this leg builds and deploys: trunk head, or 21's input sha
+      # (SPL-8114) -- every step below reads this, never GITHUB_SHA
+      DEPLOY_SHA: ${{ inputs.sha || github.sha }}
     steps:
       # fetch-depth 0 so the mint has this commit's history to read; the tag
       # itself is now claimed through the GitHub REST API (see the mint step),
@@ -212,6 +225,17 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          ref: ${{ inputs.sha || github.sha }}
+
+      # SPL-8114: an input sha must be a commit on master's line (never a
+      # side branch); trunk head trivially is
+      - name: The commit to deploy is on master
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha '$DEPLOY_SHA' is not a 40-hex commit"; exit 1; }
+          git fetch --quiet origin master
+          git merge-base --is-ancestor "$DEPLOY_SHA" origin/master || { echo "::error::${DEPLOY_SHA:0:8} is not on master"; exit 1; }
+          echo "deploying ${DEPLOY_SHA:0:8} (trunk head ${GITHUB_SHA:0:8})"
 
       - name: Read this env's values from cnf
         id: cfg
@@ -291,7 +315,7 @@ jobs:
         id: pre
         run: |
           set -euo pipefail
-          v="$(RELEASE_SHA="$GITHUB_SHA" DRY_RUN=1 ./csi-spl-orc/run -a do_release_version | grep -xE '[0-9]\.[0-9]\.[0-9]' | tail -1)" || v=""
+          v="$(RELEASE_SHA="$DEPLOY_SHA" DRY_RUN=1 ./csi-spl-orc/run -a do_release_version | grep -xE '[0-9]\.[0-9]\.[0-9]' | tail -1)" || v=""
           # no prediction is not fatal: the generate after the mint then runs
           [[ -n "$v" ]] || { echo "::warning::no release version predicted: generating again after the mint"; exit 0; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
@@ -379,13 +403,13 @@ jobs:
         run: |
           set -euo pipefail
           rc=0
-          DRY_RUN=0 RELEASE_SHA="$GITHUB_SHA" ./csi-spl-orc/run -a do_release_version || rc=$?
+          DRY_RUN=0 RELEASE_SHA="$DEPLOY_SHA" ./csi-spl-orc/run -a do_release_version || rc=$?
           if grep -qx 'stale=true' "$GITHUB_OUTPUT"; then
             if [[ "$EVENT" != push ]]; then
-              echo "::error::$ENV: ${GITHUB_SHA:0:8} cannot be tagged (its .github/workflows differs from trunk head's); dispatch trunk head instead"
+              echo "::error::$ENV: ${DEPLOY_SHA:0:8} cannot be tagged (its .github/workflows differs from trunk head's); dispatch trunk head instead"
               exit 1
             fi
-            echo "::warning::$ENV: ${GITHUB_SHA:0:8} cannot be tagged (its .github/workflows differs from trunk head's) -- standing down for a trunk-head run"
+            echo "::warning::$ENV: ${DEPLOY_SHA:0:8} cannot be tagged (its .github/workflows differs from trunk head's) -- standing down for a trunk-head run"
             if [[ "$ENV" == "$FIRST_ENV" ]]; then
               gh workflow run 30_wui-build-deploy.yml --repo "$GITHUB_REPOSITORY" --ref master -f environment=all
               echo "dispatched 30 at master (environment=all)"
@@ -457,7 +481,7 @@ jobs:
         run: |
           set -euo pipefail
           printf '{"commit":"%s","built_at":"%s","run":"%s","version":"%s"}\n' \
-            "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$GITHUB_RUN_ID" "$VERSION" > .output/public/build.json
+            "$DEPLOY_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$GITHUB_RUN_ID" "$VERSION" > .output/public/build.json
           cat .output/public/build.json
 
       - name: Render firebase.json from cnf
@@ -497,7 +521,7 @@ jobs:
         env:
           HUB_URL: https://${{ steps.cfg.outputs.api_fqdn }}
           WANT_VERSION: ${{ steps.cfg.outputs.want_version }}
-          SHA: ${{ github.sha }}
+          SHA: ${{ inputs.sha || github.sha }}
           TIMEOUT_S: '1800'
           EVENT: ${{ github.event_name }}
           INPUT_ENV: ${{ github.event.inputs.environment }}
@@ -548,7 +572,7 @@ jobs:
             served="$(curl -fsS --max-time 15 "https://${SITE}.web.app/build.json?run=${GITHUB_RUN_ID}" 2>/dev/null |
               jq -r 'if type == "object" and (.commit | type) == "string" then .commit else "" end' 2>/dev/null)" || served=""
             rc=0
-            verdict="$(SHA="$GITHUB_SHA" SERVED="$served" bash csi-spl-orc/src/bash/scripts/wui-deploy-guard.sh decide)" || rc=$?
+            verdict="$(SHA="$DEPLOY_SHA" SERVED="$served" bash csi-spl-orc/src/bash/scripts/wui-deploy-guard.sh decide)" || rc=$?
             echo "$verdict"
             case "$rc" in
               0) ;;
@@ -594,14 +618,14 @@ jobs:
             ok=0
             for i in 1 2 3 4 5 6; do
               got=$(curl -fsS "${u}/build.json?run=${GITHUB_RUN_ID}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["commit"])' 2>/dev/null || true)
-              if [[ "$got" == "$GITHUB_SHA" ]]; then ok=1; break; fi
+              if [[ "$got" == "$DEPLOY_SHA" ]]; then ok=1; break; fi
               sleep 10
             done
             code=$(curl -sS -o /dev/null -w '%{http_code}' "${u}/")
             if (( ok )) && [[ "$code" == 200 ]]; then
-              echo "ok - ${u} serves ${GITHUB_SHA:0:8}, / -> 200"
+              echo "ok - ${u} serves ${DEPLOY_SHA:0:8}, / -> 200"
             else
-              echo "::error::${u} does not serve ${GITHUB_SHA:0:8} (build.json commit '${got}', / -> ${code})"; rc=1
+              echo "::error::${u} does not serve ${DEPLOY_SHA:0:8} (build.json commit '${got}', / -> ${code})"; rc=1
             fi
           done
           # the hub still answers behind the same host
@@ -697,7 +721,7 @@ jobs:
         continue-on-error: true
         env:
           ENV: ${{ matrix.environment }}
-        run: DRY_RUN=0 GCP_SA_KEY_FILE="$GOOGLE_APPLICATION_CREDENTIALS" RELEASE_SHA="$GITHUB_SHA" ./csi-spl-orc/run -a do_release_note_ingest
+        run: DRY_RUN=0 GCP_SA_KEY_FILE="$GOOGLE_APPLICATION_CREDENTIALS" RELEASE_SHA="$DEPLOY_SHA" ./csi-spl-orc/run -a do_release_note_ingest
 
   # -------------------------------------------------------------------------
   # docs: the Docs section (owner, prd t1 9f0d751c): "part of the deployment

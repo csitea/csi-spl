@@ -28,6 +28,17 @@
 #                                               from..to, 1 none, 2 bad input
 #   hub-deploy-guard.sh decide               -> "deploy|stand-down <why>";
 #                                               exit 0 deploy, 10 stand down, 2 bad input
+#   hub-deploy-guard.sh carried <served> <tip>
+#                                            -> the newest commit on <tip>'s line
+#                                               whose hub inputs a hub serving
+#                                               <served> carries: <tip> itself,
+#                                               or the parent of the first
+#                                               hub-input commit after <served>
+#                                               (SPL-8114: workflow 21 deploys
+#                                               the WUI there while the hub is
+#                                               held); exit 0 printed, 1
+#                                               <served> is off <tip>'s line,
+#                                               2 bad input
 # Env:
 #   APP_PATH    - optional: the repo root (default: the git top level of $PWD)
 #   HUB_SQL_SRC - optional: the DDL dir the image bundles (default: cnf
@@ -99,6 +110,33 @@ changed() {  # <from> <to>
   return 1
 }
 
+# carried <served> <tip>: walk the commits after <served> that touch a hub
+# path or a cnf file, oldest first; the first one that changes a hub input
+# (changed(), so the cnf keys count too) is what the hub lacks, and its parent
+# is the newest commit the hub carries. None -> <tip>.
+carried() {
+  local served="$1" tip="$2" c rc f
+  { is_commit "$served" && is_commit "$tip"; } || { echo "::error::not a commit: $served or $tip"; return 2; }
+  served="$(git -C "$app" rev-parse "$served^{commit}")"; tip="$(git -C "$app" rev-parse "$tip^{commit}")"
+  if [[ "$served" == "$tip" ]] || git -C "$app" merge-base --is-ancestor "$tip" "$served"; then
+    echo "$tip"; return 0
+  fi
+  git -C "$app" merge-base --is-ancestor "$served" "$tip" || { echo "::error::${served:0:8} is not on the line of ${tip:0:8}"; return 1; }
+  local -a p=()
+  mapfile -t p < <(hub_paths)
+  for f in "${cnf_files[@]}"; do p+=("$cnf_dir/$f"); done
+  while read -r c; do
+    [[ -n "$c" ]] || continue
+    changed "$served" "$c"; rc=$?
+    ((rc == 2)) && return 2
+    ((rc == 0)) || continue
+    c="$(git -C "$app" rev-parse "$c^1")"
+    git -C "$app" merge-base --is-ancestor "$served" "$c" || { echo "::error::${c:0:8} is not on the line of ${served:0:8}"; return 1; }
+    echo "$c"; return 0
+  done < <(git -C "$app" rev-list --reverse --first-parent "$served..$tip" -- "${p[@]}")
+  echo "$tip"
+}
+
 decide() {
   local sha="${SHA:-}" tip="${TIP:-${SHA:-}}" served="${SERVED:-}" rc
   is_commit "$sha" || { echo "::error::SHA '$sha' is not a commit"; return 2; }
@@ -136,6 +174,7 @@ decide() {
 case "${1:-}" in
   paths) hub_paths ;;
   changed) [[ $# -eq 3 ]] || { echo "usage: $0 changed <from> <to>"; exit 2; }; changed "$2" "$3" ;;
+  carried) [[ $# -eq 3 ]] || { echo "usage: $0 carried <served> <tip>"; exit 2; }; carried "$2" "$3" ;;
   decide) decide ;;
-  *) echo "usage: $0 paths | changed <from> <to> | decide"; exit 2 ;;
+  *) echo "usage: $0 paths | changed <from> <to> | carried <served> <tip> | decide"; exit 2 ;;
 esac

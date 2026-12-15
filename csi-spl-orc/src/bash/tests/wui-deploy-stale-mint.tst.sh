@@ -56,7 +56,7 @@ chmod +x "$T/ws/csi-spl-orc/run" "$T/bin/gh"
 run() {
   : >"$T/out"; : >"$T/gh.log"
   (cd "$T/ws" && PATH="$T/bin:$PATH" GH_LOG="$T/gh.log" GITHUB_OUTPUT="$T/out" \
-    GITHUB_SHA=0123456789abcdef GITHUB_REPOSITORY=org/repo \
+    GITHUB_SHA=0123456789abcdef DEPLOY_SHA=0123456789abcdef GITHUB_REPOSITORY=org/repo \
     MINT="$2" EVENT="$3" ENV="$4" FIRST_ENV="$5" \
     bash --noprofile --norc -eo pipefail "$1" >"$T/log" 2>&1)
 }

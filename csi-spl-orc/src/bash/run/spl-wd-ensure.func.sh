@@ -20,7 +20,7 @@
 # @param WD_ENSURE_WATCH_DRY (optional) - DRY_RUN handed to the loop, default 0
 # @param WD_ENSURE_SEND (optional) - spool-send.sh (tests: a stub)
 # @param WD_ENSURE_OWNER_CMD (optional) - replaces the owner DM, gets the text on stdin (tests)
-# @param WD_ENSURE_OUT (optional) - this keeper's own log, default <WD_CRON_LOG_DIR>/ensure.out (/var/<org>/<org>-<app>/wd)
+# @param WD_ENSURE_OUT (optional) - this keeper's own log, default <WD_CRON_LOG_DIR>/ensure.out (<var app dir>/wd, spl_run_paths)
 # @param WD_ENSURE_HUNG / WD_ENSURE_LOOP_MAX / WD_ENSURE_DEBOUNCE (optional) - 180 s, 3, 1800 s
 # @param WD_LOG_KEEP / WD_LOG_MAX_BYTES (optional) - rotate a log after 86400 s or 64 MiB
 # @example ./run -a do_spl_wd_ensure
@@ -187,11 +187,14 @@ spl_wd_ensure_owner() {
 
 # Rotate run.out and this keeper's own ensure.out (wd.log is the loop's own).
 spl_wd_ensure_logs() {
-  local now="$1" out="${WD_ENSURE_OUT:-}" app
+  local now="$1" out="${WD_ENSURE_OUT:-}" dir="${WD_CRON_LOG_DIR:-}"
   spl_wd_log_rotate "$WD_DIR/run.out" "$now"
   if [[ -z "$out" ]]; then
-    app="$(basename "${PROJ_PATH:-csi-spl-orc}")"; app="${app%-orc}"
-    out="${WD_CRON_LOG_DIR:-/var/${app%%-*}/$app/wd}/ensure.out"
+    if [[ -z "$dir" ]]; then
+      declare -F spl_var_app_subdir >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/bash/funcs/spl-run-paths.func.sh"
+      spl_var_app_subdir dir wd || { do_log "WARN no wd log dir (no tree for spl_run_paths): set WD_CRON_LOG_DIR or WD_ENSURE_OUT; ensure.out not rotated"; return 0; }
+    fi
+    out="$dir/ensure.out"
   fi
   spl_wd_log_rotate "$out" "$now"
   return 0

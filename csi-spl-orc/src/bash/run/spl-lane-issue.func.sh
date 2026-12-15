@@ -52,6 +52,11 @@
 # @description     review heading with an Author: line naming another lane or
 # @description     a placement) is refused in one line naming the owner, any
 # @description     status, nothing changed (SPL-6099): its exit needs no end.
+# @description     The key is the one this box recorded for the lane. A given
+# @description     LANE_ISSUE_KEY must equal it, and a retired lane's key is
+# @description     ended only when LANE_ISSUE_KEY names it; else refused in
+# @description     one line (SPL-8047: ids are reused, a lane of another box
+# @description     is ended on that box).
 # @description   LANE_ISSUE_OP=end LANE_ISSUE_STATUS=done (SPL-2229: the lane's
 # @description     work landed in ANOTHER repo, so no csi-spl commit can close
 # @description     its key): LANE_LANDED_REPO=<name> LANE_LANDED_SHA=<sha>. The
@@ -111,7 +116,7 @@
 # @param AGENT_ID (required) - the lane's spool id, e.g. c-123
 # @param LANE_ISSUE_OP (optional) - place (default) | discussion | end | assign
 # @param BRIEF (optional, place) - the brief file; default <spool root>/<id>/lifetime/brief.md
-# @param LANE_ISSUE_KEY (optional, place) - an existing key to link, e.g. SPL-123; default the brief's Issue: line
+# @param LANE_ISSUE_KEY (optional, place/end) - place: an existing key to link, e.g. SPL-123; default the brief's Issue: line. end: must equal the key this box recorded for the lane; needed when the lane's spool dir is retired
 # @param LANE_ISSUE_SPEC (place: default the brief's; needed, discussion) - the spec folder, csi-spl-doc/specs/NNN-<slug>, on origin/master
 # @param LANE_ISSUE_EPIC (optional, place/discussion) - the level-1 epic key; default the brief's Epic: line, the spec's pin, the hub's "Spec NNN - ..." epic
 # @param LANE_ISSUE_TOPIC (optional, place) - the discussion's topic id or its 8-hex short id; default the first one after "topic" (or "dispatch-") in the brief. The issue links it (SPL-1593, rdb 0194); none, or one the hub cannot resolve to exactly one topic of the tenant, links the tenant's default discussion and logs one WARN line naming the brief - a placement never fails on the link
@@ -145,7 +150,7 @@ do_spl_lane_issue() {
   [[ "${LANE_ISSUE_STATUS:-}" == paused ]] && LANE_ISSUE_STATUS=onhold # SPL-6895: paused is onhold's alias, local and remote ends alike
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   SLI_LIFE="$(spl_lane_issue_life "$root" "$id")"
-  [[ "$op" != end ]] || spl_lane_issue_shared "$id" || return 1
+  [[ "$op" != end ]] || { spl_lane_issue_end_key "$id" && spl_lane_issue_shared "$id"; } || return 1
   spl_lane_issue_ws "$root" "$id" "$op" || return 1
   spl_lane_issue_where "$root" || return 1
   # A desk that moved is 0700 under its owner: the seat scan below sees nothing
@@ -173,7 +178,8 @@ do_spl_lane_issue() {
 # an end after it found no key (c-168 closed before its exit-clean,
 # 2026-10-29: SPL-4274 was ended through a hand-made spool root; SPL-4320). A
 # live dir always wins, so a reused id never ends an older generation's issue,
-# and <root>/<id> is never recreated.
+# and <root>/<id> is never recreated. A live lane of another box has no dir
+# here: spl_lane_issue_end_key refuses the retired key unless it is named.
 spl_lane_issue_life() {
   local g
   if [[ ! -d "$1/$2" ]]; then
@@ -202,6 +208,31 @@ spl_lane_issue_shared() {
 spl_lane_issue_key() {
   local d="${1%/lifetime}"
   li_key_of_agent "${d%/*}" "${d##*/}"
+}
+
+# spl_lane_issue_end_key ID: which issue an end may act on (SPL-8047: an end
+# on one box for c-086, a live lane of another box on SPL-7999, planned a close of
+# SPL-4778, an older c-086's, read from its own .retired; LANE_ISSUE_KEY was
+# ignored). Agent ids are reused and this box knows only its own lanes, so:
+# LANE_ISSUE_KEY, when given, must be the key recorded here, and a retired
+# generation's key is ended only when LANE_ISSUE_KEY names it. Anything else
+# is refused in one line, nothing changed: a wrong close is worse.
+spl_lane_issue_end_key() {
+  local want="${LANE_ISSUE_KEY:-}" d="${SLI_LIFE%/lifetime}" key
+  [[ -z "$want" || "$want" =~ ^${LI_KEY_RE}$ ]] || { do_log "FATAL LANE_ISSUE_KEY must be an issue key like SPL-12, got: '$want': refused, nothing changed"; return 1; }
+  key="$(spl_lane_issue_key "$SLI_LIFE")" || key=""
+  if [[ -z "$key" ]]; then
+    [[ -n "$want" ]] || return 0 # the end itself says the lane carries no key
+    do_log "FATAL refused, nothing changed: this box has no issue recorded for lane $1 ($SLI_LIFE/issue), so $want cannot be checked as its own: end it on the lane's box"
+    return 1
+  fi
+  if [[ -n "$want" && "$want" != "$key" ]]; then
+    do_log "FATAL refused, nothing changed: LANE_ISSUE_KEY=$want is not the issue this box recorded for lane $1: $key ($SLI_LIFE). A lane of another box is ended on that box"
+    return 1
+  fi
+  [[ -n "$want" || "${d%/*}" != */.retired ]] && return 0
+  do_log "FATAL refused, nothing changed: lane $1 has no live spool dir on this box, and its newest retired generation here (${d##*/}) carries $key, maybe an older lane's with the same id. A lane of another box is ended on that box; to end $key itself, add LANE_ISSUE_KEY=$key"
+  return 1
 }
 
 # spl_lane_issue_ws ROOT ID OP: a workspace lane (workspace-repo.inc.sh) acts

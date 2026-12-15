@@ -58,7 +58,11 @@ AGENT_USER="${1:-$(id -un)}"
 AGENTS=("$@")
 [ ${#AGENTS[@]} -eq 0 ] && AGENTS=(claude grok agy qwen mistral codex)
 
-if [ -d "$DIR" ]; then DIR_ABS="$(cd "$DIR" && pwd -P)"; else DIR_ABS="$(readlink -m -- "$DIR")"; fi
+# A dir this user may not enter is resolved as the agent user (SPL-7926): the
+# failed cd left an empty path, and the trust entry named no dir.
+# shellcheck source=../lib/agent-dir.inc.sh
+. "$_here/../lib/agent-dir.inc.sh"
+DIR_ABS="$(SPOOL_AGENT_USER="$AGENT_USER"; spool_agent_dir "$DIR")" || DIR_ABS="$(readlink -m -- "$DIR")"
 
 # The main checkout of DIR when DIR is the top of a LINKED worktree (its
 # common dir is <main>/.git and not its own git dir); nothing otherwise:
@@ -74,7 +78,12 @@ grok_main_checkout() {
   case "$common" in */.git) [ -d "${common%/.git}" ] && (cd "${common%/.git}" && pwd -P) ;; esac
   return 0
 }
-GROK_MAIN="$(grok_main_checkout "$DIR_ABS")"
+GROK_MAIN=""
+if spool_dir_open "$DIR_ABS"; then GROK_MAIN="$(grok_main_checkout "$DIR_ABS")"
+elif (SPOOL_AGENT_USER="$AGENT_USER"; spool_agent_dir "$DIR_ABS" >/dev/null); then
+  # shellcheck disable=SC2016 # $1 expands in the inner shell
+  GROK_MAIN="$(SPOOL_AGENT_USER="$AGENT_USER"; spool_as_agent bash -c "$(declare -f grok_main_checkout)"'; grok_main_checkout "$1"' _ "$DIR_ABS" 2>/dev/null)"
+fi
 
 read -r -d '' TRUST_PY <<'PY'
 import fcntl, json, os, re, sys, time

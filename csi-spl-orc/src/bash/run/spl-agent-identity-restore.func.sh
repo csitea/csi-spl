@@ -99,6 +99,8 @@ do_spl_agent_identity_restore() {
   source "$feat/lib/agent-identity.inc.sh" || return 1
   # shellcheck source=../features/spawn-agents/lib/spool-env.inc.sh
   source "$feat/lib/spool-env.inc.sh" || return 1
+  # shellcheck source=../features/spawn-agents/lib/agent-dir.inc.sh
+  source "$feat/lib/agent-dir.inc.sh" || return 1
   local agent_user box_user box_sock
   read -r box_user agent_user box_sock < <(SPOOL_ENV_NO_BINS=1 spool_env_resolve >/dev/null 2>&1; printf '%s %s %s\n' "$SPOOL_BOX_USER" "$SPOOL_AGENT_USER" "$SPOOL_TMUX_SOCKET")
   agent_user="${IDENTITY_RESTORE_USER:-$agent_user}"
@@ -244,7 +246,8 @@ _ai_restore_head() {  # SINCE UNTIL AGENT-USER TAG
 # start reuses it (_ai_dead_pane).
 _ai_restore_recheck() {  # ID WORKTREE STARTED-IDS
   local id="$1" wid name pane ppid hp
-  [[ -d "$2" ]] || { echo gone; return 0; }
+  # a dir closed to the box user is asked as the agent user (SPL-7926)
+  [[ -d "$2" ]] || SPOOL_AGENT_USER="${agent_user:-${SPOOL_AGENT_USER:-}}" spool_agent_dir "$2" >/dev/null || { echo gone; return 0; }
   [[ " $3 " == *" $id "* ]] && { echo "already started by this run"; return 0; }
   hp="$(_ai_harness_pid "$id")"
   while IFS=$'\t' read -r _ _ pane ppid name; do

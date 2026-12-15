@@ -55,6 +55,8 @@ set -uo pipefail
 _RS_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 # shellcheck source=../lib/spool-env.inc.sh
 . "$_RS_DIR/../lib/spool-env.inc.sh"
+# shellcheck source=../lib/agent-dir.inc.sh
+. "$_RS_DIR/../lib/agent-dir.inc.sh"
 # shellcheck source=../lib/agent-state.inc.sh
 . "$_RS_DIR/../lib/agent-state.inc.sh"
 # shellcheck source=../lib/agent-models.inc.sh
@@ -79,8 +81,8 @@ _rs_kick() {  # TITLE RUNDIR BRANCH BRIEF
   else clause="${RESTORE_NOBRIEF_CLAUSE:-}"; fi
   if agent_is_orc "$title" || [ "${title#ORC}" != "$title" ]; then kind=neutral
   else
-    gd="$(git -C "$rundir" rev-parse --path-format=absolute --git-dir 2>/dev/null || true)"
-    cd="$(git -C "$rundir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+    gd="$(spool_dir_git "$rundir" rev-parse --path-format=absolute --git-dir 2>/dev/null || true)"
+    cd="$(spool_dir_git "$rundir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
     if [ -z "$gd" ]; then kind=neutral
     elif [ "$gd" = "$cd" ]; then case "$branch" in ""|HEAD|master|main) kind=neutral ;; esac
     fi
@@ -228,18 +230,19 @@ _rs_need_window() {
   [ "${RESTORE_PRINT:-0}" = 1 ] || why="$(seat_need_window)" || _rs_fail "$why"
 }
 
+# A RUNDIR closed to the box user counts when the agent user can enter it (SPL-7926).
 restore_main() {
   local title="${1:-}" rundir="${2:-}" sid="${3:-}" arg4="${4:-}" bin_var bin branch kick="" kick_esc kick_file display cur args cmd stub pane sock pane_env fresh=""
   SPOOL_ENV_NO_BINS=0 spool_env_resolve; _rs_need_window
   spool_valid_id "$title" 2>/dev/null || _rs_fail "TITLE '${title}' is not an agent id (e.g. ${RESTORE_ID_PREFIX:-${RESTORE_KIND:0:1}}-07)"
-  [ -n "$rundir" ] && [ -d "$rundir" ] || _rs_fail "RUNDIR '${rundir}' does not exist - the session cannot be restored in place; spawn it again"
+  { [ -n "$rundir" ] && [ -d "$rundir" ]; } || spool_agent_dir "$rundir" >/dev/null || _rs_fail "RUNDIR '${rundir}' does not exist - the session cannot be restored in place; spawn it again"
   [ "$sid" = - ] && [ "${RESTORE_SID_FRESH:-0}" = 1 ] && { sid=""; fresh=1; }
   [ "$sid" = - ] && [ "${RESTORE_SID_OPTIONAL:-0}" = 1 ] && sid=""
   [ -n "$sid" ] || [ "${RESTORE_SID_OPTIONAL:-0}" = 1 ] || [ -n "$fresh" ] || _rs_fail "a session id is required"
   _rs_extra_flags "$title"
   pane_env="${RESTORE_ID_PREFIX:-${RESTORE_KIND^^}}"
   bin_var="$RESTORE_BIN_VAR"; bin="${!bin_var:-$RESTORE_KIND}"
-  branch="$(git -C "$rundir" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+  branch="$(spool_dir_git "$rundir" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
   case "$RESTORE_KICK_MODE" in
     brief)  kick="$(_rs_kick "$title" "$rundir" "$branch" "$arg4")" ;;
     prompt) kick="$arg4" ;;

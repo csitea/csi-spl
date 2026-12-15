@@ -294,6 +294,10 @@ _spawn_worktree() {
   # shellcheck source=../lib/git-refused.inc.sh
   . "${_SP_DIR}/../lib/git-refused.inc.sh" || _sp_fail "cannot load ${_SP_DIR}/../lib/git-refused.inc.sh"
   why="$(spool_git_refused "$WORKDIR")" || _sp_fail "$why"
+  if ! spool_dir_open "$WORKDIR" && spool_agent_dir "$WORKDIR" >/dev/null; then
+    _sp_plan worktree "none: ${WORKDIR} is closed to the box user; the session runs in it as ${SPOOL_AGENT_USER}"
+    return 0
+  fi
   REPO="$(_spawn_main_checkout "$WORKDIR")"
   if [ -z "$REPO" ] || ! git -C "$REPO" remote get-url origin >/dev/null 2>&1; then
     REPO=""
@@ -870,6 +874,8 @@ spawn_guards_env() {
 
   # shellcheck source=../lib/spool-env.inc.sh
   . "${_SP_DIR}/../lib/spool-env.inc.sh" || _sp_fail "cannot load ${_SP_DIR}/../lib/spool-env.inc.sh"
+  # shellcheck source=../lib/agent-dir.inc.sh
+  . "${_SP_DIR}/../lib/agent-dir.inc.sh" || _sp_fail "cannot load ${_SP_DIR}/../lib/agent-dir.inc.sh"
   spool_env_resolve
   # An agent runs only in a tmux window (SPL-8341): no pane, no launch.
   if _sp_live; then
@@ -910,8 +916,8 @@ spawn_guards_env() {
   # The identity the target repo already has, never a placeholder: a
   # placeholder author breaks blame and attribution for good.
   if [ -z "${SPAWN_GIT_IDENTITY:-}" ]; then
-    _bgi_n="$(git -C "$WORKDIR" config user.name  2>/dev/null || true)"
-    _bgi_e="$(git -C "$WORKDIR" config user.email 2>/dev/null || true)"
+    _bgi_n="$(spool_dir_git "$WORKDIR" config user.name  2>/dev/null || true)"
+    _bgi_e="$(spool_dir_git "$WORKDIR" config user.email 2>/dev/null || true)"
     if [ -n "$_bgi_n" ] && [ -n "$_bgi_e" ]; then
       SPAWN_GIT_IDENTITY="$_bgi_n <$_bgi_e>"
     else
@@ -1021,6 +1027,16 @@ _spawn_mem_prefix() {
   _sp_plan memory "${_sp_mem:-<no limit>}"
 }
 
+# The session enters RUNDIR itself, as the agent user (LAUNCH). The launcher's
+# shell goes there too when it may; a dir closed to the box user is no failure
+# (SPL-7926: a takeover stopped here), one that neither user can enter is.
+_spawn_enter_rundir() {
+  cd "$RUNDIR" 2>/dev/null && return 0
+  declare -F spool_agent_dir >/dev/null || . "${_SP_DIR}/../lib/agent-dir.inc.sh"
+  spool_agent_dir "$RUNDIR" >/dev/null || _sp_fail "cd '$RUNDIR' FAILED"
+  cd / || true
+}
+
 # Step 4: build the launch line; a dry run prints the plan, a live run
 # execs the agent.
 # The pane ends in `exec bash --norc`: the box user's ~/.bashrc may run
@@ -1074,7 +1090,7 @@ spawn_launch_session() {
   fi
 
   history -s "${RESTORE}" 2>/dev/null || true
-  cd "$RUNDIR" || _sp_fail "cd '$RUNDIR' FAILED"
+  _spawn_enter_rundir
   echo
   echo "════════════════════════════════════════════════════════════════════"
   echo " ${TITLE} — launching ${SPAWN_KIND} as ${SPOOL_AGENT_USER} in ${RUNDIR}"

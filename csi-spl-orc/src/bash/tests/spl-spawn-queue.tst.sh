@@ -190,7 +190,7 @@
 #  46. SPL-8031: a row pinned to a CORDONED, DEGRADED or RECOVERING box with
 #      a dashed id holds for every vendor, agy included; once the cordon is
 #      gone it launches, and a failed launch (exit 8, back in line) leaves no
-#      stale CORDONED hold line in .place.wait (RED CONTROL: 46b on 70e242140)
+#      stale CORDONED hold line in .place.wait (RED CONTROL: 46b on 6f3492568)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -3215,7 +3215,7 @@ seat_clear
 # as "launched while cordoned". The launch failed (exit 8, the remote box's
 # own lease refusal), so the row went back in line, still queued, and the
 # queued-row prune kept its line too. Now a dashed box's line is pruned.
-# RED CONTROL: on origin/master 70e242140 46b fails (the CORDONED line stays).
+# RED CONTROL: on 6f3492568, the base of the fix, 46b fails (the CORDONED line stays).
 cat >"$T/bin/pick-pin46" <<'STUB'
 #!/usr/bin/env bash
 echo "BOX lab-deb-box  load5 1.0  cpus 25  4%  under  band 30..80 (box)${DEB46:-}"

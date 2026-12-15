@@ -3,6 +3,7 @@ package hub_test
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"io"
@@ -331,5 +332,79 @@ func arRouteNeverLeaks(t *testing.T, e *env, tid, biz string) {
 				t.Errorf("%s %s answers %q in its body or headers", c.method, c.path, needle)
 			}
 		}
+	}
+}
+
+// arEnroll registers b's desk key; the state or the refusal token.
+func arEnroll(b *box) string {
+	res, err := action.AuthReplicaEnroll(context.Background(), b.cfg, action.AuthReplicaArgs{Kind: "claude", Hub: b.c})
+	if err != nil {
+		return arToken(err)
+	}
+	return res.State
+}
+
+// TestAuthReplicaEnroll (SPL-8077): a shared box, whose join sent no desk
+// key, enrolls its own and then fetches. CONTROL: before that the publisher
+// has nobody to seal to. A box nobody trusts, a revoked one and one re-pinned
+// since are refused or no longer sealed to; the pin's own column, which the
+// sign-in relay picks its box by, stays empty.
+func TestAuthReplicaEnroll(t *testing.T) {
+	e := arEnv(t, nil)
+	tid, _ := e.tenant()
+	biz := seat(t, e, tid, rbac.BizOwner)
+	src, _ := arBox(t, e, tid, "home-box")
+	rep := e.box(tid, "far-box") // shared: pinned, no desk key on the pin
+	e.pin(tid, rep)
+	if got := arEnroll(rep); got != "untrusted" {
+		t.Errorf("enroll of an untrusted box = %q, want untrusted", got)
+	}
+	arTrust(t, e, tid, biz, "home-box", "source")
+	arTrust(t, e, tid, biz, "far-box", "replica")
+	if res := arPublish(t, src); res.State != "no_replicas" || len(res.Unenrolled) != 1 {
+		t.Fatalf("CONTROL: publish before the enroll = %+v, want no_replicas, far-box unenrolled", res)
+	}
+	if got := arEnroll(rep); got != "enrolled" {
+		t.Fatalf("enroll = %q, want enrolled", got)
+	}
+	if got := arEnroll(rep); got != "unchanged" {
+		t.Errorf("a second enroll = %q, want unchanged", got)
+	}
+	if x, err := e.st.(store.PinX25519).PinBoxX25519(context.Background(), tid, "far-box"); err != nil || x != "" {
+		t.Errorf("the pin's desk key = %q %v, want none", x, err)
+	}
+	if res := arPublish(t, src); res.State != "published" || len(res.SealedTo) != 1 {
+		t.Fatalf("publish after the enroll = %+v", res)
+	}
+	d, tok := arFetch(t, rep)
+	if tok != "" {
+		t.Fatalf("fetch after the enroll refused: %s", tok)
+	}
+	if got, err := os.ReadFile(filepath.Join(d, ".claude", ".credentials.json")); err != nil || !strings.Contains(string(got), arSecret) {
+		t.Fatalf("the fetched credential is not the published one: %v", err)
+	}
+	// re-pinned to another key: the old enrollment no longer counts
+	pub, _, _ := ed25519.GenerateKey(nil)
+	if err := e.st.PutPin(context.Background(), tid, "far-box", pub, true, time.Now().Add(time.Minute), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if res := arPublish(t, src); res.State != "no_replicas" {
+		t.Errorf("publish after far-box was re-pinned = %+v, want no_replicas", res)
+	}
+}
+
+// TestAuthReplicaEnrollRevoked: a revoked box registers nothing.
+func TestAuthReplicaEnrollRevoked(t *testing.T) {
+	e := arEnv(t, nil)
+	tid, _ := e.tenant()
+	biz := seat(t, e, tid, rbac.BizOwner)
+	rep := e.box(tid, "far-box")
+	e.pin(tid, rep)
+	arTrust(t, e, tid, biz, "far-box", "replica")
+	if code, _ := call(t, e, tid, http.MethodDelete, "/v1/auth-replica/boxes/far-box", biz, nil); code != http.StatusNoContent {
+		t.Fatalf("revoke = %d", code)
+	}
+	if got := arEnroll(rep); got != "revoked" {
+		t.Errorf("enroll of a revoked box = %q, want revoked", got)
 	}
 }

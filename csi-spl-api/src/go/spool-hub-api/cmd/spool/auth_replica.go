@@ -16,6 +16,7 @@ import (
 // "Auth Replicator"), signed by the box's key and scoped to its own
 // workspace:
 //
+//	auth-replica enroll --kind claude
 //	auth-replica recipients --kind claude
 //	auth-replica publish --kind claude --dir <d> --account acct-<8 hex> --expires-at <RFC 3339 | epoch ms>
 //	auth-replica fetch --kind claude --dir <d 0700>
@@ -23,7 +24,7 @@ import (
 // Each prints one JSON object (names, counts, the account label and times;
 // never a byte of the sign-in) and exits non-zero on any refusal.
 func cmdAuthReplica(cfg *config.Config, args []string) int {
-	usage := errors.New("usage: spool auth-replica recipients|publish|fetch --kind claude [--dir <d>] [--account <label> --expires-at <t>]")
+	usage := errors.New("usage: spool auth-replica enroll|recipients|publish|fetch --kind claude [--dir <d>] [--account <label> --expires-at <t>]")
 	if len(args) == 0 {
 		return fail(usage)
 	}
@@ -41,6 +42,8 @@ func cmdAuthReplica(cfg *config.Config, args []string) int {
 	var out any
 	var err error
 	switch args[0] {
+	case "enroll":
+		out, err = action.AuthReplicaEnroll(ctx, cfg, in)
 	case "recipients":
 		out, err = action.AuthReplicaRecipients(ctx, cfg, in)
 	case "publish":

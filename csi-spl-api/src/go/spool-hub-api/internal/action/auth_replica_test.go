@@ -30,13 +30,14 @@ import (
 
 // arHub answers the three auth replica lane ops; it keeps the last put.
 type arHub struct {
-	url  string
-	mu   sync.Mutex
-	rc   wire.AuthReplicaRecipients
-	put  wire.AuthReplicaPut
-	copy wire.AuthReplicaSealedCopy
-	fail string // a lane op answered with a refusal
-	bad  string // a lane op answered with junk
+	url      string
+	mu       sync.Mutex
+	rc       wire.AuthReplicaRecipients
+	put      wire.AuthReplicaPut
+	copy     wire.AuthReplicaSealedCopy
+	enrolled string // the recipient of the last enroll
+	fail     string // a lane op answered with a refusal
+	bad      string // a lane op answered with junk
 }
 
 func (h *arHub) answer(f wire.Frame) wire.Frame {
@@ -57,6 +58,11 @@ func (h *arHub) answer(f wire.Frame) wire.Frame {
 		v = map[string]string{"kind": h.put.Kind, "published_at": "2026-12-15T11:00:00Z"}
 	case wire.AuthReplicaOpGet:
 		v = h.copy
+	case wire.AuthReplicaOpEnroll:
+		var in wire.AuthReplicaEnroll
+		_ = json.Unmarshal(f.Lane, &in)
+		h.enrolled = in.Recipient
+		v = map[string]string{"state": "enrolled"}
 	}
 	raw, _ := json.Marshal(v)
 	if f.LaneOp == h.bad {
@@ -333,5 +339,45 @@ func TestWriteAuthReplicaRefusesEscapes(t *testing.T) {
 		if _, err := writeAuthReplica(t.TempDir(), map[string][]byte{n: []byte("x")}); err == nil {
 			t.Errorf("%q was written", n)
 		}
+	}
+}
+
+// TestAuthReplicaEnroll: the first enroll makes the desk key 0600 and sends
+// its public half; the next sends the same one; a key others can read is
+// refused before any call.
+func TestAuthReplicaEnroll(t *testing.T) {
+	h := newARHub(t)
+	cfg := arCfg(t, h)
+	path := keydesk.IdentityPath(cfg.HubDir())
+	os.Remove(path) //nolint:errcheck
+	run := func() (AuthReplicaEnrollResult, error) {
+		return AuthReplicaEnroll(context.Background(), cfg, AuthReplicaArgs{Kind: "claude"})
+	}
+	res, err := run()
+	if err != nil || res.State != "enrolled" {
+		t.Fatalf("enroll = %+v %v", res, err)
+	}
+	id, err := keydesk.LoadOrCreateIdentity(path)
+	if err != nil || h.enrolled != id.Recipient().String() {
+		t.Fatalf("the hub got another recipient than the desk's: %v", err)
+	}
+	h.enrolled = ""
+	if _, err = run(); err != nil || h.enrolled != id.Recipient().String() {
+		t.Errorf("the second enroll sent another key: %v", err)
+	}
+	h.bad = wire.AuthReplicaOpEnroll
+	if _, err = run(); err == nil {
+		t.Error("a junk answer passed")
+	}
+	h.bad, h.fail = "", wire.AuthReplicaOpEnroll
+	if _, err = run(); err == nil {
+		t.Error("a refusal passed")
+	}
+	h.fail, h.enrolled = "", ""
+	if err := os.Chmod(path, 0o660); err != nil { // #nosec G302 -- the case under test
+		t.Fatal(err)
+	}
+	if _, err = run(); err == nil || h.enrolled != "" {
+		t.Errorf("a group readable key was used: %v", err)
 	}
 }

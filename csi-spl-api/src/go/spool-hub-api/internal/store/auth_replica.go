@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"slices"
 	"strings"
@@ -24,7 +25,7 @@ const (
 )
 
 // AuthReplicaAuditOps are the audited ops.
-var AuthReplicaAuditOps = []string{"publish", "fetch", "trust", "revoke"}
+var AuthReplicaAuditOps = []string{"publish", "fetch", "trust", "revoke", "enroll"}
 
 // AuthReplicaAuditMax caps one audit read.
 const AuthReplicaAuditMax = 200
@@ -85,6 +86,11 @@ type AuthReplicaBox struct {
 	TrustedAt            time.Time
 	RevokedBy            string    // "" = live
 	RevokedAt            time.Time // zero = live
+	// DeskRecipient is the desk recipient the box registered itself (rdb
+	// 0392; "" = none), DeskPubKey the pinned key that signed the session it
+	// came over: it counts only while that key is the box's live pin.
+	DeskRecipient string
+	DeskPubKey    ed25519.PublicKey
 }
 
 // Live is a trust that is not revoked.
@@ -136,6 +142,9 @@ type AuthReplica interface {
 	TrustAuthReplicaBox(ctx context.Context, tenant, box, role, by string, at time.Time) error
 	// RevokeAuthReplicaBox revokes box's live trust. ErrNotFound: none.
 	RevokeAuthReplicaBox(ctx context.Context, tenant, box, by string, at time.Time) error
+	// EnrollAuthReplicaBox records the desk recipient box registered over a
+	// session signed by pub. ErrNotFound: no live trust.
+	EnrollAuthReplicaBox(ctx context.Context, tenant, box, recipient string, pub ed25519.PublicKey) error
 	// GetAuthReplicaBox is box's trust, live or revoked. ErrNotFound: never trusted.
 	GetAuthReplicaBox(ctx context.Context, tenant, box string) (AuthReplicaBox, error)
 	// ListAuthReplicaBoxes is every trust of tenant, live and revoked, by box.
@@ -160,6 +169,11 @@ var (
 // validAuthReplicaTrust checks a trust's fields.
 func validAuthReplicaTrust(box, role, by string) bool {
 	return loginBoxRe.MatchString(box) && (role == AuthReplicaSource || role == AuthReplicaReplica) && loginActorRe.MatchString(by)
+}
+
+// validAuthReplicaEnroll checks an enrollment's fields (rdb 0392's CHECKs).
+func validAuthReplicaEnroll(box, recipient string, pub ed25519.PublicKey) bool {
+	return loginBoxRe.MatchString(box) && BoxX25519Re.MatchString(recipient) && len(pub) == ed25519.PublicKeySize
 }
 
 // authReplicaLimit clamps an audit read.

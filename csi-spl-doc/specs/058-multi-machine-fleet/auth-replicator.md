@@ -71,8 +71,19 @@ Every op is open to any live trusted box, source or replica.
 | op | answer | refusals |
 |---|---|---|
 | `auth_replica_recipients {kind}` | the desk recipients of every other live trusted box (the source included) by box, the boxes with no desk key (`unenrolled`), and the stored copy's recipients, expiry, account label and publisher | `untrusted`, `revoked` |
+| `auth_replica_enroll {recipient}` | `{state}`: `enrolled`, or `unchanged`. The box registers its own desk key (the public half), kept on its trust row (rdb 0392) | `untrusted`, `revoked`; `repinned` when the session was not signed by the box's current pinned key; `bad_frame` |
 | `auth_replica_put {kind, sealed, recipients, account_label, expires_at}` | `{kind, published_at}` | the above; `recipients_changed` when a recipient is no other live trusted box's current desk key; the rule of 2.2 (`no_blob`, `other_account`, `not_newer`); `bad_frame` (not armored age, over 256 KiB, more than 64 recipients) |
 | `auth_replica_get {kind}` | `{kind, sealed, account_label, expires_at, published_at}` | `untrusted` (never trusted, or another workspace's box), `revoked`, `own_copy` (this box published the stored copy), `stale_key` (the pin has no desk key, or the copy is not sealed to its current one: its publisher re-seals at its next tick), `no_blob` |
+
+**Where a box's desk key comes from (SPL-8077).** A join as a dedicated box
+sends it with the join. A shared box, one that serves several workspaces,
+sends none, so nothing could be sealed to it: every publisher answered "no
+other trusted box holds a desk key yet". The replicator therefore runs
+`spool auth-replica enroll` before each fetch. The enrolled key is not written
+to the pin, because the sign-in relay picks its box by the pin's key, and it
+counts only while the pinned key that signed the enrollment is still the box's
+pin: a re-pinned box enrolls again. A publisher seals to it at its next check
+(`AUTH_REPLICA_RECHECK_S`, 10 min).
 
 ### 2.2 What a box may store (both ways)
 

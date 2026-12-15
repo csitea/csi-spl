@@ -39,6 +39,7 @@
 #                login-replica - the box takes the fleet's Claude login from
 #                          the hub's Auth Replicator (SPL-7854): sat and the
 #                          third box, per the owner (msg 2ab64983)
+#                orch-watch - the box runs the orchestrator watch (SPL-8046)
 #
 # name              | schedule        | script                                                  | log                   | replaces | as | roles
 box-save-sessions   | * * * * *       | src/bash/features/box-sessions/scripts/save-sessions.sh | box-sessions/save.log | ysg-box-orc/src/bash/features/claude-sessions/scripts/claude-save-sessions.sh,src/bash/scripts/agent-save-sessions.sh
@@ -143,3 +144,5 @@ orch-prompt-tick   | 13 */2 * * *       | src/bash/scripts/orch-prompt-tick-cron
 # SPL-7088 step 2 (owner t1 24e0e5f1, poll 8d367ac8 S, poll 095bb496 3=2): hourly tick; the action runs every cnf
 # env.box.prompts_sys_export.interval_hours (default 2) on the dispatch holder's box and pushes a prompts-sys/<stamp> review branch
 prompts-sys-export | 37 * * * *         | src/bash/scripts/prompts-sys-export-cron.sh | prompts-sys-export/cron.log | | desk
+# SPL-8046 (spec 060 orch-watch.md): does an orchestrator run, and which box would take over; logs one JSON line, acts on nothing
+orch-watch         | * * * * *          | src/bash/scripts/orch-watch-cron.sh | orch-watch/cron.log | | desk | orch-watch

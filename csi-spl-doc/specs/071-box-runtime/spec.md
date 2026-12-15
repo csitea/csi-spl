@@ -349,7 +349,7 @@ Approved on the daily box report (owner poll `5a4af031`, msg `1078769b`):
 
   | key | the box is not picked when |
   |---|---|
-  | `max_lanes` | its live task lanes reach it (the tighter of it and the per-core cap; review seats keep their bypass of both) |
+  | `max_lanes` | its RUNNING task lanes reach it, however old they are: the `live=` ids of its BOX-0 row, plus lanes started and minus lanes done since (SPL-8040; a BOX-0 row over 1 h old is not used, then the rows under 2 h count). The per-core cap still counts rows under 2 h only. The cap with the least room left counts; review seats keep their bypass of both |
   | `min_free_gb` | its latest sample's `mem_avail_kb` is under it, or missing; review seats and the every-box-degraded fallback do not pass it |
   | `disk_mounts` | ANY listed mount is at or over the disk headroom mark (85 %), in place of the first of `/mnt/data`, `/` alone; a listed mount the sample lacks is named on the box's line |
   | `review_seat_overflow_pct` | for a review seat only: its load is at or over this % of its high, in place of the fleet's `review_seat_overflow_pct`; 0 = no review seats |

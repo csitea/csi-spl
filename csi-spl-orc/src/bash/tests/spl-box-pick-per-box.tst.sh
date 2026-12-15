@@ -19,6 +19,8 @@
 #          7. spl-spawn-place: a row pinned to a held box waits with the reason,
 #             the seat's own mark is the one judged, the hold class is named.
 #          8. the live cnf files carry env.box.pick.per_box as a map.
+#          9. max_lanes counts the lanes RUNNING (the box's BOX-0 row), however
+#             old their rows are; the per-core cap keeps its own count (SPL-8040).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -190,6 +192,30 @@ for f in all.env.yaml dev.env.json prd.env.json; do
   [[ "$(yq -r '.env.box.pick.per_box | tag' "$REPO_ROOT/csi-spl-cnf/csi-spl/$f" 2>/dev/null)" == '!!map' ]] && n=$((n + 1))
 done
 [[ $n == 3 ]] && pass "8. all / dev / prd cnf carry env.box.pick.per_box (a map)" || fail "8. $n of 3 cnf files carry the map"
+
+# 9. the live count. old N [AGE [LIVE]]: box-a with N lanes whose rows are 11 h
+# old, a role seat, a standing seat, and a BOX-0 row AGE s old naming them live
+old() {
+  jq -nc --argjson n "$1" --argjson age "${2:-60}" --argjson more "${3:-[]}" '
+    def row($i; $a; $st; $sc): {agent_id: $i, agent_box: "box-a", state: $st, age_s: $a, scope: $sc};
+    [range($n) | "c-\(100 + .)"] as $ids
+    | {fleet: "main", lanes: ([$ids[] | row(.; 40000; "live"; "Lane brief: x")]
+        + [row("c-001"; 40000; "live"; "role c-001"), row("a-061"; 40000; "live"; "seat a-061 (restart x)"),
+           row("BOX-0"; $age; "live"; "mem_kb=1 cli=claude live=\(["a-061", "c-001"] + $ids | join(",")) clean=c-999")] + $more)}' >"$T/lanes.json"
+}
+stats 1 60000000 "$ROOT"; cnf '{box-a: {max_lanes: 4}}'
+old 4; out="$(run)"; want "9a. 4 running lanes with rows 11 h old -> 4/4, skipped; the seats are not counted" box-b '^BOX box-a .*lanes 4/4 \(cap 4/box\), AT LANE CAP: not picked'
+old 3; out="$(run)"; want "9b. 3 running -> picked" box-a
+old 4; out="$(run BOX_PICK_REVIEW_SEAT=1)"; want "9c. a review seat keeps its bypass" box-a
+old 3 60 '[{"agent_id":"c-300","agent_box":"box-a","state":"live","age_s":10,"scope":"Lane brief: y"}]'; out="$(run)"
+want "9d. a lane started after the BOX-0 row counts: 3 + 1 -> 4/4" box-b 'lanes 4/4 \(cap 4/box\)'
+old 4 60 '[{"agent_id":"c-103","agent_box":"box-a","state":"done","age_s":10,"scope":"Lane brief: x"}]'; out="$(run)"
+want "9e. a lane done after the BOX-0 row does not count -> picked" box-a
+old 4 60 '[{"agent_id":"c-400","agent_box":"box-a","state":"live","age_s":5000000,"scope":"Lane brief: z"}]'; cnf '{box-a: {max_lanes: 5}}'; out="$(run)"
+want "9f. a stale live row the box no longer runs does not count -> picked" box-a
+cnf '{box-a: {max_lanes: 4}}'; old 4 7200; out="$(run)"
+want "9g. a BOX-0 row over 1 h old is not trusted: the rows under 2 h count, as before" box-a
+cnf; old 40; out="$(run)"; want "9h. CONTROL no own cap: the per-core cap (32) keeps its count of rows under 2 h" box-a
 
 echo "spl-box-pick-per-box: $fails failure(s)"
 [[ "$fails" -eq 0 ]]

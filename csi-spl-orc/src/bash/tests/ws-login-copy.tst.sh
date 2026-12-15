@@ -24,7 +24,10 @@
 #      source_not_ok; nothing copied either way; the relay bound another user
 #      -> wrong_user
 #   7. (n=1) the peer's probe fails -> failed=b, state=failed copy_failed
-#   8. (n=1) agy: its token and its other cnf file reach the peer
+#   8. (n=2) agy: a legacy login (its token and its user scope) reaches the
+#      peer; a unified one (SPL-8035: its token and its EMPTY session marker,
+#      the cnf's files[0] and markers[0]) reaches it under its own names, no
+#      legacy file made there
 #   9. (n=1) through the relay: SIGNIN_RELAY_OP=copy runs it (seam 3)
 #  10. (n=3) the helper alone: an operator box serves the fleet workspace as
 #      its agent user (slot 1) and refuses another workspace; slot 2 with
@@ -209,6 +212,16 @@ ok=1; for f in "${AF[@]}"; do [[ "$(sha "$T/b/ws/w1/$f")" == "$(sha "$T/a/ws/w1/
 if (( rc == 0 && ok && ${#AF[@]} >= 2 )) && [[ "$(report)" == "SIGNIN_RELAY state=copied peers=b account=unknown" ]]; then
   pass "8 agy: its ${#AF[@]} login files reach b"
 else fail "8 agy: rc=$rc ok=$ok n=${#AF[@]} $(report)"; fi
+fresh
+mapfile -t UF < <(yq -r '.env.box.agent_cred_sync.agy.main | [.files[0], .markers[0]] | .[]' "$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml")
+mkdir -p "$T/a/ws/w1/${UF[0]%/*}" "$T/a/ws/w1/${UF[1]%/*}"
+printf '{"token":{"v":"%s"}}\n' "$TOKEN-agyu" >"$T/a/ws/w1/${UF[0]}"; : >"$T/a/ws/w1/${UF[1]}"
+wlc DRY_RUN=0 VENDOR_KIND=agy SIGNIN_RELAY_PEERS=b WS_LOGIN_PEERS="b=b"; rc=$?
+legb="$(for f in "${AF[@]}"; do [[ -e "$T/b/ws/w1/$f" ]] && echo "$f"; done)"
+if (( rc == 0 )) && [[ "$(sha "$T/b/ws/w1/${UF[0]}")" == "$(sha "$T/a/ws/w1/${UF[0]}")" && -f "$T/b/ws/w1/${UF[1]}" && ! -s "$T/b/ws/w1/${UF[1]}" && -z "$legb" ]] &&
+   [[ "$(report)" == "SIGNIN_RELAY state=copied peers=b account=unknown" ]]; then
+  pass "8 agy unified: its token and empty session marker reach b under their own names"
+else fail "8 agy unified: rc=$rc legacy-on-b='$legb' $(report) $(grep -E 'WARN|FATAL' "$T/o" | sed -n 1,3p)"; fi
 
 # ---- 9. through the relay (seam 3) ----------------------------------------------
 fresh; claude_login "$RT/spool-claude" uuid-1

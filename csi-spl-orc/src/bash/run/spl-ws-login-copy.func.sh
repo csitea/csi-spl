@@ -20,7 +20,10 @@
 # @description R10); a peer gets the cnf's workspace bases, not this box's.
 # @description Steps: the login here must probe ok; per peer `get | put`
 # @description (temp + mv, mode 600, the old file kept), for claude also
-# @description `acctget | acctput`, for agy its other files `fget | fput`;
+# @description `acctget | acctput`; for agy the form in use here (`agyform`:
+# @description unified or legacy, SPL-8035) goes under its own names, its
+# @description token by `get TOKEN | put TOKEN`, its companion (the empty
+# @description session marker, or the user scope) by `fget | fput`;
 # @description then the peer probes it. A peer not started before the
 # @description deadline (WS_LOGIN_DEADLINE, under the relay's 90 s) is late.
 # @description The login moves through that pipe only, never through the hub
@@ -46,15 +49,16 @@
 
 do_spl_ws_login_copy() {
   local tenant="${TENANT_ID:-}" kind="${VENDOR_KIND:-claude}" dry=1 sst label p id dest rc start="$SECONDS"
-  local -a ids=() envh=() envp=() ok=() bad=() skip=() unr=() late=() extra=()
+  local -a ids=() envh=() envp=() ok=() bad=() skip=() unr=() late=() extra=() gp=()
   spl_require_tenant_slug "$tenant" || { spl_wsr_report failed bad_tenant; return 1; }
   [[ "$kind" =~ ^(claude|grok|agy)$ ]] || { do_log "FATAL VENDOR_KIND is claude, grok or agy, got: '$kind'"; spl_wsr_report failed bad_kind; return 1; }
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   _wlc_ids ids || { spl_wsr_report failed no_peers; return 1; }
   _wlc_env envh envp "$tenant" "$kind"
-  [[ "$kind" == agy ]] && mapfile -t extra < <(_wlc_agy_files)
   sst="$(_wlc_at here "${envh[@]}" -- stat 2>/dev/null | sed -n 1p)"
-  [[ "$sst" =~ ^[0-9a-f]{12}\  ]] || { do_log "FATAL no $kind login of '$tenant' here to copy (${sst:-refused})"; spl_wsr_report failed not_signed_in; return 1; }
+  if ! [[ "$sst" =~ ^[0-9a-f]{12}\  ]] || { [[ "$kind" == agy ]] && ! _wlc_agy_form gp extra; }; then
+    do_log "FATAL no $kind login of '$tenant' here to copy (${sst:-refused})"; spl_wsr_report failed not_signed_in; return 1
+  fi
   _wlc_user_ok "$tenant" || { spl_wsr_report failed wrong_user; return 1; }
   label=unknown
   [[ "$kind" == claude ]] && label="$(_wlc_at here "${envh[@]}" -- acct 2>/dev/null | sed -n 1p)"
@@ -115,14 +119,16 @@ _wlc_env() {
     LOGIN_PROBE_TIMEOUT="$pt" LOGIN_BOX_ENV="$(_wlc_box_env)")
 }
 
-# _wlc_agy_files: agy's login files after its main one (cnf
-# env.box.agent_cred_sync.agy.main.legacy, else .files: the helper's agy file is
-# the legacy token, SPL-7877), each relative to the user's home.
-_wlc_agy_files() {
-  local cnf
-  [[ "$(basename "${PROJ_PATH:-}")" =~ ^([a-z]+-[a-z]+)-orc$ ]] || return 0
-  cnf="$APP_PATH/${BASH_REMATCH[1]}-cnf/${BASH_REMATCH[1]}/all.env.yaml"
-  yq -r '.env.box.agent_cred_sync.agy.main | (.legacy // .files // []) | .[1:] | .[]' "$cnf" 2>/dev/null | grep -E '^[A-Za-z0-9._/-]+$'
+# _wlc_agy_form TOK COMP: agy's login form in use here (the helper's agyform,
+# its names from cnf env.box.agent_cred_sync.agy via agy-login.inc.sh's pinned
+# copy, SPL-8035): TOK=(token) for get and put, COMP=(companion) for fget and
+# fput. A unified login keeps its own names; 1 = no form in use.
+_wlc_agy_form() {
+  local -n _tk="$1" _cp="$2"
+  local tok comp
+  read -r tok comp < <(_wlc_at here "${envh[@]}" -- agyform 2>/dev/null)
+  [[ "$tok" =~ ^[A-Za-z0-9._/-]+$ && "$comp" =~ ^[A-Za-z0-9._/-]+$ ]] || return 1
+  _tk=("$tok") _cp=("$comp")
 }
 
 # _wlc_user_ok <tenant>: the user this box binds is the one the relay bound.
@@ -176,7 +182,7 @@ _wlc_copy() {
   local dest="$1" sha="$2" got f ts pv rc; shift 2
   _wlc_at "$dest" "${envp[@]}" -- stat >/dev/null 2>&1 </dev/null; rc=$?
   (( rc != 255 )) || { do_log "WARN ssh does not reach $dest: unreached (a per-box sign-in serves it)"; return 2; }
-  got="$(_wlc_at here "${envh[@]}" -- get 2>/dev/null </dev/null | _wlc_at "$dest" "${envp[@]}" -- put 2>/dev/null | tail -n 1)"
+  got="$(_wlc_at here "${envh[@]}" -- get "${gp[@]}" 2>/dev/null </dev/null | _wlc_at "$dest" "${envp[@]}" -- put "${gp[@]}" 2>/dev/null | tail -n 1)"
   [[ "$got" == "$sha" ]] || { do_log "WARN the copy to $dest failed (${got:-no answer})"; return 1; }
   if [[ "$kind" == claude ]]; then
     got="$(_wlc_at here "${envh[@]}" -- acctget 2>/dev/null </dev/null | _wlc_at "$dest" "${envp[@]}" -- acctput 2>/dev/null | tail -n 1)"

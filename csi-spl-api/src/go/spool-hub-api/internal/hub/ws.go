@@ -76,6 +76,9 @@ type session struct {
 	// unlockTicket: the ticket a locked box's unlock proof earned at hello
 	// (box_lock_routes.go), sent on the welcome; "" otherwise.
 	unlockTicket string
+	// signed is the hello this session was opened with, so a later op can
+	// check its signature against the pin of that moment (auth_replica_enroll).
+	signed struct{ nonce, ts, sig string }
 }
 
 // accepts reports whether this box's reader takes inner version v. No
@@ -375,6 +378,7 @@ func (s *Server) seatSession(ctx context.Context, conn *websocket.Conn, tenant s
 	}
 	x := &session{srv: s, conn: conn, tenant: tenant, box: f.BoxID, role: f.Role, follows: map[string]bool{},
 		msgVersions: f.MsgVersions, features: f.Features, since: now, welcomed: make(chan struct{})}
+	x.signed.nonce, x.signed.ts, x.signed.sig = f.Nonce, f.TS, f.Sig
 	if f.Role != wire.RoleBox {
 		return x, true
 	}

@@ -34,7 +34,7 @@ import (
 // an unconfirmed operator-made manager: the sign-in relay's rule.
 //
 // The hub never holds the sign-in in the clear: the source seals it with age
-// to the trusted replicas' desk recipients (pins.box_x25519) before it
+// to the trusted replicas' desk recipients (arDeskRecipient) before it
 // sends it. No log line, error, header or audit row carries the ciphertext,
 // a token or an email: the box, the kind, the result word and the account
 // label (acct-<8 hex>) at most.
@@ -70,6 +70,8 @@ func (s *Server) onAuthReplicaLane(ctx context.Context, x *session, f wire.Frame
 	switch f.LaneOp {
 	case wire.AuthReplicaOpRecipients:
 		out, ae = s.arRecipients(ctx, st, x, f.Lane)
+	case wire.AuthReplicaOpEnroll:
+		out, ae = s.arEnroll(ctx, st, x, f.Lane)
 	case wire.AuthReplicaOpPut:
 		out, ae = s.arPut(ctx, st, x, f.Lane)
 	case wire.AuthReplicaOpGet:
@@ -119,9 +121,57 @@ func (s *Server) arTrusted(ctx context.Context, st store.AuthReplica, tenant, bo
 	return b, nil
 }
 
-// arDeskRecipient is box's desk recipient ("" = none: no live pin, or a pin
-// with no recipient); an error is a store error, never "none".
-func (s *Server) arDeskRecipient(ctx context.Context, tenant, box string) (string, error) {
+// arEnroll records the desk recipient a live trusted box registers for
+// itself (SPL-8077): a shared box's join sends none. The session's hello must
+// verify under the box's pin of this moment, so a socket opened with a key
+// that was replaced since registers nothing (repinned).
+func (s *Server) arEnroll(ctx context.Context, st store.AuthReplica, x *session, lane json.RawMessage) (any, *issueErr) {
+	var in wire.AuthReplicaEnroll
+	if json.Unmarshal(lane, &in) != nil || !store.BoxX25519Re.MatchString(in.Recipient) {
+		return nil, &issueErr{http.StatusBadRequest, "bad_frame", "lane must be {recipient}, an age X25519 recipient"}
+	}
+	b, ae := s.arTrusted(ctx, st, x.tenant, x.box)
+	if ae != nil {
+		return nil, ae
+	}
+	pub, err := s.o.Store.GetPin(ctx, x.tenant, x.box)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.o.Log.Error().Err(err).Str("tenant", x.tenant).Str("box", x.box).Msg("auth_replica.pin_read")
+		return nil, &issueErr{http.StatusInternalServerError, "internal", "pin lookup failed"}
+	}
+	payload, perr := wire.HelloPayload(x.box, x.signed.nonce, x.signed.ts)
+	if err != nil || perr != nil || verify(pub, payload, x.signed.sig) != nil {
+		return nil, &issueErr{http.StatusForbidden, "repinned", "this session was not signed by the box's current pinned key"}
+	}
+	if b.DeskRecipient == in.Recipient && pub.Equal(b.DeskPubKey) {
+		return map[string]string{"state": "unchanged"}, nil
+	}
+	switch err := st.EnrollAuthReplicaBox(ctx, x.tenant, x.box, in.Recipient, pub); {
+	case errors.Is(err, store.ErrNotFound):
+		return nil, &issueErr{http.StatusForbidden, "revoked", "this box's trust was revoked"}
+	case err != nil:
+		s.o.Log.Error().Err(err).Str("tenant", x.tenant).Str("box", x.box).Msg("auth_replica.enroll")
+		return nil, &issueErr{http.StatusInternalServerError, "internal", "the desk key was not recorded"}
+	}
+	s.arAudit(ctx, st, x.tenant, store.AuthReplicaAudit{Kind: authReplicaAuditKind, Box: x.box, Op: "enroll", Actor: x.box, Result: "ok"})
+	s.o.Log.Info().Str("tenant", x.tenant).Str("box", x.box).Msg("auth_replica.enrolled")
+	return map[string]string{"state": "enrolled"}, nil
+}
+
+// arDeskRecipient is trusted box b's desk recipient: the one it enrolled,
+// while the key that signed the enrollment is still its live pin, else its
+// pin's (a dedicated join). "" = none; an error is a store error, never "none".
+func (s *Server) arDeskRecipient(ctx context.Context, tenant string, b store.AuthReplicaBox) (string, error) {
+	box := b.Box
+	if b.DeskRecipient != "" {
+		pub, err := s.o.Store.GetPin(ctx, tenant, box)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return "", err
+		}
+		if err == nil && pub.Equal(b.DeskPubKey) {
+			return b.DeskRecipient, nil
+		}
+	}
 	px, ok := s.o.Store.(store.PinX25519)
 	if !ok {
 		return "", nil
@@ -146,7 +196,7 @@ func (s *Server) arPeers(ctx context.Context, st store.AuthReplica, tenant, self
 		if !b.Live() || b.Box == self {
 			continue
 		}
-		r, err := s.arDeskRecipient(ctx, tenant, b.Box)
+		r, err := s.arDeskRecipient(ctx, tenant, b)
 		switch {
 		case err != nil:
 			return nil, nil, err
@@ -296,16 +346,17 @@ func (s *Server) arGet(ctx context.Context, st store.AuthReplica, x *session, la
 
 // arGetCopy is box's sealed copy of kind, its account label, or the refusal.
 func (s *Server) arGetCopy(ctx context.Context, st store.AuthReplica, tenant, box, kind string) (any, string, *issueErr) {
-	if _, ae := s.arTrusted(ctx, st, tenant, box); ae != nil {
+	tb, ae := s.arTrusted(ctx, st, tenant, box)
+	if ae != nil {
 		return nil, "", ae
 	}
-	rcpt, err := s.arDeskRecipient(ctx, tenant, box)
+	rcpt, err := s.arDeskRecipient(ctx, tenant, tb)
 	switch {
 	case err != nil:
 		s.o.Log.Error().Err(err).Str("tenant", tenant).Str("box", box).Msg("auth_replica.pin_read")
 		return nil, "", &issueErr{http.StatusInternalServerError, "internal", "pin lookup failed"}
 	case rcpt == "":
-		return nil, "", &issueErr{http.StatusConflict, "stale_key", "this box's pin holds no desk recipient: re-join it"}
+		return nil, "", &issueErr{http.StatusConflict, "stale_key", "this box registered no desk key: it enrolls at its next fetch"}
 	}
 	b, err := st.GetAuthReplicaBlob(ctx, tenant, kind)
 	switch {
@@ -399,7 +450,8 @@ func (s *Server) handleAuthReplica(w http.ResponseWriter, r *http.Request) {
 		if !b.Live() {
 			v.RevokedAt = b.RevokedAt.Format(time.RFC3339)
 		}
-		_, v.Enrolled = s.deskRecipient(ctx, tenant, b.Box)
+		rcpt, _ := s.arDeskRecipient(ctx, tenant, b)
+		v.Enrolled = rcpt != ""
 		bv = append(bv, v)
 	}
 	blobs := []authReplicaBlobView{}

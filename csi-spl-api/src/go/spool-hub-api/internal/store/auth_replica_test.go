@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"strings"
 	"testing"
@@ -121,6 +122,50 @@ func TestAuthReplicaStore(t *testing.T) {
 			}
 			if as, _ = ar.ListAuthReplicaAudit(ctx, other, 0); len(as) != 0 {
 				t.Errorf("another tenant's audit: %d rows", len(as))
+			}
+		})
+	}
+}
+
+// TestAuthReplicaEnrollStore (SPL-8077, rdb 0392): the desk key a trusted box
+// registered reads back, survives a trust renewal, and needs a live trust.
+func TestAuthReplicaEnrollStore(t *testing.T) {
+	for name, st := range vlStores(t) {
+		ar := st.(AuthReplica)
+		t.Run(name, func(t *testing.T) {
+			ctx, now := context.Background(), time.Now().UTC().Truncate(time.Second)
+			ten := vlTenant(t, st)
+			pub, _, _ := ed25519.GenerateKey(nil)
+			if err := ar.EnrollAuthReplicaBox(ctx, ten, "box-a", arTestRecipient, pub); !errors.Is(err, ErrNotFound) {
+				t.Errorf("never trusted: %v", err)
+			}
+			if err := seedAuthReplica(ctx, ar, ten, now); err != nil {
+				t.Fatal(err)
+			}
+			if b, err := ar.GetAuthReplicaBox(ctx, ten, "box-a"); err != nil || b.DeskRecipient != "" || len(b.DeskPubKey) != 0 {
+				t.Fatalf("before: %+v %v", b, err)
+			}
+			if err := ar.EnrollAuthReplicaBox(ctx, ten, "box-a", "plain", pub); !errors.Is(err, ErrAuthReplicaRow) {
+				t.Errorf("a bad recipient: %v", err)
+			}
+			if err := ar.EnrollAuthReplicaBox(ctx, ten, "box-a", arTestRecipient, pub); err != nil {
+				t.Fatal(err)
+			}
+			if err := ar.TrustAuthReplicaBox(ctx, ten, "box-a", AuthReplicaSource, "HUM-1", now); err != nil {
+				t.Fatal(err)
+			}
+			bs, err := ar.ListAuthReplicaBoxes(ctx, ten)
+			if err != nil || len(bs) != 1 || bs[0].DeskRecipient != arTestRecipient || !pub.Equal(bs[0].DeskPubKey) {
+				t.Fatalf("after: %+v %v", bs, err)
+			}
+			if err := ar.AddAuthReplicaAudit(ctx, ten, AuthReplicaAudit{Kind: "claude", Box: "box-a", Op: "enroll", Actor: "box-a", Result: "ok", At: now}); err != nil {
+				t.Errorf("the enroll audit row: %v", err)
+			}
+			if err := ar.RevokeAuthReplicaBox(ctx, ten, "box-a", "HUM-1", now); err != nil {
+				t.Fatal(err)
+			}
+			if err := ar.EnrollAuthReplicaBox(ctx, ten, "box-a", arTestRecipient, pub); !errors.Is(err, ErrNotFound) {
+				t.Errorf("revoked: %v", err)
 			}
 		})
 	}

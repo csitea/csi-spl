@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"sort"
 	"time"
@@ -46,14 +47,29 @@ func (s *Postgres) RevokeAuthReplicaBox(ctx context.Context, tenant, box, by str
 	return err
 }
 
+// EnrollAuthReplicaBox records a trusted box's desk recipient (AuthReplica, rdb 0392).
+func (s *Postgres) EnrollAuthReplicaBox(ctx context.Context, tenant, box, recipient string, pub ed25519.PublicKey) error {
+	if !validAuthReplicaEnroll(box, recipient, pub) {
+		return ErrAuthReplicaRow
+	}
+	tag, err := s.execTenant(ctx, tenant, `UPDATE auth_replica_boxes SET desk_recipient = $3, desk_pubkey = $4
+		WHERE tenant_id = $1 AND box_id = $2 AND revoked_at IS NULL`, tenant, box, recipient, []byte(pub))
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return err
+}
+
 // authReplicaBoxCols are the columns of one AuthReplicaBox.
-const authReplicaBoxCols = `box_id, role, trusted_by, trusted_at, coalesce(revoked_by, ''), revoked_at`
+const authReplicaBoxCols = `box_id, role, trusted_by, trusted_at, coalesce(revoked_by, ''), revoked_at,
+	coalesce(desk_recipient, ''), desk_pubkey`
 
 // scanAuthReplicaBox reads authReplicaBoxCols.
 func scanAuthReplicaBox(row pgx.Row) (AuthReplicaBox, error) {
 	var b AuthReplicaBox
 	var revoked *time.Time
-	if err := row.Scan(&b.Box, &b.Role, &b.TrustedBy, &b.TrustedAt, &b.RevokedBy, &revoked); err != nil {
+	if err := row.Scan(&b.Box, &b.Role, &b.TrustedBy, &b.TrustedAt, &b.RevokedBy, &revoked,
+		&b.DeskRecipient, (*[]byte)(&b.DeskPubKey)); err != nil {
 		return b, err
 	}
 	b.TrustedAt = b.TrustedAt.UTC()

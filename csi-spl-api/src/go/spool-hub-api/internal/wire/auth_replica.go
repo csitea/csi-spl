@@ -8,6 +8,7 @@ package wire
 // workspace from the hello; a frame cannot name another box.
 //
 //	auth_replica_recipients {kind}  -> AuthReplicaRecipients   (a live trusted box)
+//	auth_replica_enroll     AuthReplicaEnroll -> {state}       (a live trusted box)
 //	auth_replica_put        AuthReplicaPut -> {kind, published_at} (a live trusted box)
 //	auth_replica_get        {kind}  -> AuthReplicaSealedCopy   (a live trusted box)
 //
@@ -16,15 +17,22 @@ package wire
 // trusted box's desk recipient, pins.box_x25519), and only a box whose desk
 // key is one of them opens it. Both ways (owner HUM-10 msg 57d3813f): the
 // source publishes each renewal, a replica only a renewal of the same
-// account. Refusal tokens: untrusted, revoked, stale_key, no_blob,
+// account. Refusal tokens: untrusted, revoked, repinned, stale_key, no_blob,
 // own_copy, other_account, not_newer, recipients_changed, bad_frame.
 
 // The lane ops of the Auth Replicator.
 const (
 	AuthReplicaOpRecipients = "auth_replica_recipients"
+	AuthReplicaOpEnroll     = "auth_replica_enroll"
 	AuthReplicaOpPut        = "auth_replica_put"
 	AuthReplicaOpGet        = "auth_replica_get"
 )
+
+// AuthReplicaEnroll is the lane of auth_replica_enroll: the box's own desk
+// recipient (public). The box is the session's, never named here.
+type AuthReplicaEnroll struct {
+	Recipient string `json:"recipient"`
+}
 
 // AuthReplicaRecipient is one trusted replica's desk recipient.
 type AuthReplicaRecipient struct {
@@ -33,7 +41,7 @@ type AuthReplicaRecipient struct {
 }
 
 // AuthReplicaRecipients answers auth_replica_recipients: the replicas to
-// seal to (by box), the ones with no desk recipient (they must re-join), and
+// seal to (by box), the ones with no desk recipient (they must enroll), and
 // the recipients the stored copy is sealed to (nil = none stored).
 type AuthReplicaRecipients struct {
 	Kind       string                 `json:"kind"`

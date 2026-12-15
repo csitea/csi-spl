@@ -26,7 +26,7 @@ import (
 )
 
 // The Auth Replicator's box side (SPL-7854, spec 058 "Auth Replicator"):
-// the verbs behind `spool auth-replica recipients|publish|fetch`, each one
+// the verbs behind `spool auth-replica enroll|recipients|publish|fetch`, each one
 // lane op on a one-shot role=cli session signed by this box's key.
 //
 // A sign-in travels as a bundle: the files of one directory (relative
@@ -71,6 +71,38 @@ func (in AuthReplicaArgs) check(cfg *config.Config) error {
 		return fmt.Errorf("--kind must be one of %v", store.AuthReplicaKinds)
 	}
 	return nil
+}
+
+// AuthReplicaEnrollResult is what enroll reports: never the key.
+type AuthReplicaEnrollResult struct {
+	State string `json:"state"` // enrolled | unchanged
+}
+
+// AuthReplicaEnroll registers this box's desk recipient with the hub, so the
+// other trusted boxes can seal to it (a shared box's join sends none). It
+// makes the desk identity (0600) when the box has none; only the public
+// recipient leaves the box.
+func AuthReplicaEnroll(ctx context.Context, cfg *config.Config, in AuthReplicaArgs) (AuthReplicaEnrollResult, error) {
+	var res AuthReplicaEnrollResult
+	if err := in.check(cfg); err != nil {
+		return res, err
+	}
+	if err := os.MkdirAll(cfg.HubDir(), 0o700); err != nil {
+		return res, errors.New("the desk key directory cannot be made")
+	}
+	id, err := keydesk.LoadOrCreateIdentity(keydesk.IdentityPath(cfg.HubDir()))
+	if err != nil {
+		return res, errors.New("the desk identity is not usable: it must be an age key of mode 0600")
+	}
+	row, _ := json.Marshal(wire.AuthReplicaEnroll{Recipient: id.Recipient().String()})
+	raw, err := in.hub(cfg).Lane(ctx, wire.AuthReplicaOpEnroll, "", row)
+	if err != nil {
+		return res, err
+	}
+	if json.Unmarshal(raw, &res) != nil || (res.State != "enrolled" && res.State != "unchanged") {
+		return AuthReplicaEnrollResult{}, errors.New("hub answer is not an enrollment")
+	}
+	return res, nil
 }
 
 // AuthReplicaRecipients asks the hub which boxes to seal kind to: every

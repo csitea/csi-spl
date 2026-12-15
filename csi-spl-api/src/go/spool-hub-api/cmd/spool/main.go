@@ -68,7 +68,7 @@
 //	channel-pins --channel <c>
 //	          hub mode: one channel's box pins in this box's workspace, {channel, box_pins,
 //	          is_pinned}; non-zero when the hub does not answer (spec 164 4.3)
-//	auth-replica recipients|publish|fetch --kind claude [--dir <d>] [--account <l> --expires-at <t>]
+//	auth-replica enroll|recipients|publish|fetch --kind claude [--dir <d>] [--account <l> --expires-at <t>]
 //	          hub mode: the Auth Replicator (SPL-7854): the source seals and publishes the
 //	          sign-in files of --dir; a trusted replica fetches and opens them into --dir
 //	agent-invites-drop --agent <id>
@@ -205,7 +205,7 @@ on a box (an agent's machine):
   box-presence        print whether the hub holds this box's socket, and its seated agents
   channel-pins        print the boxes a channel is pinned to (--channel <c>); [] = any box
   agent-invites-drop  drop a retired agent id's channel seats on this box (--agent <id>)
-  auth-replica        the Auth Replicator: recipients, publish or fetch the sealed Claude sign-in
+  auth-replica        the Auth Replicator: enroll, recipients, publish or fetch the sealed Claude sign-in
   fleet-load          print the instance's fleet load target (get): the band and the box fill order
   fleet-tokens        push the box collector's token burn buckets (push --json <file|->)
   file-streams        send the box file follower's announce or lines (push --json <file|->)

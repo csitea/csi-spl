@@ -36,6 +36,9 @@
 #      call, no sync); with a placeholder user there, the login helper gets
 #      it as LOGIN_AGENT_USER and the sync as CRED_AGENT_USER, though the
 #      test runs as another user
+#   10. enroll (SPL-8077): a real run registers the box's desk key before the
+#      fetch and says so once; unchanged says nothing; a refused enroll is one
+#      WARN and the fetch still runs; a dry run registers nothing
 #   CONTROL (red): case 3's copy check fails when the replicator's sync runs
 #   against a directory with an older login (nothing copied)
 #------------------------------------------------------------------------------
@@ -66,6 +69,8 @@ case "${HUB_MODE:-ok}:$op" in
   untrusted:*) echo "spool: hub refused: untrusted (this box is not trusted with the sign-in)" >&2; exit 1 ;;
   stale:*) echo "spool: hub refused: stale_key (re-seal pending)" >&2; exit 1 ;;
   down:*) echo "spool: dial tcp: connection refused" >&2; exit 1 ;;
+  ok:enroll) [[ -n "${ENROLL_FAIL:-}" ]] && { echo "spool: hub refused: $ENROLL_FAIL" >&2; exit 1; }
+    echo "{\"state\":\"${ENROLL_STATE:-unchanged}\"}" ;;
   ok:publish) [[ -n "${PUB_REFUSE:-}" ]] && { echo "spool: hub refused: $PUB_REFUSE (the hub's rule)" >&2; exit 1; }
     rm -rf "$T/pub"; cp -a "$dir" "$T/pub"; echo '{"kind":"claude","state":"published","sealed_to":["far-box"],"files":2,"published_at":"2026-12-13T00:00:00Z"}' ;;
   ok:fetch) mkdir -p "$dir/.claude"; cp "$FETCH_HOME/.claude/.credentials.json" "$dir/.claude/"
@@ -117,6 +122,17 @@ if [[ $r1 == 0 && "$o1" == *"nothing to do: the hub answers untrusted"* && $r2 =
 else fail "2 replicator refusals r=$r1/$r2/$r3"; printf '%s\n---\n%s\n---\n%s\n' "$o1" "$o2" "$o3"; ls -A "$T/shm"; fi
 o4="$(repl HUB_MODE=untrusted DRY_RUN=0)"
 [[ "$o4" == *"skip: the last fetch was"* ]] && pass "2 an untrusted answer waits every_min too" || { fail "2 untrusted no wait"; echo "$o4"; }
+
+# 10
+reset; mkclaude "$SH" 1900000000000 u-1
+o1="$(repl ENROLL_STATE=enrolled DRY_RUN=0 AUTH_REPLICA_FORCE=1)"; r1=$?; l1="$(cut -d' ' -f2 "$HLOG" | paste -sd, -)"
+o2="$(repl DRY_RUN=0 AUTH_REPLICA_FORCE=1)"; r2=$?
+o3="$(repl ENROLL_FAIL=bad_frame DRY_RUN=0 AUTH_REPLICA_FORCE=1)"; r3=$?
+: >"$HLOG"; repl DRY_RUN=1 AUTH_REPLICA_FORCE=1 >/dev/null; l4="$(cut -d' ' -f2 "$HLOG" | paste -sd, -)"
+if [[ $r1$r2$r3 == 000 && "$l1" == enroll,fetch && "$o1" == *"registered this box's desk key"* && "$o2" != *"desk key"* \
+  && "$o3" == *"WARN this box's desk key is not registered"*bad_frame* && "$o3" == *"fetched acct-x"* && "$l4" == fetch ]]; then
+  pass "10 enroll: before the fetch, said once, a refusal does not stop the fetch, none in a dry run"
+else fail "10 enroll r=$r1/$r2/$r3 calls=$l1 dry=$l4"; printf '%s\n---\n%s\n---\n%s\n' "$o1" "$o2" "$o3"; fi
 
 # 3
 c3() { reset; mkclaude "$SH" "$1" u-1; mkclaude "$HH" 1800000000000 u-1

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/ed25519"
 	"slices"
 	"sort"
 	"sync"
@@ -50,7 +51,9 @@ func (s *Memory) TrustAuthReplicaBox(_ context.Context, tenant, box, role, by st
 			}
 		}
 	}
-	t.boxes[box] = AuthReplicaBox{Box: box, Role: role, TrustedBy: by, TrustedAt: at.UTC()}
+	old := t.boxes[box]
+	t.boxes[box] = AuthReplicaBox{Box: box, Role: role, TrustedBy: by, TrustedAt: at.UTC(),
+		DeskRecipient: old.DeskRecipient, DeskPubKey: old.DeskPubKey}
 	return nil
 }
 
@@ -67,6 +70,23 @@ func (s *Memory) RevokeAuthReplicaBox(_ context.Context, tenant, box, by string,
 		return ErrNotFound
 	}
 	b.RevokedBy, b.RevokedAt = by, at.UTC()
+	t.boxes[box] = b
+	return nil
+}
+
+// EnrollAuthReplicaBox records a trusted box's desk recipient (AuthReplica).
+func (s *Memory) EnrollAuthReplicaBox(_ context.Context, tenant, box, recipient string, pub ed25519.PublicKey) error {
+	if !validAuthReplicaEnroll(box, recipient, pub) {
+		return ErrAuthReplicaRow
+	}
+	memAuthReplicaMu.Lock()
+	defer memAuthReplicaMu.Unlock()
+	t := s.memAR(tenant)
+	b, ok := t.boxes[box]
+	if !ok || !b.Live() {
+		return ErrNotFound
+	}
+	b.DeskRecipient, b.DeskPubKey = recipient, slices.Clone(pub)
 	t.boxes[box] = b
 	return nil
 }

@@ -8,7 +8,10 @@
 # @description login with it only when it is newer. Every
 # @description env.box.auth_replicator.every_min minutes (cnf, default 30; the
 # @description cron row ticks every 5 and skips until that much passed).
-# @description Steps: `spool auth-replica fetch` as the box's fleet desk (its
+# @description Steps: `spool auth-replica enroll` registers the box's own desk
+# @description key with the hub (SPL-8077: a shared box's join sends none; a
+# @description failure is one WARN line, the fetch goes on); then
+# @description `spool auth-replica fetch` as the box's fleet desk (its
 # @description pinned key) opens the sealed copy into a fresh 0700 directory on
 # @description tmpfs; then do_spl_agent_cred_sync copies it, source = that
 # @description directory (auth-replica-peer.sh, read ops only), target = this
@@ -51,6 +54,7 @@ do_spl_auth_replicator() {
     _ar_say "skip: the last fetch was $(((now - last) / 60)) min ago (every $every min)"; return 0
   fi
   d="$(spl_auth_replica_tmpdir)" || { _ar_say "FATAL no private temp directory"; return 1; }
+  ((dry == 0)) && _ar_enroll
   out="$(_ar_fetch "$d")"; rc=$?
   if ((rc != 0)); then rm -rf -- "$d"; _ar_refused "$out" "$now" "$st" "$dry"; return; fi
   _ar_say "fetched $(jq -r '"\(.account_label) expires \(.expires_at), published \(.published_at)"' <<<"$out" 2>/dev/null)"
@@ -66,6 +70,19 @@ do_spl_auth_replicator() {
 }
 
 _ar_say() { echo "auth-replicator: $*"; }
+
+# _ar_enroll: this box's desk key registered, so the others can seal to it; a
+# line only when it is new or refused. An untrusted or revoked box is the
+# fetch's to report.
+_ar_enroll() {
+  local out
+  if out="$(spl_auth_replica_spool enroll --kind claude 2>&1)"; then
+    [[ "$out" == *'"state":"enrolled"'* ]] && _ar_say "registered this box's desk key with the hub"
+  elif [[ ! "$out" =~ refused:\ (untrusted|revoked) ]]; then
+    _ar_say "WARN this box's desk key is not registered: $(tail -n 1 <<<"$out")"
+  fi
+  return 0
+}
 
 # _ar_fetch <dir>: the sealed copy opened into dir; the JSON answer, or the
 # refusal on stdout and exit != 0.

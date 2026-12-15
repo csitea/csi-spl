@@ -232,15 +232,17 @@ func newPrioQueue(t *testing.T) prioQueue {
 }
 
 // queuePrioAsks queues, in tid, an older bug with no discussion and a
-// feature ask working for q.task, which therefore ranks 2nd.
+// feature ask working for q.task, which therefore ranks 2nd. The bug's topic
+// names no topic: a dispatch-<q.task8> ask with no discussion takes q.task
+// once its priority is set (rdb 0390, SPL-8085).
 func queuePrioAsks(t *testing.T, e *env, tid string, q prioQueue) {
 	t.Helper()
 	ctx := context.Background()
 	t0 := time.Now().UTC().Add(-time.Hour)
-	for i, a := range []struct{ id, disc, class string }{{q.askOther, "", "bug"}, {q.askTopic, q.task, "feature"}} {
+	for i, a := range []struct{ id, topic, disc, class string }{{q.askOther, "lane-other", "", "bug"}, {q.askTopic, "dispatch-" + q.task[:8], q.task, "feature"}} {
 		at := t0.Add(time.Duration(i) * time.Minute)
 		if _, _, err := e.st.PutFleetAsk(ctx, tid, store.FleetAsk{Fleet: "main", AskID: a.id, Role: "orch", Kind: "task",
-			From: "c-002@box-b", Topic: "dispatch-" + q.task[:8], Discussion: a.disc, Summary: "SPAWN REQUEST " + a.class}, "box-b", at); err != nil {
+			From: "c-002@box-b", Topic: a.topic, Discussion: a.disc, Summary: "SPAWN REQUEST " + a.class}, "box-b", at); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := e.st.UpdateFleetAsk(ctx, tid, store.AskUpdate{Fleet: "main", AskID: a.id, Op: store.AskQueue, By: "c-001@sat", Class: a.class}, "sat", at); err != nil {

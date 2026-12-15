@@ -23,6 +23,7 @@ func (s *Memory) SetTopicPriority(_ context.Context, tenant, taskID string, prio
 	}
 	p := TopicPriority{TenantID: tenant, TaskID: key, Priority: prio, SetBy: by, SetAt: at.UTC()}
 	s.topicPrio[[2]string{tenant, key}] = p
+	s.topicPriorityChainLocked(p) // rdb 0390
 	return p, nil
 }
 
@@ -44,6 +45,7 @@ func (s *Memory) InheritTopicPriority(_ context.Context, tenant, source, target,
 	}
 	p := TopicPriority{TenantID: tenant, TaskID: to, Priority: src.Priority, SetBy: by, SetAt: at.UTC()}
 	s.topicPrio[[2]string{tenant, to}] = p
+	s.topicPriorityChainLocked(p) // rdb 0390
 	return p, true, nil
 }
 

@@ -94,13 +94,14 @@ func (s *Server) spreadNewerIssues(ctx context.Context, run prioRun, v prioView)
 }
 
 // spreadTopics is the discussions an issue's change sets: its own links,
-// the workspace's default discussion left out, each once.
+// the workspace's default discussion and its lanes' topics
+// (addLaneTopicLinks) left out, each once.
 func spreadTopics(tenant string, ls []store.IssueDiscussion) []string {
 	def := strings.ToLower(store.IssueDiscussionDefault(tenant))
 	var out []string
 	for _, l := range ls {
 		k := strings.ToLower(l.TaskID)
-		if l.OriginTenant == "" && k != def && !contains(out, k) {
+		if l.OriginTenant == "" && l.LinkedBy != laneTopicLink && k != def && !contains(out, k) {
 			out = append(out, k)
 		}
 	}

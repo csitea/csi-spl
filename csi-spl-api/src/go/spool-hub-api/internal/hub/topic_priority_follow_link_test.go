@@ -49,3 +49,36 @@ func TestTopicPriorityFollowsOnLaterLink(t *testing.T) {
 		t.Errorf("SPL-7216 the sweep after the link moves it again: %v", ch)
 	}
 }
+
+// SPL-8085 (owner HUM-10, t1 343d150f, msg 1c1631e5: "the lanes priority is
+// NOT updated , when the user changes the priority in the topics"). Measured
+// on prd 2026-12-15: lane c-121 on topic 2405a5ac, set to 3; its issue
+// SPL-8062 linked only another topic and stayed 5, and the Lanes route
+// showed 5. The lane is the link (rdb 0390): a set of the lane's topic moves
+// the lane's issue even when the issue does not link the topic, and the
+// sweep reads the lane link too, so it never moves the issue back. Memory,
+// and Postgres under SPOOL_TEST_PG_DSN (the trigger topic_priority_chain).
+// RED CONTROL (memory: topicPriorityChainLocked and withLaneIssues removed;
+// Postgres: rdb 0390 absent): the issue reads 5 and the lane 5.
+func TestTopicPriorityReachesLaneIssueUnlinked(t *testing.T) {
+	r := newFleetTokensRig(t)
+	talk := uid.New()
+	lobbyTopic(t, r.e, r.op, talk, "## The lane's topic\n\nrow")
+	k := issueWithPrio(t, r.e, r.op, r.admin, "lane issue linking another topic", store.IssueDiscussionDefault(r.op), 5)
+	laneAt(t, r, "c-717", r.opBox.id, talk, k, time.Now().Add(-time.Minute))
+	if code, out := putPriority(t, r.e, r.op, talk, r.admin, map[string]any{"priority": 2}); code != http.StatusOK {
+		t.Fatalf("PUT priority: %d %v", code, out)
+	}
+	if got := issuePrio(t, r.e, r.op, r.admin, k); got != 2 {
+		t.Errorf("SPL-8085 the lane's issue after its topic's set: prio %d, want 2", got)
+	}
+	if p, is := prioOf(t, prioLanes(t, r.e, r.ws, r.op, fleetLanesPath, r.admin), "c-717"); p != 2 || is != k+" 2" {
+		t.Errorf("SPL-8085 lane on the priority 2 topic: prio %d, issues %q; want 2 and %s 2", p, is, k)
+	}
+	if ch, _ := ownChanges(r, prioSync(t, r, "dry_run=0"))["changes"].([]any); len(ch) != 0 {
+		t.Errorf("SPL-8085 the sweep moves the lane's issue again: %v", ch)
+	}
+	if got := issuePrio(t, r.e, r.op, r.admin, k); got != 2 {
+		t.Errorf("SPL-8085 the lane's issue after the sweep: prio %d, want 2", got)
+	}
+}

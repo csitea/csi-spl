@@ -1,5 +1,11 @@
 # 153 Monitoring: the tab row beside the heading, and a live Lanes tab
 
+Addendum (2026-12-15, SPL-8085): section 3.34.5 "The chain in the
+database": a topic's priority set moves, by a Postgres trigger (rdb 0390),
+the issues of its open lanes too, not only the issues that link it, and links
+a waiting `dispatch-<topic8>` ask to it. Owner HUM-10, t1 `343d150f`. Cases
+C203-C205.
+
 Addendum (2026-12-03, SPL-7210): section 3.39 "A lane's Issues are its
 own work" changes 3.3's `issues` and 3.14's prio rule: a row lists the
 lane's own issue (a reviewer's row: "review of <the author's key>"), never
@@ -3230,6 +3236,62 @@ issue, the locked queued rows) stay open there.
 | C192 | unit: `lanePrioHeld`; the mock `liveprio` mode after a set of 2 | null at the value set; else the issue at the lane's prio, `''` for none; c-493 held by SPL-4421 | base: no helper, no mode |
 | C193 | unit: no sort | equals `priority asc`, ties in the hub's order, no prio last; the cycle from the default; the phone words | base: the hub's order |
 | C194-C198 | e2e on the mock bundle (`liveprio`), 1440 and 390 px: no query shows the prio-1 rows first and writes no sort; c-492's select set to 2 reads 2 after the refresh; c-493 set to 2 stays 1 and the note names SPL-4421; the role seat and the no-topic lane have no select and a title; no page error | as stated | base: no select on a live row, the hub's order |
+
+#### 3.34.5 The chain in the database (SPL-8085)
+
+The owner, HUM-10, t1 `343d150f`, 2026-12-15: "the lanes priority is NOT
+updated , when the user changes the priority in the topics and it MUST
+change dynamically" (msg `1c1631e5`); "once the user changes the priority
+in the topics level , it MUST get reflected to the wole chain - discussion
+- linked inssues , lanes , use db triggers for this implmentation" (msg
+`4302970b`); "if not they must be linked on the db level" (msg `b32c65f9`).
+
+**Measured on prd** (read only, 2026-12-15 ~15:40Z, origin/master
+`dbad446e7`): C190 held only for an issue that links the lane's topic. Lane
+c-121's topic (a csitea topic, op copy in t1) was set to 3; its issue
+SPL-8062 linked another topic only, stayed 5, and the Lanes tab showed 5 (the
+same for c-047 and c-049: topic 2, SPL-7712 at 5). A lane named its topic
+and issue only as text, so nothing joined them. And a queued ask
+`dispatch-<topic8>` for another workspace's topic had no `discussion`, so it
+ranked at the default whatever the owner set.
+
+**The design** (rdb `0390_topic_priority_chain.sql`):
+
+- **The link.** `fleet_lanes` gets `topic_task` (uuid) and `issue_number`
+  (int), generated from `topic` and `issue_key`, and an index on
+  `(tenant_id, topic_task)`. No writer changes.
+- **The trigger** `topic_priority_chain`, after every set of
+  `topic_priorities` (the PUT, the operator copy, an inherit), in that row's
+  workspace: every open issue that links the topic or is the issue of an
+  open lane (live or paused) on it takes the highest set priority of all its
+  topics (links and lanes); the issue history records the setter. Every
+  waiting ask (open, acked, queued, paused) with no discussion whose topic is
+  `dispatch-<topic8>` takes the topic as its discussion, unless another set
+  topic of the workspace starts the same; the queue then ranks it on the
+  topic's priority at once.
+- **Manual changes are kept: the last change wins** (spec 150 3.4 item 4
+  v1.3, 3.22.6 here). An issue whose own change (`priority_set_at`) is as
+  new as every set row of its topics or newer keeps its own priority; an ask
+  whose own priority is newer keeps it. Done and diss issues never move, a
+  role seat stays 1.
+- **The hub agrees with the trigger**: the follow and the 5-min sweep read
+  the lane's topic as a link of its issue (`addLaneTopicLinks`), so the sweep
+  never moves the issue back; a spread never writes a lane's topic, so an
+  agent's own change of its issue never sets the owner's discussion through
+  its lane. A new ask resolves `dispatch-<topic8>` from the workspace's set
+  priority rows when no topic of its own workspace starts with it
+  (`askDiscussion`). The Memory store does the same in Go
+  (`store/topic_priority_chain.go`).
+- **The WUI** reads the lanes on its minute's refresh and after its own set;
+  no cache keeps the old value, so it is unchanged. The note of 3.34.3 for
+  "none of its issues follows that topic" now applies only to an issue with a
+  newer own change.
+
+| # | case | expected | red control |
+|---|---|---|---|
+| C203 | store, Memory and Postgres: issues linked to topic A, carried only by a live lane on A, with a newer own change, done, linked to A and B (B = 2), carried by a done lane; a queued ask `dispatch-<A8>` with no discussion; A set to 4, then 1 | 4, 4, own kept, 5, 2, 5; then 1 for the two-topic and the own issue; the lane issue's last event is priority -> 1 by the setter; the ask's discussion is A at priority 1 | no 0390 / no Memory twin: the lane issue stays 5, the ask has no discussion |
+| C204 | hub: a lane's issue linking only the default discussion, PUT its lane topic 2, then the sweep | the issue and the lane read 2; the sweep changes nothing | no 0390 (Postgres): issue and lane read 5 |
+| C205 | hub: asks `dispatch-2405a5ac` (only a set priority row in the workspace) and `dispatch-<two set rows>` | the first takes the topic and ranks at its 1; the second has none | no fallback: no discussion, rank 3 |
 
 ### 3.35 Monitoring opens on the Lanes tab (SPL-6995)
 

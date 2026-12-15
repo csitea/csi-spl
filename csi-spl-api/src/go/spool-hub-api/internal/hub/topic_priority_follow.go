@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -130,6 +131,9 @@ func (s *Server) readPrioView(ctx context.Context, run prioRun) (prioView, error
 	if v.links, err = ds.IssueDiscussionLinks(ctx, run.tenant, run.numbers); err != nil {
 		return v, err
 	}
+	if err = s.addLaneTopicLinks(ctx, run, v.links); err != nil {
+		return v, err
+	}
 	if v.set, v.order, err = s.linkedSetPriorities(ctx, ps, run, v.links); err != nil {
 		return v, err
 	}
@@ -138,6 +142,35 @@ func (s *Server) readPrioView(ctx context.Context, run prioRun) (prioView, error
 	}
 	v.own, err = os.IssuePrioritySetAt(ctx, run.tenant, run.numbers)
 	return v, err
+}
+
+// laneTopicLink is the LinkedBy of a link addLaneTopicLinks adds.
+const laneTopicLink = "lane"
+
+// addLaneTopicLinks adds to links, for each issue of the run, the topics of
+// its open lanes (rdb 0390, SPL-8085): a lane's issue follows the lane's
+// topic as the trigger topic_priority_chain moves it, so the sweep weighs
+// the same topics and never moves the issue back. A lane topic the issue
+// also links is there once. It is a link for the follow only: a spread
+// never writes a lane's topic (spreadTopics), so an agent's change of its
+// issue never sets the owner's discussion through its lane.
+func (s *Server) addLaneTopicLinks(ctx context.Context, run prioRun, links map[int][]store.IssueDiscussion) error {
+	lt, ok := s.o.Store.(store.LaneTopicLinks)
+	if !ok {
+		return nil
+	}
+	got, err := lt.LaneIssueTopics(ctx, run.tenant, run.numbers)
+	if err != nil {
+		return err
+	}
+	for n, topics := range got {
+		for _, t := range topics {
+			if !slices.ContainsFunc(links[n], func(l store.IssueDiscussion) bool { return l.OriginTenant == "" && strings.EqualFold(l.TaskID, t) }) {
+				links[n] = append(links[n], store.IssueDiscussion{TaskID: t, LinkedBy: laneTopicLink})
+			}
+		}
+	}
+	return nil
 }
 
 // followDiscussionPriority applies the rule to one run: first the spreads
@@ -350,7 +383,10 @@ func (s *Server) followTopicIn(ctx context.Context, run prioRun, task string) er
 		return nil
 	}
 	nums, err := is.IssueNumbersByDiscussion(ctx, run.tenant, task)
-	if err != nil || len(nums) == 0 {
+	if err != nil {
+		return err
+	}
+	if nums, err = s.withLaneIssues(ctx, run.tenant, task, nums); err != nil || len(nums) == 0 {
 		return err
 	}
 	run.numbers = nums
@@ -359,6 +395,26 @@ func (s *Server) followTopicIn(ctx context.Context, run prioRun, task string) er
 		s.o.Log.Info().Str("tenant", run.tenant).Str("task", task).Str("issue", c.Key).Int("from", c.From).Int("to", c.To).Msg("issue priority follows its discussion")
 	}
 	return err
+}
+
+// withLaneIssues is nums and the issues of tenant's open lanes on task
+// (rdb 0390), sorted, without repeats.
+func (s *Server) withLaneIssues(ctx context.Context, tenant, task string, nums []int) ([]int, error) {
+	lt, ok := s.o.Store.(store.LaneTopicLinks)
+	if !ok {
+		return nums, nil
+	}
+	got, err := lt.LaneIssueTopics(ctx, tenant, nil)
+	if err != nil {
+		return nil, err
+	}
+	for n, topics := range got {
+		if slices.Contains(topics, strings.ToLower(task)) && !slices.Contains(nums, n) {
+			nums = append(nums, n)
+		}
+	}
+	sort.Ints(nums)
+	return nums, nil
 }
 
 // agentPrioSync is the agent issue op prio-sync: every issue of the

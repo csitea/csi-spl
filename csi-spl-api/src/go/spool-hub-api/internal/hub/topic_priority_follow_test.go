@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -220,6 +221,7 @@ func TestTopicPrioritySyncOp(t *testing.T) {
 	if _, err := ps.SetTopicPriority(context.Background(), r.other, far, 1, opOwnerSeat(t, r), time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	unfollow(t, r, k, 5) // a row set before rdb 0390: its set moved nothing
 	dry := ownChanges(r, prioSync(t, r, ""))
 	if dry["applied"] != false || fmt.Sprint(dry["changes"]) != fmt.Sprintf("[map[from:5 key:%s to:2 topic:%s workspace:%s] map[from:5 key:%s to:1 topic:%s workspace:%s]]", k, talk, r.op, kFar, far, r.op) {
 		t.Errorf("C150-F2 dry run: %v", dry)
@@ -245,6 +247,21 @@ func TestTopicPrioritySyncOp(t *testing.T) {
 	}
 	if ch, _ := ownChanges(r, prioSync(t, r, "dry_run=0"))["changes"].([]any); len(ch) != 0 {
 		t.Errorf("C150-F2 second apply is not a no-op: %v", ch)
+	}
+}
+
+// unfollow puts issue key of the operator workspace back at prio, not as
+// its own change: the state of a topic row stored before the rdb 0390
+// trigger, which the sweep still applies (SPL-8085).
+func unfollow(t *testing.T, r *fleetTokensRig, key string, prio int) {
+	t.Helper()
+	_, num, _ := strings.Cut(key, "-")
+	n, err := strconv.Atoi(num)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.e.st.(store.Issues).UpdateIssue(context.Background(), r.op, n, store.IssuePatch{Priority: &prio}, "HUM-1", time.Now()); err != nil {
+		t.Fatal(err)
 	}
 }
 

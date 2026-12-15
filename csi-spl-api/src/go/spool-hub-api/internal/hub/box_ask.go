@@ -325,6 +325,11 @@ var askDispatchTopicRe = regexp.MustCompile(`^dispatch-([0-9a-f]{8})$`)
 // dispatch-<topic8> (spec 150 row B9, panel F3): the one topic of the
 // workspace that starts with topic8; "" for none or two (never guessed), for
 // any other topic, and when the lookup fails (the ask is recorded anyway).
+// With no topic of the workspace, the one topic of another workspace whose
+// priority the workspace holds (the operator copy, SPL-5905) starting with
+// topic8 (SPL-8085: an op ask for an owner topic of csitea had none, so it
+// ranked at the default whatever the owner set); the rdb 0390 trigger links
+// an ask enqueued before the set.
 func (s *Server) askDiscussion(ctx context.Context, tenant, topic string) string {
 	m := askDispatchTopicRe.FindStringSubmatch(topic)
 	d, ok := s.issueDiscussionStore()
@@ -332,6 +337,9 @@ func (s *Server) askDiscussion(ctx context.Context, tenant, topic string) string
 		return ""
 	}
 	ids, err := d.TopicsByPrefix(ctx, tenant, m[1], 2)
+	if pp, set := s.o.Store.(store.TopicPriorityPrefixes); err == nil && len(ids) == 0 && set {
+		ids, err = pp.SetTopicsByPrefix(ctx, tenant, m[1], 2)
+	}
 	if err != nil {
 		s.o.Log.Warn().Err(err).Str("tenant", tenant).Str("topic", topic).Msg("fleet ask discussion")
 		return ""

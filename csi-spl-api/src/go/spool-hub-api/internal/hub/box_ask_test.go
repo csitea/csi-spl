@@ -364,6 +364,40 @@ func TestBoxFleetAskDiscussionResolve(t *testing.T) {
 	}
 }
 
+// SPL-8085: an ask of the operator workspace for an owner topic of another
+// workspace (prd 2026-12-15: ask dcc0e1c6, topic dispatch-2405a5ac, a
+// csitea topic) found no topic of its own workspace and kept no discussion,
+// so it ranked at the default whatever the owner set. The workspace's set
+// priority rows (the operator copy) resolve it; two set rows that start the
+// same are never guessed. RED CONTROL (the SetTopicsByPrefix fallback
+// removed from askDiscussion): the discussion stays "" and the ask ranks 3.
+func TestBoxFleetAskDiscussionFromSetPriority(t *testing.T) {
+	e, tid, _, _, home, _ := boxArchiveRig(t)
+	ctx := context.Background()
+	const (
+		foreign = "2405a5ac-0f15-457a-85ae-afc6b969cd64" // no message in tid, only its priority row
+		twoA    = "c4050002-0000-4000-8000-00000000000a"
+		twoB    = "c4050002-0000-4000-8000-00000000000b"
+	)
+	ps := e.st.(store.TopicPriorityStore)
+	for task, prio := range map[string]int{foreign: 1, twoA: 2, twoB: 2} {
+		if _, err := ps.SetTopicPriority(ctx, tid, task, prio, "HUM-10", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for topic, want := range map[string]string{"dispatch-2405a5ac": foreign, "dispatch-c4050002": ""} {
+		got := askCall(t, home, action.AskArgs{Fleet: "main", Op: "put", AskID: uuidV4(), Kind: "task", From: "c-002@box-b", Topic: topic, Summary: "SPAWN REQUEST"})
+		if len(got.Asks) != 1 || got.Asks[0].Discussion != want {
+			t.Errorf("topic %s: %+v, want discussion %q", topic, got.Asks, want)
+		}
+	}
+	for _, r := range askCall(t, home, action.AskArgs{Fleet: "main", Role: "orch"}).Asks {
+		if r.Discussion == foreign && r.Priority != 1 {
+			t.Errorf("ask on %s ranks at %d, want the topic's 1", foreign, r.Priority)
+		}
+	}
+}
+
 func hasAskDiscussion(as []store.FleetAsk, askID, want string) bool {
 	for _, a := range as {
 		if a.AskID == askID {

@@ -1,6 +1,6 @@
 #!/bin/bash
 #------------------------------------------------------------------------------
-# @description Copy an agent CLI login (agy, claude) from one box to another
+# @description Copy an agent CLI login (agy, claude, grok) from one box to another
 # @description (SPL-6487; owner HUM-10 t1 2d0a9f79 msg 72a9aaee: "A - New
 # @description generic do_spl_agent_cred_sync; login2-sync becomes a wrapper",
 # @description "N - No, on demand only"); for agy the cron row agy-cred-sync
@@ -18,7 +18,8 @@
 # @description Guards (those of do_spl_agent_login2_sync, SPL-2943/3023/5695):
 # @description   1. newer only: copied when the source token's expiry (cnf
 # @description      expiry, a jq path: claude claudeAiOauth.expiresAt, agy
-# @description      token.expiry) is later than the target's, or the target
+# @description      token.expiry, grok the latest expires_at, SPL-8037) is
+# @description      later than the target's, or the target
 # @description      has none; equal files = up to date. A source file missing
 # @description      = REFUSED, exit 2.
 # @description   1b. agy (SPL-7877): cnf markers are empty files the login needs
@@ -38,13 +39,13 @@
 # @description   3. each file temp + mv as the agent user, mode 600, the old
 # @description      one kept as <file>.bak-cred-<UTC>.
 # @description   4. after the copy one headless prompt on the target box as the
-# @description      agent user (`agy -p` / `claude -p`); not ok = every file put
+# @description      agent user (`agy -p` / `claude -p` / `grok -p`); not ok = every file put
 # @description      back from its .bak (a new one removed), exit 1.
 # @description Prints only sha prefixes, the account label and the expiry: never
 # @description content. CRED_VENDOR=claude CRED_SLOT=2 with no box is the
 # @description second-folder sync of box.env: do_spl_agent_login2_sync, whose
 # @description thin wrapper this is. Dry run unless DRY_RUN=0.
-# @param CRED_VENDOR (required) - agy or claude (a vendor of cnf env.box.agent_cred_sync)
+# @param CRED_VENDOR (required) - agy, claude or grok (a vendor of cnf env.box.agent_cred_sync)
 # @param CRED_SRC_BOX (optional) - the box tag the login is copied from; needed with CRED_DST_BOX
 # @param CRED_DST_BOX (optional) - the box tag the login is copied to
 # @param CRED_SLOT (optional) - the target's slot: main (default), or 2 for claude, its second config folder; the source is always its main login

@@ -41,7 +41,11 @@
 #      token and the made marker removed, exit 1
 #  15. (SPL-7877) agy-cred-sync-cron.sh: one sync per SPOOL_LOGIN_PEERS tag,
 #      this box -> the peer, DRY_RUN=0; no peers -> nothing run, no output
-#   CONTROL (red): cases 1, 2, 3, 4, 5, 10, 11, 13 and 14 each FAIL on a copy of the action with
+#  16. (SPL-8037) grok, one file .grok/auth.json keyed by its account
+#      (https://auth.x.ai::<id>), expiry its ISO expires_at: a newer source ->
+#      copied (600, .bak-cred kept, the account key kept), the grok -p proof
+#      on the target; older -> nothing; the same -> up to date
+#   CONTROL (red): cases 1, 2, 3, 4, 5, 10, 11, 13, 14 and 16 each FAIL on a copy of the action with
 #   that guard taken out
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -58,9 +62,11 @@ mkuni() { mkdir -p "$1/${UT%/*}"; printf '{"token":{"refresh_token":"%s","expiry
 mkagy() { mkdir -p "$1/${AT%/*}" "$1/${AS%/*}"; printf '{"token":{"refresh_token":"%s","expiry":"%s"}}\n' "$SECRET" "$2" > "$1/$AT"; printf 'scope-%s-%s\n' "$SECRET" "$2" > "$1/$AS"; }
 mkclaude() { mkdir -p "$1/$2"; printf '{"claudeAiOauth":{"refreshToken":"%s","expiresAt":%s}}\n' "$SECRET" "$3" > "$1/$2/.credentials.json"
   printf '{"oauthAccount":{"accountUuid":"%s"},"hasCompletedOnboarding":true,"projects":{"p":1}}\n' "$4" > "$1/$5"; }
+GK='https://auth.x.ai::fake-user'
+mkgrok() { mkdir -p "$1/.grok"; printf '{"%s":{"key":"%s","refresh_token":"%s","create_time":"2026-01-01T00:00:00.000000001Z","expires_at":"%s"}}\n' "$GK" "$SECRET" "$SECRET" "$2" > "$1/.grok/auth.json"; }
 lab() { printf 'acct-%s' "$(printf '%s' "$1" | sha256sum | cut -c1-8)"; }
 reset() { local h b; rm -rf "$HH" "$PH" "$PLOG"; : > "$PLOG"
-  for h in "$HH" "$PH"; do mkdir -p "$h/.local/bin"; for b in agy claude; do
+  for h in "$HH" "$PH"; do mkdir -p "$h/.local/bin"; for b in agy claude grok; do
     printf '#!/bin/bash\necho "${PROBE_AT:-box-a}|${CLAUDE_CONFIG_DIR:-}|$*" >> %q\necho "${FAKE_PROOF_OUT:-ok}"\n' "$PLOG" > "$h/.local/bin/$b"; chmod +x "$h/.local/bin/$b"
   done; done; }
 P1='-p Reply with the single word ok.' 
@@ -187,8 +193,25 @@ c14_proof() { local r="$1" out rc
   [[ $rc == 1 && "$out" == *"FAILED the agy -p proof on the target (expired)"*"put back from its .bak (removed removed)"* ]] &&
     [[ ! -e "$PH/$UT" && ! -e "$PH/$UM" ]] && grep -q 2029 "$PH/$AT" || { echo "  rc=$rc out=$out"; return 1; }
 }
+c16_newer() { local r="$1" out rc
+  reset; mkgrok "$HH" 2030-01-01T00:00:00.123456789Z; mkgrok "$PH" 2029-01-01T00:00:00.123456789Z
+  out="$($r CRED_VENDOR=grok CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0)"; rc=$?; ALL+="$out"
+  [[ $rc == 0 && "$out" == *"copied $(sha256sum < "$HH/.grok/auth.json" | cut -c1-12), expires 2030-01-01T00:00:00Z; the grok -p proof is ok"* ]] &&
+    cmp -s "$HH/.grok/auth.json" "$PH/.grok/auth.json" && [[ "$(stat -c %a "$PH/.grok/auth.json")" == 600 ]] &&
+    [[ "$(jq -r 'keys[]' "$PH/.grok/auth.json")" == "$GK" ]] && grep -q 2029 "$PH/.grok/auth.json".bak-cred-* &&
+    [[ "$(cat "$PLOG")" == "box-b||$P1" ]] || { echo "  rc=$rc out=$out probe=$(cat "$PLOG")"; return 1; }
+}
+c16_older() { local r="$1" out rc out2
+  reset; mkgrok "$HH" 2028-01-01T00:00:00.5Z; mkgrok "$PH" 2029-01-01T00:00:00.5Z
+  out="$($r CRED_VENDOR=grok CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0)"; rc=$?; ALL+="$out"
+  cp -p "$PH/.grok/auth.json" "$HH/.grok/auth.json"
+  out2="$($r CRED_VENDOR=grok CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0)"; ALL+="$out2"
+  [[ $rc == 0 && "$out" == *"the source is not newer"*"nothing copied"* && "$out2" == *"up to date"* ]] && grep -q 2029 "$PH/.grok/auth.json" &&
+    ! ls "$PH/.grok/auth.json".bak-cred-* >/dev/null 2>&1 && [[ ! -s "$PLOG" ]] || { echo "  rc=$rc out=$out / $out2"; return 1; }
+}
 c5_quiet() { local all="$1"
-  [[ -n "$all" && "$all" != *"$SECRET"* && "$all" != *"$T"* && "$all" != *uuid-* && "$all" != *antigravity* && "$all" != *credentials* ]] ||
+  [[ -n "$all" && "$all" != *"$SECRET"* && "$all" != *"$T"* && "$all" != *uuid-* && "$all" != *antigravity* && "$all" != *credentials* &&
+     "$all" != *auth.x.ai* && "$all" != *auth.json* ]] ||
     { echo "  leaked: $all"; return 1; }
 }
 
@@ -218,7 +241,7 @@ out="$(run CRED_VENDOR=claude CRED_SLOT=2 CRED_SRC_BOX=box-a CRED_DST_BOX=box-b 
 [[ "$out" == *"up to date ($(lab uuid-a), "* ]] && pass "7. claude slot 2 again: up to date" || fail "7c. $out"
 
 for a in "CRED_SRC_BOX=box-a CRED_DST_BOX=box-a|the same box" "CRED_SRC_BOX=box-c CRED_DST_BOX=box-b|neither box is this one" \
-         "CRED_VENDOR=grok CRED_SRC_BOX=box-a CRED_DST_BOX=box-b|no cnf" "CRED_SLOT=3 CRED_SRC_BOX=box-a CRED_DST_BOX=box-b|no cnf"; do
+         "CRED_VENDOR=nosuch CRED_SRC_BOX=box-a CRED_DST_BOX=box-b|no cnf" "CRED_SLOT=3 CRED_SRC_BOX=box-a CRED_DST_BOX=box-b|no cnf"; do
   # shellcheck disable=SC2086  # the case's VAR=value words
   out="$(run CRED_VENDOR=agy ${a%%|*} DRY_RUN=0)"; rc=$?
   [[ $rc == 2 && "$out" == *"REFUSED"*"${a#*|}"* ]] && pass "8. ${a%%|*}: REFUSED" || fail "8. ${a%%|*} rc=$rc $out"
@@ -268,6 +291,9 @@ out="$(cronrun SPOOL_BOX_TAG=box-a 'SPOOL_LOGIN_PEERS=box-b=peer-b,box-c=peer-c'
 out="$(cronrun SPOOL_BOX_TAG=box-a)"; rc=$?
 [[ $rc == 0 && -z "$out" && ! -s "$CLOG" ]] && pass "15. the cron, no peers: nothing run, nothing logged" || fail "15b. rc=$rc out=$out"
 
+chk c16_newer run && pass "16. grok, newer source: auth.json copied, 600, .bak-cred kept, the account key kept, the grok proof on the target" || fail "16a. $(cat "$T/msg")"
+chk c16_older run && pass "16. grok, older source: nothing copied; the same file: up to date, no proof" || fail "16b. $(cat "$T/msg")"
+
 chk c5_quiet "$ALL" && pass "5. every output: sha prefixes and labels only, no token, path or account id" || fail "5. $(cat "$T/msg")"
 
 # ---- red controls: a copy of the orc tree whose action lost one guard
@@ -315,6 +341,8 @@ c14_newer rc14a >/dev/null && fail "CONTROL 14a: the marker make taken out, case
 c14_mark rc14a >/dev/null && fail "CONTROL 14c: the marker make taken out, case 14c still passes" || pass "CONTROL 14c: the marker make taken out, case 14c FAILS"
 c14_proof rc14b >/dev/null && fail "CONTROL 14d: the marker roll back taken out, case 14d still passes" || pass "CONTROL 14d: the marker roll back taken out, case 14d FAILS"
 c1_newer rc14c >/dev/null && fail "CONTROL 14e: the legacy fallback taken out, case 1 still passes" || pass "CONTROL 14e: the legacy fallback taken out, case 1 FAILS"
+c16_newer rc1 >/dev/null && fail "CONTROL 16a: the newer copy taken out, case 16a still passes" || pass "CONTROL 16a: the newer copy taken out, case 16a FAILS"
+c16_older rc2 >/dev/null && fail "CONTROL 16b: newer-only taken out, case 16b still passes" || pass "CONTROL 16b: newer-only taken out, case 16b FAILS"
 ALL=""; c1_newer rc5 >/dev/null
 c5_quiet "$ALL" >/dev/null && fail "CONTROL 5: a file printed, case 5 still passes" || pass "CONTROL 5: a file printed, case 5 FAILS"
 

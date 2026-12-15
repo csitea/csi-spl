@@ -187,6 +187,10 @@
 #      language -review seat writes nothing; 45g the live write is bounded
 #      (rc 124 on every one of 40 quick timeouts, its children gone), a call
 #      in time keeps its output and rc, and so under the caller's set -e
+#  46. SPL-8031: a row pinned to a CORDONED, DEGRADED or RECOVERING box with
+#      a dashed id holds for every vendor, agy included; once the cordon is
+#      gone it launches, and a failed launch (exit 8, back in line) leaves no
+#      stale CORDONED hold line in .place.wait (RED CONTROL: 46b on 70e242140)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -3201,6 +3205,63 @@ out="$(tick44 LAUNCH_ID=c-582)"
 grep -qx "claude auto $T $T/briefs/p44-ok.md p44-ok SPAWN_BOX=sat" "$T/launch.log" && ! grep -q "pinned to sat" <<<"$out" &&
   pass "44f. CONTROL a claude row pinned to sat at claude weekly 10%, disk clear: placed on sat" ||
   fail "44f. clean box: launch=$(cat "$T/launch.log") | $(hubrow "$K1") | $out"
+seat_clear
+
+# 46. SPL-8031 (c-001 finding 7af86861, ask 2481cb12): an agy row pinned to a
+# CORDONED box with a dashed id holds, but once the cordon expired (04:31Z) the
+# placer launched it (right) while its .place.wait line kept saying CORDONED:
+# the prune of spl_spawn_place_pin_hold matched "^pinned to [a-z0-9]+: ", no
+# dashed box id, so the stale hold showed in the queue view for hours and read
+# as "launched while cordoned". The launch failed (exit 8, the remote box's
+# own lease refusal), so the row went back in line, still queued, and the
+# queued-row prune kept its line too. Now a dashed box's line is pruned.
+# RED CONTROL: on origin/master 70e242140 46b fails (the CORDONED line stays).
+cat >"$T/bin/pick-pin46" <<'STUB'
+#!/usr/bin/env bash
+echo "BOX lab-deb-box  load5 1.0  cpus 25  4%  under  band 30..80 (box)${DEB46:-}"
+echo "BOX sat  load5 1.0  cpus 16  6%  under  band 70..90 (box)"
+echo "pick=sat reason=sat is under its band"
+STUB
+chmod +x "$T/bin/pick-pin46"
+pin46_q() {  # ASK PLACEMENT SLUG: brief SLUG, queued as PLACEMENT
+  printf '# Lane brief: fix the parser, commit and push\nClass: bug\n%s\n' "$ES" >"$T/briefs/$3.md"
+  put "$1" c-002@box-desk "dispatch-$3" "SPAWN REQUEST $2"
+  on pc do_spl_spawn_enqueue ASK_ID="$1" SPAWN_CLASS=bug SPAWN_PLACE="$2" >/dev/null 2>&1
+}
+tick46() { rm -f "$Q40/.place.last"; : >"$T/launch.log"; tick40 SPAWN_PLACE_PICK_CMD="$T/bin/pick-pin46" "$@"; }
+held46() {  # ASK MARK: not launched, still queued, the hold line and the WAIT line name MARK
+  [[ ! -s "$T/launch.log" && "$(jq -r .state <<<"$(hubrow "$1")")" == queued ]] &&
+    grep -qF "ask ${1:0:8} is pinned to lab-deb-box: box lab-deb-box $2" <<<"$out" &&
+    [[ "$(pinwait "$1")" == "pinned to lab-deb-box: box lab-deb-box $2"* ]]
+}
+seat_clear; pin46_q "$K1" agy:hand-lab-deb-box-p46-takeover p46-takeover
+out="$(tick46 "DEB46=  CORDONED (until 04:31Z)")"
+held46 "$K1" "is CORDONED" &&
+  pass "46a. an agy row pinned to the CORDONED lab-deb-box (a dashed box id): not launched, its hold and WAIT lines name CORDONED" ||
+  fail "46a. agy cordoned: launch=$(cat "$T/launch.log") | $(hubrow "$K1") | $(pinwait "$K1") | $out"
+out="$(tick46 LAUNCH_RC=8 "LAUNCH_ERR=spawn-remote: only the fleet orch lease holder (c-001@sat) may spawn here")"
+grep -qx "agy auto $T $T/briefs/p46-takeover.md p46-takeover SPAWN_BOX=lab-deb-box" "$T/launch.log" &&
+  grep -q "the launch of agy:p46-takeover failed (exit 8): back in line" <<<"$out" &&
+  [[ "$(jq -r .state <<<"$(hubrow "$K1")")" == queued && "$(pinwait "$K1")" != *CORDONED* ]] && ! grep -q "pinned to lab-deb-box" <<<"$out" &&
+  pass "46b. the cordon gone, the next tick: the row is launched on lab-deb-box; the launch fails (exit 8), the row is back in line, and no stale CORDONED WAIT line stays" ||
+  fail "46b. stale hold: launch=$(cat "$T/launch.log") | $(hubrow "$K1") | wait=$(pinwait "$K1") | $out"
+for c in "  DEGRADED|is DEGRADED" "  RECOVERING (until 05:00Z)|is RECOVERING (until 05:00Z)"; do
+  seat_clear; pin46_q "$K1" agy:hand-lab-deb-box-p46-takeover p46-takeover
+  out="$(tick46 "DEB46=${c%|*}")"
+  held46 "$K1" "${c#*|}" &&
+    pass "46c. CONTROL an agy row pinned to lab-deb-box ${c#*|}: held" ||
+    fail "46c. agy ${c#*|}: launch=$(cat "$T/launch.log") | $(pinwait "$K1") | $out"
+done
+seat_clear; pin46_q "$K1" claude:hand-lab-deb-box-p46-fix p46-fix
+out="$(tick46 "DEB46=  CORDONED (until 04:31Z)")"
+held46 "$K1" "is CORDONED" &&
+  pass "46d. CONTROL a claude row pinned to the CORDONED lab-deb-box: held, as before" ||
+  fail "46d. claude cordoned: launch=$(cat "$T/launch.log") | $(pinwait "$K1") | $out"
+seat_clear; pin46_q "$K1" agy:p46-free p46-free
+out="$(tick46 "DEB46=  CORDONED (until 04:31Z)" LAUNCH_ID=a-947)"
+grep -qx "agy auto $T $T/briefs/p46-free.md p46-free" "$T/launch.log" && [[ -z "$(pinwait "$K1")" ]] &&
+  pass "46e. CONTROL an unpinned agy row, lab-deb-box cordoned: launched, no hold" ||
+  fail "46e. unpinned agy: launch=$(cat "$T/launch.log") | $(pinwait "$K1") | $out"
 seat_clear
 
 # 23. spec 153 row Q3: C103 against spl_spawn_q_rows, and the holds send ----------------

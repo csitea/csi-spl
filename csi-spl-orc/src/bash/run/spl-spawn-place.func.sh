@@ -2195,7 +2195,10 @@ spl_spawn_place_away_hold() {  # MARKED ROWS
 # when a row is pinned, with BOX_PICK_KIND and BOX_PICK_REVIEW_SEAT so a
 # pinned claude or grok row holds on its vendor's weekly quota and on DISK, as
 # an unpinned one does (SPL-6539); agy stays with spl_spawn_place_agy_box_hold.
-# The line of a row no longer held is dropped. A logged review seat
+# The line of a row no longer held is dropped, for a box id with dashes too:
+# before, the prune matched "^pinned to [a-z0-9]+: ", so a row pinned to a
+# dashed box kept "is CORDONED" after the cordon expired, launched and failed
+# back into line (ask 2481cb12, SPL-8031). A logged review seat
 # (spl_spawn_place_pin_seat) is judged at the seats' own overflow mark and
 # weekly mark, as an unpinned one is (spl_spawn_place_seat_past, SPL-6521):
 # before, a hand-<box>- seat held at 200% of the box's high and never reached
@@ -2247,7 +2250,7 @@ spl_spawn_place_pin_hold() {  # MARKED ROWS
     do_log "INFO hold: ask ${id:0:8} is pinned to $box: $why; it stays queued" >&2
     held+=("$id")
   done < <(jq -r '.[] | select(.state == "queued" and ._l) | "\(.ask_id)\t\(if (.placement | test(":")) then (.placement | sub(":.*$"; "")) else "" end)\t\(.placement | sub("^[^:]*:"; ""))"' <<<"$1")
-  spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "^pinned to [a-z0-9]+: "
+  spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "^pinned to [a-z0-9][a-z0-9-]*: "
   jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" --argjson to "$to" \
     '[.[] | select(.ask_id as $i | $h | index($i) | not) | if $to[.ask_id] then ._b = $to[.ask_id] else . end]' <<<"$1"
 }

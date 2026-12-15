@@ -4,7 +4,7 @@
 # a stand-in for the frozen engine, the base configs are live.
 #  - control: before the step, the links do NOT resolve into this feature
 #  - DRY=1 prints the plan and changes nothing
-#  - the step repoints all three entrypoints into this checkout, keeps the live
+#  - the step links all four entrypoints into this checkout, keeps the live
 #    configs byte-for-byte, seeds a missing one, and a re-run changes nothing
 #  - a regular file in the way is left alone and reported (rc 7)
 #  - install.sh calls the step exactly once
@@ -27,7 +27,7 @@ echo '{"live":"firefox"}' >"$MB/mcp-config.json"
 # every entrypoint resolves to a file of this feature's scripts/ dir
 into_feature() {
   local n
-  for n in mcp-start.sh mcp-start-chrome.sh reap-profiles.sh; do
+  for n in mcp-start.sh mcp-start-chrome.sh mcp-start-chromium-ext.sh reap-profiles.sh; do
     [ "$(readlink -f "$MB/$n")" = "$(readlink -f "$T_SCRIPTS/$n")" ] && [ -x "$MB/$n" ] || return 1
   done
 }
@@ -38,11 +38,11 @@ check "control: the seeded links do not resolve into csi-spl" eval '! into_featu
 before="$(snap)"
 plan="$(DRY=1 y1_mcp_bot "$T_FEAT" 2>&1)"
 eq "DRY=1 changes nothing" "$before" "$(snap)"
-eq "DRY=1 plans three links and one seed" 4 "$(grep -c '^would: ' <<<"$plan")"
+eq "DRY=1 plans four links and one seed" 5 "$(grep -c '^would: ' <<<"$plan")"
 
 y1_mcp_bot "$T_FEAT" 2>"$T_TMP/err"; rc=$?
 eq "the step exits 0" 0 "$rc"
-check "all three entrypoints resolve into csi-spl" into_feature
+check "all four entrypoints resolve into csi-spl" into_feature
 eq "no link left into the engine stand-in" "" "$(find "$MB" -maxdepth 1 -lname "$T_TMP/engine/*")"
 eq "the live firefox config is kept" '{"live":"firefox"}' "$(cat "$MB/mcp-config.json")"
 has "the missing chrome config is seeded with this home" "$MB/cr-profile" "$(cat "$MB/mcp-config-chrome.json")"

@@ -3,9 +3,9 @@
 #
 # y1_mcp_bot FEATURE_DIR
 #   Points $MCP_BOT_HOME (default ~/.local/mcp-bot) at FEATURE_DIR/scripts:
-#   mcp-start.sh (firefox), mcp-start-chrome.sh (chrome) and reap-profiles.sh
-#   become symlinks into this checkout, so every agent's `firefox` and `chrome`
-#   MCP server runs the csi-spl copy. A link that points anywhere else (the
+#   mcp-start.sh (firefox), mcp-start-chrome.sh (chrome), mcp-start-chromium-ext.sh
+#   (extension mode on a running Chromium) and reap-profiles.sh become symlinks
+#   into this checkout, so every agent's browser MCP server runs the csi-spl copy. A link that points anywhere else (the
 #   frozen box engine) is repointed. The base configs are seeded from
 #   FEATURE_DIR/assets only when missing: a live config is never rewritten.
 #
@@ -19,7 +19,7 @@ y1_mcp_bot() {
   [ "${SPOOL_INSTALL_MCP_BOT:-1}" = 0 ] && { echo "spool-install: mcp-bot: skipped (SPOOL_INSTALL_MCP_BOT=0)" >&2; return 0; }
   [ -d "$feat/scripts" ] || { echo "spool-install: mcp-bot: FAIL no $feat/scripts" >&2; return 6; }
   [ "$dry" = 1 ] || mkdir -p "$home/run" || return 6
-  for n in mcp-start.sh mcp-start-chrome.sh reap-profiles.sh; do
+  for n in mcp-start.sh mcp-start-chrome.sh mcp-start-chromium-ext.sh reap-profiles.sh; do
     src="$feat/scripts/$n" dst="$home/$n"
     if [ -e "$dst" ] && [ ! -L "$dst" ]; then
       echo "spool-install: mcp-bot: $dst is not a symlink: left alone" >&2; rc=7; continue

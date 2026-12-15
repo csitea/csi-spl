@@ -310,6 +310,23 @@ record_brief() {  # ID BRIEF
     || say "WARN $1: its brief is not at $life/brief.md (the exit check and review-ready read it there)"
 }
 
+# A brief's readers other than the serve's own user get a named read entry,
+# the group and others none (spec 136 P5 / L0): the agent CLI (SPOOL_AGENT_USER)
+# and the launcher in the box user's tmux (SPOOL_BOX_USER; SPL-8029: with no
+# entry its reads of a 600 brief skipped it without a word). No entry = WARN,
+# the spawn still proceeds.
+grant_brief_readers() {  # BRIEF
+  local me role user
+  me="$(id -un)"
+  [ -s "$1" ] || return 0
+  for role in agent box; do
+    if [ "$role" = agent ]; then user="${SPOOL_AGENT_USER:-}"; else user="${SPOOL_BOX_USER:-}"; fi
+    [ -n "$user" ] && [ "$user" != "$me" ] || continue
+    setfacl -m "u:${user}:r,g::-,o::-" "$1" 2>/dev/null \
+      || say "WARN brief $1: no read entry for $role user ${user} (setfacl failed)"
+  done
+}
+
 # One read of a request file (b52-03): the role seat may ack it into archive/
 # between reads, so it is read once (archive/ when gone from inbox/) and parsed
 # from memory. Sets _M_MSG _M_FROM _M_TASK _M_BODY. rc 1 when unreadable or the
@@ -350,13 +367,10 @@ handle() {  # INBOX_ID FILE
     return 0
   fi
   brief="$STATE/briefs/$msg.md"
-  # 600 before a byte lands (the dir's default ACL beats a umask); an agent
-  # CLI of another OS user gets a named read entry, the group none (spec 136 P5).
+  # 600 before a byte lands (the dir's default ACL beats a umask); its other
+  # readers get named entries, the group none (spec 136 P5, grant_brief_readers).
   : >"$brief" && chmod 600 "$brief" && sed '1,/^---$/d' <<<"$body" >"$brief"
-  if [ "${SPOOL_AGENT_USER:-}" != "$(id -un)" ] && [ -n "${SPOOL_AGENT_USER:-}" ] && [ -s "$brief" ]; then
-    setfacl -m "u:${SPOOL_AGENT_USER}:r,g::-,o::-" "$brief" 2>/dev/null \
-      || say "WARN brief $brief: no read entry for agent user ${SPOOL_AGENT_USER} (setfacl failed)"
-  fi
+  grant_brief_readers "$brief"
   [ -s "$brief" ] || { rm -f "$brief"; brief=""; }
   # The cron tick has no agent id. The verified `from` is who asked; the
   # target's spawn-window records it (a bare id; "@<box>" is the relay).

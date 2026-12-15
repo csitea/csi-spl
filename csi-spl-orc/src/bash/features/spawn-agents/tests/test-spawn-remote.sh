@@ -173,6 +173,36 @@ else
   ok "8. skipped: no setfacl or no user nobody"
 fi
 
+# ---- 8b. the box user's launcher reads the brief too (SPL-8029) ------------------
+# spawn-window runs in the box user's tmux; a 600 brief of the serve's user made
+# its reads skip the brief without a word (n=10/10 remote seats, no brief.md).
+if command -v setfacl >/dev/null 2>&1 && getent passwd nobody >/dev/null && getent passwd daemon >/dev/null; then
+  me="$(id -un)"
+  SPOOL_AGENT_USER="$me" SPOOL_BOX_USER=nobody req_b "$T_TMP/r8b" claude auto "$WORK" "$T_TMP/brief.md" acl-box
+  eq "8b. a request with box user nobody: exit 0" 0 "$(cat "$T_TMP/r8b.rc")"
+  has "8b. ... the box user reads the brief" "user:nobody:r--" "$(cat "$T_TMP/spawn.brief.acl")"
+  hasnt "8b. ... its entry is not masked off" "#effective:---" "$(cat "$T_TMP/spawn.brief.acl")"
+  has "8b. ... the group reads nothing" "group::---" "$(cat "$T_TMP/spawn.brief.acl")"
+  has "8b. ... others read nothing" "other::---" "$(cat "$T_TMP/spawn.brief.acl")"
+  SPOOL_AGENT_USER=daemon SPOOL_BOX_USER=nobody req_b "$T_TMP/r8c" claude auto "$WORK" "$T_TMP/brief.md" acl-both
+  eq "8c. agent user and box user both other users: exit 0" 0 "$(cat "$T_TMP/r8c.rc")"
+  has "8c. ... the agent user reads the brief" "user:daemon:r--" "$(cat "$T_TMP/spawn.brief.acl")"
+  has "8c. ... and the box user" "user:nobody:r--" "$(cat "$T_TMP/spawn.brief.acl")"
+  SPOOL_AGENT_USER="$me" SPOOL_BOX_USER="$me" req_b "$T_TMP/r8d" claude auto "$WORK" "$T_TMP/brief.md" acl-self
+  eq "8d. control: box user = the serve's user: exit 0" 0 "$(cat "$T_TMP/r8d.rc")"
+  eq "8d. ... no named user entry" 0 "$(grep -cE '^user:[^:]+:' "$T_TMP/spawn.brief.acl")"
+  eq "8d. ... mode 600" 600 "$(cat "$T_TMP/spawn.brief.mode")"
+  # setfacl fails: serve() puts the system dirs first on PATH, so a stub cannot
+  # hide it; a user it cannot resolve takes the same "setfacl failed" branch.
+  : >"$T_TMP/serve.err"
+  SPOOL_AGENT_USER="$me" SPOOL_BOX_USER=no-such-user-8029 req_b "$T_TMP/r8e" claude auto "$WORK" "$T_TMP/brief.md" acl-nofacl
+  eq "8e. control: setfacl fails: the spawn still proceeds" 0 "$(cat "$T_TMP/r8e.rc")"
+  has "8e. ... with a WARN naming the box user" "no read entry for box user no-such-user-8029" "$(cat "$T_TMP/serve.err")"
+  eq "8e. ... the brief stays 600" 600 "$(cat "$T_TMP/spawn.brief.mode")"
+else
+  ok "8b. skipped: no setfacl or no user nobody / daemon"
+fi
+
 # ---- 9. a late request is refused there, never raced (SPL-2801) -------------------
 # 2026-10-21: the relay took 4 min to deliver a request; home started its lane
 # 4 s after sat's 300 s wait ended, and sat had already started the same slug.

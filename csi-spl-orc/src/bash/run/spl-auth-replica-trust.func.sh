@@ -198,7 +198,14 @@ SELECT format('revoked | %s', box_id) FROM au;
 COMMIT;
 SQL
     ;;
-    list) cat <<'SQL'
+    list) _spl_auth_replica_trust_sql_list ;;
+  esac
+}
+
+# _spl_auth_replica_trust_sql_list: the read-only script of op list (the
+# trusted boxes and the sealed copies, never a credential byte).
+_spl_auth_replica_trust_sql_list() {
+  cat <<'SQL'
 BEGIN;
 SET LOCAL app.tenant_id = :'tenant';
 SELECT format('box | %s | %s | trusted by %s at %s | %s', box_id, role, trusted_by,
@@ -211,6 +218,4 @@ SELECT format('copy | %s | %s | expires %s | published by %s at %s | sealed to %
   FROM auth_replica_blobs WHERE tenant_id = :'tenant' ORDER BY kind;
 COMMIT;
 SQL
-    ;;
-  esac
 }

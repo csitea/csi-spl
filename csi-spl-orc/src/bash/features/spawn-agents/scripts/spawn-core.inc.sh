@@ -928,6 +928,16 @@ spawn_register_agent() {
   _sp_plan trust "trust-workdir.sh --settle ${RUNDIR} ${SPOOL_AGENT_USER} ${SPAWN_KIND}"
 }
 
+# SPL-8044: the lane runs in its own memory-limited scope; _sp_mem gets the
+# words the launch line puts after its exec (lib/lane-mem.inc.sh), "" for no
+# limit. A bad value refuses the spawn.
+_spawn_mem_prefix() {
+  # shellcheck source=../lib/lane-mem.inc.sh
+  . "${_SP_DIR}/../lib/lane-mem.inc.sh"
+  _sp_mem="$(spool_lane_mem_prefix "$TITLE")" || _sp_fail "lane memory limit: a bad value (see above)"
+  _sp_plan memory "${_sp_mem:-<no limit>}"
+}
+
 # Step 4: build the launch line; a dry run prints the plan, a live run
 # execs the agent.
 # The pane ends in `exec bash --norc`: the box user's ~/.bashrc may run
@@ -964,7 +974,8 @@ spawn_launch_session() {
   fi
   _sp_cfg_env=""
   [ "$SPAWN_KIND" = claude ] && [ -n "${SPAWN_CLAUDE_CONFIG_DIR:-}" ] && _sp_cfg_env=" CLAUDE_CONFIG_DIR='${SPAWN_CLAUDE_CONFIG_DIR}'"
-  LAUNCH="export ${_sp_pane_env}_TMUX_PANE='${PANE}' ${_sp_pane_env}_TMUX_SOCK='${SOCK}' SPOOL_ROOT='${SPOOL_ROOT}' SPOOL_AGENT_ID='${TITLE}' ${SPOOL_CLI_ENV}${_sp_cfg_env}; cd '${RUNDIR}' && exec ${SPAWN_EXEC_PREFIX:+${SPAWN_EXEC_PREFIX} }bash '${SPAWN_SCRIPTS_DIR}/spool-harness.sh' --as '${TITLE}' --mirror ${SPAWN_UMASK:+--umask '${SPAWN_UMASK}' }-- '${SPAWN_BIN}' ${_sp_name_args}${SPAWN_PERM_FLAGS}${SPAWN_EXTRA_FLAGS:+ ${SPAWN_EXTRA_FLAGS}}${SPAWN_MODEL_FLAGS}${_sp_prompt_args:+${SPAWN_EXTRA_END:-}}${_sp_prompt_args}"
+  _spawn_mem_prefix
+  LAUNCH="export ${_sp_pane_env}_TMUX_PANE='${PANE}' ${_sp_pane_env}_TMUX_SOCK='${SOCK}' SPOOL_ROOT='${SPOOL_ROOT}' SPOOL_AGENT_ID='${TITLE}' ${SPOOL_CLI_ENV}${_sp_cfg_env}; cd '${RUNDIR}' && exec ${_sp_mem:+${_sp_mem} }${SPAWN_EXEC_PREFIX:+${SPAWN_EXEC_PREFIX} }bash '${SPAWN_SCRIPTS_DIR}/spool-harness.sh' --as '${TITLE}' --mirror ${SPAWN_UMASK:+--umask '${SPAWN_UMASK}' }-- '${SPAWN_BIN}' ${_sp_name_args}${SPAWN_PERM_FLAGS}${SPAWN_EXTRA_FLAGS:+ ${SPAWN_EXTRA_FLAGS}}${SPAWN_MODEL_FLAGS}${_sp_prompt_args:+${SPAWN_EXTRA_END:-}}${_sp_prompt_args}"
 
   _spawn_model_record
   _spawn_extra_flags_record
@@ -1013,7 +1024,7 @@ spawn_launch_session() {
 # share its locals (bash dynamic scope).
 spawn_main() {
   TITLE="${1:-}"; WORKDIR="${2:-}"; BRIEF="${3:-}"; SLUG="${4:-}"
-  local _sp_cli _sp_idl _sp_name_args="" _sp_prompt_args=""
+  local _sp_cli _sp_idl _sp_name_args="" _sp_prompt_args="" _sp_mem=""
   spawn_guards_env
   spawn_init_dirs
   spawn_register_agent

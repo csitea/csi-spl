@@ -61,6 +61,8 @@ _RS_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 . "$_RS_DIR/../lib/agent-models.inc.sh"
 # shellcheck source=../lib/model-guard.inc.sh
 . "$_RS_DIR/../lib/model-guard.inc.sh"
+# shellcheck source=../lib/lane-mem.inc.sh
+. "$_RS_DIR/../lib/lane-mem.inc.sh"
 
 _rs_fail() { echo "ERROR: $*" >&2; [ "${RESTORE_PRINT:-0}" = 1 ] && exit 1; exec env HISTSIZE=-1 HISTFILESIZE=-1 BASHOPTS=histappend bash --norc; }
 
@@ -125,6 +127,12 @@ _rs_write_kick() {  # FILE KICK
   mkdir -p "${1%/*}" 2>/dev/null && chmod 0775 "${1%/*}" 2>/dev/null
   printf '%s' "$2" 2>/dev/null > "$1" || return 1
   chmod 0664 "$1" 2>/dev/null || true
+}
+
+# _rs_mem ID: the lane's memory scope prefix (SPL-8044, lib/lane-mem.inc.sh)
+# in RS_MEM_PREFIX, "" for no limit; a bad value refuses the restore.
+_rs_mem() {  # ID
+  RS_MEM_PREFIX="$(spool_lane_mem_prefix "$1")" || _rs_fail "lane memory limit: a bad value (see above)"
 }
 
 # _rs_model ID: the model this restore starts on, re-resolved from the setting
@@ -239,10 +247,10 @@ restore_main() {
     [ -n "$cur" ] && [ "$(an_decorate "$cur")" != "$cur" ] && tmux -u rename-window -t "$pane" "$(an_decorate "$cur")" 2>/dev/null
   fi
 
-  _rs_model "$title"
+  _rs_model "$title"; _rs_mem "$title"
   args="$(spool_claude_perm_flags "$RESTORE_KIND")${RESTORE_EXTRA_FLAGS:+ ${RESTORE_EXTRA_FLAGS}}${RS_MODEL_FLAGS:+ ${RS_MODEL_FLAGS}} $("$RESTORE_ARGS" "$sid")" || _rs_fail "no permission flags for ${RESTORE_KIND}"
   [ "$RESTORE_KIND" = claude ] && args="--name '${display}' ${args}"
-  cmd="export ${pane_env}_TMUX_PANE='${pane}' ${pane_env}_TMUX_SOCK='${sock}' SPOOL_ROOT='${SPOOL_ROOT}' SPOOL_AGENT_ID='${title}' MCP_BOT_AGENT_ID='${title}' ${SPOOL_CLI_ENV}; cd '${rundir}' && exec ${RESTORE_EXEC_PREFIX:+${RESTORE_EXEC_PREFIX} }bash '${_RS_DIR}/spool-harness.sh' --as '${title}' --mirror ${RESTORE_UMASK:+--umask '${RESTORE_UMASK}' }-- '${bin}' ${args}"
+  cmd="export ${pane_env}_TMUX_PANE='${pane}' ${pane_env}_TMUX_SOCK='${sock}' SPOOL_ROOT='${SPOOL_ROOT}' SPOOL_AGENT_ID='${title}' MCP_BOT_AGENT_ID='${title}' ${SPOOL_CLI_ENV}; cd '${rundir}' && exec ${RS_MEM_PREFIX:+${RS_MEM_PREFIX} }${RESTORE_EXEC_PREFIX:+${RESTORE_EXEC_PREFIX} }bash '${_RS_DIR}/spool-harness.sh' --as '${title}' --mirror ${RESTORE_UMASK:+--umask '${RESTORE_UMASK}' }-- '${bin}' ${args}"
   stub="$(spool_agent_cmd_text) -c 'cd \"${rundir}\" ; ${RESTORE_UMASK:+umask ${RESTORE_UMASK} ; }${RESTORE_EXEC_PREFIX:+${RESTORE_EXEC_PREFIX} }${bin##*/} ${args}'"
   kick_file="${SPOOL_ROOT}/${title}/lifetime/kick.txt"
   if [ -n "$kick" ]; then spool_dq_escape kick_esc "Read and follow your restore note: ${kick_file}"; fi

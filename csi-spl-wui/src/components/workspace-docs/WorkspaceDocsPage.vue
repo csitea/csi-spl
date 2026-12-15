@@ -19,11 +19,31 @@
          bar at the top): a phone with a document open draws one row -->
     <header class="feed-header wsdocs-head" :class="{ 'wsdocs-head--doc': docId && !phoneList }">
       <MobileBack />
+      <!-- owner t1 889e15d9: a new document is made through a + and its
+           modal, the issues page's pattern. SPL-8073 (owner HUM-10, t1
+           3f348d54, msgs 44842c70, 2eefa6bc): it is first on the left, the
+           new-topic plus itself (HeaderPlusButton), also with a document
+           open; then the topics' +T (msg 1f8f916a). A phone's list keeps
+           its floating + (SPL-992). -->
+      <button v-if="showNew && phoneList" type="button" class="wsdocs-fab" data-test="ws-docs-new" aria-haspopup="dialog" :aria-label="t('ws_doctree.new_doc')" :title="t('ws_doctree.new_doc')" @click="newOpen = true">
+        <UiIcon name="plus" :size="22" :stroke-width="2.5" />
+      </button>
+      <HeaderPlusButton v-else-if="showNew" class="wsdocs-head__new" data-test="ws-docs-new" aria-haspopup="dialog" :label="t('ws_doctree.new_doc')" @click="newOpen = true" />
+      <TagAddButton
+        v-if="showTags"
+        ref="tagAdd"
+        class="wsdocs-head__tag"
+        data-test="ws-docs-tag-add"
+        :open="tagsOpen"
+        aria-controls="ws-docs-tags"
+        :title="tagsBar?.full ? t('doc_tags.limit_reached') : t('topic_tags.add')"
+        :aria-label="t('topic_tags.add')"
+        @click="onTagAdd"
+      />
       <!-- SPL-6083 (owner t1 60bf4e56, msg ce88082a): a document open, the
-           Documents label, the + and the document picker leave the header;
-           the explorer tree's / and folder menus make a document, its rows
-           open one. The heading stays for screen readers. The list (a phone,
-           or no document yet) keeps all of it. -->
+           Documents label and the document picker leave the header; the
+           explorer tree's rows open one. The heading stays for screen
+           readers. The list (a phone, or no document yet) keeps it. -->
       <!-- SPL-7384 (owner HUM-10, t1 f516f9d9): no Edit button on mobile;
            the title sits next to Back (5 mm / 19 px after it) and a double-tap
            or double-click on a drilled doc/section title opens it for editing -->
@@ -32,18 +52,20 @@
         :class="{ 'sr-only': docOpen, 'wsdocs-head__drill-title': drillEditable }"
         @click="onHeadingClick"
       >{{ phoneList && drillTitle ? drillTitle : t('ws_doctree.title') }}</h2>
-      <!-- owner t1 889e15d9: a new document is made through the + and its
-           modal, the issues page's pattern (SPL-978 round +; SPL-992 on a
-           phone it floats bottom right) -->
-      <button v-if="showNew" type="button" class="wsdocs-fab" data-test="ws-docs-new" aria-haspopup="dialog" :aria-label="t('ws_doctree.new_doc')" :title="t('ws_doctree.new_doc')" @click="newOpen = true">
-        <UiIcon name="plus" :size="22" :stroke-width="2.5" />
-      </button>
       <!-- SPL-2094 / SPL-3233: the doc view's bar (its contents toggle) teleports
            here on every width; SPL-6083 (msg 55440858): right of it the one
            file menu, in both views, holds Outline / Grid -->
       <div class="wsdocs-head__tools" data-test="ws-docs-head-tools">
         <div id="wsdocs-head-tools" class="wsdocs-head__slot" />
         <WorkspaceDocFileMenu v-if="docOpen && session" :items="fileItems" @choose="chooseFile" />
+      </div>
+      <!-- spec 196 section 9: the document's workspace tags, a lazy chunk,
+           hidden until +T (SPL-8073). Their slot is one fixed row hung under
+           the bar, outside the document's flow: opening them, the chunk and
+           the tags arriving move nothing (SPL-7830's landing rule), and they
+           show wherever the document is scrolled -->
+      <div v-if="showTags && tagsOpen && session" id="ws-docs-tags" class="wsdocs-tags" data-test="ws-docs-tags-slot">
+        <DocTagsBar ref="tagsBar" :doc="session.doc" :client="client" @close="closeTags" />
       </div>
     </header>
     <!-- SPL-7178 (owner HUM-10, csitea ef232b15, msg 5de11ee4: "it should be
@@ -82,13 +104,6 @@
         @title="(v) => { drillTitle = v }"
       />
       <template v-if="session && root && !phoneList">
-        <!-- spec 196 section 9: the document's workspace tags, a lazy chunk.
-             Its slot is in this chunk and one fixed row tall, so the chunk
-             and the tags arriving after a deep link landed move nothing
-             (R7 of SPL-7830: the heading ended 39.6 px under the header) -->
-        <div v-if="view === 'doc'" class="wsdocs-tags" data-test="ws-docs-tags-slot">
-          <DocTagsBar :doc="session.doc" :client="client" />
-        </div>
         <WorkspaceDocView v-if="view === 'doc'" ref="docView" :key="'doc' + mount" :changed="changed" :session="session" :root="root" :title="docTitle" :docs="docs" :background="docBg" @print="printBranch" @list="openList" @open="openAt" @renamed="renamed" />
         <WorkspaceGridView v-else :key="'grid' + mount" :session="session" :filter="String(route.query.q || '')" @print="printBranch" />
       </template>
@@ -160,8 +175,23 @@ const openHead = ref<{ id: string, title: string }>({ id: '', title: '' })
 const docTitle = computed(() => (openHead.value.id === docId.value ? openHead.value.title : ''))
 /* SPL-6083: a document on screen (not the phone's list): the header is its bar alone */
 const docOpen = computed(() => Boolean(docId.value) && !phoneList.value)
-/* the + makes a document from the list (a phone) or when there is none yet; with one open, the tree's menus do */
-const showNew = computed(() => (phoneList.value ? state.value === 'ready' || state.value === 'loading' : state.value === 'ready' && !docs.value.length))
+/* the + makes a document: from a phone's list, with none yet, and (SPL-8073) with one open */
+const showNew = computed(() => state.value === 'ready' || (phoneList.value && state.value === 'loading'))
+/* SPL-8073: +T shows the open document's tags, saves a typed one, else hides them, as on a topic (TopicTagsBar onPlusClick) */
+const showTags = computed(() => docOpen.value && Boolean(session.value) && view.value === 'doc')
+const tagsOpen = ref(false)
+const tagsBar = ref<{ full: boolean, save: () => boolean } | null>(null)
+const tagAdd = ref<{ focus: () => void } | null>(null)
+function onTagAdd() {
+  if (!tagsOpen.value) tagsOpen.value = true
+  else if (!tagsBar.value?.save()) tagsOpen.value = false
+}
+/** Escape in the tags: hidden, the focus back on +T */
+function closeTags() {
+  tagsOpen.value = false
+  tagAdd.value?.focus()
+}
+watch([docId, view], () => { tagsOpen.value = false })
 const docView = ref<InstanceType<typeof WorkspaceDocView> | null>(null)
 
 async function setQuery(q: Record<string, string>) {
@@ -458,24 +488,35 @@ defineExpose({ docs, docId, session, newOpen, pick, openAt, refreshDocs, docMove
 </script>
 
 <style scoped>
-.wsdocs-head { gap: 12px; flex-wrap: wrap; }
+/* SPL-8073 (owner HUM-10, t1 3f348d54, msg 58425d50: "20% less high than
+   now"): 69 px -> 55 px, the 44 px buttons and the 1 px line inside it */
+.wsdocs-head { position: relative; z-index: 2; gap: 12px; flex-wrap: wrap; min-height: 55px; padding-block: 5px; }
 .wsdocs-head__tools { display: flex; align-items: center; gap: 4px; margin-inline-start: auto; min-width: 0; }
 .wsdocs-head__slot { display: flex; min-width: 0; }
 .wsdocs-head__tools:not(:has(button)) { display: none; }
 .wsdocs-body { display: grid; align-content: start; gap: 8px; }
-/* spec 196 section 9: the tags row, reserved before its lazy chunk loads */
-.wsdocs-tags { height: 2rem; min-width: 0; }
+/* spec 196 section 9: the tags row, its box there before its lazy chunk loads */
+.wsdocs-tags {
+  position: absolute;
+  top: 100%;
+  inset-inline: 0;
+  height: 2rem;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
 /* SPL-7178: the page colour of the doc view's theme (.wsdoc--bg-<id>, -doc-background.css) */
 .wsdocs-body--sheet { background: var(--color-bg); color: var(--color-fg); }
-/* the issues page's + (issues.vue .issues-fab, SPL-978 / SPL-992), same size and look */
+/* a phone's list: the issues page's floating + (issues.vue .issues-fab, SPL-978 / SPL-992), same size and look */
 .wsdocs-fab {
-  position: relative;
-  flex: 0 0 auto;
+  position: fixed;
+  inset-inline-end: 16px;
+  bottom: calc(16px + max(var(--composer-dock-h, 0px), env(safe-area-inset-bottom, 0px)));
+  z-index: 15;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.5rem;
-  height: 2.5rem;
+  width: 56px;
+  height: 56px;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -483,7 +524,7 @@ defineExpose({ docs, docId, session, newOpen, pick, openAt, refreshDocs, docMove
   background: var(--color-accent);
   color: var(--color-on-accent);
   cursor: pointer;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 1px 2px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 3px 5px rgba(0, 0, 0, 0.2), 0 6px 10px rgba(0, 0, 0, 0.14), 0 1px 18px rgba(0, 0, 0, 0.12);
   transition: box-shadow 0.15s ease, background-color 0.15s ease, transform 0.1s ease;
 }
 .wsdocs-fab:hover {
@@ -496,23 +537,24 @@ defineExpose({ docs, docId, session, newOpen, pick, openAt, refreshDocs, docMove
   .wsdocs-fab:active { transform: none; }
 }
 @media (max-width: 820px) {
-  .wsdocs-fab {
-    position: fixed;
-    inset-inline-end: 16px;
-    bottom: calc(16px + max(var(--composer-dock-h, 0px), env(safe-area-inset-bottom, 0px)));
-    z-index: 15;
-    width: 56px;
-    height: 56px;
-    box-shadow: 0 3px 5px rgba(0, 0, 0, 0.2), 0 6px 10px rgba(0, 0, 0, 0.14), 0 1px 18px rgba(0, 0, 0, 0.12);
-  }
-  /* a document open: one strip (<= 46 px), no wrap: the Back chevron, then
-     the contents toggle and the file menu (two 44 px taps) at the end
-     (SPL-3233, SPL-6083). The heading is for screen readers only. */
   /* SPL-7384: drill-down title sits on the top row, ~5 mm (19 px) after Back */
-  .wsdocs-head:not(.wsdocs-head--doc) { flex-wrap: nowrap; gap: 19px; }
+  .wsdocs-head:not(.wsdocs-head--doc) { z-index: auto; flex-wrap: nowrap; gap: 19px; min-height: calc(var(--tap) + 8px); padding-block: 4px; }
   .wsdocs-head:not(.wsdocs-head--doc) h2 { flex: 1 1 0; min-width: 0; }
   .wsdocs-head__drill-title { touch-action: manipulation; }
-  .wsdocs-head--doc { flex-wrap: nowrap; min-height: 45px; padding-block: 0; gap: 8px; }
+  /* a document open: one strip, no wrap: the Back chevron, +, +T, then the
+     contents toggle and the file menu at the end (SPL-3233, SPL-6083,
+     SPL-8073). The heading is for screen readers only. The strip was 45 px,
+     now 36 (0.8x), lower than a 44 px tap: each button keeps its 44 px box,
+     which hangs 9 px under the strip, over the document, its icon centred in
+     the strip (the page clips above it, so none hangs there). */
+  .wsdocs-head--doc { flex-wrap: nowrap; height: 36px; min-height: 36px; padding-block: 0; gap: 8px; }
+  .wsdocs-head--doc :deep(:is(.mobile-back, .wsdoc__tool, .wsdoc-filemenu__btn)) { margin-bottom: -9px; padding-bottom: 9px; }
+  /* the two small ones: 44 px from one's centre to the next, so no two tap
+     boxes overlap; the boxes start at the strip's top as well */
+  .wsdocs-head__new { margin-inline-start: 4px; }
+  .wsdocs-head__tag { margin-inline-start: 14px; }
+  .wsdocs-head--doc :is(.wsdocs-head__new, .wsdocs-head__tag)::before { translate: 0 4.5px; }
+  .wsdocs-tags { height: calc(var(--tap) + 4px); }
   .wsdocs-head--doc .wsdocs-head__tools { flex: 0 0 auto; gap: 0; }
   /* SPL-7384: the open doc sheet owns its 2:1 left/right white space (WorkspaceDocView) */
   .wsdocs-body--sheet { padding-inline: 0; }

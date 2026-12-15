@@ -186,16 +186,16 @@ try {
   await p.waitForFunction(() => typeof window.__wsDocTreeCall === 'function', { timeout: STEP })
 
   /* SPL-6083 (owner t1 60bf4e56, msgs ce88082a, 55440858): a document open,
-     the header has no picker, no Documents label, no + and no Outline / Grid
-     pills; the page has no inline title box */
+     the header has no picker, no Documents label and no Outline / Grid pills;
+     the page has no inline title box. SPL-8073 (owner t1 3f348d54): it has the + */
   const head = await p.evaluate(() => {
     const seen = (sel) => [...document.querySelectorAll(sel)].some((el) => el.getBoundingClientRect().width > 1)
-    return { pick: seen('[data-test=ws-docs-select]'), plus: seen('[data-test=ws-docs-new]'), heading: seen('[data-test=ws-docs-heading]'),
+    return { noPlus: !seen('[data-test=ws-docs-new]'), pick: seen('[data-test=ws-docs-select]'), heading: seen('[data-test=ws-docs-heading]'),
       pills: seen('[data-test^=ws-docs-view-]'), inline: Boolean(document.querySelector('.wsdocs-body [data-test=ws-docs-new-title]')) }
   })
-  ok('a document open: no picker, no Documents label, no +, no view pills, no inline title box', Object.values(head).every((v) => !v), head)
+  ok('a document open: the +, no picker, no Documents label, no view pills, no inline title box', Object.values(head).every((v) => !v), head)
 
-  /* the modal (the tree's / menu): title required, Esc closes with nothing created */
+  /* the modal (the header's +): title required, Esc closes with nothing created */
   const before = (await hubDocs(p)).length
   await newDocDialog(p)
   await p.waitForSelector('[data-testid=ui-dialog] [data-test=ws-docs-new-title]', { visible: true, timeout: STEP })

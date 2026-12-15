@@ -580,7 +580,8 @@ try {
     if (row) {
       const gap = row.file.x - (row.toc.x + row.toc.w)
       ok(`${at}: TOC and the file menu sit on one line, side by side, <= 4px apart`, Math.abs(row.toc.y - row.file.y) < 2 && gap >= 0 && gap <= 4, { gap, toc: row.toc, file: row.file })
-      const inHead = (b) => b.y >= row.head.y && b.y + b.h <= row.head.y + row.head.h
+      /* SPL-8073: a phone's 36 px strip is lower than a 44 px tap: the box starts in it and hangs under it */
+      const inHead = (b) => b.y >= row.head.y && b.y + (mobile ? 36 : b.h) <= row.head.y + row.head.h
       ok(`${at}: both buttons sit in the header row`, [row.toc, row.file].every(inHead), { head: row.head, toc: row.toc, file: row.file })
       if (!mobile) {
         const right = row.head.x + row.head.w - (row.file.x + row.file.w)
@@ -600,8 +601,8 @@ try {
   await b.setViewport({ width: 1280, height: 800 })
   await b.goto(server.base + '/workspace/docs', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
   
-  // SPL-6083 (owner t1 60bf4e56, msg ce88082a): a document open, no + in the
-  // header (the tree's / menu makes one); the file menu wears the three bars
+  // SPL-8073 (owner t1 3f348d54, msg 44842c70): a document open, the + is in
+  // the header; SPL-6083 (t1 60bf4e56, msg ce88082a): the file menu wears the three bars
   // the contents toggle wore, the contents toggle an icon of its own
   await b.waitForSelector('[data-test=ws-doc-file-btn]', { timeout: 15000 }).catch(() => null)
   const icons = await b.evaluate(() => ({
@@ -609,7 +610,7 @@ try {
     file: document.querySelector('[data-test=ws-doc-file-btn] [data-icon]')?.getAttribute('data-icon') ?? '',
     toc: document.querySelector('[data-test=ws-doc-toc-toggle] [data-icon]')?.getAttribute('data-icon') ?? '',
   }))
-  ok('a document open: no + in the header', !icons.plus, icons)
+  ok('a document open: the + in the header', icons.plus, icons)
   ok('the file menu shows the three bars, the contents toggle an open book', icons.file === 'menu' && icons.toc === 'book-open', icons)
 
   // Verify the TOC and file menu buttons are in a tight row at the top (SPL-3233: print is in the file menu)

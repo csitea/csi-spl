@@ -304,7 +304,7 @@ async function newFolder(p, name, { row = '/', touch = false } = {}) {
 }
 
 /** a new document through the page's + and its modal */
-/* a document open, the header has no + (SPL-6083): a folder row's New document, else the + or the / menu */
+/* a document open, the header has the + (SPL-8073): a folder row's New document, else the + or the / menu */
 async function newDoc(p, title, row = '') {
   if (row) {
     await rowMenu(p, row)
@@ -337,7 +337,7 @@ async function desktopFolders(p) {
   await onPage(p)
   await p.waitForSelector('[data-test=qto-file-tree] [data-test=file-tree-row]', { visible: true, timeout: STEP }).catch(() => null)
   ok('1440: no + at the top of the explorer (msg 9663760c)', !(await p.$('#qto-file-tree button')), await p.$$eval('#qto-file-tree button', (els) => els.map((el) => el.getAttribute('aria-label'))))
-  ok('1440: a document open, the header has no + (SPL-6083, msg ce88082a): the tree\'s menus make one', !(await shown(p, '[data-test=ws-docs-new]')))
+  ok('1440: a document open, the header has the + (SPL-8073, t1 3f348d54, msg 44842c70)', await shown(p, '[data-test=ws-docs-new]'))
   const top = await rowKeys(p)
   ok('1440: a / row tops the tree, open, the top level one level under it', top[0] === '1 /' && top.slice(1).filter((r) => !r.endsWith(' Repository')).every((r) => !r.startsWith('1 '))
     && await p.$eval('#qto-file-tree [data-key="/"]', (el) => el.getAttribute('aria-expanded')).catch(() => null) === 'true', top)

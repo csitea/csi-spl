@@ -1,9 +1,9 @@
 // SPL-6083 (owner HUM-10, t1 60bf4e56, msgs ce88082a and 55440858): with a
 // Qto document open the page header has no document picker, no Documents
-// label, no + and no Outline / Grid pills. The e2e tests reach the same
+// label and no Outline / Grid pills (SPL-8073: the + is back in it). The e2e tests reach the same
 // actions the way a user now does:
-//   newDocDialog(p)  the + where the page still draws it (a phone's list, no
-//                    document yet), else the explorer tree's / row menu,
+//   newDocDialog(p)  the + where the page draws it, else the explorer tree's
+//                    / row menu (the page still reading its list),
 //                    New document (QtoFileTree; it makes the document at the
 //                    top level)
 //   setDocView(p, v) the header's file menu, Outline ('doc') or Grid ('grid')

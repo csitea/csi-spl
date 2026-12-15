@@ -826,13 +826,29 @@ named by the owner).
   the reader's human). Calendar: a top-level `tag:` narrows the store read
   (`CalendarQuery.Tags`); any `tag:` reads the page's tags once for the
   filter (OR, `-`), through the calendar search's own audience filter.
-- WUI, Qto documents: the document page shows the document's tags as chips
-  under its title, with an add field and a remove button on each chip (the
-  topic chips' look and rules: lower case, at most 10, `#` stripped); a chip
-  opens the search `tag:<slug>`. Loaded lazily, off the home chunk. Its slot
-  is in the page's own chunk and one fixed row tall (2rem; more chips scroll
-  sideways), so neither the late chunk nor the tags arriving move a deep
-  link's landed heading (R7 of SPL-7830: it ended 39.6 px under the header).
+- WUI, Qto documents (SPL-8073, owner HUM-10, t1 `3f348d54`, msgs 1f8f916a,
+  d7b80cc2, 44842c70, 2eefa6bc, 58425d50): the document page's bar, the one
+  with the contents toggle (the book), holds from the left the new-document
+  plus, then `+T`; the contents toggle and the file menu stay at the right.
+  The plus is the channel header's new-topic plus and `+T` the topics' own
+  (3.2), one component each (`HeaderPlusButton.vue`, `TagAddButton.vue`).
+  - The tags are hidden until `+T`. It shows the document's tags as chips with
+    an add field and a remove button on each chip (the topic chips' look and
+    rules: lower case, at most 10, `#` stripped); with text in the field it
+    saves that tag and keeps them open, with none it hides them, and so does
+    Escape. A chip opens the search `tag:<slug>`. Loaded lazily, off the home
+    chunk. The field has no suggestion list, unlike a topic's.
+  - Their slot is one fixed row (2rem; 48 px on a phone, for 44 px taps; more
+    chips scroll sideways) hung under the bar, over the document, outside its
+    flow. So neither opening them, nor the late chunk, nor the tags arriving
+    move a deep link's landed heading (R7 of SPL-7830: it ended 39.6 px under
+    the header), and they show wherever the document is scrolled.
+  - The bar is 0.8x its former height: 69 to 55 px on a desktop, 45 to 36 px
+    on a phone. 36 px is lower than a 44 px tap, so on a phone each button
+    keeps its 44 px box, which hangs under the bar. A phone's list of
+    documents keeps its floating + (SPL-992) and its own header height.
+  - Tests: `tests/e2e/docs-head-bar.test.mjs` (order, look, height, taps,
+    `+T`), `tests/e2e/doc-tags.test.mjs` (the tags, the landing).
 
 ### 9.5 Notes (waits on the owner)
 

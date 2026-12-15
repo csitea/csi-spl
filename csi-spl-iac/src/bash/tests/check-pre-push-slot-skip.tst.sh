@@ -71,10 +71,11 @@ plant() {
 }
 # the part body: a suite it starts asks for a slot the way run-all-tests.sh does
 _inner() {
-  local t0="$SECONDS"
   echo "INNER-HELD=${SPL_GATE_SLOT_HELD:-}"
+  # in ms (SPL-8104): $SECONDS read a skip that crossed a second boundary as 1
+  local t0; t0="$(ms)"
   gate_slot_acquire "inner suite"
-  echo "INNER-WAIT=$((SECONDS - t0)) INNER-FD=${GATE_SLOT_FD:-}"
+  echo "INNER-MS=$(($(ms) - t0)) INNER-FD=${GATE_SLOT_FD:-}"
   # a heavy run the suite starts in turn: it must queue (refused at the cap)
   local n0; n0="$(ms)"
   LIB="$LIB" SPL_GATE_SLOT_WAIT_MAX=1 SPL_GATE_SLOT_ON_MAX=refuse bash -c \
@@ -132,8 +133,12 @@ l1="$(grep ' PART short PASS ' "$T/pre-push.log" | grep -v 'HEAD=cafe')"
 [[ "$l1" == *"slot=skip-p50"* ]] && pass "1: its PART line carries slot=skip-p50" || fail "1: PART line: ${l1:-<none>}"
 [[ -n "$l1" && "$l1" != *slot-wait=* ]] && pass "1: and no slot-wait=" || fail "1: slot-wait= in: ${l1:-<none>}"
 check "2: the suite it starts sees the skip marker" "INNER-HELD=skip" "$out"
-check "2: and takes no slot, at once" "INNER-WAIT=0 INNER-FD=
+check "2: and takes no slot" "INNER-FD=
 " "$out"
+# a queued acquire waits out SPL_GATE_SLOT_WAIT_MAX=2 s, counted in whole $SECONDS:
+# always over 1000 ms (1767 ms seen); the skip returns in-process: under 1000 ms
+w2="$(sed -n 's/^INNER-MS=\([0-9]*\) .*/\1/p' <<<"$out")"
+[[ -n "$w2" && "$w2" -lt 1000 ]] && pass "2: at once (${w2}ms), it never queued" || fail "2: its acquire took ${w2:-<none>}ms (queued for the slot)"
 check "2: the marker is gone after the part" "AFTER-HELD=
 " "$out
 "

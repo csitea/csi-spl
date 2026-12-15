@@ -15,8 +15,11 @@
 #      0 for them with a SHED line. It cordons the box (the cordon file
 #      do_spl_box_cordon writes, by=cpu-guard, cordon_min minutes, renewed
 #      every tick while shed) and sends ONE note to the orchestrator.
-#   4. shed and under high - hysteresis_pct: UNDO. It removes the switch,
-#      lifts its own cordon (never one set by anyone else) and sends one note.
+#   4. shed and under high - hysteresis_pct for undo_after_samples (3) ticks
+#      in a row (SPL-8027; the count is <guard dir>/under, reset by any tick at
+#      or over that mark and by a SHED): UNDO. It removes the switch, lifts its
+#      own cordon (never one set by anyone else) and sends one note. While it
+#      counts the box stays shed and its cordon is renewed.
 #
 # The band, first one set wins (the box id is spl_box_name):
 #   CPU_GUARD_HIGH_PCT         the env (a test, or a hand run)
@@ -27,7 +30,8 @@
 #
 # Env: SPOOL_ROOT (/var/spool-hub); CPU_GUARD_DIR (<spool root>/.cpu-guard,
 # its sample and cnf cache); CRON_NO_STACK_SHED_FILE (<that dir>/shed);
-# CPU_GUARD_STAT (/proc/stat); CPU_GUARD_CNF_DIR (the csi-spl-cnf/csi-spl of
+# CPU_GUARD_STAT (/proc/stat); CPU_GUARD_UNDO_AFTER (else cnf
+# env.box.cpu_guard.undo_after_samples, else 3); CPU_GUARD_CNF_DIR (the csi-spl-cnf/csi-spl of
 # this tree); CPU_GUARD_ENV (SPOOL_FLEET_ENV of box.env, else prd);
 # CPU_GUARD_CORDON_DIR (<spool root>/dispatch/cordon); CPU_GUARD_ALERT_TO
 # (orchestrator); CPU_GUARD_ALERT_FROM (else SPOOL_AGENT_ID, else LEASE_ORCH);
@@ -44,6 +48,7 @@ HERE="${BASH_SOURCE[0]%/*}"
 SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
 DIR="${CPU_GUARD_DIR:-$SPOOL_ROOT/.cpu-guard}"
 SHED="${CRON_NO_STACK_SHED_FILE:-$DIR/shed}"
+UNDER="$DIR/under"
 CORDON_DIR="${CPU_GUARD_CORDON_DIR:-$SPOOL_ROOT/dispatch/cordon}"
 DRY="${DRY_RUN:-0}"
 BOX_ENV="${SPOOL_BOX_ENV:-$SPOOL_ROOT/box.env}"
@@ -65,13 +70,13 @@ boxenv() {
 
 box() { if declare -F spl_box_name >/dev/null; then spl_box_name; else printf '%s' "${HOSTNAME%%.*}"; fi; }
 
-# cnf_read: sets C_HIGH C_HYST C_MIN C_JOBS from the cnf, through a cache that
+# cnf_read: sets C_HIGH C_HYST C_MIN C_UNDO C_JOBS from the cnf, through a cache that
 # is read again only when a cnf file is newer than it (test -nt, no fork).
 cnf_read() {
   local dir="${CPU_GUARD_CNF_DIR:-$HERE/../../../../csi-spl-cnf/csi-spl}" envn
   envn="${CPU_GUARD_ENV:-$(boxenv SPOOL_FLEET_ENV || echo prd)}"
   local all="$dir/all.env.yaml" one="$dir/$envn.env.yaml" cache="$DIR/cnf.$envn.$BOX" l
-  C_HIGH="" C_HYST=10 C_MIN=10 C_JOBS=""
+  C_HIGH="" C_HYST=10 C_MIN=10 C_UNDO=3 C_JOBS=""
   [ -r "$all" ] || { say "WARN no cnf at $all: no cnf band, hysteresis 10, cordon 10 min, no job to shed"; return 0; }
   [ -r "$one" ] || one=""
   if [ ! -f "$cache" ] || [ "$all" -nt "$cache" ] || { [ -n "$one" ] && [ "$one" -nt "$cache" ]; }; then
@@ -81,13 +86,14 @@ cnf_read() {
       "high=" + ((($g.high_pct_by_box // {})[strenv(BOX)] // "") | tostring),
       "hyst=" + ($g.hysteresis_pct // 10 | tostring),
       "min=" + ($g.cordon_min // 10 | tostring),
+      "undo=" + ($g.undo_after_samples // 3 | tostring),
       "jobs=" + (($g.shed_jobs // []) | join(" "))] | .[]' "$all" ${one:+"$one"} >"$cache.tmp" 2>/dev/null &&
       mv -f "$cache.tmp" "$cache" || { rm -f "$cache.tmp"; say "WARN the cnf did not parse ($all${one:+ $one})"; return 0; }
   fi
   while IFS= read -r l; do
     case "$l" in
       high=*) C_HIGH="${l#high=}" ;; hyst=*) C_HYST="${l#hyst=}" ;;
-      min=*) C_MIN="${l#min=}" ;; jobs=*) C_JOBS="${l#jobs=}" ;;
+      min=*) C_MIN="${l#min=}" ;; undo=*) C_UNDO="${l#undo=}" ;; jobs=*) C_JOBS="${l#jobs=}" ;;
     esac
   done <"$cache"
 }
@@ -137,9 +143,12 @@ shed_on() {  # PCT HIGH
     for j in $C_JOBS; do printf '%s\n' "$j"; done; } >"$SHED.tmp" && mv -f "$SHED.tmp" "$SHED"
 }
 
+# under_reset: drops the count of ticks under low (a test, no fork when none).
+under_reset() { [ "$DRY" = 1 ] || [ ! -f "$UNDER" ] || rm -f "$UNDER"; }
+
 undo() {  # WHY
   if [ "$DRY" = 1 ]; then say "WOULD UNDO $1"; return 0; fi
-  rm -f "$SHED"; cordon_off
+  rm -f "$SHED" "$UNDER"; cordon_off
   say "UNDO $1"
   note "cpu-guard UNDO on $BOX: $1; the shed crons run again, the guard's cordon is lifted"
 }
@@ -174,11 +183,14 @@ if [ -z "$high" ]; then
   ((shed)) && undo "the band is gone"
   exit 0
 fi
-[[ "$high" =~ ^[0-9]{1,3}$ && "$C_HYST" =~ ^[0-9]{1,3}$ && "$C_MIN" =~ ^[0-9]{1,4}$ ]] && ((high >= 1 && high <= 100 && C_MIN >= 1)) ||
-  { say "FATAL a band must be 1..100 %, hysteresis 0..999, cordon_min >= 1: high='$high' ($src) hysteresis='$C_HYST' cordon_min='$C_MIN'"; exit 2; }
+undo_after="${CPU_GUARD_UNDO_AFTER:-$C_UNDO}"
+[[ "$high" =~ ^[0-9]{1,3}$ && "$C_HYST" =~ ^[0-9]{1,3}$ && "$C_MIN" =~ ^[0-9]{1,4}$ && "$undo_after" =~ ^[0-9]{1,3}$ ]] &&
+  ((high >= 1 && high <= 100 && C_MIN >= 1 && undo_after >= 1)) ||
+  { say "FATAL a band must be 1..100 %, hysteresis 0..999, cordon_min >= 1, undo_after_samples 1..999: high='$high' ($src) hysteresis='$C_HYST' cordon_min='$C_MIN' undo_after_samples='$undo_after'"; exit 2; }
 low=$((high - C_HYST))
 
 if ((pct > high)); then
+  under_reset
   if ((shed)); then
     [ "$DRY" = 1 ] || cordon_on
     say "SHED $BOX us+sy ${pct}% > ${high}% ($src): still shed"
@@ -190,7 +202,16 @@ if ((pct > high)); then
   note "cpu-guard SHED on $BOX: us+sy ${pct}% over its band high ${high}% ($src). Shed every-minute crons: ${C_JOBS:-none listed}; box cordoned. Undone below ${low}%."
   exit 0
 fi
-if ((shed && pct < low)); then undo "us+sy ${pct}% < ${low}% (high ${high}% - ${C_HYST})"; exit 0; fi
+if ((shed && pct < low)); then
+  n=0; [ -f "$UNDER" ] && { read -r n <"$UNDER" || true; }
+  [[ "$n" =~ ^[0-9]+$ ]] || n=0
+  n=$((n + 1))
+  if ((n >= undo_after)); then undo "us+sy ${pct}% < ${low}% (high ${high}% - ${C_HYST}), $n ticks in a row"; exit 0; fi
+  [ "$DRY" = 1 ] || { printf '%s\n' "$n" >"$UNDER"; cordon_on; }
+  say "SHED $BOX us+sy ${pct}% under ${low}% $n/$undo_after: still shed"
+  exit 0
+fi
+under_reset
 ((shed)) && { [ "$DRY" = 1 ] || cordon_on; say "SHED $BOX us+sy ${pct}% not under ${low}% yet: still shed"; exit 0; }
 say "OK $BOX us+sy ${pct}% <= ${high}% ($src)"
 exit 0

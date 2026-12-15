@@ -24,6 +24,11 @@
 #      verdict and keeps that sample (a hand run seconds after the cron's)
 #  11. the real manifest and cnf: every `* * * * *` row is in shed_jobs or on
 #      the test's KEEP list with its reason, never both (r18-01)
+#  12. UNDO waits for undo_after_samples (3) ticks in a row under the low
+#      mark (SPL-8027): one low sample then one over high is no UNDO and no
+#      second SHED; N-1 under then one between the marks resets the count;
+#      DRY_RUN=1 writes no counter; the band gone still UNDOes at once; a bad
+#      count exits 2
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -95,12 +100,15 @@ out="$(tick $B 50 25 "${H[@]}")"
 [[ "$out" == *"75% not under 70% yet: still shed"* && -e "$T/g-$B/shed" && "$(notes $B)" == 1 ]] &&
   pass "4 at 75 % (between 70 and 80): still shed" || fail "4 no flapping: $out"
 
+out="$(tick $B 40 20 "${H[@]}")"; out2="$(tick $B 40 20 "${H[@]}")"
+[[ "$out" == *"60% under 70% 1/3: still shed"* && "$out2" == *"under 70% 2/3: still shed"* && -e "$T/g-$B/shed" && -e "$T/cordon/$B" && "$(notes $B)" == 1 ]] &&
+  pass "5 under 70 % for 2 ticks of 3: still shed, counted, no note" || fail "5 counting: $out / $out2 / notes $(notes $B)"
 out="$(tick $B 40 20 "${H[@]}")"
-[[ "$out" == *"UNDO us+sy 60% < 70%"* && ! -e "$T/g-$B/shed" && ! -e "$T/cordon/$B" && "$(notes $B)" == 2 ]] &&
-  pass "5 under 70 %: UNDO, switch and cordon gone, one note" || fail "5 undo: $out / notes $(notes $B)"
+[[ "$out" == *"UNDO us+sy 60% < 70%"*"3 ticks in a row"* && ! -e "$T/g-$B/shed" && ! -e "$T/cordon/$B" && ! -e "$T/g-$B/under" && "$(notes $B)" == 2 ]] &&
+  pass "5 the 3rd tick in a row under 70 %: UNDO, switch, cordon and count gone, one note" || fail "5 undo: $out / notes $(notes $B)"
 
 # --- 6: someone else's cordon -------------------------------------------------
-B=boxb; H=(CPU_GUARD_HIGH_PCT=80); mkdir -p "$T/cordon"
+B=boxb; H=(CPU_GUARD_HIGH_PCT=80 CPU_GUARD_UNDO_AFTER=1); mkdir -p "$T/cordon"
 printf 'until=%s at=x by=c-001 min=240\n' "$((EPOCHSECONDS + 9999))" >"$T/cordon/$B"
 cp "$T/cordon/$B" "$T/other"
 tick $B 10 10 "${H[@]}" >/dev/null; tick $B 80 15 "${H[@]}" >/dev/null; tick $B 10 10 "${H[@]}" >/dev/null
@@ -114,7 +122,7 @@ tick $B 10 10 >/dev/null; out="$(tick $B 90 9)"
 B=boxenv; printf 'SPOOL_DESK_BOX=boxenv\nSPOOL_BOX_CPU_HIGH_PCT="70"\n' >"$T/$B.box.env"
 tick $B 10 10 >/dev/null; out="$(tick $B 60 15)"
 [[ "$out" == *"75% > 70% (box.env)"* && -e "$T/g-$B/shed" ]] && pass "7 box.env SPOOL_BOX_CPU_HIGH_PCT is the band" || fail "7 box.env: $out"
-out="$(tick $B 60 15 CPU_GUARD_HIGH_PCT=90)"
+out="$(tick $B 60 15 CPU_GUARD_HIGH_PCT=90 CPU_GUARD_UNDO_AFTER=1)"
 [[ "$out" == *"UNDO"* ]] && pass "7 the env band wins over box.env (75 % < 80 %: undone)" || fail "7 env wins: $out"
 B=boxc
 tick $B 10 10 >/dev/null; out="$(tick $B 50 15)"
@@ -196,6 +204,40 @@ for e in dev prd; do
     fail "11 $e: in neither shed_jobs nor KEEP: ${miss[*]:-none}; in both: ${both[*]:-none}; KEEP not an every-minute row: ${stale[*]:-none}; shed_jobs read: ${#SJ[@]}"
   unset SHED
 done
+
+# --- 12: UNDO only after undo_after_samples ticks in a row under low ----------
+# 2026-12-15 one box flipped SHED/UNDO 11 times in 97 min, three UNDOs lasting
+# 1-2 min, each one a window to place a lane on a box still at its band.
+B=boxf; H=(CPU_GUARD_HIGH_PCT=80)
+tick $B 10 10 "${H[@]}" >/dev/null; tick $B 60 30 "${H[@]}" >/dev/null
+out="$(tick $B 30 20 "${H[@]}")"; out2="$(tick $B 60 30 "${H[@]}")"
+[[ "$out" != *UNDO* && "$out2" == *"still shed"* && -e "$T/g-$B/shed" && "$(notes $B)" == 1 && ! -e "$T/g-$B/under" ]] &&
+  pass "12 one tick under 70 % then one over 80 %: no UNDO, no second SHED, one note, the count reset" ||
+  fail "12 flap: $out / $out2 / notes $(notes $B) (want 1)"
+B=boxg; H=(CPU_GUARD_HIGH_PCT=80)
+tick $B 10 10 "${H[@]}" >/dev/null; tick $B 60 30 "${H[@]}" >/dev/null
+tick $B 30 20 "${H[@]}" >/dev/null; tick $B 30 20 "${H[@]}" >/dev/null
+out="$(tick $B 50 25 "${H[@]}")"; out2="$(tick $B 30 20 "${H[@]}")"
+[[ "$out" == *"75% not under 70% yet: still shed"* && "$out2" == *"under 70% 1/3: still shed"* && -e "$T/g-$B/shed" && "$(notes $B)" == 1 ]] &&
+  pass "12 2 of 3 under 70 %, then 75 %: no UNDO, the count starts again at 1" || fail "12 reset between the marks: $out / $out2 / notes $(notes $B)"
+B=boxh; H=(CPU_GUARD_HIGH_PCT=80)
+tick $B 10 10 "${H[@]}" >/dev/null; tick $B 60 30 "${H[@]}" >/dev/null
+out="$(tick $B 30 20 "${H[@]}" DRY_RUN=1)"
+[[ "$out" == *"under 70% 1/3: still shed"* && ! -e "$T/g-$B/under" ]] && pass "12 DRY_RUN=1 counts in its line and writes no counter" || fail "12 dry run counter: $out"
+out="$(tick $B 30 20 "${H[@]}" CPU_GUARD_UNDO_AFTER=1 DRY_RUN=1)"
+[[ "$out" == *"WOULD UNDO"* && -e "$T/g-$B/shed" ]] && pass "12 DRY_RUN=1 at the count: WOULD UNDO, the switch kept" || fail "12 dry run undo: $out"
+tick $B 30 20 "${H[@]}" >/dev/null
+out="$(tick $B 30 20)"
+[[ "$out" == *"UNDO the band is gone"* && ! -e "$T/g-$B/shed" && ! -e "$T/g-$B/under" ]] &&
+  pass "12 the band gone while shed (count 1 of 3): UNDO at once" || fail "12 band gone: $out"
+cnf2="$T/cnf2"; mkdir -p "$cnf2"; sed 's/cordon_min: 10/cordon_min: 10\n      undo_after_samples: 2/' "$cnf/all.env.yaml" >"$cnf2/all.env.yaml"
+B=boxk; H=(CPU_GUARD_HIGH_PCT=80 CPU_GUARD_CNF_DIR="$cnf2")
+tick $B 10 10 "${H[@]}" >/dev/null; tick $B 60 30 "${H[@]}" >/dev/null
+out="$(tick $B 30 20 "${H[@]}")"; out2="$(tick $B 30 20 "${H[@]}")"
+[[ "$out" == *"under 70% 1/2: still shed"* && "$out2" == *"UNDO"*"2 ticks in a row"* ]] &&
+  pass "12 the cnf's undo_after_samples (2) is the count" || fail "12 cnf count: $out / $out2"
+B=boxi; tick $B 10 10 >/dev/null; out="$(tick $B 30 20 CPU_GUARD_HIGH_PCT=80 CPU_GUARD_UNDO_AFTER=0)"; rc=$?
+[[ $rc == 2 && "$out" == *"FATAL"*"undo_after_samples"* ]] && pass "12 a bad undo_after_samples (0) is refused, exit 2" || fail "12 bad count (rc $rc): $out"
 
 [[ $fails -eq 0 ]] && echo "PASS: all cpu-guard.tst.sh assertions" || echo "FAIL: $fails cpu-guard.tst.sh assertion(s)"
 exit $((fails > 0))

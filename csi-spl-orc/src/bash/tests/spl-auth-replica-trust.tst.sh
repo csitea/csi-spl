@@ -89,7 +89,7 @@ mk_overlay; WANT="$(want)"; WSRC="${WANT%%,*}"
 in_orc() {
   : >"$T/calls.log"; : >"$T/stdin"
   env -u CLOUDSDK_CONFIG -u ACCOUNT -u GCP_ACCOUNT -u DRY_RUN -u TENANT_ID -u TRUST_BY -u AUTH_REPLICA_OP -u AUTH_REPLICA_BOX \
-    HOME="$T/home" PATH="$T/stub:$PATH" STUB_LOG="$T/calls.log" T_STDIN="$T/stdin" \
+    HOME="$T/home" SPL_PRIVATE_CNF="$OVL" PATH="$T/stub:$PATH" STUB_LOG="$T/calls.log" T_STDIN="$T/stdin" \
     PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPL_STATE_DIR="$T/state" SPOOL_TEST=1 \
     ENV=prd TENANT_ID=t1 "$@" bash -c '
     set -uo pipefail

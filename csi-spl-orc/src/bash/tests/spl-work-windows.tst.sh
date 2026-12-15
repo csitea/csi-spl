@@ -44,7 +44,11 @@
 #      and its gate spl_ars_gate, only spl_ars_run stubbed) of a held lane
 #      a reboot left with no window and no process: restored (WD_BOOT_ID);
 #      a held lane retired during its hold: rc 3, the record dropped (GONE),
-#      no blocker, no retry; a lane whose topic the owner paused (spec 179,
+#      no blocker, no retry; a restart refused "this box has no agy CLI"
+#      (rc 1, SPL-8025) is tried once, the record dropped (NOT-HERE), ONE
+#      blocker naming the box; a held lane whose brief says "Box: box2
+#      ONLY" is not restarted on box1 (dropped, ONE blocker), restored on
+#      box2 (control); a lane whose topic the owner paused (spec 179,
 #      spl_paused_lane_why through TOPIC_PAUSED_CMD): not closed at 08:00,
 #      and a held one paused later is not restored at 20:00, its record
 #      dropped; a lane under two names (<id> -> <id>@<box>, CLE-111 ->
@@ -353,6 +357,28 @@ for m in 00 01 02 03; do tick "2026-12-01T19:${m}Z" >/dev/null; done
   fail "4 failed restore: held '$(held $ALL)', $(cat "$L/spool/c-100/lifetime/work-window-held"), sends $(cat "$L/send.log" 2>/dev/null)"
 rm -f "$L/restore.fail"; tick 2026-12-01T19:05Z >/dev/null
 [[ -z "$(held $ALL)" ]] && pass "4 the restore works on a later tick: the records gone" || fail "4 later restore: '$(held $ALL)'"
+# a refusal that never changes on this box (SPL-8025): the restart refuses
+# with the real spawn-window line and rc 1, as a-687 got 395 times on
+# 2026-12-14/15: dropped on the first try, ONE blocker naming the box
+printf '#!/bin/bash\necho "$1" >>"%s/restore.log"\necho "2026-12-15T01:48:30Z 20261215T0148Z-rs-$1 RS-SPAWN FAIL spawn printed no pane: spawn-window: REFUSED $1 (agy) on box1: the lane would start here and this box has no agy CLI for the agent user (measured there: claude,grok); nothing was spawned"\nexit 1\n' "$L" >"$L/bin/restore-nocli"
+chmod +x "$L/bin/restore-nocli"
+reset_l; tick 2026-12-01T07:00Z >/dev/null
+for m in 00 01 02 03 04 05; do tick "2026-12-01T19:${m}Z" WORK_WINDOW_LANES_RESTORE_CMD="$L/bin/restore-nocli" SPOOL_DESK_BOX=box1 >/dev/null; done
+if [[ -z "$(held $ALL)" && "$(grep -c '^c-100$' "$L/restore.log")" == 1 ]] &&
+   [[ "$(grep -c -- '--to orchestrator --kind blocker --task work-window-c-100' "$L/send.log")" == 1 ]] && grep -q "WORK WINDOW RESTORE NOT ON THIS BOX: c-100@box1" "$L/send.log" &&
+   grep -q "c-100 NOT-HERE .*this box has no agy CLI" "$L/spool/dispatch/work-window/lanes.log"; then
+  pass "4 a restart refused for a vendor CLI this box lacks (rc 1): tried once, the record dropped (NOT-HERE), ONE blocker naming the box, not retried on the next 5 ticks"
+else fail "4 no CLI: held '$(held $ALL)', restores $(grep -c '^c-100$' "$L/restore.log" 2>/dev/null), sends $(cat "$L/send.log" 2>/dev/null)"; fi
+# a held lane whose brief pins another box is never restarted here
+pin() { lane c-104 "a lane for the other box" refactor; printf 'Box: box2 ONLY\n' >>"$L/spool/c-104/lifetime/brief.md"
+  printf 'class=refactor\nlabel=%s\nheld_at=1\nopens_at=2\npane=%%104\npid=1104\ntries=0\n' "$LR" >"$L/spool/c-104/lifetime/work-window-held"; }
+reset_l; pin; out="$(tick 2026-12-01T19:00Z SPOOL_DESK_BOX=box1)"; tick 2026-12-01T19:01Z SPOOL_DESK_BOX=box1 >/dev/null
+a="$(held c-104)"; b="$(cat "$L/restore.log" 2>/dev/null)"; c="$(grep -c -- '--kind blocker --task work-window-c-104' "$L/send.log" 2>/dev/null)"
+reset_l; pin; tick 2026-12-01T19:00Z SPOOL_DESK_BOX=box2 >/dev/null; d="$(held c-104)"; e="$(cat "$L/restore.log" 2>/dev/null)"
+rm -rf "$L/spool/c-104"
+if [[ -z "$a" && -z "$b" && "$c" == 1 && -z "$d" && "$e" == c-104 ]] && grep -q 'c-104 NOT-HERE its brief says "Box: box2 ONLY"' <<<"$out"; then
+  pass "4 a held lane whose brief says Box: box2 ONLY: on box1 never restarted, the record dropped, ONE blocker; on box2 restored (control)"
+else fail "4 pinned: box1 held '$a' restores '$b' blockers '$c' | box2 held '$d' restores '$e': $out"; fi
 # one lane under two names (SPL-7535): the real dir <id>@<box> and the
 # symlink <id> -> <id>@<box>, as on one box; a role alias CLE-111 -> c-111, as
 # on another. The restart stub refuses a lane restarted seconds ago (the start

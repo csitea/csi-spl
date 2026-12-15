@@ -31,10 +31,15 @@
 # @description             (WD_BOOT_ID), so a lane whose window and process
 # @description             a reboot took is restored too. A refusal that
 # @description             never changes (rc 3: retired, done, gone) drops
-# @description             the record with no blocker (GONE). Any other
-# @description             failed restore keeps the record, its tries
-# @description             counted; the 3rd failure sends ONE blocker to the
-# @description             orchestrator, and it is tried again each tick.
+# @description             the record with no blocker (GONE). A lane this
+# @description             box may never run (SPL-8025: its brief says
+# @description             "Box: <other> ONLY", or the restart refuses
+# @description             "this box has no <kind> CLI") is not retried
+# @description             here: the record dropped, ONE blocker naming the
+# @description             box (NOT-HERE). Any other failed restore keeps
+# @description             the record, its tries counted; the 3rd failure
+# @description             sends ONE blocker to the orchestrator, and it is
+# @description             tried again each tick.
 # @description   OPEN    - a lane whose brief says `Blocker: <why>`
 # @description             (spl_ww_blocker, SPL-7709; owner msg 6ab8dfbf
 # @description             "The rule should be for non-blockers only") is
@@ -193,8 +198,9 @@ spl_wwl_restore_all() {  # NOW
 }
 
 # RESTORE one lane: ID CLASS NOW. The record goes first (the rotation and
-# the watchdog read it); a paused topic or a refusal that never changes
-# (rc 3) leaves it gone; any other failed restart puts it back, tries + 1.
+# the watchdog read it); a paused topic, a refusal that never changes (rc 3)
+# or a lane this box may not run (NOT-HERE) leaves it gone; any other failed
+# restart puts it back, tries + 1.
 spl_wwl_restore() {
   local id="$1" c="$2" rec="$SPOOL_ROOT/$1/lifetime/work-window-held" keep n rc=0 out why
   if why="$(spl_wwl_paused "$id")"; then
@@ -209,12 +215,16 @@ spl_wwl_restore() {
   fi
   keep="$(cat "$rec" 2>/dev/null)" && [[ -n "$keep" ]] || { spl_wwl_log "$id" SKIP "its held record is gone (restored under another name this tick)"; return 0; }
   rm -f "$rec"
+  if why="$(spl_wwl_pinned_elsewhere "$id")"; then spl_wwl_not_here "$id" "$why"; return 0; fi
   out="$(spl_wwl_restart "$id" 2>&1)" || rc=$?
   if (( rc == 0 )); then
     WWL_RESTORED=$((WWL_RESTORED + 1)); spl_wwl_log "$id" RESTORED "class ${c:-?} open: a new session from its handoff (do_spl_agent_restart CAUSE=work-window)"; return 0
   fi
   if (( rc == 3 )); then
     spl_wwl_log "$id" GONE "nothing to restore (rc 3): $(grep -m1 '^REFUSED' <<<"$out" | cut -c1-300); the record dropped, no blocker"; return 0
+  fi
+  if why="$(grep -m1 -oE 'REFUSED [^ ]+ \([a-z]+\) on [^:]+: [^(]*this box has no [a-z]+ CLI' <<<"$out")"; then
+    spl_wwl_not_here "$id" "the restart refused (rc $rc): $why"; return 0
   fi
   n="$(sed -n '/^tries=/{s///p;q;}' <<<"$keep")"; n=$(( ${n:-0} + 1 ))
   printf '%s\n' "$(grep -v '^tries=' <<<"$keep")" "tries=$n" >"$rec"
@@ -246,13 +256,40 @@ spl_wwl_paused() {  # ID
   spl_paused_lane_why "$1"
 }
 
+# spl_box_name: the box name from the config, never the hostname (SPL-4201)
+spl_wwl_box() {
+  declare -F spl_box_name >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-desk-box.func.sh"
+  spl_box_name
+}
+
+# 'its brief says "Box: <box> ONLY"' when ID's brief pins a box other than
+# this one (the line spl_spawn_place_pin_stays reads); 1 otherwise, also
+# when this box has no name (fail-open: restored as before).
+spl_wwl_pinned_elsewhere() {  # ID
+  local b="$SPOOL_ROOT/$1/lifetime/brief.md" l p here
+  [[ -r "$b" ]] || return 1
+  l="$(grep -m1 -oiE '^[-*_ ]*Box:[*_ ]*[a-z0-9][a-z0-9.-]*[*_ ]+only\b' "$b")" || return 1
+  p="$(sed -E 's/^[-*_ ]*Box:[*_ ]*//I; s/[*_ ]+only$//I' <<<"$l")"
+  here="$(spl_wwl_box)"
+  [[ -n "$here" && "${p,,}" != "${here,,}" ]] || return 1
+  printf 'its brief says "%s"' "$(grep -oiE 'Box:[*_ ]*[a-z0-9][a-z0-9.-]*[*_ ]+only' <<<"$l")"
+}
+
+# A lane this box may never run (SPL-8025): not retried here, its record
+# stays dropped, ONE blocker naming the box. Before, a-687 was retried 395
+# times on a box with no agy CLI and raised one blocker at try 3.
+spl_wwl_not_here() {  # ID WHY
+  spl_wwl_log "$1" NOT-HERE "$2; this box may not run it: the record dropped, not retried here"
+  spl_wwl_send "$1" "**WORK WINDOW RESTORE NOT ON THIS BOX: $1@$(spl_wwl_box).** Its window is open, but $2. The record is dropped and the tick does not try again here; restore it on the box its brief allows (handoff $SPOOL_ROOT/$1/handoff.md, worktree kept). Log: $WWL_LOG (spec 166 row B10)."
+}
+
 # ONE blocker to the orchestrator when a held lane failed its 3rd restore.
 spl_wwl_blocker() {  # ID N OUT
-  local send="${WORK_WINDOW_LANES_SEND:-$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/scripts/spool-send.sh}" box
-  # spl_box_name: the box name from the config, never the hostname (SPL-4201)
-  declare -F spl_box_name >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-desk-box.func.sh"
-  box="$(spl_box_name)"
-  bash "$send" --from "$1" --to orchestrator --kind blocker --task "work-window-$1" \
-    --body "**WORK WINDOW RESTORE FAILED: $1@$box.** Its window is open, but $2 restores (do_spl_agent_restart CAUSE=work-window) failed; the lane stays closed (handoff $SPOOL_ROOT/$1/handoff.md, worktree kept) and the tick tries again each minute. Last output: $(tail -n 3 <<<"$3" | tr '\n' ' ' | cut -c1-400). Log: $WWL_LOG (spec 166 row B10)." >/dev/null 2>&1 ||
+  spl_wwl_send "$1" "**WORK WINDOW RESTORE FAILED: $1@$(spl_wwl_box).** Its window is open, but $2 restores (do_spl_agent_restart CAUSE=work-window) failed; the lane stays closed (handoff $SPOOL_ROOT/$1/handoff.md, worktree kept) and the tick tries again each minute. Last output: $(tail -n 3 <<<"$3" | tr '\n' ' ' | cut -c1-400). Log: $WWL_LOG (spec 166 row B10)."
+}
+
+spl_wwl_send() {  # ID BODY
+  local send="${WORK_WINDOW_LANES_SEND:-$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/scripts/spool-send.sh}"
+  bash "$send" --from "$1" --to orchestrator --kind blocker --task "work-window-$1" --body "$2" >/dev/null 2>&1 ||
     spl_wwl_log "$1" WARN "the blocker to the orchestrator was not sent"
 }

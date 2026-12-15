@@ -298,6 +298,12 @@
 #        NOT-list test, the author's do_check_pre_push, another row's test
 #        -> rc 0; CONTROLS a test in the own row, in Files: ONLY or a
 #        do_check_pre_push in the cell that ran: misses -> rc 1
+#    51. a sibling seat never placed (SPL-8024): no identity record, no
+#        lane branch, its spawn ask(s) on the hub (placement
+#        <vendor>:[hand-<box>-]<slug>) declined or dead -> rc 0, one GO
+#        (was rc 10, WAIT); controls (rc 10): an open queue row, a declined
+#        ask re-queued, an ask open / acked / paused, one placed (done), no
+#        ask for the slug (a hand placement), the hub unread
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -2230,6 +2236,51 @@ got=0
 out="$(env SPOOL_ROOT="$S" bash -c 'source "$1" || exit 97; _spl_review_go_c4_missing "$2" "$3"' _ "$FUNC" "$T/c50-none.md" "$L37" 2>&1)" || got=$?
 [[ $got == 1 && $out == *unreadable* ]] && pass "50. red_w1_unreadable_brief (c4) -> rc 1" ||
   fail "50. red_w1_unreadable_brief (c4) rc=$got (want 1) out=$(head -c 300 <<<"$out")"
+
+# --- 51. a sibling seat never placed: its spawn ask declined, no record (SPL-8024) ----------------------------
+# SPL-7994 g-222 PASS ae538087 and SPL-8012 g-226 PASS c313a8f5 each WAITed rc 10 on an agy seat whose ask
+# (e19dfcc5, f53033e7) was declined when the R7 moved to grok: no identity record, no lane branch, the
+# brief left in dispatch/briefs. The hub stub answers `ask list` with $ASKS_JSON and logs its args.
+cat >"$T/asks.sh" <<'HUB'
+#!/bin/sh
+echo "$*" >>"$ASKS_LOG"
+[ "$1" = ask ] && [ "$2" = list ] && [ -z "${ASKS_STUB_FAIL:-}" ] || exit 1
+cat "$ASKS_JSON"
+HUB
+chmod +x "$T/asks.sh"
+run51() { run ASKS_FLEET=main LANE_BOX=boxa ASKS_HUB_CMD="$T/asks.sh" ASKS_JSON="$T/s/asks.json" ASKS_LOG="$T/s/asks.log" "$@"; }
+# reset51 <state>:<placement>...: reset17 without m-874's record (the seat never spawned), one ask per arg
+reset51() {
+  local a n=0 rows=()
+  reset17; rm -f "$S/agents/retired/m-874."*.json
+  for a in "$@"; do
+    n=$((n + 1)); rows+=("{\"ask_id\":\"5100000$n-0000-4000-8000-000000000000\",\"state\":\"${a%%:*}\",\"placement\":\"${a#*:}\"}")
+  done
+  local IFS=,; printf '{"asks":[%s]}\n' "${rows[*]}" >"$T/s/asks.json"
+}
+for gone in "declined:agy:hand-boxa-c002-x-mistral-reviewer|declined" "dead:mistral:c002-x-mistral-reviewer|dead" \
+            "declined:agy:c002-x-mistral-reviewer declined:grok:c002-x-mistral-reviewer|declined"; do
+  read -r -a a51 <<<"${gone%%|*}"; reset51 "${a51[@]}"
+  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 51000000-0000-4000-8000-000000000001)
+  run51 REVIEW_GO_MSG="$f"; rc=$?
+  (( rc == 0 && $(gos) == 1 && $(waits) == 0 )) && grep -qE "^PASS [^ ]+ 51000000-0000-4000-8000-000000000001 $TASK c-222 g-111 $SHA$" "$LOG" &&
+    grep -q "review seat c002-x-mistral-reviewer was never placed (ask 51000001 ${gone#*|}, no identity record)" "$T/out" &&
+    grep -q '^ask list --fleet main --role orch --all$' "$T/s/asks.log" &&
+    pass "51. RED CONTROL: a sibling seat with no record whose ask(s) ${gone%%|*} -> never placed, rc 0, one GO" ||
+    fail "51. unplaced ${gone%%|*} rc=$rc gos=$(gos) waits=$(waits) out=$(tail -3 "$T/out")"
+done
+for held in "an open queue row|queued:agy:c002-x-mistral-reviewer" \
+            "a declined ask re-queued|declined:agy:c002-x-mistral-reviewer queued:grok:c002-x-mistral-reviewer" \
+            "an ask open, acked or paused|open:agy:c002-x-mistral-reviewer acked:agy:c002-x-mistral-reviewer paused:agy:c002-x-mistral-reviewer" \
+            "a declined ask and one placed (done)|declined:agy:c002-x-mistral-reviewer done:grok:c002-x-mistral-reviewer" \
+            "no ask for its slug (a hand placement)|declined:agy:c002-x-other-reviewer declined:agy:c002-x-mistral-reviewer-2" \
+            "the hub unread|declined:agy:c002-x-mistral-reviewer|ASKS_STUB_FAIL=1"; do
+  IFS='|' read -r h51 a51s e51 <<<"$held"; read -r -a a51 <<<"$a51s"; reset51 "${a51[@]}"
+  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 51000000-0000-4000-8000-000000000002)
+  run51 REVIEW_GO_MSG="$f" ${e51:+"$e51"}; rc=$?
+  (( rc == 10 && $(gos) == 0 && $(waits) == 1 )) && grep -q 'c002-x-mistral-reviewer' "$T/s/sent.log" &&
+    pass "51. control: a sibling seat with no record and $h51 still holds the GO (rc 10)" || fail "51. $h51 rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+done
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

@@ -106,7 +106,12 @@
 # @description       seat's PASS; a seat retired (every identity record
 # @description       titled <slug> is in agents/retired/, none live) that
 # @description       sent the holder no review line for the sha waits for
-# @description       nothing (it was re-placed, SPL-4316)
+# @description       nothing (it was re-placed, SPL-4316); a seat with no
+# @description       identity record and no lane branch whose spawn asks on
+# @description       the hub (placement <vendor>:[hand-<box>-]<slug>, every
+# @description       state) were all declined or dead was never placed and
+# @description       waits for nothing (SPL-8024); the hub unread, or no
+# @description       such ask (a hand placement), it still waits
 # @description A docs-only land request (rounds-rulebook 2.7.3, SPL-6924;
 # @description owner HUM-10, t1 d14b7820, poll c31f5a38 "A - Yes") is a line
 # @description `docs-only: <author>@<box> <40-hex sha> review/<slug>` sent by
@@ -571,8 +576,11 @@ _spl_review_go_siblings() {
     [[ "$base" == "$own" ]] || cmp -s "$f" "$2" && continue
     [[ "$(_spl_review_go_row "$f" "$4" '@@no-task@@' | cut -f1)" == "$3" ]] || continue
     grep -qE "^WAIT [^ ]+ [^ ]+ [^ ]+ $3 [^ ]+ $4 (hand-[A-Za-z0-9._]+-)?${base//./\\.}\$" "$5" 2>/dev/null && continue
-    gone="$(_spl_review_go_gone "$base" "$4" "$6")" &&
-      { do_log "INFO review seat $slug ($gone) retired with no review line for ${4:0:12}: re-placed, not waited for" >&2; continue; }
+    if gone="$(_spl_review_go_gone "$base" "$4" "$6")"; then
+      if [[ "$gone" == unplaced:* ]]; then do_log "INFO review seat $slug was never placed (${gone#unplaced: }, no identity record): not waited for" >&2
+      else do_log "INFO review seat $slug ($gone) retired with no review line for ${4:0:12}: re-placed, not waited for" >&2; fi
+      continue
+    fi
     miss+=("$slug")
   done < <(grep -lF -- "${4:0:7}" "$SPOOL_ROOT"/dispatch/briefs/*.md 2>/dev/null)
   echo "${miss[*]}"
@@ -588,14 +596,16 @@ _spl_review_go_bare() {
 # <slug> is a retired one (agents/retired/<id>.<spawned>.json, written by
 # agent-id-retire.sh), none is live (agents/<id>.json), and none of those ids
 # sent the holder (inbox/, archive/) a review line for <sha>. A seat not yet
-# spawned (no record), live, or whose PASS or FAIL is in the spool: rc 1.
+# spawned (no record), live, or whose PASS or FAIL is in the spool: rc 1;
+# a seat with no record and no lane branch is gone only when it was never
+# placed (_spl_review_go_never_placed, `unplaced: ...` on stdout, SPL-8024).
 # A claude or agy record's title is "" (SPL-6810), so a seat is also the id
 # of a lane branch <id>-<slug> (`[hand-<box>-]`, `-<n>` allowed), which the
 # spawn makes for every vendor and a rotation keeps: from the branch's reflog
 # (its creation), with a retired record of that id spawned no earlier (an
 # older one is an earlier lane; the id is then still spawning) and no live one.
 _spl_review_go_gone() {
-  local gd
+  local gd rc
   gd="$(git -C "$(_spl_review_go_repo)" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
   python3 - "$SPOOL_ROOT" "$1" "$2" "$3" "$gd" <<'EOF_PY'
 import calendar, glob, json, os, re, sys, time
@@ -640,7 +650,7 @@ if ids("*.json") or live & set(br):
     sys.exit(1)
 gone = ids(os.path.join("retired", "*.json")) | {r["id"] for f, r in recs(os.path.join("retired", "*.json")) if r["id"] in br and spawned(f, r) >= br[r["id"]]}
 if not gone:
-    sys.exit(1)
+    sys.exit(1 if br else 2)
 line = re.compile(r"review: (?:%s)@\S+ [a-z]+ [A-Z]+ %s" % ("|".join(map(re.escape, sorted(gone))), sha))
 for sub in ("inbox", "archive"):
     for f in glob.glob(os.path.join(root, holder, sub, "*.json")):
@@ -653,6 +663,24 @@ for sub in ("inbox", "archive"):
             continue
 print(" ".join(sorted(gone)))
 EOF_PY
+  rc=$?
+  (( rc == 2 )) || return "$rc"
+  _spl_review_go_never_placed "$1"
+}
+
+# _spl_review_go_never_placed <slug>: 0, `unplaced: ask <id8> <state>` on
+# stdout, when the seat was never placed: the hub's spawn asks of every
+# state (read as do_spl_asks_open reads them) hold one whose placement is
+# <vendor>:[hand-<box>-]<slug>, and every such ask was declined or went dead
+# (none open, acked, queued, paused, or done = placed). The hub unread or no
+# such ask (a hand placement has none): rc 1, it may still be spawning.
+_spl_review_go_never_placed() {
+  local asks
+  asks="$(spl_asks_init >/dev/null 2>&1 && spl_asks_hub_list)" || return 1
+  jq -e -r --arg s "$1" '
+    [.[] | select((.placement // "") | sub("^[^:]*:"; "") | sub("^hand-[A-Za-z0-9._]+-"; "") == $s)] as $m
+    | if ($m | length) > 0 and all($m[]; .state == "declined" or .state == "dead")
+      then "unplaced: ask \($m[0].ask_id[0:8]) \($m[0].state)" else empty end' <<<"$asks" 2>/dev/null || return 1
 }
 
 # _spl_review_go_abrief <author> <reviewer brief> <author box> <review

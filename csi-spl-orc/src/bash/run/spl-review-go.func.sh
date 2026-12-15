@@ -954,6 +954,44 @@ for l in sys.stdin.read().split("\n"):
 '
 }
 
+# _spl_review_go_not_task: stdin to stdout, each sentence (one line cut after
+# a `.` `!` `?` before a space) less a keyword that names no step of the task
+# (SPL-8117; 3 of 3 R7 GOs in one hour held rc 4 on one): (1) a sentence
+# that names the owner's GO and says the lane never runs it itself (`you
+# never run DRY_RUN=0 yourself`) is dropped, unless it opens with apply / run
+# / set / write / install or holds a command (./run, make, terraform, ...);
+# (2) `apply` after a rule word and you / we / they (`the rule you apply`)
+# when the sentence names no target (prd, dev, db, step, terraform, IAM, ...);
+# (3) `ENV=prd` in a sentence whose every action or make target is a render
+# or a plan (do_tpl_gen, do-generate-config-for-step, do_tf_plan /
+# do-tf-plan) and that holds no DRY_RUN=0, apply or other command. Any other
+# shape still holds.
+_spl_review_go_not_task() {
+  python3 -c '
+import re, sys
+OWNER = re.compile(r"(?i)\bowner(?:\x27s|\u2019s)?\s+GO\b")
+SELF = re.compile(r"(?i)\byou\s+(?:never|do\s+not|don\x27t|must\s+not)\s+run\b[^.!?]*\byourself\b")
+OPEN = re.compile(r"(?i)^[\s*>|-]*(?:[0-9]+[.)]\s*)?`?(?:apply|run|re-run|set|write|install)\b")
+CMD = re.compile(r"(?i)(?:\./run|&&|-a\s+do_|\b(?:terraform|gcloud|make|sudo|psql|kubectl|docker|curl|ssh)\b)")
+TGT = re.compile(r"(?i)\b(?:prd|prod|production|dev|live|database|db|schema|sql|migrations?|steps?|terraform|tf|tfvars|gcp|cloud|iam|billing|infra|provision)\b")
+RULE = re.compile(r"(?i)(\b(?:rules?|criteria|criterion|heuristics?|polic(?:y|ies)|logic|conventions?)\s+(?:you|we|they)\s+)apply\b")
+ACT = re.compile(r"(?i)\bdo[-_][\w-]+")
+RENDER = {"do_tpl_gen", "do-generate-config-for-step", "do_generate_config_for_step", "do_tf_plan", "do-tf-plan"}
+OTHER = re.compile(r"(?i)DRY_RUN=0|\bapply\b|\b(?:terraform|gcloud|psql|kubectl|curl|ssh|docker|sudo)\b")
+def one(s):
+    if OWNER.search(s) and SELF.search(s) and not OPEN.match(s) and not CMD.search(s):
+        return ""
+    if not TGT.search(RULE.sub(r"\1", s)):
+        s = RULE.sub(r"\1", s)
+    acts = {a.lower() for a in ACT.findall(s)}
+    if acts and acts <= RENDER and not OTHER.search(s):
+        s = s.replace("ENV=prd", "")
+    return s
+for l in sys.stdin.read().split("\n"):
+    print("".join(one(s) for s in re.split(r"(?<=[.!?])(?=\s)", l)))
+'
+}
+
 # _spl_review_go_owner_go <author brief> <holder>: 0 when the brief's
 # instruction text (_spl_review_go_instr) names no owner-go keyword, or its
 # `Owner-go: <msg id>` names a message from HUM-<n> found in the holder's
@@ -971,7 +1009,7 @@ _spl_review_go_owner_go() {
   local kw id text b='(^|[^-_./[:alnum:]]|(^|[^_[:alnum:]])[-./])' a='([^-_./[:alnum:]]|$|[-./]([^_[:alnum:]]|$))'
   local fixed='do-provision|do_provision|do-tf-apply|do_tf_apply|do_spl_desk_up|PROBE_PRD_GO|DRY_RUN=0|ENV=prd|service account key|/etc/'
   text="$(_spl_review_go_instr "$1")" || text="$(cat "$1")"
-  text="$(_spl_review_go_prose_slash <<<"$text")"
+  text="$(_spl_review_go_not_task <<<"$text" | _spl_review_go_prose_slash)"
   kw="$(grep -oiE "${b}apply${a}" <<<"$text" | grep -oiE 'apply')"
   [[ -n "$kw" ]] || kw="$(grep -oE "${fixed}|${b}(IAM|billing)${a}" <<<"$text" | grep -oE "${fixed}|IAM|billing")"
   [[ -n "$kw" ]] || return 0

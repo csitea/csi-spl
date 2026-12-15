@@ -2282,5 +2282,47 @@ for held in "an open queue row|queued:agy:c002-x-mistral-reviewer" \
     pass "51. control: a sibling seat with no record and $h51 still holds the GO (rc 10)" || fail "51. $h51 rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
 done
 
+# --- 52. a keyword that names no step of the task is no owner go (SPL-8117) -----------------------------
+# 3 of 3 R7 GOs in one hour held rc 4 (reviews 82bcc8e6, 495288f8, 654411ca):
+# a DRY_RUN=0 the lane defers to the owner's GO form, `apply` in "the rule you
+# apply" and `ENV=prd` beside a do_tpl_gen render. The 3 lines are the briefs'
+# own (want 0); the controls are owner-gated steps (want 1).
+B52="$T/b52" && rm -rf "$B52" && mkdir -p "$B52"
+b52() { printf '%s\n' "$3" >"$B52/$2-$1.md"; }
+b52 red_8002_go_form 0 $'## Do\n4. Dry run on deb: paste its output in your READY. The real apply (a root change on a box) runs ONLY after the owner\'s GO form; the holder raises the form, you never run DRY_RUN=0 yourself.'
+b52 red_8085_rule 0 $'## Do\n   A manual priority set on a lane or issue (prio_lock / an explicit override) is kept: name the rule you apply in the note, and ask the holder before choosing if spec 153 3.31/3.34 does not settle it.'
+b52 red_8083_render 0 $'## Do\n2. Re-render: `cd csi-spl-iac && ENV=dev ./run -a do_tpl_gen` and `ENV=prd`, then `git diff --exit-code` on the rendered files only after committing them.'
+b52 ctrl_provision 1 $'## Do\n1. Run `make do-provision` for step 019.'
+b52 ctrl_toolchain 1 $'## Do\n1. run do_box_toolchain_install DRY_RUN=0 on deb.'
+b52 ctrl_after_owner_go 1 $'## Do\n1. Apply step 019 only after the owner\'s GO.'
+b52 ctrl_go_form_opens_apply 1 $'## Do\n1. Apply step 019 now, the rerun waits for the owner\'s GO, you never run it yourself.'
+b52 ctrl_go_form_cmd 1 $'## Do\n1. After the owner\'s GO run `DRY_RUN=0 ./run -a do_x`; you never run it yourself.'
+b52 ctrl_go_form_next 1 $'## Do\n1. The owner\'s GO form is raised, you never run it yourself. Then run with DRY_RUN=0.'
+b52 ctrl_rule_to_prd 1 $'## Do\n1. Name the rule you apply to prd.'
+b52 ctrl_render_and_up 1 $'## Do\n1. Run `ENV=prd ./run -a do_tpl_gen` and `ENV=prd ./run -a do_spl_desk_up`.'
+b52 ctrl_prd_plain 1 $'## Do\n1. Run `ENV=prd ./run -a do_x` once.'
+b52 ctrl_render_dry 1 $'## Do\n1. Run `ENV=prd DRY_RUN=0 ./run -a do_tpl_gen`.'
+# shellcheck disable=SC2016 # the script is single-quoted on purpose
+env SPOOL_ROOT="$S" bash -c 'source "$1" || exit 97
+  for b in "$2"/*.md; do _spl_review_go_owner_go "$b" c-002 >/dev/null; r=$?; echo "$(basename "$b" .md) $r"; done' _ "$FUNC" "$B52" >"$T/b52.out" 2>&1
+bad=$(awk '{ split($1, w, "-"); if (w[1] != $2) print }' "$T/b52.out")
+n=$(wc -l <"$T/b52.out")
+[[ -z "$bad" && $n == 13 ]] &&
+  pass "52. RED CONTROL: the 3 false-hold lines pass the owner-go scan, the 10 owner-gated controls hold" ||
+  fail "52. scan n=$n (want 13), wrong: ${bad:-none} out=$(head -c 600 "$T/b52.out")"
+for p in red_8002_go_form red_8085_rule red_8083_render; do
+  reset; abrief c-222 "$(cat "$B52/0-$p.md")"
+  rlog g-111 "bash csi-spl-orc/src/bash/tests/foo.tst.sh"
+  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 52000000-0000-4000-8000-000000000001)
+  run REVIEW_GO_MSG="$f"; rc=$?
+  (( rc == 0 && $(gos) == 1 )) && pass "52. RED CONTROL: the $p brief line passes [4] -> GO" ||
+    fail "52. $p rc=$rc out=$(tail -2 "$T/out")"
+done
+for p in 'do-provision|ctrl_provision' 'DRY_RUN=0|ctrl_toolchain'; do
+  reset; abrief c-222 "$(cat "$B52/1-${p#*|}.md")"
+  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 52000000-0000-4000-8000-000000000002)
+  run REVIEW_GO_MSG="$f"; refused "52. control: ${p#*|} still holds" $? 4 "owner-go keyword '${p%%|*}'"
+done
+
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

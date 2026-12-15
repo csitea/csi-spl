@@ -267,7 +267,8 @@ handle() {  # INBOX_ID FILE
   : >"$out" && chmod 600 "$out"
   log_line RUNNING "$msg" "$from" "$name ($RUN_ACTION, ${#RUN_ENV[@]} args, timeout ${RUN_TIMEOUT}s)"
   t0="$(date +%s)"
-  ( cd "$RUN_DIR" && exec env ${RUN_ENV[@]+"${RUN_ENV[@]}"} timeout -k 10 "$RUN_TIMEOUT" ./run -a "$RUN_ACTION" ) </dev/null >"$out" 2>&1
+  # DRY_RUN is stripped: a DRY_RUN=0 in the cron env or box.env must never turn a read-only row into a write.
+  ( cd "$RUN_DIR" && exec env -u DRY_RUN ${RUN_ENV[@]+"${RUN_ENV[@]}"} timeout -k 10 "$RUN_TIMEOUT" ./run -a "$RUN_ACTION" ) </dev/null >"$out" 2>&1
   code=$?
   log_line DONE "$msg" "$from" "$name exit $code in $(( $(date +%s) - t0 ))s"
   reply "$me" "$from" "$task" ok "action: $name" "exit: $code" "seconds: $(( $(date +%s) - t0 ))" \

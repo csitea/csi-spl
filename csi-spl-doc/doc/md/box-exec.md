@@ -42,7 +42,9 @@ module, or one whose args would let a request set DRY_RUN.
 A request naming another action, an arg the row does not list, or a value
 its regex does not match is refused and answered with a reject. Nothing in
 a request is evaluated: each `VAR=value` becomes one env var of
-`./run -a <action>`, run under `timeout`.
+`./run -a <action>`, run under `timeout`. The receiver strips DRY_RUN from
+the action's env (`env -u DRY_RUN`), so a `DRY_RUN=0` in its cron env or
+`box.env` never reaches the action (SPL-8113).
 
 ## 3. Who may ask
 

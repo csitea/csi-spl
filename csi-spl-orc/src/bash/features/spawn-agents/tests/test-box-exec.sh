@@ -39,6 +39,7 @@ EOF
 cat >"$CO/csi-spl-orc/run" <<EOF
 #!/usr/bin/env bash
 printf '%s|%s|TAG=%s|NOTE=%s|pwd=%s\n' "\$1" "\$2" "\${TAG-unset}" "\${NOTE_X-unset}" "\$PWD" >>"$T_TMP/run.calls"
+printf 'DRY_RUN=%s\n' "\${DRY_RUN-unset}" >>"$T_TMP/run.dry"
 echo "hello from \$2"
 echo "to stderr" >&2
 [ "\${TAG-}" != fail ] || exit 7
@@ -160,5 +161,13 @@ while IFS=$'\t' read -r name mod act; do
   check "7. row $name: $act is defined in csi-spl-$mod" grep -rqE "^(function )?$act\(\)" "$T_REPO/csi-spl-$mod/src/bash/run"
 done < <(yq -r '.env.box.exec_allow // {} | to_entries[] | [.key, .value.module, .value.action] | @tsv' "$cnf")
 eq "7. no row lets a request set DRY_RUN" "" "$(yq -r '.env.box.exec_allow // {} | to_entries[] | select(.value.args.DRY_RUN) | .key' "$cnf")"
+
+# ---- 8. a DRY_RUN in the receiver's env never reaches the action --------------
+# SPL-8113 (review note N6 of SPL-7994): the rows are read-only only through the
+# actions' DRY_RUN=1 default, so the serve tick strips DRY_RUN from the action's env.
+: >"$T_TMP/run.dry"
+( export DRY_RUN=0; req_b "$T_TMP/r11" say-hello TAG=dry )
+eq "8. a serve tick with DRY_RUN=0 exported: exit 0" 0 "$(cat "$T_TMP/r11.rc")"
+eq "8. ... the action saw DRY_RUN unset" "DRY_RUN=unset" "$(sort -u "$T_TMP/run.dry")"
 
 t_done

@@ -1408,9 +1408,16 @@ rm -rf "$WD13" "$AR" "$T/pc/spool/dispatch/vendor-probe"
 VP="$T/pc/spool/dispatch/vendor-probe"; mkdir -p "$VP"
 printf 'env:\n  box:\n    agent_split:\n      agy_fallback:\n        enabled: true\n        weekly_min: 0.05\n        five_hour_min: 0.05\n        alt_min: 0.10\n        models: [claude-sonnet-5-5-high]\n        kinds: [simple_coding]\n        cache_s: 300\n' >"$T/agyfb.yaml"
 sed 's/enabled: true/enabled: false/' "$T/agyfb.yaml" >"$T/agyfb-off.yaml"
-printf 'claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n' >"$VP/agy-models.tsv"
-agyq() { on pc 'spl_spawn_place_agy_out' SPOOL_AGY_FALLBACK_CNF="${1:-$T/agyfb.yaml}" 2>&1; }
-quota() { printf 'gemini-weekly\t%s\t%s\ngemini-5h\t0.900000\t-\n3p-weekly\t%s\t2026-12-06T09:30:19Z\n3p-5h\t1.000000\t-\n' "$1" "$2" "${3:-0.000000}" >"$VP/agy-quota.tsv"; }
+# SPL-8032: the readings carry the fixture account (SPL-7759 reuses a cached
+# reading only under the account it was read under), whoever runs the suite:
+# agy's account comes from a fixture home, never the runner's own agy login,
+# and a cache miss reads nothing live.
+AGH="$T/agyhome13b2b"; mkdir -p "$AGH/.gemini/antigravity-cli/log"
+echo 'applyAuthResult: email=fixture@example.com' >"$AGH/.gemini/antigravity-cli/log/cli-20261201_000000.log"
+AGA="$(printf '%s' fixture@example.com | sha256sum | cut -c1-8)"
+printf 'claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n' >"$VP/agy-models.tsv"; echo "$AGA" >"$VP/agy-models.tsv.account"
+agyq() { on pc 'spl_spawn_place_agy_out' SPOOL_AGY_FALLBACK_CNF="${1:-$T/agyfb.yaml}" SPOOL_AGENT_HOME="$AGH" SPOOL_AGY_QUOTA_CMD=false SPOOL_AGY_MODELS_CMD=false 2>&1; }
+quota() { printf 'gemini-weekly\t%s\t%s\ngemini-5h\t0.900000\t-\n3p-weekly\t%s\t2026-12-06T09:30:19Z\n3p-5h\t1.000000\t-\n' "$1" "$2" "${3:-0.000000}" >"$VP/agy-quota.tsv"; echo "$AGA" >"$VP/agy-quota.tsv.account"; }
 RS="$(date -u -d '+3 hours' +%FT%TZ)"
 quota 0.000000 "$RS"
 out="$(agyq)"
@@ -1435,7 +1442,7 @@ grep -qF "(quota probe gemini-weekly 0.000000 until $RS" <<<"$out" && pass "SPL-
 quota 0.000000 "$RS"; touch -d '1 minute ago' "$VP/agy-quota.tsv"; touch "$VP/agy.ok"
 out="$(agyq)"
 [[ -z "$out" ]] && pass "SPL-6891: an agy probe that answered after the reading drops it" || fail "probe agy.ok: $out"
-rm -rf "$VP" "$T/agyfb.yaml" "$T/agyfb-off.yaml"
+rm -rf "$VP" "$AGH" "$T/agyfb.yaml" "$T/agyfb-off.yaml"
 
 # 13b2b2. SPL-7769: the fallback lib's fresh quota read writes agy.ok. On
 # 2026-12-11 agy's login was renewed at 20:43Z and agy-quota-read.py answered

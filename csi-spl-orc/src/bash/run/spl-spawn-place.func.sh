@@ -1974,10 +1974,13 @@ spl_spawn_place_agy_probe() {  # SINCE NOW
     (( t > $2 && t > best )) && best="$t" ev="quota probe $b $fr until $rs"
   done <<<"$q"
   (( best > 0 )) || return 0
-  # the lib decides on this reading as if fresh: copies, touched, in a temp dir
+  # the lib decides on this reading as if fresh: copies, touched, in a temp dir;
+  # each with its <file>.account, else the lib's account check (SPL-7759)
+  # misses for any signed-in agy user and the fallback is never judged (SPL-8032)
   fresh="$(mktemp -d 2>/dev/null)" || return 0
   for f in agy-quota.tsv agy-models.tsv; do
     [[ -s "$dir/$f" ]] && cp -- "$dir/$f" "$fresh/$f" 2>/dev/null && touch -- "$fresh/$f"
+    [[ ! -e "$dir/$f.account" ]] || cp -- "$dir/$f.account" "$fresh/$f.account" 2>/dev/null
   done
   model="$(SPOOL_AGY_PROBE_DIR="$fresh" SPOOL_AGY_QUOTA_CMD=false SPOOL_AGY_MODELS_CMD=false SPAWN_DRY_RUN=1 \
     spool_agy_fallback_decide placer-review-seat 2>/dev/null; echo "${AGY_FB_MODEL:-}")"

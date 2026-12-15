@@ -12,7 +12,8 @@
 #      once; the agent user's manager is the one place the lane stays in.
 #   2. the parent slice spl-lanes.slice (all lanes of this agent user) gets
 #      MemoryMax=FLEET, so the lanes together leave the rest of the box to
-#      sshd, journald and tmux.
+#      sshd, journald and tmux. It is set after the probe scope, which
+#      starts the slice; a refusal is a WARN and the lane keeps its own limit.
 #   3. CMD runs as `systemd-run --user --scope --slice=spl-lanes.slice
 #      --unit=spl-lane-<ID>-<pid> -p MemoryHigh=HIGH -p MemoryMax=MAX
 #      -p MemorySwapMax=SWAP`. A scope runs CMD in this very process (exec),
@@ -51,9 +52,9 @@ grep -qw memory "$ctl" 2>/dev/null ||
 
 run=(systemd-run --user --scope --quiet --collect "--slice=${SLICE}"
      -p "MemoryHigh=${HIGH}" -p "MemoryMax=${MAX}" -p "MemorySwapMax=${SWAP}")
-timeout 5 systemctl --user set-property --runtime "$SLICE" "MemoryMax=${FLEET}" >/dev/null 2>&1 ||
-  echo "lane-mem-scope: WARN ${ID}: ${SLICE} MemoryMax=${FLEET} not set; the lane keeps its own limit" >&2
 timeout 10 "${run[@]}" -- true >/dev/null 2>&1 ||
   warn "systemd-run refused a probe scope (${run[*]})" "$@"
+timeout 5 systemctl --user set-property --runtime "$SLICE" "MemoryMax=${FLEET}" >/dev/null 2>&1 ||
+  echo "lane-mem-scope: WARN ${ID}: ${SLICE} MemoryMax=${FLEET} not set; the lane keeps its own limit" >&2
 run+=("--unit=spl-lane-${ID}-$$" --)
 exec "${run[@]}" "$@"

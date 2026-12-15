@@ -1701,8 +1701,9 @@ four. First one set wins, key by key: the env (`SPOOL_LANE_MEM_HIGH`,
 `_MAX`, `_SWAP_MAX`, `_FLEET_MAX`), the box's `box.env` (the same names; a box
 that may not be named in the repo), `by_box`, the default.
 `SPOOL_LANE_MEM=off` (env or box.env) or `enabled: false` turns it off. A
-value is `<n>[K|M|G|T]`, `<n>%` of the box's RAM (1-100) or `infinity`;
-anything else refuses the spawn or the restore (exit 2 from
+value is `<n>K|M|G|T` (n from 1, the unit required: systemd reads a bare
+number as bytes, and 0 is a zero cap), `<n>%` of the box's RAM (1-100) or
+`infinity`; anything else refuses the spawn or the restore (exit 2 from
 `spool_lane_mem_prefix`, no launch line).
 
 The defaults, from the measurement of 2026-12-15 on a 64 GB, 16-CPU box:

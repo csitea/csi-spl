@@ -63,13 +63,13 @@ out="$(pfx)"; rc=$?
 eq "M4: a bad cnf value: exit 2" 2 "$rc"
 has "M4: ... naming it" "REFUSED lane memory SPOOL_LANE_MEM_MAX='8 GB'" "$out"
 cnf
-for v in "8X" "0%" "101%" "-1G" "8G;id" "\$(id)" "8g"; do
+for v in "8X" "0%" "101%" "-1G" "8G;id" "\$(id)" "8g" 4096 0 0K 0G 00G 08G; do
   (SPOOL_LANE_MEM_HIGH="$v" pfx >/dev/null); eq "M4: env value '$v' refused" 2 "$?"
 done
 t_box_env "SPOOL_LANE_MEM_FLEET_MAX=lots"
 (pfx >/dev/null); eq "M4: a bad box.env value refused" 2 "$?"
 t_box_env
-for v in 512M 4096 50% 100% infinity; do
+for v in 512M 4096K 10G 1T 50% 100% infinity; do
   (SPOOL_LANE_MEM_HIGH="$v" pfx >/dev/null); eq "M4: control: '$v' passes" 0 "$?"
 done
 
@@ -107,6 +107,7 @@ cat > "$BIN/systemctl" <<EOF
 #!/usr/bin/env bash
 echo "systemctl \$*" >> "$LOG"
 [ "\${STUB_NO_MANAGER:-0}" = 1 ] && exit 1
+[ "\${STUB_NO_SETPROP:-0}" = 1 ] && [ "\$2" = set-property ] && exit 1
 exit 0
 EOF
 cat > "$BIN/systemd-run" <<EOF
@@ -125,6 +126,12 @@ hasnt "M6: ... with no WARN" "WARN" "$out"
 has "M6: the systemd-run line" "systemd-run --user --scope --quiet --collect --slice=spl-lanes.slice -p MemoryHigh=6G -p MemoryMax=8G -p MemorySwapMax=2G --unit=spl-lane-c-708-" "$(cat "$LOG")"
 has "M6: ... ending its options before the command" " -- echo ran-it" "$(grep -- '--unit=' "$LOG")"
 has "M6: the fleet slice gets MemoryMax" "systemctl --user set-property --runtime spl-lanes.slice MemoryMax=85%" "$(cat "$LOG")"
+probe="$(grep -n -- ' -- true$' "$LOG" | cut -d: -f1)"; setp="$(grep -n 'set-property' "$LOG" | cut -d: -f1)"
+eq "M6: ... after the probe scope that starts the slice" 1 "$([ -n "$probe" ] && [ -n "$setp" ] && [ "$probe" -lt "$setp" ] && echo 1)"
+out="$(wrap STUB_NO_SETPROP=1)"
+has "M6: a refused fleet MemoryMax: a WARN" "spl-lanes.slice MemoryMax=85% not set" "$out"
+has "M6: ... and the lane still gets its own scope" "--unit=spl-lane-c-708-" "$(cat "$LOG")"
+has "M6: ... and runs" "ran-it" "$out"
 out="$(bash "$WRAP" c-708 6G 8G 2G 85% echo x 2>&1)"; rc=$?
 eq "M6: no -- in place: usage, exit 2" 2 "$rc"
 

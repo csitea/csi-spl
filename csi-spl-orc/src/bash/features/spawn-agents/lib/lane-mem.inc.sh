@@ -24,11 +24,12 @@
 #             SPOOL_LANE_MEM_CNF, else this checkout's all.env.yaml
 # SPOOL_LANE_MEM=off (env or box.env), or cnf enabled: false, turns it off;
 # SPOOL_LANE_MEM=on beats a cnf enabled: false. A value is a systemd memory
-# size: <n>[K|M|G|T], <n>% of the box's RAM (1-100) or infinity. No value
+# size: <n>K|M|G|T (n from 1, the unit required: systemd reads a bare
+# number as bytes), <n>% of the box's RAM (1-100) or infinity. No value
 # found (no cnf, no yq): no limit, with a WARN.
 # Test: tests/test-lane-mem.sh
 
-SPOOL_LANE_MEM_RX='^([0-9]+[KMGT]?|([1-9][0-9]?|100)%|infinity)$'
+SPOOL_LANE_MEM_RX='^([1-9][0-9]*[KMGT]|([1-9][0-9]?|100)%|infinity)$'
 
 # _lane_mem_boxenv KEY: KEY's value in box.env, builtins only.
 _lane_mem_boxenv() {
@@ -81,7 +82,7 @@ spool_lane_mem_prefix() {  # ID
       return 0
     fi
     [[ "$v" =~ $SPOOL_LANE_MEM_RX ]] || {
-      echo "spool-env: REFUSED lane memory ${name}='${v}': want <n>[K|M|G|T], <n>% (1-100) or infinity (SPL-8044)" >&2; return 2; }
+      echo "spool-env: REFUSED lane memory ${name}='${v}': want <n>K|M|G|T (n from 1), <n>% (1-100) or infinity (SPL-8044)" >&2; return 2; }
     val+=("$v"); i=$((i + 1))
   done
   printf "bash '%s/lane-mem-scope.sh' '%s' '%s' '%s' '%s' '%s' --" \

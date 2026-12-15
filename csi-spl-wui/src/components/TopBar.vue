@@ -75,6 +75,7 @@
         @search="onSearch"
         @results="omnibox.focusResults++"
         @ready="onComposerReady"
+        @clear-multicast="topicSelect.clear()"
       />
       <!-- SPL-4954: an archived topic takes no input; its header's badge unarchives -->
       <p v-if="composerHidden" class="top-bar__send-note" role="status" data-test="omnibox-topic-archived">{{ t('composer.topic_archived') }}</p>

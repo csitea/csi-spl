@@ -601,6 +601,16 @@ multicast to all of hte selected topics". Issue **SPL-6741**.
    topics" (`multicast.send`), the target chip "n topics"
    (`multicast.count`, its tooltip `multicast.send`; the phone dock has
    no chip, its GO says it); the 7.1.4 keys, already in every locale.
+   SPL-7796 (t1 `14994187`, owner msg `90feaa52`: one post meant for one
+   topic was stored in 9): a selection left ticked is kept when a topic
+   opens, and a GO tooltip is no sign on a phone. So while this path is on
+   (n >= 2, not item 2) the box also shows one line, "Send to n topics"
+   (`multicast.send`), empty box or not, docked on a phone too, with an `x`
+   (`topic_select.clear`, 44x44 in the phone dock) that clears the
+   selection and keeps the text (`MessageComposer.vue`
+   `data-test=composer-multicast`, TopBar clears `topicSelect`). Gate:
+   `csi-spl-wui/tests/e2e/multicast-leftover.test.mjs` (1280x800 and
+   390x844).
 4. **Send.** GO and the send key (Settings -> Behaviour "Text fields")
    hand the text and files to the Multicast flow
    (`useMulticastSend().sendNow`, loaded on the first such send): the same

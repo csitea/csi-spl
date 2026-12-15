@@ -583,6 +583,9 @@ func channelMoveFleetTopics(ctx context.Context, q channelmove.Querier, src stri
 		}
 		known["scan "+table+".topic"] = n
 	}
+	// fleet_lanes.topic_task is generated from topic (rdb 0390): the same rows
+	// hold the task as a uuid, counted with them.
+	known["scan fleet_lanes.topic_task"] = known["scan fleet_lanes.topic"]
 	return known, nil
 }
 

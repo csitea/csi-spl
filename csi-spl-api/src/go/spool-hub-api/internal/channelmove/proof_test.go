@@ -187,12 +187,13 @@ func TestDiffAllowsOnlyTheMovesOwnWrites(t *testing.T) {
 
 // <SRC> is the fleet's own workspace: M11's rewrite is a named <SRC> write.
 func TestDiffFleetRewriteInSrc(t *testing.T) {
-	before := Snapshot{"fleet_lanes": tenantSnap(map[string]snapRow{keyA: {json: `{"issue_key":"OLD-1","scope":"a"}`, inRefs: true}})}
-	after := Snapshot{"fleet_lanes": tenantSnap(map[string]snapRow{keyA: {json: `{"issue_key":"NEW-1","scope":"a"}`}})}
+	// issue_number is generated from issue_key (rdb 0390): it moves with it.
+	before := Snapshot{"fleet_lanes": tenantSnap(map[string]snapRow{keyA: {json: `{"issue_key":"OLD-1","issue_number":1,"scope":"a"}`, inRefs: true}})}
+	after := Snapshot{"fleet_lanes": tenantSnap(map[string]snapRow{keyA: {json: `{"issue_key":"NEW-7","issue_number":7,"scope":"a"}`}})}
 	if cs := Diff(before, after, ProofSet{Src: "s"}, Rules{}); len(cs) != 0 {
 		t.Errorf("the key rewrite was named: %s", diffWhy(cs))
 	}
-	after["fleet_lanes"].rows[keyA] = snapRow{json: `{"issue_key":"NEW-1","scope":"b"}`}
+	after["fleet_lanes"].rows[keyA] = snapRow{json: `{"issue_key":"NEW-7","issue_number":7,"scope":"b"}`}
 	if got := diffWhy(Diff(before, after, ProofSet{Src: "s"}, Rules{})); !strings.Contains(got, "a column no rewrite names") {
 		t.Errorf("RED CONTROL: an edit of the lane's scope was not named: %q", got)
 	}

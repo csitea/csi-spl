@@ -378,7 +378,7 @@ func scanTable(ctx context.Context, q Querier, tb tableInfo, args pgx.NamedArgs)
 var rewrites = map[string][]string{
 	"messages":           {"moved_from_channel", "moved_from_task", "moved_from_parent", "ref_task_id"},
 	"tenant_memberships": {"channel_order"},
-	"fleet_lanes":        {"issue_key"},
+	"fleet_lanes":        {"issue_key", "issue_number"}, // issue_number is generated from issue_key (rdb 0390)
 	"fleet_asks":         {"issue_key"},
 	"scheduled_tasks":    {"scope_where", "scope_query", "action_spec", "state", "paused_reason", "next_due_at"},
 	"topic_heads":        {"*"},

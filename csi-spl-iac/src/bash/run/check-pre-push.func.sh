@@ -451,12 +451,12 @@ _pp_tree_pass_eligible() {  # <only>
   [[ -z "$1" && "${PRE_PUSH_LINT:-1}" != 0 && -z "${PRE_PUSH_LINT_ONLY:-}" ]]
 }
 # A pass with WARN parts is recorded too when each one is WARN-pre-existing
-# (SPL-7924): the push worker's gate passed that way, recorded nothing, and the
-# hook re-ran the whole gate inside `git push` until GitHub hung up (git 141).
-# Its line is "<key> warn", written AND honoured only while the base's tip IS
-# the merge-base: the key names the merge-base, so the red must be proven on
-# that commit, and once the base moves on it may be fixed there (R7 W1). Never
-# for a WARN-trunk-slow: it is this run's box load, no red trunk has.
+# (SPL-7924) or WARN-trunk-slow (SPL-8098): the push worker's gate passed that
+# way, recorded nothing, and the hook re-ran the whole gate inside `git push`
+# until GitHub hung up (git 141). Its line is "<key> warn", written AND
+# honoured only while the base's tip IS the merge-base: the key names the
+# merge-base, so the red or the slow files must be proven on that commit, and
+# once the base moves on it may be fixed there (R7 W1).
 _pp_tree_base_is_tip() {  # <tree> <base>
   local tip
   tip="$(git -C "$1" rev-parse -q --verify "$2^{commit}" 2>/dev/null)" || return 1
@@ -467,10 +467,10 @@ _pp_tree_pass_vouches() {  # <key> <tree> <base>
   _pp_tree_pass_has "$1" && return 0
   [[ -n "$1" ]] && _pp_tree_pass_has "$1 warn" && _pp_tree_base_is_tip "$2" "$3"
 }
-# Records this run's pass; reads _PP_PREEXIST and _PP_TRUNK_SLOW.
+# Records this run's pass; reads _PP_PREEXIST (WARN-pre-existing and WARN-trunk-slow parts).
 _pp_tree_pass_record() {  # <key> <tree> <base>
   [[ "${_PP_PREEXIST:-0}" -eq 0 ]] && { _pp_tree_pass_add "$1"; return 0; }
-  [[ "${_PP_TRUNK_SLOW:-0}" -eq 0 ]] && _pp_tree_base_is_tip "$2" "$3" && _pp_tree_pass_add "$1 warn"
+  _pp_tree_base_is_tip "$2" "$3" && _pp_tree_pass_add "$1 warn"
   return 0
 }
 _pp_tree_pass_add() {  # <key>
@@ -1421,7 +1421,7 @@ _pp_run_exec() {  # <label> <fn> <tree> <base> <part> <cache key> <start>
   rm -f "$out" ${bout:+"$bout"}
   el=$((SECONDS - start))
   if [[ -n "$slow" ]]; then
-    _pp_record "$label (TRUNK SLOW: $slow)" "WARN" "$el"; _PP_PREEXIST=$((${_PP_PREEXIST:-0} + 1)); _PP_TRUNK_SLOW=1
+    _pp_record "$label (TRUNK SLOW: $slow)" "WARN" "$el"; _PP_PREEXIST=$((${_PP_PREEXIST:-0} + 1))
     [[ -n "$part" ]] && _pp_verdict "$part" WARN-trunk-slow "$el" "$note trunk=$bsha-slow $slow"
     do_log "WARN pre-push: $label ($note) -- only files killed on their cap, and $base $bsha took over 90% of that cap on them too ($slow): box load or a slow test, not your break -- NOT blocking your push"
     return 0
@@ -1737,7 +1737,7 @@ _pp_plan_parts() {  # <tree> <base> <only>
 
 # Runs every planned part (a SKIP verdict for the rest), the advisory typos and
 # release-note checks, then prints the summary. Sets the caller's _PP_NAMES,
-# _PP_STAT, _PP_SECS, _PP_FAILED, _PP_PREEXIST and _PP_TRUNK_SLOW through _pp_run.
+# _PP_STAT, _PP_SECS, _PP_FAILED and _PP_PREEXIST through _pp_run.
 _pp_run_parts() {  # <tree> <base> <only> <changed>
   local tree="$1" base="$2" only="$3" changed="$4" p i
   _pp_baseline_reap "$tree"
@@ -1891,7 +1891,7 @@ do_check_pre_push() {
   [[ "$_PP_TIER" == fast ]] && do_log "INFO pre-push: fast tier -- go test -race, hub-pg, hub-gcs, build-stripped and the slow iac tests (terraform validate, tpl-gen renders) run in CI workflow 10/20, not here"
 
   local -a _PP_NAMES=() _PP_STAT=() _PP_SECS=()
-  local _PP_FAILED=0 _PP_PREEXIST=0 _PP_TRUNK_SLOW=0
+  local _PP_FAILED=0 _PP_PREEXIST=0
   _pp_run_parts "$tree" "$base" "$only" "$changed"
 
   if [[ "$_PP_FAILED" -gt 0 ]]; then

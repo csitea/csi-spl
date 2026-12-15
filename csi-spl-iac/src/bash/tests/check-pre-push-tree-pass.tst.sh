@@ -19,7 +19,9 @@
 #     4b. a pass with a WARN-pre-existing part -> recorded like a clean pass: the
 #        worker's gate, then the hook inside git push = ONE run (SPL-7924)
 #        CONTROLS, each records nothing: 4c a NEW red beside the pre-existing one
-#        (and the hook refuses), 4d a trunk tip HEAD does not hold, 4e WARN-trunk-slow
+#        (and the hook refuses), 4d a trunk tip HEAD does not hold
+#     4e. a pass with a WARN-trunk-slow part -> recorded the same way: ONE run
+#        (SPL-8098); CONTROL: trunk moves on -> the hook runs the gate again
 #     4f. trunk moved on after a WARN pass -> that record is not honoured
 #     4g. ... after a clean pass -> still honoured
 #     5. the gate's own code changed -> runs
@@ -159,11 +161,19 @@ grep -q ' PART api WARN-pre-existing ' "$LOG" && pass "4d. ... (setup) api logge
   || fail "4d. ... (setup) api logged WARN-pre-existing" "$(cat "$LOG")"
 eq "4d. ... records nothing" "$n0" "$(recs)"
 git -C "$R" merge -q --no-edit trunk
-# CONTROL: a WARN-trunk-slow pass (box load, not a red trunk has) stays unrecorded
-n0="$(recs)"; : >"$HYG"; hook SLOW=1; eq "4e. CONTROL: a WARN-trunk-slow pass -> rc 0" 0 "$?"
+# a pass WITH a WARN-trunk-slow part (SPL-8098): the tree's only failure is a
+# file killed on its cap and trunk's re-run took over 90% of it. Recorded like a
+# WARN-pre-existing pass: the worker's gate, then the hook inside git push = ONE run.
+n0="$(recs)"; : >"$HYG"; hook SLOW=1; eq "4e. the worker's gate: a WARN-trunk-slow pass -> rc 0" 0 "$?"
 grep -q ' PART api WARN-trunk-slow ' "$LOG" && pass "4e. ... (setup) api logged WARN-trunk-slow" \
   || fail "4e. ... (setup) api logged WARN-trunk-slow" "$(cat "$LOG")"
-eq "4e. ... records nothing" "$n0" "$(recs)"
+eq "4e. ... records the tree pass" "$((n0 + 1))" "$(recs)"
+hook SLOW=1; eq "4e. the hook on that tree -> passes" 0 "$?"
+eq "4e. ... and the gate's parts ran ONCE for the push, not twice" 1 "$(runs)"
+eq "4e. ... logged PART tree PASS-tree" yes "$(skipped)"
+git -C "$R" checkout -q trunk; echo slow >"$R/slow.txt"; git -C "$R" add -A; git -C "$R" commit -qm "trunk moves after the slow pass"
+git -C "$R" checkout -q lane; : >"$HYG"
+hook SLOW=1; eq "4e. CONTROL: trunk moved on after the slow pass -> the hook runs the gate again" "0 1 no" "$? $(runs) $(skipped)"
 git -C "$R" checkout -q trunk; echo good >"$R/csi-spl-api/flag"; git -C "$R" commit -qam "trunk green"
 git -C "$R" checkout -q lane; git -C "$R" merge -q --no-edit trunk
 

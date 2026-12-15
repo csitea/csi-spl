@@ -21,12 +21,12 @@ line per part to `~/.cache/csi-spl/pre-push.log`. A run that passed every
 part on a clean tree records it in `pre-push.tree.pass` (key: `HEAD^{tree}`,
 parts, tier, merge-base, the gate's own code); the hook then logs
 `PART tree PASS-tree` and re-runs nothing on that tree. A pass whose only
-WARN parts are WARN-pre-existing is recorded the same way (SPL-7924: the push
-worker's gate passed with one, so the hook re-ran the whole gate inside
-`git push` until GitHub closed the connection, git 141). That record is
+WARN parts are WARN-pre-existing or WARN-trunk-slow is recorded the same way
+(SPL-7924, SPL-8098: the push worker's gate passed with one, so the hook re-ran
+the whole gate inside `git push` until GitHub closed the connection, git 141). That record is
 written and honoured only while the tip of `origin/master` is the merge-base:
-once master moves on, the red may be fixed there and the gate runs again. An override, a lint-only run or a
-WARN-trunk-slow pass never records one. Moved to CI only, because
+once master moves on, the red may be fixed there and the gate runs again. An
+override or a lint-only run never records one. Moved to CI only, because
 each costs minutes and workflow 10 (and the 20 deploy gate) already runs it
 on every push and fails on a skip: api `go test -race` (plain `go test`
 stays), `build-stripped`, `hub-pg` (~384 s), `hub-gcs`; iac tests whose

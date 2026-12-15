@@ -71,6 +71,10 @@ done
 # --- the stubs -------------------------------------------------------------------------
 mkdir -p "$T/home/.gcp/.csi" "$T/stub" "$T/fix"
 printf '{"type":"service_account","client_email":"%s"}\n' "$DEV_SA" >"$T/home/.gcp/.csi/key-csi-spl-dev.json"
+# the action asks git about this checkout (SPL-7925)
+# shellcheck source=git-trust.inc.sh
+source "$TEST_DIR/git-trust.inc.sh"
+git_trust_file "$T/home/.gitconfig"
 cat >"$T/stub/gcloud" <<'EOF'
 #!/usr/bin/env bash
 echo "gcloud|$*" >>"$STUB_LOG"

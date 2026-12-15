@@ -369,6 +369,20 @@ if [[ -z "$(held $ALL)" && "$(grep -c '^c-100$' "$L/restore.log")" == 1 ]] &&
    grep -q "c-100 NOT-HERE .*this box has no agy CLI" "$L/spool/dispatch/work-window/lanes.log"; then
   pass "4 a restart refused for a vendor CLI this box lacks (rc 1): tried once, the record dropped (NOT-HERE), ONE blocker naming the box, not retried on the next 5 ticks"
 else fail "4 no CLI: held '$(held $ALL)', restores $(grep -c '^c-100$' "$L/restore.log" 2>/dev/null), sends $(cat "$L/send.log" 2>/dev/null)"; fi
+# negative controls (R7 W1): a refusal line that is not this lane's own
+# "spawn-window: REFUSED <id> (<kind>) ... no <same kind> CLI" is retried
+printf '#!/bin/bash\necho "$1" >>"%s/restore.log"\nsed "s/ID/$1/" "%s/refusal.txt"\nexit 1\n' "$L" "$L" >"$L/bin/restore-line"
+chmod +x "$L/bin/restore-line"
+for v in "wrong id|RS-SPAWN FAIL: spawn-window: REFUSED a-999 (agy) on box1: this box has no agy CLI; nothing was spawned" \
+         "two kinds|RS-SPAWN FAIL: spawn-window: REFUSED ID (claude) on box1: this box has no agy CLI; nothing was spawned" \
+         "no prefix|some log line: REFUSED ID (agy) on box1: this box has no agy CLI"; do
+  printf '%s\n' "${v#*|}" >"$L/refusal.txt"
+  reset_l; tick 2026-12-01T07:00Z >/dev/null; tick 2026-12-01T19:00Z WORK_WINDOW_LANES_RESTORE_CMD="$L/bin/restore-line" SPOOL_DESK_BOX=box1 >/dev/null
+  if grep -qx 'tries=1' "$L/spool/c-100/lifetime/work-window-held" 2>/dev/null && ! grep -q "NOT-HERE" "$L/spool/dispatch/work-window/lanes.log" && [[ ! -e "$L/send.log" ]]; then
+    pass "4 RED CONTROL ${v%%|*}: '${v#*|}' is not this lane's no-CLI refusal: the record stays (tries=1), no NOT-HERE, no blocker"
+  else fail "4 ${v%%|*}: held '$(held $ALL)', $(cat "$L/spool/c-100/lifetime/work-window-held" 2>/dev/null | tr '\n' ' '), sends $(cat "$L/send.log" 2>/dev/null)"; fi
+done
+rm -f "$L/refusal.txt"
 # a held lane whose brief pins another box is never restarted here
 pin() { lane c-104 "a lane for the other box" refactor; printf 'Box: box2 ONLY\n' >>"$L/spool/c-104/lifetime/brief.md"
   printf 'class=refactor\nlabel=%s\nheld_at=1\nopens_at=2\npane=%%104\npid=1104\ntries=0\n' "$LR" >"$L/spool/c-104/lifetime/work-window-held"; }
@@ -379,6 +393,16 @@ rm -rf "$L/spool/c-104"
 if [[ -z "$a" && -z "$b" && "$c" == 1 && -z "$d" && "$e" == c-104 ]] && grep -q 'c-104 NOT-HERE its brief says "Box: box2 ONLY"' <<<"$out"; then
   pass "4 a held lane whose brief says Box: box2 ONLY: on box1 never restarted, the record dropped, ONE blocker; on box2 restored (control)"
 else fail "4 pinned: box1 held '$a' restores '$b' blockers '$c' | box2 held '$d' restores '$e': $out"; fi
+# N1: "Box: box2 ONLY" mid-line pins nothing; a box with no name (no
+# SPOOL_DESK_BOX, no hostname) fails open: both restored as before
+mkdir -p "$L/nohost"; printf '#!/bin/bash\nexit 1\n' >"$L/nohost/hostname"; chmod +x "$L/nohost/hostname"
+reset_l; pin; sed -i 's/^Box: box2 ONLY$/See the note: Box: box2 ONLY/' "$L/spool/c-104/lifetime/brief.md"
+tick 2026-12-01T19:00Z SPOOL_DESK_BOX=box1 >/dev/null; a="$(cat "$L/restore.log" 2>/dev/null)"
+reset_l; pin; tick 2026-12-01T19:00Z PATH="$L/nohost:$PATH" >/dev/null; b="$(cat "$L/restore.log" 2>/dev/null)"
+rm -rf "$L/spool/c-104"
+[[ "$a" == c-104 && "$b" == c-104 ]] &&
+  pass "4 a mid-line 'Box: box2 ONLY' pins nothing, and a box with no name fails open: restored in both" ||
+  fail "4 pin fail-open: mid-line restores '$a', no box name restores '$b'"
 # one lane under two names (SPL-7535): the real dir <id>@<box> and the
 # symlink <id> -> <id>@<box>, as on one box; a role alias CLE-111 -> c-111, as
 # on another. The restart stub refuses a lane restarted seconds ago (the start

@@ -223,7 +223,7 @@ spl_wwl_restore() {
   if (( rc == 3 )); then
     spl_wwl_log "$id" GONE "nothing to restore (rc 3): $(grep -m1 '^REFUSED' <<<"$out" | cut -c1-300); the record dropped, no blocker"; return 0
   fi
-  if why="$(grep -m1 -oE 'REFUSED [^ ]+ \([a-z]+\) on [^:]+: [^(]*this box has no [a-z]+ CLI' <<<"$out")"; then
+  if why="$(spl_wwl_no_cli "$id" "$out")"; then
     spl_wwl_not_here "$id" "the restart refused (rc $rc): $why"; return 0
   fi
   n="$(sed -n '/^tries=/{s///p;q;}' <<<"$keep")"; n=$(( ${n:-0} + 1 ))
@@ -231,6 +231,20 @@ spl_wwl_restore() {
   spl_wwl_log "$id" FAIL "restore try $n failed (rc $rc): $(tail -n 2 <<<"$out" | tr '\n' ' ' | cut -c1-300); the record stays, tried again next tick"
   (( n == 3 )) && spl_wwl_blocker "$id" "$n" "$out"
   return 0
+}
+
+# The spawn-window refusal of ID itself for a vendor CLI this box lacks
+# (sw_refuse_kind): "spawn-window: REFUSED <id> (<kind>) on <box>: ... this
+# box has no <same kind> CLI", printed; 1 for any other line (another
+# lane's id, two kinds, no "spawn-window:" prefix): that one is retried.
+spl_wwl_no_cli() {  # ID OUT
+  local l re
+  re="spawn-window: REFUSED ([^ ]+) \(([a-z]+)\) on [^:]+: [^(]*this box has no ([a-z]+) CLI"
+  while IFS= read -r l; do
+    [[ "$l" =~ $re && "${BASH_REMATCH[1]}" == "${1%%@*}" && "${BASH_REMATCH[2]}" == "${BASH_REMATCH[3]}" ]] || continue
+    printf '%s' "${BASH_REMATCH[0]}"; return 0
+  done <<<"$2"
+  return 1
 }
 
 # The restart of ID in a subshell, the tick's lock fd closed. WD_BOOT_ID

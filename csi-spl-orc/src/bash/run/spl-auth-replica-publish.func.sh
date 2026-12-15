@@ -34,6 +34,8 @@
 # @description Prints sha prefixes, the account label, box ids and times only.
 # @description Dry run unless DRY_RUN=0.
 # @param DRY_RUN (optional) - 1 (default) or 0
+# @param AUTH_REPLICA_ENV (optional) - dev or prd, default box.env SPOOL_FLEET_ENV, else cnf env.box.auth_replicator.fleet.env
+# @param AUTH_REPLICA_TENANT (optional) - the fleet workspace, default box.env SPOOL_FLEET_TENANT, else cnf env.box.auth_replicator.fleet.tenant
 # @param AUTH_REPLICA_RECHECK_S (optional) - s between hub reads while the login is unchanged, default 600
 # @param AUTH_REPLICA_HUB_CMD (optional, tests) - stands in for the hub: gets `auth-replica recipients|publish ...`
 # @param AUTH_REPLICA_CRED_CMD (optional, tests) - the login helper, default agent-login-cred.sh
@@ -46,7 +48,8 @@ do_spl_auth_replica_publish() {
   local dry="${DRY_RUN:-1}" st stat sha exp label prev now rc rcp want have hexp ARP_USER
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   ARP_USER="$(spl_auth_replica_agent_user 2>&1)" || { _arp_say "$ARP_USER"; return 2; }
-  st="$(spl_auth_replica_state_dir)"; mkdir -p "$st" 2>/dev/null || { _arp_say "FATAL cannot create $st"; return 1; }
+  st="$(spl_auth_replica_state_dir 2>&1)" || { _arp_say "$st"; return 1; }
+  mkdir -p "$st" 2>/dev/null || { _arp_say "FATAL cannot create $st"; return 1; }
   stat="$(_arp_cred stat 2>/dev/null)"; label="$(_arp_cred acct 2>/dev/null)"
   read -r sha exp _ <<<"$stat"
   [[ "$sha" =~ ^[0-9a-f]{12}$ && "$exp" =~ ^[1-9][0-9]*$ && "$label" =~ ^acct-[0-9a-f]{8}$ ]] ||

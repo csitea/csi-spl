@@ -29,7 +29,8 @@
 # @description FATAL, exit 2. Dry run unless DRY_RUN=0.
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param AUTH_REPLICA_FORCE (optional) - 1 = run now, whatever every_min says
-# @param AUTH_REPLICA_ENV (optional) - dev or prd, default box.env SPOOL_FLEET_ENV
+# @param AUTH_REPLICA_ENV (optional) - dev or prd, default box.env SPOOL_FLEET_ENV, else cnf env.box.auth_replicator.fleet.env
+# @param AUTH_REPLICA_TENANT (optional) - the fleet workspace, default box.env SPOOL_FLEET_TENANT, else cnf env.box.auth_replicator.fleet.tenant
 # @param AUTH_REPLICA_HUB_CMD (optional, tests) - stands in for the hub: gets `auth-replica fetch --kind claude --dir <d>`
 # @param AUTH_REPLICA_SYNC_CMD (optional, tests) - the sync, default do_spl_agent_cred_sync
 # @param AUTH_REPLICA_STATE_DIR (optional) - default <var app dir>/auth-replica
@@ -43,7 +44,8 @@ do_spl_auth_replicator() {
   user="$(spl_auth_replica_agent_user 2>&1)" || { _ar_say "$user"; return 2; }
   here="$(spl_box_key SPOOL_BOX_TAG)"
   [[ "$here" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$here" != auth-replica ]] || { _ar_say "FATAL box.env names no SPOOL_BOX_TAG"; return 2; }
-  st="$(spl_auth_replica_state_dir)"; mkdir -p "$st" 2>/dev/null || { _ar_say "FATAL cannot create $st"; return 1; }
+  st="$(spl_auth_replica_state_dir 2>&1)" || { _ar_say "$st"; return 1; }
+  mkdir -p "$st" 2>/dev/null || { _ar_say "FATAL cannot create $st"; return 1; }
   every="$(spl_auth_replica_cnf every_min 30)"
   [[ "$every" =~ ^[1-9][0-9]*$ ]] || { _ar_say "FATAL cnf env.box.auth_replicator.every_min must be minutes, got '$every'"; return 1; }
   now="$(date +%s)"; last="$(cat "$st/replicator.last" 2>/dev/null)"

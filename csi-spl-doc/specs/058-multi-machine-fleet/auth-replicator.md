@@ -35,8 +35,10 @@ sign-in, without ever being able to read it.
 | the hub | keeps the newest sealed copy per workspace and kind (rdb 0386), the trusted boxes, and an audit row per publish (a refused one too), fetch, trust and revoke; decides what a box may store (2.2) under the stored row's lock |
 | every trusted box, fetching | `do_spl_auth_replicator`, cron row `auth-replicator` every 5 min (roles `home`, `login-replica`), acting every `env.box.auth_replicator.every_min` minutes (cnf, 30): `spool auth-replica fetch` opens the copy with the box's desk key into a 0700 tmpfs directory; `do_spl_agent_cred_sync` then copies it in with all its guards; when the login is then the fetched one, it records its sha in `fetched.sha` |
 
-Both talk to the hub as the box's fleet desk (box.env `SPOOL_FLEET_ENV`,
-`SPOOL_FLEET_TENANT`, the desk id), on a one-shot session signed by the
+Both talk to the hub as the box's fleet desk (box.env `SPOOL_FLEET_ENV` and
+`SPOOL_FLEET_TENANT` when it names both, else both from cnf
+`env.box.auth_replicator.fleet`, so a box that also runs another workspace's
+desks needs no box-wide key, SPL-8078; and the desk id), on a one-shot session signed by the
 desk's pinned key: the hub knows the box from its key, never from what a
 frame says.
 
@@ -45,6 +47,10 @@ Both act on the Claude login of the fleet agent user that box.env
 passes it to the login helper as `LOGIN_AGENT_USER`, the replicator to the
 sync as `CRED_AGENT_USER`). A box.env without it is refused: FATAL, exit 2,
 no hub call.
+
+Their state (the last run, `fetched.sha`) is in `<var app dir>/auth-replica`
+(`spl_run_paths`), the same for the cron and a run by hand; no such dir
+known is FATAL, exit 1, never `/tmp` (SPL-8078).
 
 The desk key that opens a copy, `<spool root>/.hub/desk-x25519.key`, must be
 mode 0600: a key its group can read is refused. `do_provision_spool_root`
@@ -133,6 +139,8 @@ With the owner's go:
 2. the one per-box step: box.env names `SPOOL_AGENT_USER` (the fleet agent
    user) and `BOX_CRONS_ROLES` (`home` on the source, `login-replica` on
    each replica); then `do_install_box_crons` there: both rows run on each.
+   `BOX_PROV_ROLES_ADD=<role> ./run -a do_spl_box_login_provision` writes both
+   keys; `BOX_CRONS_ONLY=<row>` installs one row without the role.
 
 The first source tick after step 1 publishes; each replica takes it within
 `every_min`, and a renewal on any box reaches the others the same way.

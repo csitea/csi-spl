@@ -2,7 +2,7 @@
 # spl-auth-replica.func.sh - the Auth Replicator's shared helpers (SPL-7854,
 # spec 058 "Auth Replicator"): do_spl_auth_replica_publish (the source box)
 # and do_spl_auth_replicator (a trusted replica) both talk to the hub as this
-# box's fleet desk (box.env SPOOL_FLEET_ENV / SPOOL_FLEET_TENANT, the desk id
+# box's fleet desk (spl_auth_replica_fleet, the desk id
 # spl_desk_box_default), signed by its key, with `spool auth-replica ...`.
 #
 # spl_auth_replica_spool <args...>: one `spool auth-replica <args>` as the
@@ -11,16 +11,28 @@
 spl_auth_replica_spool() {
   if [[ -n "${AUTH_REPLICA_HUB_CMD:-}" ]]; then "$AUTH_REPLICA_HUB_CMD" auth-replica "$@"; return; fi
   local env tenant box d
-  env="${AUTH_REPLICA_ENV:-$(spl_box_key SPOOL_FLEET_ENV)}"; tenant="$(spl_box_key SPOOL_FLEET_TENANT)"
+  read -r env tenant < <(spl_auth_replica_fleet)
   box="$(spl_desk_box_default)"
-  [[ "$env" =~ ^(dev|prd)$ && -n "$tenant" ]] ||
-    { echo "auth-replica: box.env names no SPOOL_FLEET_ENV (dev|prd) and SPOOL_FLEET_TENANT" >&2; return 2; }
+  [[ "$env" =~ ^(dev|prd)$ && "$tenant" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] ||
+    { echo "auth-replica: no fleet env (dev|prd) and tenant in box.env (SPOOL_FLEET_ENV, SPOOL_FLEET_TENANT) or cnf env.box.auth_replicator.fleet" >&2; return 2; }
   ENV="$env" TENANT_ID="$tenant" do_spl_desk_cnf >/dev/null 2>&1 && spl_host_spool >/dev/null ||
     { echo "auth-replica: no hub URL or spool binary for $env" >&2; return 2; }
   d="$(ENV="$env" spl_desk_dir "$tenant" "$box" "$env" 2>/dev/null)"
   [[ -n "$d" && -d "$d/keys" ]] || { echo "auth-replica: no desk $tenant/$box in $env here" >&2; return 2; }
   timeout -k 1 "${AUTH_REPLICA_TIMEOUT:-60}" env SPOOL_ROOT="$d/spool" SPOOL_KEYS_DIR="$d/keys" SPOOL_BOX_ID="$box" \
     SPOOL_HUB_URL="$SPL_HUB_URL" SPOOL_TENANT="$tenant" "$SPL_SPOOL" auth-replica "$@" </dev/null
+}
+
+# spl_auth_replica_fleet: "<env> <tenant>" of the fleet desk both actions talk
+#   as: box.env SPOOL_FLEET_ENV + SPOOL_FLEET_TENANT when it names both, else
+#   both from cnf env.box.auth_replicator.fleet (never one of each): a box
+#   that also runs another workspace's desks needs no box-wide key
+#   (SPL-8078). AUTH_REPLICA_ENV / AUTH_REPLICA_TENANT win over either.
+spl_auth_replica_fleet() {
+  local e t
+  e="$(spl_box_key SPOOL_FLEET_ENV)"; t="$(spl_box_key SPOOL_FLEET_TENANT)"
+  [[ -n "$e" && -n "$t" ]] || { e="$(spl_auth_replica_cnf fleet.env "")"; t="$(spl_auth_replica_cnf fleet.tenant "")"; }
+  printf '%s %s\n' "${AUTH_REPLICA_ENV:-$e}" "${AUTH_REPLICA_TENANT:-$t}"
 }
 
 # spl_auth_replica_agent_user: the fleet agent user whose Claude login both
@@ -51,8 +63,16 @@ spl_auth_replica_tmpdir() {
   (umask 077 && mktemp -d "$p/spl-auth-replica.XXXXXXXX")
 }
 
-# spl_auth_replica_state_dir: where the two actions keep their last run.
-spl_auth_replica_state_dir() { printf '%s' "${AUTH_REPLICA_STATE_DIR:-${SPL_VAR_APP_DIR:-${SPL_STATE_DIR:-/tmp}}/auth-replica}"; }
+# spl_auth_replica_state_dir: where the two actions keep their last run:
+# AUTH_REPLICA_STATE_DIR, else <var app dir>/auth-replica (spl_run_paths, so
+# the cron, which reads no profile, and a run by hand share one dir). No dir
+# known = a message on stderr, exit 1; never /tmp (SPL-8078).
+spl_auth_replica_state_dir() {
+  local d="${AUTH_REPLICA_STATE_DIR:-}"
+  [[ -n "$d" ]] || spl_var_app_subdir d auth-replica ||
+    { echo "FATAL no state directory: neither AUTH_REPLICA_STATE_DIR nor SPL_VAR_APP_DIR is known" >&2; return 1; }
+  printf '%s' "$d"
+}
 
 # spl_auth_replica_cnf <key> <default>: cnf env.box.auth_replicator.<key>.
 spl_auth_replica_cnf() {

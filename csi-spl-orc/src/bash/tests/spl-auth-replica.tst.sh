@@ -36,6 +36,13 @@
 #      call, no sync); with a placeholder user there, the login helper gets
 #      it as LOGIN_AGENT_USER and the sync as CRED_AGENT_USER, though the
 #      test runs as another user
+#   8. the state dir (SPL-8078): with no AUTH_REPLICA_STATE_DIR it is <var app
+#      dir>/auth-replica, derived when SPL_VAR_APP_DIR is unset too (a cron
+#      reads no profile), never /tmp and never SPL_STATE_DIR; none known =
+#      FATAL, exit 1, in both actions, no hub call
+#   9. the fleet desk (SPL-8078): box.env naming env and tenant wins; a
+#      box.env naming none, or only one, takes both from cnf
+#      env.box.auth_replicator.fleet; AUTH_REPLICA_ENV / _TENANT win over both
 #   CONTROL (red): case 3's copy check fails when the replicator's sync runs
 #   against a directory with an older login (nothing copied)
 #------------------------------------------------------------------------------
@@ -194,6 +201,25 @@ o1="$(publ DRY_RUN=1 SPOOL_AGENT_USER=)"; o2="$(repl DRY_RUN=0 SPOOL_AGENT_USER=
   && pass "7 the login helper and the sync act on box.env's agent user, not the user the test runs as" \
   || { fail "7 agent user"; echo "$o1"; echo "$o2"; cat "$T/creduser.log" "$T/syncuser.log"; }
 : >"$T/spool/box.env"
+
+# 8
+sd() { SNIPPET=spl_auth_replica_state_dir in_orc AUTH_REPLICA_STATE_DIR= SPL_STATE_DIR="$T/cloud" "$@" 2>&1; }
+d1="$(sd SPL_VAR_APP_DIR="$T/var")"; mkdir -p "$T/opt/org/app"; d2="$(sd SPL_VAR_APP_DIR= APP_PATH="$T/opt/org/app")"
+[[ "$d1" == "$T/var/auth-replica" && "$d2" == "$T/var/org/app/auth-replica" ]] \
+  && pass "8 the state dir is the var app dir's, derived when the env names none" || fail "8 state dir '$d1' '$d2'"
+reset; mkclaude "$SH" 1900000000000 u-1
+no_dir() { SNIPPET="spl_run_paths() { return 1; }; $1" in_orc "${common[@]}" AUTH_REPLICA_STATE_DIR= SPL_VAR_APP_DIR= AUTH_REPLICA_CRED_CMD="$T/cred" FETCH_HOME="$SH" DRY_RUN=0 2>&1; }
+o1="$(no_dir do_spl_auth_replicator)"; r1=$?; o2="$(no_dir do_spl_auth_replica_publish)"; r2=$?; ALL+="$o1$o2"
+[[ $r1 == 1 && $r2 == 1 && "$o1" == *"FATAL no state directory"* && "$o2" == *"FATAL no state directory"* && ! -s "$HLOG" ]] \
+  && pass "8 no var app dir known: both actions refuse, no hub call" || { fail "8 no dir r=$r1/$r2"; echo "$o1"; echo "$o2"; cat "$HLOG"; }
+
+# 9
+printf 'env:\n  box:\n    auth_replicator:\n      fleet: {env: prd, tenant: cnf-ws}\n' >"$T/fleet.yaml"
+fl() { printf '%b' "$1" >"$T/fleet.env"; shift
+  SNIPPET=spl_auth_replica_fleet in_orc SPOOL_BOX_ENV="$T/fleet.env" AUTH_REPLICA_CNF="$T/fleet.yaml" SPOOL_FLEET_ENV= SPOOL_FLEET_TENANT= "$@" 2>&1; }
+got="$(fl 'SPOOL_FLEET_ENV=dev\nSPOOL_FLEET_TENANT=box-ws\n')|$(fl '')|$(fl 'SPOOL_FLEET_ENV=dev\n')|$(fl 'SPOOL_FLEET_TENANT=box-ws\n')|$(fl '' AUTH_REPLICA_ENV=dev AUTH_REPLICA_TENANT=arg-ws)"
+[[ "$got" == "dev box-ws|prd cnf-ws|prd cnf-ws|prd cnf-ws|dev arg-ws" ]] \
+  && pass "9 the fleet desk: box.env when it names both, else both from cnf, the AUTH_REPLICA_ vars over either" || fail "9 fleet desk '$got'"
 
 [[ "$ALL" != *"$SECRET"* ]] && pass "no output line carries the token" || fail "an output line carries the token"
 echo "=== spl-auth-replica: $fails failure(s) ==="

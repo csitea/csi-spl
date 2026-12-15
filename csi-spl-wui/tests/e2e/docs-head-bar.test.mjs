@@ -90,11 +90,11 @@ const taps = (p, sels) => p.evaluate((sels) => {
     /* the small pills' boxes are centred on the whole pill */
     const x = b.width < 44 ? b.left + b.width / 2 : r.left + r.width / 2
     const miss = []
-    for (const dx of [-21, 0, 21]) {
-      for (const y of [top + 1, top + 22, top + 43]) {
-        const hit = document.elementFromPoint(x + dx, y)
-        if (!hit || !el.contains(hit)) miss.push([dx, Math.round(y - top), hit?.className?.toString?.() ?? ''])
-      }
+    /* the middle and its four edges, then the corners 4 px in: a button's
+       8 px round corner (--radius-sm) answers to nothing at its very tip */
+    for (const [dx, dy] of [[0, 22], [-21, 22], [21, 22], [0, 1], [0, 43], [-18, 4], [18, 4], [-18, 40], [18, 40]]) {
+      const hit = document.elementFromPoint(x + dx, top + dy)
+      if (!hit || !el.contains(hit)) miss.push([dx, dy, hit?.className?.toString?.() ?? ''])
     }
     return { sel, miss }
   })

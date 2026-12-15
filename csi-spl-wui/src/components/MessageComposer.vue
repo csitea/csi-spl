@@ -72,7 +72,7 @@
       </span>
       <div
         class="omnibox-field"
-        :class="{ 'has-mode-glyph': modeGlyph, 'has-target-chip': chip, 'is-multiline': multilineLayout, 'has-draft-inline': draftInline }"
+        :class="{ 'has-mode-glyph': modeGlyph, 'has-target-chip': chip, 'is-multiline': multilineLayout, 'has-draft-inline': draftInline, 'has-multicast-inline': multicastInline }"
         :data-multiline="multilineLayout ? 'true' : undefined"
         :style="chip ? { '--chip-w': chipW + 'px' } : undefined"
         ref="fieldEl"
@@ -244,8 +244,11 @@
         <!-- SPL-7796 (t1 14994187): 2+ topics ticked (a list's selection,
              kept when a topic opens) turn the send into a multicast. The box
              says so plainly, typed text or none, on the phone dock too, with
-             one tap to clear the selection; GO then sends where the page says. -->
-        <p v-if="global && mcN" class="composer-multicast" role="status" data-test="composer-multicast" :data-count="mcN">
+             one tap to clear the selection; GO then sends where the page says.
+             Off the phone dock it sits inside the field before the "?", like
+             "Draft saved" (SPL-2143): never a second row, so the top bar's box
+             does not grow over the page (the list's selection bar under it). -->
+        <p v-if="global && mcN" class="composer-multicast" role="status" data-test="composer-multicast" :data-count="mcN" :title="t('multicast.send', { n: mcN })">
           <UiIcon name="go" :size="14" />
           <span class="composer-multicast__words">{{ t('multicast.send', { n: mcN }) }}</span>
           <button
@@ -462,6 +465,8 @@ const draft = useComposerDraft({ text, props, setText })
    bar stays one line (composer-mode-cue: <= 50 px). Its room is kept for any
    text this place keeps, not only once saved: typing never re-wraps the text. */
 const draftInline = computed(() => draft.keeps.value && !docked.value)
+/** SPL-7796: the multicast line sits inside the field (not a row of its own) off the phone dock */
+const multicastInline = computed(() => Boolean(props.global && mcN.value) && !docked.value)
 const { docked, phonePos, phoneShare, kbInset, stack } = useComposerDock({ props, formEl, inputEl })
 /* phones only: a desktop never loads the grip */
 const OmniboxGrip = defineAsyncComponent(() => import('~/components/OmniboxGrip.vue'))
@@ -1288,4 +1293,31 @@ textarea.in-code {
   white-space: nowrap;
 }
 .omnibox--bottom.omnibox--global .omnibox-field.has-draft-inline :deep(.composer-draft-state) { top: 16px; }
+/* SPL-7796: off the phone dock the multicast line is inside the field, before
+   the "?" (and before "Draft saved" when both show); the text keeps clear */
+.composer.omnibox--global .omnibox-field.has-multicast-inline { --mc-inline-w: 11rem; }
+.composer.omnibox--global .omnibox-field.has-multicast-inline textarea {
+  padding-inline-end: calc(28px + var(--mc-inline-w));
+}
+.composer.omnibox--global .omnibox-field.has-multicast-inline.has-draft-inline textarea {
+  padding-inline-end: calc(34px + var(--mc-inline-w) + var(--draft-inline-w));
+}
+.composer.omnibox--global .omnibox-field.has-multicast-inline.has-draft-inline :deep(.composer-draft-state) {
+  inset-inline-end: calc(36px + var(--mc-inline-w));
+}
+.composer.omnibox--global .omnibox-field.has-multicast-inline .composer-multicast {
+  position: absolute;
+  z-index: 2;
+  top: 6px;
+  inset-inline-end: 30px;
+  height: 22px;
+  max-width: var(--mc-inline-w);
+  margin: 0;
+  padding: 0 0 0 6px;
+  box-sizing: border-box;
+  white-space: nowrap;
+}
+.composer.omnibox--global .omnibox-field.has-multicast-inline .composer-multicast__words { overflow: hidden; text-overflow: ellipsis; }
+.composer.omnibox--global .omnibox-field.has-multicast-inline .composer-multicast__clear { min-width: 20px; min-height: 20px; }
+.omnibox--bottom.omnibox--global .omnibox-field.has-multicast-inline .composer-multicast { top: 16px; }
 </style>

@@ -64,7 +64,13 @@ env:
 YAML
 }
 
-# the box below the floor: node 20.18.1, jq 1.6, no gawk
+# the box below the floor: node 20.18.1, jq 1.6, no gawk. The host may have its
+# own gawk (a CI runner does): one is always planted last on PATH, and the stub
+# in old/ hides it (it answers like a missing command), so the cases read the
+# same on every host
+mkdir -p "$tmp/host"
+printf '#!/usr/bin/env bash\necho "GNU Awk 5.2.1, API 3.2"\n' > "$tmp/host/gawk"
+printf '#!/usr/bin/env bash\nexit 127\n' > "$tmp/old/gawk"
 printf '#!/usr/bin/env bash\necho v20.18.1\n' > "$tmp/old/node"
 printf '#!/usr/bin/env bash\necho jq-1.6\n' > "$tmp/old/jq"
 cat > "$tmp/stub/curl" <<'STUB'
@@ -100,13 +106,13 @@ cat > "$tmp/send" <<'STUB'
 #!/usr/bin/env bash
 echo "send $*" >>"$CALLS"
 STUB
-chmod +x "$tmp/stub/"* "$tmp/old/"* "$tmp/send"
+chmod +x "$tmp/stub/"* "$tmp/old/"* "$tmp/host/"* "$tmp/send"
 export STUB_DIR="$tmp/stub" TOOLCHAIN_ARCH=x86_64 TOOLCHAIN_CNF="$tmp/cnf.yaml"
 export TOOLCHAIN_PREFIX="$tmp/prefix" TOOLCHAIN_BIN_DIR="$tmp/bin"
 export BOX_PKG_JOURNAL="$tmp/var/journal.tsv" BOX_PKG_BACKUP_DIR="$tmp/backups"
 export BOX_PKG_SEND="$tmp/send" BOX_PKG_BOX=box-a BOX_PKG_HUB_HOST=hub.example.com
 export BOX_PKG_SERVICES='dns: systemd-resolved' SPOOL_TEST=1 SPOOL_ROOT="$tmp/spool"
-export PATH="$tmp/stub:$tmp/bin:$tmp/old:$PATH"
+export PATH="$tmp/stub:$tmp/bin:$tmp/old:$PATH:$tmp/host"
 unset DRY_RUN AGENT_ID TOOLCHAIN_CMD TOOLCHAIN_TOOLS TOOLCHAIN_UNDO_DIR BOX_PKG_ISSUE
 
 # reset_box: the box below the floor, the bin dir holding one old npm link
@@ -130,7 +136,8 @@ case_check() {
   reset_box
   out=$(TOOLCHAIN_CMD=check run_tc) || rc=$?
   [[ "$rc" == 3 ]] && grep -qx 'BELOW node 20.18.1 floor 20.19.0' <<<"$out" &&
-    grep -qx 'BELOW jq 1.6 floor 1.7.0' <<<"$out" && grep -qx 'MISSING gawk - floor 5.2.1' <<<"$out"
+    grep -qx 'BELOW jq 1.6 floor 1.7.0' <<<"$out" && grep -qx 'MISSING gawk - floor 5.2.1' <<<"$out" ||
+    { echo "rc $rc: $out"; return 1; }
 }
 # case_dry: 2
 case_dry() {
@@ -143,7 +150,8 @@ case_dry() {
     grep -q 'Inst gawk (1:5.2.1-2' <<<"$out" &&
     grep -qx "DRY_RUN=0 AGENT_ID='<id>' ./run -a do_box_toolchain_install" <<<"$out" &&
     ! grep -q '^curl\|^apt-get' "$CALLS" && [[ ! -e "$BOX_PKG_JOURNAL" && ! -e "$tmp/bin/node" ]] &&
-    [[ "$(readlink "$tmp/bin/npm")" == ../lib/node_modules/npm/bin/npm-cli.js ]]
+    [[ "$(readlink "$tmp/bin/npm")" == ../lib/node_modules/npm/bin/npm-cli.js ]] ||
+    { echo "rc $rc: $out"; return 1; }
 }
 # case_real: 3
 case_real() {
@@ -160,13 +168,15 @@ case_real() {
     [[ "$(cut -f 5,6 "$BOX_PKG_JOURNAL" | paste -sd ' ')" == \
       "toolchain-install	node=99.0.0 toolchain-install-ok	node=99.0.0 toolchain-install	jq=99.0.0 toolchain-install-ok	jq=99.0.0 install	gawk install-ok	gawk" ]] &&
     grep -qx 'OK node 99.0.0 floor 20.19.0' <<<"$(sed -n '/^AFTER:/,$p' <<<"$out")" &&
-    grep -qx 'OK gawk 5.2.1 floor 5.2.1' <<<"$out" && echo "$bak" > "$tmp/bak"
+    grep -qx 'OK gawk 5.2.1 floor 5.2.1' <<<"$out" && echo "$bak" > "$tmp/bak" ||
+    { echo "rc $rc: $out"; return 1; }
 }
 # case_again: 4 (after 3)
 case_again() {
   local out rc=0
   out=$(DRY_RUN=0 AGENT_ID=c-t run_tc) || rc=$?
-  [[ "$rc" == 0 ]] && grep -qx 'NOTHING TO DO: every tool is at its floor' <<<"$out" && ! grep -q '^curl\|^apt-get' "$CALLS"
+  [[ "$rc" == 0 ]] && grep -qx 'NOTHING TO DO: every tool is at its floor' <<<"$out" && ! grep -q '^curl\|^apt-get' "$CALLS" ||
+    { echo "rc $rc: $out"; return 1; }
 }
 # case_mismatch: 5
 case_mismatch() {
@@ -174,12 +184,13 @@ case_mismatch() {
   reset_box
   fixture_cnf "$(printf '0%.0s' {1..64})"
   out=$(DRY_RUN=0 AGENT_ID=c-t TOOLCHAIN_TOOLS=node run_tc) || rc=$?
-  [[ "$rc" == 7 && ! -e "$tmp/bin/node" && ! -s "$BOX_PKG_JOURNAL" ]] && grep -q 'sha256 of .* nothing installed' <<<"$out"
+  [[ "$rc" == 7 && ! -e "$tmp/bin/node" && ! -s "$BOX_PKG_JOURNAL" ]] && grep -q 'sha256 of .* nothing installed' <<<"$out" ||
+    { echo "rc $rc: $out"; return 1; }
 }
 # case_undo: 6 (after 3)
 case_undo() {
   local out rc=0 bak
-  bak=$(cat "$tmp/bak" 2>/dev/null) || return 1
+  bak=$(cat "$tmp/bak" 2>/dev/null) || { echo "no backup: case 3 did not pass"; return 1; }
   out=$(TOOLCHAIN_CMD=undo TOOLCHAIN_UNDO_DIR="$bak" run_tc) || rc=$?
   [[ "$rc" == 0 && -L "$tmp/bin/node" ]] || { echo "undo dry run changed the box: $out"; return 1; }
   out=$(DRY_RUN=0 AGENT_ID=c-t TOOLCHAIN_CMD=undo TOOLCHAIN_UNDO_DIR="$bak" run_tc) || rc=$?
@@ -187,7 +198,8 @@ case_undo() {
     [[ "$(readlink "$tmp/bin/npm")" == ../lib/node_modules/npm/bin/npm-cli.js ]] &&
     grep -q '^apt-get remove -y gawk' "$CALLS" && grep -q $'\ttoolchain-undo\t' "$BOX_PKG_JOURNAL" &&
     [[ "$(TOOLCHAIN_CMD=check run_tc | sed -n 1p)" == 'BELOW node 20.18.1 floor 20.19.0' ]] &&
-    { out=$(TOOLCHAIN_CMD=undo TOOLCHAIN_UNDO_DIR="$tmp/none" run_tc); [[ $? == 1 ]]; }
+    { out=$(TOOLCHAIN_CMD=undo TOOLCHAIN_UNDO_DIR="$tmp/none" run_tc); [[ $? == 1 ]]; } ||
+    { echo "rc $rc: $out"; return 1; }
 }
 
 if case_check; then pass "1: check below the floor -> BELOW, BELOW, MISSING, rc 3"; else fail "1: check"; fi

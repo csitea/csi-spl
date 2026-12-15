@@ -972,15 +972,20 @@ def read_as(user):
     return rd
 
 
-def exists_as(user, path):
-    if os.path.exists(path):
+def isdir_as(user, path):
+    """Is PATH a dir to us, else to USER (its home may be closed to us)?"""
+    return os.path.isdir(path) or exists_as(user, path, "-d")
+
+
+def exists_as(user, path, test="-e"):
+    if test == "-e" and os.path.exists(path):
         return True
     if os.environ.get("AI_OWNER_HOP", "1") == "0":
         return False
     try:
         return (
             subprocess.run(
-                ["sudo", "-n", "-u", user, "test", "-e", path],
+                ["sudo", "-n", "-u", user, "test", test, path],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=5,
@@ -1079,7 +1084,7 @@ def restore_candidates(args, recs, live_ids, want):
     return cands
 
 
-def fresh_start_refusal(kind, wt, handoff):
+def fresh_start_refusal(kind, wt, handoff, user):
     """Why a record with no session id cannot start fresh; '' = it can."""
     if kind != "mistral":
         # A role seat holds a role, not a task: with no recorded session
@@ -1091,12 +1096,12 @@ def fresh_start_refusal(kind, wt, handoff):
                 "its session is unknown and it has no role handoff %s; not guessing one"
                 % handoff
             )
-        if not wt or not os.path.isdir(wt):
+        if not wt or not isdir_as(user, wt):
             return "its worktree %s is gone (a fresh start needs it)" % wt
         return ""
     # A fresh m- lane has no session id yet: its adapter takes '-'
     # (restore-mistral.sh plans `vibe --continue` in the worktree).
-    if not wt or not os.path.isdir(wt):
+    if not wt or not isdir_as(user, wt):
         return (
             "its worktree %s is gone (a resume elsewhere would start a fresh conversation)"
             % wt
@@ -1153,7 +1158,7 @@ def resume_refusal(i, sid, wt, kind, ctx):
         return "session %s is on %d records" % (sid, sid_n[sid]), ""
     if sid in running:
         return "session %s is already running in another process" % sid, ""
-    if not wt or not os.path.isdir(wt):
+    if not wt or not isdir_as(user, wt):
         return (
             "its worktree %s is gone (a resume elsewhere would start a fresh conversation)"
             % wt,
@@ -1180,7 +1185,7 @@ def print_restore_line(args, r, sid_n, running):
     handoff = os.path.join(os.path.dirname(os.path.abspath(args.dir)), i, "handoff.md")
     if not sid and (kind == "mistral" or ROLE_SEAT_RE.match(i)):
         sid = "-"
-        why = fresh_start_refusal(kind, wt, handoff)
+        why = fresh_start_refusal(kind, wt, handoff, user)
     elif not sid:
         why = "its session is unknown; not guessing one"
     else:

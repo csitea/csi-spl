@@ -1481,6 +1481,13 @@ spl_rotate_json() {
   return 0
 }
 
+# The agent user's own claude, nothing when it has none: looked up as the
+# agent user where its home is closed to this one (SPL-7926).
+spl_rotate_agent_claude() {
+  local f="${ROTATE_AGENT_HOME:-}/.local/bin/claude"
+  if [[ -x "$f" ]] || spl_rotate_as_agent test -x "$f" 2>/dev/null; then echo "$f"; fi
+}
+
 # Run as the agent user (its home is not readable by the box user).
 spl_rotate_as_agent() {
   if [[ -z "${SPOOL_AGENT_USER:-}" || "$(id -un)" == "$SPOOL_AGENT_USER" || -n "${ROTATE_AS_AGENT_DIRECT:-}" ]]; then "$@"
@@ -1634,7 +1641,7 @@ spl_rotate_spawn_try() {
   [[ -z "$tag" && "${ROTATE_OLD_NAME:-}" =~ ^($id|${ROTATE_SWITCH_FROM:-$id})@([a-z0-9][a-z0-9-]*) ]] && tag="${BASH_REMATCH[2]}"
   # the agent user's own claude, not whatever `claude` a login PATH finds
   bin="${ROTATE_CLAUDE_BIN:-${CLAUDE_BIN:-}}"
-  [[ -z "$bin" && -x "$ROTATE_AGENT_HOME/.local/bin/claude" ]] && bin="$ROTATE_AGENT_HOME/.local/bin/claude"
+  [[ -n "$bin" ]] || bin="$(spl_rotate_agent_claude)"
   [[ "${ROTATE_KIND:-claude}" == claude ]] || bin=""
   # the second login (SPL-2943): a claude start under CLAUDE_CONFIG_DIR
   local cfg="${ROTATE_CLAUDE_CONFIG_DIR:-}"
@@ -1867,13 +1874,18 @@ spl_rotate_old_cwd() {
   readlink "$f" 2>/dev/null || ${ROTATE_PRIV:-sudo -n} readlink "$f" 2>/dev/null || true
 }
 
-# 0 when DIR is an existing dir and not a home dir.
-spl_rotate_workdir_ok() { [[ -n "$1" && -d "$1" ]] && ! spl_rotate_is_home "$1"; }
+# 0 when DIR is an existing dir and not a home dir. A dir in the agent user's
+# closed home is looked up as the agent user (SPL-7926): read as the box user
+# it was "gone", and a seat fell back to the role checkout.
+spl_rotate_workdir_ok() {
+  [[ -n "$1" ]] && { [[ -d "$1" ]] || spl_rotate_as_agent test -d "$1" 2>/dev/null; } && ! spl_rotate_is_home "$1"
+}
 
 # 0 when DIR is $HOME, the agent user's home or any account's home (passwd).
 spl_rotate_is_home() {
   local d h
-  d="$(cd "$1" 2>/dev/null && pwd -P || echo "$1")"
+  # shellcheck disable=SC2016 # $1 expands in the inner shell
+  d="$(cd "$1" 2>/dev/null && pwd -P || spl_rotate_as_agent bash -c 'cd "$1" && pwd -P' _ "$1" 2>/dev/null || echo "$1")"
   for h in "${HOME:-}" "${ROTATE_AGENT_HOME:-}"; do
     [[ -n "$h" && "$d" == "$(cd "$h" 2>/dev/null && pwd -P || echo "$h")" ]] && return 0
   done

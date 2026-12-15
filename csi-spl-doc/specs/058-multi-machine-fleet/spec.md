@@ -474,10 +474,10 @@ expiry, although the new file had landed at 01:00:09Z (n=1).
   refresh decides, as before.
 - **Peers keep the refresh token.** A stripped copy is never re-read in
   time (9.1, the third box).
-- **Grok has a cnf slot.** `env.box.agent_cred_sync.grok.main` names
-  `.grok/auth.json`, its expiry (the latest `expires_at`) and the `grok -p`
-  proof, so `do_spl_agent_cred_sync` can copy a newer grok login between
-  boxes (on demand). On 12-14, the peer's grok login expired at 01:10:22Z: no
+- **Grok has a cnf slot (landed by SPL-8037).** `env.box.agent_cred_sync.grok.main`
+  names `.grok/auth.json`, its expiry (the latest `expires_at`) and the
+  `grok -p` proof, so `do_spl_agent_cred_sync` can copy a newer grok login
+  between boxes (on demand). On 12-14, the peer's grok login expired at 01:10:22Z: no
   grok process runs on the peer, and nothing copied the refresher's 23:56Z renewal.
 
 ### 9.3 Tests
@@ -490,5 +490,5 @@ expiry, although the new file had landed at 01:00:09Z (n=1).
     nothing.
   - A failed renew (expired probe, copy not renewed, live file changed)
     writes nothing, warns, and is tried once.
-- `spl-agent-cred-sync.tst.sh` case 14: the grok slot copies a newer
-  `auth.json` and refuses an older one.
+- `spl-agent-cred-sync.tst.sh` case 16 (SPL-8037): the grok slot copies a
+  newer `auth.json` and refuses an older one.

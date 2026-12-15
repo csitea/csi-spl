@@ -1437,6 +1437,11 @@ touch "$VP/agy-models.tsv"
 quota 0.000000 "$RS" 0.500000
 out="$(agyq)"
 [[ -z "$out" ]] && pass "SPL-6891: fallback on and claude-sonnet-5-5-high's 3p pool has room: the launch switches, agy in" || fail "probe fallback: $out"
+echo deadbeef >"$VP/agy-quota.tsv.account"
+out="$(agyq)"
+grep -qF "(quota probe gemini-weekly 0.000000 until $RS" <<<"$out" &&
+  pass "SPL-8032 control: the same reading cached under another account is not reused (SPL-7759): no fallback, agy out" || fail "probe other account: $out"
+echo "$AGA" >"$VP/agy-quota.tsv.account"
 out="$(agyq "$T/agyfb-off.yaml")"
 grep -qF "(quota probe gemini-weekly 0.000000 until $RS" <<<"$out" && pass "SPL-6891 control: the same reading with the fallback switched off: agy out" || fail "probe fb off: $out"
 quota 0.000000 "$RS"; touch -d '1 minute ago' "$VP/agy-quota.tsv"; touch "$VP/agy.ok"

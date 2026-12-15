@@ -46,6 +46,11 @@ passes it to the login helper as `LOGIN_AGENT_USER`, the replicator to the
 sync as `CRED_AGENT_USER`). A box.env without it is refused: FATAL, exit 2,
 no hub call.
 
+The desk key that opens a copy, `<spool root>/.hub/desk-x25519.key`, must be
+mode 0600: a key its group can read is refused. `do_provision_spool_root`
+and `do_repair_spool_root` open every other file of the spool root to the
+group and set this one to 0600 with no ACL (SPL-8078).
+
 The replica's copy keeps every guard of the ssh copy: newer only (the token
 expiry), a main login is never written with another account label, each file
 through a temp file and a rename as the agent user, mode 600, the old file

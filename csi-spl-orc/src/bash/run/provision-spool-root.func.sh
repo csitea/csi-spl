@@ -8,6 +8,9 @@
 # @description NOT sticky (an ack renames a message another user wrote), and
 # @description ACLs u/g rwx + o <other> on the root and everything in it, with
 # @description default ACLs so a later entry inherits them. Files get rw, not x.
+# @description One file is not shared: a desk's age identity,
+# @description .hub/desk-x25519.key, is 0600 with no ACL (SPL-8078): its
+# @description readers refuse a key the group can read.
 # @description Idempotent; re-running repairs drift.
 # @description Never creates the group or changes membership: that is
 # @description do_repair_spool_root. A missing group leaves an EXISTING root
@@ -64,8 +67,10 @@ _spool_root_model() {
 # _spool_root_perm_cmds: the root-run commands that apply the model, one per
 # line. Dirs get rwx for u/g (+ o <other>) and setgid so the group is
 # inherited; files get rw for u/g (+ o <other> without x); default ACLs on
-# every dir make a later entry inherit the same.
+# every dir make a later entry inherit the same. The desk identity is left out
+# of the rw and set back to 0600, no ACL entry.
 _spool_root_perm_cmds() {
+  local key="-path '*/.hub/desk-x25519.key'"
   local d="$_SR_DIR" o="$_SR_OTHER" of="${_SR_OTHER/x/-}"
   echo "mkdir -p '$d'"
   [[ -n "$_SR_GROUP" ]] && echo "chgrp -R '$_SR_GROUP' '$d'"
@@ -74,7 +79,8 @@ _spool_root_perm_cmds() {
   echo "find '$d' -mindepth 1 -type d -exec chmod g+s,-t {} +"
   echo "find '$d' -type d -exec setfacl -m u::rwx,g::rwx,o::$o,m::rwx {} +"
   echo "find '$d' -type d -exec setfacl -d -m u::rwx,g::rwx,o::$o,m::rwx {} +"
-  echo "find '$d' -type f -exec setfacl -m u::rw-,g::rw-,o::$of,m::rw- {} +"
+  echo "find '$d' -type f ! $key -exec setfacl -m u::rw-,g::rw-,o::$of,m::rw- {} +"
+  echo "find '$d' -type f $key -exec setfacl -b {} + -exec chmod 600 {} +"
 }
 
 # _spool_root_run_as_root CMD...: run each as root (sudo -n when not root);

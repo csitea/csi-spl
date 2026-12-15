@@ -12,6 +12,8 @@
 #   3. do_repair_spool_root on an existing old-model tree: DRY_RUN=1 (the
 #      default) prints the plan and changes nothing; DRY_RUN=0 migrates it --
 #      mode, group, files lose x and other -- and the exploit then FAILS
+#      and a desk identity (.hub/desk-x25519.key) loosened to 660 is 0600 again,
+#      with no ACL entry, after the repair and after a provision (SPL-8078)
 #   4. a missing group: provision leaves an existing root untouched (exit 0,
 #      WARN) and refuses a new one; the repair dry run plans groupadd +
 #      usermod and creates nothing; a new group without members is refused;
@@ -88,6 +90,9 @@ if sudo -n true 2>/dev/null && command -v setfacl >/dev/null && id nobody >/dev/
   SNIPPET='do_repair_spool_root' in_orc SPOOL_ROOT_DIR="$d" SPOOL_ROOT_GROUP="$G" >"$T/r1.out" 2>&1; rc=$?
   [[ $rc -eq 0 && "$(stat -c %a "$d")" == 2777 ]] && grep -q "chmod 2770 '$d'" "$T/r1.out" && grep -q 'dry run: nothing changed' "$T/r1.out" \
     && pass "repair dry run (default): plan printed, nothing changed" || fail "repair dry run rc=$rc mode=$(stat -c %a "$d"): $(tail -3 "$T/r1.out")"
+  mkdir -p "$d/.hub"; echo fake >"$d/.hub/desk-x25519.key"; setfacl -m "u:nobody:rw,g::rw,m::rw,o::---" "$d/.hub/desk-x25519.key"
+  desk_key() { echo "$(stat -c %a "$d/.hub/desk-x25519.key") $(getfacl -cp "$d/.hub/desk-x25519.key" | grep -c '^user:nobody')"; }
+  [[ "$(desk_key)" == "660 1" ]] && pass "control: the fake desk key starts at 660 with a named user" || fail "control: desk key is $(desk_key)"
   outsider_injects "$d" && pass "control: the unmigrated tree is still injectable" || fail "control: unmigrated tree not injectable"
   SNIPPET='do_repair_spool_root' in_orc SPOOL_ROOT_DIR="$d" SPOOL_ROOT_GROUP="$G" DRY_RUN=0 >"$T/r2.out" 2>&1; rc=$?
   [[ $rc -eq 0 ]] && pass "repair DRY_RUN=0 migrates (its own outsider probe included)" || fail "repair rc=$rc: $(tail -3 "$T/r2.out")"
@@ -95,6 +100,10 @@ if sudo -n true 2>/dev/null && command -v setfacl >/dev/null && id nobody >/dev/
     && pass "migrated root and inbox are 2770 $G" || fail "migrated: $(stat -c '%a %G' "$d") / $(stat -c '%a %G' "$d/CLE-01/inbox")"
   [[ "$(stat -c %a "$d/CLE-01/inbox/m.json")" == 660 ]] && pass "an old 0777 message becomes 0660 (no x, no other)" \
     || fail "old message mode $(stat -c %a "$d/CLE-01/inbox/m.json")"
+  [[ "$(desk_key)" == "600 0" ]] && pass "repair: the desk key is 0600, no named user" || fail "repair: desk key is $(desk_key)"
+  setfacl -m "u:nobody:rw,g::rw,m::rw,o::---" "$d/.hub/desk-x25519.key"
+  SNIPPET='do_provision_spool_root' in_orc SPOOL_ROOT_DIR="$d" SPOOL_ROOT_GROUP="$G" >"$T/r3.out" 2>&1; rc=$?
+  [[ $rc -eq 0 && "$(desk_key)" == "600 0" ]] && pass "provision: the desk key is 0600, no named user" || fail "provision: rc=$rc desk key is $(desk_key)"
   outsider_reads "$d" && fail "an outsider still READS after the repair" || pass "after the repair an outsider cannot read"
   outsider_injects "$d" && fail "an outsider still INJECTS after the repair" || pass "after the repair an outsider cannot inject"
 else

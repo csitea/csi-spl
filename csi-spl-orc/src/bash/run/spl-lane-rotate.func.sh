@@ -19,8 +19,10 @@
 # @description row lane-rotate of cnf/box-crons/box-crons.manifest):
 # @description   at ROTATE_LANE_WARN_AGE (45 min) of session age the agent gets
 # @description     ONE spool note "rotation at <UTC>: push what is green, write
-# @description     your state" (and the pane poke);
-# @description   from then on it is rotated at a quiet point: an idle pane, no
+# @description     your state" (and the pane poke); <UTC> is the earliest
+# @description     start, ROTATE_LANE_WARN_LEAD after the warning, and no
+# @description     START fires before it (SPL-8038);
+# @description   from <UTC> on it is rotated at a quiet point: an idle pane, no
 # @description     unpushed commit in its worktree, no test, push or apply under
 # @description     its process; else DEFERred, the reason logged;
 # @description   at its deadline it is rotated anyway, the handoff naming what
@@ -44,7 +46,10 @@
 # @description     is never stopped again; a lane whose work was ACCEPTED is
 # @description     left to the orchestrator to close; a seat under a human
 # @description     hold (<spool root>/<id>/.human-hold, do_spl_wd_hold, an
-# @description     epoch in the future) is never touched (SPL-2431);
+# @description     epoch in the future) is never touched (SPL-2431), nor one
+# @description     whose hold ended < ROTATE_LANE_HOLD_GRACE ago; the worker
+# @description     reads the hold again right before the QUIESCE and right
+# @description     before the old session's /exit (SPL-8038);
 # @description   a lane whose vendor is on its usage limit (the watchdog's S2
 # @description     kind=limit, agy's quota banner) is SKIPped, no failure,
 # @description     until its reset (SPL-3779); so is one whose vendor stopped a
@@ -68,6 +73,8 @@
 # @param ROTATE / ROTATE_LANE (optional) - 0 turns it off (also <spool root>/dispatch/rotate.conf)
 # @param ROTATE_LANE_CAP (optional) - rotations at once on this box, default 3
 # @param ROTATE_LANE_WARN_AGE / ROTATE_LANE_MAX_AGE / ROTATE_LANE_SLOT (optional) - seconds, default 2700 / 3600 / 300
+# @param ROTATE_LANE_WARN_LEAD (optional) - seconds from the warning to the start it announces, default 120
+# @param ROTATE_LANE_HOLD_GRACE (optional) - seconds a seat stays untouched after its human hold lapsed, default 120 (0 = none)
 # @param ROTATE_LANE_RETRY (optional) - seconds after a failed rotation before the next try, default 900
 # @param ROTATE_LANE_REPORT_AGE (optional) - seconds, default 3900
 # @param ROTATE_LANE_ACK_TIMEOUT / ROTATE_LANE_EXIT_WAIT (optional) - seconds, default 600 / 120
@@ -108,11 +115,13 @@ spl_lane_rotate_conf() {
   : "${ROTATE_LANE_SLOT:=300}" "${ROTATE_LANE_RETRY:=900}" "${ROTATE_LANE_REPORT_AGE:=3900}"
   : "${ROTATE_LANE_ACK_TIMEOUT:=600}" "${ROTATE_LANE_EXIT_WAIT:=120}" "${ROTATE_LANE_PROBE_MAX_AGE:=600}" "${ROTATE_LANE_REPORT_GRACE:=900}"
   : "${ROTATE_LANE_TMUX_TIMEOUT:=15}" "${ROTATE_LANE_LIMIT_PROOF:=300}" "${ROTATE_LANE_GATE_MAX_AGE:=0}"
+  : "${ROTATE_LANE_WARN_LEAD:=120}" "${ROTATE_LANE_HOLD_GRACE:=120}"
   : "${ROTATE_LANE_GATE_SLOT_DIR:=${SPL_GATE_SLOT_DIR:-${SPL_GATE_SLOT_REAL_DIR:-/var/tmp/csi-spl-gate-slots}}}"
   [[ -n "${ROTATE_LANE_GATE_SLOT_MAX_AGE:-}" ]] || ROTATE_LANE_GATE_SLOT_MAX_AGE="$(spl_lane_rotate_slot_cap_cnf)"
   for k in ROTATE_LANE ROTATE_LANE_CAP ROTATE_LANE_WARN_AGE ROTATE_LANE_MAX_AGE ROTATE_LANE_SLOT ROTATE_LANE_RETRY \
            ROTATE_LANE_REPORT_AGE ROTATE_LANE_ACK_TIMEOUT ROTATE_LANE_EXIT_WAIT ROTATE_LANE_PROBE_MAX_AGE ROTATE_LANE_REPORT_GRACE \
-           ROTATE_LANE_TMUX_TIMEOUT ROTATE_LANE_LIMIT_PROOF ROTATE_LANE_GATE_MAX_AGE ROTATE_LANE_GATE_SLOT_MAX_AGE; do
+           ROTATE_LANE_TMUX_TIMEOUT ROTATE_LANE_LIMIT_PROOF ROTATE_LANE_GATE_MAX_AGE ROTATE_LANE_GATE_SLOT_MAX_AGE \
+           ROTATE_LANE_WARN_LEAD ROTATE_LANE_HOLD_GRACE; do
     [[ "${!k}" =~ ^[0-9]+$ ]] || { do_log "FATAL $k must be a whole number, got: '${!k}'"; return 1; }
   done
   (( ROTATE_LANE_CAP > 0 )) || { do_log "FATAL ROTATE_LANE_CAP must be at least 1"; return 1; }
@@ -183,7 +192,7 @@ spl_lane_rotate_consider() {
   [[ -z "$why" ]] || { spl_lane_rotate_say "$id" "SKIP role seat: the role rotation $why acts on $id"; return 0; }
   [[ "$LR_ROLES" == *" $id "* || "$LR_INFLIGHT" == *" $id "* ]] && return 0
   # a human hold (do_spl_wd_hold): hands off, before any quiesce or kill (SPL-2431)
-  why="$(spl_rotate_human_hold "$id")"
+  why="$(spl_lane_rotate_hold_why "$id")"
   [[ -z "$why" ]] || { spl_lane_rotate_say "$id" "SKIP $why"; return 0; }
   # its work window closed it (spec 166 B10): no rotation until it is restored
   why="$(spl_work_window_lane_why "$id")" && { spl_lane_rotate_say "$id" "SKIP $why"; return 0; }
@@ -210,6 +219,8 @@ spl_lane_rotate_consider() {
   spl_lane_rotate_accepted "$id" && { spl_lane_rotate_say "$id" "SKIP accepted: its task is done, the orchestrator closes it"; return 0; }
   # the stagger: the k-th oldest must start by MAX - (k/CAP + 1) * SLOT
   at=$(( ROTATE_LANE_MAX_AGE - (LR_K / ROTATE_LANE_CAP + 1) * ROTATE_LANE_SLOT )); LR_K=$((LR_K + 1))
+  why="$(spl_lane_rotate_warn_wait "$id" "$pid")"
+  [[ -z "$why" ]] || { spl_lane_rotate_say "$id" "DEFER $why"; return 0; }
   (( LR_SLOTS > 0 )) || { spl_lane_rotate_say "$id" "DEFER cap: $ROTATE_LANE_CAP rotating"; return 0; }
   [[ -n "$pane" && "$pane" != - ]] || { spl_lane_rotate_say "$id" "DEFER pid $pid is in no tmux pane"; return 0; }
   why="$(spl_rotate_stalled "$pane")"
@@ -539,18 +550,47 @@ spl_lane_rotate_accepted() {
   [[ -z "$r" || "$a" -nt "$r" ]]
 }
 
-# The warning, once per session (pid): a note + the pane poke.
+# spl_lane_rotate_hold_why ID: why a human hold keeps ID untouched, nothing
+# when none does: a hold in force (spl_rotate_human_hold), or one that ended
+# less than ROTATE_LANE_HOLD_GRACE ago, so its owner can still renew it
+# (SPL-8038: a hold lapsed at 11:06:54Z, START at 11:07:36Z, the renewal came
+# at 11:08:00Z and the session with the human's browser login was closed).
+spl_lane_rotate_hold_why() {
+  local now grace="${ROTATE_LANE_HOLD_GRACE:-120}" why
+  now="$(date +%s)"
+  why="$(spl_rotate_human_hold "$1" "$now")"
+  [[ -n "$why" ]] || [[ -z "$(spl_rotate_human_hold "$1" "$((now - grace))")" ]] ||
+    why="human hold lapsed less than ${grace}s ago"
+  [[ -z "$why" ]] || echo "$why"
+  return 0
+}
+
+# The warning, once per session: a note + the pane poke. rotate.lane.warned is
+# "<pid> <epoch>", the start it announces, which spl_lane_rotate_warn_wait
+# keeps; a file without an epoch (before SPL-8038) is warned again. Nothing is
+# announced when it cannot be recorded.
 spl_lane_rotate_warn() {
-  local id="$1" pid="$2" age="$3" f="$SPOOL_ROOT/$1/lifetime/rotate.lane.warned" at
-  [[ "$(cat "$f" 2>/dev/null || true)" == "$pid" ]] && return 0
-  # an overdue session (older than MAX already) is rotated within minutes
-  at=$(( ROTATE_LANE_MAX_AGE - age )); (( at > 120 )) || at=120
-  at="$(date -u -d "@$(( $(date +%s) + at ))" +%H:%MZ)"
+  local id="$1" pid="$2" age="$3" f="$SPOOL_ROOT/$1/lifetime/rotate.lane.warned" p="" t="" at
+  { read -r p t < "$f"; } 2>/dev/null || true
+  [[ "$p" == "$pid" && "$t" =~ ^[0-9]+$ ]] && return 0
+  t=$(( $(date +%s) + ${ROTATE_LANE_WARN_LEAD:-120} ))
+  at="$(date -u -d "@$t" +%H:%MZ)"
   if [[ "${DRY_RUN:-1}" == 1 ]]; then spl_lane_rotate_say "$id" "PLAN warn: rotation at $at"; return 0; fi
-  echo "$pid" 2>/dev/null > "$f" || true
+  mkdir -p "${f%/*}" 2>/dev/null || true
+  { echo "$pid $t" > "$f"; } 2>/dev/null || { spl_lane_rotate_say "$id" "no warning: cannot write $f"; return 0; }
   SPOOL_ROOT="$SPOOL_ROOT" bash "$ROTATE_SEND" --from "${LEASE_ORCH:-$id}" --to "$id" --kind note --task "lane-rotate-$id" --no-ask \
-    --body "rotation at $at UTC: push what is green, write your state (in your worktree and commits; do not reply to this note)" >/dev/null 2>&1 7>&- 8>&- 9>&- || true
+    --body "rotation at $at UTC: push what is green, write your state (in your worktree and commits; do not reply to this note). It never starts earlier; from then on it comes at your first quiet point." >/dev/null 2>&1 7>&- 8>&- 9>&- || true
   echo "$(date -u +%FT%TZ) $id WARN rotation at $at UTC (pid $pid, $((age / 60)) min)" | tee -a "$ROTATE_LANE_LOG"
+}
+
+# spl_lane_rotate_warn_wait ID PID: why ID may not start yet, nothing once the
+# start its warning announced has come (or PID was never warned).
+spl_lane_rotate_warn_wait() {
+  local p="" t=""
+  { read -r p t < "$SPOOL_ROOT/$1/lifetime/rotate.lane.warned"; } 2>/dev/null || true
+  [[ "$p" == "$2" && "$t" =~ ^[0-9]+$ ]] || return 0
+  (( $(date +%s) >= t )) || echo "warned: no start before $(date -u -d "@$t" +%H:%M:%SZ)"
+  return 0
 }
 
 # spl_lane_rotate_busy PID PANE WORKDIR: why the agent is not at a quiet
@@ -863,7 +903,8 @@ spl_lane_rotate_one() {
   rid="$(date -u +%Y%m%dT%H%MZ)-lane-$id"
   spl_agent_id_lock "$id" do_spl_lane_rotate "$rid" || idl=$?
   (( idl == 0 )) || { spl_rotate_log "$rid" GATE SKIP "id lock: $SPL_ID_LOCK_WHY"; return 0; }
-  [[ -z "$(spl_rotate_human_hold "$id")" ]] || { spl_rotate_log "$rid" GATE SKIP "$(spl_rotate_human_hold "$id")"; return 0; }
+  why="$(spl_lane_rotate_hold_why "$id")"
+  [[ -z "$why" ]] || { spl_rotate_log "$rid" GATE SKIP "$why"; return 0; }
   # a role seat, or one a role rotation took since the tick (SPL-4501)
   if grep -xF -- "$id" <<<"$(spl_lane_rotate_role_ids)" >/dev/null; then
     why="$(awk -v i="$id" '$1 == i {print " (" $2 ")"; exit}' <<<"$(spl_lane_rotate_role_inflight)")"
@@ -889,6 +930,9 @@ spl_lane_rotate_one() {
   if spl_lane_rotate_brief_is_seed "$id"; then
     spl_rotate_log "$rid" GATE SKIP "$SPOOL_ROOT/$id/lifetime/brief.md is a rotation seed, not a task brief: restore it first"; return 0
   fi
+  # again: the limit read above can take a minute, and QUIESCE types into the pane
+  why="$(spl_lane_rotate_hold_why "$id")"
+  [[ -z "$why" ]] || { spl_rotate_log "$rid" GATE SKIP "$why"; return 0; }
   # shellcheck disable=SC2034 # the lib's globals (spl_rotate_ctx_save, spl_rotate_spawn, spl_rotate_restore)
   ROTATE_RID="$rid" ROTATE_OLD_PID="$pid" ROTATE_OLD_PANE="$pane" ROTATE_NEW_PID="" ROTATE_NEW_PANE="" ROTATE_QUIESCE="" ROTATE_SWITCH_FROM=""
   # shellcheck disable=SC2034 # read by spl_rotate_spawn / spl_rotate_restore
@@ -966,13 +1010,30 @@ spl_lane_rotate_from_spawn() {
   spl_lane_rotate_from_ack "$id"
 }
 
-# RETIRE: /exit (a lane's /exit-clean would land and report a task that goes
+# spl_lane_rotate_held ID: 0 when a human hold came in since the GATE while
+# the old session still lives (SPL-8038): the new session is closed, the old
+# one keeps the lane (name and map back), ctx ABORT. No rotate.lane.last: it
+# is no failure, and the hold itself stops the next ticks.
+spl_lane_rotate_held() {
+  local id="$1" why
+  spl_rotate_alive "$ROTATE_OLD_PID" || return 1
+  why="$(spl_lane_rotate_hold_why "$id")"
+  [[ -n "$why" ]] || return 1
+  spl_rotate_restore "$id" "$ROTATE_OLD_PANE" "$ROTATE_NEW_PANE"
+  spl_lane_rotate_step ABORT HELD "$why: the old session (pid $ROTATE_OLD_PID) keeps the lane, the new one (pid ${ROTATE_NEW_PID:-none}) is closed"
+  spl_rotate_note "$id" "lane-rotate-$id" "Rotation $ROTATE_RID was called off ($why); you keep your task. Read $ROTATE_HANDOFF for anything you were interrupted on."
+  return 0
+}
+
+# RETIRE: the hold read once more, the last step before the old session is
+# touched; then /exit (a lane's /exit-clean would land and report a task that goes
 # on), the restore wrapper stopped before the TERM (it would relaunch the old
 # session in place), TERM, KILL. Every tmux call is bounded by
 # ROTATE_LANE_TMUX_TIMEOUT, so a stuck one falls through to the TERM
 # (SPL-3982: one hung 42 min and both sessions of c-423 acted meanwhile).
 spl_lane_rotate_from_ack() {
   local id="$1"
+  spl_lane_rotate_held "$id" && return 0
   spl_lane_rotate_step RETIRE WAIT "/exit into $ROTATE_OLD_PANE (pid $ROTATE_OLD_PID)"
   if ! ROTATE_TMUX_TIMEOUT="$ROTATE_LANE_TMUX_TIMEOUT" ROTATE_PRE_TERM=spl_lane_rotate_unwrap \
        spl_rotate_end "$ROTATE_OLD_PANE" "$ROTATE_OLD_PID" /exit "$ROTATE_LANE_EXIT_WAIT" "$ROTATE_TERM_WAIT"; then

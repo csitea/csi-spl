@@ -30,7 +30,8 @@
 #  14. a lane whose /exit opens the background-work picker: Enter on "Exit and
 #      stop tasks", gone without SIGTERM
 #  18. a human hold (.human-hold, future epoch) = no rotation, nothing
-#      stopped (tick and worker); an expired or garbage hold = rotated
+#      stopped (tick and worker); a hold expired for longer than the grace
+#      or a garbage hold = rotated
 #  15. the new session's FIRST prompt carries the ACK-COMMAND (n=4 rotations
 #      on 2026-10-11 never opened the seed it pointed to): the fake agent acks
 #      from its first prompt only; spawn-core renders SPAWN_PROMPT_HEAD_FILE on
@@ -138,6 +139,12 @@
 #      orc suite ran on as an orphan (ppid 1) after its rotation (2026-12-12
 #      20:53Z). Never another lane's run or ticket. Red control
 #      (origin/master + this case): 40a/40b rotated, 40d orphan left.
+#  42. SPL-8038: a hold that lapsed < ROTATE_LANE_HOLD_GRACE ago = SKIP (tick
+#      and worker); a hold set again after the GATE (here: while the new
+#      session starts) = the old session gets no key and no signal and keeps
+#      the lane, the new one is closed, ABORT HELD; no START before the time
+#      the WARN announced, even for a busy lane past its deadline. Red
+#      control (origin/master + this case): 42a, 42b and 42c rotated.
 #------------------------------------------------------------------------------
 # shellcheck disable=SC2034 # rc and M are read inside the check strings (eval)
 set -uo pipefail
@@ -338,7 +345,8 @@ export PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" SPOOL_BOX_ENV="$S/box.env" SPOOL_T
   ROTATE_AS_AGENT_DIRECT=1 ROTATE_POLL=1 ROTATE_IDLE_SEC=0 ROTATE_IDLE_GRACE=2 ROTATE_ESC_WAIT=2 ROTATE_START_WAIT=4 \
   ROTATE_LANE_ACK_TIMEOUT=8 ROTATE_LANE_EXIT_WAIT=2 ROTATE_TERM_WAIT=2 ROTATE_NEW_EXIT_WAIT=2 ROTATE_START_CHECK_WAIT=2 \
   ROTATE_LANE_SYNC=1 ROTATE_LANE_PROBE_CMD="echo ok probe fine" ROTATE_LANE_LOGIN_CACHE="$T/no-cache" ROTATE_BOOT_GRACE=0 \
-  ROTATE_LANE_GATE_SLOT_DIR="$T/slots"
+  ROTATE_LANE_GATE_SLOT_DIR="$T/slots" ROTATE_LANE_WARN_LEAD=0
+# WARN_LEAD=0: the cases below judge one tick; case 42 runs the default lead
 unset SPOOL_AGENT_ID MCP_BOT_AGENT_ID TMUX TMUX_PANE
 tick() { DRY_RUN="${DRY:-0}" "$T/bin/act" >>"$T/tick.out" 2>&1; }
 n() { if [ -f "$1" ]; then grep -c -- "${2:-.}" "$1" || true; else echo 0; fi; }
@@ -513,7 +521,7 @@ check "18. future hold: one SKIP line naming the hold" 'grep -q "c-981 SKIP huma
 DRY_RUN=0 ROTATE_CMD=one ID=c-981 "$T/bin/act" >"$T/one.out" 2>&1
 check "18. future hold: the worker (ROTATE_CMD=one) stops nothing either" '[ "$(n "$T/kill.log")" = 0 ] && [ "$(n "$T/spawn.log")" = 0 ] && grep -q "GATE SKIP human hold" "$D/rotate.log"'
 check "18. the hold file is left as it was" '[ -s "$S/c-981/.human-hold" ]'
-reset; lane c-982 50; echo $(( $(date +%s) - 60 )) >"$S/c-982/.human-hold"
+reset; lane c-982 50; echo $(( $(date +%s) - 300 )) >"$S/c-982/.human-hold"
 tick
 check "18. expired hold: rotated as today" 'grep -q "lane-c-982 DONE OK" "$D/rotate.log"'
 reset; lane c-983 50; echo "soon" >"$S/c-983/.human-hold"
@@ -1092,6 +1100,38 @@ check "40d. past the cap (cnf rotate_defer_max_s): rotated" 'grep -q "lane-c-405
 check "40d. no orphan: the old session's run and its child stopped, its ticket removed" '[ ! -d "$T/proc/4405" ] && [ ! -d "$T/proc/4505" ] && [ ! -e "$T/slots/q-000000000010" ] && grep -q "RETIRE WAIT gate run pid 4405" "$D/rotate.log"'
 check "40d. never another lane's: c-498's slot and run untouched" '[ -d "$T/proc/4498" ] && [ -e "$T/slots/slot-2.who" ] && ! grep -q "kill -TERM 4498" "$T/kill.log"'
 check "40. no ERR trap" '! grep -q ERRTRAP "$T/tick.out"'
+
+# --- 42. a lapsed, renewed or announced seat is not closed (SPL-8038) -----------------------------
+# c-077 on one box, 2026-12-15: hold lapsed 11:06:54Z, WARN "rotation at
+# 11:09Z" 11:07:34Z, START 11:07:36Z, the renewed hold landed 11:08:00Z
+untouched() { [ -d "$T/proc/$1" ] && [ "$(n "$T/kill.log" " $1$")" = 0 ] && [ "$(n "$T/tmux/log" "submit %$2 ")" = 0 ]; }
+reset; lane c-421 70; echo $(( $(date +%s) - 60 )) >"$S/c-421/.human-hold"
+tick
+check "42a. hold lapsed 60 s ago: SKIP logged as such, 0 spawns, no warning" 'grep -q "c-421 SKIP human hold lapsed less than 120s ago" "$T/tick.out" && [ "$(n "$T/spawn.log")" = 0 ] && [ "$(n "$T/send.log")" = 0 ] && untouched 2421 421'
+DRY_RUN=0 ROTATE_CMD=one ID=c-421 "$T/bin/act" >"$T/one.out" 2>&1
+check "42a. ...the worker skips it too" 'grep -q "lane-c-421 GATE SKIP human hold lapsed" "$D/rotate.log" && [ "$(n "$T/spawn.log")" = 0 ]'
+ROTATE_LANE_HOLD_GRACE=30 tick
+check "42a. control: past the grace (30 s): rotated" 'grep -q "lane-c-421 DONE OK" "$D/rotate.log"'
+# the hold comes back between the plan and the close: at the spawn of the new session
+sed 's|^echo "\$2 %\$n"$|echo $(( $(date +%s) + 3600 )) >"$SPOOL_ROOT/$2/.human-hold"; echo "$2 %$n"|' "$T/bin/spawn" >"$T/bin/spawn-hold"
+chmod +x "$T/bin/spawn-hold"
+reset; lane c-422 70
+ROTATE_SPAWN="$T/bin/spawn-hold" tick
+check "42b. hold set between plan and close: the new session had started and acked" 'grep -q "lane-c-422 ACK OK acked by pid 3000" "$D/rotate.log"'
+check "42b. ...the old session: no /exit, no signal, its window, name and map kept" 'untouched 2422 422 && grep -q "^%422	2422	.*	c-422@box\$" "$T/tmux/panes" && [ "$(cat "$T/ai.c-422")" = 2422 ]'
+check "42b. ...the new one closed, ABORT HELD, no RETIRE, no FAIL" '[ ! -d "$T/proc/3000" ] && ! grep -q "^%3000	" "$T/tmux/panes" && grep -q "lane-c-422 ABORT HELD human hold for 60 min" "$D/rotate.log" && ! grep -qE "lane-c-422 (RETIRE OK|FAIL|DONE)" "$D/rotate.log"'
+rm -f "$S/c-422/.human-hold"; tick
+check "42b. control: the hold lifted: rotated on the next tick" 'grep -q "lane-c-422 DONE OK" "$D/rotate.log"'
+# 42c: busy and past its deadline, the incident's shape, with the default lead
+reset; lane c-423 70; "$T/bin/proc" 4423 1 c-423 go 2423 "go test ./..."
+ROTATE_LANE_WARN_LEAD="" tick; ROTATE_LANE_WARN_LEAD="" tick
+read -r wp wt <"$S/c-423/lifetime/rotate.lane.warned"
+check "42c. WARN at T, the announced start is 120 s on" '[ "$wp" = 2423 ] && [ $((wt - $(date +%s))) -gt 60 ] && [ $((wt - $(date +%s))) -le 120 ] && [ "$(n "$T/tick.out" "c-423 WARN rotation at $(date -u -d "@$wt" +%H:%MZ) UTC")" = 1 ]'
+check "42c. before T: no START, DEFER names T, one note" '! grep -q "c-423 START" "$T/tick.out" && [ "$(n "$T/spawn.log")" = 0 ] && grep -q "c-423 DEFER warned: no start before $(date -u -d "@$wt" +%H:%M:%SZ)" "$T/tick.out" && [ "$(n "$T/send.log" "rotation at")" = 1 ]'
+echo "2423 $(date +%s)" >"$S/c-423/lifetime/rotate.lane.warned"
+ROTATE_LANE_WARN_LEAD="" tick
+check "42c. control: T reached: START, rotated" 'grep -q "c-423 START rotate" "$T/tick.out" && grep -q "lane-c-423 DONE OK" "$D/rotate.log"'
+check "42. no ERR trap" '! grep -q ERRTRAP "$T/tick.out"'
 
 # --- 12. the cron row ----------------------------------------------------------------------------
 M="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"

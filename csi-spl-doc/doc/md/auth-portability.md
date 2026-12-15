@@ -128,7 +128,7 @@ Two lines of the box user's crontab there, not rows of this repo, run
 `do_spl_agent_cred_sync` (section 4) from the satellite to the box itself (read
 on the box, 2026-12-15):
 
-- every 15 minutes, the line tagged `csi-spl:deb-login-pull`: claude, then agy;
+- every 15 minutes, the line tagged `csi-spl:<third>-login-pull`: claude, then agy;
 - every 30 minutes, the box's own script `claude-login-sync`: the same claude
   copy, after which it removes the renewal token from the copy. Then only the
   satellite renews the shared login: a second box that renews it can sign the

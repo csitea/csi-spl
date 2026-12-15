@@ -326,4 +326,4 @@ What the build changed from the design:
 | 0.7 | 2026-12-13 | section 4.3: `do_spl_box_login_provision`, the login sync's box.env keys from cnf (SPL-7869) |
 | 0.8 | 2026-12-15 | a link to auth-portability.md, every login path on one page (SPL-8068) |
 
-<!-- last-edit: 2026-11-16T10:30:00Z — c-560 SPL-5695 -->
+<!-- last-edit: 2026-12-15T20:45:00Z — c-124 SPL-8068 -->

@@ -151,4 +151,14 @@ out="$(on "$B" sat bash "$BX" --box home --wait 0 say-hello TAG=abc 2>&1)"; rc=$
 eq "6. --wait 0: exit 0" 0 "$rc"
 check "6. ... prints task <id>" grep -qE '^task [0-9a-f-]{36}$' <<<"$out"
 
+# ---- 7. every row of the real allow-list names a real action -------------------
+# Each row's module has a ./run and defines its action; a row with an arg that
+# may set DRY_RUN would let a request turn a report into a write.
+cnf="$T_REPO/csi-spl-cnf/csi-spl/all.env.yaml"
+while IFS=$'\t' read -r name mod act; do
+  check "7. row $name: csi-spl-$mod/run exists" test -x "$T_REPO/csi-spl-$mod/run"
+  check "7. row $name: $act is defined in csi-spl-$mod" grep -rqE "^(function )?$act\(\)" "$T_REPO/csi-spl-$mod/src/bash/run"
+done < <(yq -r '.env.box.exec_allow // {} | to_entries[] | [.key, .value.module, .value.action] | @tsv' "$cnf")
+eq "7. no row lets a request set DRY_RUN" "" "$(yq -r '.env.box.exec_allow // {} | to_entries[] | select(.value.args.DRY_RUN) | .key' "$cnf")"
+
 t_done

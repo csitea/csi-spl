@@ -33,6 +33,12 @@ One row per action the sender may ask for:
             args:                  # the only env vars a request may set
               <VAR>: '<regex>'     # the value must match it in full
 
+The rows on master (SPL-7994, form b63dcc24): `disk-headroom`,
+`disk-inventory`, `os-daily-check`, `tmux-health` and `restart-check`, each
+a report with no args, so DRY_RUN stays at the action's default 1.
+`test-box-exec.sh` section 7 fails a row whose action does not exist in its
+module, or one whose args would let a request set DRY_RUN.
+
 A request naming another action, an arg the row does not list, or a value
 its regex does not match is refused and answered with a reject. Nothing in
 a request is evaluated: each `VAR=value` becomes one env var of

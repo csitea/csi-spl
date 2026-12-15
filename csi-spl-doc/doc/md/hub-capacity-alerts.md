@@ -270,7 +270,9 @@ bench line landed at 00:01Z, and the owner found out at 09:49Z. Two gaps:
   (`<since> <last page> <pages>`), but only the pager sends. The pager is the
   first box of the orch order that `fleet.bench` reads ok and is not the
   benched box. A `LEASE_INTERMITTENT` box (a laptop) is never paged. A page
-  that does not go out is not recorded, so the next run retries it.
+  that does not go out is not recorded, so the next run retries it. The same
+  holds when there is no pager (no other box reads ok): the page is not
+  recorded, and a `BOX BACK` line keeps its record until a pager sends it.
 - **When it runs.** The lease loop starts it each tick in its own process,
   and only while a bench or page record exists; its output goes to
   `<lease dir>/bench-page.out`. Turn it off with `LEASE_BENCH_PAGE=0`.
@@ -281,8 +283,13 @@ Test: `csi-spl-orc/src/bash/tests/spl-bench-page.tst.sh`. It covers:
   76 min: page 2;
 - back: one line, then nothing; never paged: no back line;
 - only the pager sends; an intermittent box gets no page;
-- the dry run; a failed page is retried;
+- the dry run; a failed page is retried; with no pager, the page and the back
+  line are retried once a pager exists;
+- the two real legs, senders stubbed: either one is enough, and no recipient
+  address is in the output;
 - a box silent 10 h is still benched;
 - the lease tick starts the action only with a record.
 
-Red control: without the page record, the 17 min run pages twice.
+Red controls: without the page record, the 17 min run pages twice; a page
+record written with nothing sent blocks the retry, and a back record removed
+with no pager loses the `BOX BACK` line.

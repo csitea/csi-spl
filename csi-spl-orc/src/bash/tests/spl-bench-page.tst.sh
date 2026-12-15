@@ -15,8 +15,16 @@
 #   8. spl_box_benched (the one bench detection): a box silent past the health
 #      read keeps its record and stays benched; a record fleet.bench reads ok is not
 #   9. the lease tick starts the action only while a bench or page record exists
+#  10. no pager (fleet.bench reads no other box ok): the page is not recorded,
+#      so the first run with a pager sends it; a back line with no pager keeps
+#      its record and goes out once a pager exists
+#  11. the two real legs (do_spl_mail_send and do_spl_desk_post stubbed):
+#      either one delivering is enough, both failing is a failed page, and
+#      the recipient address is never in the output
 #   RED CONTROL: the 17 min run with the page record gone pages a second
 #   time, so case 1's "no duplicate" is the record's doing.
+#   RED CONTROL 10: a record written with nothing sent blocks the retry, and
+#   a back record removed with no pager loses the back line (the old code).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -125,5 +133,51 @@ tick
 [ ! -e "$T/started" ] && pass "9. no bench or page record -> the tick starts nothing" || fail "9. quiet ($(cat "$T/started"))"
 bench sat; tick
 wait_event 10 test -s "$T/started" && grep -q -- "-a do_spl_bench_page" "$T/started" && pass "9. a bench record -> the tick starts do_spl_bench_page" || fail "9. start ($(cat "$T/started" 2>/dev/null))"
+
+# 10. no pager: nothing recorded, the page and the back line are retried
+rm -f "$D"/fleet.bench.page.* "$D"/fleet.bench.sent.* "$T/pages"
+bench sat '{"sat":"benched","box-b":"benched","box-desk":"benched"}'
+out="$(run 16)"
+[ "$(n)" = 0 ] && [ ! -e "$D/fleet.bench.page.sat" ] && grep -q "WARN the page about sat has no pager" <<<"$out" \
+  && pass "10. no box reads ok at 16 min -> no page and no record" || fail "10. no pager ($(n): $out)"
+bench sat
+out="$(run 17)"
+[ "$(n)" = 1 ] && grep -q "Box sat has been benched for 17 min" "$T/pages" && pass "10. box-b ok at 17 min -> the page goes out then" || fail "10. retry ($(n): $out)"
+rm -f "$D/fleet.bench.sent.sat"; printf '{"sat":"ok","box-b":"benched","box-desk":"benched"}\n' >"$D/fleet.bench"
+out="$(run 30)"
+[ "$(n)" = 1 ] && [ -s "$D/fleet.bench.page.sat" ] && grep -q "WARN the back line about sat has no pager" <<<"$out" \
+  && pass "10. back with no pager -> no line, the record kept" || fail "10. back no pager ($(n): $out)"
+back sat; run 31 >/dev/null
+[ "$(n)" = 2 ] && grep -q "back: \*\*BOX BACK\*\* Box sat is back" "$T/pages" && [ ! -e "$D/fleet.bench.page.sat" ] \
+  && pass "10. a pager again -> the back line goes out, the record gone" || fail "10. back retry ($(n): $(cat "$T/pages"))"
+# RED CONTROL 10: what the old code did. A page record written with nothing
+# sent blocks the 17 min run, and a back record removed with no pager means
+# no back line ever, so case 10's passes are the not-recording's doing.
+rm -f "$D"/fleet.bench.page.* "$T/pages"
+bench sat; printf '%s %s 1\n' "$S0" $(( S0 + 16 * 60 )) >"$D/fleet.bench.page.sat"
+run 17 >/dev/null
+[ "$(n)" = 0 ] && pass "RED CONTROL 10: a page recorded with nothing sent -> the 17 min run sends nothing" || fail "RED CONTROL 10 page ($(n))"
+back sat; rm -f "$D/fleet.bench.page.sat"; run 31 >/dev/null
+[ "$(n)" = 0 ] && pass "RED CONTROL 10: a back record removed with no pager -> no back line ever" || fail "RED CONTROL 10 back ($(n))"
+rm -f "$D"/fleet.bench.page.* "$D"/fleet.bench.sent.*
+
+# 11. the real legs, the senders stubbed
+printf 'env:\n  gcp:\n    alert_email_1: page-1@example.com\n    alert_email_2: page-2@example.com\n' >"$T/cnf.yaml"
+legs() {  # MAIL_RC POST_RC
+  SNIPPET="do_spl_cloud_cnf() { return 0; }
+    do_spl_mail_send() { echo \"mail \$TO\" >>'$T/legs'; return $1; }
+    do_spl_desk_post() { echo \"post \$DESK_CHANNEL \$DESK_BODY\" >>'$T/legs'; return $2; }
+    spl_bench_page_send page '**BOX BENCHED** Box sat x'; echo rc=\$?" \
+    in_orc SPL_CNF="$T/cnf.yaml" LANE_ENV=dev LANE_MODE=hub LANE_HUB_CMD= LEASE_ORCH=c-001 LANE_TENANT=t1 LANE_DESK_BOX=box-b 2>&1
+}
+: >"$T/legs"; out="$(legs 1 0)"
+grep -q "rc=0" <<<"$out" && [ "$(grep -c '^mail ' "$T/legs")" = 2 ] && grep -q '^post alerts \*\*BOX BENCHED\*\*' "$T/legs" \
+  && pass "11. both mails fail, the #alerts post goes -> sent" || fail "11. mail fail ($out; $(cat "$T/legs"))"
+: >"$T/legs"; out="$(legs 0 1)"
+grep -q "rc=0" <<<"$out" && grep -q "OK mailed the page to cnf env.gcp.alert_email_1" <<<"$out" \
+  && pass "11. the post fails, the mails go -> sent" || fail "11. post fail ($out)"
+: >"$T/legs"; out="$(legs 1 1)"
+grep -q "rc=1" <<<"$out" && pass "11. both legs fail -> not sent" || fail "11. both fail ($out)"
+! grep -q "example.com" <<<"$out" && pass "11. no recipient address in the output" || fail "11. address leaked ($out)"
 
 [ "$fails" -eq 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

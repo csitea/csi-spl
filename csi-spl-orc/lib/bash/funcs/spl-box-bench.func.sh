@@ -16,8 +16,9 @@
 #------------------------------------------------------------------------------
 
 # spl_box_benched DIR NOW: one line per benched box, "<box> <since_epoch>
-# <benched_s>", sorted by box. A record whose box fleet.bench reads "ok" (a
-# back the tick has not cleared yet) or that does not parse is skipped.
+# <benched_s>", in the glob order of the record files. A record whose box
+# fleet.bench reads "ok" (a back the tick has not cleared yet) or that does
+# not parse is skipped.
 spl_box_benched() {
   local dir="$1" now="$2" r box since e ok='{}'
   [[ -s "$dir/fleet.bench" ]] && ok="$(jq -c 'if type == "object" then . else {} end' "$dir/fleet.bench" 2>/dev/null || echo '{}')"

@@ -19,9 +19,11 @@
 # @description box of the orch order (LEASE_PRIORITY_ORCH, else LEASE_PRIORITY,
 # @description then the other judged boxes) that fleet.bench reads ok and is
 # @description not the benched box. A box in LEASE_INTERMITTENT (a laptop that
-# @description sleeps) is never paged. A page that does not go out is not
-# @description recorded: retried next run. The lease loop runs it each tick
-# @description while a bench or page record exists (LEASE_BENCH_PAGE=0 off).
+# @description sleeps) is never paged. A page that does not go out, or has no
+# @description pager (no other box reads ok), is not recorded: retried next
+# @description run; a back line with no pager keeps its record the same way.
+# @description The lease loop runs it each tick while a bench or page record
+# @description exists (LEASE_BENCH_PAGE=0 off).
 # @param BENCH_PAGE_AFTER_S (optional) - seconds benched before the first page, default 900
 # @param BENCH_PAGE_EVERY_S (optional) - seconds between pages while it stays benched, default 3600
 # @param BENCH_PAGE_DIR (optional) - the lease dir with the bench records, default $SPOOL_ROOT/dispatch
@@ -92,7 +94,10 @@ spl_bench_page_box() {  # DIR BOX SINCE_EPOCH BENCHED_S NOW AFTER EVERY DRY
   text="$(spl_bench_page_text "$box" "$since" "$s" "$pages" "$7")"
   who="$(spl_bench_page_pager "$dir" "$box")"
   if [[ "$8" == 1 ]]; then echo "PLAN page (pager ${who:-none}): $text"; return 0; fi
-  if [[ "$who" == "$LANE_BOX" ]]; then
+  if [[ -z "$who" ]]; then
+    do_log "WARN the page about $box has no pager (fleet.bench reads no other box ok): not recorded, retried next run"
+    return 0
+  elif [[ "$who" == "$LANE_BOX" ]]; then
     spl_bench_page_send page "$text" || { do_log "WARN the page about $box did not go out; retried next run"; return 0; }
     do_log "PAGE $text"
   else
@@ -129,7 +134,10 @@ spl_bench_page_backs() {  # DIR " BENCHED BOXES" NOW DRY
     text="**BOX BACK** Box $box is back: benched $(date -u -d "@$rs" +%Y-%m-%dT%H:%M:%SZ)..$(date -u -d "@$3" +%Y-%m-%dT%H:%M:%SZ) ($(spl_fleet_dur $(( $3 - rs )))), $pages page(s) sent."
     who="$(spl_bench_page_pager "$1" "$box")"
     if [[ "$4" == 1 ]]; then echo "PLAN back (pager ${who:-none}): $text"; continue; fi
-    if [[ "$who" == "$LANE_BOX" ]]; then
+    if [[ -z "$who" ]]; then
+      do_log "WARN the back line about $box has no pager (fleet.bench reads no other box ok): kept, retried next run"
+      continue
+    elif [[ "$who" == "$LANE_BOX" ]]; then
       spl_bench_page_send back "$text" || { do_log "WARN the back line about $box did not go out; retried next run"; continue; }
       do_log "PAGE $text"
     fi

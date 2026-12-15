@@ -677,6 +677,12 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 	if err := seedVendorLogins(ctx, pg, s.tenant, now); err != nil {
 		t.Fatal(err)
 	}
+	// auth_replica_boxes, _blobs, _audit (rdb 0386, SPL-7854): one trust,
+	// one sealed copy of fake bytes, one audit row through the store API
+	// (auth_replica_test.go).
+	if err := seedAuthReplica(ctx, pg, s.tenant, now); err != nil {
+		t.Fatal(err)
+	}
 	// workspace_kind_pauses (rdb 0341, spec 192 L5): one box pause through
 	// the store API (fleet_load_test.go).
 	if _, err := pg.SetFleetLoad(ctx, s.tenant, FleetLoadPatch{Now: now, BoxPauses: map[string]map[string]*KindPause{
@@ -994,11 +1000,13 @@ var systemReadTables = map[string]bool{"workspace_doc": true, "workspace_doc_ite
 // (rdb 0131 demo_post_audit), a tenant delete (rdb 0171 usage_events,
 // rdb 0174 workspace_vendor_key_audit, rdb 0187 marketing_post_events,
 // rdb 0203 sql_query_audit, rdb 0244 marketing_metric_samples and
-// _definitions, rdb 0336 workspace_vendor_login_audit) or the retention
+// _definitions, rdb 0336 workspace_vendor_login_audit, rdb 0386
+// auth_replica_audit) or the retention
 // prune (rdb 0215 hours_changes).
 var appendOnlyTables = map[string]bool{"demo_post_audit": true, "usage_events": true, "workspace_vendor_key_audit": true,
 	"marketing_post_events": true, "sql_query_audit": true, "hours_changes": true,
-	"marketing_metric_samples": true, "marketing_metric_definitions": true, "workspace_vendor_login_audit": true}
+	"marketing_metric_samples": true, "marketing_metric_definitions": true, "workspace_vendor_login_audit": true,
+	"auth_replica_audit": true}
 
 // tenantReadOnlyTables are read in a tenant's scope and written only in the
 // operator scope: their tenant_scope policy is FOR SELECT (rdb 0212

@@ -99,14 +99,16 @@ peers. Each has a red control.
 `csi-spl-orc/src/bash/tests/install-box-crons.tst.sh` checks that the row
 installs.
 
-## 6. Known gap (not this lane)
+## 6. The other readers of these names
 
-`spool_agy_auth_marker` (`csi-spl-orc/src/bash/features/spawn-agents/lib/spool-env.inc.sh`),
-`spl-ws-signin-kinds.func.sh`, `spl-lane-handover-agy.func.sh` and
-`agent-login-cred.sh`'s `LOGIN_KIND=agy` treat the legacy token as "agy is
-signed in". On a box with only the unified form they read it as signed out.
-Reported to the orchestrator under SPL-7877.
+Since SPL-7886 every "is agy signed in here" reader takes either form
+([spec 060](spec.md) FR-065), and since SPL-8035 they read the names from
+this same cnf block (`csi-spl-orc/src/bash/features/spawn-agents/lib/agy-login.inc.sh`,
+its fallback list when the cnf is not readable). The workspace login copy
+(`do_spl_ws_login_copy`) carries a unified login under its own names, the
+token and its empty marker.
 
 | version | date | change |
 |---|---|---|
 | 1.0 | 2026-12-13 | the agy login sync: files, cnf, the every-minute push, how to check (SPL-7877) |
+| 1.1 | 2026-12-15 | section 6: the known gap is closed (SPL-7886); the readers take the names from this cnf block and the workspace copy carries the unified form (SPL-8035) |

@@ -67,9 +67,16 @@
 # LOGIN_KIND (claude, the default; grok; agy) picks the login of stat, get,
 # put and probe: grok's and agy's main login file under the user's home (the
 # files row L4's sign-in writes; agy's other files go through the f-ops), its
-# CLI for the probe. agy has two login forms (SPL-7886): stat reads the one in
-# use (LC_AGY_LOGIN_SH); get and put carry the legacy form only, and get
-# refuses a unified login (its copy is do_spl_agent_cred_sync's, SPL-7877).
+# CLI for the probe. agy has two login forms (SPL-7886), each a token file
+# and its companion (LC_AGY_LOGIN_SH): stat and get read the one in use, and
+# for agy (SPL-8035):
+#   agent-login-cred.sh agyform     "<token> <companion>" of the login in use
+#                                   (relative to the home), or "none"
+#   agent-login-cred.sh get [TOKEN] the token in use; refused when TOKEN is
+#                                   named and is not the one in use
+#   agent-login-cred.sh put TOKEN   stdin -> TOKEN, one of the two forms'
+#                                   tokens; its companion goes by fget/fput,
+#                                   so a unified login keeps its own names
 # acct, acctget and acctput are claude's only. Slot 2 is refused with
 # LOGIN_TENANT or another kind.
 # It never prints credential content: a sha256 prefix (12 chars) at most.
@@ -155,8 +162,8 @@ elif [ "$LC_USER" = "$(id -un)" ]; then LC_SU=""
 else LC_SU="sudo -n -u $LC_USER"; fi
 [ -n "$LC_HOME" ] || LC_HOME="${LOGIN_AGENT_HOME:-$(getent passwd "$LC_USER" | cut -d: -f6)}"
 [ -n "$LC_HOME" ] || { echo "no home for the agent user $LC_USER" >&2; exit 1; }
-# an f-op's second argument is a file, not a slot
-if [[ "${1:-}" == f* ]]; then LC_SLOT=1; else LC_SLOT="${2:-1}"; fi
+# an f-op's second argument is a file, not a slot; so is agy's get and put
+if [[ "${1:-}" == f* ]] || { [ "$LC_KIND" = agy ] && [[ "${1:-}" =~ ^(get|put)$ ]]; }; then LC_SLOT=1; else LC_SLOT="${2:-1}"; fi
 if [ "$LC_SLOT" != 1 ] && { [ -n "${LOGIN_TENANT:-}" ] || [ "$LC_KIND" != claude ]; }; then
   echo "usage: slot 2 is the fleet's claude only, got slot '$LC_SLOT' with LOGIN_TENANT or LOGIN_KIND=$LC_KIND" >&2; exit 2
 fi
@@ -169,7 +176,7 @@ case "$LC_SLOT" in
      fi
      case "$LC_KIND" in
        grok) LC_FILE="$LC_HOME/.grok/auth.json" ;;
-       agy) LC_FILE="$LC_HOME/.gemini/antigravity-cli/antigravity-oauth-token" ;;
+       agy) LC_FILE="" ;;
      esac ;;
   2) LC_DIR2="${LOGIN_CRED_DIR2:-$LC_HOME/.claude-2}"; LC_FILE="$LC_DIR2/.credentials.json"
      LC_JSON="$LC_DIR2/.claude.json"; LC_BAK="bak-login2" ;;
@@ -181,6 +188,29 @@ lc_as() { $LC_SU "$@"; }
 
 # lc_agy_login: the token file of agy's login in use, relative; 1 = signed out
 lc_agy_login() { lc_as env HOME="$LC_HOME" sh -c "$LC_AGY_LOGIN_SH"; }
+
+# lc_agy_forms: "<token> <companion>" a line, unified first, read from
+# LC_AGY_LOGIN_SH (the one pinned copy of the names in this file)
+lc_agy_forms() {
+  # shellcheck disable=SC2016  # the literal $HOME of the test line
+  printf '%s\n' "$LC_AGY_LOGIN_SH" | grep -oE 'test -s "\$HOME"/[^ ]+ && test -f "\$HOME"/[^;]+' |
+    sed -E 's|^test -s "\$HOME"/([^ ]+) && test -f "\$HOME"/(.+)$|\1 \2|'
+}
+
+# lc_agyform: the form in use, "<token> <companion>", or "none"
+lc_agyform() {
+  local rel tok comp
+  rel="$(lc_agy_login)" || { echo none; return 0; }
+  while read -r tok comp; do [ "$tok" = "$rel" ] && { printf '%s %s\n' "$tok" "$comp"; return 0; }; done < <(lc_agy_forms)
+  echo none
+}
+
+# lc_agy_token TOKEN: TOKEN is one of the forms' tokens; LC_FILE is set to it
+lc_agy_token() {
+  local tok comp
+  while read -r tok comp; do [ "$tok" = "$1" ] && { LC_FILE="$LC_HOME/$tok"; return 0; }; done < <(lc_agy_forms)
+  echo "usage: agy's $2 takes the token file of one of its login forms, got: '$1'" >&2; exit 2
+}
 
 lc_stat() {
   local sha exp mt file="$LC_FILE" rel
@@ -196,18 +226,21 @@ lc_stat() {
   printf '%s %s %s\n' "$sha" "$exp" "$mt"
 }
 
-# A unified agy login is never served: put would write it under the legacy
-# name, and a legacy file left beside it is not the login in use.
+# agy's get serves the token of the login in use, never a stale file of the
+# other form; a TOKEN named by the caller must be that one.
 lc_get() {
   local rel
-  if [ "$LC_KIND" = agy ] && rel="$(lc_agy_login)" && [ "$LC_HOME/$rel" != "$LC_FILE" ]; then
-    echo "get: refused: agy's login here is the unified form, which get does not carry (SPL-7877)" >&2; return 1
+  if [ "$LC_KIND" = agy ]; then
+    rel="$(lc_agy_login)" || { echo "get: refused: agy is not signed in here" >&2; return 1; }
+    [ -z "${1:-}" ] || [ "$1" = "$rel" ] || { echo "get: refused: agy's login here is $rel, not $1" >&2; return 1; }
+    LC_FILE="$LC_HOME/$rel"
   fi
   lc_as cat "$LC_FILE"
 }
 
 lc_put() {
   local check=lc_is_claude_login
+  [ "$LC_KIND" != agy ] || lc_agy_token "${1:-}" put
   if [ "$LC_KIND" != claude ]; then check=lc_is_json_login; lc_mkparent "$LC_FILE" || return 1; fi
   lc_mkdir2 || { echo "put: cannot make ${LC_FILE%/*}" >&2; return 1; }
   lc_write "$LC_FILE" "$LC_BAK" "$(date -u +%Y%m%dT%H%M%SZ)" "$check"
@@ -390,9 +423,10 @@ case "${1:-}" in
   fprobe) shift; lc_fprobe "${1:-}" "${2:--}" "${@:3}" ;;
   stat)  lc_stat ;;
   probe) lc_probe ;;
-  get)   lc_get ;;
-  put)   lc_put ;;
+  get)   lc_get "${2:-}" ;;
+  put)   lc_put "${2:-}" ;;
   renew) lc_renew ;;
+  agyform) [ "$LC_KIND" = agy ] || { echo "usage: agyform is agy's only, LOGIN_KIND=$LC_KIND" >&2; exit 2; }; lc_agyform ;;
   acct | acctget | acctput)
     [ "$LC_KIND" = claude ] || { echo "usage: $1 is claude's only, LOGIN_KIND=$LC_KIND" >&2; exit 2; }
     case "$1" in
@@ -400,5 +434,5 @@ case "${1:-}" in
       acctget) lc_as jq -c '{oauthAccount, hasCompletedOnboarding}' "$LC_JSON" ;;
       *) lc_acctput ;;
     esac ;;
-  *) echo "usage: agent-login-cred.sh stat|probe|get|put|renew|acct|acctget|acctput [1|2], or an f-op (see the header)" >&2; exit 2 ;;
+  *) echo "usage: agent-login-cred.sh stat|probe|get|put|renew|acct|acctget|acctput [1|2], agyform, or an f-op (see the header)" >&2; exit 2 ;;
 esac

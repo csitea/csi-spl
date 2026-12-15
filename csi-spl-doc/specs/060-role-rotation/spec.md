@@ -646,9 +646,22 @@ is never rewritten to swap `LEASE_MASTER` and `LEASE_FAILOVER`:
   `agy-ready` on the target box, and `agent-login-cred.sh stat` with
   `LOGIN_KIND=agy`. The last one is sent over ssh alone, so it carries a copy
   of the test that the suite pins to the helper. `SPOOL_AGY_AUTH_MARKER` (one
-  file) still replaces both forms on this box. `agent-login-cred.sh get` /
-  `put` carry the legacy form only and `get` refuses a unified login, so
-  `do_spl_ws_login_copy` does not copy one. Test: `agy-login-forms.tst.sh`.
+  file) still replaces both forms on this box. Test: `agy-login-forms.tst.sh`.
+
+  The four file names are read from cnf `env.box.agent_cred_sync.agy.main`
+  (SPL-8035), the one list `do_spl_agent_cred_sync` copies by: unified =
+  `files[0]` and `markers[0]`, legacy = `legacy[0]` and `legacy[1]`. The
+  helper keeps today's list as its fallback, used when the cnf, `yq` or a
+  name is missing or is not a plain relative path; the suite pins
+  `agent-login-cred.sh`'s copy to both the cnf and the fallback, so a cnf
+  rename fails the test until the copy follows.
+
+  `do_spl_ws_login_copy` copies the form in use under its own names
+  (SPL-8035): `agent-login-cred.sh agyform` names it here, `get TOKEN | put
+  TOKEN` carries the token (`get` serves only the form in use; `put` writes
+  only one of the two forms' tokens, never the legacy name for a unified
+  login), and `fget | fput` carries its companion (the empty session marker,
+  or the user scope). Test: `ws-login-copy.tst.sh` case 8.
 
 ### 4.8 Mechanical, observable, alerting
 
@@ -1031,5 +1044,6 @@ seconds as SPAWN.
 | 1.6 | 2026-12-11 | FR-064 (SPL-7718): `--` before the seed when extra flags are set; the variadic `--mcp-config` swallowed the seed and the c-715 lane restart started no claude |
 | 1.7 | 2026-12-11 | FR-064 (SPL-7718, R7 a-992 W2): a fresh claude restore (sid `-`) with extra flags puts `--` before its kick; "a restore needs none" held only with `--resume` |
 | 1.8 | 2026-12-14 | FR-065 (SPL-7886): one test for a signed-in agy, the unified and the legacy form; four readers knew only the legacy token file, so a box signed in with agy 1.5.30 got no agy lane |
+| 1.9 | 2026-12-15 | FR-065 (SPL-8035): the agy login file names are read from the cnf (one list with the login sync); the workspace login copy carries a unified login under its own names |
 
 <!-- last-edit: 2026-10-02T04:40:00Z — CLE-77941 -->

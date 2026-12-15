@@ -220,13 +220,23 @@ type Permission = ReturnType<typeof permissionSteps>
 /** What an alert reads: the bell's state, the app's locale paths, the translations and the member names. */
 type AlertInputs = { alertsOn: ComputedRef<boolean>, nuxtApp: NuxtApp, i18n: I18n, humanNames: HumanNames }
 
+type AlertHalf = typeof import('~/utils/notify-show.mjs')
+
+/** SPL-7606: the alert half stays off the entry chunk. Read as members: a bare name from a
+ *  utils/ module makes Nuxt's auto-import add a STATIC import. A warm-up at start keeps the
+ *  loaded module, so a ping raises its alert in the same task as before the split; only a
+ *  ping before the chunk arrives waits for it. A failed warm-up leaves the first alert to fetch it again. */
+function alertHalfLoader() {
+  const half = { loaded: null as AlertHalf | null, load: () => import('~/utils/notify-show.mjs').then((m) => (half.loaded = m)) }
+  if (import.meta.client) void half.load().catch(() => {}) // a warm-up that fails leaves the first alert to fetch the chunk again
+  return half
+}
+
 /** The bell, the Settings test alert, and the ping a message raises. */
 function alertSteps(prefs: Prefs, steps: Permission, { alertsOn, nuxtApp, i18n, humanNames }: AlertInputs) {
   const [permission, chime, sound, alertsEnabled] = prefs
   const [ensurePermission, requestPush, , readPermission] = steps
-  /* SPL-7606: the alert half loads on the first alert, so it stays off the entry chunk.
-     Read as members: a bare name from a utils/ module makes Nuxt's auto-import add a STATIC import. */
-  const alertHalf = () => import('~/utils/notify-show.mjs')
+  const alertHalf = alertHalfLoader()
 
   /** The bell glyph follows the reader's switch. Messages popping do not
    *  move it. Turning it on also asks the browser, once, for permission. */
@@ -253,7 +263,7 @@ function alertSteps(prefs: Prefs, steps: Permission, { alertsOn, nuxtApp, i18n, 
     const title = i18n.t('notify.test_title')
     const body = i18n.t('notify.test_body')
     const tag = 'spool-test'
-    const half = await alertHalf().catch(() => null)
+    const half = await alertHalf.load().catch(() => null)
     if (!half) return 'failed'
     return (await half.showAlert(title, half.notificationOptions(body, chime.value, tag))) ? 'shown' : 'failed'
   }
@@ -268,11 +278,13 @@ function alertSteps(prefs: Prefs, steps: Permission, { alertsOn, nuxtApp, i18n, 
     }
     ensurePermission()
     if (alertsOn.value && typeof Notification !== 'undefined') {
-      void alertHalf().then((half) => {
+      const raise = (half: AlertHalf) => {
         /* bug A: Android takes it only through the service worker (showAlert) */
         const data = m ? half.notificationTarget(m, (p: string) => nuxtApp.$localePath(p)) : undefined
         return half.showAlert(title, half.notificationOptions(body, chime.value, tag, data), { onOpen: openTarget })
-      }, () => false)
+      }
+      if (alertHalf.loaded) void raise(alertHalf.loaded)
+      else void alertHalf.load().then(raise, () => false)
     }
   }
 

@@ -82,6 +82,13 @@ first), so C5 cuts the entry chunk instead.
   loads it on the first alert (a ping or Settings' test alert), so it
   leaves the entry chunk. An alert now waits for that one import the
   first time; the chime still plays at once.
+- **C5 fix** (send-back e6337999): with the alert raised only after the
+  import resolved, `tests/e2e/chime-mute.test.mjs` read no alert (wf 10
+  run 49669819194, 6 of 32 red). The store now loads `notify-show.mjs`
+  once at start and keeps it, so a ping raises its alert in the same task
+  as before C5; only a ping before the chunk arrives waits. Same box,
+  served generated bundle, n = 1 each: chime-mute 26/32 on 85f0098214,
+  32/32 with the fix; 200.html 157614 B (153.9 KB, +56 B over C5).
 
 Same box and checkout path, wf 10 generate env, Node 22.23.5, n = 2 per
 arm, every run byte-identical:

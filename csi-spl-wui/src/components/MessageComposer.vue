@@ -241,26 +241,12 @@
           <UiIcon name="alert-triangle" :size="16" />
           <span>{{ t(sizeError.key, sizeError.params) }}</span>
         </ClosableNotice>
-        <!-- SPL-7796 (t1 14994187): 2+ topics ticked (a list's selection,
-             kept when a topic opens) turn the send into a multicast. The box
-             says so plainly, typed text or none, on the phone dock too, with
-             one tap to clear the selection; GO then sends where the page says.
-             Off the phone dock it sits inside the field before the "?", like
-             "Draft saved" (SPL-2143): never a second row, so the top bar's box
-             does not grow over the page (the list's selection bar under it). -->
-        <p v-if="global && mcN" class="composer-multicast" role="status" data-test="composer-multicast" :data-count="mcN" :title="t('multicast.send', { n: mcN })">
-          <UiIcon name="go" :size="14" />
-          <span class="composer-multicast__words">{{ t('multicast.send', { n: mcN }) }}</span>
-          <button
-            type="button"
-            class="composer-multicast__clear"
-            data-test="composer-multicast-clear"
-            :aria-label="t('topic_select.clear')"
-            :title="t('topic_select.clear')"
-            @mousedown.prevent
-            @click="emit('clearMulticast')"
-          ><UiIcon name="x" :size="16" /></button>
-        </p>
+        <!-- SPL-7796 (t1 14994187): 2+ topics ticked turn the send into a
+             multicast; the line says so, with one tap to clear. Off the phone
+             dock it sits inside the field before the "?", like "Draft saved"
+             (SPL-2143): never a second row, so the top bar's box does not grow
+             over the page. Lazy: out of the initial chunk. -->
+        <div v-if="global && mcN" class="lazy-slot" style="display: contents"><LazyComposerMulticastLine :n="mcN" @clear="emit('clearMulticast')" /></div>
         <!-- spec 096 §5.1: the DM peer / an @mentioned member is Busy or
              Unavailable - one line, read before sending; loaded on demand -->
         <div v-if="statusLineDue" class="lazy-slot" style="display: contents"><LazyComposerStatusLine :dm-peer="statusDmPeer" :text="text" /></div>
@@ -666,7 +652,7 @@ const ATTACH_NOTICE_MS = 8000
 }
 .composer-too-big span { min-width: 0; }
 /* SPL-7796: the multicast line, in the accent so it is not read past */
-.composer-multicast {
+:deep(.composer-multicast) {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -680,8 +666,8 @@ const ATTACH_NOTICE_MS = 8000
   font-weight: 600;
   max-width: 100%;
 }
-.composer-multicast__words { min-width: 0; flex: 1 1 auto; }
-.composer-multicast__clear {
+:deep(.composer-multicast__words) { min-width: 0; flex: 1 1 auto; }
+:deep(.composer-multicast__clear) {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -695,10 +681,10 @@ const ATTACH_NOTICE_MS = 8000
   color: inherit;
   cursor: pointer;
 }
-.composer-multicast__clear:hover { background: var(--color-bg-3); }
-.composer--dock .composer-multicast__clear { min-width: 44px; min-height: 44px; }
+:deep(.composer-multicast__clear:hover) { background: var(--color-bg-3); }
+.composer--dock :deep(.composer-multicast__clear) { min-width: 44px; min-height: 44px; }
 /* the phone dock's "?" (search-syntax-btn) holds the field's bottom end corner */
-.composer--dock .composer-multicast { margin-inline-end: var(--tap); }
+.composer--dock :deep(.composer-multicast) { margin-inline-end: var(--tap); }
 /* Owner, t1 5b75590c: "some kind of strange vertical black line in the Omni
    box on mobile" - the default caret, a solid text-colour bar. It takes the
    focused field's ring colour instead, so it reads as the cursor (light and
@@ -1305,7 +1291,7 @@ textarea.in-code {
 .composer.omnibox--global .omnibox-field.has-multicast-inline.has-draft-inline :deep(.composer-draft-state) {
   inset-inline-end: calc(36px + var(--mc-inline-w));
 }
-.composer.omnibox--global .omnibox-field.has-multicast-inline .composer-multicast {
+.composer.omnibox--global .omnibox-field.has-multicast-inline :deep(.composer-multicast) {
   position: absolute;
   z-index: 2;
   top: 6px;
@@ -1317,7 +1303,7 @@ textarea.in-code {
   box-sizing: border-box;
   white-space: nowrap;
 }
-.composer.omnibox--global .omnibox-field.has-multicast-inline .composer-multicast__words { overflow: hidden; text-overflow: ellipsis; }
-.composer.omnibox--global .omnibox-field.has-multicast-inline .composer-multicast__clear { min-width: 20px; min-height: 20px; }
-.omnibox--bottom.omnibox--global .omnibox-field.has-multicast-inline .composer-multicast { top: 16px; }
+.composer.omnibox--global .omnibox-field.has-multicast-inline :deep(.composer-multicast__words) { overflow: hidden; text-overflow: ellipsis; }
+.composer.omnibox--global .omnibox-field.has-multicast-inline :deep(.composer-multicast__clear) { min-width: 20px; min-height: 20px; }
+.omnibox--bottom.omnibox--global .omnibox-field.has-multicast-inline :deep(.composer-multicast) { top: 16px; }
 </style>

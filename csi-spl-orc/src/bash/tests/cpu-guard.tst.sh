@@ -205,6 +205,7 @@ declare -A KEEP=(
   [uplink-probe-cron.sh]="keeps the box reachable: the uplink verdict"
   [reverse-tunnel-cron.sh]="keeps the box reachable: the tunnel back in"
   [rel-box-beat-cron.sh]="the box's beat: without it the box reads dead"
+  [orch-watch-cron.sh]="an overloaded box still has to see that no orchestrator runs"
 )
 man="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"; cnfd="$APP_ROOT/csi-spl-cnf/csi-spl"
 for e in dev prd; do

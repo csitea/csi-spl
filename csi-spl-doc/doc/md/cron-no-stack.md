@@ -150,7 +150,7 @@ wrapper, which never sheds it):
    note to the orchestrator (task `cpu-guard-<box>`).
    A shed job still runs once per `max_shed_min` (60) under sustained load
    (4.5).
-   Every every-minute row of `box-crons.manifest` is shed (13 of 17) except 4 kept: `cpu-guard` (it undoes the shed), `uplink-probe` and `reverse-tunnel` (the box stays reachable), `rel-box-beat` (it stays beating); `cpu-guard.tst.sh` case 11 fails on a new one on neither list.
+   Every every-minute row of `box-crons.manifest` is shed (15 of 20) except 5 kept: `cpu-guard` (it undoes the shed), `uplink-probe` and `reverse-tunnel` (the box stays reachable), `rel-box-beat` (it stays beating), `orch-watch` (it sees that no orchestrator runs); `cpu-guard.tst.sh` case 11 fails on a new one on neither list.
 4. Under high - `hysteresis_pct` (10) for `undo_after_samples` (3) ticks
    in a row: UNDO. The switch goes, its own cordon is lifted, one note.
    Between the two marks it stays as it is. The count (SPL-8027) lives in

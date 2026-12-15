@@ -527,6 +527,11 @@ named `<ID>@<box>`, where the box is the machine's desk box id (box.env
 Because the same ids run on both machines, a bare id says
 nothing about the machine: every lease holder carries its box.
 
+**A renewed lease does not prove a running orchestrator** (SPL-8046):
+`spl-orch-watch` checks the session itself and the unacked asks, every minute,
+and logs which box would take over. It only observes for now. The rule, the
+states and the limits: [spec 060, orch-watch.md](../../specs/060-role-rotation/orch-watch.md).
+
 **Where the lease lives: the hub**, not a bucket. Both machines already reach
 the hub (the satellite has no public IP, but reaches it through NAT), and the
 box key's pin authenticates every write. The hub stamps the row with ITS

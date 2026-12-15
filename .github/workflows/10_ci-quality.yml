@@ -1511,8 +1511,11 @@ jobs:
           # run-path-bin.tst.sh's binary half (SPL-5985) is allowed ONLY because
           # the rust job builds spl-run-path and runs that test with
           # SPL_RUN_PATH_TEST_REQUIRE=1, where a missing binary is a failure.
+          # spl-orch-watch.tst.sh cases 5..13 (SPL-8046) likewise: the same
+          # job runs them with SPL_ORCH_WATCH_TEST_REQUIRE=1.
           if grep -E '^SKIP:' "$RUNNER_TEMP/orc-suite.log" \
              | grep -v '^SKIP: the binary half: no SPL_RUN_PATH_TEST_BIN and no ' \
+             | grep -v '^SKIP: the spl-orch-watch cases 5..13: no SPL_ORCH_WATCH_TEST_BIN and no ' \
              | grep -vxF -e 'SKIP: no passwordless sudo / setfacl' \
                          -e 'SKIP: no passwordless sudo / setfacl / nobody (or nobody is in ghrunner): sections 1-3' \
                          -e 'SKIP: part 3 needs passwordless sudo and useradd'; then

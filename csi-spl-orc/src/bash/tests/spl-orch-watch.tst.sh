@@ -58,7 +58,7 @@ out=$(bash "$CO/csi-spl-orc/src/bash/scripts/orch-watch-cron.sh"); rc=$?
 BIN="${SPL_ORCH_WATCH_TEST_BIN:-$APP_ROOT/bin/spl-orch-watch}"
 if [[ "$("$BIN" --version 2>/dev/null)" != "spl-orch-watch $want_ver" ]]; then
   if [[ "${SPL_ORCH_WATCH_TEST_REQUIRE:-0}" == 1 ]]; then fail "5..13: no spl-orch-watch $want_ver at $BIN"
-  else echo "SKIP: 5..13 need the built binary (no spl-orch-watch $want_ver at $BIN)"; fi
+  else echo "SKIP: the spl-orch-watch cases 5..13: no SPL_ORCH_WATCH_TEST_BIN and no $APP_ROOT/bin/spl-orch-watch $want_ver (build: cd csi-spl-orc && ./run -a do_build_spl_orch_watch)"; fi
   [[ "$fails" -eq 0 ]]; exit
 fi
 cp "$BIN" "$CO/bin/spl-orch-watch"

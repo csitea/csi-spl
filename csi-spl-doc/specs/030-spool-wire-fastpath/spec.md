@@ -353,11 +353,15 @@ What they do now:
 
 Measured by `spawn-agents/tests/test-spool-send-guard-latency.sh` (stub map and
 probe that block until released): with an expired cache and a stale index
-entry a send makes 0 lane-map reads and 0 probes on the path, and n=20
-same-box sends run at p95 under 300 ms, or under the guard-free control's
-p95 + 500 ms on a loaded box (an additive allowance: a synchronous probe of
-~1.4 s still fails it). On the parent commit the same test waits on both
-stubs. Its section 6 (SPL-7018) pipes `2>&1 | tail -1` with a probe that
+entry a send makes 0 lane-map reads and 0 probes on the path, and over n=20
+same-box sends, each paired back to back with a guard-free control send, the
+median per-pair gap stays under 300 ms, or under 0.6 x the control's median
+on a loaded box (SPL-8116: the guards' share is CPU and stretches with the
+load, 0.19..0.37 x the control's median over 16 runs at load 25..46; the
+earlier bound, control p95 + 500 ms, went red with no stub waited on). A
+synchronous probe of ~1.4 s still fails it up to a control median of
+~3.4 s (at the lowest share measured, 0.19 x). On the parent commit the
+same test waits on both stubs. Its section 6 (SPL-7018) pipes `2>&1 | tail -1` with a probe that
 hangs 40 s: a stale index entry returns in under 10 s (545 ms) with the
 refresh's probe still alive (its pid answers `kill -0`), and a topic the index
 does not hold returns within the 2 s bound it sets plus 5 s for load (2,531 ms)

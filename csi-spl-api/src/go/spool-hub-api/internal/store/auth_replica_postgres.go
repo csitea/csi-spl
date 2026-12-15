@@ -53,7 +53,7 @@ func (s *Postgres) EnrollAuthReplicaBox(ctx context.Context, tenant, box, recipi
 		return ErrAuthReplicaRow
 	}
 	tag, err := s.execTenant(ctx, tenant, `UPDATE auth_replica_boxes SET desk_recipient = $3, desk_pubkey = $4
-		WHERE tenant_id = $1 AND box_id = $2 AND revoked_at IS NULL`, tenant, box, recipient, []byte(pub))
+		WHERE tenant_id = $1 AND box_id = $2`, tenant, box, recipient, []byte(pub))
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}

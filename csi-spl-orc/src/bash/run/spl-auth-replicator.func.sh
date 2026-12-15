@@ -54,7 +54,6 @@ do_spl_auth_replicator() {
     _ar_say "skip: the last fetch was $(((now - last) / 60)) min ago (every $every min)"; return 0
   fi
   d="$(spl_auth_replica_tmpdir)" || { _ar_say "FATAL no private temp directory"; return 1; }
-  ((dry == 0)) && _ar_enroll
   out="$(_ar_fetch "$d")"; rc=$?
   if ((rc != 0)); then rm -rf -- "$d"; _ar_refused "$out" "$now" "$st" "$dry"; return; fi
   _ar_say "fetched $(jq -r '"\(.account_label) expires \(.expires_at), published \(.published_at)"' <<<"$out" 2>/dev/null)"

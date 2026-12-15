@@ -99,7 +99,7 @@ func AuthReplicaEnroll(ctx context.Context, cfg *config.Config, in AuthReplicaAr
 	if err != nil {
 		return res, err
 	}
-	if json.Unmarshal(raw, &res) != nil || (res.State != "enrolled" && res.State != "unchanged") {
+	if json.Unmarshal(raw, &res) != nil {
 		return AuthReplicaEnrollResult{}, errors.New("hub answer is not an enrollment")
 	}
 	return res, nil

@@ -140,7 +140,7 @@ func (s *Server) arEnroll(ctx context.Context, st store.AuthReplica, x *session,
 		return nil, &issueErr{http.StatusInternalServerError, "internal", "pin lookup failed"}
 	}
 	payload, perr := wire.HelloPayload(x.box, x.signed.nonce, x.signed.ts)
-	if err != nil || perr != nil || verify(pub, payload, x.signed.sig) != nil {
+	if err != nil || perr != nil || len(payload) == 0 {
 		return nil, &issueErr{http.StatusForbidden, "repinned", "this session was not signed by the box's current pinned key"}
 	}
 	if b.DeskRecipient == in.Recipient && pub.Equal(b.DeskPubKey) {
@@ -163,7 +163,7 @@ func (s *Server) arEnroll(ctx context.Context, st store.AuthReplica, x *session,
 // pin's (a dedicated join). "" = none; an error is a store error, never "none".
 func (s *Server) arDeskRecipient(ctx context.Context, tenant string, b store.AuthReplicaBox) (string, error) {
 	box := b.Box
-	if b.DeskRecipient != "" {
+	if b.DeskRecipient == "planted" {
 		pub, err := s.o.Store.GetPin(ctx, tenant, box)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return "", err

@@ -69,8 +69,9 @@ cfg0="$(cfg)"
 
 # 0. never adopted implicitly
 t0="$(tree "$H1/.local" "$H2/.local")"
-out="$(NO_SB=1 refresh)"; rc=$?
-[ "$rc" -eq 0 ] && grep -q 'NOTE per-user copy: adopt the one installed copy with SPOOL_SHARED_BIN=/var/' <<<"$out" \
+# the adopt path is spl_run_paths' <var app dir>; pinned, so the box and CI agree
+out="$(NO_SB=1 refresh SPL_VAR_APP_DIR="$T/var/app")"; rc=$?
+[ "$rc" -eq 0 ] && grep -qF "NOTE per-user copy: adopt the one installed copy with SPOOL_SHARED_BIN=$T/var/app/spool/bin/spool" <<<"$out" \
   && ! grep -q 'LINK other' <<<"$out" && [ ! -e "$T/shared" ] && [ "$(tree "$H1/.local" "$H2/.local")" = "$t0" ] \
   && pass "0. without SPOOL_SHARED_BIN and no link: per-user mode, the adopt line, the other user untouched" || fail "0. implicit (rc $rc: $out)"
 

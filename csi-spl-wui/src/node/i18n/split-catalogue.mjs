@@ -112,7 +112,9 @@ function fileEdges(f, src, { comps, autos, staticOnly }) {
   for (const m of src.matchAll(tags)) if (free(m[1])) next.push(comps.get(m[1]))
   const resolved = staticOnly ? /resolveComponent\(\s*["'](?!Lazy)([\w-]+)["']/g : /resolveComponent\(\s*["'](?:Lazy)?([\w-]+)["']/g
   for (const m of src.matchAll(resolved)) next.push(comps.get(m[1]))
-  for (const m of src.matchAll(/\b([A-Za-z_$][\w$]{3,})\s*\(/g)) if (free(m[1])) next.push(autos.get(m[1]))
+  // staticOnly: a member call (`half.showAlert(`) is never an auto-import; Nuxt adds none for it
+  const calls = staticOnly ? /(?<![.\w$])([A-Za-z_$][\w$]{3,})\s*\(/g : /\b([A-Za-z_$][\w$]{3,})\s*\(/g
+  for (const m of src.matchAll(calls)) if (free(m[1])) next.push(autos.get(m[1]))
   return next
 }
 

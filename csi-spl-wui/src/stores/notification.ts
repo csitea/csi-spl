@@ -5,7 +5,6 @@ import {
   notifyCopyKey,
   loadChime,
   saveChime,
-  notificationOptions,
   isSoundPrefKey,
   loadAlerts,
   saveAlerts,
@@ -19,9 +18,7 @@ import {
   loadMutedChannels,
   loadChimeSound,
   saveChimeSound,
-  showAlert,
   pingThrottle,
-  notificationTarget,
   PENDING_OPEN_KEY,
 } from '~/utils/notify.mjs'
 import { isAiMessage, isViewersOwn } from '~/utils/typed-by.mjs'
@@ -227,6 +224,9 @@ type AlertInputs = { alertsOn: ComputedRef<boolean>, nuxtApp: NuxtApp, i18n: I18
 function alertSteps(prefs: Prefs, steps: Permission, { alertsOn, nuxtApp, i18n, humanNames }: AlertInputs) {
   const [permission, chime, sound, alertsEnabled] = prefs
   const [ensurePermission, requestPush, , readPermission] = steps
+  /* SPL-7606: the alert half loads on the first alert, so it stays off the entry chunk.
+     Read as members: a bare name from a utils/ module makes Nuxt's auto-import add a STATIC import. */
+  const alertHalf = () => import('~/utils/notify-show.mjs')
 
   /** The bell glyph follows the reader's switch. Messages popping do not
    *  move it. Turning it on also asks the browser, once, for permission. */
@@ -253,7 +253,9 @@ function alertSteps(prefs: Prefs, steps: Permission, { alertsOn, nuxtApp, i18n, 
     const title = i18n.t('notify.test_title')
     const body = i18n.t('notify.test_body')
     const tag = 'spool-test'
-    return (await showAlert(title, notificationOptions(body, chime.value, tag))) ? 'shown' : 'failed'
+    const half = await alertHalf().catch(() => null)
+    if (!half) return 'failed'
+    return (await half.showAlert(title, half.notificationOptions(body, chime.value, tag))) ? 'shown' : 'failed'
   }
 
   /* bug A: a burst of replies plays one chime, not one per message */
@@ -266,9 +268,11 @@ function alertSteps(prefs: Prefs, steps: Permission, { alertsOn, nuxtApp, i18n, 
     }
     ensurePermission()
     if (alertsOn.value && typeof Notification !== 'undefined') {
-      /* bug A: Android takes it only through the service worker (showAlert) */
-      const data = m ? notificationTarget(m, (p: string) => nuxtApp.$localePath(p)) : undefined
-      void showAlert(title, notificationOptions(body, chime.value, tag, data), { onOpen: openTarget })
+      void alertHalf().then((half) => {
+        /* bug A: Android takes it only through the service worker (showAlert) */
+        const data = m ? half.notificationTarget(m, (p: string) => nuxtApp.$localePath(p)) : undefined
+        return half.showAlert(title, half.notificationOptions(body, chime.value, tag, data), { onOpen: openTarget })
+      }, () => false)
     }
   }
 

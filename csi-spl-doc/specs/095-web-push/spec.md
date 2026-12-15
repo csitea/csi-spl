@@ -40,9 +40,9 @@ the app swiped away, a laptop in another room) hears nothing today.
 | fact | check |
 |---|---|
 | no Web Push code anywhere | `grep -rliE 'pushmanager\|vapid' csi-spl-wui/src csi-spl-api/src` -> 0 files |
-| every alert is raised by a live tab | `csi-spl-wui/src/utils/notify.mjs` `shouldPing` / `notificationOptions`; `csi-spl-doc/doc/help/user-settings.md` section 6 |
+| every alert is raised by a live tab | `csi-spl-wui/src/utils/notify.mjs` `shouldPing`, `notify-show.mjs` `notificationOptions`; `csi-spl-doc/doc/help/user-settings.md` section 6 |
 | channel mutes live in the browser only | `notify.mjs` `MUTED_CHANNELS_KEY = 'spool.muted-channels'` (localStorage); the hub stores no mute |
-| the click target already exists | `notify.mjs` `notificationTarget` -> `{ msgId, url: /m/<msg_id> }`; page `csi-spl-wui/src/pages/m/[id].vue`; `sw.js` `notificationclick` -> `openFromNotification` focuses a tab or opens one there |
+| the click target already exists | `notify-show.mjs` `notificationTarget` -> `{ msgId, url: /m/<msg_id> }`; page `csi-spl-wui/src/pages/m/[id].vue`; `sw.js` `notificationclick` -> `openFromNotification` focuses a tab or opens one there |
 | who a line is "for" is decided at write time | `0104_flow_events.sql` `flow_events (tenant_id, member_id, msg_id, kind mention\|poke\|dm\|reply)`, written in the insert statement (`store/flow_postgres.go` `flowInsertCTE`) |
 | the live Flow frame skips members with no socket | `internal/hub/flow.go` `fanoutFlow` -> `flowSockets`; it returns early when `len(socks) == 0` |
 | the read door (who may read a line) | `store/flow_postgres.go` `flowDoorSQL`: a DM by its two ends, a created channel by its member list, a public channel for every member |

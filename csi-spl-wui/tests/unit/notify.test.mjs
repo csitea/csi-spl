@@ -15,7 +15,6 @@ import {
   notifyCopyKey,
   loadChime,
   saveChime,
-  notificationOptions,
   isSoundPrefKey,
   ALERTS_KEY,
   previewUnread,
@@ -34,6 +33,7 @@ import {
   saveChimeSound,
   CHIME_SOUND_KEY,
 } from '../../src/utils/notify.mjs'
+import { notificationOptions } from '../../src/utils/notify-show.mjs'
 import { playChime, playSound, SOUND_LIBRARY } from '../../src/utils/notify-sound.mjs'
 import { memoryStore } from '../../src/utils/prefs.mjs'
 import { normalizeViewMessage } from '../../src/utils/view-api.mjs'
@@ -165,11 +165,11 @@ describe('notify escalation', () => {
     assert.match(store, /addEventListener\('storage'[\s\S]{0,80}isSoundPrefKey\(e\.key\)\) hydrate\(\)/)
     /* nothing else in src makes a sound: add it to this list AND gate it on the note */
     const hits = execSync(`grep -rlE "new (Audio|AudioContext|Notification)\\(|showNotification\\(|\\.play\\(\\)" src public || true`, { cwd: WUI }).toString().trim().split('\n').filter(Boolean)
-    /* bug A: the one place that constructs an alert is showAlert in notify.mjs. The Qto doc's media
+    /* bug A: the one place that constructs an alert is showAlert in notify-show.mjs. The Qto doc's media
        player (spec 190 W2) is the one other .play(): it resumes a video or audio file the reader was
        playing when its signed URL is renewed, never a sound of its own, so the note does not gate it */
-    assert.deepEqual(hits.sort(), ['src/components/workspace-docs/-doc-media-view.ts', 'src/utils/notify.mjs'])
-    const lib = readFileSync(join(WUI, 'src/utils/notify.mjs'), 'utf8')
+    assert.deepEqual(hits.sort(), ['src/components/workspace-docs/-doc-media-view.ts', 'src/utils/notify-show.mjs'])
+    const lib = readFileSync(join(WUI, 'src/utils/notify-show.mjs'), 'utf8')
     assert.match(lib, /export async function showAlert\(title, opts, env = \{\}\)/)
   })
 
@@ -557,7 +557,7 @@ describe('bug A: a new message signals', () => {
   })
 
   it('Android: a throwing Notification constructor falls back to the service worker', async () => {
-    const { showAlert } = await import('../../src/utils/notify.mjs')
+    const { showAlert } = await import('../../src/utils/notify-show.mjs')
     const shown = []
     function Throws() { throw new TypeError('Illegal constructor') }
     const serviceWorker = { getRegistration: async () => ({ showNotification: async (t, o) => { shown.push([t, o]) } }) }
@@ -578,11 +578,11 @@ describe('bug A: a new message signals', () => {
     assert.deepEqual(notificationOptions('b', false), { body: 'b', silent: true })
     const note = readFileSync(join(WUI, 'src/stores/notification.ts'), 'utf8')
     assert.match(note, /ping\(copy\.title, copy\.body, key, m\)/)
-    assert.match(note, /showAlert\(title, notificationOptions\(body, chime\.value, tag, data\), \{ onOpen: openTarget \}\)/)
+    assert.match(note, /half\.showAlert\(title, half\.notificationOptions\(body, chime\.value, tag, data\), \{ onOpen: openTarget \}\)/)
   })
 
   it('CLE-77890: an alert carries its message and deep link /m/<msg_id> in data', async () => {
-    const { notificationTarget } = await import('../../src/utils/notify.mjs')
+    const { notificationTarget } = await import('../../src/utils/notify-show.mjs')
     const id = 'AB0F3C1E-1111-4222-8333-444455556666'
     assert.deepEqual(notificationTarget({ msg_id: id }), { msgId: id.toLowerCase(), url: '/m/' + id.toLowerCase() })
     assert.deepEqual(notificationTarget({ msg_id: 'abc' }, (p) => '/fi' + p), { msgId: 'abc', url: '/fi/m/abc' })
@@ -618,7 +618,7 @@ describe('bug A: a new message signals', () => {
   })
 
   it('CLE-77890: clicking a desktop alert focuses the tab and opens its message', async () => {
-    const { showAlert } = await import('../../src/utils/notify.mjs')
+    const { showAlert } = await import('../../src/utils/notify-show.mjs')
     const made = []
     function Works(t, o) { this.t = t; this.o = o; this.closed = false; this.close = () => { this.closed = true }; made.push(this) }
     const opened = []

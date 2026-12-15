@@ -84,7 +84,7 @@ const CEILING = {
   'move.mjs': 2,
   'msg-kind.mjs': 1,
   'msg-menu.mjs': 1,
-  'notify.mjs': 20,
+  'notify.mjs': 19,
   'parent-section-open.mjs': 1,
   'prefs.mjs': 4,
   'read-cursor.mjs': 6,

@@ -27,8 +27,10 @@ each commit measured. The usage counter (SPL-7607) is another lane.
 Batch total: home set 355708 -> 333367 B, **-22341 B (-21.8 KB)**, 8 fewer
 chunks. Budget PASS and 0 chunk cycles on every arm.
 
-`200.html` moved by +3..+52 B, all of it chunk hash names: no commit
-touches the entry set, so Batch 1 frees no `ci_initial_gzip_kb` bytes.
+`200.html` moved by +3..+52 B on this base. Batch 1 frees no
+`ci_initial_gzip_kb` bytes. Section 5 corrects "all of it chunk hash
+names": each new lazy chunk also adds its name to the entry chunk's
+preload table.
 The C1a i18n change shrinks the core catalogue (1387 -> 1165 keys),
 which the home set downloads; the initial set does not carry it.
 
@@ -63,3 +65,35 @@ fails when the mock or on-demand clients' words come back into core.
   355400 B on d2d92f7e75, this one 355708 B on ace783782a). Per part,
   study vs here: C1 -7.13 vs -3.7 KB (C1a only; C1b is the rest, ~3.4 KB),
   C2 -7.33 vs -7.0 KB, C3 -8.21 vs -7.4 KB, C4 -4.17 vs -3.8 KB.
+
+## 5. Rebase onto d4e51afcc4 and the C5 entry cut (2026-12-15)
+
+The owner lifted the 12-12 pause (t1 c5378883, msg 6585e4fa). The 5
+commits were rebased onto trunk d4e51afcc4. The pre-push gate then refused
+them: `200.html` read 154.1 KB, inside the local 0.3 KB margin under the
+154.3 ceiling (`_ppe_budget_margin`). The batch adds no code to the entry
+chunk. Its splits make 4 more lazy chunks, and the entry chunk's preload
+table (`__vite__mapDeps`) names each one: 532 -> 536 names, +88 B gzip.
+The ceiling stays (owner polls e99a974d and c5c17e17: no raise, cut
+first), so C5 cuts the entry chunk instead.
+
+- **C5**: `showAlert`, `notificationOptions` and `notificationTarget`
+  moved from `notify.mjs` to `notify-show.mjs`. The notification store
+  loads it on the first alert (a ping or Settings' test alert), so it
+  leaves the entry chunk. An alert now waits for that one import the
+  first time; the chime still plays at once.
+
+Same box and checkout path, wf 10 generate env, Node 22.23.5, n = 2 per
+arm, every run byte-identical:
+
+| arm | sha | 200.html (initial) | entry chunk gzip | index.html (home) | chunks |
+|---|---|---|---|---|---|
+| trunk | d4e51afcc4 | 157726 B (154.0 KB) | 96125 B | 356305 B (348.0 KB) | 110 |
+| Batch 1 rebased | 0dcaf3460d | 157814 B (154.1 KB) | 96213 B | 332956 B (325.2 KB) | 103 |
+| Batch 1 + C5 | this commit | 157558 B (153.9 KB) | 95957 B | 332705 B (324.9 KB) | 103 |
+
+The rebased Batch 1 head was measured n = 1. Against trunk:
+`200.html` -168 B, home set -23600 B (-23.0 KB). The vendor chunks of
+`200.html` are byte-identical in every arm. Budget PASS and 0 chunk cycles
+in every arm.
+

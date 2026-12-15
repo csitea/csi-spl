@@ -1,6 +1,6 @@
 // alertSteps' four inputs, run for real through the store (r53-05): no test ran
 // it, so nothing held that each input reaches the alert a message raises. The
-// store and notify.mjs are real; pinia, the names composable, the Nuxt app and
+// store, notify.mjs and notify-show.mjs are real; pinia, the names composable, the Nuxt app and
 // the browser's Notification are stubbed.
 //
 // Run: node --test tests/unit/alert-steps.test.mjs
@@ -22,9 +22,15 @@ function store() {
   return s
 }
 
+/** Until the alert half (notify-show.mjs, loaded on the first alert, SPL-7606) has run. */
+async function settled() {
+  for (let i = 0; i < 50 && !shown.length; i++) await new Promise((r) => setTimeout(r, 2))
+}
+
 /** The one alert a mention of the reader raises. */
-function alertOf(s) {
+async function alertOf(s) {
   s.ingest(MENTION, { selfId: 'HUM-1' })
+  await settled()
   assert.equal(shown.length, 1)
   return shown[0]
 }
@@ -51,24 +57,25 @@ before(async () => {
 beforeEach(() => { shown = [] })
 
 describe('alertSteps inputs', () => {
-  it('A: with the alerts off a message raises no notification', () => {
+  it('A: with the alerts off a message raises no notification', async () => {
     const s = store()
     s.alertsEnabled.value = false
     s.ingest(MENTION, { selfId: 'HUM-1' })
+    await settled()
     assert.deepEqual(shown, [])
   })
 
-  it('N: the url a tap opens has its locale prefix', () => {
-    assert.equal(alertOf(store()).opts.data.url, '/en/m/m1')
+  it('N: the url a tap opens has its locale prefix', async () => {
+    assert.equal((await alertOf(store())).opts.data.url, '/en/m/m1')
   })
 
-  it('I: the title is the translated key', () => {
-    assert.match(alertOf(store()).title, /^notify\.title_mention\|/)
+  it('I: the title is the translated key', async () => {
+    assert.match((await alertOf(store())).title, /^notify\.title_mention\|/)
   })
 
   /* the stubbed translation ends in params.from, so the title's tail is the sender as named */
-  it('H: the sender and the body read the member name', () => {
-    const { title, opts } = alertOf(store())
+  it('H: the sender and the body read the member name', async () => {
+    const { title, opts } = await alertOf(store())
     assert.match(title, /\|Member Seven$/)
     assert.equal(opts.body, '@Member One see @Member Seven')
   })

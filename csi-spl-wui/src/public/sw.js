@@ -224,7 +224,7 @@ self.addEventListener('fetch', (event) => {
 })
 
 // Bug A (t1 5002067f): on Android a new-message alert can only be shown
-// through this worker (showAlert in utils/notify.mjs).
+// through this worker (showAlert in utils/notify-show.mjs).
 //
 // CLE-77890 (owner, t1 bd6d7291: tapping an alert "does not jump to the
 // actual UI of the announcement, but just keeps me there where I was"): the

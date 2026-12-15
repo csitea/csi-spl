@@ -297,9 +297,14 @@ unpinned agy review seat that passes the CPU overflow hold on the fleet pick
 this box's agy only. With no row placed as agy or mistral the placer skips this
 judgement, so a tick runs no lane map for it. A row holds only while every
 box is out, and the hold line names each box's reason; otherwise it launches on
-a box that is in. `dispatch/vendor-probe/agy.ok` has no writer on the tree
-(`git grep` finds only its readers and tests), so no probe clears a record
-today. The paragraph below is the history of SPL-3998.
+a box that is in. `dispatch/vendor-probe/agy.ok` has one writer (SPL-7769):
+`_spool_agy_fb_mark_ok` in
+`csi-spl-orc/src/bash/features/spawn-agents/lib/agy-fallback.inc.sh` touches
+it after a fresh quota read with both Gemini windows above 0 and at or above
+their marks (`weekly_min`, `five_hour_min`), and only when that read was
+written to `agy-quota.tsv` (SPL-7803): a cache hit, a dry run, a 3p-only or
+below-mark read, or a failed write touches nothing. The paragraph below is the
+history of SPL-3998.
 
 The hold is fleet-wide (SPL-3998): agy's quota is one for the fleet, not one
 per box (on 2026-10-27 the a- lanes of both boxes hit it within 35 min, and 8

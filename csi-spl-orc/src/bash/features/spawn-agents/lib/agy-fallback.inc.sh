@@ -70,9 +70,12 @@ _spool_agy_fb_cached() {  # NAME CMD
   # shellcheck disable=SC2086 # a command line, split on purpose
   out="$(eval "$2" 2>/dev/null)" || return 4
   [ -n "$out" ] || return 4
-  mkdir -p "$dir" 2>/dev/null && printf '%s\n' "$out" >"$f.$$" 2>/dev/null && mv -f "$f.$$" "$f" 2>/dev/null &&
-    printf '%s\n' "$acct" >"$f.account" 2>/dev/null
-  [ "$1" != agy-quota.tsv ] || _spool_agy_fb_mark_ok "$dir" "$out"
+  # agy.ok only after the whole write (SPL-7803): else it says "ready" while
+  # the quota file it vouches for is missing or stale
+  if mkdir -p "$dir" 2>/dev/null && printf '%s\n' "$out" >"$f.$$" 2>/dev/null && mv -f "$f.$$" "$f" 2>/dev/null &&
+     printf '%s\n' "$acct" >"$f.account" 2>/dev/null; then
+    [ "$1" != agy-quota.tsv ] || _spool_agy_fb_mark_ok "$dir" "$out"
+  fi
   printf '%s\n' "$out"
 }
 

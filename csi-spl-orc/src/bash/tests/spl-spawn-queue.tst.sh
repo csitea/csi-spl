@@ -1446,10 +1446,11 @@ VP="$T/pc/spool/dispatch/vendor-probe"; mkdir -p "$VP" "$WD13/ctx.1/a-665"
 printf 'env:\n  box:\n    agent_split:\n      agy_fallback:\n        enabled: true\n        weekly_min: 0.05\n        five_hour_min: 0.05\n        alt_min: 0.10\n        models: [claude-sonnet-5-5-high]\n        kinds: [simple_coding]\n        cache_s: 300\n' >"$T/agyfb.yaml"
 printf '#!/usr/bin/env bash\ncat -- "$AGYQ_OUT"\n' >"$T/bin/agyq"; chmod +x "$T/bin/agyq"
 agyread() {  # WEEKLY 5H [CMD]: one fresh read through the lib, its cache dropped first
-  printf 'gemini-weekly\t%s\t-\ngemini-5h\t%s\t-\n3p-weekly\t0.000000\t-\n3p-5h\t0.000000\t-\n' "$1" "$2" >"$T/agyq.out"
-  rm -f "$VP/agy-quota.tsv"
+  printf 'gemini-weekly\t%s\t-\ngemini-5h\t%s\t-\n3p-weekly\t%s\t-\n3p-5h\t%s\t-\n' "$1" "$2" "${AGYQ_3P:-0.000000}" "${AGYQ_3P:-0.000000}" >"$T/agyq.out"
+  [[ "${AGYQ_KEEP:-0}" == 1 ]] || rm -f "$VP/agy-quota.tsv"
   on pc 'source "$PROJ_PATH/src/bash/features/spawn-agents/lib/agy-fallback.inc.sh"; spool_agy_quota >/dev/null' \
-    SPOOL_AGY_FALLBACK_CNF="$T/agyfb.yaml" SPOOL_AGY_PROBE_DIR="$VP" SPOOL_AGY_QUOTA_CMD="${3:-$T/bin/agyq}" AGYQ_OUT="$T/agyq.out" >/dev/null 2>&1
+    SPOOL_AGY_FALLBACK_CNF="$T/agyfb.yaml" SPOOL_AGY_PROBE_DIR="$VP" SPOOL_AGY_QUOTA_CMD="${3:-$T/bin/agyq}" AGYQ_OUT="$T/agyq.out" \
+    SPAWN_DRY_RUN="${AGYQ_DRY:-0}" >/dev/null 2>&1
 }
 runrep "c-001 a-665"
 echo 'HIT S2 kind=limit pane: quota' >"$WD13/ctx.1/a-665/out.s2"; touch -d '1 hour ago' "$WD13/ctx.1/a-665/out.s2"
@@ -1472,6 +1473,38 @@ rm -rf "$WD13/ctx.1/a-665"; agyq >/dev/null; mkdir -p "$WD13/ctx.1/a-666"; runre
 echo 'HIT S2 kind=limit pane: quota' >"$WD13/ctx.1/a-666/out.s2"
 out="$(agyq)"
 grep -q "(a-666 S2 kind=limit" <<<"$out" && pass "SPL-7769 control: a limit first seen after the good read still holds" || fail "new S2 after ok: $out"
+# SPL-7803 (R7 N2 of SPL-7769): the reads that must NOT write agy.ok.
+rm -f "$VP/agy.ok"
+AGYQ_DRY=1 agyread 1.000000 1.000000
+[[ ! -e "$VP/agy.ok" && ! -e "$VP/agy-quota.tsv" ]] &&
+  pass "SPL-7803: SPAWN_DRY_RUN=1 with no cached read: no agy.ok, no quota file" || fail "dry run: $(ls "$VP")"
+AGYQ_3P=1.000000 agyread 0.000000 0.000000
+[[ ! -e "$VP/agy.ok" ]] && pass "SPL-7803: only the 3p pool (Claude/GPT) at 1, Gemini at 0: no agy.ok" || fail "3p only: $(ls "$VP")"
+agyread 0.030000 0.500000
+[[ ! -e "$VP/agy.ok" ]] && pass "SPL-7803: gemini-weekly 0.03, above 0 but below weekly_min 0.05: no agy.ok" || fail "below weekly mark: $(ls "$VP")"
+agyread 0.500000 0.030000
+[[ ! -e "$VP/agy.ok" ]] && pass "SPL-7803: gemini-5h 0.03, below five_hour_min 0.05: no agy.ok" || fail "below 5h mark: $(ls "$VP")"
+agyread 1.000000 1.000000
+rm -f "$VP/agy.ok"
+AGYQ_KEEP=1 agyread 1.000000 1.000000 false
+[[ ! -e "$VP/agy.ok" && -s "$VP/agy-quota.tsv" ]] &&
+  pass "SPL-7803: a cache hit (fresh cached Gemini 1, the command would fail) writes no agy.ok: only a fresh read does" || fail "cache hit: $(ls "$VP")"
+# SPL-7803 (R7 N3): agy.ok says "ready" only when the quota file it vouches
+# for was written. Plant: the probe dir is unwritable (as root, whom mode bits
+# do not stop: the account file's path is a directory); agy.ok exists from an
+# earlier read, so only its mtime can tell.
+rm -f "$VP/agy-quota.tsv" "$VP/agy-quota.tsv.account"; touch -d '2 hours ago' "$VP/agy.ok"
+if [[ "$(id -u)" == 0 ]]; then mkdir -p "$VP/agy-quota.tsv.account"; else chmod 555 "$VP"; fi
+agyread 1.000000 1.000000
+okage=$(( $(date +%s) - $(stat -c %Y "$VP/agy.ok") ))
+chmod 755 "$VP"; rm -rf "$VP/agy-quota.tsv.account"
+(( okage > 3600 )) &&
+  pass "SPL-7803 RED CONTROL: the quota file write fails: agy.ok is not touched (FAILs before: touched, 'ready' with no quota file)" || fail "write failed, agy.ok age ${okage}s: $(ls "$VP")"
+touch -d '2 hours ago' "$VP/agy.ok"
+agyread 1.000000 1.000000
+okage=$(( $(date +%s) - $(stat -c %Y "$VP/agy.ok") ))
+(( okage < 60 )) && [[ -s "$VP/agy-quota.tsv" && -e "$VP/agy-quota.tsv.account" ]] &&
+  pass "SPL-7803 control: the same read with a writable dir writes the quota file and touches agy.ok" || fail "good write, agy.ok age ${okage}s: $(ls "$VP")"
 rm -rf "$WD13" "$AR" "$VP" "$T/agyfb.yaml" "$T/agyq.out" "$T/bin/agyq"
 
 # 13b2c. SPL-7241: the S2 verdict's 6 h window is the fallback when no reset is

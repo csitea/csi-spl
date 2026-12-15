@@ -1,5 +1,6 @@
 // Spec 196 section 9 (SPL-7830): a Qto document's workspace tags. The open
-// document shows its tags as chips under the page header; the field adds
+// document's +T (SPL-8073; docs-head-bar.test.mjs holds its toggle) shows its
+// tags as chips under the page header; the field adds
 // one (Enter) or several ("a, b"), x removes one, and a chip opens the search
 // tag:<name>, whose docs section holds the document.
 //
@@ -12,8 +13,9 @@
 //   refusal  a word the slug rule refuses shows the bad-tag line, adds nothing
 //   landing  a cold deep link to a heading of the tagged document ends with
 //            the heading under the header (|gap| <= 2 px, the SPL-7071 rule)
-//            and the tags slot one fixed row tall (R7 of SPL-7830: the lazy
-//            bar mounting after the landing left the heading 39.6 px low)
+//            and +T, then its lazy bar and tags arriving, move it nowhere; the
+//            slot is one fixed row the bar fills (R7 of SPL-7830: the bar
+//            mounting in the document's flow left the heading 39.6 px low)
 // Control: on master the doc page has no [data-test=doc-tags] (the add check
 // FAILs) and tag: never reaches the docs section (the search check FAILs).
 // Landing control: the bar outside its fixed slot (0929fb177) FAILs the gap.
@@ -66,6 +68,13 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 /* the docs section's document ids in the open search panel */
 const docHits = (p) => p.$$eval('[data-test=search-results] [data-test=search-row][data-type=docs]', (els) => els.map((e) => e.getAttribute('data-key')))
 
+/* the tags shown: a click on +T unless they are */
+async function showTags(p) {
+  await p.waitForSelector('[data-test=ws-docs-tag-add]', { visible: true, timeout: STEP })
+  if (!(await p.$('[data-test=doc-tags]'))) await p.click('[data-test=ws-docs-tag-add]')
+  await p.waitForSelector('[data-test=doc-tags]', { visible: true, timeout: STEP })
+}
+
 async function typeTag(p, text) {
   await p.waitForSelector(INPUT, { visible: true, timeout: STEP })
   await p.focus(INPUT)
@@ -75,7 +84,7 @@ async function typeTag(p, text) {
 
 async function openDoc(p, id) {
   await p.goto(`${server.base}/workspace/docs?doc=${id}&view=doc`, { waitUntil: 'networkidle2', timeout: NAV })
-  await p.waitForSelector('[data-test=doc-tags]', { visible: true, timeout: STEP }).catch(() => null)
+  await showTags(p)
 }
 
 /* the search panel on q; the docs rows once they settle */
@@ -152,23 +161,31 @@ async function run(browser, tag, viewport) {
   /* another page first: a goto that changes only the hash would not load the doc again */
   await p.goto(server.base + '/workspace/docs', { waitUntil: 'networkidle2', timeout: NAV })
   await p.goto(`${server.base}/workspace/docs?doc=${made.id}&view=doc#ws-doc-${far}`, { waitUntil: 'networkidle2', timeout: NAV })
-  await until(() => chips(p), (c) => c.length === 2)
+  await p.waitForSelector('[data-test=ws-docs-tag-add]', { visible: true, timeout: STEP })
   await sleep(2500)
-  const land = await p.evaluate((item) => {
+  const landing = () => p.evaluate((item) => {
     const h = document.getElementById('ws-doc-' + item)
     const tools = document.querySelector('[data-test=ws-doc-bar]')
     const bar = tools?.closest('.feed-header') ?? tools
     const slot = document.querySelector('[data-test=ws-docs-tags-slot]')
+    const tall = (el) => (el ? Math.round(el.getBoundingClientRect().height * 10) / 10 : null)
     return {
       gap: h && bar ? Math.round((h.getBoundingClientRect().top - bar.getBoundingClientRect().bottom) * 10) / 10 : null,
       scroll: document.querySelector('.wsdocs-page .feed-body')?.scrollTop ?? -1,
-      rem2: parseFloat(getComputedStyle(document.documentElement).fontSize) * 2,
-      slot: slot ? Math.round(slot.getBoundingClientRect().height * 10) / 10 : null,
-      bar: slot?.querySelector('[data-test=doc-tags]') ? Math.round(slot.querySelector('[data-test=doc-tags]').getBoundingClientRect().height * 10) / 10 : null,
+      /* the row's height: 2rem, on a phone a 44 px tap and 4 px; its 1 px line included */
+      row: innerWidth <= 820 ? 48 : parseFloat(getComputedStyle(document.documentElement).fontSize) * 2,
+      slot: tall(slot),
+      bar: tall(slot?.querySelector('[data-test=doc-tags]')),
     }
   }, far)
-  check(`${tag} landing: the tags slot is one fixed row, the bar fills it`, land.slot !== null && Math.abs(land.slot - land.rem2) <= 0.5 && land.bar === land.slot, land)
-  check(`${tag} landing: a deep-linked heading sits under the header`, land.gap !== null && Math.abs(land.gap) <= 2 && land.scroll > 500, land)
+  const land = await landing()
+  check(`${tag} landing: a deep-linked heading sits under the header`, land.gap !== null && Math.abs(land.gap) <= 2 && land.scroll > 500 && land.slot === null, land)
+  await showTags(p)
+  const two = await until(() => chips(p), (c) => c.length === 2)
+  await sleep(500)
+  const opened = await landing()
+  check(`${tag} landing: +T and the tags arriving move it nowhere`, two.length === 2 && opened.gap === land.gap && opened.scroll === land.scroll, { land, opened })
+  check(`${tag} landing: the tags slot is one fixed row, the bar fills it`, opened.slot !== null && Math.abs(opened.slot - opened.row) <= 0.5 && Math.abs(opened.bar - opened.slot) <= 1, opened)
 
   check(`${tag} no page error`, errors.length === 0, errors)
   if (process.env.SHOT_DIR) await p.screenshot({ path: `${process.env.SHOT_DIR}/doc-tags-${tag}.png` })

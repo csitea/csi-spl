@@ -6,18 +6,15 @@
      keeps the tags shown. Each tag reads #name and opens /tag/<slug>. The topic
      card menu's "Edit tags" opens the tags and focuses the input. -->
 <template>
-  <button
+  <TagAddButton
     ref="addEl"
-    type="button"
-    class="tag-bar__add"
-    :class="{ 'tag-bar__add--open': open }"
     data-testid="topic-tag-add-btn"
-    :aria-expanded="open ? 'true' : 'false'"
+    :open="open"
     :aria-controls="panelId"
     :title="full && editable ? t('topic_tags.limit_reached') : t('topic_tags.add')"
     :aria-label="t('topic_tags.add')"
     @click="onPlusClick"
-  ><UiIcon name="plus" :size="10" :stroke-width="2.5" /><span aria-hidden="true">T</span></button>
+  />
   <div
     v-if="open"
     :id="panelId"
@@ -138,7 +135,7 @@ const listOpen = ref(false)
 const query = ref('')
 const active = ref(0)
 const note = ref('')
-const addEl = ref<HTMLButtonElement | null>(null)
+const addEl = ref<{ focus: () => void } | null>(null)
 const inputEl = ref<HTMLInputElement | null>(null)
 const removeEls = ref<(HTMLButtonElement | null)[]>([])
 const hints = computed(() => tagSuggestions(query.value, store.tags, shown.value))
@@ -317,8 +314,7 @@ watch(tagEditWanted, () => {
   white-space: nowrap;
 }
 .tag-bar__link:hover { text-decoration: underline; }
-.tag-bar__remove,
-.tag-bar__add {
+.tag-bar__remove {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -330,36 +326,7 @@ watch(tagEditWanted, () => {
   font: inherit;
 }
 .tag-bar__remove { padding: 2px 6px 2px 0; }
-/* SPL-7320 / SPL-7386: FeedHeader.vue's .feed-header__new-topic fill, text
-   colour, shadow and hover, as a compact pill at the left of row 2 (order 0);
-   1rem matches the 18 px desktop row 2 height so mounting causes zero shift. */
-.tag-bar__add {
-  order: 0;
-  flex-shrink: 0;
-  position: relative;
-  gap: 1px;
-  height: 1rem;
-  padding: 0 6px 0 4px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--color-accent) 55%, white);
-  color: var(--color-on-accent);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-  font-size: 0.6875rem;
-  font-weight: 700;
-  line-height: 1;
-  transition: box-shadow 0.15s ease, background-color 0.15s ease;
-}
-.tag-bar__add:hover:not(:disabled),
-.tag-bar__add--open {
-  background: color-mix(in srgb, var(--color-accent) 75%, white);
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.28);
-}
-:root[data-theme^="light"] .tag-bar__add { color: var(--color-fg); }
-@media (prefers-reduced-motion: reduce) {
-  .tag-bar__add { transition: none; }
-}
-.tag-bar__add:disabled { cursor: not-allowed; opacity: 0.5; }
-:is(.tag-bar__link, .tag-bar__remove, .tag-bar__add, .tag-bar__input):focus-visible {
+:is(.tag-bar__link, .tag-bar__remove, .tag-bar__input):focus-visible {
   outline: var(--focus-ring-w) solid var(--focus-ring);
   outline-offset: 1px;
 }
@@ -407,16 +374,6 @@ watch(tagEditWanted, () => {
 @media (max-width: 820px) {
   .tag-bar__link,
   .tag-bar__remove { min-height: var(--tap); }
-  /* the adder keeps its small pill; its 44 px tap box is an invisible ::before */
-  .tag-bar__add::before {
-    content: '';
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    width: max(100%, var(--tap, 44px));
-    height: max(100%, var(--tap, 44px));
-    transform: translate(-50%, -50%);
-  }
   .tag-bar__remove { min-width: var(--tap); padding: 0; }
   .tag-bar__link { display: inline-flex; align-items: center; }
   .tag-bar__input { min-height: var(--tap); font-size: 1rem; }

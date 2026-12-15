@@ -1,13 +1,14 @@
 <!-- Spec 196 section 9 (SPL-7830; owner HUM-10, t1 da6aac64: "Issues,
      discussions, QTO docs, everything"): the open Qto document's workspace
-     tags, under the page header. Each chip reads #name and opens the search
+     tags, under the page header, shown and hidden by its +T (SPL-8073, the
+     topics' TagAddButton), which also saves the typed text. Each chip reads #name and opens the search
      tag:<name>, which finds the documents, topics, issues and calendar
      entries carrying it; x removes it. The field adds one or more tags
      (Enter, or "a, b" pasted), the topic chips' rules: lower case, '#'
      stripped, at most 10. The hub decides every write (a member without
      docs.write gets its refusal line). A lazy chunk of the docs page. -->
 <template>
-  <div class="doc-tags" role="group" :aria-label="t('doc_tags.label')" data-test="doc-tags">
+  <div class="doc-tags" role="group" :aria-label="t('doc_tags.label')" data-test="doc-tags" @keydown.esc.prevent.stop="emit('close')">
     <ul class="doc-tags__chips">
       <li v-for="tag in tags" :key="tag" class="doc-tags__chip" data-test="doc-tag-chip" :data-tag="tag">
         <NuxtLink class="doc-tags__link" :to="localePath({ path: '/search', query: { q: 'tag:' + tag } })" :aria-label="t('topic_tags.chip_aria', { tag })">#{{ tag }}</NuxtLink>
@@ -23,7 +24,8 @@
       </li>
     </ul>
     <input
-      v-if="tags.length < TAGS_MAX"
+      v-if="!full"
+      ref="inputEl"
       v-model="query"
       class="doc-tags__input"
       data-test="doc-tag-input"
@@ -41,7 +43,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { DocTreeError, type DocTreeClient } from './-doctree-api'
 import { splitTagInput } from '~/utils/tag-match'
 
@@ -57,6 +59,7 @@ const ERROR_KEYS: Readonly<Record<string, string>> = Object.freeze({
 })
 
 const props = defineProps<{ doc: string, client: DocTreeClient }>()
+const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n({ useScope: 'global' })
 const localePath = useLocalePath()
 
@@ -64,6 +67,11 @@ const tags = ref<string[]>([])
 const query = ref('')
 const note = ref('')
 const busy = ref(false)
+const full = computed(() => tags.value.length >= TAGS_MAX)
+const inputEl = ref<HTMLInputElement | null>(null)
+/* shown on +T: ready to type, without moving the document */
+const focusInput = () => inputEl.value?.focus({ preventScroll: true })
+onMounted(focusInput)
 
 function failed(e: unknown) {
   const token = e instanceof DocTreeError ? e.code : ''
@@ -102,8 +110,18 @@ async function add() {
     failed(e)
   } finally {
     busy.value = false
+    void nextTick(focusInput) /* a disabled field loses the focus */
   }
 }
+
+/** +T on the open tags: true when it saves the typed text (or a save runs), false when there is none (+T hides them) */
+function save(): boolean {
+  if (busy.value) return true
+  if (full.value || !query.value.trim()) return false
+  void add()
+  return true
+}
+defineExpose({ full, save })
 
 async function remove(tag: string) {
   busy.value = true
@@ -186,5 +204,12 @@ async function remove(tag: string) {
 :is(.doc-tags__link, .doc-tags__remove, .doc-tags__input):focus-visible {
   outline: var(--focus-ring-w) solid var(--focus-ring);
   outline-offset: 1px;
+}
+/* spec 043: 44 px targets and a 16 px input (no iOS zoom) on a phone, as the topic's tags */
+@media (max-width: 820px) {
+  .doc-tags { padding: 0 6px; }
+  .doc-tags__link { display: inline-flex; align-items: center; min-height: var(--tap); }
+  .doc-tags__remove { justify-content: center; min-width: var(--tap); min-height: var(--tap); padding: 0; }
+  .doc-tags__input { min-height: var(--tap); font-size: 1rem; }
 }
 </style>

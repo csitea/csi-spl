@@ -31,6 +31,11 @@
 // back. Control: on master cbbc11996 the picker, the + and the pills are in
 // the header and the menu has two entries, so every SPL-6083 check FAILS.
 //
+// SPL-8073 (owner t1 3f348d54, msgs 44842c70, 58425d50): the + is back, first
+// on the left, and the strip is 0.8x as high (36 px on a phone, 55 on a
+// desktop); on a phone a button's 44 px box hangs under the strip, its icon
+// inside it. docs-head-bar.test.mjs holds the bar's order, look and taps.
+//
 //   node tests/e2e/qto-mobile-docs-head.test.mjs
 //   BASE_URL=<generated bundle> node tests/e2e/qto-mobile-docs-head.test.mjs
 import { createRequire } from 'node:module'
@@ -80,8 +85,9 @@ const measure = (p) => p.evaluate(() => {
     h2H: Math.round(h2.getBoundingClientRect().height),
     h2Pos: getComputedStyle(h2).position,
     h2Text: h2.textContent.trim(),
-    /* SPL-6083: none of these is drawn with a document open */
-    gone: { plus: seen('[data-test=ws-docs-new]'), pick: seen('[data-test=ws-docs-select]'), pills: seen('[data-test^=ws-docs-view-]') },
+    /* SPL-6083: none of `gone` is drawn with a document open; SPL-8073: the + is */
+    plus: seen('[data-test=ws-docs-new]'),
+    gone: { pick: seen('[data-test=ws-docs-select]'), pills: seen('[data-test^=ws-docs-view-]') },
     icons: {
       file: document.querySelector('[data-test=ws-doc-file-btn] [data-icon]')?.getAttribute('data-icon') ?? '',
       toc: document.querySelector('[data-test=ws-doc-toc-toggle] [data-icon]')?.getAttribute('data-icon') ?? '',
@@ -134,12 +140,12 @@ try {
     const m = await measure(p)
     ok(`${vp.width}: the header is measured`, Boolean(m), m)
     if (m) {
-      ok(`${vp.width}: the header is one strip, <= 46 px tall`, m.headH <= 46, m.headH)
+      ok(`${vp.width}: the header is one strip, 36 px tall (SPL-8073)`, m.headH === 36, m.headH)
       ok(`${vp.width}: nothing in the strip runs past its edge`, m.headOverflow <= 0 && m.pageOverflow <= 0, { head: m.headOverflow, page: m.pageOverflow })
       /* the sr-only pattern: out of the flow, a 1 px box */
       ok(`${vp.width}: the "Documents" heading takes no room`, m.h2Pos === 'absolute' && m.h2H <= 1, { h: m.h2H, pos: m.h2Pos })
       ok(`${vp.width}: ... and stays for screen readers`, m.h2Text.length > 0, m.h2Text)
-      ok(`${vp.width}: no +, no document picker, no view pills in the strip`, Object.values(m.gone).every((v) => !v), m.gone)
+      ok(`${vp.width}: the +, no document picker, no view pills in the strip`, m.plus && Object.values(m.gone).every((v) => !v), { plus: m.plus, ...m.gone })
       ok(`${vp.width}: the menu wears the three bars, the contents toggle an open book`, m.icons.file === 'menu' && m.icons.toc === 'book-open', m.icons)
     }
     if (process.env.SHOT_DIR) await p.screenshot({ path: `${process.env.SHOT_DIR}/qto-mobile-head-${vp.width}.png` })
@@ -153,11 +159,10 @@ try {
   const m = await measure(d)
   ok('1280: the header is measured', Boolean(m), m)
   if (m) {
-    /* master c5e1fa432 measured 58..128 (a 70 px row); the row 01 change is phone only */
-    ok('1280: the header row is unchanged, one row <= 70 px', m.headH <= 70, { top: m.headTop, bottom: m.headBottom, h: m.headH })
+    ok('1280: the header is one row, 55 px tall (SPL-8073)', m.headH === 55, { top: m.headTop, bottom: m.headBottom, h: m.headH })
     ok('1280: the "Documents" heading takes no room (SPL-6083)', m.h2Pos === 'absolute' && m.h2H <= 1, { h: m.h2H, pos: m.h2Pos })
     ok('1280: ... and stays for screen readers', m.h2Text.length > 0, m.h2Text)
-    ok('1280: no +, no document picker, no view pills in the header (SPL-6083)', Object.values(m.gone).every((v) => !v), m.gone)
+    ok('1280: the + (SPL-8073), no document picker, no view pills in the header (SPL-6083)', m.plus && Object.values(m.gone).every((v) => !v), { plus: m.plus, ...m.gone })
     ok('1280: the menu wears the three bars, the contents toggle an open book', m.icons.file === 'menu' && m.icons.toc === 'book-open', m.icons)
   }
   await d.close()
@@ -177,6 +182,7 @@ try {
         barInView: Boolean(view?.querySelector('[data-test=ws-doc-bar]')),
         view: box(view), title: box(document.querySelector('[data-test=ws-doc-doctitle]')), head: box(head), btn: box(btn),
         btnInHead: Boolean(btn && head?.contains(btn)),
+        icon: box(btn?.querySelector('svg')),
         popup: btn?.getAttribute('aria-haspopup') ?? '', name: btn?.getAttribute('aria-label') ?? '',
         /* the header's controls, left to right: none may overlap the next one */
         overlaps: [...(head?.querySelectorAll('select, [role=radio], button') ?? [])]
@@ -189,7 +195,7 @@ try {
     })
     ok(`${vp.width}: no Print / Export to Markdown button left on the page`, g.oldButtons === 0, g.oldButtons)
     ok(`${vp.width}: no bar row inside the doc view; it starts with its title`, !g.barInView && g.view && g.title && g.title.y - g.view.y < 40, { view: g.view, title: g.title })
-    ok(`${vp.width}: the file menu button sits in the header row`, g.btnInHead && g.btn && g.head && g.btn.y >= g.head.y - 0.5 && g.btn.y + g.btn.h <= g.head.y + g.head.h + 0.5, { btn: g.btn, head: g.head })
+    ok(`${vp.width}: the file menu button sits in the header row, its icon centred`, g.btnInHead && g.icon && g.head && g.btn.y >= g.head.y - 0.5 && Math.abs(g.icon.y + g.icon.h / 2 - (g.head.y + g.head.h / 2)) <= 1.5, { btn: g.btn, icon: g.icon, head: g.head })
     ok(`${vp.width}: no two header controls overlap`, g.overlaps.length === 0, g.overlaps)
     ok(`${vp.width}: the button is a 44 px tap with a name and a menu popup`, g.btn && g.btn.w >= 44 && g.btn.h >= 44 && g.popup === 'menu' && g.name.length > 0, g)
     /* R7 W1: the menu holds the views too, so it is named for the document, not "Download" (en locale) */

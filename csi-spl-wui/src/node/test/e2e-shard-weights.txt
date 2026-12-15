@@ -194,6 +194,8 @@
 # mock bundle (n=1, 2026-12-04), until a refresh measures CI.
 # doc-tags (spec 196 section 9, SPL-7830) is new: 35 s, the median of its two runner lines
 # (37, 32 s) on a generated mock bundle (n=2, 2026-12-13), until a refresh measures CI.
+# docs-head-bar (SPL-8073) is new: 35 s, doc-tags' weight (three widths, the same
+# page), an estimate, not a measurement, until a refresh measures CI.
 # qto-tree-rename-capped (SPL-7249) is new: 13 s, its one runner line on a generated
 # mock bundle (n=1, 2026-12-04), until a refresh measures CI.
 # topic-menu-jump-lane (SPL-7228) is new: 4 s, its one runner line on a generated
@@ -324,6 +326,7 @@ tests/e2e/doc-path-links.test.mjs 3
 tests/e2e/doc-tags.test.mjs 35
 tests/e2e/dock-buttons.test.mjs 21
 tests/e2e/docs-dock-collapse.test.mjs 17
+tests/e2e/docs-head-bar.test.mjs 35
 tests/e2e/docs-links.test.mjs 6
 tests/e2e/docs-tree-pane.test.mjs 10
 tests/e2e/docs-ws-edit.test.mjs 12

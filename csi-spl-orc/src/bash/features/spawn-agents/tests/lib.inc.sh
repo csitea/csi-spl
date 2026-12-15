@@ -52,6 +52,10 @@ t_sandbox() {
   # no detached first-call watcher outlives a test (SPL-7759); a test that
   # checks it runs model-call-watch.sh itself
   export SPAWN_MODEL_WATCH=0
+  # SPL-8044: no lane memory scope in a launch line under test, so a test
+  # never depends on the box's cnf or box.env; test-lane-mem.sh sets its own.
+  export SPOOL_LANE_MEM=off
+  unset SPOOL_LANE_MEM_HIGH SPOOL_LANE_MEM_MAX SPOOL_LANE_MEM_SWAP_MAX SPOOL_LANE_MEM_FLEET_MAX
   export SPOOL_BOX_TAG=""
   export SPAWN_TEST_SANDBOX=1
   # CLE-77923: the send/notify path refuses the live spool root under this.

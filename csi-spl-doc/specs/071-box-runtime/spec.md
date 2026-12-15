@@ -1663,4 +1663,79 @@ slot), the `.who` record. Test: `csi-spl-iac/src/bash/tests/gate-slot.tst.sh`
 cases 7 to 10 (order a, b, c kept in 20 of 20 reps; 0 of 20 with the lib
 before this change).
 
-<!-- version: 0.9.0 · updated: 2026-12-05 -->
+## 11. A memory limit per lane (SPL-8044)
+
+Owner HUM-10, poll ac068a2a, msg ca44ba1d: "Memory limit per lane" (after
+one box froze for about 10 hours, 2026-12-14 23:53Z to 12-15 09:52Z,
+journald wedged). Before it lanes ran with no memory limit: one runaway lane,
+or many test gates at once, could take a box's last memory.
+
+### 11.1 Where the limit sits
+
+The agent user hop (`su --pty - <agent>`) opens a logind session: measured
+on one box, every lane's CLI sat in its own `user-<uid>.slice/session-cNNNN.scope`
+(n=28). A scope made by the box user before the hop would be left at once, so
+the limit is set after it, by the agent user's own systemd manager:
+
+- the launch line of a spawn (`spawn-core.inc.sh`) and of a restore
+  (`restore-core.inc.sh`) puts `scripts/lane-mem-scope.sh` right after its
+  `exec`, before the harness;
+- that script runs the harness, and so the CLI and every child it starts
+  (its test runs too), as `systemd-run --user --scope --slice=spl-lanes.slice
+  --unit=spl-lane-<id>-<pid> -p MemoryHigh -p MemoryMax -p MemorySwapMax`;
+  a scope runs it in the same process, so the tmux pane, its tty and its
+  resize signals are as before;
+- it first sets `MemoryMax` of `spl-lanes.slice`, the parent of every lane
+  of that agent user (`fleet_max`), so the lanes together leave the rest of
+  the box to sshd, journald and tmux.
+
+A running lane is never touched: the limit applies to new spawns and
+restores only.
+
+### 11.2 The values
+
+cnf `env.box.lane_mem` (`csi-spl-cnf/csi-spl/all.env.yaml`): `memory_high`
+(reclaim and slow down over it), `memory_max` (the OOM killer over it, in
+that lane only), `swap_max`, `fleet_max`, and `by_box.<box>` for any of the
+four. First one set wins, key by key: the env (`SPOOL_LANE_MEM_HIGH`,
+`_MAX`, `_SWAP_MAX`, `_FLEET_MAX`), the box's `box.env` (the same names; a box
+that may not be named in the repo), `by_box`, the default.
+`SPOOL_LANE_MEM=off` (env or box.env) or `enabled: false` turns it off. A
+value is `<n>[K|M|G|T]`, `<n>%` of the box's RAM (1-100) or `infinity`;
+anything else refuses the spawn or the restore (exit 2 from
+`spool_lane_mem_prefix`, no launch line).
+
+The defaults, from the measurement of 2026-12-15 on a 64 GB, 16-CPU box:
+
+| what | measured | how |
+|---|---|---|
+| an idle lane (claude and its MCP children) | 0.45-0.83 GB anon, page cache 0-11.7 GB (n=28 lanes) | `memory.stat` anon / file of each `session-*.scope` |
+| a claude CLI alone | 348 MB RSS on average, 484 MB max (n=28) | `ps -o rss` of every `claude` |
+| the csi-spl-api gate (`run-all-tests.sh`, tier full, `go test -race ./...`) | 4.7 GB anon at most, 12.2 GB `memory.peak` with page cache, rc 0 (n=1; anon sampled every 0.5 s from the test phase on, so the build phase's anon is not in it) | the gate in its own `systemd-run --user --scope` |
+| the busiest lane sessions of that day | 3.7-4.4 GB `memory.peak` with page cache | `memory.peak` of each `session-*.scope` |
+
+So `memory_high: 8G` (a lane and a full gate run under it; page cache over
+it is reclaimed first), `memory_max: 12G` (only a runaway reaches it),
+`swap_max: 2G`, `fleet_max: 85%` (on 64 GB about 9.6 GB stays for the rest
+of the box). The web UI e2e gate was not measured in a scope: its lanes'
+session peaks are in the last row.
+
+### 11.3 No delegation: no limit, with a WARN
+
+Where the agent user has no systemd manager (no logind session, as with
+`SPOOL_RUN_AS_AGENT=sudo-i`), the memory controller is not delegated to
+`user@<uid>.service`, or `systemd-run` refuses a probe scope, the lane
+starts with no limit and a `WARN` on its pane and in
+`<spool root>/<id>/lifetime/journal.log`. A lane that does not start is
+worse than one with no limit.
+
+### 11.4 Tests and proof
+
+`csi-spl-orc/src/bash/features/spawn-agents/tests/test-lane-mem.sh`: the cnf,
+by_box, box.env and env order; off; a bad value refused by the resolver, the
+spawn and the restore; the spawn and restore lines; the `systemd-run` line
+and the slice limit with a stubbed `systemd-run` / `systemctl`; the three
+fallbacks. Live proof: one throwaway lane, `systemctl --user show
+spl-lane-<id>-<pid>.scope -p MemoryMax`.
+
+<!-- version: 0.10.0 · updated: 2026-12-15 -->

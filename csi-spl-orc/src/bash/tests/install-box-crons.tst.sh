@@ -38,7 +38,7 @@ TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
 unset BOX_CRONS_SKIP
 # cases 1..11 run on a box that holds every role of the manifest (SPL-7525; case 12 drops them)
-export BOX_CRONS_ROLES=home,finance,tunnel,cpu-guard
+export BOX_CRONS_ROLES=home,finance,tunnel,cpu-guard,orch-watch
 fails=0
 
 E=/opt/box-user/ysg-box
@@ -386,7 +386,7 @@ want_11h=$'desk#1|a # b|tag#1|desk#1|a # b|desk#1|paused-seats-free|\ndesk#1|a #
 # none of the role rows and says SKIP for each, keeps a line of one already
 # there, and check does not call them missing; BOX_CRONS_ONLY still installs
 # cpu-guard (SPL-7524); box.env BOX_CRONS_ROLES=finance takes tax-sync only.
-ROLE_ROWS="graft-index-refresh graft-index-final box-state-backup topic-prio-sync issue-key-rate reverse-tunnel tax-sync outlook-import cpu-guard agent-steps-log evlog-read"
+ROLE_ROWS="graft-index-refresh graft-index-final box-state-backup topic-prio-sync issue-key-rate reverse-tunnel tax-sync outlook-import cpu-guard agent-steps-log evlog-read orch-watch"
 cp "$T/crontab.orig" "$CT"
 out="$(inst BOX_CRONS_ROLES=)"; rc=$?
 bad=""; for r in $ROLE_ROWS; do
@@ -394,7 +394,7 @@ bad=""; for r in $ROLE_ROWS; do
   grep -q "^SKIP box-cron:$r (roles [a-z-]*; this box's BOX_CRONS_ROLES: none): not this box's row" <<<"$out" || bad+=" noskip:$r"
 done
 [ "$rc" -eq 0 ] && [ -z "$bad" ] && grep -q '^  +.* # csi-spl:box-cron:ci-red-note$' <<<"$out" \
-  && pass "12a. a box with no roles: a plain install plans none of the 11 role rows (one SKIP each), the plain rows still" \
+  && pass "12a. a box with no roles: a plain install plans none of the 12 role rows (one SKIP each), the plain rows still" \
   || fail "12a. roles install (rc $rc:$bad)"
 cp "$T/crontab.orig" "$CT"; echo "43 5 * * 3 /bin/bash '/x/tax-sync-cron.sh' >> '/x/cron.log' 2>&1 # csi-spl:box-cron:tax-sync" >>"$CT"
 out="$(inst BOX_CRONS_ROLES= DRY_RUN=0)"; rc=$?

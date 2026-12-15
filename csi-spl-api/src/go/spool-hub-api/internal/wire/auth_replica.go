@@ -1,6 +1,6 @@
 package wire
 
-// The Auth Replicator (SPL-7854, spec 058 "Auth Replicator", rdb 0379): a
+// The Auth Replicator (SPL-7854, spec 058 "Auth Replicator", rdb 0386): a
 // trusted box fetches the workspace's Claude Code sign-in from the hub, and
 // the source box publishes each new one. Each op is a lane frame on a
 // one-shot role=cli session signed by the box's own key (`spool

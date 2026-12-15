@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// The Memory driver of rdb 0379 keeps its rows beside the store, like
+// The Memory driver of rdb 0386 keeps its rows beside the store, like
 // memVendorLogins; the same bounds as the table CHECKs.
 
 type memAuthReplicaTenant struct {

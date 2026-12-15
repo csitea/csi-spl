@@ -1,4 +1,4 @@
--- 0379_auth_replica.sql - the Auth Replicator's hub side (SPL-7854, spec 058
+-- 0386_auth_replica.sql - the Auth Replicator's hub side (SPL-7854, spec 058
 -- section "Auth Replicator"; owner HUM-10 t1 4c62d073 msgs c5eeae69,
 -- dcd766ae, 63d8d654, 2ab64983). Forward-only, additive.
 --

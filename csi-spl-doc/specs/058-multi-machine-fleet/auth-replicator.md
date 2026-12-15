@@ -32,7 +32,7 @@ sign-in, without ever being able to read it.
 | who | what |
 |---|---|
 | every trusted box, publishing | `do_spl_auth_replica_publish`, cron row `auth-replica-pub` every 5 min (roles `home`, `login-replica`): when its agent login changed (a renewal, or the owner's own `/login`) or the trusted boxes changed, and the login probes ok, it copies the cnf login files (`env.box.agent_cred_sync.claude.main`) into a 0700 tmpfs directory and runs `spool auth-replica publish`, which seals them with **age to the desk recipients of every other trusted box** and sends only the ciphertext. It skips the login the replicator last wrote here (`fetched.sha`: no ping-pong) and a login the hub holds newer of the same account |
-| the hub | keeps the newest sealed copy per workspace and kind (rdb 0379), the trusted boxes, and an audit row per publish (a refused one too), fetch, trust and revoke; decides what a box may store (2.2) under the stored row's lock |
+| the hub | keeps the newest sealed copy per workspace and kind (rdb 0386), the trusted boxes, and an audit row per publish (a refused one too), fetch, trust and revoke; decides what a box may store (2.2) under the stored row's lock |
 | every trusted box, fetching | `do_spl_auth_replicator`, cron row `auth-replicator` every 5 min (roles `home`, `login-replica`), acting every `env.box.auth_replicator.every_min` minutes (cnf, 30): `spool auth-replica fetch` opens the copy with the box's desk key into a 0700 tmpfs directory; `do_spl_agent_cred_sync` then copies it in with all its guards; when the login is then the fetched one, it records its sha in `fetched.sha` |
 
 Both talk to the hub as the box's fleet desk (box.env `SPOOL_FLEET_ENV`,

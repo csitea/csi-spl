@@ -7,7 +7,7 @@
 # @description PUT|DELETE|GET /v1/auth-replica routes. The OPERATOR path, like
 # @description do_spl_tenant_member_remove: the env's project service account
 # @description through the Cloud SQL proxy, one transaction, app.tenant_id set
-# @description (rdb 0379 row-level security), every value a psql variable.
+# @description (rdb 0386 row-level security), every value a psql variable.
 # @description   trust:  the cnf env.box.auth_replicator.trust desks: source
 # @description           as role source, each of replicas as replica. Every
 # @description           desk needs a live pin in the workspace and another

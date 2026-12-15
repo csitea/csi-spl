@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// The Auth Replicator (SPL-7854, rdb 0379, spec 058 "Auth Replicator"): the
+// The Auth Replicator (SPL-7854, rdb 0386, spec 058 "Auth Replicator"): the
 // boxes an owner or admin trusted with the workspace's Claude Code sign-in,
 // the newest sealed copy of it, and the audit. The hub never holds the
 // sign-in in the clear: Sealed is age ciphertext the source box sealed to
@@ -29,7 +29,7 @@ var AuthReplicaAuditOps = []string{"publish", "fetch", "trust", "revoke"}
 // AuthReplicaAuditMax caps one audit read.
 const AuthReplicaAuditMax = 200
 
-// AuthReplicaSealedMax caps one sealed sign-in (rdb 0379's CHECK).
+// AuthReplicaSealedMax caps one sealed sign-in (rdb 0386's CHECK).
 const AuthReplicaSealedMax = 256 << 10
 
 // AuthReplicaRecipientsMax caps the boxes one sealed copy is sealed to.
@@ -38,7 +38,7 @@ const AuthReplicaRecipientsMax = 64
 // AuthReplicaArmor opens every sealed copy (age's ASCII armor).
 const AuthReplicaArmor = "-----BEGIN AGE ENCRYPTED FILE-----"
 
-// ErrAuthReplicaRow is a row the rdb 0379 CHECKs would refuse.
+// ErrAuthReplicaRow is a row the rdb 0386 CHECKs would refuse.
 var ErrAuthReplicaRow = errors.New("auth replica row refused: a field is out of its bounds")
 
 // The refusals of AuthReplicaGuard (the return path, owner HUM-10 poll
@@ -128,7 +128,7 @@ func (a AuthReplicaAudit) valid() bool {
 		ValidLoginResult(a.Result) && (a.AccountLabel == "" || ValidAccountLabel(a.AccountLabel))
 }
 
-// AuthReplica is the store half of rdb 0379, implemented by Memory and
+// AuthReplica is the store half of rdb 0386, implemented by Memory and
 // Postgres. Optional: a store without it serves no Auth Replicator (503).
 type AuthReplica interface {
 	// TrustAuthReplicaBox trusts box in role (a revoked trust is renewed).

@@ -4,7 +4,7 @@
 #          section 3), the shell twin of the hub's /v1/auth-replica owner
 #          routes. Part A stubs gcloud and psql; part B runs the action's SQL
 #          against a REAL throwaway Postgres with the real rdb migrations, as
-#          a NON-owner login so rdb 0379 row-level security binds (SKIP when
+#          a NON-owner login so rdb 0386 row-level security binds (SKIP when
 #          no docker / psql / cached postgres image).
 #   A1. DRY_RUN (the default) of trust and revoke prints the plan from cnf
 #       and calls no cloud; it names the cnf placeholders, never their desks

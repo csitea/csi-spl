@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Postgres side of rdb 0379, in the tenant scope.
+// Postgres side of rdb 0386, in the tenant scope.
 
 // TrustAuthReplicaBox trusts a box (AuthReplica); the one-source index
 // refuses a second live source (23505 -> ErrConflict).

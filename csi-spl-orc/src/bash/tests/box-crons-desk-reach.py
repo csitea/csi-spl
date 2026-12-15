@@ -16,6 +16,8 @@ comments stripped):
   - a do_* action named anywhere but after "run " (`./run -a do_x`,
     `"${FN:-do_x}"`; "Run do_spl_desk_up first" in a message is no call)
   - a helper .sh script the cron script names (topic-status-card.sh)
+  - a program of this repo the cron script names as bin/<crate> (SPL-8046): it
+    reaches a desk when src/rust/<crate>/src holds a "desk" path segment
 It is a static over-approximation of what runs: a path may sit behind a
 branch a tick never takes. It is narrow on purpose (no edge through a file
 that is only sourced, or a script only named in a message), so a hit is a real
@@ -35,6 +37,7 @@ CALL_RE = re.compile(
 )
 ACTION_RE = re.compile(r"(?<![Rr]un )\b(do_[a-z0-9_]+)")
 SCRIPT_RE = re.compile(r"([a-z0-9-]+\.sh)\b")
+BIN_RE = re.compile(r"\bbin/([a-z0-9-]+)\b")
 
 
 def code(text):
@@ -88,6 +91,17 @@ def reach(starts, funcs, defs):
     return None
 
 
+def rust_desk(orc, text):
+    """The crate among the bin/<crate> of text whose source names a desk path."""
+    for crate in BIN_RE.findall(text):
+        src = os.path.join(orc, "src/rust", crate, "src")
+        for f in sorted(os.listdir(src)) if os.path.isdir(src) else []:
+            with open(os.path.join(src, f), errors="ignore") as fh:
+                if '"desk"' in fh.read():
+                    return [f"bin/{crate}", f"{f}: desk"]
+    return None
+
+
 def main():
     orc = sys.argv[1]
     man = (
@@ -108,7 +122,7 @@ def main():
             if s in scripts and s != os.path.basename(script):
                 with open(scripts[s], errors="ignore") as fh:
                     starts |= callees(code(fh.read()), funcs, defs)
-        path = reach(starts, funcs, defs)
+        path = reach(starts, funcs, defs) or rust_desk(orc, t)
         if path:
             print(name, " > ".join(path))
 

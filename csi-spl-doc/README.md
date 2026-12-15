@@ -16,6 +16,7 @@ consistency record: `specs/README.md`.**
 | `doc/help/index.md` | **Spool User Help Center & Interface Guide** (end-user documentation) |
 | `doc/md/glossary.md` | **the app's lingo**: topic message, reply, card, channel, DM, section … one table, each term cited to en.json or code |
 | `doc/md/csi-spl.feature.md` | the spool's layout, environments and how to operate its GCP estate |
+| `doc/md/auth-portability.md` | how every agent CLI login moves between the fleet's boxes: source, copy path and check per CLI and box |
 | `doc/md/SPEC-spool-milestones.md` | **M1 technical proto → M2 public MVP (buy) → M3 rollout Slack UI** |
 | `doc/md/SPEC-spool-hub-api-infra.md` | copy csi-rel/sibling-prj infra+DNS, not the shop |
 | `doc/md/SPEC-spool-hub-rental.md` | paid tenant product |

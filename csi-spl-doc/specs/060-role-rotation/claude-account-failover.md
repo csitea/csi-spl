@@ -7,6 +7,9 @@ section 8. Issue SPL-5695, epic SPL-2364, topic 64ca0e0c.
 This is an add-on to [spec 060](spec.md): it reuses the second login folder
 of section 5.3 (SPL-2943 / SPL-3023, `claude2`) for a new trigger.
 
+Every login path between the boxes, for every CLI, on one page:
+[auth-portability.md](../../doc/md/auth-portability.md).
+
 ## 1. What the owner decided
 
 Owner HUM-10, t1 64ca0e0c, msg 1147c760 (2026-11-16 05:5xZ). It replaces
@@ -321,5 +324,6 @@ What the build changed from the design:
 | 0.5 | 2026-11-25 | section 4.3: R7 a-546 W1-W2: unreadable expiry, unreadable target and an unknown main label refused |
 | 0.6 | 2026-12-03 | section 4.3: `CRED_REPLACE_ACCOUNT=<owner msg id>` replaces a claude main login of another account (SPL-7116) |
 | 0.7 | 2026-12-13 | section 4.3: `do_spl_box_login_provision`, the login sync's box.env keys from cnf (SPL-7869) |
+| 0.8 | 2026-12-15 | a link to auth-portability.md, every login path on one page (SPL-8068) |
 
 <!-- last-edit: 2026-11-16T10:30:00Z — c-560 SPL-5695 -->

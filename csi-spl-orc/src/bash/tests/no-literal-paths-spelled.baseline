@@ -1,4 +1,2 @@
 # no-literal-paths.tst.sh spelled ratchet (SPL-6092): "<lines> <file>", lines with a var dir spelled from a variable (/var/${X%%-*}/$X/, /opt/$org/$app). It only shrinks.
 1 csi-spl-orc/src/bash/run/check-ysg-box-deps.func.sh
-1 csi-spl-orc/src/bash/run/spl-spool-refresh.func.sh
-1 csi-spl-orc/src/bash/run/spl-wd-ensure.func.sh

@@ -30,29 +30,28 @@
 # @param SPOOL_SHARED_BIN (optional) - the one copy. Unset: where this user's
 # @param   tools/bin/spool already links (adopted), else this user's own copy
 # @param   only, and the adopt line is printed (the path to use is
-# @param   /var/<org>/<org>-<app>/spool/bin/spool). Empty: own copy only.
+# @param   <var app dir>/spool/bin/spool, spl_run_paths). Empty: own copy only.
 # @param SPOOL_REFRESH_USERS (optional) - default $USER plus the box's
 # @param   SPOOL_AGENT_USER (spool_env_resolve, the box config)
 # @param SPOOL_REFRESH_HOMES (optional, tests) - "<user>=<home> ..." instead of getent
 # @param SPOOL_REFRESH_AS (optional, tests) - the user hop, default "sudo -n -u"
 # @example ./run -a do_spl_spool_refresh
 # @example DRY_RUN=0 ./run -a do_spl_spool_refresh
-# @example SPOOL_SHARED_BIN=/var/<org>/<org>-<app>/spool/bin/spool DRY_RUN=1 ./run -a do_spl_spool_refresh
+# @example SPOOL_SHARED_BIN=<var app dir>/spool/bin/spool DRY_RUN=1 ./run -a do_spl_spool_refresh
 #------------------------------------------------------------------------------
 do_spl_spool_refresh() {
-  local dry="${DRY_RUN:-1}" trunk head want before after rc u h org_app shared grp
+  local dry="${DRY_RUN:-1}" trunk head want before after rc u h shared grp
   local -a others=()
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   local inst="${SPOOL_REFRESH_INSTALLER:-$PROJ_PATH/src/bash/features/spool-install/install.sh}"
   local bin="${SPOOL_INSTALL_PREFIX:-$HOME/.local}/share/spool-agent/tools/bin/spool"
   [[ -f "$inst" ]] || { do_log "FATAL the installer is missing: $inst"; return 1; }
-  org_app="$(basename "$PROJ_PATH")"; org_app="${org_app%-orc}"
   # adopting the shared copy is an explicit act (SPOOL_SHARED_BIN); after it
   # the tools path is a link, and every later run (the cron) follows it
   shared="${SPOOL_SHARED_BIN-}"
   if [[ -z "${SPOOL_SHARED_BIN+x}" ]]; then
     if [[ -L "$bin" ]]; then shared="$(readlink -f "$bin")"
-    else echo "NOTE per-user copy: adopt the one installed copy with SPOOL_SHARED_BIN=/var/${org_app%%-*}/$org_app/spool/bin/spool"; fi
+    else spool_refresh_adopt_note; fi
   fi
   if [[ -n "$shared" ]]; then
     u="$(spool_refresh_other_users)" || return 1
@@ -113,6 +112,14 @@ do_spl_spool_refresh() {
     do_log "OK one installed copy: $shared at $want, run by $USER${others[*]:+ ${others[*]}}"; return 0
   fi
   do_log "OK the spool binary is at $want"
+}
+
+# the adopt hint: where the one installed copy lives (spl_run_paths)
+spool_refresh_adopt_note() {
+  local note
+  declare -F spl_var_app_subdir >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/bash/funcs/spl-run-paths.func.sh"
+  spl_var_app_subdir note spool/bin/spool || note="<var app dir>/spool/bin/spool (no tree for spl_run_paths)"
+  echo "NOTE per-user copy: adopt the one installed copy with SPOOL_SHARED_BIN=$note"
 }
 
 # spool_refresh_other_users: the users besides $USER to link (SPOOL_REFRESH_USERS,

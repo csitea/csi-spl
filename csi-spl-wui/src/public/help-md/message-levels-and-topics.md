@@ -216,6 +216,13 @@ once (**Multicast**).
     succeeds, the dialog closes and the selection clears; if a copy is refused
     at send time, the dialog stays open with your text and offers **Retry** for
     the failed topics.
+- **Typing in the Omnibox while topics are selected**: with two or more topics
+  selected, the Omnibox's send goes to every selected topic, as **Multicast**
+  does, also when a topic is open and also from a page that does not show the
+  selection bar. While that is so, the box shows a **Send to n topics** line
+  with an `×` (**Clear selection**), before you type and while you type, on a
+  phone too. One tap on `×` clears the selection and keeps your text: the send
+  then goes where the page says (a reply to the open topic, or a new topic).
 - **Free up**: clicking **Free up** in the selection bar opens a menu with
   **Free up resources**, **Close lanes**, **Close** and **Discard**, the topic
   card menu's four actions. **Close** and **Discard** ask once, naming how many

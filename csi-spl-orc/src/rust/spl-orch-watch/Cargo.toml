@@ -1,0 +1,19 @@
+[package]
+name = "spl-orch-watch"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.0"
+description = "Does an orchestrator run in this fleet, and which box would take over (SPL-8046)"
+license = "AGPL-3.0-only"
+publish = false
+
+# No dependencies, on purpose (as spl-run-path): nothing to fetch, so
+# `cargo build --locked --offline` works on a box and in CI.
+[dependencies]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

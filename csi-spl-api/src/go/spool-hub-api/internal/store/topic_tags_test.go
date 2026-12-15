@@ -225,6 +225,41 @@ func TestTopicTagCapConcurrent(t *testing.T) {
 	}
 }
 
+// TestTopicTagLinkNamesKind: a topic's tag link is written as kind 'topic'
+// by name, not by the column default (SPL-8033). The default is set to
+// 'doc' inside the test's own transaction (Postgres DDL is transactional),
+// the link is written there, its kind read back, and all of it rolled back.
+func TestTopicTagLinkNamesKind(t *testing.T) {
+	pg := rlsStore(t)
+	ctx, at := context.Background(), time.Now().UTC()
+	tid, task := newTenant(t, pg), uuid4()
+	var kind string
+	errRollback := errors.New("rollback")
+	err := pg.inTenant(ctx, tid, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `ALTER TABLE topic_tag_links ALTER COLUMN kind SET DEFAULT 'doc'`); err != nil {
+			return err
+		}
+		tagID, err := topicTagHoldTx(ctx, tx, tid, "kinded", "HUM-1", at)
+		if err != nil {
+			return err
+		}
+		if _, err := topicTagLinkTx(ctx, tx, tid, task, tagID, "HUM-1", at); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT kind FROM topic_tag_links WHERE tenant_id = $1 AND task_id = $2::uuid AND tag_id = $3::uuid`,
+			tid, task, tagID).Scan(&kind); err != nil {
+			return err
+		}
+		return errRollback
+	})
+	if !errors.Is(err, errRollback) {
+		t.Fatalf("link under a 'doc' default: %v", err)
+	}
+	if kind != TagKindTopic {
+		t.Fatalf("a topic's tag link has kind %q, want %q: the INSERT took the column default", kind, TagKindTopic)
+	}
+}
+
 // TestTopicTagPruneWaitsForAdd: a remove that would prune a tag while
 // another topic's add holds it FOR KEY SHARE waits, and then keeps the tag
 // that add linked (spec 196 2.3 rule 2).

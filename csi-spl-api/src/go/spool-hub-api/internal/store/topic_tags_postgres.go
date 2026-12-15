@@ -93,8 +93,11 @@ func topicTagLinkTx(ctx context.Context, tx pgx.Tx, tenant, task, tagID, by stri
 	case n >= TopicTagsMax:
 		return false, ErrTooManyTopicTags
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO topic_tag_links (tenant_id, task_id, tag_id, added_by, added_at)
-		VALUES ($1, $2::uuid, $3::uuid, $4, $5)`, tenant, task, tagID, by, at.UTC())
+	// The kind is named, never left to the column default (rdb 0383): every
+	// other link writer names its kind, and a changed default must not
+	// relabel a topic's tag (SPL-8033).
+	_, err = tx.Exec(ctx, `INSERT INTO topic_tag_links (tenant_id, task_id, tag_id, added_by, added_at, kind)
+		VALUES ($1, $2::uuid, $3::uuid, $4, $5, $6)`, tenant, task, tagID, by, at.UTC(), TagKindTopic)
 	return err == nil, err
 }
 

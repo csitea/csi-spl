@@ -363,7 +363,22 @@ echo SPL-8 >"$S/.retired/c-123.20261029T203700Z.2/lifetime/issue"
 mv "$S/c-123" "$S/.retired/c-123.20261029T203700Z.10"
 RL="$S/.retired/c-123.20261029T203700Z.10/lifetime"
 rm -f "$RL/issue-end"
-run AGENT_ID=c-123 LANE_ISSUE_OP=end LANE_ISSUE_REASON='closed before its exit-clean' DRY_RUN=0
+# SPL-8047: on one box, an end for c-086 (a live lane of another, on SPL-7999)
+# planned a close of SPL-4778, an older c-086's, read from its .retired, with
+# and without LANE_ISSUE_KEY=SPL-7999. A retired generation's key is ended only
+# when LANE_ISSUE_KEY names it; any other key is refused, dry run or not.
+end_refused() {  # LABEL WANT VAR=value...: rc != 0, no hub call or plan, no issue-end, WANT in the output
+  local l="$1" w="$2"; shift 2
+  run AGENT_ID=c-123 LANE_ISSUE_OP=end LANE_ISSUE_REASON=x "$@"
+  [[ $rc -ne 0 && ! -s "$T/calls.log" && -z "$(find "$S" -name issue-end)" ]] && ! grep -q 'would: ' "$T/o" &&
+    [[ "$(grep -v 'failed at line' "$T/o" | grep -c FATAL)" == 1 ]] && grep -qF -- "$w" "$T/o" && pass "$l" || fail "$l (rc=$rc): $(cat "$T/o") / $(cat "$T/calls.log")"
+}
+for d in 0 1; do
+  end_refused "end, only a retired generation here, no LANE_ISSUE_KEY (DRY_RUN=$d): refused, names its key" 'retired generation here (c-123.20261029T203700Z.10) carries SPL-42' DRY_RUN=$d
+  end_refused "end, LANE_ISSUE_KEY=SPL-7999 but the retired generation carries SPL-42 (DRY_RUN=$d): refused, names both" "LANE_ISSUE_KEY=SPL-7999 is not the issue this box recorded for lane c-123: SPL-42 ($RL)" LANE_ISSUE_KEY=SPL-7999 DRY_RUN=$d
+done
+end_refused "end done (applied) from a retired generation with no LANE_ISSUE_KEY: refused too" 'carries SPL-42' LANE_ISSUE_STATUS=done LANE_APPLIED_EVIDENCE=x DRY_RUN=0
+run AGENT_ID=c-123 LANE_ISSUE_OP=end LANE_ISSUE_KEY=SPL-42 LANE_ISSUE_REASON='closed before its exit-clean' DRY_RUN=0
 [[ $rc -eq 0 && ! -e "$S/c-123" && "$(cut -f1,2 "$RL/issue-end" 2>/dev/null)" == $'diss\tclosed before its exit-clean' ]] &&
   grep -qx 'update|--ref|SPL-42|--status|diss|' "$T/calls.log" && ! grep -qE 'SPL-(8|9)\|' "$T/calls.log" &&
   pass "end after a retire: the newest .retired generation's key (SPL-42, not .2's SPL-8), issue-end there, <root>/c-123 not recreated" ||
@@ -374,6 +389,16 @@ run AGENT_ID=c-123 LANE_ISSUE_OP=end LANE_ISSUE_REASON='closed before its exit-c
   pass "control: a live <root>/c-123 wins over the retired generations (a reused id never ends an old issue)" ||
   fail "end live wins (rc=$rc): $(cat "$T/o") / $(cat "$T/calls.log")"
 rmdir "$S/c-123" && mv "$S/.retired/c-123.20261029T203700Z.10" "$S/c-123" && rm -rf "$S/.retired"
+
+# SPL-8047: LANE_ISSUE_KEY is checked for a live lane and an unknown one too.
+rm -f "$S/c-123/lifetime/issue-end"
+end_refused "end of a live lane with another LANE_ISSUE_KEY: refused, names both" 'LANE_ISSUE_KEY=SPL-7999 is not the issue this box recorded for lane c-123: SPL-42' LANE_ISSUE_KEY=SPL-7999 DRY_RUN=0
+end_refused "end with a prefix neighbour (SPL-4) of the key: refused" 'LANE_ISSUE_KEY=SPL-4 is not the issue' LANE_ISSUE_KEY=SPL-4 DRY_RUN=0
+end_refused "end with no valid LANE_ISSUE_KEY: refused" "LANE_ISSUE_KEY must be an issue key like SPL-12, got: 'SPL-42 x'" LANE_ISSUE_KEY='SPL-42 x' DRY_RUN=0
+end_refused "end of a lane this box has no record of, LANE_ISSUE_KEY given: refused" 'this box has no issue recorded for lane c-124' AGENT_ID=c-124 LANE_ISSUE_KEY=SPL-7999 DRY_RUN=0
+run AGENT_ID=c-123 LANE_ISSUE_OP=end LANE_ISSUE_KEY=SPL-42 LANE_ISSUE_REASON=x DRY_RUN=0
+[[ $rc -eq 0 && -s "$S/c-123/lifetime/issue-end" ]] && grep -qx 'update|--ref|SPL-42|--status|diss|' "$T/calls.log" &&
+  pass "control: LANE_ISSUE_KEY = the live lane's own key ends it" || fail "end own key (rc=$rc): $(cat "$T/o")"
 
 # SPL-3064: an end that closes its epic's last open issue. The hub's epic
 # auto-close (SPL-1729) archives the issue in the status change's own
@@ -477,7 +502,7 @@ cp "$S/c-123/lifetime/issue-end" "$T/lr/issue-end" 2>/dev/null
 # in the newest .retired generation, never <root>/c-123.
 mkdir -p "$S/.retired" && mv "$S/c-123" "$S/.retired/c-123.20261029T203700Z"
 RL="$S/.retired/c-123.20261029T203700Z/lifetime"; rm -f "$RL/issue-end"
-done_run LANE_LANDED_REPO=dvn-web LANE_LANDED_SHA="$LANDED" DRY_RUN=0
+done_run LANE_ISSUE_KEY=SPL-42 LANE_LANDED_REPO=dvn-web LANE_LANDED_SHA="$LANDED" DRY_RUN=0
 [[ $rc -eq 0 && ! -e "$S/c-123" && "$(cut -f1,4,5 "$RL/issue-end" 2>/dev/null)" == "done"$'\t'"dvn-web"$'\t'"$LANDED" ]] &&
   grep -qx 'update|--ref|SPL-42|--status|done|' "$T/calls.log" &&
   pass "done after a retire: the .retired generation's key (SPL-42), issue-end there, <root>/c-123 not recreated" ||
@@ -868,7 +893,7 @@ cp "$S/c-123/lifetime/issue-end" "$T/ap/issue-end" 2>/dev/null
 # issue-end in the newest .retired generation, never <root>/c-123.
 mkdir -p "$S/.retired" && mv "$S/c-123" "$S/.retired/c-123.20261029T203700Z"
 RL="$S/.retired/c-123.20261029T203700Z/lifetime"; rm -f "$RL/issue-end"
-ap_run LANE_APPLIED_EVIDENCE="owner=$OWN accepted=$ACC" DRY_RUN=0
+ap_run LANE_ISSUE_KEY=SPL-42 LANE_APPLIED_EVIDENCE="owner=$OWN accepted=$ACC" DRY_RUN=0
 [[ $rc -eq 0 && ! -e "$S/c-123" && "$(cut -f1,4,5 "$RL/issue-end" 2>/dev/null)" == "done"$'\t'"applied"$'\t'"owner=$OWN accepted=$ACC" ]] &&
   grep -qx 'update|--ref|SPL-42|--status|done|' "$T/calls.log" &&
   pass "applied after a retire: the .retired generation's key (SPL-42), issue-end there, <root>/c-123 not recreated" ||

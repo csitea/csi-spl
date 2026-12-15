@@ -29,6 +29,8 @@
      exactly the topics listed: all of them unfiltered, the filtered ones
      under a filter. The title filter lives while this header does.
      A DM page has neither (Q8 CHN).
+     SPL-8048 (owner HUM-10, t1 86e4ef5b, msg 58f18889): a tag listing
+     (/tag/<a>,<b>) has the bar and the tick too, as a channel's list.
      SPL-6815 (owner HUM-10, t1 691423d1): on a phone the bar takes row 2's
      place only, as the issues list's bar lies over its sort bar (SPL-3026):
      both are one 44 px row, so the first tick moves nothing, and Back and
@@ -124,9 +126,9 @@ defineProps<{
 /* SPL-1763: the badge unarchived the topic; the page drops its mark */
 const emit = defineEmits<{ unarchived: [] }>()
 const { t } = useI18n({ useScope: 'global' })
-/* spec 186 (row M3): a channel's or the lobby's topic list carries the select phase */
+/* spec 186 (row M3): a channel's, the lobby's or a tag's topic list (SPL-8048) carries the select phase */
 const route = useRoute()
-const selectOn = computed(() => /\/(?:channel\/[^/]+|lobby)\/?$/.test(route.path))
+const selectOn = computed(() => /\/(?:channel\/[^/]+|lobby|tag\/[^/]+)\/?$/.test(route.path))
 /* SPL-6883 (owner HUM-10, t1 0dc58c29): a channel's title row carries the
    small plus that opens the new-topic dialog (NewTopicDialog.vue, lazy) */
 const newTopicOn = computed(() => /\/channel\/[^/]+\/?$/.test(route.path))

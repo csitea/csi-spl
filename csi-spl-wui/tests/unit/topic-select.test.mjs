@@ -281,10 +281,22 @@ describe('the bar and its actions', () => {
     await sel.runEach(async (p) => { if (p.task_id === 'a2') throw new Error('no') })
     assert.deepEqual(sel.store.result, { done: 1, total: 2, failed: ['Topic a2'] })
   })
-  it('the header gives its place to the bar on a channel or the lobby, never on a DM page', () => {
+  it('the header gives its place to the bar on a channel, the lobby or a tag listing (SPL-8048), never on a DM page', () => {
     const t = template('src/components/FeedHeader.vue')
     assert.match(t, /<LazyTopicSelectBar v-if="selectOn && topicSelect\.active && !phone" \/>\s*<header v-else class="feed-header feed-header--pane"/)
-    assert.match(read('src/components/FeedHeader.vue'), /const selectOn = computed\(\(\) => \/\\\/\(\?:channel\\\/\[\^\/\]\+\|lobby\)\\\/\?\$\/\.test\(route\.path\)\)/)
+    const rule = /const selectOn = computed\(\(\) => \/(.+)\/\.test\(route\.path\)\)/.exec(read('src/components/FeedHeader.vue'))
+    assert.ok(rule, 'selectOn is one route rule')
+    const on = new RegExp(rule[1])
+    for (const p of ['/channel/alerts', '/fi/channel/alerts/', '/lobby', '/tag/bug', '/tag/billing,q4-plan', '/fi/tag/bug/']) assert.ok(on.test(p), p)
+    for (const p of ['/dm/HUM-2', '/tag', '/tag/', '/tag/bug/x', '/tags/bug', '/hashtag/bug', '/channel/a/b', '/issues']) assert.ok(!on.test(p), p)
+  })
+  it('SPL-8048: what the bar archives, deletes or closes leaves the tag listing at once', () => {
+    const src = read('src/composables/useTopicBulkActions.ts')
+    for (const call of ['api.archiveTopic(id, true)', 'api.deleteTopic(', 'api.closeTopic(p.task_id, act, id)']) {
+      const at = src.indexOf('await ' + call)
+      assert.ok(at > 0, call)
+      assert.match(src.slice(at, at + 260), /^[^}]*tagged\.dropTopic\(p\.task_id\)/, call)
+    }
   })
   /* SPL-6815 (owner HUM-10, t1 691423d1): the phone's bar at parity with the issues phone bar */
   it('on a phone the bar takes row 2\'s place only, so the header (Back, the name) stays and the list does not move', () => {

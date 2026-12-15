@@ -136,10 +136,11 @@ You can select several topics across one or more channels of your workspace
 and act on them together, for example to send one prompt to all of them at
 once (**Multicast**).
 
-- **Where selection works**: on any channel's topic list (`#lobby` included)
-  and on your own workspace's rows in **Monitoring → Topics** (a row from
-  another workspace has no checkbox, and its tooltip says why). Direct messages
-  and the `issues` channel have no topic selection boxes.
+- **Where selection works**: on any channel's topic list (`#lobby` included),
+  on a [tag page](#85-the-tag-page-topics-with-every-chosen-tag) and on your
+  own workspace's rows in **Monitoring → Topics** (a row from another workspace
+  has no checkbox, and its tooltip says why). Direct messages and the `issues`
+  channel have no topic selection boxes.
 - **Ticking topics (desktop)**: hovering over or focusing a topic card reveals
   the checkbox at its left edge, halfway down the card and never on the
   sender's icon (on a one-line card, just below the icon); once one topic is
@@ -312,6 +313,13 @@ title reads `#billing + #q4-plan`. You can share or bookmark the address.
   At most 10 tags can be combined.
 - Dropping the last tag leaves the page for the channel you were reading
   before (or the lobby; on a phone, back to the **Tags** list).
+- **Select topics and act on them together**, as in a channel's topic list:
+  tick cards (or the tick in the header) and the selection bar offers the same
+  actions, **Multicast** included, also when the topics are in different
+  channels. See
+  [Selecting Topics and Multicasting](#71-selecting-topics-and-multicasting).
+  A topic you archive, close, discard or delete this way leaves the page at
+  once.
 - The cards follow your **Message order** setting, as in a channel.
 - When a topic loses one of the chosen tags, its card leaves the page at once.
 

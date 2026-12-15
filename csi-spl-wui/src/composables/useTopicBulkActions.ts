@@ -29,6 +29,11 @@
  * 274e8b18, msg 3edb96f3); a doc that cannot be read posts in no topic and
  * the snackbar says so.
  *
+ * SPL-8048: the bar is on a tag listing (/tag/<a>,<b>) too. Its rows are
+ * stores/topic-tags.ts, which dropEverywhere does not hold: an archived,
+ * deleted or closed topic is dropped there here, by its task, so its card
+ * does not wait for the hub's frame (which drops it again, a no-op).
+ *
  * Spec 186 7.1.9 (SPL-7064; owner msgs 1dc95ac8 and 2f513dab): Free up
  * resources and Close lanes are one bar button, Free up, whose menu lists
  * the two (TopicBulkFreeMenu.vue), as the card menu does: one request per
@@ -45,6 +50,7 @@ import { messageLink } from '~/utils/msg-menu.mjs'
 import { writeClipboard } from '~/utils/clipboard.mjs'
 import { useTopicBulkNotice } from '~/composables/useTopicBulkNotice'
 import { useChannelStore } from '~/stores/channel'
+import { useTopicTagsStore } from '~/stores/topic-tags'
 import type { TopicPick, TopicSelectAction } from '~/stores/topicSelect'
 import type { AiPrompt } from '~/utils/msg-ai-actions.mjs'
 import { bulkFreeDoneKey, closeDoneKey } from '~/utils/topic-free-notice.mjs'
@@ -89,6 +95,7 @@ export function useTopicBulkActions() {
   const { dropEverywhere } = useMessageEdit()
   const localePath = useLocalePath()
   const { tell } = useTopicBulkNotice()
+  const tagged = useTopicTagsStore()
 
   /** each pick, a few at once; the refused ones stay ticked (result line), else the snackbar says `key` */
   async function each(key: string, fn: (p: TopicPick) => Promise<unknown>): Promise<boolean> {
@@ -106,10 +113,12 @@ export function useTopicBulkActions() {
     const id = await openerOf(api, p.task_id)
     await api.archiveTopic(id, true)
     dropEverywhere(id)
+    tagged.dropTopic(p.task_id)
   }
   const deleteOne = async (p: TopicPick) => {
     const out = await api.deleteTopic(await openerOf(api, p.task_id))
     for (const id of out?.msg_ids || []) dropEverywhere(String(id))
+    tagged.dropTopic(p.task_id)
   }
   /** Delete confirms first, as the single Delete (whose dialog also offers Archive instead) */
   async function bulkDelete(): Promise<boolean> {
@@ -138,6 +147,7 @@ export function useTopicBulkActions() {
     const id = await openerOf(api, p.task_id)
     await api.closeTopic(p.task_id, act, id)
     dropEverywhere(id)
+    tagged.dropTopic(p.task_id)
   }, () => store.count))
 }
 

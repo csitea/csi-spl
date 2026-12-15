@@ -14,10 +14,10 @@ import (
 //  1. every row is stashed;
 //  2. the workspace_doc rows are deleted, and the FK cascades take the items,
 //     rev log, node, ACL, media index (rdb 0306), version history and its
-//     section snapshots (rdb 0387) with them, and <SRC>'s
+//     section snapshots (rdb 0391) with them, and <SRC>'s
 //     gone marks the delete trigger wrote are dropped. The cascade is the only way to remove
 //     a rev log or version row: the runtime login has no DELETE on either
-//     (rdb 0157, 0387);
+//     (rdb 0157, 0391);
 //  3. <SRC>'s tree closes the gap each doc node left;
 //  4. the rows are inserted under <DST>, in its default namespace (rdb 0349),
 //     each doc node appended to a folder named for the channel (the same

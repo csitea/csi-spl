@@ -1,4 +1,4 @@
--- 0387_workspace_doc_versions.sql - the version history of a Qto document:
+-- 0391_workspace_doc_versions.sql - the version history of a Qto document:
 -- one row per editing session, the section texts it points at stored once
 -- per content (spec 205 v0.7 sections 2.2, 2.5, 2.6, row V1; owner HUM-10,
 -- t1 d32ecff8, msgs 182ee991 and 30fbf1d7: Q1 A keep forever, Q2 A named

@@ -55,7 +55,7 @@ func sysDocPG(t *testing.T) sysDocFix {
 }
 
 // seedDocVersion writes one section snapshot of doc and one sealed version
-// whose tree points at it, as raw rows in tx's tenant scope (rdb 0387, spec
+// whose tree points at it, as raw rows in tx's tenant scope (rdb 0391, spec
 // 205 V1: no store API until row V2).
 func seedDocVersion(ctx context.Context, tx pgx.Tx, tenant, doc string) error {
 	if _, err := tx.Exec(ctx, `INSERT INTO workspace_doc_item_snap (tenant_id, doc_id, content_sha, title)
@@ -89,7 +89,7 @@ func TestSystemTenantRLS(t *testing.T) {
 		"workspace_doc_item":    `SELECT count(*) FROM workspace_doc_item WHERE tenant_id = $1`,
 		"workspace_doc_node":    `SELECT count(*) FROM workspace_doc_node WHERE tenant_id = $1`,
 		"workspace_doc_rev_log": `SELECT count(*) FROM workspace_doc_rev_log WHERE tenant_id = $1`,
-		// rdb 0387, spec 205 V1
+		// rdb 0391, spec 205 V1
 		"workspace_doc_version":   `SELECT count(*) FROM workspace_doc_version WHERE tenant_id = $1`,
 		"workspace_doc_item_snap": `SELECT count(*) FROM workspace_doc_item_snap WHERE tenant_id = $1`,
 	}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
-# Purpose: rdb 0387_workspace_doc_versions.sql (spec 205 row V1, section 7
+# Purpose: rdb 0391_workspace_doc_versions.sql (spec 205 row V1, section 7
 #          T1, SPL-7671) against a REAL throwaway Postgres 16 with every rdb
 #          migration and the runtime grants, written by the RUNTIME login
 #          (non-owner, so FORCE RLS binds) in a tenant scope.

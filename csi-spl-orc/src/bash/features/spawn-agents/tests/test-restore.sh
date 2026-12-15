@@ -33,7 +33,7 @@ has "3. grok takes the kick pointer positionally" "s-1 \"Read and follow your re
 has "3. ... the kick itself is in the plan, not the command" "KICK-BEGIN $SPOOL_ROOT/GRK-07/lifetime/kick.txt
 go on" "$out"
 out="$(r agy AGY-08 "$D" c-2 hi)"
-has "1+3. agy resumes by conversation on the cnf default model (SPL-7081), kick after --prompt-interactive" "'agy' --dangerously-skip-permissions --model 'gemini-4-neon-high' --conversation c-2 --prompt-interactive \"Read and follow your restore note: $SPOOL_ROOT/AGY-08/lifetime/kick.txt\"" "$out"
+has "1+3. agy resumes by conversation on the cnf default model (SPL-7081), kick after --prompt-interactive" "'agy' --dangerously-skip-permissions --model 'gemini-4-hydrogen-high' --conversation c-2 --prompt-interactive \"Read and follow your restore note: $SPOOL_ROOT/AGY-08/lifetime/kick.txt\"" "$out"
 eq "1. ... one --model only" 1 "$(grep -o -- "--model " <<<"$out" | wc -l | tr -d ' ')"
 has "1+3. qwen: --yolo --resume, kick after --prompt-interactive" "'qwen' --yolo --resume q-3 --prompt-interactive \"Read and follow your restore note: $SPOOL_ROOT/QWN-09/lifetime/kick.txt\"" "$(r qwen QWN-09 "$D" q-3 hi)"
 hasnt "3. no kick given, none passed" "prompt-interactive" "$(r qwen QWN-09 "$D" q-3)"

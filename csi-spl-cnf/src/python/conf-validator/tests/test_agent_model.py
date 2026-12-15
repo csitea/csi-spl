@@ -44,12 +44,13 @@ class AgentModelTest(unittest.TestCase):
     def test_all_env_yaml_ships_the_block(self):
         got = AllEnv.parse_raw(ALL_ENV.read_text()).env.box.agent_model
         self.assertIsNotNone(got, "env.box.agent_model is missing from all.env.yaml")
+        # owner 17f87ac0 (SPL-8083): the agy accounts offer only Hydrogen
         # owner t1 da5f58a7 poll B
-        want = dict(EMPTY["default"], agy="gemini-4-neon-high")
+        want = dict(EMPTY["default"], agy="gemini-4-hydrogen-high")
         self.assertEqual(got.default, want)
         # owner cfce745a (SPL-7759)
         self.assertEqual(
-            got.by_kind, {"specs_and_docs": {"agy": "gemini-4-neon-medium"}}
+            got.by_kind, {"specs_and_docs": {"agy": "gemini-4-hydrogen-medium"}}
         )
 
     def test_vendor_and_kind_lists_equal_the_split(self):

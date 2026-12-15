@@ -53,7 +53,7 @@ cnf() {  # ENABLED [CACHE_S]
 quota() {  # GEM_WEEKLY GEM_5H 3P_WEEKLY 3P_5H
   printf 'gemini-weekly\t%s\t2026-12-03T07:01:52Z\ngemini-5h\t%s\t-\n3p-weekly\t%s\t-\n3p-5h\t%s\t-\n' "$@" >"$T_TMP/quota.tsv"
 }
-printf 'gemini-4-neon-high\tGemini 4 Neon (High)\nclaude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n' >"$T_TMP/models.tsv"
+printf 'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\nclaude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n' >"$T_TMP/models.tsv"
 mkdir -p "$T_TMP/briefs"
 printf '# Lane brief: write the doc\n\nKind: specs_and_docs\n' >"$T_TMP/briefs/doc.md"
 printf '# Lane brief: the cross-vendor R7 reviewer\n\nKind: complex_coding\nAuthor: c-123\n' >"$T_TMP/briefs/r7.md"
@@ -87,10 +87,10 @@ eq "3. ... and counts the seat as claude" claude "$(jq -r .effective_vendor "$SP
 quota 0.9 0.01 1 1; reset
 eq "4. 5h low: switches too" "--model 'claude-sonnet-5-5-high'" "$(fb a-501 "$T_TMP/briefs/doc.md")"
 # 5
-printf 'gemini-4-neon-high\tx\nclaude-opus-5-5-high\ty\n' >"$T_TMP/models.tsv"
+printf 'gemini-4-hydrogen-high\tx\nclaude-opus-5-5-high\ty\n' >"$T_TMP/models.tsv"
 quota 0.01 0.01 1 1; reset
 eq "5. an unlisted alternative is skipped" "--model 'claude-opus-5-5-high'" "$(fb a-501 "$T_TMP/briefs/doc.md")"
-printf 'gemini-4-neon-high\tGemini 4 Neon (High)\nclaude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n' >"$T_TMP/models.tsv"
+printf 'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\nclaude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n' >"$T_TMP/models.tsv"
 # 6
 quota 0.01 0.01 0.05 1; reset
 eq "6. the 3p pool short of alt_min: no words" "" "$(fb a-501 "$T_TMP/briefs/doc.md")"
@@ -129,7 +129,7 @@ eq "10. ... from the cached reading (no new read)" 1 "$(calls qcalls)"
 cnf false; reset; rm -rf "$T_TMP/plan"; mkdir -p "$T_TMP/plan"
 out="$(SPAWN_DRY_RUN=1 SPOOL_BIN=/opt/x/spool SPAWN_PLAN_DIR="$T_TMP/plan" bash "$T_SCRIPTS/spawn-agy.sh" a-502 "$WD" "$T_TMP/briefs/doc.md" "write the doc" 2>&1)"
 hasnt "10. off: no extra flags in the plan" "extra=" "$out"
-has "10. off: the launch starts on the cnf default, Neon (SPL-7081)" "--model 'gemini-4-neon-high'" "$(cat "$T_TMP/plan/launch.cmd")"
+has "10. off: the launch starts on the cnf default, Hydrogen (SPL-7081, SPL-8083)" "--model 'gemini-4-hydrogen-high'" "$(cat "$T_TMP/plan/launch.cmd")"
 eq "10. ... one --model only" 1 "$(nmodel "$(cat "$T_TMP/plan/launch.cmd")")"
 # 11
 cnf true; quota 0.01 0.9 1 1; reset
@@ -140,7 +140,7 @@ has "11. restore-agy decides again from the seat's brief" "--model 'claude-sonne
 eq "11. ... as its only --model: the fallback wins over the cnf default (SPL-7081)" 1 "$(nmodel "$out")"
 quota 0.5 0.5 1 1; reset
 out="$(RESTORE_PRINT=1 AGY_BIN=agy bash "$T_SCRIPTS/restore-agy.sh" a-503 "$WD" c-9 hi 2>&1)"
-has "11. ... and resumes on the cnf default, Neon, once the quota is back (SPL-7081)" "--model 'gemini-4-neon-high' --conversation c-9" "$out"
+has "11. ... and resumes on the cnf default, Hydrogen, once the quota is back (SPL-7081, SPL-8083)" "--model 'gemini-4-hydrogen-high' --conversation c-9" "$out"
 eq "11. ... one --model only" 1 "$(nmodel "$out")"
 
 # 12

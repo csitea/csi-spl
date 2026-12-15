@@ -868,3 +868,19 @@ itself an alert, and a cached model list is thrown away when it happens.
 Not yet covered (outside this lane, to file separately): the WUI's per-kind
 model values reaching a launch on the same path as the cnf (section 3.4,
 "not yet wired"), and a first-call reader for grok, mistral, qwen and codex.
+
+### 11.4 agy pinned to Hydrogen (SPL-8083)
+
+On 2026-12-15 the agy accounts offered only the Hydrogen models, so the
+guard of 11.2 refused every agy start that asked for Neon ("wanted
+gemini-4-neon-medium, got gemini-4-hydrogen-medium"). Owner HUM-10, t1
+`65548771`, msg `17f87ac0`, poll `1c73193d` answer A: switch agy to Gemini
+4 Hydrogen. The cnf `env.box.agent_model` pins, same effort as before:
+
+| cell | was | now |
+|---|---|---|
+| `default.agy` | `gemini-4-neon-high` | `gemini-4-hydrogen-high` |
+| `by_kind.specs_and_docs.agy` | `gemini-4-neon-medium` | `gemini-4-hydrogen-medium` |
+
+The Neon ids that remain in tests are fixtures of the mismatch guard (a
+seat that asked for one model and ran another), not pins.

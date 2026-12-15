@@ -145,14 +145,14 @@ calls() { cat "$T/calls.log" 2>/dev/null; }
 # A stub agy first on PATH: `agy models` lists the cnf default, so the launch
 # line never depends on the box's real agy login (SPL-7759).
 mkdir -p "$T/agybin"
-printf '#!/bin/sh\n[ "$1" = models ] && printf "gemini-4-neon-high\\tGemini 4 Neon (High)\\n"\nexit 0\n' >"$T/agybin/agy"
+printf '#!/bin/sh\n[ "$1" = models ] && printf "gemini-4-hydrogen-high\\tGemini 4 Hydrogen (High)\\n"\nexit 0\n' >"$T/agybin/agy"
 chmod +x "$T/agybin/agy"
 launch_resumes() {
   local id="$1" c="$2" line; shift 2
   line="$(env -u SPOOL_AGENT_ID HOME="$REAL_HOME" PATH="$T/agybin:$PATH" SPOOL_ROOT="$T/lspool" AGY_BIN=agy RESTORE_PRINT=1 SPAWN_DRY_RUN=1 SPAWN_TEST_SANDBOX=1 \
     bash "$@" 2>&1 | sed -n "s/^PLAN launch *//; /spool-harness.sh' --as '$id'/p" | sed -n 1p)"
   echo "$line" >"$T/launch"
-  [[ "$line" == *"'agy' --dangerously-skip-permissions --model 'gemini-4-neon-high' --conversation $c "* ]] &&
+  [[ "$line" == *"'agy' --dangerously-skip-permissions --model 'gemini-4-hydrogen-high' --conversation $c "* ]] &&
     [[ "$(grep -o -- "--model " <<<"$line" | wc -l | tr -d ' ')" == 1 ]]
 }
 
@@ -223,7 +223,7 @@ nw="$(grep "^tmux new-window .*restore-agy.sh' 'a-950' '$RW' '$CONV' 'HANDOVER: 
   pass "5e: restore-agy.sh resumes conversation $CONV in the new worktree (claimed, trusted)" || fail "5e: $(calls | grep -E 'tmux|next|trust')"
 kick="$(sed -n "s/.*'$CONV' '\(HANDOVER: [^']*\)'.*/\1/p" <<<"$nw")"
 if launch_resumes a-950 "$CONV" "$SPAWN_SCRIPTS/restore-agy.sh" a-950 "$RW" "$CONV" "$kick"; then
-  pass "5f: the LAUNCH line restore-agy.sh runs: agy --dangerously-skip-permissions --model 'gemini-4-neon-high' --conversation $CONV"
+  pass "5f: the LAUNCH line restore-agy.sh runs: agy --dangerously-skip-permissions --model 'gemini-4-hydrogen-high' --conversation $CONV"
 else fail "5f: launch line: $(cat "$T/launch")"; fi
 grep -q "^a-950	agy	%88	$RW	" "$T/spool/registry.tsv" && pass "5g: registry row kind agy" || fail "5g: $(tail -n2 "$T/spool/registry.tsv")"
 c="$(grep -n '^close --agent a-950' "$T/calls.log" | cut -d: -f1)"; p="$(grep -n ' prep ' "$T/calls.log" | sed -n 1p | cut -d: -f1)"

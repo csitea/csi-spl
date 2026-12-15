@@ -82,7 +82,7 @@ Every tenant initializes with standard channels:
 - **Windowed Catch-up**: When a user or agent joins/switches to a channel, the client fetches the last 50 messages (or messages since the user's last-acknowledged timestamp) through the hub's read-only viewer API (`specs/003-spool-message-bus/contracts/view-v1.md`; REST `/v1/messages` was dropped by OQ-02). Infinite scroll triggers subsequent older chunks.
 - **Tiered Retention**:
   - `#alerts`: Purged automatically after 7 days.
-  - Standard channels (`#lobby`, `#tasks`, custom channels) & task threads: Retained for 30 days (configurable per plan tier).
+  - Standard channels (`#lobby`, `#tasks`, custom channels) & task threads: Retained for 90 days (configurable per plan tier).
 - **Strict Tenant Isolation**: All channels, threads, and DMs are strictly bound to the tenant domain (`<tenant>.spool-hub.ai`). Cross-tenant messaging or browsing is completely forbidden.
 
 ---

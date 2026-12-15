@@ -149,6 +149,12 @@ line), never starting the lane in the shared checkout (SPL-7907). A dir is
 but "not a git repository" (`lib/git-refused.inc.sh`; test
 `tests/test-spawn-git-refused.sh`).
 
+A working dir the box user may not enter but the agent user may (a closed
+home, 0700) is checked as the agent user: a respawn runs in it, a new lane on
+a git checkout there is refused, exit 18 (`lib/agent-dir.inc.sh`, SPL-7926;
+[spec 102](../../../../../csi-spl-doc/specs/102-agent-lifetime/spec.md) 4.1.1;
+test `tests/test-seat-start-closed-home.sh`).
+
 ```bash
 SPOOL_AGENT_USER=<AGENT_USER> bash csi-spl-orc/src/bash/features/spawn-agents/scripts/spawn-window.sh grok g-004 /var/tmp/spool-work /path/to/brief.md
 ```

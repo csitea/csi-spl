@@ -75,6 +75,8 @@
 # @param LEASE_ALERT (optional) - fleet mode: 0 turns off the bench alert (t1 3cfc236e): one line in LEASE_TENANT's #alerts when a box is benched (beats degraded) or back (healthy for the hold-down), posted by one box only (the first healthy box of the orch order that is not the box itself); LEASE_ALERT_CMD (tests) replaces the post and the edit (LEASE_ALERT_OP=post|edit, LEASE_ALERT_MSG), the text on stdin
 # @param LEASE_ALERT_DEBOUNCE_S (optional) - fleet mode: seconds a box must stay benched before its bench is posted, default 300; the back edits that post (SPL-5687)
 # @param LEASE_ALERT_ESCALATE_S (optional) - fleet mode: seconds benched before ONE more post about it, default 3600, 0 = never (SPL-5687)
+# @param LEASE_BENCH_PAGE (optional) - fleet mode: 0 turns off the bench page (SPL-8042, do_spl_bench_page: a box benched 15+ min pages the owner by mail and #alerts, hourly, one back line), default 1, 0 under SPOOL_TEST=1
+# @param LEASE_BENCH_PAGE_TIMEOUT (optional) - seconds one bench page run may take, default 300
 # @param LEASE_ENV / LEASE_TENANT / LEASE_DESK_BOX (optional) - fleet mode: the hub env, the tenant holding the lease, the pinned desk box whose key signs the calls (default spl_desk_box_default: SPOOL_DESK_BOX, else box-desk)
 # @example LEASE_CMD=show ./run -a do_spl_dispatch_lease
 # @example LEASE_CMD=ensure ./run -a do_spl_dispatch_lease
@@ -3117,8 +3119,28 @@ spl_lease_fleet_tick() {
   spl_fleet_role_tick orch
   spl_fleet_role_tick dispatch
   spl_fleet_bench_tick
+  spl_lease_bench_page_tick
   spl_lease_asks_tick
   spl_lease_agent_run_tick
+  return 0
+}
+
+# The bench page (SPL-8042, do_spl_bench_page): a box benched 15+ min pages
+# the owner, hourly while it stays benched, one line when it is back. Its own
+# process like the asks timer, started only while a bench or page record
+# exists, so a quiet fleet forks nothing. LEASE_BENCH_PAGE=0 turns it off (the
+# tests' default, under SPOOL_TEST=1).
+spl_lease_bench_page_tick() {
+  local on="${LEASE_BENCH_PAGE:-1}" r
+  [[ "${SPOOL_TEST:-0}" == 1 ]] && on="${LEASE_BENCH_PAGE:-0}"
+  [[ "$on" == 1 ]] || return 0
+  for r in "$LEASE_DIR"/fleet.bench.sent.* "$LEASE_DIR"/fleet.bench.page.*; do
+    [[ -e "$r" ]] && break
+  done
+  [[ -e "${r:-}" ]] || return 0
+  local LD LB; local -a LAS=(); spl_fleet_action_as
+  ( timeout -k 1 "${LEASE_BENCH_PAGE_TIMEOUT:-300}" "${LAS[@]}" env SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" BENCH_PAGE_DIR="$LEASE_DIR" DRY_RUN=0 \
+      "${LEASE_ASKS_RUN:-$PROJ_PATH/run}" -a do_spl_bench_page >>"$LEASE_DIR/bench-page.out" 2>&1 7>&- 8>&- & ) 2>/dev/null
   return 0
 }
 

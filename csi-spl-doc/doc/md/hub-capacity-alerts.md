@@ -234,3 +234,55 @@ on at least 5 5xx in one 300 s window.
   carry the cnf; controls: the old threshold and literals fail the rule; on
   the measured series the three bursts stay quiet, the 10-22 stall and a
   5-minute outage page by minute 10, and the old rule paged the 11-27 burst).
+
+## 9. One box benched: the owner page (SPL-8042)
+
+On 2026-12-14 sat was benched at 23:55Z (its journald wedged). The `#alerts`
+bench line landed at 00:01Z, and the owner found out at 09:49Z. Two gaps:
+
+- an `#alerts` line notifies only an open web UI;
+- the 60 min escalation (`LEASE_ALERT_ESCALATE_S`) did not fire until sat
+  beat again at 09:54Z. A box with no beat in the whole health read
+  (hold + window, 41 min) drops out of the verdicts, so the bench tick saw no
+  "still benched" row for it.
+
+`fleet_silent` (section 7) stays quiet while one box of the fleet still beats.
+
+- **The detection.** `spl_box_benched DIR NOW`
+  (`csi-spl-orc/lib/bash/funcs/spl-box-bench.func.sh`) prints one line per
+  benched box, `<box> <since_epoch> <benched_s>`. It reads the bench tick's
+  records (`fleet.bench.sent.<box>`), which stay until the box is back after
+  the hold, so a box silent for hours stays benched. This one function is
+  called by the page and by the GCP VM auto-reset lane.
+- **The page.** `cd csi-spl-orc && DRY_RUN=0 ./run -a do_spl_bench_page`. A box
+  benched 15 min (`BENCH_PAGE_AFTER_S`, 900) pages the owner once. It pages
+  again every 60 min (`BENCH_PAGE_EVERY_S`, 3600) while it stays benched, and
+  sends one `BOX BACK` line when the bench tick clears it. A page goes out two
+  ways, and either one is enough:
+  - a mail to every cnf `env.gcp.alert_email_<n>`, the recipients of this
+    step's channels, through the hub's relay (`do_spl_mail_send`, the env's
+    service account). It needs no hub and no open browser.
+  - an `#alerts` post naming `@<ASKS_OWNER>`.
+
+  It is not a blocker DM: the hub refuses a follow-up DM, and a blocker
+  becomes an issue.
+- **Who sends.** Every box keeps the record `fleet.bench.page.<box>`
+  (`<since> <last page> <pages>`), but only the pager sends. The pager is the
+  first box of the orch order that `fleet.bench` reads ok and is not the
+  benched box. A `LEASE_INTERMITTENT` box (a laptop) is never paged. A page
+  that does not go out is not recorded, so the next run retries it.
+- **When it runs.** The lease loop starts it each tick in its own process,
+  and only while a bench or page record exists; its output goes to
+  `<lease dir>/bench-page.out`. Turn it off with `LEASE_BENCH_PAGE=0`.
+
+Test: `csi-spl-orc/src/bash/tests/spl-bench-page.tst.sh`. It covers:
+
+- 14 min benched: no page; 16 min: one page; a 2nd run at 17 min: no duplicate;
+  76 min: page 2;
+- back: one line, then nothing; never paged: no back line;
+- only the pager sends; an intermittent box gets no page;
+- the dry run; a failed page is retried;
+- a box silent 10 h is still benched;
+- the lease tick starts the action only with a record.
+
+Red control: without the page record, the 17 min run pages twice.

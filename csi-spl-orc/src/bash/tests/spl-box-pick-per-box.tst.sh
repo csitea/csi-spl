@@ -21,6 +21,7 @@
 #          8. the live cnf files carry env.box.pick.per_box as a map.
 #          9. max_lanes counts the lanes RUNNING (the box's BOX-0 row), however
 #             old their rows are; the per-core cap keeps its own count (SPL-8040).
+#         10. the live cnf's values for sat hold it at its cap and its floor.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -216,6 +217,23 @@ want "9f. a stale live row the box no longer runs does not count -> picked" box-
 cnf '{box-a: {max_lanes: 4}}'; old 4 7200; out="$(run)"
 want "9g. a BOX-0 row over 1 h old is not trusted: the rows under 2 h count, as before" box-a
 cnf; old 40; out="$(run)"; want "9h. CONTROL no own cap: the per-core cap (32) keeps its count of rows under 2 h" box-a
+
+# 10. the live cnf's own values hold sat, whatever they are: at its cap and under its floor
+LC="$REPO_ROOT/csi-spl-cnf/csi-spl/all.env.yaml"
+cap="$(yq -r '.env.box.pick.per_box.sat.max_lanes // ""' "$LC")"; flr="$(yq -r '.env.box.pick.per_box.sat.min_free_gb // ""' "$LC")"
+sat() { # LANES FREE_KB: sat 16 cpus and idle, first in the order
+  old "$1"; sed -i 's/"box-a"/"sat"/g' "$T/lanes.json"; stats 1 "$2" "$ROOT"
+  sed -i -e 's/"box-a"/"sat"/; s/"cpus":32/"cpus":16/' "$T/stats.json"
+  sed 's/"box-a"/"sat"/' "$T/target.json" >"$T/sat-target.json"
+  run BOX_PICK_CNF="$LC" TARGET="$T/sat-target.json"
+}
+if [[ "$cap" =~ ^[1-9][0-9]*$ && "$flr" =~ ^[1-9][0-9]*$ ]]; then
+  out="$(sat "$cap" 60000000)"; want "10a. the live cnf: sat running $cap lanes is at its cap -> box-b" box-b "^BOX sat .*lanes $cap/$cap \\(cap $cap/box\\), AT LANE CAP: not picked"
+  out="$(sat $((cap - 1)) 60000000)"; want "10b. one lane fewer -> sat is picked" sat
+  out="$(sat 0 $((flr * G - 1)))"; want "10c. the live cnf: sat just under its $flr GB floor -> box-b" box-b "^BOX sat .*MEM .* GB free < $flr GB: not picked"
+else
+  fail "10. the live cnf has no max_lanes / min_free_gb for sat (got '$cap' / '$flr')"
+fi
 
 echo "spl-box-pick-per-box: $fails failure(s)"
 [[ "$fails" -eq 0 ]]

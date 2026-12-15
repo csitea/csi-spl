@@ -71,7 +71,7 @@ func docTitleTSV(stored bool) string {
 // the root's also holds the document's title. title: the section heading,
 // the document's title for the root. name: the document's title, a hit on
 // its root only (one row per document). before: / after: / on: the last edit
-// of the section. tag: the document's tags (spec 196 section 9, rdb 0381),
+// of the section. tag: the document's tags (spec 196 section 9, rdb 0383),
 // a hit on its root only. Every other operator never reaches a doc section
 // (the grammar narrows the types), so it matches nothing.
 func (c *sqlc) docLeaf(stored bool) func(*search.Term) string {

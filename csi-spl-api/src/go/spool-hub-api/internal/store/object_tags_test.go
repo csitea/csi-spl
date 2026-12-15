@@ -18,7 +18,7 @@ import (
 	uuid "github.com/csitea/csi-spl/spool-hub-api/internal/uid"
 )
 
-// Spec 196 section 9 (rdb 0381, SPL-7830): Qto documents and calendar
+// Spec 196 section 9 (rdb 0383, SPL-7830): Qto documents and calendar
 // entries in the one tag table. A doc is tagged through AddObjectTag (kind
 // doc); an entry's links are its calendar tags' slugs (kind event), kept by
 // calendar_event_tags_sync (Postgres) or read from the entry (Memory).
@@ -58,7 +58,7 @@ func tagDoc(t *testing.T, st Store, tenant string) string {
 // TestDocTagsAddRemove: a doc takes tags as a topic does (the slug rule, the
 // cap of 10, the prune); its links are kind doc, so a topic read never sees
 // them; another workspace neither reads nor writes them.
-// RED CONTROL: on origin/master (no AddObjectTag, no rdb 0381 kind column)
+// RED CONTROL: on origin/master (no AddObjectTag, no rdb 0383 kind column)
 // this file does not build; with objectTagLinkTx writing no kind, the doc
 // read answers nothing on Postgres.
 func TestDocTagsAddRemove(t *testing.T) {
@@ -137,7 +137,7 @@ func TestDocTagsAddRemove(t *testing.T) {
 
 // TestDocTagsFollowTheDoc (Postgres): a doc locked to one person is not
 // tagged by another (rdb 0256's policies), and a deleted doc's links, lock
-// row and the tags nothing else links go with it (rdb 0381 doc_tags_drop).
+// row and the tags nothing else links go with it (rdb 0383 doc_tags_drop).
 // RED CONTROL: without the doc_tags_drop trigger the deleted doc's links and
 // its only tag stay.
 func TestDocTagsFollowTheDoc(t *testing.T) {
@@ -200,7 +200,7 @@ func TestDocTagsFollowTheDoc(t *testing.T) {
 // event, in step with every change: a tag added or dropped on the entry, a
 // calendar tag renamed or deleted. A name that is no slug links nothing;
 // another workspace reads none.
-// RED CONTROL: without rdb 0381's calendar triggers (Postgres) or
+// RED CONTROL: without rdb 0383's calendar triggers (Postgres) or
 // calendarEventLinksLocked (Memory) the entry has no links.
 func TestEventTagsJoin(t *testing.T) {
 	ctx := context.Background()
@@ -373,7 +373,7 @@ func TestTopicMergeNamesKindTopic(t *testing.T) {
 	}
 }
 
-// TestGlobalTagsDocsEventsBackfill (Postgres): rdb 0381 links an entry that
+// TestGlobalTagsDocsEventsBackfill (Postgres): rdb 0383 links an entry that
 // was tagged before it, and a second apply changes nothing.
 // RED CONTROL: with the backfill INSERTs removed the file's own check
 // raises "calendar tag(s) have no tag link".
@@ -388,7 +388,7 @@ func TestGlobalTagsDocsEventsBackfill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sql, err := os.ReadFile(filepath.Join(sqlDir(t), "0381_global_tags_docs_events.sql"))
+	sql, err := os.ReadFile(filepath.Join(sqlDir(t), "0383_global_tags_docs_events.sql"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,7 +401,7 @@ func TestGlobalTagsDocsEventsBackfill(t *testing.T) {
 		}
 		return n
 	}
-	// the entry as it was before 0381: tagged, with no link
+	// the entry as it was before 0383: tagged, with no link
 	if err := pg.asOperator(ctx, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `DELETE FROM topic_tag_links WHERE tenant_id = $1`, tid)
 		return err
@@ -427,7 +427,7 @@ func TestGlobalTagsDocsEventsBackfill(t *testing.T) {
 	}
 }
 
-// TestCalendarTagSlugTwins: the memory rule is rdb 0381's calendar_tag_slug
+// TestCalendarTagSlugTwins: the memory rule is rdb 0383's calendar_tag_slug
 // (Postgres) on the names a calendar tag can hold.
 func TestCalendarTagSlugTwins(t *testing.T) {
 	names := []string{"Billing", " Team  travel ", "#Q4", "a&b", "ÉCLAIR", "x--y-", "café", "é", "-", "R&D 2026"}

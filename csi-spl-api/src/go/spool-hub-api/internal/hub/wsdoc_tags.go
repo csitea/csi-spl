@@ -10,7 +10,7 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
-// Tags on Qto documents (spec 196 section 9, SPL-7830; rdb 0381): a
+// Tags on Qto documents (spec 196 section 9, SPL-7830; rdb 0383): a
 // document's tags are links of kind doc in the workspace's one tag table, so
 // tag:<name> in the search finds it beside the topics, issues and calendar
 // entries carrying the same tag.

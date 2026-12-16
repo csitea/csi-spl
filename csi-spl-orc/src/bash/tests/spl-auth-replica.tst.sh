@@ -46,6 +46,13 @@
 #   10. enroll (SPL-8077): a real run registers the box's desk key before the
 #      fetch and says so once; unchanged says nothing; a refused enroll is one
 #      WARN and the fetch still runs; a dry run registers nothing
+#   11. always install + resume (SPL-8156): the same expiry with other bytes
+#      is copied (changed=yes, ONE checker claude); an older one refused
+#      (changed=no, the shell resume only); a dead target (expiresAt 0)
+#      replaced; a limited proof keeps the copy; a failing checker falls back
+#      to the shell resume with changed=1; a held checker lock skips; the same
+#      bytes are installed again with no proof and changed=no.
+#      AR_RED=noalways replays the sync without CRED_ALWAYS: 11a/11c/11d/11g fail
 #   CONTROL (red): case 3's copy check fails when the replicator's sync runs
 #   against a directory with an older login (nothing copied)
 #------------------------------------------------------------------------------
@@ -91,7 +98,8 @@ chmod +x "$T/hub"
 export T HLOG
 
 common=(SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/spool/box.env" SPOOL_BOX_TAG=box-a SPOOL_AGENT_USER="$ME"
-  AUTH_REPLICA_HUB_CMD="$T/hub" AUTH_REPLICA_STATE_DIR="$T/st" AUTH_REPLICA_TMP="$T/shm" AUTH_REPLICA_CNF="$CNF")
+  AUTH_REPLICA_HUB_CMD="$T/hub" AUTH_REPLICA_STATE_DIR="$T/st" AUTH_REPLICA_TMP="$T/shm" AUTH_REPLICA_CNF="$CNF"
+  AUTH_REPLICA_CHECKER_CMD="echo RESUME-DONE 0 #" AUTH_REPLICA_RESUME_CMD=true)
 repl() { SNIPPET=do_spl_auth_replicator in_orc "${common[@]}" AUTH_REPLICA_CRED_CMD="$T/cred" CRED_HOME="$HH" CRED_AGENT_HOME="$HH" CRED_SUDO= CRED_SYNC_CNF="$CNF" FETCH_HOME="$SH" "$@" 2>&1; }
 # the source's login helper: the real one on $SH, the probe answers FAKE_PROBE
 cat >"$T/cred" <<C
@@ -150,7 +158,7 @@ c3() { reset; mkclaude "$SH" "$1" u-1; mkclaude "$HH" 1800000000000 u-1
 }
 c3 1900000000000 && pass "3 replicator: a newer login replaces the target's through the real sync, the dir removed" || fail "3 replicator copy"
 o="$(repl DRY_RUN=0)"; [[ "$o" == *"skip: the last fetch was 0 min ago (every 30 min)"* ]] && pass "3 the next tick inside every_min skips" || { fail "3 skip"; echo "$o"; }
-o="$(repl DRY_RUN=0 AUTH_REPLICA_FORCE=1)"; ALL+="$o"; [[ "$o" == *"up to date"* ]] && pass "3 a forced tick with the same login is up to date" || { fail "3 up to date"; echo "$o"; }
+o="$(repl DRY_RUN=0 AUTH_REPLICA_FORCE=1)"; ALL+="$o"; [[ "$o" == *"installed again, the same files"*"no proof"* && "$o" == *"changed=no"* ]] && pass "3 a forced tick with the same login installs it again (SPL-8156), changed=no" || { fail "3 same login again"; echo "$o"; }
 c3 1700000000000 2>/dev/null >/dev/null && fail "3 CONTROL: an older fetched login was reported copied" || pass "3 CONTROL: an older fetched login is not copied"
 
 # 4
@@ -236,6 +244,56 @@ fl() { printf '%b' "$1" >"$T/fleet.env"; shift
 got="$(fl 'SPOOL_FLEET_ENV=dev\nSPOOL_FLEET_TENANT=box-ws\n')|$(fl '')|$(fl 'SPOOL_FLEET_ENV=dev\n')|$(fl 'SPOOL_FLEET_TENANT=box-ws\n')|$(fl '' AUTH_REPLICA_ENV=dev AUTH_REPLICA_TENANT=arg-ws)"
 [[ "$got" == "dev box-ws|prd cnf-ws|prd cnf-ws|prd cnf-ws|dev arg-ws" ]] \
   && pass "9 the fleet desk: box.env when it names both, else both from cnf, the AUTH_REPLICA_ vars over either" || fail "9 fleet desk '$got'"
+
+# 11 (SPL-8156): always install, then the resume. The checker claude and the
+# shell resume are stubs that log to $T/ar.log. AR_RED=noalways replays the
+# sync without CRED_ALWAYS (master before this lane): 11a, 11c, 11d, 11g fail.
+printf '#!/usr/bin/env bash\necho "checker" >>%q\n[[ -f %q ]] && exit 1\necho "RESUME-DONE 0"\n' "$T/ar.log" "$T/checker.fail" >"$T/checker"
+printf '#!/usr/bin/env bash\necho "resume changed=$AUTH_REPLICA_CHANGED dry=$DRY_RUN" >>%q\n' "$T/ar.log" >"$T/resume"
+chmod +x "$T/checker" "$T/resume"
+r11() { : >"$T/ar.log"; local sn=do_spl_auth_replicator
+  [[ "${AR_RED:-}" == noalways ]] && sn='cs0() { CRED_ALWAYS=0 do_spl_agent_cred_sync; }; AUTH_REPLICA_SYNC_CMD=cs0 do_spl_auth_replicator'
+  SNIPPET="$sn" in_orc "${common[@]}" AUTH_REPLICA_CRED_CMD="$T/cred" CRED_HOME="$HH" CRED_AGENT_HOME="$HH" CRED_SUDO= CRED_SYNC_CNF="$CNF" FETCH_HOME="$SH" \
+    AUTH_REPLICA_CHECKER_CMD="$T/checker" AUTH_REPLICA_RESUME_CMD="$T/resume" AUTH_REPLICA_FORCE=1 DRY_RUN=0 "$@" 2>&1; }
+alog() { paste -sd, "$T/ar.log"; }
+# 11a equal expiry, other bytes
+reset; rm -f "$T/checker.fail"; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1900000000000 u-1
+printf '{"claudeAiOauth":{"accessToken":"%s-other","expiresAt":1900000000000}}\n' "$SECRET" >"$HH/.claude/.credentials.json"
+o="$(r11)"; rc=$?; ALL+="$o"
+[[ $rc == 0 && "$o" == *"of the same expiry"*"proof is ok"* && "$o" == *"changed=yes"* && "$(alog)" == checker ]] && cmp -s "$SH/.claude/.credentials.json" "$HH/.claude/.credentials.json" \
+  && pass "11a the same expiry, other bytes: copied, proof ok, changed=yes, ONE checker claude, no shell resume" || { fail "11a equal expiry rc=$rc log=$(alog)"; echo "$o"; }
+# 11b older
+reset; mkclaude "$SH" 1800000000000 u-1; mkclaude "$HH" 1900000000000 u-1; cp "$HH/.claude/.credentials.json" "$T/before"
+o="$(r11)"; rc=$?; ALL+="$o"
+[[ $rc == 0 && "$o" == *"not newer"* && "$o" == *"changed=no"* && "$(alog)" == "resume changed=0 dry=0" ]] && cmp -s "$T/before" "$HH/.claude/.credentials.json" \
+  && pass "11b an older login is refused, changed=no: no checker, the shell resume for stuck seats only" || { fail "11b older rc=$rc log=$(alog)"; echo "$o"; }
+# 11c a dead target (expiresAt 0)
+reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 0 u-1
+o="$(r11)"; rc=$?; ALL+="$o"
+[[ $rc == 0 && "$o" == *"over a target token with no expiry"* && "$(alog)" == checker ]] && cmp -s "$SH/.claude/.credentials.json" "$HH/.claude/.credentials.json" \
+  && pass "11c a dead target login (expiresAt 0) is replaced" || { fail "11c dead target rc=$rc log=$(alog)"; echo "$o"; }
+# 11d the proof says limited
+reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1800000000000 u-1
+o="$(r11 FAKE_PROOF_OUT="You've hit your limit · resets 3pm")"; rc=$?; ALL+="$o"
+[[ $rc == 0 && "$o" == *"proof says limited"*"kept"* ]] && cmp -s "$SH/.claude/.credentials.json" "$HH/.claude/.credentials.json" \
+  && pass "11d a proof that says limited keeps the copy" || { fail "11d limited rc=$rc"; echo "$o"; }
+# 11e the checker fails -> the shell resume, changed=1
+reset; touch "$T/checker.fail"; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1800000000000 u-1
+o="$(r11)"; rc=$?; ALL+="$o"; rm -f "$T/checker.fail"
+[[ $rc == 0 && "$o" == *"WARN checker: the claude did not finish"* && "$(alog)" == "checker,resume changed=1 dry=0" ]] \
+  && pass "11e the checker claude fails: logged, the shell resume runs with changed=1" || { fail "11e checker fails rc=$rc log=$(alog)"; echo "$o"; }
+# 11f a checker already runs (its lock held)
+reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1800000000000 u-1; touch "$T/st/checker.lock"
+flock -x "$T/st/checker.lock" -c "touch '$T/locked'; i=0; while [ ! -f '$T/release' ] && [ \$i -lt 300 ]; do sleep 0.1; i=\$((i + 1)); done" &
+hp=$!; source "$TEST_DIR/wait-event.inc.sh"; wait_event 30 test -f "$T/locked"
+o="$(r11)"; rc=$?; ALL+="$o"; touch "$T/release"; wait "$hp"; rm -f "$T/locked" "$T/release"
+[[ $rc == 0 && "$o" == *"checker: another one runs - skipped"* && ! -s "$T/ar.log" ]] \
+  && pass "11f a checker already runs: skipped, no second claude, no resume" || { fail "11f lock rc=$rc log=$(alog)"; echo "$o"; }
+# 11g the same bytes
+reset; mkclaude "$SH" 1900000000000 u-1; cp -a "$SH/.claude" "$HH/"; cp "$SH/.claude.json" "$HH/"
+o="$(r11)"; rc=$?; ALL+="$o"
+[[ $rc == 0 && "$o" == *"installed again, the same files"* && "$o" == *"changed=no"* && "$(alog)" == "resume changed=0 dry=0" && ! -s "$PLOG" ]] \
+  && pass "11g the same bytes: installed again, no proof, changed=no, no checker" || { fail "11g same rc=$rc log=$(alog)"; echo "$o"; }
 
 [[ "$ALL" != *"$SECRET"* ]] && pass "no output line carries the token" || fail "an output line carries the token"
 echo "=== spl-auth-replica: $fails failure(s) ==="

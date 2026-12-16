@@ -84,6 +84,7 @@ box() {
   mkdir -p "$h/spool"; printf 'SPOOL_AGENT_USER=%s\nSPOOL_BOX_TAG=%s\n' "$ME" "$tag" >"$h/spool/box.env"
   SNIPPET="$sn" in_orc SPOOL_ROOT="$h/spool" SPOOL_BOX_ENV="$h/spool/box.env" HUB_AS="$tag" \
     AUTH_REPLICA_HUB_CMD="$T/hub" AUTH_REPLICA_STATE_DIR="$h/st" AUTH_REPLICA_TMP="$T/shm" AUTH_REPLICA_CNF="$CNF" \
+    AUTH_REPLICA_CHECKER_CMD="echo RESUME-DONE 0 #" AUTH_REPLICA_RESUME_CMD=true \
     AUTH_REPLICA_CRED_CMD="$T/cred" CRED_HOME="$h" CRED_AGENT_HOME="$h" CRED_SUDO= CRED_SYNC_CNF="$CNF" \
     LOGIN_AGENT_HOME="$h" LOGIN_SUDO= "$@" 2>&1
 }

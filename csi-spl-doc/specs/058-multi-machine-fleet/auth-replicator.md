@@ -138,6 +138,79 @@ replicator's next tick, inside `every_min`, fetches and the real sync copies
 it; login-check probes ok. Red on master before this lane (no enroll, the
 30 min wait): 3 FAIL; `HEAL_RED=noenroll|nowait` replays either gap.
 
+### 2.6 The login is installed on every run (SPL-8156)
+
+Owner HUM-10, t1 45c362c9 (msg 2f0d2487): "I want the login auth to BE
+replicate even if nothing has changed". Each run of the replicator that
+fetches (every `every_min`, and every tick while the login is dead, 2.5)
+calls the sync with `CRED_ALWAYS=1`:
+
+| the fetched login vs the one here | done |
+|---|---|
+| the same bytes | written again (temp + mv, 600, `.bak-cred-*`); no `claude -p` proof, the bytes did not change |
+| the same expiry, other bytes | copied, then the proof |
+| here names no expiry (`expiresAt` 0, what claude writes on "could not be refreshed") | copied, then the proof |
+| newer | copied, then the proof (as before) |
+| older | refused, nothing written (as before) |
+| another account label | refused unless `CRED_REPLACE_ACCOUNT` (as before) |
+
+A proof that answers `limited` (the login signs in, its usage limit is spent)
+keeps the copy under `CRED_ALWAYS`; `expired` or `unknown` still puts the old
+files back. Every run logs one line, sha prefixes and the expiry only:
+`auth-replicator: login <sha12 before> -> <sha12 after>, expires <UTC>, changed=yes|no`.
+Without `CRED_ALWAYS` (an ssh sync by hand, the agy cron) the sync is
+unchanged.
+
+### 2.7 The seats resume after an install (SPL-8156)
+
+Owner HUM-10, t1 45c362c9: the replicator "does restart all of the running
+claude agents with their own old state so that they can continue" (msg
+ca68fe31), and "There must be always one pure claude instance spawned after
+the renewal to check that the agents are unstuck, if they are stuck to
+restart them and exit" (msg 3daa84d5). After a real run (`DRY_RUN=0`, the
+sync exit 0):
+
+- `changed=yes` (the login's sha changed: a renewal reached this box): the
+  replicator starts ONE plain `claude -p --dangerously-skip-permissions` as
+  the agent user, in its checkout, under a flock (`<state>/checker.lock`;
+  held = skipped). Its prompt is fixed: run
+  `AUTH_REPLICA_CHANGED=1 DRY_RUN=0 ./run -a do_spl_auth_replica_resume`,
+  send that action's last line as one spool note to the dispatch lease
+  holder (task `dispatch-auth-replica-resume`), answer `RESUME-DONE <rc>`,
+  stop. That claude is also the proof the new login works. When it does not
+  start, fails, times out (`AUTH_REPLICA_CHECKER_TIMEOUT`, 900 s) or never
+  answers `RESUME-DONE`, the replicator logs a WARN and runs the same action
+  itself: no model is needed for the restart, so a spent limit still heals.
+- `changed=no` (the same bytes, or nothing taken): the shell action alone,
+  with `AUTH_REPLICA_CHANGED=0`. It restarts only seats stuck on the login
+  or the usage-limit screen, so an unchanged login with healthy seats
+  restarts nothing.
+
+`do_spl_auth_replica_resume` (csi-spl-orc) is built from
+`do_spl_agent_login_check`'s parts, not a new restart path:
+
+- which seats: `changed=1` = every running claude agent of the identity map
+  on the box; `changed=0` = the stuck ones, by login-check's two signals
+  (the pane footer shows the login or limit banner AND the transcript's last
+  answer is an API error: the words alone on a pane are not stuck);
+- each seat, one at a time: left alone while it cools down (restored by
+  this action or by login-check, or its claude started, under cnf
+  `env.box.login_check.cooldown_min` ago: no restart storm); never stopped
+  when the restore could not bring it back (session, worktree, adapter,
+  transcript); a stuck seat re-read right before its stop; then its pane
+  and its own claude pid stopped, and `do_spl_agent_identity_restore`
+  resumes ITS OWN session (`--resume <sid>`, its worktree, its tmux window,
+  the launcher's flags, as the agent user);
+- one at a time per box: it holds login-check's `tick.lock`; held = nothing
+  done, exit 0.
+
+Tests: `csi-spl-orc/src/bash/tests/spl-auth-replica-resume.tst.sh` (the
+seat list, healthy = nothing, stuck = only it, the lock, the cool-down, a
+dry run, a seat that could not resume; `RESUME_RED=all|nolock` replays the
+two gaps red) and case 11 of `spl-auth-replica.tst.sh` (the table of 2.6
+and both resume paths; `AR_RED=noalways` replays the sync without
+`CRED_ALWAYS`: 4 FAIL).
+
 ## 3. Switching it on (the owner's go)
 
 Nothing replicates until a box is trusted. The provisioning script is

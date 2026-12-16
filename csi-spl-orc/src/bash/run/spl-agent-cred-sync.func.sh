@@ -41,6 +41,16 @@
 # @description   4. after the copy one headless prompt on the target box as the
 # @description      agent user (`agy -p` / `claude -p` / `grok -p`); not ok = every file put
 # @description      back from its .bak (a new one removed), exit 1.
+# @description   5. CRED_ALWAYS=1 (the Auth Replicator, SPL-8156, owner HUM-10
+# @description      t1 45c362c9 msg 2f0d2487: "I want the login auth to BE
+# @description      replicate even if nothing has changed"): the same files
+# @description      are written again (guard 3; no proof: the bytes did not
+# @description      change); a source of the SAME expiry, or over a target
+# @description      token that names no expiry (claude writes expiresAt 0
+# @description      on "could not be refreshed"), is copied; a proof that
+# @description      says limited (signed in, usage limit spent) keeps the
+# @description      copy. An older source, another account label and every
+# @description      other guard still hold.
 # @description Prints only sha prefixes, the account label and the expiry: never
 # @description content. CRED_VENDOR=claude CRED_SLOT=2 with no box is the
 # @description second-folder sync of box.env: do_spl_agent_login2_sync, whose
@@ -50,6 +60,7 @@
 # @param CRED_DST_BOX (optional) - the box tag the login is copied to
 # @param CRED_SLOT (optional) - the target's slot: main (default), or 2 for claude, its second config folder; the source is always its main login
 # @param CRED_REPLACE_ACCOUNT (optional) - the owner's msg id (a lowercase UUID) whose go replaces a main login of another known account label; not a lowercase UUID = FATAL, exit 1
+# @param CRED_ALWAYS (optional) - 1: write the login also when it is the same or of the same expiry (never an older one); default 0
 # @param CRED_AGENT_USER (optional) - default SPOOL_AGENT_USER (env, else box.env), else this user
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param CRED_SYNC_CNF (optional) - default <checkout>/<org>-<app>-cnf/<org>-<app>/all.env.yaml
@@ -77,6 +88,8 @@ do_spl_agent_cred_sync() {
   CS_REPLACE="${CRED_REPLACE_ACCOUNT:-}"
   [[ -z "$CS_REPLACE" || "$CS_REPLACE" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
     { do_log "FATAL CRED_REPLACE_ACCOUNT must be the owner's msg id, a lowercase UUID: nothing copied"; return 1; }
+  CS_ALWAYS="${CRED_ALWAYS:-0}"; CS_RESAME=0
+  [[ "$CS_ALWAYS" == 0 || "$CS_ALWAYS" == 1 ]] || { do_log "FATAL CRED_ALWAYS must be 0 or 1, got: '$CS_ALWAYS'"; return 1; }
   CS_NAME="$vendor $slot ${CRED_SRC_BOX:-?} -> ${CRED_DST_BOX:-?}"
   _cs_cnf "$vendor" "$slot" || return 2
   _cs_boxes || return 2
@@ -214,11 +227,14 @@ _cs_sync() {
   fi
   if ((swap)); then _cs_swap_info; what="replaced the account $CS_DLAB with $CS_SLAB on the owner's go, expires $u"
   elif ! ((main)) && [[ -n "$CS_SLAB" && "$CS_DLAB" != "$CS_SLAB" ]]; then what="replaced the stale account $CS_DLAB with $CS_SLAB"
+  elif ((CS_SAME)) && ((${#CS_MNEW[@]} == 0)) && [[ "$CS_ALWAYS" == 1 ]]; then CS_RESAME=1; what="installed again, the same files (${CS_SLAB:+$CS_SLAB }${CS_SSHA[*]}), expires $u"
   elif ((CS_SAME)) && ((${#CS_MNEW[@]} == 0)); then _cs_say "up to date (${CS_SLAB:+$CS_SLAB, }${CS_SSHA[*]})"; return 0
   elif ((CS_SAME)); then what="the files up to date (${CS_SSHA[*]}), made ${#CS_MNEW[@]} marker(s) of the login"
   elif [[ "${CS_DNEW[0]}" == 1 ]]; then what="copied ${CS_SLAB:+$CS_SLAB }${CS_SSHA[*]}, expires $u"
+  elif ((CS_DEXP <= 0)) && [[ "$CS_ALWAYS" == 1 ]]; then what="copied ${CS_SLAB:+$CS_SLAB }${CS_SSHA[*]} over a target token with no expiry (a dead login), expires $u"
   elif ((CS_DEXP <= 0)); then _cs_say "REFUSED the target's token names no expiry: newer cannot be told, nothing copied"; return 2
   elif ((CS_SEXP > CS_DEXP)); then what="copied ${CS_SLAB:+$CS_SLAB }${CS_SSHA[*]}, expires $u"
+  elif ((CS_SEXP == CS_DEXP)) && [[ "$CS_ALWAYS" == 1 ]]; then what="copied ${CS_SLAB:+$CS_SLAB }${CS_SSHA[*]} of the same expiry, expires $u"
   else _cs_say "the source is not newer (expires $u, the target $(_l2_utc $((CS_DEXP * 1000)))): nothing copied"; return 0
   fi
   [[ "$CS_DRY" == 1 ]] && { _cs_say "PLAN $what, then the $CS_PROOF -p proof (DRY_RUN)"; return 0; }
@@ -237,7 +253,7 @@ _cs_copy() {
   local what="$1" ts i got pv f
   ts="$(date -u +%Y%m%dT%H%M%SZ)"; CS_MMADE=()
   for i in "${!CS_FILES[@]}"; do
-    [[ "${CS_SSHA[$i]}" == "${CS_DSHA[$i]}" ]] && continue
+    [[ "${CS_SSHA[$i]}" == "${CS_DSHA[$i]}" && "$CS_RESAME" != 1 ]] && continue
     got="$(_cs_at "$CS_SRC" fget "${CS_SFILES[$i]}" 2>/dev/null | _cs_at "$CS_DST" fput "${CS_FILES[$i]}" "$ts" 2>/dev/null | tail -n 1)"
     [[ "$got" == "${CS_SSHA[$i]}" ]] || { _cs_say "FAILED the copy of file $((i + 1)) ($what): $(_cs_restore "$ts" "$i")"; return 1; }
   done
@@ -250,7 +266,11 @@ _cs_copy() {
     [[ "$got" == e3b0c44298fc ]] || { _cs_say "FAILED a marker ($what): $(_cs_restore "$ts" "${#CS_FILES[@]}" acct)"; return 1; }
     CS_MMADE+=("$f")
   done
+  ((CS_RESAME)) && { _cs_say "$what; no proof, the bytes are the ones before"; return 0; }
   pv="$(_cs_at "$CS_DST" fprobe "$CS_PROOF" "$CS_PENV" "${CS_PARGS[@]}" 2>/dev/null | sed -n 1p)"
+  if [[ "${pv%% *}" == limited && "$CS_ALWAYS" == 1 ]]; then
+    _cs_say "$what; the $CS_PROOF -p proof says limited: the login signs in, its usage limit is spent; kept"; return 0
+  fi
   if [[ "${pv%% *}" != ok ]]; then
     _cs_say "FAILED the $CS_PROOF -p proof on the target (${pv%% *}): $(_cs_restore "$ts" "${#CS_FILES[@]}" acct)"; return 1
   fi

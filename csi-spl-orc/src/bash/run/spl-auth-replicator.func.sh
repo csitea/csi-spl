@@ -4,8 +4,11 @@
 # @description HUM-10 t1 4c62d073 msgs c5eeae69, 63d8d654, 2ab64983, 57d3813f):
 # @description on a box an owner or admin trusted (a replica, or the source
 # @description taking a replica's renewal back), fetch the workspace's
-# @description Claude Code sign-in from the hub and replace this box's agent
-# @description login with it only when it is newer. Every
+# @description Claude Code sign-in from the hub and install it as this box's
+# @description agent login on EVERY run, also when it is the same or of the
+# @description same expiry (SPL-8156, owner HUM-10 t1 45c362c9 msg 2f0d2487:
+# @description "I want the login auth to BE replicate even if nothing has
+# @description changed"; never an older one, never another account). Every
 # @description env.box.auth_replicator.every_min minutes (cnf, default 30; the
 # @description cron row ticks every 5 and skips until that much passed), and
 # @description at every tick while the login here has expired or expires
@@ -18,7 +21,7 @@
 # @description pinned key) opens the sealed copy into a fresh 0700 directory on
 # @description tmpfs; then do_spl_agent_cred_sync copies it, source = that
 # @description directory (auth-replica-peer.sh, read ops only), target = this
-# @description box, with every guard of the sync: newer only, never another
+# @description box, CRED_ALWAYS=1, with every guard of the sync: never older, never another
 # @description account label on the main login, temp + mv mode 600 with the
 # @description old file kept as .bak-cred-<UTC>, a headless `claude -p` proof,
 # @description and the old files put back when the proof fails. Running
@@ -28,7 +31,21 @@
 # @description do_spl_auth_replica_publish never sends it back. A box the hub
 # @description does not trust (untrusted, revoked), with nothing published
 # @description (no_blob) or that published the stored copy itself (own_copy)
-# @description logs one line and exits 0. Prints names, the account label and
+# @description logs one line and exits 0. One line per real run: "login
+# @description <sha12 before> -> <sha12 after>, expires <UTC>, changed=yes|no".
+# @description Then the resume (SPL-8156, owner msgs ca68fe31 and 3daa84d5):
+# @description changed=yes (a renewal) starts ONE plain `claude -p` as the
+# @description agent user (a flock, <state>/checker.lock: one at a time) with
+# @description a fixed prompt: run do_spl_auth_replica_resume with
+# @description AUTH_REPLICA_CHANGED=1 (every running claude seat resumes its
+# @description own session), send its last line as one spool note to the
+# @description dispatch lease holder, answer RESUME-DONE <rc>, exit; that
+# @description claude is also the proof the new login works. When it does not
+# @description start, fails or never answers RESUME-DONE, the replicator logs
+# @description it and runs the same action itself (no model in that path, so
+# @description a spent limit still heals). changed=no runs the shell action
+# @description alone: only seats stuck on the login or limit screen restart.
+# @description Prints names, the account label and
 # @description times only, never a byte of the sign-in. The login is the fleet
 # @description agent user's (box.env SPOOL_AGENT_USER, passed to the sync as
 # @description CRED_AGENT_USER), whatever user the cron runs as; none named =
@@ -41,11 +58,14 @@
 # @param AUTH_REPLICA_SYNC_CMD (optional, tests) - the sync, default do_spl_agent_cred_sync
 # @param AUTH_REPLICA_STATE_DIR (optional) - default <var app dir>/auth-replica
 # @param AUTH_REPLICA_TMP (optional, tests) - the parent of the 0700 directory, default /dev/shm
+# @param AUTH_REPLICA_CHECKER_CMD (optional, tests) - stands in for the checker claude: gets the prompt as $1
+# @param AUTH_REPLICA_CHECKER_TIMEOUT (optional) - s the checker claude may run, default 900
+# @param AUTH_REPLICA_RESUME_CMD (optional, tests) - the resume action, default do_spl_auth_replica_resume
 # @example ./run -a do_spl_auth_replicator
 # @example AUTH_REPLICA_FORCE=1 DRY_RUN=0 ./run -a do_spl_auth_replicator
 #------------------------------------------------------------------------------
 do_spl_auth_replicator() {
-  local dry="${DRY_RUN:-1}" here st every last now d out rc fsha user
+  local dry="${DRY_RUN:-1}" here st every last now d out rc fsha user before after aexp
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   user="$(spl_auth_replica_agent_user 2>&1)" || { _ar_say "$user"; return 2; }
   here="$(spl_box_key SPOOL_BOX_TAG)"
@@ -63,15 +83,71 @@ do_spl_auth_replicator() {
   out="$(_ar_fetch "$d")"; rc=$?
   if ((rc != 0)); then rm -rf -- "$d"; _ar_refused "$out" "$now" "$st" "$dry"; return; fi
   _ar_say "fetched $(jq -r '"\(.account_label) expires \(.expires_at), published \(.published_at)"' <<<"$out" 2>/dev/null)"
+  before="$(spl_auth_replica_cred "$user" stat 2>/dev/null | cut -d' ' -f1)"
   fsha="$(sha256sum "$d/$(spl_auth_replica_files files | sed -n 1p)" 2>/dev/null | cut -c1-12)"
   CRED_AGENT_USER="$user" CRED_VENDOR=claude CRED_SRC_BOX=auth-replica CRED_DST_BOX="$here" CRED_PEERS="auth-replica=$d" SPOOL_BOX_TAG="$here" \
-    CRED_PEER_CMD="bash $PROJ_PATH/src/bash/scripts/auth-replica-peer.sh" DRY_RUN="$dry" ${AUTH_REPLICA_SYNC_CMD:-do_spl_agent_cred_sync}
+    CRED_PEER_CMD="bash $PROJ_PATH/src/bash/scripts/auth-replica-peer.sh" CRED_ALWAYS=1 DRY_RUN="$dry" ${AUTH_REPLICA_SYNC_CMD:-do_spl_agent_cred_sync}
   rc=$?
   rm -rf -- "$d"
   ((dry == 0 && rc == 0)) && printf '%s\n' "$now" >"$st/replicator.last"
   ((dry == 0 && rc == 0)) && [[ -n "$fsha" && "$(spl_auth_replica_cred "$user" stat 2>/dev/null | cut -d' ' -f1)" == "$fsha" ]] &&
     printf '%s\n' "$fsha" >"$st/fetched.sha"
-  return "$rc"
+  ((dry == 0 && rc == 0)) || return "$rc"
+  read -r after aexp _ < <(spl_auth_replica_cred "$user" stat 2>/dev/null)
+  _ar_say "login ${before:-none} -> ${after:-none}, expires $(_ar_utc "$aexp"), changed=$([[ "${before:-none}" != "${after:-none}" ]] && echo yes || echo no)"
+  if [[ "${before:-none}" != "${after:-none}" ]]; then _ar_checker "$st" "$user" "$here"; else _ar_resume 0; fi
+  return 0
+}
+
+_ar_utc() { [[ "$1" =~ ^[0-9]+$ ]] && date -u -d "@$(($1 / 1000))" +%FT%TZ || echo '?'; }
+
+# _ar_resume <changed>: the shell resume, its lines indented; its exit is
+# reported, never the replicator's.
+_ar_resume() {
+  local rc
+  [[ -n "${AUTH_REPLICA_RESUME_CMD:-}" ]] || declare -F do_spl_auth_replica_resume >/dev/null ||
+    source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-auth-replica-resume.func.sh"
+  AUTH_REPLICA_CHANGED="$1" DRY_RUN=0 ${AUTH_REPLICA_RESUME_CMD:-do_spl_auth_replica_resume} 2>&1 | sed 's/^/  /'
+  rc="${PIPESTATUS[0]}"; ((rc == 0)) || _ar_say "WARN the resume exited $rc"
+  return 0
+}
+
+# _ar_checker <state dir> <user> <tag>: ONE plain claude after a renewal
+# (owner 3daa84d5); RESUME-DONE in its answer = it ran the resume, else the
+# shell resume runs here. Another checker running = skipped.
+_ar_checker() {
+  local out rc
+  exec 7>>"$1/checker.lock" || { _ar_resume 1; return 0; }
+  flock -n 7 || { _ar_say "checker: another one runs - skipped"; exec 7>&-; return 0; }
+  out="$(_ar_claude "$2" "$(_ar_prompt "$3")" 2>&1)"; rc=$?
+  exec 7>&-
+  if ((rc == 0)) && grep -qE '^RESUME-DONE [0-9]+$' <<<"$out"; then
+    _ar_say "checker: claude ran the resume, $(grep -E '^RESUME-DONE [0-9]+$' <<<"$out" | tail -n 1)"; return 0
+  fi
+  _ar_say "WARN checker: the claude did not finish (exit $rc: $(tail -n 1 <<<"$out" | cut -c1-160)); the shell resume runs instead"
+  _ar_resume 1
+}
+
+# _ar_claude <user> <prompt>: claude -p as the agent user, in this checkout.
+_ar_claude() {
+  if [[ -n "${AUTH_REPLICA_CHECKER_CMD:-}" ]]; then bash -c "$AUTH_REPLICA_CHECKER_CMD \"\$1\"" _ "$2"; return; fi
+  local t="${AUTH_REPLICA_CHECKER_TIMEOUT:-900}" run=()
+  [[ "$t" =~ ^[1-9][0-9]*$ ]] || t=900
+  [[ "$1" == "$(id -un)" ]] || run=(sudo -n -u "$1" -H)
+  "${run[@]}" bash -lc 'cd "$1" && exec timeout "$2" claude -p --dangerously-skip-permissions "$3"' _ "$PROJ_PATH" "$t" "$2" </dev/null
+}
+
+# _ar_prompt <tag>: the checker's fixed prompt.
+_ar_prompt() {
+  local send="$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh" to from
+  declare -F _lc_alert_to >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-agent-login-check.func.sh"
+  _lc_deps
+  SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
+  to="$(LC_TAG="$1" _lc_alert_to 2>/dev/null)"; from="$(_lc_alert_from 2>/dev/null)"
+  printf '%s\n' "You are the Auth Replicator's checker on box $1: a new Claude login was just installed here. Do exactly these steps, nothing else:" \
+    "1. Run: cd $PROJ_PATH && AUTH_REPLICA_CHANGED=1 DRY_RUN=0 ./run -a do_spl_auth_replica_resume ; echo RC=\$?" \
+    "2. Run: SPOOL_ROOT=$SPOOL_ROOT bash $send --from ${from:-orchestrator} --to ${to:-orchestrator} --kind note --task dispatch-auth-replica-resume --no-ask --body '<the auth-replica-resume@ line of step 1>'" \
+    "3. Answer with one line, exactly: RESUME-DONE <the RC of step 1>. Then stop."
 }
 
 _ar_say() { echo "auth-replicator: $*"; }

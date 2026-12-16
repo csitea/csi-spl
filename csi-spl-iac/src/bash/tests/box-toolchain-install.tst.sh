@@ -21,12 +21,17 @@
 #          7. DRY_RUN=0 without AGENT_ID -> refused, nothing fetched
 #          9. (SPL-8160) a failed gawk prev.tsv save stops before any
 #             install: rc 4, no apt-get, no journal line
+#         10. (SPL-8160) a <tool>-<version> dir that was there before the
+#             install gets no home row and survives undo
+#         11. (SPL-8160) undo skips each unsafe home row (outside the prefix,
+#             a subpath, a symlink, relative, .., empty) and deletes nothing
 #          8. the real cnf: both arches pinned with a 64-hex sha256, each
 #             version at or above its floor, the floors the brief names
 #
 #          CONTROLS: cases 1..3 must go red against a no-op action, and case
 #          3/6 against a copy that saves the old links AFTER linking (the undo
-#          would restore the new link): a check that cannot fail proves nothing.
+#          would restore the new link), and case 11 against a copy whose home
+#          guard always passes: a check that cannot fail proves nothing.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -201,6 +206,33 @@ case_gawk_save_fail() {
     grep -q 'prev.tsv.*nothing installed' <<<"$out" ||
     { echo "rc $rc: $out"; return 1; }
 }
+# case_home_kept: 10, the node home already there before the install
+case_home_kept() {
+  local out rc=0 bak
+  reset_box
+  mkdir -p "$tmp/prefix/node-99.0.0/keep"
+  out=$(DRY_RUN=0 AGENT_ID=c-t TOOLCHAIN_TOOLS=node run_tc) || rc=$?
+  bak=$(find "$tmp/backups" -maxdepth 1 -name "*-c-t-toolchain" 2>/dev/null | sed -n 1p)
+  [[ "$rc" == 0 && -n "$bak" ]] && ! grep -q $'\thome\t' "$bak/prev.tsv" || { echo "rc $rc: $out"; return 1; }
+  out=$(DRY_RUN=0 AGENT_ID=c-t TOOLCHAIN_CMD=undo TOOLCHAIN_UNDO_DIR="$bak" run_tc) || rc=$?
+  [[ "$rc" == 0 && -d "$tmp/prefix/node-99.0.0/keep" && ! -e "$tmp/bin/node" ]] || { echo "rc $rc: $out"; return 1; }
+}
+# case_home_unsafe: 11, hand-made home rows undo must refuse
+case_home_unsafe() {
+  local out rc=0 d="$tmp/unsafe" p
+  reset_box
+  mkdir -p "$d" "$tmp/outside/node-data" "$tmp/prefix/node-1.0.0/sub" "$tmp/prefix/real"
+  ln -s "$tmp/prefix/real" "$tmp/prefix/node-link"
+  : >"$d/prev.tsv"
+  for p in "$tmp/outside/node-data" "$tmp/prefix/node-1.0.0/sub" "$tmp/prefix/node-link" "$tmp/prefix/node-link/" \
+    "$tmp/prefix/node-../real" "prefix/node-1.0.0" "$tmp/prefix/node-" ""; do
+    printf 'node\thome\t%s\n' "$p" >>"$d/prev.tsv"
+  done
+  out=$(DRY_RUN=0 AGENT_ID=c-t TOOLCHAIN_CMD=undo TOOLCHAIN_UNDO_DIR="$d" run_tc) || rc=$?
+  [[ "$rc" == 0 && -d "$tmp/outside/node-data" && -d "$tmp/prefix/node-1.0.0/sub" && -L "$tmp/prefix/node-link" ]] &&
+    [[ -d "$tmp/prefix/real" && "$(grep -c '^skip home row' <<<"$out")" == 8 ]] && ! grep -q '^remove ' <<<"$out" ||
+    { echo "rc $rc: $out"; return 1; }
+}
 # case_undo: 6 (after 3)
 case_undo() {
   local out rc=0 bak
@@ -223,6 +255,8 @@ if case_real; then pass "3: DRY_RUN=0 fetches, checks, saves the old links, link
 if case_again; then pass "4: at the floor a second run does nothing"; else fail "4: idempotent"; fi
 if case_undo; then pass "6: undo restores the saved link, removes the new ones, the <tool>-<version> dirs and gawk; check BELOW again"; else fail "6: undo"; fi
 if case_gawk_save_fail; then pass "9: a failed gawk prev.tsv save -> rc 4, no apt-get, no journal line"; else fail "9: gawk save fail"; fi
+if case_home_kept; then pass "10: a <tool>-<version> dir there before the install gets no home row and survives undo"; else fail "10: home kept"; fi
+if case_home_unsafe; then pass "11: undo skips 8 unsafe home rows and deletes nothing"; else fail "11: unsafe home rows"; fi
 if case_mismatch; then pass "5: sha256 mismatch -> rc 7, nothing linked or journaled"; else fail "5: sha256 mismatch"; fi
 reset_box
 out=$(DRY_RUN=0 run_tc); rc=$?
@@ -259,6 +293,14 @@ if ! diff -q "$RUN_DIR/box-toolchain-install.func.sh" "$tmp/late-save.func.sh" >
   ! FUNC="$tmp/late-save.func.sh" case_real >/dev/null; then
   pass "control: case 3 red with the old links saved after linking"
 else fail "control: case 3 stayed green with the old links saved after linking"; fi
+
+# CONTROL 3: a home guard that always passes -> case 11 red
+sed 's/^  \[\[ "\$2" == "\$pre\/\$1-"\* \]\] || return 1$/  return 0/' \
+  "$RUN_DIR/box-toolchain-install.func.sh" > "$tmp/open-guard.func.sh"
+if ! diff -q "$RUN_DIR/box-toolchain-install.func.sh" "$tmp/open-guard.func.sh" >/dev/null &&
+  ! FUNC="$tmp/open-guard.func.sh" case_home_unsafe >/dev/null; then
+  pass "control: case 11 red with a home guard that always passes"
+else fail "control: case 11 stayed green with a home guard that always passes"; fi
 
 if (( fails )); then echo "box-toolchain-install: $fails FAILED"; exit 1; fi
 echo "box-toolchain-install: all PASSED"

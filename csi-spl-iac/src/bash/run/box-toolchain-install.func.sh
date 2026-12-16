@@ -139,7 +139,7 @@ _btc_save() {
       elif [[ -e "$p" ]]; then _bpi_sudo cp -a "$p" "$2/files/$n" && printf '%s\tfile\t\n' "$n"
       else printf '%s\tabsent\t\n' "$n"; fi
     done
-    [[ -e "$3" ]] || printf '%s\thome\t%s\n' "$1" "$3"
+    [[ -e "$3" || -L "$3" ]] || printf '%s\thome\t%s\n' "$1" "$3"
   } | _bpi_sudo tee -a "$2/prev.tsv" >/dev/null
 }
 
@@ -256,6 +256,15 @@ _btc_install() {
   _btc_check || return 5
 }
 
+# _btc_home_ok <tool> <path>: path is exactly TOOLCHAIN_PREFIX/<tool>-<version>,
+# one segment, no .., neither it nor the prefix a symlink: the only rm -rf undo does
+_btc_home_ok() {
+  local pre="${TOOLCHAIN_PREFIX:-/usr/local/lib/csi-spl-toolchain}" v
+  [[ "$2" == "$pre/$1-"* ]] || return 1
+  v="${2#"$pre/$1-"}"
+  [[ -n "$v" && "$v" != */* && "$v" != *..* && "$pre" == /* && ! -L "$2" && ! -L "$pre" ]]
+}
+
 # _btc_undo_row <name> <kind> <target> <dir>: restore one saved bin entry
 _btc_undo_row() {
   local p="${TOOLCHAIN_BIN_DIR:-/usr/local/bin}/$1"
@@ -263,7 +272,7 @@ _btc_undo_row() {
     link) echo "restore $p -> $3" ;;
     file) echo "restore $p from $4/files/$1" ;;
     absent) echo "remove $p" ;;
-    home) [[ "$3" == /*/"$1"-* && "$3" != *..* ]] || { echo "skip home row $1 '$3' (not a <tool>-<version> dir)"; return 0; }
+    home) _btc_home_ok "$1" "$3" || { echo "skip home row $1 '$3' (not a TOOLCHAIN_PREFIX/<tool>-<version> dir)"; return 0; }
       echo "remove $3" ;;
     apt) [[ "$3" == 1 ]] && { echo "keep gawk (installed before)"; return 0; }
       echo "remove gawk (apt)" ;;

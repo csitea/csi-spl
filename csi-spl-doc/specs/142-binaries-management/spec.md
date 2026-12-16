@@ -319,7 +319,9 @@ apt has no newer Node or jq. The pins and floors are cnf
   alternative at gawk.
 - `undo` with `TOOLCHAIN_UNDO_DIR=<that backup>` restores each saved link or
   file, removes each new one and each `<tool>-<version>` dir that install
-  created (a `home` row of `prev.tsv`). It removes gawk only when that
+  created (a `home` row of `prev.tsv`; undo removes only a path that is
+  exactly `TOOLCHAIN_PREFIX/<tool>-<version>`, one segment, no symlink, and
+  skips any other row). It removes gawk only when that
   install added it; a gawk row that cannot be saved stops the install before
   apt runs (exit 4, SPL-8160).
 

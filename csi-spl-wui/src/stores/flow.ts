@@ -13,6 +13,7 @@ import type { FlowLine } from '~/utils/flow-fold.mjs'
 import { FLOW_SCOPE_KEY, FLOW_SEEN_KEY, parseFlowCounts, parseFlowKeys, parseFlowScope, railFromUnread, syncAppBadge } from '~/utils/flow-badge.mjs'
 import type { FlowCounts, FlowKind, FlowScope } from '~/utils/flow-badge.mjs'
 import { storageGet } from '~/utils/prefs.mjs'
+import { flowCountsGate } from '~/utils/flow-counts-gate.mjs'
 import type { SpoolMessage } from '~/types/spool'
 
 /**
@@ -100,6 +101,8 @@ function flowState(api: ReturnType<typeof useSpoolApi>) {
     rowKeys: useFlowKeys(),
     badgeOn: false,
     following: false,
+    /** SPL-8183 F2: the badge's count read, one at a time (made by the first readCounts). */
+    countsGate: null as ReturnType<typeof flowCountsGate> | null,
   }
 }
 
@@ -205,6 +208,8 @@ function setCounts(f: Flow, c: unknown, u: unknown, k?: unknown) {
   }
   const perRow = parseFlowKeys(k)
   if (perRow) f.rowKeys.value = perRow
+  /* fresh counts (a live frame, a Mine page): a count read that is still due is not needed */
+  if (next) f.countsGate?.fresh()
   if (!f.counts.value) return
   f.available.value = true
   f.badge.value = f.counts.value.total
@@ -269,18 +274,32 @@ async function readMine(f: Flow, before: string, refresh = false) {
   }
 }
 
-/** The badge alone (startup, reconnect): one statement on the hub. */
-async function readCounts(f: Flow) {
+/** The badge alone: one statement on the hub. Rejects; the gate and the mock callers handle it. */
+async function fetchCounts(f: Flow) {
   const api = f.api
   try {
     const r = await withSessionRetry(api, () => api.listFlow({ countsOnly: true, self: self() }))
     setCounts(f, r.counts, r.unread, r.keys)
-  } catch (e) {
-    flowRefused(f, e)
+  } finally {
+    /* SPL-2815: after the render that showed them (the sidebar's swell waits) */
+    const read = useFlowCountsRead()
+    if (!read.value) void nextTick(() => { read.value = true })
   }
-  /* SPL-2815: after the render that showed them (the sidebar's swell waits) */
-  const read = useFlowCountsRead()
-  if (!read.value) void nextTick(() => { read.value = true })
+}
+
+/** The mock re-reads after a mark (it has no socket to push the counts). */
+async function readCountsNow(f: Flow) {
+  await fetchCounts(f).catch((e) => { flowRefused(f, e) })
+}
+
+/**
+ * The badge on startup (now) and on a reconnect or an archive (after the
+ * settle), through the gate (SPL-8183 F2): one read in flight, none when a
+ * frame or a Mine page brought the counts meanwhile, backed off after a 503.
+ */
+function readCounts(f: Flow, settleMs?: number) {
+  f.countsGate ||= flowCountsGate({ read: () => fetchCounts(f), failed: (e) => { flowRefused(f, e) } })
+  return f.countsGate.ask(settleMs)
 }
 
 /** Start the number (the sidebar calls this once, lazily): counts now, then the hub's frames. */
@@ -299,8 +318,9 @@ function startBadge(f: Flow) {
     if (f.mineLoaded.value) void readMine(f, '', true)
   })
   /* owner (t1 56b8cc17): an archived topic leaves every unread number at once */
-  window.addEventListener('spool:topic-archived', () => { void readCounts(f) }) /* spool-client-lazy archiveTopic */
-  void readCounts(f)
+  /* the hub pushes the counts after an archive, so the read waits the settle; the mock has no socket: now */
+  window.addEventListener('spool:topic-archived', () => { void readCounts(f, f.api.mock ? 0 : undefined) }) /* spool-client-lazy archiveTopic */
+  void readCounts(f, 0)
 }
 
 /**
@@ -315,7 +335,7 @@ async function seen(f: Flow) {
   syncAppBadge(navigator, 0)
   try {
     await f.api.markFlow({ [FLOW_SEEN_KEY]: { ts: new Date().toISOString() } })
-    if (f.api.mock) await readCounts(f)
+    if (f.api.mock) await readCountsNow(f)
   } catch {
     /* the next open marks it again; the hub's next frame corrects the number */
   }
@@ -396,7 +416,7 @@ function markOpened(f: Flow, key: string) {
   if (!line || !line.unread) return
   f.mine.value = f.mine.value.map((r) => (r.key === key ? { ...r, unread: false } : r))
   void f.api.markFlow(flowLineMark(line))
-    .then(() => (f.api.mock ? readCounts(f) : undefined))
+    .then(() => (f.api.mock ? readCountsNow(f) : undefined))
     .catch(() => { /* the place's own read mark still covers it later */ })
 }
 
@@ -417,7 +437,8 @@ export const useFlowStore = defineStore('flow', () => {
     member, viewing, chipCounts, memberRefused,
     setMember: (id: string) => setMember(f, id),
     startBadge: () => startBadge(f),
-    readCounts: () => readCounts(f),
+    /** Read the counts now (the mock after a mark, e2e). */
+    readCounts: () => readCountsNow(f),
     seen: () => seen(f),
     /** The pane shows (true) or hides (false). */
     setPaneOpen(on: boolean) {

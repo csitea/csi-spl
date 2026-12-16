@@ -108,3 +108,23 @@ Only suggested, not shown:
 
 No alert policy change is proposed: each of these 503s is a real answer a
 member saw. C3 stays with SPL-6724.
+
+## 5. Fix F2: the browser asks for the count once (SPL-8190)
+
+Before: `readCounts` in `csi-spl-wui/src/stores/flow.ts` sent one
+`counts_only` request at startup, one per WebSocket reconnect and one per
+archived topic, with no limit: a burst of reconnects (an instance start, a
+tab waking) was a burst of count reads, each holding a hub connection up to
+the 5 s view limit, and a `503 view_timeout` was simply asked again at the
+next reconnect. Now every one of those reads goes through one gate
+(`csi-spl-wui/src/utils/flow-counts-gate.mjs`): one read in flight; a
+reconnect or an archive asks after a 2 s settle, so a burst is one read, and
+none at all when a live `flow` frame or a Mine page brings the counts in that
+time (a frame from before the ask does not count: the socket was down since,
+and the hub pushes no counts on connect); after a 503 or 429 the next read
+waits 10 s, 30 s, 90 s, then 300 s (the cap), and reconnects during the wait
+add none. The badge shows the same counts. The mock bundle still re-reads at
+once after a mark. Test: `csi-spl-wui/tests/unit/flow-counts-gate.test.mjs`
+(8 reconnects -> 1 read; the back-off steps; red with the store reverted to
+master, 3 of 13 fail, and with the gate replaced by a read per ask, 5 of 13
+fail). The query itself is F1 (`csi-spl-api`), a separate lane.

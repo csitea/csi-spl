@@ -43,40 +43,103 @@ const AuthReplicaArmor = "-----BEGIN AGE ENCRYPTED FILE-----"
 var ErrAuthReplicaRow = errors.New("auth replica row refused: a field is out of its bounds")
 
 // The refusals of AuthReplicaGuard (the return path, owner HUM-10 poll
-// 884e6c2e Q1 = B, msg 57d3813f).
+// 884e6c2e Q1 = B, msg 57d3813f; the newest login wins, SPL-8158, owner
+// HUM-10 t1 45c362c9 answer 6e8417bd).
 var (
 	ErrAuthReplicaNoBlob       = errors.New("auth replica: no stored copy to renew")
 	ErrAuthReplicaOtherAccount = errors.New("auth replica: the stored copy is of another account")
 	ErrAuthReplicaNotNewer     = errors.New("auth replica: the stored copy expires later")
+	ErrAuthReplicaStaleSignIn  = errors.New("auth replica: the stored copy is of a newer sign-in")
+	ErrAuthReplicaSignInFuture = errors.New("auth replica: the sign-in time is ahead of the hub's clock")
 )
+
+// AuthReplicaSkew is the clock skew a sign-in time is trusted within: a
+// claim made without the stored generation wins only when it is later than
+// the stored sign-in by more than this, and is refused when it is ahead of
+// the hub's clock by more than this.
+const AuthReplicaSkew = 10 * time.Minute
+
+// AuthReplicaSignIn is a put's sign-in claim: a human signed in on the
+// publishing box (an account switch, or a login after a dead one). At is
+// when the box saw it, BaseGen the stored generation the box knew then
+// (0 = none known).
+type AuthReplicaSignIn struct {
+	At      time.Time
+	BaseGen int64
+}
 
 // AuthReplicaGuard is the rule a put passes against the stored copy, checked
 // under the stored row's lock, so two boxes publishing at once leave the
-// newer copy stored whichever lands first.
+// winner stored whichever lands first. Now is the hub's clock (zero = the
+// put's PublishedAt).
+//
+// A put with no sign-in claim is a renewal:
 //   - a replica (Replica) only renews: a stored copy of the same account
 //     that expires strictly earlier, or at the same expiry its own copy
 //     (a re-seal: a box joined or left, and no other box holds that copy);
-//   - the source may switch the account (the owner's own /login), and
-//     re-seal at the same expiry (a box joined or left), never store an
-//     older copy of the same account.
-type AuthReplicaGuard struct{ Replica bool }
+//   - the source also stores the first copy and re-seals at the same expiry
+//     (a box joined or left), never an older copy;
+//   - neither switches the account (other_account): only a sign-in does.
+//
+// A put with a sign-in claim (SignIn), from any trusted box, any account:
+//   - stored when BaseGen is the stored generation (nobody signed in since
+//     the box last read the hub: no clock is compared), or when its time is
+//     later than the stored sign-in by more than AuthReplicaSkew (a box that
+//     signed in while it could not reach the hub); else stale_signin;
+//   - on that time path a time ahead of Now by more than AuthReplicaSkew is
+//     signin_future (a fast clock never outranks a sign-in);
+//   - stored, it is the next generation, signed in at min(At, Now).
+//
+// A renewal keeps the stored generation and sign-in time.
+type AuthReplicaGuard struct {
+	Replica bool
+	Now     time.Time
+}
 
-// Check is b's refusal against old (nil = none stored), nil = b may be stored.
-func (g AuthReplicaGuard) Check(old *AuthReplicaBlob, b AuthReplicaBlob) error {
+// Check is b's refusal against old (nil = none stored), nil = b may be
+// stored; it sets b's SigninGen and SignedInAt to what is stored.
+func (g AuthReplicaGuard) Check(old *AuthReplicaBlob, b *AuthReplicaBlob) error {
+	if g.Now.IsZero() {
+		g.Now = b.PublishedAt
+	}
+	if b.SignIn != nil {
+		return g.checkSignIn(old, b)
+	}
 	switch {
 	case old == nil && g.Replica:
 		return ErrAuthReplicaNoBlob
 	case old == nil:
+		b.SigninGen, b.SignedInAt = 1, g.Now
 		return nil
-	case g.Replica && b.AccountLabel != old.AccountLabel:
+	case b.AccountLabel != old.AccountLabel:
 		return ErrAuthReplicaOtherAccount
 	case g.Replica && b.ExpiresAt.Equal(old.ExpiresAt) && b.PublishedBy == old.PublishedBy:
-		return nil
 	case g.Replica && !b.ExpiresAt.After(old.ExpiresAt):
 		return ErrAuthReplicaNotNewer
-	case b.AccountLabel == old.AccountLabel && b.ExpiresAt.Before(old.ExpiresAt):
+	case b.ExpiresAt.Before(old.ExpiresAt):
 		return ErrAuthReplicaNotNewer
 	}
+	b.SigninGen, b.SignedInAt = old.SigninGen, old.SignedInAt
+	return nil
+}
+
+// checkSignIn is Check for a put with a sign-in claim.
+func (g AuthReplicaGuard) checkSignIn(old *AuthReplicaBlob, b *AuthReplicaBlob) error {
+	at := b.SignIn.At
+	if at.After(g.Now) {
+		at = g.Now
+	}
+	switch {
+	case old == nil:
+		b.SigninGen, b.SignedInAt = 1, at
+		return nil
+	case b.SignIn.BaseGen == old.SigninGen:
+	case b.SignIn.At.After(g.Now.Add(AuthReplicaSkew)):
+		return ErrAuthReplicaSignInFuture
+	case !at.After(old.SignedInAt.Add(AuthReplicaSkew)):
+		return ErrAuthReplicaStaleSignIn
+	}
+	b.SigninGen, b.SignedInAt = old.SigninGen+1, at
 	return nil
 }
 
@@ -104,6 +167,12 @@ type AuthReplicaBlob struct {
 	ExpiresAt    time.Time
 	PublishedBy  string
 	PublishedAt  time.Time
+	// SigninGen and SignedInAt are the stored copy's sign-in generation and
+	// time (rdb 0396): a renewal keeps them, an accepted sign-in moves them.
+	SigninGen  int64
+	SignedInAt time.Time
+	// SignIn is a put's sign-in claim (nil = a renewal); never stored.
+	SignIn *AuthReplicaSignIn
 }
 
 func (b AuthReplicaBlob) valid() bool {
@@ -150,9 +219,10 @@ type AuthReplica interface {
 	// ListAuthReplicaBoxes is every trust of tenant, live and revoked, by box.
 	ListAuthReplicaBoxes(ctx context.Context, tenant string) ([]AuthReplicaBox, error)
 	// PutAuthReplicaBlob replaces kind's sealed copy when g passes against
-	// the stored one, atomically: ErrAuthReplicaNoBlob,
-	// ErrAuthReplicaOtherAccount, ErrAuthReplicaNotNewer otherwise.
-	PutAuthReplicaBlob(ctx context.Context, tenant string, b AuthReplicaBlob, g AuthReplicaGuard) error
+	// the stored one, atomically, and answers the stored sign-in generation:
+	// ErrAuthReplicaNoBlob, ErrAuthReplicaOtherAccount, ErrAuthReplicaNotNewer,
+	// ErrAuthReplicaStaleSignIn, ErrAuthReplicaSignInFuture otherwise.
+	PutAuthReplicaBlob(ctx context.Context, tenant string, b AuthReplicaBlob, g AuthReplicaGuard) (int64, error)
 	// GetAuthReplicaBlob is kind's sealed copy. ErrNotFound: none published.
 	GetAuthReplicaBlob(ctx context.Context, tenant, kind string) (AuthReplicaBlob, error)
 	// AddAuthReplicaAudit appends one audit row.

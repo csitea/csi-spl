@@ -110,50 +110,69 @@ func (s *Postgres) ListAuthReplicaBoxes(ctx context.Context, tenant string) ([]A
 
 // PutAuthReplicaBlob replaces a sealed copy when g passes (AuthReplica):
 // the stored row is read FOR UPDATE, so a concurrent put waits and then
-// checks against the copy this one stored. With no row yet only the source
-// inserts (a replica's put is ErrAuthReplicaNoBlob) and a workspace has one
-// live source, so the insert has no racing guard to skip.
-func (s *Postgres) PutAuthReplicaBlob(ctx context.Context, tenant string, b AuthReplicaBlob, g AuthReplicaGuard) error {
+// checks against the copy this one stored. With no row yet any box with a
+// sign-in may insert (SPL-8158), so the insert is ON CONFLICT DO NOTHING:
+// a put that lost that race checks again against the row that won.
+func (s *Postgres) PutAuthReplicaBlob(ctx context.Context, tenant string, b AuthReplicaBlob, g AuthReplicaGuard) (int64, error) {
 	if !b.valid() {
-		return ErrAuthReplicaRow
+		return 0, ErrAuthReplicaRow
 	}
-	rc := append([]string(nil), b.Recipients...)
-	sort.Strings(rc)
-	return s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
-		var o AuthReplicaBlob
-		var old *AuthReplicaBlob
-		err := tx.QueryRow(ctx, `SELECT account_label, expires_at, published_by FROM auth_replica_blobs
-			WHERE tenant_id = $1 AND kind = $2 FOR UPDATE`, tenant, b.Kind).Scan(&o.AccountLabel, &o.ExpiresAt, &o.PublishedBy)
-		switch {
-		case err == nil:
-			old = &o
-		case !errors.Is(err, pgx.ErrNoRows):
-			return err
+	b.Recipients = append([]string(nil), b.Recipients...)
+	sort.Strings(b.Recipients)
+	var gen int64
+	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
+		for try := 0; try < 2; try++ {
+			c := b
+			stored, err := pgPutAuthReplicaBlob(ctx, tx, tenant, &c, g)
+			if err != nil || stored {
+				gen = c.SigninGen
+				return err
+			}
 		}
-		if err := g.Check(old, b); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO auth_replica_blobs
-			(tenant_id, kind, sealed, recipients, account_label, expires_at, published_by, published_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-			ON CONFLICT (tenant_id, kind) DO UPDATE SET sealed = EXCLUDED.sealed, recipients = EXCLUDED.recipients,
-				account_label = EXCLUDED.account_label, expires_at = EXCLUDED.expires_at,
-				published_by = EXCLUDED.published_by, published_at = EXCLUDED.published_at`,
-			tenant, b.Kind, b.Sealed, rc, b.AccountLabel, b.ExpiresAt.UTC(), b.PublishedBy, b.PublishedAt.UTC())
-		return err
+		return errors.New("auth replica: the copy row changed twice under the put")
 	})
+	return gen, err
+}
+
+// pgPutAuthReplicaBlob is one guarded write of b under tx; stored false =
+// another put inserted the first row meanwhile (check again).
+func pgPutAuthReplicaBlob(ctx context.Context, tx pgx.Tx, tenant string, b *AuthReplicaBlob, g AuthReplicaGuard) (bool, error) {
+	var o AuthReplicaBlob
+	var old *AuthReplicaBlob
+	err := tx.QueryRow(ctx, `SELECT account_label, expires_at, published_by, signin_gen, signed_in_at FROM auth_replica_blobs
+		WHERE tenant_id = $1 AND kind = $2 FOR UPDATE`, tenant, b.Kind).Scan(&o.AccountLabel, &o.ExpiresAt, &o.PublishedBy, &o.SigninGen, &o.SignedInAt)
+	switch {
+	case err == nil:
+		old = &o
+	case !errors.Is(err, pgx.ErrNoRows):
+		return false, err
+	}
+	if err := g.Check(old, b); err != nil {
+		return false, err
+	}
+	args := []any{tenant, b.Kind, b.Sealed, b.Recipients, b.AccountLabel, b.ExpiresAt.UTC(), b.PublishedBy, b.PublishedAt.UTC(),
+		b.SigninGen, b.SignedInAt.UTC()}
+	const cols = `(tenant_id, kind, sealed, recipients, account_label, expires_at, published_by, published_at, signin_gen, signed_in_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`
+	if old == nil {
+		tag, err := tx.Exec(ctx, `INSERT INTO auth_replica_blobs `+cols+` ON CONFLICT (tenant_id, kind) DO NOTHING`, args...)
+		return err == nil && tag.RowsAffected() == 1, err
+	}
+	_, err = tx.Exec(ctx, `UPDATE auth_replica_blobs SET sealed = $3, recipients = $4, account_label = $5, expires_at = $6,
+		published_by = $7, published_at = $8, signin_gen = $9, signed_in_at = $10 WHERE tenant_id = $1 AND kind = $2`, args...)
+	return err == nil, err
 }
 
 // GetAuthReplicaBlob is a sealed copy (AuthReplica).
 func (s *Postgres) GetAuthReplicaBlob(ctx context.Context, tenant, kind string) (AuthReplicaBlob, error) {
 	b := AuthReplicaBlob{Kind: kind}
-	err := s.queryRowTenant(ctx, tenant, `SELECT sealed, recipients, account_label, expires_at, published_by, published_at
-		FROM auth_replica_blobs WHERE tenant_id = $1 AND kind = $2`, []any{tenant, kind},
-		&b.Sealed, &b.Recipients, &b.AccountLabel, &b.ExpiresAt, &b.PublishedBy, &b.PublishedAt)
+	err := s.queryRowTenant(ctx, tenant, `SELECT sealed, recipients, account_label, expires_at, published_by, published_at,
+		signin_gen, signed_in_at FROM auth_replica_blobs WHERE tenant_id = $1 AND kind = $2`, []any{tenant, kind},
+		&b.Sealed, &b.Recipients, &b.AccountLabel, &b.ExpiresAt, &b.PublishedBy, &b.PublishedAt, &b.SigninGen, &b.SignedInAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AuthReplicaBlob{}, ErrNotFound
 	}
-	b.ExpiresAt, b.PublishedAt = b.ExpiresAt.UTC(), b.PublishedAt.UTC()
+	b.ExpiresAt, b.PublishedAt, b.SignedInAt = b.ExpiresAt.UTC(), b.PublishedAt.UTC(), b.SignedInAt.UTC()
 	return b, err
 }
 

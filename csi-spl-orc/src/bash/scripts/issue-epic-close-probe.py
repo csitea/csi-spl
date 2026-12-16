@@ -107,6 +107,9 @@ def main():
             "/v1/issues",
             {
                 "title": f"SPL-1643 probe issue {i} {tag}",
+                # SPL-8203: the required Context / Why line
+                "description": "Context / Why: a probe issue of the epic close"
+                " cascade (SPL-1643); the probe closes it with its epic.",
                 "epic": epic,
                 "status": "todo",
             },

@@ -380,4 +380,69 @@ landed, a closed and a failed lane each free a slot; bands still apply; no
 duplicate placement; the stall; a control: today's placer places none of
 the rows).
 
-<!-- version: 1.0.0 · updated: 2026-10-12 · last-edit: 2026-10-12T19:10:00Z -->
+## 12. Required issue attributes
+
+Owner HUM-10, t1 457d4cd2 (msgs 07546ba0, 83fedc09, 835e06b1, 80901441,
+864d29bd): every issue says why it exists, its scope and its acceptance
+criteria, so a reader with a middle-level grasp of the spool understands it
+at a glance and can trace it back to the discussion. The attributes are
+required **at creation** of every new issue (answer A); existing issues are
+not touched. Each attribute has its own issue (SPL-8203..8207) and lane.
+
+- **Phase 1 (now):** each attribute is a `Name: value` line in the
+  Description (owner msg 835e06b1), for example
+  `Context / Why: the owner cannot trace agents' work to its discussion`.
+- **Phase 2 (later):** each attribute moves into its own NOT NULL field.
+
+Rollout (holder c-003 msg cde281a5): the writers (WUI template, agents'
+filing) and the check's code land first, with the check not yet called; the
+two doors call it in a second push, once every box's filing checkout
+carries the writers. Until then nothing is refused.
+
+The one check (SPL-8203), `api/internal/hub/issue_required_attrs.go`: a new
+issue created through the browser (`POST /v1/issues`) or by an agent
+(`spool issue create`) is refused with HTTP 400 `issue_attrs_required` when
+its description lacks a non-empty line of `IssueAttrLines`, or a check of
+`issueAttrChecks` names a field. One error names every missing field. Not
+checked: epics and features (they are the anchor), subtasks (their parent, a
+level-2 issue, carries the lines), issues the hub files itself (the blocker
+sweep, the epic-cascade bug) and every update. The hub option
+`IssueAttrs` is `required` unless set to `optional`; only the hub package's
+test setup lowers it.
+
+An attribute lane adds its line in three places that list the same names:
+`IssueAttrLines` (hub), `ISSUE_ATTR_LINES` in
+`csi-spl-wui/src/utils/issue-attrs.mjs` (the new-issue template; its unit
+test compares the two lists) and the agents' filing
+(`spl_lane_issue_attrs` in `orc/run/spl-lane-issue.func.sh`,
+`spl_issue_attrs_append` in `orc/run/spl-issue-create.func.sh`,
+`_spl_spec_attrs_env` in `orc/run/spl-spec-import-issues.func.sh`). A check
+that needs more than a present line (a value from a fixed set, an epic, a
+linked discussion) goes in `issueAttrChecks`; it may read a line with
+`IssueAttrValue`.
+
+### 12.1 Context / Why (SPL-8203)
+
+`Context / Why: <the user or system problem this issue solves>`. The name
+is matched at the start of a line in any case, a list marker or bold around
+it allowed; the value must be on the same line and not empty.
+
+- **WUI:** the new-issue form opens with `Context / Why: ` in Description;
+  once the doors refuse, the hub's refusal shows as the save error's reason.
+- **Agents:** `do_spl_lane_issue` writes the line from the brief's own
+  `Context / Why:` line, else `LANE_ISSUE_CONTEXT`, else derived from the
+  brief's heading and topic (place) or the title and topic (discussion);
+  `do_spl_issue_create` appends `ISSUE_CONTEXT`; the spec import sets it on
+  each created task row, never on an update.
+- **Not yet:** the WUI "make an issue" action on a message sends no line and
+  is refused; SPL-8212 makes it open a prefilled draft.
+
+Tests: `api/internal/hub/issue_required_attrs_internal_test.go` (the line
+rule's cases, the shared check with a second line and two checks),
+`issue_required_attrs_test.go` (both doors, with the second push: refused,
+created, epic and subtask exempt, update not checked, `optional` control);
+`csi-spl-wui/tests/unit/issue-attrs-template.test.mjs`;
+`orc/tests/spl-lane-issue.tst.sh`, `desk-actions.tst.sh`,
+`spec-import-issues.tst.sh` (the attrs cases).
+
+<!-- version: 1.1.0 · updated: 2026-12-16 · last-edit: 2026-12-16T16:40:00Z -->

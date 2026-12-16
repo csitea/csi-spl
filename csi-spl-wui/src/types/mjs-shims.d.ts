@@ -1853,6 +1853,11 @@ declare module '~/utils/issue-discussions.mjs' {
   export function discussionErrorKey(e: { status?: number, token?: string }): string
 }
 
+declare module '~/utils/issue-attrs.mjs' {
+  export const ISSUE_ATTR_LINES: readonly string[]
+  export function issueAttrsTemplate(): string
+}
+
 declare module '~/utils/issues.mjs' {
   export type IssueStatus = 'eval' | 'todo' | 'wip' | 'diss' | 'blocked' | 'onhold' | 'qas' | 'done'
   export interface Issue {

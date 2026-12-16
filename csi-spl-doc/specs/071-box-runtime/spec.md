@@ -66,7 +66,7 @@ sidecars, dev runs 1 sidecar. So the native path holds on both boxes.
 | `agent-boot-restore` | `@reboot` | `agent-boot-restore-cron.sh` | `do_spl_agent_boot_restore_install_cron` | yes |
 | `weekly-full-scan` | `0 17 * * 5` | `weekly-full-scan-cron.sh` (iac) | `do_install_weekly_full_scan_cron` (iac) | yes |
 | `box-update` | `0 0,12 * * *` (`BOX_UPDATE_CRON_SCHEDULE`) | `do_spl_box_update` | `do_spl_box_update_install_cron` (`c8ec112d0`) | not measured |
-| `box-cron:*` (4 rows) | per `cnf/box-crons/box-crons.manifest` | box sessions, graft | `do_install_box_crons` (spec 069) | no |
+| `box-cron:*` (every manifest row: 61 on 2026-12-16, main-checkout-ff below among them) | per `cnf/box-crons/box-crons.manifest` | box sessions, graft | `do_install_box_crons` (spec 069) | no |
 | `box-cron:main-checkout-ff` | `*/5` | `main-checkout-ff-cron.sh`: the main checkout follows trunk, fast-forward only (SPL-8010) | `do_install_box_crons` | not measured |
 | `peer-restart`, `peer-distill`, `peer-ensure` | spec 068 6.2 | the peer crons; they replace the two rotations and the sweep | `do_spl_peer_crons` (`APPLY=1`, owner's go) | no |
 | `pool-serve` | `* * * * *` | `do_spl_pool_serve` | `do_spl_pool_serve_install_cron` (spec 070 L3) | not built |

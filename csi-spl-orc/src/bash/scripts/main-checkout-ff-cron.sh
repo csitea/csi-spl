@@ -4,7 +4,7 @@
 # check) on trunk on its own timer (SPL-8010). Before it, that checkout moved
 # only as a side effect of a spawn (spawn-core.inc.sh _spawn_sync_main) or a
 # lane's closing step (5), so a cordoned or quiet box ran old cron code for
-# hours (deb 2026-12-14: at 04eb06272 from its 07:54Z cordon on). The
+# hours (one box on 2026-12-14: at 04eb06272 from its 07:54Z cordon on). The
 # <checkout>-desk-cron checkout already follows trunk on every line; this is
 # the same for the main one, with the main one's rules: it is a branch
 # checkout other tools read and lanes fast-forward, so it is only ever

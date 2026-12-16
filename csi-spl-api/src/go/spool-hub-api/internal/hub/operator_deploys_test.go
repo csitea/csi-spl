@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -366,14 +367,23 @@ func TestDeployReconcileStopped(t *testing.T) {
 		t.Log("Postgres store: a read cannot be made to fail on a live context; the RED CONTROL runs on the memory store")
 		return
 	}
-	rec.readErr = errors.New("db down")
 	r.Probe = func(context.Context, string) (hub.DeployServed, error) {
 		return hub.DeployServed{Version: "3.2.5", Commit: randSHA(t)}, nil
 	}
-	res := r.Tick(context.Background())
-	out := readLogs()
-	if res.Errors != 2 || !strings.Contains(out, `"level":"error"`) || !strings.Contains(out, "deploy.reconcile_read_failed") {
-		t.Errorf("RED CONTROL: a real read failure: %+v, want 2 errors logged at Error, logs:\n%s", res, out)
+	// The read's own context.Canceled or DeadlineExceeded (a driver's or a
+	// child context's) on a live tick is a failed read too, not the stop.
+	for _, readErr := range []error{
+		errors.New("db down"),
+		fmt.Errorf("read: %w", context.Canceled),
+		fmt.Errorf("read: %w", context.DeadlineExceeded),
+	} {
+		rec.readErr = readErr
+		res := r.Tick(context.Background())
+		out := readLogs()
+		if res.Errors != 2 || !strings.Contains(out, `"level":"error"`) || !strings.Contains(out, "deploy.reconcile_read_failed") ||
+			strings.Contains(out, "deploy.reconcile_stopped") {
+			t.Errorf("RED CONTROL %v: a read failure on a live context: %+v, want 2 errors logged at Error, logs:\n%s", readErr, res, out)
+		}
 	}
 }
 

@@ -599,6 +599,7 @@ When something else already listens on the satellite's `127.0.0.1:2222`, every f
 cd /opt/csi/csi-spl-desk-cron/csi-spl-orc && REVERSE_TUNNEL_FROM_BOX=<THIS_BOX> TUNNEL_LOGIN_USER=<TUNNEL_LOGIN> DRY_RUN=0 ./run -a do_clear_reverse_tunnel_listener
 ```
 
+<a id="ws-doc-1b61eb8b-0c45-4cdb-9517-9dd913517da4"></a>
 ### 12.4.6 Give satellite users a full shell on this box
 
 The forced command of 12.4.1 lets the satellite's agent run two verbs only. When the owner wants a real shell on this box from the satellite (SPL-8170, owner t1 65548771: "ssh from the sat box to it", "my key and the agents' key on sat"), a second action grants it to named satellite users, on the same tunnel. A box that has a tunnel to the satellite already (12.4.2) uses its own port: give each box its own, e.g. `TO_BOX=sat REVERSE_TUNNEL_PORT=2223 DRY_RUN=0 ./run -a do_setup_reverse_tunnel`, after checking with `ss -ltn` on the satellite that the port is free.

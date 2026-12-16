@@ -10,6 +10,9 @@
 #  1b. SPL-5325: a placed brief with no Topic: on a dispatch-<word> ask is
 #      refused at the enqueue with the placer's links line (CONTROLS: a hub
 #      uuid, a dispatch-<topic8> ask, a Topic: line all queue)
+#  1c. SPL-8125: with no ASK_BY and no SPOOL_AGENT_ID the reply is sent as the
+#      caller's proven id (a seat 3 pane, fake /proc); a cron job keeps the
+#      LEASE_ORCH fallback (CONTROL)
 #   2. the asks tick past ASKS_OWNER_MIN and the re-raise time: a queued ask
 #      is never re-raised, escalated or dead-lettered (CONTROL: the same ask
 #      left open IS raised and told to the owner)
@@ -462,6 +465,37 @@ for c in "$N2 no-topic hub-uuid" "$N3 no-topic dispatch-<topic8>" "$N4 with-topi
   HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$n" --by c-001@box-desk --reason test >/dev/null
 done
 HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$N1" --by c-001@box-desk --reason test >/dev/null
+: >"$T/send.log"
+
+# SPL-8125: the acting agent is the caller's PROVEN id before LEASE_ORCH. A
+# seat 3 action run as `sudo -u <user> ./run` has no ASK_BY and no
+# SPOOL_AGENT_ID; it took LEASE_ORCH (c-001) and sent "queued, position" as
+# seat 1, which spool-send.sh refuses since SPL-7850. The caller is read from
+# a FAKE /proc (SPOOL_FROM_GUARD_PROC, the seam of send_caller_proof) and a
+# tmux stub that names the pane's window. CONTROL: a cron job proves no id
+# and keeps the fallback (c-001).
+P8=$T/proc8125
+mkp() {  # PID PPID COMM [CGROUP]
+  mkdir -p "$P8/$1"; printf '%s\n' "$3" >"$P8/$1/comm"; printf 'Name:\t%s\nPPid:\t%s\n' "$3" "$2" >"$P8/$1/status"
+  [[ -z "${4:-}" ]] || printf '%s\n' "$4" >"$P8/$1/cgroup"
+}
+mkp 99 1 'tmux: server'; mkp 4100 99 claude; mkp 4101 4100 sudo; mkp 4102 4101 bash
+mkp 300 1 cron '0::/system.slice/cron.service'; mkp 301 300 sh '0::/system.slice/cron.service'; mkp 302 301 bash '0::/system.slice/cron.service'
+mkdir -p "$T/tmux8125"
+printf '#!/usr/bin/env bash\nprintf "4100\\tc-003@box-desk\\n"\n' >"$T/tmux8125/tmux"; chmod +x "$T/tmux8125/tmux"
+S1=c1c1c1c1-0000-4000-8000-000000008125; S2=c2c2c2c2-0000-4000-8000-000000008125
+put "$S1" c-002@box-desk dispatch-c9beaa77-s3 "SPAWN REQUEST seat 3 enqueue"
+put "$S2" c-002@box-desk dispatch-c9beaa77-cr "SPAWN REQUEST cron enqueue"
+: >"$T/send.log"
+for c in "$S1 4102 c-003 seat-3 s3" "$S2 302 c-001 cron cr"; do
+  read -r n pid want what tk <<<"$c"
+  out="$(on pc do_spl_spawn_enqueue ASK_ID="$n" SPAWN_CLASS=bug SPOOL_FROM_GUARD_PROC="$P8" SPOOL_FROM_GUARD_PID="$pid" \
+    PATH="$T/tmux8125:$PATH" 2>&1)"; rc=$?
+  if (( rc == 0 )) && grep -q "^$want c-002 note dispatch-c9beaa77-$tk queued, position" "$T/send.log"; then
+    pass "SPL-8125: a $what caller with no ASK_BY and no SPOOL_AGENT_ID sends its 'queued, position' note as $want"
+  else fail "SPL-8125 $what: rc $rc | $out | $(sends)"; fi
+  HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$n" --by c-001@box-desk --reason test >/dev/null
+done
 : >"$T/send.log"
 
 # 2. the asks tick never raises a queued ask (CONTROL: an open one) ---------------

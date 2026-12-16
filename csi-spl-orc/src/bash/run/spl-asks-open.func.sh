@@ -241,12 +241,42 @@ spl_asks_resolve() {
   esac
 }
 
-# The acting agent: ASK_BY, else this machine's orchestrator, as <ID>@<box>.
+# The acting agent, as <ID>@<box>: ASK_BY, else SPOOL_AGENT_ID, else the
+# caller's PROVEN id (spl_asks_proven_id), else this machine's orchestrator.
+# `sudo -u <user> ./run` drops SPOOL_AGENT_ID, so a seat 2 or 3 action fell
+# to LEASE_ORCH and sent its reply as seat 1, which spool-send.sh refuses
+# since SPL-7850 (SPL-8125). A cron job proves no id and keeps the fallback.
 spl_asks_by() {
-  local by="${ASK_BY:-${SPOOL_AGENT_ID:-${LEASE_ORCH:-${SPOOL_ORCHESTRATOR_ID:-}}}}"
+  local by="${ASK_BY:-${SPOOL_AGENT_ID:-}}"
+  [[ -n "$by" ]] || by="$(spl_asks_proven_id)"
+  [[ -n "$by" ]] || by="${LEASE_ORCH:-${SPOOL_ORCHESTRATOR_ID:-}}"
   [[ "$by" == *@* ]] || by="$by@$ASKS_BOX"
   { spl_is_participant_id "${by%@*}" && [[ "${by##*@}" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]; } || { do_log "FATAL ASK_BY must be <ID>@<box>, got '$by'" >&2; return 1; }
   printf '%s' "$by"
+}
+
+# The agent id this caller's process chain proves (spool-caller.inc.sh
+# send_caller_proof, the proof spool-send.sh judges --from by): its tmux
+# window's id, or nothing (a box job, the GC window, a detached process).
+# Under SPOOL_TEST=1 only the seam is read (SPOOL_FROM_GUARD_PROC, a fake
+# /proc), never the real one: a test run from an agent's window would take
+# that agent's id.
+spl_asks_proven_id() {
+  local mode=real id how
+  if [[ "${SPOOL_TEST:-}" == 1 ]]; then
+    [[ -n "${SPOOL_FROM_GUARD_PROC:-}" ]] || return 0
+    mode=seam
+  fi
+  declare -F send_caller_proof >/dev/null ||
+    source "${BASH_SOURCE[0]%/*}/../features/spawn-agents/lib/spool-caller.inc.sh" || return 0
+  # the tmux socket and box user the pane leg reads, as spool-send.sh resolves
+  # them; in the subshell only (no bins, no build: SPOOL_ENV_NO_BINS)
+  read -r id how < <(
+    { [[ -n "${SPOOL_TMUX_SOCKET:-}" && -n "${SPOOL_BOX_USER:-}" ]] ||
+      SPOOL_BIN="${SPOOL_BIN:-spool}" SPOOL_ENV_NO_BINS=1 spool_env_resolve; } >/dev/null 2>&1
+    send_caller_proof "$mode" 2>/dev/null)
+  [[ "$how" == pane ]] && spl_is_agent_id "$id" && printf '%s' "$id"
+  return 0
 }
 
 spl_asks_table() {

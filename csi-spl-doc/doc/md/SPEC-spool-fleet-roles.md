@@ -855,7 +855,13 @@ All agents run as one OS user, so the caller is read from its process chain
   watchdog, the hub sidecars and the tmux server in `cron.service`.
 - A seat's action that defaults to seat 1 (`ASK_BY`, `spl_role_seat 1`) is
   refused from seats 2 and 3: pass the seat's own id (`ASK_BY=<id>@<box>`,
-  or `SPOOL_AGENT_ID` through `sudo -u <user> env`).
+  or `SPOOL_AGENT_ID` through `sudo -u <user> env`). The ask actions
+  (`spl_asks_by` in `csi-spl-orc/src/bash/run/spl-asks-open.func.sh`:
+  `do_spl_spawn_enqueue`, `do_spl_ask_ack`, `do_spl_spawn_claim`,
+  `do_spl_spawn_placed`, ...) take it themselves since SPL-8125: with no
+  `ASK_BY` and no `SPOOL_AGENT_ID`, the caller's proven pane id comes before
+  the `LEASE_ORCH` fallback, so a seat's `sudo -u <user> ./run` names that
+  seat. A cron job proves no id and keeps the fallback.
 - Who sent as a seat, from the sender-audit journal (`/var/spool-hub/dispatch/sender-audit.jsonl`,
   sat, 2026-11-09..12-13, n=177039 lines): the seat itself, cron jobs, the
   watchdog, the GC window, and seat 2 or 3 as seat 1 (one line since

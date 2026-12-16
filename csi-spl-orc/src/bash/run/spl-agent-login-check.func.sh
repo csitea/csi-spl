@@ -161,6 +161,8 @@ _lc_probe_kick() {
   elif [[ -e "$ar/checker.lock" ]] && ! flock -n "$ar/checker.lock" true 2>/dev/null; then via=shell; fi
   echo "  post-renewal probe started ($last -> $sha, PROBE_VIA=$via)"
   if [[ -n "${LOGIN_PROBE_KICK_CMD:-}" ]]; then bash -c "$LOGIN_PROBE_KICK_CMD \"\$1\"" _ "$via" 8>&-; return 0; fi
+  # a test never starts a real probe: it would run claude -p against live tmux
+  [[ "${SPOOL_TEST:-}" == 1 ]] && { echo "  post-renewal probe NOT started: SPOOL_TEST=1 and no LOGIN_PROBE_KICK_CMD stub"; return 0; }
   ( cd "$PROJ_PATH" && PROBE_VIA="$via" DRY_RUN=0 setsid nohup ./run -a do_spl_post_renewal_probe \
       >>"$(dirname "$LC_STATE")/post-renewal-probe.out" 2>&1 </dev/null 8>&- & ) || true
 }

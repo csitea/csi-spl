@@ -10,6 +10,10 @@
 # @description renewed it. One probe per box (<state>/probe.lock, flock -n:
 # @description held = skipped); its repairs hold login-check's tick.lock, so
 # @description they never race login-check or the Auth Replicator's resume.
+# @description First, after the locks, the box login is probed ($LC_CRED
+# @description probe): not ok = no seat is stopped or restarted and the lease
+# @description is not touched (a restart into a dead login comes back dead);
+# @description the report says so (box_login=<verdict>).
 # @description Per seat of the identity map ($SPOOL_ROOT/agents/<id>.json):
 # @description   ok     - its process proven alive (ai_alive_fast), its pane
 # @description            present, not on a login / limit screen (login-check's
@@ -28,7 +32,8 @@
 # @description resume), else re-read right before the stop, stopped (pane,
 # @description then its own pid) and resumed by do_spl_agent_identity_restore
 # @description (the same session id). One whose session cannot resume goes to
-# @description do_spl_agent_restart (a NEW session from its handoff), said so.
+# @description do_spl_agent_restart CAUSE=login-reset (a NEW session from its
+# @description handoff, no requester), said so.
 # @description The orchestrator (fleet orch lease, SPEC-spool-fleet-roles.md
 # @description 4.1), read on the hub: a holder fresher than LEASE_STALE s, or
 # @description one whose seat runs fine on this box, is never touched. A stale
@@ -37,7 +42,10 @@
 # @description LEASE_ORCH), restarts that seat FIRST, asks the stale holder's
 # @description box for its own probe through box-exec (row post-renewal-probe,
 # @description no wait), then hands the lease back to the holder before it by
-# @description compare-and-set (reason handback). A lost compare-and-set
+# @description compare-and-set (reason handback) - only to a holder on this
+# @description box seen running after the repairs: a remote holder is still stale
+# @description and a hand-back would reset its age, so the lease stays with
+# @description this box's orch seat (kept(...)). A lost compare-and-set
 # @description (someone else wrote) = no take, or no hand-back. A probe that
 # @description dies holding it lets the lease go stale: the fleet loop fails
 # @description over as usual.
@@ -47,7 +55,7 @@
 # @description <state>/probe.log) and one spool note per run to the dispatch
 # @description lease holder. Last line: "post-renewal-probe@<tag>: seats=..
 # @description ok=.. login=.. limit=.. dialog=.. nopane=.. dead=.. gone=..
-# @description held=.. self=.. stopped=.. restored=.. failed=.. lease=..".
+# @description held=.. self=.. stopped=.. restored=.. failed=.. lease=.. box_login=..".
 # @description Dry run unless DRY_RUN=0.
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param PROBE_VIA (optional) - shell (default) or claude
@@ -106,22 +114,30 @@ _prp_init() {
   LC_TAG="$(ai_tag)"; LC_DRY="${DRY_RUN:-1}"
   LC_COOL="$(_lc_cooldown_min)" || return 1; LC_COOL=$((LC_COOL * 60))
   [[ -n "${SPOOL_AGENT_USER:-}" ]] || SPOOL_AGENT_USER="$(SPOOL_AGENT_USER=''; _spool_box_env_load; printf '%s' "${SPOOL_AGENT_USER:-}")"
+  LC_CRED="${LOGIN_CRED_CMD:-bash $PROJ_PATH/src/bash/scripts/agent-login-cred.sh}"
   LC_NOTE=(); LC_WARN=(); LC_STOPPED=0; LC_RESTORED=0; LC_FAILED=0
   PRP_LINES=(); PRP_LEASE="none"; PRP_ORCH=""; PRP_TOOK=0; PRP_PREV=""; PRP_GEN=""; PRP_WANT=""; PRP_REMOTE=()
+  PRP_LOGIN="unchecked"; PRP_HOLD=""; PRP_PREV_OK=0
   declare -gA PRP_N=()
 }
 
 # One probe run: the lease, the seats (the orch seat first), the remote asks,
 # the hand-back, the report.
 _prp_run() {
-  local seats id st pid pane cls k summary
-  [[ "${PROBE_LEASE:-1}" == 1 ]] && _prp_lease_take
+  local seats id st pid pane cls k summary r0 first
+  _prp_login
+  [[ "${PROBE_LEASE:-1}" == 1 && -z "$PRP_HOLD" ]] && _prp_lease_take
   seats="$(_prp_seats)"
-  [[ -n "$PRP_ORCH" ]] && seats="$(awk -v o="$PRP_ORCH" '$1 == o' <<<"$seats"; awk -v o="$PRP_ORCH" '$1 != o' <<<"$seats")"
+  # the orch seat first, then the holder the lease was taken from (this box)
+  first="$PRP_ORCH ${PRP_PREV%@*}"
+  seats="$(awk -v f="$first" 'BEGIN { n = split(f, a, " "); for (i = 1; i <= n; i++) r[a[i]] = i }
+    ($1 in r) { top[r[$1]] = $0; next } { rest = rest $0 "\n" }
+    END { for (i = 1; i <= n; i++) if (i in top) print top[i]; printf "%s", rest }' <<<"$seats")"
   while read -r id st pid pane; do
     [[ -n "$id" ]] || continue
     cls="$(_prp_class "$id" "$st" "$pid" "$pane")"
     PRP_N[$cls]=$(( ${PRP_N[$cls]:-0} + 1 ))
+    r0="$LC_RESTORED"
     case "$cls" in
       ok) _prp_line "$id" ok "running and operational" ;;
       gone) _prp_line "$id" gone "no process, no window: exited on its own; not restarted" ;;
@@ -129,16 +145,32 @@ _prp_run() {
       self) _prp_line "$id" self "the caller's own seat; not restarted" ;;
       *) _prp_fix "$id" "$cls" "$pid" "$pane" ;;
     esac
+    # the holder before the take runs (again): a hand-back may go to it
+    [[ "$id" == "${PRP_PREV%@*}" ]] && { [[ "$cls" == ok ]] || ((LC_RESTORED > r0)); } && PRP_PREV_OK=1
   done <<<"$seats"
   _prp_remote_all
   ((PRP_TOOK == 1)) && _prp_lease_return
   summary="post-renewal-probe@${LC_TAG:-box}: seats=$(grep -c . <<<"$seats")"
   for k in ok login limit dialog nopane dead gone held self; do summary+=" $k=${PRP_N[$k]:-0}"; done
-  summary+=" stopped=$LC_STOPPED restored=$LC_RESTORED failed=$LC_FAILED lease=$PRP_LEASE$([[ "$LC_DRY" == 1 ]] && echo ' (DRY_RUN)')"
+  summary+=" stopped=$LC_STOPPED restored=$LC_RESTORED failed=$LC_FAILED lease=$PRP_LEASE box_login=$PRP_LOGIN$([[ "$LC_DRY" == 1 ]] && echo ' (DRY_RUN)')"
   for k in "${LC_NOTE[@]}" "${LC_WARN[@]}"; do echo "  $k"; done
   _prp_report "$summary"
   echo "$summary"
   ((LC_FAILED == 0))
+}
+
+# The box login, probed once per run after the locks (it may have expired
+# while the probe waited for tick.lock, and a direct or box-exec run never
+# went through _lc_probe_kick's check): not ok = PRP_HOLD, every repair and
+# the lease step are left out; a restart into a dead login comes back dead.
+_prp_login() {
+  local line
+  line="$($LC_CRED probe 2>/dev/null | sed -n 1p)"
+  [[ -n "$line" ]] || line="unknown no probe output"
+  PRP_LOGIN="${line%% *}"
+  [[ "$PRP_LOGIN" == ok ]] && return 0
+  PRP_HOLD="the box login probes '$(cut -c1-80 <<<"$line")': no restart into it, the lease not touched"
+  LC_WARN+=("$PRP_HOLD")
 }
 
 # Every seat of the identity map: "<id> live|dead|off <pid|-> <pane|->".
@@ -185,14 +217,33 @@ _prp_live_bad() {
   echo dialog
 }
 
-# 0 when PANE shows a dialog the seat waits on: a modal of the lease's list,
-# a login-method / trust / text-style screen, or the auto-mode offer.
+# 0 when PANE shows a dialog the seat waits on: a modal of the lease's list
+# (spl_lease_modal_hit), a login-method / trust / text-style screen in the
+# CLI's own rows (spl_lease_footer, as spl_lease_stall reads it), or the
+# auto-mode offer's title as a dialog line below the last idle prompt (as the
+# watchdog's S7). The same words in the seat's transcript, a diff or a quote
+# are no dialog.
 _prp_dialog() {
-  local text
-  text="$(_lc_capture "$1" | grep -v '^[[:space:]]*$' | tail -n "${PROBE_PANE_TAIL:-24}")"
+  local raw text foot i n floor s
+  local -a lines=() bare=()
+  raw="$(_lc_capture "$1")"
+  text="$(grep -v '^[[:space:]]*$' <<<"$raw" | tail -n "${PROBE_PANE_TAIL:-24}")"
   [[ -n "$text" ]] || return 1
   [[ -n "$(spl_lease_modal_hit "$text")" ]] && return 0
-  grep -qiE -- "${LEASE_BLOCK_RE:-$LEASE_BLOCK_RE_DEFAULT}|make auto mode your default" <<<"$text"
+  foot="$(spl_lease_footer "$raw" | grep -v '^[[:space:]]*$' | tail -n "${LEASE_PANE_TAIL:-12}")"
+  grep -qiE -- "${LEASE_BLOCK_RE:-$LEASE_BLOCK_RE_DEFAULT}" <<<"$foot" && return 0
+  mapfile -t lines <<<"$text"
+  n=${#lines[@]}
+  for ((i = 0; i < n; i++)); do
+    s="${lines[i]}"
+    spl_lease_modal_line 'yes, set auto mode as my default( permission mode)?|no, keep bypass permissions' "$s" >/dev/null && s=""
+    bare+=("$s")
+  done
+  floor="$(spl_lease_modal_floor "${bare[@]}")"
+  for ((i = floor + 1; i < n; i++)); do
+    spl_lease_modal_line 'make auto mode your default( permission mode)?\??' "${lines[i]}" >/dev/null && return 0
+  done
+  return 1
 }
 
 # 0 when a tmux window still carries ID: "<id>", "<id>@<tag>" or "<tag>: <id>...".
@@ -213,6 +264,7 @@ _prp_line() {
 # Repair ONE dead or stuck seat (CLS login|limit|dialog|nopane|dead).
 _prp_fix() {
   local id="$1" cls="$2" pid="$3" pane="$4" why r0="$LC_RESTORED" f0="$LC_FAILED"
+  if [[ -n "$PRP_HOLD" ]]; then _prp_line "$id" "$cls" "left alone: $PRP_HOLD"; return 0; fi
   if why="$(_lc_cooling "$id" "$pid")"; then _prp_line "$id" "$cls" "left alone: $why"; return 0; fi
   if ! why="$(_lc_restorable "$id")"; then _prp_restart "$id" "$cls" "$why"; return 0; fi
   if [[ "$LC_DRY" == 1 ]]; then _prp_line "$id" "$cls" "PLAN stop (pane $pane, pid $pid) and resume its own session"; return 0; fi
@@ -232,19 +284,27 @@ _prp_fix() {
 }
 
 # A seat whose session cannot resume (WHY): do_spl_agent_restart, a new
-# session under the same id from its handoff (spec 102 4.1).
+# session under the same id from its handoff (spec 102 4.1), cause
+# login-reset (a restart after the login was renewed: no situation re-run),
+# the probe's finding as its evidence. No requester: the probe is no lane,
+# and the caller's SPOOL_AGENT_ID / REQ_FROM would read as one (6.3).
 _prp_restart() {
   local id="$1" cls="$2" why="$3" out rc
-  if [[ "$LC_DRY" == 1 ]]; then _prp_line "$id" "$cls" "PLAN its session cannot resume ($why): do_spl_agent_restart"; return 0; fi
-  if [[ -n "${PROBE_RESTART_CMD:-}" ]]; then out="$(ID="$id" DRY_RUN=0 bash -c "$PROBE_RESTART_CMD" 2>&1)"; rc=$?
-  else
-    declare -F do_spl_agent_restart >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-agent-restart.func.sh"
-    out="$(ID="$id" DRY_RUN=0 do_spl_agent_restart 2>&1)"; rc=$?
-  fi
+  if [[ "$LC_DRY" == 1 ]]; then _prp_line "$id" "$cls" "PLAN its session cannot resume ($why): do_spl_agent_restart CAUSE=login-reset"; return 0; fi
+  declare -F do_spl_agent_restart >/dev/null || [[ -n "${PROBE_RESTART_CMD:-}" ]] ||
+    source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-agent-restart.func.sh"
+  out="$(
+    unset SPOOL_AGENT_ID REQ_FROM
+    export ID="$id" CAUSE=login-reset DRY_RUN=0 WD_EVIDENCE="post-renewal probe: $cls, its session cannot resume ($why)"
+    if [[ -n "${PROBE_RESTART_CMD:-}" ]]; then bash -c "$PROBE_RESTART_CMD"; else do_spl_agent_restart; fi 2>&1
+  )"; rc=$?
   printf '%s\n' "$out" | tail -n 5 | sed 's/^/  restart: /'
   date +%s >"$LC_STATE/restored.$id" 2>/dev/null || true
   if ((rc == 0)); then LC_RESTORED=$((LC_RESTORED + 1)); _prp_line "$id" "$cls" "its session cannot resume ($why): do_spl_agent_restart started a NEW session"
-  else LC_FAILED=$((LC_FAILED + 1)); _prp_line "$id" "$cls" "its session cannot resume ($why): do_spl_agent_restart exited $rc"; fi
+  else
+    LC_FAILED=$((LC_FAILED + 1))
+    _prp_line "$id" "$cls" "its session cannot resume ($why): do_spl_agent_restart exited $rc"
+  fi
 }
 
 # The hub's orch lease: "read" or "write <holder> <gen> <reason>", the hub's
@@ -288,12 +348,19 @@ _prp_lease_take() {
   else PRP_LEASE="lost($prev,${age}s)"; fi
 }
 
-# Hand the lease back to the holder before the take, unless someone wrote since.
+# Hand the lease back to the holder before the take, unless someone wrote
+# since. Only to a holder seen running here after the repairs (ok, or
+# restarted by this run). A remote holder is still stale (its box's probe is
+# only asked, not waited for), a failed or gone one is dead: a hand-back
+# would reset its age to 0 and hide that from the fleet loop, so the lease
+# stays with this box's orch seat and the fleet loop's own failover goes on.
 _prp_lease_return() {
-  local out FH FG FA FW
+  local out FH FG FA FW me="${PRP_WANT#*@}"
   if [[ "$PRP_PREV" == "$PRP_WANT" ]]; then
     PRP_LEASE+="+kept(same holder)"; return 0
   fi
+  if [[ "${PRP_PREV#*@}" != "$me" ]]; then PRP_LEASE+="+kept(remote $PRP_PREV still stale)"; return 0; fi
+  if ((PRP_PREV_OK != 1)); then PRP_LEASE+="+kept($PRP_PREV not running here)"; return 0; fi
   if out="$(_prp_lease_hub write "$PRP_PREV" "$PRP_GEN" handback 2>&1)" && spl_fleet_read "$out" && [[ "$FW" == true ]]; then
     PRP_LEASE+="+returned"
   else PRP_LEASE+="+not-returned(moved since)"; fi
@@ -351,8 +418,14 @@ _prp_claude() {
   PROBE_VIA=shell do_spl_post_renewal_probe
 }
 
+# The env a probe claude's shell run needs: sudo -u resets it, so a custom
+# state dir or spool root is named on the command line.
 _prp_prompt() {
+  local k v env=""
+  for k in SPOOL_ROOT LOGIN_STATE_DIR PROBE_STATE_DIR; do
+    v="${!k:-}"; [[ -n "$v" ]] && env+="$k=$(printf '%q' "$v") "
+  done
   printf '%s\n' "You are the post-renewal probe of box ${LC_TAG:-this box}: the agent login was just renewed. Do exactly these steps, nothing else:" \
-    "1. Run: cd $PROJ_PATH && PROBE_VIA=shell DRY_RUN=${LC_DRY} ./run -a do_spl_post_renewal_probe ; echo RC=\$?" \
+    "1. Run: cd $PROJ_PATH && ${env}PROBE_VIA=shell DRY_RUN=${LC_DRY} ./run -a do_spl_post_renewal_probe ; echo RC=\$?" \
     "2. Answer with one line, exactly: PROBE-DONE <the RC of step 1>. Then stop."
 }

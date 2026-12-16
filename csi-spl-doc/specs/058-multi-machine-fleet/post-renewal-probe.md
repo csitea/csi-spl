@@ -47,6 +47,19 @@ login-check's own early renew or peer pull, the login2 sync, or a hand
 By hand: `cd csi-spl-orc && ./run -a do_spl_post_renewal_probe` (a dry run:
 the plan per seat), `DRY_RUN=0` to act.
 
+The probe itself, after its locks, probes the box login again (the login may
+have expired while it waited for `tick.lock`, and a run by hand or through
+box-exec never passed the kick's check). Not ok: no seat is stopped or
+restarted and the lease is not touched; every seat to repair reads `left
+alone: the box login probes '<verdict>'`, and the last line carries
+`box_login=<verdict>`.
+
+`PROBE_VIA=claude` runs as the agent user through `sudo -u`, which resets the
+environment, so the command the claude runs names `SPOOL_ROOT`,
+`LOGIN_STATE_DIR` and `PROBE_STATE_DIR` when they are set. Under `SPOOL_TEST=1`
+the kick starts no real probe unless a test stubs it
+(`LOGIN_PROBE_KICK_CMD`).
+
 ## 3. The seats
 
 Every record of the identity map (`$SPOOL_ROOT/agents/<id>.json`; a retired
@@ -56,7 +69,7 @@ one has moved to `agents/retired/`):
 |---|---|---|
 | ok | process proven alive (`ai_alive_fast`), pane present, not stuck, no dialog | none |
 | login, limit | login-check's two signals: the pane footer AND the transcript's last answer an API error | stop, resume |
-| dialog | a known dialog in the pane, read twice `PROBE_DIALOG_SETTLE` s apart: `spl_lease_modal_hit`, `LEASE_BLOCK_RE` (login method, trust, text style), the auto-mode offer | stop, resume |
+| dialog | a known dialog, read twice `PROBE_DIALOG_SETTLE` s apart: `spl_lease_modal_hit`; `LEASE_BLOCK_RE` (login method, trust, text style) in the CLI's own rows (`spl_lease_footer`); the auto-mode offer's title as a dialog line below the last idle prompt (as the watchdog's S7). The same words in the seat's transcript, a diff or a quote are no dialog | stop, resume |
 | nopane | alive, its pane gone: nothing can poke it | stop, resume |
 | dead | no process while the record says alive, or while a tmux window still carries the id | resume |
 | gone | no process, the record says not alive, no window: it exited on its own | none |
@@ -72,8 +85,10 @@ probe never races login-check or the replicator's resume):
    `env.box.login_check.cooldown_min` (shared with login-check and the
    resume), or its claude started that recently.
 2. Its session cannot resume (no session id, worktree gone, no adapter, no
-   transcript in the agent user's home): `do_spl_agent_restart`, a NEW
-   session from its handoff, said so in the report.
+   transcript in the agent user's home): `do_spl_agent_restart
+   CAUSE=login-reset` (no situation re-run; the probe's finding is its
+   evidence; no requester, the caller's `SPOOL_AGENT_ID` / `REQ_FROM`
+   cleared), a NEW session from its handoff, said so in the report.
 3. A live seat is read again right before the stop: recovered = left alone;
    its claude exited to a bare shell = resumed without a stop.
 4. Stop: its pane, then its own pid (TERM, KILL after `LOGIN_STOP_WAIT` s).
@@ -93,8 +108,14 @@ hub with the fleet loop's own call:
   (`--if-gen`, reason `failover`), restarts this box's orch seat FIRST, asks
   the stale holder's box for its own probe through box-exec (allow-list row
   `post-renewal-probe`, no wait), then hands the lease back to the holder
-  before it by compare-and-set (reason `handback`). The same holder string
-  is kept as it is.
+  before it by compare-and-set (reason `handback`), only when that holder is
+  on this box and runs after the repairs (ok, or restarted by this run). A
+  remote holder is still stale (its box's probe is only asked, not waited
+  for) and a gone or failed one is dead: a hand-back would reset its age to
+  0 and hide that from the fleet loop, so the lease stays with this box's
+  orch seat (`kept(remote ... still stale)`, `kept(... not running here)`)
+  and the fleet loop's own failover goes on. The same holder string is kept
+  as it is.
 - A lost compare-and-set (another writer) = no take; on the way back = no
   hand-back: a newer writer is never overwritten.
 - A probe that dies holding the lease lets it go stale; the fleet loop fails
@@ -104,20 +125,26 @@ A box whose own claude cannot start is repaired from a box that can: the
 box-exec request runs the probe there in its shell path. Not yet live: the
 allow-list row `post-renewal-probe` in cnf `env.box.exec_allow`, and box-exec
 strips `DRY_RUN` (SPL-8113), so the remote run is a dry run (a plan) until a
-row that may act is decided. Until then the request's answer names the
-refusal in the report.
+row that may act is decided. The request goes with `--wait 0`: the report
+carries only what box-exec answers at once (`task <id>`, or a refusal it
+makes before queueing, such as an unknown box). A refusal on the remote box
+(no allow-list row) shows in that box-exec task's own result on the hub,
+not in this report.
 
 ## 5. Report and tests
 
 One line per seat on stdout and in `<probe state>/probe.log`, one spool note
 per run to the dispatch lease holder (task `dispatch-post-renewal-probe`),
 and the last line:
-`post-renewal-probe@<tag>: seats=.. ok=.. login=.. limit=.. dialog=.. nopane=.. dead=.. gone=.. held=.. self=.. stopped=.. restored=.. failed=.. lease=..`.
+`post-renewal-probe@<tag>: seats=.. ok=.. login=.. limit=.. dialog=.. nopane=.. dead=.. gone=.. held=.. self=.. stopped=.. restored=.. failed=.. lease=.. box_login=..`.
 
 `bash csi-spl-orc/src/bash/tests/spl-post-renewal-probe.tst.sh`: a healthy
 box restarts nothing; a dead seat resumes its own session; a dialog or login
 stuck seat is stopped and resumed; the orch dead = lease taken, the orch seat
-first, handed back; a live orch is never taken; two probes, one runs; the
+first, handed back only to a holder running here; a live orch is never taken; two probes, one runs; the
 probe claude cannot start = the shell probe; the cool-down; held and self;
-a session that cannot resume; the dry run; the kick. Red controls:
-`PROBE_RED=all`, `PROBE_RED=lease`, `PROBE_RED=nolock`.
+a session that cannot resume (`CAUSE=login-reset`, no requester); the dry
+run; the kick; the box login not ok = nothing restarted; dialog words in the
+transcript = ok; the probe claude's env; no real probe under `SPOOL_TEST`.
+Red controls: `PROBE_RED=all`, `PROBE_RED=lease`, `PROBE_RED=nolock`,
+`PROBE_RED=login`.

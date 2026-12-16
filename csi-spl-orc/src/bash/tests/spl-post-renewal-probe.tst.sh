@@ -14,7 +14,9 @@
 #   4. the orch holder stale, its seat dead here: lease taken by
 #      compare-and-set, the orch seat restarted FIRST, same holder = kept;
 #      the holder on another box: taken, that box asked through box-exec,
-#      handed back to it by compare-and-set
+#      NOT handed back (still stale there: its age would read fresh); a
+#      holder on this box restarted by the run: handed back by
+#      compare-and-set; one that is gone: kept
 #   5. a live orch holder: never written; stale on the hub but its seat runs
 #      fine here: never written; a lost compare-and-set: no hand-back
 #   6. two probes: one runs (probe.lock held = skipped, nothing restarted)
@@ -22,14 +24,23 @@
 #      the claude answers PROBE-DONE = no second run
 #   8. a second run inside the cool-down: nothing restarted (no storm)
 #   9. a held-out seat and the caller's own seat: never restarted
-#  10. a seat whose session cannot resume: do_spl_agent_restart, said so
+#  10. a seat whose session cannot resume: do_spl_agent_restart, said so,
+#      with CAUSE=login-reset (one of its causes) and no requester
+#  13. the box login not ok: no seat stopped or restarted, the lease not
+#      touched, box_login=<verdict> in the report
+#  14. dialog words in the seat's own transcript above its idle prompt: ok;
+#      the auto-mode offer below it: dialog
+#  15. PROBE_VIA=claude: the claude's command names the custom SPOOL_ROOT and
+#      state dirs (sudo -u resets the env); under SPOOL_TEST the kick never
+#      starts a real probe
 #  11. DRY_RUN=1: plans, touches nothing
 #  12. login-check's kick: first sha recorded only; a changed sha starts the
 #      probe with claude; the replicator's own renewal (fetched.sha) or its
 #      checker running starts it with shell; unchanged or a dead login: none
 #   RED controls: PROBE_RED=all (every seat judged dead: case 1 fails),
 #   PROBE_RED=lease (the lease taken whatever its age: case 5 fails),
-#   PROBE_RED=nolock (no probe lock: case 6 fails).
+#   PROBE_RED=nolock (no probe lock: case 6 fails),
+#   PROBE_RED=login (the box login always ok: case 13 fails).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -43,7 +54,8 @@ printf '#!/bin/sh\ncat "%s/panes/$1" 2>/dev/null\n' "$T" >"$T/bin/capture"
 printf '#!/bin/sh\ncat "%s/turn/$1" 2>/dev/null || echo ok\n' "$T" >"$T/bin/turn"
 printf '#!/bin/sh\necho "kill $*" >>"%s/calls"\n' "$T" >"$T/bin/kill"
 printf '#!/bin/sh\nfor i in $IDENTITY_RESTORE_IDS; do\n  echo "restore $i sid=$(jq -r .session_id "%s/spool/agents/$i.json") dry=$DRY_RUN" >>"%s/calls"\n  echo "STARTED $i: claude session s in /w"\ndone\n' "$T" "$T" >"$T/bin/restore"
-printf '#!/bin/sh\necho "restart $ID dry=$DRY_RUN" >>"%s/calls"\n' "$T" >"$T/bin/restart"
+printf '#!/bin/sh\necho "restart $ID dry=$DRY_RUN cause=$CAUSE req=${SPOOL_AGENT_ID:-}${REQ_FROM:-} ev=${WD_EVIDENCE:+set}" >>"%s/calls"\n' "$T" >"$T/bin/restart"
+printf '#!/bin/sh\ncat "%s/login"\n' "$T" >"$T/bin/cred"
 printf '#!/bin/sh\necho "boxexec $1" >>"%s/calls"\necho "task t-1"\n' "$T" >"$T/bin/bx"
 printf '#!/bin/sh\necho "send $*" >>"%s/sends"\n' "$T" >"$T/bin/send"
 # the hub lease: read prints lease.json; a write logs and wins unless lease.lose
@@ -56,6 +68,7 @@ g=\$((\$3 + 1)); printf '{"holder":"%s","gen":%s,"age_s":0,"won":true}\n' "\$2" 
 EOF
 printf '#!/bin/sh\necho "claude: command not found"; exit 127\n' >"$T/bin/claude-dead"
 printf '#!/bin/bash\ngrep -q "PROBE_VIA=shell DRY_RUN=0 ./run -a do_spl_post_renewal_probe" <<<"$1" && echo "PROBE-DONE 0"\n' >"$T/bin/claude-ok"
+printf '#!/bin/bash\necho "$1" >"%s/prompt"; echo "PROBE-DONE 0"\n' "$T" >"$T/bin/claude-env"
 chmod +x "$T/bin/"*
 
 rec() {
@@ -68,7 +81,7 @@ rec() {
 lease() { printf '{"holder":"%s","gen":7,"age_s":%s}\n' "$1" "$2" >"$T/lease.json"; }
 reset() {
   rm -rf "$T/spool" "$T/state" "$T/calls" "$T/sends" "$T/panes/"* "$T/turn/"* "${T:?}/wt" "${T:?}/home" "$T/lease.lose"
-  mkdir -p "$T/spool" "$T/state"; touch "$T/calls"
+  mkdir -p "$T/spool" "$T/state"; touch "$T/calls"; echo "ok login fine" >"$T/login"
   rec c-001; rec c-701; rec c-702
   printf 'c-001 live 999999001 %%10\nc-701 live 999999701 %%11\nc-702 live 999999702 %%12\n' >"$T/seats"
   printf 'c-001@box1\nc-701@box1\nc-702@box1\n' >"$T/windows"
@@ -83,13 +96,14 @@ run() {
     all) sn='_prp_class() { echo dead; }; do_spl_post_renewal_probe' ;;
     lease) sn='spl_fleet_read() { FH=c-001@box1; FG=7; FA=99999; FW=true; }; do_spl_post_renewal_probe' ;;
     nolock) sn='flock() { return 0; }; do_spl_post_renewal_probe' ;;
+    login) sn='_prp_login() { PRP_LOGIN=ok; }; do_spl_post_renewal_probe' ;;
   esac
   SNIPPET="$sn" in_orc SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/spool/box.env" SPOOL_BOX_TAG=box1 SPOOL_AGENT_USER="$(id -un)" \
     SPOOL_AGENT_ID= MCP_BOT_AGENT_ID= LOGIN_STATE_DIR="$T/state/lc" PROBE_STATE_DIR="$T/state/probe" \
     PROBE_SEATS_CMD="cat '$T/seats'" PROBE_WINDOWS_CMD="cat '$T/windows'" PROBE_DIALOG_SETTLE=0 \
     PROBE_LEASE_CONF="c-001 box1 180" PROBE_LEASE_CMD="$T/bin/lease" PROBE_BOX_EXEC_CMD="$T/bin/bx" PROBE_RESTART_CMD="$T/bin/restart" \
     LOGIN_CAPTURE_CMD="$T/bin/capture" LOGIN_TURN_CMD="$T/bin/turn" LOGIN_KILL_CMD="$T/bin/kill" LOGIN_RESTORE_CMD="$T/bin/restore" \
-    LOGIN_AGENT_HOME="$T/home" LOGIN_COOLDOWN_MIN=10 LOGIN_ALERT_TO=c-002 LOGIN_FROM=c-001 LOGIN_SEND="$T/bin/send" "$@" 2>&1
+    LOGIN_AGENT_HOME="$T/home" LOGIN_CRED_CMD="$T/bin/cred" LOGIN_COOLDOWN_MIN=10 LOGIN_ALERT_TO=c-002 LOGIN_FROM=c-001 LOGIN_SEND="$T/bin/send" "$@" 2>&1
 }
 calls() { grep -E "${1:-.}" "$T/calls" | tr '\n' '|'; }
 
@@ -120,9 +134,16 @@ reset; lease c-001@box1 900; seat c-001 'dead - -'; seat c-702 'dead - -'; out="
   && [[ "$out" == *"lease=taken(c-001@box1,900s)+kept(same holder)"* ]] \
   && pass "4 orch stale + its seat dead here: lease taken by CAS, the orch seat restarted first" || { fail "4 orch here"; echo "$out"; cat "$T/calls"; }
 reset; lease c-001@box2 900; seat c-001 'dead - -'; out="$(run DRY_RUN=0)"
-[[ "$(calls)" == "lease write c-001@box1 7 failover|restore c-001 sid=s-c-001 dry=0|boxexec box2|lease write c-001@box2 8 handback|" ]] \
-  && [[ "$out" == *"lease=taken(c-001@box2,900s)+returned"* ]] \
-  && pass "4 orch stale on another box: taken, that box asked through box-exec, handed back by CAS" || { fail "4 orch remote"; echo "$out"; cat "$T/calls"; }
+[[ "$(calls)" == "lease write c-001@box1 7 failover|restore c-001 sid=s-c-001 dry=0|boxexec box2|" ]] \
+  && [[ "$out" == *"lease=taken(c-001@box2,900s)+kept(remote c-001@box2 still stale)"* ]] \
+  && pass "4 orch stale on another box: taken, that box asked through box-exec, not handed back to a still stale holder" || { fail "4 orch remote"; echo "$out"; cat "$T/calls"; }
+reset; lease c-701@box1 900; seat c-701 'dead - -'; out="$(run DRY_RUN=0)"
+[[ "$(calls)" == "lease write c-001@box1 7 failover|restore c-701 sid=s-c-701 dry=0|lease write c-701@box1 8 handback|" ]] \
+  && [[ "$out" == *"lease=taken(c-701@box1,900s)+returned"* ]] \
+  && pass "4 a holder on this box, restarted by the run: handed back by CAS" || { fail "4 handback"; echo "$out"; cat "$T/calls"; }
+reset; lease c-701@box1 900; seat c-701 'off - -'; printf 'c-001@box1\nc-702@box1\n' >"$T/windows"; out="$(run DRY_RUN=0)"
+[[ "$(calls lease)" == "lease write c-001@box1 7 failover|" && "$out" == *"lease=taken(c-701@box1,900s)+kept(c-701@box1 not running here)"* ]] \
+  && pass "4 a holder on this box that is gone: the lease kept, not handed to a dead seat" || { fail "4 gone holder"; echo "$out"; cat "$T/calls"; }
 
 # 5
 reset; lease c-001@box2 30; seat c-701 'dead - -'; out="$(run DRY_RUN=0)"
@@ -164,9 +185,11 @@ out="$(run DRY_RUN=0 SPOOL_AGENT_ID=c-702)"
 [[ ! -s "$T/calls" && "$out" == *"held=1 self=1"* ]] && pass "9 a held-out seat and the caller's own seat: never restarted" || { fail "9 held/self"; echo "$out"; cat "$T/calls"; }
 
 # 10
-reset; seat c-701 'dead - -'; rm -f "$T/home/.claude/projects/"*c-701/s-c-701.jsonl; out="$(run DRY_RUN=0)"
-[[ "$(calls)" == "restart c-701 dry=0|" && "$out" == *"its session cannot resume (its transcript s-c-701 is not in the agent user's home): do_spl_agent_restart started a NEW session"* ]] \
-  && pass "10 a session that cannot resume: do_spl_agent_restart, said so" || { fail "10 restart"; echo "$out"; cat "$T/calls"; }
+reset; seat c-701 'dead - -'; rm -f "$T/home/.claude/projects/"*c-701/s-c-701.jsonl; out="$(run DRY_RUN=0 SPOOL_AGENT_ID=c-999 REQ_FROM=c-555)"
+[[ "$(calls)" == "restart c-701 dry=0 cause=login-reset req= ev=set|" && "$out" == *"its session cannot resume (its transcript s-c-701 is not in the agent user's home): do_spl_agent_restart started a NEW session"* ]] \
+  && pass "10 a session that cannot resume: do_spl_agent_restart CAUSE=login-reset, no requester, said so" || { fail "10 restart"; echo "$out"; cat "$T/calls"; }
+grep -qE 'ARS_CAUSES="([^"]* )?login-reset( [^"]*)?"' "$PROJ_ROOT/src/bash/run/spl-agent-restart.func.sh" \
+  && pass "10 login-reset is one of do_spl_agent_restart's causes" || fail "10 login-reset not in ARS_CAUSES"
 
 # 11
 reset; lease c-001@box2 900; seat c-701 'dead - -'; out="$(run DRY_RUN=1)"
@@ -185,6 +208,34 @@ echo "dddddddddddd 1" >"$T/sha"; o5="$(V=expired kick)"
 [[ "$o1" == *"first credential seen (aaaaaaaaaaaa), recorded only"* && -z "$o2" && "$o3" == *"PROBE_VIA=claude"* && "$o4" == *"PROBE_VIA=shell"* && -z "$o5" ]] \
   && [[ "$(grep -c kick "$T/calls")" == 2 && "$(cat "$T/state/lc/probe.sha")" == cccccccccccc ]] \
   && pass "12 the kick: first sha recorded, a renewal starts it (claude; shell after the replicator's own), none unchanged or dead" || { fail "12 kick"; printf '%s\n--\n' "$o1" "$o2" "$o3" "$o4" "$o5"; cat "$T/calls"; }
+
+# 13
+reset; echo "expired Failed to authenticate" >"$T/login"; lease c-001@box2 900; seat c-701 'dead - -'
+printf 'Do you trust the files in this folder?\n ❯ 1. Yes, proceed\n   2. No, exit\n' >"$T/panes/%12"; out="$(run DRY_RUN=0)"
+[[ ! -s "$T/calls" && "$out" == *"box_login=expired"* && "$out" == *"c-701: dead - left alone: the box login probes 'expired"* && "$out" == *"lease=none"* ]] \
+  && grep -q "left alone: the box login" "$T/sends" \
+  && pass "13 the box login not ok: nothing stopped or restarted, the lease untouched, said so" || { fail "13 login"; echo "$out"; cat "$T/calls"; }
+
+# 14
+reset; printf '● the diff reads: Do you trust the files in this folder?\n  Make auto mode your default permission mode?\n────────────\n❯ \n────────────\n  ⏵⏵ bypass permissions on\n' >"$T/panes/%11"
+out="$(run DRY_RUN=0)"
+[[ ! -s "$T/calls" && "$out" == *"ok=3"*"dialog=0"* ]] && pass "14 dialog words in the transcript above the idle prompt: ok, not stopped" || { fail "14 transcript"; echo "$out"; cat "$T/calls"; }
+reset; printf 'done\n Make auto mode your default permission mode?\n ❯ 1. Yes, set auto mode as my default\n   2. No, keep bypass permissions\n' >"$T/panes/%11"
+out="$(run DRY_RUN=0)"
+[[ "$(calls)" == "kill pane %11|kill TERM 999999701|restore c-701 sid=s-c-701 dry=0|" && "$out" == *"dialog=1"* ]] \
+  && pass "14 the auto-mode offer below the prompt: dialog, stopped and resumed" || { fail "14 offer"; echo "$out"; cat "$T/calls"; }
+
+# 15
+reset; out="$(run DRY_RUN=0 PROBE_VIA=claude PROBE_CLAUDE_CMD="$T/bin/claude-env")"
+grep -q "SPOOL_ROOT=$T/spool LOGIN_STATE_DIR=$T/state/lc PROBE_STATE_DIR=$T/state/probe PROBE_VIA=shell DRY_RUN=0 ./run" "$T/prompt" \
+  && pass "15 the probe claude's command names SPOOL_ROOT and the state dirs" || { fail "15 env"; cat "$T/prompt"; }
+# a setsid stub on PATH: a broken guard logs, never starts a live probe
+mkdir -p "$T/stub"; printf '#!/bin/sh\necho "setsid $*" >>"%s/calls"\n' "$T" >"$T/stub/setsid"; chmod +x "$T/stub/setsid"
+reset; mkdir -p "$T/state/lc"; echo aaaaaaaaaaaa >"$T/state/lc/probe.sha"; echo "bbbbbbbbbbbb 1" >"$T/sha"
+out="$(SNIPPET='_lc_deps; LC_DRY=0; LC_STATE="$T_LC"; LC_CRED="cat $T_SHA"; _lc_probe_kick ok' in_orc T_LC="$T/state/lc" T_SHA="$T/sha" \
+  AUTH_REPLICA_STATE_DIR="$T/state/ar" LOGIN_PROBE_KICK_CMD= 2>&1)"
+[[ "$out" == *"NOT started: SPOOL_TEST=1"* && ! -s "$T/calls" ]] \
+  && pass "15 under SPOOL_TEST with no stub the kick starts no real probe" || { fail "15 kick guard"; echo "$out"; }
 
 echo "=== spl-post-renewal-probe${PROBE_RED:+ (RED control $PROBE_RED)}: $fails failure(s) ==="
 ((fails == 0))

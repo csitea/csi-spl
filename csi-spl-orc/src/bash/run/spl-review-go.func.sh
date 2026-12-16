@@ -1280,6 +1280,7 @@ _spl_review_go_one() {
   rx='^review: ([acgmq]-[0-9]{3,})@([A-Za-z0-9._-]+) ([a-z]+) ([A-Z]+) ([0-9a-f]{40}) '
   [[ "$line" =~ $rx ]] || { _spl_review_go_hold "$@" 1 "not an R7 line with a 40-hex sha"; return 1; }
   rid="${BASH_REMATCH[1]}" rbox="${BASH_REMATCH[2]}" rven="${BASH_REMATCH[3]}" verdict="${BASH_REMATCH[4]}" sha="${BASH_REMATCH[5]}"
+  [[ "$verdict" == PASS ]] || ! _spl_review_go_placed "$rid" "$mbox" "$sha" "$task" "$here" || spl_lane_phase_set "$author" build "$abox" "$6"
   [[ "$verdict" == PASS ]] || { _spl_review_go_hold "$@" 1 "REVIEW $verdict from $rid@$rbox for ${sha:0:12}$(_spl_review_go_postland '[^ ]+' "$sha" "$log" &&
     echo '; it landed docs-only before its R7 (POSTLAND): revert it and place a fix lane')"; return 1; }
   ! _spl_review_go_read_fail "$line" || { _spl_review_go_hold "$@" 1 "PASS header but its read: says FAIL from $rid@$rbox for ${sha:0:12}"; return 1; }
@@ -1927,6 +1928,7 @@ _spl_review_go_send() {
     *) do_log "WARN msg $2: GO to $to failed (rc $src); the next run tries again"; return 9 ;;
   esac
   printf 'PASS %s %s %s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" "$3" "$4" "$6" "$7" >>"$8"
+  spl_lane_phase_set "$4" wait-go "$5"
   do_log "OK msg $2: GO ${7:0:12} sent to $to (review PASS by $6)${11:+; the sha ${11}}"
 }
 

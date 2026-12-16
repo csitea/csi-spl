@@ -18,6 +18,7 @@ import (
 const issueUsage = `usage: spool issue <list|get|moved|prio-sync|inherit-priority|create|update|comment|label|delete|archive|unarchive|link|unlink> --as <AGENT> [flags]
   list      [--epic SPL-1,..] [--kind epic|issue] [--status s,..] [--priority n,..] [--level n,..] [--assignee id|me|none,..] [--reviewer id|none,..]
             [--label l,..] [--deadline-before T] [--deadline-after T] [--sort priority|level|deadline|updated|created] [--limit N] [--cursor C]
+            [--discussion <topic id>] (only the issues that topic links)
   get       --ref SPL-3
   moved     the issue keys a channel move took from this workspace: old_key, dst, new_key, expires_at, live
   prio-sync [--apply] the last prio change wins: a newer issue change sets its discussions, every other open issue takes the highest priority set on its discussions (spec 150 3.4); a dry run without --apply
@@ -101,7 +102,7 @@ func newIssueFlagSet(op string, f *issueFlags) *flag.FlagSet {
 		{&f.limit, "limit", "list: page size 1..500 (no --limit is the whole list)"},
 		{&f.cursor, "cursor", "list: the next_cursor of the page before"},
 		{&f.discussions, "discussions", "create: the discussions it links, topic ids or /t/<id> links, comma separated (at least one)"},
-		{&f.discussion, "discussion", "link / unlink: one topic id or /t/<id> link"},
+		{&f.discussion, "discussion", "link / unlink: one topic id or /t/<id> link; list: a topic id, only the issues it links"},
 		{&f.from, "from", "inherit-priority: the archived topic id"},
 		{&f.to, "to", "inherit-priority: the live topic id"},
 	} {
@@ -175,7 +176,7 @@ func (f *issueFlags) listQuery() string {
 	q := url.Values{}
 	for k, v := range map[string]string{"status": f.status, "priority": f.priority, "level": f.level, "assignee": f.assignee,
 		"reviewer": f.reviewer, "label": f.label, "deadline_before": f.before, "deadline_after": f.after, "sort": f.sortBy, "epic": f.epic, "kind": f.kind, "parent": f.parent,
-		"limit": f.limit, "cursor": f.cursor} {
+		"limit": f.limit, "cursor": f.cursor, "discussion": f.discussion} {
 		if v != "" {
 			q.Set(k, v)
 		}

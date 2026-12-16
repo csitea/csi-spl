@@ -64,6 +64,9 @@ func TestParseIssueArgs(t *testing.T) {
 			`{"op":"create","as":"c-001","issue":{"epic":"SPL-1","reviewer":"a-336@box-a","title":"T"}}`},
 		{"update", []string{"--as", "c-001", "--ref", "SPL-3", "--reviewer", ""}, `{"op":"update","as":"c-001","ref":"SPL-3","issue":{"reviewer":""}}`},
 		{"list", []string{"--as", "c-001", "--reviewer", "a-336,none"}, `{"op":"list","as":"c-001","query":"reviewer=a-336%2Cnone"}`},
+		// SPL-8233: list --discussion is the hub's ?discussion= filter (the issues one topic links)
+		{"list", []string{"--as", "c-001", "--discussion", "feb11733-ec39-490e-a4eb-5ad415c24658", "--status", "done"},
+			`{"op":"list","as":"c-001","query":"discussion=feb11733-ec39-490e-a4eb-5ad415c24658\u0026status=done"}`},
 		{"list", []string{"--nope"}, `error: bad flags`},
 	}
 	for _, c := range cases {

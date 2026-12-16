@@ -18,6 +18,12 @@
 # @description and the lobby card by card from the WUI. A topic whose opening
 # @description card is past retention (its later replies may still list it)
 # @description answers not_found to every box and to the WUI (SPL-7367).
+# @description DEPLOYMENT ISSUE (SPL-8233, owner t1 feb11733 msg 4e36d1f4):
+# @description an archive is refused (exit 3) while
+# @description do_spl_topic_deploy_issue_check answers MISSING or NOT-DONE:
+# @description the topic's lanes landed and no deployment issue is done.
+# @description TOPIC_DEPLOY_OVERRIDE=<owner msg id> lets that one through; a
+# @description failed read warns and goes on. An unarchive is never checked.
 # @description Prints one JSON line (env, tenant, box, agent, mode, the hub's
 # @description answer: msg_id, task_id, archived, archived_at, archived_by).
 # @description Dry run unless DRY_RUN=0.
@@ -27,6 +33,7 @@
 # @param TOPIC (required) - the topic's task uuid (the ?topic= of the WUI URL)
 # @param MODE (optional) - archive (default) or unarchive
 # @param DESK_BOX (optional) - default box-desk, the same value do_spl_desk_up used
+# @param TOPIC_DEPLOY_OVERRIDE (optional) - the owner's message id that archives a topic with no done deployment issue
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ENV=prd TENANT_ID=t1 DESK_AGENT=CLE-001 TOPIC=0f8fad5b-d9cb-469f-a165-70867728950e ./run -a do_spl_topic_archive
 # @example ENV=prd TENANT_ID=t1 DESK_AGENT=CLE-001 TOPIC=0f8fad5b-d9cb-469f-a165-70867728950e MODE=unarchive DRY_RUN=0 ./run -a do_spl_topic_archive
@@ -53,12 +60,14 @@ do_spl_topic_archive() {
   d="$(spl_desk_dir "$tenant" "$box")" || [[ $? -eq 1 ]] || return 1
   if (( dry )); then
     do_log "INFO DRY_RUN would: $mode topic $topic as $agent on $box in $tenant ($hub)"
+    [[ "$mode" == archive ]] && do_log "INFO DRY_RUN the deployment issue check (do_spl_topic_deploy_issue_check) reads the hub only with DRY_RUN=0"
     [[ -d "$d/spool/$agent" ]] || do_log "INFO DRY_RUN there is no desk for $agent on $box in $tenant yet ($d): do_spl_desk_up seats one"
     do_log "OK DRY_RUN nothing was sent. Re-run with DRY_RUN=0 to $mode."
     return 0
   fi
   [[ -d "$d/spool/$agent" ]] || { do_log "FATAL no desk for $agent on $box in $tenant: run do_spl_desk_up first ($d)"; return 1; }
   spl_host_spool || return 1
+  if [[ "$mode" == archive ]]; then spl_tdi_archive_guard "$topic" || return 3; fi
 
   local args=(archive --task "$topic" --as "$agent") out rc=0
   [[ "$mode" == unarchive ]] && args+=(--unarchive)

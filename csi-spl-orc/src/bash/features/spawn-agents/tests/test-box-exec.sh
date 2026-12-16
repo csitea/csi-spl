@@ -160,7 +160,8 @@ while IFS=$'\t' read -r name mod act; do
   check "7. row $name: csi-spl-$mod/run exists" test -x "$T_REPO/csi-spl-$mod/run"
   check "7. row $name: $act is defined in csi-spl-$mod" grep -rqE "^(function )?$act\(\)" "$T_REPO/csi-spl-$mod/src/bash/run"
 done < <(yq -r '.env.box.exec_allow // {} | to_entries[] | [.key, .value.module, .value.action] | @tsv' "$cnf")
-eq "7. no row lets a request set DRY_RUN" "" "$(yq -r '.env.box.exec_allow // {} | to_entries[] | select(.value.args.DRY_RUN) | .key' "$cnf")"
+# The one exception is the write row agent-restart (SPL-7994, owner go f31d2c31).
+eq "7. no row but agent-restart lets a request set DRY_RUN" "agent-restart" "$(yq -r '.env.box.exec_allow // {} | to_entries[] | select(.value.args.DRY_RUN) | .key' "$cnf")"
 
 # ---- 8. a DRY_RUN in the receiver's env never reaches the action --------------
 # SPL-8113 (review note N6 of SPL-7994): the rows are read-only only through the
@@ -169,5 +170,31 @@ eq "7. no row lets a request set DRY_RUN" "" "$(yq -r '.env.box.exec_allow // {}
 ( export DRY_RUN=0; req_b "$T_TMP/r11" say-hello TAG=dry )
 eq "8. a serve tick with DRY_RUN=0 exported: exit 0" 0 "$(cat "$T_TMP/r11.rc")"
 eq "8. ... the action saw DRY_RUN unset" "DRY_RUN=unset" "$(sort -u "$T_TMP/run.dry")"
+
+# ---- 9. the real agent-restart row: parses, refuses a bad ID or CAUSE -------
+# SPL-7994: the orch restarts a seat on another box; DRY_RUN reaches the action
+# only from the request, and no request can set REQ_FROM.
+req_real() {  # OUT_FILE ARGS...
+  local out="$1" _; shift
+  ( on "$B" sat bash "$BX" --box home --wait 60 "$@" >"$out" 2>"$out.err"; echo $? >"$out.rc" ) &
+  for _ in $(seq 1 60); do on "$A" home env BOX_EXEC_ALLOW_CNF="$cnf" bash "$BX" --serve 2>/dev/null; [ -f "$out.rc" ] && break; sleep 1; done
+  wait
+}
+eq "9. the row parses: timeout" 1200 "$(yq -r '.env.box.exec_allow.agent-restart.timeout' "$cnf")"
+: >"$T_TMP/run.dry"
+req_real "$T_TMP/r12" agent-restart ID=c-144 CAUSE=login-reset DRY_RUN=1
+eq "9. a good request: exit 0" 0 "$(cat "$T_TMP/r12.rc")"
+eq "9. ... ran do_spl_agent_restart" "-a|do_spl_agent_restart" "$(tail -1 "$T_TMP/run.calls" | cut -d'|' -f1,2)"
+eq "9. ... with the request's DRY_RUN" "DRY_RUN=1" "$(cat "$T_TMP/run.dry")"
+n="$(calls)"
+req_real "$T_TMP/r13" agent-restart ID=c-1444 CAUSE=login-reset
+eq "9. a bad ID: exit 4" 4 "$(cat "$T_TMP/r13.rc")"
+req_real "$T_TMP/r14" agent-restart ID=c-144 CAUSE=rebirth
+eq "9. a CAUSE other than login-reset: exit 4" 4 "$(cat "$T_TMP/r14.rc")"
+req_real "$T_TMP/r15" agent-restart ID=c-144 CAUSE=login-reset DRY_RUN=2
+eq "9. a DRY_RUN other than 0 or 1: exit 4" 4 "$(cat "$T_TMP/r15.rc")"
+req_real "$T_TMP/r16" agent-restart ID=c-144 CAUSE=login-reset REQ_FROM=c-001
+eq "9. a request that sets REQ_FROM: exit 4" 4 "$(cat "$T_TMP/r16.rc")"
+eq "9. ... none of those ran anything" "$n" "$(calls)"
 
 t_done

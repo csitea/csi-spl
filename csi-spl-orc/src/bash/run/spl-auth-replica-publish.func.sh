@@ -27,8 +27,20 @@
 # @description      them with age to the replicas' desk keys: the hub never
 # @description      sees the login in the clear. The directory is removed on
 # @description      every path. The hub's own rule (no_blob, other_account,
-# @description      not_newer: a replica only renews the stored account)
+# @description      not_newer: a renewal never switches the account)
 # @description      exits 0.
+# @description The newest login wins (SPL-8158, spec 058 section 2.6; owner
+# @description HUM-10 t1 45c362c9 answer 6e8417bd): a new login here whose
+# @description account differs from the login before it (or that follows no
+# @description login) is a human sign-in, recorded in <state>/login.state;
+# @description it is published with a sign-in claim (--signed-in-at, and
+# @description --base-gen: the hub generation this box last saw), which any
+# @description trusted box may make and which may switch the account on the
+# @description hub. A login of the same account is a renewal: no claim. A
+# @description renewal of another account than the hub's is not sent (the
+# @description replicator takes the hub's newer sign-in); a claim the hub
+# @description refuses (stale_signin, signin_future) marks the login stale,
+# @description exit 0.
 # @description The login is the fleet agent user's (box.env SPOOL_AGENT_USER),
 # @description whatever user the cron runs as; none named = FATAL, exit 2.
 # @description Prints sha prefixes, the account label, box ids and times only.
@@ -45,18 +57,21 @@
 # @example DRY_RUN=0 ./run -a do_spl_auth_replica_publish
 #------------------------------------------------------------------------------
 do_spl_auth_replica_publish() {
-  local dry="${DRY_RUN:-1}" st stat sha exp label prev now rc rcp want have hexp ARP_USER
+  local dry="${DRY_RUN:-1}" st stat sha exp label prev now rc rcp want have hexp ARP_USER sgen sat skind hl
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   ARP_USER="$(spl_auth_replica_agent_user 2>&1)" || { _arp_say "$ARP_USER"; return 2; }
   st="$(spl_auth_replica_state_dir 2>&1)" || { _arp_say "$st"; return 1; }
   mkdir -p "$st" 2>/dev/null || { _arp_say "FATAL cannot create $st"; return 1; }
   stat="$(_arp_cred stat 2>/dev/null)"; label="$(_arp_cred acct 2>/dev/null)"
   read -r sha exp _ <<<"$stat"
+  [[ "$stat" == none ]] && _arn_none "$st" "$dry"
   [[ "$sha" =~ ^[0-9a-f]{12}$ && "$exp" =~ ^[1-9][0-9]*$ && "$label" =~ ^acct-[0-9a-f]{8}$ ]] ||
     { _arp_say "nothing to publish: no Claude login with an account and an expiry here (${stat:-none}, ${label:-none})"; return 0; }
   [[ "$(cat "$st/fetched.sha" 2>/dev/null)" == "$sha" ]] &&
     { _arp_say "up to date ($label $sha, fetched from the hub: never sent back)"; return 0; }
   now="$(date +%s)"; prev="$(cat "$st/publish.last" 2>/dev/null)"
+  read -r sgen sat skind <<<"$(_arn_classify "$st" "$dry" "$sha" "$label" "$now")"
+  [[ "$skind" == signin ]] && prev=""
   if [[ "$prev" == "$sha "* ]] && (( now - ${prev##* } < ${AUTH_REPLICA_RECHECK_S:-600} )); then
     _arp_say "up to date ($label $sha, checked $(( (now - ${prev##* }) / 60 )) min ago)"; return 0
   fi
@@ -66,19 +81,32 @@ do_spl_auth_replica_publish() {
     _arp_say "FAILED the hub read: $(tail -n 1 <<<"$rcp")"; return 1
   fi
   rcp="$(grep -m 1 '^{' <<<"$rcp")"
+  _arn_hub_gen "$st" "$dry" "$(jq -r '.signin_gen // 0' <<<"$rcp" 2>/dev/null)" >/dev/null
+  hl="$(jq -r '.account_label // empty' <<<"$rcp" 2>/dev/null)"
+  if [[ "$skind" != signin && -n "$hl" && "$hl" != "$label" ]]; then
+    _arp_say "nothing to publish: the login here ($label) is a renewal of another account than the hub's sign-in ($hl, generation $(jq -r '.signin_gen // 0' <<<"$rcp")); the replicator takes the hub's"
+    _arp_keep "$st" "$sha" "$now" "$dry"; return 0
+  fi
   want="$(jq -r '[.recipients[].recipient] | sort | join(",")' <<<"$rcp" 2>/dev/null)"
   have="$(jq -r '(.sealed_to // []) | sort | join(",")' <<<"$rcp" 2>/dev/null)"
   [[ -n "$want" ]] || { _arp_say "nothing to publish: no other trusted box holds a desk key yet"; _arp_keep "$st" "$sha" "$now" "$dry"; return 0; }
   hexp="$(jq -r '.expires_at // empty' <<<"$rcp" | xargs -r -I{} date -u -d {} +%s 2>/dev/null)"
-  if [[ "$(jq -r '.account_label // empty' <<<"$rcp")" == "$label" && "$hexp" =~ ^[0-9]+$ ]] && ((hexp > exp / 1000)); then
+  if [[ "$skind" != signin && "$hl" == "$label" && "$hexp" =~ ^[0-9]+$ ]] && ((hexp > exp / 1000)); then
     _arp_say "nothing to publish: the hub holds a newer sign-in of $label (expires $(date -u -d "@$hexp" +%FT%TZ)); the replicator takes it"
     _arp_keep "$st" "$sha" "$now" "$dry"; return 0
   fi
   if [[ "$prev" == "$sha "* && "$want" == "$have" ]]; then
     _arp_say "up to date ($label $sha, sealed to $(jq -r '[.recipients[].box] | join(",")' <<<"$rcp"))"; _arp_keep "$st" "$sha" "$now" "$dry"; return 0
   fi
-  [[ "$dry" == 1 ]] && { _arp_say "PLAN publish $label $sha (expires $(date -u -d "@$((exp / 1000))" +%FT%TZ)) to $(jq -r '[.recipients[].box] | join(",")' <<<"$rcp") (DRY_RUN)"; return 0; }
-  _arp_publish "$sha" "$exp" "$label" && _arp_keep "$st" "$sha" "$now" 0
+  [[ "$dry" == 1 ]] && { _arp_say "PLAN publish $label $sha (expires $(date -u -d "@$((exp / 1000))" +%FT%TZ))$([[ "$skind" == signin ]] && echo " as a sign-in (signed in $(date -u -d "@$sat" +%FT%TZ), base generation $sgen)") to $(jq -r '[.recipients[].box] | join(",")' <<<"$rcp") (DRY_RUN)"; return 0; }
+  ARP_SIGNIN=(); [[ "$skind" == signin ]] && ARP_SIGNIN=(--signed-in-at "$(date -u -d "@$sat" +%FT%TZ)" --base-gen "$sgen")
+  _arp_publish "$sha" "$exp" "$label" || return
+  _arp_keep "$st" "$sha" "$now" 0
+  case "$ARP_RESULT" in
+    published) [[ "$skind" == signin ]] && _arn_published "$st" 0 "$sha" "$label" "$sgen" "$sat" "$ARP_OUT" ;;
+    stale_signin | signin_future) _arn_put "$st" 0 "$sha" "$label" "$sgen" "$sat" stale ;;
+  esac
+  return 0
 }
 
 _arp_say() { echo "auth-replica-publish: $*"; }
@@ -91,6 +119,7 @@ _arp_keep() { [[ "$4" == 0 ]] && printf '%s %s\n' "$2" "$3" >"$1/publish.last"; 
 # _arp_publish <sha> <expiresAt ms> <label>: probe, copy into a 0700 dir, publish.
 _arp_publish() {
   local d pv out rc f acct files
+  ARP_RESULT=""; ARP_OUT=""
   umask 077 # every file of the login lands 0600 in the 0700 directory
   pv="$(_arp_cred probe 2>/dev/null | sed -n 1p)"
   [[ "${pv%% *}" == ok ]] || { _arp_say "REFUSED the login here does not probe ok (${pv%% *}): nothing published"; return 1; }
@@ -105,13 +134,17 @@ _arp_publish() {
   _arp_cred facctget "$acct" >"$d/$acct" 2>/dev/null && [[ -s "$d/$acct" ]] || { rm -rf -- "$d"; _arp_say "FAILED reading the account: nothing published"; return 1; }
   [[ "$(sha256sum "$d/${files[0]}" | cut -c1-12)" == "$1" ]] ||
     { rm -rf -- "$d"; _arp_say "the login changed while it was read: the next tick publishes it"; return 1; }
-  out="$(spl_auth_replica_spool publish --kind claude --dir "$d" --account "$3" --expires-at "$2" 2>&1)"; rc=$?
+  out="$(spl_auth_replica_spool publish --kind claude --dir "$d" --account "$3" --expires-at "$2" "${ARP_SIGNIN[@]}" 2>&1)"; rc=$?
   rm -rf -- "$d"
   if ((rc != 0)); then
-    [[ "$out" =~ refused:\ (not_newer|other_account|no_blob) ]] && { _arp_say "nothing to do: the hub answers ${BASH_REMATCH[1]} (a replica only renews the stored account)"; return 0; }
+    [[ "$out" =~ refused:\ (not_newer|other_account|no_blob) ]] && { ARP_RESULT="${BASH_REMATCH[1]}"; _arp_say "nothing to do: the hub answers ${BASH_REMATCH[1]} (a renewal never switches the account)"; return 0; }
+    [[ "$out" =~ refused:\ (stale_signin|signin_future) ]] && { ARP_RESULT="${BASH_REMATCH[1]}"; _arp_say "nothing to do: the hub answers ${BASH_REMATCH[1]} (it holds a newer sign-in; the replicator takes it)"; return 0; }
     _arp_say "FAILED the publish: $(tail -n 1 <<<"$out")"; return 1
   fi
-  _arp_say "published $3 $1 to $(grep -m 1 '^{' <<<"$out" | jq -r '"\(.sealed_to | join(",")) at \(.published_at)"' 2>/dev/null)"
+  ARP_RESULT=published; ARP_OUT="$(grep -m 1 '^{' <<<"$out")"
+  local how=""
+  ((${#ARP_SIGNIN[@]})) && how=" as a sign-in, generation $(jq -r '.signin_gen // "?"' <<<"$ARP_OUT" 2>/dev/null)"
+  _arp_say "published $3 $1$how to $(jq -r '"\(.sealed_to | join(",")) at \(.published_at)"' <<<"$ARP_OUT" 2>/dev/null)"
 }
 
 # spl_auth_replica_files files|account: the cnf claude main login's files

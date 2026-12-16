@@ -37,7 +37,16 @@ The rows on master (SPL-7994, form b63dcc24): `disk-headroom`,
 `disk-inventory`, `os-daily-check`, `tmux-health` and `restart-check`, each
 a report with no args, so DRY_RUN stays at the action's default 1.
 `test-box-exec.sh` section 7 fails a row whose action does not exist in its
-module, or one whose args would let a request set DRY_RUN.
+module, or one other than `agent-restart` whose args would let a request
+set DRY_RUN.
+
+The one write row, `agent-restart` (SPL-7994, owner go f31d2c31), runs
+`do_spl_agent_restart` with `ID` (`[a-z]-[0-9]{3}`), `CAUSE` (only
+`login-reset`) and `DRY_RUN` (`0` or `1`), timeout 1200 s. No arg names
+`REQ_FROM` or `SPOOL_AGENT_ID`, so a request never sets the requester the
+action's rule 6.3 checks; who may send it is the sender gate above.
+`test-box-exec.sh` section 9 runs the real row and refuses a bad `ID`,
+`CAUSE`, `DRY_RUN` or a `REQ_FROM` arg.
 
 A request naming another action, an arg the row does not list, or a value
 its regex does not match is refused and answered with a reject. Nothing in

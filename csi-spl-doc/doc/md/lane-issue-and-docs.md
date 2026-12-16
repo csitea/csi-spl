@@ -145,7 +145,8 @@ files names both, or nothing is filed:
   - `do_spl_spawn_place` checks the head row's brief the same way before it
     launches: a closed epic hands the ask to the orchestrator in ONE blocker with
     that line (the hand-off of a brief that needs judgement), nothing is
-    launched, and the queue moves on.
+    launched, and the queue moves on. It checks the brief's `Origin-Issue:`
+    key too (SPL-8128): done or diss hands the ask over the same way.
   - `do_spl_issue_close_landed`: a move whose answer says it closed the
     issue's epic (`epic_closed`) while a queued spawn ask's brief ON THIS BOX
     names that epic reopens it (unarchive, `wip`, a comment naming the asks).

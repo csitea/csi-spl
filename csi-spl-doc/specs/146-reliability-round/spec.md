@@ -135,6 +135,9 @@ of `ALERT_ISSUE_GCP_ENVS` runs by its own project key (SPL-5164):
   2026-12-05 the owner's "close any lane ... archive it" post in #alerts was
   filed as a prio 1 alert issue with a lane (SPL-7316, topic b622b060).
 - **Open issue**: one comment with the count; no lane.
+- **Dismissed (diss) issue**: muted (SPL-8128): the same one comment on it,
+  never a new issue, never a lane (SPL-8092, diss'd by the owner, was
+  re-filed prio 1 with a lane on the next post of its fingerprint).
 - **No issue**: filed prio 1 (`todo`, epic SPL-2364, this spec), then ONE
   read-only investigator lane: `do_spl_ask_put` + `do_spl_spawn_enqueue
   SPAWN_CLASS=bug SPAWN_PLACE=claude:alert-<hash>-<time>`, with a generated

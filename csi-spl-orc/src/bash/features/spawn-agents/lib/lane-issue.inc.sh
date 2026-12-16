@@ -95,11 +95,18 @@ li_key_of_agent() {
 li_origin_from_brief() {
   local k=""
   if [ -r "${1:-}" ]; then
-    k="$(sed -nE "s/^[-*_ >]*Origin[- ]Issue[*_ ]*:[*_\` ]*(${LI_KEY_RE})([^0-9].*)?\$/\1/Ip" "$1" | sed -n 1p)"
+    k="$(li_origin_line_of_brief "$1")"
     [ -n "$k" ] || k="$(grep -m1 -E '^#+ ' "$1" | grep -oiE "(row [0-9]+ of|review of) \`?${LI_KEY_RE}" | sed -n 1p | grep -oE "${LI_KEY_RE}\$")"
   fi
   k="${k:-${2:-}}"
   [ -n "$k" ] && printf '%s\n' "$k"
+}
+
+# li_origin_line_of_brief FILE -> the key on its first `Origin-Issue: <KEY>`
+# line only (the placer's SPL-8128 check reads no heading). Nothing for none.
+li_origin_line_of_brief() {
+  [ -r "${1:-}" ] || return 0
+  sed -nE "s/^[-*_ >]*Origin[- ]Issue[*_ ]*:[*_\` ]*(${LI_KEY_RE})([^0-9].*)?\$/\1/Ip" "$1" | sed -n 1p
 }
 
 # li_origin_of_agent SPOOL_ROOT ID -> lifetime/origin-issue, written once at

@@ -18,6 +18,8 @@
 # @description or inodes; a GCP incident: env + policy), so the WARN and the
 # @description CRITICAL of one mount are one fingerprint. Then, per fingerprint:
 # @description   - its issue is open: ONE comment with the count, no lane
+# @description   - its issue is dismissed (diss): muted, the same ONE comment,
+# @description     never a new issue or a lane (SPL-8128)
 # @description   - no issue: file it prio 1 (do_spl_issue_create, the epic and
 # @description     spec below) and enqueue ONE lane (do_spl_ask_put, then
 # @description     do_spl_spawn_enqueue SPAWN_CLASS=bug SPAWN_PLACE=claude:<slug>)

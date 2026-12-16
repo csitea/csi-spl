@@ -1270,6 +1270,7 @@ spl_spawn_place_take() {  # HOLDER HEAD
   spl_spawn_place_brief_r "${place#*:}"; brief="$REPLY"
   [[ -z "$place" || -z "$brief" ]] || closed="$(spl_spawn_place_epic_closed "$brief")"
   [[ "$closed" != *$'\t'auto-closed ]] || closed="$(spl_spawn_place_reopen "$brief" "${place#*:}" "${closed%$'\t'auto-closed}")"
+  [[ -n "$closed" || -z "$place" || -z "$brief" ]] || closed="$(spl_spawn_place_origin_closed "$brief")"
   [[ -n "$closed" || -z "$place" || -z "$brief" ]] || closed="$(spl_spawn_place_no_links "$2" "$brief")"
   spl_spawn_q_op ack "$id" "$holder" >/dev/null || return 0
   if [[ -n "$place" && -n "$brief" && -z "$closed" ]] && ! vendor="$(spl_spawn_place_vendor "${place%%:*}" "$brief" "$id")"; then
@@ -1663,6 +1664,25 @@ spl_spawn_place_epic_closed() {  # BRIEF
   declare -F li_brief_epic_closed >/dev/null ||
     . "$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh" >&2 || return 0
   li_brief_epic_closed "$1"
+}
+
+# The brief's `Origin-Issue:` key is diss or done on the hub (SPL-8128: an
+# alert lane enqueued 19:05Z was placed 23:15Z, 41 min after the owner
+# dismissed its alert issue SPL-8092): handed to the holder once, the reason
+# in the blocker, nothing launched, as the epic check above. A brief with no
+# `Origin-Issue:` line (a heading's "row N of", "review of" is no origin
+# here), an open origin or a hub that did not answer: placed as before.
+spl_spawn_place_origin_closed() {  # BRIEF
+  local key st
+  declare -F li_origin_line_of_brief >/dev/null ||
+    . "$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh" >&2 || return 0
+  key="$(li_origin_line_of_brief "$1")"
+  [[ -n "$key" ]] || return 0
+  st="$(li_hub_read "$key" | li_status_of "$key")"
+  case "$st" in
+    done|diss) printf "brief %s names Origin-Issue %s, but %s is %s on the hub: its alert or finding was closed, so this lane is not placed; reopen %s to place it (SPL-8128)\n" "$1" "$key" "$key" "$st" "$key" ;;
+  esac
+  return 0
 }
 
 # Every lane names its discussion and its issue (spec 153 3.20, SPL-4797;

@@ -13,8 +13,10 @@
 #      enqueues with a read-only brief each; the 4th fingerprint issue only
 #   5. a repeat of an open issue's alert: 1 comment, 0 issues, 0 enqueues;
 #      the same alert read again (its ref seen): nothing
-#   4. one lane per fingerprint per 24 h: a dismissed issue's fingerprint
-#      fires again 10 min later: a new issue, no lane, the reason named
+#   4. a dismissed (diss) issue mutes its fingerprint (SPL-8128, SPL-8092
+#      re-filed prio 1 after the owner's diss): it fires again with no lane
+#      cap in the way: ONE comment on that issue, no new issue, no lane.
+#      RED CONTROL: the parent code files a new issue and a lane
 #   5b. an empty state (a holder on another box): the hub's open issue with
 #      the "[fp:<hash>]" title gets the comment, no second issue
 #   5c. an empty state: the hub's DONE issue of the fingerprint and an alert
@@ -239,18 +241,21 @@ c="$(count do_spl_issue_create)" m="$(count do_spl_issue_comment)" q="$(count do
 [[ ! -s "$T/calls.log" ]] && pass "5. a tick before ALERT_ISSUE_EVERY_S does nothing" || fail "5. early tick acted: $(cat "$T/calls.log")"
 cp "$T/alerts.keep" "$S/alerts.json"
 
-# 4 (W3): one lane per fingerprint per 24 h. The lane-map issue is dismissed;
-# the same alert fires 10 min later on a day with lanes to spare: a new
-# issue, no lane, the reason named
+# 4 (SPL-8128): a dismissed issue mutes its fingerprint. The lane-map issue
+# is diss; the same alert fires again on a day with lanes to spare and no
+# per-fingerprint gap (ALERT_ISSUE_LANE_GAP_S=0), so only the mute stops a lane
 lmk="$(jq -r '[.fps[] | select(.fp | contains("lane map"))][0].key' "$ST")"
 echo diss >"$T/status.$lmk"
 jq '.topics = [{task_id: "0b9e4c1a-1111-4aaa-8bbb-00000000000a", subject: "**ALERT** lane map on sat: the hub did not answer 9 tries in a row (fleet f1), so the lane map sees that machine only. At most one such alert per box per 15 min.", last_ts: "2026-11-02T12:30:00Z"}]' \
   "$T/alerts.keep" >"$S/alerts.json"
 mv "$S/disk.ndjson" "$T/disk.hold"; : >"$S/disk.ndjson"; mv "$S/gcp.txt" "$T/gcp.hold"; : >"$S/gcp.txt"
-: >"$T/calls.log"; out="$(AT=$((NOW + 2400)) tick DRY_RUN=0 ALERT_ISSUE_LANES_PER_DAY=9)"
-[[ "$(count do_spl_issue_create)" == 1 && "$(count do_spl_spawn_enqueue)" == 0 && "$(count do_spl_ask_put)" == 0 ]] &&
-  pass "4. the dismissed lane-map fingerprint again 10 min later: a new issue, no lane (one lane per fingerprint per 24 h)" ||
-  fail "4. 24 h gap: create $(count do_spl_issue_create) enqueue $(count do_spl_spawn_enqueue): $out"
+: >"$T/calls.log"; out="$(AT=$((NOW + 2400)) tick DRY_RUN=0 ALERT_ISSUE_LANES_PER_DAY=9 ALERT_ISSUE_LANE_GAP_S=0)"
+[[ "$(count do_spl_issue_create)" == 0 && "$(count do_spl_spawn_enqueue)" == 0 && "$(count do_spl_ask_put)" == 0 ]] &&
+  grep -q "^do_spl_issue_comment ref=$lmk " "$T/calls.log" && [[ "$(count do_spl_issue_comment)" == 1 ]] &&
+  pass "4. a diss issue's fingerprint fires again: ONE comment on $lmk, no new issue, no lane (muted)" ||
+  fail "4. diss mute: create $(count do_spl_issue_create) comment $(count do_spl_issue_comment) enqueue $(count do_spl_spawn_enqueue): $out"
+[[ "$(jq -r --arg k "$lmk" '[.fps[] | select(.key == $k)] | length' "$ST")" == 1 ]] &&
+  pass "4. the state keeps the diss key on the fingerprint, so the next repeat is muted too" || fail "4. state: $(jq -c .fps "$ST")"
 mv "$T/disk.hold" "$S/disk.ndjson"; mv "$T/gcp.hold" "$S/gcp.txt"; cp "$T/alerts.keep" "$S/alerts.json"; rm -f "$T/status.$lmk"
 
 # 5b: a holder on another box (an empty state) finds the open issue by its fp title

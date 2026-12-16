@@ -49,7 +49,8 @@ plan prints {"actions": [...], "skipped": [...], "state": {...}}, one action
 per fingerprint. "skipped" ({"topic", "why"}) names each fresh #alerts topic
 that is no alert: its opener is a member's (HUM-*; then seen, never read
 again) or was not read (read again next tick). Per fingerprint:
-  comment  its issue is open: one comment with the count, no lane
+  comment  its issue is open: one comment with the count, no lane; its
+           issue is dismissed (diss): the same, it stays muted (SPL-8128)
   file     no issue: file it prio 1; "lane" says whether one lane is enqueued
   reopen   its issue is done and an alert came after the fix landed
   hold     its issue is done and every alert came before the fix landed
@@ -368,10 +369,17 @@ def decide(h, group, st, issues, now):
     if rec["key"] and (status in OPEN or not status):
         # an unknown status (a hub read that failed) comments, never files twice
         act["op"] = "comment"
+    elif rec["key"] and status == "diss":
+        # a dismissed issue mutes its fingerprint: a comment, never a new
+        # issue or a lane (SPL-8128: SPL-8092 diss'd, re-filed prio 1)
+        act["op"] = "comment"
+        act["why"].append(
+            "its issue %s is dismissed (diss): muted, no issue, no lane" % rec["key"]
+        )
     elif rec["key"] and status == "done":
         closed_op(act, rec, group, issues[rec["key"]], st, now)
     else:
-        # no issue, or a dismissed one (diss): a new issue
+        # no issue: a new issue
         act["op"], act["key"], rec["key"] = "file", "", ""
         act["lane"] = lane_ok(st, rec, now, act["why"])
     if act["lane"]:

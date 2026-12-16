@@ -63,6 +63,14 @@
 # @description      problem first shows (deduplicated by its state: an early
 # @description      warning once per credential, an unreachable peer once).
 # @description Never prints credential content: sha256 prefixes (12) only.
+# @description   7. post-renewal probe (SPL-8162): when this box's credential
+# @description      sha12 differs from the one the last probe saw and the probe
+# @description      says ok, do_spl_post_renewal_probe starts detached (every
+# @description      seat checked, the dead and stuck restarted); PROBE_VIA=claude,
+# @description      or shell while the Auth Replicator's own checker claude
+# @description      runs (its checker.lock held) or the sha is the one it
+# @description      fetched (fetched.sha): never two claudes for one renewal.
+# @description      The first sha seen is recorded only.
 # @description A healthy box: 0 actions, one summary line. One tick at a time
 # @description (flock). Dry run unless DRY_RUN=0: plans, probes, no change.
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -75,6 +83,8 @@
 # @param LOGIN_RENEW_LEAD_MIN (optional) - the refresher renews its login this many minutes before its expiry, default 20 (0 = off)
 # @param LOGIN_ALERT_TO (optional) - default the dispatch lease holder
 # @param LOGIN_EXPIRY_WARN_MIN (optional) - early warning under this many minutes to expiry, default 60 (0 = off)
+# @param LOGIN_PROBE_KICK_CMD (optional) - tests: replaces the detached start of the post-renewal probe, gets PROBE_VIA as $1
+# @param AUTH_REPLICA_STATE_DIR (optional) - the Auth Replicator's state dir (its checker.lock and fetched.sha), default <SPL_VAR_APP_DIR>/auth-replica
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
 # @example ./run -a do_spl_agent_login_check
 # @example DRY_RUN=0 ./run -a do_spl_agent_login_check
@@ -126,9 +136,33 @@ do_spl_agent_login_check() {
   _lc_expiry
   if (( LC_STOPPED + LC_COPIED > 0 )) && [[ "$dry" == 0 ]]; then stuck1="$(_lc_scan)"; else stuck1="$stuck0"; fi
   _lc_alert "$verdict0" "$verdict" "$stuck0" "$stuck1" && alerted=1
+  _lc_probe_kick "$verdict"
   echo "login-check@${LC_TAG:-box}: probe=${verdict%% *} stuck_login=$(_lc_n login "$stuck0") stuck_limit=$(_lc_n limit "$stuck0") copied=$LC_COPIED stopped=$LC_STOPPED restored=$LC_RESTORED failed=$LC_FAILED alerted=$alerted$([[ "$dry" == 1 ]] && echo ' (DRY_RUN)')"
   exec 8>&-
   (( LC_FAILED == 0 ))
+}
+
+# SPL-8162: after a renewal (this box's credential sha12 changed since the last
+# probe), start the post-renewal probe detached, outside this tick's lock (the
+# probe waits for it). Only while the login probes ok: a restart into a dead
+# login comes back dead, and the sha is kept unseen until it is ok.
+_lc_probe_kick() {
+  [[ "$LC_DRY" == 0 && "${1%% *}" == ok ]] || return 0
+  local sha last via=claude ar
+  sha="$($LC_CRED stat 2>/dev/null | cut -d' ' -f1)"
+  [[ "$sha" =~ ^[0-9a-f]{12}$ ]] || return 0
+  last="$(cat "$LC_STATE/probe.sha" 2>/dev/null)"
+  [[ "$sha" == "$last" ]] && return 0
+  printf '%s\n' "$sha" >"$LC_STATE/probe.sha" 2>/dev/null || return 0
+  [[ -n "$last" ]] || { echo "  post-renewal probe: first credential seen ($sha), recorded only"; return 0; }
+  ar="${AUTH_REPLICA_STATE_DIR:-$(dirname "$LC_STATE")/auth-replica}"
+  # the replicator's renewal: its own checker claude ran or runs; no second one
+  if [[ "$(cat "$ar/fetched.sha" 2>/dev/null)" == "$sha" ]]; then via=shell
+  elif [[ -e "$ar/checker.lock" ]] && ! flock -n "$ar/checker.lock" true 2>/dev/null; then via=shell; fi
+  echo "  post-renewal probe started ($last -> $sha, PROBE_VIA=$via)"
+  if [[ -n "${LOGIN_PROBE_KICK_CMD:-}" ]]; then bash -c "$LOGIN_PROBE_KICK_CMD \"\$1\"" _ "$via" 8>&-; return 0; fi
+  ( cd "$PROJ_PATH" && PROBE_VIA="$via" DRY_RUN=0 setsid nohup ./run -a do_spl_post_renewal_probe \
+      >>"$(dirname "$LC_STATE")/post-renewal-probe.out" 2>&1 </dev/null 8>&- & ) || true
 }
 
 # The cross-box Claude login failover (SPL-5695, spec 060 add-on

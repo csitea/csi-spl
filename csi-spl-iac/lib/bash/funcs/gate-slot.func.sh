@@ -34,6 +34,21 @@
 # general priority; a slot already held is never taken back. A tree on the box
 # with the lib before it reads q-<seq>-land as an ordinary ticket.
 #
+# Aged tickets (SPL-8120): the land turn alone starved every other waiter.
+# On one box, 2026-12-15 (one user's pre-push.log, n=1 day, parts with a
+# slot-wait): of 68 ref=review parts, 34 ended SLOT-BUSY after the 14400 s
+# wait and the other 34 had waited 9037 s on average (393..14351 s), while
+# 60 ref=master (land) parts waited 1165 s on average, none refused: with a
+# land always waiting, an ordinary ticket was rarely at the head of the line. So an ordinary ticket that has waited
+# gate_slot_age_max_s (SPL_GATE_SLOT_AGE_MAX wins; cnf env.prepush, default
+# 1200; 0 = off) joins the land class at its own arrival place: it is served
+# ahead of every land ticket that arrived after it, behind the ones that came
+# first. Its age is the ticket file's mtime, which nobody rewrites. Every slot
+# count the same, 1 included: on a one-slot box the land still goes first
+# ahead of any younger ticket. Chosen over keeping the last free slot from a
+# land turn, which never helps a one-slot box and halves the land's slots on
+# a two-slot box while anything waits.
+#
 # Re-entrant: a holder exports SPL_GATE_SLOT_HELD, and a run started under it
 # (the orc part runs orc's run-all-tests.sh) takes no second slot.
 # Off: SPL_GATE_SLOTS=0, or CI (GITHUB_ACTIONS=true), or no flock / no slot
@@ -283,20 +298,53 @@ _gs_q_join() {  # <dir> <waiter pid> <land 0|1> -> the ticket path on stdout
   tk="$1/q-$(printf '%012d' "$seq")$sfx"
   mv -f "$tmp" "$tk" && echo "$tk"
 }
-# <dir> <my ticket or ""> <land 0|1> -> "<ahead> <total>": the live tickets
-# served before mine (a land waiter: the older land tickets; any other: every
-# land ticket and the older others) and all live ones; drops the dead ones
-# (their waiter is gone)
+# The age bound of an ordinary ticket in seconds (see "Aged tickets"):
+# SPL_GATE_SLOT_AGE_MAX, else cnf env.prepush.gate_slot_age_max_s, else 1200;
+# 0 = off. A value that is no whole number is refused with a WARN.
+gate_slot_age_max() {
+  local n="${SPL_GATE_SLOT_AGE_MAX:-}" here cnf
+  if [[ -n "$n" ]]; then
+    [[ "$n" =~ ^[0-9]+$ ]] && { echo "$n"; return 0; }
+    echo "gate-slot: WARN SPL_GATE_SLOT_AGE_MAX is '$n', not a whole number of seconds -- ignored" >&2
+  fi
+  here="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && cd ../../../.. && pwd)"
+  cnf="${SPL_GATE_SLOT_CNF:-$here/csi-spl-cnf/csi-spl/all.env.yaml}"
+  n="$(awk '
+    /^[^ #]/ { e = ($0 ~ /^env:/); p = 0; next }
+    e && /^  [^ #]/ { p = ($0 ~ /^  prepush:/); next }
+    p && /^    gate_slot_age_max_s:[ ]*[0-9]+[ ]*(#.*)?$/ { print $2; exit }
+  ' "$cnf" 2>/dev/null)"
+  [[ "$n" =~ ^[0-9]+$ ]] || n=1200
+  echo "$n"
+}
+
+# <dir> <my ticket or ""> <land 0|1> [<age max s>] -> "<ahead> <total>": the
+# live tickets served before mine and all live ones; drops the dead ones
+# (their waiter is gone). A land ticket, and an ordinary one older than the
+# age bound, is of the first class; the first class goes in arrival order,
+# then the rest in arrival order. A waiter with no ticket yet (a newcomer)
+# keeps its own class (land or not) and arrives last.
 _gs_q_place() {
-  local f ahead=0 total=0 mine=0 land="${3:-0}"
+  local f ahead=0 total=0 mine=0 me="${3:-0}" age="${4:-0}" now t first
+  local -A mt=()
+  if (( age > 0 )); then
+    now="$(date +%s)"
+    while read -r t f; do mt["$f"]="$t"; done < <(stat -c '%Y %n' "$1"/q-[0-9]* 2>/dev/null)
+    t="${2:+${mt[$2]:-}}"
+    [[ -n "$t" ]] && (( !me && now - t >= age )) && me=1
+  fi
   for f in "$1"/q-[0-9]*; do
     [[ -e "$f" ]] || continue
     if [[ "$f" != "$2" ]] && ! _gs_holder_live "$(cat "$f" 2>/dev/null)"; then rm -f "$f"; continue; fi
     total=$((total + 1))
     if [[ "$f" == "$2" ]]; then mine=1; continue; fi
-    if [[ "$f" == *-land ]]; then
-      (( land && mine )) || ahead=$((ahead + 1))
-    elif (( !land && !mine )); then
+    first=0
+    [[ "$f" == *-land ]] && first=1
+    t="${mt[$f]:-}"
+    (( !first && age > 0 )) && [[ -n "$t" ]] && (( now - t >= age )) && first=1
+    if (( first )); then
+      (( me && mine )) || ahead=$((ahead + 1))
+    elif (( !me && !mine )); then
       ahead=$((ahead + 1))
     fi
   done
@@ -306,8 +354,8 @@ _gs_q_place() {
 # One poll under the guard: rc 0 when this waiter took a slot. Only the head
 # of the line (no live ticket ahead) tries; a newcomer with nobody waiting
 # tries before it takes a ticket, so a free box costs no ticket.
-_gs_poll() {  # <dir> <n>; reads the caller's land, reads and sets its tk, place
-  place="$(_gs_q_place "$1" "$tk" "$land")"
+_gs_poll() {  # <dir> <n>; reads the caller's land and age, sets its tk, place
+  place="$(_gs_q_place "$1" "$tk" "$land" "$age")"
   if [[ "${place%% *}" == 0 ]] && _gs_try "$1" "$2"; then
     [[ -n "$tk" ]] && rm -f "$tk"; return 0
   fi
@@ -316,14 +364,14 @@ _gs_poll() {  # <dir> <n>; reads the caller's land, reads and sets its tk, place
     # subshell's, which is gone at once
     local me="$BASHPID"
     tk="$(_gs_q_join "$1" "$me" "$land")" || tk=""
-    place="$(_gs_q_place "$1" "$tk" "$land")"
+    place="$(_gs_q_place "$1" "$tk" "$land" "$age")"
   fi
   return 1
 }
 
 gate_slot_acquire() {  # <label>
   GATE_SLOT_FD="" GATE_SLOT_FILE="" GATE_SLOT_WAITED=0
-  local _GS_LABEL="${1:-gate}" n dir real g t t0="$SECONDS" said=-1 max tk="" place="0 0" land=0
+  local _GS_LABEL="${1:-gate}" n dir real g t t0="$SECONDS" said=-1 max tk="" place="0 0" land=0 age
   # a short pre-push part skipped its slot (SPL-7705): its own suite takes
   # none, and the marker ends here, so a run that suite starts queues again
   [[ "${SPL_GATE_SLOT_HELD:-}" == skip ]] && { unset SPL_GATE_SLOT_HELD; return 0; }
@@ -337,7 +385,7 @@ gate_slot_acquire() {  # <label>
   [[ -d "$dir" ]] || { mkdir -p "${dir%/*}" 2>/dev/null; mkdir -m 0777 "$dir" 2>/dev/null; } || true
   if [[ ! -e "$dir/.guard" ]]; then t="$(_gs_new_file "$dir/.guard")" && mv -n "$t" "$dir/.guard"; rm -f "${t:-}"; fi
   exec {g}<"$dir/.guard" 2>/dev/null || { echo "gate-slot: WARN cannot open $dir/.guard -- running without a slot"; return 0; }
-  max="${SPL_GATE_SLOT_WAIT_MAX:-3600}"
+  max="${SPL_GATE_SLOT_WAIT_MAX:-3600}" age="$(gate_slot_age_max)"
   if _gs_is_land; then land=1 _GS_LABEL+=" [land turn]"; fi
   while :; do
     flock "$g"

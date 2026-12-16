@@ -7,7 +7,10 @@
 # @description Claude Code sign-in from the hub and replace this box's agent
 # @description login with it only when it is newer. Every
 # @description env.box.auth_replicator.every_min minutes (cnf, default 30; the
-# @description cron row ticks every 5 and skips until that much passed).
+# @description cron row ticks every 5 and skips until that much passed), and
+# @description at every tick while the login here has expired or expires
+# @description within env.box.auth_replicator.expiry_lead_min (cnf, 20)
+# @description minutes (SPL-8077: no seat waits on a dead login for 30 min).
 # @description Steps: `spool auth-replica enroll` registers the box's own desk
 # @description key with the hub (SPL-8077: a shared box's join sends none; a
 # @description failure is one WARN line, the fetch goes on); then
@@ -52,7 +55,7 @@ do_spl_auth_replicator() {
   every="$(spl_auth_replica_cnf every_min 30)"
   [[ "$every" =~ ^[1-9][0-9]*$ ]] || { _ar_say "FATAL cnf env.box.auth_replicator.every_min must be minutes, got '$every'"; return 1; }
   now="$(date +%s)"; last="$(cat "$st/replicator.last" 2>/dev/null)"
-  if [[ "${AUTH_REPLICA_FORCE:-0}" != 1 && "$last" =~ ^[0-9]+$ ]] && ((now - last < every * 60)); then
+  if [[ "${AUTH_REPLICA_FORCE:-0}" != 1 && "$last" =~ ^[0-9]+$ ]] && ((now - last < every * 60)) && ! _ar_expiring "$user" "$now"; then
     _ar_say "skip: the last fetch was $(((now - last) / 60)) min ago (every $every min)"; return 0
   fi
   d="$(spl_auth_replica_tmpdir)" || { _ar_say "FATAL no private temp directory"; return 1; }
@@ -72,6 +75,23 @@ do_spl_auth_replicator() {
 }
 
 _ar_say() { echo "auth-replicator: $*"; }
+
+# _ar_expiring <user> <now>: 0 when the login here has expired (a dead file
+# with expiresAt 0 too) or expires within cnf
+# env.box.auth_replicator.expiry_lead_min (20) minutes, so every tick fetches
+# until a newer one lands: the source renews that early (SPL-7898) and
+# rotates the refresh token, and the copy here must arrive before its own
+# claude refreshes with the old one (spec 058 section 9.1). No login file
+# here keeps the every_min wait.
+_ar_expiring() {
+  local lead sha exp
+  lead="$(spl_auth_replica_cnf expiry_lead_min 20)"; [[ "$lead" =~ ^[0-9]+$ ]] || lead=20
+  read -r sha exp _ < <(spl_auth_replica_cred "$1" stat 2>/dev/null)
+  [[ "$sha" =~ ^[0-9a-f]{12}$ ]] || return 1
+  [[ "$exp" =~ ^[0-9]+$ ]] || exp=0
+  ((exp / 1000 - $2 < lead * 60)) || return 1
+  _ar_say "the login here $( ((exp / 1000 <= $2)) && echo "has expired" || echo "expires in $(((exp / 1000 - $2) / 60)) min"): fetching at every tick"
+}
 
 # _ar_enroll: this box's desk key registered, so the others can seal to it; a
 # line only when it is new or refused. An untrusted or revoked box is the

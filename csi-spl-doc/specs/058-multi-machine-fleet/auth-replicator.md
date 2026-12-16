@@ -33,7 +33,7 @@ sign-in, without ever being able to read it.
 |---|---|
 | every trusted box, publishing | `do_spl_auth_replica_publish`, cron row `auth-replica-pub` every 5 min (roles `home`, `login-replica`): when its agent login changed (a renewal, or the owner's own `/login`) or the trusted boxes changed, and the login probes ok, it copies the cnf login files (`env.box.agent_cred_sync.claude.main`) into a 0700 tmpfs directory and runs `spool auth-replica publish`, which seals them with **age to the desk recipients of every other trusted box** and sends only the ciphertext. It skips the login the replicator last wrote here (`fetched.sha`: no ping-pong) and a login the hub holds newer of the same account |
 | the hub | keeps the newest sealed copy per workspace and kind (rdb 0386), the trusted boxes, and an audit row per publish (a refused one too), fetch, trust and revoke; decides what a box may store (2.2) under the stored row's lock |
-| every trusted box, fetching | `do_spl_auth_replicator`, cron row `auth-replicator` every 5 min (roles `home`, `login-replica`), acting every `env.box.auth_replicator.every_min` minutes (cnf, 30): `spool auth-replica fetch` opens the copy with the box's desk key into a 0700 tmpfs directory; `do_spl_agent_cred_sync` then copies it in with all its guards; when the login is then the fetched one, it records its sha in `fetched.sha` |
+| every trusted box, fetching | `do_spl_auth_replicator`, cron row `auth-replicator` every 5 min (roles `home`, `login-replica`), acting every `env.box.auth_replicator.every_min` minutes (cnf, 30), and at every tick while the login here has expired or expires within `env.box.auth_replicator.expiry_lead_min` minutes (cnf, 20; SPL-8077, 2.5): `spool auth-replica fetch` opens the copy with the box's desk key into a 0700 tmpfs directory; `do_spl_agent_cred_sync` then copies it in with all its guards; when the login is then the fetched one, it records its sha in `fetched.sha` |
 
 Both talk to the hub as the box's fleet desk (box.env `SPOOL_FLEET_ENV` and
 `SPOOL_FLEET_TENANT` when it names both, else both from cnf
@@ -114,8 +114,29 @@ the actions print sha prefixes, labels, box ids and times. Tests:
 `internal/hub/auth_replica_test.go` (`TestAuthReplicaNeverLeaks` searches the
 hub log, every owner route's body and headers, a refusal and, on Postgres,
 every table of the schema), `internal/hub/auth_replica_return_test.go` (the
-return path, the rules of 2.2, concurrent publishes) and
-`csi-spl-orc/src/bash/tests/spl-auth-replica.tst.sh`.
+return path, the rules of 2.2, concurrent publishes),
+`csi-spl-orc/src/bash/tests/spl-auth-replica.tst.sh` and
+`spl-auth-replica-heal.tst.sh`.
+
+### 2.5 A dead login is fetched at once (SPL-8077)
+
+The source renews its login 20 min before expiry (spec 058 section 9.2) and
+that rotates the refresh token: a replica still holding the old copy when
+its own `claude` refreshes, about 5 min before expiry, dies on "could not be
+refreshed" (spec 058 section 9.1). So the replicator does not wait
+`every_min` while the login here has expired (a dead file with `expiresAt`
+0 too) or expires within `expiry_lead_min` minutes: every 5-min tick
+fetches, and the sync takes the copy as soon as it is newer. A box with no
+login file keeps the `every_min` wait.
+
+The owner's test (HUM-10 t1 65548771 msg 717cace5),
+`csi-spl-orc/src/bash/tests/spl-auth-replica-heal.tst.sh`: two boxes and a
+stub hub with the hub's sealing rules, cron ticks only, no
+`AUTH_REPLICA_FORCE`: the replica's login-check probes expired; its
+replicator enrolls its desk key; the source's publish seals to it; the
+replicator's next tick, inside `every_min`, fetches and the real sync copies
+it; login-check probes ok. Red on master before this lane (no enroll, the
+30 min wait): 3 FAIL; `HEAL_RED=noenroll|nowait` replays either gap.
 
 ## 3. Switching it on (the owner's go)
 

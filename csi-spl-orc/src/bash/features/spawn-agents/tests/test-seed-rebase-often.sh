@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# The rebase-often rule reaches every kind's seed (owner HUM-10, t1 feb11733,
+# msgs ef52136a, aa85a2c3; SPL-8224): INTEGRATION (3b) tells a lane with
+# unlanded work to rebase onto origin/master at least hourly and at once at 10
+# commits behind, plain (never -i), no gate, a conflict resolved by hand.
+# Renders the seed each of the five launchers writes in a git repo
+# (SPAWN_DRY_RUN=1, SPAWN_PLAN_DIR/prompt.txt). Control: the same launchers
+# with the rule's one home (REBASE_OFTEN in spawn-core.inc.sh) removed, as on
+# the parent -> the rule is missing for every kind.
+set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
+t_sandbox
+export SPAWN_DRY_RUN=1 SPOOL_BIN=/opt/x/spool MISTRAL_BIN=/opt/x/vibe SPOOL_MISTRAL_MAX_PRICE=1
+export SPAWN_GIT_IDENTITY='FirstName LastName <dev@example.com>'
+echo brief > "$T_TMP/brief.md"
+git init -q --bare "$T_TMP/origin.git"
+git init -q "$T_TMP/repo" && git -C "$T_TMP/repo" -c user.name=FirstName\ LastName -c user.email=dev@example.com commit -q --allow-empty -m init
+git -C "$T_TMP/repo" branch -M master
+git -C "$T_TMP/repo" remote add origin "$T_TMP/origin.git"
+git -C "$T_TMP/repo" push -q origin master 2>/dev/null
+
+CTL="$T_TMP/ctl/spawn-agents"; mkdir -p "$CTL"
+cp -r "$T_FEAT/scripts" "$T_FEAT/lib" "$CTL/"
+sed -i '/^  REBASE_OFTEN=/d; s/ (3b) \${REBASE_OFTEN}//' "$CTL/scripts/spawn-core.inc.sh"
+check "control: the parent source has no REBASE_OFTEN" sh -c "! grep -q 'REBASE_OFTEN[=}]' '$CTL/scripts/spawn-core.inc.sh'"
+
+seed() {  # SCRIPTS_DIR KIND ID PLAN -> prints the rendered seed
+  mkdir -p "$4"
+  SPAWN_PLAN_DIR="$4" bash "$1/spawn-$2.sh" "$3" "$T_TMP/repo" "$T_TMP/brief.md" "rebase often" >"$4/out" 2>&1
+  cat "$4/prompt.txt" 2>/dev/null
+}
+for k in claude grok agy qwen mistral; do
+  id='c-079'; [ "$k" = grok ] && id='g-079'; [ "$k" = agy ] && id='a-079'
+  [ "$k" = qwen ] && id='q-079'; [ "$k" = mistral ] && id='m-079'
+  s="$(seed "$T_SCRIPTS" "$k" "$id" "$T_TMP/plan-$k")"
+  has "$k: INTEGRATION (3b) carries the rule, before (4)" "(3b) REBASE OFTEN: while this branch holds commits not on origin/master, rebase onto it (FETCH first, identity of (6)) hourly and at once at 10+ commits behind; plain, never -i; no gate (it runs at landing); a conflict: resolve it by hand, never -X ours/theirs. (4) Push only" "$s"
+  c="$(seed "$CTL/scripts" "$k" "$id" "$T_TMP/ctl-$k")"
+  has "$k: control renders a seed" "Your spool agent id is ${id}" "$c"
+  hasnt "$k: control (parent source): the rule is missing -> FAIL" "REBASE OFTEN" "$c"
+done
+t_done

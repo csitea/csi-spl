@@ -2302,14 +2302,21 @@ b52 ctrl_rule_to_prd 1 $'## Do\n1. Name the rule you apply to prd.'
 b52 ctrl_render_and_up 1 $'## Do\n1. Run `ENV=prd ./run -a do_tpl_gen` and `ENV=prd ./run -a do_spl_desk_up`.'
 b52 ctrl_prd_plain 1 $'## Do\n1. Run `ENV=prd ./run -a do_x` once.'
 b52 ctrl_render_dry 1 $'## Do\n1. Run `ENV=prd DRY_RUN=0 ./run -a do_tpl_gen`.'
+# g-761 W1-W3 (R7 6c370336 on ee8e458145): a step after the deferral, a
+# sentence end with no space, a gerund applying beside a render
+b52 ctrl_w1_then_apply 1 $'## Do\n1. The owner\'s GO is the gate, you never run it yourself, then apply step 019.'
+b52 ctrl_w1_then_bare_do 1 $'## Do\n1. The owner\'s GO is the gate, you never run it yourself, then do_x with DRY_RUN=0.'
+b52 ctrl_w2_no_space 1 $'## Do\n1. The owner\'s GO form is raised, you never run it yourself.Then ENV=prd apply step 019.'
+b52 ctrl_w3_applying 1 $'## Do\n1. ENV=prd ./run -a do_tpl_gen then applying to production.'
+b52 ctrl_w2_bang_apply 1 $'## Do\n1. The owner\'s GO is the gate, you never run it yourself!Apply step 019.'
 # shellcheck disable=SC2016 # the script is single-quoted on purpose
 env SPOOL_ROOT="$S" bash -c 'source "$1" || exit 97
   for b in "$2"/*.md; do _spl_review_go_owner_go "$b" c-002 >/dev/null; r=$?; echo "$(basename "$b" .md) $r"; done' _ "$FUNC" "$B52" >"$T/b52.out" 2>&1
 bad=$(awk '{ split($1, w, "-"); if (w[1] != $2) print }' "$T/b52.out")
 n=$(wc -l <"$T/b52.out")
-[[ -z "$bad" && $n == 13 ]] &&
-  pass "52. RED CONTROL: the 3 false-hold lines pass the owner-go scan, the 10 owner-gated controls hold" ||
-  fail "52. scan n=$n (want 13), wrong: ${bad:-none} out=$(head -c 600 "$T/b52.out")"
+[[ -z "$bad" && $n == 18 ]] &&
+  pass "52. RED CONTROL: the 3 false-hold lines pass the owner-go scan, the 15 owner-gated controls hold" ||
+  fail "52. scan n=$n (want 18), wrong: ${bad:-none} out=$(head -c 600 "$T/b52.out")"
 for p in red_8002_go_form red_8085_rule red_8083_render; do
   reset; abrief c-222 "$(cat "$B52/0-$p.md")"
   rlog g-111 "bash csi-spl-orc/src/bash/tests/foo.tst.sh"

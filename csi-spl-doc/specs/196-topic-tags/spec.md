@@ -414,6 +414,7 @@ Who may tag (poll `e659ae15` A, msg `508bf438`, replacing form `dece6b4a` #1B; r
     - Explicit **`+` / `✓` filter-toggle button** (`data-testid="topic-tag-toggle"`, `:aria-pressed="isActive"`, `aria-label` = `t('topic_tags.toggle_add_aria')` / `t('topic_tags.toggle_remove_aria')`, `>= 44 px` touch target on mobile, always visible — never hover-only per spec 043 FR-006): adds or removes `tag.slug` in the active AND filter (`/tag/<slug1>,<slug2>`, capped at 10 active tags); removing the last active tag returns to the previous channel (or `/lobby`, or level 1 on mobile).
     - Every tag present in the active filter set carries `.active` and `aria-current="page"` on its row.
   - Empty state: muted translated message (`topic_tags.empty`) when no visible used tags exist.
+  - **New / total per tag (SPL-8193, owner HUM-10, t1 `76886cfb`)**: each tag row reads `<new>/<total>` messages summed over THAT tag's topics (a topic with two tags counts under both, a read topic adds 0 new), from the `topics [{task_id, count}]` the hub returns on every `GET /v1/view/topic-tags` row, and the topic cards on `/tag/<slug>` show `<new>/<total>` by the same rule as a channel's cards.
 
 ### 3.2 Tag display and editor on a topic (form `115fd5b2` #3A & #6A; v0.4.0: `e659ae15` A, `bdbd5ee3` #2A / #3B / #4B)
 

@@ -10,7 +10,8 @@
 // Checks, at 1440 px and 390 px (a phone, 44 px targets):
 //   tabs       the tab list, Channels selected on /, the Channels list and
 //              its + unchanged; Tags shows the tags and hides both
-//   order      newest-first: billing 3, q4-plan 2, zeta 1 top to bottom;
+//   order      newest-first: billing 3, q4-plan 2, zeta 1 top to bottom
+//              (topic counts; each row reads its message total, SPL-8193);
 //              newest-last: the same reversed (red control: drop the
 //              displayOrder reversal in SidebarTopicTags.vue -> FAILS)
 //   AND        a row click opens /tag/billing, marked active; + adds
@@ -129,7 +130,10 @@ async function tabsAndOrder(p) {
   check('Tags selected after a click', (await until(() => selected(p), (s) => s.join() === 'channels-subtab-tags')).join() === 'channels-subtab-tags')
   const first = await until(() => tagOrder(p), (o) => o.length === 3)
   check('newest-first: most used at the top (billing, q4-plan, zeta)', first.join() === 'billing,q4-plan,zeta', first)
-  check('each row shows its topic count', (await counts(p)).join() === '3,2,1', await counts(p))
+  // SPL-8193: a row reads the messages summed over its topics (no read mark
+  // seeded, so no new part): billing 6, q4-plan 5, zeta 1; the topic count
+  // (3, 2, 1) still orders the rows and is named for a screen reader.
+  check('each row shows its topics\' message total', (await counts(p)).join() === '6,5,1', await counts(p))
   check('the channel list is hidden', !(await shown(p, '#channels-subpanel-channels')))
   check('no + new channel on Tags (tags are made on a topic)', !(await shown(p, '[data-testid=create-channel]')))
   await setOrder(p, 'newest-last')

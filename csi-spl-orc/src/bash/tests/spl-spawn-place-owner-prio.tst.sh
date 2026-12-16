@@ -10,8 +10,12 @@
 #      origin/master: the band pick takes the bug), and ONE bypass.tsv line
 #      (time, ask, prio1:<priority_by>, the holder; spec 153 C119, RED
 #      before Q1: no line); picked again (a held head), still one line
-#   2. CONTROL: the same rows at priority 3 -> the band pick takes the bug
-#   3. CONTROL: a priority 2 head is not taken first either
+#   2. CONTROL: the same rows at priority 3 -> the review seat (priority 3)
+#      is picked, as before; with no seat the priority 3 head is taken in
+#      queue order, no band jump (spec 150 B15b, Q6 = A; RED before: the
+#      band pick took the bug under its band)
+#   3. a priority 2 head is taken ahead of the bands (spec 150 B15b, C411;
+#      RED before: it went through the bands)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -77,15 +81,19 @@ run spl_spawn_place_band "$(jq -c '.[0]' <<<"$r")" "$r"
   fail "2 control: out $(head -c 200 "$T/out") | err $(head -c 400 "$T/err")"
 r="$(rows 3 | jq -c '[.[] | select(.placement != "agy:x-reviewer")]')"
 run spl_spawn_place_band "$(jq -c '.[0]' <<<"$r")" "$r"
-[[ "$(picked)" == b0000000-0 ]] && grep -q "INFO band pick: ask b0000000 (bug at 10%" "$T/err" &&
-  pass "2 CONTROL: no seat, priority 3 -> the band pick takes the bug" ||
-  fail "2 control bands: out $(head -c 200 "$T/out") | err $(head -c 400 "$T/err")"
+[[ "$(picked)" == f0000000-0 ]] && grep -q "INFO priority 3 head: ask f0000000 .* in queue order, no band jump" "$T/err" && ! grep -q "band pick" "$T/err" &&
+  pass "2b no seat, priority 3 -> the head is taken in queue order, the bug under its band does not jump it (Q6 = A)" ||
+  fail "2b priority 3 FIFO: out $(head -c 200 "$T/out") | err $(head -c 400 "$T/err")"
 
-# 3. CONTROL: priority 2 is no prio word
+# 3. priority 2: ahead of the bands and of priority 3..5
 r="$(rows 2 | jq -c '[.[] | select(.placement != "agy:x-reviewer")]')"
 run spl_spawn_place_band "$(jq -c '.[0]' <<<"$r")" "$r"
-[[ "$(picked)" == b0000000-0 ]] && ! grep -q "priority 1 head" "$T/err" &&
-  pass "3 CONTROL: a priority 2 head goes through the bands" || fail "3 priority 2: out $(head -c 200 "$T/out") | err $(head -c 400 "$T/err")"
+[[ "$(picked)" == f0000000-0 ]] && grep -q "INFO priority 2 head: ask f0000000" "$T/err" && ! grep -q "band pick" "$T/err" &&
+  pass "3 a priority 2 head is placed ahead of the bands (C411)" || fail "3 priority 2: out $(head -c 200 "$T/out") | err $(head -c 400 "$T/err")"
+r="$(rows 2)"
+run spl_spawn_place_band "$(jq -c '.[0]' <<<"$r")" "$r"
+[[ "$(picked)" == s0000000-0000-4000-8000-000000000001 ]] &&
+  pass "3 a logged priority 3 review seat keeps its place ahead of a priority 2 head (C411)" || fail "3 seat vs priority 2: out $(head -c 200 "$T/out")"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

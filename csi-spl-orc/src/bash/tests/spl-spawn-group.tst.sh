@@ -18,8 +18,9 @@
 #      state, class and placement as a do_spl_spawn_enqueue row; a second
 #      row waits until the first ends
 #   5. a failed lane (ask declined) frees its slot
-#   6. bands still apply: a bug ask under its band goes before the group's
-#      queued feature row
+#   6. priority 3 is the queue's order (spec 150 row B15b, owner poll
+#      42eb27c6 Q6 = A): the placer takes the hub's position 1 as it is,
+#      "priority 3 head", no band pick; the group's feature row stays queued
 #   7. no duplicate placement: a second machine with the same group feeds
 #      no new row; a re-put keeps a running row running; a placed lane not
 #      yet in the lane map is running within SPAWN_GROUP_GRACE_MIN
@@ -289,7 +290,7 @@ st="$(gstate fl SPL-5000)"
 [[ "$(launched fl)" == "g-f2 " && "$(jq -r '.groups[0].rows[0].state' <<<"$st")" == failed ]] &&
   pass "a failed row (its ask declined) frees its slot: the next row is placed" || fail "failed: $(launched fl) | $st"
 
-# 6. bands still apply ---------------------------------------------------------------------
+# 6. priority 3: queue order, no band jump --------------------------------------------------
 n=0
 for c in refactor refactor refactor bug feature feature feature feature feature feature; do
   n=$((n + 1)); id="$(printf 'b%07d-0000-4000-8000-%012d' "$n" "$n")"
@@ -306,10 +307,10 @@ B1=b1b1b1b1-0000-4000-8000-000000000001
 hub bd put --fleet main --id "$B1" --kind task --role orch --from c-002@box-desk --topic t --summary "SPAWN REQUEST a bug" >/dev/null
 on bd do_spl_spawn_enqueue ASK_ID="$B1" SPAWN_CLASS=bug SPAWN_PLACE=claude:g-bugfix >/dev/null
 out="$(on bd do_spl_spawn_place)"
-[[ "$(launched bd)" == "g-bugfix " ]] && grep -q "band pick: ask ${B1:0:8} (bug at 10%" <<<"$out" &&
-  [[ "$(jq -r '.groups[0].rows[0].state' <<<"$(gstate bd SPL-6000)")" == queued ]] &&
-  pass "bands: the bug under its band (10%) is placed before the group's older feature row, which stays queued" ||
-  fail "bands: $(launched bd) | $out"
+[[ "$(launched bd)" == "g-bugfix " ]] && grep -q "priority 3 head: ask ${B1:0:8} (bug claude:g-bugfix, queue position 1) is placed in queue order, no band jump" <<<"$out" &&
+  ! grep -q "band pick" <<<"$out" && [[ "$(jq -r '.groups[0].rows[0].state' <<<"$(gstate bd SPL-6000)")" == queued ]] &&
+  pass "priority 3: the queue's position 1 (the bug) is placed as it is, no band pick; the group's feature row stays queued (Q6 = A)" ||
+  fail "priority 3 order: $(launched bd) | $out"
 
 # 7. no duplicate placement ------------------------------------------------------------------
 rows "bug claude:g-d1 SPL-7001" "bug claude:g-d2 SPL-7002"

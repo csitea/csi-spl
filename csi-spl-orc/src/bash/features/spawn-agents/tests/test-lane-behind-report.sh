@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # test-lane-behind-report.sh — the rebase-often count (SPL-8224, seed
 #   INTEGRATION (3b)): per live lane with unlanded work, how many commits it is
-#   behind origin/master and for how long; DUE at 10 behind or 60 min behind;
+#   behind origin/master and for how long; DUE at 10 behind or 5 min behind;
 #   the summary median and max; lanes with no work, role seats and torn-down
 #   worktrees left out; --nudge sends one note per DUE lane and holds it for an
 #   hour. Red on the parent: the script does not exist there.
@@ -35,26 +35,27 @@ printf '%s\t%s\t%s\t%s\t%s\n' \
 
 out="$(LANE_BEHIND_NOW="$now" bash "$R" 2>&1)"; rc=$?
 eq "exits 0" 0 "$rc"
-eq "lanes with work, most behind first; DUE at 10 behind or 60 min behind" "c-050 ahead=1 behind=15 behind_min=120 DUE
+eq "lanes with work, most behind first; DUE at 10 behind or 5 min behind" "c-050 ahead=1 behind=15 behind_min=120 DUE
 c-051 ahead=1 behind=4 behind_min=120 DUE
-c-052 ahead=2 behind=2 behind_min=5 ok
+c-052 ahead=2 behind=2 behind_min=5 DUE
 c-053 ahead=1 behind=0 behind_min=- ok
-lanes=4 due=2 median_behind=3 max_behind=15" "$out"
+lanes=4 due=3 median_behind=3 max_behind=15" "$out"
 hasnt "a lane with no unlanded commit is left out" "c-054" "$out"
 hasnt "a role seat is left out" "c-002" "$out"
 hasnt "a rundir that is no git tree is left out" "c-055" "$out"
-eq "the thresholds are settable" "c-052 ahead=2 behind=2 behind_min=5 DUE" \
-  "$(LANE_BEHIND_NOW="$now" LANE_BEHIND_MIN=5 bash "$R" | grep c-052)"
+eq "the thresholds are settable" "c-052 ahead=2 behind=2 behind_min=5 ok" \
+  "$(LANE_BEHIND_NOW="$now" LANE_BEHIND_MIN=60 bash "$R" | grep c-052)"
 eq "a bad threshold is refused" 64 "$(LANE_BEHIND_MAX=x bash "$R" >/dev/null 2>&1; echo $?)"
 eq "an unknown argument is refused" 64 "$(bash "$R" --nope >/dev/null 2>&1; echo $?)"
 
-# --nudge: a stub sender records each call.
+# --nudge: a stub sender records each call. The nudge cases pin
+# LANE_BEHIND_MIN=60 so c-052 (5 min behind) stays the ok lane.
 cat >"$T_TMP/send" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"${0%/*}/sent.log"
 SH
 chmod +x "$T_TMP/send"
-nud() { LANE_BEHIND_NOW="$1" LANE_BEHIND_SEND="$T_TMP/send" LANE_BEHIND_FROM=c-001 bash "$R" --nudge 2>&1; }
+nud() { LANE_BEHIND_NOW="$1" LANE_BEHIND_MIN=60 LANE_BEHIND_SEND="$T_TMP/send" LANE_BEHIND_FROM=c-001 bash "$R" --nudge 2>&1; }
 o1="$(nud "$now")"
 eq "nudge: one note to each DUE lane" "2" "$(grep -c . "$T_TMP/sent.log")"
 has "nudge: the note goes to c-050 from the orchestrator" "--from c-001 --to c-050 --kind note --no-ask --body REBASE-DUE: your branch is 15 commits behind origin/master" "$(cat "$T_TMP/sent.log")"
@@ -67,12 +68,12 @@ eq "nudge: held within the hour" "2" "$(grep -c . "$T_TMP/sent.log")"
 has "nudge: says it held" "HELD c-050 nudged 10 min ago" "$o2"
 nud "$((now + 3700))" >/dev/null
 eq "nudge: again after the hour, and c-052 now 66 min behind is due too" "5" "$(grep -c . "$T_TMP/sent.log")"
-check "a report without --nudge sends nothing" sh -c "LANE_BEHIND_NOW=$((now + 9000)) LANE_BEHIND_SEND='$T_TMP/send' bash '$R' >/dev/null; [ \$(grep -c . '$T_TMP/sent.log') -eq 5 ]"
+check "a report without --nudge sends nothing" sh -c "LANE_BEHIND_NOW=$((now + 9000)) LANE_BEHIND_MIN=60 LANE_BEHIND_SEND='$T_TMP/send' bash '$R' >/dev/null; [ \$(grep -c . '$T_TMP/sent.log') -eq 5 ]"
 
 # LANE_BEHIND_FETCH=1: a commit that reached origin after the clones counts.
 "${G[@]}" -C "$M" commit -q --allow-empty -m m21 && git -C "$M" push -q origin master
 eq "without a fetch the refs on disk are used" "c-052 ahead=2 behind=2 behind_min=5 ok" \
-  "$(LANE_BEHIND_NOW="$now" bash "$R" | grep c-052)"
+  "$(LANE_BEHIND_NOW="$now" LANE_BEHIND_MIN=60 bash "$R" | grep c-052)"
 has "with LANE_BEHIND_FETCH=1 the new trunk commit counts" "c-052 ahead=2 behind=3 " \
   "$(LANE_BEHIND_NOW="$now" LANE_BEHIND_FETCH=1 bash "$R" | grep c-052)"
 t_done

@@ -250,6 +250,38 @@ if [[ -n "$body" ]] && ! grep -qE 'curl|SPOOL_AGENT_MODELS_HUB_TOKEN' <<<"$body"
   pass "6. the report reads no SPOOL_AGENT_MODELS_HUB_TOKEN and names no curl"
 else fail "6. the report still names curl or SPOOL_AGENT_MODELS_HUB_TOKEN"; fi
 
+# --- 7. traditional awk (no {1,80} intervals, e.g. mawk 1.3.4 20200120) ------
+mkdir -p "$T/trad-awk"
+real_awk="$(command -v awk)"
+if "$real_awk" --traditional '' </dev/null 2>/dev/null; then
+  printf '#!/bin/sh\nexec "%s" --traditional "$@"\n' "$real_awk" >"$T/trad-awk/awk"
+elif [ -z "$(printf '0123456789\n' | "$real_awk" '/^[0-9]{10}$/' 2>/dev/null)" ]; then
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_awk" >"$T/trad-awk/awk"
+else
+  fail "7. no traditional awk (neither --traditional nor default no-interval mawk)"
+fi
+chmod +x "$T/trad-awk/awk" 2>/dev/null || true
+if [ -x "$T/trad-awk/awk" ] && [ -n "$(printf '0123456789\n' | "$T/trad-awk/awk" '/^[0-9]{10}$/' 2>/dev/null)" ]; then
+  fail "7. trad-awk wrapper still matches {10} intervals"
+fi
+out="$(env -u CLAUDE_BIN -u GROK_BIN -u MISTRAL_BIN -u AGY_BIN -u CODEX_BIN -u SPOOL_AGENT_USER \
+  SPOOL_AGENT_HOME="$H" STUB_LOG="$T/calls.log" PATH="$T/trad-awk:$T/empty:/usr/bin:/bin" \
+  bash -c 'source "$1"; spool_agent_models agy' _ "$LIB" 2>"$T/err7")"; rc=$?
+if [[ $rc -eq 0 && "$out" == "$(printf '%s\n' gemini-4-neon-high claude-sonnet-5-5-high gpt-oss-120b-medium)" ]]; then
+  pass "7. traditional awk keeps valid agy models"
+else
+  fail "7. traditional awk agy models: rc=$rc out=[$out] err=[$(cat "$T/err7")]"
+fi
+m80="$(printf 'a%.0s' {1..80})"
+m81="$(printf 'a%.0s' {1..81})"
+clean_out="$(printf '%s\n%s\n%s\n' "$m80" "$m81" "bad model" | PATH="$T/trad-awk:$T/empty:/usr/bin:/bin" \
+  bash -c 'source "$1"; _agent_models_clean' _ "$LIB")"
+if [[ "$clean_out" == "$m80" ]]; then
+  pass "7. traditional awk keeps 80-char model and drops 81-char and invalid models"
+else
+  fail "7. traditional awk 80/81 boundary: got=[$clean_out]"
+fi
+
 echo
 [[ $fails -eq 0 ]] && { echo "ALL PASS"; exit 0; }
 echo "$fails FAILED"; exit 1

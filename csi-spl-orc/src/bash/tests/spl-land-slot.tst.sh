@@ -272,14 +272,17 @@ slot LAND_SLOT_CMD=release LAND_SLOT_SEQ="$seq10" DRY_RUN=0 >/dev/null
 # 11. slot pick under traditional awk (no {n} interval support, as on mawk 1.3.4 20200120)
 mkdir -p "$T/trad-awk"
 real_awk="$(command -v awk)"
-cat >"$T/trad-awk/awk" <<EOF
-#!/bin/sh
 if "$real_awk" --traditional '' </dev/null 2>/dev/null; then
-  exec "$real_awk" --traditional "\$@"
+  printf '#!/bin/sh\nexec "%s" --traditional "$@"\n' "$real_awk" >"$T/trad-awk/awk"
+elif [ -z "$(printf '000043\n' | "$real_awk" '/^[0-9]{6}$/' 2>/dev/null)" ]; then
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_awk" >"$T/trad-awk/awk"
+else
+  fail "11. no traditional awk (neither --traditional nor default no-interval mawk)"
 fi
-exec "$real_awk" "\$@"
-EOF
-chmod +x "$T/trad-awk/awk"
+chmod +x "$T/trad-awk/awk" 2>/dev/null || true
+if [ -x "$T/trad-awk/awk" ] && [ -n "$(printf '000043\n' | "$T/trad-awk/awk" '/^[0-9]{6}$/' 2>/dev/null)" ]; then
+  fail "11. trad-awk wrapper still matches {6} intervals"
+fi
 out="$(PATH="$T/trad-awk:$PATH" slot LAND_SLOT_CMD=claim LAND_SLOT_AGENT=m@tb LAND_SLOT_CAP_S=1 DRY_RUN=0)"; rc=$?
 seq11="$(PATH="$T/trad-awk:$PATH" top_claim)"
 want11="$(printf '%06d' $((10#$seq10 + 1)))"

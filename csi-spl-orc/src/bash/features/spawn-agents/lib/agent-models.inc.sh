@@ -49,7 +49,7 @@
 
 # A model as contract 7.1.2 allows it on a command line; anything else a CLI
 # prints is dropped, never passed on.
-SPOOL_AGENT_MODEL_RX='^[A-Za-z0-9._:/-]{1,80}$'
+SPOOL_AGENT_MODEL_RX='^[A-Za-z0-9._:/-]+$'
 
 _agent_models_home() {
   if [ -n "${SPOOL_AGENT_HOME:-}" ]; then printf '%s' "$SPOOL_AGENT_HOME"; return 0; fi
@@ -78,7 +78,7 @@ _agent_models_version() {
 
 # _agent_models_clean: stdin lines -> the syntax-valid ones, first seen first.
 _agent_models_clean() {
-  awk -v rx="$SPOOL_AGENT_MODEL_RX" '{ sub(/\r$/, "") } $0 ~ rx && !seen[$0]++'
+  awk -v rx="$SPOOL_AGENT_MODEL_RX" '{ sub(/\r$/, "") } length($0) <= 80 && $0 ~ rx && !seen[$0]++'
 }
 
 _agent_models_claude() {

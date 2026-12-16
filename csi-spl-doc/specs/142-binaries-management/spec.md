@@ -318,8 +318,10 @@ apt has no newer Node or jq. The pins and floors are cnf
   journal and verify). Installing gawk on Debian also points the `awk`
   alternative at gawk.
 - `undo` with `TOOLCHAIN_UNDO_DIR=<that backup>` restores each saved link or
-  file and removes each new one. It removes gawk only when that install added
-  it.
+  file, removes each new one and each `<tool>-<version>` dir that install
+  created (a `home` row of `prev.tsv`). It removes gawk only when that
+  install added it; a gawk row that cannot be saved stops the install before
+  apt runs (exit 4, SPL-8160).
 
 A real run (`DRY_RUN=0`) is a root change on the box: it needs the owner's
 go for that box. Test: `iac/src/bash/tests/box-toolchain-install.tst.sh`

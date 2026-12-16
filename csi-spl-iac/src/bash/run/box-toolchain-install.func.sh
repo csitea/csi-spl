@@ -17,10 +17,12 @@
 # @description           flag, journal and verify). DRY_RUN=1 (default) prints
 # @description           the plan, the pins and the re-run line; nothing written.
 # @description   undo    restore the bin links and files saved by one install
-# @description           (TOOLCHAIN_UNDO_DIR) and remove gawk if that install
-# @description           added it. DRY_RUN=1 (default) prints what it restores.
+# @description           (TOOLCHAIN_UNDO_DIR), remove each <tool>-<version> dir
+# @description           and gawk if that install added them. DRY_RUN=1
+# @description           (default) prints what it restores.
 # @description Exit: 0 done, 1 refused, 3 below the floor (check), 4 an install
-# @description step failed, 5 still below the floor after it, 7 sha256 mismatch.
+# @description step failed, 5 still below the floor after it, 6 the hub health
+# @description probe is red (do_box_pkg_install, gawk), 7 sha256 mismatch.
 # @param TOOLCHAIN_CMD (optional) - check, install (default) or undo
 # @param TOOLCHAIN_TOOLS (optional) - default "node jq gawk"
 # @param AGENT_ID (optional) - who, journaled; needed with DRY_RUN=0
@@ -124,17 +126,21 @@ _btc_fetch() {
   [[ "$got" == "$2" ]] || { echo "ERROR: sha256 of $1 is $got, cnf pins $2; nothing installed" >&2; return 7; }
 }
 
-# _btc_save <tool> <backup dir>: record each bin link the install replaces
-# (prev.tsv: name, kind link|file|absent, target) and copy a plain file
+# _btc_save <tool> <backup dir> <home>: record each bin link the install
+# replaces (prev.tsv: name, kind link|file|absent, target), copy a plain file,
+# and the home dir when the install creates it (kind home)
 _btc_save() {
   local n p bin="${TOOLCHAIN_BIN_DIR:-/usr/local/bin}"
   _bpi_sudo mkdir -p "$2/files" || return 1
-  for n in $(_btc_links "$1"); do
-    p="$bin/$n"
-    if [[ -L "$p" ]]; then printf '%s\tlink\t%s\n' "$n" "$(readlink "$p")"
-    elif [[ -e "$p" ]]; then _bpi_sudo cp -a "$p" "$2/files/$n" && printf '%s\tfile\t\n' "$n"
-    else printf '%s\tabsent\t\n' "$n"; fi
-  done | _bpi_sudo tee -a "$2/prev.tsv" >/dev/null
+  {
+    for n in $(_btc_links "$1"); do
+      p="$bin/$n"
+      if [[ -L "$p" ]]; then printf '%s\tlink\t%s\n' "$n" "$(readlink "$p")"
+      elif [[ -e "$p" ]]; then _bpi_sudo cp -a "$p" "$2/files/$n" && printf '%s\tfile\t\n' "$n"
+      else printf '%s\tabsent\t\n' "$n"; fi
+    done
+    [[ -e "$3" ]] || printf '%s\thome\t%s\n' "$1" "$3"
+  } | _bpi_sudo tee -a "$2/prev.tsv" >/dev/null
 }
 
 # _btc_place <tool> <file> <home>: unpack or copy into home, link the bins
@@ -165,7 +171,7 @@ _btc_install_bin() {
   [[ -n "$v" ]] || return 1
   tmp="$(mktemp -d)" || return 4
   _btc_fetch "$url" "$sum" "$tmp/$t.dl" || { rc=$?; rm -rf "$tmp"; return "$rc"; }
-  _btc_save "$t" "$2" || { rm -rf "$tmp"; echo "ERROR: backup to $2 failed; nothing installed" >&2; return 4; }
+  _btc_save "$t" "$2" "$home" || { rm -rf "$tmp"; echo "ERROR: backup to $2 failed; nothing installed" >&2; return 4; }
   _btc_journal toolchain-install "$t" "$v" "$url sha256:$sum" "$2" ||
     { rm -rf "$tmp"; echo "ERROR: journal write failed; nothing installed" >&2; return 4; }
   _btc_place "$t" "$tmp/$t.dl" "$home" || rc=$?
@@ -187,7 +193,10 @@ _btc_install_gawk() {
   local had=0
   # shellcheck disable=SC2016  # a dpkg-query field, not a shell variable
   [[ "$(dpkg-query -W -f='${Status}' gawk 2>/dev/null)" == 'install ok installed' ]] && had=1
-  [[ "${DRY_RUN:-1}" == 0 ]] && printf 'gawk\tapt\t%s\n' "$had" | _bpi_sudo tee -a "$1/prev.tsv" >/dev/null
+  if [[ "${DRY_RUN:-1}" == 0 ]]; then
+    printf 'gawk\tapt\t%s\n' "$had" | _bpi_sudo tee -a "$1/prev.tsv" >/dev/null ||
+      { echo "ERROR: backup to $1/prev.tsv failed; nothing installed" >&2; return 4; }
+  fi
   AGENT_ID="${AGENT_ID:-dry-run}" BOX_PKG=gawk \
     BOX_PKG_REASON="${TOOLCHAIN_REASON:-the box toolchain floor (spec 142, SPL-8002): awk regex intervals}" \
     do_box_pkg_install
@@ -254,6 +263,8 @@ _btc_undo_row() {
     link) echo "restore $p -> $3" ;;
     file) echo "restore $p from $4/files/$1" ;;
     absent) echo "remove $p" ;;
+    home) [[ "$3" == /*/"$1"-* && "$3" != *..* ]] || { echo "skip home row $1 '$3' (not a <tool>-<version> dir)"; return 0; }
+      echo "remove $3" ;;
     apt) [[ "$3" == 1 ]] && { echo "keep gawk (installed before)"; return 0; }
       echo "remove gawk (apt)" ;;
     *) echo "skip unknown row $1 $2"; return 0 ;;
@@ -263,6 +274,7 @@ _btc_undo_row() {
     link) _bpi_sudo ln -sfn "$3" "$p" ;;
     file) _bpi_sudo rm -f "$p" && _bpi_sudo cp -a "$4/files/$1" "$p" ;;
     absent) _bpi_sudo rm -f "$p" ;;
+    home) _bpi_sudo rm -rf -- "$3" ;;
     apt) _bpi_sudo env DEBIAN_FRONTEND=noninteractive apt-get remove -y gawk ;;
   esac
 }
@@ -274,7 +286,7 @@ _btc_undo() {
   [[ "${DRY_RUN:-1}" == 0 ]] || echo "DRY RUN: nothing restored"
   if [[ "${DRY_RUN:-1}" == 0 ]]; then
     : "${AGENT_ID:?AGENT_ID must be set with DRY_RUN=0: who undoes it}"
-    _btc_journal toolchain-undo "$(cut -f 1 "$d/prev.tsv" | paste -sd ' ')" "" "" "$d" ||
+    _btc_journal toolchain-undo "$(cut -f 1 "$d/prev.tsv" | awk '!seen[$0]++' | paste -sd ' ')" "" "" "$d" ||
       { echo "ERROR: journal write failed; nothing restored" >&2; return 4; }
   fi
   while IFS=$'\t' read -r n k tg; do

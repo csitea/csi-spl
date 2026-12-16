@@ -16,9 +16,11 @@
 #             apt, journal intent + ok lines, AFTER: every tool OK, rc 0
 #          4. idempotent: a second DRY_RUN=0 run fetches and installs nothing
 #          5. a sha256 mismatch -> rc 7, nothing linked, no journal line
-#          6. undo restores the saved link, removes the new ones and gawk;
-#             check is BELOW again; undo without a backup dir -> rc 1
+#          6. undo restores the saved link, removes the new ones, the
+#             <tool>-<version> dirs it created and gawk; check is BELOW again; undo without a backup dir -> rc 1
 #          7. DRY_RUN=0 without AGENT_ID -> refused, nothing fetched
+#          9. (SPL-8160) a failed gawk prev.tsv save stops before any
+#             install: rc 4, no apt-get, no journal line
 #          8. the real cnf: both arches pinned with a 64-hex sha256, each
 #             version at or above its floor, the floors the brief names
 #
@@ -187,6 +189,18 @@ case_mismatch() {
   [[ "$rc" == 7 && ! -e "$tmp/bin/node" && ! -s "$BOX_PKG_JOURNAL" ]] && grep -q 'sha256 of .* nothing installed' <<<"$out" ||
     { echo "rc $rc: $out"; return 1; }
 }
+# case_gawk_save_fail: 9, a tee that cannot write prev.tsv
+case_gawk_save_fail() {
+  local out rc=0
+  reset_box
+  mkdir -p "$tmp/badtee"
+  printf '#!/usr/bin/env bash\n[[ "${*: -1}" == */prev.tsv ]] && exit 1\nexec /usr/bin/tee "$@"\n' > "$tmp/badtee/tee"
+  chmod +x "$tmp/badtee/tee"
+  out=$(PATH="$tmp/badtee:$PATH" DRY_RUN=0 AGENT_ID=c-t TOOLCHAIN_TOOLS=gawk run_tc) || rc=$?
+  [[ "$rc" == 4 && ! -e "$tmp/stub/gawk" && ! -s "$BOX_PKG_JOURNAL" ]] && ! grep -q '^apt-get\|^sim' "$CALLS" &&
+    grep -q 'prev.tsv.*nothing installed' <<<"$out" ||
+    { echo "rc $rc: $out"; return 1; }
+}
 # case_undo: 6 (after 3)
 case_undo() {
   local out rc=0 bak
@@ -195,6 +209,7 @@ case_undo() {
   [[ "$rc" == 0 && -L "$tmp/bin/node" ]] || { echo "undo dry run changed the box: $out"; return 1; }
   out=$(DRY_RUN=0 AGENT_ID=c-t TOOLCHAIN_CMD=undo TOOLCHAIN_UNDO_DIR="$bak" run_tc) || rc=$?
   [[ "$rc" == 0 && ! -e "$tmp/bin/node" && ! -e "$tmp/bin/jq" && ! -e "$tmp/stub/gawk" ]] &&
+    [[ -d "$tmp/prefix" && ! -e "$tmp/prefix/node-99.0.0" && ! -e "$tmp/prefix/jq-99.0.0" ]] &&
     [[ "$(readlink "$tmp/bin/npm")" == ../lib/node_modules/npm/bin/npm-cli.js ]] &&
     grep -q '^apt-get remove -y gawk' "$CALLS" && grep -q $'\ttoolchain-undo\t' "$BOX_PKG_JOURNAL" &&
     [[ "$(TOOLCHAIN_CMD=check run_tc | sed -n 1p)" == 'BELOW node 20.18.1 floor 20.19.0' ]] &&
@@ -206,7 +221,8 @@ if case_check; then pass "1: check below the floor -> BELOW, BELOW, MISSING, rc 
 if case_dry; then pass "2: the default is a dry run: plan + pins, nothing fetched, linked or journaled"; else fail "2: dry run"; fi
 if case_real; then pass "3: DRY_RUN=0 fetches, checks, saves the old links, links, journals, gawk by apt, AFTER OK"; else fail "3: real install"; fi
 if case_again; then pass "4: at the floor a second run does nothing"; else fail "4: idempotent"; fi
-if case_undo; then pass "6: undo restores the saved link, removes the new ones and gawk; check BELOW again"; else fail "6: undo"; fi
+if case_undo; then pass "6: undo restores the saved link, removes the new ones, the <tool>-<version> dirs and gawk; check BELOW again"; else fail "6: undo"; fi
+if case_gawk_save_fail; then pass "9: a failed gawk prev.tsv save -> rc 4, no apt-get, no journal line"; else fail "9: gawk save fail"; fi
 if case_mismatch; then pass "5: sha256 mismatch -> rc 7, nothing linked or journaled"; else fail "5: sha256 mismatch"; fi
 reset_box
 out=$(DRY_RUN=0 run_tc); rc=$?
@@ -236,7 +252,7 @@ if FUNC="$tmp/noop.func.sh" case_check >/dev/null || FUNC="$tmp/noop.func.sh" ca
   fail "control: a no-op action passed case 1, 2 or 3"
 else pass "control: a no-op action turns cases 1..3 red"; fi
 # CONTROL 2: the old links saved AFTER linking -> case 3 red
-awk '/^  _btc_save "\$t" "\$2" \|\|/ { held = $0; next }
+awk '/^  _btc_save "\$t" "\$2" "\$home" \|\|/ { held = $0; next }
   /^  _btc_place "\$t" "\$tmp\/\$t.dl" "\$home" \|\| rc=\$\?$/ { print; print held; next } { print }' \
   "$RUN_DIR/box-toolchain-install.func.sh" > "$tmp/late-save.func.sh"
 if ! diff -q "$RUN_DIR/box-toolchain-install.func.sh" "$tmp/late-save.func.sh" >/dev/null &&

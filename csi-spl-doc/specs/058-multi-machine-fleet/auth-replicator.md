@@ -178,3 +178,80 @@ The first source tick after step 1 publishes; each replica takes it within
 `every_min`, and a renewal on any box reaches the others the same way.
 The ssh copy of the home box's login (`SPOOL_LOGIN_PEERS`) stays until the
 owner drops it.
+
+## 4. Edge cases (SPL-8157)
+
+Owner HUM-10, t1 45c362c9: "all of the edge cases - and not only the happy
+scenarios must be taken into consideration" (f444589e); "it has to work so
+that even if the limit of the claude expires the "dumm" service of the auth
+replicator does replicate it and it does restart all of the running claude
+agents with their own old state" (ca68fe31). The owner's form e35ddebb was
+answered S (6e8417bd): the newest login wins; no owner form before the
+weekly limit.
+
+Read on origin/master `086253c53b`, 2026-12-16, from the code only: no
+replicator, publisher or login-check was run for this table (n = 0 runs).
+Line numbers are those of that sha. "unchecked" = nothing in the code
+decides it, or the vendor's own behaviour decides it and nobody measured
+it. The rule of the "must" column: no human step, except a sign-in when no
+account has quota left.
+
+Lanes in flight: **SPL-8156** (c-571: copy on every run, then resume the
+stuck seats with their own session), **SPL-8158** (c-576: the newest
+sign-in on any box, with any account, spreads). **ER-n** are the new rows
+of 4.1.
+
+| # | scenario | what happens today | what must happen | gap? | closed by |
+|---|---|---|---|---|---|
+| 1 | access token near its expiry | every claude refreshes ~5 min before expiry and re-reads the file first (spec 058 section 9). The source renews 20 min early (`spl-agent-login-check.func.sh:364-384`); its publish tick (5 min) sends it; a replica fetches at every tick inside `expiry_lead_min` (`spl-auth-replicator.func.sh:58`, `86-94`) | the new login on every box before any claude reaches its own refresh window | no, while row 2 holds | - |
+| 2 | the early renew needs ssh peers | `_lc_renew` returns at once on a box that names no `SPOOL_LOGIN_PEERS` (`spl-agent-login-check.func.sh:367`). When the owner drops the ssh path (section 3, last line), the source renews only in claude's own ~5 min window, the same window as every replica: the 9.1 race comes back | the Auth Replicator source (role `home`) renews early, ssh peers or not | **yes** | ER-2 |
+| 3 | the source rotated the refresh token, a replica still holds the old one | the replica fetches at every tick from 20 min before expiry (2.5). If its own claude refreshes first, it writes a dead file (`expiresAt` 0, spec 058 9.1): row 11 | the replica takes the new copy; a dead file never blocks it | **yes** (row 11) | ER-1 |
+| 4 | weekly or usage limit spent, same account | the login is valid but `claude -p` answers `limited` (`agent-login-cred.sh:90`). The publisher refuses every probe that is not `ok` (`spl-auth-replica-publish.func.sh:96`); the sync rolls back a copy whose proof is not `ok` (`spl-agent-cred-sync.func.sh:254-255`); login-check leaves stuck seats alone while the probe is not `ok` (`spl-agent-login-check.func.sh:415-418`) and restarts them once it is `ok` again | the same account's renewal still spreads (a `limited` login is a working login); when the limit resets the seats are restarted with no human step; when no account has quota, the one human step is a sign-in with another account (row 5) | **yes**: `limited` is treated as a dead login on the copy and publish paths | ER-3; SPL-8156 (resume) |
+| 5 | the owner signs in with ANOTHER account | on the source: stored (`store/auth_replica.go:77-78` refuses only an older copy of the same account). On a replica: the hub refuses `other_account` (`store/auth_replica.go:71-72`), and the sync never writes a main login with another label (`spl-agent-cred-sync.func.sh:210-211`) | the newest sign-in spreads to every trusted box, any account | **yes** | SPL-8158 |
+| 6 | a sign-in on a box that is not the source | same account, later expiry: not refused by `store/auth_replica.go:71-76`, so stored as a replica renewal (`:80`) and spread. Another account: row 5 | spreads, whichever box | **yes** (another account) | SPL-8158 |
+| 7 | source box down, off or asleep | the stored copy is still served; each replica's claude refreshes on its own at ~5 min. With two or more replicas on one refresh token, the first rotates it and the others write dead files (row 11); the winner publishes as a replica renewal (`store/auth_replica.go:80`). The source wakes with an old token: the hub holds a newer copy, so it does not publish (`spl-auth-replica-publish.func.sh:74`), and its replicator fetches it | the fleet keeps one live login while the source is away; the source takes it on wake | **yes** (row 11) | ER-1; ER-5 |
+| 8 | hub down | the fetch fails (`spl-auth-replicator.func.sh:64`, `130`) and `replicator.last` is not written, but the last good one stays: the next tick skips until `every_min` (30) has passed since it (`:58`), unless the login here is inside `expiry_lead_min` (then every tick tries); the publish fails the same way (`spl-auth-replica-publish.func.sh:66`). One line in the cron log, no alert. A box behind NAT misses every renewal until the hub is back | a failed fetch retried at the next tick, and the dispatch holder told after N failed ticks in a row | **yes** (no alert) | ER-4 |
+| 9 | clock skew between boxes | the hub's rules compare the vendor's `expiresAt` (server minted): skew does not move them. The lead windows compare it with the box clock (`spl-auth-replicator.func.sh:92`, `spl-agent-login-check.func.sh:371-372`): a clock 20 min off moves the early fetch past the refresh window. The box clock IS checked: cron row `rel-clock-sync` every 5 min (`box-crons.manifest:113`, `do_os_clock_sync_check`, `csi-spl-utl/src/bash/run/clock-sync-check.func.sh`: `NTPSynchronized`, states UNSYNCED / LOST, an alert at `:107`); but neither lead window reads its verdict | a box whose clock is not synced (as today) is not trusted with a lead window: it fetches at every tick. "Newest sign-in" (SPL-8158) is judged by the hub's clock or the vendor's expiry, never a box clock | **yes** | ER-6; SPL-8158 (design) |
+| 10 | two boxes publish at once | the stored row is read `FOR UPDATE` (`store/auth_replica_postgres.go:112-126`): the newer copy stays, whichever lands first (2.2) | as today | no | - |
+| 10b | two boxes renew one token at once | only a box with ssh peers renews early (row 2); nothing stops two boxes from naming peers, and two early renewers rotate each other's refresh token (the 9.1 mechanism): unchecked | exactly one early renewer per fleet | **yes** | ER-5 |
+| 11 | a half-written, corrupt or dead login file here | our own writes are temp + rename, mode 600 (`agent-login-cred.sh:230-238`). But a file that exists with `expiresAt` 0 (claude's "could not be refreshed") or that is not JSON reads as expiry 0 (`agent-login-cred.sh:344-352`; `echo '{"claudeAiOauth":{"expiresAt":0}}' \| jq -r '(.claudeAiOauth.expiresAt) // empty'` -> `0`), and the sync refuses it: "the target's token names no expiry", exit 2 (`spl-agent-cred-sync.func.sh:220`). The replicator fetches at every tick for exactly that file (`spl-auth-replicator.func.sh:91-92`) and every tick is refused. The heal test uses an expiry of now - 1 h, not 0 (`spl-auth-replica-heal.tst.sh:110`) | a dead or unreadable login here is replaced by any live copy (the old file kept as `.bak-cred-<UTC>`, the proof, the roll back) | **yes**, the main one: the dead box never heals | ER-1 (sent to c-571, which may fold it into SPL-8156) |
+| 11b | a corrupt copy in transit | the hub takes only armored age (`hub/auth_replica.go:255`); the box writes the opened files temp + rename (`action/auth_replica.go:354`); the publisher checks the sha it read (`spl-auth-replica-publish.func.sh:106-107`). A stored copy that does not open fails every fetch (`action/auth_replica.go:283`), and the publisher re-seals only when its login or the recipients change (`spl-auth-replica-publish.func.sh:77`): up to one 8 h renewal cycle | the replica reports it, and the publisher re-seals at its next tick | **yes** | ER-7 |
+| 12 | a revoked login (signed out, or revoked by the vendor) | the probe reads `expired` (`agent-login-cred.sh:89`); the publisher never sends it (`spl-auth-replica-publish.func.sh:96`); login-check alerts the dispatch holder (`spl-agent-login-check.func.sh:523`). Every box on that token is dead | a sign-in on any box spreads (no live login anywhere: the one allowed human step) | **yes** (the spread) | SPL-8158 |
+| 13 | desk key missing | `enroll` makes one, mode 0600 (`action/auth_replica.go:84-104`), and registers it; the publisher seals to it at its next recheck, 10 min (2.1); `stale_key` until then (`spl-auth-replicator.func.sh:121-123`) | as today | no | - |
+| 13b | desk key of the wrong mode | the key is refused (`keydesk/seal.go:99-100`, `action/auth_replica.go:304-305`): the enroll warns, every fetch fails, retried as row 8 says (after `every_min`, or at every tick inside the lead), no alert; the fix is `do_repair_spool_root` (its `_spool_root_perm_cmds`, `repair-spool-root.func.sh:47`, sets the key back to 0600: `provision-spool-root.func.sh:83`) | as row 8: the dispatch holder told, the repair action named | **yes** | ER-4 |
+| 13c | desk key rotated, or the box re-pinned | `enroll` registers the new key; `repinned` until the session is signed by the current pin (2.1); `stale_key` until the publisher re-seals | as today | no | - |
+| 14 | a box untrusted, revoked or new | the hub refuses `untrusted` / `revoked`: one line, exit 0 (`spl-auth-replicator.func.sh:125-128`, `spl-auth-replica-publish.func.sh:65`). Trust is the owner's or an admin's step (section 3) | as today: trusting a box is a security decision, not a sign-in | no (by design) | - |
+| 15 | cron not running, or the box rebooted | the crontab and the state dir (`<var app dir>/auth-replica`) survive a reboot (SPL-8078); `box-sessions-boot` brings the seats back (`box-crons.manifest:45`). A missing cron row is the snitch's (`box-crons.manifest:114`); a row present that does not run (crond stopped): unchecked | a trusted box with no fetch for 2 x `every_min` is reported (the hub already audits every fetch, 2.3) | **yes** | ER-4 |
+| 16 | the hub's copy is older than, or equal to, the login here | the sync copies nothing: "the source is not newer" (`spl-agent-cred-sync.func.sh:221-222`), at equal expiry too (owner 2f0d2487 wants the copy) | equal: copied on every run; older: never | **yes** (equal) | SPL-8156 |
+| 17 | running agents that do not re-read the file | a running claude re-reads the file before its own refresh (spec 058 section 9); whether it re-reads on a 401 or a limit mid-session: unchecked (vendor behaviour) | after an install that changed the login, every stuck seat is restarted with its own session | **yes** | SPL-8156 |
+| 18 | agents stuck on the login or the limit screen | login-check (every minute, every box, `box-crons.manifest:51`) finds them by two signals and restarts them one by one with `do_spl_agent_identity_restore`, only while the probe is `ok` (`spl-agent-login-check.func.sh:412-443`); nothing starts that check right after an install | resume right after the install, each seat with its own session (owner 3daa84d5: one plain claude checks, then exits) | **yes** | SPL-8156 |
+| 19 | the resume claude cannot start (limit spent) | no resume claude exists today | the shell runs the same resume action itself, no AI (c-571's design, msg c3f06838) | **yes** | SPL-8156 |
+| 20 | restart storm | login-check: one stop per seat per tick, a 10 min cool-down per seat (cnf `env.box.login_check.cooldown_min`), one tick at a time (`spl-agent-login-check.func.sh:112`). No cap found in lines 412-443: a seat that stays stuck while the probe is `ok` is restarted every 10 min for ever | at most N restarts per seat per hour, then one alert, and the seat left alone | **yes** | ER-8 |
+| 21 | agy and grok logins | out of scope: the Auth Replicator carries `claude` only (`store/auth_replica.go:19`). agy: cron `agy-cred-sync` over ssh (SPL-7877, `box-crons.manifest:79`); grok: on demand only (SPL-8037, spec 058 9.2) | their own discussions | - | SPL-7877, SPL-8037 |
+
+### 4.1 The new rows, by risk
+
+One small lane each; the dispatch holder files their issues.
+
+1. **ER-1** a dead login here heals (rows 3, 7, 11): the sync takes a live
+   copy over a target login that exists but reads expiry 0 or is not JSON
+   (old file kept, proof, roll back). Red control: the heal test with a
+   target `expiresAt` 0. File `spl-agent-cred-sync.func.sh` is c-571's while
+   SPL-8156 is open, so it goes to c-571 first.
+2. **ER-2** early renew on the replicator source (row 2): `_lc_renew` runs on
+   a box of role `home` with no ssh peers too, so dropping
+   `SPOOL_LOGIN_PEERS` cannot bring the 9.1 race back.
+3. **ER-3** a `limited` login is a live login (row 4): the publish probe and
+   the sync proof accept `limited`, never `expired` or `unknown`.
+4. **ER-4** a silent replicator is reported (rows 8, 13b, 15): N failed ticks
+   in a row, or no fetch for 2 x `every_min` (the hub's audit rows), is one
+   spool alert to the dispatch holder that names the repair action.
+5. **ER-5** one early renewer per fleet (rows 7, 10b): a second box that
+   would renew early is refused and reported.
+6. **ER-6** lead windows read the clock check (row 9): while `rel-clock-sync`
+   says UNSYNCED or LOST, the replicator fetches at every tick and the early
+   renew warns instead of trusting its window.
+7. **ER-7** an undecryptable stored copy (row 11b): the replica reports it to
+   the hub, and its publisher re-seals at the next tick.
+8. **ER-8** restart cap (row 20): at most N restarts per seat per hour, then
+   one alert.

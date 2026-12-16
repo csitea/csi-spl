@@ -4,7 +4,7 @@
 # @description origin/master, against the rebase-often rule (seed INTEGRATION
 # @description (3b); owner HUM-10, t1 feb11733, SPL-8224): one line per lane
 # @description with unlanded work, `<ID> ahead=<n> behind=<n> behind_min=<m> DUE|ok`
-# @description (DUE at 10 or more behind, or behind for 60 min or more), then
+# @description (DUE at 10 or more behind, or behind for 5 min or more), then
 # @description `lanes= due= median_behind= max_behind=`. Fetches origin master
 # @description once per repository first. Dry run (report only) unless
 # @description DRY_RUN=0, which also sends each DUE lane one spool note

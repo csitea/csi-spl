@@ -566,9 +566,16 @@ other branch clears it. A slot already held is never taken back: the land
 waits for the first part to end. A waiter from a tree that still has the old
 `gate-slot.func.sh` and is already at the head of the queue does not yield:
 it is still served before the land turn. Several land tickets can wait at
-once, so a non-land waiter's wait is bounded only by
-`SPL_GATE_SLOT_WAIT_MAX` (3600 s), after which the rule above applies
-(`SLOT-BUSY` for a pre-push part, no slot for a direct suite run). Before
+once, so without a bound a non-land waiter could wait out
+`SPL_GATE_SLOT_WAIT_MAX` behind a steady stream of them (`SLOT-BUSY` for a
+pre-push part, no slot for a direct suite run). That happened: on one box,
+2026-12-15 (n=1 day), 34 of 68 review gate parts ended `SLOT-BUSY` after
+14400 s. So an ordinary ticket that has waited
+`env.prepush.gate_slot_age_max_s` (1200 s; `SPL_GATE_SLOT_AGE_MAX` wins, 0 =
+off) is served ahead of every land ticket that arrived after it, and behind
+the ones that came first (SPL-8120). A land turn still goes first ahead of
+any younger ticket, on every slot count, 1 included. Its age is the ticket
+file's mtime. Before
 SPL-7731, the lane holding the land SLOT
 queued its `orc-features` part 11th of 12 behind pre-gates of lanes that
 land later, and nothing landed for 2.5 h (2026-12-11, n=1). The waiting line

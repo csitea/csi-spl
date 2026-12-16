@@ -511,6 +511,24 @@ end post per landed lane (~170 a week per the analysis), not more.
    (`spl-accepted-close.func.sh:242-251`); the train writes the per-lane range
    there, so Rule 2 changes only in reading a range that also holds other
    lanes' commits (it already matches by patch-id).
+10. **The land turn x every other gate (SPL-8120, after v0.4).** The box's
+    gate-slot queue serves a land turn first (SPL-7731), which F1 and F3
+    rely on; with land turns always waiting, it starved every other gate.
+    On one box, 2026-12-15 (one user's `pre-push.log`, parts with a
+    `slot-wait`, n=1 day): 34 of 68 `ref=review` parts ended `SLOT-BUSY`
+    after the 14400 s wait and the other 34 had waited 9037 s on average,
+    while 60 `ref=master` parts waited 1165 s on average and none was
+    refused. Fix: an ordinary ticket that has waited
+    `env.prepush.gate_slot_age_max_s` (1200 s; `SPL_GATE_SLOT_AGE_MAX`
+    wins, 0 = off) is served ahead of every land turn that arrived after
+    it, so it takes a slot within that bound plus one part. Before it, a
+    land turn still goes first, on every slot count, 1 included. Chosen
+    over reserving the last free slot from a land turn: a reserve does
+    nothing for a one-slot box and halves the land's slots on a two-slot
+    box while anything waits. Code: "Aged tickets" in
+    `csi-spl-iac/lib/bash/funcs/gate-slot.func.sh`; rule:
+    [pre-push gate](../../doc/md/pre-push-gate.md), the land turn paragraph;
+    test: `csi-spl-iac/src/bash/tests/gate-slot-land-prio.tst.sh` cases 6-8.
 
 ## 4. The build rows
 

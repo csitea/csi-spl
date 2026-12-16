@@ -259,7 +259,7 @@ Every box key pinned on the OLD hub is re-pinned on the new one:
 
 `./run -a do_spl_desk_up_all` seats every agent that is live in a pane on this box (it runs `do_spl_desk_up`
 per agent); `do_spl_desk_up_tenants` for the per-tenant desks. `do_spl_desk_check` reads the result.
-The t1 sidecar a box runs under systemd (`spool-t1-hub.service`, no desk sidecar) is refreshed and restarted by `do_spl_t1_sidecar_refresh` (dry run unless `DRY_RUN=0`); `SHA=<fix> ./run -a do_spl_hub_run_build_check` proves every `spool hub-run` runs a build at or past `<fix>` (read-only, rc 0 only when all are OK).
+The t1 sidecar a box runs under systemd (`spool-t1-hub.service`, no desk sidecar) is refreshed and restarted by `do_spl_t1_sidecar_refresh` (dry run unless `DRY_RUN=0`); `SHA=<fix> ./run -a do_spl_hub_run_build_check` proves every `spool hub-run` runs a build at or past `<fix>` (read-only, rc 0 only when at least one is found and all are OK).
 
 ### 5.4 DNS and the WUI
 
@@ -354,8 +354,8 @@ Command: `git grep -n '^<name>()'` on tree `ca60cfc7`, one line each (n = 1 grep
 | `do_spl_cloud_pin_box_wui` | `csi-spl-orc/src/bash/run/spl-cloud-pin-box-wui.func.sh:28` |
 | `do_spl_desk_up_all` | `csi-spl-orc/src/bash/run/spl-desk-up-all.func.sh:67` |
 | `do_spl_desk_up_tenants` | `csi-spl-orc/src/bash/run/spl-desk-up-tenants.func.sh:26` |
-| `do_spl_t1_sidecar_refresh` | `csi-spl-orc/src/bash/run/spl-t1-sidecar-refresh.func.sh:29` |
-| `do_spl_hub_run_build_check` | `csi-spl-orc/src/bash/run/spl-hub-run-build-check.func.sh:26` |
+| `do_spl_t1_sidecar_refresh` | `csi-spl-orc/src/bash/run/spl-t1-sidecar-refresh.func.sh:34` (SPL-8112) |
+| `do_spl_hub_run_build_check` | `csi-spl-orc/src/bash/run/spl-hub-run-build-check.func.sh:26` (SPL-8112) |
 | `do_provision_firebase_dns_env` | `csi-spl-iac/src/bash/run/provision-firebase-dns-env.func.sh:21` |
 | `do_spl_wait_for_firebase_domain` | `csi-spl-orc/src/bash/run/spl-wait-for-firebase-domain.func.sh:25` |
 | `do_spl_tenant_host_provision` | `csi-spl-orc/src/bash/run/spl-tenant-host-provision.func.sh:39` |

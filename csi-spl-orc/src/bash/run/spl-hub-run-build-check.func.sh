@@ -2,7 +2,7 @@
 #------------------------------------------------------------------------------
 # @description Read-only proof (SPL-8112, the SPL-7909 follow-up): does every
 # @description `spool hub-run` process on this box run a build at or past SHA?
-# @description For each process named spool whose command line has ` hub-run`
+# @description For each process named spool with an argument exactly `hub-run`
 # @description (or each pid of HUB_RUN_PIDS) it reads the workspace
 # @description (SPOOL_TENANT in /proc/<pid>/environ) and the built commit
 # @description (go version -m /proc/<pid>/exe: main.commit, else vcs.revision)
@@ -59,11 +59,14 @@ spl_hub_run_pids() {
   done
 }
 
-# spl_hub_run_is_hub_run <proc/pid>: its command line has " hub-run"
+# spl_hub_run_is_hub_run <proc/pid>: an argument after argv[0] is exactly
+# "hub-run" (a message body that merely contains " hub-run" is not)
 spl_hub_run_is_hub_run() {
-  local c
-  c="$(tr '\0' ' ' <"$1/cmdline" 2>/dev/null)"
-  [[ "$c" == *" hub-run"* ]]
+  local x
+  local -a a=()
+  mapfile -d '' -t a 2>/dev/null <"$1/cmdline" || return 1
+  for x in "${a[@]:1}"; do [[ "$x" == hub-run ]] && return 0; done
+  return 1
 }
 
 # spl_hub_run_tenant <proc/pid> -> SPOOL_TENANT of its environment, or nothing

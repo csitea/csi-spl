@@ -7,7 +7,8 @@
 #   1. a mixed box: OK (past the fix), OK (the fix itself), OLD, UNREADABLE
 #      (no commit), UNREADABLE (a commit this checkout does not know); a spool
 #      that is not hub-run and a non-spool process whose args say hub-run are
-#      not counted; the summary line; rc 1
+#      not counted, nor a spool whose message body holds " hub-run" (only an
+#      argument that is exactly hub-run counts); the summary line; rc 1
 #   2. every hub-run OK -> rc 0 (control of 1)
 #   3. HUB_RUN_PIDS limits the check to those pids
 #   4. no hub-run process -> rc 1, "nothing proven"
@@ -50,13 +51,14 @@ mkp "$P" 104 spool '/usr/bin/spool|hub-run|' - -
 mkp "$P" 105 spool 'spool|hub-run|' t5 "$STRANGER"
 mkp "$P" 106 spool 'spool|recv|--as|c-1|' t6 "$OLD"
 mkp "$P" 107 bash 'bash|-c|spool hub-run' t7 "$OLD"
+mkp "$P" 108 spool 'spool|send|--body|x hub-run y|' t8 "$OLD"
 out="$(check SHA="$FIX" HUB_RUN_PROC="$P")"; rc=$?
 grep -qx "OK pid=101 workspace=t1 sha=$NEW" <<<"$out" && pass "1. a build past the fix is OK" || fail "1. past ($out)"
 grep -qx "OK pid=102 workspace=t2 sha=$FIX" <<<"$out" && pass "1. the fix itself is OK" || fail "1. equal ($out)"
 grep -qx "OLD pid=103 workspace=t3 sha=$OLD" <<<"$out" && pass "1. a build before the fix is OLD" || fail "1. old ($out)"
 grep -qx "UNREADABLE pid=104 workspace=? sha=none" <<<"$out" && pass "1. no commit, no tenant: UNREADABLE workspace=?" || fail "1. none ($out)"
 grep -qx "UNREADABLE pid=105 workspace=t5 sha=$STRANGER" <<<"$out" && pass "1. a commit the checkout does not know: UNREADABLE" || fail "1. stranger ($out)"
-! grep -qE 'pid=10[67] ' <<<"$out" && pass "1. a spool that is not hub-run and a bash naming hub-run are not counted" || fail "1. filter ($out)"
+! grep -qE 'pid=10[678] ' <<<"$out" && pass "1. a spool that is not hub-run, a bash naming hub-run and a body holding ' hub-run' are not counted" || fail "1. filter ($out)"
 grep -qx "n=5 ok=2 old=1 unreadable=2" <<<"$out" && pass "1. the summary line" || fail "1. summary ($out)"
 [[ "$rc" -eq 1 ]] && pass "1. not all OK: rc 1" || fail "1. rc $rc"
 

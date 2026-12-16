@@ -4,23 +4,25 @@
 # repo in a temp dir. The gate is a fixture (REVIEW_READY_GATE) that plays the
 # two parts the row's red control needs: hygiene runs the REAL
 # do_check_dist_hygiene (csi-spl-iac, the real 10_ci-quality.yml sweep) over
-# the fixture tree; orc on tier full runs every csi-spl-orc/src/bash/tests
-# *.tst.sh of the fixture tree (its whole suite). It records each call's
-# PRE_PUSH_REF / TIER / REVIEW_PARTS.
+# the fixture tree; orc on tier fast runs the touched csi-spl-orc/src/bash/tests
+# *.tst.sh (the changed area), on tier full every one of them (the whole
+# suite). It records each call's PRE_PUSH_REF / TIER / REVIEW_PARTS.
 #   1. a clean docs change: PASS, rc 0, one gate call (review ref, tier fast,
-#      the cheap parts + the module parts but orc), the self-check line
+#      the cheap parts + every module part, orc included), the self-check line
 #      `self-check: <sha> PASS ran: ... | read: ... | log: ...`
 #   2. RED CONTROL a planted hygiene literal (built at run time, never in this
 #      file): a stub gate that runs no part PASSes it; the action FAILs it,
 #      rc 1, read: names distribution-hygiene
 #   3. RED CONTROL a planted orc test red: the stub gate PASSes it; the action
-#      asks the gate for the orc part on tier full and FAILs, rc 1
+#      runs the orc part in its one fast-tier gate call (the changed area,
+#      SPL-8239: never a second, full-tier orc call) and FAILs, rc 1
 #   4. the brief's C4 list: a named test that passes is run (ran: bash <path>);
 #      a named test that fails, or that is not in the tree, FAILs rc 1
 #   5. a brief naming PRE_PUSH_TIER=full: one gate call, tier full, parts all
 #   6. refusals, rc 2, no gate call: a dirty tree, no change against the
 #      base, a tree whose gate has no PRE_PUSH_REF=review (spec 206 R01)
-#   7. REVIEW_READY_PLAN=1 prints the plan and calls no gate
+#   7. REVIEW_READY_PLAN=1 prints the plan and calls no gate; an orc change
+#      plans no orc=tier-full (SPL-8239)
 #  RED on master: the action does not exist (every case fails).
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -47,8 +49,10 @@ if [[ " $kept " == *" hygiene "* ]]; then
   if ( cd "$REAL_IAC" && HYGIENE_TREE="$tree" HYGIENE_WORKFLOW="$REAL_WF" ./run -a do_check_dist_hygiene ) >/dev/null 2>&1
   then echo "  PASS     1s  distribution-hygiene"; else echo "  FAIL     1s  distribution-hygiene"; rc=1; fi
 fi
-if [[ " $kept " == *" orc "* && "$PRE_PUSH_TIER" == full ]]; then
-  o=0; for t in "$tree"/csi-spl-orc/src/bash/tests/*.tst.sh; do bash "$t" >/dev/null 2>&1 || o=1; done
+if [[ " $kept " == *" orc "* ]]; then
+  o=0; ts=("$tree"/csi-spl-orc/src/bash/tests/*.tst.sh)
+  [[ "$PRE_PUSH_TIER" == full ]] || mapfile -t ts < <(git -C "$tree" diff --name-only "$PRE_PUSH_BASE...HEAD" | sed -n "s|^csi-spl-orc/src/bash/tests/.*\.tst\.sh$|$tree/&|p")
+  for t in "${ts[@]}"; do bash "$t" >/dev/null 2>&1 || o=1; done
   if (( o )); then echo "  FAIL     2s  csi-spl-orc suite"; rc=1; else echo "  PASS     2s  csi-spl-orc suite"; fi
 fi
 exit "$rc"
@@ -93,9 +97,8 @@ lp="$T/rr.log"
 # shellcheck disable=SC2088 # a literal ~/ is meant, as in the action
 [[ -n "${HOME:-}" && "$lp" == "$HOME"/* ]] && lp="~/${lp#"$HOME"/}"
 [[ $rc == 0 && "$out" == *"self-check: $sha PASS ran: do_check_pre_push PRE_PUSH_TIER=fast parts=hygiene | read: gate tier=fast rc 0; C4: no brief"*" | log: $lp"* \
-   && "$(wc -l <<<"$calls")" == 1 && "$calls" == "ref=review tier=fast parts=hygiene stale-tree owner-orders commit-links lint-* lint-gosec "*" orc-features" \
-   && " $calls " != *" orc "* ]] \
-  && pass "1. clean docs change: PASS, one review-ref fast gate call without the orc part, the self-check line" \
+   && "$(wc -l <<<"$calls")" == 1 && "$calls" == "ref=review tier=fast parts=hygiene stale-tree owner-orders commit-links lint-* lint-gosec "*" orc orc-features" ]] \
+  && pass "1. clean docs change: PASS, one review-ref fast gate call with every module part, the self-check line" \
   || fail "1. rc=$rc calls=$calls out=$out"
 
 # 2. planted hygiene literal
@@ -115,9 +118,9 @@ run "$STUB"
   && pass "3. RED CONTROL: a stub gate passes the planted orc test red" || fail "3. stub: rc=$rc out=$out"
 run "$GATE"
 calls="$(cat "$T/calls")"
-[[ $rc == 1 && "$(sed -n 2p <<<"$calls")" == "ref=review tier=full parts=orc" \
-   && "$out" == *"self-check: $sha FAIL ran: do_check_pre_push PRE_PUSH_TIER=fast parts=hygiene ; do_check_pre_push PRE_PUSH_TIER=full parts=orc | read: gate tier=fast rc 0; FAIL gate tier=full rc 1: csi-spl-orc suite"* ]] \
-  && pass "3. an orc change runs the orc part on tier full (the whole suite): the planted red FAILs, rc 1" \
+[[ $rc == 1 && "$(wc -l <<<"$calls")" == 1 && "$calls" == "ref=review tier=fast parts="*" orc orc-features" && "$calls" != *"tier=full"* \
+   && "$out" == *"self-check: $sha FAIL ran: do_check_pre_push PRE_PUSH_TIER=fast parts=hygiene,orc | read: FAIL gate tier=fast rc 1: csi-spl-orc suite"* ]] \
+  && pass "3. an orc change runs the orc part on tier fast only (the changed area, no full-suite call): the planted red FAILs, rc 1" \
   || fail "3. rc=$rc calls=$calls out=$out"
 
 # 4. the brief's C4 list
@@ -158,8 +161,9 @@ run ""
 # 7. plan only
 g checkout -q orc
 run "$GATE" REVIEW_READY_PLAN=1
-[[ $rc == 0 && ! -s "$T/calls" && "$out" == *"REVIEW_READY_PLAN sha=$(g rev-parse HEAD) base=master gate=tier-fast orc=tier-full c4=none brief=none"* ]] \
-  && pass "7. REVIEW_READY_PLAN=1 prints the plan, calls no gate" || fail "7. rc=$rc out=$out"
+[[ $rc == 0 && ! -s "$T/calls" && "$out" == *"REVIEW_READY_PLAN sha=$(g rev-parse HEAD) base=master gate=tier-fast c4=none brief=none"* \
+   && "$out" != *"orc=tier-full"* ]] \
+  && pass "7. REVIEW_READY_PLAN=1 prints the plan, calls no gate, an orc change plans no orc=tier-full" || fail "7. rc=$rc out=$out"
 
 echo
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }

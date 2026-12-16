@@ -87,6 +87,10 @@
 #      window of another id stays. A --defer self-teardown also closes an old
 #      shell window of its id, but never one whose pane still runs an agent
 #      CLI (a rotation's new seat): that stays and the id is not retired
+#  18. SPL-8194 (a-182@deb, 2026-12-16): a lane window in GROUPED sessions
+#      (`new-session -t`, listed once per session) closes and retires on
+#      --agent --defer --retire; a sibling in the group stays. Control: the
+#      old pane_row (every listed row) refuses it, exit 3 "does not map"
 #
 # The sections run as parallel jobs (r01-03, SPL-2084: 166 s serial, ~94% of
 # it idle on the closer's timeouts and the controls' fixed waits). Each job
@@ -822,6 +826,44 @@ s17c() {  # --defer never closes another window of its id that still runs an age
   has "17. --defer: ... the log names the window it left open" "still runs an agent CLI; left open" "$(log14)"
 }
 
+# --- 18. a window in GROUPED sessions closes (SPL-8194) ---------------------------------
+# a-182@deb (2026-12-16): sessions main and main-5 are grouped (`new-session -t`),
+# so `list-panes -a` lists the lane's pane %422 once per session and the close
+# refused: `does not map to a <session>:<index> window (got "main\nmain-5:18\n18")`.
+grouped18() {  # -> P18 (a-182's pane, listed twice), P18O (another lane, same group)
+  box
+  P18="$(t_window 'tbox: a-182' 'sleep 600')"
+  P18O="$(t_window 'tbox: a-183' 'sleep 600')"
+  printf 'a-182\tagy\t%s\t/x\t20261216T100000Z\tc-001\n' "$P18" >>"$SPOOL_ROOT/registry.tsv"
+  tmux -S "$SPOOL_TMUX_SOCKET" new-session -d -s t-5 -t t
+  eq "18. the grouped sessions list a-182's pane twice" 2 "$(tmux -S "$SPOOL_TMUX_SOCKET" list-panes -a -F '#{pane_id}' | grep -cx "$P18")"
+}
+s18() {
+  grouped18
+  out="$(bash "$SUT" --agent a-182 --dry-run 2>&1)"; eq "18. --agent a-182 --dry-run in a grouped session exits 0" 0 "$?"
+  has "18. ... it resolves ONE window of a-182" "would close window t" "$out"
+  CLE_TMUX_PANE="$P18" bash "$SUT" --agent a-182 --defer --retire --timeout 3 >"$T_TMP/o" 2>&1
+  eq "18. /exit-clean's --agent a-182 --defer --retire returns 0" 0 "$?"
+  hasnt "18. ... no 'does not map' refusal" "does not map" "$(cat "$T_TMP/o")"
+  check "18. ... a-182's window closes" wait_gone "$P18" 40
+  check "18. ... and a-182 is retired" gone_and_retired "$P18" a-182 20
+  hasnt "18. ... no failed kill of the window's second listing" "failed to kill" "$(log14; cat "$T_TMP/o")"
+  check "18. the other lane in the same group stays" alive "$P18O"
+  check "18. the active bystander window stays" alive "$VICTIM"
+  eq "18. both grouped sessions still exist" 2 "$(tmux -S "$SPOOL_TMUX_SOCKET" list-sessions -F '#{session_name}' | grep -cxE 't|t-5')"
+}
+s18b() {  # Red control: the old pane_row (every row of the pane) refuses the same close.
+  grouped18
+  spliced "$T_TMP/pre"
+  awk '/^pane_row\(\) \{/ { print "pane_row() {\n  [[ -n \"${1:-}\" ]] || return 1\n  \"${TM[@]}\" list-panes -a -F \x27#{pane_id}|#{session_name}|#{window_index}|#{window_name}\x27 2>/dev/null \\\n    | awk -F\x27|\x27 -v want=\"$1\" \x27$1 == want { print; found = 1 } END { exit !found }\x27\n}"; skip = 1; next }
+       skip { if (/^}$/) skip = 0; next } { print }' "$SUT" >"$T_TMP/pre/scripts/tmux-close-window.sh"
+  hasnt "18. control: the window-id dedupe is spliced out" "#{pane_id}|#{window_id}|" "$(cat "$T_TMP/pre/scripts/tmux-close-window.sh")"
+  CLE_TMUX_PANE="$P18" bash "$T_TMP/pre/scripts/tmux-close-window.sh" --agent a-182 --defer --retire --timeout 3 >"$T_TMP/o" 2>&1
+  eq "18. control: the old code refuses the grouped close (3)" 3 "$?"
+  has "18. control: ... with a-182's 'does not map' error" "does not map" "$(cat "$T_TMP/o")"
+  check "18. control: ... and a-182's window stays open" alive "$P18"
+}
+
 # --- the runner ------------------------------------------------------------------------------
 # job NAME FN: FN in a subshell (its own sandbox), its ok/FAIL lines to
 # $J_DIR/NAME.out; NAME.end is written only when FN returned, so a job that
@@ -837,7 +879,7 @@ sub() {
 }
 sub_wait() { local p; for p in "${S_PIDS[@]}"; do wait "$p"; done; }
 J_PIDS=(); J_NAMES=(); S_PIDS=()
-for j in s01 s05 s06 s07 s08 s09 s10 s11 s12 s12b s12c s13 s13b s13c s13d s13e s14 s14b s14c s14d s14e s14f s15 s16 s16b s16c s17 s17b s17c; do
+for j in s01 s05 s06 s07 s08 s09 s10 s11 s12 s12b s12c s13 s13b s13c s13d s13e s14 s14b s14c s14d s14e s14f s15 s16 s16b s16c s17 s17b s17c s18 s18b; do
   job "$j" "$j"
 done
 deadline=$((SECONDS + ${TCW_JOB_MAX:-150}))

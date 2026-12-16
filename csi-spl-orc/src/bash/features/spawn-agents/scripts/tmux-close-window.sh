@@ -258,11 +258,20 @@ norm_id() {
 # guessing defect one layer down. Every lookup below therefore reads the real
 # pane list and matches exactly, and every result is validated before use.
 
+# Grouped sessions (`new-session -t`, deb's main + main-5) share their
+# windows, so `list-panes -a` lists one pane once PER session: a-182's close
+# read "main:18" and "main-5:18" and refused (SPL-8194). One window id is one
+# window: the first row is kept. Two window ids for one pane never happen in
+# tmux; if they ever do, the lookup fails and nothing is closed.
 pane_row() {
   # echo "<pane_id>|<session>|<window_index>|<window_name>" for an exact pane id
   [[ -n "${1:-}" ]] || return 1
-  "${TM[@]}" list-panes -a -F '#{pane_id}|#{session_name}|#{window_index}|#{window_name}' 2>/dev/null \
-    | awk -F'|' -v want="$1" '$1 == want { print; found = 1 } END { exit !found }'
+  "${TM[@]}" list-panes -a -F '#{pane_id}|#{window_id}|#{session_name}|#{window_index}|#{window_name}' 2>/dev/null \
+    | awk -F'|' -v want="$1" '
+        $1 != want { next }
+        !n++ { wid = $2; row = $1; for (i = 3; i <= NF; i++) row = row "|" $i; next }
+        $2 != wid { bad = 1 }
+        END { if (!n || bad) exit 1; print row }'
 }
 
 pane_exists() { pane_row "${1:-}" >/dev/null 2>&1; }
@@ -787,7 +796,7 @@ close_id_windows() {
     else
       echo "tmux-close-window: failed to kill window $wid ('${wname}') of ${AGENT_ID}" >&2
     fi
-  done < <("${TM[@]}" list-windows -a -F '#{window_id}|#{window_name}' 2>/dev/null)
+  done < <("${TM[@]}" list-windows -a -F '#{window_id}|#{window_name}' 2>/dev/null | awk -F'|' '!seen[$1]++')
 }
 
 # --retire: the id goes aside only once its windows are gone (specs/061 3.6).

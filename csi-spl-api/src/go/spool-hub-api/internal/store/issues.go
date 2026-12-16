@@ -762,6 +762,7 @@ func (s *Memory) CreateIssue(_ context.Context, in Issue, now time.Time) (Issue,
 		return Issue{}, err
 	}
 	in.Discussions = nil
+	assigneeFromCreatedBy(&in)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.tenants[in.TenantID]; !ok {
@@ -794,6 +795,17 @@ func (s *Memory) CreateIssue(_ context.Context, in Issue, now time.Time) (Issue,
 	s.iss.recordLocked(in.TenantID, in.Number, IssueEvent{At: now, Actor: in.CreatedBy, Event: IssueEventCreated})
 	s.flowWatchAssigneeLocked(in.TenantID, in.TaskID, in.Assignee, now)
 	return copyIssue(in), nil
+}
+
+// assigneeFromCreatedBy is the memory twin of rdb 0395's BEFORE INSERT
+// trigger issues_assignee_from_created_by (SPL-7967, "until it has an
+// assignee the reporter is the assignee"): an issue filed with no assignee
+// is its reporter's when created_by is an assignee id (a member, an agent,
+// <ID>@<box>); a 'hub' reporter stays unassigned.
+func assigneeFromCreatedBy(in *Issue) {
+	if in.Assignee == "" && (agentid.IsParticipant(in.CreatedBy) || agentid.IsAtBox(in.CreatedBy)) {
+		in.Assignee = in.CreatedBy
+	}
 }
 
 // flowWatchAssigneeLocked is the memory twin of flowWatchAssigneeSQL.

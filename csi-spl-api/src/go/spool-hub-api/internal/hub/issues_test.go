@@ -160,7 +160,8 @@ func TestIssuesCreateReadPatchLive(t *testing.T) {
 		"?priority=5":                           {"SPL-4"},
 		"?level=2":                              {"SPL-3", "SPL-2", "SPL-4"},
 		"?level=1,3":                            {},
-		"?assignee=none":                        {"SPL-4"},
+		"?assignee=none":                        {}, // rdb 0395 (SPL-7967): SPL-4, filed with none, is its reporter's
+		"?assignee=" + tester:                   {"SPL-4"},
 		"?assignee=me":                          {"SPL-3"},
 		"?assignee=CLE-07":                      {"SPL-2"},
 		"?label=bug":                            {"SPL-2"},

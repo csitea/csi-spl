@@ -85,7 +85,7 @@ func TestIssueHistory(t *testing.T) {
 				"1m0s HUM-2 changed description ->",
 				"1m0s HUM-2 changed status " + IssueBacklog + "->" + IssueBlocked,
 				"1m0s HUM-2 changed priority 5->2",
-				"1m0s HUM-2 changed assignee ->CLE-01",
+				"1m0s HUM-2 changed assignee HUM-1->CLE-01", // rdb 0395 (SPL-7967): filed with none, the reporter held it
 				"2m0s HUM-3 commented",
 				"2m20s HUM-3 comment_edited",
 				"2m40s HUM-3 comment_edited",

@@ -541,7 +541,7 @@ func TestScheduledTaskNotifyMentionsAssignees(t *testing.T) {
 	r := newTaskRig(t)
 	r.issue(t, "HUM-1", "HUM-2", "wip one")
 	r.issue(t, "HUM-1", "HUM-2", "wip two")
-	r.issue(t, "HUM-1", "", "wip three")
+	r.issue(t, "hub", "", "wip three") // rdb 0395 (SPL-7967): only a 'hub' reporter's issue stays unassigned
 	tk := r.task(t, "HUM-1", "issue", nil, "wip", "notify", store.TaskActionSpec{Mention: []string{"HUM-3"}, MentionAssignee: true})
 	body := r.reply(t, tk, r.run(tk).ResultMsgID).Body
 	if strings.Count(body, "@HUM-2") != 1 || strings.Count(body, "@HUM-3") != 1 || strings.Count(body, "(unassigned)") != 1 {

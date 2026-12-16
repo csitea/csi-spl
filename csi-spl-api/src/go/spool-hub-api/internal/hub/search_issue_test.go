@@ -49,8 +49,12 @@ func TestSearchIssues(t *testing.T) {
 	}
 	mk := func(tn, title, desc, status, assignee string, prio int, labels ...string) store.Issue {
 		t.Helper()
+		by := "HUM-1"
+		if assignee == "" {
+			by = "hub" // rdb 0395 (SPL-7967): a member's issue filed with none is the member's; a 'hub' one stays unassigned
+		}
 		it, err := is.CreateIssue(ctx, store.Issue{Discussions: []string{testDiscussion}, TenantID: tn, Title: title, Description: desc, Status: status, Priority: prio,
-			Assignee: assignee, Labels: labels, TaskID: uuidV4(), CreatedBy: "HUM-1", Parent: epics[tn].Number}, now)
+			Assignee: assignee, Labels: labels, TaskID: uuidV4(), CreatedBy: by, Parent: epics[tn].Number}, now)
 		if err != nil {
 			t.Fatal(err)
 		}

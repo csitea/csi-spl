@@ -33,10 +33,18 @@ var ErrDocNodeCrossNamespace = fmt.Errorf("%w: cross_namespace_move_unsupported"
 // docNamespaceDefault is the workspace's default namespace, made on first
 // use for a workspace signed up after rdb 0349 (the INSERT is a no-op, and
 // takes no row lock, once it exists).
+//
+// The bare ON CONFLICT DO NOTHING arbitrates on every unique index, not only
+// workspace_doc_namespace_one_default: when two transactions make the first
+// default at once, the loser's row also collides with the winner's on
+// workspace_doc_namespace_top_slug (tenant, 'default'), and an arbiter naming
+// only one_default let that collision raise 23505 (SPL-8192). A top-level
+// 'default' row can only be the default one (workspace_doc_namespace_top_reserved),
+// so skipping on any conflict still finds that row below.
 func docNamespaceDefault(ctx context.Context, tx pgx.Tx, tenant string) (string, error) {
 	if _, err := tx.Exec(ctx, `INSERT INTO workspace_doc_namespace (tenant_id, slug, title, description, is_default)
 		VALUES ($1, 'default', CASE WHEN $1 = 'system' THEN 'Repository docs' ELSE 'Default' END, '', true)
-		ON CONFLICT (tenant_id) WHERE is_default DO NOTHING`, tenant); err != nil {
+		ON CONFLICT DO NOTHING`, tenant); err != nil {
 		return "", err
 	}
 	var ns string

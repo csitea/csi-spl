@@ -507,6 +507,49 @@ the other boxes' in-flight branches.
 - **Undo**: remove the row's crontab line (`# csi-spl:box-cron:lane-rebase`),
   or raise the cnf cadence.
 
+### 2.9 F9: lanes rebase often (SPL-8224, added 2026-12-16)
+
+Owner HUM-10, t1 feb11733: "the feature branches should do in any case
+rebase -i master quite often" (msg ef52136a), "prio-01 for issue to enforce
+that" (msg aa85a2c3).
+
+**Today.** A lane rebases only before its push (INTEGRATION (3)). Measured
+on one box 2026-12-16 16:5xZ (n=1 box): 27 of 84 lane worktrees held
+unlanded work, median 29 commits behind origin/master, max 220; a lane that
+far behind meets every conflict at landing time and its final checks are
+thrown away.
+
+**Target.**
+
+1. The seed: INTEGRATION (3b), `REBASE_OFTEN` in
+   `orc/features/spawn-agents/scripts/spawn-core.inc.sh`, rendered into
+   every kind's seed: a branch with commits not on origin/master is rebased
+   onto it hourly and at once at 10+ commits behind; a plain rebase with the
+   commit identity, never `-i` (it waits for a keyboard); no gate on it (the
+   gate runs at landing); a conflict is resolved by hand, never `-X`.
+2. The count: `spawn-agents/scripts/lane-behind-report.sh`
+   (`cd csi-spl-orc && ./run -a do_spl_lane_behind`), per live lane with
+   unlanded work `<ID> ahead= behind= behind_min= DUE|ok` (DUE at 10 behind
+   or 60 min behind), then `lanes= due= median_behind= max_behind=`.
+3. The nudge: `DRY_RUN=0 ./run -a do_spl_lane_behind` sends each DUE lane
+   one spool note `REBASE-DUE: ...` from the orchestrator id, at most one
+   per hour per lane (stamp `<ID>/lifetime/rebase-due`). It never rebases a
+   lane itself. Its cron line, every 15 min:
+   `DRY_RUN=0 ./run -a do_spl_lane_behind_install_cron` from the main
+   checkout (tag `# csi-spl:lane-behind`).
+
+**Keeps.** No gate slot, no push and no change to `do_spl_push_master`, the
+land queue or the train (F3): the rebase is the lane's own, in its own
+worktree.
+
+**Measure.** `median_behind` and `max_behind` of `do_spl_lane_behind` on
+one box, before and 2 h after the cron line is installed, with n (`lanes=`).
+Target: every lane with work at most 1 h or 10 commits behind (`due=0`
+between nudges).
+
+**Undo.** `LANE_BEHIND_CRON_ACTION=remove DRY_RUN=0 ./run -a
+do_spl_lane_behind_install_cron`; the seed line is one revert.
+
 ## 3. Interactions
 
 1. **F1 x F6.** F1's "quick tests before review" and F6's "full module suite
@@ -617,6 +660,7 @@ R7 rule in force then (orch, msg `ade96b60`), not by this plan.
 | R14b | F4 | box side, second half: the `wait-land` call at the enqueue and the `build` calls at the train's send-backs (red culprit, conflict) | `orc/run/spl-land-queue.func.sh` (one call line), `orc/run/spl-land-train.func.sh` (one call line per send-back), `orc/tests/spl-land-train-phase.tst.sh` (new) | RED: a queued lane reads `build`; a lane sent back by the train stays `wait-land` | `complex_coding` | claude / agy | R14a, R10, R11 |
 | R15 | F7 | the instruction line: `spool-send.sh` calls `spl_lane_instr_line` for a state-changing first word to a lane with an issue; scrub + first line only; background, fail-open | `orc/run/spl-lane-instr-line.func.sh` (new), `orc/tests/spl-lane-instr-line.tst.sh` (new), `orc/features/spawn-agents/scripts/spool-send.sh` (one call), `csi-spl-doc/doc/md/lane-issue-and-docs.md` | RED: a body with a key-shaped secret is written to the issue; a failed comment blocks the send | `complex_coding` | claude / agy | none |
 | R16 | F7 | the end post: after ACCEPTED (or an end with a reason) one post through the holder's desk with the poll keep / overrule; an overrule files the follow-up issue | `orc/run/spl-lane-end-post.func.sh` (new), `orc/tests/spl-lane-end-post.tst.sh` (new), `orc/run/spl-accepted-close.func.sh` (one call) | RED: two posts for one lane; a post with no poll | `complex_coding` | claude / agy | R12 (same file), R15 |
+| R17 | F8 | the seed's INTEGRATION (3b) rebase-often rule, the behind count and its hourly nudge with a cron line (SPL-8224) | `orc/features/spawn-agents/scripts/spawn-core.inc.sh` (`REBASE_OFTEN` only), `spawn-agents/scripts/lane-behind-report.sh` (new), `orc/run/spl-lane-behind.func.sh` (new), `orc/run/spl-lane-behind-install-cron.func.sh` (new), `spawn-agents/tests/test-seed-rebase-often.sh` (new), `spawn-agents/tests/test-lane-behind-report.sh` (new), `orc/tests/spl-lane-behind.tst.sh` (new), `spawn-agents/tests/test-spawn-seed-size.sh` (the budget line) | RED: the parent seed has no (3b) (a control per kind); the report script is missing | `complex_coding` | claude / agy | none |
 
 Waves (what may start together, once the panel and the owner have passed
 this plan):

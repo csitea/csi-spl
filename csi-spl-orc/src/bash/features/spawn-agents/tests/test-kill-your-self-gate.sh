@@ -159,4 +159,66 @@ for s in exit-clean kill-your-self; do
   has "$s: a refusal stops the flow" "exits 3: stop" "$(cat "$f")"
   has "$s: --rebirth reports with --no-gate" "--reporter --no-gate" "$(cat "$f")"
 done
+
+# SPL-8241: read-only PASS R7 review lane exits clean once its reviewed sha
+# lands on origin/master (or its review/ branch is deleted and Issue: landed),
+# unless a newer REJECT / SEND-BACK exists.
+git init -q --bare "$T_TMP/rev-origin.git"
+git init -q "$T_TMP/rev-src"
+git -C "$T_TMP/rev-src" checkout -q -b master
+echo a >"$T_TMP/rev-src/f"
+git -C "$T_TMP/rev-src" add f
+git -C "$T_TMP/rev-src" -c user.name='FirstName LastName' -c user.email='dev@example.com' commit -q -m "feat(orc, SPL-77): landed change"
+SHA_LANDED="$(git -C "$T_TMP/rev-src" rev-parse HEAD)"
+git -C "$T_TMP/rev-src" remote add origin "$T_TMP/rev-origin.git"
+git -C "$T_TMP/rev-src" push -q origin master 2>/dev/null
+git -C "$T_TMP/rev-src" checkout -q -b review/c-975-p2
+echo b >"$T_TMP/rev-src/f"
+git -C "$T_TMP/rev-src" add f
+git -C "$T_TMP/rev-src" -c user.name='FirstName LastName' -c user.email='dev@example.com' commit -q -m "feat(orc, SPL-77): unlanded branch"
+SHA_UNLANDED="$(git -C "$T_TMP/rev-src" rev-parse HEAD)"
+git -C "$T_TMP/rev-src" push -q origin review/c-975-p2 2>/dev/null
+W_REV="$T_TMP/wt-rev"
+git clone -q "$T_TMP/rev-origin.git" "$W_REV" 2>/dev/null
+
+rev_lane() {  # ID TS SHA [BRANCH]
+  local id="$1" ts="$2" sha="$3" br="${4:-review/c-975-p2}"
+  mkdir -p "$SPOOL_ROOT/$id/lifetime" "$SPOOL_ROOT/$id/outbox"
+  printf '# Lane brief: R7 REVIEW of SPL-77\n\nIssue: SPL-77\nAuthor: c-975@box2\nBranch: %s\nRead-only: no commits, no pushes.\n' "$br" >"$SPOOL_ROOT/$id/lifetime/brief.md"
+  printf 'SPL-77\n' >"$SPOOL_ROOT/$id/lifetime/origin-issue"
+  jq -n --arg ts "$ts" --arg id "$id" --arg sha "$sha" \
+    '{v: 1, msg_id: "a1111111-0000-4000-8000-000000000001", ts: $ts, from: $id, to: "c-003@sat", kind: "result", task_id: "dispatch-r7", body: ("review: " + $id + "@box1 agy PASS " + $sha + " ran: go test ./x | read: ok | log: " + $id + "@box1:/tmp/t.jsonl"), files: []}' \
+    >"$SPOOL_ROOT/$id/outbox/$ts--pass.json"
+}
+gate_rev() {  # ID -> "rc|stderr"
+  local e rc
+  e="$(SPOOL_AGENT_ID="$1" bash "$R" --gate "$W_REV" 2>&1 >/dev/null)"; rc=$?
+  printf '%s|%s' "$rc" "$e"
+}
+
+rev_lane a-901 2026-12-16T10:00:00Z "$SHA_LANDED"
+g="$(gate_rev a-901)"
+eq "SPL-8241: read-only PASS review whose sha is on origin/master exits 0 without ACCEPTED" 0 "${g%%|*}"
+has "SPL-8241: gate explains landed PASS review" "read-only PASS review" "$g"
+disc_out="$(SPOOL_AGENT_ID=a-901 bash "$R" "$W_REV" 2>/dev/null)"
+has "SPL-8241: discovery skips tasks.md scan for read-only review lane" "(skipped: read-only review lane)" "$disc_out"
+
+rev_lane a-902 2026-12-16T10:00:00Z "$SHA_UNLANDED" review/c-975-p2
+g="$(gate_rev a-902)"
+eq "SPL-8241 control: unlanded review sha with open review/ branch is still refused" 3 "${g%%|*}"
+
+# Rebased/landed case: review branch deleted on origin and origin/master cites SPL-77
+rev_lane a-903 2026-12-16T10:00:00Z "$SHA_UNLANDED" review/c-975-p2
+git -C "$T_TMP/rev-src" push -q origin :review/c-975-p2 2>/dev/null
+g="$(gate_rev a-903)"
+eq "SPL-8241: deleted review/ branch with SPL-77 landed on origin/master exits 0" 0 "${g%%|*}"
+
+# Newer REJECT still blocks even if reviewed sha landed; older REJECT superseded by newer PASS passes
+msg a-901 2026-12-16T10:30:00Z c-001@sat reject "REJECT: missing test"
+g="$(gate_rev a-901)"
+eq "SPL-8241 control: REJECT newer than outbox PASS still blocks" 3 "${g%%|*}"
+rev_lane a-904 2026-12-16T10:30:00Z "$SHA_LANDED"
+msg a-904 2026-12-16T10:00:00Z c-001@sat reject "REJECT: missing test"
+g="$(gate_rev a-904)"
+eq "SPL-8241: outbox PASS newer than earlier REJECT passes once sha landed" 0 "${g%%|*}"
 t_done

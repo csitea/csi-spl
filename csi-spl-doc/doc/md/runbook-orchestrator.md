@@ -405,6 +405,12 @@ never pushes itself.
    gemini-weekly or gemini-5h 0 with its reset ahead, for as long as that
    reset is ahead, unless the fallback model has room (SPL-7619; before, the
    record counted for 5 min only, and a-202 and a-620 started dead on sat).
+   A record with no gemini-weekly or no gemini-5h bucket is no reading, never
+   "quota ok": while it is the box's record, a closed agy lane's "Individual
+   quota reached ... Resets in" banner still holds to its reset, and the hold
+   line says "a closed lane, and the quota probe reads no <bucket> bucket"
+   (SPL-8126; before, only a live lane's banner counted, and on 2026-12-15
+   a-679 and a-681 stopped on `<box2>` while its record read gemini-weekly only).
 
 **Check load before placement.** Before each spawn, measure the target box
 with `uptime`, `nproc` and `cat /proc/pressure/cpu` (over ssh for another

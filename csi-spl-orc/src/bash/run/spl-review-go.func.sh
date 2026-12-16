@@ -15,6 +15,10 @@
 # @description       and the read: part does not say FAIL as a verdict
 # @description       (`JUDGMENT|VERDICT|OVERALL|REVIEW FAIL`, `FAIL W<n>`;
 # @description       a count such as `red control 2 FAIL` is no verdict)
+# @description  [13] the read: part names no open blocking finding: a W<n>
+# @description       whose clause (cut at `;` and `. `) does not say closed,
+# @description       folded, fixed or resolved (spec 206 F2 target 4, row
+# @description       R06; the docs-only path's rc 13 is its own, below)
 # @description   [3] the reviewer was placed for it: its brief has a
 # @description       `| author | ... |` table row whose sha / head / commits
 # @description       cell abbreviates the reviewed sha, or whose task cell is
@@ -112,6 +116,23 @@
 # @description       state) were all declined or dead was never placed and
 # @description       waits for nothing (SPL-8024); the hub unread, or no
 # @description       such ask (a hand placement), it still waits
+# @description A check held only because it is on another box B is done there
+# @description (spec 206 F2, rows R05 / R06, SPL-7833): [3] when the reviewer's
+# @description box (the message's from) is B, [7] when the row's author box is
+# @description B, [6] when the line's reviewer box is B. The verifier of B
+# @description (do_spl_review_verify) sends the holder `review-verified:
+# @description <msg_id> <sha> line=ok|rc<n> author-brief=<sha256|none>
+# @description [author=<id>@<box>] [branch=<b>]`, then the author brief's
+# @description text. It is read only when its spool from is role seat 1 of
+# @description B (`[acgmq]-001@B`; another agent of B, or a sender of another
+# @description box naming B in its text, is ignored), for the same msg_id and
+# @description sha: [3] takes its author= and branch= (none: rc 3), [7] its
+# @description brief text when its sha256 is author-brief= (else rc 7), and
+# @description [4] and [12] then read that text; [6] takes line=ok (line=rc<n>:
+# @description rc 8). No such note yet: the message waits, nothing logged, and
+# @description is checked again each run until it is REVIEW_GO_VERIFY_WAIT
+# @description minutes old (its ts), then held as before.
+# @description REVIEW_GO_REMOTE_VERIFY=0 reads no note (the holds as before).
 # @description A docs-only land request (rounds-rulebook 2.7.3, SPL-6924;
 # @description owner HUM-10, t1 d14b7820, poll c31f5a38 "A - Yes") is a line
 # @description `docs-only: <author>@<box> <40-hex sha> review/<slug>` sent by
@@ -187,6 +208,8 @@
 # @param REVIEW_GO_MSG (optional) - one message file: check it alone, return its exit code (0 when already logged)
 # @param REVIEW_GO_REPO (optional) - the repo whose origin holds the branch, default this checkout
 # @param REVIEW_GO_FROM (optional) - the hold note's sender, default lease.conf LEASE_ORCH, else role seat 1
+# @param REVIEW_GO_REMOTE_VERIFY (optional) - 1 (default) reads the review-verified notes of the other box; 0 holds rc 3 / 6 / 7 at once, as before spec 206 R06
+# @param REVIEW_GO_VERIFY_WAIT (optional) - minutes a cross-box check waits for its review-verified note before the hold, default 20, below REVIEW_GO_MAX_AGE
 # @param REVIEW_GO_SEND (optional) - the sender script, default spawn-agents/scripts/spool-send.sh (tests)
 # @param REVIEW_GO_SUDO (optional) - how the lane map is read as the user that holds the desk pin when the running user has none (SPL-4563), default `sudo -n`
 # @param SPOOL_ROOT (optional) - the spool root, default /var/spool-hub (the cron line sets none)
@@ -198,9 +221,12 @@
 #------------------------------------------------------------------------------
 do_spl_review_go() {
   do_require_bin python3 || return 1
-  local max="${REVIEW_GO_MAX_AGE:-60}" dry="${DRY_RUN:-1}" holder log rows n=0 mid task from line rc
+  local max="${REVIEW_GO_MAX_AGE:-60}" dry="${DRY_RUN:-1}" holder log rows n=0 mid task from mts line rc
   [[ "$max" =~ ^[1-9][0-9]*$ ]] || { do_log "FATAL REVIEW_GO_MAX_AGE must be minutes (a positive integer), got: '$max'"; return 1; }
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1"; return 1; }
+  [[ "${REVIEW_GO_REMOTE_VERIFY:-1}" =~ ^[01]$ ]] || { do_log "FATAL REVIEW_GO_REMOTE_VERIFY must be 0 or 1"; return 1; }
+  [[ "${REVIEW_GO_VERIFY_WAIT:-20}" =~ ^[1-9][0-9]*$ ]] && (( ${REVIEW_GO_VERIFY_WAIT:-20} < max )) ||
+    { do_log "FATAL REVIEW_GO_VERIFY_WAIT must be minutes below REVIEW_GO_MAX_AGE ($max), got: '${REVIEW_GO_VERIFY_WAIT:-20}'"; return 1; }
   # The cron line exports no SPOOL_ROOT: spl_lease_init's default, set before
   # its first use (SPL-4316; under set -u both cron ticks died on line 96).
   SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
@@ -220,19 +246,23 @@ do_spl_review_go() {
   if [[ -n "${REVIEW_GO_MSG:-}" ]]; then
     rows="$(_spl_review_go_scan "$max" "$REVIEW_GO_MSG")" || return 1
     [[ -n "$rows" ]] || { do_log "FATAL $REVIEW_GO_MSG holds no review line from its reviewer"; return 1; }
-    IFS=$'\t' read -r mid task from line <<<"$rows"
+    IFS=$'\t' read -r mid task from mts line <<<"$rows"
     _spl_review_go_seen "$mid" "$log" && { do_log "INFO msg $mid is in $log already: not checked again"; return 0; }
-    rc=0; _spl_review_go_one "$holder" "$mid" "$task" "$line" "$log" "$dry" "$from" || rc=$?
+    VN_FILE="$(mktemp)" || return 1
+    rc=0; _spl_review_go_one "$holder" "$mid" "$task" "$line" "$log" "$dry" "$from" "$mts" || rc=$?
+    rm -f "$VN_FILE"
     (( rc == 11 )) && return 0
     return "$rc"
   fi
   rows="$(_spl_review_go_scan "$max" "$SPOOL_ROOT/$holder")" || { do_log "WARN could not read $SPOOL_ROOT/$holder"; return 1; }
-  while IFS=$'\t' read -r mid task from line; do
+  VN_FILE="$(mktemp)" || return 1
+  while IFS=$'\t' read -r mid task from mts line; do
     [[ -n "$mid" ]] || continue
     _spl_review_go_seen "$mid" "$log" && continue
-    rc=0; _spl_review_go_one "$holder" "$mid" "$task" "$line" "$log" "$dry" "$from" || rc=$?
+    rc=0; _spl_review_go_one "$holder" "$mid" "$task" "$line" "$log" "$dry" "$from" "$mts" || rc=$?
     (( rc == 0 )) && n=$((n + 1))
   done <<<"$rows"
+  rm -f "$VN_FILE"
   _spl_review_go_landed "$holder" "$log" "$dry"
   _spl_review_go_overdue "$holder" "$log" "$dry"
   do_log "OK review GO: holder $holder, $n GO(s) sent$([[ "$dry" == 1 ]] && echo ' (DRY_RUN: planned, nothing sent)')"
@@ -310,7 +340,8 @@ _spl_review_go_read_fail() {
 # result message, or one of a kind that routes as a note (SPOOL_NOTE_KINDS,
 # spec 033 K.3), whose body holds a `review: ` line sent by the
 # reviewer it names, or a `docs-only: ` line sent by the author it names
-# (SPL-6924): msg_id task_id from line, oldest first. A spool dir is
+# (SPL-6924): msg_id task_id from ts line (ts: the message's own, `-` when
+# it is no UTC stamp; the review-verified wait reads it), oldest first. A spool dir is
 # read in inbox/ and archive/, by the delivery time its file names open with;
 # REVIEW_GO_NOW pins the clock (tests).
 _spl_review_go_scan() {
@@ -345,7 +376,8 @@ for f in files:
         rows.append((str(m.get("ts", "")), str(m.get("msg_id", "")), str(m.get("task_id", "")), frm, line))
 for r in sorted(set(rows)):
     if re.fullmatch(r"[0-9a-f-]{8,36}", r[1]) and re.fullmatch(r"[A-Za-z0-9._-]+", r[2]):
-        print("\t".join(r[1:]))
+        ts = r[0] if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", r[0]) else "-"
+        print("\t".join((r[1], r[2], r[3], ts, r[4])))
 EOF_PY
 }
 
@@ -997,14 +1029,165 @@ EOF_PY
   return 1
 }
 
+# _spl_review_go_open_w <line>: 0, the open W<n> refs on stdout, when the
+# line's read: part names a blocking finding W<n> that it does not mark closed
+# or folded (spec 206 F2 target 4, row R06: rc 13). The read: part is cut into
+# clauses at `;` and at a sentence's `. `; a W<n> (also W1-W3, W1..W4, W1/W2)
+# is closed when its clause says closed, folded, fixed or resolved (not after
+# `not`). Measured on one box's PASS lines since 2026-12-01: `W1-W3 closed`,
+# `W1-W4 folded cleanly`, `W1 fixed`, `W1/N1/N2 resolved` close; `W1..W5
+# blocking`, `W1 <file>:<line> ...` stay open. rc 1 when none is open.
+_spl_review_go_open_w() {
+  [[ "$1" == *" | read: "* ]] || return 1
+  python3 - "$1" <<'EOF_PY'
+import re, sys
+r = sys.argv[1].split(" | read: ", 1)[1].split(" | log: ", 1)[0]
+CLOSE = re.compile(r"(?<![Nn]ot )\b(closed|folded|fixed|resolved)\b", re.I)
+out = []
+for c in re.split(r";|\.(?:\s|$)", r):
+    ws = re.findall(r"\bW[0-9]+\b", c)
+    if ws and not CLOSE.search(c):
+        out += [w for w in ws if w not in out]
+if not out:
+    sys.exit(1)
+print(" ".join(out))
+EOF_PY
+}
+
+# _spl_review_go_placed <reviewer> <its box> <sha> <task> <here>: the
+# reviewer's placed brief and its author row, into the caller's brief author
+# abox branch rtask (check [3]); rc 3 with the reason in the caller's why.
+_spl_review_go_placed() {
+  local lrc=0
+  brief="$(_spl_review_go_brief "$1" "$2" "$3" "$4")" || lrc=$?
+  if (( lrc == 2 )); then why="reviewer $1@$2 runs on box $2: no brief for it on this box $5, and the $brief: not judged"; return 3; fi
+  if (( lrc != 0 )); then
+    why="reviewer $1@$2 runs on box $2: no brief for it on this box $5 (its records here are not read for another box's seat; the lane map names no dispatch/briefs copy): brief on another box, not judged"
+    return 3
+  fi
+  IFS=$'\037' read -r author abox branch rtask < <(_spl_review_go_row "$brief" "$3" "$4" | tr '\t' '\037')
+  [[ -n "${author:-}" ]] || { why="$(_spl_review_go_unplaced "$brief" "$3" "$4")"; return 3; }
+}
+
+# _spl_review_go_xbox <rc> <box B> <why> <holder> <msg> <task> <line> <log>
+# <dry>: a check that holds rc 3 (the reviewer's brief), 7 (the author's
+# brief) or 6 (the reviewer's log) because it is on box B, done on B by its
+# verifier (do_spl_review_verify, spec 206 F2, row R06). It reads the
+# caller's mid, sha, mts and here. Accepted only from a `review-verified:`
+# note of role seat 1 of B (_spl_review_go_vnote: its spool `from` is
+# <x>-001@B) for this msg and sha: rc 0, the note's fields in VN_*. With
+# such a note: rc 3 needs its author=<id>@<box> (else held rc 3), rc 7 its
+# author brief whose sha256 checks (else held rc 7; the text, in VN_FILE, is
+# then the author brief of check [4] and [12]), rc 6 its line=ok (line=rc<n>
+# is held rc 8). No note yet while the review message is younger than
+# REVIEW_GO_VERIFY_WAIT minutes: nothing logged, rc 11 (not seen: the next
+# run checks again); after it, or B empty or this box, or
+# REVIEW_GO_REMOTE_VERIFY=0: the hold as before this row.
+_spl_review_go_xbox() {
+  local rc="$1" b="$2" why="$3" age wait="${REVIEW_GO_VERIFY_WAIT:-20}"
+  shift 3
+  if [[ "${REVIEW_GO_REMOTE_VERIFY:-1}" == 0 || -z "$b" || "$b" == "$here" ]]; then _spl_review_go_hold "$@" "$rc" "$why"; return "$rc"; fi
+  if ! _spl_review_go_vnote "$1" "$mid" "$sha" "$b"; then
+    age="$(_spl_review_go_age "$mts")"
+    if (( age < wait )); then
+      [[ "$6" == 1 ]] && echo "PLAN VERIFY-WAIT msg $mid (rc $rc): no review-verified note from role seat 1 of $b yet (${age} of ${wait} min)"
+      do_log "INFO msg $mid: rc $rc waits for a review-verified note from role seat 1 of $b (${age} of ${wait} min): $why" >&2
+      return 11
+    fi
+    _spl_review_go_hold "$@" "$rc" "$why; no review-verified note for this msg and sha from role seat 1 of $b (<x>-001@$b) within $wait min"
+    return "$rc"
+  fi
+  case "$rc" in
+    3) [[ -n "$VN_AUTHOR" ]] || { _spl_review_go_hold "$@" 3 "$why; the review-verified note of $VN_FROM names no author=<id>@<box>"; return 3; } ;;
+    7) [[ "$VN_BRIEF" == ok ]] || { _spl_review_go_hold "$@" 7 "$why; the review-verified note of $VN_FROM carries $VN_BRIEF author brief (author-brief=$VN_HASH)"; return 7; } ;;
+    6) [[ "$VN_LINE" == ok ]] || { _spl_review_go_hold "$@" 8 "review line check failed on box $b (line=$VN_LINE, review-verified by $VN_FROM)"; return 8; } ;;
+  esac
+  do_log "INFO msg $mid: check rc $rc done on box $b (review-verified by $VN_FROM)" >&2
+}
+
+# _spl_review_go_age <ts>: whole minutes from the UTC ts to now
+# (REVIEW_GO_NOW pins it); a large number when the ts is `-` or unreadable,
+# so nothing waits on a message of unknown age.
+_spl_review_go_age() {
+  local now t
+  now="$(date -u -d "${REVIEW_GO_NOW:-now}" +%s)"
+  t="$(date -u -d "$1" +%s 2>/dev/null)" || { echo 99999; return 0; }
+  echo $(( (now - t) / 60 ))
+}
+
+# _spl_review_go_vnote <holder> <msg> <sha> <box B>: the newest
+# `review-verified: <msg> <sha> line=ok|rc<n> author-brief=<sha256|none>
+# [author=<id>@<box>] [branch=<branch>]` note (result or note kind) in the
+# holder's inbox / archive, newer than REVIEW_GO_MAX_AGE, whose spool `from`
+# is role seat 1 of B, `[acgmq]-001@B`: never a box named in the text, never
+# another agent of B (spec 206 F2 target 2). Sets VN_FROM, VN_LINE, VN_HASH,
+# VN_AUTHOR, VN_BRANCH and VN_BRIEF: ok (the text after the note's
+# `--- author brief (sha256 ...) ---` line hashes to author-brief=, with up to
+# 3 newlines that the sender's $(cat) cut: written to VN_FILE), none, or
+# mismatch. rc 1 when there is no such note.
+_spl_review_go_vnote() {
+  local out kinds
+  VN_FROM="" VN_LINE="" VN_HASH="" VN_AUTHOR="" VN_BRANCH="" VN_BRIEF=""
+  kinds="$( { [[ -n "${SPOOL_NOTE_KINDS:-}" ]] && declare -F spool_kind_in >/dev/null; } ||
+    source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh" >/dev/null 2>&1; echo "${SPOOL_NOTE_KINDS:-note}")"
+  out="$(python3 - "$SPOOL_ROOT/$1" "$2" "$3" "$4" "${VN_FILE:-/dev/null}" "${REVIEW_GO_MAX_AGE:-60}" "${REVIEW_GO_NOW:-}" "result|$kinds" <<'EOF_PY'
+import datetime as dt, hashlib, json, os, re, sys
+src, mid, sha, box, outf, mins, now = sys.argv[1:8]
+kinds = set(sys.argv[8].split("|"))
+now = dt.datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") if now else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+cut = (now - dt.timedelta(minutes=int(mins))).strftime("%Y%m%dT%H%M%SZ")
+FROM = re.compile(r"[acgmq]-001@" + re.escape(box))
+HDR = re.compile(r"review-verified: (\S+) ([0-9a-f]{40}) line=(ok|rc[0-9]+) author-brief=([0-9a-f]{64}|none)((?: (?:author|branch)=\S+)*)")
+best = None
+for sub in ("inbox", "archive"):
+    d = os.path.join(src, sub)
+    try:
+        names = [n for n in os.listdir(d) if n.endswith(".json") and n[:16] >= cut]
+    except OSError:
+        continue
+    for n in names:
+        try:
+            with open(os.path.join(d, n)) as fh:
+                m = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(m, dict) or m.get("kind") not in kinds or not FROM.fullmatch(str(m.get("from", ""))):
+            continue
+        body = str(m.get("body", ""))
+        h = HDR.fullmatch(body.split("\n", 1)[0].strip())
+        if h and h.group(1) == mid and h.group(2) == sha and (best is None or str(m.get("ts", "")) > best[0]):
+            best = (str(m.get("ts", "")), str(m.get("from")), h, body)
+if best is None:
+    sys.exit(1)
+_, frm, h, body = best
+opt = dict(t.split("=", 1) for t in h.group(5).split())
+author = opt.get("author", "") if re.fullmatch(r"[acgmq]-[0-9]{3,}@[A-Za-z0-9._-]+", opt.get("author", "")) else ""
+branch = opt.get("branch", "") if re.fullmatch(r"[A-Za-z0-9._/-]+", opt.get("branch", "")) else ""
+state, hsh = "none", h.group(4)
+if hsh != "none":
+    state = "mismatch"
+    parts = re.split(r"\n--- author brief \(sha256 [0-9a-f]{64}\) ---\n", body, maxsplit=1)
+    for k in range(4) if len(parts) == 2 else ():
+        text = parts[1] + "\n" * k
+        if hashlib.sha256(text.encode()).hexdigest() == hsh:
+            with open(outf, "w") as fh:
+                fh.write(text)
+            state = "ok"
+            break
+print("\037".join((frm, h.group(3), hsh, author, branch, state)))
+EOF_PY
+)" || return 1
+  IFS=$'\037' read -r VN_FROM VN_LINE VN_HASH VN_AUTHOR VN_BRANCH VN_BRIEF <<<"$out"
+}
+
 # _spl_review_go_one <holder> <msg> <task> <line> <log> <dry> <from>: every
 # check of one review message (<from>: its sender, <id> or <id>@<box>); GO and
 # the PASS record on success, else the hold note and the refusal line.
 # Returns the check's exit code (see the header). The msg id is `mid`, never
 # `msg`: do_log writes the global msg, which a local msg here would take (b27-01).
 _spl_review_go_one() {
-  local holder="$1" mid="$2" task="$3" line="$4" log="$5" dry="$6" from="${7:-}" rx why rc here mbox
-  local rid rbox rven verdict sha author abox branch rtask brief abrief where=""
+  local holder="$1" mid="$2" task="$3" line="$4" log="$5" dry="$6" from="${7:-}" mts="${8:--}" rx why rc here mbox
+  local rid rbox rven verdict sha author="" abox="" branch="" rtask="" brief="" abrief where=""
   [[ "$line" == "docs-only: "* ]] && { _spl_review_go_docs "$@"; return; }
   set -- "${@:1:6}"
   here="$(_spl_review_go_here)" mbox="${from##*@}"
@@ -1015,22 +1198,28 @@ _spl_review_go_one() {
   [[ "$verdict" == PASS ]] || { _spl_review_go_hold "$@" 1 "REVIEW $verdict from $rid@$rbox for ${sha:0:12}$(_spl_review_go_postland '[^ ]+' "$sha" "$log" &&
     echo '; it landed docs-only before its R7 (POSTLAND): revert it and place a fix lane')"; return 1; }
   ! _spl_review_go_read_fail "$line" || { _spl_review_go_hold "$@" 1 "PASS header but its read: says FAIL from $rid@$rbox for ${sha:0:12}"; return 1; }
-  brief="$(_spl_review_go_brief "$rid" "$mbox" "$sha" "$task")"; rc=$?
-  (( rc == 2 )) && { _spl_review_go_hold "$@" 3 "reviewer $rid@$mbox runs on box $mbox: no brief for it on this box $here, and the $brief: not judged"; return 3; }
-  (( rc == 0 )) ||
-    { _spl_review_go_hold "$@" 3 "reviewer $rid@$mbox runs on box $mbox: no brief for it on this box $here (its records here are not read for another box's seat; the lane map names no dispatch/briefs copy): brief on another box, not judged"; return 3; }
-  IFS=$'\037' read -r author abox branch rtask < <(_spl_review_go_row "$brief" "$sha" "$task" | tr '\t' '\037')
-  [[ -n "${author:-}" ]] || { _spl_review_go_hold "$@" 3 "$(_spl_review_go_unplaced "$brief" "$sha" "$task")"; return 3; }
+  why="$(_spl_review_go_open_w "$line")" &&
+    { _spl_review_go_hold "$@" 13 "PASS from $rid@$rbox for ${sha:0:12} names open blocking finding(s) in read: ($why), not marked closed or folded"; return 13; }
+  _spl_review_go_placed "$rid" "$mbox" "$sha" "$task" "$here" || {
+    _spl_review_go_xbox 3 "$mbox" "$why" "$@" || return $?
+    author="${VN_AUTHOR%@*}" abox="${VN_AUTHOR#*@}" branch="$VN_BRANCH" rtask="" brief=""
+  }
   _spl_review_go_seen_pass "$author" "$sha" "$log" && { _spl_review_go_dedup "$mid" "$log" "$dry" "$author" "$sha"; return 11; }
   [[ "${author%%-*}" != "${rid%%-*}" ]] || { _spl_review_go_hold "$@" 2 "reviewer $rid ($rven) shares the vendor of author $author"; return 2; }
-  abrief="$(_spl_review_go_abrief "$author" "$brief" "$abox" "$branch" "$sha")"; rc=$?
-  (( rc == 2 )) && { _spl_review_go_hold "$@" 7 "author $author has no brief on this box $here (author box ${abox:-not named}), and the $abrief: not verified"; return 7; }
-  (( rc == 0 )) ||
-    { _spl_review_go_hold "$@" 7 "author $author has no brief on this box $here (author box ${abox:-not named}; not $SPOOL_ROOT/$author/lifetime/brief.md, an Author brief: or Author's brief: line in $brief or the lane map): not verified"; return 7; }
+  abrief="$(_spl_review_go_abrief "$author" "${brief:-/dev/null}" "$abox" "$branch" "$sha")"; rc=$?
+  if (( rc != 0 )); then
+    why="author $author has no brief on this box $here (author box ${abox:-not named}), and the $abrief: not verified"
+    (( rc == 2 )) || why="author $author has no brief on this box $here (author box ${abox:-not named}; not $SPOOL_ROOT/$author/lifetime/brief.md, an Author brief: or Author's brief: line in ${brief:-the review-verified note} or the lane map): not verified"
+    _spl_review_go_xbox 7 "$abox" "$why" "$@" || return $?
+    abrief="$VN_FILE"
+  fi
   why="$(_spl_review_go_owner_go "$abrief" "$holder")" ||
     { _spl_review_go_hold "$@" 4 "task touches owner-go scope: $why"; return 4; }
   why="$(REVIEW_LINE="$line" REVIEW_LINE_REPO="${REVIEW_GO_REPO:-}" do_spl_review_line_check 2>&1)"; rc=$?
-  (( rc == 2 )) && { _spl_review_go_hold "$@" 6 "the reviewer's log is on box $rbox: run the check there (never fetched)"; return 6; }
+  if (( rc == 2 )); then
+    _spl_review_go_xbox 6 "$rbox" "the reviewer's log is on box $rbox: run the check there (never fetched)" "$@" || return $?
+    why="" rc=0
+  fi
   (( rc == 0 )) || { _spl_review_go_hold "$@" 8 "review line check failed (rc $rc): $(tail -n2 <<<"$why" | paste -sd' ')"; return 8; }
   if [[ "$why" != *"DOCS-ONLY "* ]]; then
     why="$(_spl_review_go_c4_missing "$abrief" "$line")" ||

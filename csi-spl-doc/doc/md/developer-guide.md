@@ -71,6 +71,10 @@ model of 1.1-1.3 does not change (Q5); the issue rides on it:
 - **The description starts with the source link and the restart card**
   (`Source: /t/<uuid>`, then key, scope, test, last citing sha, next step);
   the key is posted back in the topic (Q4, spec 135 section 7).
+- **A new issue carries the required attributes** as `Name: value` lines in
+  its description, today `Context / Why: <the problem it solves>`; the hub
+  refuses a create without them, naming each missing one (owner HUM-10, t1
+  457d4cd2; [spec 135](../../specs/135-work-process/spec.md) section 12).
 - **Cite the key** in the landing commit's subject scope,
   `feat(<area>, SPL-n): ...`, or in a `Closes: SPL-n` trailer. Only a
   `fix|feat|perf|refactor` subject or that trailer closes; `Refs:` and bare

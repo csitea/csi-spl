@@ -397,7 +397,7 @@ not touched. Each attribute has its own issue (SPL-8203..8207) and lane.
 Rollout (holder c-003 msg cde281a5): the writers (WUI template, agents'
 filing) and the check's code land first, with the check not yet called; the
 two doors call it in a second push, once every box's filing checkout
-carries the writers. Until then nothing is refused.
+carries the writers (proven per box with `git merge-base --is-ancestor`).
 
 The one check (SPL-8203), `api/internal/hub/issue_required_attrs.go`: a new
 issue created through the browser (`POST /v1/issues`) or by an agent

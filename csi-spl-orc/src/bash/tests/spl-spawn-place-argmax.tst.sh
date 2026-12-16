@@ -39,6 +39,9 @@
 #      and written to bypass.tsv as drag:<rank_by> (red before Q1: the band
 #      pick takes the refactor); CONTROL: a dragged row at position 3 under a
 #      plain head does not stop the band pick
+#   The band-pick rows are priority 4: since spec 150 row B15b (poll 42eb27c6
+#   Q6 = A) a priority 2 or 3 head is taken as it is and the bands pick only
+#   within priority 4 or within priority 5.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -63,9 +66,9 @@ share() {
 }
 # rows NPAD: a refactor head, a bug at 2, and N queued feature rows of ~1 KB.
 rows() {
-  jq -n -c --argjson n "$1" '[{ask_id: "r0000000-0", state: "queued", class: "refactor", position: 1},
-    {ask_id: "b0000000-0", state: "queued", class: "bug", position: 2}]
-    + [range($n) | {ask_id: "f\(.)", state: "queued", class: "feature", position: (. + 3), summary: ("y" * 1000)}]'
+  jq -n -c --argjson n "$1" '[{ask_id: "r0000000-0", state: "queued", class: "refactor", position: 1, priority: 4},
+    {ask_id: "b0000000-0", state: "queued", class: "bug", position: 2, priority: 4}]
+    + [range($n) | {ask_id: "f\(.)", state: "queued", class: "feature", position: (. + 3), priority: 4, summary: ("y" * 1000)}]'
 }
 # run FN ARGS...: FN from the placer, with stubs; stdout to $T/out, stderr to
 # $T/err. An ARG "@FILE" is FILE's content, read inside: a big list cannot
@@ -148,8 +151,8 @@ jq -c '[.[] | .agent_id + "@sat"] | to_entries
 printf '{"asks": []}' >"$T/fx/asks.json"; printf '[]' >"$T/fx/log.json"
 # rows2 CLASS [FLAG]: the feature head (position 1) and one CLASS row (position 2).
 rows2() {
-  jq -n -c --arg c "$1" --arg f "${2:-}" '[{ask_id: "f0000000-0", state: "queued", class: "feature", position: 1, flag: $f},
-    {ask_id: "x0000000-0", state: "queued", class: $c, position: 2}]'
+  jq -n -c --arg c "$1" --arg f "${2:-}" '[{ask_id: "f0000000-0", state: "queued", class: "feature", position: 1, priority: 4, flag: $f},
+    {ask_id: "x0000000-0", state: "queued", class: $c, position: 2, priority: 4}]'
 }
 # pick NOW CLASS [FLAG]: the ask the band pick takes, the share computed at NOW
 # from the fixture and the 24 h samples in $T/asks/share.24h.tsv.
@@ -222,16 +225,16 @@ got="$(ci_pick "$(ci_rows feat-1:feature:1 ci-2:ci:3)")"
 got="$(ci_pick "$(ci_rows ci-1:ci:3 refac-2:refactor:3)")"
 [[ "$got" == ci-1 ]] && ! grep -q "INFO ci row" "$T/err" &&
   pass "9 CONTROL: a ci head is taken as it is" || fail "9 ci head: got '$got' | $(head -c 400 "$T/err")"
-got="$(ci_pick "$(ci_rows feat-1:feature:2 refac-2:refactor:3)")"
+got="$(ci_pick "$(ci_rows feat-1:feature:4 refac-2:refactor:4)")"
 [[ "$got" == refac-2 ]] && pass "9 CONTROL: no ci row -> the band pick, the refactor" || fail "9 no ci: got '$got' | $(head -c 400 "$T/err")"
-got="$(ci_pick "$(ci_rows feat-1:feature:2:true refac-2:refactor:3:true ci-3:ci:3:false)")"
+got="$(ci_pick "$(ci_rows feat-1:feature:4:true refac-2:refactor:4:true ci-3:ci:3:false)")"
 [[ "$got" == refac-2 ]] && ! grep -q "INFO ci row" "$T/err" &&
   pass "9 CONTROL: a ci row the placer cannot launch (_l false) -> the band pick" ||
   fail "9 ci not launchable: got '$got' | $(head -c 400 "$T/err")"
 
 # 10. a dragged head ---------------------------------------------------------------
-# drag_rows N...: ci_rows feat-1:feature:3 refac-2:refactor:3 feat-3:feature:3, rank_by on row N.
-drag_rows() { jq -c --argjson n "$1" '[.[] | if .position == $n then . + {queue_rank: 1000, rank_by: "HUM-10"} else . end]' <<<"$(ci_rows feat-1:feature:3 refac-2:refactor:3 feat-3:feature:3)"; }
+# drag_rows N...: ci_rows feat-1:feature:4 refac-2:refactor:4 feat-3:feature:4, rank_by on row N.
+drag_rows() { jq -c --argjson n "$1" '[.[] | if .position == $n then . + {queue_rank: 1000, rank_by: "HUM-10"} else . end]' <<<"$(ci_rows feat-1:feature:4 refac-2:refactor:4 feat-3:feature:4)"; }
 got="$(ci_pick "$(drag_rows 1)")"
 if [[ "$got" == feat-1 ]] && grep -q "INFO dragged head: ask feat-1 (feature claude:feat-1, dragged by HUM-10) is placed first, ahead of the bands" "$T/err" &&
    [[ "$(awk -F'\t' '$2 == "feat-1" && $3 == "drag:HUM-10"' "$T/asks/bypass.tsv" | grep -c .)" == 1 ]]; then

@@ -178,7 +178,7 @@ func TestFlowCountsTailEqualsOracle(t *testing.T) {
 // as a LATERAL primary-key probe.
 var flowLateralEdits = [][2]string{
 	{`ft AS (SELECT fe.tenant_id, fe.member_id, fe.msg_id, fe.kind, fe.at, fe.expires_at FROM fp`, `ft AS (SELECT fe.* FROM fp`},
-	{`SELECT max(r.at) AS at FROM read_marks r`, `SELECT coalesce(max(r.at), '-infinity'::timestamptz) AS at FROM read_marks r`},
+	{`SELECT max(r.at) AS at FROM `, `SELECT coalesce(max(r.at), '-infinity'::timestamptz) AS at FROM `},
 	{`JOIN flow_events fe ON fe.tenant_id = $1 AND fe.member_id = $2 AND fe.place_key = fp.k
 				AND fe.cov_at >= coalesce(fb.at, '-infinity'::timestamptz)`, `CROSS JOIN LATERAL (SELECT fe.tenant_id, fe.member_id, fe.msg_id, fe.kind, fe.at, fe.expires_at FROM flow_events fe
 				WHERE fe.tenant_id = $1 AND fe.member_id = $2 AND fe.place_key = fp.k

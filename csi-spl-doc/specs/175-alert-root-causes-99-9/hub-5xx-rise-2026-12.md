@@ -132,3 +132,63 @@ fail; the reconnect-during-a-wait case is the 14th, red on the first
 landed gate). Landed `cd67e23add` (R7 agy PASS); the reconnect-during-a-wait
 fix is its follow-up, review finding N1. The query itself is F1
 (`csi-spl-api`), a separate lane.
+
+## 6. Fix F1 (SPL-8189): why the count got slow, and the fix
+
+What changed first was the database, not the data. prd's Postgres
+restarted at 2026-12-13 03:08Z (`pg_postmaster_start_time()`) and runs
+16.16; dev still runs 16.15 (started 2026-12-08). That the restart was the
+minor upgrade is inferred from the two versions, not read from a Cloud SQL
+log. It falls in the gap of table 2.1, between the 12-12 22:30Z and 12-13
+18:30Z windows. Under row-level security, 16.16 keeps a computed key such as
+`r.mark_key = 't:' || m.task_id::text` behind the policy quals as a Filter.
+16.15 made that key the third column of the `read_marks_pkey` probe.
+
+Each mark probe of the count then read all of the member's marks. The
+`flow_counts` plan on prd t1, read with `do_spl_db_hot_measure`
+(`MEASURE_PLANS=1`), had 2 477 marks filtered per probe for HUM-10 and
+2 685 for HUM-51, hundreds of probes each. Proof on prd itself: the same
+`EXPLAIN` gives `Filter (mark_key = ('t:' || v.task_id))` for the computed
+key and `Index Cond (... mark_key = v.k)` when the key is a plain column.
+The same probe on the two images gives a Filter on postgres:16.16-alpine and
+an Index Cond on 16.15. The read marks grew too, but only by about 10..130
+a day per member (`updated_at`), which is no step.
+
+The fix (`flowMarkRowsSQL`,
+`csi-spl-api/src/go/spool-hub-api/internal/store/flow_postgres.go`): every
+mark probe of the counts and of the covered rule takes its key from its own
+`OFFSET 0` subquery, a plain column, so the probe is a full-key index lookup
+on 16.16 as on 16.15. The `read_marks` side is a `LATERAL ... OFFSET 0`
+subquery on that column: as a plain `JOIN`, the gate's store group (other
+tests' rows in the same database, other statistics) planned `read_marks` as
+the outer side, one scan of all the member's marks per probe (759 loops) with
+the key checked above it. No migration. prd, read only, the same minutes, n = 10
+each:
+
+| reader | before p50 / p95 | after p50 / p95 |
+|---|---:|---:|
+| HUM-10 | 1 579 / 8 736 ms | 122 / 221 ms |
+| HUM-51 | 1 539 / 2 066 ms | 199 / 544 ms |
+
+The "after" column is the plain `JOIN` form. The `LATERAL` form, measured
+the same way at 2026-12-16 15:27Z (statement sha256 f39a768c): HUM-10
+119 / 167 ms, HUM-51 117 / 159 ms. The landed statement names the five
+`read_marks` columns instead of `SELECT *` (the clean-code gate; sha256
+3856cf0c); it was not measured again on prd.
+
+Test: `flow_counts_marks_plan_test.go`, `TestFlowCountsMarkProbesKeyed`.
+It seeds a heavy reader (3 000 topics, a t: mark on each, 8 tenants). The
+count's plan must have no per-loop `read_marks` scan without `mark_key` in
+the index key, and no Seq Scan on `messages` or `flow_events`. It must
+answer in 500 ms. The test runs without JIT, because prd's plans carry no
+JIT section; the alpine image spends 3 s compiling this statement on a fresh
+database. Red control on 16.16 with the old code: 7 probes flagged, 2 198..
+2 999 marks filtered per loop, 926 ms. The test also shows that the check
+catches the old probe form where the server has the defect. On 16.15 it says
+the control cannot be shown.
+
+Not in F1, reported to the dispatch holder: `threadReadSQL`
+(`read_marks.go`, the channel views of C2) and the Flow page's release probe
+(`flow_fold.go`, `'f:rel:' || r.version`) still compare a computed key, so on
+16.16 they read all of the member's marks too. When dev's Postgres reaches
+16.16, the same plans change there.

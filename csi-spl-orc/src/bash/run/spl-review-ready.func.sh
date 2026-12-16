@@ -83,6 +83,7 @@ do_spl_review_ready() {
   [[ -n "$brief" && -r "$brief" ]] || srr_read+=("C4: no brief readable at ${brief:-(no REVIEW_READY_BRIEF, SPOOL_ROOT or AGENT_ID)}, no brief-named test run")
   if [[ -n "$req" ]]; then _spl_review_ready_c4_run "$tree" "$req" "$changed" "$log" || rc=1; fi
   _spl_review_ready_line "$sha" "$rc" "$log"
+  (( rc == 0 )) && [[ -n "${AGENT_ID:-}" ]] && { declare -F spl_lane_phase_set >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-phase.func.sh"; } && spl_lane_phase_set "$AGENT_ID" wait-review
   return "$rc"
 }
 

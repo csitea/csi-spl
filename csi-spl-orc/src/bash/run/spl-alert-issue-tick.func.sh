@@ -372,13 +372,15 @@ spl_ai_comment() {
 }
 
 spl_ai_file() {
-  local src="$1" a="$2" h title out key disc
+  local src="$1" a="$2" h title out key disc ctx
   h="$(jq -r '.hash' <<<"$a")"
   title="$(jq -r '"Alert: \(.text | gsub("[*`\n]"; " ") | .[0:100]) [fp:\(.hash)]"' <<<"$a")"
   disc="$(jq -r '.topic' <<<"$a")"; [[ "$disc" =~ ^[0-9a-f-]{36}$ ]] || disc="$ALERT_ISSUE_DISCUSSION"
   spl_ai_description "$a" "$disc" >"$src/desc.$h.md"
   [[ "$(jq -r '.lane' <<<"$a")" == true ]] && printf '\nalert-lane-at: %s\n' "$now" >>"$src/desc.$h.md"
-  out="$(spl_ai_run ISSUE_TITLE="$title" ISSUE_DESCRIPTION_FILE="$src/desc.$h.md" ISSUE_DISCUSSIONS="$disc" ISSUE_PRIORITY=1 \
+  # SPL-8203: the required Context / Why line (do_spl_issue_create appends it)
+  ctx="$(jq -r '"alert fp:\(.hash) from \(.src) fired \(.count) time(s); an alert is a fault someone must fix: \(.text | gsub("[`\n]"; " ") | .[0:200])"' <<<"$a")"
+  out="$(spl_ai_run ISSUE_TITLE="$title" ISSUE_DESCRIPTION_FILE="$src/desc.$h.md" ISSUE_CONTEXT="$ctx" ISSUE_DISCUSSIONS="$disc" ISSUE_PRIORITY=1 \
     ISSUE_STATUS=todo ISSUE_EPIC="${ALERT_ISSUE_EPIC:-SPL-2364}" ENV="$ENV" TENANT_ID="$TENANT_ID" DESK_AGENT="$DESK_AGENT" -- do_spl_issue_create)"
   key="$(printf '%s\n' "$out" | jq -R -r 'fromjson? | (.result.issue.key // .result.key // empty)' 2>/dev/null | tail -1)"
   [[ "$key" =~ ^[A-Z]+-[0-9]+$ ]] || { do_log "WARN the issue of fp:$h was not filed: $(tail -3 <<<"$out" | tr '\n' ' ' | cut -c1-300)"; return 1; }

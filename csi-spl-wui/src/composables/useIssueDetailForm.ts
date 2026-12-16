@@ -2,6 +2,7 @@ import type { ComputedRef, Ref } from 'vue'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import { ISSUE_STATUSES, PRIO_DEFAULT, isTopKind, normalizeIssue, type EpicSummary, type Issue } from '~/utils/issues.mjs'
 import { deadlineToLocalInput, localInputToDeadline } from '~/utils/issues-view.mjs'
+import { issueAttrsTemplate } from '~/utils/issue-attrs'
 import { deadlineOverdue, issueCalendarHref } from '~/utils/issue-calendar-link.mjs'
 import type { IssueSave, IssuesApi } from '~/composables/issuesPageTypes'
 import type { IssueDraft } from '~/composables/useIssuePicker'
@@ -35,7 +36,8 @@ export type IssueDetailFormOpts = {
 
 function newDraft(): IssueDraft {
   return {
-    title: '', description: '', status: 'todo', priority: PRIO_DEFAULT,
+    /* SPL-8203: the five required attribute lines, for the person to fill in */
+    title: '', description: issueAttrsTemplate(), status: 'todo', priority: PRIO_DEFAULT,
     assignee: '', reviewer: '', labels: [], deadlineLocal: '',
     epic: '', kind: 'issue',
     /* SPL-1593: the discussions the new issue links (topic ids, short ids) */

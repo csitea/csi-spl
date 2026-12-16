@@ -115,6 +115,7 @@ case "\$a" in
   do_spl_issue_create)
     [ -f "$T/create.fail" ] && { echo "FATAL hub down"; exit 1; }
     cat "\$ISSUE_DESCRIPTION_FILE" >>"$T/desc.log" 2>/dev/null
+    echo "ctx=\${ISSUE_CONTEXT:-}" >>"$T/ctx.log"
     n=\$(cat "$T/n" 2>/dev/null || echo 100); n=\$((n + 1)); echo \$n >"$T/n"
     echo "{\"result\":{\"issue\":{\"key\":\"SPL-\$n\"}}}"
     [ -f "$T/move.after.create" ] && echo "c-001@box-b 1" >"$SP/dispatch/lease.orch"
@@ -161,7 +162,7 @@ tick() {
     ALERT_ISSUE_ALERTS_CMD="cat $S/alerts.json" ALERT_ISSUE_DISK_CMD="cat $S/disk.ndjson" \
     ALERT_ISSUE_GCP_CMD="cat $S/gcp.txt" ALERT_ISSUE_OPENER_CMD="$T/opener" ALERT_ISSUE_DISCUSSION="$DISC" "$@" 2>&1
 }
-reset() { rm -rf "$SP/dispatch/alert-issue" "$T/calls.log" "$T/desc.log" "$T/n" "$T/create.fail" "$T"/status.* "$SP/dispatch/briefs"/*; }
+reset() { rm -rf "$SP/dispatch/alert-issue" "$T/calls.log" "$T/desc.log" "$T/ctx.log" "$T/n" "$T/create.fail" "$T"/status.* "$SP/dispatch/briefs"/*; }
 count() { grep -c "^$1 " "$T/calls.log" 2>/dev/null; }
 ST="$SP/dispatch/alert-issue/state.json"
 
@@ -215,6 +216,10 @@ u='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
 [[ "$(grep -c '^do_spl_ask_put ' "$T/calls.log")" == 3 && "$(grep -cE "^do_spl_ask_put .* topic=$u " "$T/calls.log")" == 3 ]] &&
   grep -qE "^do_spl_ask_put .* topic=0b9e4c1a-1111-4aaa-8bbb-000000000001 " "$T/calls.log" &&
   pass "3. every ask topic is a full uuid (the lane row's discussion): an #alerts lane its topic" || fail "3. ask topics: $(grep ask_put "$T/calls.log")"
+# SPL-8203: each filed alert issue carries its Context / Why value
+# (ISSUE_CONTEXT, appended by do_spl_issue_create). RED without it in spl_ai_file.
+[[ "$(grep -c '^ctx=alert fp:[0-9a-f]* from .* fired [0-9]* time(s); an alert is a fault someone must fix: ' "$T/ctx.log")" -ge 1 ]] &&
+  ! grep -qx 'ctx=' "$T/ctx.log" && pass "3. SPL-8203: every filed alert issue passes ISSUE_CONTEXT" || fail "3. ctx: $(cat "$T/ctx.log" 2>&1)"
 [[ "$(grep -c "^alert-lane-at: $NOW\$" "$T/desc.log")" == 3 ]] && pass "3. the 3 lane issues record alert-lane-at in their description, the 4th none" ||
   fail "3. lane markers: $(grep -c alert-lane-at "$T/desc.log")"
 [[ "$(jq '[.fps[] | select(.key | test("^SPL-"))] | length' "$ST")" == 4 ]] && pass "3. the state maps 4 fingerprints to their keys" ||

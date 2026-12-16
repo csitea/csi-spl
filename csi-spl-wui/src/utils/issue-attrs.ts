@@ -1,0 +1,18 @@
+/**
+ * The required issue attributes, phase 1 (SPL-8203..8207, spec 135 section
+ * 12): every new issue carries these `Name: value` lines in its description;
+ * the hub checks a create for them (hub/issue_required_attrs.go,
+ * IssueAttrLines). The names are a format the hub parses, the same in every
+ * locale, so they are not translation keys.
+ */
+export const ISSUE_ATTR_LINES: readonly string[] = Object.freeze([
+  'Context / Why', /* SPL-8203; SPL-8204..8207 append theirs, as the hub's list does */
+])
+
+/**
+ * The new-issue draft's description: one empty `Name: ` line per attribute,
+ * for the person to fill in. Left empty, the hub refuses it and names each one.
+ */
+export function issueAttrsTemplate(): string {
+  return ISSUE_ATTR_LINES.map((n) => `${n}: `).join('\n') + '\n'
+}

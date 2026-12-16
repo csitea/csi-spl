@@ -721,6 +721,7 @@ out=$(SNIPPET="$REPLY" in_orc FAKE="$T/fakereply" FAKE_LOG="$T/fake.log" TENANT_
 cat >"$T/fakeissue" <<'FAKE'
 #!/bin/sh
 printf '%s|' "$@" >>"$FAKE_LOG"; echo >>"$FAKE_LOG"
+prev=""; for a in "$@"; do [ "$prev" = --description-file ] && cp "$a" "$FAKE_LOG.desc"; prev="$a"; done
 [ -n "${FAKE_REFUSE:-}" ] && { echo 'spool: hub refused: from_not_announced (CLE-00 is not an agent announced by box-desk)' >&2; exit 78; }
 case "$2|$*" in create\|*--discussions*|create\|*/t/*) ;; create\|*) echo 'spool: hub refused: discussion_required (an issue must link to at least one discussion: discussions: [<topic id>])' >&2; exit 78 ;; esac
 echo "{\"issue\":{\"key\":\"SPL-7\",\"status\":\"${FAKE_STATUS:-todo}\"}}"
@@ -777,6 +778,21 @@ es_refused "do_spl_issue_create refuses a spec folder that is not on origin/mast
 dfile="$T/desc-spec.md"; printf 'card\n\n%s\n' "$SPEC_LINE" >"$dfile"
 es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION_FILE="$dfile"
 [[ $rc -eq 0 ]] && grep -q -- '|--epic|SPL-1|' "$T/issue.log" && pass "control: the epic and a spec in ISSUE_DESCRIPTION_FILE file it" || fail "es control (rc=$rc): $(cat "$T/o")"
+# SPL-8203: ISSUE_CONTEXT is appended as the description's `Context / Why:`
+# line (the hub refuses a new issue without it), to the file that is sent
+# (a copy: the caller's file is not changed) or to ISSUE_DESCRIPTION, on one
+# line. RED with the spl_issue_attrs_append call removed.
+rm -f "$T/issue.log.desc"
+es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION_FILE="$dfile" ISSUE_CONTEXT=$'the relay\nkey is old'
+[[ $rc -eq 0 && "$(tail -1 "$T/issue.log.desc" 2>/dev/null)" == 'Context / Why: the relay key is old' ]] && [[ "$(head -1 "$T/issue.log.desc")" == card ]] &&
+  [[ "$(cat "$dfile")" == $'card\n\n'"$SPEC_LINE" ]] &&
+  pass "ISSUE_CONTEXT: appended to a copy of ISSUE_DESCRIPTION_FILE as its Context / Why line" || fail "ctx file (rc=$rc): $(cat "$T/issue.log.desc" 2>/dev/null) / $(cat "$T/o")"
+es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION="$SPEC_LINE" ISSUE_CONTEXT='the relay key is old'
+[[ "$(cat "$T/issue.log")" == *"|$SPEC_LINE"$'\n\nContext / Why: the relay key is old\n|'* ]] &&
+  pass "ISSUE_CONTEXT: appended to ISSUE_DESCRIPTION" || fail "ctx desc: $(cat "$T/issue.log")"
+es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION="$SPEC_LINE"
+grep -qF -- "|$SPEC_LINE|" "$T/issue.log" && ! grep -q 'Context / Why' "$T/issue.log" &&
+  pass "control: no ISSUE_CONTEXT, the description is sent as given" || fail "ctx control: $(cat "$T/issue.log")"
 # A workspace of the box map (its own repo, workspace-repo.inc.sh): the epic
 # is still needed, no csi-spl spec.
 printf 'acme\tdev\tacme-site\t/srv/acme\t-\thttps://site.example.com\tCLE-00\tbox-desk\n' >"$T/ws-map.tsv"

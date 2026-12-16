@@ -25,6 +25,10 @@
 # @description     SPL-74" in spec.md), else the tenant's one epic titled
 # @description     "Spec NNN - ..." (the spec import's mapping). Missing:
 # @description     refused in one FATAL line, nothing filed.
+# @description     The card is followed by the required attribute lines
+# @description     (spl_lane_issue_attrs, SPL-8203: `Context / Why:` from the
+# @description     brief's own line, LANE_ISSUE_CONTEXT, or its heading and
+# @description     topic); the hub refuses a new issue without them.
 # @description     A brief line `Kind: answer` (or LANE_ISSUE_ANSWER=1) labels
 # @description     a filed issue `answer`: an evaluation or an answer to the owner.
 # @description   LANE_ISSUE_OP=discussion (whoever takes a discussion, at its
@@ -121,6 +125,7 @@
 # @param LANE_ISSUE_ANSWER (optional, place/discussion) - 1: label the filed issue `answer` (an evaluation, an answer to the owner)
 # @param LANE_ISSUE_TITLE (needed, discussion) - what the work is
 # @param LANE_ISSUE_TEXT (optional, discussion) - the owner's words that ask for it
+# @param LANE_ISSUE_CONTEXT (optional) - the issue's `Context / Why:` value (SPL-8203); default the brief's own line, else its heading and topic (place) or the title and topic (discussion)
 # @param LANE_ISSUE_STATUS (optional, end) - diss (default) | onhold (alias paused) | blocked | done (landed in another repo, or applied)
 # @param LANE_ISSUE_REASON (needed, end; optional with done) - why the lane ends without landing
 # @param LANE_LANDED_REPO (needed, end done in another repo) - the repo's cnf name, e.g. csi-rel or dvn-web
@@ -457,6 +462,7 @@ spl_lane_issue_place() {
     }
     desc="$(mktemp)"
     { spl_lane_issue_card '<new>' "$topic" "$brief" 'the lane starts from its brief'
+      spl_lane_issue_attrs "$brief" "$topic" "$title"
       awk 'NR > 1 && /^## / { exit } NR > 1 { n += length($0) + 1; if (n > 1500) exit; print }' "$brief"
       printf '\n- Lane: %s\n' "$id"
       [[ "$topic" =~ ^[0-9a-f]{8}-[0-9a-f-]{27}$ ]] && printf -- '- Topic: %s\n' "$(spl_lane_issue_link "$topic")"
@@ -531,6 +537,35 @@ ds = [d.get("task_id", "") for d in r.get("discussions") or [] if isinstance(d, 
 print(r.get("key", "") + "\t" + (ds[0] if ds else ""))' 2>/dev/null)" || rc=$?
   [[ $rc -eq 0 && "${key%%$'\t'*}" =~ ^${LI_KEY_RE}$ ]] || { do_log "FATAL the hub filed no key for $id: $out" >&2; return 1; }
   printf '%s\n' "$key"
+}
+
+# spl_lane_issue_attrs BRIEF TOPIC TITLE: the required attribute lines a
+# filed issue's description carries (SPL-8203, phase 1; the rule:
+# csi-spl-doc/doc/help/issues.md section 7): the hub refuses a create
+# without them. Each value is LANE_ISSUE_<ATTR> when set, else the brief's
+# own `Name: value` line, else derived from the brief (its heading) or, with
+# no brief (LANE_ISSUE_OP=discussion), from the title; both name the topic.
+# SPL-8204..8207 add their line here, one spl_lane_issue_attr call each.
+spl_lane_issue_attrs() {
+  local brief="$1" topic="$2" title="$3" link="none" why
+  [[ "$topic" =~ ^[0-9a-f]{8}(-[0-9a-f-]{27})?$ ]] && link="$TENANT_ID /t/$topic"
+  if [[ -r "$brief" ]]; then why="$title. The why: the brief of lane $id and discussion $link."
+  else why="discussion $link asks: $title"; fi
+  spl_lane_issue_attr "$brief" 'Context / Why' "${LANE_ISSUE_CONTEXT:-}" "$why"
+  printf '\n'
+}
+
+# spl_lane_issue_attr BRIEF NAME OVERRIDE DERIVED: one `NAME: value` line,
+# on one line, at most 400 characters: OVERRIDE, else BRIEF's own line (list
+# marker and bold allowed, the name in any case), else DERIVED.
+spl_lane_issue_attr() {
+  local v="$3" n
+  if [[ -z "$v" && -r "$1" ]]; then
+    n="$(printf '%s' "$2" | sed 's/[][\.*^$/&|()+?{}]/\\&/g')"
+    v="$(grep -m1 -iE "^[[:space:]]*([-*][[:space:]]+)?(\*\*)?$n(\*\*)?[[:space:]]*:" "$1" | sed -E 's/^[^:]*:(\*\*)?[[:space:]]*//')"
+  fi
+  v="$(printf '%s' "${v:-$4}" | tr '\t\r\n' '   ' | sed 's/^ *//; s/ *$//' | cut -c1-400)"
+  printf '%s: %s\n' "$2" "$v"
 }
 
 # spl_lane_issue_class BRIEF -> the brief's `Class:` when it is one the hub's
@@ -640,6 +675,7 @@ spl_lane_issue_discussion() {
   desc="$(mktemp)"
   SLI_ORIGIN=""
   { spl_lane_issue_card '<new>' "$topic" '' 'the first answer in the topic'
+    spl_lane_issue_attrs '' "$topic" "$title"
     [[ -n "${LANE_ISSUE_TEXT:-}" ]] && printf '%s\n\n' "$LANE_ISSUE_TEXT"
     printf -- '- Taken by: %s\n- Topic: %s\n' "$id" "$(spl_lane_issue_link "$topic")"
   } >"$desc"

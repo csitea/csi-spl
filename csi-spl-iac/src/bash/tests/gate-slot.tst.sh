@@ -11,7 +11,7 @@
 #      gate that already holds one (SPL_GATE_SLOT_HELD) -- each starts at once
 #      while the only slot is busy
 #   5. the count: SPL_GATE_SLOTS, else cnf env.prepush.gate_slots (the repo's
-#      cnf reads 2), else 2
+#      cnf computes it from CPUs and RAM, SPL-8236), else 2
 #   6. pre-push: a heavy part (orc) takes a slot, a cheap one (hygiene) none
 #   7. queue order (SPL-7338): 1 slot held, waiters a, b, c queued in that
 #      order get it a, b, c in every one of GATE_SLOT_FIFO_N (20) reps; the
@@ -135,7 +135,7 @@ printf 'env:\n  prepush:\n    gate_slots: 3\n    part_budget_s:\n      default: 
 [[ "$(cnt SPL_GATE_SLOT_CNF="$T/cnf.yaml")" == 3 ]] && pass "5: the cnf row sets the count" || fail "5: cnf gate_slots 3 read as $(cnt SPL_GATE_SLOT_CNF="$T/cnf.yaml")"
 [[ "$(cnt SPL_GATE_SLOTS=5 SPL_GATE_SLOT_CNF="$T/cnf.yaml")" == 5 ]] && pass "5: SPL_GATE_SLOTS wins over the cnf" || fail "5: SPL_GATE_SLOTS did not win"
 [[ "$(cnt SPL_GATE_SLOT_CNF="$T/none.yaml")" == 2 ]] && pass "5: no cnf row reads 2" || fail "5: no cnf row read $(cnt SPL_GATE_SLOT_CNF="$T/none.yaml")"
-[[ "$(cnt)" == 2 ]] && pass "5: the repo cnf reads 2" || fail "5: the repo cnf reads $(cnt)"
+[[ "$(cnt SPL_GATE_SLOT_NPROC=1)" == 1 ]] && pass "5: the repo cnf computes the count (SPL-8236; gate-slot-auto.tst.sh)" || fail "5: the repo cnf reads $(cnt SPL_GATE_SLOT_NPROC=1) on 1 CPU"
 
 # 6. pre-push: which parts take a slot
 pp() {  # <part> -> the slot file the part held, or "none"

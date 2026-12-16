@@ -78,7 +78,9 @@
 #   2. SPOOL_BOX_GATE_SLOTS in the box's box.env: the per-box place, a box id is
 #      estate data this public repo may not name (as SPOOL_BOX_CPU_HIGH_PCT)
 #   3. cnf env.prepush.gate_slots_by_box.<box>, <box> = spl_box_name
-#   4. cnf env.prepush.gate_slots, 5. 2
+#   4. computed from the box's CPUs and RAM when cnf env.prepush.gate_slots_auto
+#      is true (SPL-8236, _gs_auto)
+#   5. cnf env.prepush.gate_slots, 6. 2
 # A set value that does not fit is refused with a WARN on stderr and the next
 # one is read: 1 needs a whole number (0 included), 2 and 3 a whole number 1..99.
 gate_slot_count() {
@@ -94,6 +96,8 @@ gate_slot_count() {
   box="$(_gs_box "$here")"
   n="$(_gs_cnf_row "$cnf" "$box")"
   _gs_own_ok "cnf gate_slots_by_box.$box" "$n" && { echo "$n"; return 0; }
+  n="$(_gs_auto "$cnf")"
+  [[ -n "$n" ]] && { echo "$n"; return 0; }
   n="$(awk '
     /^[^ #]/ { e = ($0 ~ /^env:/); p = 0; next }
     e && /^  [^ #]/ { p = ($0 ~ /^  prepush:/); next }
@@ -104,6 +108,49 @@ gate_slot_count() {
 }
 
 _gs_bad() { echo "gate-slot: WARN $1 is '$2', not a whole number of slots -- ignored" >&2; }
+
+# <cnf> <key> -> the value of env.prepush.<key> (a scalar row), comment and
+# quotes stripped; empty when the file or the row is missing
+_gs_cnf_key() {
+  awk -v key="$2" '
+    /^[^ #]/ { e = ($0 ~ /^env:/); p = 0; next }
+    e && /^  [^ #]/ { p = ($0 ~ /^  prepush:/); next }
+    p && index($0, "    " key ":") == 1 {
+      v = substr($0, length(key) + 6); sub(/(^|[ \t])#.*$/, "", v); gsub(/["\047 \t\r]/, "", v)
+      print v; exit
+    }
+  ' "$1" 2>/dev/null
+}
+
+# The computed count (SPL-8236, owner HUM-10 t1 feb11733: "codify this and put
+# it into some kind of setting"). On 2026-12-16 one box ran 6 land gates on 3
+# slots and landed nothing in 1 h 40 min; one full orc check used 3.6..6 CPUs
+# and up to 19 GB RSS (n=3, topic 483cbf59). So, when cnf gate_slots_auto is
+# true: max(1, min(cpus / cpus_per_check, MemAvailable GB / ram_gb_per_check)),
+# never above gate_slots_max. cpus = nproc (SPL_GATE_SLOT_NPROC wins), RAM =
+# MemAvailable of /proc/meminfo (SPL_GATE_SLOT_MEMINFO wins). Read at each
+# count, so a box short of RAM gives fewer slots at once. Empty (the next
+# source is read) when off, or with a WARN when an input is missing or bad.
+# <cnf>
+_gs_auto() {
+  local on cpc rpc max cpus kb c r n
+  on="$(_gs_cnf_key "$1" gate_slots_auto)"
+  [[ "$on" == true ]] || return 0
+  cpc="$(_gs_cnf_key "$1" cpus_per_check)"; rpc="$(_gs_cnf_key "$1" ram_gb_per_check)"
+  max="$(_gs_cnf_key "$1" gate_slots_max)"
+  cpus="${SPL_GATE_SLOT_NPROC:-$(nproc 2>/dev/null)}"
+  kb="$(awk '$1 == "MemAvailable:" { print $2; exit }' "${SPL_GATE_SLOT_MEMINFO:-/proc/meminfo}" 2>/dev/null)"
+  for n in "cpus_per_check=$cpc" "ram_gb_per_check=$rpc" "nproc=$cpus" "MemAvailable=$kb"; do
+    [[ "${n#*=}" =~ ^[1-9][0-9]*$ ]] && continue
+    echo "gate-slot: WARN gate_slots_auto: ${n%%=*} is '${n#*=}', not a whole number above 0 -- the computed count is not applied" >&2
+    return 0
+  done
+  c=$((cpus / cpc)); r=$((kb / (rpc * 1048576)))
+  n=$(( c < r ? c : r )); (( n >= 1 )) || n=1
+  [[ "$max" =~ ^[1-9][0-9]?$ ]] && (( n > max )) && n="$max"
+  (( n > 99 )) && n=99
+  echo "$n"
+}
 # <source> <value> -> rc 0 for 1..99; a WARN when it is set and is not
 _gs_own_ok() {
   [[ "$2" =~ ^[1-9][0-9]?$ ]] && return 0

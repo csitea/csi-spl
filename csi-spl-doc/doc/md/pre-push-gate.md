@@ -505,7 +505,9 @@ first usable value wins:
 2. `SPOOL_BOX_GATE_SLOTS` in the box's `box.env`
 3. cnf `env.prepush.gate_slots_by_box.<box>`, for a box id that may be named
    in this public repo
-4. cnf `env.prepush.gate_slots`, else 2
+4. computed from the box's CPUs and RAM, when cnf `env.prepush.gate_slots_auto`
+   is `true` (SPL-8236, below)
+5. cnf `env.prepush.gate_slots`, else 2
 
 `sudo` drops the caller's environment, so a value set only there is lost;
 `box.env` is a file, so a run started through sudo reads it too. A set value
@@ -513,6 +515,24 @@ that does not fit is refused with a WARN and the next one is read: 1 needs a
 whole number (`0` included), 2 and 3 a whole number from 1 to 99. A tree from before this rule reads only 1 and 4, so the cap of a box
 holds once every tree that runs a gate there has it. Test: case 12 of
 `gate-slot.tst.sh`.
+
+The computed count (SPL-8236, owner order 2026-12-16: "codify this and put
+it into some kind of setting"): with `gate_slots_auto: true` a box with no
+count of its own (1 to 3 above) runs
+
+`max(1, min(CPUs / cpus_per_check, free RAM GB / ram_gb_per_check))`
+
+checks at once, never more than `gate_slots_max`. CPUs is `nproc`, free RAM
+is `MemAvailable` of `/proc/meminfo`, read at each count, so a box short of
+RAM gets fewer slots while it is. The cnf (`env.prepush`): `gate_slots_auto`
+true, `cpus_per_check` 5, `ram_gb_per_check` 8, `gate_slots_max` 4. Why
+those: one full orc check used 3.6 to 6 CPUs and up to 19 GB RSS (an upper
+bound, shared pages counted per process; one box, 2026-12-16, n=3; PSS not
+yet measured). Examples: 16 CPUs and 34 GB free -> 3; 25 CPUs and 7 GB free
+-> 1 (RAM bound). An input that is missing or not a whole number above 0 is
+a WARN, and `gate_slots` is read. `SPL_GATE_SLOT_NPROC` and
+`SPL_GATE_SLOT_MEMINFO` replace the two inputs (tests). Test:
+`csi-spl-iac/src/bash/tests/gate-slot-auto.tst.sh`.
 
 A lane that owns a gate ticket or slot (a `q-*` or `slot-*.who` line naming its id, foreground or backgrounded, waiting or running) is never rotated: `do_spl_lane_rotate` logs `DEFER gate` until it ends or is `env.prepush.rotate_defer_max_s` (cnf, 14400) old, and a rotation that goes ahead stops the old session's gate runs and removes their tickets, never another lane's (SPL-7829; test: case 40 of `csi-spl-orc/src/bash/tests/lane-rotate.tst.sh`).
 

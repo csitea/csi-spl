@@ -70,6 +70,25 @@ spl_box_cordon_active() {
   printf '%s\n' "$out"
 }
 
+# spl_box_cordon_fleet ROWS ROW_ID HERE [DIR] -> spl_box_cordon_active's map
+# plus the live cordons every OTHER box publishes in its latest BOX-0 row of the
+# hub registry ROWS (`cordon=<box>:<until>,...`, spl_lane_box_report, SPL-4380
+# W3), the later until per box. A box's own guard (cpu-guard-cron.sh) writes
+# its marker on that box only, so without the rows a placer on another box
+# never sees it (SPL-8136: one box's placer picked another 3 times while that
+# box's guard had it cordoned). HERE's own row is left out (its markers are read live); the until
+# alone ends a published cordon. ROWS that do not read -> the local map.
+spl_box_cordon_fleet() {
+  local here
+  here="$(spl_box_cordon_active "${4:-}")"
+  jq -c --argjson here "$here" --arg id "$2" --arg me "$3" --argjson now "$(date +%s)" '
+    [(.lanes // [])[] | select(.agent_id == $id and .state == "live" and (.agent_box // "") != "" and .agent_box != $me)]
+    | group_by(.agent_box) | map(min_by(.age_s // 1e9))
+    | [.[] | ([(.scope // "") | capture("(^| )cordon=(?<v>[^ ]*)")][0].v // "") | split(",")[]
+       | capture("^(?<b>[a-z0-9][a-z0-9-]{0,31}):(?<u>[0-9]{1,12})$") | {b, u: (.u | tonumber)} | select(.u > $now)]
+    | reduce .[] as $e ($here; .[$e.b] = ([.[$e.b] // 0, $e.u] | max))' <<<"${1:-{\}}" 2>/dev/null || printf '%s\n' "$here"
+}
+
 # One line per cordon file (BOX only: that box): active until <UTC>, or expired.
 spl_box_cordon_show() {  # DIR [BOX]
   local act f b n=0

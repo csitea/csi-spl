@@ -39,6 +39,8 @@
 #          17. a CORDONED box (do_spl_box_cordon, sat alone panel row 01)
 #          is never picked, not by the every-box-degraded fallback either;
 #          every box cordoned -> hold; an expired cordon is none.
+#          17b. (SPL-8136) a cordon another box publishes in its BOX-0 row
+#          (cordon=, its own cpu-guard's) counts the same; expired = none.
 #          18. disk headroom (SPL-3179): a box whose agent data mount (the
 #          first of /mnt/data, / its sample lists) is at or over the headroom
 #          guard's HIGH mark (85) is never picked, not by the degraded
@@ -1096,6 +1098,52 @@ out="$(run)"
   pass "17. an expired cordon is none: box-a picked again" || fail "17. expired: $out"
 rm -f "$T/spool/dispatch/cordon/box-a" "$T/spool/dispatch/cordon/box-b"
 [[ "$(pick "$(run)")" == box-a ]] && pass "17. CONTROL no cordon file -> box-a, the pick as before" || fail "17. no cordon"
+
+# 17b. SPL-8136: a cordon written on ANOTHER box (its cpu-guard cordons it on
+#      that box only) reaches this pick through the cordon= of that box's
+#      BOX-0 row. This box is box-desk; box-a is first in order and under its
+#      low mark, so only the published cordon moves the pick. n = 10 picks.
+#      cords BOX:CORDON:AGE_S ... -> the BOX-0 rows (CORDON "" = none written).
+cords() {
+  local rows="" s b c a
+  for s in "$@"; do
+    IFS=: read -r b c a <<<"${s//@/:}"
+    rows+="{\"agent_id\":\"BOX-0\",\"agent_box\":\"$b\",\"state\":\"live\",\"age_s\":$a,\"scope\":\"mem_kb=1${c:+ cordon=${c//+/:}} live=c-001\"},"
+  done
+  printf '{"fleet":"main","lanes":[%s]}\n' "${rows%,}" >"$T/cords.json"
+}
+LIVE=$(( $(date +%s) + 3600 ))
+target 50 75 '["box-a","box-b"]'
+stats "box-a:1:8" "box-b:1:8"
+cords "box-a@box-a+$LIVE@60" "box-b@@60"
+bad=0
+for i in $(seq 1 10); do [[ "$(pick "$(run LANES="$T/cords.json")")" == box-b ]] || bad=$((bad + 1)); done
+out="$(run LANES="$T/cords.json")"
+[[ $bad == 0 ]] && grep -q '^BOX box-a .*  CORDONED (until 20[0-9-]*T[0-9:]*Z)$' <<<"$out" &&
+  pass "17b. RED CONTROL (FAILs before SPL-8136) box-a's own published cordon (no marker here) -> never picked (n = 10 picks, pick=box-b), its line says CORDONED" ||
+  fail "17b. remote cordon: $bad of 10 picks took box-a: $out"
+cords "box-a@box-a+$LIVE@60" "box-b@box-b+$LIVE@60"
+out="$(run LANES="$T/cords.json")"
+grep -q '^pick=hold reason=every box with a sample is CORDONED (box-a box-b)' <<<"$out" &&
+  pass "17b. every box cordoned by its own row -> pick=hold" || fail "17b. all remote: $out"
+cords "box-a@box-a+$(( $(date +%s) - 1 ))@60"
+out="$(run LANES="$T/cords.json")"
+[[ "$(pick "$out")" == box-a ]] && ! grep -q 'CORDONED' <<<"$out" &&
+  pass "17b. an expired published cordon is none: box-a picked" || fail "17b. expired: $out"
+cords "box-a@@60" "box-a@box-a+$LIVE@900"
+out="$(run LANES="$T/cords.json")"
+[[ "$(pick "$out")" == box-a ]] && pass "17b. the box's latest row wins: a lifted cordon (newest row without cordon=) is none" ||
+  fail "17b. latest row: $out"
+cords "box-desk@box-a+$LIVE@60"
+out="$(run LANES="$T/cords.json")"
+[[ "$(pick "$out")" == box-a ]] && pass "17b. this box's own row is not read (its markers are): box-a picked" ||
+  fail "17b. own row: $out"
+printf 'until=%s\n' "$LIVE" >"$T/spool/dispatch/cordon/box-b"
+cords "box-a@box-a+$LIVE@60"
+out="$(run LANES="$T/cords.json")"
+grep -q '^pick=hold reason=every box with a sample is CORDONED (box-a box-b)' <<<"$out" &&
+  pass "17b. the local marker (box-b) and a published cordon (box-a) both count -> pick=hold" || fail "17b. local + remote: $out"
+rm -f "$T/spool/dispatch/cordon/box-b" "$T/cords.json"
 
 # 18. disk headroom (SPL-3179). dstats BOX:LOAD5:CPUS:DISKS_JSON ... (one
 #     older sample first, as stats() writes it: the latest one is read)

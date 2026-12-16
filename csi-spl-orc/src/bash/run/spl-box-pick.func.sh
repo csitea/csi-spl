@@ -99,7 +99,9 @@
 # @description endpoint throttled until <UTC>" on its line and the hold.
 # @description A CORDONED box is never picked (sat alone panel row 01, SPL-2629):
 # @description do_spl_box_cordon's live marker <spool root>/dispatch/cordon/<box>
-# @description (spl-box-cordon.func.sh). Its line says "CORDONED (until <UTC>)";
+# @description (spl-box-cordon.func.sh) on this box, or a live cordon= another
+# @description box publishes in its BOX-0 row (spl_box_cordon_fleet, SPL-8136:
+# @description a box's cpu-guard cordons it on that box only). Its line says "CORDONED (until <UTC>)";
 # @description the every-box-degraded fallback does not take it either; every
 # @description box with a sample cordoned -> pick=hold.
 # @description A box whose agent data mount (the first of BOX_PICK_DISK_MOUNTS,
@@ -204,7 +206,7 @@ do_spl_box_pick() {
   spl_box_pick_decide "$target" "$stats" "$seed" "$since" "$overflow" "$health" "$ci" "$cicnf" \
     "$(spl_box_pick_nokind "$rows" "${BOX_PICK_KIND:-}")" "${BOX_PICK_KIND:-}" \
     "$(spl_box_pick_quota "$rows" "${BOX_PICK_KIND:-}")" \
-    "$(if spl_box_quota_unlimited "$cnf" "${BOX_PICK_KIND:-}"; then echo null; else spl_box_pick_wkmax "$cnf" "${BOX_PICK_KIND:-}"; fi)" "$(spl_box_cordon_active)" \
+    "$(if spl_box_quota_unlimited "$cnf" "${BOX_PICK_KIND:-}"; then echo null; else spl_box_pick_wkmax "$cnf" "${BOX_PICK_KIND:-}"; fi)" "$(spl_box_cordon_fleet "$rows" "$LANE_BOX_ROW_ID" "$LANE_BOX")" \
     "$(spl_box_disk_from_stats "$stats" "" "$own")" "$(spl_box_disk_marks | cut -d' ' -f1)" \
     "$(spl_box_pick_quota_why "$rows" "${BOX_PICK_KIND:-}")" \
     "$([[ -n "$(spl_box_quota_vendor_max "$cnf" "${BOX_PICK_KIND:-}")" ]] && echo true || echo false)" "$lcap"
@@ -360,7 +362,7 @@ spl_box_pick_lane_cap_jq() {
 # agents (its sample's agents_live) it is left out of the pick. NOKIND
 # (spl_box_pick_nokind) lists the boxes without KIND's CLI: never picked.
 # QUOTA ({"<box>": pct}, spl_box_pick_quota) at or over WKMAX: never picked.
-# CORDON ({"<box>": until_epoch}, spl_box_cordon_active): never picked, before
+# CORDON ({"<box>": until_epoch}, spl_box_cordon_fleet): never picked, before
 # the every-box-degraded fallback, so the fallback cannot take it either.
 # DISK ({"<box>": {mount, pct}}, spl_box_disk_from_stats) at or over DISKMAX
 # (the guard's high mark, 85): never picked, like a cordon; a box absent

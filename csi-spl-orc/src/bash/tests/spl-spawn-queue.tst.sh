@@ -1512,6 +1512,38 @@ out="$(agyq)"
 [[ -z "$out" ]] && pass "SPL-6891: an agy probe that answered after the reading drops it" || fail "probe agy.ok: $out"
 rm -rf "$VP" "$AGH" "$T/agyfb.yaml" "$T/agyfb-off.yaml"
 
+# 13b2b1. SPL-8126: a probe with no Gemini bucket proves nothing, so a closed
+# lane's banner holds. On 2026-12-15 one box's agy-quota.tsv read one line,
+# "gemini-weekly 0.063371 2026-12-22T13:53:08Z" (no gemini-5h), a-679 and
+# a-681 stopped at their seed on "Individual quota reached, Resets in 160h"
+# and were closed at 21:16Z: the live-only rule (SPL-3846) dropped both
+# banners, the probe hold needs a 0, and nothing held agy on that box.
+VP="$T/pc/spool/dispatch/vendor-probe"; mkdir -p "$VP" "$WD13/ctx.3/a-679"
+printf '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 160h.\n' >"$WD13/ctx.3/a-679/pane"
+printf 'gemini-weekly\t0.063371\t%s\n' "$(date -u -d '+160 hours' +%FT%TZ)" >"$VP/agy-quota.tsv"
+runrep "c-001 a-900"
+out="$(agyout)"
+grep -qE "^agy is out of quota until 20[0-9-]*T[0-9:]*Z \(a-679 banner, Resets in 160h, a closed lane, and the quota probe reads no gemini-5h bucket, read 0m ago\)$" <<<"$out" &&
+  pass "SPL-8126 RED CONTROL: a closed lane's banner 'Resets in 160h' + a probe with no gemini-5h bucket: agy out, the source named (FAILs before: nothing, agy in)" || fail "no-bucket probe + closed banner: $out"
+printf 'gemini-weekly\t0.063371\t-\ngemini-5h\t0.900000\t-\n' >"$VP/agy-quota.tsv"; rm -f "$VP/agy-limit-seen.tsv"
+out="$(agyout)"
+[[ -z "$out" ]] && pass "SPL-8126 control: the same closed banner + a probe with both Gemini buckets: nothing held (SPL-3846 stands)" || fail "full probe + closed banner: $out"
+printf '3p-weekly\t1.000000\t-\n3p-5h\t1.000000\t-\n' >"$VP/agy-quota.tsv"; rm -f "$VP/agy-limit-seen.tsv"
+out="$(agyout)"
+grep -qF "a closed lane, and the quota probe reads no gemini-weekly / gemini-5h bucket" <<<"$out" &&
+  pass "SPL-8126: a probe with only the 3p pool: the closed banner holds, both missing buckets named" || fail "3p-only probe: $out"
+rm -f "$VP/agy-quota.tsv" "$VP/agy-limit-seen.tsv"
+out="$(agyout)"
+[[ -z "$out" ]] && pass "SPL-8126 control: no probe file at all: the closed banner holds nothing (SPL-3846 stands)" || fail "no probe + closed banner: $out"
+printf 'gemini-weekly\t0.063371\t-\n' >"$VP/agy-quota.tsv"; touch -d '1 minute ago' "$VP/agy-quota.tsv"; touch "$VP/agy.ok"
+out="$(agyout)"
+[[ -z "$out" ]] && pass "SPL-8126 control: agy.ok newer than the no-bucket probe and the banner: nothing held" || fail "agy.ok after: $out"
+rm -f "$VP/agy.ok" "$VP/agy-limit-seen.tsv"; touch "$VP/agy-quota.tsv"
+printf '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h0m0s.\n' >"$WD13/ctx.3/a-679/pane"; touch -d '2 hours ago' "$WD13/ctx.3/a-679/pane"
+out="$(agyout)"
+[[ -z "$out" ]] && pass "SPL-8126 control: a closed banner past its reset + a no-bucket probe: nothing held" || fail "past closed banner: $out"
+rm -rf "$WD13" "$AR" "$VP"
+
 # 13b2b2. SPL-7769: the fallback lib's fresh quota read writes agy.ok. On
 # 2026-12-11 agy's login was renewed at 20:43Z and agy-quota-read.py answered
 # gemini-weekly 1.000 at 20:46Z, while a-449's old banner, judged S2

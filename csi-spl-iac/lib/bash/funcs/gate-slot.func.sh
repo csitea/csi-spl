@@ -70,8 +70,8 @@
 #      estate data this public repo may not name (as SPOOL_BOX_CPU_HIGH_PCT)
 #   3. cnf env.prepush.gate_slots_by_box.<box>, <box> = spl_box_name
 #   4. cnf env.prepush.gate_slots, 5. 2
-# A value of 1 to 3 that is no whole number (2 and 3: 1..99) is refused with a
-# WARN on stderr and the next one is read.
+# A set value that does not fit is refused with a WARN on stderr and the next
+# one is read: 1 needs a whole number (0 included), 2 and 3 a whole number 1..99.
 gate_slot_count() {
   local n="${SPL_GATE_SLOTS:-}" cnf here box
   if [[ -n "$n" ]]; then

@@ -1627,7 +1627,9 @@ a lane brief that names a closed epic is refused
 The box's gate slots (SPL-7125, `csi-spl-iac/lib/bash/funcs/gate-slot.func.sh`;
 the pre-push side: [pre-push gate](../../doc/md/pre-push-gate.md) section 1)
 let at most `env.prepush.gate_slots` heavy test runs go at once on a box,
-or the box's own count, `SPOOL_BOX_GATE_SLOTS` in its `box.env` (SPL-7913).
+or the box's own count (SPL-7913): `SPOOL_BOX_GATE_SLOTS` in its `box.env`,
+else cnf `env.prepush.gate_slots_by_box.<box>` (the full order: pre-push gate
+section 1).
 The rules for a run that waits:
 
 1. **First come, first served.** A waiter that finds every slot busy, or

@@ -508,9 +508,9 @@ first usable value wins:
 4. cnf `env.prepush.gate_slots`, else 2
 
 `sudo` drops the caller's environment, so a value set only there is lost;
-`box.env` is a file, so a run started through sudo reads it too. A value that
-is no whole number (2 and 3: 1 to 99) is refused with a WARN and the next one
-is read. A tree from before this rule reads only 1 and 4, so the cap of a box
+`box.env` is a file, so a run started through sudo reads it too. A set value
+that does not fit is refused with a WARN and the next one is read: 1 needs a
+whole number (`0` included), 2 and 3 a whole number from 1 to 99. A tree from before this rule reads only 1 and 4, so the cap of a box
 holds once every tree that runs a gate there has it. Test: case 12 of
 `gate-slot.tst.sh`.
 

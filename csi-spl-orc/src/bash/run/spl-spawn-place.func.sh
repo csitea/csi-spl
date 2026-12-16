@@ -400,7 +400,7 @@ spl_spawn_place_tick() {  # HOLDER [home]
     rows="$(spl_spawn_q_rows)" || return 0
     all="$rows"
   fi
-  SPAWN_PLACE_BARRIER="$(spl_spawn_place_barrier "$all")"
+  SPAWN_PLACE_BARRIER="$(spl_spawn_place_barrier "$all" "$(spl_spawn_place_prio_exempt)")"
   [[ -n "$home" ]] || spl_spawn_place_supply "$holder" "$rows"
   rows="$(spl_spawn_place_mark "$rows")"
   if [[ -z "$home" ]]; then
@@ -421,7 +421,7 @@ spl_spawn_place_tick() {  # HOLDER [home]
   rows="$(spl_spawn_place_dark_hold "$rows")"
   rows="$(spl_spawn_place_after_hold "$rows")"
   rows="$(spl_spawn_place_line "$rows")"
-  rows="$(spl_spawn_place_barrier_line "$rows" "$SPAWN_PLACE_BARRIER" "$all")"
+  rows="$(spl_spawn_place_tier_line "$holder" "$rows" "$all" "$home")"
   [[ -n "$home" ]] || spl_spawn_place_band_sample
   head="$(jq -c '.[0] // empty' <<<"$rows")"
   [[ -n "$head" ]] || { do_log "INFO the spawn queue is empty, or holds only asks for the holder while one is with it, or only asks the priority barrier holds"; return 0; }
@@ -506,9 +506,11 @@ SPL_SPAWN_PLACE_PRIO_JQ='def eprio: if (.class // "") == "ci" then 1 else (.prio
 # keeps out of the line (a pin, a cordon, agy out, a brief on another box, an
 # After: line, a silent box, a paused topic, a runtime HOLD) still blocks.
 # Prints the lowest effective priority of the queued rows of ALL, 5 when
-# none: a row of priority P may start only when P <= 3 or P <= it.
-spl_spawn_place_barrier() {  # ALL
-  jq -r "$SPL_SPAWN_PLACE_PRIO_JQ"' [.[] | select(.state == "queued") | eprio]
+# none: a row of priority P may start only when P <= 3 or P <= it. The asks
+# of the JSON array EXEMPT (row B15c, spl_spawn_place_prio_exempt: held past
+# the grace time) hold nothing.
+spl_spawn_place_barrier() {  # ALL [EXEMPT]
+  jq -r --argjson x "${2:-[]}" "$SPL_SPAWN_PLACE_PRIO_JQ"' [.[] | select(.state == "queued") | select(.ask_id as $i | $x | index($i) | not) | eprio]
     | (min // 5) | if . > 5 then 5 elif . < 1 then 1 else . end' <<<"$1" 2>/dev/null || echo 5
 }
 
@@ -530,6 +532,120 @@ spl_spawn_place_barrier_line() {  # LINE BAR ALL
   do_log "INFO priority barrier: ask $(jq -r --argjson b "$bar" "$SPL_SPAWN_PLACE_PRIO_JQ"' [.[] | eprio as $p | select($p > 3 and $p > $b)
     | "\(.ask_id[0:8]) (priority \($p))"] | join(", ")' <<<"$1") waits: a priority 1..$((low - 1)) ask is queued (spec 150 3.4.1, Q9 = B): ${blockers:-none named}" >&2
   jq -c --argjson b "$bar" "$SPL_SPAWN_PLACE_PRIO_JQ"' [.[] | select(eprio <= 3 or eprio <= $b)]' <<<"$1"
+}
+
+# 2c. THE GRACE TIME (spec 150 section 3.4.1, row B15c; owner HUM-10 poll
+# 2846b563 Q10 = C, msg fd876ec6; poll 9813894b Q12 = C, msg 877622f3): a
+# queued priority 1..4 ask held on a box cordon, a vendor quota, a silent box
+# or a stuck After: prerequisite stops holding the barrier once it has been
+# held that long. In whole minutes: SPAWN_PRIO_UNBLOCK_GRACE_MIN, else cnf
+# env.box.spawn_priority.unblock_grace_min, else 120; 0 = off (the barrier
+# always holds). Not a whole number: one WARN, 120.
+spl_spawn_place_unblock_grace_min() {
+  local v="${SPAWN_PRIO_UNBLOCK_GRACE_MIN-}" cnf="${SPAWN_PLACE_CNF:-$APP_PATH/csi-spl-cnf/csi-spl/all.env.yaml}"
+  [[ -n "$v" || ! -r "$cnf" ]] || v="$(yq -r '.env.box.spawn_priority.unblock_grace_min // ""' "$cnf" 2>/dev/null)"
+  [[ -n "$v" ]] || { printf 120; return 0; }
+  [[ "$v" =~ ^[0-9]{1,6}$ ]] && { printf '%s' "$((10#$v))"; return 0; }
+  do_log "WARN the priority grace time '$v' (SPAWN_PRIO_UNBLOCK_GRACE_MIN / env.box.spawn_priority.unblock_grace_min) is not a whole number of minutes: 120" >&2
+  printf 120
+}
+
+# 2c. The qualifying hold class of the hold line WHY (.place.wait), nothing
+# for every other hold: a post-land After: delay is no stuck prerequisite
+# (W2), a missing agy program or login no quota outage; missing vendor CLI,
+# a brief on another box, box health, disk and capacity never qualify.
+spl_spawn_place_prio_hold_class() {  # WHY
+  case "$1" in
+    *"placed after its"*|*"agy program"*) return 0 ;;
+    "held: waiting on "*) echo "After: prerequisite" ;;
+    *CORDONED*) echo "box cordoned" ;;
+    *"no reply from"*) echo "silent box" ;;
+    *"agy "*quota*) echo "agy quota" ;;
+    *weekly*) echo "weekly quota" ;;
+  esac
+  return 0
+}
+
+# 2c. Rewrites <asks dir>/.place.prio-hold, one line per queued priority 1..4
+# ask of ALL on a qualifying hold: "<ask_id>\t<class>\t<first epoch>\t<told
+# 0|1>". The class is read from its .place.wait line; an ask with an active
+# .place.dark row is a "silent box" whose first epoch is that row's (field 3),
+# so the dark retry release every SPAWN_PLACE_DARK_RETRY_MIN, which takes its
+# hold line away, never restarts the count (R7 c-062 W1). An ask still on a
+# qualifying hold keeps its first epoch and told flag; any other ask, or one
+# no longer queued, is dropped (its next hold is a new episode).
+spl_spawn_place_prio_hold_track() {  # ALL
+  local d f now id cls first of n line
+  local -A why=() dark=() old=()
+  d="$(spool_asks_dir)"; f="$d/.place.prio-hold"; now="$(date +%s)"
+  if [[ -r "$d/.place.wait" ]]; then while IFS=$'\t' read -r id _ line; do why[$id]="$line"; done <"$d/.place.wait"; fi
+  if [[ -r "$d/.place.dark" ]]; then while IFS=$'\t' read -r id _ first _; do dark[$id]="$first"; done <"$d/.place.dark"; fi
+  if [[ -r "$f" ]]; then while IFS= read -r line; do [[ -z "$line" ]] || old[${line%%$'\t'*}]="$line"; done <"$f"; fi
+  while IFS= read -r id; do
+    if [[ -n "${dark[$id]:-}" ]]; then cls="silent box"; first="${dark[$id]}"
+    else cls="$(spl_spawn_place_prio_hold_class "${why[$id]:-}")"; [[ -n "$cls" ]] || continue; first="$now"; fi
+    n=0
+    if [[ -n "${old[$id]:-}" ]]; then
+      IFS=$'\t' read -r _ _ of n <<<"${old[$id]}"
+      [[ -n "${dark[$id]:-}" || ! "$of" =~ ^[0-9]+$ ]] || first="$of"
+    fi
+    printf '%s\t%s\t%s\t%s\n' "$id" "$cls" "$first" "${n:-0}"
+  done < <(jq -r "$SPL_SPAWN_PLACE_PRIO_JQ"' .[] | select(.state == "queued" and eprio <= 4) | .ask_id' <<<"$1") >"$f.$$" &&
+    mv -f "$f.$$" "$f" || rm -f "$f.$$"
+}
+
+# 2c. The asks of .place.prio-hold held for the grace time or longer, a JSON
+# array of ids; [] when the grace time is 0 or none is.
+spl_spawn_place_prio_exempt() {
+  local g
+  g="$(spl_spawn_place_unblock_grace_min)"
+  (( g > 0 )) || { printf '[]'; return 0; }
+  awk -F'\t' -v n="$(date +%s)" -v s="$(( g * 60 ))" '$3 ~ /^[0-9]+$/ && n - $3 >= s { print $1 }' "$(spool_asks_dir)/.place.prio-hold" 2>/dev/null |
+    jq -R -s -c 'split("\n") | map(select(. != ""))'
+}
+
+# 2c. Auto-unblock (Q10 = C / Q12 = C): the rows of LINE of priority 4 or 5
+# that only the grace time lets start (above the barrier STRICT of every
+# queued ask, at or under BAR of the asks not held past it). One INFO line a
+# tick naming them and the held asks of ALL with their class and minutes;
+# ONE note to the dispatch lease holder (none: HOLDER) per held ask and hold
+# episode, its told flag in .place.prio-hold, never #alerts. The held ask
+# keeps its place, priority and state; the dark-box and After: alarms are
+# not touched.
+spl_spawn_place_prio_unblock() {  # HOLDER LINE STRICT BAR ALL
+  local up held f g to text new
+  up="$(jq -r --argjson s "$3" --argjson b "$4" "$SPL_SPAWN_PLACE_PRIO_JQ"' [.[] | eprio as $p | select($p > 3 and $p > $s and $p <= $b)
+    | "\(.ask_id[0:8]) (priority \($p))"] | join(", ")' <<<"$2")"
+  [[ -n "$up" ]] || return 0
+  f="$(spool_asks_dir)/.place.prio-hold"; g="$(spl_spawn_place_unblock_grace_min)"
+  held="$(jq -r --rawfile h <(cat "$f" 2>/dev/null) --argjson n "$(date +%s)" --argjson g "$g" "$SPL_SPAWN_PLACE_PRIO_JQ"'
+    ($h | split("\n") | map(split("\t") | select(length >= 4) | {key: .[0], value: .}) | from_entries) as $hm
+    | [.[] | select(.state == "queued") | $hm[.ask_id] as $r | select($r != null and ($n - ($r[2] | tonumber)) >= $g * 60)
+       | "\(.ask_id)\t\(.ask_id[0:8]) (priority \(eprio), \($r[1]), held \(($n - ($r[2] | tonumber)) / 60 | floor) min >= \($g) min)\t\($r[3])"] | .[]' <<<"$5")"
+  do_log "INFO priority grace: ask $up may start: every queued ask above it that holds the barrier is held past the grace time (spec 150 3.4.1, Q10 = C / Q12 = C): $(cut -f2 <<<"$held" | paste -sd';' - | sed 's/;/; /g'); each keeps its place" >&2
+  new="$(awk -F'\t' '$3 != "1" { print $1 }' <<<"$held")"
+  [[ -n "$new" ]] || return 0
+  text="**SPAWN QUEUE: priority grace time passed (${g} min, env.box.spawn_priority.unblock_grace_min).** $(grep -F -f <(printf '%s\n' "$new") <<<"$held" | cut -f2 | paste -sd';' - | sed 's/;/; /g') stay queued at their place and start the moment their hold ends; meanwhile ask $up, which the priority barrier held, may start (spec 150 3.4.1). The dark-box and After: alarms are unchanged. The queue: \`./run -a do_spl_spawn_queue\`."
+  to="$(spl_spawn_place_dispatch)"
+  spl_spawn_q_send "$1" "${to:-$1}" note spawn-queue "$text" || { do_log "WARN the priority grace note reached nobody: sent again next tick" >&2; return 0; }
+  awk -F'\t' -v OFS='\t' -v ids="$(tr '\n' ' ' <<<"$new")" 'BEGIN { n = split(ids, a, " "); for (i = 1; i <= n; i++) K[a[i]] = 1 }
+    $1 in K { $4 = 1 } { print }' "$f" >"$f.$$" && mv -f "$f.$$" "$f" || rm -f "$f.$$"
+}
+
+# 2c. The line the priority tiers allow this tick (rows B15b, B15c): tracks
+# the held priority 1..4 asks of ALL (.place.prio-hold), sets
+# SPAWN_PLACE_BARRIER from the asks not held past the grace time, names the
+# rows only the grace time lets start (INFO, ONE note to the holder; not for
+# the home placer: HOME set), then drops the rows the barrier holds.
+spl_spawn_place_tier_line() {  # HOLDER LINE ALL [HOME]
+  local strict
+  spl_spawn_place_prio_hold_track "$3"
+  strict="$(spl_spawn_place_barrier "$3")"
+  SPAWN_PLACE_BARRIER="$(spl_spawn_place_barrier "$3" "$(spl_spawn_place_prio_exempt)")"
+  if [[ -z "${4:-}" && "$SPAWN_PLACE_BARRIER" != "$strict" ]]; then
+    spl_spawn_place_prio_unblock "$1" "$2" "$strict" "$SPAWN_PLACE_BARRIER" "$3"
+  fi
+  spl_spawn_place_barrier_line "$2" "$SPAWN_PLACE_BARRIER" "$3"
 }
 
 # 0. The supply blocker: refactor or bug under the owner's 24 h band floor
@@ -934,6 +1050,7 @@ spl_spawn_place_seat_take() {  # HOLDER ROWS WHY
 # the #alerts post may carry (a hold line can name a slug, a brief or a box).
 spl_spawn_place_hold_class() {  # WHY
   case "$1" in
+    "held: waiting on "*) echo "After: prerequisite" ;;
     *"no reply from"*) echo "silent box" ;;
     *"no box to start"*) echo "vendor CLI missing" ;;
     *"it was queued on"*) echo "brief on another box" ;;

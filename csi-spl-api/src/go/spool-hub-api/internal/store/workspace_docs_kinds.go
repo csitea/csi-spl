@@ -218,8 +218,12 @@ func (d *wsDocTx) rename(ctx context.Context, rev int64, title, actor string) (D
 	if err := d.lock(ctx, rev); err != nil {
 		return DocOpResult{}, err
 	}
+	plan, err := d.verPrepare(ctx, actor)
+	if err != nil {
+		return DocOpResult{}, err
+	}
 	var old string
-	err := d.tx.QueryRow(ctx, `UPDATE workspace_doc n SET title = $2 FROM workspace_doc o
+	err = d.tx.QueryRow(ctx, `UPDATE workspace_doc n SET title = $2 FROM workspace_doc o
 		WHERE n.id = $1 AND o.id = n.id RETURNING o.title`, d.doc, title).Scan(&old)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return DocOpResult{}, ErrDocNotFound
@@ -231,5 +235,6 @@ func (d *wsDocTx) rename(ctx context.Context, rev int64, title, actor string) (D
 		return DocOpResult{Rev: d.rev}, nil
 	}
 	next, err := d.bump(ctx, actor, map[string]any{"kind": "rename", "from": old, "to": title})
+	next, err = d.verDone(ctx, plan, next, err)
 	return DocOpResult{Rev: next}, err
 }

@@ -1,0 +1,256 @@
+#!/usr/bin/env bash
+# lane-rebase-tick.sh — keeps every working lane on THIS machine close to
+# origin/<trunk> and tells it which in-flight branches of other lanes change
+# its files (SPL-8237; owner HUM-10, t1 e30beab4, 18:4xZ "rebasing must be
+# done probably each 5 min", 18:5xZ "git fetch --all -p ; git pull --all ; git
+# rebase -i master", so a lane SEES the other boxes' in-flight branches).
+# Called every minute by the box cron row lane-rebase; one tick runs every
+# EVERY minutes (cnf env.box.lane_rebase_every_min, default 5), the minutes
+# between exit 0 with no line. One tick:
+#   1. per repository: `git fetch --all --prune` (every remote branch, the
+#      deleted ones pruned)
+#   2. per live lane whose branch holds commits not on origin/<trunk> and is
+#      behind it, or whose own upstream branch (not the trunk) holds commits
+#      it lacks, in its own worktree, under the committer of its HEAD: `git
+#      pull --rebase` when that upstream is ahead, then `git rebase
+#      origin/<trunk>`. Never -i (no keyboard; the same result for a linear
+#      branch), never -X, never --autostash, never a merge commit, never a
+#      push. Skipped this tick, one SKIP line: its pre-push gate runs (the
+#      pidfile of check-pre-push.func.sh, pid and start time alive), its push
+#      worker holds its lock (spl-push-master.func.sh), a rebase, merge,
+#      cherry-pick, revert or index.lock is there, HEAD is detached, or
+#      tracked files are uncommitted. A conflict: `git rebase --abort` (the
+#      branch is back where it was), one CONFLICT line and one REBASE-CONFLICT
+#      note to the lane per HEAD
+#   3. the overlap: each origin/review/* and origin/wip/* branch of another
+#      LIVE lane (its id in the name and live in the fleet lane map,
+#      lane-map.sh, any box; this box's live lanes when the hub is silent),
+#      changed since the lane's last tick and committed in the last
+#      LANE_OVERLAP_MAX_DAYS (3) days, that conflicts with the lane: `git
+#      merge-tree --write-tree HEAD <ref>` exits 1 (hunks, not file names: two
+#      lanes adding keys to the shared cnf files is no overlap; c-128's
+#      measure 19:3xZ, ~60 branches by file name, one live lane). Each makes
+#      one line `OVERLAP <branch> <owner lane> <conflicting file,...>`, sent to
+#      the lane as one note per tick. The lane's own branches (its id or its
+#      branch slug in the name) are left out.
+# Last line: lanes= rebased= skipped= conflicts= overlaps= median_behind=
+# max_behind= (behind before this tick's rebases).
+#
+# Usage: lane-rebase-tick.sh [--dry-run]   (--dry-run: every lane now, report
+#        only: no fetch, no rebase, no note, no state written)
+# Env: SPOOL_ROOT, SPOOL_TMUX_SOCKET, LANE_REBASE_EVERY_MIN (else the cnf),
+#      LANE_REBASE_BRANCH (master), LANE_OVERLAP_MAX_DAYS (3),
+#      LANE_REBASE_CNF_DIR (csi-spl-cnf/csi-spl), LANE_REBASE_ENV (box.env
+#      SPOOL_FLEET_ENV, else prd), LANE_REBASE_FROM (the orchestrator id),
+#      LANE_REBASE_SEND (the sender, default spool-send.sh), LANE_REBASE_NOW
+#      (epoch seconds; tests), LANE_REBASE_LIVE_IDS (the live lane ids,
+#      space-separated, instead of the lane map; tests).
+set -euo pipefail
+
+_here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+# shellcheck source=../lib/spool-env.inc.sh
+. "$_here/../lib/spool-env.inc.sh"
+spool_env_resolve
+
+R="$SPOOL_ROOT"
+dry=0
+case "${1:-}" in --dry-run) dry=1 ;; "") ;; *) echo "usage: lane-rebase-tick.sh [--dry-run]" >&2; exit 64 ;; esac
+now="${LANE_REBASE_NOW:-$(date +%s)}"; br="${LANE_REBASE_BRANCH:-master}"; days="${LANE_OVERLAP_MAX_DAYS:-3}"
+
+# cnf_every: env.box.lane_rebase_every_min of <env>.env.yaml over all.env.yaml, else 5.
+cnf_every() {
+  local dir="${LANE_REBASE_CNF_DIR:-$_here/../../../../../../csi-spl-cnf/csi-spl}" envn v="" one
+  envn="${LANE_REBASE_ENV:-${SPOOL_FLEET_ENV:-prd}}"
+  if command -v yq >/dev/null 2>&1 && [ -r "$dir/all.env.yaml" ]; then
+    one="$dir/$envn.env.yaml"; [ -r "$one" ] || one=""
+    # shellcheck disable=SC2016 # yq's own $i
+    v="$(yq ea -r '. as $i ireduce ({}; . * $i) | .env.box.lane_rebase_every_min // ""' "$dir/all.env.yaml" ${one:+"$one"} 2>/dev/null || true)"
+  fi
+  echo "${v:-5}"
+}
+every="${LANE_REBASE_EVERY_MIN:-$(cnf_every)}"
+for v in "$every" "$days" "$now"; do
+  [[ "$v" =~ ^[0-9]+$ ]] || { echo "lane-rebase-tick.sh: the cadence, LANE_OVERLAP_MAX_DAYS and LANE_REBASE_NOW must be integers" >&2; exit 64; }
+done
+[ "$every" -ge 1 ] || { echo "lane-rebase-tick.sh: lane_rebase_every_min must be 1 or more" >&2; exit 64; }
+[[ "$br" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "lane-rebase-tick.sh: bad LANE_REBASE_BRANCH '$br'" >&2; exit 64; }
+[ -r "$R/registry.tsv" ] || { echo "lane-rebase-tick.sh: no $R/registry.tsv" >&2; exit 1; }
+
+# The cadence: the cron calls every minute; a tick runs once per EVERY minutes
+# (30 s slack for a late cron start).
+tick="$R/.lane-rebase/last-tick"
+if [ "$dry" = 0 ]; then
+  last="$(cat "$tick" 2>/dev/null || echo 0)"; [[ "$last" =~ ^[0-9]+$ ]] || last=0
+  [ $((now - last)) -ge $((every * 60 - 30)) ] || exit 0
+  mkdir -p "${tick%/*}" && echo "$now" >"$tick"
+fi
+
+is_role_seat() {
+  spl_is_role_seat "$1" && return 0
+  grep -qxE "LEASE_(MASTER|FAILOVER|ORCH)=$1" "$R/dispatch/lease.conf" 2>/dev/null
+}
+
+# live_lanes -> "<ID>\t<rundir>" per live worker lane (lane-age-report.sh's test).
+live_lanes() {
+  local panes id pane rundir
+  spool_tmux_argv
+  panes="$("${SPOOL_TM[@]}" list-panes -a -F '#{pane_id}' 2>/dev/null || true)"
+  awk -F'\t' 'NF >= 5 { row[$1] = $0 } END { for (i in row) print row[i] }' "$R/registry.tsv" |
+  while IFS=$'\t' read -r id _ pane rundir _; do
+    is_role_seat "$id" && continue
+    [ -d "$rundir" ] || continue
+    [ -z "$panes" ] || grep -qxF -- "$pane" <<<"$panes" || continue
+    git -C "$rundir" rev-parse --verify -q "origin/$br" >/dev/null 2>&1 || continue
+    printf '%s\t%s\n' "$id" "$rundir"
+  done | sort
+}
+
+# fetch_repos LANES: `git fetch --all --prune` once per repository.
+fetch_repos() {
+  local id rundir cd seen=" "
+  while IFS=$'\t' read -r id rundir; do
+    [ -n "$id" ] || continue
+    cd="$(git -C "$rundir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+    [[ -n "$cd" && "$seen" != *" $cd "* ]] || continue
+    seen+="$cd "
+    GIT_TERMINAL_PROMPT=0 git -C "$rundir" fetch -q --all --prune 2>/dev/null || echo "WARN fetch --all failed in $rundir ($id)" >&2
+  done <<<"$1"
+}
+
+# behind RUNDIR -> "<ahead> <behind> <upstream-ahead>"
+behind() {
+  local d="$1" a b up=0 u
+  a="$(git -C "$d" rev-list --count "origin/$br..HEAD" 2>/dev/null)" || return 1
+  b="$(git -C "$d" rev-list --count "HEAD..origin/$br" 2>/dev/null)" || return 1
+  u="$(git -C "$d" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)"
+  if [ -n "$u" ] && [ "$u" != "origin/$br" ]; then
+    up="$(git -C "$d" cherry HEAD "$u" 2>/dev/null | grep -c '^+' || true)"
+  fi
+  echo "$a $b $up"
+}
+
+# send_note ID BODY: one spool note to the lane from the orchestrator id.
+send_note() {
+  [ "$dry" = 0 ] || return 0
+  local send=(bash "$_here/spool-send.sh")
+  [ -z "${LANE_REBASE_SEND:-}" ] || send=("$LANE_REBASE_SEND")
+  "${send[@]}" --from "${LANE_REBASE_FROM:-${SPOOL_ORCHESTRATOR_ID:-$(spl_role_seat 1)}}" \
+    --to "$1" --kind note --no-ask --body "$2" >/dev/null 2>&1 && return 0
+  echo "WARN note to $1 failed" >&2; return 1
+}
+
+# busy_why RUNDIR ID -> why a rebase must wait this tick; rc 1 = free.
+busy_why() {
+  local d="$1" id="$2" gd pf pid start cur lk
+  gd="$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null)" || { echo "no git dir"; return 0; }
+  # check-pre-push.func.sh _pp_pidfile: "<pid> <start>" keyed by the tree it gates.
+  pf="${XDG_CACHE_HOME:-$HOME/.cache}/csi-spl/pre-push.$(printf '%s' "$d" | sha1sum | cut -c1-12).pid"
+  if read -r pid start _ <"$pf" 2>/dev/null && [[ "$pid" =~ ^[0-9]+$ ]] && [ -r "/proc/$pid/stat" ]; then
+    cur="$(cat "/proc/$pid/stat" 2>/dev/null || true)"; cur="${cur##*) }"; cur="$(awk '{ print $20 }' <<<"$cur")"
+    if [ -z "$start" ] || [ "$start" = "$cur" ]; then echo "its check runs (pre-push pid $pid)"; return 0; fi
+  fi
+  # spl-push-master.func.sh: its worker holds <state>/lock for its whole life.
+  for lk in "$R/$id/lifetime/push-master/lock" "$gd/spl-push-master/lock"; do
+    if [ -e "$lk" ] && ! flock -n "$lk" true 2>/dev/null; then echo "its land push runs"; return 0; fi
+  done
+  for lk in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD index.lock; do
+    [ ! -e "$gd/$lk" ] || { echo "$lk in progress"; return 0; }
+  done
+  git -C "$d" symbolic-ref -q HEAD >/dev/null || { echo "detached HEAD"; return 0; }
+  [ -z "$(git -C "$d" status --porcelain --untracked-files=no 2>/dev/null)" ] || { echo "uncommitted changes"; return 0; }
+  return 1
+}
+
+# rebase_lane ID RUNDIR BEHIND UP-AHEAD: pull --rebase its upstream, rebase onto
+# the trunk; rc 0 rebased, 2 skipped, 3 conflict.
+rebase_lane() {
+  local id="$1" d="$2" why old cn ce stamp step=""
+  if why="$(busy_why "$d" "$id")"; then echo "SKIP $id $why"; return 2; fi
+  if [ "$dry" = 1 ]; then echo "WOULD-REBASE $id behind=$3 upstream_ahead=$4"; return 0; fi
+  old="$(git -C "$d" rev-parse HEAD)"
+  cn="$(git -C "$d" log -1 --format=%cn)"; ce="$(git -C "$d" log -1 --format=%ce)"
+  local g=(env GIT_EDITOR=true GIT_TERMINAL_PROMPT=0 git -C "$d" -c user.name="$cn" -c user.email="$ce")
+  if [ "$4" -gt 0 ]; then
+    "${g[@]}" pull -q --rebase --no-autostash >/dev/null 2>&1 || step="pull --rebase of its upstream"
+  fi
+  if [ -z "$step" ]; then
+    "${g[@]}" rebase -q --no-autostash "origin/$br" >/dev/null 2>&1 || step="rebase onto origin/$br"
+  fi
+  if [ -z "$step" ]; then
+    echo "REBASED $id ${old:0:10}..$(git -C "$d" rev-parse --short=10 HEAD) behind=$3"; return 0
+  fi
+  git -C "$d" rebase --abort >/dev/null 2>&1 || true
+  echo "CONFLICT $id $step aborted, HEAD $(git -C "$d" rev-parse --short=10 HEAD) (was ${old:0:10})"
+  stamp="$R/$id/lifetime/rebase-conflict"
+  [ "$(cat "$stamp" 2>/dev/null)" != "$old" ] || return 3
+  send_note "$id" "REBASE-CONFLICT: the box's $step ($3 behind origin/$br) hit a conflict and was aborted; your branch is unchanged at ${old:0:10}. Rebase by hand now and resolve it: plain rebase with your commit identity, never -i, never -X ours/theirs, never a force-push (SPL-8237)." &&
+    mkdir -p "$R/$id/lifetime" && echo "$old" >"$stamp"
+  return 3
+}
+
+# live_ids LANES -> the live lane ids of the fleet (lane map) and of this box.
+live_ids() {
+  if [ -n "${LANE_REBASE_LIVE_IDS+x}" ]; then echo " $LANE_REBASE_LIVE_IDS "; return 0; fi
+  local m
+  m="$(LANE_CHECK_TIMEOUT=60 timeout 90 bash "$_here/lane-map.sh" list 2>/dev/null |
+       awk '$2 == "live" { sub(/@.*/, "", $1); print $1 }' || true)"
+  echo " $(printf '%s\n%s\n' "$m" "$(cut -f1 <<<"$1")" | sort -u | paste -sd' ' -) "
+}
+
+# overlap ID RUNDIR -> OVERLAP lines for the other lanes' review/wip branches
+# changed since this lane's last tick (state: <ID>/lifetime/overlap.seen).
+overlap() {
+  local id="$1" d="$2" seen="$R/$1/lifetime/overlap.seen" mine slug ref sha ct name own files cur="" k mt
+  local -A was=()
+  if [ -r "$seen" ]; then
+    while read -r k sha; do [ -z "$k" ] || was["$k"]="$sha"; done <"$seen"
+  fi
+  mine="$(git -C "$d" diff --name-only "origin/$br...HEAD" 2>/dev/null | sort -u)"
+  slug="$(git -C "$d" symbolic-ref -q --short HEAD 2>/dev/null || true)"; slug="${slug#"$id"-}"
+  while read -r ref sha ct; do
+    [ -n "$ref" ] || continue
+    name="${ref#refs/remotes/origin/}"
+    cur+="$name $sha"$'\n'
+    [ $(((now - ct) / 86400)) -lt "$days" ] || continue
+    [[ ! "/$name/" =~ [^a-z0-9]"$id"[^0-9] ]] || continue
+    [ -z "$slug" ] || [[ "$name" != *"/$slug" && "$name" != *"-$slug" ]] || continue
+    [ "${was[$name]:-}" != "$sha" ] || continue
+    [ -n "$mine" ] || continue
+    [[ "/$name" =~ [^a-z]([acgmoqu]-[0-9]{3})([^0-9]|$) ]] || continue
+    own="${BASH_REMATCH[1]}"
+    [[ "$live" == *" $own "* ]] || continue
+    # rc 0 merges clean, 1 conflicts (its conflicted paths after the tree id)
+    mt="$(git -C "$d" merge-tree --write-tree --name-only HEAD "$sha" 2>/dev/null)" && continue
+    [ "$?" = 1 ] || continue
+    files="$(awk 'NR > 1 && !NF { exit } NR > 1' <<<"$mt" | sort -u | comm -12 - <(printf '%s\n' "$mine") | paste -sd, -)"
+    [ -n "$files" ] || continue
+    echo "OVERLAP $name $own $files"
+  done < <(git -C "$d" for-each-ref --format='%(refname) %(objectname) %(committerdate:unix)' \
+             refs/remotes/origin/review refs/remotes/origin/wip 2>/dev/null)
+  [ "$dry" = 1 ] || { mkdir -p "${seen%/*}" && printf '%s' "$cur" >"$seen"; }
+}
+
+lanes="$(live_lanes)"
+[ "$dry" = 1 ] || fetch_repos "$lanes"
+live="$(live_ids "$lanes")"
+n=0; reb=0; skp=0; cfl=0; ovl=0; bs=""
+while IFS=$'\t' read -r id rundir; do
+  [ -n "$id" ] || continue
+  m="$(behind "$rundir")" || continue
+  read -r a b up <<<"$m"
+  [ "$a" -gt 0 ] || continue
+  n=$((n + 1)); bs+="$b"$'\n'
+  if [ "$b" -gt 0 ] || [ "$up" -gt 0 ]; then
+    rc=0; rebase_lane "$id" "$rundir" "$b" "$up" || rc=$?
+    case "$rc" in 0) reb=$((reb + 1)) ;; 2) skp=$((skp + 1)) ;; *) cfl=$((cfl + 1)) ;; esac
+  fi
+  ol="$(overlap "$id" "$rundir")"
+  [ -n "$ol" ] || continue
+  printf '%s\n' "$ol" | sed "s/^/$id /"
+  ovl=$((ovl + $(grep -c . <<<"$ol")))
+  send_note "$id" "Other lanes' in-flight branches change files your branch changes (SPL-8237); compare scopes and talk to that lane before you go on:"$'\n'"$ol" || true
+done <<<"$lanes"
+printf '%s' "$bs" | sort -n | awk -v n="$n" -v r="$reb" -v s="$skp" -v c="$cfl" -v o="$ovl" '
+  NF { b[++i] = $1 }
+  END { med = n ? (n % 2 ? b[(n + 1) / 2] : int((b[n / 2] + b[n / 2 + 1]) / 2)) : 0
+        printf "lanes=%d rebased=%d skipped=%d conflicts=%d overlaps=%d median_behind=%d max_behind=%d\n", n, r, s, c, o, med, n ? b[n] : 0 }'

@@ -203,11 +203,19 @@ sync exit 0):
   the launcher's flags, as the agent user);
 - one at a time per box: it holds login-check's `tick.lock`; held = nothing
   done, exit 0.
+- each resumed seat must reach its input box (start-check.inc.sh over the
+  pane the restore names, `AUTH_REPLICA_READY_WAIT`, 60 s). Claude's
+  "This session belongs to another account" dialog (deb drill 2026-12-16
+  09:33Z, c-144: started as one account, logged in as another) is answered
+  in code with "Continue, and don't ask again" (owner c38f0819: keep the new
+  login). The option order is read from the screen, then arrows and Enter
+  are sent. Any other known dialog is never answered, and neither is no
+  input box: the seat counts as failed and is named (exit 1).
 
 Tests: `csi-spl-orc/src/bash/tests/spl-auth-replica-resume.tst.sh` (the
 seat list, healthy = nothing, stuck = only it, the lock, the cool-down, a
-dry run, a seat that could not resume; `RESUME_RED=all|nolock` replays the
-two gaps red) and case 11 of `spl-auth-replica.tst.sh` (the table of 2.6
+dry run, a seat that could not resume, the account dialog answered, another
+dialog failed; `RESUME_RED=all|nolock|noanswer` replays the gaps red) and case 11 of `spl-auth-replica.tst.sh` (the table of 2.6
 and both resume paths; `AR_RED=noalways` replays the sync without
 `CRED_ALWAYS`: 4 FAIL).
 

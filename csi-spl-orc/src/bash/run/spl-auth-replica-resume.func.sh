@@ -20,12 +20,20 @@
 # @description left alone; else its pane and ITS OWN claude pid are stopped and
 # @description do_spl_agent_identity_restore resumes ITS OWN session (--resume
 # @description <sid>, its worktree, its tmux window, the launcher's flags, as
-# @description the agent user). It holds login-check's tick lock (one per box):
+# @description the agent user). Then the seat must reach its input box in the
+# @description pane the restore names (start-check.inc.sh, AUTH_REPLICA_READY_WAIT
+# @description s): Claude's "This session belongs to another account" dialog
+# @description is answered in code with "Continue, and don't ask again" (owner
+# @description c38f0819, deb drill 2026-12-16); any other known dialog, or no
+# @description input box, counts the seat failed, named (exit 1).
+# @description It holds login-check's tick lock (one per box):
 # @description held = nothing done, exit 0, so two ticks never restart at once.
 # @description Last line: "auth-replica-resume@<tag>: changed=.. seats=..
 # @description stuck=.. stopped=.. restored=.. failed=..". Dry run unless DRY_RUN=0.
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param AUTH_REPLICA_CHANGED (optional) - 1: the login's bytes changed, every running claude seat is restarted; default 0, the stuck ones only
+# @param AUTH_REPLICA_READY_WAIT (optional) - s a resumed seat gets to draw its input box, default 60
+# @param AUTH_REPLICA_KEYS_CMD (optional, tests) - stands in for tmux send-keys: gets <pane> <key>...
 # @param LOGIN_STOP_WAIT (optional) - s a stopped claude gets before KILL, default 15
 # @param LOGIN_STATE_DIR (optional) - login-check's state dir (its lock and cool-down marks), default <SPL_VAR_APP_DIR>/agent-login-check
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
@@ -76,7 +84,63 @@ _arr_each() {
       else LC_NOTE+=("$id recovered before the stop; left alone"); continue; fi
     elif _lc_stop "$id" "$pid" "$pane" "$wait"; then LC_STOPPED=$((LC_STOPPED + 1))
     else LC_FAILED=$((LC_FAILED + 1)); LC_NOTE+=("FAILED to stop $id (pid $pid)"); continue; fi
-    _lc_restore "$id"
+    _arr_restore "$id"
     date +%s >"$LC_STATE/restored.$id" 2>/dev/null || true
   done <<<"$1"
+}
+
+# _arr_restore <id>: do_spl_agent_identity_restore of ONE seat (its own
+# session, LOGIN_RESTORE_CMD in the tests), then the seat must reach its
+# input box (_arr_ready) in the pane the restore names ("STARTED <id>: ...
+# [%N]"). Not started, or no pane named = failed.
+_arr_restore() {
+  local id="$1" out rc pane
+  if [[ -n "${LOGIN_RESTORE_CMD:-}" ]]; then out="$(IDENTITY_RESTORE_IDS="$id" DRY_RUN=0 bash -c "$LOGIN_RESTORE_CMD" 2>&1)"; rc=$?
+  else out="$(IDENTITY_RESTORE_IDS="$id" DRY_RUN=0 IDENTITY_RESTORE_PAUSE="${LOGIN_RESTORE_PAUSE:-3}" do_spl_agent_identity_restore 2>&1)"; rc=$?; fi
+  printf '%s\n' "$out" | sed 's/^/  restore: /'
+  pane="$(sed -n "s/^STARTED $id: .*\[\(%[0-9][0-9]*\)\].*/\1/p" <<<"$out" | tail -n 1)"
+  if ((rc != 0)) || [[ -z "$pane" ]]; then
+    LC_FAILED=$((LC_FAILED + 1)); LC_WARN+=("the resume of $id did not start it in a pane (exit $rc)"); return 1
+  fi
+  LC_RESTORED=$((LC_RESTORED + 1))
+  _arr_ready "$id" "$pane"
+}
+
+# _arr_ready <id> <pane>: proof the resumed seat reaches its input box,
+# spool_start_check (start-check.inc.sh) over the pane for
+# AUTH_REPLICA_READY_WAIT s (60). Claude's account dialog after a resume
+# under the new login ("This session belongs to another account", deb drill
+# 2026-12-16 09:33Z, c-144) is answered in code with "Continue, and don't
+# ask again" (owner HUM-10 t1 45c362c9 msg c38f0819: keep the new login),
+# at most twice; any other known dialog, or no input box, fails the seat,
+# named.
+_arr_ready() {
+  local id="$1" pane="$2" name rc n=0
+  declare -F spool_start_check >/dev/null || source "$PROJ_PATH/src/bash/features/spawn-agents/lib/start-check.inc.sh"
+  local -a SPOOL_START_DIALOGS=("account dialog|This session belongs to another account|Continue, and don.t ask again" "${SPOOL_START_DIALOGS[@]}")
+  while :; do
+    name="$(spool_start_check "$pane" "${AUTH_REPLICA_READY_WAIT:-60}" _lc_capture)"; rc=$?
+    ((rc == 0)) && { LC_NOTE+=("$id ready: its input box is drawn in pane $pane"); return 0; }
+    if [[ "$rc" == 3 && "$name" == "account dialog" ]] && ((n < 2)) && _arr_continue "$pane"; then
+      n=$((n + 1)); LC_NOTE+=("$id: Claude's account dialog answered \"Continue, and don't ask again\" (owner c38f0819)"); continue
+    fi
+    LC_FAILED=$((LC_FAILED + 1)); LC_WARN+=("$id NOT ready after its resume (pane $pane): $name$(spool_start_hint "$name")"); return 1
+  done
+}
+
+# _arr_continue <pane>: the cursor (❯) of the account dialog moved to the
+# option "Continue, and don't ask again", then Enter; the option order is
+# read from the screen, never assumed. Non-zero when either line is not on it.
+_arr_continue() {
+  local scr cur want k keys=()
+  scr="$(_lc_capture "$1" | sed -E "s/$(printf '\033')\[[0-9;?]*[A-Za-z]//g")"
+  read -r cur want < <(awk '/^[[:space:]]*(❯[[:space:]]*)?([0-9]+\.[[:space:]]+)?(Exit|Change login|Copy and continue|Continue, and don.t ask again)[[:space:]]*$/ {
+      i++; if ($0 ~ /❯/) c = i; if ($0 ~ /Continue, and don.t ask again/) w = i }
+    END { if (c && w) print c, w }' <<<"$scr")
+  [[ "$cur" =~ ^[0-9]+$ && "$want" =~ ^[0-9]+$ ]] || return 1
+  for ((k = cur; k < want; k++)); do keys+=(Down); done
+  for ((k = cur; k > want; k--)); do keys+=(Up); done
+  keys+=(Enter)
+  if [[ -n "${AUTH_REPLICA_KEYS_CMD:-}" ]]; then bash -c "$AUTH_REPLICA_KEYS_CMD \"\$@\"" _ "$1" "${keys[@]}"; return; fi
+  for k in "${keys[@]}"; do ai_tmux send-keys -t "$1" "$k" || return 1; done
 }

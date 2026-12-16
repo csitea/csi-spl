@@ -1099,7 +1099,11 @@ func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	i, ie := s.createIssue(r.Context(), t.ID, actor, q)
+	ie := s.checkIssueAttrs(r.Context(), t.ID, q) // SPL-8203: the required attributes, at the door
+	var i store.Issue
+	if ie == nil {
+		i, ie = s.createIssue(r.Context(), t.ID, actor, q)
+	}
 	if ie != nil {
 		writeIssueErr(w, ie)
 		return

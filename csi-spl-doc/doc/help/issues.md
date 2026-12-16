@@ -112,7 +112,9 @@ Context / Why: the owner cannot trace agents' work back to its discussion
   the same way. Later each moves into a field of its own.
 - Epics and features, subtasks, and issues Spool files itself do not need
   the lines. Issues created before the rule, and edits, are not affected.
-- Create does not refuse a missing line yet; once it does, this page says so.
+- Create refuses an issue whose line is missing or empty, and names each
+  missing field, e.g. *That change did not save: a new issue needs every
+  required attribute; missing: Context / Why.*
 
 ---
 

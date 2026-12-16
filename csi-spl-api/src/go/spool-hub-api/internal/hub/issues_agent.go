@@ -117,6 +117,9 @@ func (s *Server) agentCreateIssue(ctx context.Context, tenant, as string, raw js
 	if ie != nil {
 		return nil, ie
 	}
+	if ie := s.checkIssueAttrs(ctx, tenant, q); ie != nil { // SPL-8203: the required attributes, at the door
+		return nil, ie
+	}
 	i, ie := s.createIssue(ctx, tenant, as, q)
 	if ie != nil {
 		return nil, ie

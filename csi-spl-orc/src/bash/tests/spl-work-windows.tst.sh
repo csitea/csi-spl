@@ -583,6 +583,8 @@ printf '# Lane brief: lane cap\nClass: refactor\n' >"$T/briefs/c002-plain-refact
 jq -n -c '[{ask_id: "f1", state: "queued", class: "feature", position: 1, queue_len: 3},
            {ask_id: "r1", state: "queued", class: "bug", placement: "claude:c002-bug-perf-round-counters", position: 2, queue_len: 3},
            {ask_id: "k1", state: "queued", class: "refactor", placement: "claude:c002-blk-refactor", position: 3, queue_len: 3}]' >"$T/rows-k.json"
+# priority 4: since spec 150 B15b (Q6 = A) the bands pick only within priority 4 or 5
+jq -c 'map(.priority = 4)' "$T/rows-k.json" >"$T/rows-k4.json" && mv "$T/rows-k4.json" "$T/rows-k.json"
 jq '.[2].placement = "claude:c002-plain-refactor"' "$T/rows-k.json" >"$T/rows-p.json"
 jq -n -c '[{ask_id: "r0", state: "queued", class: "refactor", placement: "claude:c002-plain-refactor", position: 1},
            {ask_id: "k1", state: "queued", class: "refactor", placement: "claude:c002-blk-refactor", position: 2},

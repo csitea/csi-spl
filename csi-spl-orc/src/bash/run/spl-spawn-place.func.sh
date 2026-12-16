@@ -417,6 +417,7 @@ spl_spawn_place_tick() {  # HOLDER [home]
   fi
   rows="$all"
   [[ -z "$home" ]] || rows="$(spl_spawn_place_home_rows "$holder" "$all")"
+  SPAWN_PLACE_BARRIER="$(spl_spawn_place_barrier "$all")"
   [[ -n "$home" ]] || spl_spawn_place_supply "$holder" "$rows"
   rows="$(spl_spawn_place_mark "$rows")"
   if [[ -z "$home" ]]; then
@@ -439,9 +440,10 @@ spl_spawn_place_tick() {  # HOLDER [home]
   rows="$(spl_spawn_place_dark_hold "$rows")"
   rows="$(spl_spawn_place_after_hold "$rows")"
   rows="$(spl_spawn_place_line "$rows")"
+  rows="$(spl_spawn_place_barrier_line "$rows" "$SPAWN_PLACE_BARRIER" "$all")"
   [[ -n "$home" ]] || spl_spawn_place_band_sample
   head="$(jq -c '.[0] // empty' <<<"$rows")"
-  [[ -n "$head" ]] || { do_log "INFO the spawn queue is empty, or holds only asks for the holder while one is with it"; return 0; }
+  [[ -n "$head" ]] || { do_log "INFO the spawn queue is empty, or holds only asks for the holder while one is with it, or only asks the priority barrier holds"; return 0; }
   if why="$(spl_spawn_place_no_room)"; then
     spl_spawn_place_seat_take "$holder" "$rows" "$why" && return 0
     do_log "INFO hold: $why; ask $(jq -r '.ask_id[0:8]' <<<"$head") stays position $(jq -r '"\(.position) of \(.queue_len)"' <<<"$head")"
@@ -537,6 +539,45 @@ spl_spawn_place_line() {  # MARKED ROWS
     | [.[] | select(.state == "queued")
        | select(if $held then ._l elif $any_l then ._l or (._h | not) else true end)]
     | sort_by(.position)' <<<"$1"
+}
+
+# The effective priority of a row, as jq: a ci row is 1 (trunk red never
+# waits), a row with no priority 3 (spec 150 section 3.4.1).
+SPL_SPAWN_PLACE_PRIO_JQ='def eprio: if (.class // "") == "ci" then 1 else (.priority // 3) end;'
+
+# 2c. THE PRIORITY BARRIER (spec 150 section 3.4.1, row B15b; owner HUM-10,
+# poll 42eb27c6 Q9 = B, msg 9b05df65; t1 45c362c9 msg 2823645a: "I can see
+# quite often prio-04 and prio-05 lanes running and not being paused or
+# stopped when they should have to"). Priority 4 starts "when there are
+# resources and no prio-01,prio-02,prio-03 are queueing", priority 5 when no
+# 1..4 are (msg d744269f). "Queued" is the UNFILTERED queue: a row a hold
+# keeps out of the line (a pin, a cordon, agy out, a brief on another box, an
+# After: line, a silent box, a paused topic, a runtime HOLD) still blocks.
+# Prints the lowest effective priority of the queued rows of ALL, 5 when
+# none: a row of priority P may start only when P <= 3 or P <= it.
+spl_spawn_place_barrier() {  # ALL
+  jq -r "$SPL_SPAWN_PLACE_PRIO_JQ"' [.[] | select(.state == "queued") | eprio]
+    | (min // 5) | if . > 5 then 5 elif . < 1 then 1 else . end' <<<"$1" 2>/dev/null || echo 5
+}
+
+# 2c. LINE without the rows the barrier BAR holds (priority 4 or 5 above
+# BAR), so neither the band pick, a review seat (spl_spawn_place_seat, its
+# overflow pass spl_spawn_place_seat_take: Q11 = B, Q13 = A) nor a launcher
+# HOLD's fall-through (spl_spawn_place_take_next) reaches them. When it holds
+# a row: one INFO line naming them, the tier they wait on and the queued asks
+# of ALL that hold them, each with its .place.wait reason ("in line": none).
+spl_spawn_place_barrier_line() {  # LINE BAR ALL
+  local bar="${2:-5}" low blockers
+  [[ "$bar" =~ ^[1-5]$ ]] || bar=5
+  low="$(jq -r --argjson b "$bar" "$SPL_SPAWN_PLACE_PRIO_JQ"' [.[] | eprio | select(. > 3 and . > $b)] | min // empty' <<<"$1")"
+  [[ -n "$low" ]] || { printf '%s' "$1"; return 0; }
+  blockers="$(jq -r --argjson lo "$low" --rawfile w <(cat "$(spool_asks_dir)/.place.wait" 2>/dev/null) "$SPL_SPAWN_PLACE_PRIO_JQ"'
+    ($w | split("\n") | map(split("\t") | select(length >= 3) | {key: .[0], value: (.[2:] | join(" "))}) | from_entries) as $why
+    | [.[] | select(.state == "queued") | eprio as $p | select($p < $lo)
+       | "\(.ask_id[0:8]) (priority \($p): \($why[.ask_id] // "in line"))"] | .[0:5] | join("; ")' <<<"$3")"
+  do_log "INFO priority barrier: ask $(jq -r --argjson b "$bar" "$SPL_SPAWN_PLACE_PRIO_JQ"' [.[] | eprio as $p | select($p > 3 and $p > $b)
+    | "\(.ask_id[0:8]) (priority \($p))"] | join(", ")' <<<"$1") waits: a priority 1..$((low - 1)) ask is queued (spec 150 3.4.1, Q9 = B): ${blockers:-none named}" >&2
+  jq -c --argjson b "$bar" "$SPL_SPAWN_PLACE_PRIO_JQ"' [.[] | select(eprio <= 3 or eprio <= $b)]' <<<"$1"
 }
 
 # 0. The supply blocker: refactor or bug under the owner's 24 h band floor
@@ -707,11 +748,12 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
     do_log "INFO review-seat pick: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "") \(.placement), queue position \(.position))"' <<<"$pick") on owner GO ${SPL_SPAWN_REVIEW_SEAT_GO:0:8}, ahead of the bands" >&2
     printf '%s' "$pick"; return 0
   fi
+  spl_spawn_place_band_tier "$1" && return 0
   share="${SPAWN_PLACE_SHARE:-}"
   [[ -n "$share" ]] || share="$(spl_spawn_share)" || { do_log "WARN the live share could not be read: the queue's order holds" >&2; printf '%s' "$1"; return 0; }
-  pick="$(jq -c --slurpfile share <(printf '%s' "$share") '
+  pick="$(jq -c --slurpfile share <(printf '%s' "$share") --argjson hp "$(jq "$SPL_SPAWN_PLACE_PRIO_JQ eprio" <<<"$1")" "$SPL_SPAWN_PLACE_PRIO_JQ"'
     def cls: (.class // "") | if . == "" or . == "ci" then "bug" else . end;
-    $share[0] as $share | [.[] | select(.state == "queued") | cls as $c | $share.by[$c] as $b
+    $share[0] as $share | [.[] | select(.state == "queued" and eprio == $hp) | cls as $c | $share.by[$c] as $b
      | (if $b.pct < $b.lo then 0 elif $c == "feature" or $b.pct < $b.hi then 1 else 3 end) as $t0
      | (if ($b.capped // false) and $t0 < 2 then 2 else $t0 end) as $t
      | . + {_t: $t, _o: ({"refactor": 0, "bug": 1, "feature": 2}[$c]), _c: $c, _p: $b.pct,
@@ -720,6 +762,22 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
   [[ -n "$pick" ]] || { printf '%s' "$1"; return 0; }
   do_log "INFO band pick: ask $(jq -r '"\(.ask_id[0:8]) (\(._c) at \(._p)%, queue position \(.position))"' <<<"$pick") of $(spl_spawn_share_line "$share")" >&2
   jq -c 'del(._t, ._o, ._c, ._p, ._s)' <<<"$pick"
+}
+
+# 3b. The tiers of spec 150 section 3.4.1 (row B15b): a priority 2 HEAD
+# ("bypass others in the queue", msg d744269f) and a priority 3 HEAD (strict
+# queue order, poll 42eb27c6 Q6 = A: "do not bypass the queue") are taken as
+# they are; prints HEAD and returns 0. A priority 4 or 5 head returns 1: the
+# bands pick, only among the rows of its own priority.
+spl_spawn_place_band_tier() {  # HEAD
+  local p
+  p="$(jq -r "$SPL_SPAWN_PLACE_PRIO_JQ eprio" <<<"$1")"
+  case "$p" in
+    2) do_log "INFO priority 2 head: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "") \(.placement // ""))"' <<<"$1") is placed next, ahead of the bands and priority 3..5 (spec 150 3.4.1)" >&2 ;;
+    3) do_log "INFO priority 3 head: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "") \(.placement // ""), queue position \(.position))"' <<<"$1") is placed in queue order, no band jump (spec 150 3.4.1, Q6 = A)" >&2 ;;
+    *) return 1 ;;
+  esac
+  printf '%s' "$1"
 }
 
 # 3b. One bypass log line for a head taken past the bands (spec 153 3.22.8,
@@ -1013,9 +1071,11 @@ spl_spawn_place_seat_alarm() {  # HOLDER MARKED_ROWS
     plines+=$'
 '"- ask ${id:0:8}, $min min in line, held by: $(spl_spawn_place_hold_class "$why"); $what"
     fired+=("$id")
-  done < <(spl_spawn_place_seats "$2" | jq -r --argjson s "$(( ${SPAWN_PLACE_SEAT_ALARM_MIN:-30} * 60 ))" --rawfile seen "$f" '
+  done < <(spl_spawn_place_seats "$2" | jq -r --argjson s "$(( ${SPAWN_PLACE_SEAT_ALARM_MIN:-30} * 60 ))" --rawfile seen "$f" \
+      --argjson bar "${SPAWN_PLACE_BARRIER:-5}" "$SPL_SPAWN_PLACE_PRIO_JQ"'
     ($seen | split("
 ")) as $d | .[] | select((.wait_s // 0) >= $s and (.ask_id as $a | $d | index($a) | not))
+    | select(eprio <= 3 or eprio <= $bar)
     | "\(.ask_id)	\(.placement)	\(.wait_s / 60 | floor)"')
   (( ${#fired[@]} > 0 )) || return 0
   tail="A logged seat passes a weekly hold below env.box.quota.review_seat_max_pct, never at 100%, and the CPU overflow hold below env.box.fleet_load.review_seat_overflow_pct; no other hold is passed. The queue: \`./run -a do_spl_spawn_queue\`."

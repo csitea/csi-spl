@@ -610,6 +610,23 @@ under a running gate. Hand claims, the queue and the cap: `cd csi-spl-orc &&
 [land slot](../../specs/016-spool-testability/land-slot-2026-12-10.md). Test:
 `csi-spl-orc/src/bash/tests/spl-land-slot.tst.sh`.
 
+One land at a time, fleet-wide (SPL-8236, owner order 2026-12-16, poll
+e8c4a026 A): cnf `env.prepush.land_concurrency` 1 turns that slot into the
+land lock for every push to master. The worker claims its place in line
+(`refs/land-slot/<NNNNNN>`) at its first try, before its fetch, rebase and
+gate, logs `land lock (land_concurrency 1, SPL-8236): in line as land slot
+<NNNNNN>`, waits until every claim ahead of it ended (`waiting for the land
+slot ...`), then rebases onto the master the last land left, gates and
+pushes, and releases at its verdict. A claim of the same lane that is still
+live (a run that died) is reused, not doubled. A dead holder's claim ends at
+its cap (`LAND_SLOT_CAP_MIN`, 60 min). The value is read from the cnf on
+`origin/master`, so every box follows the one on master; `LAND_CONCURRENCY`
+wins for one run, `0` = off (git is the lock, as SPL-7958), 2 or more is
+read as 1 with a WARN. A `review/*` push never takes it. Measured before it:
+one box ran 6 land pushes at once on 3 gate slots and landed none in 1 h 40
+min (2026-12-16); the why: [spec 206](../../specs/206-delivery-throughput/spec.md)
+section 3a. Test: `csi-spl-orc/src/bash/tests/spl-land-lock.tst.sh`.
+
 ### 1.5 Gate a change once: the auto tier and the review push
 
 Spec 206 F1 (SPL-7810), row R01, the gate half: the heavy parts run once, at

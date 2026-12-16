@@ -52,6 +52,9 @@
 # @description refused by a moved master is fetched, rebased and pushed again. LAND_SLOT=1 turns it back on: it
 # @description waits before each try while another lane holds it, claims it after LAND_SLOT_AFTER (2) refusals
 # @description and releases it at its verdict. spec 016 land-slot-2026-12-10.md.
+# @description The land lock (SPL-8236): with cnf env.prepush.land_concurrency 1 on <remote>/master (LAND_CONCURRENCY
+# @description wins), a push to master claims the same slot at its first try, before its fetch, rebase and gate,
+# @description waits until every claim ahead of it ended (FIFO, fleet-wide) and keeps it to its verdict.
 # @description Before each push it runs the deploy-gate itself, with the hook's env (SPL-7697): the gate-slot wait
 # @description happens with no connection open (GitHub closed an idle one at ~311 s, git died 141 after a green
 # @description gate) and the hook finds the tree passed; a red gate, or a HEAD that is no longer the sha after
@@ -65,6 +68,7 @@
 # @param PUSH_BRANCH (optional) - default master; a review/* branch skips the R7 review-line check only; unset or master is refused when the AGENT_ID's brief says "to the branch `review/<x>` only"
 # @param PUSH_RETRIES (optional) - pushes refused because the branch moved, retried; default 4
 # @param PUSH_GIT_NAME, PUSH_GIT_EMAIL (optional) - the identity for the rebase and the check; default HEAD's author
+# @param LAND_CONCURRENCY (optional) - 1 = the land lock, 0 = off; default cnf env.prepush.land_concurrency of <remote>/master, else 0
 # @example AGENT_ID=c-050 ./run -a do_spl_push_master
 # @example AGENT_ID=c-050 PUSH_CMD=status ./run -a do_spl_push_master
 #------------------------------------------------------------------------------
@@ -402,7 +406,7 @@ _spl_push_master_git_push() {
   printf '%s\n' "$tok" >"$PUSH_STATE/push.token"
   # The land-slot knobs stay with the worker: the hook's orc tests never see them (R7 N1).
   env -u LAND_SLOT -u LAND_SLOT_AFTER -u LAND_SLOT_CAP_S -u LAND_SLOT_CAP_MIN -u LAND_SLOT_POLL_S \
-    -u LAND_SLOT_WAIT_MAX_S -u LAND_SLOT_FETCH_FAILS -u LAND_SLOT_NOW -u PUSH_LANE \
+    -u LAND_SLOT_WAIT_MAX_S -u LAND_SLOT_FETCH_FAILS -u LAND_SLOT_NOW -u PUSH_LANE -u LAND_CONCURRENCY -u PUSH_LAND_CONC \
     SPL_GATE_SLOT_PRIO="$prio" SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" git push "$1" "${4:-HEAD}:refs/heads/${2#refs/heads/}" >"$3" 2>&1; rc=$?
   rm -f "$PUSH_STATE/push.token"
   return "$rc"
@@ -593,11 +597,68 @@ _spl_push_master_slot_on() {
   [[ "$1" == master && "${LAND_SLOT:-0}" == 1 && -n "${PUSH_LANE:-}" ]] && _spl_push_master_slot_lib
 }
 
-# _spl_push_master_slot_wait <remote> <branch> - waits while another lane holds the slot.
+# _spl_push_master_slot_wait <remote> <branch> - waits while another lane holds
+# the slot; with the land lock on, first takes this run's place in line.
 _spl_push_master_slot_wait() {
-  _spl_push_master_slot_on "$2" || return 0
-  PUSH_SLOT_REMOTE="$1"
+  if _spl_push_master_lock_on "$1" "$2"; then
+    PUSH_SLOT_REMOTE="$1"
+    _spl_push_master_lock_claim "$1" || return 1
+  else
+    _spl_push_master_slot_on "$2" || return 0
+    PUSH_SLOT_REMOTE="$1"
+  fi
   _spl_land_slot_wait "$PUSH_WT" "$1" "$PUSH_LANE"
+}
+
+# The land lock (SPL-8236, owner HUM-10 t1 feb11733, poll e8c4a026 A: one land
+# at a time, fleet-wide). On 2026-12-16 one box ran 6 land pushes at once on 3
+# gate slots and landed none in 1 h 40 min: each gate ran ~6x slower, and only
+# the first push wins, so the others had checked an old master. With cnf
+# env.prepush.land_concurrency 1 every push to master takes its place in the
+# land slot's line (refs/land-slot/<NNNNNN> on origin, do_spl_land_slot) at its
+# first try, BEFORE its fetch, rebase and gate, waits until every claim ahead
+# of it ended, and keeps the claim to its verdict (_spl_push_master_end
+# releases it). A dead holder's claim ends at its cap (LAND_SLOT_CAP_MIN, 60).
+# The git ref, not a hub lease: every box already shares origin, the claim,
+# FIFO order, cap and release exist and are tested (spl-land-slot.tst.sh),
+# and a land needs origin anyway; a hub lease would add a hub dependency.
+# The value is read from <remote>/master's cnf, so every box follows the one
+# on master; LAND_CONCURRENCY wins, for one run. 0 = off (git is the lock,
+# SPL-7958); 2 or more is not supported: a WARN, read as 1.
+
+# _spl_push_master_land_conc <remote> - the land concurrency (see above).
+_spl_push_master_land_conc() {
+  local n="${LAND_CONCURRENCY:-}"
+  if [[ -z "$n" ]]; then
+    n="$(git show "$1/master:csi-spl-cnf/csi-spl/all.env.yaml" 2>/dev/null | awk '
+      /^[^ #]/ { e = ($0 ~ /^env:/); p = 0; next }
+      e && /^  [^ #]/ { p = ($0 ~ /^  prepush:/); next }
+      p && /^    land_concurrency:[ ]*[0-9]+[ ]*(#.*)?$/ { print $2; exit }')"
+    [[ -n "$n" ]] || n=0
+  fi
+  [[ "$n" =~ ^[0-9]+$ ]] || { echo "$(date -u +%TZ) WARN land_concurrency '$n' is not a whole number: off" >&2; n=0; }
+  (( n > 1 )) && { echo "$(date -u +%TZ) WARN land_concurrency $n: only 1 is supported, read as 1" >&2; n=1; }
+  echo "$n"
+}
+
+# _spl_push_master_lock_on <remote> <branch> - 0 when this push takes the land lock.
+_spl_push_master_lock_on() {
+  [[ "$2" == master && -n "${PUSH_LANE:-}" ]] || return 1
+  [[ -n "${PUSH_LAND_CONC:-}" ]] || PUSH_LAND_CONC="$(_spl_push_master_land_conc "$1")"
+  [[ "$PUSH_LAND_CONC" == 1 ]] && _spl_push_master_slot_lib
+}
+
+# _spl_push_master_lock_claim <remote> - this run's claim: kept across tries,
+# a live claim of this lane (an earlier run that died) is reused, else a new
+# one at the back of the line. 1 = no claim could be made (fails closed).
+_spl_push_master_lock_claim() {
+  [[ -n "${PUSH_SLOT_SEQ:-}" ]] && return 0
+  _spl_land_slot_fetch "$PUSH_WT" "$1" || return 1
+  PUSH_SLOT_SEQ="$(_spl_land_slot_mine "$PUSH_WT" "$PUSH_LANE" "$(_spl_land_slot_now)")"
+  if [[ -z "$PUSH_SLOT_SEQ" ]]; then
+    PUSH_SLOT_SEQ="$(_spl_land_slot_claim "$PUSH_WT" "$1" "$PUSH_LANE" "$(git rev-parse HEAD)")" || { PUSH_SLOT_SEQ=""; return 1; }
+  fi
+  echo "$(date -u +%TZ) land lock (land_concurrency 1, SPL-8236): in line as land slot $PUSH_SLOT_SEQ"
 }
 
 # _spl_push_master_slot_moved <remote> <branch> <sha> - counts a refusal by a

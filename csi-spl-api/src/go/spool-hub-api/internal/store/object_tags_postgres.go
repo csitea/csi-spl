@@ -126,7 +126,7 @@ func (s *Postgres) ObjectTagLinks(ctx context.Context, tenant, kind string, ids 
 	}
 	err := s.queryTenant(ctx, tenant, `SELECT l.task_id::text, t.slug, l.added_by, l.added_at FROM topic_tag_links l
 		JOIN topic_tags t ON t.tenant_id = l.tenant_id AND t.tag_id = l.tag_id
-		WHERE l.tenant_id = $1 AND l.task_id = ANY($2::uuid[]) AND l.kind = $3 ORDER BY l.task_id, t.slug`,
+		WHERE l.tenant_id = $1 AND l.task_id = ANY($2::uuid[]) AND l.kind = $3 ORDER BY l.task_id, t.slug COLLATE "C"`,
 		[]any{tenant, keys, kind}, func(r pgx.Rows) error {
 			var id string
 			var l TopicTagLink

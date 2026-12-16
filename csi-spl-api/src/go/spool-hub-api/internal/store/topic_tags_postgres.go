@@ -29,7 +29,7 @@ const topicTagLock = `INSERT INTO topic_tag_stamps (tenant_id, task_id, updated_
 // entry's id, the predicate keeps that so if one ever is.
 const topicTagSlugs = `SELECT t.slug FROM topic_tag_links l
 	JOIN topic_tags t ON t.tenant_id = l.tenant_id AND t.tag_id = l.tag_id
-	WHERE l.tenant_id = $1 AND l.task_id = $2::uuid AND l.kind = $3 ORDER BY t.slug`
+	WHERE l.tenant_id = $1 AND l.task_id = $2::uuid AND l.kind = $3 ORDER BY t.slug COLLATE "C"`
 
 // AddTopicTag implements TopicTagStore.
 func (s *Postgres) AddTopicTag(ctx context.Context, tenant, taskID, raw, by string, at time.Time) (TopicTagChange, error) {
@@ -171,7 +171,7 @@ func (s *Postgres) TopicTagLinks(ctx context.Context, tenant string, taskIDs []s
 	}
 	err := s.queryTenant(ctx, tenant, `SELECT l.task_id::text, t.slug, l.added_by, l.added_at FROM topic_tag_links l
 		JOIN topic_tags t ON t.tenant_id = l.tenant_id AND t.tag_id = l.tag_id
-		WHERE l.tenant_id = $1 AND l.task_id = ANY($2::uuid[]) AND l.kind = 'topic' ORDER BY l.task_id, t.slug`, []any{tenant, keys},
+		WHERE l.tenant_id = $1 AND l.task_id = ANY($2::uuid[]) AND l.kind = 'topic' ORDER BY l.task_id, t.slug COLLATE "C"`, []any{tenant, keys},
 		func(r pgx.Rows) error {
 			var task string
 			var l TopicTagLink
@@ -230,7 +230,7 @@ func queueMergeTopicTags(b *pgx.Batch, tenant, src, target string, at time.Time)
 		JOIN topic_tags t ON t.tenant_id = a.tenant_id AND t.tag_id = a.tag_id
 		WHERE a.tenant_id = $1 AND a.task_id = $2::uuid AND a.kind = 'topic' AND NOT EXISTS (SELECT 1 FROM topic_tag_links b
 			WHERE b.tenant_id = a.tenant_id AND b.task_id = $3::uuid AND b.kind = 'topic' AND b.tag_id = a.tag_id)
-		ORDER BY a.added_at, t.slug
+		ORDER BY a.added_at, t.slug COLLATE "C"
 		LIMIT greatest(0, $4 - (SELECT count(*) FROM topic_tag_links WHERE tenant_id = $1 AND task_id = $3::uuid AND kind = 'topic'))`,
 		tenant, src, target, TopicTagsMax)
 	b.Queue(`SELECT 1 FROM topic_tags WHERE tenant_id = $1

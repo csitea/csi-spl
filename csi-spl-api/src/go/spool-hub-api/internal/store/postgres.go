@@ -107,6 +107,7 @@ func OpenPostgres(ctx context.Context, dsn string, limits ...PoolLimits) (*Postg
 	if cfg.MinConns > cfg.MaxConns {
 		cfg.MinConns = cfg.MaxConns
 	}
+	pinSessionUTC(cfg.ConnConfig)
 	cfg.ShouldPing = shouldPing
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -117,6 +118,22 @@ func OpenPostgres(ctx context.Context, dsn string, limits ...PoolLimits) (*Postg
 		return nil, fmt.Errorf("ping postgres: %w", err)
 	}
 	return &Postgres{pool: pool}, nil
+}
+
+// pinSessionUTC makes every connection's session time zone UTC (SPL-8166,
+// owner t1 0a0f7eb2 msg 4ec3b9a6: the system keeps its time in UTC). A
+// timestamptz's date_trunc, ::date and ::timestamp (rdb 0199's minute_bucket
+// CHECK among them) follow the session zone, which otherwise is the server's
+// default: the box's own zone on a test cluster. The connections copied from
+// this config (wake, repo sync, repo doc worker) inherit it; a DSN timezone
+// never wins. Display zones stay the WUI's (internal/auth/time_zone.go).
+func pinSessionUTC(cc *pgx.ConnConfig) {
+	for k := range cc.RuntimeParams {
+		if strings.EqualFold(k, "timezone") {
+			delete(cc.RuntimeParams, k)
+		}
+	}
+	cc.RuntimeParams["timezone"] = "UTC"
 }
 
 // now reads s.clock, or time.Now when no clock is set.

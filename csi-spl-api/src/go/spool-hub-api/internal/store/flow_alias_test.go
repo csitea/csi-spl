@@ -110,7 +110,7 @@ func TestFlowAliasRows0179(t *testing.T) {
 		if _, err := tx.Exec(ctx, string(body)); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT member_id FROM flow_events WHERE tenant_id = $1 ORDER BY member_id`, tid)
+		rows, err := tx.Query(ctx, `SELECT member_id FROM flow_events WHERE tenant_id = $1 ORDER BY member_id COLLATE "C"`, tid)
 		if err != nil {
 			return err
 		}

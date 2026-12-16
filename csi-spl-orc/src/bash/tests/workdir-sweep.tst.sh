@@ -35,6 +35,10 @@
 #      and one whose owner uid has no user go by the root pass); a tree with
 #      a root-owned entry, and one reached through a symlinked parent, stay
 #      a WARN
+#  13. spec 150 row B16b (case C414a): a 25 h clean, landed worktree of a lane
+#      a priority 1 ask paused (<spool>/<id>/lifetime/paused.json) is KEEP
+#      paused, its row stays, at critical disk too (CONTROL: paused.json
+#      gone, the same worktree goes)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -273,6 +277,22 @@ if sudo -n true 2>/dev/null && [ "$(id -u)" != 0 ]; then
 else
   echo "note: 12. needs sudo -n as a non-root user: not run here"
 fi
+
+# ---- 13. a paused lane keeps its worktree (spec 150 row B16b) ------------------
+lane c-960; gq -C "$W/c-960" commit --allow-empty -m landed960; gq -C "$W/c-960" push origin HEAD:master; gq -C "$T/repo" fetch origin
+gq -C "$T/repo" merge --ff-only origin/master
+add worktree c-960 25 "$W/c-960" c-960-x
+mkdir -p "$T/spool/c-960/lifetime"; echo '{"paused_at":"2026-10-16T10:00:00Z"}' >"$T/spool/c-960/lifetime/paused.json"
+out="$(sweep DRY_RUN=0 SPOOL_ROOT="$T/spool")"
+grep -q "KEEP paused ($T/spool/c-960/lifetime/paused.json) worktree $W/c-960 (c-960)" <<<"$out" && [ -d "$W/c-960" ] && [ -n "$(row "$W/c-960")" ] \
+  && pass "13. a paused lane's 25 h worktree is KEEP paused, its row stays" || fail "13. paused ($out)"
+out="$(FREE=5 sweep DRY_RUN=0 SPOOL_ROOT="$T/spool")"
+grep -q "KEEP paused .* worktree $W/c-960 " <<<"$out" && [ -d "$W/c-960" ] \
+  && pass "13. at critical disk too" || fail "13. paused crit ($out)"
+rm -f "$T/spool/c-960/lifetime/paused.json"
+out="$(sweep DRY_RUN=0 SPOOL_ROOT="$T/spool")"
+[ ! -e "$W/c-960" ] && [ -z "$(row "$W/c-960")" ] \
+  && pass "13. CONTROL: paused.json gone, the same worktree goes" || fail "13. control ($out)"
 
 echo "workdir-sweep: $fails failure(s)"
 [ "$fails" = 0 ]

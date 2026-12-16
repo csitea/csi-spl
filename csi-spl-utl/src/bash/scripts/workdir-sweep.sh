@@ -26,6 +26,8 @@
 #     when WORKDIR_SWEEP_ROOT_RM=1 (off by default) and WORKDIR_SWEEP_SUDO=1,
 #     the path is its own realpath (no symlink on the way) and no entry in
 #     the tree is root's. Off, such a tree stays a WARN, as before.
+# A row whose agent a priority 1 ask paused ($SPOOL_ROOT/<agent>/lifetime/
+# paused.json, spec 150 3.4.1, row B16b) is KEEP paused, at any age or disk.
 # Otherwise the row stays and one KEEP line says why. A removed or vanished
 # directory's row is dropped; so is a worktree now on another branch (a new
 # lane holds it). Rows go oldest first. A path this user cannot see (another
@@ -217,6 +219,11 @@ while IFS=$'\x1f' read -r -u 3 p kind agent box br at src; do
     kind_l="orphan-worktree"
     why="$(orphan_why "$agent")"
     [[ -z "$why" ]] || { say "KEEP $why $kind_l $p ($agent)"; n_keep=$((n_keep + 1)); continue; }
+  fi
+  # spec 150 3.4.1 (row B16b, Q7 = A): a lane a priority 1 ask paused keeps
+  # every dir until it resumes (its paused.json goes then), at any age and disk
+  if [[ "$agent" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ && -e "${SPOOL_ROOT:-/var/spool-hub}/$agent/lifetime/paused.json" ]]; then
+    say "KEEP paused (${SPOOL_ROOT:-/var/spool-hub}/$agent/lifetime/paused.json) $kind_l $p ($agent)"; n_keep=$((n_keep + 1)); continue
   fi
   t="$(date -u -d "$at" +%s 2>/dev/null)" || { say "KEEP bad-finished-at '$at' $p"; n_keep=$((n_keep + 1)); continue; }
   age=$(( (now - t) / 3600 ))

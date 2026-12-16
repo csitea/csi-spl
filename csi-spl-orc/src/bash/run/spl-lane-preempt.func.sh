@@ -19,33 +19,157 @@
 # @description     idle pane before a busy one; the youngest first
 # @description   none eligible: INFO "prio-1 preemption: no eligible prio 3..5
 # @description     victim" and ONE blocker per ask to the dispatch lease holder
-# @description B16a is the dry run only: it prints the pick and pauses nothing.
-# @description The live pause is row B16b (DRY_RUN=0 is refused here).
+# @description DRY_RUN=1 (the default, row B16a) prints the pick and pauses
+# @description nothing. DRY_RUN=0 (row B16b, Q7 = A, case C414a) pauses it, with
+# @description no work lost:
+# @description   1. a spool note to the lane (task lane-preempt-<id>): finish the
+# @description      command, no new edits, pausing in SPAWN_PREEMPT_GRACE_SEC
+# @description   2. polls its heartbeat for idle up to that grace (60 s); a push
+# @description      or gate that starts meanwhile calls the pause off
+# @description   3. do_spl_lane_wip_push to refs/heads/wip/<branch>; a refused or
+# @description      failed push (secret scan, hygiene) calls the pause off
+# @description   4. writes <spool root>/<id>/lifetime/paused.json; the worktree,
+# @description      branch and spool dir stay (workdir-sweep.sh: KEEP paused)
+# @description   5. closes its window: tmux-close-window.sh --agent <id>
+# @description   6. tells the dispatch holder (spawn-queue) and the lane's issue
+# @description      (do_spl_issue_comment), and appends queue.lane_preempted to
+# @description      <spool root>/dispatch/queue-events.jsonl
+# @description A pause called off moves to the next victim (PREEMPT_TRIES, 3).
+# @description The resume ask (Resume-Lane:) is row B16c: resume_ask_id is null.
 # @param PREEMPT_ASK (required) - the priority 1 ask id (8+ hex) that waits
 # @param PREEMPT_BOX (optional) - the box of a per-box hold; empty = global
 # @param ENV (required) - dev or prd, the hub whose GET /v1/operator/fleet-lanes is read
 # @param PREEMPT_LANES_FILE (optional) - a fleet-lanes JSON to read instead of the hub (tests, replays)
 # @param PREEMPT_LOADS (optional) - "<box>=<load> ..." for the global tie-break; default this box's load5
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
-# @param DRY_RUN (optional) - 1 (default); 0 is refused until row B16b
+# @param PREEMPT_TOPIC (optional) - the priority 1 ask's topic, named in the notes
+# @param SPAWN_PREEMPT_GRACE_SEC (optional) - seconds the lane gets to finish its command, default 60
+# @param PREEMPT_TRIES (optional) - victims tried at most when a pause is called off, default 3
+# @param DRY_RUN (optional) - 1 (default) names the victim; 0 pauses it
 # @example ENV=prd PREEMPT_ASK=1a2b3c4d ./run -a do_spl_lane_preempt
+# @example ENV=prd PREEMPT_ASK=1a2b3c4d PREEMPT_BOX=sat DRY_RUN=0 ./run -a do_spl_lane_preempt
 #------------------------------------------------------------------------------
 do_spl_lane_preempt() {
   local ask="${PREEMPT_ASK:-}" box="${PREEMPT_BOX:-}" lanes facts pick
   [[ "$ask" =~ ^[0-9a-f-]{8,36}$ ]] || { do_log "FATAL PREEMPT_ASK must be an ask id (8..36 hex), got: '$ask'"; return 1; }
   [[ -z "$box" || "$box" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { do_log "FATAL PREEMPT_BOX must be a box name, got: '$box'"; return 1; }
-  [[ "${DRY_RUN:-1}" == 1 ]] || { do_log "FATAL DRY_RUN=0: the live pause is spec 150 row B16b, not built; this action only names the victim"; return 1; }
+  [[ "${DRY_RUN:-1}" =~ ^[01]$ ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got '${DRY_RUN}'"; return 1; }
   : "${SPOOL_ROOT:=/var/spool-hub}"
+  local loads tries=0 id
   lanes="$(spl_lane_preempt_lanes)" || return 1
   facts="$(spl_lane_preempt_facts "$lanes")"
-  pick="$(spl_lane_preempt_pick "$lanes" "$facts" "$box" "$(spl_lane_preempt_loads)")"
-  if [[ -z "$pick" ]]; then
-    do_log "INFO prio-1 preemption: no eligible prio 3..5 victim for ask ${ask:0:8}${box:+ on $box} ($(spl_lane_preempt_why "$lanes" "$facts" "$box"))"
-    spl_lane_preempt_none_note "$ask" "$box" "$(spl_lane_preempt_why "$lanes" "$facts" "$box")"
-    return 0
+  loads="$(spl_lane_preempt_loads)"
+  while pick="$(spl_lane_preempt_pick "$lanes" "$facts" "$box" "$loads")"; [[ -n "$pick" ]]; do
+    if [[ "${DRY_RUN:-1}" == 1 ]]; then
+      do_log "INFO prio-1 preemption (DRY_RUN): ask ${ask:0:8} would pause $pick"
+      printf 'preempt-victim\t%s\n' "$pick"; return 0
+    fi
+    id="${pick%%@*}"
+    if spl_lane_preempt_pause "$ask" "$id" "$(jq -c --arg i "$id" 'first(.[] | select(.agent_id == $i))' <<<"$lanes")"; then
+      do_log "INFO prio-1 preemption: ask ${ask:0:8} paused $pick"
+      printf 'preempt-paused\t%s\n' "$pick"; return 0
+    fi
+    do_log "WARN prio-1 preemption: $id not paused: $PREEMPT_WHY"
+    facts="$(jq -c --arg i "$id" --arg w "pause called off ($PREEMPT_WHY)" '.[$i].protect = $w' <<<"$facts")"
+    tries=$((tries + 1)); (( tries < ${PREEMPT_TRIES:-3} )) || break
+  done
+  do_log "INFO prio-1 preemption: no eligible prio 3..5 victim for ask ${ask:0:8}${box:+ on $box} ($(spl_lane_preempt_why "$lanes" "$facts" "$box"))"
+  spl_lane_preempt_none_note "$ask" "$box" "$(spl_lane_preempt_why "$lanes" "$facts" "$box")"
+  [[ "${DRY_RUN:-1}" == 1 ]] || return 2
+  return 0
+}
+
+# B16b. Pauses the lane ID for ASK; ROW its fleet-lanes row. 0 paused; 1
+# called off, the reason in PREEMPT_WHY, nothing of the lane changed but the
+# note (and a wip ref, which loses nothing).
+spl_lane_preempt_pause() {  # ASK ID ROW
+  local ask="$1" id="$2" row="$3" grace="${SPAWN_PREEMPT_GRACE_SEC:-60}" topic="${PREEMPT_TOPIC:-}" end g st
+  local life="$SPOOL_ROOT/$2/lifetime" task="lane-preempt-$2"
+  PREEMPT_WHY=""
+  [[ "$grace" =~ ^[0-9]+$ ]] || grace=60
+  [[ ! -e "$life/paused.json" ]] || { PREEMPT_WHY="already paused ($life/paused.json)"; return 1; }
+  local -A w=([id]="$id" [root]="$SPOOL_ROOT")
+  spl_lane_wip_checks w && spl_lane_wip_branch w || { PREEMPT_WHY="no worktree or lane branch to save"; return 1; }
+  spl_lane_preempt_send "$id" "$task" "**PAUSED for priority-1 ask ${ask:0:8}${topic:+ (topic ${topic:0:8})}:** finish your current command, do not start new edits; pausing in ${grace}s (spec 150 3.4.1). Your work goes to refs/heads/wip/${w[branch]}, your worktree and branch stay, and you resume at the front of your priority."
+  end=$(( $(date +%s) + grace ))
+  while :; do
+    g="$(spl_lane_preempt_gate "$id")"
+    if [[ -n "$g" ]]; then
+      PREEMPT_WHY="$g, started in the grace time"
+      spl_lane_preempt_send "$id" "$task" "**Pause called off:** you started a push or gate ($g). Carry on."
+      return 1
+    fi
+    st="$(jq -r '.state // ""' "$SPOOL_ROOT/$id/heartbeat.json" 2>/dev/null || true)"
+    [[ "$st" == idle ]] && break
+    (( $(date +%s) < end )) || break
+    sleep "${PREEMPT_POLL_SEC:-2}"
+  done
+  if ! (ID="$id" WIP_WORKTREE="${w[wt]}" DRY_RUN=0 do_spl_lane_wip_push); then
+    PREEMPT_WHY="the wip push was refused or failed (a secret scan or hygiene hit, or the remote): nothing paused"
+    spl_lane_preempt_send "$id" "$task" "**Pause called off:** your work could not be saved to a wip ref, so you keep running. Carry on."
+    spl_lane_preempt_holder blocker "**SPAWN QUEUE: priority 1 ask ${ask:0:8} could not pause $id** (spec 150 3.4.1, row B16b): $PREEMPT_WHY. The next victim is tried."
+    return 1
   fi
-  do_log "INFO prio-1 preemption (DRY_RUN): ask ${ask:0:8} would pause $pick"
-  printf 'preempt-victim\t%s\n' "$pick"
+  spl_lane_preempt_paused_json "$ask" "$id" "$row" "${w[wt]}" "${w[branch]}" || { PREEMPT_WHY="paused.json could not be written: nothing paused"; return 1; }
+  spl_lane_preempt_close "$id" || do_log "WARN prio-1 preemption: the window of $id did not close; paused.json stays, the slot frees when it exits"
+  spl_lane_preempt_told "$ask" "$id" "$row" "${w[branch]}"
+  return 0
+}
+
+# B16b. Writes <spool root>/<id>/lifetime/paused.json (spec 150 3.4.1 step 3.4).
+spl_lane_preempt_paused_json() {  # ASK ID ROW WORKTREE BRANCH
+  local life="$SPOOL_ROOT/$2/lifetime" sess
+  mkdir -p "$life" || return 1
+  sess="$(jq -r '.session // ""' "$SPOOL_ROOT/$2/heartbeat.json" 2>/dev/null || true)"
+  jq -n --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg by "${AGENT_ID:-orchestrator}" --arg ask "$1" --arg topic "${PREEMPT_TOPIC:-}" \
+    --argjson row "${3:-{\}}" --arg wt "$4" --arg br "$5" --arg sess "$sess" --arg box "$(spl_lane_preempt_here)" "$(spl_lane_preempt_jq)"'
+    {paused_at: $at, paused_by: $by, preempted_by_ask: $ask, preempted_by_topic: $topic,
+     original_priority: ($row | lprio), original_issue: ($row.origin_issue.key // $row.issues[0].key // ""),
+     topic: ($row.topic_id // ""), worktree: $wt, branch: $br, wip_ref: "refs/heads/wip/\($br)",
+     session_id: $sess, vendor: ($row.vendor // ""), box: $box, resume_ask_id: null}' >"$life/paused.json.$$" &&
+    mv -f "$life/paused.json.$$" "$life/paused.json"
+}
+
+# B16b. Closes the lane's tmux window by its id (never a guessed window).
+spl_lane_preempt_close() {  # ID
+  local s="${PREEMPT_CLOSE:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/tmux-close-window.sh}"
+  bash "$s" --agent "$1" >/dev/null 2>&1 8>&- 9>&-
+}
+
+# B16b. A spool message from the placer's seat to the lane ID on TASK.
+spl_lane_preempt_send() {  # ID TASK BODY
+  spl_spawn_q_send "${AGENT_ID:-orchestrator}" "$1" note "$2" "$3" || do_log "WARN prio-1 preemption: the note to $1 was not sent"
+}
+
+# B16b. KIND (note|blocker) to the dispatch lease holder on spawn-queue.
+spl_lane_preempt_holder() {  # KIND TEXT
+  local to; to="$(spl_spawn_place_dispatch 2>/dev/null)"
+  [[ -n "$to" ]] || { do_log "WARN prio-1 preemption: no dispatch holder to tell"; return 0; }
+  spl_spawn_q_send "${AGENT_ID:-orchestrator}" "$to" "$1" spawn-queue "$2" || true
+}
+
+# B16b. Who is told of a pause: the holder, the lane's issue, the event log.
+spl_lane_preempt_told() {  # ASK ID ROW BRANCH
+  local issue p box text
+  issue="$(jq -r '.origin_issue.key // .issues[0].key // ""' <<<"${3:-{\}}")"
+  p="$(jq -r "$(spl_lane_preempt_jq)"' lprio' <<<"${3:-{\}}")"
+  box="$(spl_lane_preempt_here)"
+  text="**Paused $2@$box (priority $p${issue:+, $issue}) for priority 1 ask ${1:0:8}${PREEMPT_TOPIC:+ (topic ${PREEMPT_TOPIC:0:8})}** (spec 150 3.4.1, row B16b): WIP on refs/heads/wip/$4, worktree and branch kept, $SPOOL_ROOT/$2/lifetime/paused.json. Resume ask: none yet (row B16c)."
+  spl_lane_preempt_holder note "$text"
+  if [[ -n "$issue" ]] && declare -F spl_lane_preempt_issue >/dev/null; then spl_lane_preempt_issue "$issue" "$text"; fi
+  mkdir -p "$SPOOL_ROOT/dispatch" &&
+    jq -n -c --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg ask "$1" --arg id "$2" --arg box "$box" --argjson p "$p" --arg issue "$issue" --arg br "$4" \
+      '{kind: "queue.lane_preempted", ts: $ts, ask: $ask, lane: "\($id)@\($box)", priority: $p, issue: $issue, wip_ref: "refs/heads/wip/\($br)"}' \
+      >>"$SPOOL_ROOT/dispatch/queue-events.jsonl"
+}
+
+# B16b. One comment on the paused lane's issue (do_spl_issue_comment on the
+# fleet lease's desk, spl_lane_issue_desk as do_spl_lane_instr_line does),
+# never a post in a topic; in a subshell, so its ENV / TENANT_ID stay there.
+spl_lane_preempt_issue() {  # ISSUE TEXT
+  declare -F do_spl_issue_comment spl_lane_issue_desk >/dev/null || return 0
+  (spl_lane_issue_desk "$SPOOL_ROOT" 0 >/dev/null 2>&1 && ISSUE_REF="$1" ISSUE_BODY="$2" DRY_RUN=0 do_spl_issue_comment >/dev/null 2>&1) ||
+    do_log "WARN prio-1 preemption: the comment on $1 was not posted"
 }
 
 # The fleet-lanes view: PREEMPT_LANES_FILE, else the env's hub.

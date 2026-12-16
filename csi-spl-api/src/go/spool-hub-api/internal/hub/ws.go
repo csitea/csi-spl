@@ -1227,8 +1227,9 @@ func (s *Server) onTail(ctx context.Context, x *session, f wire.Frame) {
 // (SPL-4444): how many of the task's messages the responder
 // (agentid.IsResponder: c-684, or a stored RSP-*) or an agent (isAgent, not
 // a responder) sent, from ANY box - the one fact a box may learn about
-// envelopes it does not hold, and only for a task it holds something of
-// (holds=false reads 0, like an unknown task_id). A frame asking both counts
+// envelopes it does not hold, and only for a task it holds something of, or
+// (agent_count, SPL-8216) a channel topic the box may carry: countDoorOpen.
+// A closed door reads 0, like an unknown task_id. A frame asking both counts
 // is refused: one Count cannot carry two.
 func (s *Server) onTailCount(ctx context.Context, x *session, f wire.Frame, holds bool) {
 	if f.RSPCount && f.AgentCount {
@@ -1240,7 +1241,7 @@ func (s *Server) onTailCount(ctx context.Context, x *session, f wire.Frame, hold
 		counted = func(id string) bool { return isAgent(id) && !agentid.IsResponder(id) }
 	}
 	n := 0
-	if holds {
+	if s.countDoorOpen(ctx, x, f.TaskID, holds, f.AgentCount) {
 		envs, err := s.o.Store.TaskEnvelopes(ctx, x.tenant, f.TaskID)
 		if err != nil {
 			x.fail(ctx, "", "internal", http.StatusInternalServerError, "tail read failed")

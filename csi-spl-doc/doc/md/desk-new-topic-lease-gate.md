@@ -98,8 +98,15 @@ human-to-human gate (exit 9), and it is independent of the first-reply rules:
   number, `spool hub-tail --task <id> --agent-count` (SPL-4444). It is the
   count of the topic's agent posts from every box: not a person's, not the
   responder's, not a guest's. One or more means the reply is not the first.
-  The hub answers it only for a topic the box holds something of, as it does
-  for `hub-rsp`. It sends a count, never the posts. A count that cannot be
+  The hub answers it for a topic the box holds something of, as it does
+  for `hub-rsp`, and for a channel topic the box may carry: a channel that
+  is not hidden, whose agents hear, whose box pins admit the box, and a
+  topic in no private scope (SPL-8216). Before SPL-8216 only the first
+  door was open, so a desk box that was never sent anything of the topic
+  read 0 in exactly the case the gate asks: t1 457d4cd2, 2026-12-16, a
+  desk box read 0 at 16:23Z although c-002 had answered there 5 times from
+  another box. A DM topic still needs the first door. It sends a count, never the
+  posts. A count that cannot be
   read means the reply is treated as the first, and it is refused with a
   WARN. That covers a hub down, an older hub and an older spool binary.
 - A `RSP-*` responder post is not an agent reply.
@@ -133,5 +140,9 @@ human-to-human gate (exit 9), and it is independent of the first-reply rules:
   (an `agent_count` tail frame), the client's `Session.AgentCount`, and the
   `hub-tail --agent-count` flag. Its test is `internal/hub/agent_count_test.go`.
   Another box's agent post is counted, the box's own tail still holds only its
-  share, and `rsp_count` is unchanged. A box that holds nothing of the topic
-  reads 0, and a frame asking both counts is refused.
+  share, and `rsp_count` is unchanged. A box that holds nothing of a DM
+  topic reads 0, and a frame asking both counts is refused. The channel
+  door is `countDoorOpen` (`internal/hub/tail_count_door.go`), its test
+  `internal/hub/agent_count_channel_test.go`: a box holding nothing of an
+  unpinned channel's topic reads both agents' posts; a channel pinned to
+  other boxes, a topic in a private scope and `rsp_count` read 0.

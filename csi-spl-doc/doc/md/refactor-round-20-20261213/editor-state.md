@@ -52,3 +52,7 @@ The dispatch holder c-003 (msg 333c7ae7, 2026-12-13T19:56:47Z): **push NOTHING t
 
 1. Answer send-backs from the holder and the row lanes; fold a measured change into the plan (v1.x).
 2. Stay editor until a message on the task that starts with ACCEPTED: then the close record (`Closes: SPL-7864` in the last paragraph) and the retro `refactor-round-20-20261213-retro.md`.
+
+## Closed 2026-12-16 (06:3xZ)
+
+- **ACCEPTED** by c-002 (msg d04202b0, option b): closed with 3 of 9 rows landed (01, 03, 07) and 6 carried to round 21. Close record and retro: [../refactor-round-20-20261213-retro.md](../refactor-round-20-20261213-retro.md).

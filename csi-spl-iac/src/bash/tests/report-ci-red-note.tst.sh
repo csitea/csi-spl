@@ -73,6 +73,14 @@
 #  28. no after_min in the cnf: no branch, one WARN line
 #  CONTROL f. the scope check planted away (_crn_revert_scope returns 0):
 #             cases 21..24 each get a branch, so each check FAILS without it
+#  29. the streak closes (row R08's addition, SPL-8186; n=1 live:
+#      revert/c8654cbc31ac stayed after 4480bbd34d went green): the first
+#      green run of the job deletes revert/<first red sha12> from the remote
+#      and its streak row; a second job whose open streak names the same
+#      branch keeps it until that job is green too; a remote that refuses the
+#      delete keeps the row, and the next green tick deletes it
+#  CONTROL g. the delete planted away (_crn_revert_drop returns 0): the
+#             branch stays after the green, so check 29 FAILS without it
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -524,6 +532,44 @@ done
 [[ "$cf" == 4 ]] \
   && pass "CONTROL f. with _crn_revert_scope planted to 0 the migration, the two briefs and the message each get a branch (4/4), so 21..24 FAIL without it" \
   || fail "CONTROL f. only $cf of 4 got a branch without the scope check: 21..24 prove less"
+
+# 29. the streak closes: the first green run deletes the revert branch
+# gtick - one tick whose newest run (997) is green on the orc job at $RV_G
+gtick() {
+  jobs 997 "$(job 9970 "$ORC" success)"
+  runs "$(row 997 success 30 "$RV_G")" "$(row 995 failure 10 "$RV_H")" "$(row 994 success 0 "$RV_G")"
+  : >"$STATE"; : >"$T/hwm"; : >"$LS"
+  REVERT=1 TREE="$RV_D" LSTATE="$LS" tick
+}
+mk c29 c-722 csi-spl-orc/a "fix(orc, SPL-9002): lane change"; brief c-722 "$CLEAN"; fresh; rvtick
+b29=$(rvbr)
+printf 'hub: go test\t%s\tprepared revert/%s\n' "$RV_H" "${RV_H:0:12}" >>"$T/revert.tsv"
+gtick; shared=$(rvbr); r29=$(cut -f1 "$T/revert.tsv" | paste -sd,)
+awk -F'\t' '$1 != "hub: go test"' "$T/revert.tsv" >"$T/r29" && mv "$T/r29" "$T/revert.tsv"
+printf '%s\t%s\tprepared revert/%s\n' "$ORC" "$RV_H" "${RV_H:0:12}" >>"$T/revert.tsv"
+gtick; gone=$(rvbr)
+if [[ -n "$b29" && "$shared" == "$b29" && "$r29" == "hub: go test" && -z "$gone" && ! -s "$T/revert.tsv" ]] \
+   && grep -q "OK ci-red-revert: the streak is green: revert/${RV_H:0:12} deleted from origin" "$T/out"; then
+  pass "29. the job green again: revert/${RV_H:0:12} deleted from the remote and its row gone; while another job's open streak names it, it stays"
+else
+  fail "29. green delete: made='$b29' shared='$shared' rows='$r29' after='$gone'"; sed 's/^/    | /' "$T/out" "$T/revert.tsv"
+fi
+# a remote that refuses the delete keeps the row; the next green tick deletes it
+mk c29b c-723 csi-spl-orc/a "fix(orc): lane change"; brief c-723 "$CLEAN"; fresh; rvtick
+printf '#!/bin/sh\nwhile read -r o n r; do case "$n" in 0000000000000000000000000000000000000000) echo "no delete" >&2; exit 1;; esac; done\n' >"$RV_O/hooks/pre-receive"
+chmod +x "$RV_O/hooks/pre-receive"
+gtick; held=$(rvbr); kept=$(wc -l <"$T/revert.tsv"); grep -q "WARN ci-red-revert: revert/${RV_H:0:12} not deleted from origin" "$T/out"; w=$?
+rm -f "$RV_O/hooks/pre-receive"; gtick
+[[ -n "$held" && "$kept" == 1 && "$w" == 0 && -z "$(rvbr)" && ! -s "$T/revert.tsv" ]] \
+  && pass "29. a refused delete keeps the branch and its row (one WARN); the next green tick deletes both" \
+  || { fail "29. refused delete: held='$held' rows=$kept warn=$w after='$(rvbr)'"; sed 's/^/    | /' "$T/out"; }
+
+# CONTROL g. the delete planted away: the branch stays after the green
+mk c29g c-724 csi-spl-orc/a "fix(orc): lane change"; brief c-724 "$CLEAN"; fresh; rvtick
+PLANT='_crn_revert_drop() { return 0; }' gtick
+[[ -n "$(rvbr)" ]] \
+  && pass "CONTROL g. with _crn_revert_drop planted to 0 the branch stays after the green, so 29 FAILS without the delete" \
+  || fail "CONTROL g. the branch went without _crn_revert_drop: 29 proves less"
 
 if [[ $fails -eq 0 ]]; then
   echo "PASS: all report-ci-red-note.tst.sh assertions"

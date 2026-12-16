@@ -56,6 +56,10 @@
 # @description (--no-verify: the tree is the last green one, and the land runs
 # @description the gate) but its message passes do_check_commit_msg_hygiene
 # @description first. It never pushes master and builds no land priority.
+# @description The first green run of the job deletes the branch from the
+# @description remote (row R08's addition, SPL-8186): once no other red job's
+# @description open streak names the same branch; a failed delete keeps the
+# @description streak row, so the next green tick tries again.
 # @param CI_RED_NOTE_RUNS (optional) - default 40: runs read back for the range
 # @param CI_RED_NOTE_STATE (optional) - the open streaks, default
 # @param CI_RED_NOTE_STATE $XDG_STATE_HOME/csi-spl/ci-red-note.tsv
@@ -124,7 +128,7 @@ do_report_ci_red_note() { (
       _crn_close "$state" "$to" "$jname" "$rid" && sent=$((sent + 1))
     fi
     [[ "$here" == 1 && "$v" == red ]] && _crn_revert "$tmp" "$top" "$to" "$jname"
-    [[ "$here" == 1 && "$v" == green ]] && _crn_revert_forget "$jname"
+    [[ "$here" == 1 && "$v" == green ]] && _crn_revert_forget "$jname" "$top"
     [[ "$lanes" == 1 ]] || continue
     if [[ "$v" == red ]]; then
       told=$((told + $(_crn_lane "$tmp" "$top" "$lstate" "$to" "$jname")))
@@ -380,11 +384,31 @@ _crn_revert_state() {
   echo "${CI_RED_REVERT_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/csi-spl/ci-red-revert.tsv}"
 }
 
-# _crn_revert_forget <job> - the job is green: its streak row goes.
+# _crn_revert_forget <job> <top> - the job is green: the revert branch its
+# streak prepared is deleted from the remote unless another job's open streak
+# names it too (one first red sha, one branch), then its streak row goes. A
+# delete that failed keeps the row: the next green tick tries again.
 _crn_revert_forget() {
-  local f; f="$(_crn_revert_state)"
+  local f b keep=0
+  f="$(_crn_revert_state)"
   [[ -f "$f" ]] || return 0
+  while IFS= read -r b; do
+    awk -F'\t' -v j="$1" -v r="prepared $b" '$1 != j && $3 == r { f = 1 } END { exit !f }' "$f" && continue
+    _crn_revert_drop "$2" "$b" || keep=1
+  done < <(awk -F'\t' -v j="$1" '$1 == j && $3 ~ /^prepared revert\/[0-9a-f]+$/ { print substr($3, 10) }' "$f")
+  (( keep )) && return 0
   awk -F'\t' -v j="$1" '$1 != j' "$f" >"$f.tmp" && mv "$f.tmp" "$f"
+}
+
+# _crn_revert_drop <top> <branch> - delete revert/<sha12> from the remote; rc 0
+# when it is gone (or was never there), rc 1 when the delete failed.
+_crn_revert_drop() {
+  local remote="${CI_RED_REVERT_REMOTE:-origin}" rc=0
+  git -C "$1" ls-remote --exit-code "$remote" "refs/heads/$2" >/dev/null 2>&1 || rc=$?
+  (( rc == 2 )) && { echo "OK ci-red-revert: $2 is not on $remote: nothing to delete"; return 0; }
+  (( rc == 0 )) || { echo "WARN ci-red-revert: $remote unreadable (git ls-remote rc $rc): $2 kept, the next green tick tries again"; return 1; }
+  git -C "$1" push --no-verify -q "$remote" ":refs/heads/$2" >/dev/null 2>&1 || { echo "WARN ci-red-revert: $2 not deleted from $remote: the next green tick tries again"; return 1; }
+  echo "OK ci-red-revert: the streak is green: $2 deleted from $remote"
 }
 
 # _crn_revert <tmp> <top> <to> <job> - once per red streak of <job>: at red

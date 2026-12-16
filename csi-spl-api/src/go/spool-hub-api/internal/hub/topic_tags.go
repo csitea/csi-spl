@@ -17,9 +17,11 @@ import (
 // is rows T1 and T2, rdb 0328).
 //
 //   - GET /v1/view/topic-tags: the workspace's tags as the reader sees them,
-//     {"tags": [{"slug", "count"}]}, most used first: only live, unarchived
-//     channel topics the reader may read count (D2), and a topic the box
-//     owner lock or the demo moderation hides from the reader does not.
+//     {"tags": [{"slug", "count", "topics": [{"task_id", "count"}]}]}, most
+//     used first: only live, unarchived channel topics the reader may read
+//     count (D2), and a topic the box owner lock or the demo moderation
+//     hides from the reader does not. Each topic carries its line count as
+//     the tag's topic list counts it (SPL-8193: the WUI sums new / total).
 //   - GET /v1/view/topics?tag=a,b (and repeated &tag=): channel topics that
 //     carry EVERY tag (form 115fd5b2 #4B); topicTagsQuery parses it.
 //   - POST /v1/topics/{task_id}/tags {"tag"} and DELETE
@@ -53,9 +55,27 @@ func (s *Server) topicTagsPreflight(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// viewTopicTag is one tag row: Count topics, and each of them with its line
+// count (the tag's topic list row count), so the WUI sums the row's new /
+// total over that tag's topics (SPL-8193).
 type viewTopicTag struct {
-	Slug  string `json:"slug"`
-	Count int    `json:"count"`
+	Slug   string              `json:"slug"`
+	Count  int                 `json:"count"`
+	Topics []viewTopicTagTopic `json:"topics"`
+}
+
+type viewTopicTagTopic struct {
+	TaskID string `json:"task_id"`
+	Count  int    `json:"count"`
+}
+
+// topicTagView is c as its JSON row.
+func topicTagView(c store.TopicTagCount) viewTopicTag {
+	v := viewTopicTag{Slug: c.Slug, Count: c.Count, Topics: make([]viewTopicTagTopic, 0, len(c.Topics))}
+	for _, tp := range c.Topics {
+		v.Topics = append(v.Topics, viewTopicTagTopic{TaskID: tp.TaskID, Count: tp.Count})
+	}
+	return v
 }
 
 type topicTagsBody struct {
@@ -89,7 +109,7 @@ func (s *Server) handleViewTopicTags(w http.ResponseWriter, r *http.Request, t s
 		return
 	}
 	for _, c := range counts {
-		body.Tags = append(body.Tags, viewTopicTag{Slug: c.Slug, Count: c.Count})
+		body.Tags = append(body.Tags, topicTagView(c))
 	}
 	writeJSON(w, http.StatusOK, body)
 }
@@ -118,8 +138,8 @@ func (s *Server) hiddenTagCounts(ctx context.Context, tenant string, sq store.To
 			return nil, err
 		}
 		out, _ := topicsPage(rows, len(rows)+1)
-		if n := len(mod.keepTopics(lv.keepTopics(out, s.o.LobbyTaskID))); n > 0 {
-			kept = append(kept, store.TopicTagCount{Slug: c.Slug, Count: n})
+		if left := mod.keepTopics(lv.keepTopics(out, s.o.LobbyTaskID)); len(left) > 0 {
+			kept = append(kept, store.TopicTagCount{Slug: c.Slug, Count: len(left), Topics: keptTagTopics(left)})
 		}
 	}
 	sort.SliceStable(kept, func(i, j int) bool { return kept[i].Count > kept[j].Count }) // counts came by slug within a count
@@ -262,4 +282,15 @@ func (s *Server) topicTagsStamp(w http.ResponseWriter, r *http.Request, tenant s
 		body.Tags = append(body.Tags, l.Slug)
 	}
 	return true
+}
+
+// keptTagTopics is a recounted tag's topics: each kept row with its count,
+// by task id as the store lists them.
+func keptTagTopics(rows []viewTopic) []store.TopicTagTopic {
+	out := make([]store.TopicTagTopic, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, store.TopicTagTopic{TaskID: r.TaskID, Count: r.Count})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].TaskID < out[j].TaskID })
+	return out
 }

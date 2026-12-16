@@ -94,10 +94,32 @@ type TopicRow struct {
 }
 
 // TopicTagCount is one tag of GET /v1/view/topic-tags: its slug and how many
-// topics the reader can see carry it (spec 196 2.4).
+// topics the reader can see carry it (spec 196 2.4). Topics are those topics,
+// by task id, each with its line count as the tag's topic list row counts it
+// (TopicRow.Count with Tags set: live channel lines the reader may read), so
+// the WUI sums a tag row's new / total from them (SPL-8193).
 type TopicTagCount struct {
-	Slug  string
-	Count int
+	Slug   string
+	Count  int
+	Topics []TopicTagTopic
+}
+
+// TopicTagTopic is one topic of a tag: its task id and its line count.
+type TopicTagTopic struct {
+	TaskID string
+	Count  int
+}
+
+// topicTagCountsOf groups (slug, topic) pairs into the tag list: each
+// slug's topics by task id, then the list order (sortTopicTagCounts).
+func topicTagCountsOf(pairs map[string][]TopicTagTopic) []TopicTagCount {
+	out := []TopicTagCount{}
+	for slug, topics := range pairs {
+		sort.Slice(topics, func(i, j int) bool { return topics[i].TaskID < topics[j].TaskID })
+		out = append(out, TopicTagCount{Slug: slug, Count: len(topics), Topics: topics})
+	}
+	sortTopicTagCounts(out)
+	return out
 }
 
 // TopicTagListQuery asks for the workspace's tags as Reader sees them: only
@@ -337,34 +359,29 @@ func (s *Memory) topicTaggedLocked(tenant, task string, tags []string) bool {
 
 // ViewTopicTags implements TopicTagViewer: each tagged topic counts once per
 // tag when it passes the list's rules (a live channel line through the
-// door, not archived, no issue discussion).
+// door, not archived, no issue discussion), with its count of such lines.
 func (s *Memory) ViewTopicTags(_ context.Context, tenant string, q TopicTagListQuery) ([]TopicTagCount, error) {
 	if err := checkTenant(tenant); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	seen := map[string]bool{}
+	lines := map[string]int{}
 	for _, m := range s.liveLocked(tenant, q.Now) {
 		if m.LoopID == "" && m.Channel != "" && (q.Reader == "" || readableBy(m.Channel, m.FromID, m.ToID, q.Reader, q.ReaderChannels)) {
-			seen[strings.ToLower(m.TaskID)] = true
+			lines[strings.ToLower(m.TaskID)]++
 		}
 	}
-	counts := map[string]int{}
+	pairs := map[string][]TopicTagTopic{}
 	for k, links := range s.topicTagsLocked().links {
-		if k[0] != tenant || !seen[k[1]] || s.iss.isTask(tenant, k[1]) || s.topicArchivedLocked(tenant, k[1], q.Lobby) {
+		if k[0] != tenant || lines[k[1]] == 0 || s.iss.isTask(tenant, k[1]) || s.topicArchivedLocked(tenant, k[1], q.Lobby) {
 			continue
 		}
 		for slug := range links {
-			counts[slug]++
+			pairs[slug] = append(pairs[slug], TopicTagTopic{TaskID: k[1], Count: lines[k[1]]})
 		}
 	}
-	out := []TopicTagCount{}
-	for slug, n := range counts {
-		out = append(out, TopicTagCount{Slug: slug, Count: n})
-	}
-	sortTopicTagCounts(out)
-	return out, nil
+	return topicTagCountsOf(pairs), nil
 }
 
 // topicPriorityLocked is task's topic_priorities value, the default when

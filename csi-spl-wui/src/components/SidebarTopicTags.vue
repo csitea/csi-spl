@@ -34,9 +34,19 @@
       >
         <!-- row T6 (poll bdbd5ee3 #4 B): a tag reads #name; the # is not read out -->
         <span class="label"><span aria-hidden="true">#</span>{{ tag.slug }}</span>
-        <span class="topic-tag-count" data-testid="topic-tag-count">
-          <span aria-hidden="true">{{ tag.count }}</span>
-          <span class="sr-only">{{ t('topic_tags.count_aria', { count: tag.count }) }}</span>
+        <!-- SPL-8193 (owner, t1 76886cfb): the row sums its topics' cards,
+             "<new>/<total>" as a channel's topic card shows it (the new part on
+             the unread badge), a plain total when none is new; an older hub
+             that names no topics keeps the topic count -->
+        <span
+          class="topic-tag-count"
+          :class="{ 'badge-unread': sums(tag).unseen > 0 }"
+          data-testid="topic-tag-count"
+          :data-unread="sums(tag).unseen || undefined"
+          :data-total="sums(tag).total"
+        >
+          <span aria-hidden="true"><template v-if="sums(tag).unseen > 0"><span data-testid="topic-tag-new">{{ sums(tag).unseen }}</span>/</template>{{ sums(tag).total }}</span>
+          <span class="sr-only">{{ countAria(tag) }}</span>
         </span>
       </NuxtLink>
       <!-- spec 043 FR-006: always visible, never hover-only; 44 px on a phone -->
@@ -61,7 +71,10 @@ import { useChannelStore } from '~/stores/channel'
 import { useViewPrefs } from '~/composables/useViewPrefs'
 import { useMobileStack } from '~/composables/useMobileStack'
 import { useSidebarRowKeys } from '~/composables/useSidebarRowKeys'
-import { formatTagSlugsParam, orderTopicTags, parseTagSlugsParam, toggleTagSlug } from '~/utils/topic-tags'
+import { useNotificationStore } from '~/stores/notification'
+import { topicCounts } from '~/utils/topic-counts.mjs'
+import { formatTagSlugsParam, orderTopicTags, parseTagSlugsParam, tagNewTotal, toggleTagSlug } from '~/utils/topic-tags'
+import type { TopicTagRow } from '~/types/spool'
 import { productPath } from '~/utils/signed-out-redirect.mjs'
 
 const { t } = useI18n({ useScope: 'global' })
@@ -74,7 +87,22 @@ const { newestLast } = useViewPrefs()
 const { keepRowFocus, onTagRowKey } = useSidebarRowKeys(mobileStack.isMobile)
 
 /* D5: the hub's order (most used first), reversed for newest-last */
-const rows = computed(() => orderTopicTags(store.tags, newestLast.value))
+const rows = computed(() => orderTopicTags(store.tags, newestLast.value) as TopicTagRow[])
+
+/* SPL-8193: each row's new / total over its topics, the cards' one rule
+   (topicUnread); reactive on the reader's read marks and the live counts */
+const notes = useNotificationStore()
+const sumsOf = computed(() => new Map(store.tags.map((tag) => [tag.slug, tag.topics?.length
+  ? tagNewTotal(tag.topics, (id, replies) => topicCounts(replies, notes.topicUnread(id, replies)))
+  : { unseen: 0, total: tag.count }])))
+const sums = (tag: TopicTagRow) => sumsOf.value.get(tag.slug) || { unseen: 0, total: tag.count }
+function countAria(tag: TopicTagRow) {
+  const { unseen, total } = sums(tag)
+  const topics = t('topic_tags.count_aria', { count: tag.count })
+  if (!tag.topics?.length) return topics
+  const lines = t('search.count_messages', { n: total }, total)
+  return unseen > 0 ? `${t('feed.replies_unread', { n: unseen })}, ${lines}, ${topics}` : `${lines}, ${topics}`
+}
 
 /* the AND filter of the open /tag/<a>,<b> page; none elsewhere */
 const active = computed(() => {
@@ -128,6 +156,8 @@ onMounted(() => {
   font-size: 0.75rem;
   line-height: 1.5;
 }
+/* the unread badge's fill and number colour on a row with new lines */
+.topic-tag-count.badge-unread { background: var(--color-accent); color: var(--color-on-accent); font-weight: 600; }
 .topic-tag-toggle {
   flex: none;
   display: inline-flex;

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -684,6 +685,44 @@ func TestViewTopicsTagsAnd(t *testing.T) {
 	}
 }
 
+// slugCount is a tag row without its topics, for the order and count checks.
+type slugCount struct {
+	Slug  string
+	Count int
+}
+
+func slugCounts(in []TopicTagCount) []slugCount {
+	out := []slugCount{}
+	for _, c := range in {
+		out = append(out, slugCount{c.Slug, c.Count})
+	}
+	return out
+}
+
+// tagTopicsMatchList: each tag row's topics (SPL-8193) are exactly the
+// topics GET /v1/view/topics?tag=<slug> lists to that reader, each with the
+// list row's count, by task id; a topic with two tags is under both.
+// RED CONTROL: drop "d.channel IS NOT NULL" from the count of
+// Postgres.ViewTopicTags, or count every line in Memory -> a count differs.
+func tagTopicsMatchList(t *testing.T, s Store, x *tagReadFixture, got []TopicTagCount) {
+	t.Helper()
+	for _, c := range got {
+		rows, err := s.ViewTopics(context.Background(), x.tid, TopicQuery{Tags: []string{c.Slug}, NoIssues: true,
+			Limit: 50, Now: x.at, Reader: x.reader, ReaderChannels: x.chans})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []TopicTagTopic{}
+		for _, r := range rows {
+			want = append(want, TopicTagTopic{TaskID: r.TaskID, Count: r.Count})
+		}
+		sort.Slice(want, func(i, j int) bool { return want[i].TaskID < want[j].TaskID })
+		if !reflect.DeepEqual(c.Topics, want) || len(c.Topics) != c.Count {
+			t.Errorf("%s topics %+v, want the list's %+v", c.Slug, c.Topics, want)
+		}
+	}
+}
+
 // TestViewTopicTagsVisible: the tag list counts only the topics the reader
 // may see (D2): the private channel's, the DM's, the archived, expired and
 // issue topics' own tags are not listed, and "billing" counts a, b, c only.
@@ -695,18 +734,22 @@ func TestViewTopicTagsVisible(t *testing.T) {
 			x := newTagReadFixture(t, s)
 			ctx := context.Background()
 			got, err := s.(TopicTagViewer).ViewTopicTags(ctx, x.tid, TopicTagListQuery{Reader: x.reader, ReaderChannels: x.chans, Now: x.at})
-			want := []TopicTagCount{{"billing", 3}, {"q4", 2}, {"urgent", 1}}
-			if err != nil || !reflect.DeepEqual(got, want) {
+			want := []slugCount{{"billing", 3}, {"q4", 2}, {"urgent", 1}}
+			if err != nil || !reflect.DeepEqual(slugCounts(got), want) {
 				t.Fatalf("reader: %+v %v, want %+v", got, err, want)
 			}
+			tagTopicsMatchList(t, s, x, got)
+			if u := got[len(got)-1]; u.Slug != "urgent" || !reflect.DeepEqual(u.Topics, []TopicTagTopic{{TaskID: x.c, Count: 2}}) {
+				t.Fatalf("urgent: %+v, want c with its 2 lines", u)
+			}
 			got, err = s.(TopicTagViewer).ViewTopicTags(ctx, x.tid, TopicTagListQuery{Now: x.at})
-			want = []TopicTagCount{{"billing", 4}, {"q4", 2}, {"secretive", 1}, {"urgent", 1}}
-			if err != nil || !reflect.DeepEqual(got, want) {
+			want = []slugCount{{"billing", 4}, {"q4", 2}, {"secretive", 1}, {"urgent", 1}}
+			if err != nil || !reflect.DeepEqual(slugCounts(got), want) {
 				t.Fatalf("CONTROL door off: %+v %v, want %+v", got, err, want)
 			}
 			member, err := s.(TopicTagViewer).ViewTopicTags(ctx, x.tid, TopicTagListQuery{Reader: "HUM-2",
 				ReaderChannels: []string{"ops", "secret"}, Now: x.at})
-			if err != nil || len(member) != 4 || member[0] != (TopicTagCount{"billing", 4}) {
+			if err != nil || len(member) != 4 || slugCounts(member)[0] != (slugCount{"billing", 4}) {
 				t.Fatalf("a member of secret: %+v %v, want billing 4 and secretive listed", member, err)
 			}
 			other := newTenant(t, s)

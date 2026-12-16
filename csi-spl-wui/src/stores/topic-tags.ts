@@ -16,13 +16,38 @@ type Frame = Record<string, unknown>
  * The tag list after one topic's tags went from `before` to `after`: each
  * removed tag counts one topic less (gone at 0), each added one more (a new
  * tag at 1), most used first, then by slug (the hub's order, spec 196 2.4).
+ * SPL-8193: with `taskId`, each row's topics lose or gain that topic; a
+ * gained one keeps the line count another row held for it (else 0, until
+ * the next read).
  */
-export function recountTags(list: readonly TopicTagRow[], before: readonly string[], after: readonly string[]): TopicTagRow[] {
-  const counts = new Map(list.map((t) => [t.slug, t.count]))
-  for (const s of before) if (!after.includes(s)) counts.set(s, (counts.get(s) || 0) - 1)
-  for (const s of after) if (!before.includes(s)) counts.set(s, (counts.get(s) || 0) + 1)
-  return [...counts].filter(([, n]) => n > 0).map(([slug, count]) => ({ slug, count }))
+export function recountTags(list: readonly TopicTagRow[], before: readonly string[], after: readonly string[], taskId = ''): TopicTagRow[] {
+  const rows = new Map(list.map((t) => [t.slug, { ...t }]))
+  const lines = list.flatMap((t) => t.topics || []).find((tp) => tp.task_id === taskId)?.count || 0
+  const bump = (slug: string, by: number) => {
+    const row = rows.get(slug) || { slug, count: 0, topics: [] }
+    row.count += by
+    if (taskId && row.topics) {
+      const rest = row.topics.filter((tp) => tp.task_id !== taskId)
+      row.topics = by > 0 ? [...rest, { task_id: taskId, count: lines }] : rest
+    }
+    rows.set(slug, row)
+  }
+  for (const s of before) if (!after.includes(s)) bump(s, -1)
+  for (const s of after) if (!before.includes(s)) bump(s, 1)
+  return [...rows.values()].filter((t) => t.count > 0)
     .sort((a, b) => (b.count - a.count) || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0))
+}
+
+/**
+ * SPL-8193: a new channel line of a tagged topic adds one to that topic's
+ * line count on every row that holds it, so the tag rows' totals move live
+ * as a channel's cards do. `null` when no row holds the topic.
+ */
+export function countLine(list: readonly TopicTagRow[], taskId: string): TopicTagRow[] | null {
+  if (!taskId || !list.some((t) => t.topics?.some((tp) => tp.task_id === taskId))) return null
+  return list.map((t) => (t.topics?.some((tp) => tp.task_id === taskId)
+    ? { ...t, topics: t.topics.map((tp) => (tp.task_id === taskId ? { ...tp, count: tp.count + 1 } : tp)) }
+    : t))
 }
 
 /** The frame's tag list, or null when the frame carries none. */
@@ -82,7 +107,7 @@ function tagSync(s: TagState, reads: Reads) {
   function applyTags(taskId: string, now: string[]) {
     const prev = s.tagsByTask.value[taskId]
     s.tagsByTask.value = { ...s.tagsByTask.value, [taskId]: now.slice() }
-    if (prev) s.tags.value = recountTags(s.tags.value, prev, now)
+    if (prev) s.tags.value = recountTags(s.tags.value, prev, now, taskId)
     else if (s.loaded.value) void reads.loadTags().catch(() => {}) // a failed recount read keeps the old counts; the next frame or reconnect reads again
     const active = s.activeTags.value
     if (!active.length) return
@@ -123,7 +148,7 @@ function tagSync(s: TagState, reads: Reads) {
   function dropTopic(taskId: string) {
     s.topics.value = s.topics.value.filter((t) => t.task_id !== taskId)
     const prev = s.tagsByTask.value[taskId]
-    if (prev && prev.length) s.tags.value = recountTags(s.tags.value, prev, [])
+    if (prev && prev.length) s.tags.value = recountTags(s.tags.value, prev, [], taskId)
     const { [taskId]: _gone, ...rest } = s.tagsByTask.value
     s.tagsByTask.value = rest
   }
@@ -135,11 +160,21 @@ function tagSync(s: TagState, reads: Reads) {
     else if ((f.type === 'topic_archived' && f.archived === true) || f.type === 'topic_deleted') dropTopic(id)
     else if ((f.type === 'topic_archived' || f.type === 'topic_moved') && s.loaded.value) void reads.loadTags().catch(() => {}) // best effort: the old counts stay until the next read
   }
+  /** SPL-8193: a live channel line (no loop prompt) counts once on its topic's tag rows. */
+  const counted = new Set<string>()
+  function onMessage(m: Frame) {
+    const id = typeof m.msg_id === 'string' ? m.msg_id : ''
+    if (!id || counted.has(id) || !m.channel || m.loop_id) return
+    const next = countLine(s.tags.value, String(m.task_id || ''))
+    if (!next) return
+    counted.add(id)
+    s.tags.value = next
+  }
   function onReconnected() {
     if (s.loaded.value) void reads.loadTags().catch(() => {}) // offline again: the next reconnect retries
     if (s.activeTags.value.length) void reads.loadTagged(s.activeTags.value).catch(() => {}) // offline again: the next reconnect retries
   }
-  return { applyTags, noteTags, noteRead, dropTopic, onFrame, onReconnected }
+  return { applyTags, noteTags, noteRead, dropTopic, onFrame, onMessage, onReconnected }
 }
 
 /**
@@ -178,6 +213,7 @@ export const useTopicTagsStore = defineStore('topic-tags', () => {
   if (import.meta.client) {
     const live = useLive()
     live.onTopic(sync.onFrame)
+    live.onMessage?.(sync.onMessage) // SPL-8193; a stubbed live without it counts no line
     live.onReconnected(sync.onReconnected)
   }
 

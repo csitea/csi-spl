@@ -22,6 +22,7 @@ import { createSpoolClient } from '../../src/utils/spool-client.mjs'
 import { FRAMES } from '../../src/utils/live-ws.mjs'
 import { tabForPath } from '../../src/utils/sidebar-tabs.mjs'
 import { chatKind } from '../../src/utils/section-strip.mjs'
+import { topicCounts } from '../../src/utils/topic-counts.mjs'
 
 const tt = await importTs('src/utils/topic-tags.ts')
 const tick = () => new Promise((r) => setTimeout(r, 0))
@@ -166,7 +167,10 @@ describe('the mock client: multi-tag AND across channels, channel topics only', 
     assert.equal(mockListTopics(mockState(), {}).topics.length, 4)
   })
   it('the tag list counts channel topics only, most used first', () => {
-    assert.deepEqual(mockListTopicTags(mockState()).tags, [{ slug: 'billing', count: 2 }, { slug: 'q4', count: 2 }])
+    assert.deepEqual(mockListTopicTags(mockState()).tags, [
+      { slug: 'billing', count: 2, topics: [{ task_id: 't1', count: 1 }, { task_id: 't2', count: 1 }] },
+      { slug: 'q4', count: 2, topics: [{ task_id: 't1', count: 1 }, { task_id: 't3', count: 1 }] },
+    ])
   })
   it('add is idempotent and refuses an 11th tag, a DM and a ","; remove drops it', () => {
     const s = mockState()
@@ -186,7 +190,7 @@ describe('the live client: tag= is comma-separated, rows keep their tags', () =>
     const fetchFn = async (url) => {
       urls.push(String(url))
       const body = String(url).includes('topic-tags')
-        ? { tags: [{ slug: 'billing', count: 3 }] }
+        ? { tags: [{ slug: 'billing', count: 3, topics: [{ task_id: 't1', count: 4 }, { task_id: '', count: 1 }] }, { slug: 'old-hub', count: 1 }] }
         : { topics: [{ task_id: 't1', channel: 'general', first_ts: 'x', subject: 's', tags: ['billing', 'q4'] }], next: null }
       return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
     }
@@ -195,7 +199,8 @@ describe('the live client: tag= is comma-separated, rows keep their tags', () =>
     const q = new URL(urls[0]).searchParams
     assert.equal(q.get('tag'), 'billing,q4')
     assert.deepEqual(page.topics[0].tags, ['billing', 'q4'])
-    assert.deepEqual(await api.listTopicTags(), [{ slug: 'billing', count: 3 }])
+    assert.deepEqual(await api.listTopicTags(), [{ slug: 'billing', count: 3, topics: [{ task_id: 't1', count: 4 }] }, { slug: 'old-hub', count: 1, topics: [] }],
+      'SPL-8193: each row keeps its topics (a row with no task id dropped); an older hub gives []')
     assert.match(urls[1], /\/v1\/view\/topic-tags$/)
   })
   it('row T6: every list row and topic read goes to the tag store\'s tap, the reads before it taps held and handed over first', async () => {
@@ -230,6 +235,7 @@ describe('the live client: tag= is comma-separated, rows keep their tags', () =>
 const fake = { tags: [], pages: [], calls: [] }
 const frames = []
 const reconnects = []
+const lines = []
 const fakeApi = {
   mock: false,
   async listTopicTags() { fake.calls.push('tags'); return fake.tags.map((t) => ({ ...t })) },
@@ -243,7 +249,7 @@ const storeMod = await importTsStubbed('src/stores/topic-tags.ts', {
   pinia: { defineStore },
   '~/composables/usePageSize': { currentPageSize: () => 30 }, // SPL-6933: the default page
   '~/composables/useSpoolApi': { useSpoolApi: () => fakeApi },
-  '~/composables/useLive': { useLive: () => ({ onTopic: (fn) => frames.push(fn), onReconnected: (fn) => reconnects.push(fn) }) },
+  '~/composables/useLive': { useLive: () => ({ onTopic: (fn) => frames.push(fn), onMessage: (fn) => lines.push(fn), onReconnected: (fn) => reconnects.push(fn) }) },
 }, { client: true })
 
 describe('stores/topic-tags.ts: counts and the AND list stay live', () => {
@@ -311,11 +317,69 @@ describe('stores/topic-tags.ts: counts and the AND list stay live', () => {
     assert.deepEqual(store.tags, [{ slug: 'billing', count: 2 }], 't1 lost q4 while offline: counted once')
     assert.deepEqual(store.topics.map((t) => t.task_id), ['t9'], 'and it leaves the AND list')
   })
+  it('SPL-8193: a live channel line counts once on its topic\'s tag rows; a DM line or a repeat does not', async () => {
+    fake.tags = [{ slug: 'billing', count: 1, topics: [{ task_id: 't1', count: 2 }] }]
+    await store.loadTags()
+    const line = (m) => lines.at(-1)(m)
+    line({ msg_id: 'm1', task_id: 't1', channel: 'general' })
+    line({ msg_id: 'm1', task_id: 't1', channel: 'general' })
+    line({ msg_id: 'm2', task_id: 't1', channel: null })
+    assert.deepEqual(store.tags[0].topics, [{ task_id: 't1', count: 3 }])
+  })
   it('a reconnect reads the tags and the AND list again', async () => {
     fake.calls = []
     reconnects.at(-1)()
     await tick()
     assert.deepEqual(fake.calls, ['tags', ['topics', 'billing,q4']])
+  })
+})
+
+describe('SPL-8193: a tag row sums new / total over its topics, as their cards count', () => {
+  /* t1 has 5 lines (4 replies), read at 1: 3 new; t2 has 3 lines, read at 2 (all): 0 new; t3 never opened: 0 new */
+  const seen = { t1: 1, t2: 2 }
+  const unreadOf = (id, replies) => (id in seen ? Math.max(0, replies - seen[id]) : 0) // the topicUnread rule
+  const cardOf = (id, replies) => topicCounts(replies, unreadOf(id, replies)) // as the sidebar passes it
+  const billing = [{ task_id: 't1', count: 5 }, { task_id: 't2', count: 3 }]
+  const q4 = [{ task_id: 't1', count: 5 }, { task_id: 't3', count: 2 }]
+  it('total = every topic card\'s total (its lines, the opener in); new = their unread replies', () => {
+    assert.deepEqual(tt.tagNewTotal(billing, cardOf), { unseen: 3, total: 8 })
+  })
+  it('a topic with two tags counts under both rows', () => {
+    assert.deepEqual(tt.tagNewTotal(q4, cardOf), { unseen: 3, total: 7 })
+  })
+  it('a read topic adds 0 new, and so does one never opened', () => {
+    assert.deepEqual(tt.tagNewTotal([{ task_id: 't2', count: 3 }], cardOf), { unseen: 0, total: 3 })
+    assert.deepEqual(tt.tagNewTotal([{ task_id: 't3', count: 2 }], cardOf), { unseen: 0, total: 2 })
+  })
+  it('new never exceeds the replies; no topics sum to 0 / 0', () => {
+    assert.deepEqual(tt.tagNewTotal([{ task_id: 't1', count: 2 }], (id, replies) => topicCounts(replies, 9)), { unseen: 1, total: 2 })
+    assert.deepEqual(tt.tagNewTotal(undefined, cardOf), { unseen: 0, total: 0 })
+  })
+  it('the tag page and the sidebar share topicReplies and the notification store\'s topicUnread', () => {
+    const page = readFileSync(new URL('../../src/pages/tag/[slug].vue', import.meta.url), 'utf8')
+    assert.match(page, /:unread-for="unreadOf"/)
+    assert.match(page, /notes\.topicUnread\(taskId, repliesOf\(taskId\)\)/)
+    const side = readFileSync(new URL('../../src/components/SidebarTopicTags.vue', import.meta.url), 'utf8')
+    assert.match(side, /tagNewTotal\(tag\.topics, \(id, replies\) => topicCounts\(replies, notes\.topicUnread\(id, replies\)\)\)/)
+  })
+})
+
+describe('SPL-8193: the store keeps each tag row\'s topics live', () => {
+  const rows = () => [
+    { slug: 'billing', count: 2, topics: [{ task_id: 't1', count: 5 }, { task_id: 't2', count: 3 }] },
+    { slug: 'q4', count: 1, topics: [{ task_id: 't1', count: 5 }] },
+  ]
+  it('recountTags: a removed tag drops the topic from that row; an added one brings its line count', () => {
+    const out = storeMod.recountTags(rows(), ['billing'], ['q4'], 't2')
+    assert.deepEqual(out, [
+      { slug: 'q4', count: 2, topics: [{ task_id: 't1', count: 5 }, { task_id: 't2', count: 3 }] },
+      { slug: 'billing', count: 1, topics: [{ task_id: 't1', count: 5 }] },
+    ])
+  })
+  it('countLine: a new line of a tagged topic counts on every row holding it; another topic changes nothing', () => {
+    const out = storeMod.countLine(rows(), 't1')
+    assert.deepEqual(out.map((r) => r.topics.find((tp) => tp.task_id === 't1').count), [6, 6])
+    assert.equal(storeMod.countLine(rows(), 't9'), null)
   })
 })
 

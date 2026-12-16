@@ -149,6 +149,37 @@ export interface TopicTagCount {
   count: number
 }
 
+/** One topic of a tag row (SPL-8193): its task id and its line count, the tag's topic list row count. */
+export interface TagTopic {
+  task_id: string
+  count: number
+}
+
+/** A topic card's reply total from its list row's line count: the opener is no reply. */
+export function topicReplies(count: unknown): number {
+  return Math.max(0, (Number(count) || 0) - 1)
+}
+
+/**
+ * SPL-8193 (owner HUM-10, t1 76886cfb: "the tag level should summarize the
+ * new vs the total msgs PER TAG"): a tag row's new / total is the sum of its
+ * topics' cards. `cardOf(taskId, replies)` is one card's { unseen, total },
+ * counted as a channel's topic card counts it (the caller passes
+ * topicCounts over the notification store's topicUnread, the one rule of
+ * every card); this module only sums. A topic with two tags counts under
+ * both rows; a read topic adds 0 new.
+ */
+export function tagNewTotal(topics: readonly TagTopic[] | null | undefined, cardOf: (taskId: string, replies: number) => { unseen: number, total: number }): { unseen: number, total: number } {
+  let unseen = 0
+  let total = 0
+  for (const tp of topics || []) {
+    const card = cardOf(String(tp.task_id), topicReplies(tp.count))
+    total += Number(card.total) || 0
+    unseen += Number(card.unseen) || 0
+  }
+  return { unseen, total }
+}
+
 /**
  * The Topic tags list in reading order (spec 196 D5): most used first, ties
  * by slug (the hub's canonical order), reversed for Message order

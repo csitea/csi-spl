@@ -121,6 +121,8 @@ export interface TopicRow {
 export interface TopicTagRow {
   slug: string
   count: number
+  /** SPL-8193: the tag's topics, each with its line count (absent from an older hub) */
+  topics?: { task_id: string, count: number }[]
 }
 
 /** spec 196 2.5 / 2.6: the answer of a tag add or remove, and the `topic_tags` frame's body */

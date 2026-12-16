@@ -1318,11 +1318,14 @@ function tagsPath(taskId) {
   return `/v1/topics/${encodeURIComponent(id)}/tags`
 }
 
-/** [{ slug, count }] */
+/** [{ slug, count, topics: [{ task_id, count }] }]; SPL-8193: topics [] from an older hub */
 async function listTopicTags(ctx) {
   const data = ctx.mock ? (await ctx.answers()).mockListTopicTags(ctx.state) : await ctx.live('/v1/view/topic-tags')
   const rows = (data && Array.isArray(data.tags) && data.tags) || []
-  return rows.map((t) => ({ slug: String(t.slug || ''), count: Number(t.count) || 0 })).filter((t) => t.slug)
+  return rows.map((t) => ({ slug: String(t.slug || ''), count: Number(t.count) || 0, topics: tagTopicsOf(t.topics) })).filter((t) => t.slug)
+}
+function tagTopicsOf(list) {
+  return (Array.isArray(list) ? list : []).map((tp) => ({ task_id: String(tp?.task_id || ''), count: Number(tp?.count) || 0 })).filter((tp) => tp.task_id)
 }
 
 /** POST { tag }: { task_id, tags, added, set_by, set_at } */

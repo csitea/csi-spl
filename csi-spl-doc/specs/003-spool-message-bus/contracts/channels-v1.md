@@ -268,6 +268,25 @@ every other. Signed-in member session only (`403` otherwise).
 
 ### 5.4 `DELETE /v1/channels/{channel}` (delete, SPL-72, rdb 0052)
 
+> **Stale since rdb 0092** (`0092_channel_archive.sql`, owner 2026-09-30):
+> the hub now hard-deletes the channel row and its messages, so the name is
+> free again (`store/channels_postgres.go` `DeleteChannel`). `deleted_at` /
+> `deleted_by` are legacy columns that nothing writes, and the way back below
+> (`do_spl_channel_restore`) clears a stamp nothing sets any more. Rewriting
+> this section and retiring the restore action is a follow-up (SPL-8259).
+> To hide a channel and keep it restorable, archive it instead:
+> `ENV=<env> TENANT_ID=<t> CHANNEL=<id> DRY_RUN=0 ./run -a do_spl_channel_archive`
+> (csi-spl-orc, SPL-8259), the operator twin of the hub's `ArchiveChannel`.
+> It stamps `archived_at` / `archived_by` on the channel and, at the same
+> instant, on each of its topic cards that are not archived yet, so the
+> hub's `PUT /v1/channels/{channel}/unarchive` (its creator, from the WUI)
+> brings back exactly those cards. It refuses
+> a default channel, a channel not created by a `HUM-*`, and a channel whose
+> topics link an open issue (the hub closes those issues with the archive;
+> the action does not, so archive that channel in the WUI). The default
+> `DRY_RUN=1` prints the row in a read-only transaction. Browsers are not
+> sent a live frame: a member sees the change on their next load.
+
 Owner, 2026-09-26: "channels should have the delete option in the right click
 menu , for the owners who have created them".
 

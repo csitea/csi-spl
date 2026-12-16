@@ -93,7 +93,7 @@ _sp_live() { [ "${SPAWN_DRY_RUN:-0}" != 1 ]; }
 # a-884 retired before the verdict, which then bounced (c-002 msg f711ec97).
 # No self-poll while waiting: a scheduled inbox poll repeats one call and one
 # result, so the watchdog S5 rule restarts the lane (m-353 2026-10-19, SPL-2608).
-SPAWN_EXIT_RULE="When your task is verified done: send your result, then stay idle and answer send-backs. Run /exit-clean (the exit-clean skill) ONLY on a spool message on your task whose body starts with ACCEPTED (dispatch holder or spawner), never on your own done. While waiting, never schedule your own poll (vendor loop, /loop, cron, sleep): the spool poke wakes you."
+SPAWN_EXIT_RULE="When your task is verified done: send your result, then stay idle and answer send-backs. Run /exit-clean (the exit-clean skill) ONLY on a spool message on your task whose body starts with ACCEPTED (dispatch holder or spawner), never on your own done. While waiting, never schedule your own poll (vendor loop, /loop, cron, sleep): the spool poke wakes you. Read-only PASS review whose sha landed on master may also /exit-clean."
 _sp_plan() { _sp_live || printf 'PLAN %-10s %s\n' "$1" "$2"; }
 
 # SPAWN_START_FILE (set by spawn-window.sh, SPL-8103): the launcher writes one

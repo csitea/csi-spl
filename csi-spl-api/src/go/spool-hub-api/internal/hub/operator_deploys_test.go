@@ -6,12 +6,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/hub"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
+	"github.com/rs/zerolog"
 )
 
 // Spec 143 T025 + T027 (SPL-2788): POST /v1/operator/deploys and the
@@ -24,6 +26,9 @@ type deployRecorder struct {
 	mu   sync.Mutex
 	rows []store.EstateDeploy
 	n    int
+	// readErr fails LatestEstateDeploy on a live context (a real read
+	// failure); a context that ended fails it as Postgres does.
+	readErr error
 }
 
 func (d *deployRecorder) add(r store.EstateDeploy, now time.Time) store.EstateDeploy {
@@ -57,9 +62,15 @@ func (d *deployRecorder) latest(tenant, env, component string) (store.EstateDepl
 	return best, ok
 }
 
-func (d *deployRecorder) LatestEstateDeploy(_ context.Context, tenant, env, component string) (store.EstateDeploy, bool, error) {
+func (d *deployRecorder) LatestEstateDeploy(ctx context.Context, tenant, env, component string) (store.EstateDeploy, bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return store.EstateDeploy{}, false, err
+	}
+	if d.readErr != nil {
+		return store.EstateDeploy{}, false, d.readErr
+	}
 	r, ok := d.latest(tenant, env, component)
 	return r, ok, nil
 }
@@ -104,7 +115,7 @@ func deployEnvNoOperator(t *testing.T) (*env, string, store.EstateDeploys, *depl
 	return deployEnvOf(t, "")
 }
 
-func deployEnvOf(t *testing.T, operator string) (*env, string, store.EstateDeploys, *deployClock) {
+func deployEnvOf(t *testing.T, operator string, opts ...func(*hub.Options)) (*env, string, store.EstateDeploys, *deployClock) {
 	t.Helper()
 	clk := &deployClock{now: time.Now()}
 	var ed store.EstateDeploys
@@ -126,6 +137,9 @@ func deployEnvOf(t *testing.T, operator string) (*env, string, store.EstateDeplo
 				return "someone@example.com", nil
 			}
 			return "", errors.New("token rejected")
+		}
+		for _, f := range opts {
+			f(o)
 		}
 	})
 	return e, operator, ed, clk
@@ -297,6 +311,69 @@ func TestDeployReconcileProbe(t *testing.T) {
 	if code, again := opCall(t, e, tid, http.MethodPost, "/v1/operator/deploys", "good", ciBody); code != http.StatusOK ||
 		again["stored"] != false || again["deploy"].(map[string]any)["deploy_id"] != ciRow["deploy_id"] {
 		t.Fatalf("RED CONTROL: the ci row is gone: %d %v", code, again)
+	}
+}
+
+// TestDeployReconcileStopped (SPL-8159): hub shutdown cancels the tick's
+// context mid-pass, so the deploy-record read returns context.Canceled (or
+// DeadlineExceeded when the parent's deadline passed). That is the stop, not
+// a failed read: it logs deploy.reconcile_stopped at Info and nothing at
+// Error, which opened a new error group on dev and turned wf 20 red.
+// RED CONTROL (memory store, where a read can be made to fail): a read
+// that fails on a live context still logs deploy.reconcile_read_failed at
+// Error and counts as an error.
+func TestDeployReconcileStopped(t *testing.T) {
+	var logs strings.Builder
+	var mu sync.Mutex
+	e, tid, ed, _ := deployEnvOf(t, presetTenant(), func(o *hub.Options) { o.Log = zerolog.New(lockedWriter{mu: &mu, b: &logs}) })
+	createTenant(t, e, tid)
+	registerRepo(t, e, tid, repoOf(tid, "main"), true)
+	r := e.srv.NewDeployReconciler()
+	if r == nil {
+		t.Fatal("no reconciler on a dev hub with a deploy store")
+	}
+	var stop func()
+	r.Probe = func(ctx context.Context, _ string) (hub.DeployServed, error) {
+		stop()
+		<-ctx.Done()
+		return hub.DeployServed{Version: "3.2.5", Commit: randSHA(t)}, nil
+	}
+	readLogs := func() string { mu.Lock(); defer mu.Unlock(); s := logs.String(); logs.Reset(); return s }
+	for _, c := range []struct {
+		name     string
+		deadline bool
+	}{{"canceled", false}, {"deadline", true}} {
+		name := c.name
+		ctx, cancel := context.WithCancel(context.Background())
+		stop = cancel
+		if c.deadline {
+			cancel()
+			ctx, cancel = context.WithTimeout(context.Background(), time.Millisecond)
+			stop = func() {}
+		}
+		res := r.Tick(ctx)
+		cancel()
+		out := readLogs()
+		if res.Errors != 0 || strings.Contains(out, `"level":"error"`) || !strings.Contains(out, "deploy.reconcile_stopped") {
+			t.Errorf("GATE %s: a tick stopped mid-pass: %+v, logs:\n%s", name, res, out)
+		}
+		if want := map[bool]error{false: context.Canceled, true: context.DeadlineExceeded}[c.deadline]; !errors.Is(ctx.Err(), want) {
+			t.Fatalf("CONTROL %s: the tick's context ended with %v, want %v", name, ctx.Err(), want)
+		}
+	}
+	rec, ok := ed.(*deployRecorder)
+	if !ok {
+		t.Log("Postgres store: a read cannot be made to fail on a live context; the RED CONTROL runs on the memory store")
+		return
+	}
+	rec.readErr = errors.New("db down")
+	r.Probe = func(context.Context, string) (hub.DeployServed, error) {
+		return hub.DeployServed{Version: "3.2.5", Commit: randSHA(t)}, nil
+	}
+	res := r.Tick(context.Background())
+	out := readLogs()
+	if res.Errors != 2 || !strings.Contains(out, `"level":"error"`) || !strings.Contains(out, "deploy.reconcile_read_failed") {
+		t.Errorf("RED CONTROL: a real read failure: %+v, want 2 errors logged at Error, logs:\n%s", res, out)
 	}
 }
 

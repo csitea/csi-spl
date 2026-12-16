@@ -231,6 +231,11 @@ func (r *DeployReconciler) Tick(ctx context.Context) DeployReconcileResult {
 	now := r.s.o.Now()
 	targets := r.s.deployProbeTargets()
 	tenant, err := r.s.operatorTenant(ctx)
+	if err != nil && reconcileStopped(ctx, err) {
+		res.Skipped += len(targets)
+		r.s.o.Log.Info().Err(err).Msg("deploy.reconcile_stopped")
+		return res
+	}
 	if err != nil {
 		res.Errors += len(targets)
 		r.s.o.Log.Error().Err(err).Msg("deploy.reconcile_tenant_failed")
@@ -266,6 +271,11 @@ func (r *DeployReconciler) tickOne(ctx context.Context, ed store.EstateDeploys, 
 		return
 	}
 	latest, ok, err := ed.LatestEstateDeploy(ctx, tenant, env, t.component)
+	if err != nil && reconcileStopped(ctx, err) {
+		res.Skipped++
+		log.Info().Err(err).Msg("deploy.reconcile_stopped")
+		return
+	}
 	if err != nil {
 		res.Errors++
 		log.Error().Err(err).Msg("deploy.reconcile_read_failed")
@@ -292,6 +302,11 @@ func (r *DeployReconciler) tickOne(ctx context.Context, ed store.EstateDeploys, 
 		log.Warn().Str("tenant", tenant).Msg("deploy.reconcile_no_repo")
 		return
 	}
+	if err != nil && reconcileStopped(ctx, err) {
+		res.Skipped++
+		log.Info().Err(err).Msg("deploy.reconcile_stopped")
+		return
+	}
 	if err != nil {
 		res.Errors++
 		log.Error().Err(err).Msg("deploy.reconcile_fill_failed")
@@ -304,6 +319,15 @@ func (r *DeployReconciler) tickOne(ctx context.Context, ed store.EstateDeploys, 
 		return
 	}
 	res.Matched++
+}
+
+// reconcileStopped: the tick's context ended (hub shutdown cancels it, or
+// its parent's deadline passed), so err is the stop, not a failed read. It
+// logs at Info as deploy.reconcile_stopped, never at Error: an Error during
+// a rollout's shutdown opened a new error group on dev and turned wf 20 red
+// (SPL-8159). A read that fails on a live context still logs Error.
+func reconcileStopped(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, context.Canceled)
 }
 
 // RunDeployReconcile runs the check every deployReconcileEvery until ctx

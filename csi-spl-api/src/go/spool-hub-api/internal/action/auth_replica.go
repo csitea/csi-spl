@@ -53,7 +53,12 @@ type AuthReplicaArgs struct {
 	Dir          string    // publish: the files to send; fetch: where they land
 	AccountLabel string    // publish: acct-<8 hex>
 	ExpiresAt    time.Time // publish: the sign-in's expiry
-	Hub          *hubclient.Client
+	// SignedInAt (publish): a human signed in on this box then; zero = a
+	// renewal. BaseGen: the stored sign-in generation the box last saw
+	// before it (SPL-8158, the newest login wins).
+	SignedInAt time.Time
+	BaseGen    int64
+	Hub        *hubclient.Client
 }
 
 func (in AuthReplicaArgs) hub(cfg *config.Config) *hubclient.Client {
@@ -132,6 +137,7 @@ type AuthReplicaPublishResult struct {
 	Unenrolled  []string `json:"unenrolled"`
 	Files       int      `json:"files"`
 	PublishedAt string   `json:"published_at,omitempty"`
+	SigninGen   int64    `json:"signin_gen,omitempty"`
 }
 
 // AuthReplicaPublish seals in.Dir's files to every other live trusted box
@@ -145,6 +151,9 @@ func AuthReplicaPublish(ctx context.Context, cfg *config.Config, in AuthReplicaA
 	}
 	if !store.ValidAccountLabel(in.AccountLabel) || in.ExpiresAt.IsZero() {
 		return res, errors.New("--account must be acct-<8 hex> and --expires-at a time")
+	}
+	if in.BaseGen < 0 || (in.BaseGen != 0 && in.SignedInAt.IsZero()) {
+		return res, errors.New("--base-gen is a generation and comes with --signed-in-at")
 	}
 	plain, n, err := packAuthReplica(in.Kind, in.Dir)
 	if err != nil {
@@ -167,19 +176,24 @@ func AuthReplicaPublish(ctx context.Context, cfg *config.Config, in AuthReplicaA
 	for _, r := range rc.Recipients {
 		res.SealedTo = append(res.SealedTo, r.Box)
 	}
-	row, _ := json.Marshal(wire.AuthReplicaPut{Kind: in.Kind, Sealed: sealed, Recipients: keys,
-		AccountLabel: in.AccountLabel, ExpiresAt: in.ExpiresAt.UTC().Format(time.RFC3339)})
+	put := wire.AuthReplicaPut{Kind: in.Kind, Sealed: sealed, Recipients: keys,
+		AccountLabel: in.AccountLabel, ExpiresAt: in.ExpiresAt.UTC().Format(time.RFC3339)}
+	if !in.SignedInAt.IsZero() {
+		put.SignedInAt, put.BaseGen = in.SignedInAt.UTC().Format(time.RFC3339), in.BaseGen
+	}
+	row, _ := json.Marshal(put)
 	raw, err := in.hub(cfg).Lane(ctx, wire.AuthReplicaOpPut, "", row)
 	if err != nil {
 		return res, err
 	}
 	var ans struct {
 		PublishedAt string `json:"published_at"`
+		SigninGen   int64  `json:"signin_gen"`
 	}
 	if json.Unmarshal(raw, &ans) != nil || ans.PublishedAt == "" {
 		return res, errors.New("hub answer to the publish is not {kind, published_at}")
 	}
-	res.State, res.PublishedAt = "published", ans.PublishedAt
+	res.State, res.PublishedAt, res.SigninGen = "published", ans.PublishedAt, ans.SigninGen
 	return res, nil
 }
 
@@ -253,6 +267,8 @@ type AuthReplicaFetchResult struct {
 	AccountLabel string   `json:"account_label"`
 	ExpiresAt    string   `json:"expires_at"`
 	PublishedAt  string   `json:"published_at"`
+	SigninGen    int64    `json:"signin_gen,omitempty"`
+	SignedInAt   string   `json:"signed_in_at,omitempty"`
 	Files        []string `json:"files"`
 }
 
@@ -291,7 +307,8 @@ func AuthReplicaFetch(ctx context.Context, cfg *config.Config, in AuthReplicaArg
 	if err != nil {
 		return res, err
 	}
-	return AuthReplicaFetchResult{Kind: c.Kind, AccountLabel: c.AccountLabel, ExpiresAt: c.ExpiresAt, PublishedAt: c.PublishedAt, Files: names}, nil
+	return AuthReplicaFetchResult{Kind: c.Kind, AccountLabel: c.AccountLabel, ExpiresAt: c.ExpiresAt, PublishedAt: c.PublishedAt,
+		SigninGen: c.SigninGen, SignedInAt: c.SignedInAt, Files: names}, nil
 }
 
 // loadDeskIdentity reads the desk identity; never makes one (a new key

@@ -19,6 +19,7 @@ import (
 //	auth-replica enroll --kind claude
 //	auth-replica recipients --kind claude
 //	auth-replica publish --kind claude --dir <d> --account acct-<8 hex> --expires-at <RFC 3339 | epoch ms>
+//	                     [--signed-in-at <RFC 3339 | epoch ms> --base-gen <n>]   (a sign-in claim, SPL-8158)
 //	auth-replica fetch --kind claude --dir <d 0700>
 //
 // Each prints one JSON object (names, counts, the account label and times;
@@ -33,10 +34,12 @@ func cmdAuthReplica(cfg *config.Config, args []string) int {
 	dir := fs.String("dir", "", "publish: the sign-in files; fetch: where they land (0700)")
 	account := fs.String("account", "", "publish: the account label acct-<8 hex>")
 	expires := fs.String("expires-at", "", "publish: the sign-in's expiry, RFC 3339 or epoch ms")
+	signedIn := fs.String("signed-in-at", "", "publish: a sign-in claim, when a human signed in here, RFC 3339 or epoch ms")
+	baseGen := fs.Int64("base-gen", 0, "publish: with --signed-in-at, the stored sign-in generation this box last saw")
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 {
 		return fail(usage)
 	}
-	in := action.AuthReplicaArgs{Kind: *kind, Dir: *dir, AccountLabel: *account}
+	in := action.AuthReplicaArgs{Kind: *kind, Dir: *dir, AccountLabel: *account, BaseGen: *baseGen}
 	ctx, stop := interruptible()
 	defer stop()
 	var out any
@@ -47,7 +50,10 @@ func cmdAuthReplica(cfg *config.Config, args []string) int {
 	case "recipients":
 		out, err = action.AuthReplicaRecipients(ctx, cfg, in)
 	case "publish":
-		if in.ExpiresAt, err = parseExpiry(*expires); err == nil {
+		if in.ExpiresAt, err = parseExpiry(*expires); err == nil && *signedIn != "" {
+			in.SignedInAt, err = parseExpiry(*signedIn)
+		}
+		if err == nil {
 			out, err = action.AuthReplicaPublish(ctx, cfg, in)
 		}
 	case "fetch":
@@ -70,7 +76,7 @@ func parseExpiry(s string) (time.Time, error) {
 	}
 	t, err := time.Parse(time.RFC3339, s)
 	if err != nil {
-		return time.Time{}, errors.New("--expires-at must be RFC 3339 or epoch ms")
+		return time.Time{}, errors.New("--expires-at and --signed-in-at must be RFC 3339 or epoch ms")
 	}
 	return t, nil
 }

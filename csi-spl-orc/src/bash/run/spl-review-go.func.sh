@@ -966,10 +966,14 @@ for l in sys.stdin.read().split("\n"):
 # next) is kept, and so is every other clause (`..., then apply step 019`);
 # (2) `apply` after a rule word and you / we / they (`the rule you apply`)
 # when the sentence names no target (prd, dev, db, step, terraform, IAM, ...);
-# (3) `ENV=prd` in a sentence whose every action or make target is a render
-# or a plan (do_tpl_gen, do-generate-config-for-step, do_tf_plan /
-# do-tf-plan) and that holds no DRY_RUN=0, apply / applying, production, or
-# other command. Any other shape still holds.
+# (3) `ENV=prd` in a sentence that names a render or a plan (do_tpl_gen,
+# do-generate-config-for-step, do_tf_plan / do-tf-plan) and holds nothing
+# else: once its render commands (`[cd <dir> &&] [ENV=.. STEP=..] ./run -a
+# <render>` or `make <render>`), bare ENV=dev / ENV=prd and `git diff
+# [--flags]` are cut, every word left is on a closed list of prose words
+# (and, then, re-render, the files, only after committing them, ...), so a
+# second command (`then helm upgrade x`, `git push origin master`) holds.
+# Any other shape still holds.
 _spl_review_go_not_task() {
   python3 -c '
 import re, sys
@@ -980,9 +984,17 @@ CMD = re.compile(r"(?i)(?:\./run|&&|-a\s+do_|\bdo[-_][\w-]+|\b(?:terraform|gclou
 KEY = re.compile(r"DRY_RUN=0|ENV=prd")
 TGT = re.compile(r"(?i)\b(?:prd|prod|production|dev|live|database|db|schema|sql|migrations?|steps?|terraform|tf|tfvars|gcp|cloud|iam|billing|infra|provision)\b")
 RULE = re.compile(r"(?i)(\b(?:rules?|criteria|criterion|heuristics?|polic(?:y|ies)|logic|conventions?)\s+(?:you|we|they)\s+)apply\b")
-ACT = re.compile(r"(?i)\bdo[-_][\w-]+")
-RENDER = {"do_tpl_gen", "do-generate-config-for-step", "do_generate_config_for_step", "do_tf_plan", "do-tf-plan"}
-OTHER = re.compile(r"(?i)DRY_RUN=0|\bappl(?:y|ies|ied|ying)\b|\bproduction\b|\b(?:terraform|gcloud|psql|kubectl|curl|ssh|docker|sudo)\b")
+RENDER = r"(?:do_tpl_gen|do[-_]generate[-_]config[-_]for[-_]step|do[-_]tf[-_]plan)(?![\w-])"
+SAFE = re.compile(r"(?:\bcd\s+[\w./-]+\s+&&\s+)?(?:\b(?:ENV=(?:dev|prd)|STEP=[\w-]+)\s+)*(?:\./run\s+-a\s+|\bmake\s+)" + RENDER
+                  + r"|\bENV=(?:dev|prd)\b|\bgit\s+diff(?:\s+--[\w-]+)*")
+WORDS = {"and", "or", "then", "re-render", "rerender", "render", "renders", "rendered", "rendering", "the", "a", "an",
+         "file", "files", "only", "after", "before", "committing", "committed", "them", "it", "its", "on", "in", "of",
+         "for", "both", "with", "check", "output", "-"}
+def render_only(s):
+    if not re.search(RENDER, s):
+        return False
+    rest = SAFE.sub(" ", s)
+    return all(w.lower() in WORDS for w in re.findall(r"[^\s`.,;:()!?*>\d]+", rest))
 def defer(c):
     if OPEN.match(c):
         return False
@@ -993,8 +1005,7 @@ def one(s):
         s = "".join(" " if defer(c.rstrip(",;:")) else c for c in cl)
     if not TGT.search(RULE.sub(r"\1", s)):
         s = RULE.sub(r"\1", s)
-    acts = {a.lower() for a in ACT.findall(s)}
-    if acts and acts <= RENDER and not OTHER.search(s):
+    if render_only(s):
         s = s.replace("ENV=prd", "")
     return s
 for l in sys.stdin.read().split("\n"):

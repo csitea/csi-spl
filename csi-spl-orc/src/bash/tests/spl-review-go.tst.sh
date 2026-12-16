@@ -2309,14 +2309,21 @@ b52 ctrl_w1_then_bare_do 1 $'## Do\n1. The owner\'s GO is the gate, you never ru
 b52 ctrl_w2_no_space 1 $'## Do\n1. The owner\'s GO form is raised, you never run it yourself.Then ENV=prd apply step 019.'
 b52 ctrl_w3_applying 1 $'## Do\n1. ENV=prd ./run -a do_tpl_gen then applying to production.'
 b52 ctrl_w2_bang_apply 1 $'## Do\n1. The owner\'s GO is the gate, you never run it yourself!Apply step 019.'
+# g-761 W4 (R7 951cc0ef on ea27a95f3d): a render beside any second command
+# holds; the prose after a render is a closed word list, not a ban list
+b52 ctrl_w4_helm 1 $'## Do\n1. ENV=prd ./run -a do_tpl_gen then helm upgrade x.'
+b52 ctrl_w4_aws 1 $'## Do\n1. Run `ENV=prd ./run -a do_tpl_gen` and `aws s3 sync out s3://b`.'
+b52 ctrl_w4_gh 1 $'## Do\n- `ENV=prd ./run -a do_tpl_gen`, then `gh workflow run deploy.yml`.'
+b52 ctrl_w4_git_push 1 $'## Do\n2. Re-render: `cd csi-spl-iac && ENV=dev ./run -a do_tpl_gen` and `ENV=prd`, then `git push origin master`.'
+b52 ctrl_w4_make_other 1 $'## Do\n1. `ENV=prd make do-tf-plan` then `ENV=prd make do-x`.'
 # shellcheck disable=SC2016 # the script is single-quoted on purpose
 env SPOOL_ROOT="$S" bash -c 'source "$1" || exit 97
   for b in "$2"/*.md; do _spl_review_go_owner_go "$b" c-002 >/dev/null; r=$?; echo "$(basename "$b" .md) $r"; done' _ "$FUNC" "$B52" >"$T/b52.out" 2>&1
 bad=$(awk '{ split($1, w, "-"); if (w[1] != $2) print }' "$T/b52.out")
 n=$(wc -l <"$T/b52.out")
-[[ -z "$bad" && $n == 18 ]] &&
-  pass "52. RED CONTROL: the 3 false-hold lines pass the owner-go scan, the 15 owner-gated controls hold" ||
-  fail "52. scan n=$n (want 18), wrong: ${bad:-none} out=$(head -c 600 "$T/b52.out")"
+[[ -z "$bad" && $n == 23 ]] &&
+  pass "52. RED CONTROL: the 3 false-hold lines pass the owner-go scan, the 20 owner-gated controls hold" ||
+  fail "52. scan n=$n (want 23), wrong: ${bad:-none} out=$(head -c 600 "$T/b52.out")"
 for p in red_8002_go_form red_8085_rule red_8083_render; do
   reset; abrief c-222 "$(cat "$B52/0-$p.md")"
   rlog g-111 "bash csi-spl-orc/src/bash/tests/foo.tst.sh"

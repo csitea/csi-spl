@@ -1047,7 +1047,7 @@ spl_lane_issue_source_msgs() {
       sub(/^[[:space:]]*(\*\*)?source-msg(\*\*)?:(\*\*)?[[:space:]]*(\*\*)?/, "", s)
       sub(/[[:space:]].*$/, "", s)
       gsub(/^\*\*|\*\*$/, "", s)
-      if (s ~ /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/ && !seen[s]++) print s
+      if (split(s, p, "-") == 5 && length(p[1]) == 8 && length(p[2]) == 4 && length(p[3]) == 4 && length(p[4]) == 4 && length(p[5]) == 12 && s ~ /^[0-9a-f-]+$/ && !seen[s]++) print s
     }
   ' "$1"
 }

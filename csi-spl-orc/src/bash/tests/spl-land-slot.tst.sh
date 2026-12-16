@@ -29,6 +29,8 @@
 #   9. the wait (R7 a-992 W2): fetch blips while a claim is live keep the
 #      push waiting; LAND_SLOT_FETCH_FAILS failures in a row return 1
 #  10. prune: a claim capped (never released) over 24 h ago is deleted
+#  11. mawk traditional awk (no {n} regex intervals): claim still picks the
+#      next slot above existing refs/land-slot/NNNNNN claims
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -107,7 +109,7 @@ on_origin() { git --git-dir="$B" merge-base --is-ancestor "$1" master 2>/dev/nul
 logged() { grep -q "$2" "$T/state-$1/log" 2>/dev/null; }
 ref_on_origin() { git --git-dir="$B" rev-parse -q --verify "$1" >/dev/null; }
 msg_of() { git --git-dir="$B" log -1 --format=%B "$1" 2>/dev/null; }
-top_claim() { git --git-dir="$B" for-each-ref --format='%(refname:lstrip=2)' refs/land-slot/ | awk '/^[0-9]{6}$/ && $0 > t { t = $0 } END { print t }'; }
+top_claim() { git --git-dir="$B" for-each-ref --format='%(refname:lstrip=2)' refs/land-slot/ | awk '/^[0-9][0-9][0-9][0-9][0-9][0-9]$/ && $0 > t { t = $0 } END { print t }'; }
 
 # 1. the schedule
 out="$(printf '%s\n' '000001 100 50 a@x -' '000002 110 50 b@x 170' '000003 120 50 c@x -' '000004 130 50 d@x 140' |
@@ -266,6 +268,23 @@ slot LAND_SLOT_CMD=claim LAND_SLOT_AGENT=p@tb LAND_SLOT_CAP_S=1 DRY_RUN=0 >/dev/
 slot LAND_SLOT_CMD=release LAND_SLOT_SEQ="$seq10" DRY_RUN=0 >/dev/null
 ! ref_on_origin refs/land-slot/000000 && ref_on_origin "refs/land-slot/$seq10" \
   && pass "10. the release pruned the capped claim 000000 (ended > 24 h ago), kept the highest $seq10" || fail "10. prune: $(git --git-dir="$B" for-each-ref refs/land-slot/)"
+
+# 11. slot pick under traditional awk (no {n} interval support, as on mawk 1.3.4 20200120)
+mkdir -p "$T/trad-awk"
+real_awk="$(command -v awk)"
+cat >"$T/trad-awk/awk" <<EOF
+#!/bin/sh
+if "$real_awk" --traditional '' </dev/null 2>/dev/null; then
+  exec "$real_awk" --traditional "\$@"
+fi
+exec "$real_awk" "\$@"
+EOF
+chmod +x "$T/trad-awk/awk"
+out="$(PATH="$T/trad-awk:$PATH" slot LAND_SLOT_CMD=claim LAND_SLOT_AGENT=m@tb LAND_SLOT_CAP_S=1 DRY_RUN=0)"; rc=$?
+seq11="$(PATH="$T/trad-awk:$PATH" top_claim)"
+want11="$(printf '%06d' $((10#$seq10 + 1)))"
+[ "$rc" -eq 0 ] && [ "$seq11" = "$want11" ] && grep -q "^OK claimed land slot $want11 " <<<"$out" \
+  && pass "11. traditional awk (no {n} intervals) picks $want11 above $seq10" || fail "11. trad-awk (rc $rc, seq11='$seq11' want '$want11'): $out"
 
 echo "-- spl-land-slot.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

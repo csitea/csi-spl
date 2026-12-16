@@ -162,7 +162,7 @@ RETIRED_UTC="$(date -u -d "$NOW" +%Y%m%dT%H%M%SZ)"
 # spool dir's mtime, else now.
 REG="$R/registry.tsv"
 SPAWNED=""
-[ -r "$REG" ] && SPAWNED="$(awk -F'\t' -v id="$ID" '{ k = $1; sub(/@.*/, "", k) } k == id && $5 ~ /^[0-9]{8}T[0-9]{6}Z$/ { s = $5 } END { print s }' "$REG")"
+[ -r "$REG" ] && SPAWNED="$(awk -F'\t' -v id="$ID" '{ k = $1; sub(/@.*/, "", k) } k == id && $5 ~ /^[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z$/ { s = $5 } END { print s }' "$REG")"
 DIR=""
 if [ -L "$R/$ID" ]; then DIR="$(readlink -f "$R/$ID" 2>/dev/null || true)"
 elif [ -d "$R/$ID" ]; then DIR="$R/$ID"; fi
@@ -283,7 +283,7 @@ if [ "$APPLY" = 1 ]; then
     # after the timestamp, so the timestamp is not overwritten by it.
     printf '%s\n' "$rows" | awk -F'\t' -v OFS='\t' -v t="$RETIRED_UTC" '{
       extra = ""
-      if (NF >= 6 && $6 !~ /^[0-9]{8}T[0-9]{6}Z$/) extra = $6
+      if (NF >= 6 && $6 !~ /^[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z$/) extra = $6
       $6 = t
       if (extra != "") $7 = extra
       print

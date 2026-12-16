@@ -145,7 +145,7 @@ spl_spawn_claim_seat_gone() {  # ROW
   at="$(jq -r '.updated_at // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0' <<<"$1")"
   [[ "$at" =~ ^[0-9]+$ ]] && (( at > 0 )) || return 1
   if [[ "$box" == "${ASKS_BOX:-}" ]]; then
-    ret="$(awk -F'\t' -v i="$id" '$1 == i && $6 ~ /^[0-9]{8}T[0-9]{6}Z$/ { print $6 }' "$SPOOL_ROOT/registry.retired.tsv" 2>/dev/null | sort | tail -1)"
+    ret="$(awk -F'\t' -v i="$id" '$1 == i && $6 ~ /^[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z$/ { print $6 }' "$SPOOL_ROOT/registry.retired.tsv" 2>/dev/null | sort | tail -1)"
     if [[ -n "$ret" ]]; then
       ret="$(date -u -d "$(sed -E 's/^(....)(..)(..)T(..)(..)(..)Z$/\1-\2-\3T\4:\5:\6Z/' <<<"$ret")" +%s 2>/dev/null || echo 0)"
       (( ret >= at )) && ev="retired at $(date -u -d "@$ret" +%FT%TZ) on this box"

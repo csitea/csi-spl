@@ -34,7 +34,7 @@ check_help() {
   local page="$1"
   command grep -qF "$domain" "$page" && echo "names the hosted domain (use {{api}} / {{site}})"
   command grep -qE '\b(CLE|GRK|AGY|QWN)-[0-9]+' "$page" && echo "names a legacy agent id"
-  command grep -oE -- '--as [^[:space:]"'"'"'`]+' "$page" | awk '$2 !~ /^[acgmq]-[0-9]{3}$/ { f = 1 } END { exit !f }' &&
+  command grep -oE -- '--as [^[:space:]"'"'"'`]+' "$page" | awk '$2 !~ /^[acgmq]-[0-9][0-9][0-9]$/ { f = 1 } END { exit !f }' &&
     echo "teaches an agent id outside the grammar"
   command grep -qF "'https://{{api}}'" "$page" || echo "SPOOL_HUB_URL is not the {{api}} token"
   command grep -qF 'spool-install/install.sh' "$page" || echo "does not offer the installer"

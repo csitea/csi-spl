@@ -100,7 +100,7 @@ else
   fail "GREEN pack of the real module"
   printf '%s\n' "$out"
 fi
-hash=$(printf '%s\n' "$out" | awk '/^[0-9a-f]{64}$/ { h = $0 } END { print h }')
+hash=$(printf '%s\n' "$out" | awk 'length($0) == 64 && /^[0-9a-f]+$/ { h = $0 } END { print h }')
 archive="$T/green/marketplace-spool-vm.tar.gz"
 if [[ -f "$archive" && -n "$hash" ]]; then
   pass "archive and sha256 printed"

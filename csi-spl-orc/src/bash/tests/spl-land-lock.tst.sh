@@ -83,7 +83,7 @@ on_origin() { git --git-dir="$B" merge-base --is-ancestor "$1" master 2>/dev/nul
 logged() { grep -q "$2" "$T/state-$1/log" 2>/dev/null; }
 ref_on_origin() { git --git-dir="$B" rev-parse -q --verify "$1" >/dev/null; }
 msg_of() { git --git-dir="$B" log -1 --format=%B "$1" 2>/dev/null; }
-top_claim() { git --git-dir="$B" for-each-ref --format='%(refname:lstrip=2)' refs/land-slot/ | awk '/^[0-9]{6}$/ && $0 > t { t = $0 } END { print t }'; }
+top_claim() { git --git-dir="$B" for-each-ref --format='%(refname:lstrip=2)' refs/land-slot/ | awk '/^[0-9][0-9][0-9][0-9][0-9][0-9]$/ && $0 > t { t = $0 } END { print t }'; }
 conc() { SNIPPET='cd "$WT" && _spl_push_master_land_conc origin' in_orc WT="$T/$1" "${@:2}" 2>&1; }
 resync() { git -C "$T/$1" fetch -q origin && git -C "$T/$1" "${G[@]}" rebase -q origin/master; }
 

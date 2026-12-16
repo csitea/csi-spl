@@ -117,7 +117,7 @@ _spl_accepted_close_holder() {
 # unless that msg already has an `accepted-close <msg> action=accepted` line.
 _spl_accepted_close_rows() {
   awk -v a="$2" -v t="$3" '
-    $1 == "PASS" && NF == 7 && $7 ~ /^[0-9a-f]{40}$/ && $5 ~ /^[acgmq]-[0-9][0-9][0-9]$/ && $6 ~ /^[acgmq]-[0-9][0-9][0-9]$/ {
+    $1 == "PASS" && NF == 7 && length($7) == 40 && $7 ~ /^[0-9a-f]+$/ && $5 ~ /^[acgmq]-[0-9][0-9][0-9]$/ && $6 ~ /^[acgmq]-[0-9][0-9][0-9]$/ {
       if ((a == "" || $5 == a) && (t == "" || $4 == t)) { k = $4 SUBSEP $5; if (!(k in row)) ord[++n] = k; row[k] = $3 "\t" $4 "\t" $5 "\t" $6 "\t" $7 "\t" $2 }
     }
     $2 == "accepted-close" && $4 == "action=accepted" { done[$3] = 1 }

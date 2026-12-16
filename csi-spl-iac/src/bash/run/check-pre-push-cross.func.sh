@@ -55,6 +55,7 @@ _PPX_MAP=(
   "provision-052-entry-check.tst.sh csi-spl-orc/src/bash/run/spl-tenant-host-reconcile.func.sh csi-spl-orc/src/bash/run/tf-sweep-steps.func.sh csi-spl-orc/src/bash/run/spl-tenant-host-provision.func.sh csi-spl-orc/src/make/tf-tasks.func.mk"
   "gate10-fail-fast.tst.sh csi-spl-orc/src/bash/scripts/gate-fail-fast.sh"
   "ci-doc-only.tst.sh csi-spl-orc/src/bash/scripts/ci-doc-only.sh"
+  "deploy-overlap-gate.tst.sh csi-spl-orc/src/bash/scripts/wui-catchup-target.sh csi-spl-orc/src/bash/scripts/hub-deploy-guard.sh"
   "help-connect-agent.tst.sh csi-spl-doc/doc/help README.md"
   "owner-acceptance-register.tst.sh csi-spl-doc/specs/031-spool-owner-acceptance csi-spl-orc/src/bash csi-spl-wui/tests csi-spl-api/src/go"
   "compose-healthchecks.tst.sh docker-compose.yml csi-spl-api/src/docker/hub-entrypoint.sh"

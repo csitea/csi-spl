@@ -41,10 +41,12 @@ import (
 //
 // Both ways (the return path, owner HUM-10 poll 884e6c2e Q1 = B, msg
 // 57d3813f): every live trusted box fetches and publishes, and seals to
-// every other live trusted box, the source included. A replica only renews
-// (the same account, a later expiry); the source may also switch the
-// account; store.AuthReplicaGuard checks it under the stored row's lock. A
-// box's fetch of the copy it published itself is own_copy: no ping-pong.
+// every other live trusted box, the source included. A renewal keeps the
+// account (the same account, a later expiry); the newest login wins
+// (SPL-8158): a put with a sign-in claim from any trusted box may switch
+// the account when it is newer than the stored sign-in;
+// store.AuthReplicaGuard checks it under the stored row's lock. A box's
+// fetch of the copy it published itself is own_copy: no ping-pong.
 
 // authReplicaAuditKind is the kind a trust row is audited under (trust is
 // per box, the audit table per kind; claude is the one kind today).
@@ -228,6 +230,7 @@ func (s *Server) arRecipients(ctx context.Context, st store.AuthReplica, x *sess
 	case err == nil:
 		out.SealedTo, out.ExpiresAt = b.Recipients, b.ExpiresAt.Format(time.RFC3339)
 		out.AccountLabel, out.PublishedBy = b.AccountLabel, b.PublishedBy
+		out.SigninGen, out.SignedInAt = b.SigninGen, b.SignedInAt.Format(time.RFC3339)
 	case !errors.Is(err, store.ErrNotFound):
 		s.o.Log.Error().Err(err).Str("tenant", x.tenant).Msg("auth_replica.blob_read")
 		return nil, &issueErr{http.StatusInternalServerError, "internal", "stored copy unavailable"}
@@ -242,11 +245,20 @@ func arPutIn(lane json.RawMessage, box string, now time.Time) (store.AuthReplica
 		return store.AuthReplicaBlob{}, &issueErr{http.StatusBadRequest, "bad_frame", d}
 	}
 	if err := json.Unmarshal(lane, &in); err != nil {
-		return bad("lane must be {kind, sealed, recipients, account_label, expires_at}")
+		return bad("lane must be {kind, sealed, recipients, account_label, expires_at[, signed_in_at, base_gen]}")
 	}
 	exp, err := time.Parse(time.RFC3339, in.ExpiresAt)
 	b := store.AuthReplicaBlob{Kind: in.Kind, Sealed: in.Sealed, Recipients: in.Recipients, AccountLabel: in.AccountLabel,
 		ExpiresAt: exp, PublishedBy: box, PublishedAt: now}
+	if in.SignedInAt != "" {
+		at, aerr := time.Parse(time.RFC3339, in.SignedInAt)
+		if aerr != nil || in.BaseGen < 0 {
+			return bad("signed_in_at must be an RFC 3339 time and base_gen a generation")
+		}
+		b.SignIn = &store.AuthReplicaSignIn{At: at, BaseGen: in.BaseGen}
+	} else if in.BaseGen != 0 {
+		return bad("base_gen comes with signed_in_at")
+	}
 	switch {
 	case !slices.Contains(store.AuthReplicaKinds, in.Kind):
 		return store.AuthReplicaBlob{}, &issueErr{http.StatusBadRequest, "bad_kind", "not an auth replica kind"}
@@ -270,8 +282,9 @@ func arPutIn(lane json.RawMessage, box string, now time.Time) (store.AuthReplica
 // arPut stores a live trusted box's newly sealed copy. Every recipient must
 // be another live trusted box's current desk recipient (recipients_changed
 // otherwise: the box reads them again and re-seals); the store's guard
-// refuses what this box's role may not store (no_blob, other_account,
-// not_newer). A refusal is one audit row too.
+// refuses what this box may not store (no_blob, other_account, not_newer;
+// a sign-in claim: stale_signin, signin_future). A refusal is one audit row
+// too; a stored sign-in claim is audited as result signin.
 func (s *Server) arPut(ctx context.Context, st store.AuthReplica, x *session, lane json.RawMessage) (any, *issueErr) {
 	b, ae := arPutIn(lane, x.box, s.o.Now())
 	if ae != nil {
@@ -295,7 +308,7 @@ func (s *Server) arPut(ctx context.Context, st store.AuthReplica, x *session, la
 			return nil, &issueErr{http.StatusConflict, "recipients_changed", "a recipient is no other live trusted box's desk key: read the recipients again"}
 		}
 	}
-	perr := st.PutAuthReplicaBlob(ctx, x.tenant, b, store.AuthReplicaGuard{Replica: tb.Role == store.AuthReplicaReplica})
+	gen, perr := st.PutAuthReplicaBlob(ctx, x.tenant, b, store.AuthReplicaGuard{Replica: tb.Role == store.AuthReplicaReplica, Now: s.o.Now()})
 	if ae := arGuardErr(perr); ae != nil {
 		if ae.token == "internal" {
 			s.o.Log.Error().Err(perr).Str("tenant", x.tenant).Str("box", x.box).Str("kind", b.Kind).Msg("auth_replica.put")
@@ -303,10 +316,14 @@ func (s *Server) arPut(ctx context.Context, st store.AuthReplica, x *session, la
 		s.arAudit(ctx, st, x.tenant, store.AuthReplicaAudit{Kind: b.Kind, Box: x.box, Op: "publish", Actor: x.box, Result: ae.token, AccountLabel: b.AccountLabel})
 		return nil, ae
 	}
-	s.arAudit(ctx, st, x.tenant, store.AuthReplicaAudit{Kind: b.Kind, Box: x.box, Op: "publish", Actor: x.box, Result: "ok", AccountLabel: b.AccountLabel})
+	result := "ok"
+	if b.SignIn != nil {
+		result = "signin"
+	}
+	s.arAudit(ctx, st, x.tenant, store.AuthReplicaAudit{Kind: b.Kind, Box: x.box, Op: "publish", Actor: x.box, Result: result, AccountLabel: b.AccountLabel})
 	s.o.Log.Info().Str("tenant", x.tenant).Str("box", x.box).Str("kind", b.Kind).Str("account", b.AccountLabel).
-		Int("recipients", len(b.Recipients)).Msg("auth_replica.published")
-	return map[string]string{"kind": b.Kind, "published_at": b.PublishedAt.UTC().Format(time.RFC3339)}, nil
+		Int("recipients", len(b.Recipients)).Int64("signin_gen", gen).Bool("signin", b.SignIn != nil).Msg("auth_replica.published")
+	return map[string]any{"kind": b.Kind, "published_at": b.PublishedAt.UTC().Format(time.RFC3339), "signin_gen": gen}, nil
 }
 
 // arGuardErr is the refusal of a guarded put's error, nil = stored.
@@ -317,9 +334,13 @@ func arGuardErr(err error) *issueErr {
 	case errors.Is(err, store.ErrAuthReplicaNoBlob):
 		return &issueErr{http.StatusConflict, "no_blob", "no stored sign-in to renew: the source publishes first"}
 	case errors.Is(err, store.ErrAuthReplicaOtherAccount):
-		return &issueErr{http.StatusConflict, "other_account", "the stored sign-in is of another account: only the source switches it"}
+		return &issueErr{http.StatusConflict, "other_account", "the stored sign-in is of another account: only a sign-in switches it"}
 	case errors.Is(err, store.ErrAuthReplicaNotNewer):
 		return &issueErr{http.StatusConflict, "not_newer", "the stored sign-in of this account expires later"}
+	case errors.Is(err, store.ErrAuthReplicaStaleSignIn):
+		return &issueErr{http.StatusConflict, "stale_signin", "the stored copy is of a newer sign-in: this box takes it"}
+	case errors.Is(err, store.ErrAuthReplicaSignInFuture):
+		return &issueErr{http.StatusConflict, "signin_future", "the sign-in time is ahead of the hub's clock: check this box's clock"}
 	}
 	return &issueErr{http.StatusInternalServerError, "internal", "the sealed copy was not stored"}
 }
@@ -371,7 +392,8 @@ func (s *Server) arGetCopy(ctx context.Context, st store.AuthReplica, tenant, bo
 		return nil, b.AccountLabel, &issueErr{http.StatusConflict, "stale_key", "the stored copy is not sealed to this box's desk key yet: its publisher re-seals it"}
 	}
 	return wire.AuthReplicaSealedCopy{Kind: kind, Sealed: b.Sealed, AccountLabel: b.AccountLabel,
-		ExpiresAt: b.ExpiresAt.Format(time.RFC3339), PublishedAt: b.PublishedAt.Format(time.RFC3339)}, b.AccountLabel, nil
+		ExpiresAt: b.ExpiresAt.Format(time.RFC3339), PublishedAt: b.PublishedAt.Format(time.RFC3339),
+		SigninGen: b.SigninGen, SignedInAt: b.SignedInAt.Format(time.RFC3339)}, b.AccountLabel, nil
 }
 
 // arAudit appends one audit row; a failure is logged, never the answer's.
@@ -430,6 +452,8 @@ type authReplicaBlobView struct {
 	PublishedBy  string `json:"published_by"`
 	PublishedAt  string `json:"published_at"`
 	SealedTo     int    `json:"sealed_to"`
+	SigninGen    int64  `json:"signin_gen"`
+	SignedInAt   string `json:"signed_in_at"`
 }
 
 func (s *Server) handleAuthReplica(w http.ResponseWriter, r *http.Request) {
@@ -458,7 +482,8 @@ func (s *Server) handleAuthReplica(w http.ResponseWriter, r *http.Request) {
 	for _, k := range store.AuthReplicaKinds {
 		if b, err := st.GetAuthReplicaBlob(ctx, tenant, k); err == nil {
 			blobs = append(blobs, authReplicaBlobView{Kind: k, AccountLabel: b.AccountLabel, ExpiresAt: b.ExpiresAt.Format(time.RFC3339),
-				PublishedBy: b.PublishedBy, PublishedAt: b.PublishedAt.Format(time.RFC3339), SealedTo: len(b.Recipients)})
+				PublishedBy: b.PublishedBy, PublishedAt: b.PublishedAt.Format(time.RFC3339), SealedTo: len(b.Recipients),
+				SigninGen: b.SigninGen, SignedInAt: b.SignedInAt.Format(time.RFC3339)})
 		}
 	}
 	sort.Slice(bv, func(i, j int) bool { return bv[i].Box < bv[j].Box })

@@ -49,7 +49,15 @@
 # @description times only, never a byte of the sign-in. The login is the fleet
 # @description agent user's (box.env SPOOL_AGENT_USER, passed to the sync as
 # @description CRED_AGENT_USER), whatever user the cron runs as; none named =
-# @description FATAL, exit 2. Dry run unless DRY_RUN=0.
+# @description FATAL, exit 2. The newest login wins (SPL-8158, spec 058
+# @description section 2.6): a tick inside every_min still fetches when the
+# @description hub holds a newer sign-in of another account; such a copy
+# @description replaces the main login here (CRED_ACCOUNT_SWITCH=1 to the
+# @description sync, every other guard kept) only when the login here is a
+# @description known older one (<state>/login.state: a renewal, a fetched
+# @description copy or a published sign-in of a lower generation, or a
+# @description refused one), never a sign-in made here that the hub has not
+# @description stored yet. Dry run unless DRY_RUN=0.
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param AUTH_REPLICA_FORCE (optional) - 1 = run now, whatever every_min says
 # @param AUTH_REPLICA_ENV (optional) - dev or prd, default box.env SPOOL_FLEET_ENV, else cnf env.box.auth_replicator.fleet.env
@@ -65,7 +73,7 @@
 # @example AUTH_REPLICA_FORCE=1 DRY_RUN=0 ./run -a do_spl_auth_replicator
 #------------------------------------------------------------------------------
 do_spl_auth_replicator() {
-  local dry="${DRY_RUN:-1}" here st every last now d out rc fsha user before after aexp
+  local dry="${DRY_RUN:-1}" here st every last now d out rc fsha user before after aexp sw
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   user="$(spl_auth_replica_agent_user 2>&1)" || { _ar_say "$user"; return 2; }
   here="$(spl_box_key SPOOL_BOX_TAG)"
@@ -75,7 +83,7 @@ do_spl_auth_replicator() {
   every="$(spl_auth_replica_cnf every_min 30)"
   [[ "$every" =~ ^[1-9][0-9]*$ ]] || { _ar_say "FATAL cnf env.box.auth_replicator.every_min must be minutes, got '$every'"; return 1; }
   now="$(date +%s)"; last="$(cat "$st/replicator.last" 2>/dev/null)"
-  if [[ "${AUTH_REPLICA_FORCE:-0}" != 1 && "$last" =~ ^[0-9]+$ ]] && ((now - last < every * 60)) && ! _ar_expiring "$user" "$now"; then
+  if [[ "${AUTH_REPLICA_FORCE:-0}" != 1 && "$last" =~ ^[0-9]+$ ]] && ((now - last < every * 60)) && ! _ar_expiring "$user" "$now" && ! _arn_hub_newer "$st" "$user"; then
     _ar_say "skip: the last fetch was $(((now - last) / 60)) min ago (every $every min)"; return 0
   fi
   d="$(spl_auth_replica_tmpdir)" || { _ar_say "FATAL no private temp directory"; return 1; }
@@ -85,13 +93,15 @@ do_spl_auth_replicator() {
   _ar_say "fetched $(jq -r '"\(.account_label) expires \(.expires_at), published \(.published_at)"' <<<"$out" 2>/dev/null)"
   before="$(spl_auth_replica_cred "$user" stat 2>/dev/null | cut -d' ' -f1)"
   fsha="$(sha256sum "$d/$(spl_auth_replica_files files | sed -n 1p)" 2>/dev/null | cut -c1-12)"
+  sw="$(_arn_switch "$st" "$user" "$out" "$dry")"
   CRED_AGENT_USER="$user" CRED_VENDOR=claude CRED_SRC_BOX=auth-replica CRED_DST_BOX="$here" CRED_PEERS="auth-replica=$d" SPOOL_BOX_TAG="$here" \
-    CRED_PEER_CMD="bash $PROJ_PATH/src/bash/scripts/auth-replica-peer.sh" CRED_ALWAYS=1 DRY_RUN="$dry" ${AUTH_REPLICA_SYNC_CMD:-do_spl_agent_cred_sync}
+    CRED_PEER_CMD="bash $PROJ_PATH/src/bash/scripts/auth-replica-peer.sh" CRED_ALWAYS=1 CRED_ACCOUNT_SWITCH="$sw" DRY_RUN="$dry" ${AUTH_REPLICA_SYNC_CMD:-do_spl_agent_cred_sync}
   rc=$?
   rm -rf -- "$d"
   ((dry == 0 && rc == 0)) && printf '%s\n' "$now" >"$st/replicator.last"
   ((dry == 0 && rc == 0)) && [[ -n "$fsha" && "$(spl_auth_replica_cred "$user" stat 2>/dev/null | cut -d' ' -f1)" == "$fsha" ]] &&
     printf '%s\n' "$fsha" >"$st/fetched.sha"
+  ((rc == 0)) && _arn_fetched "$st" "$user" "$fsha" "$out" "$dry"
   ((dry == 0 && rc == 0)) || return "$rc"
   read -r after aexp _ < <(spl_auth_replica_cred "$user" stat 2>/dev/null)
   _ar_say "login ${before:-none} -> ${after:-none}, expires $(_ar_utc "$aexp"), changed=$([[ "${before:-none}" != "${after:-none}" ]] && echo yes || echo no)"

@@ -476,6 +476,37 @@ end post per landed lane (~170 a week per the analysis), not more.
 
 **Undo.** `SPOOL_SEND_ISSUE_LINE=0`; the end post is one revert of its row.
 
+### 2.8 F8: every lane rebased every 5 minutes (SPL-8237)
+
+Owner HUM-10, t1 e30beab4: "rebasing must be done probably each 5 min";
+"git fetch --all -p ; git pull --all ; git rebase -i master", so a lane sees
+the other boxes' in-flight branches.
+
+- **Today**: a lane rebases only when it pushes; on one box at 17:39Z 6 lanes with
+  unlanded work were a median 26 and at most 505 commits behind.
+- **Target**: the box cron row `lane-rebase`
+  (`csi-spl-orc/src/bash/features/spawn-agents/scripts/lane-rebase-tick.sh`),
+  one tick every cnf `env.box.lane_rebase_every_min` minutes (5):
+  1. `git fetch --all --prune` per repository;
+  2. per live lane with unlanded commits: `git pull --rebase` when its own
+     upstream is ahead, then `git rebase origin/master`, in its worktree,
+     under the committer of its HEAD; never `-i`, `-X`, `--autostash`, a
+     merge commit or a push;
+  3. the overlap: each `origin/review/*` and `origin/wip/*` branch of another
+     lane that is live in the fleet lane map (`lane-map.sh`) and whose
+     `git merge-tree --write-tree HEAD <branch>` conflicts makes one line
+     `OVERLAP <branch> <lane> <files>`, sent once per branch head to the lane,
+     which talks to that lane (c-001 cc only when they cannot agree).
+- **Rule it keeps**: never under a running check or land push (the pre-push
+  pidfile, the push worker lock), never over uncommitted work, a rebase in
+  progress or a detached HEAD: one `SKIP` line. A conflict: `git rebase
+  --abort`, the branch is back where it was, one `REBASE-CONFLICT` note per
+  HEAD; the lane resolves it within its issue's scope.
+- **Measure**: the tick's last line, `lanes= rebased= skipped= conflicts=
+  overlaps= median_behind= max_behind=`, in `lane-rebase/cron.log`.
+- **Undo**: remove the row's crontab line (`# csi-spl:box-cron:lane-rebase`),
+  or raise the cnf cadence.
+
 ## 3. Interactions
 
 1. **F1 x F6.** F1's "quick tests before review" and F6's "full module suite
@@ -640,4 +671,4 @@ file is in a live lane.
    a sender sends only as its own proven id, seats included, a box job as
    any (`SPEC-spool-fleet-roles.md` 4.2.1).
 
-<!-- version: 0.4 · updated: 2026-12-12 · last-edit: 2026-12-12T14:45:00Z -->
+<!-- version: 0.5 · updated: 2026-12-16 · last-edit: 2026-12-16T19:50:00Z -->

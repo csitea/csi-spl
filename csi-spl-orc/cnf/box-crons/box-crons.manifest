@@ -68,6 +68,9 @@ issue-key-rate    | 53 6 * * 1      | src/bash/scripts/issue-key-rate-cron.sh   
 # SPL-8010: the main checkout every other row (and ~25 more lines) runs from follows trunk on its own, not only on a spawn;
 # fast-forward only: a dirty, off-trunk or diverged checkout is reported once and left as it is
 main-checkout-ff  | */5 * * * *     | src/bash/scripts/main-checkout-ff-cron.sh               | main-checkout-ff/cron.log |
+# SPL-8237 (owner HUM-10, t1 e30beab4): every cnf env.box.lane_rebase_every_min minutes (5) fetch --all --prune, rebase each lane
+# with unlanded commits onto origin/master (never mid-check or mid-push; a conflict aborted + noted), note other lanes' overlapping branches
+lane-rebase       | * * * * *       | src/bash/features/spawn-agents/scripts/lane-rebase-tick.sh | lane-rebase/cron.log |
 gc                | * * * * *       | src/bash/scripts/gc-cron.sh                             | gc/cron.log           |
 reverse-tunnel    | * * * * *       | src/bash/scripts/reverse-tunnel-cron.sh                 | reverse-tunnel/cron.log | | | tunnel
 token-burn        | * * * * *       | src/bash/scripts/token-burn-collect-cron.sh             | token-burn/cron.log   | | desk

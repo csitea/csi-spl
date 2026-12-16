@@ -590,6 +590,19 @@ tcw_red_jobs() {
 # 179 3.3.2 step 4: lifetime/issue-end "onhold<TAB>discussion paused by ...")
 # exits "paused", never fail:F3: a pause is no vendor failure. So does one
 # whose discussion's resources were freed ("resources freed by ...", SPL-7064).
+tcw_is_readonly_review() {
+  local brief="${SPOOL_ROOT}/${AGENT_ID}/lifetime/brief.md" key
+  [[ -r "$brief" ]] && grep -qiE '^[-*_ >]*read-only:' "$brief" || return 1
+  if ! declare -F li_review_lane >/dev/null; then
+    local li
+    li="$(dirname "$_sp_lib")/lane-issue.inc.sh"
+    # shellcheck source=/dev/null
+    [[ -r "$li" ]] && . "$li" 2>/dev/null
+    declare -F li_review_lane >/dev/null || return 1
+  fi
+  key="$(li_key_of_agent "$SPOOL_ROOT" "$AGENT_ID")"
+  [[ -n "$key" ]] && li_review_lane "$SPOOL_ROOT" "$AGENT_ID" "$key" >/dev/null 2>&1
+}
 tcw_f3_outcome() {
   local wt sha red end
   end="$(sed -n 1p "${SPOOL_ROOT}/${AGENT_ID}/lifetime/issue-end" 2>/dev/null)"
@@ -597,6 +610,11 @@ tcw_f3_outcome() {
     end="${end#*$'\t'}"; echo "paused ${end%%$'\t'*}"; return 0
   fi
   wt="$(tcw_lane_worktree)"
+  if tcw_is_readonly_review; then
+    if [[ -z "$wt" || ! -d "$wt" ]] || [[ "$(git -C "$wt" rev-list --count origin/master..HEAD 2>/dev/null || echo 0)" == 0 ]]; then
+      echo "ok review-only (no commit expected)"; return 0
+    fi
+  fi
   if [[ -z "$wt" || ! -d "$wt" ]]; then echo "fail:F3 no worktree of $AGENT_ID: nothing landed"; return 0; fi
   if ! GIT_TERMINAL_PROMPT=0 timeout 90 bash "$(dirname "$TCW_SELF")/git-fetch-fresh.sh" -C "$wt" --landed >/dev/null 2>&1; then
     echo "fail:F3 git-fetch-fresh.sh --landed non-zero in $wt"; return 0

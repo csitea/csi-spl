@@ -480,29 +480,33 @@ const subjectSQL = `(SELECT CASE WHEN jsonb_typeof(m.msg -> 'body') = 'string' T
 // workspace's links (spec 196 2.4): a link counts when its topic has a live
 // channel line the reader may read (messages_task_received), is no issue
 // discussion and is not archived (archivedTopicHideSQL). Each link is one
-// (topic, tag), so count(*) counts topics.
+// (topic, tag) row with its topic's count of those lines (SPL-8193, the
+// tag list row's count), grouped per slug in Go (topicTagCountsOf).
 func (s *Postgres) ViewTopicTags(ctx context.Context, tenant string, q TopicTagListQuery) ([]TopicTagCount, error) {
 	door, args := "", []any{tenant, q.Now, q.Lobby}
 	if q.Reader != "" {
 		door, args = " AND (d.channel = ANY($4::text[]) OR d.channel = ANY($5::text[]))", append(args, PublicChannels, q.ReaderChannels)
 	}
-	out := []TopicTagCount{}
-	err := s.queryTenant(ctx, tenant, `SELECT tt.slug, count(*)::int FROM topic_tag_links ttl
+	pairs := map[string][]TopicTagTopic{}
+	err := s.queryTenant(ctx, tenant, `SELECT tt.slug, ttl.task_id::text, c.n FROM topic_tag_links ttl
 		JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
-		WHERE ttl.tenant_id = $1 AND ttl.kind = 'topic'
-			AND EXISTS (SELECT 1 FROM messages d WHERE d.tenant_id = $1 AND d.task_id = ttl.task_id
-				AND d.expires_at > $2 AND d.loop_id IS NULL AND d.channel IS NOT NULL`+door+`)
+		CROSS JOIN LATERAL (SELECT count(*)::int AS n FROM messages d WHERE d.tenant_id = $1 AND d.task_id = ttl.task_id
+			AND d.expires_at > $2 AND d.loop_id IS NULL AND d.channel IS NOT NULL`+door+`) c
+		WHERE ttl.tenant_id = $1 AND ttl.kind = 'topic' AND c.n > 0
 			AND NOT EXISTS (SELECT 1 FROM issues i WHERE i.tenant_id = $1 AND i.task_id = ttl.task_id)`+
-		archivedTopicHideSQL("ttl", "$1", "$3")+`
-		GROUP BY tt.slug ORDER BY 2 DESC, tt.slug COLLATE "C"`, args, func(rows pgx.Rows) error {
-		var c TopicTagCount
-		if err := rows.Scan(&c.Slug, &c.Count); err != nil {
+		archivedTopicHideSQL("ttl", "$1", "$3"), args, func(rows pgx.Rows) error {
+		var slug string
+		var tp TopicTagTopic
+		if err := rows.Scan(&slug, &tp.TaskID, &tp.Count); err != nil {
 			return err
 		}
-		out = append(out, c)
+		pairs[slug] = append(pairs[slug], tp)
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return topicTagCountsOf(pairs), nil
 }
 
 // ViewTopic reads one topic by task_id = $2::uuid (027 T030: the pre-027

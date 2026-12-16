@@ -77,13 +77,14 @@ export function mockListTopics(state, { limit = 50, channel, dm, peer, tags = []
 /** GET /v1/view/topic-tags over the mock: each used tag's channel topics, most used first, then by slug. */
 export function mockListTopicTags(state) {
   const tagsOf = mockTopicTags(state)
-  const live = new Set(topicsFromMessages(state.messages.filter((m) => m.channel)).map((t) => t.task_id))
-  const counts = new Map()
+  const lines = new Map(topicsFromMessages(state.messages.filter((m) => m.channel)).map((t) => [t.task_id, t.count]))
+  const topics = new Map()
   for (const [task, tags] of Object.entries(tagsOf)) {
-    if (!live.has(task)) continue
-    for (const slug of tags) counts.set(slug, (counts.get(slug) || 0) + 1)
+    if (!lines.has(task)) continue
+    for (const slug of tags) topics.set(slug, [...(topics.get(slug) || []), { task_id: task, count: lines.get(task) }])
   }
-  const tags = [...counts].map(([slug, count]) => ({ slug, count }))
+  /* SPL-8193: each row names its topics with their line counts, by task id (the hub's shape) */
+  const tags = [...topics].map(([slug, list]) => ({ slug, count: list.length, topics: list.sort((a, b) => (a.task_id < b.task_id ? -1 : 1)) }))
   tags.sort((a, b) => (b.count - a.count) || (a.slug < b.slug ? -1 : 1))
   return { tags }
 }

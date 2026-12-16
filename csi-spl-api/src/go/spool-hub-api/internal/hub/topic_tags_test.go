@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -329,8 +330,17 @@ func TestTopicTagsViews(t *testing.T) {
 	}
 	want := []any{map[string]any{"slug": "billing", "count": float64(3)}, map[string]any{"slug": "q4", "count": float64(2)},
 		map[string]any{"slug": "urgent", "count": float64(1)}}
-	if code, out := call(t, e, tid, http.MethodGet, "/v1/view/topic-tags", "HUM-2", nil); code != http.StatusOK || !reflect.DeepEqual(out["tags"], want) {
+	code, out := call(t, e, tid, http.MethodGet, "/v1/view/topic-tags", "HUM-2", nil)
+	if code != http.StatusOK || !reflect.DeepEqual(tagSlugCounts(out["tags"]), want) {
 		t.Fatalf("HUM-2 topic-tags: %d %v", code, out)
+	}
+	// SPL-8193: each row names its topics with their line counts; b (two
+	// tags) is under both, the private channel's p under none for HUM-2
+	if got, want := tagRowTopics(out["tags"], "billing"), sortedTopics(map[string]float64{a: 1, b: 1, c: 1}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("billing topics %v, want %v", got, want)
+	}
+	if got, want := tagRowTopics(out["tags"], "urgent"), sortedTopics(map[string]float64{b: 1}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("urgent topics %v, want %v", got, want)
 	}
 	if _, out := call(t, e, tid, http.MethodGet, "/v1/view/topic-tags", "HUM-3", nil); len(asSlice(out["tags"])) != 4 {
 		t.Fatalf("CONTROL: the private channel's member sees its tags: %v", out)
@@ -479,8 +489,47 @@ func TestTopicTagsModeratedCounts(t *testing.T) {
 		{"HUM-2", []any{map[string]any{"slug": "billing", "count": float64(1)}}},
 		{"HUM-8", []any{map[string]any{"slug": "billing", "count": float64(2)}, map[string]any{"slug": "hidden-only", "count": float64(1)}}},
 	} {
-		if code, out := call(t, e, demo, http.MethodGet, "/v1/view/topic-tags", c.as, nil); code != http.StatusOK || !reflect.DeepEqual(out["tags"], c.want) {
+		if code, out := call(t, e, demo, http.MethodGet, "/v1/view/topic-tags", c.as, nil); code != http.StatusOK || !reflect.DeepEqual(tagSlugCounts(out["tags"]), c.want) {
 			t.Errorf("%s: %d %v, want %v", c.as, code, out["tags"], c.want)
 		}
 	}
+	// SPL-8193: the recount keeps only the kept topics on the row
+	_, out := call(t, e, demo, http.MethodGet, "/v1/view/topic-tags", "HUM-2", nil)
+	if got, want := tagRowTopics(out["tags"], "billing"), sortedTopics(map[string]float64{b: 1}); !reflect.DeepEqual(got, want) {
+		t.Errorf("HUM-2 billing topics %v, want %v", got, want)
+	}
+}
+
+// tagSlugCounts is a topic-tags answer's rows without their topics.
+func tagSlugCounts(tags any) []any {
+	out := []any{}
+	for _, r := range asSlice(tags) {
+		m, _ := r.(map[string]any)
+		out = append(out, map[string]any{"slug": m["slug"], "count": m["count"]})
+	}
+	return out
+}
+
+// tagRowTopics is the topics of the row slug, as decoded JSON.
+func tagRowTopics(tags any, slug string) []any {
+	for _, r := range asSlice(tags) {
+		if m, _ := r.(map[string]any); m["slug"] == slug {
+			return asSlice(m["topics"])
+		}
+	}
+	return nil
+}
+
+// sortedTopics is the JSON topics a row should carry: by task id.
+func sortedTopics(counts map[string]float64) []any {
+	ids := make([]string, 0, len(counts))
+	for id := range counts {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out := []any{}
+	for _, id := range ids {
+		out = append(out, map[string]any{"task_id": id, "count": counts[id]})
+	}
+	return out
 }

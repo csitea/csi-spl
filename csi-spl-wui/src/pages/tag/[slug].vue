@@ -73,6 +73,7 @@
         :loading="loading"
         :failed="false"
         :count-for="repliesOf"
+        :unread-for="unreadOf"
         always-topic
         clickable
         open-button
@@ -103,7 +104,8 @@ import { useSpoolEvents } from '~/composables/useSpoolEvents'
 import { useMobileStack } from '~/composables/useMobileStack'
 import { useTopicRoute } from '~/composables/useTopicRoute'
 import { useSubmitKey } from '~/composables/useSubmitKey'
-import { formatTagSlugsParam, parseTagSlugsParam, toggleTagSlug } from '~/utils/topic-tags'
+import { useNotificationStore } from '~/stores/notification'
+import { formatTagSlugsParam, parseTagSlugsParam, toggleTagSlug, topicReplies } from '~/utils/topic-tags'
 import { tagSuggestions } from '~/utils/tag-match'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import type { SpoolMessage, TopicRow } from '~/types/spool'
@@ -150,7 +152,11 @@ watch(() => store.topics, (list) => { void readOpeners(list as TaggedRow[]) }, {
 /* the hub's order (newest activity first); LiveFeed turns it for newest-last */
 const rows = computed(() => store.topics.map((r) => openers.value[r.task_id]).filter((m): m is SpoolMessage => Boolean(m)))
 const countOf = computed(() => new Map(store.topics.map((r) => [r.task_id, Number(r.count) || 0])))
-const repliesOf = (taskId: string) => Math.max(0, (countOf.value.get(taskId) || 0) - 1)
+const repliesOf = (taskId: string) => topicReplies(countOf.value.get(taskId))
+/* SPL-8193 (owner, t1 76886cfb): each card's "<new>/<total>" as on a
+   channel's topic list (MessageFeed.vue), the same topicUnread rule */
+const notes = useNotificationStore()
+const unreadOf = (taskId: string) => notes.topicUnread(taskId, repliesOf(taskId))
 
 const loading = ref(false)
 const loadingOlder = ref(false)

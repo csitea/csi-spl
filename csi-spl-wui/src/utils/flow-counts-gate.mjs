@@ -73,8 +73,9 @@ export function flowCountsGate(o) {
     /** Read the counts after `ms` (default: the settle); one read at a time. */
     ask(ms = settleMs) {
       if (inflight) return inflight
-      if (timer) return Promise.resolve()
+      // A frame before this ask predates the reconnect: the due read still runs.
       fresh = false
+      if (timer) return Promise.resolve()
       if (ms <= 0) return run()
       due(ms)
       return Promise.resolve()

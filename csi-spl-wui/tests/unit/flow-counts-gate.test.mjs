@@ -151,6 +151,18 @@ describe('after a 503 view_timeout', () => {
     await t.tick(COUNTS_BACKOFF_MS[0])
     assert.equal(r.calls, 1)
   })
+  it('a reconnect after that frame still gets the retry (review N1)', async () => {
+    const t = clock()
+    const r = reader((n) => (n === 1 ? busy503() : {}))
+    const g = flowCountsGate({ read: r.read, timers: t })
+    void g.ask(0)
+    await settle()
+    g.fresh()
+    void g.ask()
+    await t.tick(COUNTS_BACKOFF_MS[0])
+    assert.equal(r.calls, 2)
+    assert.equal(t.pending(), 0)
+  })
   it('another refusal (403) does not retry', async () => {
     const t = clock()
     const r = reader(() => Object.assign(new Error('spool 403'), { status: 403 }))

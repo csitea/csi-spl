@@ -281,6 +281,8 @@
 # @param SPAWN_PLACE_SEAT_ALARM_GAP_MIN (optional) - minutes between two such alarms at least; a seat due meanwhile goes in the next one, default 30
 # @param SPAWN_PLACE_LOCK_MIN (optional) - minutes a placing request may stay unclosed before it goes back in line, default 30
 # @param SPAWN_PLACE_GAP_MIN (optional) - minutes between two placements at most (the ceiling), default 10
+# @param SPAWN_PREEMPT (optional) - dry (default until the resume, row B16c, is built: a pause with no resume strands the lane): only names the victim; live: a priority 1 head on a window-ceiling or load hold pauses one priority 3..5 lane of this box (spec 150 3.4.1, row B16b); off: neither
+# @param SPAWN_PREEMPT_COOLDOWN_MIN (optional) - minutes before the same priority 1 ask may pause a second lane, default 10
 # @param SPAWN_PLACE_HOLD_TRIES (optional) - rows one tick tries while the launcher answers HOLD (SPL-4265), default 5
 # @param SPAWN_PLACE_DARK_RETRY_MIN (optional) - minutes before a box that gave no reply is tried again (SPL-5143), default 30
 # @param SPAWN_PLACE_DARK_ALARM_MIN (optional) - minutes a row waits on a silent box before its one blocker to the holder (SPL-5143), default 120
@@ -424,6 +426,7 @@ spl_spawn_place_tick() {  # HOLDER [home]
   [[ -n "$head" ]] || { do_log "INFO the spawn queue is empty, or holds only asks for the holder while one is with it, or only asks the priority barrier holds"; return 0; }
   if why="$(spl_spawn_place_no_room)"; then
     spl_spawn_place_seat_take "$holder" "$rows" "$why" && return 0
+    [[ -z "$home" ]] && spl_spawn_place_preempt_take "$holder" "$head" "$rows" "$why" && return 0
     do_log "INFO hold: $why; ask $(jq -r '.ask_id[0:8]' <<<"$head") stays position $(jq -r '"\(.position) of \(.queue_len)"' <<<"$head")"
     return 0
   fi
@@ -1191,6 +1194,57 @@ spl_spawn_place_no_room() {
   [[ "$pick" == hold* ]] && { printf 'the fleet load target says %s' "$pick"; return 0; }
   SPAWN_PLACE_ROOM="windows $n/$ceil, load pick ${pick:-unknown}"
   return 1
+}
+
+# 3a. The holder's tick on a hold WHY: when spl_spawn_place_preempt paused a
+# lane for HEAD, re-checks room with SPAWN_PLACE_GAP_MIN=0 and takes the
+# head now (the gap skipped), or logs the hold left; 0. 1: nothing paused.
+spl_spawn_place_preempt_take() {  # HOLDER HEAD ROWS WHY
+  local why head="$2"
+  spl_spawn_place_preempt "$2" "$4" || return 1
+  if why="$(SPAWN_PLACE_GAP_MIN=0 spl_spawn_place_no_room)"; then
+    do_log "INFO hold: $why after the pause; ask $(jq -r '.ask_id[0:8]' <<<"$2") starts when it frees (spec 150 3.4.1)"
+    return 0
+  fi
+  head="$(spl_spawn_place_band "$2" "$3" "$1")"
+  spl_spawn_place_take_next "$1" "$head" "$3"
+  return 0
+}
+
+# 3a. PRIORITY-1 PREEMPTION (spec 150 section 3.4.1, row B16b, case C414a;
+# owner HUM-10 t1 45c362c9 msg 1eeb0f9a "by even pausing prio-04 and prio-05
+# already running lanes", poll 5c77d515 A; poll 42eb27c6 Q7 = A). When HEAD
+# is at effective priority 1 (its own, its discussion's, or a ci row) and WHY
+# is a capacity hold (the agent window ceiling or the fleet load target; not
+# the gap, not an uncountable window list), pauses one running priority 3..5
+# lane of this box (do_spl_lane_preempt DRY_RUN=0, PREEMPT_BOX = this box),
+# then the caller re-checks room with SPAWN_PLACE_GAP_MIN=0: the launch skips
+# the gap. One pause per ask per SPAWN_PREEMPT_COOLDOWN_MIN (10; <asks
+# dir>/.place.preempt "<ask_id>\t<epoch>"), so a load hold that outlives
+# the pause never takes a second lane for the same ask. SPAWN_PREEMPT=dry (the
+# default until the resume, row B16c, is built)
+# only names the victim, =off skips it. 0 when a lane was paused (its
+# "<id>@<box> (...)" in SPAWN_PLACE_PREEMPTED), 1 otherwise.
+spl_spawn_place_preempt() {  # HEAD WHY
+  local ask f now last mode="${SPAWN_PREEMPT:-dry}" out rc=0
+  SPAWN_PLACE_PREEMPTED=""
+  [[ "$mode" == off ]] && return 1
+  jq -e "$SPL_SPAWN_PLACE_PRIO_JQ"' eprio == 1' >/dev/null <<<"$1" || return 1
+  [[ "$2" == "agent windows "*" >= the ceiling "* || "$2" == "the fleet load target says "* ]] || return 1
+  ask="$(jq -r '.ask_id // ""' <<<"$1")"; [[ -n "$ask" ]] || return 1
+  f="$(spool_asks_dir)/.place.preempt"; now="$(date +%s)"
+  last="$(awk -F'\t' -v a="$ask" '$1 == a {e = $2} END {print e + 0}' "$f" 2>/dev/null || echo 0)"
+  if (( now - last < ${SPAWN_PREEMPT_COOLDOWN_MIN:-10} * 60 )); then
+    do_log "INFO priority 1 head: ask ${ask:0:8} paused a lane $(( (now - last) / 60 )) min ago; no second pause before ${SPAWN_PREEMPT_COOLDOWN_MIN:-10} min"; return 1
+  fi
+  do_log "INFO priority 1 head: ask ${ask:0:8} waits on a capacity hold ($2): pausing a priority 3..5 lane (spec 150 3.4.1, SPAWN_PREEMPT=$mode)"
+  out="$(PREEMPT_ASK="$ask" PREEMPT_BOX="$ASKS_BOX" PREEMPT_TOPIC="$(jq -r '.discussion // .topic // ""' <<<"$1")" \
+    DRY_RUN="$([[ "$mode" == live ]] && echo 0 || echo 1)" do_spl_lane_preempt)" || rc=$?
+  [[ "$mode" == live && $rc == 0 ]] && grep -q '^preempt-paused' <<<"$out" || return 1
+  { awk -F'\t' -v a="$ask" '$1 != a' "$f" 2>/dev/null; printf '%s\t%s\n' "$ask" "$now"; } >"$f.$$" && mv -f "$f.$$" "$f"
+  SPAWN_PLACE_PREEMPTED="$(awk -F'\t' '$1 == "preempt-paused" {print $2; exit}' <<<"$out")"
+  do_log "INFO priority 1 head: ask ${ask:0:8} paused $SPAWN_PLACE_PREEMPTED; placing it now, the gap skipped"
+  return 0
 }
 
 # The gap after a launch (SDLC row 06): prints why and returns 0 while it

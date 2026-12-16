@@ -72,8 +72,8 @@ Every op is open to any live trusted box, source or replica.
 |---|---|---|
 | `auth_replica_recipients {kind}` | the desk recipients of every other live trusted box (the source included) by box, the boxes with no desk key (`unenrolled`), and the stored copy's recipients, expiry, account label and publisher | `untrusted`, `revoked` |
 | `auth_replica_enroll {recipient}` | `{state}`: `enrolled`, or `unchanged`. The box registers its own desk key (the public half), kept on its trust row (rdb 0392) | `untrusted`, `revoked`; `repinned` when the session was not signed by the box's current pinned key; `bad_frame` |
-| `auth_replica_put {kind, sealed, recipients, account_label, expires_at}` | `{kind, published_at}` | the above; `recipients_changed` when a recipient is no other live trusted box's current desk key; the rule of 2.2 (`no_blob`, `other_account`, `not_newer`); `bad_frame` (not armored age, over 256 KiB, more than 64 recipients) |
-| `auth_replica_get {kind}` | `{kind, sealed, account_label, expires_at, published_at}` | `untrusted` (never trusted, or another workspace's box), `revoked`, `own_copy` (this box published the stored copy), `stale_key` (the pin has no desk key, or the copy is not sealed to its current one: its publisher re-seals at its next tick), `no_blob` |
+| `auth_replica_put {kind, sealed, recipients, account_label, expires_at[, signed_in_at, base_gen]}` | `{kind, published_at, signin_gen}` | the above; `recipients_changed` when a recipient is no other live trusted box's current desk key; the rule of 2.2 (`no_blob`, `other_account`, `not_newer`, `stale_signin`, `signin_future`); `bad_frame` (not armored age, over 256 KiB, more than 64 recipients) |
+| `auth_replica_get {kind}` | `{kind, sealed, account_label, expires_at, published_at, signin_gen, signed_in_at}` | `untrusted` (never trusted, or another workspace's box), `revoked`, `own_copy` (this box published the stored copy), `stale_key` (the pin has no desk key, or the copy is not sealed to its current one: its publisher re-seals at its next tick), `no_blob` |
 
 **Where a box's desk key comes from (SPL-8077).** A join as a dedicated box
 sends it with the join. A shared box, one that serves several workspaces,
@@ -88,12 +88,18 @@ pin: a re-pinned box enrolls again. A publisher seals to it at its next check
 ### 2.2 What a box may store (both ways)
 
 Checked against the stored copy under its row lock (`store.AuthReplicaGuard`),
-so two boxes publishing at once leave the newer copy, whichever lands first.
+so two boxes publishing at once leave the winner, whichever lands first.
+A put is a renewal, or a sign-in claim (section 2.6).
 
-| publisher | stored |
+| put | stored |
 |---|---|
-| a replica | only a renewal: a stored copy exists (`no_blob`), of the same account label (`other_account`), expiring strictly earlier (`not_newer`); at the same expiry only a re-seal of its own copy |
-| the source | anything but an older copy of the same account (`not_newer`): it may switch the account (the owner's own `/login`) and re-seal at the same expiry |
+| a renewal from a replica | a stored copy exists (`no_blob`), of the same account label (`other_account`), expiring strictly earlier (`not_newer`); at the same expiry only a re-seal of its own copy |
+| a renewal from the source | the first copy; else the same account label (`other_account`) and never an older copy (`not_newer`); re-seals at the same expiry |
+| a sign-in claim, any trusted box | any account, any expiry, when it is newer than the stored sign-in (2.6): `stale_signin`, `signin_future` otherwise |
+
+Until SPL-8158 the source switched the account with a plain publish; it now
+switches it with a sign-in claim like every other box, so a stale source
+cannot put an old account back.
 
 ### 2.3 The owner routes
 
@@ -137,6 +143,88 @@ replicator enrolls its desk key; the source's publish seals to it; the
 replicator's next tick, inside `every_min`, fetches and the real sync copies
 it; login-check probes ok. Red on master before this lane (no enroll, the
 30 min wait): 3 FAIL; `HEAL_RED=noenroll|nowait` replays either gap.
+
+### 2.6 The newest login wins (SPL-8158)
+
+Owner HUM-10, t1 45c362c9: "no no no this requires me to be errorless in my
+actions with the renewal of the login - and this is not the case"
+(928986ac); "all of the edge cases - and not only the happy scenarios must
+be taken into consideration" (f444589e); form e35ddebb, answer 6e8417bd:
+"S — Only the newest-login-wins part". So one sign-in by the owner on ANY
+trusted box, with ANY account (another one after a spent weekly limit, say),
+spreads to every trusted box, and nothing older ever replaces it.
+
+**Two kinds of change.** A login here changes in two ways, and only one of
+them may switch the account:
+
+| change | how the publisher tells it | what it sends |
+|---|---|---|
+| a **sign-in**: a human ran `/login` | the new login's account label differs from the login before it, or there was no login before it | a sign-in claim: `--signed-in-at` (when the publisher saw it) and `--base-gen` (the hub's generation this box last read) |
+| a **renewal**: claude's own 8 h refresh | the same account label as the login before it | a plain publish, the rules of 2.2: the same account, a later expiry |
+
+Each box records its login in `<state>/login.state` (`<sha12> <label> <gen>
+<at> <kind>`, kind `none`, `renewal`, `signin`, `published`, `stale` or
+`fetched`) and the hub generation it last read in `<state>/hub.gen`. A
+renewal inherits the generation and time of the login it renews. A box with
+no `login.state` yet (one upgraded to this code) records its login as a
+renewal of unknown generation: never a claim, so the upgrade itself cannot
+make a stale box win.
+
+**The order is a generation, not an expiry.** The hub keeps, with the
+stored copy (rdb 0396), `signin_gen` (1 for the first copy, +1 at each
+accepted sign-in; a renewal keeps it) and `signed_in_at`. A claim is
+stored when either holds:
+
+1. its base generation is the stored one: nobody signed in since this box
+   last read the hub, so this sign-in is the newest one. No clock is
+   compared, so clock skew does not matter here;
+2. else (the box could not read the hub since, e.g. it was offline for days
+   and the owner signed in on it meanwhile): its time is later than the
+   stored sign-in by more than 10 min (`store.AuthReplicaSkew`); a time
+   ahead of the hub's clock by more than that is `signin_future`.
+
+Anything else is `stale_signin`. A stored claim takes the next generation
+and `signed_in_at` = its time, never later than the hub's clock.
+
+**The edge cases**, each with its test:
+
+| case | outcome | test |
+|---|---|---|
+| the owner signs in with another account on a replica (not the source) | stored as the next generation; every other box takes it | `TestAuthReplicaSignInSpreads`; orc case 2 |
+| a stale box (offline, or still on the old account) renews the old account | `other_account`: a renewal never switches; the publisher does not even send it | `TestAuthReplicaStaleNeverWins`; orc case 3 |
+| a stale box claims a sign-in based on an old generation, no later in time | `stale_signin`; its login is marked `stale` and the replicator replaces it | `TestAuthReplicaStaleNeverWins`; orc case 5 |
+| a box whose clock runs ahead claims on an old generation | `signin_future`, also marked `stale` | guard test, `TestAuthReplicaStaleNeverWins` |
+| a box whose clock runs ahead claims on the stored generation | stored; its time is clamped to the hub's clock | guard test |
+| the owner signed in on a box while it could not reach the hub | stored when that sign-in is more than 10 min later than the stored one | `TestAuthReplicaOfflineSignIn` |
+| two sign-ins at once, on two boxes, on the same generation | the first to take the row lock wins; the other is `stale_signin` and its box takes the winner, so every box ends on one login | `TestAuthReplicaConcurrentSignIns`, `TestAuthReplicaFirstSignInRace` (Postgres too) |
+| a sign-in whose token expires at, or before, the stored expiry | stored: expiry does not order sign-ins | `TestAuthReplicaSignInEqualExpiry` |
+| a renewal at the stored expiry from another box | `not_newer`, as before | `TestAuthReplicaSignInEqualExpiry` |
+| the automatic 8 h renewals | unchanged: a renewal of the stored account with a later expiry, from any box | `TestAuthReplicaSignInSpreads`, `TestAuthReplicaReturnPath` |
+| the owner signs in on a box whose newer login has not been published yet, and the hub holds another account | the replicator never overwrites it: it switches a login only when `login.state` names it a known older one (`renewal`, `fetched` or `published` of a lower generation, or `stale`) | orc case 7 |
+| the fetched login fails its `claude -p` proof | the old files are put back (cred-sync guard 4) | orc case 8 |
+
+**The replica side.** The replicator passes `CRED_ACCOUNT_SWITCH=1` to
+`do_spl_agent_cred_sync` only in that case: cred-sync's account guard (a
+main login is never written with another account label) is lifted for this
+call alone; the copy keeps the old files as `.bak-cred-<UTC>`, runs the
+`claude -p` proof and rolls back on a failure. Inside `every_min` a tick
+still fetches when the hub holds a newer sign-in of another account
+(`_arn_hub_newer`, one `recipients` read), so a sign-in reaches every box
+within one 5-min tick of its publish, and the publisher sends it within one
+tick of the `/login`.
+
+**One limit.** A same-account `/login` over a login of the same account is
+a renewal by this rule: it spreads by its later expiry, as before. The one
+place that matters: the owner signs in again with account A on a box that
+still holds A while the hub holds B. The replicator replaces that box's A
+with B at its next tick, and a `/login` with A after that is a sign-in.
+
+The code: `internal/store/auth_replica.go` (`AuthReplicaGuard`),
+`internal/hub/auth_replica.go`, `spool auth-replica publish --signed-in-at
+--base-gen`, `csi-spl-orc/lib/bash/funcs/spl-auth-replica-newest.func.sh`;
+tests `internal/store/auth_replica_guard_test.go`,
+`internal/hub/auth_replica_newest_test.go`,
+`csi-spl-orc/src/bash/tests/spl-auth-replica-newest.tst.sh`.
 
 ## 3. Switching it on (the owner's go)
 

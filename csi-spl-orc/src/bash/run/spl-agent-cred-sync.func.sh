@@ -50,6 +50,7 @@
 # @param CRED_DST_BOX (optional) - the box tag the login is copied to
 # @param CRED_SLOT (optional) - the target's slot: main (default), or 2 for claude, its second config folder; the source is always its main login
 # @param CRED_REPLACE_ACCOUNT (optional) - the owner's msg id (a lowercase UUID) whose go replaces a main login of another known account label; not a lowercase UUID = FATAL, exit 1
+# @param CRED_ACCOUNT_SWITCH (optional) - 1: the Auth Replicator's switch of the main login to the hub's newer sign-in of another account (SPL-8158; guards 3 and 4 hold); default 0
 # @param CRED_AGENT_USER (optional) - default SPOOL_AGENT_USER (env, else box.env), else this user
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param CRED_SYNC_CNF (optional) - default <checkout>/<org>-<app>-cnf/<org>-<app>/all.env.yaml
@@ -77,6 +78,8 @@ do_spl_agent_cred_sync() {
   CS_REPLACE="${CRED_REPLACE_ACCOUNT:-}"
   [[ -z "$CS_REPLACE" || "$CS_REPLACE" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
     { do_log "FATAL CRED_REPLACE_ACCOUNT must be the owner's msg id, a lowercase UUID: nothing copied"; return 1; }
+  CS_SWITCH="${CRED_ACCOUNT_SWITCH:-0}"
+  [[ "$CS_SWITCH" == 0 || "$CS_SWITCH" == 1 ]] || { do_log "FATAL CRED_ACCOUNT_SWITCH must be 0 or 1, got: '$CS_SWITCH'"; return 1; }
   CS_NAME="$vendor $slot ${CRED_SRC_BOX:-?} -> ${CRED_DST_BOX:-?}"
   _cs_cnf "$vendor" "$slot" || return 2
   _cs_boxes || return 2
@@ -208,11 +211,12 @@ _cs_sync() {
   _cs_read || return
   u="$(_l2_utc $((CS_SEXP * 1000)))"
   if ((main)) && [[ -n "$CS_SLAB" && "$CS_DLAB" != "$CS_SLAB" ]]; then
-    [[ "$CS_DLAB" != none && -z "${CS_REPLACE:-}" ]] && { _cs_say "REFUSED the target's main login is another account ($CS_DLAB, the source $CS_SLAB): a main login is never written with another label"; return 2; }
+    [[ "$CS_DLAB" != none && -z "${CS_REPLACE:-}" && "$CS_SWITCH" != 1 ]] && { _cs_say "REFUSED the target's main login is another account ($CS_DLAB, the source $CS_SLAB): a main login is never written with another label"; return 2; }
     [[ "$CS_DLAB" != none ]] && swap=1
     ((swap)) || [[ "${CS_DNEW[0]}" == 1 ]] || { _cs_say "REFUSED the target's main login names no account: its label is unknown, nothing copied"; return 2; }
   fi
-  if ((swap)); then _cs_swap_info; what="replaced the account $CS_DLAB with $CS_SLAB on the owner's go, expires $u"
+  if ((swap)) && [[ -z "${CS_REPLACE:-}" ]]; then what="replaced the account $CS_DLAB with $CS_SLAB: the hub's newer sign-in (SPL-8158), expires $u"
+  elif ((swap)); then _cs_swap_info; what="replaced the account $CS_DLAB with $CS_SLAB on the owner's go, expires $u"
   elif ! ((main)) && [[ -n "$CS_SLAB" && "$CS_DLAB" != "$CS_SLAB" ]]; then what="replaced the stale account $CS_DLAB with $CS_SLAB"
   elif ((CS_SAME)) && ((${#CS_MNEW[@]} == 0)); then _cs_say "up to date (${CS_SLAB:+$CS_SLAB, }${CS_SSHA[*]})"; return 0
   elif ((CS_SAME)); then what="the files up to date (${CS_SSHA[*]}), made ${#CS_MNEW[@]} marker(s) of the login"

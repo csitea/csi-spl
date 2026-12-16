@@ -1,0 +1,123 @@
+# The land train (spec 206 F3, row R10)
+
+Issue: **SPL-8222** (row R10 of [spec 206](../206-delivery-throughput/spec.md),
+feature F3 = SPL-7813, epic SPL-2398). Code:
+`csi-spl-orc/src/bash/run/spl-land-train.func.sh` (`do_spl_land_train`), test
+`csi-spl-orc/src/bash/tests/spl-land-train.tst.sh`, knobs cnf
+`env.land_train` in `csi-spl-cnf/csi-spl/all.env.yaml`. It builds on the land
+queue (row R09, `do_spl_land_queue`, SPL-7859) and the
+[land slot](land-slot-2026-12-10.md).
+
+## 1. What it does
+
+One train lands every ready change with one gate and one push, so no lane's
+final gate is thrown away because another lane landed first (spec 206
+section 2.4). The worker is one pass; whoever runs it runs:
+
+    cd csi-spl-orc && LAND_TRAIN_CMD=run DRY_RUN=0 ./run -a do_spl_land_train
+
+`LAND_TRAIN_CMD=show` (the default) prints the queue and whether a train
+would leave; `run` without `DRY_RUN=0` prints the entries it would take and
+changes nothing.
+
+A pass, in order:
+
+1. **Only on the holder's machine.** A stale lease, or a lease held on another
+   machine, is `SKIP`: nothing is read further, nothing is touched (the GO
+   messages and `automation.log` the checks read are only there).
+2. **The leave rule.** It leaves when 2+ entries are queued, or the oldest
+   waited `wait_s`; it takes at most `max` of them: ranges whose every commit
+   is a `fix` / `revert` first, then the rest, each by entry number.
+3. **The lock** is the land slot: the train claims `refs/land-slot/<NNNNNN>`
+   as `land-train@<box tag>`, waits for any claim ahead of it, and releases it
+   at its end. A lane's own `do_spl_push_master` waits for it as for any claim.
+4. **The stack**, in a scratch worktree on `<remote>/master`, entry by entry:
+   - R09's checks (a)..(d) run again on the entry. A refusal sends the lane back
+     and releases the entry; a reason that only says something cannot be read
+     now (the lease, master, a missing sha) leaves the entry queued.
+   - Its GO'd range is `<its base>..<GO sha>`. The base is the merge base with
+     master, or the head of a queued entry the sha sits on. That entry must
+     ride ahead of it in this train: otherwise its commits would land under
+     this lane's GO alone, so the lane is sent back.
+   - One author address per range. The range is rebased onto the stack, the
+     committer set to the sha's author (the repo identity).
+   - **S1 on the exact patch**: the rebased commits against the GO'd range,
+     with Rule 2's matcher (`_spl_accepted_close_patches`, reused, not copied):
+     an empty commit, an extra commit, a missing one or a changed hunk sends the
+     lane back.
+   - **S8**: a second range that adds an rdb migration waits for the next train.
+5. **One gate** on the top: `do_check_pre_push`, tier `auto`, ref `master`,
+   with the push worker's record paths, so the hook's own run on the push finds
+   the tree passed. Each verdict is kept per tree.
+6. **Red**: bisect by halves over the stack's prefixes (master is green), at
+   most log2 N more gates; the first red entry is the culprit, sent back with
+   the first FAIL lines of its gate log. The rest is rebuilt without it and
+   gated again on its own tree (once per tree). A pushed sha is always one a gate
+   passed on that exact tree; the push step refuses a top with no PASS on its tree.
+7. **One push** of the gated sha to `refs/heads/master`, never forced. A
+   refusal by a moved master rebuilds the whole train on the new master,
+   `retries` times; any other refusal gives up with every entry left queued.
+   After the push it fetches and checks the sha is on master.
+8. **Per lane**: `<iso time> <base>..<top>` appended to
+   `<SPOOL_ROOT>/<lane>/lifetime/push-master/pushes.log`, the range exactly that
+   lane's rebased commits, so Rule 2 (`do_spl_accepted_close`) reads it as one
+   the lane's own push worker wrote. Then its entry is released
+   (`refs/land-queue/<NNNNNN>-done`).
+
+A send-back is a `reject` from the lease holder to the lane on the task of its
+GO message (`spool-send.sh`, `LAND_TRAIN_SEND_CMD` in tests), and releases the
+entry: the lane rebases onto `origin/master` and asks for a delta GO.
+
+### 1.1 A conflict stops the lane
+
+Owner rule, t1 feb11733 msg `c97fc3b0`, relayed by the dispatch holder (msg
+`4c9b9d55`): "a conflict stops the lane.- and the agent MUST fix it within the
+scope of it's issue and cheking the issue from wher the conflict came from".
+
+So a range that conflicts with the stack stops its lane with a send-back that
+names the conflicted files and each commit of `<base>..<stack>` that touched
+them, with the issue key its subject cites, and tells the lane to fix it within
+its own issue's scope after reading that issue. The train never resolves a
+conflict itself.
+
+## 2. Knobs
+
+| cnf `env.land_train` | env (wins) | default | what |
+|---|---|---|---|
+| `max` | `LAND_TRAIN_MAX` | 4 | the most lanes in one train |
+| `wait_s` | `LAND_TRAIN_WAIT_S` | 300 | a single entry leaves after this wait |
+| `retries` | `LAND_TRAIN_RETRIES` | 3 | rebuilds after a push refused by a moved master |
+
+`max` and `wait_s` are the spec's proposals (open point 3); the report of
+row R00 measures them. The cnf is read from `SPL_CNF`, else the checkout's
+`all.env.yaml`; a value that is not a positive integer is FATAL.
+
+## 3. The test and its red controls
+
+`spl-land-train.tst.sh` runs on a temp bare origin and a fake spool, with
+entries made by the real `do_spl_land_queue`, a stub gate (red when the tree
+holds a `red-*` file, each call logged with its tree) and a stub send-back. Run on
+the R09 head `d91a3effce` plus this row, n=1 run per state:
+
+| planted defect (the row's RED) | the test |
+|---|---|
+| no dependency scan: a forged entry's commit rides under the next lane's GO | 2 FAIL (`3. master moved: ... f.txt;... g.txt`) |
+| the gate verdict ignored: a red stack pushes | 19 FAIL (the later scenarios cascade) |
+| the rebuilt rest marked green with no gate on its tree | 1 FAIL (`2. the pushed tree ... had no gate`) |
+| bisect names the entry before the culprit | 3 FAIL (`2. the send-backs are wrong`) |
+| none (the code as committed) | 0 failure(s), 47 PASS |
+
+## 4. Not in this row
+
+- `do_spl_push_master` enqueuing a GO'd master push instead of pushing
+  (`LAND_TRAIN=1`), its status reading the queue, and the runbook's land-turn
+  steps: row R11. Until R11 nothing enqueues on its own, and nothing runs the
+  train on a schedule: it is run by hand on the holder's machine.
+- Rule 2 reading a train range that holds other lanes' commits: row R12.
+- The lane phase calls (`wait-land`, `build` on a send-back): row R14b
+  (`_spl_land_train_sendback` is the one send-back path).
+- While master is red, landing only the fix / revert and changes clear of the
+  red job's paths (spec 206 section 3 item 4): not built. Here `fix` / `revert`
+  ranges only ride first.
+
+<!-- last-edit: 2026-12-16T17:50:00Z -->

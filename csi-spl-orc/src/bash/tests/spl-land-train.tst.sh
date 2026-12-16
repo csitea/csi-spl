@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: the land train (spec 206 F3 row R10, SPL-8222): do_spl_land_train
+# on a temp bare origin, a fake spool (the lease, the holder's outbox,
+# dispatch/automation.log, the lanes' lifetime dirs), entries made by the real
+# do_spl_land_queue (R09), a stub gate (red when the tree holds a red-* file,
+# each call logged with its tree) and a stub send-back (each call logged).
+#   1. two GO'd lanes: show and the dry run change nothing; the run lands
+#      both with ONE gate and ONE push, the pushed tree is the gated one, the
+#      committer is the author, each lane's pushes.log holds its own range,
+#      the entries and the land slot are released; one entry waits for
+#      LAND_TRAIN_WAIT_S, then leaves alone
+#   2. RED: a red stack pushes: three lanes, the middle one red -> bisect
+#      sends back exactly that lane with its FAIL line, the other two land,
+#      and the rebuilt rest is gated on its own tree before its push
+#   3. RED: an unreviewed commit in the stack is pushed: a forged entry (no
+#      PASS row, pushed past the hook) and a GO'd lane stacked on its commit
+#      -> both sent back, neither commit on master; an empty commit in a GO'd
+#      range -> sent back by the S1 matcher
+#   4. a conflict with the stack stops that lane (owner rule, msg c97fc3b0):
+#      the send-back names the file, the commit and its issue key; the other lands
+#   5. the holder on another machine, a stale lease -> SKIP, nothing touched
+#   6. a master moved during the push -> the train is rebuilt and lands,
+#      never forced
+#   7. S8: a second migration waits for the next train; fix / revert ranges
+#      ride first; LAND_TRAIN_MAX caps a train; a bad cnf value is FATAL
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+source "$TEST_DIR/test-lib.inc.sh"
+fails=0
+unset AGENT_ID LAND_QUEUE_CMD LAND_QUEUE_GO LAND_QUEUE_SHA LAND_QUEUE_LANE LAND_QUEUE_SEQ LAND_QUEUE_REMOTE \
+  LAND_TRAIN_CMD LAND_TRAIN_MAX LAND_TRAIN_WAIT_S LAND_TRAIN_RETRIES LAND_TRAIN_REMOTE LAND_TRAIN_STATE \
+  LAND_TRAIN_GATE_CMD LAND_TRAIN_SEND_CMD LAND_TRAIN_NOW LEASE_MACHINE LEASE_STALE SPL_PREPUSH_OVERRIDE SPL_CNF
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_COMMON_DIR GIT_PREFIX 2>/dev/null || true
+export IN_ORC_RUN="spl-land-train spl-land-queue spl-land-slot spl-dispatch-lease spl-accepted-close spl-done-claim-check spl-push-master"
+SR="$T/spool" BX=tb
+export SPOOL_ROOT="$SR" SPOOL_BOX_TAG="$BX"
+mkdir -p "$SR/dispatch" "$SR/c-003/outbox" "$T/tmp" "$T/nohooks"
+: >"$SR/dispatch/automation.log"
+lease() { printf '%s %s\n' "$1" "$(($(date +%s) - ${2:-0}))" >"$SR/dispatch/lease"; }
+lease c-003
+
+B="$T/origin.git"
+G=(-c user.name=lane -c user.email=lane@example.com -c init.defaultBranch=master -c advice.detachedHead=false)
+git "${G[@]}" init -q --bare "$B"
+git "${G[@]}" clone -q "$B" "$T/train" 2>/dev/null
+git -C "$T/train" config core.hooksPath "$T/nohooks"
+printf 'one\ntwo\nthree\n' >"$T/train/base.txt"; git -C "$T/train" add base.txt; git -C "$T/train" "${G[@]}" commit -qm base
+git -C "$T/train" push -q origin HEAD:master
+
+# The stub gate: red when the tree holds a red-* file; one line per call.
+cat >"$T/gate.sh" <<EOF
+#!/bin/bash
+t="\$(git -C "\$1" rev-parse HEAD^{tree})"
+if compgen -G "\$1/red-*" >/dev/null; then echo "GATE \$t FAIL" >>"$T/gate.log"; echo "FAIL: orc part: planted red \$(ls "\$1" | grep red-)"; exit 1; fi
+echo "GATE \$t PASS" >>"$T/gate.log"
+EOF
+printf '#!/bin/bash\necho "SEND $*" >>"%s/send.log"\n' "$T" >"$T/send.sh"
+: >"$T/gate.log"; : >"$T/send.log"
+
+uuid() { printf '%08x-0000-4000-8000-%012x\n' "$1" "$1"; }
+N=0
+# go <to> <sha>: a GO from the holder in its outbox; its id in GO_ID
+go() {
+  local id; N=$((N + 1)); id="$(uuid "$N")"; GO_ID="$id"
+  printf '{"body":"GO %s","files":[],"from":"c-003","kind":"task","msg_id":"%s","task_id":"dispatch-t%s","to":"%s","ts":"2026-12-16T07:07:06Z","v":1}' \
+    "$2" "$id" "$N" "$1" >"$SR/c-003/outbox/20261216T070706Z--c-003--go-${id:0:8}.json"
+}
+passrow() { echo "PASS 2026-12-16T07:07:08Z $(uuid 9$N) dispatch-t$N $1 g-525 $2" >>"$SR/dispatch/automation.log"; }
+# lanewt <id> [on]: a fresh lane clone on origin/master (or on <on>); prints its dir
+lanewt() {
+  local d="$T/wt-$1-$RANDOM"
+  git "${G[@]}" clone -q "$B" "$d" 2>/dev/null
+  git -C "$d" config core.hooksPath "$T/nohooks"; git -C "$d" config user.name lane; git -C "$d" config user.email lane@example.com
+  [[ -n "${2:-}" ]] && { git -C "$d" fetch -q origin "+refs/heads/review/*:refs/remotes/origin/review/*"; git -C "$d" checkout -q --detach "$2"; }
+  mkdir -p "$SR/$1/lifetime"
+  echo "$d"
+}
+# commit <dir> <file> <content> [subject]: prints the new sha
+commit() {
+  mkdir -p "$(dirname "$1/$2")"; printf '%s\n' "$3" >"$1/$2"; git -C "$1" add "$2"; git -C "$1" commit -qm "${4:-feat(x, SPL-1): $2}"
+  git -C "$1" rev-parse HEAD
+}
+# enqueue <dir> <id> <sha> [nopass]: review branch pushed, GO + PASS row, the real enqueue
+enqueue() {
+  git -C "$1" push -q -f origin "$3:refs/heads/review/$2"
+  go "$2" "$3"; [[ -n "${4:-}" ]] || passrow "$2" "$3"
+  local o
+  o="$(SNIPPET='cd "$WT" && do_spl_land_queue' in_orc WT="$1" LAND_QUEUE_CMD=enqueue LAND_QUEUE_GO="$GO_ID" AGENT_ID="$2" DRY_RUN=0 2>&1)"
+  [[ "$o" == *"as land queue entry"* || -n "${4:-}" ]] || echo "SETUP: enqueue of $2 ${3:0:12} failed: $(tail -n 1 <<<"$o")" >&2
+}
+train() {  # [VAR=value]... -> the action's output
+  SNIPPET='cd "$WT" && do_spl_land_train' in_orc WT="$T/train" LAND_TRAIN_GATE_CMD="bash $T/gate.sh" \
+    LAND_TRAIN_SEND_CMD="bash $T/send.sh" LAND_TRAIN_STATE="$T/lt" TMPDIR="$T/tmp" LAND_SLOT_POLL_S=1 "$@" 2>&1
+}
+has() { grep -qF -- "$2" <<<"$3" && pass "$1" || { fail "$1"; printf '%s\n' "$3" | sed 's/^/    | /' | tail -n 15; }; }
+lacks() { grep -qF -- "$2" <<<"$3" && { fail "$1"; printf '%s\n' "$3" | sed 's/^/    | /' | tail -n 15; } || pass "$1"; }
+master() { git -C "$T/train" ls-remote "$B" refs/heads/master | cut -f1; }
+on_master() {  # <sha>: 0 when its patch is on origin's master
+  git -C "$T/train" fetch -q origin master
+  git -C "$T/train" merge-base --is-ancestor "$1" FETCH_HEAD 2>/dev/null && return 0
+  [[ "$(git -C "$T/train" cherry FETCH_HEAD "$1" "$1^" 2>/dev/null)" == -* ]]
+}
+released() { [[ -n "$(git -C "$T/train" ls-remote "$B" "refs/land-queue/$1-done")" ]]; }
+pid() { git -C "$T/train" show "$1" | git patch-id --stable | cut -d' ' -f1; }
+
+# 1. two GO'd lanes land in one train
+WA="$(lanewt c-101)"; A="$(commit "$WA" a.txt a)"; enqueue "$WA" c-101 "$A"
+WB="$(lanewt c-102)"; Bc="$(commit "$WB" b.txt b)"; enqueue "$WB" c-102 "$Bc"
+M0="$(master)"
+out="$(train)"
+has "1. show lists the queue" "land queue 000002 queued c-102@$BX" "$out"
+has "1. show says the train leaves" "land train: leaves with 2 of 2 queued" "$out"
+out="$(train LAND_TRAIN_CMD=run)"
+has "1. run is a dry run unless DRY_RUN=0" "DRY_RUN would take 000001" "$out"
+[[ "$(master)" == "$M0" && ! -s "$T/gate.log" ]] && pass "1. the dry run pushed and gated nothing" || fail "1. the dry run changed something"
+out="$(train LAND_TRAIN_CMD=run DRY_RUN=0)"
+has "1. the train lands both" "LANDED LAND-TRAIN: " "$out"
+on_master "$A" && on_master "$Bc" && pass "1. both lanes' patches are on master" || fail "1. a lane is missing on master"
+[[ "$(wc -l <"$T/gate.log")" == 1 ]] && pass "1. ONE gate for two lanes" || { fail "1. gate calls: $(wc -l <"$T/gate.log")"; cat "$T/gate.log"; }
+T1="$(git -C "$T/train" rev-parse "$(master)^{tree}")"
+grep -qx "GATE $T1 PASS" "$T/gate.log" && pass "1. the pushed tree is the gated one" || fail "1. the pushed tree $T1 was not gated"
+[[ "$(git -C "$T/train" log -2 --no-mailmap --format='%ae %ce' FETCH_HEAD | sort -u)" == "lane@example.com lane@example.com" ]] &&
+  pass "1. committer = author on the rebased commits" || fail "1. the committer is not the author"
+r1="$(awk '{print $2}' "$SR/c-101/lifetime/push-master/pushes.log" 2>/dev/null)"; r2="$(awk '{print $2}' "$SR/c-102/lifetime/push-master/pushes.log" 2>/dev/null)"
+[[ "$r1" == "$M0.."* && "${r2%%..*}" == "${r1##*..}" && "${r2##*..}" == "$(master)" ]] && pass "1. each lane's pushes.log holds its own range" || fail "1. pushes.log ranges: '$r1' '$r2'"
+[[ "$(pid "${r1##*..}")" == "$(pid "$A")" ]] && pass "1. c-101's range is exactly its GO'd patch" || fail "1. c-101's range is another patch"
+released 000001 && released 000002 && pass "1. both entries released" || fail "1. an entry is not released"
+lacks "1. the land slot is released" "land slot 0" "$(SNIPPET='cd "$WT" && do_spl_land_slot' in_orc WT="$T/train" 2>&1)"
+WC="$(lanewt c-106)"; C1="$(commit "$WC" c1.txt c1)"; enqueue "$WC" c-106 "$C1"
+out="$(train LAND_TRAIN_CMD=run DRY_RUN=0 LAND_TRAIN_WAIT_S=300)"
+has "1. one entry waits for LAND_TRAIN_WAIT_S" "land train: waits, 1 entry" "$out"
+out="$(train LAND_TRAIN_CMD=run DRY_RUN=0 LAND_TRAIN_NOW=$(( $(date +%s) + 301 )))"
+has "1. after LAND_TRAIN_WAIT_S it leaves alone" "LANDED LAND-TRAIN: " "$out"
+
+# 2. RED: a red stack must not push; the culprit, and only it, goes back
+: >"$T/gate.log"; : >"$T/send.log"
+WC="$(lanewt c-103)"; C="$(commit "$WC" c.txt c)"; enqueue "$WC" c-103 "$C"
+WD="$(lanewt c-104)"; D="$(commit "$WD" red-d.txt d)"; enqueue "$WD" c-104 "$D"
+WE="$(lanewt c-105)"; E="$(commit "$WE" e.txt e)"; enqueue "$WE" c-105 "$E"
+out="$(train LAND_TRAIN_CMD=run DRY_RUN=0)"
+has "2. the train lands the rest" "LANDED LAND-TRAIN: " "$out"
+git -C "$T/train" fetch -q origin master
+[[ -z "$(git -C "$T/train" ls-tree --name-only FETCH_HEAD red-d.txt)" ]] && pass "2. the red tree never reached master" || fail "2. red-d.txt is on master"
+on_master "$C" && on_master "$E" && pass "2. the two green lanes landed" || fail "2. a green lane did not land"
+[[ "$(grep -c . "$T/send.log")" == 1 ]] && grep -q -- '--to c-104 --kind reject --task dispatch-t' "$T/send.log" &&
+  pass "2. exactly the culprit c-104 was sent back" || { fail "2. the send-backs are wrong"; cat "$T/send.log"; }
+has "2. the send-back carries the FAIL line" "FAIL: orc part: planted red red-d.txt" "$(cat "$T/send.log")"
+T2="$(git -C "$T/train" rev-parse "FETCH_HEAD^{tree}")"
+grep -qx "GATE $T2 PASS" "$T/gate.log" && pass "2. the rebuilt rest was gated on its own tree before its push" || { fail "2. the pushed tree $T2 had no gate"; cat "$T/gate.log"; }
+(( $(wc -l <"$T/gate.log") <= 4 )) && pass "2. top + log2 N bisect + rebuilt: at most 4 gates" || fail "2. $(wc -l <"$T/gate.log") gates"
+released 000005 && pass "2. the culprit's entry is released" || fail "2. the culprit's entry stays queued"
+
+# 3. RED: an unreviewed commit must never ride under another lane's GO
+: >"$T/send.log"; M3="$(master)"
+WG="$(lanewt c-107)"; G1="$(commit "$WG" g.txt g)"; enqueue "$WG" c-107 "$G1" nopass
+lacks "3. setup: the action refuses the entry with no PASS row" "000007" "$(git -C "$T/train" ls-remote "$B" 'refs/land-queue/*')"
+EG="$(git -C "$WG" -c user.name=x -c user.email=x@x commit-tree "$(git -C "$WG" mktree </dev/null)" -m "land-queue 000007" \
+  -m "lane: $(SNIPPET="_spl_land_slot_owner c-107@$BX" in_orc 2>/dev/null)
+sha: $G1
+go: $(uuid "$N")
+at: 1")"
+git -C "$WG" push -q origin "$EG:refs/land-queue/000007"
+WF="$(lanewt c-108 "origin/review/c-107")"; F1="$(commit "$WF" f.txt f)"; enqueue "$WF" c-108 "$F1"
+WH="$(lanewt c-109)"; commit "$WH" h.txt h >/dev/null; git -C "$WH" commit -q --allow-empty -m "chore(x, SPL-1): empty"; H2="$(git -C "$WH" rev-parse HEAD)"
+enqueue "$WH" c-109 "$H2"
+out="$(train LAND_TRAIN_CMD=run DRY_RUN=0)"
+[[ "$(master)" == "$M3" ]] && pass "3. nothing landed" || fail "3. master moved: $(git -C "$T/train" log --oneline "$M3..$(master)" | paste -sd';')"
+grep -q -- '--to c-107 .*automation.log has no PASS row' "$T/send.log" && pass "3. the forged entry is refused again by the train" || fail "3. the forged entry was not refused"
+grep -q -- '--to c-108 .*carries the commits of entry 000007' "$T/send.log" && pass "3. the lane stacked on it is sent back" || { fail "3. c-108 not sent back for 000007"; cat "$T/send.log"; }
+grep -q -- '--to c-109 .*S1: .*is empty' "$T/send.log" && pass "3. an empty commit in a GO'd range: the S1 matcher sends it back" || { fail "3. c-109 not sent back by S1"; cat "$T/send.log"; }
+released 000007 && released 000008 && released 000009 && pass "3. the three entries are released" || fail "3. an entry stays queued"
+
+# 4. a conflict with the stack
+: >"$T/send.log"
+WI="$(lanewt c-110)"; I1="$(commit "$WI" base.txt "$(printf 'one\nTWO-i\nthree')")"; enqueue "$WI" c-110 "$I1"
+WJ="$(lanewt c-111)"; J1="$(commit "$WJ" base.txt "$(printf 'one\nTWO-j\nthree')")"; enqueue "$WJ" c-111 "$J1"
+out="$(train LAND_TRAIN_CMD=run DRY_RUN=0)"
+on_master "$I1" && pass "4. the first lane lands" || fail "4. c-110 did not land"
+grep -q -- '--to c-111 .*CONFLICT, your lane stops' "$T/send.log" && pass "4. the conflicting lane is stopped" || { fail "4. c-111 not stopped"; printf '%s\n' "$out" | tail -n 8; }
+has "4. the stop names the file and the commit it conflicts with, with its issue" "in base.txt with ${I1:0:7} (SPL-1)" "$(cat "$T/send.log")"
+has "4. the stop tells the lane to fix it in its own issue after reading that one" "within the scope of your own issue, after reading the issue of the commit it conflicts with" "$(cat "$T/send.log")"
+
+# 5. not the holder's machine
+WK="$(lanewt c-112)"; K1="$(commit "$WK" k.txt k)"; enqueue "$WK" c-112 "$K1"
+WL="$(lanewt c-113)"; L1="$(commit "$WL" l.txt l)"; enqueue "$WL" c-113 "$L1"
+M5="$(master)"
+lease c-003@far-box
+has "5. the holder on another machine -> SKIP" "SKIP LAND-TRAIN: the dispatch lease is held by c-003@far-box on another machine" "$(train LAND_TRAIN_CMD=run DRY_RUN=0)"
+lease c-003 999
+has "5. a stale lease -> SKIP" "SKIP LAND-TRAIN: no live dispatch lease holder" "$(train LAND_TRAIN_CMD=run DRY_RUN=0)"
+lease c-003
+[[ "$(master)" == "$M5" ]] && ! released 000012 && pass "5. nothing touched" || fail "5. a skipped train changed something"
+
+# 6. master moves during the push: rebuilt, never forced
+mkdir -p "$T/racehooks"
+WX="$(lanewt c-199)"; X1="$(commit "$WX" x.txt x)"
+cat >"$T/racehooks/pre-push" <<EOF
+#!/bin/bash
+while read -r _ _ r _; do [[ "\$r" == refs/heads/master ]] && hit=1; done
+if [[ -n "\${hit:-}" && ! -e "$T/raced" ]]; then : >"$T/raced"; env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR git -C "$WX" push -q origin HEAD:master; fi
+exit 0
+EOF
+chmod +x "$T/racehooks/pre-push"
+git -C "$T/train" config core.hooksPath "$T/racehooks"
+out="$(train LAND_TRAIN_CMD=run DRY_RUN=0)"
+git -C "$T/train" config core.hooksPath "$T/nohooks"
+has "6. a moved master rebuilds the train" "moved during the push: rebuild the train" "$out"
+has "6. the rebuilt train lands" "LANDED LAND-TRAIN: " "$out"
+on_master "$X1" && on_master "$K1" && on_master "$L1" && pass "6. the racer's commit and both lanes are on master (no force)" || fail "6. a commit was lost"
+
+# 7. S8, fix / revert first, LAND_TRAIN_MAX, the cnf
+WM="$(lanewt c-114)"; M1="$(commit "$WM" csi-spl-rdb/src/sql/postgres/spool-hub/0900_a.sql "select 1;")"; enqueue "$WM" c-114 "$M1"
+WN="$(lanewt c-115)"; N1="$(commit "$WN" csi-spl-rdb/src/sql/postgres/spool-hub/0901_b.sql "select 2;")"; enqueue "$WN" c-115 "$N1"
+WO="$(lanewt c-116)"; O1="$(commit "$WO" o.txt o "fix(x, SPL-1): the fix")"; enqueue "$WO" c-116 "$O1"
+out="$(train LAND_TRAIN_CMD=run)"
+[[ "$(grep 'DRY_RUN would take' <<<"$out" | sed -n 1p)" == *" c-116@"* ]] && pass "7. a fix range rides first" || { fail "7. the fix is not first"; grep 'would take' <<<"$out"; }
+has "7. LAND_TRAIN_MAX caps the train" "DRY_RUN would take" "$(train LAND_TRAIN_CMD=run LAND_TRAIN_MAX=1)"
+[[ "$(train LAND_TRAIN_CMD=run LAND_TRAIN_MAX=1 | grep -c 'would take')" == 1 ]] && pass "7. LAND_TRAIN_MAX=1 takes one entry" || fail "7. LAND_TRAIN_MAX=1 took more"
+out="$(train LAND_TRAIN_CMD=run DRY_RUN=0)"
+has "7. a second migration waits for the next train" "waits for the next train: a second migration" "$out"
+on_master "$M1" && on_master "$O1" && ! on_master "$N1" && pass "7. one migration landed, the second is still queued" || fail "7. the migrations did not land one per train"
+out="$(train LAND_TRAIN_CMD=run DRY_RUN=0 LAND_TRAIN_NOW=$(( $(date +%s) + 301 )))"
+on_master "$N1" && pass "7. the second migration lands in the next train" || fail "7. the second migration did not land"
+printf 'env:\n  land_train:\n    max: zero\n' >"$T/bad.yaml"
+has "7. a bad cnf value is FATAL" "FATAL LAND-TRAIN: LAND_TRAIN_MAX (or cnf env.land_train.max) must be a positive integer" "$(train SPL_CNF="$T/bad.yaml")"
+printf 'env:\n  land_train:\n    max: 7\n    wait_s: 9\n' >"$T/ok.yaml"
+has "7. the cnf sets the knobs" "(max 7" "$(WK2="$(lanewt c-117)"; enqueue "$WK2" c-117 "$(commit "$WK2" q.txt q)"; train SPL_CNF="$T/ok.yaml" LAND_TRAIN_NOW=$(( $(date +%s) + 10 )))"
+
+echo "spl-land-train: $fails failure(s)"
+[[ "$fails" == 0 ]]

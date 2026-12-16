@@ -2445,7 +2445,9 @@ spl_spawn_place_review() {  # BRIEF
 # Only a live lane's record counts (SPL-3846: the captures of every dead a-
 # lane stay on disk, and one stale banner held every agy row for 3 days while
 # agy answered): live = listed in a fresh agent-run.tsv
-# (spl_spawn_place_agy_live). A record not newer than agy's last answered
+# (spl_spawn_place_agy_live), except a closed lane's banner while the quota
+# probe gives no Gemini reading (spl_spawn_place_agy_nogem, SPL-8126): it then
+# holds to its reset, and the line says so. A record not newer than agy's last answered
 # probe (<probe-dir>/agy.ok, its mtime) is dropped too. The watchdog rewrites its
 # capture and its verdict each pass, so their mtime is no read time: a static
 # banner rolled "until" forward for as long as it stayed on screen (SPL-4965).
@@ -2463,7 +2465,7 @@ spl_spawn_place_review() {  # BRIEF
 # next a- lane restarted the 6 h each time.
 spl_spawn_place_agy_out() {
   local wd="${LANE_MIX_WD_DIR:-$SPOOL_ROOT/dispatch/wd}" now f line t best=0 bestat=0 ev="" hit live since=0 id at
-  local s2=0 s2at=0 s2ev="" exact=0
+  local s2=0 s2at=0 s2ev="" exact=0 nogem dead
   local -a seen=()
   local ok="${SPAWN_PLACE_PROBE_DIR:-$SPOOL_ROOT/dispatch/vendor-probe}/agy.ok"
   now="$(date +%s)"
@@ -2477,9 +2479,13 @@ spl_spawn_place_agy_out() {
     seen+=("agy S2")
     (( at > since )) && s2at="$at" s2=$(( at + ${LANE_MIX_LIMIT_FRESH:-21600} )) s2ev="${hit#*$'\t'}"
   fi
+  nogem="$(spl_spawn_place_agy_nogem "$since")"
   for f in "$wd"/ctx*/a-*/pane; do
-    id="$(basename "$(dirname "$f")")"
-    [[ -z "$live" || "$live" == *"|$id|"* ]] || continue
+    id="$(basename "$(dirname "$f")")" dead=""
+    if [[ -n "$live" && "$live" != *"|$id|"* ]]; then
+      [[ -n "$nogem" ]] || continue
+      dead=", a closed lane, and $nogem"
+    fi
     line="$(grep -aoE 'Individual quota reached.*Resets in ([0-9]+h)?([0-9]+m)?([0-9]+s)?' "$f" 2>/dev/null | tail -n 1)"
     [[ "$line" =~ Resets\ in\ (([0-9]+)h)?(([0-9]+)m)?(([0-9]+)s)?$ ]] || continue
     t=$(( 10#${BASH_REMATCH[2]:-0} * 3600 + 10#${BASH_REMATCH[4]:-0} * 60 + 10#${BASH_REMATCH[6]:-0} ))
@@ -2489,7 +2495,7 @@ spl_spawn_place_agy_out() {
     t=$(( at + t ))
     (( t >= s2at )) || continue
     exact=1
-    (( t > best )) && best="$t" bestat="$at" ev="$id banner, Resets in ${line##*Resets in }"
+    (( t > best )) && best="$t" bestat="$at" ev="$id banner, Resets in ${line##*Resets in }$dead"
   done
   spl_spawn_place_agy_first_keep "${seen[@]}"
   hit="$(spl_spawn_place_agy_probe "$since" "$now")"
@@ -2504,6 +2510,26 @@ spl_spawn_place_agy_out() {
   (( best > now )) || return 0
   (( bestat > 0 )) && ev+=", read $(( (now - bestat) / 60 ))m ago"
   printf 'agy is out of quota until %s (%s)\n' "$(date -u -d "@$best" +%FT%TZ)" "$ev"
+}
+
+# Why the cached quota probe gives no Gemini reading (SPL-8126), else nothing:
+# "the quota probe reads no gemini-5h bucket" when <probe-dir>/agy-quota.tsv,
+# newer than SINCE (agy.ok), lacks gemini-weekly or gemini-5h, the pool a
+# default launch draws on. Such a reading proves agy neither in nor out, so a
+# closed lane's banner is not dropped on it (spl_spawn_place_agy_out). On
+# 2026-12-15 one box's probe read only "gemini-weekly 0.063371", a-679 and a-681
+# stopped at their seed on "Individual quota reached, Resets in 160h" and were
+# closed, the live-only rule (SPL-3846) dropped both banners, and the next agy
+# row was placed there again. No file, or an empty one, is no reading at all:
+# SPL-3846's rule stands (a dead lane's banner holds nothing).
+spl_spawn_place_agy_nogem() {  # SINCE
+  local f="${SPAWN_PLACE_PROBE_DIR:-$SPOOL_ROOT/dispatch/vendor-probe}/agy-quota.tsv" q b miss=""
+  q="$(cat -- "$f" 2>/dev/null)" && [[ -n "$q" ]] || return 0
+  (( $(stat -c %Y "$f" 2>/dev/null || echo 0) > ${1:-0} )) || return 0
+  for b in gemini-weekly gemini-5h; do
+    awk -F'\t' -v b="$b" '$1 == b && $2 ~ /^[0-9.]+$/ { f = 1 } END { exit !f }' <<<"$q" || miss+="${miss:+ / }$b"
+  done
+  [[ -z "$miss" ]] || echo "the quota probe reads no $miss bucket"
 }
 
 # agy out on this box by its cached quota probe (SPL-6891), as

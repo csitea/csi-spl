@@ -21,8 +21,9 @@ import (
 //     -> TestAuthReplicaReturnPath;
 //   - a replica never stores an older copy (not_newer), another account
 //     (other_account), or a first copy (no_blob), and re-seals at the same
-//     expiry only its own copy; the source may switch the account, never to
-//     an older copy of the same one -> TestAuthReplicaReturnRules;
+//     expiry only its own copy; the source never stores an older copy of
+//     the same account, and switches the account only with a sign-in claim
+//     like any box (SPL-8158, auth_replica_newest_test.go) -> TestAuthReplicaReturnRules;
 //   - a box's fetch of its own copy is own_copy -> TestAuthReplicaReturnPath;
 //   - two boxes publishing at once leave the newer copy stored, and every
 //     other box opens it -> TestAuthReplicaConcurrentPublish (c-003 7fe1f8d9).
@@ -121,7 +122,7 @@ func TestAuthReplicaReturnRules(t *testing.T) {
 		{"a replica's older copy", "acct-0123abcd", "not_newer", 7 * time.Hour},
 		{"a replica's newer copy of another account", "acct-ffffffff", "other_account", 9 * time.Hour},
 		{"the source's older copy of the same account", "acct-0123abcd", "not_newer", 6 * time.Hour},
-		{"the source's older copy of another account (the owner's own switch)", "acct-ffffffff", "", 5 * time.Hour},
+		{"the source's copy of another account with no sign-in claim (SPL-8158)", "acct-ffffffff", "other_account", 9 * time.Hour},
 	} {
 		b := rep
 		if strings.HasPrefix(c.name, "the source") {
@@ -130,6 +131,10 @@ func TestAuthReplicaReturnRules(t *testing.T) {
 		if tok := arPublishAs(t, b, c.label, now.Add(c.exp), "x"); tok != c.want {
 			t.Errorf("%s = %q, want %q", c.name, tok, c.want)
 		}
+	}
+	// the owner's own switch on the source is a sign-in claim (SPL-8158)
+	if _, tok := arSignInAs(t, src, "acct-ffffffff", now.Add(5*time.Hour), now, 1, "switch"); tok != "" {
+		t.Fatalf("the source's sign-in of another account = %q, want stored", tok)
 	}
 	// an equal expiry re-seals (a new replica joined): never refused as older
 	if tok := arPublishAs(t, src, "acct-ffffffff", now.Add(5*time.Hour), "reseal"); tok != "" {

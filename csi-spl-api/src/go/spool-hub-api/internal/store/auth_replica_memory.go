@@ -115,9 +115,9 @@ func (s *Memory) ListAuthReplicaBoxes(_ context.Context, tenant string) ([]AuthR
 }
 
 // PutAuthReplicaBlob replaces a sealed copy (AuthReplica).
-func (s *Memory) PutAuthReplicaBlob(_ context.Context, tenant string, b AuthReplicaBlob, g AuthReplicaGuard) error {
+func (s *Memory) PutAuthReplicaBlob(_ context.Context, tenant string, b AuthReplicaBlob, g AuthReplicaGuard) (int64, error) {
 	if !b.valid() {
-		return ErrAuthReplicaRow
+		return 0, ErrAuthReplicaRow
 	}
 	memAuthReplicaMu.Lock()
 	defer memAuthReplicaMu.Unlock()
@@ -125,14 +125,15 @@ func (s *Memory) PutAuthReplicaBlob(_ context.Context, tenant string, b AuthRepl
 	if o, ok := s.memAR(tenant).blobs[b.Kind]; ok {
 		old = &o
 	}
-	if err := g.Check(old, b); err != nil {
-		return err
+	if err := g.Check(old, &b); err != nil {
+		return 0, err
 	}
 	b.Recipients = slices.Clone(b.Recipients)
 	sort.Strings(b.Recipients)
-	b.ExpiresAt, b.PublishedAt = b.ExpiresAt.UTC(), b.PublishedAt.UTC()
+	b.ExpiresAt, b.PublishedAt, b.SignedInAt = b.ExpiresAt.UTC(), b.PublishedAt.UTC(), b.SignedInAt.UTC()
+	b.SignIn = nil
 	s.memAR(tenant).blobs[b.Kind] = b
-	return nil
+	return b.SigninGen, nil
 }
 
 // GetAuthReplicaBlob is a sealed copy (AuthReplica).

@@ -23,6 +23,10 @@
 #  7d. b19-01 (panel N4): a pack queued and sent, its file gone, no receipt ->
 #      ONE blocker; 6 h later its `sent` line is older than GW_WINDOW_H, but
 #      the open incident's read reaches back to it -> still pending, no CLEARED
+#  7e. SPL-8123: a pack queued in launch/ 8 min, never sent -> ONE blocker;
+#      the relay moves it to outbound/.archived-unsent/, no receipt, no new
+#      box log -> no CLEARED, the INFO names it "archived unsent"; a box log
+#      received after it was queued -> ONE CLEARED; its receipt clears it too
 #   8. no live seat row on the topic -> the fallback receiver
 #   9. DRY_RUN (default) prints the plan, sends nothing, writes no state
 #  10. a send that fails is not recorded: the next run sends it
@@ -57,6 +61,8 @@
 #      that log 8 min old -> c fires with it as the evidence; no box log of
 #      either kind -> c fires "no box log received"; the hub's `received`
 #      line for an rc0 log counts as one
+#   Case 7e before SPL-8123: the archived pack reads as withdrawn, so the
+#   next run sends "LINK CLEARED" with nothing received (1 fails).
 #   RED CONTROL: case 2 with the state file gone sends a second blocker, so
 #   case 2's silence is the state's doing. Case 22 on the watcher before
 #   SPL-5522: no restart at 11 min. On 03643ed75: 3 restarts in 3 min with
@@ -205,6 +211,27 @@ run >/dev/null
 later 361; out="$(run)"
 [ "$(n)" = 1 ] && grep -q 'a:s.v1.zip: bundle s.v1.zip sent, no receipt, 371 min' <<<"$out" && ! grep -q CLEARED "$T/sent" \
   && pass "7d. ...6 h later its sent line is older than GW_WINDOW_H, the open incident keeps it pending (no CLEARED)" || fail "7d. 6 h ($(n): $(cat "$T/sent"); $out)"
+
+# 7e. SPL-8123: a pack the relay archived unsent is no clear
+arch() {
+  fresh; touch -d "@$(( NOW - 200 * 60 ))" "$R/box/inbound/archived/<x>-log.box.h1.20261104.log"
+  logl 8 "queued $R/box/outbound/launch/a.v1.zip (10 B, sha256 aa): a full git pack"
+  touch "$R/box/outbound/launch/a.v1.zip"
+  run >/dev/null
+  mkdir -p "$R/box/outbound/.archived-unsent"; mv "$R/box/outbound/launch/a.v1.zip" "$R/box/outbound/.archived-unsent/"
+  NOW=$(( NOW + 3 * 60 ))
+}
+arch; out="$(run)"
+[ "$(n)" = 1 ] && grep -q 'bundle a.v1.zip queued, not sent' "$T/sent" && ! grep -q CLEARED "$T/sent" \
+  && grep -q 'a:a.v1.zip: bundle a.v1.zip archived unsent (outbound/.archived-unsent/), no receipt, 11 min' <<<"$out" \
+  && pass "7e. a pack stuck in launch/ (ONE blocker), then moved to outbound/.archived-unsent/ with no receipt and no new box log -> no CLEARED, open as \"archived unsent\"" \
+  || fail "7e. archived ($(n): $(cat "$T/sent"); $out)"
+touch -d "@$(( NOW - 30 ))" "$R/box/inbound/archived/<x>-log.box.h1.20261104.log"; out="$(run)"
+[ "$(n)" = 2 ] && grep -q 'LINK CLEARED on box `box` after 11 min' <<<"$(last)" \
+  && pass "7e. ...a box log received after it was queued -> ONE CLEARED" || fail "7e. box log ($(n): $(cat "$T/sent"); $out)"
+arch; logl 0 "delivered a.v1.zip to box1: marked sent; relay blob deleted"; out="$(run)"
+[ "$(n)" = 2 ] && grep -q 'LINK CLEARED' <<<"$(last)" \
+  && pass "7e. ...or its receipt -> ONE CLEARED" || fail "7e. receipt ($(n): $(cat "$T/sent"); $out)"
 
 # 8. no live seat -> the fallback
 fresh; logl 8 "sent b3.zip hub -> box (10 B, sha256 aa) as b-4 in 1 s, waiting for the box's receipt"

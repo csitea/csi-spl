@@ -9,7 +9,10 @@ it raises ONE incident when one of these lasts longer than GW_LIMIT_MIN:
   a  a queued or sent bundle/command with no receipt (`delivered <name>`); a
      command also clears on its box START, its exit line or
      results/<id>/result.json; a bundle queued in outbound/launch/ with no
-     `sent <name>` line and no file left there was withdrawn: no a (b19-01)
+     `sent <name>` line and no file left there was withdrawn: no a (b19-01);
+     one the relay moved to outbound/.archived-unsent/ is NOT withdrawn: it
+     stays a, "archived unsent", until its receipt or a box log received
+     after it was queued (SPL-8123)
   b  a box apply or command refused or timed out (a `box: deploy:` / `box:
      exec:` REFUSED / timed out line, or a command whose result exits non-zero
      with REFUSED / timed out in its output, or exit 124) with no later
@@ -155,11 +158,18 @@ def result_refused(results, cid):
     return ""
 
 
-def pending_items(rows, results, launch=None):
+# The relay's dir for bundles it gave up on unsent (its 10-min rule).
+ARCHIVED_UNSENT = ".archived-unsent"
+
+
+def pending_items(rows, results, launch=None, box_seen=0):
     """Condition a: key -> (since, what, evidence) of what is unreceipted.
     LAUNCH is the box's outbound/launch/ dir: a bundle queued there with no
     `sent` line and no file left there was withdrawn, never sent: no a. A
-    `sent` line keeps it pending (the upload may run after the file left)."""
+    `sent` line keeps it pending (the upload may run after the file left).
+    A bundle in the sibling outbound/.archived-unsent/ was given up on, not
+    withdrawn: it stays a ("archived unsent") until its receipt or until a
+    box log is received after it was queued (BOX_SEEN > its since, SPL-8123)."""
     items, done, sent = {}, set(), set()
     for t, text, raw in rows:
         s = re.search(r"^sent (\S+) hub -> \S+ .*waiting for", text)
@@ -191,9 +201,12 @@ def pending_items(rows, results, launch=None):
         ):
             continue
         unsent = not cm and name not in sent
-        if unsent and launch and not os.path.exists(os.path.join(launch, name)):
-            continue
         how = "queued, not sent" if unsent else "sent, no receipt"
+        if unsent and launch and not os.path.exists(os.path.join(launch, name)):
+            arch = os.path.join(os.path.dirname(launch), ARCHIVED_UNSENT, name)
+            if not os.path.exists(arch) or box_seen > t:
+                continue
+            how = "archived unsent (outbound/%s/), no receipt" % ARCHIVED_UNSENT
         what = (
             ("command %s sent, no receipt and no result" % cm.group(1))
             if cm
@@ -311,10 +324,12 @@ def conditions(box, now, inc=None):
     if inc:
         since = min(since, int(inc["since"]) - 60)
     rows = hub_lines(env("GW_LOG_DIR"), root, box, since)
-    cur = pending_items(rows, results, os.path.join(root, box, "outbound", "launch"))
+    seen, ev = box_log_seen(root, box, rows)
+    cur = pending_items(
+        rows, results, os.path.join(root, box, "outbound", "launch"), seen
+    )
     cur.update(refusals(rows, results))
     cur.update(running(rows, results))
-    seen, ev = box_log_seen(root, box, rows)
     if not seen:
         cur["c:box-log"] = (
             None,

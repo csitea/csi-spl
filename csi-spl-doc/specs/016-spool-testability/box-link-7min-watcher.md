@@ -23,7 +23,7 @@ For each box the hub serves (a dir `<root>/<box>/` with `inbound/` and
 
 | | condition | read from | clears on |
 |---|---|---|---|
-| a | a queued or sent bundle/command with no receipt; not a bundle queued in `outbound/launch/` with no `sent <name>` line and no file left there (withdrawn, never sent, b19-01; a `sent` line keeps it pending; an unsent one still in `launch/` reads "queued, not sent") | hub log `queued ...` / `sent <name> hub -> ...` | `delivered <name> to`; a command also on its box `START`, its `exec: request <id> -> exit` line or `<results>/<id>/result.json` |
+| a | a queued or sent bundle/command with no receipt; not a bundle queued in `outbound/launch/` with no `sent <name>` line and no file left there (withdrawn, never sent, b19-01; a `sent` line keeps it pending; an unsent one still in `launch/` reads "queued, not sent"; one the relay moved to `outbound/.archived-unsent/` is no withdrawal and no clear, it stays open as "archived unsent", SPL-8123) | hub log `queued ...` / `sent <name> hub -> ...` | `delivered <name> to`; an archived-unsent bundle also on a box log received after it was queued; a command also on its box `START`, its `exec: request <id> -> exit` line or `<results>/<id>/result.json` |
 | b | a box apply or command refused or timed out | `box: deploy:` / `box: exec:` REFUSED or timed out lines; `exec: request <id> -> exit <n>` with REFUSED / timed out in `<results>/<id>/` or exit 124; not a request that `expired ...; nothing ran` (the link delivered it and its result: no b, no restart, SPL-5896) | a later `box: deploy: APPLIED` (apply) or `-> exit 0` (command) |
 | c | the box log not advancing, while a, b or d holds or a command runs on the box | the newest received box log of either form, `inbound/*/<x>-log.box.*` or the box's own `inbound/*/<x>-log.<action>.<host>.<ts>.rc<N>.log` (SPL-6490), and the hub's `received` lines for them; quiet for more than 180 s, counted from the later of that and the oldest of a, b, d or a running command | the next box log, or nothing left in flight |
 | d | the link or session down | no `<home>/run -a radiate` process, or the hub log closed the session after its last `radiating session` | the radiate back |
@@ -157,7 +157,7 @@ change here.
 `csi-spl-orc/src/bash/tests/box-link-watch.tst.sh`: a bundle 8 min with no
 receipt -> one alert; the next run -> none; the receipt -> one "cleared";
 6 min -> none; the command, box-log, link and refusal cases; the fallback;
-dry run; a failed send retried; a test-run log ignored; the env file; a box
+dry run; a bundle the relay archived unsent stays open, no CLEARED, until a later box log or its receipt (case 7e, SPL-8123); a failed send retried; a test-run log ignored; the env file; a box
 with no topic row -> the fallback; an incident older than the window is not
 cleared; UTC stamps read under another `TZ`; a box log silent 4 h with nothing
 in flight -> none, then a bundle unreceipted 8 min -> one alert naming both. Red

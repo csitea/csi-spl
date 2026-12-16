@@ -17,7 +17,7 @@ Paths below: `api/` = `csi-spl-api/src/go/spool-hub-api/`, `rdb/` = `csi-spl-rdb
 
 | row | title | kind | depends | status |
 |---|---|---|---|---|
-| **V1** | RDB migration, `workspace_doc_content_sha`, deferred-seal CHECK, RLS, immutability trigger, `label`/`label_by`/`label_at` + named index, runtime grants (no purger under Q1 A), cross-cutting table registries (RLS, cross-tenant, system-tenant, channel move/copy) | `complex_coding` | — | `[ ]` Planned |
+| **V1** | RDB migration, `workspace_doc_content_sha`, deferred-seal CHECK, RLS, immutability trigger, `label`/`label_by`/`label_at` + named index, runtime grants (no purger under Q1 A), cross-cutting table registries (RLS, cross-tenant, system-tenant, channel move/copy) | `complex_coding` | — | `[x]` Implemented (`cfd21b47bb`) |
 | **V2** | Store: deferred-seal session recording (incl. `DocItemUpdateField`), lazy baseline, list (`namedOnly`), label (`label_by`/`label_at` audit), compare, whole-doc & section restore, concurrency & timing proofs | `complex_coding` | V1 | `[ ]` Planned |
 | **V3** | Hub HTTP API (all 5 routes incl. `?named=1` & `PATCH` label returning `label_by`/`label_at`), `DocsWrite` restore/label gate (Q3 A), `WithDocActor`, cnf idle timeout, OpenAPI, Postgres hub tests | `complex_coding` | V2 | `[ ]` Planned |
 | **V4** | Purge, `do_spl_doc_tree_repair` repair version, background idle sealer, daily bounded cursor (`<= 50` docs/tick) + single-doc lock-205 orphan snap GC (no version pruning under Q1 A) | `simple_coding` | V2 | `[ ]` Planned |
@@ -32,7 +32,7 @@ Paths below: `api/` = `csi-spl-api/src/go/spool-hub-api/`, `rdb/` = `csi-spl-rdb
 
 ## Detailed Tasks
 
-- [ ] **V1 — RDB migration, deferred-seal CHECK, RLS, immutability trigger & runtime grants** (`spec.md` §2.2, §2.5, §2.6, §7 T1)
+- [x] **V1 — RDB migration, deferred-seal CHECK, RLS, immutability trigger & runtime grants** (`spec.md` §2.2, §2.5, §2.6, §7 T1)
   - **Kind:** `complex_coding`
   - **Depends:** none (claim migration number with `cd csi-spl-orc && DRY_RUN=0 ./run -a do_rdb_migration_next`; deploy DDL to dev & prd before `V2` rolls).
   - **Owns:**

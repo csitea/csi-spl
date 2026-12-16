@@ -11,20 +11,20 @@
 # @description      tier fast): hygiene, stale-tree, owner-orders, commit-links
 # @description      and the lint parts on the touched files, plus the module
 # @description      parts the change touches (api, iac, iac-cross, cnf, wui,
-# @description      wui-vendor, wui-lang-review, wui-e2e, orc-features, blog);
-# @description      every part is a gate part, so its green verdict lands in
-# @description      the part cache the land gate reads (spec 206 F1 3)
-# @description   2. when the change touches csi-spl-orc/: the gate's orc part
-# @description      on tier full, the WHOLE orc suite (the fast tier runs only
-# @description      the tests that name a touched file)
+# @description      wui-vendor, wui-lang-review, wui-e2e, orc, orc-features,
+# @description      blog); every part is a gate part, so its green verdict
+# @description      lands in the part cache the land gate reads (spec 206 F1 3)
+# @description   2. (none since SPL-8239: an orc change no longer runs the
+# @description      whole orc suite here; the fast tier's orc part runs the
+# @description      tests that name a touched file, and CI runs the full tier
+# @description      after the land, SPL-7958)
 # @description   3. every test the lane's brief names, the C4 list of
 # @description      do_spl_review_go check [12] (read-only reuse of
 # @description      _spl_review_go_c4_missing): a *.tst.sh / test-*.sh / rc*.sh
 # @description      found in the tree runs with bash; a tests/unit *.test.mjs
 # @description      with node --test; shellcheck on the touched *.sh;
 # @description      do_check_pre_push is step 1; PRE_PUSH_TIER=full turns
-# @description      step 1 into a full-tier run of every touched part (step 2
-# @description      is then in it). A named test missing from the tree FAILs;
+# @description      step 1 into a full-tier run of every touched part. A named test missing from the tree FAILs;
 # @description      an e2e file is NOT RUN (the gate's wui-e2e runs the
 # @description      mapped ones), said in read:
 # @description   4. one line for the ready-for-review result:
@@ -52,15 +52,15 @@
 # file sources spl-review-go.func.sh too.
 
 # Step 1's parts: the cheap correctness set R01 keeps on a review ref, plus
-# every module part but orc (step 2). An exact name keeps a gate-slot part;
-# the gate still runs only the parts the change touches.
+# every module part. An exact name keeps a gate-slot part; the gate still
+# runs only the parts the change touches.
 _spl_review_ready_parts_fast() {
-  echo "hygiene stale-tree owner-orders commit-links lint-* lint-gosec blog cnf iac iac-cross api wui-vendor wui-lang-review wui wui-e2e orc-features"
+  echo "hygiene stale-tree owner-orders commit-links lint-* lint-gosec blog cnf iac iac-cross api wui-vendor wui-lang-review wui wui-e2e orc orc-features"
 }
 
 do_spl_review_ready() {
   local tree="${REVIEW_READY_TREE:-$APP_PATH}" base="${REVIEW_READY_BASE:-origin/master}"
-  local sha changed log brief req="" tier=fast orc=0 rc=0
+  local sha changed log brief req="" tier=fast rc=0
   local -a srr_ran=() srr_read=()
   _spl_review_ready_pre "$tree" "$base" || return 2
   sha="$(git -C "$tree" rev-parse HEAD)"
@@ -69,9 +69,8 @@ do_spl_review_ready() {
   [[ -n "$brief" || -z "${SPOOL_ROOT:-}" || -z "${AGENT_ID:-}" ]] || brief="$SPOOL_ROOT/$AGENT_ID/lifetime/brief.md"
   [[ -n "$brief" && -r "$brief" ]] && req="$(_spl_review_ready_c4_list "$brief")"
   [[ ",$req," == *",PRE_PUSH_TIER=full,"* ]] && tier=full
-  grep -q '^csi-spl-orc/' <<<"$changed" && [[ "$tier" == fast ]] && orc=1
   if [[ "${REVIEW_READY_PLAN:-0}" == 1 ]]; then
-    echo "REVIEW_READY_PLAN sha=$sha base=$base gate=tier-$tier$( ((orc)) && echo ' orc=tier-full') c4=${req:-none} brief=$([[ -r "$brief" ]] && echo "$brief" || echo none)"
+    echo "REVIEW_READY_PLAN sha=$sha base=$base gate=tier-$tier c4=${req:-none} brief=$([[ -r "$brief" ]] && echo "$brief" || echo none)"
     return 0
   fi
   log="${REVIEW_READY_LOG:-${XDG_CACHE_HOME:-$HOME/.cache}/csi-spl/review-ready/${sha:0:12}.log}"
@@ -80,7 +79,6 @@ do_spl_review_ready() {
     _spl_review_ready_gate "$tree" "$base" full all "$log" || rc=1
   else
     _spl_review_ready_gate "$tree" "$base" fast "$(_spl_review_ready_parts_fast)" "$log" || rc=1
-    if (( orc )); then _spl_review_ready_gate "$tree" "$base" full orc "$log" || rc=1; fi
   fi
   [[ -n "$brief" && -r "$brief" ]] || srr_read+=("C4: no brief readable at ${brief:-(no REVIEW_READY_BRIEF, SPOOL_ROOT or AGENT_ID)}, no brief-named test run")
   if [[ -n "$req" ]]; then _spl_review_ready_c4_run "$tree" "$req" "$changed" "$log" || rc=1; fi

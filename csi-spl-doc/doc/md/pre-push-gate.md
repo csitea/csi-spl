@@ -676,6 +676,11 @@ correctness parts. Three switches of `do_check_pre_push`:
   `lint-gosec`); an exact name does. A part it drops logs `SKIP-review` and
   the run prints `PRE_PUSH_REVIEW cut=<parts>`. The undo:
   `PRE_PUSH_REVIEW_PARTS=all` runs every selected part again.
+- `do_spl_review_ready` (csi-spl-orc, spec 206 F6) runs this gate as a
+  review run on the fast tier: the cheap parts plus the changed area of
+  every touched module, orc included. Since SPL-8239 it no longer runs the
+  whole orc suite for an orc change; the full tier runs in CI after the
+  land, or there when the lane's brief names `PRE_PUSH_TIER=full`.
 
 Test: `csi-spl-iac/src/bash/tests/check-pre-push-auto-tier.tst.sh`.
 

@@ -241,9 +241,60 @@ ksr_ready_gate() {
   return 3
 }
 
+# ksr_is_readonly_review: 0 when ID is a read-only review lane (brief names
+# Read-only: and li_review_lane matches its placed key).
+ksr_is_readonly_review() {
+  local life="$SPOOL_ROOT/$ID/lifetime" key
+  [ -r "$life/brief.md" ] || return 1
+  grep -qiE '^[-*_ >]*read-only:' "$life/brief.md" || return 1
+  key="$(li_key_of_agent "$SPOOL_ROOT" "$ID")"
+  [ -n "$key" ] && li_review_lane "$SPOOL_ROOT" "$ID" "$key" >/dev/null 2>&1
+}
+
+# ksr_review_landed_ok REJ_TS -> 0 when a read-only review lane sent a PASS
+# verdict (newer than REJ_TS) whose reviewed sha is already on origin/master, or
+# whose review/ branch is gone on origin and Issue: has landed / is done.
+ksr_review_landed_ok() {
+  local rej_ts="$1" life="$SPOOL_ROOT/$ID/lifetime" key pass_ts="" sha="" br=""
+  ksr_is_readonly_review || return 1
+  git -C "$WORKDIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 1
+  if git -C "$WORKDIR" rev-parse --verify -q origin/master >/dev/null; then
+    [ "$(git -C "$WORKDIR" rev-list --count origin/master..HEAD 2>/dev/null)" = 0 ] || return 1
+  fi
+  IFS=$'\t' read -r pass_ts sha < <(find "$SPOOL_ROOT/$ID/outbox" -maxdepth 1 -type f -name '*.json' -print0 2>/dev/null |
+    xargs -0 -r jq -r 'select(type == "object") | [(.ts // ""), (.body // "")] | @tsv' 2>/dev/null |
+    awk -F'\t' '$2 ~ /^review:[[:space:]].*[[:space:]]PASS[[:space:]]+[0-9a-f]+([[:space:]]|$)/ {
+      s = $2; sub(/^.* PASS[[:space:]]+/, "", s); sub(/[^0-9a-f].*$/, "", s);
+      if (length(s) == 40 && $1 > best_ts) { best_ts = $1; best_sha = s }
+    } END { if (best_ts != "") print best_ts "\t" best_sha }')
+  [ -n "$pass_ts" ] && [ -n "$sha" ] || return 1
+  if [ -n "$rej_ts" ] && ! [[ "$pass_ts" > "$rej_ts" ]]; then return 1; fi
+  if ! git -C "$WORKDIR" merge-base --is-ancestor "$sha" origin/master 2>/dev/null; then
+    if [ "${SPOOL_TEST:-}" != 1 ] && git -C "$WORKDIR" remote get-url origin >/dev/null 2>&1; then
+      GIT_TERMINAL_PROMPT=0 timeout 30 git -C "$WORKDIR" fetch --quiet origin master >/dev/null 2>&1 || true
+    fi
+  fi
+  if git -C "$WORKDIR" merge-base --is-ancestor "$sha" origin/master 2>/dev/null; then
+    REV_SHA="$sha"; return 0
+  fi
+  br="$(sed -nE 's/^[-*_ >]*Branch[*_ ]*:[*_` ]*([^[:space:]]+).*/\1/Ip' "$life/brief.md" 2>/dev/null | sed -n 1p)"
+  key="$(li_key_of_agent "$SPOOL_ROOT" "$ID")"
+  if [[ "$br" == review/* ]] && git -C "$WORKDIR" remote get-url origin >/dev/null 2>&1; then
+    local lrc=0
+    GIT_TERMINAL_PROMPT=0 timeout 20 git -C "$WORKDIR" ls-remote --exit-code origin "refs/heads/$br" >/dev/null 2>&1 || lrc=$?
+    if [ "$lrc" -eq 2 ] && [ -n "$key" ]; then
+      if [ -n "$(git -C "$WORKDIR" log -n 1 --grep="$key" origin/master --oneline 2>/dev/null)" ] ||
+        [ "$(li_hub_status "$key" 2>/dev/null)" = "done" ]; then
+        REV_SHA="$sha"; return 0
+      fi
+    fi
+  fi
+  return 1
+}
+
 # The exit gate (see the header). 0 = may exit; 3 = refused, one line on stderr.
 ksr_gate() {
-  local reason ts from kind task body id up bare rep_bare why
+  local reason ts from kind task body id up bare rep_bare why REV_SHA=""
   local acc_ts="" acc_id="" acc_task="" rej_ts="" rej_id="" rej_from="" pau_ts="" pau_id="" pau_from=""
   if [ -z "$ID" ]; then
     echo "exit-clean refused: no agent id (SPOOL_AGENT_ID, worktree path or window); nothing retired, closed or reported" >&2
@@ -295,16 +346,15 @@ ksr_gate() {
   fi
   if [ -n "$pau_ts" ]; then
     echo "exit gate: PAUSED $pau_id from $pau_from at $pau_ts: the discussion is paused, the issue is ended onhold (spec 179)" >&2
+  elif [ -n "$acc_ts" ] && { [ -z "$rej_ts" ] || [[ "$acc_ts" > "$rej_ts" ]]; }; then
+    echo "exit gate: ACCEPTED $acc_id at $acc_ts on task $acc_task" >&2
+  elif ksr_review_landed_ok "$rej_ts"; then
+    echo "exit gate: read-only PASS review ${REV_SHA:0:12} landed on origin/master; no ACCEPTED needed (SPL-8241)" >&2
+  elif [ -n "$rej_ts" ]; then
+    echo "exit-clean refused: REJECT $rej_id from $rej_from at $rej_ts is newer than any ACCEPTED; fix it, send your result, wait for an ACCEPTED (nothing retired, closed or reported)" >&2
+    return 3
   else
-    if [ -n "$rej_ts" ] && { [ -z "$acc_ts" ] || ! [[ "$acc_ts" > "$rej_ts" ]]; }; then
-      echo "exit-clean refused: REJECT $rej_id from $rej_from at $rej_ts is newer than any ACCEPTED; fix it, send your result, wait for an ACCEPTED (nothing retired, closed or reported)" >&2
-      return 3
-    fi
-    if [ -z "$acc_ts" ]; then
-      ksr_ready_gate || return 3
-    else
-      echo "exit gate: ACCEPTED $acc_id at $acc_ts on task $acc_task" >&2
-    fi
+    ksr_ready_gate || return 3
   fi
   # The lane's issue and docs (lib/lane-issue.inc.sh li_gate).
   li_gate "$SPOOL_ROOT" "$ID" "$WORKDIR" || return 3
@@ -389,14 +439,18 @@ fi
 
 echo
 echo "=== candidate specs/*/tasks.md (newest first, cap 20) ==="
-find "$WORKDIR" \( -path '*/.git/*' -o -path '*/node_modules/*' -o -path '*/.venv/*' \) -prune -o \
-  -type f -path '*/specs/*/tasks.md' -printf '%T@|%p\n' 2>/dev/null | sort -t'|' -k1,1nr | sed -n 1,20p |
-while IFS='|' read -r mt path; do
-  slug="$(printf '%s' "$path" | sed -n 's|.*/specs/\([^/]*\)/tasks.md|\1|p')"
-  open_n="$(grep -cE '^[[:space:]]*- \[ \]' "$path" 2>/dev/null)"; done_n="$(grep -cE '^[[:space:]]*- \[[xX]\]' "$path" 2>/dev/null)"
-  echo "  $path"
-  echo "    slug=$slug  open=${open_n:-0}  done=${done_n:-0}  mtime=$(date -u -d "@${mt%.*}" +%Y-%m-%dT%H:%M:%SZ)"
-done
+if [ -n "$ID" ] && ksr_is_readonly_review; then
+  echo "  (skipped: read-only review lane)"
+else
+  find "$WORKDIR" \( -path '*/.git/*' -o -path '*/node_modules/*' -o -path '*/.venv/*' \) -prune -o \
+    -type f -path '*/specs/*/tasks.md' -printf '%T@|%p\n' 2>/dev/null | sort -t'|' -k1,1nr | sed -n 1,20p |
+  while IFS='|' read -r mt path; do
+    slug="$(printf '%s' "$path" | sed -n 's|.*/specs/\([^/]*\)/tasks.md|\1|p')"
+    open_n="$(grep -cE '^[[:space:]]*- \[ \]' "$path" 2>/dev/null)"; done_n="$(grep -cE '^[[:space:]]*- \[[xX]\]' "$path" 2>/dev/null)"
+    echo "  $path"
+    echo "    slug=$slug  open=${open_n:-0}  done=${done_n:-0}  mtime=$(date -u -d "@${mt%.*}" +%Y-%m-%dT%H:%M:%SZ)"
+  done
+fi
 
 echo
 echo "=== notes ==="

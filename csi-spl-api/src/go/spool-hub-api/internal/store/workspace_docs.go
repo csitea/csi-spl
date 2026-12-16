@@ -370,8 +370,10 @@ func docCreateTx(ctx context.Context, tx pgx.Tx, tenant string, n docNew) (doc, 
 		return "", "", err
 	}
 	d := &wsDocTx{tx: tx, doc: doc, locked: true}
-	_, err = d.bump(ctx, n.actor, map[string]any{"kind": "create", "item": root})
-	return doc, root, err
+	if _, err = d.bump(ctx, n.actor, map[string]any{"kind": "create", "item": root}); err != nil {
+		return "", "", err
+	}
+	return doc, root, docVerOpenCreate(ctx, tx, doc, n.actor)
 }
 
 // docCreatePlace takes the lock of the namespace root the new document goes

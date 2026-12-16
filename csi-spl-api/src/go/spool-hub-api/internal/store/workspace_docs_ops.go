@@ -54,6 +54,10 @@ func (d *wsDocTx) add(ctx context.Context, r DocItemAddReq) (DocOpResult, error)
 	if err != nil {
 		return DocOpResult{}, err
 	}
+	plan, err := d.verPrepare(ctx, r.Actor)
+	if err != nil {
+		return DocOpResult{}, err
+	}
 	if r.Where == DocParent {
 		err = d.deferSiblingOrd(ctx)
 	} else {
@@ -80,6 +84,7 @@ func (d *wsDocTx) add(ctx context.Context, r DocItemAddReq) (DocOpResult, error)
 	}
 	rev, err := d.bump(ctx, r.Actor, map[string]any{"kind": "add", "where": string(r.Where),
 		"item": id, "anchor": r.Anchor, "to_parent": parent, "to_ord": ord})
+	rev, err = d.verDone(ctx, plan, rev, err)
 	return DocOpResult{Rev: rev, ItemID: id}, err
 }
 
@@ -133,6 +138,10 @@ func (d *wsDocTx) move(ctx context.Context, r DocItemMoveReq) (DocOpResult, erro
 	if wsDocPlant.positionsBeforeLock && early.fromParent != "" {
 		p = early
 	}
+	plan, err := d.verPrepare(ctx, r.Actor)
+	if err != nil {
+		return DocOpResult{}, err
+	}
 	if err := d.deferSiblingOrd(ctx); err != nil {
 		return DocOpResult{}, err
 	}
@@ -145,6 +154,7 @@ func (d *wsDocTx) move(ctx context.Context, r DocItemMoveReq) (DocOpResult, erro
 	}
 	rev, err := d.bump(ctx, r.Actor, map[string]any{"kind": "move", "item": r.ItemID,
 		"from_parent": p.fromParent, "from_ord": p.fromOrd, "to_parent": r.Parent, "to_ord": p.toOrd})
+	rev, err = d.verDone(ctx, plan, rev, err)
 	return DocOpResult{Rev: rev, ItemID: r.ItemID}, err
 }
 
@@ -217,6 +227,10 @@ func (d *wsDocTx) deleteSubtree(ctx context.Context, rev int64, item, actor stri
 	if parent == "" {
 		return DocOpResult{}, fmt.Errorf("%w: the root is not deleted", ErrDocRefused)
 	}
+	plan, err := d.verPrepare(ctx, actor)
+	if err != nil {
+		return DocOpResult{}, err
+	}
 	tag, err := d.tx.Exec(ctx, `WITH RECURSIVE sub AS (
 			SELECT id, 0 AS n FROM workspace_doc_item WHERE doc_id = $1 AND id = $2
 			UNION ALL
@@ -233,18 +247,28 @@ func (d *wsDocTx) deleteSubtree(ctx context.Context, rev int64, item, actor stri
 	}
 	rev, err = d.bump(ctx, actor, map[string]any{"kind": "delete", "item": item,
 		"from_parent": parent, "from_ord": ord, "items": tag.RowsAffected()})
+	rev, err = d.verDone(ctx, plan, rev, err)
 	return DocOpResult{Rev: rev, ItemID: item}, err
 }
 
 // docFieldSQL is the text-edit allow-list: one fixed statement per column,
-// never a column name from the caller in the SQL (spec 3.6 D7).
+// never a column name from the caller in the SQL (spec 3.6 D7). Each returns
+// the new rev, the item's old content (a version seal in this edit records
+// the doc as it was before it, spec 205 2.4) and exempt: a root write that
+// changed only docOperationalRootAttrs ($5), which opens no version.
 var docFieldSQL = map[string]string{
-	"title": `UPDATE workspace_doc_item SET title = $3, rev = rev + 1, updated_at = now()
-		WHERE doc_id = $1 AND id = $2 AND rev = $4 RETURNING rev`,
-	"body": `UPDATE workspace_doc_item SET body = $3, rev = rev + 1, updated_at = now()
-		WHERE doc_id = $1 AND id = $2 AND rev = $4 RETURNING rev`,
-	"attrs": `UPDATE workspace_doc_item SET attrs = $3::jsonb, rev = rev + 1, updated_at = now()
-		WHERE doc_id = $1 AND id = $2 AND rev = $4 RETURNING rev`,
+	"title": docFieldUpdate(`title = $3`),
+	"body":  docFieldUpdate(`body = $3`),
+	"attrs": docFieldUpdate(`attrs = $3::jsonb`),
+}
+
+func docFieldUpdate(set string) string {
+	return `UPDATE workspace_doc_item n SET ` + set + `, rev = n.rev + 1, updated_at = now()
+		FROM workspace_doc_item o
+		WHERE n.doc_id = $1 AND n.id = $2 AND n.rev = $4 AND o.id = n.id
+		RETURNING n.rev, o.title, o.body, o.attrs, o.updated_at,
+			n.parent_id IS NULL AND n.title = o.title AND n.body = o.body
+				AND (n.attrs - $5::text[]) = (o.attrs - $5::text[])`
 }
 
 // DocItemUpdateField is a text edit: one allow-listed column, WHERE id AND
@@ -253,9 +277,12 @@ var docFieldSQL = map[string]string{
 // other, but each waits for a structural op and the lock order is the doc
 // lock, then the item (spec 3.3). Without it an edit's new index entry in
 // sibling_ord waited for a move's uncommitted row with the same key while the
-// move waited for the edited row: a deadlock (CI 38013321963). 0 rows is 404
-// when the item is gone and 412 when only its rev differs. It returns the
-// item's new rev.
+// move waited for the edited row: a deadlock (CI 38013321963). Then the doc
+// row FOR KEY SHARE, before the item: the version it records (spec 205 3.1,
+// DocActorOf -> HumanOf -> "hub") inserts under the doc FK, and a DELETE of
+// the doc outside the doc lock must find the row taken first (spec 205 3.3).
+// 0 rows is 404 when the item is gone and 412 when only its rev differs. It
+// returns the item's new rev.
 func (s *Postgres) DocItemUpdateField(ctx context.Context, tenant, doc, item, field, value string, rev int64) (int64, error) {
 	sql, ok := docFieldSQL[field]
 	if !ok {
@@ -277,21 +304,36 @@ func (s *Postgres) DocItemUpdateField(ctx context.Context, tenant, doc, item, fi
 		if err := editDocLock(ctx, tx, doc); err != nil {
 			return err
 		}
-		err := tx.QueryRow(ctx, sql, doc, item, value, rev).Scan(&next)
-		if !errors.Is(err, pgx.ErrNoRows) {
+		if err := docVerKeyShare(ctx, tx, doc); err != nil {
 			return err
 		}
-		var there bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM workspace_doc_item
-			WHERE doc_id = $1 AND id = $2)`, doc, item).Scan(&there); err != nil {
+		ov := docSnapOverride{id: item}
+		var exempt bool
+		err := tx.QueryRow(ctx, sql, doc, item, value, rev, docOpRootAttrs()).
+			Scan(&next, &ov.title, &ov.body, &ov.attrs, &ov.updatedAt, &exempt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return docEditMiss(ctx, tx, doc, item)
+		}
+		if err != nil || exempt || wsDocVersionPlant.noRecordEdit {
 			return err
 		}
-		if there {
-			return ErrDocStale
-		}
-		return ErrDocItemNotFound
+		return docVerRecordEdit(ctx, tx, doc, docVersionActor(ctx, ""), &ov)
 	})
 	return next, err
+}
+
+// docEditMiss is a text edit's 0 rows: 412 when the item is there (its rev
+// moved), else 404.
+func docEditMiss(ctx context.Context, tx pgx.Tx, doc, item string) error {
+	var there bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM workspace_doc_item
+		WHERE doc_id = $1 AND id = $2)`, doc, item).Scan(&there); err != nil {
+		return err
+	}
+	if there {
+		return ErrDocStale
+	}
+	return ErrDocItemNotFound
 }
 
 // editDocLock is a text edit's doc lock: shared; the doc row FOR KEY SHARE

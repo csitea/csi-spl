@@ -218,14 +218,19 @@ do_spl_box_pick() {
 # 0 = off). Live task lanes come from the hub registry ROWS, excluding BOX-0,
 # role seats (SPL_ROLE_SEAT_RX / legacy 001..003), standing seat/role scopes
 # ("role ", "seat ", "Seat brief:"), done rows and rows aged >= LANE_RECENT_S.
-# BOX_PICK_REVIEW_SEAT=1 bypasses the cap.
+# BOX_PICK_REVIEW_SEAT=1 bypasses the cap. Only the lanes that build count
+# (spec 206 F4, row R14a): a row whose phase (rdb 0374) is wait-review,
+# wait-go or wait-land waits and gives its place back; no phase reads build.
+# BOX_PICK_COUNT_PHASE (build | all) overrides cnf env.box.lane_cap_counts
+# (default build); all is the undo, every live lane counts again. The object
+# also carries "count": the mode used. The phase filter applies to "counts".
 # "now" is the count a box's OWN max_lanes is judged by (SPL-8040): a lane's row
 # is written when it starts, not while it works, so "counts" loses a lane after
 # 2 h (2026-12-15: 1 counted on a box with 20 running). It reads the box's fresh
 # BOX-0 row as spl_lane_load does: its live= ids, plus the rows written live
 # after it, minus those written done. No fresh BOX-0 row: no entry, "counts" is used.
 spl_box_pick_lane_cap() {
-  local lpc="${BOX_PICK_LANES_PER_CORE-}" seat=false counts now role_rx
+  local lpc="${BOX_PICK_LANES_PER_CORE-}" seat=false counts now role_rx cnt="${BOX_PICK_COUNT_PHASE-}"
   [[ -n "${SPL_ROLE_SEAT_RX:-}" ]] ||
     source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
   role_rx="^(${SPL_ROLE_SEAT_RX}|(CLE|GRK|AGY|QWN)-00[1-3])$"
@@ -233,8 +238,12 @@ spl_box_pick_lane_cap() {
   [[ -n "$lpc" ]] || lpc="1.0"
   [[ "$lpc" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { do_log "FATAL BOX_PICK_LANES_PER_CORE / env.box.lanes_per_core must be a non-negative number, got '$lpc'" >&2; return 1; }
   [[ "${BOX_PICK_REVIEW_SEAT:-0}" == 1 ]] && seat=true
-  counts="$(jq -c --arg id "$LANE_BOX_ROW_ID" --arg role "$role_rx" --argjson max "${LANE_RECENT_S:-7200}" '
+  [[ -n "$cnt" ]] || cnt="$(yq -r '.env.box.lane_cap_counts // ""' "$1" 2>/dev/null)"
+  [[ -n "$cnt" ]] || cnt=build
+  [[ "$cnt" =~ ^(build|all)$ ]] || { do_log "FATAL BOX_PICK_COUNT_PHASE / env.box.lane_cap_counts must be build or all, got '$cnt'" >&2; return 1; }
+  counts="$(jq -c --arg id "$LANE_BOX_ROW_ID" --arg role "$role_rx" --argjson max "${LANE_RECENT_S:-7200}" --arg cnt "$cnt" '
     [(.lanes // [])[]
+      | select($cnt == "all" or (.phase // "build") == "build")
       | select(.agent_id != $id and .state == "live" and (.agent_id // "") != "" and (.agent_box // "") != ""
         and ((.agent_id | test($role)) | not)
         and (((.scope // "") | test("^(role |seat |seat brief:)"; "i")) | not)
@@ -253,8 +262,8 @@ spl_box_pick_lane_cap() {
           + [$since[] | select(.state == "live") | .agent_id] - [$since[] | select(.state == "done") | .agent_id] - $standing)
           | unique | map(select(test($role) | not)) | length)})
     | from_entries' <<<"${2:-{\}}" 2>/dev/null || echo '{}')"
-  jq -nc --argjson lpc "$lpc" --arg lpc_str "$lpc" --argjson seat "$seat" --argjson counts "$counts" --argjson now "$now" \
-    '{lpc: $lpc, lpc_str: $lpc_str, seat: $seat, counts: $counts, now: $now}'
+  jq -nc --argjson lpc "$lpc" --arg lpc_str "$lpc" --argjson seat "$seat" --arg cnt "$cnt" --argjson counts "$counts" --argjson now "$now" \
+    '{lpc: $lpc, lpc_str: $lpc_str, seat: $seat, count: $cnt, counts: $counts, now: $now}'
 }
 
 # spl_box_pick_held STATS OWN -> {"<box>": why} for the boxes their own limits

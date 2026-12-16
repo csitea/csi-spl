@@ -15,10 +15,12 @@ package wire
 // The sign-in itself never crosses the wire in the clear: the publishing box
 // seals it with age to the recipients the hub listed (every other live
 // trusted box's desk recipient, pins.box_x25519), and only a box whose desk
-// key is one of them opens it. Both ways (owner HUM-10 msg 57d3813f): the
-// source publishes each renewal, a replica only a renewal of the same
-// account. Refusal tokens: untrusted, revoked, repinned, stale_key, no_blob,
-// own_copy, other_account, not_newer, recipients_changed, bad_frame.
+// key is one of them opens it. Both ways (owner HUM-10 msg 57d3813f): any
+// trusted box publishes a renewal of the stored account; the newest login
+// wins (SPL-8158): a put with a sign-in claim (signed_in_at, base_gen) from
+// any trusted box may switch the account. Refusal tokens: untrusted,
+// revoked, repinned, stale_key, no_blob, own_copy, other_account, not_newer,
+// stale_signin, signin_future, recipients_changed, bad_frame.
 
 // The lane ops of the Auth Replicator.
 const (
@@ -53,6 +55,11 @@ type AuthReplicaRecipients struct {
 	// a box skips a publish the hub already holds newer or equal.
 	AccountLabel string `json:"account_label,omitempty"`
 	PublishedBy  string `json:"published_by,omitempty"`
+	// SigninGen and SignedInAt are the stored copy's sign-in generation and
+	// time (0 / "" = none stored): a box's sign-in claim names the
+	// generation it last saw (SPL-8158).
+	SigninGen  int64  `json:"signin_gen,omitempty"`
+	SignedInAt string `json:"signed_in_at,omitempty"`
 }
 
 // AuthReplicaPut is the lane of auth_replica_put.
@@ -62,6 +69,11 @@ type AuthReplicaPut struct {
 	Recipients   []string `json:"recipients"` // the age recipients it is sealed to
 	AccountLabel string   `json:"account_label"`
 	ExpiresAt    string   `json:"expires_at"` // RFC 3339
+	// SignedInAt (RFC 3339) is a sign-in claim: a human signed in on this
+	// box then; BaseGen is the stored generation the box last saw before it
+	// (0 = none). "" = a renewal (SPL-8158).
+	SignedInAt string `json:"signed_in_at,omitempty"`
+	BaseGen    int64  `json:"base_gen,omitempty"`
 }
 
 // AuthReplicaSealedCopy answers auth_replica_get.
@@ -71,4 +83,6 @@ type AuthReplicaSealedCopy struct {
 	AccountLabel string `json:"account_label"`
 	ExpiresAt    string `json:"expires_at"`
 	PublishedAt  string `json:"published_at"`
+	SigninGen    int64  `json:"signin_gen,omitempty"`
+	SignedInAt   string `json:"signed_in_at,omitempty"`
 }

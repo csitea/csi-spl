@@ -27,7 +27,7 @@ func seedAuthReplica(ctx context.Context, st AuthReplica, tenant string, now tim
 	if err := st.TrustAuthReplicaBox(ctx, tenant, "box-a", AuthReplicaSource, "HUM-1", now); err != nil {
 		return err
 	}
-	if err := st.PutAuthReplicaBlob(ctx, tenant, arTestBlob("box-a", now.Add(time.Hour)), AuthReplicaGuard{}); err != nil {
+	if _, err := st.PutAuthReplicaBlob(ctx, tenant, arTestBlob("box-a", now.Add(time.Hour)), AuthReplicaGuard{}); err != nil {
 		return err
 	}
 	return st.AddAuthReplicaAudit(ctx, tenant, AuthReplicaAudit{Kind: "claude", Box: "box-a", Op: "publish", Actor: "box-a",
@@ -84,11 +84,11 @@ func TestAuthReplicaStore(t *testing.T) {
 				t.Fatalf("blob %+v %v", got, err)
 			}
 			old := arTestBlob("box-b", now.Add(30*time.Minute))
-			if err := ar.PutAuthReplicaBlob(ctx, ten, old, AuthReplicaGuard{Replica: true}); !errors.Is(err, ErrAuthReplicaNotNewer) {
+			if _, err := ar.PutAuthReplicaBlob(ctx, ten, old, AuthReplicaGuard{Replica: true}); !errors.Is(err, ErrAuthReplicaNotNewer) {
 				t.Errorf("a replica's older copy: %v", err)
 			}
 			newer := arTestBlob("box-b", now.Add(2*time.Hour))
-			if err := ar.PutAuthReplicaBlob(ctx, ten, newer, AuthReplicaGuard{Replica: true}); err != nil {
+			if _, err := ar.PutAuthReplicaBlob(ctx, ten, newer, AuthReplicaGuard{Replica: true}); err != nil {
 				t.Fatal(err)
 			}
 			if got, _ = ar.GetAuthReplicaBlob(ctx, ten, "claude"); got.PublishedBy != "box-b" {
@@ -96,14 +96,14 @@ func TestAuthReplicaStore(t *testing.T) {
 			}
 			bad := newer
 			bad.Sealed = "plain"
-			if err := ar.PutAuthReplicaBlob(ctx, ten, bad, AuthReplicaGuard{}); !errors.Is(err, ErrAuthReplicaRow) {
+			if _, err := ar.PutAuthReplicaBlob(ctx, ten, bad, AuthReplicaGuard{}); !errors.Is(err, ErrAuthReplicaRow) {
 				t.Errorf("an unsealed copy: %v", err)
 			}
 			other := vlTenant(t, st)
 			if _, err := ar.GetAuthReplicaBlob(ctx, other, "claude"); !errors.Is(err, ErrNotFound) {
 				t.Errorf("another tenant's copy: %v", err)
 			}
-			if err := ar.PutAuthReplicaBlob(ctx, other, newer, AuthReplicaGuard{Replica: true}); !errors.Is(err, ErrAuthReplicaNoBlob) {
+			if _, err := ar.PutAuthReplicaBlob(ctx, other, newer, AuthReplicaGuard{Replica: true}); !errors.Is(err, ErrAuthReplicaNoBlob) {
 				t.Errorf("a replica's first copy: %v", err)
 			}
 			// audit

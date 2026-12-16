@@ -638,6 +638,13 @@ EOF
   close15 c-442 "$P15G"; check "15. a green lane writes ok" row15 c-442 ok
   has "15. ... gh was asked for the jobs of its run" "runs/9002/jobs" "$(cat "$T_TMP/gh15/calls")"
   P15N="$(lane15 c-443 0)"; close15 c-443 "$P15N"; check "15. a lane with no commit of its own writes fail:F3" row15 c-443 fail:F3
+  P15R7="$(lane15 c-450 0)"
+  mkdir -p "$SPOOL_ROOT/c-450/lifetime"
+  printf '# Lane brief: R7 REVIEW of SPL-77\n\nIssue: SPL-77\nAuthor: c-975@box2\nRead-only: no commits.\n' >"$SPOOL_ROOT/c-450/lifetime/brief.md"
+  printf 'SPL-77\n' >"$SPOOL_ROOT/c-450/lifetime/origin-issue"
+  close15 c-450 "$P15R7"
+  check "15. SPL-8241: a read-only review lane with 0 commits writes ok (not fail:F3)" row15 c-450 ok
+  has "15. ... output says review-only" "ok review-only (no commit expected)" "$(cat "$T_TMP/o15-c-450")"
   P15U="$(lane15 c-444 unpushed)"; close15 c-444 "$P15U"; check "15. a lane whose work is unpushed (--landed non-zero) writes fail:F3" row15 c-444 fail:F3
   P15P="$(lane15 c-445 1)"; echo 9005 >"$T_TMP/gh15/runs.$(sha15 c-445)"; echo 9004 >"$T_TMP/gh15/runs.$(sha15 c-445 '^')"
   printf '105\tcsi-spl-wui\n' >"$T_TMP/gh15/jobs.9005"; printf '104\tcsi-spl-wui\n' >"$T_TMP/gh15/jobs.9004"

@@ -1495,6 +1495,7 @@ _spl_review_go_postland_pass() {
 # printed, never its other rows' files or the author's own gate (SPL-7948).
 # When that cell is blank, or the table has no well-formed row with one, the
 # brief is printed whole (fails closed, R7 W1). Any other brief is printed whole.
+# A printed cell starts with `Run `: what the test column names is run (SPL-8138).
 _spl_review_go_c4_lines() {
   python3 - "$1" <<'EOF_PY'
 import re, sys
@@ -1517,7 +1518,7 @@ if hdr is not None:
         if not re.fullmatch(r"[\s|:-]*", l):
             rows.append((cells[1].strip(" `*"), cells[col]))
     mine = [c for n, c in rows if own and re.match(r"(?:%s-)?%s\b" % own, n)]
-    sel, files, fence = [c for c in mine or [c for _, c in rows] if c.strip()], 0, False
+    sel, files, fence = ["Run " + c for c in mine or [c for _, c in rows] if c.strip()], 0, False
     for l in lines if sel else ():
         fence ^= bool(re.match(r"\s*(?:" + "`" * 3 + r"|~~~)", l))
         h = not fence and re.match(r"(#{1,6})\s+(.*)", l)
@@ -1530,35 +1531,25 @@ print("\n".join(lines))
 EOF_PY
 }
 
-# _spl_review_go_c4_missing <author brief> <review line>: rc 0 when every test
-# the author brief's instruction text requires is named in ran: or as `NOT RUN
-# <item>: <why>` in read: (check [12], rulebook C4 rounds-rulebook.md:126);
-# else the missing items, comma-separated, on stdout and rc 1. A sibling row's
-# rc<NN>-<round>.sh is skipped only when <round> is the brief's own round (the
-# `[br]NN-MM` id in its first 12 lines) and <NN> is another row (b52 panel N6);
-# any other suffix after rc<NN>- (p19, foo) is required (b53-01). A test name
-# followed by sentence punctuation (`run x.tst.sh.`, `,` `;` `:` `)`) is that
-# name, in the brief and in ran:; inside a longer token (`x.tst.sh.bak`,
-# `x.tst.sh./y`) it is none. A ( ) sentence is conditional only on a
-# standalone if / when / unless, not one inside `when-ready` or
-# `--only-if-changed` (SPL-6857). The
+# _spl_review_go_c4_text <author brief>: the instruction text check [12]
+# reads, from _spl_review_go_c4_lines: its first line (the own `[br]NN-MM`
+# id), then each line it keeps; nothing when the brief is unreadable. The
 # narrative and never sections it skips are the same as _spl_review_go_instr's.
 # A fenced block is dropped only with the section it stands in; elsewhere its
 # lines are read like prose (b55-02, as b54-02 made it for owner-go: a test
-# the brief names only in a fenced block under `## Do` is required).
-_spl_review_go_c4_missing() {
-  python3 - <(_spl_review_go_c4_lines "$1") "$2" <<'EOF_PY'
+# the brief names only in a fenced block under `## Do` is required). A ( )
+# sentence is conditional only on a standalone if / when / unless, not one
+# inside `when-ready` or `--only-if-changed` (SPL-6857). A name after `like`,
+# `e.g.`, `such as`, `for example` / `for instance` (and an optional `<x>'s`)
+# is an example, not a test to run (SPL-8138: SPL-7556's "a counting test,
+# like c-543's run-fork-budget.tst.sh").
+_spl_review_go_c4_text() {
+  python3 - <(_spl_review_go_c4_lines "$1") <<'EOF_PY'
 import re, sys
-path, line = sys.argv[1:3]
-if " ran: " not in line:
-    sys.exit(0)
-ran, _, read = line.split(" ran: ", 1)[1].split(" | log: ", 1)[0].partition(" | read: ")
-covered = " ; ".join([ran] + re.findall(r"(?i)\bNOT RUN\s+([^:;|]+):\s*\S", read))
-lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()
 if not lines:
-    print("the author brief (unreadable)")
-    sys.exit(1)
-own = tuple(lines.pop(0).split()) or None
+    sys.exit(0)
+print(lines.pop(0))
 NARR = re.compile(r"(?i)^(why|what happened|symptoms?|evidence|background|history|trace|observed|measured|at (?:queue|brief) time|lane-map clearance)\b")
 NEVER = re.compile(r"(?i)^(?:(?:never|don['’]t|do not|out of scope|files\s+(?:you\s+)?(?:must\s+)?not\s+(?:to\s+)?touch|must not touch|owned elsewhere)\b|not\s+your(?:s|\s+files)\s*(?:\(|$))")
 # a NOT / never / except / excluding / stay off word drops the name run right
@@ -1570,16 +1561,15 @@ NEVER = re.compile(r"(?i)^(?:(?:never|don['’]t|do not|out of scope|files\s+(?:
 NAME = r"`?[A-Za-z0-9._/-]+\.[A-Za-z0-9.]*[A-Za-z0-9]`?"
 RUN = NAME + r"(?:\s*,?\s*(?:(?:and|or)\s+)?" + NAME + r")*"
 NEG = r"(?i)\b(?:not|never|except|excluding|stay off)\s+"
-SCOPE = r"(?:(?:touch|edit|modify|change)\s+)?(?:(?:the|its|their|this|that|row|lane|sibling|other|another|\d+|[\w-]+['\u2019]s)\s+){0,3}(?:files?|tests?|paths?|scripts?)"
+SCOPE = r"(?:(?:touch|edit|modify|change)\s+)?(?:(?:the|its|their|this|that|row|lane|sibling|other|another|\d+|[\w-]+['’]s)\s+){0,3}(?:files?|tests?|paths?|scripts?)"
 NOT_OBJ = re.compile(NEG + SCOPE + r"(?:\s*\([^)]*\)|:\s*" + RUN + ")")
 NOT_LIST = re.compile(NEG + RUN)
-# a sentence in ( ) holding if / when / unless (`(PRE_PUSH_TIER=full if it touches
-# the store)`) names no required test; the ( )'s other sentences do (SPL-6843, N3);
-# only a standalone word, not `when-ready` or `--only-if-changed` (SPL-6857)
+EXNAME = r"`?(?:[A-Za-z0-9._/-]+\.[A-Za-z0-9.]*[A-Za-z0-9]|do_\w+)`?"
+EXAMPLE = re.compile(r"(?i)(?<![\w-])(?:e\.g\.|(?:like|such as|for example|for instance)(?![\w-]))[,:]?\s+(?:[\w-]+['’]s\s+)?" + EXNAME + r"(?:\s*,?\s*(?:(?:and|or)\s+)?" + EXNAME + r")*")
 IFW = r"(?i)(?<![\w-])(?:if|when|unless)(?![\w-])"
 COND = lambda m: "(" + " ".join(p for p in re.split(r"(?<=[.;!?])\s+", m.group(0)[1:-1]) if not re.search(IFW, p)) + ")"
 FENCE = re.compile(r"\s*(?:" + "`" * 3 + r"|~~~)")
-out, skip, fence = [], 0, False
+skip, fence = 0, False
 for l in lines:
     if FENCE.match(l):
         fence = not fence
@@ -1593,8 +1583,40 @@ for l in lines:
             continue
     elif skip or re.match(r"\s*>", l):
         continue
-    l = NOT_LIST.sub("", NOT_OBJ.sub("", re.sub(r"\([^()]*\)", COND, l)))
-    out.append(re.sub(r"(?i)\b(?:sibling|other row|another row)\b[^.;\n]*\brc[0-9]{2}[A-Za-z0-9._-]*\.sh\b", "", l))
+    l = EXAMPLE.sub("", NOT_LIST.sub("", NOT_OBJ.sub("", re.sub(r"\([^()]*\)", COND, l))))
+    print(re.sub(r"(?i)\b(?:sibling|other row|another row)\b[^.;\n]*\brc[0-9]{2}[A-Za-z0-9._-]*\.sh\b", "", l))
+EOF_PY
+}
+
+# _spl_review_go_c4_missing <author brief> <review line>: rc 0 when every test
+# the author brief's instruction text (_spl_review_go_c4_text) requires is
+# named in ran: or as `NOT RUN <item>: <why>` in read: (check [12], rulebook
+# C4 rounds-rulebook.md:126); else the missing items, comma-separated, on
+# stdout and rc 1. A sibling row's rc<NN>-<round>.sh is skipped only when
+# <round> is the brief's own round (the `[br]NN-MM` id in its first 12 lines)
+# and <NN> is another row (b52 panel N6); any other suffix after rc<NN>- (p19,
+# foo) is required (b53-01). A test name followed by sentence punctuation
+# (`run x.tst.sh.`, `,` `;` `:` `)`) is that name, in the brief and in ran:;
+# inside a longer token (`x.tst.sh.bak`, `x.tst.sh./y`) it is none.
+# do_check_pre_push is required only where a line asks it to be RUN: a `run` /
+# `re-run` / `rerun` / `execute` word or `-a` before it on that line (a test
+# column cell counts as one), never where the brief names it as the subject
+# of the change (SPL-7950's "Exempt a running do_check_pre_push ... from the
+# S4 cap", SPL-8138) and never as the prefix of do_check_pre_push_lint.
+_spl_review_go_c4_missing() {
+  python3 - <(_spl_review_go_c4_text "$1") "$2" <<'EOF_PY'
+import re, sys
+path, line = sys.argv[1:3]
+if " ran: " not in line:
+    sys.exit(0)
+ran, _, read = line.split(" ran: ", 1)[1].split(" | log: ", 1)[0].partition(" | read: ")
+covered = " ; ".join([ran] + re.findall(r"(?i)\bNOT RUN\s+([^:;|]+):\s*\S", read))
+out = open(path, encoding="utf-8", errors="replace").read().splitlines()
+if not out:
+    print("the author brief (unreadable)")
+    sys.exit(1)
+own = tuple(out.pop(0).split()) or None
+IFW = r"(?i)(?<![\w-])(?:if|when|unless)(?![\w-])"
 txt = "\n".join(out)
 # a name ends before `.` `,` `;` `:` `)`, never in `x.tst.sh.bak` (SPL-6857)
 END = r"(?![\w-]|\.[\w/-])"
@@ -1604,7 +1626,9 @@ for m in re.findall(r"(?<![\w/.-])(?:[A-Za-z0-9._-]+/)*([A-Za-z0-9._-]+\.(?:tst\
     if m.endswith(".inc.sh") or m in req or (rc and own and rc.group(1) != own[1] and rc.group(2) in (None, own[0])):
         continue
     req.append(m)
-if re.search(r"(?<!\w)do_check_pre_push(?!\w)", txt):
+PP = re.compile(r"(?<!\w)do_check_pre_push(?!\w)")
+RUNV = re.compile(r"(?i)(?<![\w-])(?:re-?run|run|execute|-a)(?![\w-])")
+if any(RUNV.search(l[:m.start()]) for l in out for m in PP.finditer(l)):
     req.append("do_check_pre_push")
 if any("PRE_PUSH_TIER=full" in l and not re.search(IFW + r".*PRE_PUSH_TIER=full", l) for l in out):
     req.append("PRE_PUSH_TIER=full")

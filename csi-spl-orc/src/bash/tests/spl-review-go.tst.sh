@@ -308,7 +308,7 @@
 #        RED CONTROLS the 3 false-hold brief lines -> GO; controls owner-gated
 #        steps (and g-761 W1-W4) -> rc 4
 #    53. the review-verified note of the other box (spec 206 F2, row R06,
-#        SPL-7833; run() pins REVIEW_GO_REMOTE_VERIFY=0 for cases 1-52, which
+#        SPL-7833; run() pins REVIEW_GO_REMOTE_VERIFY=0 for every case but 53, which
 #        test the holds as before; case 53 runs the default): GREEN rc 6 /
 #        rc 7 / cross-box rc 3 accepted from role seat 1 of box B (c-001@B,
 #        g-001@B); RED CONTROLS a forged line=ok from another agent of B
@@ -338,6 +338,16 @@
 #        (upper case); rc 4: a range commit message
 #        naming DRY_RUN=0 (even with an Owner-go: line); rc 1: no range;
 #        a line from another agent than its author -> not read
+#    55. C4 counts a test only where the brief asks it to be RUN
+#        (SPL-8138): RED CONTROLS SPL-7950's `## Do` line exempting "a running
+#        do_check_pre_push" from a cap, SPL-7556's "a counting test, like
+#        c-543's run-fork-budget.tst.sh", an "e.g." / "such as" name, a
+#        brief naming only do_check_pre_push_lint and one naming the gate as
+#        the subject of its change -> rc 0 (the first two were rc 12);
+#        CONTROLS a brief that asks to run `PRE_PUSH_TIER=full ./run -a
+#        do_check_pre_push` with a ran: that lacks it -> rc 12, a "Run" /
+#        "re-run" / `./run -a` do_check_pre_push and an own test beside an
+#        example -> rc 1
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -2382,7 +2392,7 @@ vnote() {
   [[ "${5:--}" != - ]] && body+=$'\n\n'"--- author brief (sha256 $h) ---"$'\n'"$5"
   msg "$1" "$2" "$body" "5$(printf '%07d' "$RANDOM")-0000-4000-8000-${3: -12}" note >/dev/null
 }
-# run50: the action with the default REVIEW_GO_REMOTE_VERIFY (1; run() pins 0 for cases 1-52)
+# run50: the action with the default REVIEW_GO_REMOTE_VERIFY (1; run() pins 0 for every other case)
 run50() { run REVIEW_GO_REMOTE_VERIFY= "$@"; }
 # xline: the R7 line of g-111, its log on boxb (the reviewer's box)
 xline() { line g-111 grok PASS 'bash csi-spl-orc/src/bash/tests/foo.tst.sh' boxb | sed 's/^review: g-111@boxa /review: g-111@boxb /'; }
@@ -2619,6 +2629,32 @@ run REVIEW_GO_MSG="$f"; rc=$?
   fail "54. foreign sender rc=$rc gos=$(gos) log=$(cat "$LOG")"
 [[ "$H54" == 8 ]] && pass "54. CONTROL h: with the purity check planted to 0 the 8 impure reverts each GO, so the rc 17 checks FAIL without it" ||
   fail "54. CONTROL h: only $H54 of 8 impure reverts GO without the purity check: the rc 17 checks prove less"
+
+# --- 55. C4 counts a test only where the brief asks it to be RUN (SPL-8138) ------------------------------
+# SPL-7950 (g-337 PASS d6a774f2) held rc 12 for do_check_pre_push, which its
+# brief names as the process the fix exempts; SPL-7556 held for a test the
+# brief names as an example (`like c-543's ...`). The two quoted lines are
+# copied verbatim; both gave rc 12 on 268a409b47.
+B54_7950=$'## Do\n1. Exempt a running do_check_pre_push / run-all-tests / do_spl_review_ready from the S4 cap, the way lane-rotate\'s ROTATE_LANE_GATE_RE does (reuse that pattern; one definition).\n2. A takeover (any watchdog restart) ends the old call\'s process tree by its recorded pid: TERM, wait, KILL; never by name pattern.\n3. Tests RED first: a 1500 s stub gate is not cut; a 1500 s stub non-gate tool still is; a takeover leaves no process of the old tree. State n.'
+B54_7556=$'## Do\n1. Fix the counter.\n2. Tests RED first: a counting test, like c-543\'s run-fork-budget.tst.sh, proves the fork count.'
+c36 "$B54_7950" "bash own.tst.sh"; rc=$?
+(( rc == 0 && $(gos) == 1 )) && pass "55. RED CONTROL: SPL-7950's exempted do_check_pre_push is no test to run -> GO" ||
+  fail "55. SPL-7950 rc=$rc out=$(tail -3 "$T/out")"
+c36 "$B54_7556" "bash own.tst.sh"; rc=$?
+(( rc == 0 && $(gos) == 1 )) && pass "55. RED CONTROL: SPL-7556's example run-fork-budget.tst.sh is no test to run -> GO" ||
+  fail "55. SPL-7556 rc=$rc out=$(tail -3 "$T/out")"
+c36 $'## Do\n1. Run `PRE_PUSH_TIER=full ./run -a do_check_pre_push`.' "bash own.tst.sh"
+refused "55. CONTROL: a brief that asks to run PRE_PUSH_TIER=full do_check_pre_push, ran: lacks it -> rc 12" $? 12 "misses brief-named test(s) (C4): do_check_pre_push, PRE_PUSH_TIER=full$"
+L37="review: a-000@x agy PASS 0123456789abcdef0123456789abcdef01234567 ran: bash own.tst.sh | read: ok | log: a-000@x:/nonexistent"
+R37_CASE=55
+r37 c4 red_e_g_name 0 $'# Lane brief: x\n## Do\n1. Add a gate test, e.g. `cpu-guard.tst.sh`, and run `bash own.tst.sh`.'
+r37 c4 red_such_as_name 0 $'# Lane brief: x\n## Do\n1. Write a counting test such as run-fork-budget.tst.sh; run `bash own.tst.sh`.'
+r37 c4 red_lint_prefix 0 $'# Lane brief: x\n## Do\n1. Run `bash own.tst.sh` and `./run -a do_check_pre_push_lint`.'
+r37 c4 red_gate_subject 0 $'# Lane brief: x\n## Do\n1. Make do_check_pre_push print its tier; test it in `own.tst.sh`.'
+r37 c4 ctrl_run_verb 1 $'# Lane brief: x\n## Do\n1. Run do_check_pre_push and `bash own.tst.sh`.' do_check_pre_push
+r37 c4 ctrl_rerun_verb 1 $'# Lane brief: x\n## Do\n1. Fix it, then re-run do_check_pre_push.' do_check_pre_push
+r37 c4 ctrl_run_a 1 $'# Lane brief: x\n## Binding\n- Before the push: `cd csi-spl-iac && ./run -a do_check_pre_push`.' do_check_pre_push
+r37 c4 ctrl_own_test_beside_example 1 $'# Lane brief: x\n## Do\n1. Tests RED first in `new.tst.sh`, like c-543\'s run-fork-budget.tst.sh.' new.tst.sh
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

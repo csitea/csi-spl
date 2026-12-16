@@ -17,12 +17,24 @@ itself with exit clean, "in the loop". For an agy lane the loop is this:
    `spool recv`; answer each send-back on the same task: fix, land, report
    again, and stay idle again.
 3. Only a spool message TO YOU whose body starts with `ACCEPTED`, from the
-   dispatch holder or your spawner, on your task, ends the lane. Then run
-   the exit-clean skill in full: the report check, `lane-map.sh done`,
+   dispatch holder or your spawner, on your task, ends the lane (with the
+   read-only `PASS` review exception in rule 5 below). Then run the
+   exit-clean skill in full: the report check, `lane-map.sh done`,
    `tmux-close-window.sh --agent <YOUR-ID> --defer --retire`, and end your
    turn. The deferred closer types `/exit` into your pane.
 4. Never ACCEPTED: your own "done", a green test, a silence of any length,
    a poke line alone, or a message from anyone else.
+5. Read-only `PASS` review lanes (SPL-8241, owner order 2026-12-16): if your
+   brief is read-only (`Read-only:` R7 review, no commits or pushes of your
+   own), `do_spl_review_line_check` passed, your `PASS` verdict was sent
+   (`spool-send.sh` delivered, no newer `REJECT` / `SEND-BACK`), and the
+   reviewed sha has already landed on `origin/master` (or its `review/`
+   branch was deleted on `origin` and the `Issue:` is `done`), you may run
+   `/exit-clean` without waiting indefinitely for `ACCEPTED`. Your session
+   transcript stays on disk after retirement for `do_spl_review_line_check`.
+   When cloning a throwaway copy for a read-only review, pass
+   `--reference <main checkout>` to `git clone` so objects are shared locally
+   instead of fetched over HTTPS.
 
 Why: a-884 retired itself before its work was accepted (2026-10-10). The
 dispatcher's send-back was then refused ("retired on this machine less than

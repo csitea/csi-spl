@@ -41,6 +41,9 @@ set -uo pipefail
 unset SPL_GATE_SLOT_HELD SPL_GATE_SLOTS GITHUB_ACTIONS SPL_GATE_SLOT_CNF SPL_GATE_SLOT_WAIT_MAX
 # the box's own count and id never reach a case (SPL-7913)
 unset SPOOL_DESK_BOX SPOOL_BOX_TAG SPOOL_TEST
+# these cases count slots and order waiters: no land slot reserve (SPL-8230;
+# its cases are in gate-slot-land-prio.tst.sh), so two gates on 2 slots run at once
+export SPL_GATE_SLOT_LAND_RESERVE=0
 export SPOOL_BOX_ENV=/dev/null
 # a land's own gate runs this suite with its land mark and live token (SPL-7731)
 unset SPL_GATE_SLOT_PRIO SPL_PUSH_MASTER_TOKEN SPL_PUSH_MASTER_STATE

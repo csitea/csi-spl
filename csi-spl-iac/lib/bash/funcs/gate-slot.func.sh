@@ -34,6 +34,16 @@
 # general priority; a slot already held is never taken back. A tree on the box
 # with the lib before it reads q-<seq>-land as an ordinary ticket.
 #
+# Land slot reserve (SPL-8230): land-first orders the WAITING line only, and
+# a slot already held is never taken back, so N held review checks still
+# blocked every land: on one box all 3 slots were held by review runs, each a
+# full suite, and 56 lanes with PASS and GO sat behind them (owner HUM-10, t1
+# feb11733, msg db0598f2). So a non-land waiter takes a slot only while, after
+# it, non-land holders are at most N - R (R = gate_slot_land_reserve, default
+# 1): R slots stay free or held by a land turn. A land waiter takes any free
+# slot. N <= R (a 1-slot box) keeps the old behaviour, or reviews could never
+# run there. The non-land head of the line then waits like any busy wait.
+#
 # Re-entrant: a holder exports SPL_GATE_SLOT_HELD, and a run started under it
 # (the orc part runs orc's run-all-tests.sh) takes no second slot.
 # Off: SPL_GATE_SLOTS=0, or CI (GITHUB_ACTIONS=true), or no flock / no slot
@@ -285,9 +295,46 @@ _gs_in_test() {
   return 1
 }
 
-# One pass over the slots, under the guard. rc 0 when one is taken.
+# The land slot reserve R (see "Land slot reserve" above), first usable wins:
+# SPL_GATE_SLOT_LAND_RESERVE, cnf env.prepush.gate_slot_land_reserve, 1.
+# 0 = off (the old behaviour).
+_gs_land_reserve() {
+  local r="${SPL_GATE_SLOT_LAND_RESERVE:-}" here cnf
+  if [[ -n "$r" ]]; then
+    [[ "$r" =~ ^[0-9]+$ ]] && { echo "$r"; return 0; }
+    echo "gate-slot: WARN SPL_GATE_SLOT_LAND_RESERVE is '$r', not a whole number -- ignored" >&2
+  fi
+  here="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && cd ../../../.. && pwd)"
+  cnf="${SPL_GATE_SLOT_CNF:-$here/csi-spl-cnf/csi-spl/all.env.yaml}"
+  r="$(awk '
+    /^[^ #]/ { e = ($0 ~ /^env:/); p = 0; next }
+    e && /^  [^ #]/ { p = ($0 ~ /^  prepush:/); next }
+    p && /^    gate_slot_land_reserve:[ ]*[0-9]+[ ]*(#.*)?$/ { print $2; exit }
+  ' "$cnf" 2>/dev/null)"
+  [[ "$r" =~ ^[0-9]+$ ]] || r=1
+  echo "$r"
+}
+
+# <dir> <n> <land 0|1> -> rc 0 when a non-land waiter must leave the slot to
+# the land turns: N > R and the live non-land holders are already N - R
+_gs_reserve_full() {
+  (( $3 )) && return 1
+  local r i who held=0
+  r="$(_gs_land_reserve)"
+  (( r > 0 && $2 > r )) || return 1
+  for ((i = 1; i <= $2; i++)); do
+    who="$(cat "$1/slot-$i.who" 2>/dev/null)"
+    _gs_holder_live "$who" || continue
+    [[ "$who" == *"[land turn]" ]] || held=$((held + 1))
+  done
+  (( held >= $2 - r ))
+}
+
+# One pass over the slots, under the guard. rc 0 when one is taken. Reads the
+# caller's land (gate_slot_acquire's local, 0 when unset) for the reserve.
 _gs_try() {  # <dir> <n>
   local i f fd tmp who
+  _gs_reserve_full "$1" "$2" "${land:-0}" && return 1
   for ((i = 1; i <= $2; i++)); do
     f="$1/slot-$i"
     if [[ ! -e "$f" ]]; then tmp="$(_gs_new_file "$f")" && mv -n "$tmp" "$f"; rm -f "${tmp:-}"; fi

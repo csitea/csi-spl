@@ -19,14 +19,25 @@
 #      step, keeps its place and takes the slot (rc 0, never REFUSED)
 #   7. control: a land waiter that does not move up for the cap is still
 #      refused (rc 3), so a stuck holder never makes it wait for ever
+#   8. SPL-8230, the land slot reserve, N=3, R=1 (the repo's cnf), 2 review
+#      holders: (a) a review waiter r waits while the 3rd slot is free;
+#      (b) land waiters L1 then L2 arriving after r each take that slot at
+#      once; r gets a slot only once a review holder ends (L1 L2 r).
+#      (c) RED CONTROL: SPL_GATE_SLOT_LAND_RESERVE=0 = the old behaviour, the
+#      same review waiter takes the 3rd slot at once.
+#      Cases 1-3 run with N=1 <= R: a 1-slot box keeps the old behaviour.
+#   9. the reserve's source: SPL_GATE_SLOT_LAND_RESERVE, else cnf
+#      env.prepush.gate_slot_land_reserve (the repo's cnf reads 1), else 1;
+#      a bad env value is ignored with a WARN
 #   RED CONTROL: GATE_SLOT_LIB=<the lib before SPL-7731> -> 1 and 2 FAIL
 #   (the land waiter waits behind the three earlier tickets);
 #   GATE_SLOT_LIB=<the lib before SPL-8110> -> 6 FAILs (REFUSED at the cap).
+#   GATE_SLOT_LIB=<the lib before SPL-8230> -> 8 FAILs (r takes the free slot).
 #------------------------------------------------------------------------------
 # test-timeout: 180
 set -uo pipefail
 unset SPL_GATE_SLOT_HELD SPL_GATE_SLOTS GITHUB_ACTIONS SPL_GATE_SLOT_CNF SPL_GATE_SLOT_WAIT_MAX \
-  SPL_GATE_SLOT_PRIO SPL_PUSH_MASTER_TOKEN SPL_PUSH_MASTER_STATE
+  SPL_GATE_SLOT_PRIO SPL_PUSH_MASTER_TOKEN SPL_PUSH_MASTER_STATE SPL_GATE_SLOT_LAND_RESERVE
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
 source "$APP_ROOT/csi-spl-orc/src/bash/tests/wait-event.inc.sh"
@@ -192,6 +203,56 @@ wait_event 20 logs 7-L4 'rc=' || fail "7: L4 never returned: $(cat "$T/7-L4.log"
 logs 7-L4 'rc=3' && logs 7-L4 REFUSED && pass "7: control: a land waiter that does not move up for the cap is refused (rc 3)" \
   || fail "7: a stuck land waiter was not refused: $(cat "$T/7-L4.log")"
 touch "$T/h7.go" "$T/L4.go"
+
+# 8. SPL-8230: the land slot reserve, N=3 and the repo cnf's R=1
+export SPL_GATE_SLOTS=3 SPL_GATE_SLOT_DIR="$T/slots8"
+echo tok-1 >"$T/push/push.token"  # the land waiters need the live token
+holder h8a
+holder h8b
+waiter 8 r
+waiter_land() {  # <name>: a land waiter; on the slot appends its name to order-8
+  env "${LAND[@]}" LIB="$LIB" D="$T" N="$1" SPOOL_AGENT_ID="x-$1" bash -c '
+    . "$LIB"
+    gate_slot_acquire "fake $N"
+    echo "$N" >>"$D/order-8"
+    gate_slot_release' >"$T/8-$1.log" 2>&1 &
+  pids+=("$!")
+}
+waiter_land L1
+wait_event 20 count 8 1 || fail "8b: the land waiter L1 never got the free slot: $(cat "$T/8-L1.log")"
+waiter_land L2
+wait_event 20 count 8 2 || fail "8b: the land waiter L2 never got the free slot: $(cat "$T/8-L2.log")"
+[[ "$(order 8)" == "L1 L2" ]] && pass "8a/8b: with 2 of 3 slots held by review runs the review waiter r waited, and land waiters L1, L2 arriving after it each took the free slot at once (L1 L2)" \
+  || fail "8a/8b: served $(order 8), want L1 L2 (the review waiter took the land slot)"
+logs 8-L1 'busy' && fail "8b: the land waiter L1 waited: $(cat "$T/8-L1.log")" || pass "8b: the land waiter took the slot without a wait"
+touch "$T/h8a.go"
+wait_event 30 count 8 3 || fail "8: r never got a slot after a review holder ended: $(order 8)"
+[[ "$(order 8)" == "L1 L2 r" ]] && pass "8: r got a slot once a review holder ended (L1 L2 r)" || fail "8: served $(order 8), want L1 L2 r"
+touch "$T/h8b.go"
+
+# 8c. RED CONTROL: reserve 0 = the old behaviour, r takes the 3rd slot at once
+export SPL_GATE_SLOT_DIR="$T/slots8c"
+holder h8c
+holder h8d
+LIB="$LIB" D="$T" SPL_GATE_SLOT_LAND_RESERVE=0 SPOOL_AGENT_ID=x-r0 bash -c '
+  . "$LIB"; gate_slot_acquire "fake r0"; echo r0 >>"$D/order-8c"; gate_slot_release' >"$T/8c-r0.log" 2>&1 &
+pids+=("$!")
+wait_event 20 count 8c 1 && pass "8c: control: SPL_GATE_SLOT_LAND_RESERVE=0, the review waiter took the 3rd slot at once" \
+  || fail "8c: control: with reserve 0 the review waiter did not get the free slot: $(cat "$T/8c-r0.log")"
+grep -q busy "$T/8c-r0.log" && fail "8c: control: with reserve 0 it waited" || true
+touch "$T/h8c.go" "$T/h8d.go"
+export SPL_GATE_SLOTS=1 SPL_GATE_SLOT_DIR="$T/slots"
+
+# 9. the reserve's source
+reserve_of() { env "$@" LIB="$LIB" bash -c '. "$LIB"; _gs_land_reserve' 2>"$T/9.err"; }
+printf 'env:\n  prepush:\n    gate_slots: 3\n' >"$T/no-key.yaml"
+printf 'env:\n  prepush:\n    gate_slot_land_reserve: 2\n' >"$T/two.yaml"
+[[ "$(reserve_of)" == 1 ]] && pass "9: the repo's cnf reads gate_slot_land_reserve 1" || fail "9: the repo's cnf reads $(reserve_of)"
+[[ "$(reserve_of SPL_GATE_SLOT_CNF="$T/two.yaml")" == 2 ]] && pass "9: a cnf row of 2 reads 2" || fail "9: a cnf row of 2 reads $(reserve_of SPL_GATE_SLOT_CNF="$T/two.yaml")"
+[[ "$(reserve_of SPL_GATE_SLOT_CNF="$T/no-key.yaml")" == 1 ]] && pass "9: a cnf without the key reads the default 1" || fail "9: no key reads $(reserve_of SPL_GATE_SLOT_CNF="$T/no-key.yaml")"
+[[ "$(reserve_of SPL_GATE_SLOT_CNF="$T/two.yaml" SPL_GATE_SLOT_LAND_RESERVE=0)" == 0 ]] && pass "9: SPL_GATE_SLOT_LAND_RESERVE=0 wins over the cnf" || fail "9: the env 0 did not win"
+[[ "$(reserve_of SPL_GATE_SLOT_CNF="$T/two.yaml" SPL_GATE_SLOT_LAND_RESERVE=x)" == 2 ]] && grep -q WARN "$T/9.err" \
+  && pass "9: a bad env value is ignored with a WARN, the cnf reads" || fail "9: a bad env value: $(reserve_of SPL_GATE_SLOT_CNF="$T/two.yaml" SPL_GATE_SLOT_LAND_RESERVE=x) $(cat "$T/9.err")"
 
 [[ "$fails" -eq 0 ]] || { echo "gate-slot-land-prio: $fails failure(s)"; exit 1; }
 echo "gate-slot-land-prio: all passed"

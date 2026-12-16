@@ -595,6 +595,24 @@ land later, and nothing landed for 2.5 h (2026-12-11, n=1). The waiting line
 reads `[land turn]` after the part. Test:
 `csi-spl-iac/src/bash/tests/gate-slot-land-prio.tst.sh`.
 
+Land-first orders only the waiting line, and a held slot is never taken
+back, so N slots held by review checks (each a full suite) still blocked
+every land: on one box all 3 were held by review runs while 56 lanes with
+PASS and GO waited (owner, t1 feb11733, msg db0598f2). So the box keeps a
+land slot reserve (SPL-8230): a waiter that is not the land turn takes a
+slot only while, after taking it, at most N - R slots are held by non-land
+runs, R = cnf `env.prepush.gate_slot_land_reserve` (default 1;
+`SPL_GATE_SLOT_LAND_RESERVE` wins, for one run; 0 = off, the old
+behaviour). R slots thus stay free or held by a land turn, and a land waiter
+takes any free slot at once. With N <= R (a 1-slot box) nothing is
+reserved: the old behaviour, or review checks could never run there. A
+review check held back by the reserve waits like any busy wait (the same
+`all N gate slots ... busy` line, which then lists N - R holders) and counts
+toward `SPL_GATE_SLOT_WAIT_MAX`. A holder counts as a land turn by the
+`[land turn]` label in its `slot-<i>.who`. Test:
+`csi-spl-iac/src/bash/tests/gate-slot-land-prio.tst.sh` case 6 (red
+control: reserve 0, the review waiter takes the free slot) and case 7.
+
 <a id="ws-doc-2a614fe9-783d-4d85-bc3f-8d6843822bcf"></a>
 The land slot (SPL-7602) is OFF by default since 2026-12-14 (owner order,
 SPL-7958: git is the lock). A push to master never waits for a turn and never

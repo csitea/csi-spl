@@ -244,6 +244,9 @@ is kept up to date as well, just like a regular software project."
   me how to define the issue properly." File it with the first answer
   (`LANE_ISSUE_OP=discussion ./run -a do_spl_lane_issue`); acks, chatter and
   announcements file none.
+- Every issue has an assignee, always (HUM-10, t1 fe1786b9, msgs fa1c4990,
+  5eed8c23): whoever files it holds it until they hand it on by naming the
+  next assignee; the hub gives a new issue its reporter and refuses to clear one.
 - The issue holds condensed state (done, doing, next) and links the
   discussion; it does not become a discussion (msg f2c24a7b).
 - Cite the key in every commit subject (`feat(orc, SPL-123): ...`). Only two

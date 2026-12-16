@@ -229,11 +229,27 @@ issue call as an unannounced agent (`from_not_announced`). On 2026-10-13 every
 role seat on a satellite box was on a usage-limit screen while the lease was on another box, and
 every spawn there was refused at this step. The hub takes as assignee only an agent
 its roster announces, and a box announces only the agents seated on its desk.
-A lane it does not know (`bad_assignee`) stays unassigned, and the placing desk
-is never the assignee (SPL-7172): the lane id is named in the description and
-the placement comment, `<spool root>/<lane>/lifetime/issue-assignee-pending`
-marks it, and the desk-up seat (`do_spl_desk_up`) retries the assignee when it
-seats the lane (`LANE_ISSUE_OP=assign`).
+A lane it does not know (`bad_assignee`) is placed again with no `--assignee`,
+never `--assignee ''`: an issue is never unassigned (SPL-7967, below), so a
+key keeps its holder and a new issue is held by its reporter, the placing desk.
+That holder is only a placeholder, never a keeper (SPL-7172): the lane id is
+named in the description and the placement comment,
+`<spool root>/<lane>/lifetime/issue-assignee-pending` (key, tenant, env,
+placeholder) marks it, and the desk-up seat (`do_spl_desk_up`) assigns the
+lane when it seats it (`LANE_ISSUE_OP=assign`), taking the key from the
+placeholder.
+
+Every issue has an assignee, always (owner HUM-10, t1 fe1786b9, msgs fa1c4990
+and 5eed8c23, SPL-7967): "until it has an assignee the reporter is the
+assignee". A create with no assignee gets its reporter in the store: rdb 0395's
+BEFORE INSERT trigger `issues_assignee_from_created_by` copies `created_by`
+when it is an assignee id (a member or an agent; a `hub` reporter stays
+unassigned). The hub's one update path
+(`csi-spl-api/src/go/spool-hub-api/internal/hub/issue_assignee_always.go`)
+refuses an update that clears a set assignee, `400 assignee_required`: hand
+the issue on by naming the next assignee. Clearing one already empty (a row
+from before the rule) changes nothing. Test:
+`internal/hub/issue_assignee_always_test.go`.
 
 A lane placed on an existing key never takes it from another agent
 (SPL-7723: SPL-7711 went c-039 to c-055 at a desk up and to c-060 at an R7

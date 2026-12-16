@@ -5,8 +5,9 @@
 # hub is stubbed (spl_desk_issue_run logs its args), so the test proves which
 # calls are made: a brief with no key files one (wip, the lane assigned, the
 # owner's words + the topic link) and records the key; a key is linked; a
-# roster that does not know the lane gets NO assignee (never the placing
-# desk, SPL-7172) and a pending file that do_spl_desk_up's seat retries; an end
+# roster that does not know the lane keeps the issue's holder (a new one: its
+# reporter, the desk, as a placeholder; never cleared, SPL-7967) and a pending
+# file that do_spl_desk_up's seat retries; an end
 # needs a reason; an end as done (SPL-2229) needs a cnf repo whose fetched
 # origin trunk has the sha; a dry run calls nothing and writes nothing.
 # No issue without an epic and a git spec (owner HUM-10, t1 7a98c2d1 msg
@@ -74,7 +75,9 @@ spl_desk_issue_run() {
     [[ "$(sed -n 2p "${!j}")" == /t/8af34b9c-d2e7-e4e9-65b1-9b765c75ca9d ]] || { echo "FATAL spool issue create as c-002: hub refused: unknown_discussion"; return 1; }
   fi
   local ds=""; [[ -n "${RESOLVE:-}" ]] && ds=", \"discussions\": [{\"task_id\": \"$RESOLVE\"}]"
-  [[ "$1" == create ]] && echo "{\"op\": \"create\", \"result\": {\"key\": \"SPL-42\", \"epic\": \"SPL-1\"$ds}}"
+  # the hub (SPL-7967): a create with no assignee is held by its reporter, the desk
+  local who="$DESK_AGENT" k; for ((k = 1; k < $#; k++)); do [[ "${!k}" == --assignee ]] && { k=$((k + 1)); who="${!k}"; }; done
+  [[ "$1" == create ]] && echo "{\"op\": \"create\", \"result\": {\"key\": \"SPL-42\", \"epic\": \"SPL-1\", \"assignee\": \"$who\"$ds}}"
   return 0
 }
 do_spl_desk_reply() { printf "post|%s|%s|%s|\n" "$DESK_TASK" "$DRY_RUN" "$DESK_BODY" >>"$STUB_LOG"; }
@@ -159,20 +162,23 @@ run AGENT_ID=c-123 BRIEF="$T/brief-mt.md" LANE_ISSUE_KEY=SPL-7 LINK_FAIL=1 DRY_R
 run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 DRY_RUN=0
 [[ $rc -eq 0 ]] && ! grep -q '^link|' "$T/calls.log" && pass "control: a brief with one topic links nothing more" || fail "one topic (rc=$rc): $(cat "$T/calls.log")"
 
-# SPL-7172: the roster does not announce the lane (bad_assignee): the call
-# again with NO assignee, never the placing desk (red control: the old func
-# assigned c-002@box-a), and lifetime/issue-assignee-pending for the retry.
+# SPL-7172 + SPL-7967: the roster does not announce the lane (bad_assignee):
+# the call again WITHOUT --assignee, never `--assignee ''` (the hub refuses to
+# clear an assignee and an issue is never unassigned, owner msgs fa1c4990,
+# 5eed8c23; red control: the old func sent --assignee ''), and
+# lifetime/issue-assignee-pending (key, tenant, env, placeholder) for the retry.
 PEND="$S/c-123/lifetime/issue-assignee-pending"
 run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 ROSTER=0 DRY_RUN=0
-[[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-7|--status|wip|--assignee||' "$T/calls.log" && ! grep -q 'c-002@box-a' "$T/calls.log" &&
-  grep -q 'does not announce c-123' "$T/o" && [[ "$(cat "$PEND" 2>/dev/null)" == $'SPL-7\tt1\tdev' ]] &&
-  pass "bad_assignee: no assignee (never the desk c-002@box-a), said why, the key pending in lifetime/issue-assignee-pending" ||
+[[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-7|--status|wip|' "$T/calls.log" && ! grep -q -- '--assignee||' "$T/calls.log" &&
+  grep -q 'does not announce c-123' "$T/o" && [[ "$(cat "$PEND" 2>/dev/null)" == $'SPL-7\tt1\tdev\t' ]] &&
+  pass "bad_assignee: no --assignee (the holder kept, never cleared), said why, the key pending in lifetime/issue-assignee-pending" ||
   fail "roster fallback (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o") / $(cat "$PEND" 2>/dev/null)"
-grep -q 'c-002' "$T/calls.log.as" && pass "... the desk still makes the call, it is only not the assignee" || fail "as: $(cat "$T/calls.log.as")"
+grep -q 'c-002' "$T/calls.log.as" && pass "... the desk still makes the call" || fail "as: $(cat "$T/calls.log.as")"
 run AGENT_ID=c-123 BRIEF="$T/brief.md" ROSTER=0 DRY_RUN=0
-[[ $rc -eq 0 ]] && grep -q '^create|.*|--assignee||$' "$T/calls.log" && ! grep -q 'c-002@box-a' "$T/calls.log" &&
-  [[ "$(cut -f1 "$PEND" 2>/dev/null)" == SPL-42 ]] &&
-  pass "... a filed issue too: created with no assignee, SPL-42 pending" || fail "create no assignee (rc=$rc): $(cat "$T/calls.log") / $(cat "$PEND" 2>/dev/null)"
+[[ $rc -eq 0 ]] && grep -q '^create|.*|--epic|SPL-1|$' "$T/calls.log" && ! grep -q -- '--assignee||' "$T/calls.log" &&
+  [[ "$(cat "$PEND" 2>/dev/null)" == $'SPL-42\tt1\tdev\tc-002' ]] &&
+  pass "... a filed issue too: created with no --assignee (the hub gives it its reporter c-002), SPL-42 pending with c-002 as placeholder" ||
+  fail "create no assignee (rc=$rc): $(cat "$T/calls.log") / $(cat "$PEND" 2>/dev/null)"
 
 # LANE_ISSUE_OP=assign retries it (do_spl_desk_up runs it when it seats the lane).
 run AGENT_ID=c-123 LANE_ISSUE_OP=assign ROSTER=0 DRY_RUN=0
@@ -243,6 +249,20 @@ printf 'SPL-7\tt1\tdev\n' >"$PEND"
 run AGENT_ID=c-123 LANE_ISSUE_OP=assign ISSUE_GET="$(held c-039@box-a)" DRY_RUN=0
 [[ $rc -eq 0 && ! -e "$PEND" ]] && grep -qx 'update|--ref|SPL-7|--assignee|c-123|' "$T/calls.log" &&
   pass "control: the pending apply assigns a gone holder's key" || fail "7723 pending gone (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+# SPL-7967: the placeholder (the placing desk the hub gave the new issue, live)
+# never keeps it: the pending apply hands it to the lane. Red control: the
+# keeper without its 5th arg kept it ("c-002@box-a holds it, a live agent").
+runrep c-002
+printf 'SPL-7\tt1\tdev\tc-002@box-a\n' >"$PEND"
+run AGENT_ID=c-123 LANE_ISSUE_OP=assign ISSUE_GET="$(held c-002@box-a)" DRY_RUN=0
+[[ $rc -eq 0 && ! -e "$PEND" ]] && grep -qx 'update|--ref|SPL-7|--assignee|c-123|' "$T/calls.log" && grep -q 'OK SPL-7 is assigned to c-123' "$T/o" &&
+  pass "SPL-7967 pending apply: the live placeholder c-002@box-a hands the key to the lane" ||
+  fail "7967 placeholder (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+printf 'SPL-7\tt1\tdev\tc-002@box-a\n' >"$PEND"
+run AGENT_ID=c-123 LANE_ISSUE_OP=assign ISSUE_GET="$(held c-039@box-z)" DRY_RUN=0
+[[ $rc -eq 0 && ! -e "$PEND" ]] && no_assignee_write && grep -q 'OK SPL-7 is not assigned to c-123: c-039@box-z holds it' "$T/o" &&
+  pass "control: another live holder than the placeholder still keeps it" ||
+  fail "7967 other holder (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
 rm -f "$RUNREP" "$PEND"
 
 # do_spl_desk_up's seat runs the assign for the seated agent, in the seat's

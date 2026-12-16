@@ -215,7 +215,16 @@ streak:
   `land_min - after_min` min (15) or this revert lands". If the lane's fix
   has not landed by then, the revert lands through the land SLOT like a
   trunk-red fix, first in your hand order. Its review is review-go's
-  `revert:` path (row R08); until R08 is built, it needs the normal R7.
+  `revert:` path (row R08, SPL-8186): the lane that lands it sends you
+  `revert: <id>@<box> <40-hex revert sha> revert/<first red sha12> <last green>..<first red>`
+  (kind result). Review-go sends `GO <sha>` without an R7 when the branch
+  is ONE commit on the first red with the tree of the range's parent, the
+  range touches no `csi-spl-rdb/`, `csi-spl-cnf/` or terraform path and its
+  commit messages name no owner-go keyword; it logs POSTLAND, and the
+  post-land R7 is due within 1 h as for a docs-only land. Anything else is
+  held (rc 17: not a pure inverse; rc 18 or rc 4: an owner's range) and
+  takes the normal R7. The job's first green run deletes the branch from
+  origin.
 - **`no revert branch: <why>`**: nothing was prepared. The range touches
   `csi-spl-rdb/` (a migration is never reverted, S8), `csi-spl-cnf/` or a
   terraform step. Or review-go's owner-go classifier found an owner-go

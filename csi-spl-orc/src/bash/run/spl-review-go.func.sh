@@ -168,6 +168,23 @@
 # @description Such a row that leaves the 24 h window with no OVERDUE row
 # @description (every send failed) logs one WARN and `UNRAISED <ts> <msg_id>
 # @description <task_id> <author_id> <sha> <newest>`, once (SPL-7020).
+# @description A revert land request (spec 206 F5 target 2, row R08,
+# @description SPL-8186) is a line `revert: <author>@<box> <40-hex sha>
+# @description revert/<x> <last green>..<range end>` sent by that author (the
+# @description revert branch do_report_ci_red_note prepares, row R07): GO
+# @description without a PASS, as the docs-only path, when the author brief
+# @description is here [7], names no owner-go keyword [4], the sha is a commit
+# @description here [16] and a pure inverse of the range [17]: the range is
+# @description linear and on origin's master, the sha is ONE commit whose
+# @description parent is the range end (`git rev-list --count <end>..<sha>`
+# @description is 1, `<sha>^` is <end>) and its tree is the tree of <range
+# @description start>^ (tree equality: a second commit under a byte-equal tip,
+# @description or a line the revert adds or keeps, fails); the range is no
+# @description owner's: no csi-spl-rdb/ (S8), csi-spl-cnf/ or terraform path
+# @description [18], no owner-go keyword in its commit messages, read without
+# @description their Owner-go: lines [4]; and the branch is still the sha [5].
+# @description Then the POSTLAND row (n=1) and the post-land R7, as docs-only.
+# @description Not pure: held, the normal R7 path.
 # @description REVIEW_GO_REPORT=postland reads automation.log only (no lease
 # @description holder needed, nothing sent): per LANDED row of the last 7
 # @description days its verdict and class, then `POSTLAND-WEEK ... lands=<n>
@@ -339,8 +356,8 @@ _spl_review_go_read_fail() {
 # _spl_review_go_scan <max minutes> <spool dir | message file>: one TSV row per
 # result message, or one of a kind that routes as a note (SPOOL_NOTE_KINDS,
 # spec 033 K.3), whose body holds a `review: ` line sent by the
-# reviewer it names, or a `docs-only: ` line sent by the author it names
-# (SPL-6924): msg_id task_id from ts line (ts: the message's own, `-` when
+# reviewer it names, or a `docs-only: ` (SPL-6924) or `revert: ` (SPL-8186)
+# line sent by the author it names: msg_id task_id from ts line (ts: the message's own, `-` when
 # it is no UTC stamp; the review-verified wait reads it), oldest first. A spool dir is
 # read in inbox/ and archive/, by the delivery time its file names open with;
 # REVIEW_GO_NOW pins the clock (tests).
@@ -359,7 +376,7 @@ for sub in ("inbox", "archive") if not files else ():
         files += [os.path.join(d, n) for n in os.listdir(d) if n.endswith(".json") and n[:16] >= cut]
     except OSError:
         pass
-LINE = re.compile(r"^(?:review|docs-only): ([acgmq]-[0-9]{3,})@\S+ ")
+LINE = re.compile(r"^(?:review|docs-only|revert): ([acgmq]-[0-9]{3,})@\S+ ")
 rows = []
 for f in files:
     try:
@@ -369,7 +386,7 @@ for f in files:
         continue
     if not isinstance(m, dict) or m.get("kind") not in kinds:
         continue
-    line = next((l.strip() for l in str(m.get("body", "")).split("\n") if l.startswith(("review: ", "docs-only: "))), "")
+    line = next((l.strip() for l in str(m.get("body", "")).split("\n") if l.startswith(("review: ", "docs-only: ", "revert: "))), "")
     who = LINE.match(line)
     frm = str(m.get("from", ""))
     if who and frm.split("@")[0] == who.group(1) and "\t" not in line:
@@ -1274,6 +1291,7 @@ _spl_review_go_one() {
   local holder="$1" mid="$2" task="$3" line="$4" log="$5" dry="$6" from="${7:-}" mts="${8:--}" rx why rc here mbox
   local rid rbox rven verdict sha author="" abox="" branch="" rtask="" brief="" abrief where=""
   [[ "$line" == "docs-only: "* ]] && { _spl_review_go_docs "$@"; return; }
+  [[ "$line" == "revert: "* ]] && { _spl_review_go_revert "$@"; return; }
   set -- "${@:1:6}"
   here="$(_spl_review_go_here)" mbox="${from##*@}"
   [[ "$from" == *@* ]] || mbox="$here"
@@ -1420,8 +1438,84 @@ _spl_review_go_signoff() {
   return 1
 }
 
+# _spl_review_go_revert <holder> <msg> <task> <line> <log> <dry> <from>: a
+# revert land request (spec 206 F5 target 2, row R08, SPL-8186), sent by its
+# author: `revert: <author>@<box> <40-hex sha> revert/<x> <last green>..<range
+# end>`. GO without a PASS, as the docs-only path, when the author brief is
+# here [7] and names no owner-go keyword [4], the sha is a commit here [16],
+# it is a pure inverse of the range [17] (_spl_review_go_revert_pure), the
+# range is no owner's [18] / [4] (_spl_review_go_revert_scope) and the branch
+# is still the sha [5]. Then the POSTLAND row, n=1; its post-land R7 follows
+# as for docs-only. Not pure: held, the normal R7 path.
+_spl_review_go_revert() {
+  local mid="$2" log="$5" dry="$6" rx author abox sha branch base end abrief why rc repo
+  set -- "${@:1:6}"
+  rx='^revert: ([acgmq]-[0-9]{3,})@([A-Za-z0-9._-]+) ([0-9a-f]{40}) (revert/[A-Za-z0-9._/-]+) ([0-9a-f]{7,40})\.\.([0-9a-f]{7,40})$'
+  [[ "$4" =~ $rx ]] || { _spl_review_go_hold "$@" 1 "not a revert line (revert: <id>@<box> <40-hex sha> revert/<x> <last green>..<range end>)"; return 1; }
+  author="${BASH_REMATCH[1]}" abox="${BASH_REMATCH[2]}" sha="${BASH_REMATCH[3]}" branch="${BASH_REMATCH[4]}" base="${BASH_REMATCH[5]}" end="${BASH_REMATCH[6]}"
+  _spl_review_go_postland "$author" "$sha" "$log" && { _spl_review_go_dedup "$mid" "$log" "$dry" "$author" "$sha"; return 11; }
+  abrief="$(_spl_review_go_abrief "$author" /dev/null "$abox" "$branch" "$sha")"; rc=$?
+  (( rc == 0 )) || { _spl_review_go_hold "$@" 7 "revert author $author@$abox has no brief on this box tied to $branch or ${sha:0:12}${abrief:+ ($abrief)}: not verified"; return 7; }
+  why="$(_spl_review_go_owner_go "$abrief" "$1")" || { _spl_review_go_hold "$@" 4 "task touches owner-go scope: $why"; return 4; }
+  repo="$(_spl_review_go_repo)"
+  git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null || timeout 120 git -C "$repo" fetch --quiet origin "$branch" >/dev/null 2>&1
+  git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null ||
+    { _spl_review_go_hold "$@" 16 "${sha:0:12} is no commit here (not fetched from $branch): resend once it is pushed"; return 16; }
+  why="$(_spl_review_go_revert_pure "$repo" "$sha" "$base" "$end" "$(_spl_review_line_master "$repo" 2>/dev/null)")" ||
+    { _spl_review_go_hold "$@" 17 "${sha:0:12} is not a pure inverse: $why: it needs its R7 PASS before the land"; return 17; }
+  read -r base end <<<"$why"
+  why="$(_spl_review_go_revert_scope "$repo" "$base" "$end" "$1")"; rc=$?
+  (( rc == 0 )) || { _spl_review_go_hold "$@" "$rc" "${sha:0:12} reverts ${base:0:12}..${end:0:12}: $why"; return "$rc"; }
+  why="$(_spl_review_go_tip "$branch")"
+  [[ "$why" == "$sha" ]] || { _spl_review_go_hold "$@" 5 "branch '$branch' on origin is ${why:-missing}, not the revert ${sha:0:12}"; return 5; }
+  _spl_review_go_postland_send "$1" "$mid" "$3" "$author" "$abox" "$sha" 1 "$log" "$dry" "revert: a pure inverse of ${base:0:12}..${end:0:12}"
+}
+
+# _spl_review_go_revert_pure <repo> <sha> <base> <end> <master tip>: rc 0 and
+# `<base> <end>` (full shas) on stdout when <sha> is a pure inverse of the
+# range <base>..<end> (spec 206 F5 target 2): the range is on <master tip>
+# and linear (no merge, its oldest commit's parent is <base>), the sha is
+# ONE commit whose parent is the range end (`rev-list --count <end>..<sha>`
+# is 1, `<sha>^` is <end>), and its tree is the tree of <range start>^. Tree
+# equality, not the tip's diff: anything the revert adds or keeps fails, and
+# git patch-id has no negation. Else rc 1, the first reason on stdout.
+_spl_review_go_revert_pure() {
+  local b e s n
+  { b="$(git -C "$1" rev-parse -q --verify "$3^{commit}")" && e="$(git -C "$1" rev-parse -q --verify "$4^{commit}")"; } ||
+    { echo "the range ${3:0:12}..${4:0:12} is not in this clone"; return 1; }
+  git -C "$1" merge-base --is-ancestor "$e" "$5" 2>/dev/null || { echo "the range end ${e:0:12} is not on origin/master"; return 1; }
+  s="$(git -C "$1" rev-list --reverse "$b..$e" | awk 'NR == 1')"
+  [[ -n "$s" && "$(git -C "$1" rev-list --count --merges "$b..$e")" == 0 && "$(git -C "$1" rev-parse -q --verify "$s^")" == "$b" ]] ||
+    { echo "${3:0:12}..${4:0:12} is no linear range (empty, a merge, or ${3:0:12} is not the parent of its oldest commit)"; return 1; }
+  n="$(git -C "$1" rev-list --count "$e..$2")"
+  [[ "$n" == 1 ]] || { echo "it is $n commits on the range end ${e:0:12}, not one"; return 1; }
+  [[ "$(git -C "$1" rev-parse "$2^")" == "$e" ]] || { echo "its parent is not the range end ${e:0:12}"; return 1; }
+  [[ "$(git -C "$1" rev-parse "$2^{tree}")" == "$(git -C "$1" rev-parse "$s^^{tree}")" ]] ||
+    { echo "its tree is not the tree of ${s:0:12}^ (the range's parent): it adds or keeps a change"; return 1; }
+  echo "$b $e"
+}
+
+# _spl_review_go_revert_scope <repo> <base> <end> <holder>: rc 0 when the
+# reverted range is no owner's (spec 206 F5 target 3, S2, S8): it touches no
+# csi-spl-rdb/ (a migration is never reverted), csi-spl-cnf/ or terraform
+# path (else rc 18), and review-go's owner-go classifier finds no keyword in
+# its commit messages read without their Owner-go: lines (else rc 4: an
+# owner-approved range is the owner's, so a keyword holds whatever that line
+# says, as the watcher refuses it). The why on stdout.
+_spl_review_go_revert_scope() {
+  local p f rc=0
+  p="$(git -C "$1" diff --name-only "$2" "$3" | awk '/^(csi-spl-rdb|csi-spl-cnf)\// || /^csi-spl-iac\/src\/terraform\// || /\.tf(vars)?$/ {if (!n++) print}')"
+  [[ -z "$p" ]] || { echo "the range touches $p (a migration, the cnf or a terraform step): fix forward or ask the owner"; return 18; }
+  f="$(mktemp)" || return 4
+  git -C "$1" log --format=%B "$2..$3" | grep -v '^Owner-go:' >"$f"
+  _spl_review_go_owner_go "$f" "$4" >/dev/null 2>&1 || rc=$?
+  rm -f "$f"
+  (( rc == 0 )) || { echo "owner-go range: a commit message of it names an owner-go keyword: fix forward or ask the owner"; return 4; }
+}
+
 # _spl_review_go_postland_send <holder> <msg> <task> <author> <author box>
-# <sha> <commits> <log> <dry>: GO <sha> to the author with no PASS, then the
+# <sha> <commits> <log> <dry> [label]: GO <sha> to the author with no PASS
+# (label: docs-only, or the revert path's `revert: ...`), then the
 # POSTLAND row (due = now + 1 h, REVIEW_GO_NOW pins the clock; n = the change
 # set's commits). The holder is told to place the post-land R7 seat once they
 # are on master (_spl_review_go_landed), not now: the seat reviews what landed.
@@ -1429,14 +1523,15 @@ _spl_review_go_signoff() {
 # once, any other logs nothing.
 _spl_review_go_postland_send() {
   local to="$4${5:+@$5}" send="${REVIEW_GO_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}" src=0 now due
+  local label="${10:-docs-only}"
   now="$(date -u -d "${REVIEW_GO_NOW:-now}" +%s)"
   due="$(date -u -d "@$((now + 3600))" +%Y-%m-%dT%H:%M:%SZ)"
   if [[ "$9" == 1 ]]; then
-    echo "PLAN GO $6 to $to on task $3 from $1 (docs-only msg $2, no PASS), then POSTLAND in automation.log, its R7 due by $due"
+    echo "PLAN GO $6 to $to on task $3 from $1 (${label%%:*} msg $2, no PASS), then POSTLAND in automation.log, its R7 due by $due"
     return 0
   fi
   SPOOL_ROOT="$SPOOL_ROOT" bash "$send" --from "$1" --to "$to" --kind task --task "$3" \
-    --body "GO $6 (docs-only: it lands before its R7; the post-land R7 is due by $due, a FAIL is a revert)" \
+    --body "GO $6 ($label: it lands before its R7; the post-land R7 is due by $due, a FAIL is a revert)" \
     >/dev/null 2>&1 7>&- 8>&- 9>&- || src=$?
   if (( src == 14 )); then
     _spl_review_go_hold "$1" "$2" "$3" "" "$8" "$9" 9 "author $to is retired on this machine (spool-send rc 14, its quarantine): the GO was not delivered"
@@ -1448,7 +1543,7 @@ _spl_review_go_postland_send() {
     *) do_log "WARN msg $2: GO to $to failed (rc $src); the next run tries again"; return 9 ;;
   esac
   printf 'POSTLAND %s %s %s %s %s due=%s n=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" "$3" "$4" "$6" "$due" "$7" >>"$8"
-  do_log "OK msg $2: GO ${6:0:12} sent to $to docs-only (no PASS); its post-land R7 is due by $due, placed once it is on master"
+  do_log "OK msg $2: GO ${6:0:12} sent to $to ${label%%:*} (no PASS); its post-land R7 is due by $due, placed once it is on master"
 }
 
 # _spl_review_go_landed <holder> <log> <dry>: every POSTLAND row of the last

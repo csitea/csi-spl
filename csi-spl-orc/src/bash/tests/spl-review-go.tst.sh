@@ -322,6 +322,19 @@
 #        RED CONTROL a PASS whose read: names an open W1, W 1 or w1 -> held;
 #        (also W  1, W<TAB>1, W<NBSP>1, W1 isn't closed, W1 open, W2 closed);
 #        W1-W3 closed, W1-W4 folded, w1 closed, W1 W2 N1 resolved -> GO
+#    54. a revert land request (spec 206 F5, row R08, SPL-8186): GREEN
+#        `revert: c-222@boxa <sha> revert/<end12> <last green>..<end>` from
+#        its author, the sha ONE commit on the range end (on origin/master)
+#        with the tree of <range start>^ -> GO with no PASS, POSTLAND due 1 h
+#        later (n=1), the same message again -> nothing, the dry run -> PLAN
+#        GO only; RED CONTROLS (each GO with the purity check planted to 0,
+#        control h) rc 17: a revert that also adds a line, a second commit
+#        under a byte-equal tip (a linear one and a merge whose first parent
+#        is the range end), a parent that is not the range end, a range not
+#        on origin/master, a range with a merge; rc 18: a range touching
+#        csi-spl-rdb/, csi-spl-cnf/ or a .tf; rc 4: a range commit message
+#        naming DRY_RUN=0 (even with an Owner-go: line); rc 1: no range;
+#        a line from another agent than its author -> not read
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -2497,6 +2510,96 @@ r13 "W1-W3 closed" '0 W, 0 N; W1-W3 and N1-N3 closed on the delta; 9 PASS' 0
 r13 "W1 and W2 closed in one clause" 'W1 closed (a) and W2 closed (b); unit 18/18' 0
 r13 "W1-W4 folded" 'W1-W4 folded cleanly; hygiene rc 0' 0
 r13 "no W at all" '5 PASS, 0 failures' 0
+
+# --- 54. a revert land request: a pure inverse GOs without an R7 (spec 206 F5, row R08) ---------------
+"${G[@]}" -C "$T/repo2" fetch -q origin master && "${G[@]}" -C "$T/repo2" checkout -q --detach origin/master
+G54=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
+# c54 <subject> <path=line>...: one commit on repo2's HEAD; prints its sha
+c54() {
+  local m="$1" kv
+  shift
+  for kv in "$@"; do
+    mkdir -p "$(dirname "$T/repo2/${kv%%=*}")" && printf '%s\n' "${kv#*=}" >"$T/repo2/${kv%%=*}"
+    "${G[@]}" -C "$T/repo2" add "${kv%%=*}"
+  done
+  "${G[@]}" -C "$T/repo2" commit -qm "$m" && "${G[@]}" -C "$T/repo2" rev-parse HEAD
+}
+S54=$(c54 "fix(orc, SPL-2): the lane's first change" csi-spl-orc/rv.sh="one")
+E54=$(c54 "fix(orc, SPL-2): the lane's second change" csi-spl-orc/rv.txt="two")
+"${G[@]}" -C "$T/repo2" push -q origin HEAD:master
+# rv54 <tree-ish> <branch> <parent>...: a commit with that tree on those parents, pushed as <branch>; prints its sha
+rv54() {
+  local t="$1" b="$2" c ps=()
+  shift 2
+  for c in "$@"; do ps+=(-p "$c"); done
+  c=$("${G[@]}" -C "$T/repo2" commit-tree "$t^{tree}" "${ps[@]}" -m "revert(orc, SPL-2): undo the lane") &&
+    "${G[@]}" -C "$T/repo2" push -q origin "$c:refs/heads/$b" && echo "$c"
+}
+# rmsg <id> <sha> <branch> <range> [from]: the revert request; prints its path
+rmsg() { msg 20261028T115900Z "${5:-c-222@boxa}" "revert: c-222@boxa $2 $3${4:+ $4}" "$1"; }
+P54=$(rv54 "$G54" "revert/${E54:0:12}" "$E54")
+reset; f=$(rmsg 54000000-0000-4000-8000-000000000001 "$P54" "revert/${E54:0:12}" "$G54..$E54")
+run REVIEW_GO_MSG="$f"; rc=$?
+if (( rc == 0 )) && [[ $(gos) == 1 && $(holds) == 0 ]] && ! grep -q '^PASS ' "$LOG" &&
+  grep -qF "SEND --from c-002 --to c-222@boxa --kind task --task $TASK --body GO $P54 (revert: a pure inverse of ${G54:0:12}..${E54:0:12}" "$T/s/sent.log" &&
+  grep -qxE "POSTLAND 20[0-9-]+T[0-9:]+Z 54000000-0000-4000-8000-000000000001 $TASK c-222 $P54 due=2026-10-28T13:00:00Z n=1" "$LOG"; then
+  pass "54. GREEN: a pure revert (one commit on the range end, the tree of <range start>^) -> GO without PASS, POSTLAND due 1 h later (n=1)"
+else fail "54. revert GO rc=$rc sent=$(cat "$T/s/sent.log") log=$(cat "$LOG" 2>/dev/null) out=$(tail -4 "$T/out")"; fi
+run; rc=$?
+(( rc == 0 )) && [[ $(gos) == 1 && $(count "$LOG") == 1 ]] && pass "54. the cron tick reads the revert request once: no second GO" ||
+  fail "54. resent rc=$rc gos=$(gos) log=$(cat "$LOG")"
+reset; f=$(rmsg 54000000-0000-4000-8000-000000000002 "$P54" "revert/${E54:0:12}" "$G54..$E54")
+run REVIEW_GO_MSG="$f" DRY_RUN=1; rc=$?
+(( rc == 0 )) && [[ $(gos) == 0 && ! -s "$LOG" ]] && grep -q "PLAN GO $P54 to c-222@boxa .*revert" "$T/out" &&
+  pass "54. the dry run prints PLAN GO, sends and logs nothing" || fail "54. dry rc=$rc out=$(tail -3 "$T/out")"
+# the impure ones: n54 <id> <label> <sha> <branch> <range> <rc> <log grep>; each rc 17 one GOs with the purity check planted to 0 (control h)
+H54=0
+n54() {
+  reset; f=$(rmsg "54000000-0000-4000-8000-0000000000$1" "$3" "$4" "$5")
+  run REVIEW_GO_MSG="$f"; refused "54. RED CONTROL: $2" $? "$6" "$7"
+  if [[ "$6" == 17 ]]; then
+    reset; f=$(rmsg "54000000-0000-4000-8000-0000000000$1" "$3" "$4" "$5")
+    run REVIEW_GO_MSG="$f" RUN_PRE='_spl_review_go_revert_pure() { return 0; }'
+    [[ $(gos) == 1 ]] && H54=$((H54 + 1))
+  fi
+}
+"${G[@]}" -C "$T/repo2" checkout -q --detach "$G54"
+X54=$(c54 "tmp" csi-spl-orc/extra.sh="added")
+n54 11 "a revert that also adds a line" "$(rv54 "$X54" revert/x-add "$E54")" revert/x-add "$G54..$E54" 17 "not a pure inverse: its tree is not the tree of ${S54:0:12}^"
+Q1=$(rv54 "$X54" revert/x-two "$E54"); Q2=$(rv54 "$G54" revert/x-two "$Q1")
+n54 12 "a second commit on the revert branch under a byte-equal tip" "$Q2" revert/x-two "$G54..$E54" 17 "not a pure inverse: .* 2 commits on the range end"
+n54 13 "a merge revert under a byte-equal tip (first parent the range end)" "$(rv54 "$G54" revert/x-merge "$E54" "$X54")" revert/x-merge "$G54..$E54" 17 "not a pure inverse: .* 2 commits on the range end"
+n54 14 "a revert whose parent is not the range end" "$(rv54 "$G54" revert/x-parent "$S54")" revert/x-parent "$G54..$E54" 17 "not a pure inverse: its parent is not the range end ${E54:0:12}"
+"${G[@]}" -C "$T/repo2" checkout -q --detach "$E54"
+O54=$(c54 "fix(orc, SPL-2): off master" csi-spl-orc/rv.txt="three")
+n54 15 "a range that is not on origin/master" "$(rv54 "$G54" revert/x-off "$O54")" revert/x-off "$G54..$O54" 17 "not a pure inverse: the range end ${O54:0:12} is not on origin/master"
+n54 16 "a range with a merge commit" "$(rv54 "$G54" revert/x-mrange "$E54")" revert/x-mrange "$X54..$E54" 17 "not a pure inverse: ${X54:0:12}..${E54:0:12} is no linear range"
+# the scope of the range: rdb (S8), cnf, terraform; an owner-go commit message
+for k in rdb=csi-spl-rdb/src/sql/postgres/spool-hub/0999_x.sql cnf=csi-spl-cnf/csi-spl/all.env.yaml tf=csi-spl-iac/src/terraform/x/main.tf; do
+  "${G[@]}" -C "$T/repo2" checkout -q --detach origin/master
+  e=$(c54 "fix(orc, SPL-2): touches ${k%%=*}" "${k#*=}=x") && b=$("${G[@]}" -C "$T/repo2" rev-parse HEAD~1)
+  "${G[@]}" -C "$T/repo2" push -q origin HEAD:master
+  reset; f=$(rmsg 54000000-0000-4000-8000-0000000000"$((20 + ${#k}))" "$(rv54 "$b" "revert/x-${k%%=*}" "$e")" "revert/x-${k%%=*}" "$b..$e")
+  run REVIEW_GO_MSG="$f"; refused "54. RED CONTROL: a range touching ${k#*=} is no auto-revert" $? 18 "touches ${k#*=} .*fix forward or ask the owner"
+done
+MID54=6b1f2c3d-0000-4000-8000-00000000abcd
+for m in "DRY_RUN=0" $'DRY_RUN=0\n\nOwner-go: '"$MID54"; do
+  "${G[@]}" -C "$T/repo2" checkout -q --detach origin/master
+  e=$(c54 "fix(orc, SPL-2): run the cron with $m" csi-spl-orc/og.sh="${#m}") && b=$("${G[@]}" -C "$T/repo2" rev-parse HEAD~1)
+  "${G[@]}" -C "$T/repo2" push -q origin HEAD:master
+  reset; printf '{"msg_id":"%s","from":"HUM-10"}\n' "$MID54" >"$S/c-002/archive/x-${MID54:0:8}.json"
+  f=$(rmsg 54000000-0000-4000-8000-0000000000"$((30 + ${#m}))" "$(rv54 "$b" "revert/x-og${#m}" "$e")" "revert/x-og${#m}" "$b..$e")
+  run REVIEW_GO_MSG="$f"; rc=$?
+  refused "54. RED CONTROL: a range commit message naming DRY_RUN=0$([[ $m == *Owner-go* ]] && echo ' with an Owner-go: line')" "$rc" 4 "owner-go range: a commit message of it names an owner-go keyword"
+done
+reset; f=$(rmsg 54000000-0000-4000-8000-000000000041 "$P54" "revert/${E54:0:12}" "")
+run REVIEW_GO_MSG="$f"; refused "54. a revert line with no range is refused" $? 1 "not a revert line"
+reset; f=$(rmsg 54000000-0000-4000-8000-000000000042 "$P54" "revert/${E54:0:12}" "$G54..$E54" g-111@boxa)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 1 )) && [[ $(gos) == 0 && ! -s "$LOG" ]] && pass "54. a revert line sent by another agent than its author is not read" ||
+  fail "54. foreign sender rc=$rc gos=$(gos) log=$(cat "$LOG")"
+[[ "$H54" == 6 ]] && pass "54. CONTROL h: with the purity check planted to 0 the 6 impure reverts each GO, so the rc 17 checks FAIL without it" ||
+  fail "54. CONTROL h: only $H54 of 6 impure reverts GO without the purity check: the rc 17 checks prove less"
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

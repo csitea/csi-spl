@@ -14,8 +14,14 @@
 #      master only; a push to any other branch carries it empty
 #   5. so does its own gate before the push (SPL-7697, _spl_push_master_pregate_run):
 #      the gate run sees the mark with a live token; the token is gone after
+#   6. SPL-8110: a land waiter at place 3 whose whole wait passes
+#      SPL_GATE_SLOT_WAIT_MAX, while the line moves up within the cap at each
+#      step, keeps its place and takes the slot (rc 0, never REFUSED)
+#   7. control: a land waiter that does not move up for the cap is still
+#      refused (rc 3), so a stuck holder never makes it wait for ever
 #   RED CONTROL: GATE_SLOT_LIB=<the lib before SPL-7731> -> 1 and 2 FAIL
-#   (the land waiter waits behind the three earlier tickets).
+#   (the land waiter waits behind the three earlier tickets);
+#   GATE_SLOT_LIB=<the lib before SPL-8110> -> 6 FAILs (REFUSED at the cap).
 #------------------------------------------------------------------------------
 # test-timeout: 180
 set -uo pipefail
@@ -60,6 +66,24 @@ waiter() {
   pids+=("$!")
   wait_event 20 logs "$c-$name" 'busy' || fail "$c: waiter $name never queued: $(cat "$T/$c-$name.log")"
 }
+# held <case> <name> [VAR=value]...: a waiter that, on the slot, writes
+# <name>.in and holds it until <name>.go
+held() {
+  local c="$1" name="$2"; shift 2
+  env "$@" LIB="$LIB" D="$T" N="$name" SPOOL_AGENT_ID="x-$name" bash -c '
+    . "$LIB"
+    gate_slot_acquire "fake $N"; echo "rc=$?"
+    touch "$D/$N.in"
+    while [[ ! -e "$D/$N.go" ]]; do sleep 0.1; done
+    gate_slot_release' >"$T/$c-$name.log" 2>&1 &
+  pids+=("$!")
+  wait_event 20 logs "$c-$name" 'busy' || fail "$c: waiter $name never queued: $(cat "$T/$c-$name.log")"
+}
+# <t0 ms> <ms>: that much wall time has passed since t0 (the cap is time, so
+# is this event). EPOCHREALTIME, not SECONDS: SECONDS is whole seconds, so a
+# "3 s" step could be ~4 s against a cap that fires from ~4 s.
+now_ms() { local t="${EPOCHREALTIME/[.,]/}"; echo "${t:0:-3}"; }
+past() { (( $(now_ms) - $1 >= $2 )); }
 order() { paste -sd' ' "$T/order-$1" 2>/dev/null; }
 count() { [[ "$(cat "$T/order-$1" 2>/dev/null | wc -l)" == "$2" ]]; }
 
@@ -136,6 +160,38 @@ pregate_of() {  # <branch> -> what the gate saw, then whether the token is left
   || fail "5: the master pre-gate saw: $(pregate_of master)"
 [[ "$(pregate_of hand)" == "prio=[] live=1" ]] && pass "5: a pre-gate for any other branch carries the mark empty" \
   || fail "5: a non-master pre-gate saw: $(pregate_of hand)"
+
+# 6. SPL-8110: the line moves up every ~2.5 s, the land waiter's cap is 5 s
+# and its whole wait ~7.5 s. Before, it was REFUSED at 5 s and its lane's next push
+# joined at the back; now it keeps its place and takes the slot. Case 5 took
+# the push token away: the land waiters need it live again.
+echo tok-1 >"$T/push/push.token"
+holder h6
+held 6 L1 "${LAND[@]}"
+held 6 L2 "${LAND[@]}"
+held 6 L3 "${LAND[@]}" SPL_GATE_SLOT_WAIT_MAX=5 SPL_GATE_SLOT_ON_MAX=refuse
+logs 6-L3 'place 3 of 3 in line' && logs 6-L3 'land turn' && pass "6: the capped land waiter queued at place 3, as a land turn" \
+  || fail "6: L3's wait line: $(grep busy "$T/6-L3.log")"
+t6="$(now_ms)"
+for step in "h6 L1" "L1 L2" "L2 L3"; do
+  read -r go next <<<"$step"
+  wait_event 20 past "$t6" 2500 || true
+  touch "$T/$go.go"
+  wait_event 20 has "$next.in" || fail "6: $next never got the slot: $(cat "$T/6-$next.log")"
+  t6="$(now_ms)"
+done
+logs 6-L3 'rc=0' && ! logs 6-L3 REFUSED && pass "6: a land waiter that moved up within the cap at each step kept its place and took the slot past its whole cap" \
+  || fail "6: the land waiter was sent away while the line moved: $(grep -E 'REFUSED|rc=' "$T/6-L3.log")"
+touch "$T/L3.go"
+
+# 7. control: nothing moves (the holder keeps the slot), and the land waiter's
+# cap of 2 s refuses it as before
+holder h7
+held 7 L4 "${LAND[@]}" SPL_GATE_SLOT_WAIT_MAX=2 SPL_GATE_SLOT_ON_MAX=refuse
+wait_event 20 logs 7-L4 'rc=' || fail "7: L4 never returned: $(cat "$T/7-L4.log")"
+logs 7-L4 'rc=3' && logs 7-L4 REFUSED && pass "7: control: a land waiter that does not move up for the cap is refused (rc 3)" \
+  || fail "7: a stuck land waiter was not refused: $(cat "$T/7-L4.log")"
+touch "$T/h7.go" "$T/L4.go"
 
 [[ "$fails" -eq 0 ]] || { echo "gate-slot-land-prio: $fails failure(s)"; exit 1; }
 echo "gate-slot-land-prio: all passed"

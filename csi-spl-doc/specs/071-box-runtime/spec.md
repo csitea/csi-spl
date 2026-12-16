@@ -1680,6 +1680,20 @@ The rules for a run that waits:
    takes its slot before its timeout starts (`_pp_run` in
    `csi-spl-iac/src/bash/run/check-pre-push.func.sh`); the wait shows as
    `slot-wait=<s>` on its PART line.
+6. **A land turn is never refused while it moves up (SPL-8110).** A land
+   waiter (the `do_spl_push_master` push to master, SPL-7731) counts
+   `SPL_GATE_SLOT_WAIT_MAX` from its last step up the line (a ticket ahead
+   of it took a slot or was dropped), not from its arrival: it keeps its
+   place while the line moves, and is still refused (`SLOT-BUSY`) when
+   nothing moves for the cap, e.g. a stuck holder; the REFUSED line says
+   how long it went without moving up. Every other waiter still counts from
+   its arrival. Measured before it on one box (2026-12-15, n=1 reading of
+   the slot dir): 2 slots, 13 tickets, 11 of them land turns; one was
+   refused at place 3 of 14 and its lane's next push joined at the back,
+   another was refused 3 times. Test:
+   `csi-spl-iac/src/bash/tests/gate-slot-land-prio.tst.sh` cases 6 and 7
+   (case 6 FAILs with the lib before this change: REFUSED at the 5 s cap
+   while the line moved up every ~2.5 s).
 
 Unchanged: the slot count and its cnf row, the cap's default, the
 re-entrancy through `SPL_GATE_SLOT_HELD`, `SPL_GATE_SLOTS=0` and CI (no

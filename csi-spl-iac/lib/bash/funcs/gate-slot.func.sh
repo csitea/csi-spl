@@ -49,6 +49,15 @@
 # drops its ticket and returns 3 (do_check_pre_push does, its parts FAIL as
 # SLOT-BUSY). The default stays run, for a direct run-all-tests.sh.
 #
+# A land turn is never refused while it moves up (SPL-8110): on one box,
+# 2026-12-15 (n=1 reading of the slot dir), 2 slots and 13 tickets, 11 of
+# them land turns; one was refused at place 3 of 14 after the 3600 s and its
+# lane's next push joined at the back, another was refused 3 times. So a land
+# waiter's SPL_GATE_SLOT_WAIT_MAX counts from its last step up the line (a
+# ticket ahead of it took a slot or was dropped), not from its arrival: it
+# keeps its place while the line moves, and is still refused when nothing
+# moves for the cap (a stuck holder). Every other waiter counts from arrival.
+#
 # A test never queues in the box's real slots (SPL-7635): measured before it
 # (c-001, 2026-12-09, n=1), a run of check-pre-push-scope.tst.sh took 79 min,
 # its stub part waiting in the real queue behind a land gate; 9 iac test files
@@ -324,6 +333,7 @@ _gs_poll() {  # <dir> <n>; reads the caller's land, reads and sets its tk, place
 gate_slot_acquire() {  # <label>
   GATE_SLOT_FD="" GATE_SLOT_FILE="" GATE_SLOT_WAITED=0
   local _GS_LABEL="${1:-gate}" n dir real g t t0="$SECONDS" said=-1 max tk="" place="0 0" land=0
+  local moved="$t0" best=-1
   # a short pre-push part skipped its slot (SPL-7705): its own suite takes
   # none, and the marker ends here, so a run that suite starts queues again
   [[ "${SPL_GATE_SLOT_HELD:-}" == skip ]] && { unset SPL_GATE_SLOT_HELD; return 0; }
@@ -342,12 +352,14 @@ gate_slot_acquire() {  # <label>
   while :; do
     flock "$g"
     if _gs_poll "$dir" "$n"; then exec {g}<&-; break; fi
-    if (( SECONDS - t0 >= max )); then
+    # a land waiter's cap counts from its last step up the line (SPL-8110)
+    if (( land )) && (( best < 0 || ${place%% *} < best )); then best="${place%% *}" moved="$SECONDS"; fi
+    if (( SECONDS - moved >= max )); then
       [[ -n "$tk" ]] && rm -f "$tk"
       exec {g}<&-
       GATE_SLOT_WAITED=$((SECONDS - t0))
       if [[ "${SPL_GATE_SLOT_ON_MAX:-run}" == refuse ]]; then
-        echo "gate-slot: REFUSED $_GS_LABEL waited ${GATE_SLOT_WAITED}s for one of $n gate slots (SPL_GATE_SLOT_WAIT_MAX) -- not run; re-run it when a slot is free. Holders:"
+        echo "gate-slot: REFUSED $_GS_LABEL waited ${GATE_SLOT_WAITED}s ($((SECONDS - moved))s without moving up) for one of $n gate slots (SPL_GATE_SLOT_WAIT_MAX) -- not run; re-run it when a slot is free. Holders:"
         _gs_holders "$dir" "$n"
         return 3
       fi

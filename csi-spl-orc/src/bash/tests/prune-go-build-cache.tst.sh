@@ -472,12 +472,22 @@ mk_big() {
   touch -d '3 minutes ago' "$d/ff/mid"
   touch -d '1 minute ago' "$d/ff/new"
 }
-# sweep7 <wait s> <hold s>: the go step alone at a planted 10% (level low),
-# while a background flock holds the go-cache lock for <hold> seconds.
+# sweep7 <wait s> <hold>: the go step alone at a planted 10% (level low),
+# while a background flock holds the go-cache lock. <hold> is seconds, or
+# "sweep": held until the sweep has returned (the test writes the release
+# file), so a slow sweep start on a loaded box cannot find the lock already
+# free (SPL-8195: a fixed 4 s hold went green at load 70-90). The 120 s cap
+# only keeps a broken run from hanging the file.
 sweep7() {
-  local held="$T/lock7.held"; rm -f "$held"
-  # shellcheck disable=SC2016  # $1 / $2 expand in the child shell
-  flock "$T/lock7" bash -c ': >"$1"; sleep "$2"' _ "$held" "$2" &
+  local held="$T/lock7.held" rel="$T/lock7.release"; rm -f "$held" "$rel"
+  # shellcheck disable=SC2016  # $1 / $2 / $3 expand in the child shell
+  flock "$T/lock7" bash -c '
+    : >"$1"
+    if [[ $3 == sweep ]]; then
+      n=0; while [[ ! -e $2 ]] && (( n++ < 1200 )); do sleep 0.1; done
+    else
+      sleep "$3"
+    fi' _ "$held" "$rel" "$2" &
   local hp=$! n=0
   while [[ ! -e "$held" ]] && (( n++ < 50 )); do sleep 0.1; done
   env SPOOL_TEST=1 GO_CACHE_DIRS="$S7" GO_CACHE_USERS="" GO_CACHE_LOCK_FILE="$T/lock7" \
@@ -485,6 +495,7 @@ sweep7() {
     BOX_SWEEP_LOCK="$T/sweep7.lock" BOX_SWEEP_GO_LOCK_WAIT_S="$1" \
     bash "$PROJ_ROOT/src/bash/scripts/box-disk-sweep.sh" 2>&1
   local r=$?
+  : >"$rel"
   wait "$hp"
   return "$r"
 }
@@ -499,14 +510,14 @@ else
   fail "7. sweep go step (rc=$rc du=$sz): $out"
 fi
 mk_big "$S7"
-out="$(sweep7 0 3)"; rc=$?
+out="$(sweep7 0 sweep)"; rc=$?
 if [[ -f "$S7/00/old" && "$out" == *'already running; this one does nothing'* ]]; then
   pass "7. RED CONTROL: with no lock wait the step does nothing and the cache stays over the cap"
 else
   fail "7. no-wait control (rc=$rc): $out"
 fi
 mk_big "$S7"
-out="$(sweep7 1 4)"; rc=$?
+out="$(sweep7 1 sweep)"; rc=$?
 if [[ $rc -ne 0 && -f "$S7/00/old" && "$out" == *'still holds the lock after 1 s'* && "$out" == *'FAIL step go rc=1'* ]]; then
   pass "7. a lock held past the wait is a FAIL step, not a silent STEP-OK"
 else

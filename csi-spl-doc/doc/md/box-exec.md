@@ -35,7 +35,8 @@ One row per action the sender may ask for:
 
 The rows on master (SPL-7994, form b63dcc24): `disk-headroom`,
 `disk-inventory`, `os-daily-check`, `tmux-health` and `restart-check`, each
-a report with no args, so DRY_RUN stays at the action's default 1.
+a report with no args, so DRY_RUN stays at the action's default 1, and the
+three tmux rows of section 2.1, whose args are their own switches.
 `test-box-exec.sh` section 7 fails a row whose action does not exist in its
 module, or one whose args would let a request set DRY_RUN.
 
@@ -45,6 +46,32 @@ a request is evaluated: each `VAR=value` becomes one env var of
 `./run -a <action>`, run under `timeout`. The receiver strips DRY_RUN from
 the action's env (`env -u DRY_RUN`), so a `DRY_RUN=0` in its cron env or
 `box.env` never reaches the action (SPL-8113).
+
+### 2.1 The tmux rows: run as the socket owner (SPL-8231)
+
+The box's tmux server socket belongs to the box owner's uid; the box-exec
+user is another uid, so `tmux-health` answers `NOT_OWNER` there. Three rows
+switch to the socket owner themselves (`sudo -n -u '#<socket uid>'`, no
+password; without such a sudoers entry they print `NO_SUDO` and exit 2,
+having read and changed nothing):
+
+| row | action (csi-spl-utl) | args | does |
+|---|---|---|---|
+| `tmux-read` | `do_tmux_unhang` | none | probe (OK, HUNG, DOWN, ERROR), the server pid with its `/proc` State and wchan, every child of the server with etime and args, and the counts `hook_children` (window-sort hook children) and `tmux_sort` |
+| `tmux-unhang` | `do_tmux_unhang` | `TMUX_UNHANG=1` | the read, then SIGTERM (SIGKILL after 2 s, same start time only) to each hook child of the server and its own children, by explicit pid, then probes again. Never the server, never any other child |
+| `tmux-restart` | `do_tmux_restart` | `TMUX_RESTART=1`, `OWNER_GO=<uuid>` | on the owner's go only (both args, else refused and nothing done): logs the go, writes the pane list (`session_window window_name pane_pid pane_id cwd args`, from `tmux list-panes -a`, or from `/proc` when the server does not answer) to `<state dir>/tmux-restart/panes-<UTC>.tsv` and prints its path, stops the server pid (TERM, then KILL), starts a fresh server on the same socket (`new-session -d -s main`) and probes it |
+
+A hook child is a direct child of the server whose argv is exactly
+`sh -c 'bash <path> --hook >/dev/null 2>&1'` or `bash <path> --hook`, with
+`<path>` the checkout's `tmux-sort-windows.sh` or the one in the owner's
+installed `tmux-agent-status.conf`. Every pane of a restarted server dies
+with it; the agents come back with the identity restore, which reads the
+pane list. The order is read, then unhang, then restart only when unhang
+did not free the server.
+
+The rows run the receiver's own checkout: a box picks them up when its
+desk-cron checkout carries the commit (`git -C <checkout> merge --ff-only
+origin/master` there, by its own upkeep).
 
 ## 3. Who may ask
 
@@ -74,4 +101,7 @@ receiver, or empty the allow-list. Both alone make it inert.
 
 `csi-spl-orc/src/bash/features/spawn-agents/tests/test-box-exec.sh` (two
 spool roots and a fake hub: a run, each refusal, replay, expiry, the output
-cap) and `csi-spl-orc/src/bash/tests/box-exec-cron.tst.sh` (the cron line).
+cap) and `csi-spl-orc/src/bash/tests/box-exec-cron.tst.sh` (the cron line);
+the tmux rows: `csi-spl-utl/src/bash/tests/tmux-unhang.tst.sh` and
+`tmux-restart.tst.sh` (a stubbed tmux and a fake `/proc`, each with a red
+control).

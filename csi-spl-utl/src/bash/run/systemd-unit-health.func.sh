@@ -18,7 +18,15 @@
 #   DRY_RUN: 1 (default) to log plan only, 0 to emit spool notes and update stamp.
 #   SYSTEMD_UNIT_STATE_DIR: state dir for stamp (default $SPL_STATE_DIR or ~/.local/state/csi-spl).
 #   SYSTEMD_UNIT_STAMP_FILE: stamp file path (default $state_dir/systemd-unit-alert.stamp).
-#   SYSTEMD_UNIT_IGNORE_FILE: path to ignore TSV (default cnf/systemd-unit-ignore.tsv).
+#   SYSTEMD_UNIT_IGNORE_FILE: the one ignore TSV to read; set, it replaces every
+#     default below. Unset, the loader reads, in order:
+#       1. the first of $PROJ_PATH/cnf/systemd-unit-ignore.tsv,
+#          $PROJ_PATH/../cnf/systemd-unit-ignore.tsv, ./cnf/systemd-unit-ignore.tsv
+#          (in git: fleet-wide, org-neutral units only);
+#       2. and also the box-local file SYSTEMD_UNIT_IGNORE_LOCAL_FILE (default
+#          ${XDG_CONFIG_HOME:-$HOME/.config}/csi-spl/systemd-unit-ignore.tsv),
+#          never in git, written by ./run -a do_systemd_unit_ignore_add.
+#     One unit per line, then an optional tab and reason; '#' starts a comment.
 #   SYSTEMD_UNIT_ALERT_THROTTLE_SECS: seconds to throttle duplicate alert (default 1800).
 #   SYSTEMD_UNIT_ALERT_TO: spool recipient (default "orchestrator").
 #   SYSTEMD_UNIT_ALERT_FROM: spool sender (default $SPOOL_AGENT_ID or systemd-unit-health@<box>).
@@ -40,26 +48,32 @@ type do_log &>/dev/null || do_log() { echo "$*"; }
 
 # spl_box_name: the box name from the config, never the hostname (SPL-4201)
 declare -F spl_box_name >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/lib/bash/funcs/spl-desk-box.func.sh"
+# systemd_unit_ignore_local_file: the box-local ignore list's path, one home
+declare -F systemd_unit_ignore_local_file >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/systemd-unit-ignore-add.func.sh"
 
-# Resolve the ignore file into ignore_file and fill ignore_map from it.
+# Resolve the ignore files and fill ignore_map from them: unit -> the file
+# that lists it. SYSTEMD_UNIT_IGNORE_FILE (in ignore_file) replaces the
+# defaults; else the repo cnf file (first found) and the box-local file.
 _unit_health_ignore_load() {
-  if [[ -z "$ignore_file" ]]; then
-    if [[ -n "${PROJ_PATH:-}" && -f "$PROJ_PATH/cnf/systemd-unit-ignore.tsv" ]]; then
-      ignore_file="$PROJ_PATH/cnf/systemd-unit-ignore.tsv"
-    elif [[ -n "${PROJ_PATH:-}" && -f "$PROJ_PATH/../cnf/systemd-unit-ignore.tsv" ]]; then
-      ignore_file="$PROJ_PATH/../cnf/systemd-unit-ignore.tsv"
-    elif [[ -f "cnf/systemd-unit-ignore.tsv" ]]; then
-      ignore_file="cnf/systemd-unit-ignore.tsv"
-    fi
+  local files=() f
+  if [[ -n "$ignore_file" ]]; then
+    files=("$ignore_file")
+  else
+    for f in ${PROJ_PATH:+"$PROJ_PATH/cnf/systemd-unit-ignore.tsv" "$PROJ_PATH/../cnf/systemd-unit-ignore.tsv"} "cnf/systemd-unit-ignore.tsv"; do
+      if [[ -f "$f" ]]; then files+=("$f"); break; fi
+    done
+    files+=("$(systemd_unit_ignore_local_file)")
   fi
 
-  if [[ -n "$ignore_file" && -f "$ignore_file" ]]; then
+  local ign_unit _rest
+  for f in "${files[@]}"; do
+    [[ -f "$f" ]] || continue
     while IFS=$'\t' read -r ign_unit _rest || [[ -n "$ign_unit" ]]; do
       ign_unit="$(echo "$ign_unit" | tr -d '[:space:]')"
       [[ -z "$ign_unit" || "$ign_unit" == \#* ]] && continue
-      ignore_map["$ign_unit"]=1
-    done < "$ignore_file"
-  fi
+      [[ -n "${ignore_map[$ign_unit]:-}" ]] || ignore_map["$ign_unit"]="$f"
+    done < "$f"
+  done
 }
 
 # Query systemd: set sys_state, and failed_units / failed_details for every
@@ -83,7 +97,7 @@ _unit_health_failed_units() {
     [[ -z "$unit_name" ]] && continue
 
     if [[ -n "${ignore_map[$unit_name]:-}" ]]; then
-      do_log "INFO ignoring failed unit $unit_name (present in $ignore_file)"
+      do_log "INFO ignoring failed unit $unit_name (present in ${ignore_map[$unit_name]})"
       continue
     fi
 

@@ -15,6 +15,15 @@
 #  11. Invocation via csi-spl-utl ./run harness -> works end-to-end
 #  12. Failed send does not write stamp file -> exits 1, logs failure, no stamp written
 #  13. Sender identity respects SPOOL_AGENT_ID when provided -> exits 1, uses SPOOL_AGENT_ID
+#  14. Box-local ignore file ($XDG_CONFIG_HOME/csi-spl/systemd-unit-ignore.tsv) -> exits 0, no alert
+#  15. An unlisted failed unit next to a box-local one still alerts, alone
+#  16. Red control: the loader without the box-local path alerts on case 14's unit
+#  17. SYSTEMD_UNIT_IGNORE_FILE replaces the box-local file -> its unit alerts again
+#  18. do_systemd_unit_ignore_add: dry run writes nothing; DRY_RUN=0 writes one line, 0644;
+#      a second add is a no-op; the file is printed; $HOME/.config without XDG_CONFIG_HOME
+#  19. do_systemd_unit_ignore_add refuses a value that is not one unit name, writes nothing
+#  20. do_systemd_unit_ignore_add via ./run, then the check ignores the unit (end to end)
+#  21. do_systemd_unit_ignore_add on an unwritable dir -> exit 1, ERROR, nothing written
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -98,7 +107,11 @@ export SYSTEMCTL_BIN="$BIN_DIR/systemctl"
 export JOURNALCTL_BIN="$BIN_DIR/journalctl"
 export PROJ_PATH="$UTL_ROOT"
 export DEV_BOX="PC"
-unset SPOOL_AGENT_ID SYSTEMD_UNIT_ALERT_FROM
+unset SPOOL_AGENT_ID SYSTEMD_UNIT_ALERT_FROM SYSTEMD_UNIT_IGNORE_LOCAL_FILE
+# The box-local ignore list lives in the sandbox, never the caller's config dir.
+export XDG_CONFIG_HOME="$T/xdg"
+LOCAL_IGNORE="$XDG_CONFIG_HOME/csi-spl/systemd-unit-ignore.tsv"
+ADD_SH="$UTL_ROOT/src/bash/run/systemd-unit-ignore-add.func.sh"
 
 # Helper to execute check
 run_check() {
@@ -343,6 +356,168 @@ if [[ $rc -eq 1 ]] && grep -q "CALL spool-send:.*--from a-999" "$SEND_LOG"; then
   pass "13. Sender identity respects SPOOL_AGENT_ID when present"
 else
   fail "13. SPOOL_AGENT_ID sender override failed (rc=$rc, out=$out)"
+fi
+
+# -----------------------------------------------------------------------------
+# Case 14: Box-local ignore file, read when SYSTEMD_UNIT_IGNORE_FILE is unset
+# -----------------------------------------------------------------------------
+echo "degraded" > "$SYS_RUNNING_FILE"
+echo 1 > "$SYS_RUNNING_RC"
+cat > "$SYS_FAILED_FILE" << 'CASE14_EOF'
+example-desktop.service loaded failed failed Example desktop service
+CASE14_EOF
+mkdir -p "$(dirname "$LOCAL_IGNORE")"
+printf '# box-local\nexample-desktop.service\tdesktop service, not fleet\n' > "$LOCAL_IGNORE"
+rm -f "$STAMP_FILE" "$SEND_LOG"
+out=$(SYSTEMD_UNIT_IGNORE_FILE='' run_check 0 2>&1); rc=$?
+if [[ $rc -eq 0 ]] && [[ ! -f "$SEND_LOG" ]] \
+   && grep -qF "ignoring failed unit example-desktop.service (present in $LOCAL_IGNORE)" <<< "$out"; then
+  pass "14. A unit in the box-local ignore file raises no alert and exits 0"
+else
+  fail "14. Box-local ignore file failed (rc=$rc, out=$out)"
+fi
+
+# -----------------------------------------------------------------------------
+# Case 15: An unlisted failed unit next to a box-local one still alerts
+# -----------------------------------------------------------------------------
+cat > "$SYS_FAILED_FILE" << 'CASE15_EOF'
+example-desktop.service loaded failed failed Example desktop service
+cron.service   loaded failed failed Regular background program processing daemon
+CASE15_EOF
+rm -f "$STAMP_FILE" "$SEND_LOG"
+out=$(SYSTEMD_UNIT_IGNORE_FILE='' run_check 0 2>&1); rc=$?
+if [[ $rc -eq 1 ]] && grep -q "cron.service" "$SEND_LOG" 2>/dev/null \
+   && ! grep -q "example-desktop.service" "$SEND_LOG" \
+   && grep -q "^UNITS=cron.service$" "$STAMP_FILE"; then
+  pass "15. An unlisted failed unit still alerts, without the box-local ignored one"
+else
+  fail "15. Unlisted unit next to a box-local one failed (rc=$rc, out=$out)"
+fi
+
+# -----------------------------------------------------------------------------
+# Case 16: Red control: a loader that skips the box-local file alerts on case 14
+# -----------------------------------------------------------------------------
+RED_DIR="$T/red/run"
+mkdir -p "$RED_DIR"
+cp "$ADD_SH" "$RED_DIR/"
+grep -v 'files+=("$(systemd_unit_ignore_local_file)")' "$FUNC_SH" > "$RED_DIR/systemd-unit-health.func.sh"
+cat > "$SYS_FAILED_FILE" << 'CASE16_EOF'
+example-desktop.service loaded failed failed Example desktop service
+CASE16_EOF
+rm -f "$STAMP_FILE" "$SEND_LOG"
+out=$(SYSTEMD_UNIT_IGNORE_FILE='' bash -c 'spl_box_name() { echo PC; }; source "$1"; DRY_RUN=0 do_os_systemd_unit_check' _ "$RED_DIR/systemd-unit-health.func.sh" 2>&1); rc=$?
+if ! cmp -s "$FUNC_SH" "$RED_DIR/systemd-unit-health.func.sh" \
+   && [[ $rc -eq 1 ]] && grep -q "example-desktop.service" "$SEND_LOG" 2>/dev/null; then
+  pass "16. Red control: without the box-local path the same unit alerts (the case 14 check can go red)"
+else
+  fail "16. Red control did not go red (rc=$rc, out=$out)"
+fi
+
+# -----------------------------------------------------------------------------
+# Case 17: SYSTEMD_UNIT_IGNORE_FILE replaces the box-local file
+# -----------------------------------------------------------------------------
+printf 'other.service\n' > "$IGNORE_FILE"
+rm -f "$STAMP_FILE" "$SEND_LOG"
+out=$(run_check 0 2>&1); rc=$?
+if [[ $rc -eq 1 ]] && grep -q "example-desktop.service" "$SEND_LOG" 2>/dev/null; then
+  pass "17. SYSTEMD_UNIT_IGNORE_FILE replaces the defaults: the box-local unit alerts again"
+else
+  fail "17. SYSTEMD_UNIT_IGNORE_FILE override failed (rc=$rc, out=$out)"
+fi
+: > "$IGNORE_FILE"
+
+# -----------------------------------------------------------------------------
+# Case 18: do_systemd_unit_ignore_add: dry run, write, idempotent, $HOME default
+# -----------------------------------------------------------------------------
+# shellcheck source=/dev/null
+run_add() { ( source "$ADD_SH"; do_systemd_unit_ignore_add ); }
+ADD_HOME="$T/add-home"
+ADD_FILE="$ADD_HOME/.config/csi-spl/systemd-unit-ignore.tsv"
+mkdir -p "$ADD_HOME"
+out_dry=$(env -u XDG_CONFIG_HOME HOME="$ADD_HOME" UNIT=example-desktop.service REASON="desktop service" bash -c "$(declare -f run_add); ADD_SH='$ADD_SH' run_add" 2>&1); rc_dry=$?
+out_w1=$(env -u XDG_CONFIG_HOME HOME="$ADD_HOME" UNIT=example-desktop.service REASON=$'desktop\tservice, not fleet ' DRY_RUN=0 bash -c "$(declare -f run_add); ADD_SH='$ADD_SH' run_add" 2>&1); rc_w1=$?
+out_w2=$(env -u XDG_CONFIG_HOME HOME="$ADD_HOME" UNIT=example-desktop.service DRY_RUN=0 bash -c "$(declare -f run_add); ADD_SH='$ADD_SH' run_add" 2>&1); rc_w2=$?
+want=$'example-desktop.service\tdesktop service, not fleet'
+if [[ $rc_dry -eq 0 ]] && grep -qF "PLAN append to $ADD_FILE" <<< "$out_dry" && [[ $rc_w1 -eq 0 ]] \
+   && [[ $rc_w2 -eq 0 ]] && grep -q "already in $ADD_FILE: nothing to add" <<< "$out_w2" \
+   && [[ "$(cat "$ADD_FILE")" == "$want" ]] && [[ "$(stat -c %a "$ADD_FILE")" == "644" ]] \
+   && grep -qF "$want" <<< "$out_w2"; then
+  pass "18. The add action: dry run plans only, DRY_RUN=0 writes one 0644 line under \$HOME/.config, a second add is a no-op, the file is printed"
+else
+  fail "18. The add action failed (dry=$rc_dry w1=$rc_w1 w2=$rc_w2, file=$(cat "$ADD_FILE" 2>/dev/null), out=$out_dry $out_w1 $out_w2)"
+fi
+# A dry run before the first write must not have created the file: checked on a fresh home.
+out=$(env -u XDG_CONFIG_HOME HOME="$T/dry-home" UNIT=example-desktop.service bash -c "$(declare -f run_add); ADD_SH='$ADD_SH' run_add" 2>&1); rc=$?
+if [[ $rc -eq 0 && ! -e "$T/dry-home/.config/csi-spl/systemd-unit-ignore.tsv" ]] && grep -q "does not exist yet" <<< "$out"; then
+  pass "18b. The add action in dry run writes nothing"
+else
+  fail "18b. Dry run wrote something (rc=$rc, out=$out)"
+fi
+# A last line without its newline is not glued to the new unit.
+printf 'first.service' > "$ADD_FILE"
+out=$(env -u XDG_CONFIG_HOME HOME="$ADD_HOME" UNIT=second.service DRY_RUN=0 bash -c "$(declare -f run_add); ADD_SH='$ADD_SH' run_add" 2>&1); rc=$?
+if [[ $rc -eq 0 && "$(cat "$ADD_FILE")" == $'first.service\nsecond.service' ]]; then
+  pass "18c. The add action ends an unterminated last line before it appends"
+else
+  fail "18c. Unterminated last line failed (rc=$rc, file=$(cat "$ADD_FILE"))"
+fi
+
+# -----------------------------------------------------------------------------
+# Case 19: the add action refuses a value that is not one unit name
+# -----------------------------------------------------------------------------
+BAD_FILE="$T/bad/systemd-unit-ignore.tsv"
+c19_ok=1
+for bad in "" "example-desktop" "example-desktop.servicex" "xexample-desktop.service;rm" "a b.service" \
+           $'example-desktop.service\n' $'other.service\nexample-desktop.service' "'example-desktop.service'" \
+           "example-desktop.service other.service" "../example-desktop.service"; do
+  out=$(SYSTEMD_UNIT_IGNORE_LOCAL_FILE="$BAD_FILE" UNIT="$bad" DRY_RUN=0 run_add 2>&1); rc=$?
+  if [[ $rc -ne 2 ]] || ! grep -q "ERROR UNIT must be one systemd unit name" <<< "$out"; then
+    c19_ok=0; echo "  case 19: accepted UNIT=[$bad] rc=$rc"
+  fi
+done
+for good in "example-desktop.service" "getty@tty1.service" "dev-disk-by\\x2duuid.swap" "user-1000.slice"; do
+  out=$(SYSTEMD_UNIT_IGNORE_LOCAL_FILE="$BAD_FILE" UNIT="$good" run_add 2>&1); rc=$?
+  [[ $rc -eq 0 ]] || { c19_ok=0; echo "  case 19: refused UNIT=[$good] rc=$rc"; }
+done
+if [[ $c19_ok -eq 1 && ! -e "$BAD_FILE" ]]; then
+  pass "19. The add action refuses every value that is not one unit name (exit 2) and writes nothing"
+else
+  fail "19. The add action's unit name check failed"
+fi
+
+# -----------------------------------------------------------------------------
+# Case 20: add via ./run, then the check ignores the unit (end to end)
+# -----------------------------------------------------------------------------
+E2E_XDG="$T/e2e-xdg"
+cat > "$SYS_FAILED_FILE" << 'CASE20_EOF'
+example-desktop.service loaded failed failed Example desktop service
+CASE20_EOF
+rm -f "$STAMP_FILE" "$SEND_LOG"
+out_add=$(cd "$UTL_ROOT" && XDG_CONFIG_HOME="$E2E_XDG" UNIT=example-desktop.service DRY_RUN=0 ./run -a do_systemd_unit_ignore_add 2>&1); rc_add=$?
+out=$(XDG_CONFIG_HOME="$E2E_XDG" SYSTEMD_UNIT_IGNORE_FILE='' run_check 0 2>&1); rc=$?
+if [[ $rc_add -eq 0 && $rc -eq 0 ]] && [[ ! -f "$SEND_LOG" ]] \
+   && [[ "$(cat "$E2E_XDG/csi-spl/systemd-unit-ignore.tsv")" == "example-desktop.service" ]]; then
+  pass "20. ./run -a do_systemd_unit_ignore_add, then the check raises no alert for that unit"
+else
+  fail "20. End to end failed (add=$rc_add check=$rc, out=$out_add $out)"
+fi
+
+# -----------------------------------------------------------------------------
+# Case 21: the add action on an unwritable dir fails fast and writes nothing
+# -----------------------------------------------------------------------------
+RO_DIR="$T/ro"
+mkdir -p "$RO_DIR"
+chmod 0555 "$RO_DIR"
+out=$(SYSTEMD_UNIT_IGNORE_LOCAL_FILE="$RO_DIR/sub/systemd-unit-ignore.tsv" UNIT=example-desktop.service DRY_RUN=0 run_add 2>&1); rc=$?
+out2=$(SYSTEMD_UNIT_IGNORE_LOCAL_FILE="$RO_DIR/systemd-unit-ignore.tsv" UNIT=example-desktop.service DRY_RUN=0 run_add 2>&1); rc2=$?
+chmod 0755 "$RO_DIR"
+if [[ $(id -u) -eq 0 ]]; then
+  pass "21. skipped as root: a 0555 dir is writable to root"
+elif [[ $rc -eq 1 && $rc2 -eq 1 ]] && grep -q "ERROR cannot create the dir" <<< "$out" \
+   && grep -q "ERROR cannot write" <<< "$out2" && [[ -z "$(ls -A "$RO_DIR")" ]]; then
+  pass "21. The add action on an unwritable dir exits 1 with an ERROR and writes nothing"
+else
+  fail "21. Unwritable dir failed (rc=$rc rc2=$rc2, out=$out $out2)"
 fi
 
 echo "=========================================="

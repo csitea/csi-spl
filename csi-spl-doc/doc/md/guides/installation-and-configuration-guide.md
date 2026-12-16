@@ -599,6 +599,28 @@ When something else already listens on the satellite's `127.0.0.1:2222`, every f
 cd /opt/csi/csi-spl-desk-cron/csi-spl-orc && REVERSE_TUNNEL_FROM_BOX=<THIS_BOX> TUNNEL_LOGIN_USER=<TUNNEL_LOGIN> DRY_RUN=0 ./run -a do_clear_reverse_tunnel_listener
 ```
 
+### 12.4.6 Give satellite users a full shell on this box
+
+The forced command of 12.4.1 lets the satellite's agent run two verbs only. When the owner wants a real shell on this box from the satellite (SPL-8170, owner t1 65548771: "ssh from the sat box to it", "my key and the agents' key on sat"), a second action grants it to named satellite users, on the same tunnel. A box that has a tunnel to the satellite already (12.4.2) uses its own port: give each box its own, e.g. `TO_BOX=sat REVERSE_TUNNEL_PORT=2223 DRY_RUN=0 ./run -a do_setup_reverse_tunnel`, after checking with `ss -ltn` on the satellite that the port is free.
+
+On this box, from the main checkout, as a user who may sudo to the local users named:
+
+```bash
+cd /opt/csi/csi-spl/csi-spl-orc && PEER_SHELL_USERS="<AGENT_USER> <OWNER_USER>" SHELL_GRANT_LOCAL_USERS="<AGENT_USER> <OWNER_USER>" DRY_RUN=0 ./run -a do_box_peer_shell_grant
+```
+
+For each satellite user it makes (on the satellite, if missing) the key `~/.ssh/id_ed25519_spl_shell_<this box>` and a `Host <this box>-shell` block (`127.0.0.1:<tunnel port>`), and puts the public key in the `authorized_keys` of each local user as one plain line tagged ` spl-sat-shell:<user>`: no forced command, no `restrict`. A backup is written first, every other line is kept, and a re-run changes nothing. The port is the one recorded for the tunnel. When this box cannot ssh to the satellite, hand it the public keys as `<user>.pub` files in `PEER_SHELL_KEYS_DIR`.
+
+From the satellite, as either user:
+
+```bash
+ssh <THIS_BOX>-shell hostname
+```
+
+After a reboot of either box nothing has to be run: this box's cron starts the tunnel again within a minute (the `box-cron:reverse-tunnel` row, which needs `tunnel` in `BOX_CRONS_ROLES` of this box's `box.env`, 9.3), `cron` and `ssh` are enabled at boot on both boxes (`systemctl is-enabled cron ssh`), and the keys and the satellite's keep-alive drop-in (12.4.4) are files on disk.
+
+To undo: `PEER_SHELL_CMD=revoke` with the same users drops the tagged lines, and `REVERSE_TUNNEL_CMD=stop TO_BOX=sat DRY_RUN=0 ./run -a do_setup_reverse_tunnel` stops the tunnel and drops its record.
+
 <a id="ws-doc-5aa6022c-a6da-43d0-b6cb-30e9981a9ba0"></a>
 # 13 First boot checks
 

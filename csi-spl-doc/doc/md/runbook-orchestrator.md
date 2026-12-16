@@ -218,8 +218,10 @@ streak:
   `revert:` path (row R08, SPL-8186): the lane that lands it sends you
   `revert: <id>@<box> <40-hex revert sha> revert/<first red sha12> <last green>..<first red>`
   (kind result). Review-go sends `GO <sha>` without an R7 when the branch
-  is ONE commit on the first red with the tree of the range's parent, the
-  range touches no `csi-spl-rdb/`, `csi-spl-cnf/` or terraform path and its
+  is ONE commit (no merge) on the first red with the tree of the range's
+  parent, the first red is still master's head (a later land on master =
+  the normal R7), the range touches no `csi-spl-rdb/`, `csi-spl-cnf/` or
+  terraform path (any case, either side of a rename) and its
   commit messages name no owner-go keyword; it logs POSTLAND, and the
   post-land R7 is due within 1 h as for a docs-only land. Anything else is
   held (rc 17: not a pure inverse; rc 18 or rc 4: an owner's range) and

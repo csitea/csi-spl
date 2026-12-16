@@ -330,9 +330,12 @@
 #        GO only; RED CONTROLS (each GO with the purity check planted to 0,
 #        control h) rc 17: a revert that also adds a line, a second commit
 #        under a byte-equal tip (a linear one and a merge whose first parent
-#        is the range end), a parent that is not the range end, a range not
-#        on origin/master, a range with a merge; rc 18: a range touching
-#        csi-spl-rdb/, csi-spl-cnf/ or a .tf; rc 4: a range commit message
+#        is the range end, and one whose second parent is in the range), a
+#        parent that is not the range end, a range not on origin/master, a
+#        range end that a later commit on master left behind, a range with a
+#        merge; rc 18: a range touching csi-spl-rdb/, csi-spl-cnf/ or a .tf,
+#        one renaming a migration out of csi-spl-rdb/, one adding a .TF
+#        (upper case); rc 4: a range commit message
 #        naming DRY_RUN=0 (even with an Owner-go: line); rc 1: no range;
 #        a line from another agent than its author -> not read
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
@@ -2574,6 +2577,10 @@ n54 14 "a revert whose parent is not the range end" "$(rv54 "$G54" revert/x-pare
 O54=$(c54 "fix(orc, SPL-2): off master" csi-spl-orc/rv.txt="three")
 n54 15 "a range that is not on origin/master" "$(rv54 "$G54" revert/x-off "$O54")" revert/x-off "$G54..$O54" 17 "not a pure inverse: the range end ${O54:0:12} is not on origin/master"
 n54 16 "a range with a merge commit" "$(rv54 "$G54" revert/x-mrange "$E54")" revert/x-mrange "$X54..$E54" 17 "not a pure inverse: ${X54:0:12}..${E54:0:12} is no linear range"
+n54 17 "a merge revert whose second parent is in the range (one commit on the range end)" "$(rv54 "$G54" revert/x-merge2 "$E54" "$S54")" revert/x-merge2 "$G54..$E54" 17 "not a pure inverse: it is a merge commit"
+"${G[@]}" -C "$T/repo2" checkout -q --detach "$E54"
+c54 "fix(orc, SPL-3): a later lane" csi-spl-orc/later.txt="later" >/dev/null && "${G[@]}" -C "$T/repo2" push -q origin HEAD:master
+n54 18 "a range end that is no longer the head of origin/master" "$P54" "revert/${E54:0:12}" "$G54..$E54" 17 "not a pure inverse: the range end ${E54:0:12} is not the head of origin/master"
 # the scope of the range: rdb (S8), cnf, terraform; an owner-go commit message
 for k in rdb=csi-spl-rdb/src/sql/postgres/spool-hub/0999_x.sql cnf=csi-spl-cnf/csi-spl/all.env.yaml tf=csi-spl-iac/src/terraform/x/main.tf; do
   "${G[@]}" -C "$T/repo2" checkout -q --detach origin/master
@@ -2582,6 +2589,18 @@ for k in rdb=csi-spl-rdb/src/sql/postgres/spool-hub/0999_x.sql cnf=csi-spl-cnf/c
   reset; f=$(rmsg 54000000-0000-4000-8000-0000000000"$((20 + ${#k}))" "$(rv54 "$b" "revert/x-${k%%=*}" "$e")" "revert/x-${k%%=*}" "$b..$e")
   run REVIEW_GO_MSG="$f"; refused "54. RED CONTROL: a range touching ${k#*=} is no auto-revert" $? 18 "touches ${k#*=} .*fix forward or ask the owner"
 done
+# a rename out of csi-spl-rdb/ (git diff names only the target unless --no-renames), and a .TF spelled upper case
+"${G[@]}" -C "$T/repo2" checkout -q --detach origin/master
+b=$(c54 "fix(rdb, SPL-2): a migration" csi-spl-rdb/src/sql/postgres/spool-hub/0998_y.sql="create table y (i int);")
+"${G[@]}" -C "$T/repo2" mv csi-spl-rdb/src/sql/postgres/spool-hub/0998_y.sql tmp-0998_y.sql &&
+  "${G[@]}" -C "$T/repo2" commit -qm "fix(orc, SPL-2): move it out" && e=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
+"${G[@]}" -C "$T/repo2" push -q origin HEAD:master
+reset; f=$(rmsg 54000000-0000-4000-8000-000000000027 "$(rv54 "$b" revert/x-mv "$e")" revert/x-mv "$b..$e")
+run REVIEW_GO_MSG="$f"; refused "54. RED CONTROL: a range that renames a migration out of csi-spl-rdb/ is no auto-revert" $? 18 "touches csi-spl-rdb/src/sql/postgres/spool-hub/0998_y.sql "
+e=$(c54 "fix(orc, SPL-2): an upper-case tf" csi-spl-orc/x/MAIN.TF="x") && b=$("${G[@]}" -C "$T/repo2" rev-parse HEAD~1)
+"${G[@]}" -C "$T/repo2" push -q origin HEAD:master
+reset; f=$(rmsg 54000000-0000-4000-8000-000000000028 "$(rv54 "$b" revert/x-uptf "$e")" revert/x-uptf "$b..$e")
+run REVIEW_GO_MSG="$f"; refused "54. RED CONTROL: a range touching an upper-case .TF is no auto-revert" $? 18 "touches csi-spl-orc/x/MAIN.TF "
 MID54=6b1f2c3d-0000-4000-8000-00000000abcd
 for m in "DRY_RUN=0" $'DRY_RUN=0\n\nOwner-go: '"$MID54"; do
   "${G[@]}" -C "$T/repo2" checkout -q --detach origin/master
@@ -2598,8 +2617,8 @@ reset; f=$(rmsg 54000000-0000-4000-8000-000000000042 "$P54" "revert/${E54:0:12}"
 run REVIEW_GO_MSG="$f"; rc=$?
 (( rc == 1 )) && [[ $(gos) == 0 && ! -s "$LOG" ]] && pass "54. a revert line sent by another agent than its author is not read" ||
   fail "54. foreign sender rc=$rc gos=$(gos) log=$(cat "$LOG")"
-[[ "$H54" == 6 ]] && pass "54. CONTROL h: with the purity check planted to 0 the 6 impure reverts each GO, so the rc 17 checks FAIL without it" ||
-  fail "54. CONTROL h: only $H54 of 6 impure reverts GO without the purity check: the rc 17 checks prove less"
+[[ "$H54" == 8 ]] && pass "54. CONTROL h: with the purity check planted to 0 the 8 impure reverts each GO, so the rc 17 checks FAIL without it" ||
+  fail "54. CONTROL h: only $H54 of 8 impure reverts GO without the purity check: the rc 17 checks prove less"
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

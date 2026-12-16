@@ -1474,9 +1474,11 @@ _spl_review_go_revert() {
 # _spl_review_go_revert_pure <repo> <sha> <base> <end> <master tip>: rc 0 and
 # `<base> <end>` (full shas) on stdout when <sha> is a pure inverse of the
 # range <base>..<end> (spec 206 F5 target 2): the range is on <master tip>
-# and linear (no merge, its oldest commit's parent is <base>), the sha is
-# ONE commit whose parent is the range end (`rev-list --count <end>..<sha>`
-# is 1, `<sha>^` is <end>), and its tree is the tree of <range start>^. Tree
+# and linear (no merge, its oldest commit's parent is <base>), its end is
+# the head of <master tip> at check time (a later commit on master = the R7
+# path), the sha is ONE commit, no merge, whose parent is the range end
+# (`rev-list --count <end>..<sha>` is 1, `<sha>^` is <end>, no `<sha>^2`),
+# and its tree is the tree of <range start>^. Tree
 # equality, not the tip's diff: anything the revert adds or keeps fails, and
 # git patch-id has no negation. Else rc 1, the first reason on stdout.
 _spl_review_go_revert_pure() {
@@ -1484,12 +1486,15 @@ _spl_review_go_revert_pure() {
   { b="$(git -C "$1" rev-parse -q --verify "$3^{commit}")" && e="$(git -C "$1" rev-parse -q --verify "$4^{commit}")"; } ||
     { echo "the range ${3:0:12}..${4:0:12} is not in this clone"; return 1; }
   git -C "$1" merge-base --is-ancestor "$e" "$5" 2>/dev/null || { echo "the range end ${e:0:12} is not on origin/master"; return 1; }
+  [[ "$e" == "$(git -C "$1" rev-parse -q --verify "$5^{commit}")" ]] ||
+    { echo "the range end ${e:0:12} is not the head of origin/master (a later commit landed on it)"; return 1; }
   s="$(git -C "$1" rev-list --reverse "$b..$e" | awk 'NR == 1')"
   [[ -n "$s" && "$(git -C "$1" rev-list --count --merges "$b..$e")" == 0 && "$(git -C "$1" rev-parse -q --verify "$s^")" == "$b" ]] ||
     { echo "${3:0:12}..${4:0:12} is no linear range (empty, a merge, or ${3:0:12} is not the parent of its oldest commit)"; return 1; }
   n="$(git -C "$1" rev-list --count "$e..$2")"
   [[ "$n" == 1 ]] || { echo "it is $n commits on the range end ${e:0:12}, not one"; return 1; }
   [[ "$(git -C "$1" rev-parse "$2^")" == "$e" ]] || { echo "its parent is not the range end ${e:0:12}"; return 1; }
+  git -C "$1" rev-parse -q --verify "$2^2" >/dev/null && { echo "it is a merge commit, not one commit on the range end ${e:0:12}"; return 1; }
   [[ "$(git -C "$1" rev-parse "$2^{tree}")" == "$(git -C "$1" rev-parse "$s^^{tree}")" ]] ||
     { echo "its tree is not the tree of ${s:0:12}^ (the range's parent): it adds or keeps a change"; return 1; }
   echo "$b $e"
@@ -1498,13 +1503,15 @@ _spl_review_go_revert_pure() {
 # _spl_review_go_revert_scope <repo> <base> <end> <holder>: rc 0 when the
 # reverted range is no owner's (spec 206 F5 target 3, S2, S8): it touches no
 # csi-spl-rdb/ (a migration is never reverted), csi-spl-cnf/ or terraform
-# path (else rc 18), and review-go's owner-go classifier finds no keyword in
+# path, matched case-blind on both sides of a rename (--no-renames: a move
+# out of csi-spl-rdb/ still names its source) (else rc 18), and review-go's owner-go classifier finds no keyword in
 # its commit messages read without their Owner-go: lines (else rc 4: an
 # owner-approved range is the owner's, so a keyword holds whatever that line
 # says, as the watcher refuses it). The why on stdout.
 _spl_review_go_revert_scope() {
   local p f rc=0
-  p="$(git -C "$1" diff --name-only "$2" "$3" | awk '/^(csi-spl-rdb|csi-spl-cnf)\// || /^csi-spl-iac\/src\/terraform\// || /\.tf(vars)?$/ {if (!n++) print}')"
+  p="$(git -C "$1" diff --no-renames --name-only "$2" "$3" |
+    awk '{l = tolower($0)} l ~ /^(csi-spl-rdb|csi-spl-cnf)\// || l ~ /^csi-spl-iac\/src\/terraform\// || l ~ /\.tf(vars)?$/ {if (!n++) print}')"
   [[ -z "$p" ]] || { echo "the range touches $p (a migration, the cnf or a terraform step): fix forward or ask the owner"; return 18; }
   f="$(mktemp)" || return 4
   git -C "$1" log --format=%B "$2..$3" | grep -v '^Owner-go:' >"$f"

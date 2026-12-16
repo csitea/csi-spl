@@ -5,7 +5,7 @@
 # @description crontab, every LANE_BEHIND_CRON_EVERY minutes, running
 # @description lane-behind-report.sh --nudge with a fetch first, appending to
 # @description $SPOOL_ROOT/.lane-behind/lane-behind.log: a lane with unlanded
-# @description work 10 or more commits or 60 min behind origin/master gets one
+# @description work 10 or more commits or 5 min behind origin/master gets one
 # @description REBASE-DUE note per hour. Tagged `# csi-spl:lane-behind`,
 # @description matched only as the whole END of a line; idempotent. From a
 # @description linked worktree the install is refused (its path vanishes

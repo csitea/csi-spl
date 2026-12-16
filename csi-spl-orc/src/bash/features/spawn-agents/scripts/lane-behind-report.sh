@@ -2,8 +2,8 @@
 # lane-behind-report.sh — how far each live worker lane on THIS machine is
 # behind origin/<trunk>, against the rebase-often rule (seed INTEGRATION (3b),
 # REBASE_OFTEN in spawn-core.inc.sh; owner HUM-10, t1 feb11733, SPL-8224): a
-# lane whose branch holds work not on the trunk rebases at least once an hour,
-# and at once when it is 10 or more commits behind. One line per lane with
+# lane whose branch holds work not on the trunk rebases every 5 minutes (owner
+# msg fe763590; was hourly or at 10 behind). One line per lane with
 # unlanded work, most behind first:
 #   <ID> ahead=<n> behind=<n> behind_min=<m|-> <DUE|ok>
 #   ahead       commits on the lane's HEAD not on origin/<trunk> (its work)
@@ -11,7 +11,7 @@
 #   behind_min  minutes since the oldest of those was committed: how long the
 #               lane has been behind ("-" when behind is 0)
 #   DUE         behind >= LANE_BEHIND_MAX (10), or behind > 0 and
-#               behind_min >= LANE_BEHIND_MIN (60)
+#               behind_min >= LANE_BEHIND_MIN (5)
 # then one summary line, the measurement the rule is judged by:
 #   lanes=<n> due=<n> median_behind=<m> max_behind=<x>
 # A lane is live as in lane-age-report.sh (its latest registry.tsv row, the
@@ -26,7 +26,7 @@
 #
 # Usage: lane-behind-report.sh [--nudge]
 # Env: SPOOL_ROOT, SPOOL_TMUX_SOCKET, LANE_BEHIND_MAX (10), LANE_BEHIND_MIN
-#      (60), LANE_BEHIND_BRANCH (master), LANE_BEHIND_FETCH (0),
+#      (5), LANE_BEHIND_BRANCH (master), LANE_BEHIND_FETCH (0),
 #      LANE_BEHIND_NUDGE_EVERY (60), LANE_BEHIND_FROM (the orchestrator id),
 #      LANE_BEHIND_NOW (epoch seconds, default now; for tests),
 #      LANE_BEHIND_SEND (the sender, default spool-send.sh; for tests).
@@ -38,7 +38,7 @@ _here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 spool_env_resolve
 
 R="$SPOOL_ROOT"
-max="${LANE_BEHIND_MAX:-10}"; min="${LANE_BEHIND_MIN:-60}"; every="${LANE_BEHIND_NUDGE_EVERY:-60}"
+max="${LANE_BEHIND_MAX:-10}"; min="${LANE_BEHIND_MIN:-5}"; every="${LANE_BEHIND_NUDGE_EVERY:-60}"
 now="${LANE_BEHIND_NOW:-$(date +%s)}"; br="${LANE_BEHIND_BRANCH:-master}"
 nudge=0
 case "${1:-}" in --nudge) nudge=1 ;; "") ;; *) echo "usage: lane-behind-report.sh [--nudge]" >&2; exit 64 ;; esac
@@ -95,7 +95,7 @@ send_nudge() {
   local id="$1" stamp="$R/$1/lifetime/rebase-due" last body
   last="$(cat "$stamp" 2>/dev/null || true)"
   [[ "$last" =~ ^[0-9]+$ ]] && [ $(((now - last) / 60)) -lt "$every" ] && { echo "HELD $id nudged $(((now - last) / 60)) min ago"; return 0; }
-  body="REBASE-DUE: your branch is $3 commits behind origin/$br (behind for $4 min) and holds $2 unlanded. FETCH and rebase onto origin/$br now, plain rebase with your commit identity, never -i; no gate on it; a conflict: stop and resolve it by hand (seed INTEGRATION (3b), owner HUM-10 t1 feb11733, SPL-8224)."
+  body="REBASE-DUE: your branch is $3 commits behind origin/$br (behind for $4 min) and holds $2 unlanded. git fetch --all -p, git pull --rebase, then rebase onto origin/$br now (every 5 min), plain rebase with your commit identity, never -i; no gate on it; a conflict: stop and resolve it by hand (seed INTEGRATION (3b), owner HUM-10 t1 feb11733, SPL-8224)."
   local send=(bash "$_here/spool-send.sh")
   [ -z "${LANE_BEHIND_SEND:-}" ] || send=("$LANE_BEHIND_SEND")
   if "${send[@]}" --from "${LANE_BEHIND_FROM:-${SPOOL_ORCHESTRATOR_ID:-$(spl_role_seat 1)}}" \

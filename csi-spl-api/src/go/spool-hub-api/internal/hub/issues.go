@@ -436,6 +436,9 @@ func (s *Server) updateIssue(ctx context.Context, tenant, actor string, number i
 	if ie != nil {
 		return store.Issue{}, ie
 	}
+	if ie := keepAssignee(ctx, is, tenant, number, &p); ie != nil { // SPL-7967
+		return store.Issue{}, ie
+	}
 	if p.Empty() {
 		return store.Issue{}, badIssue("nothing to change")
 	}

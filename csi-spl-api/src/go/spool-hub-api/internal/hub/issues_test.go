@@ -195,9 +195,9 @@ func TestIssuesCreateReadPatchLive(t *testing.T) {
 
 	// Patch: status into done stamps completed_at; clears; the frame follows.
 	code, out = call(t, e, tid, http.MethodPatch, "/v1/issues/spl-2", tester, map[string]any{
-		"status": "done", "assignee": "", "deadline": "", "labels": []string{}})
+		"status": "done", "assignee": tester, "deadline": "", "labels": []string{}})
 	up := issueOf(t, out)
-	if code != http.StatusOK || up["status"] != "done" || up["completed_at"] == "" || up["assignee"] != "" || up["deadline"] != "" ||
+	if code != http.StatusOK || up["status"] != "done" || up["completed_at"] == "" || up["assignee"] != tester || up["deadline"] != "" ||
 		up["updated_by"] != tester || up["title"] != "Login breaks" || up["level"] != float64(2) {
 		t.Fatalf("patch: %d %v", code, out)
 	}

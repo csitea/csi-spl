@@ -242,7 +242,7 @@ func insertIssueOn(ctx context.Context, conn *pgx.Conn, in Issue, now time.Time)
 		RETURNING `+issueCols,
 		in.TenantID, in.Title, in.Description, in.Status, in.Priority, in.Level, in.Assignee, in.Labels,
 		in.Deadline, nullParent(in.Parent), in.TaskID, in.CreatedBy, now, in.CompletedAt, in.CanceledAt, in.Kind, in.Reviewer)
-	b.Queue(flowWatchAssigneeSQL, in.TenantID, in.TaskID, in.Assignee, now)
+	b.Queue(flowWatchAssigneeSQL, in.TenantID, in.TaskID, now)
 	// rdb 0194: the links, before the COMMIT that checks there is one
 	b.Queue(issueDiscussionsInsertSQL, in.TenantID, in.Discussions, in.CreatedBy, now)
 	b.Queue(`COMMIT`)
@@ -275,8 +275,11 @@ func flowWatchAssigneeUpsert(tenant, task, assignee, at string) string {
 }
 
 // flowWatchAssigneeSQL is that write alone, in CreateIssue's batch (no extra
-// round trip): $1 tenant, $2 task, $3 assignee, $4 now.
-var flowWatchAssigneeSQL = flowWatchAssigneeUpsert("$1", "$2::uuid", "$3::text", "$4::timestamptz")
+// round trip): $1 tenant, $2 task, $3 now. It watches the assignee the row
+// was stored with, so a reporter rdb 0395's trigger made the assignee
+// (SPL-7967) watches it too.
+var flowWatchAssigneeSQL = flowWatchAssigneeUpsert("$1", "$2::uuid",
+	"(SELECT assignee FROM issues WHERE tenant_id = $1 AND task_id = $2::uuid)", "$3::timestamptz")
 
 func (s *Postgres) UpdateIssue(ctx context.Context, tenant string, number int, p IssuePatch, by string, now time.Time) (Issue, error) {
 	want, err := patchLevel(p)

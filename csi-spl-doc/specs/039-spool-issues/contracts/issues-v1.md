@@ -175,7 +175,12 @@ is the workspace's default (§2.2): the WUI starts a new issue linked to it.
 A PATCH ignores
 `discussions` (§1 add / remove change them). `epic` (or `parent`) is optional since W16 (spec 047): an issue
 without one stands alone at level 2 and may take subtasks. In a PATCH an absent (or null) field is left alone; `deadline ""`,
-`parent ""`, `assignee ""`, `reviewer ""`, `labels []` clear. `deadline` is RFC 3339 with a
+`parent ""`, `reviewer ""`, `labels []` clear. An issue always has an assignee
+(SPL-7967, owner msgs fa1c4990, 5eed8c23): a create with none (or `""`) gets
+its reporter, when `created_by` is an assignee id (rdb 0395's insert trigger;
+a `hub` reporter stays unassigned); a
+PATCH `assignee ""` on a set assignee is `assignee_required` 400 (name the
+next assignee instead), on an empty one it changes nothing. `deadline` is RFC 3339 with a
 zone and is stored UTC. Refusals: `bad_issue` (shape / range, the detail names
 the field), `unknown_label`, `unknown_parent` (absent or a cycle),
 `bad_assignee` (not a member, not a roster agent), `bad_reviewer` (not one

@@ -126,9 +126,11 @@ wait_event 20 has h.in || fail "setup: the holder never got the slot"
 out="$(_PP_T0="$SECONDS" _PP_WAIT_SUM=0 _PP_SLOT_REFUSED="" run short _p_short short)"
 [[ -e "$T/ran.short" ]] && pass "1: the short part ran with the only slot held" || fail "1: it did not run: $out"
 check "1: it PASSes" "RESULT 0|PASS" "$out"
-# a queued part waits out SPL_GATE_SLOT_WAIT_MAX=2 s, so 1500 ms separates the two
+# a queued acquire waits out SPL_GATE_SLOT_WAIT_MAX=2 s, counted in whole $SECONDS:
+# always over 1000 ms (1309 ms seen, SPL-8104), so 1500 ms passed one; the
+# skipped part runs its body in-process: ~100 ms (88..134 ms seen, SPL-8133)
 s1="$(own_ms "$out")"
-[[ "$s1" -lt 1500 ]] && pass "1: at once (${s1}ms), it never queued" || fail "1: took ${s1}ms (queued for the slot)"
+[[ "$s1" -lt 1000 ]] && pass "1: at once (${s1}ms), it never queued" || fail "1: took ${s1}ms (queued for the slot)"
 l1="$(grep ' PART short PASS ' "$T/pre-push.log" | grep -v 'HEAD=cafe')"
 [[ "$l1" == *"slot=skip-p50"* ]] && pass "1: its PART line carries slot=skip-p50" || fail "1: PART line: ${l1:-<none>}"
 [[ -n "$l1" && "$l1" != *slot-wait=* ]] && pass "1: and no slot-wait=" || fail "1: slot-wait= in: ${l1:-<none>}"

@@ -353,7 +353,8 @@ def sample_loop(n, warmup, measure):
     return samples, first_extra, ""
 
 
-def live_report():
+def live_config():
+    """The live run's settings from PERF_*, checked, the password read in."""
     wui = os.environ.get("PERF_WUI_URL", "").rstrip("/")
     api = os.environ.get("PERF_API_URL", "").rstrip("/")
     email = os.environ.get("PERF_EMAIL", "")
@@ -371,12 +372,22 @@ def live_report():
         password = handle.read().strip()
     if not password:
         raise ValueError("password file is empty")
+    return wui, api, email, password, tenant, n, warmup
 
+
+def live_builds(wui, api):
+    """The commits and the version the two hosts say they run."""
     _st, _h, built = fetch(wui + "/build.json", accept="application/json")
     _st, _h, ver = fetch(api + "/version", accept="application/json")
-    wui_commit = json_field(built, "commit")
-    hub_commit = json_field(ver, "commit")
-    hub_version = json_field(ver, "version")
+    return {
+        "wui_commit": json_field(built, "commit"),
+        "hub_commit": json_field(ver, "commit"),
+        "hub_version": json_field(ver, "version"),
+    }
+
+
+def first_loads(wui, n, warmup):
+    """n timed loads of the document and its initial chunks. (ms list, gzip_kb)."""
 
     def load_once():
         t0 = time.perf_counter()
@@ -389,18 +400,25 @@ def live_report():
     samples, gzip_kb, err = sample_loop(n, warmup, load_once)
     if err or not samples or gzip_kb is None:
         raise ValueError(err or "first-load produced no sample")
+    return samples, gzip_kb
 
+
+def sign_in(api, email, password, tenant):
+    """One password sign-in. Returns the session cookie, never printed."""
     status, hdrs, _body = fetch(
         api + "/api/v1/auth/login",
         method="POST",
         body={"email": email, "password": password, "tenant": tenant},
         accept="application/json",
     )
-    del password
     cookie = session_cookie(hdrs) if status == 200 else ""
     if not cookie:
         raise ValueError(f"sign-in failed HTTP {status}")
+    return cookie
 
+
+def view_timings(api, cookie, n, warmup):
+    """{endpoint key: its n timing rows}, the warmup rows dropped."""
     view_rows = {}
     for key, path in ENDPOINTS:
         rows = curl_reused(api + path, cookie, warmup + n)
@@ -410,7 +428,10 @@ def live_report():
             status = bad[0]["status"] if bad else 0
             raise ValueError(f"{path} HTTP {status}")
         view_rows[key] = scored
+    return view_rows
 
+
+def live_metrics(samples, gzip_kb, view_rows):
     metrics = {
         "dev_initial_gzip_kb": gzip_kb,
         "first_load_p50_ms": r1(pct(samples, 50)),
@@ -420,6 +441,29 @@ def live_report():
         ttfb = [row["ttfb_ms"] for row in view_rows[key]]
         metrics[key + "_p50_ms"] = r1(pct(ttfb, 50))
         metrics[key + "_p95_ms"] = r1(pct(ttfb, 95))
+    return metrics
+
+
+def live_samples(samples, view_rows):
+    """The raw numbers behind the metrics; <key>_ms is the TTFB."""
+    out = {"first_load_ms": [r1(x) for x in samples]}
+    for suffix, field in (
+        ("_ms", "ttfb_ms"),
+        ("_namelookup_ms", "namelookup_ms"),
+        ("_connect_ms", "connect_ms"),
+    ):
+        for key, _path in ENDPOINTS:
+            out[key + suffix] = [row[field] for row in view_rows[key]]
+    return out
+
+
+def live_report():
+    wui, api, email, password, tenant, n, warmup = live_config()
+    builds = live_builds(wui, api)
+    samples, gzip_kb = first_loads(wui, n, warmup)
+    cookie = sign_in(api, email, password, tenant)
+    del password
+    view_rows = view_timings(api, cookie, n, warmup)
     return {
         "kind": "live",
         "env": os.environ.get("PERF_ENV", ""),
@@ -427,28 +471,12 @@ def live_report():
         "tree": os.environ.get("PERF_TREE", ""),
         "wui": wui,
         "api": api,
-        "wui_commit": wui_commit,
-        "hub_commit": hub_commit,
-        "hub_version": hub_version,
+        **builds,
         "n": n,
         "warmup": warmup,
         "endpoints": [path for _key, path in ENDPOINTS],
-        "metrics": metrics,
-        "samples": {
-            "first_load_ms": [r1(x) for x in samples],
-            **{
-                key + "_ms": [row["ttfb_ms"] for row in view_rows[key]]
-                for key, _path in ENDPOINTS
-            },
-            **{
-                key + "_namelookup_ms": [row["namelookup_ms"] for row in view_rows[key]]
-                for key, _path in ENDPOINTS
-            },
-            **{
-                key + "_connect_ms": [row["connect_ms"] for row in view_rows[key]]
-                for key, _path in ENDPOINTS
-            },
-        },
+        "metrics": live_metrics(samples, gzip_kb, view_rows),
+        "samples": live_samples(samples, view_rows),
     }
 
 

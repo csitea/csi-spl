@@ -511,8 +511,7 @@ _spl_push_master_pregate() {
 
 _spl_push_master_worker() {
   local remote="${PUSH_REMOTE:-origin}" branch="${PUSH_BRANCH:-master}" max="${PUSH_RETRIES:-4}"
-  local try=0 out="$PUSH_STATE/push.out" sha base bad landed_rc moved onto rc
-  local lane="${PUSH_PHASE_AGENT:-}" phase_cmd="${PUSH_PHASE_CMD:-_spl_push_master_phase_run}"
+  local try=0 out="$PUSH_STATE/push.out" sha base bad landed_rc moved onto rc lane="${PUSH_PHASE_AGENT:-}" phase_cmd="${PUSH_PHASE_CMD:-_spl_push_master_phase_run}"
   local -a G=(-c "user.name=$PUSH_NAME" -c "user.email=$PUSH_EMAIL") force
   # The hook must see the env of a hand push: no override, and no AGENT_ID
   # (SPL-1583: the lane's id leaked into the orc tests the hook runs). The

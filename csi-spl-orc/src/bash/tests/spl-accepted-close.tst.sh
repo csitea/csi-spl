@@ -35,8 +35,10 @@
 #    12. a train range that holds a neighbour lane's commit, which that
 #        lane's own PASS reviewed -> rc 0, ACCEPTED; red controls: the
 #        neighbour's commit reviewed by no PASS, a neighbour PASS whose
-#        journal fails, and an unreviewed commit of the lane that the
-#        neighbour's (whole-train) range also holds -> each rc 3
+#        journal fails, an unreviewed commit of the lane that the
+#        neighbour's (whole-train) range also holds, and the neighbour's
+#        PASS on that commit while no range of the neighbour holds it
+#        -> each rc 3
 #    13. a train lane under the top (its landed sha has no CI run of its
 #        own): CI is read on the train's pushed top through the recorded
 #        ranges -> rc 0; the top red -> rc 7; no next range -> DEFER rc 8
@@ -328,7 +330,7 @@ M3=33333333-0000-4000-8000-000000000003
 train12
 nb "$M3" "$T/journal.jsonl" "$N"; rec c-902 "$M0" "$N"; rec c-901 "$M0" "$TOP"
 acc; rc=$?
-if (( rc == 0 )) && [[ "$(accepted)" == 1 ]] && grep -qF -- "--body ACCEPTED (auto, spec 157 rule 2, automation.log $M1): on master $TOP" "$T/sends.log"; then
+if (( rc == 0 )) && [[ "$(accepted)" == 2 ]] && grep -qF -- "--body ACCEPTED (auto, spec 157 rule 2, automation.log $M1): on master $TOP" "$T/sends.log"; then
   pass "12. GREEN: a train range holding a neighbour's commit its own PASS reviewed -> rc 0, ACCEPTED on master ${TOP:0:12}"
 else fail "12. neighbour in range: rc=$rc sends=$(cat "$T/sends.log") out=$(tail -4 "$T/out")"; fi
 train12
@@ -340,6 +342,9 @@ acc; red 12 "the neighbour's PASS row whose journal never ran the test" 3 $?
 train12 x
 nb "$M3" "$T/journal.jsonl" "$N"; rec c-902 "$M0" "$TOP"; rec c-901 "$M0" "$TOP"
 acc; red 12 "the lane's unreviewed commit, held by the neighbour's whole-train range too" 3 $?
+train12
+nb "$M3" "$T/journal.jsonl" "$N"; rec c-902 "$M0" "$M0"; rec c-901 "$M0" "$TOP"
+acc; red 12 "the neighbour's PASS reviewed the commit, but no range of the neighbour holds it" 3 $?
 
 # --- 13. a train lane under the top: CI on the train's pushed sha (spec 206 R12) ---------------
 # c-901's reviewed B lands first in the train, c-902's commit on top of it,
@@ -359,13 +364,14 @@ train13() {
 }
 train13; rec c-902 "$LANDED" "$TOP"
 acc; rc=$?
-if (( rc == 0 )) && [[ "$(accepted)" == 1 ]] && grep -qF -- "--body ACCEPTED (auto, spec 157 rule 2, automation.log $M1): on master $LANDED" "$T/sends.log"; then
+if (( rc == 0 )) && [[ "$(accepted)" == 2 ]] && grep -qF -- "--body ACCEPTED (auto, spec 157 rule 2, automation.log $M1): on master $LANDED" "$T/sends.log"; then
   pass "13. GREEN: a train lane under the top, no run on its own sha -> CI read on the pushed top, rc 0, ACCEPTED on master ${LANDED:0:12}"
 else fail "13. under the top: rc=$rc sends=$(cat "$T/sends.log") out=$(tail -4 "$T/out")"; fi
 train13; rec c-902 "$LANDED" "$TOP"
 printf '%s\n' '[{"workflowName":"10 ci","status":"completed","conclusion":"failure"}]' >"$T/gh.runs.$TOP"
 acc; red 13 "the train's pushed top red" 7 $?
-grep -q "CI red on ${TOP:0:12}" "$T/out" && pass "13. the refusal names the train's top" || fail "13. top: $(tail -3 "$T/out")"
+grep -q "CI red on the train's top ${TOP:0:12} (the lane's own ${LANDED:0:12} has no run)" "$T/out" && ! grep -q 'the lane must fix it' "$T/out" &&
+  pass "13. the refusal names the train's top and does not blame the lane" || fail "13. top: $(tail -3 "$T/out")"
 train13
 acc; rc=$?
 (( rc == 8 )) && [[ "$(accepted)" == 0 ]] && grep -q 'DEFER .*CI not finished.*none started' "$T/out" &&

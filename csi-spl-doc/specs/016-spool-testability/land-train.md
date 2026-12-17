@@ -156,19 +156,36 @@ things differ when a train landed it:
    (rc 3), whichever range holds it: two lanes whose ranges each hold the
    whole train cannot excuse each other's unreviewed commit. The train's own
    S1 check calls the same matcher without the lane, so it never excuses.
+   A neighbour PASS reviewed the commit but no range of that lane holds it:
+   still rc 3. Two edge cases, both on the safe side or reviewed: the
+   neighbour's review message must re-verify in the CURRENT dispatch
+   holder's inbox or archive (check 4), so a neighbour reviewed under an
+   earlier holder on another box is refused (rc 3, a false refusal, never a
+   hole); and when a neighbour's review branch was stacked on this lane's
+   branch, the neighbour's reviewed set holds this lane's commit, so the
+   neighbour's PASS excuses it: that commit was in the neighbour reviewer's
+   diff, so it was reviewed.
 2. **CI under the top.** The train pushes only its top, so a lane stacked
    below it has no workflow run on its own landed sha. When `gh run list
    --commit <landed sha>` lists none and a recorded range of any lane starts
    at that sha (`<ts> <sha>..<top>`, the lane stacked next, on master above
    it), check 7 reads that top instead, up to 32 ranges: the train's pushed
-   sha. With no such range it stays a DEFER (rc 8), as before.
+   sha. With no such range it stays a DEFER (rc 8), as before. The range
+   may be any lane's, not only the next train lane: a later solo push based
+   on that sha holds the lane's commit too, so its CI covers the lane's
+   code (a solo lane whose own sha has no run, e.g. every workflow
+   path-filtered, now reads its successor instead of deferring). A red top
+   is refused rc 7 as `CI red on the train's top <top> (the lane's own
+   <sha> has no run)`: the red may be a neighbour's, so it does not say the
+   lane must fix it.
 
 Run on `f19dba0cd6` (origin/master) plus this row, n=1 run per state:
 
 | state | the test |
 |---|---|
 | master's `spl-accepted-close.func.sh`, the new sections | 4 failure(s): 12 GREEN refused rc 3 (the neighbour's commit), 13 DEFER rc 8 forever (`none started`) x3 |
-| this row | 0 failure(s), 40 PASS |
+| this row | 0 failure(s), 40 PASS (42 after the send-back fix: the new red control, and the W2 check that a red top names the train, not the lane) |
 | red controls, both states | the neighbour's commit reviewed by no PASS, a neighbour PASS whose journal fails, the lane's unreviewed commit held by the neighbour's whole-train range too: each rc 3 |
+| send-back fix (review FAIL W1, c-144 on `32a6ead3bd`), the mutant `[[ -n "$hit" ]]` -> `[[ 1 ]]` | the new red control (the neighbour's PASS reviewed the commit, no range of the neighbour holds it) fails: rc 0, ACCEPTED sent; this row: rc 3 |
 
-<!-- last-edit: 2026-12-17T08:00:00Z -->
+<!-- last-edit: 2026-12-17T12:10:00Z -->

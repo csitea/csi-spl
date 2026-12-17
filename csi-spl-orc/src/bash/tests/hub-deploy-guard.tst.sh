@@ -115,6 +115,8 @@ cr() {  # <label> <want rc> <served> <sha>
 cr "served == sha"                                  0 "$H2" "$H2"
 cr "served is later than sha"                       0 "$I2" "$H2"
 cr "served older, no hub input since"               0 "$H2" "$I2"
+H3=$(c csi-spl-api/src/go/c.go)
+cr "served is later than sha, with MORE hub input"  0 "$H3" "$H2"
 cr "CONTROL: served older, lacks a hub input"       1 "$H1" "$H2"
 cr "CONTROL: served unknown"                        2 "" "$H2"
 cr "CONTROL: served not in this clone"              2 0123456789abcdef0123456789abcdef01234567 "$H2"

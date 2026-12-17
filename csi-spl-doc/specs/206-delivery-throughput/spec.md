@@ -537,7 +537,10 @@ the tick skips a rebase in progress.
    behind); a plain rebase with the commit identity, never `-i` (the owner
    wrote `rebase -i`; an agent cannot answer the editor `-i` opens); commit
    first, never `git stash`; no gate and no push for it (the
-   gate runs at landing); a conflict is resolved by hand, never `-X`.
+   gate runs at landing); on a conflict the lane stops: `git rebase --abort`,
+   then posts `BLOCKED BY rebase conflict with <sha / lane> IN <your topic>,
+   BECAUSE <files>` and sends the same line to the orchestrator (owner msg
+   4fd9909e, 2026-12-17 08:55Z).
 2. The count: `spawn-agents/scripts/lane-behind-report.sh`
    (`cd csi-spl-orc && ./run -a do_spl_lane_behind`), per live lane with
    unlanded work `<ID> ahead= behind= behind_min= DUE|ok` (DUE at 10 behind

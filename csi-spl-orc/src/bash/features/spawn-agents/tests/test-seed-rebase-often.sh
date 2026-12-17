@@ -2,7 +2,7 @@
 # The rebase-often rule reaches every kind's seed (owner HUM-10, t1 feb11733,
 # msgs ef52136a, aa85a2c3; SPL-8224): INTEGRATION (3b) tells a lane with
 # unlanded work to rebase onto origin/master every 5 min (owner msg fe763590); was hourly or at 10
-# commits behind, plain (never -i), no gate, a conflict resolved by hand.
+# commits behind, plain (never -i), no gate, a conflict aborted and posted as BLOCKED.
 # Renders the seed each of the five launchers writes in a git repo
 # (SPAWN_DRY_RUN=1, SPAWN_PLAN_DIR/prompt.txt). Control: the same launchers
 # with the rule's one home (REBASE_OFTEN in spawn-core.inc.sh) removed, as on
@@ -33,7 +33,7 @@ for k in claude grok agy qwen mistral; do
   id='c-079'; [ "$k" = grok ] && id='g-079'; [ "$k" = agy ] && id='a-079'
   [ "$k" = qwen ] && id='q-079'; [ "$k" = mistral ] && id='m-079'
   s="$(seed "$T_SCRIPTS" "$k" "$id" "$T_TMP/plan-$k")"
-  has "$k: INTEGRATION (3b) carries the rule, before (4)" "(3b) REBASE OFTEN: while this branch holds commits not on origin/master, rebase onto it every 5 min (git fetch --all -p, git pull --rebase, git rebase origin/master; identity of (6)); commit first, never stash; plain, never -i; no gate or push for it (at landing); a conflict: resolve it by hand, never -X ours/theirs. (4) Push only" "$s"
+  has "$k: INTEGRATION (3b) carries the rule, before (4)" "(3b) REBASE OFTEN: while this branch holds commits not on origin/master, rebase onto it every 5 min (git fetch --all -p, git pull --rebase, git rebase origin/master; identity of (6)); commit first, never stash; plain, never -i; no gate or push for it (at landing); a conflict: stop, git rebase --abort, post 'BLOCKED BY rebase conflict with <sha / lane> IN <your topic>, BECAUSE <files>', same line to the orchestrator. (4) Push only" "$s"
   c="$(seed "$CTL/scripts" "$k" "$id" "$T_TMP/ctl-$k")"
   has "$k: control renders a seed" "Your spool agent id is ${id}" "$c"
   hasnt "$k: control (parent source): the rule is missing -> FAIL" "REBASE OFTEN" "$c"

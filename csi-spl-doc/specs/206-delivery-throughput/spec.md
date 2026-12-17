@@ -553,11 +553,21 @@ the other boxes' in-flight branches.
   `git checkout -f <branch>` when the index holds a conflict, which refuses a
   plain checkout). An abort git refuses (an untracked file in its way) is
   handled the same way, never reported as aborted. The abort runs only when
-  the stopped pick's index and tree hold exactly what the pick wrote,
-  recomputed apart (`git merge-tree --write-tree --merge-base=REBASE_HEAD^
-  HEAD REBASE_HEAD`, conflict-marker labels aside): an edit the agent made
-  after the stop, staged or not, in the conflicted file or another, is never
-  lost. A rebase the agent started itself after the tick looked is never
+  the stopped pick's index and tree hold exactly what the pick wrote, file
+  modes included, recomputed apart (`git merge-tree --write-tree` of two
+  `git commit-tree` commits on `REBASE_HEAD^`, one with HEAD's tree, one with
+  REBASE_HEAD's, so it works on git 2.38 and 2.39, which have no
+  `--merge-base`; conflict-marker labels aside), and no file the index lacks
+  (an ignored one) would be overwritten by the abort: an edit the agent made
+  after the stop, staged or not, a mode change, in the conflicted file or
+  another, is never lost. When git cannot recompute it the rebase is undone
+  as above and the `SKIP` line says `its stopped pick could not be checked`.
+  A git older than 2.38 runs no tick: one error line, exit 1. When HEAD's
+  reflog since the step's `rebase (start)` holds anything but its picks (the
+  agent committed on the detached HEAD, during the replay or after the
+  stop), nothing is ended or reset: one `SKIP <lane> HEAD holds a commit made
+  while the tick ran` line and a `REBASE-STOPPED` note that names the commit.
+  A rebase the agent started itself after the tick looked is never
   ended, also when git refuses the tick's rebase over it before starting one
   (`already a rebase-merge directory`, git run with `LC_ALL=C`) or the
   stopped rebase is not from the HEAD the tick saw onto the commit it

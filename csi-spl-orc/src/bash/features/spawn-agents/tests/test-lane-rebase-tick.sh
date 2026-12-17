@@ -407,6 +407,67 @@ eq "c-107's tree is clean" "" "$(git -C "$W/c-107" status --porcelain --untracke
 eq "a note delivered with rc 5 counts" "${h0[c-106]}" "$(cat "$SPOOL_ROOT/c-106/lifetime/rebase-conflict" 2>&1)"
 eq "a note delivered with rc 7 counts" "$p107" "$(cat "$SPOOL_ROOT/c-107/lifetime/rebase-conflict" 2>&1)"
 has "the summary counts them" "lanes=7 rebased=0 skipped=5 conflicts=2 overlaps=0" "$out"
+# SPL-8296 R7 r5: the git stub emulates git 2.39 (no merge-tree --merge-base,
+# rc 129) in c-108: W1, its plain conflict is still aborted. W2: after the stop
+# c-109's agent makes base.txt executable, c-110's the conflicted file;
+# c-111's rewrites gen.txt, which its branch tracks and the trunk now ignores.
+# W3: c-112's agent commits during the replay (a post-checkout hook), c-113's
+# resolves and commits on the detached HEAD just after the stop.
+commit "$T_TMP/seed" gen.txt gen && g -C "$T_TMP/seed" push -q origin master
+for id in c-108 c-109 c-110 c-111 c-112 c-113; do
+  g clone -q "$O" "$W/$id" && g -C "$W/$id" checkout -qb "$id-work" && commit "$W/$id" shared.txt "$id"
+  printf '%s\tclaude\t%%%s\t%s\t20261216T100000Z\n' "$id" "${id#c-}" "$W/$id"
+done >"$SPOOL_ROOT/registry.tsv"
+commit "$T_TMP/seed" shared.txt eight && g -C "$T_TMP/seed" rm -q --cached gen.txt && echo gen.txt >"$T_TMP/seed/.gitignore" &&
+  g -C "$T_TMP/seed" add .gitignore && g -C "$T_TMP/seed" commit -qm untrack-gen && g -C "$T_TMP/seed" push -q origin master
+hook "$W/c-112" 'echo agent >agent.txt && git add agent.txt && git -c user.name=A -c user.email=a@example.com commit -qm agent'
+printf '%s chmod base.txt\n%s chmod shared.txt\n%s write gen.txt\n%s commit -\n' \
+  "$W/c-109" "$W/c-110" "$W/c-111" "$W/c-113" >"$RACE"
+cat >"$RB/git" <<EOF
+#!/usr/bin/env bash
+G=$(command -v git)
+[ "\$2" != "$W/c-108" ] || case " \$* " in *" --merge-base"*) echo "error: unknown option \\\`merge-base'" >&2; exit 129 ;; esac
+[ "\$1" != version ] || [ -z "\${GIT_SHIM_VERSION:-}" ] || { echo "git version \$GIT_SHIM_VERSION"; exit 0; }
+w=""; [ "\$1" != -C ] || w="\$(awk -v d="\$2" '\$1 == d { print \$2, \$3 }' "$RACE")"
+case " \$* " in *" rebase -q --no-autostash origin/master "*) ;; *) w="" ;; esac
+\$G "\$@"; rc=\$?
+case "\${w%% *}" in
+  chmod) chmod +x "\$2/\${w#* }" ;;
+  write) echo agent-gen >"\$2/\${w#* }" ;;
+  commit) \$G -C "\$2" checkout -q --theirs shared.txt && \$G -C "\$2" add shared.txt &&
+            \$G -C "\$2" -c user.name=A -c user.email=a@example.com commit -qm agent2 ;;
+esac
+exit \$rc
+EOF
+for id in c-108 c-109 c-110 c-111 c-112 c-113; do git -C "$W/$id" fetch -q --all; h0[$id]="$(git -C "$W/$id" rev-parse HEAD)"; done
+: >"$SENT"
+out="$(GIT_SHIM_VERSION=2.37.1 PATH="$RB:$B:$PATH" LANE_REBASE_NOW=$((t0 + 3600)) bash "$R" 2>&1)"; rc=$?
+eq "a git older than 2.38 runs no tick" 1 "$rc"
+has "and says so" "git version 2.37.1 is older than 2.38 (no merge-tree --write-tree): no lane rebased" "$out"
+for id in c-108 c-109 c-110 c-111 c-112 c-113; do eq "$id is untouched by it" "${h0[$id]}" "$(git -C "$W/$id" rev-parse HEAD)"; done
+out="$(GIT_SHIM_VERSION=2.39.5 PATH="$RB:$B:$PATH" LANE_REBASE_NOW=$((t0 + 3600)) bash "$R" 2>&1)"; rc=$?
+eq "a tick on git 2.39 exits 0" 0 "$rc"
+has "a conflict on git 2.39 is aborted" "CONFLICT c-108 rebase onto origin/master aborted, HEAD ${h0[c-108]:0:10} (was ${h0[c-108]:0:10})" "$out"
+eq "c-108's tree is as it was" "" "$(git -C "$W/c-108" status --porcelain --untracked-files=no)"
+eq "c-108 is back on its branch" "refs/heads/c-108-work" "$(git -C "$W/c-108" symbolic-ref -q HEAD)"
+eq "c-108's gen.txt is back" gen "$(cat "$W/c-108/gen.txt" 2>&1)"
+for id in c-109 c-110 c-111; do
+  has "$id's stopped rebase over a late change is a SKIP" "SKIP $id its tree changed while the tick ran (rebase onto origin/master stopped" "$out"
+  eq "$id's branch is where it was" "${h0[$id]}" "$(git -C "$W/$id" rev-parse "$id-work")"
+done
+check "c-109's mode change is kept" test -x "$W/c-109/base.txt"
+check "c-110's mode change of the conflicted file is kept" test -x "$W/c-110/shared.txt"
+eq "c-111's rewrite of the ignored file is kept" agent-gen "$(cat "$W/c-111/gen.txt" 2>&1)"
+for id in c-112 c-113; do
+  has "$id's commit on the detached HEAD is left as it is" "SKIP $id HEAD holds a commit made while the tick ran (rebase onto origin/master stopped, left as it is: HEAD DETACHED at" "$out"
+  eq "$id's rebase is still there" yes "$([ -d "$W/$id/.git/rebase-merge" ] && echo yes || echo no)"
+  eq "$id's branch is where it was" "${h0[$id]}" "$(git -C "$W/$id" rev-parse "$id-work")"
+  has "$id's lane is told to keep the commit" "Keep that commit ('git branch <name> $(git -C "$W/$id" rev-parse --short=10 HEAD)')" "$(grep -- "--to $id " "$SENT")"
+done
+eq "c-112's HEAD is the agent's commit" agent "$(git -C "$W/c-112" log -1 --format=%s 2>&1)"
+eq "c-113's HEAD is the agent's commit" agent2 "$(git -C "$W/c-113" log -1 --format=%s 2>&1)"
+eq "only c-108 is a CONFLICT" 1 "$(grep -c "^CONFLICT" <<<"$out")"
+has "the summary counts them" "lanes=6 rebased=0 skipped=5 conflicts=1 overlaps=0" "$out"
 eq "a bad cadence is refused" 64 "$(LANE_REBASE_EVERY_MIN=x bash "$R" >/dev/null 2>&1; echo $?)"
 eq "a bad argument is refused" 64 "$(bash "$R" --now >/dev/null 2>&1; echo $?)"
 t_done

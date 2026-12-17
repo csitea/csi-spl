@@ -170,8 +170,10 @@
 #      runs under flock -n; idempotent; remove takes only its line
 #  42. owner HUM-10 t1 91992830 (mistral sits on no review): a mistral
 #      placement of any review shape is refused at enqueue, and a review row
-#      queued before launches agy, or claude for an agy author or a data-rule
+#      queued before launches agy, or grok for an agy author or a secret-class
 #      brief (CONTROL: mistral_review_allowed true queues every shape)
+# 42c. SPL-8301: a review seat whose vendor is out goes to the next vendor of
+#      agy -> grok -> claude (CONTROL: a coding row holds)
 #  43. SPL-6521: a logged review seat pinned to a box (hand-<box>-) is judged
 #      at the seats' own overflow mark: at 247% of a 90% high it places,
 #      with the fleet pick holding too (CONTROLS: at 310% it holds; a
@@ -327,7 +329,8 @@ printf '#!/usr/bin/env bash\necho "{\\"lanes\\": ${LANES:-[]}}"\n' >"$T/bin/lane
 # shellcheck disable=SC2016 # expanded by the stub, not here
 printf '#!/usr/bin/env bash\ncat "$BURN_JSON" 2>/dev/null\n' >"$T/bin/burn"; chmod +x "$T/bin/burn"; mkdir -p "$T/burn"
 # the launcher stub: prints "<ID> <PANE>" (LAUNCH_ID), or exits LAUNCH_RC;
-# the slug LAUNCH_HOLD_SLUG alone gets spawn-window's HOLD (exit 10)
+# the slug LAUNCH_HOLD_SLUG alone gets spawn-window's HOLD (exit 10), and so
+# does a launch as a vendor of LAUNCH_HOLD_VENDORS, with that vendor's weekly reason,
 # and the slugs of LAUNCH_DARK_SLUG their pinned box's silence (exit 8, remote exit 5),
 # the slugs of LAUNCH_NOCLI_SLUG its REFUSED for a missing vendor CLI (exit 13)
 cat >"$T/bin/launch" <<'STUB'
@@ -341,6 +344,9 @@ echo "spawn-window: c-001 asked for $2" >&2
 [ -z "${LAUNCH_ERR:-}" ] || echo "$LAUNCH_ERR" >&2
 if [ -n "${LAUNCH_HOLD_SLUG:-}" ] && [ "$5" = "$LAUNCH_HOLD_SLUG" ]; then
   echo "spawn-window: HOLD auto: waiting: grok weekly >= 90% on box-a: queue the lane, spawn nothing." >&2; exit 10
+fi
+if [[ " ${LAUNCH_HOLD_VENDORS:-} " == *" $1 "* ]]; then  # SPL-8301: that vendor at its weekly mark on every box
+  echo "spawn-window: HOLD auto: waiting: $1 weekly >= 90% on box-a [box-a $1 weekly 100% hub read 3m ago]: queue the lane, spawn nothing." >&2; exit 10
 fi
 if [[ " ${LAUNCH_DARK_SLUG:-} " == *" $5 "* ]]; then
   echo "spawn-remote: no reply from $SPAWN_BOX within 300s (task t1); it may still come" >&2
@@ -3060,8 +3066,9 @@ out="$(q6181 nonl)" && [[ "$(grep -ciE 'Issue[- ]Role' "$b")" == 1 ]] &&
 # -reviewer / -review / -panel-seat-<vendor>-<n> / -panel-<vendor> slug) is
 # refused at enqueue, n = the shapes queued. RED CONTROL: the same placements
 # with mistral_review_allowed true all queue. A review row queued before the
-# rule launches its cross-vendor heir: agy for a claude author (a data-rule
-# brief too since SPL-7604: agy may take secrets), claude for an agy author,
+# rule launches its cross-vendor heir: agy for a claude author, grok for an agy
+# author and for a secret-class brief
+# (the review precedence agy -> grok -> claude, SPL-8301; claude before it),
 # never mistral.
 jq '(.[] | select(.state == "queued")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 printf 'Kind: review\nAuthor: c-741@box-desk\nReview the plan.\n%s\n' "$ES" >"$T/briefs/rv42-kind-review.md"
@@ -3093,7 +3100,7 @@ out="$(on pc do_spl_spawn_enqueue ASK_ID="$id" SPAWN_CLASS=bug SPAWN_PLACE=mistr
 [[ $rc -eq 0 && "$(jq -r .state <<<"$(hubrow "$id")")" == queued ]] && pass "42. a mistral docs-writing lane (no review) still queues" || fail "42. docs lane: rc=$rc $out"
 jq '(.[] | select(.state == "queued")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 i42=16
-for r in "rv42-spl9-mistral-reviewer a-751 agy" "rv42-s9-plan-panel-seat-mistral-2 a-752 agy" "rv42-agy-author-reviewer c-753 claude" "rv42-sec-reviewer a-754 agy"; do
+for r in "rv42-spl9-mistral-reviewer a-751 agy" "rv42-s9-plan-panel-seat-mistral-2 a-752 agy" "rv42-agy-author-reviewer g-753 grok" "rv42-sec-reviewer g-754 grok"; do
   read -r sl lid want <<<"$r"
   i42=$((i42 + 1)); id="$(printf '42%06x-0000-4000-8000-%012d' "$i42" "$i42")"
   put "$id" c-002@box-desk "dispatch-91992830-$sl" "SPAWN REQUEST $sl"
@@ -3106,6 +3113,68 @@ for r in "rv42-spl9-mistral-reviewer a-751 agy" "rv42-s9-plan-panel-seat-mistral
     pass "42. a mistral review row queued before the rule ($sl) launches $want, never mistral" ||
     fail "42. heir $sl: want $want: $out | $(cat "$T/launch.log") | $(hubrow "$id")"
 done
+
+# 42c. SPL-8301 (owner HUM-10, t1 45c362c9, 2026-12-17, msgs 27448ba2 and
+# 257dda42: "the ordre of presedence is as follows: agy-grok-claude", "do not
+# ask me what to do if the fucking quota of an agent has ended - USE THE NEXT
+# ONE"). The incident: a grok R7 seat (SPL-8156 r2) hit grok's weekly limit
+# and the dispatcher asked the owner. A review seat whose vendor is out goes to
+# the first vendor of agy -> grok -> claude that is in, no question asked:
+#   1. grok held at its weekly mark -> launched as agy, the same tick
+#   2. grok and agy held -> claude (the last step, on a claude author too)
+#   3. an agy author: grok held -> claude (agy, the author's vendor, skipped)
+#   4. a fresh S2 kind=limit verdict on a live g- lane -> launched as agy, grok
+#      never tried (before the launch)
+#   5. every step held -> the seat holds, queued, as before
+#   CONTROL 6: a coding row (no review) placed as grok, grok held -> it holds,
+#      no other vendor launched
+# RED on origin/master 7d19071cb: 1-4 hold the seat (no second launch line).
+jq '(.[] | select(.state == "queued")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+printf '# Lane brief: the cross-vendor R7 reviewer of c-861\nKind: code_review\nAuthor: c-861@box-desk\nReview only.\n%s\n' "$ES" >"$T/briefs/pr42c-c861-reviewer.md"
+printf '# Lane brief: the cross-vendor R7 reviewer of a-862\nKind: code_review\nAuthor: a-862@box-desk\nReview only.\n%s\n' "$ES" >"$T/briefs/pr42c-a862-reviewer.md"
+printf '# Lane brief: fix the parser\nKind: complex_coding\nFix it, commit and push.\n%s\n' "$ES" >"$T/briefs/pr42c-code.md"
+i42c=0
+p42c() {  # SLUG PLACEMENT_VENDOR LAUNCH_ID [env...]: queue the row, run one tick; sets id42c and out (never call it in $( ))
+  local sl="$1" v="$2" lid="$3"; shift 3
+  i42c=$((i42c + 1)); id42c="$(printf '42c%05x-0000-4000-8000-%012d' "$i42c" "$i42c")"
+  put "$id42c" c-002@box-desk "dispatch-45c362c9-$sl" "SPAWN REQUEST $sl"
+  on pc do_spl_spawn_enqueue ASK_ID="$id42c" SPAWN_CLASS=bug SPAWN_PLACE="$v:$sl" >/dev/null 2>&1
+  rm -f "$T/pc/spool/asks/.place.last" "$T/pc/spool/asks/.place.wait"; : >"$T/launch.log"
+  out="$(on pc do_spl_spawn_place LAUNCH_ID="$lid" LANE_MIX_INSTANCE=0 "$@" 2>&1)" || true
+}
+st42c() { jq -r '"\(.state) \(.reason // "")"' <<<"$(hubrow "$id42c")"; }
+lv42c() { cut -d' ' -f1 "$T/launch.log" | paste -sd' ' -; }
+p42c pr42c-c861-reviewer grok a-871 LAUNCH_HOLD_VENDORS=grok
+[[ "$(st42c)" == "done placed: a-871@box-desk" && "$(lv42c)" == "grok agy" ]] &&
+  grep -q "review seat launched as grok came back waiting: grok weekly >= 90% on box-a .*; the next vendor of the review precedence agy -> grok -> claude, agy, takes the seat, nobody is asked (SPL-8301)" <<<"$out" &&
+  pass "42c.1 a grok review seat held at grok's weekly mark is launched as agy in the same tick, nobody asked" ||
+  fail "42c.1 want grok then agy, placed: $(st42c) | launches: $(lv42c) | $out"
+p42c pr42c-c861-reviewer grok c-872 LAUNCH_HOLD_VENDORS="grok agy"
+[[ "$(st42c)" == "done placed: c-872@box-desk" && "$(lv42c)" == "grok agy claude" ]] &&
+  pass "42c.2 grok and agy held: claude, the last step, takes the seat (a claude author too)" ||
+  fail "42c.2 want grok agy claude, placed: $(st42c) | launches: $(lv42c) | $out"
+p42c pr42c-a862-reviewer grok c-873 LAUNCH_HOLD_VENDORS=grok
+[[ "$(st42c)" == "done placed: c-873@box-desk" && "$(lv42c)" == "grok claude" ]] &&
+  pass "42c.3 an agy author: grok held -> claude, agy (the author's vendor) skipped" ||
+  fail "42c.3 want grok claude, placed: $(st42c) | launches: $(lv42c) | $out"
+mkdir -p "$T/pc/spool/dispatch/wd/ctx1/g-874"; echo 'HIT S2 kind=limit You hit your weekly limit' >"$T/pc/spool/dispatch/wd/ctx1/g-874/out.s2"
+p42c pr42c-c861-reviewer grok a-875
+rm -rf "$T/pc/spool/dispatch/wd/ctx1/g-874"
+[[ "$(st42c)" == "done placed: a-875@box-desk" && "$(lv42c)" == "agy" ]] &&
+  grep -q "review seat placed as grok, launched as agy: grok out: g-874 S2 kind=limit .*nobody is asked (SPL-8301)" <<<"$out" &&
+  pass "42c.4 a fresh S2 kind=limit verdict on a g- lane: the grok seat launches as agy, grok never tried" ||
+  fail "42c.4 want agy only, placed: $(st42c) | launches: $(lv42c) | $out"
+p42c pr42c-c861-reviewer grok c-876 LAUNCH_HOLD_VENDORS="grok agy claude"
+[[ "$(st42c)" == "queued " && "$(lv42c)" == "grok agy claude" ]] &&
+  grep -q "waiting: claude weekly" "$T/pc/spool/asks/.place.wait" &&
+  pass "42c.5 every step held: the seat holds, queued, the last reason in .place.wait" ||
+  fail "42c.5 want queued after grok agy claude: $(st42c) | launches: $(lv42c) | $(cat "$T/pc/spool/asks/.place.wait" 2>/dev/null) | $out"
+jq '(.[] | select(.state == "queued")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+p42c pr42c-code grok c-877 LAUNCH_HOLD_VENDORS=grok
+[[ "$(st42c)" == "queued " && "$(lv42c)" == "grok" ]] &&
+  pass "42c.6 control: a coding row placed as grok, grok held -> it holds, no other vendor launched" ||
+  fail "42c.6 control: $(st42c) | launches: $(lv42c) | $out"
+jq '(.[] | select(.state == "queued")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 
 # 42b. SPL-7604 (owner HUM-10, t1 bc110159, msgs 6bc5e849, b846aec4): the data
 # rule at enqueue. A placement whose kind is secret or orchestration, or whose

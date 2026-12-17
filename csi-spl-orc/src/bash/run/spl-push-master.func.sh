@@ -64,11 +64,13 @@
 # @description env.land_train.enqueue on <remote>/master, else 0) a push to master whose HEAD has a GO (a
 # @description `GO <HEAD sha>` message in the lane's inbox or archive, or PUSH_GO) never pushes itself: start
 # @description enqueues HEAD on the land queue (do_spl_land_queue, its checks (a)..(d)) and writes
-# @description `QUEUED <sha>`; no worker, no rebase, no gate (the train does all three). A refused enqueue is
+# @description `QUEUED <sha>`; no worker, no rebase, no gate (the train does all three). A HEAD with no GO
+# @description but the same patch (git patch-id) as an unlanded GO'd sha (the seed rebased it onto a moved
+# @description master) enqueues that GO'd sha. A refused enqueue is
 # @description REFUSED, never a push. status then reads the queue: queued -> exit 3 with its place in line;
-# @description released with a pushes.log line the train wrote since the enqueue, its top on <remote>/master
-# @description -> `PUSHED <top>`; released without one -> REFUSED (the train sent it back). No GO for HEAD,
-# @description another branch, or LAND_TRAIN 0: today's push. csi-spl-doc/doc/md/runbook-orchestrator.md section 3.2.
+# @description released with its own refs/land-queue/<seq>-done `why: landed-<top12>`, that top on
+# @description <remote>/master -> `PUSHED <top>`; any other release -> REFUSED (the train sent it back). No GO
+# @description for HEAD or its patch, another branch, or LAND_TRAIN 0: today's push. csi-spl-doc/doc/md/runbook-orchestrator.md section 3.2.
 # @description status exit: 0 PUSHED, 1 REFUSED / GAVE-UP / DIED, 3 RUNNING or QUEUED, 4 none, 5 NOTHING-TO-PUSH.
 # @param PUSH_CMD (optional) - start (default) or status
 # @param PUSH_WORKTREE (optional) - the lane's checkout; default the current dir; held to the AGENT_ID worktree rule too
@@ -798,6 +800,42 @@ if best is None:
 print(best[1])' "$1"
 }
 
+# _spl_push_master_patch <worktree> <sha> <remote> - the stable patch id of
+# <sha>'s commits not on <remote>/master (merge-base..sha); nothing on error.
+_spl_push_master_patch() {
+  local b
+  b="$(git -C "$1" merge-base "$2" "$3/master" 2>/dev/null)" || return 1
+  git -C "$1" diff "$b" "$2" 2>/dev/null | git patch-id --stable | awk '{ print $1; exit }'
+}
+
+# _spl_push_master_train_go_same <worktree> <head> - prints `<sha> <go id>`
+# for the newest GO in the lane's inbox or archive whose sha is not <head>, is
+# a commit here, is not on <remote>/master and carries <head>'s patch (the
+# GO'd head before a rebase onto a moved master, SPL-8286 R7 W2). 1 if none.
+_spl_push_master_train_go_same() {
+  local wt="$1" head="$2" remote="${PUSH_REMOTE:-origin}" d="${SPOOL_ROOT:-/var/spool-hub}/$AGENT_ID" want s id
+  git -C "$wt" fetch -q "$remote" master 2>/dev/null
+  want="$(_spl_push_master_patch "$wt" "$head" "$remote")"; [[ -n "$want" ]] || return 1
+  while read -r s id; do
+    [[ "$s" != "$head" ]] && git -C "$wt" cat-file -e "$s^{commit}" 2>/dev/null || continue
+    git -C "$wt" merge-base --is-ancestor "$s" "$remote/master" 2>/dev/null && continue
+    [[ "$(_spl_push_master_patch "$wt" "$s" "$remote")" == "$want" ]] && { echo "$s $id"; return 0; }
+  done < <({ grep -rlsE --include="*.json" '"GO [0-9a-f]{40}' "$d/inbox" "$d/archive" || :; } | python3 -c '
+import json, re, sys
+rows = []
+for f in sys.stdin.read().splitlines():
+    try:
+        m = json.load(open(f))
+    except Exception:
+        continue
+    g = re.match(r"^GO ([0-9a-f]{40})($|[^0-9a-f])", str(m.get("body") or ""))
+    if g and re.fullmatch(r"[0-9a-f-]{36}", str(m.get("msg_id") or "")):
+        rows.append((str(m.get("ts") or ""), g.group(1), m["msg_id"]))
+for ts, s, i in sorted(rows, reverse=True):
+    print(s, i)')
+  return 1
+}
+
 # _spl_push_master_queue_lib - sources do_spl_land_queue once.
 _spl_push_master_queue_lib() {
   declare -F do_spl_land_queue >/dev/null && return 0
@@ -811,8 +849,14 @@ _spl_push_master_queue_lib() {
 _spl_push_master_train_start() {
   local wt="$1" state="$2" sha go out rc seq
   sha="$(git -C "$wt" rev-parse HEAD)"
-  go="$(_spl_push_master_train_go "$sha")" || {
-    echo "PUSH: LAND_TRAIN on, but no GO ${sha:0:12} for $AGENT_ID: it pushes itself"; return 9; }
+  if ! go="$(_spl_push_master_train_go "$sha")"; then
+    # The seed rebases before every push: a GO'd sha rebased onto a moved
+    # master has a new sha and the same patch. Its GO'd sha is queued.
+    go="$(_spl_push_master_train_go_same "$wt" "$sha")" || {
+      echo "PUSH: LAND_TRAIN on, but no GO ${sha:0:12} for $AGENT_ID: it pushes itself"; return 9; }
+    echo "PUSH: no GO for HEAD ${sha:0:12}, but GO ${go#* } is for ${go:0:12}, the same patch (git patch-id): the GO'd ${go:0:12} is queued, not HEAD"
+    sha="${go%% *}"; go="${go#* }"
+  fi
   out="$(cd "$wt" && unset SPL_PREPUSH_OVERRIDE LAND_QUEUE_SEQ && _spl_push_master_queue_lib &&
     LAND_QUEUE_CMD=enqueue LAND_QUEUE_GO="$go" LAND_QUEUE_SHA="$sha" LAND_QUEUE_LANE="$AGENT_ID" \
       LAND_QUEUE_REMOTE="${PUSH_REMOTE:-origin}" DRY_RUN=0 do_spl_land_queue 2>&1)"; rc=$?
@@ -834,13 +878,12 @@ $out"
 }
 
 # _spl_push_master_train_status <state> <worktree> - a QUEUED push read from
-# the land queue: queued -> 3 and its place in line; released and landed (a
-# pushes.log line written since the enqueue whose top is on <remote>/master)
+# the land queue: queued -> 3 and its place in line; released and landed (its
+# own <seq>-done says `why: landed-<top12>` and that top is on <remote>/master)
 # -> the status becomes PUSHED <top>, 0; released, not landed -> REFUSED, 1.
 _spl_push_master_train_status() {
-  local state="$1" wt="$2" remote="${PUSH_REMOTE:-origin}" sha seq since rows st top line
+  local state="$1" wt="$2" remote="${PUSH_REMOTE:-origin}" sha seq rows st top line why
   sha="$(sed -n '1s/^QUEUED //p' "$state/status")"; seq="$(sed -n 's/^entry=//p' "$state/status")"
-  since="$(sed -n 's/^since=//p' "$state/status")"
   rows="$(cd "$wt" && _spl_push_master_queue_lib && _spl_land_queue_libs && _spl_land_queue_fetch "$wt" "$remote" && _spl_land_queue_rows "$wt")" ||
     { cat "$state/status"; echo "land queue: cannot read refs/land-queue/* on $remote now"; return 3; }
   st="$(awk -v s="$seq" '$1 == s { print $6 }' <<<"$rows")"
@@ -850,14 +893,20 @@ _spl_push_master_train_status() {
       echo "land queue: entry $seq queued, $(awk -v s="$seq" '$6 == "queued" && $1 <= s' <<<"$rows" | wc -l) of $(awk '$6 == "queued"' <<<"$rows" | wc -l) in line; the land train lands it"
       return 3 ;;
     released)
-      line="$(awk -v t="$since" '$1 >= t' "$state/pushes.log" 2>/dev/null | tail -n 1)"; top="${line##*..}"
+      # This entry's own release says what became of it (`why: landed-<top12>`
+      # or `sent-back`), never the lane's newest pushes.log line: that may be
+      # another entry of the same lane, landed while this one was sent back.
+      why="$(cd "$wt" && _spl_land_queue_field "$wt" "refs/land-queue/$seq-done" why)"
       git -C "$wt" fetch -q "$remote" master 2>/dev/null
+      top=""
+      [[ "$why" =~ ^landed-([0-9a-f]{12})$ ]] && top="$(git -C "$wt" rev-parse -q --verify "${BASH_REMATCH[1]}^{commit}" 2>/dev/null)"
       if [[ "$top" =~ ^[0-9a-f]{40}$ ]] && git -C "$wt" merge-base --is-ancestor "$top" "$remote/master" 2>/dev/null; then
+        line="$(awk -v t="$top" '$2 ~ ("[.][.]" t "$")' "$state/pushes.log" 2>/dev/null | tail -n 1)"
         printf 'PUSHED %s\nby=land-train entry %s\nqueued=%s\nrange=%s\nfinished=%s\n' "$top" "$seq" "$sha" "${line#* }" "$(date -u +%FT%TZ)" >"$state/status.tmp"
         mv -f "$state/status.tmp" "$state/status"; cat "$state/status"; return 0
       fi
-      printf 'REFUSED land queue entry %s released, not landed: the land train sent %s back (a reject on its GO task in your inbox): rebase onto %s/master, ask for a delta GO\nqueued=%s\nfinished=%s\n' \
-        "$seq" "${sha:0:12}" "$remote" "$sha" "$(date -u +%FT%TZ)" >"$state/status.tmp"
+      printf 'REFUSED land queue entry %s released (%s), not landed: the land train sent %s back (a reject on its GO task in your inbox): rebase onto %s/master, ask for a delta GO\nqueued=%s\nfinished=%s\n' \
+        "$seq" "${why:-no why}" "${sha:0:12}" "$remote" "$sha" "$(date -u +%FT%TZ)" >"$state/status.tmp"
       mv -f "$state/status.tmp" "$state/status"; cat "$state/status"; return 1 ;;
     *) cat "$state/status"; echo "REFUSED land queue entry $seq is ${st:-not on $remote}: no train will land it"; return 1 ;;
   esac

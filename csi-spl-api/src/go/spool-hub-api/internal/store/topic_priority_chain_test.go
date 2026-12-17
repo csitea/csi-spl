@@ -130,3 +130,49 @@ func TestTopicPriorityChain(t *testing.T) {
 		})
 	}
 }
+
+// SPL-8119 (grok R7 N1 of SPL-8085): rdb 0390 moves only issues with
+// archived_at IS NULL, so an archived issue that links the topic, or is the
+// issue of an open lane on it, keeps its priority. The Memory twin must skip
+// the same rows. Read back after the unarchive, which keeps the priority.
+func TestTopicPriorityChainSkipsArchived(t *testing.T) {
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+	const topic = "8119a5ac-0f15-457a-85ae-afc6b969cd64"
+	for name, st := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			tid := newTenant(t, st)
+			is, ps := st.(Issues), st.(TopicPriorityStore)
+			live := chainIssue(t, is, tid, topic, t0)
+			linked := chainIssue(t, is, tid, topic, t0)
+			laned := chainIssue(t, is, tid, uuid4(), t0)
+			lane := FleetLane{Fleet: "main", AgentID: "CLE-1", AgentBox: "box-desk", Repo: "csi-spl",
+				Topic: topic, IssueKey: IssueKey(laned.Prefix, laned.Number), State: LaneLive}
+			if _, err := st.PutFleetLane(ctx, tid, lane, "box-desk", t0); err != nil {
+				t.Fatal(err)
+			}
+			for _, i := range []Issue{linked, laned} {
+				if _, _, err := is.ArchiveIssue(ctx, tid, i.Number, "HUM-1", t0.Add(time.Minute), false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := ps.SetTopicPriority(ctx, tid, topic, 3, "HUM-10", t0.Add(2*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			for _, i := range []Issue{linked, laned} {
+				if _, _, err := is.UnarchiveIssue(ctx, tid, i.Number, "HUM-1", t0.Add(3*time.Minute), false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for k, c := range map[string][2]int{"live": {live.Number, 3}, "archived linked": {linked.Number, 5}, "archived lane": {laned.Number, 5}} {
+				got, err := is.GetIssue(ctx, tid, c[0])
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.Priority != c[1] {
+					t.Errorf("%s issue %d at %d, want %d", k, c[0], got.Priority, c[1])
+				}
+			}
+		})
+	}
+}

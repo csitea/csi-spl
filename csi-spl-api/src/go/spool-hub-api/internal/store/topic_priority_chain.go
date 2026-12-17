@@ -148,7 +148,10 @@ func (s *Memory) issueTopicsLocked(tenant string, n int, lanes map[int][]string)
 	return out
 }
 
-// chainIssuesLocked is step 1 of rdb 0390: the issues of one set move.
+// chainIssuesLocked is step 1 of rdb 0390: the issues of one set move. It
+// walks s.iss.rows only, so it skips what the SQL's deleted_at / archived_at
+// IS NULL skips: a deleted or archived issue lives in s.iss.gone /
+// s.iss.archived instead (SPL-8119, TestTopicPriorityChainSkipsArchived).
 func (s *Memory) chainIssuesLocked(p TopicPriority, now time.Time) {
 	tenant := p.TenantID
 	lanes := s.laneIssueTopicsLocked(tenant)

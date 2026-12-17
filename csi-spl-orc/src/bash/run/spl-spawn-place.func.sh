@@ -2470,7 +2470,7 @@ spl_spawn_place_brief_r() {  # SLUG
   return 0
 }
 
-# 4a'. A logged review seat row first goes to spec 206 F11 (SPL-8329,
+# 4a'. A logged review seat row first goes to spec 206 F12 (SPL-8329,
 # spl-review-standing.func.sh): 0 = a standing reviewer seat took it, launch
 # nothing; 1 = launch as before (both cnf switches off: at once). A seat
 # launched from a review-standing slug joins the standing seats

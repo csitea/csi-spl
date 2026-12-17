@@ -199,15 +199,12 @@ spl_review_pair_slug() {  # SLUG
 # lookup greps it), the other brief, and where the verdict goes.
 # The issue-scope rule (owner HUM-10 msgs 534dfb1e, 9678eb75: "reviewers must
 # review the changes within the scope of the issues", "this must be
-# emphasized into their prompts"). One text for the standing seat's prompt
-# top, each REVIEW hand-off and the Pair section.
+# emphasized into their prompts"). Its words have one home, SPL-8346's
+# assets/seed-review-scope.txt via spool_review_scope_rule; this prints them
+# for the standing seat's prompt top and the Pair section.
 spl_review_scope_rule() {
-  printf '**FIRST RULE: review only within the issue'"'"'s scope.** Owner HUM-10\n'
-  printf '(msgs 534dfb1e, 9678eb75): "reviewers must review the changes within the\n'
-  printf 'scope of the issues". Review what the round'"'"'s issue (the brief'"'"'s Issue:\n'
-  printf 'line) asks for and the change made for it. A finding outside that scope\n'
-  printf 'is a NOTE routed to its own lane (spool-send.sh --to orchestrator), never\n'
-  printf 'a FAIL, and it never holds the GO.\n'
+  declare -F spool_review_scope_rule >/dev/null || source "$PROJ_PATH/src/bash/features/spawn-agents/lib/review-scope.inc.sh"
+  spool_review_scope_rule && printf '\n'
 }
 
 spl_review_pair_section() {  # SLUG P2SLUG SHA

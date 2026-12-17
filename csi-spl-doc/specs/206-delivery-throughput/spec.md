@@ -55,6 +55,7 @@ Numbering: `ls csi-spl-doc/specs` on that tree ends at `205-qto-doc-versions`;
 | F5 | SPL-7815 | R07, R08 | Master is never red for more than an hour: the cause fixes or reverts first. |
 | F7 | SPL-7816 | R15, R16 | Each instruction to an agent becomes one line in its issue, and each lane ends with one post the owner can keep or overrule. |
 | F10 | SPL-8315 | section 2.10 | Share the box, not the slots: each gate part runs in its own cgroup with a % of the CPU, RAM and IO, behind a cnf switch; pilot on one box for a day, the other box the control (owner HUM-10, poll 5594693f answer A). |
+| F11 | SPL-8330 | R18, R19 | Keep pre-push hooks sub-second (fast formatting and secret scanning only; heavier static analysis to parallel CI jobs) and use remote build/test caching across CI runners and agent sandboxes (owner HUM-10, t1 e0b0eb5c, msg 13c20a0f; poll cdf9f3a8 answer 0904e8be). |
 
 The issue keys per F are the dispatch holder's (c-003, prio 1, epic SPL-2398,
 t1 discussion `68a77df1`); a row's commit cites its F's key. R00 (the
@@ -609,6 +610,173 @@ day and measured against the other box (box ids are estate data).
   now one after the other. Test:
   `csi-spl-orc/src/bash/tests/host-spool-single-flight.tst.sh`.
 
+### 2.11 F11: sub-second pre-push hook and shared build/test cache (SPL-8330)
+
+Owner HUM-10, t1 `e0b0eb5c`, msg `13c20a0f` (15:15Z): "Keep pre-push hooks
+sub-second: Strip heavy linters, type-checkers, and integration tests out of
+local pre-push hooks. Limit pre-push to fast formatting and secret scanning;
+offload heavier static analysis to parallel CI jobs." and "Use remote build
+and test caching: Implement tools like Bazel, Nx, Turborepo, or sccache so
+identical build artifacts and test results are shared across both CI runners
+and agent sandboxes." Poll `cdf9f3a8`, owner answer `0904e8be`: "B — Add both
+as rows to spec 206 now, no measurement first".
+
+#### 2.11.1 Row A (R18): sub-second pre-push hook
+
+- **Today.**
+  - `orc/features/spawn-agents/hooks/pre-push:210-231` (`_pp_gate`) and `:397`
+    (`_pp_gate "" 1`) always set `PRE_PUSH_REF` and call `do_check_pre_push`
+    (`iac/run/check-pre-push.func.sh:1706`, `PRE_PUSH_SKIP_PASSED=1`): a
+    `master`/`main` ref runs `ref=master` with `tier=auto` (or `full` if
+    `SPL_PREPUSH_TIER=full`, never lower than `auto`, `hooks/pre-push:220-225`),
+    a `review/*` ref runs `ref=review` (keeping only `PRE_PUSH_REVIEW_PARTS`,
+    `check-pre-push.func.sh:82-84`, `:728`), and any other ref runs `ref=other`
+    with `tier=${SPL_PREPUSH_TIER:-fast}` (`hooks/pre-push:226`).
+  - `orc/run/spl-push-master.func.sh:454-483` (`_spl_push_master_pregate_run`)
+    calls the same `do_check_pre_push` (`PRE_PUSH_SKIP_PASSED=1`,
+    `PRE_PUSH_REF=master`, `PRE_PUSH_TIER=auto` unless `full`) as the land gate
+    before pushing to `master`.
+  - The `lint-*` scanners are defined in `iac/run/check-pre-push-lint.func.sh:1-84`
+    (`_PPL_FAST` and `_PPL_SLOW`), which `check-pre-push.func.sh:134-135` sources.
+  - A cheap hook profile already exists: `PRE_PUSH_ONLY=override` runs only
+    `hygiene` + `lint-migration` (`check-pre-push.func.sh:111-112`,
+    `hooks/pre-push:378`).
+- **Target.**
+  1. **Local pre-push hook (`hooks/pre-push`)**: starting from the existing
+     `PRE_PUSH_ONLY=override` cheap profile (`check-pre-push.func.sh:111-112`),
+     keep only sub-second checks (target: `< 1 s` on a typical lane push):
+     - existing sub-second safety guards: non-ff / master-delete guard,
+       `dev-guide-ack` check, `do_check_commit_msg_hygiene` on outgoing commits
+       (`hooks/pre-push:234-240`), land-queue check (`hooks/pre-push:175-181`),
+       and the SPL-2211 hand-push guard (`hooks/pre-push:183-196`,
+       `_spl_push_master_marked`);
+     - fast formatting / syntax checks on touched files (`lint-syntax-bash`,
+       `lint-syntax-yaml`, `lint-syntax-json`, `lint-syntax-toml`,
+       `lint-syntax-make`);
+     - secret scanning (`lint-gitleaks`, `lint-trufflehog`, and `hygiene` on
+       touched files).
+     Every heavier static analysis part from `check-pre-push-lint.func.sh:83-84`
+     (`lint-shellcheck`, `lint-actionlint`, `lint-hadolint`, `lint-eslint`,
+     `lint-py`, `lint-py-heredoc`, `lint-tf`, `lint-wui-syntax`,
+     `lint-wui-lock`, `lint-mdlinks`, `lint-sigpipe`, `lint-tmp-path`,
+     `lint-semgrep`, `lint-gomod`, `lint-compose`, `lint-migration`,
+     `lint-typos`, `lint-checkov`, `lint-gosec`) and every suite/slot part from
+     `PRE_PUSH_SLOT_PARTS` (`check-pre-push.func.sh:120`: `api`, `iac`,
+     `iac-cross`, `orc`, `orc-features`, `wui`, `wui-e2e`, `lint-gosec`) plus
+     `wui-vendor`, `wui-lang-review`, `cnf`, `blog`, `stale-tree`,
+     `owner-orders`, and `commit-links` is stripped from `hooks/pre-push` and
+     offloaded to parallel CI jobs in `.github/workflows/10_ci-quality.yml`.
+  2. **Land gate (`do_spl_push_master` / F3 train `do_spl_land_train`) and
+     ungated `master` pushes**: since today's pre-push is also the land gate,
+     the background push worker and train keep the land-gate correctness checks
+     (`hygiene`, `stale-tree`, `owner-orders`, `commit-links`, `cnf`, `blog`)
+     and F1's touched module suites (`PRE_PUSH_TIER=auto`) before pushing to
+     `master`. On a `master`/`main` ref push where `hooks/pre-push` has no
+     valid worker tree-pass (`PRE_PUSH_SKIP_PASSED`, `pre-push.tree.pass`, e.g.
+     from the main checkout, a human's tree, or a tree without
+     `spl-push-master.func.sh`), the slim hook refuses or falls back to
+     running the land-gate profile so `master` is never gated solely by
+     post-push CI.
+- **Keeps.**
+  - **S1**: cross-vendor R7 PASS and Rule 2 patch-id verification are unchanged.
+  - **S2**: `spl-review-go.func.sh` owner-go hold and land-gate/CI `owner-orders`
+    continue to block unapproved owner-go scopes.
+  - **S5**: non-ff / master-delete guard, `dev-guide-ack`, the SPL-2211
+    hand-push guard (`hooks/pre-push:183-196`), `do_check_commit_msg_hygiene`
+    (`hooks/pre-push:234-240`), the land-queue check (`hooks/pre-push:175-181`),
+    and the `master`-ref fallback (refuse or run land-gate when no worker
+    `pre-push.tree.pass` exists) stay in `hooks/pre-push`.
+  - **S6**: ships with a timing and part-selection test plus red control.
+  - **Master never red > 1 h (F5) and ~3 h scheduled full run (owner poll
+    `7024d270` answer A)**: any defect missed by the sub-second hook and caught
+    by parallel CI jobs is bounded to `<= 1 h` by F5's 45 min revert branch /
+    60 min auto-revert (R07/R08); the `43 */3` scheduled full run in
+    `10_ci-quality.yml:113` remains the safety net for anything skipped by
+    mapped or typed CI runs.
+- **Measure.** From `pre-push.log` and `do_report_ci_gate` (R00): `hooks/pre-push`
+  wall-clock duration (p50, p90, max seconds per push; target `< 1 s` on a
+  typical lane push), parallel CI lint job wall-clock duration, and master
+  red episodes / duration per week (must stay `<= 1 h` per F5).
+- **Test (RED first).** `spawn-agents/tests/test-pre-push-subsecond.sh` (new):
+  on a fixture push touching `.go`, `.ts`, `.sh`, and `.tf`, `hooks/pre-push`
+  runs only fast formatting, secret scanning, and S5/safety guards and finishes
+  in `< 1 s` without invoking `PRE_PUSH_SLOT_PARTS` or heavy `lint-*` parts.
+  RED control: a hook that still invokes a heavy linter or suite fails the
+  part-selection and `< 1 s` assertion; an unmarked `master` push without
+  `pre-push.tree.pass` is refused or runs the land-gate profile.
+- **Undo.** Restore `do_check_pre_push` invocation in `hooks/pre-push` (one
+  env flag `PRE_PUSH_HOOK_FULL=1` or one-commit revert).
+- **Open questions for the owner.**
+  1. Should the background land gate (`do_spl_push_master` / `do_spl_land_train`)
+     keep F1's touched module suites and `owner-orders`/`stale-tree`/`commit-links`
+     as proposed above, or should heavy static analysis (`lint-shellcheck`,
+     `lint-actionlint`, `lint-hadolint`) also leave the land gate for parallel
+     CI jobs?
+  2. Which exact fast formatting checks should stay in the sub-second hook
+     (e.g. `gofmt -l`, `shfmt -d`, `prettier --check`, or `lint-syntax-*`) to
+     guarantee `< 1 s` across all languages?
+  3. What file-count or byte-size cap should apply to secret scanning
+     (`lint-gitleaks` / `lint-trufflehog`) in the hook on large pushes?
+
+#### 2.11.2 Row B (R19): shared build and test cache
+
+- **Today.** Build and test caches are local and isolated: `PRE_PUSH_CACHE`
+  defaults to `~/.cache/csi-spl/pre-push.parts.green` (`iac/run/check-pre-push.func.sh:89`,
+  overridden in the hook by `SPL_PREPUSH_LOG_DIR` / `XDG_CACHE_HOME` at
+  `hooks/pre-push:31`), Go build caches (`GOCACHE`, `GOMODCACHE`) and `pnpm`
+  stores live per-user or per-CI-runner, and CI runners (`10_ci-quality.yml`,
+  `20_hub-build-deploy.yml`, `30_wui-build-deploy.yml`) do not share test
+  verdicts or build artifacts with agent worktrees on the boxes.
+- **Target.** Share identical build artifacts and test verdicts across both
+  CI runners and agent worktrees across three layers:
+  1. **Go build & test cache** (`csi-spl-api/src/go/spool-hub-api`): shared
+     `GOCACHE` / `GOMODCACHE` and cacheable `go test` package results.
+  2. **pnpm store & WUI build cache** (`csi-spl-wui`): shared `pnpm`
+     content-addressable store plus `.nuxt` / `nuxt generate` / `typecheck` /
+     unit-test artifacts.
+  3. **Test-verdict cache**: remote content-keyed verdict store extending
+     `_pp_key` (input git trees/blobs + toolchain version + tier + gate
+     version) so a green verdict from CI or a clean worktree is reusable by
+     other runners and worktrees.
+  **Candidate tools (no choice made yet):** **Bazel** (remote cache via
+  `bazel-remote` / Buildbarn / GCS), **Nx** (self-hosted or Nx Cloud remote
+  cache), **Turborepo** (remote cache API), **sccache** (GCS/S3 compiler
+  cache), or a **GCS-backed CAS + `actions/cache`** integration for the
+  existing Go / pnpm / `./run` runners. A spike evaluates them against the
+  Go + Nuxt/pnpm + Bash `./run` stack before locking in a choice.
+- **Keeps.**
+  - **S1 / S6**: verdicts are keyed strictly on content hashes of all declared
+    inputs, toolchain versions, and tier; a cache miss or unknown input fails
+    safe to executing the build/test. Non-hermetic or external-DB suites
+    (`hub-pg` without DB state in key, `wui-e2e` if flaky, `PRE_PUSH_NO_CACHE=1`;
+    `hub-live` is a CI job in `10_ci-quality.yml`, not a gate part) are never
+    served from the shared cache.
+  - **S3**: no secrets, credentials, or private overlay data are written into
+    shared cache keys or artifacts.
+- **Measure.** Reported in `do_report_delivery_throughput` (R00):
+  - **Cache hit rate (%)** per layer (Go build/test, pnpm/WUI build,
+    test-verdict cache) across CI runners and agent worktrees;
+  - **Minutes saved**: before/after median and p90 wall-clock minutes per CI
+    workflow run (`10_ci-quality.yml`, `20_*`, `30_*`) and per land-gate /
+    `do_spl_review_ready` run.
+- **Test (RED first).** `iac/tests/shared-cache-verdict.tst.sh` (new): a
+  warm run populates the shared cache; a second clean worktree/runner with
+  identical input trees hits the cache and skips re-execution. RED control:
+  mutating any input file or toolchain version in the key produces a cache
+  MISS and re-runs the build/test; a tampered/mismatched key is never served
+  as a HIT.
+- **Undo.** Disable the remote cache env/config (`SPOOL_SHARED_CACHE=0`) to
+  fall back to local-only caches and direct execution.
+- **Open questions for the owner.**
+  1. Which candidate tool or backend should we pilot first: a lightweight
+     GCS-backed remote cache for existing Go/pnpm/verdict runners vs adopting
+     Bazel, Nx, Turborepo, or sccache?
+  2. Should the shared cache be **write-only from trusted CI / land-gate and
+     read-only for agent worktrees**, or **read-write from every agent
+     worktree** (cache-poisoning risk vs hit rate)?
+  3. Which suites (e.g. `wui-e2e`, `hub-pg`) should be excluded from shared
+     verdict caching even when inputs match?
+
 ## 3. Interactions
 
 1. **F1 x F6.** F1's "quick tests before review" and F6's "full module suite
@@ -767,6 +935,13 @@ fleet is the placer's check; a live lane on one of them moves the row behind
 it. Known at v0.2 (orch's check, 13:4xZ): `spl-box-pick.func.sh` is in
 c-066's live worktree (SPL-7780), so R14a waits for it; no other wave 1..3
 file is in a live lane.
+
+## 4a. Build rows for F11 (R18, R19)
+
+| row | F | what | files (only these) | test (RED first) | kind | vendor | After |
+|---|---|---|---|---|---|---|---|
+| R18 | F11 | strip heavy linters, type-checkers, and integration/unit suites from `hooks/pre-push` (keep only sub-second formatting, secret scanning, and non-ff/ack/commit-msg guards; target `< 1 s`); offload heavy static analysis to parallel CI jobs; land gate (`do_spl_push_master` / F3 train) keeps F1 correctness & module checks | `orc/features/spawn-agents/hooks/pre-push`, `iac/run/check-pre-push.func.sh` (hook vs land-gate profile), `.github/workflows/10_ci-quality.yml` (parallel lint jobs), `spawn-agents/tests/test-pre-push-subsecond.sh` (new), `csi-spl-doc/doc/md/pre-push-gate.md` | `test-pre-push-subsecond.sh`: fixture push touching `.go/.ts/.sh/.tf` completes `< 1 s`; RED: invoking a heavy linter or suite fails part-selection and timing check | `complex_coding` | claude / agy | R02 |
+| R19 | F11 | shared build and test cache across CI runners and agent worktrees (Go build/test cache, pnpm/WUI store & build cache, content-keyed test-verdict cache); candidate tools evaluated first (Bazel, Nx, Turborepo, sccache, or GCS CAS), no choice made here | `iac/run/check-pre-push.func.sh` (remote verdict cache backend), `.github/workflows/10_ci-quality.yml`, `.github/workflows/20_hub-build-deploy.yml`, `.github/workflows/30_wui-build-deploy.yml`, `orc/run/report-delivery-throughput.func.sh` (hit rate & minutes saved), `iac/tests/shared-cache-verdict.tst.sh` (new), `csi-spl-doc/doc/md/pre-push-gate.md` | `shared-cache-verdict.tst.sh`: second clean worktree gets cache HIT on identical inputs; RED: mutating any input file or toolchain version causes MISS and re-run | `complex_coding` | claude / agy | R00, R18 |
 
 ## 5. Open points for the panel and the owner
 

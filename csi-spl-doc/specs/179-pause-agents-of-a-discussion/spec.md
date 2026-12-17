@@ -439,7 +439,7 @@ Related: a saved prompt that runs on each reply in a discussion is [spec 182 top
 
 ## 10. The Issue Status `paused` (v0.4.0, SPL-7681; was the alias of v0.3.1, SPL-6895)
 
-Owner (`HUM-10`, 2026-12-17 ~10:4xZ, quoted in SPL-7681, relayed by c-001@tnk): "PAUSING A LANE SHOULD PAUSE THE LANE AND THE WORK ON THE ISSUES, THE ISSUES GETS A STATUS PAUSED". These words are newer than the alias rulings below and replace them (dispatch holder c-003, msg `2bad3a60`).
+Owner (`HUM-10`, 2026-12-17 ~10:4xZ, quoted in SPL-7681): "PAUSING A LANE SHOULD PAUSE THE LANE AND THE WORK ON THE ISSUES, THE ISSUES GETS A STATUS PAUSED". These words are newer than the alias rulings below and replace them (dispatch holder c-003, msg `2bad3a60`).
 
 - **A stored status of its own.** `paused` (`04-paused`, between `03-diss` and `05-blocked`) is in the issues `CHECK` (rdb `0401_issue_status_paused.sql`) and in `store.IssueStatuses`; `store.NormalizeIssueStatus` no longer maps it to `onhold`. A discussion's Pause moves its held issues to `paused` (3.3.1, `topic_pause_issues` keeps the previous status) and its Resume restores every held issue still `paused` (4.2 step 1). The migration moves the issues a live pause held `onhold` to `paused`, so their Resume still restores them.
 - **`onhold` stays** a person's own hold (`06-onhold`); a pause never sets it and never holds an issue already `onhold` or `paused`.

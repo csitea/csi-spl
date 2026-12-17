@@ -122,17 +122,16 @@ _spl_accepted_close_holder() {
   spl_lease_holder_id
 }
 
-# _spl_accepted_close_rows <log> [author] [task] [all]: one TSV row (msg task
+# _spl_accepted_close_rows <log> [author] [task]: one TSV row (msg task
 # author reviewer sha ts) per task+author, its newest well-formed PASS row,
-# unless that msg already has an `accepted-close <msg> action=accepted` line
-# (with <all> = 1 an accepted one is listed too).
+# unless that msg already has an `accepted-close <msg> action=accepted` line.
 _spl_accepted_close_rows() {
-  awk -v a="$2" -v t="$3" -v all="${4:-}" '
+  awk -v a="$2" -v t="$3" '
     $1 == "PASS" && NF == 7 && length($7) == 40 && $7 ~ /^[0-9a-f]+$/ && $5 ~ /^[acgmq]-[0-9][0-9][0-9]$/ && $6 ~ /^[acgmq]-[0-9][0-9][0-9]$/ {
       if ((a == "" || $5 == a) && (t == "" || $4 == t)) { k = $4 SUBSEP $5; if (!(k in row)) ord[++n] = k; row[k] = $3 "\t" $4 "\t" $5 "\t" $6 "\t" $7 "\t" $2 }
     }
     $2 == "accepted-close" && $4 == "action=accepted" { done[$3] = 1 }
-    END { for (i = 1; i <= n; i++) { split(row[ord[i]], f, "\t"); if (all == 1 || !(f[1] in done)) print row[ord[i]] } }' "$1" 2>/dev/null
+    END { for (i = 1; i <= n; i++) { split(row[ord[i]], f, "\t"); if (!(f[1] in done)) print row[ord[i]] } }' "$1" 2>/dev/null
 }
 
 # _spl_accepted_close_one <holder> <log> <dry> <msg> <task> <author>
@@ -319,28 +318,42 @@ _spl_accepted_close_patches() {
 # _spl_accepted_close_neighbour <wt> <author> <commit> <patch-id>: 0 when
 # the commit, landed in a train range of <author>, is another lane's: a range
 # of that lane's pushes.log holds this very commit, a PASS row of that lane
-# (accepted or not) reviewed a commit with this patch-id (its sha back to its
-# first pushed base), and that row's review message re-verifies (check 4).
-# A commit no other lane's PASS reviewed stays an extra one, whichever range holds it.
+# (any, not only its newest: an older round reviewed the commit, a later one
+# its fix) reviewed a commit with this patch-id, and that row's review
+# message re-verifies (check 4). A row's reviewed set is the lane's own rule
+# (Z1): its sha back to its first pushed base, minus what its pushes older
+# than that row landed; so a later round's PASS never "reviews" a whole train
+# pushed before it. A commit no other lane's PASS reviewed stays an extra one,
+# whichever range holds it.
 _spl_accepted_close_neighbour() {
-  local wt="$1" me="$2" c="$3" pid="$4" msg task a2 r2 sha2 r first hit x
+  local wt="$1" me="$2" c="$3" pid="$4" ts msg task a2 r2 sha2 rows r first hit pre x
   [[ "$pid" != none:* ]] || return 1
-  while IFS=$'\t' read -r msg task a2 r2 sha2 _; do
+  while read -r ts msg task a2 r2 sha2; do
     [[ -n "$msg" && "$a2" != "$me" ]] || continue
-    first="" hit=""
-    for r in $(_spl_accepted_close_ranges "$a2" "$wt" | cut -d' ' -f2); do
-      [[ -n "$first" ]] || first="${r%..*}"
+    rows="$(_spl_accepted_close_ranges "$a2" "$wt")"
+    first="$(awk 'NR == 1 { sub(/\.\..*/, "", $2); print $2 }' <<<"$rows")" hit=""
+    for r in $(awk '{ print $2 }' <<<"$rows"); do
       git -C "$wt" merge-base --is-ancestor "$c" "${r#*..}" 2>/dev/null &&
         ! git -C "$wt" merge-base --is-ancestor "$c" "${r%..*}" 2>/dev/null && hit=1
     done
     [[ -n "$hit" ]] && git -C "$wt" cat-file -e "$sha2^{commit}" 2>/dev/null || continue
+    pre="$(awk -v t="$ts" 'NF == 2 && $1 < t { sub(/.*\.\./, "", $2); print $2 }' <<<"$rows")"
+    # shellcheck disable=SC2086 # pre is a list of shas
     while read -r x; do
       [[ "$(spl_done_claim_patch_id "$wt" "$x")" == "$pid" ]] || continue
       _spl_accepted_close_journal "$ACC_HOLDER" "$msg" "$task" "$a2" "$r2" "$sha2" "$wt" >/dev/null && return 0
       break
-    done < <(git -C "$wt" rev-list "$sha2" --not "$first" 2>/dev/null)
-  done < <(_spl_accepted_close_rows "$LEASE_DIR/automation.log" "" "" 1)
+    done < <(git -C "$wt" rev-list "$sha2" --not "$first" $pre 2>/dev/null)
+  done < <(_spl_accepted_close_passes "$LEASE_DIR/automation.log")
   return 1
+}
+
+# _spl_accepted_close_passes <log>: every well-formed PASS row, accepted or
+# not, newest first: `<ts> <msg> <task> <author> <reviewer> <sha>`.
+_spl_accepted_close_passes() {
+  awk '$1 == "PASS" && NF == 7 && length($7) == 40 && $7 ~ /^[0-9a-f]+$/ && $5 ~ /^[acgmq]-[0-9][0-9][0-9]$/ && $6 ~ /^[acgmq]-[0-9][0-9][0-9]$/ {
+      row[++n] = $2 " " $3 " " $4 " " $5 " " $6 " " $7 }
+    END { for (i = n; i >= 1; i--) print row[i] }' "$1" 2>/dev/null
 }
 
 # _spl_accepted_close_hunks <wt> <reviewed> <landed>: 0 when `git range-diff`

@@ -119,10 +119,22 @@ cancelled, cannot re-open a closed streak from the older run below it
 (2026-10-28: run 40735010375 re-run, then notes from run 40731891879). A red that is still red on the next tick sends nothing. A job that turns green sends one `green` line on the same key. The
 dispatcher routes the note to the lane that landed the suspect commit. The
 dispatch sweep cron runs the action every 10 min.
-The lane note (spec 133 action 7) skips a suspect lane the spool would refuse,
-one retired on this box inside its 24 h quarantine (`spool_fleet_retired`, what
-`spool-send.sh` checks; SPL-6447), with one `skip retired <id>` log line; when
-every suspect lane is retired, the holder's blocker says so in one line.
+The lane note (spec 133 action 7; SPL-8331) carries, next to the job, its
+first FAIL line, the run link and the lane's commits: an excerpt of the failing
+job's log (the lines around the first FAIL line, the log's end when there is
+none) and the `git show --stat` plus the diff of the lane's suspect commits.
+The caps are cnf `env.ops_alarms.ci_red_note`: `excerpt_lines` (60),
+`excerpt_bytes` and `diff_bytes` (8192 each); a cut diff says so.
+A suspect lane that has exited (a row in this box's `registry.retired.tsv`,
+however old, and not live here again) gets no note, with one `skip retired
+<id>` log line; when every suspect lane has exited, the holder's red note says
+so in one line. Instead, the box that hosted it sends the dispatch lease holder
+ONE more blocker per red, with the same excerpt and diff and one line per
+exited lane: `- Re-open: lane <id>@<box> (exited), issue <key>, brief <path>`
+(from its retired spool dir). The holder places a fix lane on the same issue
+with `do_spl_spawn_enqueue`; the cron spawns nothing, and no action re-places
+an exited lane (`do_spl_agent_restart` refuses a retired id). A lane whose
+branch is gone too is found from the `pushes.log` in that dir.
 
 - Files: `csi-spl-iac/src/bash/run/report-ci-red-note.func.sh` and its test;
   the box cron row `ci-red-note` (`csi-spl-orc/cnf/box-crons/box-crons.manifest`,

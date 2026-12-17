@@ -399,7 +399,10 @@ train (R09, R10, R11) and lands last.
 **Today.** `do_report_ci_red_note` (`iac/run/report-ci-red-note.func.sh`,
 cron every 10 min, `orc/scripts/ci-red-note-cron.sh`) sends ONE blocker per
 red job per streak to the lease holder, and one note to each lane whose
-commit is in the suspect range (header `:1-30`). Nothing escalates after
+commit is in the suspect range (header `:1-30`), since SPL-8331 with an
+excerpt of the failing log and the diff of its suspect commits; an exited
+lane's red goes to the holder as a re-open line instead
+([spec 131](../131-ci-red-trunk/spec.md) C2). Nothing escalates after
 that. The analysis section 7: 20 red episodes, 45.2 h of 167 h; two of
 11.0 h and 12.7 h, each one defect repeating over 6..17 runs.
 

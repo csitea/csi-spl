@@ -21,14 +21,21 @@
 # @description range) that one of this box's lane branches (<id>-<topic>)
 # @description made - a `commit` entry of its reflog, or one of the commits a
 # @description `rebase (finish) ... onto <base>` entry put on it - sends that
-# @description lane ONE note: the job, the first FAIL line, the run link and
-# @description its commits in the range. A lane the spool would refuse (retired
-# @description on this box inside its quarantine) is skipped with one `skip
-# @description retired <id>` line; when every suspect lane is retired the
-# @description holder note says so. Once per red: keyed by job + first
-# @description red sha in CI_RED_NOTE_LANE_STATE, dropped when the job is
-# @description green. A lane whose worktree was torn down has no branch left;
-# @description the holder's note still names its commits.
+# @description lane ONE note: the job, the first FAIL line, the run link, its
+# @description commits in the range, an excerpt of the failing job's log (the
+# @description lines around the first FAIL line; its end when there is none)
+# @description and the `git show --stat` plus the diff of those commits. Caps:
+# @description cnf env.ops_alarms.ci_red_note (excerpt_lines, excerpt_bytes,
+# @description diff_bytes). Once per red: keyed by job + first red sha in
+# @description CI_RED_NOTE_LANE_STATE, dropped when the job is green.
+# @description THE RE-OPEN NOTE (SPL-8331): a suspect lane of this box that has
+# @description exited (retired here and not live again) cannot fix its red. The
+# @description dispatch holder gets ONE blocker per red and box instead, with
+# @description the same excerpt and diff and one "Re-open:" line per exited
+# @description lane: its id, issue key and brief. The holder places a fix lane
+# @description on the same issue with do_spl_spawn_enqueue; nothing is spawned
+# @description here. A lane whose branch is gone is found from the pushes.log
+# @description of its retired spool dir.
 # @description THE HIGH-WATER MARK: it never reads a run older than one it
 # @description already read. A re-run of the newest run leaves the finished
 # @description list while it runs (and may end cancelled), so the head falls
@@ -77,10 +84,13 @@
 # @param CI_RED_REVERT (optional) - 0 = no revert branch (the notes stay), default 1
 # @param CI_RED_REVERT_AFTER_MIN (optional) - default cnf env.ops_alarms.ci_red_revert.after_min
 # @param CI_RED_REVERT_LAND_MIN (optional) - default cnf env.ops_alarms.ci_red_revert.land_min
-# @param CI_RED_REVERT_CNF (optional) - the cnf file, default <repo>/csi-spl-cnf/csi-spl/all.env.yaml
+# @param CI_RED_REVERT_CNF (optional) - the cnf file (ci_red_note too), default <repo>/csi-spl-cnf/csi-spl/all.env.yaml
 # @param CI_RED_REVERT_STATE (optional) - the streaks already handled, default
 # @param CI_RED_REVERT_STATE $XDG_STATE_HOME/csi-spl/ci-red-revert.tsv
 # @param CI_RED_REVERT_REMOTE (optional) - where the branch goes, default origin
+# @param CI_RED_NOTE_EXCERPT_LINES (optional) - default cnf env.ops_alarms.ci_red_note.excerpt_lines
+# @param CI_RED_NOTE_EXCERPT_BYTES (optional) - default cnf env.ops_alarms.ci_red_note.excerpt_bytes
+# @param CI_RED_NOTE_DIFF_BYTES (optional) - default cnf env.ops_alarms.ci_red_note.diff_bytes
 # @example ./run -a do_report_ci_red_note
 # @example CI_RED_NOTE_TO=c-002 ./run -a do_report_ci_red_note
 # @example CI_RED_REVERT=0 ./run -a do_report_ci_red_note
@@ -242,11 +252,73 @@ _crn_sig() {
   local f="$1/sig-$2.txt" sig
   if [[ ! -f "$f" ]]; then
     sig=$(cat "$1/timeout-$2.txt" 2>/dev/null)
-    [[ -n "$sig" ]] || sig=$(gh api "repos/{owner}/{repo}/actions/jobs/$2/logs" 2>/dev/null | _rcg_signature)
+    [[ -n "$sig" ]] || sig=$(_crn_log "$1" "$2" | _rcg_signature)
     [[ -n "$sig" ]] || sig=$(_rcg_annotation_sig "$2")
     printf '%s\n' "${sig:-(no FAIL line in the job log, no failure annotation)}" >"$f"
   fi
   cat "$f"
+}
+
+# _crn_log <tmp> <job id> - the job's log, fetched once per run.
+_crn_log() {
+  local f="$1/log-$2.txt"
+  [[ -f "$f" ]] || gh api "repos/{owner}/{repo}/actions/jobs/$2/logs" >"$f" 2>/dev/null || : >"$f"
+  cat "$f"
+}
+
+# _crn_excerpt <tmp> <job id> - the log around its first FAIL line, else the
+# log's end: the window grows from that line, two lines down for one up, to
+# excerpt_lines or excerpt_bytes. Timestamps and colours dropped, a line cut
+# at 300 bytes.
+_crn_excerpt() {
+  local lines bytes sig at
+  lines=$(_crn_revert_cnf excerpt_lines "${CI_RED_NOTE_EXCERPT_LINES:-}" ci_red_note) &&
+    bytes=$(_crn_revert_cnf excerpt_bytes "${CI_RED_NOTE_EXCERPT_BYTES:-}" ci_red_note) ||
+    { echo "(no excerpt: cnf env.ops_alarms.ci_red_note has no excerpt_lines / excerpt_bytes)"; return 0; }
+  _crn_log "$1" "$2" | sed -E 's/^\xef\xbb\xbf//; s/^[0-9]{4}-[0-9-]+T[0-9:.]+Z ?//; s/\x1b\[[0-9;]*[A-Za-z]//g; s/\r$//' >"$1/clean-$2.txt"
+  [[ -s "$1/clean-$2.txt" ]] || { echo "(no log for this job)"; return 0; }
+  sig=$(_crn_log "$1" "$2" | _rcg_signature | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g; s/\r$//')
+  [[ -n "$sig" ]] && at=$(grep -anF -m1 -- "$sig" "$1/clean-$2.txt" | cut -d: -f1)
+  LC_ALL=C awk -v at="${at:-0}" -v max="$lines" -v cap="$bytes" '
+    { l[NR] = substr($0, 1, 300) }
+    function take(i) {
+      if (i < 1 || i > NR || n >= max || size + length(l[i]) + 1 > cap) return 0
+      n++; size += length(l[i]) + 1; return 1
+    }
+    END {
+      if (at < 1 || at > NR) at = NR
+      a = at; b = at - 1; up = down = 1
+      if (!take(at)) exit
+      b = at
+      while (up || down) {
+        for (k = 0; k < 2 && down; k++) if (take(b + 1)) b++; else down = 0
+        if (up) { if (take(a - 1)) a--; else up = 0 }
+      }
+      for (i = a; i <= b; i++) print l[i]
+    }' "$1/clean-$2.txt" | iconv -c -f UTF-8 -t UTF-8
+}
+
+# _crn_diff <top> <sha>... - the `git show --stat` of the commits, then their
+# diffs, cut together at diff_bytes with a line that says so.
+_crn_diff() {
+  local top="$1" cap h all; shift
+  cap=$(_crn_revert_cnf diff_bytes "${CI_RED_NOTE_DIFF_BYTES:-}" ci_red_note) ||
+    { echo "(no diff: cnf env.ops_alarms.ci_red_note has no diff_bytes)"; return 0; }
+  all=$(for h in "$@"; do git -C "$top" show --no-color --no-ext-diff --stat=100 --format='%h %s' "$h"; done
+        for h in "$@"; do git -C "$top" show --no-color --no-ext-diff --format='%n%h' -p "$h"; done)
+  local LC_ALL=C
+  if (( ${#all} <= cap )); then printf '%s\n' "$all"; return 0; fi
+  printf '%s\n' "${all:0:cap}" | iconv -c -f UTF-8 -t UTF-8
+  echo "[cut at $cap of ${#all} bytes: git show <sha>]"
+}
+
+# _crn_evidence <tmp> <top> <job id> <sha>... - the log excerpt and the diff,
+# the tail of a lane note and of the re-open note. A tilde fence: a log or a
+# diff may hold backticks.
+_crn_evidence() {
+  local tmp="$1" top="$2" jid="$3"; shift 3
+  printf 'Failing log, around the first FAIL line:\n\n~~~~~~~~\n%s\n~~~~~~~~\n\n' "$(_crn_excerpt "$tmp" "$jid")"
+  printf 'Suspect diff:\n\n~~~~~~~~diff\n%s\n~~~~~~~~' "$(_crn_diff "$top" "$@")"
 }
 
 # _crn_close <state> <to> <job> <run id> - the green line, the streak closed.
@@ -274,21 +346,79 @@ _crn_lane() {
     echo 0; return 0
   fi
   _crn_hits "$tmp" "$top" "$job" "$fr_sha" "$lg_sha" >"$tmp/hits"
-  local run sig mine body green="none in the window"
+  local run sig mine body facts gone="" green="none in the window"
+  local -a shas
   [[ -n "$lg_sha" ]] && green="run $lg_rid (sha $lg_sha)"
   run=$(gh api "repos/{owner}/{repo}/actions/jobs/$fr_jid" --jq '.html_url' 2>/dev/null)
   sig=$(_crn_sig "$tmp" "$fr_jid")
+  facts=$(printf -- '- Job: %s\n- First FAIL line: %s\n- Run: %s\n- Last green: %s' \
+    "$job" "${sig:0:200}" "${run:-run $fr_rid, job $fr_jid}" "$green")
   for id in $(cut -f1 "$tmp/hits" | sort -u); do
-    if _crn_retired "$id"; then echo "skip retired $id: no lane note for $job (spool quarantine)" >&2; continue; fi
-    mine=$(awk -F'\t' -v i="$id" '$1 == i { print $2 }' "$tmp/hits" |
-           while read -r h; do git -C "$top" log -1 --format='- %h %s' "$h"; done)
-    body=$(printf '## CI red on master: %s\n\nA job on master is red since run %s (sha %s), and your lane made a commit in its suspect range.\n\n- Job: %s\n- First FAIL line: %s\n- Run: %s\n- Last green: %s\n\nYour commits in the range:\n%s\n\nIf it is yours: fix it, rebase, push. If not: tell %s. One note per red (spec 133 action 7).' \
-      "$job" "$fr_rid" "$fr_sha" "$job" "${sig:0:200}" "${run:-run $fr_rid, job $fr_jid}" \
-      "$green" "$mine" "$to")
+    if _crn_exited "$id"; then
+      echo "skip retired $id: no lane note for $job (the holder gets a re-open line)" >&2
+      gone="$gone $id"; continue
+    fi
+    mapfile -t shas < <(awk -F'\t' -v i="$id" '$1 == i { print $2 }' "$tmp/hits")
+    mine=$(git -C "$top" log --no-walk --format='- %h %s' "${shas[@]}")
+    body=$(printf '## CI red on master: %s\n\nA job on master is red since run %s (sha %s), and your lane made a commit in its suspect range.\n\n%s\n\nYour commits in the range:\n%s\n\nIf it is yours: fix it, rebase, push. If not: tell %s. One note per red (spec 133 action 7).\n\n%s' \
+      "$job" "$fr_rid" "$fr_sha" "$facts" "$mine" "$to" "$(_crn_evidence "$tmp" "$top" "$fr_jid" "${shas[@]}")")
     _crn_send_lane "$id" "${to%@*}" "$body" && told=$((told + 1))
   done
+  # shellcheck disable=SC2086 # $gone is a list of ids
+  [[ -z "$gone" ]] || _crn_reopen "$tmp" "$top" "$to" "$job" "$fr_jid" "$fr_rid" "$fr_sha" "$facts" $gone
   printf '%s\t%s\t%s\n' "$job" "$fr_sha" "$fr_rid" >>"$lstate"
   echo "$told"
+}
+
+# _crn_reopen <tmp> <top> <to> <job> <job id> <run> <first red sha> <facts>
+# <lane id>... - ONE blocker to the dispatch holder for the suspect lanes of
+# this box that have exited: a Re-open line per lane (id, issue key, brief),
+# its commits, the excerpt and the diff. A blocker to the holder is an ask, so
+# it has the ask id do_spl_spawn_enqueue wants. No re-place action exists for
+# an exited lane (do_spl_agent_restart refuses a retired id).
+_crn_reopen() {
+  local tmp="$1" top="$2" to="$3" job="$4" jid="$5" rid="$6" sha="$7" facts="$8" id list="" rc=0 body
+  local -a shas all=()
+  shift 8
+  for id in "$@"; do
+    mapfile -t shas < <(awk -F'\t' -v i="$id" '$1 == i { print $2 }' "$tmp/hits")
+    all+=("${shas[@]}")
+    list+="$(_crn_reopen_line "$top" "$id" "${shas[@]}")"$'\n'"$(git -C "$top" log --no-walk --format='  - %h %s' "${shas[@]}")"$'\n'
+  done
+  body=$(printf '## CI red on master, its lane has exited: re-open: %s\n\nRed since run %s (sha %s). The lane(s) below made a commit in its suspect range and have exited, so they got no note.\n\n%s\n\n%s\nIf the commit is the cause: place a fix lane on the SAME issue. Copy the brief to a new slug, put this red on top, keep its `Issue:` line, then `cd csi-spl-orc && ASK_ID=<this ask> SPAWN_CLASS=ci SPAWN_PLACE=<vendor>:<slug> ./run -a do_spl_spawn_enqueue`. One note per red (spec 131 C2).\n\n%s' \
+    "$job" "$rid" "$sha" "$facts" "$list" "$(_crn_evidence "$tmp" "$top" "$jid" "${all[@]}")")
+  _crn_send "$to" "$body" || rc=$?
+  # spool-send.sh exits 5, 6 and 7 after it delivered the message
+  case "$rc" in 0|5|6|7) ;; *) echo "WARN ci-red-note: the re-open note for $* ($job) was not sent to $to (rc $rc)" >&2 ;; esac
+}
+
+# _crn_reopen_line <top> <lane id> <sha>... - "- Re-open: lane <id>, issue
+# <key>, brief <path>" from the lane's retired spool dir: the newest generation
+# (.retired/<id>.<spawned-utc>) spawned before its last suspect commit, else
+# the oldest one. No key recorded: the commit subjects' first one.
+_crn_reopen_line() {
+  local top="$1" id="$2" sr="${SPOOL_ROOT:-/var/spool-hub}/.retired" d pick="" key="" at lib box brief
+  shift 2
+  at=$(TZ=UTC git -C "$top" log --no-walk --date=format-local:%Y%m%dT%H%M%SZ --format=%cd "$@" | sort | tail -n 1)
+  for d in "$sr/$id".*; do
+    [[ -d "$d" ]] || continue
+    [[ -z "$pick" || ! "${d##*.}" > "$at" ]] && pick="$d"
+  done
+  lib="${CI_RED_NOTE_ISSUE_LIB:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/csi-spl-orc/src/bash/features/spawn-agents/lib/lane-issue.inc.sh}"
+  # shellcheck source=/dev/null
+  [[ -n "$pick" && -r "$lib" ]] && key=$(source "$lib" >/dev/null 2>&1 && li_key_of_agent "$sr" "${pick##*/}")
+  [[ -n "$key" ]] || key=$(git -C "$top" log --no-walk --format=%s "$@" | grep -oE 'SPL-[0-9]+' | sed -n 1p)
+  box="${CI_RED_NOTE_BOX:-$(_crn_box)}"
+  brief="none recorded"
+  [[ -n "$pick" && -s "$pick/lifetime/brief.md" ]] && brief="$pick/lifetime/brief.md"
+  printf -- '- Re-open: lane %s%s (exited), issue %s, brief %s' "$id" "${box:+@$box}" "${key:-none recorded}" "$brief"
+}
+
+# _crn_exited <id> - 0 when the lane has exited: retired on this box, however
+# long ago, and not live here again. An id with no retirement row is not
+# called exited.
+_crn_exited() {
+  SPOOL_ID_QUARANTINE_H=876000 _crn_retired "$1"
 }
 
 # _crn_hits <tmp> <top> <job> <first red sha> <last green sha> - "<lane
@@ -303,7 +433,27 @@ _crn_hits() {
   git -C "$top" log --format=%H -n 30 "${range[@]}" -- "$dir" .github >"$tmp/suspects" 2>/dev/null
   [[ -s "$tmp/suspects" ]] || git -C "$top" log --format=%H -n 30 "${range[@]}" -- >"$tmp/suspects" 2>/dev/null
   [[ -f "$tmp/lane-shas" ]] || _crn_lane_shas "$top" >"$tmp/lane-shas"
-  awk -F'\t' 'NR == FNR { s[$1] = 1; next } ($1 in s) { print $2 "\t" $1 }' "$tmp/suspects" "$tmp/lane-shas" | sort -u
+  [[ -f "$tmp/gone-shas" ]] || _crn_gone_shas "$top" >"$tmp/gone-shas"
+  awk -F'\t' 'FILENAME == ARGV[1] { s[$1] = 1; next } ($1 in s) { print $2 "\t" $1 }' \
+    "$tmp/suspects" "$tmp/lane-shas" "$tmp/gone-shas" | sort -u
+}
+
+# _crn_gone_shas <top> - "<sha>\t<agent id>" for every commit an exited lane
+# with no branch left put on master: the ranges of lifetime/push-master/
+# pushes.log in its retired spool dir (do_spl_push_master writes one per
+# landed push). Read for the notes only, never for the revert branch.
+_crn_gone_shas() {
+  local f id range
+  for f in "${SPOOL_ROOT:-/var/spool-hub}"/.retired/*/lifetime/push-master/pushes.log; do
+    [[ -r "$f" ]] || continue
+    id="${f%/lifetime/*}"; id="${id##*/}"; id="${id%%.*}"
+    [[ "$id" =~ ^[a-z]-[0-9]{3,}$ ]] || continue
+    [[ -z "$(git -C "$1" for-each-ref --count=1 "refs/heads/$id-*" 2>/dev/null)" ]] && _crn_exited "$id" || continue
+    while read -r _ range; do
+      [[ "$range" =~ ^[0-9a-f]{40}\.\.[0-9a-f]{40}$ ]] || continue
+      git -C "$1" rev-list "$range" -- 2>/dev/null | sed "s/\$/\t$id/"
+    done <"$f"
+  done
 }
 
 # _crn_retired <id> - 0 when the spool bounces a send to <id>: the check
@@ -321,12 +471,12 @@ _crn_retired() {
 }
 
 # _crn_dead_lanes <tmp> <top> <job> <first red sha> <last green sha> - the
-# suspect lanes of the job, comma-separated, when EVERY one of them is
-# retired (no live lane is told); else nothing.
+# suspect lanes of the job, comma-separated, when EVERY one of them has
+# exited (no live lane is told); else nothing.
 _crn_dead_lanes() {
   local id dead=""
   for id in $(_crn_hits "$@" | cut -f1 | sort -u); do
-    _crn_retired "$id" || return 0
+    _crn_exited "$id" || return 0
     dead="${dead:+$dead, }$id"
   done
   printf '%s' "$dead"
@@ -361,18 +511,19 @@ _crn_send_lane() {
 
 # ---- the revert branch (spec 206 F5, row R07, SPL-7815) ---------------------
 
-# _crn_revert_cnf <key> <env value> - a value of cnf
-# env.ops_alarms.ci_red_revert (after_min, land_min): the env value wins, else
+# _crn_revert_cnf <key> <env value> [<block>] - a value of cnf
+# env.ops_alarms.<block> (ci_red_revert: after_min, land_min, the default;
+# ci_red_note: the caps of the notes): the env value wins, else
 # the cnf; nothing (rc 1) when neither holds a number. No default in code: the
 # owner's choice is a cnf change (spec 206 open point 2).
 _crn_revert_cnf() {
   local v="$2" cnf
   if [[ -z "$v" ]]; then
     cnf="${CI_RED_REVERT_CNF:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/csi-spl-cnf/csi-spl/all.env.yaml}"
-    v="$(awk -v k="$1:" '
+    v="$(awk -v k="$1:" -v blk="^    ${3:-ci_red_revert}:" '
       /^[^ #]/ { e = ($0 ~ /^env:/); a = 0; r = 0; next }
       e && /^  [^ #]/ { a = ($0 ~ /^  ops_alarms:/); r = 0; next }
-      a && /^    [^ #]/ { r = ($0 ~ /^    ci_red_revert:/); next }
+      a && /^    [^ #]/ { r = ($0 ~ blk); next }
       r && $1 == k { print $2; exit }
     ' "$cnf" 2>/dev/null)"
   fi

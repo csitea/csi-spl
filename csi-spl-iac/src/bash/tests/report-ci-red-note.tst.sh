@@ -32,14 +32,15 @@
 #  14. no mark file (the first tick on a box) -> read as today, the mark written
 #  15. the lane path: the same re-run on the R2 lane tree -> 0 lane notes, the
 #      lane state unchanged
-#  16. a retired lane (this box's registry.retired.tsv, inside the 24 h
-#      quarantine: what spool-send.sh bounces) gets no lane note and one
-#      `skip retired <id>` line; a live lane of the same red is still told
+#  16. an exited lane (a row in this box's registry.retired.tsv, not live
+#      again) gets no lane note and one `skip retired <id>` line; the holder
+#      gets a re-open line for it; a live lane of the same red is still told
 #      (the control: the skip is per id, not per red)
-#  17. every suspect lane retired -> 0 lane notes, and the holder's one
-#      blocker says "Suspect lane(s) <ids> retired" once over two ticks
-#  18. retired 30 h ago (quarantine over), or retired but registered on this
-#      box again -> told: the skip keys on what the spool refuses, nothing more
+#  17. every suspect lane exited -> 0 lane notes; over two ticks the holder
+#      gets the red note ("Suspect lane(s) <ids> retired") and ONE re-open
+#      note naming both lanes
+#  18. retired 30 h ago (quarantine over) is exited all the same; retired but
+#      registered on this box again -> told, no re-open line
 #   CONTROL a. the state file wiped before every tick -> 3 sends for 3 ticks
 #              of the same red, so check 1 FAILS without the streak key
 #   CONTROL b. the annotation hidden -> "no FAIL line", so check 7 FAILS
@@ -81,6 +82,22 @@
 #      delete keeps the row, and the next green tick deletes it
 #  CONTROL g. the delete planted away (_crn_revert_drop returns 0): the
 #             branch stays after the green, so check 29 FAILS without it
+#  THE EXCERPT, THE DIFF AND THE RE-OPEN NOTE (SPL-8331)
+#  30. the lane note holds the log around its first FAIL line (60 lines of a
+#      500-line log, the FAIL line and both neighbours in, the first and the
+#      last line out, no timestamp), the --stat and the diff of the suspect
+#      commit; the diff of a 2000-line commit is cut at the cnf's 8192 bytes
+#      and says so
+#  31. caps of 5 lines / 200 bytes / 300 bytes hold, the FAIL line stays in
+#  32. a log with no FAIL line -> its end; no caps in the cnf -> the note is
+#      sent, "(no excerpt" and "(no diff" in their place
+#  33. an exited lane: the holder's blocker has "Re-open: lane <id>@<box>
+#      (exited), issue <key>, brief <path>" of the generation that made the
+#      commit, the excerpt and the diff; the holder on another box still gets
+#      it, from this box, once over two ticks
+#  34. the exited lane's branch is gone: found from its pushes.log
+#  CONTROL h. _crn_exited planted to 1: no re-open line, so 33 FAILS without it
+#  CONTROL i. the pushes.log removed: no re-open line, so 34 FAILS without it
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -390,24 +407,28 @@ t4() { : >"$STATE"; : >"$T/hwm"; : >"$CRN_SENT"; : >"$LS"; TREE="$R4" LSTATE="$L
 : >"$RET"; ret c-555 1
 t4
 if [[ "$(lanes)" == 1 ]] && grep -q 'to=c-666 kind=note' "$CRN_SENT" && ! grep -q 'to=c-555' "$CRN_SENT" \
+   && [[ "$(grep -c '^- Re-open: lane ' "$CRN_SENT")" == 1 ]] && grep -q '^- Re-open: lane c-555@b1 (exited)' "$CRN_SENT" \
    && grep -q '^skip retired c-555: ' "$T/out" && ! grep -q 'skip retired c-666' "$T/out" \
    && ! grep -q 'Suspect lane(s)' "$CRN_SENT"; then
-  pass "16. c-555 retired 1 h ago: no lane note, one 'skip retired c-555' line; live c-666 still told; no dead-lanes line"
+  pass "16. c-555 retired 1 h ago: no lane note, one 'skip retired c-555' line; the holder a re-open line for it; live c-666 still told; no dead-lanes line"
 else
   fail "16. retired lane: $(lanes) lane notes"; sed 's/^/    | /' "$CRN_SENT" "$T/out"
 fi
 ret c-666 2
 t4; TREE="$R4" LSTATE="$LS" tick
-if [[ "$(lanes)" == 0 && "$(sends)" == 1 && "$(grep -c '^Suspect lane(s) c-555, c-666 retired' "$CRN_SENT")" == 1 ]]; then
-  pass "17. every suspect lane retired: 0 lane notes, the one holder blocker says 'Suspect lane(s) c-555, c-666 retired' once over 2 ticks"
+if [[ "$(lanes)" == 0 && "$(sends)" == 2 && "$(grep -c '^Suspect lane(s) c-555, c-666 retired' "$CRN_SENT")" == 1 \
+   && "$(grep -c '^## CI red on master, its lane has exited: re-open: ' "$CRN_SENT")" == 1 \
+   && "$(grep -c '^- Re-open: lane c-\(555\|666\)@b1 (exited)' "$CRN_SENT")" == 2 ]]; then
+  pass "17. every suspect lane retired: 0 lane notes; over 2 ticks the holder gets 'Suspect lane(s) c-555, c-666 retired' once and one re-open note naming both"
 else
   fail "17. all retired: $(lanes) lane notes, $(sends) blockers"; sed 's/^/    | /' "$CRN_SENT" "$T/out"
 fi
 : >"$RET"; ret c-555 30; ret c-666 1
 printf 'b1: c-666@b1\tclaude\n' >"$T/spool/registry.tsv"
 t4
-if [[ "$(lanes)" == 2 ]] && ! grep -q 'skip retired' "$T/out" && ! grep -q 'Suspect lane(s)' "$CRN_SENT"; then
-  pass "18. retired 30 h ago, and retired but registered here again: both told, no skip line"
+if [[ "$(lanes)" == 1 ]] && grep -q 'to=c-666 kind=note' "$CRN_SENT" && ! grep -q 'skip retired c-666\|Re-open: lane c-666' "$T/out" "$CRN_SENT" \
+   && grep -q '^- Re-open: lane c-555@b1 (exited)' "$CRN_SENT"; then
+  pass "18. retired 30 h ago: a re-open line, no lane note; retired but registered here again: told, no re-open line"
 else
   fail "18. quarantine over / registered again: $(lanes) lane notes"; sed 's/^/    | /' "$CRN_SENT" "$T/out"
 fi
@@ -570,6 +591,89 @@ PLANT='_crn_revert_drop() { return 0; }' gtick
 [[ -n "$(rvbr)" ]] \
   && pass "CONTROL g. with _crn_revert_drop planted to 0 the branch stays after the green, so 29 FAILS without the delete" \
   || fail "CONTROL g. the branch went without _crn_revert_drop: 29 proves less"
+
+# --- 30..34. the excerpt, the diff, the re-open note (SPL-8331) --------------------
+# R5: c-801 (live) lands one orc commit: a 2000-line file. Run 999 red, 998 green.
+R5="$T/repo5"; mkdir -p "$R5/csi-spl-orc"
+g5() { git -c user.name=t -c user.email=t@example.com -C "$R5" "$@"; }
+g5 init -q -b master
+echo 0 >"$R5/csi-spl-orc/a"; g5 add -A; g5 commit -qm "base"
+G5=$(g5 rev-parse HEAD)
+g5 checkout -qb c-801-big; seq -f 'big line %g' 2000 >"$R5/csi-spl-orc/big"; g5 add -A; g5 commit -qm "fix(orc, SPL-9100): a big change"
+g5 checkout -q master; g5 merge -q --ff-only c-801-big
+H5=$(g5 rev-parse HEAD)
+jobs 998 "$(job 9980 "$ORC" success)"; jobs 999 "$(job 9990 "$ORC" failure)"
+echo '{"html_url":"https://ci.example.org/run/999/job/9990"}' >"$T/api/job-9990.json"
+log5() { seq 500 | sed -e "s/^/2026-01-05T10:00:02.1234567Z step /" -e "s/step 250\$/$1/" >"$T/api/log-9990.txt"; }
+t5() {
+  runs "$(row 999 failure 10 "$H5")" "$(row 998 success 0 "$G5")"
+  : >"$STATE"; : >"$T/hwm"; : >"$CRN_SENT"; : >"$T/lane5.tsv"; TREE="$R5" LSTATE="$T/lane5.tsv" tick
+}
+# block <n> <to> - the n-th fenced block (1 the log, 2 the diff) of the send to <to>
+block() {
+  awk -v n="$1" -v to="to=$2" '/^SEND /{ on = ($3 == to); f = 0; next }
+    on && /^~~~~~~~~/{ f++; next } on && f == 2 * n - 1' "$CRN_SENT"
+}
+log5 'FAIL: the big case broke'
+t5
+block 1 c-801 >"$T/b1"; block 2 c-801 >"$T/b2"
+if [[ "$(lanes)" == 1 && "$(wc -l <"$T/b1")" == 60 ]] && grep -qx 'FAIL: the big case broke' "$T/b1" \
+   && grep -qx 'step 249' "$T/b1" && grep -qx 'step 251' "$T/b1" && ! grep -qxE 'step (1|500)' "$T/b1" && ! grep -q '2026-01-05T' "$T/b1" \
+   && grep -qE '^ csi-spl-orc/big +\| 2000 \++$' "$T/b2" && grep -qx '+big line 1' "$T/b2" && ! grep -qx '+big line 2000' "$T/b2" \
+   && grep -qE '^\[cut at 8192 of [0-9]+ bytes: git show <sha>\]$' "$T/b2" && (( $(wc -c <"$T/b2") < 8192 + 80 )); then
+  pass "30. the lane note: 60 of 500 log lines around the FAIL line, the commit's --stat and its diff cut at 8192 bytes"
+else
+  fail "30. excerpt $(wc -l <"$T/b1") lines, diff $(wc -c <"$T/b2") bytes"; head -c 3000 "$CRN_SENT" | sed 's/^/    | /'; sed 's/^/    | /' "$T/out"
+fi
+export CI_RED_NOTE_EXCERPT_LINES=5 CI_RED_NOTE_DIFF_BYTES=300
+t5; block 1 c-801 >"$T/b1"; block 2 c-801 >"$T/b2"; n31=$(wc -l <"$T/b1")
+CI_RED_NOTE_EXCERPT_LINES=60 CI_RED_NOTE_EXCERPT_BYTES=200 t5; block 1 c-801 >"$T/b3"
+unset CI_RED_NOTE_EXCERPT_LINES CI_RED_NOTE_DIFF_BYTES
+if [[ "$n31" == 5 ]] && grep -qx 'FAIL: the big case broke' "$T/b1" && grep -q '^\[cut at 300 of ' "$T/b2" && (( $(wc -c <"$T/b2") < 300 + 80 )) \
+   && grep -qx 'FAIL: the big case broke' "$T/b3" && (( $(wc -c <"$T/b3") <= 200 )); then
+  pass "31. caps of 5 lines, 200 bytes and 300 diff bytes hold, the FAIL line stays in"
+else
+  fail "31. $n31 lines, $(wc -c <"$T/b3") log bytes, $(wc -c <"$T/b2") diff bytes"; sed 's/^/    | /' "$T/b1" "$T/b3" "$T/b2"
+fi
+log5 'step 250'
+t5; block 1 c-801 >"$T/b1"
+CI_RED_REVERT_CNF="$T/cnf-none.yaml" t5
+if grep -qx 'step 500' "$T/b1" && [[ "$(wc -l <"$T/b1")" == 60 && "$(lanes)" == 1 ]] \
+   && grep -q '^(no excerpt: cnf env.ops_alarms.ci_red_note' "$CRN_SENT" && grep -q '^(no diff: cnf env.ops_alarms.ci_red_note' "$CRN_SENT"; then
+  pass "32. no FAIL line: the last 60 log lines; no caps in the cnf: the note still goes, saying there is no excerpt and no diff"
+else
+  fail "32. $(wc -l <"$T/b1") lines, $(lanes) lane notes"; sed 's/^/    | /' "$T/b1" "$T/out"
+fi
+log5 'FAIL: the big case broke'
+# c-801 exits: two generations of the id, the older one made the commit
+gen() { mkdir -p "$T/spool/.retired/c-801.$1/lifetime/push-master"; echo "$2" >"$T/spool/.retired/c-801.$1/lifetime/issue"; echo "# brief $2" >"$T/spool/.retired/c-801.$1/lifetime/brief.md"; }
+gen 20200101T000000Z SPL-9100; gen 20990101T000000Z SPL-9999
+: >"$RET"; ret c-801 1
+reopen() { grep -c '^## CI red on master, its lane has exited: re-open: ' "$CRN_SENT"; }
+LINE33="- Re-open: lane c-801@b1 (exited), issue SPL-9100, brief $T/spool/.retired/c-801.20200101T000000Z/lifetime/brief.md"
+TO=c-900@other t5; TO=c-900@other TREE="$R5" LSTATE="$T/lane5.tsv" tick
+block 1 c-900@other >"$T/b1"; block 2 c-900@other >"$T/b2"
+if [[ "$(lanes)" == 0 && "$(sends)" == 1 && "$(reopen)" == 1 ]] && grep -qxF -- "$LINE33" "$CRN_SENT" \
+   && grep -q 'do_spl_spawn_enqueue' "$CRN_SENT" && grep -qx 'FAIL: the big case broke' "$T/b1" && grep -qx '+big line 1' "$T/b2"; then
+  pass "33. an exited lane: the holder (on another box) gets one blocker over 2 ticks: lane, issue key, the right generation's brief, the log and the diff"
+else
+  fail "33. $(lanes) lane notes, $(sends) blockers, $(reopen) re-open"; head -c 3000 "$CRN_SENT" | sed 's/^/    | /'; sed 's/^/    | /' "$T/out"
+fi
+TO=c-900@other PLANT='_crn_exited() { return 1; }' t5
+[[ "$(reopen)" == 0 ]] \
+  && pass "CONTROL h. with _crn_exited planted to 1 there is no re-open note, so 33 FAILS without it" \
+  || fail "CONTROL h. a re-open note without _crn_exited: 33 proves less"
+g5 branch -qD c-801-big
+echo "2026-01-05T10:00:00Z $G5..$H5" >"$T/spool/.retired/c-801.20200101T000000Z/lifetime/push-master/pushes.log"
+TO=c-900@other t5
+[[ "$(reopen)" == 1 && "$(lanes)" == 0 ]] && grep -qxF -- "$LINE33" "$CRN_SENT" \
+  && pass "34. the branch gone: the lane is found from its retired pushes.log, the same re-open line" \
+  || { fail "34. branch gone: $(reopen) re-open"; head -c 2000 "$CRN_SENT" | sed 's/^/    | /'; sed 's/^/    | /' "$T/out"; }
+rm "$T/spool/.retired/c-801.20200101T000000Z/lifetime/push-master/pushes.log"
+TO=c-900@other t5
+[[ "$(reopen)" == 0 ]] \
+  && pass "CONTROL i. no branch and no pushes.log: no re-open note, so 34 FAILS without it" \
+  || fail "CONTROL i. a re-open note without the pushes.log: 34 proves less"
 
 if [[ $fails -eq 0 ]]; then
   echo "PASS: all report-ci-red-note.tst.sh assertions"

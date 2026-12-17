@@ -90,6 +90,7 @@ has "a conflict is aborted and reported" "CONFLICT c-052 rebase onto origin/mast
 eq "the conflicted branch is unchanged" "$h52" "$(git -C "$W/c-052" rev-parse HEAD)"
 check "no rebase is left in progress" test ! -d "$(git -C "$W/c-052" rev-parse --absolute-git-dir)/rebase-merge"
 has "the conflict is noted to the lane" "--to c-052 --kind note --no-ask --body REBASE-CONFLICT" "$(cat "$SENT")"
+has "the note says abort + BLOCKED, never resolve alone (owner msg 4fd9909e)" "Stop, do not resolve it: post BLOCKED BY rebase conflict with origin/master IN <your topic>, BECAUSE <files> and send the same line to the orchestrator" "$(cat "$SENT")"
 has "a running pre-push gate is skipped" "SKIP c-053 its check runs (pre-push pid $$)" "$out"
 eq "the gated lane is untouched" "$h53" "$(git -C "$W/c-053" rev-parse HEAD)"
 has "a shared file on another lane's branch is an OVERLAP" "c-050 OVERLAP review/c-090-x c-090 a.txt" "$out"

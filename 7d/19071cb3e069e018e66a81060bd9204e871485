@@ -1,0 +1,6 @@
+Lay-What: The monthly message limit of a workspace is now one hundred times higher.
+Lay-How: The limit setting was raised and the saved settings now match the running service.
+Lay-Why: The busiest workspace hit the old limit, and every message after it was refused.
+Tech-What: cnf SPOOL_HUB_QUOTA_MESSAGES_PER_MONTH 100000 -> 10000000, in env yaml and the step 030 tfvars.
+Tech-How: The Cloud Run hubs were updated with gcloud run services update; this commit makes cnf and tfvars agree so the next apply keeps it.
+Tech-Why: The quota was sized for a small fleet; t1 reached 100000 messages on 12-17 at 04:29Z and the hub refused writes.

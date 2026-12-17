@@ -533,7 +533,7 @@ func (s *Server) browserMovedRefusal(ctx context.Context, tenant, taskID, hum st
 	_, red, err := s.taskFirstOrMoved(ctx, tenant, taskID)
 	switch {
 	case err != nil:
-		s.o.Log.Error().Err(err).Str("task_id", taskID).Msg("moved check")
+		errOrStopped(ctx, &s.o.Log).Err(err).Str("task_id", taskID).Msg("moved check")
 		return movedCheckFailed()
 	case red != nil:
 		return s.movedRefusal(red, s.dstMember(ctx, red, hum))
@@ -560,7 +560,7 @@ func (s *Server) topicMovedAnswer(w http.ResponseWriter, r *http.Request, tenant
 	_, red, err := s.taskFirstOrMoved(r.Context(), tenant, task)
 	switch {
 	case err != nil:
-		s.o.Log.Error().Err(err).Str("task_id", task).Msg("moved check")
+		errOrStopped(r.Context(), &s.o.Log).Err(err).Str("task_id", task).Msg("moved check")
 		writeErr(w, http.StatusInternalServerError, "internal", "topic unavailable")
 		return true
 	case red == nil:

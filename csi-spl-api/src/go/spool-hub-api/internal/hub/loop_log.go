@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"sync"
 
 	"github.com/rs/zerolog"
@@ -48,6 +49,29 @@ func (l *loopLog) ok(log *zerolog.Logger, site, tenant, box string) {
 	if was {
 		withBox(log.Info().Bool("recovered", true).Int("failures", n).Str("tenant", tenant), box).Msg(site)
 	}
+}
+
+// stopped logs a loop call whose own context has ended as one INFO line with
+// stopped=true and counts no failure; false on a live context. The hub's
+// shutdown cancels the relay tick mid-pass, so err is the stop, not a failed
+// read (SPL-8155, as reconcileStopped, SPL-8159): on prd 2026-12-16 a
+// rollout's 56 `context canceled` ERROR lines paged the error_logs policy.
+func stopped(ctx context.Context, log *zerolog.Logger, site, tenant, box string, err error) bool {
+	if ctx.Err() == nil {
+		return false
+	}
+	withBox(errOrStopped(ctx, log).Err(err).Str("tenant", tenant), box).Msg(site)
+	return true
+}
+
+// errOrStopped is log.Error(), or an INFO event with stopped=true once the
+// caller's own context has ended (the client went away, the hub shuts down).
+// A failure on a live context stays ERROR, whatever its own error says.
+func errOrStopped(ctx context.Context, log *zerolog.Logger) *zerolog.Event {
+	if ctx.Err() != nil {
+		return log.Info().Bool("stopped", true)
+	}
+	return log.Error()
 }
 
 func withBox(ev *zerolog.Event, box string) *zerolog.Event {

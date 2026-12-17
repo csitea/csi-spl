@@ -135,6 +135,7 @@ func newPipeRelay(t *testing.T, tenants int, err error) (*pipeStore, *flakyRelay
 			e.srv.Relay(context.Background())
 		}
 	}
+	f.run = e.srv.Relay
 	return p, f
 }
 
@@ -189,6 +190,43 @@ func TestRelayLoopAllWorkspacesFailingLogsOneLinePerPass(t *testing.T) {
 	if n := countField(f, "workspaces", 3); n != 2*len(relayLoopSites) {
 		t.Errorf("%d summary lines carry workspaces=3, want %d", n, 2*len(relayLoopSites))
 	}
+}
+
+// SPL-8155: a relay tick whose own context has ended (the hub's shutdown
+// cancels it mid-tick) logs no ERROR: on prd 2026-12-16T08:00Z..08:35Z all 56
+// error lines were `context canceled` from these loops, and they paged the
+// error_logs policy. Its failures are not counted either, so the next real
+// failure on a live context still logs ERROR. CONTROL: before the fix every
+// site logged one ERROR on the stopped tick.
+func TestRelayLoopStoppedContextLogsNoError(t *testing.T) {
+	p, f := newPipeRelay(t, 1, context.Canceled)
+	p.down.Store(true)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	f.run(ctx)
+	got := f.levels(t)
+	for _, site := range relayLoopSites {
+		if len(got[site]) != 0 {
+			t.Errorf("%q: %v on a stopped tick, want no ERROR or WARN line", site, got[site])
+		}
+	}
+	if n := countStopped(f); n != len(relayLoopSites) {
+		t.Errorf("%d stopped INFO lines, want %d (one per site)", n, len(relayLoopSites))
+	}
+	f.tick(1, 16*time.Second)
+	got = f.levels(t)
+	for _, site := range relayLoopSites {
+		if got[site]["error"] != 1 {
+			t.Errorf("%q: %v on a live failing tick after the stop, want 1 ERROR", site, got[site])
+		}
+	}
+}
+
+// countStopped counts the INFO lines that carry stopped=true.
+func countStopped(f *flakyRelay) int {
+	f.log.mu.Lock()
+	defer f.log.mu.Unlock()
+	return bytes.Count(f.log.w.Bytes(), []byte(`"stopped":true`))
 }
 
 // countField counts the log lines whose JSON field key is n.

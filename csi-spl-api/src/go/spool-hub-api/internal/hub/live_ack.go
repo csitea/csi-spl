@@ -67,7 +67,7 @@ func (s *Server) escalateNacked(ctx context.Context, tenants []string, now time.
 			return la.NackedPosts(ctx, tenant, now.Add(-relaySweepWindow), now.Add(-nackSettle), relaySweepMax)
 		})
 		if err != nil {
-			s.relayDue.loops.fail(&s.o.Log, "relay nacked posts", tenant, "", err)
+			s.relayDue.loops.fail(ctx, &s.o.Log, "relay nacked posts", tenant, "", err)
 			continue
 		}
 		s.relayDue.loops.ok(&s.o.Log, "relay nacked posts", tenant, "")

@@ -389,6 +389,7 @@ type flakyRelay struct {
 	st   *flakyStore
 	log  *syncWriter
 	tick func(n int, step time.Duration)
+	run  func(ctx context.Context) // one relay tick on ctx, the clock unmoved
 }
 
 func newFlakyRelay(t *testing.T) *flakyRelay {

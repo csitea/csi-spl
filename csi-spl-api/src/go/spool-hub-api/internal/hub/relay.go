@@ -134,7 +134,7 @@ func (s *Server) Relay(ctx context.Context) {
 			return fb.UnheardPosts(ctx, tenant, now.Add(-relaySweepWindow), now.Add(-relaySweepGrace), relaySweepMax)
 		})
 		if err != nil {
-			s.relayDue.loops.fail(&s.o.Log, "relay unheard posts", tenant, "", err)
+			s.relayDue.loops.fail(ctx, &s.o.Log, "relay unheard posts", tenant, "", err)
 			continue
 		}
 		s.relayDue.loops.ok(&s.o.Log, "relay unheard posts", tenant, "")
@@ -186,7 +186,7 @@ func (s *Server) escalateUnanswered(ctx context.Context, fb store.Fallbacks, ten
 			return fb.UnansweredPosts(ctx, tenant, now.Add(-unansweredWindow), now.Add(-s.o.UnansweredGrace), relaySweepMax)
 		})
 		if err != nil {
-			s.relayDue.loops.fail(&s.o.Log, "relay unanswered posts", tenant, "", err)
+			s.relayDue.loops.fail(ctx, &s.o.Log, "relay unanswered posts", tenant, "", err)
 			continue
 		}
 		s.relayDue.loops.ok(&s.o.Log, "relay unanswered posts", tenant, "")
@@ -219,7 +219,7 @@ func (s *Server) reescalate(ctx context.Context, fb store.Fallbacks, tenants []s
 			return fb.ReescalatablePosts(ctx, tenant, now.Add(-unansweredWindow), now.Add(-s.o.ReescalateEvery), now.Add(-s.o.UnansweredGrace), s.o.ReescalateMax, relaySweepMax)
 		})
 		if err != nil {
-			s.relayDue.loops.fail(&s.o.Log, "relay reescalatable posts", tenant, "", err)
+			s.relayDue.loops.fail(ctx, &s.o.Log, "relay reescalatable posts", tenant, "", err)
 			continue
 		}
 		s.relayDue.loops.ok(&s.o.Log, "relay reescalatable posts", tenant, "")
@@ -242,7 +242,7 @@ func (s *Server) reescalate(ctx context.Context, fb store.Fallbacks, tenants []s
 func (s *Server) pushQueued(ctx context.Context, x *session) int {
 	q, err := retryRead(func() ([]store.Queued, error) { return s.o.Store.QueuedFor(ctx, x.tenant, x.box, s.o.Now()) })
 	if err != nil {
-		s.relayDue.loops.fail(&s.o.Log, "relay queue", x.tenant, x.box, err)
+		s.relayDue.loops.fail(ctx, &s.o.Log, "relay queue", x.tenant, x.box, err)
 		return 0
 	}
 	s.relayDue.loops.ok(&s.o.Log, "relay queue", x.tenant, x.box)
@@ -266,7 +266,7 @@ func (s *Server) pushQueuedSet(ctx context.Context, tenant string, xs []*session
 	}
 	rows, err := retryRead(func() (map[string][]store.Queued, error) { return qs.QueuedForBoxes(ctx, tenant, boxes, s.o.Now()) })
 	if err != nil {
-		s.relayDue.loops.fail(&s.o.Log, "relay queue", tenant, "", err)
+		s.relayDue.loops.fail(ctx, &s.o.Log, "relay queue", tenant, "", err)
 		return sent
 	}
 	s.relayDue.loops.ok(&s.o.Log, "relay queue", tenant, "")

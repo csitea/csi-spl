@@ -91,7 +91,7 @@ func (s *Server) backfillBox(ctx context.Context, tenant, box string) {
 	}
 	seats, err := retryRead(func() ([]store.BackfillSeat, error) { return bf.PendingBackfills(ctx, tenant, box) })
 	if err != nil {
-		s.relayDue.backfills.fail(&s.o.Log, "pending back-fills", tenant, box, err)
+		s.relayDue.backfills.fail(ctx, &s.o.Log, "pending back-fills", tenant, box, err)
 		return
 	}
 	s.relayDue.backfills.ok(&s.o.Log, "pending back-fills", tenant, box)

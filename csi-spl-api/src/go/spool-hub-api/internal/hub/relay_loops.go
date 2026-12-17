@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"sort"
 	"sync"
 
@@ -62,8 +63,13 @@ func (r *relayLoops) begin() {
 	r.depth++
 }
 
-// fail is loopLog.fail, held until the pass ends.
-func (r *relayLoops) fail(log *zerolog.Logger, site, tenant, box string, err error) {
+// fail is loopLog.fail, held until the pass ends. A call whose ctx has ended
+// logs INFO at once and counts as a call, not a failure (stopped).
+func (r *relayLoops) fail(ctx context.Context, log *zerolog.Logger, site, tenant, box string, err error) {
+	if stopped(ctx, log, site, tenant, box, err) {
+		r.note(site, nil)
+		return
+	}
 	if r.note(site, &loopFail{tenant: tenant, box: box, err: err}) {
 		return
 	}

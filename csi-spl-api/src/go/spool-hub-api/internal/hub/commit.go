@@ -56,7 +56,7 @@ func (s *Server) pushUnacked(ctx context.Context, x *session, sentBefore time.Ti
 	now := s.o.Now()
 	q, err := retryRead(func() ([]store.Queued, error) { return a.UnackedFor(ctx, x.tenant, x.box, now, sentBefore) })
 	if err != nil {
-		s.relayDue.loops.fail(&s.o.Log, "unacked rows", x.tenant, x.box, err)
+		s.relayDue.loops.fail(ctx, &s.o.Log, "unacked rows", x.tenant, x.box, err)
 		return 0
 	}
 	s.relayDue.loops.ok(&s.o.Log, "unacked rows", x.tenant, x.box)

@@ -145,6 +145,27 @@ burst on 2026-10-22T22:38Z where every loop logged once per workspace, and
   once and logs nothing; an unsafe one is read once; 3 failing workspaces
   log 1 line per site per pass).
 
+### 6.2 A stopped context is not an error (SPL-8155)
+
+The alert of 2026-12-16T08:15Z on prd was a rollout, not a fault: all 56
+error lines of 08:00Z..08:35Z were `context canceled` from the relay loops
+(`relay unheard posts`, `unacked rows`, `relay queue`, `relay nacked
+posts`), each one a read the hub's shutdown cancelled mid-tick. On
+2026-12-17 in the one minute 08:57Z, 74 more were `moved check` reads whose browser
+had gone.
+
+- A relay-loop or back-fill read that fails after its own context ended
+  logs one INFO line with `stopped=true` and counts no failure, so the next
+  real failure still logs ERROR (as `reconcileStopped`, SPL-8159).
+- A `moved check` read on an ended request or socket context does the same.
+- A failure on a live context stays ERROR, even when its error text is
+  `context canceled`.
+- Code: `stopped` and `errOrStopped` in
+  `csi-spl-api/src/go/spool-hub-api/internal/hub/loop_log.go`. Tests:
+  `TestRelayLoopStoppedContextLogsNoError` (`internal/hub/relay_retry_test.go`),
+  `TestErrOrStoppedFollowsTheCallersContext`
+  (`internal/hub/loop_log_internal_test.go`).
+
 ## 7. Every box of a fleet silent (SPL-4632)
 
 On 2026-11-01 one box was benched at 10:16Z while the other had been offline

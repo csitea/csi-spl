@@ -2,17 +2,14 @@ package search
 
 // is:paused (SPL-7627, owner HUM-10 msg 2b82d02a: "add the following search
 // `/s is:paused` to find the on-hold issues or paused topics"): a topic a
-// topic_pauses row holds (spec 179) and an issue whose status is onhold
-// (paused is onhold's input alias, SPL-6895). It searches both sections, so
-// an operator-only "is:paused" keeps the issue section (defaultTypes).
+// topic_pauses row holds (spec 179) and an issue whose status is paused
+// (rdb 0401, SPL-7681) or onhold (the owner's "find the on-hold issues").
+// It searches both sections, so an operator-only "is:paused" keeps the
+// issue section (defaultTypes).
 
-// PausedIssueStatus is the stored status is:paused matches: paused as the
-// workflow normalizes it (onhold), or paused when no workflow is wired.
-func PausedIssueStatus() string {
-	if IssueStatusNormalize != nil {
-		return IssueStatusNormalize("paused")
-	}
-	return "paused"
+// IsPausedIssueStatus is whether is:paused matches an issue of status s.
+func IsPausedIssueStatus(s string) bool {
+	return s == "paused" || s == "onhold"
 }
 
 // hasIsPaused reports an is:paused term anywhere (negated too), as

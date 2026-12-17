@@ -74,7 +74,7 @@ func (s *Memory) SetTopicPaused(_ context.Context, tenant, taskID, by, reason st
 }
 
 // topicHoldLocked is the Memory twin of the pause's issue statement: every
-// open, non-epic issue that links key goes onhold, its status kept.
+// open, non-epic issue that links key goes paused, its status kept.
 func (s *Memory) topicHoldLocked(tenant, key, by string, at time.Time) []IssueFollow {
 	tp, want := s.topicPausesLocked(), map[string]bool{key: true}
 	var out []IssueFollow
@@ -86,8 +86,8 @@ func (s *Memory) topicHoldLocked(tenant, key, by string, at time.Time) []IssueFo
 			tp.held[tenant] = map[int]memTopicPaused{}
 		}
 		tp.held[tenant][n] = memTopicPaused{task: key, prev: i.Status, by: by, at: at}
-		out = append(out, IssueFollow{Number: n, TaskID: key, Op: IssueFollowPause, From: i.Status, To: IssueOnHold})
-		i.Status, i.UpdatedAt, i.UpdatedBy = IssueOnHold, at, by
+		out = append(out, IssueFollow{Number: n, TaskID: key, Op: IssueFollowPause, From: i.Status, To: IssuePaused})
+		i.Status, i.UpdatedAt, i.UpdatedBy = IssuePaused, at, by
 		s.iss.rows[tenant][n] = i
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Number < out[j].Number })
@@ -104,12 +104,12 @@ func (s *Memory) topicResumeLocked(tenant, key, by string, at time.Time) []Issue
 		}
 		delete(tp.held[tenant], n)
 		i, ok := s.iss.rows[tenant][n]
-		if !ok || i.Status != IssueOnHold {
+		if !ok || i.Status != IssuePaused {
 			continue
 		}
 		i.Status, i.UpdatedAt, i.UpdatedBy = topicPauseRestore(h.prev), at, by
 		s.iss.rows[tenant][n] = i
-		out = append(out, IssueFollow{Number: n, TaskID: key, Op: IssueFollowResume, From: IssueOnHold, To: i.Status})
+		out = append(out, IssueFollow{Number: n, TaskID: key, Op: IssueFollowResume, From: IssuePaused, To: i.Status})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Number < out[j].Number })
 	return out

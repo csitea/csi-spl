@@ -37,9 +37,9 @@ func (s *Postgres) SetTopicPaused(ctx context.Context, tenant, taskID, by, reaso
 				SELECT $1, hit.number, hit.task::uuid, hit.status, $4, left($5, 64) FROM hit
 				ON CONFLICT (tenant_id, number) DO UPDATE SET task_id = EXCLUDED.task_id,
 					prev_status = EXCLUDED.prev_status, paused_at = EXCLUDED.paused_at, paused_by = EXCLUDED.paused_by)
-			UPDATE issues i SET status = 'onhold', updated_at = $4, updated_by = left($5, 64)
+			UPDATE issues i SET status = 'paused', updated_at = $4, updated_by = left($5, 64)
 			FROM hit WHERE i.tenant_id = $1 AND i.number = hit.number
-			RETURNING i.number, hit.task, hit.status, 'onhold'`,
+			RETURNING i.number, hit.task, hit.status, 'paused'`,
 			tenant, []string{key}, TopicPauseHold, at, by)
 		return err
 	})
@@ -78,7 +78,7 @@ func topicPauseRowTx(ctx context.Context, tx pgx.Tx, tenant, key, by, reason str
 }
 
 // topicResumeTx drops the pause row and restores every issue the pause
-// held that is still onhold (spec 179 4.2 step 1, followUnarchiveTx's
+// held that is still paused (spec 179 4.2 step 1, followUnarchiveTx's
 // shape). Every held row of the topic is dropped, restored or not.
 func topicResumeTx(ctx context.Context, tx pgx.Tx, tenant, key, by string, at time.Time) (TopicPauseState, error) {
 	var st TopicPauseState
@@ -93,9 +93,9 @@ func topicResumeTx(ctx context.Context, tx pgx.Tx, tenant, key, by string, at ti
 			RETURNING p.number, p.task_id::text AS task, p.prev_status)
 		UPDATE issues i SET status = CASE WHEN back.prev_status = 'wip' THEN 'todo' ELSE back.prev_status END,
 			updated_at = $3, updated_by = left($4, 64)
-		FROM back WHERE i.tenant_id = $1 AND i.number = back.number AND i.status = 'onhold'
+		FROM back WHERE i.tenant_id = $1 AND i.number = back.number AND i.status = 'paused'
 			AND i.deleted_at IS NULL AND i.archived_at IS NULL
-		RETURNING i.number, back.task, 'onhold', i.status`,
+		RETURNING i.number, back.task, 'paused', i.status`,
 		tenant, []string{key}, at, by)
 	return st, err
 }

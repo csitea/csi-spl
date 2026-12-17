@@ -856,7 +856,7 @@ func issueEntities(ctx context.Context, is store.Issues, tenant string, q *searc
 			map[string]any{"key": key, "number": it.Number, "title": hl{it.Title, q.HighlightSubstrings(it.Title)},
 				"status": it.Status, "priority": it.Priority, "assignee": strPtr(it.Assignee), "labels": labels,
 				"task_id": strPtr(it.TaskID), "updated_at": rfc(it.UpdatedAt),
-				"paused": it.Status == search.PausedIssueStatus()}) // SPL-7627: on hold
+				"paused": search.IsPausedIssueStatus(it.Status)}) // SPL-7627: on hold
 	}
 	return nil
 }

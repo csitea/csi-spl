@@ -81,7 +81,7 @@ func newIssueFlagSet(op string, f *issueFlags) *flag.FlagSet {
 		{&f.title, "title", "title"},
 		{&f.desc, "description", "description (markdown)"},
 		{&f.descFile, "description-file", "read the description from this file"},
-		{&f.status, "status", "eval|todo|wip|diss|blocked|onhold|qas|done (01-eval .. 09-done; paused = onhold; list: comma list)"},
+		{&f.status, "status", "eval|todo|wip|diss|paused|blocked|onhold|qas|done (01-eval .. 09-done; list: comma list)"},
 		{&f.priority, "priority", "prio 1 (highest) .. 5 (lowest) (list: comma list)"},
 		{&f.level, "level", "1 epic or feature, 2 issue, 3 subtask: derived from the tree, only checked (list: comma list)"},
 		{&f.assignee, "assignee", "member HUM-* or agent id; list also takes me and none"},
@@ -158,8 +158,7 @@ func parseIssueArgs(op string, args []string) (action.IssueArgs, error) {
 }
 
 // normalizeStatusList maps each name of a --status value through the
-// store's normalisation, so paused is sent as onhold (SPL-6895) even to a
-// hub that predates the alias.
+// store's normalisation (the first set's names to their successors).
 func normalizeStatusList(v string) string {
 	if v == "" {
 		return v

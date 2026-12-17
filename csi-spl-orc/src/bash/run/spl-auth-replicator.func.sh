@@ -95,10 +95,10 @@
 # @example ./run -a do_spl_auth_replicator
 # @example AUTH_REPLICA_FORCE=1 DRY_RUN=0 ./run -a do_spl_auth_replicator
 #------------------------------------------------------------------------------
-do_spl_auth_replicator() { _ar_run; }
+do_spl_auth_replicator() { _arn_locked _ar_run; }
 
 # _ar_run: one tick, then the resume still pending from an earlier one; the
-# tick's exit. A lock around the replicator goes around both.
+# tick's exit. The Auth Replicator tick lock (_arn_locked) goes around both.
 _ar_run() {
   local rc AR_TRIED=0
   _ar_tick; rc=$?

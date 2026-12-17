@@ -224,7 +224,9 @@ func isHexWord(c byte) bool {
 // BlockerIssues is what the blocker sweep reads. Postgres and Memory.
 type BlockerIssues interface {
 	// BlockerTenants lists every workspace that is neither suspended nor
-	// archived (one operator read), in id order.
+	// archived (one operator read), in id order; never SystemTenant, which
+	// is no workspace and no longer suspended (SPL-8295). The blocker sweep
+	// and the file retention sweep both read it.
 	BlockerTenants(ctx context.Context) ([]string, error)
 	// BlockerPosts lists the tenant's live (not archived) kind=blocker
 	// messages received in [since, until), oldest first, at most limit.
@@ -260,7 +262,7 @@ var (
 func (s *Postgres) BlockerTenants(ctx context.Context) ([]string, error) {
 	out := []string{}
 	err := s.asOperatorQuery(ctx, `SELECT tenant_id FROM tenants
-		WHERE suspended_at IS NULL AND archived_at IS NULL ORDER BY tenant_id`, nil, func(r pgx.Rows) error {
+		WHERE suspended_at IS NULL AND archived_at IS NULL AND tenant_id <> $1 ORDER BY tenant_id`, []any{SystemTenant}, func(r pgx.Rows) error {
 		var id string
 		if err := r.Scan(&id); err != nil {
 			return err
@@ -367,7 +369,7 @@ func (s *Memory) BlockerTenants(_ context.Context) ([]string, error) {
 	defer s.mu.Unlock()
 	out := []string{}
 	for id, t := range s.tenants {
-		if t.SuspendedAt.IsZero() && t.ArchivedAt.IsZero() {
+		if t.SuspendedAt.IsZero() && t.ArchivedAt.IsZero() && id != SystemTenant {
 			out = append(out, id)
 		}
 	}

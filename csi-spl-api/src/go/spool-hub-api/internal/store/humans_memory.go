@@ -241,10 +241,13 @@ func (s *Memory) admitToTenant(tenant, hum string, id Identity, resolved bool, p
 	// An existing seat admits only when the door would let it in (s077
 	// LEAK-1): live and not a fenced demo seat; else refused like a stranger.
 	if m, member := h.members[[2]string{tenant, hum}]; resolved && member {
-		if !m.live(h.humans[hum], now) || auth.DemoFenced(m.role, tenant, p.OpenWorkspace) {
+		if !m.live(h.humans[hum], now) || auth.DemoFenced(m.role, tenant, p.OpenWorkspace) || SystemFenced(tenant, m.roleSet()) {
 			return nil, nil, ErrNotAdmitted
 		}
 		return nil, nil, nil
+	}
+	if tenant == SystemTenant { // SPL-8295: only an operator-seated admin; no invite, demo or bootstrap
+		return nil, nil, ErrNotAdmitted
 	}
 	var grant *memMember
 	var inv *memInvite
@@ -388,7 +391,7 @@ func (s *Memory) MemberRole(_ context.Context, humanID, tenant string) (string, 
 	defer s.mu.Unlock()
 	s.hum.init()
 	m, ok := s.hum.members[[2]string{tenant, humanID}]
-	if !ok || !m.live(s.hum.humans[humanID], s.now()) {
+	if !ok || !m.live(s.hum.humans[humanID], s.now()) || SystemFenced(tenant, m.roleSet()) {
 		return "", ErrNotFound
 	}
 	return m.role, nil
@@ -401,7 +404,7 @@ func (s *Memory) MemberRoles(_ context.Context, humanID, tenant string) ([]strin
 	defer s.mu.Unlock()
 	s.hum.init()
 	m, ok := s.hum.members[[2]string{tenant, humanID}]
-	if !ok || !m.live(s.hum.humans[humanID], s.now()) {
+	if !ok || !m.live(s.hum.humans[humanID], s.now()) || SystemFenced(tenant, m.roleSet()) {
 		return nil, ErrNotFound
 	}
 	return m.roleSet(), nil

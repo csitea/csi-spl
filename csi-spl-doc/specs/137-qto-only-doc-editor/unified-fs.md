@@ -10,10 +10,11 @@ status: [tasks.md](tasks.md).
   (`store.SystemTenant`), in the same tables as a workspace's docs:
   `workspace_doc_node`, `workspace_doc`, `workspace_doc_item`,
   `workspace_doc_rev_log`.
-- `system` is no workspace. It is suspended (every door answers 403), has no
-  host row and no channels, and its root key is a value nobody holds the
-  private key of. The operator workspace list, the hours sweep and the
-  public-notice sweep leave it out.
+- `system` is no ordinary workspace: it has no channels, and its root key is
+  a value nobody holds the private key of. The operator workspace list, fleet
+  enrolment, the WUI pin, hours, public-notice, blocker and file retention
+  sweeps leave it out. Until rdb 0398 it was suspended (every door answered
+  403); section 1.1 opens it to its admins.
 - Read: one permissive `FOR SELECT` policy per doctree table admits
   `tenant_id = 'system'` in every scope.
 - Write: unchanged. Only `tenant_scope` and `operator_scope` grant
@@ -24,6 +25,40 @@ status: [tasks.md](tasks.md).
 - The store's doc list (`DocList`, `DocHeadOf`) and search (`DocSearch`)
   filter the caller's own tenant, so system rows never mix into a
   workspace's tree.
+
+### 1.1 Admins sign in and edit there (SPL-8295, rdb 0398)
+
+Owner HUM-10, 2026-12-17: "Open the system workspace for sign-ins, but ONLY
+people with the admin role, I MUST BE ABLE TO DIRECTLY MODIFY THE PROMPTS
+THERE". rdb 0398 clears the suspension and queues the host again, so the
+WUI serves `https://system.<fqdn>` (prd `system.spool-hub.ai`, dev
+`system.dev.spool-hub.ai`). An admin of `system` signs in there and edits the
+repo docs in the WUI editor like any workspace doc (`?fs=workspace`, the
+`system` tenant scope; rev log and versions as usual).
+
+Who gets in is code, not the member list:
+
+| caller | at the `system` door |
+|---|---|
+| a seat of `system` holding the `admin` role | in |
+| a seat of `system` with any other role | 403 `not_member`: `store.SystemFenced` drops it in `memberRead`, the memberships list and admission |
+| an act-as clone, even of an admin | 403: the hub's `access()` (`systemFenced`) |
+| a member of another workspace | 403 `not_member` |
+| an agent token naming `system` | 403 `system_no_agents` (`tokenTenant`) |
+| an invite, a demo seat, a bootstrap owner | never admitted (`admitTx`) |
+
+Seats are made only by the operator:
+`cd csi-spl-orc && ENV=<env> TENANT_ID=system HUMAN_ID=<HUM-n> MEMBER_ROLE=admin ORDERED_BY=<HUM-n> DRY_RUN=0 ./run -a do_spl_tenant_member_add`.
+Other workspaces still read the repo docs through `?fs=repo` and still
+cannot write them (the operator workspace's admin and agents keep their
+`fs=repo` write, T030a). Kept unchanged on purpose: a repo doc cannot be
+locked or tagged and is no prompt-preview source (every workspace reads it).
+
+The hub is the primary copy. `do_spl_doctree_import_md` refuses a page
+already in `qto-docs.tsv`, and no workflow runs an import, so a hub edit is
+never overwritten from git; `do_spl_doctree_export_md` writes the hub's text
+back to the md file. Editing that md file by hand is what loses: the next
+export replaces it.
 
 ## 2. Doc ACLs (T021, rdb 0192)
 
@@ -221,4 +256,4 @@ verbs once its spool is rebuilt from a tree that has them (`spl_host_spool`).
 - **Distribution hygiene.** The import adds no picture to the repo, and the
   export writes back only the pictures the md already linked.
 
-<!-- version: 0.4.1 · updated: 2026-10-18 -->
+<!-- version: 0.5.0 · updated: 2026-12-17 -->

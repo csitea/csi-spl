@@ -255,17 +255,21 @@ func (s *Postgres) admitTx(ctx context.Context, tx pgx.Tx, hum, email, tenant st
 	// no picture under its tenant.
 	var role string
 	var live bool
-	err = tx.QueryRow(ctx, `SELECT m.role, (TRUE`+liveSeat(r.seatEnds)+`) FROM tenant_memberships m
+	var roles []string
+	err = tx.QueryRow(ctx, `SELECT m.role, `+memberRolesCol+`, (TRUE`+liveSeat(r.seatEnds)+`) FROM tenant_memberships m
 		JOIN humans h ON h.human_id = m.human_id
-		WHERE m.tenant_id = $1 AND m.human_id = $2`, tenant, hum).Scan(&role, &live)
+		WHERE m.tenant_id = $1 AND m.human_id = $2`, tenant, hum).Scan(&role, &roles, &live)
 	if err == nil {
-		if !live || auth.DemoFenced(role, tenant, r.p.OpenWorkspace) {
+		if !live || auth.DemoFenced(role, tenant, r.p.OpenWorkspace) || SystemFenced(tenant, orderRoles(role, roles)) {
 			return ErrNotAdmitted
 		}
 		return nil // re-login never consumes a seat
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
+	}
+	if tenant == SystemTenant { // SPL-8295: only an operator-seated admin; no invite, demo or bootstrap
+		return ErrNotAdmitted
 	}
 	if capUsers > 0 {
 		var n int
@@ -599,6 +603,15 @@ func (s *Postgres) MemberRoles(ctx context.Context, humanID, tenant string) ([]s
 // memberRead is the door's one membership read: the primary role, the role
 // set, channel_order and, with a memo, the human's channels.
 func (s *Postgres) memberRead(ctx context.Context, humanID, tenant string) (memberRead, error) {
+	v, err := s.memberReadAny(ctx, humanID, tenant)
+	if err == nil && SystemFenced(tenant, orderRoles(v.role, v.roles)) { // SPL-8295: admins only
+		return memberRead{}, ErrNotFound
+	}
+	return v, err
+}
+
+// memberReadAny is memberRead before the system tenant's fence.
+func (s *Postgres) memberReadAny(ctx context.Context, humanID, tenant string) (memberRead, error) {
 	// SPL-1034: the same row's channel_order rides along into the request
 	// memo, so ChannelOrder in the same request costs no round trip; so do
 	// the human's channels (SPL-1115, HumanChannels), in the same batch.

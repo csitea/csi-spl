@@ -51,11 +51,22 @@ func (s *Server) access(ctx context.Context, hum, tenant string) (rbac.Access, e
 		return a, err
 	}
 	a, err := s.o.Authorizer.Access(ctx, hum, tenant)
-	if err == nil && s.demoFenced(a, tenant) { // specs/077: demo_user only in the open demo workspace
+	if err == nil && (s.demoFenced(a, tenant) || s.systemFenced(ctx, a, tenant, hum)) { // specs/077, SPL-8295
 		a, err = rbac.Access{}, rbac.ErrNotMember
 	}
 	mm.putAccess(tenant, hum, a, err)
 	return a, err
+}
+
+// systemFenced reports whether a's standing in tenant is fenced off the
+// system tenant (SPL-8295): there only an admin who is no act-as clone is a
+// member. The store already drops a non-admin seat (store.SystemFenced); this
+// is the hub's second wall, and the one that sees clones.
+func (s *Server) systemFenced(ctx context.Context, a rbac.Access, tenant, hum string) bool {
+	if tenant != store.SystemTenant {
+		return false
+	}
+	return !a.Has(rbac.Admin) || s.readerIsActAsClone(ctx, tenant, hum)
 }
 
 // allowed reports perm for hum in tenant. hum "" is the anonymous door-off

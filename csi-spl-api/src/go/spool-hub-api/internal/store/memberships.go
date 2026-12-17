@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"time"
 
@@ -64,7 +65,8 @@ func (s *Memory) Memberships(_ context.Context, humanID string) ([]Membership, e
 	}
 	var out []Membership
 	for k, m := range s.hum.members {
-		if k[1] == humanID && !m.disabled && m.role != rbac.ChannelGuest && !lapsed(m.accessUntil, s.now()) {
+		if k[1] == humanID && !m.disabled && m.role != rbac.ChannelGuest && !lapsed(m.accessUntil, s.now()) &&
+			!SystemFenced(k[0], m.roleSet()) {
 			ms := Membership{TenantID: k[0], Role: m.role, Roles: m.roleSet()}
 			if t, ok := s.tenants[k[0]]; ok {
 				ms.DisplayName, ms.SortOrder = t.DisplayName, t.SortOrder
@@ -127,7 +129,9 @@ func (s *Postgres) Memberships(ctx context.Context, humanID string) ([]Membershi
 		out = out[:0]
 		err = s.asOperatorQuery(ctx, membershipsSQL(false, withAccess), []any{humanID}, membershipRow(false, &out))
 	}
-	return out, err
+	return slices.DeleteFunc(out, func(m Membership) bool { // SPL-8295: a non-admin system seat is none
+		return SystemFenced(m.TenantID, orderRoles(m.Role, m.Roles))
+	}), err
 }
 
 // isUndefinedColumn reports a Postgres undefined_column error (SQLSTATE 42703),

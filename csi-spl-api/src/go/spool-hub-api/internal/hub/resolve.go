@@ -183,6 +183,10 @@ func (s *Server) tokenTenant(w http.ResponseWriter, r *http.Request) (store.Tena
 	if !s.tenantConsistent(w, r, tenant) {
 		return store.Tenant{}, "", false
 	}
+	if tenant == store.SystemTenant && box != WUIBox { // SPL-8295: no agent works in the repo docs' tenant
+		writeErr(w, http.StatusForbidden, "system_no_agents", "the system workspace is for its admins only, never an agent")
+		return store.Tenant{}, "", false
+	}
 	t, ok := s.loadTenant(w, r, tenant)
 	return t, box, ok
 }

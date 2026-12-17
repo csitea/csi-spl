@@ -1124,5 +1124,18 @@ else
   fail "spec 195 T9 control (rc=$rc): $(head -6 "$T/sm3.md.create" 2>&1)"
 fi
 
+# SPL-8279: an awk without interval support (an older mawk 1.3.4 build) reads
+# {8} literally and matched no Source-Msg uuid. The shim awk on PATH refuses a
+# program that holds a regex interval, so the uuid check must not need one.
+mkdir -p "$T/noint"
+printf '#!/usr/bin/env bash\nfor a in "$@"; do [[ "$a" =~ [^[:space:]]\\{[0-9]+(,[0-9]*)?\\} ]] && { echo "noint awk: interval in program" >&2; exit 2; }; done\nexec %q "$@"\n' "$(command -v awk)" >"$T/noint/awk"
+chmod +x "$T/noint/awk"
+got="$(SNIPPET="spl_lane_issue_source_msgs '$T/sm-new.md'" in_orc PATH="$T/noint:$T/stub:$PATH" 2>"$T/noint.err")"
+if [[ "$got" == "$SM1"$'\n'"$SM2" && ! -s "$T/noint.err" ]]; then
+  pass "SPL-8279: Source-Msg uuids match under an awk with no regex intervals (deduplicated, lowercase, in order)"
+else
+  fail "SPL-8279 interval-less awk: got '$got' / $(cat "$T/noint.err")"
+fi
+
 echo "spl-lane-issue: $fails failure(s)"
 exit "$fails"

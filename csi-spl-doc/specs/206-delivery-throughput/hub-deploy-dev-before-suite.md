@@ -35,26 +35,58 @@ Measured on the last 30 wf 20 push runs (49575986329..50047274108,
   dev deploy. `invite-e2e-prd` follows `deploy-prd`. `verify` (dev and prd)
   waits for both. A job that this run does not target is skipped, and
   `verify` counts a skipped job as done.
-- **The prd hold**: the prd leg also holds while dev's served build is
-  younger than the 2 h window (dev equals or leads prd). Now that dev rolls
-  this commit about 15 min before prd, that hold would stop every prd leg.
-  So the prd leg ignores dev's hold when dev already serves this commit or a
-  later one (`git merge-base --is-ancestor <sha> <dev served>`). A fresh dev
-  build that does not contain this commit still holds prd. The 2 h hold itself
-  is unchanged.
+- **dev equals or leads prd**: on a guarded run (a push, or a dispatch with
+  `environment=all`, as wf 21 sends) the prd leg rolls only a commit whose hub
+  inputs dev already serves (`hub-deploy-guard.sh carries <dev served> <sha>`:
+  dev on this commit, a later one, or an older one with the same hub inputs).
+  Otherwise prd stands down, whatever the age of dev's build: dev held by its
+  2 h hold, dev's roll failed, or dev's `/version` unreadable. dev now runs
+  about 20 min before prd's guard, so a hold that has ended by then would
+  otherwise let prd roll, with its migrations, a commit dev does not serve
+  (R7 W1 on b01f1391b9). wf 21's catch-up then dispatches trunk head on both,
+  dev first. A dispatch naming one env is not guarded.
+- `deploy-prd` also needs `deploy` and does not run when the dev leg failed
+  (its roll or its verify); a skipped dev leg (a one-env prd dispatch) does
+  not stop it.
+- prd's own 2 h hold applies as before. dev's hold no longer counts for prd
+  once dev serves this commit, so a fresh dev roll of this commit does not
+  hold prd. The 2 h hold itself is unchanged.
+- `do_check_deploy_lag` reads the same rule: on prd it counts dev's hold only
+  while dev lacks the commit under test. With dev already on it and prd not
+  rolled (red suite, failed or cancelled prd leg), prd reads `lagging`, so wf
+  21 re-dispatches, instead of `pending held_by=dev` for up to 2 h.
 - Unchanged: the forward guard, the mint, wf 21's catch-up, `pdf-image`
   (behind the suite).
+
+### 2.1 A red commit on dev delays its own fix
+
+dev now rolls a commit before its suite ends. When the suite then fails, dev
+serves that red commit and its build starts dev's 2 h hold. The fix landed
+after it is held on dev until that hold ends, and prd waits for dev. In the
+29 finished push runs read for the review, 3 had a red suite.
+
+The way out is an operator dispatch naming one env, which is never held:
+`gh workflow run 20_hub-build-deploy.yml --ref master -f environment=dev`,
+then the same with `environment=prd` once dev serves the fix.
 
 ## 3. Tests
 
 - `csi-spl-iac/src/bash/tests/deploy-overlap-gate.tst.sh`: dev does not need
-  test, prd does, the bodies are equal. Controls: an ungated prd job, a dev
+  test; prd needs test and a dev leg that did not fail; the bodies are equal.
+  Controls: an ungated prd job, a prd job that ignores a failed dev leg, a dev
   job behind the suite again, and a prd body that drifts are each reported.
 - `csi-spl-orc/src/bash/tests/hub-deploy-coalesce.tst.sh` section 2d runs
-  the prd leg's real guard step against a stub curl:
-  - dev serving this commit or a later one does not hold prd;
-  - a fresh dev build without this commit holds prd (control);
-  - an unknown dev commit holds prd (control).
+  the prd leg's real guard step and the real `carries` against a stub curl:
+  - dev on this commit, a later one, or one with the same hub inputs: prd
+    rolls; prd's own hold still holds;
+  - controls, prd stands down: dev lacks a hub input of this commit (fresh,
+    or past the window: the W1 case), dev's commit is unknown, dev's
+    `/version` is unreadable.
+  - Red on the reviewed b01f1391b9: the W1 case, the unreadable case and the
+    same-hub-inputs case fail.
+- `csi-spl-orc/src/bash/tests/hub-deploy-guard.tst.sh` section 3b: `carries`.
+- `csi-spl-orc/src/bash/tests/check-deploy-lag.tst.sh` section 2c: dev on the
+  commit under test does not make prd's lag pending (red on b01f1391b9).
 
 ## 4. Measure after
 

@@ -5,7 +5,8 @@
 #   hub (20)
 #     1. SPL-8320: the dev deploy (`deploy`) does NOT wait for the suite, the
 #        prd deploy (`deploy-prd`) needs test and runs only on test success
-#        (the mint, the migrations and the roll live in both); the two bodies
+#        and on a dev leg that did not fail (the mint, the migrations and the
+#        roll live in both); the two bodies
 #        are equal but for needs/if/the env; prebuild failure never skips
 #        either (!cancelled(), prebuild continue-on-error)
 #     2. prebuild never mints (no DRY_RUN=0) and pushes only
@@ -28,8 +29,8 @@
 #     9. a red DEPLOY job is not a red tree (SPL-4016): an in-flight 20 whose
 #        dev deploy already failed is not counted on, and a run red only in a
 #        deploy job is re-dispatched once per trunk head, never twice
-#   CONTROLS: a prd deploy that loses `needs.test.result == 'success'`, a
-#   dev deploy that waits for test again, a step edited in one deploy body
+#   CONTROLS: a prd deploy that loses `needs.test.result == 'success'` or
+#   `needs.deploy.result != 'failure'` (a failed dev leg holds prd), a dev deploy that waits for test again, a step edited in one deploy body
 #   only, a prebuild that pushes the release tag, and a WUI gate moved after
 #   the mint are each reported.
 #------------------------------------------------------------------------------
@@ -59,6 +60,7 @@ if "prebuild" not in needs_of(d): bad.append("the dev deploy does not need prebu
 pc = str(dp.get("if", ""))
 if "test" not in needs_of(dp): bad.append("deploy-prd does not need test")
 if "needs.test.result == 'success'" not in pc: bad.append("deploy-prd if: lacks needs.test.result == 'success'")
+if "deploy" not in needs_of(dp) or "needs.deploy.result != 'failure'" not in pc: bad.append("deploy-prd rolls after a failed dev leg (SPL-8320 W1)")
 for name, job in (("deploy", d), ("deploy-prd", dp)):
     if "!cancelled()" not in str(job.get("if", "")): bad.append(name + " if: lacks !cancelled() (a failed prebuild would skip it)")
 for k in sorted(set(d) | set(dp)):
@@ -278,6 +280,14 @@ open(sys.argv[2], "w").write(s[:i] + s[i:].replace("!cancelled() && needs.test.r
 PY
 [[ -n "$(hub_problems "$T/h1.yml")" ]] && pass "CONTROL: a prd deploy no longer gated on the suite is reported" \
   || fail "CONTROL: an ungated prd deploy passed"
+
+python3 - "$W/20_hub-build-deploy.yml" "$T/h5.yml" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+open(sys.argv[2], "w").write(s.replace("needs.deploy.result != 'failure' && ", "", 1))
+PY
+[[ -n "$(hub_problems "$T/h5.yml")" ]] && pass "CONTROL: a prd deploy that rolls after a failed dev leg is reported (SPL-8320 W1)" \
+  || fail "CONTROL: a prd deploy that ignores a failed dev leg passed"
 
 python3 - "$W/20_hub-build-deploy.yml" "$T/h3.yml" <<'PY'
 import sys

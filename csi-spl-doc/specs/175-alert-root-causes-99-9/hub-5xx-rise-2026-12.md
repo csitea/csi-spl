@@ -132,3 +132,46 @@ fail; the reconnect-during-a-wait case is the 14th, red on the first
 landed gate). Landed `cd67e23add` (R7 agy PASS); the reconnect-during-a-wait
 fix is its follow-up, review finding N1. The query itself is F1
 (`csi-spl-api`), a separate lane.
+
+## 6. Fix F1: the count's mark probes seek on the whole key (SPL-7865)
+
+The prd "hub views slow" policy (`view_slow`,
+[hub sign-in and slow-view alerts](../../doc/md/hub-signin-view-alerts.md))
+kept paging after F2: `do_gcp_list_alert_incidents` (ENV=prd, SINCE=5d, on
+2026-12-17) replayed 41 incidents from 2026-12-13T19:09Z to
+2026-12-16T23:19Z. In the request log (2 days to 2026-12-17T09:41Z) every
+slow or 5xx `/v1/view/flow` call after the F2 deploy was
+`counts_only=true`: 150 in about 17 hours, 29 of them 503.
+
+Cause, read in the plan (`do_spl_db_hot_measure`, ENV=prd, t1, HUM-10,
+`flow_counts`, n=5: p50 1 843 ms, p95 3 187 ms on a quiet DB). Each per-line
+`read_marks` probe built its key in the qual, `mark_key = 'f:' ||
+e.msg_id::text` (also `'t:'`, `'ch:'`, `'dm:'`). On prd's Postgres 16.16 that
+qual is kept behind the row-level security policy (`textcat` is not
+leakproof), so `read_marks_pkey` seeks on (tenant_id, member_id) only and
+every probe reads all the member's marks: 227 probes x 2 506 marks for the
+`f:` arm alone. A minimal correlated probe on prd, read only, 50 lines:
+6.6 ms each as written (a Seq Scan, 7 321 rows removed), 0.013 ms each with
+the key taken from a column. Postgres 16.15 (this box's cached
+`postgres:16-alpine`) still made the written form an index key; 16.16 does
+not. The count grows with the member's marks, which matches the gradual
+climb of section 2.1.
+
+The fix: every such probe takes its key as a column and reads the mark
+through a LATERAL subquery keyed on it,
+`(SELECT <key> OFFSET 0) mk(k) CROSS JOIN LATERAL (SELECT r.at, r.msg_id FROM read_marks r WHERE ... AND r.mark_key = mk.k OFFSET 0) r`
+(`markProbeSQL` in `csi-spl-api/src/go/spool-hub-api/internal/store/read_marks.go`),
+in the Flow counts (`flowCoveredSQL`, the place marks, the channel keys) and in
+the channel stats' thread probe (`threadReadSQL`). Same rows, same counts.
+A plain `JOIN read_marks r ON r.mark_key = mk.k` was tried first and is not
+enough: under other table statistics (the store suite's shared database) the
+planner scanned the member's marks first and joined the key afterwards.
+
+Test: `flow_marks_plan_test.go` (`TestFlowCountsMarkProbesKeyOnMarkKey`): a
+member with 3 000 marks planted after the ANALYZE (the planner believes they
+have almost none); every `read_marks` probe that runs per line must have
+`mark_key` in its index condition, and the unread counts after one `f:`,
+`t:`, `ch:` and `dm:` mark stay right. On `postgres:16.16-alpine`, each on a
+fresh database: master's code red (4 of 4 probes on (tenant_id, member_id)
+only), the plain JOIN red (5 of 5), the LATERAL form green; also green on
+16.15.

@@ -132,8 +132,27 @@ func (s *Memory) markedNewLocked(tenant, reader string, m *Message, r ReadMark) 
 // thread mark at or past the line - read inside its thread, wherever that was
 // opened (Flow, a link, another device). One PK probe per counted line.
 func threadReadSQL(a, tenant, reader string) string {
-	return ` AND (` + reader + `::text IS NULL OR NOT EXISTS (SELECT 1 FROM read_marks tm WHERE tm.tenant_id = ` + tenant + ` AND tm.member_id = ` + reader + `
-		AND tm.mark_key = 't:' || ` + a + `.task_id::text AND (` + a + `.received_at, ` + a + `.msg_id::text) <= (tm.at, tm.msg_id)))`
+	return ` AND (` + reader + `::text IS NULL OR NOT EXISTS (SELECT 1 FROM ` + markProbeSQL("tm", tenant, reader, `'t:' || `+a+`.task_id::text`) + `
+		WHERE (` + a + `.received_at, ` + a + `.msg_id::text) <= (tm.at, tm.msg_id)))`
+}
+
+// markProbeSQL is the FROM items "mk(k) ... <alias>(at, msg_id)": the marks
+// of member in tenant whose key is one of keys (SQL expressions over the
+// outer row), each found by the whole primary key (SPL-7865). Written in the
+// probe's qual, mark_key = 't:' || x.task_id is no index key on Postgres
+// 16.16 (prd's Cloud SQL; 16.15 still took it): textcat is not leakproof, so
+// row-level security keeps the qual behind the policy and read_marks_pkey
+// seeks on (tenant_id, member_id) only, every probe reading all the member's
+// marks. Here the key is mk.k, a parameter of the LATERAL scan, and texteq is
+// leakproof. Both OFFSET 0 keep the subqueries as written: a join of mk and
+// read_marks was free to scan the marks first (seen in the store tests).
+func markProbeSQL(alias, tenant, member string, keys ...string) string {
+	mk := `(SELECT ` + keys[0] + ` OFFSET 0) mk(k)`
+	if len(keys) > 1 {
+		mk = `(VALUES (` + strings.Join(keys, `), (`) + `)) mk(k)`
+	}
+	return mk + ` CROSS JOIN LATERAL (SELECT r.at, r.msg_id FROM read_marks r
+		WHERE r.tenant_id = ` + tenant + ` AND r.member_id = ` + member + ` AND r.mark_key = mk.k OFFSET 0) ` + alias
 }
 
 func (s *Postgres) ReadMarksOf(ctx context.Context, tenant, humanID string) (map[string]ReadMark, error) {

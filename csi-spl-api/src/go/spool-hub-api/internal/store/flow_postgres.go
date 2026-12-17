@@ -144,14 +144,15 @@ func flowHideParam(hidden []string, args []any) (string, []any) {
 // so their ch: and t: counts had no card to show them on. now is a bound
 // timestamptz; the lobby's thread and the issues / tasks boards are left out.
 func flowCoveredSQL(e, m, now, lobby string) string {
-	mark := `SELECT 1 FROM read_marks r WHERE r.tenant_id = ` + e + `.tenant_id AND r.member_id = ` + e + `.member_id AND r.mark_key = `
+	mark := func(keys ...string) string { // a whole-key probe (SPL-7865)
+		return `SELECT 1 FROM ` + markProbeSQL("r", e+`.tenant_id`, e+`.member_id`, keys...) + ` WHERE true`
+	}
 	past := ` AND (` + m + `.received_at, ` + m + `.msg_id::text) <= (r.at, r.msg_id)`
-	return `(NOT (true` + archivedHideSQL(m, e+`.tenant_id`, lobby) + `) OR EXISTS (` + mark + `'f:' || ` + e + `.msg_id::text)
-		OR EXISTS (` + mark + `'t:' || ` + m + `.task_id::text` + past + `)
-		OR (` + m + `.channel IS NULL AND EXISTS (SELECT 1 FROM read_marks r WHERE r.tenant_id = ` + e + `.tenant_id AND r.member_id = ` + e + `.member_id
-			AND r.mark_key IN ('dm:' || ` + m + `.from_id, 'dm:' || ` + m + `.from_id || '@' || ` + m + `.from_box)` + past + `))
-		OR (` + m + `.channel IS NOT NULL AND EXISTS (` + mark + `'ch:' || ` + m + `.channel` + past + `)
-			AND NOT EXISTS (` + mark + `'t:' || ` + m + `.task_id::text))` + flowHeadlessSQL(e, m, now, lobby) + `)`
+	return `(NOT (true` + archivedHideSQL(m, e+`.tenant_id`, lobby) + `) OR EXISTS (` + mark(`'f:' || `+e+`.msg_id::text`) + `)
+		OR EXISTS (` + mark(`'t:' || `+m+`.task_id::text`) + past + `)
+		OR (` + m + `.channel IS NULL AND EXISTS (` + mark(`'dm:' || `+m+`.from_id`, `'dm:' || `+m+`.from_id || '@' || `+m+`.from_box`) + past + `))
+		OR (` + m + `.channel IS NOT NULL AND EXISTS (` + mark(`'ch:' || `+m+`.channel`) + past + `)
+			AND NOT EXISTS (` + mark(`'t:' || `+m+`.task_id::text`) + `))` + flowHeadlessSQL(e, m, now, lobby) + `)`
 }
 
 // flowHeadlessSQL: OR the channel line's topic (its parent topic for a
@@ -224,8 +225,7 @@ func flowChannelKeysSQL(tenant, member, now, pub, lobby, hide string) string {
 			WITH RECURSIVE cl(ch) AS (SELECT (SELECT min(y.channel) FROM messages y WHERE y.tenant_id = ` + tenant + ` AND y.channel IS NOT NULL) WHERE ` + human + `
 				UNION ALL SELECT (SELECT min(y.channel) FROM messages y WHERE y.tenant_id = ` + tenant + ` AND y.channel > cl.ch) FROM cl WHERE cl.ch IS NOT NULL)
 			SELECT ` + cols + ` FROM cl
-				CROSS JOIN LATERAL (SELECT coalesce(max(r.at), '-infinity'::timestamptz) AS at FROM read_marks r
-					WHERE r.tenant_id = ` + tenant + ` AND r.member_id = ` + member + ` AND r.mark_key = 'ch:' || cl.ch) cb
+				CROSS JOIN LATERAL (SELECT coalesce(max(r.at), '-infinity'::timestamptz) AS at FROM ` + markProbeSQL("r", tenant, member, `'ch:' || cl.ch`) + `) cb
 				CROSS JOIN LATERAL (SELECT ` + cols + ` FROM messages x WHERE x.tenant_id = ` + tenant + ` AND x.channel = cl.ch
 					AND x.received_at >= cb.at AND x.expires_at > ` + now + ` AND x.loop_id IS NULL OFFSET 0) x
 				WHERE cl.ch IS NOT NULL AND cl.ch` + shown + ` AND (cl.ch = ANY(` + pub + `)
@@ -234,12 +234,11 @@ func flowChannelKeysSQL(tenant, member, now, pub, lobby, hide string) string {
 			UNION ALL SELECT ` + cols + ` FROM ` + threadMarksSQL(tenant, member, lobby) + `
 				CROSS JOIN LATERAL (SELECT ` + cols + ` FROM messages x WHERE x.tenant_id = ` + tenant + ` AND x.task_id = k.task
 					AND x.received_at >= tm.at AND x.channel IS NOT NULL AND x.expires_at > ` + now + ` AND x.loop_id IS NULL OFFSET 0) x
-				WHERE ` + human + ` AND x.channel` + shown + ` AND x.received_at < (SELECT max(r.at) FROM read_marks r
-					WHERE r.tenant_id = ` + tenant + ` AND r.member_id = ` + member + ` AND r.mark_key = 'ch:' || x.channel)) lx
+				WHERE ` + human + ` AND x.channel` + shown + ` AND x.received_at < (SELECT max(r.at) FROM ` + markProbeSQL("r", tenant, member, `'ch:' || x.channel`) + `)) lx
 			WHERE lx.from_id IS DISTINCT FROM ` + member + ` AND lx.typed_by IS DISTINCT FROM ` + member + `
 				AND (SELECT true FROM flow_events f WHERE f.tenant_id = ` + tenant + ` AND f.member_id = ` + member + ` AND f.msg_id = lx.msg_id) IS NULL
-				AND (SELECT true FROM read_marks r WHERE r.tenant_id = ` + tenant + ` AND r.member_id = ` + member + `
-					AND r.mark_key = 't:' || lx.task_id::text AND (lx.received_at, lx.msg_id::text) <= (r.at, r.msg_id)) IS NULL
+				AND (SELECT true FROM ` + markProbeSQL("r", tenant, member, `'t:' || lx.task_id::text`) + `
+					WHERE (lx.received_at, lx.msg_id::text) <= (r.at, r.msg_id)) IS NULL
 			OFFSET 0) lc
 		CROSS JOIN LATERAL (SELECT ` + tenant + ` AS tenant_id, ` + member + `::text AS member_id, lc.msg_id) le
 		WHERE true` + flowDoorSQL("le", "lc", pub) + flowHideSQL("lc", hide) + ` AND NOT ` + flowCoveredSQL("le", "lc", now, lobby)
@@ -275,8 +274,8 @@ func flowEventCountsHideSQL(tenant, member, now, pub, lobby, hide string) string
 			UNION ALL SELECT (SELECT min(x.place_key) FROM flow_events x WHERE x.tenant_id = ` + tenant + ` AND x.member_id = ` + member + ` AND x.place_key > fp.k)
 			FROM fp WHERE fp.k IS NOT NULL),
 		ft AS (SELECT fe.* FROM fp
-			CROSS JOIN LATERAL (SELECT coalesce(max(r.at), '-infinity'::timestamptz) AS at FROM read_marks r WHERE r.tenant_id = ` + tenant + ` AND r.member_id = ` + member + `
-				AND r.mark_key IN (fp.k, CASE WHEN fp.k LIKE 'dm:%@%' THEN regexp_replace(fp.k, '@[^@]*$', '') END)) fb
+			CROSS JOIN LATERAL (SELECT coalesce(max(r.at), '-infinity'::timestamptz) AS at FROM
+				` + markProbeSQL("r", tenant, member, `fp.k`, `CASE WHEN fp.k LIKE 'dm:%@%' THEN regexp_replace(fp.k, '@[^@]*$', '') END`) + `) fb
 			CROSS JOIN LATERAL (SELECT fe.tenant_id, fe.member_id, fe.msg_id, fe.kind, fe.at, fe.expires_at FROM flow_events fe
 				WHERE fe.tenant_id = ` + tenant + ` AND fe.member_id = ` + member + ` AND fe.place_key = fp.k
 				AND fe.cov_at >= fb.at OFFSET 0) fe

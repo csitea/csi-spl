@@ -36,8 +36,8 @@
 #      lane when that checkout refuses); aborted only when the stopped pick's
 #      index and tree are exactly what it wrote (pick_only, modes included, no
 #      ignored file overwritten; git 2.38 or later, else no tick), never
-#      ended when HEAD holds a commit the agent made meanwhile (tick_head:
-#      one SKIP line and a note). A rebase the
+#      ended when HEAD holds a commit the agent made meanwhile, or its reflog
+#      cannot show (tick_head: one SKIP line and a note). A rebase the
 #      agent started itself after the tick looked (not from the HEAD it saw
 #      onto its target) is never ended: one SKIP line. After any
 #      other failed step HEAD and the tracked tree are put back as they were
@@ -219,16 +219,14 @@ busy_why() {
 }
 
 # tick_wrote RUNDIR PATH TARGET...: PATH holds what a checkout of one of the
-# TARGETs writes there: its blob, or no file where the target has none.
+# TARGETs writes there: its mode and blob, or no file where the target has
+# none (SPL-8296 R7 r6 W3: a mode change is the agent's).
 tick_wrote() {
-  local d="$1" p="$2" t
+  local d="$1" p="$2" t w
   shift 2
+  w="$(wt_obj "$d" "$p")"
   for t in "$@"; do
-    if [ -e "$d/$p" ] || [ -L "$d/$p" ]; then
-      [ "$(git -C "$d" hash-object -- "$p" 2>/dev/null)" != "$(git -C "$d" rev-parse -q --verify "$t:$p" 2>/dev/null)" ] || return 0
-    else
-      git -C "$d" cat-file -e "$t:$p" 2>/dev/null || return 0
-    fi
+    [ "$w" != "$(tree_obj "$d" "$t" "$p")" ] || return 0
   done
   return 1
 }
@@ -249,9 +247,9 @@ restore_tree() {
   }
   same && return 0
   [ "$up" -eq 0 ] || t+=("${ref#refs/heads/}@{u}")
-  while IFS= read -r p; do
+  while IFS= read -r -d '' p; do
     [ -z "$p" ] || tick_wrote "$d" "$p" "${t[@]}" || other+="${other:+,}$p"
-  done < <(git -C "$d" diff --no-renames --name-only "$old" 2>/dev/null)
+  done < <(git -C "$d" diff --no-renames --name-only -z "$old" 2>/dev/null)
   if [ -z "$st" ] && [ -z "$other" ] && [ "$(git -C "$d" rev-parse -q --verify "$ref" 2>/dev/null)" = "$old" ]; then
     as_owner "$d" git -C "$d" checkout -q -f "${ref#refs/heads/}" >/dev/null 2>&1 || true
     as_owner "$d" git -C "$d" reset -q --hard "$old" >/dev/null 2>&1 || true
@@ -305,19 +303,31 @@ tree_obj() { git -C "$1" ls-tree "$2" -- "$3" 2>/dev/null | awk '{ print $1, $3 
 # clobbers RUNDIR OLD-HEAD: a checkout of OLD-HEAD (the abort, or the branch)
 # would overwrite a file in the tree that the index lacks. An ignored one is
 # overwritten without a word, and the step removed it, so it is the agent's
-# unless it holds that very blob (SPL-8296 R7 r5 W2).
+# unless it holds that very blob (SPL-8296 R7 r5 W2), and so is one that
+# stands where OLD-HEAD has a directory (a parent of the path, R7 r6 W2).
+# Names are read NUL-ended: git quotes a non-ASCII one (R7 r6 W1).
 clobbers() {
-  local d="$1" x
-  while IFS= read -r x; do
-    [ -n "$x" ] && { [ -e "$d/$x" ] || [ -L "$d/$x" ]; } || continue
+  local d="$1" x q
+  while IFS= read -r -d '' x; do
+    [ -n "$x" ] || continue
+    q="$x"
+    while [[ "$q" == */* ]]; do
+      q="${q%/*}"
+      if [ -L "$d/$q" ] || { [ -e "$d/$q" ] && [ ! -d "$d/$q" ]; }; then
+        git -C "$d" ls-files --error-unmatch -- ":(literal)$q" >/dev/null 2>&1 || return 0
+      fi
+    done
+    [ -e "$d/$x" ] || [ -L "$d/$x" ] || continue
     [ "$(wt_obj "$d" "$x")" = "$(tree_obj "$d" "$2" "$x")" ] || return 0
-  done < <(comm -23 <(git -C "$d" ls-tree -r --name-only "$2" 2>/dev/null | sort) <(git -C "$d" ls-files 2>/dev/null | sort -u))
+  done < <(comm -z -23 <(git -C "$d" ls-tree -r -z --name-only "$2" 2>/dev/null | sort -z) <(git -C "$d" ls-files -z 2>/dev/null | sort -zu))
   return 1
 }
 
 # tick_head RUNDIR ONTO: HEAD's reflog since the step's `rebase (start)` onto
 # ONTO holds only its picks, no commit the agent made on the detached HEAD
-# during the replay or after the stop (SPL-8296 R7 r5 W3).
+# during the replay or after the stop (SPL-8296 R7 r5 W3). rc 1 it holds
+# another entry, 2 it has no `rebase (start)` (no reflog: expired, deleted or
+# core.logAllRefUpdates=false), so it could not be checked (R7 r6 N1).
 tick_head() {
   local h s
   while read -r h s; do
@@ -327,7 +337,7 @@ tick_head() {
       *) return 1 ;;
     esac
   done < <(git -C "$1" reflog show --format='%H %gs' HEAD 2>/dev/null)
-  return 1
+  return 2
 }
 
 # pick_only RUNDIR OLD-HEAD: the stopped pick's index and tree hold exactly
@@ -349,7 +359,7 @@ pick_only() {
     t="$("${c[@]}" commit-tree -p "$b" -m theirs "$p^{tree}" 2>/dev/null)" || return 2
   e="$("${c[@]}" merge-tree --write-tree "$o" "$t" 2>/dev/null)"
   [ "$?" -le 1 ] && e="$(head -1 <<<"$e")" && [[ "$e" =~ ^[0-9a-f]{40,64}$ ]] || return 2
-  while IFS= read -r x; do
+  while IFS= read -r -d '' x; do
     [ -n "$x" ] || continue
     em="$(tree_obj "$d" "$e" "$x")"
     if [ -n "$(git -C "$d" ls-files -u -- "$x" 2>/dev/null)" ]; then
@@ -363,8 +373,8 @@ pick_only() {
       im="$(git -C "$d" ls-files -s -- "$x" 2>/dev/null | awk '{ print $1, $2 }')"
       [ "$im" = "$em" ] && [ "$(wt_obj "$d" "$x")" = "$im" ] || return 1
     fi
-  done < <({ git -C "$d" diff --no-renames --name-only HEAD; git -C "$d" diff --no-renames --cached --name-only HEAD
-             git -C "$d" diff --no-renames --name-only HEAD "$e"; git -C "$d" ls-files -u | cut -f2; } 2>/dev/null | sort -u)
+  done < <({ git -C "$d" diff --no-renames --name-only -z HEAD; git -C "$d" diff --no-renames --cached --name-only -z HEAD
+             git -C "$d" diff --no-renames --name-only -z HEAD "$e"; git -C "$d" ls-files -u -z | cut -z -f2; } 2>/dev/null | sort -zu)
   ! clobbers "$d" "$2"
 }
 
@@ -395,20 +405,27 @@ undo_stopped() {
   send_note "$id" "REBASE-STOPPED: the box's $step $cause. Nothing was reset: your change is in the tree, HEAD is detached at $at and your branch $b is still at ${old:0:10}. Save the change, then '$co $b' (SPL-8296)." || true
 }
 
-# leave_stopped ID RUNDIR OLD-HEAD OLD-BRANCH STEP: HEAD holds a commit the
-# step did not make (tick_head): nothing is ended or reset (R7 r5 W3).
+# leave_stopped ID RUNDIR OLD-HEAD OLD-BRANCH STEP [nocheck]: HEAD holds a
+# commit the step did not make, or its reflog cannot show (tick_head):
+# nothing is ended or reset (R7 r5 W3, r6 N1).
 leave_stopped() {
-  local id="$1" d="$2" old="$3" b="${4#refs/heads/}" step="$5" at
+  local id="$1" d="$2" old="$3" b="${4#refs/heads/}" step="$5" at why what keep="Keep that commit"
   at="$(git -C "$d" rev-parse --short=10 HEAD)"
-  echo "SKIP $id HEAD holds a commit made while the tick ran ($step stopped, left as it is: HEAD DETACHED at $at, $b still at ${old:0:10})"
-  send_note "$id" "REBASE-STOPPED: the box's $step stopped, and HEAD $at holds a commit made while it ran, not by the box. Nothing was ended or reset: the rebase is still stopped and your branch $b is still at ${old:0:10}. Keep that commit ('git branch <name> $at'), then 'git rebase --abort' (SPL-8296)." || true
+  why="HEAD holds a commit made while the tick ran"; what="HEAD $at holds a commit made while it ran, not by the box"
+  if [ "${6:-}" = nocheck ]; then
+    why="HEAD could not be checked for a commit made while the tick ran (no reflog of the step)"
+    what="HEAD $at could not be checked for a commit made while it ran (HEAD has no reflog of the step)"
+    keep="If HEAD holds a commit of yours, keep it"
+  fi
+  echo "SKIP $id $why ($step stopped, left as it is: HEAD DETACHED at $at, $b still at ${old:0:10})"
+  send_note "$id" "REBASE-STOPPED: the box's $step stopped, and $what. Nothing was ended or reset: the rebase is still stopped and your branch $b is still at ${old:0:10}. $keep ('git branch <name> $at'), then 'git rebase --abort' (SPL-8296)." || true
 }
 
 # rebase_lane ID RUNDIR BEHIND UP-AHEAD: rebase onto its upstream, then onto
 # the trunk, as the worktree's owner; rc 0 rebased, 2 skipped, 3 conflict,
 # 4 refused by a permission (PERM).
 rebase_lane() {
-  local id="$1" d="$2" why old orig ref st cn ce stamp step="" err="" tree o u onto po up="$4"
+  local id="$1" d="$2" why old orig ref st cn ce stamp step="" err="" tree o u onto po th up="$4"
   if why="$(busy_why "$d" "$id")"; then echo "SKIP $id $why"; return 2; fi
   if [ "$dry" = 1 ]; then echo "WOULD-REBASE $id behind=$3 upstream_ahead=$4"; return 0; fi
   old="$(git -C "$d" rev-parse HEAD)"; ref="$(git -C "$d" symbolic-ref -q HEAD)"
@@ -447,7 +464,8 @@ rebase_lane() {
     return 2
   fi
   if stopped "$d"; then
-    tick_head "$d" "$onto" || { leave_stopped "$id" "$d" "$old" "$ref" "$step"; return 2; }
+    th=0; tick_head "$d" "$onto" || th=$?
+    [ "$th" = 0 ] || { leave_stopped "$id" "$d" "$old" "$ref" "$step" "$([ "$th" = 2 ] && echo nocheck)"; return 2; }
     # `rebase --abort` is a hard reset: only over the tick's own conflict or
     # permission stop, never over a change the agent made while it ran.
     po=1

@@ -558,15 +558,20 @@ the other boxes' in-flight branches.
   `git commit-tree` commits on `REBASE_HEAD^`, one with HEAD's tree, one with
   REBASE_HEAD's, so it works on git 2.38 and 2.39, which have no
   `--merge-base`; conflict-marker labels aside), and no file the index lacks
-  (an ignored one) would be overwritten by the abort: an edit the agent made
-  after the stop, staged or not, a mode change, in the conflicted file or
-  another, is never lost. When git cannot recompute it the rebase is undone
+  (an ignored one, also one that stands where the old HEAD has a directory)
+  would be overwritten by the abort: an edit the agent made after the stop,
+  staged or not, a mode change, in the conflicted file or another, is never
+  lost. Paths are read NUL-ended (`-z`), so a non-ASCII name, which git
+  quotes, is compared like any other. When git cannot recompute it the rebase is undone
   as above and the `SKIP` line says `its stopped pick could not be checked`.
   A git older than 2.38 runs no tick: one error line, exit 1. When HEAD's
   reflog since the step's `rebase (start)` holds anything but its picks (the
   agent committed on the detached HEAD, during the replay or after the
   stop), nothing is ended or reset: one `SKIP <lane> HEAD holds a commit made
   while the tick ran` line and a `REBASE-STOPPED` note that names the commit.
+  When HEAD has no reflog of the step (expired, deleted, or
+  `core.logAllRefUpdates=false`) the same is done, and the line and the note
+  say HEAD `could not be checked`.
   A rebase the agent started itself after the tick looked is never
   ended, also when git refuses the tick's rebase over it before starting one
   (`already a rebase-merge directory`, git run with `LC_ALL=C`) or the
@@ -578,8 +583,8 @@ the other boxes' in-flight branches.
   head. After any other failed step (a checkout that fails part way
   leaves no rebase to abort) HEAD and the tracked tree are put back to the
   old HEAD only when the tree was clean before and every changed path holds
-  what the step writes there (the trunk's or the upstream's version, or no
-  file where they have none); any other change is the agent's, nothing is
+  what the step writes there (the trunk's or the upstream's version, its
+  file mode included, or no file where they have none); any other change is the agent's, nothing is
   reset and the line ends `TREE DIFFERS from before (changed meanwhile, not
   reset: <paths>)`. A pre-push gate is seen from the pidfile in the tick
   user's cache and in the owner's.

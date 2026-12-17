@@ -468,6 +468,60 @@ eq "c-112's HEAD is the agent's commit" agent "$(git -C "$W/c-112" log -1 --form
 eq "c-113's HEAD is the agent's commit" agent2 "$(git -C "$W/c-113" log -1 --format=%s 2>&1)"
 eq "only c-108 is a CONFLICT" 1 "$(grep -c "^CONFLICT" <<<"$out")"
 has "the summary counts them" "lanes=6 rebased=0 skipped=5 conflicts=1 overlaps=0" "$out"
+# SPL-8296 R7 r6: N1, c-114's HEAD has no reflog (core.logAllRefUpdates
+# false): its plain conflict is left stopped, said to be unchecked. W1: after
+# the stop c-115's agent edits the tracked café.txt. W2: c-116's branch tracks
+# d/x, the trunk removes d/ and ignores d, and its agent writes a file d. W3:
+# c-117's checkout fails on its unwritable sub/ and its agent makes base.txt
+# executable; c-118's edits café.txt.
+mkdir -p "$T_TMP/seed/d" && commit "$T_TMP/seed" café.txt cafe && commit "$T_TMP/seed" d/x dx && g -C "$T_TMP/seed" push -q origin master
+for id in c-114 c-115 c-116 c-117 c-118; do
+  g clone -q "$O" "$W/$id" && g -C "$W/$id" checkout -qb "$id-work"
+  case "$id" in c-117|c-118) commit "$W/$id" "$id.txt" "$id" ;; *) commit "$W/$id" shared.txt "$id" ;; esac
+  printf '%s\tclaude\t%%%s\t%s\t20261216T100000Z\n' "$id" "${id#c-}" "$W/$id"
+done >"$SPOOL_ROOT/registry.tsv"
+git -C "$W/c-114" config core.logAllRefUpdates false && rm -f "$W/c-114/.git/logs/HEAD"
+commit "$T_TMP/seed" shared.txt nine && commit "$T_TMP/seed" sub/s.txt nine && g -C "$T_TMP/seed" rm -rq d &&
+  echo d >>"$T_TMP/seed/.gitignore" && g -C "$T_TMP/seed" add .gitignore && g -C "$T_TMP/seed" commit -qm untrack-d &&
+  g -C "$T_TMP/seed" push -q origin master
+chmod a-w "$W/c-117/sub" "$W/c-118/sub"
+printf '%s append café.txt\n%s write d\n%s chmod base.txt\n%s append café.txt\n' \
+  "$W/c-115" "$W/c-116" "$W/c-117" "$W/c-118" >"$RACE"
+cat >"$RB/git" <<EOF
+#!/usr/bin/env bash
+G=$(command -v git)
+w=""; [ "\$1" != -C ] || w="\$(awk -v d="\$2" '\$1 == d { print \$2, \$3 }' "$RACE")"
+case " \$* " in *" rebase -q --no-autostash origin/master "*) ;; *) w="" ;; esac
+\$G "\$@"; rc=\$?
+case "\${w%% *}" in
+  append) echo agent-edit >>"\$2/\${w#* }" ;;
+  write) echo agent-d >"\$2/\${w#* }" ;;
+  chmod) chmod +x "\$2/\${w#* }" ;;
+esac
+exit \$rc
+EOF
+for id in c-114 c-115 c-116 c-117 c-118; do git -C "$W/$id" fetch -q --all; h0[$id]="$(git -C "$W/$id" rev-parse HEAD)"; done
+: >"$SENT"
+out="$(PATH="$RB:$B:$PATH" LANE_REBASE_NOW=$((t0 + 4200)) bash "$R" 2>&1)"; rc=$?
+eq "a tick over late changes to odd paths exits 0" 0 "$rc"
+has "a stop with no reflog is left, said to be unchecked" "SKIP c-114 HEAD could not be checked for a commit made while the tick ran (no reflog of the step) (rebase onto origin/master stopped, left as it is: HEAD DETACHED at" "$out"
+has "c-114's note says it could not be checked" "could not be checked for a commit made while it ran" "$(grep -- "--to c-114 " "$SENT")"
+hasnt "and never that HEAD holds a commit" "holds a commit made" "$(grep -- "--to c-114 " "$SENT")"
+eq "c-114's rebase is still there" yes "$([ -d "$W/c-114/.git/rebase-merge" ] && echo yes || echo no)"
+for id in c-115 c-116; do
+  has "$id's stopped rebase over a late change is a SKIP" "SKIP $id its tree changed while the tick ran (rebase onto origin/master stopped" "$out"
+done
+eq "c-115's edit of the non-ASCII name is kept" agent-edit "$(tail -1 "$W/c-115/café.txt" 2>&1)"
+eq "c-116's file where the branch has a directory is kept" agent-d "$(cat "$W/c-116/d" 2>&1)"
+has "a failed step over a late mode change resets nothing" "PERM c-117 rebase onto origin/master as $(id -un): error: unable to unlink old 'sub/s.txt': Permission denied; HEAD ${h0[c-117]:0:10} (was ${h0[c-117]:0:10}), TREE DIFFERS from before (changed meanwhile, not reset: base.txt)" "$out"
+check "c-117's mode change is kept" test -x "$W/c-117/base.txt"
+has "a failed step over a late edit of a non-ASCII name resets nothing" "PERM c-118 rebase onto origin/master as $(id -un): error: unable to unlink old 'sub/s.txt': Permission denied; HEAD ${h0[c-118]:0:10} (was ${h0[c-118]:0:10}), TREE DIFFERS from before (changed meanwhile, not reset: café.txt)" "$out"
+eq "c-118's edit of the non-ASCII name is kept" agent-edit "$(tail -1 "$W/c-118/café.txt" 2>&1)"
+for id in c-114 c-115 c-116 c-117 c-118; do eq "$id's branch is where it was" "${h0[$id]}" "$(git -C "$W/$id" rev-parse "$id-work")"; done
+hasnt "none of them is a CONFLICT" "CONFLICT" "$out"
+has "the summary counts them" "lanes=5 rebased=0 skipped=3 conflicts=0 overlaps=0" "$out"
+has "and the PERM lanes" "perms=2" "$out"
+chmod u+w "$W/c-117/sub" "$W/c-118/sub"
 eq "a bad cadence is refused" 64 "$(LANE_REBASE_EVERY_MIN=x bash "$R" >/dev/null 2>&1; echo $?)"
 eq "a bad argument is refused" 64 "$(bash "$R" --now >/dev/null 2>&1; echo $?)"
 t_done

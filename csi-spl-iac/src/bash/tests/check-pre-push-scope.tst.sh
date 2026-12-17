@@ -61,6 +61,17 @@
 #        .gosec-baseline.txt + hub Go files no unit test reads runs api, not
 #        wui. CONTROLS: a joined file, a file read directly, a dir whose name
 #        is also used another way, and a wui src file each still run wui
+#    22. (SPL-8306, owner 2026-12-17) the wui part runs eslint and typecheck
+#        ONLY when a csi-spl-wui file they read changed (.js .mjs .cjs .ts
+#        .mts .cts .vue .html .htm, tsconfig*.json, package.json,
+#        pnpm-lock.yaml): a cnf-only push runs only the unit tests that read
+#        the cnf file, a .sh-only push only the tests that read the .sh
+#        (through a build module they import), a locale .json push the unit
+#        suite minus eslint-gate and no typecheck; a wui .mjs push runs the
+#        whole part as before. The real _pp_part_wui with a stub pnpm shows
+#        each command; a narrower run never keys the full verdict. Owner
+#        2026-12-17: a cnf YAML or a bash file outside csi-spl-wui never
+#        selects the wui part, even when a wui test reads it.
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset PRE_PUSH_NO_CACHE PRE_PUSH_MODE PRE_PUSH_SKIP_PASSED PRE_PUSH_ONLY PRE_PUSH_LINT PRE_PUSH_LINT_ONLY PRE_PUSH_CROSS PRE_PUSH_E2E PRE_PUSH_FEATURES 2>/dev/null || true  # SPL-5063: the caller's gate switches must not change these verdicts; a case sets its own
@@ -524,6 +535,67 @@ for f in csi-spl-api/internal/store/flow.go csi-spl-api/internal/auth/idp.go csi
   echo x >>"$R/$f"; git -C "$R" commit -qam "$f"
   gate "$R"; eq "21. CONTROL: a push changing $f runs the wui part" 1 "$(runs csi-spl-wui-unit)"
 done
+
+# 22. SPL-8306: what the wui part runs follows the file types the push touched
+mk22() {  # <dir>: a wui with eslint-gate, a test reading the cnf, a test
+  # importing a build module that reads an orc .sh, and an unrelated test
+  local R="$1"; mkrepo "$R"
+  mkdir -p "$R/csi-spl-wui/tests/unit" "$R/csi-spl-wui/src/node/fb" "$R/csi-spl-wui/i18n" "$R/csi-spl-wui/node_modules/.pnpm" \
+    "$R/csi-spl-cnf/csi-spl" "$R/csi-spl-orc/src/bash/scripts"
+  echo 'a: 1' >"$R/csi-spl-cnf/csi-spl/all.env.yaml"; echo 'echo' >"$R/csi-spl-orc/src/bash/scripts/fb.sh"
+  echo '{}' >"$R/csi-spl-wui/i18n/fi.json"; echo 'export const a = 1' >"$R/csi-spl-wui/src/a.ts"
+  echo lock >"$R/csi-spl-wui/pnpm-lock.yaml"; cp "$R/csi-spl-wui/pnpm-lock.yaml" "$R/csi-spl-wui/node_modules/.pnpm/lock.yaml"
+  printf "const t = await eslint.lintFiles(['src'])\n" >"$R/csi-spl-wui/tests/unit/eslint-gate.test.mjs"
+  printf "const cnf = readFileSync(join(REPO, 'csi-spl-cnf/csi-spl/all.env.yaml'), 'utf8')\n" >"$R/csi-spl-wui/tests/unit/cnf-read.test.mjs"
+  printf "export const FB = join(REPO, 'csi-spl-orc/src/bash/scripts/fb.sh')\nreadFileSync(FB)\n" >"$R/csi-spl-wui/src/node/fb/render-fb.mjs"
+  printf "import { FB } from '../../src/node/fb/render-fb.mjs'\n" >"$R/csi-spl-wui/tests/unit/fb-render.test.mjs"
+  echo "assert.ok(1)" >"$R/csi-spl-wui/tests/unit/other.test.mjs"
+  printf 'node_modules\n' >"$R/.gitignore"
+  git -C "$R" add -A; git -C "$R" commit -qm wui22-seed; git -C "$R" branch -f trunk HEAD
+}
+plan22() { ( PRE_PUSH_PLAN=1 PRE_PUSH_TREE="$1" PRE_PUSH_BASE=trunk PRE_PUSH_LOG="$1.log" PRE_PUSH_CACHE="$1.cache" \
+  bash -c '. "$0"; _pp_missing_tools() { :; }; _ppl_plan() { _PPL_SELECTED=""; }; do_log() { :; }; do_check_dist_hygiene() { :; }; do_check_pre_push' "$FUNC" 2>/dev/null \
+  | sed -n 's/^PRE_PUSH_PLAN .* parts=\([^ ]* \)*wui\( .*\)\{0,1\} wui-scope=/wui-scope=/p; /^PRE_PUSH_PLAN/{/ wui-scope=/!s/.*/no-wui-scope/p}' ); }
+# the real part, a stub pnpm that logs its args (node_modules matches the lock: no install)
+part22() {  # <repo> <scope> -> the pnpm calls, one per line
+  local R="$1" log="$1.pnpm"; : >"$log"
+  printf '#!/bin/sh\necho "$*" >>"%s"\n' "$log" >"$ROOT/tools/pnpm"
+  # shellcheck source=../run/check-pre-push.func.sh
+  ( unset -f _pp_part_wui; . "$FUNC"; _PP_WUI_SCOPE="$2" _pp_part_wui "$R" ) >/dev/null 2>&1
+  printf '#!/bin/sh\necho v0-stub\n' >"$ROOT/tools/pnpm"
+  cat "$log"
+}
+for c in "json:csi-spl-wui/i18n/fi.json:nolint" \
+         "mjs:csi-spl-wui/src/node/fb/render-fb.mjs:full" "ts:csi-spl-wui/src/a.ts:full" \
+         "lock:csi-spl-wui/pnpm-lock.yaml:full"; do
+  n="${c%%:*}" rest="${c#*:}"; f="${rest%%:*}" want="${rest#*:}"
+  R="$ROOT/r22-$n"; mk22 "$R" >/dev/null 2>&1
+  echo x >>"$R/$f"; [[ "$n" == lock ]] && cp "$R/$f" "$R/csi-spl-wui/node_modules/.pnpm/lock.yaml"
+  git -C "$R" commit -qam "$n"
+  eq "22. a $n-only push ($f) -> wui scope '$want'" "$want" "$(_pp_wui_scope "$f" "$R")"
+  eq "22. ... and the plan prints it" "wui-scope=$want" "$(plan22 "$R")"
+done
+# owner: a cnf YAML and a bash file never select it, though a wui test reads both
+for c in "cnf:csi-spl-cnf/csi-spl/all.env.yaml" "sh:csi-spl-orc/src/bash/scripts/fb.sh" "other-sh:csi-spl-orc/src/bash/scripts/other.sh"; do
+  n="${c%%:*}" f="${c#*:}"
+  R="$ROOT/r22-$n"; mk22 "$R" >/dev/null 2>&1; echo x >>"$R/$f"; git -C "$R" add -A; git -C "$R" commit -qm "$n"
+  eq "22. a $n-only push ($f) -> no wui part at all" "no-wui-scope" "$(plan22 "$R")"
+  : >"$COUNT"; gate "$R"; eq "22. ... the gate never runs it" 0 "$(runs csi-spl-wui-unit)"
+done
+R="$ROOT/r22-cnfjson"; mk22 "$R" >/dev/null 2>&1
+printf "const env = readFileSync(join(REPO, 'csi-spl-cnf/csi-spl/dev.env.json'), 'utf8')\n" >"$R/csi-spl-wui/tests/unit/csp.test.mjs"
+echo '{}' >"$R/csi-spl-cnf/csi-spl/dev.env.json"; git -C "$R" add -A; git -C "$R" commit -qm seed2; git -C "$R" branch -f trunk HEAD
+echo '{"a":1}' >"$R/csi-spl-cnf/csi-spl/dev.env.json"; git -C "$R" commit -qam json
+eq "22. CONTROL: a cnf .json a wui test reads -> only that test, no eslint, no typecheck" "wui-scope=tests csp.test.mjs" "$(plan22 "$R")"
+R="$ROOT/r22-cnf"
+eq "22. cnf-only: only the test that reads the cnf, no eslint, no typecheck" "run test:unit cnf-read.test.mjs" "$(part22 "$R" "tests cnf-read.test.mjs")"
+eq "22. .sh-only: only the test importing the module that reads it" "run test:unit fb-render.test.mjs" "$(part22 "$R" "tests fb-render.test.mjs")"
+eq "22. locale .json: the unit suite minus eslint-gate, no typecheck" "run test:unit cnf-read.test.mjs fb-render.test.mjs other.test.mjs" "$(part22 "$R" nolint)"
+eq "22. CONTROL: a wui .mjs push runs the whole unit suite (eslint-gate in it) + typecheck, as before" $'run test:unit\nrun typecheck' "$(part22 "$R" full)"
+k_full="$(_PP_WUI_SCOPE=full _pp_key "$R" wui fast)"; k_cnf="$(_PP_WUI_SCOPE="tests cnf-read.test.mjs" _pp_key "$R" wui fast)"
+[[ -n "$k_full" && -n "$k_cnf" && "$k_full" != "$k_cnf" ]] \
+  && pass "22. a narrower wui run never keys the full verdict" || fail "22. a narrower wui run never keys the full verdict" "$k_full / $k_cnf"
+eq "22. ... and the full key is unchanged (old green verdicts still hit)" "$k_full" "$(_pp_key "$R" wui fast)"
 
 echo "-- check-pre-push-scope.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

@@ -177,29 +177,39 @@ _PP_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the unit suite no longer gave.
 _PP_WUI_EXT_RE='(csi-spl-(api|cnf|dat|doc|iac|orc|rdb|utl)|\.github)/[A-Za-z0-9_./-]*(\$\{[^}]*\}[A-Za-z0-9_./-]*)*'
 _pp_wui_external() {  # <tree>
-  local top="$1" wui="$1/csi-spl-wui" line m re src q=$'[\'"`]'
+  _pp_wui_external_map "$1" | cut -f2 | sort -u | paste -sd' ' -
+}
+# <src>\t<path> per outside input: which test or build module (repo-relative)
+# reads it, so a push touching only outside inputs runs only the tests that
+# read them (_pp_wui_scope, SPL-8306).
+_pp_wui_external_map() {  # <tree>
+  local top="$1" wui="$1/csi-spl-wui" m src
   [[ -d "$wui/tests/unit" ]] || return 0
   local -a srcs=("$wui"/tests/unit/*.mjs)
   if [[ -d "$wui/src/node" ]]; then
     while IFS= read -r m; do srcs+=("$m"); done < <(find "$wui/src/node" -name '*.mjs' -not -path '*/node_modules/*' 2>/dev/null | sort)
   fi
   for src in "${srcs[@]}"; do
-    grep -vE '^[[:space:]]*(//|\*)|mkdirSync|writeFileSync' "$src" 2>/dev/null \
-    | grep -E "$_PP_WUI_EXT_RE" | while IFS= read -r line; do
-      while IFS= read -r m; do
-        [[ -n "$m" && "$m" != *...* ]] || continue
-        if [[ "$m" == *'${'* ]]; then
-          sed -E 's/\$\{[^}]*\}/*/g' <<<"$m"
-          continue
-        fi
-        while [[ "$m" == */ ]]; do m="${m%/}"; done
-        if [[ -f "$top/$m" ]]; then echo "$m"; continue; fi
-        [[ -d "$top/$m" ]] || continue
-        re="(join|readFileSync|readdirSync|existsSync|statSync|cpSync)[(]([A-Z][A-Z0-9_]*,[[:space:]]*)?${q}([.][.]/)*${m//./[.]}/?${q}"
-        [[ "$line" =~ $re ]] && _pp_wui_dir_narrow "$src" "$line" "$m"
-      done < <(grep -oE "$_PP_WUI_EXT_RE" <<<"$line")
-    done
-  done | sort -u | paste -sd' ' -
+    _pp_wui_src_reads "$top" "$src" | sort -u | sed "s|^|${src#"$top"/}\t|"
+  done
+}
+_pp_wui_src_reads() {  # <tree> <src file>
+  local top="$1" src="$2" line m re q=$'[\'"`]'
+  grep -vE '^[[:space:]]*(//|\*)|mkdirSync|writeFileSync' "$src" 2>/dev/null \
+  | grep -E "$_PP_WUI_EXT_RE" | while IFS= read -r line; do
+    while IFS= read -r m; do
+      [[ -n "$m" && "$m" != *...* ]] || continue
+      if [[ "$m" == *'${'* ]]; then
+        sed -E 's/\$\{[^}]*\}/*/g' <<<"$m"
+        continue
+      fi
+      while [[ "$m" == */ ]]; do m="${m%/}"; done
+      if [[ -f "$top/$m" ]]; then echo "$m"; continue; fi
+      [[ -d "$top/$m" ]] || continue
+      re="(join|readFileSync|readdirSync|existsSync|statSync|cpSync)[(]([A-Z][A-Z0-9_]*,[[:space:]]*)?${q}([.][.]/)*${m//./[.]}/?${q}"
+      [[ "$line" =~ $re ]] && _pp_wui_dir_narrow "$src" "$line" "$m"
+    done < <(grep -oE "$_PP_WUI_EXT_RE" <<<"$line")
+  done
 }
 
 # A dir read bound to a local name, `const api = join(WUI, '../<dir>')`, whose
@@ -234,19 +244,94 @@ _pp_wui_content_free() {  # <repo-relative path>
   [[ "$1" == csi-spl-wui/tests/e2e/* || "$1" == csi-spl-wui/tests/bench/* ]]
 }
 
+# Outside csi-spl-wui, a cnf YAML file and a bash file never select the wui
+# part (SPL-8306, owner 2026-12-17: "YAML FILES changes in the cnf module ( aka
+# csi-spl-cnf ) MUST NOT be checked by those linnt rules checking", "NOR NY
+# BASH files changes"). Their own parts check them (cnf, iac, orc,
+# lint-shellcheck); CI workflow 10 still runs the whole wui suite.
+_pp_wui_never() {  # <repo-relative path>
+  [[ "$1" == csi-spl-wui/* ]] && return 1
+  [[ "$1" =~ ^csi-spl-cnf/.*[.](yaml|yml)$ || "$1" =~ [.](sh|bash)$ ]]
+}
+
 # The changed files that count for the wui part: all of them, minus an edit to
-# an e2e/bench file that exists on both sides (its name is unchanged).
+# an e2e/bench file that exists on both sides (its name is unchanged), minus
+# _pp_wui_never.
 _pp_wui_select() {  # <changed-list> <tree> <base>
   local changed="$1" tree="$2" base="$3" f mb
   mb="$(git -C "$tree" merge-base "$base" HEAD 2>/dev/null)" || mb="$base"
   while IFS= read -r f; do
     [[ -z "$f" ]] && continue
+    _pp_wui_never "$f" && continue
     if _pp_wui_content_free "$f" && [[ -e "$tree/$f" ]] \
        && git -C "$tree" cat-file -e "$mb:$f" 2>/dev/null; then
       continue
     fi
     printf '%s\n' "$f"
   done <<< "$changed"
+}
+
+# What the wui part runs for this push (SPL-8306, owner 2026-12-17: "the
+# eslint should trigger ONLY for changes done in the csi-spl-wui js files";
+# then: "did any js or html or whatever related to the eslint file changed, if
+# not, none of the wui linting etc. should work"):
+#   full          a csi-spl-wui file the linters read changed
+#                 (_PP_WUI_LINT_RE: .js .mjs .cjs .ts .mts .cts .vue .html .htm,
+#                 so eslint.config.mjs and nuxt.config.ts too; tsconfig*.json;
+#                 package.json and pnpm-lock.yaml, which pin eslint, nuxt and
+#                 their plugins): the whole unit suite + typecheck, as before
+#   nolint        only other csi-spl-wui files changed (a locale .json, a .css,
+#                 a .md): the unit suite minus tests/unit/eslint-gate.test.mjs,
+#                 no typecheck (no file it reads changed)
+#   tests <f>...  only files OUTSIDE csi-spl-wui that a unit test or a build
+#                 module reads (_pp_wui_external_map): only the unit tests that
+#                 read them, directly or through the build modules they import;
+#                 no eslint, no typecheck (it reads csi-spl-wui only). When no
+#                 test can be named, nolint.
+# A .css/.scss/.svg is read by the nuxt build, not by eslint or typecheck: the
+# build runs in the wui-e2e part and CI.
+# CI workflow 10 still runs the whole suite on every push.
+_PP_WUI_LINT_RE='^csi-spl-wui/(.*[.](js|mjs|cjs|ts|mts|cts|vue|html|htm)|(.*/)?tsconfig[^/]*[.]json|package[.]json|pnpm-lock[.]yaml)$'
+_PP_WUI_LINT_TEST=eslint-gate.test.mjs
+_pp_wui_scope() {  # <wui-selected changed-list> <tree>
+  local changed="$1" tree="$2" f src p tests="" hit=""
+  if grep -q '^csi-spl-wui/' <<<"$changed"; then
+    grep -qE "$_PP_WUI_LINT_RE" <<<"$changed" && echo full || echo nolint
+    return 0
+  fi
+  while IFS=$'\t' read -r src p; do
+    [[ -n "$p" ]] || continue
+    while IFS= read -r f; do
+      [[ -n "$f" ]] || continue
+      # shellcheck disable=SC2053 # a templated input is a glob
+      if [[ "$f" == "$p" || "$f" == "$p"/* || ( "$p" == *'*'* && "$f" == $p ) ]]; then
+        hit+="$src"$'\n'; break
+      fi
+    done <<<"$changed"
+  done < <(_pp_wui_external_map "$tree")
+  [[ -n "$hit" ]] && tests="$(_pp_wui_tests_of "$tree" "$(sort -u <<<"$hit")")"
+  [[ -n "$tests" ]] && echo "tests $(paste -sd' ' - <<<"$tests")" || echo nolint
+}
+# The unit test files (base names) that are, or import, one of these sources:
+# a test is itself; a helper or build module is followed to every file that
+# names its base name, until a test is reached (a shared base name only adds
+# tests, never drops one).
+_pp_wui_tests_of() {  # <tree> <repo-relative srcs, one per line>
+  local wui="$1/csi-spl-wui" todo="$2" seen="" s b out=""
+  local -a pool=("$wui"/tests/unit/*.mjs)
+  [[ -d "$wui/src/node" ]] && while IFS= read -r s; do pool+=("$s"); done < <(find "$wui/src/node" -name '*.mjs' -not -path '*/node_modules/*' 2>/dev/null)
+  while [[ -n "$todo" ]]; do
+    s="$(head -n1 <<<"$todo")"; todo="$(tail -n +2 <<<"$todo")"
+    [[ -n "$s" ]] || continue
+    grep -qxF "$s" <<<"$seen" && continue
+    seen+="$s"$'\n'
+    if [[ "$s" =~ ^csi-spl-wui/tests/unit/[^/]+[.]test[.]mjs$ ]]; then out+="${s##*/}"$'\n'; continue; fi
+    b="${s##*/}"
+    while IFS= read -r f; do
+      [[ -n "$f" && "$f" != "$1/$s" ]] && todo+=$'\n'"${f#"$1"/}"
+    done < <(grep -lF -- "$b" "${pool[@]}" 2>/dev/null)
+  done
+  sed '/^$/d' <<<"$out" | sort -u
 }
 
 # The cache id of csi-spl-wui at HEAD: its file list with blob ids, where an
@@ -433,6 +518,8 @@ _pp_key() {  # <tree> <part> <tier>
   if [[ "$part" == wui ]]; then
     local pn; pn="$(_pp_pnpm 2>/dev/null)" || pn=""
     ids+="node=$(node -v 2>/dev/null || echo -) pnpm=$([[ -n "$pn" ]] && "$pn" -v 2>/dev/null || echo -) "
+    # a narrower run (SPL-8306) never stands in for the whole part
+    [[ "${_PP_WUI_SCOPE:-full}" == full ]] || ids+="scope=$_PP_WUI_SCOPE "
   fi
   local dirty; dirty="$(git -C "$tree" status --porcelain -- "${paths[@]}" 2>/dev/null)"
   # wui: an edited (M) e2e/bench file is not an input -- see _pp_wui_content_free
@@ -1086,9 +1173,24 @@ _pp_part_wui() {
       # will be removed ... Proceed?" and the hook waited on it unseen (SPL-1935).
       CI=1 "$2" install --frozen-lockfile </dev/null || exit 1
     fi
-    "$2" run test:unit || exit 1
+    case "$3" in
+      full)   "$2" run test:unit || exit 1 ;;
+      tests*) echo "pre-push: wui scope: only the unit tests that read the touched outside files (SPL-8306): ${3#tests }"
+              # shellcheck disable=SC2086 # the test names are words
+              "$2" run test:unit ${3#tests } || exit 1
+              exit 0 ;;
+      *)      echo "pre-push: wui scope: no csi-spl-wui code changed -- the unit suite without $4 (SPL-8306)"
+              # the runner runs exactly tests/unit/*.test.mjs; its name filter
+              # is a substring match, so a name that is a substring of $4
+              # would still bring it in (a slower run, never a dropped test)
+              names=()
+              for f in tests/unit/*.test.mjs; do [[ "${f##*/}" == "$4" ]] || names+=("${f##*/}"); done
+              [[ "${#names[@]}" -gt 0 ]] || exit 1
+              "$2" run test:unit "${names[@]}" || exit 1
+              exit 0 ;;
+    esac
     "$2" run typecheck  || exit 1
-  ' _ "$1" "$pn"
+  ' _ "$1" "$pn" "${_PP_WUI_SCOPE:-full}" "$_PP_WUI_LINT_TEST"
 }
 # The blog post check (spec 111 4.4) on the post files THIS push adds or
 # changes, plus the commit shape of <base>..HEAD, through the orc action. On
@@ -1764,6 +1866,7 @@ _pp_compare() {  # <label> <part> <secs> <note> <base> <bsha> <tree-sig> <base-s
 _pp_plan_parts() {  # <tree> <base> <only>
   local tree="$1" base="$2" only="$3" p sel lint_all
   all="hygiene blog iac orc orc-features wui-vendor wui-lang-review wui wui-e2e api" parts="hygiene" changed=""
+  _PP_WUI_SCOPE=""
   if [[ "$mode" == full ]]; then
     parts="$all"
     # full mode still diffs for lint-migration: say so, never a silent SKIP-untouched (SPL-5409)
@@ -1781,7 +1884,10 @@ _pp_plan_parts() {  # <tree> <base> <only>
       [[ "$p" == wui ]] && sel="$(_pp_wui_select "$changed" "$tree" "$base")"
       [[ -n "$(_pp_code_dirs "$p")" ]] && sel="$(_pp_code_select "$p" "$changed" "$tree")"
       # shellcheck disable=SC2046
-      _pp_touches "$sel" $(_pp_paths "$p") && parts+=" $p"
+      _pp_touches "$sel" $(_pp_paths "$p") || continue
+      parts+=" $p"
+      # the full tier keeps the whole wui part
+      [[ "$p" == wui && "$_PP_TIER" != full ]] && _PP_WUI_SCOPE="$(_pp_wui_scope "$sel" "$tree")"
     done
     [[ " $parts " == *" iac "* ]] && _pp_iac_doc_only "$changed" "$tree"
     # reads the outgoing commits, not paths (no _pp_paths: never cached)
@@ -1796,13 +1902,13 @@ _pp_plan_parts() {  # <tree> <base> <only>
     # a duplicate migration 0119 that lint-migration refuses in a second.
     PRE_PUSH_LINT=1 PRE_PUSH_LINT_ONLY=lint-migration _ppl_plan "$changed" "$mode" "$_PP_TIER" "$tree"
     lint="$_PPL_SELECTED"
-    parts="hygiene${lint:+ $lint}"; all="hygiene lint-migration"
+    parts="hygiene${lint:+ $lint}"; all="hygiene lint-migration"; _PP_WUI_SCOPE=""
   else
     _ppl_plan "$changed" "$mode" "$_PP_TIER" "$tree"; lint="$_PPL_SELECTED"
     lint_all="$_PPL_FAST"; [[ "$_PP_TIER" == full ]] && lint_all+=" $_PPL_SLOW"
     all="hygiene stale-tree owner-orders commit-links $lint_all blog cnf iac iac-cross orc orc-features wui-vendor wui-lang-review wui wui-e2e api"
     parts="${parts/hygiene/hygiene stale-tree owner-orders commit-links${lint:+ $lint}}"
-    [[ "$only" == lint ]] && { parts="$lint"; all="$lint_all"; }
+    [[ "$only" == lint ]] && { parts="$lint"; all="$lint_all"; _PP_WUI_SCOPE=""; }
   fi
   return 0
 }
@@ -1944,7 +2050,7 @@ do_check_pre_push() {
   [[ -n "$only" ]] || _pp_review_cut
 
   # A machine-readable plan line (also the whole of PLAN mode's output).
-  echo "PRE_PUSH_PLAN mode=$mode tier=$_PP_TIER parts=$parts"
+  echo "PRE_PUSH_PLAN mode=$mode tier=$_PP_TIER parts=$parts${_PP_WUI_SCOPE:+ wui-scope=$_PP_WUI_SCOPE}"
   [[ -n "$_PP_IAC_ONLY" ]] && echo "PRE_PUSH_IAC_ONLY $_PP_IAC_ONLY"
   if [[ "${PRE_PUSH_PLAN:-0}" == 1 ]]; then
     do_log "INFO pre-push PLAN only (mode=$mode tier=$_PP_TIER): $parts"

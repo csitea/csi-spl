@@ -81,6 +81,29 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   `tasks.md` tick select the 3..5 min wui part and miss its cache, and 4
   lanes lost the trunk ref lock to it within an hour. Print the list:
   `bash -c '. csi-spl-iac/src/bash/run/check-pre-push.func.sh; _pp_wui_external .'`.
+- **What the wui part runs** follows the file types the push touched
+  (SPL-8306, owner 2026-12-17: "the eslint should trigger ONLY for changes
+  done in the csi-spl-wui js files"; "YAML FILES changes in the cnf module
+  ... MUST NOT be checked by those linnt rules"; "NOR NY BASH files
+  changes"). `_pp_wui_scope` in `check-pre-push.func.sh`, printed by
+  `PRE_PUSH_PLAN=1` as `wui-scope=`:
+  - `full`: a `csi-spl-wui` file eslint or typecheck reads changed (`.js
+    .mjs .cjs .ts .mts .cts .vue .html .htm`, `tsconfig*.json`,
+    `package.json`, `pnpm-lock.yaml`): the whole unit suite, `eslint-gate`
+    included, and typecheck, as before.
+  - `nolint`: only other `csi-spl-wui` files changed (a locale `.json`, a
+    `.css`, a `.md`): the unit suite without `eslint-gate.test.mjs`, no
+    typecheck.
+  - `tests <files>`: only outside files a unit test reads changed: only the
+    tests that read them, directly or through a build module they import; no
+    eslint, no typecheck.
+  - none: a `csi-spl-cnf/**.yaml|.yml` or a `.sh`/`.bash` file outside
+    `csi-spl-wui` never selects the wui part (`_pp_wui_never`); their own
+    parts check them. Before, the cnf-only push 50396ab263 ran
+    `PART wui PASS 109s` (n=1).
+  A narrower run keys its own cache entry, never the full verdict. The full
+  tier and CI workflow 10 still run the whole wui suite. Test:
+  `check-pre-push-scope.tst.sh` case 22.
 - **The wui-e2e part** (spec 133 action 7) runs the browser e2e files a
   WUI change maps to: an edited test itself, a helper's importers, and the
   tests that name a testid (or a page's route) of the changed file or of the

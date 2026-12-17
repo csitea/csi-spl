@@ -35,6 +35,9 @@
 #        hash as a live one; never a second note, neither for a message
 #        verified while the reviewer was live; too old, in a retired inbox, or
 #        in a dir that is no retired generation: not read
+#    12. the id used again (R7 W1): the note carries the author brief of the
+#        generation that sent the PASS, not of a newer retired one, nor of
+#        the live seat that has the id now
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -245,6 +248,21 @@ run
 if [[ $(notes) == 1 ]] && grep -qF "review-verified: $M1 " "$T/s/sent.log"; then
   pass "11. a second generation (.2) is read; too old, a retired inbox, no generation dir: not read"
 else fail "11. scan sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"; fi
+
+# --- 12. the id used again ----------------------------------------------------
+for c in retired live; do
+  reset
+  printf '# Placed brief of another author\n' >"$S/dispatch/briefs/c-333-y.md"
+  msg 20261212T115900Z g-111 "$(line g-111)" "$M1" g-111/outbox >/dev/null
+  msg 20261212T115900Z g-111 "$(line g-111)" "$M1" c-222/inbox >/dev/null
+  retire g-111
+  rbrief g-111 "c-333@boxb (claude), SPL-2" "Author brief: \`$S/dispatch/briefs/c-333-y.md\`"
+  [[ "$c" == live ]] || retire g-111 g-111.20261212T115930Z
+  run
+  if [[ $(notes) == 1 ]] && grep -qF "line=ok author-brief=$(hash_of "$S/c-222/lifetime/brief.md")" "$T/s/sent.log"; then
+    pass "12. the id used again, the newer seat $c: the brief of the generation that sent the PASS"
+  else fail "12. newer seat $c: sent=$(cut -c1-300 "$T/s/sent.log") out=$(tail -3 "$T/out" | cut -c1-300)"; fi
+done
 
 echo "spl-review-verify: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

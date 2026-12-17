@@ -49,7 +49,7 @@
 #------------------------------------------------------------------------------
 do_spl_review_verify() {
   do_require_bin python3 || return 1
-  local max="${REVIEW_VERIFY_MAX_AGE:-60}" dry="${DRY_RUN:-1}" log rows mid task from line n=0 rc
+  local max="${REVIEW_VERIFY_MAX_AGE:-60}" dry="${DRY_RUN:-1}" log rows mid task from gen line n=0 rc
   [[ "$max" =~ ^[1-9][0-9]*$ ]] || { do_log "FATAL REVIEW_VERIFY_MAX_AGE must be minutes (a positive integer), got: '$max'"; return 1; }
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1"; return 1; }
   SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
@@ -63,10 +63,10 @@ do_spl_review_verify() {
     flock -n 7 || { do_log "INFO another review verify run holds $LEASE_DIR/review-verify.lock - skipped"; return 0; }
   fi
   rows="$(_spl_review_verify_scan "$max" "${REVIEW_VERIFY_MSG:-}")" || { do_log "WARN could not read the mailboxes of $SPOOL_ROOT"; return 1; }
-  while IFS=$'\t' read -r mid task from line; do
+  while IFS=$'\t' read -r mid task from gen line; do
     [[ -n "$mid" ]] || continue
     grep -qE "^(VERIFIED|SKIP) [^ ]+ $mid " "$log" 2>/dev/null && continue
-    rc=0; _spl_review_verify_one "$mid" "$task" "$from" "$line" "$log" "$dry" || rc=$?
+    rc=0; _spl_review_verify_one "$mid" "$task" "$from" "$line" "$log" "$dry" "$gen" || rc=$?
     (( rc == 0 )) && n=$((n + 1))
   done <<<"$rows"
   do_log "OK review verify: holder $LH, $n note(s) sent$([[ "$dry" == 1 ]] && echo ' (DRY_RUN: planned, nothing sent)')"
@@ -86,7 +86,8 @@ _spl_review_verify_holder() {
 
 # _spl_review_verify_scan <max minutes> [message file]: one TSV row per
 # result / note message whose body holds a `review: <id>@<box> <vendor> PASS
-# <40-hex>` line sent by the reviewer it names: msg_id task_id from line,
+# <40-hex>` line sent by the reviewer it names: msg_id task_id from gen line
+# (gen: the retired generation dir whose outbox holds it, `-` for none),
 # oldest first, one row per msg_id (a message is in its sender's outbox and
 # its receiver's inbox). Read: every agent dir's outbox, inbox and archive,
 # then every retired agent's outbox (agent-id-retire.sh moves the whole dir to
@@ -119,7 +120,7 @@ for a in (sorted(os.listdir(gone)) if not one and os.path.isdir(gone) else []):
     if GONE.fullmatch(a):
         take(gone, a, ("outbox",))
 LINE = re.compile(r"^review: ([acgmq]-[0-9]{3,})@\S+ [a-z]+ PASS [0-9a-f]{40} ")
-rows = {}
+rows, gens = {}, {}
 for f in files:
     try:
         with open(f) as fh:
@@ -135,13 +136,18 @@ for f in files:
         continue
     if re.fullmatch(r"[0-9a-f-]{8,36}", mid) and re.fullmatch(r"[A-Za-z0-9._-]+", task):
         rows.setdefault(mid, (str(m.get("ts", "")), mid, task, frm, line))
+        g, sub = os.path.split(os.path.dirname(os.path.abspath(f)))
+        if sub == "outbox" and os.path.dirname(g) == os.path.abspath(gone) and GONE.fullmatch(os.path.basename(g)):
+            gens[mid] = g
 for r in sorted(rows.values()):
-    print("\t".join(r[1:]))
+    print("\t".join((*r[1:4], gens.get(r[1], "-"), r[4])))
 EOF_PY
 }
 
-# _spl_review_verify_one <msg> <task> <from> <line> <log> <dry>: verify one
-# PASS line when its reviewer or its author is on this box, then the note.
+# _spl_review_verify_one <msg> <task> <from> <line> <log> <dry> [gen]: verify one
+# PASS line when its reviewer or its author is on this box, then the note. gen:
+# the retired generation dir that sent the PASS (`-` = none); its lifetime brief
+# is the reviewer's brief, before any other seat that has had the same id.
 # rc 0 a note sent (or planned), 1 skipped (another box's line), 9 a failed send.
 _spl_review_verify_one() {
   local mid="$1" task="$2" from="$3" line="$4" log="$5" dry="$6" here mbox rid sha="" brief abox="" author="" rest
@@ -150,8 +156,8 @@ _spl_review_verify_one() {
   [[ "$from" == *@* ]] || mbox="$here"
   rid="${line#review: }" rid="${rid%%@*}"
   [[ "$line" =~ \ PASS\ ([0-9a-f]{40})\  ]] && sha="${BASH_REMATCH[1]}"
-  brief="$(_spl_review_go_brief "$rid" "$mbox" "$sha" "$task" 2>/dev/null)" || brief=""
-  [[ "$mbox" != "$here" || -s "$brief" ]] || brief="$(_spl_review_verify_gone_brief "$rid")"
+  brief="${7:--}/lifetime/brief.md"
+  [[ -s "$brief" ]] || brief="$(_spl_review_go_brief "$rid" "$mbox" "$sha" "$task" 2>/dev/null)" || brief=""
   if [[ -n "$brief" && -s "$brief" ]]; then
     IFS=$'\037' read -r author abox rest < <(_spl_review_go_row "$brief" "$sha" "$task" | tr '\t' '\037')
     [[ -z "${author:-}" || -n "${abox:-}" || ! -s "$SPOOL_ROOT/${author:-none}/lifetime/brief.md" ]] || abox="$here"
@@ -166,16 +172,6 @@ _spl_review_verify_one() {
   REVIEW_LINE="$line" do_spl_review_line_check >/dev/null 2>&1 || lrc=$?
   lstate="rc$lrc"; (( lrc == 0 )) && lstate=ok
   _spl_review_verify_send "$mid" "$sha" "$lstate" "$hash" "$abrief" "$log" "$dry"
-}
-
-# _spl_review_verify_gone_brief <id>: the lifetime brief of the newest retired
-# generation of <id> on this box (.retired/<id>.<spawned-utc>[.<n>]); nothing
-# when it has none. Only for a reviewer whose brief is found nowhere else.
-_spl_review_verify_gone_brief() {
-  local g
-  g="$(for g in "$SPOOL_ROOT/.retired/$1".*; do [[ -s "$g/lifetime/brief.md" ]] && printf '%s\n' "${g##*/}"; done | LC_ALL=C sort -t. -k2,2 -k3,3n | tail -1)"
-  [[ -n "$g" ]] && echo "$SPOOL_ROOT/.retired/$g/lifetime/brief.md"
-  return 0
 }
 
 # _spl_review_verify_abrief <reviewer brief> <author> <author box> <here>: the

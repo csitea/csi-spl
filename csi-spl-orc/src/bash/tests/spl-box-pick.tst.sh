@@ -113,6 +113,15 @@ run() {
     do_spl_box_pick'
 }
 pick() { grep '^pick=' <<<"$1" | sed 's/^pick=\([^ ]*\).*/\1/'; }
+# age_rx AT T0: an ERE of every age ("5m", "2h15m") a pick that ran between T0
+# and now can print for a reading made at AT, so a slow run stays green (SPL-8326)
+age_rx() {
+  local m to=$(( ($(date +%s) - $1) / 60 )) rx=""
+  for (( m = ($2 - $1) / 60; m <= to; m++ )); do
+    if (( m >= 60 )); then rx+="|$(( m / 60 ))h$(( m % 60 ))m"; else rx+="|${m}m"; fi
+  done
+  echo "(${rx#|})"
+}
 
 # 1. band edges on box-a (8 cores), box-b in band at 56%: 49% (under low) and
 #    50% (in band, no box under low) pick box-a; 75% and 76% pass it on.
@@ -936,8 +945,8 @@ reset_passed 1 429 '' 3584; peer "$KU" 5 300; out="$(rq)"; out2="$(rq)"
 [[ "$(pick "$out")" == box-a && "$(pick "$out2")" == box-a && "$(calls)" == 1 ]] && grep -q '^BOX box-a .*  claude weekly 5%  <- pick$' <<<"$out" &&
   pass "16r. RED CONTROL (FAILs on ebf66c279: pick=hold) throttled (429, Retry-After), box-b on the same login read 5 % -> box-a placed at 5 %; two picks, 1 call" ||
   fail "16r. borrow: $(calls) calls $out"
-reset_passed 1 429 '' 3584; peer "$KU" 99 300; out="$(rq)"
-[[ "$(pick "$out")" == hold ]] && grep -q 'box-a 99% peer read 5m ago' <<<"$out" &&
+reset_passed 1 429 '' 3584; peer "$KU" 99 300; T0=$(date +%s); out="$(rq)"
+[[ "$(pick "$out")" == hold ]] && grep -qE "box-a 99% peer read $(age_rx $(( NOW - 300 )) "$T0") ago" <<<"$out" &&
   pass "16r. CONTROL the borrowed reading holds like its own: 99 % -> hold, source peer and its age named" || fail "16r. borrow 99: $out"
 reset_passed 1 429 '' 3584; peer k000000000000 99 300; out="$(rq)"
 [[ "$(pick "$out")" == hold && "$(calls)" == 1 ]] && grep -q '^BOX box-a .*  claude weekly unknown: usage endpoint throttled until [0-9T:-]*Z, its own mark 99%: not picked$' <<<"$out" &&
@@ -1062,8 +1071,8 @@ rm -f "$T/probe"
 printf 'claude\t97\t%s\t%s\t%s\tcache\n' "$FUT" "$(( NOW - 2 * H - 900 ))" "$A" >"$KEPT"
 jq --arg s "mem_kb=1 wk=claude:96@$FUT wkr=claude:banner:$(( NOW - 300 )) live=" \
   '.lanes = [{agent_id: "BOX-0", agent_box: "box-b", state: "live", age_s: 60, scope: $s}]' "$T/lanes.json" >"$T/lanes2.json"
-out="$(run LANES="$T/lanes2.json" LANE_BOX=box-a SPOOL_VENDOR_CLIS_CMD="echo $ALL" LANE_QUOTA_CMD=echo LANE_QUOTA_STATE="$KEPT" LANE_QUOTA_CLAUDE_JSON="$CJ" BOX_QUOTA_WEEKLY_MAX_PCT=90 BOX_PICK_KIND=claude)"
-grep -q "^pick=hold reason=waiting: claude weekly >= 90% on box-a, box-b \[box-a 97% cache read 2h1[45]m ago; box-b 96% banner read [45]m ago\]: queue the lane" <<<"$out" &&
+T0=$(date +%s); out="$(run LANES="$T/lanes2.json" LANE_BOX=box-a SPOOL_VENDOR_CLIS_CMD="echo $ALL" LANE_QUOTA_CMD=echo LANE_QUOTA_STATE="$KEPT" LANE_QUOTA_CLAUDE_JSON="$CJ" BOX_QUOTA_WEEKLY_MAX_PCT=90 BOX_PICK_KIND=claude)"
+grep -qE "^pick=hold reason=waiting: claude weekly >= 90% on box-a, box-b \[box-a 97% cache read $(age_rx $(( NOW - 2 * H - 900 )) "$T0") ago; box-b 96% banner read $(age_rx $(( NOW - 300 )) "$T0") ago\]: queue the lane" <<<"$out" &&
   pass "16n. RED CONTROL the hold line states each box's %, source and age (FAILs before SPL-4965)" || fail "16n. line: $out"
 keptn 97 12; out="$(run LANES="$T/lanes2.json" LANE_BOX=box-a SPOOL_VENDOR_CLIS_CMD="echo $ALL" LANE_QUOTA_CMD=echo LANE_QUOTA_STATE="$KEPT" LANE_QUOTA_CLAUDE_JSON="$CJ" BOX_QUOTA_WEEKLY_MAX_PCT=90 BOX_PICK_KIND=claude)"
 [[ "$(pick "$out")" == box-a ]] && grep -q '^INFO box-a: claude weekly usage unknown .*it lapsed with no re-read' <<<"$out" &&

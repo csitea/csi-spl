@@ -96,7 +96,7 @@ do_spl_review_ready() {
   [[ -n "$brief" && -r "$brief" ]] || srr_read+=("C4: no brief readable at ${brief:-(no REVIEW_READY_BRIEF, SPOOL_ROOT or AGENT_ID)}, no brief-named test run")
   if [[ -n "$req" ]]; then _spl_review_ready_c4_run "$tree" "$req" "$changed" "$log" || rc=1; fi
   _spl_review_ready_line "$sha" "$rc" "$log"
-  (( rc != 0 )) || _spl_review_ready_last_put "$sha"
+  (( rc != 0 )) || _spl_review_ready_last_put "$sha" "$tree"
   (( rc == 0 )) && [[ -n "${AGENT_ID:-}" ]] && { declare -F spl_lane_phase_set >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-phase.func.sh"; } && spl_lane_phase_set "$AGENT_ID" wait-review
   return "$rc"
 }
@@ -153,13 +153,14 @@ _spl_review_ready_fix_switch() {
   if [[ "$v" == true ]]; then printf on; else printf off; fi
 }
 
-# Where this lane's last PASS sha is kept: next to the run logs, per agent.
+# Where this lane's last PASS is kept: next to the run logs, per agent, as
+# "<sha> <tree>"; a record of another tree (a test's fixture) is never used.
 _spl_review_ready_last_file() {
   printf '%s' "${REVIEW_READY_LAST:-${XDG_CACHE_HOME:-$HOME/.cache}/csi-spl/review-ready/last-${AGENT_ID:-}}"
 }
-_spl_review_ready_last_put() {
+_spl_review_ready_last_put() {  # <sha> <tree>
   [[ -n "${AGENT_ID:-}" || -n "${REVIEW_READY_LAST:-}" ]] || return 0
-  printf '%s\n' "$1" >"$(_spl_review_ready_last_file)" 2>/dev/null || true
+  printf '%s %s\n' "$1" "$2" >"$(_spl_review_ready_last_file)" 2>/dev/null || true
 }
 
 # _spl_review_ready_fix_base <tree> <base>: the commit a re-review's fix
@@ -168,10 +169,10 @@ _spl_review_ready_last_put() {
 # rebase, the one commit of <base>..HEAD with that sha's patch-id. HEAD equal
 # to it (nothing new) or an amended last commit (no match): rc 1.
 _spl_review_ready_fix_base() {
-  local tree="$1" base="$2" last pid c
+  local tree="$1" base="$2" last at pid c
   [[ "$(_spl_review_ready_fix_switch)" == on && ( -n "${AGENT_ID:-}" || -n "${REVIEW_READY_LAST:-}" ) ]] || return 1
-  last="$(head -1 "$(_spl_review_ready_last_file)" 2>/dev/null)"
-  [[ "$last" =~ ^[0-9a-f]{40}$ ]] && git -C "$tree" cat-file -e "$last^{commit}" 2>/dev/null || return 1
+  read -r last at <"$(_spl_review_ready_last_file)" 2>/dev/null || return 1
+  [[ "$last" =~ ^[0-9a-f]{40}$ && "$at" == "$tree" ]] && git -C "$tree" cat-file -e "$last^{commit}" 2>/dev/null || return 1
   if git -C "$tree" merge-base --is-ancestor "$last" HEAD && ! git -C "$tree" merge-base --is-ancestor "$last" "$base"; then
     c="$last"
   else

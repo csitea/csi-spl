@@ -383,7 +383,7 @@ cron's 240 s timeout) skips, rc 0; the next tick runs. A dry run takes no
 lock.
 
 **The order is a generation, not an expiry.** The hub keeps, with the
-stored copy (rdb 0396), `signin_gen` (1 for the first copy, +1 at each
+stored copy (rdb 0399), `signin_gen` (1 for the first copy, +1 at each
 accepted sign-in; a renewal keeps it) and `signed_in_at`. A claim is
 stored when either holds:
 

@@ -26,6 +26,8 @@
 #      min -> not placed; grace 0 -> not placed; priority 5 behind an exempt
 #      2 and a non-exempt held 4 -> not placed, with the 4 exempt too ->
 #      placed; the dark-box and After: alarms still run every tick
+#   5. a priority 3 row behind a priority 1 ask cordoned 130 min is placed and
+#      named (INFO, ONE note); CONTROL: at 60 min it waits, unnamed
 # RED control: PLACE_FUNC=<the B15b placer> fails 1-4.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -193,6 +195,22 @@ tick "$(q "$(row a2 2)" "$(row h4 4)" "$(row f5 5)")" "a2=$CORD@130" "h4=$CORD@3
 rm -f "$T/asks/.place.prio-hold"
 tick "$(q "$(row a2 2)" "$(row h4 4)" "$(row f5 5)")" "a2=$CORD@130" "h4=$CORD@125"
 [[ "$(took)" == f5 ]] && pass "4 priority 5 once every 1..4 ask above it is exempt: placed" || fail "4 five b: took '$(took)' | $(grep -i grace "$T/err")"
+
+
+# 5. a priority 3 row behind a priority 1 ask held past the grace time (R7
+# c-129 W2): the barrier held it (owner HUM-10 2026-12-17), so the grace
+# time names it like a 4 or a 5: INFO line, ONE note; CONTROL under 120 min
+rm -f "$T/asks/.place.prio-hold"
+tick "$(q "$(row a1 1)" "$(row b3 3)")" "a1=$CORD@130"
+[[ "$(took)" == b3 ]] && grep -q "INFO priority grace: ask b3 (priority 3) may start: .*a1 (priority 1, box cordoned, held 130 min >= 120 min)" "$T/err" &&
+  [[ "$(grep -c . "$T/sent" 2>/dev/null)" == 1 ]] && grep -q 'meanwhile ask b3 (priority 3)' "$T/sent" &&
+  pass "5 a priority 1 ask cordoned 130 min: the priority 3 row is placed, named in one INFO line and ONE note" ||
+  fail "5 p3 grace: took '$(took)' | sent $(cat "$T/sent" 2>/dev/null) | $(grep -m3 -i 'grace\|barrier' "$T/err")"
+rm -f "$T/asks/.place.prio-hold"
+tick "$(q "$(row a1 1)" "$(row b3 3)")" "a1=$CORD@60"
+[[ -z "$(took)" && ! -s "$T/sent" ]] && ! grep -q "priority grace" "$T/err" &&
+  pass "5 CONTROL: cordoned 60 min (< 120): the priority 3 row waits, no grace line, no note" || fail "5 control: took '$(took)' | sent $(cat "$T/sent" 2>/dev/null)"
+rm -f "$T/asks/.place.prio-hold"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

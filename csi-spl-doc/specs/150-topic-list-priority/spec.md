@@ -940,7 +940,11 @@ grace-exempt (defined below):
   priority 1 ask, or a `ci` row, is queued, held or not), **no priority 3, 4
   or 5 ask may launch** on any box: a feature, an owner-bypass feature head
   and a logged review seat alike (`spl_spawn_place_barrier_line`); a
-  priority 2 ask still launches. The Q10 = C / Q12 = C grace exemption
+  priority 2 ask still launches. One rule (`spl_spawn_place_held_jq`,
+  `held($b)`) serves the line, the review-seat alarm (silent for a priority 3
+  seat that waits only on a priority 1 barrier) and the grace notice (a
+  priority 3 row that starts once every priority 1 ask is held past the
+  grace time is named in its INFO line and note). The Q10 = C / Q12 = C grace exemption
   stands, and the pause of running priority 3..5 lanes (rows B16a, B16b)
   stays dry until the owner turns `SPAWN_PREEMPT` live.
 - **Runtime launcher holds (`rc == 10`) honour the same barrier.** When

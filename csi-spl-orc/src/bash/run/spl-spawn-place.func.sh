@@ -547,6 +547,10 @@ spl_spawn_place_line() {  # MARKED ROWS
 # The effective priority of a row, as jq: a ci row is 1 (trunk red never
 # waits), a row with no priority 3 (spec 150 section 3.4.1).
 spl_spawn_place_prio_jq() { printf '%s' 'def eprio: if (.class // "") == "ci" then 1 else (.priority // 3) end;'; }
+# 2c. held($b): the barrier $b holds this row (priority 4 or 5 above $b;
+# priority 3 too while $b is 1, owner HUM-10 2026-12-17). One rule for the
+# barrier line, the review-seat alarm and the grace notice.
+spl_spawn_place_held_jq() { spl_spawn_place_prio_jq; printf '%s' ' def held($b): eprio as $p | ($p > 3 and $p > $b) or ($p == 3 and $b == 1);'; }
 
 # 2c. THE PRIORITY BARRIER (spec 150 section 3.4.1, row B15b; owner HUM-10,
 # poll 42eb27c6 Q9 = B, msg 9b05df65; t1 45c362c9 msg 2823645a: "I can see
@@ -577,7 +581,7 @@ spl_spawn_place_barrier() {  # ALL [EXEMPT]
 spl_spawn_place_barrier_line() {  # LINE BAR ALL
   local bar="${2:-5}" low lim tiers blockers held
   [[ "$bar" =~ ^[1-5]$ ]] || bar=5
-  held="$(spl_spawn_place_prio_jq)"' def held($b): eprio as $p | ($p > 3 and $p > $b) or ($p == 3 and $b == 1);'
+  held="$(spl_spawn_place_held_jq)"
   low="$(jq -r --argjson b "$bar" "$held"' [.[] | select(held($b)) | eprio] | min // empty' <<<"$1")"
   [[ -n "$low" ]] || { printf '%s' "$1"; return 0; }
   lim=$((low == 3 ? 1 : low - 1)) tiers="1..$((low - 1))"
@@ -660,7 +664,7 @@ spl_spawn_place_prio_exempt() {
     jq -R -s -c 'split("\n") | map(select(. != ""))'
 }
 
-# 2c. Auto-unblock (Q10 = C / Q12 = C): the rows of LINE of priority 4 or 5
+# 2c. Auto-unblock (Q10 = C / Q12 = C): the rows of LINE (priority 4 or 5; priority 3 behind a priority 1)
 # that only the grace time lets start (above the barrier STRICT of every
 # queued ask, at or under BAR of the asks not held past it). One INFO line a
 # tick naming them and the held asks of ALL with their class and minutes;
@@ -670,8 +674,8 @@ spl_spawn_place_prio_exempt() {
 # not touched.
 spl_spawn_place_prio_unblock() {  # HOLDER LINE STRICT BAR ALL
   local up held f g to text new
-  up="$(jq -r --argjson s "$3" --argjson b "$4" "$(spl_spawn_place_prio_jq)"' [.[] | eprio as $p | select($p > 3 and $p > $s and $p <= $b)
-    | "\(.ask_id[0:8]) (priority \($p))"] | join(", ")' <<<"$2")"
+  up="$(jq -r --argjson s "$3" --argjson b "$4" "$(spl_spawn_place_held_jq)"' [.[] | select(held($s) and (held($b) | not))
+    | "\(.ask_id[0:8]) (priority \(eprio))"] | join(", ")' <<<"$2")"
   [[ -n "$up" ]] || return 0
   f="$(spool_asks_dir)/.place.prio-hold"; g="$(spl_spawn_place_unblock_grace_min)"
   held="$(jq -r --rawfile h <(cat "$f" 2>/dev/null) --argjson n "$(date +%s)" --argjson g "$g" "$(spl_spawn_place_prio_jq)"'
@@ -1197,10 +1201,10 @@ spl_spawn_place_seat_alarm() {  # HOLDER MARKED_ROWS
 '"- ask ${id:0:8}, $min min in line, held by: $(spl_spawn_place_hold_class "$why"); $what"
     fired+=("$id")
   done < <(spl_spawn_place_seats "$2" | jq -r --argjson s "$(( ${SPAWN_PLACE_SEAT_ALARM_MIN:-30} * 60 ))" --rawfile seen "$f" \
-      --argjson bar "${SPAWN_PLACE_BARRIER:-5}" "$(spl_spawn_place_prio_jq)"'
+      --argjson bar "${SPAWN_PLACE_BARRIER:-5}" "$(spl_spawn_place_held_jq)"'
     ($seen | split("
 ")) as $d | .[] | select((.wait_s // 0) >= $s and (.ask_id as $a | $d | index($a) | not))
-    | select(eprio <= 3 or eprio <= $bar)
+    | select(held($bar) | not)
     | "\(.ask_id)	\(.placement)	\(.wait_s / 60 | floor)"')
   (( ${#fired[@]} > 0 )) || return 0
   tail="A logged seat passes a weekly hold below env.box.quota.review_seat_max_pct, never at 100%, and the CPU overflow hold below env.box.fleet_load.review_seat_overflow_pct; no other hold is passed. The queue: \`./run -a do_spl_spawn_queue\`."

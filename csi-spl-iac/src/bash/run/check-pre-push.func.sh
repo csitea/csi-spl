@@ -259,6 +259,70 @@ _pp_wui_tree_id() {  # <tree>
     | sha1sum | cut -c1-40
 }
 
+# The code parts fire only for the file types they check (SPL-8306, owner
+# HUM-10: "all of those gates should fire ONLY for the changes of the
+# specific file types they are supposed to check"). Measured 2026-12-17 in
+# PLAN mode (n=1 per row): the iac README alone planned the whole iac suite,
+# the api and rdb READMEs the api suite, the orc README the orc part; and in
+# a mixed push a cnf env yaml planned the whole iac suite, which a cnf-only
+# push leaves to the cnf part.
+# The tree each code part owns: a doc there is its input only when one of
+# these files (a doc aside) names it.
+_pp_code_dirs() {  # <part>
+  case "$1" in
+    iac) echo "csi-spl-iac" ;; orc) echo "csi-spl-orc" ;; api) echo "csi-spl-api csi-spl-rdb" ;;
+  esac
+}
+# The files of <dirs> (a doc aside) that name <file>, one per line; rc 1 when
+# <file> is no doc. A doc is a *.md outside testdata/ and fixtures/ (test
+# input). The names a reader would use: the repo path, each trailing part down
+# to <parent>/<name>, and the bare name when no other tracked file carries it
+# (README.md, spec.md: a fixture's name, not a read). A name is all it takes,
+# so a test that only writes a fixture of that name still counts: it fails
+# safe to running.
+_pp_doc_readers() {  # <tree> <file> <dirs...>
+  local tree="$1" f="$2" b p n; shift 2
+  [[ "$f" == *.md && "/$f" != */testdata/* && "/$f" != */fixtures/* ]] || return 1
+  local -a pats=(-e "$f"); p="$f"
+  while [[ "$p" == */*/* ]]; do p="${p#*/}"; pats+=(-e "$p"); done
+  b="${f##*/}"
+  n="$(git -C "$tree" ls-files -- "*/$b" "$b" | /usr/bin/grep -c .)"
+  (( n <= 1 )) && pats+=(-e "$b")
+  git -C "$tree" grep -l --untracked -F "${pats[@]}" -- "$@" ':(exclude)*.md' 2>/dev/null
+  return 0
+}
+# The changed files that count for a code part: all of them, minus a doc no
+# file of the part names, and for iac the cnf data: csi-spl-cnf/csi-spl
+# selects the cnf part (render + entry check) in every push, as a cnf-only
+# push always did (it ran the iac suite 6+ min for a 4-file workspace mapping,
+# 2026-10-07; CI workflow 10 runs it anyway); conf-validator code
+# (csi-spl-cnf/src) still selects iac.
+_pp_code_select() {  # <part> <changed-list> <tree>
+  local part="$1" tree="$3" f r
+  local -a dirs
+  read -r -a dirs <<<"$(_pp_code_dirs "$part")"
+  while IFS= read -r f; do
+    [[ -z "$f" ]] && continue
+    [[ "$part" == iac && "$f" == csi-spl-cnf/csi-spl/* ]] && continue
+    if r="$(_pp_doc_readers "$tree" "$f" "${dirs[@]}")"; then [[ -n "$r" ]] || continue; fi
+    printf '%s\n' "$f"
+  done <<< "$2"
+}
+# When every file that selects iac is a doc that only iac tests name, the iac
+# part runs just those tests (IAC_TEST_ONLY), not the suite: sets the caller's
+# _PP_IAC_ONLY (empty = the whole suite). Never call it in $(...).
+_pp_iac_doc_only() {  # <changed-list> <tree>
+  local f r only=""
+  _PP_IAC_ONLY=""
+  while IFS= read -r f; do
+    [[ -z "$f" ]] && continue
+    r="$(_pp_doc_readers "$2" "$f" csi-spl-iac)" || return 0
+    /usr/bin/grep -qv '^csi-spl-iac/src/bash/tests/[^/]*[.]tst[.]sh$' <<<"$r" && return 0
+    only+=" $(sed 's|.*/||' <<<"$r" | paste -sd' ' -)"
+  done <<<"$(_pp_code_select iac "$1" "$2")"
+  _PP_IAC_ONLY="$(tr ' ' '\n' <<<"$only" | sed '/^$/d' | sort -u | paste -sd' ' -)"
+}
+
 # The orc map's outside paths (changed-tests.sh --ext-paths), space separated.
 _pp_orc_external() {  # <tree>
   local m="$1/csi-spl-orc/src/bash/tests/changed-tests.sh"
@@ -364,6 +428,8 @@ _pp_key() {  # <tree> <part> <tier>
     paths+=("$_PPL_MIG_DIR")
     ids+="base=$(git -C "$tree" rev-parse -q --verify "${PRE_PUSH_BASE:-origin/master}:$_PPL_MIG_DIR" 2>/dev/null || echo -) "
   fi
+  # iac: a doc-only run (_PP_IAC_ONLY) is not a verdict on the whole suite
+  [[ "$part" == iac ]] && ids+="only=${_PP_IAC_ONLY:-} "
   if [[ "$part" == wui ]]; then
     local pn; pn="$(_pp_pnpm 2>/dev/null)" || pn=""
     ids+="node=$(node -v 2>/dev/null || echo -) pnpm=$([[ -n "$pn" ]] && "$pn" -v 2>/dev/null || echo -) "
@@ -905,6 +971,9 @@ _pp_part_iac() {
       echo "pre-push iac: the trunk re-check runs only the files that failed on your tree: $only"
       envv+=(IAC_TEST_ONLY="$only")
     fi
+  elif [[ -n "${_PP_IAC_ONLY:-}" ]]; then
+    echo "pre-push iac: only docs that iac tests name changed -- runs only those tests: $_PP_IAC_ONLY"
+    envv+=(IAC_TEST_ONLY="$_PP_IAC_ONLY")
   fi
   IAC_TEST_TIER="${_PP_TIER:-fast}" timeout -k 10 "$(_pp_budget _pp_part_iac)" "${envv[@]}" bash "$t/run-all-tests.sh"
 }
@@ -955,7 +1024,7 @@ _pp_orc_always() {
   envv+=(ORC_TEST_FILES="$_PP_ORC_ALWAYS_ONLY")
 }
 _pp_part_orc() {  # <tree>
-  local t="$1/csi-spl-orc/src/bash/tests" rc=0 plan files="" v f
+  local t="$1/csi-spl-orc/src/bash/tests" rc=0 plan files="" v f ext_only=0
   _pp_load_read
   local -a envv=(env) args=()
   for v in $(compgen -e); do [[ "$v" == SPOOL_* ]] && envv+=(-u "$v"); done
@@ -966,6 +1035,14 @@ _pp_part_orc() {  # <tree>
   elif [[ "${_PP_TIER:-fast}" != full ]]; then
     [[ "$1" != "$_PP_TOP" ]] && { files="$(_pp_changed "$_PP_TOP" "$base")" || files=""; }
     envv+=(ORC_TEST_BASE="$base" ORC_TEST_FN_SCOPE=1) args=(--changed)
+    # selected only by the outside map or an orc doc a test names (no orc
+    # code changed): only the tests that read those files run, not the
+    # always-run list or bash-cleancode (both check orc code; the iac part
+    # runs bash-cleancode on its own)
+    if ! /usr/bin/grep -v '[.]md$' <<<"$(_pp_changed "$_PP_TOP" "$base" 2>/dev/null)" | /usr/bin/grep '^csi-spl-orc/' >/dev/null; then
+      echo "pre-push orc: no orc code changed (outside paths or docs only) -- only the orc tests that read them run"
+      envv+=(ORC_TEST_ALWAYS=) ext_only=1
+    fi
     [[ -n "$files" ]] && envv+=(ORC_TEST_FILES="$files")
     plan="$(cd "$1" && "${envv[@]}" bash "$t/changed-tests.sh")"
     if grep -q '^full' <<<"$plan"; then
@@ -976,6 +1053,7 @@ _pp_part_orc() {  # <tree>
   if [[ "${_PP_TIER:-fast}" == full || "${#args[@]}" -gt 0 ]]; then
     ( cd "$1" && timeout -k 10 "$(_pp_budget _pp_part_orc)" "${envv[@]}" bash "$t/run-all-tests.sh" "${args[@]}" ) || rc=$?
   fi
+  (( ext_only )) && return "$rc"
   bash "$1/csi-spl-iac/src/bash/tests/bash-cleancode.tst.sh" || { [[ "$rc" -ne 0 ]] || rc=1; }
   return "$rc"
 }
@@ -1024,19 +1102,6 @@ _pp_part_blog() {  # <tree>
   done < <(_pp_changed "$1" "$base")
   ( cd "$1/csi-spl-orc" && BLOG_TREE="$1" BLOG_FILES="${files:-none}" BLOG_CHECK_REF="$base" \
       BLOG_CHECK_RANGE="$base..HEAD" timeout -k 10 "$(_pp_budget _pp_part_blog)" ./run -a do_spl_blog_check )
-}
-# A cnf-only push (the env yaml and its render, nothing else) cannot break what
-# the iac suite tests beyond the render itself, yet ran it for 6+ min (a 4-file
-# workspace mapping, 2026-10-07). Code under csi-spl-cnf/src (conf-validator)
-# is not "cnf-only": it still runs the suite. CI workflow 10 runs it anyway.
-_pp_cnf_only() {  # <changed-list>
-  local f n=0
-  while IFS= read -r f; do
-    [[ -z "$f" ]] && continue
-    [[ "$f" == csi-spl-cnf/csi-spl/* ]] || return 1
-    n=$((n + 1))
-  done <<< "$1"
-  [[ "$n" -gt 0 ]]
 }
 # The tpl-gen clone with a venv: TPL_GEN_PATH, the tree's own, else the main
 # checkout's (a lane worktree carries none; it is git-ignored).
@@ -1714,16 +1779,17 @@ _pp_plan_parts() {  # <tree> <base> <only>
       # an e2e-only lane re-ran the 150..260 s part after every rebase and lost
       # the trunk race 12 times in a row)
       [[ "$p" == wui ]] && sel="$(_pp_wui_select "$changed" "$tree" "$base")"
+      [[ -n "$(_pp_code_dirs "$p")" ]] && sel="$(_pp_code_select "$p" "$changed" "$tree")"
       # shellcheck disable=SC2046
       _pp_touches "$sel" $(_pp_paths "$p") && parts+=" $p"
     done
+    [[ " $parts " == *" iac "* ]] && _pp_iac_doc_only "$changed" "$tree"
     # reads the outgoing commits, not paths (no _pp_paths: never cached)
     _pp_touches "$changed" "$_PPR_LOCALES" && parts+=" wui-lang-review"
-    # a cnf path in a mixed push keeps the cnf render check too: the iac fast
-    # tier skips the slow render-parity tests, and a rename into cnf from
-    # outside lists both paths (SPL-5409)
-    if _pp_cnf_only "$changed"; then parts="${parts/ iac/ cnf}"
-    elif _pp_touches "$changed" csi-spl-cnf/csi-spl; then parts+=" cnf"; fi
+    # a cnf path selects the cnf render check, alone or in a mixed push (the
+    # iac fast tier skips the slow render-parity tests, and a rename into cnf
+    # from outside lists both paths, SPL-5409); it no longer selects iac
+    _pp_touches "$changed" csi-spl-cnf/csi-spl && parts+=" cnf"
   fi; _ppe_parts "$changed" "$tree"; _ppf_parts "$changed" "$tree"; _ppx_parts "$changed"
   if [[ "$only" == override ]]; then
     # The override skips the slow parts, never these: c-226's override landed
@@ -1873,12 +1939,13 @@ do_check_pre_push() {
   case "$only" in ''|lint|override) ;; *) do_log "FATAL pre-push: PRE_PUSH_ONLY must be empty, lint or override (got '$only')"; return 2 ;; esac
   local all parts changed lint
   local -A _PPL_FILES=()
-  local _PPL_SELECTED="" _PPE_FILES="" _PPE_CUT="" _PPF_FEATS="" _PPX_TESTS=""
+  local _PPL_SELECTED="" _PPE_FILES="" _PPE_CUT="" _PPF_FEATS="" _PPX_TESTS="" _PP_IAC_ONLY=""
   _pp_plan_parts "$tree" "$base" "$only"
   [[ -n "$only" ]] || _pp_review_cut
 
   # A machine-readable plan line (also the whole of PLAN mode's output).
   echo "PRE_PUSH_PLAN mode=$mode tier=$_PP_TIER parts=$parts"
+  [[ -n "$_PP_IAC_ONLY" ]] && echo "PRE_PUSH_IAC_ONLY $_PP_IAC_ONLY"
   if [[ "${PRE_PUSH_PLAN:-0}" == 1 ]]; then
     do_log "INFO pre-push PLAN only (mode=$mode tier=$_PP_TIER): $parts"
     return 0

@@ -27,10 +27,11 @@
 # @description      seats: both briefs get a `Pair:` section naming the sha,
 # @description      the second is dispatch/briefs/<slug>-p2[-reviewer].md,
 # @description      read by a second standing seat or a queued overflow row.
-# @description      review-go's sibling WAIT (rc 10) then needs both PASS;
-# @description      do_spl_review_go runs spl_review_pair_merge, which sends
-# @description      each author ONE send-back with both verdict lines once
-# @description      both are in and one is FAIL
+# @description      review-go's sibling WAIT (rc 10) then needs both PASS.
+# @description      Each seat sends its line to the author and the holder at
+# @description      once (owner msg 0ef12839); do_spl_review_go runs
+# @description      spl_review_pair_merge, which sends each author ONE
+# @description      send-back with both lines once both are in and one is FAIL
 # @description   4. a handed review is one task message to the seat (the
 # @description      brief's path, the authors, the sha, its earlier rounds)
 # @description      and one busy row in $SPOOL_ROOT/dispatch/review-standing.tsv;
@@ -175,8 +176,10 @@ spl_review_pair_section() {  # SLUG P2SLUG SHA
   printf '\n## Pair: two parallel reviewers (spec 206 F11, high-risk paths)\n\n'
   printf 'Pair: %s + %s on %s\n\n' "$1" "$2" "$3"
   printf 'Two seats review this same sha in parallel; GO needs both PASS. Send\n'
-  printf 'your review line to the dispatch lease holder ONLY, not to the author:\n'
-  printf 'the author gets one merged send-back with both verdicts.\n'
+  printf 'your review line to the author AND the dispatch lease holder at once\n'
+  printf '(owner HUM-10 msg 0ef12839: a FAIL reaches the author at the same\n'
+  printf 'moment; the holder still decides the GO). Once both lines are in, the\n'
+  printf 'author also gets one send-back that holds both verdicts.\n'
 }
 
 # Add the Pair section to BRIEF once, write the -p2 brief (its copy) and
@@ -340,7 +343,7 @@ spl_review_pair_merge() {  # HOLDER
     for a in ${authors//,/ }; do
       [[ "$a" == - ]] && continue
       bash "$send" --from "${1%@*}" --to "$a" --kind result --task "review-pair-$s1" \
-        --body "SEND-BACK ${sha} (two parallel reviewers, $s1 + $s2, merged; spec 206 F11): fix every finding of both, then READY again.
+        --body "SEND-BACK ${sha} (two parallel reviewers, $s1 + $s2, merged; spec 206 F11): both verdicts are in; fix every finding of both, then READY again.
 $lines" >/dev/null 2>&1 || rc=$?
     done
     (( rc == 0 )) && spl_review_pair_mark "$sha" "$s1" merged

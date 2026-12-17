@@ -1681,7 +1681,7 @@ _spl_review_go_depth_on() {
 
 # _spl_review_go_seat_text <repo> <m1,m2,...>: the seat the LANDED note asks
 # for. Depth short and every path of every landed commit a regular `*.md`
-# file outside csi-spl-doc/specs/ (the 4 docs-only FAILs of 2026-12-10..17
+# file on the docs allow-list, never a spec (the 4 docs-only FAILs of 2026-12-10..17
 # were all spec designs, c-752 msg a28998dd): a short docs check, the diff
 # only, no tests, under 5 min. Anything else, a landed code revert (SPL-8186)
 # or an empty or failed read included, gets today's cross-vendor R7 seat (R7
@@ -1699,11 +1699,16 @@ _spl_review_go_seat_text() {
 }
 
 # _spl_review_go_seat_short_paths: rc 0 when every `--raw` line on stdin is a
-# regular `*.md` file (no symlink or gitlink on either side) outside
-# csi-spl-doc/specs/; a path git still quotes ends in `"`, so it is not.
+# regular `*.md` file (no symlink or gitlink on either side) on the allow-list:
+# under csi-spl-doc/ but not its specs/ or src/, or the repo's or a module's
+# own README.md; never one with a tests, fixtures, skills, claude-md, rules or
+# .github segment (a test fixture, a skill or a CLAUDE.md drives code or
+# agents, R7 c-835 W1). A path git still quotes starts with `"`, so it is not.
 _spl_review_go_seat_short_paths() {
   awk -F'\t' '{split($1, m, " "); sub(/^:/, "", m[1])}
-    $2 !~ /\.md$/ || $2 ~ /^"?csi-spl-doc\/specs\// || m[1] ~ /^1[26]0000$/ || m[2] ~ /^1[26]0000$/ {f = 1; exit}
+    $2 !~ /\.md$/ || m[1] ~ /^1[26]0000$/ || m[2] ~ /^1[26]0000$/ ||
+      !($2 ~ /^csi-spl-doc\// && $2 !~ /^csi-spl-doc\/(specs|src)\// || $2 ~ /^([^\/]+\/)?README\.md$/) ||
+      $2 ~ /(^|\/)(tests?|fixtures?|skills|claude-md|rules|\.github)\// {f = 1; exit}
     END {exit f}'
 }
 

@@ -2684,28 +2684,50 @@ U55=$(land55 "docs(s1, SPL-1): a non-ASCII spec" "csi-spl-doc/specs/1-x/$(printf
   ln -s ../../../csi-spl-orc/run "$T/repo2/csi-spl-doc/doc/md/l55.md" && "${G[@]}" -C "$T/repo2" add csi-spl-doc/doc/md/l55.md &&
   "${G[@]}" -C "$T/repo2" commit -qm "docs(orc, SPL-1): a link" && "${G[@]}" -C "$T/repo2" push -q origin HEAD:master
 K55=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
+# R7 c-835 W1: a *.md that drives code or agents is not docs
+F55=$(land55 "docs(orc, SPL-1): a test fixture" csi-spl-orc/src/bash/tests/fixtures/f55/spec.md="fixture")
+E55=$(land55 "docs(orc, SPL-1): a fixture file" csi-spl-orc/src/bash/features/f55/tests/today.fixture.md="fixture")
+D55=$(land55 "docs(orc, SPL-1): a doc-tree test fixture" csi-spl-doc/doc/md/tests/f55.md="fixture")
+SK55=$(land55 "docs(orc, SPL-1): a skill" csi-spl-orc/src/bash/features/f55/assets/skills/s55/SKILL.md="skill")
+CM55=$(land55 "docs(orc, SPL-1): a claude-md part" csi-spl-orc/src/bash/features/f55/assets/claude/claude-md/55-x.md="rule")
+GH55=$(land55 "docs(ci, SPL-1): a PR template" .github/pull_request_template.md="tpl")
+AG55=$(land55 "docs(orc, SPL-1): the agents file" AGENTS.md="agents")
+"${G[@]}" -C "$T/repo2" rm -q csi-spl-orc/src/bash/run/p-short.func.sh && "${G[@]}" -C "$T/repo2" commit -qm "docs(orc, SPL-1): drop p-short" &&
+  "${G[@]}" -C "$T/repo2" push -q origin HEAD:master
+DL55=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
+R55=$(land55 "docs(orc, SPL-1): the readmes" README.md="top" csi-spl-orc/README.md="orc")
 ok55=1
-for kv in "a landed code revert:$C55" "docs plus code:$X55" "a non-ASCII spec path:$U55" "a *.md symlink:$K55"; do
+for kv in "a landed code revert:$C55" "docs plus code:$X55" "a non-ASCII spec path:$U55" "a *.md symlink:$K55" \
+  "a tests/fixtures *.md:$F55" "a *.fixture.md under tests/:$E55" "a tests/ *.md under csi-spl-doc:$D55" "a SKILL.md:$SK55" \
+  "a claude-md part:$CM55" "a .github *.md:$GH55" "AGENTS.md:$AG55" "a deleted code file:$DL55"; do
   row55 $M55 "${kv#*:}"; run REVIEW_DEPTH_DOCS=short
   grep -qF -- "$(body55 $M55 "${kv#*:}" "Place a cross-vendor R7 seat")" "$T/s/sent.log" && ! grep -q SHORT "$T/s/sent.log" ||
     { ok55=0; fail "55. depth short, ${kv%%:*}: want the R7 seat, sent=$(cat "$T/s/sent.log")"; }
 done
-for kv in "an unreadable sha:0000000000000000000000000000000000000055" "no sha:" "the help page (GREEN):$L55"; do
+for kv in "an unreadable sha:0000000000000000000000000000000000000055" "no sha:" "the help page (GREEN):$L55" "the top and a module README.md (GREEN):$R55"; do
   got=$(REVIEW_DEPTH_DOCS=short bash -c 'source "$1"; _spl_review_go_seat_text "$2" "$3" 2>/dev/null' _ "$FUNC" "$T/repo2" "${kv#*:}")
   [[ "$got" == "$([[ ${kv%%:*} == *GREEN* ]] && echo "$SHORT55" || echo "Place a cross-vendor R7 seat")" ]] || { ok55=0; fail "55. depth short, ${kv%%:*}: got '$got'"; }
 done
-(( ok55 )) && pass "55. RED CONTROL depth short: a landed code revert, docs plus code, a non-ASCII spec path, a *.md symlink, an unreadable or no sha -> the R7 seat, never SHORT"
+(( ok55 )) && pass "55. RED CONTROL depth short: a landed code revert, docs plus code, a non-ASCII spec path, a *.md symlink, a test fixture, a skill, a claude-md part, a .github or AGENTS.md file, a deleted code file, an unreadable or no sha -> the R7 seat, never SHORT; a README.md -> SHORT"
 row55 $M55 "$L55"; run; rc=$?
 want="$(body55 $M55 "$L55" "Place a cross-vendor R7 seat")"
 (( rc == 0 )) && [[ $(holds) == 1 && "$(sed -n 's/^SEND .* --body /--body /p' "$T/s/sent.log")" == "$want" ]] &&
   pass "55. RED CONTROL depth full: the LANDED note is today's, byte-identical" || fail "55. full LANDED got=$(cat "$T/s/sent.log") want=$want"
-for kv in "short:SHORT docs check" "full:cross-vendor R7 seat" "missing:cross-vendor R7 seat"; do
-  if [[ "${kv%%:*}" == missing ]]; then printf 'env:\n  box: {}\n' >"$T/cnf55.yaml"
-  else printf 'env:\n  box:\n    review_depth:\n      docs_only: %s\n' "${kv%%:*}" >"$T/cnf55.yaml"; fi
-  row55 $M55 "$L55"; run REVIEW_DEPTH_DOCS= REVIEW_DEPTH_CNF="$T/cnf55.yaml"
-  grep -qF "${kv#*:}" "$T/s/sent.log" || fail "55. cnf docs_only ${kv%%:*}: want '${kv#*:}', sent=$(cat "$T/s/sent.log")"
+ok55=1
+for kv in "short:SHORT docs check" "full:cross-vendor R7 seat" "missing:cross-vendor R7 seat" "SHORT:cross-vendor R7 seat" \
+  "bogus:cross-vendor R7 seat" "nofile:cross-vendor R7 seat" "badyaml:cross-vendor R7 seat" "noyq:cross-vendor R7 seat"; do
+  pre=""
+  case "${kv%%:*}" in
+    missing) printf 'env:\n  box: {}\n' >"$T/cnf55.yaml" ;;
+    nofile) rm -f "$T/cnf55.yaml" ;;
+    badyaml) printf 'env: [\n' >"$T/cnf55.yaml" ;;
+    noyq) printf 'env:\n  box:\n    review_depth:\n      docs_only: short\n' >"$T/cnf55.yaml"; pre='yq() { return 127; }' ;;
+    *) printf 'env:\n  box:\n    review_depth:\n      docs_only: %s\n' "${kv%%:*}" >"$T/cnf55.yaml" ;;
+  esac
+  row55 $M55 "$L55"; run REVIEW_DEPTH_DOCS= REVIEW_DEPTH_CNF="$T/cnf55.yaml" RUN_PRE="$pre"
+  grep -qF "${kv#*:}" "$T/s/sent.log" || { ok55=0; fail "55. cnf docs_only ${kv%%:*}: want '${kv#*:}', sent=$(cat "$T/s/sent.log")"; }
 done
-pass "55. the cnf key docs_only: short -> the short seat; full and a missing key -> the R7 seat"
+(( ok55 )) && pass "55. the cnf key docs_only: short -> the short seat; full, a missing key, an upper-case or unknown value, no or a malformed cnf file, no yq -> the R7 seat"
 [[ "$(yq -r '.env.box.review_depth.docs_only' "$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml")" =~ ^(short|full)$ ]] &&
   pass "55. the cnf names the review depth (short or full)" || fail "55. all.env.yaml has no env.box.review_depth.docs_only"
 

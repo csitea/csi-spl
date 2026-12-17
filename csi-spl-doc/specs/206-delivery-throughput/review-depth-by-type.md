@@ -55,16 +55,21 @@ With `short`:
    its own author of that box: `line=ok` (a docs-only request has no
    review log) and the author's lifetime brief.
 2. **The post-land seat is a short check** when every path of every
-   landed commit is a regular `*.md` file (no symlink, no gitlink) outside
-   `csi-spl-doc/specs/`: the LANDED note asks the holder for "a SHORT docs
+   landed commit is a regular `*.md` file (no symlink, no gitlink) on the
+   docs allow-list: under `csi-spl-doc/` but not its `specs/` or `src/`, or
+   the repo's or a module's own `README.md`; never a path with a `tests`,
+   `fixtures`, `skills`, `claude-md`, `rules` or `.github` segment (a test
+   fixture, a skill, a CLAUDE.md part or `AGENTS.md` drives code or agents,
+   R7 c-835 W1). Then the LANDED note asks the holder for "a SHORT docs
    check seat": any vendor but the author's, it reads only the diff
    (`git show` of the landed commits), runs no test, target under 5
    minutes. It sends the same `review:` line; the line check passes a
    docs-only sha with no test in `ran:` (DOCS-ONLY), and its PASS logs the
    PASS row as before. A FAIL is still a revert plus a fix lane.
-3. **Anything else keeps the full R7.** A landed spec file, any other
-   file type (a landed code revert, SPL-8186, writes the same POSTLAND row),
-   a symlink, or a commit git cannot read (an empty or failed `diff-tree`):
+3. **Anything else keeps the full R7.** A landed spec file, a `*.md` off
+   the allow-list, any other file type (a landed code revert, SPL-8186,
+   writes the same POSTLAND row; a deleted code file), a symlink, or a
+   commit git cannot read (an empty or failed `diff-tree`):
    the LANDED note asks for the cross-vendor R7 seat as today. Paths are
    read with `core.quotePath=false`, so a non-ASCII spec path is still a
    spec path (R7 c-272 W1, N1).

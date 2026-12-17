@@ -120,9 +120,12 @@ INTO THE QUEUE live anything which is not 1 IF THERE ARE PRIO-01 Not
 started"). While ANY prio-01 row is queued and not started, on any box and
 held or not, no row of priority 2..5 is started, feature+bypass and topic
 seats included, unless it is the `After:` prerequisite of that prio-01
-brief. In code (SPL-8310): a hand placement or a far box's serve is refused
-at the hub claim, `spl_spawn_claim_p1` (`csi-spl-orc/src/bash/run/spl-spawn-claim.func.sh`,
-rule `spl_spawn_q_p1_r` in `spl-spawn-queue.func.sh`).
+brief. In code (SPL-8310): the placer holds every lower row and takes the
+oldest prio-01 row first, before a ci row, `spl_spawn_place_p1_hold`
+(`csi-spl-orc/src/bash/run/spl-spawn-place.func.sh`); a hand placement or a
+far box's serve is refused at the hub claim, `spl_spawn_claim_p1`
+(`spl-spawn-claim.func.sh`); the rule once, `spl_spawn_q_p1_r`
+(`spl-spawn-queue.func.sh`).
 
 UI work: never mistral until do_spl_vendor_ui_retest passes (owner 2026-10-16, t1 b61851fb).
 Coding: never mistral, as main or backup, in tests, simple_coding, complex_coding, secret or orchestration (owner 2026-10-17, t1 b61851fb, msg 91bf8278: "Docs and reviews only, no coding"); a `SPAWN_PLACE=mistral:` placement of those kinds, or of a brief with no `Kind:` line, is refused.

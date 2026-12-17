@@ -213,8 +213,10 @@ streak:
   undoes the whole range `<last green>..<first red>`. Every commit of that
   range came from one lane of this box. That lane got a note: "fix within
   `land_min - after_min` min (15) or this revert lands". If the lane's fix
-  has not landed by then, the revert lands through the land SLOT like a
-  trunk-red fix, first in your hand order. Its review is review-go's
+  has not landed by then, the revert lands like a trunk-red fix: with the
+  land train on (section 3.2) its GO'd push enqueues and it rides at the
+  front of the next train; with it off, through the land SLOT, first in your
+  hand order. Its review is review-go's
   `revert:` path (row R08, SPL-8186): the lane that lands it sends you
   `revert: <id>@<box> <40-hex revert sha> revert/<first red sha12> <last green>..<first red>`
   (kind result). Review-go sends `GO <sha>` without an R7 when the branch
@@ -241,6 +243,36 @@ A fix or revert commit of the job's tree whose CI run has not finished holds
 the branch until that run ends. `CI_RED_REVERT=0` in the cron's env stops the
 branch, and the notes stay. Both numbers are the spec's proposals (open point
 2); the owner's choice is a cnf change.
+
+### 3.2 A GO'd lane lands by the train, not by a land turn
+
+Spec 206 F3, row R11 (SPL-8286). With the land train on, a GO no longer
+starts a land turn: no READY, no "SLOT is yours", no gap SLOT. After the GO
+the lane runs its usual `do_spl_push_master` (branch master); when the
+lane's inbox or archive holds `GO <its HEAD sha>` (or it passes `PUSH_GO`),
+the push does not rebase, gate or push. It puts that sha in the land queue
+(`do_spl_land_queue`, whose checks refuse anything but the lease holder's
+GO with its `PASS` row, for an unlanded sha) and its status reads `QUEUED`.
+The train (`do_spl_land_train`, on the holder's machine) lands it with the
+others under one gate. The lane's `PUSH_CMD=status` then reads the queue:
+exit 3 with its place in line while queued, `PUSHED <top>` (`by=land-train
+entry <NNNNNN>`) once the train landed it, `REFUSED ... ask for a delta GO`
+when the train sent it back. A refused enqueue is `REFUSED` too: a GO'd sha
+never pushes itself.
+
+- **The switch:** `LAND_TRAIN=1` for one push, else cnf
+  `env.land_train.enqueue` on origin/master (no key = 0, off). Off, or no GO
+  for HEAD, or a `review/*` branch: the push runs as before.
+- **Landed:** the train rebases the lane's commits, so the lane's own HEAD
+  is never on master. Landed = `PUSHED` in the status and the patch on
+  master; `git rebase origin/master` then leaves the lane on master's tip.
+- **Sent back** (a red gate, a conflict, an S1 miss): the lane gets a
+  `reject` on its GO task, rebases onto origin/master and asks for a delta
+  GO; the new GO'd head enqueues again.
+- **Nothing runs the train on a schedule yet:** while the switch is on, the
+  holder runs `cd csi-spl-orc && LAND_TRAIN_CMD=run DRY_RUN=0 ./run -a
+  do_spl_land_train` on its own machine. The train and its knobs:
+  `csi-spl-doc/specs/016-spool-testability/land-train.md`.
 
 <a id="ws-doc-346b1fd5-f336-43e6-8660-83e9ebbc9908"></a>
 ## 4 The leases and standby
@@ -507,7 +539,7 @@ The dispatcher runbook's section 9 applies in full. In addition:
 | the placer takes the place you promised | the queue sorts by topic priority, then class, then time, so a row the dispatcher wants first can stand last; a freed seat went to the queue's next row a minute before the hand placement | when the dispatcher sets an order, claim the next free place by hand with `SPAWN_ASK_ID=<ask>`; watch the box's lane count rather than waiting for a poke |
 | the load you quote | a 1-minute load was quoted to the dispatcher as the box load while the box pick read the 5-minute one (179 % of the cores) | quote `do_spl_box_pick`'s load5 and lane count, never `uptime`'s first number |
 | an id on both boxes | a GO sent to a bare `c-NNN` reached the lane of that id on the other box, which rejected it | when `lane-map.sh` lists one id on two boxes, send to `<id>@<box>` |
-| a READY row that conflicts with the SLOT holder | a READY row offered as a gap row shared 22 files with the lander and one of them did not merge | before a gap SLOT, run `git merge-tree --write-tree <lander head> <row head>`; a conflict waits for the lander, then needs a delta GO on the resolution |
+| a READY row that conflicts with the SLOT holder | a READY row offered as a gap row shared 22 files with the lander and one of them did not merge | with the land train on (section 3.2) there is no gap SLOT: the train sends a conflicting range back itself. With it off: before a gap SLOT, run `git merge-tree --write-tree <lander head> <row head>`; a conflict waits for the lander, then needs a delta GO on the resolution |
 
 | the split lease (shadow) | A shadow seat reads the lease from the feed's notes, not the spool root. | No age is defined for a lease note; trust the lease file when you can read it. |
 

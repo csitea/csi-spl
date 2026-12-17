@@ -65,6 +65,9 @@ TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=test-lib.inc.sh
 source "$TEST_DIR/test-lib.inc.sh"
 fails=0
+# SPL-8318: spl_private_add refuses a word of the tracked tree, and this file
+# names its made-up slugs: search an empty synthetic checkout instead
+export SPL_PRIVATE_TREE="$T/word-tree"; git init -q "$SPL_PRIVATE_TREE"
 # SPL-1874: the fixture tenants are public; 2b tests the hidden default
 export TENANT_VISIBLE=1
 

@@ -67,6 +67,15 @@ customer_channels:     # the channels the customer check reads
 
 - **Hide a slug:** add its `ws-hidden-NN` line, write the placeholder in
   place of the slug in the cnf, `ENV=<env> ./run -a do_tpl_gen` (csi-spl-iac).
+- **Never hidden by the reserve** (SPL-8318): a slug that any
+  `csi-spl-cnf/csi-spl/*.env.yaml` already names (a key, a value, a list item)
+  is public, so `do_spl_tenant_host_reserve` skips it.
+- **Refused under `workspaces:`** (SPL-8318): a new slug that is a word in the
+  tracked tree, because the gate would fail on every such file.
+  `spl_private_add` refuses it, and the reserve skips it with one WARN. A
+  person decides: `TENANT_VISIBLE=1` (public), or list it under `forms_only:`
+  first (an ordinary word). It is not moved to `forms_only:` by itself: the
+  word may be a hidden name that leaked into the tree.
 - **Make one visible:** the reverse: delete its line, write the slug back.
 - A `forms_only` slug (the product word `spool` is one) is refused only as a
   workspace: an entry of a list whose key names workspaces, tenants or fqdns,

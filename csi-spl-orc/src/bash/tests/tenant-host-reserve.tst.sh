@@ -23,6 +23,12 @@
 #   7. the dry run reads, counts and writes nothing
 #   8. a failing psql / proxy that prints the slug: the read and the detail
 #      write log a fixed line and the rc, never the slug
+#   9. SPL-8318: a slug any cnf file names (all.env.yaml's
+#      docs.repo_export_tenants, a map key, a comma list) is never reserved,
+#      a longer name that only contains it is; an unreadable cnf file
+#      reserves nothing in that env
+#  10. SPL-8318: a slug that is a word in the tracked tree is refused with one
+#      line and no name; the other rows of the pass are still reserved
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -37,6 +43,16 @@ for e in dev prd; do
   mkdir -p "$FAKE/csi-spl-cnf/csi-spl"
   printf 'env:\n  dns:\n    mapped_tenants: [t1, zq-pub]\n  steps:\n    019-firebase-static-site:\n      wui_default_tenant: "apex0"\n    052-gcs-workspace-docs:\n      workspaces: [t1, zq-pub]\n' >"$FAKE/csi-spl-cnf/csi-spl/$e.env.yaml"
 done
+# the shared cnf names slugs outside the two lists of the env file (SPL-8318)
+ALL="$FAKE/csi-spl-cnf/csi-spl/all.env.yaml"
+printf 'env:\n  docs:\n    repo_export_tenants: [zq-sys, t1]\n    private_repos:\n      zq-key: example-org/example-docs\n  hub:\n    seats: "t1, zq-csv"\n' >"$ALL"
+cp "$ALL" "$T/all.keep"
+# the tree the word guard reads: a synthetic checkout, never this repo (this
+# file names every zq-* slug)
+export SPL_PRIVATE_TREE="$T/tree"
+mkdir -p "$SPL_PRIVATE_TREE"; git init -q "$SPL_PRIVATE_TREE"
+printf 'The zq-plain word is in this readme.\n' >"$SPL_PRIVATE_TREE/README.md"
+git -C "$SPL_PRIVATE_TREE" add README.md
 mkdir -p "$T/bin" "$T/state"
 # stub gh: logs argv (one line), keeps the secret from stdin and its time
 cat >"$T/bin/gh" <<'S'
@@ -212,6 +228,42 @@ reset; touch "$T/mark.leak"
 out=$(run DRY_RUN=0 RESERVE_GH_TOKEN_FILE="$T/token" STUB_ROWS_dev='row zq-new pending active on 60' STUB_ROWS_prd=''); rc=$?
 grep -q 'WARN dev: tenant_hosts ws-hidden-02 detail not written (rc 4; its output withheld)' <<<"$out" && ! grep -q zq-new <<<"$out" &&
   pass "8. a failing detail write that prints the slug: placeholder + rc only, no slug in the log" || fail "8. mark leak rc=$rc :: $out"
+
+# --- 9. a slug the cnf names anywhere is public: never reserved (SPL-8318) ------
+for t in zq-sys zq-key zq-csv; do
+  reset
+  out=$(run DRY_RUN=0 RESERVE_GH_TOKEN_FILE="$T/token" STUB_ROWS_dev="row $t pending active on 60" STUB_ROWS_prd="row $t pending active on 60"); rc=$?
+  [[ $rc -eq 0 && "$(grep -c ws-hidden "$OVL")" == 1 && ! -s "$GH_LOG" && ! -s "$ORDER_LOG" ]] &&
+    pass "9. $t, named only in all.env.yaml, is not reserved" || fail "9. $t rc=$rc ovl=[$(cat "$OVL")] :: $out"
+done
+reset
+out=$(run DRY_RUN=0 RESERVE_GH_TOKEN_FILE="$T/token" STUB_ROWS_dev='row zq-sys2 pending active on 60'); rc=$?
+[[ $rc -eq 0 ]] && grep -q 'ws-hidden-02: zq-sys2' "$OVL" &&
+  pass "9. CONTROL: a longer name that only starts with a cnf slug is reserved" || fail "9. zq-sys2 rc=$rc :: $out"
+reset; printf 'env: [unclosed\n' >"$ALL"
+out=$(run DRY_RUN=0 RESERVE_GH_TOKEN_FILE="$T/token" STUB_ROWS_dev='row zq-new pending active on 60'); rc=$?
+[[ $rc -ne 0 && "$(grep -c ws-hidden "$OVL")" == 1 && ! -s "$GH_LOG" ]] && grep -q 'WARN dev: the cnf files do not read' <<<"$out" &&
+  pass "9. a cnf file that does not parse: nothing reserved, the run is red" || fail "9. bad cnf rc=$rc :: $out"
+cp "$T/all.keep" "$ALL"
+
+# --- 10. a plain word of the tree is refused, the others go on (SPL-8318) --------
+reset
+out=$(run DRY_RUN=0 RESERVE_GH_TOKEN_FILE="$T/token" STUB_ROWS_dev=$'row zq-plain pending active on 60\nrow zq-new pending active on 60'); rc=$?
+[[ $rc -eq 0 ]] && ! grep -q zq-plain "$OVL" && grep -q 'ws-hidden-02: zq-new' "$OVL" &&
+  [[ "$(grep -c 'WARN dev: 1 new workspace(s) not reserved: the name is a word in 1 tracked file' <<<"$out")" == 1 ]] && ! grep -q zq-plain <<<"$out" &&
+  pass "10. a word of the tree is refused in one line with no name, the other row is reserved" || fail "10. word rc=$rc ovl=[$(cat "$OVL")] :: $out"
+reset
+out=$(run DRY_RUN=0 RESERVE_GH_TOKEN_FILE="$T/token" STUB_ROWS_dev='row zq-plain pending active on 60'); rc=$?
+[[ $rc -eq 0 && ! -s "$GH_LOG" && ! -e "$T/state/unpublished" ]] &&
+  pass "10. only a refused row: nothing to publish, the secret is not set" || fail "10. publish rc=$rc gh=[$(cat "$GH_LOG")] :: $out"
+reset; printf 'forms_only:\n  - zq-plain\n' >>"$OVL"
+out=$(run DRY_RUN=0 RESERVE_GH_TOKEN_FILE="$T/token" STUB_ROWS_dev='row zq-plain pending active on 60'); rc=$?
+[[ $rc -eq 0 ]] && grep -q 'ws-hidden-02: zq-plain' "$OVL" &&
+  pass "10. CONTROL: a person listed it under forms_only: it is reserved" || fail "10. forms_only rc=$rc :: $out"
+reset
+out=$(run DRY_RUN=0 SPL_PRIVATE_TREE="$T/no-tree" RESERVE_GH_TOKEN_FILE="$T/token" STUB_ROWS_dev='row zq-new pending active on 60'); rc=$?
+[[ $rc -ne 0 && "$(grep -c ws-hidden "$OVL")" == 1 && ! -s "$GH_LOG" ]] && grep -q 'FATAL .*cannot be searched' <<<"$out" &&
+  pass "10. a tree that cannot be searched: nothing reserved, the run is red" || fail "10. no tree rc=$rc :: $out"
 
 [[ $fails == 0 ]] && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

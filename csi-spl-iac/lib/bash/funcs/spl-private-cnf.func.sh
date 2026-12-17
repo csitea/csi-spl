@@ -127,6 +127,8 @@ spl_private_token() {
 # nothing. Under an exclusive lock on <overlay>.lock (spec 158 H4: the reserve
 # cron and a person both add here), waiting up to SPL_PRIVATE_LOCK_WAIT
 # seconds (default 30): two adds never take the same number or drop a line.
+# A slug that is a word in the tracked tree is refused, rc 3 (SPL-8318,
+# spl_private_tree_word): under workspaces: the gate refuses it anywhere.
 spl_private_add() {
   local slug="$1" note="${2:-}" f
   [[ "$slug" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "FATAL not a workspace slug: '$slug'" >&2; return 1; }
@@ -150,6 +152,13 @@ _spl_private_add_locked() {
   map="$(spl_private_map)" || return 1
   tok="$(awk -F'\t' -v s="$slug" '$2 == s { print $1 }' <<<"$map")"
   [[ -n "$tok" ]] && { printf '%s\n' "$tok"; return 0; }
+  local hits wrc=0
+  hits="$(spl_private_tree_word "$slug")" || wrc=$?
+  case "$wrc" in
+    0) echo "FATAL this slug is a word in $hits tracked file(s): refused under workspaces:, the hygiene gate would fail on each of them (SPL-8318). Nothing added. A public workspace: TENANT_VISIBLE=1; a hidden one named by an ordinary word: list it under forms_only: in the overlay first" >&2; return 3 ;;
+    1) ;;
+    *) return 1 ;;
+  esac
   n="$(awk -F'\t' '{ sub(/^ws-hidden-/, "", $1); if ($1 + 0 > m) m = $1 + 0 } END { print m + 1 }' <<<"$map")"
   tok="$(printf 'ws-hidden-%02d' "$n")"
   # after the last line of the workspaces: section
@@ -160,6 +169,31 @@ _spl_private_add_locked() {
   ' "$f" >"$f.tmp.$$" && chmod 600 "$f.tmp.$$" && mv -f "$f.tmp.$$" "$f" || { rm -f "$f.tmp.$$"; return 1; }
   [[ "$(spl_private_token "$slug")" == "$tok" ]] || { echo "FATAL $f: adding $slug did not take" >&2; return 1; }
   printf '%s\n' "$tok"
+}
+
+# spl_private_tree_word <slug> (SPL-8318) -> 0 and the number of files on
+# stdout when the slug is a word in the tracked files, so a workspaces: line
+# for it would turn the hygiene gate red there (2026-12-17: 2861 lines, every
+# push of the box refused); 1 when it is in none, or a person listed it under
+# forms_only: (then only its workspace forms are refused); 2 and a FATAL when
+# the tree cannot be searched, never "no hit". The word is the gate's own
+# (spl_private_gate_patterns, under its locale) and the files skipped are the
+# ones the 10 ci Sweep skips. Refused, not routed to forms_only: by itself:
+# only a person can tell an ordinary word from a hidden name that leaked into
+# the tree, and forms_only would stop the gate from reporting the leak.
+# SPL_PRIVATE_TREE: another checkout to search (tests), default this one.
+spl_private_tree_word() {
+  local tree="${SPL_PRIVATE_TREE:-${BASH_SOURCE[0]%/*}/../../../..}" loc files rc=0
+  spl_private_list forms_only | grep -xF -- "$1" >/dev/null && return 1
+  loc="$(spl_private_gate_locale)" || return 2
+  files="$(LC_ALL="$loc" env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git -C "$tree" grep -IlP \
+    "(?i)(?<![\\p{L}\\p{N}])(?:$1)(?![\\p{L}\\p{N}])" -- ':(top)' \
+    ':(top,exclude,glob)**/CLAUDE.md' ':(top,exclude,glob)**/GEMINI.md' ':(top,exclude,glob)**/AGENTS.md' \
+    ':(top,exclude,glob)**/10_ci-quality.yml' ':(top,exclude,glob)**/test-hygiene.sh' \
+    ':(top,exclude)csi-spl-rdb/src/sql/postgres/spool-hub/0051_tenants_sort_order.sql' 2>/dev/null)" || rc=$?
+  (( rc <= 1 )) || { echo "FATAL the tracked tree $tree cannot be searched (git grep rc $rc): no new hidden slug is added unchecked (SPL-8318)" >&2; return 2; }
+  [[ -n "$files" ]] || return 1
+  wc -l <<<"$files"
 }
 
 # spl_private_reserved_at <slug|placeholder> -> the <ts> of its workspaces:

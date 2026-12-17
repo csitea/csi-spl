@@ -380,6 +380,12 @@ only thing that applies.**
    one writer, so no copy loses a line. The overlay line carries the stamp
    (`  ws-hidden-NN: <slug>  # reserved <ts>`), so wf 40 reads the age from the
    secret's copy (v0.7).
+   Never reserved (SPL-8318): a slug that any `csi-spl-cnf/csi-spl/*.env.yaml`
+   already names (key, value or list item: it is public), and a slug that is a
+   word in the tracked tree, refused with one WARN until a person provisions it with
+   `TENANT_VISIBLE=1` or lists it under `forms_only:`, as the hygiene gate would
+   fail on every such file ([private overlay](../../doc/md/private-overlay.md)
+   section 2).
 2. A pull cron on every other box (`do_spl_private_overlay_pull`, every 2
    minutes since v0.7; an equal copy is not rewritten), so no box FATALs on a
    placeholder (M27).

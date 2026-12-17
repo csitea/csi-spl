@@ -15,6 +15,10 @@
 #      never as the plain word; the boundaries are Unicode letters and
 #      digits under the gate's UTF-8 locale (SPL-4249); the word slugs
 #      share one lookbehind and one lookahead (perf round 9 row 01)
+#      5d. SPL-8318: add refuses (rc 3) a slug that is a word in the tracked
+#      tree; files the gate skips, a longer word, an accented neighbour and an
+#      untracked file are no hit; a forms_only slug is added; a tree that
+#      cannot be searched adds nothing
 #   7. the tracked cnf of this repo: every placeholder it names is a token
 #      shape the resolver knows (no stray ws-hidden-x form)
 #------------------------------------------------------------------------------
@@ -41,6 +45,15 @@ orgs:
 deny:
   - '(?i)zz-delta'
 EOF
+
+# the tree spl_private_add searches: synthetic (this file names the zz-* slugs)
+export SPL_PRIVATE_TREE="$T/tree"
+mkdir -p "$SPL_PRIVATE_TREE/sub"; git init -q "$SPL_PRIVATE_TREE"
+printf 'The zz-plain word. zz-forms too. zz-longer here, xízz-acc there.\n' >"$SPL_PRIVATE_TREE/README.md"
+printf 'ZZ-Plain in capitals\n' >"$SPL_PRIVATE_TREE/sub/LICENSE"
+printf 'zz-skipped\n' | tee "$SPL_PRIVATE_TREE/CLAUDE.md" >"$SPL_PRIVATE_TREE/sub/AGENTS.md"
+git -C "$SPL_PRIVATE_TREE" add -A
+printf 'zz-untracked\n' >"$SPL_PRIVATE_TREE/notes.txt"
 
 # --- 1. resolve ---------------------------------------------------------------
 printf 'workspaces = ["t1", "ws-hidden-01", "ws-hidden-11"]\nhost = "ws-hidden-02.example.test"\nkeep = "csitea"\nenv = "t1,ws-hidden-01,ws-hidden-02"\n' >"$T/in.tfvars"
@@ -100,6 +113,25 @@ out=$(SPL_PRIVATE_LOCK_WAIT=1 spl_private_add zz-locked 2>&1); rc=$?
 exec {held}>&-
 [[ $rc -ne 0 && "$out" == *"another writer holds"* ]] && ! grep -q zz-locked "$SPL_PRIVATE_CNF" &&
   pass "5c. CONTROL: a held lock -> the add waits, then refuses and adds nothing" || fail "5c. held lock rc=$rc: $out"
+# 5d. a word of the tracked tree is refused (SPL-8318)
+cp "$SPL_PRIVATE_CNF" "$T/before5d.yaml"
+out=$(LC_ALL=C spl_private_add zz-plain 2>&1); rc=$?
+[[ $rc -eq 3 && "$(wc -l <<<"$out")" == 1 && "$out" == "FATAL "*"a word in 2 tracked file(s)"*forms_only* && "$out" != *zz-plain* ]] &&
+  cmp -s "$SPL_PRIVATE_CNF" "$T/before5d.yaml" &&
+  pass "5d. a plain word of the tree: rc 3, one line with no name, nothing added" || fail "5d. word rc=$rc: $out"
+for s in zz-long zz-acc zz-skipped zz-untracked; do
+  out=$(LC_ALL=C spl_private_add "$s" 2>&1); rc=$?
+  [[ $rc -eq 0 && "$out" == ws-hidden-* ]] && pass "5d. CONTROL: $s is no word the gate would hit: added" || fail "5d. $s rc=$rc: $out"
+done
+awk '{ print } /^forms_only:/ { print "  - zz-forms" }' "$T/before5d.yaml" >"$SPL_PRIVATE_CNF"
+out=$(spl_private_add zz-forms 2>&1); rc=$?
+[[ $rc -eq 0 && "$out" == ws-hidden-* ]] && pass "5d. CONTROL: a word a person listed under forms_only: added" || fail "5d. forms rc=$rc: $out"
+cp "$T/before5d.yaml" "$SPL_PRIVATE_CNF"
+out=$(SPL_PRIVATE_TREE="$T/no-tree" spl_private_add zz-nt 2>&1); rc=$?
+[[ $rc -eq 1 && "$out" == *"cannot be searched"* ]] && cmp -s "$SPL_PRIVATE_CNF" "$T/before5d.yaml" &&
+  pass "5d. a tree that cannot be searched: refused, nothing added" || fail "5d. no tree rc=$rc: $out"
+[[ "$(SPL_PRIVATE_TREE="$T/no-tree" spl_private_add zz-alpha)" == ws-hidden-01 ]] &&
+  pass "5d. an already hidden slug keeps its placeholder, no search" || fail "5d. existing slug"
 cp "$T/keep.yaml" "$SPL_PRIVATE_CNF"
 
 # --- 6. gate patterns -----------------------------------------------------------

@@ -9,9 +9,12 @@
 # @description   1. read the open tenant_hosts rows of each env (RESERVE_ENVS)
 # @description      as the env SA, with the reconcile's own filters: pending
 # @description      or failed, not unpaid, not suspended / archived, not an
-# @description      e2e* slug, not the apex, not listed in the env cnf
+# @description      e2e* slug, not the apex, not named by any cnf file (any
+# @description      key, value or list item: the slug is public, SPL-8318)
 # @description   2. each such row with no placeholder: spl_private_add under
-# @description      its lock, the line stamped `# reserved <ts>`
+# @description      its lock, the line stamped `# reserved <ts>`. A slug that is
+# @description      a word in the tracked tree is refused with one WARN line
+# @description      (spl_private_tree_word): the hygiene gate would go red
 # @description   3. a reservation not yet published (this run's or an earlier
 # @description      run's that failed after the add, <state>/unpublished):
 # @description      do_spl_private_overlay_sync (the box's other user), then
@@ -114,6 +117,7 @@ spl_thr_env_read() {
   local tmp="$1" cnf rows tag t st bill act age rrc=0
   do_spl_cloud_cnf || return 1
   cnf="$(spl_th_cnf_file)" || return 1
+  spl_thr_cnf_names "${cnf%/*}" >"$tmp/named.$ENV" || { do_log "WARN $ENV: the cnf files do not read (${cnf%/*}): which slugs are public is unknown"; return 1; }
   do_gcp_pin_account "$SPL_CNF" || return 1
   rows="$(spl_via_proxy _spl_th_open_rows 2>/dev/null)" || rrc=$?
   (( rrc == 0 )) || { do_log "WARN $ENV: the open rows read failed (rc $rrc; its output withheld, it may name a hidden slug)"; return 1; }
@@ -123,10 +127,44 @@ spl_thr_env_read() {
     printf '%s %s %s %s %s\n' "$t" "$st" "$bill" "$act" "$age" >>"$tmp/rows.$ENV"
     spl_thr_open_paid "$st" "$bill" "$act" "$t" || continue
     spl_th_is_apex "$cnf" "$t" && continue
-    { spl_th_cnf_has "$cnf" "$t" || spl_th_docs_has "$cnf" "$t"; } && continue
+    grep -qxF -- "$t" "$tmp/named.$ENV" && continue
     spl_th_new_hidden "$t" && printf '%s\n' "$t" >>"$tmp/cand.$ENV"
   done <<<"$rows"
   touch "$tmp/rows.$ENV"
+}
+
+# spl_thr_cnf_names <cnf dir> -> every slug-shaped name in its *.env.yaml
+# files, one per line: each map key, each value, each item of a list or of a
+# comma separated value. A slug in here is public already. SPL-8318: only the
+# env file's mapped_tenants and 052 workspaces were read, so a workspace named
+# in all.env.yaml (docs.repo_export_tenants) was hidden. Non-zero when there
+# is no such file or one does not parse, never a partial list
+spl_thr_cnf_names() {
+  local f out all=""
+  for f in "$1"/*.env.yaml; do
+    out="$(yq -r '.. | (select(kind == "scalar"), (select(kind == "map") | keys | .[]))' "$f" 2>/dev/null)" || return 1
+    all+="$out"$'\n'
+  done
+  tr ',' '\n' <<<"$all" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g' | grep -xE '[a-z0-9][a-z0-9-]{0,31}' | sort -u
+}
+
+# spl_thr_word_filter <tmp> <env>: drops from <tmp>/cand.<env> each slug that
+# is a word in the tracked tree, with one WARN (counts only) for the env: it
+# holds up no other row and publishes nothing. Non-zero when the tree cannot
+# be searched
+spl_thr_word_filter() {
+  local tmp="$1" e="$2" t hits n=0 files=0 wrc
+  : >"$tmp/keep.$e"
+  while read -r t; do
+    wrc=0; hits="$(spl_private_tree_word "$t")" || wrc=$?
+    case "$wrc" in
+      0) n=$((n + 1)); files=$((files + hits)) ;;
+      1) printf '%s\n' "$t" >>"$tmp/keep.$e" ;;
+      *) return 1 ;;
+    esac
+  done < <(sort -u "$tmp/cand.$e")
+  mv -f "$tmp/keep.$e" "$tmp/cand.$e"
+  (( n == 0 )) || do_log "WARN $e: $n new workspace(s) not reserved: the name is a word in $files tracked file(s), the hygiene gate would fail on each (SPL-8318). A person decides: TENANT_VISIBLE=1 (public), or list it under forms_only: in the overlay (hidden)"
 }
 
 # spl_thr_open_paid <status> <billing> <active> <slug>: the reconcile would add
@@ -145,6 +183,8 @@ spl_thr_reserve_all() {
   ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   : >"$tmp/reserved"
   for e in $envs; do
+    [[ -s "$tmp/cand.$e" ]] || continue
+    spl_thr_word_filter "$tmp" "$e" || return 1
     [[ -s "$tmp/cand.$e" ]] || continue
     n="$(sort -u "$tmp/cand.$e" | wc -l)"
     if (( dry )); then do_log "INFO DRY_RUN $e: would reserve a placeholder for $n new hidden workspace(s)"; continue; fi

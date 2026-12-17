@@ -6,7 +6,9 @@
 #   part's files name selects only the tests that read it.
 #   1. cnf-only push                         -> cnf + iac-cross with the fast
 #      iac tests that read the cnf, no iac suite, no orc; a slow-tier cnf
-#      reader is not selected
+#      reader is not selected; a test that hands an action the real tree
+#      with an env (APP_PATH="$APP_ROOT" ENV=dev, R7 c-660 W1) is selected,
+#      one that hands it the tree with no env is not
 #   2. cnf + an orc .sh                      -> orc + cnf + iac-cross with
 #      the cnf readers, no iac suite (RED on 27a82d35bb: no cnf reader ran,
 #      R7 c-655 W1; RED on its parent: the whole iac suite); an orc .sh
@@ -63,6 +65,8 @@ seed csi-spl-iac/src/bash/run/y-act.func.sh 'do_y_act() { :; }'
 seed csi-spl-iac/doc/gh-read.md 'iac doc a workflow reads'
 seed .github/workflows/w.yml 'run: cat csi-spl-iac/doc/gh-read.md'
 seed csi-spl-iac/src/bash/tests/cnf-reader.tst.sh 'grep x "$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml"'
+seed csi-spl-iac/src/bash/tests/cnf-indirect.tst.sh 'APP_PATH="$APP_ROOT" ENV=dev bash -c do_x_act'
+seed csi-spl-iac/src/bash/tests/tree-no-env.tst.sh 'APP_PATH="$APP_ROOT" bash -c do_x_act'
 printf '#!/bin/bash\n# pre-push-tier: slow -- CI owns it\ngrep x prd.env.yaml\n' >"$R/csi-spl-iac/src/bash/tests/cnf-slow.tst.sh"
 seed csi-spl-rdb/README.md 'rdb doc'
 seed csi-spl-api/src/go/x/testdata/case.md 'test input'
@@ -105,13 +109,17 @@ has "1. ... iac-cross" iac-cross "$(parts "$p")"
 x="$(cross)"
 has "1. ... runs the fast cnf reader" cnf-reader.tst.sh "$x"
 hasnt "1. ... not the slow-tier one" cnf-slow.tst.sh "$x"
+has "1. ... runs the indirect reader (R7 c-660 W1)" cnf-indirect.tst.sh "$x"
+hasnt "1. ... not a real-tree test with no env" tree-no-env.tst.sh "$x"
 
 lane c2 csi-spl-cnf/csi-spl/dev.env.yaml csi-spl-orc/src/bash/run/x-act.func.sh; p="$(plan)"
 has "2. cnf + orc .sh -> orc" orc "$(parts "$p")"
 has "2. ... and cnf" cnf "$(parts "$p")"
 hasnt "2. ... no iac suite (the cnf yaml is the cnf part's)" iac "$(parts "$p")"
 has "2. ... iac-cross" iac-cross "$(parts "$p")"
-has "2. ... runs the cnf reader (R7 c-655 W1)" cnf-reader.tst.sh "$(cross)"
+x="$(cross)"
+has "2. ... runs the cnf reader (R7 c-655 W1)" cnf-reader.tst.sh "$x"
+has "2. ... runs the indirect reader (R7 c-660 W1)" cnf-indirect.tst.sh "$x"
 lane c2b csi-spl-orc/src/bash/run/x-act.func.sh; p="$(plan)"
 has "2. an orc .sh ALONE -> orc" orc "$(parts "$p")"
 hasnt "2. ... no cnf" cnf "$(parts "$p")"

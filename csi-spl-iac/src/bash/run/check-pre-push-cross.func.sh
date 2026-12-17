@@ -101,15 +101,23 @@ do_check_pre_push_cross() {
 # it fails safe to running. Before it a mixed push (cnf + an orc .sh) ran none
 # of them: SPOOL_HUB_VIEW_TIMEOUT "0s" in all.env.yaml (the SPL-2866 prd
 # incident) passed the gate and hub-view-timeout-030 went red only in CI
-# (R7 c-655, W1). Measured 2026-12-17: 78 of the 293 iac tests.
+# (R7 c-655, W1). A test that hands an action the real tree with an env
+# (APP_PATH="$APP_ROOT" ... ENV=dev) reads the cnf through do_spl_merged_cnf
+# without naming it: gcp-hub-restart and spl-secret-version-disable-old went
+# red on a dev.env.yaml change and were not selected (R7 c-660, W1).
+# Measured 2026-12-17: 78 + 10 of the 293 iac tests.
 _PPX_CNF="csi-spl-cnf/csi-spl"
 _PPX_CNF_RX='csi-spl-cnf/csi-spl|(all|dev|prd|lde)[.]env[.](yaml|json)'
+_PPX_TREE_RX='APP_PATH="?[$][{]?APP_ROOT'
+_PPX_ENV_RX='(^|[^A-Za-z0-9_])ENV=(dev|prd)([^A-Za-z0-9_]|$)'
 _ppx_cnf_readers() {  # <tree>
   local t
   for t in "$1"/csi-spl-iac/src/bash/tests/*.tst.sh; do
     [[ -f "$t" ]] || continue
     sed -n '1,40p' "$t" | grep -E '^# pre-push-tier: slow( |$)' >/dev/null && continue
-    grep -qE "$_PPX_CNF_RX" "$t" && echo "${t##*/}"
+    if grep -qE "$_PPX_CNF_RX" "$t" || { grep -qE "$_PPX_TREE_RX" "$t" && grep -qE "$_PPX_ENV_RX" "$t"; }; then
+      echo "${t##*/}"
+    fi
   done
   return 0
 }

@@ -177,7 +177,7 @@ spl_zombie_read() {
   jq -e '(.lanes | type == "array") and .hub == "ok"' <<<"$out" >/dev/null 2>&1 ||
     { do_log "FATAL zombie-topics: the fleet lane map was not read (do_spl_lane_map; LOCAL-ONLY is not read)"; return 1; }
   printf '%s\n' "$out" >"$w/lanes.json"
-  spl_issue_list_fetch --status eval,todo,wip,blocked,onhold,qas --limit 500 >"$w/issues.json" 2>/dev/null &&
+  spl_issue_list_fetch --status eval,todo,wip,paused,blocked,onhold,qas --limit 500 >"$w/issues.json" 2>/dev/null &&
     jq -e '(.result // .) | .issues | type == "array"' "$w/issues.json" >/dev/null 2>&1 ||
     { do_log "FATAL zombie-topics: the open issues were not read (spl_issue_list_fetch)"; return 1; }
 }
@@ -216,7 +216,7 @@ live = {"open", "acked", "queued", "paused", "placing", "needs_owner"}
 asks = [a for a in load("asks").get("asks") or [] if a.get("state") in live]
 lanes = [l for l in load("lanes").get("lanes") or [] if l.get("state", "live") == "live"]
 iss = load("issues"); iss = iss.get("result", iss) if isinstance(iss, dict) else {}
-issues = [i for i in iss.get("issues") or [] if i.get("status") in ("eval", "todo", "wip", "blocked", "onhold", "qas")]
+issues = [i for i in iss.get("issues") or [] if i.get("status") in ("eval", "todo", "wip", "paused", "blocked", "onhold", "qas")]
 def names(text, u):
     text = (text or "").lower()
     rx8 = re.compile(r"(?<![0-9a-f])" + u[:8] + r"(?![0-9a-f])")

@@ -80,7 +80,7 @@ reset; list "$(issue 1 "done")"; rc=0; check TOPIC_DEPLOY_MIN_DONE=0 || rc=$?
 
 # --- 3. the read ----------------------------------------------------------------------
 reset; list; check
-grep -qx -- "--discussion $TP --status eval,todo,wip,blocked,onhold,qas,diss,done --limit 500" "$T/reads" 2>/dev/null &&
+grep -qx -- "--discussion $TP --status eval,todo,wip,paused,blocked,onhold,qas,diss,done --limit 500" "$T/reads" 2>/dev/null &&
   pass "3. it reads --discussion <topic>, every status, no assignee" || fail "3. read flags: $(cat "$T/reads" 2>/dev/null)"
 reset; rc=0; check DRY_RUN=1 || rc=$?
 [[ $rc == 0 && ! -e "$T/reads" ]] && pass "3. DRY_RUN=1 reads nothing" || fail "3. dry: rc=$rc $(cat "$T/out")"

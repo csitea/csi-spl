@@ -144,7 +144,6 @@ do_spl_lane_issue() {
   local root="${SPOOL_ROOT:-/var/spool-hub}" id="${AGENT_ID:-}" op="${LANE_ISSUE_OP:-place}" dry=1
   [[ "$id" =~ ^[A-Za-z]{1,3}-[0-9]{2,5}$ ]] || { do_log "FATAL AGENT_ID must be a lane's spool id like c-123, got: '$id'"; return 1; }
   [[ "$op" =~ ^(place|discussion|end|assign)$ ]] || { do_log "FATAL LANE_ISSUE_OP must be place, discussion, end or assign, got: '$op'"; return 1; }
-  [[ "${LANE_ISSUE_STATUS:-}" == paused ]] && LANE_ISSUE_STATUS=onhold # SPL-6895: paused is onhold's alias, local and remote ends alike
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   SLI_LIFE="$(spl_lane_issue_life "$root" "$id")"
   [[ "$op" != end ]] || spl_lane_issue_shared "$id" || return 1
@@ -561,7 +560,7 @@ spl_lane_issue_guard() {
     do_log "INFO DRY_RUN would: look up the epic titled 'Spec $n - ...' on the hub for $SLI_SPEC" >&2
     return 0
   fi
-  out="$(RUN_STDOUT_IS_DATA=1 spl_desk_issue_run list --kind epic --status eval,todo,wip,diss,blocked,onhold,qas,done --limit 500 2>&1)" ||
+  out="$(RUN_STDOUT_IS_DATA=1 spl_desk_issue_run list --kind epic --status eval,todo,wip,diss,paused,blocked,onhold,qas,done --limit 500 2>&1)" ||
     { do_log "FATAL refused, nothing filed: $LI_EPIC_SPEC_RULE: the epic of $SLI_SPEC could not be read from the hub: $(printf '%s' "$out" | tail -1)" >&2; return 1; }
   keys="$(printf '%s' "$out" | python3 -c 'import json, re, sys
 n = sys.argv[1]
@@ -677,7 +676,7 @@ spl_lane_issue_end() {
   fi
   why="$(printf '%s' "${LANE_ISSUE_REASON:-}" | tr '\t\n\r' '   ' | sed 's/^ *//; s/ *$//')"
   [[ -n "$why" ]] || { do_log "FATAL LANE_ISSUE_REASON must say why $id ends without landing (dropped by its gate, superseded by ...)"; return 1; }
-  [[ "$st" =~ ^(diss|onhold|blocked)$ ]] || { do_log "FATAL LANE_ISSUE_STATUS must be diss, onhold (alias paused), blocked or done (landed in another repo: LANE_LANDED_REPO + LANE_LANDED_SHA; applied: LANE_APPLIED_EVIDENCE), got: '$st'"; return 1; }
+  [[ "$st" =~ ^(diss|paused|onhold|blocked)$ ]] || { do_log "FATAL LANE_ISSUE_STATUS must be diss, paused, onhold, blocked or done (landed in another repo: LANE_LANDED_REPO + LANE_LANDED_SHA; applied: LANE_APPLIED_EVIDENCE), got: '$st'"; return 1; }
   key="$(spl_lane_issue_key "$SLI_LIFE")" || { do_log "FATAL $id carries no issue key ($SLI_LIFE/issue)"; return 1; }
   spl_lane_issue_actor "$root" "$id"
   spl_lane_issue_close "$key" "$st" "Lane $id ended without landing ($st): $why" || return 1
@@ -726,7 +725,7 @@ spl_lane_issue_close() {
     fi
     # SPL-4955: a hold never reopens an issue whose work landed or was
     # discarded meanwhile, nor takes one out of review
-    if [[ "$st" == onhold && " done diss qas " == *" ${cur%% *} "* ]]; then
+    if [[ "$st" =~ ^(onhold|paused)$ && " done diss qas " == *" ${cur%% *} "* ]]; then
       do_log "OK $key is already ${cur%% *}: a hold changes nothing, the end is recorded" >&2
       return 0
     fi

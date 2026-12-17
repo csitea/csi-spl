@@ -71,7 +71,7 @@ do_spl_spec_tasks_reconcile() {
     cp -- "$SPEC_RECONCILE_LIST" "$work/list.out" || return 1
   else
     declare -F _spl_spec_list_epics >/dev/null || { do_log "FATAL the spec importer's list helpers are not loaded"; return 1; }
-    local all_status=eval,todo,wip,diss,blocked,onhold,qas,done
+    local all_status=eval,todo,wip,diss,paused,blocked,onhold,qas,done
     do_log "INFO listing epics (read-only) to scope the child list to the spec epics"
     _spl_spec_list_epics "$work" "$all_status" || { do_log "FATAL the epic list failed"; return 1; }
     _spl_spec_list_children "$import_py" "$work" "$all_status" || return 1
@@ -254,7 +254,7 @@ _spl_tasks_reconcile_apply_one() {
         do_log "INFO $key is $now already: left alone"
         return 2
         ;;
-      eval|todo|wip|blocked|onhold|qas) ;;
+      eval|todo|wip|paused|blocked|onhold|qas) ;;
       *)
         do_log "FATAL $key status '$now' is not an open one"
         return 1

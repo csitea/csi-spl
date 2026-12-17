@@ -110,7 +110,7 @@ spl_issue_discard_fetch_open() {
   # Resolve the desk and the host spool once, its log on stderr: a "WARN keeping
   # <spool>" line on stdout landed in the first page and broke its JSON.
   spl_desk_issue_once >&2 || return 1
-  for s in eval todo wip blocked onhold qas; do
+  for s in eval todo wip paused blocked onhold qas; do
     page="$(mktemp)"
     pages+=("$page")
     spl_issue_list_fetch --status "$s" --limit "$lim" >"$page" || { rm -f "${pages[@]}"; return 1; }

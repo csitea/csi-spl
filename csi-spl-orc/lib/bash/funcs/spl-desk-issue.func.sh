@@ -143,13 +143,12 @@ spl_issue_field_args() {
   return 0
 }
 
-# spl_issue_status_alias STATUS -> STATUS with each paused, in a comma list
-# too, as onhold: paused is onhold's alias, never stored (SPL-6895, owner msg
-# 58b65193), so a box whose spool binary predates the alias sends onhold.
+# spl_issue_status_alias STATUS -> STATUS unchanged: paused was onhold's
+# alias (SPL-6895) until rdb 0401 made it a stored status of its own
+# (SPL-7681), so it is sent as it is. Kept as the one place a status alias
+# would go.
 spl_issue_status_alias() {
-  local IFS=, s out=()
-  for s in $1; do [[ "$s" == paused ]] && s=onhold; out+=("$s"); done
-  printf '%s' "${out[*]}"
+  printf '%s' "$1"
 }
 
 # spl_issue_check_fields: the shape checks the hub would refuse anyway, so a
@@ -157,8 +156,8 @@ spl_issue_status_alias() {
 spl_issue_check_fields() {
   [[ -z "${ISSUE_STATUS:-}" ]] || ISSUE_STATUS="$(spl_issue_status_alias "$ISSUE_STATUS")"
   # rdb 0055: the owner's statuses; the first set's names still map (backlog -> eval, ...)
-  [[ -z "${ISSUE_STATUS:-}" || "$ISSUE_STATUS" =~ ^(eval|todo|wip|diss|blocked|onhold|qas|done|backlog|in_progress|in_review|canceled)$ ]] ||
-    { do_log "FATAL ISSUE_STATUS must be eval, todo, wip, diss, blocked, onhold (alias paused), qas or done (01-eval .. 09-done), got: '$ISSUE_STATUS'"; return 1; }
+  [[ -z "${ISSUE_STATUS:-}" || "$ISSUE_STATUS" =~ ^(eval|todo|wip|diss|paused|blocked|onhold|qas|done|backlog|in_progress|in_review|canceled)$ ]] ||
+    { do_log "FATAL ISSUE_STATUS must be eval, todo, wip, diss, paused, blocked, onhold, qas or done (01-eval .. 09-done), got: '$ISSUE_STATUS'"; return 1; }
   [[ -z "${ISSUE_PRIORITY:-}" || "$ISSUE_PRIORITY" =~ ^[1-5]$ ]] ||
     { do_log "FATAL ISSUE_PRIORITY (prio) must be 1 (highest) .. 5 (lowest), got: '$ISSUE_PRIORITY'"; return 1; }
   # rdb 0056: level is the tree's (1 epic / feature, 2 issue, 3 subtask); the hub derives it

@@ -100,7 +100,7 @@ _spl_vendor_terms_query_existing() {
     "$VENDOR_TERMS_ISSUE_CMD" list >"$out_file" 2>/dev/null || true
   else
     ENV="${ENV:-dev}" TENANT_ID="$tenant" DESK_AGENT="$agent" ISSUE_ASSIGNEE='' \
-      ISSUE_EPIC="$epic" ISSUE_STATUS="eval,todo,wip,blocked,onhold,qas" DRY_RUN=0 \
+      ISSUE_EPIC="$epic" ISSUE_STATUS="eval,todo,wip,paused,blocked,onhold,qas" DRY_RUN=0 \
       do_spl_issue_list >"$out_file" 2>/dev/null || true
   fi
 }

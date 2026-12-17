@@ -153,7 +153,7 @@ _spl_spec_list_all() {
   # children of each of THIS plan's epics one epic at a time, merged. Every
   # response is bounded by a single spec, so it never breaks the socket, and an
   # existing [NNN id] is still found so it is updated, never duplicated.
-  local all_status=eval,todo,wip,diss,blocked,onhold,qas,done
+  local all_status=eval,todo,wip,diss,paused,blocked,onhold,qas,done
   do_log "INFO listing epics (read-only) to scope the child list to this plan's specs"
   _spl_spec_list_epics "$work" "$all_status" || { do_log "FATAL the epic list failed"; return 1; }
   _spl_spec_reopen_auto_closed "$py" "$work" "$all_status" "$dry" || return 1

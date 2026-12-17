@@ -115,7 +115,7 @@ else:
     if status in ("done", "diss"):
         sys.exit(f"FATAL {issue['key']} is {status}: a closed issue waits for nobody")
     labels.append(label)
-    new_status = override or ("blocked" if status in ("eval", "todo", "wip", "onhold") else status)
+    new_status = override or ("blocked" if status in ("eval", "todo", "wip", "onhold", "paused") else status)
     since = old.group(1) if old else now
     line = f"**Needs owner** since {since}: {step.strip()}"
     new_desc = f"{body}\n\n{line}" if body else line

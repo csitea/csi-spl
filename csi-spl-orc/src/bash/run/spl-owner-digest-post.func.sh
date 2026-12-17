@@ -88,7 +88,7 @@ spl_owner_digest_run() {
   local work="$1" now="$2" chan="$3" dry="$4" n unqueued="" urc=0 uerr=""
   local label="${SPL_NEEDS_OWNER_LABEL:-needs-owner}"
   "${OWNER_DIGEST_LIST_FN:-spl_issue_list_fetch}" --label "$label" \
-    --status eval,todo,wip,blocked,onhold,qas --limit 500 >"$work/list.json" || return 1
+    --status eval,todo,wip,paused,blocked,onhold,qas --limit 500 >"$work/list.json" || return 1
   spl_owner_digest_render "$work/list.json" "$now" "$label" >"$work/body.md" || return 1
   if "${OWNER_DIGEST_UNQUEUED_FN:-spl_owner_digest_unqueued_line}" >"$work/unqueued.out" 2>"$work/unqueued.err"; then
     unqueued="$(awk 'NF { print; exit }' "$work/unqueued.out")"

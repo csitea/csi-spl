@@ -109,7 +109,7 @@ do_spl_issue_close_landed() {
   rng="$(spl_icl_range "$dir" "$since" "$head")" || return 1
   if [[ -n "$ICL_WS" ]]; then wui="$(wr_field "$ICL_WS_ROW" 5)"; else wui="$(spl_icl_wui_url)" || return 1; fi
   list="$(mktemp)"; plan="$(mktemp)"
-  spl_issue_list_fetch --status eval,todo,wip,blocked,onhold,qas --limit 500 >"$list" ||
+  spl_issue_list_fetch --status eval,todo,wip,paused,blocked,onhold,qas --limit 500 >"$list" ||
     { rm -f "$list" "$plan"; return 1; }
   local -a ev=()
   if [[ -n "${ISSUE_CLOSE_EVIDENCE:-}" ]]; then
@@ -151,7 +151,7 @@ spl_icl_plan() {
   python3 "$PROJ_PATH/src/bash/scripts/issue-close-landed.py" "$list" "$ICL_REPO" "$rng" "$dir/closed.tsv" "${ev[@]}" "${mv[@]}" >"$out" || rc=1
   while (( rc == 0 )) && read -r t; do
     f="$(mktemp)"; tmp+=("$f")
-    if TENANT_ID="$t" spl_issue_list_fetch --status eval,todo,wip,blocked,onhold,qas --limit 500 >"$f"; then
+    if TENANT_ID="$t" spl_issue_list_fetch --status eval,todo,wip,paused,blocked,onhold,qas --limit 500 >"$f"; then
       dst+=(--dst "$t=$f")
     else
       do_log "WARN issue-close-landed: the open list of $t (a move's <DST>) was not read: its moved keys are retried" >&2

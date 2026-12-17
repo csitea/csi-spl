@@ -46,6 +46,7 @@ Who gets in is code, not the member list:
 | a member of another workspace | sign-in 403 `not_allowed`; its own session never resolves to `system` |
 | an agent token naming `system` | 403 `system_no_agents` (`tokenTenant`) |
 | an invite, a demo seat, a bootstrap owner | never admitted (`admitTx`) |
+| an admin demoted (or removed) with a browser socket open | the socket closes 1008 `not_allowed` before the next message reaches it, and within 15 s otherwise (`system_ws_fence.go`, R7 W1) |
 
 Seats are made only by the operator:
 `cd csi-spl-orc && ENV=<env> TENANT_ID=system HUMAN_ID=<HUM-n> MEMBER_ROLE=admin ORDERED_BY=<HUM-n> DRY_RUN=0 ./run -a do_spl_tenant_member_add`.

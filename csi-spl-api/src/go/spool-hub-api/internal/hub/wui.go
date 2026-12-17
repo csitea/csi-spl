@@ -286,6 +286,7 @@ func (s *Server) handleWUIWS(w http.ResponseWriter, r *http.Request) {
 		s.humanOnline(ctx, t.ID, c.from, -1)
 	}()
 	defer s.maxLife(&c.rotated, c.close)()
+	defer s.systemSeatWatch(ctx, c)() // SPL-8295 R7 W1
 	defer c.bulk.stop()
 	for {
 		var f wuiIn
@@ -1076,6 +1077,7 @@ func (s *Server) fanoutWUI(ctx context.Context, row store.Message) {
 		}
 	}
 	s.mu.Unlock()
+	targets = s.dropSystemFenced(ctx, tenant, targets) // SPL-8295 R7 W1: a demoted admin of system
 	if len(targets) == 0 {
 		return
 	}

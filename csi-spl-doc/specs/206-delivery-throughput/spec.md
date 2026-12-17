@@ -508,9 +508,17 @@ the other boxes' in-flight branches.
   is another user. A step refused by a permission (no sudo rule, a file the
   owner cannot write) is one `PERM <lane> <step> as <owner>: <error>` line
   and the `perms=` count, never a `CONFLICT` and no note: the box, not the
-  lane, fixes it. After any failed step HEAD and `git status --porcelain`
-  are put back as they were (a checkout that fails part way leaves no rebase
-  to abort, so the tick resets the clean tree to the old HEAD).
+  lane, fixes it. The lane's agent keeps working while the tick runs, so the
+  tick never resets its edits: a step git refuses over a local change made
+  meanwhile wrote nothing and is one `SKIP <lane> its tree changed while the
+  tick ran` line. After any other failed step (a checkout that fails part way
+  leaves no rebase to abort) HEAD and the tracked tree are put back to the
+  old HEAD only when the tree was clean before and every changed path holds
+  what the step writes there (the trunk's or the upstream's version, or no
+  file where they have none); any other change is the agent's, nothing is
+  reset and the line ends `TREE DIFFERS from before (changed meanwhile, not
+  reset: <paths>)`. A pre-push gate is seen from the pidfile in the tick
+  user's cache and in the owner's.
 - **Measure**: the tick's last line, `lanes= rebased= skipped= conflicts=
   overlaps= median_behind= max_behind= perms=`, in `lane-rebase/cron.log`.
 - **Undo**: remove the row's crontab line (`# csi-spl:box-cron:lane-rebase`),

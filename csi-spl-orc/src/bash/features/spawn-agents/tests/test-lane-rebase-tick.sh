@@ -5,7 +5,8 @@
 #   aborted (branch unchanged) and noted once; a lane behind its own upstream
 #   is pulled with --rebase first; another lane's review branch that changes
 #   one of the lane's files is reported as OVERLAP once, a disjoint one never;
-#   the minutes between ticks do nothing; --dry-run changes nothing.
+#   the minutes between ticks do nothing; --dry-run changes nothing; a lane
+#   whose agent edits its tree while the tick runs keeps the edit (SPL-8296).
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -173,6 +174,51 @@ has "the owner's running pre-push gate is seen" "SKIP c-057 its check runs (pre-
 eq "the gated lane of another owner is untouched" "${h0[c-057]}" "$(git -C "$W/c-057" rev-parse HEAD)"
 has "the summary counts the PERM lanes" "lanes=4 rebased=1 skipped=1 conflicts=0 overlaps=0 median_behind=2 max_behind=2 perms=2" "$out"
 chmod u+w "$W/c-056/sub"
+# SPL-8296 W1: the lane's agent edits its tree while the tick runs. A git stub
+# wraps the tick's rebase of each lane named in $RACE: "before" appends a line
+# to a tracked file just before git runs (git refuses: unstaged changes),
+# "after" just after it failed (a checkout failed part way, the agent edited
+# meanwhile). c-060 edits its own file, c-061 one the trunk changes too, c-062
+# fails on sub/ and edits its own file; c-063 belongs to another owner and
+# its gate runs as the tick's user.
+RB="$T_TMP/racebin"; RACE="$T_TMP/race"; mkdir -p "$RB"
+cat >"$RB/git" <<EOF
+#!/usr/bin/env bash
+w=""; [ "\$1" != -C ] || w="\$(awk -v d="\$2" '\$1 == d { print \$2, \$3 }' "$RACE")"
+case " \$* " in *" rebase -q --no-autostash origin/master "*) ;; *) w="" ;; esac
+[ "\${w%% *}" != before ] || echo agent-edit >>"\$2/\${w#* }"
+$(command -v git) "\$@"; rc=\$?
+[ "\${w%% *}" != after ] || echo agent-edit >>"\$2/\${w#* }"
+exit \$rc
+EOF
+chmod +x "$RB/git"
+for id in c-060 c-061 c-062 c-063; do
+  g clone -q "$O" "$W/$id" && g -C "$W/$id" checkout -qb "$id-work" && commit "$W/$id" "$id.txt" "$id"
+  printf '%s\tclaude\t%%%s\t%s\t20261216T100000Z\n' "$id" "${id#c-}" "$W/$id"
+done >"$SPOOL_ROOT/registry.tsv"
+commit "$T_TMP/seed" top.txt three && commit "$T_TMP/seed" sub/s.txt three && g -C "$T_TMP/seed" push -q origin master
+printf '%s before c-060.txt\n%s before top.txt\n%s after c-062.txt\n' "$W/c-060" "$W/c-061" "$W/c-062" >"$RACE"
+chmod a-w "$W/c-062/sub"
+printf '%s lane-owner\n' "$W/c-063" >"$OWN"
+echo "$$ $st" >"$XDG_CACHE_HOME/csi-spl/pre-push.$(printf '%s' "$W/c-063" | sha1sum | cut -c1-12).pid"
+for id in c-060 c-061 c-062 c-063; do git -C "$W/$id" fetch -q --all; h0[$id]="$(git -C "$W/$id" rev-parse HEAD)"; done
+: >"$SENT"
+out="$(PATH="$RB:$B:$PATH" LANE_REBASE_NOW=$((t0 + 1200)) bash "$R" 2>&1)"; rc=$?
+eq "a tick over lanes edited meanwhile exits 0" 0 "$rc"
+has "a rebase refused over the agent's edit is a SKIP" "SKIP c-060 its tree changed while the tick ran (rebase onto origin/master refused, nothing written)" "$out"
+has "also when the edited file is one the trunk changes" "SKIP c-061 its tree changed while the tick ran" "$out"
+eq "c-060 keeps the agent's edit" " M c-060.txt" "$(git -C "$W/c-060" status --porcelain --untracked-files=no)"
+eq "c-061 keeps the agent's edit" " M top.txt" "$(git -C "$W/c-061" status --porcelain --untracked-files=no)"
+has "c-061's edited file still holds it" "agent-edit" "$(cat "$W/c-061/top.txt")"
+has "a failed step over the agent's edit resets nothing" "PERM c-062 rebase onto origin/master as $(id -un): error: unable to unlink old 'sub/s.txt': Permission denied; HEAD ${h0[c-062]:0:10} (was ${h0[c-062]:0:10}), TREE DIFFERS from before (changed meanwhile, not reset: c-062.txt)" "$out"
+has "c-062 keeps the agent's edit" "agent-edit" "$(cat "$W/c-062/c-062.txt")"
+for id in c-060 c-061 c-062; do eq "$id HEAD is what it was" "${h0[$id]}" "$(git -C "$W/$id" rev-parse HEAD)"; done
+hasnt "an edit while the tick runs is never a CONFLICT" "CONFLICT" "$out"
+hasnt "and sends no note" "REBASE-CONFLICT" "$(cat "$SENT")"
+has "another owner's lane gated by the tick's user is seen" "SKIP c-063 its check runs (pre-push pid $$)" "$out"
+eq "c-063 is untouched" "${h0[c-063]}" "$(git -C "$W/c-063" rev-parse HEAD)"
+has "the summary counts them" "lanes=4 rebased=0 skipped=3 conflicts=0 overlaps=0" "$out"
+chmod u+w "$W/c-062/sub"
 eq "a bad cadence is refused" 64 "$(LANE_REBASE_EVERY_MIN=x bash "$R" >/dev/null 2>&1; echo $?)"
 eq "a bad argument is refused" 64 "$(bash "$R" --now >/dev/null 2>&1; echo $?)"
 t_done

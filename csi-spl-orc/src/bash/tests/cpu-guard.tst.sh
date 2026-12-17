@@ -35,6 +35,10 @@
 #      shed job once when its lock's last start= is max_shed_s old or more (a
 #      SHED-OVERDUE line), else sheds it as before; 120 shed minutes run the
 #      agy sync 2 times at max 60 min, 0 times at max 0 (today's: no maximum)
+#  14. cron's PATH (/usr/bin:/bin, no /usr/local/bin; SPL-8284): yq only in
+#      a known install dir (CPU_GUARD_YQ_DIRS plays /usr/local/bin) is found,
+#      the cnf is read and the SHED names its shed_jobs; no yq anywhere: a
+#      WARN line and ONE note to the orchestrator, not one per tick
 #  15. someone else's cordon past its until= (SPL-8340), or with no
 #      until=<epoch>, is none, as the cordon readers count it: a SHED replaces
 #      it with the guard's own, which the UNDO lifts; one still live is kept
@@ -308,6 +312,24 @@ n="$(sustained 0)"
 [[ "$n" == 0 ]] && pass "13 sustained load, max_shed_s=0 (no maximum, today's): ran $n times" ||
   fail "13 sustained load at max 0: ran $n times, want 0"
 
+# --- 14: cron's PATH has no /usr/local/bin (SPL-8284) --------------------------
+# one box, 2026-12-14..17: root's crontab sets no PATH, cron's /usr/bin:/bin misses
+# /usr/local/bin/yq, so `command -v yq` failed every minute: no cnf, every
+# SHED '<no job>'. The cron PATH here holds only what the guard execs, no yq.
+cronp="$T/cronpath"; ulb="$T/ulb"; mkdir -p "$cronp" "$ulb" "$T/noyq"
+for b in bash mkdir mv rm sed tail; do r="$(command -v "$b")" && ln -sf "$r" "$cronp/$b"; done
+ln -sf "$(command -v yq)" "$ulb/yq"
+B=boxy; H=(CPU_GUARD_HIGH_PCT=80 PATH="$cronp" CPU_GUARD_YQ_DIRS="$ulb")
+tick $B 10 10 "${H[@]}" >/dev/null; out="$(tick $B 60 30 "${H[@]}")"
+[[ "$out" == *"SHED boxy us+sy 90% > 80% (env): job-a-cron.sh job-b-cron.sh skip"* && "$out" != *"yq is not installed"* ]] &&
+  pass "14 cron's PATH, yq only in a known install dir: the cnf is read, the SHED names its shed_jobs" ||
+  fail "14 cron's PATH: $out"
+B=boxz; H=(CPU_GUARD_HIGH_PCT=80 PATH="$cronp" CPU_GUARD_YQ_DIRS="$T/noyq")
+tick $B 10 10 "${H[@]}" >/dev/null; out="$(tick $B 20 10 "${H[@]}")"; out2="$(tick $B 20 10 "${H[@]}")"
+[[ "$out" == *"WARN yq is not installed"*"$T/noyq"* && "$out2" == *"WARN yq is not installed"* && "$(notes $B)" == 1 ]] &&
+  grep -q -- "--task cpu-guard-boxz .*yq" "$T/send.log" &&
+  pass "14 no yq anywhere: a WARN each tick, ONE note to the orchestrator" ||
+  fail "14 no yq: $out / $out2 / notes $(notes $B) (want 1)"
 # --- 15: someone else's EXPIRED cordon (SPL-8340) ----------------------------
 # One box kept a by=c-002 cordon 17 h past its until=: the guard read only by=,
 # kept it, and never set its own, so a SHED cordoned nothing the readers count.
@@ -322,11 +344,11 @@ read -r c <"$T/cordon/$B" 2>/dev/null || c=""
 out="$(tick $B 10 10 "${H[@]}")"
 [[ "$out" == *UNDO* && ! -e "$T/cordon/$B" ]] && pass "15 the UNDO lifts the guard's cordon that replaced it" ||
   fail "15 undo after replace: $out / $(cat "$T/cordon/$B" 2>&1)"
-B=boxy; printf 'at=x by=c-002 min=240\n' >"$T/cordon/$B"
+B=boxu; printf 'at=x by=c-002 min=240\n' >"$T/cordon/$B"
 tick $B 10 10 "${H[@]}" >/dev/null; tick $B 80 15 "${H[@]}" >/dev/null
 read -r c <"$T/cordon/$B" 2>/dev/null || c=""
 [[ "$c" == *" by=cpu-guard "* ]] && pass "15 a cordon with no until=<epoch> is none: replaced" || fail "15 no until=: '$c'"
-B=boxz; printf 'until=%s at=x by=c-002 min=240\n' "$((EPOCHSECONDS + 600))" >"$T/cordon/$B"; cp "$T/cordon/$B" "$T/live"
+B=boxv; printf 'until=%s at=x by=c-002 min=240\n' "$((EPOCHSECONDS + 600))" >"$T/cordon/$B"; cp "$T/cordon/$B" "$T/live"
 tick $B 10 10 "${H[@]}" >/dev/null; out="$(tick $B 80 15 "${H[@]}")"
 cmp -s "$T/cordon/$B" "$T/live" && [[ "$out" == *"someone else's cordon: kept"* ]] &&
   pass "15 a live cordon of someone else (10 min left) is kept through the SHED" || fail "15 live kept: $out / $(cat "$T/cordon/$B")"

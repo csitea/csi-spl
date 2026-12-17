@@ -42,7 +42,15 @@
 # (orchestrator); CPU_GUARD_ALERT_FROM (else SPOOL_AGENT_ID, else LEASE_ORCH);
 # CPU_GUARD_ALERT_SEND_BIN (spool-send.sh; "none" sends nothing);
 # DRY_RUN (0 here: the cron is the guard; 1 says WOULD and changes nothing,
-# the sample included).
+# the sample included); CPU_GUARD_YQ_DIRS (the dirs yq is looked for in when
+# it is not on PATH, default /usr/local/bin /usr/bin /snap/bin
+# $HOME/.local/bin $HOME/bin).
+#
+# yq (SPL-8284): cron's PATH is /usr/bin:/bin unless the crontab sets one, and
+# yq is often in /usr/local/bin, so it is looked for on PATH, then in those
+# dirs. None: a WARN every tick and ONE note to the orchestrator (marker
+# <guard dir>/no-yq, removed once yq is found), since without the cnf every
+# SHED sheds no job and the guard only cordons.
 #
 # Exit: 0, also when unguarded or on the first sample; 2 a bad band or cnf.
 set -uo pipefail
@@ -73,6 +81,24 @@ boxenv() {
   return 1
 }
 
+# yq_bin: prints the yq to run: PATH first, then CPU_GUARD_YQ_DIRS.
+yq_bin() {
+  local d
+  command -v yq 2>/dev/null && return 0
+  for d in ${CPU_GUARD_YQ_DIRS:-/usr/local/bin /usr/bin /snap/bin ${HOME:+$HOME/.local/bin $HOME/bin}}; do
+    [ -x "$d/yq" ] && { printf '%s\n' "$d/yq"; return 0; }
+  done
+  return 1
+}
+
+# no_yq: the WARN, and one note per missing spell (marker DIR/no-yq).
+no_yq() {
+  say "WARN yq is not installed: no cnf read (not on PATH $PATH, nor in ${CPU_GUARD_YQ_DIRS:-/usr/local/bin /usr/bin /snap/bin ${HOME:+$HOME/.local/bin $HOME/bin}}): every SHED sheds no job, the guard only cordons"
+  [ "$DRY" = 1 ] || [ -f "$DIR/no-yq" ] && return 0
+  printf '%(%Y-%m-%dT%H:%M:%SZ)T\n' -1 >"$DIR/no-yq"
+  note "cpu-guard on $BOX: yq is not installed (PATH $PATH, nor in the known dirs): the cnf env.box.cpu_guard is not read, a SHED sheds no job and only cordons. Install yq or set CPU_GUARD_YQ_DIRS; one note until it is found."
+}
+
 box() { if declare -F spl_box_name >/dev/null; then spl_box_name; else printf '%s' "${HOSTNAME%%.*}"; fi; }
 
 # cnf_read: sets C_HIGH C_HYST C_MIN C_UNDO C_MAXSHED C_JOBS from the cnf, through a cache that
@@ -85,9 +111,10 @@ cnf_read() {
   [ -r "$all" ] || { say "WARN no cnf at $all: no cnf band, hysteresis 10, cordon 10 min, max shed 60 min, no job to shed"; return 0; }
   [ -r "$one" ] || one=""
   if [ ! -f "$cache" ] || [ "$all" -nt "$cache" ] || { [ -n "$one" ] && [ "$one" -nt "$cache" ]; }; then
-    command -v yq >/dev/null 2>&1 || { say "WARN yq is not installed: no cnf read"; return 0; }
+    local yq; yq="$(yq_bin)" || { no_yq; return 0; }
+    [ "$DRY" = 1 ] || [ ! -f "$DIR/no-yq" ] || rm -f "$DIR/no-yq"
     # shellcheck disable=SC2016 # yq's own $g
-    BOX="$BOX" yq ea -r '. as $i ireduce ({}; . * $i) | (.env.box.cpu_guard // {}) as $g | [
+    BOX="$BOX" "$yq" ea -r '. as $i ireduce ({}; . * $i) | (.env.box.cpu_guard // {}) as $g | [
       "high=" + ((($g.high_pct_by_box // {})[strenv(BOX)] // "") | tostring),
       "hyst=" + ($g.hysteresis_pct // 10 | tostring),
       "min=" + ($g.cordon_min // 10 | tostring),

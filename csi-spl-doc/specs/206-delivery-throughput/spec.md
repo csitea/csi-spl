@@ -56,6 +56,7 @@ Numbering: `ls csi-spl-doc/specs` on that tree ends at `205-qto-doc-versions`;
 | F7 | SPL-7816 | R15, R16 | Each instruction to an agent becomes one line in its issue, and each lane ends with one post the owner can keep or overrule. |
 | F10 | SPL-8315 | section 2.10 | Share the box, not the slots: each gate part runs in its own cgroup with a % of the CPU, RAM and IO, behind a cnf switch; pilot on one box for a day, the other box the control (owner HUM-10, poll 5594693f answer A). |
 | F11 | SPL-8330 | R18, R19 | Keep pre-push hooks sub-second (fast formatting and secret scanning only; heavier static analysis to parallel CI jobs) and use remote build/test caching across CI runners and agent sandboxes (owner HUM-10, t1 e0b0eb5c, msg 13c20a0f; poll cdf9f3a8 answer 0904e8be). |
+| F12 | SPL-8329 | section 2.12 | Standing reviewer seats (one per box) keep their lanes' re-reviews, and a change on the high-risk paths gets two parallel reviewers; two cnf switches (owner HUM-10, poll 66cf1766 answer A). |
 | F13 | SPL-8310 | section 2.13 | PRIO-01 first, and alone: while a priority 1 row of the fleet is not started, no row below priority 1 is placed or claimed by hand; its `After:` prerequisites stay in line (owner HUM-10, 2026-12-17 ~11:5xZ). |
 
 The issue keys per F are the dispatch holder's (c-003, prio 1, epic SPL-2398,
@@ -822,6 +823,91 @@ as rows to spec 206 now, no measurement first".
      worktree** (cache-poisoning risk vs hit rate)?
   3. Which suites (e.g. `wui-e2e`, `hub-pg`) should be excluded from shared
      verdict caching even when inputs match?
+
+### 2.12 F12: standing reviewer seats, two reviewers on high-risk paths (SPL-8329)
+
+Owner HUM-10, t1 feb11733, poll 66cf1766 answer A: "Standing reviewer seats
+(one per box, keep their lanes' re-reviews) AND two parallel reviewers for
+the high-risk paths (land/push/rebase/train, migrations, store, auth)";
+before it: "we could have a constant sitting / role for an reviewer", "lift
+the single-use rule for the train reviews", "AND IF IT IS FASTER".
+
+**Today.** A dispatcher writes every R7 brief, and the placer launches a
+fresh single-use seat for it (SPL-8240: it exits on its ACCEPTED). Measured
+on the prd db, 2026-12-10..12-17 (`fleet_asks` review rows n=304; review
+lines from their reviewer, deduped on reviewer + sha + verdict, n=131):
+
+| measure | value |
+|---|---|
+| ask -> seat placed | p50 13 min, p90 113 min |
+| seat placed -> first verdict | p50 18 min, p90 152 min (n=101) |
+| FAIL -> next review ask, same author | p50 57 min, p90 297 min (n=16) |
+| verdicts per reviewer seat | 1: 94, 2: 11, 3: 1, 4: 1, 8: 1 |
+| FAIL share, high-risk paths | 13 / 26 = 50 % |
+| FAIL share, other paths | 22 / 100 = 22 % |
+
+**Target.** Code: `orc/run/spl-review-standing.func.sh`
+(`do_spl_review_standing`), called by the placer
+(`spl_spawn_place_standing` in `spl_spawn_place_launch`) for a logged review
+seat row.
+
+1. Standing seats: one `<id>@<box> <vendor>` line per seat in the box-local
+   `$SPOOL_ROOT/dispatch/review-standing.conf`. `REVIEW_STANDING_CMD=up
+   REVIEW_STANDING_BOX=<box> REVIEW_STANDING_TOPIC=<uuid> DRY_RUN=0` queues
+   one, from the template `orc/run/assets/spl-review-standing/standing-brief.md`
+   (slug `hand-<box>-review-standing`); the launched seat joins the conf
+   (`spl_spawn_after_launched`). It is kept alive as every lane is (hourly
+   rotation, watchdog restart) and never exits on a verdict.
+2. The placer hands a review to a standing seat of the row's vendor (the
+   dispatcher's cross-vendor pick is kept; a seat whose id letter is an
+   author's is never taken): a seat that holds an unreleased round of one of
+   the brief's authors keeps it, busy or not (a delta review: its earlier
+   findings, then the new commits); else a free seat; else the row launches
+   a fresh single-use seat as before. A handed review is one task message
+   (`REVIEW <slug>`, the brief's path, the head sha) and a busy row in
+   `dispatch/review-standing.tsv`; the ask closes `placed: <seat>`. The seat
+   marks its round done after its line (`REVIEW_STANDING_CMD=done`), and a
+   busy row older than `REVIEW_STANDING_BUSY_MIN` (90) frees the seat.
+3. Review-go reads a standing seat's per-round brief from that table
+   (`_spl_review_go_standing_brief`, matched by the sha or the task) before
+   its lifetime brief; every Rule 1 check is the same.
+4. Accepted-close sends a standing reviewer `RELEASED <author> <sha>`, never
+   ACCEPTED: its exit gate, ask and issue are untouched; the author's rows
+   are released and stop being sticky. A single-use seat still gets ACCEPTED.
+5. High-risk: the diff of the brief's review branch head from master
+   matching `REVIEW_HIGH_RISK_RX` (`csi-spl-rdb/`, hub `internal/store/` and
+   `internal/auth/`, `spl-push-master`, `spl-land-*`, `lane-rebase-tick`,
+   `land-train`) gets two reviewers on that sha: both briefs carry a `Pair:`
+   section with the sha, the second is `dispatch/briefs/<slug>-p2[-reviewer].md`,
+   for a second standing seat or a queued overflow row. Review-go's sibling
+   WAIT (rc 10) already needs both PASS. Both seats send their line to the
+   holder only; `spl_review_pair_merge` (run by `do_spl_review_go`) sends each
+   author ONE send-back with both lines once both are in and one is FAIL.
+
+**Keeps.** No review skipped or made lighter; the vendor rule unchanged (the
+row's vendor, and never an author's id letter); every review-go hold (rc
+1..13) unchanged; the overflow seats keep SPL-8240's single use.
+
+**Limits.** A placer hands only its own box's standing seats
+(`spl_review_standing_here`): the handed brief is a file of that box's
+dispatch dir, which a seat on another box cannot read. So "any box" holds
+per placer: the orch placer hands its box's seats, a home placer its own;
+a review row whose box has no free seat launches a fresh seat, which the
+placer may start on any box as before. The merge runs where the pair table
+and the holder's spool are: a pair placed on a box that is not the dispatch
+lease box gets no merged send-back (each FAIL reaches the holder as today).
+Copying a brief to another box's seat is a
+follow-up.
+
+**Measure.** The step-1 query again for the 24 h after the switch, against
+the 24 h before: round time (ask -> verdict), rounds per change, FAIL share
+by path class.
+
+**Undo.** cnf `env.box.review_standing.enabled: false` and
+`pair_high_risk: false` (or `REVIEW_STANDING=off REVIEW_PAIR=off` in the
+placer's env): the placer returns before it reads the brief, and every
+review seat is placed as before (`spl-review-standing.tst.sh` case 1 proves
+it, with a mutant that fails it).
 
 ### 2.13 F13: PRIO-01 first, and alone (SPL-8310)
 

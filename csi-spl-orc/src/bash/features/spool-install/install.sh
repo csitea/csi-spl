@@ -67,7 +67,8 @@
 #      entrypoints, and the same fleet rules into ~/.vibe/AGENTS.md (vibe
 #      loads AGENTS.md, never CLAUDE.md: spec 110), and the lane rule into
 #      agy's ~/.gemini/config/rules (with agy's exit-after-ACCEPTED rule,
-#      steps/y14-agy-exit-rule.sh) and qwen's ~/.qwen/QWEN.md. Without it your own
+#      steps/y14-agy-exit-rule.sh), qwen's ~/.qwen/QWEN.md and codex's
+#      ~/.codex/AGENTS.md (SPL-8335). Without it your own
 #      Claude Code and vibe setup is left as it is
 #   6b. only with --fleet, and only as the agent user (SPOOL_AGENT_USER, else
 #      the box config's): `pkill` and `killall` guards in <prefix>/bin that

@@ -10,6 +10,8 @@
 #                                                rules/*.md only under "trigger: always_on" frontmatter, SPL-5106)
 #   qwen    ~/.qwen/QWEN.md                      this step, one block per part (qwen's global
 #                                                context; its save_memory appends there, so it is qwen's memory file too)
+#   codex   ~/.codex/AGENTS.md                   this step, one block per part (codex's global
+#                                                instructions; SPL-8335), written like QWEN.md
 #
 # Y9_PARTS is an explicit list, not "every part" (SPL-6533): the parts left out
 # (Y9_SKIP) speak to a claude seat or an orchestrator, and need {{placeholders}}
@@ -26,12 +28,12 @@
 # kept, a hand-edited block is left alone (--force-skills replaces it): y8's
 # rules. QWEN.md is rendered in a staging copy first, so a run that changes it
 # keeps the old file once (QWEN.md.bak-spool-install-<UTC stamp>), not once per part.
-# A vendor whose home dir (~/.gemini, ~/.qwen) is absent is skipped.
+# A vendor whose home dir (~/.gemini, ~/.qwen, ~/.codex) is absent is skipped.
 # Env: SPOOL_INSTALL_VENDOR_RULES=0 skips the step (install.sh sets it without
 #      --fleet); SPOOL_INSTALL_CLAUDE_ASSETS overrides the assets dir (tests).
 # Reads install.sh's DRY and FORCE_SKILLS when set.
 
-Y9_PARTS="22-ui-forms-for-user-input 25-stay-in-your-lane 27-lane-issue-and-docs 28-wiki-designated-team-branch 30-cross-lane-findings"
+Y9_PARTS="06-humans-govern-tmux 22-ui-forms-for-user-input 25-stay-in-your-lane 27-lane-issue-and-docs 28-wiki-designated-team-branch 30-cross-lane-findings"
 # shellcheck disable=SC2034  # read by test-agy-qwen-fleet-rules.sh: every part is in Y9_PARTS or here
 Y9_SKIP="00-title 05-agents-run-as-agent-user 07-permission-mode-bypass 10-push-and-deploy 20-spawn-an-agent"
 
@@ -46,28 +48,34 @@ spool_install_vendor_lane_rule() {
   if [ -d "$HOME/.gemini" ]; then
     for part in $Y9_PARTS; do _y9_one "$part" "$HOME/.gemini/config/rules/$part.md" $'---\ntrigger: always_on\n---\n'; done
   fi
-  [ -d "$HOME/.qwen" ] || return "$rc"
-  # a new block goes first in the file: the last part first, so a new QWEN.md reads in part order
+  # a new block goes first in the file: the last part first, so a new file reads in part order
   for part in $Y9_PARTS; do rev="$part $rev"; done
-  if [ "${DRY:-0}" = 1 ]; then
-    for part in $rev; do _y9_one "$part" "$HOME/.qwen/QWEN.md"; done
-  else
-    _y9_qwen "$rev" || rc=1
-  fi
+  # qwen ~/.qwen/QWEN.md and codex ~/.codex/AGENTS.md (codex's global instructions, SPL-8335)
+  local f
+  for f in "$HOME/.qwen/QWEN.md" "$HOME/.codex/AGENTS.md"; do
+    [ -d "${f%/*}" ] || continue
+    if [ "${DRY:-0}" = 1 ]; then
+      for part in $rev; do _y9_one "$part" "$f"; done
+    else
+      _y9_qwen "$rev" "$f" || rc=1
+    fi
+  done
   return "$rc"
 }
 
-# _y9_qwen PARTS - every part into a staging copy of QWEN.md, then the copy
-# over QWEN.md with ONE backup of the old file; nothing changed, nothing written.
+# _y9_qwen PARTS [FILE] - every part into a staging copy of FILE (default
+# ~/.qwen/QWEN.md; codex's ~/.codex/AGENTS.md too), then the copy over FILE
+# with ONE backup of the old file; nothing changed, nothing written.
 # A part that fails has its whole output forwarded; a passing part only its notices.
 _y9_qwen() {
-  local q="$HOME/.qwen/QWEN.md" stage part bak="" rc=0 prc msg
-  stage="$(mktemp -d "$HOME/.qwen/.y9-stage.XXXXXX")" || return 1
-  [ -f "$q" ] && cp -p "$q" "$stage/QWEN.md"
+  local q="${2:-$HOME/.qwen/QWEN.md}" stage part bak="" rc=0 prc msg sf
+  stage="$(mktemp -d "${q%/*}/.y9-stage.XXXXXX")" || return 1
+  sf="$stage/${q##*/}"
+  [ -f "$q" ] && cp -p "$q" "$sf"
   for part in $1; do
-    msg="$(rc=0; _y9_one "$part" "$stage/QWEN.md" 2>&1; echo "rc=$rc")"
+    msg="$(rc=0; _y9_one "$part" "$sf" 2>&1; echo "rc=$rc")"
     prc="${msg##*rc=}"
-    msg="${msg%rc=*}"; msg="${msg//"$stage/QWEN.md"/$q}"
+    msg="${msg%rc=*}"; msg="${msg//"$sf"/$q}"
     if [ "$prc" != 0 ]; then
       rc=1
       [ -n "$msg" ] && printf '%s' "$msg" >&2
@@ -75,11 +83,11 @@ _y9_qwen() {
       case "$msg" in *"edited by hand"* | *FATAL* | *"no such part"* | *"has no value"*) printf '%s' "$msg" >&2 ;; esac
     fi
   done
-  if [ "$rc" = 0 ] && [ -f "$stage/QWEN.md" ] && ! cmp -s "$stage/QWEN.md" "$q"; then
+  if [ "$rc" = 0 ] && [ -f "$sf" ] && ! cmp -s "$sf" "$q"; then
     if [ -f "$q" ]; then
       bak="$(_y9_qwen_backup "$q")" || rc=1
     fi
-    if [ "$rc" = 0 ] && mv -f "$stage/QWEN.md" "$q"; then
+    if [ "$rc" = 0 ] && mv -f "$sf" "$q"; then
       echo "spool-install: vibe-agents: $q: the fleet rule parts rendered${bak:+, the old file kept as $bak}" >&2
     else
       rc=1

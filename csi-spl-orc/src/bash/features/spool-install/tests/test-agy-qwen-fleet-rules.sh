@@ -12,6 +12,8 @@
 #      backup is mode 600
 #   4. a hand-edited 28 block in QWEN.md is left alone and named, rc 0
 #   5. DRY=1 writes nothing
+#  5b. codex: ~/.codex/AGENTS.md gets the same parts in part order, its own
+#      text kept, a re-run writes nothing, no ~/.codex = nothing (SPL-8335)
 #   6. every part in claude-md/ is in exactly one of Y9_PARTS / Y9_SKIP, and
 #      both lists name only parts that exist
 #   7. a part that fails with an error y9 does not know (a QWEN.md that is not
@@ -43,7 +45,7 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 unset DRY FORCE_SKILLS SPOOL_INSTALL_VENDOR_RULES SPOOL_INSTALL_CLAUDE_ASSETS
 y9() { local h="$1"; shift; env HOME="$h" "$@" bash -c 'source "$0" && spool_install_vendor_lane_rule' "$Y9"; }
-WANT_PARTS="22-ui-forms-for-user-input 25-stay-in-your-lane 27-lane-issue-and-docs 28-wiki-designated-team-branch 30-cross-lane-findings"
+WANT_PARTS="06-humans-govern-tmux 22-ui-forms-for-user-input 25-stay-in-your-lane 27-lane-issue-and-docs 28-wiki-designated-team-branch 30-cross-lane-findings"
 SKIP_PARTS="00-title 05-agents-run-as-agent-user 07-permission-mode-bypass 10-push-and-deploy 20-spawn-an-agent"
 frag() { awk -v p="<!-- fragment spool-install/$2 -->" '$0 == p {on = 1; next} on && $0 == "<!-- /fragment -->" {exit} on' "$1"; }
 
@@ -60,9 +62,9 @@ ok=1
 for p in $WANT_PARTS; do
   [ "$(head -n 3 "$R/$p.md" 2>/dev/null)" = $'---\ntrigger: always_on\n---' ] && [ "$(grep -c '^<!-- fragment ' "$R/$p.md")" = 1 ] || ok=0
 done
-[ "$ok" = 1 ] && pass "1: each of the 5 parts: its own agy file, frontmatter first, one fragment" || fail "1: an agy part file is missing or wrong"
+[ "$ok" = 1 ] && pass "1: each of the 6 parts: its own agy file, frontmatter first, one fragment" || fail "1: an agy part file is missing or wrong"
 got=$(grep '^<!-- fragment spool-install/' "$Q" 2>/dev/null | sed 's|^<!-- fragment spool-install/||; s| -->$||' | tr '\n' ' ')
-[ "$got" = "$WANT_PARTS " ] && pass "1: QWEN.md carries the 5 parts in part order" || fail "1: QWEN.md parts: '$got'"
+[ "$got" = "$WANT_PARTS " ] && pass "1: QWEN.md carries the 6 parts in part order" || fail "1: QWEN.md parts: '$got'"
 bad=0; for p in $SKIP_PARTS; do [ -e "$R/$p.md" ] || grep -q "fragment spool-install/$p " "$Q" 2>/dev/null && bad=1; done
 [ "$bad" = 0 ] && pass "1: no Y9_SKIP part rendered" || fail "1: a skipped part was rendered"
 ! grep -qE '\{\{[A-Z_]+\}\}' "$Q" "$R"/*.md 2>/dev/null && pass "1: no {{placeholder}} left" || fail "1: a placeholder left"
@@ -81,8 +83,8 @@ printf '\n## Qwen Added Memories\n- keep me\n' >>"$Q"
 old=$(sha256sum <"$Q")
 y9 "$H" 2>/dev/null; rc=$?
 got=$(grep -c '^<!-- fragment spool-install/' "$Q")
-[ "$rc" = 0 ] && [ "$got" = 5 ] && [ "$(grep -cx '<!-- fragment spool-install/25-stay-in-your-lane -->' "$Q")" = 1 ] &&
-  pass "3: the old 25-only QWEN.md gets the other 4 parts, 25 stays once" || fail "3: rc=$rc, $got fragments"
+[ "$rc" = 0 ] && [ "$got" = 6 ] && [ "$(grep -cx '<!-- fragment spool-install/25-stay-in-your-lane -->' "$Q")" = 1 ] &&
+  pass "3: the old 25-only QWEN.md gets the other 5 parts, 25 stays once" || fail "3: rc=$rc, $got fragments"
 grep -qx -- '- keep me' "$Q" && pass "3: qwen's memory text kept" || fail "3: qwen's memory text lost"
 baks=$(find "$H/.qwen" -maxdepth 1 -name 'QWEN.md.bak-spool-install-*')
 [ "$(printf '%s' "$baks" | grep -c .)" = 1 ] && [ "$(sha256sum <"$baks")" = "$old" ] &&
@@ -104,6 +106,22 @@ y9 "$H" 2>"$T/err4"; rc=$?
 H="$T/h5"; mkdir -p "$H/.gemini" "$H/.qwen"
 y9 "$H" DRY=1 >/dev/null 2>&1
 [ -z "$(find "$H" -mindepth 2)" ] && pass "5: DRY=1 writes nothing" || fail "5: DRY=1 wrote: $(find "$H" -mindepth 2)"
+
+# ── 5b. codex: ~/.codex/AGENTS.md carries the same parts (SPL-8335) ─────────
+H="$T/h5b"; mkdir -p "$H/.codex"; C="$H/.codex/AGENTS.md"
+printf '# my codex notes\n- keep me\n' >"$C"
+y9 "$H" 2>"$T/err5b"; rc=$?
+got=$(grep '^<!-- fragment spool-install/' "$C" 2>/dev/null | sed 's|^<!-- fragment spool-install/||; s| -->$||' | tr '\n' ' ')
+[ "$rc" = 0 ] && [ "$got" = "$WANT_PARTS " ] && grep -qx -- '- keep me' "$C" &&
+  pass "5b: codex AGENTS.md carries the 6 parts in part order, its own text kept" || { fail "5b: rc=$rc, parts '$got'"; cat "$T/err5b"; }
+ok=1; for p in $WANT_PARTS; do cmp -s <(frag "$C" "$p") "$MD/$p.md" || ok=0; done
+[ "$ok" = 1 ] && pass "5b: each codex fragment is its part file byte for byte" || fail "5b: a codex fragment differs"
+before=$(sha256sum <"$C"); y9 "$H" 2>/dev/null
+[ "$(sha256sum <"$C")" = "$before" ] && [ "$(find "$H/.codex" -name '*.bak-spool-install-*' | wc -l)" = 1 ] &&
+  [ -z "$(find "$H/.codex" -mindepth 1 -maxdepth 1 -name '.y9-stage.*')" ] &&
+  pass "5b: a re-run writes nothing, one backup, no staging dir" || fail "5b: a re-run wrote"
+H="$T/h5c"; mkdir -p "$H"; y9 "$H" 2>/dev/null
+[ ! -e "$H/.codex" ] && pass "5b: no ~/.codex: nothing written" || fail "5b: wrote ~/.codex"
 
 # ── 6. every part is placed ───────────────────────────────────────────────────
 lists=$(env -i bash -c 'source "$0" && echo "$Y9_PARTS|$Y9_SKIP"' "$Y9")

@@ -5,9 +5,12 @@
 # WD_JOB_WAIT s (120), while the agent is not fresh. age=<s> is how long the
 # job has waited: the watchdog rings at 120 s and takes over at 240 s. A
 # seat (listed in peer/seats) is judged by its held set only.
-# Not a job (spec 2: a message that needs an agent): a kind=note (FYI), and
-# a message the agent's own id sent itself (the asks journal's re-raise: the
-# asks it names are their own inbox files). prog=unknown: no heartbeat and no
+# Not a job (spec 2: a message that needs an agent): a kind=note (FYI), a
+# message the agent's own id sent itself (the asks journal's re-raise: the
+# asks it names are their own inbox files), and a broadcast copy (SPL-8281:
+# the gathered `fanout`, one message (same envelope and body) to 5 or more
+# agents of the box; a wave of restarts of lanes that were only waiting).
+# prog=unknown: no heartbeat and no
 # readable transcript progress, so "no progress" is unproven: ring only.
 # A tool call that still runs (wd_s1_tool_held: under WD_S1_TOOL_CAP, the
 # heartbeat's pid the live harness PID) holds the hit: it prints "S1 HELD tool=<t>
@@ -55,12 +58,15 @@ s1_plan() {
 }
 # The inbox jobs that arrived after epoch $1 (0: all), one line each. A kind
 # in SPOOL_NOTE_KINDS (exported by spool-env.inc.sh, spec 033 K.3) is a note;
-# unset, only note is.
+# unset, only note is. A file the gather listed in `fanout` (spl_wd_fanout,
+# SPL-8281: one copy of a message sent to WD_S1_FANOUT_MIN or more agents of
+# the box at once) is a broadcast, not a job.
 s1_jobs() {
   wd_has inbox || return 0
-  awk -v p="${1:-0}" -v me="$WD_ID" -v box="${WD_BOX:-}" -v nk="${SPOOL_NOTE_KINDS:-note}" '
-    BEGIN { n = split(nk, a, "|"); for (i = 1; i <= n; i++) note[a[i]] = 1 }
-    $1 + 0 > p + 0 && !($3 in note) && $4 != me && !(box != "" && $4 == me "@" box)' "$WD_CTX/inbox"
+  awk -v p="${1:-0}" -v me="$WD_ID" -v box="${WD_BOX:-}" -v nk="${SPOOL_NOTE_KINDS:-note}" -v fanf="$WD_CTX/fanout" '
+    BEGIN { n = split(nk, a, "|"); for (i = 1; i <= n; i++) note[a[i]] = 1
+            while ((getline l < fanf) > 0) { split(l, x, " "); fan[x[1]] = 1 } }
+    $1 + 0 > p + 0 && !($3 in note) && $4 != me && !(box != "" && $4 == me "@" box) && !($2 in fan)' "$WD_CTX/inbox"
 }
 # An idle wait with no job in the inbox: the IDLE line and exit, or nothing.
 # $1 is the open plan line.

@@ -14,7 +14,7 @@
 # @param DRY_RUN (optional) - 1 (default) reports only, 0 also nudges
 # @param LANE_BEHIND_FETCH (optional) - 1 (default) fetches first, 0 uses the refs on disk
 # @param LANE_BEHIND_MAX (optional) - commits behind that make a lane due, default 10
-# @param LANE_BEHIND_MIN (optional) - minutes behind that make a lane due, default 60
+# @param LANE_BEHIND_MIN (optional) - minutes behind that make a lane due, default 5
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
 # @example ./run -a do_spl_lane_behind
 # @example DRY_RUN=0 ./run -a do_spl_lane_behind

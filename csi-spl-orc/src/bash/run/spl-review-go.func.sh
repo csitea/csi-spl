@@ -1680,19 +1680,31 @@ _spl_review_go_depth_on() {
 }
 
 # _spl_review_go_seat_text <repo> <m1,m2,...>: the seat the LANDED note asks
-# for. Depth short and no landed commit touches csi-spl-doc/specs/ (the 4
-# docs-only FAILs of 2026-12-10..17 were all spec designs, c-752 msg
-# a28998dd): a short docs check, the diff only, no tests, under 5 min. Else
-# today's cross-vendor R7 seat.
+# for. Depth short and every path of every landed commit a regular `*.md`
+# file outside csi-spl-doc/specs/ (the 4 docs-only FAILs of 2026-12-10..17
+# were all spec designs, c-752 msg a28998dd): a short docs check, the diff
+# only, no tests, under 5 min. Anything else, a landed code revert (SPL-8186)
+# or an empty or failed read included, gets today's cross-vendor R7 seat (R7
+# c-272 W1, N1).
 _spl_review_go_seat_text() {
-  local c f=""
-  if _spl_review_go_depth_on; then
+  local c raw
+  if _spl_review_go_depth_on && [[ -n "$2" ]]; then
     for c in ${2//,/ }; do
-      f+=$'\n'"$(git -C "$1" diff-tree --no-commit-id --name-only -r "$c" 2>/dev/null)"
+      raw="$(git -C "$1" -c core.quotePath=false diff-tree --no-commit-id --no-renames -r --raw "$c")" &&
+        [[ -n "$raw" ]] && _spl_review_go_seat_short_paths <<<"$raw" || { c=""; break; }
     done
-    [[ "$f" == *$'\n'csi-spl-doc/specs/* ]] || { echo "Place a SHORT docs check seat (rounds-rulebook 2.7.3, review depth short: of any vendor but the author's, it reads only the diff (git show), runs no test, under 5 min)"; return 0; }
+    [[ -z "$c" ]] || { echo "Place a SHORT docs check seat (rounds-rulebook 2.7.3, review depth short: of any vendor but the author's, it reads only the diff (git show), runs no test, under 5 min)"; return 0; }
   fi
   echo "Place a cross-vendor R7 seat"
+}
+
+# _spl_review_go_seat_short_paths: rc 0 when every `--raw` line on stdin is a
+# regular `*.md` file (no symlink or gitlink on either side) outside
+# csi-spl-doc/specs/; a path git still quotes ends in `"`, so it is not.
+_spl_review_go_seat_short_paths() {
+  awk -F'\t' '{split($1, m, " "); sub(/^:/, "", m[1])}
+    $2 !~ /\.md$/ || $2 ~ /^"?csi-spl-doc\/specs\// || m[1] ~ /^1[26]0000$/ || m[2] ~ /^1[26]0000$/ {f = 1; exit}
+    END {exit f}'
 }
 
 # _spl_review_go_landed_match <repo> <sha> <n> [<cache>]: the master shas

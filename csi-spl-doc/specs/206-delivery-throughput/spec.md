@@ -252,7 +252,8 @@ holds come back as today); the verifier cron line is removed by
 f60b3046 answer A, item 7): with cnf `env.box.review_depth.docs_only:
 short`, a docs-only land request of an author on the other box is verified
 by that box's review-verified note, and its post-land seat is a short diff
-read (under 5 min) unless a spec file landed; `full` is today's rule.
+read (under 5 min) when only regular `*.md` files outside the specs
+landed (a spec, code, a revert or an unreadable commit: the R7 seat); `full` is today's rule.
 Measure, rule and undo: [review-depth-by-type.md](review-depth-by-type.md).
 
 ### 2.4 F3: land in trains

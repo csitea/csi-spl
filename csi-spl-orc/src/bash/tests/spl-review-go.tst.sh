@@ -347,8 +347,10 @@
 #        role seat 1) -> waits, then rc 7. The LANDED note: short and only
 #        non-spec *.md landed -> a SHORT docs check seat (diff only, no
 #        test, under 5 min); short and a csi-spl-doc/specs/ file landed ->
-#        the cross-vendor R7 seat; full -> the note byte-identical to
-#        today's; the cnf key docs_only short / full / missing via
+#        the cross-vendor R7 seat; short and a landed code file (a code
+#        revert, SPL-8186), docs plus code, a non-ASCII spec path, a *.md
+#        symlink or an unreadable sha -> the R7 seat (R7 c-272 W1, N1);
+#        full -> the note byte-identical to today's; the cnf key docs_only short / full / missing via
 #        REVIEW_DEPTH_CNF
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
@@ -2675,6 +2677,24 @@ row55 $M55 "$L55"; run REVIEW_DEPTH_DOCS=short; rc=$?
 row55 $M55 "$S55"; run REVIEW_DEPTH_DOCS=short; rc=$?
 (( rc == 0 )) && [[ $(holds) == 1 ]] && grep -qF -- "$(body55 $M55 "$S55" "Place a cross-vendor R7 seat")" "$T/s/sent.log" && ! grep -q SHORT "$T/s/sent.log" &&
   pass "55. RED CONTROL depth short, a spec file landed: the full cross-vendor R7 seat" || fail "55. spec LANDED sent=$(cat "$T/s/sent.log")"
+C55=$(land55 "revert(orc, SPL-1): back out p-short" csi-spl-orc/src/bash/run/p-short.func.sh="echo x")
+X55=$(land55 "docs(orc, SPL-1): docs and code" csi-spl-doc/doc/md/x55.md="x" csi-spl-orc/src/bash/run/x55.func.sh="echo x")
+U55=$(land55 "docs(s1, SPL-1): a non-ASCII spec" "csi-spl-doc/specs/1-x/$(printf '\xc3\xa9').md=design")
+"${G[@]}" -C "$T/repo2" fetch -q origin master && "${G[@]}" -C "$T/repo2" checkout -q --detach origin/master &&
+  ln -s ../../../csi-spl-orc/run "$T/repo2/csi-spl-doc/doc/md/l55.md" && "${G[@]}" -C "$T/repo2" add csi-spl-doc/doc/md/l55.md &&
+  "${G[@]}" -C "$T/repo2" commit -qm "docs(orc, SPL-1): a link" && "${G[@]}" -C "$T/repo2" push -q origin HEAD:master
+K55=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
+ok55=1
+for kv in "a landed code revert:$C55" "docs plus code:$X55" "a non-ASCII spec path:$U55" "a *.md symlink:$K55"; do
+  row55 $M55 "${kv#*:}"; run REVIEW_DEPTH_DOCS=short
+  grep -qF -- "$(body55 $M55 "${kv#*:}" "Place a cross-vendor R7 seat")" "$T/s/sent.log" && ! grep -q SHORT "$T/s/sent.log" ||
+    { ok55=0; fail "55. depth short, ${kv%%:*}: want the R7 seat, sent=$(cat "$T/s/sent.log")"; }
+done
+for kv in "an unreadable sha:0000000000000000000000000000000000000055" "no sha:" "the help page (GREEN):$L55"; do
+  got=$(REVIEW_DEPTH_DOCS=short bash -c 'source "$1"; _spl_review_go_seat_text "$2" "$3" 2>/dev/null' _ "$FUNC" "$T/repo2" "${kv#*:}")
+  [[ "$got" == "$([[ ${kv%%:*} == *GREEN* ]] && echo "$SHORT55" || echo "Place a cross-vendor R7 seat")" ]] || { ok55=0; fail "55. depth short, ${kv%%:*}: got '$got'"; }
+done
+(( ok55 )) && pass "55. RED CONTROL depth short: a landed code revert, docs plus code, a non-ASCII spec path, a *.md symlink, an unreadable or no sha -> the R7 seat, never SHORT"
 row55 $M55 "$L55"; run; rc=$?
 want="$(body55 $M55 "$L55" "Place a cross-vendor R7 seat")"
 (( rc == 0 )) && [[ $(holds) == 1 && "$(sed -n 's/^SEND .* --body /--body /p' "$T/s/sent.log")" == "$want" ]] &&

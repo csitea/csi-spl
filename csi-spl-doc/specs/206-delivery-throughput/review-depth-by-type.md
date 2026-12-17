@@ -54,16 +54,20 @@ With `short`:
    (`do_spl_review_verify`) sends that note for a `docs-only:` line sent by
    its own author of that box: `line=ok` (a docs-only request has no
    review log) and the author's lifetime brief.
-2. **The post-land seat is a short check** when no landed commit touches
+2. **The post-land seat is a short check** when every path of every
+   landed commit is a regular `*.md` file (no symlink, no gitlink) outside
    `csi-spl-doc/specs/`: the LANDED note asks the holder for "a SHORT docs
    check seat": any vendor but the author's, it reads only the diff
    (`git show` of the landed commits), runs no test, target under 5
    minutes. It sends the same `review:` line; the line check passes a
    docs-only sha with no test in `ran:` (DOCS-ONLY), and its PASS logs the
    PASS row as before. A FAIL is still a revert plus a fix lane.
-3. **A spec change keeps the full R7.** When a landed commit touches
-   `csi-spl-doc/specs/`, the LANDED note asks for the cross-vendor R7 seat
-   as today.
+3. **Anything else keeps the full R7.** A landed spec file, any other
+   file type (a landed code revert, SPL-8186, writes the same POSTLAND row),
+   a symlink, or a commit git cannot read (an empty or failed `diff-tree`):
+   the LANDED note asks for the cross-vendor R7 seat as today. Paths are
+   read with `core.quotePath=false`, so a non-ASCII spec path is still a
+   spec path (R7 c-272 W1, N1).
 
 The deterministic gates are not new: the land gate runs hygiene,
 owner-orders and commit-links on every push, and `lint-mdlinks` on the
@@ -79,7 +83,7 @@ SPL-8329).
 
 Code: `csi-spl-orc/src/bash/run/spl-review-go.func.sh`
 (`_spl_review_go_depth_on`, `_spl_review_go_seat_text`,
-`_spl_review_go_docs`), `csi-spl-orc/src/bash/run/spl-review-verify.func.sh`
+`_spl_review_go_seat_short_paths`, `_spl_review_go_docs`), `csi-spl-orc/src/bash/run/spl-review-verify.func.sh`
 (`_spl_review_verify_docs`). Tests: `spl-review-go.tst.sh` case 55,
 `spl-review-verify.tst.sh` case 13 (csi-spl-orc/src/bash/tests).
 

@@ -261,18 +261,37 @@ when the train sent it back. A refused enqueue is `REFUSED` too: a GO'd sha
 never pushes itself.
 
 - **The switch:** `LAND_TRAIN=1` for one push, else cnf
-  `env.land_train.enqueue` on origin/master (no key = 0, off). Off, or no GO
-  for HEAD, or a `review/*` branch: the push runs as before.
+  `env.land_train.enqueue` on origin/master (no key = 0, off; only a whole
+  number is read). Off, or no GO for HEAD or its patch, or a `review/*`
+  branch: the push runs as before.
+- **Rebased after the GO:** the seed rebases before every push, so a moved
+  master gives the GO'd head a new sha. When HEAD has no GO but has the same
+  patch (`git patch-id`) as an unlanded GO'd sha of the lane, the push
+  queues that GO'd sha and says so. New work after the GO is a new patch: it
+  needs a delta GO.
 - **Landed:** the train rebases the lane's commits, so the lane's own HEAD
   is never on master. Landed = `PUSHED` in the status and the patch on
   master; `git rebase origin/master` then leaves the lane on master's tip.
 - **Sent back** (a red gate, a conflict, an S1 miss): the lane gets a
   `reject` on its GO task, rebases onto origin/master and asks for a delta
   GO; the new GO'd head enqueues again.
-- **Nothing runs the train on a schedule yet:** while the switch is on, the
-  holder runs `cd csi-spl-orc && LAND_TRAIN_CMD=run DRY_RUN=0 ./run -a
-  do_spl_land_train` on its own machine. The train and its knobs:
-  `csi-spl-doc/specs/016-spool-testability/land-train.md`.
+- **Status reads the entry's own release:** `PUSHED` only when this
+  entry's `refs/land-queue/<NNNNNN>-done` says `why: landed-<top>` and that
+  top is on master; a lane with two entries never reads the other one's
+  land.
+- **The train runs on a schedule:** the box-crons row `land-train` calls
+  `do_spl_land_train` every minute on the dispatch lease holder's box
+  (SPL-7813; off: `LAND_TRAIN_CRON=0` in the dispatch `lease.conf`). The
+  train and its knobs: `csi-spl-doc/specs/016-spool-testability/land-train.md`.
+- **Only lanes on the holder's machine can enqueue:** the queue checks the
+  GO in the holder's outbox and its `PASS` row in `automation.log`, which
+  exist only on that machine, so a lane on another box is `REFUSED` (check
+  (a)). It fails closed; until that is solved, turn the cnf switch on only
+  with this known, and a lane off the holder's box pushes with `LAND_TRAIN=0`.
+- **One start per GO:** after the train lands it, read `PUSH_CMD=status`
+  and rebase onto origin/master; never start the push again on the old
+  head. A second start queues the landed patch again and reads `REFUSED ...
+  ask for a delta GO` although the work is on master.
 
 <a id="ws-doc-346b1fd5-f336-43e6-8660-83e9ebbc9908"></a>
 ## 4 The leases and standby

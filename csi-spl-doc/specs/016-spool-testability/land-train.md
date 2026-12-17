@@ -20,6 +20,21 @@ section 2.4). The worker is one pass; whoever runs it runs:
 would leave; `run` without `DRY_RUN=0` prints the entries it would take and
 changes nothing.
 
+**The schedule** (SPL-7813): the box-crons row `land-train`
+(`csi-spl-orc/cnf/box-crons/box-crons.manifest`, script
+`csi-spl-orc/src/bash/scripts/land-train-cron.sh`, test
+`csi-spl-orc/src/bash/tests/land-train-cron.tst.sh`) runs that pass every
+minute on every box. Off the holder's machine it is one `SKIP`; there the
+leave rule (item 2 below) holds the train for `wait_s`. Idle ticks write
+nothing to `land-train/cron.log`. A train may gate and bisect past the
+1800 s stuck age of `cron-no-stack.sh`, so the job declares its own:
+`LAND_TRAIN_CRON_TIMEOUT_S` (7200) + 600. Off with no crontab edit:
+`LAND_TRAIN_CRON=0` in the dispatch `lease.conf`. Over the box's CPU band
+the row is shed (cnf `env.box.cpu_guard.shed_jobs`; it still runs once per
+`max_shed_min`). Until cnf
+`env.land_train.enqueue` is on (row R11), only an entry pushed by hand reaches
+the queue.
+
 A pass, in order:
 
 1. **Only on the holder's machine.** A stale lease, or a lease held on another

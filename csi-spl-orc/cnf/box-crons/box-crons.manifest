@@ -71,6 +71,9 @@ main-checkout-ff  | */5 * * * *     | src/bash/scripts/main-checkout-ff-cron.sh 
 # SPL-8237 (owner HUM-10, t1 e30beab4): every cnf env.box.lane_rebase_every_min minutes (5) fetch --all --prune, rebase each lane
 # with unlanded commits onto origin/master (never mid-check or mid-push; a conflict aborted + noted), note other lanes' overlapping branches
 lane-rebase       | * * * * *       | src/bash/features/spawn-agents/scripts/lane-rebase-tick.sh | lane-rebase/cron.log | | desk
+# spec 206 F3 (SPL-7813): the land train's schedule; do_spl_land_train runs only on the dispatch lease holder's box and leaves
+# by its own rule (2+ queued, or the oldest waited cnf env.land_train.wait_s); off: LAND_TRAIN_CRON=0 in the dispatch lease.conf
+land-train        | * * * * *       | src/bash/scripts/land-train-cron.sh                     | land-train/cron.log   |
 gc                | * * * * *       | src/bash/scripts/gc-cron.sh                             | gc/cron.log           |
 reverse-tunnel    | * * * * *       | src/bash/scripts/reverse-tunnel-cron.sh                 | reverse-tunnel/cron.log | | | tunnel
 token-burn        | * * * * *       | src/bash/scripts/token-burn-collect-cron.sh             | token-burn/cron.log   | | desk

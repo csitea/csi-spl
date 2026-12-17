@@ -264,15 +264,32 @@ nonce: $$-$RANDOM$RANDOM")" || { echo "FATAL LAND-QUEUE: cannot make the entry c
 
 # _spl_land_queue_release <dir> <remote> <seq> <why> - writes <seq>-done once.
 # The pusher the hook checks: the train's holder (LT_HOLDER), else AGENT_ID.
+# In the train (LT_HOLDER set) it also names the train's live land slot claim
+# (LAND_QUEUE_TRAIN): the lease may change hands or go stale during the gate,
+# and the train still releases what it landed (R7 c-231 W1).
 _spl_land_queue_release() {
-  local obj by="${LAND_QUEUE_BY:-${LT_HOLDER:-${AGENT_ID:-}}}"
+  local obj tr="" by="${LAND_QUEUE_BY:-${LT_HOLDER:-${AGENT_ID:-}}}"
+  [[ -n "${LT_HOLDER:-}" ]] && _spl_land_slot_fetch "$1" "$2" &&
+    tr="$(_spl_land_slot_mine "$1" "$(_spl_land_queue_train)" "$(_spl_land_slot_now)")"
   obj="$(_spl_land_slot_commit "$1" "land-queue $3 done" "why: $4
 at: $(_spl_land_queue_now)
 nonce: $$-$RANDOM$RANDOM")" || { echo "FATAL LAND-QUEUE: cannot make the release of $3"; return 1; }
-  LAND_QUEUE_BY="$by" git -C "$1" push -q "$2" "$obj:refs/land-queue/$3-done" >/dev/null 2>&1 ||
+  LAND_QUEUE_BY="$by" LAND_QUEUE_TRAIN="$tr" git -C "$1" push -q "$2" "$obj:refs/land-queue/$3-done" >/dev/null 2>&1 ||
     { echo "FATAL LAND-QUEUE: the release of $3 was refused (released already, or ${by:-no AGENT_ID} is neither its lane nor the live holder here?)"; return 1; }
   echo "OK released land queue entry $3 ($4)"
   _spl_land_queue_prune "$1" "$2"
+}
+
+# _spl_land_queue_train - this box's land train as a land slot owner.
+_spl_land_queue_train() { _spl_land_slot_owner "land-train@$(spl_box_name)"; }
+
+# _spl_land_queue_train_live <dir> <remote> <slot seq> - 0 when that land slot
+# claim on the remote is live (not ended) and this box's land train owns it.
+_spl_land_queue_train_live() {
+  [[ "$3" =~ ^[0-9]{6}$ ]] || return 1
+  _spl_land_slot_fetch "$1" "$2" || return 1
+  _spl_land_slot_rows "$1" | _spl_land_slot_schedule "$(_spl_land_slot_now)" |
+    awk -v s="$3" -v me="$(_spl_land_queue_train)" '$1 == s && $4 == me && $5 != "ended" { f = 1 } END { exit !f }'
 }
 
 # _spl_land_queue_here - 0 and the holder's bare id when the live dispatch
@@ -333,7 +350,7 @@ spl_land_queue_hook() {
       if ! grep -qE "[[:space:]]refs/land-queue/${seq%-done}\$" <<<"$rl"; then why="no entry ${seq%-done} on $remote to release"
       elif ! _spl_land_queue_form "$dir" "$ls" "land-queue ${seq%-done} done"; then
         why="$r is not an empty-tree, parentless 'land-queue ${seq%-done} done' commit"
-      else why="$(_spl_land_queue_hook_release "$dir" "${seq%-done}" "$rl")" && { echo "land-queue: $r: $why"; continue; }
+      else why="$(_spl_land_queue_hook_release "$dir" "$remote" "${seq%-done}" "$rl")" && { echo "land-queue: $r: $why"; continue; }
       fi
     elif [[ -n "$top" ]] && (( 10#$seq <= 10#$top )); then why="$seq is not above the top entry $top on $remote: a number is used once"
     else why="$(_spl_land_queue_hook_entry "$dir" "$remote" "$ls" "$seq")" && { echo "land-queue: $r: $why"; continue; }
@@ -361,19 +378,25 @@ _spl_land_queue_hook_prune() {
   echo "the land step's prune of the released pair $seq (released $(( ($(date +%s) - at) / 3600 )) h ago)"
 }
 
-# _spl_land_queue_hook_release <dir> <seq> <ls-remote lines> - a release of
-# entry <seq> passes only from its own lane or the live holder on this
-# machine (the train, a hand drain): the pusher is LAND_QUEUE_BY, else
-# AGENT_ID. So no lane takes another's place out of the line (R7 c-143 W1).
+# _spl_land_queue_hook_release <dir> <remote> <seq> <ls-remote lines> - a
+# release of entry <seq> passes only from the live holder on this machine (a
+# hand drain), this box's land train while its land slot claim
+# (LAND_QUEUE_TRAIN) is live (it landed the entry; the lease may have moved or
+# gone stale meanwhile, R7 c-231 W1), or the entry's own lane: the pusher is
+# LAND_QUEUE_BY, else AGENT_ID. So no lane takes another's place out of the
+# line (R7 c-143 W1). The holder goes first: it releases even an entry with
+# no readable lane line (R7 c-231 N1).
 _spl_land_queue_hook_release() {
   local by="${LAND_QUEUE_BY:-${AGENT_ID:-}}" e lane h
   [[ "$by" =~ ^[a-z]-[0-9]{3}$ ]] || { echo "no pusher id (AGENT_ID, got '$by'): only the entry's lane or the live holder releases it"; return 1; }
-  e="$(awk -v r="refs/land-queue/$2" '$2 == r { print $1; exit }' <<<"$3")"
-  lane="$(_spl_land_queue_field "$1" "$e" lane)"
-  [[ -n "$lane" ]] || { echo "the remote's entry $2 cannot be read here (fetch refs/land-queue/* first)"; return 1; }
-  [[ "$(_spl_land_slot_owner "$by@$(spl_box_name)")" == "$lane" ]] && { echo "released by its own lane $by"; return 0; }
   h="$(_spl_land_queue_here 2>/dev/null)" && [[ "$by" == "$h" ]] && { echo "released by the live holder $by"; return 0; }
-  echo "$by is neither the lane of $2 ($(_spl_land_slot_shown "$lane")) nor the live dispatch lease holder on this machine"; return 1
+  [[ -n "${LAND_QUEUE_TRAIN:-}" ]] && _spl_land_queue_train_live "$1" "$2" "$LAND_QUEUE_TRAIN" &&
+    { echo "released by the land train ($by, land slot $LAND_QUEUE_TRAIN live)"; return 0; }
+  e="$(awk -v r="refs/land-queue/$3" '$2 == r { print $1; exit }' <<<"$4")"
+  lane="$(_spl_land_queue_field "$1" "$e" lane)"
+  [[ -n "$lane" ]] || { echo "the remote's entry $3 cannot be read here (fetch refs/land-queue/* first)"; return 1; }
+  [[ "$(_spl_land_slot_owner "$by@$(spl_box_name)")" == "$lane" ]] && { echo "released by its own lane $by"; return 0; }
+  echo "$by is neither the lane of $3 ($(_spl_land_slot_shown "$lane")) nor the live dispatch lease holder on this machine, nor this box's land train"; return 1
 }
 
 # _spl_land_queue_hook_entry <dir> <remote> <commit> <seq> - an entry pushed

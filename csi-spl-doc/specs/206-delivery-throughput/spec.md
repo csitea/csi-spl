@@ -417,8 +417,12 @@ one with the most CPU idle is picked. For a box whose sample has `cpu_pct`,
 `lanes_per_core` stops being the limit and `room.max_lanes` (per box, else
 fleet), else `pick.per_box.<box>.max_lanes`, is its hard safety cap (sat:
 16, its old 10 stays in `pick.per_box`). Cordons, disk, CI-busy, vendor and
-weekly checks are unchanged; review seats keep their bypass. `per_box.<box>`
-overrides any floor; `BOX_PICK_ROOM=1|0` overrides `enabled`.
+weekly checks are unchanged; review seats keep their bypass: the pick lets
+them under the floors, and the placer lets a logged review seat past the
+room hold as past the overflow and lane-cap holds
+(`spl_spawn_place_seat_past`; the #alerts class is "no free capacity", R7 r3
+W1, test 19). `per_box.<box>` overrides any floor; `BOX_PICK_ROOM=1|0`
+overrides `enabled` and crosses the desk-user hop in `spawn-window.sh`.
 
 **No CPU reading keeps the old caps** (R7 W1). A sample with no `cpu_pct`
 (the bash collector's fallback, `spl_lane_box_sample`) has no idle: that box

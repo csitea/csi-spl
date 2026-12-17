@@ -787,9 +787,10 @@ spl_spawn_place_seat_overflow() {
 }
 
 # 2a. May the logged review seat PLACEMENT (<vendor>:<slug>) pass the hold WHY
-# (spl_spawn_place_no_room)? Only the load pick's CPU overflow hold, only a seat
-# whose brief's heading says review (spl_spawn_place_seat_pass), only when a box
-# has room at the seats' own mark. Prints that box or pick, returns 0.
+# (spl_spawn_place_no_room)? Only the load pick's CPU overflow, per-core lane
+# cap or free-capacity hold (SPL-8333: review seats keep their bypass of the
+# room floors), only a seat whose brief's heading says review
+# (spl_spawn_place_seat_pass), only when a box has room at the seats' own mark. Prints that box or pick, returns 0.
 # ONE RULE (SPL-6617): the box judged here is the box the launch goes to. A
 # seat with a launch box (BOX: the row's _b, set by a pin fall-over; else the
 # placement's hand-pinned box) is judged on that box at the seats' mark, as
@@ -806,7 +807,8 @@ spl_spawn_place_seat_overflow() {
 # agy out).
 spl_spawn_place_seat_past() {  # PLACEMENT WHY [BOX]
   local brief ovf pick why box="${3:-}" vendor=""
-  [[ "$2" == "the fleet load target says hold"*"overflow mark"* || "$2" == "the fleet load target says hold"*"per-core lane cap"* ]] || return 1
+  [[ "$2" == "the fleet load target says hold"*"overflow mark"* || "$2" == "the fleet load target says hold"*"per-core lane cap"* \
+    || "$2" == "the fleet load target says hold"*"has free capacity"* ]] || return 1
   spl_spawn_place_brief_r "${1#*:}"; brief="$REPLY"
   [[ -n "$brief" ]] && spl_spawn_place_seat_pass "$brief" || return 1
   ovf="$(spl_spawn_place_seat_overflow)" || return 1
@@ -905,6 +907,7 @@ spl_spawn_place_seat_take() {  # HOLDER ROWS WHY
   [[ -z "$box" ]] || seat="$(jq -c --arg b "$pick" '._b = $b' <<<"$seat")"
   local what="CPU overflow"
   [[ "$3" == *"per-core lane cap"* && "$3" != *"overflow mark"* ]] && what="per-core lane cap"
+  [[ "$3" == *"has free capacity"* ]] && what="no free capacity"
   do_log "INFO review seat past the $what hold: ask $(jq -r '.ask_id[0:8]' <<<"$seat") launches on the review seats' overflow mark $(spl_spawn_place_seat_overflow)% (pick $pick); every other row holds: $3"
   spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h, ._k)' <<<"$seat")" || :
   return 0
@@ -924,6 +927,7 @@ spl_spawn_place_hold_class() {  # WHY
     *"per-box limits"*|*": box "*" MEM "*|*": box "*" LIMITS "*) echo "box limits" ;;
     *"disk headroom"*|*DISK*) echo "disk" ;;
     *DEGRADED*|*RECOVERING*|*"recovering hold"*) echo "box health" ;;
+    *"has free capacity"*) echo "no free capacity" ;;
     *"overflow mark"*|*"load mark"*) echo "CPU overflow" ;;
     *"per-core lane cap"*|*"AT LANE CAP"*) echo "lane cap" ;;
     *"CI-busy"*) echo "CI cap" ;;

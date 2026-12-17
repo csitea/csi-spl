@@ -20,7 +20,8 @@
 #          capped to 25); 15. a box past its overflow mark is never the pick;
 #          16. no cpu_pct keeps the old caps (R7 W1); 17. a box's own
 #          min_idle_pct from the private overlay; 18. a pin to a NO ROOM box
-#          is held (R7 W2).
+#          is held (R7 W2); 19. a logged review seat passes the real room
+#          hold in the placer, its class is "no free capacity" (R7 r3 W1).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -210,6 +211,45 @@ o="$(pin "$line  idle 0% (load5 36 on 32 cpus) mem 57.2 GB  NO ROOM (idle 0% (lo
   pass "18. a row pinned to a NO ROOM box is held: $o" || fail "18. pinned no room: rc=$rc $o"
 o="$(pin "$line  idle 40% mem 57.2 GB")"; rc=$?
 [[ $rc == 1 && -z "$o" ]] && pass "18. RED CONTROL the same box with room is not held" || fail "18. control: rc=$rc $o"
+
+# 19. R7 r3 W1: a logged review seat passes the real room hold in the placer
+# (spl_spawn_place_seat_past), unpinned and on a launch box; a plain lane does
+# not; the hold's class for #alerts is "no free capacity", not "other"
+mkdir -p "$T/briefs"
+printf '# Lane brief: R7 reviewer for SPL-8333, review only\n' >"$T/briefs/r7-reviewer.md"
+printf '# Lane brief: plain coding task\n' >"$T/briefs/plain-task.md"
+printf 'env:\n  box:\n    fleet_load:\n      review_seat_overflow_pct: 300\n' >"$T/place.yaml"
+cat >"$T/bin/pick" <<STUB
+#!/usr/bin/env bash
+do_log() { echo "\$*"; }
+do_require_bin() { command -v "\$1" >/dev/null; }
+source "$PROJ_ROOT/src/bash/run/spl-box-pick.func.sh"
+PROJ_PATH=/x/csi-spl-orc APP_PATH=/x do_spl_box_pick
+STUB
+chmod +x "$T/bin/pick"
+seat() {  # PLACEMENT [BOX]
+  env SPOOL_ROOT="$T/spool" SPOOL_DESK_BOX=box-desk LANE_FLEET=main LANE_HUB_CMD="$T/bin/hub" BEATS="$T/beats.json" \
+    TARGET="$T/target.json" STATS="$T/stats.json" LANES="$T/lanes.json" BOX_PICK_CNF="$T/cnf.yaml" \
+    LANE_CI_CMD="echo 0" LANE_QUOTA_CMD="echo" SPAWN_PLACE_PICK_CMD="$T/bin/pick" SPAWN_PLACE_BRIEF_DIR="$T/briefs" \
+    SPAWN_PLACE_CNF="$T/place.yaml" PROJ_PATH="$PROJ_ROOT" APP_PATH="$REPO_ROOT" bash -c '
+    do_log() { echo "$*" >&2; }
+    source "'"$PROJ_ROOT"'/src/bash/run/spl-spawn-place.func.sh"
+    spl_spawn_place_agy_not_in() { return 0; }
+    why="the fleet load target says hold reason=${WHY#pick=hold reason=}"
+    [[ "${1:-}" != class ]] || { spl_spawn_place_hold_class "$why"; exit; }
+    spl_spawn_place_seat_past "$1" "$why" "${2:-}" || echo HELD' _ "$@" 2>/dev/null
+}
+cnf "$ON"; stats 30 95 60000000 30 95 60000000; lanes 0 0
+WHY="$(run | sed -n 's/^pick=hold /pick=hold /p')"
+[[ "$WHY" == *"has free capacity"* ]] && pass "19. the real pick holds on room: $WHY" || fail "19. no room hold: $(run)"
+o="$(WHY="$WHY" seat claude:r7-reviewer)"
+[[ "$o" == box-a* ]] && pass "19. an unpinned review seat passes the room hold ($o)" || fail "19. unpinned seat: $o"
+o="$(WHY="$WHY" seat claude:r7-reviewer box-a)"
+[[ "$o" == box-a ]] && pass "19. a review seat on launch box box-a passes the room hold" || fail "19. seat on box-a: $o"
+o="$(WHY="$WHY" seat claude:plain-task)"
+[[ "$o" == HELD ]] && pass "19. RED CONTROL a plain lane stays held" || fail "19. plain: $o"
+o="$(WHY="$WHY" seat class)"
+[[ "$o" == "no free capacity" ]] && pass "19. the hold's #alerts class is no free capacity" || fail "19. class: $o"
 
 # 13. the live cnf reads and carries the switch
 LC="$REPO_ROOT/csi-spl-cnf/csi-spl/all.env.yaml"

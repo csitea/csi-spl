@@ -368,6 +368,26 @@ after the agent is done.
   branch and applies the wip ref when it is newer; no wip ref = the lane
   branch alone (agy-2). A lane that finishes deletes its wip ref in
   `/exit-clean`.
+- **Closing a seat's window ends the seat's own process tree** (SPL-7931,
+  2026-12-17): `kill-window` HUPs only the pane's session, and a seat's CLI
+  runs under `su --pty` on its own pty and session, as the agent user, so
+  on one box two agy seats (a-008, a-019) and two claude seats (c-018,
+  c-009) outlived their closed windows until a reboot. `tmux-close-window.sh`
+  now reads the seat's tree BEFORE the window goes: each pane's pid, the
+  identity record's pid when that record names the pane (an orphan whose
+  launcher already left), and every descendant of either, each with its
+  start time. After the kill it sends TERM, waits up to `TCW_TREE_GRACE`
+  seconds (5), then KILLs what is left, always by pid and only while the
+  start time still matches; another user's process through `sudo -n`.
+  Never a name pattern, never the closer itself or its ancestors. The same
+  holds for the other windows of an id `--retire` closes. And the identity
+  pass (`agent-identity.py record` / `reconcile`) never records a retired
+  id's own process again: a live process whose id, pid and start time match
+  a record under `agents/retired/` is skipped with the reason, so the boot
+  restore cannot start a retired id again (c-018: retired 01:37Z, written
+  back `alive=true` at 01:38Z). A new seat on the same id is recorded as
+  ever. Tests: `test-tmux-close-window-tree.sh` (a stub seat per vendor:
+  claude, grok, agy), `test-agent-identity.sh` section 10.
 - **A retired lane's dirty tree is salvaged, locally** (SPL-2514, 2026-10-18):
   the worktree sweep never removed a dirty tree, and nothing resolved one,
   so on sat 66 dirty trees stayed for good, 55 of them retired lanes (most

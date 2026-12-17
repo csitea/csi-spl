@@ -589,6 +589,47 @@ def load(d):
     return recs
 
 
+def retired_procs(d):
+    """{(id, pid, proc_start)} of the records retire moved to retired/."""
+    out = set()
+    rdir = os.path.join(d, "retired")
+    try:
+        names = os.listdir(rdir)
+    except OSError:
+        return out
+    for n in names:
+        try:
+            with open(os.path.join(rdir, n)) as fh:
+                r = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if isinstance(r, dict) and r.get("pid") and r.get("proc_start"):
+            out.add((str(r.get("id")), str(r["pid"]), str(r["proc_start"])))
+    return out
+
+
+def drop_retired(live, skipped, d):
+    """A retired id's own process, still running, is never recorded again
+    (SPL-7931): c-018 was retired at 01:37Z, its process outlived the window,
+    and the next pass wrote it back alive=true at 01:38Z for the boot restore
+    to start again. Matched by id, pid AND start time, so a new seat that
+    reuses the id is recorded as ever."""
+    gone = retired_procs(d)
+    kept = []
+    for f in live:
+        if (f["id"], str(f["pid"]), str(f["proc_start"])) in gone:
+            skipped.append(
+                (
+                    f["pid"],
+                    f["kind"],
+                    "%s is retired; this is its old process" % f["id"],
+                )
+            )
+            continue
+        kept.append(f)
+    return kept
+
+
 def canon(r):
     return json.dumps(
         {k: r.get(k) for k in FIELDS if k not in VOLATILE},
@@ -726,6 +767,7 @@ def merge(recs, live):
 
 def cmd_record(args, proc):
     live, skipped = facts(proc, read_panes(sys.stdin))
+    live = drop_retired(live, skipped, args.dir)
     recs = load(args.dir)
     new, changes, conflicts = merge(recs, live)
     verb = "WRITE" if args.apply else "PLAN"
@@ -857,6 +899,7 @@ def cmd_reconcile(args, proc):
     owns it). Prints one RENAME<TAB>pane<TAB>old<TAB>new per window to fix;
     the caller performs it (compare-and-set)."""
     live, skipped = facts(proc, read_panes(sys.stdin))
+    live = drop_retired(live, skipped, args.dir)
     recs = load(args.dir)
     new, changes, conflicts = merge(recs, live)
     if args.apply:

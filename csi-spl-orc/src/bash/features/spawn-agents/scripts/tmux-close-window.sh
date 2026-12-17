@@ -737,16 +737,122 @@ pid_alive() {
   [[ -n "${1:-}" && -d "/proc/$1" ]] && is_agent_args "$(ps -p "$1" -o args= 2>/dev/null)"
 }
 
+# --- the seat's own process tree (SPL-7931) ------------------------------------
+# kill-window HUPs only the pane's session. A seat's CLI runs under
+# `su --pty` on its OWN pty and session, as the agent user (measured on a
+# box 2026-12-17: an agy seat's pid is its own session leader on another pty
+# than its pane's), and its children may sit in further sessions: none of
+# them is sure to get that HUP. On one box a-008 / a-019 (agy) and c-018 /
+# c-009 (claude) outlived their closed windows until a reboot. So a close
+# also ends the seat's own tree, read BEFORE the window goes (once the
+# launcher dies an orphan is nobody's descendant): the pane's pid, the
+# identity record's pid when that record names the pane, and every
+# descendant of either. By pid AND start time only, never a name: TERM, up
+# to TCW_TREE_GRACE s (5), then KILL what is left. The closer itself and its
+# ancestors are never in it.
+proc_stat_of() {  # PID -> "<state> <start ticks>" (/proc/<pid>/stat fields 3, 22)
+  local s
+  s="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1
+  s="${s##*) }"
+  # shellcheck disable=SC2086
+  set -- $s
+  [[ -n "${20:-}" ]] && printf '%s %s\n' "$1" "${20}"
+}
+proc_start_of() { local s; s="$(proc_stat_of "$1")" || return 1; printf '%s\n' "${s#* }"; }
+
+# "<pid> <start>" of AGENT_ID's identity record when the record names PANE.
+record_pid_for_pane() {
+  [[ -n "${AGENT_ID:-}" && -n "${1:-}" ]] || return 0
+  local f="${SPOOL_ROOT:-/var/spool-hub}/agents/${AGENT_ID}.json"
+  [[ -r "$f" ]] || return 0
+  python3 - "$f" "$1" <<'PY' 2>/dev/null
+import json, sys
+r = json.load(open(sys.argv[1]))
+if r.get("pane_id") == sys.argv[2] and r.get("pid") and r.get("proc_start"):
+    print(r["pid"], r["proc_start"])
+PY
+}
+
+tcw_self_chain() {  # " <pid> <ppid> ... " of this closer, up to init
+  local p="${BASHPID:-$$}" out=" "
+  while [[ -n "$p" && "$p" != 0 && "$p" != 1 ]]; do
+    out+="$p "
+    p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"
+  done
+  printf '%s' "$out"
+}
+
+seat_tree_snapshot() {  # PANE... -> one "<pid> <start>" line per process of their seats
+  local pane pp rec p c st self visited=" " queue=()
+  self="$(tcw_self_chain)"
+  for pane in "$@"; do
+    pp="$("${TM[@]}" display-message -t "$pane" -p '#{pane_pid}' 2>/dev/null || true)"
+    [[ -n "$pp" ]] && queue+=("$pp")
+    rec="$(record_pid_for_pane "$pane")"
+    [[ -n "$rec" && "$(proc_start_of "${rec%% *}")" == "${rec#* }" ]] && queue+=("${rec%% *}")
+  done
+  while ((${#queue[@]} > 0)); do
+    p="${queue[0]}"; queue=("${queue[@]:1}")
+    [[ "$visited" == *" $p "* ]] && continue
+    visited+="$p "
+    [[ "$p" == "${BASHPID:-$$}" ]] && continue
+    st="$(proc_start_of "$p")" || continue
+    [[ "$self" == *" $p "* ]] || printf '%s %s\n' "$p" "$st"
+    while read -r c; do [[ -n "$c" ]] && queue+=("$c"); done < <(pgrep -P "$p" 2>/dev/null || true)
+  done
+}
+
+seat_tree_live() {  # SNAPSHOT -> its lines whose pid still runs with that start (a zombie is gone)
+  local pid st now
+  while read -r pid st; do
+    [[ -n "$pid" ]] || continue
+    now="$(proc_stat_of "$pid")" || continue
+    [[ "${now#* }" == "$st" && "${now%% *}" != Z ]] && printf '%s %s\n' "$pid" "$st"
+  done <<<"$1"
+}
+
+seat_tree_signal() {  # SIG SNAPSHOT: another user's process (the agent user) through sudo -n
+  local sig="$1" pid st
+  while read -r pid st; do
+    [[ -n "$pid" ]] || continue
+    kill -s "$sig" "$pid" 2>/dev/null || sudo -n kill -s "$sig" "$pid" 2>/dev/null || true
+  done <<<"$2"
+}
+
+seat_tree_end() {  # SNAPSHOT
+  local left n=$(( ${TCW_TREE_GRACE:-5} * 10 )) termed killed=0
+  left="$(seat_tree_live "$1")"
+  [[ -n "$left" ]] || return 0
+  termed="$(grep -c . <<<"$left")"
+  seat_tree_signal TERM "$left"
+  while (( n-- > 0 )); do
+    left="$(seat_tree_live "$left")"
+    [[ -n "$left" ]] || break
+    sleep 0.1
+  done
+  left="$(seat_tree_live "$left")"
+  if [[ -n "$left" ]]; then
+    killed="$(grep -c . <<<"$left")"
+    seat_tree_signal KILL "$left"
+  fi
+  echo "tmux-close-window: ended the seat's own tree: TERM $termed, KILL $killed (pids $(cut -d' ' -f1 <<<"$1" | paste -sd, -))"
+}
+
+window_panes() { "${TM[@]}" list-panes -t "$1" -F '#{pane_id}' 2>/dev/null || true; }
+
 do_kill_window() {
-  local target="$1"
+  local target="$1" snap
   # Last line of defence: an unqualified target (":" , "" , "5") would let tmux
   # fall back to the CURRENT window. Never hand it one.
   if ! valid_window_target "$target" || ! window_exists "$target"; then
     echo "tmux-close-window: REFUSED — '$target' is not a live <session>:<index> window; closed nothing" >&2
     return 3
   fi
+  # shellcheck disable=SC2046
+  snap="$(seat_tree_snapshot $(window_panes "$target"))"
   if "${TM[@]}" kill-window -t "$target" 2>/dev/null; then
     echo "tmux-close-window: killed window $target ('${WINDOW_NAME}')"
+    seat_tree_end "$snap"
     return 0
   fi
   # Single-pane fallback if window target already gone but pane remains.
@@ -754,6 +860,7 @@ do_kill_window() {
   # to the current pane exactly the way kill-window does.
   if [[ -n "${PANE:-}" ]] && pane_exists "$PANE" && "${TM[@]}" kill-pane -t "$PANE" 2>/dev/null; then
     echo "tmux-close-window: killed pane $PANE (window kill failed for $target)"
+    seat_tree_end "$snap"
     return 0
   fi
   echo "tmux-close-window: failed to kill window $target" >&2
@@ -769,7 +876,7 @@ do_kill_window() {
 # pane still runs an agent CLI: after a rotation that is the id's new seat,
 # and the retire then refuses on it.
 close_id_windows() {
-  local wid wname p live
+  local wid wname p live snap
   while IFS='|' read -r wid wname; do
     name_is_agent "$wname" "$AGENT_ID" || continue
     if [[ "$DEFER" -eq 1 ]]; then
@@ -782,8 +889,11 @@ close_id_windows() {
         continue
       fi
     fi
+    # shellcheck disable=SC2046
+    snap="$(seat_tree_snapshot $(window_panes "$wid"))"
     if "${TM[@]}" kill-window -t "$wid" 2>/dev/null; then
       echo "tmux-close-window: killed window $wid ('${wname}'), another window of ${AGENT_ID}"
+      seat_tree_end "$snap"
     else
       echo "tmux-close-window: failed to kill window $wid ('${wname}') of ${AGENT_ID}" >&2
     fi

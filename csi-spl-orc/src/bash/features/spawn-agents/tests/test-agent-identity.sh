@@ -32,6 +32,10 @@
 #   9. the model (spec 184 row I1): grok's short -m and a vibe's process env
 #      VIBE_ACTIVE_MODEL are recorded as its model; --model still wins; a vibe
 #      with no env and a claude's -m record none
+#  10. SPL-7931: a retired id's own process, still running, is never recorded
+#      again by record or reconcile (c-018: retired 01:37Z, written back
+#      alive=true at 01:38Z for the boot restore to start again); a NEW
+#      process carrying the same id (another start time) is recorded as ever
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -246,5 +250,22 @@ has "9. a vibe pid with VIBE_ACTIVE_MODEL records its model" '"model": "devstral
 has "9. control: a vibe with no env records none" '"model": null' "$(printf '%s\n' "$f" | grep '"m-953"')"
 has "9. control: a claude's -m is not read" '"model": null' "$(printf '%s\n' "$f" | grep '"c-954"')"
 rm -rf "$P/950" "$P/951" "$P/952" "$P/953" "$P/954"
+
+
+# --- 10 -------------------------------------------------------------------------
+proc 960 1 960 /usr/bin/claude "$W/c-960" c-960 --session-id s-960
+act do_spl_agent_identity_record DRY_RUN=0 >/dev/null
+eq "10. c-960 is recorded alive" "True" "$(rec c-960 alive)"
+ai_py retire c-960 20261217T0137Z >/dev/null </dev/null
+check "10. retire moves its record aside" test ! -e "$MAP/c-960.json"
+out="$(act do_spl_agent_identity_record DRY_RUN=0)"
+has "10. record skips the retired id's old process, with the reason" "SKIP pid 960 (claude): c-960 is retired; this is its old process" "$out"
+check "10. ... and writes no record of it" test ! -e "$MAP/c-960.json"
+ai_reconcile --apply >/dev/null 2>&1
+check "10. reconcile writes none either" test ! -e "$MAP/c-960.json"
+proc 960 1 961 /usr/bin/claude "$W/c-960" c-960 --session-id s-960b
+act do_spl_agent_identity_record DRY_RUN=0 >/dev/null
+eq "10. a new process on that id (another start) is recorded alive" "True|961" "$(rec c-960 alive)|$(rec c-960 proc_start)"
+rm -rf "$P/960"
 
 t_done

@@ -130,8 +130,8 @@ if (( rc == 0 )) && grep -q "^SEND --from c-002 --to c-900@boxa --kind task --ta
    [[ "$(awk -F'\t' '$7 == "busy" { print $2, $3, $5 }' "$D/review-standing.tsv")" == "c-900@boxa a-301@boxa c003-lo-reviewer" ]]; then
   pass "2 a free claude standing seat takes the claude review: one task message, one busy row, the ask closed"
 else fail "2 take: rc=$rc $(cat "$SEND_LOG" "$T/hub.log")"; fi
-grep -q "^SEND .*--body REVIEW c003-lo-reviewer (standing reviewer seat, spec 206 F12): FIRST RULE: review only within the issue's scope .* never a FAIL\. Your brief" "$SEND_LOG" &&
-  pass "13 the REVIEW hand-off opens with the issue-scope rule" || fail "13 hand-off: $(cat "$SEND_LOG")"
+grep -q "^SEND .*--body REVIEW c003-lo-reviewer (standing reviewer seat, spec 206 F12): FIRST RULE: review only within the issue's scope; .* THE SCOPE is .*merge-base(origin/master, head)\.\.head.*out-of-scope note: .* the review line format\. Your brief" "$SEND_LOG" &&
+  pass "13 the REVIEW hand-off opens with the shared issue-scope rule (SPL-8346 text)" || fail "13 hand-off: $(cat "$SEND_LOG")"
 f2="$(brief c003-other-reviewer a-302 a-301-lo)"; : >"$SEND_LOG"
 take claude c003-other-reviewer "$f2"; rc=$?
 (( rc == 1 )) && [[ ! -s "$SEND_LOG" ]] && pass "3 the seat is busy, a new author: rc 1, a fresh seat launches" || fail "3 busy: rc=$rc"

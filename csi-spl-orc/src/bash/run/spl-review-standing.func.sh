@@ -201,7 +201,7 @@ spl_review_pair_slug() {  # SLUG
 # review the changes within the scope of the issues", "this must be
 # emphasized into their prompts"). Its words have one home, SPL-8346's
 # assets/seed-review-scope.txt via spool_review_scope_rule; this prints them
-# for the standing seat's prompt top and the Pair section.
+# for the standing seat's prompt top, each REVIEW hand-off and the Pair section.
 spl_review_scope_rule() {
   declare -F spool_review_scope_rule >/dev/null || source "$PROJ_PATH/src/bash/features/spawn-agents/lib/review-scope.inc.sh"
   spool_review_scope_rule && printf '\n'
@@ -238,7 +238,7 @@ spl_review_standing_hand() {  # HOLDER SEAT SLUG BRIEF AUTHORS SHA
   local send="${SPAWN_QUEUE_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}" tsv earlier body rc=0
   tsv="$(spl_review_standing_tsv)"
   earlier="$(awk -F'\t' -v s="$2" -v a=" $5 " -v h="$(spl_review_standing_box)" "$(spl_review_standing_awk_q)"' $2 == s && $7 != "released" && index(a, " " q($3) " ") { printf "%s%s (%s)", sep, $5, $4; sep = ", " }' "$tsv" 2>/dev/null)"
-  body="REVIEW ${3} (standing reviewer seat, spec 206 F12): FIRST RULE: review only within the issue's scope (owner HUM-10 msg 534dfb1e); a finding outside it is a note to its own lane, never a FAIL. Your brief for this round is ${4}; read it whole and review as it says. Author(s): ${5}. Head: ${6:-as the brief names it}."
+  body="REVIEW ${3} (standing reviewer seat, spec 206 F12): $(spl_review_scope_rule) Your brief for this round is ${4}; read it whole and review as it says. Author(s): ${5}. Head: ${6:-as the brief names it}."
   [[ -z "$earlier" ]] || body+=" You reviewed these authors before: ${earlier}. This is a delta review: re-check each earlier finding first, then the commits since the sha you reviewed."
   body+=" Your review line names this exact head sha and its ran: part passes do_spl_review_line_check, as for any R7. Then mark it done: DRY_RUN=0 REVIEW_STANDING_CMD=done REVIEW_STANDING_SEAT=${2} REVIEW_STANDING_SLUG=${3} ./run -a do_spl_review_standing. Never /exit-clean on a verdict: a standing seat stays."
   bash "$send" --from "${1%@*}" --to "$2" --kind task --task "review-$3" --body "$body" >/dev/null 2>&1 || rc=$?

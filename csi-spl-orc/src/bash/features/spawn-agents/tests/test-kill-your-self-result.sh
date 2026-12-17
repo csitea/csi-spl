@@ -56,4 +56,35 @@ err="$(bash "$R" --result --outcome x --detail "$T_TMP/missing.md" "$W" 2>&1 >/d
 eq "an unreadable --detail is refused" 2 "$rc"
 has "the refusal says nothing was written" "nothing written" "$err"
 eq "and the old report is not truncated" "keep" "$(cat "$REPORT_DIR/c-007.md")"
+# SPL-8275 (c-001 0fab1a52): a role seat keeps its id across rotations; a fixed
+# reports/<id>.md was reused, and a refused write left the result citing an OLD
+# report there. (a) Each role-seat run gets its own file, the old one untouched.
+SR="$T_TMP/role-reports"
+mkdir -p "$SR" && echo "OLD 2026-11-20 report" >"$SR/c-003.md"
+o1="$(SPOOL_AGENT_ID=c-003 REPORT_DIR="$SR" bash "$R" --result --outcome "rotation one" --sha r1 "$W")"; rc1=$?
+o2="$(SPOOL_AGENT_ID=c-003 REPORT_DIR="$SR" bash "$R" --result --outcome "rotation two" --sha r2 "$W")"; rc2=$?
+d1="${o1##*detail: }" d2="${o2##*detail: }"
+eq "two role-seat rotations both exit 0" "0 0" "$rc1 $rc2"
+check "two rotations of the same id name two different detail files" [ "$d1" != "$d2" ]
+has "rotation one's file holds rotation one" "rotation one" "$(cat "$d1" 2>/dev/null)"
+has "rotation two's file holds rotation two" "rotation two" "$(cat "$d2" 2>/dev/null)"
+hasnt "neither names the fixed <id>.md" "detail: $SR/c-003.md" "$o1$o2"
+eq "the old fixed file is not overwritten" "OLD 2026-11-20 report" "$(cat "$SR/c-003.md")"
+has "the role-seat name is <id>-<UTC stamp>.md" "c-003-20" "$d1"
+out="$(SPOOL_AGENT_ID=c-003@sat REPORT_DIR="$SR" bash "$R" --result --outcome "boxed id" --sha r3 "$W")"
+has "an @box id is a role seat too, its file has no @box" "detail: $SR/c-003-20" "$out"
+
+# (b) An unwritable existing detail file: the result step fails loudly and
+# nothing is sent. root writes through a 0444 file, so root gets a directory.
+U="$T_TMP/ro-reports" && mkdir -p "$U"
+if [ "$(id -u)" = 0 ]; then mkdir -p "$U/c-007.md"; else echo "OLD lane report" >"$U/c-007.md" && chmod 0444 "$U/c-007.md"; fi
+SUM="$T_TMP/summary.txt"
+REPORT_DIR="$U" bash "$R" --result --outcome "new outcome" --sha u1 "$W" >"$SUM" 2>"$T_TMP/err"; rc=$?
+eq "an unwritable detail file fails the result step (exit 1)" 1 "$rc"
+check "no result is printed that names the stale file" [ ! -s "$SUM" ]
+has "the failure is loud: names the file and says no result" "FAILED to write the detail file $U/c-007.md; NO result printed" "$(cat "$T_TMP/err")"
+bash "$T_SCRIPTS/spool-send.sh" --from c-007 --to c-001 --kind result --body-file "$SUM" >/dev/null 2>&1; rc=$?
+eq "the documented send of that summary file sends nothing (exit 2)" 2 "$rc"
+check "no message reached the reporter's inbox" [ -z "$(ls -A "$SPOOL_ROOT/c-001/inbox" 2>/dev/null)" ]
+[ "$(id -u)" = 0 ] || chmod 0644 "$U/c-007.md"
 t_done

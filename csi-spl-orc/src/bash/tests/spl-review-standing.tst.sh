@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
-# Purpose: spec 206 F11 (SPL-8329): standing reviewer seats and two parallel
+# Purpose: spec 206 F12 (SPL-8329): standing reviewer seats and two parallel
 #          reviewers on high-risk paths. A sandbox: its own SPOOL_ROOT
 #          (dispatch dir, the holder's inbox), a bare origin with review/
 #          branches, a stub sender that logs each send. The REAL placer
@@ -31,7 +31,7 @@
 #  13. the issue-scope rule (owner HUM-10 msgs 534dfb1e, 9678eb75) is the
 #      first thing a standing seat reads: at the top of its rendered prompt,
 #      at the start of each REVIEW hand-off, and before the Pair: line
-#  12. re-review scope (owner msg 0ef12839, spec 206 F11 b): after a PASS,
+#  12. re-review scope (owner msg 0ef12839, spec 206 F12 b): after a PASS,
 #      do_spl_review_ready checks only <last PASS commit>..HEAD and runs its
 #      gate with PRE_PUSH_SLOT_PARTS empty (no gate slot); after a rebase
 #      the last commit's rebased copy (patch-id) is the base; switch off, no
@@ -122,7 +122,7 @@ if (( rc == 0 )) && grep -q "^SEND --from c-002 --to c-900@boxa --kind task --ta
    [[ "$(awk -F'\t' '$7 == "busy" { print $2, $3, $5 }' "$D/review-standing.tsv")" == "c-900@boxa a-301 c003-lo-reviewer" ]]; then
   pass "2 a free claude standing seat takes the claude review: one task message, one busy row, the ask closed"
 else fail "2 take: rc=$rc $(cat "$SEND_LOG" "$T/hub.log")"; fi
-grep -q "^SEND .*--body REVIEW c003-lo-reviewer (standing reviewer seat, spec 206 F11): FIRST RULE: review only within the issue's scope .* never a FAIL\. Your brief" "$SEND_LOG" &&
+grep -q "^SEND .*--body REVIEW c003-lo-reviewer (standing reviewer seat, spec 206 F12): FIRST RULE: review only within the issue's scope .* never a FAIL\. Your brief" "$SEND_LOG" &&
   pass "13 the REVIEW hand-off opens with the issue-scope rule" || fail "13 hand-off: $(cat "$SEND_LOG")"
 f2="$(brief c003-other-reviewer a-302 a-301-lo)"; : >"$SEND_LOG"
 take claude c003-other-reviewer "$f2"; rc=$?

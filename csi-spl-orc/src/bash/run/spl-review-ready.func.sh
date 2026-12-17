@@ -29,7 +29,7 @@
 # @description      mapped ones), said in read:
 # @description   4. one line for the ready-for-review result:
 # @description      self-check: <sha> PASS|FAIL ran: <a ; b> | read: <...> | log: <path>
-# @description A RE-review (spec 206 F11 (b), SPL-8329; owner HUM-10 msg
+# @description A RE-review (spec 206 F12 (b), SPL-8329; owner HUM-10 msg
 # @description 0ef12839): when this lane's last PASS checked a commit that is
 # @description still in its change (that sha, or its rebased copy found by
 # @description patch-id) and HEAD is past it, the gate and the shellcheck
@@ -87,7 +87,7 @@ do_spl_review_ready() {
   fi
   log="${REVIEW_READY_LOG:-${XDG_CACHE_HOME:-$HOME/.cache}/csi-spl/review-ready/${sha:0:12}.log}"
   { mkdir -p "$(dirname "$log")" && : >"$log"; } 2>/dev/null || { do_log "FATAL review-ready: cannot write $log"; return 2; }
-  [[ -z "$fix" ]] || srr_read+=("re-review: the fix only, ${fix:0:12}..${sha:0:12}, no gate slot (spec 206 F11 b; the full check runs at the land)")
+  [[ -z "$fix" ]] || srr_read+=("re-review: the fix only, ${fix:0:12}..${sha:0:12}, no gate slot (spec 206 F12 b; the full check runs at the land)")
   if [[ "$tier" == full ]]; then
     _spl_review_ready_gate "$tree" "$gbase" full all "$log" "$fix" || rc=1
   else
@@ -143,7 +143,7 @@ _spl_review_ready_gate() {
   srr_read+=("gate tier=$tier rc 0")
 }
 
-# The re-review switch (spec 206 F11 b): REVIEW_READY_FIX_ONLY, else cnf
+# The re-review switch (spec 206 F12 b): REVIEW_READY_FIX_ONLY, else cnf
 # env.box.review_standing.rereview_fix_only (true = on), else off.
 _spl_review_ready_fix_switch() {
   local cnf v

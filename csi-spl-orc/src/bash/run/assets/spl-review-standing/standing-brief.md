@@ -1,4 +1,4 @@
-# Standing R7 review seat on <BOX> (spec 206 F11)
+# Standing R7 review seat on <BOX> (spec 206 F12)
 
 Task: review-standing-<BOX>
 Kind: code_review

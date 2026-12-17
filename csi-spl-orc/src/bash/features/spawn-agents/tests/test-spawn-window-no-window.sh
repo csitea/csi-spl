@@ -11,6 +11,8 @@
 #   4. seat_window_or_end ends only what began at or after SINCE, and never a
 #      CLI of the id that sits in another pane (a rotation's old window) or
 #      one of another spool root
+#   7. an agent restored into its window's notice strip keeps its window at the
+#      next message (two seats lost theirs that way on 2026-12-17)
 #   6. the identity restore names a started agent with no window FAILED and
 #      ends it; one in its window stays
 #   5. a launcher run in no pane is refused (restore-claude.sh, spawn-claude.sh)
@@ -124,4 +126,47 @@ has "6. ...named FAILED" "FAILED  g-527: no tmux window after its start" "$out"
 check "6. ...and ended" wait_event 10 pid_gone "$(cli lost)"
 check "6. ...the one in its window runs" runs "$(cli kept)"
 hasnt "6. ...and is not named" "g-528" "$out"
+
+# --- 7. an agent restored into its window's notice strip ------------------------------------
+# The seat's own pane was killed, the strip kept its window: the restore takes
+# the strip's pane, and the next poke must not kill it as an old bar.
+. "$T_FEAT/lib/spool-env.inc.sh"
+. "$T_FEAT/lib/spool-notify.inc.sh"
+. "$T_FEAT/lib/spool-poke-queue.inc.sh"
+. "$T_FEAT/lib/agent-identity.inc.sh"
+spool_env_resolve
+# shellcheck disable=SC2034  # the poke library reads it
+SPOOL_TM=(tmux -S "$SPOOL_TMUX_SOCKET")
+ai_tmux() { tmux -S "$SPOOL_TMUX_SOCKET" "$@"; }
+marks() { ai_tmux show-options -p -t "$1" | grep -c spool_notices; }
+seat_in_strip() {  # ID -> STRIP: its own pane gone, only the strip left
+  local own; own="$(t_window "$1" 'sleep 600')"
+  STRIP="$(spool_show_notice_pane "$1" "$own")"
+  tmux -S "$SPOOL_TMUX_SOCKET" kill-pane -t "$own"
+}
+resume_cmd() { printf "env PIDS='%s' SPOOL_ROOT='%s' bash '%s' %s %s" "$PIDS" "$SPOOL_ROOT" "$T_TMP/relay.sh" "$1" "$1"; }
+has_pane() { tmux -S "$SPOOL_TMUX_SOCKET" list-panes -a -F '#{pane_id}' | grep -xF -- "$1" >/dev/null; }
+seat_in_strip g-531
+check "7. the window is left with its strip, marked" test -n "$STRIP" -a "$(marks "$STRIP")" -gt 0
+eq "7. the strip is the window's only pane, so the restore's dead pane" "$STRIP" "$(_ai_dead_pane g-531)"
+eq "7. ...the agent is started in it" "$STRIP" "$(_ai_restore_window t g-531 "$STRIP" "$(resume_cmd g-531)")"
+wait_event 10 test -s "$PIDS/g-531"
+eq "7. ...and carries none of the strip's marks" 0 "$(marks "$STRIP")"
+new="$(spool_show_notice_pane g-531 "$STRIP")"
+check "7. a message leaves the agent's pane" has_pane "$STRIP"
+check "7. ...its CLI runs" runs "$(cli g-531)"
+check "7. ...and gets a strip of its own" test -n "$new" -a "$new" != "$STRIP"
+eq "7. a second message in a row uses that strip" "$new" "$(spool_show_notice_pane g-531 "$STRIP")"
+check "7. ...and leaves the agent's pane" has_pane "$STRIP"
+check "7. ...and its CLI" runs "$(cli g-531)"
+eq "7. with a strip beside it the agent's own pane is the dead pane" "$STRIP" "$(_ai_dead_pane g-531)"
+# A seat restored before this fix still carries the mark.
+seat_in_strip g-532
+ai_tmux respawn-pane -k -t "$STRIP" "$(resume_cmd g-532)"
+wait_event 10 test -s "$PIDS/g-532"
+spool_show_notice_pane g-532 "$STRIP" >/dev/null
+check "7. a pane still marked, running the agent, survives the message" has_pane "$STRIP"
+eq "7. ...all its marks are taken off" 0 "$(marks "$STRIP")"
+spool_show_notice_pane g-532 "$STRIP" >/dev/null
+check "7. ...and it survives a second message" has_pane "$STRIP"
 t_done

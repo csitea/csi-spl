@@ -167,5 +167,15 @@ CLE-3355's `0.1.17`: both hosts serve commit `39a5a25a` (2026-09-21T07:54Z) and
   - Default channels start with no agents (`d357bab`); to reach agents a
     member picks them (`POST /v1/channels/<ch>/agents`).
   - Other boxes are deferred: "forget about the other boxes for now".
+- **D-09 (2026-12-17) A marked pane is the strip only while it runs the strip
+  (SPL-8341).** The strip's marks (`@spool_notices` and its three siblings)
+  belong to the pane, not to the process in it. When a seat's own pane was
+  killed, the identity restore resumed the agent in the strip that was left;
+  the next message saw a marked pane of the wrong shape, took it for an old
+  bottom bar and killed it, and the agent ran on with no window (two seats).
+  Now a restore takes all four marks off a pane it starts an agent in, and a
+  delivery that finds a marked pane whose command is not
+  `spool-notice-pane.sh` takes the marks off and splits a new strip: it never
+  kills or respawns that pane.
 
-<!-- version: 1.4.0 · updated: 2026-09-25 · last-edit: 2026-09-25T16:10:00Z -->
+<!-- version: 1.5.0 · updated: 2026-12-17 · last-edit: 2026-12-17T19:30:00Z -->

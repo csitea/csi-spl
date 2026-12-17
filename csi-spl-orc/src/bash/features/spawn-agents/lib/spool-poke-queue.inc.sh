@@ -236,6 +236,13 @@ spool_notice_pane_cmd() {  # LOG [LOG ...]
     "$SPOOL_FEATURE_DIR/scripts/spool-notice-pane.sh" "$a" "${SPOOL_SHOW_PANE_MAX:-50}"
 }
 
+spool_notice_unmark() {  # PANE: it is no notice strip
+  local o
+  for o in @spool_notices @spool_notices_v @spool_notices_rv @spool_notices_logs; do
+    "${SPOOL_TM[@]}" set-option -pu -t "$1" "$o" 2>/dev/null
+  done
+}
+
 # One notices-log RECORD line: <head>TAB<body>TAB<epoch>. The epoch orders
 # records ACROSS the logs one strip merges (dev + prd); the renderer never
 # paints it. $EPOCHREALTIME costs no process; a comma locale is normalised.
@@ -325,6 +332,14 @@ spool_show_notice_pane() {  # ID AGENT_PANE
     # every later one left. (#{?x,...} is no help: it reads "0" as unset.)
     mark="${mark#=}"; ver="${ver#=}"; rver="${rver#=}"; marked="${marked#=}"
     [ "$mark" = "$id" ] || continue
+    # A marked pane that runs something else is no strip: a restore put the
+    # AGENT in it (a strip was all its window had left). Killing it as an old
+    # bar, or respawning it, took the agent's only pane and left its CLI
+    # running with no window (SPL-8341): take the mark off, split a new strip.
+    case "$start" in
+      ''|*spool-notice-pane*|*notices.log*) ;;
+      *) spool_notice_unmark "$p"; continue ;;
+    esac
     lset="$(spool_notice_log_set "$log" "$marked" "$start")"
     # A BOTTOM BAR left behind by an older version of this feature cannot be
     # respawned into the right shape: respawn-pane replaces the process, never

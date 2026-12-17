@@ -56,7 +56,10 @@
 # @example ./run -a do_spl_auth_replica_publish
 # @example DRY_RUN=0 ./run -a do_spl_auth_replica_publish
 #------------------------------------------------------------------------------
-do_spl_auth_replica_publish() {
+do_spl_auth_replica_publish() { _arn_locked _arp_tick; }
+
+# _arp_tick: one publish tick, under the Auth Replicator tick lock.
+_arp_tick() {
   local dry="${DRY_RUN:-1}" st stat sha exp label prev now rc rcp want have hexp ARP_USER sgen sat skind hl
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   ARP_USER="$(spl_auth_replica_agent_user 2>&1)" || { _arp_say "$ARP_USER"; return 2; }

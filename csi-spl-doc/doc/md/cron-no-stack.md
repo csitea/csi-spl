@@ -165,8 +165,13 @@ lock) and a job it names, by the basename of its script (also for
 `/bin/bash '<script>'`), does not start: one line `SHED <job>: the box is over
 its CPU band` to the line's own log, exit 0. The log stays fresh, so the
 heartbeat snitch does not read a shed job as silent. No file: one test, no
-fork. The cordon is the marker `do_spl_box_cordon` writes: it holds new
-lanes on the box whose placer reads it (the orch holder's).
+fork. The cordon is the marker `do_spl_box_cordon` writes, on this box only.
+A placer on another box sees it through the hub: this box's `BOX-0` row
+carries it as `cordon=<box>:<until>`, and `do_spl_box_pick` there skips the
+box until that `until` is past (SPL-8136). The row is written by the 5 min
+box-stats cron and by every lane map run here, so a new cordon, or its UNDO,
+can reach the other boxes up to about 5 minutes late. The whole chain, guard
+to pick: `spl-box-pick.tst.sh` case 17c (SPL-8362).
 
 ### 4.3 The fork cost of every `./run`
 

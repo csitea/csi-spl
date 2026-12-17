@@ -41,6 +41,8 @@
 #          every box cordoned -> hold; an expired cordon is none.
 #          17b. (SPL-8136) a cordon another box publishes in its BOX-0 row
 #          (cordon=, its own cpu-guard's) counts the same; expired = none.
+#          17c. (SPL-8362) the whole chain: box-a's real cpu-guard tick, its
+#          real BOX-0 row, the pick on this box; undone once until= is past.
 #          18. disk headroom (SPL-3179): a box whose agent data mount (the
 #          first of /mnt/data, / its sample lists) is at or over the headroom
 #          guard's HIGH mark (85) is never picked, not by the degraded
@@ -1153,6 +1155,56 @@ out="$(run LANES="$T/cords.json")"
 grep -q '^pick=hold reason=every box with a sample is CORDONED (box-a box-b)' <<<"$out" &&
   pass "17b. the local marker (box-b) and a published cordon (box-a) both count -> pick=hold" || fail "17b. local + remote: $out"
 rm -f "$T/spool/dispatch/cordon/box-b" "$T/cords.json"
+
+# 17c. SPL-8362: the chain 17b starts in the middle of. On box-a (its own spool
+#      root, where a cordon someone else set has expired, as on the box of
+#      2026-12-17) the real cpu-guard goes over its band; the real
+#      spl_lane_box_refresh publishes box-a's BOX-0 row to a stub hub; the pick
+#      on this box, box-desk, reads that row and no marker of its own.
+mkdir -p "$T/xroot/dispatch/cordon" "$T/xguard" "$T/xcnf"
+cat >"$T/bin/xhub" <<'STUB'
+#!/usr/bin/env bash
+agent="" box="" scope=""; shift
+while [ $# -gt 0 ]; do case "$1" in --agent) agent="$2" ;; --box) box="$2" ;; --scope) scope="$2" ;; esac; shift 2; done
+[ -n "$agent" ] || { cat "$XROWS"; exit 0; }
+jq -n -c --arg a "$agent" --arg b "$box" --arg s "$scope" \
+  '{fleet: "main", lanes: [{agent_id: $a, agent_box: $b, scope: $s, state: "live", age_s: 1, files: []}]}' >"$XROWS.n" && mv "$XROWS.n" "$XROWS"
+STUB
+chmod +x "$T/bin/xhub"
+echo '{"fleet":"main","lanes":[]}' >"$T/xrows.json"
+# xguard USER_JIFFIES IDLE_JIFFIES: one guard tick of box-a at these counters
+xguard() {
+  printf 'cpu  %s 0 0 %s 0 0 0 0 0 0\n' "$1" "$2" >"$T/xstat"
+  env SPOOL_ROOT="$T/xroot" SPOOL_DESK_BOX=box-a SPOOL_BOX_ENV="$T/none" CPU_GUARD_DIR="$T/xguard" CPU_GUARD_STAT="$T/xstat" \
+    CPU_GUARD_CORDON_DIR="$T/xroot/dispatch/cordon" CRON_NO_STACK_SHED_FILE="$T/xguard/shed" CPU_GUARD_CNF_DIR="$T/xcnf" \
+    CPU_GUARD_HIGH_PCT=62 CPU_GUARD_MIN_GAP_S=0 CPU_GUARD_ALERT_SEND_BIN=none DRY_RUN=0 bash "$PROJ_ROOT/src/bash/scripts/cpu-guard-cron.sh"
+}
+xpublish() {
+  env SPOOL_ROOT="$T/xroot" SPOOL_DESK_BOX=box-a LANE_FLEET=main LANE_HUB_CMD="$T/bin/xhub" XROWS="$T/xrows.json" \
+    LANE_CI_CMD="echo 0" LANE_QUOTA_CMD="echo" LANE_PANES_CMD="echo 0 c-999" PROJ_PATH="$PROJ_ROOT" APP_PATH=/x bash -c '
+    set -uo pipefail
+    do_log() { echo "$*"; }
+    do_require_bin() { command -v "$1" >/dev/null; }
+    source "'"$PROJ_ROOT"'/src/bash/run/spl-lane-map.func.sh"
+    spl_lane_init && spl_lane_box_refresh "$(spl_lane_live_here)"'
+}
+printf 'until=%s at=x by=c-001 min=60\n' $(( $(date +%s) - 60000 )) >"$T/xroot/dispatch/cordon/box-a"
+xguard 0 0 >/dev/null
+xpublish
+out="$(run LANES="$T/xrows.json")"
+[[ "$(pick "$out")" == box-a ]] && grep -q '"agent_box":"box-a"' "$T/xrows.json" && ! grep -q CORDONED <<<"$out" &&
+  pass "17c. CONTROL box-a under its band: its row has no cordon (the expired one is none), box-a picked" || fail "17c. control: $(cat "$T/xrows.json") / $out"
+g="$(xguard 70 30)"
+xpublish
+out="$(run LANES="$T/xrows.json")"
+[[ "$g" == *"SHED box-a us+sy 70% > 62%"* && ! -e "$T/spool/dispatch/cordon/box-a" && "$(pick "$out")" == box-b ]] &&
+  grep -q '^BOX box-a .*  CORDONED (until 20[0-9-]*T[0-9:]*Z)$' <<<"$out" &&
+  pass "17c. RED CONTROL (FAILs before SPL-8340 and before SPL-8136) box-a's guard sheds there -> the pick here skips box-a" ||
+  fail "17c. guard on box-a, pick here: guard '$g' / row $(cat "$T/xrows.json") / $out"
+sed -i -E "s/cordon=box-a:[0-9]+/cordon=box-a:$(( $(date +%s) - 1 ))/" "$T/xrows.json"
+out="$(run LANES="$T/xrows.json")"
+grep -q 'cordon=box-a:' "$T/xrows.json" && [[ "$(pick "$out")" == box-a ]] &&
+  pass "17c. the same row once its until= is past: box-a picked again" || fail "17c. expired: $(cat "$T/xrows.json") / $out"
 
 # 18. disk headroom (SPL-3179). dstats BOX:LOAD5:CPUS:DISKS_JSON ... (one
 #     older sample first, as stats() writes it: the latest one is read)

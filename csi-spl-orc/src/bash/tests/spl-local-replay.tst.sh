@@ -101,13 +101,15 @@ out="$(replay REPLAY_DIR="$T/none" REPLAY_KIND=complex_coding REPLAY_CMD=judge)"
   pass "4 red control: applies-nothing -> 3 FAIL, no PASS" || fail "4 rc=$rc: $out"
 
 # 5. another change -> R7 decides
+SCOPE_RULE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/assets" && pwd)/seed-review-scope.txt"
 replay REPLAY_DIR="$T/r7" REPLAY_KIND=complex_coding REPLAY_N=1 REPLAY_I18N=0 >/dev/null
 W="$T/r7/complex_coding/cases/SPL-12"
 replay REPLAY_DIR="$T/r7" REPLAY_KIND=complex_coding REPLAY_CMD=run REPLAY_CANDIDATE='echo two >a.txt; echo x >extra.txt' >/dev/null
 out="$(replay REPLAY_DIR="$T/r7" REPLAY_KIND=complex_coding REPLAY_CMD=judge)"; rc=$?
 sha="$(git -C "$W/wt" rev-parse HEAD)"
 (( rc == 3 )) && grep -q 'R7-PENDING' <<<"$out" && grep -q "PASS|FAIL $sha ran:" "$W/r7-request.md" &&
-  pass "5a another change -> R7-PENDING, rc 3, the request names the candidate sha" || fail "5a rc=$rc: $out"
+  grep -qF "**$(cat "$SCOPE_RULE")**" "$W/r7-request.md" &&
+  pass "5a another change -> R7-PENDING, rc 3, the request names the candidate sha and opens with the review scope rule (SPL-8346)" || fail "5a rc=$rc: $out"
 echo "review: g-901@box-a grok PASS 0123456789abcdef0123456789abcdef01234567 ran: x | read: y | log: g-901@box-a:/p" >"$W/review.line"
 out="$(replay REPLAY_DIR="$T/r7" REPLAY_KIND=complex_coding REPLAY_CMD=judge)"; rc=$?
 (( rc == 3 )) && grep -q 'stale review line' <<<"$out" && pass "5b a line for another sha keeps it pending" || fail "5b rc=$rc: $out"

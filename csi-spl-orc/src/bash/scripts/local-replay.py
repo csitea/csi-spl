@@ -395,10 +395,19 @@ def judge_case(top, key):
     )
 
 
+# The review scope rule, one home for every review prompt (SPL-8346).
+SCOPE_RULE = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "../features/spawn-agents/assets/seed-review-scope.txt",
+)
+
+
 def r7_request(case, key, sha, stale):
+    with open(SCOPE_RULE, encoding="utf-8") as f:
+        rule = f.read().strip()
     env = read_env(os.path.join(case, "case.env"))
     return (
-        "# R7 review request: local-model replay of %s\n\n"
+        "# R7 review request: local-model replay of %s\n\n**%s**\n\n"
         "Judge whether the candidate diff answers the brief as well as a lane would.\n\n"
         "- brief: `%s/brief.md`\n- candidate repo: `%s/wt`, commit `%s` (base tree = `%s`)\n"
         "- candidate diff: `%s/candidate.patch`\n- the landed answer, for reference: `%s` (base `%s`)\n\n"
@@ -406,6 +415,7 @@ def r7_request(case, key, sha, stale):
         "`review: <id>@<box> <vendor> PASS|FAIL %s ran: <commands> | read: <output> | log: <id>@<box>:<path>`\n%s"
         % (
             key,
+            rule,
             case,
             case,
             sha,

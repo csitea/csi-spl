@@ -177,7 +177,7 @@ tmux_unhang_hook_paths() {
   [[ -n "$p" ]] && echo "$p"
   home="$(getent passwd "$(id -u)" | cut -d: -f6)"
   # the installed conf, and the owner's own ~/.tmux.conf: a box whose hooks
-  # sit there (deb, 2026-12-17: /opt/csi/csi-spl/... in ~/.tmux.conf, no
+  # sit there (deb, 2026-12-17: the main checkout's script in ~/.tmux.conf, no
   # installed conf) would otherwise count 0 hook children and stop nothing
   home="${TMUX_UNHANG_CONF_HOME:-${home:-$HOME}}"
   for conf in "${SPOOL_INSTALL_PREFIX:-$home/.local}/share/spool-agent/tmux-agent-status.conf" "$home/.tmux.conf"; do

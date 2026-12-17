@@ -502,7 +502,9 @@ the other boxes' in-flight branches.
   pidfile, the push worker lock), never over uncommitted work, a rebase in
   progress or a detached HEAD: one `SKIP` line. A conflict: `git rebase
   --abort`, the branch is back where it was, one `REBASE-CONFLICT` note per
-  HEAD; the lane resolves it within its issue's scope.
+  HEAD; the lane does not resolve it alone: it posts `BLOCKED BY rebase
+  conflict with <sha / lane> IN <your topic>, BECAUSE <files>` and sends the
+  same line to the orchestrator (owner msg 4fd9909e).
 - **Measure**: the tick's last line, `lanes= rebased= skipped= conflicts=
   overlaps= median_behind= max_behind=`, in `lane-rebase/cron.log`.
 - **Undo**: remove the row's crontab line (`# csi-spl:box-cron:lane-rebase`),
@@ -524,7 +526,8 @@ are thrown away.
 what the tick leaves: a lane with uncommitted work, a rebase in progress or
 a detached HEAD (the tick's `SKIP`), and a lane whose rebase conflicted (the
 tick aborts it, `REBASE-CONFLICT`). The seed rule tells the lane to do that
-rebase itself; the count names the lanes still behind. A lane and the tick
+rebase itself and, on a conflict, to abort and post BLOCKED as F8 says; the
+count names the lanes still behind. A lane and the tick
 never rebase one worktree at once: git's index lock refuses the second, and
 the tick skips a rebase in progress.
 

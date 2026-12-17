@@ -256,29 +256,32 @@ rr() {  # one review-ready run; its line on stdout
 }
 export REVIEW_READY_FIX_ONLY=on; rm -f "$T/rr.last"
 line="$(rr)"; first="$(git -C "$R" rev-parse HEAD)"
-[[ "$(cat "$T/rr.calls")" == "base=origin/master slot=UNSET" && "$line" == "self-check: $first PASS"* && "$(cat "$T/rr.last")" == "$first" ]] &&
+[[ "$(cat "$T/rr.calls")" == "base=origin/master slot=UNSET" && "$line" == "self-check: $first PASS"* && "$(cat "$T/rr.last")" == "$first $R" ]] &&
   pass "12 first review: the whole change from origin/master, slots as before; the PASS sha is kept" || fail "12 first: $(cat "$T/rr.calls") | $line"
 rr_c b.txt fixed
 line="$(rr)"
 [[ "$(cat "$T/rr.calls")" == "base=$first slot=" && "$line" == *"re-review: the fix only, ${first:0:12}.."* ]] &&
   pass "12 re-review: the gate diffs from the last PASS commit and takes no gate slot; read: says so" || fail "12 rereview: $(cat "$T/rr.calls") | $line"
-echo "$first" >"$T/rr.last"
+echo "$first $R" >"$T/rr.last"
 git -C "$R" switch -q master && rr_c m.txt moved && git -C "$R" push -q origin HEAD:master && git -C "$R" switch -q lane
 git -C "$R" "${rr_g[@]}" rebase -q master 2>/dev/null; git -C "$R" fetch -q origin
 copy="$(git -C "$R" rev-parse HEAD~1)"
 rr >/dev/null
 [[ "$copy" != "$first" && "$(cat "$T/rr.calls")" == "base=$copy slot=" ]] &&
   pass "12 after a rebase: the base is the last PASS commit's rebased copy (patch-id)" || fail "12 rebase: copy=${copy:0:12} first=${first:0:12} $(cat "$T/rr.calls")"
-echo "$first" >"$T/rr.last"
+echo "$first $R" >"$T/rr.last"
 REVIEW_READY_FIX_ONLY=off rr >/dev/null
 [[ "$(cat "$T/rr.calls")" == "base=origin/master slot=UNSET" ]] && pass "12 switch off: the whole change, slots as before" || fail "12 off: $(cat "$T/rr.calls")"
-git -C "$R" rev-parse HEAD~1 >"$T/rr.last"; git -C "$R" "${rr_g[@]}" commit -q --amend -m "b.txt amended" --allow-empty
+echo "$(git -C "$R" rev-parse HEAD~1) $R" >"$T/rr.last"; git -C "$R" "${rr_g[@]}" commit -q --amend -m "b.txt amended" --allow-empty
 git -C "$R" reset -q --soft HEAD~1; git -C "$R" "${rr_g[@]}" commit -q --amend -m "a+b squashed"
 rr >/dev/null
 [[ "$(cat "$T/rr.calls")" == "base=origin/master slot=UNSET" ]] && pass "12 the last PASS commit amended away (no patch-id match): the whole change" || fail "12 amended: $(cat "$T/rr.calls")"
-git -C "$R" rev-parse HEAD >"$T/rr.last"
+echo "$(git -C "$R" rev-parse HEAD) $R" >"$T/rr.last"
 rr >/dev/null
 [[ "$(cat "$T/rr.calls")" == "base=origin/master slot=UNSET" ]] && pass "12 nothing new since the last PASS: the whole change" || fail "12 same: $(cat "$T/rr.calls")"
+echo "$(git -C "$R" rev-parse HEAD) $T/other-tree" >"$T/rr.last"; rr_c c.txt three
+rr >/dev/null
+[[ "$(cat "$T/rr.calls")" == "base=origin/master slot=UNSET" ]] && pass "12 a record of another tree (a test fixture): never used, the whole change" || fail "12 other tree: $(cat "$T/rr.calls")"
 unset REVIEW_READY_FIX_ONLY
 
 echo "spl-review-standing: $fails failure(s)"

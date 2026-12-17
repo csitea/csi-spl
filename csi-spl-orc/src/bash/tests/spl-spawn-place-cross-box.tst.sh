@@ -92,7 +92,7 @@ def positions():
     for r in rows:
         if r["state"] != "queued": r["position"], r["queue_len"] = 0, 0
 def out(r):
-    o = dict(r); o["priority"] = r.get("priority", 3); o["age_s"] = int(now - r["c"]); o["quiet_s"] = int(now - r["u"])
+    o = dict(r); o["priority"] = r.get("priority", int(os.environ.get("HUB_PRIO_DEFAULT", "3"))); o["age_s"] = int(now - r["c"]); o["quiet_s"] = int(now - r["u"])
     o["created_at"], o["updated_at"], o["enqueued_at"] = iso(r["c"]), iso(r["u"]), iso(r.get("q"))
     for k in ("c", "u", "q"): o.pop(k, None)
     for k in ("acked_by", "closed_by", "reason", "enqueued_at", "placement", "position", "queue_len", "hold_reason"):
@@ -296,7 +296,9 @@ C1=73100007-0000-4000-8000-000000000007 C2=73100008-0000-4000-8000-000000000008
 # the live share with refactor over its band and bug under: the band pick takes
 # the bug row (claim-two), behind the refactor head (claim-one)
 HEAD_SHARE='{"known":10,"unknown":0,"lanes":[],"bypasses":[],"h24":{"by":{}},"by":{"refactor":{"n":9,"pct":90,"lo":20,"hi":30},"bug":{"n":0,"pct":0,"lo":20,"hi":30},"feature":{"n":1,"pct":10,"lo":0,"hi":100}}}'
-band() { tick box-a LAUNCH_ID=a-730 SHARE_JSON="$HEAD_SHARE" "$@"; }
+# the band pick runs at priority 4: a priority 3 head is taken in queue order,
+# no band jump (spec 150 3.4.1 row B15b, owner poll 42eb27c6 Q6 = A)
+band() { tick box-a HUB_PRIO_DEFAULT=4 LAUNCH_ID=a-730 SHARE_JSON="$HEAD_SHARE" "$@"; }
 
 # the head path: one row, priority path off, the share unread -> the queue's order
 for how in claimed unclaimed; do

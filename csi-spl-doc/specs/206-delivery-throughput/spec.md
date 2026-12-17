@@ -396,6 +396,31 @@ row on `spl-review-go.func.sh`, moves to wave 4 behind it); R14b
 (`wait-land` and the send-backs of the train) needs the land queue and the
 train (R09, R10, R11) and lands last.
 
+#### 2.5.1 F4 box side: free capacity, not a fixed lane count (SPL-8333)
+
+Owner HUM-10, poll f60b3046 answer A (msg 160688ee): "lane count by real box
+load"; msg 0ef15078: no hand moves, the pick sends lanes where CPU is free.
+
+**Measured** (12-10..12-17, n = 719 placements, sar + hub `box_stats`): the
+busiest box took 121 of 231 at CPU idle < 10 %, in the last 24 h 34 of 34
+(idle p50 0.8 %), while another idled at 69 %; 151 of 432 placements between
+the two older boxes went to the one with less CPU idle. Memory was not the limit on any box (p10 >= 12.9 GB).
+
+**Rule** (cnf `env.box.pick.room`, `orc/lib/bash/funcs/spl-box-room.func.sh`).
+With `enabled: true` a box takes one more lane only while its latest
+sample's CPU idle (`100 - cpu_pct`) >= `min_idle_pct` (15) and its
+MemAvailable >= `min_avail_gb` (8); PSI cpu/mem some avg60 is judged against
+`psi_cpu_some_max` / `psi_mem_some_max` only when the sample carries it (no
+`box_stats` sample does yet: adding it is an api + rdb follow-up). A box
+under a floor reads `NO ROOM (...): not picked`; of the boxes with room the
+one with the most CPU idle is picked. `lanes_per_core` stops being the limit;
+`max_lanes` stays a hard safety cap (raised 10 -> 16 where it was 10). Cordons, disk, CI-busy,
+vendor and weekly checks are unchanged; review seats keep their bypass.
+`per_box.<box>` overrides any floor; `BOX_PICK_ROOM=1|0` overrides `enabled`.
+
+**Undo.** `enabled: false` (or no key): the pick before SPL-8333, byte for
+byte (`orc/src/bash/tests/spl-box-pick-room.tst.sh` test 1, 48 cases per form).
+
 ### 2.6 F5: master red for at most one hour
 
 **Today.** `do_report_ci_red_note` (`iac/run/report-ci-red-note.func.sh`,

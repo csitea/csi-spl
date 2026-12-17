@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: SPL-8333 - do_spl_box_pick's free-capacity rule (cnf
+#          env.box.pick.room, lib/bash/funcs/spl-box-room.func.sh), offline (a
+#          stubbed hub, a synthetic cnf).
+#          1. OFF is today's pick byte for byte: no key, enabled: false and
+#             BOX_PICK_ROOM=0 over enabled: true print the same lines, over a
+#             matrix of loads, idles, memories and lane counts.
+#          2. ON: a box under its CPU idle floor is NO ROOM, the other takes
+#             the lane (RED CONTROL: off, the first box in order takes it).
+#          3. ON: of the boxes with room the most idle is picked, not the fill
+#             order's first.
+#          4. ON: the MemAvailable floor; 5. every box without room -> hold
+#             naming each; 6. a per-box floor overrides the fleet one.
+#          7. ON: the per-core lane cap is off, max_lanes still holds.
+#          8. a review seat keeps its bypass; 9. no cpu_pct -> judged as before;
+#          10. a cordoned box with room is never picked; 11. PSI when the sample
+#          carries it; 12. a bad floor is FATAL; 13. the live cnf reads.
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+PROJ_ROOT=$(cd "$TEST_DIR/../../.." && pwd)
+REPO_ROOT=$(cd "$PROJ_ROOT/.." && pwd)
+fails=0
+pass() { echo "PASS: $1"; }
+fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
+for b in jq yq; do command -v "$b" >/dev/null || { echo "FAIL: $b is required"; exit 1; }; done
+T=$(mktemp -d)
+export LOGIN_STATE_DIR="$T/login-state"
+export SPL_PRIVATE_CNF="$T/no-overlay.yaml" SPL_PRIVATE_WARN=0
+trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/bin" "$T/spool"
+cat >"$T/bin/hub" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+  fleet-load) cat "$TARGET" ;;
+  box-stats) cat "$STATS" ;;
+  box-beat) cat "$BEATS" ;;
+  lane) cat "$LANES" ;;
+esac
+STUB
+chmod +x "$T/bin/hub"
+echo '{"rows":[]}' >"$T/beats.json"
+echo '{"low":50,"high":75,"box_order":["box-a","box-b"],"boxes":{},"source":"hub"}' >"$T/target.json"
+G=1048576
+
+# cnf [ROOM flow map] [PER_BOX flow map]: env.box.pick.room as given (none = no key)
+cnf() {
+  printf 'env:\n  box:\n    fleet_load:\n      box_order: [box-a, box-b]\n' >"$T/cnf.yaml"
+  [[ -z "${1:-}${2:-}" ]] || printf '    pick:\n' >>"$T/cnf.yaml"
+  [[ -z "${2:-}" ]] || printf '      per_box: %s\n' "$2" >>"$T/cnf.yaml"
+  [[ -z "${1:-}" ]] || printf '      room: %s\n' "$1" >>"$T/cnf.yaml"
+}
+# stats A_LOAD5 A_CPU_PCT|null A_MEM_KB B_LOAD5 B_CPU_PCT|null B_MEM_KB [A_EXTRA_JSON]: both boxes 32 cores
+stats() {
+  jq -nc --argjson al "$1" --argjson ac "$2" --argjson am "$3" --argjson bl "$4" --argjson bc "$5" --argjson bm "$6" --argjson ax "${7:-{\}}" '
+    {rows: [({box: "box-a", at: "2026-12-17T10:00:00Z", load5: $al, cpus: 32, cpu_pct: $ac, mem_avail_kb: $am, disks: []} + $ax),
+            {box: "box-b", at: "2026-12-17T10:00:00Z", load5: $bl, cpus: 32, cpu_pct: $bc, mem_avail_kb: $bm, disks: []}], hours: []}' >"$T/stats.json"
+}
+# lanes NA NB: live task lanes on each box
+lanes() {
+  jq -nc --argjson a "$1" --argjson b "$2" '{fleet:"main",lanes:([range($a)|{agent_id:"c-\(100+.)",agent_box:"box-a",state:"live",age_s:60}]
+    + [range($b)|{agent_id:"c-\(200+.)",agent_box:"box-b",state:"live",age_s:60}])}' >"$T/lanes.json"
+}
+run() {
+  env SPOOL_ROOT="$T/spool" SPOOL_DESK_BOX=box-desk LANE_FLEET=main LANE_HUB_CMD="$T/bin/hub" BEATS="$T/beats.json" \
+    TARGET="$T/target.json" STATS="$T/stats.json" LANES="$T/lanes.json" BOX_PICK_CNF="${CNF:-$T/cnf.yaml}" \
+    LANE_CI_CMD="echo 0" LANE_QUOTA_CMD="echo" PROJ_PATH=/x/csi-spl-orc APP_PATH=/x "$@" bash -c '
+    set -uo pipefail
+    do_log() { echo "$*"; }
+    do_require_bin() { command -v "$1" >/dev/null; }
+    source "'"$PROJ_ROOT"'/src/bash/run/spl-box-pick.func.sh"
+    do_spl_box_pick' 2>&1
+}
+want() {
+  if grep -q "^pick=$2 " <<<"$out" && { [[ -z "${3:-}" ]] || grep -qE -- "$3" <<<"$out"; }; then pass "$1"; else fail "$1: $out"; fi
+}
+ON='{enabled: true, min_idle_pct: 15, min_avail_gb: 8}'
+
+# 1. OFF = today's pick, byte for byte, n = 4 x 3 x 2 x 2 = 48 cases per form
+n=0 diff=0
+for ld in "1 30" "20 30" "40 2" "60 60"; do for cp in "95 40" "50 null" "10 10"; do for mem in "60000000 60000000" "$((4 * G)) 60000000"; do for ln in "0 0" "40 3"; do
+  set -- $ld $cp $mem; stats "$1" "$3" "$5" "$2" "$4" "$6"; lanes $ln
+  cnf; a="$(run)"; cnf '{enabled: false, min_idle_pct: 15}'; b="$(run)"; cnf "$ON"; c="$(run BOX_PICK_ROOM=0)"
+  n=$((n + 1)); [[ "$a" == "$b" && "$a" == "$c" ]] || { diff=$((diff + 1)); echo "  differs: $ld / $cp / $mem / $ln"; }
+  grep -qE 'idle |NO ROOM|free capacity' <<<"$a" && diff=$((diff + 1))
+done; done; done; done
+((diff == 0 && n == 48)) && pass "1. OFF: no key, enabled: false and BOX_PICK_ROOM=0 print the same lines, none naming idle or room (n = $n)" ||
+  fail "1. OFF differs in $diff of $n cases"
+
+# 2. box-a (first in order, 3% load) has 5% idle; box-b 60% idle
+lanes 0 0; stats 1 95 60000000 10 40 60000000
+cnf; out="$(run)"; want "2. RED CONTROL off: box-a, first in order and under its low mark, takes the lane at 5% idle" box-a
+cnf "$ON"; out="$(run)"
+want "2. on: box-a is NO ROOM at 5% idle, box-b takes it" box-b '^BOX box-a .*  idle 5% mem 57\.2 GB  NO ROOM \(idle 5% < 15%\): not picked'
+grep -q '^pick=box-b reason=box-b has the most free CPU of the boxes with room (idle 60% >= 15%, mem 57.2 GB)$' <<<"$out" &&
+  pass "2. the pick line names the idle and its floor" || fail "2. reason: $out"
+
+# 3. most idle wins over the fill order
+stats 1 70 60000000 10 20 60000000; out="$(run)"; want "3. on: box-b (80% idle) beats box-a (30% idle), first in order" box-b
+stats 1 20 60000000 10 70 60000000; out="$(run)"; want "3. on: and box-a when it is the more idle" box-a
+
+# 4. memory floor
+stats 1 20 $((8 * G - 1)) 10 70 60000000; out="$(run)"
+want "4. on: box-a just under 8 GB MemAvailable is NO ROOM, box-b takes it" box-b 'NO ROOM \(mem 7\.9 GB < 8 GB\)'
+stats 1 30 $((8 * G)) 10 80 60000000; out="$(run)"; want "4. on: exactly 8 GB is room" box-a
+
+# 5. every box without room -> hold naming each
+stats 1 95 60000000 10 99 $((2 * G)); out="$(run)"
+want "5. on: no box has room -> hold naming each" hold '^pick=hold reason=no box with a sample has free capacity \(box-a idle 5% < 15%; box-b idle 1% < 15%, mem 2 GB < 8 GB\)'
+
+# 6. per-box floor
+stats 1 95 60000000 10 99 60000000
+cnf '{enabled: true, min_idle_pct: 15, min_avail_gb: 8, per_box: {box-a: {min_idle_pct: 2}}}'; out="$(run)"
+want "6. box-a's own idle floor 2% -> it has room at 5%" box-a
+
+# 7. per-core cap off, max_lanes a hard cap
+stats 1 40 60000000 1 50 60000000; lanes 40 0
+cnf; out="$(run)"; want "7. RED CONTROL off: box-a past its per-core cap (40/32) -> box-b" box-b 'lanes 40/32 \(cap 1\.0/core\), AT LANE CAP'
+cnf "$ON"; stats 1 20 60000000 1 50 60000000; out="$(run)"; want "7. on: the per-core cap is off, box-a (80% idle) takes its 41st lane" box-a
+cnf "$ON" '{box-a: {max_lanes: 40}}'; out="$(run)"; want "7. on: max_lanes 40 still holds box-a" box-b 'lanes 40/40 \(cap 40/box\), AT LANE CAP'
+lanes 0 0
+
+# 8. review seat bypass
+cnf "$ON"; stats 1 95 60000000 10 99 60000000
+out="$(run BOX_PICK_REVIEW_SEAT=1)"; want "8. a review seat passes the room floors (the more idle box-a)" box-a 'reason=box-a has the most free CPU of the boxes it may take \(review seat, under its floor: idle 5% < 15%\)'
+out="$(run)"; want "8. CONTROL a plain lane holds" hold
+
+# 9. no cpu_pct
+stats 1 null 60000000 10 null 60000000; out="$(run)"
+want "9. no idle readings: the band order as before, the line says unknown" box-a '^BOX box-a .*  idle unknown mem 57\.2 GB  <- pick'
+
+# 10. cordon
+mkdir -p "$T/spool/dispatch/cordon"
+printf 'until=%s at=2026-12-17T00:00:00Z by=test min=240\n' $(( $(date +%s) + 3600 )) >"$T/spool/dispatch/cordon/box-b"
+stats 1 95 60000000 10 10 60000000; out="$(run)"
+want "10. box-b cordoned with 90% idle is never picked; box-a has no room -> hold" hold 'CORDONED'
+stats 1 50 60000000 10 10 60000000; out="$(run)"; want "10. box-a with room takes it, the cordoned box-b does not" box-a
+rm -f "$T/spool/dispatch/cordon/box-b"
+
+# 11. PSI
+lanes 0 0; cnf '{enabled: true, psi_cpu_some_max: 20}'; stats 1 50 60000000 10 70 60000000 '{"psi_cpu_some_avg60": 30}'
+out="$(run)"; want "11. box-a over its PSI cpu mark is NO ROOM" box-b 'NO ROOM \(psi cpu 30 > 20\)'
+cnf '{enabled: true}'; stats 1 20 60000000 10 70 60000000 '{"psi_cpu_some_avg60": 30}'; out="$(run)"
+want "11. CONTROL psi mark 0: PSI not judged, box-a (80% idle) picked" box-a
+
+# 12. bad values
+cnf '{enabled: true, min_idle_pct: -1}'; out="$(run)"
+grep -q 'FATAL cnf env.box.pick.room' <<<"$out" && ! grep -q '^pick=' <<<"$out" && pass "12. a negative floor is FATAL, no pick" || fail "12. bad: $out"
+cnf '{enabled: true, per_box: {box-a: {min_idel_pct: 2}}}'; out="$(run)"
+grep -q 'FATAL cnf env.box.pick.room' <<<"$out" && pass "12. an unknown per-box key is FATAL" || fail "12. key: $out"
+cnf "$ON"; out="$(run BOX_PICK_ROOM=yes)"; grep -q 'FATAL BOX_PICK_ROOM must be 1 or 0' <<<"$out" && pass "12. BOX_PICK_ROOM=yes is FATAL" || fail "12. env: $out"
+
+# 13. the live cnf reads and carries the switch
+LC="$REPO_ROOT/csi-spl-cnf/csi-spl/all.env.yaml"
+r="$(bash -c 'do_log() { echo "$*"; }; source "'"$PROJ_ROOT"'/lib/bash/funcs/spl-box-room.func.sh"; spl_box_room "'"$LC"'"')"
+[[ "$(yq -r '.env.box.pick.room.enabled' "$LC")" =~ ^(true|false)$ ]] && jq -e 'type == "object" or . == null' >/dev/null 2>&1 <<<"$r" &&
+  pass "13. the live cnf's env.box.pick.room reads ($r)" || fail "13. live cnf: $r"
+
+echo "spl-box-pick-room: $fails failure(s)"
+[[ "$fails" -eq 0 ]]

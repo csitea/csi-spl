@@ -9,6 +9,8 @@ Spec: csi-spl-doc/specs/206-delivery-throughput
 Issue: SPL-8329
 Topic: <TOPIC>
 
+<SCOPE-RULE>
+
 ## What you are
 
 A standing reviewer seat (owner HUM-10, poll 66cf1766 answer A: "Standing

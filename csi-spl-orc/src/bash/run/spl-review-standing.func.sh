@@ -145,12 +145,12 @@ spl_review_standing_pick() {  # VENDOR AUTHORS N
 # `wip/...` ref), fetched; else the brief's first 40-hex sha; else nothing.
 spl_review_standing_sha() {  # BRIEF
   local repo="${REVIEW_STANDING_REPO:-$APP_PATH}" ref sha=""
-  ref="$(grep -oE '\b(review|wip)/[A-Za-z0-9._/-]*[A-Za-z0-9]' "$1" 2>/dev/null | head -1)"
+  ref="$(grep -oE '\b(review|wip)/[A-Za-z0-9._/-]*[A-Za-z0-9]' "$1" 2>/dev/null | sed -n 1p)"
   if [[ -n "$ref" ]]; then
     timeout "${REVIEW_STANDING_FETCH_S:-60}" git -C "$repo" fetch -q origin "+refs/heads/$ref:refs/remotes/origin/$ref" 2>/dev/null
     sha="$(git -C "$repo" rev-parse -q --verify "origin/$ref^{commit}" 2>/dev/null)"
   fi
-  [[ -n "$sha" ]] || sha="$(grep -oE '\b[0-9a-f]{40}\b' "$1" 2>/dev/null | head -1)"
+  [[ -n "$sha" ]] || sha="$(grep -oE '\b[0-9a-f]{40}\b' "$1" 2>/dev/null | sed -n 1p)"
   printf '%s' "$sha"
 }
 

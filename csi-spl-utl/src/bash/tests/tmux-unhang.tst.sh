@@ -22,6 +22,9 @@
 #   8. ./run -a do_tmux_unhang dispatches to it
 #   9. RED CONTROL: the same case 2 against a copy whose stop skips the hook
 #      check signals the non-hook child, and case 2's check catches it
+#  10. the switch under run.sh's real do_log word split still runs
+#      do_tmux_unhang / do_tmux_restart (do_log sets the global `action`)
+#  11. RED CONTROL: without the logger's locals the switch runs "tmux-unhang"
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -202,6 +205,37 @@ if ! cmp -s "$FUNC_SH" "$BROKEN" && ! FUNC_UNDER_TEST="$BROKEN" case2 && [[ " $(
   pass "9. RED CONTROL: a stop without the hook check signals the non-hook child 250, and case 2 fails it"
 else
   fail "9. RED CONTROL did not go red (signalled=$(signalled))"
+fi
+
+# ---- 10. the switch under run.sh's real do_log word split ------------------------
+# ./run's do_log sets the global `action` to the 2nd word of every line; case 5
+# runs without do_log, so it never saw the switch exec "tmux-unhang" (exit 127 on
+# deb, 2026-12-17). Here the logger is run.sh's own _do_log_split_words.
+RUN_SH="$UTL_ROOT/src/bash/run/run.sh"
+switch_last_arg() { # <func file> <action or empty> -> the last word sudo was asked to run
+  : >"$T/sudo.log"
+  env TMUX_UNHANG_SUDO_CMD="$BIN/sudo-log" bash -c '. "$1" && eval "$(sed -n "/^_do_log_split_words() {/,/^}/p" "$2")" \
+    && do_log() { _do_log_split_words "$@"; echo "$*"; } && tmux_unhang_as_owner 99999 /x/sock ${3:+"$3"}' \
+    t "$1" "$RUN_SH" "$2" >/dev/null 2>&1
+  awk 'END { print $NF }' "$T/sudo.log"
+}
+printf '#!/bin/bash\necho "SUDO $*" >>"%s/sudo.log"\n' "$T" >"$BIN/sudo-log"
+chmod +x "$BIN/sudo-log"
+a10="$(switch_last_arg "$FUNC_SH" "")" b10="$(switch_last_arg "$FUNC_SH" do_tmux_restart)"
+if grep -q '^_do_log_split_words() {' "$RUN_SH" && [[ "$a10" == do_tmux_unhang && "$b10" == do_tmux_restart ]]; then
+  pass "10. under run.sh's do_log the switch still runs do_tmux_unhang / do_tmux_restart"
+else
+  fail "10. switch under do_log ran '$a10' / '$b10' (want do_tmux_unhang / do_tmux_restart)"
+fi
+
+# ---- 11. RED CONTROL for 10 -------------------------------------------------------
+BROKEN11="$T/broken11.func.sh"
+sed 's/^  local type_of_msg action rest_of_msg msg$/  :/' "$FUNC_SH" >"$BROKEN11"
+r11="$(switch_last_arg "$BROKEN11" "")"
+if ! cmp -s "$FUNC_SH" "$BROKEN11" && [[ "$r11" == tmux-unhang ]]; then
+  pass "11. RED CONTROL: without the logger's locals the switch runs 'tmux-unhang', and case 10 would fail it"
+else
+  fail "11. RED CONTROL did not go red (ran '$r11')"
 fi
 
 echo "=========================================="

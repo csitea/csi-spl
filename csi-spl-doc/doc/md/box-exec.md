@@ -70,8 +70,15 @@ pane list. The order is read, then unhang, then restart only when unhang
 did not free the server.
 
 The rows run the receiver's own checkout: a box picks them up when its
-desk-cron checkout carries the commit (`git -C <checkout> merge --ff-only
-origin/master` there, by its own upkeep).
+desk-cron checkout carries the commit. That checkout follows trunk on its
+own: the box user's desk-cron lines run `git fetch origin master && git
+checkout --detach origin/master` in it every few minutes.
+
+The switch logs through `tmux_unhang_log`, which keeps run.sh's `do_log`
+globals (`action`, `type_of_msg`, `rest_of_msg`, `msg`) local: `do_log`
+sets `action` to the second word of each line, and before that fix the
+switch ran `tmux-unhang` instead of the action (exit 127 on the first
+real box).
 
 ## 3. Who may ask
 

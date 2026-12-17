@@ -259,7 +259,15 @@ tmux_unhang_stop() {
 }
 
 # tmux_unhang_log <line> - the module's do_log when ./run loaded it, else echo
-tmux_unhang_log() { if declare -F do_log >/dev/null; then do_log "$*"; else echo "$*"; fi; }
+# run.sh's do_log sets the globals type_of_msg, action, rest_of_msg and msg
+# (dynamic scope): local here, so a log line never overwrites a caller's
+# variable of that name (tmux_unhang_as_owner's action became "tmux-unhang",
+# the second word of its own log line, and the switch ran that: exit 127 on
+# the first real box, SPL-8231)
+tmux_unhang_log() {
+  local type_of_msg action rest_of_msg msg
+  if declare -F do_log >/dev/null; then do_log "$*"; else echo "$*"; fi
+}
 
 # tmux_unhang_self - this file (functions only at top level: the lazy loader
 # of run.sh then stubs it instead of sourcing it at every start)

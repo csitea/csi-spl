@@ -126,8 +126,15 @@ the R09 head `d91a3effce` plus this row, n=1 run per state:
 
 - `do_spl_push_master` enqueuing a GO'd master push instead of pushing
   (`LAND_TRAIN=1`), its status reading the queue, and the runbook's land-turn
-  steps: row R11. Until R11 nothing enqueues on its own; the row `land-train`
-  (section 1) runs the train only on entries pushed by hand.
+  steps: row R11 (SPL-8286), built. A GO'd push enqueues only when the
+  switch is on (`LAND_TRAIN=1` for one push, or cnf `env.land_train.enqueue`
+  1); the switch stays off on every box until a changed patch needs a delta
+  GO (SPL-8354), so until then the row `land-train` (section 1) runs the
+  train only on entries pushed by hand or by a `LAND_TRAIN=1` push. The
+  lane's `PUSH_CMD=status` reads its entry's own release: `PUSHED <its own
+  landed top>` with its own `range=` (the train's top is `train=`), and
+  `QUEUED`, exit 3, while that land cannot be confirmed (a failed fetch);
+  the how-to: `csi-spl-doc/doc/md/runbook-orchestrator.md` section 3.2.
 - Rule 2 reading a train range that holds other lanes' commits: row R12,
   section 5.
 - The lane phase calls (`wait-land`, `build` on a send-back): row R14b

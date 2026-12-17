@@ -256,7 +256,9 @@ GO with its `PASS` row, for an unlanded sha) and its status reads `QUEUED`.
 The train (`do_spl_land_train`, on the holder's machine) lands it with the
 others under one gate. The lane's `PUSH_CMD=status` then reads the queue:
 exit 3 with its place in line while queued, `PUSHED <top>` (`by=land-train
-entry <NNNNNN>`) once the train landed it, `REFUSED ... ask for a delta GO`
+entry <NNNNNN>`, `range=<base>..<top>`, `train=<the train's top>`) once the
+train landed it, where `<top>` is this entry's own landed commit, never the
+top of the whole train, `REFUSED ... ask for a delta GO`
 when the train sent it back. A refused enqueue is `REFUSED` too: a GO'd sha
 never pushes itself.
 
@@ -266,7 +268,8 @@ never pushes itself.
   branch: the push runs as before.
 - **Rebased after the GO:** the seed rebases before every push, so a moved
   master gives the GO'd head a new sha. When HEAD has no GO but has the same
-  patch (`git patch-id`) as an unlanded GO'd sha of the lane, the push
+  patch (`git patch-id --verbatim`: a whitespace-only change is another
+  patch) as an unlanded GO'd sha of the lane, the push
   queues that GO'd sha and says so. New work after the GO is a new patch: it
   needs a delta GO.
 - **Landed:** the train rebases the lane's commits, so the lane's own HEAD
@@ -278,7 +281,12 @@ never pushes itself.
 - **Status reads the entry's own release:** `PUSHED` only when this
   entry's `refs/land-queue/<NNNNNN>-done` says `why: landed-<top>` and that
   top is on master; a lane with two entries never reads the other one's
-  land.
+  land. `<top>` there is the train's; the status prints the entry's own
+  range: the line of the lane's `pushes.log` under that top whose commit is
+  the queued sha as rebased (same author, author date and message). When
+  `<top>` cannot be confirmed (a failed fetch, a stale `origin/master`, no
+  `pushes.log` line yet) the status stays `QUEUED`, exit 3; only another
+  `why:` (`sent-back`, `hand`) reads `REFUSED`.
 - **The train runs on a schedule:** the box-crons row `land-train` calls
   `do_spl_land_train` every minute on the dispatch lease holder's box
   (SPL-7813; off: `LAND_TRAIN_CRON=0` in the dispatch `lease.conf`). The

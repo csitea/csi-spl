@@ -800,12 +800,14 @@ if best is None:
 print(best[1])' "$1"
 }
 
-# _spl_push_master_patch <worktree> <sha> <remote> - the stable patch id of
+# _spl_push_master_patch <worktree> <sha> <remote> - the verbatim patch id of
 # <sha>'s commits not on <remote>/master (merge-base..sha); nothing on error.
+# Verbatim, not --stable: a whitespace-only change after the GO (a dedent) is
+# another patch, so it never rides on the GO (SPL-8286 R7 r2 N1).
 _spl_push_master_patch() {
   local b
   b="$(git -C "$1" merge-base "$2" "$3/master" 2>/dev/null)" || return 1
-  git -C "$1" diff "$b" "$2" 2>/dev/null | git patch-id --stable | awk '{ print $1; exit }'
+  git -C "$1" diff "$b" "$2" 2>/dev/null | git patch-id --verbatim | awk '{ print $1; exit }'
 }
 
 # _spl_push_master_train_go_same <worktree> <head> - prints `<sha> <go id>`
@@ -877,12 +879,36 @@ $out"
   echo "$out"; return 1
 }
 
+# _spl_push_master_train_own <worktree> <state> <sha> <train top> - prints
+# `<base>..<top>`, the range the train landed for the queued <sha>: the newest
+# line of the lane's pushes.log whose top is on <train top> and is <sha> as
+# the train's rebase leaves it (the same author, author date and message; a
+# rebase keeps all three). One train lands several lanes and a lane can ride
+# twice in one train, so the train's top is never this entry's (R7 r2 W1).
+# 1 when no line is this entry's.
+_spl_push_master_train_own() {
+  local wt="$1" log="$2/pushes.log" sha="$3" ttop="$4" want r t
+  want="$(git -C "$wt" log -1 --no-mailmap --format='%an%x1f%ae%x1f%ad%x1f%B' "$sha" 2>/dev/null)" && [[ -n "$want" ]] || return 1
+  [[ -s "$log" ]] || return 1
+  while read -r _ r; do
+    [[ "$r" =~ ^[0-9a-f]{40}[.][.]([0-9a-f]{40})$ ]] || continue
+    t="${BASH_REMATCH[1]}"
+    git -C "$wt" merge-base --is-ancestor "$t" "$ttop" 2>/dev/null || continue
+    [[ "$(git -C "$wt" log -1 --no-mailmap --format='%an%x1f%ae%x1f%ad%x1f%B' "$t" 2>/dev/null)" == "$want" ]] && { echo "$r"; return 0; }
+  done < <(tac "$log")
+  return 1
+}
+
 # _spl_push_master_train_status <state> <worktree> - a QUEUED push read from
-# the land queue: queued -> 3 and its place in line; released and landed (its
-# own <seq>-done says `why: landed-<top12>` and that top is on <remote>/master)
-# -> the status becomes PUSHED <top>, 0; released, not landed -> REFUSED, 1.
+# the land queue: queued -> 3 and its place in line. Released: its own
+# <seq>-done's `why:` is the verdict. `landed-<top12>` with that train top on
+# <remote>/master -> PUSHED <this entry's own top>, range= its own range from
+# the lane's pushes.log, 0. `landed-*` with the top not confirmed (a failed
+# fetch, a stale <remote>/master, no pushes.log line yet) -> stays QUEUED, 3:
+# never REFUSED for a land it could not see (R7 r2 W2). Any other `why:`
+# (sent-back, hand) -> REFUSED, 1.
 _spl_push_master_train_status() {
-  local state="$1" wt="$2" remote="${PUSH_REMOTE:-origin}" sha seq rows st top line why
+  local state="$1" wt="$2" remote="${PUSH_REMOTE:-origin}" sha seq rows st top own why
   sha="$(sed -n '1s/^QUEUED //p' "$state/status")"; seq="$(sed -n 's/^entry=//p' "$state/status")"
   rows="$(cd "$wt" && _spl_push_master_queue_lib && _spl_land_queue_libs && _spl_land_queue_fetch "$wt" "$remote" && _spl_land_queue_rows "$wt")" ||
     { cat "$state/status"; echo "land queue: cannot read refs/land-queue/* on $remote now"; return 3; }
@@ -897,12 +923,21 @@ _spl_push_master_train_status() {
       # or `sent-back`), never the lane's newest pushes.log line: that may be
       # another entry of the same lane, landed while this one was sent back.
       why="$(cd "$wt" && _spl_land_queue_field "$wt" "refs/land-queue/$seq-done" why)"
-      git -C "$wt" fetch -q "$remote" master 2>/dev/null
-      top=""
-      [[ "$why" =~ ^landed-([0-9a-f]{12})$ ]] && top="$(git -C "$wt" rev-parse -q --verify "${BASH_REMATCH[1]}^{commit}" 2>/dev/null)"
-      if [[ "$top" =~ ^[0-9a-f]{40}$ ]] && git -C "$wt" merge-base --is-ancestor "$top" "$remote/master" 2>/dev/null; then
-        line="$(awk -v t="$top" '$2 ~ ("[.][.]" t "$")' "$state/pushes.log" 2>/dev/null | tail -n 1)"
-        printf 'PUSHED %s\nby=land-train entry %s\nqueued=%s\nrange=%s\nfinished=%s\n' "$top" "$seq" "$sha" "${line#* }" "$(date -u +%FT%TZ)" >"$state/status.tmp"
+      if [[ "$why" =~ ^landed-([0-9a-f]{12})$ ]]; then
+        local t12="${BASH_REMATCH[1]}"
+        git -C "$wt" fetch -q "$remote" master 2>/dev/null || echo "land queue: WARN git fetch $remote master failed: $remote/master may be stale"
+        top="$(git -C "$wt" rev-parse -q --verify "$t12^{commit}" 2>/dev/null)"
+        if ! [[ "$top" =~ ^[0-9a-f]{40}$ ]] || ! git -C "$wt" merge-base --is-ancestor "$top" "$remote/master" 2>/dev/null; then
+          cat "$state/status"
+          echo "land queue: entry $seq released ($why), but $t12 is not on $remote/master here yet (a failed fetch?): still QUEUED, poll again"
+          return 3
+        fi
+        if ! own="$(_spl_push_master_train_own "$wt" "$state" "$sha" "$top")"; then
+          cat "$state/status"
+          echo "land queue: entry $seq released ($why), but no line of $state/pushes.log is the landed range of ${sha:0:12} yet: still QUEUED, poll again"
+          return 3
+        fi
+        printf 'PUSHED %s\nby=land-train entry %s\nqueued=%s\ntrain=%s\nrange=%s\nfinished=%s\n' "${own#*..}" "$seq" "$sha" "$top" "$own" "$(date -u +%FT%TZ)" >"$state/status.tmp"
         mv -f "$state/status.tmp" "$state/status"; cat "$state/status"; return 0
       fi
       printf 'REFUSED land queue entry %s released (%s), not landed: the land train sent %s back (a reject on its GO task in your inbox): rebase onto %s/master, ask for a delta GO\nqueued=%s\nfinished=%s\n' \

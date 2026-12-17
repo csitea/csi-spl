@@ -70,6 +70,26 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   types was dropped, and CI workflow 10 still runs every suite. Tests:
   `csi-spl-iac/src/bash/tests/check-pre-push-file-types.tst.sh` (6 checks
   RED on the gate of `f5a035d131`).
+- **Bash checks only for a bash change** (SPL-8313, owner HUM-10
+  2026-12-17: "bash lint and checks should be done only when *.sh or yaml
+  config files are changed in the cnf submodule"; python checks only for
+  `*.py`, terraform checks only for `*.tf`). A shell file is `*.sh`,
+  `*.bash` or a no-extension file with a sh/bash shebang
+  (`_pp_is_shell`). On the fast tier, measured on `609496b4eb` in PLAN mode
+  (n=1 per row):
+
+  | push | before | now |
+  |---|---|---|
+  | a step `.tf` | the whole iac suite (294 files) + orc's always-run bash guards | iac: the 75 tests whose text names terraform or the file (`_pp_iac_type_readers`); orc: only the mapped `tf-030-import-existing-cloud-run.tst.sh` |
+  | a `.github` workflow `.yml` | the whole iac suite | iac: the 66 tests that name `.github` / workflows or the file |
+  | an iac `.sh` | the whole iac suite | the iac tests that name it (path, basename, stem, a function it defines) + the whole-tree shell guards `_PP_IAC_SHELL_ALWAYS` (`bash-cleancode`, `action-header-tags`, `param-required`, ...): `_pp_iac_shell_readers` |
+  | an orc `.py` (or any non-shell orc file) | orc: the 8 always-run bash guards + the mapped tests + bash-cleancode | orc: only the mapped tests (plan `orc-scope=nosh`, in the cache key) |
+
+  The whole iac suite still runs for the iac `./run` dispatcher, an iac
+  lib, the runner or its test lib, a deleted file, an iac shell file no
+  test names, and on the full tier. Test:
+  `csi-spl-iac/src/bash/tests/check-pre-push-by-type.tst.sh` (6 checks RED
+  on the gate of `609496b4eb`).
 - **What the wui part reads** outside `csi-spl-wui` is taken from
   `tests/unit/*.mjs` and `src/node/**/*.mjs`. A `<dir>/...` literal counts
   when it names a FILE in the tree, when it names a directory on a line

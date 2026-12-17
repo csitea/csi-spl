@@ -393,15 +393,90 @@ _pp_code_select() {  # <part> <changed-list> <tree>
     printf '%s\n' "$f"
   done <<< "$2"
 }
-# When every file that selects iac is a doc that only iac tests name, the iac
-# part runs just those tests (IAC_TEST_ONLY), not the suite: sets the caller's
+# A shell file: *.sh, *.bash, or a file with no extension whose first line is
+# a sh/bash shebang (./run, a git hook); a deleted one with no extension counts
+# as shell (it cannot be read: fail safe to the bash checks).
+_pp_is_shell() {  # <tree> <repo-relative path>
+  local b="${2##*/}"
+  [[ "$b" == *.sh || "$b" == *.bash ]] && return 0
+  [[ "$b" == *.* ]] && return 1
+  [[ -f "$1/$2" ]] || return 0
+  head -1 "$1/$2" 2>/dev/null | /usr/bin/grep -qE '^#!.*[/ ](ba)?sh( |$)'
+}
+# The bash checks run only for a bash change (SPL-8313, owner HUM-10
+# 2026-12-17: "bash lint and checks should be done only when *.sh or yaml
+# config files are changed in the cnf submodule", python checks only for
+# *.py, terraform checks only for *.tf). On the fast tier a non-shell file
+# of a typed rule selects only the iac tests whose text names that type
+# (terraform, the workflows, python) plus the tests that name the file.
+# Measured on 609496b4eb (n=1 each, PRE_PUSH_PLAN): a step .tf and a
+# .github workflow each ran the whole iac suite (p50 252 s and 604 s on the two
+# busiest boxes, 2026-12-10..17).
+# rc 1 = no rule for this type: the whole suite.
+_pp_iac_type_readers() {  # <tree> <repo-relative path>
+  local re b="${2##*/}" stem
+  case "$2" in
+    *.tf|*.tfvars|*.tftpl|*.hcl)  re='terraform|[.]tf\b' ;;
+    .github/*.yml|.github/*.yaml) re='[.]github|workflows' ;;
+    *.py)                         re='[.]py\b' ;;
+    *) return 1 ;;
+  esac
+  stem="${b%.*}"
+  local -a pats=(-e "$2" -e "$b"); (( ${#stem} >= 5 )) && pats+=(-e "$stem")
+  { git -C "$1" grep -l -E "$re" -- 'csi-spl-iac/src/bash/tests/*.tst.sh'
+    git -C "$1" grep -l -F "${pats[@]}" -- 'csi-spl-iac/src/bash/tests/*.tst.sh'
+  } 2>/dev/null | sort -u
+  return 0
+}
+# The iac shell map (fast tier, SPL-8313): an iac shell file selects the iac
+# tests that name it (repo path, basename, stem, a function it defines with a
+# _ or - in its name, as the orc map keys), a changed iac test itself, plus
+# the whole-tree shell guards below, which scan every shell file and so name
+# none (a NEW file would select none of them). rc 1 = the whole suite: the
+# ./run dispatcher, a lib, the runner or test lib, a deleted file, or a file
+# no test names.
+_PP_IAC_SHELL_ALWAYS="action-header-tags.tst.sh param-required.tst.sh func-sh-no-top-level-errexit.tst.sh"
+_PP_IAC_SHELL_ALWAYS+=" no-box-path-source.tst.sh gcloud-account-pinned.tst.sh comment-refs-exist.tst.sh"
+_PP_IAC_SHELL_ALWAYS+=" run-lazy-loader.tst.sh gcp-owner-login-bootstrap-only.tst.sh bash-cleancode.tst.sh"
+_PP_IAC_SHELL_ALWAYS+=" no-host-binary-alias.tst.sh domain-single-source.tst.sh no-key-material-in-tree.tst.sh"
+_PP_IAC_SHELL_ALWAYS+=" gcp-actions-isolated-config.tst.sh adhoc-harvest-gcp-actions.tst.sh"
+_pp_iac_shell_readers() {  # <tree> <repo-relative path>
+  local tree="$1" f="$2" b="${2##*/}" stem t hits fn
+  local tdir=csi-spl-iac/src/bash/tests
+  case "$f" in
+    csi-spl-iac/run|csi-spl-iac/src/bash/run/run.sh|csi-spl-iac/lib/*|"$tdir"/run-all-tests.sh|"$tdir"/test-lib.inc.sh) return 1 ;;
+  esac
+  [[ -f "$tree/$f" ]] || return 1
+  if [[ "$f" == "$tdir"/*.tst.sh && "${f#"$tdir"/}" != */* ]]; then hits="$f"
+  else
+    stem="${b%.func.sh}"; stem="${stem%.inc.sh}"; stem="${stem%.sh}"
+    local -a pats=(-e "$f" -e "$b"); (( ${#stem} >= 5 )) && pats+=(-e "$stem")
+    while IFS= read -r fn; do
+      (( ${#fn} >= 5 )) && [[ "$fn" == *[_-]* ]] && pats+=(-e "$fn")
+    done < <(sed -nE 's/^[[:space:]]*(function[[:space:]]+)?([A-Za-z_][A-Za-z0-9_:.-]*)[[:space:]]*\(\).*$/\2/p' "$tree/$f")
+    hits="$(git -C "$tree" grep -lwF "${pats[@]}" -- "$tdir/*.tst.sh" 2>/dev/null)"
+    [[ -n "$hits" ]] || return 1
+  fi
+  printf '%s\n' "$hits"
+  for t in $_PP_IAC_SHELL_ALWAYS; do [[ -f "$tree/$tdir/$t" ]] && echo "$tdir/$t"; done
+  return 0
+}
+# When every file that selects iac is a doc that only iac tests name, or (fast
+# tier) a shell file the iac shell map maps (_pp_iac_shell_readers) or a
+# non-shell file of a typed rule (_pp_iac_type_readers), the iac part
+# runs just those tests (IAC_TEST_ONLY), not the suite: sets the caller's
 # _PP_IAC_ONLY (empty = the whole suite). Never call it in $(...).
 _pp_iac_doc_only() {  # <changed-list> <tree>
   local f r only=""
   _PP_IAC_ONLY=""
   while IFS= read -r f; do
     [[ -z "$f" ]] && continue
-    r="$(_pp_doc_readers "$2" "$f" csi-spl-iac)" || return 0
+    if ! r="$(_pp_doc_readers "$2" "$f" csi-spl-iac)"; then
+      [[ "${_PP_TIER:-fast}" == fast ]] || return 0
+      if _pp_is_shell "$2" "$f"; then r="$(_pp_iac_shell_readers "$2" "$f")" || return 0
+      else r="$(_pp_iac_type_readers "$2" "$f")" && [[ -n "$r" ]] || return 0
+      fi
+    fi
     /usr/bin/grep -qv '^csi-spl-iac/src/bash/tests/[^/]*[.]tst[.]sh$' <<<"$r" && return 0
     only+=" $(sed 's|.*/||' <<<"$r" | paste -sd' ' -)"
   done <<<"$(_pp_code_select iac "$1" "$2")"
@@ -515,6 +590,8 @@ _pp_key() {  # <tree> <part> <tier>
   fi
   # iac: a doc-only run (_PP_IAC_ONLY) is not a verdict on the whole suite
   [[ "$part" == iac ]] && ids+="only=${_PP_IAC_ONLY:-} "
+  # orc: a run without the bash guards (no orc shell file) never stands in for one with them
+  [[ "$part" == orc && -n "${_PP_ORC_SCOPE:-}" ]] && ids+="scope=$_PP_ORC_SCOPE "
   if [[ "$part" == wui ]]; then
     local pn; pn="$(_pp_pnpm 2>/dev/null)" || pn=""
     ids+="node=$(node -v 2>/dev/null || echo -) pnpm=$([[ -n "$pn" ]] && "$pn" -v 2>/dev/null || echo -) "
@@ -1059,7 +1136,7 @@ _pp_part_iac() {
       envv+=(IAC_TEST_ONLY="$only")
     fi
   elif [[ -n "${_PP_IAC_ONLY:-}" ]]; then
-    echo "pre-push iac: only docs that iac tests name changed -- runs only those tests: $_PP_IAC_ONLY"
+    echo "pre-push iac: no iac shell code changed, only docs or typed files (.tf, workflows, .py) the tests below read -- runs only those tests: $_PP_IAC_ONLY"
     envv+=(IAC_TEST_ONLY="$_PP_IAC_ONLY")
   fi
   IAC_TEST_TIER="${_PP_TIER:-fast}" timeout -k 10 "$(_pp_budget _pp_part_iac)" "${envv[@]}" bash "$t/run-all-tests.sh"
@@ -1110,6 +1187,14 @@ _pp_orc_always() {
   echo "pre-push orc: the fast tier still runs the always-run list: ${list% }"
   envv+=(ORC_TEST_FILES="$_PP_ORC_ALWAYS_ONLY")
 }
+# rc 0 when <changed-list> holds an orc shell file (_pp_is_shell).
+_pp_orc_shell_changed() {  # <changed-list> <tree>
+  local f
+  while IFS= read -r f; do
+    [[ "$f" == csi-spl-orc/* ]] && _pp_is_shell "$2" "$f" && return 0
+  done <<<"$1"
+  return 1
+}
 _pp_part_orc() {  # <tree>
   local t="$1/csi-spl-orc/src/bash/tests" rc=0 plan files="" v f ext_only=0
   _pp_load_read
@@ -1129,12 +1214,16 @@ _pp_part_orc() {  # <tree>
     if ! /usr/bin/grep -v '[.]md$' <<<"$(_pp_changed "$_PP_TOP" "$base" 2>/dev/null)" | /usr/bin/grep '^csi-spl-orc/' >/dev/null; then
       echo "pre-push orc: no orc code changed (outside paths or docs only) -- only the orc tests that read them run"
       envv+=(ORC_TEST_ALWAYS=) ext_only=1
+    elif [[ "${_PP_ORC_SCOPE:-}" == nosh ]]; then
+      # SPL-8313: the always-run list and bash-cleancode check shell files
+      echo "pre-push orc: no orc shell file changed (.py, .json, ...) -- only the orc tests that name them run, no always-run bash guards, no bash-cleancode"
+      envv+=(ORC_TEST_ALWAYS=) ext_only=1
     fi
     [[ -n "$files" ]] && envv+=(ORC_TEST_FILES="$files")
     plan="$(cd "$1" && "${envv[@]}" bash "$t/changed-tests.sh")"
     if grep -q '^full' <<<"$plan"; then
       echo "pre-push orc: $(grep '^full' <<<"$plan" | cut -f2) -- the orc map falls back to every file: the whole suite is left to CI workflow 10 (or PRE_PUSH_TIER=full)"
-      _pp_orc_always "$1" "$t" || args=()
+      if (( ext_only )); then args=(); else _pp_orc_always "$1" "$t" || args=(); fi
     fi
   fi
   if [[ "${_PP_TIER:-fast}" == full || "${#args[@]}" -gt 0 ]]; then
@@ -1866,7 +1955,7 @@ _pp_compare() {  # <label> <part> <secs> <note> <base> <bsha> <tree-sig> <base-s
 _pp_plan_parts() {  # <tree> <base> <only>
   local tree="$1" base="$2" only="$3" p sel lint_all
   all="hygiene blog iac orc orc-features wui-vendor wui-lang-review wui wui-e2e api" parts="hygiene" changed=""
-  _PP_WUI_SCOPE=""
+  _PP_WUI_SCOPE="" _PP_ORC_SCOPE=""
   if [[ "$mode" == full ]]; then
     parts="$all"
     # full mode still diffs for lint-migration: say so, never a silent SKIP-untouched (SPL-5409)
@@ -1890,6 +1979,8 @@ _pp_plan_parts() {  # <tree> <base> <only>
       [[ "$p" == wui && "$_PP_TIER" != full ]] && _PP_WUI_SCOPE="$(_pp_wui_scope "$sel" "$tree")"
     done
     [[ " $parts " == *" iac "* ]] && _pp_iac_doc_only "$changed" "$tree"
+    # orc on the fast tier with no orc shell file in the push: no bash guards
+    [[ " $parts " == *" orc "* && "$_PP_TIER" != full ]] && ! _pp_orc_shell_changed "$changed" "$tree" && _PP_ORC_SCOPE=nosh
     # reads the outgoing commits, not paths (no _pp_paths: never cached)
     _pp_touches "$changed" "$_PPR_LOCALES" && parts+=" wui-lang-review"
     # a cnf path selects the cnf render check, alone or in a mixed push (the
@@ -2045,12 +2136,12 @@ do_check_pre_push() {
   case "$only" in ''|lint|override) ;; *) do_log "FATAL pre-push: PRE_PUSH_ONLY must be empty, lint or override (got '$only')"; return 2 ;; esac
   local all parts changed lint
   local -A _PPL_FILES=()
-  local _PPL_SELECTED="" _PPE_FILES="" _PPE_CUT="" _PPF_FEATS="" _PPX_TESTS="" _PP_IAC_ONLY=""
+  local _PPL_SELECTED="" _PPE_FILES="" _PPE_CUT="" _PPF_FEATS="" _PPX_TESTS="" _PP_IAC_ONLY="" _PP_ORC_SCOPE=""
   _pp_plan_parts "$tree" "$base" "$only"
   [[ -n "$only" ]] || _pp_review_cut
 
   # A machine-readable plan line (also the whole of PLAN mode's output).
-  echo "PRE_PUSH_PLAN mode=$mode tier=$_PP_TIER parts=$parts${_PP_WUI_SCOPE:+ wui-scope=$_PP_WUI_SCOPE}"
+  echo "PRE_PUSH_PLAN mode=$mode tier=$_PP_TIER parts=$parts${_PP_WUI_SCOPE:+ wui-scope=$_PP_WUI_SCOPE}${_PP_ORC_SCOPE:+ orc-scope=$_PP_ORC_SCOPE}"
   [[ -n "$_PP_IAC_ONLY" ]] && echo "PRE_PUSH_IAC_ONLY $_PP_IAC_ONLY"
   if [[ "${PRE_PUSH_PLAN:-0}" == 1 ]]; then
     do_log "INFO pre-push PLAN only (mode=$mode tier=$_PP_TIER): $parts"

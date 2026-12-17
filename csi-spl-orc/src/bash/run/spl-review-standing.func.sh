@@ -172,8 +172,22 @@ spl_review_pair_slug() {  # SLUG
 
 # The Pair: section both briefs of a pair carry: the sha (review-go's sibling
 # lookup greps it), the other brief, and where the verdict goes.
+# The issue-scope rule (owner HUM-10 msgs 534dfb1e, 9678eb75: "reviewers must
+# review the changes within the scope of the issues", "this must be
+# emphasized into their prompts"). One text for the standing seat's prompt
+# top, each REVIEW hand-off and the Pair section.
+spl_review_scope_rule() {
+  printf '**FIRST RULE: review only within the issue'"'"'s scope.** Owner HUM-10\n'
+  printf '(msgs 534dfb1e, 9678eb75): "reviewers must review the changes within the\n'
+  printf 'scope of the issues". Review what the round'"'"'s issue (the brief'"'"'s Issue:\n'
+  printf 'line) asks for and the change made for it. A finding outside that scope\n'
+  printf 'is a NOTE routed to its own lane (spool-send.sh --to orchestrator), never\n'
+  printf 'a FAIL, and it never holds the GO.\n'
+}
+
 spl_review_pair_section() {  # SLUG P2SLUG SHA
   printf '\n## Pair: two parallel reviewers (spec 206 F11, high-risk paths)\n\n'
+  spl_review_scope_rule; printf '\n'
   printf 'Pair: %s + %s on %s\n\n' "$1" "$2" "$3"
   printf 'Two seats review this same sha in parallel; GO needs both PASS. Send\n'
   printf 'your review line to the author AND the dispatch lease holder at once\n'
@@ -200,7 +214,7 @@ spl_review_standing_hand() {  # HOLDER SEAT SLUG BRIEF AUTHORS SHA
   local send="${SPAWN_QUEUE_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}" tsv earlier body rc=0
   tsv="$(spl_review_standing_tsv)"
   earlier="$(awk -F'\t' -v s="$2" -v a=" $5 " '$2 == s && $7 != "released" && index(a, " " $3 " ") { printf "%s%s (%s)", sep, $5, $4; sep = ", " }' "$tsv" 2>/dev/null)"
-  body="REVIEW ${3} (standing reviewer seat, spec 206 F11): your brief for this round is ${4}; read it whole and review as it says. Author(s): ${5}. Head: ${6:-as the brief names it}."
+  body="REVIEW ${3} (standing reviewer seat, spec 206 F11): FIRST RULE: review only within the issue's scope (owner HUM-10 msg 534dfb1e); a finding outside it is a note to its own lane, never a FAIL. Your brief for this round is ${4}; read it whole and review as it says. Author(s): ${5}. Head: ${6:-as the brief names it}."
   [[ -z "$earlier" ]] || body+=" You reviewed these authors before: ${earlier}. This is a delta review: re-check each earlier finding first, then the commits since the sha you reviewed."
   body+=" Your review line names this exact head sha and its ran: part passes do_spl_review_line_check, as for any R7. Then mark it done: DRY_RUN=0 REVIEW_STANDING_CMD=done REVIEW_STANDING_SEAT=${2} REVIEW_STANDING_SLUG=${3} ./run -a do_spl_review_standing. Never /exit-clean on a verdict: a standing seat stays."
   bash "$send" --from "${1%@*}" --to "$2" --kind task --task "review-$3" --body "$body" >/dev/null 2>&1 || rc=$?
@@ -244,7 +258,7 @@ spl_review_standing_up() {  # HOLDER BOX VENDOR TOPIC
   [[ "$2" =~ ^[A-Za-z0-9._]+$ && "$3" =~ ^[a-z]+$ && "$4" =~ $uuid ]] ||
     { do_log "FATAL up needs REVIEW_STANDING_BOX, REVIEW_STANDING_VENDOR and REVIEW_STANDING_TOPIC (a topic uuid), got '$2' '$3' '$4'"; return 1; }
   if [[ "${DRY_RUN:-1}" != 0 ]]; then do_log "PLAN would write $dir/$slug.md and queue $3:$slug from $1"; return 0; fi
-  mkdir -p "$dir" && sed -e "s/<BOX>/$2/g" -e "s/<TOPIC>/$4/g" "$tpl" >"$dir/$slug.md" && [[ -s "$dir/$slug.md" ]] ||
+  mkdir -p "$dir" && sed -e "s/<BOX>/$2/g" -e "s/<TOPIC>/$4/g" "$tpl" | awk -v r="$(spl_review_scope_rule)" '$0 == "<SCOPE-RULE>" { print r; next } 1' >"$dir/$slug.md" && [[ -s "$dir/$slug.md" ]] ||
     { do_log "WARN the brief $dir/$slug.md was not written: not queued"; return 1; }
   spl_review_standing_enqueue "$1" feature "$4" "$3" "$slug" "review-standing:$2:$3" \
     "Standing R7 review seat on $2 (spec 206 F11, SPL-8329)"

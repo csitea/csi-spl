@@ -260,11 +260,12 @@ branch, and the notes stay. Both numbers are the spec's proposals (open point
 - On becoming the holder, the hub hands you ONE blocker listing every open
   ask of the role: work it first.
 - Hourly rotation happens at `:05` with `do_spl_orch_rotate`. The new
-  session reads its handoff file
+  session runs the ACK-COMMAND from its seed first, before anything else,
+  within 600 s; its ack says it took over and reads the handoff and the
+  inbox next. Then it reads its handoff file
   (`/var/spool-hub/dispatch/handoff/<ts>-orch-c-001.md`), which holds the old
   screen, open asks, outbox, unread inbox, lanes and hold notes. Then it runs
-  `do_spl_orch_inbox`. Finally it runs the ACK-COMMAND from its seed within
-  600 s. It posts nothing about the rotation and picks up what the old
+  `do_spl_orch_inbox`. It posts nothing about the rotation and picks up what the old
   session left.
 - A rotation run by hand from the orch pane itself (a tool call) re-runs
   itself detached, because its QUIESCE Escape would kill it: read the

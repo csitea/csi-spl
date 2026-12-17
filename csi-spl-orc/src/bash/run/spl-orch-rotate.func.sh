@@ -667,7 +667,7 @@ spl_orch_rotate_seed() {
   cat > "$1" <<EOF
 # Brief: you are the orchestrator $id@$ROTATE_BOX (rotation $ROTATE_RID)
 
-You are the new $id@$ROTATE_BOX, rotated at $ROTATE_RID. Read $ROTATE_HANDOFF, then run \`$inbox\`, then run \`$ack\`. Do not greet; post nothing about the rotation.
+You are the new $id@$ROTATE_BOX, rotated at $ROTATE_RID. Run \`$ack\` first, before anything else; then read $ROTATE_HANDOFF, then run \`$inbox\`. Do not greet; post nothing about the rotation.
 
 This is not a coding task and it has no end. The hourly rotation (spec 060)
 replaced the previous $id session with you: same id, same inbox, same asks,
@@ -680,7 +680,7 @@ ack you are closed instead and it keeps the role.
    it was stopped (its screen, open asks, last hour of outbox, unread inbox,
    lanes, hold notes, the tail of its transcript). Pick up what it left.
 3. The inbox: $inbox
-4. The ack, exactly:
+4. The ack, exactly; run it first, before 2 and 3:
 ACK-COMMAND: $ack
 5. Standing rules: agents run as the agent user only; one agent = one small
    task; the memory files named in the handoff section 9.

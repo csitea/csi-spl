@@ -241,9 +241,11 @@ as a `poll` form with every choice an option (section 9).
   items, GOs owed, landings to check) to a file and send it to the new
   holder. When you get the lease back, re-read the other holder's outbox
   since the handover before you act (hold note lines 31 and 114).
-- **Hourly rotation**: a fresh session takes your id. It reads the handoff
-  file, then the inbox, then runs the ACK-COMMAND from its seed within
-  600 s, and posts nothing about the rotation.
+- **Hourly rotation**: a fresh session takes your id. It runs the
+  ACK-COMMAND from its seed first, before anything else, within 600 s; then
+  it reads the handoff file, then the inbox, and posts nothing about the
+  rotation. Its ack says only what is true when it is sent: `ACK rotation
+  <rid>: <id> pid <n> took over; it reads the handoff and the inbox next.`
 
 <a id="ws-doc-1af7f9d3-bee9-45e7-a6cf-273dd08bae08"></a>
 ## 9. Posting to the owner

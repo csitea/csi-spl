@@ -402,7 +402,7 @@ grep -qx "rename %2 c-900-${rid:9:4}Z-retiring" "$T/tmux/log" && pass "3. old wi
 grep -qx 'adopt c-900 2001' "$T/ai.log" && grep -q " SPAWN OK new pid 2001 pane %20" "$T/o" &&
   pass "3. T-ORCH-POKE-ROUTE: the map adopts the new pid before ACK" || fail "3. adopt: $(cat "$T/ai.log" 2>/dev/null)"
 grep -q "^spawn claude c-900 .* $D/handoff/$rid-c-900.seed.md rotate SPAWN_REUSE_ID=1 SPOOL_SESSION=\$0 SPOOL_BOX_TAG=box\$" "$T/spawn.log" &&
-  grep -q "^You are the new c-900@box-desk, rotated at $rid. Read $D/handoff/$rid-c-900.md, then run" "$D/handoff/$rid-c-900.seed.md" &&
+  grep -q "^You are the new c-900@box-desk, rotated at $rid. Run \`.*ROTATE_CMD=ack ROTATE_ID=$rid ./run -a do_spl_orch_rotate\` first, before anything else; then read $D/handoff/$rid-c-900.md, then run" "$D/handoff/$rid-c-900.seed.md" &&
   grep -q "The orchestrator never runs terraform itself: .* section 1.4" "$D/handoff/$rid-c-900.seed.md" &&
   grep -q "nobody stays blocked over 4 h: .* section 1\.$" "$D/handoff/$rid-c-900.seed.md" &&
   pass "3. same id (SPAWN_REUSE_ID=1), same tmux session and box tag, the FR-040 rotation line" || fail "3. spawn: $(cat "$T/spawn.log")"

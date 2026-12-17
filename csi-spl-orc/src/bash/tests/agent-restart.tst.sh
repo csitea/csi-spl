@@ -967,7 +967,7 @@ rot25() {  # rot25 <id> <age s>: the orch's rotation note, then the lane's own A
   touch -d "@$(( $(date +%s) - $2 - 50 ))" "$f"
   for d in outbox archive; do
     f="$S/$1/$d/ack-rotation-$RANDOM.json"
-    jq -n --arg id "$1" --arg t "$t" '{v: 1, ts: "2027-01-15T07:01:00Z", from: $id, to: $id, kind: "result", task_id: $t, body: "ACK rotation \($t): read the handoff and the inbox."}' > "$f"
+    jq -n --arg id "$1" --arg t "$t" '{v: 1, ts: "2027-01-15T07:01:00Z", from: $id, to: $id, kind: "result", task_id: $t, body: "ACK rotation \($t): took over; it reads the handoff and the inbox next."}' > "$f"
     touch -d "@$(( $(date +%s) - $2 ))" "$f"
   done
 }

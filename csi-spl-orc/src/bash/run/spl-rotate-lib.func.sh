@@ -2086,7 +2086,7 @@ spl_rotate_ack_send() {
   [[ -n "$caller" && "$caller" == "$ROTATE_NEW_PID" ]] ||
     { spl_rotate_log "$ROTATE_ID" ACK FAIL "refused: caller pid '${caller:-none}' is not the new session $ROTATE_NEW_PID"; return 3; }
   SPOOL_ROOT="$SPOOL_ROOT" bash "$ROTATE_SEND" --from "$id" --to "$id" --kind result --task "$(spl_rotate_ack_task "$ROTATE_ID")" \
-    --no-ask --no-poke --body "ACK rotation $ROTATE_ID: $id pid $caller read the handoff and the inbox." >/dev/null 2>&1 7>&- 8>&- 9>&- || rc=$?
+    --no-ask --no-poke --body "ACK rotation $ROTATE_ID: $id pid $caller took over; it reads the handoff and the inbox next." >/dev/null 2>&1 7>&- 8>&- 9>&- || rc=$?
   (( rc < 10 && rc != 2 )) || { spl_rotate_log "$ROTATE_ID" ACK FAIL "spool-send exit $rc"; return 1; }
   spl_rotate_log "$ROTATE_ID" ACK OK "sent by pid $caller"
 }

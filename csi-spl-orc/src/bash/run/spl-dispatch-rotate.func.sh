@@ -798,7 +798,7 @@ spl_disp_run() {
   fi
   # FR-026: the handoff also arrives as a task in the inbox
   spl_rotate_note "$id" "$(spl_rotate_ack_task "$ROTATE_RID")" \
-    "ROTATION $ROTATE_RID: you are the fresh $id@$ROTATE_BOX. Read $ROTATE_HANDOFF, then your inbox (spool recv --as $id; skip what $LEASE_FAILOVER's outbox shows handled since the hold), then run the ACK-COMMAND of your seed $seed." task
+    "ROTATION $ROTATE_RID: you are the fresh $id@$ROTATE_BOX. Run the ACK-COMMAND of your seed $seed first, before anything else; then read $ROTATE_HANDOFF, then your inbox (spool recv --as $id; skip what $LEASE_FAILOVER's outbox shows handled since the hold)." task
   spl_disp_step SPAWN OK "new pid $ROTATE_NEW_PID pane $ROTATE_NEW_PANE ($ROTATE_KIND: $ROTATE_VENDOR_WHY); old window $(spl_rotate_retiring_name "$id")"
   spl_disp_from_spawn
 }
@@ -1034,8 +1034,8 @@ spl_disp_seed_tail() {
 ## Hourly rotation $ROTATE_RID (spec 060)
 
 You are the new $id@$ROTATE_BOX, rotated at $ROTATE_RID: same id, same inbox,
-same role. Read $ROTATE_HANDOFF, then your inbox (spool recv --as $id), then
-run the ack below. Do not greet; post nothing about the rotation. Without the
+same role. Run the ack below first, before anything else; then read
+$ROTATE_HANDOFF, then your inbox (spool recv --as $id). Do not greet; post nothing about the rotation. Without the
 ack in ${ROTATE_ACK_TIMEOUT}s you are closed and the previous session keeps
 the role.
 ACK-COMMAND: $ack

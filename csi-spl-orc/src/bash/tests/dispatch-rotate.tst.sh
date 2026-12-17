@@ -417,7 +417,8 @@ cmp -s "$D/lease.conf" "$T/conf.before" && [[ "$(holder)" == c-902 && ! -e "$D/r
 grep -q 'send c-900 -> c-903 note dispatch-lease \[lease=c-903 hold=c-902\]: DISPATCH LEASE: you are now ACTIVE' "$T/send.log" &&
   grep -q 'send c-900 -> c-902 note dispatch-lease \[lease=c-903 hold=c-902\]: DISPATCH LEASE: STANDBY' "$T/send.log" &&
   pass "3. T-DISP-ONE-HOLDER: F told ACTIVE and M STANDBY while the lease names F and M is held" || fail "3. holder: $(cat "$T/send.log")"
-grep -q "send c-900 -> c-902 task dispatch-rotate-$rid .*ROTATION $rid: you are the fresh c-902@box-desk. Read $D/handoff/$rid-c-902.md" "$T/send.log" &&
+grep -q "send c-900 -> c-902 task dispatch-rotate-$rid .*ROTATION $rid: you are the fresh c-902@box-desk. Run the ACK-COMMAND of your seed $D/handoff/$rid-c-902.seed.md first, before anything else; then read $D/handoff/$rid-c-902.md" "$T/send.log" &&
+  grep -q "Run the ack below first, before anything else; then read\$" "$D/handoff/$rid-c-902.seed.md" &&
   grep -q 'brief of c-902: read your inbox' "$D/handoff/$rid-c-902.seed.md" && grep -q "^ACK-COMMAND: .*ROTATE_CMD=ack ROTATE_ID=$rid ./run -a do_spl_dispatch_rotate" "$D/handoff/$rid-c-902.seed.md" &&
   pass "3. the fresh M: seeded with its brief + the ack line, the handoff as an inbox task (FR-026)" || fail "3. seed/task: $(cat "$D/handoff/$rid-c-902.seed.md" 2>&1)"
 # T-DISP-ACK-HEAD: the ack line is in the first prompt, not only behind the
@@ -428,6 +429,8 @@ grep -q "^ACK-COMMAND: .*ROTATE_CMD=ack ROTATE_ID=$rid ./run -a do_spl_dispatch_
   pass "3. T-DISP-ACK-HEAD: the spawns of M and F get a head file holding their ACK-COMMAND" || fail "3. T-DISP-ACK-HEAD: $(cat "$T/head.c-902" "$T/head.c-903" 2>&1)"
 grep -q "send c-902 -> c-902 result dispatch-rotate-$rid .*ACK rotation $rid: c-902 pid 2902" "$T/send.log" &&
   grep -q "send c-903 -> c-903 result dispatch-rotate-$frid .*ACK rotation $frid: c-903 pid 2903" "$T/send.log" &&
+  grep -q "ACK rotation $rid: c-902 pid 2902 took over; it reads the handoff and the inbox next\.$" "$T/send.log" &&
+  ! grep -q "read the handoff and the inbox\.$" "$T/send.log" &&
   pass "3. each ack = a result in its own outbox on dispatch-rotate-<rid> (FR-041)" || fail "3. ack: $(cat "$T/send.log") $(cat "$T/ack.out")"
 grep -qx "rename %2 c-902-${rid:9:4}Z-retiring" "$T/tmux/log" && grep -q '^keys %2 /exit-clean no-close$' "$T/tmux/log" && grep -qx 'kill %2' "$T/tmux/log" &&
   grep -q '^keys %3 /exit-clean no-close$' "$T/tmux/log" && grep -qx 'kill %3' "$T/tmux/log" &&

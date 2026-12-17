@@ -248,9 +248,11 @@ restore_tree() {
 }
 
 REFUSED='You have unstaged changes|Your index contains uncommitted changes|would be overwritten by'
+# git refused before it started a rebase: whatever rebase is stopped is not the step's
+NOSTART='already a rebase-(merge|apply) directory|Pulling is not possible|cannot pull with rebase'
 PERMS='^sudo: |permission denied|operation not permitted|insufficient permission|read-only file system'
 
-# stopped RUNDIR: a rebase stopped part way (the tick's: busy_why saw none).
+# stopped RUNDIR: a rebase stopped part way.
 stopped() {
   local gd
   gd="$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
@@ -271,7 +273,7 @@ agent_paths() {
 # of the branch (its ref never moved) carries the change, or refuses and
 # writes nothing. Refused: HEAD stays detached, one note to the lane.
 undo_stopped() {
-  local id="$1" d="$2" old="$3" b="${4#refs/heads/}" step="$5" at
+  local id="$1" d="$2" old="$3" b="${4#refs/heads/}" step="$5" at co="git checkout"
   as_owner "$d" git -C "$d" rebase --quit >/dev/null 2>&1 || true
   if as_owner "$d" git -C "$d" checkout -q "$b" >/dev/null 2>&1 &&
      [ "$(git -C "$d" rev-parse HEAD)" = "$old" ]; then
@@ -279,8 +281,10 @@ undo_stopped() {
     return 0
   fi
   at="$(git -C "$d" rev-parse --short=10 HEAD)"
+  # a conflicted index refuses a plain checkout (R7 r3 N1)
+  [ -z "$(git -C "$d" ls-files -u 2>/dev/null)" ] || co="git checkout -f"
   echo "SKIP $id its tree changed while the tick ran ($step stopped, the change kept, HEAD DETACHED at $at, $b still at ${old:0:10})"
-  send_note "$id" "REBASE-STOPPED: the box's $step stopped over a change you made while it ran. Nothing was reset: your change is in the tree, HEAD is detached at $at and your branch $b is still at ${old:0:10}. Save the change, then 'git checkout $b' (SPL-8296)." || true
+  send_note "$id" "REBASE-STOPPED: the box's $step stopped over a change you made while it ran. Nothing was reset: your change is in the tree, HEAD is detached at $at and your branch $b is still at ${old:0:10}. Save the change, then '$co $b' (SPL-8296)." || true
 }
 
 # rebase_lane ID RUNDIR BEHIND UP-AHEAD: pull --rebase its upstream, rebase onto
@@ -295,24 +299,32 @@ rebase_lane() {
   cn="$(git -C "$d" log -1 --format=%cn)"; ce="$(git -C "$d" log -1 --format=%ce)"
   local g=(as_owner "$d" env GIT_EDITOR=true GIT_TERMINAL_PROMPT=0 git -C "$d" -c user.name="$cn" -c user.email="$ce")
   if [ "$4" -gt 0 ]; then
+    stopped "$d" && { echo "SKIP $id its own rebase started while the tick ran (nothing written)"; return 2; }
     err="$("${g[@]}" pull -q --rebase --no-autostash 2>&1 >/dev/null)" || step="pull --rebase of its upstream"
   fi
   if [ -z "$step" ]; then
+    stopped "$d" && { echo "SKIP $id its own rebase started while the tick ran (nothing written)"; return 2; }
     err="$("${g[@]}" rebase -q --no-autostash "origin/$br" 2>&1 >/dev/null)" || step="rebase onto origin/$br"
   fi
   if [ -z "$step" ]; then
     echo "REBASED $id ${old:0:10}..$(git -C "$d" rev-parse --short=10 HEAD) behind=$3"; return 0
   fi
-  # git refused to start: a rebase of the agent's own runs. Not the tick's to end.
-  if grep -qiE 'already a rebase-(merge|apply) directory' <<<"$err"; then
-    echo "SKIP $id its own rebase started while the tick ran ($step refused, nothing written)"; return 2
+  # git refused to start a rebase: any rebase stopped now is the agent's own,
+  # started after the step was checked for one (SPL-8296 R7 r2 W2, r3 W1).
+  if grep -qiE "$NOSTART" <<<"$err"; then
+    if stopped "$d"; then echo "SKIP $id its own rebase started while the tick ran ($step refused, nothing written)"
+    else echo "SKIP $id its tree changed while the tick ran ($step refused, nothing written)"; fi
+    return 2
   fi
   if stopped "$d"; then
     # `rebase --abort` is a hard reset: only over the tick's own conflict or
     # permission stop, never over a change the agent made while it ran.
     if ! grep -qiE "$REFUSED" <<<"$err" && grep -qiE "$PERMS|^CONFLICT \(|could not apply" <<<"$err" &&
        [ -z "$(agent_paths "$d")" ]; then
-      "${g[@]}" rebase --abort >/dev/null 2>&1 || true
+      # a refused abort (an untracked file in its way) leaves it stopped (R7 r3 N2)
+      if ! "${g[@]}" rebase --abort >/dev/null 2>&1 && stopped "$d"; then
+        undo_stopped "$id" "$d" "$old" "$ref" "$step"; return 2
+      fi
     else
       undo_stopped "$id" "$d" "$old" "$ref" "$step"; return 2
     fi

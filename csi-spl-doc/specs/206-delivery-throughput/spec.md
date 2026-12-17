@@ -548,9 +548,15 @@ the other boxes' in-flight branches.
   `git rebase --abort` is a hard reset: `git rebase --quit` and a plain
   `git checkout <branch>` (its ref never moved) carry the change back, one
   `SKIP` line; when that checkout refuses, HEAD stays detached, the change
-  is kept and the lane gets one `REBASE-STOPPED` note. A rebase the agent
-  started itself after the tick looked is never ended: one `SKIP <lane> its
-  own rebase started while the tick ran` line. After any other failed step (a checkout that fails part way
+  is kept and the lane gets one `REBASE-STOPPED` note (it names
+  `git checkout -f <branch>` when the index holds a conflict, which refuses a
+  plain checkout). An abort git refuses (an untracked file in its way) is
+  handled the same way, never reported as aborted. A rebase the agent
+  started itself after the tick looked is never ended, also when git refuses
+  the tick's pull or rebase over it before starting one (`Pulling is not
+  possible`, `cannot pull with rebase`, `already a rebase-merge directory`):
+  one `SKIP <lane> its own rebase started while the tick ran` line; the tick
+  quits or aborts only a rebase its own step started. After any other failed step (a checkout that fails part way
   leaves no rebase to abort) HEAD and the tracked tree are put back to the
   old HEAD only when the tree was clean before and every changed path holds
   what the step writes there (the trunk's or the upstream's version, or no

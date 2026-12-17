@@ -27,7 +27,10 @@
 #      HAVE LANES which are queueing with prio-01": a queued priority 1 ask,
 #      held or not, holds priority 3 rows too (a feature, a bypass head, a
 #      review seat); a priority 2 row still starts; CONTROL: behind a
-#      priority 2 ask a priority 3 row starts as before
+#      priority 2 ask a priority 3 row starts as before; a flagged and a
+#      dragged (owner-bypass) priority 3 head wait too, and start once no
+#      priority 1 is queued; case 6 at barrier 1: a priority 3 seat's alarm
+#      stays silent (R7 c-129 W1)
 # RED control: PLACE_FUNC=<origin/master's spl-spawn-place.func.sh> fails 1-5;
 # the placer before the 2026-12-17 change fails 7.
 #------------------------------------------------------------------------------
@@ -45,8 +48,9 @@ export SPOOL_TEST=1
 GO=994f2257-8ad1-4010-88c8-4f0a16230937
 SEAT5=55000000-0000-4000-8000-000000000005
 SEAT4=44000000-0000-4000-8000-000000000004
+SEAT3=33000000-0000-4000-8000-000000000003
 mkdir -p "$T/asks" "$T/spool"
-printf '2026-11-14T00:00:00Z\t%s\t%s\tc-001@sat\tseat\n' "$SEAT5" "$GO" "$SEAT4" "$GO" >"$T/asks/bypass.tsv"
+printf '2026-11-14T00:00:00Z\t%s\t%s\tc-001@sat\tseat\n' "$SEAT5" "$GO" "$SEAT4" "$GO" "$SEAT3" "$GO" >"$T/asks/bypass.tsv"
 jq -n -c '{known: 10, unknown: 0, lanes: [], bypasses: [],
   by: {refactor: {n: 3, pct: 30, lo: 20, hi: 30, verdict: "ok"}, bug: {n: 1, pct: 10, lo: 20, hi: 30, verdict: "UNDER"},
        feature: {n: 6, pct: 60, lo: 40, hi: 100, verdict: "ok"}}}' >"$T/share.json"
@@ -144,9 +148,10 @@ tick "$(q "$(row $A4 4)" "$(row c5 5)")"
 : >"$T/asks/.place.wait"
 
 # 6. the review-seat alarm: silent while the seat waits only on the barrier
+# alarm BAR [BLOCKER_PRIO SEAT SEAT_PRIO]: the seat 60 min in line behind the blocker.
 alarm() {
   rm -f "$T/asks/.place.seat-alarm" "$T/asks/.place.seat-alarm.last" "$T/sent"
-  q "$(row $A4 4)" "$(row $SEAT5 5 bug agy:s5-reviewer)" | jq -c '.[1].wait_s = 3600' >"$T/a.json"
+  q "$(row $A4 "${2:-4}")" "$(row "${3:-$SEAT5}" "${4:-5}" bug agy:s-reviewer)" | jq -c '.[1].wait_s = 3600' >"$T/a.json"
   SPAWN_PLACE_BARRIER="$1" run eval '
     spl_spawn_after_held() { return 1; }; spl_spawn_place_no_room() { printf "agent windows 40 >= the ceiling 40"; }
     spl_spawn_place_seat_past() { return 1; }; spl_spawn_place_seat_what() { printf "reviews: X"; }
@@ -157,6 +162,10 @@ alarm 4
 [[ ! -s "$T/sent" ]] && pass "6 no review-seat alarm for a priority 5 seat waiting only on the barrier (B15b)" || fail "6 alarm fired: $(head -c 300 "$T/sent")"
 alarm 5
 grep -q "review seat(s) held" "$T/sent" 2>/dev/null && pass "6 CONTROL: barrier 5 -> the seat's alarm fires as before" || fail "6 control: $(cat "$T/sent" 2>/dev/null) | $(tail -c 300 "$T/err")"
+alarm 1 1 "$SEAT3" 3
+[[ ! -s "$T/sent" ]] && pass "6 no review-seat alarm for a priority 3 seat waiting only on a priority 1 barrier (R7 c-129 W1)" || fail "6 alarm fired at barrier 1: $(head -c 300 "$T/sent")"
+alarm 2 2 "$SEAT3" 3
+grep -q "review seat(s) held" "$T/sent" 2>/dev/null && pass "6 CONTROL: barrier 2 -> the priority 3 seat's alarm fires as before" || fail "6 control bar 2: $(cat "$T/sent" 2>/dev/null) | $(tail -c 300 "$T/err")"
 
 # 7. a queued priority 1 ask holds priority 3 too (owner 2026-12-17)
 A1=11111111-0000-4000-8000-000000000001
@@ -174,6 +183,12 @@ tick "$(q "$(row $A1 1)" "$(row b3 3)" "$(row p2 2)")" "$A1"
 [[ "$(took)" == p2 ]] && pass "7 tick: behind a held priority 1 ask the priority 2 row is placed, not the priority 3 head" || fail "7 tick 2: took '$(took)' | $(tail -c 400 "$T/err")"
 tick "$(q "$(row p2 2)" "$(row p3 3)")" "p2"
 [[ "$(took)" == p3 ]] && pass "7 CONTROL tick: a held priority 2 ask, no priority 1 -> the priority 3 row is placed" || fail "7 control tick: took '$(took)' | $(tail -c 400 "$T/err")"
+# owner-bypass heads (R7 c-129 N1): a flagged row and a dragged row at priority 3
+FL3="$(row fl3 3 | jq -c '.flag = "bypass"')"; DR3="$(row dr3 3 | jq -c '.rank_by = "HUM-10"')"
+tick "$(q "$(row $A1 1)" "$FL3" "$DR3")" "$A1"
+[[ -z "$(took)" ]] && pass "7 tick: a flagged and a dragged priority 3 head wait behind a held priority 1 ask" || fail "7 tick bypass: took '$(took)' | $(tail -c 400 "$T/err")"
+tick "$(q "$FL3" "$DR3")"
+[[ "$(took)" == fl3 ]] && pass "7 CONTROL tick: no priority 1 queued -> the flagged priority 3 head is placed" || fail "7 control bypass: took '$(took)' | $(tail -c 400 "$T/err")"
 : >"$T/asks/.place.wait"
 
 echo

@@ -20,6 +20,7 @@
 # --nudge: each DUE lane gets one spool note "REBASE-DUE: ..." from
 # LANE_BEHIND_FROM (the orchestrator id), at most once per
 # LANE_BEHIND_NUDGE_EVERY minutes (60), stamped in <ID>/lifetime/rebase-due.
+# One --nudge run at a time (flock on $SPOOL_ROOT/.lane-behind-nudge.lock).
 # It never rebases a lane itself: the lane does, and a conflict is the lane's.
 # LANE_BEHIND_FETCH=1 fetches origin <trunk> once per repository first;
 # otherwise the refs on disk are used (a lane's FETCH keeps them fresh).
@@ -130,6 +131,10 @@ printf '%s\n' "$bs" | awk -v n="$n" -v d="$due" '
   END { med = n ? (n % 2 ? b[(n + 1) / 2] : int((b[n / 2] + b[n / 2 + 1]) / 2)) : 0
         printf "lanes=%d due=%d median_behind=%d max_behind=%d\n", n, d, med, n ? b[n] : 0 }'
 [ "$nudge" = 1 ] || exit 0
+# One nudge run at a time per spool root: two runs that read the same stamps
+# before either wrote one would both send (R7 c-215 N1).
+exec 9>"$R/.lane-behind-nudge.lock"
+flock -w 120 9 || { echo "WARN $R/.lane-behind-nudge.lock stayed locked; no nudge sent" >&2; exit 0; }
 while read -r id a b bm st; do
   [ "$st" = DUE ] || continue
   send_nudge "$id" "${a#ahead=}" "${b#behind=}" "${bm#behind_min=}"

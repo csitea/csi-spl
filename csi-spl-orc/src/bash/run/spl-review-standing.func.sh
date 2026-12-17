@@ -100,10 +100,35 @@ spl_review_standing_seats() {
 # This box's seats only: a handed review names a brief file of this box's
 # dispatch dir, which a seat on another box cannot read. Each box's placer
 # (the orch placer, a home placer) hands its own box's seats.
-spl_review_standing_here() {
+spl_review_standing_box() {
   local here="${REVIEW_STANDING_HERE:-${ASKS_BOX:-}}"
   [[ -n "$here" ]] || here="$(spl_desk_box_default 2>/dev/null)"
-  spl_review_standing_seats | awk -v h="$here" '{ b = $1; sub(/^[^@]*@/, "", b) } b == h'
+  printf '%s' "$here"
+}
+spl_review_standing_here() {
+  spl_review_standing_seats | awk -v h="$(spl_review_standing_box)" '{ b = $1; sub(/^[^@]*@/, "", b) } b == h'
+}
+
+# The brief's authors as <id>@<box>, space-separated: the box the brief
+# names for the id (`a-300@boxz`), else this box. Ids repeat across boxes,
+# so a bare id could send a send-back, or match a sticky row, of another
+# box's lane (R7 W2 on 0b76412ead).
+spl_review_standing_authors() {  # BRIEF
+  local here id q out=""
+  here="$(spl_review_standing_box)"
+  while read -r id; do
+    [[ -n "$id" ]] || continue
+    q="$(grep -oE "\b${id}@[A-Za-z0-9._-]*[A-Za-z0-9]" "$1" 2>/dev/null | sed -n 1p)"
+    [[ -n "$q" ]] || q="$id${here:+@$here}"
+    out+="${out:+ }$q"
+  done < <(spl_spawn_place_authors "$1" | cut -f2)
+  printf '%s' "$out"
+}
+
+# The awk function that reads an author field as <id>@<box>: a bare id (a
+# row written before the box was kept) is this box's.
+spl_review_standing_awk_q() {
+  printf '%s' 'function q(x) { return (x ~ /@/ || h == "") ? x : x "@" h }'
 }
 
 # 0 when SEAT has a busy row younger than REVIEW_STANDING_BUSY_MIN (90): an
@@ -117,7 +142,7 @@ spl_review_standing_busy() {  # SEAT
 # The seats that hold an unreleased round of one of AUTHORS (space-separated
 # ids), oldest first, each once.
 spl_review_standing_sticky() {  # AUTHORS
-  awk -F'\t' -v a=" $1 " '$7 != "released" && index(a, " " $3 " ") && !seen[$2]++ { print $2 }' "$(spl_review_standing_tsv)" 2>/dev/null
+  awk -F'\t' -v a=" $1 " -v h="$(spl_review_standing_box)" "$(spl_review_standing_awk_q)"' $7 != "released" && index(a, " " q($3) " ") && !seen[$2]++ { print $2 }' "$(spl_review_standing_tsv)" 2>/dev/null
 }
 
 # Up to N seats for a review of AUTHORS by VENDOR, one per line: the sticky
@@ -202,7 +227,9 @@ spl_review_pair_briefs() {  # SLUG BRIEF SHA AUTHORS
   local p2 out pf
   p2="$(spl_review_pair_slug "$1")"; out="$(dirname "$2")/$p2.md"; pf="$(spl_review_pairs_tsv)"
   grep -qF "Pair: $1 + $p2 on $3" "$2" 2>/dev/null || spl_review_pair_section "$1" "$p2" "$3" >>"$2" || return 1
-  [[ -s "$out" ]] || cp "$2" "$out" || return 1
+  # the -p2 brief names its own seat: a byte copy is the first brief to
+  # review-go, which then waits for no sibling (R7 W1 on 0b76412ead)
+  [[ -s "$out" ]] || { cp "$2" "$out" && printf '\nThis brief: %s, the second seat of the pair (the first: %s).\n' "$p2" "$1" >>"$out"; } || return 1
   mkdir -p "$(dirname "$pf")"
   awk -F'\t' -v s="$3" -v a="$1" '$3 == s && $4 == a { f = 1 } END { exit !f }' "$pf" 2>/dev/null ||
     printf '%s\t%s\t%s\t%s\t%s\topen\n' "$(date +%s)" "${4// /,}" "$3" "$1" "$p2" >>"$pf"
@@ -213,15 +240,19 @@ spl_review_pair_briefs() {  # SLUG BRIEF SHA AUTHORS
 spl_review_standing_hand() {  # HOLDER SEAT SLUG BRIEF AUTHORS SHA
   local send="${SPAWN_QUEUE_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}" tsv earlier body rc=0
   tsv="$(spl_review_standing_tsv)"
-  earlier="$(awk -F'\t' -v s="$2" -v a=" $5 " '$2 == s && $7 != "released" && index(a, " " $3 " ") { printf "%s%s (%s)", sep, $5, $4; sep = ", " }' "$tsv" 2>/dev/null)"
+  earlier="$(awk -F'\t' -v s="$2" -v a=" $5 " -v h="$(spl_review_standing_box)" "$(spl_review_standing_awk_q)"' $2 == s && $7 != "released" && index(a, " " q($3) " ") { printf "%s%s (%s)", sep, $5, $4; sep = ", " }' "$tsv" 2>/dev/null)"
   body="REVIEW ${3} (standing reviewer seat, spec 206 F12): FIRST RULE: review only within the issue's scope (owner HUM-10 msg 534dfb1e); a finding outside it is a note to its own lane, never a FAIL. Your brief for this round is ${4}; read it whole and review as it says. Author(s): ${5}. Head: ${6:-as the brief names it}."
   [[ -z "$earlier" ]] || body+=" You reviewed these authors before: ${earlier}. This is a delta review: re-check each earlier finding first, then the commits since the sha you reviewed."
   body+=" Your review line names this exact head sha and its ran: part passes do_spl_review_line_check, as for any R7. Then mark it done: DRY_RUN=0 REVIEW_STANDING_CMD=done REVIEW_STANDING_SEAT=${2} REVIEW_STANDING_SLUG=${3} ./run -a do_spl_review_standing. Never /exit-clean on a verdict: a standing seat stays."
   bash "$send" --from "${1%@*}" --to "$2" --kind task --task "review-$3" --body "$body" >/dev/null 2>&1 || rc=$?
   (( rc == 0 )) || { do_log "WARN review $3 was not handed to standing seat $2 (send rc $rc)"; return 1; }
   mkdir -p "$(dirname "$tsv")"
-  local a; for a in $5; do printf '%s\t%s\t%s\t%s\t%s\t%s\tbusy\n' "$(date +%s)" "$2" "$a" "${6:0:12}" "$3" "$4" >>"$tsv"; done
-  [[ -n "$5" ]] || printf '%s\t%s\t-\t%s\t%s\t%s\tbusy\n' "$(date +%s)" "$2" "${6:0:12}" "$3" "$4" >>"$tsv"
+  # under the table's lock: `done` and `release` rewrite it (R7 N4)
+  {
+    flock -w 30 9 || do_log "WARN $tsv.lock: no lock in 30 s, writing anyway"
+    local a; for a in $5; do printf '%s\t%s\t%s\t%s\t%s\t%s\tbusy\n' "$(date +%s)" "$2" "$a" "${6:0:12}" "$3" "$4" >>"$tsv"; done
+    [[ -n "$5" ]] || printf '%s\t%s\t-\t%s\t%s\t%s\tbusy\n' "$(date +%s)" "$2" "${6:0:12}" "$3" "$4" >>"$tsv"
+  } 9>>"$tsv.lock"
   do_log "INFO review $3 handed to standing seat $2${earlier:+ (delta: $earlier)}"
 }
 
@@ -273,8 +304,9 @@ spl_review_standing_take() {  # HOLDER ROW VENDOR SLUG BRIEF
   std="$(spl_review_standing_switch)"; pair="$(spl_review_pair_switch)"
   [[ "$std" == on || "$pair" == on ]] || return 1
   [[ "$4" != *review-standing ]] || return 1  # the standing seat's own row launches
-  authors="$(spl_spawn_place_authors "$5" | cut -f2 | tr '\n' ' ')"; authors="${authors% }"
+  authors="$(spl_review_standing_authors "$5")"
   sha="$(spl_review_standing_sha "$5")"
+  [[ -n "$sha" || "$pair" != on ]] || do_log "WARN review $4: no head sha (no review/ branch to fetch, no 40-hex sha in $5): the high-risk check cannot run, one seat (R7 N2)"
   if [[ "$pair" == on && "$4" != *-p2-reviewer && "$4" != *-p2 ]] && spl_review_high_risk "$sha"; then
     need=2; p2="$(spl_review_pair_slug "$4")"
     p2b="$(spl_review_pair_briefs "$4" "$5" "$sha" "$authors")" || { do_log "WARN ask of $4: the pair brief was not written: one seat"; need=1; }
@@ -314,15 +346,19 @@ spl_review_standing_add() {  # SEAT VENDOR
 # Move the rows matching (seat SEAT and slug SLUG) or (author AUTHOR) in a
 # state of FROM (a regex) to TO.
 spl_review_standing_set() {  # seat|author KEY SLUG FROM TO
-  local tsv n; tsv="$(spl_review_standing_tsv)"
+  local tsv n h; tsv="$(spl_review_standing_tsv)"; h="$(spl_review_standing_box)"
   [[ -n "$2" && ( "$1" == author || -n "$3" ) ]] ||
     { do_log "FATAL ${REVIEW_STANDING_CMD:-set} needs REVIEW_STANDING_SEAT and REVIEW_STANDING_SLUG (done) or REVIEW_STANDING_AUTHOR (release)"; return 1; }
-  local prog='{ hit = ($7 ~ "^(" from ")$") && ((k == "seat" && $2 == key && $5 == slug) || (k == "author" && $3 == key)) }'
-  n="$(awk -F'\t' -v k="$1" -v key="$2" -v slug="$3" -v from="$4" "$prog hit { n++ } END { print n + 0 }" "$tsv" 2>/dev/null)"
+  local prog
+  prog="$(spl_review_standing_awk_q)"' { hit = ($7 ~ "^(" from ")$") && ((k == "seat" && $2 == key && $5 == slug) || (k == "author" && q($3) == q(key))) }'
+  n="$(awk -F'\t' -v k="$1" -v key="$2" -v slug="$3" -v from="$4" -v h="$h" "$prog hit { n++ } END { print n + 0 }" "$tsv" 2>/dev/null)"
   [[ "${DRY_RUN:-1}" == 0 ]] || { do_log "PLAN would set ${n:-0} row(s) of $1 $2${3:+ $3} to $5"; return 0; }
   (( ${n:-0} > 0 )) || { do_log "INFO no $4 row of $1 $2${3:+ $3}"; return 0; }
-  awk -F'\t' -v OFS='\t' -v k="$1" -v key="$2" -v slug="$3" -v from="$4" -v to="$5" "$prog hit { \$7 = to } { print }" "$tsv" >"$tsv.new" &&
-    cat "$tsv.new" >"$tsv" && rm -f "$tsv.new"
+  {
+    flock -w 30 9 || do_log "WARN $tsv.lock: no lock in 30 s, rewriting anyway"
+    awk -F'\t' -v OFS='\t' -v k="$1" -v key="$2" -v slug="$3" -v from="$4" -v to="$5" -v h="$h" "$prog hit { \$7 = to } { print }" "$tsv" >"$tsv.new" &&
+      cat "$tsv.new" >"$tsv" && rm -f "$tsv.new"
+  } 9>>"$tsv.lock"
   do_log "OK $n row(s) of $1 $2${3:+ $3} set to $5"
 }
 

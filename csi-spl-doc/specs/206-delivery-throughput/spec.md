@@ -866,7 +866,9 @@ seat row.
    (`REVIEW <slug>`, the brief's path, the head sha) and a busy row in
    `dispatch/review-standing.tsv`; the ask closes `placed: <seat>`. The seat
    marks its round done after its line (`REVIEW_STANDING_CMD=done`), and a
-   busy row older than `REVIEW_STANDING_BUSY_MIN` (90) frees the seat.
+   busy row older than `REVIEW_STANDING_BUSY_MIN` (90) frees the seat. An
+   author is kept as `<id>@<box>` (the box the brief names, else this box's)
+   in every row, the release and the send-back: ids repeat across boxes.
 3. Review-go reads a standing seat's per-round brief from that table
    (`_spl_review_go_standing_brief`, matched by the sha or the task) before
    its lifetime brief; every Rule 1 check is the same.
@@ -877,8 +879,11 @@ seat row.
    matching `REVIEW_HIGH_RISK_RX` (`csi-spl-rdb/`, hub `internal/store/` and
    `internal/auth/`, `spl-push-master`, `spl-land-*`, `lane-rebase-tick`,
    `land-train`) gets two reviewers on that sha: both briefs carry a `Pair:`
-   section with the sha, the second is `dispatch/briefs/<slug>-p2[-reviewer].md`,
-   for a second standing seat or a queued overflow row. Review-go's sibling
+   section with the sha, the second is `dispatch/briefs/<slug>-p2[-reviewer].md`
+   (the first plus a `This brief: <slug>-p2...` line: review-go skips a
+   byte-equal brief as the reviewer's own), for a second standing seat or a
+   queued overflow row. A head that cannot be read is one seat, with a WARN.
+   Review-go's sibling
    WAIT (rc 10) already needs both PASS. Each seat sends its line to the
    author and the holder at once (item 6); `spl_review_pair_merge` (run by
    `do_spl_review_go`) then sends each author ONE send-back that holds both
@@ -897,7 +902,11 @@ seat row.
    and the gate runs with `PRE_PUSH_SLOT_PARTS` empty, so no part waits for a
    slot; its `read:` says `re-review: the fix only`. An amended last commit,
    nothing new, no earlier PASS or the switch off: the whole check as before.
-   The full gate still runs at the land (the push worker), unchanged. The
+   The full gate still runs at the land (the push worker), unchanged: a
+   fix-only run reads the box's part cache and tree-pass record from a copy
+   and writes none (a part's cache key holds no base, so its narrower green
+   would stand in for the whole change). The last PASS is kept only with the
+   switch on. The
    split that motivated it (n=4, suggested only): FAIL -> fix commit p50 ~24
    min, fix -> self-check PASS p50 ~11 min, self-check -> next ask 1..6 min.
 8. The issue-scope rule leads each standing seat's prompt (owner HUM-10

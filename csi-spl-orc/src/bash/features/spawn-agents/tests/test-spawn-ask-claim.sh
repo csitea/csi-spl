@@ -30,6 +30,11 @@
 #      since lets its re-seat start, by slug and by id (RED before: refused,
 #      a-620@sat 2026-12-10); a seat still live, a row done BEFORE the
 #      placement, or a hub that does not answer still refuses
+#  11. SPL-8310: PRIO-01 first: a hand placement (by slug or ask id) of a
+#      priority 5 ask is REFUSED (exit 16) while a priority 1 row is queued,
+#      naming it (RED before: started); CONTROLS: the priority 1 ask starts,
+#      the priority 5 ask starts once none is queued, an ask the placer
+#      already acked is not judged again
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -232,5 +237,30 @@ sw c-367 seat-dead SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
 eq "10. RED CONTROL this box retired the seat since its placement: the re-seat starts, exit 0 (FAILs before: 16)" 0 "$RC"
 has "10. ... saying why" "which closed since (retired at" "$(cat "$T_TMP/o")"
 unset LANE_FILE
+
+# ---- 11. PRIO-01 first (SPL-8310): a hand placement below priority 1 waits --------
+# Owner HUM-10 2026-12-17: "DO NOT ENTER INTO THE QUEUE live anything which is
+# not 1 IF THERE ARE PRIO-01 Not started". A priority 1 row queued (on any box,
+# held or not) refuses the claim of a priority 5 ask that no placer holds yet.
+prio() { jq -c --argjson p "$2" '. + {priority: $p}' <<<"$1"; }
+hub_reset "$(prio "$(row "$A1" claude:seat-p1 queued)" 1)" "$(prio "$(row "$A2" claude:seat-p5 queued)" 5)"
+sw c-371 seat-p5 SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "11. RED CONTROL a hand placement of the priority 5 ask while a priority 1 row is queued: exit 16 (FAILs before: 0)" 16 "$RC"
+check "11. ... no seat started" no_seat c-371
+eq "11. ... one REFUSED line naming the priority 1 row" \
+  "spawn-window: REFUSED seat-p5: ask 22222222 is priority 5: PRIO-01 first, priority-1 row(s) not started: 11111111 (claude:seat-p1) (SPL-8310) (hub claim, SPL-7233); nothing was spawned" \
+  "$(grep 'REFUSED' "$T_TMP/o")"
+eq "11. ... the ask stays queued, unclaimed" "queued  " "$(hub "$A2")"
+sw c-372 "" SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-b SPAWN_ASK_ID="$A2"
+eq "11. ... by its ask id (the far box's serve) too: exit 16" 16 "$RC"
+sw c-373 seat-p1 SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "11. CONTROL the priority 1 ask itself: exit 0" 0 "$RC"
+check "11. ... c-373 started" started c-373
+sw c-374 seat-p5 SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "11. CONTROL no priority 1 row queued any more (the one placing is started): the priority 5 ask starts, exit 0" 0 "$RC"
+check "11. ... c-374 started" started c-374
+hub_reset "$(prio "$(row "$A1" claude:seat-p1 queued)" 1)" "$(prio "$(row "$A2" claude:seat-p5 acked c-001@box-a)" 5)"
+sw c-375 seat-p5 SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "11. CONTROL an ask the placer already acked (it passed the placer's own gate): exit 0" 0 "$RC"
 
 t_done

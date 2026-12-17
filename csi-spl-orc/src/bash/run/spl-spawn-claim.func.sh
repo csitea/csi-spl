@@ -29,6 +29,9 @@
 # @description died at once on agy's quota, was closed and retired 5 min after
 # @description its placement, and its re-seat was refused twice by its ask.
 # @description A hub that does not answer the lane read proves nothing: refused.
+# @description PRIO-01 FIRST (SPL-8310, owner HUM-10 2026-12-17): an ask below
+# @description priority 1 that no placer holds yet is refused while a priority-1
+# @description row of the fleet waits queued, naming those rows (spl_spawn_claim_p1).
 # @description Exit: 0 ok, none or released; 3 refused; 1 the hub could not judge.
 # @param ASK_ID (optional) - the ask id, or its first 8 hex digits
 # @param CLAIM_SLUG (optional) - the placement slug to find the ask by, when ASK_ID is unset
@@ -58,7 +61,21 @@ do_spl_spawn_claim() {
     spl_spawn_claim_release "$id" "$by" "$row"
     return
   fi
+  spl_spawn_claim_p1 "$rows" "$row" || return 3
   spl_spawn_claim_ack "$id" "$by" "$(jq -r '.state' <<<"$row")"
+}
+
+# PRIO-01 FIRST (SPL-8310): an ask below priority 1 is not claimed while a
+# priority-1 row of the fleet waits queued (spl_spawn_q_p1_r; a prerequisite
+# its brief names in After: is exempt): one "claim refused" line naming them,
+# rc 1, the ask left as it is. A hand placement and a far box's serve are held
+# like the placer's line. An ask a placer already acked passed the placer's
+# own gate (spl_spawn_place_p1_hold) and is not judged again.
+spl_spawn_claim_p1() {  # ROWS ROW
+  [[ "$(jq -r '.state // ""' <<<"$2")" != acked ]] || return 0
+  spl_spawn_q_p1_r "$1" && spl_spawn_q_p1_holds "$2" || return 0
+  echo "claim refused ask $(jq -r '"\(.ask_id[0:8]) is priority \(.priority // 3)"' <<<"$2"): PRIO-01 first, priority-1 row(s) not started: $REPLY (SPL-8310)"
+  return 1
 }
 
 # The one open ask of ROWS whose placement slug is SLUG (its id), else a

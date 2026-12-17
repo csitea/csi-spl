@@ -1,0 +1,87 @@
+# Definition of Done: an issue is done only with evidence
+
+SPL-8208, epic SPL-2383, spec `csi-spl-doc/specs/135-work-process`.
+
+Owner HUM-10, t1 457d4cd2 (msg 864d29bd): a reader with a middle-level
+knowledge of the spool hub must grasp from the issue alone why it exists,
+what its scope is and when it is done. And t1 feb11733 (msgs 45d260ea,
+d8e4385b): "An issue cannot be marked as done if it has not received their
+review PASS and GO and it is not deployeed", "UNLESS the change is actually
+deployed the issue cannot be marked as done".
+
+## 1. The block
+
+Phase 1 keeps the Definition of Done in the issue's description, as
+`<name>: <value>` lines (owner msg 835e06b1). Later the lines get their own fields:
+
+```
+Definition of Done:
+- AC verified: <the test output, screenshot or log that proves each acceptance criterion>
+- Review passed: <the R7 verdict line: reviewer, PASS, msg id>
+- GO given: <the GO message id, after the PASS>
+- Checks green: <the CI run links of the sha>
+- Traceability complete: <the sha that cites the key and landed on master>
+- Deployed: <sha on master, dev and prd deploy lag, docs path>
+```
+
+- A line with no evidence holds `pending`. `pending`, an empty value, `-`,
+  `tbd`, `todo`, `none` and a bare `n/a` are not evidence, and neither is a
+  value whose first word is `pending`, `tbd`, `todo` or `none`
+  (`pending prd`, `none yet`).
+- A line that does not apply says why, in brackets:
+  `n/a (docs-only push, no deploy)`. An `n/a` with no brackets is no evidence.
+- The line names are matched case-insensitively. A `- [ ]` / `- [x]`
+  checkbox and `**bold**` are allowed.
+
+## 2. What enforces it
+
+| where | what it does |
+|---|---|
+| hub, `csi-spl-api/src/go/spool-hub-api/internal/hub/issue_dod.go` (`dodGate`, called from `updateIssue`) | a move to `done` of an issue whose description has the block is refused, `409 dod_incomplete`, naming the first line with no evidence and listing the rest; an edit that drops the block is refused, `409 dod_removed`. Epics and features are not gated: they close with their issues. Other moves (`wip`, `diss`, ...) are not gated. |
+| orc, `do_spl_issue_dod` (`csi-spl-orc/src/bash/run/spl-issue-dod.func.sh`, parse `csi-spl-orc/src/bash/scripts/issue-dod.py`) | writes the lines from `DOD_AC`, `DOD_REVIEW`, `DOD_GO`, `DOD_CHECKS`, `DOD_TRACE` and `DOD_DEPLOY`, and appends the block when the issue has none. `DOD_DEPLOY_SHA=<sha>` proves the Deployed line instead of taking it as text: `do_check_deploy_lag` (`GRACE_MINUTES=0`) must read every component `current` on dev AND prd, else exit 3 and the line is not written. With `DOD_CLOSE=1` it moves the issue to done once every line has evidence; a line still pending is named and the exit code is 3. |
+| orc, the closer `do_spl_issue_close_landed` | when the citing commit lands, it writes the `Traceability complete` line from the sha before the move to done. If the hub refuses with `dod_incomplete`, it comments the missing lines and records a `dod-wait` ledger row: not a failure, and its cursor moves on. That sha never retries the move. The lane closes the issue with `do_spl_issue_dod DOD_CLOSE=1`. |
+
+Not gated yet: an issue with no block. That is every issue filed before
+SPL-8208, and every issue filed by a path that does not write the block yet.
+The filing paths write it once SPL-8203's `spl_issue_attrs_append` (orc
+`do_spl_issue_create`) is on master. Until then, `do_spl_issue_dod` adds the
+block to an issue.
+
+## 3. A lane's landed result
+
+After the push has landed, CI is green, the review gave PASS and GO, and dev
+and prd serve the sha:
+
+```
+cd csi-spl-orc && ISSUE_REF=SPL-<n> \
+  DOD_AC='<test command -> result>' DOD_REVIEW='R7 PASS <reviewer> msg <id>' \
+  DOD_GO='GO msg <id>' DOD_CHECKS='<ci run url>' \
+  DOD_DEPLOY_SHA=<landed sha> DOD_DEPLOY='docs <path>' \
+  DOD_CLOSE=1 DRY_RUN=0 ./run -a do_spl_issue_dod
+```
+
+A dry run (`DRY_RUN=1`, the default) prints the new block and writes nothing.
+
+Until the owner rules on docs-only lands (no deploy, so no deploy lag to
+read), such an issue writes `DOD_DEPLOY='n/a (docs-only push, no deploy)'`.
+Issues with no block are not gated until the owner decides on them (dispatch
+holder, t1 457d4cd2).
+
+## 4. Tests
+
+- `csi-spl-api/src/go/spool-hub-api/internal/hub/issue_dod_test.go`
+  (`TestIssueDoDGate`): the refusal names the line, a missing line counts as
+  no evidence, `wip` and `diss` pass, evidence and the move in one patch pass,
+  dropping the block is refused, an issue with no block is not gated.
+- `csi-spl-api/src/go/spool-hub-api/internal/hub/issue_dod_parse_internal_test.go`
+  (`TestDoDBlockParseEdges`): the parse edges, as a table (name neighbours,
+  checkbox and bold, a colon in the evidence, empty, `n/a` with and without
+  its why, a placeholder word, CRLF, a heading, a head with text after it, a
+  line after the block ends).
+- `csi-spl-orc/src/bash/tests/spl-issue-dod.tst.sh`: append, set, close only
+  with full evidence (rc 3 otherwise), a bare `n/a` is no evidence, a dry run
+  writes nothing, `DOD_DEPLOY_SHA` writes the Deployed line only when dev and
+  prd both read `current` (cases 8, 9). Case 7 checks that the hub and the script list the same lines;
+  case 10 runs the hub's parse-edge table on the script.
+- `csi-spl-orc/src/bash/tests/spl-issue-close-landed.tst.sh` case 26: the
+  Traceability line, the `dod-wait` row, and no write for an issue with no block.

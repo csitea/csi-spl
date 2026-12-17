@@ -460,6 +460,9 @@ func (s *Server) updateIssue(ctx context.Context, tenant, actor string, number i
 	if ie != nil {
 		return store.Issue{}, ie
 	}
+	if ie := s.dodGate(ctx, is, tenant, number, p); ie != nil { // issue_dod.go, SPL-8208
+		return store.Issue{}, ie
+	}
 	loopBefore := s.topicLoopIssueBefore(ctx, tenant, number, p.Status != nil) // spec 182 4.2 step 12
 	out, err := is.UpdateIssue(ctx, tenant, number, p, actor, s.o.Now())
 	if ie := storeIssueErr(err); ie != nil {

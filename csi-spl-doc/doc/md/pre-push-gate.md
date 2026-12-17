@@ -586,9 +586,10 @@ other branch clears it. A slot already held is never taken back: the land
 waits for the first part to end. A waiter from a tree that still has the old
 `gate-slot.func.sh` and is already at the head of the queue does not yield:
 it is still served before the land turn. Several land tickets can wait at
-once, so a non-land waiter's wait is bounded only by
-`SPL_GATE_SLOT_WAIT_MAX` (3600 s), after which the rule above applies
-(`SLOT-BUSY` for a pre-push part, no slot for a direct suite run). Before
+once; a non-land waiter's wait behind them is bounded by the aging rule
+below, and in any case by `SPL_GATE_SLOT_WAIT_MAX` (3600 s), after which the
+rule above applies (`SLOT-BUSY` for a pre-push part, no slot for a direct
+suite run). Before
 SPL-7731, the lane holding the land SLOT
 queued its `orc-features` part 11th of 12 behind pre-gates of lanes that
 land later, and nothing landed for 2.5 h (2026-12-11, n=1). The waiting line
@@ -610,8 +611,26 @@ review check held back by the reserve waits like any busy wait (the same
 `all N gate slots ... busy` line, which then lists N - R holders) and counts
 toward `SPL_GATE_SLOT_WAIT_MAX`. A holder counts as a land turn by the
 `[land turn]` label in its `slot-<i>.who`. Test:
-`csi-spl-iac/src/bash/tests/gate-slot-land-prio.tst.sh` case 6 (red
-control: reserve 0, the review waiter takes the free slot) and case 7.
+`csi-spl-iac/src/bash/tests/gate-slot-land-prio.tst.sh` case 8 (red
+control 8c: reserve 0, the review waiter takes the free slot) and case 9.
+
+Land turns arrive back to back, so a waiter that is not the land turn could
+still wait its whole `SPL_GATE_SLOT_WAIT_MAX` and fail `SLOT-BUSY`: on one
+box, 2026-12-16 (n=10), review_ready checks of 4 lanes failed that way after
+the full 3600 s while land turns took every freed slot (16 tickets waiting
+at once). So tickets age (SPL-8277): a non-land ticket older than A seconds
+is served ahead of every land ticket that joined after it, A = cnf
+`env.prepush.gate_slot_age_sec` (default 1800 s, 30 min, when the row is
+absent; `SPL_GATE_SLOT_AGE_SEC` wins, for one run; 0 = off). Below A
+land-first holds as above, and a land ticket that joined before the aged
+one still goes first. The age is the ticket file's mtime, written once when
+the waiter joins. The reserve still applies: while it refuses non-land
+waiters, an aged ticket does not count ahead of a land waiter, so it never
+holds back a land it could not pass. The slot count and the land tier rules
+do not change. Test: `gate-slot-land-prio.tst.sh` case 10 (counting: a
+stream of 8 land turns holds an aged review ticket for at most 3 of them;
+10b: below A land still goes first; red control 10c: A=0, the stream holds
+it behind all 8) and cases 11-13.
 
 <a id="ws-doc-2a614fe9-783d-4d85-bc3f-8d6843822bcf"></a>
 The land slot (SPL-7602) is OFF by default since 2026-12-14 (owner order,

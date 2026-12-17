@@ -44,6 +44,17 @@
 # slot. N <= R (a 1-slot box) keeps the old behaviour, or reviews could never
 # run there. The non-land head of the line then waits like any busy wait.
 #
+# Aging (SPL-8277): land turns arrive back to back, so a non-land ticket got
+# no freed slot inside its SPL_GATE_SLOT_WAIT_MAX: on one box, 2026-12-16
+# (n=10), review_ready checks of 4 lanes failed SLOT-BUSY after the full
+# 3600 s while land turns took every freed slot (16 tickets at once). So a
+# non-land ticket older than A seconds (A = gate_slot_age_sec, default 1800;
+# 0 = off) is served ahead of every land ticket that joined AFTER it; land
+# tickets older than it still go first, and below A land-first holds. Its age
+# is the ticket file's mtime (written once, at join). The reserve still
+# applies: while it refuses non-land waiters, an aged ticket does not count
+# ahead of a land waiter, so it never holds back a land it could not pass.
+#
 # Re-entrant: a holder exports SPL_GATE_SLOT_HELD, and a run started under it
 # (the orc part runs orc's run-all-tests.sh) takes no second slot.
 # Off: SPL_GATE_SLOTS=0, or CI (GITHUB_ACTIONS=true), or no flock / no slot
@@ -315,6 +326,26 @@ _gs_land_reserve() {
   echo "$r"
 }
 
+# The aging cut A in seconds (see "Aging" above), first usable wins:
+# SPL_GATE_SLOT_AGE_SEC, cnf env.prepush.gate_slot_age_sec, 1800. 0 = off.
+_gs_age_sec() {
+  local a="${SPL_GATE_SLOT_AGE_SEC:-}" here
+  if [[ -n "$a" ]]; then
+    [[ "$a" =~ ^[0-9]+$ ]] && { echo "$a"; return 0; }
+    echo "gate-slot: WARN SPL_GATE_SLOT_AGE_SEC is '$a', not a whole number of seconds -- ignored" >&2
+  fi
+  here="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && cd ../../../.. && pwd)"
+  a="$(_gs_cnf_key "${SPL_GATE_SLOT_CNF:-$here/csi-spl-cnf/csi-spl/all.env.yaml}" gate_slot_age_sec)"
+  [[ "$a" =~ ^[0-9]+$ ]] || a=1800
+  echo "$a"
+}
+
+# <ticket> <cut epoch> -> rc 0 when the ticket joined at or before the cut
+_gs_q_aged() {
+  local m; m="$(stat -c %Y "$1" 2>/dev/null)" || return 1
+  (( m <= $2 ))
+}
+
 # <dir> <n> <land 0|1> -> rc 0 when a non-land waiter must leave the slot to
 # the land turns: N > R and the live non-land holders are already N - R
 _gs_reserve_full() {
@@ -386,21 +417,37 @@ _gs_q_join() {  # <dir> <waiter pid> <land 0|1> -> the ticket path on stdout
   tk="$1/q-$(printf '%012d' "$seq")$sfx"
   mv -f "$tmp" "$tk" && echo "$tk"
 }
-# <dir> <my ticket or ""> <land 0|1> -> "<ahead> <total>": the live tickets
-# served before mine (a land waiter: the older land tickets; any other: every
-# land ticket and the older others) and all live ones; drops the dead ones
-# (their waiter is gone)
+# <dir> <my ticket or ""> <land 0|1> [<n>] -> "<ahead> <total>": the live
+# tickets served before mine, and all live ones; drops the dead ones (their
+# waiter is gone). Before a land waiter: the older land tickets, and the
+# older aged non-land ones unless the reserve refuses a non-land waiter now
+# (checked when <n> is given). Before any other: the older non-land tickets
+# and every land ticket, except, once mine is aged, the land tickets that
+# joined after it (see "Aging" above).
 _gs_q_place() {
-  local f ahead=0 total=0 mine=0 land="${3:-0}"
+  local f ahead=0 total=0 mine=0 land="${3:-0}" age cut=0 myold=0 rok=-1
+  age="$(_gs_age_sec)"
+  (( age > 0 )) && cut=$(( $(date +%s) - age ))
+  (( cut > 0 && !land )) && [[ -n "$2" ]] && _gs_q_aged "$2" "$cut" && myold=1
   for f in "$1"/q-[0-9]*; do
     [[ -e "$f" ]] || continue
     if [[ "$f" != "$2" ]] && ! _gs_holder_live "$(cat "$f" 2>/dev/null)"; then rm -f "$f"; continue; fi
     total=$((total + 1))
     if [[ "$f" == "$2" ]]; then mine=1; continue; fi
     if [[ "$f" == *-land ]]; then
-      (( land && mine )) || ahead=$((ahead + 1))
-    elif (( !land && !mine )); then
-      ahead=$((ahead + 1))
+      if (( land )); then
+        (( mine )) || ahead=$((ahead + 1))
+      elif (( !(myold && mine) )); then
+        ahead=$((ahead + 1))
+      fi
+    elif (( !land )); then
+      (( mine )) || ahead=$((ahead + 1))
+    elif (( !mine && cut > 0 )) && _gs_q_aged "$f" "$cut"; then
+      if (( rok < 0 )); then
+        rok=1
+        [[ -n "${4:-}" ]] && _gs_reserve_full "$1" "$4" 0 && rok=0
+      fi
+      (( rok )) && ahead=$((ahead + 1))
     fi
   done
   echo "$ahead $total"
@@ -410,7 +457,7 @@ _gs_q_place() {
 # of the line (no live ticket ahead) tries; a newcomer with nobody waiting
 # tries before it takes a ticket, so a free box costs no ticket.
 _gs_poll() {  # <dir> <n>; reads the caller's land, reads and sets its tk, place
-  place="$(_gs_q_place "$1" "$tk" "$land")"
+  place="$(_gs_q_place "$1" "$tk" "$land" "$2")"
   if [[ "${place%% *}" == 0 ]] && _gs_try "$1" "$2"; then
     [[ -n "$tk" ]] && rm -f "$tk"; return 0
   fi
@@ -419,7 +466,7 @@ _gs_poll() {  # <dir> <n>; reads the caller's land, reads and sets its tk, place
     # subshell's, which is gone at once
     local me="$BASHPID"
     tk="$(_gs_q_join "$1" "$me" "$land")" || tk=""
-    place="$(_gs_q_place "$1" "$tk" "$land")"
+    place="$(_gs_q_place "$1" "$tk" "$land" "$2")"
   fi
   return 1
 }

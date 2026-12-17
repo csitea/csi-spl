@@ -29,15 +29,27 @@
 #   9. the reserve's source: SPL_GATE_SLOT_LAND_RESERVE, else cnf
 #      env.prepush.gate_slot_land_reserve (the repo's cnf reads 1), else 1;
 #      a bad env value is ignored with a WARN
+#  10. SPL-8277, aging, 1 slot, a land waiter joining every ~1.2 s:
+#      (a) counting: with SPL_GATE_SLOT_AGE_SEC=3 the stream of 8 land turns
+#      holds the review ticket r for at most 3 of them, r waits <= 6 s;
+#      (b) below the age cut land still goes first (A=60 s: L, joining
+#      after r, takes the free slot first); (c) RED CONTROL: age 0 (off),
+#      the same stream holds r behind all 8 (the defect)
+#  11. an aged review ticket never passes a land ticket older than it
+#  12. N=3, R=1, 2 review holders: the reserve refuses the aged review
+#      ticket, and a land waiter after it takes the free slot at once
+#  13. the age cut's source: SPL_GATE_SLOT_AGE_SEC, else cnf
+#      env.prepush.gate_slot_age_sec, else 1800; a bad env value WARNs
+#   RED CONTROL: GATE_SLOT_LIB=<the lib before SPL-8277> -> 10a FAILs.
 #   RED CONTROL: GATE_SLOT_LIB=<the lib before SPL-7731> -> 1 and 2 FAIL
 #   (the land waiter waits behind the three earlier tickets);
 #   GATE_SLOT_LIB=<the lib before SPL-8110> -> 6 FAILs (REFUSED at the cap).
 #   GATE_SLOT_LIB=<the lib before SPL-8230> -> 8 FAILs (r takes the free slot).
 #------------------------------------------------------------------------------
-# test-timeout: 180
+# test-timeout: 240
 set -uo pipefail
 unset SPL_GATE_SLOT_HELD SPL_GATE_SLOTS GITHUB_ACTIONS SPL_GATE_SLOT_CNF SPL_GATE_SLOT_WAIT_MAX \
-  SPL_GATE_SLOT_PRIO SPL_PUSH_MASTER_TOKEN SPL_PUSH_MASTER_STATE SPL_GATE_SLOT_LAND_RESERVE
+  SPL_GATE_SLOT_PRIO SPL_PUSH_MASTER_TOKEN SPL_PUSH_MASTER_STATE SPL_GATE_SLOT_LAND_RESERVE SPL_GATE_SLOT_AGE_SEC
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
 source "$APP_ROOT/csi-spl-orc/src/bash/tests/wait-event.inc.sh"
@@ -253,6 +265,117 @@ printf 'env:\n  prepush:\n    gate_slot_land_reserve: 2\n' >"$T/two.yaml"
 [[ "$(reserve_of SPL_GATE_SLOT_CNF="$T/two.yaml" SPL_GATE_SLOT_LAND_RESERVE=0)" == 0 ]] && pass "9: SPL_GATE_SLOT_LAND_RESERVE=0 wins over the cnf" || fail "9: the env 0 did not win"
 [[ "$(reserve_of SPL_GATE_SLOT_CNF="$T/two.yaml" SPL_GATE_SLOT_LAND_RESERVE=x)" == 2 ]] && grep -q WARN "$T/9.err" \
   && pass "9: a bad env value is ignored with a WARN, the cnf reads" || fail "9: a bad env value: $(reserve_of SPL_GATE_SLOT_CNF="$T/two.yaml" SPL_GATE_SLOT_LAND_RESERVE=x) $(cat "$T/9.err")"
+
+# 10-13. SPL-8277, aging: a non-land ticket older than A seconds
+# (SPL_GATE_SLOT_AGE_SEC) is served ahead of the land tickets that joined
+# after it. 1 slot, so the reserve plays no part (N <= R).
+# held_o <case> <name> [VAR=value]...: a waiter that, on the slot, appends its
+# name to order-<case>, writes <name>.in and holds it until <name>.go
+held_o() {
+  local c="$1" name="$2"; shift 2
+  env "$@" LIB="$LIB" D="$T" N="$name" C="$c" SPOOL_AGENT_ID="x-$name" bash -c '
+    . "$LIB"
+    gate_slot_acquire "fake $N"
+    echo "$N" >>"$D/order-$C"; touch "$D/$N.in"
+    while [[ ! -e "$D/$N.go" ]]; do sleep 0.1; done
+    gate_slot_release' >"$T/$c-$name.log" 2>&1 &
+  pids+=("$!")
+  wait_event 20 logs "$c-$name" 'busy' || fail "$c: waiter $name never queued: $(cat "$T/$c-$name.log")"
+}
+# stream <case> <age s>: the slot is held, the review waiter r queues, then a
+# stream of 8 land waiters: each joins BEFORE the holder ends, so a land
+# ticket newer than r waits at every free slot; each holds ~1.2 s. Sets
+# STREAM_N, the number of land waiters served before r (no subshell: fail
+# counts).
+stream() {
+  local c="$1" cur i t
+  export SPL_GATE_SLOT_AGE_SEC="$2" SPL_GATE_SLOT_DIR="$T/slots$c"
+  echo tok-1 >"$T/push/push.token"
+  holder "h$c"
+  waiter "$c" r
+  held_o "$c" "${c}L1" "${LAND[@]}"
+  cur="h$c"
+  for i in 2 3 4 5 6 7 8 9; do
+    (( i <= 8 )) && held_o "$c" "${c}L$i" "${LAND[@]}"
+    t="$(now_ms)"; wait_event 20 past "$t" 1200 || true
+    touch "$T/$cur.go"
+    cur="${c}L$((i - 1))"
+    wait_event 20 has "$cur.in" || fail "$c: $cur never got the slot: $(cat "$T/$c-$cur.log")"
+  done
+  touch "$T/$cur.go"
+  wait_event 30 count "$c" 9 || fail "$c: not every waiter got the slot: $(order "$c")"
+  STREAM_N="$(order "$c" | tr ' ' '\n' | grep -nx r | cut -d: -f1 | awk '{ print $1 - 1 }')"
+}
+waited_of() { grep -o 'got slot-[0-9]* after [0-9]*s' "$T/$1.log" | grep -o '[0-9]*s$' | tr -d s; }
+
+# 10a. counting: with A=3 s and a land waiter joining every >= 1.2 s, the
+# 3rd free slot comes >= 3.6 s after r joined, so r is served after at most
+# 3 land turns (fewer when the setup itself took time), while later land
+# turns still wait
+stream 10 3; n10="${STREAM_N:-99}"
+(( n10 <= 3 )) && pass "10a: a stream of 8 land turns held the aged review ticket for $n10 of them, then it went ahead of the rest ($(order 10))" \
+  || fail "10a: the review ticket waited behind $n10 land turns despite the age cut: $(order 10)"
+w10="$(waited_of 10-r)"
+(( ${w10:-999} <= 6 )) && pass "10a: r waited ${w10}s, under A + 3 s" || fail "10a: r waited ${w10:-?}s, want <= 6 s"
+
+# 10b. below the age cut land still goes first: A=60 s, r joins, then a land
+# waiter; the first free slot goes to the land waiter
+export SPL_GATE_SLOT_AGE_SEC=60 SPL_GATE_SLOT_DIR="$T/slots10b"
+holder h10b
+waiter 10b r
+waiter 10b L "${LAND[@]}"
+touch "$T/h10b.go"
+wait_event 30 count 10b 2 || fail "10b: not every waiter got the slot: $(order 10b)"
+[[ "$(order 10b)" == "L r" ]] && pass "10b: below the age cut the land waiter, joining after r, took the free slot first (L r)" \
+  || fail "10b: served $(order 10b), want L r"
+
+# 10c. RED CONTROL: A=0 (aging off) = the defect: the land stream holds r to
+# the end, all 8 land turns go first
+stream 10c 0; n10c="${STREAM_N:-99}"
+(( n10c == 8 )) && pass "10c: control: with aging off the same stream held r behind all $n10c land turns (the defect)" \
+  || fail "10c: control: with aging off r went after $n10c land turns, want 8: $(order 10c)"
+
+# 11. an aged review ticket never passes a land ticket OLDER than it
+export SPL_GATE_SLOT_AGE_SEC=2 SPL_GATE_SLOT_DIR="$T/slots11"
+holder h11
+held_o 11 L0 "${LAND[@]}"
+waiter 11 r11
+t11="$(now_ms)"; wait_event 20 past "$t11" 3200 || true
+touch "$T/h11.go"
+wait_event 20 has L0.in || fail "11: L0 never got the slot: $(cat "$T/11-L0.log")"
+touch "$T/L0.go"
+wait_event 20 count 11 2 || fail "11: not every waiter got the slot: $(order 11)"
+[[ "$(order 11)" == "L0 r11" ]] && pass "11: the aged review ticket stayed behind the older land ticket (L0 r11)" \
+  || fail "11: served $(order 11), want L0 r11"
+
+# 12. with the reserve full (N=3, R=1, 2 review holders) an aged review
+# ticket does not hold back a land waiter that joins after it
+export SPL_GATE_SLOTS=3 SPL_GATE_SLOT_AGE_SEC=1 SPL_GATE_SLOT_DIR="$T/slots12"
+holder h12a
+holder h12b
+waiter 12 r12
+t12="$(now_ms)"; wait_event 20 past "$t12" 2200 || true
+env "${LAND[@]}" LIB="$LIB" D="$T" SPOOL_AGENT_ID=x-L12 bash -c '
+  . "$LIB"; gate_slot_acquire "fake L12"; echo L12 >>"$D/order-12"; gate_slot_release' >"$T/12-L12.log" 2>&1 &
+pids+=("$!")
+wait_event 20 count 12 1 || fail "12: the land waiter never got the reserved slot: $(cat "$T/12-L12.log")"
+logs 12-L12 busy && fail "12: the land waiter waited behind the aged review ticket the reserve refuses" \
+  || pass "12: the reserve refused the aged review ticket, and the land waiter after it took the free slot at once"
+touch "$T/h12a.go"
+wait_event 20 count 12 2 || fail "12: r12 never got a slot after a review holder ended: $(order 12)"
+[[ "$(order 12)" == "L12 r12" ]] && pass "12: r12 got a slot once a review holder ended (L12 r12)" || fail "12: served $(order 12), want L12 r12"
+touch "$T/h12b.go"
+export SPL_GATE_SLOTS=1 SPL_GATE_SLOT_DIR="$T/slots"
+unset SPL_GATE_SLOT_AGE_SEC
+
+# 13. the age cut's source
+age_of() { env "$@" LIB="$LIB" bash -c '. "$LIB"; _gs_age_sec' 2>"$T/13.err"; }
+printf 'env:\n  prepush:\n    gate_slot_age_sec: 600 # ten minutes\n' >"$T/age.yaml"
+[[ "$(age_of SPL_GATE_SLOT_CNF="$T/no-key.yaml")" == 1800 ]] && pass "13: a cnf without the key reads the default 1800 s" || fail "13: no key reads $(age_of SPL_GATE_SLOT_CNF="$T/no-key.yaml")"
+[[ "$(age_of SPL_GATE_SLOT_CNF="$T/age.yaml")" == 600 ]] && pass "13: a cnf row of 600 reads 600" || fail "13: a cnf row of 600 reads $(age_of SPL_GATE_SLOT_CNF="$T/age.yaml")"
+[[ "$(age_of SPL_GATE_SLOT_CNF="$T/age.yaml" SPL_GATE_SLOT_AGE_SEC=0)" == 0 ]] && pass "13: SPL_GATE_SLOT_AGE_SEC=0 (off) wins over the cnf" || fail "13: the env 0 did not win"
+[[ "$(age_of SPL_GATE_SLOT_CNF="$T/age.yaml" SPL_GATE_SLOT_AGE_SEC=x)" == 600 ]] && grep -q WARN "$T/13.err" \
+  && pass "13: a bad env value is ignored with a WARN, the cnf reads" || fail "13: a bad env value: $(cat "$T/13.err")"
 
 [[ "$fails" -eq 0 ]] || { echo "gate-slot-land-prio: $fails failure(s)"; exit 1; }
 echo "gate-slot-land-prio: all passed"

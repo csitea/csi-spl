@@ -13,11 +13,21 @@
 # @description and prd (or no deploy), the issue link and a poll Keep / Overrule.
 # @description A landed lane's post opens with **Live**, so do_spl_desk_reply
 # @description proves its sha again before it sends (how-to-post.md rule 16).
-# @description One post per lane and issue key: the dir
-# @description $SPOOL_ROOT/dispatch/lane-end-post/<lane>.<KEY> is the record. A
-# @description post the hub or a desk gate refuses (exit 6..10) is final; any
-# @description other failure is tried again, LANE_END_TRIES runs at most, then
-# @description the holder gets one note. No post, one `skip` record: a lane on
+# @description One post per lane: the record is
+# @description $SPOOL_ROOT/dispatch/lane-end-post/<lane>.<KEY>.<generation>; the
+# @description generation is a marker file in the lane's own lifetime dir, so a
+# @description reused id starts its own record, and an ACCEPTED line counts only
+# @description for the generation whose pushes.log holds its ranges. A lane that
+# @description parked (blocked, onhold, diss) and is ACCEPTED later gets its
+# @description landed post too, which says it replaces the first.
+# @description The post goes to the newest person in the topic, else the first
+# @description HUM-<n> the brief names. A failed send is tried again, 10 min
+# @description apart, LANE_END_TRIES times; a topic where people talk to each
+# @description other (exit 9) is tried for LANE_END_WAIT_H hours. Every retry
+# @description first looks for its own poll in the topic, so a send whose answer
+# @description was lost is recorded, not repeated. A post given up or refused
+# @description for good (exit 6, 8, 10) sends the holder one note. No post, one
+# @description `skip` record: a lane on
 # @description another lane's issue, secret-class work, a relay / owner channel,
 # @description an unreadable brief (spl_lane_instr_lane_skip), a review seat, a
 # @description lane of a workspace's own repo, a brief with no topic. The brief's
@@ -30,9 +40,11 @@
 # @description lanes that ended before this action existed stay quiet.
 # @description LANE_END_POST=0 turns it off. Dry run unless DRY_RUN=0.
 # @description Rule: csi-spl-doc/doc/md/lane-issue-and-docs.md section 7.
-# @param LANE_END_LANE (optional) - a lane on this box the holder ACCEPTED by hand: post its end now (its last pushes.log sha); the other lanes are not looked at
+# @param LANE_END_LANE (optional) - a lane on this box the holder ACCEPTED by hand: post its end now (its last pushes.log sha), also after a final refusal; the other lanes are not looked at
 # @param LANE_END_POST (optional) - 1 (default) or 0 (off)
-# @param LANE_END_TRIES (optional) - runs a failing post or follow-up is tried, default 5
+# @param LANE_END_TRIES (optional) - times a failing post or follow-up is tried, default 5
+# @param LANE_END_RETRY_MIN (optional) - minutes between two tries, default 10
+# @param LANE_END_WAIT_H (optional) - hours a post waits for a topic where people talk to each other, default 24
 # @param LANE_END_MAX_AGE_H (optional) - an end older than this many hours is never posted (a box that gets the lease back after days), default 72
 # @param LANE_END_SEND (optional) - the sender script, default spawn-agents/scripts/spool-send.sh (tests)
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
@@ -47,8 +59,9 @@ do_spl_lane_end_post() {
   [[ "${LANE_END_POST:-1}" != 0 ]] || { do_log "INFO LANE_END_POST=0: no end posts"; return 0; }
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1"; return 1; }
   [[ -z "$one" || "$one" =~ ^[acgmq]-[0-9]{3}$ ]] || { do_log "FATAL LANE_END_LANE must be a bare lane id, got: '$one'"; return 1; }
-  [[ "${LANE_END_TRIES:-5}" =~ ^[1-9][0-9]?$ && "${LANE_END_MAX_AGE_H:-72}" =~ ^[1-9][0-9]{0,3}$ ]] ||
-    { do_log "FATAL LANE_END_TRIES must be 1..99 and LANE_END_MAX_AGE_H 1..9999"; return 1; }
+  [[ "${LANE_END_TRIES:-5}" =~ ^[1-9][0-9]?$ && "${LANE_END_MAX_AGE_H:-72}" =~ ^[1-9][0-9]{0,3}$ &&
+     "${LANE_END_RETRY_MIN:-10}" =~ ^(0|[1-9][0-9]{0,3})$ && "${LANE_END_WAIT_H:-24}" =~ ^(0|[1-9][0-9]{0,3})$ ]] ||
+    { do_log "FATAL LANE_END_TRIES must be 1..99, LANE_END_MAX_AGE_H 1..9999, LANE_END_RETRY_MIN and LANE_END_WAIT_H 0..9999"; return 1; }
   spl_lease_init ro || return 1
   spl_lease_conf
   holder="$(_spl_accepted_close_holder)" || return 0
@@ -60,7 +73,7 @@ do_spl_lane_end_post() {
   # the desk's inbox, its key and its issue calls belong to the desk's owner
   if hop_to="$(spl_desk_action_hop_to "$TENANT_ID" "$DESK_BOX")"; then
     spl_desk_action_hop do_spl_lane_end_post "$hop_to" "$TENANT_ID" "$DESK_BOX" "$holder" \
-      LANE_END_LANE LANE_END_POST LANE_END_TRIES LANE_END_MAX_AGE_H LANE_END_SEND; return $?
+      LANE_END_LANE LANE_END_POST LANE_END_TRIES LANE_END_MAX_AGE_H LANE_END_RETRY_MIN LANE_END_WAIT_H LANE_END_SEND; return $?
   fi
   # shellcheck source=../features/spawn-agents/lib/lane-issue.inc.sh
   . "$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh" || return 1
@@ -107,11 +120,12 @@ _spl_lane_end_cut() {
 
 # _spl_lane_end_rows ROOT LOG CUT: one TSV row per ended lane at or after CUT:
 # accepted <lane> <ts> <ranges> <life>, ended <lane> <ts> <status> <life>.
-# The ACCEPTED rows come first: a lane with both gets the landed post.
+# The ACCEPTED rows come first: a lane with both gets the landed post. Their
+# <life> is the generation that pushed the ranges, `-` when none here did.
 _spl_lane_end_rows() {
   local root="$1" log="$2" cut="$3" l ts ranges f st t d
   while IFS=$'\t' read -r l ts ranges; do
-    [[ -n "$l" ]] && printf 'accepted\t%s\t%s\t%s\t%s\n' "$l" "$ts" "$ranges" "$(spl_lane_issue_life "$root" "$l")"
+    [[ -n "$l" ]] && printf 'accepted\t%s\t%s\t%s\t%s\n' "$l" "$ts" "$ranges" "$(_spl_lane_end_bound "$root" "$l" "$ranges")"
   done < <(awk -v c="$cut" '$2 == "accepted-close" && $4 == "action=accepted" && $1 >= c {
       a = r = ""
       for (i = 5; i <= NF; i++) { if ($i ~ /^author=/) a = substr($i, 8); if ($i ~ /^ranges=/) r = substr($i, 8) }
@@ -125,6 +139,21 @@ _spl_lane_end_rows() {
   done
 }
 
+# _spl_lane_end_bound ROOT LANE RANGES -> the lifetime dir of the generation of
+# LANE whose pushes.log holds one of RANGES (a range is pushed once), else `-`.
+_spl_lane_end_bound() {
+  local d
+  for d in "$1/$2" "$1/.retired/$2".*; do
+    awk -v r="$3" 'BEGIN { n = split(r, a, ","); for (i = 1; i <= n; i++) if (a[i] != "") w[a[i]] = 1 }
+      $2 in w { f = 1; exit } END { exit !f }' "$d/lifetime/push-master/pushes.log" 2>/dev/null &&
+      { printf '%s\n' "$d/lifetime"; return 0; }
+  done
+  echo -
+}
+
+# _spl_lane_end_pushed LIFE: 0 when the lane pushed commits to master.
+_spl_lane_end_pushed() { grep -qE ' [0-9a-f]{40}\.\.[0-9a-f]{40}$' "$1/push-master/pushes.log" 2>/dev/null; }
+
 # _spl_lane_end_hand ROOT LANE: the `hand` row of a lane the holder ACCEPTED
 # itself (a lane Rule 2 did not judge): its ranges from its own pushes.log.
 _spl_lane_end_hand() {
@@ -136,44 +165,133 @@ _spl_lane_end_hand() {
 }
 
 # _spl_lane_end_one SRC LANE REF LIFE: the one post of a lane: its record dir,
-# the skip rules, the body, the send. Always 0: the next lane goes on.
+# the skip rules, then the send. Always 0: the next lane goes on.
 _spl_lane_end_one() {
-  local src="$1" lane="$2" ref="$3" life="$4" d gen key rec why topic body out rc=0 poll n
+  local src="$1" lane="$2" ref="$3" life="$4" d gen key mark rec why topic
+  if [[ "$life" == - ]]; then
+    rec="$LEP_DIR/$lane.unbound.${ref: -12}"
+    [[ "$LEP_DRY" == 1 || -e "$rec/skip" ]] && return 0
+    mkdir -p "$rec" && echo "no lane dir here pushed $ref" >"$rec/skip"
+    _spl_lane_end_log "$lane.unbound" skip "why=no_lane_dir_here_pushed_its_ranges"; return 0
+  fi
   d="${life%/lifetime}"; gen="${d##*/}"
   key="$(li_key_of_agent "${d%/*}" "$gen")" || { do_log "INFO $lane carries no issue key ($life): no end post"; return 0; }
-  rec="$LEP_DIR/$lane.$key"
-  [[ -e "$rec/post" || -e "$rec/skip" || -e "$rec/refused" ]] && return 0
+  mark="$(_spl_lane_end_mark "$life")" || { do_log "WARN $lane $key: cannot write $life/end-post-gen: no end post, it could go twice"; return 0; }
+  rec="$LEP_DIR/$lane.$key.$mark"
+  if [[ "$src" == ended ]]; then
+    [[ -d "$rec" ]] && return 0 # its landed post went, or is being tried
+    rec+=.ended
+  elif [[ "$(cat "$rec.ended/status" 2>/dev/null)" == "done" ]]; then return 0; fi
+  [[ -e "$rec/post" || -e "$rec/skip" ]] && return 0
+  if [[ "$src" != hand ]]; then
+    [[ -e "$rec/refused" ]] && return 0
+    (( $(date +%s) < $(cat "$rec/next" 2>/dev/null || echo 0) )) && return 0
+  fi
   topic="$(spl_lane_issue_topic "$life/brief.md")"
   if why="$(_spl_lane_end_skip "${d%/*}" "$gen" "$key" "$topic")"; then
     [[ "$LEP_DRY" == 1 ]] && { echo "PLAN $lane $key: no end post: $why"; return 0; }
     mkdir -p "$rec" && printf '%s\n' "$why" >"$rec/skip"
     _spl_lane_end_log "$lane.$key" skip "why=${why// /_}"; return 0
   fi
-  body="$(_spl_lane_end_body "$src" "$lane" "$key" "$ref" "$life" "$rec")" || { do_log "WARN $lane $key: no landed commit could be read: no end post yet"; rc=1; body=""; }
-  if [[ "$LEP_DRY" == 1 ]]; then echo "PLAN $LEP_HOLDER posts $lane's end ($key) in topic $topic:"; printf '%s\n' "$body"; return 0; fi
+  _spl_lane_end_send "$src" "$lane" "$key" "$ref" "$life" "$rec" "$topic"
+  return 0
+}
+
+# _spl_lane_end_mark LIFE -> the lane generation's id, made on first sight and
+# kept in its own lifetime dir, which a retirement moves whole.
+_spl_lane_end_mark() {
+  local f="$1/end-post-gen"
+  if [[ ! -s "$f" ]]; then
+    [[ "$LEP_DRY" == 1 ]] && { echo new; return 0; }
+    od -An -N4 -tx1 /dev/urandom | tr -d ' \n' 2>/dev/null >"$f" || return 1
+  fi
+  grep -xE '[0-9a-f]{8}' "$f"
+}
+
+# _spl_lane_end_send SRC LANE KEY REF LIFE REC TOPIC: build the body and post
+# it, or find the post of a try whose answer was lost.
+_spl_lane_end_send() {
+  local src="$1" lane="$2" key="$3" ref="$4" life="$5" rec="$6" topic="$7" body out="" rc=0 to="" poll=- seen
+  body="$(_spl_lane_end_body "$src" "$lane" "$key" "$ref" "$life" "$rec")" || { out="FATAL no landed commit could be read"; rc=1; }
+  if [[ "$LEP_DRY" == 1 ]]; then echo "PLAN $LEP_HOLDER posts $lane's end ($key) in topic $topic:"; printf '%s\n' "${body:-$out}"; return 0; fi
   mkdir -p "$rec" || return 0
   if (( rc == 0 )); then
-    out="$(DESK_TASK="$topic" DESK_TO='' DESK_KIND=result DESK_BODY="$body" DESK_BODY_FILE='' DESK_ACK=0 DRY_RUN=0 do_spl_desk_reply 2>&1 6<&- 8>&-)" || rc=$?
+    if seen="$(_spl_lane_end_seen "$topic" "$(grep -A1 -xF '```poll' <<<"$body" | tail -1)" "$(cat "$rec/sending" 2>/dev/null)")"; then
+      read -r poll to <<<"$seen"
+      [[ "$to" != - ]] || to="$(grep -oE '\bHUM-[1-9][0-9]*\b' "$life/brief.md" | sed -n 1p)"
+    else out="FATAL topic $topic could not be read from the hub"; rc=1; fi
   fi
-  if (( rc == 0 )); then
-    # sent: the record is written whatever the answer said, so it never goes twice
-    read -r poll topic < <(_spl_lane_end_sent "$topic" <<<"$out")
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$poll" "$topic" "$lane" "$key" \
-      "$(li_spec_from_file "$life/brief.md")" "$(li_epic_from_brief "$life/brief.md")" >"$rec/post"
-    if [[ "$poll" != - ]]; then printf '%s\n' "$lane.$key" >"$LEP_DIR/by-poll/$poll"
-    else do_log "WARN $lane $key: the desk named no msg id for the end post: an overrule of it is the holder's to act on"; fi
-    _spl_lane_end_log "$lane.$key" sent "topic=$topic poll=$poll"; return 0
+  if (( rc == 0 )) && [[ "$poll" == - ]]; then
+    if [[ -z "$to" ]]; then out="FATAL no person wrote in the topic and the brief names none"; rc=6
+    else
+      [[ -s "$rec/sending" ]] || date -u +%Y-%m-%dT%H:%M:%SZ >"$rec/sending"
+      out="$(DESK_TASK="$topic" DESK_TO="$to" DESK_KIND=result DESK_BODY="$body" DESK_BODY_FILE='' DESK_ACK=0 DRY_RUN=0 do_spl_desk_reply 2>&1 6<&- 8>&-)" || rc=$?
+      (( rc == 0 )) && read -r poll topic < <(_spl_lane_end_sent "$topic" <<<"$out")
+    fi
   fi
-  if (( rc >= 6 && rc <= 10 )); then
-    printf '%s\n' "$rc" >"$rec/refused"; _spl_lane_end_log "$lane.$key" refused "topic=$topic rc=$rc"; return 0
-  fi
-  # a desk gate read the title or the reason as a claim: the next try goes without them
-  grep -q 'nothing was sent' <<<"$out" && : >"$rec/plain"
-  n="$(_spl_lane_end_tries "$rec/tries")"
-  do_log "WARN $lane $key: the end post failed (rc $rc, try $n of ${LANE_END_TRIES:-5}): $(grep -m 1 FATAL <<<"$out" | cut -c1-200)"
-  (( n < ${LANE_END_TRIES:-5} )) && return 0
-  printf '%s\n' "$rc" >"$rec/refused"; _spl_lane_end_log "$lane.$key" gave-up "topic=$topic rc=$rc tries=$n"
-  _spl_lane_end_note "$topic" "lane-end-post (spec 206 R16): the end post of $lane ($key) failed $n times (rc $rc), nothing was posted: $(grep -m 1 FATAL <<<"$out" | cut -c1-200)"
+  (( rc == 0 )) || { _spl_lane_end_failed "$lane" "$key" "$rec" "$topic" "$rc" "$(grep -m 1 FATAL <<<"$out" | cut -c1-200)"; return 0; }
+  # sent: the record is written whatever the answer said, so it never goes twice
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$poll" "$topic" "$lane" "$key" \
+    "$(li_spec_from_file "$life/brief.md")" "$(li_epic_from_brief "$life/brief.md")" >"$rec/post"
+  [[ "$src" == ended ]] && printf '%s\n' "$ref" >"$rec/status"
+  if [[ "$poll" != - ]]; then printf '%s\n' "${rec##*/}" >"$LEP_DIR/by-poll/$poll"
+  else _spl_lane_end_note "$topic" "lane-end-post (spec 206 R16): the end of $lane ($key) is posted, but the desk named no msg id: an overrule of it files no issue by itself. Act on it by hand."; fi
+  _spl_lane_end_log "$lane.$key" sent "topic=$topic poll=$poll"
+}
+
+# _spl_lane_end_failed LANE KEY REC TOPIC RC WHY: try again later, or give up
+# and tell the holder once. 9 (people talk to each other there) passes by
+# itself, so it waits by the clock; 6, 8 and 10 are refusals for good.
+_spl_lane_end_failed() {
+  local lane="$1" key="$2" rec="$3" topic="$4" rc="$5" why="$6" n="" act=refused since
+  echo "$(( $(date +%s) + ${LANE_END_RETRY_MIN:-10} * 60 ))" >"$rec/next"
+  case "$rc" in
+    6|8|10) : ;;
+    9) since="$(date -d "$(cat "$rec/sending")" +%s)"
+       (( $(date +%s) - since < ${LANE_END_WAIT_H:-24} * 3600 )) && return 0
+       act=gave-up ;;
+    *) # a desk gate read the title or the reason as a claim: go without them
+       (( rc == 1 )) && [[ "$why" == *'nothing was sent'* ]] && : >"$rec/plain"
+       n="$(_spl_lane_end_tries "$rec/tries")"
+       do_log "WARN $lane $key: the end post failed (rc $rc, try $n of ${LANE_END_TRIES:-5}): $why"
+       (( n < ${LANE_END_TRIES:-5} )) && return 0
+       act=gave-up ;;
+  esac
+  printf '%s\n' "$rc" >"$rec/refused"
+  _spl_lane_end_log "$lane.$key" "$act" "topic=$topic rc=$rc${n:+ tries=$n}"
+  _spl_lane_end_note "$topic" "lane-end-post (spec 206 R16): no end post for $lane ($key), $act with rc $rc${n:+ after $n tries}: $why. Post it when it can go: LANE_END_LANE=$lane DRY_RUN=0 ./run -a do_spl_lane_end_post (a landed lane), or by hand."
+}
+
+# _spl_lane_end_seen TOPIC QUESTION SINCE -> `<msg id> <HUM-n>` of the topic as
+# the hub has it: the newest agent post since SINCE (ISO UTC, a first try's
+# time; empty: none) that holds the poll QUESTION, and the newest person who
+# wrote there; `-` for none. 1 when the topic cannot be read.
+_spl_lane_end_seen() {
+  local d out
+  d="$(spl_desk_dir "$TENANT_ID" "$DESK_BOX")" || [[ $? -eq 1 ]] || return 1
+  spl_host_spool >&2 || return 1
+  out="$(spl_desk_spool "$d" "$DESK_BOX" "$TENANT_ID" "$SPL_HUB_URL" -- hub-tail --task "$1" --json 2>/dev/null 6<&- 8>&-)" || return 1
+  python3 -c '
+import json, re, sys
+question, since = sys.argv[1:]
+U = r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+rows = []
+for l in sys.stdin:
+    try:
+        m = json.loads(l)
+    except ValueError:
+        continue
+    if isinstance(m, dict):
+        rows.append(m)
+rows.sort(key=lambda m: str(m.get("ts", "")))
+poll = who = "-"
+for m in rows:
+    frm, mid = str(m.get("from", "")), str(m.get("msg_id", ""))
+    if re.fullmatch(r"HUM-[0-9]+", frm):
+        who = frm
+    elif since and str(m.get("ts", ""))[:19] >= since[:19] and question in str(m.get("body", "")).split("\n") and re.fullmatch(U, mid):
+        poll = mid
+print(poll, who)' "$2" "$3" <<<"$out"
 }
 
 # _spl_lane_end_skip ROOT GEN KEY TOPIC -> why the lane gets no end post, 0;
@@ -197,7 +315,10 @@ _spl_lane_end_body() {
   title="$(grep -m1 -E '^#+ ' "$life/brief.md" | sed -E 's/^#+ +//; s/^(Lane )?[Bb]rief: *//' | cut -c1-160)"
   if [[ "$src" == ended ]]; then
     why="$(cut -f2 "$life/issue-end" | sed -n 1p | cut -c1-300)" q="end"
-    if [[ "$ref" == "done" ]]; then
+    if _spl_lane_end_pushed "$life"; then
+      if [[ "$ref" == "done" ]]; then printf '**Ended**: lane %s closed %s; its commits are on master.\n' "$lane" "$link"
+      else printf '**Ended, part landed** (%s): lane %s has commits on master for %s and stopped the rest of its work.\n' "$ref" "$lane" "$link"; fi
+    elif [[ "$ref" == "done" ]]; then
       printf '**Ended**: lane %s closed %s with no commit in this repository.\n' "$lane" "$link"
     else
       printf '**Ended without landing** (%s): lane %s stopped its work for %s.\n' "$ref" "$lane" "$link"
@@ -211,6 +332,7 @@ _spl_lane_end_body() {
       printf '**Live**: lane %s finished its work for %s. Commit `%s` is on master; no deploy: it changes no hub or web UI code.\n' "$lane" "$link" "${sha:0:12}"
     fi
   fi
+  [[ "$src" != ended && -e "$rec.ended/post" ]] && echo "This replaces the earlier post here that the lane had stopped."
   _spl_lane_end_quote "$rec" "$title"
   _spl_lane_end_quote "$rec" "${why:+Reason: $why}"
   how="its review PASS, its commits on master, CI and the deploy (ACCEPTED by spec 157 rule 2)"
@@ -311,7 +433,8 @@ _spl_lane_end_answers() {
   echo "$(( start - 120 ))" >"$LEP_DIR/answers.since"
   for rec in "$LEP_DIR"/*/overrule; do
     rec="${rec%/overrule}"
-    [[ -e "$rec/overrule" && ! -e "$rec/followup" && ! -e "$rec/followup-failed" ]] && _spl_lane_end_followup "$rec"
+    [[ -e "$rec/overrule" && ! -e "$rec/followup" && ! -e "$rec/followup-failed" ]] || continue
+    (( $(date +%s) < $(cat "$rec/followup-next" 2>/dev/null || echo 0) )) || _spl_lane_end_followup "$rec"
   done
   return 0
 }
@@ -352,27 +475,26 @@ EOF_PY
 
 # _spl_lane_end_followup REC: file the follow-up issue of an overruled end
 # once, say so in the topic, tell the holder. A failed filing is tried again
-# on the next run, LANE_END_TRIES at most, then the holder is told.
+# like a post; a retry first looks for the issue (its title names the answer),
+# so a filing whose answer was lost is not filed twice.
 _spl_lane_end_followup() {
-  local rec="$1" poll topic lane key spec epic msg from es new link out n rc=0
+  local rec="$1" poll topic lane key spec epic msg from es new="" link title out="" n rc=0
   # split on a non-blank: read folds empty tab fields
   IFS=$'\x1f' read -r poll topic lane key spec epic < <(tr '\t' '\037' <"$rec/post")
   IFS=$'\t' read -r msg from <"$rec/overrule"
   es="$(li_epic_spec "$spec" "$epic" 2>&1)" && { spec="${es%%$'\t'*}"; epic="${es#*$'\t'}"; }
-  # unset, not empty: a set ISSUE_* goes to the hub as a flag, empty or not
-  out="$(unset ISSUE_PARENT ISSUE_DESCRIPTION_FILE ISSUE_OWNER_GO ISSUE_LABELS ISSUE_ASSIGNEE ISSUE_PRIORITY ISSUE_LEVEL ISSUE_DEADLINE
-    ISSUE_TITLE="Overruled: the end of $lane ($key)" ISSUE_DISCUSSIONS="$topic" ISSUE_EPIC="$epic" ISSUE_KIND=issue \
-    ISSUE_STATUS=eval ISSUE_DESCRIPTION="Spec: $spec
-
-$from overruled the end of lane $lane on $key.
-
-- The end post: msg:$poll
-- The answer: msg:$msg
-- The issue it follows: $key
-
-Next step: ask $from what must change, then plan it." DRY_RUN=0 do_spl_issue_create 2>&1 6<&- 8>&-)" || rc=$?
-  new="$(_spl_lane_end_key <<<"$out")"
+  title="Overruled: the end of $lane ($key), answer ${msg:0:8}"
+  if [[ -e "$rec/filing" ]]; then
+    out="$(ISSUE_ASSIGNEE='' ISSUE_STATUS='' ISSUE_EPIC="$epic" ISSUE_LIMIT=500 DRY_RUN=0 do_spl_issue_list 2>&1 6<&- 8>&-)" || rc=$?
+    (( rc == 0 )) && new="$(_spl_lane_end_key "$title" <<<"$out")"
+  fi
+  if (( rc == 0 )) && [[ -z "$new" ]]; then
+    : >"$rec/filing"
+    out="$(_spl_lane_end_file "$title" "$topic" "$epic" "$spec" "$from" "$lane" "$key" "$poll" "$msg" 2>&1 6<&- 8>&-)" || rc=$?
+    new="$(_spl_lane_end_key <<<"$out")"
+  fi
   if (( rc != 0 )); then
+    echo "$(( $(date +%s) + ${LANE_END_RETRY_MIN:-10} * 60 ))" >"$rec/followup-next"
     n="$(_spl_lane_end_tries "$rec/followup-tries")"
     do_log "WARN $lane $key: the follow-up issue was not filed (rc $rc, try $n of ${LANE_END_TRIES:-5}): $(grep -m 1 FATAL <<<"$out" | cut -c1-200)"
     (( n < ${LANE_END_TRIES:-5} )) && return 0
@@ -389,16 +511,37 @@ Next step: ask $from what must change, then plan it." DRY_RUN=0 do_spl_issue_cre
   _spl_lane_end_note "$topic" "lane-end-post (spec 206 R16): $from overruled the end of $lane ($key) in topic $topic (msg $msg). Follow-up issue ${new:-filed, key not read} (eval). Act on it."
 }
 
-# _spl_lane_end_key, do_spl_issue_create's output on stdin -> the new key.
+# _spl_lane_end_file TITLE TOPIC EPIC SPEC FROM LANE KEY POLL MSG: file the
+# follow-up issue. Unset, not empty: a set ISSUE_* goes to the hub as a flag.
+_spl_lane_end_file() (
+  unset ISSUE_PARENT ISSUE_DESCRIPTION_FILE ISSUE_OWNER_GO ISSUE_LABELS ISSUE_ASSIGNEE ISSUE_PRIORITY ISSUE_LEVEL ISSUE_DEADLINE
+  ISSUE_TITLE="$1" ISSUE_DISCUSSIONS="$2" ISSUE_EPIC="$3" ISSUE_KIND=issue ISSUE_STATUS=eval DRY_RUN=0 \
+    ISSUE_DESCRIPTION="Spec: $4
+
+$5 overruled the end of lane $6 on $7.
+
+- The end post: msg:$8
+- The answer: msg:$9
+- The issue it follows: $7
+
+Next step: ask $5 what must change, then plan it." do_spl_issue_create
+)
+
+# _spl_lane_end_key [TITLE], an issue action's output on stdin -> the key of
+# the issue it created, or with TITLE of the listed issue with that title.
 _spl_lane_end_key() {
   python3 -c '
 import json, re, sys
 for l in sys.stdin:
     try:
         r = json.loads(l).get("result") or {}
-        k = str((r.get("issue", r) or {}).get("key", ""))
+        if sys.argv[1:]:
+            hits = [i for i in r.get("issues") or [] if i.get("title") == sys.argv[1]]
+        else:
+            hits = [r.get("issue", r) or {}]
+        k = str(hits[0].get("key", "")) if hits else ""
     except (ValueError, AttributeError):
         continue
     if re.fullmatch(r"[A-Z][A-Z0-9]{0,9}-[1-9][0-9]*", k):
-        print(k); break'
+        print(k); break' "$@"
 }

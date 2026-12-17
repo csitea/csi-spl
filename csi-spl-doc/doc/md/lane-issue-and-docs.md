@@ -413,19 +413,20 @@ no such post itself.
 
 | step | rule | code |
 |---|---|---|
-| 7.1 when | `do_spl_accepted_close` calls it after each run, on the machine that holds the dispatch lease. It reads the ends since the last look: `action=accepted` lines of `dispatch/automation.log`, and `lifetime/issue-end` files (1.5), also of retired lanes. Only lanes of that machine | `spl_lane_end_post_tick`, `_spl_lane_end_rows` |
-| 7.2 the post | the outcome, the sha, served on dev and prd (or "no deploy"), the issue link, what was and was not checked, and a poll Keep / Overrule. A landed lane's post opens with **Live**, so the desk proves the sha again before it sends | `_spl_lane_end_body`, `_spl_lane_end_tip` |
+| 7.1 when | `do_spl_accepted_close` calls it after each run, on the machine that holds the dispatch lease. It reads the ends since the last look: `action=accepted` lines of `dispatch/automation.log`, and `lifetime/issue-end` files (1.5), also of retired lanes. An ACCEPTED line counts for the generation whose `pushes.log` holds its ranges, never for a later lane with the same id. Only lanes of that machine | `spl_lane_end_post_tick`, `_spl_lane_end_rows`, `_spl_lane_end_bound` |
+| 7.2 the post | the outcome, the sha, served on dev and prd (or "no deploy"), the issue link, what was and was not checked, and a poll Keep / Overrule. A landed lane's post opens with **Live**, so the desk proves the sha again before it sends. A lane that pushed commits and parked the rest reads **Ended, part landed**. It goes to the newest person in the topic, else the first `HUM-<n>` of the brief | `_spl_lane_end_body`, `_spl_lane_end_tip` |
 | 7.3 the scan (S3) | the brief's title and the end's reason pass the scan of 6.3 or are left out; a text a desk gate refuses is left out of the next try | `_spl_lane_end_quote` |
-| 7.4 one per lane | the record `dispatch/lane-end-post/<lane>.<KEY>`: a lane with a post, a skip or a refusal gets no second one | `_spl_lane_end_one` |
+| 7.4 one per lane | the record `dispatch/lane-end-post/<lane>.<KEY>.<generation>` (the generation: `lifetime/end-post-gen`): a lane with a post, a skip or a refusal gets no second one. One exception: a lane that stopped (`blocked`, `onhold`, `diss`) and is ACCEPTED later gets its landed post, which says it replaces the first | `_spl_lane_end_one`, `_spl_lane_end_mark` |
 | 7.5 no post | a lane on another lane's issue, secret-class work, a relay or owner channel (6.2), a review seat, a lane of a workspace's own repo, a brief with no topic. One `action=skip` line in `automation.log` says why | `_spl_lane_end_skip` |
 | 7.6 an overrule | a person's answer O to that poll, in that topic, files ONE follow-up issue (`eval`) under the lane's epic and spec, names it in the topic and sends the holder a note. Keep is only recorded | `_spl_lane_end_answers`, `_spl_lane_end_followup` |
-| 7.7 a failure | a refusal of the hub or a desk gate (exit 6 to 10) is final. Anything else is tried on `LANE_END_TRIES` runs (5), then the holder gets one note. Nothing here changes an ACCEPTED or its exit code | `_spl_lane_end_one` |
+| 7.7 a failure | tried again every `LANE_END_RETRY_MIN` minutes (10), `LANE_END_TRIES` times (5). A topic where people talk to each other (exit 9) is tried for `LANE_END_WAIT_H` hours (24). Exit 6, 8 and 10 are final. Every post given up or refused sends the holder one note. A retry first looks for its own poll in the topic, and a follow-up filing for its own issue: a lost answer never makes a second one. Nothing here changes an ACCEPTED or its exit code | `_spl_lane_end_failed`, `_spl_lane_end_seen` |
 | 7.8 the first run | posts nothing: it writes `dispatch/lane-end-post/since`. An end older than `LANE_END_MAX_AGE_H` (72) is never posted | `_spl_lane_end_cut` |
 | 7.9 undo | `LANE_END_POST=0` in the cron's environment, or revert the row | `do_spl_lane_end_post` |
 
 A lane the holder ACCEPTED by hand has no `automation.log` line, so it gets no
 post by itself. The holder posts it: `cd csi-spl-orc && LANE_END_LANE=c-123
-DRY_RUN=0 ./run -a do_spl_lane_end_post` (a dry run prints the post).
+DRY_RUN=0 ./run -a do_spl_lane_end_post` (a dry run prints the post). The same
+command posts after a final refusal.
 
 Test: `csi-spl-orc/src/bash/tests/spl-lane-end-post.tst.sh`. Its red controls:
 two posts for one lane (planted: the record is not read); a post with no poll

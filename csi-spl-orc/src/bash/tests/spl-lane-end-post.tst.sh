@@ -5,8 +5,8 @@
 #          files ONE follow-up issue. A sandbox: its own SPOOL_ROOT (lease,
 #          automation.log, lane lifetimes), desk state dir and git origin.
 #          Stubs log what they were asked: do_spl_desk_reply (it runs the REAL
-#          poll check), do_spl_issue_create, the note sender, the deploy
-#          probe. No network, no hub, no live spool.
+#          poll check and the REAL topic picker), the hub's topic read, the
+#          issue create and list, the note sender, the deploy probe. No network, no hub, no live spool.
 #   Row R16's red controls:
 #     1. two posts for one lane: the next runs, an issue-end beside the
 #        ACCEPTED, a second ACCEPTED line and a run at the same time add none
@@ -23,6 +23,12 @@
 #     9. a failed filing is retried from its record, then the holder is told
 #    10. do_spl_accepted_close calls it (the wiring), its exit code unchanged
 #    11. a lane ACCEPTED by hand (LANE_END_LANE)
+#   The R7 findings on c4e0fd9bfe, each red there:
+#    W1. a reused lane id takes no ACCEPTED of the generation before it
+#    W2. parked, then ACCEPTED: the landed post too; pushed, then parked: not
+#        "without landing"
+#    W3. a topic with no person in the desk's inbox: the person is named
+#    W4. exit 9 waits, a final refusal tells the holder, a lost answer is found
 #   LANE_END_FUNC points the test at another copy of the action (red controls).
 #------------------------------------------------------------------------------
 # shellcheck disable=SC2319 # `[[ ... ]]; ok "label" $?`: the condition's rc is what is meant
@@ -61,7 +67,12 @@ fresh() {
   printf 'LEASE_ORCH=c-001\nLEASE_MACHINE=boxa\nLEASE_ENV=prd\nLEASE_TENANT=t1\nLEASE_DESK_BOX=boxa\n' >"$SP/dispatch/lease.conf"
   ago '10 hours' >"$REC/since"
   : >"$LOG"; : >"$T/notes.log"; : >"$T/issues.log"
+  tailmsg HUM-10 "please build it" >"$T/tail"
+  # the desk's inbox holds an agent's message of the topic, no person's
+  printf '[{"from":"c-777","task_id":"%s","msg_id":"m1","ts":"2026-12-17T10:00:00Z","body":"hi"}]\n' "$TOPIC" >"$T/recv"
 }
+# tailmsg <from> <body>: one line of the topic as the hub has it
+tailmsg() { python3 -c 'import json,sys; print(json.dumps({"from":sys.argv[1],"body":sys.argv[2],"ts":"2026-12-17T01:00:00Z","msg_id":"0b0b0b0b-0000-4000-8000-000000000001"}))' "$@"; }
 ago() { date -u -d "-$1" +%FT%TZ; }
 # lane <id> <key> [extra brief line]: a lane's lifetime with its brief and key
 lane() {
@@ -69,8 +80,11 @@ lane() {
   printf '# Lane brief: build the %s thing\n\nTopic: %s\nEpic: SPL-2398\nSpec: %s\n%s\n' "$2" "$TOPIC" "$SPEC" "${3:-}" >"$SP/$1/lifetime/brief.md"
   echo "$2" >"$SP/$1/lifetime/issue"
 }
-# accepted <id> <ranges> [age]: Rule 2's automation.log line
+# pushed <id> <range>: the lane's own record of a landed push
+pushed() { mkdir -p "$SP/$1/lifetime/push-master"; printf '%s %s\n' "$(ago '2 hours')" "$2" >>"$SP/$1/lifetime/push-master/pushes.log"; }
+# accepted <id> <ranges> [age]: the lane's push and Rule 2's automation.log line
 accepted() {
+  pushed "$1" "$2"
   printf '%s accepted-close 0a0a0a0a-0000-4000-8000-000000000001 action=accepted actor=c-002 task=dispatch-x author=%s reviewer=g-901 reviewed=%s landed=%s ranges=%s send_rc=0 reviewer_rc=0 audit_rc=0\n' \
     "$(ago "${3:-5 minutes}")" "$1" "$S2" "${2##*..}" "$2" >>"$LOG"
 }
@@ -84,7 +98,7 @@ answer() {
 # run [VAR=value]... : one action ($ACT, default the end post) in a fresh bash
 run() {
   # shellcheck disable=SC2016 # the script is single-quoted on purpose
-  env PROJ_PATH="$PROJ_ROOT" APP_PATH="$T/wt" SPOOL_ROOT="$SP" SPL_STATE_DIR="$T/state" DRY_RUN=0 LANE_END_SEND="$T/send.sh" \
+  env PROJ_PATH="$PROJ_ROOT" APP_PATH="$T/wt" SPOOL_ROOT="$SP" SPL_STATE_DIR="$T/state" DRY_RUN=0 LANE_END_RETRY_MIN=0 TAIL="$T/tail" RECV="$T/recv" LANE_END_SEND="$T/send.sh" \
     NOTE_LOG="$T/notes.log" ISSUE_LOG="$T/issues.log" POSTS="$T/posts" HUB_SHA="$S1" ACT="${ACT:-do_spl_lane_end_post}" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
@@ -95,17 +109,24 @@ run() {
     # like the real probe: a base that is no full sha is "cannot tell", all of it
     _spl_served_components() { [[ "$2" =~ ^[0-9a-f]{40}$ ]] || { echo "hub wui"; return 0; }; git -C "$1" rev-list "$2..$3" | grep "$HUB_SHA" >/dev/null && echo hub; return 0; }
     li_epic_spec() { printf "%s\t%s\n" "$1" "$2"; }
+    spl_host_spool() { return 0; }
+    spl_desk_spool() { [[ "${TAIL_RC:-0}" == 0 && "$*" == *" hub-tail --task "* ]] && cat "$TAIL"; }
+    do_spl_issue_list() { python3 -c "import json,sys; print(json.dumps({\"result\":{\"issues\":[{\"key\":\"SPL-9001\",\"title\":l.split(\" title=\")[1].split(\" desc=\")[0]} for l in open(sys.argv[1])]}}))" "$ISSUE_LOG"; }
     do_spl_desk_reply() {
       local n; n=$(( $(find "$POSTS" -type f | wc -l) + 1 ))
       [[ "${REPLY_RC:-0}" == 0 ]] || { echo "FATAL nothing was sent: stub"; return "$REPLY_RC"; }
+      spl_desk_pick_topic "$RECV" "${DESK_TO:-}" "$DESK_TASK" >/dev/null || { echo "FATAL the topic has no human message in this desk'"'"'s inbox"; return 1; }
       spl_desk_poll_check "$DESK_BODY" || return 1
       printf "%s %s %s\n%s\n" "$DESK_AGENT" "$DESK_TASK" "$DESK_KIND" "$DESK_BODY" >"$POSTS/$(printf %03d "$n")"
       [[ -z "${HOLD:-}" ]] || { : >"$HOLD.in"; read -r _ <"$HOLD"; }
+      python3 -c "import datetime,json,sys; print(json.dumps({\"from\":sys.argv[1],\"body\":sys.argv[2],\"ts\":datetime.datetime.utcnow().strftime(\"%Y-%m-%dT%H:%M:%SZ\"),\"msg_id\":\"%08d-aaaa-4aaa-8aaa-aaaaaaaaaaaa\" % int(sys.argv[3])}))" "$DESK_AGENT" "$DESK_BODY" "$n" 2>/dev/null >>"$TAIL"
+      [[ "${REPLY_LOST:-0}" == 0 ]] || { echo "FATAL the answer was lost"; return "$REPLY_LOST"; }
       printf "{\"task_id\":\"%s\",\"send\":{\"msg_id\":\"%08d-aaaa-4aaa-8aaa-aaaaaaaaaaaa\"}}\n" "$DESK_TASK" "$n"; }
     do_spl_issue_create() {
       [[ "${CREATE_RC:-0}" == 0 ]] || { echo "FATAL hub away"; return 1; }
       echo "CREATE as=$DESK_AGENT epic=$ISSUE_EPIC topic=$ISSUE_DISCUSSIONS title=$ISSUE_TITLE desc=$(tr "\n" "|" <<<"$ISSUE_DESCRIPTION")" >>"$ISSUE_LOG"
       spl_issue_field_args create | tr "\0" "\n" | grep -xE -- "--(parent|description-file|labels|assignee)" >>"$ISSUE_LOG.flags"
+      [[ -z "${CREATE_LOST:-}" ]] || { echo "FATAL the answer was lost"; return 1; }
       echo "{\"op\":\"create\",\"result\":{\"issue\":{\"key\":\"SPL-9001\"}}}"; echo "OK filed"; }
     "$ACT"' "$FUNC" >"$T/out" 2>&1
 }
@@ -188,7 +209,7 @@ fresh; ago '30 days' >"$REC/since"; lane c-906 SPL-16; ended c-906 diss x '80 ho
 run LANE_END_MAX_AGE_H=100; [[ "$(posts)" == 1 ]]; ok "6. ...and inside it, it is" $?
 fresh; lane c-906 SPL-16; ended c-906 diss x; run LANE_END_POST=0
 [[ "$(posts)" == 0 ]]; ok "6. LANE_END_POST=0 posts nothing" $?
-run DRY_RUN=1; [[ "$(posts)" == 0 && ! -e "$REC/c-906.SPL-16" && ! -s "$LOG" ]] && grep -q '^PLAN c-002 posts c-906' "$T/out"
+run DRY_RUN=1; [[ "$(posts)" == 0 && -z "$(find "$REC" -name 'c-906*')" && ! -s "$LOG" ]] && grep -q '^PLAN c-002 posts c-906' "$T/out"
 ok "6. the dry run prints the PLAN, sends and records nothing" $?
 printf 'c-002@boxb %s\n' "$(date +%s)" >"$SP/dispatch/lease"; run
 [[ "$(posts)" == 0 ]]; ok "6. the lease on another machine: no post" $?
@@ -196,9 +217,51 @@ printf 'c-002@boxb %s\n' "$(date +%s)" >"$SP/dispatch/lease"; run
 # --- 7. refused and failed sends ----------------------------------------------
 fresh; lane c-907 SPL-17; ended c-907 diss x; run REPLY_RC=10; run
 [[ "$(posts)" == 0 ]] && grep -q 'c-907.SPL-17 action=refused .*rc=10' "$LOG"; ok "7. a refusal (a paused topic) is final" $?
+[[ "$(lines "$T/notes.log")" == 1 ]] && grep -q 'no end post for c-907 (SPL-17), refused with rc 10' "$T/notes.log"; ok "W4. a final refusal tells the holder once" $?
 fresh; lane c-907 SPL-17; ended c-907 diss x; for _ in 1 2 3 4; do run REPLY_RC=1 LANE_END_TRIES=3; done; run
 [[ "$(posts)" == 0 && "$(lines "$T/notes.log")" == 1 ]] && grep -q 'action=gave-up .*tries=3' "$LOG"
 ok "7. a failing send is tried LANE_END_TRIES times, then the holder is told once" $?
+
+fresh; lane c-907 SPL-17; ended c-907 diss x; run REPLY_RC=1 LANE_END_RETRY_MIN=10; run LANE_END_RETRY_MIN=10
+[[ "$(posts)" == 0 ]]; ok "7. the next try waits LANE_END_RETRY_MIN" $?
+
+# --- the R7 findings ------------------------------------------------------------
+fresh; lane c-921 SPL-31; accepted c-921 "$S0..$S2"; run
+mkdir -p "$SP/.retired"; mv "$SP/c-921" "$SP/.retired/c-921.20261217T000000Z"; lane c-921 SPL-32; run; run
+[[ "$(posts)" == 1 ]]; ok "W1. a reused id gets no Live post from the ACCEPTED of the lane before it" $?
+pushed c-921 "$S1..$S2"; printf '%s accepted-close x action=accepted author=c-921 ranges=%s\n' "$(ago '1 minute')" "$S1..$S2" >>"$LOG"; run
+[[ "$(posts)" == 2 ]] && grep -q '^\*\*Live\*\*: lane c-921 .*SPL-32' "$T/posts/002"; ok "W1. ...and its own landing is still posted" $?
+fresh; lane c-921 SPL-31; accepted c-921 "$S0..$S1"; run
+mkdir -p "$SP/.retired"; mv "$SP/c-921" "$SP/.retired/c-921.20261217T000000Z"; lane c-921 SPL-31; accepted c-921 "$S1..$S2" '1 minute'; run; run
+[[ "$(posts)" == 2 ]]; ok "W1. a reused id on the SAME issue gets its own post" $?
+fresh; lane c-921 SPL-32; printf '%s accepted-close x action=accepted author=c-921 ranges=%s\n' "$(ago '1 minute')" "$S0..$S2" >>"$LOG"; run; run
+[[ "$(posts)" == 0 && "$(grep -c 'c-921.unbound action=skip' "$LOG")" == 1 ]]; ok "W1. an ACCEPTED whose ranges no lane dir here pushed: no post, one skip line" $?
+
+fresh; lane c-922 SPL-33; ended c-922 blocked "waits for SPL-1"; run; accepted c-922 "$S0..$S2" '1 minute'; run; run
+[[ "$(posts)" == 2 ]] && grep -q '^\*\*Live\*\*: lane c-922' "$T/posts/002" && grep -q '^This replaces the earlier post' "$T/posts/002"
+ok "W2. parked, then ACCEPTED: the landed post goes, once, and says it replaces the first" $?
+fresh; lane c-922 SPL-33; pushed c-922 "$S0..$S2"; ended c-922 blocked "the rest waits"; run
+[[ "$(posts)" == 1 ]] && grep -q '^\*\*Ended, part landed\*\* (blocked)' "$T/posts/001" && ! grep -qi 'without landing' "$T/posts/001"
+ok "W2. a lane that pushed and parked the rest is not told as without landing" $?
+
+fresh; lane c-923 SPL-34; ended c-923 diss x; run
+[[ "$(posts)" == 1 ]]; ok "W3. no person in the desk's inbox (the real picker): the topic's person is named" $?
+fresh; tailmsg c-777 hi >"$T/tail"; lane c-923 SPL-34 "Owner HUM-10: do it"; ended c-923 diss x; run
+[[ "$(posts)" == 1 ]]; ok "W3. no person in the topic: the one the brief names" $?
+fresh; tailmsg c-777 hi >"$T/tail"; lane c-923 SPL-34; ended c-923 diss x; run; run
+[[ "$(posts)" == 0 && "$(lines "$T/notes.log")" == 1 ]] && grep -q 'no person wrote' "$T/notes.log"; ok "W3. no person anywhere: the holder is told once" $?
+fresh; lane c-923 SPL-34; ended c-923 diss x; run TAIL_RC=1; [[ "$(posts)" == 0 ]] && run && [[ "$(posts)" == 1 ]]; ok "W3. an unreadable topic is tried again" $?
+
+fresh; lane c-924 SPL-35; ended c-924 diss x; for _ in 1 2 3; do run REPLY_RC=9 LANE_END_TRIES=2; done; run
+[[ "$(posts)" == 1 && ! -s "$T/notes.log" ]]; ok "W4. exit 9 (people talk to each other) passes by itself: the post goes later" $?
+fresh; lane c-924 SPL-35; ended c-924 diss x; run REPLY_RC=9 LANE_END_WAIT_H=0; run
+[[ "$(posts)" == 0 && "$(lines "$T/notes.log")" == 1 ]]; ok "W4. ...but not past LANE_END_WAIT_H: then the holder is told" $?
+for r in 1 7; do
+  fresh; lane c-924 SPL-35; accepted c-924 "$S0..$S2"; run REPLY_LOST="$r"; run
+  answer "$P1" "$TOPIC" HUM-10 "O — Overrule" 07070707; run
+  [[ "$(find "$T/posts" -type f -exec grep -l '^```poll' {} + | wc -l)" == 1 && "$(lines "$T/issues.log")" == 1 ]]
+  ok "W4. a sent post whose answer was lost (exit $r) is found, not repeated, and its Overrule files the issue" $?
+done
 
 # --- 8. overrule --------------------------------------------------------------
 fresh; lane c-908 SPL-18; accepted c-908 "$S0..$S2"; run
@@ -225,6 +288,10 @@ rm -f "${INBOX:?}/20261217T120000Z--HUM-10--05050505.json"; run
 fresh; lane c-909 SPL-19; accepted c-909 "$S0..$S2"; run
 answer "$P1" "$TOPIC" HUM-10 "O — Overrule" 06060606; for _ in 1 2 3; do run CREATE_RC=1 LANE_END_TRIES=2; done
 [[ "$(lines "$T/notes.log")" == 1 ]] && grep -q 'could not be filed after 2 tries' "$T/notes.log"; ok "9. after the last try the holder is told once" $?
+
+fresh; lane c-909 SPL-19; accepted c-909 "$S0..$S2"; run
+answer "$P1" "$TOPIC" HUM-10 "O — Overrule" 08080808; run CREATE_LOST=1; run
+[[ "$(lines "$T/issues.log")" == 1 ]] && grep -q 'action=overruled .*followup=SPL-9001' "$LOG"; ok "9. a filing whose answer was lost is found, not filed twice" $?
 
 # --- 10. the wiring -----------------------------------------------------------
 fresh; lane c-910 SPL-20; ended c-910 diss x

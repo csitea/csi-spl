@@ -68,11 +68,14 @@ Rule (3b), REBASE OFTEN (owner HUM-10, t1 feb11733 msg fe763590, poll
 an agent cannot answer the editor `-i` opens. Commit first: a rebase needs a
 clean tree, and `git stash` is never used, as the stash stack is shared by
 every worktree of the clone. No gate runs and nothing is pushed because of it
-(the land gate runs at landing, the push when the work is ready); a conflict
-is resolved by hand, never with `-X ours/theirs` (owner order relay
-d4d164af). `lane-behind-report.sh` marks a lane 5 min behind DUE
-(`LANE_BEHIND_MIN`), and the box cron row `lane-rebase`
-(`lane-rebase-tick.sh`, SPL-8237) rebases a clean lane itself.
+(the land gate runs at landing, the push when the work is ready). On a
+conflict the lane stops: `git rebase --abort`, then it posts `BLOCKED BY rebase
+conflict with <sha / lane> IN <your topic>, BECAUSE <files>` and sends the same
+line to the orchestrator (owner msg 4fd9909e, 2026-12-17 08:55Z); it never
+resolves the conflict by dropping someone else's commit.
+`lane-behind-report.sh` marks a lane 5 min behind DUE (`LANE_BEHIND_MIN`), and
+the box cron row `lane-rebase` (`lane-rebase-tick.sh`, SPL-8237) rebases a
+clean lane itself.
 
 <a id="ws-doc-f5d76ef1-437f-47c3-81f3-13d13194f468"></a>
 ### 2.1 Mode-only churn

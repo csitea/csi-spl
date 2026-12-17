@@ -17,20 +17,26 @@
 #                  published a sign-in the hub stored (gen = its generation)
 #                  stale     a sign-in the hub refused (a newer one is stored)
 #                  fetched   the hub's copy, written here by the replicator
+#                  unknown   a login from before this code (no login.state):
+#                            generation unknown; gen = the hub's stored
+#                            generation when the replicator first compared
+#                            them, at = that time (0 = not compared yet)
 #   hub.gen      the stored generation the box last read from the hub
 #
 # A new login here is a sign-in when the login before it was none or of
 # another account; with the same account it is a renewal and inherits the
 # generation, time and kind (a renewal of a pending sign-in is still that
-# sign-in). With no login.state yet (a box upgraded to this code) it is a
-# renewal of unknown generation: never a claim, so an upgrade cannot make a
-# stale box win.
+# sign-in). With no login.state yet (a box upgraded to this code) it is
+# unknown: never a claim (an upgrade cannot make a stale box win the push),
+# and never switched to a hub sign-in stored before the box first compared
+# them (an upgrade cannot make the hub's older copy win the pull, R7 W1); a
+# sign-in the hub stores after that (a higher generation) does switch it.
 
 # _arn_state <dir>: "<sha> <label> <gen> <at> <kind>" of login.state, or empty.
 _arn_state() {
   local l
   l="$(sed -n 1p "$1/login.state" 2>/dev/null)"
-  [[ "$l" =~ ^([0-9a-f]{12}|none)\ (acct-[0-9a-f]{8}|-)\ [0-9]+\ [0-9]+\ (none|renewal|signin|published|stale|fetched)$ ]] && printf '%s' "$l"
+  [[ "$l" =~ ^([0-9a-f]{12}|none)\ (acct-[0-9a-f]{8}|-)\ [0-9]+\ [0-9]+\ (none|renewal|signin|published|stale|fetched|unknown)$ ]] && printf '%s' "$l"
 }
 
 # _arn_put <dir> <dry> <sha> <label> <gen> <at> <kind>: write login.state (not in a dry run).
@@ -54,10 +60,10 @@ _arn_classify() {
   local st="$1" dry="$2" sha="$3" label="$4" now="$5" psha plabel pgen pat pkind
   read -r psha plabel pgen pat pkind <<<"$(_arn_state "$st")"
   if [[ "$psha" == "$sha" && "$plabel" == "$label" ]]; then printf '%s %s %s' "$pgen" "$pat" "$pkind"; return 0; fi
-  if [[ -z "$psha" ]]; then set -- 0 0 renewal
+  if [[ -z "$psha" ]]; then set -- 0 0 unknown
   elif [[ "$pkind" == none || "$plabel" != "$label" ]]; then set -- "$(_arn_hub_gen "$st")" "$now" signin
   elif [[ "$pkind" == signin ]]; then set -- "$pgen" "$pat" signin
-  else set -- "$pgen" "$pat" "$([[ "$pkind" == stale ]] && echo stale || echo renewal)"
+  else set -- "$pgen" "$pat" "$([[ "$pkind" == stale || "$pkind" == unknown ]] && echo "$pkind" || echo renewal)"
   fi
   _arn_put "$st" "$dry" "$sha" "$label" "$1" "$2" "$3"
   printf '%s %s %s' "$1" "$2" "$3"
@@ -81,24 +87,38 @@ _arn_published() {
 # account (CRED_ACCOUNT_SWITCH), else 0 with the reason on stderr. Records the
 # hub generation. The same account = 0 (the sync's newer-only rule holds).
 _arn_switch() {
-  local st="$1" fl fg lsha llabel psha plabel pgen pkind
+  local st="$1" fl fg lsha llabel psha plabel pgen pat pkind
   fl="$(jq -r '.account_label // empty' <<<"$3" 2>/dev/null)"; fg="$(jq -r '.signin_gen // 0' <<<"$3" 2>/dev/null)"
   [[ "$fg" =~ ^[0-9]+$ ]] || fg=0
   _arn_hub_gen "$st" "$4" "$fg" >/dev/null
   read -r lsha _ < <(spl_auth_replica_cred "$2" stat 2>/dev/null)
   llabel="$(spl_auth_replica_cred "$2" acct 2>/dev/null)"
   [[ "$llabel" =~ ^acct-[0-9a-f]{8}$ && "$fl" =~ ^acct-[0-9a-f]{8}$ && "$fl" != "$llabel" ]] || { echo 0; return 0; }
-  read -r psha plabel pgen _ pkind <<<"$(_arn_state "$st")"
+  read -r psha plabel pgen pat pkind <<<"$(_arn_state "$st")"
   if [[ "$psha" != "$lsha" || "$plabel" != "$llabel" ]]; then
     echo "auth-replicator: no account switch: the login here ($llabel) is not classified yet; the publisher's next tick does it" >&2; echo 0; return 0
   fi
   if [[ "$pkind" == signin ]]; then
     echo "auth-replicator: no account switch: the login here ($llabel) is a sign-in the hub has not stored yet; the publisher sends it first" >&2; echo 0; return 0
   fi
+  if [[ "$pkind" == unknown ]] && ! _arn_unknown_older "$st" "$4" "$psha" "$plabel" "$pgen" "$pat" "$fg" "$fl"; then echo 0; return 0; fi
   if [[ "$pkind" == stale ]] || ((pgen < fg)); then
     echo "auth-replicator: the hub holds the newer sign-in $fl (generation $fg, the login here $llabel generation $pgen): switching the account" >&2; echo 1; return 0
   fi
   echo "auth-replicator: no account switch: the login here ($llabel, generation $pgen) is not older than the hub's ($fl, generation $fg)" >&2; echo 0
+}
+
+# _arn_unknown_older <dir> <dry> <sha> <label> <gen> <at> <hub gen> <hub
+# label>: 0 when an unknown login here (from before this code) is older than
+# the hub's sign-in, i.e. the hub stored it after the first compare. The
+# first compare records the hub's generation as the baseline: no switch.
+_arn_unknown_older() {
+  if [[ "$6" == 0 ]]; then
+    _arn_put "$1" "$2" "$3" "$4" "$7" "$(date +%s)" unknown
+    echo "auth-replicator: no account switch: the login here ($4) is from before the newest-login code (generation unknown); the hub's sign-in $8 (generation $7) is no newer than it; a later sign-in switches it" >&2; return 1
+  fi
+  (($5 < $7)) && return 0
+  echo "auth-replicator: no account switch: the login here ($4) is from before the newest-login code; the hub's sign-in $8 (generation $7) is no newer than the hub's generation when the box first compared them ($5)" >&2; return 1
 }
 
 # _arn_fetched <dir> <user> <fetched sha> <fetch answer JSON> <dry>: the login
@@ -111,6 +131,31 @@ _arn_fetched() {
   fat="$(jq -r '.signed_in_at // empty' <<<"$4" 2>/dev/null | xargs -r -I{} date -u -d {} +%s 2>/dev/null)"
   [[ "$fl" =~ ^acct-[0-9a-f]{8}$ ]] || return 0
   _arn_put "$1" "$5" "$3" "$fl" "${fg:-0}" "${fat:-0}" fetched
+}
+
+# _arn_locked <fn> [args]: runs one publisher or replicator tick under the
+# box's one Auth Replicator tick lock (<state dir>/tick.lock, R7 W2): the two
+# crons never interleave, so a publish tick never classifies the copy the
+# replicator is writing (before its fetched.sha) as a sign-in. Held by a
+# holder process (flock -o ... tail --pid), never an fd of the tick: a child
+# the tick starts (the claude -p proof) cannot keep it. A dry run takes no
+# lock. Busy past AUTH_REPLICA_LOCK_WAIT_S (120; the cron's timeout is 240) s:
+# this tick skips, rc 0.
+_arn_locked() {
+  local st lock tok hp rc=0 lw="${AUTH_REPLICA_LOCK_WAIT_S:-120}" t0=$SECONDS
+  [[ "${DRY_RUN:-1}" == 0 ]] && st="$(spl_auth_replica_state_dir 2>/dev/null)" && mkdir -p "$st" 2>/dev/null || { "$@"; return; }
+  [[ "$lw" =~ ^[0-9]+$ ]] || lw=120
+  lock="$st/tick.lock"; tok="$BASHPID.$RANDOM.$SECONDS"
+  flock -w "$lw" -o -E 4 "$lock" bash -c 'printf "%s\n" "$2" >"$3"; exec tail --pid="$1" -s 0.2 -f /dev/null' _ "$BASHPID" "$tok" "$lock.holder" \
+    </dev/null >/dev/null 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
+  hp=$!
+  until grep -qxF "$tok" "$lock.holder" 2>/dev/null; do
+    kill -0 "$hp" 2>/dev/null && ((SECONDS - t0 < lw + 5)) && { sleep 0.05; continue; }
+    kill "$hp" 2>/dev/null; echo "auth-replica: busy: another tick holds $lock (waited ${lw}s): this tick skips"; return 0
+  done
+  "$@" || rc=$?
+  kill "$hp" 2>/dev/null; wait "$hp" 2>/dev/null
+  return "$rc"
 }
 
 # _arn_hub_newer <dir> <user>: 0 when the hub holds a newer sign-in of

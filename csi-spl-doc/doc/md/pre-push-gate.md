@@ -121,10 +121,12 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   - `tests <files>`: only outside files a unit test reads changed: only the
     tests that read them, directly or through a build module they import; no
     eslint, no typecheck.
-  - none: a `csi-spl-cnf/**.yaml|.yml` or a `.sh`/`.bash` file outside
-    `csi-spl-wui` never selects the wui part (`_pp_wui_never`); their own
-    parts check them. Before, the cnf-only push 50396ab263 ran
-    `PART wui PASS 109s` (n=1).
+    A `csi-spl-cnf/**.yaml|.yml` or a `.sh`/`.bash` file outside
+    `csi-spl-wui` is such an input too: it runs only its reader tests (e.g.
+    `all.env.yaml` -> `agent-split-kinds.test.mjs`,
+    `render-wui-firebase-json.sh` -> `hosting-cache.test.mjs`), never eslint
+    or typecheck; one no test reads selects no wui part. Before, the
+    cnf-only push 50396ab263 ran `PART wui PASS 109s` (n=1).
   A narrower run keys its own cache entry, never the full verdict. The full
   tier and CI workflow 10 still run the whole wui suite. Test:
   `check-pre-push-scope.tst.sh` case 22.

@@ -248,25 +248,19 @@ _pp_wui_content_free() {  # <repo-relative path>
   [[ "$1" == csi-spl-wui/tests/e2e/* || "$1" == csi-spl-wui/tests/bench/* ]]
 }
 
-# Outside csi-spl-wui, a cnf YAML file and a bash file never select the wui
-# part (SPL-8306, owner 2026-12-17: "YAML FILES changes in the cnf module ( aka
-# csi-spl-cnf ) MUST NOT be checked by those linnt rules checking", "NOR NY
-# BASH files changes"). Their own parts check them (cnf, iac, orc,
-# lint-shellcheck); CI workflow 10 still runs the whole wui suite.
-_pp_wui_never() {  # <repo-relative path>
-  [[ "$1" == csi-spl-wui/* ]] && return 1
-  [[ "$1" =~ ^csi-spl-cnf/.*[.](yaml|yml)$ || "$1" =~ [.](sh|bash)$ ]]
-}
-
 # The changed files that count for the wui part: all of them, minus an edit to
-# an e2e/bench file that exists on both sides (its name is unchanged), minus
-# _pp_wui_never.
+# an e2e/bench file that exists on both sides (its name is unchanged). A cnf
+# YAML or a bash file outside csi-spl-wui counts like any outside input: it
+# selects only the unit tests that read it (_pp_wui_scope "tests <f>"), never
+# eslint or typecheck (SPL-8306, owner 2026-12-17: "YAML FILES changes in the
+# cnf module ( aka csi-spl-cnf ) MUST NOT be checked by those linnt rules
+# checking", "NOR NY BASH files changes"; R7 c-688 W1/W2: dropping them
+# skipped their reader tests).
 _pp_wui_select() {  # <changed-list> <tree> <base>
   local changed="$1" tree="$2" base="$3" f mb
   mb="$(git -C "$tree" merge-base "$base" HEAD 2>/dev/null)" || mb="$base"
   while IFS= read -r f; do
     [[ -z "$f" ]] && continue
-    _pp_wui_never "$f" && continue
     if _pp_wui_content_free "$f" && [[ -e "$tree/$f" ]] \
        && git -C "$tree" cat-file -e "$mb:$f" 2>/dev/null; then
       continue

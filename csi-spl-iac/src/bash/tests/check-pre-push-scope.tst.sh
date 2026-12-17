@@ -575,12 +575,20 @@ for c in "json:csi-spl-wui/i18n/fi.json:nolint" \
   eq "22. a $n-only push ($f) -> wui scope '$want'" "$want" "$(_pp_wui_scope "$f" "$R")"
   eq "22. ... and the plan prints it" "wui-scope=$want" "$(plan22 "$R")"
 done
-# owner: a cnf YAML and a bash file never select it, though a wui test reads both
-for c in "cnf:csi-spl-cnf/csi-spl/all.env.yaml" "sh:csi-spl-orc/src/bash/scripts/fb.sh" "other-sh:csi-spl-orc/src/bash/scripts/other.sh"; do
-  n="${c%%:*}" f="${c#*:}"
+# owner: a cnf YAML and a bash file run no eslint and no typecheck, but the
+# unit tests that read them still run (R7 c-688 W1/W2); a .sh no test reads
+# selects no wui part
+for c in "cnf:csi-spl-cnf/csi-spl/all.env.yaml:tests cnf-read.test.mjs:run test:unit cnf-read.test.mjs" \
+         "sh:csi-spl-orc/src/bash/scripts/fb.sh:tests fb-render.test.mjs:run test:unit fb-render.test.mjs" \
+         "other-sh:csi-spl-orc/src/bash/scripts/other.sh:-:"; do
+  IFS=: read -r n f want calls <<<"$c"
   R="$ROOT/r22-$n"; mk22 "$R" >/dev/null 2>&1; echo x >>"$R/$f"; git -C "$R" add -A; git -C "$R" commit -qm "$n"
-  eq "22. a $n-only push ($f) -> no wui part at all" "no-wui-scope" "$(plan22 "$R")"
-  : >"$COUNT"; gate "$R"; eq "22. ... the gate never runs it" 0 "$(runs csi-spl-wui-unit)"
+  if [[ "$want" == - ]]; then
+    eq "22. a $n-only push ($f, no test reads it) -> no wui part" "no-wui-scope" "$(plan22 "$R")"
+  else
+    eq "22. a $n-only push ($f) -> only its reader test, no eslint, no typecheck" "wui-scope=$want" "$(plan22 "$R")"
+    eq "22. ... and the part runs only that test" "$calls" "$(part22 "$R" "$want")"
+  fi
 done
 R="$ROOT/r22-cnfjson"; mk22 "$R" >/dev/null 2>&1
 printf "const env = readFileSync(join(REPO, 'csi-spl-cnf/csi-spl/dev.env.json'), 'utf8')\n" >"$R/csi-spl-wui/tests/unit/csp.test.mjs"
@@ -588,8 +596,6 @@ echo '{}' >"$R/csi-spl-cnf/csi-spl/dev.env.json"; git -C "$R" add -A; git -C "$R
 echo '{"a":1}' >"$R/csi-spl-cnf/csi-spl/dev.env.json"; git -C "$R" commit -qam json
 eq "22. CONTROL: a cnf .json a wui test reads -> only that test, no eslint, no typecheck" "wui-scope=tests csp.test.mjs" "$(plan22 "$R")"
 R="$ROOT/r22-cnf"
-eq "22. cnf-only: only the test that reads the cnf, no eslint, no typecheck" "run test:unit cnf-read.test.mjs" "$(part22 "$R" "tests cnf-read.test.mjs")"
-eq "22. .sh-only: only the test importing the module that reads it" "run test:unit fb-render.test.mjs" "$(part22 "$R" "tests fb-render.test.mjs")"
 eq "22. locale .json: the unit suite minus eslint-gate, no typecheck" "run test:unit cnf-read.test.mjs fb-render.test.mjs other.test.mjs" "$(part22 "$R" nolint)"
 eq "22. CONTROL: a wui .mjs push runs the whole unit suite (eslint-gate in it) + typecheck, as before" $'run test:unit\nrun typecheck' "$(part22 "$R" full)"
 k_full="$(_PP_WUI_SCOPE=full _pp_key "$R" wui fast)"; k_cnf="$(_PP_WUI_SCOPE="tests cnf-read.test.mjs" _pp_key "$R" wui fast)"

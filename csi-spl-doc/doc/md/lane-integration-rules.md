@@ -65,9 +65,12 @@ Rule (3b), REBASE OFTEN (owner HUM-10, t1 feb11733 msg fe763590, poll
 `origin/master`, the lane rebases onto it every 5 min, not only before a push:
 `git fetch --all -p`, `git pull --rebase`, then a plain
 `git rebase origin/master` under the identity of rule (6). Plain, never `-i`:
-an agent cannot answer the editor `-i` opens. No gate runs on it (the land
-gate runs at landing); a conflict is resolved by hand, never with
-`-X ours/theirs`. `lane-behind-report.sh` marks a lane 5 min behind DUE
+an agent cannot answer the editor `-i` opens. Commit first: a rebase needs a
+clean tree, and `git stash` is never used, as the stash stack is shared by
+every worktree of the clone. No gate runs and nothing is pushed because of it
+(the land gate runs at landing, the push when the work is ready); a conflict
+is resolved by hand, never with `-X ours/theirs` (owner order relay
+d4d164af). `lane-behind-report.sh` marks a lane 5 min behind DUE
 (`LANE_BEHIND_MIN`), and the box cron row `lane-rebase`
 (`lane-rebase-tick.sh`, SPL-8237) rebases a clean lane itself.
 

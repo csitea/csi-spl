@@ -95,7 +95,7 @@ send_nudge() {
   local id="$1" stamp="$R/$1/lifetime/rebase-due" last body
   last="$(cat "$stamp" 2>/dev/null || true)"
   [[ "$last" =~ ^[0-9]+$ ]] && [ $(((now - last) / 60)) -lt "$every" ] && { echo "HELD $id nudged $(((now - last) / 60)) min ago"; return 0; }
-  body="REBASE-DUE: your branch is $3 commits behind origin/$br (behind for $4 min) and holds $2 unlanded. git fetch --all -p, git pull --rebase, then rebase onto origin/$br now (every 5 min), plain rebase with your commit identity, never -i; no gate on it; a conflict: stop and resolve it by hand (seed INTEGRATION (3b), owner HUM-10 t1 feb11733, SPL-8224)."
+  body="REBASE-DUE: your branch is $3 commits behind origin/$br (behind for $4 min) and holds $2 unlanded. Commit first (never git stash), then git fetch --all -p, git pull --rebase and rebase onto origin/$br now (every 5 min), plain rebase with your commit identity, never -i; no gate and no push for it; a conflict: stop and resolve it by hand (seed INTEGRATION (3b), owner HUM-10 t1 feb11733, SPL-8224)."
   local send=(bash "$_here/spool-send.sh")
   [ -z "${LANE_BEHIND_SEND:-}" ] || send=("$LANE_BEHIND_SEND")
   if "${send[@]}" --from "${LANE_BEHIND_FROM:-${SPOOL_ORCHESTRATOR_ID:-$(spl_role_seat 1)}}" \

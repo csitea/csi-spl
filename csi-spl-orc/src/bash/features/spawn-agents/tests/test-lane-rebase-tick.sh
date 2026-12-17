@@ -221,6 +221,56 @@ has "another owner's lane gated by the tick's user is seen" "SKIP c-063 its chec
 eq "c-063 is untouched" "${h0[c-063]}" "$(git -C "$W/c-063" rev-parse HEAD)"
 has "the summary counts them" "lanes=4 rebased=0 skipped=3 conflicts=0 overlaps=0" "$out"
 chmod u+w "$W/c-062/sub"
+# SPL-8296 R7 r2 W1: the agent edits DURING the replay (a post-checkout hook
+# fires once, after the rebase checked out the trunk, before it picks the
+# lane's commits): c-064 re-saves its own file (untracked on the trunk), c-065
+# edits a tracked file, c-066 stages that edit. W2: c-067's agent starts its
+# own rebase (stopped on a conflict) after the tick looked.
+for id in c-064 c-065 c-066 c-067; do
+  g clone -q "$O" "$W/$id" && g -C "$W/$id" checkout -qb "$id-work" && commit "$W/$id" "$id.txt" "$id"
+  printf '%s\tclaude\t%%%s\t%s\t20261216T100000Z\n' "$id" "${id#c-}" "$W/$id"
+done >"$SPOOL_ROOT/registry.tsv"
+commit "$W/c-067" shared.txt lane67
+commit "$T_TMP/seed" shared.txt four && commit "$T_TMP/seed" five.txt five && g -C "$T_TMP/seed" push -q origin master
+hook() {  # DIR SHELL: SHELL once, on the first checkout after now
+  printf '#!/bin/sh\n[ -e .git/hook-done ] && exit 0\ntouch .git/hook-done\n%s\n' "$2" >"$1/.git/hooks/post-checkout"
+  chmod +x "$1/.git/hooks/post-checkout"
+}
+hook "$W/c-064" 'echo agent-edit >>c-064.txt'
+hook "$W/c-065" 'echo agent-edit >>base.txt'
+hook "$W/c-066" 'echo agent-edit >>base.txt && git add base.txt'
+printf '%s own\n' "$W/c-067" >"$RACE"
+cat >"$RB/git" <<EOF
+#!/usr/bin/env bash
+w=""; [ "\$1" != -C ] || w="\$(awk -v d="\$2" '\$1 == d { print \$2 }' "$RACE")"
+case " \$* " in *" rebase -q --no-autostash origin/master "*) ;; *) w="" ;; esac
+[ "\$w" != own ] || $(command -v git) -C "\$2" -c user.name=A -c user.email=a@example.com rebase -q origin/master >/dev/null 2>&1
+exec $(command -v git) "\$@"
+EOF
+for id in c-064 c-065 c-066 c-067; do git -C "$W/$id" fetch -q --all; h0[$id]="$(git -C "$W/$id" rev-parse HEAD)"; done
+: >"$SENT"
+out="$(PATH="$RB:$B:$PATH" LANE_REBASE_NOW=$((t0 + 1800)) bash "$R" 2>&1)"; rc=$?
+eq "a tick over lanes edited during the replay exits 0" 0 "$rc"
+for id in c-064 c-065 c-066; do
+  has "$id's stopped rebase over the agent's edit is a SKIP" "SKIP $id its tree changed while the tick ran (rebase onto origin/master stopped" "$out"
+  eq "$id: no rebase left behind" no "$([ -e "$W/$id/.git/rebase-merge" ] && echo yes || echo no)"
+  eq "$id's branch is where it was" "${h0[$id]}" "$(git -C "$W/$id" rev-parse "$id-work")"
+done
+has "c-064's re-saved file keeps the edit" "agent-edit" "$(cat "$W/c-064/c-064.txt")"
+has "c-064's checkout refused over its file: HEAD left detached, said so" "SKIP c-064 its tree changed while the tick ran (rebase onto origin/master stopped, the change kept, HEAD DETACHED at" "$out"
+has "and its lane is told how to get back" "--to c-064 --kind note --no-ask --body REBASE-STOPPED:" "$(cat "$SENT")"
+for id in c-065 c-066; do
+  has "$id is undone without a reset" "SKIP $id its tree changed while the tick ran (rebase onto origin/master stopped, undone without a reset: HEAD ${h0[$id]:0:10}, the change kept)" "$out"
+  eq "$id HEAD is what it was" "${h0[$id]}" "$(git -C "$W/$id" rev-parse HEAD)"
+  has "$id's edit is kept" "agent-edit" "$(cat "$W/$id/base.txt")"
+done
+eq "c-065's unstaged edit stays unstaged" " M base.txt" "$(git -C "$W/c-065" status --porcelain --untracked-files=no)"
+eq "c-066's staged edit stays staged" "M  base.txt" "$(git -C "$W/c-066" status --porcelain --untracked-files=no)"
+has "the agent's own rebase is never ended" "SKIP c-067 its own rebase started while the tick ran (rebase onto origin/master refused, nothing written)" "$out"
+eq "c-067's own rebase is still there" yes "$([ -d "$W/c-067/.git/rebase-merge" ] && echo yes || echo no)"
+eq "c-067's conflict is still there" "UU shared.txt" "$(git -C "$W/c-067" status --porcelain --untracked-files=no)"
+hasnt "none of them is a CONFLICT" "CONFLICT" "$out"
+has "the summary counts them" "lanes=4 rebased=0 skipped=4 conflicts=0 overlaps=0" "$out"
 eq "a bad cadence is refused" 64 "$(LANE_REBASE_EVERY_MIN=x bash "$R" >/dev/null 2>&1; echo $?)"
 eq "a bad argument is refused" 64 "$(bash "$R" --now >/dev/null 2>&1; echo $?)"
 t_done

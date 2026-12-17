@@ -3167,7 +3167,7 @@ mkdir -p "$T/pc/spool/dispatch/wd/ctx1/g-874"; echo 'HIT S2 kind=limit You hit y
 p42c pr42c-c861-reviewer grok a-875
 rm -rf "$T/pc/spool/dispatch/wd/ctx1/g-874"
 [[ "$(st42c)" == "done placed: a-875@box-desk" && "$(lv42c)" == "agy" ]] &&
-  grep -q "review seat placed as grok, launched as agy: grok out: g-874 S2 kind=limit .*nobody is asked (SPL-8301)" <<<"$out" &&
+  grep -q "review seat placed as grok, goes on as agy: grok out: g-874 S2 kind=limit .*nobody is asked (SPL-8301)" <<<"$out" &&
   pass "42c.4 a fresh S2 kind=limit verdict on a g- lane: the grok seat launches as agy, grok never tried" ||
   fail "42c.4 want agy only, placed: $(st42c) | launches: $(lv42c) | $out"
 p42c pr42c-c861-reviewer grok c-876 LAUNCH_HOLD_VENDORS="grok agy claude"
@@ -3181,6 +3181,69 @@ p42c pr42c-code grok c-877 LAUNCH_HOLD_VENDORS=grok
   pass "42c.6 control: a coding row placed as grok, grok held -> it holds, no other vendor launched" ||
   fail "42c.6 control: $(st42c) | launches: $(lv42c) | $out"
 jq '(.[] | select(.state == "queued")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+
+# 42d. SPL-8301 R7 (c-293, W1 and W2 on 14e8ec28c). The vendor of a review seat
+# is judged on the box it launches on, before the pin and the agy box holds:
+#   1. grok pinned to sat, sat at grok's weekly mark -> agy on sat (W1)
+#   2. agy pinned to sat, sat's agy at its limit -> grok on sat (W1)
+#   3. as 1, sat's agy at its limit too -> claude on sat, never agy (W2)
+#   4. unpinned, the launcher holds grok, the pick names sat, sat's agy at its
+#      limit, this box's agy in -> agy on this box (W2)
+#   5. as 4, this box full -> claude, never agy
+#   6. pinned to sat, every step out there -> no launch, queued, the why kept
+#   CONTROL 7: a coding row pinned as in 1 -> held, no other vendor
+# RED on 14e8ec28c: 1, 2, 3 hold; 4 launches agy with no SPAWN_BOX, 5 too.
+cat >"$T/bin/pick-pin42" <<'STUB'
+#!/usr/bin/env bash
+k="${BOX_PICK_KIND:-}"; w="${k:+  $k weekly 10%}"
+[[ " ${OUT42:-} " != *" $k "* || -z "$k" ]] || w="  $k weekly 100% >= 90%: not picked"
+echo "BOX sat  load5 1.0  cpus 16  6%  under  band 70..90 (box)$w"
+echo "BOX box-desk  load5 1.0  cpus 16  ${DESK42:-6%  under}  band 50..85 (box)"
+echo "pick=sat reason=sat is under its band"
+STUB
+chmod +x "$T/bin/pick-pin42"
+L42="$(load '["a-958","c-394"]')"
+t42d() { p42c "$@" SPAWN_PLACE_PICK_CMD="$T/bin/pick-pin42" SPAWN_PLACE_LOAD_CMD="$T/bin/load" LOAD_JSON="$L42"; }
+lb42d() { awk '{ b = "-"; if (match($0, /SPAWN_BOX=[^ ]+/)) b = substr($0, RSTART + 10, RLENGTH - 10); printf "%s%s@%s", (NR > 1 ? " " : ""), $1, b }' "$T/launch.log"; }
+clr42d() { jq '(.[] | select(.state == "queued")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"; }
+agyout42() { mkdir -p "$WDM"; wdmsg a-958 sat $(( $(date +%s) + 155 * 3600 )) $(( $(date +%s) - 60 )); }
+rm -rf "$WDM"
+t42d hand-sat-pr42c-c861-reviewer grok a-881 OUT42=grok
+[[ "$(st42c)" == "done placed: a-881@box-desk" && "$(lb42d)" == "agy@sat" ]] &&
+  grep -q "review seat placed as grok, goes on as agy: grok out: box sat grok weekly 100%" <<<"$out" &&
+  pass "42d.1 a grok review seat pinned to sat at grok's weekly mark: launched as agy on sat" ||
+  fail "42d.1 want agy@sat: $(st42c) | $(lb42d) | $out"
+clr42d; agyout42
+t42d hand-sat-pr42c-c861-reviewer agy g-882
+[[ "$(st42c)" == "done placed: g-882@box-desk" && "$(lb42d)" == "grok@sat" ]] &&
+  pass "42d.2 an agy review seat pinned to sat, sat's agy at its limit: launched as grok on sat" ||
+  fail "42d.2 want grok@sat: $(st42c) | $(lb42d) | $out"
+clr42d
+t42d hand-sat-pr42c-c861-reviewer grok c-883 OUT42=grok
+[[ "$(st42c)" == "done placed: c-883@box-desk" && "$(lb42d)" == "claude@sat" ]] &&
+  pass "42d.3 grok and agy both out on the pinned box: claude on sat, agy never launched there" ||
+  fail "42d.3 want claude@sat: $(st42c) | $(lb42d) | $out"
+clr42d
+t42d pr42c-c861-reviewer grok a-884 LAUNCH_HOLD_VENDORS=grok
+[[ "$(st42c)" == "done placed: a-884@box-desk" && "$(lb42d)" == "grok@- agy@box-desk" ]] &&
+  pass "42d.4 unpinned, grok held by the launcher, the pick names sat with its agy at its limit: agy on box-desk, whose agy is in" ||
+  fail "42d.4 want grok@- agy@box-desk: $(st42c) | $(lb42d) | $out"
+clr42d
+t42d pr42c-c861-reviewer grok c-885 LAUNCH_HOLD_VENDORS=grok DESK42="180%  full"
+[[ "$(st42c)" == "done placed: c-885@box-desk" && "$(lb42d)" == "grok@- claude@-" ]] &&
+  pass "42d.5 as 42d.4 with box-desk full: claude, no agy launch on sat" ||
+  fail "42d.5 want grok@- claude@-: $(st42c) | $(lb42d) | $out"
+clr42d
+t42d hand-sat-pr42c-c861-reviewer grok c-886 OUT42="grok claude"
+[[ "$(st42c)" == "queued " && -z "$(lb42d)" ]] && grep -q "grok weekly 100%" "$T/pc/spool/asks/.place.wait" &&
+  pass "42d.6 every step out on the pinned box: nothing launched, queued, the why in .place.wait" ||
+  fail "42d.6 want queued, no launch: $(st42c) | $(lb42d) | $out"
+clr42d; rm -rf "$WDM"
+t42d hand-sat-pr42c-code grok c-887 OUT42=grok
+[[ "$(st42c)" == "queued " && -z "$(lb42d)" ]] &&
+  pass "42d.7 control: a coding row pinned to sat at grok's weekly mark: held, no other vendor" ||
+  fail "42d.7 control: $(st42c) | $(lb42d) | $out"
+clr42d
 
 # 42b. SPL-7604 (owner HUM-10, t1 bc110159, msgs 6bc5e849, b846aec4): the data
 # rule at enqueue. A placement whose kind is secret or orchestration, or whose
@@ -3310,9 +3373,10 @@ grep -qx "claude auto $T $T/briefs/p44-reviewer.md p44-reviewer SPAWN_BOX=sat" "
   pass "44b. CONTROL a logged review seat pinned to sat at claude weekly 94% (under the seats' 95%): placed on sat, the pick ran with BOX_PICK_REVIEW_SEAT=1" ||
   fail "44b. seat 94%: launch=$(cat "$T/launch.log") pick=$(cat "$T/pick44.log" 2>/dev/null) | $(hubrow "$K1") | $out"
 seat_clear; pin44_q "$K1" claude p44-reviewer "R7 reviewer for SPL-6539, review only"
-out="$(tick44 PICK44=wk96)"
-held44 "$K1" "claude weekly 96% >= 95%: not picked" &&
-  pass "44c. a logged review seat pinned to sat at claude weekly 96% >= 95%: held" ||
+out="$(tick44 PICK44=wk96 LAUNCH_ID=a-583)"
+grep -qx "agy auto $T $T/briefs/p44-reviewer.md p44-reviewer SPAWN_BOX=sat" "$T/launch.log" &&
+  grep -q "review seat placed as claude, goes on as agy: claude out: box sat claude weekly 96% >= 95%: not picked" <<<"$out" &&
+  pass "44c. a logged review seat pinned to sat at claude weekly 96% >= 95%: not launched as claude; since SPL-8301 it goes on as agy on sat (42d.6: every step out holds)" ||
   fail "44c. seat 96%: launch=$(cat "$T/launch.log") | $(hubrow "$K1") | $out"
 seat_clear; pin44_q "$K1" grok p44-grok "fix the parser, commit and push"
 out="$(tick44 PICK44=wk)"

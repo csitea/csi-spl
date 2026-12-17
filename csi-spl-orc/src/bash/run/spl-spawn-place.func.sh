@@ -148,8 +148,9 @@
 # @description         author's vendor is skipped, except claude, the last step,
 # @description         and agy on a secret-class brief.
 # @description         Out before the launch (spl_spawn_place_review_vendor): agy
-# @description         out on every box, a fresh S2 kind=limit verdict on a live
-# @description         lane of the vendor, the Fleet load page's off or pause;
+# @description         out where the seat would launch, a fresh S2 kind=limit
+# @description         verdict on a live lane of the vendor, the pinned box at
+# @description         its weekly mark, the Fleet load page's off or pause;
 # @description         after it (spl_spawn_place_review_next): the launcher's HOLD
 # @description         "waiting: <vendor> weekly" or REFUSED exit 13 (no CLI).
 # @description         Every step out: the seat holds as before
@@ -430,6 +431,7 @@ spl_spawn_place_tick() {  # HOLDER [home]
   rows="$(spl_spawn_place_p1_hold "$all" "$rows")"
   rows="$(spl_spawn_place_paused_hold "$rows")"
   rows="$(spl_spawn_place_work_window_hold "$rows")"
+  rows="$(spl_spawn_place_review_vendor "$rows")"
   rows="$(spl_spawn_place_agy_hold "$rows")"
   rows="$(spl_spawn_place_away_hold "$rows")"
   rows="$(spl_spawn_place_pin_hold "$rows")"
@@ -1339,7 +1341,6 @@ spl_spawn_place_take() {  # HOLDER HEAD
     prev="$(stat -c %Y "$last" 2>/dev/null)"
     touch "$last"
     spl_spawn_place_category "$holder" "$id" "$brief"
-    vendor="$(spl_spawn_place_review_vendor "$brief" "$vendor" "$id")"
     box="$(jq -r '._b // ""' <<<"$2")"
     spl_spawn_place_launch "$holder" "$2" "$vendor" "${ps[1]}" "$brief" "${box:-${ps[0]}}" || rc=$?
     (( rc == 10 )) || return "$rc"
@@ -1885,7 +1886,7 @@ spl_spawn_place_swap() {  # VENDOR BRIEF
 spl_spawn_place_review_heir() {  # BRIEF KIND WHY
   local v
   if v="$(spl_spawn_place_review_pick "$1" "")"; then
-    printf '%s\t%s; %s reviews (review precedence %s, SPL-8301)\n' "${v%%$'\t'*}" "$3" "${v%%$'\t'*}" "$(spl_spawn_place_review_precedence | sed 's/ / -> /g')"
+    printf '%s\t%s; %s reviews (review precedence %s, SPL-8301)\n' "$v" "$3" "$v" "$(spl_spawn_place_review_precedence | sed 's/ / -> /g')"
   else
     v="$(spl_spawn_place_review_order "$1" | sed -n 1p)"
     printf '%s\t%s; %s reviews, every vendor of the review precedence is out\n' "$v" "$3" "$v"
@@ -1925,39 +1926,63 @@ spl_spawn_place_review_order() {  # BRIEF
 }
 
 # The first vendor of spl_spawn_place_review_order BRIEF that is not in SKIP
-# (words) and not out (spl_spawn_place_vendor_out), as "<vendor>\t<the out
-# vendors' whys>"; none: returns 1.
-spl_spawn_place_review_pick() {  # BRIEF SKIP
-  local v why outs=""
+# (words) and not out for a seat pinned to PIN (spl_spawn_place_vendor_out);
+# none: returns 1.
+spl_spawn_place_review_pick() {  # BRIEF SKIP [PIN]
+  local v
   while read -r v; do
     [[ -n "$v" && " $2 " != *" $v "* ]] || continue
-    why="$(spl_spawn_place_vendor_out "$v")"
-    [[ -z "$why" ]] || { outs+="${outs:+; }$why"; continue; }
-    printf '%s\t%s\n' "$v" "$outs"; return 0
+    [[ -n "$(spl_spawn_place_vendor_out "$v" "${3:-}")" ]] || { echo "$v"; return 0; }
   done < <(spl_spawn_place_review_order "$1")
   return 1
 }
 
-# Why VENDOR cannot take a review seat now, else nothing: agy out on every box
-# (spl_spawn_place_agy_all_out); for another vendor a fresh watchdog S2 kind=limit
-# verdict on one of its live lanes here (_spl_lane_mix_limit, the weekly or
-# session limit hit), or the Fleet load page's switch: the vendor off, or
-# paused on this box (_spl_lane_mix_inst_off; LANE_MIX_INSTANCE=0 skips the
-# hub read). The launcher's own weekly HOLD is read after the launch
-# (spl_spawn_place_review_next).
-spl_spawn_place_vendor_out() {  # VENDOR
-  local hit=""
-  if [[ "$1" == agy ]]; then
-    hit="$(spl_spawn_place_agy_all_out)"
-    [[ -z "$hit" ]] || { printf 'agy out: %s\n' "$hit"; return 0; }
-  fi
+# Why VENDOR cannot take a review seat now, else nothing. PIN: the box the seat
+# is pinned to, empty for an unpinned one. agy: out on every box
+# (spl_spawn_place_agy_all_out), or the box the seat would launch on is out and
+# no other may take it (spl_spawn_place_agy_target, STATE: its state when the
+# caller read it). Another vendor: a fresh watchdog S2 kind=limit verdict on one
+# of its live lanes here (_spl_lane_mix_limit), or PIN at that vendor's weekly
+# mark (spl_spawn_place_pin_full, the pick as spl_spawn_place_pin_hold runs it,
+# BOX_PICK_REVIEW_SEAT 1 unless the caller sets it). Any vendor: the Fleet load
+# page's switch, off or paused on this box (_spl_lane_mix_inst_off;
+# LANE_MIX_INSTANCE=0 skips the hub read). An unpinned seat's weekly HOLD is
+# the launcher's answer (spl_spawn_place_review_next).
+spl_spawn_place_vendor_out() {  # VENDOR [PIN] [STATE]
+  local hit="" st="${3:-}"
   declare -F _spl_lane_mix_limit >/dev/null || source "$PROJ_PATH/src/bash/run/spl-lane-mix.func.sh"
-  [[ "$1" == agy ]] || hit="$(_spl_lane_mix_limit "$1" "$SPOOL_ROOT" "${LANE_MIX_REGISTRY:-$SPOOL_ROOT/registry.tsv}" 0 "$(spl_spawn_place_agy_live)")"
-  [[ -z "$hit" ]] || { printf '%s out: %s\n' "$1" "${hit#*$'\t'}"; return 0; }
+  if [[ "$1" == agy ]]; then
+    [[ -n "$st" ]] || st="$(spl_spawn_place_agy_state)"
+    hit="$(spl_spawn_place_agy_all_out "$st")"
+    if [[ -z "$hit" ]] && awk -F'\t' '$2 == "out" { f = 1 } END { exit !f }' <<<"$st"; then
+      hit="$(spl_spawn_place_agy_target "$st" "${2:-}")" && hit=""
+    fi
+  else
+    hit="$(_spl_lane_mix_limit "$1" "$SPOOL_ROOT" "${LANE_MIX_REGISTRY:-$SPOOL_ROOT/registry.tsv}" 0 "$(spl_spawn_place_agy_live)")"
+    hit="${hit#*$'\t'}"
+    if [[ -z "$hit" && -n "${2:-}" ]]; then
+      hit="$(spl_spawn_place_pin_full "$2" "$(BOX_PICK_KIND="$1" BOX_PICK_REVIEW_SEAT="${BOX_PICK_REVIEW_SEAT:-1}" spl_spawn_place_pick_out)")" || hit=""
+      [[ "$hit" == *" $1 weekly "* ]] || hit=""
+    fi
+  fi
+  [[ -z "$hit" ]] || { printf '%s out: %s\n' "$1" "$hit"; return 0; }
   [[ "${LANE_MIX_INSTANCE:-1}" != 0 ]] && declare -F spl_lane_init >/dev/null || return 0
   _spl_lane_mix_instance >/dev/null 2>&1
   hit="$(_spl_lane_mix_inst_off "$1" 2>/dev/null)"
   [[ -z "$hit" ]] || printf '%s out: %s\n' "$1" "$hit"
+}
+
+# Could BRIEF be a review or panel seat? Builtins only, no exec (the per-row
+# fork budget, SPL-7555): every seat spl_spawn_place_review_any finds has
+# "review" on a line with "Kind:" (spl_lane_mix_brief_kind reads the first
+# such line), or "review" or "panel" in its brief's name.
+spl_spawn_place_review_maybe() {  # BRIEF
+  local l n="${1##*/}"
+  [[ "$n" != *review* && "$n" != *panel* ]] || return 0
+  while IFS= read -r l; do
+    [[ "$l" != *Kind:* || "${l,,}" != *review* ]] || return 0
+  done <"$1"
+  return 1
 }
 
 # A review or panel seat (spl_spawn_place_review_seat, spl_lane_mix_review_target).
@@ -1968,34 +1993,69 @@ spl_spawn_place_review_any() {  # BRIEF
   spl_spawn_place_review_seat "$1" "$kind" || [[ -n "$(spl_lane_mix_review_target "$1" "$kind")" ]]
 }
 
-# 4. Before the launch: a review seat whose VENDOR is out
-# (spl_spawn_place_vendor_out) launches as the next vendor of the review
-# precedence that is in, with one INFO line; no seat, VENDOR in, or every
-# vendor out: VENDOR (the launcher's hold then applies, as before).
-spl_spawn_place_review_vendor() {  # BRIEF VENDOR ASK_ID
-  local why v
-  spl_spawn_place_review_any "$1" || { echo "$2"; return 0; }
-  why="$(spl_spawn_place_vendor_out "$2")"
-  [[ -n "$why" ]] && v="$(spl_spawn_place_review_pick "$1" "$2")" || { echo "$2"; return 0; }
-  do_log "INFO ask ${3:0:8}: review seat placed as $2, launched as ${v%%$'\t'*}: $why; the next vendor of the review precedence $(spl_spawn_place_review_precedence | sed 's/ / -> /g') takes the seat, nobody is asked (SPL-8301)" >&2
-  echo "${v%%$'\t'*}"
+# 2b1. Before every hold that judges a vendor: each queued review or panel seat
+# whose vendor is out where it would launch (spl_spawn_place_vendor_out, its pin
+# kept) goes on this tick as the first vendor of the review precedence that is
+# in, one INFO line. Its placement in ROWS carries that vendor, so the agy, pin
+# and box holds, the seat pass and the take judge the vendor that launches; the
+# hub's row is not written. Judged at the take (the first SPL-8301 head), a
+# pinned seat was held on the old vendor and never got here, and a seat moved
+# to agy skipped the box check (R7 c-293, W1, W2). Every vendor out: the row
+# stays as it is and holds as before. A mistral row is judged as its heir
+# (spl_spawn_place_swap). Each (vendor, pin, seat mark) is judged once a tick.
+spl_spawn_place_review_vendor() {  # MARKED ROWS
+  local id vendor slug brief now v new why pin seat key st="" seats to='{}'
+  local -A outs=()
+  seats="$(spl_spawn_place_seats "$1" | jq -r '.[].ask_id')"
+  while IFS=$'\t' read -r id vendor slug; do
+    spl_spawn_place_brief_r "$slug"; brief="$REPLY"
+    [[ -n "$brief" ]] && spl_spawn_place_review_maybe "$brief" && spl_spawn_place_review_any "$brief" || continue
+    now="$vendor" new="" why="" seat=0
+    [[ "$vendor" != mistral ]] || now="$(spl_spawn_place_swap mistral "$brief" | cut -f1)"
+    [[ "$now" != refuse && "$now" != mistral ]] || continue
+    spl_spawn_place_pin_r "$slug"; pin="$REPLY"
+    ! spl_spawn_place_pin_seat "$seats" "$id" "$slug" || seat=1
+    for v in "$now" $(spl_spawn_place_review_order "$brief"); do
+      [[ "$v" != "$now" || -z "$why" ]] || continue
+      [[ "$v" != agy || -n "$st" ]] || st="$(spl_spawn_place_agy_state)"
+      key="$v:$pin:$seat"
+      [[ -v "outs[$key]" ]] || outs[$key]="$(BOX_PICK_REVIEW_SEAT="$seat" spl_spawn_place_vendor_out "$v" "$pin" "$st")"
+      [[ -n "${outs[$key]}" ]] || { new="$v"; break; }
+      [[ -n "$why" ]] || why="${outs[$key]}"
+    done
+    [[ -n "$new" && -n "$why" ]] || continue
+    do_log "INFO ask ${id:0:8}: review seat placed as $vendor, goes on as $new: $why; the next vendor of the review precedence $(spl_spawn_place_review_precedence | sed 's/ / -> /g') takes the seat, nobody is asked (SPL-8301)" >&2
+    to="$(jq -c --arg i "$id" --arg v "$new" '.[$i] = $v' <<<"$to")"
+  done < <(jq -r '.[] | select(.state == "queued" and ._l and ((.placement // "") | test(":")))
+    | "\(.ask_id)\t\(.placement | sub(":.*$"; ""))\t\(.placement | sub("^[^:]*:"; ""))"' <<<"$1")
+  jq -c --argjson to "$to" 'map(if $to[.ask_id] then .placement = $to[.ask_id] + ":" + (.placement | sub("^[^:]*:"; "")) else . end)' <<<"$1"
 }
 
 # 4a. After the launch: the launcher's answer OUT (exit RC) says VENDOR is out
 # for this seat: HOLD "waiting: <VENDOR> weekly ..." (do_spl_box_pick: every
 # box at that vendor's weekly mark), or REFUSED exit 13 (no box has its CLI).
 # A review seat then goes to the next vendor of the precedence not in TRIED and
-# not out: prints it, one INFO line; else returns 1 (held as before).
-spl_spawn_place_review_next() {  # BRIEF VENDOR RC OUT TRIED ASK_ID
-  local why v
+# not out where it would launch: prints "<vendor>\t<box>", one INFO line; else
+# returns 1 (held as before). The box: BOX for a row whose slug is pinned (its
+# pin or fall-over); else agy's target box (spl_spawn_place_agy_target, as
+# spl_spawn_place_agy_box_hold picks it) while some box's agy is not in; else
+# none, the launcher picks.
+spl_spawn_place_review_next() {  # BRIEF VENDOR RC OUT TRIED ROW BOX
+  local why v id box="" st slug
   case "$3" in
     10) why="$(sed -n "s/^spawn-window: HOLD [^:]*: \\(waiting: $2 weekly .*\\)\$/\\1/p" <<<"$4" | tail -1)" ;;
     13) why="$(sed -n 's/^spawn-window: REFUSED [^:]*: //p' <<<"$4" | tail -1)" ;;
   esac
   [[ -n "${why:-}" ]] && spl_spawn_place_review_any "$1" || return 1
-  v="$(spl_spawn_place_review_pick "$1" "$5 $2")" || return 1
-  do_log "INFO ask ${6:0:8}: review seat launched as $2 came back ${why%%: queue the lane*}; the next vendor of the review precedence $(spl_spawn_place_review_precedence | sed 's/ / -> /g'), ${v%%$'\t'*}, takes the seat, nobody is asked (SPL-8301)" >&2
-  echo "${v%%$'\t'*}"
+  id="$(jq -r '.ask_id' <<<"$6")" slug="$(jq -r '.placement // "" | sub("^[^:]*:"; "")' <<<"$6")"
+  [[ -z "$(spl_spawn_place_slug "$slug" | sed -n 1p)" ]] || box="$7"
+  v="$(spl_spawn_place_review_pick "$1" "$5 $2" "$box")" || return 1
+  if [[ "$v" == agy && -z "$box" ]]; then
+    st="$(spl_spawn_place_agy_state)"
+    ! awk -F'\t' '$2 != "in" { f = 1 } END { exit !f }' <<<"$st" || box="$(spl_spawn_place_agy_target "$st" "" | cut -f1)"
+  fi
+  do_log "INFO ask ${id:0:8}: review seat launched as $2 came back ${why%%: queue the lane*}; the next vendor of the review precedence $(spl_spawn_place_review_precedence | sed 's/ / -> /g'), $v, takes the seat, nobody is asked (SPL-8301)" >&2
+  printf '%s\t%s\n' "$v" "$box"
 }
 
 # A review seat (SPL-3776): its brief's file name, the placement slug, ends in
@@ -2364,9 +2424,8 @@ spl_spawn_place_agy_live() {
 # queued and out of this tick's line, so it blocks no other row; one INFO line
 # and its .place.wait line name the reset; the agy line of any row not held
 # this tick is dropped (SPL-3138: agy back in quota, or the row no longer
-# holds). A review seat placed as agy is not held while another vendor of the
-# review precedence is in (SPL-8301): spl_spawn_place_review_vendor launches it
-# as that vendor. Prints ROWS minus the held ones.
+# holds). Prints ROWS minus the held ones. A review seat comes here as the
+# vendor spl_spawn_place_review_vendor gave it (SPL-8301).
 spl_spawn_place_agy_hold() {  # MARKED ROWS
   local out="" id vendor slug brief why held=()
   while IFS=$'\t' read -r id vendor slug; do
@@ -2381,8 +2440,6 @@ spl_spawn_place_agy_hold() {  # MARKED ROWS
     fi
     [[ -n "$out" ]] || out="$(spl_spawn_place_agy_all_out)"
     [[ -n "$out" ]] || break
-    # SPL-8301: a review seat goes to the next vendor of the precedence at the take
-    [[ "$vendor" == agy ]] && spl_spawn_place_review_any "$brief" && spl_spawn_place_review_pick "$brief" agy >/dev/null && continue
     why="$why, and $out"
     spl_spawn_place_wait "$id" "$why"
     do_log "INFO hold: ask ${id:0:8}: $why; it stays queued" >&2
@@ -2522,16 +2579,13 @@ spl_spawn_place_pin_seat() {  # SEAT_IDS ID SLUG
 # state, which runs the lane map (10.6 s on sat, n=1, on a 1-min cron).
 # Prints ROWS minus the held ones.
 spl_spawn_place_agy_box_hold() {  # MARKED ROWS
-  local st outs alt altout a id vendor slug fb brief pin box pout="" lout="" line sb why full held=() to='{}'
+  local st id vendor slug fb brief pin box pout="" lout="" why held=() to='{}'
   local rx="^(agy on [a-z0-9-]+ is at its quota limit until |agy is out of quota until |the agy program or its login is missing on )"
   jq -e 'any(.[]; .state == "queued" and ._l and ((.placement // "") | test("^(mistral|agy):")))' <<<"$1" >/dev/null 2>&1 || {
     spl_spawn_place_wait_keep held "" "$rx"; echo "$1"; return 0
   }
   st="$(spl_spawn_place_agy_state)"
-  outs="$(awk -F'\t' '$2 != "in"' <<<"$st")"
-  [[ -n "$outs" ]] || { spl_spawn_place_wait_keep held "" "$rx"; echo "$1"; return 0; }
-  alt="$(spl_spawn_place_agy_alt "$st" in)" altout="$alt"
-  [[ -n "$altout" ]] || altout="$(spl_spawn_place_agy_alt "$st" steer)"
+  [[ -n "$(awk -F'\t' '$2 != "in"' <<<"$st")" ]] || { spl_spawn_place_wait_keep held "" "$rx"; echo "$1"; return 0; }
   while IFS=$'\t' read -r id vendor slug fb; do
     spl_spawn_place_brief_r "$slug"; brief="$REPLY"
     [[ -n "$brief" ]] || continue
@@ -2542,25 +2596,15 @@ spl_spawn_place_agy_box_hold() {  # MARKED ROWS
         [[ "$lout" == - ]] || continue
       fi
     fi
-    pin="${fb:-$(spl_spawn_place_slug "$slug" | sed -n 1p)}" box="$pin"
-    if [[ -z "$box" ]]; then
-      [[ -n "$pout" ]] || pout="$(BOX_PICK_KIND=agy spl_spawn_place_pick_out)"
-      box="$(sed -n 's/^pick=\([a-z0-9][a-z0-9-]*\).*$/\1/p' <<<"$pout" | tail -1)"
-      [[ -n "$box" && "$box" != hold && "$box" != nokind ]] || continue
-    fi
-    line="$(awk -F'\t' -v b="$box" '$1 == b { print $2 "\t" $3; exit }' <<<"$outs")"
-    sb="${line%%$'\t'*}" why="${line#*$'\t'}" a="$alt" full=""
-    [[ "$sb" == out ]] && a="$altout"
-    if [[ -n "$sb" && -z "$pin" && -n "$a" ]] && ! full="$(spl_spawn_place_pin_full "$a" "$pout")"; then
-      do_log "INFO ask ${id:0:8}: $why: it launches on $a" >&2
-      to="$(jq -c --arg i "$id" --arg b "$a" '.[$i] = $b' <<<"$to")"
-      continue
-    fi
-    if [[ "$sb" != out ]]; then
+    pin="${fb:-$(spl_spawn_place_slug "$slug" | sed -n 1p)}"
+    [[ -n "$pin$pout" ]] || pout="$(BOX_PICK_KIND=agy spl_spawn_place_pick_out)"
+    if why="$(spl_spawn_place_agy_target "$st" "$pin" "$pout")"; then
+      box="${why%%$'\t'*}" why="${why#*$'\t'}"
+      [[ -n "$box" ]] || continue
+      [[ -z "$why" ]] || do_log "INFO ask ${id:0:8}: $why: it launches on $box" >&2
       [[ -n "$pin" ]] || to="$(jq -c --arg i "$id" --arg b "$box" '.[$i] = $b' <<<"$to")"
       continue
     fi
-    why="$why, and ${full:-the row is pinned there}"
     spl_spawn_place_wait "$id" "$why"
     do_log "INFO hold: ask ${id:0:8}: $why; it stays queued" >&2
     held+=("$id")
@@ -2569,6 +2613,33 @@ spl_spawn_place_agy_box_hold() {  # MARKED ROWS
   spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "$rx"
   jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" --argjson to "$to" \
     '[.[] | select(.ask_id as $i | $h | index($i) | not) | if $to[.ask_id] then ._b = $to[.ask_id] else . end]' <<<"$1"
+}
+
+# 2f. The box a row goes to as agy under STATE (spl_spawn_place_agy_state): PIN,
+# else do_spl_box_pick's pick (PICK_OUT, its output when the caller read it).
+# Prints "<box>\t<why it is not the pick>" (the why empty when it is), or an
+# empty line when the pick names no box, and returns 0. That box out, and no
+# other in or steer box with room for an unpinned row: prints why, returns 1.
+# The one judge for spl_spawn_place_agy_box_hold and the review seats that move
+# to agy (spl_spawn_place_vendor_out, spl_spawn_place_review_next; SPL-8301).
+spl_spawn_place_agy_target() {  # STATE PIN [PICK_OUT]
+  local box="$2" pout="${3:-}" line sb why a="" full=""
+  if [[ -z "$box" ]]; then
+    [[ -n "$pout" ]] || pout="$(BOX_PICK_KIND=agy spl_spawn_place_pick_out)"
+    box="$(sed -n 's/^pick=\([a-z0-9][a-z0-9-]*\).*$/\1/p' <<<"$pout" | tail -1)"
+    [[ -n "$box" && "$box" != hold && "$box" != nokind ]] || { echo; return 0; }
+  fi
+  line="$(awk -F'\t' -v b="$box" '$1 == b && $2 != "in" { print $2 "\t" $3; exit }' <<<"$1")"
+  [[ -n "$line" ]] || { printf '%s\t\n' "$box"; return 0; }
+  sb="${line%%$'\t'*}" why="${line#*$'\t'}"
+  if [[ -z "$2" ]]; then
+    a="$(spl_spawn_place_agy_alt "$1" in)"
+    [[ -n "$a" || "$sb" != out ]] || a="$(spl_spawn_place_agy_alt "$1" steer)"
+    if [[ -n "$a" ]] && ! full="$(spl_spawn_place_pin_full "$a" "$pout")"; then printf '%s\t%s\n' "$a" "$why"; return 0; fi
+  fi
+  [[ "$sb" == out ]] || { printf '%s\t\n' "$box"; return 0; }
+  printf '%s, and %s\n' "$why" "${full:-the row is pinned there}"
+  return 1
 }
 
 # The first box of STATE (spl_spawn_place_agy_state) whose agy is WHICH (in,
@@ -2672,7 +2743,7 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
   fi
   (( rc != 0 )) || { spl_spawn_place_unread "$holder" "$id" "$3" "$4" "$out"; return 0; }
   (( rc != 16 )) || { do_log "INFO ask ${id:0:8}: not launched, $(sed -n 's/^spawn-window: REFUSED [^:]*: //p' <<<"$out" | tail -1)"; return 0; }  # SPL-7233: another placer has it
-  ! nxt="$(spl_spawn_place_review_next "$5" "$3" "$rc" "$out" "${7:-}" "$id")" || { spl_spawn_place_launch "$1" "$2" "$nxt" "$4" "$5" "${6:-}" "${7:-} $3"; return $?; }  # SPL-8301: the next vendor of the precedence
+  ! nxt="$(BOX_PICK_REVIEW_SEAT="$seat" spl_spawn_place_review_next "$5" "$3" "$rc" "$out" "${7:-}" "$2" "${6:-}")" || { spl_spawn_place_launch "$1" "$2" "${nxt%%$'\t'*}" "$4" "$5" "${nxt#*$'\t'}" "${7:-} $3"; return $?; }  # SPL-8301: the next vendor of the precedence
   spl_spawn_q_op queue "$id" "$holder" >/dev/null
   if (( rc == 10 )); then
     why="$(sed -n 's/^spawn-window: HOLD [^:]*: //p' <<<"$out" | tail -1 | sed 's/: queue the lane, spawn nothing.*$//; s/\. Queue it; nothing was spawned\.$//')"

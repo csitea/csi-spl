@@ -593,7 +593,7 @@ settings -> Vendor split:
   `spl_lane_mix_review_target` / `spl_lane_mix_mistral_review_off` (lane mix,
   cnf `env.box.agent_split.mistral_review_allowed`), `spl_spawn_place_swap`
   -> `spl_spawn_place_review_heir` (placer: agy reviews claude, claude
-  reviews agy).
+  reviews agy; since SPL-8301 the review precedence of section 13.7).
 - Secret-class reviews: claude or grok, through the placer's data rule
   (`spl_spawn_place_data_rule`); review-go does not check it.
 - A same-vendor review: only by an owner poll per row, handled by hand.
@@ -681,10 +681,9 @@ The placer (`csi-spl-orc/src/bash/run/spl-spawn-place.func.sh`):
 | step | function | what it does |
 |---|---|---|
 | order | `spl_spawn_place_review_precedence`, `spl_spawn_place_review_order` | agy, grok, claude; an author lane's vendor is left out, except claude, the last step, which may review a claude author (same-vendor as the last step); a secret-class brief (Kind: secret or orchestration, or a data-rule marker) leaves agy out; mistral is in no step |
-| out | `spl_spawn_place_vendor_out` | agy out on every box (`spl_spawn_place_agy_all_out`); a fresh watchdog S2 kind=limit verdict on a live lane of another vendor (`_spl_lane_mix_limit`); the Fleet load page's switch: off, or paused on this box (`_spl_lane_mix_inst_off`) |
-| before the launch | `spl_spawn_place_review_vendor` | a review or panel seat whose vendor is out launches as the first vendor of the order that is in |
-| after the launch | `spl_spawn_place_review_next` | the launcher's HOLD `waiting: <vendor> weekly ...` (do_spl_box_pick: every box at that vendor's weekly mark) or its REFUSED exit 13 (no box has the vendor's CLI) relaunches the seat as the next vendor of the order not yet tried and not out |
-| agy hold | `spl_spawn_place_agy_hold` | a review seat placed as agy is not held while another step is in |
+| out | `spl_spawn_place_vendor_out` | judged where the seat would launch (its pinned box, else the box pick). agy: out on every box (`spl_spawn_place_agy_all_out`), or out on that box with no other box to take an unpinned seat (`spl_spawn_place_agy_target`, the judge of the per-box agy hold too). Another vendor: a fresh watchdog S2 kind=limit verdict on one of its live lanes (`_spl_lane_mix_limit`), or the pinned box at its weekly mark (`spl_spawn_place_pin_full`). Any vendor: the Fleet load page's switch, off, or paused on this box (`_spl_lane_mix_inst_off`) |
+| before the holds | `spl_spawn_place_review_vendor` | at the start of the tick, a queued review or panel seat whose vendor is out goes on as the first vendor of the order that is in, its pin kept; so the agy, pin and box holds and the launch judge the vendor that launches |
+| after the launch | `spl_spawn_place_review_next` | the launcher's HOLD `waiting: <vendor> weekly ...` (do_spl_box_pick: every box at that vendor's weekly mark) or its REFUSED exit 13 (no box has the vendor's CLI) relaunches the seat as the next vendor of the order not yet tried and not out; as agy, on a box whose agy is in |
 | mistral heir | `spl_spawn_place_review_heir` | a mistral review seat launches as the first step that is in (an agy author: grok, no longer claude) |
 
 Only when every step is out does the seat wait, as before (its 30 min seat
@@ -707,5 +706,5 @@ ls-remote shows the reviewed head, with the reason in the GO line (decision
 of the dispatch holder, 2026-12-17, msg e8202a49).
 
 Tests: `spl-spawn-queue.tst.sh` 42c (RED on origin/master 7d19071cb: the
-seat holds), 42 (the heir of an agy author and of a secret review is grok); `test-y14-agy-exit-rule.sh`
+seat holds), 42d (pinned seats and the box of a seat moved to agy), 42 (the heir of an agy author and of a secret review is grok); `test-y14-agy-exit-rule.sh`
 1c (the agy rule part).

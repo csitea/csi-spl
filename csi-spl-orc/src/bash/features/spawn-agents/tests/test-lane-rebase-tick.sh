@@ -257,6 +257,7 @@ done
 has "c-064's re-saved file keeps the edit" "agent-edit" "$(cat "$W/c-064/c-064.txt")"
 has "c-064's checkout refused over its file: HEAD left detached, said so" "SKIP c-064 its tree changed while the tick ran (rebase onto origin/master stopped, the change kept, HEAD DETACHED at" "$out"
 has "and its lane is told how to get back" "--to c-064 --kind note --no-ask --body REBASE-STOPPED:" "$(cat "$SENT")"
+has "with the plain checkout of its branch" "then 'git checkout c-064-work'" "$(cat "$SENT")"
 for id in c-065 c-066; do
   has "$id is undone without a reset" "SKIP $id its tree changed while the tick ran (rebase onto origin/master stopped, undone without a reset: HEAD ${h0[$id]:0:10}, the change kept)" "$out"
   eq "$id HEAD is what it was" "${h0[$id]}" "$(git -C "$W/$id" rev-parse HEAD)"
@@ -267,6 +268,61 @@ eq "c-066's staged edit stays staged" "M  base.txt" "$(git -C "$W/c-066" status 
 has "the agent's own rebase is never ended" "SKIP c-067 its own rebase started while the tick ran (rebase onto origin/master refused, nothing written)" "$out"
 eq "c-067's own rebase is still there" yes "$([ -d "$W/c-067/.git/rebase-merge" ] && echo yes || echo no)"
 eq "c-067's conflict is still there" "UU shared.txt" "$(git -C "$W/c-067" status --porcelain --untracked-files=no)"
+hasnt "none of them is a CONFLICT" "CONFLICT" "$out"
+has "the summary counts them" "lanes=4 rebased=0 skipped=4 conflicts=0 overlaps=0" "$out"
+# SPL-8296 R7 r3 W1: the lane's upstream is ahead and its agent starts its own
+# conflicting rebase after the tick looked, before the tick's pull: c-068
+# leaves it stopped (UU), c-069 stages a resolution. N1: c-070's agent edits
+# another tracked file just after the tick's rebase stopped on a real
+# conflict. N2: c-071's agent re-saves its own file (added by a later pick)
+# after an earlier pick conflicts, so the tick's abort is refused.
+for id in c-068 c-069 c-070 c-071; do
+  g clone -q "$O" "$W/$id" && g -C "$W/$id" checkout -qb "$id-work" && commit "$W/$id" shared.txt "$id"
+  printf '%s\tclaude\t%%%s\t%s\t20261216T100000Z\n' "$id" "${id#c-}" "$W/$id"
+done >"$SPOOL_ROOT/registry.tsv"
+commit "$W/c-071" c-071.txt c-071
+for id in c-068 c-069; do
+  g -C "$W/$id" push -q origin "$id-work:review/$id-work"
+  g -C "$T_TMP/peer" fetch -q origin && g -C "$T_TMP/peer" checkout -qb "review/$id-work" "origin/review/$id-work" &&
+    commit "$T_TMP/peer" "$id-up.txt" up && g -C "$T_TMP/peer" push -q origin "review/$id-work"
+  g -C "$W/$id" branch -q --set-upstream-to="origin/review/$id-work"
+done
+commit "$T_TMP/seed" shared.txt six && g -C "$T_TMP/seed" push -q origin master
+printf '%s own\n%s staged\n%s after base.txt\n%s after c-071.txt\n' "$W/c-068" "$W/c-069" "$W/c-070" "$W/c-071" >"$RACE"
+cat >"$RB/git" <<EOF
+#!/usr/bin/env bash
+G=$(command -v git)
+w=""; [ "\$1" != -C ] || w="\$(awk -v d="\$2" '\$1 == d { print \$2, \$3 }' "$RACE")"
+case " \$* " in
+  *" pull -q --rebase "*) case "\${w%% *}" in own|staged) \$G -C "\$2" -c user.name=A -c user.email=a@example.com rebase -q origin/master >/dev/null 2>&1 ;; esac ;;
+  *" rebase -q --no-autostash origin/master "*) ;;
+  *) w="" ;;
+esac
+[ "\${w%% *}" != staged ] || { \$G -C "\$2" checkout -q --theirs shared.txt && \$G -C "\$2" add shared.txt; }
+\$G "\$@"; rc=\$?
+[ "\${w%% *}" != after ] || echo agent-edit >>"\$2/\${w#* }"
+exit \$rc
+EOF
+for id in c-068 c-069 c-070 c-071; do git -C "$W/$id" fetch -q --all; h0[$id]="$(git -C "$W/$id" rev-parse HEAD)"; done
+: >"$SENT"
+out="$(PATH="$RB:$B:$PATH" LANE_REBASE_NOW=$((t0 + 2400)) bash "$R" 2>&1)"; rc=$?
+eq "a tick over agents' own rebases and late edits exits 0" 0 "$rc"
+for id in c-068 c-069; do
+  has "$id's pull refused over the agent's own rebase is a SKIP" "SKIP $id its own rebase started while the tick ran (pull --rebase of its upstream refused, nothing written)" "$out"
+  eq "$id's own rebase is still there" yes "$([ -d "$W/$id/.git/rebase-merge" ] && echo yes || echo no)"
+  eq "$id's branch is where it was" "${h0[$id]}" "$(git -C "$W/$id" rev-parse "$id-work")"
+done
+eq "c-068's conflict is still there" "UU shared.txt" "$(git -C "$W/c-068" status --porcelain --untracked-files=no)"
+eq "c-069's staged resolution is still there" "M  shared.txt" "$(git -C "$W/c-069" status --porcelain --untracked-files=no)"
+for id in c-070 c-071; do
+  has "$id's stopped rebase over a late edit is a SKIP" "SKIP $id its tree changed while the tick ran (rebase onto origin/master stopped, the change kept, HEAD DETACHED at" "$out"
+  eq "$id's branch is where it was" "${h0[$id]}" "$(git -C "$W/$id" rev-parse "$id-work")"
+  has "$id's note names the checkout a conflicted index needs" "--to $id --kind note --no-ask --body REBASE-STOPPED:" "$(grep -- "--to $id " "$SENT")"
+  has "$id's note says checkout -f" "then 'git checkout -f $id-work'" "$(grep -- "--to $id " "$SENT")"
+done
+has "c-070's edit is kept" "agent-edit" "$(cat "$W/c-070/base.txt")"
+has "c-071's re-saved file keeps the edit" "agent-edit" "$(cat "$W/c-071/c-071.txt")"
+hasnt "a refused abort is never reported as aborted" "CONFLICT c-071" "$out"
 hasnt "none of them is a CONFLICT" "CONFLICT" "$out"
 has "the summary counts them" "lanes=4 rebased=0 skipped=4 conflicts=0 overlaps=0" "$out"
 eq "a bad cadence is refused" 64 "$(LANE_REBASE_EVERY_MIN=x bash "$R" >/dev/null 2>&1; echo $?)"

@@ -37,9 +37,17 @@
 # @description nothing (the next run tries again). Nothing happens (rc 0)
 # @description when the lease is none, stale or held on this box (review-go
 # @description reads this box itself). Dry run unless DRY_RUN=0: PLAN lines.
+# @description Review depth `short` (cnf env.box.review_depth.docs_only, spec
+# @description 206 F12, SPL-8334): a `docs-only: <id>@<box> <40-hex> review/
+# @description <slug>` land request sent by its author <id> of this box is
+# @description verified too: the note carries line=ok (a docs-only line has
+# @description no review log) and the author's lifetime brief here, for
+# @description review-go's [7] and [4]; `full` reads no such line.
 # @description The cron line: box-crons.manifest row review-verify.
 # @param REVIEW_VERIFY_MAX_AGE (optional) - minutes; older messages are not read, default 60
 # @param REVIEW_VERIFY_MSG (optional) - one message file: verify it alone (tests, a re-run by hand)
+# @param REVIEW_DEPTH_DOCS (optional) - short or full: whether docs-only requests are verified, default the cnf env.box.review_depth.docs_only, else full
+# @param REVIEW_DEPTH_CNF (optional) - the cnf file read for it, default csi-spl-cnf/csi-spl/all.env.yaml (tests)
 # @param REVIEW_VERIFY_SEND (optional) - the sender script, default spawn-agents/scripts/spool-send.sh (tests)
 # @param SPOOL_ROOT (optional) - the spool root, default /var/spool-hub (the cron line sets none)
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -93,12 +101,16 @@ _spl_review_verify_holder() {
 # .retired/; listed last, so a dir moved during the scan is still read), by
 # the delivery time its file names open with; REVIEW_VERIFY_NOW pins the clock
 # (tests). A message file: that file alone.
+# Review depth short (_spl_review_go_depth_on): also a `docs-only: <id>@<box>
+# <40-hex> review/<slug>` line sent by <id>.
 _spl_review_verify_scan() {
+  local docs=0
   { [[ -n "${SPOOL_NOTE_KINDS:-}" ]] && declare -F spool_kind_in >/dev/null; } || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
-  python3 - "$1" "$SPOOL_ROOT" "${2:-}" "${REVIEW_VERIFY_NOW:-}" "result|$SPOOL_NOTE_KINDS" <<'EOF_PY'
+  _spl_review_go_depth_on && docs=1
+  python3 - "$1" "$SPOOL_ROOT" "${2:-}" "${REVIEW_VERIFY_NOW:-}" "result|$SPOOL_NOTE_KINDS" "$docs" <<'EOF_PY'
 import datetime as dt, json, os, re, sys
 mins, root, one, now = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
-kinds = set(sys.argv[5].split("|"))
+kinds, docs = set(sys.argv[5].split("|")), sys.argv[6] == "1"
 now = dt.datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") if now else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
 cut = (now - dt.timedelta(minutes=mins)).strftime("%Y%m%dT%H%M%SZ")
 files = [one] if one else []
@@ -119,6 +131,7 @@ for a in (sorted(os.listdir(gone)) if not one and os.path.isdir(gone) else []):
     if GONE.fullmatch(a):
         take(gone, a, ("outbox",))
 LINE = re.compile(r"^review: ([acgmq]-[0-9]{3,})@\S+ [a-z]+ PASS [0-9a-f]{40} ")
+DOCS = re.compile(r"^docs-only: ([acgmq]-[0-9]{3,})@[A-Za-z0-9._-]+ [0-9a-f]{40} review/[A-Za-z0-9._/-]+$")
 rows = {}
 for f in files:
     try:
@@ -128,8 +141,8 @@ for f in files:
         continue
     if not isinstance(m, dict) or m.get("kind") not in kinds:
         continue
-    line = next((l.strip() for l in str(m.get("body", "")).split("\n") if l.startswith("review: ")), "")
-    who, frm, mid = LINE.match(line), str(m.get("from", "")), str(m.get("msg_id", ""))
+    line = next((l.strip() for l in str(m.get("body", "")).split("\n") if l.startswith("review: ") or (docs and l.startswith("docs-only: "))), "")
+    who, frm, mid = (DOCS if line.startswith("docs-only: ") else LINE).match(line), str(m.get("from", "")), str(m.get("msg_id", ""))
     task = str(m.get("task_id", ""))
     if not (who and frm.split("@")[0] == who.group(1) and "\t" not in line):
         continue
@@ -148,6 +161,7 @@ _spl_review_verify_one() {
   local abrief="" hash=none lrc=0 lstate
   here="$(_spl_review_go_here)" mbox="${from##*@}"
   [[ "$from" == *@* ]] || mbox="$here"
+  [[ "$line" == "docs-only: "* ]] && { _spl_review_verify_docs "$@" "$here"; return; }
   rid="${line#review: }" rid="${rid%%@*}"
   [[ "$line" =~ \ PASS\ ([0-9a-f]{40})\  ]] && sha="${BASH_REMATCH[1]}"
   brief="$(_spl_review_go_brief "$rid" "$mbox" "$sha" "$task" 2>/dev/null)" || brief=""
@@ -176,6 +190,21 @@ _spl_review_verify_gone_brief() {
   g="$(for g in "$SPOOL_ROOT/.retired/$1".*; do [[ -s "$g/lifetime/brief.md" ]] && printf '%s\n' "${g##*/}"; done | LC_ALL=C sort -t. -k2,2 -k3,3n | tail -1)"
   [[ -n "$g" ]] && echo "$SPOOL_ROOT/.retired/$g/lifetime/brief.md"
   return 0
+}
+
+# _spl_review_verify_docs <msg> <task> <from> <line> <log> <dry> <here>: a
+# docs-only land request (review depth short): verified only when its author
+# box is this box; the note carries line=ok and the author's lifetime brief.
+_spl_review_verify_docs() {
+  local author="${4#docs-only: }" abox sha abrief="" hash=none
+  abox="${author#*@}" abox="${abox%% *}" sha="${author#* }" sha="${sha%% *}" author="${author%%@*}"
+  if [[ "$abox" != "$7" ]]; then
+    [[ "$6" == 1 ]] && { echo "PLAN SKIP msg $1: docs-only author $author@$abox is not on this box $7"; return 1; }
+    printf 'SKIP %s %s reviewer=- author=%s@%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$author" "$abox" >>"$5"
+    return 1
+  fi
+  [[ -s "$SPOOL_ROOT/$author/lifetime/brief.md" ]] && abrief="$SPOOL_ROOT/$author/lifetime/brief.md" hash="$(sha256sum "$abrief" | cut -d' ' -f1)"
+  _spl_review_verify_send "$1" "$sha" ok "$hash" "$abrief" "$5" "$6"
 }
 
 # _spl_review_verify_abrief <reviewer brief> <author> <author box> <here>: the

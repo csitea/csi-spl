@@ -248,6 +248,13 @@ cross-box rc 3 from ~88 to under 10; PASS -> GO p90 from 4.16 h to 0.5 h
 holds come back as today); the verifier cron line is removed by
 `do_install_box_crons` from its manifest row.
 
+**Beside it, F12: review depth by file type** (SPL-8334; owner poll
+f60b3046 answer A, item 7): with cnf `env.box.review_depth.docs_only:
+short`, a docs-only land request of an author on the other box is verified
+by that box's review-verified note, and its post-land seat is a short diff
+read (under 5 min) unless a spec file landed; `full` is today's rule.
+Measure, rule and undo: [review-depth-by-type.md](review-depth-by-type.md).
+
 ### 2.4 F3: land in trains
 
 **Today.** One push at a time: each lane's `do_spl_push_master` worker

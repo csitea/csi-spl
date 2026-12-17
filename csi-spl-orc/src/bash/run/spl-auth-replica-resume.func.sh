@@ -113,11 +113,14 @@ _arr_restore() {
 # 2026-12-16 09:33Z, c-144) is answered in code with "Continue, and don't
 # ask again" (owner HUM-10 t1 45c362c9 msg c38f0819: keep the new login),
 # at most twice; any other known dialog, or no input box, fails the seat,
-# named.
+# named. The dialog is matched only as its own title line (a │ may open or
+# close it in a vertical split) and after the known dialogs: a resumed
+# history that quotes its words is no dialog (R7 c-208 W1, msg 81259d47).
+_ARR_ACCOUNT_DIALOG_RE='(^|│)[[:space:]]*This session belongs to another account[[:space:]]*(│|$)'
 _arr_ready() {
   local id="$1" pane="$2" name rc n=0
   declare -F spool_start_check >/dev/null || source "$PROJ_PATH/src/bash/features/spawn-agents/lib/start-check.inc.sh"
-  local -a SPOOL_START_DIALOGS=("account dialog|This session belongs to another account|Continue, and don.t ask again" "${SPOOL_START_DIALOGS[@]}")
+  local -a SPOOL_START_DIALOGS=("${SPOOL_START_DIALOGS[@]}" "account dialog|$_ARR_ACCOUNT_DIALOG_RE")
   while :; do
     name="$(spool_start_check "$pane" "${AUTH_REPLICA_READY_WAIT:-60}" _lc_capture)"; rc=$?
     ((rc == 0)) && { LC_NOTE+=("$id ready: its input box is drawn in pane $pane"); return 0; }
@@ -130,11 +133,13 @@ _arr_ready() {
 
 # _arr_continue <pane>: the cursor (❯) of the account dialog moved to the
 # option "Continue, and don't ask again", then Enter; the option order is
-# read from the screen, never assumed. Non-zero when either line is not on it.
+# read from the screen, never assumed, and only from the rows under the
+# dialog's last title line. Non-zero when either line is not on it.
 _arr_continue() {
   local scr cur want k keys=()
   scr="$(_lc_capture "$1" | sed -E "s/$(printf '\033')\[[0-9;?]*[A-Za-z]//g")"
-  read -r cur want < <(awk '/^[[:space:]]*(❯[[:space:]]*)?([0-9]+\.[[:space:]]+)?(Exit|Change login|Copy and continue|Continue, and don.t ask again)[[:space:]]*$/ {
+  read -r cur want < <(awk -v t="$_ARR_ACCOUNT_DIALOG_RE" '$0 ~ t { on = 1; i = c = w = 0; next } !on { next }
+    /^[[:space:]]*(❯[[:space:]]*)?([0-9]+\.[[:space:]]+)?(Exit|Change login|Copy and continue|Continue, and don.t ask again)[[:space:]]*$/ {
       i++; if ($0 ~ /❯/) c = i; if ($0 ~ /Continue, and don.t ask again/) w = i }
     END { if (c && w) print c, w }' <<<"$scr")
   [[ "$cur" =~ ^[0-9]+$ && "$want" =~ ^[0-9]+$ ]] || return 1

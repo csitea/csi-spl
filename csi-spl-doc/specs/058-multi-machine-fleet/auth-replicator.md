@@ -147,7 +147,7 @@ calls the sync with `CRED_ALWAYS=1`:
 
 | the fetched login vs the one here | done |
 |---|---|
-| the same bytes | written again (temp + mv, 600, `.bak-cred-*`); no `claude -p` proof, the bytes did not change |
+| the same bytes | written again (temp + mv, 600, `.bak-cred-*`); no `claude -p` proof, the bytes did not change. Each write keeps a `.bak-cred-*` of the newest `LOGIN_BAK_KEEP` (5), so after 5 same-byte runs every kept copy is the current login and the last different one is gone (R7 N1, a known cost: that login was older or the same expiry) |
 | the same expiry, other bytes | copied, then the proof |
 | here names no expiry (`expiresAt` 0, what claude writes on "could not be refreshed") | copied, then the proof |
 | newer | copied, then the proof (as before) |
@@ -208,8 +208,10 @@ sync exit 0):
   "This session belongs to another account" dialog (deb drill 2026-12-16
   09:33Z, c-144: started as one account, logged in as another) is answered
   in code with "Continue, and don't ask again" (owner c38f0819: keep the new
-  login). The option order is read from the screen, then arrows and Enter
-  are sent. Any other known dialog is never answered, and neither is no
+  login). The dialog counts only as its own title line, checked after the
+  other known dialogs, so a ready seat whose history quotes its words is
+  ready and gets no keys. The option order is read from the rows under that
+  title, then arrows and Enter are sent. Any other known dialog is never answered, and neither is no
   input box: the seat counts as failed and is named (exit 1).
 
 Tests: `csi-spl-orc/src/bash/tests/spl-auth-replica-resume.tst.sh` (the

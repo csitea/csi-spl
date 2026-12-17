@@ -25,9 +25,13 @@
 #   9. another known dialog after the resume (Settings Warning): not
 #      answered, the seat failed and named, exit 1
 #  10. the restore names no pane: failed, exit 1
+#  11. a resumed seat with its input box drawn whose history quotes the
+#      dialog's words (mid-line, and its option rows pasted): ready, no keys
+#      sent (R7 c-208 W1, msg 81259d47)
 #   RED control: RESUME_RED=all replays "restart every seat whatever"
 #   (case 2 fails, 1 and 3 with it), RESUME_RED=nolock replays "no box lock"
-#   (case 4 fails), RESUME_RED=noanswer leaves the dialog as is (8 fails).
+#   (case 4 fails), RESUME_RED=noanswer leaves the dialog as is (8 fails),
+#   RESUME_RED=loose replays the unanchored "either phrase" match (11 fails).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -78,6 +82,7 @@ run() {
     all) sn='_lc_scan() { _lc_agents | sed "s/$/ login/"; }; _lc_stuck_now() { echo login; }; do_spl_auth_replica_resume' ;;
     nolock) sn='flock() { return 0; }; do_spl_auth_replica_resume' ;;
     noanswer) sn='_arr_continue() { return 1; }; do_spl_auth_replica_resume' ;;
+    loose) sn='_ARR_ACCOUNT_DIALOG_RE="This session belongs to another account|Continue, and don.t ask again"; do_spl_auth_replica_resume' ;;
   esac
   SNIPPET="$sn" in_orc SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/spool/box.env" SPOOL_BOX_TAG=box1 SPOOL_AGENT_USER="$(id -un)" \
     LOGIN_STATE_DIR="$T/state" LOGIN_AGENTS_CMD="cat '$T/agents'" LOGIN_CAPTURE_CMD="$T/bin/capture" LOGIN_TURN_CMD="$T/bin/turn" \
@@ -153,6 +158,12 @@ reset; printf '  Settings Warning\n❯ 1. Continue\n  2. Exit and fix manually\n
 reset; touch "$T/nopane"; out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"; rc=$?
 [[ $rc == 1 && "$out" == *"the resume of c-701 did not start it in a pane"* && "$out" == *"restored=0 failed=3"* ]] \
   && pass "10 a restore that names no pane: failed" || { fail "10 no pane rc=$rc"; echo "$out"; }
+
+# 11
+reset; { printf 'owner picks Continue, and don'"'"'t ask again\nc-144 was parked on: This session belongs to another account\n❯ 1. Exit\n  2. Continue, and don'"'"'t ask again\n'; cat "$T/box"; } >"$T/after/c-701"
+out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"; rc=$?
+[[ $rc == 0 && ! "$(grep '^keys' "$T/calls")" && "$out" == *"c-701 ready: its input box is drawn in pane %11"* && "$out" == *"restored=3 failed=0"* ]] \
+  && pass "11 the dialog's words quoted in a ready seat's history: ready, no keys sent" || { fail "11 quoted words rc=$rc"; echo "$out"; cat "$T/calls"; }
 
 echo "=== spl-auth-replica-resume${RESUME_RED:+ (RED control $RESUME_RED)}: $fails failure(s) ==="
 ((fails == 0))

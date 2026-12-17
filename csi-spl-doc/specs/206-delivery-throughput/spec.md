@@ -327,7 +327,10 @@ box idle behind one 27-min push.
    changed hands or went stale during its gate (R7 c-231 W1). Running is
    not the claim's cap: the train never renews its claim and its gate may
    outlive the cap (bisect, retries), so its claim counts as running from
-   its start until its `-done` or the train's own bound
+   its own `at:` (when it was made, not the land slot schedule's start:
+   the release and the hook read no per-box caps, so beside another
+   lane's live claim the schedule would call it queued, R7 c-282 W1)
+   until its `-done` or the train's own bound
    (`LAND_TRAIN_CRON_TIMEOUT_S`, default 7200 s, + 600 s), whichever comes
    first (R7 c-259 W1). Once that claim has ended, the old holder id
    releases nothing. So no lane removes

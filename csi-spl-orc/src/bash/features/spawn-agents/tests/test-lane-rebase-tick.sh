@@ -17,6 +17,7 @@ SENT="$T_TMP/sent"; : >"$SENT"
 cat >"$T_TMP/send.sh" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >>"$SENT"
+[ ! -r "$T_TMP/send-rc.\$4" ] || exit "\$(cat "$T_TMP/send-rc.\$4")"
 exit \${SEND_RC:-0}
 EOF
 chmod +x "$T_TMP/send.sh"
@@ -164,7 +165,7 @@ out="$(PATH="$B:$PATH" LANE_REBASE_NOW=$((t0 + 600)) bash "$R" 2>&1)"; rc=$?
 eq "a tick over other owners' lanes exits 0" 0 "$rc"
 has "another owner's clean lane is rebased" "REBASED c-054 ${h0[c-054]:0:10}.." "$out"
 check "c-054 now holds origin/master" git -C "$W/c-054" merge-base --is-ancestor origin/master HEAD
-has "its rebase ran as its owner" "lane-owner env GIT_EDITOR=true GIT_TERMINAL_PROMPT=0 git -C $W/c-054 -c user.name=FirstName LastName -c user.email=dev@example.com rebase" "$(cat "$SUDOLOG")"
+has "its rebase ran as its owner, in the C locale" "lane-owner env LC_ALL=C GIT_EDITOR=true GIT_TERMINAL_PROMPT=0 git -C $W/c-054 -c user.name=FirstName LastName -c user.email=dev@example.com rebase" "$(cat "$SUDOLOG")"
 has "its fetch ran as its owner" "lane-owner env GIT_TERMINAL_PROMPT=0 git -C $W/c-054 fetch" "$(cat "$SUDOLOG")"
 hasnt "the tick's own lanes run without sudo" "$W/c-056 " "$(cat "$SUDOLOG")"
 has "a refused sudo reads PERM" "PERM c-055 rebase onto origin/master as no-sudo-user: sudo: a password is required" "$out"
@@ -299,7 +300,7 @@ cat >"$RB/git" <<EOF
 G=$(command -v git)
 w=""; [ "\$1" != -C ] || w="\$(awk -v d="\$2" '\$1 == d { print \$2, \$3 }' "$RACE")"
 case " \$* " in
-  *" pull -q --rebase "*) case "\${w%% *}" in own|staged) \$G -C "\$2" -c user.name=A -c user.email=a@example.com rebase -q origin/master >/dev/null 2>&1 ;; esac ;;
+  *" rebase -q --no-autostash --fork-point "*) case "\${w%% *}" in own|staged) \$G -C "\$2" -c user.name=A -c user.email=a@example.com rebase -q origin/master >/dev/null 2>&1 ;; esac ;;
   *" rebase -q --no-autostash origin/master "*) ;;
   *) w="" ;;
 esac
@@ -313,7 +314,7 @@ for id in c-068 c-069 c-070 c-071; do git -C "$W/$id" fetch -q --all; h0[$id]="$
 out="$(PATH="$RB:$B:$PATH" LANE_REBASE_NOW=$((t0 + 2400)) bash "$R" 2>&1)"; rc=$?
 eq "a tick over agents' own rebases and late edits exits 0" 0 "$rc"
 for id in c-068 c-069; do
-  has "$id's pull refused over the agent's own rebase is a SKIP" "SKIP $id its own rebase started while the tick ran (pull --rebase of its upstream refused, nothing written)" "$out"
+  has "$id's pull refused over the agent's own rebase is a SKIP" "SKIP $id its own rebase started while the tick ran (rebase onto its upstream refused, nothing written)" "$out"
   eq "$id's own rebase is still there" yes "$([ -d "$W/$id/.git/rebase-merge" ] && echo yes || echo no)"
   eq "$id's branch is where it was" "${h0[$id]}" "$(git -C "$W/$id" rev-parse "$id-work")"
 done
@@ -330,6 +331,82 @@ has "c-071's re-saved file keeps the edit" "agent-edit" "$(cat "$W/c-071/c-071.t
 hasnt "a refused abort is never reported as aborted" "CONFLICT c-071" "$out"
 hasnt "none of them is a CONFLICT" "CONFLICT" "$out"
 has "the summary counts them" "lanes=4 rebased=0 skipped=4 conflicts=0 overlaps=0" "$out"
+# SPL-8296 R7 r4 W1: the agent's own rebase holds a detached HEAD over a CLEAN
+# tree when the tick's step starts: c-101 stopped at `edit`, c-102 at `break`
+# (as mid-replay) before the upstream step, c-105 at `edit` before the trunk
+# step. W2: after the tick's rebase stopped on a real conflict c-103's agent
+# edits and stages another file, c-104's edits the conflicted file. Controls:
+# c-106's pick conflicts in one file and merges another clean (aborted, as
+# before); N1: c-107's upstream is pulled, then the trunk conflicts. The
+# sender exits 5 for c-106, 7 for c-107: both notes count.
+for id in c-101 c-102 c-103 c-104 c-105 c-106 c-107; do
+  g clone -q "$O" "$W/$id" && g -C "$W/$id" checkout -qb "$id-work"
+  case "$id" in c-101|c-102|c-105) commit "$W/$id" "$id.txt" "$id" ;; *) commit "$W/$id" shared.txt "$id" ;; esac
+  printf '%s\tclaude\t%%%s\t%s\t20261216T100000Z\n' "$id" "${id#c-}" "$W/$id"
+done >"$SPOOL_ROOT/registry.tsv"
+echo c-106 >"$W/c-106/c-106.txt" && g -C "$W/c-106" add c-106.txt && g -C "$W/c-106" commit -q --amend --no-edit
+for id in c-101 c-102 c-107; do
+  g -C "$W/$id" push -q origin "$id-work:review/$id-work"
+  g -C "$T_TMP/peer" fetch -q origin && g -C "$T_TMP/peer" checkout -qb "review/$id-work" "origin/review/$id-work" &&
+    commit "$T_TMP/peer" "$id-up.txt" up && g -C "$T_TMP/peer" push -q origin "review/$id-work"
+  g -C "$W/$id" branch -q --set-upstream-to="origin/review/$id-work"
+done
+commit "$T_TMP/seed" shared.txt seven && commit "$T_TMP/seed" base.txt seven && g -C "$T_TMP/seed" push -q origin master
+printf '%s edit up\n%s break up\n%s edit trunk\n%s staged base.txt\n%s after shared.txt\n' \
+  "$W/c-101" "$W/c-102" "$W/c-105" "$W/c-103" "$W/c-104" >"$RACE"
+echo 5 >"$T_TMP/send-rc.c-106"; echo 7 >"$T_TMP/send-rc.c-107"
+cat >"$RB/git" <<EOF
+#!/usr/bin/env bash
+G=$(command -v git)
+w=""; [ "\$1" != -C ] || w="\$(awk -v d="\$2" '\$1 == d { print \$2, \$3 }' "$RACE")"
+case " \$* " in
+  *" rebase -q --no-autostash --fork-point "*) [ "\${w#* }" = up ] || w="" ;;
+  *" rebase -q --no-autostash origin/master "*) [ "\${w#* }" != up ] || w="" ;;
+  *) w="" ;;
+esac
+case "\${w%% *}" in
+  edit) GIT_SEQUENCE_EDITOR="sed -i 1s/^pick/edit/" \$G -C "\$2" -c user.name=A -c user.email=a@example.com rebase -qi origin/master >/dev/null 2>&1 ;;
+  break) GIT_SEQUENCE_EDITOR="sed -i 1ibreak" \$G -C "\$2" -c user.name=A -c user.email=a@example.com rebase -qi origin/master >/dev/null 2>&1 ;;
+esac
+\$G "\$@"; rc=\$?
+case "\${w%% *}" in
+  staged) echo agent-edit >>"\$2/\${w#* }" && \$G -C "\$2" add "\${w#* }" ;;
+  after) echo agent-edit >>"\$2/\${w#* }" ;;
+esac
+exit \$rc
+EOF
+for id in c-101 c-102 c-103 c-104 c-105 c-106 c-107; do git -C "$W/$id" fetch -q --all; h0[$id]="$(git -C "$W/$id" rev-parse HEAD)"; done
+: >"$SENT"
+out="$(PATH="$RB:$B:$PATH" LANE_REBASE_NOW=$((t0 + 3000)) bash "$R" 2>&1)"; rc=$?
+eq "a tick over agents' clean rebases and staged late edits exits 0" 0 "$rc"
+for id in c-101 c-102; do
+  has "$id's upstream step refused over the agent's own rebase is a SKIP" "SKIP $id its own rebase started while the tick ran (rebase onto its upstream refused, nothing written)" "$out"
+done
+has "c-105's trunk step refused over the agent's own rebase is a SKIP" "SKIP c-105 its own rebase started while the tick ran (rebase onto origin/master refused, nothing written)" "$out"
+for id in c-101 c-102 c-105; do
+  eq "$id's own rebase is still there" yes "$([ -d "$W/$id/.git/rebase-merge" ] && echo yes || echo no)"
+  eq "$id's HEAD stays detached" no "$(git -C "$W/$id" symbolic-ref -q HEAD >/dev/null && echo yes || echo no)"
+  eq "$id's branch is where it was" "${h0[$id]}" "$(git -C "$W/$id" rev-parse "$id-work")"
+done
+eq "c-101's own rebase still stops at edit" edit "$(head -c4 "$W/c-101/.git/rebase-merge/done" 2>/dev/null)"
+eq "c-102's own rebase still stops at break" break "$(head -1 "$W/c-102/.git/rebase-merge/done" 2>/dev/null)"
+for id in c-103 c-104; do
+  has "$id's stopped rebase over a late edit is a SKIP" "SKIP $id its tree changed while the tick ran (rebase onto origin/master stopped, the change kept, HEAD DETACHED at" "$out"
+  eq "$id's branch is where it was" "${h0[$id]}" "$(git -C "$W/$id" rev-parse "$id-work")"
+done
+eq "c-103's staged edit is kept, staged" agent-edit "$(git -C "$W/c-103" show :base.txt | tail -1)"
+eq "c-103's edit is in its tree" agent-edit "$(tail -1 "$W/c-103/base.txt")"
+eq "c-104's edit of the conflicted file is kept" agent-edit "$(tail -1 "$W/c-104/shared.txt")"
+has "a conflict that also merged another file is aborted" "CONFLICT c-106 rebase onto origin/master aborted, HEAD ${h0[c-106]:0:10} (was ${h0[c-106]:0:10})" "$out"
+eq "c-106's tree is as it was" "" "$(git -C "$W/c-106" status --porcelain --untracked-files=no)"
+p107="$(git -C "$W/c-107" rev-parse c-107-work)"
+eq "c-107's upstream was pulled" up "$(git -C "$W/c-107" show HEAD:c-107-up.txt 2>&1)"
+has "after the pull the trunk conflict compares with the pulled head" "CONFLICT c-107 rebase onto origin/master aborted, HEAD ${p107:0:10} (was ${p107:0:10})" "$out"
+hasnt "and finds no tree difference" "TREE DIFFERS" "$(grep 'c-107' <<<"$out")"
+eq "c-107's tree is clean" "" "$(git -C "$W/c-107" status --porcelain --untracked-files=no)"
+eq "a note delivered with rc 5 counts" "${h0[c-106]}" "$(cat "$SPOOL_ROOT/c-106/lifetime/rebase-conflict" 2>&1)"
+eq "a note delivered with rc 7 counts" "$p107" "$(cat "$SPOOL_ROOT/c-107/lifetime/rebase-conflict" 2>&1)"
+has "the summary counts them" "lanes=7 rebased=0 skipped=5 conflicts=2 overlaps=0" "$out"
 eq "a bad cadence is refused" 64 "$(LANE_REBASE_EVERY_MIN=x bash "$R" >/dev/null 2>&1; echo $?)"
 eq "a bad argument is refused" 64 "$(bash "$R" --now >/dev/null 2>&1; echo $?)"
 t_done

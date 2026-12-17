@@ -12,8 +12,8 @@
 #   2. per live lane whose branch holds commits not on origin/<trunk> and is
 #      behind it, or whose own upstream branch (not the trunk) holds commits
 #      it lacks, in its own worktree, under the committer of its HEAD: `git
-#      pull --rebase` when that upstream is ahead, then `git rebase
-#      origin/<trunk>`. Never -i (no keyboard; the same result for a linear
+#      rebase --fork-point @{u}` (pull --rebase without its fetch) when that
+#      upstream is ahead, then `git rebase origin/<trunk>`. Never -i (no keyboard; the same result for a linear
 #      branch), never -X, never --autostash, never a merge commit, never a
 #      push. Skipped this tick, one SKIP line: its pre-push gate runs (the
 #      pidfile of check-pre-push.func.sh, pid and start time alive), its push
@@ -22,7 +22,7 @@
 #      tracked files are uncommitted. A conflict: `git rebase --abort` (the
 #      branch is back where it was), one CONFLICT line and one REBASE-CONFLICT
 #      note to the lane per HEAD. Every git step that writes (the fetch, the
-#      pull, the rebase, its abort, the overlap's merge-tree) runs as the OS
+#      rebases, their abort, the overlap's merge-tree) runs as the OS
 #      user that owns the worktree: directly when the tick runs as that user,
 #      else `sudo -n -u <owner>` (SPL-8296: the cron ran as another user,
 #      could not write the lanes and read every lane as CONFLICT). A step
@@ -33,8 +33,10 @@
 #      that stopped part way over such a change is never aborted (the abort
 #      is a hard reset): `rebase --quit` and a plain checkout of the branch,
 #      one SKIP line, the change kept (HEAD left detached and a note to the
-#      lane when that checkout refuses). A rebase the agent started itself
-#      after the tick looked is never ended: one SKIP line. After any
+#      lane when that checkout refuses); aborted only when the stopped pick's
+#      index and tree are exactly what it wrote (pick_only). A rebase the
+#      agent started itself after the tick looked (not from the HEAD it saw
+#      onto its target) is never ended: one SKIP line. After any
 #      other failed step HEAD and the tracked tree are put back as they were
 #      (a checkout that fails part way leaves no rebase to abort), but only
 #      when every changed path holds what the step writes there (the trunk's
@@ -105,7 +107,8 @@ fi
 
 me="$(id -un)"
 # The tick's reads (status, diff) never refresh a lane's index as the tick's user.
-export GIT_OPTIONAL_LOCKS=0
+# git's messages are matched below: English, whatever the box's locale.
+export GIT_OPTIONAL_LOCKS=0 LC_ALL=C
 
 # as_owner DIR CMD...: CMD as the OS user that owns DIR (SPL-8296).
 as_owner() {
@@ -252,7 +255,7 @@ restore_tree() {
 
 REFUSED='You have unstaged changes|Your index contains uncommitted changes|would be overwritten by'
 # git refused before it started a rebase: whatever rebase is stopped is not the step's
-NOSTART='already a rebase-(merge|apply) directory|Pulling is not possible|cannot pull with rebase'
+NOSTART='already a rebase-(merge|apply) directory'
 PERMS='^sudo: |permission denied|operation not permitted|insufficient permission|read-only file system'
 
 # stopped RUNDIR: a rebase stopped part way.
@@ -262,12 +265,52 @@ stopped() {
   [ -d "$gd/rebase-merge" ] || [ -d "$gd/rebase-apply" ]
 }
 
-# agent_paths RUNDIR -> the tracked paths whose file differs from the index,
-# the conflicted ones left out: a stopped pick writes both alike, so these
-# changed after it, by the agent.
-agent_paths() {
-  comm -23 <(git -C "$1" diff --name-only 2>/dev/null | sort -u) \
-    <(git -C "$1" diff --name-only --diff-filter=U 2>/dev/null | sort -u)
+# ours RUNDIR OLD-HEAD ONTO: the stopped rebase is the tick's step, from
+# OLD-HEAD onto ONTO; any other one the agent started (SPL-8296 R7 r4 W1).
+ours() {
+  local gd x
+  gd="$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
+  for x in rebase-merge rebase-apply; do
+    [ -d "$gd/$x" ] || continue
+    [ "$(cat "$gd/$x/orig-head" 2>/dev/null)" = "$2" ] && [ "$(cat "$gd/$x/onto" 2>/dev/null)" = "$3" ]
+    return
+  done
+  return 1
+}
+
+# unmark FILE: its conflict markers without their labels.
+unmark() { sed -E 's/^(<{7}|>{7}|\|{7}) .*/\1/' "$1"; }
+
+# pick_only RUNDIR: the stopped pick's index and tree hold exactly what the
+# pick wrote, recomputed apart (merge-tree of REBASE_HEAD onto HEAD, conflict
+# labels aside): no edit, staged or not, of the agent's would be lost by
+# `rebase --abort` (SPL-8296 R7 r4 W2). rc 1 when that is not proven.
+pick_only() {
+  local d="$1" p e x ib eb
+  p="$(git -C "$d" rev-parse -q --verify REBASE_HEAD)" || return 1
+  ! git -C "$d" rev-parse -q --verify "$p^2" >/dev/null || return 1
+  e="$(as_owner "$d" git -C "$d" merge-tree --write-tree --merge-base="$p^" HEAD "$p" 2>/dev/null)"
+  [ "$?" -le 1 ] && e="$(head -1 <<<"$e")" && [[ "$e" =~ ^[0-9a-f]{40,64}$ ]] || return 1
+  while IFS= read -r x; do
+    [ -n "$x" ] || continue
+    eb="$(git -C "$d" rev-parse -q --verify "$e:$x" 2>/dev/null || true)"
+    if [ -n "$(git -C "$d" ls-files -u -- "$x" 2>/dev/null)" ]; then
+      if [ -n "$eb" ]; then
+        [ -f "$d/$x" ] && [ ! -L "$d/$x" ] && cmp -s <(unmark "$d/$x") <(git -C "$d" cat-file blob "$eb" | unmark /dev/stdin) || return 1
+      else
+        [ ! -e "$d/$x" ] && [ ! -L "$d/$x" ] || return 1
+      fi
+    else
+      ib="$(git -C "$d" rev-parse -q --verify ":$x" 2>/dev/null || true)"
+      [ "$ib" = "$eb" ] || return 1
+      if [ -n "$ib" ]; then
+        [ "$(git -C "$d" hash-object -- "$x" 2>/dev/null)" = "$ib" ] || return 1
+      else
+        [ ! -e "$d/$x" ] && [ ! -L "$d/$x" ] || return 1
+      fi
+    fi
+  done < <({ git -C "$d" diff --no-renames --name-only HEAD; git -C "$d" diff --no-renames --cached --name-only HEAD
+             git -C "$d" diff --no-renames --name-only HEAD "$e"; git -C "$d" ls-files -u | cut -f2; } 2>/dev/null | sort -u)
 }
 
 # undo_stopped ID RUNDIR OLD-HEAD OLD-BRANCH STEP: the tick's rebase stopped
@@ -290,31 +333,44 @@ undo_stopped() {
   send_note "$id" "REBASE-STOPPED: the box's $step stopped over a change you made while it ran. Nothing was reset: your change is in the tree, HEAD is detached at $at and your branch $b is still at ${old:0:10}. Save the change, then '$co $b' (SPL-8296)." || true
 }
 
-# rebase_lane ID RUNDIR BEHIND UP-AHEAD: pull --rebase its upstream, rebase onto
+# rebase_lane ID RUNDIR BEHIND UP-AHEAD: rebase onto its upstream, then onto
 # the trunk, as the worktree's owner; rc 0 rebased, 2 skipped, 3 conflict,
 # 4 refused by a permission (PERM).
 rebase_lane() {
-  local id="$1" d="$2" why old ref st cn ce stamp step="" err="" tree o
+  local id="$1" d="$2" why old orig ref st cn ce stamp step="" err="" tree o u onto up="$4"
   if why="$(busy_why "$d" "$id")"; then echo "SKIP $id $why"; return 2; fi
   if [ "$dry" = 1 ]; then echo "WOULD-REBASE $id behind=$3 upstream_ahead=$4"; return 0; fi
   old="$(git -C "$d" rev-parse HEAD)"; ref="$(git -C "$d" symbolic-ref -q HEAD)"
   st="$(git -C "$d" status --porcelain --untracked-files=no 2>/dev/null)"
   cn="$(git -C "$d" log -1 --format=%cn)"; ce="$(git -C "$d" log -1 --format=%ce)"
-  local g=(as_owner "$d" env GIT_EDITOR=true GIT_TERMINAL_PROMPT=0 git -C "$d" -c user.name="$cn" -c user.email="$ce")
-  if [ "$4" -gt 0 ]; then
-    stopped "$d" && { echo "SKIP $id its own rebase started while the tick ran (nothing written)"; return 2; }
-    err="$("${g[@]}" pull -q --rebase --no-autostash 2>&1 >/dev/null)" || step="pull --rebase of its upstream"
+  orig="$old"
+  local g=(as_owner "$d" env LC_ALL=C GIT_EDITOR=true GIT_TERMINAL_PROMPT=0 git -C "$d" -c user.name="$cn" -c user.email="$ce")
+  # free: no rebase stopped, HEAD still on the branch (the agent may have
+  # started its own since busy_why looked)
+  free() { ! stopped "$d" && [ "$(git -C "$d" symbolic-ref -q HEAD)" = "$ref" ]; }
+  if [ "$up" -gt 0 ]; then
+    # the upstream as `pull --rebase` replays it, without its fetch (done
+    # above): a plain rebase refuses only over a rebase already there (R7 r4 W1)
+    u="$(git -C "$d" rev-parse --symbolic-full-name "${ref#refs/heads/}@{u}" 2>/dev/null)" &&
+      onto="$(git -C "$d" rev-parse -q --verify "$u^{commit}")" || { echo "SKIP $id its upstream is gone (nothing written)"; return 2; }
+    free || { echo "SKIP $id its own rebase started while the tick ran (nothing written)"; return 2; }
+    if err="$("${g[@]}" rebase -q --no-autostash --fork-point "$u" 2>&1 >/dev/null)"; then
+      # the trunk step starts from the pulled branch (R7 r4 N1)
+      old="$(git -C "$d" rev-parse HEAD)"; up=0
+    else step="rebase onto its upstream"; fi
   fi
   if [ -z "$step" ]; then
-    stopped "$d" && { echo "SKIP $id its own rebase started while the tick ran (nothing written)"; return 2; }
+    onto="$(git -C "$d" rev-parse -q --verify "origin/$br^{commit}")"
+    free || { echo "SKIP $id its own rebase started while the tick ran (nothing written)"; return 2; }
     err="$("${g[@]}" rebase -q --no-autostash "origin/$br" 2>&1 >/dev/null)" || step="rebase onto origin/$br"
   fi
   if [ -z "$step" ]; then
-    echo "REBASED $id ${old:0:10}..$(git -C "$d" rev-parse --short=10 HEAD) behind=$3"; return 0
+    echo "REBASED $id ${orig:0:10}..$(git -C "$d" rev-parse --short=10 HEAD) behind=$3"; return 0
   fi
-  # git refused to start a rebase: any rebase stopped now is the agent's own,
-  # started after the step was checked for one (SPL-8296 R7 r2 W2, r3 W1).
-  if grep -qiE "$NOSTART" <<<"$err"; then
+  # git refused to start a rebase, or the rebase stopped now is not the step's:
+  # the agent's own, started after the step was checked for one (SPL-8296 R7
+  # r2 W2, r3 W1, r4 W1). Never ended by the tick.
+  if grep -qiE "$NOSTART" <<<"$err" || { stopped "$d" && ! ours "$d" "$old" "$onto"; }; then
     if stopped "$d"; then echo "SKIP $id its own rebase started while the tick ran ($step refused, nothing written)"
     else echo "SKIP $id its tree changed while the tick ran ($step refused, nothing written)"; fi
     return 2
@@ -323,7 +379,7 @@ rebase_lane() {
     # `rebase --abort` is a hard reset: only over the tick's own conflict or
     # permission stop, never over a change the agent made while it ran.
     if ! grep -qiE "$REFUSED" <<<"$err" && grep -qiE "$PERMS|^CONFLICT \(|could not apply" <<<"$err" &&
-       [ -z "$(agent_paths "$d")" ]; then
+       pick_only "$d"; then
       # a refused abort (an untracked file in its way) leaves it stopped (R7 r3 N2)
       if ! "${g[@]}" rebase --abort >/dev/null 2>&1 && stopped "$d"; then
         undo_stopped "$id" "$d" "$old" "$ref" "$step"; return 2
@@ -335,7 +391,7 @@ rebase_lane() {
     # git refused over a local change the agent made meanwhile: it wrote nothing.
     echo "SKIP $id its tree changed while the tick ran ($step refused, nothing written)"; return 2
   fi
-  tree="$(restore_tree "$d" "$old" "$ref" "$st" "$4")"
+  tree="$(restore_tree "$d" "$old" "$ref" "$st" "$up")"
   if grep -qiE "$PERMS" <<<"$err"; then
     o="$(stat -c %U "$d")"
     echo "PERM $id $step as $o: $(grep -iE -m1 "$PERMS" <<<"$err"); HEAD $(git -C "$d" rev-parse --short=10 HEAD) (was ${old:0:10})$tree"

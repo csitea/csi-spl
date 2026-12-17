@@ -518,7 +518,8 @@ the other boxes' in-flight branches.
   (`csi-spl-orc/src/bash/features/spawn-agents/scripts/lane-rebase-tick.sh`),
   one tick every cnf `env.box.lane_rebase_every_min` minutes (5):
   1. `git fetch --all --prune` per repository;
-  2. per live lane with unlanded commits: `git pull --rebase` when its own
+  2. per live lane with unlanded commits: `git rebase --fork-point @{u}`
+     (what `git pull --rebase` does, without its fetch) when its own
      upstream is ahead, then `git rebase origin/master`, in its worktree,
      under the committer of its HEAD; never `-i`, `-X`, `--autostash`, a
      merge commit or a push;
@@ -535,7 +536,7 @@ the other boxes' in-flight branches.
   conflict with <sha / lane> IN <your topic>, BECAUSE <files>` and sends the
   same line to the orchestrator (owner msg 4fd9909e).
 - **Who runs it** (SPL-8296): the cron row's user, but every git step that
-  writes (fetch, pull, rebase, its abort, the overlap's merge-tree) runs as
+  writes (fetch, rebase, its abort, the overlap's merge-tree) runs as
   the OS user that owns the lane's worktree, `sudo -n -u <owner>` when that
   is another user. A step refused by a permission (no sudo rule, a file the
   owner cannot write) is one `PERM <lane> <step> as <owner>: <error>` line
@@ -551,12 +552,20 @@ the other boxes' in-flight branches.
   is kept and the lane gets one `REBASE-STOPPED` note (it names
   `git checkout -f <branch>` when the index holds a conflict, which refuses a
   plain checkout). An abort git refuses (an untracked file in its way) is
-  handled the same way, never reported as aborted. A rebase the agent
-  started itself after the tick looked is never ended, also when git refuses
-  the tick's pull or rebase over it before starting one (`Pulling is not
-  possible`, `cannot pull with rebase`, `already a rebase-merge directory`):
-  one `SKIP <lane> its own rebase started while the tick ran` line; the tick
-  quits or aborts only a rebase its own step started. After any other failed step (a checkout that fails part way
+  handled the same way, never reported as aborted. The abort runs only when
+  the stopped pick's index and tree hold exactly what the pick wrote,
+  recomputed apart (`git merge-tree --write-tree --merge-base=REBASE_HEAD^
+  HEAD REBASE_HEAD`, conflict-marker labels aside): an edit the agent made
+  after the stop, staged or not, in the conflicted file or another, is never
+  lost. A rebase the agent started itself after the tick looked is never
+  ended, also when git refuses the tick's rebase over it before starting one
+  (`already a rebase-merge directory`, git run with `LC_ALL=C`) or the
+  stopped rebase is not from the HEAD the tick saw onto the commit it
+  targeted (`orig-head`, `onto`): one `SKIP <lane> its own rebase started
+  while the tick ran` line; the tick quits or aborts only a rebase its own
+  step started. When the upstream step succeeds and the trunk step then
+  fails, the branch is compared with, and put back to, the upstream-rebased
+  head. After any other failed step (a checkout that fails part way
   leaves no rebase to abort) HEAD and the tracked tree are put back to the
   old HEAD only when the tree was clean before and every changed path holds
   what the step writes there (the trunk's or the upstream's version, or no

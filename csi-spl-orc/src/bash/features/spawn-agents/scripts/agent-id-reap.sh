@@ -71,6 +71,8 @@
 # default 20; the ones that fail go to the back of the queue), REAP_SEND_CMD and
 # REAP_TOPIC_KIND_CMD (tests).
 # One line per decision on stdout: PLAN|REAP / KEEP / SKIP, each with its reason.
+# A live process with no window is a KEEP and one WARN naming its pid and the
+# close command (SPL-8341): the reaper ends no process.
 # Exit 0 done (a refused retire is a SKIP line, not a failure), 1 tmux could
 # not be asked or another reap holds the lock, 2 usage.
 set -uo pipefail
@@ -241,6 +243,7 @@ for id in $(printf '%s\n' "${!cand[@]}" | sort); do
   has_window "$id" && continue
   if ai_alive_fast "$id" >/dev/null 2>&1; then
     say "KEEP ${id}: no window, but its record proves a live process"
+    say "WARN ${id}: runs with no tmux window (pid ${AI_REC[pid]:-?}, start ${AI_REC[proc_start]:-?}); an agent runs only in a tmux window (SPL-8341): tmux-close-window.sh --agent ${id} --retire ends it"
     continue
   fi
   since=""; src=""

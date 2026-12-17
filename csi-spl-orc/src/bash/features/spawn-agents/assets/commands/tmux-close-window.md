@@ -17,6 +17,11 @@ and a window whose name does not carry the named id is refused (exit 4).
 bash {{HARNESS_DIR}}/scripts/tmux-close-window.sh --agent <AGENT-ID>
 ```
 
+With `--retire` it also closes an agent that has NO window but still runs: it
+ends the process its identity record proves, puts its open issue on hold and
+retires the id. Exit 6 means its worktree holds work that is on no remote
+branch; the file or commit is named and nothing is ended.
+
 <a id="ws-doc-96030cc6-11c4-40ef-84cd-e5400222268f"></a>
 ## 2. Close your OWN window after you exit
 

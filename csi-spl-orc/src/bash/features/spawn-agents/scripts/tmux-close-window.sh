@@ -79,6 +79,8 @@
 #   4  REFUSED: resolved window does not belong to the named agent
 #   5  REFUSED: a lane's SELF-close while its push runs or before its ACCEPTED
 #      (the self-close gate below, SPL-2095)
+#   6  REFUSED: the seat has no window and its worktree holds work that is on
+#      no remote branch (--agent ID --retire, lib/windowless-seat.inc.sh)
 set -uo pipefail
 TCW_SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 TCW_ARGS=("$@")
@@ -94,6 +96,12 @@ SPOOL_ENV_NO_BINS=1 spool_env_resolve
 # classify_screen (the idle test of the --rebirth closer).
 # shellcheck source=../lib/agent-state.inc.sh
 . "$(dirname "$_sp_lib")/agent-state.inc.sh" || { echo "tmux-close-window: cannot load agent-state.inc.sh" >&2; exit 2; }
+# shellcheck source=../lib/seat-tree.inc.sh
+. "$(dirname "$_sp_lib")/seat-tree.inc.sh" || { echo "tmux-close-window: cannot load seat-tree.inc.sh" >&2; exit 2; }
+# shellcheck disable=SC2034 # seat_tree_end prints it
+SEAT_TREE_TAG=tmux-close-window
+# shellcheck source=../lib/windowless-seat.inc.sh
+. "$(dirname "$_sp_lib")/windowless-seat.inc.sh" || { echo "tmux-close-window: cannot load windowless-seat.inc.sh" >&2; exit 2; }
 # shellcheck disable=SC2034 # BOX_TAG: an_tag (agent-state.inc.sh) reads it
 BOX_USER="$SPOOL_BOX_USER" BOX_TMUX_SOCKET="$SPOOL_TMUX_SOCKET" BOX_TAG="${SPOOL_BOX_TAG:-}"
 DEFER=0
@@ -134,6 +142,10 @@ Options:
                      (scripts/agent-id-retire.sh, specs/061 3.6): its spool dir,
                      registry rows and identity record move aside, so the
                      allocator may reuse the number after the quarantine.
+                     A seat with NO window (its tmux server died) is ended
+                     by the pid and start time of its identity record, its
+                     issue put onhold, then retired; refused for a role or
+                     desk id, an unproven process, or unsaved work (exit 6).
                      Without --agent (or $MCP_BOT_AGENT_ID) it is refused
                      (exit 2) and nothing is closed.
   --rebirth          /exit-clean --rebirth (specs/102 4.3): write
@@ -364,6 +376,10 @@ if [[ -n "$PANE_ARG" ]]; then
   PANE="$PANE_ARG"; SOURCE="--pane"
 elif [[ -n "$AGENT_ARG" ]]; then
   if ! PANE="$(resolve_pane_for_agent "$AGENT_ID")"; then
+    # No window: --retire ends the seat by its proven process (SPL-8341).
+    if [[ "$RETIRE" -eq 1 && "$DEFER" -eq 0 && "$REBIRTH" -eq 0 ]]; then
+      wls_close "$AGENT_ID" "$DRY_RUN"; exit $?
+    fi
     echo "tmux-close-window: REFUSED — no live window named '$AGENT_ID' on $sock" >&2
     echo "                   (checked ${SPOOL_ROOT}/registry.tsv and every window name); closed nothing" >&2
     exit 3
@@ -750,15 +766,7 @@ pid_alive() {
 # descendant of either. By pid AND start time only, never a name: TERM, up
 # to TCW_TREE_GRACE s (5), then KILL what is left. The closer itself and its
 # ancestors are never in it.
-proc_stat_of() {  # PID -> "<state> <start ticks>" (/proc/<pid>/stat fields 3, 22)
-  local s
-  s="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1
-  s="${s##*) }"
-  # shellcheck disable=SC2086
-  set -- $s
-  [[ -n "${20:-}" ]] && printf '%s %s\n' "$1" "${20}"
-}
-proc_start_of() { local s; s="$(proc_stat_of "$1")" || return 1; printf '%s\n' "${s#* }"; }
+# proc_*, seat_tree_* and seat_self_chain: lib/seat-tree.inc.sh.
 
 # "<pid> <start>" of AGENT_ID's identity record when the record names PANE.
 record_pid_for_pane() {
@@ -773,69 +781,15 @@ if r.get("pane_id") == sys.argv[2] and r.get("pid") and r.get("proc_start"):
 PY
 }
 
-tcw_self_chain() {  # " <pid> <ppid> ... " of this closer, up to init
-  local p="${BASHPID:-$$}" out=" "
-  while [[ -n "$p" && "$p" != 0 && "$p" != 1 ]]; do
-    out+="$p "
-    p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"
-  done
-  printf '%s' "$out"
-}
-
 seat_tree_snapshot() {  # PANE... -> one "<pid> <start>" line per process of their seats
-  local pane pp rec p c st self visited=" " queue=()
-  self="$(tcw_self_chain)"
+  local pane pp rec roots=()
   for pane in "$@"; do
     pp="$("${TM[@]}" display-message -t "$pane" -p '#{pane_pid}' 2>/dev/null || true)"
-    [[ -n "$pp" ]] && queue+=("$pp")
+    [[ -n "$pp" ]] && roots+=("$pp")
     rec="$(record_pid_for_pane "$pane")"
-    [[ -n "$rec" && "$(proc_start_of "${rec%% *}")" == "${rec#* }" ]] && queue+=("${rec%% *}")
+    [[ -n "$rec" && "$(proc_start_of "${rec%% *}")" == "${rec#* }" ]] && roots+=("${rec%% *}")
   done
-  while ((${#queue[@]} > 0)); do
-    p="${queue[0]}"; queue=("${queue[@]:1}")
-    [[ "$visited" == *" $p "* ]] && continue
-    visited+="$p "
-    [[ "$p" == "${BASHPID:-$$}" ]] && continue
-    st="$(proc_start_of "$p")" || continue
-    [[ "$self" == *" $p "* ]] || printf '%s %s\n' "$p" "$st"
-    while read -r c; do [[ -n "$c" ]] && queue+=("$c"); done < <(pgrep -P "$p" 2>/dev/null || true)
-  done
-}
-
-seat_tree_live() {  # SNAPSHOT -> its lines whose pid still runs with that start (a zombie is gone)
-  local pid st now
-  while read -r pid st; do
-    [[ -n "$pid" ]] || continue
-    now="$(proc_stat_of "$pid")" || continue
-    [[ "${now#* }" == "$st" && "${now%% *}" != Z ]] && printf '%s %s\n' "$pid" "$st"
-  done <<<"$1"
-}
-
-seat_tree_signal() {  # SIG SNAPSHOT: another user's process (the agent user) through sudo -n
-  local sig="$1" pid st
-  while read -r pid st; do
-    [[ -n "$pid" ]] || continue
-    kill -s "$sig" "$pid" 2>/dev/null || sudo -n kill -s "$sig" "$pid" 2>/dev/null || true
-  done <<<"$2"
-}
-
-seat_tree_end() {  # SNAPSHOT
-  local left n=$(( ${TCW_TREE_GRACE:-5} * 10 )) termed killed=0
-  left="$(seat_tree_live "$1")"
-  [[ -n "$left" ]] || return 0
-  termed="$(grep -c . <<<"$left")"
-  seat_tree_signal TERM "$left"
-  while (( n-- > 0 )); do
-    left="$(seat_tree_live "$left")"
-    [[ -n "$left" ]] || break
-    sleep 0.1
-  done
-  left="$(seat_tree_live "$left")"
-  if [[ -n "$left" ]]; then
-    killed="$(grep -c . <<<"$left")"
-    seat_tree_signal KILL "$left"
-  fi
-  echo "tmux-close-window: ended the seat's own tree: TERM $termed, KILL $killed (pids $(cut -d' ' -f1 <<<"$1" | paste -sd, -))"
+  seat_tree_walk "${roots[@]+"${roots[@]}"}"
 }
 
 window_panes() { "${TM[@]}" list-panes -t "$1" -F '#{pane_id}' 2>/dev/null || true; }

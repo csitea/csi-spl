@@ -59,7 +59,7 @@ spl_epic_autoclose_fetch() {
   local -a pages=()
   lim="$(spl_issue_limit_or 50)" || return 1
   spl_desk_issue_once >&2 || return 1
-  for s in eval todo wip blocked onhold qas "done" diss; do
+  for s in eval todo wip paused blocked onhold qas "done" diss; do
     page="$(mktemp)"
     pages+=("$page")
     spl_issue_list_fetch --status "$s" --limit "$lim" >"$page" || { rm -f "${pages[@]}"; return 1; }

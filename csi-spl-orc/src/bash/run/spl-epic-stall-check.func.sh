@@ -125,9 +125,9 @@ spl_epic_stall_list() {  # WHAT
   spl_lane_issue_desk "$SPOOL_ROOT" 0 >&2 || return 1
   spl_desk_issue_once >&2 || return 1
   if [[ "$1" == epics ]]; then
-    spl_issue_list_fetch --kind epic --status eval,todo,wip,blocked,onhold,qas --limit 100
+    spl_issue_list_fetch --kind epic --status eval,todo,wip,paused,blocked,onhold,qas --limit 100
   else
-    spl_issue_list_fetch --epic "$EPIC_KEY" --status eval,todo,wip,blocked,onhold,qas,done,diss --limit 100
+    spl_issue_list_fetch --epic "$EPIC_KEY" --status eval,todo,wip,paused,blocked,onhold,qas,done,diss --limit 100
   fi
 }
 
@@ -179,7 +179,7 @@ d, now, idle = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 load = lambda n: json.load(open(os.path.join(d, n), encoding="utf-8"))
 epics = {i["key"]: i for i in (load("epics.json").get("result") or {}).get("issues") or []}
 issues, lanes, rows = load("issues.json"), load("lanes.json"), load("rows.json")
-ORDER = ["todo", "eval", "blocked", "onhold", "wip", "qas"]
+ORDER = ["todo", "eval", "blocked", "onhold", "paused", "wip", "qas"]
 def secs(t):
     return int(datetime.datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp())
 def names(text, keys):

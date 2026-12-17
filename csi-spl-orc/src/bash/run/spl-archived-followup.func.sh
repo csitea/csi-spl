@@ -608,7 +608,7 @@ SELECT 'issue', a.tenant_id, a.task_id, coalesce(a.channel, ''), to_char(a.at AT
   JOIN issues i ON i.tenant_id = d.tenant_id AND i.number = d.number
   LEFT JOIN issue_counters c ON c.tenant_id = i.tenant_id
  WHERE a.task_id <> issue_discussion_default(a.tenant_id) AND i.archived_at IS NULL AND i.deleted_at IS NULL
-   AND i.status IN ('eval', 'todo', 'wip', 'blocked', 'onhold') AND i.kind NOT IN ('epic', 'feature')
+   AND i.status IN ('eval', 'todo', 'wip', 'paused', 'blocked', 'onhold') AND i.kind NOT IN ('epic', 'feature')
    AND NOT ('answer' = ANY (i.labels))
    AND i.title !~* 'standing .*seat'
    AND NOT EXISTS (SELECT 1 FROM issue_discussions o WHERE o.tenant_id = d.tenant_id AND o.number = d.number AND o.task_id <> d.task_id

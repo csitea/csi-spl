@@ -44,7 +44,7 @@ do_spl_topic_deploy_issue_check() {
     return 0
   fi
   list="$(mktemp)"
-  if ! spl_issue_list_fetch --discussion "$topic" --status eval,todo,wip,blocked,onhold,qas,diss,done --limit 500 >"$list"; then
+  if ! spl_issue_list_fetch --discussion "$topic" --status eval,todo,wip,paused,blocked,onhold,qas,diss,done --limit 500 >"$list"; then
     rm -f "$list"; do_log "FATAL cannot read the issues of topic $topic"; return 1
   fi
   spl_tdi_judge "$topic" "$label" "$min" "$list" || rc=$?

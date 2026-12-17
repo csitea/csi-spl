@@ -54,7 +54,7 @@ do_spl_topic_set_priority() {
 spl_topic_linked_issues() {
   local raw rc=0
   raw="$(mktemp)"
-  spl_issue_list_fetch --status eval,todo,wip,blocked,onhold,qas --limit 500 >"$raw" || rc=$?
+  spl_issue_list_fetch --status eval,todo,wip,paused,blocked,onhold,qas --limit 500 >"$raw" || rc=$?
   if (( rc != 0 )); then
     do_log "FATAL the open issues were not read (spool issue list)" >&2
     rm -f "$raw"; echo ERROR; return 0

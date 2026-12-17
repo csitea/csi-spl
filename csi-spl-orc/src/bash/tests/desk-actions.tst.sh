@@ -1000,18 +1000,18 @@ out=$(SNIPPET="${ISS}do_spl_issue_delete" in_orc FAKE="$T/fakeissue" FAKE_LOG="$
 [[ $rc -eq 0 && "$out" == *'"op": "delete"'* ]] && tail -1 "$T/issue.log" | grep -x 'issue|delete|--as|CLE-00|--ref|SPL-7|' >/dev/null &&
   pass "do_spl_issue_delete sends spool issue delete --as --ref" || fail "delete (rc=$rc): $out / $(tail -1 "$T/issue.log")"
 out=$(SNIPPET="${ISS}do_spl_issue_list" in_orc FAKE="$T/fakeissue" FAKE_LOG="$T/issue.log" TENANT_ID=t1 DESK_AGENT=CLE-00 DRY_RUN=0 2>&1); rc=$?
-[[ $rc -eq 0 ]] && tail -1 "$T/issue.log" | grep -x 'issue|list|--as|CLE-00|--assignee|me|--status|eval,todo,wip,blocked,onhold,qas|--limit|100|' >/dev/null &&
+[[ $rc -eq 0 ]] && tail -1 "$T/issue.log" | grep -x 'issue|list|--as|CLE-00|--assignee|me|--status|eval,todo,wip,paused,blocked,onhold,qas|--limit|100|' >/dev/null &&
   pass "do_spl_issue_list defaults to my open issues" || fail "list (rc=$rc): $out / $(tail -1 "$T/issue.log")"
-# SPL-6895: paused is onhold's alias. A list filter and an update send onhold, so
-# a box whose spool binary predates the alias still works. CONTROL: wip passes as it is.
+# SPL-7681 (rdb 0401): paused is a stored status of its own, no longer onhold's
+# alias (SPL-6895): a list filter and an update send paused as it is.
 out=$(SNIPPET="${ISS}do_spl_issue_list" in_orc FAKE="$T/fakeissue" FAKE_LOG="$T/issue.log" TENANT_ID=t1 DESK_AGENT=CLE-00 \
   ISSUE_STATUS=wip,paused DRY_RUN=0 2>&1); rc=$?
-[[ $rc -eq 0 ]] && tail -1 "$T/issue.log" | grep -x 'issue|list|--as|CLE-00|--assignee|me|--status|wip,onhold|--limit|100|' >/dev/null &&
-  pass "SPL-6895 do_spl_issue_list ISSUE_STATUS=wip,paused sends wip,onhold" || fail "list paused (rc=$rc): $out / $(tail -1 "$T/issue.log")"
+[[ $rc -eq 0 ]] && tail -1 "$T/issue.log" | grep -x 'issue|list|--as|CLE-00|--assignee|me|--status|wip,paused|--limit|100|' >/dev/null &&
+  pass "SPL-7681 do_spl_issue_list ISSUE_STATUS=wip,paused sends wip,paused" || fail "list paused (rc=$rc): $out / $(tail -1 "$T/issue.log")"
 out=$(SNIPPET="${ISS}do_spl_issue_update" in_orc FAKE="$T/fakeissue" FAKE_LOG="$T/issue.log" TENANT_ID=t1 DESK_AGENT=CLE-00 \
   ISSUE_REF=SPL-7 ISSUE_STATUS=paused DRY_RUN=0 2>&1); rc=$?
-[[ $rc -eq 0 ]] && tail -1 "$T/issue.log" | grep -x 'issue|update|--as|CLE-00|--ref|SPL-7|--status|onhold|' >/dev/null &&
-  pass "SPL-6895 do_spl_issue_update ISSUE_STATUS=paused sends onhold" || fail "update paused (rc=$rc): $out / $(tail -1 "$T/issue.log")"
+[[ $rc -eq 0 ]] && tail -1 "$T/issue.log" | grep -x 'issue|update|--as|CLE-00|--ref|SPL-7|--status|paused|' >/dev/null &&
+  pass "SPL-7681 do_spl_issue_update ISSUE_STATUS=paused sends paused" || fail "update paused (rc=$rc): $out / $(tail -1 "$T/issue.log")"
 out=$(SNIPPET="${ISS}do_spl_issue_comment" in_orc FAKE="$T/fakeissue" FAKE_LOG="$T/issue.log" FAKE_REFUSE=1 TENANT_ID=t1 DESK_AGENT=CLE-00 \
   ISSUE_REF=SPL-7 ISSUE_BODY=x DRY_RUN=0 2>&1); rc=$?
 [[ $rc -ne 0 && "$out" == *FATAL*from_not_announced* ]] && pass "a hub refusal is a FATAL with the hub's token" || fail "refusal (rc=$rc): $out"

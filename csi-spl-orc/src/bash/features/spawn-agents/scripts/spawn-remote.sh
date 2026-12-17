@@ -526,7 +526,7 @@ issue_end_request() {
 
 # The end fields of an issue request; one validation for both sides.
 issue_end_fields_ok() {  # STATUS REPO SHA EVIDENCE
-  [[ "$1" =~ ^(diss|onhold|blocked|done)$ && "$2" =~ ^[A-Za-z0-9._-]*$ && "$3" =~ ^([0-9a-f]{7,40})?$ ]] || return 1
+  [[ "$1" =~ ^(diss|paused|onhold|blocked|done)$ && "$2" =~ ^[A-Za-z0-9._-]*$ && "$3" =~ ^([0-9a-f]{7,40})?$ ]] || return 1
   [[ -z "$4" || "$4" =~ ^owner=[0-9a-f-]{36}\ accepted=[0-9a-f-]{36}$ ]]
 }
 

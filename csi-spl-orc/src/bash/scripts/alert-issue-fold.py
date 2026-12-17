@@ -71,7 +71,7 @@ from datetime import datetime, timezone
 # still known when a reply comes (SPL-7699)
 SEEN_KEEP_S = 14 * 86400
 DAY_S = 86400
-OPEN = {"eval", "todo", "wip", "blocked", "onhold", "qas"}
+OPEN = {"eval", "todo", "wip", "paused", "blocked", "onhold", "qas"}
 
 UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
 HEX = re.compile(r"\b[0-9a-f]{7,40}\b")

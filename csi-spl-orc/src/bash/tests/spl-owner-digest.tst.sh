@@ -237,7 +237,7 @@ out="$(digest 0 "$((NOW - 3600))")"
 [ ! -s "$CALLS" ] && grep -q "not the hour" <<<"$out" && pass "13. not the hour -> nothing" || fail "13. hour" "$out"
 
 out="$(digest 0)"
-eq "14. one list and one note post as the holder into the cnf channel" "list --label needs-owner --status eval,todo,wip,blocked,onhold,qas --limit 500|post c-002 spool-hub-devel note prd t1" "$(paste -sd'|' "$CALLS")"
+eq "14. one list and one note post as the holder into the cnf channel" "list --label needs-owner --status eval,todo,wip,paused,blocked,onhold,qas --limit 500|post c-002 spool-hub-devel note prd t1" "$(paste -sd'|' "$CALLS")"
 eq "14. the post is the rendered digest" "$body" "$(cat "$T/posted")"
 eq "14. the day is stamped (box timezone)" "2026-10-12" "$(cat "$T/stamp" 2>/dev/null)"
 

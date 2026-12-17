@@ -136,7 +136,7 @@ card_issues() {
   if [ -n "${CARD_ISSUES_CMD:-}" ]; then $CARD_ISSUES_CMD; return; fi
   # shellcheck disable=SC2046 # the desk triple, split on purpose
   _card_run $(_card_desk) "DESK_AGENT=$CARD_AUTHOR" ISSUE_ASSIGNEE= ISSUE_KIND=issue \
-    ISSUE_STATUS=eval,todo,wip,blocked,onhold,qas,done,diss ISSUE_SORT=updated ISSUE_LIMIT=200 \
+    ISSUE_STATUS=eval,todo,wip,paused,blocked,onhold,qas,done,diss ISSUE_SORT=updated ISSUE_LIMIT=200 \
     DRY_RUN=0 do_spl_issue_list | grep '^{' | tail -1
 }
 

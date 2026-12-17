@@ -54,7 +54,7 @@ spl_issue_limit() {
 # status to the open ones; an empty value leaves that flag off.
 spl_issue_list_args() {
   local -n _out="$1"
-  local assignee="${ISSUE_ASSIGNEE-me}" status="${ISSUE_STATUS-eval,todo,wip,blocked,onhold,qas}" v n
+  local assignee="${ISSUE_ASSIGNEE-me}" status="${ISSUE_STATUS-eval,todo,wip,paused,blocked,onhold,qas}" v n
   _out=()
   [[ -z "$assignee" ]] || _out+=(--assignee "$assignee")
   [[ -z "$status" ]] || _out+=(--status "$(spl_issue_status_alias "$status")")

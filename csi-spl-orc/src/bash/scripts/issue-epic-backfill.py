@@ -47,7 +47,15 @@ import sys
 from pathlib import Path
 
 CLOSED = ("done", "diss")
-OPEN_FIRST = {"wip": 0, "qas": 0, "blocked": 1, "onhold": 1, "todo": 2, "eval": 3}
+OPEN_FIRST = {
+    "wip": 0,
+    "qas": 0,
+    "blocked": 1,
+    "onhold": 1,
+    "paused": 1,
+    "todo": 2,
+    "eval": 3,
+}
 COMPONENTS = ("api", "wui", "orc", "iac", "cnf", "doc")
 ALIASES = {
     "hub": "api",

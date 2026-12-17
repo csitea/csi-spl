@@ -39,7 +39,7 @@ writes() { grep -c '^update|' "$T/desk.log"; }
 run TOPIC_ID="$A" TOPIC_PRIORITY=2 DRY_RUN=0
 [[ $RC -eq 0 ]] && grep -qx "update|--ref|SPL-7|--priority|2|" "$T/desk.log" &&
   grep -qx "update|--ref|SPL-8|--priority|2|" "$T/desk.log" && [[ "$(writes)" == 2 ]] &&
-  grep -q "OK SPL-8 priority 4 -> 2" "$T/o" && grep -q "^SPL-9 3 " "$T/issues" && grep -q "^list|--status eval,todo,wip,blocked,onhold,qas " "$T/desk.log" &&
+  grep -q "OK SPL-8 priority 4 -> 2" "$T/o" && grep -q "^SPL-9 3 " "$T/issues" && grep -q "^list|--status eval,todo,wip,paused,blocked,onhold,qas " "$T/desk.log" &&
   pass "priority 2 to each issue linking the topic, read back, the other issue untouched" ||
   fail "send (rc=$RC): $(cat "$T/o") / $(cat "$T/desk.log")"
 

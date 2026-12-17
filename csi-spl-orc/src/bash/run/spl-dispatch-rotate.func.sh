@@ -326,8 +326,12 @@ spl_disp_standby_swap() {
     pid="$(spl_rotate_pids "$id" | sed -n 1p)"
     [[ -n "$pid" ]] || continue
     why="$(spl_disp_seat_out "$id" "$pid")"
-    # a failover seat (SPL-2544) goes back to claude once claude can act
+    # a failover seat (SPL-2544) goes back to claude once claude can act,
+    # never while its login probes expired (SPL-8285)
+    ROTATE_FAILOVER_HOLD=""
     [[ -n "$why" ]] || ! spl_rotate_failover_due "$id" || why="a failover seat and claude can act again (the handback)"
+    [[ -z "$ROTATE_FAILOVER_HOLD" ]] ||
+      spl_rotate_log "$1" GATE HOLD "$id is a failover seat but $ROTATE_FAILOVER_HOLD: no handback, $id keeps the seat"
     [[ -n "$why" ]] || continue
     n=$((n + 1))
     spl_disp_standby_one "$base-$role" "$role" "$id" "$pid" "$why" || rc=$?

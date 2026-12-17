@@ -98,6 +98,8 @@
 #      (seat 7200 s old, max age 86400); a refresh resumed at ACK keeps
 #      ROTATE_STANDBY_REFRESH from the ctx (CLOSE OK, no lease-moved); a
 #      DONE refresh or re-seat in the ctx does not leak into the next run
+#      (a2, SPL-8285) a fresh expired login probe holds the handback (GATE
+#      HOLD), a stale or ok probe does not
 #------------------------------------------------------------------------------
 set -uo pipefail
 # hermetic: the verdict never depends on the caller's shell. Agent shells export
@@ -325,7 +327,9 @@ export T UP TCK PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" SPOOL_BOX_ENV="$S/box.env
   LEASE_PROC_ROOT="$T/proc" ROTATE_TMUX="$T/bin/tmux" ROTATE_TTY_MODE="$T/bin/ttymode" ROTATE_SPAWN="$T/bin/spawn" ROTATE_RUN="$T/bin/run" ROTATE_KILL="$T/bin/kill" \
   ROTATE_SEND="$T/bin/send" ROTATE_AI="$T/bin/ai" ROTATE_HOLD_DIR="$T/hold" ROTATE_MEMORY_DIR="$T/mem" ROTATE_TRANSCRIPT="$T/transcript.jsonl" \
   ROTATE_AS_AGENT_DIRECT=1 ROTATE_POLL=1 ROTATE_IDLE_SEC=0 ROTATE_IDLE_GRACE=2 ROTATE_ESC_WAIT=2 ROTATE_START_WAIT=4 \
-  ROTATE_ACK_TIMEOUT=6 ROTATE_EXIT_WAIT=2 ROTATE_TERM_WAIT=2 ROTATE_NEW_EXIT_WAIT=2 OLD_ID=c-900
+  ROTATE_ACK_TIMEOUT=6 ROTATE_EXIT_WAIT=2 ROTATE_TERM_WAIT=2 ROTATE_NEW_EXIT_WAIT=2 OLD_ID=c-900 \
+  LOGIN_STATE_DIR="$T/login-check"
+mkdir -p "$T/login-check"  # the login check's state dir: no probe = no login hold (SPL-8285)
 
 # the world: one old c-900 (pid 1001, 2 h old, busy) in pane %2
 world() {
@@ -1289,6 +1293,33 @@ act "${SBV[@]}" ROTATE_ORCH_STANDBY_MAX_AGE=86400 >"$T/o" 2>&1; rc=$?
   grep -q ' GATE OK standby (orch lease: c-001@box-b), but g-001 is a failover seat and claude can act again: handing it back' "$T/o" &&
   grep -q ' GATE PLAN pass: g-001 pid 1001, 7200s old' "$T/o" && ! grep -q 'refreshing' "$T/o" &&
   pass "25. (a) a standby failover seat, claude able: GATE OK hand back (not the age branch), the rotation planned" || fail "25. (a) rc=$rc $(grep GATE "$T/o")"
+# (a2) SPL-8285: no limit verdict, but the login check's fresh probe says
+# expired (sat 2026-12-16 22:10Z: "OAuth expired"): GATE HOLD, no handback,
+# the seat falls to the age branch (7200 s < max: SKIP). RED on the parent
+# 59781b7db4: GATE OK handing it back.
+echo "$(( $(date +%s) - 60 )) expired OAuth token has expired" >"$T/login-check/probe"
+act "${SBV[@]}" ROTATE_ORCH_STANDBY_MAX_AGE=86400 >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 && ! -e "$T/spawn.log" ]] && ! grep -q 'handing it back' "$T/o" &&
+  grep -q ' GATE HOLD standby (orch lease: c-001@box-b), g-001 is a failover seat but claude login expired (login check probe [0-9]*s ago: expired OAuth token has expired): no handback, g-001 keeps the seat' "$T/o" &&
+  grep -q ' GATE SKIP standby (orch lease: c-001@box-b), g-001 is 7200s old (< 86400)' "$T/o" &&
+  pass "25. (a2) a standby failover seat, no limit verdict but the login probes expired: GATE HOLD, no handback, GATE SKIP" || fail "25. (a2) rc=$rc $(grep GATE "$T/o")"
+# the same expired login, the seat past its refresh age: refreshed in place on
+# its own vendor (spl_rotate_failover_vendor), never claude
+act "${SBV[@]}" ROTATE_ORCH_STANDBY_MAX_AGE=3600 >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 ]] && grep -q ' GATE HOLD standby' "$T/o" && grep -q 'refreshing this machine' "$T/o" &&
+  grep -q 'claude still cannot act (claude login expired' "$T/o" && ! grep -q 'claude can act again' "$T/o" &&
+  pass "25. (a2) expired login, seat past its age: refreshed on its own vendor, not handed to claude" || fail "25. (a2) refresh rc=$rc $(grep -E 'GATE|successor|vendor' "$T/o")"
+# an expired probe older than ROTATE_CLAUDE_LOGIN_FRESH (the check stopped)
+# holds nothing; an ok probe holds nothing: both hand back as in (a)
+echo "$(( $(date +%s) - 901 )) expired OAuth token has expired" >"$T/login-check/probe"
+act "${SBV[@]}" ROTATE_ORCH_STANDBY_MAX_AGE=86400 >"$T/o" 2>&1
+grep -q ' GATE OK standby (orch lease: c-001@box-b), but g-001 is a failover seat and claude can act again: handing it back' "$T/o" && ! grep -q 'GATE HOLD' "$T/o" &&
+  pass "25. (a2) a stale expired probe (901 s): no hold, handed back" || fail "25. (a2) stale: $(grep GATE "$T/o")"
+echo "$(( $(date +%s) - 60 )) ok pong" >"$T/login-check/probe"
+act "${SBV[@]}" ROTATE_ORCH_STANDBY_MAX_AGE=86400 >"$T/o" 2>&1
+grep -q ' GATE OK standby (orch lease: c-001@box-b), but g-001 is a failover seat and claude can act again: handing it back' "$T/o" && ! grep -q 'GATE HOLD' "$T/o" &&
+  pass "25. (a2) the login probes ok: handed back" || fail "25. (a2) ok: $(grep GATE "$T/o")"
+rm -f "$T/login-check/probe"
 # control: no failover record = the same seat is skipped with its age
 rm -f "$D/role-failover/seat.001"; act "${SBV[@]}" ROTATE_ORCH_STANDBY_MAX_AGE=86400 >"$T/o" 2>&1
 grep -q ' GATE SKIP standby (orch lease: c-001@box-b), g-001 is 7200s old (< 86400)' "$T/o" &&

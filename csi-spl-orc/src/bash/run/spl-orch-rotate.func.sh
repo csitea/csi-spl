@@ -188,7 +188,7 @@ spl_orch_rotate_go() {
 # holder under the NEW id once the alias exists (c-001@box-desk while
 # lease.conf says CLE-001: every rotation skipped); a standby with a switch
 # pending switches too, so both boxes move; a failover seat (SPL-2544) of a
-# standby box is handed back once claude can act. Spec 060 R8 (owner HUM-10,
+# standby box is handed back once claude can act (its login too, SPL-8285). Spec 060 R8 (owner HUM-10,
 # 2026-11-04: "the stand-by orchestrator switch at least on 2h basis"): a
 # seat ROTATE_ORCH_STANDBY_MAX_AGE old or more is refreshed in place
 # (ROTATE_STANDBY_REFRESH = the holder; the lease stays there); the boot,
@@ -200,14 +200,28 @@ spl_orch_rotate_standby_gate() {
   [[ "$holder" != "$id@$ROTATE_BOX" && ( -z "$new" || "$holder" != "$new@$ROTATE_BOX" ) ]] || return 0
   if [[ -n "$new" ]]; then
     spl_rotate_log "$rid" GATE OK "standby (orch lease: ${holder:-none}), but $id -> $new is pending: switching this machine's session"
-  elif spl_rotate_failover_due "$id"; then
-    spl_rotate_log "$rid" GATE OK "standby (orch lease: ${holder:-none}), but $id is a failover seat and claude can act again: handing it back"
+  elif spl_orch_rotate_handback "$rid" "$id" "${holder:-none}"; then
+    :
   elif age="$(spl_orch_rotate_seat_age "$id")" && [[ -n "$age" ]] && (( age >= ROTATE_ORCH_STANDBY_MAX_AGE )); then
     ROTATE_STANDBY_REFRESH="${holder:-none}"
     spl_rotate_log "$rid" GATE OK "standby (orch lease: ${holder:-none}), but $id is ${age}s old (>= $ROTATE_ORCH_STANDBY_MAX_AGE): refreshing this machine's session"
   else
     spl_rotate_log "$rid" GATE SKIP "standby (orch lease: ${holder:-none})${age:+, $id is ${age}s old (< $ROTATE_ORCH_STANDBY_MAX_AGE)}"; return 1
   fi
+}
+
+# spl_orch_rotate_handback RID ID HOLDER: 0 (logged GATE OK) when ID is a
+# failover seat and claude can act again; a failover seat whose claude login
+# probes expired keeps its vendor (logged GATE HOLD, SPL-8285), 1 as for any
+# other seat, and the gates after it still apply.
+spl_orch_rotate_handback() {
+  if spl_rotate_failover_due "$2"; then
+    spl_rotate_log "$1" GATE OK "standby (orch lease: $3), but $2 is a failover seat and claude can act again: handing it back"
+    return 0
+  fi
+  [[ -z "${ROTATE_FAILOVER_HOLD:-}" ]] ||
+    spl_rotate_log "$1" GATE HOLD "standby (orch lease: $3), $2 is a failover seat but $ROTATE_FAILOVER_HOLD: no handback, $2 keeps the seat"
+  return 1
 }
 
 # spl_orch_rotate_seat_age ID: the age in seconds of the oldest live process

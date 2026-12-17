@@ -2,7 +2,7 @@
 
 Status: **specified** (2026-10-02, CLE-77941). Being built in two lanes:
 orchestrator rotation CLE-77939, dispatcher rotation CLE-77940.
-Version: 1.7 (change log: section 11).
+Version: 1.9 (change log: section 11).
 Plan: [plan.md](plan.md). Tasks: [tasks.md](tasks.md).
 Related: [SPEC-spool-fleet-roles.md](../../doc/md/SPEC-spool-fleet-roles.md)
 (the roles, the leases, the ask book), [058 the fleet on many machines](../058-multi-machine-fleet/spec.md)
@@ -1007,6 +1007,25 @@ after a switch.
   second claude login (`ROTATE_CLAUDE_CONFIG_DIR`) and
   `ROTATE_GROK_STANDBY=0` are left as they are. Test:
   `csi-spl-orc/src/bash/tests/rotate-weekly-first.tst.sh`.
+- **C6 no handback to an expired claude login** (`spl_rotate_claude_login_out`,
+  rotate-lib; read by `spl_rotate_failover_due` and
+  `spl_rotate_failover_vendor`, so the orch standby gate, the orch rotation's
+  successor, the dispatch standby swap and the role rotations pass it).
+  SPL-8285: on sat 2026-12-16 22:10Z (n=2, origin/master 258afda920) the
+  orch standby gate logged `... is a failover seat and claude can act again:
+  handing it back` while `claude -p` failed with "OAuth expired"; the new
+  c-001 failed for about 90 s and the transient orch holder refused two
+  spawns. `spl_rotate_claude_out` reads limit verdicts only, and an expired
+  login is none. Now a failover seat is handed back only when the login
+  check's own probe (`<login check state>/probe`, `do_spl_agent_login_check`)
+  does not say `expired` within `ROTATE_CLAUDE_LOGIN_FRESH` (900 s); an older
+  probe (the check is not running), none, or any other verdict holds
+  nothing, as before. A hold logs `GATE HOLD ... is a failover seat but
+  claude login expired (login check probe <n>s ago: <verdict>): no handback,
+  <id> keeps the seat`; the orch standby gate then goes on to its age branch,
+  whose in-place refresh keeps the seat's vendor. Test:
+  `orch-rotate.tst.sh` case 25 (a2); red control on 59781b7db4: `GATE OK ...
+  handing it back`.
 
 Open, not built here (each n=1..2): #5 and #7, claude judged able while its
 login is on a limit. The watchdog's `<id>.limit` reset epoch is no guard: on
@@ -1031,5 +1050,6 @@ seconds as SPAWN.
 | 1.6 | 2026-12-11 | FR-064 (SPL-7718): `--` before the seed when extra flags are set; the variadic `--mcp-config` swallowed the seed and the c-715 lane restart started no claude |
 | 1.7 | 2026-12-11 | FR-064 (SPL-7718, R7 a-992 W2): a fresh claude restore (sid `-`) with extra flags puts `--` before its kick; "a restore needs none" held only with `--resume` |
 | 1.8 | 2026-12-14 | FR-065 (SPL-7886): one test for a signed-in agy, the unified and the legacy form; four readers knew only the legacy token file, so a box signed in with agy 1.5.30 got no agy lane |
+| 1.9 | 2026-12-17 | 10.3 C6 (SPL-8285): a failover seat is not handed back to claude while the login check's fresh probe says its login expired (`GATE HOLD`) |
 
 <!-- last-edit: 2026-10-02T04:40:00Z — CLE-77941 -->

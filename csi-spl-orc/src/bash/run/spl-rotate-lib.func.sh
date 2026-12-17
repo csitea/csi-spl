@@ -18,6 +18,7 @@
 #   spl_rotate_live_seats                   the lease.conf role ids as their seats run now: a link to a sibling letter = that letter (SPL-3980)
 #   spl_rotate_failover_vendor ID           a seat do_spl_role_failover moved: claude once claude can act, else it stays (SPL-2544)
 #   spl_rotate_failover_due ID              that seat, and claude can act again: the handback is due
+#   spl_rotate_claude_login_out             "claude login expired ..." when the login check's fresh probe says so (SPL-8285)
 #   spl_rotate_conf_flip KEY OLD NEW        lease.conf KEY=OLD -> NEW and the shell's KEY
 #   spl_rotate_log RID PHASE RESULT DETAIL  one rotate.log line + the .state file (FR-002)
 #   spl_agent_id_lock ID [ACTOR] [RID] [WAIT] the id lock of every start/stop actor (spec 102 4.2), 4 when held
@@ -606,7 +607,8 @@ spl_rotate_seat_switch() {
 # cannot act to the next vendor IN PLACE and records it in
 # <lease dir>/role-failover/seat.<NNN>: "<from> <to> <vendor> <rid> <epoch>".
 # The hourly rotation hands the seat back: its successor is claude once
-# claude can act again (spl_rotate_claude_out says nothing), else the seat
+# claude can act again (spl_rotate_claude_out says nothing and its login does
+# not probe expired: spl_rotate_claude_login_out), else the seat
 # keeps its vendor, so a rotation never hands a role to a claude that still
 # cannot act. The record goes once the seat runs as a claude id again.
 
@@ -638,6 +640,7 @@ spl_rotate_failover_vendor() {
   local rec cwhy kind
   rec="$(spl_rotate_failover_seat "$1")" || return 1
   cwhy="$(spl_rotate_claude_out)"
+  [[ -n "$cwhy" ]] || cwhy="$(spl_rotate_claude_login_out)"
   ROTATE_CLAUDE_CONFIG_DIR=""
   if [[ -z "$cwhy" ]]; then
     ROTATE_KIND=claude ROTATE_VENDOR_WHY="failover seat $1 (switched from ${rec%% *}): claude can act again: the handback"
@@ -651,10 +654,38 @@ spl_rotate_failover_vendor() {
   ROTATE_KIND="${kind%2}" ROTATE_VENDOR_WHY="failover seat $1: claude still cannot act ($cwhy): $kind stays"
 }
 
-# spl_rotate_failover_due ID: 0 when ID is a failover seat and claude can act again.
+# spl_rotate_failover_due ID: 0 when ID is a failover seat and claude can act
+# again. A failover seat whose claude is clear of limits but whose login
+# probes expired (spl_rotate_claude_login_out) is no handback: 1, and
+# ROTATE_FAILOVER_HOLD says why, for the caller's GATE HOLD line.
+# shellcheck disable=SC2034 # ROTATE_FAILOVER_HOLD is read by the caller
 spl_rotate_failover_due() {
+  ROTATE_FAILOVER_HOLD=""
   spl_rotate_failover_seat "$1" >/dev/null || return 1
-  [[ -z "$(spl_rotate_claude_out)" ]]
+  [[ -z "$(spl_rotate_claude_out)" ]] || return 1
+  ROTATE_FAILOVER_HOLD="$(spl_rotate_claude_login_out)"
+  [[ -z "$ROTATE_FAILOVER_HOLD" ]]
+}
+
+# spl_rotate_claude_login_out: "claude login expired (...)" when this box's
+# login check (do_spl_agent_login_check) last probed `claude -p` as expired,
+# within ROTATE_CLAUDE_LOGIN_FRESH s (900); nothing otherwise: no probe, an
+# older one (the check is not running) or any other verdict. Reads the
+# check's own <state>/probe ("<epoch> <verdict line>"), no second store and
+# no model call. spl_rotate_claude_out reads limit verdicts only, and an
+# expired login is none: sat 2026-12-16 22:10Z (n=2), a grok orch seat was
+# handed back to a claude whose `claude -p` said "OAuth expired" (SPL-8285).
+spl_rotate_claude_login_out() {
+  local d at="" line="" now
+  declare -F spl_claude_login_state_dir >/dev/null ||
+    source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-claude-login.func.sh" 2>/dev/null || return 0
+  d="$(spl_claude_login_state_dir 2>/dev/null)" || return 0
+  [[ -n "$d" && -r "$d/probe" ]] || return 0
+  read -r at line <"$d/probe" 2>/dev/null || true
+  [[ "$at" =~ ^[0-9]+$ && "${line%% *}" == expired ]] || return 0
+  now="$(date +%s)"
+  (( now - at <= ${ROTATE_CLAUDE_LOGIN_FRESH:-900} )) || return 0
+  echo "claude login expired (login check probe $(( now - at ))s ago: ${line:0:80})"
 }
 
 # spl_rotate_conf_flip KEY OLD NEW: lease.conf KEY=OLD -> KEY=NEW (a backup

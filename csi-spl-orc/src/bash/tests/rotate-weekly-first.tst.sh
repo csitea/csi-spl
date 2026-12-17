@@ -30,7 +30,7 @@ fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
-export SPOOL_ROOT="$T/spool" SPOOL_TEST=1
+export SPOOL_ROOT="$T/spool" SPOOL_TEST=1 LOGIN_STATE_DIR="$T/login-check"  # no login probe: no login hold (SPL-8285)
 mkdir -p "$SPOOL_ROOT" "$T/lease"
 do_log() { echo "$*"; }
 # shellcheck source=/dev/null

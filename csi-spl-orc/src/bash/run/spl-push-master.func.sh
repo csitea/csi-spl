@@ -67,7 +67,16 @@
 # @description happens with no connection open (GitHub closed an idle one at ~311 s, git died 141 after a green
 # @description gate) and the hook finds the tree passed; a red gate, or a HEAD that is no longer the sha after
 # @description the gate, is REFUSED before the push; the gate's output goes to the log; wip/* skips it.
-# @description status exit: 0 PUSHED, 1 REFUSED / GAVE-UP / DIED, 3 RUNNING, 4 none, 5 NOTHING-TO-PUSH.
+# @description The land train (spec 206 F3 row R11, SPL-8286): with LAND_TRAIN 1 (env, else cnf
+# @description env.land_train.enqueue on <remote>/master, else 0) a push to master whose HEAD has a GO (a
+# @description `GO <HEAD sha>` message in the lane's inbox or archive, or PUSH_GO) never pushes itself: start
+# @description enqueues HEAD on the land queue (do_spl_land_queue, its checks (a)..(d)) and writes
+# @description `QUEUED <sha>`; no worker, no rebase, no gate (the train does all three). A refused enqueue is
+# @description REFUSED, never a push. status then reads the queue: queued -> exit 3 with its place in line;
+# @description released with a pushes.log line the train wrote since the enqueue, its top on <remote>/master
+# @description -> `PUSHED <top>`; released without one -> REFUSED (the train sent it back). No GO for HEAD,
+# @description another branch, or LAND_TRAIN 0: today's push. csi-spl-doc/doc/md/runbook-orchestrator.md section 3.2.
+# @description status exit: 0 PUSHED, 1 REFUSED / GAVE-UP / DIED, 3 RUNNING or QUEUED, 4 none, 5 NOTHING-TO-PUSH.
 # @param PUSH_CMD (optional) - start (default) or status
 # @param PUSH_WORKTREE (optional) - the lane's checkout; default the current dir; held to the AGENT_ID worktree rule too
 # @param PUSH_STATE_DIR (optional) - default <SPOOL_ROOT>/<AGENT_ID>/lifetime/push-master when that lifetime dir exists, else <git-dir>/spl-push-master
@@ -78,6 +87,8 @@
 # @param PUSH_GIT_NAME, PUSH_GIT_EMAIL (optional) - the identity for the rebase and the check; default HEAD's author
 # @param PUSH_PHASE_CMD (optional) - the phase writer, run as `<cmd> <agent> landed|build`; default ./run -a do_spl_lane_phase of this orc (LANE_PHASE_OFF=1 writes nothing)
 # @param LAND_CONCURRENCY (optional) - 1 = the land lock, 0 = off; default cnf env.prepush.land_concurrency of <remote>/master, else 0
+# @param LAND_TRAIN (optional) - 1 = a GO'd push to master enqueues for the land train, 0 = it pushes itself; default cnf env.land_train.enqueue of <remote>/master, else 0
+# @param PUSH_GO (optional) - the GO message id (a uuid) for HEAD; default the newest `GO <HEAD sha>` in <SPOOL_ROOT>/<AGENT_ID>/{inbox,archive}
 # @example AGENT_ID=c-050 ./run -a do_spl_push_master
 # @example AGENT_ID=c-050 PUSH_CMD=status ./run -a do_spl_push_master
 #------------------------------------------------------------------------------
@@ -92,7 +103,7 @@ do_spl_push_master() {
   state="$(_spl_push_master_state_dir "$wt")" || return 1
   case "$cmd" in
     start) _spl_push_master_start "$wt" "$state" ;;
-    status) _spl_push_master_status "$state" ;;
+    status) _spl_push_master_status "$state" "$wt" ;;
     *) echo "FATAL PUSH: PUSH_CMD must be start or status, got '$cmd'"; return 1 ;;
   esac
 }
@@ -127,6 +138,11 @@ _spl_push_master_start() {
     echo "FATAL PUSH: uncommitted tracked changes in $wt: commit them (explicit pathspecs) or set them aside first"; return 1
   fi
   git -C "$wt" symbolic-ref -q HEAD >/dev/null || { echo "FATAL PUSH: detached HEAD in $wt"; return 1; }
+  if _spl_push_master_train_on "$wt"; then
+    local trc=0
+    _spl_push_master_train_start "$wt" "$state" || trc=$?
+    (( trc == 9 )) || return "$trc"
+  fi
   name="${PUSH_GIT_NAME:-$(git -C "$wt" log -1 --no-mailmap --format=%an)}"
   email="${PUSH_GIT_EMAIL:-$(git -C "$wt" log -1 --no-mailmap --format=%ae)}"
   self="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -191,13 +207,18 @@ _spl_push_master_url_creds() {
   return "$bad"
 }
 
-# _spl_push_master_status <state> - prints the status file; the exit code is
-# the verdict (0 PUSHED, 1 REFUSED/GAVE-UP/DIED, 3 RUNNING, 4 none,
-# 5 NOTHING-TO-PUSH: 0 commits ahead, nothing landed).
+# _spl_push_master_status <state> [worktree] - prints the status file; the exit
+# code is the verdict (0 PUSHED, 1 REFUSED/GAVE-UP/DIED, 3 RUNNING or QUEUED,
+# 4 none, 5 NOTHING-TO-PUSH: 0 commits ahead, nothing landed). A QUEUED status
+# reads the land queue through <worktree> (_spl_push_master_train_status).
 _spl_push_master_status() {
   local state="$1" first
   [[ -f "$state/status" ]] || { echo "NONE: no push started (state $state)"; return 4; }
   first="$(sed -n 1p "$state/status")"
+  if [[ "$first" == QUEUED* ]]; then
+    [[ -n "${2:-}" ]] && { _spl_push_master_train_status "$state" "$2"; return $?; }
+    cat "$state/status"; return 3
+  fi
   if [[ "$first" == RUNNING ]] && flock -n "$state/lock" true 2>/dev/null; then
     # The worker holds the lock for its whole life; a just-started one may not
     # have taken it yet, so look once more before calling it dead.
@@ -792,4 +813,121 @@ _spl_push_master_slot_release() {
   why="$(awk '{print tolower($1); exit}' <<<"$1")"
   _spl_land_slot_release "$PUSH_WT" "$PUSH_SLOT_REMOTE" "$seq" "${why:-end}" | sed "s/^/$(date -u +%TZ) /"
   PUSH_SLOT_SEQ=""
+}
+
+# The land train (spec 206 F3 row R11, SPL-8286; the train itself is row R10,
+# do_spl_land_train). Before it, a GO started the dispatcher's hand land turn
+# (GO -> READY -> "SLOT is yours" -> LANDED) and each lane gated and pushed on
+# its own; a land changed master under every other lane's gate. With
+# LAND_TRAIN 1 a GO'd lane's push to master puts its GO'd head in the land
+# queue instead, and the train lands it with others under one gate. The GO'd
+# sha itself is queued: no rebase here, as the queue checks that the entry's
+# sha is the GO's. A lane with no GO for HEAD pushes as before.
+
+# _spl_push_master_cnf <remote> <section> <key> - prints the whole number at
+# env.<section>.<key> of <remote>/master's all.env.yaml, nothing when absent.
+_spl_push_master_cnf() {
+  git show "$1/master:csi-spl-cnf/csi-spl/all.env.yaml" 2>/dev/null | awk -v s="  $2:" -v k="    $3:" '
+    /^[^ #]/ { e = ($0 ~ /^env:/); p = 0; next }
+    e && /^  [^ #]/ { p = (index($0, s) == 1); next }
+    p && index($0, k) == 1 { v = substr($0, length(k) + 1); sub(/#.*/, "", v); gsub(/ /, "", v); if (v ~ /^[0-9]+$/) print v; exit }'
+}
+
+# _spl_push_master_train_on <worktree> - 0 when this start goes to the land
+# train: a lane id, branch master, LAND_TRAIN (else the cnf) is 1.
+_spl_push_master_train_on() {
+  local on="${LAND_TRAIN:-}"
+  [[ "${PUSH_BRANCH:-master}" == master && "${AGENT_ID:-}" =~ ^[a-z]-[0-9]{3}$ ]] || return 1
+  [[ -n "$on" ]] || on="$(cd "$1" && _spl_push_master_cnf "${PUSH_REMOTE:-origin}" land_train enqueue)"
+  [[ "$on" == 1 ]]
+}
+
+# _spl_push_master_train_go <sha> - prints the GO message id for <sha>:
+# PUSH_GO, else the newest message (by ts) in the lane's inbox or archive
+# whose body is `GO <sha>`. 1 when there is none. Who sent it is the queue's
+# check (a): only the lease holder's GO, in its outbox, enqueues.
+_spl_push_master_train_go() {
+  local d="${SPOOL_ROOT:-/var/spool-hub}/$AGENT_ID"
+  if [[ -n "${PUSH_GO:-}" ]]; then echo "$PUSH_GO"; return 0; fi
+  { grep -rlsF --include="*.json" "\"GO $1" "$d/inbox" "$d/archive" || :; } | python3 -c '
+import json, re, sys
+rx = re.compile(r"^GO " + sys.argv[1] + r"($|[^0-9a-f])")
+best = None
+for f in sys.stdin.read().splitlines():
+    try:
+        m = json.load(open(f))
+    except Exception:
+        continue
+    if rx.match(str(m.get("body") or "")) and re.fullmatch(r"[0-9a-f-]{36}", str(m.get("msg_id") or "")):
+        k = (str(m.get("ts") or ""), f)
+        if best is None or k > best[0]:
+            best = (k, m["msg_id"])
+if best is None:
+    sys.exit(1)
+print(best[1])' "$1"
+}
+
+# _spl_push_master_queue_lib - sources do_spl_land_queue once.
+_spl_push_master_queue_lib() {
+  declare -F do_spl_land_queue >/dev/null && return 0
+  # shellcheck source=/dev/null
+  source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-land-queue.func.sh"
+}
+
+# _spl_push_master_train_start <worktree> <state> - enqueues HEAD when it has
+# a GO and writes `QUEUED <sha>`; 0 queued, 1 refused or failed (never a
+# push), 9 = no GO for HEAD: the caller pushes as before.
+_spl_push_master_train_start() {
+  local wt="$1" state="$2" sha go out rc seq
+  sha="$(git -C "$wt" rev-parse HEAD)"
+  go="$(_spl_push_master_train_go "$sha")" || {
+    echo "PUSH: LAND_TRAIN on, but no GO ${sha:0:12} for $AGENT_ID: it pushes itself"; return 9; }
+  out="$(cd "$wt" && unset SPL_PREPUSH_OVERRIDE LAND_QUEUE_SEQ && _spl_push_master_queue_lib &&
+    LAND_QUEUE_CMD=enqueue LAND_QUEUE_GO="$go" LAND_QUEUE_SHA="$sha" LAND_QUEUE_LANE="$AGENT_ID" \
+      LAND_QUEUE_REMOTE="${PUSH_REMOTE:-origin}" DRY_RUN=0 do_spl_land_queue 2>&1)"; rc=$?
+  seq="$(sed -nE 's/.*(as land queue entry|is queued already as) ([0-9]{6}).*/\2/p' <<<"$out")"; seq="${seq%%$'\n'*}"
+  if (( rc == 0 )) && [[ -n "$seq" ]]; then
+    printf 'QUEUED %s\nentry=%s\ngo=%s\nsince=%s\n' "$sha" "$seq" "$go" "$(date -u +%FT%TZ)" >"$state/status.tmp" &&
+      mv -f "$state/status.tmp" "$state/status"
+    printf '%s\n' "$out" >"$state/log"
+    echo "PUSH: GO'd: ${sha:0:12} queued as land queue entry $seq; the land train lands it (spec 206 F3). Poll PUSH_CMD=status"
+    return 0
+  fi
+  if (( rc == 2 )); then out="REFUSED the land queue refused ${sha:0:12} (GO $go); nothing pushed: a GO'd sha lands only by the train (LAND_TRAIN=0 pushes it as before)
+$out"
+  else out="GAVE-UP the enqueue of ${sha:0:12} (GO $go) failed (rc $rc); nothing pushed
+$out"
+  fi
+  printf '%s\nfinished=%s\n' "$out" "$(date -u +%FT%TZ)" >"$state/status.tmp" && mv -f "$state/status.tmp" "$state/status"
+  echo "$out"; return 1
+}
+
+# _spl_push_master_train_status <state> <worktree> - a QUEUED push read from
+# the land queue: queued -> 3 and its place in line; released and landed (a
+# pushes.log line written since the enqueue whose top is on <remote>/master)
+# -> the status becomes PUSHED <top>, 0; released, not landed -> REFUSED, 1.
+_spl_push_master_train_status() {
+  local state="$1" wt="$2" remote="${PUSH_REMOTE:-origin}" sha seq since rows st top line
+  sha="$(sed -n '1s/^QUEUED //p' "$state/status")"; seq="$(sed -n 's/^entry=//p' "$state/status")"
+  since="$(sed -n 's/^since=//p' "$state/status")"
+  rows="$(cd "$wt" && _spl_push_master_queue_lib && _spl_land_queue_libs && _spl_land_queue_fetch "$wt" "$remote" && _spl_land_queue_rows "$wt")" ||
+    { cat "$state/status"; echo "land queue: cannot read refs/land-queue/* on $remote now"; return 3; }
+  st="$(awk -v s="$seq" '$1 == s { print $6 }' <<<"$rows")"
+  case "$st" in
+    queued)
+      cat "$state/status"
+      echo "land queue: entry $seq queued, $(awk -v s="$seq" '$6 == "queued" && $1 <= s' <<<"$rows" | wc -l) of $(awk '$6 == "queued"' <<<"$rows" | wc -l) in line; the land train lands it"
+      return 3 ;;
+    released)
+      line="$(awk -v t="$since" '$1 >= t' "$state/pushes.log" 2>/dev/null | tail -n 1)"; top="${line##*..}"
+      git -C "$wt" fetch -q "$remote" master 2>/dev/null
+      if [[ "$top" =~ ^[0-9a-f]{40}$ ]] && git -C "$wt" merge-base --is-ancestor "$top" "$remote/master" 2>/dev/null; then
+        printf 'PUSHED %s\nby=land-train entry %s\nqueued=%s\nrange=%s\nfinished=%s\n' "$top" "$seq" "$sha" "${line#* }" "$(date -u +%FT%TZ)" >"$state/status.tmp"
+        mv -f "$state/status.tmp" "$state/status"; cat "$state/status"; return 0
+      fi
+      printf 'REFUSED land queue entry %s released, not landed: the land train sent %s back (a reject on its GO task in your inbox): rebase onto %s/master, ask for a delta GO\nqueued=%s\nfinished=%s\n' \
+        "$seq" "${sha:0:12}" "$remote" "$sha" "$(date -u +%FT%TZ)" >"$state/status.tmp"
+      mv -f "$state/status.tmp" "$state/status"; cat "$state/status"; return 1 ;;
+    *) cat "$state/status"; echo "REFUSED land queue entry $seq is ${st:-not on $remote}: no train will land it"; return 1 ;;
+  esac
 }

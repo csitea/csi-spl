@@ -302,7 +302,8 @@ _ai_restore_window() {  # SESSION NAME DEAD CMD
     ai_tmux respawn-pane -k -t "$3" "$4" 2>/dev/null || return 0
     ai_tmux rename-window -t "$3" "$2" 2>/dev/null; echo "$3"; return 0
   fi
-  ai_tmux has-session -t "=$1" 2>/dev/null || ai_tmux new-session -d -s "$1" 2>/dev/null
+  ai_tmux has-session -t "=$1" 2>/dev/null || ai_tmux_new_session -d -s "$1" 2>/dev/null ||
+    { [[ -z "$TMUX_SERVER_NOTE" ]] || echo "$1: $TMUX_SERVER_NOTE" >&2; }
   ai_tmux new-window -d -t "=$1:" -n "$2" -P -F '#{pane_id}' "$4" 2>/dev/null | grep -xE '%[0-9]+' | sed -n 1p
 }
 

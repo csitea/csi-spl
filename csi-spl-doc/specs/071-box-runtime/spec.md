@@ -1777,4 +1777,50 @@ and the slice limit with a stubbed `systemd-run` / `systemctl`; the three
 fallbacks. Live proof: one throwaway lane, `systemctl --user show
 spl-lane-<id>-<pid>.scope -p MemoryMax`.
 
-<!-- version: 0.10.0 · updated: 2026-12-15 -->
+### 11.5 The tmux server is never in a lane's scope (SPL-8342)
+
+Owner HUM-10, poll 4e6066cf answer A, msg 8cc1a6ea: no lane slot ever hosts
+the box's tmux server. What happened (one box, 2026-12-16 to 12-17, n=1): a
+lane ran `box-sessions/scripts/sessions-boot.sh` by hand through `sudo`
+while no server ran. `sudo` changes the user, not the cgroup, and tmux's
+daemon fork stays in it, so the fleet's server lived in that lane's scope
+for a day. Every pane started from it was charged to the lane's
+`memory_high` of 8 GiB and throttled (`memory.current` 8.45 GiB, 387
+processes, 71 in D state, load 95 on 25 CPUs): the box read as short of CPU.
+
+**The start.** Every start of the fleet server goes through
+`tmux_server_new_session`
+(`csi-spl-orc/src/bash/features/spawn-agents/lib/tmux-server-scope.inc.sh`):
+`sessions-boot.sh`, `do_spl_agent_boot_restore`,
+`do_spl_agent_identity_restore`, the watchdog's boot pass and
+`do_tmux_restart`. A call that finds a server is a plain client. Else:
+
+| the caller | a scope can be made | none can be made |
+|---|---|---|
+| inside a lane's scope | `spl-tmux-<n>.scope` in `spl-tmux.slice` | REFUSED, nothing starts |
+| anywhere else (cron, a login) | the same | the plain start, with a WARN in the caller's log |
+
+The scope is made by the systemd manager of the socket's owner, and only
+when that user lingers (`loginctl enable-linger <user>`): without it the
+manager, and the server in it, ends at the user's last logout.
+`do_tmux_restart` asks before it stops the old server, so a refusal leaves
+that one running.
+
+**The check.** `do_fleet_tmux_health_guard` (box cron `rel-tmux-health`,
+every minute) reads the server's cgroup: in a `spl-lane-*` scope its state is
+`LANE_SCOPE` (exit 1, one throttled note to the orchestrator), and a `HUNG`
+server found in one says so in the note. By hand, as the socket's owner:
+
+```bash
+cat /proc/$(tmux -S <socket> display-message -p '#{pid}')/cgroup
+```
+
+A path with `spl-lane-` is wrong. The guard only reports: a running server is
+moved or restarted on the owner's go.
+
+Tests: `spawn-agents/tests/test-tmux-server-scope.sh` (stubbed `systemd-run`
+and cgroup tree; the library, the four orc callers, and no other direct
+start), `csi-spl-utl/src/bash/tests/tmux-restart.tst.sh` case 8,
+`tmux-health-guard.tst.sh` cases 16 and 17.
+
+<!-- version: 0.11.0 · updated: 2026-12-17 -->

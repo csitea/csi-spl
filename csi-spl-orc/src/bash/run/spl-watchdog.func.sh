@@ -371,6 +371,21 @@ spl_wd_tmux() {
   timeout -k 1 5 "${SPOOL_TM[@]}" "$@" 5>&- 6>&- 7>&- 8>&- 9>&-
 }
 
+# new-session, which may start the server: never in a lane's scope
+# (tmux-server-scope.inc.sh, SPL-8342). The fds closed as in spl_wd_tmux.
+spl_wd_tmux_new_session() {
+  local -a wd_hop=() wd_tm=()
+  # shellcheck source=../features/spawn-agents/lib/tmux-server-scope.inc.sh
+  declare -F tmux_server_new_session >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../features/spawn-agents/lib/tmux-server-scope.inc.sh" || return 1
+  if [[ -n "${ROTATE_TMUX:-}" ]]; then wd_tm=("$ROTATE_TMUX")
+  else
+    spool_tmux_argv
+    wd_tm=("${SPOOL_TM[@]}")
+    if [[ "${wd_tm[0]}" == sudo ]]; then wd_hop=(sudo -n "${wd_tm[@]:1:2}"); wd_tm=("${wd_tm[@]:3}"); fi
+  fi
+  tmux_server_new_session "${wd_hop[@]}" -- timeout -k 1 5 "${wd_tm[@]}" -- new-session "$@" 5>&- 6>&- 7>&- 8>&- 9>&-
+}
+
 # "pid ppid etimes comm" for every process. WD_PS_CMD replaces ps in tests.
 # mistral's vibe renames itself "Vibe CLI" (two words): its comm reads vibe
 # here, so every reader of the dump keeps one word per field (spec 110 T013b).
@@ -531,11 +546,11 @@ spl_wd_boot_tmux() {
     elif [[ "$(id -un)" == "${SPOOL_BOX_USER:-}" ]]; then mkdir -p "${sock%/*}" 2>/dev/null && chmod 700 "${sock%/*}" 2>/dev/null
     else sudo -n -u "$SPOOL_BOX_USER" sh -c 'mkdir -p "$1" && chmod 700 "$1"' _ "${sock%/*}" 2>/dev/null; fi
   fi
-  if spl_wd_tmux new-session -d -s "$sess" -x "${sz%x*}" -y "${sz#*x}" 2>/dev/null && spl_wd_tmux has-session -t "=$sess" 2>/dev/null; then
+  if spl_wd_tmux_new_session -d -s "$sess" -x "${sz%x*}" -y "${sz#*x}" 2>/dev/null && spl_wd_tmux has-session -t "=$sess" 2>/dev/null; then
     spl_wd_tmux set-option -g default-size "$sz" 2>/dev/null || true
-    spl_wd_log "BOOT $1: no tmux server after the boot: session '$sess' created (${sz})"; return 0
+    spl_wd_log "BOOT $1: no tmux server after the boot: session '$sess' created (${sz})${TMUX_SERVER_NOTE:+; $TMUX_SERVER_NOTE}"; return 0
   fi
-  spl_wd_log "BOOT $1: no tmux server, and session '$sess' could not be created: nothing started; retried next tick"
+  spl_wd_log "BOOT $1: no tmux server, and session '$sess' could not be created: nothing started; retried next tick${TMUX_SERVER_NOTE:+; $TMUX_SERVER_NOTE}"
   return 1
 }
 

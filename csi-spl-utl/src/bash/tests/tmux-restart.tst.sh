@@ -16,6 +16,8 @@
 #   5. another uid's socket: the switch passes TMUX_RESTART and OWNER_GO
 #   6. ./run -a do_tmux_restart: no go -> run.sh's (required) check refuses;
 #      a bad go -> the action refuses (exit 2)
+#   8. inside a lane's scope (SPL-8342): with a scope to be had the fresh server
+#      starts in it; with none REFUSED, exit 2, nothing recorded or stopped
 #   7. RED CONTROL: a copy without the go check restarts with no go, and
 #      case 1's check catches it
 #------------------------------------------------------------------------------
@@ -162,6 +164,35 @@ if [[ "$r6" != 0 && "$o6" == *"OWNER_GO is not set"* && "$r6b" == 2 && "$o6b" ==
   pass "6. ./run -a do_tmux_restart: no go -> run.sh refuses (rc $r6); a bad go -> the action refuses (rc 2)"
 else
   fail "6. ./run (r6=$r6 r6b=$r6b): $(tail -3 <<<"$o6") / $(tail -3 <<<"$o6b")"
+fi
+
+# ---- 8. inside a lane's scope -----------------------------------------------------
+mkdir -p "$T/scopeproc/self"
+echo "0::/user.slice/spl-lanes.slice/spl-lane-g-167-12.scope" >"$T/scopeproc/self/cgroup"
+printf '#!/bin/bash\necho Linger=yes\n' >"$BIN/loginctl"
+cat >"$BIN/systemd-run" <<STUB_RUN
+#!/bin/bash
+echo "\$*" >>"$T/sdrun.log"
+[[ -e "$T/refuse" ]] && exit 1
+while [[ "\$#" -gt 0 && "\$1" != -- ]]; do shift; done
+shift; exec "\$@"
+STUB_RUN
+cat >"$BIN/tmux-gone" <<STUB_GONE
+#!/bin/bash
+[[ "\$*" == *new-session* ]] && touch "$T/started"
+[[ "\$*" == *list-sessions* && ! -e "$T/started" ]] && { echo "no server running on $SOCK"; exit 1; }
+exec "$BIN/tmux" "\$@"
+STUB_GONE
+chmod +x "$BIN/loginctl" "$BIN/systemd-run" "$BIN/tmux-gone"
+: >"$T/refuse"; build_proc; run_it TMUX_RESTART=1 OWNER_GO="$GO" TMUX_SCOPE_PROC="$T/scopeproc"
+r8=$RC o8="$OUT" k8="$(cat "$KLOG" "$TLOG")" s8="$(ls "$T/state" 2>/dev/null)"
+rm -f "$T/refuse" "$T/sdrun.log"; build_proc; rm -f "$T/hung"
+run_it TMUX_RESTART=1 OWNER_GO="$GO" TMUX_SCOPE_PROC="$T/scopeproc" TMUX_UNHANG_TMUX_BIN="$BIN/tmux-gone"
+if [[ "$r8" == 2 && "$o8" == *"REFUSED: no tmux server started from inside the lane scope"*"nothing was stopped"* && -z "$k8$s8" \
+  && "$RC" == 0 && "$(grep -c -- "--slice=spl-tmux.slice --unit=spl-tmux-.* new-session -d -s main" "$T/sdrun.log")" == 1 ]]; then
+  pass "8. inside a lane: the fresh server gets its own scope; with none to be had REFUSED before anything is stopped"
+else
+  fail "8. lane scope (r8=$r8 k8=$k8 s8=$s8 rc=$RC sdrun=$(cat "$T/sdrun.log" 2>&1)): $o8 / $OUT"
 fi
 
 # ---- 7. RED CONTROL ------------------------------------------------------------------

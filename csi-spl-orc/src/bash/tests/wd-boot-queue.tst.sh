@@ -248,7 +248,7 @@ grep -q 'm-617 given up: not back after 2 tries' "$D/wd.log" && [[ "$(cat "$W/bo
 kill_daemons
 # control: the tmux call keeps fd 5, as before the fix (fd 7: on sat the loop
 # that ran on holds it already, a tick of this test would wait on it instead)
-drill4 'spl_wd_tmux() { timeout -k 1 5 "$ROTATE_TMUX" "$@" 6>&- 7>&- 8>&- 9>&-; }' "control: "
+drill4 'spl_wd_tmux_new_session() { timeout -k 1 5 "$ROTATE_TMUX" new-session "$@" 6>&- 7>&- 8>&- 9>&-; }' "control: "
 [[ "$(started)" == 1 ]] && pass "red: started once, never again (drill 4)" || fail "control started $(started) time(s), want 1"
 [[ "$(awk '{print $3}' "$W/boot.q/m-617" 2>/dev/null)" == 1 ]] && ! grep -q 'm-617 failed (try' "$D/wd.log" \
   && pass "red: boot.q/m-617 keeps try 1, the pass logs nothing (boot.lock held by the tmux server)" || fail "control: boot.q '$(cat "$W/boot.q/m-617" 2>/dev/null)'"

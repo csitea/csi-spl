@@ -25,6 +25,10 @@
 #      (a sentinel under the temp dir), from tmux-health-guard@<box>
 #  14. the socket is SPOOL_TMUX_SOCKET (the fleet's) when set, else
 #      $TMUX_TMPDIR/tmux-<uid>/default
+#  16. the server runs inside a lane's scope (a fake /proc, SPL-8342) ->
+#      LANE_SCOPE, exit 1, one note naming the scope; in its own scope or in
+#      cron's -> OK
+#  17. a frozen server inside a lane's scope -> HUNG, the scope in its detail
 #  15. LIVE GUARD: every guard probe used a socket under the temp dir; no call
 #      reached a spool-send.sh outside it, nor the spool binary
 #------------------------------------------------------------------------------
@@ -101,6 +105,9 @@ export PATH="$BIN:$PATH"
 export TMUX_HEALTH_SOCKET="$SOCK" TMUX_HEALTH_TMUX_BIN="$BIN/tmux-rec"
 export TMUX_HEALTH_STATE_DIR="$STATE" TMUX_HEALTH_SEND_CMD="$BIN/send-stub"
 export PROJ_PATH="$UTL_ROOT"
+# the suite itself may run inside a lane's scope, and its private server with
+# it: cases 1-15 read no real cgroup (an empty /proc), 16 and 17 a fake one
+P="$T/proc"; mkdir -p "$P"; export TMUX_HEALTH_PROC="$P"
 STAMP="${SOCK//\//_}"; STAMP="$STATE/${STAMP#_}.stamp"
 
 # guard - one guard run, its output through a file under a hard timeout: a
@@ -322,6 +329,38 @@ if ((r1 == 0 && r2 == 1)) && [[ "$o1" == *"tmux-health OK socket=$SOCK "* ]] \
   pass "14. socket: SPOOL_TMUX_SOCKET (the fleet's) when set, else \$TMUX_TMPDIR/tmux-<uid>/default"
 else
   fail "14. socket resolution (r1=$r1 r2=$r2 o1=$o1 o2=$o2)"
+fi
+
+# ---- 16. inside a lane's scope -------------------------------------------------
+mkdir -p "$P/$SRV_PID/fd" "$P/net"
+LANE=/user.slice/user-9.slice/user@9.service/spl.slice/spl-lanes.slice/spl-lane-g-167-1240358.scope
+: >"$SENT"; rm -f "$STAMP"
+echo "0::$LANE" >"$P/$SRV_PID/cgroup"
+out=$(DRY_RUN=0 guard 2>&1); rc=$?
+okay=""
+for cg in /system.slice/cron.service /user.slice/user-9.slice/user@9.service/spl.slice/spl-tmux.slice/spl-tmux-1-2.scope; do
+  echo "0::$cg" >"$P/$SRV_PID/cgroup"
+  o=$(DRY_RUN=1 guard 2>&1)
+  [[ "$o" == *"tmux-health OK socket=$SOCK sessions=1 "* ]] && okay+=y
+done
+if ((rc == 1)) && [[ "$out" == *"tmux-health LANE_SCOPE socket=$SOCK sessions=1 "* && "$okay" == yy ]] \
+   && [[ $(grep -c '^SEND ' "$SENT") == 1 ]] && grep -q "body tmux-health LANE_SCOPE.*server pid $SRV_PID runs inside the lane scope spl-lane-g-167-1240358.scope" "$SENT"; then
+  pass "16. server inside a lane's scope: LANE_SCOPE, exit 1, one note naming it; its own scope and cron's are OK"
+else
+  fail "16. lane scope (rc=$rc okay=$okay sent=$(cat "$SENT") out=$out)"
+fi
+
+# ---- 17. frozen inside a lane's scope --------------------------------------------
+echo "0::$LANE" >"$P/$SRV_PID/cgroup"; echo "tmux: server" >"$P/$SRV_PID/comm"
+printf 'Num RefCount Protocol Flags Type St Inode Path\n0: 00000002 00000000 00010000 0001 01 4242 %s\n' "$SOCK" >"$P/net/unix"
+ln -s "socket:[4242]" "$P/$SRV_PID/fd/6"
+kill -STOP "$SRV_PID"
+out=$(DRY_RUN=1 TMUX_HEALTH_TIMEOUT=1 guard 2>&1); rc=$?
+kill -CONT "$SRV_PID"
+if ((rc == 1)) && [[ "$out" == *"tmux-health HUNG socket=$SOCK"*"gave no answer in 1s; server pid $SRV_PID runs inside the lane scope spl-lane-g-167-1240358.scope"* ]]; then
+  pass "17. frozen server inside a lane's scope: HUNG, and the detail names the scope"
+else
+  fail "17. frozen in a lane scope (rc=$rc out=$out)"
 fi
 
 # ---- 15. LIVE GUARD ----------------------------------------------------------

@@ -13,6 +13,10 @@
 # @description   HUNG  no answer within the timeout: the server is frozen
 # @description   DOWN  no socket, or no server behind it (also one that exits
 # @description         while the probe connects: "server exited unexpectedly")
+# @description   LANE_SCOPE the server answered, but runs inside one lane's
+# @description         memory-limited scope (spl-lane-<id>-<pid>.scope): every
+# @description         pane of the box is charged to that lane (SPL-8342). A
+# @description         HUNG server found in one says so in its detail
 # @description   ERROR any other failure of the probe (its message is shown)
 # @description The probe's output goes to a temp file, never a pipe: the tmux
 # @description client passes its stdout to the server, so a frozen server would
@@ -22,7 +26,7 @@
 # @description with the command to run instead and exits 2 (never DOWN).
 # @description
 # @description ALERT OR REPORT ONLY: it never kills, restarts or signals the
-# @description server. A HUNG / DOWN / ERROR state sends ONE spool note to the
+# @description server. A HUNG / DOWN / LANE_SCOPE / ERROR state sends ONE spool note to the
 # @description orchestrator, only with DRY_RUN=0 (default 1 prints the plan),
 # @description throttled by a state stamp: again when the state changes or
 # @description after TMUX_HEALTH_THROTTLE_S. OK clears the stamp. The note is
@@ -30,12 +34,13 @@
 # @description would hang a pane poke. Every alert goes through
 # @description TMUX_HEALTH_SEND_CMD when set (tests stub it); only the real run
 # @description resolves spool-send.sh, relative to the repo.
-# @description Exit 0 OK, 1 HUNG / DOWN / ERROR, 2 NOT_OWNER or a usage error.
+# @description Exit 0 OK, 1 HUNG / DOWN / LANE_SCOPE / ERROR, 2 NOT_OWNER or a usage error.
 # @param TMUX_HEALTH_SOCKET (optional) - default the fleet socket SPOOL_TMUX_SOCKET,
 # @param   else ${TMUX_TMPDIR:-/tmp}/tmux-<uid>/default
 # @param TMUX_HEALTH_TIMEOUT (optional) - probe seconds 1..4, default 3; with the
 # @param   1 s kill grace a frozen server is flagged in at most 5 s
 # @param TMUX_HEALTH_TMUX_BIN (optional) - default tmux
+# @param TMUX_HEALTH_PROC (optional) - default /proc (tests)
 # @param TMUX_HEALTH_STATE_DIR (optional) - default <SPL_STATE_DIR or
 # @param   $HOME/.local/state/csi-spl>/tmux-health
 # @param TMUX_HEALTH_THROTTLE_S (optional) - default 1800
@@ -84,7 +89,7 @@ do_fleet_tmux_health_guard() {
     # server over the socket, so a frozen server keeps a $(...) pipe open and
     # the caller blocks long after timeout killed the client.
     outf="$(mktemp "${TMPDIR:-/tmp}/tmux-health.XXXXXX")" || { do_log "FATAL mktemp failed"; return 2; }
-    timeout -k 1 "$tmo" "$tmux_bin" -S "$sock" list-sessions </dev/null >"$outf" 2>&1
+    timeout -k 1 "$tmo" "$tmux_bin" -S "$sock" list-sessions -F '#{pid}' </dev/null >"$outf" 2>&1
     rc=$?
     out="$(<"$outf")"
     rm -f "$outf"
@@ -92,8 +97,9 @@ do_fleet_tmux_health_guard() {
       state=OK
       [[ -n "$out" ]] && mapfile -t lines <<<"$out"
       n=${#lines[@]}
+      detail="$(tmux_health_lane_scope "${lines[0]:-}")" && state=LANE_SCOPE
     elif ((rc == 124 || rc == 137)); then
-      state=HUNG detail="list-sessions gave no answer in ${tmo}s"
+      state=HUNG detail="list-sessions gave no answer in ${tmo}s$(tmux_health_lane_scope "$(tmux_health_hung_pid "$sock")" "; ")"
     elif [[ "$out" == *"no server running"* || "$out" == *"error connecting"* || "$out" == *"Connection refused"* \
       || "$out" == *"server exited unexpectedly"* ]]; then
       state=DOWN detail="${out//$'\n'/ }"
@@ -114,6 +120,25 @@ do_fleet_tmux_health_guard() {
 
 # do_tmux_health_guard - the filename's own action name (same guard)
 do_tmux_health_guard() { do_fleet_tmux_health_guard "$@"; }
+
+# tmux_health_lane_scope <server pid> [prefix] - says which lane's scope the
+# server runs in; returns 1, silent, when it is in none or cannot be read
+tmux_health_lane_scope() {
+  local cg
+  [[ "$1" =~ ^[0-9]+$ ]] || return 1
+  # shellcheck source=../../../../csi-spl-orc/src/bash/features/spawn-agents/lib/tmux-server-scope.inc.sh
+  declare -F tmux_server_lane_scope >/dev/null ||
+    source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/src/bash/features/spawn-agents/lib/tmux-server-scope.inc.sh" || return 1
+  cg="$(TMUX_SCOPE_PROC="${TMUX_HEALTH_PROC:-/proc}" tmux_server_lane_scope "$1")" || return 1
+  printf '%sserver pid %s runs inside the lane scope %s: every pane is charged to that lane and throttled at its memory limit; it must move to a scope of its own, on the owner'"'"'s go (spec 071 section 11.5)' "${2:-}" "$1" "${cg##*/}"
+}
+
+# tmux_health_hung_pid <socket> - the pid of a server that does not answer
+tmux_health_hung_pid() {
+  # shellcheck source=tmux-unhang.func.sh
+  declare -F tmux_unhang_server_pid >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/tmux-unhang.func.sh" || return 0
+  tmux_unhang_server_pid "${TMUX_HEALTH_PROC:-/proc}" "$1"
+}
 
 # tmux_health_stamp <socket> - the throttle stamp path of a socket
 tmux_health_stamp() {

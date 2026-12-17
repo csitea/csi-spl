@@ -25,6 +25,10 @@
 # @description      server dies with it: that is the go's point.
 # @description   3. START a fresh server on the same socket:
 # @description      tmux -S <socket> new-session -d -s <TMUX_RESTART_SESSION>
+# @description      in a scope of its own, never in a lane's (SPL-8342,
+# @description      spawn-agents/lib/tmux-server-scope.inc.sh). From inside a
+# @description      lane where no scope can be made it is REFUSED (exit 2)
+# @description      before 1: nothing is stopped
 # @description   4. PROBE it again.
 # @description Exit 0 the fresh server answers, 1 it does not, 2 refused /
 # @description NO_SUDO / no server process found while the socket answers.
@@ -59,6 +63,7 @@ do_tmux_restart() {
     return $?
   fi
 
+  tmux_restart_scope_ok || return 2
   dir="${TMUX_RESTART_STATE_DIR:-${SPL_STATE_DIR:-$HOME/.local/state/csi-spl}/tmux-restart}"
   { mkdir -p "$dir" && chmod 700 "$dir"; } || { tmux_unhang_log "FATAL tmux-restart cannot create $dir"; return 2; }
   printf '%s\tgo=%s\tsocket=%s\tuid=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$go" "$sock" "$uid" >>"$dir/tmux-restart.log"
@@ -77,12 +82,33 @@ do_tmux_restart() {
 
   [[ -z "$spid" ]] || tmux_restart_stop "$proc" "$spid" "$grace"
   tmux_unhang_log "INFO tmux-restart start: tmux -S $sock new-session -d -s ${TMUX_RESTART_SESSION:-main}"
-  timeout -k 1 10 "${TMUX_UNHANG_TMUX_BIN:-tmux}" -S "$sock" new-session -d -s "${TMUX_RESTART_SESSION:-main}" </dev/null >/dev/null 2>&1 ||
-    tmux_unhang_log "WARN tmux-restart new-session exited $?"
+  tmux_restart_start "$sock"
   probe="$(tmux_unhang_probe "$sock" "$tmo")"
   spid="$(tmux_unhang_server_pid "$proc" "$sock")"
   tmux_unhang_log "INFO tmux-restart after: probe $probe server_pid=${spid:-none} panes_file=$file"
   [[ "$probe" == OK* ]]
+}
+
+# tmux_restart_scope_ok - load the scope library; 1 when the fresh server could
+# only start inside a lane's scope (asked before the old one is stopped)
+tmux_restart_scope_ok() {
+  local self; self="$(tmux_unhang_self)"
+  # shellcheck source=../../../../csi-spl-orc/src/bash/features/spawn-agents/lib/tmux-server-scope.inc.sh
+  declare -F tmux_server_new_session >/dev/null ||
+    source "${self%/*}/../../../../csi-spl-orc/src/bash/features/spawn-agents/lib/tmux-server-scope.inc.sh" ||
+    { tmux_unhang_log "FATAL tmux-restart cannot load tmux-server-scope.inc.sh: nothing was stopped"; return 1; }
+  if tmux_server_start_refused; then
+    tmux_unhang_log "FATAL tmux-restart $TMUX_SERVER_NOTE: nothing was stopped"
+    return 1
+  fi
+}
+
+# tmux_restart_start <socket> - the fresh server, in a scope of its own
+tmux_restart_start() {
+  tmux_server_new_session -- timeout -k 1 10 "${TMUX_UNHANG_TMUX_BIN:-tmux}" -S "$1" -- \
+    new-session -d -s "${TMUX_RESTART_SESSION:-main}" </dev/null >/dev/null 2>&1 ||
+    tmux_unhang_log "WARN tmux-restart new-session exited $?"
+  [[ -z "$TMUX_SERVER_NOTE" ]] || tmux_unhang_log "INFO tmux-restart $TMUX_SERVER_NOTE"
 }
 
 # tmux_restart_record <proc> <socket> <timeout> <probe> <server pid> <file> -

@@ -54,9 +54,9 @@ do_spl_agent_boot_restore() {
     else
       sock="${SPOOL_TMUX_SOCKET:-/tmp/tmux-$(id -u)/default}"
       mkdir -p "${sock%/*}" 2>/dev/null && chmod 700 "${sock%/*}" 2>/dev/null
-      if ai_tmux new-session -d -s "$sess" 2>/dev/null && ai_tmux has-session -t "=$sess" 2>/dev/null; then
-        echo "CREATED tmux session '$sess'"
-      else why="no tmux server, and session '$sess' could not be created"; fi
+      if ai_tmux_new_session -d -s "$sess" 2>/dev/null && ai_tmux has-session -t "=$sess" 2>/dev/null; then
+        echo "CREATED tmux session '$sess'${TMUX_SERVER_NOTE:+ ($TMUX_SERVER_NOTE)}"
+      else why="no tmux server, and session '$sess' could not be created${TMUX_SERVER_NOTE:+ ($TMUX_SERVER_NOTE)}"; fi
     fi
   fi
 

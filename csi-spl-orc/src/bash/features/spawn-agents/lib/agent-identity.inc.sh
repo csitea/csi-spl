@@ -31,6 +31,8 @@ AI_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AI_PY="$AI_LIB_DIR/../scripts/agent-identity.py"
 # shellcheck source=proc-owner.inc.sh
 . "$AI_LIB_DIR/proc-owner.inc.sh"
+# shellcheck source=tmux-server-scope.inc.sh
+. "$AI_LIB_DIR/tmux-server-scope.inc.sh"
 
 ai_dir() { printf '%s/agents' "${SPOOL_ROOT:-/var/spool-hub}"; }
 
@@ -46,14 +48,27 @@ ai_socket_owner() {  # SOCK
   printf '%s' "$owner"
 }
 
-# tmux on the box's server, as the user who owns its socket.
-ai_tmux() {
+# tmux on the box's server, as the user who owns its socket: AI_HOP, the user
+# hop (empty for none), and AI_TM, tmux with its socket.
+_ai_tmux_argv() {
   local sock="${SPOOL_TMUX_SOCKET:-}" owner
   [ -n "$sock" ] || { sock="${TMUX:-}"; sock="${sock%%,*}"; }
   [ -n "$sock" ] || sock="/tmp/tmux-$(id -u)/default"
   owner="$(ai_socket_owner "$sock")"
-  if [ -n "$owner" ] && [ "$owner" != "$(id -un)" ]; then sudo -n -u "$owner" tmux -u -S "$sock" "$@"
-  else tmux -u -S "$sock" "$@"; fi
+  AI_HOP=() AI_TM=(tmux -u -S "$sock")
+  if [ -n "$owner" ] && [ "$owner" != "$(id -un)" ]; then AI_HOP=(sudo -n -u "$owner"); fi
+}
+ai_tmux() {
+  local -a AI_HOP AI_TM
+  _ai_tmux_argv
+  "${AI_HOP[@]}" "${AI_TM[@]}" "$@"
+}
+# new-session, which may start the server: never in a lane's scope
+# (tmux-server-scope.inc.sh; TMUX_SERVER_NOTE says how, or why not).
+ai_tmux_new_session() {
+  local -a AI_HOP AI_TM
+  _ai_tmux_argv
+  tmux_server_new_session "${AI_HOP[@]}" -- "${AI_TM[@]}" -- new-session "$@"
 }
 
 ai_panes() {

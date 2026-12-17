@@ -36,6 +36,8 @@ BS_SELF="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 BS_ORC="$(cd "$BS_SELF/../../../../.." && pwd)"
 # shellcheck source=../../spawn-agents/lib/spool-env.inc.sh
 . "$BS_SELF/../../spawn-agents/lib/spool-env.inc.sh" || exit 2
+# shellcheck source=../../spawn-agents/lib/tmux-server-scope.inc.sh
+. "$BS_SELF/../../spawn-agents/lib/tmux-server-scope.inc.sh" || exit 2
 
 if [[ -n "${BOX_SESSIONS_DIR:-}" ]]; then BS_DIR="$BOX_SESSIONS_DIR"
 else
@@ -71,6 +73,15 @@ done
 log() { printf '[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 # 9>&-: a server this starts must not inherit the lock fd and hold it forever.
 btmux() { tmux -u -S "$BS_SOCK" "$@" 9>&-; }
+# new-session, which may start the server: in its own scope, never in the
+# caller's when that is a lane's (an agent ran this by hand through sudo and
+# the box's server stayed under that lane's memory limit, SPL-8342).
+btmux_new_session() {
+  tmux_server_new_session -- tmux -u -S "$BS_SOCK" -- new-session "$@" 2>/dev/null 9>&-
+  local rc=$?
+  [ -z "$TMUX_SERVER_NOTE" ] || log "$TMUX_SERVER_NOTE"
+  return "$rc"
+}
 
 mkdir -p "$BS_DIR" 2>/dev/null || { echo "$TAG: cannot create $BS_DIR" >&2; exit 1; }
 [ "$FG" = 1 ] || exec >> "$BS_DIR/boot.log" 2>&1
@@ -94,9 +105,9 @@ flock -w "$BS_LOCK_WAIT" 9 || log "WARN the lock stayed held for ${BS_LOCK_WAIT}
 
 # ── 1. the landing session ──────────────────────────────────────────────────
 if [ -z "$FAIL" ] && ! btmux has-session 2>/dev/null; then
-  btmux new-session -d -s "$BS_LANDING" -n "$BS_PLACEHOLDER" -c "$HOME" 2>/dev/null
+  btmux_new_session -d -s "$BS_LANDING" -n "$BS_PLACEHOLDER" -c "$HOME"
   if btmux has-session -t "=$BS_LANDING" 2>/dev/null; then log "created landing session '$BS_LANDING'"
-  else FAIL="no tmux server and the landing session '$BS_LANDING' could not be created"; fi
+  else FAIL="no tmux server and the landing session '$BS_LANDING' could not be created${TMUX_SERVER_NOTE:+ ($TMUX_SERVER_NOTE)}"; fi
 fi
 
 # ── 2. the shell windows ────────────────────────────────────────────────────
@@ -121,7 +132,7 @@ elif [ -z "$FAIL" ]; then
     win_present "$s" "$nm" && continue
     [ -d "$c" ] || c="$HOME"
     if btmux has-session -t "=$s" 2>/dev/null; then btmux new-window -d -t "=$s:" -n "$nm" -c "$c" 2>/dev/null
-    else btmux new-session -d -s "$s" -n "$nm" -c "$c" 2>/dev/null; fi
+    else btmux_new_session -d -s "$s" -n "$nm" -c "$c"; fi
     if win_present "$s" "$nm"; then made=$((made + 1)); log "window $s:$nm in $c"
     else log "WARN window $s:$nm could not be created"; fi
   done < "$BS_STATE"

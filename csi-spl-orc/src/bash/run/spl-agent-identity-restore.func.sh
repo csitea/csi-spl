@@ -244,17 +244,27 @@ _ai_harness_pid() {  # ID
   printf '%s' "$pid"
 }
 
-# The first pane of a window named for ID; nothing when none. Called once the
+# The first pane of a window named for ID that is not its notice strip, else
+# the strip (its window lost the agent's own pane); nothing when none. Called once the
 # re-check found no harness carrying ID: that pane is dead whatever it runs,
 # and the restore starts the agent in it (respawn-pane -k), so its window
 # never disappears and nobody closes it by hand first.
 _ai_dead_pane() {  # ID
-  local wid name pane ppid
+  local wid name pane ppid strip=""
   while IFS=$'\t' read -r _ _ pane ppid name; do
     spool_id_of_window_var wid "$name"
-    [[ "$wid" == "$1" ]] && { echo "$pane"; return 0; }
+    [[ "$wid" == "$1" ]] || continue
+    [[ "$(ai_tmux display-message -p -t "$pane" '#{@spool_notices}' 2>/dev/null)" == "$1" ]] || { echo "$pane"; return 0; }
+    strip="${strip:-$pane}"
   done < <(ai_panes)
-  return 0
+  [[ -z "$strip" ]] || echo "$strip"
+}
+
+# A pane the agent runs in carries no notice-strip mark: the next poke would
+# kill it as an old strip, and the agent would run on with no window (SPL-8341).
+_ai_unmark_strip() {  # PANE
+  local o
+  for o in @spool_notices @spool_notices_v @spool_notices_rv @spool_notices_logs; do ai_tmux set-option -pu -t "$1" "$o" 2>/dev/null || true; done
 }
 
 # 0 when the pane whose process is PANE-PID is a start still coming up: it
@@ -299,6 +309,7 @@ _ai_bare_shell() {  # PID
 # and renamed, else a new window in SESSION. Prints the pane id.
 _ai_restore_window() {  # SESSION NAME DEAD CMD
   if [[ -n "$3" ]]; then
+    _ai_unmark_strip "$3"
     ai_tmux respawn-pane -k -t "$3" "$4" 2>/dev/null || return 0
     ai_tmux rename-window -t "$3" "$2" 2>/dev/null; echo "$3"; return 0
   fi

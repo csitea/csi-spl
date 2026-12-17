@@ -357,7 +357,11 @@ hasnt "…and is not painted" "foreign body" "$vis3"
 # bar and splits a strip - one delivery per agent, no operator step, and no
 # window left holding the shape the owner asked us to stop using.
 P96="$(t_window CLE-96 'sleep 600')"
-OLDBAR="$(tmux -S "$SPOOL_TMUX_SOCKET" split-window -d -v -l 8 -t "$P96" -P -F '#{pane_id}' 'sleep 600')"
+# It runs the strip's own command, as a real bar did: a marked pane that runs
+# anything else is an agent restored into it, and is never killed (SPL-8341,
+# test-restore-into-strip.sh).
+OLDBAR="$(tmux -S "$SPOOL_TMUX_SOCKET" split-window -d -v -l 8 -t "$P96" -P -F '#{pane_id}' \
+  "$(spool_notice_pane_cmd "$T_TMP/old-bar-notices.log")")"
 tmux -S "$SPOOL_TMUX_SOCKET" set-option -p -t "$OLDBAR" @spool_notices CLE-96
 tmux -S "$SPOOL_TMUX_SOCKET" set-option -p -t "$OLDBAR" @spool_notices_v 4
 check "a legacy bottom bar starts at column 0" \

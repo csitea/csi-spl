@@ -687,6 +687,16 @@ seat row.
    The full gate still runs at the land (the push worker), unchanged. The
    split that motivated it (n=4, suggested only): FAIL -> fix commit p50 ~24
    min, fix -> self-check PASS p50 ~11 min, self-check -> next ask 1..6 min.
+8. The issue-scope rule leads each standing seat's prompt (owner HUM-10
+   msgs 534dfb1e, 9678eb75: "reviewers must review the changes within the
+   scope of the issues", "this must be emphasized into their prompts"):
+   review only within the round's issue; a finding outside it is a note
+   routed to its own lane, never a FAIL. One text,
+   `spl_review_scope_rule`, sits above the first section of the rendered
+   standing prompt, opens each REVIEW hand-off and precedes the `Pair:`
+   line. The reviewer briefs' own generators and the rulebook get the rule
+   in lane c003-reviewer-prompt-issue-scope (ask 603294e3); this item only
+   covers the seats this spec adds.
 
 **Keeps.** No review skipped or made lighter; the vendor rule unchanged (the
 row's vendor, and never an author's id letter); every review-go hold (rc

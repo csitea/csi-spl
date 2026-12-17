@@ -23,9 +23,15 @@
 # @description the agent user). Then the seat must reach its input box in the
 # @description pane the restore names (start-check.inc.sh, AUTH_REPLICA_READY_WAIT
 # @description s): Claude's "This session belongs to another account" dialog
-# @description is answered in code with "Continue, and don't ask again" (owner
-# @description c38f0819, deb drill 2026-12-16); any other known dialog, or no
-# @description input box, counts the seat failed, named (exit 1).
+# @description is answered in code with "Continue, and don't ask again" ONLY
+# @description when both accounts it names are on the owner's list, the
+# @description private overlay's section claude_trusted_accounts (cnf
+# @description env.box.auth_replicator.trusted_accounts stays empty: the repo
+# @description is public; owner HUM-10 t1 45c362c9 msgs 62147140, a3bbcfae);
+# @description any other account gets no keys and one
+# @description spool blocker to the dispatch holder naming the box and the
+# @description agent, never an account. Any other known dialog, or no input
+# @description box, counts the seat failed, named (exit 1).
 # @description It holds login-check's tick lock (one per box):
 # @description held = nothing done, exit 0, so two ticks never restart at once.
 # @description Last line: "auth-replica-resume@<tag>: changed=.. seats=..
@@ -33,7 +39,10 @@
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param AUTH_REPLICA_CHANGED (optional) - 1: the login's bytes changed, every running claude seat is restarted; default 0, the stuck ones only
 # @param AUTH_REPLICA_READY_WAIT (optional) - s a resumed seat gets to draw its input box, default 60
-# @param AUTH_REPLICA_KEYS_CMD (optional, tests) - stands in for tmux send-keys: gets <pane> <key>...
+# @param AUTH_REPLICA_KEYS_CMD (optional, tests) - stands in for tmux send-keys: gets <pane> <key>, one key a call
+# @param SPL_PRIVATE_CNF (optional) - the private overlay, default ~/.gcp/.csi/csi-spl-private.yaml
+# @param AUTH_REPLICA_CNF (optional) - the cnf that holds trusted_accounts, default <checkout>/<org>-<app>-cnf/<org>-<app>/all.env.yaml
+# @param LOGIN_SEND (optional, tests) - stands in for spool-send.sh
 # @param LOGIN_STOP_WAIT (optional) - s a stopped claude gets before KILL, default 15
 # @param LOGIN_STATE_DIR (optional) - login-check's state dir (its lock and cool-down marks), default <SPL_VAR_APP_DIR>/agent-login-check
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
@@ -109,43 +118,116 @@ _arr_restore() {
 # _arr_ready <id> <pane>: proof the resumed seat reaches its input box,
 # spool_start_check (start-check.inc.sh) over the pane for
 # AUTH_REPLICA_READY_WAIT s (60). Claude's account dialog after a resume
-# under the new login ("This session belongs to another account", deb drill
-# 2026-12-16 09:33Z, c-144) is answered in code with "Continue, and don't
-# ask again" (owner HUM-10 t1 45c362c9 msg c38f0819: keep the new login),
-# at most twice; any other known dialog, or no input box, fails the seat,
-# named. The dialog is matched only as its own title line (a │ may open or
-# close it in a vertical split) and after the known dialogs: a resumed
-# history that quotes its words is no dialog (R7 c-208 W1, msg 81259d47).
-_ARR_ACCOUNT_DIALOG_RE='(^|│)[[:space:]]*This session belongs to another account[[:space:]]*(│|$)'
+# under the new login is answered by _arr_account, at most twice; any other
+# known dialog, or no input box, fails the seat, named.
 _arr_ready() {
   local id="$1" pane="$2" name rc n=0
   declare -F spool_start_check >/dev/null || source "$PROJ_PATH/src/bash/features/spawn-agents/lib/start-check.inc.sh"
-  local -a SPOOL_START_DIALOGS=("${SPOOL_START_DIALOGS[@]}" "account dialog|$_ARR_ACCOUNT_DIALOG_RE")
+  local -a SPOOL_START_DIALOGS=("${SPOOL_START_DIALOGS[@]}" 'account dialog|^ARR-ACCOUNT-DIALOG$')
   while :; do
-    name="$(spool_start_check "$pane" "${AUTH_REPLICA_READY_WAIT:-60}" _lc_capture)"; rc=$?
+    name="$(spool_start_check "$pane" "${AUTH_REPLICA_READY_WAIT:-60}" _arr_capture)"; rc=$?
     ((rc == 0)) && { LC_NOTE+=("$id ready: its input box is drawn in pane $pane"); return 0; }
-    if [[ "$rc" == 3 && "$name" == "account dialog" ]] && ((n < 2)) && _arr_continue "$pane"; then
-      n=$((n + 1)); LC_NOTE+=("$id: Claude's account dialog answered \"Continue, and don't ask again\" (owner c38f0819)"); continue
+    if [[ "$rc" == 3 && "$name" == "account dialog" ]] && ((n < 2)) && _arr_account "$id" "$pane"; then
+      n=$((n + 1)); LC_NOTE+=("$id: Claude's account dialog answered \"Continue, and don't ask again\" (both accounts are on the trusted list)"); continue
     fi
     LC_FAILED=$((LC_FAILED + 1)); LC_WARN+=("$id NOT ready after its resume (pane $pane): $name$(spool_start_hint "$name")"); return 1
   done
 }
 
-# _arr_continue <pane>: the cursor (❯) of the account dialog moved to the
-# option "Continue, and don't ask again", then Enter; the option order is
-# read from the screen, never assumed, and only from the rows under the
-# dialog's last title line. Non-zero when either line is not on it.
-_arr_continue() {
-  local scr cur want k keys=()
-  scr="$(_lc_capture "$1" | sed -E "s/$(printf '\033')\[[0-9;?]*[A-Za-z]//g")"
-  read -r cur want < <(awk -v t="$_ARR_ACCOUNT_DIALOG_RE" '$0 ~ t { on = 1; i = c = w = 0; next } !on { next }
-    /^[[:space:]]*(❯[[:space:]]*)?([0-9]+\.[[:space:]]+)?(Exit|Change login|Copy and continue|Continue, and don.t ask again)[[:space:]]*$/ {
-      i++; if ($0 ~ /❯/) c = i; if ($0 ~ /Continue, and don.t ask again/) w = i }
-    END { if (c && w) print c, w }' <<<"$scr")
-  [[ "$cur" =~ ^[0-9]+$ && "$want" =~ ^[0-9]+$ ]] || return 1
-  for ((k = cur; k < want; k++)); do keys+=(Down); done
-  for ((k = cur; k > want; k--)); do keys+=(Up); done
-  keys+=(Enter)
-  if [[ -n "${AUTH_REPLICA_KEYS_CMD:-}" ]]; then bash -c "$AUTH_REPLICA_KEYS_CMD \"\$@\"" _ "$1" "${keys[@]}"; return; fi
-  for k in "${keys[@]}"; do ai_tmux send-keys -t "$1" "$k" || return 1; done
+# _arr_capture <pane>: the pane's screen; while Claude's account dialog is
+# live on it, one marker line instead, so nothing in the redrawn history
+# above it counts. A history that only quotes the dialog is no dialog (R7
+# c-208 W1, msg 81259d47).
+_arr_capture() { if [[ -n "$(_arr_dialog "$1")" ]]; then echo ARR-ACCOUNT-DIALOG; else _lc_capture "$1"; fi; }
+
+# _arr_dialog <pane>: "<started as> <logged in as> <cursor row> <wanted row>"
+# of the live account dialog ("-" for what cannot be read), nothing when none
+# is live. Live = its title line, and its own footer as the last text line of
+# the screen: with an input box drawn below, the footer is not the last line.
+# The screen, measured on deb 2026-12-15 (pane capture, addresses replaced):
+#   This session belongs to another account
+#   Started as    user1@example.com
+#   Logged in as  user2@example.com
+#   ❯ Exit Claude Code
+#     Change login
+#     Copy to user2@example.com and continue
+#     Continue, and don't ask again for user1@example.com → user2@example.com
+#   enter to confirm · esc to exit
+# The wanted row must name the same two accounts in that order. A row the
+# pane wrapped or cut is not read: no keys.
+_arr_dialog() {
+  _lc_capture "$1" | sed -E "s/$(printf '\033')\[[0-9;?]*[A-Za-z]//g; s/$(printf '\302\240')/ /g" | awk '
+    { s = $0; sub(/^[ \t]*(│)?[ \t]*/, "", s); sub(/[ \t]*(│)?[ \t\r]*$/, "", s); if (s == "") next; last = s }
+    s == "This session belongs to another account" { on = 1; from = to = ""; i = c = w = 0; next }
+    !on { next }
+    s ~ /^Started as +[^ ]+$/ { from = s; sub(/^.* /, "", from); next }
+    s ~ /^Logged in as +[^ ]+$/ { to = s; sub(/^.* /, "", to); next }
+    { cur = sub(/^❯[ \t]*/, "", s) }
+    s ~ /^(Exit Claude Code|Change login|Copy to .* and continue|Continue, and don.t ask again.*)$/ {
+      i++; if (cur) c = i
+      if (from != "" && to != "" && s == "Continue, and don\047t ask again for " from " → " to) w = i }
+    END { if (on && last ~ /^enter to confirm .* esc to exit$/)
+      print (from == "" ? "-" : from), (to == "" ? "-" : to), (c ? c : "-"), (w ? w : "-") }'
+}
+
+# _arr_trusted <account>...: 0 when EVERY one is on the owner's list, whole
+# and in any letter case; 2 when the list is empty or does not read on this
+# box (nobody is trusted), else 1. The list (owner HUM-10 t1 45c362c9 msgs
+# 62147140 and a3bbcfae): the private overlay's section
+# claude_trusted_accounts, never in git; cnf
+# env.box.auth_replicator.trusted_accounts stands empty in this public repo
+# and is read too.
+_arr_trusted() {
+  local oa cnf list more="" a
+  oa="$(basename "$PROJ_PATH")"; oa="${oa%-orc}"
+  cnf="${AUTH_REPLICA_CNF:-$PROJ_PATH/../$oa-cnf/$oa/all.env.yaml}"
+  list="$(yq -r '.env.box.auth_replicator.trusted_accounts // [] | .[]' "$cnf" 2>/dev/null)" || return 2
+  # shellcheck source=/dev/null
+  declare -F spl_private_list_strict >/dev/null || source "$PROJ_PATH/../$oa-iac/lib/bash/funcs/spl-private-cnf.func.sh" || return 2
+  if [[ -s "$(spl_private_cnf_path)" ]]; then more="$(spl_private_list_strict claude_trusted_accounts 2>/dev/null)" || return 2; fi
+  list+=$'\n'"$more"
+  [[ "$list" == *@* ]] || return 2
+  (($# > 0)) || return 1
+  for a in "$@"; do [[ "$a" == *?@?* ]] && grep -qixF -- "$a" <<<"$list" || return 1; done
+}
+
+# _arr_account <id> <pane>: answers the live account dialog with "Continue,
+# and don't ask again" when both its accounts are trusted: the cursor is
+# moved by the rows read from the screen, re-read there, and only then Enter.
+# Anything else: no keys (or no Enter), a blocker to the dispatch holder,
+# exit 1. No line here carries an account.
+_arr_account() {
+  local id="$1" pane="$2" from to cur want k t=0
+  read -r from to cur want < <(_arr_dialog "$pane")
+  if [[ "${from:--}" == - || "${to:--}" == - ]]; then _arr_report "$id" "its two accounts cannot be read from the screen"; return 1; fi
+  _arr_trusted "$from" "$to"; k=$?
+  ((k != 2)) || { _arr_report "$id" "the owner's trusted list is empty or unreadable on this box"; return 1; }
+  ((k == 0)) || { _arr_report "$id" "an account in it is not on the owner's trusted list"; return 1; }
+  if ! [[ "$cur" =~ ^[0-9]+$ && "$want" =~ ^[0-9]+$ ]]; then _arr_report "$id" "its options are not the known ones"; return 1; fi
+  for ((k = cur; k < want; k++)); do _arr_key "$pane" Down || return 1; done
+  for ((k = cur; k > want; k--)); do _arr_key "$pane" Up || return 1; done
+  while [[ "$(_arr_dialog "$pane")" != "$from $to $want $want" ]]; do
+    ((t++ < 20)) || { _arr_report "$id" "its cursor did not reach the option"; return 1; }
+    sleep "${START_CHECK_POLL:-0.5}"
+  done
+  _arr_key "$pane" Enter || return 1
+  for ((t = 0; t < 20; t++)); do [[ -n "$(_arr_dialog "$pane")" ]] || break; sleep "${START_CHECK_POLL:-0.5}"; done
+  return 0
+}
+
+_arr_key() {
+  if [[ -n "${AUTH_REPLICA_KEYS_CMD:-}" ]]; then bash -c "$AUTH_REPLICA_KEYS_CMD \"\$@\"" _ "$1" "$2"; return; fi
+  ai_tmux send-keys -t "$1" "$2"
+}
+
+# _arr_report <id> <why>: the blocker to the dispatch lease holder, the box
+# and the agent named, never an account.
+_arr_report() {
+  local to send="${LOGIN_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
+  to="$(_lc_alert_to)"
+  LC_WARN+=("$1: Claude's account dialog NOT answered: $2")
+  SPOOL_ROOT="$SPOOL_ROOT" SPOOL_ASKS=0 bash "$send" --from "$(_lc_alert_from)" --to "$to" --kind blocker \
+    --task dispatch-auth-replica-resume --no-ask \
+    --body "**auth-replica-resume@${LC_TAG:-box}**: agent $1 is parked on Claude's \"This session belongs to another account\" dialog, not answered: $2 (private overlay, section \`claude_trusted_accounts\`). A person must choose in its pane." >/dev/null 2>&1 ||
+    LC_WARN+=("the blocker about $1 to $to was not sent")
 }

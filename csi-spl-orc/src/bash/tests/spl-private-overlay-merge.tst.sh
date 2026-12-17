@@ -61,6 +61,8 @@ sec nums 'customer_ignore:\n  - 12\n'; refused "a non-string item" nums 'not a n
 sec flow 'customer_ignore: [x, y]\n'; refused "a flow list" flow "in the form" OVERLAY_SECTION_FILE="$T/flow.yaml"
 sec boxpick 'box_pick:\n  - box-a max_lanes=4 min_free_gb=6 disk_mounts=/,/home\n'; run boxpick OVERLAY_SECTION_FILE="$T/boxpick.yaml"
 [[ "$(cat "$T/boxpick.rc")" == 0 ]] && grep -q 'write section box_pick (1 entries' "$T/boxpick.log" && pass "1. box_pick (the per-box limits, SPL-7875) is a section this action takes" || fail "1. box_pick: $(cat "$T/boxpick.log")"
+sec trusted 'claude_trusted_accounts:\n  - user1@example.com\n'; run trusted OVERLAY_SECTION_FILE="$T/trusted.yaml"
+[[ "$(cat "$T/trusted.rc")" == 0 ]] && grep -q 'write section claude_trusted_accounts (1 entries' "$T/trusted.log" && ! grep -q '@example' "$T/trusted.log" && pass "1. claude_trusted_accounts (SPL-8156) is a section this action takes, its entry not printed" || fail "1. claude_trusted_accounts refused (rc=$(cat "$T/trusted.rc"))"
 sec unruled 'unruled_section:\n  - x\n'; refused "a section outside the ruling" unruled 'not one of the three' OVERLAY_SECTION_FILE="$T/unruled.yaml"
 sec cmt 'customer_ignore:\n  - key:OKK # note\n'; refused "an item with a trailing comment" cmt "in the form" OVERLAY_SECTION_FILE="$T/cmt.yaml"
 cp "$O" "$T/keep"; printf 'a: [\n' >"$O"; cp "$O" "$T/orig"; refused "an invalid overlay" badov 'not valid YAML'; cp "$T/keep" "$O"; cp "$O" "$T/orig"

@@ -14,8 +14,10 @@
 # @description It does not copy to the other user, box or the CI secret
 # @description (csi-spl-doc/doc/md/private-overlay.md section 4).
 # @description The sections it takes: customer_strings, customer_ignore,
-# @description customer_channels and box_pick (the per-box limits of
-# @description do_spl_box_pick, spl-box-limits.func.sh, SPL-7875).
+# @description customer_channels, box_pick (the per-box limits of
+# @description do_spl_box_pick, spl-box-limits.func.sh, SPL-7875) and
+# @description claude_trusted_accounts (the accounts whose switch
+# @description do_spl_auth_replica_resume answers, SPL-8156).
 # @param OVERLAY_SECTION_FILE (required) - a YAML file holding the one section
 # @param SPL_PRIVATE_CNF (optional) - the overlay, default the user's own
 # @param SPL_PRIVATE_MASTER_BOX (optional) - default sat
@@ -56,9 +58,9 @@ spl_pom_section_name() {
   sec="$(yq -r 'keys | .[0]' "$1" 2>/dev/null)"
   [[ "$sec" =~ ^[a-z_]+$ ]] || { do_log "FATAL the section name is not [a-z_]+: nothing merged" >&2; return 1; }
   case "$sec" in
-    customer_strings|customer_ignore|customer_channels|box_pick) ;;
+    customer_strings|customer_ignore|customer_channels|box_pick|claude_trusted_accounts) ;;
     workspaces|forms_only|orgs|deny) do_log "FATAL section $sec has its own owner (private-overlay.md section 2): nothing merged" >&2; return 1 ;;
-    *) do_log "FATAL section $sec is not one of the three customer sections or box_pick, ruled for this action: nothing merged" >&2; return 1 ;;
+    *) do_log "FATAL section $sec is not one of the three customer sections, box_pick or claude_trusted_accounts, ruled for this action: nothing merged" >&2; return 1 ;;
   esac
   [[ "$(yq -r ".$sec | tag" "$1" 2>/dev/null)" == '!!seq' && "$(yq -r ".$sec | length" "$1" 2>/dev/null)" -gt 0 &&
      "$(yq -r "[.${sec}[] | select(tag != \"!!str\" or . == \"\")] | length" "$1" 2>/dev/null)" == 0 ]] ||

@@ -18,20 +18,27 @@
 #   6. DRY_RUN=1 plans per seat, touches nothing
 #   7. a seat whose worktree is gone is never stopped (it could not resume)
 #   8. a resumed seat parked on Claude's "This session belongs to another
-#      account" dialog (deb drill 2026-12-16): the cursor is moved to
-#      "Continue, and don't ask again" (Down x3 from option 1) + Enter in
-#      code (owner c38f0819), then its input box is drawn: ready, failed=0;
-#      the cursor below the option (another order): Up
+#      account" dialog (the screen captured on a box 2026-12-15), both accounts
+#      in the private overlay's claude_trusted_accounts: the cursor is moved to "Continue, and don't ask
+#      again for A → B" (Down x3) and then Enter; its input box is drawn:
+#      ready, failed=0, no report; another row order: Up; another letter case;
+#      a cursor that does not move: never an Enter; the list in the cnf key
 #   9. another known dialog after the resume (Settings Warning): not
 #      answered, the seat failed and named, exit 1
 #  10. the restore names no pane: failed, exit 1
 #  11. a resumed seat with its input box drawn whose history quotes the
 #      dialog's words (mid-line, and its option rows pasted): ready, no keys
-#      sent (R7 c-208 W1, msg 81259d47)
+#      sent (R7 c-208 W1, msg 81259d47); the WHOLE trusted dialog pasted: same
+#  12. an account outside the list (as started, as logged in; a part of a
+#      listed one; in another overlay section; no overlay; a malformed
+#      overlay section; no cnf), accounts that cannot be read, a
+#      wrapped option row: no keys, the seat failed, one blocker to the lease
+#      holder that names the box and the agent; no output carries an account
 #   RED control: RESUME_RED=all replays "restart every seat whatever"
 #   (case 2 fails, 1 and 3 with it), RESUME_RED=nolock replays "no box lock"
 #   (case 4 fails), RESUME_RED=noanswer leaves the dialog as is (8 fails),
-#   RESUME_RED=loose replays the unanchored "either phrase" match (11 fails).
+#   RESUME_RED=loose replays the match on the quoted title (11 fails),
+#   RESUME_RED=notrust answers whatever the accounts are (12 fails).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -55,8 +62,27 @@ for i in \$IDENTITY_RESTORE_IDS; do
   echo "STARTED \$i: claude session s in /w [\$p]"
 done
 EOF_RESTORE
-# send-keys: logged; the pane then shows the input box
-printf '#!/bin/sh\np="$1"; shift\necho "keys $p $*" >>"%s/calls"\ncp "%s/box" "%s/panes/$p"\n' "$T" "$T" "$T" >"$T/bin/keys"
+# send-keys: logged; an arrow moves the ❯ one row (not with $T/frozen),
+# Enter shows the input box
+cat >"$T/bin/keys" <<EOF_KEYS
+#!/bin/sh
+echo "keys \$1 \$2" >>"$T/calls"; f="$T/panes/\$1"
+[ "\$2" = Enter ] && { cp "$T/box" "\$f"; exit 0; }
+[ -f "$T/frozen" ] && exit 0
+d=1; [ "\$2" = Up ] && d=-1
+awk -v d="\$d" '{ l[NR] = \$0 } /^  ❯ /{ c = NR } END { sub(/❯/, " ", l[c]); sub(/^   /, "  ❯", l[c + d]); for (i = 1; i <= NR; i++) print l[i] }' "\$f" >"\$f.n" && mv "\$f.n" "\$f"
+EOF_KEYS
+printf '#!/bin/sh\nprintf "%%s\\n" "send $*" >>"%s/sent"\n' "$T" >"$T/bin/send"
+printf 'env:\n  box:\n    auth_replicator:\n      trusted_accounts: []\n' >"$T/cnf.yaml"
+printf 'env:\n  box:\n    auth_replicator:\n      trusted_accounts:\n        - user1@example.com\n        - user2@example.com\n' >"$T/cnf-full.yaml"
+printf 'box_pick:\n  - box1\nclaude_trusted_accounts:\n  - user1@example.com\n  - "user2@example.com"\ncustomer_strings:\n  - other@example.com\n' >"$T/overlay.yaml"
+sed 's/^  - user1/ - user1/' "$T/overlay.yaml" >"$T/overlay-bad.yaml"
+# dialog <started as> <logged in as>: the live screen under a resumed history
+dialog() {
+  printf 'old text: Please run /login\n▔▔▔▔▔▔▔▔▔▔▔▔\n  This session belongs to another account\n  Started as    %s\n  Logged in as  %s\n' "$1" "$2"
+  printf '  ❯ Exit Claude Code\n    Change login\n    Copy to %s and continue\n' "$2"
+  printf "    Continue, and don't ask again for %s → %s\n  enter to confirm · esc to exit\n\n" "$1" "$2"
+}
 printf 'resumed history\n────────────────\n❯ \n────────────────\n  ? for shortcuts\n' >"$T/box"
 chmod +x "$T/bin/"*
 
@@ -68,8 +94,8 @@ rec() {
   printf '{\n "id": "%s",\n "kind": "claude",\n "session_id": "s-%s",\n "worktree": "%s"\n}\n' "$1" "$1" "$wt" >"$T/spool/agents/$1.json"
 }
 reset() {
-  rm -rf "$T/spool" "$T/state" "$T/calls" "$T/after" "$T/nopane" "$T/panes/"* "$T/turn/"* "${T:?}/wt" "${T:?}/home"
-  mkdir -p "$T/spool" "$T/state" "$T/after"; touch "$T/calls"
+  rm -rf "$T/spool" "$T/state" "$T/calls" "$T/after" "$T/nopane" "$T/frozen" "$T/sent" "$T/panes/"* "$T/turn/"* "${T:?}/wt" "${T:?}/home"
+  mkdir -p "$T/spool" "$T/state" "$T/after"; touch "$T/calls" "$T/sent"
   rec c-701; rec c-702; rec c-703
   printf 'c-701 999999701 %%11\nc-702 999999702 %%12\nc-703 999999703 %%13\n' >"$T/agents"
   for p in %11 %12 %13; do printf 'working on it\n  * Thinking (3s)\n' >"$T/panes/$p"; done
@@ -81,13 +107,15 @@ run() {
   case "${RESUME_RED:-}" in
     all) sn='_lc_scan() { _lc_agents | sed "s/$/ login/"; }; _lc_stuck_now() { echo login; }; do_spl_auth_replica_resume' ;;
     nolock) sn='flock() { return 0; }; do_spl_auth_replica_resume' ;;
-    noanswer) sn='_arr_continue() { return 1; }; do_spl_auth_replica_resume' ;;
-    loose) sn='_ARR_ACCOUNT_DIALOG_RE="This session belongs to another account|Continue, and don.t ask again"; do_spl_auth_replica_resume' ;;
+    noanswer) sn='_arr_account() { return 1; }; do_spl_auth_replica_resume' ;;
+    loose) sn='_arr_capture() { if _lc_capture "$1" | grep -q "belongs to another account"; then echo ARR-ACCOUNT-DIALOG; else _lc_capture "$1"; fi; }; do_spl_auth_replica_resume' ;;
+    notrust) sn='_arr_trusted() { return 0; }; do_spl_auth_replica_resume' ;;
   esac
   SNIPPET="$sn" in_orc SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/spool/box.env" SPOOL_BOX_TAG=box1 SPOOL_AGENT_USER="$(id -un)" \
     LOGIN_STATE_DIR="$T/state" LOGIN_AGENTS_CMD="cat '$T/agents'" LOGIN_CAPTURE_CMD="$T/bin/capture" LOGIN_TURN_CMD="$T/bin/turn" \
     LOGIN_KILL_CMD="$T/bin/kill" LOGIN_RESTORE_CMD="$T/bin/restore" LOGIN_AGENT_HOME="$T/home" LOGIN_COOLDOWN_MIN=10 \
-    AUTH_REPLICA_KEYS_CMD="$T/bin/keys" AUTH_REPLICA_READY_WAIT=3 START_CHECK_POLL=0.1 "$@" 2>&1
+    AUTH_REPLICA_KEYS_CMD="$T/bin/keys" LOGIN_SEND="$T/bin/send" LOGIN_ALERT_TO=c-001 LOGIN_FROM=c-009 \
+    AUTH_REPLICA_CNF="$T/cnf.yaml" SPL_PRIVATE_CNF="$T/overlay.yaml" AUTH_REPLICA_READY_WAIT=3 START_CHECK_POLL=0.1 "$@" 2>&1
 }
 n() { grep -c "$1" "$T/calls"; }
 
@@ -139,15 +167,24 @@ reset; rm -rf "$T/wt/c-702"; out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"
   && pass "7 a seat that could not resume is never stopped" || { fail "7 not restorable"; echo "$out"; cat "$T/calls"; }
 
 # 8
-reset; printf 'This session belongs to another account\nStarted as acct-aaaa1111\nLogged in as acct-bbbb2222\n❯ 1. Exit\n  2. Change login\n  3. Copy and continue\n  4. Continue, and don'"'"'t ask again\n' >"$T/after/c-702"
+keys() { grep '^keys' "$T/calls" | cut -d' ' -f2- | tr '\n' '|'; }
+reset; dialog user1@example.com user2@example.com >"$T/after/c-702"
 out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"; rc=$?
-[[ $rc == 0 && "$(grep '^keys' "$T/calls")" == "keys %12 Down Down Down Enter" && "$out" == *"c-702: Claude's account dialog answered"* \
-  && "$out" == *"c-702 ready: its input box is drawn in pane %12"* && "$out" == *"restored=3 failed=0"* ]] \
-  && pass "8 the account dialog after a resume: Continue, and don't ask again, in code; the seat reaches its input box" || { fail "8 account dialog rc=$rc"; echo "$out"; cat "$T/calls"; }
-reset; printf 'This session belongs to another account\n  Exit\n  Change login\n  Continue, and don'"'"'t ask again\n❯ Copy and continue\n' >"$T/after/c-701"
+[[ $rc == 0 && "$(keys)" == "%12 Down|%12 Down|%12 Down|%12 Enter|" && "$out" == *"c-702: Claude's account dialog answered"* && ! -s "$T/sent" \
+  && "$out" == *"c-702 ready: its input box is drawn in pane %12"* && "$out" == *"restored=3 failed=0"* && "$out" != *@example* ]] \
+  && pass "8 both accounts trusted: Continue, and don't ask again, in code; the seat reaches its input box" || { fail "8 account dialog rc=$rc"; echo "$out"; cat "$T/calls"; }
+reset; { printf "  This session belongs to another account\n  Started as    User1@Example.com\n  Logged in as  user2@example.com\n    Exit Claude Code\n    Change login\n"
+  printf "    Continue, and don't ask again for User1@Example.com → user2@example.com\n  ❯ Copy to user2@example.com and continue\n  enter to confirm · esc to exit\n"; } >"$T/after/c-701"
 out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"
-[[ "$(grep '^keys' "$T/calls")" == "keys %11 Up Enter" && "$out" == *"failed=0"* ]] \
-  && pass "8 the option order is read from the screen: the cursor below it goes Up" || { fail "8 order"; echo "$out"; cat "$T/calls"; }
+[[ "$(keys)" == "%11 Up|%11 Enter|" && "$out" == *"failed=0"* ]] \
+  && pass "8 the option order is read from the screen (Up), the account in any letter case" || { fail "8 order"; echo "$out"; cat "$T/calls"; }
+reset; touch "$T/frozen"; dialog user1@example.com user2@example.com >"$T/after/c-701"; out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"; rc=$?
+[[ $rc == 1 && "$(keys)" == "%11 Down|%11 Down|%11 Down|" && "$(grep -c . "$T/sent")" == 1 ]] \
+  && pass "8 the cursor did not reach the option: no Enter, reported" || { fail "8 frozen rc=$rc"; echo "$out"; cat "$T/calls"; }
+reset; dialog user1@example.com user2@example.com >"$T/after/c-702"
+out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 AUTH_REPLICA_CNF="$T/cnf-full.yaml" SPL_PRIVATE_CNF="$T/none.yaml")"; rc=$?
+[[ $rc == 0 && "$(keys)" == "%12 Down|%12 Down|%12 Down|%12 Enter|" ]] \
+  && pass "8 the cnf key is read too, with no overlay" || { fail "8 cnf key rc=$rc"; echo "$out"; cat "$T/calls"; }
 
 # 9
 reset; printf '  Settings Warning\n❯ 1. Continue\n  2. Exit and fix manually\n' >"$T/after/c-703"; out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"; rc=$?
@@ -164,6 +201,29 @@ reset; { printf 'owner picks Continue, and don'"'"'t ask again\nc-144 was parked
 out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"; rc=$?
 [[ $rc == 0 && ! "$(grep '^keys' "$T/calls")" && "$out" == *"c-701 ready: its input box is drawn in pane %11"* && "$out" == *"restored=3 failed=0"* ]] \
   && pass "11 the dialog's words quoted in a ready seat's history: ready, no keys sent" || { fail "11 quoted words rc=$rc"; echo "$out"; cat "$T/calls"; }
+
+reset; { dialog user1@example.com user2@example.com; cat "$T/box"; } | grep -v 'old text' >"$T/after/c-701"
+out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"; rc=$?
+[[ $rc == 0 && -z "$(keys)" && ! -s "$T/sent" && "$out" == *"c-701 ready: its input box is drawn in pane %11"* ]] \
+  && pass "11 the whole trusted dialog pasted above a drawn input box: ready, no keys, no report" || { fail "11 whole dialog rc=$rc"; echo "$out"; cat "$T/calls"; }
+
+# 12
+no() { # <label> [VAR=value]: c-702's screen is in after/; no keys, one blocker
+  local l="$1"; shift; out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 "$@")"; rc=$?
+  [[ $rc == 1 && -z "$(keys)" && "$out" == *"c-702: Claude's account dialog NOT answered"* && "$out" == *"restored=3 failed=1"* && "$(grep -c . "$T/sent")" == 1 ]] \
+    && grep -q -- '--to c-001 --kind blocker .*auth-replica-resume@box1.*agent c-702 ' "$T/sent" && ! grep -qi '@example' "$T/sent" && [[ "${out,,}" != *@example* ]] \
+    && pass "12 $l: no keys, one blocker with the box and the agent, no account in any output" || { fail "12 $l rc=$rc"; echo "$out"; cat "$T/calls" "$T/sent"; }
+}
+reset; dialog user1@example.com other@example.com >"$T/after/c-702"; no "logged in as an account outside the list"
+reset; dialog other@example.com user2@example.com >"$T/after/c-702"; no "started as an account outside the list"
+reset; dialog user1@example.com ser2@example.com >"$T/after/c-702"; no "a part of a listed account"
+reset; dialog user1@example.com user2@exampleXcom >"$T/after/c-702"; no "a dot of a listed account is no wildcard"
+reset; dialog user1@example.com user2@example.com >"$T/after/c-702"; no "no overlay on the box" SPL_PRIVATE_CNF="$T/none.yaml"
+[[ "$out" == *"the owner's trusted list is empty or unreadable on this box"* ]] && pass "12 an empty list is named as such" || { fail "12 empty named"; echo "$out"; }
+reset; dialog user1@example.com user2@example.com >"$T/after/c-702"; no "a malformed overlay section" SPL_PRIVATE_CNF="$T/overlay-bad.yaml"
+reset; dialog user1@example.com user2@example.com >"$T/after/c-702"; no "no cnf file" AUTH_REPLICA_CNF="$T/none.yaml"
+reset; dialog user1@example.com user2@example.com | grep -v 'Logged in as' >"$T/after/c-702"; no "an account that cannot be read"
+reset; dialog user1@example.com user2@example.com | sed 's/ → user2.*/ →\n  user2@example.com/' >"$T/after/c-702"; no "the option row wrapped"
 
 echo "=== spl-auth-replica-resume${RESUME_RED:+ (RED control $RESUME_RED)}: $fails failure(s) ==="
 ((fails == 0))

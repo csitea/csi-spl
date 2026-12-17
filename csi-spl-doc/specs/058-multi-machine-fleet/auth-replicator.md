@@ -205,19 +205,43 @@ sync exit 0):
   done, exit 0.
 - each resumed seat must reach its input box (start-check.inc.sh over the
   pane the restore names, `AUTH_REPLICA_READY_WAIT`, 60 s). Claude's
-  "This session belongs to another account" dialog (deb drill 2026-12-16
-  09:33Z, c-144: started as one account, logged in as another) is answered
-  in code with "Continue, and don't ask again" (owner c38f0819: keep the new
-  login). The dialog counts only as its own title line, checked after the
-  other known dialogs, so a ready seat whose history quotes its words is
-  ready and gets no keys. The option order is read from the rows under that
-  title, then arrows and Enter are sent. Any other known dialog is never answered, and neither is no
-  input box: the seat counts as failed and is named (exit 1).
+  "This session belongs to another account" dialog (a seat started as one
+  account, logged in as another) is answered in code with "Continue, and
+  don't ask again for A → B" ONLY when both accounts are on the trusted list
+  below. The dialog is live only with its own footer ("enter to confirm ·
+  esc to exit") as the last text on the screen, so a ready seat whose history
+  quotes it, even whole, gets no keys. The rows are read from the screen, the
+  cursor is moved, read again on the wanted row, and only then Enter is sent.
+  Any other known dialog is never answered, and neither is no input box: the
+  seat counts as failed and is named (exit 1).
+
+**The trusted accounts** (owner, t1 45c362c9 msg 62147140: "the replicator
+answers only switches inside it and reports any other account"; msg a3bbcfae:
+"Private overlay, never in git"). The list is the section
+`claude_trusted_accounts` of each box's private overlay
+(`~/.gcp/.csi/csi-spl-private.yaml` of every user that runs the resume: the
+cron's and the agent user), one `  - <address>` line per account, compared
+whole, in any letter case. The cnf key
+`env.box.auth_replicator.trusted_accounts` in `all.env.yaml` is read too and
+stays empty, because the repo is public. To set the section: on the overlay's
+master box `OVERLAY_SECTION_FILE=<file> DRY_RUN=0 ./run -a
+do_spl_private_overlay_merge`, then `do_spl_private_overlay_pull` on the other
+boxes (`csi-spl-doc/doc/md/private-overlay.md`).
+
+An account outside the list (started as or logged in as), an empty or
+unreadable list, a wrapped or unknown option row: no Enter is sent, the seat
+counts as failed, and one spool `blocker` (task
+`dispatch-auth-replica-resume`) tells the dispatch lease holder the box, the
+agent and which of these it was. No log line or message carries an address.
+A seat this action did not resume itself (parked by a hand restart) is not
+looked at.
 
 Tests: `csi-spl-orc/src/bash/tests/spl-auth-replica-resume.tst.sh` (the
 seat list, healthy = nothing, stuck = only it, the lock, the cool-down, a
-dry run, a seat that could not resume, the account dialog answered, another
-dialog failed; `RESUME_RED=all|nolock|noanswer` replays the gaps red) and case 11 of `spl-auth-replica.tst.sh` (the table of 2.6
+dry run, a seat that could not resume, the account dialog of two trusted
+accounts answered, of any other account reported with no keys, quoted in a
+ready seat left alone, another dialog failed;
+`RESUME_RED=all|nolock|noanswer|loose|notrust` replays the gaps red) and case 11 of `spl-auth-replica.tst.sh` (the table of 2.6
 and both resume paths; `AR_RED=noalways` replays the sync without
 `CRED_ALWAYS`: 4 FAIL).
 

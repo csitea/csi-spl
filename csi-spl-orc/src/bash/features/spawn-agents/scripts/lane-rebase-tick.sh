@@ -21,7 +21,16 @@
 #      cherry-pick, revert or index.lock is there, HEAD is detached, or
 #      tracked files are uncommitted. A conflict: `git rebase --abort` (the
 #      branch is back where it was), one CONFLICT line and one REBASE-CONFLICT
-#      note to the lane per HEAD
+#      note to the lane per HEAD. Every git step that writes (the fetch, the
+#      pull, the rebase, its abort, the overlap's merge-tree) runs as the OS
+#      user that owns the worktree: directly when the tick runs as that user,
+#      else `sudo -n -u <owner>` (SPL-8296: the cron ran as another user,
+#      could not write the lanes and read every lane as CONFLICT). A step
+#      refused by a permission (sudo, an unwritable file) is one PERM line,
+#      never a CONFLICT and no note. After any failed step HEAD and
+#      `git status --porcelain` are put back as they were: a checkout that
+#      fails part way leaves no rebase to abort, so the tree is reset to the
+#      old HEAD (it had no uncommitted tracked change, else it was skipped)
 #   3. the overlap: each origin/review/* and origin/wip/* branch of another
 #      LIVE lane (its id in the name and live in the fleet lane map,
 #      lane-map.sh, any box; this box's live lanes when the hub is silent),
@@ -34,7 +43,7 @@
 #      the lane as one note per tick. The lane's own branches (its id or its
 #      branch slug in the name) are left out.
 # Last line: lanes= rebased= skipped= conflicts= overlaps= median_behind=
-# max_behind= (behind before this tick's rebases).
+# max_behind= (behind before this tick's rebases) perms=.
 #
 # Usage: lane-rebase-tick.sh [--dry-run]   (--dry-run: every lane now, report
 #        only: no fetch, no rebase, no note, no state written)
@@ -85,6 +94,15 @@ if [ "$dry" = 0 ]; then
   mkdir -p "${tick%/*}" && echo "$now" >"$tick"
 fi
 
+me="$(id -un)"
+
+# as_owner DIR CMD...: CMD as the OS user that owns DIR (SPL-8296).
+as_owner() {
+  local o; o="$(stat -c %U "$1")" || return 1
+  shift
+  if [ "$o" = "$me" ]; then "$@"; else sudo -n -u "$o" "$@"; fi
+}
+
 is_role_seat() {
   spl_is_role_seat "$1" && return 0
   grep -qxE "LEASE_(MASTER|FAILOVER|ORCH)=$1" "$R/dispatch/lease.conf" 2>/dev/null
@@ -113,7 +131,8 @@ fetch_repos() {
     cd="$(git -C "$rundir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
     [[ -n "$cd" && "$seen" != *" $cd "* ]] || continue
     seen+="$cd "
-    GIT_TERMINAL_PROMPT=0 git -C "$rundir" fetch -q --all --prune 2>/dev/null || echo "WARN fetch --all failed in $rundir ($id)" >&2
+    as_owner "$rundir" env GIT_TERMINAL_PROMPT=0 git -C "$rundir" fetch -q --all --prune 2>/dev/null ||
+      echo "WARN fetch --all failed in $rundir ($id, as $(stat -c %U "$rundir"))" >&2
   done <<<"$1"
 }
 
@@ -139,13 +158,23 @@ send_note() {
   echo "WARN note to $1 failed" >&2; return 1
 }
 
+# pp_pid RUNDIR -> check-pre-push.func.sh _pp_pidfile: "<pid> <start>" keyed by
+# the tree it gates, under the cache of the user that runs the gate; another
+# owner's (its ~/.cache, 0700) is read as that owner (SPL-8296).
+pp_pid() {
+  local d="$1" o f home
+  f="csi-spl/pre-push.$(printf '%s' "$d" | sha1sum | cut -c1-12).pid"
+  o="$(stat -c %U "$d")" || return 0
+  if [ "$o" = "$me" ]; then cat "${XDG_CACHE_HOME:-$HOME/.cache}/$f" 2>/dev/null; return 0; fi
+  home="$(getent passwd "$o" | cut -d: -f6)"
+  [ -z "$home" ] || as_owner "$d" cat "$home/.cache/$f" 2>/dev/null || true
+}
+
 # busy_why RUNDIR ID -> why a rebase must wait this tick; rc 1 = free.
 busy_why() {
-  local d="$1" id="$2" gd pf pid start cur lk
+  local d="$1" id="$2" gd pid start cur lk
   gd="$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null)" || { echo "no git dir"; return 0; }
-  # check-pre-push.func.sh _pp_pidfile: "<pid> <start>" keyed by the tree it gates.
-  pf="${XDG_CACHE_HOME:-$HOME/.cache}/csi-spl/pre-push.$(printf '%s' "$d" | sha1sum | cut -c1-12).pid"
-  if read -r pid start _ <"$pf" 2>/dev/null && [[ "$pid" =~ ^[0-9]+$ ]] && [ -r "/proc/$pid/stat" ]; then
+  if read -r pid start _ <<<"$(pp_pid "$d")" && [[ "$pid" =~ ^[0-9]+$ ]] && [ -r "/proc/$pid/stat" ]; then
     cur="$(cat "/proc/$pid/stat" 2>/dev/null || true)"; cur="${cur##*) }"; cur="$(awk '{ print $20 }' <<<"$cur")"
     if [ -z "$start" ] || [ "$start" = "$cur" ]; then echo "its check runs (pre-push pid $pid)"; return 0; fi
   fi
@@ -161,26 +190,52 @@ busy_why() {
   return 1
 }
 
+# restore_tree RUNDIR OLD-HEAD OLD-BRANCH OLD-STATUS: after a failed step, put
+# HEAD and the tree back as they were; prints "" when they already are, else
+# ", tree restored" or ", TREE DIFFERS from before".
+restore_tree() {
+  local d="$1" old="$2" ref="$3" st="$4"
+  same() {
+    [ "$(git -C "$d" rev-parse HEAD 2>/dev/null)" = "$old" ] &&
+      [ "$(git -C "$d" symbolic-ref -q HEAD 2>/dev/null)" = "$ref" ] &&
+      [ "$(git -C "$d" status --porcelain 2>/dev/null)" = "$st" ]
+  }
+  same && return 0
+  if [ "$(git -C "$d" rev-parse -q --verify "$ref" 2>/dev/null)" = "$old" ]; then
+    as_owner "$d" git -C "$d" checkout -q -f "${ref#refs/heads/}" >/dev/null 2>&1 || true
+    as_owner "$d" git -C "$d" reset -q --hard "$old" >/dev/null 2>&1 || true
+  fi
+  if same; then echo ", tree restored"; else echo ", TREE DIFFERS from before"; fi
+}
+
 # rebase_lane ID RUNDIR BEHIND UP-AHEAD: pull --rebase its upstream, rebase onto
-# the trunk; rc 0 rebased, 2 skipped, 3 conflict.
+# the trunk, as the worktree's owner; rc 0 rebased, 2 skipped, 3 conflict,
+# 4 refused by a permission (PERM).
 rebase_lane() {
-  local id="$1" d="$2" why old cn ce stamp step=""
+  local id="$1" d="$2" why old ref st cn ce stamp step="" err="" tree o
   if why="$(busy_why "$d" "$id")"; then echo "SKIP $id $why"; return 2; fi
   if [ "$dry" = 1 ]; then echo "WOULD-REBASE $id behind=$3 upstream_ahead=$4"; return 0; fi
-  old="$(git -C "$d" rev-parse HEAD)"
+  old="$(git -C "$d" rev-parse HEAD)"; ref="$(git -C "$d" symbolic-ref -q HEAD)"
+  st="$(git -C "$d" status --porcelain 2>/dev/null)"
   cn="$(git -C "$d" log -1 --format=%cn)"; ce="$(git -C "$d" log -1 --format=%ce)"
-  local g=(env GIT_EDITOR=true GIT_TERMINAL_PROMPT=0 git -C "$d" -c user.name="$cn" -c user.email="$ce")
+  local g=(as_owner "$d" env GIT_EDITOR=true GIT_TERMINAL_PROMPT=0 git -C "$d" -c user.name="$cn" -c user.email="$ce")
   if [ "$4" -gt 0 ]; then
-    "${g[@]}" pull -q --rebase --no-autostash >/dev/null 2>&1 || step="pull --rebase of its upstream"
+    err="$("${g[@]}" pull -q --rebase --no-autostash 2>&1 >/dev/null)" || step="pull --rebase of its upstream"
   fi
   if [ -z "$step" ]; then
-    "${g[@]}" rebase -q --no-autostash "origin/$br" >/dev/null 2>&1 || step="rebase onto origin/$br"
+    err="$("${g[@]}" rebase -q --no-autostash "origin/$br" 2>&1 >/dev/null)" || step="rebase onto origin/$br"
   fi
   if [ -z "$step" ]; then
     echo "REBASED $id ${old:0:10}..$(git -C "$d" rev-parse --short=10 HEAD) behind=$3"; return 0
   fi
-  git -C "$d" rebase --abort >/dev/null 2>&1 || true
-  echo "CONFLICT $id $step aborted, HEAD $(git -C "$d" rev-parse --short=10 HEAD) (was ${old:0:10})"
+  "${g[@]}" rebase --abort >/dev/null 2>&1 || true
+  tree="$(restore_tree "$d" "$old" "$ref" "$st")"
+  if grep -qiE '^sudo: |permission denied|operation not permitted|insufficient permission|read-only file system' <<<"$err"; then
+    o="$(stat -c %U "$d")"
+    echo "PERM $id $step as $o: $(grep -iE -m1 '^sudo: |permission denied|operation not permitted|insufficient permission|read-only file system' <<<"$err"); HEAD $(git -C "$d" rev-parse --short=10 HEAD) (was ${old:0:10})$tree"
+    return 4
+  fi
+  echo "CONFLICT $id $step aborted, HEAD $(git -C "$d" rev-parse --short=10 HEAD) (was ${old:0:10})$tree"
   stamp="$R/$id/lifetime/rebase-conflict"
   [ "$(cat "$stamp" 2>/dev/null)" != "$old" ] || return 3
   send_note "$id" "REBASE-CONFLICT: the box's $step ($3 behind origin/$br) hit a conflict and was aborted; your branch is unchanged at ${old:0:10}. Rebase by hand now and resolve it: plain rebase with your commit identity, never -i, never -X ours/theirs, never a force-push (SPL-8237)." &&
@@ -220,7 +275,7 @@ overlap() {
     own="${BASH_REMATCH[1]}"
     [[ "$live" == *" $own "* ]] || continue
     # rc 0 merges clean, 1 conflicts (its conflicted paths after the tree id)
-    mt="$(git -C "$d" merge-tree --write-tree --name-only HEAD "$sha" 2>/dev/null)" && continue
+    mt="$(as_owner "$d" git -C "$d" merge-tree --write-tree --name-only HEAD "$sha" 2>/dev/null)" && continue
     [ "$?" = 1 ] || continue
     files="$(awk 'NR > 1 && !NF { exit } NR > 1' <<<"$mt" | sort -u | comm -12 - <(printf '%s\n' "$mine") | paste -sd, -)"
     [ -n "$files" ] || continue
@@ -233,7 +288,7 @@ overlap() {
 lanes="$(live_lanes)"
 [ "$dry" = 1 ] || fetch_repos "$lanes"
 live="$(live_ids "$lanes")"
-n=0; reb=0; skp=0; cfl=0; ovl=0; bs=""
+n=0; reb=0; skp=0; cfl=0; prm=0; ovl=0; bs=""
 while IFS=$'\t' read -r id rundir; do
   [ -n "$id" ] || continue
   m="$(behind "$rundir")" || continue
@@ -242,7 +297,7 @@ while IFS=$'\t' read -r id rundir; do
   n=$((n + 1)); bs+="$b"$'\n'
   if [ "$b" -gt 0 ] || [ "$up" -gt 0 ]; then
     rc=0; rebase_lane "$id" "$rundir" "$b" "$up" || rc=$?
-    case "$rc" in 0) reb=$((reb + 1)) ;; 2) skp=$((skp + 1)) ;; *) cfl=$((cfl + 1)) ;; esac
+    case "$rc" in 0) reb=$((reb + 1)) ;; 2) skp=$((skp + 1)) ;; 4) prm=$((prm + 1)) ;; *) cfl=$((cfl + 1)) ;; esac
   fi
   ol="$(overlap "$id" "$rundir")"
   [ -n "$ol" ] || continue
@@ -250,7 +305,7 @@ while IFS=$'\t' read -r id rundir; do
   ovl=$((ovl + $(grep -c . <<<"$ol")))
   send_note "$id" "Other lanes' in-flight branches change files your branch changes (SPL-8237); compare scopes and talk to that lane before you go on:"$'\n'"$ol" || true
 done <<<"$lanes"
-printf '%s' "$bs" | sort -n | awk -v n="$n" -v r="$reb" -v s="$skp" -v c="$cfl" -v o="$ovl" '
+printf '%s' "$bs" | sort -n | awk -v n="$n" -v r="$reb" -v s="$skp" -v c="$cfl" -v o="$ovl" -v p="$prm" '
   NF { b[++i] = $1 }
   END { med = n ? (n % 2 ? b[(n + 1) / 2] : int((b[n / 2] + b[n / 2 + 1]) / 2)) : 0
-        printf "lanes=%d rebased=%d skipped=%d conflicts=%d overlaps=%d median_behind=%d max_behind=%d\n", n, r, s, c, o, med, n ? b[n] : 0 }'
+        printf "lanes=%d rebased=%d skipped=%d conflicts=%d overlaps=%d median_behind=%d max_behind=%d perms=%d\n", n, r, s, c, o, med, n ? b[n] : 0, p }'

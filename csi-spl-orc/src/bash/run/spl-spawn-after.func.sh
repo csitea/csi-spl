@@ -476,7 +476,7 @@ spl_spawn_after_launched() {  # SLUG AGENT OUT
 }
 
 # A seat launched from a review-standing slug joins the standing reviewer
-# seats (spec 206 F11, SPL-8329), its vendor from its id letter.
+# seats (spec 206 F12, SPL-8329), its vendor from its id letter.
 spl_spawn_after_standing() {  # SLUG AGENT
   declare -F spl_review_standing_launched >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-standing.func.sh"
   declare -F spl_kind_of_agent_id >/dev/null || source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-env.inc.sh"

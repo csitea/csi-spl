@@ -480,7 +480,7 @@ _spl_accepted_close_refused() {
 }
 
 # _spl_accepted_close_standing <reviewer>: 0 when the reviewer is a
-# standing reviewer seat (spec 206 F11, SPL-8329): listed, as <id>@<box> or
+# standing reviewer seat (spec 206 F12, SPL-8329): listed, as <id>@<box> or
 # its bare id, in $SPOOL_ROOT/dispatch/review-standing.conf. No conf (the
 # switch was never on): rc 1, the reviewer gets its ACCEPTED as before.
 _spl_accepted_close_standing() {
@@ -495,7 +495,7 @@ _spl_accepted_close_standing() {
 _spl_accepted_close_release() {
   local rc=0
   _spl_accepted_close_send "$1" "$2" note "$3" \
-    "RELEASED $4 ${5:0:12} (standing reviewer seat, spec 206 F11): $4's reviewed work landed (on master $ACC_LANDED); your rounds for it are closed. You stay seated: no /exit-clean." || rc=$?
+    "RELEASED $4 ${5:0:12} (standing reviewer seat, spec 206 F12): $4's reviewed work landed (on master $ACC_LANDED); your rounds for it are closed. You stay seated: no /exit-clean." || rc=$?
   (( rc == 0 )) || do_log "WARN the RELEASED to standing reviewer $2 failed (rc $rc)"
   declare -F spl_review_standing_set >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-standing.func.sh"
   DRY_RUN=0 spl_review_standing_set author "$4" '' 'busy|verdict' released >/dev/null

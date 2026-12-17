@@ -287,7 +287,7 @@ do_spl_review_go() {
 }
 
 # _spl_review_go_pairs <holder> <dry>: the merged send-back of each pair of
-# parallel reviewers (spec 206 F11, SPL-8329, spl_review_pair_merge). No
+# parallel reviewers (spec 206 F12, SPL-8329, spl_review_pair_merge). No
 # pair table (the switch was never on): nothing runs.
 _spl_review_go_pairs() {
   [[ -s "${REVIEW_PAIRS_TSV:-$SPOOL_ROOT/dispatch/review-pairs.tsv}" ]] || return 0
@@ -443,7 +443,7 @@ _spl_review_go_brief() {
 }
 
 # _spl_review_go_standing_brief <reviewer>@<box> <sha> <task>: a standing
-# reviewer seat (spec 206 F11, SPL-8329) reads one brief per round, handed
+# reviewer seat (spec 206 F12, SPL-8329) reads one brief per round, handed
 # to it by the placer; its lifetime brief is the seat's own. The per-round
 # brief is the newest row of $SPOOL_ROOT/dispatch/review-standing.tsv for
 # the seat whose brief file is here and whose row (_spl_review_go_row)

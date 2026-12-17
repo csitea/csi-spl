@@ -27,10 +27,14 @@
 #      else `sudo -n -u <owner>` (SPL-8296: the cron ran as another user,
 #      could not write the lanes and read every lane as CONFLICT). A step
 #      refused by a permission (sudo, an unwritable file) is one PERM line,
-#      never a CONFLICT and no note. After any failed step HEAD and
-#      `git status --porcelain` are put back as they were: a checkout that
-#      fails part way leaves no rebase to abort, so the tree is reset to the
-#      old HEAD (it had no uncommitted tracked change, else it was skipped)
+#      never a CONFLICT and no note. The lane's agent works on while the
+#      tick runs: a step git refuses over a local change it made meanwhile
+#      wrote nothing and is one SKIP line, the tree left as it is. After any
+#      other failed step HEAD and the tracked tree are put back as they were
+#      (a checkout that fails part way leaves no rebase to abort), but only
+#      when every changed path holds what the step writes there (the trunk's
+#      or the upstream's version, or is gone where they lack it); any other
+#      change is the agent's: nothing is reset, the line says TREE DIFFERS
 #   3. the overlap: each origin/review/* and origin/wip/* branch of another
 #      LIVE lane (its id in the name and live in the fleet lane map,
 #      lane-map.sh, any box; this box's live lanes when the hub is silent),
@@ -95,6 +99,8 @@ if [ "$dry" = 0 ]; then
 fi
 
 me="$(id -un)"
+# The tick's reads (status, diff) never refresh a lane's index as the tick's user.
+export GIT_OPTIONAL_LOCKS=0
 
 # as_owner DIR CMD...: CMD as the OS user that owns DIR (SPL-8296).
 as_owner() {
@@ -159,13 +165,15 @@ send_note() {
 }
 
 # pp_pid RUNDIR -> check-pre-push.func.sh _pp_pidfile: "<pid> <start>" keyed by
-# the tree it gates, under the cache of the user that runs the gate; another
-# owner's (its ~/.cache, 0700) is read as that owner (SPL-8296).
+# the tree it gates, under the cache of the user that runs the gate: one line
+# from the tick's user's cache, one from the owner's (its ~/.cache, 0700, read
+# as that owner) when the owner is another user (SPL-8296).
 pp_pid() {
   local d="$1" o f home
   f="csi-spl/pre-push.$(printf '%s' "$d" | sha1sum | cut -c1-12).pid"
+  cat "${XDG_CACHE_HOME:-$HOME/.cache}/$f" 2>/dev/null && echo
   o="$(stat -c %U "$d")" || return 0
-  if [ "$o" = "$me" ]; then cat "${XDG_CACHE_HOME:-$HOME/.cache}/$f" 2>/dev/null; return 0; fi
+  [ "$o" != "$me" ] || return 0
   home="$(getent passwd "$o" | cut -d: -f6)"
   [ -z "$home" ] || as_owner "$d" cat "$home/.cache/$f" 2>/dev/null || true
 }
@@ -174,10 +182,11 @@ pp_pid() {
 busy_why() {
   local d="$1" id="$2" gd pid start cur lk
   gd="$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null)" || { echo "no git dir"; return 0; }
-  if read -r pid start _ <<<"$(pp_pid "$d")" && [[ "$pid" =~ ^[0-9]+$ ]] && [ -r "/proc/$pid/stat" ]; then
+  while read -r pid start _; do
+    [[ "$pid" =~ ^[0-9]+$ ]] && [ -r "/proc/$pid/stat" ] || continue
     cur="$(cat "/proc/$pid/stat" 2>/dev/null || true)"; cur="${cur##*) }"; cur="$(awk '{ print $20 }' <<<"$cur")"
     if [ -z "$start" ] || [ "$start" = "$cur" ]; then echo "its check runs (pre-push pid $pid)"; return 0; fi
-  fi
+  done <<<"$(pp_pid "$d")"
   # spl-push-master.func.sh: its worker holds <state>/lock for its whole life.
   for lk in "$R/$id/lifetime/push-master/lock" "$gd/spl-push-master/lock"; do
     if [ -e "$lk" ] && ! flock -n "$lk" true 2>/dev/null; then echo "its land push runs"; return 0; fi
@@ -190,22 +199,47 @@ busy_why() {
   return 1
 }
 
-# restore_tree RUNDIR OLD-HEAD OLD-BRANCH OLD-STATUS: after a failed step, put
-# HEAD and the tree back as they were; prints "" when they already are, else
-# ", tree restored" or ", TREE DIFFERS from before".
+# tick_wrote RUNDIR PATH TARGET...: PATH holds what a checkout of one of the
+# TARGETs writes there: its blob, or no file where the target has none.
+tick_wrote() {
+  local d="$1" p="$2" t
+  shift 2
+  for t in "$@"; do
+    if [ -e "$d/$p" ] || [ -L "$d/$p" ]; then
+      [ "$(git -C "$d" hash-object -- "$p" 2>/dev/null)" != "$(git -C "$d" rev-parse -q --verify "$t:$p" 2>/dev/null)" ] || return 0
+    else
+      git -C "$d" cat-file -e "$t:$p" 2>/dev/null || return 0
+    fi
+  done
+  return 1
+}
+
+# restore_tree RUNDIR OLD-HEAD OLD-BRANCH OLD-STATUS UP-AHEAD: after a failed
+# step, put HEAD and the tracked tree back as they were, but only when the
+# tree was clean before and every path that now differs from the old HEAD
+# holds what the step writes there (tick_wrote: the trunk, and the upstream
+# when it was pulled). Any other change is the lane agent's, made while the
+# tick ran, and nothing is reset. Prints "" when HEAD and the tree are as they
+# were, else ", tree restored" or ", TREE DIFFERS from before[ (...)]".
 restore_tree() {
-  local d="$1" old="$2" ref="$3" st="$4"
+  local d="$1" old="$2" ref="$3" st="$4" up="$5" p other="" t=("origin/$br")
   same() {
     [ "$(git -C "$d" rev-parse HEAD 2>/dev/null)" = "$old" ] &&
       [ "$(git -C "$d" symbolic-ref -q HEAD 2>/dev/null)" = "$ref" ] &&
-      [ "$(git -C "$d" status --porcelain 2>/dev/null)" = "$st" ]
+      [ "$(git -C "$d" status --porcelain --untracked-files=no 2>/dev/null)" = "$st" ]
   }
   same && return 0
-  if [ "$(git -C "$d" rev-parse -q --verify "$ref" 2>/dev/null)" = "$old" ]; then
+  [ "$up" -eq 0 ] || t+=("${ref#refs/heads/}@{u}")
+  while IFS= read -r p; do
+    [ -z "$p" ] || tick_wrote "$d" "$p" "${t[@]}" || other+="${other:+,}$p"
+  done < <(git -C "$d" diff --no-renames --name-only "$old" 2>/dev/null)
+  if [ -z "$st" ] && [ -z "$other" ] && [ "$(git -C "$d" rev-parse -q --verify "$ref" 2>/dev/null)" = "$old" ]; then
     as_owner "$d" git -C "$d" checkout -q -f "${ref#refs/heads/}" >/dev/null 2>&1 || true
     as_owner "$d" git -C "$d" reset -q --hard "$old" >/dev/null 2>&1 || true
   fi
-  if same; then echo ", tree restored"; else echo ", TREE DIFFERS from before"; fi
+  if same; then echo ", tree restored"
+  elif [ -n "$other" ]; then echo ", TREE DIFFERS from before (changed meanwhile, not reset: $other)"
+  else echo ", TREE DIFFERS from before"; fi
 }
 
 # rebase_lane ID RUNDIR BEHIND UP-AHEAD: pull --rebase its upstream, rebase onto
@@ -216,7 +250,7 @@ rebase_lane() {
   if why="$(busy_why "$d" "$id")"; then echo "SKIP $id $why"; return 2; fi
   if [ "$dry" = 1 ]; then echo "WOULD-REBASE $id behind=$3 upstream_ahead=$4"; return 0; fi
   old="$(git -C "$d" rev-parse HEAD)"; ref="$(git -C "$d" symbolic-ref -q HEAD)"
-  st="$(git -C "$d" status --porcelain 2>/dev/null)"
+  st="$(git -C "$d" status --porcelain --untracked-files=no 2>/dev/null)"
   cn="$(git -C "$d" log -1 --format=%cn)"; ce="$(git -C "$d" log -1 --format=%ce)"
   local g=(as_owner "$d" env GIT_EDITOR=true GIT_TERMINAL_PROMPT=0 git -C "$d" -c user.name="$cn" -c user.email="$ce")
   if [ "$4" -gt 0 ]; then
@@ -229,7 +263,11 @@ rebase_lane() {
     echo "REBASED $id ${old:0:10}..$(git -C "$d" rev-parse --short=10 HEAD) behind=$3"; return 0
   fi
   "${g[@]}" rebase --abort >/dev/null 2>&1 || true
-  tree="$(restore_tree "$d" "$old" "$ref" "$st")"
+  # git refused over a local change the agent made meanwhile: it wrote nothing.
+  if grep -qiE 'You have unstaged changes|Your index contains uncommitted changes|Your local changes to the following files would be overwritten' <<<"$err"; then
+    echo "SKIP $id its tree changed while the tick ran ($step refused, nothing written)"; return 2
+  fi
+  tree="$(restore_tree "$d" "$old" "$ref" "$st" "$4")"
   if grep -qiE '^sudo: |permission denied|operation not permitted|insufficient permission|read-only file system' <<<"$err"; then
     o="$(stat -c %U "$d")"
     echo "PERM $id $step as $o: $(grep -iE -m1 '^sudo: |permission denied|operation not permitted|insufficient permission|read-only file system' <<<"$err"); HEAD $(git -C "$d" rev-parse --short=10 HEAD) (was ${old:0:10})$tree"

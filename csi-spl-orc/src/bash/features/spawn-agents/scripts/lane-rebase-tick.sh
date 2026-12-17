@@ -183,7 +183,7 @@ rebase_lane() {
   echo "CONFLICT $id $step aborted, HEAD $(git -C "$d" rev-parse --short=10 HEAD) (was ${old:0:10})"
   stamp="$R/$id/lifetime/rebase-conflict"
   [ "$(cat "$stamp" 2>/dev/null)" != "$old" ] || return 3
-  send_note "$id" "REBASE-CONFLICT: the box's $step ($3 behind origin/$br) hit a conflict and was aborted; your branch is unchanged at ${old:0:10}. Rebase by hand now and resolve it: plain rebase with your commit identity, never -i, never -X ours/theirs, never a force-push (SPL-8237)." &&
+  send_note "$id" "REBASE-CONFLICT: the box's $step ($3 behind origin/$br) hit a conflict and was aborted; your branch is unchanged at ${old:0:10}. Stop, do not resolve it: post BLOCKED BY rebase conflict with origin/$br IN <your topic>, BECAUSE <files> and send the same line to the orchestrator (owner msg 4fd9909e, SPL-8237)." &&
     mkdir -p "$R/$id/lifetime" && echo "$old" >"$stamp"
   return 3
 }

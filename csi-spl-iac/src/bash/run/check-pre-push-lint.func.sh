@@ -6,9 +6,17 @@
 # @description files the push TOUCHES, through the SAME named action, binary
 # @description version, config, severity and baseline as CI -- so a local PASS
 # @description is a CI PASS for those files:
-# @description   lint-syntax      bash -n (.sh + extension-less #!..sh scripts), YAML/JSON/
-# @description                    TOML parse + DUPLICATE keys (config-syntax-check.py; yq/jq
-# @description                    keep the last of two equal keys silently), make -n (orc)
+# @description   ONE part per runtime, each selected ONLY by its own file types in the
+# @description   pushed commits (SPL-8313, owner HUM-10 2026-12-17: "the link / syntax
+# @description   checks should be by runtime each one in a separate function and each
+# @description   one must be triggered ONLY when the file types of its kind are changed"):
+# @description   lint-syntax-bash bash -n: .sh, .bash, extension-less #!..sh scripts
+# @description   lint-syntax-yaml .yml/.yaml parse + DUPLICATE keys (config-syntax-check.py;
+# @description                    yq/jq keep the last of two equal keys silently)
+# @description   lint-syntax-json .json parse + duplicate keys (config-syntax-check.py)
+# @description   lint-syntax-toml .toml parse + duplicate keys (config-syntax-check.py)
+# @description   lint-syntax-make make -n help: csi-spl-orc/Makefile, csi-spl-orc/**.mk
+# @description                    (PRE_PUSH_LINT_ONLY=lint-syntax still names all five)
 # @description   lint-migration   a migration already on the base is never edited, renamed
 # @description                    or deleted (migrate.go refuses a changed sha256 at deploy;
 # @description                    SPL_MIGRATION_EDIT_OK=<file> allows one, logged), and new
@@ -21,10 +29,11 @@
 # @description                    refusal names the next unclaimed number
 # @description   lint-compose     docker compose config -q --no-interpolate (schema)
 # @description   lint-gitleaks    15's gitleaks + .gitleaks.toml over the PUSHED commits only
-# @description   lint-py          touched .py: compile + ruff E9,F + a security subset
+# @description   lint-py          touched .py only: compile + ruff E9,F + a security subset
 # @description                    (S102 S113 S301 S307 S506 S602 S604 S605) + ruff format
-# @description                    --check (the formatter's shape, ruff defaults); python
-# @description                    heredocs in touched .sh/.yml compile (py-heredoc-check.py)
+# @description                    --check (the formatter's shape, ruff defaults)
+# @description   lint-py-heredoc  python heredocs in touched .sh/.yml/.yaml that name python
+# @description                    compile (py-heredoc-check.py)
 # @description   lint-tf          touched .tf: terraform fmt -check (parses the HCL too);
 # @description                    touched .tfvars: HCL parse (tpl-gen renders them unformatted)
 # @description   lint-wui-syntax  per-file Vue SFC compile (script + TEMPLATE) and TS/JS
@@ -55,7 +64,7 @@
 # @description                    in .tmp-path-baseline.txt; a new one fails (tmp-path-lint.py)
 # @description FULL tier only (too slow for the hook, CI owns them; measured
 # @description 2026-10-01 over the whole tree): lint-checkov (65, 65 s, when
-# @description terraform is touched) and lint-gosec (62, >300 s). CodeQL (60) and DAST (68) need the whole
+# @description a .tf is touched) and lint-gosec (62, >300 s). CodeQL (60) and DAST (68) need the whole
 # @description repo / a live host and stay CI-only.
 # @description A change to a scanner's own action, config, baseline or workflow
 # @description re-runs that scanner over its WHOLE CI scope, as CI then does.
@@ -71,7 +80,7 @@
 # @example PRE_PUSH_MODE=full ./run -a do_check_pre_push_lint
 #------------------------------------------------------------------------------
 
-_PPL_FAST="lint-syntax lint-migration lint-compose lint-shellcheck lint-actionlint lint-hadolint lint-eslint lint-mdlinks lint-py lint-tf lint-trufflehog lint-gitleaks lint-wui-syntax lint-wui-lock lint-semgrep lint-gomod lint-sigpipe lint-tmp-path"
+_PPL_FAST="lint-syntax-bash lint-syntax-yaml lint-syntax-json lint-syntax-toml lint-syntax-make lint-migration lint-compose lint-shellcheck lint-actionlint lint-hadolint lint-eslint lint-mdlinks lint-py lint-py-heredoc lint-tf lint-trufflehog lint-gitleaks lint-wui-syntax lint-wui-lock lint-semgrep lint-gomod lint-sigpipe lint-tmp-path"
 _PPL_SLOW="lint-checkov lint-gosec"
 
 # ruff: syntax + pyflakes + the security codes with a zero baseline. Never
@@ -125,11 +134,14 @@ _ppl_select() {  # <scanner> <changed> <tree>
     [[ -n "$f" && -f "$tree/$f" ]] || continue
     b="${f##*/}"
     case "$sc" in
-      lint-syntax)
-        if [[ "$f" == *.sh || "$f" == *.yml || "$f" == *.yaml || "$f" == *.json || "$f" == *.toml \
-              || "$f" == csi-spl-orc/Makefile || "$f" == csi-spl-orc/*.mk ]]; then echo "$f"
-        elif [[ "$b" != *.* ]] && head -1 "$tree/$f" 2>/dev/null | grep -E '^#!.*\b(ba)?sh\b' >/dev/null; then echo "$f"
+      lint-syntax-bash)
+        if [[ "$f" == *.sh || "$f" == *.bash ]]; then echo "$f"
+        elif [[ "$b" != *.* && "$f" != csi-spl-orc/Makefile ]] && head -1 "$tree/$f" 2>/dev/null | grep -E '^#!.*\b(ba)?sh\b' >/dev/null; then echo "$f"
         fi ;;
+      lint-syntax-yaml) [[ "$f" == *.yml || "$f" == *.yaml ]] && echo "$f" ;;
+      lint-syntax-json) [[ "$f" == *.json ]] && echo "$f" ;;
+      lint-syntax-toml) [[ "$f" == *.toml ]] && echo "$f" ;;
+      lint-syntax-make) [[ "$f" == csi-spl-orc/Makefile || "$f" == csi-spl-orc/*.mk ]] && echo "$f" ;;
       lint-shellcheck) [[ "$f" == *.sh ]] && _ppl_under "$f" "${sc_dirs[@]}" && echo "$f" ;;
       lint-actionlint) [[ "$f" == .github/workflows/*.yml || "$f" == .github/workflows/*.yaml ]] && echo "$f" ;;
       lint-hadolint)   [[ "$b" == Dockerfile || "$b" == Dockerfile.* || "$b" == *.dockerfile ]] && echo "$f" ;;
@@ -140,16 +152,15 @@ _ppl_select() {  # <scanner> <changed> <tree>
       lint-compose)    [[ "$b" == docker-compose*.yml || "$b" == docker-compose*.yaml ]] && echo "$f" ;;
       lint-gitleaks)   echo ALL; return 0 ;;
       lint-tf)         [[ "$f" == *.tf || "$f" == *.tfvars ]] && echo "$f" ;;
-      lint-py)
-        if [[ "$f" == *.py ]]; then echo "$f"
-        elif [[ "$f" == *.sh || "$f" == *.yml || "$f" == *.yaml ]] && grep -q python "$tree/$f" 2>/dev/null; then echo "$f"
-        fi ;;
+      lint-py)         [[ "$f" == *.py ]] && echo "$f" ;;
+      lint-py-heredoc)
+        [[ "$f" == *.sh || "$f" == *.yml || "$f" == *.yaml ]] && grep -q python "$tree/$f" 2>/dev/null && echo "$f" ;;
       lint-wui-syntax)
         [[ "$f" == csi-spl-wui/* && "$f" =~ \.(vue|ts|tsx|mjs|js)$ && "$f" != */node_modules/* \
            && "$f" != csi-spl-wui/.nuxt/* && "$f" != csi-spl-wui/.output/* && "$f" != csi-spl-wui/dist/* ]] && echo "$f" ;;
       lint-wui-lock)   [[ "$f" == csi-spl-wui/package.json || "$f" == csi-spl-wui/pnpm-lock.yaml ]] && { echo ALL; return 0; } ;;
       lint-trufflehog) echo "$f" ;;
-      lint-checkov)    [[ "$f" == csi-spl-iac/src/terraform/* ]] && { echo ALL; return 0; } ;;
+      lint-checkov)    [[ "$f" == csi-spl-iac/src/terraform/*.tf ]] && { echo ALL; return 0; } ;;
       lint-semgrep)
         [[ ( "$f" == csi-spl-api/src/go/spool-hub-api/*.go ) \
            || ( "$f" == csi-spl-wui/src/* && "$f" =~ \.(js|mjs|ts|vue)$ ) ]] && echo "$f" ;;
@@ -192,13 +203,16 @@ _ppl_plan() {  # <changed> <mode> <tier> <tree>
     return 0
   fi
   [[ "$tier" == full ]] && scanners+=" $_PPL_SLOW"
+  # lint-syntax, the one part before SPL-8313, still names its five runtimes
+  local lonly="${PRE_PUSH_LINT_ONLY:-}"; lonly=" ${lonly//+/ } "
+  lonly="${lonly/ lint-syntax / lint-syntax-bash lint-syntax-yaml lint-syntax-json lint-syntax-toml lint-syntax-make }"
   for sc in $scanners; do
-    [[ -z "${PRE_PUSH_LINT_ONLY:-}" || " ${PRE_PUSH_LINT_ONLY//+/ } " == *" $sc "* ]] || continue
+    [[ -z "${PRE_PUSH_LINT_ONLY:-}" || "$lonly" == *" $sc "* ]] || continue
     if [[ "$mode" == full ]]; then
       sel=ALL
-      [[ "$sc" == lint-syntax || "$sc" == lint-trufflehog ]] && sel="$(git -C "$tree" ls-files 2>/dev/null)"
+      [[ "$sc" == lint-trufflehog ]] && sel="$(git -C "$tree" ls-files 2>/dev/null)"
       case "$sc" in
-        lint-syntax|lint-mdlinks|lint-sigpipe|lint-compose|lint-wui-syntax|lint-py|lint-tf) sel="$(_ppl_select "$sc" "$(git -C "$tree" ls-files 2>/dev/null)" "$tree")" ;;
+        lint-syntax-*|lint-mdlinks|lint-sigpipe|lint-compose|lint-wui-syntax|lint-py|lint-py-heredoc|lint-tf) sel="$(_ppl_select "$sc" "$(git -C "$tree" ls-files 2>/dev/null)" "$tree")" ;;
         lint-migration) sel="$(_ppl_select "$sc" "$(_pp_changed "$tree" "${PRE_PUSH_BASE:-origin/master}")" "$tree")" ;;
       esac
     else
@@ -232,13 +246,16 @@ _ppl_missing() {  # <scanner>
   local fix="cd csi-spl-iac && ./run -a do_install_lint_tools"
   _ppl_need() { command -v "$1" >/dev/null 2>&1 || echo "$1 -- $fix"; }
   case "$1" in
-    lint-syntax)
-      _ppl_need make
-      python3 -c 'import yaml, tomllib' 2>/dev/null || echo "python3 PyYAML + tomllib (3.11+) -- apt-get install python3-yaml" ;;
+    lint-syntax-bash) _ppl_need bash ;;
+    lint-syntax-make) _ppl_need make ;;
+    lint-syntax-yaml) python3 -c 'import yaml' 2>/dev/null || echo "python3 PyYAML -- apt-get install python3-yaml" ;;
+    lint-syntax-json) _ppl_need python3 ;;
+    lint-syntax-toml) python3 -c 'import tomllib' 2>/dev/null || echo "python3 tomllib (3.11+)" ;;
     lint-migration)  [[ -x "$(_ppl_pglast_py)" ]] || echo "pglast -- $fix" ;;
     lint-compose)    docker compose version >/dev/null 2>&1 || echo "docker compose -- install docker with the compose plugin" ;;
     lint-gitleaks)   _ppl_need gitleaks ;;
     lint-py)         _ppl_need python3; _ppl_need ruff ;;
+    lint-py-heredoc) _ppl_need python3 ;;
     lint-gomod)
       ( export GOTOOLCHAIN=local
         # shellcheck source=/dev/null
@@ -293,9 +310,13 @@ _ppl_repro() {  # <scanner>
     lint-gitleaks) echo "cd csi-spl-iac && SEC_SCAN=secrets SEC_SCAN_GITLEAKS_LOG_OPTS='$(git -C "${_PP_TOP:-.}" merge-base "${PRE_PUSH_BASE:-origin/master}" HEAD 2>/dev/null)..HEAD' ./run -a do_sec_scan"; return 0 ;;
     lint-wui-syntax) echo "cd csi-spl-wui && node ../csi-spl-iac/src/bash/scripts/wui-syntax-check.mjs $(printf '%s\n' "$sel" | sed 's|^csi-spl-wui/||' | paste -sd' ' -)"; return 0 ;;
     lint-tf) echo "terraform fmt -check -diff $(printf '%s\n' "$sel" | grep '\.tf$' | paste -sd' ' -)"; return 0 ;;
-    lint-py) echo "ruff check --isolated --select $_PPL_RUFF_RULES $(printf '%s\n' "$sel" | grep '\.py$' | paste -sd' ' -); ruff format --isolated --diff $(printf '%s\n' "$sel" | grep '\.py$' | paste -sd' ' -); python3 csi-spl-iac/src/bash/scripts/py-heredoc-check.py $(printf '%s\n' "$sel" | grep -v '\.py$' | paste -sd' ' -)"; return 0 ;;
+    lint-py) echo "ruff check --isolated --select $_PPL_RUFF_RULES $(printf '%s\n' "$sel" | paste -sd' ' -); ruff format --isolated --diff $(printf '%s\n' "$sel" | paste -sd' ' -)"; return 0 ;;
+    lint-py-heredoc) echo "python3 csi-spl-iac/src/bash/scripts/py-heredoc-check.py $(printf '%s\n' "$sel" | paste -sd' ' -)"; return 0 ;;
+    lint-syntax-bash) echo "for f in $(printf '%s\n' "$sel" | paste -sd' ' -); do bash -n \"\$f\"; done"; return 0 ;;
+    lint-syntax-yaml|lint-syntax-json|lint-syntax-toml) echo "python3 csi-spl-iac/src/bash/scripts/config-syntax-check.py $(printf '%s\n' "$sel" | paste -sd' ' -)"; return 0 ;;
+    lint-syntax-make) echo "make -C csi-spl-orc -n help"; return 0 ;;
     lint-wui-lock) echo "cd csi-spl-wui && pnpm install --frozen-lockfile --lockfile-only --ignore-scripts"; return 0 ;;
-    lint-migration|lint-compose|lint-syntax) echo "cd csi-spl-iac && ./run -a do_check_pre_push_lint"; return 0 ;;
+    lint-migration|lint-compose) echo "cd csi-spl-iac && ./run -a do_check_pre_push_lint"; return 0 ;;
     lint-mdlinks) echo "python3 csi-spl-iac/src/bash/scripts/md-rel-links.py $(printf '%s\n' "$sel" | paste -sd' ' -)"; return 0 ;;
     lint-sigpipe) echo "bash csi-spl-iac/src/bash/scripts/sigpipe-lint.sh $(printf '%s\n' "$sel" | paste -sd' ' -)"; return 0 ;;
     lint-tmp-path)
@@ -349,32 +370,32 @@ _ppl_ruff() {  # <tree> <file.py>...
   return "$rc"
 }
 
-# lint-syntax on <tree>: make -n, bash -n, then the config parsers. rc 1 on a finding.
-_ppl_syntax() {  # <tree> <files>
-  local tree="$1" files="$2" rc=0 f
-  local -a cfgs=()
+# lint-syntax-bash on <tree>: bash -n on each file. rc 1 on a finding.
+_ppl_syntax_bash() {  # <tree> <files>
+  local tree="$1" rc=0 f
   while IFS= read -r f; do
-    case "$f" in
-      csi-spl-orc/Makefile|csi-spl-orc/*.mk)
-        make -C "$tree/csi-spl-orc" -n help >/dev/null || { echo "SYNTAX make -n: $f"; rc=1; } ;;
-      *.sh)          bash -n "$tree/$f" || { echo "SYNTAX bash -n: $f"; rc=1; } ;;
-      *.yml|*.yaml|*.json|*.toml) cfgs+=("$f") ;;
-      *)             bash -n "$tree/$f" || { echo "SYNTAX bash -n: $f"; rc=1; } ;;
-    esac
-  done <<<"$files"
-  if [[ "${#cfgs[@]}" -gt 0 ]]; then
-    ( cd "$tree" && python3 "$(_ppl_scripts)/config-syntax-check.py" "${cfgs[@]}" ) || rc=1
-  fi
+    bash -n "$tree/$f" || { echo "SYNTAX bash -n: $f"; rc=1; }
+  done <<<"$2"
   return "$rc"
 }
+# lint-syntax-make on <tree>: make -n help in csi-spl-orc (the files are its
+# Makefile and includes). rc 1 on a finding.
+_ppl_syntax_make() {  # <tree> <files>
+  make -C "$1/csi-spl-orc" -n help >/dev/null && return 0
+  echo "SYNTAX make -n: $(paste -sd' ' - <<<"$2")"
+  return 1
+}
+# lint-syntax-yaml / -json / -toml on <tree>: the parser + duplicate keys of
+# config-syntax-check.py, one runtime per part. rc 1 on a finding.
+_ppl_syntax_cfg() {  # <tree> <files>
+  local -a cfgs=(); mapfile -t cfgs <<<"$2"
+  ( cd "$1" && python3 "$(_ppl_scripts)/config-syntax-check.py" "${cfgs[@]}" )
+}
 
-# lint-py on <tree>: compile, ruff on the .py, the heredoc check on the rest. rc 1 on a finding.
+# lint-py on <tree>: compile, then ruff, on the .py. rc 1 on a finding.
 _ppl_py() {  # <tree> <files>
-  local tree="$1" files="$2" rc=0 f
-  local -a pys=() hds=()
-  while IFS= read -r f; do
-    if [[ "$f" == *.py ]]; then pys+=("$f"); else hds+=("$f"); fi
-  done <<<"$files"
+  local tree="$1" rc=0
+  local -a pys=(); mapfile -t pys <<<"$2"
   if [[ "${#pys[@]}" -gt 0 ]]; then
     ( cd "$tree" && python3 -c '
 import sys
@@ -388,10 +409,12 @@ for f in sys.argv[1:]:
 sys.exit(1 if bad else 0)' "${pys[@]}" ) || rc=1
     _ppl_ruff "$tree" "${pys[@]}" || rc=1
   fi
-  if [[ "${#hds[@]}" -gt 0 ]]; then
-    ( cd "$tree" && python3 "$(_ppl_scripts)/py-heredoc-check.py" "${hds[@]}" ) || rc=1
-  fi
   return "$rc"
+}
+# lint-py-heredoc on <tree>: the python heredocs in .sh/.yml compile. rc 1 on a finding.
+_ppl_py_heredoc() {  # <tree> <files>
+  local -a hds=(); mapfile -t hds <<<"$2"
+  ( cd "$1" && python3 "$(_ppl_scripts)/py-heredoc-check.py" "${hds[@]}" )
 }
 
 # lint-tf on <tree>: the tfvars parse, then terraform fmt on the .tf. rc 1 on a finding.
@@ -422,7 +445,9 @@ _ppl_run_one() {  # <scanner> <tree>
   [[ "$sc" == lint-gosec && "${_PPL_FILES[$sc]:-}" != ALL ]] && files="$(_ppl_gosec_present "$tree")"
   if [[ "${_PPL_FILES[$sc]:-}" != ALL && -z "$files" && "$sc" != lint-migration ]]; then return 0; fi
   case "$sc" in
-    lint-syntax)     _ppl_syntax "$tree" "$files" || rc=1 ;;
+    lint-syntax-bash) _ppl_syntax_bash "$tree" "$files" || rc=1 ;;
+    lint-syntax-make) _ppl_syntax_make "$tree" "$files" || rc=1 ;;
+    lint-syntax-yaml|lint-syntax-json|lint-syntax-toml) _ppl_syntax_cfg "$tree" "$files" || rc=1 ;;
     lint-migration)  _ppl_migration "$tree" || rc=$? ;;
     lint-compose)
       while IFS= read -r f; do
@@ -430,6 +455,7 @@ _ppl_run_one() {  # <scanner> <tree>
           || { echo "COMPOSE schema: $f"; rc=1; }
       done <<<"$files" ;;
     lint-py)         _ppl_py "$tree" "$files" || rc=1 ;;
+    lint-py-heredoc) _ppl_py_heredoc "$tree" "$files" || rc=1 ;;
     lint-tf)         _ppl_tf "$tree" "$files" || rc=1 ;;
     lint-wui-syntax)
       local -a wf=(); while IFS= read -r f; do wf+=("$tree/$f"); done <<<"$files"
@@ -650,7 +676,11 @@ _ppl_run_timed() {  # <scanner> <tree>  caller is _pp_part_lint_*
 }
 
 # One function per lint part, the shape _pp_run calls: <fn> <tree>.
-_pp_part_lint_syntax()     { _ppl_run_timed lint-syntax "$1"; }
+_pp_part_lint_syntax_bash() { _ppl_run_timed lint-syntax-bash "$1"; }
+_pp_part_lint_syntax_yaml() { _ppl_run_timed lint-syntax-yaml "$1"; }
+_pp_part_lint_syntax_json() { _ppl_run_timed lint-syntax-json "$1"; }
+_pp_part_lint_syntax_toml() { _ppl_run_timed lint-syntax-toml "$1"; }
+_pp_part_lint_syntax_make() { _ppl_run_timed lint-syntax-make "$1"; }
 _pp_part_lint_shellcheck() { _ppl_run_timed lint-shellcheck "$1"; }
 _pp_part_lint_actionlint() { _ppl_run_timed lint-actionlint "$1"; }
 _pp_part_lint_hadolint()   { _ppl_run_timed lint-hadolint "$1"; }
@@ -661,6 +691,7 @@ _pp_part_lint_migration()  { _ppl_run_timed lint-migration "$1"; }
 _pp_part_lint_compose()    { _ppl_run_timed lint-compose "$1"; }
 _pp_part_lint_gitleaks()   { _ppl_run_timed lint-gitleaks "$1"; }
 _pp_part_lint_py()         { _ppl_run_timed lint-py "$1"; }
+_pp_part_lint_py_heredoc() { _ppl_run_timed lint-py-heredoc "$1"; }
 _pp_part_lint_tf()         { _ppl_run_timed lint-tf "$1"; }
 _pp_part_lint_wui_syntax() { _ppl_run_timed lint-wui-syntax "$1"; }
 _pp_part_lint_wui_lock()   { _ppl_run_timed lint-wui-lock "$1"; }

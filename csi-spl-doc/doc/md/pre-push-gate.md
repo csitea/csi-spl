@@ -814,11 +814,16 @@ command that reproduces it.
 |---|---|---|---|
 | `stale-tree` | — | each outgoing non-merge commit: a path set back to a blob it held before one of its last 40 commits (not the parent's) counts, and so does a path it deletes that another commit (not outgoing, not citing the commit's own SPL-n) added or changed within the last 40 commits; renames (git `-M`) and adds never count. 3 or more -> REFUSED; a counted path whose current content came from another lane's commit of the last 24 h refuses ALONE. Each path is named with the commit it would undo. Exempt: a subject starting `Revert` or containing `restore`; a body line `Undoes: <sha>` drops the paths of that one commit (r6-05, after 8bb97690e set 26 paths back; SPL-2253, after m-260's stale copy would have deleted 3 files of other lanes, which the 3-path count missed). Every tier and mode, not the override; never cached. Alone: `STALE_TREE_RANGE=<a>..<b> ./run -a do_check_pre_push_stale_tree` | hook |
 | `wui-lang-review` | 10 (`wui-lang-review`) | each outgoing non-merge commit that touches `csi-spl-wui/i18n/locales/*.json` and adds a key or changes a value (`lang-review-keys.py` compares the file with its parent) carries its language check in a body or trailer line (SPL-5551, csitea weekly item 11: 15 language-fix commits followed a land, e.g. 15151a0e8, 8ad692de1). The check is Google Cloud Translation (SPL-6174, owner msg 36b3ff7f): `Lang-review: gct <run id>`, the run of `cd csi-spl-orc && ENV=dev ./run -a do_spl_lang_review_gct`. That action sends each new or changed non-English key and its en source through Cloud Translation v3 as the env's project SA (throwaway `CLOUDSDK_CONFIG`, the token on a file descriptor) and writes `csi-spl-wui/i18n/lang-review/<run id>.json` (run id `<yyyymmddThhmmssZ>-<8hex>`; for another repo's tree, `LANG_GCT_TREE=<tree>` with `LANG_GCT_FILES` in one locales dir, or `LANG_GCT_LOCALES=<dir>`, writes it under `<that dir's parent>/lang-review/`, SPL-6208): per key the text as written, a fresh en -> lang reference, a back translation and a mark, `match` (equal to the reference after NFC, case folding, whitespace and trailing punctuation) or `differs` (for the author to read and fold in by hand), or `placeholder` (its `{tokens}` differ from en: a failure, whatever the API says). The line holds only when that report is in the commit's tree, is the gct report of that run id, marks no `placeholder` row, has every row as the action writes it (`mark` `match` or `differs`; `en`, `text`, `reference` and `back` non-empty), and covers every non-English key the commit adds or changes, and every key it adds or changes in en.json for each locale holding it, with the en and the locale text as committed (a report made before an en edit no longer holds); the placeholders are checked again against en.json at the commit (`lang-review-gct-check.py`). An agy review still counts as `Lang-review: a-NNN <msg id>` (8+ hex), and so does the older Claude form with the owner's waiver, `Lang-review: c-NNN <msg id> waiver <owner msg id>` (SPL-5767); a bare `c-NNN` line, a waiver with no id and any other seat prefix do not count. Without a line that holds, the part fails with one line per commit naming the first key and how to run the check. Exempt: a commit that only removes keys; an en.json-only change of keys listed under `keys` of `csi-spl-wui/i18n/i18n-lang-review-exempt.json` (typo fixes); a landed commit listed by its full sha under `commits` there, which turns CI green again without rewriting history. The rule it checks lives in the fleet `CLAUDE.md` part `20-spawn-an-agent.md` ([fleet rules index](fleet-rules-index.md)). Selected when the push touches the locales, every tier and mode, not the override; never cached; the tree-pass key carries the outgoing commit messages. CI checks every commit since the commit that added the exempt list. Alone: `LANG_REVIEW_RANGE=origin/master..HEAD ./run -a do_check_pre_push_lang_review` | hook |
-| `lint-syntax` | — | `bash -n` (.sh, `#!..sh` scripts), YAML/JSON/TOML parse + duplicate keys (`config-syntax-check.py`), `make -n` (orc Makefile) | hook |
+| `lint-syntax-bash` | — | `bash -n`: `.sh`, `.bash`, extension-less `#!..sh` scripts | hook |
+| `lint-syntax-yaml` | — | `.yml`/`.yaml` parse + duplicate keys (`config-syntax-check.py`) | hook |
+| `lint-syntax-json` | — | `.json` parse + duplicate keys (`config-syntax-check.py`) | hook |
+| `lint-syntax-toml` | — | `.toml` parse + duplicate keys (`config-syntax-check.py`) | hook |
+| `lint-syntax-make` | — | `make -n help` when `csi-spl-orc/Makefile` or a `csi-spl-orc/**.mk` changes | hook |
 | `lint-migration` | — | a migration already on trunk is never edited/renamed/deleted (`SPL_MIGRATION_EDIT_OK=<file>` allows one, logged); a new one parses with the PG16 grammar (pglast 6.x). It runs in `PRE_PUSH_MODE=full` too, on the migrations that differ from the base (SPL-5379). A migration renamed or moved OUT of the dir counts by its old path: the change list is `git diff --no-renames`, so every part that reads that list sees a rename as a delete + add, and a push with any `csi-spl-cnf/csi-spl/` path runs the `cnf` part (SPL-5409); since SPL-8306 that path never selects `iac`, alone or in a mixed push. With an unknown base, full mode logs `WARN pre-push: cannot diff against '<base>'` and lint-migration checks none, never a silent `SKIP-untouched` (fast mode widens to full with the same WARN) | hook |
 | `lint-compose` | — | `docker compose config -q --no-interpolate` | hook |
 | `lint-gitleaks` | 15 | `do_sec_scan` secrets, `.gitleaks.toml`, over the PUSHED commits only | hook |
-| `lint-py` | — | touched `.py` compile + ruff 0.16.9 `E9,F` + a zero-baseline security subset; python heredocs in touched `.sh`/`.yml` compile | hook |
+| `lint-py` | — | touched `.py` only: compile + ruff 0.16.9 `E9,F` + a zero-baseline security subset | hook |
+| `lint-py-heredoc` | — | python heredocs in touched `.sh`/`.yml`/`.yaml` that name python compile (`py-heredoc-check.py`) | hook |
 | `lint-tf` | — | touched `.tf`: `terraform fmt -check` (cnf's `terraform_version`); touched `.tfvars`: HCL parse. tflint / validate / trivy / render parity stay CI (wf10/70) + `PRE_PUSH_TIER=full` | hook |
 | `lint-wui-syntax` | — | per-file Vue SFC compile (script + template) and TS/JS parse: the template error class typecheck and `nuxt generate` pass | hook |
 | `lint-wui-lock` | — | `pnpm install --frozen-lockfile --lockfile-only` when `package.json`/lock change | hook |
@@ -834,7 +839,7 @@ command that reproduces it.
 | `lint-gomod` | — | `go mod tidy -diff` (offline) when `go.mod`/`go.sum` change | hook |
 | `lint-sigpipe` | — | touched `.sh` under pipefail (it sets it, or is a `*.func.sh` run by `./run`): no early-exit consumer (`\| grep -q`, `\| grep -m`, `\| head`) after a producer -- the producer dies of SIGPIPE (141) and the pipeline reads false. Fix: `grep ... >/dev/null`, `sed -n 1p`, a here-string; a reviewed safe site carries `# sigpipe-ok: <why>` (`sigpipe-lint.sh --list-optouts` lists them) | hook |
 | `lint-tmp-path` | — | touched e2e `.mjs`, `*.tst.sh` and Go `_test.go`: a fixed `/tmp/<name>` or `/var/tmp/<name>` write (a quoted path, a redirect, or an assignment). A per-run dir is `mkdtemp`, `mktemp -d`, `t.TempDir` or `SHOT_DIR`. Counts in `.tmp-path-baseline.txt`; a new one fails (`tmp-path-lint.py`) | hook |
-| `lint-checkov` | 65 | the action over its whole scope (65 s) | `PRE_PUSH_TIER=full` + CI |
+| `lint-checkov` | 65 | the action over its whole scope (65 s), when a `csi-spl-iac/src/terraform/**.tf` changes | `PRE_PUSH_TIER=full` + CI |
 | `lint-gosec` | 62 | `do_sec_gosec` on the hub packages the push changes (`SEC_GOSEC_PKGS`, SPL-5787): the dir of each changed `.go` under `csi-spl-api/src/go/spool-hub-api/`, a deleted file's dir while it still holds a `.go`; the gate compares only the `.gosec-baseline.txt` lines of the files in those packages. `./...` (>300 s) when `go.mod`/`go.sum`, `sec-gosec.func.sh`, `.gosec-baseline.txt` or `62_gosec.yml` change, in `PRE_PUSH_MODE=full`, in the weekly scan and in CI wf 62. A finding that a change in one package makes gosec report in an unchanged package is found by wf 62 after the push | `PRE_PUSH_TIER=full` + CI |
 | CodeQL / DAST | 60 / 68 | need the whole repo / a live host | CI only |
 
@@ -849,6 +854,43 @@ goes to #spool-hub-ops as OPS-01. The cron line is
 `./run -a do_install_weekly_full_scan_cron` (DRY_RUN=1 prints the crontab
 diff; exact end-of-line tag `# csi-spl:weekly-full-scan`). GitHub keeps a
 weekly schedule only for CodeQL (60) and DAST (68).
+
+**One part per runtime** (SPL-8313, owner HUM-10 2026-12-17: "the link /
+syntax checks should be by runtime each one in a separate function and each
+one must be triggered ONLY when the file types of its kind are changed in
+the commits"). Until then `lint-syntax` ran bash, the config parsers and
+make as one part on any of their types, and `lint-py` ran on every `.sh` or
+`.yml` that named python (a cnf env yaml, a workflow). Each runtime is now
+its own `_pp_part_lint_*` function, selected by its own file types only:
+
+| part | selected by |
+|---|---|
+| `lint-syntax-bash` | `*.sh`, `*.bash`, extension-less `#!..sh` |
+| `lint-syntax-yaml` | `*.yml`, `*.yaml` |
+| `lint-syntax-json` | `*.json` |
+| `lint-syntax-toml` | `*.toml` |
+| `lint-syntax-make` | `csi-spl-orc/Makefile`, `csi-spl-orc/*.mk` |
+| `lint-py` | `*.py` |
+| `lint-py-heredoc` | `*.sh`, `*.yml`, `*.yaml` whose text names python |
+| `lint-shellcheck`, `lint-sigpipe` | `*.sh` (shellcheck: in the CI 67 trees) |
+| `lint-tf` | `*.tf`, `*.tfvars` |
+| `lint-checkov` | `csi-spl-iac/src/terraform/**.tf` |
+| `lint-actionlint` | `.github/workflows/*.yml` |
+| `lint-hadolint` | `Dockerfile*`, `*.dockerfile` |
+| `lint-compose` | `docker-compose*.yml` |
+| `lint-eslint` | `csi-spl-wui/src/**.mjs`, `.js` |
+| `lint-wui-syntax` | `csi-spl-wui/**.vue`, `.ts`, `.tsx`, `.mjs`, `.js` |
+| `lint-wui-lock` | `csi-spl-wui/package.json`, `pnpm-lock.yaml` |
+| `lint-semgrep` | hub `.go`, WUI src `.js`, `.mjs`, `.ts`, `.vue` |
+| `lint-gomod`, `lint-gosec` | hub `go.mod`/`go.sum`, `.go` |
+| `lint-migration` | `csi-spl-rdb/src/sql/postgres/spool-hub/*.sql` |
+| `lint-mdlinks` | `*.md` (and the `.md` that link to a deleted path) |
+| `lint-tmp-path` | `*.tst.sh`, `*_test.go`, WUI e2e `.mjs` |
+| `lint-gitleaks`, `lint-trufflehog` | every pushed file: secret scans are repo-wide by design |
+
+`PRE_PUSH_LINT_ONLY=lint-syntax` still names the five syntax parts. Test:
+`check-pre-push-lint.tst.sh` cases 6o-6t (10 checks RED on the lint code of
+`609496b4eb`).
 
 A change to a scanner's own action, config, baseline or workflow re-runs it
 over its whole CI scope. Rollback without a revert: `PRE_PUSH_LINT=0 git push`

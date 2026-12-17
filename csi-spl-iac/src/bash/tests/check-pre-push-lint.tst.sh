@@ -11,7 +11,7 @@
 #   2. a clean pushed .sh passes, although an UNTOUCHED file carries a finding
 #   3. a touched file whose finding is already on the base -> WARN, not blocking
 #   4. a missing shellcheck is a FAIL naming do_install_lint_tools, not a skip
-#   5. a broken .json is a lint-syntax FAIL
+#   5. a broken .json is a lint-syntax-json FAIL
 #   6. routing: workflow -> actionlint, Dockerfile -> hadolint, wui .mjs ->
 #      eslint, a hub .sh -> syntax but not shellcheck (not CI 67's scope), the
 #      action sec-shellcheck itself -> its whole scope (ALL); lint-gosec (full
@@ -20,12 +20,12 @@
 #   7. the FAIL prints the exact command that reproduces the finding
 #   8. with the REAL shellcheck (when installed): SC1087 refused, clean passes
 #   9. PRE_PUSH_LINT=0 skips every lint part (the rollback), and says so
-#  10. an extension-less #!/bin/bash script with a syntax error -> lint-syntax FAIL
+#  10. an extension-less #!/bin/bash script with a syntax error -> lint-syntax-bash FAIL
 #  11. a touched .md with a broken relative link -> lint-mdlinks FAIL
 #  12. deleting a file an UNTOUCHED .md links to -> lint-mdlinks FAIL (referrer)
 #  13. typos (real binary, when installed): a typo on an ADDED line WARNs and
 #      never blocks; the same typo on an untouched line is not reported
-#  14. a YAML duplicate key (yq/jq accept it) is a lint-syntax FAIL
+#  14. a YAML duplicate key (yq/jq accept it) is a lint-syntax-yaml FAIL
 #  15. editing a migration that is already on the base is a lint-migration
 #      FAIL; SPL_MIGRATION_EDIT_OK=<file> allows it; a NEW one passes
 #  16. a new migration that is not PG16 SQL -> FAIL (pglast, when installed)
@@ -182,12 +182,12 @@ else
     || fail "4. missing tool FAILs" "rc=$rc verdict=$(verdict lint-shellcheck)"
 fi
 
-# 5. broken JSON -> lint-syntax FAIL
+# 5. broken JSON -> lint-syntax-json FAIL
 new_repo
 echo '{ "a": ' >"$R/broken.json"; commit json
 rc="$(lint)"
-[[ "$rc" == 1 && "$(verdict lint-syntax)" == FAIL ]] \
-  && pass "5. a broken .json is a lint-syntax FAIL" || fail "5. json syntax" "rc=$rc verdict=$(verdict lint-syntax)"
+[[ "$rc" == 1 && "$(verdict lint-syntax-json)" == FAIL ]] \
+  && pass "5. a broken .json is a lint-syntax-json FAIL" || fail "5. json syntax" "rc=$rc verdict=$(verdict lint-syntax-json)"
 
 # 9. PRE_PUSH_LINT=0: the one-variable rollback skips the lint parts, loudly
 new_repo
@@ -200,8 +200,8 @@ rc="$(PRE_PUSH_LINT=0 lint)"
 new_repo
 printf '#!/bin/bash\nif true; then\n' >"$R/$SH/hook"; commit hook
 rc="$(lint)"
-[[ "$rc" == 1 && "$(verdict lint-syntax)" == FAIL ]] \
-  && pass "10. an extension-less #!/bin/bash script is bash -n checked" || fail "10. shebang syntax" "rc=$rc verdict=$(verdict lint-syntax)"
+[[ "$rc" == 1 && "$(verdict lint-syntax-bash)" == FAIL ]] \
+  && pass "10. an extension-less #!/bin/bash script is bash -n checked" || fail "10. shebang syntax" "rc=$rc verdict=$(verdict lint-syntax-bash)"
 
 # 11. broken relative link in a touched .md
 new_repo
@@ -240,8 +240,8 @@ fi
 new_repo
 printf 'a: 1\nb: 2\na: 3\n' >"$R/dup.yaml"; commit dup
 rc="$(lint)"
-[[ "$rc" == 1 && "$(verdict lint-syntax)" == FAIL ]] && grep -q 'duplicate key' "$T/out" \
-  && pass "14. a YAML duplicate key is a lint-syntax FAIL" || fail "14. dup key" "rc=$rc verdict=$(verdict lint-syntax)"
+[[ "$rc" == 1 && "$(verdict lint-syntax-yaml)" == FAIL ]] && grep -q 'duplicate key' "$T/out" \
+  && pass "14. a YAML duplicate key is a lint-syntax-yaml FAIL" || fail "14. dup key" "rc=$rc verdict=$(verdict lint-syntax-yaml)"
 
 # 15. migrations are forward-only
 MIG="csi-spl-rdb/src/sql/postgres/spool-hub"
@@ -408,8 +408,8 @@ if [[ -n "$REAL_RUFF" ]]; then
   new_repo
   printf '#!/bin/bash\npython3 - <<'"'"'PY'"'"'\nif True print(1)\nPY\n' >"$R/$SH/h.sh"; commit heredoc
   rc="$(PP_PATH="$RF:/usr/local/bin:/usr/bin:/bin" lint)"
-  [[ "$rc" == 1 && "$(verdict lint-py)" == FAIL ]] \
-    && pass "20b. a python heredoc that does not compile in a .sh is REFUSED" || fail "20b. heredoc" "rc=$rc verdict=$(verdict lint-py)"
+  [[ "$rc" == 1 && "$(verdict lint-py-heredoc)" == FAIL ]] \
+    && pass "20b. a python heredoc that does not compile in a .sh is REFUSED (lint-py-heredoc)" || fail "20b. heredoc" "rc=$rc verdict=$(verdict lint-py-heredoc)"
   new_repo
   printf "x = {'a':1}\n" >"$R/csi-spl-orc/src/bash/run/f.py"; commit unformatted
   rc="$(PP_PATH="$RF:/usr/local/bin:/usr/bin:/bin" lint)"
@@ -473,7 +473,7 @@ p="$(plan_of .github/workflows/a.yml)";              [[ " $p " == *" lint-action
 p="$(plan_of csi-spl-orc/src/docker/x/Dockerfile)";  [[ " $p " == *" lint-hadolint "* ]]   && pass "6b. Dockerfile -> hadolint" || fail "6b" "$p"
 p="$(plan_of csi-spl-wui/src/lib/a.mjs)";            [[ " $p " == *" lint-eslint "* ]]     && pass "6c. wui .mjs -> eslint" || fail "6c" "$p"
 p="$(plan_of csi-spl-api/src/bash/h.sh)"
-[[ " $p " == *" lint-syntax "* && " $p " == *" lint-shellcheck "* ]] && pass "6d. hub .sh -> syntax + shellcheck (CI 67 scope since r6-04)" || fail "6d" "$p"
+[[ " $p " == *" lint-syntax-bash "* && " $p " == *" lint-shellcheck "* ]] && pass "6d. hub .sh -> syntax-bash + shellcheck (CI 67 scope since r6-04)" || fail "6d" "$p"
 declare -A _PPL_FILES=()
 _ppl_plan "csi-spl-iac/src/bash/run/sec-shellcheck.func.sh" fast fast "$R" >/dev/null
 [[ "${_PPL_FILES[lint-shellcheck]:-}" == ALL ]] && pass "6e. the shellcheck action changed -> its whole scope" || fail "6e" "${_PPL_FILES[lint-shellcheck]:-none}"
@@ -502,7 +502,37 @@ p="$(_ppl_gosec_present "$R")"
 [[ "$p" == ./internal/wire ]] && pass "6n. the action is handed ./internal/wire" || fail "6n" "$p"
 unset _PPL_FILES
 p="$(plan_of doc/readme.md)"
-[[ " $p " != *" lint-shellcheck "* && " $p " != *" lint-syntax "* ]] && pass "6f. a doc-only push runs no scanner but trufflehog" || fail "6f" "$p"
+[[ " $p " != *" lint-shellcheck "* && " $p " != *" lint-syntax-"* ]] && pass "6f. a doc-only push runs no scanner but trufflehog" || fail "6f" "$p"
+# 6o-6s, SPL-8313: one lint part per runtime, each selected only by its own
+# file types (RED on the gate of 609496b4eb: lint-syntax and lint-py were one
+# part each over several types)
+mkdir -p "$R/csi-spl-cnf/csi-spl" "$R/csi-spl-orc/src/bash/run" "$R/csi-spl-iac/src/terraform/030-x"
+printf 'a: 1\n# python\n' >"$R/csi-spl-cnf/csi-spl/dev.env.yaml"
+printf '#!/bin/bash\npython3 -c 1\n' >"$R/csi-spl-orc/src/bash/run/py.sh"
+echo 'print(1)' >"$R/csi-spl-orc/src/bash/run/p.py"; echo x >"$R/csi-spl-iac/src/terraform/030-x/README.md"
+echo 'all:' >"$R/csi-spl-orc/x.mk"; echo 'a = 1' >"$R/t.toml"; echo '{}' >"$R/j.json"
+p="$(plan_of csi-spl-cnf/csi-spl/dev.env.yaml)"
+eq6() { [[ "$2" == "$3" ]] && pass "$1" || fail "$1" "want '$2' got '$3'"; }
+eq6 "6o. a cnf yaml -> only the yaml parse (+ heredoc check: it names python), never lint-py or bash" \
+  "lint-syntax-yaml lint-py-heredoc" "$(tr ' ' '\n' <<<"$p" | grep -E '^lint-(syntax|py)' | paste -sd' ' -)"
+p="$(plan_of csi-spl-orc/src/bash/run/py.sh)"
+eq6 "6p. a .sh -> only bash -n (+ heredoc), never lint-py or a config parse" \
+  "lint-syntax-bash lint-py-heredoc" "$(tr ' ' '\n' <<<"$p" | grep -E '^lint-(syntax|py)' | paste -sd' ' -)"
+p="$(plan_of csi-spl-orc/src/bash/run/p.py)"
+eq6 "6q. a .py -> only lint-py" "lint-py" "$(tr ' ' '\n' <<<"$p" | grep -E '^lint-(syntax|py)' | paste -sd' ' -)"
+p="$(plan_of csi-spl-orc/x.mk t.toml j.json)"
+eq6 "6r. a .mk, a .toml, a .json -> make, toml, json, each its own part" \
+  "lint-syntax-json lint-syntax-toml lint-syntax-make" "$(tr ' ' '\n' <<<"$p" | grep -E '^lint-syntax' | paste -sd' ' -)"
+full_plan_of() {  # <changed-files...> -> the full tier's lint parts
+  local -A _PPL_FILES=()
+  local _PPL_SELECTED=""
+  _ppl_plan "$(printf '%s\n' "$@")" fast full "$R" >/dev/null
+  echo "$_PPL_SELECTED"
+}
+c="$(full_plan_of csi-spl-iac/src/terraform/030-x/README.md)"
+[[ " $c " != *" lint-checkov "* ]] && pass "6s. a .md under terraform runs no checkov (.tf only)" || fail "6s" "$c"
+p="$(PRE_PUSH_LINT_ONLY=lint-syntax plan_of csi-spl-orc/x.mk j.json)"
+eq6 "6t. PRE_PUSH_LINT_ONLY=lint-syntax still names the syntax parts" "lint-syntax-json lint-syntax-make" "$p"
 unset _PPL_FILES
 
 # 8. the REAL shellcheck, when installed

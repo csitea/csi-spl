@@ -16,7 +16,7 @@ pushes race-lost trunk for hours). It runs only the parts the push touches
 (`origin/master...HEAD`), re-uses a part's green verdict while the paths that
 part reads are unchanged (a rebase over other lanes' commits re-runs
 nothing), FAILS on a missing tool instead of WARNing, and writes one
-`PART <part> PASS|PASS-cached|WARN-pre-existing trunk=<sha>|WARN-trunk-slow|FAIL|SKIP-untouched <secs>`
+`PART <part> PASS|PASS-cached|WARN-pre-existing trunk=<sha>|WARN-trunk-slow|INCONCLUSIVE|FAIL|SKIP-untouched <secs>`
 line per part to `~/.cache/csi-spl/pre-push.log`. A run that passed every
 part on a clean tree records it in `pre-push.tree.pass` (key: `HEAD^{tree}`,
 parts, tier, merge-base, the gate's own code); the hook then logs
@@ -428,9 +428,19 @@ the verdict is `WARN-trunk-slow` with both timings, e.g. `utl-suite.tst.sh
 tree>300s trunk=276s/300s`, and the push goes on (SPL-7637, `_pp_trunk_slow`;
 test `check-pre-push-trunk-slow.tst.sh`). Before it, that read "a NEW failure
 your commits introduce": c-230's gate killed `utl-suite.tst.sh` at 300 s at
-load1 27..52 on 16 cores while trunk re-ran it in 276 s. A trunk run at 90%
-or less of the cap, or any other failure beside the killed file, is still
-FAIL (NEW). `utl-suite.tst.sh` itself runs the csi-spl-utl test files
+load1 27..52 on 16 cores while trunk re-ran it in 276 s. When trunk's
+re-run passes them at 90% or less of the cap (or prints no time), the
+verdict is `INCONCLUSIVE` (SPL-8278, `_pp_inconclusive`; test
+`check-pre-push-timeout-inconclusive.tst.sh`): a timeout is not compared
+like a failure, so it is never "a NEW failure your commits introduce". The
+part FAILs as `TIMED OUT, INCONCLUSIVE: not proven your break` and the push
+is refused, as for a part timeout; the log and the `PART` line name both
+times per file and the box load, e.g. `check-pre-push-e2e.tst.sh tree>120s
+trunk=113s/120s; utl-suite.tst.sh tree>300s trunk=243s/300s load1=38.5
+nproc=16`, and say re-run the gate. Before it, c-660's push under a load
+cordon read NEW with exactly those two files and no assertion failing.
+Only an assertion failure on your tree that passes on trunk is NEW: any
+other failure beside the killed file is still FAIL (NEW). `utl-suite.tst.sh` itself runs the csi-spl-utl test files
 `UTL_TEST_JOBS` at a time (default 4; a file whose first 40 lines carry
 `# serial` runs alone, after the pool), and each `PASS:` / `FAIL:` line
 carries the file's seconds.

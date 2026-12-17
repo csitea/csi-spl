@@ -1416,8 +1416,11 @@ _pp_run_exec() {  # <label> <fn> <tree> <base> <part> <cache key> <start>
   else
     do_log "WARN pre-push: could not build a $base baseline for $label -- treating the failure as NEW"
   fi
-  local slow=""
-  [[ "$brc" -eq 0 && -n "$bout" ]] && slow="$(_pp_trunk_slow "$out" "$bout" "$tsig")"
+  local slow="" inc=""
+  if [[ "$brc" -eq 0 && -n "$bout" ]]; then
+    slow="$(_pp_trunk_slow "$out" "$bout" "$tsig")"
+    [[ -n "$slow" ]] || inc="$(_pp_timeout_times "$out" "$bout" "$tsig")"
+  fi
   rm -f "$out" ${bout:+"$bout"}
   el=$((SECONDS - start))
   if [[ -n "$slow" ]]; then
@@ -1426,6 +1429,7 @@ _pp_run_exec() {  # <label> <fn> <tree> <base> <part> <cache key> <start>
     do_log "WARN pre-push: $label ($note) -- only files killed on their cap, and $base $bsha took over 90% of that cap on them too ($slow): box load or a slow test, not your break -- NOT blocking your push"
     return 0
   fi
+  [[ -n "$inc" ]] && { _pp_inconclusive "$label" "$part" "$el" "$note" "$base $bsha" "$inc"; return 0; }
   if [[ "$brc" -eq 0 ]]; then
     _pp_record "$label" "FAIL" "$el"; _PP_FAILED=$((_PP_FAILED + 1))
     [[ -n "$part" ]] && _pp_verdict "$part" FAIL "$el" "$note trunk=$bsha-green $(_pp_sig_names "$tsig")"
@@ -1442,18 +1446,58 @@ _pp_run_exec() {  # <label> <fn> <tree> <base> <part> <cache key> <start>
 # utl-suite killed at 300 s, trunk 276 s, load1 27..52 on 16 cores); it is a
 # WARN with both timings. Prints "f tree>Cs trunk=Ns/Cs[; ...]"; 1 = not that.
 _pp_trunk_slow() {  # <tree-out> <base-out> <tree-sig>
-  local item f cap secs out=""
-  [[ -n "$3" && -s "$2" ]] || return 1
+  local f cap secs out="" times
+  times="$(_pp_kill_times "$1" "$2" "$3")" || return 1
+  while read -r f cap secs; do
+    [[ "$cap" =~ ^[0-9]+$ && "$secs" =~ ^[0-9]+$ ]] && (( cap > 0 && secs * 10 > cap * 9 )) || return 1
+    out+="${out:+; }$f tree>${cap}s trunk=${secs}s/${cap}s"
+  done <<<"$times"
+  printf '%s' "$out"
+}
+# "<file> <cap> <trunk secs>" per `timeout <file>` item of <tree-sig>: the cap
+# from the tree's 'TIMED OUT (>Cs), killed: f', the time from trunk's
+# '--- f took Ns' ('?' when either is missing). 1 = an item is not a timeout,
+# or there is none.
+_pp_kill_times() {  # <tree-out> <base-out> <tree-sig>
+  local item f cap secs
+  [[ -n "$3" ]] || return 1
   while IFS= read -r item; do
     [[ "$item" == "timeout "* ]] || return 1
     f="${item#timeout }"
     cap="$(awk -v f="$f" 'index($0, "TIMED OUT (>") == 1 && substr($0, index($0, "killed: ") + 8) == f {
       s = substr($0, 13); sub(/s\).*/, "", s); v = s } END { print v }' "$1")"
     secs="$(awk -v f="--- $f took " 'index($0, f) == 1 { s = substr($0, length(f) + 1); sub(/s$/, "", s); v = s } END { print v }' "$2")"
-    [[ "$cap" =~ ^[0-9]+$ && "$secs" =~ ^[0-9]+$ ]] && (( cap > 0 && secs * 10 > cap * 9 )) || return 1
-    out+="${out:+; }$f tree>${cap}s trunk=${secs}s/${cap}s"
+    echo "$f ${cap:-?} ${secs:-?}"
   done <<<"$3"
+}
+
+# INCONCLUSIVE (SPL-8278): the tree's only failures are files the iac runner
+# killed on their per-test cap, and trunk's re-run of those files passed in
+# 90% of the cap or less, or printed no time. A timeout is not compared like
+# a failure: the tree run did not finish, so trunk finishing them proves
+# nothing about the lane (c-660, SPL-7844, under a box load cordon:
+# check-pre-push-e2e.tst.sh >120 s and utl-suite.tst.sh >300 s, trunk 113 s
+# and 243 s, no assertion failing, read "a NEW failure your commits
+# introduce"; c-001 ruling 1119d4f1). Prints "f tree>Cs trunk=Ns/Cs[; ...]" (trunk=?s when trunk
+# printed no time); 1 = some item is not a timeout, so the compare decides.
+_pp_timeout_times() {  # <tree-out> <base-out> <tree-sig>
+  local f cap secs out="" times
+  times="$(_pp_kill_times "$1" "$2" "$3")" || return 1
+  while read -r f cap secs; do
+    out+="${out:+; }$f tree>${cap}s trunk=${secs}s/${cap}s"
+  done <<<"$times"
   printf '%s' "$out"
+}
+# The verdict: FAIL, the push is refused like any timed-out part ("not
+# proven your break", _pp_timed_out), never cached; the log names both times
+# and the box load (load1 on nproc, the reading the budgets were scaled by)
+# and says re-run the gate. Never "a NEW failure your commits introduce".
+_pp_inconclusive() {  # <label> <part> <secs> <note> <base sha> <times>
+  local l1 np; _pp_load_read; read -r l1 np <<<"$_PP_LOAD"
+  _pp_record "$1 (TIMED OUT, INCONCLUSIVE: not proven your break)" "FAIL" "$3"; _PP_FAILED=$((_PP_FAILED + 1))
+  [[ -n "$2" ]] && _pp_verdict "$2" INCONCLUSIVE "$3" "$4 TIMED OUT trunk=${5##* }-green $6 load1=$l1 nproc=$np"
+  do_log "FATAL pre-push: INCONCLUSIVE $1 ($4) -- only files killed on their per-test cap on your tree, and $5 finished them ($6) at load1 $l1 on $np cores: a timeout is not compared like a failure, so this is box load or a slow test, not proven your break; re-run the gate"
+  return 0
 }
 
 # A go test that hits its -timeout panics "panic: test timed out after <d>"

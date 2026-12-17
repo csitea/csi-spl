@@ -41,6 +41,15 @@
 # killed and the claim released. SPAWN_START_CHECK=0 skips it (the
 # rotation and the agent restart run their own after the pid is known).
 #
+# LAUNCHER REFUSED (SPL-8103): the launcher in the pane writes one line to
+# SPAWN_START_FILE (<spool>/<ID>/lifetime/start.txt): "launched" before it
+# execs the CLI, or "refused: <why>" when it stops on an ERROR (_sp_fail),
+# which keeps the pane open on a shell. That line ends the start check at
+# once; a kind with no input-box check waits for it when it is a spawn request
+# (SPAWN_ASK_ID), up to SPAWN_START_CHECK_WAIT. A refusal exits 19 with no
+# "<ID> <PANE>" line: a spawn request's window is killed and its claim
+# released (the placer puts the ask back in line), a hand spawn's window stays.
+#
 # Exit: 0 ok, 2 usage, 3 id taken, 4 tmux printed no pane id, the new pane
 # is gone before its seed, or it ended during the start check (all three
 # release the claim), 5 no session,
@@ -60,7 +69,8 @@
 # (spawn-remote exit 16: no exit 8 and no start here instead), 17 the
 # CLI does not take the cnf model (MODEL REFUSED, spec 184 section 11), 18
 # WORKDIR is in a git checkout the box user's git refuses to read (GIT
-# REFUSED below, SPL-7907: nothing claimed, no window).
+# REFUSED below, SPL-7907: nothing claimed, no window), 19 the launcher
+# refused the start in its pane (_sp_fail, LAUNCHER REFUSED below, SPL-8103).
 # Only c-001, c-002 and c-003 (any box), or a
 # shell with no agent id, may spawn. The id is the caller's SPOOL_AGENT_ID
 # or MCP_BOT_AGENT_ID, else the window or registry row of $TMUX_PANE, else
@@ -795,7 +805,7 @@ sw_issue() {  # WORKDIR BRIEF
 # and the notice strip's .pokes of a window that died in the start check).
 sw_release_claim() {
   [ "$DRY" = 1 ] || [ "${SPAWN_REUSE_ID:-0}" = 1 ] || [ "$SW_FIXED_KEPT" = 1 ] && return 0
-  rm -f "${SPOOL_ROOT}/${TITLE}/lifetime/issue" 2>/dev/null
+  rm -f "${SPOOL_ROOT}/${TITLE}/lifetime/issue" "${SPOOL_ROOT}/${TITLE}/lifetime/start.txt" 2>/dev/null
   rm -rf "${SPOOL_ROOT:?}/${TITLE:?}/.pokes" 2>/dev/null
   rmdir "${SPOOL_ROOT}/${TITLE}/inbox" "${SPOOL_ROOT}/${TITLE}/outbox" "${SPOOL_ROOT}/${TITLE}/archive" \
     "${SPOOL_ROOT}/${TITLE}/lifetime" "${SPOOL_ROOT}/${TITLE}" 2>/dev/null || true
@@ -951,11 +961,16 @@ sw_pane_cmd() {  # ARGS... -> cmd
   local v envs=()
 for v in SPOOL_ROOT SPOOL_BOX_USER SPOOL_DESK_USER SPOOL_AGENT_USER SPOOL_RUN_AS_AGENT SPOOL_TMUX_SOCKET \
          SPOOL_BOX_TAG SPOOL_ORCHESTRATOR_ID SPOOL_BIN CLAUDE_BIN SPAWN_CLAUDE_CONFIG_DIR SPAWN_CLAUDE_EXTRA_FLAGS GROK_BIN AGY_BIN QWEN_BIN MISTRAL_BIN CODEX_BIN SPOOL_MISTRAL_MAX_PRICE SPAWN_GIT_IDENTITY \
-         SPAWN_TASK_KIND SPAWN_MODEL SPAWN_MODEL_MAP SPOOL_AGENT_MODEL_CNF SPAWN_REUSE_ID SPAWN_REQUESTER SPAWN_LANE_SCOPE SPAWN_LANE_FILES SPAWN_LANE_TOPIC SPAWN_PROMPT_HEAD_FILE LANE_FLEET LANE_ENV LANE_TENANT LANE_DESK_BOX; do
+         SPAWN_TASK_KIND SPAWN_MODEL SPAWN_MODEL_MAP SPOOL_AGENT_MODEL_CNF SPAWN_REUSE_ID SPAWN_REQUESTER SPAWN_LANE_SCOPE SPAWN_LANE_FILES SPAWN_LANE_TOPIC SPAWN_PROMPT_HEAD_FILE SPAWN_START_FILE LANE_FLEET LANE_ENV LANE_TENANT LANE_DESK_BOX; do
     [ -n "${!v:-}" ] && envs+=("$v=${!v}")
 done
   printf -v cmd '%q ' env "${envs[@]}" bash "$LAUNCHER" "$TITLE" "$@"
 }
+# SPL-8103: the launcher's start line (spawn-core.inc.sh _sp_start_mark):
+# "launched" before it execs the CLI, or "refused: <why>" from _sp_fail.
+SPAWN_START_FILE="${SPOOL_ROOT}/${TITLE}/lifetime/start.txt"
+rm -f "$SPAWN_START_FILE" 2>/dev/null || true
+export SPAWN_START_FILE
 sw_pane_cmd "$@"
 
 # The pane id is the first line that IS one: an after-new-window hook that
@@ -1010,6 +1025,47 @@ if [ "${SPOOL_SHOW_PANE:-auto}" != 0 ]; then
   fi
 fi
 
+sw_gone() { [ "$("${SPOOL_TM[@]}" display-message -p -t "$1" '#{pane_dead}' 2>/dev/null || echo 1)" = 1 ]; }
+# SPL-8103: the launcher's refusal (_sp_fail), written at or after SW_START;
+# prints its why, returns 1 when there is none. The pane outlives it on a
+# shell for a human, so no pane_dead and no exit code would ever say so.
+sw_start_refused() {
+  local f="$SPAWN_START_FILE" l
+  [ "$(stat -c %Y "$f" 2>/dev/null || echo 0)" -ge "$SW_START" ] || return 1
+  l="$(head -n1 "$f" 2>/dev/null)"
+  [[ "$l" == "refused: "* ]] || return 1
+  printf '%s\n' "${l#refused: }"
+}
+# A refused start exits 19 with no "<ID> <PANE>" line. A spawn request
+# (SPAWN_ASK_ID) has its window killed and the claim released, so the placer
+# puts the ask back in line with the why in its log, instead of closing it as
+# placed. A hand spawn keeps its window, the ERROR on it, for a human.
+sw_start_refuse() {
+  local why tail
+  why="$(sw_start_refused)" || return 0
+  if [ -n "${SPAWN_ASK_ID:-}" ]; then
+    "${SPOOL_TM[@]}" kill-window -t "$pane" 2>/dev/null || true
+    sw_release_claim
+    tail="its window is stopped and the claim on ${TITLE} released; ask ${SPAWN_ASK_ID:0:8} goes back in line (SPL-8103)"
+  else
+    tail="its window is kept for a human (SPL-8103)"
+  fi
+  echo "spawn-window: REFUSED ${TITLE} ${pane}: the launcher refused the start: ${why}; ${tail}" >&2
+  exit 19
+}
+# A launcher with no input-box check (every kind but claude and codex) is
+# watched for its start line, up to SPAWN_START_CHECK_WAIT, for a spawn
+# request only: the placer reads this exit code. Its pane ending stops the
+# wait; no line in time is no refusal, as before.
+sw_start_wait() {  # PANE WAIT
+  local end=$(( $(date -u +%s) + $2 ))
+  until [ -s "$SPAWN_START_FILE" ] && [ "$(stat -c %Y "$SPAWN_START_FILE" 2>/dev/null || echo 0)" -ge "$SW_START" ]; do
+    sw_gone "$1" && return 0
+    [ "$(date -u +%s)" -lt "$end" ] || return 0
+    sleep "${START_CHECK_POLL:-1}"
+  done
+}
+
 # "<ID> <PANE>" goes out only once the start check has not failed the spawn:
 # the od pool, the claude handover and the peer restart grep it without
 # reading the exit code, so a pane that ended must never print it (SPL-2627).
@@ -1022,8 +1078,10 @@ if { [ "$KIND" = claude ] || [ "$KIND" = codex ]; } && [ "${SPAWN_START_CHECK:-1
   # shellcheck source=../lib/start-check.inc.sh
   . "$HERE/../lib/start-check.inc.sh"
   sw_capture() { "${SPOOL_TM[@]}" capture-pane -p -e -t "$1" 2>/dev/null; }
-  sw_gone() { [ "$("${SPOOL_TM[@]}" display-message -p -t "$1" '#{pane_dead}' 2>/dev/null || echo 1)" = 1 ]; }
-  why="$(spool_start_check "$pane" "${SPAWN_START_CHECK_WAIT:-45}" sw_capture sw_gone)"; rc=$?
+  # a refused launcher ends the check at once, as a gone pane does (SPL-8103)
+  sw_gone_or_refused() { sw_start_refused >/dev/null || sw_gone "$1"; }
+  why="$(spool_start_check "$pane" "${SPAWN_START_CHECK_WAIT:-45}" sw_capture sw_gone_or_refused)"; rc=$?
+  sw_start_refuse
   # spec 184 section 11: the CLI quit with a model on its line -> refused.
   sw_model_quit "$rc" "$why"
   # The pane ended or tmux went away: no session will ever ack, a failed
@@ -1035,7 +1093,10 @@ if { [ "$KIND" = claude ] || [ "$KIND" = codex ]; } && [ "${SPAWN_START_CHECK:-1
     echo "spawn-window: ${TITLE} ${pane}: ${why} (start check); the claim on ${TITLE} is released" >&2
     exit 4
   fi
+elif [ -n "${SPAWN_ASK_ID:-}" ] && [ "${SPAWN_START_CHECK:-1}" != 0 ]; then
+  sw_start_wait "$pane" "${SPAWN_START_CHECK_WAIT:-45}"
 fi
+sw_start_refuse
 
 # A START FAIL of a spawn request (SPAWN_ASK_ID) puts the ask back in line
 # (sw_ask_release, or the placer's re-queue): its session is stopped here, by

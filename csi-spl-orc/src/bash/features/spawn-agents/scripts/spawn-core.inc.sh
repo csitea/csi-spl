@@ -96,10 +96,21 @@ _sp_live() { [ "${SPAWN_DRY_RUN:-0}" != 1 ]; }
 SPAWN_EXIT_RULE="When your task is verified done: send your result, then stay idle and answer send-backs. Run /exit-clean (the exit-clean skill) ONLY on a spool message on your task whose body starts with ACCEPTED (dispatch holder or spawner), never on your own done. While waiting, never schedule your own poll (vendor loop, /loop, cron, sleep): the spool poke wakes you."
 _sp_plan() { _sp_live || printf 'PLAN %-10s %s\n' "$1" "$2"; }
 
+# SPAWN_START_FILE (set by spawn-window.sh, SPL-8103): the launcher writes one
+# line there, "launched" just before it execs the CLI, or "refused: <why>" from
+# _sp_fail. The pane outlives a refusal (the shell below), so its exit code
+# never reaches spawn-window; this line does, and the start fails there
+# instead of reading as placed. Unset (a hand-run launcher): nothing written.
+_sp_start_mark() {
+  [ -n "${SPAWN_START_FILE:-}" ] && _sp_live || return 0
+  { mkdir -p "${SPAWN_START_FILE%/*}" && printf '%s\n' "${1//$'\n'/ }" >"$SPAWN_START_FILE"; } 2>/dev/null || true
+}
+
 # A live window stays open on its error so a human can read it; a dry run
 # fails like any other command.
 _sp_fail() {
   echo "ERROR: $*" >&2
+  _sp_start_mark "refused: $*"
   if _sp_live; then exec env HISTSIZE=-1 HISTFILESIZE=-1 BASHOPTS=histappend bash --norc; fi
   exit 1
 }
@@ -1035,6 +1046,7 @@ spawn_launch_session() {
   echo "   ${RESTORE}<${SPAWN_RESUME_ID}>'"
   echo "════════════════════════════════════════════════════════════════════"
   echo
+  _sp_start_mark launched
   spool_agent_exec "$LAUNCH"
 
   echo

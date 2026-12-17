@@ -34,6 +34,7 @@ pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 T=$(mktemp -d)
 trap 'rm -rf "${T:?}"' EXIT
+export REVIEW_READY_LAST="$T/review-ready-last"  # never the live per-agent record
 command -v yq >/dev/null || { echo "FAIL: yq is required (the real hygiene sweep reads the workflow with it)"; exit 1; }
 
 # The fixture gate (see Purpose). Each call: one line in $T/calls.

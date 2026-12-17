@@ -751,19 +751,27 @@ under a running gate. Hand claims, the queue and the cap: `cd csi-spl-orc &&
 [land slot](../../specs/016-spool-testability/land-slot-2026-12-10.md). Test:
 `csi-spl-orc/src/bash/tests/spl-land-slot.tst.sh`.
 
-One land at a time, fleet-wide (SPL-8236, owner order 2026-12-16, poll
-e8c4a026 A): cnf `env.prepush.land_concurrency` 1 turns that slot into the
+The land lock (SPL-8236, owner order 2026-12-16, poll e8c4a026 A; per box
+since SPL-8302): cnf `env.prepush.land_concurrency` 1 turns that slot into the
 land lock for every push to master. The worker claims its place in line
 (`refs/land-slot/<NNNNNN>`) at its first try, before its fetch, rebase and
-gate, logs `land lock (land_concurrency 1, SPL-8236): in line as land slot
-<NNNNNN>`, waits until every claim ahead of it ended (`waiting for the land
-slot ...`), then rebases onto the master the last land left, gates and
+gate, logs `land lock (land_concurrency 1, SPL-8236; <N> of this box at a
+time, SPL-8302): in line as land slot <NNNNNN>`, waits until its place in its
+box's line is free (`waiting for the land slot ...`), then rebases onto the
+master the last land left, gates and
 pushes, and releases at its verdict. A claim of the same lane that is still
 live (a run that died) is reused, not doubled. A dead holder's claim ends at
 its cap (`LAND_SLOT_CAP_MIN`, 60 min). The value is read from the cnf on
 `origin/master`, so every box follows the one on master; `LAND_CONCURRENCY`
 wins for one run, `0` = off (git is the lock, as SPL-7958), 2 or more is
-read as 1 with a WARN. A `review/*` push never takes it. Measured before it:
+read as 1 with a WARN. A `review/*` push never takes it. Each box has its
+own line (SPL-8302, owner HUM-10 t1 feb11733, msgs eb8d2b60, 7f795690):
+`env.prepush.land_concurrency_by_box.<box>` of its lands run at once (sat 3,
+the other two desk boxes 4 and 5; a box not listed 1), FIFO within the box,
+the boxes side by side. A key is the box tag the claims carry,
+`box-<first 8 hex of sha256(box name)>`, or a box name the repo may carry;
+`./run -a do_spl_land_slot` shows the schedule the same way. One fleet-wide
+line had made 1.8 landings an hour against 3.50 before it. Measured before it:
 one box ran 6 land pushes at once on 3 gate slots and landed none in 1 h 40
 min (2026-12-16); the why: [spec 206](../../specs/206-delivery-throughput/spec.md)
 section 3a. Test: `csi-spl-orc/src/bash/tests/spl-land-lock.tst.sh`.

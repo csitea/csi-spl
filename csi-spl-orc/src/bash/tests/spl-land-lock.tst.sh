@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
-# Purpose: the land lock (SPL-8236, cnf env.prepush.land_concurrency): one land
-# at a time, fleet-wide. do_spl_push_master's worker on a temp bare origin whose
+# Purpose: the land lock (SPL-8236, cnf env.prepush.land_concurrency): N lands
+# of one box at a time (SPL-8302, cnf env.prepush.land_concurrency_by_box, 1 for
+# a box not listed). do_spl_push_master's worker on a temp bare origin whose
 # master carries a cnf with land_concurrency 1, two lane clones and a stub
 # pre-push hook (the check) whose mode a file per lane selects.
 #   1. the setting: read from origin/master's cnf (1); LAND_CONCURRENCY wins
@@ -14,6 +15,12 @@
 #      waits, then lands once A's claim reached its cap; A's claim has no done
 #   4. off: LAND_CONCURRENCY=0, or a master with no cnf: a live claim on the
 #      remote, no wait; a review/ branch never claims
+#   5. per box: master's cnf gives the box 3 (land_concurrency_by_box, by box
+#      name): 3 land pushes of that box claim, and their 3 checks run at the
+#      same time; all 3 land. (2 claims of one box under 1: case 2.)
+#      RED CONTROL: SPL_LAND_LOCK_LIB=<spl-push-master.func.sh before SPL-8302>
+#      with SPL_LAND_SLOT_LIB=<spl-land-slot.func.sh before SPL-8302> -> 5
+#      FAILS (one check at a time).
 #   RED CONTROL: SPL_LAND_LOCK_LIB=<spl-push-master.func.sh before SPL-8236>
 #   -> 1, 2 and 3 FAIL (no _spl_push_master_land_conc; B never waits, its check
 #   runs while A's holds).
@@ -26,13 +33,13 @@ fails=0
 unset AGENT_ID PUSH_REMOTE PUSH_BRANCH PUSH_RETRIES PUSH_CMD PUSH_WORKTREE PUSH_STATE_DIR \
   PUSH_GIT_NAME PUSH_GIT_EMAIL PUSH_FETCH_SCRIPT LAND_SLOT LAND_SLOT_AFTER LAND_SLOT_CAP_S \
   LAND_SLOT_CAP_MIN LAND_SLOT_POLL_S LAND_SLOT_WAIT_MAX_S LAND_SLOT_NOW LAND_SLOT_CMD \
-  LAND_SLOT_AGENT LAND_SLOT_SEQ LAND_SLOT_REMOTE LAND_CONCURRENCY PUSH_LAND_CONC
+  LAND_SLOT_AGENT LAND_SLOT_SEQ LAND_SLOT_REMOTE LAND_CONCURRENCY PUSH_LAND_CONC LAND_SLOT_BOX_CAPS
 export IN_ORC_RUN="spl-push-master spl-land-slot"
 if [ -n "${SPL_LAND_LOCK_LIB:-}" ]; then
   # the red control: the worker under test is that copy, in place of the tree's
   mkdir -p "$T/orc/src/bash/run" "$T/orc/src/bash/features/spawn-agents"
   cp -r "$PROJ_ROOT/lib" "$T/orc/"; cp -r "$PROJ_ROOT/src/bash/features/spawn-agents/scripts" "$PROJ_ROOT/src/bash/features/spawn-agents/lib" "$T/orc/src/bash/features/spawn-agents/"
-  cp "$PROJ_ROOT/src/bash/run/spl-land-slot.func.sh" "$T/orc/src/bash/run/"; cp "$SPL_LAND_LOCK_LIB" "$T/orc/src/bash/run/spl-push-master.func.sh"
+  cp "${SPL_LAND_SLOT_LIB:-$PROJ_ROOT/src/bash/run/spl-land-slot.func.sh}" "$T/orc/src/bash/run/spl-land-slot.func.sh"; cp "$SPL_LAND_LOCK_LIB" "$T/orc/src/bash/run/spl-push-master.func.sh"
   PROJ_ROOT="$T/orc"
 fi
 
@@ -45,7 +52,7 @@ git "${G[@]}" clone -q "$B" "$T/seed" 2>/dev/null
 mkdir -p "$T/seed/${CNF%/*}"
 printf 'env:\n  prepush:\n    gate_slots: 2\n    land_concurrency: 1 # one at a time\n' >"$T/seed/$CNF"
 git -C "$T/seed" add "$CNF" && git -C "$T/seed" "${G[@]}" commit -qm base && git -C "$T/seed" push -q origin HEAD:master
-for r in lane-a lane-b; do
+for r in lane-a lane-b lane-c; do
   git "${G[@]}" clone -q "$B" "$T/$r" 2>/dev/null
   git -C "$T/$r" config user.name lane; git -C "$T/$r" config user.email "$EM"
   git -C "$T/$r" switch -q -c "$r-branch"
@@ -67,7 +74,7 @@ echo "\$lane end \$(date +%s)" >>"$T/hook.calls"
 exit 0
 EOF
 chmod +x "$T/hooks/pre-push"
-for r in seed lane-a lane-b; do git -C "$T/$r" config core.hooksPath "$T/hooks"; done
+for r in seed lane-a lane-b lane-c; do git -C "$T/$r" config core.hooksPath "$T/hooks"; done
 git -C "$T/seed" config user.name lane; git -C "$T/seed" config user.email "$EM"
 TB="box-$(printf tb | sha256sum | cut -c1-8)"
 
@@ -160,6 +167,24 @@ commit nocnf n1
 run nocnf >/dev/null; vn="$(verdict nocnf 30)"
 grep -q '^PUSHED ' <<<"$vn" && ! logged nocnf 'waiting for the land slot' && ! logged nocnf 'in line as' \
   && pass "4. a master with no cnf: no claim, no wait" || fail "4. no cnf: $vn"
+
+# 5. per box: 3 lands of one box at once
+SNIPPET='cd "$WT" && do_spl_land_slot' in_orc WT="$T/seed" SPOOL_BOX_TAG=tb LAND_SLOT_CMD=release LAND_SLOT_SEQ="$seq4" DRY_RUN=0 >/dev/null 2>&1
+git -C "$T/seed" fetch -q origin && git -C "$T/seed" reset -q --hard origin/master
+printf '    land_concurrency_by_box:\n      tb: 3 # this test box, by name\n' >>"$T/seed/$CNF"
+git -C "$T/seed" add "$CNF" && git -C "$T/seed" "${G[@]}" commit -qm 'cnf: tb 3' && git -C "$T/seed" push -q origin HEAD:master
+rm -f "$T"/release.lane-* "$T"/worker.lane-*; : >"$T/hook.calls"
+for l in lane-a lane-b lane-c; do echo hold >"$T/mode.$l"; resync "$l"; commit "$l" "per-box-${l#lane-}"; run "$l" >/dev/null; done
+started() { [ "$(awk '$2 == "start" { n++ } END { print n + 0 }' "$T/hook.calls")" -ge 3 ]; }
+if wait_event 60 started && ! grep -q ' end ' "$T/hook.calls"; then
+  pass "5. N=3 for the box: 3 land pushes of it run their checks at the same time"
+else
+  fail "5. per box: $(cat "$T/hook.calls") | $(cat "$T/state-lane-c/log")"
+fi
+logged lane-a '3 of this box at a time' && pass "5. the claim line names the box's 3" || fail "5. log: $(grep 'land lock' "$T/state-lane-a/log")"
+touch "$T/release.lane-a" "$T/release.lane-b" "$T/release.lane-c"
+ok5=0; for l in lane-a lane-b lane-c; do v="$(verdict "$l" 120)"; grep -q '^PUSHED ' <<<"$v" && ok5=$((ok5 + 1)); done
+[ "$ok5" = 3 ] && pass "5. all 3 land" || fail "5. landed $ok5 of 3"
 
 echo "-- spl-land-lock.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

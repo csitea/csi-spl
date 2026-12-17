@@ -21,6 +21,9 @@
 # @description the OS user: claims go to the public origin, whose commit-message
 # @description hygiene refuses a box or user literal (R7 a-992 W1). show and the
 # @description wait lines print this box's own tag back as its name.
+# @description Per box (SPL-8302): with the land lock on (cnf env.prepush.land_concurrency 1 on <remote>/master),
+# @description the claims of each box tag form their own line, env.prepush.land_concurrency_by_box.<box> of them
+# @description at a time (1 for a box not listed); the lines of different boxes run side by side.
 # @param LAND_SLOT_CMD (optional) - show (default) | claim | release
 # @param LAND_SLOT_AGENT (optional) - claim: the lane, <id>@<box> (the box is hashed); default AGENT_ID@<this box>
 # @param LAND_SLOT_SEQ (optional) - release: the claim number, NNNNNN
@@ -37,6 +40,7 @@ do_spl_land_slot() {
   dir="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "FATAL LAND-SLOT: not in a git checkout"; return 1; }
   if [[ "${DRY_RUN:-1}" == 0 ]]; then dry=0; fi
   _spl_land_slot_fetch "$dir" "$remote" || { echo "FATAL LAND-SLOT: cannot fetch refs/land-slot/* from $remote"; return 1; }
+  local LAND_SLOT_BOX_CAPS; LAND_SLOT_BOX_CAPS="$(_spl_land_slot_box_caps "$dir" "$remote")"
   case "$cmd" in
     show) _spl_land_slot_show "$dir" ;;
     claim)
@@ -122,27 +126,83 @@ _spl_land_slot_rows() {
   done < <(git -C "$1" for-each-ref --format='%(refname)' 'refs/land-slot/' | sort)
 }
 
+# _spl_land_slot_box_caps <dir> <remote> - the land lock's line per box (SPL-8302,
+# owner HUM-10 t1 feb11733 msgs eb8d2b60, 7f795690: "parallel landing, BUT based
+# on the capacity of the boxes"): `per-box <box tag>=<n> ...` from <remote>/master's
+# cnf env.prepush.land_concurrency_by_box (a key is a box tag box-<8 hex> or a box
+# name, hashed here), when its land_concurrency is 1 (LAND_CONCURRENCY wins);
+# nothing when it is off. A value that is not a whole number from 1 is skipped
+# with a WARN: that box keeps 1. Every reader takes it from master, so every box
+# computes the same schedule.
+_spl_land_slot_box_caps() {
+  local rows conc k n out="per-box"
+  rows="$(git -C "$1" show "$2/master:csi-spl-cnf/csi-spl/all.env.yaml" 2>/dev/null | awk '
+    /^[^ #]/ { e = ($0 ~ /^env:/); p = 0; m = 0; next }
+    e && /^  [^ #]/ { p = ($0 ~ /^  prepush:/); m = 0; next }
+    !p || /^[ ]*(#.*)?$/ { next }
+    /^    [^ ]/ { m = ($0 ~ /^    land_concurrency_by_box:/)
+      if ($0 ~ /^    land_concurrency:[ ]*[0-9]+[ ]*(#.*)?$/) print "conc", $2
+      next }
+    m && /^      [^ ]/ { sub(/#.*/, ""); k = $1; sub(/:$/, "", k); gsub(/"/, "", k); v = $2; gsub(/"/, "", v); print "box", k, v }')"
+  conc="${LAND_CONCURRENCY:-$(awk '$1 == "conc" { print $2; exit }' <<<"$rows")}"
+  [[ "$conc" == 1 ]] || return 0
+  while read -r _ k n; do
+    [[ "$n" =~ ^[1-9][0-9]*$ ]] || { echo "$(date -u +%TZ) WARN land_concurrency_by_box.$k '$n' is not a whole number from 1: that box keeps 1" >&2; continue; }
+    [[ "$k" =~ ^box-[0-9a-f]{8}$ ]] || k="$(_spl_land_slot_boxtag "$k")"
+    out+=" $k=$n"
+  done < <(awk '$1 == "box"' <<<"$rows")
+  echo "$out"
+}
+
 # _spl_land_slot_schedule <now> - stdin: _spl_land_slot_rows; stdout per claim
 # `<seq> <start> <end> <agent> <state>`, state holder | queued | ended.
+# One line (LAND_SLOT_BOX_CAPS empty): start = max(at, end before). Per box
+# (LAND_SLOT_BOX_CAPS `per-box <tag>=<n> ...`, _spl_land_slot_box_caps): the
+# claims of one box tag form their own line, n of them at a time (1 for a box
+# not listed), FIFO; the lines of different boxes run side by side: start =
+# max(at, start of the box's claim before, the time fewer than n of the box's
+# earlier claims are still running).
 _spl_land_slot_schedule() {
-  awk -v now="$1" '
-    { at = $2; cap = $3; d = $5
-      start = (NR == 1 || at > prev) ? at : prev
-      end = start + cap
+  awk -v now="$1" -v caps="${LAND_SLOT_BOX_CAPS:-}" '
+    BEGIN { per = (caps != ""); k = split(caps, kv, " ")
+      for (i = 2; i <= k; i++) { j = index(kv[i], "="); if (j) cap[substr(kv[i], 1, j - 1)] = substr(kv[i], j + 1) + 0 } }
+    { at = $2; c = $3; d = $5
+      g = "all"; if (per) { g = $4; sub(/^[^@]*@/, "", g) }
+      n = (per && (g in cap)) ? cap[g] : 1
+      t = at; if ((g in last) && last[g] > t) t = last[g]
+      # the ends after t in the line, ascending: the (busy - n + 1)th frees a place
+      busy = 0
+      for (i = 1; i <= cnt[g]; i++) { e = ends[g, i]; if (e > t) { busy++; b[busy] = e } }
+      if (busy >= n) {
+        for (i = 2; i <= busy; i++) { e = b[i]; for (j = i - 1; j >= 1 && b[j] > e; j--) b[j + 1] = b[j]; b[j + 1] = e }
+        t = b[busy - n + 1]
+      }
+      start = t; end = start + c
       if (d != "-") { end = (d < end) ? d : end; if (end < start) end = start }
-      prev = end
+      last[g] = start; cnt[g]++; ends[g, cnt[g]] = end
       st = (end <= now || (d != "-" && (d <= now || end == start))) ? "ended" : (start <= now ? "holder" : "queued")
       print $1, start, end, $4, st }'
 }
 
-# _spl_land_slot_ahead <dir> <me> <now> - prints `<seq> <agent> <end>` of the
-# first live claim that is not <me>'s and comes before <me>'s own live claim
-# (every live claim when <me> has none); nothing when <me> may go now.
+# _spl_land_slot_ahead <dir> <me> <now> - prints `<seq> <agent> <end>` of a
+# live claim of <me>'s line (its box line under LAND_SLOT_BOX_CAPS, else the
+# one line) that is not <me>'s and comes before <me>'s own live claim: the one
+# whose end is <me>'s start, else the first; with no claim of <me>, the line's
+# first live claim. Nothing when <me> may go now (its claim holds).
 _spl_land_slot_ahead() {
-  _spl_land_slot_rows "$1" | _spl_land_slot_schedule "$3" | awk -v me="$2" '
-    done || $5 == "ended" { next }
-    $4 == me { done = 1; next }
-    { print $1, $4, $3; done = 1 }'
+  _spl_land_slot_rows "$1" | _spl_land_slot_schedule "$3" | awk -v me="$2" -v per="${LAND_SLOT_BOX_CAPS:-}" '
+    function line(a) { if (per == "") return "all"; sub(/^[^@]*@/, "", a); return a }
+    $5 == "ended" { next }
+    { n++; q[n] = $1; a[n] = $4; s[n] = $2; e[n] = $3; st[n] = $5; if ($4 == me && !m) m = n }
+    END {
+      if (m && st[m] == "holder") exit
+      g = line(me); f = 0
+      for (i = 1; i <= n && (!m || i < m); i++) {
+        if (a[i] == me || line(a[i]) != g) continue
+        if (m && e[i] == s[m]) { print q[i], a[i], e[i]; exit }
+        if (!f) f = i
+      }
+      if (f) print q[f], a[f], e[f] }'
 }
 
 # _spl_land_slot_mine <dir> <me> <now> - the number of <me>'s live claim, if any.

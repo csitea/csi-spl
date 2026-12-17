@@ -31,6 +31,14 @@
 #  10. prune: a claim capped (never released) over 24 h ago is deleted
 #  11. mawk traditional awk (no {n} regex intervals): claim still picks the
 #      next slot above existing refs/land-slot/NNNNNN claims
+#  12. per box (SPL-8302, LAND_SLOT_BOX_CAPS): 2 claims of one box under N=1
+#      wait one for the other; 3 claims of a box under N=3 hold at once, the
+#      4th waits for the first end; another box's claims hold side by side;
+#      _spl_land_slot_ahead names the claim that frees the place; the caps
+#      come from origin/master's cnf (a box name hashed, a tag kept, a bad
+#      value skipped with a WARN), none when land_concurrency is 0. RED
+#      CONTROL: the one-line schedule (no caps) queues the 2nd..4th claim of
+#      the box and the other box's claims behind them.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -39,7 +47,7 @@ fails=0
 unset AGENT_ID PUSH_REMOTE PUSH_BRANCH PUSH_RETRIES PUSH_CMD PUSH_WORKTREE PUSH_STATE_DIR \
   PUSH_GIT_NAME PUSH_GIT_EMAIL PUSH_FETCH_SCRIPT LAND_SLOT LAND_SLOT_AFTER LAND_SLOT_CAP_S \
   LAND_SLOT_CAP_MIN LAND_SLOT_POLL_S LAND_SLOT_WAIT_MAX_S LAND_SLOT_NOW LAND_SLOT_CMD \
-  LAND_SLOT_AGENT LAND_SLOT_SEQ LAND_SLOT_REMOTE
+  LAND_SLOT_AGENT LAND_SLOT_SEQ LAND_SLOT_REMOTE LAND_CONCURRENCY LAND_SLOT_BOX_CAPS
 export IN_ORC_RUN="spl-push-master spl-land-slot"
 
 B="$T/origin.git" O="$T/other"
@@ -281,6 +289,46 @@ seq11="$(PATH="$T/trad-awk:$PATH" top_claim)"
 want11="$(printf '%06d' $((10#$seq10 + 1)))"
 [ "$rc" -eq 0 ] && [ "$seq11" = "$want11" ] && grep -q "^OK claimed land slot $want11 " <<<"$out" \
   && pass "11. traditional awk (no {n} intervals) picks $want11 above $seq10" || fail "11. trad-awk (rc $rc, seq11='$seq11' want '$want11'): $out"
+
+# 12. per box
+rows12="$(printf '%s\n' '000001 100 50 a@box-aaaaaaaa -' '000002 101 50 b@box-aaaaaaaa -' '000003 102 50 c@box-aaaaaaaa -' \
+  '000004 103 50 d@box-aaaaaaaa -' '000005 104 50 x@box-bbbbbbbb -' '000006 105 50 y@box-bbbbbbbb -')"
+sched12() { SNIPPET='_spl_land_slot_schedule 120' in_orc "$@" <<<"$rows12"; }
+out="$(sched12 LAND_SLOT_BOX_CAPS='per-box box-aaaaaaaa=3')"
+want='000001 100 150 a@box-aaaaaaaa holder
+000002 101 151 b@box-aaaaaaaa holder
+000003 102 152 c@box-aaaaaaaa holder
+000004 150 200 d@box-aaaaaaaa queued
+000005 104 154 x@box-bbbbbbbb holder
+000006 154 204 y@box-bbbbbbbb queued'
+[ "$out" = "$want" ] && pass "12. N=3: 3 claims of a box hold at once, the 4th waits for the first end; box b (not listed, 1) holds beside them, its 2nd waits" \
+  || fail "12. N=3: $out"
+out="$(sched12 LAND_SLOT_BOX_CAPS='per-box' | awk '$4 ~ /@box-aaaaaaaa$/ { print $1, $2, $5 }')"
+[ "$out" = "$(printf '%s\n' '000001 100 holder' '000002 150 queued' '000003 200 queued' '000004 250 queued')" ] \
+  && pass "12. N=1 (box not listed): 2 claims of one box wait one for the other" || fail "12. N=1: $out"
+out="$(sched12 | awk '$5 == "holder" { n++ } END { print n + 0 }')"
+[ "$out" = 1 ] && pass "12. red control: one line (no caps) holds 1 claim of the 6" || fail "12. red control: $out holders"
+out="$(printf '%s\n' '000001 100 50 a@box-aaaaaaaa 110' '000002 101 50 b@box-aaaaaaaa -' '000003 102 50 c@box-aaaaaaaa -' |
+  SNIPPET='_spl_land_slot_schedule 120' in_orc LAND_SLOT_BOX_CAPS='per-box box-aaaaaaaa=2' | awk '{ print $2, $5 }' | tr '\n' ' ')"
+[ "$out" = "100 ended 101 holder 110 holder " ] && pass "12. a release frees its place at once: the 3rd claim holds from the done time" || fail "12. release: $out"
+ahead12() { SNIPPET='_spl_land_slot_rows() { cat; }; _spl_land_slot_ahead x "$ME" 120' in_orc ME="$1" "${@:2}" <<<"$rows12"; }
+[ -z "$(ahead12 c@box-aaaaaaaa LAND_SLOT_BOX_CAPS='per-box box-aaaaaaaa=3')" ] && [ -z "$(ahead12 x@box-bbbbbbbb LAND_SLOT_BOX_CAPS='per-box box-aaaaaaaa=3')" ] \
+  && [ "$(ahead12 d@box-aaaaaaaa LAND_SLOT_BOX_CAPS='per-box box-aaaaaaaa=3')" = "000001 a@box-aaaaaaaa 150" ] \
+  && [ "$(ahead12 y@box-bbbbbbbb LAND_SLOT_BOX_CAPS='per-box box-aaaaaaaa=3')" = "000005 x@box-bbbbbbbb 154" ] \
+  && pass "12. ahead: the 3rd claim and the other box's 1st go now; the 4th waits for the claim whose end frees its place" \
+  || fail "12. ahead: c '$(ahead12 c@box-aaaaaaaa LAND_SLOT_BOX_CAPS='per-box box-aaaaaaaa=3')' d '$(ahead12 d@box-aaaaaaaa LAND_SLOT_BOX_CAPS='per-box box-aaaaaaaa=3')'"
+[ "$(ahead12 x@box-bbbbbbbb)" = "000004 d@box-aaaaaaaa 300" ] && pass "12. red control: one line, the other box's claim waits behind box a's" || fail "12. one line ahead: $(ahead12 x@box-bbbbbbbb)"
+C12="$T/caps12"; git "${G[@]}" init -q --bare "$C12.git"; git "${G[@]}" clone -q "$C12.git" "$C12" 2>/dev/null
+mkdir -p "$C12/csi-spl-cnf/csi-spl"
+printf 'env:\n  other:\n    land_concurrency_by_box:\n      boxq: 9\n  prepush:\n    land_concurrency: 1\n    # why\n    land_concurrency_by_box:\n      boxa: 3 # crowded\n      "box-0123abcd": 4\n      boxz: 0\n      boxbad: lots\n    slot_skip:\n      p50_s: 30\n' \
+  >"$C12/csi-spl-cnf/csi-spl/all.env.yaml"
+git -C "$C12" add -A && git -C "$C12" "${G[@]}" commit -qm cnf && git -C "$C12" push -q origin HEAD:master && git -C "$C12" fetch -q origin
+caps12() { SNIPPET='_spl_land_slot_box_caps "$WT" origin' in_orc WT="$C12" "$@" 2>&1; }
+TA="box-$(printf boxa | sha256sum | cut -c1-8)"
+out="$(caps12)"
+[ "$(tail -n 1 <<<"$out")" = "per-box $TA=3 box-0123abcd=4" ] && grep -q "WARN land_concurrency_by_box.boxz '0'" <<<"$out" && grep -q "WARN land_concurrency_by_box.boxbad 'lots'" <<<"$out" \
+  && pass "12. caps from origin/master's cnf: a box name hashed ($TA), a tag kept, 0 and 'lots' skipped with a WARN, another section's map ignored" || fail "12. caps: $out"
+[ -z "$(caps12 LAND_CONCURRENCY=0)" ] && pass "12. land_concurrency 0: no caps (one line)" || fail "12. caps off: $(caps12 LAND_CONCURRENCY=0)"
 
 echo "-- spl-land-slot.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

@@ -599,21 +599,35 @@ Why one land at a time lands faster:
    queues each one again between its parts.
 
 **May run in parallel:** writing code, a lane's own check before review,
-reviews: they do not change master. **Runs in a line:** landing. One line
-for the **whole fleet**, not per box: every box pushes to the same master,
-so a land on one box makes a land check on another box stale too.
+reviews: they do not change master. **Runs in a line:** landing, one line
+**per box** since SPL-8302, a few lands of a box at a time.
+
+The one fleet-wide line (SPL-8236, 2026-12-16) cut the landings: 3.50 an
+hour before it, 1.8 after, a median wait in line of 230 min, and 8.2 of
+13.6 slot-hours held by lands that were refused or died (c-576, msg
+`8791e088`). The owner then ordered (HUM-10, t1 `feb11733`, msgs
+`eb8d2b60`, `7f795690`, 2026-12-17): "we had to turn on the parallel
+landing, BUT based on the capacity of the boxes - 2-3 for sat ..." and "so
+turn it on now". So each box has its own line and lets N of its lands run
+at once: sat 3, the other two desk boxes 4 and 5 (the top of each of the
+owner's ranges), a box not listed 1; the lines of different boxes run side
+by side. The cost is reason 2 above: a land on one box can make a parallel
+land check stale, which is then refused, rebased and checked again; the cap
+keeps a box's own load (reasons 1 and 3) at what it can carry.
 
 The two settings (cnf `env.prepush`, SPL-8236):
 
 | setting | value | what it does | code |
 |---|---|---|---|
 | `gate_slots_auto`, `cpus_per_check`, `ram_gb_per_check`, `gate_slots_max` | true, 5, 8, 4 | a box with no count of its own runs `max(1, min(CPUs / 5, free RAM GB / 8))` checks at once, at most 4 | `gate_slot_count` in `csi-spl-iac/lib/bash/funcs/gate-slot.func.sh`; test `gate-slot-auto.tst.sh` |
-| `land_concurrency` | 1 | a push to master takes the land lock (`refs/land-slot/*` on origin) at its first try, before its fetch, rebase and gate, waits until every claim ahead of it ended (FIFO) and keeps it to its verdict; a dead holder's claim ends at its cap (60 min); 0 = off | `_spl_push_master_lock_*` in `csi-spl-orc/src/bash/run/spl-push-master.func.sh`; test `spl-land-lock.tst.sh` |
+| `land_concurrency` | 1 | a push to master takes the land lock (`refs/land-slot/*` on origin) at its first try, before its fetch, rebase and gate, waits until its place in its box's line is free (FIFO per box) and keeps it to its verdict; a dead holder's claim ends at its cap (60 min); 0 = off | `_spl_push_master_lock_*` in `csi-spl-orc/src/bash/run/spl-push-master.func.sh`; test `spl-land-lock.tst.sh` |
+| `land_concurrency_by_box` | sat 3, the other desk boxes 4 and 5 | SPL-8302: N lands of that box at a time, keyed by the box tag a claim carries (`box-<first 8 hex of sha256(box name)>`) or a box name the repo may carry; a box not listed: 1 | `_spl_land_slot_box_caps`, `_spl_land_slot_schedule` in `csi-spl-orc/src/bash/run/spl-land-slot.func.sh`; tests `spl-land-slot.tst.sh` 12, `spl-land-lock.tst.sh` 5 |
 
 The lock is the land slot's git ref, not a hub lease: every box already
 shares origin, a land needs it anyway, and the claim, the FIFO order, the
 cap and the release exist and are tested (`spl-land-slot.tst.sh`). Its value
-is read from origin/master's cnf, so every box follows the one on master.
+is read from origin/master's cnf, so every box follows the one on master and
+every reader computes the same per-box schedule from the claims.
 It replaces SPL-7958's "git is the lock" (2026-12-14) for lands on master;
 F3's train, when it lands, is the one holder of that line for its N lanes.
 

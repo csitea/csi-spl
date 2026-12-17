@@ -54,7 +54,8 @@
 # @description and releases it at its verdict. spec 016 land-slot-2026-12-10.md.
 # @description The land lock (SPL-8236): with cnf env.prepush.land_concurrency 1 on <remote>/master (LAND_CONCURRENCY
 # @description wins), a push to master claims the same slot at its first try, before its fetch, rebase and gate,
-# @description waits until every claim ahead of it ended (FIFO, fleet-wide) and keeps it to its verdict.
+# @description waits until its place in its box's line is free (FIFO per box, cnf env.prepush.land_concurrency_by_box
+# @description lands of one box at a time, 1 for a box not listed; boxes side by side, SPL-8302) and keeps it to its verdict.
 # @description Before each push it runs the deploy-gate itself, with the hook's env (SPL-7697): the gate-slot wait
 # @description happens with no connection open (GitHub closed an idle one at ~311 s, git died 141 after a green
 # @description gate) and the hook finds the tree passed; a red gate, or a HEAD that is no longer the sha after
@@ -406,7 +407,7 @@ _spl_push_master_git_push() {
   printf '%s\n' "$tok" >"$PUSH_STATE/push.token"
   # The land-slot knobs stay with the worker: the hook's orc tests never see them (R7 N1).
   env -u LAND_SLOT -u LAND_SLOT_AFTER -u LAND_SLOT_CAP_S -u LAND_SLOT_CAP_MIN -u LAND_SLOT_POLL_S \
-    -u LAND_SLOT_WAIT_MAX_S -u LAND_SLOT_FETCH_FAILS -u LAND_SLOT_NOW -u PUSH_LANE -u LAND_CONCURRENCY -u PUSH_LAND_CONC \
+    -u LAND_SLOT_WAIT_MAX_S -u LAND_SLOT_FETCH_FAILS -u LAND_SLOT_NOW -u PUSH_LANE -u LAND_CONCURRENCY -u PUSH_LAND_CONC -u LAND_SLOT_BOX_CAPS \
     SPL_GATE_SLOT_PRIO="$prio" SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" git push "$1" "${4:-HEAD}:refs/heads/${2#refs/heads/}" >"$3" 2>&1; rc=$?
   rm -f "$PUSH_STATE/push.token"
   return "$rc"
@@ -625,6 +626,13 @@ _spl_push_master_slot_wait() {
 # The value is read from <remote>/master's cnf, so every box follows the one
 # on master; LAND_CONCURRENCY wins, for one run. 0 = off (git is the lock,
 # SPL-7958); 2 or more is not supported: a WARN, read as 1.
+# Per box since SPL-8302 (owner HUM-10 t1 feb11733, msgs eb8d2b60, 7f795690:
+# "parallel landing, BUT based on the capacity of the boxes"): one line was
+# 1.8 landings/h against 3.50 before it, the median wait 230 min (msg
+# 8791e088). The claims of each box (its hashed tag) form their own line, cnf
+# env.prepush.land_concurrency_by_box.<box> lands at a time (1 for a box not
+# listed, _spl_land_slot_box_caps), and the lines of different boxes run side
+# by side.
 
 # _spl_push_master_land_conc <remote> - the land concurrency (see above).
 _spl_push_master_land_conc() {
@@ -645,7 +653,8 @@ _spl_push_master_land_conc() {
 _spl_push_master_lock_on() {
   [[ "$2" == master && -n "${PUSH_LANE:-}" ]] || return 1
   [[ -n "${PUSH_LAND_CONC:-}" ]] || PUSH_LAND_CONC="$(_spl_push_master_land_conc "$1")"
-  [[ "$PUSH_LAND_CONC" == 1 ]] && _spl_push_master_slot_lib
+  [[ "$PUSH_LAND_CONC" == 1 ]] && _spl_push_master_slot_lib || return 1
+  LAND_SLOT_BOX_CAPS="$(LAND_CONCURRENCY=1 _spl_land_slot_box_caps "$PUSH_WT" "$1")"
 }
 
 # _spl_push_master_lock_claim <remote> - this run's claim: kept across tries,
@@ -658,7 +667,8 @@ _spl_push_master_lock_claim() {
   if [[ -z "$PUSH_SLOT_SEQ" ]]; then
     PUSH_SLOT_SEQ="$(_spl_land_slot_claim "$PUSH_WT" "$1" "$PUSH_LANE" "$(git rev-parse HEAD)")" || { PUSH_SLOT_SEQ=""; return 1; }
   fi
-  echo "$(date -u +%TZ) land lock (land_concurrency 1, SPL-8236): in line as land slot $PUSH_SLOT_SEQ"
+  local n; n="$(tr ' ' '\n' <<<"$LAND_SLOT_BOX_CAPS" | awk -F= -v b="${PUSH_LANE##*@}" '$1 == b { print $2 }')"
+  echo "$(date -u +%TZ) land lock (land_concurrency 1, SPL-8236; ${n:-1} of this box at a time, SPL-8302): in line as land slot $PUSH_SLOT_SEQ"
 }
 
 # _spl_push_master_slot_moved <remote> <branch> <sha> - counts a refusal by a

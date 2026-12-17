@@ -7,7 +7,10 @@
 # @description another box. This action runs on that other box, where they
 # @description are. It reads this box's spool mailboxes ($SPOOL_ROOT/<id>/
 # @description {outbox,inbox,archive}, every agent dir, newer than
-# @description REVIEW_VERIFY_MAX_AGE minutes) for result / note messages
+# @description REVIEW_VERIFY_MAX_AGE minutes) and the outbox of every retired
+# @description agent ($SPOOL_ROOT/.retired/<id>.<spawned-utc>[.<n>]/outbox: a
+# @description single-use reviewer retires seconds after its PASS, before the
+# @description next run, SPL-8328) for result / note messages
 # @description holding a `review: <id>@<box> <vendor> PASS <sha> ...` line
 # @description sent by the reviewer it names (the scan review-go uses), and
 # @description verifies a line only when its reviewer (the message's from
@@ -86,8 +89,10 @@ _spl_review_verify_holder() {
 # <40-hex>` line sent by the reviewer it names: msg_id task_id from line,
 # oldest first, one row per msg_id (a message is in its sender's outbox and
 # its receiver's inbox). Read: every agent dir's outbox, inbox and archive,
-# by the delivery time its file names open with; REVIEW_VERIFY_NOW pins the
-# clock (tests). A message file: that file alone.
+# then every retired agent's outbox (agent-id-retire.sh moves the whole dir to
+# .retired/; listed last, so a dir moved during the scan is still read), by
+# the delivery time its file names open with; REVIEW_VERIFY_NOW pins the clock
+# (tests). A message file: that file alone.
 _spl_review_verify_scan() {
   { [[ -n "${SPOOL_NOTE_KINDS:-}" ]] && declare -F spool_kind_in >/dev/null; } || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
   python3 - "$1" "$SPOOL_ROOT" "${2:-}" "${REVIEW_VERIFY_NOW:-}" "result|$SPOOL_NOTE_KINDS" <<'EOF_PY'
@@ -98,15 +103,21 @@ now = dt.datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") if now else dt.datetime.no
 cut = (now - dt.timedelta(minutes=mins)).strftime("%Y%m%dT%H%M%SZ")
 files = [one] if one else []
 AGENT = re.compile(r"[acgmq]-[0-9]{3,}(@[A-Za-z0-9._-]+)?")
-for a in ([] if one else sorted(os.listdir(root))):
-    if not AGENT.fullmatch(a):
-        continue
-    for sub in ("outbox", "inbox", "archive"):
-        d = os.path.join(root, a, sub)
+GONE = re.compile(AGENT.pattern + r"\.[0-9]{8}T[0-9]{6}Z(\.[0-9]+)?")
+def take(base, name, subs):
+    for sub in subs:
+        d = os.path.join(base, name, sub)
         try:
-            files += [os.path.join(d, n) for n in os.listdir(d) if n.endswith(".json") and n[:16] >= cut]
+            files.extend(os.path.join(d, n) for n in os.listdir(d) if n.endswith(".json") and n[:16] >= cut)
         except OSError:
             pass
+for a in ([] if one else sorted(os.listdir(root))):
+    if AGENT.fullmatch(a):
+        take(root, a, ("outbox", "inbox", "archive"))
+gone = os.path.join(root, ".retired")
+for a in (sorted(os.listdir(gone)) if not one and os.path.isdir(gone) else []):
+    if GONE.fullmatch(a):
+        take(gone, a, ("outbox",))
 LINE = re.compile(r"^review: ([acgmq]-[0-9]{3,})@\S+ [a-z]+ PASS [0-9a-f]{40} ")
 rows = {}
 for f in files:
@@ -140,6 +151,7 @@ _spl_review_verify_one() {
   rid="${line#review: }" rid="${rid%%@*}"
   [[ "$line" =~ \ PASS\ ([0-9a-f]{40})\  ]] && sha="${BASH_REMATCH[1]}"
   brief="$(_spl_review_go_brief "$rid" "$mbox" "$sha" "$task" 2>/dev/null)" || brief=""
+  [[ "$mbox" != "$here" || -s "$brief" ]] || brief="$(_spl_review_verify_gone_brief "$rid")"
   if [[ -n "$brief" && -s "$brief" ]]; then
     IFS=$'\037' read -r author abox rest < <(_spl_review_go_row "$brief" "$sha" "$task" | tr '\t' '\037')
     [[ -z "${author:-}" || -n "${abox:-}" || ! -s "$SPOOL_ROOT/${author:-none}/lifetime/brief.md" ]] || abox="$here"
@@ -154,6 +166,16 @@ _spl_review_verify_one() {
   REVIEW_LINE="$line" do_spl_review_line_check >/dev/null 2>&1 || lrc=$?
   lstate="rc$lrc"; (( lrc == 0 )) && lstate=ok
   _spl_review_verify_send "$mid" "$sha" "$lstate" "$hash" "$abrief" "$log" "$dry"
+}
+
+# _spl_review_verify_gone_brief <id>: the lifetime brief of the newest retired
+# generation of <id> on this box (.retired/<id>.<spawned-utc>[.<n>]); nothing
+# when it has none. Only for a reviewer whose brief is found nowhere else.
+_spl_review_verify_gone_brief() {
+  local g
+  g="$(for g in "$SPOOL_ROOT/.retired/$1".*; do [[ -s "$g/lifetime/brief.md" ]] && printf '%s\n' "${g##*/}"; done | LC_ALL=C sort -t. -k2,2 -k3,3n | tail -1)"
+  [[ -n "$g" ]] && echo "$SPOOL_ROOT/.retired/$g/lifetime/brief.md"
+  return 0
 }
 
 # _spl_review_verify_abrief <reviewer brief> <author> <author box> <here>: the

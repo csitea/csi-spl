@@ -207,7 +207,8 @@ hand. The analysis section 2: PASS -> GO median 0.19 h, p90 4.16 h, mean
    `do_spl_review_line_check` (and reads the author brief) where the log
    and the brief are, and sends the lease holder one `review-verified:
    <msg_id> <sha> line=ok|rc<n> author-brief=<sha256 of the brief>` note
-   (relayed through the hub as every cross-box message is).
+   (relayed through the hub as every cross-box message is). A reviewer that
+   retired before the run is read too, from its `.retired/` outbox (SPL-8328).
 2. Review-go accepts that note in place of its own rc 6 / rc 7 / cross-box
    rc 3 check only when the note's spool sender (the message's `from`, as
    review-go already binds a reviewer to its message's `from`,

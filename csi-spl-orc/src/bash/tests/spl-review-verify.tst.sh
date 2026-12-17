@@ -30,6 +30,11 @@
 #        REVIEW_VERIFY_MAX_AGE is not read; one message in both the sender's
 #        outbox and a receiver's inbox -> one note; a line whose sender is not
 #        its reviewer is not read
+#    11. a reviewer that retired before the run (SPL-8328; its dir moved to
+#        .retired/<id>.<spawned>): one note, line=ok, the same author brief
+#        hash as a live one; never a second note, neither for a message
+#        verified while the reviewer was live; too old, in a retired inbox, or
+#        in a dir that is no retired generation: not read
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -212,6 +217,34 @@ else fail "10. sent=$(cat "$T/s/sent.log") log=$(cat "$VLOG" 2>/dev/null)"; fi
 run REVIEW_VERIFY_MAX_AGE=180
 [[ $(notes) == 2 ]] && grep -qF 'review-verified: 03000000-0000-4000-8000-000000000003 ' "$T/s/sent.log" &&
   pass "10. a wider REVIEW_VERIFY_MAX_AGE reads the older one" || fail "10. wide sent=$(cat "$T/s/sent.log")"
+
+# --- 11. a retired reviewer ---------------------------------------------------
+retire() { mkdir -p "$S/.retired" && mv "$S/$1" "$S/.retired/${2:-$1.20261212T110000Z}"; }
+reset
+msg 20261212T115900Z g-111 "$(line g-111)" "$M1" g-111/outbox >/dev/null
+retire g-111
+run; rc=$?
+if (( rc == 0 )) && [[ $(notes) == 1 ]] &&
+  grep -qF "review-verified: $M1 $SHA line=ok author-brief=$(hash_of "$S/c-222/lifetime/brief.md")" "$T/s/sent.log"; then
+  pass "11. a PASS in a retired reviewer's outbox: one note, line=ok, the author's brief hash"
+else fail "11. rc=$rc sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"; fi
+run; [[ $(notes) == 1 && $(count "$VLOG" '^VERIFIED ') == 1 ]] && pass "11. the next run sends nothing more" ||
+  fail "11. resent: $(cat "$T/s/sent.log")"
+reset
+msg 20261212T115900Z g-111 "$(line g-111)" "$M1" g-111/outbox >/dev/null
+run; live=$(notes); retire g-111; run
+[[ "$live" == 1 && $(notes) == 1 ]] && pass "11. verified while live, then retired: no second note" ||
+  fail "11. live=$live sent=$(cat "$T/s/sent.log")"
+reset
+msg 20261212T100000Z g-111 "$(line g-111)" 03000000-0000-4000-8000-000000000003 g-111/outbox >/dev/null
+msg 20261212T115900Z g-111 "$(line g-111)" 05000000-0000-4000-8000-000000000005 g-111/inbox >/dev/null
+retire g-111
+msg 20261212T115900Z g-111 "$(line g-111)" 06000000-0000-4000-8000-000000000006 .retired/.pending.g-111/outbox >/dev/null
+msg 20261212T115900Z g-111 "$(line g-111)" "$M1" .retired/g-111.20261212T110000Z.2/outbox >/dev/null
+run
+if [[ $(notes) == 1 ]] && grep -qF "review-verified: $M1 " "$T/s/sent.log"; then
+  pass "11. a second generation (.2) is read; too old, a retired inbox, no generation dir: not read"
+else fail "11. scan sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"; fi
 
 echo "spl-review-verify: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

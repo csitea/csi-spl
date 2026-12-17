@@ -513,11 +513,19 @@ Owner HUM-10, t1 feb11733: "the feature branches should do in any case
 rebase -i master quite often" (msg ef52136a), "prio-01 for issue to enforce
 that" (msg aa85a2c3).
 
-**Today.** A lane rebases only before its push (INTEGRATION (3)). Measured
-on one box 2026-12-16 16:5xZ (n=1 box): 27 of 84 lane worktrees held
-unlanded work, median 29 commits behind origin/master, max 220; a lane that
-far behind meets every conflict at landing time and its final checks are
-thrown away.
+**Today.** Before F8 a lane rebased only before its push (INTEGRATION (3)).
+Measured on one box 2026-12-16 16:5xZ (n=1 box): 27 of 84 lane worktrees
+held unlanded work, median 29 commits behind origin/master, max 220; a lane
+that far behind meets every conflict at landing time and its final checks
+are thrown away.
+
+**With F8.** The box tick (F8) rebases every clean lane itself. F9 covers
+what the tick leaves: a lane with uncommitted work, a rebase in progress or
+a detached HEAD (the tick's `SKIP`), and a lane whose rebase conflicted (the
+tick aborts it, `REBASE-CONFLICT`). The seed rule tells the lane to do that
+rebase itself; the count names the lanes still behind. A lane and the tick
+never rebase one worktree at once: git's index lock refuses the second, and
+the tick skips a rebase in progress.
 
 **Target.**
 

@@ -37,6 +37,7 @@ pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 command -v jq >/dev/null || { echo "FAIL: jq is required"; exit 1; }
 T=$(mktemp -d)
+export REVIEW_READY_LAST="$T/review-ready-last"  # never the live per-agent record
 export LOGIN_STATE_DIR="$T/login-state"
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/hub" "$T/spool"

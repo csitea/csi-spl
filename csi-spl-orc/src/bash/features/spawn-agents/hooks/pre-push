@@ -160,7 +160,8 @@ fi
 # let through only when spl_land_queue_hook (the pushing tree's
 # spl-land-queue.func.sh, sourced) passes it: a new NNNNNN entry whose GO
 # (from the lease holder, to its lane, for its sha), PASS row and unlanded sha
-# check out, or a new NNNNNN-done release; a moved entry is refused. A tree
+# check out, or a new NNNNNN-done release; a moved entry is refused, and a
+# delete passes only as the land step's prune of an old released pair (SPL-8288). A tree
 # without that file cannot vouch for an entry: refused, never let through.
 _pp_lq=0
 if grep -qE '^[^ ]+ [^ ]+ refs/land-queue/' <<<"$_pp_refs"; then

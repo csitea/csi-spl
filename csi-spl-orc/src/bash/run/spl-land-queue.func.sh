@@ -17,7 +17,11 @@
 # @description WAIT row, an owner-go hold (no GO, no PASS row) and a post-land
 # @description PASS of a landed docs-only sha are therefore refused. The
 # @description pre-push hook runs the same check on every refs/land-queue/*
-# @description push (spl_land_queue_hook) and refuses a moved entry.
+# @description push (spl_land_queue_hook) and refuses a moved entry, a new
+# @description entry whose number is not above every number on the remote (a
+# @description deleted number never comes back) and every delete but the land
+# @description step's prune (SPL-8288): on the live holder's box, a released
+# @description pair, released over 24 h ago, below the top entry.
 # @description LAND_QUEUE_CMD=show (default) lists the entries; enqueue and
 # @description release are dry runs unless DRY_RUN=0; check runs (a)..(d) for
 # @description LAND_QUEUE_LANE / _SHA / _GO and writes nothing. A lane is
@@ -264,30 +268,90 @@ nonce: $$-$RANDOM$RANDOM")" || { echo "FATAL LAND-QUEUE: cannot make the release
   git -C "$1" push -q "$2" "$obj:refs/land-queue/$3-done" >/dev/null 2>&1 ||
     { echo "FATAL LAND-QUEUE: the release of $3 was refused (released already?)"; return 1; }
   echo "OK released land queue entry $3 ($4)"
+  _spl_land_queue_prune "$1" "$2"
+}
+
+# _spl_land_queue_here - 0 when the live dispatch lease holder is on this
+# machine: the land step (the train) runs there, so only there is a prune.
+_spl_land_queue_here() {
+  spl_lease_init ro >/dev/null 2>&1 || return 1
+  spl_lease_conf; spl_lease_read
+  _spl_land_queue_holder >/dev/null
+}
+
+# _spl_land_queue_prune <dir> <remote> - the land step's prune (SPL-8288), run
+# after each release on the holder's box only: deletes every released pair
+# (NNNNNN and NNNNNN-done, in one push) whose release is over 24 h old, never
+# the top entry (the next number counts from it). The hook passes exactly
+# these deletes (_spl_land_queue_hook_prune) and refuses any other.
+_spl_land_queue_prune() {
+  local dir="$1" remote="$2" top seq at now st
+  _spl_land_queue_here || return 0
+  _spl_land_queue_fetch "$dir" "$remote" || return 0
+  now="$(date +%s)"
+  top="$(_spl_land_queue_rows "$dir" | awk 'END { print $1 }')"
+  while read -r seq _ _ _ _ st; do
+    [[ "$st" == released && "$seq" != "$top" ]] || continue
+    at="$(_spl_land_queue_field "$dir" "refs/land-queue/$seq-done" at)"
+    [[ "$at" =~ ^[0-9]+$ ]] && (( now - at > 86400 )) || continue
+    git -C "$dir" push -q "$remote" ":refs/land-queue/$seq-done" ":refs/land-queue/$seq" >/dev/null 2>&1 &&
+      echo "OK pruned land queue pair $seq (released $(( (now - at) / 3600 )) h ago)"
+  done < <(_spl_land_queue_rows "$dir")
+  return 0
 }
 
 # spl_land_queue_hook <dir> <remote> - the pre-push hook's check (stdin: git's
-# ref lines). Every refs/land-queue/* line: a NNNNNN or NNNNNN-done name, a
-# new ref (a moved one is refused, a delete passes: it lands nothing), the
-# entry's form, and for an entry (a) to (d) on its own lane, sha and go.
+# ref lines). Every refs/land-queue/* line: a NNNNNN or NNNNNN-done name; a
+# delete only as the land step's prune (_spl_land_queue_hook_prune, SPL-8288);
+# a new ref (a moved one is refused), above every number on the remote for an
+# entry, its entry on the remote for a release; the form; and for an entry
+# (a) to (d) on its own lane, sha and go.
 # 0 when every such line passes (or there is none); 1 with the refusals.
 spl_land_queue_hook() {
-  local dir="$1" remote="$2" ls r rs seq rc=0 why
+  local dir="$1" remote="$2" lines ls r rs seq rc=0 why rl top
   _spl_land_queue_libs
+  lines="$(cat)"
+  grep -qE '^[^ ]+ [^ ]+ refs/land-queue/' <<<"$lines" || return 0
+  # The remote's entries, read at push time: one source for the top and the pairs
+  rl="$(git -C "$dir" ls-remote "$remote" 'refs/land-queue/*' 2>/dev/null)" ||
+    { echo "land-queue: REFUSED: cannot read refs/land-queue/* on $remote"; return 1; }
+  top="$(awk '{ n = $2; sub(/^refs\/land-queue\//, "", n) } n ~ /^[0-9]+$/ && length(n) == 6 && n > t { t = n } END { print t }' <<<"$rl")"
   while read -r _ ls r rs; do
     [[ "${r:-}" == refs/land-queue/* ]] || continue
     seq="${r#refs/land-queue/}"
-    if [[ "${ls:-0}" != *[!0]* ]]; then continue
-    elif [[ ! "$seq" =~ ^[0-9]{6}(-done)?$ ]]; then why="$r is not refs/land-queue/NNNNNN[-done]"
+    if [[ ! "$seq" =~ ^[0-9]{6}(-done)?$ ]]; then why="$r is not refs/land-queue/NNNNNN[-done]"
+    elif [[ "${ls:-0}" != *[!0]* ]]; then
+      why="$(_spl_land_queue_hook_prune "$dir" "${seq%-done}" "$top" "$lines")" && { echo "land-queue: $r: $why"; continue; }
     elif [[ "${rs:-0}" == *[!0]* ]]; then why="$r exists on $remote (${rs:0:12}): an entry is created once, never moved"
     elif [[ "$seq" == *-done ]]; then
-      _spl_land_queue_form "$dir" "$ls" "land-queue ${seq%-done} done" && continue
-      why="$r is not an empty-tree, parentless 'land-queue ${seq%-done} done' commit"
+      if ! grep -qE "[[:space:]]refs/land-queue/${seq%-done}\$" <<<"$rl"; then why="no entry ${seq%-done} on $remote to release"
+      else _spl_land_queue_form "$dir" "$ls" "land-queue ${seq%-done} done" && continue
+        why="$r is not an empty-tree, parentless 'land-queue ${seq%-done} done' commit"
+      fi
+    elif [[ -n "$top" ]] && (( 10#$seq <= 10#$top )); then why="$seq is not above the top entry $top on $remote: a number is used once"
     else why="$(_spl_land_queue_hook_entry "$dir" "$remote" "$ls" "$seq")" && { echo "land-queue: $r: $why"; continue; }
     fi
     echo "land-queue: REFUSED $r: $why"; rc=1
-  done
+  done <<<"$lines"
   return "$rc"
+}
+
+# _spl_land_queue_hook_prune <dir> <seq> <top> <lines> - a delete of entry
+# <seq> or its release passes only as the land step's prune: both refs deleted
+# in this one push, the release (the remote's, from the -done line) a 'done'
+# commit over 24 h old, <seq> below the top (so its number never comes back),
+# and the live lease holder on this machine. A hand-typed copy of that delete
+# passes too: it removes only a long-released pair, as the step would.
+_spl_land_queue_hook_prune() {
+  local dir="$1" seq="$2" top="$3" del at
+  del="$(awk -v e="refs/land-queue/$2" '$2 !~ /[^0]/ && ($3 == e || $3 == e "-done") { n++ } $2 !~ /[^0]/ && $3 == e "-done" { d = $4 } END { if (n == 2) print d }' <<<"$4")"
+  [[ "$del" == *[!0]* ]] || { echo "a delete is only the land step's prune of a released pair: delete $seq and $seq-done together, both on the remote"; return 1; }
+  [[ -n "$top" ]] && (( 10#$seq < 10#$top )) || { echo "$seq is the top entry: deleting it lets its number come back"; return 1; }
+  _spl_land_queue_form "$dir" "$del" "land-queue $seq done" || { echo "the remote's $seq-done is no 'land-queue $seq done' commit here (fetch refs/land-queue/* first)"; return 1; }
+  at="$(_spl_land_queue_field "$dir" "$del" at)"
+  [[ "$at" =~ ^[0-9]+$ ]] && (( $(date +%s) - at > 86400 )) || { echo "$seq was released under 24 h ago (at ${at:-?}): too new to prune"; return 1; }
+  _spl_land_queue_here || { echo "no live dispatch lease holder on this machine: only the land step on the holder's box prunes"; return 1; }
+  echo "the land step's prune of the released pair $seq (released $(( ($(date +%s) - at) / 3600 )) h ago)"
 }
 
 # _spl_land_queue_hook_entry <dir> <remote> <commit> <seq> - an entry pushed

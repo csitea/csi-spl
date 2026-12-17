@@ -554,8 +554,8 @@ if [ -n "$WORKTREE_DIR" ]; then
   # retire lists it (workdir-register.sh), the disk sweep removes it after 24 h.
   _sp_teardown="TEAR DOWN after (7) is green: HEAD on origin/${DEFBRANCH}; KEEP ${WORKTREE_DIR} and its branch (a fix after the push needs them); the closer's --retire lists them for the disk sweep, which removes them after 24 h."
   declare -F spawn_teardown_how >/dev/null && _sp_teardown="$(spawn_teardown_how)"
-  # REBASE_OFTEN: the ONE home of the rebase-often rule (fleet-rules-index.md
-  # section 2; owner HUM-10, t1 feb11733, msgs ef52136a, aa85a2c3, SPL-8224;
+  # REBASE_OFTEN: the ONE home of the rebase-often rule (its why:
+  # lane-integration-rules.md rule (3b); owner HUM-10, t1 feb11733, msgs ef52136a, aa85a2c3, SPL-8224;
   # one box 2026-12-16: 27 of 84 worktrees held unlanded work, median 29
   # commits behind, max 220). lane-behind-report.sh counts it and nudges a
   # lane over it. Guard: tests/test-seed-rebase-often.sh.

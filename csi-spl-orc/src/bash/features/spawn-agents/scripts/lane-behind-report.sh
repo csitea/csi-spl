@@ -99,13 +99,17 @@ send_nudge() {
   body="REBASE-DUE: your branch is $3 commits behind origin/$br (behind for $4 min) and holds $2 unlanded. Commit first (never git stash), then git fetch --all -p, git pull --rebase and rebase onto origin/$br now (every 5 min), plain rebase with your commit identity, never -i; no gate and no push for it; a conflict: stop, git rebase --abort, post BLOCKED BY rebase conflict with <sha / lane> IN <your topic>, BECAUSE <files> and send the same line to the orchestrator (seed INTEGRATION (3b), owner HUM-10 t1 feb11733, SPL-8224)."
   local send=(bash "$_here/spool-send.sh")
   [ -z "${LANE_BEHIND_SEND:-}" ] || send=("$LANE_BEHIND_SEND")
-  if "${send[@]}" --from "${LANE_BEHIND_FROM:-${SPOOL_ORCHESTRATOR_ID:-$(spl_role_seat 1)}}" \
-      --to "$id" --kind note --no-ask --body "$body" >/dev/null 2>&1; then
-    mkdir -p "$R/$id/lifetime" && echo "$now" >"$stamp"
-    echo "NUDGED $id"
-  else
-    echo "WARN nudge to $id failed" >&2
-  fi
+  # spool-send.sh exits 5, 6 and 7 AFTER delivering (no live window, unsent
+  # text at the prompt, agent exited): the note is in the inbox, so it counts
+  # and is stamped, or the next run sends it again (R7 c-233 W1). 9>&-: a
+  # child the sender detaches must not keep the nudge lock.
+  local rc=0
+  "${send[@]}" --from "${LANE_BEHIND_FROM:-${SPOOL_ORCHESTRATOR_ID:-$(spl_role_seat 1)}}" \
+    --to "$id" --kind note --no-ask --body "$body" >/dev/null 2>&1 9>&- || rc=$?
+  case "$rc" in
+    0|5|6|7) mkdir -p "$R/$id/lifetime" && echo "$now" >"$stamp"; echo "NUDGED $id" ;;
+    *) echo "WARN nudge to $id failed (rc $rc)" >&2 ;;
+  esac
 }
 
 lanes="$(live_lanes)"

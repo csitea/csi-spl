@@ -78,6 +78,23 @@ chmod +x "$T_TMP/slow"
 slow() { LANE_BEHIND_NOW="$((now + 7400))" LANE_BEHIND_MIN=60 LANE_BEHIND_SEND="$T_TMP/slow" LANE_BEHIND_FROM=c-001 bash "$R" --nudge >/dev/null 2>&1; }
 slow & slow & wait
 eq "nudge: two runs at once send each DUE lane one note (parent: 6)" "3" "$(grep -c . "$T_TMP/slow.log")"
+# spool-send.sh exits 5, 6 or 7 AFTER delivering (no window, unsent text at
+# the prompt, agent exited): that note counts and is held for the hour; any
+# other failure is not stamped.
+cat >"$T_TMP/rc" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${0%/*}/rc.log"; exit "${STUB_RC:-6}"
+SH
+chmod +x "$T_TMP/rc"
+rcn() { STUB_RC="$2" LANE_BEHIND_NOW="$1" LANE_BEHIND_MIN=60 LANE_BEHIND_SEND="$T_TMP/rc" LANE_BEHIND_FROM=c-001 bash "$R" --nudge 2>&1; }
+o6="$(rcn "$((now + 11200))" 6)"
+has "nudge: exit 6 (delivered, pane not poked) counts as sent" "NUDGED c-050" "$o6"
+rcn "$((now + 11800))" 6 >/dev/null
+eq "nudge: exit 6 is held for the hour, not re-sent (parent: 6)" "3" "$(grep -c . "$T_TMP/rc.log")"
+o1="$(rcn "$((now + 15000))" 1)"
+has "nudge: exit 1 (nothing sent) warns" "WARN nudge to c-050 failed (rc 1)" "$o1"
+rcn "$((now + 15060))" 1 >/dev/null
+eq "nudge: exit 1 is not stamped, so the next run tries again" "9" "$(grep -c . "$T_TMP/rc.log")"
 check "a report without --nudge sends nothing" sh -c "LANE_BEHIND_NOW=$((now + 9000)) LANE_BEHIND_MIN=60 LANE_BEHIND_SEND='$T_TMP/send' bash '$R' >/dev/null; [ \$(grep -c . '$T_TMP/sent.log') -eq 5 ]"
 
 # LANE_BEHIND_FETCH=1: a commit that reached origin after the clones counts.

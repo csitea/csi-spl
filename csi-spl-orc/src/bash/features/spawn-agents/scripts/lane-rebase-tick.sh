@@ -136,6 +136,9 @@ send_note() {
   [ -z "${LANE_REBASE_SEND:-}" ] || send=("$LANE_REBASE_SEND")
   "${send[@]}" --from "${LANE_REBASE_FROM:-${SPOOL_ORCHESTRATOR_ID:-$(spl_role_seat 1)}}" \
     --to "$1" --kind note --no-ask --body "$2" >/dev/null 2>&1 && return 0
+  # 5, 6 and 7 are exits AFTER delivery (spool-send.sh header): the note is
+  # in the inbox, so it counts, or the next tick sends it again.
+  case "$?" in 5|6|7) return 0 ;; esac
   echo "WARN note to $1 failed" >&2; return 1
 }
 

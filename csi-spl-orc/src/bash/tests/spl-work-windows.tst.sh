@@ -450,6 +450,12 @@ printf '{"id":"c-103","alive":true,"session_id":"s3","worktree":"%s","kind":"cla
 out="$(python3 "$PROJ_ROOT/src/bash/features/spawn-agents/scripts/agent-identity.py" --dir "$L/spool/agents" --proc-root "$T/proc" restore-plan --ids "c-100 c-103" </dev/null 2>&1)"
 grep -qP '^SKIP\tc-100\theld by its work window' <<<"$out" && ! grep -qP '^SKIP\tc-103\theld' <<<"$out" &&
   pass "4 a reboot restore skips the held lane (its open edge restores it), not an open one" || fail "4 boot restore: $out"
+# a lane a priority 1 ask paused (spec 150 3.4.1, row B16b; R7 c-286 W1): its resume restores it, never a reboot
+mkdir -p "$L/spool/c-103/lifetime"; echo '{"paused_at":"2026-12-01T06:50:00Z"}' >"$L/spool/c-103/lifetime/paused.json"
+out="$(python3 "$PROJ_ROOT/src/bash/features/spawn-agents/scripts/agent-identity.py" --dir "$L/spool/agents" --proc-root "$T/proc" restore-plan --ids "c-100 c-103" </dev/null 2>&1)"
+grep -qP '^SKIP\tc-103\tpaused for a priority 1 ask \('"$L/spool/c-103/lifetime/paused.json"'\)' <<<"$out" &&
+  pass "4 a reboot restore skips a lane a priority 1 ask paused (lifetime/paused.json); CONTROL above: the same c-103 without it is not skipped" || fail "4 boot restore paused: $out"
+rm -f "$L/spool/c-103/lifetime/paused.json"
 reset_l
 
 # the REAL restart (do_spl_agent_restart, its gate spl_ars_gate; spl_ars_run

@@ -2,7 +2,7 @@
 # agent-id-reap.sh (specs/061 §3.6): an agent dead past SPOOL_ID_REAP_H is
 # retired the way agent-id-retire.sh does it; one alive, or dead for less, is
 # left alone; the dry run retires nothing; a blind view or a gap in the ticks
-# decides nothing; a work-window-held or human-held id is skipped (SPL-7739).
+# decides nothing; a work-window-held, paused (paused.json) or human-held id is skipped (SPL-7739).
 # A private tmux server; the live box is never touched.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
@@ -127,6 +127,22 @@ check "...and retired" test ! -e "$R/c-191"
 rm -f "$R/c-187/lifetime/work-window-held"
 out="$(reap 2026-10-03T03:55:00Z --apply)"
 has "once its record is gone (restored, or dropped) the reaper reaps it again" "REAP c-187: dead 7 h" "$out"
+
+# --- a priority 1 pause keeps a dead id (spec 150 3.4.1, row B16b; R7 c-286 W1) -----
+# The pause closes the window and writes lifetime/paused.json; the resume
+# (row B16c) restores the lane from it, so the reaper must never retire it.
+agent c-192; rec c-192 false 2026-10-02T20:40:00Z   # dead 7 h at 03:50, paused
+mkdir -p "$R/c-192/lifetime"; echo '{"paused_at":"2026-10-02T20:40:00Z"}' >"$R/c-192/lifetime/paused.json"
+mkdir -p "$R/c-193@tbox/inbox" "$R/c-193@tbox/lifetime"; ln -s "c-193@tbox" "$R/c-193"
+rec c-193 false 2026-10-02T20:40:00Z
+echo '{}' >"$R/c-193@tbox/lifetime/paused.json"
+agent c-194; rec c-194 false 2026-10-02T20:40:00Z   # CONTROL: no paused.json
+out="$(reap 2026-10-03T03:50:00Z --apply)"
+has "a paused lane dead 7 h is skipped, with its reason" "SKIP c-192: dead 7 h, but a priority 1 ask paused it ($R/c-192/lifetime/paused.json)" "$out"
+hasnt "...not reaped" "REAP c-192" "$out"
+check "...its spool dir and paused.json stay for the resume" test -f "$R/c-192/lifetime/paused.json" -a -e "$R/agents/c-192.json"
+has "a paused.json under <id>@<box> holds it too" "SKIP c-193: dead 7 h, but a priority 1 ask paused it" "$out"
+has "CONTROL the same lane with no paused.json is reaped" "REAP c-194: dead 7 h" "$out"
 
 # --- usage ---------------------------------------------------------------------
 SPOOL_ID_REAP_H=0 bash "$REAP" >/dev/null 2>&1; eq "SPOOL_ID_REAP_H=0 is refused (2)" 2 "$?"

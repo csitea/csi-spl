@@ -201,12 +201,16 @@ elif [ -r "$STAMPS" ]; then
 fi
 
 # reap_hold_why ID: why a deliberate hold keeps a dead id (SPL-7739), else
-# nothing. The work window's record, under the plain dir or <ID>@<box>; a
-# human hold whose epoch is still ahead (an expired or garbage one is none).
+# nothing. The work window's record, or a priority 1 pause (lifetime/
+# paused.json, spec 150 3.4.1: the pause keeps the spool dir, never retires
+# the id), under the plain dir or <ID>@<box>; a human hold whose epoch is still ahead (an expired or garbage one is none).
 reap_hold_why() {
   local f h
   for f in "$R/$1/lifetime/work-window-held" "$R/$1"@*/lifetime/work-window-held; do
     [ -f "$f" ] && { printf 'its work window holds it (%s): restored at the open edge' "$f"; return 0; }
+  done
+  for f in "$R/$1/lifetime/paused.json" "$R/$1"@*/lifetime/paused.json; do
+    [ -f "$f" ] && { printf 'a priority 1 ask paused it (%s): its resume restores it' "$f"; return 0; }
   done
   h="$(cat "$R/$1/.human-hold" 2>/dev/null)"
   [[ "$h" =~ ^[0-9]+$ ]] && [ "$h" -gt "$now_s" ] && printf 'a human holds it until %s (%s)' "$(date -u -d "@$h" +%FT%TZ)" "$R/$1/.human-hold"

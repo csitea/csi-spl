@@ -17,6 +17,7 @@ SENT="$T_TMP/sent"; : >"$SENT"
 cat >"$T_TMP/send.sh" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >>"$SENT"
+exit \${SEND_RC:-0}
 EOF
 chmod +x "$T_TMP/send.sh"
 export LANE_REBASE_SEND="$T_TMP/send.sh" LANE_REBASE_FROM=c-001 LANE_REBASE_EVERY_MIN=5
@@ -79,7 +80,9 @@ eq "dry run changed nothing" "$h50" "$(git -C "$W/c-050" rev-parse HEAD)"
 # merge-tree writes loose objects only
 eq "dry run wrote nothing and sent nothing" "$before" "$(cd "$T_TMP" && find . \( -path ./cache -o -path "*/objects" \) -prune -o -type f -newer "$R" -print | sort | md5sum)"
 
-out="$(LANE_REBASE_NOW="$t0" bash "$R" 2>&1)"; rc=$?
+# The sender exits 6 here, as spool-send.sh does AFTER delivering to a pane
+# with unsent text: the note still counts (held below, once per HEAD).
+out="$(SEND_RC=6 LANE_REBASE_NOW="$t0" bash "$R" 2>&1)"; rc=$?
 eq "a tick exits 0" 0 "$rc"
 has "a clean lane behind is rebased" "REBASED c-050 ${h50:0:10}.." "$out"
 check "c-050 now holds origin/master" git -C "$W/c-050" merge-base --is-ancestor origin/master HEAD

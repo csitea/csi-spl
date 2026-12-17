@@ -12,6 +12,12 @@
 # @description script is not in this checkout yet (its lane not landed) is
 # @description refused unless BOX_CRONS_ONLY leaves it out. From a linked
 # @description worktree the install is refused (its paths vanish with it).
+# @description One tree per box (SPL-8366): an install whose rows would run
+# @description from another tree than the box-cron lines it keeps (another
+# @description row's line, in either crontab) is refused with DRY_RUN=0 (a
+# @description WARN in the dry run): a `BOX_CRONS_ONLY=<row>` from a second
+# @description clone left rel-box-beat on a frozen copy. Install from the tree
+# @description the others run from, or every row (no BOX_CRONS_ONLY) to move.
 # @description An @reboot row waits for its script and log dir first
 # @description (spl_cron_boot_gate, BOOT_CRON_WAIT). Every scheduled row runs
 # @description under its own lock (cron-no-stack.sh, <log dir>/<name>.cron.lock,
@@ -88,6 +94,9 @@ do_install_box_crons() {
     fi
   fi
   du="$(box_crons_desk_user)" || return 1
+  if [[ "$act" == install ]]; then
+    box_crons_one_tree "$ct" "${du:+${BOX_CRONS_DESK_CRONTAB:-sudo -n crontab -u $du}}" || return 1
+  fi
   bsel=("${sel[@]}")
   if [[ -n "$du" ]]; then
     dct="${BOX_CRONS_DESK_CRONTAB:-sudo -n crontab -u $du}"
@@ -156,6 +165,37 @@ box_crons_check() {
   (( n_skip > 0 )) && skip_note=" ($n_skip skipped by BOX_CRONS_SKIP)"
   do_log "OK box-crons check: all $((${#sel[@]} - n_skip)) required manifest row(s) installed${skip_note}"
   return 0
+}
+
+# box_crons_one_tree <crontab cmd> [desk crontab cmd] - one tree per box
+# (SPL-8366): every box-cron line this install keeps (a row it does not
+# select, in either crontab) must run from this tree; one that runs from
+# another (the part before /<orc dir>/ in its line) refuses a DRY_RUN=0
+# install, a WARN in the dry run. A line naming no <orc dir> path is not
+# judged. Uses the caller's sel, oos, names, only and dry.
+box_crons_one_tree() {
+  local tree orc line tag i t re kept other=""
+  tree="$(dirname "$PROJ_PATH")"; orc="$(basename "$PROJ_PATH")"
+  re="(/[^[:space:]']*)/${orc}/"
+  while IFS= read -r line; do
+    [[ "$line" =~ ^[[:space:]]*# ]] && continue
+    [[ "$line" =~ \ \#\ csi-spl:box-cron:([a-z0-9-]+)$ ]] || continue
+    tag="${BASH_REMATCH[1]}"
+    for i in "${sel[@]}"; do [[ "${names[$i]}" == "$tag" ]] && continue 2; done
+    # no BOX_CRONS_ONLY: the install drops every tagged line but the oos rows'
+    kept="$only"
+    for i in "${oos[@]}"; do [[ "${names[$i]}" == "$tag" ]] && kept=1; done
+    [[ -n "$kept" ]] || continue
+    [[ "$line" =~ $re ]] || continue
+    t="${BASH_REMATCH[1]}"
+    [[ "$t" == "$tree" ]] || other+=" $tag:$t"
+  done < <({ $1 -l 2>/dev/null; [[ -n "${2:-}" ]] && $2 -l 2>/dev/null; } || true)
+  [[ -z "$other" ]] && return 0
+  if [[ "$dry" == 0 ]]; then
+    do_log "FATAL one tree per box: the box crons this install keeps run from another tree than $tree:$other - install from that tree, or every row (no BOX_CRONS_ONLY) to move them all - nothing changed"
+    return 1
+  fi
+  echo "WARN one tree per box: the box crons this install keeps run from another tree than $tree:$other; a DRY_RUN=0 install refuses it"
 }
 
 # box_crons_desk_user - the user whose crontab takes the `desk` rows:

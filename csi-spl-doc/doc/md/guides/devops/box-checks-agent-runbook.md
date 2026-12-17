@@ -59,13 +59,16 @@ any drift, 1 when it could not run (no `BOX_CLASS`: a finding, the box is not
 classed).
 
 <a id="ws-doc-fde33aa5-4c33-467a-b723-7734aa12375e"></a>
-### 2.3 Both at once, as the daily cron does
+### 2.3 All three at once, as the daily cron does
 
 ```bash
 cd csi-spl-utl && ./run -a do_box_os_daily_check
 ```
 
-Prints `box-os OK|DRIFT|ERROR drift=<n> seat_fail=<n> errors=<n>` and one
+It runs the two checks above and `do_box_runtime_tree_check` (the trees the
+crons and seats run from, SPL-8366: installation-and-configuration-guide.md
+section 4.7). Prints
+`box-os OK|DRIFT|ERROR drift=<n> seat_fail=<n> errors=<n> runtime=<n>` and one
 line per finding; with `DRY_RUN=0` it sends one note to the orchestrator per
 new set of findings. Box cron `rel-box-os` (`23 5 * * *`, reliability round
 row 13) runs it daily. Install the row once per box:

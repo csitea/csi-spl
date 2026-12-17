@@ -32,6 +32,11 @@
 #      literal box path): with no tree and no override each logs one FATAL
 #      line and exits 2; from a tree the reverse-tunnel gate reads
 #      <var>/<org>/<app>/reverse-tunnel (no conf there: rc 0, silent)
+#  13. SPL-8366, one tree per box: BOX_CRONS_ONLY=rel-box-beat from a second
+#      clone while the other rows run from the box checkout is refused with
+#      DRY_RUN=0 (a WARN in the dry run), nothing changed; from the box
+#      checkout it moves the second clone's line back (one source); every row
+#      (no BOX_CRONS_ONLY) from another tree moves them all
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -414,6 +419,26 @@ printf 'x | * * * * * | src/bash/scripts/gc-cron.sh | x.log | | | Bad_Role\n' >"
 out="$(inst BOX_CRONS_MANIFEST="$T/bad12.manifest")"; rc=$?
 [ "$rc" -ne 0 ] && grep -q 'FATAL manifest line 1: roles must be' <<<"$out" \
   && pass "12f. a malformed roles field refuses the manifest" || fail "12f. bad roles (rc $rc: $out)"
+
+# 13. SPL-8366: one tree per box
+B="$T/second-clone/orc"; mkdir -p "$(dirname "$B")"; cp -a "$O" "$B"
+instb() { SNIPPET="PROJ_PATH=$B; do_install_box_crons" in_orc BOX_CRONS_CRONTAB="$T/fake-crontab" BOX_CRONS_STATE_DIR="$T/state" "$@" 2>&1; }
+cp "$T/crontab.orig" "$CT"; inst DRY_RUN=0 >/dev/null; cp "$CT" "$T/ct13"
+out="$(instb DRY_RUN=0 BOX_CRONS_ONLY=rel-box-beat)"; rc=$?
+[ "$rc" -ne 0 ] && grep -q "FATAL one tree per box: the box crons this install keeps run from another tree than $T/second-clone: .*box-link-watch:$T " <<<"$out" \
+  && cmp -s "$CT" "$T/ct13" \
+  && pass "13a. BOX_CRONS_ONLY=rel-box-beat from a second clone is refused, nothing changed" || fail "13a. second clone (rc $rc: $out)"
+out="$(instb BOX_CRONS_ONLY=rel-box-beat)"; rc=$?
+[ "$rc" -eq 0 ] && grep -q "^WARN one tree per box: .* a DRY_RUN=0 install refuses it$" <<<"$out" && cmp -s "$CT" "$T/ct13" \
+  && pass "13b. ...the dry run says so with a WARN" || fail "13b. dry run (rc $rc: $out)"
+sed -i "s#'$O/src/bash/scripts/rel-box-beat-cron.sh'#'$B/src/bash/scripts/rel-box-beat-cron.sh'#; \#csi-spl:box-cron:rel-box-beat\$#s#^\(.\{0,20\}\) $O/#\1 $B/#" "$CT"
+grep -q "$B/src/bash/scripts/rel-box-beat-cron.sh' .* # csi-spl:box-cron:rel-box-beat$" "$CT" || fail "13c. setup ($(grep rel-box-beat "$CT"))"
+out="$(inst DRY_RUN=0 BOX_CRONS_ONLY=rel-box-beat)"; rc=$?
+[ "$rc" -eq 0 ] && ! grep -q "$B/" "$CT" && grep -q "'$O/src/bash/scripts/rel-box-beat-cron.sh' .* # csi-spl:box-cron:rel-box-beat$" "$CT" \
+  && pass "13c. from the box checkout, BOX_CRONS_ONLY=rel-box-beat moves the second clone's line back" || fail "13c. back (rc $rc: $out)"
+out="$(instb DRY_RUN=0)"; rc=$?
+[ "$rc" -eq 0 ] && ! grep ' # csi-spl:box-cron:' "$CT" | grep "$O/" >/dev/null && grep -q "'$B/src/bash/scripts/rel-box-beat-cron.sh'" "$CT" \
+  && pass "13d. every row from another tree moves them all (still one tree)" || fail "13d. move all (rc $rc: $out)"
 
 echo "install-box-crons: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

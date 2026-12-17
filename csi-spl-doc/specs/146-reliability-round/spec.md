@@ -547,3 +547,35 @@ probe closes every socket with 1012 `unrouted`; a routed request inside the
 window resets it; no socket, nothing; control: the watch off keeps the socket
 open) and `csi-spl-iac/src/bash/tests/gcp-hub-unrouted-check.tst.sh` (the
 incident fails, the fixed hub and a quiet instance with nothing waiting pass).
+
+## The trees the box runs from (SPL-8366)
+
+On one box the beat row (`rel-box-beat`) and the hub connections of the
+non-t1 workspaces ran from `~/.spool/src`, a clone nothing updated: over 300
+commits behind `origin/master` after 4 days, so a landed fix (SPL-8341 part
+1) never reached them. A seat restored by a script run from a lane worktree
+kept `SPOOL_NOTIFY_CMD` pointing into that worktree. The rule: one tree per
+box, kept on `origin/master`; where each job runs from:
+[installation-and-configuration-guide.md](../../doc/md/guides/installation-and-configuration-guide.md)
+section 4.7.
+
+- `do_install_box_crons` refuses (`DRY_RUN=0`) an install whose rows would
+  run from another tree than the box-cron lines it keeps, in either crontab.
+- `restore-core.inc.sh` refuses a restore into the live spool root from a lane
+  worktree (`<repo>-wt/<id>`); `RESTORE_ALLOW_LANE_TREE=1` for a deliberate one.
+- `do_box_runtime_tree_check` (csi-spl-utl), run by the daily box OS check
+  (row 13, `rel-box-os`), no new cron: every tree a crontab line or a live
+  process's `SPOOL_NOTIFY_CMD` names, `stale` past 100 commits or behind and
+  24 h older than `origin/master`, `lane-tree` for another seat's worktree;
+  each makes the check DRIFT (`runtime=<n>`).
+
+Measured read-only on that box at 2026-12-17 ~22:55Z (as the agent user):
+`runtime stale <home>/.spool/src behind=339 age=99h` (the beat row) and
+`runtime lane-tree <CHECKOUT>-wt/c-002` (the restored orchestrator seat's
+processes). The rollout (reinstalling the beat row from the box checkout) is
+the orchestrator's, not this change's.
+
+Tests: `csi-spl-utl/src/bash/tests/box-runtime-tree-check.tst.sh`,
+`box-os-daily-check.tst.sh` cases 14-15,
+`csi-spl-orc/src/bash/tests/install-box-crons.tst.sh` case 13,
+`spawn-agents/tests/test-restore-lane-tree.sh`.

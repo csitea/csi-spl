@@ -205,6 +205,32 @@ bash /opt/csi/csi-spl/csi-spl-orc/src/bash/features/spawn-agents/scripts/install
 
 The crons run from `<CHECKOUT>-desk-cron` (`/opt/csi/csi-spl-desk-cron`), a second clone that fast-forwards itself, so a worktree that vanishes never breaks a cron. `do_spl_desk_install_service` creates it when missing (section 9.2); nothing to do by hand.
 
+<a id="ws-doc-eb90dd9e-dc57-4a78-8f95-1d9b1a7b965d"></a>
+## 4.7 Where the runtime comes from: one tree per box
+
+Every job of the box runs from a tree that is kept on `origin/master` (SPL-8366):
+
+| what runs | from | kept current by |
+|---|---|---|
+| the box crons (`# csi-spl:box-cron:<row>`, both crontabs) | the checkout that ran `do_install_box_crons` (section 4.1) | the box cron `main-checkout-ff` (every 5 min) |
+| the desk crons (`# csi-spl:<name>` of section 9.4) | `<CHECKOUT>-desk-cron` (4.6) | its own cron line (fetch, then checkout of `origin/master`) |
+| a restored seat, and its `SPOOL_NOTIFY_CMD` | the tree whose `restore-<kind>.sh` ran | the tree above it |
+| a hub connection started outside the desk service (one per non-t1 workspace) | the tree its `SPOOL_NOTIFY_CMD` names: set it to the box checkout | the tree above it |
+
+No second copy. `~/.spool/src`, which `agent-install.sh` clones to build the spool CLI of a connected box, is not a runtime tree: a cron line or a `SPOOL_NOTIFY_CMD` into it stays on the day it was cloned (on one box, more than 300 commits behind after 4 days). Three things hold it:
+
+- `do_install_box_crons` refuses a `DRY_RUN=0` install whose rows would run from another tree than the box-cron lines it keeps (a `BOX_CRONS_ONLY=<row>` from a second clone); install from the tree the others run from, or every row (no `BOX_CRONS_ONLY`) to move them all.
+- `restore-<kind>.sh` refuses to restore a seat of the live spool root from a lane worktree (`<CHECKOUT>-wt/<id>`): the seat would keep that lane's paths after the lane ends. Restore from the box checkout.
+- The daily box OS check (box cron `rel-box-os`, `do_box_os_daily_check`) runs `do_box_runtime_tree_check`: one `runtime <verdict> <tree> ...` line per tree a crontab line or a live process's `SPOOL_NOTIFY_CMD` names, `stale` when it is more than 100 commits behind `origin/master` or behind and more than 24 h older, `lane-tree` when it is another seat's lane worktree, `unknown` or `missing` when it cannot be compared; any of them makes the check DRIFT and sends its note.
+
+Check it by hand, read-only, as the box user (it reads the agent user's crontab and processes with `sudo -n`):
+
+```bash
+cd /opt/csi/csi-spl/csi-spl-utl && ./run -a do_box_runtime_tree_check
+```
+
+To move a job off a stale tree: reinstall its row from the box checkout (`BOX_CRONS_ONLY=<row> DRY_RUN=0 ./run -a do_install_box_crons` in `csi-spl-orc`), or point the hub connection's `SPOOL_NOTIFY_CMD` at the box checkout and restart it; a seat is fixed by its next restore from the box checkout.
+
 <a id="ws-doc-49a57b61-24fc-48f4-b53a-9cab5d5e9cf9"></a>
 # 5 Credentials: what and where
 

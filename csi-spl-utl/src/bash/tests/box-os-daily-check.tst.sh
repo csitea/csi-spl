@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
 # Test suite for rel-13: the daily box OS check (SPL-7330, spec 071).
-# Tests do_box_os_daily_check against a fake csi-spl-iac and csi-spl-orc
+# Tests do_box_os_daily_check against a fake csi-spl-iac, -orc and -utl
 # (their ./run prints canned check output) and temp state dirs; the live box
 # is never read and nothing is applied.
 #   1. drift rc 0 + 6 seat passes -> OK, exit 0, no note planned
@@ -18,6 +18,9 @@
 #  12. read only: the two checks are the only actions run, each once, and
 #      no apply action is run
 #  13. red control: a drift line the fake prints is not dropped
+#  14. a stale runtime tree / a lane-tree line (SPL-8366) -> DRIFT runtime=2,
+#      each line kept, the ok and unread lines not findings
+#  15. the runtime check failing (rc 2) -> ERROR, not measured
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -33,7 +36,7 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 
 # a fake module: ./run -a <action> logs the action and prints $T/<action>.out, exits $T/<action>.rc
-for m in iac orc; do
+for m in iac orc utl; do
   mkdir -p "$T/$m"
   cat >"$T/$m/run" <<'EOF'
 #!/bin/bash
@@ -57,11 +60,13 @@ seat_rows() { # <hidepid verdict> <ptrace verdict>
 }
 set_drift() { printf '%s\n' "$2" >"$T/do_box_os_drift.out"; echo "$1" >"$T/do_box_os_drift.rc"; }
 set_seat() { seat_rows "$1" "$2" >"$T/do_spl_box_seat_check.out"; echo "$3" >"$T/do_spl_box_seat_check.rc"; }
+set_rt() { printf '%s\n' "$2" >"$T/do_box_runtime_tree_check.out"; echo "$1" >"$T/do_box_runtime_tree_check.rc"; }
+set_rt 0 'runtime ok /t/main behind=0 age=0h head=abc used-by=cron:u:x'
 
 STATE="$T/state"; STAMP="$STATE/last-alert.stamp"
 export FAKE_DIR="$T" FAKE_LOG="$T/fake.log" SEND_LOG="$T/send.log"
 run_check() { # [VAR=val ...]
-  env BOX_OS_CHECK_IAC="$T/iac" BOX_OS_CHECK_ORC="$T/orc" BOX_OS_CHECK_STATE_DIR="$STATE" \
+  env BOX_OS_CHECK_IAC="$T/iac" BOX_OS_CHECK_ORC="$T/orc" BOX_OS_CHECK_UTL="$T/utl" BOX_OS_CHECK_STATE_DIR="$STATE" \
     BOX_OS_CHECK_SEND_CMD="$T/send" BOX_OS_CHECK_ALERT_FROM=c-001 SPOOL_ROOT="$T/spool" SPOOL_DESK_BOX=testbox \
     PROJ_PATH="$UTL_ROOT" "$@" bash -c 'source "$1"; do_box_os_daily_check' _ "$FUNC_SH" 2>&1
 }
@@ -73,7 +78,7 @@ DRIFT1=$'ok file /etc/x (a.conf)\ndrift sysctl kernel.yama.ptrace_scope want=2 h
 # 1
 set_drift 0 "$OKD"; set_seat pass pass 0
 out="$(run_check DRY_RUN=1)"; rc=$?
-[[ "$rc" == 0 ]] && grep -q 'box-os OK drift=0 seat_fail=0 errors=0' <<<"$out" && ! grep -q PLAN <<<"$out" \
+[[ "$rc" == 0 ]] && grep -q 'box-os OK drift=0 seat_fail=0 errors=0 runtime=0$' <<<"$out" && ! grep -q PLAN <<<"$out" \
   && pass "1. clean baseline + 6 passes -> OK, exit 0, no note" || fail "1. OK (rc $rc: $out)"
 
 # 2 + 3
@@ -132,15 +137,33 @@ out="$(SEND_RC=1 run_check DRY_RUN=0)"
 
 # 12
 : >"$FAKE_LOG"; run_check DRY_RUN=1 >/dev/null
-[[ "$(cut -d' ' -f1 "$FAKE_LOG" | sort | tr '\n' ' ')" == "do_box_os_drift do_spl_box_seat_check " ]] \
+[[ "$(cut -d' ' -f1 "$FAKE_LOG" | sort | tr '\n' ' ')" == "do_box_os_drift do_box_runtime_tree_check do_spl_box_seat_check " ]] \
   && grep -q '^do_spl_box_seat_check BOXES=local PROJ_PATH=unset$' "$FAKE_LOG" \
-  && pass "12. read only: the two checks once each (seat on this box only), no apply" || fail "12. actions ($(cat "$FAKE_LOG"))"
+  && pass "12. read only: the three checks once each (seat on this box only), no apply" || fail "12. actions ($(cat "$FAKE_LOG"))"
 
 # 13 red control: the finding filter must keep a drift line
 set_drift 3 'drift mode ${BOX_OS_GATE_DIR} want=2770 have=0755 x:y'; set_seat pass pass 0
 out="$(run_check DRY_RUN=1)"
 grep -qx 'drift mode ${BOX_OS_GATE_DIR} want=2770 have=0755 x:y' <<<"$out" && grep -q 'box-os DRIFT drift=1' <<<"$out" \
   && pass "13. red control: a mode drift line (a token path) is reported as written" || fail "13. mode drift ($out)"
+
+# 14
+set_drift 0 "$OKD"; set_seat pass pass 0
+set_rt 3 $'runtime stale /h/.spool/src behind=339 age=99h head=f00f33663 used-by=cron:u:csi-spl:box-cron:rel-box-beat\nruntime ok /t/main behind=0 age=0h head=abc used-by=cron:u:x\nruntime lane-tree /t/repo-wt/c-002 used-by=proc:u:7:claude:c-001\nruntime unread proc:v (sudo: a password is required)\nruntime-tree STALE trees=3 findings=2 unread=1'
+out="$(run_check DRY_RUN=1)"; rc=$?
+[[ "$rc" == 1 ]] && grep -q 'box-os DRIFT drift=0 seat_fail=0 errors=0 runtime=2$' <<<"$out" \
+  && grep -qx 'runtime stale /h/.spool/src behind=339 age=99h head=f00f33663 used-by=cron:u:csi-spl:box-cron:rel-box-beat' <<<"$out" \
+  && grep -qx 'runtime lane-tree /t/repo-wt/c-002 used-by=proc:u:7:claude:c-001' <<<"$out" \
+  && ! grep -q '^runtime ok' <<<"$out" && ! grep -q '^runtime unread' <<<"$out" \
+  && grep -q 'a runtime line: reinstall that job from the box checkout' <<<"$out" \
+  && pass "14. a stale runtime tree and a lane-tree use -> DRIFT runtime=2, one line each" || fail "14. runtime (rc $rc: $out)"
+
+# 15
+set_rt 2 'FATAL runtime-tree: no origin/master in /x'
+out="$(run_check DRY_RUN=1)"; rc=$?
+[[ "$rc" == 1 ]] && grep -q 'box-os ERROR drift=0 seat_fail=0 errors=1 runtime=0$' <<<"$out" \
+  && grep -qx 'error do_box_runtime_tree_check rc=2: FATAL runtime-tree: no origin/master in /x' <<<"$out" \
+  && pass "15. the runtime check failing -> ERROR naming the reason" || fail "15. runtime error (rc $rc: $out)"
 
 echo "box-os-daily-check: ${fails} failure(s)"
 [[ "$fails" -eq 0 ]]

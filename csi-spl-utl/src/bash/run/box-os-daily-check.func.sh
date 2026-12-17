@@ -2,17 +2,22 @@
 #------------------------------------------------------------------------------
 # @description Reliability round row 13 (SPL-7330, spec 071, the box review
 # @description of t1 fc2df9b5): the box's OS checks, once a day, without a
-# @description human asking. It runs the two read-only checks of this box:
+# @description human asking. It runs the three read-only checks of this box:
 # @description   csi-spl-iac  do_box_os_drift         (the OS baseline, H1)
 # @description   csi-spl-orc  do_spl_box_seat_check   (the 6 seat start checks)
+# @description   csi-spl-utl  do_box_runtime_tree_check (the trees the crons
+# @description                and seats run from, SPL-8366)
 # @description and prints one summary line:
-# @description   box-os <STATE> drift=<n> seat_fail=<n> errors=<n>
-# @description   OK     the baseline matches and every seat check passes
-# @description   DRIFT  a drift / missing line, or a failing seat check
+# @description   box-os <STATE> drift=<n> seat_fail=<n> errors=<n> runtime=<n>
+# @description   OK     the baseline matches, every seat check passes and
+# @description          every runtime tree is current
+# @description   DRIFT  a drift / missing line, a failing seat check, or a
+# @description          runtime tree that is stale, a lane worktree, unknown
+# @description          or missing
 # @description   ERROR  a check could not run (no BOX_CLASS, a check's
 # @description          rc outside its contract): the box was not measured
 # @description followed by one line per finding (`drift ...`, `missing ...`,
-# @description `seat <check> <detail>`, `error ...`).
+# @description `seat <check> <detail>`, `runtime <kind> <tree> ...`, `error ...`).
 # @description READ ONLY: it never applies a baseline file, never changes a
 # @description sysctl, a mount or a package. The fix is a dry run of
 # @description do_box_os_apply and the owner's GO per file. DRIFT / ERROR send
@@ -22,6 +27,7 @@
 # @description OK clears the stamp. Exit 0 OK, 1 DRIFT / ERROR, 2 usage.
 # @param BOX_OS_CHECK_IAC (optional) - the csi-spl-iac dir, default <repo>/csi-spl-iac
 # @param BOX_OS_CHECK_ORC (optional) - the csi-spl-orc dir, default <repo>/csi-spl-orc
+# @param BOX_OS_CHECK_UTL (optional) - the csi-spl-utl dir, default <repo>/csi-spl-utl
 # @param BOX_OS_CHECK_TIMEOUT (optional) - seconds per check, default 120
 # @param BOX_OS_CHECK_STATE_DIR (optional) - default <SPL_STATE_DIR or
 # @param   $HOME/.local/state/csi-spl>/box-os-check
@@ -42,16 +48,17 @@ type do_log &>/dev/null || do_log() { echo "$*"; }
 declare -F spl_box_name >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/lib/bash/funcs/spl-desk-box.func.sh"
 
 do_box_os_daily_check() {
-  local dry="${DRY_RUN:-1}" repo state n_drift=0 n_seat=0 n_err=0
+  local dry="${DRY_RUN:-1}" repo state n_drift=0 n_seat=0 n_err=0 n_rt=0
   local -a found=()
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 2; }
   repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
   box_os_check_drift "${BOX_OS_CHECK_IAC:-$repo/csi-spl-iac}"
   box_os_check_seat "${BOX_OS_CHECK_ORC:-$repo/csi-spl-orc}"
+  box_os_check_runtime "${BOX_OS_CHECK_UTL:-$repo/csi-spl-utl}"
   state=OK
-  ((n_drift + n_seat)) && state=DRIFT
+  ((n_drift + n_seat + n_rt)) && state=DRIFT
   ((n_err)) && state=ERROR
-  printf 'box-os %s drift=%s seat_fail=%s errors=%s\n' "$state" "$n_drift" "$n_seat" "$n_err"
+  printf 'box-os %s drift=%s seat_fail=%s errors=%s runtime=%s\n' "$state" "$n_drift" "$n_seat" "$n_err" "$n_rt"
   ((${#found[@]})) && printf '%s\n' "${found[@]}"
   if [[ "$state" == OK ]]; then
     [[ "$dry" == 0 ]] && rm -f "$(box_os_check_dir)/last-alert.stamp" 2>/dev/null
@@ -61,7 +68,7 @@ do_box_os_daily_check() {
   return 1
 }
 
-# The two steps below add to the locals found, n_drift, n_seat and n_err of
+# The three steps below add to the locals found, n_drift, n_seat, n_rt and n_err of
 # do_box_os_daily_check by bash dynamic scope.
 
 # box_os_check_drift <iac dir> - do_box_os_drift: rc 0 clean, 3 drift, else an error
@@ -95,6 +102,25 @@ box_os_check_seat() {
     [[ -n "$line" ]] || continue
     found+=("$line"); n_seat=$((n_seat + 1))
   done < <(awk '$3 == "verdict=fail" { sub(/^check=/, "", $2); sub(/^detail=/, "", $4); print "seat " $2 " " $4 }' <<<"$out")
+  return 0
+}
+
+# box_os_check_runtime <utl dir> - do_box_runtime_tree_check: rc 0 clean, 3
+# a finding (each `runtime stale|lane-tree|unknown|missing` line), else an error
+box_os_check_runtime() {
+  local out rc line
+  out="$(box_os_check_run "$1" do_box_runtime_tree_check)"; rc=$?
+  if [[ "$rc" != 0 && "$rc" != 3 ]]; then
+    found+=("error do_box_runtime_tree_check rc=$rc: $(box_os_check_reason "$out")"); n_err=$((n_err + 1))
+    return 0
+  fi
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    found+=("$line"); n_rt=$((n_rt + 1))
+  done < <(grep -E '^runtime (stale|lane-tree|unknown|missing) ' <<<"$out")
+  if [[ "$rc" == 3 && "$n_rt" == 0 ]]; then
+    found+=("error do_box_runtime_tree_check rc=3 with no runtime line"); n_err=$((n_err + 1))
+  fi
   return 0
 }
 
@@ -139,7 +165,7 @@ box_os_check_alert() {
   fi
   list="$(printf -- '- %s\n' "${@:1:20}")"
   (($# > 20)) && list+=$'\n'"- ... and $(($# - 20)) more"
-  body="box-os $state on $box: $# finding(s) of the daily box OS check (do_box_os_drift + do_spl_box_seat_check, read-only, nothing was changed):"$'\n'"$list"$'\n'"Fix: cd csi-spl-iac && ./run -a do_box_os_apply (dry run), then the owner's GO per file. Runbook: Qto Guides/DevOps, csi-spl-doc/doc/md/box-os-baseline.md."
+  body="box-os $state on $box: $# finding(s) of the daily box OS check (do_box_os_drift + do_spl_box_seat_check + do_box_runtime_tree_check, read-only, nothing was changed):"$'\n'"$list"$'\n'"Fix: cd csi-spl-iac && ./run -a do_box_os_apply (dry run), then the owner's GO per file; a runtime line: reinstall that job from the box checkout (installation-and-configuration-guide.md, the runtime trees). Runbook: Qto Guides/DevOps, csi-spl-doc/doc/md/box-os-baseline.md."
   if [[ "$dry" != 0 ]]; then
     do_log "INFO PLAN note to $to on task $task: $body"
     return 0

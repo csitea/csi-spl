@@ -53,6 +53,20 @@
 # RESTORE_PRINT=1 prints the command instead of running it.
 set -uo pipefail
 _RS_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+# SPL-8366: a restore into the live spool root runs from the box checkout,
+# never from a lane worktree (<repo>-wt/<id>). The seat inherits this tree's
+# paths (SPOOL_NOTIFY_CMD, the harness) and keeps them after that lane's tree
+# moves on or is swept: c-001 restored from c-002's worktree on 2026-12-17.
+# RESTORE_TREE_DIR stands in for this tree in the guard's own test;
+# RESTORE_ALLOW_LANE_TREE=1 lets a deliberate one through.
+case "${RESTORE_TREE_DIR:-$_RS_DIR}" in
+  *-wt/*)
+    if [ "${RESTORE_ALLOW_LANE_TREE:-0}" != 1 ] && [ "$(readlink -m -- "${SPOOL_ROOT:-${SPOOL_LIVE_ROOT:-/var/spool-hub}}")" = "$(readlink -m -- "${SPOOL_LIVE_ROOT:-/var/spool-hub}")" ]; then
+      echo "ERROR: restore refused: ${RESTORE_TREE_DIR:-$_RS_DIR} is in a lane worktree; restore a seat of the live spool root from the box checkout's restore-${RESTORE_KIND:-<kind>}.sh (SPL-8366)" >&2
+      [ "${RESTORE_PRINT:-0}" = 1 ] && exit 1
+      exec env HISTSIZE=-1 HISTFILESIZE=-1 BASHOPTS=histappend bash --norc
+    fi ;;
+esac
 # shellcheck source=../lib/spool-env.inc.sh
 . "$_RS_DIR/../lib/spool-env.inc.sh"
 # shellcheck source=../lib/agent-state.inc.sh

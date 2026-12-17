@@ -142,12 +142,17 @@ has "4. ... in its own worktree" "STARTED m-805: mistral session - in $W/m-805" 
 # --- 6 a dead harness: tmux's sh -c wrapper over a bare shell --------------------
 mkdir -p "$W/m-806"; record m-806 "$W/m-806"
 p806="$(t_window "m-806 lane 06" "bash --norc; :")"
+# The dead pane is the notice strip left alone in the window (SPL-8282).
+tmux -S "$SPOOL_TMUX_SOCKET" set-option -p -t "$p806" @spool_notices m-806
+tmux -S "$SPOOL_TMUX_SOCKET" set-option -p -t "$p806" @spool_notices_v 8
 sleep 0.5
 out6="$(act DRY_RUN=0 IDENTITY_RESTORE_IDS=m-806)"
 sleep 1
 eq "6. m-806, its harness gone under the sh -c wrapper, is started" 1 "$(starts m-806)"
 has "6. ... in its own window, in place" "STARTED m-806: mistral session - in $W/m-806 [$p806] in place" "$out6"
 eq "6. ... and one window carries m-806, not two" 1 "$(tmux -S "$SPOOL_TMUX_SOCKET" list-windows -a -F '#{window_name}' | grep -c '^m-806')"
+eq "6. ... and the strip marks are cleared off the pane it now runs in" "/" \
+  "$(tmux -S "$SPOOL_TMUX_SOCKET" display-message -p -t "$p806" '#{@spool_notices}/#{@spool_notices_v}')"
 
 # --- 7 control: the wrapper over a running child holds the id --------------------
 mkdir -p "$W/m-807"; record m-807 "$W/m-807"

@@ -305,6 +305,31 @@ spool_strip_is_right() {  # PANE
   [[ "$left" =~ ^[0-9]+$ ]] && [ "$left" -gt 0 ]
 }
 
+# 0 when PANE, marked for an agent, is provably a notice strip: it runs the
+# renderer (or the `tail` of the notices log the bottom bars ran), it is not
+# AGENT_PANE, and its window has another pane. A mark proves nothing on its
+# own: respawn-pane keeps pane options, so a restore that starts an agent in a
+# window whose strip was left alone puts the agent in a MARKED pane at column 0
+# (SPL-8282, 2026-12-16: seven agents on one box killed by a poke, n=7).
+spool_pane_is_strip() {  # PANE AGENT_PANE START_COMMAND
+  [ "$1" != "$2" ] || return 1
+  case "$3" in
+    *spool-notice-pane.sh*|*"tail -n "*" -f "*notices.log*) ;;
+    *) return 1 ;;
+  esac
+  [ "$("${SPOOL_TM[@]}" display-message -p -t "$1" '#{window_panes}' 2>/dev/null)" -gt 1 ] 2>/dev/null
+}
+
+# Clears the strip marks off PANE: a mark on a pane that is not a strip is
+# wrong, and the pane is left running.
+spool_notice_unmark() {  # PANE
+  local o
+  for o in @spool_notices @spool_notices_v @spool_notices_rv @spool_notices_logs; do
+    "${SPOOL_TM[@]}" set-option -p -u -t "$1" "$o" 2>/dev/null
+  done
+  return 0
+}
+
 # The notice strip of ID: an existing one, or a new split of ID's own window.
 # Prints the pane id, or nothing when one cannot be made.
 #
@@ -325,6 +350,9 @@ spool_show_notice_pane() {  # ID AGENT_PANE
     # every later one left. (#{?x,...} is no help: it reads "0" as unset.)
     mark="${mark#=}"; ver="${ver#=}"; rver="${rver#=}"; marked="${marked#=}"
     [ "$mark" = "$id" ] || continue
+    # Only a provable strip is killed or respawned below: both end whatever
+    # runs in the pane, and a marked pane may be the agent itself.
+    spool_pane_is_strip "$p" "$agent_pane" "$start" || { spool_notice_unmark "$p"; continue; }
     lset="$(spool_notice_log_set "$log" "$marked" "$start")"
     # A BOTTOM BAR left behind by an older version of this feature cannot be
     # respawned into the right shape: respawn-pane replaces the process, never

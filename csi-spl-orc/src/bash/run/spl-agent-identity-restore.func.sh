@@ -297,9 +297,16 @@ _ai_bare_shell() {  # PID
 
 # The pane a start runs in: DEAD (a dead window of the id) respawned in place
 # and renamed, else a new window in SESSION. Prints the pane id.
+# respawn-pane keeps pane options: DEAD may be the notice strip left alone in
+# the window, so its @spool_notices* marks are cleared, or the next poke takes
+# the agent for a strip (SPL-8282).
 _ai_restore_window() {  # SESSION NAME DEAD CMD
+  local o
   if [[ -n "$3" ]]; then
     ai_tmux respawn-pane -k -t "$3" "$4" 2>/dev/null || return 0
+    for o in @spool_notices @spool_notices_v @spool_notices_rv @spool_notices_logs; do
+      ai_tmux set-option -p -u -t "$3" "$o" 2>/dev/null
+    done
     ai_tmux rename-window -t "$3" "$2" 2>/dev/null; echo "$3"; return 0
   fi
   ai_tmux has-session -t "=$1" 2>/dev/null || ai_tmux new-session -d -s "$1" 2>/dev/null

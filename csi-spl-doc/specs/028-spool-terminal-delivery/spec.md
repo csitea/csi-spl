@@ -168,4 +168,21 @@ CLE-3355's `0.1.17`: both hosts serve commit `39a5a25a` (2026-09-21T07:54Z) and
     member picks them (`POST /v1/channels/<ch>/agents`).
   - Other boxes are deferred: "forget about the other boxes for now".
 
-<!-- version: 1.4.0 · updated: 2026-09-25 · last-edit: 2026-09-25T16:10:00Z -->
+- **D-09 (2026-12-17) A mark proves nothing: only a provable strip is killed
+  or respawned (SPL-8282).** On one box on 2026-12-16, 22:42-23:04Z, a poke
+  killed seven agents' own panes (n=7 in the journal). The path: an agent pane
+  exits, so its strip is left alone in the window, full width at column 0;
+  the identity restore starts the agent in "the first pane of the window named
+  for the id", that strip, with `respawn-pane -k`, which keeps every pane
+  option. The agent then runs in a pane marked `@spool_notices=<id>` at column
+  0, and the bottom-bar migration (a marked pane at column 0 is killed and
+  re-split) killed it. Now `spool_show_notice_pane` kills or respawns a marked
+  pane only when it runs the renderer `spool-notice-pane.sh` (or the old bars'
+  `tail -n N -f .../notices.log`), is not the agent's pane and is not the last
+  pane of its window; any other marked pane has its `@spool_notices*` options
+  cleared and keeps running, and a fresh strip is split beside the agent. The
+  restore's in-place start clears the same options on the pane it respawns.
+  Tests: `test-spool-poke-queue.sh` (the replay, red on the parent),
+  `test-agent-identity-restore-once.sh` case 6.
+
+<!-- version: 1.5.0 · updated: 2026-12-17 · last-edit: 2026-12-17T04:40:00Z -->

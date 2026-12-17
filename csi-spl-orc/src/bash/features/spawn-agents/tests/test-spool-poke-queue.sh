@@ -356,8 +356,13 @@ hasnt "…and is not painted" "foreign body" "$vis3"
 # process, never the geometry. So the first notice after the change KILLS the
 # bar and splits a strip - one delivery per agent, no operator step, and no
 # window left holding the shape the owner asked us to stop using.
+# The bar runs what the bars of that time ran, a tail of the notices log: the
+# start command is what proves a marked pane is a bar and not an agent.
 P96="$(t_window CLE-96 'sleep 600')"
-OLDBAR="$(tmux -S "$SPOOL_TMUX_SOCKET" split-window -d -v -l 8 -t "$P96" -P -F '#{pane_id}' 'sleep 600')"
+log96="$(spool_poke_queue_dir CLE-96)/notices.log"
+mkdir -p "$(dirname "$log96")"; : >>"$log96"
+OLDBAR="$(tmux -S "$SPOOL_TMUX_SOCKET" split-window -d -v -l 8 -t "$P96" -P -F '#{pane_id}' \
+            "exec tail -n 50 -f '$log96'")"
 tmux -S "$SPOOL_TMUX_SOCKET" set-option -p -t "$OLDBAR" @spool_notices CLE-96
 tmux -S "$SPOOL_TMUX_SOCKET" set-option -p -t "$OLDBAR" @spool_notices_v 4
 check "a legacy bottom bar starts at column 0" \
@@ -459,5 +464,51 @@ has   "acceptance 4: the unsent text is untouched" 'half typed text' "$scr95"
 eq "acceptance 4: nothing was queued, so nothing can replay" 0 \
   "$(ls -1 "$(spool_poke_queue_dir CLE-95)"/*.poke 2>/dev/null | wc -l)"
 check "acceptance 4: no retry daemon was started" test ! -e "$(spool_poke_queue_dir CLE-95)/retry.pid"
+
+# ── a MARKED AGENT pane is never killed (SPL-8282) ──────────────────────────
+# 2026-12-16 22:42-23:04Z: seven agents on one box were killed by a poke (n=7). How
+# the mark got there: the agent pane exits, the strip is left ALONE in the
+# window, so it is now the full width, at column 0; the restore starts the
+# agent in "the first pane of the window named for the id" - the strip - with
+# respawn-pane -k, which keeps every pane option. The agent then runs in a pane
+# marked @spool_notices=<id> at left 0, and the next delivery read it as a
+# legacy bottom bar and killed it. Replayed here step by step.
+P80="$(t_window CLE-80 'sleep 600')"
+SPOOL_SHOW_PANE=1 SPOOL_SHOW_PANE_COLS=40 SPOOL_POKE=0 \
+  spool_poke_show CLE-80 note HUM-9 T-80 M-80 'the strip of CLE-80' >/dev/null
+S80="$(tmux -S "$SPOOL_TMUX_SOCKET" list-panes -a -F '#{pane_id} #{@spool_notices}' | awk '$2 == "CLE-80" {print $1; exit}')"
+check "CLE-80 has a strip" test -n "$S80"
+tmux -S "$SPOOL_TMUX_SOCKET" kill-pane -t "$P80"
+tmux -S "$SPOOL_TMUX_SOCKET" respawn-pane -k -t "$S80" 'exec sleep 601'
+sleep 0.3
+eq "the restored agent sits at column 0" 0 "$(geom "$S80" '#{pane_left}')"
+eq "…still carrying the strip's mark (respawn-pane keeps pane options)" CLE-80 \
+  "$(geom "$S80" '#{@spool_notices}')"
+pid80="$(geom "$S80" '#{pane_pid}')"
+SPOOL_SHOW_PANE=1 SPOOL_SHOW_PANE_COLS=40 SPOOL_POKE=0 \
+  spool_poke_show CLE-80 note HUM-9 T-80 M-82 'must not kill the agent' >/dev/null
+sleep 0.5
+eq "a delivery does NOT kill the marked agent pane" 1 \
+  "$(tmux -S "$SPOOL_TMUX_SOCKET" list-panes -a -F '#{pane_id}' | grep -cx "$S80")"
+eq "…nor respawn it: the agent's process is the same" "$pid80" "$(geom "$S80" '#{pane_pid}')"
+eq "…its mismatched mark is cleared" "" "$(geom "$S80" '#{@spool_notices}')"
+n80="$(tmux -S "$SPOOL_TMUX_SOCKET" list-panes -a -F '#{pane_id} #{@spool_notices}' | awk '$2 == "CLE-80" {print $1}')"
+eq "…and a real strip is split for CLE-80 instead" 1 "$(printf '%s\n' "$n80" | grep -c '^%')"
+check "…on the RIGHT of the agent" test "$(geom "$n80" '#{pane_left}')" -gt 0
+
+# A marked pane on the RIGHT that runs an agent, not the renderer, is not
+# respawned either: an old renderer version there would have meant
+# respawn-pane -k, which ends the agent just the same.
+P81="$(t_window CLE-81 'sleep 600')"
+A81="$(tmux -S "$SPOOL_TMUX_SOCKET" split-window -d -h -l 60 -t "$P81" -P -F '#{pane_id}' 'exec sleep 602')"
+tmux -S "$SPOOL_TMUX_SOCKET" set-option -p -t "$A81" @spool_notices CLE-81
+tmux -S "$SPOOL_TMUX_SOCKET" set-option -p -t "$A81" @spool_notices_v 1
+pid81="$(geom "$A81" '#{pane_pid}')"
+SPOOL_SHOW_PANE=1 SPOOL_SHOW_PANE_COLS=40 SPOOL_POKE=0 \
+  spool_poke_show CLE-81 note HUM-9 T-81 M-81 'must not respawn the agent' >/dev/null
+sleep 0.5
+eq "a marked RIGHT pane running an agent keeps its process" "$pid81" "$(geom "$A81" '#{pane_pid}')"
+has "…and its command" "sleep 602" "$(geom "$A81" '#{pane_start_command}')"
+eq "…its mark is cleared" "" "$(geom "$A81" '#{@spool_notices}')"
 
 t_done

@@ -124,7 +124,10 @@ while IFS=$'\t' read -r id rundir; do
   if [ "$b" -ge "$max" ] || { [ "$b" -gt 0 ] && [ "$bm" -ge "$min" ]; }; then st=DUE; fi
   rows+="$id ahead=$a behind=$b behind_min=$bm $st"$'\n'
 done <<<"$lanes"
-rows="$(printf '%s' "$rows" | sort -t= -k3,3nr -k1,1)"
+# Most behind first: the count as a numeric key in front, then dropped (no
+# `sort -t=`: a sort that parses -t=X as -t with "=X" read it as an empty
+# separator and exited 2 on the CI runner).
+rows="$(printf '%s' "$rows" | awk 'NF { split($3, x, "="); print x[2] "\t" $0 }' | sort -k1,1nr -k2,2 | cut -f2-)"
 [ -z "$rows" ] || printf '%s\n' "$rows"
 # The summary: the median and max of behind over the lanes listed.
 bs="$(printf '%s\n' "$rows" | awk 'NF { split($3, x, "="); print x[2] + 0 }' | sort -n)"

@@ -126,11 +126,22 @@ note() {
 }
 
 # cordon_on: the box's cordon file, by=cpu-guard, until now + C_MIN min;
-# a cordon someone else set is left as it is.
+# a live cordon someone else set is left as it is. One past its until= (or
+# with no until=<epoch>) is none, as the cordon readers count it
+# (spl_box_cordon_active), so it is replaced (SPL-8340: an expired one kept
+# the guard's own cordon off for good).
 cordon_on() {
-  local f="$CORDON_DIR/$BOX" l=""
+  local f="$CORDON_DIR/$BOX" l="" u
   [ -f "$f" ] && { IFS= read -r l <"$f" || true; }
-  case "$l" in "" | *" by=cpu-guard "*) ;; *) say "INFO $f is someone else's cordon: kept"; return 0 ;; esac
+  case "$l" in
+    "" | *" by=cpu-guard "*) ;;
+    *)
+      u="${l#until=}"; u="${u%% *}"
+      if [[ "$l" == until=* && "$u" =~ ^[0-9]{1,12}$ ]] && ((10#$u > EPOCHSECONDS)); then
+        say "INFO $f is someone else's cordon: kept"; return 0
+      fi
+      say "INFO $f is someone else's cordon, expired or without until= ($l): replaced" ;;
+  esac
   [ -d "$CORDON_DIR" ] || mkdir -p "$CORDON_DIR" || return 0
   printf 'until=%s at=%(%Y-%m-%dT%H:%M:%SZ)T by=cpu-guard min=%s\n' "$((EPOCHSECONDS + C_MIN * 60))" -1 "$C_MIN" >"$f.tmp" &&
     mv -f "$f.tmp" "$f"

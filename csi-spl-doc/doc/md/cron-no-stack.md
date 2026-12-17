@@ -134,7 +134,10 @@ wrapper, which never sheds it):
    `$SPOOL_ROOT/.cpu-guard/shed` (`CRON_NO_STACK_SHED_FILE`), one job per
    line from cnf `env.box.cpu_guard.shed_jobs`; cordons the box
    (`dispatch/cordon/<box>`, `by=cpu-guard`, `cordon_min` minutes, renewed
-   every minute while shed; a cordon someone else set is kept); sends one
+   every minute while shed; a live cordon someone else set is kept, one past
+   its `until=` or with no `until=<epoch>` is none, as the cordon readers count
+   it, and is replaced: SPL-8340, an expired one had kept the guard's own
+   cordon off for good, `cpu-guard.tst.sh` case 15); sends one
    note to the orchestrator (task `cpu-guard-<box>`).
    A shed job still runs once per `max_shed_min` (60) under sustained load
    (4.5).

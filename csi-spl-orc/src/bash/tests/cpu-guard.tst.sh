@@ -35,6 +35,10 @@
 #      shed job once when its lock's last start= is max_shed_s old or more (a
 #      SHED-OVERDUE line), else sheds it as before; 120 shed minutes run the
 #      agy sync 2 times at max 60 min, 0 times at max 0 (today's: no maximum)
+#  15. someone else's cordon past its until= (SPL-8340), or with no
+#      until=<epoch>, is none, as the cordon readers count it: a SHED replaces
+#      it with the guard's own, which the UNDO lifts; one still live is kept
+#      (case 6)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -303,6 +307,29 @@ n="$(sustained 3600)"
 n="$(sustained 0)"
 [[ "$n" == 0 ]] && pass "13 sustained load, max_shed_s=0 (no maximum, today's): ran $n times" ||
   fail "13 sustained load at max 0: ran $n times, want 0"
+
+# --- 15: someone else's EXPIRED cordon (SPL-8340) ----------------------------
+# One box kept a by=c-002 cordon 17 h past its until=: the guard read only by=,
+# kept it, and never set its own, so a SHED cordoned nothing the readers count.
+B=boxx; H=(CPU_GUARD_HIGH_PCT=80 CPU_GUARD_UNDO_AFTER=1); mkdir -p "$T/cordon"
+printf 'until=%s at=x by=c-002 min=240\n' "$((EPOCHSECONDS - 60))" >"$T/cordon/$B"
+tick $B 10 10 "${H[@]}" >/dev/null; out="$(tick $B 80 15 "${H[@]}")"
+read -r c <"$T/cordon/$B" 2>/dev/null || c=""
+[[ "$out" == *"expired or without until="*"replaced"* && "$c" =~ ^until=([0-9]+)\ .*\ by=cpu-guard\  ]] &&
+  ((BASH_REMATCH[1] > EPOCHSECONDS)) &&
+  pass "15 an expired cordon of someone else: the SHED replaces it with its own, live" ||
+  fail "15 expired cordon: $out / '$c'"
+out="$(tick $B 10 10 "${H[@]}")"
+[[ "$out" == *UNDO* && ! -e "$T/cordon/$B" ]] && pass "15 the UNDO lifts the guard's cordon that replaced it" ||
+  fail "15 undo after replace: $out / $(cat "$T/cordon/$B" 2>&1)"
+B=boxy; printf 'at=x by=c-002 min=240\n' >"$T/cordon/$B"
+tick $B 10 10 "${H[@]}" >/dev/null; tick $B 80 15 "${H[@]}" >/dev/null
+read -r c <"$T/cordon/$B" 2>/dev/null || c=""
+[[ "$c" == *" by=cpu-guard "* ]] && pass "15 a cordon with no until=<epoch> is none: replaced" || fail "15 no until=: '$c'"
+B=boxz; printf 'until=%s at=x by=c-002 min=240\n' "$((EPOCHSECONDS + 600))" >"$T/cordon/$B"; cp "$T/cordon/$B" "$T/live"
+tick $B 10 10 "${H[@]}" >/dev/null; out="$(tick $B 80 15 "${H[@]}")"
+cmp -s "$T/cordon/$B" "$T/live" && [[ "$out" == *"someone else's cordon: kept"* ]] &&
+  pass "15 a live cordon of someone else (10 min left) is kept through the SHED" || fail "15 live kept: $out / $(cat "$T/cordon/$B")"
 
 [[ $fails -eq 0 ]] && echo "PASS: all cpu-guard.tst.sh assertions" || echo "FAIL: $fails cpu-guard.tst.sh assertion(s)"
 exit $((fails > 0))

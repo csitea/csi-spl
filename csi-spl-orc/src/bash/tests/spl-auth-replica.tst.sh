@@ -52,6 +52,9 @@
 #      replaced; a limited proof keeps the copy; a failing checker falls back
 #      to the shell resume with changed=1; a held checker lock skips; the same
 #      bytes are installed again with no proof and changed=no.
+#  12. a resume that did not run (SPL-8361): exit 75 through the checker or
+#      the shell = pending, retried by each next tick (skipped or failed
+#      fetch too) until one ran; RESUME-DONE 0 and 1 are done
 #      AR_RED=noalways replays the sync without CRED_ALWAYS: 11a/11c/11d/11g fail
 #   CONTROL (red): case 3's copy check fails when the replicator's sync runs
 #   against a directory with an older login (nothing copied)
@@ -248,8 +251,8 @@ got="$(fl 'SPOOL_FLEET_ENV=dev\nSPOOL_FLEET_TENANT=box-ws\n')|$(fl '')|$(fl 'SPO
 # 11 (SPL-8156): always install, then the resume. The checker claude and the
 # shell resume are stubs that log to $T/ar.log. AR_RED=noalways replays the
 # sync without CRED_ALWAYS (master before this lane): 11a, 11c, 11d, 11g fail.
-printf '#!/usr/bin/env bash\necho "checker" >>%q\n[[ -f %q ]] && exit 1\necho "RESUME-DONE 0"\n' "$T/ar.log" "$T/checker.fail" >"$T/checker"
-printf '#!/usr/bin/env bash\necho "resume changed=$AUTH_REPLICA_CHANGED dry=$DRY_RUN" >>%q\n' "$T/ar.log" >"$T/resume"
+printf '#!/usr/bin/env bash\necho "checker" >>%q\n[[ -f %q ]] && exit 1\necho "RESUME-DONE $(cat %q 2>/dev/null || echo 0)"\n' "$T/ar.log" "$T/checker.fail" "$T/checker.rc" >"$T/checker"
+printf '#!/usr/bin/env bash\necho "resume changed=$AUTH_REPLICA_CHANGED dry=$DRY_RUN" >>%q\nexit "$(cat %q 2>/dev/null || echo 0)"\n' "$T/ar.log" "$T/resume.rc" >"$T/resume"
 chmod +x "$T/checker" "$T/resume"
 r11() { : >"$T/ar.log"; local sn=do_spl_auth_replicator
   [[ "${AR_RED:-}" == noalways ]] && sn='cs0() { CRED_ALWAYS=0 do_spl_agent_cred_sync; }; AUTH_REPLICA_SYNC_CMD=cs0 do_spl_auth_replicator'
@@ -287,13 +290,49 @@ reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1800000000000 u-1; touch
 flock -x "$T/st/checker.lock" -c "touch '$T/locked'; i=0; while [ ! -f '$T/release' ] && [ \$i -lt 300 ]; do sleep 0.1; i=\$((i + 1)); done" &
 hp=$!; source "$TEST_DIR/wait-event.inc.sh"; wait_event 30 test -f "$T/locked"
 o="$(r11)"; rc=$?; ALL+="$o"; touch "$T/release"; wait "$hp"; rm -f "$T/locked" "$T/release"
-[[ $rc == 0 && "$o" == *"checker: another one runs - skipped"* && ! -s "$T/ar.log" ]] \
-  && pass "11f a checker already runs: skipped, no second claude, no resume" || { fail "11f lock rc=$rc log=$(alog)"; echo "$o"; }
+[[ $rc == 0 && "$o" == *"checker: another one runs - skipped"* && ! -s "$T/ar.log" && -s "$T/st/resume.pending" ]] \
+  && pass "11f a checker already runs: skipped, no second claude, the resume pending for the next tick" || { fail "11f lock rc=$rc log=$(alog)"; echo "$o"; }
 # 11g the same bytes
 reset; mkclaude "$SH" 1900000000000 u-1; cp -a "$SH/.claude" "$HH/"; cp "$SH/.claude.json" "$HH/"
 o="$(r11)"; rc=$?; ALL+="$o"
 [[ $rc == 0 && "$o" == *"installed again, the same files"* && "$o" == *"changed=no"* && "$(alog)" == "resume changed=0 dry=0" && ! -s "$PLOG" ]] \
   && pass "11g the same bytes: installed again, no proof, changed=no, no checker" || { fail "11g same rc=$rc log=$(alog)"; echo "$o"; }
+
+# 12 (SPL-8361): a resume that did not run (75) is never done: pending, and
+# tried again by the next tick. t12 = the cron's next tick, not forced.
+PEND="$T/st/resume.pending"
+new12() { reset; rm -f "$T/checker.fail" "$T/checker.rc" "$T/resume.rc"; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1800000000000 u-1; }
+t12() { r11 AUTH_REPLICA_FORCE=0 "$@"; }
+# 12a the checker's resume did not run; the next ticks retry until one ran
+new12; echo 75 >"$T/checker.rc"; o1="$(r11)"; r1=$?; l1="$(alog)"; p1="$(cat "$PEND" 2>/dev/null)"
+echo 75 >"$T/resume.rc"; o2="$(t12)"; r2=$?; l2="$(alog)"; p2="$(cat "$PEND" 2>/dev/null)"
+rm -f "$T/resume.rc"; o3="$(t12)"; l3="$(alog)"; p3="$(ls "$PEND" 2>/dev/null)"; o4="$(t12)"; l4="$(alog)"; ALL+="$o1$o2$o3$o4"
+[[ $r1$r2 == 00 && "$l1" == checker && "$o1" != *"claude ran the resume"* && "$o1" == *"the resume did not run, nothing restarted: the next tick tries it again"* && "$p1" =~ ^[0-9]+$ ]] \
+  && pass "12a the checker reports 75: not done, pending" || { fail "12a checker 75 r=$r1 log=$l1 pending=$p1"; echo "$o1"; }
+[[ "$o2" == *"skip: the last fetch was"*"pending since 20"* && "$l2" == "resume changed=1 dry=0" && -n "$p1" && "$p2" == "$p1" ]] \
+  && pass "12a the next tick, inside every_min, tries it again with changed=1; still 75: still pending" || { fail "12a retry log=$l2 pending=$p1/$p2"; echo "$o2"; }
+[[ "$l3" == "resume changed=1 dry=0" && -z "$p3" && -z "$l4" && "$o4" == *"skip: the last fetch was"* ]] \
+  && pass "12a once it has run, no tick tries it again" || { fail "12a settled log=$l3/$l4 pending=$p3"; echo "$o3"; echo "$o4"; }
+# 12b a resume that ran is done: nothing needed (0), a seat failed (1)
+for n in 0 1; do new12; echo "$n" >"$T/checker.rc"; o1="$(r11)"; l1="$(alog)"; o2="$(t12)"; l2="$(alog)"; ALL+="$o1$o2"
+  [[ "$l1" == checker && "$o1" == *"claude ran the resume, RESUME-DONE $n"* && ! -e "$PEND" && -z "$l2" ]] \
+    && pass "12b RESUME-DONE $n (it ran) is done, no retry" || { fail "12b done $n log=$l1/$l2"; echo "$o1"; echo "$o2"; }; done
+# 12c a number that is no exit of the resume: the shell resume at once
+new12; echo 127 >"$T/checker.rc"; o="$(r11)"; ALL+="$o"
+[[ "$(alog)" == "checker,resume changed=1 dry=0" && "$o" != *"claude ran the resume"* && ! -e "$PEND" ]] \
+  && pass "12c RESUME-DONE 127: not done, the shell resume runs at once" || { fail "12c 127 log=$(alog)"; echo "$o"; }
+# 12d the checker fails and the shell resume does not run either; the next
+# tick's fetch fails: the resume is tried all the same, the tick's exit kept
+new12; touch "$T/checker.fail"; echo 75 >"$T/resume.rc"; o1="$(r11)"; l1="$(alog)"; p1="$(ls "$PEND" 2>/dev/null)"; rm -f "$T/checker.fail" "$T/resume.rc"
+o2="$(r11 HUB_MODE=down)"; r2=$?; l2="$(alog)"; ALL+="$o1$o2"
+[[ "$l1" == "checker,resume changed=1 dry=0" && -n "$p1" && $r2 == 1 && "$o2" == *"FAILED the fetch"* && "$l2" == "resume changed=1 dry=0" && ! -e "$PEND" ]] \
+  && pass "12d the shell resume's 75 is pending too; a tick whose fetch fails still tries it" || { fail "12d shell 75 r=$r2 log=$l1/$l2 pending=$p1"; echo "$o1"; echo "$o2"; }
+# 12e a dry run plans it; a stuck-seats resume (changed=0) leaves no mark
+new12; echo 75 >"$T/checker.rc"; r11 >/dev/null; o1="$(t12 DRY_RUN=1)"; l1="$(alog)"; p1="$(ls "$PEND" 2>/dev/null)"
+new12; cp -a "$SH/.claude" "$SH/.claude.json" "$HH/"; echo 75 >"$T/resume.rc"; o2="$(r11)"; l2="$(alog)"; ALL+="$o1$o2"
+[[ "$o1" == *"PLAN run the resume that is pending since 20"* && -z "$l1" && -n "$p1" && "$l2" == "resume changed=0 dry=0" && ! -e "$PEND" ]] \
+  && pass "12e a dry run only plans the pending resume; an unchanged login leaves none" || { fail "12e log=$l1/$l2 pending=$p1"; echo "$o1"; echo "$o2"; }
+rm -f "$T/checker.rc" "$T/resume.rc"
 
 [[ "$ALL" != *"$SECRET"* ]] && pass "no output line carries the token" || fail "an output line carries the token"
 echo "=== spl-auth-replica: $fails failure(s) ==="

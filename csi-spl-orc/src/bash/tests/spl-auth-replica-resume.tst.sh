@@ -11,8 +11,10 @@
 #   2. changed=0, every seat healthy: nothing stopped, nothing restored
 #   3. changed=0, one seat on the login screen (footer + API-error
 #      transcript): only that seat restarted; one on the limit screen too
-#   4. the box lock (login-check's tick.lock) held: skipped, nothing
-#      restarted
+#   4. the box lock (login-check's tick.lock) held through the wait (the cnf's
+#      resume_lock_wait_s): exit 75, not 0, the holder named, nothing
+#      restarted; freed within the wait: the resume runs; the lock file not
+#      openable, a wait that is no number: exit 75 (SPL-8361)
 #   5. a second changed=1 run right after the first: every seat cools down,
 #      nothing restarted (no restart storm)
 #   6. DRY_RUN=1 plans per seat, touches nothing
@@ -140,15 +142,28 @@ out="$(run DRY_RUN=0)"
 [[ "$(grep '^restore' "$T/calls")" == "restore c-703 sid=s-c-703 dry=0" ]] && pass "3 a seat on the limit screen: only it restarted" || { fail "3 stuck limit"; echo "$out"; cat "$T/calls"; }
 
 # 4: a holder takes the lock and keeps it until $T/release (a fixture wait)
-reset; touch "$T/state/tick.lock"
-flock -x "$T/state/tick.lock" -c "touch '$T/locked'; i=0; while [ ! -f '$T/release' ] && [ \$i -lt 300 ]; do sleep 0.1; i=\$((i + 1)); done" &
-hp=$!
-source "$TEST_DIR/wait-event.inc.sh"
-wait_event 30 test -f "$T/locked"
-out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"; rc=$?
-touch "$T/release"; wait "$hp"; rm -f "$T/locked" "$T/release"
-[[ $rc == 0 && ! -s "$T/calls" && "$out" == *"another tick holds"*"skipped, nothing restarted"* ]] \
-  && pass "4 the box lock held: skipped, nothing restarted" || { fail "4 lock rc=$rc"; echo "$out"; cat "$T/calls"; }
+hold() {
+  touch "$T/state/tick.lock"
+  flock -x "$T/state/tick.lock" -c "touch '$T/locked'; i=0; while [ ! -f '$T/release' ] && [ \$i -lt 600 ]; do sleep 0.1; i=\$((i + 1)); done" &
+  hp=$!; wait_event 30 test -f "$T/locked"
+}
+free() { touch "$T/release"; wait "$hp"; rm -f "$T/locked" "$T/release"; }
+# a process waits for the lock file (the kernel's lock table, "->")
+waited() { grep -q -- "-> FLOCK .*:$(stat -c %i "$T/state/tick.lock") " /proc/locks; }
+printf 'env:\n  box:\n    auth_replicator:\n      resume_lock_wait_s: 1\n' >"$T/cnf-wait.yaml"
+reset; hold; out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 AUTH_REPLICA_CNF="$T/cnf-wait.yaml")"; rc=$?; free
+[[ $rc == 75 && ! -s "$T/calls" && "$out" == *"auth-replica-resume@box1: did NOT run, nothing restarted (exit 75): another tick holds"*"after a wait of 1 s (open in pid $hp flock"* ]] \
+  && pass "4 the box lock held past the cnf's wait: exit 75, the holder named, nothing restarted" || { fail "4 lock held rc=$rc"; echo "$out"; cat "$T/calls"; }
+reset; hold; run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 AUTH_REPLICA_RESUME_LOCK_WAIT=60 >"$T/out4" & rp=$!
+wait_event 20 waited; w=$?; free; wait "$rp"; rc=$?; out="$(cat "$T/out4")"
+[[ $w == 0 && $rc == 0 && "$out" == *"changed=1 seats=3 stuck=0 stopped=3 restored=3 failed=0"* ]] \
+  && pass "4 the box lock freed within the wait: the resume runs" || { fail "4 lock freed waited=$w rc=$rc"; echo "$out"; cat "$T/calls"; }
+reset; mkdir "$T/state/tick.lock"; out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"; rc=$?
+[[ $rc == 75 && ! -s "$T/calls" && "$out" == *"(exit 75): cannot open "*"tick.lock"* ]] \
+  && pass "4 the lock file cannot be opened: exit 75, nothing restarted" || { fail "4 lock unopenable rc=$rc"; echo "$out"; cat "$T/calls"; }
+bad=0; for v in 1m -1 1.5 '1 2'; do reset; out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 AUTH_REPLICA_RESUME_LOCK_WAIT="$v")"; rc=$?
+  [[ $rc == 75 && ! -s "$T/calls" && "$out" == *"must be whole seconds, got '$v'"* ]] || { bad=1; echo "  '$v' rc=$rc $out"; }; done
+((bad == 0)) && pass "4 a wait that is no number: exit 75, nothing restarted" || fail "4 bad wait"
 
 # 5
 reset; run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 >/dev/null; : >"$T/calls"

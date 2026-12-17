@@ -114,6 +114,67 @@ eq "c-053 made no merge commit" 0 "$(git -C "$W/c-053" rev-list --merges --count
 has "the same conflict is reported again" "CONFLICT c-052" "$out"
 hasnt "but noted only once per HEAD" "c-052" "$(cat "$SENT")"
 hasnt "an unchanged overlapping branch is not reported again" "OVERLAP review/c-090-x" "$out"
+
+# SPL-8296: the cron user is not the worktree owner. Stubs on PATH: stat names
+# the owner from $T_TMP/owners, sudo logs "-u <user>" and runs the command (it
+# refuses no-sudo-user like `sudo -n` without a rule), getent gives each fake
+# owner a home under $T_TMP.
+B="$T_TMP/bin"; OWN="$T_TMP/owners"; SUDOLOG="$T_TMP/sudo.log"; mkdir -p "$B"; : >"$OWN"; : >"$SUDOLOG"
+cat >"$B/stat" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = -c ] && [ "\$2" = %U ]; then u="\$(awk -v d="\$3" '\$1 == d { print \$2 }' "$OWN")"; [ -z "\$u" ] || { echo "\$u"; exit 0; }; fi
+exec $(command -v stat) "\$@"
+EOF
+cat >"$B/sudo" <<EOF
+#!/usr/bin/env bash
+[ "\$1" = -n ] && [ "\$2" = -u ] || exit 2
+printf '%s %s\n' "\$3" "\${*:4}" >>"$SUDOLOG"
+[ "\$3" != no-sudo-user ] || { echo "sudo: a password is required" >&2; exit 1; }
+shift 3; exec "\$@"
+EOF
+cat >"$B/getent" <<EOF
+#!/usr/bin/env bash
+[ "\$1" = passwd ] && [ "\$2" != "\$(id -un)" ] && { echo "\$2:x:1:1::$T_TMP/home-\$2:/bin/sh"; exit 0; }
+exec $(command -v getent) "\$@"
+EOF
+chmod +x "$B/stat" "$B/sudo" "$B/getent"
+commit "$T_TMP/seed" top.txt one && mkdir -p "$T_TMP/seed/sub" && commit "$T_TMP/seed" sub/s.txt one && g -C "$T_TMP/seed" push -q origin master
+for id in c-054 c-055 c-056 c-057; do
+  g clone -q "$O" "$W/$id" && g -C "$W/$id" checkout -qb "$id-work" && commit "$W/$id" "$id.txt" "$id"
+  printf '%s\tclaude\t%%%s\t%s\t20261216T100000Z\n' "$id" "${id#c-}" "$W/$id"
+done >"$SPOOL_ROOT/registry.tsv"
+commit "$T_TMP/seed" top.txt two && commit "$T_TMP/seed" sub/s.txt two && g -C "$T_TMP/seed" push -q origin master
+# c-054 and c-057 belong to lane-owner, c-055 to a user the tick may not sudo
+# to, c-056 to the tick's own user with a directory it cannot write
+printf '%s lane-owner\n%s no-sudo-user\n%s lane-owner\n' "$W/c-054" "$W/c-055" "$W/c-057" >"$OWN"
+chmod a-w "$W/c-056/sub"
+# c-057's owner runs its pre-push gate: the pidfile is under the OWNER's cache
+mkdir -p "$T_TMP/home-lane-owner/.cache/csi-spl"
+echo "$$ $st" >"$T_TMP/home-lane-owner/.cache/csi-spl/pre-push.$(printf '%s' "$W/c-057" | sha1sum | cut -c1-12).pid"
+declare -A h0 s0
+for id in c-054 c-055 c-056 c-057; do
+  git -C "$W/$id" fetch -q --all; h0[$id]="$(git -C "$W/$id" rev-parse HEAD)"; s0[$id]="$(git -C "$W/$id" status --porcelain)"
+done
+: >"$SENT"
+out="$(PATH="$B:$PATH" LANE_REBASE_NOW=$((t0 + 600)) bash "$R" 2>&1)"; rc=$?
+eq "a tick over other owners' lanes exits 0" 0 "$rc"
+has "another owner's clean lane is rebased" "REBASED c-054 ${h0[c-054]:0:10}.." "$out"
+check "c-054 now holds origin/master" git -C "$W/c-054" merge-base --is-ancestor origin/master HEAD
+has "its rebase ran as its owner" "lane-owner env GIT_EDITOR=true GIT_TERMINAL_PROMPT=0 git -C $W/c-054 -c user.name=FirstName LastName -c user.email=dev@example.com rebase" "$(cat "$SUDOLOG")"
+has "its fetch ran as its owner" "lane-owner env GIT_TERMINAL_PROMPT=0 git -C $W/c-054 fetch" "$(cat "$SUDOLOG")"
+hasnt "the tick's own lanes run without sudo" "$W/c-056 " "$(cat "$SUDOLOG")"
+has "a refused sudo reads PERM" "PERM c-055 rebase onto origin/master as no-sudo-user: sudo: a password is required" "$out"
+has "a write the owner may not do reads PERM" "PERM c-056 rebase onto origin/master as $(id -un): error: unable to unlink old 'sub/s.txt': Permission denied" "$out"
+hasnt "a permission failure is never a CONFLICT" "CONFLICT" "$out"
+hasnt "and sends no REBASE-CONFLICT note" "REBASE-CONFLICT" "$(cat "$SENT")"
+for id in c-055 c-056; do
+  eq "$id HEAD is what it was" "${h0[$id]}" "$(git -C "$W/$id" rev-parse HEAD)"
+  eq "$id status is what it was" "${s0[$id]}" "$(git -C "$W/$id" status --porcelain)"
+done
+has "the owner's running pre-push gate is seen" "SKIP c-057 its check runs (pre-push pid $$)" "$out"
+eq "the gated lane of another owner is untouched" "${h0[c-057]}" "$(git -C "$W/c-057" rev-parse HEAD)"
+has "the summary counts the PERM lanes" "lanes=4 rebased=1 skipped=1 conflicts=0 overlaps=0 median_behind=2 max_behind=2 perms=2" "$out"
+chmod u+w "$W/c-056/sub"
 eq "a bad cadence is refused" 64 "$(LANE_REBASE_EVERY_MIN=x bash "$R" >/dev/null 2>&1; echo $?)"
 eq "a bad argument is refused" 64 "$(bash "$R" --now >/dev/null 2>&1; echo $?)"
 t_done

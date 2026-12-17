@@ -282,7 +282,17 @@ do_spl_review_go() {
   rm -f "$VN_FILE"
   _spl_review_go_landed "$holder" "$log" "$dry"
   _spl_review_go_overdue "$holder" "$log" "$dry"
+  _spl_review_go_pairs "$holder" "$dry"
   do_log "OK review GO: holder $holder, $n GO(s) sent$([[ "$dry" == 1 ]] && echo ' (DRY_RUN: planned, nothing sent)')"
+}
+
+# _spl_review_go_pairs <holder> <dry>: the merged send-back of each pair of
+# parallel reviewers (spec 206 F11, SPL-8329, spl_review_pair_merge). No
+# pair table (the switch was never on): nothing runs.
+_spl_review_go_pairs() {
+  [[ -s "${REVIEW_PAIRS_TSV:-$SPOOL_ROOT/dispatch/review-pairs.tsv}" ]] || return 0
+  declare -F spl_review_pair_merge >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-standing.func.sh"
+  DRY_RUN="$2" spl_review_pair_merge "$1"
 }
 
 # _spl_review_go_holder: the bare id of the live dispatch lease holder on this
@@ -414,6 +424,7 @@ _spl_review_go_here() { echo "${LEASE_MACHINE:-$(spl_desk_box_default)}"; }
 # rc 2 (SPL-4563: it read as "names no copy").
 _spl_review_go_brief() {
   local b="$SPOOL_ROOT/$1/lifetime/brief.md" here slug c first="" lb lrc=0
+  _spl_review_go_standing_brief "$1@$2" "$3" "$4" && return 0
   here="$(_spl_review_go_here)"
   if [[ "$2" == "$here" ]]; then
     [[ -s "$b" ]] && { echo "$b"; return 0; }
@@ -429,6 +440,22 @@ _spl_review_go_brief() {
   [[ -n "$first" ]] && { echo "$first"; return 0; }
   [[ "$2" == "$here" ]] || { (( lrc == 2 )) && { echo "$lb"; return 2; }; return 1; }
   echo "$b"
+}
+
+# _spl_review_go_standing_brief <reviewer>@<box> <sha> <task>: a standing
+# reviewer seat (spec 206 F11, SPL-8329) reads one brief per round, handed
+# to it by the placer; its lifetime brief is the seat's own. The per-round
+# brief is the newest row of $SPOOL_ROOT/dispatch/review-standing.tsv for
+# the seat whose brief file is here and whose row (_spl_review_go_row)
+# matches the sha or the task. None (no table: the switch was never on):
+# rc 1, the lookup goes on as before.
+_spl_review_go_standing_brief() {
+  local tsv="${REVIEW_STANDING_TSV:-$SPOOL_ROOT/dispatch/review-standing.tsv}" f
+  [[ -s "$tsv" ]] || return 1
+  while IFS= read -r f; do
+    [[ -s "$f" ]] && _spl_review_go_row "$f" "$2" "$3" >/dev/null && { echo "$f"; return 0; }
+  done < <(awk -F'\t' -v s="$1" '$2 == s { print $6 }' "$tsv" | tac | awk '!seen[$0]++')
+  return 1
 }
 
 # _spl_review_go_slug_brief <slug>: dispatch/briefs/<slug>.md; when it does

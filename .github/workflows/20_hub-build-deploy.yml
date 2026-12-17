@@ -566,8 +566,12 @@ jobs:
               # guard runs, so prd rolls only a commit whose hub inputs dev
               # already serves. dev held, failed or unreadable -> prd stands
               # down too; 21's catch-up rolls trunk head on both, dev first.
-              if [[ "$ENV" == prd && -n "${DEV_API_FQDN:-}" ]]; then
-                devbody="$(curl -fsS --max-time 15 -H 'Cache-Control: no-cache' "https://$DEV_API_FQDN/version" 2>/dev/null)" || devbody=""
+              # No dev host in the cnf reads as unreadable: prd stands down.
+              if [[ "$ENV" == prd ]]; then
+                devbody=""
+                if [[ -n "${DEV_API_FQDN:-}" ]]; then
+                  devbody="$(curl -fsS --max-time 15 -H 'Cache-Control: no-cache' "https://$DEV_API_FQDN/version" 2>/dev/null)" || devbody=""
+                fi
                 devserved="$(jq -r 'if type == "object" and (.commit | type) == "string" then .commit else "" end' <<<"$devbody" 2>/dev/null)" || devserved=""
                 if bash csi-spl-orc/src/bash/scripts/hub-deploy-guard.sh carries "$devserved" "$GITHUB_SHA"; then
                   echo "dev serves ${devserved:0:8}, which carries the hub inputs of ${GITHUB_SHA:0:8}"
@@ -1092,8 +1096,12 @@ jobs:
               # guard runs, so prd rolls only a commit whose hub inputs dev
               # already serves. dev held, failed or unreadable -> prd stands
               # down too; 21's catch-up rolls trunk head on both, dev first.
-              if [[ "$ENV" == prd && -n "${DEV_API_FQDN:-}" ]]; then
-                devbody="$(curl -fsS --max-time 15 -H 'Cache-Control: no-cache' "https://$DEV_API_FQDN/version" 2>/dev/null)" || devbody=""
+              # No dev host in the cnf reads as unreadable: prd stands down.
+              if [[ "$ENV" == prd ]]; then
+                devbody=""
+                if [[ -n "${DEV_API_FQDN:-}" ]]; then
+                  devbody="$(curl -fsS --max-time 15 -H 'Cache-Control: no-cache' "https://$DEV_API_FQDN/version" 2>/dev/null)" || devbody=""
+                fi
                 devserved="$(jq -r 'if type == "object" and (.commit | type) == "string" then .commit else "" end' <<<"$devbody" 2>/dev/null)" || devserved=""
                 if bash csi-spl-orc/src/bash/scripts/hub-deploy-guard.sh carries "$devserved" "$GITHUB_SHA"; then
                   echo "dev serves ${devserved:0:8}, which carries the hub inputs of ${GITHUB_SHA:0:8}"

@@ -40,7 +40,8 @@ Measured on the last 30 wf 20 push runs (49575986329..50047274108,
   inputs dev already serves (`hub-deploy-guard.sh carries <dev served> <sha>`:
   dev on this commit, a later one, or an older one with the same hub inputs).
   Otherwise prd stands down, whatever the age of dev's build: dev held by its
-  own hold, dev's roll failed, or dev's `/version` unreadable. dev now runs
+  own hold, dev's roll failed, or dev's `/version` unreadable (an empty dev
+  host in the cnf reads as unreadable). dev now runs
   about 20 min before prd's guard, so a hold that has ended by then would
   otherwise let prd roll, with its migrations, a commit dev does not serve
   (R7 W1 on b01f1391b9). wf 21's catch-up then dispatches trunk head on both,
@@ -79,14 +80,16 @@ then the same with `environment=prd` once dev serves the fix.
   job behind the suite again, and a prd body that drifts are each reported.
 - `csi-spl-orc/src/bash/tests/hub-deploy-coalesce.tst.sh` section 2d runs
   the prd leg's real guard step and the real `carries` against a stub curl:
-  - dev on this commit, a later one, or one with the same hub inputs: prd
-    rolls; prd's own hold still holds;
+  - dev on this commit, a later one (with or without more hub inputs), or
+    one with the same hub inputs: prd rolls; prd's own hold still holds;
   - controls, prd stands down: dev lacks a hub input of this commit (fresh,
     or past the window: the W1 case), dev's commit is unknown, dev's
-    `/version` is unreadable.
+    `/version` is unreadable, no dev host in the cnf.
   - Red on the reviewed b01f1391b9: the W1 case, the unreadable case and the
     same-hub-inputs case fail.
-- `csi-spl-orc/src/bash/tests/hub-deploy-guard.tst.sh` section 3b: `carries`.
+- `csi-spl-orc/src/bash/tests/hub-deploy-guard.tst.sh` section 3b: `carries`,
+  including a served commit later than the sha with more hub inputs (red
+  when its ancestor test is removed).
 - `csi-spl-orc/src/bash/tests/check-deploy-lag.tst.sh` section 2c: dev on the
   commit under test does not make prd's lag pending (red on b01f1391b9).
 

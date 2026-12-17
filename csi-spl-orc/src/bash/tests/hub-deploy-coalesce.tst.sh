@@ -96,8 +96,10 @@ SH
     echo a >notes.md && git add notes.md && gc commit -q -m parent-no-hub-input &&
     echo 2 >.version && gc commit -q -am this-hub-input &&
     echo b >notes.md && gc commit -q -am later-no-hub-input &&
+    echo 3 >.version && gc commit -q -am later-hub-input &&
     git remote add origin "$G/o.git" && git push -q origin master )
-  P="$(git -C "$G/w" rev-parse HEAD~2)" THIS="$(git -C "$G/w" rev-parse HEAD~1)" LATER="$(git -C "$G/w" rev-parse HEAD)"
+  P="$(git -C "$G/w" rev-parse HEAD~3)" THIS="$(git -C "$G/w" rev-parse HEAD~2)" LATER="$(git -C "$G/w" rev-parse HEAD~1)"
+  LATER_HUB="$(git -C "$G/w" rev-parse HEAD)"
   gnow="$(date -u +%s)"
   body() { printf '{"commit":"%s","built_at":"%s"}' "$1" "$(iso $((gnow - $2 * 60)))"; }
   guard_ok() { # <dev commit|""> <dev build age min> [<this sha>] [<prd build age min>] -> the step's ok=
@@ -105,18 +107,20 @@ SH
     [[ -n "$1" ]] && devb="$(body "$1" "$2")"
     : >"$G/out"
     (cd "$G/w" && APP_PATH="$G/w" PATH="$G/bin:$PATH" GITHUB_OUTPUT="$G/out" GITHUB_SHA="${3:-$THIS}" ENV=prd GUARD_EVENT=push \
-      API_FQDN=prd.example.com DEV_API_FQDN=dev.example.com HUB_DEPLOY_COALESCE_MIN=30 \
+      API_FQDN=prd.example.com DEV_API_FQDN="${DEV_FQDN-dev.example.com}" HUB_DEPLOY_COALESCE_MIN=30 \
       PRD_BODY="$(body "$P" "${4:-300}")" DEV_BODY="$devb" bash -eo pipefail "$G/guard.sh" >"$G/log" 2>&1)
     sed -n 's/^ok=//p' "$G/out"
   }
   check "$(guard_ok "$THIS" 10)" true "2d: dev rolled THIS commit 10 min ago -> prd rolls (dev's hold does not hold it)"
   check "$(guard_ok "$LATER" 10)" true "2d: dev serves a later commit, 10 min old -> prd rolls"
+  check "$(guard_ok "$LATER_HUB" 10)" true "2d: dev serves a later commit with MORE hub inputs -> prd rolls (the ancestor test, SPL-8320 N2)"
   check "$(guard_ok "$THIS" 10 "$LATER")" true "2d: dev serves an older commit with the same hub inputs -> prd rolls"
   check "$(guard_ok "$THIS" 10 "$THIS" 10)" false "2d: dev serves this commit, prd's own build is 10 min old -> prd's own hold still holds"
   check "$(guard_ok "$P" 10)" false "2d CONTROL: dev's fresh build lacks a hub input of this commit -> prd stands down"
   check "$(guard_ok "$P" 300)" false "2d CONTROL (SPL-8320 W1): dev lacks it and its build is past the window (dev held to the end, or failed) -> prd stands down"
   check "$(guard_ok 0123456789abcdef0123456789abcdef01234567 10)" false "2d CONTROL: dev serves a commit this clone lacks -> prd stands down"
   check "$(guard_ok "" 0)" false "2d CONTROL: dev /version unreadable -> prd stands down"
+  check "$(DEV_FQDN="" guard_ok "$THIS" 10)" false "2d CONTROL (SPL-8320 N1): no dev host in the cnf reads as unreadable -> prd stands down"
 else
   echo "SKIP: section 2d, no $W or no yq"
 fi

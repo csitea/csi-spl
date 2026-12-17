@@ -30,6 +30,18 @@
 #      both saw no open branch, the later push loses the shared claim
 #      refs/prompts-sys-claims/<n>, ONE branch (RED CONTROL: a claim number
 #      per run lets both push, two branches).
+#  10. SPL-8292: the export's push runs no pre-push hook (a stub hook in the
+#      repo records every call): a doc hand-off branch never queues a gate
+#      part on the box's gate slots. RED CONTROL: the same push without
+#      --no-verify calls the hook. The land of that branch to master (a
+#      normal push of refs/heads/master) still calls the hook.
+#  11. SPL-8292 (R7 W1): before that push the export runs the worktree's own
+#      do_check_pre_push with PRE_PUSH_REF=review (the scans, no slot part)
+#      on the commit; a stub csi-spl-iac/run in the seed records the call and
+#      fails on a planted marker. A failed scan, or a tree with no ./run to
+#      scan with, pushes nothing: no branch, no claim, no note, no stamp. A
+#      caller's PRE_PUSH_PLAN / _ONLY / _REVIEW_PARTS never reaches the scan.
+#      RED CONTROL: without the scan the planted file is pushed.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -50,6 +62,12 @@ cp "$PROJ_ROOT/src/bash/features/spool-install/tests/claude-md-today.fixture.md"
   "$PROJ_ROOT/src/bash/features/spool-install/tests/test-claude-config.sh" "$S/$SI/tests/"
 printf '# riname\n\nRename the window.\n' >"$S/$CMD"
 printf '# guide\n' >"$S/csi-spl-doc/doc/md/guide.md"
+mkdir -p "$S/csi-spl-iac" && cat >"$S/csi-spl-iac/run" <<E
+#!/bin/bash
+echo "scan \$* ref=\${PRE_PUSH_REF:-} base=\${PRE_PUSH_BASE:-} plan=\${PRE_PUSH_PLAN:-} only=\${PRE_PUSH_ONLY:-} parts=\${PRE_PUSH_REVIEW_PARTS:-} head=\$(git rev-parse HEAD)" >>"$T/scan.log"
+! git grep -q PLANTED-MARKER HEAD -- ':(top)' ':(top,exclude)csi-spl-iac/run' || { echo "FATAL pre-push: 1 part(s) FAILED"; exit 1; }
+E
+chmod +x "$S/csi-spl-iac/run"
 printf 'aaaa0001\t%s\tt1\nbbbb0002\t%s\tt1\ncccc0003\tcsi-spl-doc/doc/md/guide.md\tt1\ndddd0004\t%s\tcsitea\n' \
   "$CMD" "$RULE" "$CMD" >"$S/csi-spl-doc/doc/md/qto-docs.tsv"
 git -C "$S" init -q -b master && git -C "$S" add -A && git -C "$S" -c user.name=t -c user.email=t@example.com commit -qm seed
@@ -225,6 +243,49 @@ race do_spl_prompts_sys_export
   && pass "9. two racing runs: the later push loses its claim, ONE open branch" || fail "9. race (A=$RA B=$RB nb=$(nb)): $(cat "$T/race.a" "$T/race.b")"
 race '_spl_pse_next_claim() { printf %s "$$"; }; do_spl_prompts_sys_export'
 [ "$(nb)" = 2 ] && pass "9. RED CONTROL: without the shared claim number both runs push, two open branches" || fail "9. race red control (nb=$(nb)): $(cat "$T/race.a" "$T/race.b")"
+
+# 10. SPL-8292: the export push does not run the pre-push hook (the gate);
+# the land of its branch to master does.
+HK="$(cd "$T/repo" && cd "$(git rev-parse --git-common-dir)" && pwd)/hooks"
+mkdir -p "$HK" && cat >"$HK/pre-push" <<E
+#!/bin/bash
+{ echo "hook \$*"; cat; } >>"$T/hook.log"
+E
+chmod +x "$HK/pre-push"
+reset_origin; clean; rm -f "$T/hook.log"; printf '# riname\n\nRename it, no gate.\n' >"$T/docs/$CMD"
+out="$(run DRY_RUN=0 PROMPTS_SYS_NOW=$N8 PROMPTS_SYS_STATE_DIR="$T/state10")"; rc=$?
+B10="$(branches)"
+[ "$rc" = 0 ] && [ "$(nb)" = 1 ] && [ ! -f "$T/hook.log" ] \
+  && pass "10. the export push runs no pre-push hook: no gate run, no gate slot" || fail "10. (rc=$rc nb=$(nb) hook=$(cat "$T/hook.log" 2>/dev/null)): $out"
+git -C "$T/repo" fetch -q origin "refs/heads/$B10" && git -C "$T/repo" push -q origin FETCH_HEAD:refs/heads/master
+grep -q ' refs/heads/master ' "$T/hook.log" 2>/dev/null \
+  && pass "10. the land of $B10 to master runs the pre-push hook (the full gate)" || fail "10. land: hook=$(cat "$T/hook.log" 2>/dev/null)"
+reset_origin; clean; rm -f "$T/hook.log"; printf '# riname\n\nRename it, gated.\n' >"$T/docs/$CMD"
+out="$(SNIP='git() { local a=() x; for x in "$@"; do [ "$x" = --no-verify ] || a+=("$x"); done; command git "${a[@]}"; }; do_spl_prompts_sys_export' \
+  run DRY_RUN=0 PROMPTS_SYS_NOW=$N8 PROMPTS_SYS_STATE_DIR="$T/state10-red")"
+grep -q ' refs/heads/prompts-sys/' "$T/hook.log" 2>/dev/null \
+  && pass "10. RED CONTROL: without --no-verify the export push calls the hook" || fail "10. red control: hook=$(cat "$T/hook.log" 2>/dev/null) $out"
+rm -f "$HK/pre-push"
+
+# 11. SPL-8292 (R7 W1): the push is scanned first; a failed scan pushes nothing
+claims() { git -C "$T/origin.git" for-each-ref --format='%(refname)' refs/prompts-sys-claims/ | grep -c .; }
+refused() { [ "$rc" = 1 ] && [ "$(nb)" = 0 ] && [ "$(claims)" = "$C11" ] && [ "$(sends)" = 0 ] && [ ! -f "$1/last-run" ] \
+  && grep -q "FATAL prompts-sys-export: the scan of prompts-sys/.* failed, nothing pushed" <<<"$out"; }
+reset_origin; clean; rm -f "$T/scan.log"; printf '# riname\n\nRename it, scanned.\n' >"$T/docs/$CMD"
+out="$(run DRY_RUN=0 PROMPTS_SYS_NOW=$N8 PROMPTS_SYS_STATE_DIR="$T/state11" PRE_PUSH_PLAN=1 PRE_PUSH_ONLY=lint PRE_PUSH_REVIEW_PARTS=none)"; rc=$?
+[ "$rc" = 0 ] && [ "$(nb)" = 1 ] \
+  && [ "$(cat "$T/scan.log")" = "scan -a do_check_pre_push ref=review base=refs/remotes/origin/master plan= only= parts= head=$(git -C "$T/origin.git" rev-parse "$(branches)")" ] \
+  && pass "11. the pushed commit is scanned once as ref=review, the caller's gate env dropped" || fail "11. (rc=$rc nb=$(nb) scan=$(cat "$T/scan.log" 2>/dev/null)): $out"
+reset_origin; clean; C11="$(claims)"; printf '# riname\n\nPLANTED-MARKER\n' >"$T/docs/$CMD"
+out="$(run DRY_RUN=0 PROMPTS_SYS_NOW=$N8 PROMPTS_SYS_STATE_DIR="$T/state11-bad")"; rc=$?
+refused "$T/state11-bad" && grep -q "1 part(s) FAILED" <<<"$out" \
+  && pass "11. a file the scan refuses: rc 1, no branch, no claim, no note, no stamp" || fail "11. bad (rc=$rc nb=$(nb)): $out"
+out="$(SNIP='_spl_pse_scan() { return 0; }; do_spl_prompts_sys_export' run DRY_RUN=0 PROMPTS_SYS_NOW=$N8 PROMPTS_SYS_STATE_DIR="$T/state11-red")"
+[ "$(nb)" = 1 ] && pass "11. RED CONTROL: without the scan the same file is pushed" || fail "11. red control (nb=$(nb)): $out"
+reset_origin; clean; C11="$(claims)"; printf '# riname\n\nRename it, no scanner.\n' >"$T/docs/$CMD"
+printf '#!/bin/bash\n"%s" "$@" && chmod -x "$1/csi-spl-iac/run"\n' "$T/export" >"$T/export-norun"; chmod +x "$T/export-norun"
+out="$(run DRY_RUN=0 PROMPTS_SYS_NOW=$N8 PROMPTS_SYS_STATE_DIR="$T/state11-norun" PROMPTS_SYS_EXPORT_CMD="$T/export-norun")"; rc=$?
+refused "$T/state11-norun" && pass "11. a tree whose scan cannot run: refused, nothing pushed" || fail "11. no scanner (rc=$rc nb=$(nb)): $out"
 
 # 7. the wiring
 MF="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"

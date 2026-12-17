@@ -23,8 +23,8 @@
 # @description (spec 137 section 10.7) with do_spl_doctree_export_md, re-pins
 # @description the spool-install CLAUDE.md fixture when a claude-md fragment
 # @description changed, and: no diff = "no change", exit 0; a diff = one
-# @description commit on prompts-sys/<UTC stamp>, pushed (the pre-push gate
-# @description runs its checks), and ONE spool note to the holder naming the
+# @description commit on prompts-sys/<UTC stamp>, scanned (_spl_pse_scan), pushed with
+# @description --no-verify (no gate slot), and ONE spool note to the holder naming the
 # @description branch, its head and the files, so the holder queues the review
 # @description and the normal land. Dry run unless DRY_RUN=0: it exports and
 # @description prints the files and the branch it would push, nothing more.
@@ -314,6 +314,10 @@ M
 # saw no open branch both name the same n, and the remote takes only the
 # first; a run that fetched after it sees its branch open. Prints the head
 # sha; rc 2 = the claim was taken (a lost race), nothing pushed.
+# --no-verify (SPL-8292): this push is only the hand-off to the holder, so it
+# takes no box gate slot; the holder's land of the branch to master is a
+# normal push and runs the full gate. The repo is public, so _spl_pse_scan
+# runs the gate's scans on the commit first; a failure pushes nothing.
 _spl_pse_commit_push() {
   local wt="$1" branch="$2" files="$3" repo="$4" name email n err
   local -a paths
@@ -324,17 +328,32 @@ _spl_pse_commit_push() {
   git -C "$wt" add -- "${paths[@]}" &&
     git -C "$wt" -c "user.name=$name" -c "user.email=$email" commit -q -m "$(_spl_pse_msg "$branch" "$files")" ||
     { do_log "FATAL prompts-sys-export: the commit failed in $wt" >&2; return 1; }
+  _spl_pse_scan "$wt" "$branch" >&2 || return 1
   n="$(_spl_pse_next_claim "$repo")"
-  if ! err="$(git -C "$wt" push -q --atomic origin "HEAD:refs/heads/$branch" "HEAD:refs/prompts-sys-claims/$n" 2>&1)"; then
+  if ! err="$(git -C "$wt" push -q --no-verify --atomic origin "HEAD:refs/heads/$branch" "HEAD:refs/prompts-sys-claims/$n" 2>&1)"; then
     printf '%s\n' "$err" >&2
     if git -C "$wt" ls-remote --exit-code origin "refs/prompts-sys-claims/$n" >/dev/null 2>&1; then
       do_log "INFO prompts-sys-export: claim refs/prompts-sys-claims/$n is taken (a concurrent run), $branch not pushed" >&2
       return 2
     fi
-    do_log "FATAL prompts-sys-export: the push of $branch failed (the pre-push gate, or the remote); the next run retries" >&2
+    do_log "FATAL prompts-sys-export: the push of $branch failed (the remote); the next run retries" >&2
     return 1
   fi
   git -C "$wt" rev-parse HEAD
+}
+
+# The scans of the hand-off push (R7 W1), by the worktree's own gate as a
+# review ref: hygiene with the commit message sweep, owner orders, gitleaks,
+# trufflehog and the lint of the touched files; that ref keeps no gate-slot
+# part. The caller's PRE_PUSH_* switches that could empty it are dropped.
+_spl_pse_scan() {
+  local wt="$1" branch="$2"
+  (cd "$wt/csi-spl-iac" && env -u PROJ_PATH -u APP_PATH -u ORG_PATH -u BASE_PATH -u VAR_DIR \
+    -u PRE_PUSH_PLAN -u PRE_PUSH_ONLY -u PRE_PUSH_REVIEW_PARTS -u PRE_PUSH_TREE -u PRE_PUSH_LINT \
+    PRE_PUSH_REF=review PRE_PUSH_MODE=fast PRE_PUSH_TIER=fast PRE_PUSH_BASE=refs/remotes/origin/master \
+    ./run -a do_check_pre_push) >"$wt.scan.log" 2>&1 && return 0
+  do_log "FATAL prompts-sys-export: the scan of $branch failed, nothing pushed ($wt.scan.log): $(grep -E 'FATAL|FAIL|::error' "$wt.scan.log" | tail -5 | tr '\n' ' ' | cut -c1-600)"
+  return 1
 }
 
 # 1 + the highest claim number the run's fetch saw (1 when there is none).

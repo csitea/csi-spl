@@ -832,17 +832,22 @@ bypassing means".
   priority 1 rows (feature+bypass) waited 2 days, held by their `After:`
   lines, while priority 2, 3 and 5 lanes went live.
 - **Target**: while a priority 1 row of the fleet is not started (queued
-  on any box, held or not, or acked and not yet placed), no row below
+  on any box, held or not, or acked and not yet placed, for
+  `SPAWN_PLACE_LOCK_MIN` (30) after its last write), no row below
   priority 1 is placed: the placer holds them (`spl_spawn_place_p1_hold`,
   `csi-spl-orc/src/bash/run/spl-spawn-place.func.sh`) and the hub claim
   refuses a hand placement or a far box's serve of one
   (`spl_spawn_claim_p1`, `spl-spawn-claim.func.sh`). The oldest priority 1
-  row is placed first, before a ci row.
+  row is placed first, before a ci row. Queue rows that cannot be read
+  hold every row below priority 1 (the gate fails closed).
 - **Rule it keeps**: a priority 1 row's prerequisites are never held behind
   it (that would hold the fleet forever): every row it waits on through
   `After:`, by slug or issue key, through a chain, its brief read here or
-  its target read from the hub hold reason the brief's box wrote, hand pins
-  resolved (`spl_spawn_q_p1_r`, `spl-spawn-queue.func.sh`).
+  its target read from the hub hold reason the brief's box wrote
+  ("held: waiting on <slug>[ (<KEY>)]: ..."; a box that does not hold the
+  orch role sends it for its own priority 1 rows,
+  `spl_spawn_place_home_p1_send`), hand pins resolved (`spl_spawn_q_p1_r`,
+  `spl_spawn_q_p1_pre`, `spl-spawn-queue.func.sh`).
 - **Measure**: `do_spl_spawn_queue` shows no live lane started below
   priority 1 while a priority 1 row waits; each held row's Waits on reads
   "PRIO-01 first: ...".

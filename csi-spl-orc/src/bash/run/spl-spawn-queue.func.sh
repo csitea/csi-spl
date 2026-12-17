@@ -213,17 +213,24 @@ spl_spawn_q_rows() {
 # started". Reads ROWS (asks: the fleet's, never one box's) and returns 0
 # while a priority-1 row is not started: queued (any class, any box, held or
 # not), or acked off the queue (enqueued_at set) and not yet placed, a
-# handed one included (R7 c-221 W5). REPLY = those rows, oldest first
+# handed one included (R7 c-221 W5), for SPAWN_PLACE_LOCK_MIN (30) after its
+# last write (spl_spawn_q_p1_jq; R7 c-239 W3): by then an ordinary acked row
+# is back in line (spl_spawn_place_stalled) and counts as queued, and one
+# whose launch exited 0 with no id read (.place.unread, never put back) is
+# taken as started, on every box alike. REPLY = those rows, oldest first
 # ("<ask8> (<placement>)", comma separated); SPL_SPAWN_P1_EXEMPT = the ask
 # ids of their prerequisites, one per line (spl_spawn_q_p1_pre): a
 # prerequisite starts before its priority-1 row, so it is not held behind
 # it. 1 = none. Every placement asks it: the placer's line
 # (spl_spawn_place_p1_hold) and every claim (do_spl_spawn_claim: a hand
-# placement, a far box's serve). In the caller's shell.
+# placement, a far box's serve). Rows jq cannot read hold everything, with
+# one WARN line (a gate that fails closed). In the caller's shell.
 spl_spawn_q_p1_r() {  # ROWS
   local lines id slug ahead=""
   REPLY="" SPL_SPAWN_P1_EXEMPT=""
-  lines="$(jq -r '[.[] | select((.priority // 3) == 1 and (.state == "queued" or (.state == "acked" and (.enqueued_at // "") != "")))]
+  jq -e 'type == "array"' >/dev/null 2>&1 <<<"$1" ||
+    { do_log "WARN PRIO-01 first (SPL-8310): the queue rows could not be read: every row below priority 1 holds" >&2; REPLY="the queue rows could not be read"; return 0; }
+  lines="$(jq -r --argjson lock "$(spl_spawn_q_p1_lock)" "$(spl_spawn_q_p1_jq)"'[.[] | select((.priority // 3) == 1 and (.state == "queued" or (.state == "acked" and (.enqueued_at // "") != "" and spl_p1_placing($lock))))]
     | sort_by(.enqueued_at // "", .position // 0) | .[] | "\(.ask_id[0:8])\t\(.placement // "")"' <<<"$1" 2>/dev/null)"
   [[ -n "$lines" ]] || return 1
   while IFS=$'\t' read -r id slug; do ahead+="${ahead:+, }$id (${slug:-no placement})"; done <<<"$lines"
@@ -232,18 +239,34 @@ spl_spawn_q_p1_r() {  # ROWS
   return 0
 }
 
+# SPAWN_PLACE_LOCK_MIN in seconds, for spl_spawn_q_p1_jq.
+spl_spawn_q_p1_lock() {
+  local m="${SPAWN_PLACE_LOCK_MIN:-30}"
+  [[ "$m" =~ ^[0-9]+$ ]] || m=30
+  printf '%s' "$(( m * 60 ))"
+}
+
+# The jq def spl_p1_placing(LOCK): an acked row is still placing while its
+# last write (updated_at, else raised_at) is under LOCK seconds old; a row
+# with neither time is still placing (the gate fails closed).
+spl_spawn_q_p1_jq() {
+  printf '%s' 'def spl_p1_placing($l): ([.updated_at, .raised_at] | map(select(. != null and . != "") | sub("\\.[0-9]+"; "") | fromdateiso8601) | max) as $u | ($u == null or (now - $u) < $l); '
+}
+
 # SPL_SPAWN_P1_EXEMPT = the ask ids of ROWS below priority 1 that a
 # priority-1 row of ROWS waits on, through any number of After: links (a
 # prerequisite's own prerequisite too, R7 c-221 W2). A row's After: target
 # comes from its brief here (spl_spawn_place_brief_r: hand pins resolved,
 # W4a), else from the hold reason the box holding its brief gave the hub
-# ("held: waiting on <after>: ...", spl_spawn_place_after_hold; W3). A
+# ("held: waiting on <after>[ (<KEY>)]: ...", spl_spawn_place_after_hold,
+# sent by that box's home placer, spl_spawn_place_home_p1_send; R7 c-239
+# W1, W2), the slug and the key both. A
 # target matches a row by issue key (the row's issue_key or its brief's
 # Issue: line, W1) or by slug, both sides without a hand pin
 # (spl_spawn_place_pin_r, W4b). Read only when a priority-1 row waits.
 spl_spawn_q_p1_pre() {  # ROWS
   local id prio slug key hold t i n
-  local -a ids=() slugs=() keys=() afters=() todo=()
+  local -a ids=() slugs=() keys=() afters=() todo=() tt=()
   local -A ex=()
   declare -F spl_spawn_place_brief_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
   declare -F spl_spawn_after_of_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-after.func.sh"
@@ -252,11 +275,12 @@ spl_spawn_q_p1_pre() {  # ROWS
     spl_spawn_place_brief_r "$slug"
     [[ -z "$key" && -n "$REPLY" ]] && key="$(li_key_from_brief "$REPLY" 2>/dev/null)"
     spl_spawn_after_of_r "$REPLY"; t="${REPLY%%$'\t'*}"
-    [[ -n "$t" || ! "$hold" =~ ^held:\ waiting\ on\ ([^:[:space:]]+): ]] || t="${BASH_REMATCH[1]}"
+    [[ -n "$t" || ! "$hold" =~ held:\ waiting\ on\ ([^:[:space:]]+)(\ \(([A-Z][A-Z0-9]{0,9}-[1-9][0-9]*)\))?: ]] ||
+      t="${BASH_REMATCH[1]}${BASH_REMATCH[3]:+ ${BASH_REMATCH[3]}}"
     spl_spawn_place_pin_r "$slug"
-    if [[ "$prio" == 1 ]]; then [[ -z "$t" ]] || todo+=("$t"); continue; fi
+    if [[ "$prio" == 1 ]]; then read -r -a tt <<<"$t"; todo+=("${tt[@]}"); continue; fi
     ids+=("$id") slugs+=("${PIN_SLUG}") keys+=("$key") afters+=("$t")
-  done < <(jq -r '.[] | select(.state == "queued" or (.state == "acked" and (.enqueued_at // "") != ""))
+  done < <(jq -r --argjson lock "$(spl_spawn_q_p1_lock)" "$(spl_spawn_q_p1_jq)"'.[] | select(.state == "queued" or (.state == "acked" and (.enqueued_at // "") != "" and spl_p1_placing($lock)))
     | [.ask_id, ((.priority // 3) | tostring), ((.placement // "") | sub("^[^:]*:"; "")), (.issue_key // ""), (.hold_reason // "" | gsub("[\u001f\n]"; " "))] | join("\u001f")' <<<"$1" 2>/dev/null)
   for (( n = 0; n < ${#todo[@]} && n < 64; n++ )); do
     t="${todo[n]}"
@@ -265,7 +289,7 @@ spl_spawn_q_p1_pre() {  # ROWS
       [[ -z "${ex[${ids[i]}]-}" ]] || continue
       [[ "$t" == "${keys[i]}" || "$t" == "${slugs[i]}" ]] && [[ -n "$t" ]] || continue
       ex[${ids[i]}]=1
-      [[ -z "${afters[i]}" ]] || todo+=("${afters[i]}")
+      read -r -a tt <<<"${afters[i]}"; todo+=("${tt[@]}")
     done
   done
   (( ${#ex[@]} == 0 )) || SPL_SPAWN_P1_EXEMPT="$(printf '%s\n' "${!ex[@]}")"

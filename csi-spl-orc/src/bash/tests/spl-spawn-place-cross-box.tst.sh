@@ -22,8 +22,9 @@
 #   4. box-b leaves alone: a row in line under SPAWN_PLACE_HOME_MIN (the
 #      holder's first minutes), a row queued from box-a, a row acked by the
 #      holder; SPAWN_PLACE_HOME=0 places nothing (the old behaviour)
-#   5. box-b's home tick runs no holder-only step: no holds map sent, no
-#      supply note (CONTROL: the holder's tick sends its holds map)
+#   5. box-b's home tick runs no holder-only step: no holds map sent (with
+#      no priority 1 row of its own, case 7), no supply note (CONTROL: the
+#      holder's tick sends its holds map)
 #   6. SPL-7908: a hand placement claims the ask AS THE SAME id as the placer
 #      (c-001@box-a), after the tick read the queue: the hub takes the
 #      placer's ack too, and both started a seat (ask 69e0998c, 2026-12-13:
@@ -33,6 +34,13 @@
 #      meanwhile -> skipped, the next row goes in the same tick; a hub that
 #      does not answer that read -> nothing placed (CONTROLS: the same rows
 #      unclaimed are placed by the same pick paths)
+#   7. SPL-8310 R7 c-239 W1: a priority 1 row queued on box-b, its brief
+#      (After: SPL-77) only there, its prerequisite (Issue: SPL-77) and an
+#      unrelated row queued on box-a. box-b's home tick holds the row on its
+#      After: line and sends the hub that reason; the holder then places the
+#      prerequisite and holds the unrelated row (RED on cb9d9a4fcf: the
+#      holder read no target and held both, a fleet-wide deadlock); box-b
+#      sends the same reason no second time
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -78,10 +86,10 @@ def positions():
     for r in rows:
         if r["state"] != "queued": r["position"], r["queue_len"] = 0, 0
 def out(r):
-    o = dict(r); o["priority"] = 3; o["age_s"] = int(now - r["c"]); o["quiet_s"] = int(now - r["u"])
+    o = dict(r); o["priority"] = r.get("priority", 3); o["age_s"] = int(now - r["c"]); o["quiet_s"] = int(now - r["u"])
     o["created_at"], o["updated_at"], o["enqueued_at"] = iso(r["c"]), iso(r["u"]), iso(r.get("q"))
     for k in ("c", "u", "q"): o.pop(k, None)
-    for k in ("acked_by", "closed_by", "reason", "enqueued_at", "placement", "position", "queue_len"):
+    for k in ("acked_by", "closed_by", "reason", "enqueued_at", "placement", "position", "queue_len", "hold_reason"):
         if o.get(k) in ("", 0): o.pop(k, None)
     return o
 def save(): json.dump(rows, open(path, "w"))
@@ -101,6 +109,10 @@ if op == "put":
     rows.append(r); save(); answer([r], True)
 if op == "holds":
     if os.environ.get("HOLDS_LOG"): open(os.environ["HOLDS_LOG"], "a").write(os.environ.get("SPOOL_DESK_BOX", "") + " " + kv["holds"] + "\n")
+    # the whole map: a row of the line it leaves out is cleared (fleet_ask_holds.go)
+    h = json.loads(kv["holds"])
+    for r in rows:
+        if r["state"] == "queued" or (r["state"] == "acked" and r.get("q")): r["hold_reason"] = h.get(r["ask_id"], "")
     save(); answer([])
 for r in rows:
     if r["ask_id"] != kv["id"]: continue
@@ -326,6 +338,30 @@ fresh; queue box-a "$C1" claim-one 3600
 out="$(tick box-a LAUNCH_ID=a-730 MID_TICK="touch $T/hub/down" 2>&1)"; rm -f "$T/hub/down"
 [[ "$(launches claim-one)" == 0 && "$(field "$C1" state)" == queued ]] && grep -q "WARN the hub did not answer the read of ask ${C1:0:8} before its launch: nothing placed" <<<"$out" &&
   pass "6 the hub does not answer the read before the ack: nothing placed, the row stays queued" || fail "6 hub down: $out | $(hubrow "$C1")"
+
+# 7. SPL-8310 W1: the priority 1 row's After: hold crosses from its home box --
+P1=83100701-0000-4000-8000-000000000001 PR=83100702-0000-4000-8000-000000000002 OT=83100703-0000-4000-8000-000000000003
+fresh; : >"$T/holds.log"; rm -f "$T/box-a/spool/asks/.place.wait" "$T/box-b/spool/asks/.place.wait"
+brief box-b p1-far; echo 'After: SPL-77' >>"$T/box-b/briefs/p1-far.md"
+brief box-a p1-pre; echo 'Issue: SPL-77' >>"$T/box-a/briefs/p1-pre.md"
+brief box-a p1-other
+queue box-a "$OT" p1-other 3700; queue box-a "$PR" p1-pre 3600; queue box-b "$P1" p1-far 3500
+jq --arg p "$P1" 'map(if .ask_id == $p then .priority = 1 else . end)' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+AFT=(SPAWN_AFTER_FETCH=0 "SPAWN_AFTER_GIT_DIR=$T/specs")
+out_b="$(tick box-b LAUNCH_ID=c-911 "${AFT[@]}" 2>&1)"
+[[ ! -s "$T/launch.log" && "$(field "$P1" hold_reason)" == "held: waiting on SPL-77: not landed on origin/master" ]] &&
+  grep -q "^box-b {.*\"$P1\":\"held: waiting on SPL-77: not landed on origin/master\"" "$T/holds.log" &&
+  pass "7 box-b holds its priority 1 row on its After: line and sends the hub that reason" ||
+  fail "7 home send: $out_b | $(hubrow "$P1") | $(cat "$T/holds.log")"
+out_a="$(tick box-a LAUNCH_ID=c-912 "${AFT[@]}" 2>&1)"
+[[ "$(launches p1-pre)" == 1 && "$(launches p1-other)" == 0 && "$(launches p1-far)" == 0 ]] &&
+  [[ "$(field "$P1" hold_reason)" == "on box-b: held: waiting on SPL-77: not landed on origin/master; its brief p1-far.md is not under"* ]] &&
+  pass "7 the holder places the prerequisite (Issue: SPL-77), holds the unrelated row and keeps box-b's reason at the head of its own" ||
+  fail "7 holder: $out_a | $(cat "$T/launch.log") | $(hubrow "$P1")"
+n="$(grep -c '^box-b ' "$T/holds.log")"
+tick box-b LAUNCH_ID=c-913 "${AFT[@]}" >/dev/null 2>&1
+[[ "$(grep -c '^box-b ' "$T/holds.log")" == "$n" ]] &&
+  pass "7 box-b's next tick sends nothing: the hub's reason already carries its hold" || fail "7 resend: $(cat "$T/holds.log")"
 
 echo "spl-spawn-place-cross-box: $fails failure(s)"
 (( fails == 0 ))

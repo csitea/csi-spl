@@ -26,7 +26,8 @@ The backup vendor takes over after 2 failed tries of the main on the same task.
 **PRIO-01 means first, and alone** (owner order, 2026-12-17: "DO NOT ENTER
 INTO THE QUEUE live anything which is not 1 IF THERE ARE PRIO-01 Not
 started"). While ANY prio-01 row is not started (queued on any box, held
-or not, or acked and not yet placed), no row of priority 2..5 is started,
+or not, or acked and not yet placed, for 30 min after its last write), no
+row of priority 2..5 is started,
 feature+bypass and topic seats included, unless that prio-01 row waits on
 it through `After:` (by slug or issue key, directly or through a chain). In code (SPL-8310): the placer holds every lower row and takes the
 oldest prio-01 row first, before a ci row, `spl_spawn_place_p1_hold`

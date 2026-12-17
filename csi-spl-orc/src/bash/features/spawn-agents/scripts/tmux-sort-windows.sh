@@ -45,6 +45,14 @@
 #    window ids, sessions are named by session id, and every caller must
 #    capture a pane or window id, never "session:index".
 #
+# A SLOW SERVER (SPL-8273): every tmux call is bounded by WINDOW_SORT_TMUX_TIMEOUT
+# seconds, and the per-socket lock is taken BEFORE the first one, so however
+# many hooks fire at most ONE sorter waits on the server. A call that times out
+# ends the run quietly (exit 0, one line on stderr); it is never retried. On
+# 2026-12-16 a slow server had 288 hook clients each blocked in a show-options
+# query made before the lock, each holding one fd, until the server hit its
+# 1024 fd limit and spun.
+#
 # PAUSING: `@window-sort-enabled 0` stops every sort. It is re-read before
 # EVERY pass, so a sort already running stops at its next pass too.
 #
@@ -53,6 +61,7 @@
 #   SPOOL_BOX_USER      the server owner; tmux calls hop to it when needed
 #   WINDOW_SORT_ORDER   agents-first | agents-last | plain    (default: agents-first)
 #   WINDOW_SORT_DEBOUNCE  seconds to settle before sorting    (default: 0.35 on --hook)
+#   WINDOW_SORT_TMUX_TIMEOUT  seconds one tmux call may take  (default: 2)
 #   WINDOW_SORT_DEBUG=<file>  append every decision to <file>
 #   @window-sort-enabled  tmux option; 0 disables without editing hooks
 #   @window-sort-order    tmux option; wins over WINDOW_SORT_ORDER
@@ -72,9 +81,27 @@ tw_socket() {  # [PATH] -> TW_SOCK and TM=( tmux -u ... ), hopping to the owner
   # -u: a C-locale client prints each TAB and non-ASCII byte of -F as "_".
   TM=(tmux -u -S "$TW_SOCK")
   [ "$(id -un)" = "$SPOOL_BOX_USER" ] || TM=(sudo -n -u "$SPOOL_BOX_USER" tmux -u -S "$TW_SOCK")
+  ! command -v timeout >/dev/null 2>&1 || TM=(timeout -k 1 "${WINDOW_SORT_TMUX_TIMEOUT:-2}" "${TM[@]}")
+}
+# Every tmux call goes through tm (A SLOW SERVER above). The first one that
+# times out leaves the give-up mark; from then on tm calls nothing, in this
+# shell and in every $(...) subshell of it, so the run ends with no retry.
+TW_GAVE_UP=""
+tm() {
+  tw_gave_up && return 124
+  "${TM[@]}" "$@"
+  local rc=$?
+  case "$rc" in 124|137) [ -z "$TW_GAVE_UP" ] || : >>"$TW_GAVE_UP" 2>/dev/null ;; esac
+  return "$rc"
+}
+tw_gave_up() { [ -n "$TW_GAVE_UP" ] && [ -e "$TW_GAVE_UP" ]; }
+tw_give_up_exit() {
+  echo "tmux-sort-windows: tmux at $TW_SOCK did not answer within ${WINDOW_SORT_TMUX_TIMEOUT:-2}s; gave up" >&2
+  dbg "GAVE UP: a tmux call timed out"
+  exit 0
 }
 # Asked through the owner hop, not with `[ -S ]`: the socket dir is mode 0700.
-tw_alive() { "${TM[@]}" list-sessions >/dev/null 2>&1; }
+tw_alive() { tm list-sessions >/dev/null 2>&1; }
 # Keyed on the SOCKET: a busy fleet server never makes a scratch sort a no-op.
 tw_lock_file() {  # NAME
   printf '%s/.tmux-%s.%s.lock' "${TMUX_WINDOWS_LOCK_DIR:-/tmp}" "$1" \
@@ -134,19 +161,45 @@ log() { [ "$VERBOSE" = 1 ] && echo "tmux-sort-windows: $*" >&2; return 0; }
 dbg() { [ -n "${WINDOW_SORT_DEBUG:-}" ] && printf '%s [%s] %s\n' "$(date +%T.%3N)" "$$" "$*" >> "$WINDOW_SORT_DEBUG" 2>/dev/null; return 0; }
 
 tw_socket "$SOCKET_ARG"
-tw_alive || { log "no tmux server at $TW_SOCK"; exit 0; }
+# --- guard 2: never re-enter, never lose the last window of a burst ---------
+# Taken BEFORE the first tmux query (A SLOW SERVER above): a hook that loses
+# the race exits here without ever opening a client.
+LOCK="$(tw_lock_file sort-windows)"
+PENDING="${LOCK}.pending"
+HAVE_LOCK=0
+if [ "$DRY_RUN" = 0 ] && command -v flock >/dev/null 2>&1 && tw_lock_open 9 "$LOCK"; then
+  if [ "$HOOK" = 1 ]; then
+    # Mark the bar dirty BEFORE trying the lock. Either the holder sees the
+    # mark when it lets go and sorts again, or it has already let go and this
+    # flock succeeds: no ordering loses the window that fired this hook.
+    touch "$PENDING" 2>/dev/null || true
+    flock -n 9 || { dbg "SKIP: lock held, pending mark left"; exit 0; }
+    # A create-then-rename burst (every spawner does exactly that) would
+    # otherwise sort twice, the first time under the placeholder name.
+    sleep "${WINDOW_SORT_DEBOUNCE:-0.35}" 2>/dev/null || true
+  else
+    # A hand-run, spawner-run or pause-end sort must not silently do nothing
+    # just because a hook happened to be mid-flight. Wait for it, briefly.
+    flock -w 5 9 || { log "timed out waiting for the sort lock"; exit 0; }
+  fi
+  HAVE_LOCK=1
+fi
+
+TW_GAVE_UP="$(tw_lock_file sort-windows).$$.gave-up"
+trap 'rm -f "$TW_GAVE_UP"' EXIT
+tw_alive || { tw_gave_up && tw_give_up_exit; log "no tmux server at $TW_SOCK"; exit 0; }
 dbg "ENTER hook=$HOOK dry=$DRY_RUN sock=$TW_SOCK ppid=$PPID"
 
 # The master switch, re-read before every pass (see PAUSING above).
 sort_enabled() {
-  case "$("${TM[@]}" show-options -gqv @window-sort-enabled 2>/dev/null)" in
+  case "$(tm show-options -gqv @window-sort-enabled 2>/dev/null)" in
     0|off|no|false) return 1 ;;
   esac
   return 0
 }
 
 # tmux option wins over the env var so it can be flipped live without a re-source.
-ORDER="$("${TM[@]}" show-options -gqv @window-sort-order 2>/dev/null)"
+ORDER="$(tm show-options -gqv @window-sort-order 2>/dev/null)"
 ORDER="${ORDER:-${WINDOW_SORT_ORDER:-agents-first}}"
 case "$ORDER" in
   agents-first|agents-last|plain) ;;
@@ -176,7 +229,7 @@ _sort_key() {  # NAME -> KEY
 
 _rows() {  # SESSION
   local id idx name
-  "${TM[@]}" list-windows -t "$1" -F '#{window_id}	#{window_index}	#{window_name}' 2>/dev/null \
+  tm list-windows -t "$1" -F '#{window_id}	#{window_index}	#{window_name}' 2>/dev/null \
   | while IFS='	' read -r id idx name; do
       [ -n "$id" ] || continue
       case "$name" in *": "*|*@*|'> '*|'? '*|'! '*) name="$(an_strip "$name")" ;; esac
@@ -223,6 +276,7 @@ sort_one_session() {
   while [ "$attempt" -lt 3 ]; do
     attempt=$((attempt + 1))
     _sort_pass "$sess" || return 0     # nothing to do, paused, or aborted
+    tw_gave_up && return 0
     [ "$DRY_RUN" = 1 ] && return 0
     _is_sorted "$sess" && return 0     # converged
     dbg "$sess: not converged after pass $attempt — retrying"
@@ -314,14 +368,14 @@ _sort_pass() {
   # the contents of that index teleports an attached client into another
   # agent's pane.
   local active_before active_after
-  active_before="$("${TM[@]}" display-message -p -t "$sess" '#{window_id}' 2>/dev/null)"
+  active_before="$(tm display-message -p -t "$sess" '#{window_id}' 2>/dev/null)"
 
   dbg "$sess plan: ${cmds[*]}"
-  "${TM[@]}" "${cmds[@]}" 2>/dev/null || true
+  tm "${cmds[@]}" 2>/dev/null || true
 
-  active_after="$("${TM[@]}" display-message -p -t "$sess" '#{window_id}' 2>/dev/null)"
+  active_after="$(tm display-message -p -t "$sess" '#{window_id}' 2>/dev/null)"
   if [ -n "$active_before" ] && [ "$active_before" != "$active_after" ]; then
-    "${TM[@]}" select-window -t "$active_before" 2>/dev/null || true
+    tm select-window -t "$active_before" 2>/dev/null || true
   fi
   log "$sess: $swaps swap(s)"
   return 0
@@ -336,31 +390,10 @@ sort_all() {
   local s
   while read -r s; do
     [ -n "$s" ] || continue
+    tw_gave_up && return 0
     sort_one_session "$s"
-  done < <("${TM[@]}" list-sessions -F '#{session_id}' 2>/dev/null)
+  done < <(tm list-sessions -F '#{session_id}' 2>/dev/null)
 }
-
-# --- guard 2: never re-enter, never lose the last window of a burst ---------
-LOCK="$(tw_lock_file sort-windows)"
-PENDING="${LOCK}.pending"
-HAVE_LOCK=0
-if [ "$DRY_RUN" = 0 ] && command -v flock >/dev/null 2>&1 && tw_lock_open 9 "$LOCK"; then
-  if [ "$HOOK" = 1 ]; then
-    # Mark the bar dirty BEFORE trying the lock. Either the holder sees the
-    # mark when it lets go and sorts again, or it has already let go and this
-    # flock succeeds: no ordering loses the window that fired this hook.
-    touch "$PENDING" 2>/dev/null || true
-    flock -n 9 || { dbg "SKIP: lock held, pending mark left"; exit 0; }
-    # A create-then-rename burst (every spawner does exactly that) would
-    # otherwise sort twice, the first time under the placeholder name.
-    sleep "${WINDOW_SORT_DEBOUNCE:-0.35}" 2>/dev/null || true
-  else
-    # A hand-run, spawner-run or pause-end sort must not silently do nothing
-    # just because a hook happened to be mid-flight. Wait for it, briefly.
-    flock -w 5 9 || { log "timed out waiting for the sort lock"; exit 0; }
-  fi
-  HAVE_LOCK=1
-fi
 
 passes=0
 while :; do
@@ -372,6 +405,7 @@ while :; do
     [ -e "$PENDING" ] && stuck=1
   fi
   sort_all
+  tw_gave_up && tw_give_up_exit
   [ "$HAVE_LOCK" = 1 ] || break
   flock -u 9
   [ -e "$PENDING" ] && [ "$stuck" = 0 ] && [ "$passes" -lt 10 ] || break

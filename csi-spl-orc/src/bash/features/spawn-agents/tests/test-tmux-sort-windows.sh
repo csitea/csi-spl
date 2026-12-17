@@ -15,6 +15,8 @@
 #      that server and never trips the live-root guard; with no socket it no-ops
 #  10. the snippet's badge loop dies with the test: none whose TMUX names this
 #      test's server is left (SPL-2331: every run before left one behind)
+#  11. a stuck server: a burst of 20 hooks keeps at most ONE tmux client
+#      waiting, and every hook returns (SPL-8273)
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -114,4 +116,38 @@ eq "9. ... logs no live-root refusal" "" "$(cat "$T_TMP/guard.log")$out"
 eq "9. ... and sorts its own server" "ZZZ-9" "$(tm list-windows -t t -F '#{window_name}' | grep -E '^[A-Z]+-[0-9]' | tail -1)"
 out="$(hook9 TMUX=)"; rc=$?
 eq "9. with no socket named it is a no-op, not a refusal" "0|" "$rc|$(cat "$T_TMP/guard.log")$out"
+# 11. a stuck server (SPL-8273): a tmux shim that never answers, and a burst
+# of 20 hook firings released at once by a barrier. At most ONE tmux client
+# may wait on it at any moment, and every firing returns, exit 0, within the
+# budget (each call times out after WINDOW_SORT_TMUX_TIMEOUT). Before the fix
+# every firing queried tmux before the lock: 20 clients waited, none returned.
+. "$T_REPO/csi-spl-orc/src/bash/tests/wait-event.inc.sh"
+d11="$T_TMP/c11"; mkdir -p "$d11/bin" "$d11/live" "$d11/out" "$d11/lock"
+cat >"$d11/bin/tmux" <<SHIM
+#!/usr/bin/env bash
+# a stuck server: each client blocks until it is killed
+: >"$d11/live/\$\$"
+ls "$d11/live" | wc -l >>"$d11/peak"
+trap 'kill "\$sp" 2>/dev/null; rm -f "$d11/live/\$\$"; exit 143' TERM INT HUP
+sleep 600 & sp=\$!
+wait "\$sp"
+SHIM
+chmod +x "$d11/bin/tmux"
+exec 7>"$d11/barrier"; flock -x 7
+pids11=()
+for i in $(seq 1 20); do
+  env PATH="$d11/bin:$PATH" TMUX="$d11/stuck.sock,1,0" TMUX_WINDOWS_LOCK_DIR="$d11/lock" \
+    WINDOW_SORT_DEBOUNCE=0 WINDOW_SORT_TMUX_TIMEOUT=1 \
+    flock -s "$d11/barrier" bash -c 'bash "$1" --hook >"$2" 2>&1; echo "$?" >>"$2.rc"' _ "$SUT" "$d11/out/$i" 7>&- &
+  pids11+=("$!")
+done
+exec 7>&-
+all_back11() { local p; for p in "${pids11[@]}"; do pid_gone "$p" || return 1; done; }
+wait_event 20 all_back11; back=$?
+eq "11. a burst of 20 hooks on a stuck server all return" "0" "$back"
+eq "11. ... each exits 0" "20" "$(cat "$d11"/out/*.rc 2>/dev/null | grep -cx 0)"
+eq "11. ... with at most ONE tmux client waiting at any moment" "1" "$(sort -n "$d11/peak" 2>/dev/null | tail -1)"
+has "11. ... and the one that waited says it gave up" "gave up" "$(cat "$d11"/out/[0-9]* 2>/dev/null)"
+for f in "$d11"/live/*; do [ -e "$f" ] && kill "${f##*/}" 2>/dev/null; done
+wait "${pids11[@]}" 2>/dev/null
 t_done

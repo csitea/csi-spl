@@ -8,8 +8,11 @@
 # @description   Poll: <poll msg uuid>
 # @description   Answer[ <n>]: <keys>[ — <option text>]
 # @description This action, on the machine that holds the dispatch lease, reads
-# @description the holder's desk spools (every workspace, its inbox and
-# @description archive), and for each such answer from a person (HUM-<n>) newer
+# @description the desk spools of every dispatcher seat of this machine (the
+# @description holder's and, SPL-8364, the seats the lease moves between: an
+# @description answer lands with the seat that posted the poll; every workspace
+# @description the holder is seated in, inbox and archive), and for each such
+# @description answer from a person (HUM-<n>) newer
 # @description than POLL_ACK_MAX_AGE minutes and at least ACK_DEFER_S seconds
 # @description old (cnf env.box.desk_ack_defer_s; SPL-5514: a younger answer is
 # @description left for a later run, so an agent reply inside the window means
@@ -22,9 +25,9 @@
 # @description   2. reads the topic from the hub (hub-tail --with-channel) and
 # @description      skips it when the topic cannot be read (a closed or unknown
 # @description      topic), when the topic holds no poll message with that id
-# @description      from the holder or its role seat (any vendor letter of the
-# @description      holder's seat number): a poll another agent posted is that
-# @description      agent's to answer (SPL-4305), when an agent posted in the
+# @description      from a dispatcher seat (the holder, master or failover, any
+# @description      vendor letter): a poll another agent posted is that agent's
+# @description      to answer (SPL-4305), when an agent posted in the
 # @description      topic after the answer (already answered), or when the
 # @description      topic is in a sole-seat channel whose seat is not the
 # @description      holder (the box map channel-rules.tsv column 6, read by
@@ -97,6 +100,7 @@ do_spl_desk_poll_ack() {
     exec 7>"$LEASE_DIR/poll-ack.lock"
     flock -n 7 || { do_log "INFO another poll ack run holds $LEASE_DIR/poll-ack.lock - skipped"; return 0; }
   fi
+  local -a seats
   local spool tenant rows tenant_n=0 seen=" " n=0 msg task from ts poll keys defer
   declare -F spl_take_defer_s >/dev/null || source "$PROJ_PATH/src/bash/run/spl-take.func.sh"
   defer="$(spl_take_defer_s)"
@@ -105,7 +109,8 @@ do_spl_desk_poll_ack() {
     tenant="${spool%/"$box"/spool/"$agent"}"; tenant="${tenant##*/}"
     spl_test_workspace "$tenant" && continue
     tenant_n=$((tenant_n + 1))
-    rows="$(_spl_poll_ack_scan "$spool" "$max")" || { do_log "WARN could not read $spool"; continue; }
+    mapfile -t seats < <(spl_dispatch_seat_spools "${spool%/*}" "$agent")
+    rows="$(_spl_poll_ack_scan "$max" "${seats[@]}")" || { do_log "WARN could not read $spool"; continue; }
     while IFS=$'\t' read -r msg task from ts poll keys; do
       [[ -n "$msg" ]] || continue
       if grep -q " poll-ack $msg " "$log" 2>/dev/null; then continue; fi
@@ -117,6 +122,25 @@ do_spl_desk_poll_ack() {
     done <<<"$rows"
   done 9< <(spl_desk_glob "*/$box/spool/$agent")
   do_log "OK poll ack: holder $agent on $box, $tenant_n workspace(s) read, $n answer(s) acknowledged$([[ "$dry" == 1 ]] && echo ' (DRY_RUN: planned, nothing sent)')"
+}
+
+# spl_dispatch_seat_ids <holder>: every id the dispatch lease can be held as,
+# one per line, the holder first: role seats 2 and 3 and the holder's own in
+# every vendor letter, and the master and failover of lease.conf.
+spl_dispatch_seat_ids() {
+  { printf '%s\n' "$1"; spl_role_seat_ids "$1"; spl_role_seat_ids "$(spl_role_seat 2)"; spl_role_seat_ids "$(spl_role_seat 3)"
+    printf '%s\n' "${LEASE_MASTER:-}" "${LEASE_FAILOVER:-}"; } | awk 'NF && !s[$0]++'
+}
+
+# spl_dispatch_seat_spools <desk spool root> <holder>: the dirs of those seats
+# on this desk box, one per line. An answer to a dispatcher's post lands with
+# the seat that posted it, which need not hold the lease any more (SPL-8364).
+spl_dispatch_seat_spools() {
+  local id
+  while IFS= read -r id; do
+    [[ -d "$1/$id" ]] && printf '%s\n' "$1/$id"
+  done < <(spl_dispatch_seat_ids "$2")
+  return 0
 }
 
 # _spl_poll_ack_due <answer ts> <defer s>: 0 when the answer is at least
@@ -146,22 +170,22 @@ _spl_poll_ack_holder() {
   spl_lease_holder_id
 }
 
-# _spl_poll_ack_scan <spool dir> <max age minutes>: one TSV row per poll answer
-# from a person in <spool>/{inbox,archive} newer than the window, oldest first:
-# msg_id task_id from ts poll_id keys. The file name opens with its delivery
+# _spl_poll_ack_scan <max age minutes> <spool dir>...: one TSV row per poll
+# answer from a person in <spool dir>/{inbox,archive} newer than the window,
+# oldest first: msg_id task_id from ts poll_id keys. A message that several
+# dirs hold is one row. The file name opens with its delivery
 # time, so older files are never opened. POLL_ACK_NOW pins the clock (tests).
 _spl_poll_ack_scan() {
-  python3 - "$1" "$2" "${POLL_ACK_NOW:-}" <<'EOF_PY'
+  python3 - "${POLL_ACK_NOW:-}" "$@" <<'EOF_PY'
 import datetime as dt, json, os, re, sys
-spool, mins, now = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+now, mins, spools = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
 now = dt.datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") if now else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
 cut = now - dt.timedelta(minutes=mins)
 UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 POLL = re.compile(r"^Poll:\s*(" + UUID + r")\s*$")
 ANSWER = re.compile(r"^Answer(?:\s+[0-9]+)?:\s+([A-Za-z0-9,]+)")
 rows = []
-for sub in ("inbox", "archive"):
-    d = os.path.join(spool, sub)
+for d in [os.path.join(s, sub) for s in spools for sub in ("inbox", "archive")]:
     try:
         names = os.listdir(d)
     except OSError:
@@ -227,13 +251,9 @@ print("answered" if answered else "acked" if acked and found else "ok" if found 
 }
 
 # _spl_poll_ack_authors <agent>: the ids whose poll the holder acknowledges,
-# space separated: the holder, and when it is a role seat every vendor letter
-# of that seat (a vendor switch keeps the seat, spl_role_seat_ids).
-_spl_poll_ack_authors() {
-  local ids
-  ids="$(spl_role_seat_ids "$1" 2>/dev/null | tr '\n' ' ')"
-  printf '%s %s' "$1" "$ids"
-}
+# space separated: every dispatcher seat. The lease moves between them, so a
+# poll of the holder before this one is this holder's to answer (SPL-8364).
+_spl_poll_ack_authors() { spl_dispatch_seat_ids "$1" | tr '\n' ' '; }
 
 # _spl_poll_ack_sole <tenant> <agent> <channel known 0|1>, the topic's
 # hub-tail --with-channel NDJSON on stdin: prints why the holder must not

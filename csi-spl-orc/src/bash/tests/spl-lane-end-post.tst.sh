@@ -29,6 +29,11 @@
 #        "without landing"
 #    W3. a topic with no person in the desk's inbox: the person is named
 #    W4. exit 9 waits, a final refusal tells the holder, a lost answer is found
+#   SPL-8364 (N6 of that review):
+#    12. the lease moves between the post and the answer: the Overrule in the
+#        earlier holder's seat files ONE issue, as the new holder; a copy in
+#        both seats files one; with no move it files one (control); a lane's
+#        seat is not read
 #   LANE_END_FUNC points the test at another copy of the action (red controls).
 #------------------------------------------------------------------------------
 # shellcheck disable=SC2319 # `[[ ... ]]; ok "label" $?`: the condition's rc is what is meant
@@ -95,6 +100,10 @@ answer() {
   python3 -c 'import json,sys; print(json.dumps({"v":1,"from":sys.argv[3],"task_id":sys.argv[2],"msg_id":sys.argv[5]+"-0000-4000-8000-000000000009",
     "ts":"2026-12-17T12:00:00Z","body":"Poll: "+sys.argv[1]+"\nAnswer: "+sys.argv[4]}))' "$@" >"$INBOX/20261217T120000Z--$3--$5.json"
 }
+# lease <id>: the dispatch lease moves to <id>, on this machine
+lease() { printf '%s@boxa %s\n' "$1" "$(date +%s)" >"$SP/dispatch/lease"; }
+# seat <id>: that desk seat's inbox, made
+seat() { local d="${INBOX%/c-002/inbox}/$1/inbox"; mkdir -p "$d"; echo "$d"; }
 # run [VAR=value]... : one action ($ACT, default the end post) in a fresh bash
 run() {
   # shellcheck disable=SC2016 # the script is single-quoted on purpose
@@ -311,5 +320,24 @@ run LANE_END_LANE=c-911; run LANE_END_LANE=c-911
 ok "11. LANE_END_LANE posts one end for a lane ACCEPTED by hand, and does not claim rule 2 ran" $?
 lane c-912 SPL-22; run LANE_END_LANE=c-912; rc=$?
 [[ "$rc" == 1 && "$(posts)" == 1 ]]; ok "11. a lane with no push is refused" $?
+
+# --- 12. the lease moves between the post and the answer (SPL-8364) -----------
+one_issue() { [[ "$(lines "$T/issues.log")" == 1 ]] && grep -q "^CREATE as=$1 .*SPL-41" "$T/issues.log"; }
+# moved: c-002 posts the end of c-931; then the lease moves to c-003
+moved() { fresh; seat c-003 >/dev/null; lane c-931 SPL-41; accepted c-931 "$S0..$S2"; run; lease c-003; run; }
+moved; answer "$P1" "$TOPIC" HUM-10 "O — Overrule" 12120001; run; run
+one_issue c-003 && [[ "$(posts)" == 2 ]] && grep -q -- '--to c-003 ' "$T/notes.log"
+ok "12. RED lease move: the Overrule in the earlier holder's inbox files one issue, as the new holder, who gets the note" $?
+moved; answer "$P1" "$TOPIC" HUM-10 "O — Overrule" 12120002; mv "$INBOX"/*12120002.json "$INBOX/../archive/"; run
+one_issue c-003; ok "12. RED lease move: ...and from its archive" $?
+moved; answer "$P1" "$TOPIC" HUM-10 "O — Overrule" 12120003; cp "$INBOX"/*12120003.json "$(seat c-003)/"; run; lease c-002; run; run
+one_issue c-003 && [[ "$(posts)" == 2 && "$(lines "$T/notes.log")" == 1 ]]
+ok "12. the same answer in both seats, and the lease moved back: one issue, one line, one note" $?
+moved; answer "$P1" "$TOPIC" HUM-10 "O — Overrule" 12120004; mv "$INBOX"/*12120004.json "$(seat g-002)/"; run
+one_issue c-003; ok "12. RED lease move: the earlier holder's seat under another vendor letter (g-002) is read too" $?
+fresh; seat c-003 >/dev/null; lane c-931 SPL-41; accepted c-931 "$S0..$S2"; run; answer "$P1" "$TOPIC" HUM-10 "O — Overrule" 12120005; run; run
+one_issue c-002; ok "12. control, no move: one issue, as the holder" $?
+moved; answer "$P1" "$TOPIC" HUM-10 "O — Overrule" 12120006; mv "$INBOX"/*12120006.json "$(seat c-777)/"; run
+[[ ! -s "$T/issues.log" ]]; ok "12. a copy in a lane's own seat only is not read" $?
 
 (( fails == 0 )) && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

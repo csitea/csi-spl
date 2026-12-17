@@ -563,6 +563,7 @@ flowchart LR
 
 #### 3. Refusals & Escalations
 - **Non-Owner Response**: If poll answer is from an agent or non-owner, ignore.
+- **The lease moved** (SPL-8364): the answer lands with the seat that posted the poll, so the action reads the desk spools of every dispatcher seat of the lease machine (role seats 2 and 3 in any vendor letter, the lease's master and failover), and a poll any of them posted is the current holder's to acknowledge. A vote that two seats hold gets one acknowledgement.
 - **Already Answered**: If an agent reply exists, abort to avoid duplicate posts.
 - **Closed Topic**: If topic is locked/closed, abort.
 

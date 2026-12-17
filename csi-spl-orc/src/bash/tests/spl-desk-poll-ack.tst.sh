@@ -29,6 +29,10 @@
 #        own poll included; an ordinary channel with the map -> 1; the
 #        holder as the sole seat -> 1; fail closed: a malformed column 6, or
 #        a spool binary without --with-channel while the map exists -> 0
+#    15. the lease moves between the poll and the vote (SPL-8364): the vote in
+#        the earlier holder's seat -> one ack and one wake, by and to the new
+#        holder; a copy in both seats -> one; no move -> one (control); the
+#        orchestrator's poll -> 0
 #   ACK_DEFER_S=0: the deferral (SPL-5514) is spl-ack-take-quiet.tst.sh's.
 #   POLL_ACK_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
@@ -281,6 +285,26 @@ vote t1 20261028T115900Z 2026-10-28T11:59:00Z HUM-10 "$TOPIC" $'Poll: '"$POLL"$'
 run OLD_SPOOL=1; rc=$?
 (( rc == 0 )) && [[ $(count "$T/s/replies.log") == 1 ]] &&
   pass "14. no map: an old spool binary (plain --json) still acknowledges" || fail "14. old binary no map rc=$rc out=$(tail -3 "$T/out")"
+
+# --- 15. the lease moves between the poll and the vote (SPL-8364) -----------------------------------
+# ack15 <holder> <poller> <seats that hold the vote, comma separated> <want>
+ack15() {
+  local s d="$T/s/state/desk/t1/boxa/spool"
+  reset "$1@boxa"; mkdir -p "$d/c-003/inbox"
+  tail_line "$TOPIC" "$2" "$POLL" 2026-10-28T11:50:00Z "$POLLBODY"
+  vote t1 20261028T115900Z 2026-10-28T11:59:00Z HUM-10 "$TOPIC" $'Poll: '"$POLL"$'\nAnswer: A' 15150000-0000-4000-8000-000000000001
+  mv "$d/c-002/inbox" "$d/vote"; mkdir -p "$d/c-002/inbox"
+  for s in ${3//,/ }; do mkdir -p "$d/$s/inbox"; cp "$d/vote"/*.json "$d/$s/inbox/"; done
+  rm -rf "${d:?}/vote"; run; run; rc=$?
+  (( rc == 0 )) && [[ $(count "$T/s/replies.log") == "$4" && $(count "$T/s/wakes.log") == "$4" ]] &&
+    { [[ "$4" == 0 ]] || { grep -q "^REPLY t1 $1 " "$T/s/replies.log" && grep -q -- "--to $1 " "$T/s/wakes.log"; }; } && return 0
+  echo "rc=$rc replies=$(cat "$T/s/replies.log") wakes=$(cat "$T/s/wakes.log") out=$(tail -3 "$T/out")"; return 1
+}
+ack15 c-003 c-002 c-002 1 && pass "15. RED lease move: the vote in the earlier holder's seat is acknowledged once, by the new holder, who is woken" || fail "15. lease move"
+ack15 c-003 c-002 c-003 1 && pass "15. RED lease move: the earlier holder's poll, the vote in the new holder's seat: one ack" || fail "15. earlier holder's poll"
+ack15 c-003 c-002 c-002,c-003 1 && pass "15. the same vote in both seats: one ack, one wake" || fail "15. both seats"
+ack15 c-002 c-002 c-002 1 && pass "15. control, no move: one ack" || fail "15. no move"
+ack15 c-003 c-001 c-002 0 && pass "15. the orchestrator's poll is still its own to answer: no ack" || fail "15. orchestrator's poll"
 
 # --- 12. the install cron -------------------------------------------------------------------------
 mkdir -p "$T/bin"

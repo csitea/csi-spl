@@ -36,6 +36,9 @@
 # @description An overrule (a HUM-<n>'s answer O to that poll, in that topic)
 # @description files ONE follow-up issue under the lane's epic and spec, says so
 # @description in the topic and sends the holder a note. Keep is only recorded.
+# @description The answer is read from every dispatcher seat of this machine's
+# @description desk: it lands with the seat that posted, and the lease may have
+# @description moved since (SPL-8364).
 # @description The first live run posts nothing: it writes the start time, so
 # @description lanes that ended before this action existed stay quiet.
 # @description LANE_END_POST=0 turns it off. Dry run unless DRY_RUN=0.
@@ -412,15 +415,17 @@ _spl_lane_end_note() {
 }
 
 # _spl_lane_end_answers: the people's answers to the end polls, read from the
-# holder's desk inbox and archive. A file is read once: only those written
+# desk inbox and archive of every dispatcher seat here (spl_dispatch_seat_spools). A file is read once: only those written
 # since the last look (2 min overlap). K is recorded; O is recorded as
 # `overrule`, then every open overrule is filed, so a failed filing is tried
 # again from its record, not from the inbox.
 _spl_lane_end_answers() {
   local d poll topic msg from pick rec start
+  local -a seats
   compgen -G "$LEP_DIR/by-poll/*" >/dev/null || return 0
   d="$(spl_desk_dir "$TENANT_ID" "$DESK_BOX")" || [[ $? -eq 1 ]] || return 0
   start="$(date +%s)"
+  mapfile -t seats < <(spl_dispatch_seat_spools "$d/spool" "$LEP_HOLDER")
   while IFS=$'\t' read -r poll topic msg from pick; do
     [[ -n "$poll" ]] || continue
     rec="$LEP_DIR/$(cat "$LEP_DIR/by-poll/$poll")"
@@ -428,7 +433,7 @@ _spl_lane_end_answers() {
     [[ "$LEP_DRY" == 1 ]] && { echo "PLAN ${rec##*/}: $from answered $pick (msg $msg)"; continue; }
     if [[ "$pick" == O ]]; then printf '%s\t%s\n' "$msg" "$from" >"$rec/overrule"
     elif [[ ! -e "$rec/keep" ]]; then printf '%s\t%s\n' "$msg" "$from" >"$rec/keep"; _spl_lane_end_log "${rec##*/}" keep "from=$from msg=$msg"; fi
-  done < <(_spl_lane_end_scan "$d/spool/$LEP_HOLDER" "$LEP_DIR/by-poll" "$(cat "$LEP_DIR/answers.since" 2>/dev/null || echo 0)")
+  done < <(_spl_lane_end_scan "$LEP_DIR/by-poll" "$(cat "$LEP_DIR/answers.since" 2>/dev/null || echo 0)" "${seats[@]}")
   [[ "$LEP_DRY" == 1 ]] && return 0
   echo "$(( start - 120 ))" >"$LEP_DIR/answers.since"
   for rec in "$LEP_DIR"/*/overrule; do
@@ -439,19 +444,19 @@ _spl_lane_end_answers() {
   return 0
 }
 
-# _spl_lane_end_scan SPOOL_DIR BY_POLL_DIR SINCE: one TSV row per person's
+# _spl_lane_end_scan BY_POLL_DIR SINCE SPOOL_DIR...: one TSV row per person's
 # answer K or O to a known end poll, oldest first: poll, topic, msg id, from,
-# key (the body: csi-spl-wui/src/utils/poll.mjs answerBody).
+# key; a message that several dirs hold is one row (the body: csi-spl-wui/src/utils/poll.mjs answerBody).
 _spl_lane_end_scan() {
   python3 - "$@" <<'EOF_PY'
 import json, os, re, sys
-spool, polls, since = sys.argv[1], set(os.listdir(sys.argv[2])), float(sys.argv[3])
+polls, since, spools = set(os.listdir(sys.argv[1])), float(sys.argv[2]), sys.argv[3:]
 U = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 BODY = re.compile(r"Poll:\s*(" + U + r")\s*\nAnswer:\s+([KO])(?:\s+—[^\n]*)?\s*")
 rows = set()
-for sub in ("inbox", "archive"):
+for d in [os.path.join(s, sub) for s in spools for sub in ("inbox", "archive")]:
     try:
-        entries = list(os.scandir(os.path.join(spool, sub)))
+        entries = list(os.scandir(d))
     except OSError:
         continue
     for e in entries:

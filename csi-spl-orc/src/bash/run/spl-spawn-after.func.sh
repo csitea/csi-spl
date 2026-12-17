@@ -472,6 +472,15 @@ spl_spawn_after_launched() {  # SLUG AGENT OUT
   local key
   key="$(sed -nE 's/^spawn-window: [^ ]+ carries issue ([A-Z][A-Z0-9]{0,9}-[1-9][0-9]*)( .*)?$/\1/p' <<<"$3" | tail -1)"
   printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$key" "$(date +%s)" >>"$(spool_asks_dir)/.place.slugs" 2>/dev/null || true
+  [[ "$1" != *review-standing* ]] || spl_spawn_after_standing "$1" "$2"
+}
+
+# A seat launched from a review-standing slug joins the standing reviewer
+# seats (spec 206 F11, SPL-8329), its vendor from its id letter.
+spl_spawn_after_standing() {  # SLUG AGENT
+  declare -F spl_review_standing_launched >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-standing.func.sh"
+  declare -F spl_kind_of_agent_id >/dev/null || source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-env.inc.sh"
+  spl_review_standing_launched "$1" "$2" "$(spl_kind_of_agent_id "${2%@*}")"
 }
 
 # At enqueue (inside spl_spawn_q_enqueue, before the hub's queue op): checks

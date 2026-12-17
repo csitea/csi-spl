@@ -20,7 +20,8 @@
 #   6. done / release move the rows; a released author is not sticky
 #   7. high-risk: two seats get the two briefs (the -p2 copy), both carry
 #      `Pair:` with the sha; one seat: the pair's second is queued; a
-#      low-risk change gets one seat
+#      low-risk change gets one seat; the -p2 brief names its seat, so
+#      review-go's real sibling lookup waits for the other seat (R7 W1)
 #   8. the merged send-back: one FAIL of two sends each author one message
 #      with both lines, once; two PASS send nothing
 #   9. review-go finds a standing seat's per-round brief by the sha
@@ -37,8 +38,15 @@
 #      the last commit's rebased copy (patch-id) is the base; switch off, no
 #      earlier PASS, an amended last commit or nothing new: the whole change
 #      and the slots, as before
+#  14. a cross-box author (Author: a-300@boxz) is kept as <id>@<box> in the
+#      rows, the pair row, the hand-off, the merged send-back and the
+#      release; a-300 of this box is another lane (R7 W2)
+#  15. the REAL gate (do_check_pre_push, a diff-scoped stub orc part): a
+#      fix-only self-check writes no green, so the whole-change gate on the
+#      box cache still runs the test the fix broke and FAILS (R7 W3)
 #   REVIEW_STANDING_FUNC points the test at another copy of the library: the
-#   red controls run it against a mutant (see the commit that added it).
+#   red controls run it against a mutant (see the commit that added it);
+#   REVIEW_READY_FUNC does the same for spl-review-ready.func.sh.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -119,7 +127,7 @@ f="$(brief c003-lo-reviewer a-301 a-301-lo)"
 take claude c003-lo-reviewer "$f"; rc=$?
 if (( rc == 0 )) && grep -q "^SEND --from c-002 --to c-900@boxa --kind task --task review-c003-lo-reviewer --body REVIEW c003-lo-reviewer .*Head: $LO" "$SEND_LOG" &&
    grep -q '^CLOSE 11111111-2222-5333-a444-555555555555 c-002@boxa c-900@boxa$' "$T/hub.log" &&
-   [[ "$(awk -F'\t' '$7 == "busy" { print $2, $3, $5 }' "$D/review-standing.tsv")" == "c-900@boxa a-301 c003-lo-reviewer" ]]; then
+   [[ "$(awk -F'\t' '$7 == "busy" { print $2, $3, $5 }' "$D/review-standing.tsv")" == "c-900@boxa a-301@boxa c003-lo-reviewer" ]]; then
   pass "2 a free claude standing seat takes the claude review: one task message, one busy row, the ask closed"
 else fail "2 take: rc=$rc $(cat "$SEND_LOG" "$T/hub.log")"; fi
 grep -q "^SEND .*--body REVIEW c003-lo-reviewer (standing reviewer seat, spec 206 F12): FIRST RULE: review only within the issue's scope .* never a FAIL\. Your brief" "$SEND_LOG" &&
@@ -143,7 +151,7 @@ st1="$(cut -f7 "$D/review-standing.tsv" | sort -u | paste -sd,)"
 spl_review_standing_busy c-900@boxa; b=$?
 DRY_RUN=0 REVIEW_STANDING_CMD=release REVIEW_STANDING_AUTHOR=a-301 do_spl_review_standing 2>/dev/null
 st2="$(cut -f7 "$D/review-standing.tsv" | sort -u | paste -sd,)"
-if [[ "$st1" == verdict && "$b" == 1 && "$st2" == released && -z "$(spl_review_standing_sticky a-301)" ]] && take claude c003-other-reviewer "$f2"; then
+if [[ "$st1" == verdict && "$b" == 1 && "$st2" == released && -z "$(spl_review_standing_sticky a-301@boxa)" ]] && take claude c003-other-reviewer "$f2"; then
   pass "6 done -> verdict (seat free), release -> released (not sticky), the freed seat takes the next author"
 else fail "6 states: $st1 busy=$b $st2"; fi
 
@@ -158,6 +166,13 @@ if (( rc == 0 )) && [[ -s "$p2" ]] && grep -q "^Pair: c003-hr-reviewer + c003-hr
    [[ "$(grep -l "${HR:0:7}" "$B"/*.md | wc -l)" == 2 ]]; then
   pass "7 high-risk (rdb): two standing seats get the two briefs, both carry Pair: with the sha (review-go's sibling WAIT needs both PASS)"
 else fail "7 pair: rc=$rc $(cat "$SEND_LOG")"; fi
+# W1 (R7 on 0b76412ead): review-go's REAL sibling lookup on this pair: after
+# c-900's line, the -p2 seat is still awaited (rc 10 holds the GO)
+sib="$(_spl_review_go_siblings c-900@boxa "$f" a-300 "$HR" "$T/go.log" c-002@boxa 2>/dev/null)"
+sib2="$(_spl_review_go_siblings c-902@boxa "$p2" a-300 "$HR" "$T/go.log" c-002@boxa 2>/dev/null)"
+[[ "$sib" == c003-hr-p2-reviewer && "$sib2" == c003-hr-reviewer ]] && ! cmp -s "$f" "$p2" && grep -q '^This brief: c003-hr-p2-reviewer, the second seat' "$p2" &&
+  pass "7 the pair's briefs differ (the -p2 names its seat): review-go's real sibling lookup waits for the other seat on each side" ||
+  fail "7 siblings: after c-900 '$sib', after c-902 '$sib2'"
 rl() { grep -n -m1 "$1" "$2" | cut -d: -f1; }
 for x in "$f" "$p2"; do
   [[ -n "$(rl 'FIRST RULE: review only within the issue' "$x")" && "$(rl 'FIRST RULE' "$x")" -lt "$(rl '^Pair: ' "$x")" ]] &&
@@ -283,6 +298,75 @@ echo "$(git -C "$R" rev-parse HEAD) $T/other-tree" >"$T/rr.last"; rr_c c.txt thr
 rr >/dev/null
 [[ "$(cat "$T/rr.calls")" == "base=origin/master slot=UNSET" ]] && pass "12 a record of another tree (a test fixture): never used, the whole change" || fail "12 other tree: $(cat "$T/rr.calls")"
 unset REVIEW_READY_FIX_ONLY
+
+
+# --- 14. cross-box authors (R7 W2): <id>@<box> is kept end to end ---------------
+# An id repeats across boxes: the brief's author a-300@boxz is not a-300 of
+# this box (boxa). Its sticky rows, its release and its merged send-back all
+# name boxz; a bare id stays this box's.
+fresh; export REVIEW_STANDING=on REVIEW_PAIR=on; seats 'c-900@boxa claude' 'c-902@boxa claude'
+f="$B/c003-hrz-reviewer.md"; printf '# R7 review of c003-hrz-reviewer\n\nAuthor: a-300@boxz\n\nBranch `review/a-300-hr`, head.\n' >"$f"
+take claude c003-hrz-reviewer "$f" >/dev/null 2>&1; rc=$?
+au="$(cut -f3 "$D/review-standing.tsv" | sort -u)"; pa="$(cut -f2 "$D/review-pairs.tsv" 2>/dev/null)"
+if (( rc == 0 )) && [[ "$au" == a-300@boxz && "$pa" == a-300@boxz ]] && grep -q 'Author(s): a-300@boxz\.' "$SEND_LOG" &&
+   [[ -z "$(spl_review_standing_sticky a-300@boxa)" && -n "$(spl_review_standing_sticky a-300@boxz)" ]]; then
+  pass "14 a cross-box author is kept as a-300@boxz: busy rows, the pair row, the hand-off; a-300 of this box is not sticky"
+else fail "14 cross-box take: rc=$rc rows=$au pair=$pa sticky-boxa=$(spl_review_standing_sticky a-300@boxa)"; fi
+msg c-900@boxa "review: c-900@boxa claude PASS $HR ran: x" 2026-12-17T10:00:00Z m1
+msg c-902@boxa "review: c-902@boxa claude FAIL $HR ran: y | read: W1 open" 2026-12-17T10:05:00Z m2
+: >"$SEND_LOG"; DRY_RUN=0 spl_review_pair_merge c-002@boxa 2>/dev/null
+[[ "$(grep -c -- '--to a-300@boxz ' "$SEND_LOG")" == 1 && "$(grep -c -- '--to a-300 ' "$SEND_LOG")" == 0 ]] &&
+  pass "14 the merged send-back goes to a-300@boxz, never to the bare a-300" || fail "14 merge to: $(cat "$SEND_LOG")"
+DRY_RUN=0 REVIEW_STANDING_CMD=release REVIEW_STANDING_AUTHOR=a-300 do_spl_review_standing 2>/dev/null
+[[ "$(cut -f7 "$D/review-standing.tsv" | sort -u)" == busy ]] && pass "14 release of a-300 (this box's) leaves a-300@boxz's rows busy" || fail "14 release bare: $(cut -f3,7 "$D/review-standing.tsv" | paste -sd' ')"
+DRY_RUN=0 REVIEW_STANDING_CMD=release REVIEW_STANDING_AUTHOR=a-300@boxz do_spl_review_standing 2>/dev/null
+[[ "$(cut -f7 "$D/review-standing.tsv" | sort -u)" == released ]] && pass "14 release of a-300@boxz frees its rows" || fail "14 release boxz: $(cut -f3,7 "$D/review-standing.tsv" | paste -sd' ')"
+
+# --- 15. a fix-only self-check leaves no green for the whole-change gate (R7 W3) ---
+# The REAL gate (check-pre-push.func.sh's do_check_pre_push), its orc part a
+# stub that, like the real one, runs only the tests of the files in the
+# diff: zz-a's test fails once csi-spl-orc/broken exists. Commit A adds zz-a
+# (PASS), fix B adds broken: the fix-only run (base A) runs no zz-a test and
+# passes; the whole-change gate on the box's cache must still run zz-a's and
+# FAIL, never "green verdict re-used".
+G="$T/g15"; rm -rf "$G"; git init -q "$G"; g15=(-c user.name=t -c user.email=t@example.com)
+mkdir -p "$G/csi-spl-iac" "$G/csi-spl-orc"; echo k >"$G/csi-spl-iac/keep"; echo k >"$G/csi-spl-orc/keep"
+git -C "$G" add -A; git -C "$G" "${g15[@]}" commit -qm seed; git -C "$G" branch trunk; git -C "$G" switch -q -c lane
+cat >"$T/gate15.sh" <<EOF_G
+#!/usr/bin/env bash
+. "$PROJ_ROOT/../csi-spl-iac/src/bash/run/check-pre-push.func.sh"
+do_log() { :; }; do_check_dist_hygiene() { return 0; }
+_pp_missing_tools() { :; }; _ppl_plan() { _PPL_SELECTED=""; }; _pp_release_note() { return 0; }
+_pp_part_orc() {
+  echo "orc base=\$PRE_PUSH_BASE" >>"$T/g15.runs"
+  git -C "\$1" diff --name-only "\$PRE_PUSH_BASE...HEAD" | grep -qx csi-spl-orc/zz-a || return 0
+  [[ ! -e "\$1/csi-spl-orc/broken" ]] || { echo "FAILED: zz-a.tst.sh"; return 1; }
+}
+do_check_pre_push
+EOF_G
+chmod +x "$T/gate15.sh"
+rr15() {  # one review-ready run on G; rc
+  ( unset AGENT_ID; env REVIEW_READY_TREE="$G" REVIEW_READY_BASE=trunk REVIEW_READY_GATE="$T/gate15.sh" REVIEW_READY_FIX_ONLY=on \
+    REVIEW_READY_BRIEF=/nonexistent REVIEW_READY_LOG="$T/g15.log" REVIEW_READY_LAST="$T/g15.last" \
+    PRE_PUSH_CACHE="$T/g15.cache" PRE_PUSH_PASS="$T/g15.pass" PRE_PUSH_LOG="$T/g15.pplog" PRE_PUSH_SLOT_PARTS= \
+    bash -c "$(declare -f do_log); source '${REVIEW_READY_FUNC:-$RUN/spl-review-ready.func.sh}'; do_spl_review_ready" >"$T/g15.out" 2>&1 )
+}
+land15() {  # the whole-change gate on the box's cache, as the land runs it; rc
+  ( cd "$G/csi-spl-iac" && env PRE_PUSH_TREE="$G" PRE_PUSH_BASE=trunk PRE_PUSH_MODE=fast PRE_PUSH_TIER=fast PRE_PUSH_SLOT_PARTS= \
+    PRE_PUSH_CACHE="$T/g15.cache" PRE_PUSH_PASS="$T/g15.pass" PRE_PUSH_LOG="$T/g15.pplog" "$T/gate15.sh" >"$T/g15.land" 2>&1 )
+}
+rm -f "$T/g15".{cache,pass,last,runs}
+echo a >"$G/csi-spl-orc/zz-a"; git -C "$G" add -A; git -C "$G" "${g15[@]}" commit -qm "A: zz-a"
+rr15; rc_a=$?
+echo b >"$G/csi-spl-orc/broken"; git -C "$G" add -A; git -C "$G" "${g15[@]}" commit -qm "B: the fix"
+cache_before="$(cat "$T/g15.cache" 2>/dev/null)"
+rr15; rc_b=$?
+cache_after="$(cat "$T/g15.cache" 2>/dev/null)"
+land15; rc_l=$?
+if (( rc_a == 0 && rc_b == 0 && rc_l != 0 )) && grep -q 'fix only' "$T/g15.out" && [[ "$cache_before" == "$cache_after" ]] &&
+   ! grep -q 'green verdict re-used' "$T/g15.land" && grep -q 'zz-a' "$T/g15.land"; then
+  pass "15 the real gate: a fix-only self-check (base = last PASS) passes and writes no green; the whole-change gate on the box cache runs zz-a's test and FAILS"
+else fail "15 W3: rc A=$rc_a B=$rc_b land=$rc_l cache-changed=$([[ "$cache_before" == "$cache_after" ]] && echo no || echo yes) runs=$(paste -sd' ' "$T/g15.runs" 2>/dev/null) land=$(grep -E 'PASS|FAIL' "$T/g15.land" | sed -n 1,3p | paste -sd'|')"; fi
 
 echo "spl-review-standing: $fails failure(s)"
 exit $(( fails > 0 ))

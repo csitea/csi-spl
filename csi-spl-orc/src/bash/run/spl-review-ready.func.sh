@@ -96,7 +96,8 @@ do_spl_review_ready() {
   [[ -n "$brief" && -r "$brief" ]] || srr_read+=("C4: no brief readable at ${brief:-(no REVIEW_READY_BRIEF, SPOOL_ROOT or AGENT_ID)}, no brief-named test run")
   if [[ -n "$req" ]]; then _spl_review_ready_c4_run "$tree" "$req" "$changed" "$log" || rc=1; fi
   _spl_review_ready_line "$sha" "$rc" "$log"
-  (( rc != 0 )) || _spl_review_ready_last_put "$sha" "$tree"
+  # the last PASS is the next re-review's base: kept only with the switch on (R7 N5)
+  (( rc != 0 )) || [[ "$(_spl_review_ready_fix_switch)" != on ]] || _spl_review_ready_last_put "$sha" "$tree"
   (( rc == 0 )) && [[ -n "${AGENT_ID:-}" ]] && { declare -F spl_lane_phase_set >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-phase.func.sh"; } && spl_lane_phase_set "$AGENT_ID" wait-review
   return "$rc"
 }
@@ -125,13 +126,21 @@ _spl_review_ready_pre() {
 _spl_review_ready_gate() {
   local tree="$1" base="$2" tier="$3" parts="$4" log="$5" rc=0 out plan
   local gate="${REVIEW_READY_GATE:-./run -a do_check_pre_push}"
-  local -a noslot=()
-  [[ -z "${6:-}" ]] || noslot=(PRE_PUSH_SLOT_PARTS=)  # a re-review: no part takes a gate slot
+  local -a noslot=() scratch=()
+  local sdir=""
+  if [[ -n "${6:-}" ]]; then
+    noslot=(PRE_PUSH_SLOT_PARTS=)  # a re-review: no part takes a gate slot
+    # ...and writes no green: its parts ran only the fix's tests, and a part's
+    # cache key has no base, so the land's whole-change gate would re-use it
+    # (R7 W3 on 0b76412ead). It still reads the box's greens, from a copy.
+    sdir="$(_spl_review_ready_scratch_cache)" && scratch=(PRE_PUSH_CACHE="$sdir/parts.green" PRE_PUSH_PASS="$sdir/tree.pass")
+  fi
   echo "review-ready: gate tier=$tier parts=${parts// /,}"
   # shellcheck disable=SC2086 # $gate is a command line
   out="$( cd "$tree/csi-spl-iac" && env -u PRE_PUSH_ONLY -u PRE_PUSH_SKIP_PASSED PRE_PUSH_TREE="$tree" \
     PRE_PUSH_BASE="$base" PRE_PUSH_MODE=fast PRE_PUSH_TIER="$tier" PRE_PUSH_REF=review \
-    PRE_PUSH_REVIEW_PARTS="$parts" "${noslot[@]}" $gate </dev/null 2>&1 )" || rc=$?
+    PRE_PUSH_REVIEW_PARTS="$parts" "${noslot[@]}" "${scratch[@]}" $gate </dev/null 2>&1 )" || rc=$?
+  [[ -z "$sdir" ]] || rm -rf "$sdir"
   printf '%s\n' "== gate tier=$tier parts=$parts rc=$rc" "$out" >>"$log"
   grep -E '^  (PASS|FAIL|WARN|SKIP|INTR) ' <<<"$out"
   plan="$(sed -n 's/^PRE_PUSH_PLAN .* parts=//p' <<<"$out" | tail -n1)"
@@ -141,6 +150,19 @@ _spl_review_ready_gate() {
     return 1
   fi
   srr_read+=("gate tier=$tier rc 0")
+}
+
+# A throwaway dir holding copies of the gate's part cache and tree-pass
+# record (PRE_PUSH_CACHE / PRE_PUSH_PASS, else their defaults): a fix-only
+# run reads the box's greens and its own writes are dropped with the dir.
+_spl_review_ready_scratch_cache() {
+  local d c p
+  c="${PRE_PUSH_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/csi-spl/pre-push.parts.green}"
+  p="${PRE_PUSH_PASS:-$(dirname "$c")/pre-push.tree.pass}"
+  d="$(mktemp -d "${TMPDIR:-/tmp}/review-ready-cache.XXXXXX")" || return 1
+  if [[ -f "$c" ]]; then cp "$c" "$d/parts.green"; else : >"$d/parts.green"; fi
+  if [[ -f "$p" ]]; then cp "$p" "$d/tree.pass"; else : >"$d/tree.pass"; fi
+  printf '%s' "$d"
 }
 
 # The re-review switch (spec 206 F12 b): REVIEW_READY_FIX_ONLY, else cnf

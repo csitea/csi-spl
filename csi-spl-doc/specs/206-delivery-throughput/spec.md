@@ -503,8 +503,17 @@ the other boxes' in-flight branches.
   progress or a detached HEAD: one `SKIP` line. A conflict: `git rebase
   --abort`, the branch is back where it was, one `REBASE-CONFLICT` note per
   HEAD; the lane resolves it within its issue's scope.
+- **Who runs it** (SPL-8296): the cron row's user, but every git step that
+  writes (fetch, pull, rebase, its abort, the overlap's merge-tree) runs as
+  the OS user that owns the lane's worktree, `sudo -n -u <owner>` when that
+  is another user. A step refused by a permission (no sudo rule, a file the
+  owner cannot write) is one `PERM <lane> <step> as <owner>: <error>` line
+  and the `perms=` count, never a `CONFLICT` and no note: the box, not the
+  lane, fixes it. After any failed step HEAD and `git status --porcelain`
+  are put back as they were (a checkout that fails part way leaves no rebase
+  to abort, so the tick resets the clean tree to the old HEAD).
 - **Measure**: the tick's last line, `lanes= rebased= skipped= conflicts=
-  overlaps= median_behind= max_behind=`, in `lane-rebase/cron.log`.
+  overlaps= median_behind= max_behind= perms=`, in `lane-rebase/cron.log`.
 - **Undo**: remove the row's crontab line (`# csi-spl:box-cron:lane-rebase`),
   or raise the cnf cadence.
 

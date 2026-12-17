@@ -173,7 +173,7 @@ sync exit 0):
 - `changed=yes` (the login's sha changed: a renewal reached this box): the
   replicator starts ONE plain `claude -p --dangerously-skip-permissions` as
   the agent user, in its checkout, under a flock (`<state>/checker.lock`;
-  held = skipped). Its prompt is fixed: run
+  held = skipped, the resume stays pending, below). Its prompt is fixed: run
   `AUTH_REPLICA_CHANGED=1 DRY_RUN=0 ./run -a do_spl_auth_replica_resume`,
   send that action's last line as one spool note to the dispatch lease
   holder (task `dispatch-auth-replica-resume`), answer `RESUME-DONE <rc>`,
@@ -181,6 +181,22 @@ sync exit 0):
   start, fails, times out (`AUTH_REPLICA_CHECKER_TIMEOUT`, 900 s) or never
   answers `RESUME-DONE`, the replicator logs a WARN and runs the same action
   itself: no model is needed for the restart, so a spent limit still heals.
+  `RESUME-DONE 0` (it ran, also when no seat needed it) and `1` (it ran, a
+  seat failed) are done; `75` is not, see the next point; any other number
+  counts as no answer.
+- **A resume is done only when it ran to its end** (SPL-8361), exit 0 or 1.
+  Exit 75 of the action means: stopped before the first seat, nothing
+  restarted. The replicator writes `<state>/resume.pending` (the epoch of
+  the try) BEFORE the first try after a renewal, so a tick the cron kills
+  during that try leaves it too. Only an end with 0 or 1 removes it. On 75,
+  or any other exit of the shell action, it stays, and each later tick
+  of the same cron, also one that skips, is refused or fails its fetch, runs
+  the shell action with `AUTH_REPLICA_CHANGED=1` until one ends with 0 or 1.
+  A retry passes the epoch as `AUTH_REPLICA_SINCE`: a seat restored or
+  started since then already has the new login and is left alone. So a retry
+  that the cron's 240 s limit cuts off goes on at the next tick where it
+  stopped, and restarts no seat twice. A newer renewal moves the epoch, so
+  every seat restarts for it. A dry run prints the pending resume as a plan.
 - `changed=no` (the same bytes, or nothing taken): the shell action alone,
   with `AUTH_REPLICA_CHANGED=0`. It restarts only seats stuck on the login
   or the usage-limit screen, so an unchanged login with healthy seats
@@ -201,8 +217,12 @@ sync exit 0):
   and its own claude pid stopped, and `do_spl_agent_identity_restore`
   resumes ITS OWN session (`--resume <sid>`, its worktree, its tmux window,
   the launcher's flags, as the agent user);
-- one at a time per box: it holds login-check's `tick.lock`; held = nothing
-  done, exit 0.
+- one at a time per box: it holds login-check's `tick.lock`. Held: it waits
+  up to cnf `env.box.auth_replicator.resume_lock_wait_s` (60 s;
+  `AUTH_REPLICA_RESUME_LOCK_WAIT` overrides it). Still held = exit 75, with
+  the pid and action that have the lock open when this user can read them. A
+  lock file, state directory, library or cnf value that cannot be used is
+  exit 75 too, and so is a bad parameter.
 - each resumed seat must reach its input box (start-check.inc.sh over the
   pane the restore names, `AUTH_REPLICA_READY_WAIT`, 60 s). Claude's
   "This session belongs to another account" dialog (a seat started as one
@@ -237,13 +257,15 @@ A seat this action did not resume itself (parked by a hand restart) is not
 looked at.
 
 Tests: `csi-spl-orc/src/bash/tests/spl-auth-replica-resume.tst.sh` (the
-seat list, healthy = nothing, stuck = only it, the lock, the cool-down, a
+seat list, healthy = nothing, stuck = only it, the lock held past the wait,
+freed within it or not openable, the cool-down, a retry killed midway, a
 dry run, a seat that could not resume, the account dialog of two trusted
 accounts answered, of any other account reported with no keys, quoted in a
 ready seat left alone, another dialog failed;
-`RESUME_RED=all|nolock|noanswer|loose|notrust` replays the gaps red) and case 11 of `spl-auth-replica.tst.sh` (the table of 2.6
-and both resume paths; `AR_RED=noalways` replays the sync without
-`CRED_ALWAYS`: 4 FAIL).
+`RESUME_RED=all|nolock|nosince|noanswer|loose|notrust` replays the gaps red) and case 11 of `spl-auth-replica.tst.sh` (the table of 2.6
+and both resume paths) and case 12 (a resume that did not run is retried by
+the next tick, a real `RESUME-DONE 0` is not); `AR_RED=noalways` replays the
+sync without `CRED_ALWAYS`: 4 FAIL.
 
 ## 3. Switching it on (the owner's go)
 

@@ -56,6 +56,9 @@ do_spl_land_train() {
     *) echo "FATAL LAND-TRAIN: LAND_TRAIN_CMD must be show or run, got '$cmd'"; return 1 ;;
   esac
   LT_REMOTE="$remote" LT_MASTER_REF="refs/remotes/$remote/master"
+  # A run off the holder's machine stops here, before any fetch: the box-crons
+  # row land-train ticks on every box every minute.
+  [[ "$cmd" == run ]] && { _spl_land_train_holder || return 0; }
   _spl_land_queue_fetch "$dir" "$remote" || { echo "FATAL LAND-TRAIN: cannot fetch refs/land-queue/* from $remote"; return 1; }
   _spl_land_train_fetch_shas "$dir" "$remote"
   if [[ "$cmd" == show ]]; then
@@ -123,13 +126,20 @@ _spl_land_train_plan() {
   echo "land train: leaves with $(( n < LT_MAX ? n : LT_MAX )) of $n queued (max $LT_MAX, oldest ${age} s)"
 }
 
-# _spl_land_train_run <dir> <remote> <state> <dry> - one pass, under the lock.
-_spl_land_train_run() {
-  local dir="$1" remote="$2" state="$3" dry="$4" why me seq rc=0
-  spl_lease_init ro >/dev/null 2>&1 || { echo "SKIP LAND-TRAIN: the dispatch lease cannot be read"; return 0; }
+# _spl_land_train_holder - LT_HOLDER, the live lease holder on this machine;
+# 1 with one SKIP line when the lease is stale, unreadable or held elsewhere.
+_spl_land_train_holder() {
+  local why
+  spl_lease_init ro >/dev/null 2>&1 || { echo "SKIP LAND-TRAIN: the dispatch lease cannot be read"; return 1; }
   spl_lease_conf; spl_lease_read
-  why="$(_spl_land_queue_holder)" || { echo "SKIP LAND-TRAIN: ${why#(a) }: the train runs only where the holder is"; return 0; }
+  why="$(_spl_land_queue_holder)" || { echo "SKIP LAND-TRAIN: ${why#(a) }: the train runs only where the holder is"; return 1; }
   LT_HOLDER="$why"
+}
+
+# _spl_land_train_run <dir> <remote> <state> <dry> - one pass, under the lock
+# (the holder check ran before the fetch: LT_HOLDER).
+_spl_land_train_run() {
+  local dir="$1" remote="$2" state="$3" dry="$4" me seq rc=0
   _spl_land_train_plan "$dir" || return 0
   if (( dry )); then
     _spl_land_train_order "$dir" | sed 's/^/DRY_RUN would take /'

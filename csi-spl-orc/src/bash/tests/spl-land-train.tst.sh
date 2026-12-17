@@ -19,7 +19,8 @@
 #      range -> sent back by the S1 matcher
 #   4. a conflict with the stack stops that lane (owner rule, msg c97fc3b0):
 #      the send-back names the file, the commit and its issue key; the other lands
-#   5. the holder on another machine, a stale lease -> SKIP, nothing touched
+#   5. the holder on another machine, a stale lease -> SKIP, nothing touched,
+#      and a run fetches nothing first (the cron row ticks on every box)
 #   6. a master moved during the push -> the train is rebuilt and lands,
 #      never forced
 #   7. S8: a second migration waits for the next train; fix / revert ranges
@@ -187,7 +188,8 @@ WK="$(lanewt c-112)"; K1="$(commit "$WK" k.txt k)"; enqueue "$WK" c-112 "$K1"
 WL="$(lanewt c-113)"; L1="$(commit "$WL" l.txt l)"; enqueue "$WL" c-113 "$L1"
 M5="$(master)"
 lease c-003@far-box
-has "5. the holder on another machine -> SKIP" "SKIP LAND-TRAIN: the dispatch lease is held by c-003@far-box on another machine" "$(train LAND_TRAIN_CMD=run DRY_RUN=0)"
+has "5. the holder on another machine -> SKIP" "SKIP LAND-TRAIN: the dispatch lease is held by c-003@far-box on another machine" "$(train LAND_TRAIN_CMD=run DRY_RUN=0 GIT_TRACE="$T/trace5.log")"
+lacks "5. off the holder's machine a run fetches nothing" "built-in: git fetch" "$(cat "$T/trace5.log" 2>/dev/null)"
 lease c-003 999
 has "5. a stale lease -> SKIP" "SKIP LAND-TRAIN: no live dispatch lease holder" "$(train LAND_TRAIN_CMD=run DRY_RUN=0)"
 lease c-003

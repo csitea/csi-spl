@@ -31,15 +31,15 @@ nothing to `land-train/cron.log`. A train may gate and bisect past the
 `LAND_TRAIN_CRON_TIMEOUT_S` (7200) + 600. Off with no crontab edit:
 `LAND_TRAIN_CRON=0` in the dispatch `lease.conf`. Over the box's CPU band
 the row is shed (cnf `env.box.cpu_guard.shed_jobs`; it still runs once per
-`max_shed_min`). Until cnf
-`env.land_train.enqueue` is on (row R11), only an entry pushed by hand reaches
-the queue.
+`max_shed_min`). Until R11's switch is on (section 4), only an entry pushed
+by hand reaches the queue.
 
 A pass, in order:
 
 1. **Only on the holder's machine.** A stale lease, or a lease held on another
-   machine, is `SKIP`: nothing is read further, nothing is touched (the GO
-   messages and `automation.log` the checks read are only there).
+   machine, is `SKIP` before any fetch: nothing is fetched, read further or
+   touched (the GO messages and `automation.log` the checks read are only
+   there). `show` fetches and prints the queue on any machine.
 2. **The leave rule.** It leaves when 2+ entries are queued, or the oldest
    waited `wait_s`; it takes at most `max` of them: ranges whose every commit
    is a `fix` / `revert` first, then the rest, each by entry number.
@@ -126,8 +126,8 @@ the R09 head `d91a3effce` plus this row, n=1 run per state:
 
 - `do_spl_push_master` enqueuing a GO'd master push instead of pushing
   (`LAND_TRAIN=1`), its status reading the queue, and the runbook's land-turn
-  steps: row R11. Until R11 nothing enqueues on its own, and nothing runs the
-  train on a schedule: it is run by hand on the holder's machine.
+  steps: row R11. Until R11 nothing enqueues on its own; the row `land-train`
+  (section 1) runs the train only on entries pushed by hand.
 - Rule 2 reading a train range that holds other lanes' commits: row R12.
 - The lane phase calls (`wait-land`, `build` on a send-back): row R14b
   (`_spl_land_train_sendback` is the one send-back path).

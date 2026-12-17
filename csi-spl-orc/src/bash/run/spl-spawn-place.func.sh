@@ -285,7 +285,7 @@
 # @param SPAWN_PLACE_LOCK_MIN (optional) - minutes a placing request may stay unclosed before it goes back in line, default 30
 # @param SPAWN_PLACE_GAP_MIN (optional) - minutes between two placements at most (the ceiling), default 10
 # @param SPAWN_PREEMPT (optional) - dry (default until the resume, row B16c, is built: a pause with no resume strands the lane): only names the victim; live: a priority 1 head on a window-ceiling or load hold pauses one priority 3..5 lane of this box (spec 150 3.4.1, row B16b); off: neither
-# @param SPAWN_PREEMPT_COOLDOWN_MIN (optional) - minutes before the same priority 1 ask may pause a second lane, default 10
+# @param SPAWN_PREEMPT_COOLDOWN_MIN (optional) - minutes a resumed lane (<spool>/<id>/lifetime/resumed, written by the resume, row B16c) cannot be paused again, default 5; one priority 1 ask pauses at most one lane, ever
 # @param SPAWN_PLACE_HOLD_TRIES (optional) - rows one tick tries while the launcher answers HOLD (SPL-4265), default 5
 # @param SPAWN_PLACE_DARK_RETRY_MIN (optional) - minutes before a box that gave no reply is tried again (SPL-5143), default 30
 # @param SPAWN_PLACE_DARK_ALARM_MIN (optional) - minutes a row waits on a silent box before its one blocker to the holder (SPL-5143), default 120
@@ -1231,11 +1231,11 @@ spl_spawn_place_preempt_take() {  # HOLDER HEAD ROWS WHY
 # the gap, not an uncountable window list), pauses one running priority 3..5
 # lane of this box (do_spl_lane_preempt DRY_RUN=0, PREEMPT_BOX = this box),
 # then the caller re-checks room with SPAWN_PLACE_GAP_MIN=0: the launch skips
-# the gap. One pause per ask per SPAWN_PREEMPT_COOLDOWN_MIN (10; <asks
+# the gap. At most ONE pause per ask, ever (spec 150 3.4.1 Trigger; <asks
 # dir>/.place.preempt "<ask_id>\t<epoch>"), so a load hold that outlives
 # the pause never takes a second lane for the same ask. SPAWN_PREEMPT=dry (the
 # default until the resume, row B16c, is built)
-# only names the victim, =off skips it. 0 when a lane was paused (its
+# only names the victim, in the tick's output too; =off skips it. 0 when a lane was paused (its
 # "<id>@<box> (...)" in SPAWN_PLACE_PREEMPTED), 1 otherwise.
 spl_spawn_place_preempt() {  # HEAD WHY
   local ask f now last mode="${SPAWN_PREEMPT:-dry}" out rc=0
@@ -1246,13 +1246,16 @@ spl_spawn_place_preempt() {  # HEAD WHY
   ask="$(jq -r '.ask_id // ""' <<<"$1")"; [[ -n "$ask" ]] || return 1
   f="$(spool_asks_dir)/.place.preempt"; now="$(date +%s)"
   last="$(awk -F'\t' -v a="$ask" '$1 == a {e = $2} END {print e + 0}' "$f" 2>/dev/null || echo 0)"
-  if (( now - last < ${SPAWN_PREEMPT_COOLDOWN_MIN:-10} * 60 )); then
-    do_log "INFO priority 1 head: ask ${ask:0:8} paused a lane $(( (now - last) / 60 )) min ago; no second pause before ${SPAWN_PREEMPT_COOLDOWN_MIN:-10} min"; return 1
+  if (( last > 0 )); then
+    do_log "INFO priority 1 head: ask ${ask:0:8} already paused a lane at $(date -u -d "@$last" +%FT%TZ); at most one pause per ask (spec 150 3.4.1)"; return 1
   fi
   do_log "INFO priority 1 head: ask ${ask:0:8} waits on a capacity hold ($2): pausing a priority 3..5 lane (spec 150 3.4.1, SPAWN_PREEMPT=$mode)"
   out="$(PREEMPT_ASK="$ask" PREEMPT_BOX="$ASKS_BOX" PREEMPT_TOPIC="$(jq -r '.discussion // .topic // ""' <<<"$1")" \
     DRY_RUN="$([[ "$mode" == live ]] && echo 0 || echo 1)" do_spl_lane_preempt)" || rc=$?
-  [[ "$mode" == live && $rc == 0 ]] && grep -q '^preempt-paused' <<<"$out" || return 1
+  if [[ "$mode" != live ]]; then
+    do_log "INFO priority 1 head: ask ${ask:0:8} would pause $(awk -F'\t' '$1 == "preempt-victim" {print $2; exit}' <<<"$out" | grep . || echo 'no lane (none eligible)') (SPAWN_PREEMPT=$mode: nothing paused)"; return 1
+  fi
+  [[ $rc == 0 ]] && grep -q '^preempt-paused' <<<"$out" || return 1
   { awk -F'\t' -v a="$ask" '$1 != a' "$f" 2>/dev/null; printf '%s\t%s\n' "$ask" "$now"; } >"$f.$$" && mv -f "$f.$$" "$f"
   SPAWN_PLACE_PREEMPTED="$(awk -F'\t' '$1 == "preempt-paused" {print $2; exit}' <<<"$out")"
   do_log "INFO priority 1 head: ask ${ask:0:8} paused $SPAWN_PLACE_PREEMPTED; placing it now, the gap skipped"

@@ -2714,25 +2714,29 @@ spl_spawn_place_holds_send() {  # HOLDER
 # row (.place.wait, spl_spawn_place_after_hold), inside the hub's current
 # map (the holds op replaces the whole map), only when the hub's reason for
 # the row does not carry it yet. The holder keeps it (spl_spawn_place_away_hold)
-# and the gate exempts the prerequisite (spl_spawn_q_p1_pre).
+# and the gate exempts the prerequisite (spl_spawn_q_p1_pre). The same for
+# every row a priority-1 row waits on through After: links (the exempt ids,
+# R7 c-267 W1): a prerequisite held here on its own After: line, its brief
+# only here, sends its reason too, so the holder follows the chain past it.
 spl_spawn_place_home_p1_send() {  # ME
-  local f rows own map
+  local f rows own map ex=""
   f="$(spool_asks_dir)/.place.wait"
   own="$(awk -F'\t' '$3 ~ /^held: waiting on / { print $1 "\t" $3 }' "$f" 2>/dev/null)"
   [[ -n "$own" ]] || return 0
   rows="$(spl_spawn_q_rows)" || return 0
+  spl_spawn_q_p1_r "$rows" 2>/dev/null && ex="$SPL_SPAWN_P1_EXEMPT"
   own="$(jq -R -s -c '[split("\n")[] | split("\t") | select(length >= 2) | {key: .[0], value: (.[1:] | join(" ") | .[0:240])}] | from_entries' <<<"$own")"
-  map="$(jq -c -S --argjson own "$own" --arg box "$ASKS_BOX" '
-    [.[] | .ask_id as $i | select((.priority // 3) == 1 and .state == "queued" and (.writer_box // "") == $box and $own[$i] != null
+  map="$(jq -c -S --argjson own "$own" --arg box "$ASKS_BOX" --arg ex "$ex" '($ex | split("\n")) as $x
+    | [.[] | .ask_id as $i | select(((.priority // 3) == 1 or ($x | index($i)) != null) and .state == "queued" and (.writer_box // "") == $box and $own[$i] != null
       and ((.hold_reason // "") | contains($own[$i]) | not))] as $send
     | if ($send | length) == 0 then empty else
       ([.[] | select((.hold_reason // "") != "") | {key: .ask_id, value: .hold_reason}] | from_entries)
       + ([$send[] | {key: .ask_id, value: $own[.ask_id]}] | from_entries) end' <<<"$rows" 2>/dev/null)"
   [[ -n "$map" ]] || return 0
   if spl_asks_hub holds --fleet "$LANE_FLEET" --by "$1" --holds "$map" >/dev/null 2>&1; then
-    do_log "INFO PRIO-01 first (SPL-8310): the hub has this box's After: hold of its priority-1 row(s), so the holder exempts their prerequisite"
+    do_log "INFO PRIO-01 first (SPL-8310): the hub has this box's After: hold of its priority-1 row(s) and their prerequisites, so the holder exempts the rows they wait on"
   else
-    do_log "WARN PRIO-01 first (SPL-8310): the hub did not take this box's After: hold of its priority-1 row(s): the holder holds their prerequisite; retried next tick"
+    do_log "WARN PRIO-01 first (SPL-8310): the hub did not take this box's After: hold of its priority-1 row(s) and their prerequisites: the holder holds the rows they wait on; retried next tick"
   fi
   return 0
 }

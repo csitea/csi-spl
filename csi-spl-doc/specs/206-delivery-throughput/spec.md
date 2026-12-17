@@ -56,6 +56,7 @@ Numbering: `ls csi-spl-doc/specs` on that tree ends at `205-qto-doc-versions`;
 | F7 | SPL-7816 | R15, R16 | Each instruction to an agent becomes one line in its issue, and each lane ends with one post the owner can keep or overrule. |
 | F10 | SPL-8315 | section 2.10 | Share the box, not the slots: each gate part runs in its own cgroup with a % of the CPU, RAM and IO, behind a cnf switch; pilot on one box for a day, the other box the control (owner HUM-10, poll 5594693f answer A). |
 | F11 | SPL-8330 | R18, R19 | Keep pre-push hooks sub-second (fast formatting and secret scanning only; heavier static analysis to parallel CI jobs) and use remote build/test caching across CI runners and agent sandboxes (owner HUM-10, t1 e0b0eb5c, msg 13c20a0f; poll cdf9f3a8 answer 0904e8be). |
+| F13 | SPL-8310 | section 2.13 | PRIO-01 first, and alone: while a priority 1 row of the fleet is not started, no row below priority 1 is placed or claimed by hand; its `After:` prerequisites stay in line (owner HUM-10, 2026-12-17 ~11:5xZ). |
 
 The issue keys per F are the dispatch holder's (c-003, prio 1, epic SPL-2398,
 t1 discussion `68a77df1`); a row's commit cites its F's key. R00 (the
@@ -838,14 +839,16 @@ bypassing means".
   `csi-spl-orc/src/bash/run/spl-spawn-place.func.sh`) and the hub claim
   refuses a hand placement or a far box's serve of one
   (`spl_spawn_claim_p1`, `spl-spawn-claim.func.sh`). The oldest priority 1
-  row is placed first, before a ci row. Queue rows that cannot be read
-  hold every row below priority 1 (the gate fails closed).
+  row is placed first, before a ci row. Queue rows that cannot be read,
+  or one row jq cannot process, hold every row below priority 1 (the gate
+  fails closed, one WARN line).
 - **Rule it keeps**: a priority 1 row's prerequisites are never held behind
   it (that would hold the fleet forever): every row it waits on through
   `After:`, by slug or issue key, through a chain, its brief read here or
   its target read from the hub hold reason the brief's box wrote
   ("held: waiting on <slug>[ (<KEY>)]: ..."; a box that does not hold the
-  orch role sends it for its own priority 1 rows,
+  orch role sends it for its own priority 1 rows and for every row they
+  wait on, so the chain is followed across boxes,
   `spl_spawn_place_home_p1_send`), hand pins resolved (`spl_spawn_q_p1_r`,
   `spl_spawn_q_p1_pre`, `spl-spawn-queue.func.sh`).
 - **Measure**: `do_spl_spawn_queue` shows no live lane started below

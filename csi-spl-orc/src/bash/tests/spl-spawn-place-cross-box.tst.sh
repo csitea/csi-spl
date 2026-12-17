@@ -41,6 +41,12 @@
 #      prerequisite and holds the unrelated row (RED on cb9d9a4fcf: the
 #      holder read no target and held both, a fleet-wide deadlock); box-b
 #      sends the same reason no second time
+#   8. SPL-8310 R7 c-267 W1: the After: chain across boxes: a priority 1 row
+#      (After: p8-mid) and p8-mid (After: p8-last), both queued on box-b with
+#      their briefs only there, p8-last queued on box-a. box-b sends the hub
+#      the hold of p8-mid too, so the holder follows the chain and places
+#      p8-last (RED on b84a7488c0: only the priority 1 row's hold was sent,
+#      the holder held p8-last behind it, nothing was placed)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -362,6 +368,25 @@ n="$(grep -c '^box-b ' "$T/holds.log")"
 tick box-b LAUNCH_ID=c-913 "${AFT[@]}" >/dev/null 2>&1
 [[ "$(grep -c '^box-b ' "$T/holds.log")" == "$n" ]] &&
   pass "7 box-b's next tick sends nothing: the hub's reason already carries its hold" || fail "7 resend: $(cat "$T/holds.log")"
+
+# 8. SPL-8310 R7 c-267 W1: the After: chain crosses boxes -----------------------
+Q1=83100801-0000-4000-8000-000000000001 QM=83100802-0000-4000-8000-000000000002 QL=83100803-0000-4000-8000-000000000003
+fresh; : >"$T/holds.log"; rm -f "$T/box-a/spool/asks/.place.wait" "$T/box-b/spool/asks/.place.wait"
+brief box-b p8-far; echo 'After: p8-mid' >>"$T/box-b/briefs/p8-far.md"
+brief box-b p8-mid; echo 'After: p8-last' >>"$T/box-b/briefs/p8-mid.md"
+brief box-a p8-last
+queue box-a "$QL" p8-last 3700; queue box-b "$QM" p8-mid 3600; queue box-b "$Q1" p8-far 3500
+jq --arg p "$Q1" 'map(if .ask_id == $p then .priority = 1 else . end)' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+for r in 1 2; do
+  tick box-b LAUNCH_ID=c-92$r "${AFT[@]}" >/dev/null 2>&1
+  out_a="$(tick box-a LAUNCH_ID=c-93$r "${AFT[@]}" 2>&1)"
+done
+[[ "$(field "$QM" hold_reason)" == *"held: waiting on p8-last"* ]] &&
+  pass "8 box-b sends the hub the After: hold of the priority 1 row's prerequisite too" ||
+  fail "8 chain send: $(hubrow "$QM") | $(cat "$T/holds.log")"
+[[ "$(launches p8-last)" == 1 && "$(launches p8-mid)" == 0 && "$(launches p8-far)" == 0 ]] &&
+  pass "8 the holder follows the chain across boxes and places its last link" ||
+  fail "8 holder: $out_a | $(cat "$T/launch.log") | $(hubrow "$QL")"
 
 echo "spl-spawn-place-cross-box: $fails failure(s)"
 (( fails == 0 ))

@@ -3673,6 +3673,13 @@ got="$(p1g '[{"ask_id":"8310a801","state":"queued","priority":1,"placement":"cla
 [[ "$got" == "8310a801 8310a802 8310a803" ]] &&
   pass "47k. W2: a hold reason \"<slug> (<KEY>):\" behind a box prefix exempts the row of that slug and the row of that key" ||
   fail "47k. W2 key form: got '$got'"
+# 47l. R7 c-267 N1: a row jq cannot process (an acked priority 1 row whose updated_at has an
+# offset, not Z) holds every lower row, with a WARN (RED on b84a7488c0: no priority 1 row read, the
+# priority 5 row placed, no line)
+got="$(p1g '[{"ask_id":"8310c701","state":"acked","priority":1,"placement":"claude:p1g-hd","enqueued_at":"2026-12-17T10:00:00Z","acked_by":"c-003@sat","updated_at":"2026-12-17T10:00:00+00:00"},
+  {"ask_id":"8310c702","state":"queued","priority":5,"placement":"claude:p1g-five"}]')"
+[[ "$got" == "8310c701" ]] &&
+  pass "47l. N1: a row jq cannot process holds the priority 5 row (the gate fails closed)" || fail "47l. N1 unreadable row: got '$got'"
 rm -f "$T/briefs/p1g-two.md" "$T/briefs/p1g-k2.md" "$T/briefs/p1g-pre.md" "$T/briefs/p1g-hp.md"
 rm -f "$T/briefs/p1g-one.md" "$T/briefs/p1g-five.md"
 jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"

@@ -231,7 +231,8 @@ spl_spawn_q_p1_r() {  # ROWS
   jq -e 'type == "array"' >/dev/null 2>&1 <<<"$1" ||
     { do_log "WARN PRIO-01 first (SPL-8310): the queue rows could not be read: every row below priority 1 holds" >&2; REPLY="the queue rows could not be read"; return 0; }
   lines="$(jq -r --argjson lock "$(spl_spawn_q_p1_lock)" "$(spl_spawn_q_p1_jq)"'[.[] | select((.priority // 3) == 1 and (.state == "queued" or (.state == "acked" and (.enqueued_at // "") != "" and spl_p1_placing($lock))))]
-    | sort_by(.enqueued_at // "", .position // 0) | .[] | "\(.ask_id[0:8])\t\(.placement // "")"' <<<"$1" 2>/dev/null)"
+    | sort_by(.enqueued_at // "", .position // 0) | .[] | "\(.ask_id[0:8])\t\(.placement // "")"' <<<"$1" 2>/dev/null)" ||
+    { do_log "WARN PRIO-01 first (SPL-8310): a queue row could not be read: every row below priority 1 holds" >&2; REPLY="a queue row could not be read"; return 0; }
   [[ -n "$lines" ]] || return 1
   while IFS=$'\t' read -r id slug; do ahead+="${ahead:+, }$id (${slug:-no placement})"; done <<<"$lines"
   spl_spawn_q_p1_pre "$1"  # its helpers write REPLY

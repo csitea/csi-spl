@@ -252,17 +252,28 @@ else fail "6. the report still names curl or SPOOL_AGENT_MODELS_HUB_TOKEN"; fi
 
 # --- 7. traditional awk (no {1,80} intervals, e.g. mawk 1.3.4 20200120) ------
 mkdir -p "$T/trad-awk"
-real_awk="$(command -v awk)"
-if "$real_awk" --traditional '' </dev/null 2>/dev/null; then
-  printf '#!/bin/sh\nexec "%s" --traditional "$@"\n' "$real_awk" >"$T/trad-awk/awk"
-elif [ -z "$(printf '0123456789\n' | "$real_awk" '/^[0-9]{10}$/' 2>/dev/null)" ]; then
-  printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_awk" >"$T/trad-awk/awk"
+# The lib must run under an awk with NO {n} intervals (SPL-8290). gawk
+# matches intervals in every mode (5.3.2 on the CI runner, --traditional and
+# --posix too), so it never stands in; mawk drops them under --traditional
+# (1.3.4 20250131, 20260129) or by default (1.3.4 20200120). A candidate must
+# match a plain regex (an awk that errors is no pick) and must NOT match {10}.
+trad_awk=""
+for cand in awk mawk nawk original-awk; do
+  bin="$(command -v "$cand" 2>/dev/null)" || continue
+  for opt in --traditional ""; do
+    [ -n "$(printf 'ab\n' | "$bin" $opt '/^ab$/' 2>/dev/null)" ] || continue
+    [ -z "$(printf '0123456789\n' | "$bin" $opt '/^[0-9]{10}$/' 2>/dev/null)" ] || continue
+    trad_awk="$bin${opt:+ $opt}"; break 2
+  done
+done
+if [ -z "$trad_awk" ]; then
+  echo "SKIP: 7. no interval-free awk here (tried awk mawk nawk original-awk, with and without --traditional): the lib is not exercised without {n}"
 else
-  fail "7. no traditional awk (neither --traditional nor default no-interval mawk)"
-fi
-chmod +x "$T/trad-awk/awk" 2>/dev/null || true
-if [ -x "$T/trad-awk/awk" ] && [ -n "$(printf '0123456789\n' | "$T/trad-awk/awk" '/^[0-9]{10}$/' 2>/dev/null)" ]; then
-  fail "7. trad-awk wrapper still matches {10} intervals"
+printf '#!/bin/sh\nexec %s "$@"\n' "$trad_awk" >"$T/trad-awk/awk"
+chmod +x "$T/trad-awk/awk"
+echo "INFO: 7. interval-free awk: $trad_awk"
+if [ -n "$(printf '0123456789\n' | "$T/trad-awk/awk" '/^[0-9]{10}$/' 2>/dev/null)" ]; then
+  fail "7. trad-awk wrapper ($trad_awk) still matches {10} intervals"
 fi
 out="$(env -u CLAUDE_BIN -u GROK_BIN -u MISTRAL_BIN -u AGY_BIN -u CODEX_BIN -u SPOOL_AGENT_USER \
   SPOOL_AGENT_HOME="$H" STUB_LOG="$T/calls.log" PATH="$T/trad-awk:$T/empty:/usr/bin:/bin" \
@@ -280,6 +291,7 @@ if [[ "$clean_out" == "$m80" ]]; then
   pass "7. traditional awk keeps 80-char model and drops 81-char and invalid models"
 else
   fail "7. traditional awk 80/81 boundary: got=[$clean_out]"
+fi
 fi
 
 echo

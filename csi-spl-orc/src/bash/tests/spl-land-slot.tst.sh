@@ -271,23 +271,35 @@ slot LAND_SLOT_CMD=release LAND_SLOT_SEQ="$seq10" DRY_RUN=0 >/dev/null
 
 # 11. slot pick under traditional awk (no {n} interval support, as on mawk 1.3.4 20200120)
 mkdir -p "$T/trad-awk"
-real_awk="$(command -v awk)"
-if "$real_awk" --traditional '' </dev/null 2>/dev/null; then
-  printf '#!/bin/sh\nexec "%s" --traditional "$@"\n' "$real_awk" >"$T/trad-awk/awk"
-elif [ -z "$(printf '000043\n' | "$real_awk" '/^[0-9]{6}$/' 2>/dev/null)" ]; then
-  printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_awk" >"$T/trad-awk/awk"
+# The pick must run under an awk with NO {n} intervals (SPL-8290). gawk
+# matches intervals in every mode (5.3.2 on the CI runner, --traditional and
+# --posix too), so it never stands in; mawk drops them under --traditional
+# (1.3.4 20250131, 20260129) or by default (1.3.4 20200120). A candidate must
+# match a plain regex (an awk that errors is no pick) and must NOT match {6}.
+trad_awk=""
+for cand in awk mawk nawk original-awk; do
+  bin="$(command -v "$cand" 2>/dev/null)" || continue
+  for opt in --traditional ""; do
+    [ -n "$(printf 'ab\n' | "$bin" $opt '/^ab$/' 2>/dev/null)" ] || continue
+    [ -z "$(printf '000043\n' | "$bin" $opt '/^[0-9]{6}$/' 2>/dev/null)" ] || continue
+    trad_awk="$bin${opt:+ $opt}"; break 2
+  done
+done
+if [ -z "$trad_awk" ]; then
+  echo "SKIP: 11. no interval-free awk here (tried awk mawk nawk original-awk, with and without --traditional): the pick is not exercised without {n}"
 else
-  fail "11. no traditional awk (neither --traditional nor default no-interval mawk)"
-fi
-chmod +x "$T/trad-awk/awk" 2>/dev/null || true
-if [ -x "$T/trad-awk/awk" ] && [ -n "$(printf '000043\n' | "$T/trad-awk/awk" '/^[0-9]{6}$/' 2>/dev/null)" ]; then
-  fail "11. trad-awk wrapper still matches {6} intervals"
+printf '#!/bin/sh\nexec %s "$@"\n' "$trad_awk" >"$T/trad-awk/awk"
+chmod +x "$T/trad-awk/awk"
+echo "INFO: 11. interval-free awk: $trad_awk"
+if [ -n "$(printf '000043\n' | "$T/trad-awk/awk" '/^[0-9]{6}$/' 2>/dev/null)" ]; then
+  fail "11. trad-awk wrapper ($trad_awk) still matches {6} intervals"
 fi
 out="$(PATH="$T/trad-awk:$PATH" slot LAND_SLOT_CMD=claim LAND_SLOT_AGENT=m@tb LAND_SLOT_CAP_S=1 DRY_RUN=0)"; rc=$?
 seq11="$(PATH="$T/trad-awk:$PATH" top_claim)"
 want11="$(printf '%06d' $((10#$seq10 + 1)))"
 [ "$rc" -eq 0 ] && [ "$seq11" = "$want11" ] && grep -q "^OK claimed land slot $want11 " <<<"$out" \
   && pass "11. traditional awk (no {n} intervals) picks $want11 above $seq10" || fail "11. trad-awk (rc $rc, seq11='$seq11' want '$want11'): $out"
+fi
 
 echo "-- spl-land-slot.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

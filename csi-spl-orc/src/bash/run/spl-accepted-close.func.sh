@@ -25,7 +25,12 @@
 # @description   3 a commit of ANY pushed range whose stable patch-id is no
 # @description     reviewed commit's and whose subject pairs with none: an
 # @description     unreviewed extra commit (push 1 unreviewed, push 2 reviewed
-# @description     is caught: every range is read, not the last status)
+# @description     is caught: every range is read, not the last status). A land
+# @description     train range may hold a neighbour's commit (spec 206 R12): it
+# @description     is not this lane's to review when ANOTHER lane's pushes.log
+# @description     range holds that very commit and that lane's PASS row, which
+# @description     re-verifies as check 4, reviewed its patch-id; only the
+# @description     lane's own patch-ids must be reviewed by its PASS
 # @description   2 a reviewed commit `git cherry` does not find on trunk and
 # @description     no landed commit pairs with: a partial landing
 # @description   5 a reviewed commit landed under another patch-id (paired by
@@ -34,7 +39,10 @@
 # @description   9 a landed commit cites no SPL-<n> in its subject and has no
 # @description     `Closes: SPL-<n>` line, or do_check_lane_served fails a
 # @description     pushed range (trunk, identity, AI trailer); 8 while it lags
-# @description   7 a workflow of `gh run list --commit <last landed sha>` failed;
+# @description   7 a workflow of `gh run list --commit <last landed sha>` failed
+# @description     (a train lane under the top has no run of its own: the CI
+# @description     read is the next recorded range's top, any lane's pushes.log
+# @description     `<sha>..<top>`, up to the train's pushed sha, spec 206 R12);
 # @description     8 while one is queued or running or none started; a
 # @description     cancelled one passes when a newer master run of the same
 # @description     workflow succeeded on a descendant, else 8, and 9 (HOLD)
@@ -112,16 +120,17 @@ _spl_accepted_close_holder() {
   spl_lease_holder_id
 }
 
-# _spl_accepted_close_rows <log> [author] [task]: one TSV row (msg task
+# _spl_accepted_close_rows <log> [author] [task] [all]: one TSV row (msg task
 # author reviewer sha ts) per task+author, its newest well-formed PASS row,
-# unless that msg already has an `accepted-close <msg> action=accepted` line.
+# unless that msg already has an `accepted-close <msg> action=accepted` line
+# (with <all> = 1 an accepted one is listed too).
 _spl_accepted_close_rows() {
-  awk -v a="$2" -v t="$3" '
+  awk -v a="$2" -v t="$3" -v all="${4:-}" '
     $1 == "PASS" && NF == 7 && length($7) == 40 && $7 ~ /^[0-9a-f]+$/ && $5 ~ /^[acgmq]-[0-9][0-9][0-9]$/ && $6 ~ /^[acgmq]-[0-9][0-9][0-9]$/ {
       if ((a == "" || $5 == a) && (t == "" || $4 == t)) { k = $4 SUBSEP $5; if (!(k in row)) ord[++n] = k; row[k] = $3 "\t" $4 "\t" $5 "\t" $6 "\t" $7 "\t" $2 }
     }
     $2 == "accepted-close" && $4 == "action=accepted" { done[$3] = 1 }
-    END { for (i = 1; i <= n; i++) { split(row[ord[i]], f, "\t"); if (!(f[1] in done)) print row[ord[i]] } }' "$1" 2>/dev/null
+    END { for (i = 1; i <= n; i++) { split(row[ord[i]], f, "\t"); if (all == 1 || !(f[1] in done)) print row[ord[i]] } }' "$1" 2>/dev/null
 }
 
 # _spl_accepted_close_one <holder> <log> <dry> <msg> <task> <author>
@@ -129,7 +138,7 @@ _spl_accepted_close_rows() {
 _spl_accepted_close_one() {
   local holder="$1" log="$2" dry="$3" msg="$4" task="$5" author="$6" reviewer="$7" sha="$8"
   local wt rc why tmp
-  ACC_LANDED="" ACC_RANGES="" ACC_PRE=""
+  ACC_LANDED="" ACC_RANGES="" ACC_PRE="" ACC_NEIGHBOUR="" ACC_HOLDER="$holder"
   wt="$(_spl_accepted_close_wt "$author")"
   if [[ -z "$wt" ]]; then why="no worktree of $author in registry.tsv / workdirs.tsv"; rc=9
   else
@@ -177,7 +186,7 @@ _spl_accepted_close_verify() {
   git -C "$wt" cat-file -e "$sha^{commit}" 2>/dev/null ||
     git -C "$wt" fetch -q "$remote" "+refs/heads/review/*:refs/remotes/$remote/review/*" >/dev/null 2>&1
   git -C "$wt" cat-file -e "$sha^{commit}" 2>/dev/null || { echo "reviewed sha $sha is no commit in $wt"; return 9; }
-  _spl_accepted_close_patches "$wt" "$sha" "$first" "$remote/$branch"; rc=$?
+  _spl_accepted_close_patches "$wt" "$sha" "$first" "$remote/$branch" "$author"; rc=$?
   (( rc == 0 )) || return "$rc"
   _spl_accepted_close_keys "$wt" || return 9
   _spl_accepted_close_served "$wt" "$remote" "$branch"; rc=$?
@@ -259,13 +268,15 @@ _spl_accepted_close_empty() {
   [[ -z "$(git -C "$1" diff-tree --no-commit-id --root -r --numstat "$2" 2>/dev/null)" ]]
 }
 
-# _spl_accepted_close_patches <wt> <reviewed sha> <first base> <trunk>: the
-# empty (1), extra (3), partial (2) and range-diff (5) checks. The reviewed
-# set is <sha> back to the first pushed base, minus what a push older than
-# the review landed (ACC_PRE): a fixup pushed before the review, under the
-# reviewed tip, was never the reviewer's (Z1).
+# _spl_accepted_close_patches <wt> <reviewed sha> <first base> <trunk>
+# [author]: the empty (1), extra (3), partial (2) and range-diff (5) checks.
+# The reviewed set is <sha> back to the first pushed base, minus what a push
+# older than the review landed (ACC_PRE): a fixup pushed before the review,
+# under the reviewed tip, was never the reviewer's (Z1). With <author> (Rule
+# 2, never the train's S1 check) a landed commit a neighbour's PASS reviewed
+# is that lane's (ACC_NEIGHBOUR), not an extra one (spec 206 R12).
 _spl_accepted_close_patches() {
-  local wt="$1" sha="$2" first="$3" trunk="$4" c pid s r
+  local wt="$1" sha="$2" first="$3" trunk="$4" author="${5:-}" c pid s r
   local -a landed reviewed
   local -A rpid=() rsub=() matched=() pair=()
   mapfile -t landed < <(_spl_accepted_close_landed "$wt")
@@ -287,6 +298,7 @@ _spl_accepted_close_patches() {
     for r in "${reviewed[@]}"; do
       [[ -z "${matched[$r]:-}" && -z "${pair[$r]:-}" && "${rsub[$r]}" == "$s" ]] && { pair["$r"]="$c"; continue 2; }
     done
+    [[ -n "$author" ]] && _spl_accepted_close_neighbour "$wt" "$author" "$c" "$pid" && { ACC_NEIGHBOUR+=" $c"; continue; }
     echo "unreviewed extra commit landed on master (${c:0:12} $s)"; return 3
   done
   while read -r s c; do
@@ -300,6 +312,33 @@ _spl_accepted_close_patches() {
       { echo "rebase altered code logic: reviewed ${r:0:12} landed as ${pair[$r]:0:12} with a changed hunk (git range-diff)"; return 5; }
   done
   return 0
+}
+
+# _spl_accepted_close_neighbour <wt> <author> <commit> <patch-id>: 0 when
+# the commit, landed in a train range of <author>, is another lane's: a range
+# of that lane's pushes.log holds this very commit, a PASS row of that lane
+# (accepted or not) reviewed a commit with this patch-id (its sha back to its
+# first pushed base), and that row's review message re-verifies (check 4).
+# A commit no other lane's PASS reviewed stays an extra one, whichever range holds it.
+_spl_accepted_close_neighbour() {
+  local wt="$1" me="$2" c="$3" pid="$4" msg task a2 r2 sha2 r first hit x
+  [[ "$pid" != none:* ]] || return 1
+  while IFS=$'\t' read -r msg task a2 r2 sha2 _; do
+    [[ -n "$msg" && "$a2" != "$me" ]] || continue
+    first="" hit=""
+    for r in $(_spl_accepted_close_ranges "$a2" "$wt" | cut -d' ' -f2); do
+      [[ -n "$first" ]] || first="${r%..*}"
+      git -C "$wt" merge-base --is-ancestor "$c" "${r#*..}" 2>/dev/null &&
+        ! git -C "$wt" merge-base --is-ancestor "$c" "${r%..*}" 2>/dev/null && hit=1
+    done
+    [[ -n "$hit" ]] && git -C "$wt" cat-file -e "$sha2^{commit}" 2>/dev/null || continue
+    while read -r x; do
+      [[ "$(spl_done_claim_patch_id "$wt" "$x")" == "$pid" ]] || continue
+      _spl_accepted_close_journal "$ACC_HOLDER" "$msg" "$task" "$a2" "$r2" "$sha2" "$wt" >/dev/null && return 0
+      break
+    done < <(git -C "$wt" rev-list "$sha2" --not "$first" 2>/dev/null)
+  done < <(_spl_accepted_close_rows "$LEASE_DIR/automation.log" "" "" 1)
+  return 1
 }
 
 # _spl_accepted_close_hunks <wt> <reviewed> <landed>: 0 when `git range-diff`
@@ -319,10 +358,12 @@ _spl_accepted_close_hunks() {
 }
 
 # _spl_accepted_close_keys <wt>: 0 when every landed commit cites SPL-<n> in
-# its subject or has a `Closes: SPL-<n>` body line (check 6).
+# its subject or has a `Closes: SPL-<n>` body line (check 6); a neighbour's
+# commit (ACC_NEIGHBOUR) is its own lane's to answer for.
 _spl_accepted_close_keys() {
   local c
   while read -r c; do
+    [[ " $ACC_NEIGHBOUR " == *" $c "* ]] && continue
     grep -qE 'SPL-[0-9]+' <<<"$(git -C "$1" log -1 --format=%s "$c")" && continue
     grep -qE '^Closes: SPL-[0-9]+' <<<"$(git -C "$1" log -1 --format=%b "$c")" && continue
     echo "missing tracked issue key: ${c:0:12} cites no SPL-<n> in its subject and has no 'Closes: SPL-<n>' line"; return 1
@@ -341,10 +382,12 @@ _spl_accepted_close_served() {
   done
 }
 
-# _spl_accepted_close_ci <wt> <sha> <msg>: gh's runs of <sha> (check 7):
+# _spl_accepted_close_ci <wt> <sha> <msg> [depth]: gh's runs of <sha> (check 7):
 # 0 all success / skipped, 7 one failed, 8 wait, 9 cancelled past the ticks.
+# No run at all on <sha> and a recorded range starts there (a train lane under
+# the top): the next range's top is read instead, up to 32 ranges.
 _spl_accepted_close_ci() {
-  local wt="$1" sha="$2" gh="${ACCEPT_GH:-gh}" runs verdict w cnt f="$LEASE_DIR/accepted-close/$3.cancelled"
+  local wt="$1" sha="$2" gh="${ACCEPT_GH:-gh}" runs verdict w cnt f="$LEASE_DIR/accepted-close/$3.cancelled" nxt
   runs="$(cd "$wt" && "$gh" run list --commit "$sha" --json workflowName,status,conclusion 2>/dev/null)" ||
     { echo "CI unknown: gh run list --commit ${sha:0:12} failed"; return 8; }
   verdict="$(python3 -c '
@@ -357,6 +400,9 @@ busy = [r["workflowName"] for r in runs if r.get("status") != "completed"]
 if busy: print("wait " + ",".join(busy)); sys.exit()
 gone = sorted({r["workflowName"] for r in runs if r.get("conclusion") not in ("success", "skipped")})
 print(("cancelled\t" + "\t".join(gone)) if gone else "green")' "$runs" 2>/dev/null)" || { echo "CI unknown: gh answered no JSON list"; return 8; }
+  if [[ "$verdict" == "wait none started" ]] && (( ${4:-0} < 32 )) && nxt="$(_spl_accepted_close_next "$wt" "$sha")"; then
+    _spl_accepted_close_ci "$wt" "$nxt" "$3" $(( ${4:-0} + 1 )); return
+  fi
   case "$verdict" in
     green) rm -f "$f"; return 0 ;;
     red*) echo "CI red on ${sha:0:12}: ${verdict#red } failed (the lane must fix it)"; return 7 ;;
@@ -369,6 +415,18 @@ print(("cancelled\t" + "\t".join(gone)) if gone else "green")' "$runs" 2>/dev/nu
       echo "CI workflow $w cancelled on ${sha:0:12} (run $cnt of ${ACCEPT_CANCEL_TICKS:-3})"; return 8; }
   done < <(cut -f2- <<<"$verdict" | tr '\t' '\n')
   rm -f "$f"; return 0
+}
+
+# _spl_accepted_close_next <wt> <sha>: the top of a pushes.log range of any
+# lane that starts at <sha> (`<ts> <sha>..<top>`, as the land train records
+# the lane stacked next), when <top> is a commit on the trunk above <sha>.
+_spl_accepted_close_next() {
+  local top trunk="${ACCEPT_REMOTE:-origin}/${ACCEPT_BRANCH:-master}"
+  while read -r top; do
+    [[ "$top" =~ ^[0-9a-f]{40}$ ]] && git -C "$1" merge-base --is-ancestor "$2" "$top" 2>/dev/null &&
+      git -C "$1" merge-base --is-ancestor "$top" "$trunk" 2>/dev/null && { echo "$top"; return 0; }
+  done < <(cat "${SPOOL_ROOT:-/var/spool-hub}"/*/lifetime/push-master/pushes.log 2>/dev/null | awk -v s="$2" 'index($2, s "..") == 1 { print substr($2, 43) }')
+  return 1
 }
 
 # _spl_accepted_close_superseded <wt> <sha> <workflow>: 0 when a successful

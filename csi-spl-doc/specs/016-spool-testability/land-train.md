@@ -113,11 +113,47 @@ the R09 head `d91a3effce` plus this row, n=1 run per state:
   (`LAND_TRAIN=1`), its status reading the queue, and the runbook's land-turn
   steps: row R11. Until R11 nothing enqueues on its own, and nothing runs the
   train on a schedule: it is run by hand on the holder's machine.
-- Rule 2 reading a train range that holds other lanes' commits: row R12.
+- Rule 2 reading a train range that holds other lanes' commits: row R12,
+  section 5.
 - The lane phase calls (`wait-land`, `build` on a send-back): row R14b
   (`_spl_land_train_sendback` is the one send-back path).
 - While master is red, landing only the fix / revert and changes clear of the
   red job's paths (spec 206 section 3 item 4): not built. Here `fix` / `revert`
   ranges only ride first.
 
-<!-- last-edit: 2026-12-16T17:50:00Z -->
+## 5. Rule 2 after a train (row R12)
+
+Issue **SPL-8287** (row R12 of spec 206). Code:
+`csi-spl-orc/src/bash/run/spl-accepted-close.func.sh` (`do_spl_accepted_close`),
+test `csi-spl-orc/src/bash/tests/spl-accepted-close.tst.sh` sections 12 and 13.
+Rule 2 (ACCEPTED, spec 157) reads every range of the lane's `pushes.log`; two
+things differ when a train landed it:
+
+1. **A neighbour's commit in the range.** A range may hold another lane's
+   commit (a range recorded over the whole train, or one stacked on another
+   lane's entry). Only the lane's own patch-ids must be reviewed by its PASS: a
+   landed commit that matches no reviewed commit is not an extra one (check 3)
+   when ANOTHER lane's `pushes.log` range holds that very commit, a PASS row
+   of that lane reviewed a commit with its patch-id (that row's sha back to
+   its first pushed base), and that row's review message re-verifies as check
+   4 does. Such a commit is that lane's to answer for, so the issue-key check
+   (9) skips it too. A commit no other lane's PASS reviewed stays an extra one
+   (rc 3), whichever range holds it: two lanes whose ranges each hold the
+   whole train cannot excuse each other's unreviewed commit. The train's own
+   S1 check calls the same matcher without the lane, so it never excuses.
+2. **CI under the top.** The train pushes only its top, so a lane stacked
+   below it has no workflow run on its own landed sha. When `gh run list
+   --commit <landed sha>` lists none and a recorded range of any lane starts
+   at that sha (`<ts> <sha>..<top>`, the lane stacked next, on master above
+   it), check 7 reads that top instead, up to 32 ranges: the train's pushed
+   sha. With no such range it stays a DEFER (rc 8), as before.
+
+Run on `f19dba0cd6` (origin/master) plus this row, n=1 run per state:
+
+| state | the test |
+|---|---|
+| master's `spl-accepted-close.func.sh`, the new sections | 4 failure(s): 12 GREEN refused rc 3 (the neighbour's commit), 13 DEFER rc 8 forever (`none started`) x3 |
+| this row | 0 failure(s), 40 PASS |
+| red controls, both states | the neighbour's commit reviewed by no PASS, a neighbour PASS whose journal fails, the lane's unreviewed commit held by the neighbour's whole-train range too: each rc 3 |
+
+<!-- last-edit: 2026-12-17T08:00:00Z -->

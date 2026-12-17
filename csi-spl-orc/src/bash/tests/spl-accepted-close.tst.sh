@@ -31,6 +31,15 @@
 #    10. the lease on another machine, or stale -> rc 0, nothing judged;
 #        the dry run prints PLAN and sends nothing
 #    11. the install cron: dry run, one exact line, idempotent, check, remove
+#   Land train ranges (spec 206 R12, SPL-8287):
+#    12. a train range that holds a neighbour lane's commit, which that
+#        lane's own PASS reviewed -> rc 0, ACCEPTED; red controls: the
+#        neighbour's commit reviewed by no PASS, a neighbour PASS whose
+#        journal fails, and an unreviewed commit of the lane that the
+#        neighbour's (whole-train) range also holds -> each rc 3
+#    13. a train lane under the top (its landed sha has no CI run of its
+#        own): CI is read on the train's pushed top through the recorded
+#        ranges -> rc 0; the top red -> rc 7; no next range -> DEFER rc 8
 #   ACCEPT_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -49,17 +58,20 @@ LOG="$SP/dispatch/automation.log"
 mkdir -p "$T/nohooks"
 # shellcheck disable=SC2016 # the stubs expand their own args at run time
 printf '#!/bin/sh\necho "SEND $*" >>"$SEND_LOG"\n' >"$T/send.sh"
-# the gh stub: `run list --commit` prints $T/gh.runs, `--workflow` $T/gh.succ
+# the gh stub: `run list --commit <sha>` prints $T/gh.runs.<sha> when it
+# exists (a per-commit answer), else $T/gh.runs; `--workflow` $T/gh.succ
 cat >"$T/gh" <<'EOF'
 #!/bin/sh
-case "$*" in *--workflow*) cat "$GH_DIR/gh.succ" 2>/dev/null ;; *) cat "$GH_DIR/gh.runs" ;; esac
+case "$*" in *--workflow*) cat "$GH_DIR/gh.succ" 2>/dev/null; exit 0 ;; esac
+c=""; p=""; for a in "$@"; do [ "$p" = --commit ] && c="$a"; p="$a"; done
+if [ -n "$c" ] && [ -f "$GH_DIR/gh.runs.$c" ]; then cat "$GH_DIR/gh.runs.$c"; else cat "$GH_DIR/gh.runs"; fi
 EOF
 chmod +x "$T/gh"
 GREEN='[{"workflowName":"10 ci","status":"completed","conclusion":"success"},{"workflowName":"20 hub","status":"completed","conclusion":"skipped"}]'
 
 # fresh: new origin, lane clone, other clone, spool (lease held here by c-002)
 fresh() {
-  rm -rf "$B" "$T/wt" "$O" "$SP" && mkdir -p "$T/wt" "$SP/dispatch" "$SP/c-002/archive" "$SP/c-901/lifetime/push-master" "$SP/g-901/lifetime"
+  rm -rf "$B" "$T/wt" "$O" "$SP" "$T"/gh.runs.* && mkdir -p "$T/wt" "$SP/dispatch" "$SP/c-002/archive" "$SP/c-901/lifetime/push-master" "$SP/g-901/lifetime"
   git "${G[@]}" init -q --bare "$B"
   git "${G[@]}" clone -q "$B" "$L" 2>/dev/null
   seq 1 12 >"$L/f.txt"
@@ -279,6 +291,80 @@ cron ACCEPT_CRON_ACTION=bogus; rc=$?
 cron ACCEPT_CRON_LOG_DIR= SPL_VAR_APP_DIR="$T/var" DRY_RUN=1; rc=$?
 (( rc == 0 )) && grep -qF "flock -n $T/var/accepted-close/accepted-close.cron.lock " "$T/o" && grep -qF ">> $T/var/accepted-close/cron.out 2>&1" "$T/o" && [[ ! -e "$T/var" ]] &&
   pass "11b. no override: the lock and cron.out sit under \$SPL_VAR_APP_DIR/accepted-close, a dry run creates nothing" || fail "11b. derived log dir rc=$rc $(cat "$T/o")"
+
+# --- 12. a land train range holds a neighbour's commit (spec 206 R12) --------------------------
+# nb <msg> <journal> <sha>: lane c-902's review of <sha> (reviewer g-902), as review() does for c-901
+nb() {
+  mkdir -p "$SP/g-902/lifetime" "$SP/c-902/lifetime/push-master"
+  python3 -c 'import json,sys; print(json.dumps({"v":1,"msg_id":sys.argv[1],"task_id":"dispatch-nbtest","from":"g-902","to":"c-002","kind":"result","ts":"2026-10-28T12:00:00Z",
+    "body":"review done\nreview: g-902@boxa grok PASS "+sys.argv[3]+" ran: bash spl-x.tst.sh | read: 1 PASS | log: g-902@boxa:"+sys.argv[2]}))' \
+    "$1" "$2" "$3" >"$SP/c-002/archive/20261028T120000Z--g-902--${1:0:8}.json"
+  printf '| author | task | sha |\n|---|---|---|\n| c-902@boxa (claude) | dispatch-nbtest | %s |\n' "${3:0:12}" >"$SP/g-902/lifetime/brief.md"
+  printf 'PASS %s %s dispatch-nbtest c-902 g-902 %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$3" >>"$LOG"
+}
+# rec <lane> <base> <top>: the range as _spl_land_train_record writes it
+rec() { mkdir -p "$SP/$1/lifetime/push-master"; echo "$(date -u +%FT%TZ) $2..$3" >>"$SP/$1/lifetime/push-master/pushes.log"; }
+# train12 [x]: c-902's commit N on master's base, c-901's reviewed commit B
+# (plus, with x, an unreviewed c-901 commit X) stacked on N and pushed as ONE
+# train push; c-902 reviewed N. Sets M0 N TOP.
+train12() {
+  fresh
+  M0="$(git -C "$L" rev-parse HEAD)"
+  lc 3 beta "feat(orc, SPL-1): beta"; review "$M1"
+  sed -i '9s/.*/neighbour/' "$O/f.txt"; git -C "$O" add f.txt && git -C "$O" "${G[@]}" commit -qm "feat(orc, SPL-2): neighbour"
+  N="$(git -C "$O" rev-parse HEAD)"
+  git -C "$O" fetch -q origin "+refs/heads/review/b5test:refs/remotes/origin/review/b5test"
+  git -C "$O" "${G[@]}" cherry-pick origin/review/b5test >/dev/null
+  if [[ -n "${1:-}" ]]; then sed -i '12s/.*/extra/' "$O/f.txt"; git -C "$O" add f.txt && git -C "$O" "${G[@]}" commit -qm "fix(orc, SPL-1): unreviewed extra"; fi
+  TOP="$(git -C "$O" rev-parse HEAD)"
+  git -C "$O" push -q origin HEAD:master
+}
+M3=33333333-0000-4000-8000-000000000003
+train12
+nb "$M3" "$T/journal.jsonl" "$N"; rec c-902 "$M0" "$N"; rec c-901 "$M0" "$TOP"
+acc; rc=$?
+if (( rc == 0 )) && [[ "$(accepted)" == 1 ]] && grep -qF -- "--body ACCEPTED (auto, spec 157 rule 2, automation.log $M1): on master $TOP" "$T/sends.log"; then
+  pass "12. GREEN: a train range holding a neighbour's commit its own PASS reviewed -> rc 0, ACCEPTED on master ${TOP:0:12}"
+else fail "12. neighbour in range: rc=$rc sends=$(cat "$T/sends.log") out=$(tail -4 "$T/out")"; fi
+train12
+rec c-902 "$M0" "$N"; rec c-901 "$M0" "$TOP"
+acc; red 12 "the neighbour's commit in the range, reviewed by no PASS" 3 $?
+train12
+nb "$M3" "$T/journal-empty.jsonl" "$N"; rec c-902 "$M0" "$N"; rec c-901 "$M0" "$TOP"
+acc; red 12 "the neighbour's PASS row whose journal never ran the test" 3 $?
+train12 x
+nb "$M3" "$T/journal.jsonl" "$N"; rec c-902 "$M0" "$TOP"; rec c-901 "$M0" "$TOP"
+acc; red 12 "the lane's unreviewed commit, held by the neighbour's whole-train range too" 3 $?
+
+# --- 13. a train lane under the top: CI on the train's pushed sha (spec 206 R12) ---------------
+# c-901's reviewed B lands first in the train, c-902's commit on top of it,
+# one push of the top: gh has no run for B (it was never a pushed head)
+train13() {
+  fresh
+  M0="$(git -C "$L" rev-parse HEAD)"
+  lc 3 beta "feat(orc, SPL-1): beta"; review "$M1"
+  LANDED="$(git -C "$L" rev-parse HEAD)"
+  git -C "$O" fetch -q origin "+refs/heads/review/b5test:refs/remotes/origin/review/b5test"
+  git -C "$O" merge -q --ff-only origin/review/b5test
+  sed -i '9s/.*/neighbour/' "$O/f.txt"; git -C "$O" add f.txt && git -C "$O" "${G[@]}" commit -qm "feat(orc, SPL-2): neighbour"
+  TOP="$(git -C "$O" rev-parse HEAD)"
+  git -C "$O" push -q origin HEAD:master
+  rec c-901 "$M0" "$LANDED"
+  echo '[]' >"$T/gh.runs.$LANDED"
+}
+train13; rec c-902 "$LANDED" "$TOP"
+acc; rc=$?
+if (( rc == 0 )) && [[ "$(accepted)" == 1 ]] && grep -qF -- "--body ACCEPTED (auto, spec 157 rule 2, automation.log $M1): on master $LANDED" "$T/sends.log"; then
+  pass "13. GREEN: a train lane under the top, no run on its own sha -> CI read on the pushed top, rc 0, ACCEPTED on master ${LANDED:0:12}"
+else fail "13. under the top: rc=$rc sends=$(cat "$T/sends.log") out=$(tail -4 "$T/out")"; fi
+train13; rec c-902 "$LANDED" "$TOP"
+printf '%s\n' '[{"workflowName":"10 ci","status":"completed","conclusion":"failure"}]' >"$T/gh.runs.$TOP"
+acc; red 13 "the train's pushed top red" 7 $?
+grep -q "CI red on ${TOP:0:12}" "$T/out" && pass "13. the refusal names the train's top" || fail "13. top: $(tail -3 "$T/out")"
+train13
+acc; rc=$?
+(( rc == 8 )) && [[ "$(accepted)" == 0 ]] && grep -q 'DEFER .*CI not finished.*none started' "$T/out" &&
+  pass "13. no run on the lane's sha and no recorded range after it -> DEFER rc 8" || fail "13. no next: rc=$rc $(tail -3 "$T/out")"
 
 echo "spl-accepted-close: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

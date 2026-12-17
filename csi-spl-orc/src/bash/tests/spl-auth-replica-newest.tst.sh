@@ -27,8 +27,15 @@
 #   8. replicator: a switch whose proof fails is rolled back
 #   9. replicator: inside every_min a tick still fetches when the hub holds a
 #      newer sign-in of another account; with the same account it skips
+#  10. upgrade (R7 W1): a box with no login.state holding a NEWER login of
+#      another account than the hub's is never switched to the hub's copy
+#      stored before the box first compared them (its renewal neither); a
+#      sign-in the hub stores later (a higher generation) does switch it
+#  11. tick lock (R7 W2): a tick while another holds the lock skips (rc 0,
+#      nothing sent); the lock goes with the tick, also its claude -p child
 #   CONTROL (red): with CRED_ACCOUNT_SWITCH ignored by the sync, case 6
-#   fails (NEWEST_RED=noswitch replays it)
+#   fails (NEWEST_RED=noswitch replays it); with the unknown-login guard
+#   gone, case 10 fails (NEWEST_RED=nounknown)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -79,9 +86,10 @@ chmod +x "$T/cred"
 mkdir -p "$T/spool"; : >"$T/spool/box.env"
 common=(SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/spool/box.env" SPOOL_BOX_TAG=box-a SPOOL_AGENT_USER="$ME" AUTH_REPLICA_CRED_CMD="$T/cred"
   AUTH_REPLICA_HUB_CMD="$T/hub" AUTH_REPLICA_STATE_DIR="$T/st" AUTH_REPLICA_TMP="$T/shm" AUTH_REPLICA_CNF="$CNF")
-publ() { SNIPPET=do_spl_auth_replica_publish in_orc "${common[@]}" CRED_HOME="$HH" "$@" 2>&1; }
+publ() { SNIPPET="${RED:-}do_spl_auth_replica_publish" in_orc "${common[@]}" CRED_HOME="$HH" "$@" 2>&1; }
 RED=""
 # the red control: the sync loses CRED_ACCOUNT_SWITCH (the real one renamed, a wrapper sets 0)
+[[ "${NEWEST_RED:-}" == nounknown ]] && RED='_arn_unknown_older() { return 0; }; '
 [[ "${NEWEST_RED:-}" == noswitch ]] && RED='eval "_red_sync() $(declare -f do_spl_agent_cred_sync | tail -n +2)"; do_spl_agent_cred_sync() { CRED_ACCOUNT_SWITCH=0 _red_sync; }; '
 repl() { SNIPPET="${RED}do_spl_auth_replicator" in_orc "${common[@]}" CRED_HOME="$HH" CRED_AGENT_HOME="$HH" CRED_SUDO= CRED_SYNC_CNF="$CNF" \
   FETCH_HOME="$SH" "$@" 2>&1; }
@@ -118,8 +126,8 @@ o="$(publ DRY_RUN=0 HUB_RCPT="$(rcpt "$A" 6)")"; rc=$?; ALL+="$o"
 # 4
 reset; mkclaude "$HH" 1900000000000 u-b; rm -f "$T/pub.args"
 o="$(publ DRY_RUN=0 HUB_RCPT="$(rcpt "$A" 2)")"; rc=$?; ALL+="$o"
-[[ $rc == 0 && ! -f "$T/pub.args" && "$(state)" == *" $B 0 0 renewal" ]] \
-  && pass "4 no login.state yet (an upgraded box): a renewal of unknown generation, never a claim" || { fail "4 upgrade rc=$rc state='$(state)'"; echo "$o"; }
+[[ $rc == 0 && ! -f "$T/pub.args" && "$(state)" == *" $B 0 0 unknown" ]] \
+  && pass "4 no login.state yet (an upgraded box): a login of unknown generation, never a claim" || { fail "4 upgrade rc=$rc state='$(state)'"; echo "$o"; }
 
 # 5
 bad=0
@@ -166,6 +174,31 @@ o1="$(repl DRY_RUN=0 HUB_RCPT="$(rcpt "$A" 1)" FETCH_LABEL="$A" FETCH_GEN=1)"
 o2="$(repl DRY_RUN=0 HUB_RCPT="$(rcpt "$B" 2)" FETCH_LABEL="$B" FETCH_GEN=2)"; ALL+="$o1$o2"
 [[ "$o1" == *"skip: the last fetch was"* && "$o2" == *"the hub holds a newer sign-in of another account ($B)"* && "$o2" == *"replaced the account $A with $B"* ]] \
   && pass "9 inside every_min: the same account skips, a newer sign-in of another account is fetched at this tick" || { fail "9 fast tick"; echo "$o1"; echo "---"; echo "$o2"; }
+
+# 10
+reset; mkclaude "$SH" 1900000000000 u-a; mkclaude "$HH" 1950000000000 u-b; cp "$HH/.claude/.credentials.json" "$T/before"
+o1="$(publ DRY_RUN=0 HUB_RCPT="$(rcpt "$A" 1)")"
+o2="$(repl DRY_RUN=0 HUB_RCPT="$(rcpt "$A" 1)" FETCH_LABEL="$A" FETCH_GEN=1)"; r2=$?; s2="$(state)"; k2=0; cmp -s "$T/before" "$HH/.claude/.credentials.json" && k2=1
+mkclaude "$HH" 1960000000000 u-b; rm -f "$T/st/replicator.last"
+o3="$(publ DRY_RUN=0 HUB_RCPT="$(rcpt "$A" 1)")"
+o4="$(repl DRY_RUN=0 HUB_RCPT="$(rcpt "$A" 1)" FETCH_LABEL="$A" FETCH_GEN=1)"; k4=0; grep -q 1960000000000 "$HH/.claude/.credentials.json" && k4=1
+rm -f "$T/st/replicator.last"
+o5="$(repl DRY_RUN=0 HUB_RCPT="$(rcpt "$A" 2)" FETCH_LABEL="$A" FETCH_GEN=2)"; ALL+="$o1$o2$o3$o4$o5"
+if [[ $k2 == 1 && $k4 == 1 && "$s2" == *" $B 1 "[1-9]*" unknown" && "$o2" == *"is from before the newest-login code"* && "$o4" == *"no account switch"* \
+  && "$o5" == *"replaced the account $B with $A"* && "$(jq -r '.oauthAccount.accountUuid' "$HH/.claude.json")" == u-a && "$(state)" == *" $A 2 "*" fetched" ]]; then
+  pass "10 an upgraded box's newer login of another account is never switched to the hub's older copy (nor its renewal); a later hub sign-in switches it"
+else fail "10 upgrade pull k2=$k2 k4=$k4 s2='$s2' state='$(state)'"; echo "$o2"; echo "---"; echo "$o4"; echo "---"; echo "$o5"; fi
+
+# 11
+reset; mkclaude "$HH" 1900000000000 u-a; rm -f "$T/pub.args"
+flock -o "$T/st/tick.lock" sleep 30 & lp=$!; sleep 0.3
+o1="$(publ DRY_RUN=0 AUTH_REPLICA_LOCK_WAIT_S=1)"; r1=$?; a1=0; [[ -f "$T/pub.args" ]] && a1=1
+kill "$lp" 2>/dev/null; wait "$lp" 2>/dev/null
+o2="$(publ DRY_RUN=0 AUTH_REPLICA_LOCK_WAIT_S=1)"; r2=$?
+flock -n "$T/st/tick.lock" true; r3=$?; ALL+="$o1$o2"
+[[ $r1 == 0 && $a1 == 0 && "$o1" == *"busy: another tick holds"* && $r2 == 0 && -f "$T/pub.args" && $r3 == 0 ]] \
+  && pass "11 a tick while the lock is held skips (rc 0, nothing sent); the next one runs; the lock is free after it" \
+  || { fail "11 tick lock r1=$r1 a1=$a1 r2=$r2 r3=$r3"; echo "$o1"; echo "---"; echo "$o2"; }
 
 [[ "$ALL" != *"$SECRET"* ]] && pass "no output line carries the token" || fail "an output line carries the token"
 echo "=== spl-auth-replica-newest: $fails failure(s) ==="

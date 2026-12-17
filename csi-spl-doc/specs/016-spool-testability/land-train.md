@@ -148,10 +148,15 @@ things differ when a train landed it:
    commit (a range recorded over the whole train, or one stacked on another
    lane's entry). Only the lane's own patch-ids must be reviewed by its PASS: a
    landed commit that matches no reviewed commit is not an extra one (check 3)
-   when ANOTHER lane's `pushes.log` range holds that very commit, a PASS row
-   of that lane reviewed a commit with its patch-id (that row's sha back to
-   its first pushed base), and that row's review message re-verifies as check
-   4 does. Such a commit is that lane's to answer for, so the issue-key check
+   when ANOTHER lane's `pushes.log` range holds that very commit (above the
+   range's base, at or under its top), a PASS row of that lane reviewed a
+   commit with its patch-id, and that row's review message re-verifies as
+   check 4 does. Every PASS row of that lane counts, not only its newest: its
+   round 1 reviewed the commit, a round 2 only the fix on top. A row's
+   reviewed set is the lane's own rule (Z1): its sha back to its first pushed
+   base, minus what that lane's pushes OLDER than the row landed. So a
+   neighbour's round 2 PASS on a fix above a whole-train push never
+   "reviews" the train under it. Such a commit is that lane's to answer for, so the issue-key check
    (9) skips it too. A commit no other lane's PASS reviewed stays an extra one
    (rc 3), whichever range holds it: two lanes whose ranges each hold the
    whole train cannot excuse each other's unreviewed commit. The train's own
@@ -187,5 +192,7 @@ Run on `f19dba0cd6` (origin/master) plus this row, n=1 run per state:
 | this row | 0 failure(s), 40 PASS (42 after the send-back fix: the new red control, and the W2 check that a red top names the train, not the lane) |
 | red controls, both states | the neighbour's commit reviewed by no PASS, a neighbour PASS whose journal fails, the lane's unreviewed commit held by the neighbour's whole-train range too: each rc 3 |
 | send-back fix (review FAIL W1, c-144 on `32a6ead3bd`), the mutant `[[ -n "$hit" ]]` -> `[[ 1 ]]` | the new red control (the neighbour's PASS reviewed the commit, no range of the neighbour holds it) fails: rc 0, ACCEPTED sent; this row: rc 3 |
+| send-back r2 (review FAIL W1, c-219 on `281d491a86`): `281d491a86`'s function | the new red control (the neighbour's round 2 PASS above the whole train) fails: rc 0, ACCEPTED sent; this row: rc 3 |
+| send-back r2 W2, one mutant each, n=1 | `a2 != me` removed: the lane's own PASS on another task fails (rc 0); the range's lower bound removed: the commit below the neighbour's base fails (rc 0); the `ACC_NEIGHBOUR` skip in check 9 removed: the neighbour commit with no key fails (rc 9); older pushes not excluded: the round 2 control fails (rc 0); only the newest row per task and lane read: the round 1 GREEN fails (rc 3). Each: 1 failure, that control only |
 
-<!-- last-edit: 2026-12-17T12:10:00Z -->
+<!-- last-edit: 2026-12-17T13:40:00Z -->

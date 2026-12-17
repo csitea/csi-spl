@@ -38,7 +38,11 @@
 #        journal fails, an unreviewed commit of the lane that the
 #        neighbour's (whole-train) range also holds, and the neighbour's
 #        PASS on that commit while no range of the neighbour holds it
-#        -> each rc 3
+#        (above its range or below its base), a later neighbour PASS
+#        (round 2) above the whole train, and the lane's OWN PASS on
+#        another task -> each rc 3; green: the neighbour's older round
+#        still covers its commit, and a neighbour commit with no SPL key
+#        is not the lane's check 9
 #    13. a train lane under the top (its landed sha has no CI run of its
 #        own): CI is read on the train's pushed top through the recorded
 #        ranges -> rc 0; the top red -> rc 7; no next range -> DEFER rc 8
@@ -300,29 +304,34 @@ cron ACCEPT_CRON_LOG_DIR= SPL_VAR_APP_DIR="$T/var" DRY_RUN=1; rc=$?
   pass "11b. no override: the lock and cron.out sit under \$SPL_VAR_APP_DIR/accepted-close, a dry run creates nothing" || fail "11b. derived log dir rc=$rc $(cat "$T/o")"
 
 # --- 12. a land train range holds a neighbour's commit (spec 206 R12) --------------------------
-# nb <msg> <journal> <sha>: lane c-902's review of <sha> (reviewer g-902), as review() does for c-901
+# nb <msg> <journal> <sha> [ts] [author] [reviewer] [task]: a review of <sha>
+# by <reviewer> (default g-902) for <author> (default c-902), as review()
+# does for c-901; its PASS row at <ts> (default now); the reviewer's brief
+# gains a row, so a lane's older rounds still re-verify
 nb() {
-  mkdir -p "$SP/g-902/lifetime" "$SP/c-902/lifetime/push-master"
-  python3 -c 'import json,sys; print(json.dumps({"v":1,"msg_id":sys.argv[1],"task_id":"dispatch-nbtest","from":"g-902","to":"c-002","kind":"result","ts":"2026-10-28T12:00:00Z",
-    "body":"review done\nreview: g-902@boxa grok PASS "+sys.argv[3]+" ran: bash spl-x.tst.sh | read: 1 PASS | log: g-902@boxa:"+sys.argv[2]}))' \
-    "$1" "$2" "$3" >"$SP/c-002/archive/20261028T120000Z--g-902--${1:0:8}.json"
-  printf '| author | task | sha |\n|---|---|---|\n| c-902@boxa (claude) | dispatch-nbtest | %s |\n' "${3:0:12}" >"$SP/g-902/lifetime/brief.md"
-  printf 'PASS %s %s dispatch-nbtest c-902 g-902 %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$3" >>"$LOG"
+  local ts="${4:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" au="${5:-c-902}" rv="${6:-g-902}" tk="${7:-dispatch-nbtest}"
+  mkdir -p "$SP/$rv/lifetime" "$SP/$au/lifetime/push-master"
+  python3 -c 'import json,sys; print(json.dumps({"v":1,"msg_id":sys.argv[1],"task_id":sys.argv[5],"from":sys.argv[4],"to":"c-002","kind":"result","ts":"2026-10-28T12:00:00Z",
+    "body":"review done\nreview: "+sys.argv[4]+"@boxa grok PASS "+sys.argv[3]+" ran: bash spl-x.tst.sh | read: 1 PASS | log: "+sys.argv[4]+"@boxa:"+sys.argv[2]}))' \
+    "$1" "$2" "$3" "$rv" "$tk" >"$SP/c-002/archive/20261028T120000Z--$rv--${1:0:8}.json"
+  [[ -s "$SP/$rv/lifetime/brief.md" ]] || printf '| author | task | sha |\n|---|---|---|\n' >"$SP/$rv/lifetime/brief.md"
+  printf '| %s@boxa (claude) | %s | %s |\n' "$au" "$tk" "${3:0:12}" >>"$SP/$rv/lifetime/brief.md"
+  printf 'PASS %s %s %s %s %s %s\n' "$ts" "$1" "$tk" "$au" "$rv" "$3" >>"$LOG"
 }
-# rec <lane> <base> <top>: the range as _spl_land_train_record writes it
-rec() { mkdir -p "$SP/$1/lifetime/push-master"; echo "$(date -u +%FT%TZ) $2..$3" >>"$SP/$1/lifetime/push-master/pushes.log"; }
-# train12 [x]: c-902's commit N on master's base, c-901's reviewed commit B
-# (plus, with x, an unreviewed c-901 commit X) stacked on N and pushed as ONE
-# train push; c-902 reviewed N. Sets M0 N TOP.
+# rec <lane> <base> <top> [ts]: the range as _spl_land_train_record writes it (at <ts>, default now)
+rec() { mkdir -p "$SP/$1/lifetime/push-master"; echo "${4:-$(date -u +%FT%TZ)} $2..$3" >>"$SP/$1/lifetime/push-master/pushes.log"; }
+# train12 [x] [subject]: c-902's commit N (subject <subject>) on master's
+# base, c-901's reviewed commit B (plus, with x, an unreviewed c-901 commit
+# X) stacked on N and pushed as ONE train push. Sets M0 N TOP (and X).
 train12() {
   fresh
   M0="$(git -C "$L" rev-parse HEAD)"
   lc 3 beta "feat(orc, SPL-1): beta"; review "$M1"
-  sed -i '9s/.*/neighbour/' "$O/f.txt"; git -C "$O" add f.txt && git -C "$O" "${G[@]}" commit -qm "feat(orc, SPL-2): neighbour"
+  sed -i '9s/.*/neighbour/' "$O/f.txt"; git -C "$O" add f.txt && git -C "$O" "${G[@]}" commit -qm "${2:-feat(orc, SPL-2): neighbour}"
   N="$(git -C "$O" rev-parse HEAD)"
   git -C "$O" fetch -q origin "+refs/heads/review/b5test:refs/remotes/origin/review/b5test"
   git -C "$O" "${G[@]}" cherry-pick origin/review/b5test >/dev/null
-  if [[ -n "${1:-}" ]]; then sed -i '12s/.*/extra/' "$O/f.txt"; git -C "$O" add f.txt && git -C "$O" "${G[@]}" commit -qm "fix(orc, SPL-1): unreviewed extra"; fi
+  if [[ -n "${1:-}" ]]; then sed -i '12s/.*/extra/' "$O/f.txt"; git -C "$O" add f.txt && git -C "$O" "${G[@]}" commit -qm "fix(orc, SPL-1): unreviewed extra"; X="$(git -C "$O" rev-parse HEAD)"; fi
   TOP="$(git -C "$O" rev-parse HEAD)"
   git -C "$O" push -q origin HEAD:master
 }
@@ -345,6 +354,44 @@ acc; red 12 "the lane's unreviewed commit, held by the neighbour's whole-train r
 train12
 nb "$M3" "$T/journal.jsonl" "$N"; rec c-902 "$M0" "$M0"; rec c-901 "$M0" "$TOP"
 acc; red 12 "the neighbour's PASS reviewed the commit, but no range of the neighbour holds it" 3 $?
+train12
+nb "$M3" "$T/journal.jsonl" "$N"; rec c-902 "$M0" "$M0"; rec c-902 "$N" "$TOP"; rec c-901 "$M0" "$TOP"
+acc; red 12 "the neighbour's range reaches the commit only from below its base (N..TOP, the commit is N)" 3 $?
+# round2: c-902 commits a fix on the train's top, its review branch (the
+# lanes share one .git on a box: the lane's clone fetches it). Sets R2.
+round2() {
+  sed -i '1s/.*/round2/' "$O/f.txt"; git -C "$O" add f.txt && git -C "$O" "${G[@]}" commit -qm "fix(orc, SPL-2): round 2"
+  R2="$(git -C "$O" rev-parse HEAD)"
+  git -C "$O" push -q origin HEAD:refs/heads/review/nb2
+  git -C "$L" fetch -q origin "+refs/heads/review/nb2:refs/remotes/origin/review/nb2"
+}
+M4=44444444-0000-4000-8000-000000000004 M5=55555555-0000-4000-8000-000000000005
+# review FAIL r2 W1 (c-219): round 1 PASS on N, then the whole train
+# M0..TOP is pushed for both lanes, then c-902's round 2 PASS on R2 (TOP..R2)
+train12 x
+nb "$M3" "$T/journal.jsonl" "$N" 2026-01-01T00:00:01Z
+rec c-902 "$M0" "$TOP" 2026-01-01T00:00:02Z; rec c-901 "$M0" "$TOP"
+acc; red 12 "the lane's unreviewed X, round 1 of the neighbour only" 3 $?
+round2; nb "$M4" "$T/journal.jsonl" "$R2" 2026-01-01T00:00:03Z
+acc; red 12 "the lane's unreviewed X, the neighbour's round 2 PASS on a fix above the whole train (its range pushed before that PASS)" 3 $?
+train12
+nb "$M3" "$T/journal.jsonl" "$N" 2026-01-01T00:00:01Z
+rec c-902 "$M0" "$TOP" 2026-01-01T00:00:02Z; rec c-901 "$M0" "$TOP"
+round2; nb "$M4" "$T/journal.jsonl" "$R2" 2026-01-01T00:00:03Z
+acc; rc=$?
+(( rc == 0 )) && [[ "$(accepted)" == 2 ]] &&
+  pass "12. GREEN: the neighbour's newest PASS is round 2; its round 1 PASS (an older row) still covers N -> rc 0, ACCEPTED" ||
+  fail "12. older neighbour row: rc=$rc sends=$(cat "$T/sends.log") out=$(tail -4 "$T/out")"
+train12 x
+nb "$M3" "$T/journal.jsonl" "$N"; rec c-902 "$M0" "$N"; rec c-901 "$M0" "$TOP"
+nb "$M5" "$T/journal.jsonl" "$X" "" c-901 g-903 dispatch-other
+acc ACCEPT_TASK="$TASK"; red 12 "the lane's unreviewed X, reviewed only by the lane's OWN PASS on another task (not ANOTHER lane)" 3 $?
+train12 "" "feat(orc): neighbour without a key"
+nb "$M3" "$T/journal.jsonl" "$N"; rec c-902 "$M0" "$N"; rec c-901 "$M0" "$TOP"
+acc; rc=$?
+(( rc == 0 )) && [[ "$(accepted)" == 2 ]] &&
+  pass "12. GREEN: the neighbour's commit cites no SPL key: check 9 is its own lane's, rc 0, ACCEPTED" ||
+  fail "12. neighbour no key: rc=$rc out=$(tail -4 "$T/out")"
 
 # --- 13. a train lane under the top: CI on the train's pushed sha (spec 206 R12) ---------------
 # c-901's reviewed B lands first in the train, c-902's commit on top of it,

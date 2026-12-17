@@ -2427,6 +2427,16 @@ spl_spawn_place_brief_r() {  # SLUG
   return 0
 }
 
+# 4a'. A logged review seat row first goes to spec 206 F11 (SPL-8329,
+# spl-review-standing.func.sh): 0 = a standing reviewer seat took it, launch
+# nothing; 1 = launch as before (both cnf switches off: at once). A seat
+# launched from a review-standing slug joins the standing seats
+# (spl_spawn_after_launched).
+spl_spawn_place_standing() {  # HOLDER ROW VENDOR SLUG BRIEF
+  declare -F spl_review_standing_take >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-standing.func.sh"
+  spl_review_standing_take "$@"
+}
+
 # 4a. The existing launcher. The new id closes the ask; HOLD (returns 10) or
 # a failure puts it back in line. PIN (a hand-pinned slug's box) is its
 # SPAWN_BOX. A pinned box that gave no reply returns 10 too (SPL-5143): each
@@ -2441,8 +2451,7 @@ spl_spawn_place_brief_r() {  # SLUG
 # same way, its reason in .place.wait (SPL-5397): no gap slot, no blocker.
 spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN]
   local holder="$1" id out err rc=0 agent why seat=0 ovf="${BOX_PICK_OVERFLOW:-}"
-  id="$(jq -r '.ask_id' <<<"$2")"
-  err="$(mktemp)" || return 1
+  id="$(jq -r '.ask_id' <<<"$2")"; err="$(mktemp)" || return 1
   if [[ "$(spl_spawn_place_seats "[$2]")" != '[]' ]]; then
     if spl_spawn_place_seat_pass "$5"; then
       seat=1
@@ -2452,6 +2461,7 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN]
       do_log "WARN ask ${id:0:8} is logged as a review seat by its slug ($4), but its brief's first heading does not say review: it launches on the weekly mark"
     fi
   fi
+  (( seat == 0 )) || ! spl_spawn_place_standing "$holder" "$2" "$3" "$4" "$5" || { rm -f "$err"; return 0; }
   # The lane row's topic (spec 153 3.4): the ask's topic, set once for both
   # launch lines, when it is a full hub uuid, or the 8 hex of a dispatch-<topic8>
   # task, which the hub resolves to the full uuid at put (3.12); any other

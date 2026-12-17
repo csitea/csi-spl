@@ -296,13 +296,19 @@ box idle behind one 27-min push.
    number is below the remote's top entry, and the live dispatch lease
    holder is on the pushing machine. A queued entry, a fresh release, the
    top entry or half a pair cannot be deleted. A release (`NNNNNN-done`)
-   passes only from the entry's own lane or the live dispatch lease holder
-   on the pushing machine (the train, a hand drain): the pusher is
-   `LAND_QUEUE_BY` (the train sets it to its holder), else `AGENT_ID`
-   (R7 c-143 W1). So no lane removes another's place in the line, by a
-   delete or by a release; the `at:` time a release carries, which the
-   prune's 24 h reads, is written only by those two, who may release that
-   entry anyway. A new entry must be above every number on the remote
+   passes only from the live dispatch lease holder on the pushing machine
+   (a hand drain; checked first, so it releases even an entry with no
+   readable `lane:` line, R7 c-231 N1), this box's land train while its
+   land slot claim is live, or the entry's own lane: the pusher is
+   `LAND_QUEUE_BY` (the train sets it to the holder it read before its
+   gate), else `AGENT_ID` (R7 c-143 W1). The train names its live claim
+   (`LAND_QUEUE_TRAIN`, the `land-train@<box tag>` claim in
+   `refs/land-slot/*`), so it releases what it landed even when the lease
+   changed hands or went stale during its gate (R7 c-231 W1); once that
+   claim has ended, the old holder id releases nothing. So no lane removes
+   another's place in the line, by a delete or by a release; the `at:` time
+   a release carries, which the prune's 24 h reads, is written only by
+   those, who may release that entry anyway. A new entry must be above every number on the remote
    (read at push time), so a pruned number never comes back. The prune
    deletes a pair in one `git push --atomic`, so a half-deleted pair never
    shows its entry as queued again. The hook cannot tell a hand-typed copy
@@ -310,7 +316,7 @@ box idle behind one 27-min push.
    only a long-released pair below the top, as the step would.
    **Limit:** every check is in the client's pre-push hook. `git push
    --no-verify`, or a pusher who sets another lane's `AGENT_ID` /
-   `LAND_QUEUE_BY`, skips it; the hook stops mistakes and hand edits, not
+   `LAND_QUEUE_BY`, or names the train's live claim in `LAND_QUEUE_TRAIN`, skips it; the hook stops mistakes and hand edits, not
    a lane that sets out to forge. No server-side rule on `refs/land-queue/*`
    is in place.
 3. The train worker (`do_spl_land_train`, on the lease holder's box, the

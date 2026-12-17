@@ -33,6 +33,11 @@
 #      forged old release of the queued 000003, holder live, is refused and
 #      nothing is pruned; 7f the holder's old release of the top entry is
 #      kept by the prune and its hand delete refused
+#   8. RED (R7 c-231 W1): the train (LT_HOLDER) releases what it landed while
+#      its land slot claim is live, after the lease went c-003 -> c-004 or
+#      stale during its gate; without a live claim (control) or as another
+#      lane with the train's slot number it is refused; N1 the live holder
+#      releases an entry with no lane line
 # Every case runs on an awk without {n} regex intervals (make_trad_awk), as on
 # Debian 12's mawk: with one in the claim's pick, case 4 is RED (SPL-8323).
 #------------------------------------------------------------------------------
@@ -254,6 +259,46 @@ has "7f. the top 000003 released 25 h ago by the live holder" "OK released land 
 remote_has refs/land-queue/000003 && pass "7f. the prune keeps the top entry" || fail "7f. the prune deleted the top entry"
 deleted "7f. a hand delete of the old top pair 000003" ":refs/land-queue/000003" ":refs/land-queue/000003-done"
 has "7f. the reason" "000003 is the top entry" "$out"
+
+# 8. RED (R7 c-231 W1): the train releases what it landed after the lease
+#    changed hands, or went stale, during its gate; N1: the live holder
+#    releases an entry with no lane line
+newsha() {  # <clone> <n>: a fresh lane commit, printed
+  echo "$2" >"$T/$1/$1-$2.txt"; git -C "$T/$1" add "$1-$2.txt"; git -C "$T/$1" commit -qm "feat(x, SPL-1): $1 $2"
+  git -C "$T/$1" rev-parse HEAD
+}
+A8="$(newsha lane-a 8)"; G81="$(go 81 c-003 c-101 "GO $A8")"; passrow 81 c-101 "$A8"
+B8="$(newsha lane-b 8)"; G82="$(go 82 c-003 c-102 "GO $B8")"; passrow 82 c-102 "$B8"
+has "8. lane-a's new sha queued as 000004" "as land queue entry 000004" "$(q lane-a LAND_QUEUE_CMD=enqueue LAND_QUEUE_GO="$G81" AGENT_ID=c-101 DRY_RUN=0)"
+has "8. lane-b's new sha queued as 000005" "as land queue entry 000005" "$(q lane-b LAND_QUEUE_CMD=enqueue LAND_QUEUE_GO="$G82" AGENT_ID=c-102 DRY_RUN=0)"
+rel() {  # <clone> <seq> [VAR=value]...: _spl_land_queue_release as the train calls it
+  local wt="$T/$1" sq="$2"; shift 2
+  SNIPPET='cd "$WT" && _spl_land_queue_release "$WT" origin "$SQ" landed-test' in_orc WT="$wt" SQ="$sq" SPOOL_ROOT="$SR" \
+    SPOOL_BOX_TAG="$BX" SPL_PREPUSH_LOG_DIR="$T/pplog" "$@" 2>&1
+}
+lease c-004
+out="$(rel lane-c 000004 LT_HOLDER=c-003)"
+has "8. RED control: the train (holder read c-003) with no live slot claim, lease now c-004 -> refused" "FATAL LAND-QUEUE: the release of 000004 was refused" "$out"
+TS="$(SNIPPET='cd "$WT" && _spl_land_slot_claim "$WT" origin "$(_spl_land_slot_owner land-train@$(spl_box_name))" "$SH"' in_orc WT="$T/lane-c" SH="$A8" SPOOL_ROOT="$SR" SPOOL_BOX_TAG="$BX" SPL_PREPUSH_LOG_DIR="$T/pplog" 2>/dev/null)"
+[[ "$TS" =~ ^[0-9]{6}$ ]] && pass "8. the train claims land slot $TS" || fail "8. no train slot claim (got '$TS')"
+out="$(rel lane-c 000004 LAND_QUEUE_TRAIN="$TS" AGENT_ID=c-102)"
+has "8. RED: another lane with the train's slot number but no LT_HOLDER -> refused" "FATAL LAND-QUEUE: the release of 000004 was refused" "$out"
+out="$(rel lane-c 000004 LT_HOLDER=c-003)"
+has "8. W1: lease handed c-003 -> c-004 during the gate, the train releases 000004" "OK released land queue entry 000004 (landed-test)" "$out"
+grep -q "refs/land-queue/000004-done: released by the land train (c-003, land slot $TS live)" "$T/pplog/pre-push.log" && pass "8. the hook logged the train's release" || fail "8. no train release line in the hook log"
+lease c-003 200
+out="$(rel lane-c 000005 LT_HOLDER=c-003)"
+has "8. W1: lease 200 s old (stale) during the gate, the train releases 000005" "OK released land queue entry 000005 (landed-test)" "$out"
+lacks "8. show drops both landed entries" "queued" "$(q lane-a | grep -E 'land queue 00000[45]')"
+SNIPPET='cd "$WT" && _spl_land_slot_release "$WT" origin "$TS" train' in_orc WT="$T/lane-c" TS="$TS" SPOOL_ROOT="$SR" SPOOL_BOX_TAG="$BX" SPL_PREPUSH_LOG_DIR="$T/pplog" >/dev/null 2>&1
+EN="$(git -C "$T/lane-a" -c user.name=x -c user.email=x@x commit-tree "$(git -C "$T/lane-a" mktree </dev/null)" -m "land-queue 000006" -m "sha: $A8
+at: 1")"
+git -C "$T/lane-a" push -q --no-verify origin "$EN:refs/land-queue/000006" 2>/dev/null
+lease c-004
+out="$(rel lane-c 000006 LT_HOLDER=c-003)"
+has "8. the train's slot ended: its stale holder id releases nothing" "FATAL LAND-QUEUE: the release of 000006 was refused" "$out"
+out="$(rel lane-c 000006 AGENT_ID=c-004)"
+has "8. N1: the live holder releases 000006 (no lane line)" "OK released land queue entry 000006 (landed-test)" "$out"
 
 echo "spl-land-queue: $fails failure(s)"
 [[ "$fails" == 0 ]]

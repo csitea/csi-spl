@@ -8,7 +8,11 @@
 #   pulled with --rebase first; another live lane's review branch that
 #   changes one of the lane's files is reported as OVERLAP once, a disjoint
 #   one never; the minutes between ticks do nothing; --dry-run changes
-#   nothing; a change of the agent's, or an ignored file, is never lost.
+#   nothing; a change of the agent's, or an ignored file, is never lost; an
+#   agent with no pane but a process, or another live id on its folder, or
+#   back while the tick ran, counts alive; a failed replay is not run again
+#   for the same HEAD and trunk; the throwaway worktree goes on TERM too, a
+#   gone tick's are swept, and no other worktree entry is ever pruned.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -131,7 +135,7 @@ has "a lane behind its own upstream is pulled, then rebased" "REBASED c-053 ${h5
 eq "c-053 holds its upstream's commit" peer "$(git -C "$W/c-053" show HEAD:e.txt 2>&1)"
 check "c-053 holds origin/master" git -C "$W/c-053" merge-base --is-ancestor origin/master HEAD
 eq "c-053 made no merge commit" 0 "$(git -C "$W/c-053" rev-list --merges --count HEAD)"
-has "the same conflict is reported again" "CONFLICT c-052" "$out"
+has "the same conflict is reported again, not replayed (R7 r8 N1)" "CONFLICT c-052 rebase onto origin/master aborted in a throwaway worktree, HEAD ${h52:0:10} untouched (remembered: this HEAD failed on this trunk before, not replayed)" "$out"
 hasnt "but noted only once per HEAD" "c-052" "$(cat "$SENT")"
 hasnt "an unchanged overlapping branch is not reported again" "OVERLAP review/c-090-x" "$out"
 out="$(LANE_REBASE_PANES="" LANE_REBASE_NOW=$((t0 + 600)) bash "$R" 2>&1)"
@@ -140,8 +144,10 @@ has "so nothing is rebased" "rebased=0 skipped=3 conflicts=0" "$out"
 
 # SPL-8296: the cron user is not the worktree owner. Stubs on PATH: stat names
 # the owner from $T_TMP/owners, sudo logs "-u <user>" and runs the command (it
-# refuses no-sudo-user like `sudo -n` without a rule), getent gives each fake
-# owner a home under $T_TMP.
+# refuses no-sudo-user like `sudo -n` without a rule) as that user (STUB_USER;
+# a folder its mktemp makes is that user's in the owners file), git refuses to
+# enter such a throwaway folder as any other user (mktemp -d makes it 0700:
+# R7 r8 W1), getent gives each fake owner a home under $T_TMP.
 B="$T_TMP/bin"; OWN="$T_TMP/owners"; SUDOLOG="$T_TMP/sudo.log"; mkdir -p "$B"; : >"$OWN"; : >"$SUDOLOG"
 cat >"$B/stat" <<EOF
 #!/usr/bin/env bash
@@ -153,14 +159,26 @@ cat >"$B/sudo" <<EOF
 [ "\$1" = -n ] && [ "\$2" = -u ] || exit 2
 printf '%s %s\n' "\$3" "\${*:4}" >>"$SUDOLOG"
 [ "\$3" != no-sudo-user ] || { echo "sudo: a password is required" >&2; exit 1; }
-shift 3; exec "\$@"
+export STUB_USER="\$3"; shift 3
+[ "\$1" = mktemp ] || exec "\$@"
+t="\$("\$@")" || exit
+printf '%s %s\n' "\$t" "\$STUB_USER" >>"$OWN"; echo "\$t"
+EOF
+cat >"$B/git" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = -C ]; then
+  while read -r d u; do
+    case "\$2/" in "\$d"/*) [ "\$u" = "\${STUB_USER:-\$(id -un)}" ] || { echo "fatal: cannot change to '\$2': Permission denied" >&2; exit 128; } ;; esac
+  done < <(grep '/lane-rebase\.' "$OWN")
+fi
+exec $(command -v git) "\$@"
 EOF
 cat >"$B/getent" <<EOF
 #!/usr/bin/env bash
 [ "\$1" = passwd ] && [ "\$2" != "\$(id -un)" ] && { echo "\$2:x:1:1::$T_TMP/home-\$2:/bin/sh"; exit 0; }
 exec $(command -v getent) "\$@"
 EOF
-chmod +x "$B/stat" "$B/sudo" "$B/getent"
+chmod +x "$B/stat" "$B/sudo" "$B/getent" "$B/git"
 commit "$T_TMP/seed" top.txt one && mkdir -p "$T_TMP/seed/sub" && commit "$T_TMP/seed" sub/s.txt one && g -C "$T_TMP/seed" push -q origin master
 for id in c-054 c-055 c-056 c-057; do
   g clone -q "$O" "$W/$id" && g -C "$W/$id" checkout -qb "$id-work" && commit "$W/$id" "$id.txt" "$id"
@@ -169,7 +187,7 @@ done >"$SPOOL_ROOT/registry.tsv"
 commit "$T_TMP/seed" top.txt two && commit "$T_TMP/seed" sub/s.txt two && g -C "$T_TMP/seed" push -q origin master
 # c-054 and c-057 belong to lane-owner, c-055 to a user the tick may not sudo
 # to, c-056 to the tick's own user with a directory it cannot write
-printf '%s lane-owner\n%s no-sudo-user\n%s lane-owner\n' "$W/c-054" "$W/c-055" "$W/c-057" >"$OWN"
+printf '%s lane-owner\n%s no-sudo-user\n%s lane-owner\n' "$W/c-054" "$W/c-055" "$W/c-057" >>"$OWN"
 chmod a-w "$W/c-056/sub"
 # c-057's owner runs its pre-push gate: the pidfile is under the OWNER's cache
 mkdir -p "$T_TMP/home-lane-owner/.cache/csi-spl"
@@ -188,8 +206,10 @@ has "its rebase ran there as its owner, in the C locale" "lane-owner env LC_ALL=
 has "under the lane's identity, hooks off" "-c core.hooksPath=/dev/null -c user.name=FirstName LastName -c user.email=dev@example.com rebase -q --no-autostash origin/master" "$(cat "$SUDOLOG")"
 has "its move ran as its owner, by reset --keep" "lane-owner env LC_ALL=C GIT_REFLOG_ACTION=lane-rebase-tick-" "$(grep -- "-C $W/c-054 -c core.logAllRefUpdates=always -c core.hooksPath=/dev/null reset -q --keep" "$SUDOLOG")"
 has "its fetch ran as its owner" "lane-owner env GIT_TERMINAL_PROMPT=0 git -C $W/c-054 fetch" "$(cat "$SUDOLOG")"
+has "the rebased commit was read as its owner (R7 r8 W1)" "lane-owner env LC_ALL=C GIT_EDITOR=true GIT_TERMINAL_PROMPT=0 git -C $LANE_REBASE_TMPDIR/lane-rebase." "$(grep -- " rev-parse --verify -q HEAD" "$SUDOLOG")"
+has "its owner's processes were read as its owner (R7 r8 W2)" "lane-owner bash -c procs_of" "$(cat "$SUDOLOG")"
 hasnt "the tick's own lanes run without sudo" "$W/c-056 " "$(cat "$SUDOLOG")"
-has "a refused sudo reads PERM" "PERM c-055 throwaway worktree as no-sudo-user: sudo: a password is required (nothing written)" "$out"
+has "a refused sudo reads PERM: its owner's processes are unknown" "PERM c-055 its processes could not be read as no-sudo-user: sudo: a password is required (its agent may be alive: not rebased, nothing written)" "$out"
 has "a directory the owner may not write reads PERM, before any write" "PERM c-056 move to the rebased commit as $(id -un): $W/c-056/sub is not writable (not moved, nothing written)" "$out"
 hasnt "a permission failure is never a CONFLICT" "CONFLICT" "$out"
 hasnt "and sends no REBASE-CONFLICT note" "REBASE-CONFLICT" "$(cat "$SENT")"
@@ -200,7 +220,6 @@ done
 has "the owner's running pre-push gate is seen" "SKIP c-057 its check runs (pre-push pid $$)" "$out"
 eq "the gated lane of another owner is untouched" "${h0[c-057]}" "$(git -C "$W/c-057" rev-parse HEAD)"
 has "the summary counts the PERM lanes" "lanes=4 rebased=1 skipped=1 conflicts=0 overlaps=0 median_behind=2 max_behind=2 perms=2" "$out"
-chmod u+w "$W/c-056/sub"
 chmod u+w "$W/c-056/sub"
 # SPL-8296 r8 (the holder's ruling): no change of the agent's is ever lost in
 # a lane whose agent is gone. A git stub plays the agent of each lane named
@@ -241,17 +260,32 @@ if [ -n "\$act" ] && [ ! -e "\$2/.git/race-done" ]; then
     append) echo agent-edit >>"\$2/\$arg" ;;
     commit) echo agent-commit >"\$2/\$arg" && \$G -C "\$2" add "\$arg" &&
       \$G -C "\$2" -c user.name=FirstName\ LastName -c user.email=dev@example.com commit -qm agent ;;
+    restore) printf '%s\tclaude\t%s\t%s\t20261217T100000Z\n' "\$arg" %058 "\$2" >>"$SPOOL_ROOT/registry.tsv" ;;
   esac
 fi
+# the replay onto the trunk hangs once, while $T_TMP/hang is there (R7 r8 W5)
+case "\$2 \$*" in "$T_TMP/rtmp/"*" rebase -q --no-autostash origin/master"*)
+  [ ! -e "$T_TMP/hang" ] || { rm -f "$T_TMP/hang"; touch "$T_TMP/hanging"; exec sleep 30; } ;;
+esac
 exec \$G "\$@"
 EOF
 chmod +x "$RB/git"
 mkdir -p "$T_TMP/seed/d" && commit "$T_TMP/seed" d/x dx && commit "$T_TMP/seed" e.txt base && g -C "$T_TMP/seed" push -q origin master
-L3="c-070 c-071 c-072 c-073 c-074 c-075 c-076 c-077 c-078 c-079 c-080 c-081 c-082 c-083 c-084 c-085"
+L3="c-070 c-071 c-072 c-073 c-074 c-075 c-076 c-077 c-078 c-079 c-080 c-081 c-082 c-083 c-084 c-085 c-086 c-087 c-088 c-094"
 for id in $L3; do
   g clone -q "$O" "$W/$id" && g -C "$W/$id" checkout -qb "$id-work" && commit "$W/$id" "$id.txt" "$id"
   printf '%s\tclaude\t%%%s\t%s\t20261216T100000Z\n' "$id" "${id#c-}" "$W/$id"
 done >"$SPOOL_ROOT/registry.tsv"
+# R7 r8 W2: c-086's agent has no pane but runs in a folder under its folder,
+# c-087's runs elsewhere with its id; c-089, live in tmux, shares c-088's
+# folder; c-075's id runs under another spool root (a control). W3: c-094's
+# agent is restored while the tick replays it (a registry row, a live pane).
+printf 'c-089\tclaude\t%%058\t%s\t20261217T100000Z\n' "$W/c-088" >>"$SPOOL_ROOT/registry.tsv"
+(cd "$W/c-086/d" && exec sleep 300) & P1=$!
+SPOOL_AGENT_ID=c-087 SPOOL_ROOT="$SPOOL_ROOT" sleep 300 & P2=$!
+SPOOL_AGENT_ID=c-075 SPOOL_ROOT="$T_TMP/other-root" sleep 300 & P3=$!
+# R7 r8 W4: another worktree of c-076's repository the tick cannot see
+g -C "$W/c-076" worktree add -q --detach "$T_TMP/hidden/wt" && mv "$T_TMP/hidden" "$T_TMP/hidden.away"
 printf 'gen.txt\np\ncache/\n:x\nkeep.log\n' >"$T_TMP/excl"
 for id in c-080 c-081 c-082 c-083 c-085; do cp "$T_TMP/excl" "$W/$id/.git/info/exclude"; done
 echo mine >"$W/c-080/gen.txt"; echo mine >"$W/c-081/p"; mkdir -p "$W/c-082/cache" && echo mine >"$W/c-082/cache/f"
@@ -265,12 +299,21 @@ mkdir -p "$T_TMP/seed/p" && commit "$T_TMP/seed" gen.txt trunk && commit "$T_TMP
 git -C "$W/c-077" update-index --chmod=+x base.txt
 rm -rf "$W/c-078/d" && echo agent-file >"$W/c-078/d"
 mv "$W/c-079/d" "$W/c-079/d.real" && ln -s d.real "$W/c-079/d"
-printf '%s add stagemode base.txt\n%s add fileoverdir d\n%s add symlinkdir d\n%s move commit agent.txt\n%s move append e.txt\n' \
-  "$W/c-070" "$W/c-071" "$W/c-072" "$W/c-073" "$W/c-074" >"$RACE"
+printf '%s add stagemode base.txt\n%s add fileoverdir d\n%s add symlinkdir d\n%s move commit agent.txt\n%s move append e.txt\n%s add restore c-094\n' \
+  "$W/c-070" "$W/c-071" "$W/c-072" "$W/c-073" "$W/c-074" "$W/c-094" >"$RACE"
 for id in $L3; do git -C "$W/$id" fetch -q --all; h0[$id]="$(git -C "$W/$id" rev-parse HEAD)"; done
 : >"$SENT"
 out="$(PATH="$RB:$PATH" LANE_REBASE_NOW=$((t0 + 1200)) bash "$R" 2>&1)"; rc=$?
 eq "a tick over lanes changed meanwhile exits 0" 0 "$rc"
+kill "$P1" "$P2" "$P3" 2>/dev/null; wait "$P1" "$P2" "$P3" 2>/dev/null
+for id in c-086 c-087 c-088 c-089; do
+  has "$id with no live pane of its own but a live agent is not rebased" "SKIP $id its agent is alive" "$out"
+done
+eq "c-086, c-087 and c-088 are where they were" "${h0[c-086]} ${h0[c-087]} ${h0[c-088]}" \
+  "$(git -C "$W/c-086" rev-parse HEAD) $(git -C "$W/c-087" rev-parse HEAD) $(git -C "$W/c-088" rev-parse HEAD)"
+has "an agent back while the tick ran stops the move" "SKIP c-094 its agent is alive again (not moved, nothing written)" "$out"
+eq "c-094 is where it was" "${h0[c-094]}" "$(git -C "$W/c-094" rev-parse HEAD)"
+check "another worktree's entry is never pruned" test -f "$W/c-076/.git/worktrees/wt/gitdir"
 for id in c-070 c-071 c-072; do
   has "$id changed during the replay is not moved" "SKIP $id its folder changed while the tick ran (not moved, nothing written)" "$out"
 done
@@ -302,11 +345,38 @@ for id in c-084 c-085 c-075 c-076; do check "$id holds origin/master" git -C "$W
 for id in c-070 c-071 c-072 c-074 c-077 c-078 c-079 c-080 c-081 c-082 c-083; do
   eq "$id's branch is where it was" "${h0[$id]}" "$(git -C "$W/$id" rev-parse "$id-work")"
 done
-eq "no throwaway worktree is left in any lane" "" "$(for id in $L3; do git -C "$W/$id" worktree list | sed 1d; done)"
+eq "no throwaway worktree is left in any lane" "" "$(for id in $L3; do git -C "$W/$id" worktree list | sed 1d; done | grep -v "$T_TMP/hidden/wt")"
 eq "no throwaway folder is left" "" "$(ls -A "$LANE_REBASE_TMPDIR")"
 hasnt "none of them is a CONFLICT" "CONFLICT" "$out"
 hasnt "and none sends a note" "REBASE-" "$(cat "$SENT")"
-has "the summary counts them" "lanes=16 rebased=4 skipped=12 conflicts=0 overlaps=0" "$out"
+has "the summary counts them" "lanes=21 rebased=4 skipped=17 conflicts=0 overlaps=0" "$out"
+out="$(PATH="$RB:$PATH" LANE_REBASE_NOW=$((t0 + 1500)) bash "$R" 2>&1)"
+has "an ignored file in the way is not replayed again (R7 r8 N1)" "SKIP c-080 an ignored file is in the way at gen.txt (not moved, nothing written) (remembered:" "$out"
+commit "$T_TMP/seed" f.txt trunk && g -C "$T_TMP/seed" push -q origin master && git -C "$W/c-080" fetch -q --all
+out="$(PATH="$RB:$PATH" LANE_REBASE_NOW=$((t0 + 1800)) bash "$R" 2>&1)"
+eq "once the trunk moved it is replayed again" "SKIP c-080 an ignored file is in the way at gen.txt (not moved, nothing written)" "$(grep '^SKIP c-080' <<<"$out")"
+
+# R7 r8 W5: TERM mid-replay leaves no throwaway worktree; a gone tick's
+# leftovers (its pid in the folder's name) are swept by the next tick
+g clone -q "$O" "$W/c-095" && g -C "$W/c-095" checkout -qb c-095-work && commit "$W/c-095" c-095.txt c-095
+printf 'c-095\tclaude\t%%95\t%s\t20261216T100000Z\n' "$W/c-095" >"$SPOOL_ROOT/registry.tsv"
+commit "$T_TMP/seed" f.txt two && g -C "$T_TMP/seed" push -q origin master && git -C "$W/c-095" fetch -q --all
+h95="$(git -C "$W/c-095" rev-parse HEAD)"
+: >"$T_TMP/hang"; rm -f "$T_TMP/hanging"
+PATH="$RB:$PATH" LANE_REBASE_NOW=$((t0 + 2100)) setsid bash "$R" >"$T_TMP/killed.out" 2>&1 & kp=$!
+for _ in $(seq 100); do [ ! -e "$T_TMP/hanging" ] || break; sleep 0.1; done
+check "the replay hung" test -e "$T_TMP/hanging"
+kill -TERM -- -"$kp" 2>/dev/null; wait "$kp"; rc=$?
+eq "TERM ends the tick" 143 "$rc"
+eq "TERM leaves no throwaway folder" "" "$(ls -A "$LANE_REBASE_TMPDIR")"
+eq "nor a throwaway worktree entry" "" "$(git -C "$W/c-095" worktree list | sed 1d)"
+eq "c-095 is where it was" "$h95" "$(git -C "$W/c-095" rev-parse HEAD)"
+bash -c 'exit 0' & dp=$!; wait "$dp"
+g -C "$W/c-095" worktree add -q --detach "$LANE_REBASE_TMPDIR/lane-rebase.$dp.abcdefghij/wt"
+out="$(PATH="$RB:$PATH" LANE_REBASE_NOW=$((t0 + 2400)) bash "$R" 2>&1)"
+has "the next tick rebases the lane" "REBASED c-095 ${h95:0:10}.." "$out"
+eq "and swept the gone tick's folder" "" "$(ls -A "$LANE_REBASE_TMPDIR")"
+eq "and its worktree entry" "" "$(git -C "$W/c-095" worktree list | sed 1d)"
 eq "a bad cadence is refused" 64 "$(LANE_REBASE_EVERY_MIN=x bash "$R" >/dev/null 2>&1; echo $?)"
 eq "a bad argument is refused" 64 "$(bash "$R" --now >/dev/null 2>&1; echo $?)"
 t_done

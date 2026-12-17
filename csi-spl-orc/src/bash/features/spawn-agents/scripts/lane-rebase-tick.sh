@@ -12,15 +12,25 @@
 #   2. per lane whose branch holds commits not on origin/<trunk> and is
 #      behind it, or whose own upstream branch (not the trunk) holds commits
 #      it lacks:
-#      - its agent is ALIVE (its registry pane is in tmux; every lane when
-#        tmux lists no pane): never written, one SKIP line; the agent rebases
-#        itself (seed rule 3b). SPL-8296: seven review rounds found a change
-#        of the agent's lost while the tick rebased, aborted or reset in a
-#        live agent's tree (holder ruling, send-back r8), so it writes there
-#        no more.
+#      - its agent is ALIVE: never written, one SKIP line; the agent rebases
+#        itself (seed rule 3b). Alive: the registry pane of its id, or of
+#        another id on the same folder, is in tmux (every lane when tmux
+#        lists no pane), or a process other than the tick's has the folder
+#        (or a folder under it) as its cwd or the id as its SPOOL_AGENT_ID
+#        (under this SPOOL_ROOT), read as the tick's user and as the
+#        folder's owner (each sees only its own processes; the owner's
+#        unreadable: one PERM line). A pane lost in a tmux restart leaves
+#        its agent running (R7 r8 W2). SPL-8296: seven review rounds found a
+#        change of the agent's lost while the tick rebased, aborted or reset
+#        in a live agent's tree (holder ruling, send-back r8), so it writes
+#        there no more.
 #      - its agent is gone: replayed in a throwaway worktree of the same
-#        repository (detached at its HEAD, hooks off), under the committer of
-#        its HEAD: `git rebase --fork-point @{u}` (pull --rebase without its
+#        repository (detached at its HEAD, hooks off; under
+#        LANE_REBASE_TMPDIR, named lane-rebase.<tick pid>.*, removed with
+#        its own entry whatever happens, TERM included, never by a
+#        repository-wide `worktree prune`, which drops the worktrees of
+#        other users; the folders of a tick that is gone are removed by the
+#        next tick), under the committer of its HEAD: `git rebase --fork-point @{u}` (pull --rebase without its
 #        fetch) when that upstream is ahead, then `git rebase
 #        origin/<trunk>`. Never -i (no keyboard; the same result for a
 #        linear branch), never -X, never --autostash, never a merge commit,
@@ -30,8 +40,12 @@
 #        the replayed commit by `git reset --keep` (git refuses it over any
 #        local change), and only when its folder is fully clean (nothing
 #        staged, unstaged or untracked), no ignored file stands where the
-#        new commit writes, and its owner may write every directory the move
-#        changes; else one SKIP or PERM line and nothing written. A commit
+#        new commit writes, its owner may write every directory the move
+#        changes, and its agent is still gone (read again right before the
+#        move); else one SKIP or PERM line and nothing written. A replay
+#        that failed (CONFLICT, PERM, an ignored file in the way) is not run
+#        again for the same HEAD, trunk and upstream: the next ticks repeat
+#        its line, marked remembered (state <ID>/lifetime/rebase-failed). A commit
 #        made on the branch between that check and the move is put back on
 #        it (the move's own entry in HEAD's reflog names the commit it moved
 #        from). No step ever aborts or resets a change in the lane's folder.
@@ -133,29 +147,79 @@ as_owner() {
   if [ "$o" = "$me" ]; then "$@"; else sudo -n -u "$o" "$@"; fi
 }
 
+# where the throwaway worktrees go, resolved: git records a worktree by its
+# real path
+tmpbase="$(realpath -m "${LANE_REBASE_TMPDIR:-/var/tmp}")"
+
 is_role_seat() {
   spl_is_role_seat "$1" && return 0
   grep -qxE "LEASE_(MASTER|FAILOVER|ORCH)=$1" "$R/dispatch/lease.conf" 2>/dev/null
 }
 
-# live_lanes -> "<ID>\t<rundir>\t<alive>" per worker lane with a folder
-# (lane-age-report.sh's test); alive 1 when its registry pane is in tmux, and
-# for every lane when tmux lists no pane (its agent may be alive: never
-# written, SPL-8296).
-live_lanes() {
-  local panes id pane rundir
-  if [ -n "${LANE_REBASE_PANES+x}" ]; then panes="$(tr ' ' '\n' <<<"$LANE_REBASE_PANES")"
-  else
-    spool_tmux_argv
-    panes="$("${SPOOL_TM[@]}" list-panes -a -F '#{pane_id}' 2>/dev/null || true)"
+# panes_now -> the tmux pane ids alive, one per line.
+panes_now() {
+  if [ -n "${LANE_REBASE_PANES+x}" ]; then tr ' ' '\n' <<<"$LANE_REBASE_PANES"; return 0; fi
+  spool_tmux_argv
+  "${SPOOL_TM[@]}" list-panes -a -F '#{pane_id}' 2>/dev/null || true
+}
+
+# procs_of DIR ID ROOT SELF -> the pids, other than SELF and its children,
+# whose cwd is DIR or under it, or whose environment names ID as
+# SPOOL_AGENT_ID under the spool root ROOT (or none). The user that runs it
+# reads only its own processes; self-contained, so the owner runs it too.
+procs_of() {
+  local d="$1" id="$2" root="$3" self="$4" e p q s
+  { find /proc -mindepth 2 -maxdepth 2 -name cwd -printf '%h\t%l\n' 2>/dev/null |
+      awk -F'\t' -v d="$d" '$2 == d || index($2, d "/") == 1 { print $1 }'
+    grep -s -a -z -l -x -- "SPOOL_AGENT_ID=$id" /proc/[0-9]*/environ 2>/dev/null | while IFS= read -r e; do
+      grep -s -a -z -q -x -- "SPOOL_ROOT=$root" "$e" || ! grep -s -a -z -q '^SPOOL_ROOT=' "$e" || continue
+      printf '%s\n' "${e%/environ}"
+    done; } | while IFS= read -r p; do
+    p="${p#/proc/}"; q="$p"
+    while [[ "$q" =~ ^[0-9]+$ ]] && [ "$q" -gt 1 ]; do
+      [ "$q" != "$self" ] || continue 2
+      s="$(cat "/proc/$q/stat" 2>/dev/null)" || break
+      read -r _ q _ <<<"${s##*) }"
+    done
+    echo "$p"
+  done
+}
+
+# alive ID RUNDIR -> rc 0 its agent may be alive (read now: the registry, the
+# tmux panes, the processes), 1 gone, 2 the owner's processes could not be
+# read (why, on stdout).
+alive() {
+  local id="$1" d="$2" panes pane o out
+  panes="$(panes_now)"
+  [ -n "$panes" ] || return 0
+  while IFS= read -r pane; do
+    [ -z "$pane" ] || ! grep -qxF -- "$pane" <<<"$panes" || return 0
+  done < <(awk -F'\t' -v id="$id" -v d="$d" 'NF >= 5 { pane[$1] = $3; dir[$1] = $4 }
+             END { for (i in pane) if (i == id || dir[i] == d) print pane[i] }' "$R/registry.tsv")
+  [ -z "$(procs_of "$d" "$id" "$R" "$$")" ] || return 0
+  o="$(stat -c %U "$d")" || { echo "its folder's owner is unknown"; return 2; }
+  [ "$o" != "$me" ] || return 1
+  # shellcheck disable=SC2016 # the owner's shell expands them
+  if ! out="$(as_owner "$d" bash -c "$(declare -f procs_of)"'; procs_of "$@" && echo ok' _ "$d" "$id" "$R" "$$" 2>&1)" ||
+     [ "$(tail -1 <<<"$out")" != ok ]; then
+    echo "its processes could not be read as $o: $(head -1 <<<"$out")"; return 2
   fi
+  [ "$out" != ok ] || return 1
+  return 0
+}
+
+# live_lanes -> "<ID>\t<rundir>\t<alive>" per worker lane with a folder
+# (lane-age-report.sh's test); alive 1 alive, 0 gone, 2 unknown (alive()).
+live_lanes() {
+  local id rundir rc
   awk -F'\t' 'NF >= 5 { row[$1] = $0 } END { for (i in row) print row[i] }' "$R/registry.tsv" |
-  while IFS=$'\t' read -r id _ pane rundir _; do
+  while IFS=$'\t' read -r id _ _ rundir _; do
     is_role_seat "$id" && continue
     [ -d "$rundir" ] || continue
     git -C "$rundir" rev-parse --verify -q "origin/$br" >/dev/null 2>&1 || continue
-    if [ -z "$panes" ] || grep -qxF -- "$pane" <<<"$panes"; then printf '%s\t%s\t1\n' "$id" "$rundir"
-    else printf '%s\t%s\t0\n' "$id" "$rundir"; fi
+    rc=0; alive "$id" "$rundir" >/dev/null || rc=$?
+    case "$rc" in 0) rc=1 ;; 1) rc=0 ;; esac
+    printf '%s\t%s\t%s\n' "$id" "$rundir" "$rc"
   done | sort
 }
 
@@ -287,15 +351,19 @@ moved_from() {
 # reset --keep`, only when it is fully clean, nothing ignored is in the way
 # and the owner may write it; rc 0 moved, 2 skipped, 4 PERM.
 move_lane() {
-  local id="$1" d="$2" old="$3" ref="$4" new="$5" x err from nonce="lane-rebase-tick-$$-$now-$1"
+  local id="$1" d="$2" old="$3" ref="$4" new="$5" x why err from nonce="lane-rebase-tick-$$-$now-$1"
   local k=(as_owner "$d" env LC_ALL=C GIT_REFLOG_ACTION="$nonce" git -C "$d" -c core.logAllRefUpdates=always -c core.hooksPath=/dev/null)
   if x="$(in_way "$d" "$new")"; then echo "SKIP $id an ignored file is in the way at $x (not moved, nothing written)"; return 2; fi
   if x="$(unwritable "$d" "$new")"; then
     echo "PERM $id move to the rebased commit as $(stat -c %U "$d"): $x is not writable (not moved, nothing written)"; return 4
   fi
-  # the last checks, right before the move: `reset --keep` drops a change
+  # the last checks, right before the move: its agent still gone (the
+  # registry, the panes and the processes read again, R7 r8 W3); `reset --keep` drops a change
   # that is only staged, and replaces a symlink where the new commit has a
   # directory; nothing may be uncommitted
+  x=0; why="$(alive "$id" "$d")" || x=$?
+  [ "$x" != 0 ] || { echo "SKIP $id its agent is alive again (not moved, nothing written)"; return 2; }
+  [ "$x" != 2 ] || { echo "PERM $id $why (its agent may be alive: not moved, nothing written)"; return 4; }
   if [ -n "$(git -C "$d" status --porcelain --untracked-files=all 2>/dev/null)" ] || ! git -C "$d" diff --cached --quiet HEAD -- 2>/dev/null; then
     echo "SKIP $id its folder changed while the tick ran (not moved, nothing written)"; return 2
   fi
@@ -324,21 +392,127 @@ move_lane() {
   return 2
 }
 
+# tw_entries COMMONDIR BASE [GITDIR]: the worktree entries of the
+# repository at COMMONDIR, each alone: the one whose gitdir is GITDIR, else
+# every one under BASE/lane-rebase.<pid>.* whose tick (that pid) is gone.
+# Never a repository-wide `worktree prune`: run as a lane's owner it drops
+# every worktree that user cannot see, another user's live one too (R7 r8
+# W4). Self-contained: run as the lane's owner.
+tw_entries() {
+  local e g p
+  for e in "$1"/worktrees/*/gitdir; do
+    [ -r "$e" ] || continue
+    g="$(cat "$e")"
+    if [ -n "${3:-}" ]; then [ "$g" = "$3" ] || continue
+    else
+      case "$g" in "$2"/lane-rebase.*.*/wt/.git) ;; *) continue ;; esac
+      p="${g#"$2"/lane-rebase.}"; p="${p%%.*}"
+      [[ "$p" =~ ^[0-9]+$ ]] && ! grep -qa lane-rebase-tick "/proc/$p/cmdline" 2>/dev/null || continue
+    fi
+    rm -rf "${e%/gitdir}"
+  done
+}
+
+# as_owner_entries RUNDIR [GITDIR]: tw_entries for RUNDIR's repository, as
+# its owner.
+as_owner_entries() {
+  local cd
+  cd="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
+  # shellcheck disable=SC2016 # the owner's shell expands them
+  as_owner "$1" bash -c "$(declare -f tw_entries)"'; tw_entries "$@"' _ "$cd" "$tmpbase" ${2:+"$2"} 2>/dev/null || true
+}
+
+# The throwaway worktree being replayed and its lane: drop_tw removes it
+# whatever happens, on TERM too (the trap below, R7 r8 W5).
+tw=""; tw_lane=""
+drop_tw() {
+  [ -n "$tw" ] || return 0
+  local t="$tw" d="$tw_lane"
+  tw=""
+  as_owner "$d" git -C "$d" worktree remove -f -f "$t/wt" >/dev/null 2>&1 || true
+  as_owner "$d" rm -rf "$t" 2>/dev/null || true
+  as_owner_entries "$d" "$t/wt/.git"
+}
+
+# sweep_tw LANES: what a tick that is gone left (R7 r8 W5): its throwaway
+# folders and their entries in each lane's repository.
+sweep_tw() {
+  local f p id rundir cd seen=" "
+  for f in "$tmpbase"/lane-rebase.*.*; do
+    [ -d "$f" ] || continue
+    p="${f#"$tmpbase"/lane-rebase.}"; p="${p%%.*}"
+    [[ "$p" =~ ^[0-9]+$ ]] && ! grep -qa lane-rebase-tick "/proc/$p/cmdline" 2>/dev/null || continue
+    as_owner "$f" rm -rf "$f" 2>/dev/null || echo "WARN could not remove $f (as $(stat -c %U "$f"))" >&2
+  done
+  while IFS=$'\t' read -r id rundir; do
+    [ -n "$id" ] || continue
+    cd="$(git -C "$rundir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+    [[ -n "$cd" && "$seen" != *" $cd "* ]] || continue
+    seen+="$cd "
+    as_owner_entries "$rundir"
+  done <<<"$1"
+}
+
+# conflict_note ID OLD STEP BEHIND: one REBASE-CONFLICT note per HEAD.
+conflict_note() {
+  local stamp="$R/$1/lifetime/rebase-conflict"
+  [ "$(cat "$stamp" 2>/dev/null)" != "$2" ] || return 0
+  send_note "$1" "REBASE-CONFLICT: the box's $3 ($4 behind origin/$br) hit a conflict, in a throwaway worktree; your branch and folder are unchanged at ${2:0:10}. Stop, do not resolve it: post BLOCKED BY rebase conflict with origin/$br IN <your topic>, BECAUSE <files> and send the same line to the orchestrator (owner msg 4fd9909e, SPL-8237)." &&
+    mkdir -p "$R/$1/lifetime" && echo "$2" >"$stamp"
+}
+
+# remember ID KEY RC STEP LINE: a replay that failed, not run again for KEY
+# (its HEAD, trunk and upstream; R7 r8 N1: each is a full tree).
+remember() {
+  mkdir -p "$R/$1/lifetime" && printf '%s\n%s\n%s\n%s\n' "$2" "$3" "$4" "$5" >"$R/$1/lifetime/rebase-failed" || true
+}
+
+# recalled ID KEY OLD BEHIND: a failed replay remembered for KEY, its line
+# printed again; rc its rc, 1 when none.
+recalled() {
+  local f="$R/$1/lifetime/rebase-failed" rc
+  [ "$(sed -n 1p "$f" 2>/dev/null)" = "$2" ] && rc="$(sed -n 2p "$f")" && [[ "$rc" =~ ^[234]$ ]] || return 1
+  echo "$(sed -n 4p "$f") (remembered: this HEAD failed on this trunk before, not replayed)"
+  [ "$rc" != 3 ] || conflict_note "$1" "$3" "$(sed -n 3p "$f")" "$4" || true
+  return "$rc"
+}
+
+# replay_failed ID RUNDIR STEP ERR KEY OLD BEHIND: the line of a replay
+# that failed at STEP; rc 2 skipped, 3 conflict, 4 PERM.
+replay_failed() {
+  local id="$1" step="$3" err="$4" line
+  if grep -qiE "$PERMS" <<<"$err"; then
+    line="PERM $id $step as $(stat -c %U "$2"): $(grep -iE -m1 "$PERMS" <<<"$err") (the lane's folder untouched)"
+    echo "$line"; remember "$id" "$5" 4 "$step" "$line"; return 4
+  fi
+  if [[ "$step" != "rebase onto"* ]] || [ "$err" = "its upstream is gone" ]; then
+    echo "SKIP $id $step: $(head -1 <<<"$err") (the lane's folder untouched)"; return 2
+  fi
+  line="CONFLICT $id $step aborted in a throwaway worktree, HEAD ${6:0:10} untouched"
+  echo "$line"; remember "$id" "$5" 3 "$step" "$line"
+  conflict_note "$id" "$6" "$step" "$7" || true
+  return 3
+}
+
 # rebase_lane ID RUNDIR BEHIND UP-AHEAD: a lane whose agent is gone, replayed
 # in a throwaway worktree (its upstream, then the trunk) as the worktree's
 # owner; the lane's folder is written only by move_lane. rc 0 rebased, 2
 # skipped, 3 conflict, 4 refused by a permission (PERM).
 rebase_lane() {
-  local id="$1" d="$2" why old ref cn ce stamp step="" err="" tmp u new rc=0 up="$4"
+  local id="$1" d="$2" why old ref cn ce key step="" err="" u new="" rc=0 up="$4" line
   if why="$(busy_why "$d" "$id")"; then echo "SKIP $id $why"; return 2; fi
   if [ "$dry" = 1 ]; then echo "WOULD-REBASE $id behind=$3 upstream_ahead=$4"; return 0; fi
   old="$(git -C "$d" rev-parse HEAD)"; ref="$(git -C "$d" symbolic-ref -q HEAD)"
+  key="$old $(git -C "$d" rev-parse -q --verify "origin/$br") $(git -C "$d" rev-parse -q --verify "${ref#refs/heads/}@{u}" 2>/dev/null || true)"
+  recalled "$id" "$key" "$old" "$3" || { rc=$?; [ "$rc" = 1 ] || return "$rc"; rc=0; }
   cn="$(git -C "$d" log -1 --format=%cn)"; ce="$(git -C "$d" log -1 --format=%ce)"
-  if ! tmp="$(as_owner "$d" mktemp -d "${LANE_REBASE_TMPDIR:-/var/tmp}/lane-rebase.XXXXXXXXXX" 2>&1)"; then
-    echo "PERM $id throwaway worktree as $(stat -c %U "$d"): $(head -1 <<<"$tmp") (nothing written)"; return 4
+  if ! tw="$(as_owner "$d" mktemp -d "$tmpbase/lane-rebase.$$.XXXXXXXXXX" 2>&1)"; then
+    line="PERM $id throwaway worktree as $(stat -c %U "$d"): $(head -1 <<<"$tw") (nothing written)"; tw=""
+    echo "$line"; remember "$id" "$key" 4 "throwaway worktree" "$line"; return 4
   fi
-  local g=(as_owner "$d" env LC_ALL=C GIT_EDITOR=true GIT_TERMINAL_PROMPT=0 git -C "$tmp/wt" -c core.hooksPath=/dev/null -c user.name="$cn" -c user.email="$ce")
-  if ! err="$(as_owner "$d" env LC_ALL=C git -C "$d" -c core.hooksPath=/dev/null worktree add -q --detach "$tmp/wt" "$old" 2>&1)"; then
+  tw_lane="$d"
+  local g=(as_owner "$d" env LC_ALL=C GIT_EDITOR=true GIT_TERMINAL_PROMPT=0 git -C "$tw/wt" -c core.hooksPath=/dev/null -c user.name="$cn" -c user.email="$ce")
+  if ! err="$(as_owner "$d" env LC_ALL=C git -C "$d" -c core.hooksPath=/dev/null worktree add -q --detach "$tw/wt" "$old" 2>&1)"; then
     step="throwaway worktree"
   elif [ "$up" -gt 0 ]; then
     # the upstream as `pull --rebase` replays it, without its fetch (done above)
@@ -349,26 +523,22 @@ rebase_lane() {
     fi
   fi
   [ -n "$step" ] || err="$("${g[@]}" rebase -q --no-autostash "origin/$br" 2>&1 >/dev/null)" || step="rebase onto origin/$br"
-  [ -n "$step" ] || new="$(git -C "$tmp/wt" rev-parse HEAD)"
+  # read as the owner: the throwaway folder is the owner's, mode 0700 (R7 r8 W1)
+  if [ -z "$step" ] && { ! new="$("${g[@]}" rev-parse --verify -q HEAD 2>&1)" || [ -z "$new" ]; }; then
+    err="${new:-no commit}"; step="read of the rebased commit"
+  fi
   # the throwaway worktree goes, whatever happened in it
-  "${g[@]}" rebase --abort >/dev/null 2>&1 || true
-  as_owner "$d" git -C "$d" worktree remove -f -f "$tmp/wt" >/dev/null 2>&1 || true
-  as_owner "$d" rm -rf "$tmp" 2>/dev/null || true
-  as_owner "$d" git -C "$d" worktree prune >/dev/null 2>&1 || true
-  if [ -z "$step" ]; then move_lane "$id" "$d" "$old" "$ref" "$new" "$3" || rc=$?; return "$rc"; fi
-  if grep -qiE "$PERMS" <<<"$err"; then
-    echo "PERM $id $step as $(stat -c %U "$d"): $(grep -iE -m1 "$PERMS" <<<"$err") (the lane's folder untouched)"
-    return 4
+  drop_tw
+  if [ -z "$step" ]; then
+    line="$(move_lane "$id" "$d" "$old" "$ref" "$new" "$3")" || rc=$?
+    echo "$line"
+    case "$rc" in
+      4) remember "$id" "$key" 4 move "$line" ;;
+      2) [[ "$line" != "SKIP $id an ignored file is in the way"* ]] || remember "$id" "$key" 2 move "$line" ;;
+    esac
+    return "$rc"
   fi
-  if [ "$step" = "throwaway worktree" ] || [ "$err" = "its upstream is gone" ]; then
-    echo "SKIP $id $step: $(head -1 <<<"$err") (the lane's folder untouched)"; return 2
-  fi
-  echo "CONFLICT $id $step aborted in a throwaway worktree, HEAD ${old:0:10} untouched"
-  stamp="$R/$id/lifetime/rebase-conflict"
-  [ "$(cat "$stamp" 2>/dev/null)" != "$old" ] || return 3
-  send_note "$id" "REBASE-CONFLICT: the box's $step ($3 behind origin/$br) hit a conflict, in a throwaway worktree; your branch and folder are unchanged at ${old:0:10}. Stop, do not resolve it: post BLOCKED BY rebase conflict with origin/$br IN <your topic>, BECAUSE <files> and send the same line to the orchestrator (owner msg 4fd9909e, SPL-8237)." &&
-    mkdir -p "$R/$id/lifetime" && echo "$old" >"$stamp"
-  return 3
+  replay_failed "$id" "$d" "$step" "$err" "$key" "$old" "$3"
 }
 
 # live_ids LANES -> the live lane ids of the fleet (lane map) and of this box
@@ -414,8 +584,11 @@ overlap() {
   [ "$dry" = 1 ] || { mkdir -p "${seen%/*}" && printf '%s' "$cur" >"$seen"; }
 }
 
+trap drop_tw EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 lanes="$(live_lanes)"
-[ "$dry" = 1 ] || fetch_repos "$(cut -f1,2 <<<"$lanes")"
+[ "$dry" = 1 ] || { fetch_repos "$(cut -f1,2 <<<"$lanes")"; sweep_tw "$(cut -f1,2 <<<"$lanes")"; }
 live="$(live_ids "$lanes")"
 n=0; reb=0; skp=0; cfl=0; prm=0; ovl=0; bs=""
 while IFS=$'\t' read -r id rundir alive; do
@@ -427,6 +600,8 @@ while IFS=$'\t' read -r id rundir alive; do
   if [ "$b" -gt 0 ] || [ "$up" -gt 0 ]; then
     if [ "$alive" = 1 ]; then
       echo "SKIP $id its agent is alive (it rebases itself; the tick writes no live lane, SPL-8296)"; skp=$((skp + 1))
+    elif [ "$alive" = 2 ]; then
+      echo "PERM $id $(alive "$id" "$rundir" || true) (its agent may be alive: not rebased, nothing written)"; prm=$((prm + 1))
     else
       rc=0; rebase_lane "$id" "$rundir" "$b" "$up" || rc=$?
       case "$rc" in 0) reb=$((reb + 1)) ;; 2) skp=$((skp + 1)) ;; 4) prm=$((prm + 1)) ;; *) cfl=$((cfl + 1)) ;; esac

@@ -518,16 +518,15 @@ the other boxes' in-flight branches.
   (`csi-spl-orc/src/bash/features/spawn-agents/scripts/lane-rebase-tick.sh`),
   one tick every cnf `env.box.lane_rebase_every_min` minutes (5):
   1. `git fetch --all --prune` per repository;
-  2. per lane with unlanded commits whose agent is gone (its registry pane
-     is not in tmux): `git rebase --fork-point @{u}` (what `git pull
+  2. per lane with unlanded commits whose agent is gone (see **Alive**
+     below): `git rebase --fork-point @{u}` (what `git pull
      --rebase` does, without its fetch) when its own upstream is ahead,
      then `git rebase origin/master`, in a throwaway worktree of the same
      repository (detached at the lane's HEAD, hooks off), under the
      committer of its HEAD; never `-i`, `-X`, `--autostash`, a merge commit
      or a push. The lane's folder is then moved to the result by `git reset
-     --keep`. A lane whose agent is alive (and every lane when tmux lists no
-     pane) is never written: one `SKIP <lane> its agent is alive` line; the
-     agent rebases itself (F9);
+     --keep`. A lane whose agent is alive is never written: one `SKIP <lane>
+     its agent is alive` line; the agent rebases itself (F9);
   3. the overlap, for each lane whose agent is alive: each `origin/review/*`
      and `origin/wip/*` branch of another lane that is live in the fleet lane map (`lane-map.sh`) and whose
      `git merge-tree --write-tree HEAD <branch>` conflicts makes one line
@@ -543,6 +542,17 @@ the other boxes' in-flight branches.
   posts `BLOCKED BY rebase conflict with <sha / lane> IN <your topic>,
   BECAUSE <files>` and sends the same line to the orchestrator (owner msg
   4fd9909e).
+- **Alive** (R7 r8 W2, W3): the registry pane of the lane's id, or of
+  another id on the same folder, is in tmux (every lane when tmux lists no
+  pane); or a process other than the tick's has the folder, or a folder
+  under it, as its cwd, or the lane's id as its `SPOOL_AGENT_ID` under this
+  `SPOOL_ROOT`. A pane lost in a tmux restart leaves its agent running, so
+  the pane alone does not say gone. Processes are read as the tick's user
+  and as the folder's owner (each sees only its own); when the owner's
+  cannot be read, one `PERM <lane> its processes could not be read as
+  <owner>` line and nothing written. Read once per lane, and again right
+  before the move: an agent restored while the tick replayed its lane
+  stops the move (`SKIP <lane> its agent is alive again`).
 - **Why only lanes whose agent is gone** (SPL-8296, the dispatch holder's
   ruling on send-back r8, 2026-12-17): seven review rounds of a tick that
   rebased, aborted and reset inside a live agent's tree each found another
@@ -556,7 +566,12 @@ the other boxes' in-flight branches.
   writes (a path it adds that is there or holds a file, or a parent of one
   that is a file or a symlink git does not track; names read NUL-ended,
   pathspecs `:(literal)`), and the owner may write every directory it
-  changes; else one `SKIP` (or `PERM`) line and nothing written. git checks
+  changes; else one `SKIP` (or `PERM`) line and nothing written. A replay
+  that failed (a conflict, a permission, an ignored file in the way) is not
+  run again while the lane's HEAD, the trunk and its upstream are the same:
+  each later tick repeats its line with `(remembered: ...)` (state
+  `<lane>/lifetime/rebase-failed`; R7 r8 N1, each replay is a full tree).
+  git checks
   every path before it writes one, so a move git refuses over a change made
   meanwhile wrote nothing: one `SKIP <lane> its folder changed while the
   tick ran (git refused the move, nothing written)` line. The move runs with
@@ -576,7 +591,13 @@ the other boxes' in-flight branches.
   before the move) is one `PERM <lane> <step> as <owner>: <error>` line and
   the `perms=` count, never a `CONFLICT` and no note: the box, not the lane,
   fixes it. The throwaway worktrees go under `LANE_REBASE_TMPDIR`
-  (`/var/tmp`) and are removed and pruned whatever happened in them. A git
+  (`/var/tmp`), named `lane-rebase.<tick pid>.*`; every git read in them
+  runs as the owner too (the folder is the owner's, mode 0700: R7 r8 W1).
+  Each is removed with its own worktree entry whatever happened in it, on
+  TERM too (a trap); the next tick removes those of a tick that is gone
+  (R7 r8 W5). Never a repository-wide `git worktree prune`: run as one
+  owner it drops every worktree that user cannot see, another user's live
+  one too (R7 r8 W4). A git
   older than 2.38 (no `merge-tree --write-tree`, which the overlap needs)
   runs no tick: one error line, exit 1.
 - **Measure**: the tick's last line, `lanes= rebased= skipped= conflicts=

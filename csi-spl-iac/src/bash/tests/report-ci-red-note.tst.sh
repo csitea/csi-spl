@@ -96,8 +96,11 @@
 #      commit, the excerpt and the diff; the holder on another box still gets
 #      it, from this box, once over two ticks
 #  34. the exited lane's branch is gone: found from its pushes.log
+#  35. the exited lane's branch is kept, its reflog lacks the landed sha (the
+#      push rebased it elsewhere): found from its pushes.log, one line
 #  CONTROL h. _crn_exited planted to 1: no re-open line, so 33 FAILS without it
-#  CONTROL i. the pushes.log removed: no re-open line, so 34 FAILS without it
+#  CONTROL i. the pushes.log removed: no re-open line, so 34 and
+#             35 FAIL without it
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -592,7 +595,7 @@ PLANT='_crn_revert_drop() { return 0; }' gtick
   && pass "CONTROL g. with _crn_revert_drop planted to 0 the branch stays after the green, so 29 FAILS without the delete" \
   || fail "CONTROL g. the branch went without _crn_revert_drop: 29 proves less"
 
-# --- 30..34. the excerpt, the diff, the re-open note (SPL-8331) --------------------
+# --- 30..35. the excerpt, the diff, the re-open note (SPL-8331) --------------------
 # R5: c-801 (live) lands one orc commit: a 2000-line file. Run 999 red, 998 green.
 R5="$T/repo5"; mkdir -p "$R5/csi-spl-orc"
 g5() { git -c user.name=t -c user.email=t@example.com -C "$R5" "$@"; }
@@ -669,11 +672,16 @@ TO=c-900@other t5
 [[ "$(reopen)" == 1 && "$(lanes)" == 0 ]] && grep -qxF -- "$LINE33" "$CRN_SENT" \
   && pass "34. the branch gone: the lane is found from its retired pushes.log, the same re-open line" \
   || { fail "34. branch gone: $(reopen) re-open"; head -c 2000 "$CRN_SENT" | sed 's/^/    | /'; sed 's/^/    | /' "$T/out"; }
+g5 branch -q c-801-big "$G5"
+TO=c-900@other t5
+[[ "$(reopen)" == 1 && "$(lanes)" == 0 && "$(grep -cxF -- "$LINE33" "$CRN_SENT")" == 1 ]] && [[ "$(g5 log -g --format=%H c-801-big --)" != *"$H5"* ]] \
+  && pass "35. the branch kept, the landed sha not in its reflog: the lane is found from its retired pushes.log, one re-open line" \
+  || { fail "35. branch kept: $(reopen) re-open, $(lanes) lane notes"; head -c 2000 "$CRN_SENT" | sed 's/^/    | /'; sed 's/^/    | /' "$T/out"; }
 rm "$T/spool/.retired/c-801.20200101T000000Z/lifetime/push-master/pushes.log"
 TO=c-900@other t5
 [[ "$(reopen)" == 0 ]] \
-  && pass "CONTROL i. no branch and no pushes.log: no re-open note, so 34 FAILS without it" \
-  || fail "CONTROL i. a re-open note without the pushes.log: 34 proves less"
+  && pass "CONTROL i. no pushes.log: no re-open note, so 34 and 35 FAIL without it" \
+  || fail "CONTROL i. a re-open note without the pushes.log: 34 and 35 prove less"
 
 if [[ $fails -eq 0 ]]; then
   echo "PASS: all report-ci-red-note.tst.sh assertions"

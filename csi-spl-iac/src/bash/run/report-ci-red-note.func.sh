@@ -34,8 +34,9 @@
 # @description the same excerpt and diff and one "Re-open:" line per exited
 # @description lane: its id, issue key and brief. The holder places a fix lane
 # @description on the same issue with do_spl_spawn_enqueue; nothing is spawned
-# @description here. A lane whose branch is gone is found from the pushes.log
-# @description of its retired spool dir.
+# @description here. An exited lane is also found from the pushes.log of its
+# @description retired spool dir: its branch may be gone, or kept with a reflog
+# @description that lacks the sha its commit landed under.
 # @description THE HIGH-WATER MARK: it never reads a run older than one it
 # @description already read. A re-run of the newest run leaves the finished
 # @description list while it runs (and may end cancelled), so the head falls
@@ -439,16 +440,17 @@ _crn_hits() {
 }
 
 # _crn_gone_shas <top> - "<sha>\t<agent id>" for every commit an exited lane
-# with no branch left put on master: the ranges of lifetime/push-master/
-# pushes.log in its retired spool dir (do_spl_push_master writes one per
-# landed push). Read for the notes only, never for the revert branch.
+# put on master: the ranges of lifetime/push-master/pushes.log in its retired
+# spool dir (do_spl_push_master writes one per landed push). Read with its
+# branch gone or kept: a push that rebases outside the branch lands a sha that
+# is not in the branch's reflog. For the notes only, never the revert branch.
 _crn_gone_shas() {
   local f id range
   for f in "${SPOOL_ROOT:-/var/spool-hub}"/.retired/*/lifetime/push-master/pushes.log; do
     [[ -r "$f" ]] || continue
     id="${f%/lifetime/*}"; id="${id##*/}"; id="${id%%.*}"
     [[ "$id" =~ ^[a-z]-[0-9]{3,}$ ]] || continue
-    [[ -z "$(git -C "$1" for-each-ref --count=1 "refs/heads/$id-*" 2>/dev/null)" ]] && _crn_exited "$id" || continue
+    _crn_exited "$id" || continue
     while read -r _ range; do
       [[ "$range" =~ ^[0-9a-f]{40}\.\.[0-9a-f]{40}$ ]] || continue
       git -C "$1" rev-list "$range" -- 2>/dev/null | sed "s/\$/\t$id/"

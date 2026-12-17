@@ -40,6 +40,11 @@ printf '%s\n' "\$*" >> "$T/gcloud.log"
 EOF
 chmod +x "$T/bin/gcloud"
 export PATH="$T/bin:$PATH"
+# The throwaway HOME hides the caller's safe.directory, so git refuses a
+# checkout owned by another user (a lane worktree). Trust this one tree, per
+# call, in the test and in the actions sourced below.
+repo_top=$(cd "$APP_ROOT" && pwd -P)
+git() { command git -c safe.directory="$repo_top" "$@"; }
 # shellcheck disable=SC1091
 source "$PROJ_ROOT/lib/bash/funcs/wine-box.func.sh"
 # shellcheck disable=SC1091
@@ -81,8 +86,8 @@ if ( DEST='' do_spl_wine_box_ansible_sync ) >/dev/null 2>&1; then fail "sync ran
 dest="$T/dest"
 mkdir -p "$dest"
 printf 'keep-me\n' >"$dest/README.en.md"
-( DEST="$dest" do_spl_wine_box_ansible_sync ) >/dev/null
-[[ ! -f "$dest/box-playbook.yaml" ]] && pass "sync defaults to DRY_RUN" || fail "sync copied on the default DRY_RUN"
+( DEST="$dest" do_spl_wine_box_ansible_sync ) >/dev/null; rc=$?
+[[ "$rc" == 0 && ! -f "$dest/box-playbook.yaml" ]] && pass "sync defaults to DRY_RUN" || fail "sync on the default DRY_RUN: rc=$rc, or it copied"
 pin=$(DEST="$dest" DRY_RUN=0 do_spl_wine_box_ansible_sync)
 [[ -f "$dest/box-playbook.yaml" && -f "$dest/inventory.example.ini" && -f "$dest/vars.example.yml" \
   && -f "$dest/roles/08_vnc/tasks/main.yml" ]] \

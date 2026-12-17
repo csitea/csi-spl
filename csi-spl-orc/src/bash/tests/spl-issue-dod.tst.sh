@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: do_spl_issue_dod (SPL-8208) writes the Definition of Done evidence
+# on an issue against a stub desk (no network): a block is appended when the
+# issue has none, a set line replaces its evidence, DOD_CLOSE=1 moves the
+# issue to done only when every line has evidence (else rc 3, no move), a dry
+# run writes nothing, and no DOD_* var at all is refused. Also the block parse
+# of scripts/issue-dod.py: a bare n/a is no evidence, `n/a (<why>)` is.
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+source "$TEST_DIR/test-lib.inc.sh"
+fails=0
+
+STUBS='spl_lane_issue_desk() { :; }
+spl_desk_issue_run() {
+  echo "$1 $3 ${4:-}" >>"$STUB_LOG"
+  case "$1" in
+    get) python3 -c "import json,sys; print(json.dumps({\"result\":{\"issue\":{\"description\":open(sys.argv[1]).read()}}}))" "$DESC" ;;
+    update) [[ "${4:-}" == --description-file ]] && cp "$5" "$DESC"; return 0 ;;
+  esac
+}
+do_check_deploy_lag() {
+  echo "lag $ENV $SHA $GRACE_MINUTES" >>"$STUB_LOG"
+  local v=current; [[ "$ENV" == prd && -n "${PRD_LAG:-}" ]] && v="$PRD_LAG"
+  echo "$ENV hub $v served=x sha=${SHA:0:8}"; echo "$ENV wui current served=x sha=${SHA:0:8}"
+  [[ "$v" == lagging ]] && return 3; return 0
+}
+'
+run() {
+  : >"$T/calls.log"
+  SNIPPET="${STUBS}do_spl_issue_dod" in_orc IN_ORC_RUN=spl-issue-dod ISSUE_REF=SPL-7 DESC="$T/desc" "$@" >"$T/o" 2>&1
+}
+
+# 1. no block yet: one is appended, AC set, the other five pending; no move
+printf 'Context / Why: x\n\nTraceability anchor: y\n' >"$T/desc"
+run DOD_AC='go test ok' DRY_RUN=0; rc=$?
+[ "$rc" = 0 ] && grep -qx -- '- AC verified: go test ok' "$T/desc" && [ "$(grep -c ': pending$' "$T/desc")" = 5 ] &&
+  grep -q '^Context / Why: x$' "$T/desc" && ! grep -q -- '--status' "$T/calls.log" &&
+  pass "1. a block is appended with the set line, the others pending, nothing moved" || fail "1. append (rc $rc): $(cat "$T/o") // $(cat "$T/desc")"
+
+# 2. DOD_CLOSE=1 with lines still pending: rc 3, names them, no move
+run DOD_REVIEW='R7 PASS g-1 msg aa' DOD_CLOSE=1 DRY_RUN=0; rc=$?
+[ "$rc" = 3 ] && grep -q 'GO given' "$T/o" && grep -q 'Deployed' "$T/o" && ! grep -q -- '--status' "$T/calls.log" &&
+  grep -qx -- '- Review passed: R7 PASS g-1 msg aa' "$T/desc" &&
+  pass "2. DOD_CLOSE=1 with pending lines: rc 3, the lines named, no move" || fail "2. pending close (rc $rc): $(cat "$T/o")"
+
+# 3. a bare n/a is no evidence; n/a with its reason is
+run DOD_GO=ok DOD_CHECKS='ci 1' DOD_TRACE='abc cites SPL-7' DOD_DEPLOY='n/a' DOD_CLOSE=1 DRY_RUN=0; rc=$?
+[ "$rc" = 3 ] && grep -q 'Deployed' "$T/o" && ! grep -q -- '--status' "$T/calls.log" &&
+  pass "3. a bare n/a is no evidence (rc 3)" || fail "3. bare n/a (rc $rc): $(cat "$T/o")"
+
+# 4. every line has evidence: done
+run DOD_DEPLOY='n/a (docs-only push, no deploy)' DOD_CLOSE=1 DRY_RUN=0; rc=$?
+[ "$rc" = 0 ] && grep -q '^update SPL-7 --status' "$T/calls.log" && [ "$(grep -c '^- ' "$T/desc")" = 6 ] &&
+  pass "4. every line has evidence: the issue moves to done; still one block of 6 lines" || fail "4. close (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
+
+# 5. dry run: prints the block, writes nothing
+cp "$T/desc" "$T/before"
+run DOD_AC='changed' DRY_RUN=1; rc=$?
+[ "$rc" = 0 ] && grep -qx -- '- AC verified: changed' "$T/o" && cmp -s "$T/desc" "$T/before" && ! grep -q '^update' "$T/calls.log" &&
+  pass "5. a dry run prints the new block and writes nothing" || fail "5. dry (rc $rc): $(cat "$T/o")"
+
+# 6. nothing to set: refused before any hub call
+run DRY_RUN=0; rc=$?
+[ "$rc" != 0 ] && grep -q 'DOD_AC' "$T/o" && [ ! -s "$T/calls.log" ] &&
+  pass "6. no DOD_* and no DOD_CLOSE: refused, no hub call" || fail "6. empty (rc $rc): $(cat "$T/o")"
+
+# 7. red control of the parse: the hub's line list and the script's agree
+go_lines="$(sed -n 's/^var dodLines = \[\]string{\(.*\)}$/\1/p' "$PROJ_ROOT/../csi-spl-api/src/go/spool-hub-api/internal/hub/issue_dod.go")"
+py_lines="$(python3 -I -c 'import ast, json, sys
+for n in ast.parse(open(sys.argv[1]).read()).body:
+    if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "LINES":
+        print(", ".join(json.dumps(x) for x in ast.literal_eval(n.value)))' "$PROJ_ROOT/src/bash/scripts/issue-dod.py")"
+[ -n "$go_lines" ] && [ "$go_lines" = "$py_lines" ] &&
+  pass "7. the hub (issue_dod.go) and issue-dod.py name the same lines in the same order" || fail "7. line lists differ: go '$go_lines' py '$py_lines'"
+
+# 8. DOD_DEPLOY_SHA: prd still lagging (or pending): rc 3, Deployed untouched, no move
+printf 'Definition of Done:\n- AC verified: a\n- Review passed: b\n- GO given: c\n- Checks green: d\n- Traceability complete: e\n- Deployed: pending\n' >"$T/desc"
+for v in lagging pending; do
+  run DOD_DEPLOY_SHA=1a2b3c4d5e6f7 DOD_CLOSE=1 PRD_LAG=$v DRY_RUN=0; rc=$?
+  [ "$rc" = 3 ] && grep -qx -- '- Deployed: pending' "$T/desc" && ! grep -q '^update' "$T/calls.log" &&
+    grep -q '^lag dev 1a2b3c4d5e6f7 0$' "$T/calls.log" && grep -q '^lag prd 1a2b3c4d5e6f7 0$' "$T/calls.log" &&
+    pass "8. prd $v: rc 3, the Deployed line stays pending, no move; both envs asked with no grace" || fail "8. prd $v (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
+done
+
+# 9. served on dev and prd: the Deployed line says so (+ DOD_DEPLOY), then done
+run DOD_DEPLOY_SHA=1a2b3c4d5e6f7 DOD_DEPLOY='docs csi-spl-doc/x.md' DOD_CLOSE=1 DRY_RUN=0; rc=$?
+[ "$rc" = 0 ] && grep -qx -- '- Deployed: 1a2b3c4d5e6f served on dev and prd (do_check_deploy_lag: current); docs csi-spl-doc/x.md' "$T/desc" &&
+  grep -q '^update SPL-7 --status' "$T/calls.log" &&
+  pass "9. served on dev and prd: the Deployed line names the sha and the check, the issue moves to done" || fail "9. served (rc $rc): $(cat "$T/o") // $(cat "$T/desc")"
+run DOD_DEPLOY_SHA='not-a-sha' DRY_RUN=0; rc=$?
+[ "$rc" = 1 ] && ! grep -q '^lag' "$T/calls.log" && pass "9b. a DOD_DEPLOY_SHA that is no sha is refused, no lag read" || fail "9b. bad sha (rc $rc): $(cat "$T/o")"
+
+# 10. parse edges: the same rows as the hub's TestDoDBlockParseEdges
+#     (issue_dod_parse_internal_test.go), run on issue-dod.py's own missing op
+dod10() {
+  printf 'Context / Why: x\n\n%s\n- AC verified: test ok\n- Review passed: PASS 1a2b\n- GO given: GO msg 5678\n- Checks green: CI 99\n- Traceability complete: sha 1a2b cites SPL-3\n%s\n%s' \
+    "${3:-Definition of Done:}" "${1:-}" "${2:-}" >"$T/d10"
+}
+edge10() { # NAME WANT (missing lines joined by ",", or noblock); the file is $T/d10
+  local got rc
+  got="$(python3 -I "$PROJ_ROOT/src/bash/scripts/issue-dod.py" missing "$T/d10" | paste -sd, -)"; rc=${PIPESTATUS[0]}
+  [ "$rc" = 2 ] && got=noblock
+  [ "$got" = "$2" ] && pass "10. parse edge: $1" || fail "10. parse edge: $1: missing '$got' (rc $rc), want '$2'"
+}
+dod10 '- Deployed: 1a2b served'; edge10 'exact' ''
+dod10 '- Deployedx: 1a2b'; edge10 'suffix neighbour of the name' 'Deployed'
+dod10 '- Not Deployed: 1a2b'; edge10 'prefix neighbour of the name' 'Deployed'
+dod10 '- [x] **Deployed**: 1a2b'; edge10 'checkbox and bold' ''
+dod10 '- Deployed: dev: current; prd: current'; edge10 'a colon inside the evidence' ''
+dod10 '- Deployed:'; edge10 'empty value' 'Deployed'
+dod10 '- Deployed: n/a'; edge10 'bare n/a' 'Deployed'
+dod10 '- Deployed: n/a (docs-only push, no deploy)'; edge10 'n/a with its why' ''
+dod10 '- Deployed: n/a docs only'; edge10 'n/a with no brackets' 'Deployed'
+dod10 '- Deployed: pending prd'; edge10 'placeholder word first' 'Deployed'
+dod10 '- Deployed: TBD.'; edge10 'placeholder with a stop' 'Deployed'
+dod10 '- Deployed: pendingless 1a2b'; edge10 'placeholder inside a word' ''
+dod10 '- Deployed: 1a2b'; sed -i 's/$/\r/' "$T/d10"; edge10 'crlf line ends' ''
+dod10 '- Deployed: 1a2b   '; edge10 'trailing spaces' ''
+dod10 '- Deployed: 1a2b' '' '## Definition of Done'; edge10 'markdown heading' ''
+dod10 '- Deployed: 1a2b' '' 'Definition of Done: see below'; edge10 'head with text after it is no head' 'noblock'
+dod10 '- Deployed: 1a2b' '' 'Our Definition of Done:'; edge10 'head inside a sentence is no head' 'noblock'
+dod10 '' $'\nlater:\n- Deployed: 1a2b'; edge10 'a line after the block ends is not read' 'Deployed'
+
+[ "$fails" = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

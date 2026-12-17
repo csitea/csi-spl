@@ -420,7 +420,13 @@ spl_icl_apply() {
           for s in ${shas//,/ }; do printf '%s\t%s\tmoved\n' "$key" "$s" >>"$dir/closed.tsv"; done
           printf '%s\tmoved\t%s\t%s\n' "$key" "$shas" "$detail"; moved=$((moved + 1))
         else
-          printf '%s\tfailed\t%s\tthe comment or the move failed (see the log)\n' "$key" "$shas"; failed=$((failed + 1))
+          s=$?
+          if (( s == 4 )); then  # SPL-8208: waits on its Definition of Done, never retried by this sha
+            for s in ${shas//,/ }; do printf '%s\t%s\tdod-wait\n' "$key" "$s" >>"$dir/closed.tsv"; done
+            printf '%s\tdod-wait\t%s\t%s\n' "$key" "$shas" "a Definition of Done line has no evidence"; noop=$((noop + 1))
+          else
+            printf '%s\tfailed\t%s\tthe comment or the move failed (see the log)\n' "$key" "$shas"; failed=$((failed + 1))
+          fi
         fi ;;
       retry)
         printf '%s\tfailed\t%s\t%s\n' "$key" "$shas" "$detail"; failed=$((failed + 1)) ;;
@@ -449,7 +455,7 @@ The newest: $subject
 
 Reopen it if it is not done: the same commit never closes it again."
     spl_desk_issue_run comment --ref "$key" --body "$body" >/dev/null || return 1
-    spl_desk_issue_run update --ref "$key" --status "done" >/dev/null
+    spl_icl_done "$key" "$shas" >/dev/null
     return
   fi
   for s in ${shas//,/ }; do lines+="- ${s:0:12}: $wui/releases/$s"$'\n'; done
@@ -460,8 +466,37 @@ The newest: $subject
 
 Reopen it if it is not done: the same commit never closes it again."
   spl_desk_issue_run comment --ref "$key" --body "$body" >/dev/null || return 1
-  ans="$(spl_desk_issue_run update --ref "$key" --status "done")" || return 1
+  ans="$(spl_icl_done "$key" "$shas")" || return
   spl_icl_keep_epic "$key" "$ans"
+}
+
+# spl_icl_done KEY SHAS -> the hub's answer to the move to done. An issue with
+# a Definition of Done block (SPL-8208) first gets its Traceability line from
+# the landed sha(s). A move the hub refuses for a line with no evidence
+# (dod_incomplete) returns 4 after one comment naming the lines: the issue
+# waits for the lane's evidence (do_spl_issue_dod DOD_CLOSE=1), not a retry.
+spl_icl_done() {
+  local key="$1" shas="$2" cur new err ans rc=0 s list=""
+  declare -F spl_issue_dod_desc >/dev/null || source "$PROJ_PATH/src/bash/run/spl-issue-dod.func.sh"
+  for s in ${shas//,/ }; do list+="${list:+, }${s:0:12}"; done
+  cur="$(mktemp)"; new="$(mktemp)"; err="$(mktemp)"
+  if spl_issue_dod_desc "$key" >"$cur" 2>/dev/null &&
+     python3 "$PROJ_PATH/src/bash/scripts/issue-dod.py" fill "$cur" --if-block \
+       "trace=$list cites $key, landed on ${ICL_WS_REF:-origin/master} (do_spl_issue_close_landed)" >"$new" &&
+     ! cmp -s "$cur" "$new"; then
+    spl_desk_issue_run update --ref "$key" --description-file "$new" >/dev/null ||
+      do_log "WARN $key: its Traceability line was not written"
+  fi
+  ans="$(spl_desk_issue_run update --ref "$key" --status "done" 2>"$err")" || rc=1
+  if (( rc )) && grep -q 'dod_incomplete' "$err"; then
+    spl_desk_issue_run comment --ref "$key" --body "Landed ($list), but it is NOT done yet: done waits on its Definition of Done (SPL-8208), $(grep -m1 -o 'missing: [^(]*' "$err" | sed 's/ *$//'). Write the evidence and close it: \`ISSUE_REF=$key DOD_AC=.. DOD_REVIEW=.. DOD_GO=.. DOD_CHECKS=.. DOD_DEPLOY_SHA=<sha> DOD_CLOSE=1 DRY_RUN=0 ./run -a do_spl_issue_dod\` (csi-spl-orc)." >/dev/null
+    rc=4
+  elif (( rc )); then
+    cat "$err" >&2
+  fi
+  rm -f "$cur" "$new" "$err"
+  (( rc == 0 )) && printf '%s\n' "$ans"
+  return $rc
 }
 
 # spl_icl_keep_epic KEY ANSWER: the move closed KEY's epic with it (SPL-1729:

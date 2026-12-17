@@ -23,7 +23,8 @@
 # @description wait lines print this box's own tag back as its name.
 # @description Per box (SPL-8302): with the land lock on (cnf env.prepush.land_concurrency 1 on <remote>/master),
 # @description the claims of each box tag form their own line, env.prepush.land_concurrency_by_box.<box> of them
-# @description at a time (1 for a box not listed); the lines of different boxes run side by side.
+# @description at a time (1 for a box not listed); the lines of different boxes run side by side. Every reader
+# @description (show, do_spl_push_master, the land train's wait) reads the lines from <remote>/master's cnf.
 # @param LAND_SLOT_CMD (optional) - show (default) | claim | release
 # @param LAND_SLOT_AGENT (optional) - claim: the lane, <id>@<box> (the box is hashed); default AGENT_ID@<this box>
 # @param LAND_SLOT_SEQ (optional) - release: the claim number, NNNNNN
@@ -295,9 +296,15 @@ _spl_land_slot_prune() {
 # LAND_SLOT_POLL_S (20); after LAND_SLOT_WAIT_MAX_S (14400) it goes on with a WARN.
 # A failed fetch keeps waiting (a blip never lets the push race the holder);
 # LAND_SLOT_FETCH_FAILS (5) failures in a row return 1: fail closed (R7 a-992 W2).
+# A caller that did not set LAND_SLOT_BOX_CAPS (the land train) gets the box
+# lines from <remote>/master here, as do_spl_land_slot and do_spl_push_master
+# do: every reader computes the same schedule (SPL-8302, R7 c-734 W1).
 _spl_land_slot_wait() {
   local dir="$1" remote="$2" me="$3" poll="${LAND_SLOT_POLL_S:-20}" max="${LAND_SLOT_WAIT_MAX_S:-14400}"
   local nf="${LAND_SLOT_FETCH_FAILS:-5}" t0 ahead last="" s a e fails=0
+  if [[ -z "${LAND_SLOT_BOX_CAPS+x}" ]]; then
+    local LAND_SLOT_BOX_CAPS; LAND_SLOT_BOX_CAPS="$(_spl_land_slot_box_caps "$dir" "$remote")"
+  fi
   [[ "$nf" =~ ^[1-9][0-9]*$ ]] || nf=5
   t0="$(date +%s)"
   while :; do

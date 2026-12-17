@@ -21,6 +21,11 @@
 #      RED CONTROL: SPL_LAND_LOCK_LIB=<spl-push-master.func.sh before SPL-8302>
 #      with SPL_LAND_SLOT_LIB=<spl-land-slot.func.sh before SPL-8302> -> 5
 #      FAILS (one check at a time).
+#   6. N > PUSH_RETRIES (R7 c-734 W2): the 3 lanes of the box again, with
+#      PUSH_RETRIES=1, their checks held on one base and released together:
+#      every lane lands, as each refusal by a moved master raises the tries
+#      while its claim holds. RED CONTROL: SPL_LAND_LOCK_LIB=<spl-push-master.func.sh
+#      before this fix> -> 1 PUSHED, 2 "GAVE-UP ... moved during each of 1 pushes".
 #   RED CONTROL: SPL_LAND_LOCK_LIB=<spl-push-master.func.sh before SPL-8236>
 #   -> 1, 2 and 3 FAIL (no _spl_push_master_land_conc; B never waits, its check
 #   runs while A's holds).
@@ -185,6 +190,20 @@ logged lane-a '3 of this box at a time' && pass "5. the claim line names the box
 touch "$T/release.lane-a" "$T/release.lane-b" "$T/release.lane-c"
 ok5=0; for l in lane-a lane-b lane-c; do v="$(verdict "$l" 120)"; grep -q '^PUSHED ' <<<"$v" && ok5=$((ok5 + 1)); done
 [ "$ok5" = 3 ] && pass "5. all 3 land" || fail "5. landed $ok5 of 3"
+
+# 6. N > PUSH_RETRIES (R7 c-734 W2): 3 lands of the box gate on one base, 1 try each by default
+rm -f "$T"/release.lane-* "$T"/worker.lane-*; : >"$T/hook.calls"
+for l in lane-a lane-b lane-c; do resync "$l"; commit "$l" "retry-${l#lane-}"; run "$l" PUSH_RETRIES=1 >/dev/null; done
+if wait_event 60 started && ! grep -q ' end ' "$T/hook.calls"; then
+  pass "6. setup: 3 checks of the box held at once on one base"
+else
+  fail "6. setup: $(cat "$T/hook.calls")"
+fi
+touch "$T/release.lane-a" "$T/release.lane-b" "$T/release.lane-c"
+ok6=0; v6=""; for l in lane-a lane-b lane-c; do v="$(verdict "$l" 120)"; v6+="$l: $(head -n 1 <<<"$v") | "; grep -q '^PUSHED ' <<<"$v" && ok6=$((ok6 + 1)); done
+[ "$ok6" = 3 ] && pass "6. PUSH_RETRIES=1, N=3: every lane lands (tries grow with the claims holding)" || fail "6. landed $ok6 of 3: $v6"
+grep -qs 'land lock: [0-9]* other claim(s) hold now; tries 1 -> ' "$T"/state-lane-*/log \
+  && pass "6. the log names the raised tries" || fail "6. no raised-tries line"
 
 echo "-- spl-land-lock.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

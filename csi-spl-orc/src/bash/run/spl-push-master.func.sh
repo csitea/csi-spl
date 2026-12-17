@@ -575,7 +575,7 @@ tries=$try"; return 0
     _spl_push_master_head_moved "$sha"
     _spl_push_master_moved "$out" || { _spl_push_master_end "$(_spl_push_master_failed "$sha" "$rc" "$out")" "$out"; return 1; }
     echo "$(date -u +%TZ) try $try/$max: $remote/$branch moved during the push; rebase and retry"
-    _spl_push_master_slot_moved "$remote" "$branch" "$sha" && max=$((max + PUSH_SLOT_AFTER))
+    _spl_push_master_slot_moved "$remote" "$branch" "$sha" && max=$((max + PUSH_SLOT_AFTER)); _spl_push_master_lock_retries "$remote" "$try"
   done
   _spl_push_master_end "GAVE-UP $remote/$branch moved during each of $max pushes" "$out"; return 1
 }
@@ -669,6 +669,27 @@ _spl_push_master_lock_claim() {
   fi
   local n; n="$(tr ' ' '\n' <<<"$LAND_SLOT_BOX_CAPS" | awk -F= -v b="${PUSH_LANE##*@}" '$1 == b { print $2 }')"
   echo "$(date -u +%TZ) land lock (land_concurrency 1, SPL-8236; ${n:-1} of this box at a time, SPL-8302): in line as land slot $PUSH_SLOT_SEQ"
+}
+
+# _spl_push_master_lock_retries <remote> <try> - after a refusal by a moved
+# master under the land lock (SPL-8302, R7 c-734 W2): N lands of a box gate on
+# one base and only one push wins each round, so the last of them needs N
+# tries; PUSH_RETRIES alone (4) gave up the 5th after a PASS gate. While this
+# lane's claim holds, it raises the worker's max (bash dynamic scope) to
+# <try> + 1 + the other claims holding now, every line: each of them may land
+# before it once more. Bounded by the claim's cap (LAND_SLOT_CAP_MIN): once
+# the claim ended, no more tries are added. Off the lock: nothing changes.
+_spl_push_master_lock_retries() {
+  [[ "${PUSH_LAND_CONC:-}" == 1 && -n "${PUSH_SLOT_SEQ:-}" ]] || return 0
+  _spl_land_slot_fetch "$PUSH_WT" "$1" || return 0
+  local others want
+  others="$(_spl_land_slot_rows "$PUSH_WT" | _spl_land_slot_schedule "$(_spl_land_slot_now)" | awk -v s="$PUSH_SLOT_SEQ" '
+    $5 != "holder" { next } $1 == s { mine = 1; next } { n++ } END { if (mine) print n + 0 }')"
+  [[ -n "$others" ]] || return 0
+  want=$(( $2 + 1 + others ))
+  (( want > max )) || return 0
+  echo "$(date -u +%TZ) land lock: $others other claim(s) hold now; tries $max -> $want while land slot $PUSH_SLOT_SEQ holds (SPL-8302)"
+  max="$want"
 }
 
 # _spl_push_master_slot_moved <remote> <branch> <sha> - counts a refusal by a

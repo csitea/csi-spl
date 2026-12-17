@@ -787,7 +787,14 @@ own line (SPL-8302, owner HUM-10 t1 feb11733, msgs eb8d2b60, 7f795690):
 the other two desk boxes 4 and 5; a box not listed 1), FIFO within the box,
 the boxes side by side. A key is the box tag the claims carry,
 `box-<first 8 hex of sha256(box name)>`, or a box name the repo may carry;
-`./run -a do_spl_land_slot` shows the schedule the same way. One fleet-wide
+`./run -a do_spl_land_slot` shows the schedule the same way, and so does
+the land train's wait (it reads the lines from `origin/master` when its
+caller set none): the train is one claim in its own box's line. N lands of
+a box that check one base land one per round, so a refusal by a moved
+master raises the push's tries (`PUSH_RETRIES`, 4) to the try + 1 + the
+other claims holding then, logged as `land lock: <k> other claim(s) hold
+now; tries <a> -> <b>`, while its own claim holds; after the claim's cap
+no more are added and it ends `GAVE-UP`. One fleet-wide
 line had made 1.8 landings an hour against 3.50 before it. Measured before it:
 one box ran 6 land pushes at once on 3 gate slots and landed none in 1 h 40
 min (2026-12-16); the why: [spec 206](../../specs/206-delivery-throughput/spec.md)

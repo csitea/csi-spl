@@ -39,6 +39,12 @@
 #      value skipped with a WARN), none when land_concurrency is 0. RED
 #      CONTROL: the one-line schedule (no caps) queues the 2nd..4th claim of
 #      the box and the other box's claims behind them.
+#  13. the land train's wait (R7 c-734 W1): _spl_land_slot_wait with no
+#      LAND_SLOT_BOX_CAPS set reads the box lines from origin/master's cnf, so
+#      the train (land-train@box-1.., behind x@box-2..) and
+#      do_spl_push_master's view agree: it holds, it does not wait; an empty
+#      LAND_SLOT_BOX_CAPS set by the caller (one line) is kept. RED CONTROL:
+#      the wait before the fix waits for 000001 of the other box.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -329,6 +335,22 @@ out="$(caps12)"
 [ "$(tail -n 1 <<<"$out")" = "per-box $TA=3 box-0123abcd=4" ] && grep -q "WARN land_concurrency_by_box.boxz '0'" <<<"$out" && grep -q "WARN land_concurrency_by_box.boxbad 'lots'" <<<"$out" \
   && pass "12. caps from origin/master's cnf: a box name hashed ($TA), a tag kept, 0 and 'lots' skipped with a WARN, another section's map ignored" || fail "12. caps: $out"
 [ -z "$(caps12 LAND_CONCURRENCY=0)" ] && pass "12. land_concurrency 0: no caps (one line)" || fail "12. caps off: $(caps12 LAND_CONCURRENCY=0)"
+
+# 13. the land train's wait reads the box lines too (R7 c-734 W1)
+rows13="$(printf '%s\n' '000001 100 600 x@box-22222222 -' '000002 101 600 land-train@box-11111111 -')"
+wait13() {
+  SNIPPET='_spl_land_slot_fetch() { :; }; _spl_land_slot_rows() { printf "%s\n" "$ROWS"; }
+    _spl_land_slot_wait "$WT" origin land-train@box-11111111' in_orc WT="$C12" ROWS="$rows13" LAND_SLOT_NOW=120 \
+    LAND_SLOT_POLL_S=0 LAND_SLOT_WAIT_MAX_S=0 "$@" 2>&1
+}
+pm13="$(SNIPPET='_spl_land_slot_rows() { printf "%s\n" "$ROWS"; }; cd "$WT" && PUSH_WT="$WT" PUSH_LANE=land-train@box-11111111 &&
+  _spl_push_master_lock_on origin master && _spl_land_slot_ahead "$WT" "$PUSH_LANE" 120' in_orc WT="$C12" ROWS="$rows13" 2>/dev/null)"; rc=$?
+out="$(wait13)"
+[ "$rc" -eq 0 ] && [ -z "$pm13" ] && ! grep -q 'waiting for the land slot' <<<"$out" \
+  && pass "13. the train's wait (no caps set) and do_spl_push_master's view agree: the train holds its own box's place, never waits on another box's 000001" \
+  || fail "13. train view: '$out' | push-master view (rc $rc): '$pm13'"
+out="$(wait13 LAND_SLOT_BOX_CAPS=)"
+grep -q 'waiting for the land slot 000001' <<<"$out" && pass "13. a caller that sets the one line (LAND_SLOT_BOX_CAPS empty) keeps it" || fail "13. set empty: $out"
 
 echo "-- spl-land-slot.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

@@ -684,7 +684,13 @@ at once: sat 3, the other two desk boxes 4 and 5 (the top of each of the
 owner's ranges), a box not listed 1; the lines of different boxes run side
 by side. The cost is reason 2 above: a land on one box can make a parallel
 land check stale, which is then refused, rebased and checked again; the cap
-keeps a box's own load (reasons 1 and 3) at what it can carry.
+keeps a box's own load (reasons 1 and 3) at what it can carry. N lands of a
+box that check one base land one per round, so the last needs N tries: each
+refusal by a moved master raises the push's tries (`PUSH_RETRIES`, 4) to
+the try + 1 + the other claims holding then, in every line, while its own
+claim holds; once its claim reached its cap (60 min) no more are added and
+it ends `GAVE-UP` (SPL-8302, R7 c-734 W2: before it, the 5th of 5 lands of
+one box gave up after a PASS gate).
 
 The two settings (cnf `env.prepush`, SPL-8236):
 
@@ -698,9 +704,15 @@ The lock is the land slot's git ref, not a hub lease: every box already
 shares origin, a land needs it anyway, and the claim, the FIFO order, the
 cap and the release exist and are tested (`spl-land-slot.tst.sh`). Its value
 is read from origin/master's cnf, so every box follows the one on master and
-every reader computes the same per-box schedule from the claims.
-It replaces SPL-7958's "git is the lock" (2026-12-14) for lands on master;
-F3's train, when it lands, is the one holder of that line for its N lanes.
+every reader computes the same per-box schedule from the claims:
+`do_spl_land_slot`, `do_spl_push_master` and the land train, whose wait
+(`_spl_land_slot_wait`) reads the box lines itself when its caller set none
+(SPL-8302, R7 c-734 W1).
+It replaces SPL-7958's "git is the lock" (2026-12-14) for lands on master.
+F3's train, when it lands, claims as `land-train@<its box tag>`: one claim
+in its own box's line, taking one of that box's N places and waiting only on
+claims of that box ahead of it; the lines of the other boxes land beside it,
+and a moved master rebuilds the train (`LAND_TRAIN_RETRIES`).
 
 ## 4. The build rows
 

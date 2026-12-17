@@ -17,9 +17,10 @@
 #        another id on the same folder, is in tmux (every lane when tmux
 #        lists no pane), or a process other than the tick's has the folder
 #        (or a folder under it) as its cwd or the id as its SPOOL_AGENT_ID
-#        (under this SPOOL_ROOT), read as the tick's user and as the
-#        folder's owner (each sees only its own processes; the owner's
-#        unreadable: one PERM line). A pane lost in a tmux restart leaves
+#        (under this SPOOL_ROOT), read as the tick's user, the folder's
+#        owner and the box's agent user (box.env SPOOL_AGENT_USER; each
+#        sees only its own processes, R7 r9 N1: a tick run as the owner
+#        sees no agent's; one unreadable: one PERM line). A pane lost in a tmux restart leaves
 #        its agent running (R7 r8 W2). SPL-8296: seven review rounds found a
 #        change of the agent's lost while the tick rebased, aborted or reset
 #        in a live agent's tree (holder ruling, send-back r8), so it writes
@@ -140,11 +141,17 @@ me="$(id -un)"
 # git's messages are matched below: English, whatever the box's locale.
 export GIT_OPTIONAL_LOCKS=0 LC_ALL=C
 
+# as_user USER CMD...: CMD as USER, directly when that is the tick's user.
+as_user() {
+  local u="$1"; shift
+  if [ "$u" = "$me" ]; then "$@"; else sudo -n -u "$u" "$@"; fi
+}
+
 # as_owner DIR CMD...: CMD as the OS user that owns DIR (SPL-8296).
 as_owner() {
   local o; o="$(stat -c %U "$1")" || return 1
   shift
-  if [ "$o" = "$me" ]; then "$@"; else sudo -n -u "$o" "$@"; fi
+  as_user "$o" "$@"
 }
 
 # where the throwaway worktrees go, resolved: git records a worktree by its
@@ -186,10 +193,11 @@ procs_of() {
 }
 
 # alive ID RUNDIR -> rc 0 its agent may be alive (read now: the registry, the
-# tmux panes, the processes), 1 gone, 2 the owner's processes could not be
-# read (why, on stdout).
+# tmux panes, the processes of the tick's user, the folder's owner and the
+# box's agent user), 1 gone, 2 some user's processes could not be read (why,
+# on stdout).
 alive() {
-  local id="$1" d="$2" panes pane o out
+  local id="$1" d="$2" panes pane o u out
   panes="$(panes_now)"
   [ -n "$panes" ] || return 0
   while IFS= read -r pane; do
@@ -198,14 +206,15 @@ alive() {
              END { for (i in pane) if (i == id || dir[i] == d) print pane[i] }' "$R/registry.tsv")
   [ -z "$(procs_of "$d" "$id" "$R" "$$")" ] || return 0
   o="$(stat -c %U "$d")" || { echo "its folder's owner is unknown"; return 2; }
-  [ "$o" != "$me" ] || return 1
-  # shellcheck disable=SC2016 # the owner's shell expands them
-  if ! out="$(as_owner "$d" bash -c "$(declare -f procs_of)"'; procs_of "$@" && echo ok' _ "$d" "$id" "$R" "$$" 2>&1)" ||
-     [ "$(tail -1 <<<"$out")" != ok ]; then
-    echo "its processes could not be read as $o: $(head -1 <<<"$out")"; return 2
-  fi
-  [ "$out" != ok ] || return 1
-  return 0
+  for u in $(printf '%s\n' "$o" "${SPOOL_AGENT_USER:-}" | awk -v me="$me" 'NF && $0 != me && !s[$0]++'); do
+    # shellcheck disable=SC2016 # that user's shell expands them
+    if ! out="$(as_user "$u" bash -c "$(declare -f procs_of)"'; procs_of "$@" && echo ok' _ "$d" "$id" "$R" "$$" 2>&1)" ||
+       [ "$(tail -1 <<<"$out")" != ok ]; then
+      echo "its processes could not be read as $u: $(head -1 <<<"$out")"; return 2
+    fi
+    [ "$out" = ok ] || return 0
+  done
+  return 1
 }
 
 # live_lanes -> "<ID>\t<rundir>\t<alive>" per worker lane with a folder
@@ -533,7 +542,7 @@ rebase_lane() {
     line="$(move_lane "$id" "$d" "$old" "$ref" "$new" "$3")" || rc=$?
     echo "$line"
     case "$rc" in
-      4) remember "$id" "$key" 4 move "$line" ;;
+      4) [[ "$line" == *"its processes could not be read"* ]] || remember "$id" "$key" 4 move "$line" ;;
       2) [[ "$line" != "SKIP $id an ignored file is in the way"* ]] || remember "$id" "$key" 2 move "$line" ;;
     esac
     return "$rc"

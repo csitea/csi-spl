@@ -197,7 +197,7 @@ for id in c-054 c-055 c-056 c-057; do
   git -C "$W/$id" fetch -q --all; h0[$id]="$(git -C "$W/$id" rev-parse HEAD)"; s0[$id]="$(git -C "$W/$id" status --porcelain)"
 done
 : >"$SENT"
-out="$(PATH="$B:$PATH" LANE_REBASE_NOW=$((t0 + 900)) bash "$R" 2>&1)"; rc=$?
+out="$(SPOOL_AGENT_USER=lane-agent PATH="$B:$PATH" LANE_REBASE_NOW=$((t0 + 900)) bash "$R" 2>&1)"; rc=$?
 eq "a tick over other owners' lanes exits 0" 0 "$rc"
 has "another owner's clean lane is rebased" "REBASED c-054 ${h0[c-054]:0:10}.." "$out"
 check "c-054 now holds origin/master" git -C "$W/c-054" merge-base --is-ancestor origin/master HEAD
@@ -208,7 +208,11 @@ has "its move ran as its owner, by reset --keep" "lane-owner env LC_ALL=C GIT_RE
 has "its fetch ran as its owner" "lane-owner env GIT_TERMINAL_PROMPT=0 git -C $W/c-054 fetch" "$(cat "$SUDOLOG")"
 has "the rebased commit was read as its owner (R7 r8 W1)" "lane-owner env LC_ALL=C GIT_EDITOR=true GIT_TERMINAL_PROMPT=0 git -C $LANE_REBASE_TMPDIR/lane-rebase." "$(grep -- " rev-parse --verify -q HEAD" "$SUDOLOG")"
 has "its owner's processes were read as its owner (R7 r8 W2)" "lane-owner bash -c procs_of" "$(cat "$SUDOLOG")"
-hasnt "the tick's own lanes run without sudo" "$W/c-056 " "$(cat "$SUDOLOG")"
+hasnt "the tick's own lanes run git without sudo" "$W/c-056 " "$(grep -v ' procs_of ' "$SUDOLOG")"
+# (a sudo log entry is many lines: the function, then its arguments; the
+# tick's own lane is sudo'd only to the agent user)
+has "the box's agent user's processes are read too (R7 r9 N1)" "lane-agent bash -c procs_of" "$(cat "$SUDOLOG")"
+has "for the tick's own lanes too" "echo ok _ $W/c-056 c-056 " "$(cat "$SUDOLOG")"
 has "a refused sudo reads PERM: its owner's processes are unknown" "PERM c-055 its processes could not be read as no-sudo-user: sudo: a password is required (its agent may be alive: not rebased, nothing written)" "$out"
 has "a directory the owner may not write reads PERM, before any write" "PERM c-056 move to the rebased commit as $(id -un): $W/c-056/sub is not writable (not moved, nothing written)" "$out"
 hasnt "a permission failure is never a CONFLICT" "CONFLICT" "$out"
@@ -377,6 +381,12 @@ out="$(PATH="$RB:$PATH" LANE_REBASE_NOW=$((t0 + 2400)) bash "$R" 2>&1)"
 has "the next tick rebases the lane" "REBASED c-095 ${h95:0:10}.." "$out"
 eq "and swept the gone tick's folder" "" "$(ls -A "$LANE_REBASE_TMPDIR")"
 eq "and its worktree entry" "" "$(git -C "$W/c-095" worktree list | sed 1d)"
+# R7 r9 N1: the box's agent user's processes cannot be read: never moved
+commit "$T_TMP/seed" f.txt three && g -C "$T_TMP/seed" push -q origin master && git -C "$W/c-095" fetch -q --all
+h95="$(git -C "$W/c-095" rev-parse HEAD)"
+out="$(SPOOL_AGENT_USER=no-sudo-user PATH="$B:$PATH" LANE_REBASE_NOW=$((t0 + 2700)) bash "$R" 2>&1)"
+has "an agent user whose processes cannot be read reads PERM" "PERM c-095 its processes could not be read as no-sudo-user: sudo: a password is required (its agent may be alive: not rebased, nothing written)" "$out"
+eq "and the lane is where it was" "$h95" "$(git -C "$W/c-095" rev-parse HEAD)"
 eq "a bad cadence is refused" 64 "$(LANE_REBASE_EVERY_MIN=x bash "$R" >/dev/null 2>&1; echo $?)"
 eq "a bad argument is refused" 64 "$(bash "$R" --now >/dev/null 2>&1; echo $?)"
 t_done

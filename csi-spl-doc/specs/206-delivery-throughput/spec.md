@@ -608,10 +608,12 @@ the other boxes' in-flight branches.
   pane); or a process other than the tick's has the folder, or a folder
   under it, as its cwd, or the lane's id as its `SPOOL_AGENT_ID` under this
   `SPOOL_ROOT`. A pane lost in a tmux restart leaves its agent running, so
-  the pane alone does not say gone. Processes are read as the tick's user
-  and as the folder's owner (each sees only its own); when the owner's
-  cannot be read, one `PERM <lane> its processes could not be read as
-  <owner>` line and nothing written. Read once per lane, and again right
+  the pane alone does not say gone. Processes are read as the tick's user,
+  the folder's owner and the box's agent user (box.env `SPOOL_AGENT_USER`;
+  each sees only its own, so a tick run as the owner still sees the agents,
+  R7 r9 N1); when one user's cannot be read, one `PERM <lane> its processes
+  could not be read as <user>` line and nothing written, and that PERM is
+  not remembered: the next tick reads again. Read once per lane, and again right
   before the move: an agent restored while the tick replayed its lane
   stops the move (`SKIP <lane> its agent is alive again`).
 - **Why only lanes whose agent is gone** (SPL-8296, the dispatch holder's

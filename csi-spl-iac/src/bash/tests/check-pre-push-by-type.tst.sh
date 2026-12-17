@@ -18,6 +18,10 @@
 #      CONTROL: an orc .sh -> no scope, the always-run default + bash-cleancode
 #   6. _pp_is_shell: a no-extension file with a bash shebang is shell, a .py
 #      or a no-extension text file is not, a deleted no-extension file is
+#   7. only the commits select (owner HUM-10 2026-12-17: "commits - meaning
+#      the commits which are targeted to mergge into the master"): a
+#      .sh-only commit with an untracked .py and an uncommitted .tf edit
+#      plans no python check and no iac (RED on master: lint-py and iac)
 #   PLAN mode (1-5 plan) returns before any part runs; 5 then drives the real
 #   orc part on a stub map, runner and bash-cleancode. PP_FUNC=<file> runs the
 #   cases on another copy of the gate (the red control:
@@ -66,7 +70,8 @@ do_check_dist_hygiene() { return 0; }
 export APP_PATH="$R"
 # shellcheck source=../run/check-pre-push.func.sh
 . "$FUNC"
-# the lint, cross and feature parts have their own suites
+# the lint, cross and feature parts have their own suites (case 7 keeps the real lint plan)
+eval "$(declare -f _ppl_plan | sed '1s/^_ppl_plan/_ppl_plan_real/')"
 _ppl_plan() { _PPL_SELECTED=""; }
 
 lane() {  # <name> <path>...
@@ -144,6 +149,18 @@ if declare -F _pp_is_shell >/dev/null; then
 else
   fail "6. _pp_is_shell" "not defined"
 fi
+
+# 7. the working tree never selects a check
+lane c7 csi-spl-orc/src/bash/run/x-act.func.sh
+echo 'print(1)' >"$R/csi-spl-orc/src/bash/scripts/new.py"
+echo 'edit' >>"$R/csi-spl-iac/src/terraform/030-x/main.tf"
+_ppl_plan() { _ppl_plan_real "$@"; }
+p="$(plan)"
+hasnt "7. an uncommitted .tf selects no iac" iac "$(parts "$p")"
+hasnt "7. an untracked .py selects no lint-py" lint-py "$(parts "$p")"
+has "7. ... the committed .sh still selects orc" orc "$(parts "$p")"
+_ppl_plan() { _PPL_SELECTED=""; }
+git -C "$R" checkout -q -- . && rm -f "$R/csi-spl-orc/src/bash/scripts/new.py"
 
 echo "-- $(basename "$0"): $fails failed"
 [ "$fails" -eq 0 ]

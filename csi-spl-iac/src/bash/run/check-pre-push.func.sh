@@ -536,24 +536,23 @@ _pp_label() {  # <part>
   esac
 }
 
-# What this push would carry: commits ahead of the base, plus staged, unstaged
-# and untracked working-tree changes (so it is useful before a commit too).
-# Returns 1 when the base ref is unknown, or when ANY of the four git listings
-# fails (a base with no merge base: "fatal: no merge base", SPL-7810 R7 W1; an
-# unreadable blob under "diff HEAD" or "--cached": exit 128, R7 send-back 2), so
-# the caller can widen to FULL; an empty list then never reads as "touches
-# nothing". Each git call runs on its own and its status is checked, so this
-# does not lean on the caller's pipefail; git's stderr is kept for the log.
+# What this push would carry: the files of its own commits, base...HEAD (from
+# the merge-base, so commits other lanes landed never count). Only the commits
+# that go to master select a check (SPL-8313, owner HUM-10 2026-12-17:
+# "commits - meaning the commits which are targeted to mergge into the
+# master"): a staged, unstaged or untracked file selects nothing (before, the
+# working tree counted too). Returns 1 when the base ref is unknown or the
+# listing fails (a base with no merge base: "fatal: no merge base", SPL-7810
+# R7 W1), so the caller can widen to FULL; an empty list then never reads as
+# "touches nothing". The git status is checked here, so this does not lean on
+# the caller's pipefail; git's stderr is kept for the log.
 # --no-renames: a rename lists its OLD path too, as a delete + add would, so a
 # migration moved out of its dir is still selected (SPL-5409).
 _pp_changed() {  # <tree> <base>
-  local tree="$1" base="$2" ahead wt idx untracked
+  local tree="$1" base="$2" ahead
   git -C "$tree" rev-parse --verify -q "$base^{commit}" >/dev/null 2>&1 || return 1
   ahead="$(git -C "$tree" diff --name-only --no-renames "$base"...HEAD)" || return 1
-  wt="$(git -C "$tree" diff --name-only --no-renames HEAD)" || return 1
-  idx="$(git -C "$tree" diff --name-only --no-renames --cached)" || return 1
-  untracked="$(git -C "$tree" ls-files --others --exclude-standard)" || return 1
-  printf '%s\n' "$ahead" "$wt" "$idx" "$untracked" | sed '/^$/d' | sort -u
+  printf '%s\n' "$ahead" | sed '/^$/d' | sort -u
 }
 
 # Does a changed file fall under one of a part's paths?
@@ -1206,7 +1205,8 @@ _pp_part_orc() {  # <tree>
     echo "pre-push orc: the trunk re-check runs only the files that failed on your tree: $_PP_BASE_ONLY"
     envv+=(ORC_TEST_BASE="$base" ORC_TEST_FILES="$files" ORC_TEST_ALWAYS=) args=(--changed)
   elif [[ "${_PP_TIER:-fast}" != full ]]; then
-    [[ "$1" != "$_PP_TOP" ]] && { files="$(_pp_changed "$_PP_TOP" "$base")" || files=""; }
+    # the map's own default adds the working tree: hand it the commits' files
+    files="$(_pp_changed "$_PP_TOP" "$base")" || files=""
     envv+=(ORC_TEST_BASE="$base" ORC_TEST_FN_SCOPE=1) args=(--changed)
     # selected only by the outside map or an orc doc a test names (no orc
     # code changed): only the tests that read those files run, not the

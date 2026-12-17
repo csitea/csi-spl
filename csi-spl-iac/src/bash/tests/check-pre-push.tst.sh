@@ -66,6 +66,9 @@ plan() {  # extra changed files staged relative to base, via env before call
     do_check_pre_push 2>/dev/null | sed -n 's/^PRE_PUSH_PLAN mode=[a-z]* tier=[a-z]* parts=//p'
 }
 has()   { case " $1 " in *" $2 "*) return 0 ;; *) return 1 ;; esac; }
+# plan with the working tree committed (only the commits select, SPL-8313); the
+# files stay in the working tree after, as before
+cplan() { git -C "$T" add -A; git -C "$T" commit -qm wt; plan; git -C "$T" reset -q --soft HEAD~1; git -C "$T" reset -q; }
 reset_tree() { git -C "$T" checkout -q -- . 2>/dev/null; git -C "$T" clean -fdq >/dev/null 2>&1; }
 
 # 1. FULL -> every gated part
@@ -113,31 +116,35 @@ p="$(PP_BASE=origin/does-not-exist plan)"
 { has "$p" api && has "$p" wui && has "$p" iac; } \
   && pass "7. FAST unknown-base widens to FULL" || fail "7. FAST unknown-base widens to FULL" "$p"
 
-# 8. an UNTRACKED new file still selects its tree
+# 8. only the commits select (SPL-8313, owner HUM-10 2026-12-17: "commits -
+#    meaning the commits which are targeted to mergge into the master"): an
+#    UNTRACKED new file selects nothing; committed, it selects its tree
 mkdir -p "$T/csi-spl-api"; echo a >"$T/csi-spl-api/new.go"
 p="$(plan)"
-has "$p" api && pass "8. an untracked api file selects api" || fail "8. an untracked api file selects api" "$p"
+! has "$p" api && pass "8. an untracked api file selects no api" || fail "8. an untracked api file selects no api" "$p"
+p="$(cplan)"
+has "$p" api && pass "8. ... committed, it selects api" || fail "8. committed api file selects api" "$p"
 rm -f "$T/csi-spl-api/new.go"
 
 # 8b. spec 111 T004: a blog post (or the check itself) selects the blog part;
 #     a doc outside csi-spl-doc/blog does not, and FULL carries it
 mkdir -p "$T/csi-spl-doc/blog/posts/en"; echo a >"$T/csi-spl-doc/blog/posts/en/2026-10-09-x.md"
-p="$(plan)"
+p="$(cplan)"
 { has "$p" blog && ! has "$p" iac && ! has "$p" api; } \
   && pass "8b. a post under csi-spl-doc/blog selects the blog part" || fail "8b. a post selects blog" "$p"
 rm -rf "$T/csi-spl-doc"
 mkdir -p "$T/csi-spl-orc/src/bash/run"; echo a >"$T/csi-spl-orc/src/bash/run/spl-blog-check.func.sh"
-p="$(plan)"
+p="$(cplan)"
 has "$p" blog && pass "8b. a change to spl-blog-check.func.sh selects the blog part" || fail "8b. the check selects blog" "$p"
 rm -f "$T/csi-spl-orc/src/bash/run/spl-blog-check.func.sh"
-p="$(plan)"
+p="$(cplan)"
 ! has "$p" blog && pass "8b. no blog path: no blog part" || fail "8b. no blog path" "$p"
 p="$(PP_MODE=full plan)"
 has "$p" blog && pass "8b. FULL carries the blog part" || fail "8b. FULL carries blog" "$p"
 
 # 8c. r5-07: an orc-only change selects the orc part, and only it
 mkdir -p "$T/csi-spl-orc/src/bash/run"; echo a >"$T/csi-spl-orc/src/bash/run/x.func.sh"
-p="$(plan)"
+p="$(cplan)"
 { has "$p" orc && ! has "$p" iac && ! has "$p" api && ! has "$p" wui; } \
   && pass "8c. FAST orc-only -> hygiene+orc" || fail "8c. FAST orc-only -> hygiene+orc" "$p"
 rm -f "$T/csi-spl-orc/src/bash/run/x.func.sh"
@@ -152,17 +159,17 @@ git -C "$T" add -A; git -C "$T" commit -qm orc-map; git -C "$T" branch -f base
 git -C "$T" commit -q --allow-empty -m head
 mkdir -p "$T/csi-spl-iac/src/terraform/030-cloud-run-hub" "$T/csi-spl-iac/src/terraform/099-other"
 echo a >"$T/csi-spl-iac/src/terraform/030-cloud-run-hub/03-runtime-sa.tf"
-p="$(plan)"
+p="$(cplan)"
 { has "$p" orc && has "$p" iac && ! has "$p" api && ! has "$p" wui && ! has "$p" orc-features; } \
   && pass "8d. part: a step-030 tf change -> orc + iac" || fail "8d. part: a step-030 tf change -> orc + iac" "$p"
 rm -rf "$T/csi-spl-iac/src/terraform/030-cloud-run-hub"
 echo a >"$T/csi-spl-iac/src/terraform/099-other/main.tf"
-p="$(plan)"
+p="$(cplan)"
 { has "$p" iac && ! has "$p" orc; } \
   && pass "8d. CONTROL: a tf step no orc test reads -> iac, not orc" || fail "8d. a tf step no orc test reads -> iac, not orc" "$p"
 rm -rf "$T/csi-spl-iac/src/terraform"
 mkdir -p "$T/csi-spl-orc/src/bash/scripts"; echo a >"$T/csi-spl-orc/src/bash/scripts/tf-030-import-existing-cloud-run.sh"
-p="$(plan)"
+p="$(cplan)"
 { has "$p" orc && ! has "$p" iac; } \
   && pass "8d. ctrl: an orc-only change -> orc" || fail "8d. ctrl: an orc-only change -> orc" "$p"
 rm -rf "$T/csi-spl-orc/src/bash/scripts"
@@ -258,6 +265,7 @@ mkdir -p "$OR/csi-spl-orc/src/bash/run"
 printf '%s\n' 'd="$(dirname "$0")/../run"' '! grep -rqw EAGER "$d" 2>/dev/null' >"$OD/eager.tst.sh"
 git -C "$OR" add -A; git -C "$OR" commit -qm eager; git -C "$OR" branch -f trunk
 echo 'zzz_new_fn() { :; }' >"$OR/csi-spl-orc/src/bash/run/zzz-new.func.sh"
+git -C "$OR" add -A; git -C "$OR" commit -qm zzz  # only commits select (SPL-8313)
 ORC_TEST_ALWAYS=eager.tst.sh orc && pass "12. full plan: the always-run list passes" || fail "12. full plan: the always-run list passes" "$(cat "$O/out")"
 grep -q 'falls back to every file' "$O/out" && pass "12. ... the map answered full" || fail "12. ... the map answered full" "$(cat "$O/out")"
 grep -q 'still runs the always-run list: eager.tst.sh' "$O/out" && pass "12. ... it says it runs the always-run list" || fail "12. ... says always-run" "$(cat "$O/out")"
@@ -265,6 +273,7 @@ grep -q 'changed-only: run eager.tst.sh' "$O/out" && pass "12. ... it ran eager.
 grep -qE 'ran-unrelated|=== foo.tst.sh' "$O/out" && fail "12. CONTROL: only the always-run list runs" "$(cat "$O/out")" \
   || pass "12. CONTROL: only the always-run list ran"
 echo 'zzz_new_fn() { :; } # EAGER' >"$OR/csi-spl-orc/src/bash/run/zzz-new.func.sh"
+git -C "$OR" commit -qam zzz-eager
 ORC_TEST_ALWAYS=eager.tst.sh orc && fail "12. full plan: a planted eager red FAILS the part" "$(cat "$O/out")" || pass "12. full plan: a planted eager red fails the part"
 ORC_TEST_ALWAYS='' orc && pass "12. full plan, empty always-run list: passes" || fail "12. full plan, empty always-run list: passes" "$(cat "$O/out")"
 grep -q 'always-run list (ORC_TEST_ALWAYS) is empty' "$O/out" && ! grep -q '^=== ' "$O/out" \

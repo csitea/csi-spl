@@ -36,8 +36,12 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
 ### 1.1 Scope and verdict cache
 
 - **Scope** is this push's own commits: `origin/master...HEAD` (from the
-  merge-base), plus the working tree. Commits other lanes landed on trunk
-  never select a part, before or after the rebase.
+  merge-base), and only them (SPL-8313, owner HUM-10 2026-12-17: "commits -
+  meaning the commits which are targeted to mergge into the master"). A
+  staged, unstaged or untracked file selects no part and no lint part
+  (before, the working tree counted too); the orc map is handed the same
+  list. Commits other lanes landed on trunk never select a part, before or
+  after the rebase. Test: `check-pre-push-by-type.tst.sh` case 7.
 - **The blog part** (spec 111 4.4) runs when the push touches
   `csi-spl-doc/blog/` or the check itself: `do_spl_blog_check` (csi-spl-orc)
   on the post files this push adds or changes, plus the commit shape of

@@ -15,7 +15,8 @@
 #   5b. auto + a store change on a branch with NO merge base with the base
 #      -> tier=full; _pp_changed rc 1, never an empty "touches nothing" list
 #      (R7 W1, RED on 06d014aa8a: the diff failed, the list was empty, fast)
-#   5c. each of the 4 git listings of _pp_changed forced to fail (exit 128,
+#   5c. the one git listing of _pp_changed (base...HEAD; SPL-8313 dropped the
+#      three working-tree listings) forced to fail (exit 128,
 #      a PATH wrapper) on a staged store change -> _pp_changed rc 1, tier=full
 #      (send-back 2, RED on 2c06361bfd: "diff HEAD" and "--cached" failing gave
 #      rc 0; with pipefail off, ls-files failing did too)
@@ -109,15 +110,15 @@ printf '#!/usr/bin/env bash\ncase " $* " in *"$PP_FAIL_GIT"*) echo "fatal: force
 lane orc csi-spl-orc/src/bash/run/x.func.sh
 mkdir -p "$R/csi-spl-api/src/go/spool-hub-api/internal/store"; echo s >"$R/csi-spl-api/src/go/spool-hub-api/internal/store/s.go"
 git -C "$R" add csi-spl-api/src/go/spool-hub-api/internal/store/s.go
-for pat in "--no-renames base...HEAD " "--no-renames HEAD " "--no-renames --cached " "ls-files --others "; do
-  for po in pipefail nopipefail; do
-    rc="$( [[ $po == nopipefail ]] && set +o pipefail
-           PATH="$T/fakebin:$PATH" PP_FAIL_GIT="$pat" _pp_changed "$R" base >/dev/null 2>&1; echo $? )"
-    eq "5c. git '${pat% }' fails ($po) -> _pp_changed rc 1" 1 "$rc"
-  done
-  eq "5c. git '${pat% }' fails -> tier=full" full \
-    "$(tier_of "$(PATH="$T/fakebin:$PATH" PP_FAIL_GIT="$pat" plan PRE_PUSH_TIER=auto)")"
+# the one git call _pp_changed makes: the commits going to master
+pat="--no-renames base...HEAD "
+for po in pipefail nopipefail; do
+  rc="$( [[ $po == nopipefail ]] && set +o pipefail
+         PATH="$T/fakebin:$PATH" PP_FAIL_GIT="$pat" _pp_changed "$R" base >/dev/null 2>&1; echo $? )"
+  eq "5c. git '${pat% }' fails ($po) -> _pp_changed rc 1" 1 "$rc"
 done
+eq "5c. git '${pat% }' fails -> tier=full" full \
+  "$(tier_of "$(PATH="$T/fakebin:$PATH" PP_FAIL_GIT="$pat" plan PRE_PUSH_TIER=auto)")"
 eq "5c. (control) no forced failure -> _pp_changed rc 0" 0 "$(_pp_changed "$R" base >/dev/null 2>&1; echo $?)"
 git -C "$R" reset -q; rm -rf "$R/csi-spl-api"
 lane orc csi-spl-orc/src/bash/run/x.func.sh

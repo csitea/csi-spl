@@ -5220,7 +5220,12 @@
       "freed": "Resurse eliberate: {done} din {total}",
       "lanes_closed": "Linii închise: {done} din {total}",
       "closed": "Închis: {done} din {total}",
-      "discarded": "Eliminate: {done} din {total}"
+      "discarded": "Eliminate: {done} din {total}",
+      "pause": "Pauză",
+      "resume": "Reia",
+      "paused": "Puse pe pauză: {done} din {total}",
+      "resumed": "Reluate: {done} din {total}",
+      "skipped": "({count} omise)"
     }
   },
   "multicast": {

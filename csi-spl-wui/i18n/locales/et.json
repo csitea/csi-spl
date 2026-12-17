@@ -5220,7 +5220,12 @@
       "freed": "Vabastatud ressursid: {done} / {total}",
       "lanes_closed": "Suletud rajad: {done} / {total}",
       "closed": "Suletud: {done} / {total}",
-      "discarded": "Äravisatud: {done} / {total}"
+      "discarded": "Äravisatud: {done} / {total}",
+      "pause": "Peata",
+      "resume": "Jätka",
+      "paused": "Peatatud: {done}/{total}",
+      "resumed": "Jätkatud: {done}/{total}",
+      "skipped": "({count} vahele jäetud)"
     }
   },
   "multicast": {

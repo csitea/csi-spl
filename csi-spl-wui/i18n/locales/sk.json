@@ -5220,7 +5220,12 @@
       "freed": "Uvoľnené zdroje: {done} z {total}",
       "lanes_closed": "Zatvorené linky: {done} z {total}",
       "closed": "Zatvorené: {done} z {total}",
-      "discarded": "Zahodené: {done} z {total}"
+      "discarded": "Zahodené: {done} z {total}",
+      "pause": "Pozastaviť",
+      "resume": "Obnoviť",
+      "paused": "Pozastavené: {done} z {total}",
+      "resumed": "Obnovené: {done} z {total}",
+      "skipped": "(Preskočené: {count})"
     }
   },
   "multicast": {

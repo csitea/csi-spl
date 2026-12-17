@@ -5220,7 +5220,12 @@
       "freed": "Звільнено ресурсів: {done} з {total}",
       "lanes_closed": "Закрито ліній: {done} з {total}",
       "closed": "Закрито: {done} з {total}",
-      "discarded": "Відхилено: {done} з {total}"
+      "discarded": "Відхилено: {done} з {total}",
+      "pause": "Призупинити",
+      "resume": "Відновити",
+      "paused": "Призупинено: {done} з {total}",
+      "resumed": "Відновлено: {done} з {total}",
+      "skipped": "(Пропущено: {count})"
     }
   },
   "multicast": {

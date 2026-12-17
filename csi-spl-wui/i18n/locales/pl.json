@@ -5220,7 +5220,12 @@
       "freed": "Zwolnione zasoby: {done} z {total}",
       "lanes_closed": "Zamknięte linie: {done} z {total}",
       "closed": "Zamknięto: {done} z {total}",
-      "discarded": "Odrzucono: {done} z {total}"
+      "discarded": "Odrzucono: {done} z {total}",
+      "pause": "Wstrzymaj",
+      "resume": "Wznów",
+      "paused": "Wstrzymano: {done} z {total}",
+      "resumed": "Wznowiono: {done} z {total}",
+      "skipped": "(Pominięto: {count})"
     }
   },
   "multicast": {

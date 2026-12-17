@@ -8,7 +8,7 @@
     :key="notice.id"
     icon="check"
     testid="topic-bulk-toast"
-    :text="t(notice.key, { done: notice.done, total: notice.total, count: notice.done })"
+    :text="t(notice.key, { done: notice.done, total: notice.total, count: notice.done }) + (notice.skipped ? ' ' + t('topic_select.bulk.skipped', { count: notice.skipped }) : '')"
     :show-undo="false"
     :close-label="t('common.close')"
     :duration="TOPIC_BULK_TOAST_MS"

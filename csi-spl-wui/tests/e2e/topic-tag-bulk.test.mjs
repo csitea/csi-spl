@@ -16,6 +16,11 @@
 //      confirm with the count, and both cards leave the list at once
 //   A  Archive: both cards leave the list at once
 //   D  Delete asks first; Cancel keeps both; confirmed, both cards leave
+//   Z  SPL-8280 (owner csitea 410b14d2, msg 998212aa): Pause, after Archive,
+//      pauses both: "Paused: 2 of 2", both cards show the Paused badge;
+//      ticked again the button reads Resume and resumes both; with one of
+//      the two paused it reads Pause, pauses the other and counts the
+//      paused one as skipped
 //   P  a phone (390): the header's tick puts the bar in row 2, the tag
 //      title stays, the first card does not move, no sideways scroll;
 //      Multicast opens with both
@@ -36,7 +41,7 @@ import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
 const CH_A = 's196-bulk-a'
 const CH_B = 's196-bulk-b'
-const ACTS = ['multicast', 'archive', 'copy-link', 'delete', 'ai', 'free']
+const ACTS = ['multicast', 'archive', 'pause', 'copy-link', 'delete', 'ai', 'free']
 const BAR = '[data-test=topic-select-bar]'
 /* the mock doctree's saved state: the status check prompt doc (as topic-select-bulk.test.mjs) */
 const STATUS_DOC = '5a7c0c1e-0000-4000-8000-000000000002'
@@ -228,6 +233,29 @@ async function archive(p) {
   ok('A: both cards leave the tag listing', await left(p, ts))
 }
 
+const badged = (p, t) => p.evaluate((sel) => [...document.querySelectorAll(`${sel} [data-testid=paused-badge]`)].some((e) => e.getClientRects().length), card(t))
+const badges = (p, ts, on) => until(p, ({ sels, on }) => sels.every((s) => [...document.querySelectorAll(`${s} [data-testid=paused-badge]`)].some((e) => e.getClientRects().length) === on), { sels: ts.map(card), on }, 6000)
+const pauseLabel = (p) => p.evaluate((sel) => document.querySelector(sel)?.getAttribute('aria-label') || '', act('pause'))
+const tickAll = async (p) => await click(p, '[data-test=feed-header] [data-test=topic-select-listed]') && await until(p, (BAR) => document.querySelector(BAR)?.getAttribute('data-count') === '2', BAR, 4000)
+
+async function pause(p) {
+  const ts = await seedTicked(p, 'tb-pause')
+  ok('Z: the button reads Pause while the topics are live', await pauseLabel(p) === 'Pause', await pauseLabel(p))
+  await click(p, act('pause'))
+  ok('Z: Pause says "Paused: 2 of 2"', await barGone(p) && await toastIs(p, 'Paused: 2 of 2'), { bar: await bar(p), toast: await toast(p) })
+  ok('Z: both cards show the Paused badge', await badges(p, ts, true), [await badged(p, ts[0]), await badged(p, ts[1])])
+  ok('Z: ticked again, the button reads Resume', await tickAll(p) && await until(p, (sel) => document.querySelector(sel)?.getAttribute('aria-label') === 'Resume', act('pause'), 4000), await pauseLabel(p))
+  await click(p, act('pause'))
+  ok('Z: Resume says "Resumed: 2 of 2", both badges go', await barGone(p) && await toastIs(p, 'Resumed: 2 of 2') && await badges(p, ts, false), { toast: await toast(p), b: [await badged(p, ts[0]), await badged(p, ts[1])] })
+  await p.hover(card(ts[0]))
+  await click(p, `${card(ts[0])} [data-test=topic-select-hit]`)
+  await click(p, act('pause'))
+  ok('Z: one topic ticked and paused: "Paused: 1 of 1"', await barGone(p) && await toastIs(p, 'Paused: 1 of 1') && await badges(p, [ts[0]], true), await toast(p))
+  ok('Z: one of two paused, the button reads Pause', await tickAll(p) && await pauseLabel(p) === 'Pause', await pauseLabel(p))
+  await click(p, act('pause'))
+  ok('Z: it pauses the other and counts the paused one skipped', await barGone(p) && await toastIs(p, 'Paused: 1 of 2 (1 skipped)') && await badges(p, ts, true), await toast(p))
+}
+
 async function remove(p) {
   const ts = await seedTicked(p, 'tb-delete')
   await click(p, act('delete'))
@@ -271,6 +299,7 @@ async function desktop(browser, base) {
   await aiActions(p)
   await freeUp(p)
   await archive(p)
+  await pause(p)
   await remove(p)
   ok('desktop: no page errors', errors.length === 0, errors)
   await p.close()
@@ -286,6 +315,7 @@ async function phone(browser, base) {
   ok('P: the bar is the header\'s second row; the tag title stays', await p.evaluate((BAR) => Boolean(document.querySelector(`[data-test=feed-header] ${BAR}`)) && document.querySelector('[data-test=feed-header] h2')?.textContent.trim() === '#tb-phone', BAR))
   ok('P: the cards do not move', Math.abs((await top()) - before) <= 1, { before, after: await top() })
   ok('P: no sideways scroll', await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+  ok('P: Pause is in the bar (SPL-8280)', await p.evaluate((sel) => Boolean(document.querySelector(sel)), act('pause')))
   await click(p, act('multicast'))
   await until(p, () => document.querySelectorAll('[data-test=multicast-target]').length === 2, null, 6000)
   const got = await dialogTargets(p)

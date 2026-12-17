@@ -30,8 +30,8 @@ export type TopicSelectAction = {
   run: (selection: TopicPick[]) => unknown
 }
 
-/** The bar's result line, as on issues: how many of how many, and the titles that failed. */
-export type TopicSelectResult = { done: number, total: number, failed: string[] }
+/** The bar's result line, as on issues: how many of how many, and the titles that failed; `skipped` = left as they were (SPL-8280 Pause). */
+export type TopicSelectResult = { done: number, total: number, failed: string[], skipped?: number }
 
 /** A topic list that pages: "Select all N matching" loads its pages to the end (7.1.6, as on issues). */
 export type TopicSelectMatcher = { more: () => boolean, load: () => Promise<void> }

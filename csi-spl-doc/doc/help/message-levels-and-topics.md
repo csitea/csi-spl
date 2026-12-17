@@ -233,6 +233,14 @@ once (**Multicast**).
   with an `×` (**Clear selection**), before you type and while you type, on a
   phone too. One tap on `×` clears the selection and keeps your text: the send
   then goes where the page says (a reply to the open topic, or a new topic).
+- **Pause**: clicking **Pause** in the selection bar, next to **Archive**,
+  pauses the agents of every selected topic, as the open topic's **Pause
+  agents** button does, in a channel's topic list and in a tag listing. When
+  every selected topic is already paused, the button reads **Resume** and
+  resumes them. A topic the single button would not offer (the lobby, an
+  archived topic, one already paused, or one whose archive setting does not
+  allow you) is left as it is and counted as skipped, never as a failure;
+  each topic you paused shows the **Paused** badge.
 - **Free up**: clicking **Free up** in the selection bar opens a menu with
   **Free up resources**, **Close lanes**, **Close** and **Discard**, the topic
   card menu's four actions. **Close** and **Discard** ask once, naming how many

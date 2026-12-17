@@ -55,6 +55,7 @@ import type { TopicPick, TopicSelectAction } from '~/stores/topicSelect'
 import type { AiPrompt } from '~/utils/msg-ai-actions.mjs'
 import { bulkFreeDoneKey, closeDoneKey } from '~/utils/topic-free-notice.mjs'
 import { confirmTopicClose, type TopicCloseAct } from '~/composables/useTopicCloseAsk'
+import { useTopicBulkPause } from '~/composables/useTopicBulkPause'
 
 /** What the Delete confirm answered: delete, archive instead, or cancel (null). */
 export type TopicBulkDeleteAnswer = 'delete' | 'archive' | null
@@ -140,6 +141,8 @@ export function useTopicBulkActions() {
   }
 
   registerAction({ id: 'archive', icon: 'archive', labelKey: 'topic_select.bulk.archive', local: true, run: () => each('topic_select.bulk.archived', archiveOne) })
+  /* SPL-8280: Pause (Resume while every ticked topic is paused), after Archive */
+  registerAction(useTopicBulkPause(api))
   registerAction({ id: 'copy-link', icon: 'copy', labelKey: 'topic_select.bulk.copy_link', local: true, run: (sel) => copyLinks(sel) })
   registerAction({ id: 'delete', icon: 'delete', labelKey: 'topic_select.bulk.delete', local: true, run: () => bulkDelete() })
   registerAction(useTopicBulkAi(api, each, () => store.count))

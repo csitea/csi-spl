@@ -27,7 +27,11 @@
      AI actions opens the menu of the seven.
      SPL-7064 (spec 186 7.1.9): Free up, last, opens Free up resources,
      Close lanes, Close and Discard (TopicBulkFreeMenu.vue); the bar mounts
-     the Close / Discard confirm it asks (TopicCloseConfirm.vue). -->
+     the Close / Discard confirm it asks (TopicCloseConfirm.vue).
+     SPL-8280 (owner HUM-10, csitea 410b14d2, msg 998212aa): Pause, after
+     Archive, pauses the agents of every ticked topic (Resume when all are
+     paused; useTopicBulkPause.ts); the topics it leaves as they were are
+     counted on the result line. -->
 <template>
   <component :is="inRow ? 'div' : 'header'" class="topic-select" :class="inRow ? 'topic-select--row' : 'feed-header'" role="toolbar" :aria-label="t('topic_select.label')" data-test="topic-select-bar" :data-count="store.count" :data-channels="store.channels">
     <span v-if="channelPage" class="topic-select__list"><LazyTopicListControl /></span>
@@ -72,6 +76,7 @@
       <p v-if="store.progress" class="topic-select__note muted" role="status" data-test="topic-select-progress">{{ t('issues_bulk.progress', { done: store.progress.done, total: store.progress.total }) }}</p>
       <p v-else-if="store.result" class="topic-select__note" :class="{ 'issues-error': store.result.failed.length }" role="status" data-test="topic-select-result">
         <span>{{ t('issues_bulk.result_ok', { done: store.result.done, total: store.result.total }) }}</span>
+        <span v-if="store.result.skipped" data-test="topic-select-skipped">{{ ' ' + t('topic_select.bulk.skipped', { count: store.result.skipped }) }}</span>
         <span v-if="store.result.failed.length">{{ ' ' + t('issues_bulk.result_failed', { count: store.result.failed.length, keys: store.result.failed.join(', ') }) }}</span>
       </p>
     </div>

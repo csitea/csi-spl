@@ -5220,7 +5220,12 @@
       "freed": "Vapautetut resurssit: {done} / {total}",
       "lanes_closed": "Suljetut kaistat: {done} / {total}",
       "closed": "Suljettu: {done} / {total}",
-      "discarded": "Hylätty: {done} / {total}"
+      "discarded": "Hylätty: {done} / {total}",
+      "pause": "Tauota",
+      "resume": "Jatka",
+      "paused": "Tauotettu: {done}/{total}",
+      "resumed": "Jatkettu: {done}/{total}",
+      "skipped": "({count} ohitettu)"
     }
   },
   "multicast": {

@@ -5220,7 +5220,12 @@
       "freed": "Ослобођени ресурси: {done} од {total}",
       "lanes_closed": "Затворене линије: {done} од {total}",
       "closed": "Затворено: {done} од {total}",
-      "discarded": "Одбачено: {done} од {total}"
+      "discarded": "Одбачено: {done} од {total}",
+      "pause": "Паузирај",
+      "resume": "Настави",
+      "paused": "Паузирано: {done} од {total}",
+      "resumed": "Настављено: {done} од {total}",
+      "skipped": "(Прескочено: {count})"
     }
   },
   "multicast": {

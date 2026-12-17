@@ -5220,7 +5220,12 @@
       "freed": "Frigjorda resurser: {done} av {total}",
       "lanes_closed": "Stängda banor: {done} av {total}",
       "closed": "Avslutat: {done} av {total}",
-      "discarded": "Kasserad: {done} av {total}"
+      "discarded": "Kasserad: {done} av {total}",
+      "pause": "Pausa",
+      "resume": "Återuppta",
+      "paused": "Pausade: {done} av {total}",
+      "resumed": "Återupptagna: {done} av {total}",
+      "skipped": "({count} hoppades över)"
     }
   },
   "multicast": {

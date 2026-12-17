@@ -5220,7 +5220,12 @@
       "freed": "משאבים ששוחררו: {done} מתוך {total}",
       "lanes_closed": "נתיבים שנסגרו: {done} מתוך {total}",
       "closed": "סגור: {done} מתוך {total}",
-      "discarded": "נזרק: {done} מתוך {total}"
+      "discarded": "נזרק: {done} מתוך {total}",
+      "pause": "השהיה",
+      "resume": "חידוש",
+      "paused": "הושהו: {done} מתוך {total}",
+      "resumed": "חודשו: {done} מתוך {total}",
+      "skipped": "({count} דולגו)"
     }
   },
   "multicast": {

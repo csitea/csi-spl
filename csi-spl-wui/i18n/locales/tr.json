@@ -5220,7 +5220,12 @@
       "freed": "Serbest bırakılan kaynaklar: {done} / {total}",
       "lanes_closed": "Kapatılan hatlar: {done} / {total}",
       "closed": "Kapatıldı: {done} / {total}",
-      "discarded": "Atılan: {done} / {total}"
+      "discarded": "Atılan: {done} / {total}",
+      "pause": "Duraklat",
+      "resume": "Sürdür",
+      "paused": "Duraklatıldı: {done}/{total}",
+      "resumed": "Sürdürüldü: {done}/{total}",
+      "skipped": "({count} atlandı)"
     }
   },
   "multicast": {

@@ -5220,7 +5220,12 @@
       "freed": "Αποδεσμεύτηκαν πόροι: {done} από {total}",
       "lanes_closed": "Γραμμές που έκλεισαν: {done} από {total}",
       "closed": "Κλειστά: {done} από {total}",
-      "discarded": "Απορρίφθηκαν: {done} από {total}"
+      "discarded": "Απορρίφθηκαν: {done} από {total}",
+      "pause": "Παύση",
+      "resume": "Συνέχιση",
+      "paused": "Σε παύση: {done} από {total}",
+      "resumed": "Συνεχίστηκαν: {done} από {total}",
+      "skipped": "({count} παραλείφθηκαν)"
     }
   },
   "multicast": {

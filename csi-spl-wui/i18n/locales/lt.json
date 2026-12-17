@@ -5220,7 +5220,12 @@
       "freed": "Atlaisvinta išteklių: {done} iš {total}",
       "lanes_closed": "Uždaryta linijų: {done} iš {total}",
       "closed": "Uždaryta: {done} iš {total}",
-      "discarded": "Atmesta: {done} iš {total}"
+      "discarded": "Atmesta: {done} iš {total}",
+      "pause": "Pristabdyti",
+      "resume": "Tęsti",
+      "paused": "Pristabdyta: {done} iš {total}",
+      "resumed": "Atnaujinta: {done} iš {total}",
+      "skipped": "(Praleista: {count})"
     }
   },
   "multicast": {

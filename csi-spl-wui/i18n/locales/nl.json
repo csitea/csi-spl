@@ -5220,7 +5220,12 @@
       "freed": "Middelen vrijgemaakt: {done} van {total}",
       "lanes_closed": "Banen gesloten: {done} van {total}",
       "closed": "Gesloten: {done} van {total}",
-      "discarded": "Verworpen: {done} van {total}"
+      "discarded": "Verworpen: {done} van {total}",
+      "pause": "Pauzeren",
+      "resume": "Hervatten",
+      "paused": "Gepauzeerd: {done} van {total}",
+      "resumed": "Hervat: {done} van {total}",
+      "skipped": "({count} overgeslagen)"
     }
   },
   "multicast": {

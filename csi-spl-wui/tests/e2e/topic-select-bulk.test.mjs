@@ -125,7 +125,7 @@ async function copyLinks(d, base) {
   await d.waitForSelector(card(ts[1].msg_id), { visible: true, timeout: 10000 })
   ok('B: the header tick selects the 2 topics', await tickAll(d, 2), await bar(d))
   const b = await bar(d)
-  ok('B: the bar reads Multicast, Archive, Copy link, Delete, AI actions, Free up', JSON.stringify(b?.acts) === JSON.stringify(['multicast', 'archive', 'copy-link', 'delete', 'ai', 'free']), b)
+  ok('B: the bar reads Multicast, Archive, Pause, Copy link, Delete, AI actions, Free up', JSON.stringify(b?.acts) === JSON.stringify(['multicast', 'archive', 'pause', 'copy-link', 'delete', 'ai', 'free']), b)
   await act(d, 'copy-link').catch(() => {})
   ok('C: Copy link empties the selection (no bar)', await until(d, () => !document.querySelector('[data-test=topic-select-bar]'), null, 4000), await bar(d))
   const clip = await d.evaluate(() => navigator.clipboard.readText()).catch((e) => `ERR ${e}`)

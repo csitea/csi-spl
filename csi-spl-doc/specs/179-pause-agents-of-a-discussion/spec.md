@@ -301,6 +301,7 @@ Because `from_id` is `@HUM-<n>` in the body and WUI's `@HUM-<n>` chip resolver r
 2. **Pause button when unpaused**:
    - `LazyTopicPauseControl` in `TopicPane.vue` row 2 (`topic-head__row2`, beside `LazyTopicPriorityChooser`) renders a compact **Pause agents** button for authorized viewers; topic card menu (`topic-menu.mjs` + `msg-menu.mjs`) includes **Pause agents** / **Resume agents** for all viewers (disabled with `feed.msg_menu.why.pause` hint when unauthorized, keeping uniform menu shape per `CLE-77891`).
    - All user-visible strings are added to `csi-spl-wui/i18n/locales/en.json` and translated in all 18 other locale files (`i18n-parity.test.mjs`, `i18n-untranslated.test.mjs`, `i18n-no-raw-text.test.mjs`), authored/checked by an `agy` lane per the fleet language rule.
+3. **Bulk Pause in the topic selection bar** (SPL-8280; owner HUM-10, csitea 410b14d2, msg 998212aa: "add the pause topic button in this view"): `TopicSelectBar.vue` offers **Pause** after Archive, in the channel and the tag view (`composables/useTopicBulkPause.ts`): the PUT above once per ticked topic, no reason; **Resume** (DELETE) while every ticked topic is paused. The lobby task, an archived topic, one already in the wanted state and one `mayPauseTopic` refuses are skipped and counted, never failures (`bulkPauseSkip`, `utils/topic-pause.mjs`).
 
 ---
 

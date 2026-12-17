@@ -5220,7 +5220,12 @@
       "freed": "Resources freed: {done} of {total}",
       "lanes_closed": "Lanes closed: {done} of {total}",
       "closed": "Closed: {done} of {total}",
-      "discarded": "Discarded: {done} of {total}"
+      "discarded": "Discarded: {done} of {total}",
+      "pause": "Pause",
+      "resume": "Resume",
+      "paused": "Paused: {done} of {total}",
+      "resumed": "Resumed: {done} of {total}",
+      "skipped": "({count} skipped)"
     }
   },
   "multicast": {

@@ -61,6 +61,47 @@ export function pauseOffered(taskId, lobbyTaskId, archivedAt) {
 }
 
 /**
+ * SPL-8280 (owner HUM-10, csitea 410b14d2, msg 998212aa): the selection
+ * bar's Pause (or Resume) skips a ticked topic the single button would not
+ * offer, and counts it, never as a failure: the lobby task, an archived
+ * topic (R7 W1, W2), a topic already in the wanted state, and one the
+ * archive setting does not let the viewer pause (3.1). '' = act on it.
+ *
+ * @param {{ taskId: string, lobbyTaskId: string, archivedAt: unknown, paused: boolean, allowed: boolean, pausing: boolean }} t
+ * @returns {'' | 'lobby_task' | 'topic_archived' | 'no_task' | 'paused' | 'live' | 'not_allowed'}
+ */
+export function bulkPauseSkip(t) {
+  if (!t.taskId) return 'no_task'
+  const refused = pauseRefusal(t.taskId, t.lobbyTaskId, t.archivedAt)
+  if (refused) return refused
+  if (Boolean(t.paused) === Boolean(t.pausing)) return t.pausing ? 'paused' : 'live'
+  return t.allowed ? '' : 'not_allowed'
+}
+
+/**
+ * The bar's button: Resume when every ticked topic is known paused, else
+ * Pause (SPL-8280). `paused` holds one flag per ticked topic.
+ *
+ * @param {boolean[]} paused
+ * @returns {'pause' | 'resume'}
+ */
+export function bulkPauseMode(paused) {
+  return Array.isArray(paused) && paused.length > 0 && paused.every(Boolean) ? 'resume' : 'pause'
+}
+
+/**
+ * A hub refusal the bar counts as a skip, not a failure: the lobby task or
+ * an archived topic the client did not know of (409, as pauseRefusal).
+ *
+ * @param {unknown} err
+ * @returns {boolean}
+ */
+export function bulkPauseSkipError(err) {
+  const code = err && typeof err === 'object' ? String(/** @type {{ token?: unknown }} */ (err).token || '') : ''
+  return code === 'lobby_task' || code === 'topic_archived'
+}
+
+/**
  * The card menu's pause entry for a topic card (desktop list; the phone
  * sheet is measured to fit whole, there the header's control does it):
  * Pause agents while live, Resume agents while paused. A viewer the policy

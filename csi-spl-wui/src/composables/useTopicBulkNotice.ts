@@ -6,8 +6,8 @@
  */
 import { ref } from 'vue'
 
-/** The snackbar's line: an i18n key and its numbers. */
-export type TopicBulkNotice = { id: number, key: string, done: number, total: number }
+/** The snackbar's line: an i18n key and its numbers; `skipped` = topics the run left as they were (SPL-8280 Pause). */
+export type TopicBulkNotice = { id: number, key: string, done: number, total: number, skipped?: number }
 
 const notice = ref<TopicBulkNotice | null>(null)
 let seq = 0
@@ -15,7 +15,7 @@ let seq = 0
 export function useTopicBulkNotice() {
   return {
     notice,
-    tell(key: string, done: number, total: number) { notice.value = { id: ++seq, key, done, total } },
+    tell(key: string, done: number, total: number, skipped = 0) { notice.value = { id: ++seq, key, done, total, skipped } },
     dismiss() { notice.value = null },
   }
 }

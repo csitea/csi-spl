@@ -5220,7 +5220,12 @@
       "freed": "Atbrīvoti resursi: {done} no {total}",
       "lanes_closed": "Aizvērtas līnijas: {done} no {total}",
       "closed": "Slēgts: {done} no {total}",
-      "discarded": "Izmests: {done} no {total}"
+      "discarded": "Izmests: {done} no {total}",
+      "pause": "Apturēt",
+      "resume": "Atsākt",
+      "paused": "Apturētas: {done} no {total}",
+      "resumed": "Atsāktas: {done} no {total}",
+      "skipped": "(Izlaistas: {count})"
     }
   },
   "multicast": {

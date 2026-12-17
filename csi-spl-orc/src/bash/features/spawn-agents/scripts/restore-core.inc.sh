@@ -63,6 +63,8 @@ _RS_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 . "$_RS_DIR/../lib/model-guard.inc.sh"
 # shellcheck source=../lib/lane-mem.inc.sh
 . "$_RS_DIR/../lib/lane-mem.inc.sh"
+# shellcheck source=../lib/seat-tree.inc.sh
+. "$_RS_DIR/../lib/seat-tree.inc.sh"
 
 _rs_fail() { echo "ERROR: $*" >&2; [ "${RESTORE_PRINT:-0}" = 1 ] && exit 1; exec env HISTSIZE=-1 HISTFILESIZE=-1 BASHOPTS=histappend bash --norc; }
 
@@ -220,9 +222,15 @@ _rs_kick_flag() {  # SID -> prints the kick flag and a space, or nothing
   return 0
 }
 
+# An agent runs only in a tmux window (SPL-8341): no pane, no restore.
+_rs_need_window() {
+  local why
+  [ "${RESTORE_PRINT:-0}" = 1 ] || why="$(seat_need_window)" || _rs_fail "$why"
+}
+
 restore_main() {
   local title="${1:-}" rundir="${2:-}" sid="${3:-}" arg4="${4:-}" bin_var bin branch kick="" kick_esc kick_file display cur args cmd stub pane sock pane_env fresh=""
-  SPOOL_ENV_NO_BINS=0 spool_env_resolve
+  SPOOL_ENV_NO_BINS=0 spool_env_resolve; _rs_need_window
   spool_valid_id "$title" 2>/dev/null || _rs_fail "TITLE '${title}' is not an agent id (e.g. ${RESTORE_ID_PREFIX:-${RESTORE_KIND:0:1}}-07)"
   [ -n "$rundir" ] && [ -d "$rundir" ] || _rs_fail "RUNDIR '${rundir}' does not exist - the session cannot be restored in place; spawn it again"
   [ "$sid" = - ] && [ "${RESTORE_SID_FRESH:-0}" = 1 ] && { sid=""; fresh=1; }

@@ -113,11 +113,12 @@ EOF
 cat >"$T/stub/remote-bin/faketmux" <<'EOF'
 #!/usr/bin/env bash
 echo "tmux $*" >>"$STUB_LOG"
-case "$1" in list-sessions) echo '1 $0' ;; new-window) echo '%88' ;; esac
+case "$1" in list-sessions) echo '1 $0' ;; new-window) echo '%88' ;; list-panes) [[ -e "$FAKE_NO_PANE" ]] || echo '%88|1' ;; esac
 EOF
 printf '#!/bin/sh\necho "close $*" >>"$STUB_LOG"\nexit 3\n' >"$T/stub/close"
 printf '#!/bin/sh\necho "retire RETIRE_WORKTREE=$RETIRE_WORKTREE $*" >>"$STUB_LOG"\n' >"$T/stub/retire"
 chmod +x "$T/stub/"* "$T/stub/remote-bin/"*
+cp "${BASH_SOURCE[0]%/*}/../features/spawn-agents/lib/"{seat-tree,proc-owner}.inc.sh "$T/fs/lib/"
 cat >"$T/fs/lib/spool-env.inc.sh" <<'EOF'
 spool_env_resolve() { SPOOL_ROOT="${SPOOL_ROOT:-/nonexistent}"; }
 spool_tmux_argv() { SPOOL_TM=(faketmux); }

@@ -10,6 +10,12 @@
 #   psi_cpu_some_max  its PSI cpu "some" avg60 at most this (0 = not judged);
 #   psi_mem_some_max  the same for memory. Judged only when the sample carries
 #                     psi_cpu_some_avg60 / psi_mem_some_avg60 (none does yet)
+# The idle is the lesser of 100 - cpu_pct and 100 - load5 * 100 / cpus: cpu_pct
+# is taken over every core of /proc/stat, cpus is the sampler's own count, so on
+# a box whose agents are capped to fewer cores (32 capped to 25) cpu_pct alone
+# tops out near 78 and reads 22 points too idle; load5 over the sample's cpus
+# does not (deb blocker 174f5e35). A box past its overflow mark is never the
+# room pick, as it is never a band pick.
 # Of the boxes with room the one with the most CPU idle is picked; the per-core
 # lane cap (lanes_per_core) is not the limit any more; max_lanes stays a hard
 # cap. A sample with no cpu_pct or no mem_avail_kb is unknown for that floor:
@@ -55,9 +61,10 @@ spl_box_room_jq() {
     def gbs: if . == null then "unknown" else "\(. * 10 | floor / 10) GB" end;
     def room_mark($rm; $seat; $b; $r):
       if $rm == null or .miss then . else
-        . + {idle: (if $r.cpu_pct == null then null else 100 - $r.cpu_pct end), gb: (if $r.mem_avail_kb == null then null else $r.mem_avail_kb / 1048576 end)}
+        (if $r.cpu_pct == null then null else [100 - $r.cpu_pct, 100 - .pct] | min end) as $i
+        | . + {idle: $i, iload: ($i != null and 100 - .pct < 100 - $r.cpu_pct), gb: (if $r.mem_avail_kb == null then null else $r.mem_avail_kb / 1048576 end)}
       | . as $x | ($rm + ($rm.per_box[$b] // {})) as $f
-      | (if $x.idle != null and $x.idle < $f.min_idle_pct then ["idle \($x.idle | floor)% < \($f.min_idle_pct)%"] else [] end
+      | (if $x.idle != null and $x.idle < $f.min_idle_pct then ["idle \($x.idle | floor)%\(if $x.iload then " (load5 \($x.load5) on \($x.cpus) cpus)" else "" end) < \($f.min_idle_pct)%"] else [] end
         + if $x.gb != null and $x.gb < $f.min_avail_gb then ["mem \($x.gb | gbs) < \($f.min_avail_gb) GB"] else [] end
         + if $f.psi_cpu_some_max > 0 and $r.psi_cpu_some_avg60 != null and $r.psi_cpu_some_avg60 > $f.psi_cpu_some_max then ["psi cpu \($r.psi_cpu_some_avg60) > \($f.psi_cpu_some_max)"] else [] end
         + if $f.psi_mem_some_max > 0 and $r.psi_mem_some_avg60 != null and $r.psi_mem_some_avg60 > $f.psi_mem_some_max then ["psi mem \($r.psi_mem_some_avg60) > \($f.psi_mem_some_max)"] else [] end) as $w
@@ -65,7 +72,7 @@ spl_box_room_jq() {
     def room_seg($rm):
       if $rm == null then "" else "  idle \(if .idle == null then "unknown" else "\(.idle | floor)%" end) mem \(.gb | gbs)\(if .noroom then "  NO ROOM (\(.rwhy | join(", "))): not picked" else "" end)" end;
     def room_pick($rm):
-      if $rm == null then null else [.[] | select(.idle != null)] | sort_by(-.idle) | first | if . == null then null else . + {why: "room"} end end;
+      if $rm == null then null else [.[] | select(.idle != null and (.cpuover | not))] | sort_by(-.idle) | first | if . == null then null else . + {why: "room"} end end;
     def room_hold($seen):
       "pick=hold reason=no box with a sample has free capacity (\([$seen[] | "\(.box) \(if .noroom then .rwhy | join(", ") elif .lcapped then "lanes \(.lanes)/\(.lcap)" else "\(.pct | floor)% past its overflow mark" end)"] | join("; "))): queue the lane, spawn nothing";
     def room_why:

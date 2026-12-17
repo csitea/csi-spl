@@ -418,6 +418,15 @@ one with the most CPU idle is picked. `lanes_per_core` stops being the limit;
 vendor and weekly checks are unchanged; review seats keep their bypass.
 `per_box.<box>` overrides any floor; `BOX_PICK_ROOM=1|0` overrides `enabled`.
 
+**Idle counts the load too** (blocker 174f5e35). The idle judged is the lesser
+of `100 - cpu_pct` and `100 - load5 * 100 / cpus`. `cpu_pct` is taken over
+every core in `/proc/stat`, while `cpus` is the sampler's own count. So on a
+box with 32 cores whose agents are capped to 25, `cpu_pct` alone tops out near
+78 and reads about 22 points too idle; load5 over the 25 does not. A box past
+its overflow mark is never the room pick, just as it is never a band pick
+(test 14: cpus 25, cpu_pct 78, load5 25 is `NO ROOM`; test 15: the overflow
+mark).
+
 **Undo.** `enabled: false` (or no key): the pick before SPL-8333, byte for
 byte (`orc/src/bash/tests/spl-box-pick-room.tst.sh` test 1, 48 cases per form).
 

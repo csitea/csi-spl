@@ -15,7 +15,9 @@
 #          7. ON: the per-core lane cap is off, max_lanes still holds.
 #          8. a review seat keeps its bypass; 9. no cpu_pct -> judged as before;
 #          10. a cordoned box with room is never picked; 11. PSI when the sample
-#          carries it; 12. a bad floor is FATAL; 13. the live cnf reads.
+#          carries it; 12. a bad floor is FATAL; 13. the live cnf reads;
+#          14. idle is also judged by load5 over the sample's cpus (32 cores
+#          capped to 25); 15. a box past its overflow mark is never the pick.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -150,6 +152,21 @@ grep -q 'FATAL cnf env.box.pick.room' <<<"$out" && ! grep -q '^pick=' <<<"$out" 
 cnf '{enabled: true, per_box: {box-a: {min_idel_pct: 2}}}'; out="$(run)"
 grep -q 'FATAL cnf env.box.pick.room' <<<"$out" && pass "12. an unknown per-box key is FATAL" || fail "12. key: $out"
 cnf "$ON"; out="$(run BOX_PICK_ROOM=yes)"; grep -q 'FATAL BOX_PICK_ROOM must be 1 or 0' <<<"$out" && pass "12. BOX_PICK_ROOM=yes is FATAL" || fail "12. env: $out"
+
+# 14. deb blocker 174f5e35: 32 cores capped to 25, cpu_pct taken over all 32
+# tops out near 78 (22 % "idle"); load5 over the sample's 25 cpus says full
+cnf "$ON"; lanes 0 0; stats 25 78 60000000 10 70 60000000 '{"cpus": 25}'; out="$(run)"
+want "14. cpus 25, cpu_pct 78, load5 25: box-a is NO ROOM by its load, box-b takes it" box-b \
+  '^BOX box-a .*  idle 0% mem 57\.2 GB  NO ROOM \(idle 0% \(load5 25 on 25 cpus\) < 15%\): not picked'
+stats 25 78 60000000 31 95 60000000 '{"cpus": 25}'; out="$(run)"
+want "14. and with no other box with room: hold, never box-a" hold 'box-a idle 0% \(load5 25 on 25 cpus\) < 15%'
+stats 5 78 60000000 10 95 60000000 '{"cpus": 25}'; out="$(run)"
+want "14. CONTROL the same box at load5 5 on 25 cpus has its 22% idle: room" box-a 'idle 22% >= 15%'
+
+# 15. a box past its overflow mark is never the room pick (BOX_PICK_OVERFLOW=100:
+# the mark is its high, 75 %): box-a 25 % idle at 75 % load, box-b 15 % idle
+stats 24 10 60000000 10 85 60000000; out="$(run BOX_PICK_OVERFLOW=100)"
+want "15. box-a at its overflow mark is not picked though more idle; box-b is" box-b
 
 # 13. the live cnf reads and carries the switch
 LC="$REPO_ROOT/csi-spl-cnf/csi-spl/all.env.yaml"

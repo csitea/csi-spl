@@ -41,9 +41,9 @@ Who gets in is code, not the member list:
 | caller | at the `system` door |
 |---|---|
 | a seat of `system` holding the `admin` role | in |
-| a seat of `system` with any other role | 403 `not_member`: `store.SystemFenced` drops it in `memberRead`, the memberships list and admission |
+| a seat of `system` with any other role | sign-in 403 `not_allowed`: `store.SystemFenced` drops it in `memberRead`, the memberships list and admission |
 | an act-as clone, even of an admin | 403: the hub's `access()` (`systemFenced`) |
-| a member of another workspace | 403 `not_member` |
+| a member of another workspace | sign-in 403 `not_allowed`; its own session never resolves to `system` |
 | an agent token naming `system` | 403 `system_no_agents` (`tokenTenant`) |
 | an invite, a demo seat, a bootstrap owner | never admitted (`admitTx`) |
 
@@ -59,6 +59,12 @@ already in `qto-docs.tsv`, and no workflow runs an import, so a hub edit is
 never overwritten from git; `do_spl_doctree_export_md` writes the hub's text
 back to the md file. Editing that md file by hand is what loses: the next
 export replaces it.
+
+Live since 2026-12-17 (dev and prd serve c920f61c02, rdb 0398 applied by the
+hub deploy's migrate step, hosts added by wf 40): the owner edits at
+`https://system.spool-hub.ai/workspace/docs` (dev:
+`https://system.dev.spool-hub.ai`). A wf 20 deploy applies pending
+migrations before it rolls, so 0398 reached each env with its deploy.
 
 ## 2. Doc ACLs (T021, rdb 0192)
 

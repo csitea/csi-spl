@@ -17,8 +17,9 @@
 # oldest first, else "none": a role seat on someone else's trunk commit named
 # that commit as its own (c-002's d751a5070, SPL-5928). A lane whose commit
 # already landed (HEAD == origin/<trunk>) reads "none" too; it passes --sha. --detail copies a file (or stdin) to
-# ${REPORT_DIR:-$SPOOL_ROOT/reports}/<id>.md; --detail-path names a doc
-# instead. Text cut to fit the cap is kept whole in that file. The report
+# ${REPORT_DIR:-$SPOOL_ROOT/reports}/<id>.md (a role seat: <id>-<UTC stamp>.md,
+# one per run, SPL-8275); --detail-path names a doc instead. A refused write
+# exits 1 with nothing on stdout. Text cut to fit the cap is kept whole in that file. The report
 # file is never left empty (m-897 sent a 0-byte one, 2026-10-10): a --detail
 # that cannot be read is refused, and an empty one, or none, gets the outcome,
 # numbers and sha(s) written into it.
@@ -285,6 +286,34 @@ if [ "$MODE" = reporter ]; then
   exit 0
 fi
 
+# The detail file of this --result run (SPL-8275). A lane seat's id is its
+# own, so it keeps <id>.md. A role seat (c-001..c-003) keeps its id across
+# every rotation: a fixed <id>.md was reused, and twice on 2026-12-16 a refused
+# write left the retire result citing an OLD report there (c-001 0fab1a52).
+# Each role-seat run gets its own <id>-<UTC stamp>.md, never an existing one.
+ksr_detail_file() {
+  local dir="${REPORT_DIR:-$SPOOL_ROOT/reports}" id="${ID:-unknown}" f
+  spl_is_role_seat "$id" || { printf '%s/%s.md\n' "$dir" "$id"; return; }
+  f="$dir/${id%@*}-$(date -u +%Y%m%dT%H%M%SZ)"
+  [ -e "$f.md" ] && f="$f-$$"
+  printf '%s.md\n' "$f"
+}
+
+# ksr_detail_write FILE TEXT [append]: write (or append) TEXT; on a refusal
+# one loud line and rc 1, so no result names a file this run did not write.
+ksr_detail_write() {
+  local f="$1" text="$2" ok=1
+  mkdir -p "$(dirname "$f")" 2>/dev/null || ok=0
+  if [ "$ok" = 1 ] && [ "${3:-}" = append ]; then
+    { printf '%s\n' "$text" >>"$f"; } 2>/dev/null || ok=0
+  elif [ "$ok" = 1 ]; then
+    { printf '%s\n' "$text" >"$f"; } 2>/dev/null || ok=0
+  fi
+  [ "$ok" = 1 ] && return 0
+  echo "kill-your-self-report: FAILED to write the detail file $f; NO result printed: send nothing that names it (SPL-8275)" >&2
+  return 1
+}
+
 # Practice 07 (agent-token-focus-plan): a short result, the detail in a file.
 if [ "$MODE" = result ]; then
   [ -n "$OUTCOME" ] || { echo "kill-your-self-report: --result needs --outcome" >&2; exit 2; }
@@ -294,7 +323,7 @@ if [ "$MODE" = result ]; then
     mapfile -t SHAS < <(git -C "$WORKDIR" rev-list --reverse --abbrev-commit "$trunk..HEAD" 2>/dev/null)
     [ "${#SHAS[@]}" -gt 0 ] || SHAS=(none)
   fi
-  out="${DETAIL_PATH:-${REPORT_DIR:-$SPOOL_ROOT/reports}/${ID:-unknown}.md}"
+  out="${DETAIL_PATH:-$(ksr_detail_file)}"
   if [ -z "$DETAIL_PATH" ]; then
     # Read first, write after: a failed read never truncates the report.
     body=""
@@ -303,14 +332,14 @@ if [ "$MODE" = result ]; then
       body="$(cat -- "$DETAIL")" || exit 1
     fi
     [ -n "${body//[[:space:]]/}" ] || body="$(printf '# %s report\n\n%s\n%ssha: %s\n' "${ID:-unknown}" "$OUTCOME" "${NUMBERS:+numbers: $NUMBERS$'\n'}" "${SHAS[*]}")"
-    mkdir -p "$(dirname "$out")" && printf '%s\n' "$body" >"$out" || exit 1
+    ksr_detail_write "$out" "$body" >/dev/null || exit 1
   fi
   outcome="${OUTCOME//$'\n'/ }" numbers="${NUMBERS//$'\n'/ }"
   tail_="sha: ${SHAS[*]}"$'\n'"detail: $out"
   room=$(( max - ${#tail_} - 2 - (${#numbers} ? 10 : 0) ))
   if [ $(( ${#outcome} + ${#numbers} )) -gt "$room" ]; then
     # The body is cut to fit; the whole text stays in the detail file.
-    [ -n "$DETAIL_PATH" ] || { mkdir -p "$(dirname "$out")" && printf '\n## outcome\n%s\n\n## numbers\n%s\n' "$OUTCOME" "$NUMBERS" >>"$out"; }
+    [ -n "$DETAIL_PATH" ] || ksr_detail_write "$out" "$(printf '\n## outcome\n%s\n\n## numbers\n%s' "$OUTCOME" "$NUMBERS")" append || exit 1
     (( room < 8 )) && room=8
     keep_n=$(( ${#numbers} < room / 2 ? ${#numbers} : room / 2 ))
     keep_o=$(( room - keep_n ))

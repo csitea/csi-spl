@@ -313,7 +313,7 @@ any crossing with ONE final message.
 
 - **S4 Watchdog:** A lane that waits with one bash call longer than 15 minutes is restarted by S4. This drops instructions the old session had. Re-send them if this happens.
 
-- **Report detail paths:** A result's detail path (e.g. `/var/spool-hub/reports/c-003.md`) may belong to an older session and be unwritable (permission denied). Use a new path like `/var/spool-hub/dispatch/<id>-open-<ts>.md` instead.
+- **Report detail paths:** `kill-your-self-report.sh --result` gives a role seat (c-001..c-003) its own detail file per run, `reports/<id>-<UTC stamp>.md`, so a rotation never reuses or cites an older session's `reports/<id>.md` (SPL-8275). When the detail write is refused it prints no result and exits 1 (`FAILED to write the detail file ...`): send nothing that names that path; fix the write or pass `--detail-path` to a file you wrote.
 
 - **Backing up untracked tests:** Read the copy's result before reporting the backup. A mode 711 file owned by another user needs a different copy (`sudo` and a `cmp` check).
 

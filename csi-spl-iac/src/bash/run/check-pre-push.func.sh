@@ -355,7 +355,7 @@ _pp_wui_tree_id() {  # <tree>
 # these files (a doc aside) names it.
 _pp_code_dirs() {  # <part>
   case "$1" in
-    iac) echo "csi-spl-iac" ;; orc) echo "csi-spl-orc" ;; api) echo "csi-spl-api csi-spl-rdb" ;;
+    iac) echo "csi-spl-iac csi-spl-cnf .github" ;; orc) echo "csi-spl-orc" ;; api) echo "csi-spl-api csi-spl-rdb" ;;
   esac
 }
 # The files of <dirs> (a doc aside) that name <file>, one per line; rc 1 when
@@ -378,9 +378,10 @@ _pp_doc_readers() {  # <tree> <file> <dirs...>
 }
 # The changed files that count for a code part: all of them, minus a doc no
 # file of the part names, and for iac the cnf data: csi-spl-cnf/csi-spl
-# selects the cnf part (render + entry check) in every push, as a cnf-only
-# push always did (it ran the iac suite 6+ min for a 4-file workspace mapping,
-# 2026-10-07; CI workflow 10 runs it anyway); conf-validator code
+# selects the cnf part (render + entry check) and, through iac-cross, the
+# fast iac tests that read the cnf (_ppx_cnf_readers) in every push; a cnf-only
+# push already left the iac suite out (6+ min for a 4-file workspace mapping,
+# 2026-10-07; CI workflow 10 runs it anyway). Conf-validator code
 # (csi-spl-cnf/src) still selects iac.
 _pp_code_select() {  # <part> <changed-list> <tree>
   local part="$1" tree="$3" f r
@@ -401,7 +402,7 @@ _pp_iac_doc_only() {  # <changed-list> <tree>
   _PP_IAC_ONLY=""
   while IFS= read -r f; do
     [[ -z "$f" ]] && continue
-    r="$(_pp_doc_readers "$2" "$f" csi-spl-iac)" || return 0
+    r="$(_pp_doc_readers "$2" "$f" csi-spl-iac csi-spl-cnf .github)" || return 0
     /usr/bin/grep -qv '^csi-spl-iac/src/bash/tests/[^/]*[.]tst[.]sh$' <<<"$r" && return 0
     only+=" $(sed 's|.*/||' <<<"$r" | paste -sd' ' -)"
   done <<<"$(_pp_code_select iac "$1" "$2")"
@@ -1896,7 +1897,7 @@ _pp_plan_parts() {  # <tree> <base> <only>
     # iac fast tier skips the slow render-parity tests, and a rename into cnf
     # from outside lists both paths, SPL-5409); it no longer selects iac
     _pp_touches "$changed" csi-spl-cnf/csi-spl && parts+=" cnf"
-  fi; _ppe_parts "$changed" "$tree"; _ppf_parts "$changed" "$tree"; _ppx_parts "$changed"
+  fi; _ppe_parts "$changed" "$tree"; _ppf_parts "$changed" "$tree"; _ppx_parts "$changed" "$tree"
   if [[ "$only" == override ]]; then
     # The override skips the slow parts, never these: c-226's override landed
     # a duplicate migration 0119 that lint-migration refuses in a second.

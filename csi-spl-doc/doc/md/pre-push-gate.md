@@ -53,13 +53,13 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
 
   | part | checks | selected by | over-selection, before | now |
   |---|---|---|---|---|
-  | `iac` | iac code, tests, terraform, `.github`, root scanner configs | `_pp_paths iac` | `csi-spl-iac/README.md` alone ran the whole iac suite; a cnf env yaml + an orc `.sh` ran it too | a `.md` no iac file (a doc aside) names selects nothing; a `.md` only iac tests name runs only those tests (`IAC_TEST_ONLY`, plan line `PRE_PUSH_IAC_ONLY`); `csi-spl-cnf/csi-spl/**` selects the `cnf` part, in a mixed push as on a cnf-only one; conf-validator code (`csi-spl-cnf/src`) still selects iac |
+  | `iac` | iac code, tests, terraform, `.github`, root scanner configs | `_pp_paths iac` | `csi-spl-iac/README.md` alone ran the whole iac suite; a cnf env yaml + an orc `.sh` ran it too | a `.md` no iac file (a doc aside) names selects nothing; a `.md` only iac tests name runs only those tests (`IAC_TEST_ONLY`, plan line `PRE_PUSH_IAC_ONLY`); `csi-spl-cnf/csi-spl/**` selects the `cnf` part and, through `iac-cross`, the fast iac tests that read the cnf (below), in a mixed push as on a cnf-only one; conf-validator code (`csi-spl-cnf/src`) still selects iac. A doc counts as read when a file under `csi-spl-iac`, `csi-spl-cnf` or `.github` names it |
   | `api` | hub Go, migrations, `.version` | `csi-spl-api csi-spl-rdb .version` | `csi-spl-rdb/README.md` ran the api suite | a `.md` no api/rdb file names selects nothing; a `.md` under `testdata/` or `fixtures/` still does (test input) |
   | `orc` | orc shell code and its tests | `csi-spl-orc` + the map's outside paths | `csi-spl-orc/README.md` ran the always-run list + bash-cleancode; a step-030 `.tf` ran them too | a `.md` no orc file names selects nothing; with no orc code changed (outside paths or a named doc) only the mapped tests run, no always-run list, no bash-cleancode |
   | `orc-features` | feature tests | the touched features | none: a `.md` never selected it | unchanged |
   | `cnf` | the tpl-gen render + entry check | `csi-spl-cnf/csi-spl/**` | none | unchanged |
   | `blog` | post files | `csi-spl-doc/blog` + its check | none | unchanged |
-  | `iac-cross` | iac tests that read other parts | its map, `.` rows on every push | repo-wide by design (`gcloud-account-pinned`, `domain-single-source`, `no-key-material-in-tree`, ~2 s each) | unchanged |
+  | `iac-cross` | iac tests that read other parts | its map, `.` rows on every push, plus the cnf readers | repo-wide by design (`gcloud-account-pinned`, `domain-single-source`, `no-key-material-in-tree`, ~2 s each); a cnf-only push ran none of the iac tests that read the cnf | a `csi-spl-cnf/csi-spl/**` path also selects every fast-tier iac test that names the cnf (`_ppx_cnf_readers`: a path under it or an env file name; 78 of 293 on 2026-12-17). The first cut of SPL-8306 (27a82d35bb) let a mixed push skip them: `SPOOL_HUB_VIEW_TIMEOUT: "0s"` + an orc `.sh` passed the gate while `hub-view-timeout-030` fails it (R7 c-655, W1). Cost: cnf + an orc `.sh` selects 82 files, 69 s at load 25.6 on 16 cores (n=1) |
   | `hygiene`, `stale-tree`, `owner-orders`, `commit-links` | the whole tree / the outgoing commits | every push | repo-wide by design | unchanged |
   | `lint-*` | their file types (section 2) | `_ppl_select` | `lint-gitleaks` and `lint-trufflehog` take every touched file: secret scans are repo-wide by design | unchanged |
 
@@ -69,7 +69,7 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   selects (it fails safe to running). Nothing a part runs for its own file
   types was dropped, and CI workflow 10 still runs every suite. Tests:
   `csi-spl-iac/src/bash/tests/check-pre-push-file-types.tst.sh` (6 checks
-  RED on the gate of `f5a035d131`).
+  RED on the gate of `f5a035d131`, 3 RED on `df8fe68dcb`: the cnf readers and a doc only a workflow names).
 - **What the wui part reads** outside `csi-spl-wui` is taken from
   `tests/unit/*.mjs` and `src/node/**/*.mjs`. A `<dir>/...` literal counts
   when it names a FILE in the tree, when it names a directory on a line

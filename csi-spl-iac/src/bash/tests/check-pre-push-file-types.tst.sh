@@ -4,14 +4,19 @@
 #   the changes of the specific file types they are supposed to check"): the
 #   code parts iac, orc and api fire only for their own file types; a doc a
 #   part's files name selects only the tests that read it.
-#   1. cnf-only push                         -> cnf, no iac, no orc
-#   2. cnf + an orc .sh                      -> orc + cnf, no iac
-#      (RED on master: the cnf yaml planned the whole iac suite)
+#   1. cnf-only push                         -> cnf + iac-cross with the fast
+#      iac tests that read the cnf, no iac suite, no orc; a slow-tier cnf
+#      reader is not selected
+#   2. cnf + an orc .sh                      -> orc + cnf + iac-cross with
+#      the cnf readers, no iac suite (RED on 27a82d35bb: no cnf reader ran,
+#      R7 c-655 W1; RED on its parent: the whole iac suite); an orc .sh
+#      ALONE -> orc, no cnf, no cnf reader (c-655 N2)
 #   3. an iac .md no iac file names          -> no iac (RED on master: iac)
 #   4. an iac .md only an iac test names     -> iac, IAC_TEST_ONLY = that test
 #      (RED on master: the whole suite)
 #   5. CONTROLS: an iac .md an iac action names, or an iac .md + an iac .sh
-#      -> the whole iac suite; an iac .sh alone -> the whole suite
+#      -> the whole iac suite; an iac .sh alone -> the whole suite; an iac
+#      .md only a workflow names -> the whole suite (c-655 N4)
 #   6. an rdb/api .md no file names          -> no api (RED on master: api);
 #      CONTROLS: a .md under testdata/ and .version -> api
 #   7. an orc .md no orc file names          -> no orc (RED on master: orc);
@@ -55,6 +60,10 @@ seed csi-spl-iac/doc/action-read.md 'iac doc an action reads'
 seed csi-spl-iac/src/bash/tests/reads-doc.tst.sh 'grep x doc/test-read.md'
 seed csi-spl-iac/src/bash/run/reads-doc.func.sh 'cat doc/action-read.md'
 seed csi-spl-iac/src/bash/run/y-act.func.sh 'do_y_act() { :; }'
+seed csi-spl-iac/doc/gh-read.md 'iac doc a workflow reads'
+seed .github/workflows/w.yml 'run: cat csi-spl-iac/doc/gh-read.md'
+seed csi-spl-iac/src/bash/tests/cnf-reader.tst.sh 'grep x "$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml"'
+printf '#!/bin/bash\n# pre-push-tier: slow -- CI owns it\ngrep x prd.env.yaml\n' >"$R/csi-spl-iac/src/bash/tests/cnf-slow.tst.sh"
 seed csi-spl-rdb/README.md 'rdb doc'
 seed csi-spl-api/src/go/x/testdata/case.md 'test input'
 seed .version '1.0.0'
@@ -84,16 +93,29 @@ plan() {
 }
 parts() { sed 's/^parts=\(.*\) only=.*/\1/' <<<"$1"; }
 only() { sed 's/.* only=//' <<<"$1"; }
+# the iac-cross tests a change selects (the real map + the cnf readers)
+# shellcheck disable=SC2034 # parts: _ppx_parts appends to it
+cross() { local parts="" _PP_TOP="$R"; _ppx_parts "$(git -C "$R" diff --name-only base...HEAD)" "$R"; echo "$_PPX_TESTS"; }
 
 lane c1 csi-spl-cnf/csi-spl/dev.env.yaml; p="$(plan)"
 has "1. cnf-only -> cnf" cnf "$(parts "$p")"
 hasnt "1. ... no iac" iac "$(parts "$p")"
 hasnt "1. ... no orc" orc "$(parts "$p")"
+has "1. ... iac-cross" iac-cross "$(parts "$p")"
+x="$(cross)"
+has "1. ... runs the fast cnf reader" cnf-reader.tst.sh "$x"
+hasnt "1. ... not the slow-tier one" cnf-slow.tst.sh "$x"
 
 lane c2 csi-spl-cnf/csi-spl/dev.env.yaml csi-spl-orc/src/bash/run/x-act.func.sh; p="$(plan)"
 has "2. cnf + orc .sh -> orc" orc "$(parts "$p")"
 has "2. ... and cnf" cnf "$(parts "$p")"
-hasnt "2. ... no iac (the cnf yaml is the cnf part's)" iac "$(parts "$p")"
+hasnt "2. ... no iac suite (the cnf yaml is the cnf part's)" iac "$(parts "$p")"
+has "2. ... iac-cross" iac-cross "$(parts "$p")"
+has "2. ... runs the cnf reader (R7 c-655 W1)" cnf-reader.tst.sh "$(cross)"
+lane c2b csi-spl-orc/src/bash/run/x-act.func.sh; p="$(plan)"
+has "2. an orc .sh ALONE -> orc" orc "$(parts "$p")"
+hasnt "2. ... no cnf" cnf "$(parts "$p")"
+hasnt "2. ... no cnf reader" cnf-reader.tst.sh "$(cross)"
 
 lane c3 csi-spl-iac/README.md; p="$(plan)"
 hasnt "3. an iac .md no iac file names -> no iac" iac "$(parts "$p")"
@@ -109,6 +131,9 @@ lane c5b csi-spl-iac/doc/test-read.md csi-spl-iac/src/bash/run/y-act.func.sh; p=
 eq "5. CONTROL: a named iac .md + an iac .sh -> the whole suite" "" "$(only "$p")"
 lane c5c csi-spl-iac/src/bash/run/y-act.func.sh; p="$(plan)"
 has "5. CONTROL: an iac .sh -> iac" iac "$(parts "$p")"
+eq "5. ... the whole suite" "" "$(only "$p")"
+lane c5d csi-spl-iac/doc/gh-read.md; p="$(plan)"
+has "5. CONTROL: an iac .md only a workflow names -> iac" iac "$(parts "$p")"
 eq "5. ... the whole suite" "" "$(only "$p")"
 
 lane c6 csi-spl-rdb/README.md; p="$(plan)"

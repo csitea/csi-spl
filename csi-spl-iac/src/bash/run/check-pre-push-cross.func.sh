@@ -91,11 +91,31 @@ do_check_pre_push_cross() {
   else
     changed="$(tr ' ' '\n' <<<"${CROSS_CHANGED:-}")"
   fi
-  _ppx_select "$changed"
+  _ppx_select "$changed" "$tree"
 }
 
-# _ppx_select <changed-list> - the tests whose row a changed path falls under
-# ('.' rows: every change).
+# The cnf data (SPL-8306): a csi-spl-cnf/csi-spl path selects the cnf part,
+# never the whole iac suite, so it selects here every fast-tier iac test that
+# names the cnf (a path under it or an env file name), read from the tests so
+# the list cannot go stale. A test that only builds a scratch cnf counts too:
+# it fails safe to running. Before it a mixed push (cnf + an orc .sh) ran none
+# of them: SPOOL_HUB_VIEW_TIMEOUT "0s" in all.env.yaml (the SPL-2866 prd
+# incident) passed the gate and hub-view-timeout-030 went red only in CI
+# (R7 c-655, W1). Measured 2026-12-17: 78 of the 293 iac tests.
+_PPX_CNF="csi-spl-cnf/csi-spl"
+_PPX_CNF_RX='csi-spl-cnf/csi-spl|(all|dev|prd|lde)[.]env[.](yaml|json)'
+_ppx_cnf_readers() {  # <tree>
+  local t
+  for t in "$1"/csi-spl-iac/src/bash/tests/*.tst.sh; do
+    [[ -f "$t" ]] || continue
+    sed -n '1,40p' "$t" | grep -E '^# pre-push-tier: slow( |$)' >/dev/null && continue
+    grep -qE "$_PPX_CNF_RX" "$t" && echo "${t##*/}"
+  done
+  return 0
+}
+
+# _ppx_select <changed-list> [<tree>] - the tests whose row a changed path
+# falls under ('.' rows: every change), plus the cnf readers for a cnf path.
 _ppx_select() {
   local row
   local -a r
@@ -103,6 +123,7 @@ _ppx_select() {
     read -r -a r <<<"$row"
     if [[ " ${r[*]:1} " == *" . "* ]] || _pp_touches "$1" "${r[@]:1}"; then echo "${r[0]}"; fi
   done
+  _pp_touches "$1" "$_PPX_CNF" && _ppx_cnf_readers "${2:-${_PP_TOP:-.}}"
   return 0
 }
 
@@ -115,6 +136,9 @@ _ppx_paths() {
     read -r -a r <<<"$row"
     [[ " $_PPX_TESTS " == *" ${r[0]} "* ]] && out+=" csi-spl-iac/src/bash/tests/${r[0]} ${r[*]:1}"
   done
+  for row in $(_ppx_cnf_readers "${_PP_TOP:-.}"); do
+    [[ " $_PPX_TESTS " == *" $row "* ]] && out+=" csi-spl-iac/src/bash/tests/$row $_PPX_CNF"
+  done
   # shellcheck disable=SC2086 # one path per word; set -f keeps the globs literal
   ( set -f; printf '%s\n' $out | sort -u | tr '\n' ' ' )
 }
@@ -125,7 +149,7 @@ _ppx_paths() {
 _ppx_parts() {
   _PPX_TESTS=""
   [[ "${PRE_PUSH_CROSS:-1}" == 0 || " $parts " == *" iac "* ]] && return 0
-  _PPX_TESTS="$(_ppx_select "$1" | tr '\n' ' ')"
+  _PPX_TESTS="$(_ppx_select "$1" "${2:-${_PP_TOP:-.}}" | sort -u | tr '\n' ' ')"
   _PPX_TESTS="${_PPX_TESTS% }"
   [[ -n "$_PPX_TESTS" ]] && parts+=" iac-cross"
   return 0

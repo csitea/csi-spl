@@ -168,7 +168,7 @@ type AuthReplicaBlob struct {
 	PublishedBy  string
 	PublishedAt  time.Time
 	// SigninGen and SignedInAt are the stored copy's sign-in generation and
-	// time (rdb 0396): a renewal keeps them, an accepted sign-in moves them.
+	// time (rdb 0399): a renewal keeps them, an accepted sign-in moves them.
 	SigninGen  int64
 	SignedInAt time.Time
 	// SignIn is a put's sign-in claim (nil = a renewal); never stored.

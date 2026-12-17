@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
 # Purpose: workflow 21's WUI decision while a hub is held (SPL-8114): which
-#          commit to deploy the WUI at, so the 2-hour hub hold cannot starve it.
+#          commit to deploy the WUI at, so the hub hold cannot starve it.
 #
 # The gap it closes (c-599, 2026-12-15 17:45Z, n=1): SPL-7851's WUI commits
 # were not served on prd 219 min after landing. 21 dispatched 30 only once
 # every hub was current (SPL-7520), and 30 at trunk head needs the hub to
 # carry trunk head's hub inputs. Each new hub commit on master rolled dev,
-# which restarted prd's 2-hour hold (SPL-5641, held_by=dev), so prd's hub
+# which restarted prd's hold (SPL-5641, 2 h then, held_by=dev), so prd's hub
 # never became current and neither did its WUI: b469a0e4 and b79f9b79 waited
 # for 2 hub commits that landed after them and that they cannot need.
 #

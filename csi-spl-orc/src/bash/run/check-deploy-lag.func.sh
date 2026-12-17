@@ -49,7 +49,7 @@
 # @description <verdict> ...`, and exits with the WORST of them:
 # @description   0 current  - served, or ahead, or no input of it changed since
 # @description   0 pending  - it did change, but within the grace period, or (hub)
-# @description                within the 2-hour rollout hold: held=<min left>,
+# @description                within the 30-min rollout hold: held=<min left>,
 # @description                or (hub) within LAG_CATCHUP_MINUTES after the hold,
 # @description                while 21's catch-up rolls trunk head: catchup=<min left>
 # @description   3 lagging  - it changed, the grace has passed, and it is not live
@@ -65,7 +65,7 @@
 # @param LAG_HUB_URL / LAG_WUI_URL - optional: override the cnf-derived probe URL (tests)
 # @param LAG_DEV_HUB_URL - optional (ENV=prd): dev's /version URL whose hold the prd hub also waits for (default from dev's cnf; empty = prd's own hold only)
 # @param LAG_TRUNK - optional: the branch whose pushes date a landing (default master)
-# @param HUB_DEPLOY_COALESCE_MIN - optional: hub rollout hold in minutes (default 120, 0 = off); a younger served build reads pending held=<m> (SPL-5641)
+# @param HUB_DEPLOY_COALESCE_MIN - optional: hub rollout hold in minutes (default 30, 0 = off); a younger served build reads pending held=<m> (SPL-5641)
 # @param LAG_CATCHUP_MINUTES - optional: minutes after the hold a hub lag still reads pending catchup=<m> while 21's catch-up rolls it (default 70: a tick gap up to ~25 min + a roll up to ~42 min; 0 = off, and off with the hold; the dispatchers, 21 and do_spl_box_update, pass 0: they ARE the catch-up) (SPL-6310)
 # @example ENV=dev ./run -a do_check_deploy_lag
 # @example ENV=prd SHA=$(git rev-parse origin/master) GRACE_MINUTES=60 ./run -a do_check_deploy_lag
@@ -200,7 +200,7 @@ _spl_lag_one() {
     echo "$ENV $comp pending served=${served:0:8} sha=${sha:0:8} n=$n oldest=${oldest:0:8} age=${age_min}m grace=${grace}m age_from=$from (a roll is still within its grace period)"
     return 0
   fi
-  # The 2-hour hold and the catch-up after it (SPL-5641, SPL-6310): pending
+  # The 30-min hold and the catch-up after it (SPL-5641, SPL-6310): pending
   [[ "$comp" == hub ]] && _spl_lag_hub_planned "$body" "$timeout" \
     "$ENV $comp pending served=${served:0:8} sha=${sha:0:8} n=$n oldest=${oldest:0:8} age=${age_min}m grace=${grace}m age_from=$from" "$sha" && return 0
   echo "$ENV $comp lagging served=${served:0:8} sha=${sha:0:8} n=$n oldest=${oldest:0:8} age=${age_min}m grace=${grace}m age_from=$from url=$url"
@@ -209,15 +209,15 @@ _spl_lag_one() {
 
 # _spl_lag_hub_planned <body> <timeout s> <pending line head> <sha> -> 0 and the
 # pending line when the hub lag is one the system planned and is doing, else 1.
-# The 2-hour hold (SPL-5641, owner pick B on poll 9f948a6a): workflow 20
+# The 30-min hold (SPL-5641; 30 min by SPL-8332, owner poll 2af2880c): workflow 20
 # stands a guarded hub roll down while the served build is younger than
-# HUB_DEPLOY_COALESCE_MIN (default 120), and 21 dispatches trunk head once it
+# HUB_DEPLOY_COALESCE_MIN (default 30), and 21 dispatches trunk head once it
 # has passed. Inside that window the lag is planned, not stuck: held=<m>.
 # After it, 21 still has to tick (every 15 min) and its roll to run (~40 min):
 # LAG_CATCHUP_MINUTES more of catchup=<m>, then lagging (SPL-6310).
 _spl_lag_hub_planned() {
   local body="$1" timeout="$2" head="$3" sha="${4:-}"
-  local min="${HUB_DEPLOY_COALESCE_MIN:-120}" catchup="${LAG_CATCHUP_MINUTES:-70}"
+  local min="${HUB_DEPLOY_COALESCE_MIN:-30}" catchup="${LAG_CATCHUP_MINUTES:-70}"
   [[ "$min" =~ ^[0-9]+$ ]] || return 1  # unreadable window: no hold, as before (fails open)
   [[ "$catchup" =~ ^[0-9]+$ ]] || catchup=70
   ((min > 0)) || catchup=0
@@ -236,7 +236,7 @@ _spl_lag_hub_planned() {
   local left by
   read -r left by < <(_spl_lag_hold_left "$body" "$devbody" "$min")
   if ((left > 0)); then
-    echo "$head held=$((left / 60))m held_by=$by (the 2-hour rollout hold: the served build$([[ $by == dev ]] && echo " on dev") is younger than ${min}m; 21 rolls trunk head after it)"
+    echo "$head held=$((left / 60))m held_by=$by (the ${min}-min rollout hold: the served build$([[ $by == dev ]] && echo " on dev") is younger than ${min}m; 21 rolls trunk head after it)"
     return 0
   fi
   ((catchup > 0)) || return 1

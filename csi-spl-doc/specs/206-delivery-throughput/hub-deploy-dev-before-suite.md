@@ -40,7 +40,7 @@ Measured on the last 30 wf 20 push runs (49575986329..50047274108,
   inputs dev already serves (`hub-deploy-guard.sh carries <dev served> <sha>`:
   dev on this commit, a later one, or an older one with the same hub inputs).
   Otherwise prd stands down, whatever the age of dev's build: dev held by its
-  2 h hold, dev's roll failed, or dev's `/version` unreadable. dev now runs
+  own hold, dev's roll failed, or dev's `/version` unreadable. dev now runs
   about 20 min before prd's guard, so a hold that has ended by then would
   otherwise let prd roll, with its migrations, a commit dev does not serve
   (R7 W1 on b01f1391b9). wf 21's catch-up then dispatches trunk head on both,
@@ -48,20 +48,22 @@ Measured on the last 30 wf 20 push runs (49575986329..50047274108,
 - `deploy-prd` also needs `deploy` and does not run when the dev leg failed
   (its roll or its verify); a skipped dev leg (a one-env prd dispatch) does
   not stop it.
-- prd's own 2 h hold applies as before. dev's hold no longer counts for prd
+- prd's own hold applies as before. dev's hold no longer counts for prd
   once dev serves this commit, so a fresh dev roll of this commit does not
-  hold prd. The 2 h hold itself is unchanged.
+  hold prd. SPL-8320 left the window at 2 h; SPL-8332 then set it to 30 min
+  on dev and prd (`HUB_DEPLOY_COALESCE_MIN`, default 30; owner poll
+  2af2880c, msg a276139c).
 - `do_check_deploy_lag` reads the same rule: on prd it counts dev's hold only
   while dev lacks the commit under test. With dev already on it and prd not
   rolled (red suite, failed or cancelled prd leg), prd reads `lagging`, so wf
-  21 re-dispatches, instead of `pending held_by=dev` for up to 2 h.
+  21 re-dispatches, instead of `pending held_by=dev` until dev's hold ends.
 - Unchanged: the forward guard, the mint, wf 21's catch-up, `pdf-image`
   (behind the suite).
 
 ### 2.1 A red commit on dev delays its own fix
 
 dev now rolls a commit before its suite ends. When the suite then fails, dev
-serves that red commit and its build starts dev's 2 h hold. The fix landed
+serves that red commit and its build starts dev's 30 min hold. The fix landed
 after it is held on dev until that hold ends, and prd waits for dev. In the
 29 finished push runs read for the review, 3 had a red suite.
 

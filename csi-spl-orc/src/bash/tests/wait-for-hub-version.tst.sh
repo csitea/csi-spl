@@ -103,10 +103,10 @@ hub_on 6.6.9 "$c0"
 wait
 [[ $(runsha abc) == 2 ]] && pass "bad SHA -> exit 2" || fail "bad SHA accepted"
 
-# SPL-7520 (run 48069535682): workflow 20 holds the hub roll for 2 h
-# (SPL-5641), so a push-guarded WUI run whose hub is behind AND held skips the
+# SPL-7520 (run 48069535682): workflow 20 holds the hub roll for
+# 30 min (SPL-5641, SPL-8332), so a push-guarded WUI run whose hub is behind AND held skips the
 # deploy green (held=true), instead of waiting 30 min and failing.
-young=$(date -u -d '-10 min' +%FT%TZ); old=$(date -u -d '-3 hour' +%FT%TZ)
+young=$(date -u -d '-10 min' +%FT%TZ); old=$(date -u -d '-40 min' +%FT%TZ)
 hub_built() {  # <dir> <commit> <built_at>
   mkdir -p "$1"; printf '{"built_at":"%s","commit":"%s","version":"6.6.9"}\n' "$3" "$2" >"$1/version"
 }
@@ -124,7 +124,7 @@ grep -q 'holds its roll until' "$tmp/out" && grep -q 'NOT deploying the WUI ahea
 [[ $(runhold HUB_HOLD=0 "$c1") == 1 ]] && pass "not a push-guarded run (HUB_HOLD=0): held hub behind -> still refused" || fail "HUB_HOLD=0 skipped: $(cat "$tmp/out")"
 [[ $(runhold HUB_DEPLOY_COALESCE_MIN=0 "$c1") == 1 ]] && pass "hold off (HUB_DEPLOY_COALESCE_MIN=0): hub behind -> refused" || fail "hold 0 skipped: $(cat "$tmp/out")"
 hub_built "$tmp" "$c0" "$old"
-[[ $(runhold "$c1") == 1 ]] && ! grep -q 'held=true' "$tmp/gho" && pass "not held (served build 3 h old), hub behind -> refused as SPL-7414" || fail "an unheld hub behind was skipped: $(cat "$tmp/out")"
+[[ $(runhold "$c1") == 1 ]] && ! grep -q 'held=true' "$tmp/gho" && pass "not held (served build 40 min old, default window 30), hub behind -> refused as SPL-7414" || fail "an unheld hub behind was skipped: $(cat "$tmp/out")"
 hub_built "$tmp" "$c1" "$young"
 [[ $(runhold "$c1") == 0 ]] && grep -qx 'held=false' "$tmp/gho" && pass "hub current, though young -> deploy (held=false)" || fail "a current hub did not deploy: $(cat "$tmp/out") [$(cat "$tmp/gho")]"
 hub_built "$tmp" "$c0" "$old"; hub_built "$tmp/dev" "$c0" "$young"

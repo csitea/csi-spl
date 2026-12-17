@@ -331,7 +331,7 @@ tested *estate* recovery; A has neither.
    refuses after 30 min. The `.version` floor alone stopped nothing after the
    9.9.9 wrap: on 2026-12-05 f981904fd9 put a form that saves a new hub field
    live at 19:24Z on the old hub; its hub run failed at 19:51Z. When
-   workflow 20 holds the hub roll (the 2-hour hold, SPL-5641; on prd also
+   workflow 20 holds the hub roll (the 30-min hold, SPL-5641; on prd also
    dev's), a push or "all" run whose hub is behind skips the WUI deploy green
    with one notice instead of failing after 30 min, and workflow 21's
    catch-up rolls the hub, then the WUI (SPL-7520, run 48069535682): 21
@@ -341,8 +341,8 @@ tested *estate* recovery; A has neither.
    `csi-spl-orc/src/bash/tests/wait-for-hub-version.tst.sh`,
    `csi-spl-iac/src/bash/tests/deploy-overlap-gate.tst.sh`.
 5. The WUI waits only for the hub inputs of the commit it deploys (SPL-8114,
-   2026-12-16). Each new hub commit on master rolls dev, which restarts prd's
-   2-hour hold (held_by=dev), so "every hub current" could starve the WUI for
+   2026-12-16). Each new hub commit on master rolls dev, which restarted prd's
+   hold (2 h then, held_by=dev), so "every hub current" could starve the WUI for
    good: on 2026-12-15 SPL-7851's WUI commits were not served on prd 219 min
    after landing (21 runs 49602774215 and 49605320090: "wui lags, but a hub
    is lagging or pending"), though 2 hub commits that landed after them were
@@ -355,7 +355,7 @@ tested *estate* recovery; A has neither.
    WUI still lacks a WUI input up to T
    (`csi-spl-orc/src/bash/scripts/wui-catchup-target.sh`). A WUI commit
    after that first hub input still waits for workflow 20: hub before WUI,
-   the 2-hour hold and dev-leads-prd are unchanged. Not dispatched when T's
+   the hub hold and dev-leads-prd are unchanged. Not dispatched when T's
    `.github/workflows` differs from trunk head's (30 could not mint T's tag).
    Test: `csi-spl-orc/src/bash/tests/wui-catchup-target.tst.sh` (the
    incident's shape RED on the old 21 step, GREEN now, and the controls).

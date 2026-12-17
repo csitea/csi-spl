@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
-# Purpose: SPL-8114 - the 2-hour hub hold cannot starve a WUI that needs no
+# Purpose: SPL-8114 - the hub hold cannot starve a WUI that needs no
 #          held hub input. Sandbox only: a git fixture, stub hubs (file://),
 #          a stub do_check_deploy_lag; no deploy, no network.
 #   The incident (c-599, 2026-12-15 17:45Z): prd hub serves H, master head M

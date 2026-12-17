@@ -524,23 +524,24 @@ jobs:
       # deliberate rollback, which reuses the commit's own version tag) and is
       # not guarded.
       #
-      # The 2-hour hold (SPL-5641, the owner's pick B on poll 9f948a6a, msg
-      # 3197121d): every roll drops every box's socket, so a guarded run that
-      # WOULD roll stands down while the env's served build is younger than
-      # HUB_DEPLOY_COALESCE_MIN (repo var, default 120; 0 = off). It does not
-      # sleep (a 2 h job would hold the runner and the concurrency group):
-      # 21's catch-up waits out the same window and then dispatches trunk head
-      # once, which carries every push of the window. A one-env dispatch is
-      # never held. The prd leg (it runs after the suite, ~20 min after dev's)
-      # rolls only what dev already serves: dev equals or leads prd. Math:
+      # The 30-min hold (SPL-5641; 30 min since SPL-8332, the owner's pick B on
+      # poll 2af2880c, msg a276139c; 2 h before): every roll drops every box's
+      # socket, so a guarded run that WOULD roll stands down while the env's
+      # served build is younger than HUB_DEPLOY_COALESCE_MIN (repo var, default
+      # 30; 0 = off). It does not sleep (a waiting job would hold the
+      # runner and the concurrency group): 21's catch-up waits out the same
+      # window and then dispatches trunk head once, which carries every push
+      # of the window. A one-env dispatch is never held. The prd leg (it
+      # runs after the suite, ~20 min after dev's) rolls only what dev
+      # already serves: dev equals or leads prd. Math:
       # csi-spl-orc/src/bash/scripts/hub-deploy-coalesce.sh.
-      - name: Forward-only guard + 2-hour hold
+      - name: Forward-only guard + 30-min hold
         id: guard
         env:
           GUARD_EVENT: ${{ needs.prepare-deploy.outputs.guard_event }}
           API_FQDN: ${{ steps.cfg.outputs.api_fqdn }}
           DEV_API_FQDN: ${{ steps.cfg.outputs.dev_api_fqdn }}
-          HUB_DEPLOY_COALESCE_MIN: ${{ vars.HUB_DEPLOY_COALESCE_MIN || '120' }}
+          HUB_DEPLOY_COALESCE_MIN: ${{ vars.HUB_DEPLOY_COALESCE_MIN || '30' }}
         run: |
           set -uo pipefail
           ok=true
@@ -1049,23 +1050,24 @@ jobs:
       # deliberate rollback, which reuses the commit's own version tag) and is
       # not guarded.
       #
-      # The 2-hour hold (SPL-5641, the owner's pick B on poll 9f948a6a, msg
-      # 3197121d): every roll drops every box's socket, so a guarded run that
-      # WOULD roll stands down while the env's served build is younger than
-      # HUB_DEPLOY_COALESCE_MIN (repo var, default 120; 0 = off). It does not
-      # sleep (a 2 h job would hold the runner and the concurrency group):
-      # 21's catch-up waits out the same window and then dispatches trunk head
-      # once, which carries every push of the window. A one-env dispatch is
-      # never held. The prd leg (it runs after the suite, ~20 min after dev's)
-      # rolls only what dev already serves: dev equals or leads prd. Math:
+      # The 30-min hold (SPL-5641; 30 min since SPL-8332, the owner's pick B on
+      # poll 2af2880c, msg a276139c; 2 h before): every roll drops every box's
+      # socket, so a guarded run that WOULD roll stands down while the env's
+      # served build is younger than HUB_DEPLOY_COALESCE_MIN (repo var, default
+      # 30; 0 = off). It does not sleep (a waiting job would hold the
+      # runner and the concurrency group): 21's catch-up waits out the same
+      # window and then dispatches trunk head once, which carries every push
+      # of the window. A one-env dispatch is never held. The prd leg (it
+      # runs after the suite, ~20 min after dev's) rolls only what dev
+      # already serves: dev equals or leads prd. Math:
       # csi-spl-orc/src/bash/scripts/hub-deploy-coalesce.sh.
-      - name: Forward-only guard + 2-hour hold
+      - name: Forward-only guard + 30-min hold
         id: guard
         env:
           GUARD_EVENT: ${{ needs.prepare-deploy.outputs.guard_event }}
           API_FQDN: ${{ steps.cfg.outputs.api_fqdn }}
           DEV_API_FQDN: ${{ steps.cfg.outputs.dev_api_fqdn }}
-          HUB_DEPLOY_COALESCE_MIN: ${{ vars.HUB_DEPLOY_COALESCE_MIN || '120' }}
+          HUB_DEPLOY_COALESCE_MIN: ${{ vars.HUB_DEPLOY_COALESCE_MIN || '30' }}
         run: |
           set -uo pipefail
           ok=true

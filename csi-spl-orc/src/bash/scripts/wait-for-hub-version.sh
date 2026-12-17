@@ -24,7 +24,7 @@
 # on). A served commit off SHA's line, or unknown, keeps it waiting.
 #
 # SPL-7520 (2026-12-08, run 48069535682): when workflow 20 HOLDS the hub roll
-# (the 2-hour hold, SPL-5641) the hub cannot catch up inside this wait, so a
+# (the 30-min hold, SPL-5641) its roll comes only after the hold, so a
 # push-guarded run (HUB_HOLD=1) that finds the hub behind and held does not
 # wait 30 min and fail: it prints one notice, writes held=true to
 # $GITHUB_OUTPUT and exits 0, and workflow 30 skips the WUI deploy. Workflow
@@ -52,7 +52,7 @@
 #                  dispatch of "all"), which workflow 20's hold applies to
 #   DEV_HUB_URL  - optional: dev's hub base, read on the prd leg (workflow 20
 #                  holds prd while dev lacks SHA's hub inputs, SPL-8320)
-#   HUB_DEPLOY_COALESCE_MIN - optional, default 120: the hold window in
+#   HUB_DEPLOY_COALESCE_MIN - optional, default 30: the hold window in
 #                  minutes, as workflow 20 reads it (0 = no hold)
 #   GITHUB_OUTPUT - optional: held=true|false is appended to it
 # Exit: 0 hub is new enough, or behind and held (held=true: do not deploy),

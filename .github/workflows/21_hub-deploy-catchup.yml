@@ -102,7 +102,7 @@ jobs:
           grep -qE '^(dev|prd) hub lagging ' <<<"$all" && hub=true
           grep -qE '^(dev|prd) wui lagging ' <<<"$all" && wui=true
           # SPL-7520: hub before WUI. While a hub is lagging or pending (in 20's
-          # 2-hour hold, or rolling), 30 at trunk head cannot deploy (its hub
+          # 30-min hold, or rolling), 30 at trunk head cannot deploy (its hub
           # wait skips or times out). SPL-8114: the WUI waits only for the hub
           # inputs of the commit it deploys, so 21 dispatches 30 at the newest
           # commit every hub carries (wui_sha) when a WUI still lacks a WUI

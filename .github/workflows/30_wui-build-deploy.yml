@@ -512,9 +512,10 @@ jobs:
       # also needs the hub's served commit (/version .commit) to carry this
       # commit's hub inputs (hub-deploy-guard.sh changed, as 20 deploys on).
       # SPL-7520: a push-guarded run (push, or "all") whose hub is behind and
-      # HELD by 20's 2-hour hold (SPL-5641; on prd also dev's) cannot see the
-      # hub roll inside 30 min: it writes held=true and stays green, every
-      # deploy step below skips, and 21's catch-up rolls the hub, then the WUI.
+      # HELD by 20's 30-min hold (SPL-5641; on prd also dev's) does not wait
+      # out the hold and the roll after it: it writes held=true and stays
+      # green, every deploy step below skips, and 21's catch-up rolls the hub,
+      # then the WUI.
       - name: Wait for the hub this WUI needs (hub /version >= .version)
         id: hubwait
         if: steps.ver.outputs.stale != 'true'
@@ -526,7 +527,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           INPUT_ENV: ${{ github.event.inputs.environment }}
           DEV_API_FQDN: ${{ steps.cfg.outputs.dev_api_fqdn }}
-          HUB_DEPLOY_COALESCE_MIN: ${{ vars.HUB_DEPLOY_COALESCE_MIN || '120' }}
+          HUB_DEPLOY_COALESCE_MIN: ${{ vars.HUB_DEPLOY_COALESCE_MIN || '30' }}
         # .version is a cycle-1 floor: past the 9.9.9 wrap the hub shows
         # 1.0.x of cycle 2, LATER than it (c-316: every WUI deploy waited
         # 1800 s and failed on hub 1.0.8 vs floor 1.1.3). The mint step above

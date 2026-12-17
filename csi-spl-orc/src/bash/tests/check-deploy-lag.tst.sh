@@ -16,7 +16,7 @@
 #     4. CONTROL, the artificial lag: a real input
 #        commit, older than the grace                   -> lagging, rc 3
 #     5. the same lag INSIDE the grace period           -> pending, rc 0
-#    2b. the 2-hour hold (held=<m>), then SPL-6310: LAG_CATCHUP_MINUTES after
+#    2b. the 30-min hold (held=<m>), then SPL-6310: LAG_CATCHUP_MINUTES after
 #        it while 21's catch-up rolls trunk head (catchup=<m>) -> pending;
 #        past hold + catch-up -> lagging; prd reads dev's hold end too (2c)
 #     6. the age is the OLDEST unserved input commit's, not the newest
@@ -104,20 +104,20 @@ lag_one "behind, but only docs changed since" "$(fixture "$C_DOC" docs)" "$C_DOC
 lag_one "CONTROL: a real hub input, older than the grace -> RED" "$(fixture "$C_BASE" lag)" "$C_FRESH" 45 3 lagging
 lag_one "the same lag inside a wide grace period" "$(fixture "$C_BASE" lag)" "$C_FRESH" 1000 0 pending
 
-# 2b. the 2-hour rollout hold (SPL-5641): a hub whose served build is younger
+# 2b. the 30-min rollout hold (SPL-5641, SPL-8332): a hub whose served build is younger
 # than HUB_DEPLOY_COALESCE_MIN is held on purpose -> pending held=<m>, rc 0
 fixture_built() { printf '{"commit":"%s","built_at":"%s"}' "$1" "$(ago "$3")" >"$T/$2.json"; echo "file://$T/$2.json"; }
-lag_one "a lag whose served build is 30 min old is held" "$(fixture_built "$C_BASE" held30 30)" "$C_FRESH" 45 0 pending
-grep -qE 'held=(89|90)m' "$T/last" && pass "held: says ~90 min left" || fail "held: no held=89|90m in: $(cat "$T/last")"
+lag_one "a lag whose served build is 10 min old is held" "$(fixture_built "$C_BASE" held10 10)" "$C_FRESH" 45 0 pending
+grep -qE 'held=(19|20)m' "$T/last" && pass "held: says ~20 min left" || fail "held: no held=19|20m in: $(cat "$T/last")"
 lag_one "CONTROL: the same lag, served build 300 min old (past hold + catch-up) -> RED" "$(fixture_built "$C_BASE" held300 300)" "$C_FRESH" 45 3 lagging
-HUB_DEPLOY_COALESCE_MIN=0 lag_one "the same lag, hold off (window 0) -> RED" "$(fixture_built "$C_BASE" held0 30)" "$C_FRESH" 45 3 lagging
+HUB_DEPLOY_COALESCE_MIN=0 lag_one "the same lag, hold off (window 0) -> RED" "$(fixture_built "$C_BASE" held0 10)" "$C_FRESH" 45 3 lagging
 # SPL-6310 (b41-01, rc01-b41.sh): the hold ended 10 min ago and 21's catch-up
 # roll is not live yet -> pending catchup=<m>, rc 0 (bce008e61: lagging, rc 3)
-lag_one "the hold ended 10 min ago -> pending (21's catch-up)" "$(fixture_built "$C_BASE" b41h130 130)" "$C_FRESH" 45 0 pending
+lag_one "the hold ended 10 min ago -> pending (21's catch-up)" "$(fixture_built "$C_BASE" b41h40 40)" "$C_FRESH" 45 0 pending
 grep -qE 'catchup=(59|60)m held_by=own' "$T/last" && pass "catch-up: says ~60 min left, held_by=own" || fail "catch-up: no catchup=59|60m held_by=own in: $(cat "$T/last")"
-LAG_CATCHUP_MINUTES=0 lag_one "the hold ended 10 min ago, catch-up allowance off -> RED" "$(fixture_built "$C_BASE" b41h130z 130)" "$C_FRESH" 45 3 lagging
-LAG_CATCHUP_MINUTES=20 lag_one "the hold ended 30 min ago, allowance 20 min -> RED" "$(fixture_built "$C_BASE" b41h150 150)" "$C_FRESH" 45 3 lagging
-lag_one "CONTROL: the hold ended 180 min ago -> RED" "$(fixture_built "$C_BASE" b41h300 300)" "$C_FRESH" 45 3 lagging
+LAG_CATCHUP_MINUTES=0 lag_one "the hold ended 10 min ago, catch-up allowance off -> RED" "$(fixture_built "$C_BASE" b41h40z 40)" "$C_FRESH" 45 3 lagging
+LAG_CATCHUP_MINUTES=20 lag_one "the hold ended 30 min ago, allowance 20 min -> RED" "$(fixture_built "$C_BASE" b41h60 60)" "$C_FRESH" 45 3 lagging
+lag_one "CONTROL: the hold ended 270 min ago -> RED" "$(fixture_built "$C_BASE" b41h300 300)" "$C_FRESH" 45 3 lagging
 
 # 2c. prd waits while dev is held (workflow 20 :479, R7 W1 on f6d885e15): a prd
 # hub whose own build is past the hold reads pending while DEV, which lacks the
@@ -135,20 +135,20 @@ lag_prd() {
   else fail "$label: rc=$rc want $want, out='$out' err='$(tail -1 "$T/err")'"; fi
   printf '%s' "$out" >"$T/last"
 }
-lag_prd "prd lagging, dev held (dev built 30 min ago) -> pending" "$(fixture_built "$C_BASE" prd130 130)" "$(fixture_built "$C_BASE" dev30 30)" "$C_FRESH" 0 pending
+lag_prd "prd lagging, dev held (dev built 10 min ago) -> pending" "$(fixture_built "$C_BASE" prd130 130)" "$(fixture_built "$C_BASE" dev10 10)" "$C_FRESH" 0 pending
 grep -q 'held_by=dev' "$T/last" && pass "prd held by dev: says held_by=dev" || fail "prd held by dev: no held_by=dev in: $(cat "$T/last")"
 # SPL-8320 (R7 N2 on b01f1391b9): dev already serves the commit under test, so
 # workflow 20's prd guard does not wait for dev: dev's fresh build is no reason
 # for prd to lag -> RED at once (21 re-dispatches), not pending held_by=dev
-lag_prd "prd lagging, dev already on this commit, built 30 min ago -> RED" "$(fixture_built "$C_BASE" prd300n 300)" "$(fixture_built "$C_FRESH" dev30n 30)" "$C_FRESH" 3 lagging
+lag_prd "prd lagging, dev already on this commit, built 10 min ago -> RED" "$(fixture_built "$C_BASE" prd300n 300)" "$(fixture_built "$C_FRESH" dev10n 10)" "$C_FRESH" 3 lagging
 lag_prd "CONTROL: prd lagging, dev built 300 min ago -> RED" "$(fixture_built "$C_BASE" prd300b 300)" "$(fixture_built "$C_BASE" dev300 300)" "$C_FRESH" 3 lagging
 lag_prd "prd lagging, dev /version unreachable -> RED (fails open)" "$(fixture_built "$C_BASE" prd300c 300)" "file://$T/no-such-dev.json" "$C_FRESH" 3 lagging
 lag_prd "prd lagging, no dev URL -> RED (own hold only)" "$(fixture_built "$C_BASE" prd300d 300)" "" "$C_FRESH" 3 lagging
 # SPL-6310: prd past its own hold + catch-up, dev's hold ended 10 min ago ->
 # pending catchup, held_by=dev (prd rolls in the same catch-up as dev)
-lag_prd "prd past hold + catch-up, dev's hold ended 10 min ago -> pending" "$(fixture_built "$C_BASE" prd300e 300)" "$(fixture_built "$C_BASE" dev130c 130)" "$C_FRESH" 0 pending
+lag_prd "prd past hold + catch-up, dev's hold ended 10 min ago -> pending" "$(fixture_built "$C_BASE" prd300e 300)" "$(fixture_built "$C_BASE" dev40c 40)" "$C_FRESH" 0 pending
 grep -qE 'catchup=(59|60)m held_by=dev' "$T/last" && pass "prd catch-up by dev: says catchup=~60m held_by=dev" || fail "prd catch-up by dev: no catchup=59|60m held_by=dev in: $(cat "$T/last")"
-lag_prd "prd own build 30 min old, dev 130 -> pending held_by=own" "$(fixture_built "$C_BASE" prd30 30)" "$(fixture_built "$C_BASE" dev130b 130)" "$C_FRESH" 0 pending
+lag_prd "prd own build 10 min old, dev 40 -> pending held_by=own" "$(fixture_built "$C_BASE" prd10 10)" "$(fixture_built "$C_BASE" dev40b 40)" "$C_FRESH" 0 pending
 grep -q 'held_by=own' "$T/last" && pass "prd own hold: says held_by=own" || fail "prd own hold: no held_by=own in: $(cat "$T/last")"
 
 # 2d. SPL-6310: the dispatchers ask with no catch-up allowance -- they ARE the

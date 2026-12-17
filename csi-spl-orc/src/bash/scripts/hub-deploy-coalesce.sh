@@ -2,8 +2,9 @@
 #------------------------------------------------------------------------------
 # Purpose: fewer hub rollouts (SPL-5641, spec 175 task 5.10). Every hub
 #          revision drops every box's socket. The owner's pick (HUM-10, poll
-#          9f948a6a, msg 3197121d): count the rollouts AND hold them 2 hours
-#          (replayed on 200 prd revisions: 26 % fewer, a fix up to 2 h late).
+#          9f948a6a, msg 3197121d): count the rollouts AND hold them. The
+#          window was 2 hours; 30 min since SPL-8332 (poll 2af2880c, msg
+#          a276139c), dev and prd: it holds a hub fix back at most 30 min.
 #
 #          The rule: a push-guarded deploy of workflow 20 (push, or a dispatch
 #          of "all") rolls an env at most once per HUB_DEPLOY_COALESCE_MIN
@@ -27,13 +28,13 @@
 #          prints metadata.creationTimestamp); stdout "<YYYY-MM-DD> <count>",
 #          oldest day first: the proof count, revisions per day
 # Env:
-#   HUB_DEPLOY_COALESCE_MIN - optional, the window in minutes (default 120,
-#                             the owner's 2 h; 0 turns the hold off)
+#   HUB_DEPLOY_COALESCE_MIN - optional, the window in minutes (default 30,
+#                             the owner's pick; 0 turns the hold off)
 #------------------------------------------------------------------------------
 set -uo pipefail
 
 coalesce_hold() {
-  local last="${1:-}" now="${2:-$(date -u +%s)}" min="${HUB_DEPLOY_COALESCE_MIN:-120}" left
+  local last="${1:-}" now="${2:-$(date -u +%s)}" min="${HUB_DEPLOY_COALESCE_MIN:-30}" left
   [[ "$last" =~ ^[0-9]+$ && "$now" =~ ^[0-9]+$ && "$min" =~ ^[0-9]+$ ]] \
     || { echo "::error::hold needs <last-epoch> [<now-epoch>] and a numeric HUB_DEPLOY_COALESCE_MIN" >&2; return 2; }
   left=$((last + min * 60 - now))

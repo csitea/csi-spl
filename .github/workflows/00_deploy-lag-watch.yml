@@ -185,7 +185,7 @@ jobs:
   # changed an INPUT of that component (the hub image's own build inputs; the
   # allow-list 30 deploys on), so a docs-only or iac-only trunk head is never
   # red, and GRACE_MINUTES keeps a roll that is still in flight out of the
-  # verdict. A hub roll that 20's 2-hour hold planned is pending too, through
+  # verdict. A hub roll that 20's 30-min hold planned is pending too, through
   # the hold and LAG_CATCHUP_MINUTES (default 70) after it while 21's catch-up
   # rolls trunk head (SPL-6310). No GCP call, no credential, nothing mutated:
   # one HTTPS GET per component plus local git.

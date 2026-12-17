@@ -6,7 +6,7 @@
 #   2. hold: the seconds left of the window since the newest revision; 0 once
 #      it has passed, never more than one window (clock skew), off at 0 min,
 #      refuses bad input
-#   2b. the 2-hour default and hold-version (a hub /version body's .built_at;
+#   2b. the 30-min default and hold-version (a hub /version body's .built_at;
 #      an unreadable one never holds); 2c. workflow 20 wires it, prd on dev's
 #   2d. SPL-8320: the prd leg's REAL guard step (and the real carries) rolls
 #      only what dev serves: dev on this commit, a later one or one with the
@@ -44,14 +44,14 @@ check "$(HUB_DEPLOY_COALESCE_MIN=0 bash "$S" hold $((now - 1)) "$now")" 0 "hold:
 bash "$S" hold "" "$now" >/dev/null 2>&1; check "$?" 2 "hold: no last epoch is refused"
 HUB_DEPLOY_COALESCE_MIN=x bash "$S" hold "$now" "$now" >/dev/null 2>&1; check "$?" 2 "hold: a non-numeric window is refused"
 
-# 2b. the owner's 2-hour hold (poll 9f948a6a pick B): the default window, and
+# 2b. the owner's 30-min hold (SPL-8332, poll 2af2880c): the default window, and
 # hold-version reading a hub GET /version body's .built_at
-check "$(env -u HUB_DEPLOY_COALESCE_MIN bash "$S" hold $((now - 1800)) "$now")" 5400 "hold: the default window is 120 min"
+check "$(env -u HUB_DEPLOY_COALESCE_MIN bash "$S" hold $((now - 600)) "$now")" 1200 "hold: the default window is 30 min"
 iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
-check "$(printf '{"commit":"abc","built_at":"%s"}' "$(iso $((now - 1800)))" | env -u HUB_DEPLOY_COALESCE_MIN bash "$S" hold-version "$now")" 5400 \
-  "hold-version: a build served for 30 min holds 90 more"
-check "$(printf '{"commit":"abc","built_at":"%s"}' "$(iso $((now - 7800)))" | env -u HUB_DEPLOY_COALESCE_MIN bash "$S" hold-version "$now")" 0 \
-  "hold-version: a build served for 130 min rolls now"
+check "$(printf '{"commit":"abc","built_at":"%s"}' "$(iso $((now - 600)))" | env -u HUB_DEPLOY_COALESCE_MIN bash "$S" hold-version "$now")" 1200 \
+  "hold-version: a build served for 10 min holds 20 more"
+check "$(printf '{"commit":"abc","built_at":"%s"}' "$(iso $((now - 2400)))" | env -u HUB_DEPLOY_COALESCE_MIN bash "$S" hold-version "$now")" 0 \
+  "hold-version: a build served for 40 min rolls now"
 check "$(printf '{"commit":"abc"}' | bash "$S" hold-version "$now" 2>/dev/null)" 0 "hold-version: no .built_at never holds"
 check "$(printf 'junk' | bash "$S" hold-version "$now" 2>/dev/null)" 0 "hold-version: a junk body never holds"
 check "$(bash "$S" hold-version "$now" </dev/null 2>/dev/null)" 0 "hold-version: no body never holds"
@@ -59,8 +59,11 @@ check "$(bash "$S" hold-version "$now" </dev/null 2>/dev/null)" 0 "hold-version:
 # 2c. workflow 20 wires the hold into its forward guard, prd also waits on dev's
 W="$PROJ_ROOT/../.github/workflows/20_hub-build-deploy.yml"
 if [[ -f "$W" ]]; then
-  grep -q "HUB_DEPLOY_COALESCE_MIN: \${{ vars.HUB_DEPLOY_COALESCE_MIN || '120' }}" "$W" \
-    && pass "workflow 20: the hold window is a repo var, default 120" || fail "workflow 20: no HUB_DEPLOY_COALESCE_MIN default 120"
+  # every leg of 20 (dev, prd) and 30's hub wait read the same default
+  W30="$(dirname "$W")/30_wui-build-deploy.yml"
+  windows() { grep -o 'HUB_DEPLOY_COALESCE_MIN: \${{ vars.*' "$1" | sort | uniq -c | sed 's/^ *//'; }
+  check "$(windows "$W")" "2 HUB_DEPLOY_COALESCE_MIN: \${{ vars.HUB_DEPLOY_COALESCE_MIN || '30' }}" "workflow 20: both legs' hold window is the repo var, default 30"
+  check "$(windows "$W30")" "1 HUB_DEPLOY_COALESCE_MIN: \${{ vars.HUB_DEPLOY_COALESCE_MIN || '30' }}" "workflow 30: the hub wait's hold window is the repo var, default 30"
   [[ "$(grep -c 'hub-deploy-coalesce.sh hold-version' "$W")" -ge 2 ]] \
     && pass "workflow 20: the guard reads its env's and (prd) dev's hold" || fail "workflow 20: hold-version not called for both envs"
   grep -q 'DEV_API_FQDN: \${{ steps.cfg.outputs.dev_api_fqdn }}' "$W" \
@@ -102,14 +105,14 @@ SH
     [[ -n "$1" ]] && devb="$(body "$1" "$2")"
     : >"$G/out"
     (cd "$G/w" && APP_PATH="$G/w" PATH="$G/bin:$PATH" GITHUB_OUTPUT="$G/out" GITHUB_SHA="${3:-$THIS}" ENV=prd GUARD_EVENT=push \
-      API_FQDN=prd.example.com DEV_API_FQDN=dev.example.com HUB_DEPLOY_COALESCE_MIN=120 \
+      API_FQDN=prd.example.com DEV_API_FQDN=dev.example.com HUB_DEPLOY_COALESCE_MIN=30 \
       PRD_BODY="$(body "$P" "${4:-300}")" DEV_BODY="$devb" bash -eo pipefail "$G/guard.sh" >"$G/log" 2>&1)
     sed -n 's/^ok=//p' "$G/out"
   }
   check "$(guard_ok "$THIS" 10)" true "2d: dev rolled THIS commit 10 min ago -> prd rolls (dev's hold does not hold it)"
   check "$(guard_ok "$LATER" 10)" true "2d: dev serves a later commit, 10 min old -> prd rolls"
   check "$(guard_ok "$THIS" 10 "$LATER")" true "2d: dev serves an older commit with the same hub inputs -> prd rolls"
-  check "$(guard_ok "$THIS" 10 "$THIS" 30)" false "2d: dev serves this commit, prd's own build is 30 min old -> prd's own hold still holds"
+  check "$(guard_ok "$THIS" 10 "$THIS" 10)" false "2d: dev serves this commit, prd's own build is 10 min old -> prd's own hold still holds"
   check "$(guard_ok "$P" 10)" false "2d CONTROL: dev's fresh build lacks a hub input of this commit -> prd stands down"
   check "$(guard_ok "$P" 300)" false "2d CONTROL (SPL-8320 W1): dev lacks it and its build is past the window (dev held to the end, or failed) -> prd stands down"
   check "$(guard_ok 0123456789abcdef0123456789abcdef01234567 10)" false "2d CONTROL: dev serves a commit this clone lacks -> prd stands down"

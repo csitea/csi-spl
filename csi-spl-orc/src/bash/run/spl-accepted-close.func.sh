@@ -387,7 +387,8 @@ _spl_accepted_close_served() {
 # _spl_accepted_close_ci <wt> <sha> <msg> [depth]: gh's runs of <sha> (check 7):
 # 0 all success / skipped, 7 one failed, 8 wait, 9 cancelled past the ticks.
 # No run at all on <sha> and a recorded range starts there (a train lane under
-# the top): the next range's top is read instead, up to 32 ranges.
+# the top): the next range's top is read instead, up to 32 ranges; a red
+# there names the train's top, not the lane, as the red one (ACC_CI_OWN).
 _spl_accepted_close_ci() {
   local wt="$1" sha="$2" gh="${ACCEPT_GH:-gh}" runs verdict w cnt f="$LEASE_DIR/accepted-close/$3.cancelled" nxt
   runs="$(cd "$wt" && "$gh" run list --commit "$sha" --json workflowName,status,conclusion 2>/dev/null)" ||
@@ -403,11 +404,13 @@ if busy: print("wait " + ",".join(busy)); sys.exit()
 gone = sorted({r["workflowName"] for r in runs if r.get("conclusion") not in ("success", "skipped")})
 print(("cancelled\t" + "\t".join(gone)) if gone else "green")' "$runs" 2>/dev/null)" || { echo "CI unknown: gh answered no JSON list"; return 8; }
   if [[ "$verdict" == "wait none started" ]] && (( ${4:-0} < 32 )) && nxt="$(_spl_accepted_close_next "$wt" "$sha")"; then
+    (( ${4:-0} > 0 )) || ACC_CI_OWN="$sha"
     _spl_accepted_close_ci "$wt" "$nxt" "$3" $(( ${4:-0} + 1 )); return
   fi
   case "$verdict" in
     green) rm -f "$f"; return 0 ;;
-    red*) echo "CI red on ${sha:0:12}: ${verdict#red } failed (the lane must fix it)"; return 7 ;;
+    red*) (( ${4:-0} > 0 )) && { echo "CI red on the train's top ${sha:0:12} (the lane's own ${ACC_CI_OWN:0:12} has no run): ${verdict#red } failed"; return 7; }
+      echo "CI red on ${sha:0:12}: ${verdict#red } failed (the lane must fix it)"; return 7 ;;
     wait*) echo "CI not finished on ${sha:0:12}: ${verdict#wait }"; return 8 ;;
   esac
   while IFS= read -r w; do
@@ -422,6 +425,8 @@ print(("cancelled\t" + "\t".join(gone)) if gone else "green")' "$runs" 2>/dev/nu
 # _spl_accepted_close_next <wt> <sha>: the top of a pushes.log range of any
 # lane that starts at <sha> (`<ts> <sha>..<top>`, as the land train records
 # the lane stacked next), when <top> is a commit on the trunk above <sha>.
+# Any lane on purpose: a later solo push based on <sha> holds <sha> too, so
+# its CI covers the lane's code (land-train.md section 5 item 2).
 _spl_accepted_close_next() {
   local top trunk="${ACCEPT_REMOTE:-origin}/${ACCEPT_BRANCH:-master}"
   while read -r top; do

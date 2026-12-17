@@ -193,15 +193,20 @@ push || fail "8. push"
 landed="$(git --git-dir="$B" rev-parse master)"
 acc; rc=$?
 want="SEND --from c-002 --to c-901 --kind result --task $TASK --body ACCEPTED (auto, spec 157 rule 2, automation.log $M1): on master $landed"
-if (( rc == 0 )) && [[ "$(accepted)" == 1 ]] && grep -qxF "$want" "$T/sends.log" && [[ "$landed" != "$RSHA" ]]; then
+if (( rc == 0 )) && [[ "$(accepted)" == 2 ]] && grep -qxF "$want" "$T/sends.log" && [[ "$landed" != "$RSHA" ]]; then
   pass "8. GREEN: rc 0, the holder sends ACCEPTED (auto, spec 157 rule 2, automation.log <msg>): on master <landed> (rebased: $landed != reviewed $RSHA)"
 else fail "8. rc=$rc sends=$(cat "$T/sends.log") out=$(tail -5 "$T/out")"; fi
+# SPL-8240: the reviewer waits on the same ACCEPTED; the author's send stays first
+if grep -qxF "${want/--to c-901/--to g-901}" "$T/sends.log" && [[ "$(grep -n -- '--kind result' "$T/sends.log" | cut -d: -f1 | paste -sd,)" == 1,2 ]] &&
+  [[ "$(grep -m 1 -- '--kind result' "$T/sends.log")" == *"--to c-901 "* ]]; then
+  pass "8. the reviewer g-901 gets the same ACCEPTED on the task, after the author"
+else fail "8. reviewer ACCEPTED: $(cat "$T/sends.log")"; fi
 grep -q -- "--from c-001 --to c-002 --kind note --task $TASK --body accepted-close audit (spec 157 rule 2): .* msg $M1, task $TASK, author c-901, reviewer g-901, reviewed $RSHA, landed $landed" "$T/sends.log" &&
   pass "8. the holder gets the audit note (msg, task, author, reviewer, both shas)" || fail "8. audit: $(cat "$T/sends.log")"
-grep -qE "^20[0-9-]+T[0-9:]+Z accepted-close $M1 action=accepted actor=c-002 task=$TASK author=c-901 reviewer=g-901 reviewed=$RSHA landed=$landed ranges=[0-9a-f]{40}\.\.$landed send_rc=0 audit_rc=0$" "$LOG" &&
+grep -qE "^20[0-9-]+T[0-9:]+Z accepted-close $M1 action=accepted actor=c-002 task=$TASK author=c-901 reviewer=g-901 reviewed=$RSHA landed=$landed ranges=[0-9a-f]{40}\.\.$landed send_rc=0 reviewer_rc=0 audit_rc=0$" "$LOG" &&
   pass "8. one accepted line in automation.log" || fail "8. log: $(cat "$LOG")"
 acc
-[[ "$(accepted)" == 1 ]] && pass "8. the next run sends nothing again" || fail "8. resent: $(cat "$T/sends.log")"
+[[ "$(accepted)" == 2 ]] && pass "8. the next run sends nothing again" || fail "8. resent: $(cat "$T/sends.log")"
 
 # --- 9. defers and the issue key --------------------------------------------------------------
 fresh
@@ -217,7 +222,7 @@ acc; rc=$?
 (( rc == 8 )) && [[ "$(accepted)" == 0 ]] && pass "9. a cancelled run with no newer success -> DEFER rc 8" || fail "9. cancelled rc=$rc $(tail -3 "$T/out")"
 other 11 later; git --git-dir="$B" rev-parse master >"$T/gh.succ"
 acc; rc=$?
-(( rc == 0 )) && [[ "$(accepted)" == 1 ]] && pass "9. a cancelled run superseded by a newer master success -> rc 0, ACCEPTED" || fail "9. superseded rc=$rc $(tail -3 "$T/out")"
+(( rc == 0 )) && [[ "$(accepted)" == 2 ]] && pass "9. a cancelled run superseded by a newer master success -> rc 0, ACCEPTED" || fail "9. superseded rc=$rc $(tail -3 "$T/out")"
 fresh
 lc 3 alpha "feat(orc): no key"; review "$M2"; push || fail "9b. push"
 acc; red 9 "a landed commit without an issue key" 9 $?

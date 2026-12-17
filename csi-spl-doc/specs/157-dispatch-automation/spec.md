@@ -376,6 +376,7 @@ flowchart TD
   `ACCEPTED (auto, spec 157 rule 2, automation.log <id>): on master <sha>`
 - The exit-clean gate in `kill-your-self-report.sh` line 173 performs case-sensitive prefix matching `[[ "$body" == ACCEPTED* ]]`, so `ACCEPTED (auto...)` passes the gate cleanly.
 - Both human dispatchers and automated audit scans can immediately distinguish automated acceptances from model-judged acceptances.
+- **Recipients (SPL-8240)**: the same message goes to the author lane first, then to the row's reviewer seat on the same task: a reviewer seat waits on an `ACCEPTED` to `/exit-clean` too, and before SPL-8240 it never got one (a-188 waited 2 h 15 min after its review landed). A failed reviewer send is logged as `reviewer_rc=<n>` on the `action=accepted` line and named in the audit note; it is not retried, because the row is already accepted.
 - **Process Architecture (Resolves N3, N10, X6)**:
   Rule 2 runs under the OS user configured by `env.box.box_agent_user` via named action `do_spl_accepted_close` in `csi-spl-orc/src/bash/run/spl-accepted-close.func.sh`, executed on a 60-second cron on the box holding the dispatch lease.
   It queries `do_spl_dispatch_lease show` (read-only); if this box does not hold the dispatch lease, it exits cleanly.
@@ -404,7 +405,7 @@ flowchart TD
   5. *Rebase logic change*: Range-diff detects altered code hunk -> script exits 5, asserts no `ACCEPTED` emitted, logs hunk mismatch.
   6. *Unreviewed row (Resolves N1)*: No `PASS` entry in `automation.log` -> script exits 6, asserts no `ACCEPTED` emitted, logs unreviewed row.
   7. *CI red*: Workflow failed -> script exits 7, asserts no `ACCEPTED` emitted.
-- **Green Pass**: All landed commits on branch match reviewed set in `automation.log`, journal re-verified, `do_check_lane_served` PASS, green/skipped CI -> script exits 0, executes `spool-send.sh --from "$DISPATCH_HOLDER" --to <lane> --kind result --body "ACCEPTED (auto, spec 157 rule 2, automation.log <id>): on master <sha>"`.
+- **Green Pass**: All landed commits on branch match reviewed set in `automation.log`, journal re-verified, `do_check_lane_served` PASS, green/skipped CI -> script exits 0, executes `spool-send.sh --from "$DISPATCH_HOLDER" --to <lane> --kind result --body "ACCEPTED (auto, spec 157 rule 2, automation.log <id>): on master <sha>"`. The same message then goes `--to <reviewer>` (SPL-8240).
 
 #### 7. As built (row B5, SPL-4102)
 - `do_spl_accepted_close` (`csi-spl-orc/src/bash/run/spl-accepted-close.func.sh`), cron `do_spl_accepted_close_install_cron`; test `csi-spl-orc/src/bash/tests/spl-accepted-close.tst.sh`.

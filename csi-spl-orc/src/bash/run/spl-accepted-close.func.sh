@@ -41,7 +41,9 @@
 # @description     after ACCEPT_CANCEL_TICKS (3) runs
 # @description Pass (0): the holder sends the author `ACCEPTED (auto, spec 157
 # @description rule 2, automation.log <msg_id>): on master <sha>` (kind result,
-# @description the row's task), the holder gets an audit note naming msg,
+# @description the row's task), then the same message to the row's reviewer,
+# @description who waits on it too (SPL-8240; a failed reviewer send is logged
+# @description as reviewer_rc, never re-sent), the holder gets an audit note naming msg,
 # @description task, author, reviewer and both shas, and one `accepted-close
 # @description <msg_id> action=accepted` line goes to automation.log. A
 # @description refusal (1-7, 9) is logged and sent to the holder once per msg
@@ -402,17 +404,21 @@ _spl_accepted_close_refused() {
 }
 
 # _spl_accepted_close_accept <holder> <log> <dry> <msg> <task> <author>
-# <reviewer> <sha>: the ACCEPTED, the audit note, the log line.
+# <reviewer> <sha>: the ACCEPTED to the author, then to the reviewer
+# (SPL-8240), the audit note, the log line.
 _spl_accepted_close_accept() {
-  local holder="$1" log="$2" dry="$3" msg="$4" task="$5" author="$6" reviewer="$7" sha="$8" body src arc=0
+  local holder="$1" log="$2" dry="$3" msg="$4" task="$5" author="$6" reviewer="$7" sha="$8" body src rrc=0 arc=0
   body="ACCEPTED (auto, spec 157 rule 2, automation.log $msg): on master $ACC_LANDED"
-  if [[ "$dry" == 1 ]]; then echo "PLAN $holder -> $author (task $task, kind result): $body"; return 0; fi
+  if [[ "$dry" == 1 ]]; then echo "PLAN $holder -> $author and $reviewer (task $task, kind result): $body"; return 0; fi
   _spl_accepted_close_send "$holder" "$author" result "$task" "$body"; src=$?
   (( src == 0 )) || { do_log "WARN the ACCEPTED to $author failed (rc $src); the next run tries again"; return 9; }
+  if [[ "$reviewer" != "$author" ]]; then
+    _spl_accepted_close_send "$holder" "$reviewer" result "$task" "$body" || { rrc=$?; do_log "WARN the ACCEPTED to reviewer $reviewer failed (rc $rrc)"; }
+  fi
   _spl_accepted_close_send "${ACCEPT_FROM:-${LEASE_ORCH:-$(spl_role_seat 1)}}" "$holder" note "$task" \
-    "accepted-close audit (spec 157 rule 2): sent '$body' to $author. msg $msg, task $task, author $author, reviewer $reviewer, reviewed $sha, landed $ACC_LANDED, ranges $(paste -sd' ' <<<"$ACC_RANGES")." || arc=$?
-  printf '%s accepted-close %s action=accepted actor=%s task=%s author=%s reviewer=%s reviewed=%s landed=%s ranges=%s send_rc=%s audit_rc=%s\n' \
+    "accepted-close audit (spec 157 rule 2): sent '$body' to $author and reviewer $reviewer (rc $rrc). msg $msg, task $task, author $author, reviewer $reviewer, reviewed $sha, landed $ACC_LANDED, ranges $(paste -sd' ' <<<"$ACC_RANGES")." || arc=$?
+  printf '%s accepted-close %s action=accepted actor=%s task=%s author=%s reviewer=%s reviewed=%s landed=%s ranges=%s send_rc=%s reviewer_rc=%s audit_rc=%s\n' \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$msg" "$holder" "$task" "$author" "$reviewer" "$sha" "$ACC_LANDED" \
-    "$(paste -sd, <<<"$ACC_RANGES")" "$src" "$arc" >>"$log"
+    "$(paste -sd, <<<"$ACC_RANGES")" "$src" "$rrc" "$arc" >>"$log"
   echo "ACCEPTED $author task $task: $body"
 }

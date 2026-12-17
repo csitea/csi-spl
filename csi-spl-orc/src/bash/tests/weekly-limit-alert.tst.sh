@@ -23,6 +23,8 @@
 #      in vendor_no_weekly_limit (grok) posts neither alarm, claude still does
 #  13. (SPL-7587) a kind in vendor_no_weekly_limit (grok) ends "no weekly hold",
 #      never "skip a box"; a limited kind keeps the skip line
+#  14. (SPL-7587) with no SPL_CNF the skip line names the mark of the cnf the
+#      box pick reads (spl_box_quota_cnf), not weekly_max_pct
 #   RED CONTROL: the same "90 again" tick with the state file gone posts a
 #   second line, so case 1's "nothing" is the state's doing.
 #------------------------------------------------------------------------------
@@ -269,6 +271,16 @@ tick "claude:95@$FUT" WEEKLY_ALERT_KINDS=claude >/dev/null
 tick "grok:95" WEEKLY_ALERT_KINDS=grok SPL_CNF="$T/cnf13.yaml" >/dev/null
 [ "$(n)" = 1 ] && grep -qF '. New grok lanes skip a box at ' "$T/posts" && ! grep -q 'no weekly hold' "$T/posts" &&
   pass "13. RED CONTROL a cnf that does not list grok -> grok keeps the skip line (SPL_CNF wins)" || fail "13. unlisted grok ($(n): $(cat "$T/posts"))"
+
+# 14. (SPL-7587) no SPL_CNF (a box in local lane mode): the skip line names the
+# mark of the cnf the box pick reads, <APP_PATH>/csi-spl-cnf/csi-spl/all.env.yaml
+# (claude 97 here), never weekly_max_pct (90 here).
+mkdir -p "$T/app14/csi-spl-cnf/csi-spl"
+printf 'env:\n  box:\n    quota:\n      vendor_weekly_max_pct:\n        claude: 97\n' >"$T/app14/csi-spl-cnf/csi-spl/all.env.yaml"
+: >"$T/posts"; rm -f "$T/st.tsv"
+tick "claude:95@$FUT" WEEKLY_ALERT_KINDS=claude SPL_CNF= APP_PATH="$T/app14" >/dev/null
+[ "$(n)" = 1 ] && grep -qF '. New claude lanes skip a box at 97%+ (env.box.quota.vendor_weekly_max_pct.claude).' "$T/posts" &&
+  pass "14. RED (90%+ weekly_max_pct before) no SPL_CNF -> the box pick cnf's own mark" || fail "14. no SPL_CNF ($(n): $(cat "$T/posts"))"
 
 # 8. the cron row
 grep -qE "^weekly-limit-alert +\| \*/5 \* \* \* \* +\| src/bash/scripts/weekly-limit-alert-cron.sh +\| weekly-limit-alert/cron.log" "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" \

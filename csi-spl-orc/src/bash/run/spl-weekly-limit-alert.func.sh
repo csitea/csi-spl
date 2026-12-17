@@ -112,8 +112,8 @@ spl_weekly_alert_due() {  # PCT FIRED PCTS
 # The one #alerts line. A kind with no weekly limit (spl_box_quota_unlimited,
 # SPL-7137: grok) still names its %, but the box pick never holds it, so the
 # line ends "no weekly hold", never the skip mark (SPL-7587). With no SPL_CNF
-# (a box in local lane mode) it reads the cnf the box pick reads
-# (spl_box_quota_cnf).
+# (a box in local lane mode) it reads the cnf the box pick reads, for the hold
+# line and for the skip mark and its key alike (spl_box_quota_cnf).
 spl_weekly_alert_text() {  # KIND PCT THRESHOLD RESET_EPOCH
   local when="reset time unknown" cnf
   [[ "$4" =~ ^[0-9]+$ ]] && when="resets $(date -u -d "@$4" +%Y-%m-%dT%H:%MZ)"
@@ -124,9 +124,9 @@ spl_weekly_alert_text() {  # KIND PCT THRESHOLD RESET_EPOCH
     return 0
   fi
   local key=weekly_max_pct
-  [[ -n "$(spl_box_quota_vendor_max "${SPL_CNF:-}" "$1")" ]] && key="vendor_weekly_max_pct.$1"
+  [[ -n "$(spl_box_quota_vendor_max "$cnf" "$1")" ]] && key="vendor_weekly_max_pct.$1"
   printf '**WEEKLY LIMIT** %s on %s: %s%% of its weekly limit used (crossed %s%%), %s. New %s lanes skip a box at %s%%+ (env.box.quota.%s).' \
-    "$1" "$LANE_BOX" "$2" "$3" "$when" "$1" "$(spl_box_quota_max "${SPL_CNF:-}" "$1")" "$key"
+    "$1" "$LANE_BOX" "$2" "$3" "$when" "$1" "$(spl_box_quota_max "$cnf" "$1")" "$key"
 }
 
 # The disagree alarm: one post per kind and kept %, again only after the two

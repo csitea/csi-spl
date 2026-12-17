@@ -8,7 +8,7 @@
 #      has no `if:`; every later step of `test` runs only on
 #      `steps.verdict.outputs.reuse != 'true'`; each leg names the wf 10 job
 #      that runs its HUB_SUITE_PART, by the exact name 10_ci-quality.yml
-#      gives it; `test` may read actions; deploy still needs test green.
+#      gives it; `test` may read actions; deploy-prd still needs test green.
 #   2. the behaviour: the step's REAL script is read out of the workflow with
 #      yq and run against a stub `gh` serving fixture JSON through the real
 #      jq filter. reuse=true ONLY when a wf 10 run on this exact sha has every
@@ -60,8 +60,8 @@ for part, name in inc.items():
     if len(jobs) != 1: bad.append("wf 10 has no single job named %r" % name); continue
     parts = {str((s.get("env") or {}).get("HUB_SUITE_PART")) for s in jobs[0]["steps"] if "run-all-tests.sh" in str(s.get("run", ""))}
     if parts != {part}: bad.append("wf 10 job %r runs HUB_SUITE_PART %s, not %s" % (name, parts, part))
-d = w20["jobs"]["deploy"]
-if "test" not in d.get("needs", []) or "needs.test.result == 'success'" not in str(d.get("if", "")): bad.append("deploy no longer needs test green")
+d = w20["jobs"]["deploy-prd"]
+if "test" not in d.get("needs", []) or "needs.test.result == 'success'" not in str(d.get("if", "")): bad.append("deploy-prd no longer needs test green")
 print("\n".join(bad))
 PY
 }
@@ -130,7 +130,7 @@ expect() {
 }
 
 out=$(shape "$WF20")
-[[ -z "$out" ]] && pass "wf 20 test: verdict step first, every later step gated on reuse != 'true', legs mapped to wf 10's hub-suite/hub-pg, deploy needs test" ||
+[[ -z "$out" ]] && pass "wf 20 test: verdict step first, every later step gated on reuse != 'true', legs mapped to wf 10's hub-suite/hub-pg, deploy-prd needs test" ||
   fail "wf 20 shape: $out"
 
 expect "$WF20" green true

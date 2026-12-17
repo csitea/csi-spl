@@ -20,7 +20,7 @@ fails=0
 wf="$APP_ROOT/.github/workflows/20_hub-build-deploy.yml"
 command -v yq >/dev/null || { echo "SKIP: no yq"; exit 0; }
 
-yq -r '.jobs[].steps[] | select(.name == "Mint the release version (do_release_version)") | .run' "$wf" >"$T/mint.sh"
+yq -r '.jobs.deploy.steps[] | select(.name == "Mint the release version (do_release_version)") | .run' "$wf" >"$T/mint.sh"
 [[ -s "$T/mint.sh" ]] || { fail "no mint step in $wf"; exit 1; }
 
 # stub mint: writes what do_release_version DRY_RUN=0 writes
@@ -56,7 +56,7 @@ mint 1.0.1 ""; rc=$?
 [[ $rc -ne 0 ]] && ! grep -q '^image_ref=' "$T/out" && pass "no key fails the step (rc $rc)" || fail "no key: rc=$rc $(cat "$T/out")"
 
 # 4: the deploy's prebuilt lookup reads the plain version, not the image tag
-img_step="$(yq -r '.jobs[].steps[] | select(.name == "Is the image already in the registry?") | .run' "$wf")"
+img_step="$(yq -r '.jobs.deploy.steps[] | select(.name == "Is the image already in the registry?") | .run' "$wf")"
 [[ "$img_step" == *'pre="${IMAGE_REF%:*}:ci-${GITHUB_SHA}-v${VERSION}"'* ]] \
   && pass "prebuilt copy is looked up as ci-<sha>-v<plain version>" || fail "prebuilt lookup does not use the plain version"
 

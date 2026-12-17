@@ -3,9 +3,11 @@
 # Purpose: perf round 4, C6 - the deploy workflows overlap the BUILD with the
 # test suite and gate only the irreversible steps. What must still hold:
 #   hub (20)
-#     1. deploy needs test and runs only on test success (the mint, the
-#        migrations and the roll live in deploy); prebuild failure never skips
-#        it (!cancelled(), prebuild continue-on-error)
+#     1. SPL-8320: the dev deploy (`deploy`) does NOT wait for the suite, the
+#        prd deploy (`deploy-prd`) needs test and runs only on test success
+#        (the mint, the migrations and the roll live in both); the two bodies
+#        are equal but for needs/if/the env; prebuild failure never skips
+#        either (!cancelled(), prebuild continue-on-error)
 #     2. prebuild never mints (no DRY_RUN=0) and pushes only
 #        ci-<sha>-v<version> tags, never the release tag itself
 #     3. deploy promotes that exact tag (tags add) and still falls back to its
@@ -26,9 +28,10 @@
 #     9. a red DEPLOY job is not a red tree (SPL-4016): an in-flight 20 whose
 #        dev deploy already failed is not counted on, and a run red only in a
 #        deploy job is re-dispatched once per trunk head, never twice
-#   CONTROLS: a hub deploy that loses `needs.test.result == 'success'`, a
-#   prebuild that pushes the release tag, and a WUI gate moved after the
-#   mint are each reported.
+#   CONTROLS: a prd deploy that loses `needs.test.result == 'success'`, a
+#   dev deploy that waits for test again, a step edited in one deploy body
+#   only, a prebuild that pushes the release tag, and a WUI gate moved after
+#   the mint are each reported.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -42,12 +45,28 @@ hub_problems() {
   python3 - "$1" <<'PY'
 import sys, yaml
 wf = yaml.safe_load(open(sys.argv[1])); j = wf["jobs"]; bad = []
-d = j["deploy"]; needs = d.get("needs") or []
-needs = [needs] if isinstance(needs, str) else needs
-cond = str(d.get("if", ""))
-if "test" not in needs: bad.append("deploy does not need test")
-if "needs.test.result == 'success'" not in cond: bad.append("deploy if: lacks needs.test.result == 'success'")
-if "!cancelled()" not in cond: bad.append("deploy if: lacks !cancelled() (a failed prebuild would skip it)")
+def needs_of(job):
+    n = job.get("needs") or []
+    return [n] if isinstance(n, str) else n
+d = j["deploy"]; dp = j.get("deploy-prd")
+if dp is None:
+    bad.append("no deploy-prd job")
+    dp = d
+if d["strategy"]["matrix"]["environment"] != ["dev"]: bad.append("deploy is not the dev leg")
+if dp["strategy"]["matrix"]["environment"] != ["prd"]: bad.append("deploy-prd is not the prd leg")
+if "test" in needs_of(d) or "needs.test" in str(d.get("if", "")): bad.append("the dev deploy waits for the suite (SPL-8320)")
+if "prebuild" not in needs_of(d): bad.append("the dev deploy does not need prebuild")
+pc = str(dp.get("if", ""))
+if "test" not in needs_of(dp): bad.append("deploy-prd does not need test")
+if "needs.test.result == 'success'" not in pc: bad.append("deploy-prd if: lacks needs.test.result == 'success'")
+for name, job in (("deploy", d), ("deploy-prd", dp)):
+    if "!cancelled()" not in str(job.get("if", "")): bad.append(name + " if: lacks !cancelled() (a failed prebuild would skip it)")
+for k in sorted(set(d) | set(dp)):
+    if k in ("needs", "if"): continue
+    a, b = d.get(k), dp.get(k)
+    if k == "strategy":
+        a = {**a, "matrix": {**a["matrix"], "environment": None}}; b = {**b, "matrix": {**b["matrix"], "environment": None}}
+    if a != b: bad.append("deploy and deploy-prd differ in " + k)
 p = j.get("prebuild")
 if not p:
     bad.append("no prebuild job")
@@ -70,6 +89,8 @@ if ids.index("ver") > ids.index("img"): bad.append("deploy reads the registry be
 go = [s for s in steps if "actions/setup-go" in str(s.get("uses", ""))]
 if not go or "steps.img.outputs.exists" in str(go[0].get("if", "")): bad.append("deploy's setup-go is skipped when the image exists, but do_spl_db_bootstrap still builds spool")
 if "needs.test.result == 'success'" not in str(j["verify"].get("if", "")): bad.append("verify if: lacks needs.test.result == 'success'")
+if not {"deploy", "deploy-prd"} <= set(needs_of(j["verify"])): bad.append("verify does not wait for both deploys")
+if "deploy-prd" not in needs_of(j["invite-e2e-prd"]): bad.append("invite-e2e-prd does not follow deploy-prd")
 print("\n".join(bad))
 PY
 }
@@ -103,7 +124,7 @@ for f in "$W/20_hub-build-deploy.yml" "$W/30_wui-build-deploy.yml"; do
 done
 
 p=$(hub_problems "$W/20_hub-build-deploy.yml")
-[[ -z "$p" ]] && pass "20: the build overlaps the suite; mint, migrate and roll stay behind it; ci- tag only, promoted or rebuilt" \
+[[ -z "$p" ]] && pass "20: the build overlaps the suite; dev deploys without it, prd mint, migrate and roll stay behind it; equal bodies; ci- tag only, promoted or rebuilt" \
   || fail "20: $(tr '\n' '|' <<<"$p")"
 p=$(wui_problems "$W/30_wui-build-deploy.yml")
 [[ -z "$p" ]] && pass "30: generate overlaps the suite; mint, auth, hub wait and firebase deploy stay behind the gate" \
@@ -252,10 +273,28 @@ R_GREEN='{"databaseId":39,"status":"completed","conclusion":"success","event":"p
 python3 - "$W/20_hub-build-deploy.yml" "$T/h1.yml" <<'PY'
 import sys
 s = open(sys.argv[1]).read()
-open(sys.argv[2], "w").write(s.replace("!cancelled() && needs.test.result == 'success' && ", "!cancelled() && ", 1))
+i = s.index("  deploy-prd:")
+open(sys.argv[2], "w").write(s[:i] + s[i:].replace("!cancelled() && needs.test.result == 'success' && ", "!cancelled() && ", 1))
 PY
-[[ -n "$(hub_problems "$T/h1.yml")" ]] && pass "CONTROL: a hub deploy no longer gated on the suite is reported" \
-  || fail "CONTROL: an ungated hub deploy passed"
+[[ -n "$(hub_problems "$T/h1.yml")" ]] && pass "CONTROL: a prd deploy no longer gated on the suite is reported" \
+  || fail "CONTROL: an ungated prd deploy passed"
+
+python3 - "$W/20_hub-build-deploy.yml" "$T/h3.yml" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+open(sys.argv[2], "w").write(s.replace("    needs: [prepare-deploy, prebuild]\n", "    needs: [test, prepare-deploy, prebuild]\n", 1))
+PY
+[[ -n "$(hub_problems "$T/h3.yml")" ]] && pass "CONTROL: a dev deploy that waits for the suite again is reported" \
+  || fail "CONTROL: a dev deploy behind the suite passed"
+
+python3 - "$W/20_hub-build-deploy.yml" "$T/h4.yml" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+i = s.index("  deploy-prd:")
+open(sys.argv[2], "w").write(s[:i] + s[i:].replace("set -euo pipefail", "set -eu", 1))
+PY
+[[ -n "$(hub_problems "$T/h4.yml")" ]] && pass "CONTROL: a step edited in the prd body only is reported" \
+  || fail "CONTROL: a prd body that drifted from dev's passed"
 
 python3 - "$W/20_hub-build-deploy.yml" "$T/h2.yml" <<'PY'
 import sys

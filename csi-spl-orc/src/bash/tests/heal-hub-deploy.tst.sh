@@ -105,9 +105,11 @@ m=$(grep '^gcloud ' "$T/calls.log" | grep -- '--account=deploy@example.com' | gr
 [[ "$n" -ge 2 && "$n" == "$m" ]] && pass "7. every gcloud call ($n) carries --account, --project, --region" || fail "7. $n calls, $m pinned: $(cat "$T/calls.log")"
 
 # --- 8. workflow wiring -------------------------------------------------------------
-roll=$(grep -n 'name: Roll the 030 service' "$WF" | cut -d: -f1)
-step=$(grep -n 'name: Heal a stuck rollout' "$WF" | cut -d: -f1)
-ver=$(grep -n 'name: Verify the service runs the minted image' "$WF" | cut -d: -f1)
+# the first match = the dev deploy body; deploy-overlap-gate.tst.sh holds the
+# prd body (deploy-prd) equal to it (SPL-8320)
+roll=$(grep -m1 -n 'name: Roll the 030 service' "$WF" | cut -d: -f1)
+step=$(grep -m1 -n 'name: Heal a stuck rollout' "$WF" | cut -d: -f1)
+ver=$(grep -m1 -n 'name: Verify the service runs the minted image' "$WF" | cut -d: -f1)
 [[ -n "$roll" && -n "$step" && -n "$ver" && "$roll" -lt "$step" && "$step" -lt "$ver" ]] \
   && pass "8. workflow 20: the heal step sits between the roll and the verify" || fail "8. order roll=$roll heal=$step verify=$ver"
 body=$(sed -n "${step},${ver}p" "$WF")

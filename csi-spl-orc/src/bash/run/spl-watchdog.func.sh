@@ -92,6 +92,8 @@ declare -F spl_wd_orch_outcome >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-wd-orch-outcome.func.sh"
 declare -F spl_gate_re >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-gate-re.func.sh"
+declare -F spl_wd_fanout >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/spl-wd-fanout.func.sh"
 
 # _spl_wd_deps: SPL_WD_RUN_DIR and spl_role_seat, the role seat ids in their
 # live vendor letter (SPL-1695), set on the first call, not at source time,
@@ -965,6 +967,7 @@ spl_wd_gather() {
   cp "$SPOOL_ROOT/peer/$id/held" "$ctx/held" 2>/dev/null || true
   if awk -v i="$id" '$1 == i {f = 1} END {exit !f}' "$SPOOL_ROOT/peer/seats" 2>/dev/null; then echo "$id" > "$ctx/seat"; fi
   spl_wd_inbox "$SPOOL_ROOT/$id/inbox" > "$ctx/inbox"
+  spl_wd_fanout "$id" "$ctx" "$now"
   rundir="$(awk -F'\t' -v i="$id" '$1 == i {d = $4} END {print d}' "$SPOOL_ROOT/registry.tsv" 2>/dev/null || true)"
   if [[ "$rundir" == /* && ! -d "$rundir" ]]; then echo "$rundir" > "$ctx/rundir_gone"; fi
   spl_wd_lifetime "$id" "$ctx"

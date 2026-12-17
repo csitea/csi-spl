@@ -168,6 +168,14 @@
 # @description Such a row that leaves the 24 h window with no OVERDUE row
 # @description (every send failed) logs one WARN and `UNRAISED <ts> <msg_id>
 # @description <task_id> <author_id> <sha> <newest>`, once (SPL-7020).
+# @description Review depth (spec 206 F12, SPL-8334): cnf env.box.review_depth
+# @description .docs_only `short` (REVIEW_DEPTH_DOCS overrides it; anything
+# @description else is `full`, today's rule, byte-identical): [7] of a
+# @description docs-only request whose author is on another box reads that
+# @description box's review-verified note, as for an R7 line; and the LANDED
+# @description note asks for a SHORT docs check seat (any vendor but the
+# @description author's, the diff only, no test, under 5 min) unless a landed
+# @description commit touches csi-spl-doc/specs/, which keeps the R7 seat.
 # @description A revert land request (spec 206 F5 target 2, row R08,
 # @description SPL-8186) is a line `revert: <author>@<box> <40-hex sha>
 # @description revert/<x> <last green>..<range end>` sent by that author (the
@@ -227,6 +235,8 @@
 # @param REVIEW_GO_FROM (optional) - the hold note's sender, default lease.conf LEASE_ORCH, else role seat 1
 # @param REVIEW_GO_REMOTE_VERIFY (optional) - 1 (default) reads the review-verified notes of the other box; 0 holds rc 3 / 6 / 7 at once, as before spec 206 R06
 # @param REVIEW_GO_VERIFY_WAIT (optional) - minutes a cross-box check waits for its review-verified note before the hold, default 20, below REVIEW_GO_MAX_AGE
+# @param REVIEW_DEPTH_DOCS (optional) - short or full: the docs-only review depth for this run, default the cnf env.box.review_depth.docs_only, else full
+# @param REVIEW_DEPTH_CNF (optional) - the cnf file read for it, default csi-spl-cnf/csi-spl/all.env.yaml (tests)
 # @param REVIEW_GO_SEND (optional) - the sender script, default spawn-agents/scripts/spool-send.sh (tests)
 # @param REVIEW_GO_SUDO (optional) - how the lane map is read as the user that holds the desk pin when the running user has none (SPL-4563), default `sudo -n`
 # @param SPOOL_ROOT (optional) - the spool root, default /var/spool-hub (the cron line sets none)
@@ -1354,16 +1364,25 @@ _spl_review_go_one() {
 # (_spl_review_go_signoff) and the branch is still the sha [5].
 # Then the POSTLAND row (its R7 due within 1 h, n=<commits of the change
 # set>); _spl_review_go_landed tells the holder to place the seat once they
-# are on master. Any code path keeps the PASS-before-land path.
+# are on master. Any code path keeps the PASS-before-land path. Review
+# depth `short` (_spl_review_go_depth_on, SPL-8334): an author brief on
+# another box is read from that box's review-verified note, as [7] of an R7
+# line (_spl_review_go_xbox); `full` holds it here as before.
 _spl_review_go_docs() {
-  local mid="$2" log="$5" dry="$6" rx author abox sha branch abrief why rc repo k
+  local mid="$2" log="$5" dry="$6" mts="${8:--}" here rx author abox sha branch abrief why rc repo k
+  here="$(_spl_review_go_here)"
   set -- "${@:1:6}"
   rx='^docs-only: ([acgmq]-[0-9]{3,})@([A-Za-z0-9._-]+) ([0-9a-f]{40}) (review/[A-Za-z0-9._/-]+)$'
   [[ "$4" =~ $rx ]] || { _spl_review_go_hold "$@" 1 "not a docs-only line (docs-only: <id>@<box> <40-hex sha> review/<slug>)"; return 1; }
   author="${BASH_REMATCH[1]}" abox="${BASH_REMATCH[2]}" sha="${BASH_REMATCH[3]}" branch="${BASH_REMATCH[4]}"
   _spl_review_go_postland "$author" "$sha" "$log" && { _spl_review_go_dedup "$mid" "$log" "$dry" "$author" "$sha"; return 11; }
   abrief="$(_spl_review_go_abrief "$author" /dev/null "$abox" "$branch" "$sha")"; rc=$?
-  (( rc == 0 )) || { _spl_review_go_hold "$@" 7 "docs-only author $author@$abox has no brief on this box tied to $branch or ${sha:0:12}${abrief:+ ($abrief)}: not verified"; return 7; }
+  if (( rc != 0 )); then
+    why="docs-only author $author@$abox has no brief on this box tied to $branch or ${sha:0:12}${abrief:+ ($abrief)}: not verified"
+    _spl_review_go_depth_on || { _spl_review_go_hold "$@" 7 "$why"; return 7; }
+    _spl_review_go_xbox 7 "$abox" "$why" "$@" || return $?
+    abrief="$VN_FILE"
+  fi
   why="$(_spl_review_go_owner_go "$abrief" "$1")" || { _spl_review_go_hold "$@" 4 "task touches owner-go scope: $why"; return 4; }
   repo="$(_spl_review_go_repo)"
   git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null || timeout 120 git -C "$repo" fetch --quiet origin "$branch" >/dev/null 2>&1
@@ -1580,7 +1599,7 @@ _spl_review_go_landed() {
     [[ "$warned" == 1 ]] && skip=" Skip this if you placed that seat by hand after the UNMATCHED note."
     if got="$(_spl_review_go_landed_match "$repo" "$sha" "$k" "$cache")"; then
       _spl_review_go_landed_note "$1" "$2" "$3" LANDED "$mid" "$task" "$author" "$sha" "$got" \
-        "landed on master as $got (oldest first). Place a cross-vendor R7 seat on those master commit(s), its R7 line on ${got##*,}, by $ndue; a FAIL is a revert plus a fix lane.$skip"
+        "landed on master as $got (oldest first). $(_spl_review_go_seat_text "$repo" "$got") on those master commit(s), its R7 line on ${got##*,}, by $ndue; a FAIL is a revert plus a fix lane.$skip"
     elif [[ "$warned" == 0 ]] && (( now > $(date -u -d "${due#due=}" +%s) )); then
       _spl_review_go_landed_note "$1" "$2" "$3" UNMATCHED "$mid" "$task" "$author" "$sha" - \
         "is not found on master by its due ${due#due=} (no commit with its patch-id, or its subject and files, in the newest 500): if it landed (squashed or reworded), place the cross-vendor R7 seat by hand on what landed; else tell the author it is overdue."
@@ -1619,6 +1638,34 @@ _spl_review_go_landed_pending() {
     $1 == "POSTLAND" && $2 >= since {k = 1; for (i = 8; i <= NF; i++) if ($i ~ /^n=[0-9]+$/) k = substr($i, 3)
       row[$3] = $3 " " $4 " " $5 " " $6 " " $7 " " k; ord[++m] = $3}
     END {for (i = 1; i <= m; i++) if (!(ord[i] in done) && !(ord[i] in seen)) {seen[ord[i]] = 1; print row[ord[i]] " " (ord[i] in warn ? 1 : 0)}}' "$1" 2>/dev/null
+}
+
+# _spl_review_go_depth_on: rc 0 when the review depth of a docs-only
+# change is `short` (spec 206 F12, SPL-8334; c-576 msg eaf754b4): the env
+# REVIEW_DEPTH_DOCS, else cnf env.box.review_depth.docs_only of
+# REVIEW_DEPTH_CNF (default all.env.yaml); any other value or none is
+# `full`, today's rule, byte-identical.
+_spl_review_go_depth_on() {
+  local v="${REVIEW_DEPTH_DOCS:-}"
+  [[ -n "$v" ]] || v="$(yq -r '.env.box.review_depth.docs_only // "full"' \
+    "${REVIEW_DEPTH_CNF:-${APP_PATH:-}/csi-spl-cnf/csi-spl/all.env.yaml}" 2>/dev/null)"
+  [[ "$v" == short ]]
+}
+
+# _spl_review_go_seat_text <repo> <m1,m2,...>: the seat the LANDED note asks
+# for. Depth short and no landed commit touches csi-spl-doc/specs/ (the 4
+# docs-only FAILs of 2026-12-10..17 were all spec designs, c-752 msg
+# a28998dd): a short docs check, the diff only, no tests, under 5 min. Else
+# today's cross-vendor R7 seat.
+_spl_review_go_seat_text() {
+  local c f=""
+  if _spl_review_go_depth_on; then
+    for c in ${2//,/ }; do
+      f+=$'\n'"$(git -C "$1" diff-tree --no-commit-id --name-only -r "$c" 2>/dev/null)"
+    done
+    [[ "$f" == *$'\n'csi-spl-doc/specs/* ]] || { echo "Place a SHORT docs check seat (rounds-rulebook 2.7.3, review depth short: of any vendor but the author's, it reads only the diff (git show), runs no test, under 5 min)"; return 0; }
+  fi
+  echo "Place a cross-vendor R7 seat"
 }
 
 # _spl_review_go_landed_match <repo> <sha> <n> [<cache>]: the master shas

@@ -194,6 +194,10 @@
 #      a dashed id holds for every vendor, agy included; once the cordon is
 #      gone it launches, and a failed launch (exit 8, back in line) leaves no
 #      stale CORDONED hold line in .place.wait (RED CONTROL: 46b on 6f3492568)
+#  47. SPL-8310: PRIO-01 first and alone: a priority 1 row held on another box
+#      holds every lower row, nothing launched (RED on 4fb4cedfe); a priority
+#      1 row goes before a ci row; CONTROL: none -> the lower row places; an
+#      After: prerequisite of a priority 1 brief is not held
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -3551,6 +3555,62 @@ n="$(grep -c . "$T/th.log")"
   grep -q 'WARN the pause state of topic 71000000 could not be read: listed as before, no other topic read this pass' <<<"$got" &&
   pass "p24-02 a hub answer of only spaces is no answer: one batch call per kind ($n), the WARN lines, nothing marked" ||
   fail "p24-02 blank answer: calls $n | got: $got"
+jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+
+# 47. SPL-8310: PRIO-01 first, and alone (owner HUM-10 2026-12-17: "DO NOT
+# ENTER INTO THE QUEUE live anything which is not 1 IF THERE ARE PRIO-01 Not
+# started"). A priority 1 row held out of the line (its brief on another box)
+# holds every row below priority 1: nothing is launched (RED on 4fb4cedfe: the
+# priority 5 row was launched past it). A priority 1 row is taken before a ci
+# row (RED: the ci row). CONTROL: with no priority 1 row the priority 5 row is
+# placed. A prerequisite a priority 1 brief names (After:) is not held.
+G1=8310a001-0000-4000-8000-000000000001; G5=8310a005-0000-4000-8000-000000000005
+GD1=8310d001-0000-4000-8000-000000000001; GD5=8310d005-0000-4000-8000-000000000005
+GP="{\"$GD1\": 1, \"$GD5\": 5}"
+put "$G1" c-002@box-desk dispatch-p1g "SPAWN REQUEST p1g-one"; put "$G5" c-002@box-desk dispatch-p1g "SPAWN REQUEST p1g-five"
+jq --arg a "$G1" --arg b "$G5" --arg d1 "$GD1" --arg d5 "$GD5" \
+  'map(if .ask_id == $a then .discussion = $d1 elif .ask_id == $b then .discussion = $d5 else . end)' "$T/hub/main.json" >"$T/hub/main.json.new" &&
+  mv "$T/hub/main.json.new" "$T/hub/main.json"
+printf '%s\n' "$ES" >"$T/briefs/p1g-one.md"; printf '%s\n' "$ES" >"$T/briefs/p1g-five.md"
+on pc do_spl_spawn_enqueue ASK_ID="$G5" SPAWN_CLASS=bug SPAWN_PLACE=claude:p1g-five HUB_PRIOS="$GP" >/dev/null 2>&1
+on pc do_spl_spawn_enqueue ASK_ID="$G1" SPAWN_CLASS=feature SPAWN_PLACE=claude:p1g-one HUB_PRIOS="$GP" >/dev/null 2>&1
+hubset() {  # ID JQ-UPDATE
+  jq --arg i "$1" "(.[] | select(.ask_id == \$i)) |= ($2)" "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+}
+# 47a. the priority 1 row's brief is on sat: it holds there, and so does the priority 5 row here
+mv "$T/briefs/p1g-one.md" "$T/p1g-one.md"; hubset "$G1" '.writer_box = "sat"'
+rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
+out="$(on pc do_spl_spawn_place HUB_PRIOS="$GP" 2>&1)"
+[[ "$(jq -r .state <<<"$(hubrow "$G5")")" == queued && ! -s "$T/launch.log" ]] &&
+  grep -q "INFO PRIO-01 first (SPL-8310): 1 row(s) below priority 1 hold (8310a005): priority-1 row(s) not started: 8310a001 (claude:p1g-one)" <<<"$out" &&
+  grep -q "^$G5	[0-9]*	PRIO-01 first: priority-1 row(s) not started: 8310a001 (claude:p1g-one) (SPL-8310)$" "$T/pc/spool/asks/.place.wait" &&
+  pass "47a. SPL-8310: a priority 1 row held on another box holds the priority 5 row here: nothing launched, the hold names it" ||
+  fail "47a. PRIO-01 hold: $(cat "$T/launch.log") | $(hubrow "$G5") | $out"
+# 47b. both here, the priority 5 row is ci: the priority 1 row is taken first
+mv "$T/p1g-one.md" "$T/briefs/p1g-one.md"; hubset "$G1" '.writer_box = "box-desk"'; hubset "$G5" '.class = "ci" | .state = "queued" | .reason = "" | .acked_by = ""'  # queued again, so 47b is its own RED on code that placed it in 47a
+rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
+out="$(on pc do_spl_spawn_place HUB_PRIOS="$GP" 2>&1)"
+grep -q " p1g-one" "$T/launch.log" && ! grep -q "p1g-five" "$T/launch.log" && [[ "$(jq -r .state <<<"$(hubrow "$G5")")" == queued ]] &&
+  pass "47b. SPL-8310: a priority 1 row is placed before a ci row at priority 5" ||
+  fail "47b. p1 before ci: $(cat "$T/launch.log") | $out"
+# 47c. CONTROL: no priority 1 row left: the priority 5 row is placed, its hold line gone
+rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
+out="$(on pc do_spl_spawn_place HUB_PRIOS="$GP" 2>&1)"
+grep -q " p1g-five" "$T/launch.log" && ! grep -q "PRIO-01 first" "$T/pc/spool/asks/.place.wait" 2>/dev/null &&
+  pass "47c. CONTROL: with no priority 1 row queued the priority 5 row is placed" ||
+  fail "47c. control: $(cat "$T/launch.log") | $out"
+# 47d. a prerequisite named by a priority 1 brief's After: line (bare or hand-pinned) is not held; another row is
+printf '%s\nAfter: p1g-pre\n' "$ES" >"$T/briefs/p1g-one.md"
+jq -n -c '[{ask_id: "8310b001", state: "queued", priority: 1, placement: "claude:p1g-one", enqueued_at: "2026-12-17T10:00:00Z"},
+  {ask_id: "8310b002", state: "queued", priority: 3, placement: "claude:p1g-pre"},
+  {ask_id: "8310b003", state: "queued", priority: 3, placement: "grok:hand-sat-p1g-pre"},
+  {ask_id: "8310b004", state: "queued", priority: 2, placement: "claude:p1g-other"},
+  {ask_id: "8310b005", state: "queued", priority: 4}]' >"$T/p1g-rows.json"
+got="$(on pc 'spl_spawn_place_p1_hold "$(cat "$P1G_ROWS")" "$(cat "$P1G_ROWS")" | jq -r "[.[].ask_id] | join(\" \")"' P1G_ROWS="$T/p1g-rows.json" 2>/dev/null)"
+[[ "$got" == "8310b001 8310b002 8310b003" ]] &&
+  pass "47d. the After: prerequisite of a priority 1 row (bare and hand-pinned) stays in line; a priority 2 row and an unplaced row hold" ||
+  fail "47d. exempt: got '$got'"
+rm -f "$T/briefs/p1g-one.md" "$T/briefs/p1g-five.md"
 jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 
 echo

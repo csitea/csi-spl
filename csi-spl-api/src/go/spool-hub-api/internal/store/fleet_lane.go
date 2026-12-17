@@ -52,18 +52,20 @@ const (
 
 // The lane phases (rdb 0374, spec 206 section 2.5, F4): build is the
 // default; a lane that only waits writes wait-review (its review-ready
-// pass), wait-go (review-go's PASS record) or wait-land (the land queue).
-// The state stays live, so the lane map still sees a waiting lane's files
-// (S7); the box limit counts build only (R14a).
+// pass), wait-go (review-go's PASS record) or wait-land (the land queue);
+// landed (rdb 0400, SPL-8319) once its pushed sha is on master and it only
+// waits for its ACCEPTED. The state stays live, so the lane map still sees a
+// waiting lane's files (S7); the box limit counts build only (R14a).
 const (
 	LanePhaseBuild      = "build"
 	LanePhaseWaitReview = "wait-review"
 	LanePhaseWaitGo     = "wait-go"
 	LanePhaseWaitLand   = "wait-land"
+	LanePhaseLanded     = "landed"
 )
 
-// LanePhases is every phase 0374's CHECK accepts.
-var LanePhases = []string{LanePhaseBuild, LanePhaseWaitReview, LanePhaseWaitGo, LanePhaseWaitLand}
+// LanePhases is every phase the CHECK accepts (rdb 0374, 0400).
+var LanePhases = []string{LanePhaseBuild, LanePhaseWaitReview, LanePhaseWaitGo, LanePhaseWaitLand, LanePhaseLanded}
 
 // LaneOpen is a state of a lane not yet closed: live or paused.
 func LaneOpen(state string) bool { return state == LaneLive || state == LanePaused }
@@ -295,7 +297,7 @@ func CheckFleetLane(l FleetLane) string {
 	case l.State != "live" && l.State != "done":
 		return "state must be live or done"
 	case l.Phase != "" && !slices.Contains(LanePhases, l.Phase):
-		return "phase must be build, wait-review, wait-go or wait-land"
+		return "phase must be build, wait-review, wait-go, wait-land or landed"
 	}
 	for _, f := range l.Files {
 		if f == "" || len(f) > LaneFileMax || hasControl(f) {

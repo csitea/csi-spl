@@ -21,7 +21,8 @@ import (
 //
 //	lane_op put  - upsert the row of lane.agent_id (spawn: live, exit: done);
 //	               its phase (rdb 0374, spec 206 R13) build | wait-review |
-//	               wait-go | wait-land, none = keep the stored one
+//	               wait-go | wait-land | landed (rdb 0400), none = keep the
+//	               stored one
 //	lane_op list - every row of the fleet, open first; a lane {"state": "live"}
 //	               (or "done") lists that state's rows only (SPL-4630); live
 //	               means open, so it lists the paused rows too, and
@@ -54,8 +55,9 @@ type LaneRow struct {
 	OriginIssue string `json:"origin_issue"`
 	State       string `json:"state"`      // live | done: a paused lane is live here (laneRow)
 	LaneState   string `json:"lane_state"` // live | paused | done, as stored (rdb 0354)
-	// Phase is build | wait-review | wait-go | wait-land (rdb 0374, spec 206
-	// R13). A put without it keeps the stored phase; a new row reads build.
+	// Phase is build | wait-review | wait-go | wait-land | landed (rdb 0374,
+	// 0400, spec 206 R13). A put without it keeps the stored phase; a new row
+	// reads build.
 	Phase     string `json:"phase,omitempty"`
 	WriterBox string `json:"writer_box,omitempty"`
 	UpdatedAt string `json:"updated_at,omitempty"`

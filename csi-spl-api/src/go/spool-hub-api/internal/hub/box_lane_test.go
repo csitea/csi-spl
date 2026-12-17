@@ -141,7 +141,9 @@ func TestBoxFleetLaneListState(t *testing.T) {
 //   - a new row with no phase reads build;
 //   - a put with no phase keeps the stored phase (a re-put of the row by the
 //     spawn path or the map never resets a wait);
-//   - a put of build turns it back; a phase outside the four is refused.
+//   - landed (rdb 0400, SPL-8319: the lane's sha is on master, it waits
+//     for its ACCEPTED) is stored like the waits, on Postgres too (the CHECK);
+//   - a put of build turns it back; a phase outside the five is refused.
 //
 // Raw frames, as an older box or the R14a writer sends them, then the action
 // (spool lane --phase). Memory, and
@@ -193,7 +195,7 @@ func TestBoxFleetLanePhase(t *testing.T) {
 	if got := put(row + `}`); got["phase"] != "wait-land" {
 		t.Fatalf("a re-put with no phase reset the wait: phase %v", got["phase"])
 	}
-	for _, p := range []string{"wait-review", "wait-go", "build"} {
+	for _, p := range []string{"wait-review", "wait-go", "landed", "build"} {
 		if got := put(row + `,"phase":"` + p + `"}`); got["phase"] != p {
 			t.Fatalf("a put of %s: phase %v", p, got["phase"])
 		}

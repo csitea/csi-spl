@@ -234,6 +234,16 @@ Restore an agent identity after a restart or crash.
 cd <CHECKOUT>/csi-spl-orc && sudo -u <OWNER_USER> env IDENTITY_RESTORE_IDS=<agent-id> DRY_RUN=0 ./run -a do_spl_agent_identity_restore
 ```
 
+<a id="ws-doc-4d1d5cd9-1979-47b2-9a10-5aa658a46273"></a>
+## 4.1 Restart the tmux server
+
+Every agent window lives in the tmux server, so a restart of the server ends all windows of the box. It is the owner's call.
+
+- Do it with the box restart of section 7: the `@reboot` line then starts the server outside any lane.
+- Never run it from inside an agent's window (Installation and configuration guide, "The tmux session").
+- Afterwards check the server's memory group with the command given there.
+- An agent's process can outlive its window. Such an agent cannot be seen in tmux or rung, but it still holds its issue. Before you start a replacement, make sure that the old process is gone and that its work is pushed, or two agents work on one issue.
+
 <a id="ws-doc-d6bd7929-e839-4d3b-bfca-6ad92730a982"></a>
 # 5 Quota and weekly limit handling
 
@@ -267,6 +277,28 @@ cd <CHECKOUT>/csi-spl-orc && sudo -u <OWNER_USER> env BOX_RESTART_SLOT=<n> DRY_R
 - **Deploy lag**: run `do_check_deploy_lag` and watch the GitHub workflow.
 - **Agent stuck**: restart it with `do_spl_agent_identity_restore`.
 - **Lease conflict**: run `LEASE_CMD=fleet-show ./run -a do_spl_dispatch_lease` and resolve the conflict by hand.
+
+<a id="ws-doc-8246ccf4-79a2-4519-aed5-7fffaead7462"></a>
+## 8.1 The box is slow: memory or CPU
+
+A high load does not always mean too much work. Look at the memory pressure first:
+
+```bash
+head -2 /proc/pressure/memory
+for s in $(find /sys/fs/cgroup -path '*spl-lanes.slice/*' -name '*.scope'); do echo "$(basename "$s") $(head -1 "$s/memory.pressure")"; done | sort -t= -k2 -rn | head -5
+```
+
+`some avg60=90` means that for 90% of the last minute at least one process waited for memory. On a healthy box it is near 0.
+
+| what you see | what it means | what to do |
+|---|---|---|
+| pressure near 0, high user CPU (`us` in `vmstat 2 3`) | real work | fewer gates at once (`SPOOL_BOX_GATE_SLOTS`), no new lanes |
+| high pressure, high system CPU (`sy`), and `free -g` shows memory available | one lane's memory limit is full | the second command names the lane. Check that the tmux server is not in its scope |
+| high pressure and little memory available | the box itself is full | no new lanes, let the running gates end |
+
+When the tmux server is in a lane's scope, stop placing lanes on the box and ask the owner. The fix of 2026-12-17 moved the server and the other agents' processes into a scope of their own as root, with no agent stopped, and the pressure was gone within a minute. There is no named action for it yet.
+
+Keep your own checks light: a loop that runs `sudo` once per process adds to the load.
 
 <a id="ws-doc-764988da-b58a-4fae-843d-60302ca38bab"></a>
 # 9 Purge a listed set of messages
@@ -305,3 +337,5 @@ cd <CHECKOUT>/csi-spl-orc && ENV=<env> JOURNAL=<file.undo.tsv> DRY_RUN=0 ./run -
 - No named action for quota monitoring.
 - No named action to pause non-critical workflows.
 - Tenant root keys: no action lists the required workspaces or checks for missing keys.
+- No named action to move the tmux server out of a lane's memory scope (8.1).
+- No close for an agent whose window is gone but whose process still runs: `tmux-close-window.sh` refuses it, `agent-id-reap.sh` keeps it, and `agent-id-retire.sh` does not end the process.

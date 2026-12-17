@@ -17,7 +17,9 @@
 #      one) is exit 6 with no put
 #   5. one id open on two boxes: exit 1 with no put; LANE_PHASE_BOX=sat
 #      writes only the sat row
-#   6. bad input exit 1: a phase not in the four, an id that is no agent id
+#   6. bad input exit 1: a phase not in the five, an id that is no agent id;
+#      6c. landed (rdb 0400, SPL-8319) is one of the five: put with state
+#      live, phase landed (RED on master: FATAL LANE_PHASE, nothing put)
 #   7. the hub down, or refusing the put (a box binary with no --phase): exit 2
 #   8. spl_lane_phase_set returns 0 whatever the writer did (hub down, bad
 #      phase); dry=1 prints the PLAN line and calls no hub; an empty agent is
@@ -139,7 +141,12 @@ out="$(on do_spl_lane_phase "${F[@]}" LANE_AGENT=c-101 LANE_PHASE=wait-go LANE_P
 # 6. bad input
 seed "[$ROW101]"
 out="$(on do_spl_lane_phase "${F[@]}" LANE_AGENT=c-101 LANE_PHASE=waiting)"; rc=$?
-[[ $rc == 1 && "$out" == *"FATAL LANE_PHASE"* && ! -s "$T/hub/calls" ]] && pass "6a. a phase not in the four: exit 1, no hub call" || fail "6a. rc=$rc out=$out"
+[[ $rc == 1 && "$out" == *"FATAL LANE_PHASE"* && ! -s "$T/hub/calls" ]] && pass "6a. a phase not in the five: exit 1, no hub call" || fail "6a. rc=$rc out=$out"
+seed "[$ROW101]"
+out="$(on do_spl_lane_phase "${F[@]}" LANE_AGENT=c-101 LANE_PHASE=landed)"; rc=$?
+[[ $rc == 0 && "$(grep -c -- '--state live --phase landed' "$T/hub/calls")" == 1 && "$(jq -c '{state,phase}' <<<"$(row c-101 sat)")" == '{"state":"live","phase":"landed"}' ]] &&
+  pass "6c. landed (SPL-8319): put with state live, phase landed" || fail "6c. rc=$rc out=$out row=$(row c-101 sat)"
+seed "[$ROW101]"
 out="$(on do_spl_lane_phase "${F[@]}" LANE_AGENT=BOX-0 LANE_PHASE=build)"; rc=$?
 [[ $rc == 1 && "$out" == *"FATAL LANE_AGENT"* ]] && pass "6b. not an agent id: exit 1" || fail "6b. rc=$rc out=$out"
 

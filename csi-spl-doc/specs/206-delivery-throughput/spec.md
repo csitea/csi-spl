@@ -340,7 +340,7 @@ The hub lane states are `live`, `paused` (a paused topic) and `done`
 mean 8.4 h (n=292); both boxes at or over 16 lanes in 81 % / 93 % of hours.
 
 **Target.** A lane row gets a `phase`: `build` (default) or `wait-review`,
-`wait-go`, `wait-land`. The state stays `live`, so collision control (S7:
+`wait-go`, `wait-land`, `landed`. The state stays `live`, so collision control (S7:
 the lane map reads `--state live`, `spl-lane-map.func.sh:98`, `:207`) still
 sees the lane's files. Who writes it:
 
@@ -349,10 +349,23 @@ sees the lane's files. Who writes it:
 - `wait-go`: review-go's PASS record for that author (the GO turns it back to
   `build` only when the lane must still act, else straight to `wait-land`);
 - `wait-land`: the land queue enqueue (F3); `build` again on a send-back
-  (review FAIL, train red, conflict).
+  (review FAIL, train red, conflict);
+- `landed` (rdb 0400, SPL-8319): `do_spl_push_master`'s worker at its
+  `PUSHED <sha>` on master (the sha is on `origin/master` after a fresh
+  fetch), for the lane named by `AGENT_ID`; never for a `review/*` push or a
+  hand push. The lane then only waits for its ACCEPTED (green wf 10, rule
+  unchanged) and its `/exit-clean`, which writes `done`. A lane that works on
+  after a land moves on by its next writer (review-ready: `wait-review`).
+  Measured before it, 2026-12-10T12:41Z..12-17T12:41Z (n=40 lanes whose issue
+  key no other row carries; prd `fleet_lanes` + `origin/master` `ffa2d4de34`):
+  315.8 lane-h live after the last citing commit (per box 141.0, 131.2 and
+  43.6), ~1.9 slots held across the fleet.
 
-The pick counts `phase == build` only. The CPU band and its overflow mark
-(`spl-box-pick.func.sh` header) stay the real ceiling.
+The pick counts `phase == build` only, in both caps: the per-core count
+(`counts`) and, since SPL-8319, the box's own `max_lanes` count (`now`, the
+BOX-0 row's running ids, SPL-8040), which subtracts each id whose open row on
+that box has another phase (the busiest box hits its `max_lanes` first). The CPU band and
+its overflow mark (`spl-box-pick.func.sh` header) stay the real ceiling.
 
 **Keeps.** S7 (state stays live). The 40-window ceiling of the global
 CLAUDE.md is a window count, not this cap: it is unchanged, and a waiting
@@ -362,7 +375,8 @@ lane still holds its window.
 with the slot wait flat (F1's measure) (report R00).
 
 **Undo.** `BOX_PICK_COUNT_PHASE=all` (cnf `env.box.lane_cap_counts`) counts
-every live lane again; the column stays, unread.
+every live lane again, in both caps; the column stays, unread.
+`LANE_PHASE_OFF=1` in a lane's env stops its push worker writing `landed`.
 
 **Order.** After F1 (the brief): more building lanes means more gate load;
 F4's box-side rows start only when F1's slot-wait measure is down. F4 is the
@@ -930,6 +944,7 @@ R7 rule in force then (orch, msg `ade96b60`), not by this plan.
 | R12 | F3 | Rule 2 reads a train range that holds other lanes' commits (only its own patch-ids must be reviewed by its PASS) | `orc/run/spl-accepted-close.func.sh`, `orc/tests/spl-accepted-close.tst.sh` | RED: a lane's ACCEPTED refused because a train neighbour's commit is in its range | `complex_coding` | claude / agy | R10 |
 | R13 | F4 | rdb + hub: `fleet_lanes.phase` (`build` default, `wait-review`, `wait-go`, `wait-land`), the lane put and list carry it; tests on Postgres (`PRE_PUSH_TIER=full`) | `rdb/<next>_fleet_lanes_phase.sql` (new, number by `do_rdb_migration_next`), `api/internal/hub/box_lane.go`, `api/internal/hub/box_lane_test.go`, `api/cmd/spool/lane.go` | RED: a put of `wait-land` is refused / dropped | `complex_coding` | claude / agy | none (unread until R14a) |
 | R14a | F4 | box side, first half: `do_spl_lane_phase` (the writer), its calls for `wait-review` (R04's pass) and `wait-go` (review-go's PASS record; `build` on a review FAIL hold), and box-pick counts `phase == build` (`BOX_PICK_COUNT_PHASE`) | `orc/run/spl-lane-phase.func.sh` (new), `orc/tests/spl-lane-phase.tst.sh` (new), `orc/run/spl-box-pick.func.sh` (`spl_box_pick_lane_cap` only), `orc/tests/spl-box-pick-phase.tst.sh` (new), `orc/run/spl-review-ready.func.sh` (one call line), `orc/run/spl-review-go.func.sh` (one call line at the PASS record, one at the FAIL hold) | RED: a `wait-go` lane counts against the cap; the lane map loses a waiting lane | `complex_coding` | claude / agy | R13, R04, R06; placed only when R00 shows F1's slot wait down (F1 first); and after c-066's SPL-7780 lands (`spl-box-pick.func.sh`, lane-map check at 13:4xZ, msg `ade96b60`) |
+| R14c | F4 | `landed`: rdb 0400 widens the phase CHECK, the hub and `spool lane --phase` take it; `do_spl_push_master`'s worker writes it at a lane's PUSHED on master; the box pick's `max_lanes` count (`now`) skips every phase but `build` too (SPL-8319) | `rdb/0400_fleet_lanes_phase_landed.sql` (new), `api/internal/store/fleet_lane.go`, `api/internal/hub/box_lane.go`, `api/internal/hub/box_lane_test.go`, `orc/run/spl-lane-phase.func.sh`, `orc/run/spl-push-master.func.sh`, `orc/run/spl-box-pick.func.sh`, their tests | RED: a put of `landed` is refused (memory and the Postgres CHECK); a lane's PUSHED writes no phase; a landed lane counts in `now` | `complex_coding` | claude / agy | R13, R14a |
 | R14b | F4 | box side, second half: the `wait-land` call at the enqueue and the `build` calls at the train's send-backs (red culprit, conflict) | `orc/run/spl-land-queue.func.sh` (one call line), `orc/run/spl-land-train.func.sh` (one call line per send-back), `orc/tests/spl-land-train-phase.tst.sh` (new) | RED: a queued lane reads `build`; a lane sent back by the train stays `wait-land` | `complex_coding` | claude / agy | R14a, R10, R11 |
 | R15 | F7 | the instruction line: `spool-send.sh` calls `spl_lane_instr_line` for a state-changing first word to a lane with an issue; scrub + first line only; background, fail-open | `orc/run/spl-lane-instr-line.func.sh` (new), `orc/tests/spl-lane-instr-line.tst.sh` (new), `orc/features/spawn-agents/scripts/spool-send.sh` (one call), `csi-spl-doc/doc/md/lane-issue-and-docs.md` | RED: a body with a key-shaped secret is written to the issue; a failed comment blocks the send | `complex_coding` | claude / agy | none |
 | R16 | F7 | the end post: after ACCEPTED (or an end with a reason) one post through the holder's desk with the poll keep / overrule; an overrule files the follow-up issue | `orc/run/spl-lane-end-post.func.sh` (new), `orc/tests/spl-lane-end-post.tst.sh` (new), `orc/run/spl-accepted-close.func.sh` (one call) | RED: two posts for one lane; a post with no poll | `complex_coding` | claude / agy | R12 (same file), R15 |

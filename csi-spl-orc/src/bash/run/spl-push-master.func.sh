@@ -32,6 +32,9 @@
 # @description Each PUSHED also appends `<iso time> <base>..<sha>` to the
 # @description append-only <state>/pushes.log (<base> = origin/<branch> right
 # @description before that push; spec 157 Rule 2, read by do_spl_accepted_close).
+# @description A PUSHED to master by a lane (AGENT_ID) then writes that lane's phase landed on the fleet lane
+# @description map (do_spl_lane_phase, rdb 0400, spec 206 F4, SPL-8319): its sha is on master and it only waits
+# @description for its ACCEPTED, so the box pick no longer counts it; the state stays live. Never fails the push.
 # @description A lane's AGENT_ID must push from that lane's own worktree (spawn's
 # @description <main>-wt/<AGENT_ID>, or a linked worktree on branch <AGENT_ID>-*):
 # @description any other tree, the main checkout included, is a FATAL at start
@@ -69,6 +72,7 @@
 # @param PUSH_BRANCH (optional) - default master; a review/* branch skips the R7 review-line check only; unset or master is refused when the AGENT_ID's brief says "to the branch `review/<x>` only"
 # @param PUSH_RETRIES (optional) - pushes refused because the branch moved, retried; default 4
 # @param PUSH_GIT_NAME, PUSH_GIT_EMAIL (optional) - the identity for the rebase and the check; default HEAD's author
+# @param PUSH_PHASE_CMD (optional) - the landed-phase writer, run as `<cmd> <agent> landed`; default ./run -a do_spl_lane_phase of this orc (LANE_PHASE_OFF=1 writes nothing)
 # @param LAND_CONCURRENCY (optional) - 1 = the land lock, 0 = off; default cnf env.prepush.land_concurrency of <remote>/master, else 0
 # @example AGENT_ID=c-050 ./run -a do_spl_push_master
 # @example AGENT_ID=c-050 PUSH_CMD=status ./run -a do_spl_push_master
@@ -129,7 +133,7 @@ _spl_push_master_start() {
   # No redirect on that loop: bash saves fd 2 to a high fd for a `2>/dev/null`,
   # the loop closed that copy and fd 2 stayed on /dev/null, so no stderr line
   # ever reached the log (SPL-4437). Closing a closed fd prints nothing.
-  PUSH_WT="$wt" PUSH_STATE="$state" PUSH_NAME="$name" PUSH_EMAIL="$email" PUSH_LANE="$(_spl_push_master_slot_lib && _spl_land_slot_me)" \
+  PUSH_WT="$wt" PUSH_STATE="$state" PUSH_NAME="$name" PUSH_EMAIL="$email" PUSH_PHASE_AGENT="${AGENT_ID:-}" PUSH_LANE="$(_spl_push_master_slot_lib && _spl_land_slot_me)" \
     PUSH_FETCH="${PUSH_FETCH_SCRIPT:-$(dirname "$self")/../features/spawn-agents/scripts/git-fetch-fresh.sh}" \
     setsid -f bash -c '
       for fd in /proc/$$/fd/*; do fd="${fd##*/}"; [[ "$fd" -gt 2 ]] && eval "exec $fd>&-"; done
@@ -508,6 +512,7 @@ _spl_push_master_pregate() {
 _spl_push_master_worker() {
   local remote="${PUSH_REMOTE:-origin}" branch="${PUSH_BRANCH:-master}" max="${PUSH_RETRIES:-4}"
   local try=0 out="$PUSH_STATE/push.out" sha base bad landed_rc moved onto rc
+  local lane="${PUSH_PHASE_AGENT:-}" phase_cmd="${PUSH_PHASE_CMD:-_spl_push_master_phase_run}"
   local -a G=(-c "user.name=$PUSH_NAME" -c "user.email=$PUSH_EMAIL") force
   # The hook must see the env of a hand push: no override, and no AGENT_ID
   # (SPL-1583: the lane's id leaked into the orc tests the hook runs). The
@@ -516,7 +521,7 @@ _spl_push_master_worker() {
   # tests in the hook to review/<x> on their temp origins (12 FAILs), and a
   # PUSH_GIT_EMAIL reached their identity check (29 FAILs, SPL-4437).
   unset SPL_PREPUSH_OVERRIDE AGENT_ID PUSH_REMOTE PUSH_BRANCH PUSH_RETRIES \
-    PUSH_CMD PUSH_WORKTREE PUSH_STATE_DIR PUSH_GIT_NAME PUSH_GIT_EMAIL PUSH_FETCH_SCRIPT
+    PUSH_CMD PUSH_WORKTREE PUSH_STATE_DIR PUSH_GIT_NAME PUSH_GIT_EMAIL PUSH_FETCH_SCRIPT PUSH_PHASE_AGENT PUSH_PHASE_CMD
   exec 9>"$PUSH_STATE/lock"
   flock -n 9 || { echo "another worker holds the lock"; return 0; }
   exec 8<"$PUSH_STATE"
@@ -568,7 +573,8 @@ landed_rc=$landed_rc" "$out"; return 1
       _spl_push_master_record "$base" "$sha"
       _spl_push_master_end "PUSHED $sha
 landed_rc=$landed_rc
-tries=$try"; return 0
+tries=$try"
+      _spl_push_master_landed_phase "$branch" "$lane" "$phase_cmd"; return 0
     fi
     _spl_push_master_follow
     cat "$out"
@@ -578,6 +584,28 @@ tries=$try"; return 0
     _spl_push_master_slot_moved "$remote" "$branch" "$sha" && max=$((max + PUSH_SLOT_AFTER)); _spl_push_master_lock_retries "$remote" "$try"
   done
   _spl_push_master_end "GAVE-UP $remote/$branch moved during each of $max pushes" "$out"; return 1
+}
+
+# _spl_push_master_landed_phase <branch> <agent> <cmd> - after a PUSHED to
+# master, the lane's phase on the fleet lane map is landed (spec 206 F4,
+# SPL-8319): its sha is on master, it waits for its ACCEPTED, and the box
+# pick does not count it. Only a lane id (not a hand push, not a review/*
+# branch); after the status file, so a poll never waits on the hub.
+_spl_push_master_landed_phase() {
+  [[ "$1" == master && "$2" =~ ^[a-z]-[0-9]{3,}$ ]] || return 0
+  local rc=0
+  echo "$(date -u +%TZ) phase: $2 -> landed"
+  "$3" "$2" landed || rc=$?
+  (( rc == 0 )) || echo "$(date -u +%TZ) phase: $2 landed not written (rc $rc); the push stands"
+  return 0
+}
+
+# _spl_push_master_phase_run <agent> <phase> - do_spl_lane_phase through this
+# orc's ./run: the worker is a bare bash that sourced this file only, so the
+# writer's own helpers (do_log, the desk cnf) load there.
+_spl_push_master_phase_run() {
+  LANE_AGENT="$1" LANE_PHASE="$2" LANE_TIMEOUT="${LANE_PHASE_TIMEOUT:-15}" \
+    "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../run" -a do_spl_lane_phase
 }
 
 # The land slot (SPL-7602, csi-spl-doc/specs/016-spool-testability/land-slot-2026-12-10.md),

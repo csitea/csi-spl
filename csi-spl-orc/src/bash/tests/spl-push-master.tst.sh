@@ -115,6 +115,11 @@
 #      PUSHED on that ref, master unmoved; a planner brief ("never master
 #      before the GO") and a row lane brief ("never master ... You LAND only
 #      after the R7 PASS") with PUSH_BRANCH unset -> PUSHED on master
+#  22. a lane's PUSHED on master writes its phase landed (spec 206 F4,
+#      SPL-8319): a PUSH_PHASE_CMD stub is called once with `c-999 landed`
+#      after the status file; a review/ push by the same lane and a push with
+#      no AGENT_ID call it never; a stub that fails leaves PUSHED as it is.
+#      The red: no call (the lane kept counting against the box lane cap)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -586,6 +591,28 @@ for c in "plan21|$PLAN21" "row21|$ROW21"; do
     && pass "21. control: a ${c%%|*} brief that names a review/ branch, PUSH_BRANCH unset -> PUSHED on master" \
     || fail "21. ${c%%|*} (rc $vrc: $v)"
 done
+
+# 22 PUSHED on master -> the lane's phase is landed
+P22="$T/phase22.sh"; printf '#!/usr/bin/env bash\necho "$*" >>"%s/phase22.calls"\n[ -e "%s/phase22.fail" ] && exit 7\nexit 0\n' "$T" "$T" >"$P22"; chmod +x "$P22"
+idle22() { flock -w 30 "$S/lock" true; }  # the worker holds the lock to its exit
+c21 plan22 "$PLAN21"; : >"$T/phase22.calls"
+run AGENT_ID=c-999 PUSH_WORKTREE="$W7" PUSH_PHASE_CMD="$P22" >/dev/null; v="$(verdict)"; vrc=$?; idle22
+[ "$vrc" -eq 0 ] && grep -qx "PUSHED $sha" <<<"$v" && [ "$(cat "$T/phase22.calls")" = "c-999 landed" ] && grep -q 'phase: c-999 -> landed' "$S/log" \
+  && pass "22. a lane's PUSHED on master -> its phase writer called once: c-999 landed" \
+  || fail "22. landed not written (rc $vrc: $v | calls: $(cat "$T/phase22.calls"))"
+c21 rev22 "$PLAN21"; : >"$T/phase22.calls"
+run AGENT_ID=c-999 PUSH_WORKTREE="$W7" PUSH_BRANCH=review/c-999-s22 PUSH_PHASE_CMD="$P22" >/dev/null; v="$(verdict)"; vrc=$?; idle22
+[ "$vrc" -eq 0 ] && grep -qx "PUSHED $sha" <<<"$v" && [ ! -s "$T/phase22.calls" ] \
+  && pass "22. a review/ push by the lane -> PUSHED, no phase written" || fail "22. review (rc $vrc: $v | calls: $(cat "$T/phase22.calls"))"
+c21 hand22 "$PLAN21"; : >"$T/phase22.calls"
+run PUSH_WORKTREE="$W7" PUSH_PHASE_CMD="$P22" >/dev/null; v="$(verdict)"; vrc=$?; idle22
+[ "$vrc" -eq 0 ] && grep -qx "PUSHED $sha" <<<"$v" && [ ! -s "$T/phase22.calls" ] \
+  && pass "22. a push with no AGENT_ID -> PUSHED, no phase written" || fail "22. hand (rc $vrc: $v | calls: $(cat "$T/phase22.calls"))"
+c21 fail22 "$PLAN21"; : >"$T/phase22.calls"; : >"$T/phase22.fail"
+run AGENT_ID=c-999 PUSH_WORKTREE="$W7" PUSH_PHASE_CMD="$P22" >/dev/null; v="$(verdict)"; vrc=$?; idle22
+[ "$vrc" -eq 0 ] && grep -qx "PUSHED $sha" <<<"$v" && [ "$(cat "$T/phase22.calls")" = "c-999 landed" ] && grep -q 'landed not written (rc 7); the push stands' "$S/log" \
+  && pass "22. a failing phase writer -> PUSHED stands, the log says so" || fail "22. writer fails (rc $vrc: calls=$(cat "$T/phase22.calls") log=$(tail -3 "$S/log"))"
+rm -f "$T/phase22.fail"
 
 echo "spl-push-master: $fails failure(s)"
 [ "$fails" -eq 0 ]

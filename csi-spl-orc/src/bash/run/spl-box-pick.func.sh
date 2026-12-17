@@ -221,6 +221,8 @@ do_spl_box_pick() {
 # BOX_PICK_REVIEW_SEAT=1 bypasses the cap. Only the lanes that build count
 # (spec 206 F4, row R14a): a row whose phase (rdb 0374) is wait-review,
 # wait-go or wait-land waits and gives its place back; no phase reads build.
+# landed (rdb 0400, SPL-8319: its pushed sha is on master, it waits for its
+# ACCEPTED) gives it back too; so does any phase but build, in "now" as well.
 # BOX_PICK_COUNT_PHASE (build | all) overrides cnf env.box.lane_cap_counts
 # (default build); all is the undo, every live lane counts again. The object
 # also carries "count": the mode used. The phase filter applies to "counts".
@@ -228,7 +230,10 @@ do_spl_box_pick() {
 # is written when it starts, not while it works, so "counts" loses a lane after
 # 2 h (2026-12-15: 1 counted on a box with 20 running). It reads the box's fresh
 # BOX-0 row as spl_lane_load does: its live= ids, plus the rows written live
-# after it, minus those written done. No fresh BOX-0 row: no entry, "counts" is used.
+# after it, minus those written done, and in build mode minus the ids whose
+# open row on that box has a phase other than build (SPL-8319: max_lanes, the
+# cap a box hits first, counted landed and waiting lanes). No fresh BOX-0 row:
+# no entry, "counts" is used.
 spl_box_pick_lane_cap() {
   local lpc="${BOX_PICK_LANES_PER_CORE-}" seat=false counts now role_rx cnt="${BOX_PICK_COUNT_PHASE-}"
   [[ -n "${SPL_ROLE_SEAT_RX:-}" ]] ||
@@ -251,15 +256,16 @@ spl_box_pick_lane_cap() {
     | group_by(.agent_box)
     | map({key: .[0].agent_box, value: ([.[].agent_id] | unique | length)})
     | from_entries' <<<"${2:-{\}}" 2>/dev/null || echo '{}')"
-  now="$(jq -c --arg id "$LANE_BOX_ROW_ID" --arg role "$role_rx" --argjson max "${LANE_BOX_ROW_MAX_S:-3600}" '
+  now="$(jq -c --arg id "$LANE_BOX_ROW_ID" --arg role "$role_rx" --argjson max "${LANE_BOX_ROW_MAX_S:-3600}" --arg cnt "$cnt" '
     [(.lanes // [])[] | select((.agent_id // "") != "" and (.agent_box // "") != "" and .age_s != null and .age_s >= 0)] as $l
     | [$l[] | select(.agent_id == $id and .state == "live" and .age_s < $max)] | group_by(.agent_box) | map(min_by(.age_s)
       | . as $rep | [$l[] | select(.agent_box == $rep.agent_box and .agent_id != $id)] as $rows
       | [$rows[] | select(.age_s < $rep.age_s)] as $since
       | [$rows[] | select((.scope // "") | test("^(role |seat |seat brief:)"; "i")) | .agent_id] as $standing
+      | [$rows[] | select($cnt == "build" and .state == "live" and (.phase // "build") != "build") | .agent_id] as $waits
       | ([($rep.scope // "") | capture("(^| )live=(?<v>[^ ]*)")][0].v) as $live | select($live != null)
       | {key: .agent_box, value: ((($live | split(",") | map(select(length > 0)))
-          + [$since[] | select(.state == "live") | .agent_id] - [$since[] | select(.state == "done") | .agent_id] - $standing)
+          + [$since[] | select(.state == "live") | .agent_id] - [$since[] | select(.state == "done") | .agent_id] - $standing - $waits)
           | unique | map(select(test($role) | not)) | length)})
     | from_entries' <<<"${2:-{\}}" 2>/dev/null || echo '{}')"
   jq -nc --argjson lpc "$lpc" --arg lpc_str "$lpc" --argjson seat "$seat" --arg cnt "$cnt" --argjson counts "$counts" --argjson now "$now" \

@@ -18,6 +18,13 @@
 #             box-a 4/4, AT LANE CAP. BOX_PICK_COUNT_PHASE beats the cnf.
 #          4. a bad BOX_PICK_COUNT_PHASE is refused (FATAL, rc != 0).
 #          5. the counts object says which phases it counted (count: build).
+#          6. landed (rdb 0400, SPL-8319: the lane's sha is on master, it
+#             waits for its ACCEPTED) counts no more than the waits.
+#          7. RED CONTROL (SPL-8319): the box's own max_lanes count ("now",
+#             the BOX-0 row's live= ids, SPL-8040) skips the ids whose open
+#             row is landed or waiting: 4 running, 2 of them landed / wait-go,
+#             now = 2. On master it read 4 (every running id). With
+#             BOX_PICK_COUNT_PHASE=all it reads 4 again.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -145,6 +152,32 @@ obj="$(env PROJ_PATH="$PROJ_ROOT" LANE_BOX_ROW_ID=BOX-0 bash -c '
   spl_box_pick_lane_cap "'"$T/cnf.yaml"'" "$(cat "'"$T/lanes.json"'")"' 2>&1)"
 [[ "$(jq -c '{count, counts}' <<<"$obj" 2>/dev/null)" == '{"count":"build","counts":{"box-a":1}}' ]] &&
   pass "5. spl_box_pick_lane_cap: count=build, box-a counts 1 of 2 live rows" || fail "5. cap object: $obj"
+
+# 6. landed gives the place back like the waits
+lanes build build landed landed
+out="$(run_pick)"
+[[ "$(pick_of "$out")" == box-a ]] && ! grep -q 'AT LANE CAP' <<<"$out" &&
+  pass "6. 2 build + 2 landed lanes on box-a (cap 4): landed does not count, pick=box-a" ||
+  fail "6. landed counted: $(boxa "$out") | $(grep '^pick=' <<<"$out")"
+
+# 7. the box's own max_lanes count ("now") skips landed and waiting lanes
+row7() { printf '{"agent_id":"%s","agent_box":"box-a","state":"live","age_s":%s,"phase":"%s","scope":"%s"}' "$@"; }
+printf '{"fleet":"main","lanes":[%s,%s,%s,%s,%s]}\n' "$(row7 BOX-0 30 build 'mem_kb=1 cli=claude live=c-101,c-102,c-103,c-104')" \
+  "$(row7 c-101 60 build '')" "$(row7 c-102 60 build '')" "$(row7 c-103 60 landed '')" "$(row7 c-104 60 wait-go '')" >"$T/lanes.json"
+now_of() {
+  env PROJ_PATH="$PROJ_ROOT" LANE_BOX_ROW_ID=BOX-0 "$@" bash -c '
+    set -uo pipefail
+    do_log() { echo "$*"; }
+    source "'"$PROJ_ROOT"'/src/bash/run/spl-box-pick.func.sh"
+    spl_box_pick_lane_cap "'"$T/cnf.yaml"'" "$(cat "'"$T/lanes.json"'")"' 2>&1 | jq -c '.now' 2>/dev/null
+}
+got="$(now_of)"
+[[ "$got" == '{"box-a":2}' ]] &&
+  pass "7a. RED CONTROL: max_lanes count of 4 running (2 build, 1 landed, 1 wait-go): now box-a 2" ||
+  fail "7a. the max_lanes count counts landed / waiting lanes: now $got, want {\"box-a\":2}"
+got="$(now_of BOX_PICK_COUNT_PHASE=all)"
+[[ "$got" == '{"box-a":4}' ]] &&
+  pass "7b. BOX_PICK_COUNT_PHASE=all: now box-a 4 again (the undo)" || fail "7b. undo: now $got, want {\"box-a\":4}"
 
 echo
 if (( fails == 0 )); then echo "ALL PASS"; exit 0; fi

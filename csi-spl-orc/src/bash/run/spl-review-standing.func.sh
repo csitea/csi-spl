@@ -1,0 +1,378 @@
+#!/bin/bash
+#------------------------------------------------------------------------------
+# @description Standing reviewer seats and two parallel reviewers on high-risk
+# @description paths (spec 206 F11, SPL-8329; owner HUM-10, poll 66cf1766
+# @description answer A: "Standing reviewer seats (one per box, keep their
+# @description lanes' re-reviews) AND two parallel reviewers for the
+# @description high-risk paths"). Two cnf switches, each on its own:
+# @description   env.box.review_standing.enabled (REVIEW_STANDING=on|off)
+# @description   env.box.review_standing.pair_high_risk (REVIEW_PAIR=on|off)
+# @description Both off: the placer launches every review seat as before
+# @description (spl_review_standing_take returns 1 before it reads or
+# @description writes anything).
+# @description The placer (spl_spawn_place_launch) calls
+# @description spl_review_standing_take for a logged review seat row:
+# @description   1. the seats: $SPOOL_ROOT/dispatch/review-standing.conf,
+# @description      one `<id>@<box> <vendor>` line each (box-local, as
+# @description      lease.conf); a seat the placer launches from a
+# @description      `review-standing` slug is added there by the placer
+# @description   2. a seat of the row's vendor (the dispatcher's cross-vendor
+# @description      pick is kept; a seat whose id letter is an author's is
+# @description      never taken) that holds an unreleased round of one of
+# @description      the brief's authors keeps it, busy or not (a delta
+# @description      review); else a free one; none: the row launches a
+# @description      fresh single-use seat as before (SPL-8240 holds for it)
+# @description   3. a high-risk change (REVIEW_HIGH_RISK_RX on the diff of
+# @description      the brief's review/ branch head from master) needs two
+# @description      seats: both briefs get a `Pair:` section naming the sha,
+# @description      the second is dispatch/briefs/<slug>-p2[-reviewer].md,
+# @description      read by a second standing seat or a queued overflow row.
+# @description      review-go's sibling WAIT (rc 10) then needs both PASS;
+# @description      do_spl_review_go runs spl_review_pair_merge, which sends
+# @description      each author ONE send-back with both verdict lines once
+# @description      both are in and one is FAIL
+# @description   4. a handed review is one task message to the seat (the
+# @description      brief's path, the authors, the sha, its earlier rounds)
+# @description      and one busy row in $SPOOL_ROOT/dispatch/review-standing.tsv;
+# @description      the ask is closed `placed: <seat>` as a launch closes it
+# @description Limits: a placer hands only the seats of its own box (the
+# @description brief is a file of this box's dispatch dir); the pair merge
+# @description runs where the pair file and the holder's spool are.
+# @description This action, by hand or by the seat:
+# @description   list     the seats, each `free` or `busy <slug>`, the switches
+# @description   done     the seat sent its verdict on SLUG: busy -> verdict
+# @description   release  AUTHOR landed (do_spl_accepted_close): its rows
+# @description            -> released; the seat stays (no ACCEPTED, no exit)
+# @description   add      SEAT (`<id>@<box>`) VENDOR into the conf
+# @description   up       queue one standing seat for BOX (VENDOR, default
+# @description            claude): the template brief
+# @description            assets/spl-review-standing/standing-brief.md as
+# @description            dispatch/briefs/hand-<box>-review-standing.md
+# @description Dry run unless DRY_RUN=0 for done, release, add and up.
+# @param REVIEW_STANDING_CMD (optional) - list (default), done, release, add or up
+# @param REVIEW_STANDING_SEAT (optional) - <id>@<box>; done and add need it
+# @param REVIEW_STANDING_SLUG (optional) - the review slug; done needs it
+# @param REVIEW_STANDING_AUTHOR (optional) - the author id; release needs it
+# @param REVIEW_STANDING_VENDOR (optional) - the seat's vendor; add needs it, up defaults to claude
+# @param REVIEW_STANDING_BOX (optional) - the box of the seat; up needs it
+# @param REVIEW_STANDING_TOPIC (optional) - the seat's discussion uuid; up needs it
+# @param DRY_RUN (optional) - 1 (default) or 0
+# @example ./run -a do_spl_review_standing
+# @example REVIEW_STANDING_CMD=up REVIEW_STANDING_BOX=boxa REVIEW_STANDING_TOPIC=<topic uuid> ./run -a do_spl_review_standing
+# @example DRY_RUN=0 REVIEW_STANDING_CMD=done REVIEW_STANDING_SEAT=c-900@boxa REVIEW_STANDING_SLUG=c003-x-reviewer ./run -a do_spl_review_standing
+#------------------------------------------------------------------------------
+do_spl_review_standing() {
+  [[ -n "${SPOOL_ROOT:-}" ]] || source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-env.inc.sh"
+  [[ "${DRY_RUN:-1}" =~ ^[01]$ ]] || { do_log "FATAL DRY_RUN must be 0 or 1"; return 1; }
+  case "${REVIEW_STANDING_CMD:-list}" in
+    list) spl_review_standing_list ;;
+    done) spl_review_standing_set seat "${REVIEW_STANDING_SEAT:-}" "${REVIEW_STANDING_SLUG:-}" busy verdict ;;
+    release) spl_review_standing_set author "${REVIEW_STANDING_AUTHOR:-}" '' 'busy|verdict' released ;;
+    add) spl_review_standing_add "${REVIEW_STANDING_SEAT:-}" "${REVIEW_STANDING_VENDOR:-}" ;;
+    up) spl_review_standing_up "${AGENT_ID:-${LEASE_ORCH:-$(spl_role_seat 1)}}" "${REVIEW_STANDING_BOX:-}" "${REVIEW_STANDING_VENDOR:-claude}" "${REVIEW_STANDING_TOPIC:-}" ;;
+    *) do_log "FATAL REVIEW_STANDING_CMD must be list, done, release, add or up, got '${REVIEW_STANDING_CMD}'"; return 1 ;;
+  esac
+}
+
+spl_review_standing_conf() { printf '%s' "${REVIEW_STANDING_CONF:-$SPOOL_ROOT/dispatch/review-standing.conf}"; }
+spl_review_standing_tsv() { printf '%s' "${REVIEW_STANDING_TSV:-$SPOOL_ROOT/dispatch/review-standing.tsv}"; }
+spl_review_pairs_tsv() { printf '%s' "${REVIEW_PAIRS_TSV:-$SPOOL_ROOT/dispatch/review-pairs.tsv}"; }
+
+# on | off: the env value, else the cnf key (true = on), else off.
+spl_review_standing_cnf_switch() {  # ENV-VALUE KEY
+  local cnf v
+  [[ -n "$1" ]] && { printf '%s' "$1"; return 0; }
+  cnf="${REVIEW_STANDING_CNF:-${APP_PATH:-}/csi-spl-cnf/csi-spl/all.env.yaml}"
+  v="$(yq -r ".env.box.review_standing.$2 // false" "$cnf" 2>/dev/null)"
+  if [[ "$v" == true ]]; then printf on; else printf off; fi
+}
+spl_review_standing_switch() { spl_review_standing_cnf_switch "${REVIEW_STANDING:-}" enabled; }
+spl_review_pair_switch() { spl_review_standing_cnf_switch "${REVIEW_PAIR:-}" pair_high_risk; }
+
+# The seats, `<id>@<box> <vendor>` per line; comments and junk skipped.
+spl_review_standing_seats() {
+  local f; f="$(spl_review_standing_conf)"
+  [[ -r "$f" ]] || return 0
+  grep -E '^[acgmq]-[0-9]{3}@[A-Za-z0-9._-]+ +[a-z]+ *$' "$f" | tr -s ' ' | sed 's/ *$//'
+}
+
+# This box's seats only: a handed review names a brief file of this box's
+# dispatch dir, which a seat on another box cannot read. Each box's placer
+# (the orch placer, a home placer) hands its own box's seats.
+spl_review_standing_here() {
+  local here="${REVIEW_STANDING_HERE:-${ASKS_BOX:-}}"
+  [[ -n "$here" ]] || here="$(spl_desk_box_default 2>/dev/null)"
+  spl_review_standing_seats | awk -v h="$here" '{ b = $1; sub(/^[^@]*@/, "", b) } b == h'
+}
+
+# 0 when SEAT has a busy row younger than REVIEW_STANDING_BUSY_MIN (90): an
+# older one is taken as lost (the seat restarted mid-review), so the seat is
+# free again; its earlier rounds still make it sticky.
+spl_review_standing_busy() {  # SEAT
+  local cut=$(( $(date +%s) - ${REVIEW_STANDING_BUSY_MIN:-90} * 60 ))
+  awk -F'\t' -v s="$1" -v c="$cut" '$2 == s && $7 == "busy" && $1 >= c { f = 1 } END { exit !f }' "$(spl_review_standing_tsv)" 2>/dev/null
+}
+
+# The seats that hold an unreleased round of one of AUTHORS (space-separated
+# ids), oldest first, each once.
+spl_review_standing_sticky() {  # AUTHORS
+  awk -F'\t' -v a=" $1 " '$7 != "released" && index(a, " " $3 " ") && !seen[$2]++ { print $2 }' "$(spl_review_standing_tsv)" 2>/dev/null
+}
+
+# Up to N seats for a review of AUTHORS by VENDOR, one per line: the sticky
+# seats first (busy or not), then the free ones. A seat of another vendor,
+# not in the conf, or whose id letter is an author's, is never picked.
+spl_review_standing_pick() {  # VENDOR AUTHORS N
+  local s v seats got=() letters="" a
+  seats="$(spl_review_standing_here)"
+  for a in $2; do letters+="${a:0:1}"; done
+  while read -r s; do
+    [[ -n "$s" ]] || continue
+    v="$(awk -v s="$s" '$1 == s { print $2 }' <<<"$seats")"
+    [[ "$v" == "$1" && "$letters" != *"${s:0:1}"* ]] && got+=("$s")
+  done < <(spl_review_standing_sticky "$2")
+  while read -r s v; do
+    (( ${#got[@]} < $3 )) || break
+    [[ -n "$s" && "$v" == "$1" && "$letters" != *"${s:0:1}"* ]] || continue
+    [[ " ${got[*]} " == *" $s "* ]] && continue
+    spl_review_standing_busy "$s" || got+=("$s")
+  done <<<"$seats"
+  (( ${#got[@]} == 0 )) || printf '%s\n' "${got[@]:0:$3}"
+}
+
+# The head sha of the brief's review branch (its first `review/...` or
+# `wip/...` ref), fetched; else the brief's first 40-hex sha; else nothing.
+spl_review_standing_sha() {  # BRIEF
+  local repo="${REVIEW_STANDING_REPO:-$APP_PATH}" ref sha=""
+  ref="$(grep -oE '\b(review|wip)/[A-Za-z0-9._/-]*[A-Za-z0-9]' "$1" 2>/dev/null | head -1)"
+  if [[ -n "$ref" ]]; then
+    timeout "${REVIEW_STANDING_FETCH_S:-60}" git -C "$repo" fetch -q origin "+refs/heads/$ref:refs/remotes/origin/$ref" 2>/dev/null
+    sha="$(git -C "$repo" rev-parse -q --verify "origin/$ref^{commit}" 2>/dev/null)"
+  fi
+  [[ -n "$sha" ]] || sha="$(grep -oE '\b[0-9a-f]{40}\b' "$1" 2>/dev/null | head -1)"
+  printf '%s' "$sha"
+}
+
+# 0 when the change at SHA touches the high-risk class: the paths the full
+# gate tier already treats as risky (rdb, the hub store, auth) and the land,
+# push, rebase and train code. The diff is from the merge base with master.
+spl_review_high_risk() {  # SHA
+  local repo="${REVIEW_STANDING_REPO:-$APP_PATH}" files
+  local rx="${REVIEW_HIGH_RISK_RX:-^csi-spl-rdb/|^csi-spl-api/src/go/spool-hub-api/internal/(store|auth)/|spl-push-master|spl-land-|lane-rebase-tick|land-train}"
+  [[ -n "$1" ]] || return 1
+  files="$(git -C "$repo" diff --name-only --no-renames "origin/master...$1" 2>/dev/null)" || return 1
+  grep -qE "$rx" <<<"$files"
+}
+
+# The pair's second slug: <base>-p2-reviewer for a -reviewer slug, else <slug>-p2.
+spl_review_pair_slug() {  # SLUG
+  if [[ "$1" == *-reviewer ]]; then printf '%s-p2-reviewer' "${1%-reviewer}"; else printf '%s-p2' "$1"; fi
+}
+
+# The Pair: section both briefs of a pair carry: the sha (review-go's sibling
+# lookup greps it), the other brief, and where the verdict goes.
+spl_review_pair_section() {  # SLUG P2SLUG SHA
+  printf '\n## Pair: two parallel reviewers (spec 206 F11, high-risk paths)\n\n'
+  printf 'Pair: %s + %s on %s\n\n' "$1" "$2" "$3"
+  printf 'Two seats review this same sha in parallel; GO needs both PASS. Send\n'
+  printf 'your review line to the dispatch lease holder ONLY, not to the author:\n'
+  printf 'the author gets one merged send-back with both verdicts.\n'
+}
+
+# Add the Pair section to BRIEF once, write the -p2 brief (its copy) and
+# record the pair. Prints the -p2 brief's path.
+spl_review_pair_briefs() {  # SLUG BRIEF SHA AUTHORS
+  local p2 out pf
+  p2="$(spl_review_pair_slug "$1")"; out="$(dirname "$2")/$p2.md"; pf="$(spl_review_pairs_tsv)"
+  grep -qF "Pair: $1 + $p2 on $3" "$2" 2>/dev/null || spl_review_pair_section "$1" "$p2" "$3" >>"$2" || return 1
+  [[ -s "$out" ]] || cp "$2" "$out" || return 1
+  mkdir -p "$(dirname "$pf")"
+  awk -F'\t' -v s="$3" -v a="$1" '$3 == s && $4 == a { f = 1 } END { exit !f }' "$pf" 2>/dev/null ||
+    printf '%s\t%s\t%s\t%s\t%s\topen\n' "$(date +%s)" "${4// /,}" "$3" "$1" "$p2" >>"$pf"
+  printf '%s' "$out"
+}
+
+# The task message that hands SEAT the review of SLUG, and its busy row.
+spl_review_standing_hand() {  # HOLDER SEAT SLUG BRIEF AUTHORS SHA
+  local send="${SPAWN_QUEUE_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}" tsv earlier body rc=0
+  tsv="$(spl_review_standing_tsv)"
+  earlier="$(awk -F'\t' -v s="$2" -v a=" $5 " '$2 == s && $7 != "released" && index(a, " " $3 " ") { printf "%s%s (%s)", sep, $5, $4; sep = ", " }' "$tsv" 2>/dev/null)"
+  body="REVIEW ${3} (standing reviewer seat, spec 206 F11): your brief for this round is ${4}; read it whole and review as it says. Author(s): ${5}. Head: ${6:-as the brief names it}."
+  [[ -z "$earlier" ]] || body+=" You reviewed these authors before: ${earlier}. This is a delta review: re-check each earlier finding first, then the commits since the sha you reviewed."
+  body+=" Your review line names this exact head sha and its ran: part passes do_spl_review_line_check, as for any R7. Then mark it done: DRY_RUN=0 REVIEW_STANDING_CMD=done REVIEW_STANDING_SEAT=${2} REVIEW_STANDING_SLUG=${3} ./run -a do_spl_review_standing. Never /exit-clean on a verdict: a standing seat stays."
+  bash "$send" --from "${1%@*}" --to "$2" --kind task --task "review-$3" --body "$body" >/dev/null 2>&1 || rc=$?
+  (( rc == 0 )) || { do_log "WARN review $3 was not handed to standing seat $2 (send rc $rc)"; return 1; }
+  mkdir -p "$(dirname "$tsv")"
+  local a; for a in $5; do printf '%s\t%s\t%s\t%s\t%s\t%s\tbusy\n' "$(date +%s)" "$2" "$a" "${6:0:12}" "$3" "$4" >>"$tsv"; done
+  [[ -n "$5" ]] || printf '%s\t%s\t-\t%s\t%s\t%s\tbusy\n' "$(date +%s)" "$2" "${6:0:12}" "$3" "$4" >>"$tsv"
+  do_log "INFO review $3 handed to standing seat $2${earlier:+ (delta: $earlier)}"
+}
+
+# One queued row of its own: an ask (a stable id from KEY) put on the hub,
+# then enqueued as VENDOR:SLUG. REVIEW_PAIR_ENQUEUE_CMD replaces both (tests).
+spl_review_standing_enqueue() {  # HOLDER CLASS TOPIC VENDOR SLUG KEY SUMMARY
+  local h id out
+  h="$(printf '%s' "$6" | sha1sum | cut -c1-32)"
+  id="${h:0:8}-${h:8:4}-5${h:13:3}-a${h:17:3}-${h:20:12}"
+  if [[ -n "${REVIEW_PAIR_ENQUEUE_CMD:-}" ]]; then
+    # shellcheck disable=SC2086 # a command line, split on purpose
+    ASK_ID="$id" SPAWN_CLASS="$2" SPAWN_PLACE="$4:$5" ASK_BY="$1" $REVIEW_PAIR_ENQUEUE_CMD; return $?
+  fi
+  out="$(spl_asks_hub put --fleet "$LANE_FLEET" --id "$id" --kind task --role orch --from "$1" \
+    ${3:+--topic "$3"} --summary "$7" 2>&1)" ||
+    { do_log "WARN $5: the hub did not take the ask: $(tail -1 <<<"$out" | cut -c1-200)"; return 1; }
+  ASK_ID="$id" SPAWN_CLASS="$2" SPAWN_PLACE="$4:$5" ASK_BY="$1" SPAWN_URGENT=0 SPAWN_BYPASS='' \
+    do_spl_spawn_enqueue || { do_log "WARN $5: the enqueue failed"; return 1; }
+}
+
+# The pair's second seat as an overflow row, placed by the vendor the
+# dispatcher picked for the first.
+spl_review_pair_enqueue() {  # HOLDER ROW VENDOR P2SLUG SHA
+  spl_review_standing_enqueue "$1" "$(jq -r '.class // "feature"' <<<"$2")" "$(jq -r '.topic // ""' <<<"$2")" \
+    "$3" "$4" "review-pair:$4:$5" "R7 pair seat (spec 206 F11, high-risk paths): $4 on ${5:0:12}"
+}
+
+# `up`: one standing seat for BOX, by VENDOR: its brief (the template) as
+# dispatch/briefs/hand-<box>-review-standing.md, queued pinned to that box.
+# The placer adds the launched seat to the conf (spl_review_standing_launched).
+spl_review_standing_up() {  # HOLDER BOX VENDOR TOPIC
+  local dir="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}" slug tpl uuid='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+  slug="hand-$2-review-standing"; tpl="$PROJ_PATH/src/bash/run/assets/spl-review-standing/standing-brief.md"
+  [[ "$2" =~ ^[A-Za-z0-9._]+$ && "$3" =~ ^[a-z]+$ && "$4" =~ $uuid ]] ||
+    { do_log "FATAL up needs REVIEW_STANDING_BOX, REVIEW_STANDING_VENDOR and REVIEW_STANDING_TOPIC (a topic uuid), got '$2' '$3' '$4'"; return 1; }
+  if [[ "${DRY_RUN:-1}" != 0 ]]; then do_log "PLAN would write $dir/$slug.md and queue $3:$slug from $1"; return 0; fi
+  mkdir -p "$dir" && sed -e "s/<BOX>/$2/g" -e "s/<TOPIC>/$4/g" "$tpl" >"$dir/$slug.md" && [[ -s "$dir/$slug.md" ]] ||
+    { do_log "WARN the brief $dir/$slug.md was not written: not queued"; return 1; }
+  spl_review_standing_enqueue "$1" feature "$4" "$3" "$slug" "review-standing:$2:$3" \
+    "Standing R7 review seat on $2 (spec 206 F11, SPL-8329)"
+}
+
+# The placer's hook for one logged review seat row (spl_spawn_place_launch).
+# 0: the review went to standing seat(s) and the ask is closed, launch
+# nothing. 1: launch as before (both switches off returns here at once; a
+# pair's second seat may have been queued).
+spl_review_standing_take() {  # HOLDER ROW VENDOR SLUG BRIEF
+  local std pair need=1 sha="" authors p2="" p2b="" seats=() id
+  std="$(spl_review_standing_switch)"; pair="$(spl_review_pair_switch)"
+  [[ "$std" == on || "$pair" == on ]] || return 1
+  [[ "$4" != *review-standing ]] || return 1  # the standing seat's own row launches
+  authors="$(spl_spawn_place_authors "$5" | cut -f2 | tr '\n' ' ')"; authors="${authors% }"
+  sha="$(spl_review_standing_sha "$5")"
+  if [[ "$pair" == on && "$4" != *-p2-reviewer && "$4" != *-p2 ]] && spl_review_high_risk "$sha"; then
+    need=2; p2="$(spl_review_pair_slug "$4")"
+    p2b="$(spl_review_pair_briefs "$4" "$5" "$sha" "$authors")" || { do_log "WARN ask of $4: the pair brief was not written: one seat"; need=1; }
+    do_log "INFO review $4 touches the high-risk paths at ${sha:0:12}: two parallel reviewers ($4 + $p2)"
+  fi
+  [[ "$std" == on ]] && mapfile -t seats < <(spl_review_standing_pick "$3" "$authors" "$need")
+  if (( need == 2 )); then
+    if (( ${#seats[@]} >= 2 )); then spl_review_standing_hand "$1" "${seats[1]}" "$p2" "$p2b" "$authors" "$sha" || spl_review_pair_enqueue "$1" "$2" "$3" "$p2" "$sha"
+    else spl_review_pair_enqueue "$1" "$2" "$3" "$p2" "$sha"; fi
+  fi
+  (( ${#seats[@]} >= 1 )) || return 1
+  spl_review_standing_hand "$1" "${seats[0]}" "$4" "$5" "$authors" "$sha" || return 1
+  id="$(jq -r '.ask_id' <<<"$2")"
+  spl_spawn_placed_close "$id" "$1" "${seats[0]}"
+  declare -F spl_review_notify_placed >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-review-notify.func.sh"
+  spl_review_notify_placed "$1" "${seats[0]}" "$4" "$5"
+  return 0
+}
+
+# After a launch: a seat placed from a review-standing slug joins the conf.
+spl_review_standing_launched() {  # SLUG AGENT VENDOR
+  local bare="$1"
+  [[ "$bare" =~ ^hand-[A-Za-z0-9._]+-(.+)$ ]] && bare="${BASH_REMATCH[1]}"
+  [[ "$bare" =~ ^review-standing(-[A-Za-z0-9._-]+)?$ ]] || return 0
+  DRY_RUN=0 spl_review_standing_add "$2" "$3"
+}
+
+spl_review_standing_add() {  # SEAT VENDOR
+  local f; f="$(spl_review_standing_conf)"
+  [[ "$1" =~ ^[acgmq]-[0-9]{3}@[A-Za-z0-9._-]+$ && "$2" =~ ^[a-z]+$ ]] ||
+    { do_log "FATAL add needs REVIEW_STANDING_SEAT=<id>@<box> and REVIEW_STANDING_VENDOR, got '$1' '$2'"; return 1; }
+  if grep -qE "^$1 " "$f" 2>/dev/null; then do_log "INFO standing seat $1 is in $f already"; return 0; fi
+  [[ "${DRY_RUN:-1}" == 0 ]] || { do_log "PLAN would add standing seat $1 ($2) to $f"; return 0; }
+  mkdir -p "$(dirname "$f")" && printf '%s %s\n' "$1" "$2" >>"$f" && do_log "OK standing seat $1 ($2) added to $f"
+}
+
+# Move the rows matching (seat SEAT and slug SLUG) or (author AUTHOR) in a
+# state of FROM (a regex) to TO.
+spl_review_standing_set() {  # seat|author KEY SLUG FROM TO
+  local tsv n; tsv="$(spl_review_standing_tsv)"
+  [[ -n "$2" && ( "$1" == author || -n "$3" ) ]] ||
+    { do_log "FATAL ${REVIEW_STANDING_CMD:-set} needs REVIEW_STANDING_SEAT and REVIEW_STANDING_SLUG (done) or REVIEW_STANDING_AUTHOR (release)"; return 1; }
+  local prog='{ hit = ($7 ~ "^(" from ")$") && ((k == "seat" && $2 == key && $5 == slug) || (k == "author" && $3 == key)) }'
+  n="$(awk -F'\t' -v k="$1" -v key="$2" -v slug="$3" -v from="$4" "$prog hit { n++ } END { print n + 0 }" "$tsv" 2>/dev/null)"
+  [[ "${DRY_RUN:-1}" == 0 ]] || { do_log "PLAN would set ${n:-0} row(s) of $1 $2${3:+ $3} to $5"; return 0; }
+  (( ${n:-0} > 0 )) || { do_log "INFO no $4 row of $1 $2${3:+ $3}"; return 0; }
+  awk -F'\t' -v OFS='\t' -v k="$1" -v key="$2" -v slug="$3" -v from="$4" -v to="$5" "$prog hit { \$7 = to } { print }" "$tsv" >"$tsv.new" &&
+    cat "$tsv.new" >"$tsv" && rm -f "$tsv.new"
+  do_log "OK $n row(s) of $1 $2${3:+ $3} set to $5"
+}
+
+spl_review_standing_list() {
+  local s v
+  printf 'standing=%s pair_high_risk=%s conf=%s\n' "$(spl_review_standing_switch)" "$(spl_review_pair_switch)" "$(spl_review_standing_conf)"
+  while read -r s v; do
+    [[ -n "$s" ]] || continue
+    if spl_review_standing_busy "$s"; then
+      printf '%s %s busy %s\n' "$s" "$v" "$(awk -F'\t' -v s="$s" '$2 == s && $7 == "busy" { l = $5 } END { print l }' "$(spl_review_standing_tsv)")"
+    else printf '%s %s free\n' "$s" "$v"; fi
+  done < <(spl_review_standing_seats)
+}
+
+# Each open pair whose two verdict lines are in the holder's spool: one FAIL
+# or more sends each author ONE send-back with both lines (kind result, task
+# review-pair-<slug>); two PASS leave the GO to review-go. Marks the row
+# merged / passed. Dry run unless DRY_RUN=0.
+spl_review_pair_merge() {  # HOLDER
+  local pf send="${SPAWN_QUEUE_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
+  local authors sha s1 s2 st lines a rc rows row
+  pf="$(spl_review_pairs_tsv)"; [[ -s "$pf" ]] || return 0
+  mapfile -t rows <"$pf"  # a snapshot: spl_review_pair_mark rewrites the file
+  for row in "${rows[@]}"; do
+    IFS=$'\t' read -r _ authors sha s1 s2 st <<<"$row"
+    [[ "$st" == open ]] || continue
+    lines="$(spl_review_pair_lines "${1%@*}" "$sha")"
+    (( $(grep -c . <<<"$lines") >= 2 )) || continue
+    if ! grep -q ' FAIL ' <<<"$lines"; then spl_review_pair_mark "$sha" "$s1" passed; continue; fi
+    if [[ "${DRY_RUN:-1}" != 0 ]]; then do_log "PLAN would send ${authors//,/ } one merged send-back for ${sha:0:12} ($s1 + $s2)"; continue; fi
+    rc=0
+    for a in ${authors//,/ }; do
+      [[ "$a" == - ]] && continue
+      bash "$send" --from "${1%@*}" --to "$a" --kind result --task "review-pair-$s1" \
+        --body "SEND-BACK ${sha} (two parallel reviewers, $s1 + $s2, merged; spec 206 F11): fix every finding of both, then READY again.
+$lines" >/dev/null 2>&1 || rc=$?
+    done
+    (( rc == 0 )) && spl_review_pair_mark "$sha" "$s1" merged
+    do_log "INFO pair $s1 + $s2 on ${sha:0:12}: merged send-back to ${authors//,/ } (rc $rc)"
+  done
+}
+
+# One review line per reviewer for SHA, from the holder's inbox and archive:
+# the full line of a message whose sender is the line's reviewer, newest wins.
+spl_review_pair_lines() {  # HOLDER SHA
+  python3 - "$SPOOL_ROOT/$1" "$2" <<'EOF_PY'
+import glob, json, os, re, sys
+d, sha = sys.argv[1:3]
+rx = re.compile(r"review: ([acgmq]-[0-9]{3})(@\S+)? [a-z]+ (PASS|FAIL) " + re.escape(sha) + r"\b.*")
+got = {}
+for f in glob.glob(os.path.join(d, "inbox", "*.json")) + glob.glob(os.path.join(d, "archive", "*.json")):
+    try:
+        m = json.load(open(f))
+    except (OSError, ValueError):
+        continue
+    body, frm = str(m.get("body", "")), str(m.get("from", "")).split("@")[0]
+    for line in body.splitlines():
+        r = rx.search(line)
+        if r and r.group(1) == frm:
+            got[frm] = (str(m.get("ts", "")), r.group(0))
+for _, (ts, line) in sorted(got.items(), key=lambda kv: kv[1][0]):
+    print(line)
+EOF_PY
+}
+
+spl_review_pair_mark() {  # SHA SLUG STATE
+  local pf; pf="$(spl_review_pairs_tsv)"
+  awk -F'\t' -v OFS='\t' -v s="$1" -v a="$2" -v to="$3" '$3 == s && $4 == a && $6 == "open" { $6 = to } { print }' "$pf" >"$pf.new" &&
+    cat "$pf.new" >"$pf" && rm -f "$pf.new"
+}

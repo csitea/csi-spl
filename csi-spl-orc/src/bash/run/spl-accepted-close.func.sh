@@ -479,6 +479,29 @@ _spl_accepted_close_refused() {
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$msg" "$rc" "$holder" "$task" "$author" "$reviewer" "$src" "${why// /_}" >>"$log"
 }
 
+# _spl_accepted_close_standing <reviewer>: 0 when the reviewer is a
+# standing reviewer seat (spec 206 F11, SPL-8329): listed, as <id>@<box> or
+# its bare id, in $SPOOL_ROOT/dispatch/review-standing.conf. No conf (the
+# switch was never on): rc 1, the reviewer gets its ACCEPTED as before.
+_spl_accepted_close_standing() {
+  local f="${REVIEW_STANDING_CONF:-$SPOOL_ROOT/dispatch/review-standing.conf}"
+  [[ -s "$f" ]] || return 1
+  awk -v r="$1" '$1 == r || ($1 ~ /@/ && substr($1, 1, index($1, "@") - 1) == r) { f = 1 } END { exit !f }' "$f"
+}
+
+# _spl_accepted_close_release <holder> <reviewer> <task> <author> <sha>: a
+# standing seat stays: it gets RELEASED, never ACCEPTED (its exit gate and
+# its ask and issue are untouched), and its rounds of the author are freed.
+_spl_accepted_close_release() {
+  local rc=0
+  _spl_accepted_close_send "$1" "$2" note "$3" \
+    "RELEASED $4 ${5:0:12} (standing reviewer seat, spec 206 F11): $4's reviewed work landed (on master $ACC_LANDED); your rounds for it are closed. You stay seated: no /exit-clean." || rc=$?
+  (( rc == 0 )) || do_log "WARN the RELEASED to standing reviewer $2 failed (rc $rc)"
+  declare -F spl_review_standing_set >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-standing.func.sh"
+  DRY_RUN=0 spl_review_standing_set author "$4" '' 'busy|verdict' released >/dev/null
+  return "$rc"
+}
+
 # _spl_accepted_close_accept <holder> <log> <dry> <msg> <task> <author>
 # <reviewer> <sha>: the ACCEPTED to the author, then to the reviewer
 # (SPL-8240), the audit note, the log line.
@@ -488,7 +511,9 @@ _spl_accepted_close_accept() {
   if [[ "$dry" == 1 ]]; then echo "PLAN $holder -> $author and $reviewer (task $task, kind result): $body"; return 0; fi
   _spl_accepted_close_send "$holder" "$author" result "$task" "$body"; src=$?
   (( src == 0 )) || { do_log "WARN the ACCEPTED to $author failed (rc $src); the next run tries again"; return 9; }
-  if [[ "$reviewer" != "$author" ]]; then
+  if [[ "$reviewer" != "$author" ]] && _spl_accepted_close_standing "$reviewer"; then
+    _spl_accepted_close_release "$holder" "$reviewer" "$task" "$author" "$sha" || rrc=$?
+  elif [[ "$reviewer" != "$author" ]]; then
     _spl_accepted_close_send "$holder" "$reviewer" result "$task" "$body" || { rrc=$?; do_log "WARN the ACCEPTED to reviewer $reviewer failed (rc $rrc)"; }
   fi
   _spl_accepted_close_send "${ACCEPT_FROM:-${LEASE_ORCH:-$(spl_role_seat 1)}}" "$holder" note "$task" \

@@ -27,8 +27,13 @@
 #      ONE lane of this box (DRY_RUN=0, PREEMPT_BOX = this box) and is taken
 #      at once with SPAWN_PLACE_GAP_MIN=0; a priority 2 head and a gap hold
 #      pause nothing; a second hold of the same ask inside the cooldown
-#      pauses no second lane; SPAWN_PREEMPT=dry (the default until B16c) names it only
-#      (DRY_RUN=1, nothing taken), =off does nothing
+#      pauses no second lane, nor hours later (at most ONE pause per ask,
+#      spec 150 3.4.1; R7 c-286 W2); SPAWN_PREEMPT=dry (the default until
+#      B16c) names the victim in the tick's output only (DRY_RUN=1, nothing
+#      taken), =off does nothing
+#   8. a resumed lane (lifetime/resumed younger than SPAWN_PREEMPT_COOLDOWN_MIN,
+#      5) is immune, an older stamp is not; a gate that starts during the wip
+#      push calls the pause off (no paused.json, no close; R7 c-286 N2)
 # RED controls: the picker with the review order dropped (sort by priority
 # first) fails case 1; the pause without do_spl_lane_wip_push, or without
 # paused.json, fails case 6; the re-check without SPAWN_PLACE_GAP_MIN=0
@@ -71,6 +76,9 @@ run() {
       grep -qx "$1" "$T/gate" 2>/dev/null && { printf "mid-push or gate: git push"; return 0; }
       if grep -qx "$1" "$T/gate-late" 2>/dev/null; then
         echo x >>"$T/gc.$1"; (( $(wc -l <"$T/gc.$1") >= 2 )) && printf "mid-push or gate: do_spl_push_master"
+      fi
+      if grep -qx "$1" "$T/gate-push" 2>/dev/null; then
+        echo x >>"$T/gp.$1"; (( $(wc -l <"$T/gp.$1") >= 3 )) && printf "mid-push or gate: do_spl_push_master"
       fi
       return 0
     }
@@ -158,7 +166,7 @@ wt() {
   printf '%s\tclaude\t%%1\t%s\t20261216T000000Z\n' "$1" "$T/wt/$1" >>"$T/spool/registry.tsv"
 }
 wipref() { git -C "$T/origin.git" rev-parse -q --verify "refs/heads/wip/$1-x" 2>/dev/null; }
-reset6() { reset; rm -rf "$T/wt" "$T/closed" "$T/issue" "$T"/gc.* "$T/gate-late"; gq -C "$T/repo" worktree prune
+reset6() { reset; rm -rf "$T/wt" "$T/closed" "$T/issue" "$T"/gc.* "$T/gate-late" "$T"/gp.* "$T/gate-push"; gq -C "$T/repo" worktree prune
   for b in $(git -C "$T/repo" for-each-ref --format='%(refname:short)' refs/heads/ | grep -- '-x$'); do gq -C "$T/repo" branch -D "$b"; done
   for r in $(git -C "$T/origin.git" for-each-ref --format='%(refname)' refs/heads/wip/); do gq -C "$T/origin.git" update-ref -d "$r"; done; }
 ISS='{"issues":[{"key":"SPL-11","status":"wip"}],"vendor":"claude","topic_id":"45c362c9-1d33-40c3-974d-7bf630dd9b40"}'
@@ -225,7 +233,7 @@ ptake() {
     do_log() { printf "%s\n" "$*"; }
     source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
     source "$PLACE_FUNC"
-    do_spl_lane_preempt() { echo "ask=$PREEMPT_ASK box=$PREEMPT_BOX topic=$PREEMPT_TOPIC dry=$DRY_RUN" >>"$T/pcalls"; [[ "$DRY_RUN" == 0 ]] && printf "preempt-paused\tw5@boxa (priority 5, worker, idle, age 1s)\n"; return 0; }
+    do_spl_lane_preempt() { echo "ask=$PREEMPT_ASK box=$PREEMPT_BOX topic=$PREEMPT_TOPIC dry=$DRY_RUN" >>"$T/pcalls"; [[ "$DRY_RUN" == 0 ]] && printf "preempt-paused\tw5@boxa (priority 5, worker, idle, age 1s)\n" || printf "preempt-victim\tw5@boxa (priority 5, worker, idle, age 1s)\n"; return 0; }
     spl_spawn_place_no_room() { [[ "${SPAWN_PLACE_GAP_MIN:-10}" == 0 ]] && return 1; printf "the last placement started under 10 min ago"; return 0; }
     spl_spawn_place_band() { printf "%s" "$1"; }
     spl_spawn_place_take_next() { jq -r .ask_id <<<"$2" >>"$T/taken"; }
@@ -238,8 +246,12 @@ pre7; ptake "$(prow a1111111 1)" "$CEIL" SPAWN_PREEMPT=live
 [[ "$(cat "$T/rc")" == 0 && "$(cat "$T/pcalls")" == "ask=a1111111 box=boxa topic=feedbeef-1 dry=0" && "$(cat "$T/taken")" == a1111111 ]] &&
   pass "7 a priority 1 head on the window ceiling: one lane of this box paused, the head taken at once (gap skipped)" || fail "7 p1: $(cat "$T/rc") $(cat "$T/pcalls" "$T/out" 2>/dev/null)"
 ptake "$(prow a1111111 1)" "the fleet load target says hold (load 9.1)" SPAWN_PREEMPT=live
-[[ "$(cat "$T/rc")" == 1 && "$(grep -c . "$T/pcalls")" == 1 ]] && grep -q "no second pause before 10 min" "$T/out" &&
-  pass "7 the same ask again inside the cooldown: no second lane" || fail "7 cooldown: $(cat "$T/pcalls" "$T/out")"
+[[ "$(cat "$T/rc")" == 1 && "$(grep -c . "$T/pcalls")" == 1 ]] && grep -q "already paused a lane at .*; at most one pause per ask" "$T/out" &&
+  pass "7 the same ask again on a load hold: no second lane" || fail "7 one per ask: $(cat "$T/pcalls" "$T/out")"
+printf 'a1111111\t%s\n' "$(( $(date +%s) - 3 * 3600 ))" >"$T/asks/.place.preempt"
+ptake "$(prow a1111111 1)" "$CEIL" SPAWN_PREEMPT=live
+[[ "$(cat "$T/rc")" == 1 && "$(grep -c . "$T/pcalls")" == 1 ]] &&
+  pass "7 the same ask 3 h after its pause: still no second lane (one per ask, not a time gap)" || fail "7 one per ask, 3 h: $(cat "$T/pcalls" "$T/out")"
 pre7; ptake "$(prow c2222222 3 ci)" "the fleet load target says hold (load 9.1)" SPAWN_PREEMPT=live
 [[ "$(cat "$T/rc")" == 0 && "$(cat "$T/taken")" == c2222222 ]] && pass "7 a ci row counts as priority 1 on a load hold" || fail "7 ci: $(cat "$T/out")"
 pre7; ptake "$(prow b3333333 2)" "$CEIL"
@@ -247,9 +259,25 @@ pre7; ptake "$(prow b3333333 2)" "$CEIL"
 pre7; ptake "$(prow a1111111 1)" "the last placement started under 3 min ago (the floor)"
 [[ "$(cat "$T/rc")" == 1 && ! -e "$T/pcalls" ]] && pass "7 the gap is no capacity hold: nothing paused" || fail "7 gap: $(cat "$T/pcalls" 2>/dev/null)"
 pre7; ptake "$(prow a1111111 1)" "$CEIL"
-[[ "$(cat "$T/rc")" == 1 && "$(cat "$T/pcalls")" == *"dry=1" && ! -e "$T/taken" ]] && pass "7 the default (SPAWN_PREEMPT unset) is dry until B16c: named (DRY_RUN=1), nothing taken" || fail "7 dry: $(cat "$T/pcalls" "$T/out" 2>/dev/null)"
+[[ "$(cat "$T/rc")" == 1 && "$(cat "$T/pcalls")" == *"dry=1" && ! -e "$T/taken" ]] && grep -q "ask a1111111 would pause w5@boxa (priority 5, worker, idle, age 1s) (SPAWN_PREEMPT=dry: nothing paused)" "$T/out" && pass "7 the default (SPAWN_PREEMPT unset) is dry until B16c: the tick names the victim (DRY_RUN=1), nothing taken" || fail "7 dry: $(cat "$T/pcalls" "$T/out" 2>/dev/null)"
 pre7; ptake "$(prow a1111111 1)" "$CEIL" SPAWN_PREEMPT=off
 [[ "$(cat "$T/rc")" == 1 && ! -e "$T/pcalls" ]] && pass "7 SPAWN_PREEMPT=off: nothing" || fail "7 off"
+
+# 8. a resumed lane is immune for SPAWN_PREEMPT_COOLDOWN_MIN (5; spec 150 3.4.1)
+reset; hb w5 idle; hb w4 idle; mkdir -p "$T/spool/w5/lifetime"; touch "$T/spool/w5/lifetime/resumed"
+lanes "$(lane w5 5)" "$(lane w4 4)"
+run; [[ "$(victim)" == w4@boxa ]] && pass "8 w5 resumed just now is immune: w4 is picked" || fail "8 immune: $(cat "$T/out")"
+touch -d "@$(( $(date +%s) - 6 * 60 ))" "$T/spool/w5/lifetime/resumed"
+run; [[ "$(victim)" == w5@boxa ]] && pass "8 CONTROL w5 resumed 6 min ago: picked again" || fail "8 not immune: $(cat "$T/out")"
+lanes "$(lane w5 5)"; touch "$T/spool/w5/lifetime/resumed"
+run; [[ -z "$(victim)" ]] && grep -q "1 resumed 0 min ago (immune for 5 min)" "$T/out" && pass "8 the INFO line names the immunity" || fail "8 why: $(cat "$T/out")"
+# a gate that starts during the wip push (after the grace) calls the pause off (R7 c-286 N2)
+reset6; wt w5; hb w5 idle; echo w5 >"$T/gate-push"
+lanes "$(lane w5 5)"
+run DRY_RUN=0
+[[ ! -e "$T/spool/w5/lifetime/paused.json" && ! -e "$T/closed" ]] && grep -q '^w5|note|\*\*Pause called off:\*\* you started a push or gate' "$T/sent" &&
+  grep -q "started during the wip push" "$T/out" && ! grep -q "^preempt-paused" "$T/out" &&
+  pass "8 a gate started during the wip push: no paused.json, the window stays, w5 told" || fail "8 gate in push: $(cat "$T/out") $(cat "$T/sent" 2>/dev/null)"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

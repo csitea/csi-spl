@@ -45,6 +45,7 @@
 # @param PREEMPT_TOPIC (optional) - the priority 1 ask's topic, named in the notes
 # @param SPAWN_PREEMPT_GRACE_SEC (optional) - seconds the lane gets to finish its command, default 60
 # @param PREEMPT_TRIES (optional) - victims tried at most when a pause is called off, default 3
+# @param SPAWN_PREEMPT_COOLDOWN_MIN (optional) - minutes a resumed lane is immune (its <spool>/<id>/lifetime/resumed, written by the resume, row B16c, is younger), default 5
 # @param DRY_RUN (optional) - 1 (default) names the victim; 0 pauses it
 # @example ENV=prd PREEMPT_ASK=1a2b3c4d ./run -a do_spl_lane_preempt
 # @example ENV=prd PREEMPT_ASK=1a2b3c4d PREEMPT_BOX=sat DRY_RUN=0 ./run -a do_spl_lane_preempt
@@ -108,6 +109,12 @@ spl_lane_preempt_pause() {  # ASK ID ROW
     PREEMPT_WHY="the wip push was refused or failed (a secret scan or hygiene hit, or the remote): nothing paused"
     spl_lane_preempt_send "$id" "$task" "**Pause called off:** your work could not be saved to a wip ref, so you keep running. Carry on."
     spl_lane_preempt_holder blocker "**SPAWN QUEUE: priority 1 ask ${ask:0:8} could not pause $id** (spec 150 3.4.1, row B16b): $PREEMPT_WHY. The next victim is tried."
+    return 1
+  fi
+  g="$(spl_lane_preempt_gate "$id")"
+  if [[ -n "$g" ]]; then
+    PREEMPT_WHY="$g, started during the wip push: nothing paused (the wip ref loses nothing)"
+    spl_lane_preempt_send "$id" "$task" "**Pause called off:** you started a push or gate ($g). Carry on."
     return 1
   fi
   spl_lane_preempt_paused_json "$ask" "$id" "$row" "${w[wt]}" "${w[branch]}" || { PREEMPT_WHY="paused.json could not be written: nothing paused"; return 1; }
@@ -204,10 +211,23 @@ spl_lane_preempt_facts() {  # LANES
   while IFS= read -r id; do
     why="$(spl_rotate_human_hold "$id" 2>/dev/null || true)"
     [[ -n "$why" ]] || why="$(spl_lane_preempt_gate "$id")"
+    [[ -n "$why" ]] || why="$(spl_lane_preempt_immune "$id")"
     grep -lsqE '"body": ?"ACCEPTED' "$SPOOL_ROOT/$id"/inbox/*.json "$SPOOL_ROOT/$id"/archive/*.json 2>/dev/null && why="${why:-ACCEPTED}"
     st="$(jq -r '.state // ""' "$SPOOL_ROOT/$id/heartbeat.json" 2>/dev/null || true)"
     jq -n -c --arg i "$id" --arg w "$why" --arg s "$st" '{($i): {protect: $w, idle: ($s == "idle")}}'
   done < <(jq -r --arg b "$here" '.[] | select(.state == "live" and .agent_box == $b) | .agent_id' <<<"$1") | jq -s -c 'add // {}'
+}
+
+# "resumed N min ago" while the lane's <spool root>/<id>/lifetime/resumed
+# (the resume, row B16c, touches it) is younger than SPAWN_PREEMPT_COOLDOWN_MIN
+# (5): a resumed lane is immune that long (spec 150 3.4.1 Trigger), nothing
+# otherwise.
+spl_lane_preempt_immune() {  # ID
+  local f="$SPOOL_ROOT/$1/lifetime/resumed" m age
+  m="$(stat -c %Y "$f" 2>/dev/null)" || return 0
+  age=$(( $(date +%s) - m ))
+  (( age < ${SPAWN_PREEMPT_COOLDOWN_MIN:-5} * 60 )) && printf 'resumed %s min ago (immune for %s min)' "$(( age / 60 ))" "${SPAWN_PREEMPT_COOLDOWN_MIN:-5}"
+  return 0
 }
 
 # "mid-push or gate: <cmd>" when a descendant of the lane's CLI runs a gate

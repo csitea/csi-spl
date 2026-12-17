@@ -55,6 +55,9 @@
 #        sends no other copy that run; the dry run plans the dups; review-go's
 #        note reader (_spl_review_go_vnote) takes the note for the holder's
 #        msg_id
+#    15. the id used again (R7 W1): the note carries the author brief of the
+#        generation that sent the PASS, not of a newer retired one, nor of
+#        the live seat that has the id now
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -436,6 +439,21 @@ out_h=$(vn "$CH" "$SHA" "$TASK"); out_a=$(vn "$CA" "$SHA" "$TASK")
 [[ "$out_h" == "VN c-001@boxb ok ok c-222@boxb" && -z "$out_a" ]] &&
   pass "14. review-go's note reader takes the note for the holder's copy (line=ok, brief ok, author), none for a copy it never received" ||
   fail "14. vnote holder='$out_h' author-copy='$out_a'"
+
+# --- 15. the id used again ----------------------------------------------------
+for c in retired live; do
+  reset
+  printf '# Placed brief of another author\n' >"$S/dispatch/briefs/c-333-y.md"
+  msg 20261212T115900Z g-111 "$(line g-111)" "$M1" g-111/outbox >/dev/null
+  msg 20261212T115900Z g-111 "$(line g-111)" "$M1" c-222/inbox >/dev/null
+  retire g-111
+  rbrief g-111 "c-333@boxb (claude), SPL-2" "Author brief: \`$S/dispatch/briefs/c-333-y.md\`"
+  [[ "$c" == live ]] || retire g-111 g-111.20261212T115930Z
+  run
+  if [[ $(notes) == 1 ]] && grep -qF "line=ok author-brief=$(hash_of "$S/c-222/lifetime/brief.md")" "$T/s/sent.log"; then
+    pass "15. the id used again, the newer seat $c: the brief of the generation that sent the PASS"
+  else fail "15. newer seat $c: sent=$(cut -c1-300 "$T/s/sent.log") out=$(tail -3 "$T/out" | cut -c1-300)"; fi
+done
 
 echo "spl-review-verify: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

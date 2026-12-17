@@ -512,7 +512,14 @@ the other boxes' in-flight branches.
   lane, fixes it. The lane's agent keeps working while the tick runs, so the
   tick never resets its edits: a step git refuses over a local change made
   meanwhile wrote nothing and is one `SKIP <lane> its tree changed while the
-  tick ran` line. After any other failed step (a checkout that fails part way
+  tick ran` line. A rebase that stopped part way over such a change (an
+  edit made while it replays the lane's commits) is never aborted, because
+  `git rebase --abort` is a hard reset: `git rebase --quit` and a plain
+  `git checkout <branch>` (its ref never moved) carry the change back, one
+  `SKIP` line; when that checkout refuses, HEAD stays detached, the change
+  is kept and the lane gets one `REBASE-STOPPED` note. A rebase the agent
+  started itself after the tick looked is never ended: one `SKIP <lane> its
+  own rebase started while the tick ran` line. After any other failed step (a checkout that fails part way
   leaves no rebase to abort) HEAD and the tracked tree are put back to the
   old HEAD only when the tree was clean before and every changed path holds
   what the step writes there (the trunk's or the upstream's version, or no

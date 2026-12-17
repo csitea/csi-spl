@@ -123,7 +123,7 @@ jobs:
       # step summary names the reused run. Anything else runs the suite here
       # as before: no wf 10 run, a run still going, cancelled, superseded,
       # skipped, failed, or a lookup that errors. Only the literal output
-      # reuse=true skips; deploy still needs this job green.
+      # reuse=true skips; deploy-prd still needs this job green.
       #
       # WAIT_S = 0: checked once, no wait. Measured 2026-11-26: on 31 push
       # runs wf 10's job was never green when this job started (green 511 s
@@ -215,7 +215,7 @@ jobs:
   # prepare-deploy: which envs, and which of them can authenticate yet
   # ---------------------------------------------------------------------------
   # Not behind test: it mutates nothing, and prebuild needs its targets while
-  # the suite still runs. The deploy job itself still needs test.
+  # the suite still runs. deploy-prd still needs test; deploy (dev) does not.
   prepare-deploy:
     name: Determine deploy targets
     runs-on: ubuntu-latest
@@ -281,11 +281,12 @@ jobs:
   # runs: predicted 7.1.0 -> minted 7.1.2, 7.1.4 -> 7.1.5), so it builds
   # PREBUILD_CANDIDATES versions from the prediction on (a relink + one layer
   # each, the Go compile is shared). The
-  # real mint stays in the deploy job, behind the green suite; when it equals
-  # the prediction the deploy adds the <version> tag to that digest (a tag add,
-  # no rebuild), and when another commit took that version first it falls back
-  # to its own build + push. So a red suite still blocks the mint and the roll;
-  # all it leaves is a ci-* image that nothing runs. Best effort: a failure
+  # real mint stays in the deploy jobs; when it equals the prediction the
+  # deploy adds the <version> tag to that digest (a tag add, no rebuild), and
+  # when another commit took that version first it falls back to its own
+  # build + push. The dev deploy mints and rolls as soon as this job ends
+  # (SPL-8320); a red suite still blocks the prd roll.
+  # A failed prebuild leaves at most a ci-* image that nothing runs. Best effort: a failure
   # here costs the overlap, never the deploy (continue-on-error).
   prebuild:
     name: Prebuild hub image (beside the suite)
@@ -434,13 +435,20 @@ jobs:
   # ---------------------------------------------------------------------------
   # deploy: push the cnf-named image if absent, roll 030 to it, verify
   # ---------------------------------------------------------------------------
-  # Gated on the suite (needs test); prebuild only shortens it. !cancelled()
-  # rather than the default success(): a failed or skipped prebuild must not
-  # skip the deploy, which then builds the image itself.
+  # Two jobs, one per env, with the SAME body (SPL-8320): `deploy` rolls dev
+  # as soon as the image is built, `deploy-prd` rolls prd only once both hub
+  # suite legs are green. The land gate and wf 10 already ran the suite on
+  # this sha; on 30 pushes (12-15..12-17) the suite held the dev roll to
+  # 25 min median after the land while the image was ready at 7. prd never
+  # ships a red tree. deploy-overlap-gate.tst.sh holds the two bodies equal:
+  # edit both. !cancelled() rather than the default success(): a failed or
+  # skipped prebuild must not skip the deploy, which then builds the image
+  # itself. Each job keeps a matrix of its one env, so every step reads
+  # matrix.environment as before.
   deploy:
     name: Deploy hub to ${{ matrix.environment }}
-    needs: [test, prepare-deploy, prebuild]
-    if: ${{ !cancelled() && needs.test.result == 'success' && needs.prepare-deploy.outputs.any == 'true' }}
+    needs: [prepare-deploy, prebuild]
+    if: ${{ !cancelled() && needs.prepare-deploy.outputs.any == 'true' && contains(needs.prepare-deploy.outputs.envs, '"dev"') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # THE serialisation point: one mutation per env's service at a time; an
@@ -460,7 +468,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        environment: ${{ fromJson(needs.prepare-deploy.outputs.envs) }}
+        environment: [dev]
     environment:
       name: ${{ matrix.environment }}
     env:
@@ -554,11 +562,540 @@ jobs:
             if [[ "$ok" == true ]]; then
               hold="$(bash csi-spl-orc/src/bash/scripts/hub-deploy-coalesce.sh hold-version <<<"$body")" || hold=0
               [[ "$hold" =~ ^[0-9]+$ ]] || hold=0
-              # prd waits while dev is held, so a held dev never trails a rolled prd
+              # prd waits while dev is held, so a held dev never trails a rolled
+              # prd -- unless dev already serves this commit or a later one
+              # (SPL-8320: dev rolls before the suite ends, so its fresh roll of
+              # THIS commit would otherwise hold every prd leg for 2 h)
               if [[ "$ENV" == prd && -n "${DEV_API_FQDN:-}" ]]; then
-                devhold="$(curl -fsS --max-time 15 -H 'Cache-Control: no-cache' "https://$DEV_API_FQDN/version" 2>/dev/null |
-                  bash csi-spl-orc/src/bash/scripts/hub-deploy-coalesce.sh hold-version)" || devhold=0
-                [[ "$devhold" =~ ^[0-9]+$ ]] && ((devhold > hold)) && hold=$devhold
+                devbody="$(curl -fsS --max-time 15 -H 'Cache-Control: no-cache' "https://$DEV_API_FQDN/version" 2>/dev/null)" || devbody=""
+                devserved="$(jq -r 'if type == "object" and (.commit | type) == "string" then .commit else "" end' <<<"$devbody" 2>/dev/null)" || devserved=""
+                if [[ -n "$devserved" ]] && git merge-base --is-ancestor "$GITHUB_SHA" "$devserved" 2>/dev/null; then
+                  echo "dev serves ${devserved:0:8}, which carries ${GITHUB_SHA:0:8}: dev's hold does not hold prd"
+                else
+                  devhold="$(bash csi-spl-orc/src/bash/scripts/hub-deploy-coalesce.sh hold-version <<<"$devbody")" || devhold=0
+                  [[ "$devhold" =~ ^[0-9]+$ ]] && ((devhold > hold)) && hold=$devhold
+                fi
+              fi
+              if ((hold > 0)); then
+                ok=false
+                echo "::warning::$ENV: held -- the served build (on prd: or dev's) is younger than ${HUB_DEPLOY_COALESCE_MIN} min; ${hold}s left, then 21's catch-up rolls trunk head (SPL-5641)"
+              fi
+            fi
+          fi
+          echo "ok=$ok" >> "$GITHUB_OUTPUT"
+
+      # This commit's release version (do_release_version): the image tag and
+      # the version the binary reports. dev and prd, and the WUI deploy of the
+      # same commit, all get the same one.
+      - name: Mint the release version (do_release_version)
+        id: ver
+        if: steps.guard.outputs.ok == 'true'
+        env:
+          CNF_REF: ${{ steps.cfg.outputs.image_ref }}
+          # The mint claims the v<X.Y.Z> tag through the GitHub REST API
+          # (POST /git/refs). The default token is a GitHub App token that is
+          # refused a `git push` of a ref whose target commit touches
+          # .github/workflows/* -- and fetch-depth 0 does not cure that (the
+          # check is on the ref's target diff, not on object transfer). Creating
+          # the tag against a commit already on the remote writes no workflow
+          # content, so it needs only contents:write. (CLE-77788 / CLE-001 P0.)
+          #
+          # EXCEPT at a commit whose .github/workflows differs from trunk
+          # head's (a workflow commit landed after this push): GitHub refuses
+          # the token that ref through the API too (403, probe run 36970563047).
+          # The mint then writes stale=true; this deploy stands down and ONE
+          # job (the first env) dispatches 20 at trunk head with environment
+          # all, which carries this commit -- 21's catch-up skips a FAILED last
+          # run, so failing here stranded the hub until the next hub commit
+          # (CLE-77950, 2026-10-02: 3 runs in a row). An operator dispatch of
+          # one env is not re-routed: it fails, naming the cause.
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          GUARD_EVENT: ${{ needs.prepare-deploy.outputs.guard_event }}
+          FIRST_ENV: ${{ fromJson(needs.prepare-deploy.outputs.envs)[0] }}
+        run: |
+          set -euo pipefail
+          rc=0
+          DRY_RUN=0 RELEASE_SHA="$GITHUB_SHA" ./csi-spl-orc/run -a do_release_version || rc=$?
+          if grep -qx 'stale=true' "$GITHUB_OUTPUT"; then
+            if [[ "$GUARD_EVENT" != push ]]; then
+              echo "::error::$ENV: ${GITHUB_SHA:0:8} cannot be tagged (its .github/workflows differs from trunk head's); dispatch trunk head instead"
+              exit 1
+            fi
+            echo "::warning::$ENV: ${GITHUB_SHA:0:8} cannot be tagged (its .github/workflows differs from trunk head's) -- standing down for a trunk-head run"
+            if [[ "$ENV" == "$FIRST_ENV" ]]; then
+              gh workflow run 20_hub-build-deploy.yml --repo "$GITHUB_REPOSITORY" --ref master -f environment=all
+              echo "dispatched 20 at master (environment=all)"
+            fi
+            exit 0
+          fi
+          ((rc == 0)) || exit "$rc"
+          v="$(sed -n 's/^version=//p' "$GITHUB_OUTPUT" | tail -1)"
+          [[ "$v" =~ ^[0-9]\.[0-9]\.[0-9]$ ]] || { echo "::error::no release version minted"; exit 1; }
+          # The image tag is the release KEY the mint claimed: the plain
+          # version in cycle 1, past 9.9.9 the keyed 1.0.1-c2 (028 tags are
+          # immutable and cycle 1's :1.0.1 exists). /version shows the plain $v.
+          k="$(sed -n 's/^key=//p' "$GITHUB_OUTPUT" | tail -1)"
+          [[ "$k" == "$v" || "$k" =~ ^$v-c[0-9]+$ ]] || { echo "::error::no release key minted for $v (got '$k')"; exit 1; }
+          echo "image_ref=${CNF_REF%:*}:$k" >> "$GITHUB_OUTPUT"
+          # every later ./run action (build + push, do_check_hub_deploy) ships
+          # and checks this tag instead of the cnf floor
+          echo "SPL_HUB_IMAGE_TAG=$k" >> "$GITHUB_ENV"
+          echo "release version $v (key $k) -> ${CNF_REF%:*}:$k"
+
+      # The identity every later gcloud call pins (--account via GCP_ACCOUNT):
+      # the key path runs as the project SA gcp-002 created, the WIF path as
+      # the impersonated deploy SA.
+      - name: Resolve the deploy identity
+        if: steps.guard.outputs.ok == 'true' && steps.ver.outputs.stale != 'true'
+        env:
+          GCP_PROJECT: ${{ steps.cfg.outputs.gcp_project }}
+        run: |
+          set -euo pipefail
+          if [[ "$HAS_KEY" == true ]]; then sa="$GCP_PROJECT@$GCP_PROJECT.iam.gserviceaccount.com"; how=key
+          else sa="$WIF_SA"; how=WIF; fi
+          [[ -n "$sa" ]] || { echo "::error::no deploy identity for $ENV"; exit 1; }
+          echo "DEPLOY_SA=$sa" >> "$GITHUB_ENV"
+          echo "$ENV deploys as $sa (auth = $how)"
+
+      - name: Authenticate to Google Cloud (project key)
+        if: steps.guard.outputs.ok == 'true' && steps.ver.outputs.stale != 'true' && env.HAS_KEY == 'true'
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        with:
+          credentials_json: ${{ secrets[format('GCP_KEY_CSI_SPL_{0}', matrix.environment == 'dev' && 'DEV' || 'PRD')] }}
+
+      - name: Authenticate to Google Cloud (WIF alternative)
+        if: steps.guard.outputs.ok == 'true' && steps.ver.outputs.stale != 'true' && env.HAS_KEY != 'true'
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        with:
+          workload_identity_provider: ${{ vars[format('GCP_WIF_PROVIDER_{0}', matrix.environment == 'dev' && 'DEV' || 'PRD')] }}
+          service_account: ${{ env.DEPLOY_SA }}
+
+      - name: Set up Cloud SDK
+        if: steps.guard.outputs.ok == 'true' && steps.ver.outputs.stale != 'true'
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Is the image already in the registry?
+        id: img
+        if: steps.guard.outputs.ok == 'true' && steps.ver.outputs.stale != 'true'
+        env:
+          IMAGE_REF: ${{ steps.ver.outputs.image_ref }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          GCP_PROJECT: ${{ steps.cfg.outputs.gcp_project }}
+        run: |
+          set -uo pipefail
+          # prebuild's copy of this commit, built with the version it predicted
+          # (the plain X.Y.Z it bakes; the minted tag may be the key X.Y.Z-c<N>)
+          pre="${IMAGE_REF%:*}:ci-${GITHUB_SHA}-v${VERSION}"
+          if out="$(gcloud artifacts docker images describe "$IMAGE_REF" --project "$GCP_PROJECT" --format='value(image_summary.digest)' 2>&1)"; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$IMAGE_REF is already in the registry ($out): this commit's version was built before (a re-run, the other env, or a rollback), so nothing is rebuilt."
+          elif grep -qiE 'not.?found|NOT_FOUND' <<<"$out"; then
+            # The prediction came true: give prebuild's digest the minted tag
+            # (no rebuild). Otherwise (no prebuild, or another commit took the
+            # predicted version) build + push below, as before.
+            if gcloud artifacts docker images describe "$pre" --project "$GCP_PROJECT" --format='value(image_summary.digest)' >/dev/null 2>&1 \
+              && gcloud artifacts docker tags add "$pre" "$IMAGE_REF" --quiet; then
+              echo "exists=true" >> "$GITHUB_OUTPUT"
+              echo "promoted=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::$IMAGE_REF = prebuilt $pre (built beside the suite): nothing is rebuilt."
+            else
+              echo "exists=false" >> "$GITHUB_OUTPUT"
+              echo "no prebuilt $pre: building here"
+            fi
+          else
+            echo "::error::cannot read $IMAGE_REF from the registry (is 028 applied, does $DEPLOY_SA hold artifactregistry.reader?):"
+            echo "$out" | tail -5
+            exit 1
+          fi
+
+      # cache: keyed on go.sum, restores the cold ~21 s std-lib+deps compile to
+      # ~1.5 s on a hit (measured 2026-09-29) -- this hosted runner is cold each
+      # run, unlike the persistent-HOME self-hosted 10_ci-quality box.
+      # NOT gated on steps.img.outputs.exists: do_spl_db_bootstrap below builds
+      # `spool` too, and the runner's own Go is older than go.mod's (run
+      # 37071957656: a promoted prebuilt image skipped this step, the migrate
+      # step then failed "go.mod requires go >= 1.25.14 (running go 1.24.13)"; go.mod is go 1.26.9 now).
+      - name: Set up Go (the image build and the migrate step's spool build)
+        if: steps.guard.outputs.ok == 'true' && steps.ver.outputs.stale != 'true'
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: csi-spl-api/src/go/spool-hub-api/go.mod
+          cache: true
+          cache-dependency-path: csi-spl-api/src/go/spool-hub-api/go.sum
+
+      - name: Build + push the hub image (do_build_push_hub_image)
+        if: steps.guard.outputs.ok == 'true' && steps.ver.outputs.stale != 'true' && steps.img.outputs.exists == 'false'
+        run: |
+          set -euo pipefail
+          ( cd csi-spl-api/src/go/spool-hub-api && go mod download )
+          DRY_RUN=0 GCP_ACCOUNT="$DEPLOY_SA" ./csi-spl-orc/run -a do_build_push_hub_image
+
+      # SPL-1194: apply the schema BEFORE rolling the new revision, so the code
+      # never runs ahead of the DB (the SPL-1179 tenant-dropdown incident: the
+      # image read rdb 0078 before the migration was applied, the query failed,
+      # and the tenant list went empty). do_spl_db_bootstrap is IDEMPOTENT (it
+      # runs `spool migrate`, a no-op for already-applied files) and pins the
+      # per-env SA via GCP_ACCOUNT, exactly like the build + verify steps. A
+      # migrate failure FAILS the deploy — the old, working revision keeps
+      # serving rather than a new one against a stale schema. The matrix runs
+      # dev and prd as separate jobs; each migrates its own env before its roll.
+      - name: Apply DB migrations before rolling (do_spl_db_bootstrap)
+        if: steps.guard.outputs.ok == 'true' && steps.ver.outputs.stale != 'true'
+        run: |
+          set -euo pipefail
+          # Tools do_spl_db_bootstrap requires that the runner may lack (gcloud,
+          # curl, python3, openssl are already present). The Cloud SQL Auth
+          # Proxy binary is preferred by spl_sql_proxy_start over the docker image.
+          command -v yq >/dev/null || {
+            sudo curl -fsSL -o /usr/local/bin/yq https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64
+            sudo chmod +x /usr/local/bin/yq
+          }
+          command -v psql >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client; }
+          command -v cloud-sql-proxy >/dev/null || {
+            sudo curl -fsSL -o /usr/local/bin/cloud-sql-proxy https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.14.1/cloud-sql-proxy.linux.amd64
+            sudo chmod +x /usr/local/bin/cloud-sql-proxy
+          }
+          ENV="$ENV" GCP_ACCOUNT="$DEPLOY_SA" DRY_RUN=0 ./csi-spl-orc/run -a do_spl_db_bootstrap
+
+      # Spec 100 5.2 (T010): while rdb 0135's search_sig is the search
+      # fallback, every stored signature must still equal spool_search_sig of
+      # its row; a hashtext drift would make silent false negatives. Read-only.
+      # Removed by T013 with the 0135 read path.
+      - name: Check the 0135 search_sig invariant (do_spl_search_sig_check)
+        if: steps.guard.outputs.ok == 'true' && steps.ver.outputs.stale != 'true'
+        run: |
+          set -euo pipefail
+          ENV="$ENV" GCP_ACCOUNT="$DEPLOY_SA" ./csi-spl-orc/run -a do_spl_search_sig_check
+
+      - name: Roll the 030 service to the minted image
+        id: deploy
+        if: steps.guard.outputs.ok == 'true' && steps.ver.outputs.stale != 'true'
+        env:
+          IMAGE_REF: ${{ steps.ver.outputs.image_ref }}
+          GCP_PROJECT: ${{ steps.cfg.outputs.gcp_project }}
+          GCP_REGION: ${{ steps.cfg.outputs.gcp_region }}
+          SERVICE_NAME: ${{ steps.cfg.outputs.service_name }}
+          CANARY: ${{ steps.cfg.outputs.canary }}
+        run: |
+          set -euo pipefail
+          gsvc=(--project "$GCP_PROJECT" --region "$GCP_REGION")
+          # SPL-2249: with cnf hub.cloud_run.canary.enabled the roll is a
+          # canary: a tagged 0 % revision, probes, a traffic share for N min,
+          # the 5xx / WS-upgrade gate, then latest 100 % or the old revision
+          # pinned back (this step then fails, and the steps after it skip).
+          # The action decides "nothing to roll" itself: after a rolled-back
+          # canary the template already names the image while traffic does not.
+          if [[ "$CANARY" == true ]]; then
+            DRY_RUN=0 GCP_ACCOUNT="$DEPLOY_SA" IMAGE_REF="$IMAGE_REF" EXPECT_COMMIT="$GITHUB_SHA" \
+              ./csi-spl-orc/run -a do_canary_hub_deploy | tee "$RUNNER_TEMP/canary.log"
+            if grep -q -- '-- nothing to roll' "$RUNNER_TEMP/canary.log"; then echo "rolled=false" >> "$GITHUB_OUTPUT"
+            else echo "rolled=true" >> "$GITHUB_OUTPUT"; fi
+            exit 0
+          fi
+          # The service is terraform's (030). Refuse to create one here.
+          if ! live="$(gcloud run services describe "$SERVICE_NAME" "${gsvc[@]}" \
+                         --format='value(spec.template.spec.containers[0].image)')"; then
+            echo "::error::Cloud Run service $SERVICE_NAME does not exist in $GCP_PROJECT/$GCP_REGION -- apply 030-cloud-run-hub first; this workflow never creates it."
+            exit 1
+          fi
+          if [[ "$live" == "$IMAGE_REF" ]]; then
+            echo "::notice::$SERVICE_NAME already runs $IMAGE_REF -- nothing to roll."
+            echo "rolled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "rolling $SERVICE_NAME: $live -> $IMAGE_REF"
+            gcloud run services update "$SERVICE_NAME" "${gsvc[@]}" --image "$IMAGE_REF" --quiet
+            echo "rolled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Option A of the 2026-10-04 prd 429 incident (owner go, task aa35699c):
+      # under max_instances 1 a roll can leave the service answering Cloud Run
+      # 429 "no available instance" until a NEW revision starts. Watch
+      # <run.app url>/v1/health ~60 s (ingress all + allUsers invoker, so the
+      # runner reaches it); on a 429 streak force ONE fresh revision
+      # (do_gcp_hub_restart's update), re-watch, and fail if still 429.
+      - name: Heal a stuck rollout (do_heal_hub_deploy)
+        if: steps.guard.outputs.ok == 'true' && steps.ver.outputs.stale != 'true' && steps.deploy.outputs.rolled == 'true'
+        run: DRY_RUN=0 GCP_ACCOUNT="$DEPLOY_SA" ./csi-spl-orc/run -a do_heal_hub_deploy
+
+      # The hub sits behind the 031 load balancer's IP allowlist (ingress
+      # internal-and-cloud-load-balancing), so a runner cannot probe /healthz.
+      # Verify through the control plane instead: the template runs the cnf
+      # image and the latest revision is the ready one serving traffic.
+      - name: Verify the service runs the minted image and is Ready (do_check_hub_deploy)
+        if: steps.guard.outputs.ok == 'true' && steps.ver.outputs.stale != 'true'
+        # The same read-only action an operator and 00_deploy-lag-watch run:
+        # template image == cnf hub.image.ref, the Ready condition (by type)
+        # True, latest created revision == latest ready. Exit 0 current,
+        # 3 lagging, 4 unhealthy, 1 cannot tell. A just-rolled revision may
+        # still be settling, so "unhealthy" is re-asked a few times.
+        run: |
+          set -uo pipefail
+          for i in 1 2 3 4 5 6; do
+            rc=0
+            ENV="$ENV" GCP_ACCOUNT="$DEPLOY_SA" ./csi-spl-orc/run -a do_check_hub_deploy || rc=$?
+            [[ $rc -eq 4 && $i -lt 6 ]] || break
+            echo "not Ready yet (attempt $i/6) -- waiting"; sleep 10
+          done
+          case "$rc" in
+            0) ;;
+            3) echo "::error::$ENV runs a different image than the minted $SPL_HUB_IMAGE_TAG"; exit 1 ;;
+            4) echo "::error::$ENV service or its latest revision is not Ready"; exit 1 ;;
+            *) echo "::error::cannot read the $ENV service state (rc $rc)"; exit 1 ;;
+          esac
+
+      # spec 162 M3 (SPL-6820, R7 N1): the revision this run rolled on dev,
+      # read while this env's deploy concurrency group still holds the
+      # service, so evlog-new-groups' window starts at THIS roll even when a
+      # later push rolls dev before that job runs. Never fails the deploy:
+      # no name = that job skips with a warning.
+      - name: The dev revision this run rolled (evlog-new-groups' window)
+        id: rolled_rev
+        if: matrix.environment == 'dev' && steps.guard.outputs.ok == 'true' && steps.ver.outputs.stale != 'true' && steps.deploy.outputs.rolled == 'true'
+        continue-on-error: true
+        env:
+          GCP_PROJECT: ${{ steps.cfg.outputs.gcp_project }}
+          GCP_REGION: ${{ steps.cfg.outputs.gcp_region }}
+          SERVICE_NAME: ${{ steps.cfg.outputs.service_name }}
+        run: |
+          set -euo pipefail
+          rev="$(gcloud run services describe "$SERVICE_NAME" --project "$GCP_PROJECT" --region "$GCP_REGION" \
+                   --account "$DEPLOY_SA" --format='value(status.latestReadyRevisionName)')"
+          [[ -n "$rev" ]] || { echo "::warning::no ready revision of $SERVICE_NAME read after the roll"; exit 1; }
+          echo "rolled dev revision: $rev"
+          echo "dev_revision=$rev" >>"$GITHUB_OUTPUT"
+
+      # spec 143 T026 (SPL-2788, owner poll 3 = C, msg a8bfcdd0): report this
+      # deploy to THIS env's hub, POST /v1/operator/deploys -> an rdb 0202
+      # estate_deploys row (source ci). As the project SA the auth step above
+      # activated from the repo secret GCP_KEY_CSI_SPL_<ENV>; no key in this
+      # file. A roll (rolled=true) reports success, or failed when the roll
+      # or its verify failed; "nothing to roll" is no deploy. Never fails the
+      # deploy (continue-on-error): the hub's 2-minute reconcile check fills
+      # in a deploy this step missed.
+      - name: Record the deploy (do_spl_deploy_record)
+        if: ${{ !cancelled() && steps.guard.outputs.ok == 'true' && steps.ver.outputs.stale != 'true' && (steps.deploy.outputs.rolled == 'true' || steps.deploy.outcome == 'failure') }}
+        continue-on-error: true
+        env:
+          DEPLOY_VERSION: ${{ steps.ver.outputs.version }}
+          DEPLOY_STATUS: ${{ job.status == 'success' && 'success' || 'failed' }}
+        run: DRY_RUN=0 GCP_ACCOUNT="$DEPLOY_SA" DEPLOY_COMPONENT=hub ./csi-spl-orc/run -a do_spl_deploy_record
+
+      # SPL-2848: each hub keeps both envs' deploys (spec 143 section 2.4.1),
+      # so the deploy is also reported to the OTHER env's hub, as that env's
+      # project SA (its hub's operator allow-list holds only that SA): the
+      # repo secret GCP_KEY_CSI_SPL_<OTHER> through auth into a credentials
+      # file only (export_environment_variables false), so this job's own
+      # gcloud identity is untouched. Same conditions and continue-on-error
+      # as the step above: a failed report never fails the deploy.
+      - name: Authenticate to the other env's hub (deploy record)
+        id: auth_other
+        if: ${{ !cancelled() && steps.guard.outputs.ok == 'true' && steps.ver.outputs.stale != 'true' && (steps.deploy.outputs.rolled == 'true' || steps.deploy.outcome == 'failure') && env.HAS_OTHER_KEY == 'true' }}
+        continue-on-error: true
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        with:
+          credentials_json: ${{ secrets[format('GCP_KEY_CSI_SPL_{0}', matrix.environment == 'dev' && 'PRD' || 'DEV')] }}
+          create_credentials_file: true
+          export_environment_variables: false
+
+      # The job's first auth step exported CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE
+      # and GOOGLE_APPLICATION_CREDENTIALS (THIS env's key), which beat gcloud's
+      # --account: the 2026-10-22 run 39832655059 minted the id token as this
+      # env's SA and the other hub answered 403 not_operator. The run line
+      # points both at the other env's key (SPL-2848).
+      - name: Record the deploy on the other env's hub (do_spl_deploy_record)
+        if: ${{ !cancelled() && steps.ver.outputs.stale != 'true' && steps.auth_other.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          ENV: ${{ matrix.environment == 'dev' && 'prd' || 'dev' }}
+          DEPLOY_ENV: ${{ matrix.environment }}
+          DEPLOY_VERSION: ${{ steps.ver.outputs.version }}
+          DEPLOY_STATUS: ${{ job.status == 'success' && 'success' || 'failed' }}
+          OTHER_KEY_FILE: ${{ steps.auth_other.outputs.credentials_file_path }}
+        run: CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE="$OTHER_KEY_FILE" GOOGLE_APPLICATION_CREDENTIALS="$OTHER_KEY_FILE" DRY_RUN=0 GCP_ACCOUNT='' GCP_SA_KEY_FILE="$OTHER_KEY_FILE" DEPLOY_COMPONENT=hub ./csi-spl-orc/run -a do_spl_deploy_record
+
+      # spec 065 L5: fill the release notes the version pop-up's "Release
+      # notes" modal and the /releases/<sha> links read. The newest 500 trunk
+      # commits, each with the first v-tag that contains it, upserted by sha
+      # (idempotent; the window also carries WUI-only and doc commits). After
+      # the roll + verify, so it never holds a deploy back (spec 5.1); a
+      # failure still shows on the run, it is not swallowed.
+      - name: Ingest the release notes (do_release_note_ingest)
+        if: steps.guard.outputs.ok == 'true' && steps.ver.outputs.stale != 'true'
+        continue-on-error: true
+        run: DRY_RUN=0 GCP_ACCOUNT="$DEPLOY_SA" RELEASE_SHA="$GITHUB_SHA" ./csi-spl-orc/run -a do_release_note_ingest
+
+      # specs/112 ORC-2: sync every csi-spl-doc/goals/*/goal.yaml into the
+      # calendar of the workspace each goal names (PUT /v1/calendar/sync, one
+      # batch, no audience, idempotent by source_key). No goal.yaml yet is a
+      # no-op, rc 0. After the roll + verify like the ingest above, so it never
+      # holds a deploy back; a failure still shows on the run.
+      - name: Sync the roadmap goals (do_spl_goals_sync)
+        if: steps.guard.outputs.ok == 'true' && steps.ver.outputs.stale != 'true'
+        continue-on-error: true
+        run: DRY_RUN=0 GCP_ACCOUNT="$DEPLOY_SA" ./csi-spl-orc/run -a do_spl_goals_sync
+
+      - name: Deployment summary
+        if: always() && steps.cfg.outcome == 'success'
+        env:
+          OK: ${{ steps.guard.outputs.ok }}
+          EXISTS: ${{ steps.img.outputs.exists }}
+          PROMOTED: ${{ steps.img.outputs.promoted }}
+          ROLLED: ${{ steps.deploy.outputs.rolled }}
+          IMAGE_REF: ${{ steps.ver.outputs.image_ref || steps.cfg.outputs.image_ref }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          STALE: ${{ steps.ver.outputs.stale }}
+          SERVICE_NAME: ${{ steps.cfg.outputs.service_name }}
+          GCP_PROJECT: ${{ steps.cfg.outputs.gcp_project }}
+        run: |
+          {
+            echo "## Deploy: spool hub -> $ENV"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| **GCP project** | \`$GCP_PROJECT\` |"
+            echo "| **Service** | \`$SERVICE_NAME\` |"
+            echo "| **Release version** | \`${VERSION:-n/a}\` |"
+            echo "| **Image** | \`$IMAGE_REF\` |"
+            echo "| **Forward guard** | ${OK:-n/a} |"
+            echo "| **Stood down (stale target, trunk head dispatched)** | ${STALE:-false} |"
+            echo "| **Image already existed** | ${EXISTS:-n/a} |"
+            echo "| **Prebuilt image promoted** | ${PROMOTED:-false} |"
+            echo "| **Service rolled** | ${ROLLED:-n/a} |"
+            echo "| **Git SHA** | \`$GITHUB_SHA\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # prd: the same body as `deploy` (dev) above, behind the green hub suite.
+  deploy-prd:
+    name: Deploy hub to ${{ matrix.environment }}
+    needs: [test, prepare-deploy, prebuild]
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.prepare-deploy.outputs.any == 'true' && contains(needs.prepare-deploy.outputs.envs, '"prd"') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # THE serialisation point: one mutation per env's service at a time; an
+    # in-flight deploy is never killed mid-rollout.
+    concurrency:
+      group: deploy-hub-${{ matrix.environment }}-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write   # push the v<X.Y.Z> release tag (do_release_version)
+      id-token: write   # google-github-actions/auth via WIF
+      actions: write    # a stale-target mint re-dispatches this workflow at trunk head
+    # spec 162 M3 (SPL-6820, R7 N1): the dev revision THIS run rolled, the
+    # start of evlog-new-groups' window. Only the dev leg sets the key, so
+    # the prd leg never overwrites it.
+    outputs:
+      dev_revision: ${{ steps.rolled_rev.outputs.dev_revision }}
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [prd]
+    environment:
+      name: ${{ matrix.environment }}
+    env:
+      ENV: ${{ matrix.environment }}
+      HAS_KEY: ${{ secrets[format('GCP_KEY_CSI_SPL_{0}', matrix.environment == 'dev' && 'DEV' || 'PRD')] != '' }}
+      HAS_OTHER_KEY: ${{ secrets[format('GCP_KEY_CSI_SPL_{0}', matrix.environment == 'dev' && 'PRD' || 'DEV')] != '' }}
+      WIF_SA: ${{ vars[format('GCP_DEPLOY_SA_EMAIL_{0}', matrix.environment == 'dev' && 'DEV' || 'PRD')] }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0  # the forward guard reads origin/master
+
+      # Every name comes from cnf through csi-spl-orc's do_spl_cloud_cnf (the
+      # one place the cloud actions read names from), never from this file.
+      - name: Resolve per-env config from cnf
+        id: cfg
+        run: |
+          set -euo pipefail
+          resolve() {  # <app-path> -> key=value lines on stdout
+            APP_PATH="$1" PROJ_PATH="$1/csi-spl-orc" SPL_STATE_DIR="$(mktemp -d)" bash -c '
+              set -euo pipefail
+              do_log() { echo "$*" >&2; }
+              source "$APP_PATH/csi-spl-orc/lib/bash/funcs/spl-cloud-cnf.func.sh"
+              do_spl_cloud_cnf
+              echo "image_ref=$SPL_IMAGE_REF"
+              echo "gcp_project=$SPL_PROJECT"
+              echo "gcp_region=$SPL_REGION"
+              echo "service_name=$(yq -r ".env.hub.service_name // \"\"" "$SPL_CNF")"
+              echo "api_fqdn=$(yq -r ".env.dns.api_fqdn // \"\"" "$SPL_CNF")"
+              echo "canary=$(yq -r ".env.hub.cloud_run.canary.enabled // false" "$SPL_CNF")"'
+          }
+          resolve "$GITHUB_WORKSPACE" | tee "$RUNNER_TEMP/cfg.env" >> "$GITHUB_OUTPUT"
+          # the prd leg also reads dev's hold (SPL-5641): dev equals or leads prd
+          if [[ "$ENV" == prd ]]; then
+            ENV=dev resolve "$GITHUB_WORKSPACE" | sed -n 's/^api_fqdn=/dev_api_fqdn=/p' | tee -a "$RUNNER_TEMP/cfg.env" >> "$GITHUB_OUTPUT"
+          fi
+          grep -q '^service_name=.\+' "$RUNNER_TEMP/cfg.env" \
+            || { echo "::error::cnf env.hub.service_name is empty for $ENV"; exit 1; }
+
+      # Forward-only guard (csi-spl-orc/src/bash/scripts/hub-deploy-guard.sh).
+      # A push run (or "all") decides against what the env SERVES (GET
+      # /version .commit), not against trunk head: it deploys when its commit
+      # carries a hub input the env does not serve yet, and stands down only
+      # when the env already serves this commit or a later one, or nothing the
+      # image is built from changed since. This job is serialised per env, so
+      # an older run that reaches here after a newer roll sees that roll as
+      # served and cannot roll it back -- and a newer trunk head no longer
+      # starves every run (CLE-77918: 50 min of five green runs all standing
+      # down). Only an unreadable /version falls back to the old trunk-head
+      # rule; 21_hub-deploy-catchup re-dispatches if that ever strands trunk.
+      # A dispatch naming one env is an operator action (including a
+      # deliberate rollback, which reuses the commit's own version tag) and is
+      # not guarded.
+      #
+      # The 2-hour hold (SPL-5641, the owner's pick B on poll 9f948a6a, msg
+      # 3197121d): every roll drops every box's socket, so a guarded run that
+      # WOULD roll stands down while the env's served build is younger than
+      # HUB_DEPLOY_COALESCE_MIN (repo var, default 120; 0 = off). It does not
+      # sleep (a 2 h job would hold the runner and the concurrency group):
+      # 21's catch-up waits out the same window and then dispatches trunk head
+      # once, which carries every push of the window. A one-env dispatch is
+      # never held. The prd leg also holds while dev is held (the two legs run
+      # in parallel; dev equals or leads prd). Math:
+      # csi-spl-orc/src/bash/scripts/hub-deploy-coalesce.sh.
+      - name: Forward-only guard + 2-hour hold
+        id: guard
+        env:
+          GUARD_EVENT: ${{ needs.prepare-deploy.outputs.guard_event }}
+          API_FQDN: ${{ steps.cfg.outputs.api_fqdn }}
+          DEV_API_FQDN: ${{ steps.cfg.outputs.dev_api_fqdn }}
+          HUB_DEPLOY_COALESCE_MIN: ${{ vars.HUB_DEPLOY_COALESCE_MIN || '120' }}
+        run: |
+          set -uo pipefail
+          ok=true
+          if [[ "$GUARD_EVENT" == push ]]; then
+            git fetch -q origin master
+            tip="$(git rev-parse origin/master)"
+            body=""; served=""
+            if [[ -n "$API_FQDN" ]]; then
+              body="$(curl -fsS --max-time 15 -H 'Cache-Control: no-cache' "https://$API_FQDN/version" 2>/dev/null)" || body=""
+              served="$(jq -r 'if type == "object" and (.commit | type) == "string" then .commit else "" end' <<<"$body" 2>/dev/null)" || served=""
+            fi
+            rc=0
+            verdict="$(SHA="$GITHUB_SHA" TIP="$tip" SERVED="$served" bash csi-spl-orc/src/bash/scripts/hub-deploy-guard.sh decide)" || rc=$?
+            echo "$verdict"
+            case "$rc" in
+              0) ;;
+              10) ok=false; echo "::warning::$ENV: $(tail -1 <<<"$verdict")" ;;
+              *) echo "::error::forward guard could not decide (rc $rc)"; exit 1 ;;
+            esac
+            if [[ "$ok" == true ]]; then
+              hold="$(bash csi-spl-orc/src/bash/scripts/hub-deploy-coalesce.sh hold-version <<<"$body")" || hold=0
+              [[ "$hold" =~ ^[0-9]+$ ]] || hold=0
+              # prd waits while dev is held, so a held dev never trails a rolled
+              # prd -- unless dev already serves this commit or a later one
+              # (SPL-8320: dev rolls before the suite ends, so its fresh roll of
+              # THIS commit would otherwise hold every prd leg for 2 h)
+              if [[ "$ENV" == prd && -n "${DEV_API_FQDN:-}" ]]; then
+                devbody="$(curl -fsS --max-time 15 -H 'Cache-Control: no-cache' "https://$DEV_API_FQDN/version" 2>/dev/null)" || devbody=""
+                devserved="$(jq -r 'if type == "object" and (.commit | type) == "string" then .commit else "" end' <<<"$devbody" 2>/dev/null)" || devserved=""
+                if [[ -n "$devserved" ]] && git merge-base --is-ancestor "$GITHUB_SHA" "$devserved" 2>/dev/null; then
+                  echo "dev serves ${devserved:0:8}, which carries ${GITHUB_SHA:0:8}: dev's hold does not hold prd"
+                else
+                  devhold="$(bash csi-spl-orc/src/bash/scripts/hub-deploy-coalesce.sh hold-version <<<"$devbody")" || devhold=0
+                  [[ "$devhold" =~ ^[0-9]+$ ]] && ((devhold > hold)) && hold=$devhold
+                fi
               fi
               if ((hold > 0)); then
                 ok=false
@@ -1055,14 +1592,16 @@ jobs:
   # ---------------------------------------------------------------------------
   # verify: post-deploy HTTPS smoke of the acceptance endpoints (22, reusable)
   # ---------------------------------------------------------------------------
-  # Runs only after a deploy that succeeded (spec 072 A34): a skipped deploy
-  # (a fork with no WIF variables, a stand-down) probes nothing. always() keeps
+  # Runs only after the deploys succeeded (spec 072 A34): a skipped deploy
+  # (a fork with no WIF variables, a stand-down) probes nothing. It probes dev
+  # and prd, so it waits for both jobs; an env this run does not target
+  # leaves its job skipped, which counts as done (SPL-8320). always() keeps
   # it evaluable after a skipped sibling; the estate guard keeps a fork off OUR
   # hosts. Not-reachable-yet is a warning inside 22, a wrong answer is red.
   verify:
     name: Post-deploy smoke
-    needs: [test, prepare-deploy, deploy]
-    if: always() && needs.test.result == 'success' && needs.prepare-deploy.result == 'success' && needs.deploy.result == 'success' && (vars.SPOOL_ESTATE == 'true' || github.repository == 'csitea/csi-spl')
+    needs: [test, prepare-deploy, deploy, deploy-prd]
+    if: always() && needs.test.result == 'success' && needs.prepare-deploy.result == 'success' && contains('success,skipped', needs.deploy.result) && contains('success,skipped', needs.deploy-prd.result) && (needs.deploy.result == 'success' || needs.deploy-prd.result == 'success') && (vars.SPOOL_ESTATE == 'true' || github.repository == 'csitea/csi-spl')
     permissions:
       contents: read
     uses: ./.github/workflows/22_deploy-verify.yml
@@ -1078,8 +1617,8 @@ jobs:
   # key is (`ENV=dev TENANT_ID=t1 ./run -a do_spl_invite_e2e` on the box).
   invite-e2e:
     name: Invite e2e on dev (non-blocking)
-    needs: [test, prepare-deploy, deploy]
-    if: always() && needs.test.result == 'success' && needs.prepare-deploy.result == 'success' && needs.deploy.result == 'success' && contains(needs.prepare-deploy.outputs.envs, '"dev"') && (vars.SPOOL_ESTATE == 'true' || github.repository == 'csitea/csi-spl')
+    needs: [prepare-deploy, deploy]
+    if: always() && needs.prepare-deploy.result == 'success' && needs.deploy.result == 'success' && contains(needs.prepare-deploy.outputs.envs, '"dev"') && (vars.SPOOL_ESTATE == 'true' || github.repository == 'csitea/csi-spl')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     continue-on-error: true
@@ -1128,8 +1667,8 @@ jobs:
   # in CI); the box runs it: `ENV=prd TENANT_ID=e2e ./run -a do_spl_invite_e2e`.
   invite-e2e-prd:
     name: Invite e2e on prd test workspace (non-blocking)
-    needs: [test, prepare-deploy, deploy]
-    if: always() && needs.test.result == 'success' && needs.prepare-deploy.result == 'success' && needs.deploy.result == 'success' && contains(needs.prepare-deploy.outputs.envs, '"prd"') && (vars.SPOOL_ESTATE == 'true' || github.repository == 'csitea/csi-spl')
+    needs: [test, prepare-deploy, deploy-prd]
+    if: always() && needs.test.result == 'success' && needs.prepare-deploy.result == 'success' && needs.deploy-prd.result == 'success' && contains(needs.prepare-deploy.outputs.envs, '"prd"') && (vars.SPOOL_ESTATE == 'true' || github.repository == 'csitea/csi-spl')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     continue-on-error: true
@@ -1171,12 +1710,12 @@ jobs:
           GCP_ACCOUNT="$sa" SPL_STATE_DIR="$RUNNER_TEMP/spl" ./csi-spl-orc/run -a do_spl_invite_e2e
 
   # Spec 162 10.8 M3, row T9 (SPL-5882): no new error group on dev after a
-  # deploy. After the dev roll (the revision the deploy job's dev leg names
+  # deploy. After the dev roll (the revision the deploy job (dev) names
   # in its dev_revision output; none = this run rolled nothing on dev, the
   # job skips with a warning) it waits 10 min, then names every error group
   # first seen on dev since that roll; any one turns THIS job red and its
   # summary names each group. It never holds prd (owner poll 00d28227, Q2 A):
-  # it runs after the deploy matrix and no job `needs` it. Two halves:
+  # it runs after the dev deploy, not the suite, and no job `needs` it. Two halves:
   #   hub    the hub's own groups, do_spl_evlog_groups as the dev project SA
   #          with EVLOG_SINCE = the roll (the hub writes its 5xx and panics
   #          itself, and the reader cron's puts land there too). The
@@ -1193,8 +1732,8 @@ jobs:
   #          No reader secret = this half is skipped with a warning.
   evlog-new-groups:
     name: New error groups on dev after the deploy (red, never holds prd)
-    needs: [test, prepare-deploy, deploy]
-    if: always() && needs.test.result == 'success' && needs.prepare-deploy.result == 'success' && needs.deploy.result == 'success' && contains(needs.prepare-deploy.outputs.envs, '"dev"') && (vars.SPOOL_ESTATE == 'true' || github.repository == 'csitea/csi-spl')
+    needs: [prepare-deploy, deploy]
+    if: always() && needs.prepare-deploy.result == 'success' && needs.deploy.result == 'success' && contains(needs.prepare-deploy.outputs.envs, '"dev"') && (vars.SPOOL_ESTATE == 'true' || github.repository == 'csitea/csi-spl')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

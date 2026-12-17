@@ -8,6 +8,9 @@
 #      refuses bad input
 #   2b. the 2-hour default and hold-version (a hub /version body's .built_at;
 #      an unreadable one never holds); 2c. workflow 20 wires it, prd on dev's
+#   2d. SPL-8320: the prd leg's REAL guard step skips dev's hold when dev
+#      already serves this commit or a later one (dev rolls before the suite
+#      ends now), and still holds on a fresh dev build that lacks this commit
 #   3. do_hub_revisions_per_day lists the env's cnf service as the pinned
 #      account, read-only (one `gcloud run revisions list`, no update), and
 #      prints the per-day count; a failed list is a FATAL, not an empty count
@@ -61,6 +64,44 @@ if [[ -f "$W" ]]; then
     && pass "workflow 20: the prd leg gets dev's /version host" || fail "workflow 20: no DEV_API_FQDN"
 else
   echo "SKIP: section 2c, no $W"
+fi
+
+# 2d. the prd leg's real guard step, against a stub curl and a real git repo
+# (the forward guard decide stubbed to "deploy"): dev serving this commit or a
+# later one never holds prd; a fresh dev build without it still does
+if [[ -f "$W" ]] && command -v yq >/dev/null; then
+  G="$T/guard"; mkdir -p "$G/w/csi-spl-orc/src/bash/scripts" "$G/bin"
+  yq -r '.jobs["deploy-prd"].steps[] | select(.id == "guard") | .run' "$W" >"$G/guard.sh"
+  cp "$S" "$G/w/csi-spl-orc/src/bash/scripts/hub-deploy-coalesce.sh"
+  printf '#!/bin/sh\necho "deploy: stub"\n' >"$G/w/csi-spl-orc/src/bash/scripts/hub-deploy-guard.sh"
+  cat >"$G/bin/curl" <<'SH'
+#!/bin/sh
+for a; do u="$a"; done
+case "$u" in *dev.example.com*) printf '%s' "$DEV_BODY" ;; *) printf '%s' "$PRD_BODY" ;; esac
+SH
+  chmod +x "$G/bin/curl"
+  git init -q -b master "$G/o.git" --bare
+  ( cd "$G/w" && git init -q -b master && git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m parent &&
+    git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m this &&
+    git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m later &&
+    git remote add origin "$G/o.git" && git push -q origin master )
+  P="$(git -C "$G/w" rev-parse HEAD~2)" THIS="$(git -C "$G/w" rev-parse HEAD~1)" LATER="$(git -C "$G/w" rev-parse HEAD)"
+  gnow="$(date -u +%s)"
+  body() { printf '{"commit":"%s","built_at":"%s"}' "$1" "$(iso $((gnow - $2 * 60)))"; }
+  guard_ok() { # <dev commit> <dev build age min> -> the step's ok=
+    : >"$G/out"
+    (cd "$G/w" && PATH="$G/bin:$PATH" GITHUB_OUTPUT="$G/out" GITHUB_SHA="$THIS" ENV=prd GUARD_EVENT=push \
+      API_FQDN=prd.example.com DEV_API_FQDN=dev.example.com HUB_DEPLOY_COALESCE_MIN=120 \
+      PRD_BODY="$(body "$P" 300)" DEV_BODY="$(body "$1" "$2")" bash -eo pipefail "$G/guard.sh" >"$G/log" 2>&1)
+    sed -n 's/^ok=//p' "$G/out"
+  }
+  check "$(guard_ok "$THIS" 10)" true "2d: dev rolled THIS commit 10 min ago -> prd is not held by dev's hold"
+  check "$(guard_ok "$LATER" 10)" true "2d: dev serves a later commit, 10 min old -> prd is not held"
+  check "$(guard_ok "$P" 10)" false "2d CONTROL: dev's fresh build lacks this commit -> prd held (dev never trails prd)"
+  check "$(guard_ok 0123456789abcdef0123456789abcdef01234567 10)" false "2d CONTROL: dev serves a commit this clone lacks -> prd held"
+  check "$(guard_ok "$P" 300)" true "2d: dev's build is past the window -> prd rolls, as before"
+else
+  echo "SKIP: section 2d, no $W or no yq"
 fi
 
 # 3. the action, its cloud helpers stubbed, gcloud a stub on PATH

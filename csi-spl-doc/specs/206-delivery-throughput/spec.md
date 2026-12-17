@@ -289,6 +289,19 @@ box idle behind one 27-min push.
    entry it creates, and refuses it otherwise (today `:281` lets land-slot
    and rdb-claim refs through unchecked; land-queue refs are not added
    there).
+   **No hand delete, no reused number** (SPL-8288, R7 N1 of R09). The hook
+   refuses every delete of `NNNNNN` or `NNNNNN-done` but one: the land
+   step's prune (`_spl_land_queue_prune`, run after each release, so by the
+   train on the lease holder's box). It passes only when the push deletes
+   both refs of a pair, the remote's `-done` is a release over 24 h old, the
+   number is below the remote's top entry, and the live dispatch lease
+   holder is on the pushing machine. A queued entry, a fresh release, the
+   top entry or half a pair cannot be deleted, so no lane removes another's
+   place in the line. A new entry must be above every number on the remote
+   (read at push time), so a pruned number never comes back. The hook cannot
+   tell a hand-typed copy of the prune from the step; it does not need to:
+   that delete removes only a long-released pair below the top, as the step
+   would.
 3. The train worker (`do_spl_land_train`, on the lease holder's box, the
    only one that runs it; the land slot is its lock) takes every queued
    entry in order, rebases each onto the stack in a scratch worktree

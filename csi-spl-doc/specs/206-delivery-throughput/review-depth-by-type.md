@@ -58,9 +58,11 @@ With `short`:
    landed commit is a regular `*.md` file (no symlink, no gitlink) on the
    docs allow-list: under `csi-spl-doc/` but not its `specs/` or `src/`, or
    the repo's or a module's own `README.md`; never a path with a `tests`,
-   `fixtures`, `skills`, `claude-md`, `rules` or `.github` segment (a test
-   fixture, a skill, a CLAUDE.md part or `AGENTS.md` drives code or agents,
-   R7 c-835 W1). Then the LANDED note asks the holder for "a SHORT docs
+   `fixtures`, `skills`, `claude-md`, `rules`, `.github`, `.claude` or
+   `.specify` segment, nor a `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` or
+   `SKILL.md` at any depth (a test fixture, a skill, a CLAUDE.md part, a
+   spec-kit prompt or template, or an agent instructions file drives code
+   or agents, R7 c-835 W1, c-304 W1). Then the LANDED note asks the holder for "a SHORT docs
    check seat": any vendor but the author's, it reads only the diff
    (`git show` of the landed commits), runs no test, target under 5
    minutes. It sends the same `review:` line; the line check passes a

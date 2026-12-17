@@ -269,15 +269,16 @@ run; rc=$?
 (( rc == 0 )) && [[ $(notes) == 0 && ! -s "$VLOG" ]] &&
   pass "13. RED CONTROL: depth full (today): the docs-only request is not read, nothing sent or written" ||
   fail "13. full rc=$rc sent=$(cat "$T/s/sent.log") log=$(cat "$VLOG" 2>/dev/null)"
+ok13=1
 for kv in "short:1" "full:0" "missing:0"; do
   reset
   if [[ "${kv%%:*}" == missing ]]; then printf 'env:\n  box: {}\n' >"$T/cnf.yaml"
   else printf 'env:\n  box:\n    review_depth:\n      docs_only: %s\n' "${kv%%:*}" >"$T/cnf.yaml"; fi
   msg 20261212T115900Z c-222 "$DLINE" "$M11" c-222/outbox >/dev/null
   run REVIEW_DEPTH_DOCS= REVIEW_DEPTH_CNF="$T/cnf.yaml"
-  [[ $(notes) == "${kv#*:}" ]] || fail "13. cnf docs_only ${kv%%:*}: notes=$(notes) (want ${kv#*:}) out=$(tail -3 "$T/out")"
+  [[ $(notes) == "${kv#*:}" ]] || { ok13=0; fail "13. cnf docs_only ${kv%%:*}: notes=$(notes) (want ${kv#*:}) out=$(tail -3 "$T/out")"; }
 done
-pass "13. the cnf key: short sends the note, full and a missing key send none"
+(( ok13 )) && pass "13. the cnf key: short sends the note, full and a missing key send none"
 reset
 msg 20261212T115900Z c-222@boxc "docs-only: c-222@boxc $SHA review/c-222-docs" "$M11" c-444/inbox >/dev/null
 run REVIEW_DEPTH_DOCS=short
@@ -288,6 +289,14 @@ msg 20261212T115900Z c-444 "$DLINE" "$M11" c-444/outbox >/dev/null
 run REVIEW_DEPTH_DOCS=short
 [[ $(notes) == 0 && ! -s "$VLOG" ]] && pass "13. a docs-only line sent by another agent than its author is not read" ||
   fail "13. foreign sender sent=$(cat "$T/s/sent.log")"
+# R7 c-304 N1: the line names boxb, its sender c-222 is on boxc: the box of
+# the sender decides, so boxb's c-222 brief is never sent
+reset
+msg 20261212T115900Z c-222@boxc "$DLINE" "$M11" c-444/inbox >/dev/null
+run REVIEW_DEPTH_DOCS=short
+[[ $(notes) == 0 && $(count "$VLOG" "^SKIP [^ ]* $M11 reviewer=- author=c-222@boxb") == 1 ]] &&
+  pass "13. RED CONTROL: a docs-only line naming this box, sent from another box: no note, one SKIP row" ||
+  fail "13. box mismatch sent=$(cat "$T/s/sent.log") log=$(cat "$VLOG" 2>/dev/null)"
 
 echo "spl-review-verify: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

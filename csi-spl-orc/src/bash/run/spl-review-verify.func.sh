@@ -194,11 +194,14 @@ _spl_review_verify_gone_brief() {
 
 # _spl_review_verify_docs <msg> <task> <from> <line> <log> <dry> <here>: a
 # docs-only land request (review depth short): verified only when its author
-# box is this box; the note carries line=ok and the author's lifetime brief.
+# box, as the line names it and as the sender's box (<from>, bare = here)
+# says it, is this box (R7 c-304 N1); the note carries line=ok and the
+# author's lifetime brief.
 _spl_review_verify_docs() {
-  local author="${4#docs-only: }" abox sha abrief="" hash=none
+  local author="${4#docs-only: }" abox sha abrief="" hash=none sbox="${3##*@}"
+  [[ "$3" == *@* ]] || sbox="$7"
   abox="${author#*@}" abox="${abox%% *}" sha="${author#* }" sha="${sha%% *}" author="${author%%@*}"
-  if [[ "$abox" != "$7" ]]; then
+  if [[ "$abox" != "$7" || "$sbox" != "$7" ]]; then
     [[ "$6" == 1 ]] && { echo "PLAN SKIP msg $1: docs-only author $author@$abox is not on this box $7"; return 1; }
     printf 'SKIP %s %s reviewer=- author=%s@%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$author" "$abox" >>"$5"
     return 1

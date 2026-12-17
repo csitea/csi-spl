@@ -108,6 +108,7 @@ while [[ "$1" == -u || "$1" == -S ]]; do [[ "$1" == -S ]] && shift; shift; done
 echo "tmux $*" >>"$STUB_LOG"
 case "$1" in
   list-sessions) echo '1 $0' ;;
+  list-panes) [[ -e "$FAKE_NO_PANE" ]] || echo '%88|1' ;;
   new-window) printf '%s' "${!#}" >"$FAKE_WINDOW_CMD"; bash -c "${!#}" </dev/null >>"$FAKE_WINDOW_LOG" 2>&1; echo '%88' ;;
 esac
 EOF

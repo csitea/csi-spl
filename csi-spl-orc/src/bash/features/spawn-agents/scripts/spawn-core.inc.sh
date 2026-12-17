@@ -844,6 +844,12 @@ spawn_guards_env() {
   # shellcheck source=../lib/spool-env.inc.sh
   . "${_SP_DIR}/../lib/spool-env.inc.sh" || _sp_fail "cannot load ${_SP_DIR}/../lib/spool-env.inc.sh"
   spool_env_resolve
+  # An agent runs only in a tmux window (SPL-8341): no pane, no launch.
+  if _sp_live; then
+    # shellcheck source=../lib/seat-tree.inc.sh
+    . "${_SP_DIR}/../lib/seat-tree.inc.sh" || _sp_fail "cannot load ${_SP_DIR}/../lib/seat-tree.inc.sh"
+    _sp_why="$(seat_need_window)" || _sp_fail "$_sp_why"
+  fi
   SPAWN_BIN="${!SPAWN_BIN_VAR}"
   # The permission flags come from the ONE helper (060 FR-061), never the adapter.
   SPAWN_PERM_FLAGS="$(spool_claude_perm_flags "$SPAWN_KIND")" || _sp_fail "no permission flags for ${SPAWN_KIND}"

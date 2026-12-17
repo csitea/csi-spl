@@ -81,12 +81,13 @@ EOF
 cat >"$T/stub/remote-bin/faketmux" <<'EOF'
 #!/usr/bin/env bash
 echo "tmux $*" >>"$STUB_LOG"
-case "$1" in list-sessions) echo '1 $0' ;; new-window) echo '%88' ;; esac
+case "$1" in list-sessions) echo '1 $0' ;; new-window) echo '%88' ;; list-panes) [[ -e "$FAKE_NO_PANE" ]] || echo '%88|1' ;; esac
 EOF
 printf '#!/bin/sh\necho "close $*" >>"$STUB_LOG"\nexit 3\n' >"$T/stub/close"
 printf '#!/bin/sh\necho "retire RETIRE_WORKTREE=$RETIRE_WORKTREE $*" >>"$STUB_LOG"\n' >"$T/stub/retire"
 chmod +x "$T/stub/"* "$T/stub/remote-bin/"*
 # the target's spawn-agents scripts
+cp "${BASH_SOURCE[0]%/*}/../features/spawn-agents/lib/"{seat-tree,proc-owner}.inc.sh "$T/fs/lib/"
 cat >"$T/fs/lib/spool-env.inc.sh" <<'EOF'
 spool_env_resolve() { SPOOL_ROOT="${SPOOL_ROOT:-/nonexistent}"; }
 spool_tmux_argv() { SPOOL_TM=(faketmux); }
@@ -184,6 +185,14 @@ grep -q "^## c-060's handoff (spec 102)" "$B" && grep -q 'dispatch-abcd1234' "$B
   pass "7b: the B brief carries the handoff; no resume" || fail "7b: $(sed -n 1,30p "$B")"
 [[ ! -e "$T/rhome/.claude/projects/$(printf '%s' "$T/repo-wt/c-060" | sed 's/[^A-Za-z0-9]/-/g')" ]] &&
   pass "7c: B copies no transcript" || fail "7c: a transcript was copied"
+
+# --- 8. RED CONTROL: the resumed agent has no tmux window (SPL-8341) ------------------------
+lane c-070
+: >"$T/calls.log"; : >"$T/no-pane"
+run_ho FROM=c-070 TO_BOX=sat DRY_RUN=0 FAKE_NO_PANE="$T/no-pane"; rc=$?
+[[ $rc -ne 0 ]] && grep -q 'REFUSED c-070: its start left no tmux window' "$T/o" && grep -q '^tmux new-window' "$T/calls.log" &&
+  ! grep -q '^retire' "$T/calls.log" && ! grep -q '^c-070	claude	%88' "$T/spool/registry.tsv" &&
+  pass "8: no window after the start: exit $rc, no registry row, FROM not retired" || fail "8: rc=$rc $(cat "$T/o") $(calls | grep -E '^(tmux|retire)')"
 
 echo "spl-lane-handover: $fails failure(s)"
 [[ $fails -eq 0 ]]

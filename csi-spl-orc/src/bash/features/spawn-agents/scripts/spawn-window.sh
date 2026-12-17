@@ -50,9 +50,15 @@
 # "<ID> <PANE>" line: a spawn request's window is killed and its claim
 # released (the placer puts the ask back in line), a hand spawn's window stays.
 #
+# NO WINDOW (SPL-8341; the fleet rule "an agent runs only in a tmux window",
+# fleet-rules-index.md section 2): before "<ID> <PANE>" is printed, tmux must
+# still show the pane. Gone: every CLI this start left running behind its pty
+# relay is ended by pid and start time, the claim is released, exit 4. A window
+# this script kills ends its seat's process tree too, not only the pane.
+#
 # Exit: 0 ok, 2 usage, 3 id taken, 4 tmux printed no pane id, the new pane
-# is gone before its seed, or it ended during the start check (all three
-# release the claim), 5 no session,
+# is gone before its seed, it ended during the start check, or no window is
+# left after it (all release the claim), 5 no session,
 # 6 this machine is draining (do_spl_box_leave; do_spl_box_join ends it),
 # 7 refused by the peer gate (spec 068 L5: a seat spawns only under the
 # `spawn` mutex with its fence held; do_spl_peer_gate says why), 8 the
@@ -904,6 +910,12 @@ sw_category "$@"
 # Test: tests/test-spawn-window-model-fallback.sh
 # shellcheck source=../lib/model-guard.inc.sh
 . "$HERE/../lib/model-guard.inc.sh"
+# A killed window ends its seat's tree, and a start that left no window is
+# ended and refused (NO WINDOW in the header, SPL-8341).
+# shellcheck source=../lib/seat-tree.inc.sh
+. "$HERE/../lib/seat-tree.inc.sh"
+# shellcheck disable=SC2034  # seat-tree.inc.sh prints it
+SEAT_TREE_TAG=spawn-window
 sw_model_refuse() {  # LINE
   local j="${SPOOL_ROOT}/${TITLE}/lifetime/journal.log"
   echo "spawn-window: ${TITLE}: $1" >&2
@@ -936,7 +948,7 @@ sw_model_quit() {
   { [ "$rc" -eq 5 ] || { [ "$rc" -eq 3 ] && [ "$why" = "session ended" ]; }; } || return 1
   m="$(head -n1 "$f" 2>/dev/null)"; t="$(stat -c %Y "$f" 2>/dev/null || echo 0)"
   [ -n "$m" ] && [ "$m" != cli-default ] && [ "$t" -ge "$SW_START" ] || return 1
-  "${SPOOL_TM[@]}" kill-window -t "$pane" 2>/dev/null || true
+  seat_kill_window "$TITLE" "$pane"
   sw_model_refuse "${KIND} model refused: wanted ${m}, the CLI quit at start with it on its line. The start is refused, not run on the CLI default (owner 5d24fb2f, SPL-7759). Fix: set cnf env.box.agent_model to a model the ${KIND} CLI takes."
 }
 
@@ -987,6 +999,7 @@ fi
 # launcher to the seed: a failed spawn, its claim released like the above.
 # tmux's exit code says it (no server, no such pane), not its output.
 if ! "${SPOOL_TM[@]}" display-message -p -t "$pane" '#{pane_id}' >/dev/null 2>&1; then
+  seat_window_or_end "$TITLE" "$pane" "$SW_START" || true
   sw_release_claim
   echo "spawn-window: the pane ${pane} of ${TITLE} is gone before its seed (tmux server died?); the claim on ${TITLE} is released" >&2; exit 4
 fi
@@ -1044,7 +1057,7 @@ sw_start_refuse() {
   local why tail
   why="$(sw_start_refused)" || return 0
   if [ -n "${SPAWN_ASK_ID:-}" ]; then
-    "${SPOOL_TM[@]}" kill-window -t "$pane" 2>/dev/null || true
+    seat_kill_window "$TITLE" "$pane"
     sw_release_claim
     tail="its window is stopped and the claim on ${TITLE} released; ask ${SPAWN_ASK_ID:0:8} goes back in line (SPL-8103)"
   else
@@ -1088,7 +1101,8 @@ if { [ "$KIND" = claude ] || [ "$KIND" = codex ]; } && [ "${SPAWN_START_CHECK:-1
   # spawn like the pane gone before its seed. Its dead window goes with the
   # claim; a server that is gone took it already.
   if [ "$rc" -eq 5 ]; then
-    "${SPOOL_TM[@]}" kill-window -t "$pane" 2>/dev/null || true
+    seat_kill_window "$TITLE" "$pane"
+    seat_window_or_end "$TITLE" "$pane" "$SW_START" || true
     sw_release_claim
     echo "spawn-window: ${TITLE} ${pane}: ${why} (start check); the claim on ${TITLE} is released" >&2
     exit 4
@@ -1105,10 +1119,18 @@ sw_start_refuse
 # (SPL-7510, 2026-12-08: four lanes ran one brief after a login outage). The
 # claim is released like a pane gone before its seed; no "<ID> <PANE>" line.
 if [ "$rc" -eq 3 ] && [ -n "${SPAWN_ASK_ID:-}" ]; then
-  "${SPOOL_TM[@]}" kill-window -t "$pane" 2>/dev/null || true
+  seat_kill_window "$TITLE" "$pane"
   sw_release_claim
   echo "spawn-window: START FAIL ${TITLE} ${pane}: the session is stopped on a '${why}' dialog; nothing was answered: fix its cause$(spool_start_hint "$why"); its window is stopped so ask ${SPAWN_ASK_ID:0:8} is placed once (SPL-7510)" >&2
   exit 11
+fi
+
+# NO WINDOW (SPL-8341): tmux must still show the pane, whatever the kind and
+# whatever the start check read; else what the start left running is ended.
+if ! seat_window_or_end "$TITLE" "$pane" "$SW_START"; then
+  sw_release_claim
+  echo "spawn-window: REFUSED ${TITLE}: no tmux window after the start; the claim on ${TITLE} is released" >&2
+  exit 4
 fi
 
 printf '%s %s\n' "$TITLE" "$pane"

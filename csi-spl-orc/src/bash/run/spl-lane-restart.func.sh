@@ -195,11 +195,22 @@ spl_lane_restart_spawn() {
   return 0
 }
 
+# spl_lane_restart_window PANE SINCE: after a failed start, a CLI of the lane
+# begun since SINCE whose pane is gone is ended: an agent runs only in a tmux
+# window (SPL-8341).
+spl_lane_restart_window() {
+  # shellcheck source=../features/spawn-agents/lib/seat-tree.inc.sh
+  source "${BASH_SOURCE[0]%/*}/../features/spawn-agents/lib/seat-tree.inc.sh" || return 0
+  # shellcheck disable=SC2034 # seat-tree.inc.sh reads both
+  local SEAT_TREE_TAG=lane-restart SEAT_TM=(spl_rotate_tmux)
+  seat_window_or_end "$ID" "$1" "$2" || true
+}
+
 # spl_lane_restart_respawn RID PANE: respawn-pane -k, then wait for a claude
 # carrying the id in that pane (not the old pid). Sets LANE_NEW_PID; non-zero
 # with the reason in LANE_SPAWN_ERR.
 spl_lane_restart_respawn() {
-  local rid="$1" pane="$2" t0 p
+  local rid="$1" pane="$2" t0 p since
   LANE_NEW_PID="" LANE_SPAWN_ERR="" LANE_RESTART_EXTRA=""
   spl_lane_restart_model "$rid"
   # the seat's recorded extra flags (SPL-7686), checked; a refused record fails
@@ -213,7 +224,7 @@ spl_lane_restart_respawn() {
     spl_lane_restart_log "$rid" SPAWN FAIL "$LANE_SPAWN_ERR"
     return 1
   fi
-  t0=$SECONDS
+  t0=$SECONDS since="$(date +%s)"
   while (( SECONDS - t0 < LANE_START_WAIT )); do
     for p in $(spl_rotate_pids "$ID"); do
       [[ "$p" != "$LANE_RESTART_PID" && "$(spl_rotate_pane_of_pid "$p")" == "$pane" ]] && { LANE_NEW_PID="$p"; return 0; }
@@ -221,6 +232,7 @@ spl_lane_restart_respawn() {
     sleep "$ROTATE_POLL"
   done
   LANE_SPAWN_ERR="no claude carrying $ID started in $pane within ${LANE_START_WAIT}s"
+  spl_lane_restart_window "$pane" "$since"
   spl_lane_restart_log "$rid" SPAWN FAIL "$LANE_SPAWN_ERR"
   return 1
 }

@@ -518,76 +518,67 @@ the other boxes' in-flight branches.
   (`csi-spl-orc/src/bash/features/spawn-agents/scripts/lane-rebase-tick.sh`),
   one tick every cnf `env.box.lane_rebase_every_min` minutes (5):
   1. `git fetch --all --prune` per repository;
-  2. per live lane with unlanded commits: `git rebase --fork-point @{u}`
-     (what `git pull --rebase` does, without its fetch) when its own
-     upstream is ahead, then `git rebase origin/master`, in its worktree,
-     under the committer of its HEAD; never `-i`, `-X`, `--autostash`, a
-     merge commit or a push;
-  3. the overlap: each `origin/review/*` and `origin/wip/*` branch of another
-     lane that is live in the fleet lane map (`lane-map.sh`) and whose
+  2. per lane with unlanded commits whose agent is gone (its registry pane
+     is not in tmux): `git rebase --fork-point @{u}` (what `git pull
+     --rebase` does, without its fetch) when its own upstream is ahead,
+     then `git rebase origin/master`, in a throwaway worktree of the same
+     repository (detached at the lane's HEAD, hooks off), under the
+     committer of its HEAD; never `-i`, `-X`, `--autostash`, a merge commit
+     or a push. The lane's folder is then moved to the result by `git reset
+     --keep`. A lane whose agent is alive (and every lane when tmux lists no
+     pane) is never written: one `SKIP <lane> its agent is alive` line; the
+     agent rebases itself (F9);
+  3. the overlap, for each lane whose agent is alive: each `origin/review/*`
+     and `origin/wip/*` branch of another lane that is live in the fleet lane map (`lane-map.sh`) and whose
      `git merge-tree --write-tree HEAD <branch>` conflicts makes one line
      `OVERLAP <branch> <lane> <files>`, sent once per branch head to the lane,
      which talks to that lane (c-001 cc only when they cannot agree).
 - **Rule it keeps**: never under a running check or land push (the pre-push
-  pidfile, the push worker lock), never over uncommitted work, a rebase in
-  progress or a detached HEAD: one `SKIP` line. A conflict: `git rebase
-  --abort`, the branch is back where it was, one `REBASE-CONFLICT` note per
-  HEAD; the lane does not resolve it alone: it posts `BLOCKED BY rebase
-  conflict with <sha / lane> IN <your topic>, BECAUSE <files>` and sends the
-  same line to the orchestrator (owner msg 4fd9909e).
+  pidfile, in the tick user's cache and in the owner's; the push worker
+  lock), never over anything uncommitted (staged, unstaged or untracked), a
+  rebase in progress or a detached HEAD: one `SKIP` line. A conflict: the
+  throwaway worktree is dropped and the lane's folder is never touched, one
+  `CONFLICT <lane> ... aborted in a throwaway worktree` line and one
+  `REBASE-CONFLICT` note per HEAD; the lane does not resolve it alone: it
+  posts `BLOCKED BY rebase conflict with <sha / lane> IN <your topic>,
+  BECAUSE <files>` and sends the same line to the orchestrator (owner msg
+  4fd9909e).
+- **Why only lanes whose agent is gone** (SPL-8296, the dispatch holder's
+  ruling on send-back r8, 2026-12-17): seven review rounds of a tick that
+  rebased, aborted and reset inside a live agent's tree each found another
+  change of the agent's lost in the window between the tick's checks and
+  its write. A tick that never writes a live agent's tree has no such
+  window; the agent rebases itself every 5 minutes (F9).
+- **The move**: `git reset --keep <rebased commit>`, as the worktree's
+  owner, only when, right before it, the folder is fully clean (`git status
+  --porcelain --untracked-files=all` empty, the index equal to HEAD), HEAD
+  is still on the branch, no ignored file stands where the rebased commit
+  writes (a path it adds that is there or holds a file, or a parent of one
+  that is a file or a symlink git does not track; names read NUL-ended,
+  pathspecs `:(literal)`), and the owner may write every directory it
+  changes; else one `SKIP` (or `PERM`) line and nothing written. git checks
+  every path before it writes one, so a move git refuses over a change made
+  meanwhile wrote nothing: one `SKIP <lane> its folder changed while the
+  tick ran (git refused the move, nothing written)` line. The move runs with
+  `core.logAllRefUpdates=always` and its own `GIT_REFLOG_ACTION`, so HEAD's
+  reflog names the commit it moved from: when that is not the HEAD the
+  tick saw (a commit made in between), the folder is moved back to that
+  commit with `reset --keep` and the line says the commit is kept. Not
+  covered: a change made in the instant between the last check and the
+  move; `reset --keep` drops a change that is only staged and a symlink
+  where the rebased commit has a directory, and the lane has no live agent
+  to make one.
 - **Who runs it** (SPL-8296): the cron row's user, but every git step that
-  writes (fetch, rebase, its abort, the overlap's merge-tree) runs as
-  the OS user that owns the lane's worktree, `sudo -n -u <owner>` when that
-  is another user. A step refused by a permission (no sudo rule, a file the
-  owner cannot write) is one `PERM <lane> <step> as <owner>: <error>` line
-  and the `perms=` count, never a `CONFLICT` and no note: the box, not the
-  lane, fixes it. The lane's agent keeps working while the tick runs, so the
-  tick never resets its edits: a step git refuses over a local change made
-  meanwhile wrote nothing and is one `SKIP <lane> its tree changed while the
-  tick ran` line. A rebase that stopped part way over such a change (an
-  edit made while it replays the lane's commits) is never aborted, because
-  `git rebase --abort` is a hard reset: `git rebase --quit` and a plain
-  `git checkout <branch>` (its ref never moved) carry the change back, one
-  `SKIP` line; when that checkout refuses, HEAD stays detached, the change
-  is kept and the lane gets one `REBASE-STOPPED` note (it names
-  `git checkout -f <branch>` when the index holds a conflict, which refuses a
-  plain checkout). An abort git refuses (an untracked file in its way) is
-  handled the same way, never reported as aborted. The abort runs only when
-  the stopped pick's index and tree hold exactly what the pick wrote, file
-  modes included, recomputed apart (`git merge-tree --write-tree` of two
-  `git commit-tree` commits on `REBASE_HEAD^`, one with HEAD's tree, one with
-  REBASE_HEAD's, so it works on git 2.38 and 2.39, which have no
-  `--merge-base`; conflict-marker labels aside), and no file the index lacks
-  (an ignored one, also one that stands where the old HEAD has a directory)
-  would be overwritten by the abort: an edit the agent made after the stop,
-  staged or not, a mode change, in the conflicted file or another, is never
-  lost. Paths are read NUL-ended (`-z`), so a non-ASCII name, which git
-  quotes, is compared like any other. When git cannot recompute it the rebase is undone
-  as above and the `SKIP` line says `its stopped pick could not be checked`.
-  A git older than 2.38 runs no tick: one error line, exit 1. When HEAD's
-  reflog since the step's `rebase (start)` holds anything but its picks (the
-  agent committed on the detached HEAD, during the replay or after the
-  stop), nothing is ended or reset: one `SKIP <lane> HEAD holds a commit made
-  while the tick ran` line and a `REBASE-STOPPED` note that names the commit.
-  When HEAD has no reflog of the step (expired, deleted, or
-  `core.logAllRefUpdates=false`) the same is done, and the line and the note
-  say HEAD `could not be checked`.
-  A rebase the agent started itself after the tick looked is never
-  ended, also when git refuses the tick's rebase over it before starting one
-  (`already a rebase-merge directory`, git run with `LC_ALL=C`) or the
-  stopped rebase is not from the HEAD the tick saw onto the commit it
-  targeted (`orig-head`, `onto`): one `SKIP <lane> its own rebase started
-  while the tick ran` line; the tick quits or aborts only a rebase its own
-  step started. When the upstream step succeeds and the trunk step then
-  fails, the branch is compared with, and put back to, the upstream-rebased
-  head. After any other failed step (a checkout that fails part way
-  leaves no rebase to abort) HEAD and the tracked tree are put back to the
-  old HEAD only when the tree was clean before and every changed path holds
-  what the step writes there (the trunk's or the upstream's version, its
-  file mode included, or no file where they have none); any other change is the agent's, nothing is
-  reset and the line ends `TREE DIFFERS from before (changed meanwhile, not
-  reset: <paths>)`. A pre-push gate is seen from the pidfile in the tick
-  user's cache and in the owner's.
+  writes (fetch, the throwaway worktree and its rebases, the move, the
+  overlap's merge-tree) runs as the OS user that owns the lane's worktree,
+  `sudo -n -u <owner>` when that is another user. A step refused by a
+  permission (no sudo rule, a directory the owner cannot write, checked
+  before the move) is one `PERM <lane> <step> as <owner>: <error>` line and
+  the `perms=` count, never a `CONFLICT` and no note: the box, not the lane,
+  fixes it. The throwaway worktrees go under `LANE_REBASE_TMPDIR`
+  (`/var/tmp`) and are removed and pruned whatever happened in them. A git
+  older than 2.38 (no `merge-tree --write-tree`, which the overlap needs)
+  runs no tick: one error line, exit 1.
 - **Measure**: the tick's last line, `lanes= rebased= skipped= conflicts=
   overlaps= median_behind= max_behind= perms=`, in `lane-rebase/cron.log`.
 - **Undo**: remove the row's crontab line (`# csi-spl:box-cron:lane-rebase`),

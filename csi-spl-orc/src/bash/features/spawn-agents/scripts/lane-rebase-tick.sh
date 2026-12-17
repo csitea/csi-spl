@@ -9,43 +9,49 @@
 # between exit 0 with no line. One tick:
 #   1. per repository: `git fetch --all --prune` (every remote branch, the
 #      deleted ones pruned)
-#   2. per live lane whose branch holds commits not on origin/<trunk> and is
+#   2. per lane whose branch holds commits not on origin/<trunk> and is
 #      behind it, or whose own upstream branch (not the trunk) holds commits
-#      it lacks, in its own worktree, under the committer of its HEAD: `git
-#      rebase --fork-point @{u}` (pull --rebase without its fetch) when that
-#      upstream is ahead, then `git rebase origin/<trunk>`. Never -i (no keyboard; the same result for a linear
-#      branch), never -X, never --autostash, never a merge commit, never a
-#      push. Skipped this tick, one SKIP line: its pre-push gate runs (the
-#      pidfile of check-pre-push.func.sh, pid and start time alive), its push
-#      worker holds its lock (spl-push-master.func.sh), a rebase, merge,
+#      it lacks:
+#      - its agent is ALIVE (its registry pane is in tmux; every lane when
+#        tmux lists no pane): never written, one SKIP line; the agent rebases
+#        itself (seed rule 3b). SPL-8296: seven review rounds found a change
+#        of the agent's lost while the tick rebased, aborted or reset in a
+#        live agent's tree (holder ruling, send-back r8), so it writes there
+#        no more.
+#      - its agent is gone: replayed in a throwaway worktree of the same
+#        repository (detached at its HEAD, hooks off), under the committer of
+#        its HEAD: `git rebase --fork-point @{u}` (pull --rebase without its
+#        fetch) when that upstream is ahead, then `git rebase
+#        origin/<trunk>`. Never -i (no keyboard; the same result for a
+#        linear branch), never -X, never --autostash, never a merge commit,
+#        never a push. A conflict: the throwaway worktree is dropped, the
+#        lane's folder is never touched, one CONFLICT line and one
+#        REBASE-CONFLICT note to the lane per HEAD. Else the lane is moved to
+#        the replayed commit by `git reset --keep` (git refuses it over any
+#        local change), and only when its folder is fully clean (nothing
+#        staged, unstaged or untracked), no ignored file stands where the
+#        new commit writes, and its owner may write every directory the move
+#        changes; else one SKIP or PERM line and nothing written. A commit
+#        made on the branch between that check and the move is put back on
+#        it (the move's own entry in HEAD's reflog names the commit it moved
+#        from). No step ever aborts or resets a change in the lane's folder.
+#        Not covered: a change made in the instant between the last check
+#        and git's own (`reset --keep` drops a change that is only staged
+#        and a symlink where the new commit has a directory); there is no
+#        live agent in such a folder to make one.
+#      Skipped too, one SKIP line: its pre-push gate runs (the pidfile of
+#      check-pre-push.func.sh, pid and start time alive), its push worker
+#      holds its lock (spl-push-master.func.sh), a rebase, merge,
 #      cherry-pick, revert or index.lock is there, HEAD is detached, or
-#      tracked files are uncommitted. A conflict: `git rebase --abort` (the
-#      branch is back where it was), one CONFLICT line and one REBASE-CONFLICT
-#      note to the lane per HEAD. Every git step that writes (the fetch, the
-#      rebases, their abort, the overlap's merge-tree) runs as the OS
-#      user that owns the worktree: directly when the tick runs as that user,
-#      else `sudo -n -u <owner>` (SPL-8296: the cron ran as another user,
-#      could not write the lanes and read every lane as CONFLICT). A step
-#      refused by a permission (sudo, an unwritable file) is one PERM line,
-#      never a CONFLICT and no note. The lane's agent works on while the
-#      tick runs: a step git refuses over a local change it made meanwhile
-#      wrote nothing and is one SKIP line, the tree left as it is. A rebase
-#      that stopped part way over such a change is never aborted (the abort
-#      is a hard reset): `rebase --quit` and a plain checkout of the branch,
-#      one SKIP line, the change kept (HEAD left detached and a note to the
-#      lane when that checkout refuses); aborted only when the stopped pick's
-#      index and tree are exactly what it wrote (pick_only, modes included, no
-#      ignored file overwritten; git 2.38 or later, else no tick), never
-#      ended when HEAD holds a commit the agent made meanwhile, or its reflog
-#      cannot show (tick_head: one SKIP line and a note). A rebase the
-#      agent started itself after the tick looked (not from the HEAD it saw
-#      onto its target) is never ended: one SKIP line. After any
-#      other failed step HEAD and the tracked tree are put back as they were
-#      (a checkout that fails part way leaves no rebase to abort), but only
-#      when every changed path holds what the step writes there (the trunk's
-#      or the upstream's version, or is gone where they lack it); any other
-#      change is the agent's: nothing is reset, the line says TREE DIFFERS
-#   3. the overlap: each origin/review/* and origin/wip/* branch of another
+#      anything is uncommitted. Every git step that writes (the fetch, the
+#      throwaway worktree and its rebases, the move, the overlap's
+#      merge-tree) runs as the OS user that owns the worktree: directly when
+#      the tick runs as that user, else `sudo -n -u <owner>` (SPL-8296: the
+#      cron ran as another user, could not write the lanes and read every
+#      lane as CONFLICT). A step refused by a permission (sudo, an
+#      unwritable directory) is one PERM line, never a CONFLICT and no note.
+#   3. the overlap, for each lane whose agent is alive: each origin/review/*
+#      and origin/wip/* branch of another
 #      LIVE lane (its id in the name and live in the fleet lane map,
 #      lane-map.sh, any box; this box's live lanes when the hub is silent),
 #      changed since the lane's last tick and committed in the last
@@ -67,7 +73,9 @@
 #      SPOOL_FLEET_ENV, else prd), LANE_REBASE_FROM (the orchestrator id),
 #      LANE_REBASE_SEND (the sender, default spool-send.sh), LANE_REBASE_NOW
 #      (epoch seconds; tests), LANE_REBASE_LIVE_IDS (the live lane ids,
-#      space-separated, instead of the lane map; tests).
+#      space-separated, instead of the lane map; tests), LANE_REBASE_PANES
+#      (the tmux pane ids alive, space-separated, instead of tmux; tests),
+#      LANE_REBASE_TMPDIR (where the throwaway worktrees go, /var/tmp).
 set -euo pipefail
 
 _here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -98,8 +106,8 @@ done
 [ "$every" -ge 1 ] || { echo "lane-rebase-tick.sh: lane_rebase_every_min must be 1 or more" >&2; exit 64; }
 [[ "$br" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "lane-rebase-tick.sh: bad LANE_REBASE_BRANCH '$br'" >&2; exit 64; }
 [ -r "$R/registry.tsv" ] || { echo "lane-rebase-tick.sh: no $R/registry.tsv" >&2; exit 1; }
-# pick_only needs `git merge-tree --write-tree` (git 2.38): without it every
-# real conflict would be left stopped, so an older git runs no tick (R7 r5 W1).
+# the overlap needs `git merge-tree --write-tree` (git 2.38): without it every
+# overlap would go unseen without a word, so an older git runs no tick.
 IFS=. read -r v1 v2 _ <<<"$(git version | awk '{ print $3 }')"
 [[ "$v1" =~ ^[0-9]+$ && "$v2" =~ ^[0-9]+$ ]] && { [ "$v1" -gt 2 ] || { [ "$v1" = 2 ] && [ "$v2" -ge 38 ]; }; } ||
   { echo "lane-rebase-tick.sh: $(git version) is older than 2.38 (no merge-tree --write-tree): no lane rebased" >&2; exit 1; }
@@ -130,18 +138,24 @@ is_role_seat() {
   grep -qxE "LEASE_(MASTER|FAILOVER|ORCH)=$1" "$R/dispatch/lease.conf" 2>/dev/null
 }
 
-# live_lanes -> "<ID>\t<rundir>" per live worker lane (lane-age-report.sh's test).
+# live_lanes -> "<ID>\t<rundir>\t<alive>" per worker lane with a folder
+# (lane-age-report.sh's test); alive 1 when its registry pane is in tmux, and
+# for every lane when tmux lists no pane (its agent may be alive: never
+# written, SPL-8296).
 live_lanes() {
   local panes id pane rundir
-  spool_tmux_argv
-  panes="$("${SPOOL_TM[@]}" list-panes -a -F '#{pane_id}' 2>/dev/null || true)"
+  if [ -n "${LANE_REBASE_PANES+x}" ]; then panes="$(tr ' ' '\n' <<<"$LANE_REBASE_PANES")"
+  else
+    spool_tmux_argv
+    panes="$("${SPOOL_TM[@]}" list-panes -a -F '#{pane_id}' 2>/dev/null || true)"
+  fi
   awk -F'\t' 'NF >= 5 { row[$1] = $0 } END { for (i in row) print row[i] }' "$R/registry.tsv" |
   while IFS=$'\t' read -r id _ pane rundir _; do
     is_role_seat "$id" && continue
     [ -d "$rundir" ] || continue
-    [ -z "$panes" ] || grep -qxF -- "$pane" <<<"$panes" || continue
     git -C "$rundir" rev-parse --verify -q "origin/$br" >/dev/null 2>&1 || continue
-    printf '%s\t%s\n' "$id" "$rundir"
+    if [ -z "$panes" ] || grep -qxF -- "$pane" <<<"$panes"; then printf '%s\t%s\t1\n' "$id" "$rundir"
+    else printf '%s\t%s\t0\n' "$id" "$rundir"; fi
   done | sort
 }
 
@@ -214,297 +228,157 @@ busy_why() {
     [ ! -e "$gd/$lk" ] || { echo "$lk in progress"; return 0; }
   done
   git -C "$d" symbolic-ref -q HEAD >/dev/null || { echo "detached HEAD"; return 0; }
-  [ -z "$(git -C "$d" status --porcelain --untracked-files=no 2>/dev/null)" ] || { echo "uncommitted changes"; return 0; }
+  [ -z "$(git -C "$d" status --porcelain --untracked-files=all 2>/dev/null)" ] || { echo "uncommitted changes"; return 0; }
   return 1
 }
 
-# tick_wrote RUNDIR PATH TARGET...: PATH holds what a checkout of one of the
-# TARGETs writes there: its mode and blob, or no file where the target has
-# none (SPL-8296 R7 r6 W3: a mode change is the agent's).
-tick_wrote() {
-  local d="$1" p="$2" t w
-  shift 2
-  w="$(wt_obj "$d" "$p")"
-  for t in "$@"; do
-    [ "$w" != "$(tree_obj "$d" "$t" "$p")" ] || return 0
-  done
-  return 1
-}
-
-# restore_tree RUNDIR OLD-HEAD OLD-BRANCH OLD-STATUS UP-AHEAD: after a failed
-# step, put HEAD and the tracked tree back as they were, but only when the
-# tree was clean before and every path that now differs from the old HEAD
-# holds what the step writes there (tick_wrote: the trunk, and the upstream
-# when it was pulled). Any other change is the lane agent's, made while the
-# tick ran, and nothing is reset. Prints "" when HEAD and the tree are as they
-# were, else ", tree restored" or ", TREE DIFFERS from before[ (...)]".
-restore_tree() {
-  local d="$1" old="$2" ref="$3" st="$4" up="$5" p other="" t=("origin/$br")
-  same() {
-    [ "$(git -C "$d" rev-parse HEAD 2>/dev/null)" = "$old" ] &&
-      [ "$(git -C "$d" symbolic-ref -q HEAD 2>/dev/null)" = "$ref" ] &&
-      [ "$(git -C "$d" status --porcelain --untracked-files=no 2>/dev/null)" = "$st" ]
-  }
-  same && return 0
-  [ "$up" -eq 0 ] || t+=("${ref#refs/heads/}@{u}")
-  while IFS= read -r -d '' p; do
-    [ -z "$p" ] || tick_wrote "$d" "$p" "${t[@]}" || other+="${other:+,}$p"
-  done < <(git -C "$d" diff --no-renames --name-only -z "$old" 2>/dev/null)
-  if [ -z "$st" ] && [ -z "$other" ] && [ "$(git -C "$d" rev-parse -q --verify "$ref" 2>/dev/null)" = "$old" ]; then
-    as_owner "$d" git -C "$d" checkout -q -f "${ref#refs/heads/}" >/dev/null 2>&1 || true
-    as_owner "$d" git -C "$d" reset -q --hard "$old" >/dev/null 2>&1 || true
-  fi
-  if same; then echo ", tree restored"
-  elif [ -n "$other" ]; then echo ", TREE DIFFERS from before (changed meanwhile, not reset: $other)"
-  else echo ", TREE DIFFERS from before"; fi
-}
-
-REFUSED='You have unstaged changes|Your index contains uncommitted changes|would be overwritten by'
-# git refused before it started a rebase: whatever rebase is stopped is not the step's
-NOSTART='already a rebase-(merge|apply) directory'
 PERMS='^sudo: |permission denied|operation not permitted|insufficient permission|read-only file system'
+# `reset --keep` refused over a local change, before it wrote anything
+KEPT='not uptodate\. Cannot merge|would be overwritten by|would be removed by|would be lost'
 
-# stopped RUNDIR: a rebase stopped part way.
-stopped() {
-  local gd
-  gd="$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
-  [ -d "$gd/rebase-merge" ] || [ -d "$gd/rebase-apply" ]
-}
-
-# ours RUNDIR OLD-HEAD ONTO: the stopped rebase is the tick's step, from
-# OLD-HEAD onto ONTO; any other one the agent started (SPL-8296 R7 r4 W1).
-ours() {
-  local gd x
-  gd="$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
-  for x in rebase-merge rebase-apply; do
-    [ -d "$gd/$x" ] || continue
-    [ "$(cat "$gd/$x/orig-head" 2>/dev/null)" = "$2" ] && [ "$(cat "$gd/$x/onto" 2>/dev/null)" = "$3" ]
-    return
-  done
-  return 1
-}
-
-# unmark FILE: its conflict markers without their labels.
-unmark() { sed -E 's/^(<{7}|>{7}|\|{7}) .*/\1/' "$1"; }
-
-# wt_obj RUNDIR PATH -> "<mode> <blob>" of PATH in the tree as git stages it
-# (the owner's x bit, a symlink's target); "" when there is none.
-wt_obj() {
-  local f="$1/$2"
-  if [ -L "$f" ]; then printf '120000 %s\n' "$(printf '%s' "$(readlink -- "$f")" | git -C "$1" hash-object --stdin)"
-  elif [ -f "$f" ]; then
-    printf '%s %s\n' "$(( 0$(stat -c %a -- "$f") & 0100 ? 100755 : 100644 ))" "$(git -C "$1" hash-object -- "$2" 2>/dev/null)"
-  elif [ -e "$f" ]; then echo other; fi
-}
-
-# tree_obj RUNDIR TREE-ISH PATH -> "<mode> <blob>" of PATH there, "" when absent.
-tree_obj() { git -C "$1" ls-tree "$2" -- "$3" 2>/dev/null | awk '{ print $1, $3 }'; }
-
-# clobbers RUNDIR OLD-HEAD: a checkout of OLD-HEAD (the abort, or the branch)
-# would overwrite a file in the tree that the index lacks. An ignored one is
-# overwritten without a word, and the step removed it, so it is the agent's
-# unless it holds that very blob (SPL-8296 R7 r5 W2), and so is one that
-# stands where OLD-HEAD has a directory (a parent of the path, R7 r6 W2).
-# Names are read NUL-ended: git quotes a non-ASCII one (R7 r6 W1).
-clobbers() {
-  local d="$1" x q
-  while IFS= read -r -d '' x; do
-    [ -n "$x" ] || continue
-    q="$x"
-    while [[ "$q" == */* ]]; do
-      q="${q%/*}"
-      if [ -L "$d/$q" ] || { [ -e "$d/$q" ] && [ ! -d "$d/$q" ]; }; then
-        git -C "$d" ls-files --error-unmatch -- ":(literal)$q" >/dev/null 2>&1 || return 0
+# in_way RUNDIR NEW -> the first path where moving the folder to NEW would
+# overwrite or remove a file git does not track (an ignored one: the folder
+# is clean): one NEW adds that is there, or holds such a file, or a parent of
+# it that is a file or a symlink git does not track (SPL-8296 R7 r5 W2, r6
+# W2). Names NUL-ended (git quotes a non-ASCII one, R7 r6 W1), pathspecs
+# :(literal) (a name that starts with ':', R7 r7 N1). rc 1 when none.
+in_way() {
+  local d="$1" p q
+  while IFS= read -r -d '' p; do
+    [ -n "$p" ] || continue
+    q="$p"
+    while :; do
+      if [ "$q" = "$p" ] || [ -L "$d/$q" ] || { [ -e "$d/$q" ] && [ ! -d "$d/$q" ]; }; then
+        [ -z "$(git -C "$d" ls-files -o -- ":(literal)$q" 2>/dev/null)" ] || { printf '%s\n' "$q"; return 0; }
       fi
+      [[ "$q" == */* ]] || break
+      q="${q%/*}"
     done
-    [ -e "$d/$x" ] || [ -L "$d/$x" ] || continue
-    [ "$(wt_obj "$d" "$x")" = "$(tree_obj "$d" "$2" "$x")" ] || return 0
-  done < <(comm -z -23 <(git -C "$d" ls-tree -r -z --name-only "$2" 2>/dev/null | sort -z) <(git -C "$d" ls-files -z 2>/dev/null | sort -zu))
+  done < <(comm -z -23 <(git -C "$d" ls-tree -r -z --name-only "$2" 2>/dev/null | sort -z) \
+                      <(git -C "$d" ls-files -z 2>/dev/null | sort -zu))
   return 1
 }
 
-# tick_head RUNDIR ONTO: HEAD's reflog since the step's `rebase (start)` onto
-# ONTO holds only its picks, no commit the agent made on the detached HEAD
-# during the replay or after the stop (SPL-8296 R7 r5 W3). rc 1 it holds
-# another entry, 2 it has no `rebase (start)` (no reflog: expired, deleted or
-# core.logAllRefUpdates=false), so it could not be checked (R7 r6 N1).
-tick_head() {
-  local h s
-  while read -r h s; do
-    case "$s" in
-      "rebase (start):"*) [ "$h" = "$2" ]; return ;;
-      "rebase (pick):"*) ;;
-      *) return 1 ;;
-    esac
-  done < <(git -C "$1" reflog show --format='%H %gs' HEAD 2>/dev/null)
+# unwritable RUNDIR NEW -> the first directory the move to NEW changes that
+# the owner may not write (the nearest one there for each changed path), so
+# a move never fails part way on it; rc 1 when none.
+unwritable() {
+  local d="$1" p q
+  local -A dirs=()
+  while IFS= read -r -d '' p; do
+    q="$(dirname -- "$p")"
+    while [ "$q" != . ] && [ ! -d "$d/$q" ]; do q="$(dirname -- "$q")"; done
+    dirs["$d/$q"]=1
+  done < <(git -C "$d" diff --no-renames --name-only -z HEAD "$2" 2>/dev/null)
+  [ "${#dirs[@]}" -gt 0 ] || return 1
+  # shellcheck disable=SC2016 # the owner's shell expands them
+  as_owner "$d" bash -c 'for x; do [ -w "$x" ] || { printf "%s\n" "$x"; exit 0; }; done; exit 1' _ "${!dirs[@]}"
+}
+
+# moved_from RUNDIR NONCE -> the commit HEAD moved from in the move whose
+# reflog action is NONCE; rc 1 when HEAD's reflog has no such entry.
+moved_from() {
+  local l
+  l="$(grep -F -- "$(printf '\t')$2: " "$(git -C "$1" rev-parse --path-format=absolute --git-path logs/HEAD)" 2>/dev/null | tail -1)" || return 1
+  [ -n "$l" ] && echo "${l%% *}"
+}
+
+# move_lane ID RUNDIR OLD REF NEW BEHIND: the folder from OLD to NEW by `git
+# reset --keep`, only when it is fully clean, nothing ignored is in the way
+# and the owner may write it; rc 0 moved, 2 skipped, 4 PERM.
+move_lane() {
+  local id="$1" d="$2" old="$3" ref="$4" new="$5" x err from nonce="lane-rebase-tick-$$-$now-$1"
+  local k=(as_owner "$d" env LC_ALL=C GIT_REFLOG_ACTION="$nonce" git -C "$d" -c core.logAllRefUpdates=always -c core.hooksPath=/dev/null)
+  if x="$(in_way "$d" "$new")"; then echo "SKIP $id an ignored file is in the way at $x (not moved, nothing written)"; return 2; fi
+  if x="$(unwritable "$d" "$new")"; then
+    echo "PERM $id move to the rebased commit as $(stat -c %U "$d"): $x is not writable (not moved, nothing written)"; return 4
+  fi
+  # the last checks, right before the move: `reset --keep` drops a change
+  # that is only staged, and replaces a symlink where the new commit has a
+  # directory; nothing may be uncommitted
+  if [ -n "$(git -C "$d" status --porcelain --untracked-files=all 2>/dev/null)" ] || ! git -C "$d" diff --cached --quiet HEAD -- 2>/dev/null; then
+    echo "SKIP $id its folder changed while the tick ran (not moved, nothing written)"; return 2
+  fi
+  [ "$(git -C "$d" symbolic-ref -q HEAD)" = "$ref" ] || { echo "SKIP $id its HEAD left the branch while the tick ran (not moved, nothing written)"; return 2; }
+  if ! err="$("${k[@]}" reset -q --keep "$new" 2>&1)"; then
+    # git checks every path before it writes one: a refusal wrote nothing
+    if [ "$(git -C "$d" rev-parse HEAD)" = "$old" ] && grep -qiE "$KEPT" <<<"$err"; then
+      echo "SKIP $id its folder changed while the tick ran (git refused the move, nothing written)"; return 2
+    fi
+    if [ "$(git -C "$d" rev-parse HEAD)" = "$old" ] && [ -z "$(git -C "$d" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+      if grep -qiE "$PERMS" <<<"$err"; then echo "PERM $id move as $(stat -c %U "$d"): $(grep -iE -m1 "$PERMS" <<<"$err") (not moved, nothing written)"; return 4; fi
+      echo "SKIP $id git refused the move: $(head -1 <<<"$err") (nothing written)"; return 2
+    fi
+    echo "SKIP $id the move failed part way and nothing was reset: HEAD $(git -C "$d" rev-parse --short=10 HEAD) (was ${old:0:10}), TREE DIFFERS from before: $(head -1 <<<"$err")"
+    send_note "$id" "REBASE-STOPPED: the box's move of your folder to the rebased ${new:0:10} failed part way ($(head -1 <<<"$err")). Nothing was reset: your branch was at ${old:0:10}. Check git status before you go on (SPL-8296)." || true
+    return 2
+  fi
+  from="$(moved_from "$d" "$nonce")" || from=""
+  if [ "$from" = "$old" ]; then echo "REBASED $id ${old:0:10}..${new:0:10} behind=$6"; return 0; fi
+  if [ -n "$from" ] && err="$("${k[@]}" reset -q --keep "$from" 2>&1)"; then
+    # a commit made between the check and the move: back on the branch (R7 r7 W4)
+    echo "SKIP $id a commit made while the tick ran is kept (moved back to ${from:0:10}, not rebased)"; return 2
+  fi
+  echo "SKIP $id HEAD moved while the tick ran and could not be checked: HEAD ${new:0:10} (was ${old:0:10}${from:+, moved from ${from:0:10}})"
+  send_note "$id" "REBASE-STOPPED: the box moved your branch to the rebased ${new:0:10} (from ${old:0:10}), but it could not prove no commit of yours was made meanwhile${from:+ (HEAD moved from ${from:0:10})}. Check 'git reflog' and keep any commit of yours (SPL-8296)." || true
   return 2
 }
 
-# pick_only RUNDIR OLD-HEAD: the stopped pick's index and tree hold exactly
-# what the pick wrote, recomputed apart (a merge-tree of REBASE_HEAD onto HEAD
-# over REBASE_HEAD^, conflict labels aside), file modes included, and the
-# abort back to OLD-HEAD overwrites no file the index lacks: no change of the
-# agent's, staged or not, would be lost by `rebase --abort` (SPL-8296 R7 r4
-# W2, r5 W2). rc 1 when that is not proven, 2 when git could not recompute it.
-pick_only() {
-  local d="$1" p e x em im b o t
-  p="$(git -C "$d" rev-parse -q --verify REBASE_HEAD)" || return 2
-  ! git -C "$d" rev-parse -q --verify "$p^2" >/dev/null || return 1
-  b="$(git -C "$d" rev-parse -q --verify "$p^")" || return 2
-  # two commits on the pick's parent, so a plain merge-tree takes it as their
-  # base: git before 2.40 has no --merge-base (SPL-8296 R7 r5 W1)
-  local c=(as_owner "$d" env GIT_AUTHOR_NAME=lane-rebase-tick GIT_AUTHOR_EMAIL=tick@localhost
-           GIT_COMMITTER_NAME=lane-rebase-tick GIT_COMMITTER_EMAIL=tick@localhost git -C "$d")
-  o="$("${c[@]}" commit-tree -p "$b" -m ours "HEAD^{tree}" 2>/dev/null)" &&
-    t="$("${c[@]}" commit-tree -p "$b" -m theirs "$p^{tree}" 2>/dev/null)" || return 2
-  e="$("${c[@]}" merge-tree --write-tree "$o" "$t" 2>/dev/null)"
-  [ "$?" -le 1 ] && e="$(head -1 <<<"$e")" && [[ "$e" =~ ^[0-9a-f]{40,64}$ ]] || return 2
-  while IFS= read -r -d '' x; do
-    [ -n "$x" ] || continue
-    em="$(tree_obj "$d" "$e" "$x")"
-    if [ -n "$(git -C "$d" ls-files -u -- "$x" 2>/dev/null)" ]; then
-      if [ -n "$em" ]; then
-        [ -f "$d/$x" ] && [ ! -L "$d/$x" ] && [ "$(wt_obj "$d" "$x" | cut -d' ' -f1)" = "${em%% *}" ] &&
-          cmp -s <(unmark "$d/$x") <(git -C "$d" cat-file blob "${em#* }" | unmark /dev/stdin) || return 1
-      else
-        [ -z "$(wt_obj "$d" "$x")" ] || return 1
-      fi
-    else
-      im="$(git -C "$d" ls-files -s -- "$x" 2>/dev/null | awk '{ print $1, $2 }')"
-      [ "$im" = "$em" ] && [ "$(wt_obj "$d" "$x")" = "$im" ] || return 1
-    fi
-  done < <({ git -C "$d" diff --no-renames --name-only -z HEAD; git -C "$d" diff --no-renames --cached --name-only -z HEAD
-             git -C "$d" diff --no-renames --name-only -z HEAD "$e"; git -C "$d" ls-files -u -z | cut -z -f2; } 2>/dev/null | sort -zu)
-  ! clobbers "$d" "$2"
-}
-
-# undo_stopped ID RUNDIR OLD-HEAD OLD-BRANCH STEP [nocheck]: the tick's rebase
-# stopped over a change the agent made while it ran (SPL-8296 W1), or on a
-# pick git could not check (nocheck, R7 r5 W1). No reset: `rebase --quit`
-# drops the rebase and keeps HEAD and the tree, then a plain checkout of the
-# branch (its ref never moved) carries the change, or refuses and writes
-# nothing; not tried when it would overwrite an ignored file (clobbers).
-# Not done: HEAD stays detached, one note to the lane.
-undo_stopped() {
-  local id="$1" d="$2" old="$3" b="${4#refs/heads/}" step="$5" at co="git checkout"
-  local why="its tree changed while the tick ran" cause="stopped over a change you made while it ran"
-  if [ "${6:-}" = nocheck ]; then
-    why="its stopped pick could not be checked (git merge-tree failed)"
-    cause="stopped on a conflict, and this box's git could not prove that an abort keeps every change of yours"
-  fi
-  as_owner "$d" git -C "$d" rebase --quit >/dev/null 2>&1 || true
-  if ! clobbers "$d" "$old" && as_owner "$d" git -C "$d" checkout -q "$b" >/dev/null 2>&1 &&
-     [ "$(git -C "$d" rev-parse HEAD)" = "$old" ]; then
-    echo "SKIP $id $why ($step stopped, undone without a reset: HEAD ${old:0:10}, the change kept)"
-    return 0
-  fi
-  at="$(git -C "$d" rev-parse --short=10 HEAD)"
-  # a conflicted index refuses a plain checkout (R7 r3 N1)
-  [ -z "$(git -C "$d" ls-files -u 2>/dev/null)" ] || co="git checkout -f"
-  echo "SKIP $id $why ($step stopped, the change kept, HEAD DETACHED at $at, $b still at ${old:0:10})"
-  send_note "$id" "REBASE-STOPPED: the box's $step $cause. Nothing was reset: your change is in the tree, HEAD is detached at $at and your branch $b is still at ${old:0:10}. Save the change, then '$co $b' (SPL-8296)." || true
-}
-
-# leave_stopped ID RUNDIR OLD-HEAD OLD-BRANCH STEP [nocheck]: HEAD holds a
-# commit the step did not make, or its reflog cannot show (tick_head):
-# nothing is ended or reset (R7 r5 W3, r6 N1).
-leave_stopped() {
-  local id="$1" d="$2" old="$3" b="${4#refs/heads/}" step="$5" at why what keep="Keep that commit"
-  at="$(git -C "$d" rev-parse --short=10 HEAD)"
-  why="HEAD holds a commit made while the tick ran"; what="HEAD $at holds a commit made while it ran, not by the box"
-  if [ "${6:-}" = nocheck ]; then
-    why="HEAD could not be checked for a commit made while the tick ran (no reflog of the step)"
-    what="HEAD $at could not be checked for a commit made while it ran (HEAD has no reflog of the step)"
-    keep="If HEAD holds a commit of yours, keep it"
-  fi
-  echo "SKIP $id $why ($step stopped, left as it is: HEAD DETACHED at $at, $b still at ${old:0:10})"
-  send_note "$id" "REBASE-STOPPED: the box's $step stopped, and $what. Nothing was ended or reset: the rebase is still stopped and your branch $b is still at ${old:0:10}. $keep ('git branch <name> $at'), then 'git rebase --abort' (SPL-8296)." || true
-}
-
-# rebase_lane ID RUNDIR BEHIND UP-AHEAD: rebase onto its upstream, then onto
-# the trunk, as the worktree's owner; rc 0 rebased, 2 skipped, 3 conflict,
-# 4 refused by a permission (PERM).
+# rebase_lane ID RUNDIR BEHIND UP-AHEAD: a lane whose agent is gone, replayed
+# in a throwaway worktree (its upstream, then the trunk) as the worktree's
+# owner; the lane's folder is written only by move_lane. rc 0 rebased, 2
+# skipped, 3 conflict, 4 refused by a permission (PERM).
 rebase_lane() {
-  local id="$1" d="$2" why old orig ref st cn ce stamp step="" err="" tree o u onto po th up="$4"
+  local id="$1" d="$2" why old ref cn ce stamp step="" err="" tmp u new rc=0 up="$4"
   if why="$(busy_why "$d" "$id")"; then echo "SKIP $id $why"; return 2; fi
   if [ "$dry" = 1 ]; then echo "WOULD-REBASE $id behind=$3 upstream_ahead=$4"; return 0; fi
   old="$(git -C "$d" rev-parse HEAD)"; ref="$(git -C "$d" symbolic-ref -q HEAD)"
-  st="$(git -C "$d" status --porcelain --untracked-files=no 2>/dev/null)"
   cn="$(git -C "$d" log -1 --format=%cn)"; ce="$(git -C "$d" log -1 --format=%ce)"
-  orig="$old"
-  local g=(as_owner "$d" env LC_ALL=C GIT_EDITOR=true GIT_TERMINAL_PROMPT=0 git -C "$d" -c user.name="$cn" -c user.email="$ce")
-  # free: no rebase stopped, HEAD still on the branch (the agent may have
-  # started its own since busy_why looked)
-  free() { ! stopped "$d" && [ "$(git -C "$d" symbolic-ref -q HEAD)" = "$ref" ]; }
-  if [ "$up" -gt 0 ]; then
-    # the upstream as `pull --rebase` replays it, without its fetch (done
-    # above): a plain rebase refuses only over a rebase already there (R7 r4 W1)
-    u="$(git -C "$d" rev-parse --symbolic-full-name "${ref#refs/heads/}@{u}" 2>/dev/null)" &&
-      onto="$(git -C "$d" rev-parse -q --verify "$u^{commit}")" || { echo "SKIP $id its upstream is gone (nothing written)"; return 2; }
-    free || { echo "SKIP $id its own rebase started while the tick ran (nothing written)"; return 2; }
-    if err="$("${g[@]}" rebase -q --no-autostash --fork-point "$u" 2>&1 >/dev/null)"; then
-      # the trunk step starts from the pulled branch (R7 r4 N1)
-      old="$(git -C "$d" rev-parse HEAD)"; up=0
-    else step="rebase onto its upstream"; fi
+  if ! tmp="$(as_owner "$d" mktemp -d "${LANE_REBASE_TMPDIR:-/var/tmp}/lane-rebase.XXXXXXXXXX" 2>&1)"; then
+    echo "PERM $id throwaway worktree as $(stat -c %U "$d"): $(head -1 <<<"$tmp") (nothing written)"; return 4
   fi
-  if [ -z "$step" ]; then
-    onto="$(git -C "$d" rev-parse -q --verify "origin/$br^{commit}")"
-    free || { echo "SKIP $id its own rebase started while the tick ran (nothing written)"; return 2; }
-    err="$("${g[@]}" rebase -q --no-autostash "origin/$br" 2>&1 >/dev/null)" || step="rebase onto origin/$br"
-  fi
-  if [ -z "$step" ]; then
-    echo "REBASED $id ${orig:0:10}..$(git -C "$d" rev-parse --short=10 HEAD) behind=$3"; return 0
-  fi
-  # git refused to start a rebase, or the rebase stopped now is not the step's:
-  # the agent's own, started after the step was checked for one (SPL-8296 R7
-  # r2 W2, r3 W1, r4 W1). Never ended by the tick.
-  if grep -qiE "$NOSTART" <<<"$err" || { stopped "$d" && ! ours "$d" "$old" "$onto"; }; then
-    if stopped "$d"; then echo "SKIP $id its own rebase started while the tick ran ($step refused, nothing written)"
-    else echo "SKIP $id its tree changed while the tick ran ($step refused, nothing written)"; fi
-    return 2
-  fi
-  if stopped "$d"; then
-    th=0; tick_head "$d" "$onto" || th=$?
-    [ "$th" = 0 ] || { leave_stopped "$id" "$d" "$old" "$ref" "$step" "$([ "$th" = 2 ] && echo nocheck)"; return 2; }
-    # `rebase --abort` is a hard reset: only over the tick's own conflict or
-    # permission stop, never over a change the agent made while it ran.
-    po=1
-    if ! grep -qiE "$REFUSED" <<<"$err" && grep -qiE "$PERMS|^CONFLICT \(|could not apply" <<<"$err"; then
-      po=0; pick_only "$d" "$old" || po=$?
-    fi
-    if [ "$po" = 0 ]; then
-      # a refused abort (an untracked file in its way) leaves it stopped (R7 r3 N2)
-      if ! "${g[@]}" rebase --abort >/dev/null 2>&1 && stopped "$d"; then
-        undo_stopped "$id" "$d" "$old" "$ref" "$step"; return 2
-      fi
+  local g=(as_owner "$d" env LC_ALL=C GIT_EDITOR=true GIT_TERMINAL_PROMPT=0 git -C "$tmp/wt" -c core.hooksPath=/dev/null -c user.name="$cn" -c user.email="$ce")
+  if ! err="$(as_owner "$d" env LC_ALL=C git -C "$d" -c core.hooksPath=/dev/null worktree add -q --detach "$tmp/wt" "$old" 2>&1)"; then
+    step="throwaway worktree"
+  elif [ "$up" -gt 0 ]; then
+    # the upstream as `pull --rebase` replays it, without its fetch (done above)
+    if ! u="$(git -C "$d" rev-parse --symbolic-full-name "${ref#refs/heads/}@{u}" 2>/dev/null)"; then
+      err="its upstream is gone"; step="rebase onto its upstream"
     else
-      undo_stopped "$id" "$d" "$old" "$ref" "$step" "$([ "$po" = 2 ] && echo nocheck)"; return 2
+      err="$("${g[@]}" rebase -q --no-autostash --fork-point "$u" 2>&1 >/dev/null)" || step="rebase onto its upstream"
     fi
-  elif grep -qiE "$REFUSED" <<<"$err"; then
-    # git refused over a local change the agent made meanwhile: it wrote nothing.
-    echo "SKIP $id its tree changed while the tick ran ($step refused, nothing written)"; return 2
   fi
-  tree="$(restore_tree "$d" "$old" "$ref" "$st" "$up")"
+  [ -n "$step" ] || err="$("${g[@]}" rebase -q --no-autostash "origin/$br" 2>&1 >/dev/null)" || step="rebase onto origin/$br"
+  [ -n "$step" ] || new="$(git -C "$tmp/wt" rev-parse HEAD)"
+  # the throwaway worktree goes, whatever happened in it
+  "${g[@]}" rebase --abort >/dev/null 2>&1 || true
+  as_owner "$d" git -C "$d" worktree remove -f -f "$tmp/wt" >/dev/null 2>&1 || true
+  as_owner "$d" rm -rf "$tmp" 2>/dev/null || true
+  as_owner "$d" git -C "$d" worktree prune >/dev/null 2>&1 || true
+  if [ -z "$step" ]; then move_lane "$id" "$d" "$old" "$ref" "$new" "$3" || rc=$?; return "$rc"; fi
   if grep -qiE "$PERMS" <<<"$err"; then
-    o="$(stat -c %U "$d")"
-    echo "PERM $id $step as $o: $(grep -iE -m1 "$PERMS" <<<"$err"); HEAD $(git -C "$d" rev-parse --short=10 HEAD) (was ${old:0:10})$tree"
+    echo "PERM $id $step as $(stat -c %U "$d"): $(grep -iE -m1 "$PERMS" <<<"$err") (the lane's folder untouched)"
     return 4
   fi
-  echo "CONFLICT $id $step aborted, HEAD $(git -C "$d" rev-parse --short=10 HEAD) (was ${old:0:10})$tree"
+  if [ "$step" = "throwaway worktree" ] || [ "$err" = "its upstream is gone" ]; then
+    echo "SKIP $id $step: $(head -1 <<<"$err") (the lane's folder untouched)"; return 2
+  fi
+  echo "CONFLICT $id $step aborted in a throwaway worktree, HEAD ${old:0:10} untouched"
   stamp="$R/$id/lifetime/rebase-conflict"
   [ "$(cat "$stamp" 2>/dev/null)" != "$old" ] || return 3
-  send_note "$id" "REBASE-CONFLICT: the box's $step ($3 behind origin/$br) hit a conflict and was aborted; your branch is unchanged at ${old:0:10}. Stop, do not resolve it: post BLOCKED BY rebase conflict with origin/$br IN <your topic>, BECAUSE <files> and send the same line to the orchestrator (owner msg 4fd9909e, SPL-8237)." &&
+  send_note "$id" "REBASE-CONFLICT: the box's $step ($3 behind origin/$br) hit a conflict, in a throwaway worktree; your branch and folder are unchanged at ${old:0:10}. Stop, do not resolve it: post BLOCKED BY rebase conflict with origin/$br IN <your topic>, BECAUSE <files> and send the same line to the orchestrator (owner msg 4fd9909e, SPL-8237)." &&
     mkdir -p "$R/$id/lifetime" && echo "$old" >"$stamp"
   return 3
 }
 
-# live_ids LANES -> the live lane ids of the fleet (lane map) and of this box.
+# live_ids LANES -> the live lane ids of the fleet (lane map) and of this box
+# (the lanes whose agent is alive).
 live_ids() {
   if [ -n "${LANE_REBASE_LIVE_IDS+x}" ]; then echo " $LANE_REBASE_LIVE_IDS "; return 0; fi
   local m
   m="$(LANE_CHECK_TIMEOUT=60 timeout 90 bash "$_here/lane-map.sh" list 2>/dev/null |
        awk '$2 == "live" { sub(/@.*/, "", $1); print $1 }' || true)"
-  echo " $(printf '%s\n%s\n' "$m" "$(cut -f1 <<<"$1")" | sort -u | paste -sd' ' -) "
+  echo " $(printf '%s\n%s\n' "$m" "$(awk -F'\t' '$3 == 1 { print $1 }' <<<"$1")" | sort -u | paste -sd' ' -) "
 }
 
 # overlap ID RUNDIR -> OVERLAP lines for the other lanes' review/wip branches
@@ -541,19 +415,24 @@ overlap() {
 }
 
 lanes="$(live_lanes)"
-[ "$dry" = 1 ] || fetch_repos "$lanes"
+[ "$dry" = 1 ] || fetch_repos "$(cut -f1,2 <<<"$lanes")"
 live="$(live_ids "$lanes")"
 n=0; reb=0; skp=0; cfl=0; prm=0; ovl=0; bs=""
-while IFS=$'\t' read -r id rundir; do
+while IFS=$'\t' read -r id rundir alive; do
   [ -n "$id" ] || continue
   m="$(behind "$rundir")" || continue
   read -r a b up <<<"$m"
   [ "$a" -gt 0 ] || continue
   n=$((n + 1)); bs+="$b"$'\n'
   if [ "$b" -gt 0 ] || [ "$up" -gt 0 ]; then
-    rc=0; rebase_lane "$id" "$rundir" "$b" "$up" || rc=$?
-    case "$rc" in 0) reb=$((reb + 1)) ;; 2) skp=$((skp + 1)) ;; 4) prm=$((prm + 1)) ;; *) cfl=$((cfl + 1)) ;; esac
+    if [ "$alive" = 1 ]; then
+      echo "SKIP $id its agent is alive (it rebases itself; the tick writes no live lane, SPL-8296)"; skp=$((skp + 1))
+    else
+      rc=0; rebase_lane "$id" "$rundir" "$b" "$up" || rc=$?
+      case "$rc" in 0) reb=$((reb + 1)) ;; 2) skp=$((skp + 1)) ;; 4) prm=$((prm + 1)) ;; *) cfl=$((cfl + 1)) ;; esac
+    fi
   fi
+  [ "$alive" = 1 ] || continue
   ol="$(overlap "$id" "$rundir")"
   [ -n "$ol" ] || continue
   printf '%s\n' "$ol" | sed "s/^/$id /"

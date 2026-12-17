@@ -185,7 +185,7 @@ satellite box:
 and over the band, the hysteresis, the UNDO count (case 12),
 someone else's cordon, where the band
 comes from, the dry run, the switch on and off in this wrapper, and a steady
-tick that execs nothing. `run-fork-budget.tst.sh`: counting shims on PATH, a
+tick that execs nothing, yq found off cron's PATH (case 14, 4.6). `run-fork-budget.tst.sh`: counting shims on PATH, a
 warm `./run` of orc, iac and utl execs no tee, no date, no hostname, no
 mkdir, at most 2 sed, and (orc) no dirname. Both were red on the tree before
 SPL-7426. Case 13 holds the maximum shed time (4.5).
@@ -222,6 +222,28 @@ ago is shed, 3600 s ago runs once and the next start is shed again, no
 record runs, no field means 3600, and 120 played shed minutes run the agy
 sync 2 times at 60 min and 0 times at `max_shed_s=0`. Against the scripts
 before SPL-7974: 6 FAIL.
+
+### 4.6 yq under cron's PATH (SPL-8284)
+
+The guard reads the cnf with `yq`. A crontab with no `PATH` line runs its
+jobs with cron's `/usr/bin:/bin`, and yq is often in `/usr/local/bin`: on one
+box (the guard in root's crontab, no `PATH` line) `command -v yq` failed every
+minute from 2026-12-14 to 2026-12-17, so `shed_jobs` was never read, every
+`SHED` line said `<no job>` and the guard only cordoned.
+
+- The guard looks for yq on `PATH`, then in `CPU_GUARD_YQ_DIRS` (default
+  `/usr/local/bin /usr/bin /snap/bin $HOME/.local/bin $HOME/bin`), and runs
+  the one it finds. It covers every crontab (a user's or root's) with no
+  reinstall: the next tick of the new script finds it.
+- No yq anywhere: the `WARN yq is not installed` line names the PATH and the
+  dirs it looked in, every tick, and ONE note goes to the orchestrator (task
+  `cpu-guard-<box>`); the marker `$SPOOL_ROOT/.cpu-guard/no-yq` holds it to
+  one until yq is found, which removes the marker.
+
+Test: `cpu-guard.tst.sh` case 14, 2 assertions: under a cron PATH with no yq
+and yq only in a stand-in for `/usr/local/bin`, the `SHED` names the cnf's
+shed jobs; with no yq anywhere, two ticks give two WARN lines and one note.
+Against the script before SPL-8284: 2 FAIL (`<no job>`, no note).
 
 ## 5. A frozen holder is reclaimed past its cap (SPL-7576)
 

@@ -35,6 +35,10 @@
 #      shed job once when its lock's last start= is max_shed_s old or more (a
 #      SHED-OVERDUE line), else sheds it as before; 120 shed minutes run the
 #      agy sync 2 times at max 60 min, 0 times at max 0 (today's: no maximum)
+#  14. cron's PATH (/usr/bin:/bin, no /usr/local/bin; SPL-8284): yq only in
+#      a known install dir (CPU_GUARD_YQ_DIRS plays /usr/local/bin) is found,
+#      the cnf is read and the SHED names its shed_jobs; no yq anywhere: a
+#      WARN line and ONE note to the orchestrator, not one per tick
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -303,6 +307,25 @@ n="$(sustained 3600)"
 n="$(sustained 0)"
 [[ "$n" == 0 ]] && pass "13 sustained load, max_shed_s=0 (no maximum, today's): ran $n times" ||
   fail "13 sustained load at max 0: ran $n times, want 0"
+
+# --- 14: cron's PATH has no /usr/local/bin (SPL-8284) --------------------------
+# one box, 2026-12-14..17: root's crontab sets no PATH, cron's /usr/bin:/bin misses
+# /usr/local/bin/yq, so `command -v yq` failed every minute: no cnf, every
+# SHED '<no job>'. The cron PATH here holds only what the guard execs, no yq.
+cronp="$T/cronpath"; ulb="$T/ulb"; mkdir -p "$cronp" "$ulb" "$T/noyq"
+for b in bash mkdir mv rm sed tail; do r="$(command -v "$b")" && ln -sf "$r" "$cronp/$b"; done
+ln -sf "$(command -v yq)" "$ulb/yq"
+B=boxy; H=(CPU_GUARD_HIGH_PCT=80 PATH="$cronp" CPU_GUARD_YQ_DIRS="$ulb")
+tick $B 10 10 "${H[@]}" >/dev/null; out="$(tick $B 60 30 "${H[@]}")"
+[[ "$out" == *"SHED boxy us+sy 90% > 80% (env): job-a-cron.sh job-b-cron.sh skip"* && "$out" != *"yq is not installed"* ]] &&
+  pass "14 cron's PATH, yq only in a known install dir: the cnf is read, the SHED names its shed_jobs" ||
+  fail "14 cron's PATH: $out"
+B=boxz; H=(CPU_GUARD_HIGH_PCT=80 PATH="$cronp" CPU_GUARD_YQ_DIRS="$T/noyq")
+tick $B 10 10 "${H[@]}" >/dev/null; out="$(tick $B 20 10 "${H[@]}")"; out2="$(tick $B 20 10 "${H[@]}")"
+[[ "$out" == *"WARN yq is not installed"*"$T/noyq"* && "$out2" == *"WARN yq is not installed"* && "$(notes $B)" == 1 ]] &&
+  grep -q -- "--task cpu-guard-boxz .*yq" "$T/send.log" &&
+  pass "14 no yq anywhere: a WARN each tick, ONE note to the orchestrator" ||
+  fail "14 no yq: $out / $out2 / notes $(notes $B) (want 1)"
 
 [[ $fails -eq 0 ]] && echo "PASS: all cpu-guard.tst.sh assertions" || echo "FAIL: $fails cpu-guard.tst.sh assertion(s)"
 exit $((fails > 0))

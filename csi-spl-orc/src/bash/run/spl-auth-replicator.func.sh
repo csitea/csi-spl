@@ -52,7 +52,10 @@
 # @example ./run -a do_spl_auth_replicator
 # @example AUTH_REPLICA_FORCE=1 DRY_RUN=0 ./run -a do_spl_auth_replicator
 #------------------------------------------------------------------------------
-do_spl_auth_replicator() {
+do_spl_auth_replicator() { _arn_locked _ar_tick; }
+
+# _ar_tick: one replicator tick, under the Auth Replicator tick lock.
+_ar_tick() {
   local dry="${DRY_RUN:-1}" here st every last now d out rc fsha user sw
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   user="$(spl_auth_replica_agent_user 2>&1)" || { _ar_say "$user"; return 2; }

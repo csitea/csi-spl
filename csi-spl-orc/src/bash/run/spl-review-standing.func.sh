@@ -1,7 +1,7 @@
 #!/bin/bash
 #------------------------------------------------------------------------------
 # @description Standing reviewer seats and two parallel reviewers on high-risk
-# @description paths (spec 206 F11, SPL-8329; owner HUM-10, poll 66cf1766
+# @description paths (spec 206 F12, SPL-8329; owner HUM-10, poll 66cf1766
 # @description answer A: "Standing reviewer seats (one per box, keep their
 # @description lanes' re-reviews) AND two parallel reviewers for the
 # @description high-risk paths"). Two cnf switches, each on its own:
@@ -186,7 +186,7 @@ spl_review_scope_rule() {
 }
 
 spl_review_pair_section() {  # SLUG P2SLUG SHA
-  printf '\n## Pair: two parallel reviewers (spec 206 F11, high-risk paths)\n\n'
+  printf '\n## Pair: two parallel reviewers (spec 206 F12, high-risk paths)\n\n'
   spl_review_scope_rule; printf '\n'
   printf 'Pair: %s + %s on %s\n\n' "$1" "$2" "$3"
   printf 'Two seats review this same sha in parallel; GO needs both PASS. Send\n'
@@ -214,7 +214,7 @@ spl_review_standing_hand() {  # HOLDER SEAT SLUG BRIEF AUTHORS SHA
   local send="${SPAWN_QUEUE_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}" tsv earlier body rc=0
   tsv="$(spl_review_standing_tsv)"
   earlier="$(awk -F'\t' -v s="$2" -v a=" $5 " '$2 == s && $7 != "released" && index(a, " " $3 " ") { printf "%s%s (%s)", sep, $5, $4; sep = ", " }' "$tsv" 2>/dev/null)"
-  body="REVIEW ${3} (standing reviewer seat, spec 206 F11): FIRST RULE: review only within the issue's scope (owner HUM-10 msg 534dfb1e); a finding outside it is a note to its own lane, never a FAIL. Your brief for this round is ${4}; read it whole and review as it says. Author(s): ${5}. Head: ${6:-as the brief names it}."
+  body="REVIEW ${3} (standing reviewer seat, spec 206 F12): FIRST RULE: review only within the issue's scope (owner HUM-10 msg 534dfb1e); a finding outside it is a note to its own lane, never a FAIL. Your brief for this round is ${4}; read it whole and review as it says. Author(s): ${5}. Head: ${6:-as the brief names it}."
   [[ -z "$earlier" ]] || body+=" You reviewed these authors before: ${earlier}. This is a delta review: re-check each earlier finding first, then the commits since the sha you reviewed."
   body+=" Your review line names this exact head sha and its ran: part passes do_spl_review_line_check, as for any R7. Then mark it done: DRY_RUN=0 REVIEW_STANDING_CMD=done REVIEW_STANDING_SEAT=${2} REVIEW_STANDING_SLUG=${3} ./run -a do_spl_review_standing. Never /exit-clean on a verdict: a standing seat stays."
   bash "$send" --from "${1%@*}" --to "$2" --kind task --task "review-$3" --body "$body" >/dev/null 2>&1 || rc=$?
@@ -246,7 +246,7 @@ spl_review_standing_enqueue() {  # HOLDER CLASS TOPIC VENDOR SLUG KEY SUMMARY
 # dispatcher picked for the first.
 spl_review_pair_enqueue() {  # HOLDER ROW VENDOR P2SLUG SHA
   spl_review_standing_enqueue "$1" "$(jq -r '.class // "feature"' <<<"$2")" "$(jq -r '.topic // ""' <<<"$2")" \
-    "$3" "$4" "review-pair:$4:$5" "R7 pair seat (spec 206 F11, high-risk paths): $4 on ${5:0:12}"
+    "$3" "$4" "review-pair:$4:$5" "R7 pair seat (spec 206 F12, high-risk paths): $4 on ${5:0:12}"
 }
 
 # `up`: one standing seat for BOX, by VENDOR: its brief (the template) as
@@ -261,7 +261,7 @@ spl_review_standing_up() {  # HOLDER BOX VENDOR TOPIC
   mkdir -p "$dir" && sed -e "s/<BOX>/$2/g" -e "s/<TOPIC>/$4/g" "$tpl" | awk -v r="$(spl_review_scope_rule)" '$0 == "<SCOPE-RULE>" { print r; next } 1' >"$dir/$slug.md" && [[ -s "$dir/$slug.md" ]] ||
     { do_log "WARN the brief $dir/$slug.md was not written: not queued"; return 1; }
   spl_review_standing_enqueue "$1" feature "$4" "$3" "$slug" "review-standing:$2:$3" \
-    "Standing R7 review seat on $2 (spec 206 F11, SPL-8329)"
+    "Standing R7 review seat on $2 (spec 206 F12, SPL-8329)"
 }
 
 # The placer's hook for one logged review seat row (spl_spawn_place_launch).
@@ -357,7 +357,7 @@ spl_review_pair_merge() {  # HOLDER
     for a in ${authors//,/ }; do
       [[ "$a" == - ]] && continue
       bash "$send" --from "${1%@*}" --to "$a" --kind result --task "review-pair-$s1" \
-        --body "SEND-BACK ${sha} (two parallel reviewers, $s1 + $s2, merged; spec 206 F11): both verdicts are in; fix every finding of both, then READY again.
+        --body "SEND-BACK ${sha} (two parallel reviewers, $s1 + $s2, merged; spec 206 F12): both verdicts are in; fix every finding of both, then READY again.
 $lines" >/dev/null 2>&1 || rc=$?
     done
     (( rc == 0 )) && spl_review_pair_mark "$sha" "$s1" merged

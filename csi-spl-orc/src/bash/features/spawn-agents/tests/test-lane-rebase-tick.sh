@@ -99,6 +99,7 @@ hasnt "a branch of a lane that is not live is not reported" "review/c-093-old" "
 hasnt "a lane's own branch is not reported" "OVERLAP review/c-053-work" "$out"
 has "the overlap is noted to the lane" "--to c-050 --kind note --no-ask --body Other lanes' in-flight branches" "$(cat "$SENT")"
 has "the summary line" "lanes=4 rebased=1 skipped=2 conflicts=1 overlaps=1 median_behind=2 max_behind=2" "$out"
+hasnt "a lane with no pre-push pidfile prints no shell error" "No such file" "$out"
 
 eq "a minute later the tick does nothing" "" "$(LANE_REBASE_NOW=$((t0 + 60)) bash "$R" 2>&1)"
 

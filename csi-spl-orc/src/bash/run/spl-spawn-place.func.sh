@@ -44,6 +44,13 @@
 # @description      floor of the live lanes) are queued, the refactor blocker
 # @description      names the night instead, once per night, so the day's
 # @description      planner has rows ready at its start
+# @description   2p. PRIO-01 FIRST, AND ALONE (SPL-8310; owner HUM-10 2026-12-17)
+# @description      - while any row of the fleet at priority 1 is queued, held
+# @description      or not, every row below it holds (queued, out of the line,
+# @description      before every other hold; its .place.wait names the
+# @description      priority 1 rows), except the After: prerequisite of a
+# @description      priority 1 brief here (spl_spawn_place_p1_hold); the
+# @description      oldest priority 1 row is taken first, before a ci row
 # @description   3b. BANDS (SPL-1817) - a ci row (CI-red on trunk), wherever it
 # @description      stands in the queue and at any priority, is taken first
 # @description      when the placer can launch it; then a flagged head (urgent
@@ -382,24 +389,21 @@ spl_spawn_place_home_rows() {  # BY ROWS
     '[.[] | select((.state == "acked" and (.acked_by // "") == $by) or (.ask_id as $i | $m | index($i) != null))]' <<<"$2"
 }
 
-# The rows of this tick: every row for the holder, the home placer's own
-# (spl_spawn_place_home_rows) for HOME.
-spl_spawn_place_rows() {  # HOLDER [home]
-  local rows
-  rows="$(spl_spawn_q_rows)" || return 1
-  if [[ -n "${2:-}" ]]; then spl_spawn_place_home_rows "$1" "$rows"; else printf '%s' "$rows"; fi
-}
-
 # 1-8. One tick under the lock, as the holder HOLDER, or as the home placer
-# (HOME, spl_spawn_place_home_by) on its own rows with no holder-only step.
+# (HOME, spl_spawn_place_home_by) on its own rows (spl_spawn_place_home_rows)
+# with no holder-only step. ALL is every row of the fleet, for the PRIO-01
+# gate (spl_spawn_place_p1_hold): a priority-1 row on any box holds this
+# box's lower rows too.
 spl_spawn_place_tick() {  # HOLDER [home]
-  local holder="$1" home="${2:-}" rows head why
+  local holder="$1" home="${2:-}" all rows head why
   spl_ww_state
   [[ -n "$home" ]] || spl_spawn_group_feed "$holder"
-  rows="$(spl_spawn_place_rows "$holder" "$home")" || { do_log "WARN the hub did not answer: nothing placed this tick"; return 0; }
-  if [[ -z "$home" ]] && spl_spawn_place_stalled "$holder" "$rows"; then
-    rows="$(spl_spawn_q_rows)" || return 0
+  all="$(spl_spawn_q_rows)" || { do_log "WARN the hub did not answer: nothing placed this tick"; return 0; }
+  if [[ -z "$home" ]] && spl_spawn_place_stalled "$holder" "$all"; then
+    all="$(spl_spawn_q_rows)" || return 0
   fi
+  rows="$all"
+  [[ -z "$home" ]] || rows="$(spl_spawn_place_home_rows "$holder" "$all")"
   [[ -n "$home" ]] || spl_spawn_place_supply "$holder" "$rows"
   rows="$(spl_spawn_place_mark "$rows")"
   if [[ -z "$home" ]]; then
@@ -411,6 +415,7 @@ spl_spawn_place_tick() {  # HOLDER [home]
     do_log "INFO placing $(jq -r '[.[] | select(.state == "acked") | .ask_id[0:8]] | join(" ")' <<<"$rows"): one at a time, $(jq '[.[] | select(.state == "queued")] | length' <<<"$rows") queued"
     return 0
   fi
+  rows="$(spl_spawn_place_p1_hold "$all" "$rows")"
   rows="$(spl_spawn_place_paused_hold "$rows")"
   rows="$(spl_spawn_place_work_window_hold "$rows")"
   rows="$(spl_spawn_place_agy_hold "$rows")"
@@ -469,6 +474,35 @@ spl_spawn_place_mark() {  # ROWS
   jq -c --argjson l "$(spl_spawn_place_json_ids "${launchable[@]}")" --argjson h "$(spl_spawn_place_json_ids "${handed[@]}")" \
     --argjson k "$(spl_spawn_place_json_ids "${blockers[@]}")" \
     '[.[] | .ask_id as $i | . + {_l: ($l | index($i) != null), _h: ($h | index($i) != null), _k: ($k | index($i) != null)}]' <<<"$1"
+}
+
+# PRIO-01 FIRST, AND ALONE (SPL-8310; owner HUM-10, 2026-12-17: "DO NOT
+# ENTER INTO THE QUEUE live anything which is not 1 IF THERE ARE PRIO-01 Not
+# started", "this is what bypassing means"). While ALL (the fleet's rows,
+# every box) holds a queued priority-1 row, held or not, every queued row of
+# MARKED ROWS below priority 1 HOLDS: queued at its place, out of the tick's
+# line before every other hold, so no ci, flag (feature+bypass included),
+# blocker, review-seat or band pick and no hand-off takes it. Its .place.wait
+# line names the priority-1 rows ahead of it, one INFO line a tick. A
+# prerequisite their briefs name (After:) is not held (spl_spawn_q_p1_r).
+# Before, the rule was text only: 2 priority-1 rows held by their After:
+# lines waited 2 days while priority 2, 3 and 5 lanes were placed past them.
+spl_spawn_place_p1_hold() {  # ALL MARKED_ROWS
+  local id row ahead held=()
+  if ! spl_spawn_q_p1_r "$1"; then
+    spl_spawn_place_wait_keep held "" "^PRIO-01 first: "
+    printf '%s' "$2"; return 0
+  fi
+  ahead="$REPLY"
+  while IFS=$'\t' read -r id row; do
+    spl_spawn_q_p1_holds "$row" || continue
+    held+=("$id")
+    spl_spawn_place_wait "$id" "PRIO-01 first: priority-1 row(s) not started: $ahead (SPL-8310)"
+  done < <(jq -r '.[] | select(.state == "queued" and (.priority // 3) != 1) | "\(.ask_id)\t\(tojson)"' <<<"$2")
+  spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "^PRIO-01 first: "
+  (( ${#held[@]} == 0 )) ||
+    do_log "INFO PRIO-01 first (SPL-8310): ${#held[@]} row(s) below priority 1 hold ($(printf '%s\n' "${held[@]}" | cut -c1-8 | paste -sd' ')): priority-1 row(s) not started: $ahead" >&2
+  jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" '[.[] | select(.ask_id as $i | $h | index($i) | not)]' <<<"$2"
 }
 
 # The arguments as a JSON array of strings.
@@ -616,9 +650,11 @@ spl_spawn_place_dispatch() {
   return 0
 }
 
-# 3b. The row the bands pick: a ci row, wherever it stands (the first queued
+# 3b. The row the bands pick: the oldest priority 1 row of ROWS (its own or
+# its discussion's, SPL-5524; oldest first and before a ci row, SPL-8310),
+# a ci row, wherever it stands (the first queued
 # one of ROWS by position the placer can launch, SPL-1817), HEAD when it is ci
-# or flagged, at priority 1 (its own or its discussion's, SPL-5524) or dragged
+# or flagged or dragged
 # (a rank_by, spec 153 3.22.8), a blocker (its brief's `Blocker: <why>`,
 # _k, SPL-7709: "it gets prioritized") next, a review seat on the owner's
 # review-seat GO next, or HEAD when the share cannot be read (the hub's order holds). The hub
@@ -628,6 +664,12 @@ spl_spawn_place_dispatch() {
 # SPL-4156). HOLDER is the placer's holder, for the bypass log.
 spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
   local share pick
+  pick="$(jq -c '[.[] | select(.state == "queued" and (.priority // 3) == 1)] | sort_by(.enqueued_at // "", .position // 0) | .[0] // empty' <<<"$2")"
+  if [[ -n "$pick" ]]; then
+    do_log "INFO priority 1 head: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "") \(.placement // ""))"' <<<"$pick") is placed first, ahead of the bands (SPL-5524); the oldest priority 1 row, before any ci row (SPL-8310)" >&2
+    spl_spawn_place_bypass_note "prio1:$(jq -r '.priority_by // ""' <<<"$pick")" "$pick" "${3:-}"
+    printf '%s' "$pick"; return 0
+  fi
   pick="$(jq -c '[.[] | select(.state == "queued" and (.class // "") == "ci" and ._l != false)] | sort_by(.position) | .[0] // empty' <<<"$2")"
   if [[ -n "$pick" ]]; then
     [[ "$(jq -r .ask_id <<<"$pick")" == "$(jq -r .ask_id <<<"$1")" ]] ||
@@ -635,11 +677,6 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
     printf '%s' "$pick"; return 0
   fi
   if jq -e '(.class // "") == "ci" or (.flag // "") != ""' >/dev/null <<<"$1"; then printf '%s' "$1"; return 0; fi
-  if jq -e '(.priority // 3) == 1' >/dev/null <<<"$1"; then
-    do_log "INFO priority 1 head: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "") \(.placement // ""))"' <<<"$1") is placed first, ahead of the bands (SPL-5524)" >&2
-    spl_spawn_place_bypass_note "prio1:$(jq -r '.priority_by // ""' <<<"$1")" "$1" "${3:-}"
-    printf '%s' "$1"; return 0
-  fi
   if jq -e '(.rank_by // "") != ""' >/dev/null <<<"$1"; then
     do_log "INFO dragged head: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "") \(.placement // ""), dragged by \(.rank_by))"' <<<"$1") is placed first, ahead of the bands (spec 153 3.22.8)" >&2
     spl_spawn_place_bypass_note "drag:$(jq -r '.rank_by' <<<"$1")" "$1" "${3:-}"

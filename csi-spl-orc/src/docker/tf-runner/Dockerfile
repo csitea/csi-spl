@@ -119,12 +119,14 @@ RUN tfswitch --version
 # STOP  ::: install terraform and tfswitch
 
 # START ::: install Node.js 20 + firebase-tools (for csi-spl-orc deploy actions)
+# firebase-tools is pinned to major 13, as every other deploy path is: @latest
+# turned v16 on 2026-12-17, which refuses Node 20 and broke every image build.
 # Used by `do_deploy_static_site` in csi-spl-orc — runs `firebase deploy` against
 # the env's Firebase Hosting site. Container runs in GitHub Actions for CI deploys.
 RUN curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
   && apt-get install -y --no-install-recommends nodejs \
   && rm -rf /var/lib/apt/lists/*
-RUN npm install -g firebase-tools@latest \
+RUN npm install -g firebase-tools@13 \
   && firebase --version
 # STOP  ::: install Node.js 20 + firebase-tools
 

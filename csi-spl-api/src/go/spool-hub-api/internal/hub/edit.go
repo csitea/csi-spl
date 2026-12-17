@@ -312,6 +312,8 @@ func (s *Server) fanoutEdited(ctx context.Context, tenant string, m store.Editab
 	}
 	s.mu.Unlock()
 	targets = s.dropHiddenConns(ctx, tenant, m.MsgID, targets) // specs/077 T016
+	// SPL-8295 R7 W2: the frame carries the message's text
+	targets = s.dropSystemFenced(ctx, tenant, targets)
 	if len(targets) == 0 {
 		return
 	}

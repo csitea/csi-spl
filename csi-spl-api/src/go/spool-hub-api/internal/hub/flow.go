@@ -249,6 +249,7 @@ func (s *Server) fanoutFlow(ctx context.Context, row store.Message) {
 		return
 	}
 	socks := s.flowSockets(row.TenantID, row.FromID, row.TypedBy)
+	s.dropSystemFencedFlow(ctx, row.TenantID, socks) // SPL-8295 R7 W2: the event carries the line's text
 	if len(socks) == 0 {
 		return
 	}

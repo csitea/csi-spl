@@ -469,6 +469,8 @@ func (s *Server) fanoutMove(ctx context.Context, tenant string, from, to store.E
 	}
 	s.mu.Unlock()
 	targets = s.dropHiddenConns(ctx, tenant, from.MsgID, targets) // specs/077 T016
+	// SPL-8295 R7 W2: the frame carries the message's text
+	targets = s.dropSystemFenced(ctx, tenant, targets)
 	if len(targets) == 0 {
 		return
 	}

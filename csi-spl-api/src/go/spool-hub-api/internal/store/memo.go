@@ -70,6 +70,16 @@ func WithMemo(ctx context.Context) context.Context {
 	return context.WithValue(ctx, memoKey{}, &memo{roles: map[[2]string]memoRole{}})
 }
 
+// WithoutMemo returns ctx carrying no request memo, so its membership reads
+// skip the memo and the door cache and go to the store (SPL-8295 R7 W1: a
+// system socket's seat check must see an operator's SQL demotion at once).
+func WithoutMemo(ctx context.Context) context.Context {
+	if memoFrom(ctx) == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, memoKey{}, (*memo)(nil))
+}
+
 func memoFrom(ctx context.Context) *memo {
 	m, _ := ctx.Value(memoKey{}).(*memo)
 	return m

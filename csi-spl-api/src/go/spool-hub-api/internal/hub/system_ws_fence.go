@@ -14,8 +14,8 @@ import (
 // once, at its open: a demoted admin kept receiving the topic's messages
 // until the socket's max life (5 min). A role change made by the store or an
 // operator's shell action closes no socket, so the socket checks itself: on
-// every message fanned out to it, and every systemRecheck for the other
-// frames (edits, reactions, flow).
+// every frame that carries a message's text (message, flow, edit, merge,
+// move), and every systemRecheck for the others (reactions, presence).
 
 // systemRecheck is how often an open system socket re-reads its seat.
 const systemRecheck = 15 * time.Second
@@ -34,7 +34,9 @@ func (s *Server) systemSeatGone(ctx context.Context, c *wuiConn) bool {
 	if c.member == "" { // the door-off rig only; a live system socket always has a member
 		return s.o.ViewDoor != ViewDoorOff
 	}
-	_, err := s.access(ctx, c.member, c.tenant)
+	// no memo: a frame's memo answers from the 5 s door cache, which an
+	// operator's SQL demotion or another hub instance's write never clears
+	_, err := s.access(store.WithoutMemo(ctx), c.member, c.tenant)
 	return err != nil
 }
 
@@ -82,4 +84,19 @@ func (s *Server) dropSystemFenced(ctx context.Context, tenant string, targets []
 		kept = append(kept, c)
 	}
 	return kept
+}
+
+// dropSystemFencedFlow is dropSystemFenced for fanoutFlow's member -> sockets
+// map: a flow event carries the new line's text (SPL-8295 R7 W2).
+func (s *Server) dropSystemFencedFlow(ctx context.Context, tenant string, socks map[string][]*wuiConn) {
+	if tenant != store.SystemTenant {
+		return
+	}
+	for m, cs := range socks {
+		if kept := s.dropSystemFenced(ctx, tenant, cs); len(kept) > 0 {
+			socks[m] = kept
+		} else {
+			delete(socks, m)
+		}
+	}
 }

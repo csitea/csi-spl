@@ -21,8 +21,14 @@
 #   5. RED: a moved ref (a forced push over 000001) -> refused by the hook;
 #      a malformed entry (not empty-tree) and a misnamed ref -> refused
 #   6. show lists the queued entries; release is a dry run unless DRY_RUN=0,
-#      writes 000001-done through the hook, show drops it; a hand delete of
-#      an entry passes (it lands nothing)
+#      writes 000001-done through the hook, show drops it
+#   7. RED (SPL-8288): a delete is refused unless it is the land step's prune:
+#      7a a hand delete of a queued entry; 7b of a released pair under 24 h
+#      old; 7c of a release alone; 7d of an old released pair with no live
+#      holder here; then the prune (on release, holder live) deletes the old
+#      pair 000002 through the real hook; 7e a reused number (000002 again,
+#      a valid GO'd entry) is refused; 7f an old released top entry is kept
+#      by the prune and its hand delete refused
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -183,8 +189,43 @@ out="$(q lane-a LAND_QUEUE_CMD=release LAND_QUEUE_SEQ=000001 DRY_RUN=0)"
 has "6. release writes 000001-done" "OK released land queue entry 000001 (hand)" "$out"
 remote_has refs/land-queue/000001-done && pass "6. 000001-done is on the origin (through the real hook)" || fail "6. no 000001-done on the origin"
 lacks "6. show drops a released entry" "land queue 000001" "$(q lane-a)"
-out="$(handpush lane-a ":refs/land-queue/000003")"; rc=$?
-[[ "$rc" == 0 ]] && ! remote_has refs/land-queue/000003 && pass "6. a hand delete of an entry passes" || fail "6. the delete was refused: $out"
+remote_has refs/land-queue/000001 && pass "6. a fresh released pair is kept by the release's prune" || fail "6. 000001 was pruned under 24 h"
+
+# 7. RED: a delete is the land step's prune only. delete <label> <refspec>... -> refused, nothing removed
+deleted() {
+  local label="$1" rc; shift
+  out="$(git -C "$T/lane-a" push -q origin "$@" 2>&1)"; rc=$?
+  has "$label: refused" "land-queue: REFUSED" "$out"
+  [[ "$rc" != 0 ]] && pass "$label: the push failed (rc $rc)" || fail "$label: the push passed"
+  for r in "$@"; do remote_has "refs/land-queue/${r#:refs/land-queue/}" || fail "$label: ${r#:} left the origin"; done
+}
+deleted "7a. a hand delete of the queued entry 000003" ":refs/land-queue/000003"
+has "7a. the reason" "a delete is only the land step's prune" "$out"
+deleted "7b. a hand delete of the released pair 000001, under 24 h old" ":refs/land-queue/000001" ":refs/land-queue/000001-done"
+has "7b. the reason" "000001 was released under 24 h ago" "$out"
+OLD=$(( $(date +%s) - 90000 ))
+lease c-003 999
+out="$(q lane-a LAND_QUEUE_CMD=release LAND_QUEUE_SEQ=000002 DRY_RUN=0 LAND_QUEUE_NOW="$OLD")"
+has "7. 000002 released 25 h ago (holder stale: no prune)" "OK released land queue entry 000002 (hand)" "$out"
+remote_has refs/land-queue/000002 && pass "7. with no live holder here the release prunes nothing" || fail "7. 000002 was pruned with no live holder"
+deleted "7c. a hand delete of the old release 000002-done alone" ":refs/land-queue/000002-done"
+has "7c. the reason" "delete 000002 and 000002-done together" "$out"
+deleted "7d. a hand delete of the old pair 000002 with no live holder here" ":refs/land-queue/000002" ":refs/land-queue/000002-done"
+has "7d. the reason" "only the land step on the holder's box prunes" "$out"
+lease c-003
+out="$(SNIPPET='cd "$WT" && _spl_land_queue_prune "$WT" origin' in_orc WT="$T/lane-a" SPOOL_ROOT="$SR" SPOOL_BOX_TAG="$BX" SPL_PREPUSH_LOG_DIR="$T/pplog" 2>&1)"
+has "7. the prune deletes the old released pair 000002" "OK pruned land queue pair 000002" "$out"
+! remote_has refs/land-queue/000002 && ! remote_has refs/land-queue/000002-done && pass "7. 000002 and its release left the origin (through the real hook)" || fail "7. the prune left 000002 on the origin"
+grep -q "LAND-QUEUE .*refs/land-queue/000002: the land step's prune of the released pair 000002" "$T/pplog/pre-push.log" && pass "7. the hook logged the prune" || fail "7. no prune line in the hook log"
+remote_has refs/land-queue/000001 && remote_has refs/land-queue/000003 && pass "7. the prune left the fresh pair and the queued top" || fail "7. the prune took too much"
+out="$(handpush lane-c "$EC:refs/land-queue/000002")"
+has "7e. a reused number (000002 again) -> refused" "REFUSED refs/land-queue/000002: 000002 is not above the top entry 000003 on origin" "$out"
+remote_has refs/land-queue/000002 && fail "7e. 000002 came back" || pass "7e. 000002 stays gone"
+out="$(q lane-a LAND_QUEUE_CMD=release LAND_QUEUE_SEQ=000003 DRY_RUN=0 LAND_QUEUE_NOW="$OLD")"
+has "7f. the top 000003 released 25 h ago" "OK released land queue entry 000003 (hand)" "$out"
+remote_has refs/land-queue/000003 && pass "7f. the prune keeps the top entry" || fail "7f. the prune deleted the top entry"
+deleted "7f. a hand delete of the old top pair 000003" ":refs/land-queue/000003" ":refs/land-queue/000003-done"
+has "7f. the reason" "000003 is the top entry" "$out"
 
 echo "spl-land-queue: $fails failure(s)"
 [[ "$fails" == 0 ]]

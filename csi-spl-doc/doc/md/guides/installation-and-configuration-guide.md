@@ -267,6 +267,20 @@ cd /opt/csi/csi-spl/csi-spl-orc && ./run -a do_provision_spool_root
 bash /opt/csi/csi-spl/csi-spl-orc/src/bash/features/spawn-agents/scripts/box-config.sh SPOOL_AGENT_USER=<AGENT_USER> SPOOL_DESK_BOX=<BOX> SPOOL_BOX_TAG=<BOX> SPOOL_FLEET_ENV=prd SPOOL_FLEET_TENANT=<TENANT>
 ```
 
+<a id="ws-doc-633635ca-aacf-46b0-a387-9f5181929a42"></a>
+## 6.4 Limits for this box
+
+The fleet's defaults were measured on a box with 64 GB of RAM and 16 CPUs. On a smaller box, or one that may not use all its CPUs, set these keys in `<spool root>/box.env` before the first lane is placed:
+
+| key | default | set it when |
+|---|---|---|
+| `SPOOL_BOX_GATE_SLOTS` | cnf `env.prepush` | the box has less RAM: each pre-push gate took up to 4.7 GB, and 12.2 GB with page cache (n=1). On a 32 GB box start with 3 or fewer |
+| `SPOOL_LANE_MEM_HIGH`, `SPOOL_LANE_MEM_MAX`, `SPOOL_LANE_MEM_SWAP_MAX` | 8G, 12G, 2G | one lane may not take that much of this box. Over HIGH a lane is slowed down, over MAX it is killed |
+| `SPOOL_LANE_MEM_FLEET_MAX` | 85% | all lanes together must leave more of the box free |
+| `SPOOL_BOX_CPU_HIGH_PCT` | cnf `env.box.cpu_guard` | the box needs its own load limit. It counts all CPUs of the machine, also those the fleet may not use: with a cap of 25 of 32 CPUs, 80% of the cap is 62 |
+
+A memory limit applies only to lanes started or restored after the change. The details: spec 071 section 11 (memory), [pre-push-gate.md](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/doc/md/pre-push-gate.md) (gate slots), DevOps guide, "The CPU guard".
+
 <a id="ws-doc-a7b57f85-04fc-4de9-9a8d-ed1d9afe384c"></a>
 # 7 The agent harness
 
@@ -464,6 +478,16 @@ cd /opt/csi/csi-spl/csi-spl-orc && ENV=prd TENANT_ID=<TENANT> DESK_AGENT=c-001 D
 tmux new -A -s main
 ```
 
+Start the tmux server from the boot cron or from the owner's own login, **never from inside an agent's window**. A process stays in the memory group of the process that started it: a server started by a lane sits under that lane's memory limit (8 GB by default), and so can every agent window opened in it. When the limit is reached, all of them stall while the box still has free memory.
+
+Check it after every start of the server:
+
+```bash
+P=$(sudo -u <OWNER_USER> tmux -S /tmp/tmux-$(id -u <OWNER_USER>)/default display-message -p '#{pid}'); cat /proc/$P/cgroup
+```
+
+Good: `cron.service`, a login session or a scope of its own. Wrong: a path with `spl-lane-`. Then see the Operations and Maintenance Guide, "The box is slow: memory or CPU".
+
 <a id="ws-doc-75841a5c-3bd6-45e7-9e84-d6f9a0e92ceb"></a>
 ## 10.3 The first orchestrator
 
@@ -599,6 +623,29 @@ When something else already listens on the satellite's `127.0.0.1:2222`, every f
 cd /opt/csi/csi-spl-desk-cron/csi-spl-orc && REVERSE_TUNNEL_FROM_BOX=<THIS_BOX> TUNNEL_LOGIN_USER=<TUNNEL_LOGIN> DRY_RUN=0 ./run -a do_clear_reverse_tunnel_listener
 ```
 
+<a id="ws-doc-1b61eb8b-0c45-4cdb-9517-9dd913517da4"></a>
+### 12.4.6 Give satellite users a full shell on this box
+
+The forced command of 12.4.1 lets the satellite's agent run two verbs only. When the owner wants a real shell on this box from the satellite (SPL-8170, owner t1 65548771: "ssh from the sat box to it", "my key and the agents' key on sat"), a second action grants it to named satellite users, on the same tunnel. A box that has a tunnel to the satellite already (12.4.2) uses its own port: give each box its own, e.g. `TO_BOX=sat REVERSE_TUNNEL_PORT=2223 DRY_RUN=0 ./run -a do_setup_reverse_tunnel`, after checking with `ss -ltn` on the satellite that the port is free.
+
+On this box, from the main checkout, as a user who may sudo to the local users named:
+
+```bash
+cd /opt/csi/csi-spl/csi-spl-orc && PEER_SHELL_USERS="<AGENT_USER> <OWNER_USER>" SHELL_GRANT_LOCAL_USERS="<AGENT_USER> <OWNER_USER>" DRY_RUN=0 ./run -a do_box_peer_shell_grant
+```
+
+For each satellite user it makes (on the satellite, if missing) the key `~/.ssh/id_ed25519_spl_shell_<this box>` and a `Host <this box>-shell` block (`127.0.0.1:<tunnel port>`), and puts the public key in the `authorized_keys` of each local user as one plain line tagged ` spl-sat-shell:<user>`: no forced command, no `restrict`. A backup is written first, every other line is kept, and a re-run changes nothing. The port is the one recorded for the tunnel. When this box cannot ssh to the satellite, hand it the public keys as `<user>.pub` files in `PEER_SHELL_KEYS_DIR`.
+
+From the satellite, as either user:
+
+```bash
+ssh <THIS_BOX>-shell hostname
+```
+
+After a reboot of either box nothing has to be run: this box's cron starts the tunnel again within a minute (the `box-cron:reverse-tunnel` row, which needs `tunnel` in `BOX_CRONS_ROLES` of this box's `box.env`, 9.3), `cron` and `ssh` are enabled at boot on both boxes (`systemctl is-enabled cron ssh`), and the keys and the satellite's keep-alive drop-in (12.4.4) are files on disk.
+
+To undo: `PEER_SHELL_CMD=revoke` with the same users drops the tagged lines, and `REVERSE_TUNNEL_CMD=stop TO_BOX=sat DRY_RUN=0 ./run -a do_setup_reverse_tunnel` stops the tunnel and drops its record.
+
 <a id="ws-doc-5aa6022c-a6da-43d0-b6cb-30e9981a9ba0"></a>
 # 13 First boot checks
 
@@ -708,6 +755,11 @@ The box restart, spawn-remote, watchdog, /tmp sweep and disk headroom crons (9.4
 ## 14.8 Tenant root keys
 
 The workspace root keys are held only out of band; no action lists which workspaces a new box must be seated in or checks that a key for each is at hand.
+
+<a id="ws-doc-b8ac1446-177f-4d73-8f48-76e02594e190"></a>
+## 14.9 The memory group of the tmux server
+
+On 2026-12-16 a lane restarted the tmux server of one box, and on 2026-12-17 the whole box stalled for about 25 minutes under that lane's memory limit. Nothing stops this yet: the boot script starts the server in the group of whoever calls it. Candidate: the script always starts the server in a scope of its own.
 
 <a id="ws-doc-2e24ed73-fa64-4c45-b786-e3ba83515e76"></a>
 # 15 Gmail access from Claude through the claude.ai connector
@@ -1206,3 +1258,161 @@ Stop the local dev stack and pass `--purge` (`docker compose --profile dev down 
 ```bash
 cd /Users/<OWNER_USER>/opt/csi/csi-spl && ./run -a do_dev_mode_down --purge
 ```
+
+<a id="ws-doc-d1036591-1a0a-4755-aebd-36a766c8b002"></a>
+# 18 Add a box to the cluster
+
+How to add one more box to a fleet that is already running. The build steps are the ones of sections 3 to 10; this chapter gives their order, what is different when the fleet is live, and ends with the checklist (18.6) that says whether the box is a full member.
+
+A box can be a member at two levels:
+
+| level | what it does | what it needs |
+|---|---|---|
+| **worker box** | runs agent lanes that the dispatcher places on it | checklist part A |
+| **full box** | a worker box that can also hold the orchestrator and dispatcher roles for the whole fleet, alone, when the other boxes are down | parts A and B |
+
+A box that is switched off or suspended every day can be a worker box. It is not a full box, whatever software it runs: see 18.5.
+
+This order has not been drilled end to end on an empty box. Report a step that does not work as written, and fix it here.
+
+<a id="ws-doc-c5508942-9d53-4199-be30-a26b8fbf9b8e"></a>
+## 18.1 Before you start
+
+| item | rule |
+|---|---|
+| a box id, `<BOX>` | new in the fleet and never reused: two machines with one id push each other off the hub in a loop. Type it the same everywhere |
+| the OS | Debian 13 (trixie). An older release is not the tested base |
+| a way to seat the box | a one-use join token (Workspace settings -> Agents -> Join tokens; box joining must be on for the workspace), or the workspace root key on a box that already holds it. Never copy a root key to the new box |
+| the credentials of section 5 | handed over out of band, never in a topic. The prd service-account key is needed on every box: `do_spl_box_deploy` (18.3) refuses to install without it. The dev key is needed on a full box, and on a worker box whose lanes touch dev |
+| the owner's go | for every root change on the box (one per OS baseline file) and for its place in the role ranking |
+
+<a id="ws-doc-8af092e2-bfe0-40bb-9f19-29472c59618b"></a>
+## 18.2 Build the box
+
+Do the steps in this order. Each one is described in the section named; run its check before the next.
+
+| step | section | done when |
+|---|---|---|
+| 1. packages, Go, Node, pnpm, the Google Cloud CLI | 3.1 to 3.3 | Go and Node are at the versions that `go.mod` and `csi-spl-wui/package.json` ask for |
+| 2. the two users, their groups, sudo and linger | 3.4 | the agent user can act as the box user, and back |
+| 3. the checkout, the identity, the developer guide | 4 | a main checkout on `master`, clean |
+| 4. the keys and the GitHub token | 5 | modes are 0600, and the token is this box's own |
+| 5. the spool root and `box.env` | 6 | `SPOOL_DESK_BOX` and `SPOOL_BOX_TAG` are both `<BOX>` |
+| 6. the OS baseline | [box-os-baseline.md](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/doc/md/box-os-baseline.md) | `do_box_os_drift` exits 0 |
+| 7. the agent harness and each vendor's login | 7 | every vendor this box will run answers a prompt |
+| 8. the scanners of the pre-push gate | below | the gate runs on this box |
+
+The scanners are installed per user, as the agent user, at the versions CI pins:
+
+```bash
+cd /opt/csi/csi-spl/csi-spl-iac && ./run -a do_install_lint_tools
+```
+
+<a id="ws-doc-03390d97-8477-4ee2-a180-7f168805e9e5"></a>
+## 18.3 Join the hub
+
+Pin the box once per workspace, then seat its agents. With a join token, read it into `SPOOL_JOIN_TOKEN` without echoing it, so that it is in no shell history. Without that variable the action only checks the pin and does not join:
+
+```bash
+read -rs SPOOL_JOIN_TOKEN && export SPOOL_JOIN_TOKEN
+cd /opt/csi/csi-spl/csi-spl-orc && ENV=prd TENANT_ID=<TENANT> DESK_BOX=<BOX> DRY_RUN=0 ./run -a do_spl_desk_pin
+unset SPOOL_JOIN_TOKEN
+```
+
+With the root key instead, it takes three runs. First on the new box, the same command with no token: it makes the box key, prints the public key and exits 3 (not pinned yet). Then on the box that holds the root key:
+
+```bash
+cd /opt/csi/csi-spl/csi-spl-orc && ENV=prd TENANT_ID=<TENANT> DESK_BOX=<BOX> BOX_PUBKEY=<public key> ROOT_KEY_JSON=<root key file> DRY_RUN=0 ./run -a do_spl_desk_pin
+```
+
+Last, the first command again on the new box: it now finds the pin. Then seat the role seats and install the server side (9.2, 9.4, 10.1):
+
+```bash
+cd /opt/csi/csi-spl/csi-spl-orc && ENV=prd TENANT_ID=<TENANT> DESK_BOX=<BOX> DESK_AGENT=c-001 DRY_RUN=0 ./run -a do_spl_desk_up
+cd /opt/csi/csi-spl/csi-spl-orc && ENV=prd BOX_DEPLOY_CMD=install DRY_RUN=0 ./run -a do_spl_box_deploy
+```
+
+`pin_conflict` means that the id is already pinned to another key: choose a new id, do not force it.
+
+<a id="ws-doc-bed6844e-4aef-451b-bcf1-72ab14cccdc8"></a>
+## 18.4 Join the fleet
+
+1. **The fleet file.** Write `<spool root>/dispatch/lease.conf`. Every box needs it, a worker box too: the ranking, `do_spl_box_pick` and the load report all read the fleet name from it. Name the other boxes first. This writes that one file and starts nothing:
+
+```bash
+cd /opt/csi/csi-spl/csi-spl-orc && ENV=prd DISPATCH_STEPS=2 DISPATCH_FLEET=main DISPATCH_MACHINE=<BOX> DISPATCH_PRIORITY=<BOX_1>,<BOX_2>,<BOX> DISPATCH_LEASE_TENANT=<TENANT> DRY_RUN=0 ./run -a do_spl_dispatch_setup
+```
+
+A box that will hold a role then runs the whole setup of 10.4, without `DISPATCH_STEPS`.
+2. **Ranking.** Put the box at the END of the role ranking first. Write the same ranking on EVERY box: while two boxes disagree, the role moves back and forth between them. It is a dry run until `APPLY=1`:
+
+```bash
+cd /opt/csi/csi-spl/csi-spl-orc && LEASE_RANK=<BOX_1>,<BOX_2>,<BOX> ./run -a do_spl_lease_rank
+```
+
+3. **Load band.** The admin sets how much of the box the fleet may use (`do_spl_hub_box_band`). Until then it gets the fleet's default band.
+4. **First lane.** Look at what the dispatcher sees, then place one small lane on the box and follow it until it has landed:
+
+```bash
+cd /opt/csi/csi-spl/csi-spl-orc && ./run -a do_spl_box_pick
+```
+
+5. **Failover drill.** Move the box up the ranking only after it has held both roles in a drill with the other boxes drained, and has handed them back.
+
+To take the box out again: `./run -a do_spl_box_leave` hands its roles over and stops new lanes; `./run -a do_spl_box_join` brings it back. Both act at once, unlike most actions: put `DRY_RUN=1` in front to see the plan first.
+
+<a id="ws-doc-69878425-c159-434a-aad3-0f27ae009441"></a>
+## 18.5 A laptop or a home box
+
+- List the box in `LEASE_INTERMITTENT` in `lease.conf`. It then never takes a role back by rank, only when the role is empty or its holder is silent.
+- Keep it awake on AC power with `do_box_sleep_policy` ([box-sleep-policy.md](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/doc/md/box-sleep-policy.md)). Closing the lid still suspends it.
+- The other boxes must be able to carry every role without it.
+- A member's own laptop follows another path, with its own installer and hours: [laptop-box.md](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/doc/help/laptop-box.md).
+
+To make such a machine a full box, it must first stay on: mains power, no suspend, a wired or otherwise stable network, and nobody's daily desktop on it.
+
+<a id="ws-doc-4c97ac80-f0c9-40ce-b2bf-e48973dcd6c8"></a>
+## 18.6 Checklist: is the box a full member
+
+The box is a member only when every row of its level is true, each one checked by running its command, not from memory. Write met, not met or unchecked for each row: an unchecked row is not met. Run the `orc` commands in `csi-spl-orc`, the `iac` ones in `csi-spl-iac`, from the main checkout. Run them as the user whose crontab and desks they read: `<OWNER_USER>`, or on a box where `box.env` names a `SPOOL_DESK_USER`, that user for A10, A13, A14, A15, B7 and B8.
+
+**Part A: worker box**
+
+| | must be true | check | passes when |
+|---|---|---|---|
+| ☐ A1 | Debian 13 | `cat /etc/debian_version` | 13.x |
+| ☐ A2 | the two users exist and can act as each other | as `<OWNER_USER>`: `sudo -n -u <AGENT_USER> true && echo ok`; as `<AGENT_USER>`: `sudo -n -u <OWNER_USER> true && echo ok` | `ok` both times |
+| ☐ A3 | Go and Node match the repo | `go version`, `node -v`, `pnpm -v` | not older than `go.mod` and `package.json` ask for |
+| ☐ A4 | the box's packages match the manifest | iac `BOX_CLASS=<pc or satellite> ./run -a do_box_pkg_drift` | no `MISSING-FROM-BOX` line that a lane needs |
+| ☐ A5 | the OS baseline is applied | iac `BOX_CLASS=<pc or satellite> ./run -a do_box_os_drift` | exit 0 |
+| ☐ A6 | the seat security checks pass (`/proc`, ptrace, core dumps, swap) | orc `./run -a do_spl_box_seat_check` | every row `pass` |
+| ☐ A7 | the box has its own fine-grained GitHub token | iac `./run -a do_gh_box_token_check` | exit 0 |
+| ☐ A8 | the pre-push gate can run | iac `PRE_PUSH_MODE=full PRE_PUSH_TIER=full ./run -a do_check_pre_push_lint` | exit 0 and no scanner is missing. It scans the whole repo, so it is heavy. Without these two variables a clean checkout runs no part and passes; the migration part runs only when a migration differs from `origin/master` |
+| ☐ A9 | `box.env` names this box | `grep -E 'SPOOL_(DESK_BOX\|BOX_TAG)=' <spool root>/box.env` | both are `<BOX>` |
+| ☐ A10 | every desk of the box is connected | orc `ENV=prd TENANT_ID=<TENANT> DESK_AGENT=c-001 DESK_BOX=<BOX> PROBE_PW_FILE=<member password file> ./run -a do_spl_desk_check` | `verdict ok`, for each workspace |
+| ☐ A11 | the server side is complete | orc `ENV=prd BOX_DEPLOY_CMD=check ./run -a do_spl_box_deploy` | no `PREREQ ... missing`, every pool row running |
+| ☐ A12 | the box crons are installed | orc `BOX_CRONS_ACTION=check ./run -a do_install_box_crons` | no `MISSING` line |
+| ☐ A13 | the crons of 9.4, the beat and the load sample are installed | `crontab -l \| grep -o '# csi-spl:[a-z0-9:-]*$'` as both users | each tag of 9.4, `rel-box-beat` and `box-stats`, in one of the two crontabs |
+| ☐ A14 | the dispatcher sees the box, its beat and its load | orc `./run -a do_spl_box_pick` | a `BOX <BOX>` line with its band, not degraded |
+| ☐ A15 | the box's load sample reaches the hub (the beat is A14) | orc `BOX=<BOX> SINCE=90m ./run -a do_report_box_stats` | a row for the current UTC hour with N of 1 or more |
+| ☐ A16 | there is disk space | `df -h / /var /home` | under 80% used |
+| ☐ A17 | a lane has landed a change from this box | `git fetch origin && git branch -r --contains <the lane's commit>` | `origin/master` is listed, and CI is green on that commit |
+| ☐ A18 | a vendor CLI is logged in | as `<AGENT_USER>`: `claude -p 'Reply with the single word ok.'` (or `agy -p`, `grok -p`) | `ok` |
+| ☐ A19 | the box holds only its own workspaces | `ls ~/.local/share/csi-spl/cloud/prd/desk` as the desk user | only the workspaces this box was joined to |
+| ☐ A20 | the tmux server is in no lane's memory group | the check of 10.2 | no `spl-lane-` in the path |
+
+**Part B: full box (all of A, and)**
+
+| | must be true | check | passes when |
+|---|---|---|---|
+| ☐ B1 | the box stays on | `last -x reboot shutdown` | only planned restarts in the last 14 days |
+| ☐ B2 | it does not suspend | orc `SLEEP_POLICY_CMD=show ./run -a do_box_sleep_policy` | no idle suspend on AC, and no lid in daily use |
+| ☐ B3 | it is not in `LEASE_INTERMITTENT` | `grep INTERMITTENT <spool root>/dispatch/lease.conf` | `<BOX>` is not listed, on every box |
+| ☐ B4 | every box has the same ranking, and it names `<BOX>` | `grep -E '^LEASE_PRIORITY(_ORCH\|_DISPATCH)?=' <spool root>/dispatch/lease.conf` on each box | each of the lines is identical on every box |
+| ☐ B5 | the dev and prd service-account keys are in place | `stat -c '%a %n' ~/.gcp/.csi/key-csi-spl-*.json` | both files, 600 |
+| ☐ B6 | a second vendor can take a role seat | the command of A18 with a second vendor's CLI | `ok` |
+| ☐ B7 | the role seats run and the dispatch setup is complete | orc `ENV=prd ./run -a do_spl_dispatch_check` | no GAP for this box |
+| ☐ B8 | one holder per role | orc `LEASE_CMD=fleet-show ./run -a do_spl_dispatch_lease` | one live holder for orch and one for dispatch |
+| ☐ B9 | the agents come back after a restart | orc `DRY_RUN=0 BOX_RESTART_FROM=c-001 ./run -a do_spl_box_restart_prepare`, restart the box, then orc `./run -a do_spl_box_restart_check` | exit 0, no id missing. Without the first command there is nothing to compare with and the check fails |
+| ☐ B10 | the box state is backed up | orc `ENV=prd PREFIX=<BOX>/ ./run -a do_spl_box_state_ls` | a backup from the last night |
+| ☐ B11 | the box has carried the fleet alone | `grep <BOX> <spool root>/dispatch/lease.log` after the drill of 18.4 | `<BOX>` held orch and dispatch, and another box holds them again |

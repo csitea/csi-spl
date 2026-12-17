@@ -643,6 +643,36 @@ run (user 13.6 s + sys 6.9 s, n=3, load1 ~44 on 16 cpus). The heavy parts'
 p50 there is 145..1212 s, so they still queue. Test:
 `csi-spl-iac/src/bash/tests/check-pre-push-slot-skip.tst.sh`.
 
+Lane shares instead of slots (SPL-8315, spec 206 F10; owner HUM-10: cap the
+resources each test lane runs with, not the number of test runs). A switch,
+default off: with it on, a slot part takes no gate slot. It runs in its own
+cgroup v2 scope, `spool-part-<part>-<pid>.scope` in `spool-lanes.slice`,
+made by the system manager (`sudo -n busctl ... StartTransientUnit`, the
+part's subshell its one process; the scope goes when the part ends) with the
+limits of cnf `env.prepush.lane_share`: `cpu_weight` (cpu.weight),
+`cpu_pct` (CPU cap, % of the box's CPUs), `mem_high_pct` / `mem_max_pct`
+(MemoryHigh / MemoryMax, % of RAM), `io_weight`; the slice gets
+`slice_cpu_weight` (against `user.slice`, where the agents run) and
+`slice_mem_max_pct` (all parts together). All parts run and the kernel
+shares the box. A box guard stays: no part starts while PSI memory full
+avg10 is over `guard_psi_mem_full_avg10` or `MemAvailable` is under
+`guard_mem_avail_gb`; it polls every `guard_poll_s`, its wait is the part's
+`slot-wait=`, and past `guard_wait_max_s` (`SPL_GATE_SLOT_WAIT_MAX` wins)
+the part FAILs as `SLOT-BUSY`, as a slot refusal. The switch, first set
+wins: `PRE_PUSH_LANE_SHARES` (on|off, one run), `SPOOL_BOX_LANE_SHARES` in
+the box's `box.env`, cnf `env.prepush.lane_shares_by_box.<box>`, cnf
+`env.prepush.lane_shares` (off). Off is the gate as before. On falls back to
+the slots, with a WARN where it must, in CI, under a part that already holds
+a slot or a share (its own suite), inside a test (the box.env / cnf switch),
+or where root cannot make a scope (no cgroup v2, no `busctl`, no `sudo -n`).
+Measured before it with `cd csi-spl-iac && ./run -a do_report_lane_shares`
+(2026-12-10..12-17, two boxes of 16 CPUs and 62 GB, n = 10821 and 15217
+PART lines): 57 h and 690 h of slot wait; while lanes waited 36..45 GB were
+available but CPU was only 8.6..14.7 % idle, so on a CPU-bound box the
+shares trade slot wait for shared CPU (watch the parts' p50 / p90). Tests:
+`csi-spl-iac/src/bash/tests/check-pre-push-lane-share.tst.sh`,
+`report-lane-shares.tst.sh`.
+
 Every gate run also has a run budget (SPL-7428): the seconds of part time
 it may spend, queue waits not counted, cnf `env.prepush.run_budget_s`
 (fast 5400, full 10800; `PRE_PUSH_RUN_BUDGET` wins, `0` = none). Each

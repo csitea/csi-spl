@@ -54,6 +54,7 @@ Numbering: `ls csi-spl-doc/specs` on that tree ends at `205-qto-doc-versions`;
 | F6 | SPL-7814 | R04 (and R03's seed line) | Every lane runs the reviewer's checks on itself before the review (incl. the full module suite of every module it touches: the SPL-7775 / SPL-7654 hygiene misses of 12-12). |
 | F5 | SPL-7815 | R07, R08 | Master is never red for more than an hour: the cause fixes or reverts first. |
 | F7 | SPL-7816 | R15, R16 | Each instruction to an agent becomes one line in its issue, and each lane ends with one post the owner can keep or overrule. |
+| F10 | SPL-8315 | section 2.10 | Share the box, not the slots: each gate part runs in its own cgroup with a % of the CPU, RAM and IO, behind a cnf switch; pilot on one box for a day, the other box the control (owner HUM-10, poll 5594693f answer A). |
 
 The issue keys per F are the dispatch holder's (c-003, prio 1, epic SPL-2398,
 t1 discussion `68a77df1`); a row's commit cites its F's key. R00 (the
@@ -506,6 +507,36 @@ the other boxes' in-flight branches.
   overlaps= median_behind= max_behind=`, in `lane-rebase/cron.log`.
 - **Undo**: remove the row's crontab line (`# csi-spl:box-cron:lane-rebase`),
   or raise the cnf cadence.
+
+### 2.10 F10: lane shares instead of the gate-slot count (SPL-8315)
+
+Owner HUM-10, t1 feb11733: "the biggest mistake was the approach to cap on
+tests amount, when we should have not restricted the tests amounts, but the
+resources which each test lane was running"; poll 5594693f answer A: "A
+PRIO-01 lane builds it behind a cnf switch", piloted on one box for one
+day and measured against the other box (box ids are estate data).
+
+- **Today**: at most N heavy parts per box (gate slots, SPL-7125 / 8236);
+  a 5 s part and a 35 min suite each take one. Measured
+  (`do_report_lane_shares`, 2026-12-10..12-17, n = 10821 / 15217 PART
+  lines): 57 h / 690 h of slot wait on the two boxes; while lanes waited,
+  36..45 GB of 62 were available and CPU was 14.7 / 8.6 % idle.
+- **Target**: cnf `env.prepush.lane_shares: on` for a box: a slot part
+  takes no slot and runs in its own cgroup v2 scope in `spool-lanes.slice`
+  with `env.prepush.lane_share` (CPU weight and cap, MemoryHigh/Max, IO
+  weight); the kernel shares the box. Code:
+  `csi-spl-iac/src/bash/run/check-pre-push-lane-share.func.sh`; detail:
+  `csi-spl-doc/doc/md/pre-push-gate.md` section 1.4.
+- **Rule it keeps**: no part starts while PSI memory full or MemAvailable
+  is past its cnf floor (the box is never swapped to death); off is the gate
+  as before; no test removed, the full tier and CI unchanged.
+- **Measure**: `do_report_lane_shares` per box for the pilot day: slot-wait
+  h, part p50/p90, part PASS %, PSI and swap; landings per hour; the
+  control box unchanged.
+- **Undo**: `SPOOL_BOX_LANE_SHARES=off` in the box's `box.env` (or remove
+  the line); the next gate run takes slots again.
+- **Not in it**: placing lanes on the box with the most free share
+  (`spl-box-pick`) is a follow-up the owner decides after the pilot.
 
 ## 3. Interactions
 

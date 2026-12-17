@@ -137,6 +137,10 @@ declare -F _pp_part_stale_tree >/dev/null 2>&1 \
   || . "$(dirname "${BASH_SOURCE[0]}")/check-pre-push-stale-tree.func.sh"
 declare -F _ppe_plan >/dev/null 2>&1 \
   || . "$(dirname "${BASH_SOURCE[0]}")/check-pre-push-e2e.func.sh"
+declare -F _pp_ls_take >/dev/null 2>&1 \
+  || . "$(dirname "${BASH_SOURCE[0]}")/check-pre-push-lane-share.func.sh"
+# a gate copied without that file runs with lane shares off (the slots)
+declare -F _pp_ls_take >/dev/null 2>&1 || { _pp_ls_take() { return 1; }; _pp_ls_drop() { :; }; _pp_ls_wrap() { "$@"; }; }
 declare -F _ppf_parts >/dev/null 2>&1 \
   || . "$(dirname "${BASH_SOURCE[0]}")/check-pre-push-features.func.sh"
 declare -F _ppx_parts >/dev/null 2>&1 \
@@ -790,6 +794,7 @@ _pp_slot_take() {  # <part> <tree>; rc 3 = refused, no slot, do not run
   _PP_SLOT_WAIT=0
   _PP_SLOT_SKIP=""
   [[ -n "$1" && " ${PRE_PUSH_SLOT_PARTS-$_PP_SLOT_PARTS} " == *" $1 "* ]] || return 0
+  _pp_ls_take "$1"; rc=$?; (( rc == 1 )) || return "$rc"; rc=0  # lane shares ON: no slot (SPL-8315)
   _pp_slot_skip "$1" && return 0
   [[ -n "${_PP_SLOT_REFUSED:-}" ]] && return 3
   if ! declare -F gate_slot_acquire >/dev/null; then
@@ -803,6 +808,7 @@ _pp_slot_take() {  # <part> <tree>; rc 3 = refused, no slot, do not run
   return 0
 }
 _pp_slot_drop() {
+  _pp_ls_drop
   declare -F gate_slot_release >/dev/null && gate_slot_release
   _PP_SLOT_WAIT=0
   [[ -n "${_PP_SLOT_SKIP:-}" ]] && unset SPL_GATE_SLOT_HELD
@@ -1773,7 +1779,7 @@ _pp_timed_out() {  # <label> <part> <secs> <note>
 # this call only.
 _pp_capture() {  # <file> <fn> <tree>
   local f="$1" fn="$2" rc=0 tee; shift 2
-  RUN_LOG_COMPACT='' "$fn" "$@" > >(tee "$f") 2>&1 || rc=$?
+  RUN_LOG_COMPACT='' _pp_ls_wrap "$fn" "$@" > >(tee "$f") 2>&1 || rc=$?
   tee=$!
   _pp_drain "$tee" || _pp_orphans_reap "$tee"
   wait "$tee" 2>/dev/null || true

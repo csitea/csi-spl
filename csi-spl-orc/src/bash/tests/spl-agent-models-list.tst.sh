@@ -251,16 +251,9 @@ if [[ -n "$body" ]] && ! grep -qE 'curl|SPOOL_AGENT_MODELS_HUB_TOKEN' <<<"$body"
 else fail "6. the report still names curl or SPOOL_AGENT_MODELS_HUB_TOKEN"; fi
 
 # --- 7. traditional awk (no {1,80} intervals, e.g. mawk 1.3.4 20200120) ------
-mkdir -p "$T/trad-awk"
-real_awk="$(command -v awk)"
-if "$real_awk" --traditional '' </dev/null 2>/dev/null; then
-  printf '#!/bin/sh\nexec "%s" --traditional "$@"\n' "$real_awk" >"$T/trad-awk/awk"
-elif [ -z "$(printf '0123456789\n' | "$real_awk" '/^[0-9]{10}$/' 2>/dev/null)" ]; then
-  printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_awk" >"$T/trad-awk/awk"
-else
-  fail "7. no traditional awk (neither --traditional nor default no-interval mawk)"
-fi
-chmod +x "$T/trad-awk/awk" 2>/dev/null || true
+# shellcheck source=trad-awk-wrap.inc.sh
+source "$TEST_DIR/trad-awk-wrap.inc.sh"
+make_trad_awk "$T/trad-awk" || fail "7. could not build trad-awk wrapper"
 if [ -x "$T/trad-awk/awk" ] && [ -n "$(printf '0123456789\n' | "$T/trad-awk/awk" '/^[0-9]{10}$/' 2>/dev/null)" ]; then
   fail "7. trad-awk wrapper still matches {10} intervals"
 fi

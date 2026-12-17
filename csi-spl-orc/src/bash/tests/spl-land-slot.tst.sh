@@ -270,16 +270,9 @@ slot LAND_SLOT_CMD=release LAND_SLOT_SEQ="$seq10" DRY_RUN=0 >/dev/null
   && pass "10. the release pruned the capped claim 000000 (ended > 24 h ago), kept the highest $seq10" || fail "10. prune: $(git --git-dir="$B" for-each-ref refs/land-slot/)"
 
 # 11. slot pick under traditional awk (no {n} interval support, as on mawk 1.3.4 20200120)
-mkdir -p "$T/trad-awk"
-real_awk="$(command -v awk)"
-if "$real_awk" --traditional '' </dev/null 2>/dev/null; then
-  printf '#!/bin/sh\nexec "%s" --traditional "$@"\n' "$real_awk" >"$T/trad-awk/awk"
-elif [ -z "$(printf '000043\n' | "$real_awk" '/^[0-9]{6}$/' 2>/dev/null)" ]; then
-  printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_awk" >"$T/trad-awk/awk"
-else
-  fail "11. no traditional awk (neither --traditional nor default no-interval mawk)"
-fi
-chmod +x "$T/trad-awk/awk" 2>/dev/null || true
+# shellcheck source=trad-awk-wrap.inc.sh
+source "$TEST_DIR/trad-awk-wrap.inc.sh"
+make_trad_awk "$T/trad-awk" || fail "11. could not build trad-awk wrapper"
 if [ -x "$T/trad-awk/awk" ] && [ -n "$(printf '000043\n' | "$T/trad-awk/awk" '/^[0-9]{6}$/' 2>/dev/null)" ]; then
   fail "11. trad-awk wrapper still matches {6} intervals"
 fi

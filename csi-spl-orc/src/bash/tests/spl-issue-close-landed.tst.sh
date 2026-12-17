@@ -637,4 +637,50 @@ grep -q ' STOP issue-close-landed workspace acme rc=1 why: FATAL hub unreachable
   pass "25. through the cron: a red workspace run's STOP why is the real FATAL, not the wrapper's 'failed at line' line" ||
   fail "25. STOP why (rc $rc): $(cat "$T/o23")"
 
+# 26. SPL-8208, the Definition of Done: an issue with a DoD block gets its
+# Traceability line from the landed sha before the move; a move the hub
+# refuses for a line with no evidence (dod_incomplete) is a dod-wait row in
+# the ledger with one comment naming the lines, not a failure that holds the
+# cursor. An issue with no block gets no description write.
+BASE26=$(g rev-parse HEAD)
+S40=$(commit "fix(orc, SPL-40): every line but trace has evidence")
+S41=$(commit "fix(orc, SPL-41): review still pending")
+S42=$(commit "fix(orc, SPL-42): no block")
+{
+  printf '{"env":"dev","result":{"next_cursor":"","issues":['
+  issue SPL-40 wip issue; printf ,; issue SPL-41 wip issue; printf ,; issue SPL-42 wip issue
+  printf ']}}\n'
+} >"$T/list26.json"
+dod26() { printf 'Context / Why: x\\n\\nDefinition of Done:\\n- AC verified: test ok\\n- Review passed: %s\\n- GO given: msg 1\\n- Checks green: ci 1\\n- Traceability complete: pending\\n- Deployed: lag 0\\n' "$1"; }
+STUBS26='spl_issue_list_fetch() { cat "$LIST"; }
+spl_desk_issue_run() {
+  [[ "$1" == moved ]] && { echo "{\"result\":{\"moved\":[]}}"; return 0; }
+  echo "hub $1 $3 ${4:-} ${5:-}" >>"$STUB_LOG"
+  case "$1 $3" in
+    "get SPL-40") printf "{\"result\":{\"issue\":{\"description\":\"%s\"}}}\n" "$(dod26 "R7 PASS")"; return 0 ;;
+    "get SPL-41") printf "{\"result\":{\"issue\":{\"description\":\"%s\"}}}\n" "$(dod26 pending)"; return 0 ;;
+    "get SPL-42") echo "{\"result\":{\"issue\":{\"description\":\"Context / Why: old\"}}}"; return 0 ;;
+  esac
+  [[ "$1 ${4:-}" == "update --description-file" ]] && cp "$5" "${STUB_LOG%/*}/desc-$3"
+  if [[ "$1 $3 ${4:-}" == "update SPL-41 --status" ]]; then
+    echo "FATAL spool issue update as c-684: spool: hub refused: dod_incomplete (Definition of Done line \"Review passed\" has no evidence; missing: Review passed (SPL-8208: write each with do_spl_issue_dod, then move it to done))" >&2
+    return 1
+  fi
+  return 0
+}
+'"$(declare -f dod26)"
+ST26="$T/state26"
+: >"$T/calls.log"
+SNIPPET="${STUBS26}
+do_spl_issue_close_landed" in_orc APP_PATH="$R" LIST="$T/list26.json" TENANT_ID=t1 DESK_AGENT=c-684 \
+  ISSUE_CLOSE_REF=master ISSUE_CLOSE_FETCH=0 ISSUE_CLOSE_STATE_DIR="$ST26" ISSUE_CLOSE_WUI_URL=https://wui.example.com \
+  ISSUE_CLOSE_SINCE="$BASE26" DRY_RUN=0 >"$T/o" 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(row SPL-40)" = moved ] && grep -q "^- Traceability complete: ${S40:0:12} cites SPL-40, landed on origin/master" "$T/desc-SPL-40" &&
+  grep -q '^hub update SPL-40 --status done' "$T/calls.log" &&
+  [ "$(row SPL-41)" = dod-wait ] && grep -qx "SPL-41	$S41	dod-wait" "$ST26/closed.tsv" &&
+  grep -q '^hub comment SPL-41 .*' "$T/calls.log" && [ "$(grep -c '^hub comment SPL-41' "$T/calls.log")" = 2 ] &&
+  [ "$(row SPL-42)" = moved ] && [ ! -e "$T/desc-SPL-42" ] && [ "$(cat "$ST26/cursor")" = "$S42" ] &&
+  pass "26. SPL-8208: the closer writes the Traceability line, a dod_incomplete refusal is a dod-wait ledger row with a comment (the cursor moves on), no block = no description write" ||
+  fail "26. DoD (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
+
 [ "$fails" = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

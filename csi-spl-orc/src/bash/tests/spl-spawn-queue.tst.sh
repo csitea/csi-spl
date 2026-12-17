@@ -197,7 +197,9 @@
 #  47. SPL-8310: PRIO-01 first and alone: a priority 1 row held on another box
 #      holds every lower row, nothing launched (RED on 4fb4cedfe); a priority
 #      1 row goes before a ci row; CONTROL: none -> the lower row places; an
-#      After: prerequisite of a priority 1 brief is not held
+#      After: prerequisite of a priority 1 brief is not held; 47e-i (R7 c-221
+#      W1-W5): by issue key, through a chain, named by the hub hold reason of
+#      a far brief, across hand pins; an acked unplaced priority 1 row holds
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -3610,6 +3612,49 @@ got="$(on pc 'spl_spawn_place_p1_hold "$(cat "$P1G_ROWS")" "$(cat "$P1G_ROWS")" 
 [[ "$got" == "8310b001 8310b002 8310b003" ]] &&
   pass "47d. the After: prerequisite of a priority 1 row (bare and hand-pinned) stays in line; a priority 2 row and an unplaced row hold" ||
   fail "47d. exempt: got '$got'"
+# 47e-i. R7 c-221 W1-W5 of 195135a9d0: each prerequisite form stays in line, the unrelated row holds
+p1g() {  # ROWS_JSON -> the ask ids left in line
+  printf '%s' "$1" >"$T/p1g-rows.json"
+  on pc 'spl_spawn_place_p1_hold "$(cat "$P1G_ROWS")" "$(cat "$P1G_ROWS")" | jq -r "[.[].ask_id] | join(\" \")"' P1G_ROWS="$T/p1g-rows.json" 2>/dev/null
+}
+# 47e. W1: After: <issue key>, matched by the row's issue_key and by its brief's Issue: line
+printf '%s\nAfter: SPL-901\n' "$ES" >"$T/briefs/p1g-one.md"; printf '%s\nAfter: SPL-902\n' "$ES" >"$T/briefs/p1g-two.md"
+printf '%s\nIssue: SPL-902\n' "$ES" >"$T/briefs/p1g-k2.md"
+got="$(p1g '[{"ask_id":"8310e001","state":"queued","priority":1,"placement":"claude:p1g-one","enqueued_at":"2026-12-17T10:00:00Z"},
+  {"ask_id":"8310e002","state":"queued","priority":1,"placement":"claude:p1g-two","enqueued_at":"2026-12-17T10:01:00Z"},
+  {"ask_id":"8310e003","state":"queued","priority":3,"placement":"claude:p1g-k1","issue_key":"SPL-901"},
+  {"ask_id":"8310e004","state":"queued","priority":3,"placement":"claude:p1g-k2"},
+  {"ask_id":"8310e005","state":"queued","priority":3,"placement":"claude:p1g-k3","issue_key":"SPL-903"}]')"
+[[ "$got" == "8310e001 8310e002 8310e003 8310e004" ]] &&
+  pass "47e. W1: an After: issue key exempts the row of that key (hub issue_key, brief Issue: line); another key holds" ||
+  fail "47e. W1 key: got '$got'"
+# 47f. W2: p1 -> pre -> pre0, two levels
+printf '%s\nAfter: p1g-pre\n' "$ES" >"$T/briefs/p1g-one.md"; printf '%s\nAfter: p1g-pre0\n' "$ES" >"$T/briefs/p1g-pre.md"
+got="$(p1g '[{"ask_id":"8310f001","state":"queued","priority":1,"placement":"claude:p1g-one","enqueued_at":"2026-12-17T10:00:00Z"},
+  {"ask_id":"8310f002","state":"queued","priority":3,"placement":"claude:p1g-pre"},
+  {"ask_id":"8310f003","state":"queued","priority":4,"placement":"claude:p1g-pre0"},
+  {"ask_id":"8310f004","state":"queued","priority":2,"placement":"claude:p1g-other"}]')"
+[[ "$got" == "8310f001 8310f002 8310f003" ]] &&
+  pass "47f. W2: a prerequisite's own prerequisite stays in line too" || fail "47f. W2 chain: got '$got'"
+# 47g. W3: the priority 1 brief is on another box: its hub hold reason names the prerequisite
+got="$(p1g '[{"ask_id":"8310a701","state":"queued","priority":1,"placement":"claude:p1g-far","enqueued_at":"2026-12-17T10:00:00Z","hold_reason":"held: waiting on p1g-farpre: review/p1g-farpre not on origin/master (2 commits missing)"},
+  {"ask_id":"8310a702","state":"queued","priority":3,"placement":"claude:p1g-farpre"},
+  {"ask_id":"8310a703","state":"queued","priority":3,"placement":"claude:p1g-other"}]')"
+[[ "$got" == "8310a701 8310a702" ]] &&
+  pass "47g. W3: a priority 1 brief on another box: the prerequisite its hub hold reason names stays in line" || fail "47g. W3 far: got '$got'"
+# 47h. W4: the priority 1 row hand-pinned (its brief under the unpinned name), the prerequisite pinned to a box id with dashes
+printf '%s\nAfter: p1g-pre4\n' "$ES" >"$T/briefs/p1g-hp.md"
+got="$(p1g '[{"ask_id":"8310b401","state":"queued","priority":1,"placement":"claude:hand-sat-p1g-hp","enqueued_at":"2026-12-17T10:00:00Z"},
+  {"ask_id":"8310b402","state":"queued","priority":3,"placement":"claude:hand-lab-deb-box-p1g-pre4"},
+  {"ask_id":"8310b403","state":"queued","priority":3,"placement":"claude:hand-lab-deb-box-p1g-other"}]')"
+[[ "$got" == "8310b401 8310b402" ]] &&
+  pass "47h. W4: hand pins on both sides (unpinned brief name, a box id with dashes): the prerequisite stays in line" || fail "47h. W4 pins: got '$got'"
+# 47i. W5: a priority 1 row acked off the queue (handed, not placed yet) still holds the lower rows
+got="$(p1g '[{"ask_id":"8310c501","state":"acked","priority":1,"placement":"claude:p1g-hd","enqueued_at":"2026-12-17T10:00:00Z","acked_by":"c-003@sat"},
+  {"ask_id":"8310c502","state":"queued","priority":5,"placement":"claude:p1g-five"}]')"
+[[ "$got" == "8310c501" ]] &&
+  pass "47i. W5: an acked, not yet placed priority 1 row holds the priority 5 row" || fail "47i. W5 acked: got '$got'"
+rm -f "$T/briefs/p1g-two.md" "$T/briefs/p1g-k2.md" "$T/briefs/p1g-pre.md" "$T/briefs/p1g-hp.md"
 rm -f "$T/briefs/p1g-one.md" "$T/briefs/p1g-five.md"
 jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 

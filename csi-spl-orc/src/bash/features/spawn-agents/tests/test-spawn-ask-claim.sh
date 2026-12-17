@@ -34,7 +34,8 @@
 #      priority 5 ask is REFUSED (exit 16) while a priority 1 row is queued,
 #      naming it (RED before: started); CONTROLS: the priority 1 ask starts,
 #      the priority 5 ask starts once none is queued, an ask the placer
-#      already acked is not judged again
+#      already acked is not judged again; a priority 1 row acked off the
+#      queue and not placed yet still refuses it (R7 c-221 W5)
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -262,5 +263,10 @@ check "11. ... c-374 started" started c-374
 hub_reset "$(prio "$(row "$A1" claude:seat-p1 queued)" 1)" "$(prio "$(row "$A2" claude:seat-p5 acked c-001@box-a)" 5)"
 sw c-375 seat-p5 SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
 eq "11. CONTROL an ask the placer already acked (it passed the placer's own gate): exit 0" 0 "$RC"
+# R7 c-221 W5: a priority 1 row acked off the queue (handed to a placer, not placed yet) is not started either
+hub_reset "$(jq -c '. + {enqueued_at: "2026-12-17T10:00:00Z"}' <<<"$(prio "$(row "$A1" claude:seat-p1 acked c-003@box-b)" 1)")" "$(prio "$(row "$A2" claude:seat-p5 queued)" 5)"
+sw c-376 seat-p5 SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "11. RED CONTROL a priority 1 row acked off the queue, not placed yet: the priority 5 hand placement is refused, exit 16 (FAILs on 195135a9d0: 0)" 16 "$RC"
+check "11. ... no seat started" no_seat c-376
 
 t_done

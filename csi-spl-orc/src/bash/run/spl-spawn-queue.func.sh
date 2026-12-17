@@ -211,45 +211,72 @@ spl_spawn_q_rows() {
 # PRIO-01 FIRST, AND ALONE (owner HUM-10, 2026-12-17, SPL-8310): "DO NOT
 # ENTER INTO THE QUEUE live anything which is not 1 IF THERE ARE PRIO-01 Not
 # started". Reads ROWS (asks: the fleet's, never one box's) and returns 0
-# while a priority-1 row is queued (any class, any box, held or not), with
-# REPLY = those rows, oldest first ("<ask8> (<placement>)", comma separated)
-# and SPL_SPAWN_P1_EXEMPT = the After: targets of their briefs found here, one
-# slug per line: a prerequisite starts before its priority-1 row, so it is not
-# held behind it. 1 = none queued. Every placement asks it: the placer's line
+# while a priority-1 row is not started: queued (any class, any box, held or
+# not), or acked off the queue (enqueued_at set) and not yet placed, a
+# handed one included (R7 c-221 W5). REPLY = those rows, oldest first
+# ("<ask8> (<placement>)", comma separated); SPL_SPAWN_P1_EXEMPT = the ask
+# ids of their prerequisites, one per line (spl_spawn_q_p1_pre): a
+# prerequisite starts before its priority-1 row, so it is not held behind
+# it. 1 = none. Every placement asks it: the placer's line
 # (spl_spawn_place_p1_hold) and every claim (do_spl_spawn_claim: a hand
-# placement, a far box's serve). One jq, the rest builtins, in the caller's shell.
+# placement, a far box's serve). In the caller's shell.
 spl_spawn_q_p1_r() {  # ROWS
-  local d="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}" id slug f l lines
+  local lines id slug ahead=""
   REPLY="" SPL_SPAWN_P1_EXEMPT=""
-  lines="$(jq -r '[.[] | select(.state == "queued" and (.priority // 3) == 1)] | sort_by(.enqueued_at // "", .position // 0)
-    | .[] | "\(.ask_id[0:8])\t\(.placement // "")"' <<<"$1" 2>/dev/null)"
+  lines="$(jq -r '[.[] | select((.priority // 3) == 1 and (.state == "queued" or (.state == "acked" and (.enqueued_at // "") != "")))]
+    | sort_by(.enqueued_at // "", .position // 0) | .[] | "\(.ask_id[0:8])\t\(.placement // "")"' <<<"$1" 2>/dev/null)"
   [[ -n "$lines" ]] || return 1
-  while IFS=$'\t' read -r id slug; do
-    REPLY+="${REPLY:+, }$id (${slug:-no placement})"
-    slug="${slug#*:}"
-    [[ -n "$slug" ]] || continue
-    for f in "$d/$slug.md" "$d/c001-$slug.md"; do
-      [[ -s "$f" ]] || continue
-      while IFS= read -r l || [[ -n "$l" ]]; do
-        [[ "$l" =~ ^After:[[:space:]]*([^[:space:]]+)[[:space:]]*$ ]] && SPL_SPAWN_P1_EXEMPT+="${BASH_REMATCH[1]}"$'\n'
-      done <"$f"
-      break
-    done
-  done <<<"$lines"
+  while IFS=$'\t' read -r id slug; do ahead+="${ahead:+, }$id (${slug:-no placement})"; done <<<"$lines"
+  spl_spawn_q_p1_pre "$1"  # its helpers write REPLY
+  REPLY="$ahead"
   return 0
+}
+
+# SPL_SPAWN_P1_EXEMPT = the ask ids of ROWS below priority 1 that a
+# priority-1 row of ROWS waits on, through any number of After: links (a
+# prerequisite's own prerequisite too, R7 c-221 W2). A row's After: target
+# comes from its brief here (spl_spawn_place_brief_r: hand pins resolved,
+# W4a), else from the hold reason the box holding its brief gave the hub
+# ("held: waiting on <after>: ...", spl_spawn_place_after_hold; W3). A
+# target matches a row by issue key (the row's issue_key or its brief's
+# Issue: line, W1) or by slug, both sides without a hand pin
+# (spl_spawn_place_pin_r, W4b). Read only when a priority-1 row waits.
+spl_spawn_q_p1_pre() {  # ROWS
+  local id prio slug key hold t i n
+  local -a ids=() slugs=() keys=() afters=() todo=()
+  local -A ex=()
+  declare -F spl_spawn_place_brief_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
+  declare -F spl_spawn_after_of_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-after.func.sh"
+  spl_spawn_after_li
+  while IFS=$'\x1f' read -r id prio slug key hold; do  # not a tab: IFS whitespace folds the empty fields
+    spl_spawn_place_brief_r "$slug"
+    [[ -z "$key" && -n "$REPLY" ]] && key="$(li_key_from_brief "$REPLY" 2>/dev/null)"
+    spl_spawn_after_of_r "$REPLY"; t="${REPLY%%$'\t'*}"
+    [[ -n "$t" || ! "$hold" =~ ^held:\ waiting\ on\ ([^:[:space:]]+): ]] || t="${BASH_REMATCH[1]}"
+    spl_spawn_place_pin_r "$slug"
+    if [[ "$prio" == 1 ]]; then [[ -z "$t" ]] || todo+=("$t"); continue; fi
+    ids+=("$id") slugs+=("${PIN_SLUG}") keys+=("$key") afters+=("$t")
+  done < <(jq -r '.[] | select(.state == "queued" or (.state == "acked" and (.enqueued_at // "") != ""))
+    | [.ask_id, ((.priority // 3) | tostring), ((.placement // "") | sub("^[^:]*:"; "")), (.issue_key // ""), (.hold_reason // "" | gsub("[\u001f\n]"; " "))] | join("\u001f")' <<<"$1" 2>/dev/null)
+  for (( n = 0; n < ${#todo[@]} && n < 64; n++ )); do
+    t="${todo[n]}"
+    if ! spl_spawn_after_is_key "$t"; then spl_spawn_place_pin_r "$t"; t="$PIN_SLUG"; fi
+    for i in "${!ids[@]}"; do
+      [[ -z "${ex[${ids[i]}]-}" ]] || continue
+      [[ "$t" == "${keys[i]}" || "$t" == "${slugs[i]}" ]] && [[ -n "$t" ]] || continue
+      ex[${ids[i]}]=1
+      [[ -z "${afters[i]}" ]] || todo+=("${afters[i]}")
+    done
+  done
+  (( ${#ex[@]} == 0 )) || SPL_SPAWN_P1_EXEMPT="$(printf '%s\n' "${!ex[@]}")"
 }
 
 # 0 = ROW (an ask) is held by the PRIO-01 gate: it is below priority 1 and
 # not an exempt prerequisite. spl_spawn_q_p1_r must have run just before
-# (REPLY, SPL_SPAWN_P1_EXEMPT). The placement slug is compared whole and
-# without a hand pin prefix.
+# (REPLY, SPL_SPAWN_P1_EXEMPT).
 spl_spawn_q_p1_holds() {  # ROW
   [[ -n "$REPLY" ]] || return 1
-  jq -e --arg ex "$SPL_SPAWN_P1_EXEMPT" '
-    def bare: sub("^hand-[a-z0-9]+-|^[a-z0-9]+hand-"; "");
-    ($ex | split("\n") | map(select(. != ""))) as $x
-    | ((.placement // "") | sub("^[a-z]+:"; "")) as $s
-    | (.priority // 3) != 1 and ($s == "" or (($x | index($s)) == null and ($x | map(bare) | index($s | bare)) == null))' >/dev/null 2>&1 <<<"$1"
+  jq -e --arg ex "$SPL_SPAWN_P1_EXEMPT" '($ex | split("\n")) as $x | (.priority // 3) != 1 and (.ask_id as $i | $x | index($i) == null)' >/dev/null 2>&1 <<<"$1"
 }
 
 # The task a reply rides: an owner topic uuid never (a lane relay in it is

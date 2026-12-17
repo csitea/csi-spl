@@ -1610,6 +1610,38 @@ grep -q '^c-992 HIT S6 poke=0 .*-> not poke-shaped: left alone$' <<<"$out" && ! 
   pass "14 SPL-7645 control: human folded paste (no last_poke) is left alone, no C-c, no wake" || fail "14 human folded: $out / $(cat "$T/tmux/log" 2>/dev/null)"
 rm -rf "$S/.poke-lock" "$T/tmux/input."*
 
+# 15. SPL-8281: a broadcast is no S1 job. 2026-12-16 19:22Z one owner order
+# went to 69 lanes as kind=task, one send per lane (same sender, task id and
+# body); S1 took over 11 lanes of one box for it 19:26-19:30Z (n=11), lanes
+# that were paused or waiting, not stuck. Stub: c-940's copy waits 250 s,
+# progress 3600 s old (a takeover before SPL-8281); four more agents of the
+# box hold a copy, two unread, two read (archive), one as <id>@box1.
+# Controls: the same task to c-940 alone, and to four agents (below
+# WD_S1_FANOUT_MIN 5), are still taken over.
+fan() {  # fan <dir> <frag>: one copy of the broadcast into <dir>, 250 s old
+  mkdir -p "$S/$1"
+  jq -n --arg to "${1%%/*}" '{v: 1, kind: "task", from: "c-001@box2", to: $to, task_id: "0ed4ee43-b483-5346-8872-04324ae7d2a4", body: "OWNER ORDER: rebase every 5 min"}' \
+    > "$S/$1/20270115T075610Z--c-001@box2--owner-order-rebase-every-5-min-$2.json"
+  touch -d "@$((T0 - 250))" "$S/$1/20270115T075610Z--c-001@box2--owner-order-rebase-every-5-min-$2.json"
+}
+fanbox() {  # fanbox <copies>: c-940 (window, stale) plus <copies>-1 other agents' copies
+  reset_box; agent c-940 %1 4040
+  echo '{"type":"assistant","timestamp":"2027-01-15T07:00:00Z","message":{"content":[{"type":"text","text":"done"}]}}' > "$T/tr.4040"
+  fan c-940/inbox a0000001
+  local d n=1
+  for d in c-941/inbox c-942/inbox c-943/archive c-944@box1/archive; do
+    (( n < $1 )) || break
+    fan "$d" "a000000$((n + 1))"; n=$((n + 1))
+  done
+}
+fanbox 5; out="$(wd)"; settle
+grep -q '^c-940 OK' <<<"$out" && [[ ! -s "$T/takeovers" ]] && grep -q -- '--owner-order-rebase-every-5-min-a0000001.json 5$' "$D/wd/ctx/c-940/fanout" &&
+  pass "15 SPL-8281: a broadcast copy (5 agents of the box) 250 s unread: OK, no takeover" || fail "15 broadcast: $out / $(cat "$D/wd/ctx/c-940/fanout" 2>/dev/null) / $(cat "$T/takeovers" 2>/dev/null)"
+fanbox 1; out="$(wd)"; settle
+grep -qx 'takeover c-940 S1' "$T/takeovers" && pass "15 control: the same task to c-940 alone is taken over" || fail "15 alone: $out"
+fanbox 4; out="$(wd)"; settle
+grep -qx 'takeover c-940 S1' "$T/takeovers" && pass "15 control: the same task to 4 agents (< WD_S1_FANOUT_MIN 5) is taken over" || fail "15 four: $out"
+
 grep -q ERR-TRAP "$T/all.out" && fail "no tick may fire ./run's ERR trap: $(grep -m3 ERR-TRAP "$T/all.out")" || pass "no tick fired ./run's ERR trap"
 
 echo "wd-situations: $fails failure(s)"

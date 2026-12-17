@@ -92,6 +92,8 @@ declare -F spl_wd_orch_outcome >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-wd-orch-outcome.func.sh"
 declare -F spl_gate_re >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-gate-re.func.sh"
+declare -F spl_wd_fanout >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/spl-wd-fanout.func.sh"
 
 # _spl_wd_deps: SPL_WD_RUN_DIR and spl_role_seat, the role seat ids in their
 # live vendor letter (SPL-1695), set on the first call, not at source time,
@@ -992,6 +994,8 @@ spl_wd_gather() {
     spl_rotate_user "$pid" > "$ctx/user" 2>/dev/null || true
     spl_wd_gate_run "$pid" "$tick/ps" > "$ctx/gate"
   fi
+  # after the heartbeat and the transcript: it reads S1's last progress (R7 r8 W1)
+  spl_wd_fanout "$id" "$ctx" "$now"
   [[ -n "$pane" ]] || return 0
   spl_wd_tmux capture-pane -p -t "$pane" > "$ctx/pane" 2>/dev/null || rm -f "$ctx/pane"
   if [[ -s "$ctx/pane" ]]; then

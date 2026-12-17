@@ -35,6 +35,12 @@
 #        hash as a live one; never a second note, neither for a message
 #        verified while the reviewer was live; too old, in a retired inbox, or
 #        in a dir that is no retired generation: not read
+#    12. review depth short (SPL-8334): a `docs-only:` land request sent by
+#        its author on this box -> one note, line=ok, the author's lifetime
+#        brief hash and text; RED CONTROL depth full (today) -> no note,
+#        nothing written; the cnf key short / full / missing read the same
+#        way; an author on another box -> SKIP; a line sent by another
+#        agent than its author -> not read
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -87,7 +93,7 @@ run() {
   # shellcheck disable=SC2016 # the script is single-quoted on purpose
   env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPOOL_ROOT="$S" SPL_STATE_DIR="$T/s/state" \
     REVIEW_VERIFY_NOW="$NOW" REVIEW_VERIFY_SEND="$T/send.sh" SEND_LOG="$T/s/sent.log" REVIEW_LINE_REPO="$T/repo" \
-    REVIEW_LINE_BOX=boxb SPL_ROLE_VENDOR=claude DRY_RUN=0 "$@" bash -c '
+    REVIEW_LINE_BOX=boxb SPL_ROLE_VENDOR=claude DRY_RUN=0 REVIEW_DEPTH_DOCS=full "$@" bash -c '
     set -uo pipefail
     do_log() { read -r type_of_msg action rest_of_msg <<<"$*"; msg=" [$type_of_msg] $*"; echo "$*"; }
     do_require_bin() { return 0; }
@@ -245,6 +251,43 @@ run
 if [[ $(notes) == 1 ]] && grep -qF "review-verified: $M1 " "$T/s/sent.log"; then
   pass "11. a second generation (.2) is read; too old, a retired inbox, no generation dir: not read"
 else fail "11. scan sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"; fi
+
+# --- 12. review depth short: a docs-only land request (SPL-8334) -------------
+DLINE="docs-only: c-222@boxb $SHA review/c-222-docs"
+M11=11000000-0000-4000-8000-000000000001
+reset
+msg 20261212T115900Z c-222 "$DLINE" "$M11" c-222/outbox >/dev/null
+run REVIEW_DEPTH_DOCS=short; rc=$?
+want="review-verified: $M11 $SHA line=ok author-brief=$(hash_of "$S/c-222/lifetime/brief.md")"
+if (( rc == 0 )) && [[ $(notes) == 1 ]] && grep -qF -- "SEND --from c-001 --to c-002@boxa --kind note --task review-verify --body $want" "$T/s/sent.log" &&
+  grep -qF 'Do: a small orc fix. Tests green.' "$T/s/sent.log" && [[ $(count "$VLOG" "^VERIFIED [^ ]* $M11 $SHA line=ok ") == 1 ]]; then
+  pass "12. depth short: a docs-only request of an author here -> one note, line=ok, the lifetime brief hash and text"
+else fail "12. short rc=$rc sent=$(cat "$T/s/sent.log") log=$(cat "$VLOG" 2>/dev/null) out=$(tail -3 "$T/out")"; fi
+reset
+msg 20261212T115900Z c-222 "$DLINE" "$M11" c-222/outbox >/dev/null
+run; rc=$?
+(( rc == 0 )) && [[ $(notes) == 0 && ! -s "$VLOG" ]] &&
+  pass "12. RED CONTROL: depth full (today): the docs-only request is not read, nothing sent or written" ||
+  fail "12. full rc=$rc sent=$(cat "$T/s/sent.log") log=$(cat "$VLOG" 2>/dev/null)"
+for kv in "short:1" "full:0" "missing:0"; do
+  reset
+  if [[ "${kv%%:*}" == missing ]]; then printf 'env:\n  box: {}\n' >"$T/cnf.yaml"
+  else printf 'env:\n  box:\n    review_depth:\n      docs_only: %s\n' "${kv%%:*}" >"$T/cnf.yaml"; fi
+  msg 20261212T115900Z c-222 "$DLINE" "$M11" c-222/outbox >/dev/null
+  run REVIEW_DEPTH_DOCS= REVIEW_DEPTH_CNF="$T/cnf.yaml"
+  [[ $(notes) == "${kv#*:}" ]] || fail "12. cnf docs_only ${kv%%:*}: notes=$(notes) (want ${kv#*:}) out=$(tail -3 "$T/out")"
+done
+pass "12. the cnf key: short sends the note, full and a missing key send none"
+reset
+msg 20261212T115900Z c-222@boxc "docs-only: c-222@boxc $SHA review/c-222-docs" "$M11" c-444/inbox >/dev/null
+run REVIEW_DEPTH_DOCS=short
+[[ $(notes) == 0 && $(count "$VLOG" "^SKIP [^ ]* $M11 reviewer=- author=c-222@boxc") == 1 ]] &&
+  pass "12. a docs-only author on another box: no note, one SKIP row" || fail "12. other box sent=$(cat "$T/s/sent.log") log=$(cat "$VLOG" 2>/dev/null)"
+reset
+msg 20261212T115900Z c-444 "$DLINE" "$M11" c-444/outbox >/dev/null
+run REVIEW_DEPTH_DOCS=short
+[[ $(notes) == 0 && ! -s "$VLOG" ]] && pass "12. a docs-only line sent by another agent than its author is not read" ||
+  fail "12. foreign sender sent=$(cat "$T/s/sent.log")"
 
 echo "spl-review-verify: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

@@ -338,6 +338,18 @@
 #        (upper case); rc 4: a range commit message
 #        naming DRY_RUN=0 (even with an Owner-go: line); rc 1: no range;
 #        a line from another agent than its author -> not read
+#    55. review depth by file type (spec 206 F12, SPL-8334; run() pins
+#        REVIEW_DEPTH_DOCS=full, today's rule, for cases 1-54): a docs-only
+#        request of an author on box boxb, no brief here: RED CONTROL full
+#        -> rc 7 at once (today); short -> waits for the review-verified
+#        note, then GO + POSTLAND on the brief c-001@boxb carries; the
+#        carried brief naming ENV=prd -> rc 4; a note from c-513@boxb (not
+#        role seat 1) -> waits, then rc 7. The LANDED note: short and only
+#        non-spec *.md landed -> a SHORT docs check seat (diff only, no
+#        test, under 5 min); short and a csi-spl-doc/specs/ file landed ->
+#        the cross-vendor R7 seat; full -> the note byte-identical to
+#        today's; the cnf key docs_only short / full / missing via
+#        REVIEW_DEPTH_CNF
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -409,7 +421,7 @@ run() {
   # shellcheck disable=SC2016 # the script is single-quoted on purpose
   env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPOOL_ROOT="$S" SPL_STATE_DIR="$T/s/state" \
     REVIEW_GO_NOW="$NOW" REVIEW_GO_SEND="$T/send.sh" SEND_LOG="$T/s/sent.log" REVIEW_GO_REPO="$T/repo" \
-    REVIEW_LINE_BOX=boxa DRY_RUN=0 REVIEW_GO_REMOTE_VERIFY=0 "$@" bash -c '
+    REVIEW_LINE_BOX=boxa DRY_RUN=0 REVIEW_GO_REMOTE_VERIFY=0 REVIEW_DEPTH_DOCS=full "$@" bash -c '
     set -uo pipefail
     # the real do_log (run.sh) writes these globals; a caller local of the same name takes the write (b27-01)
     do_log() { read -r type_of_msg action rest_of_msg <<<"$*"; msg=" [$type_of_msg] $*"; echo "$*"; }
@@ -2619,6 +2631,63 @@ run REVIEW_GO_MSG="$f"; rc=$?
   fail "54. foreign sender rc=$rc gos=$(gos) log=$(cat "$LOG")"
 [[ "$H54" == 8 ]] && pass "54. CONTROL h: with the purity check planted to 0 the 8 impure reverts each GO, so the rc 17 checks FAIL without it" ||
   fail "54. CONTROL h: only $H54 of 8 impure reverts GO without the purity check: the rc 17 checks prove less"
+
+# --- 55. review depth by file type: docs-only (spec 206 F12, SPL-8334) --------------------------------------
+D55=$(dcommit review/c222-depth "docs(orc, SPL-1): the guide says why" csi-spl-doc/doc/md/guide.md="a fix")
+M55=55000000-0000-4000-8000-000000000001
+reset55() { reset; rm -rf "${S:?}/c-222"; f=$(dmsg $M55 "$D55" review/c222-depth c-222@boxb "docs-only: c-222@boxb $D55 review/c222-depth"); }
+reset55; run REVIEW_GO_MSG="$f" REVIEW_GO_REMOTE_VERIFY=; refused "55. RED CONTROL depth full (today): a docs-only author on boxb with no brief here -> rc 7 at once" $? 7 "docs-only author c-222@boxb has no brief on this box"
+reset55; run REVIEW_GO_MSG="$f" REVIEW_GO_REMOTE_VERIFY= REVIEW_DEPTH_DOCS=short; rc=$?
+(( rc == 0 )) && [[ $(gos) == 0 && $(holds) == 0 && ! -s "$LOG" ]] && grep -q 'waits for a review-verified note from role seat 1 of boxb' "$T/out" &&
+  pass "55. depth short, no note yet: waits, nothing sent or logged" || fail "55. short wait rc=$rc log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"
+reset55; vnote 20261028T120100Z c-001@boxb $M55 ok "Do: a docs fix of the guide." "" "$D55"
+run REVIEW_GO_MSG="$f" REVIEW_GO_REMOTE_VERIFY= REVIEW_DEPTH_DOCS=short; rc=$?
+if (( rc == 0 )) && [[ $(gos) == 1 ]] && grep -qF -- "--to c-222@boxb --kind task --task $TASK --body GO $D55 (docs-only" "$T/s/sent.log" &&
+  grep -qE "^POSTLAND [^ ]+ $M55 $TASK c-222 $D55 due=2026-10-28T13:00:00Z n=1$" "$LOG"; then
+  pass "55. depth short: the author brief from c-001@boxb -> GO without PASS, POSTLAND"
+else fail "55. short GO rc=$rc sent=$(cat "$T/s/sent.log") log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"; fi
+reset55; vnote 20261028T120100Z c-001@boxb $M55 ok $'Do: a docs fix.\nThen ENV=prd ./run -a do_x.' "" "$D55"
+run REVIEW_GO_MSG="$f" REVIEW_GO_REMOTE_VERIFY= REVIEW_DEPTH_DOCS=short; refused "55. RED CONTROL depth short: the carried brief names ENV=prd -> rc 4" $? 4 "owner-go keyword 'ENV=prd'"
+reset55; vnote 20261028T120100Z c-513@boxb $M55 ok "Do: a docs fix of the guide." "" "$D55"
+run REVIEW_GO_MSG="$f" REVIEW_GO_REMOTE_VERIFY= REVIEW_DEPTH_DOCS=short; rc=$?
+(( rc == 0 )) && [[ $(gos) == 0 && ! -s "$LOG" ]] && pass "55. RED CONTROL a note from c-513@boxb (not role seat 1): waits" || fail "55. forged rc=$rc gos=$(gos)"
+run REVIEW_GO_MSG="$f" REVIEW_GO_REMOTE_VERIFY= REVIEW_DEPTH_DOCS=short REVIEW_GO_NOW=$LATE; refused "55. ... past the wait it is held rc 7, never GO" $? 7 "no review-verified note for this msg and sha from role seat 1 of boxb"
+# land55 <subject> <path=line>: one commit on origin/master; its POSTLAND row (11:30Z, due 12:30Z); prints the sha
+land55() {
+  local m="$1" kv
+  shift
+  "${G[@]}" -C "$T/repo2" fetch -q origin master && "${G[@]}" -C "$T/repo2" checkout -q --detach origin/master
+  for kv in "$@"; do
+    mkdir -p "$(dirname "$T/repo2/${kv%%=*}")" && printf '%s\n' "${kv#*=}" >"$T/repo2/${kv%%=*}" && "${G[@]}" -C "$T/repo2" add "${kv%%=*}"
+  done
+  "${G[@]}" -C "$T/repo2" commit -qm "$m" && "${G[@]}" -C "$T/repo2" push -q origin HEAD:master
+  "${G[@]}" -C "$T/repo2" rev-parse HEAD
+}
+L55=$(land55 "docs(orc, SPL-1): the help page" csi-spl-doc/doc/help/h55.md="help")
+S55=$(land55 "docs(s1, SPL-1): the design note" csi-spl-doc/specs/1-x/spec.md="design")
+row55() { reset; printf 'POSTLAND 2026-10-28T11:30:00Z %s %s c-222 %s due=2026-10-28T12:30:00Z n=1\n' "$1" "$TASK" "$2" >"$LOG"; }
+body55() { printf -- '--body REVIEW-GO POSTLAND LANDED (rounds-rulebook 2.7.3, SPL-6924): docs-only msg %s on task %s: c-222'"'"'s %s landed on master as %s (oldest first). %s on those master commit(s), its R7 line on %s, by 2026-10-28T13:00:00Z; a FAIL is a revert plus a fix lane.' \
+  "$1" "$TASK" "${2:0:12}" "$2" "$3" "$2"; }
+SHORT55="Place a SHORT docs check seat (rounds-rulebook 2.7.3, review depth short: of any vendor but the author's, it reads only the diff (git show), runs no test, under 5 min)"
+row55 $M55 "$L55"; run REVIEW_DEPTH_DOCS=short; rc=$?
+(( rc == 0 )) && [[ $(holds) == 1 ]] && grep -qF -- "$(body55 $M55 "$L55" "$SHORT55")" "$T/s/sent.log" &&
+  pass "55. depth short, a help page landed: the LANDED note asks for a SHORT docs check seat" || fail "55. short LANDED rc=$rc sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"
+row55 $M55 "$S55"; run REVIEW_DEPTH_DOCS=short; rc=$?
+(( rc == 0 )) && [[ $(holds) == 1 ]] && grep -qF -- "$(body55 $M55 "$S55" "Place a cross-vendor R7 seat")" "$T/s/sent.log" && ! grep -q SHORT "$T/s/sent.log" &&
+  pass "55. RED CONTROL depth short, a spec file landed: the full cross-vendor R7 seat" || fail "55. spec LANDED sent=$(cat "$T/s/sent.log")"
+row55 $M55 "$L55"; run; rc=$?
+want="$(body55 $M55 "$L55" "Place a cross-vendor R7 seat")"
+(( rc == 0 )) && [[ $(holds) == 1 && "$(sed -n 's/^SEND .* --body /--body /p' "$T/s/sent.log")" == "$want" ]] &&
+  pass "55. RED CONTROL depth full: the LANDED note is today's, byte-identical" || fail "55. full LANDED got=$(cat "$T/s/sent.log") want=$want"
+for kv in "short:SHORT docs check" "full:cross-vendor R7 seat" "missing:cross-vendor R7 seat"; do
+  if [[ "${kv%%:*}" == missing ]]; then printf 'env:\n  box: {}\n' >"$T/cnf55.yaml"
+  else printf 'env:\n  box:\n    review_depth:\n      docs_only: %s\n' "${kv%%:*}" >"$T/cnf55.yaml"; fi
+  row55 $M55 "$L55"; run REVIEW_DEPTH_DOCS= REVIEW_DEPTH_CNF="$T/cnf55.yaml"
+  grep -qF "${kv#*:}" "$T/s/sent.log" || fail "55. cnf docs_only ${kv%%:*}: want '${kv#*:}', sent=$(cat "$T/s/sent.log")"
+done
+pass "55. the cnf key docs_only: short -> the short seat; full and a missing key -> the R7 seat"
+[[ "$(yq -r '.env.box.review_depth.docs_only' "$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml")" =~ ^(short|full)$ ]] &&
+  pass "55. the cnf names the review depth (short or full)" || fail "55. all.env.yaml has no env.box.review_depth.docs_only"
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

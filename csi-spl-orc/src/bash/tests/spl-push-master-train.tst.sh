@@ -26,6 +26,15 @@
 #      exit 1 (its own <seq>-done, not A's pushes.log line), B not on master
 #   8. R7 W2: GO, master moves, the lane rebases (the seed's step) -> start
 #      enqueues the GO'd sha (the same patch), never pushes itself
+#   9. R7 r2 W1: two lanes in one train -> each status is PUSHED <its own
+#      top> with its own range=, not the train's top (the first lane's top is
+#      below master); a lane with two entries in one train: the first entry
+#      reads its own range, not the second's
+#  10. R7 r2 W2: the train landed the entry but the status call cannot fetch
+#      master (origin/master.lock held) -> still QUEUED, exit 3, never
+#      REFUSED; with the fetch back -> PUSHED
+#  11. R7 r2 N1: a whitespace-only change after the GO is another patch: no
+#      GO'd sha rides on it, the push says no GO
 #   RED CONTROL: SPL_PUSH_MASTER_TRAIN_LIB=<spl-push-master.func.sh before
 #   SPL-8286> -> every case FAILs (1: the GO'd push lands itself, its worker
 #   runs, nothing is queued; the later cases cascade).
@@ -213,6 +222,76 @@ has "8. it finds the GO'd sha by its patch" "the GO'd ${P8:0:12} is queued, not 
 has "8. and queues it" "queued as land queue entry 000005" "$out"
 [[ "$rc" == 0 && "$(master)" == "$M8" ]] && pass "8. exit 0, master unchanged: no self-push" || fail "8. rc $rc, master moved"
 [[ "$(first c-111)" == "QUEUED $P8" ]] && pass "8. the status file says QUEUED <the GO'd sha>" || fail "8. status first line: $(first c-111)"
+
+# own <id> <status out>: the top of the range= line, checked to be its PUSHED sha
+rtop() { sed -n 's/^range=[0-9a-f]\{40\}[.][.]//p' <<<"$1"; }
+subj() { git --git-dir="$B" log -1 --format=%s "$1" 2>/dev/null; }
+
+# 9. R7 r2 W1: every lane of a train reads its own top and range
+WA="$(lanewt c-112)"; A9="$(commit "$WA" a9.txt a9)"; go c-112 "$A9"
+WB="$(lanewt c-113)"; B9="$(commit "$WB" b9.txt b9)"; go c-113 "$B9"
+out="$(run c-112 LAND_TRAIN=1)"; has "9. setup: lane A queued" "queued as land queue entry 000006" "$out"
+out="$(run c-113 LAND_TRAIN=1)"; has "9. setup: lane B queued" "queued as land queue entry 000007" "$out"
+out="$(train)"
+has "9. setup: one train lands both lanes" "LANDED LAND-TRAIN: " "$out"
+has "9. setup: both entries in it" "000006 000007" "$out"
+M9="$(master)"
+outA="$(run c-112 PUSH_CMD=status)"; rcA=$?
+outB="$(run c-113 PUSH_CMD=status)"; rcB=$?
+tA="$(sed -n '1s/^PUSHED //p' <<<"$outA")"; tB="$(sed -n '1s/^PUSHED //p' <<<"$outB")"
+[[ "$rcA" == 0 && "$rcB" == 0 ]] && pass "9. both statuses exit 0" || fail "9. exits A $rcA B $rcB"
+[[ "$tA" =~ ^[0-9a-f]{40}$ && "$tA" != "$M9" ]] && on_master "$tA" && [[ "$(subj "$tA")" == *a9.txt ]] &&
+  pass "9. lane A reads PUSHED <its own top>, below the train's top" || { fail "9. lane A top '$tA' (train $M9)"; printf '%s\n' "$outA" | sed 's/^/    | /'; }
+[[ "$(rtop "$outA")" == "$tA" ]] && pass "9. lane A's range= ends at its own top" || fail "9. lane A range: $(grep range= <<<"$outA")"
+[[ "$tB" == "$M9" && "$(subj "$tB")" == *b9.txt && "$(rtop "$outB")" == "$tB" ]] &&
+  pass "9. lane B reads PUSHED <its own top> = the train's, with its range" || { fail "9. lane B top '$tB'"; printf '%s\n' "$outB" | sed 's/^/    | /'; }
+has "9. lane A names the train's top apart" "train=$M9" "$outA"
+grep -qs "PUSHED $tA" "$SR/c-112/lifetime/push-master/status" && pass "9. the retest reader finds 'PUSHED <own sha>' in A's status" || fail "9. no PUSHED $tA in A's status file"
+
+W="$(lanewt c-114)"; X9="$(commit "$W" x9.txt x9)"; go c-114 "$X9"
+out="$(run c-114 LAND_TRAIN=1)"; has "9. setup: entry X queued" "queued as land queue entry 000008" "$out"
+cp "$SR/c-114/lifetime/push-master/status" "$T/x9.status"
+Y9="$(commit "$W" y9.txt y9)"; go c-114 "$Y9"
+out="$(run c-114 LAND_TRAIN=1)"; has "9. setup: entry Y queued on top of X" "queued as land queue entry 000009" "$out"
+out="$(train)"; has "9. setup: one train lands X and Y" "000008 000009" "$out"
+out="$(run c-114 PUSH_CMD=status)"; tY="$(sed -n '1s/^PUSHED //p' <<<"$out")"
+[[ "$(subj "$tY")" == *y9.txt && "$(rtop "$out")" == "$tY" ]] && pass "9. Y reads its own top" || { fail "9. Y top '$tY'"; printf '%s\n' "$out" | sed 's/^/    | /'; }
+cp "$T/x9.status" "$SR/c-114/lifetime/push-master/status"
+out="$(run c-114 PUSH_CMD=status)"; rc=$?; tX="$(sed -n '1s/^PUSHED //p' <<<"$out")"
+[[ "$rc" == 0 && "$(subj "$tX")" == *x9.txt && "$(rtop "$out")" == "$tX" && "$tX" != "$tY" ]] &&
+  pass "9. X (the same lane, the same train) reads its own top, not Y's" || { fail "9. X rc $rc top '$tX'"; printf '%s\n' "$out" | sed 's/^/    | /'; }
+
+# 10. R7 r2 W2: a failed fetch never turns a landed entry into REFUSED
+W="$(lanewt c-115)"; Z10="$(commit "$W" z10.txt z10)"; go c-115 "$Z10"
+out="$(run c-115 LAND_TRAIN=1)"; has "10. setup: queued" "queued as land queue entry 000010" "$out"
+M10="$(master)"
+out="$(train)"; has "10. setup: the train lands it" "LANDED LAND-TRAIN: " "$out"
+# the lane's origin/master as before the train (the lanes share the main
+# clone's refs, which the train's fetch moved), and no fetch can move it
+GD="$(git -C "$W" rev-parse --git-common-dir)"; case "$GD" in /*) ;; *) GD="$W/$GD" ;; esac
+git -C "$W" update-ref refs/remotes/origin/master "$M10"
+: >"$GD/refs/remotes/origin/master.lock"
+out="$(run c-115 PUSH_CMD=status)"; rc=$?
+rm -f "$GD/refs/remotes/origin/master.lock"
+[[ "$rc" == 3 ]] && pass "10. no fetch of master: status exit 3" || { fail "10. status exit $rc"; printf '%s\n' "$out" | sed 's/^/    | /'; }
+[[ "$(first c-115)" == "QUEUED $Z10" ]] && pass "10. the status file still says QUEUED" || fail "10. status first line: $(first c-115)"
+grep -q '^REFUSED' <<<"$out" && fail "10. it read REFUSED" || pass "10. never REFUSED"
+has "10. it says why" "still QUEUED, poll again" "$out"
+out="$(run c-115 PUSH_CMD=status)"; rc=$?
+[[ "$rc" == 0 && "$(subj "$(sed -n '1s/^PUSHED //p' <<<"$out")")" == *z10.txt ]] && pass "10. with the fetch back: PUSHED its own top" || { fail "10. rc $rc"; printf '%s\n' "$out" | sed 's/^/    | /'; }
+
+# 11. R7 r2 N1: a dedent after the GO is another patch
+W="$(lanewt c-116)"; printf 'if x\n    y\n' >"$W/n11.txt"; git -C "$W" add n11.txt; git -C "$W" commit -qm "feat(x, SPL-1): n11"
+N11="$(git -C "$W" rev-parse HEAD)"; go c-116 "$N11"
+git -C "$W" reset -q --soft HEAD~1; printf 'if x\n  y\n' >"$W/n11.txt"; git -C "$W" add n11.txt; git -C "$W" commit -qm "feat(x, SPL-1): n11"
+N11B="$(git -C "$W" rev-parse HEAD)"
+[[ "$N11B" != "$N11" ]] && pass "11. setup: the dedent made a new head" || fail "11. setup: same head"
+out="$(run c-116 LAND_TRAIN=1)"
+has "11. a whitespace-only change rides on no GO" "no GO ${N11B:0:12} for c-116: it pushes itself" "$out"
+[[ "$(first c-116)" != QUEUED* ]] && pass "11. not queued" || fail "11. queued: $(first c-116)"
+# its own worker's end, read from its status file (no queue fetch per try)
+selfdone() { [[ "$(first c-116)" == PUSHED* || "$(first c-116)" == QUEUED* ]]; }
+wait_event 60 selfdone >/dev/null
 
 echo "spl-push-master-train: $fails failure(s)"
 [[ "$fails" == 0 ]]

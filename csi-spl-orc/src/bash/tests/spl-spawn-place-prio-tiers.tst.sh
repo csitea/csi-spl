@@ -22,7 +22,14 @@
 #      CONTROL: only 4 and 5 queued -> the 4 is placed
 #   6. spl_spawn_place_seat_alarm stays silent for a priority 5 seat that
 #      waits only on the barrier; CONTROL: it fires once the barrier is 5
-# RED control: PLACE_FUNC=<origin/master's spl-spawn-place.func.sh> fails 1-5.
+#   7. owner HUM-10 2026-12-17 (relayed by c-001 f8f86835): "You should
+#      not even start lanes with prio-03 and prio-04 and prio-05 if YOU DO
+#      HAVE LANES which are queueing with prio-01": a queued priority 1 ask,
+#      held or not, holds priority 3 rows too (a feature, a bypass head, a
+#      review seat); a priority 2 row still starts; CONTROL: behind a
+#      priority 2 ask a priority 3 row starts as before
+# RED control: PLACE_FUNC=<origin/master's spl-spawn-place.func.sh> fails 1-5;
+# the placer before the 2026-12-17 change fails 7.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -150,6 +157,24 @@ alarm 4
 [[ ! -s "$T/sent" ]] && pass "6 no review-seat alarm for a priority 5 seat waiting only on the barrier (B15b)" || fail "6 alarm fired: $(head -c 300 "$T/sent")"
 alarm 5
 grep -q "review seat(s) held" "$T/sent" 2>/dev/null && pass "6 CONTROL: barrier 5 -> the seat's alarm fires as before" || fail "6 control: $(cat "$T/sent" 2>/dev/null) | $(tail -c 300 "$T/err")"
+
+# 7. a queued priority 1 ask holds priority 3 too (owner 2026-12-17)
+A1=11111111-0000-4000-8000-000000000001
+all="$(q "$(row $A1 1)" "$(row p3 3)" "$(row s3 3 bug agy:s3-reviewer)" "$(row p2 2)" "$(row $A4 4)")"
+printf '%s\t%s\t%s\n' "$A1" 1765000000 "pinned to boxa: box boxa is CORDONED (do_spl_box_cordon)" >"$T/asks/.place.wait"
+run spl_spawn_place_barrier_line "$(q "$(row p3 3)" "$(row s3 3 bug agy:s3-reviewer)" "$(row p2 2)" "$(row $A4 4)")" 1 "$all"
+[[ "$(ids)" == p2 ]] && grep -q "INFO priority barrier: ask p3 (priority 3), s3 (priority 3), 44444444 (priority 4) waits: a priority 1 ask is queued (spec 150 3.4.1, Q9 = B; priority 3..5 wait behind priority 1): 11111111 (priority 1: pinned to boxa: box boxa is CORDONED" "$T/err" &&
+  pass "7 a held priority 1 ask: the priority 3 feature, the priority 3 review seat and the 4 wait, the priority 2 row stays; the INFO line names the blocker" ||
+  fail "7 prio 1 line: $(ids) | $(cat "$T/err")"
+run spl_spawn_place_barrier_line "$(q "$(row p3 3)" "$(row $A4 4)")" 2 "$(q "$(row p2 2)" "$(row p3 3)" "$(row $A4 4)")"
+[[ "$(ids)" == p3 ]] && pass "7 CONTROL: behind a priority 2 ask the priority 3 row stays in the line, the 4 waits" || fail "7 control 2: $(ids) | $(cat "$T/err")"
+tick "$(q "$(row $A1 1)" "$(row p3 3)" "$(row $A4 4)")" "$A1"
+[[ -z "$(took)" ]] && pass "7 tick: a priority 1 ask held on its pin -> no priority 3 or 4 row is placed" || fail "7 tick held 1: took '$(took)' | $(tail -c 400 "$T/err")"
+tick "$(q "$(row $A1 1)" "$(row b3 3)" "$(row p2 2)")" "$A1"
+[[ "$(took)" == p2 ]] && pass "7 tick: behind a held priority 1 ask the priority 2 row is placed, not the priority 3 head" || fail "7 tick 2: took '$(took)' | $(tail -c 400 "$T/err")"
+tick "$(q "$(row p2 2)" "$(row p3 3)")" "p2"
+[[ "$(took)" == p3 ]] && pass "7 CONTROL tick: a held priority 2 ask, no priority 1 -> the priority 3 row is placed" || fail "7 control tick: took '$(took)' | $(tail -c 400 "$T/err")"
+: >"$T/asks/.place.wait"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

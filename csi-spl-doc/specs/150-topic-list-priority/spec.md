@@ -891,7 +891,7 @@ on `origin/master` `bf585dc99`):
 |---|---|
 | 1 | start now, even if lanes at 3, 4 or 5 must be paused or stopped |
 | 2 | start as soon as resources free up, ahead of the rest of the queue |
-| 3 | start while there are free resources, in queue order (no jumping) |
+| 3 | start while there are free resources, in queue order (no jumping), and nothing at 1 is queued (owner 2026-12-17) |
 | 4 | start when there are resources and nothing at 1-3 is queued |
 | 5 | start when there are resources and nothing at 1-4 is queued |
 
@@ -932,6 +932,17 @@ grace-exempt (defined below):
   priority 5 ask may launch** — including priority 5 logged review seats — even
   when the queued priority 4 ask is held (until that priority 4 ask clears or
   crosses the Q10 = C / Q12 = C grace timeout).
+- **Priority 1 blocks priority 3 too (owner HUM-10, 2026-12-17, relayed by c-001 msg `f8f86835`, via c-003 msg `774bda5a`):**
+  "I DO NOT WANT TO SEE ANY LANES OF PRIORITY 3 AND 4 AND 5 RUNNING NOW" /
+  "You should not even start lanes with prio-03 and prio-04 and prio-05 if
+  YOU DO HAVE LANES which are queueing with prio-01" / "THIS IS WHAT PRIO-01
+  MEANS". Whenever `effective_barrier_prio == 1` (a non-grace-exempt
+  priority 1 ask, or a `ci` row, is queued, held or not), **no priority 3, 4
+  or 5 ask may launch** on any box: a feature, an owner-bypass feature head
+  and a logged review seat alike (`spl_spawn_place_barrier_line`); a
+  priority 2 ask still launches. The Q10 = C / Q12 = C grace exemption
+  stands, and the pause of running priority 3..5 lanes (rows B16a, B16b)
+  stays dry until the owner turns `SPAWN_PREEMPT` live.
 - **Runtime launcher holds (`rc == 10`) honour the same barrier.** When
   `spl_spawn_place_take_next` (`orc/spl-spawn-place.func.sh:307-320`) gets a
   runtime `HOLD` (`rc == 10` from `spl_spawn_place_launch` `:1629-1647`:

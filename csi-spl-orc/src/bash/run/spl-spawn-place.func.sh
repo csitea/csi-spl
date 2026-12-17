@@ -518,23 +518,28 @@ spl_spawn_place_barrier() {  # ALL [EXEMPT]
 }
 
 # 2c. LINE without the rows the barrier BAR holds (priority 4 or 5 above
-# BAR), so neither the band pick, a review seat (spl_spawn_place_seat, its
+# BAR; priority 3 too while BAR is 1: owner HUM-10 2026-12-17, relayed by
+# c-001 f8f86835, "You should not even start lanes with prio-03 and
+# prio-04 and prio-05 if YOU DO HAVE LANES which are queueing with prio-01"),
+# feature, bypass and review seat alike, so neither the band pick, a review seat (spl_spawn_place_seat, its
 # overflow pass spl_spawn_place_seat_take: Q11 = B, Q13 = A) nor a launcher
 # HOLD's fall-through (spl_spawn_place_take_next) reaches them. When it holds
 # a row: one INFO line naming them, the tier they wait on and the queued asks
 # of ALL that hold them, each with its .place.wait reason ("in line": none).
 spl_spawn_place_barrier_line() {  # LINE BAR ALL
-  local bar="${2:-5}" low blockers
+  local bar="${2:-5}" low lim tiers blockers held
   [[ "$bar" =~ ^[1-5]$ ]] || bar=5
-  low="$(jq -r --argjson b "$bar" "$(spl_spawn_place_prio_jq)"' [.[] | eprio | select(. > 3 and . > $b)] | min // empty' <<<"$1")"
+  held="$(spl_spawn_place_prio_jq)"' def held($b): eprio as $p | ($p > 3 and $p > $b) or ($p == 3 and $b == 1);'
+  low="$(jq -r --argjson b "$bar" "$held"' [.[] | select(held($b)) | eprio] | min // empty' <<<"$1")"
   [[ -n "$low" ]] || { printf '%s' "$1"; return 0; }
-  blockers="$(jq -r --argjson lo "$low" --rawfile w <(cat "$(spool_asks_dir)/.place.wait" 2>/dev/null) "$(spl_spawn_place_prio_jq)"'
+  lim=$((low == 3 ? 1 : low - 1)) tiers="1..$((low - 1))"
+  ((lim == 1)) && tiers=1
+  blockers="$(jq -r --argjson lo "$lim" --rawfile w <(cat "$(spool_asks_dir)/.place.wait" 2>/dev/null) "$(spl_spawn_place_prio_jq)"'
     ($w | split("\n") | map(split("\t") | select(length >= 3) | {key: .[0], value: (.[2:] | join(" "))}) | from_entries) as $why
-    | [.[] | select(.state == "queued") | eprio as $p | select($p < $lo)
+    | [.[] | select(.state == "queued") | eprio as $p | select($p <= $lo)
        | "\(.ask_id[0:8]) (priority \($p): \($why[.ask_id] // "in line"))"] | .[0:5] | join("; ")' <<<"$3")"
-  do_log "INFO priority barrier: ask $(jq -r --argjson b "$bar" "$(spl_spawn_place_prio_jq)"' [.[] | eprio as $p | select($p > 3 and $p > $b)
-    | "\(.ask_id[0:8]) (priority \($p))"] | join(", ")' <<<"$1") waits: a priority 1..$((low - 1)) ask is queued (spec 150 3.4.1, Q9 = B): ${blockers:-none named}" >&2
-  jq -c --argjson b "$bar" "$(spl_spawn_place_prio_jq)"' [.[] | select(eprio <= 3 or eprio <= $b)]' <<<"$1"
+  do_log "INFO priority barrier: ask $(jq -r --argjson b "$bar" "$held"' [.[] | select(held($b)) | "\(.ask_id[0:8]) (priority \(eprio))"] | join(", ")' <<<"$1") waits: a priority $tiers ask is queued (spec 150 3.4.1, Q9 = B$( ((bar == 1)) && printf '; priority 3..5 wait behind priority 1')): ${blockers:-none named}" >&2
+  jq -c --argjson b "$bar" "$held"' [.[] | select(held($b) | not)]' <<<"$1"
 }
 
 # 2c. THE GRACE TIME (spec 150 section 3.4.1, row B15c; owner HUM-10 poll

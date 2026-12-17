@@ -7,6 +7,9 @@
 #      and the exit-clean closing step (--defer --retire)
 #   1b. the same run renders 40-git-no-pager.md (SPL-2432): git output is
 #      never paged, `git --no-pager` if a pager appears
+#   1c. and 50-review-vendor-precedence.md (SPL-8301): a review seat whose
+#      vendor is out goes to the next of agy -> grok -> claude, nobody asks
+#      the owner (CONTROL, red before SPL-8301: no such file)
 #   2. a re-run says current and changes nothing
 #   3. a hand-edited file is kept; FORCE_SKILLS=1 replaces it
 #   4. an untouched file from an older source is rewritten
@@ -54,6 +57,14 @@ w1b=$(sum "$FEAT/assets/agy/rules/40-git-no-pager.md")
 [ -f "$d1b" ] && [ "$(tail -1 "$d1b")" = "<!-- spool-install: sha256=$w1b -->" ] && grep -q 'git --no-pager <command>' "$d1b" &&
   grep -q 'never paged' "$d1b" && pass "1b: rendered $d1b: git is never paged, --no-pager if it is" ||
   fail "1b: no rendered agy git-no-pager rule"
+
+# 1c. the review vendor precedence (SPL-8301, owner t1 45c362c9) beside them
+d1c="$H/.gemini/config/rules/50-review-vendor-precedence.md"
+w1c=$(sum "$FEAT/assets/agy/rules/50-review-vendor-precedence.md")
+[ -f "$d1c" ] && [ "$(tail -1 "$d1c")" = "<!-- spool-install: sha256=$w1c -->" ] && grep -q '^trigger: always_on$' "$d1c" &&
+  grep -q 'agy -> grok ->' "$d1c" && grep -q 'Never ask the owner which one' "$d1c" &&
+  pass "1c: rendered $d1c: a review seat whose vendor is out goes to the next of agy -> grok -> claude" ||
+  fail "1c: no rendered agy review-vendor-precedence rule"
 
 # ── 2. re-run is a no-op ──────────────────────────────────────────────────────
 before=$(sum "$dst"); y14 "$H" 2>"$T/err2"

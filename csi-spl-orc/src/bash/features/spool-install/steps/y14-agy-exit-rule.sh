@@ -7,6 +7,10 @@
 #                           retired itself before its work was accepted)
 #   40-git-no-pager         git output is never paged; --no-pager if a pager
 #                           appears (SPL-2432: agy's shell has a tty)
+#   50-review-vendor-precedence  a review seat whose vendor is out goes to the
+#                           next of agy -> grok -> claude, never a question
+#                           to the owner (SPL-8301, owner t1 45c362c9); agy
+#                           loads no 20-spawn-an-agent part (y9's Y9_SKIP)
 #
 # The source is spool-install/assets/agy/rules/<part>.md and opens with the
 # "trigger: always_on" frontmatter agy needs to load it (SPL-5106). Each rendered file is
@@ -19,7 +23,7 @@
 #      --fleet); SPOOL_INSTALL_AGY_ASSETS overrides the assets dir (tests).
 # Reads install.sh's DRY and FORCE_SKILLS when set.
 
-Y14_PARTS="30-exit-after-accepted 40-git-no-pager"
+Y14_PARTS="30-exit-after-accepted 40-git-no-pager 50-review-vendor-precedence"
 
 _y14_say() { echo "spool-install: agy-exit-rule: $*" >&2; }
 

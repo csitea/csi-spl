@@ -665,3 +665,47 @@ sent.
   `tenant-settings.test.mjs` steps 8o1..8o4 on the mock bundle
   (`PROVE_RED=review-no-save` reds 8o3).
 - `agent-split-one-source.tst.sh` CONTROL 6.
+
+### 13.7 Review vendor precedence: agy -> grok -> claude (SPL-8301)
+
+Owner HUM-10, t1 45c362c9 (2026-12-17), msg 27448ba2: "Reviewing is done
+based on the settingsin the workspace. IF an agent kind is out of quota than
+the other agent kind takes its place. the ordre of presedence is as follows:
+agy-grok-claude"; msg 257dda42: "do not ask me what to do if the fucking
+quota of an agent has ended - USE THE NEXT ONE !!!". Why: a grok R7 seat
+(SPL-8156 r2) was placed into a weekly limit, and the dispatcher asked the
+owner which seat to use.
+
+The placer (`csi-spl-orc/src/bash/run/spl-spawn-place.func.sh`):
+
+| step | function | what it does |
+|---|---|---|
+| order | `spl_spawn_place_review_precedence`, `spl_spawn_place_review_order` | agy, grok, claude; an author lane's vendor is left out, except claude, the last step, which may review a claude author (same-vendor as the last step); a secret-class brief (Kind: secret or orchestration, or a data-rule marker) leaves agy out; mistral is in no step |
+| out | `spl_spawn_place_vendor_out` | agy out on every box (`spl_spawn_place_agy_all_out`); a fresh watchdog S2 kind=limit verdict on a live lane of another vendor (`_spl_lane_mix_limit`); the Fleet load page's switch: off, or paused on this box (`_spl_lane_mix_inst_off`) |
+| before the launch | `spl_spawn_place_review_vendor` | a review or panel seat whose vendor is out launches as the first vendor of the order that is in |
+| after the launch | `spl_spawn_place_review_next` | the launcher's HOLD `waiting: <vendor> weekly ...` (do_spl_box_pick: every box at that vendor's weekly mark) or its REFUSED exit 13 (no box has the vendor's CLI) relaunches the seat as the next vendor of the order not yet tried and not out |
+| agy hold | `spl_spawn_place_agy_hold` | a review seat placed as agy is not held while another step is in |
+| mistral heir | `spl_spawn_place_review_heir` | a mistral review seat launches as the first step that is in (an agy author: grok, no longer claude) |
+
+Only when every step is out does the seat wait, as before (its 30 min seat
+alarm, section 2a of the placer). One INFO line per switch names the out
+vendor, the evidence and the new vendor; nobody is asked.
+
+The workspace's own Code reviews row (section 13.3) and its
+`same_vendor_fallback` are not read by the placer yet: no box code reads
+`env.box.agent_split_review` or the hub's `review_policy` (row R2 is not
+built). The seat's first vendor is the one it was placed with; this section
+decides only who takes an out vendor's seat. Its default row (agy 100,
+backup claude, fallback off) leaves grok out and forbids the claude-on-claude
+last step, so R2 must reconcile the row with this owner order.
+
+The GO of the claude-on-claude last step is given by hand. Check [2] of
+`do_spl_review_go` (`spl-review-go.func.sh`, test `spl-review-go.tst.sh` 2)
+and rulebook 2.7.2 accept a same-vendor PASS only from an agy fallback seat,
+and stay so as the safety net: the dispatch holder sends that GO after
+ls-remote shows the reviewed head, with the reason in the GO line (decision
+of the dispatch holder, 2026-12-17, msg e8202a49).
+
+Tests: `spl-spawn-queue.tst.sh` 42c (RED on origin/master 7d19071cb: the
+seat holds), 42 (the heir of an agy author and of a secret review is grok); `test-y14-agy-exit-rule.sh`
+1c (the agy rule part).

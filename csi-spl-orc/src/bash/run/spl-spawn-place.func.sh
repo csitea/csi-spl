@@ -138,10 +138,21 @@
 # @description         author it is refused, handed back to the holder (SPL-3776).
 # @description         REVIEW RULE (owner HUM-10, t1 91992830, 2026-11-24): while
 # @description         cnf env.box.agent_split.mistral_review_allowed is not true
-# @description         no review or panel seat stays mistral: it launches as agy,
-# @description         claude for an agy author (a data-rule brief too since
-# @description         agy may take secrets, SPL-7604)
+# @description         no review or panel seat stays mistral: it launches as the
+# @description         first vendor of the review precedence that is in
 # @description         (spl_lane_mix_review_target, spl_spawn_place_review_heir)
+# @description      REVIEW PRECEDENCE (SPL-8301; owner HUM-10, t1 45c362c9,
+# @description         2026-12-17, msgs 27448ba2 and 257dda42): a review or panel
+# @description         seat whose vendor is out goes to the first vendor of
+# @description         agy -> grok -> claude that is in, nobody is asked; the
+# @description         author's vendor is skipped, except claude, the last step,
+# @description         and agy on a secret-class brief.
+# @description         Out before the launch (spl_spawn_place_review_vendor): agy
+# @description         out on every box, a fresh S2 kind=limit verdict on a live
+# @description         lane of the vendor, the Fleet load page's off or pause;
+# @description         after it (spl_spawn_place_review_next): the launcher's HOLD
+# @description         "waiting: <vendor> weekly" or REFUSED exit 13 (no CLI).
+# @description         Every step out: the seat holds as before
 # @description      AGY OUT (SPL-3018): while agy is out on every box (this
 # @description         box: agy's banner in the watchdog's pane capture, or an
 # @description         S2 kind=limit verdict on an a- lane), a row swapped to agy
@@ -1328,6 +1339,7 @@ spl_spawn_place_take() {  # HOLDER HEAD
     prev="$(stat -c %Y "$last" 2>/dev/null)"
     touch "$last"
     spl_spawn_place_category "$holder" "$id" "$brief"
+    vendor="$(spl_spawn_place_review_vendor "$brief" "$vendor" "$id")"
     box="$(jq -r '._b // ""' <<<"$2")"
     spl_spawn_place_launch "$holder" "$2" "$vendor" "${ps[1]}" "$brief" "${box:-${ps[0]}}" || rc=$?
     (( rc == 10 )) || return "$rc"
@@ -1866,16 +1878,124 @@ spl_spawn_place_swap() {  # VENDOR BRIEF
 }
 
 # The cross-vendor heir of a review seat mistral may not take, "<vendor>\t<why>":
-# agy reviews claude, claude reviews agy (rounds-rulebook 2.7.2). claude when
-# an author lane (spl_spawn_place_authors) is agy, else agy (a data-rule
-# brief too: agy may take secrets, SPL-7604).
+# the first vendor of the review precedence (spl_spawn_place_review_order) that
+# is not out (spl_spawn_place_vendor_out): agy, else grok, else claude. Every
+# vendor out: the first of the order, which then holds as before
+# (spl_spawn_place_agy_hold, the launcher's HOLD).
 spl_spawn_place_review_heir() {  # BRIEF KIND WHY
-  local why="$3"
-  if [[ $'\n'"$(spl_spawn_place_authors "$1" | cut -f1)"$'\n' == *$'\n'agy$'\n'* ]]; then
-    printf 'claude\t%s; an author is agy, so claude reviews\n' "$why"
+  local v
+  if v="$(spl_spawn_place_review_pick "$1" "")"; then
+    printf '%s\t%s; %s reviews (review precedence %s, SPL-8301)\n' "${v%%$'\t'*}" "$3" "${v%%$'\t'*}" "$(spl_spawn_place_review_precedence | sed 's/ / -> /g')"
   else
-    printf 'agy\t%s; agy reviews\n' "$why"
+    v="$(spl_spawn_place_review_order "$1" | sed -n 1p)"
+    printf '%s\t%s; %s reviews, every vendor of the review precedence is out\n' "$v" "$3" "$v"
   fi
+}
+
+# The review precedence (owner HUM-10, t1 45c362c9, 2026-12-17, msgs 27448ba2
+# "IF an agent kind is out of quota than the other agent kind takes its place.
+# the ordre of presedence is as follows: agy-grok-claude" and 257dda42 "do not
+# ask me what to do if the fucking quota of an agent has ended - USE THE NEXT
+# ONE"; SPL-8301). Its one home is the "Reviews:" rule of the fleet CLAUDE.md
+# (spool-install/assets/claude/claude-md/20-spawn-an-agent.md). A function,
+# not a variable: the lazy loader keeps this file lazy.
+spl_spawn_place_review_precedence() { echo agy grok claude; }
+
+# The vendors a review seat of BRIEF may take, in precedence order, one a line:
+# spl_spawn_place_review_precedence minus an author lane's vendor (spl_spawn_place_authors:
+# cross-vendor, rounds-rulebook 2.7.2), except the last, claude, which stays as
+# the last step even on a claude author (a same-vendor review, the brief of
+# SPL-8301). A secret-class brief (Kind: secret or orchestration, or a data-rule
+# marker, spl_spawn_place_data_rule) leaves agy out: grok, claude (spec 115
+# 13.3). Mistral is in no step (owner t1 91992830).
+spl_spawn_place_review_order() {  # BRIEF
+  local au v last kind sec=""
+  local -a prec
+  read -r -a prec <<<"$(spl_spawn_place_review_precedence)"
+  last="${prec[-1]}"
+  au=$'\n'"$(spl_spawn_place_authors "$1" | cut -f1)"$'\n'
+  declare -F spl_lane_mix_brief_kind >/dev/null || source "$PROJ_PATH/src/bash/run/spl-lane-mix.func.sh"
+  kind="$(spl_lane_mix_brief_kind "$1")"
+  [[ "$kind" != orchestration && -z "$(spl_spawn_place_data_rule "$1" "$kind")" ]] || sec=1
+  for v in "${prec[@]}"; do
+    [[ -z "$sec" || "$v" != agy ]] || continue
+    [[ "$v" == "$last" || "$au" != *$'\n'"$v"$'\n'* ]] && echo "$v"
+  done
+  return 0
+}
+
+# The first vendor of spl_spawn_place_review_order BRIEF that is not in SKIP
+# (words) and not out (spl_spawn_place_vendor_out), as "<vendor>\t<the out
+# vendors' whys>"; none: returns 1.
+spl_spawn_place_review_pick() {  # BRIEF SKIP
+  local v why outs=""
+  while read -r v; do
+    [[ -n "$v" && " $2 " != *" $v "* ]] || continue
+    why="$(spl_spawn_place_vendor_out "$v")"
+    [[ -z "$why" ]] || { outs+="${outs:+; }$why"; continue; }
+    printf '%s\t%s\n' "$v" "$outs"; return 0
+  done < <(spl_spawn_place_review_order "$1")
+  return 1
+}
+
+# Why VENDOR cannot take a review seat now, else nothing: agy out on every box
+# (spl_spawn_place_agy_all_out); for another vendor a fresh watchdog S2 kind=limit
+# verdict on one of its live lanes here (_spl_lane_mix_limit, the weekly or
+# session limit hit), or the Fleet load page's switch: the vendor off, or
+# paused on this box (_spl_lane_mix_inst_off; LANE_MIX_INSTANCE=0 skips the
+# hub read). The launcher's own weekly HOLD is read after the launch
+# (spl_spawn_place_review_next).
+spl_spawn_place_vendor_out() {  # VENDOR
+  local hit=""
+  if [[ "$1" == agy ]]; then
+    hit="$(spl_spawn_place_agy_all_out)"
+    [[ -z "$hit" ]] || { printf 'agy out: %s\n' "$hit"; return 0; }
+  fi
+  declare -F _spl_lane_mix_limit >/dev/null || source "$PROJ_PATH/src/bash/run/spl-lane-mix.func.sh"
+  [[ "$1" == agy ]] || hit="$(_spl_lane_mix_limit "$1" "$SPOOL_ROOT" "${LANE_MIX_REGISTRY:-$SPOOL_ROOT/registry.tsv}" 0 "$(spl_spawn_place_agy_live)")"
+  [[ -z "$hit" ]] || { printf '%s out: %s\n' "$1" "${hit#*$'\t'}"; return 0; }
+  [[ "${LANE_MIX_INSTANCE:-1}" != 0 ]] && declare -F spl_lane_init >/dev/null || return 0
+  _spl_lane_mix_instance >/dev/null 2>&1
+  hit="$(_spl_lane_mix_inst_off "$1" 2>/dev/null)"
+  [[ -z "$hit" ]] || printf '%s out: %s\n' "$1" "$hit"
+}
+
+# A review or panel seat (spl_spawn_place_review_seat, spl_lane_mix_review_target).
+spl_spawn_place_review_any() {  # BRIEF
+  local kind
+  declare -F spl_lane_mix_brief_kind >/dev/null || source "$PROJ_PATH/src/bash/run/spl-lane-mix.func.sh"
+  kind="$(spl_lane_mix_brief_kind "$1")"
+  spl_spawn_place_review_seat "$1" "$kind" || [[ -n "$(spl_lane_mix_review_target "$1" "$kind")" ]]
+}
+
+# 4. Before the launch: a review seat whose VENDOR is out
+# (spl_spawn_place_vendor_out) launches as the next vendor of the review
+# precedence that is in, with one INFO line; no seat, VENDOR in, or every
+# vendor out: VENDOR (the launcher's hold then applies, as before).
+spl_spawn_place_review_vendor() {  # BRIEF VENDOR ASK_ID
+  local why v
+  spl_spawn_place_review_any "$1" || { echo "$2"; return 0; }
+  why="$(spl_spawn_place_vendor_out "$2")"
+  [[ -n "$why" ]] && v="$(spl_spawn_place_review_pick "$1" "$2")" || { echo "$2"; return 0; }
+  do_log "INFO ask ${3:0:8}: review seat placed as $2, launched as ${v%%$'\t'*}: $why; the next vendor of the review precedence $(spl_spawn_place_review_precedence | sed 's/ / -> /g') takes the seat, nobody is asked (SPL-8301)" >&2
+  echo "${v%%$'\t'*}"
+}
+
+# 4a. After the launch: the launcher's answer OUT (exit RC) says VENDOR is out
+# for this seat: HOLD "waiting: <VENDOR> weekly ..." (do_spl_box_pick: every
+# box at that vendor's weekly mark), or REFUSED exit 13 (no box has its CLI).
+# A review seat then goes to the next vendor of the precedence not in TRIED and
+# not out: prints it, one INFO line; else returns 1 (held as before).
+spl_spawn_place_review_next() {  # BRIEF VENDOR RC OUT TRIED ASK_ID
+  local why v
+  case "$3" in
+    10) why="$(sed -n "s/^spawn-window: HOLD [^:]*: \\(waiting: $2 weekly .*\\)\$/\\1/p" <<<"$4" | tail -1)" ;;
+    13) why="$(sed -n 's/^spawn-window: REFUSED [^:]*: //p' <<<"$4" | tail -1)" ;;
+  esac
+  [[ -n "${why:-}" ]] && spl_spawn_place_review_any "$1" || return 1
+  v="$(spl_spawn_place_review_pick "$1" "$5 $2")" || return 1
+  do_log "INFO ask ${6:0:8}: review seat launched as $2 came back ${why%%: queue the lane*}; the next vendor of the review precedence $(spl_spawn_place_review_precedence | sed 's/ / -> /g'), ${v%%$'\t'*}, takes the seat, nobody is asked (SPL-8301)" >&2
+  echo "${v%%$'\t'*}"
 }
 
 # A review seat (SPL-3776): its brief's file name, the placement slug, ends in
@@ -2244,7 +2364,9 @@ spl_spawn_place_agy_live() {
 # queued and out of this tick's line, so it blocks no other row; one INFO line
 # and its .place.wait line name the reset; the agy line of any row not held
 # this tick is dropped (SPL-3138: agy back in quota, or the row no longer
-# holds). Prints ROWS minus the held ones.
+# holds). A review seat placed as agy is not held while another vendor of the
+# review precedence is in (SPL-8301): spl_spawn_place_review_vendor launches it
+# as that vendor. Prints ROWS minus the held ones.
 spl_spawn_place_agy_hold() {  # MARKED ROWS
   local out="" id vendor slug brief why held=()
   while IFS=$'\t' read -r id vendor slug; do
@@ -2259,6 +2381,8 @@ spl_spawn_place_agy_hold() {  # MARKED ROWS
     fi
     [[ -n "$out" ]] || out="$(spl_spawn_place_agy_all_out)"
     [[ -n "$out" ]] || break
+    # SPL-8301: a review seat goes to the next vendor of the precedence at the take
+    [[ "$vendor" == agy ]] && spl_spawn_place_review_any "$brief" && spl_spawn_place_review_pick "$brief" agy >/dev/null && continue
     why="$why, and $out"
     spl_spawn_place_wait "$id" "$why"
     do_log "INFO hold: ask ${id:0:8}: $why; it stays queued" >&2
@@ -2497,8 +2621,8 @@ spl_spawn_place_standing() {  # HOLDER ROW VENDOR SLUG BRIEF
 # spawn-window's REFUSED for a missing vendor CLI (exit 13: the box it would
 # start on, a pinned one included, is measured without the program) holds the
 # same way, its reason in .place.wait (SPL-5397): no gap slot, no blocker.
-spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN]
-  local holder="$1" id out err rc=0 agent why seat=0 ovf="${BOX_PICK_OVERFLOW:-}"
+spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
+  local holder="$1" id out err rc=0 agent why nxt seat=0 ovf="${BOX_PICK_OVERFLOW:-}"
   id="$(jq -r '.ask_id' <<<"$2")"; err="$(mktemp)" || return 1
   if [[ "$(spl_spawn_place_seats "[$2]")" != '[]' ]]; then
     if spl_spawn_place_seat_pass "$5"; then
@@ -2539,8 +2663,7 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN]
   if (( rc == 0 )) && [[ -n "$agent" ]]; then
     [[ "$agent" == *@* ]] || agent="$agent@$ASKS_BOX"
     printf '%s\n' "$agent" >"$(spool_asks_dir)/.place.agent"
-    spl_spawn_place_wait "$id" ""
-    spl_spawn_place_dark_clear "${6:-}"
+    spl_spawn_place_wait "$id" ""; spl_spawn_place_dark_clear "${6:-}"
     spl_spawn_placed_close "$id" "$holder" "$agent"
     declare -F spl_review_notify_placed >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-review-notify.func.sh"
     spl_review_notify_placed "$holder" "$agent" "$4" "$5"
@@ -2549,6 +2672,7 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN]
   fi
   (( rc != 0 )) || { spl_spawn_place_unread "$holder" "$id" "$3" "$4" "$out"; return 0; }
   (( rc != 16 )) || { do_log "INFO ask ${id:0:8}: not launched, $(sed -n 's/^spawn-window: REFUSED [^:]*: //p' <<<"$out" | tail -1)"; return 0; }  # SPL-7233: another placer has it
+  ! nxt="$(spl_spawn_place_review_next "$5" "$3" "$rc" "$out" "${7:-}" "$id")" || { spl_spawn_place_launch "$1" "$2" "$nxt" "$4" "$5" "${6:-}" "${7:-} $3"; return $?; }  # SPL-8301: the next vendor of the precedence
   spl_spawn_q_op queue "$id" "$holder" >/dev/null
   if (( rc == 10 )); then
     why="$(sed -n 's/^spawn-window: HOLD [^:]*: //p' <<<"$out" | tail -1 | sed 's/: queue the lane, spawn nothing.*$//; s/\. Queue it; nothing was spawned\.$//')"

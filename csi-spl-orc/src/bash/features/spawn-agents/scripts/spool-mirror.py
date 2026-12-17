@@ -849,53 +849,48 @@ def seat_spool(seat):
     )
 
 
-def post_one(seat, agent, event, text, session):
-    adir = os.path.join(seat, "spool", agent)
-    if not quiesce_clear(seat):
-        print(f"desk quiesced: {seat}.quiesce held; nothing written", file=sys.stderr)
-        return "skipped"
-    now = time.time()
-    if event == "prompt":
-        # Never posted (spec 067: the echo kinds A-D). It only says what
-        # started the turn, so the answer knows whether it answers a DM.
-        text = human_text(text)
-        if session and not first_sighting(adir, session, event, text, now):
-            log(
-                adir,
-                "skip prompt: a second hook fired for the same prompt of this session",
-            )
-            return "skipped"
-        turn = turn_trigger(adir, text, now)
-        turn["ts"] = now
-        try:
-            if turn.get("kind") == "channel":
-                sd.note_channel_post(adir, turn.get("task"), now)
-            elif turn.get("kind") == "dm":
-                sd.note_dm_turn(adir, now)
-        except Exception as e:  # noqa: BLE001 - never at the DM leg's cost
-            log(adir, f"discussion: FAIL: {type(e).__name__}")
-        os.makedirs(os.path.join(adir, ".mirror"), exist_ok=True)
-        with open(os.path.join(adir, ".mirror", "turn.tmp"), "w") as f:
-            json.dump(turn, f)
-        os.replace(
-            os.path.join(adir, ".mirror", "turn.tmp"),
-            os.path.join(adir, ".mirror", "turn"),
-        )
+def record_turn(adir, session, text, now):
+    """The prompt leg of post_one. Never posted (spec 067: the echo kinds A-D).
+    It only says what started the turn, so the answer knows whether it answers
+    a DM."""
+    text = human_text(text)
+    if session and not first_sighting(adir, session, "prompt", text, now):
         log(
             adir,
-            "turn: "
-            + (
-                f"dm from {turn['to']} task {turn['task']}"
-                if turn["kind"] == "dm"
-                else f"{turn['kind']} - its answer is not posted"
-            ),
-        )
-        return "recorded"
-    if session and not first_sighting(adir, session, event, text, now):
-        log(
-            adir, "skip answer: a second hook fired for the same answer of this session"
+            "skip prompt: a second hook fired for the same prompt of this session",
         )
         return "skipped"
+    turn = turn_trigger(adir, text, now)
+    turn["ts"] = now
+    try:
+        if turn.get("kind") == "channel":
+            sd.note_channel_post(adir, turn.get("task"), now)
+        elif turn.get("kind") == "dm":
+            sd.note_dm_turn(adir, now)
+    except Exception as e:  # noqa: BLE001 - never at the DM leg's cost
+        log(adir, f"discussion: FAIL: {type(e).__name__}")
+    os.makedirs(os.path.join(adir, ".mirror"), exist_ok=True)
+    with open(os.path.join(adir, ".mirror", "turn.tmp"), "w") as f:
+        json.dump(turn, f)
+    os.replace(
+        os.path.join(adir, ".mirror", "turn.tmp"),
+        os.path.join(adir, ".mirror", "turn"),
+    )
+    log(
+        adir,
+        "turn: "
+        + (
+            f"dm from {turn['to']} task {turn['task']}"
+            if turn["kind"] == "dm"
+            else f"{turn['kind']} - its answer is not posted"
+        ),
+    )
+    return "recorded"
+
+
+def take_dm(adir):
+    """Consume the turn's trigger -> (human, task) when a DM started it, else
+    None, with the skip logged."""
     turn = take_turn(adir)
     if (
         turn.get("kind") != "dm"
@@ -906,21 +901,29 @@ def post_one(seat, agent, event, text, session):
             adir,
             f"skip answer: the turn was not started by a DM ({turn.get('kind') or 'no prompt recorded'})",
         )
-        return "skipped"
+        return None
+    return turn["to"], turn["task"]
+
+
+def last_answer(adir):
+    return os.path.join(adir, ".mirror", "last-answer")
+
+
+def fresh_answer(adir, session, text):
+    """-> (the text to post, its watermark), or None, with the skip logged, for
+    an answer this session already posted or one that holds only status."""
     sealed = sealed_surface(text)
     if sealed is not None:
         text = sealed
     h = hashlib.sha256((session + "\0" + norm(text)).encode()).hexdigest()
-    last = os.path.join(adir, ".mirror", "last-answer")
     try:
-        if open(last).read().strip() == h:
+        if open(last_answer(adir)).read().strip() == h:
             log(
                 adir, "skip answer: the same answer was already posted for this session"
             )
-            return "skipped"
+            return None
     except OSError:
         pass
-    human, task = turn["to"], turn["task"]
     if sealed is None:
         text = answer_text(text)
     if not text:
@@ -928,16 +931,13 @@ def post_one(seat, agent, event, text, session):
             adir,
             "skip answer: status only (watcher, lease, poll, spinner or tool progress), no answer for a person",
         )
-        return "skipped"
-    body, counts = redact(text)
-    body = clip_body(body)
-    env = seat_env(seat)
-    if "SPOOL_HUB_URL" not in env:
-        log(adir, f"FAIL {event}: no live sidecar to read the hub url from")
-        return "failed"
-    spool = seat_spool(seat)
-    argv = [
-        spool,
+        return None
+    return text, h
+
+
+def dm_send_argv(seat, agent, human, task, body):
+    return [
+        seat_spool(seat),
         "send",
         "--from",
         agent,
@@ -952,6 +952,20 @@ def post_one(seat, agent, event, text, session):
         "--body",
         body,
     ]
+
+
+def send_answer(seat, agent, event, dm, answer):
+    """Redact and send one answer (fresh_answer's pair) into its DM (take_dm's
+    pair); the topic and the watermark are written only after the send."""
+    adir = os.path.join(seat, "spool", agent)
+    (human, task), (text, h) = dm, answer
+    body, counts = redact(text)
+    body = clip_body(body)
+    env = seat_env(seat)
+    if "SPOOL_HUB_URL" not in env:
+        log(adir, f"FAIL {event}: no live sidecar to read the hub url from")
+        return "failed"
+    argv = dm_send_argv(seat, agent, human, task, body)
     if os.environ.get("SPOOL_MIRROR_DRY") == "1":
         # A dry run writes no state: no topic, no watermark, no log line.
         print(
@@ -973,7 +987,7 @@ def post_one(seat, agent, event, text, session):
     except (ValueError, IndexError):
         sent = {}
     remember_topic(adir, human, task)
-    with open(last, "w") as f:
+    with open(last_answer(adir), "w") as f:
         f.write(h)
     log(
         adir,
@@ -981,6 +995,28 @@ def post_one(seat, agent, event, text, session):
         f"({len(body)} chars, redactions {counts or 'none'})",
     )
     return "posted"
+
+
+def post_one(seat, agent, event, text, session):
+    adir = os.path.join(seat, "spool", agent)
+    if not quiesce_clear(seat):
+        print(f"desk quiesced: {seat}.quiesce held; nothing written", file=sys.stderr)
+        return "skipped"
+    now = time.time()
+    if event == "prompt":
+        return record_turn(adir, session, text, now)
+    if session and not first_sighting(adir, session, event, text, now):
+        log(
+            adir, "skip answer: a second hook fired for the same answer of this session"
+        )
+        return "skipped"
+    dm = take_dm(adir)
+    if dm is None:
+        return "skipped"
+    answer = fresh_answer(adir, session, text)
+    if answer is None:
+        return "skipped"
+    return send_answer(seat, agent, event, dm, answer)
 
 
 def post_seat(seat, agent, event, text, session):

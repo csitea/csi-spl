@@ -32,9 +32,13 @@
 # @description Each PUSHED also appends `<iso time> <base>..<sha>` to the
 # @description append-only <state>/pushes.log (<base> = origin/<branch> right
 # @description before that push; spec 157 Rule 2, read by do_spl_accepted_close).
-# @description A PUSHED to master by a lane (AGENT_ID) then writes that lane's phase landed on the fleet lane
-# @description map (do_spl_lane_phase, rdb 0400, spec 206 F4, SPL-8319): its sha is on master and it only waits
-# @description for its ACCEPTED, so the box pick no longer counts it; the state stays live. Never fails the push.
+# @description A PUSHED to master by a lane (AGENT_ID) whose range closes the lane's issue (<SPOOL_ROOT>/<id>/lifetime/issue;
+# @description a fix|feat|perf|refactor subject with the key in its scope, or Closes: <key>; issue-close-landed.py --keys)
+# @description then writes that lane's phase landed on the fleet lane map (do_spl_lane_phase, rdb 0400, spec 206 F4,
+# @description SPL-8319): its change is on master and it only waits for its ACCEPTED, so the box pick no longer counts
+# @description it; the state stays live. A push that closes nothing (the first piece of a lane) writes nothing. The
+# @description lane's next push, any branch, writes build first: it works again (a send-back, a CI red), so it counts
+# @description again. The worker releases its lock before the landed write. Never fails the push.
 # @description A lane's AGENT_ID must push from that lane's own worktree (spawn's
 # @description <main>-wt/<AGENT_ID>, or a linked worktree on branch <AGENT_ID>-*):
 # @description any other tree, the main checkout included, is a FATAL at start
@@ -72,7 +76,7 @@
 # @param PUSH_BRANCH (optional) - default master; a review/* branch skips the R7 review-line check only; unset or master is refused when the AGENT_ID's brief says "to the branch `review/<x>` only"
 # @param PUSH_RETRIES (optional) - pushes refused because the branch moved, retried; default 4
 # @param PUSH_GIT_NAME, PUSH_GIT_EMAIL (optional) - the identity for the rebase and the check; default HEAD's author
-# @param PUSH_PHASE_CMD (optional) - the landed-phase writer, run as `<cmd> <agent> landed`; default ./run -a do_spl_lane_phase of this orc (LANE_PHASE_OFF=1 writes nothing)
+# @param PUSH_PHASE_CMD (optional) - the phase writer, run as `<cmd> <agent> landed|build`; default ./run -a do_spl_lane_phase of this orc (LANE_PHASE_OFF=1 writes nothing)
 # @param LAND_CONCURRENCY (optional) - 1 = the land lock, 0 = off; default cnf env.prepush.land_concurrency of <remote>/master, else 0
 # @example AGENT_ID=c-050 ./run -a do_spl_push_master
 # @example AGENT_ID=c-050 PUSH_CMD=status ./run -a do_spl_push_master
@@ -523,7 +527,7 @@ _spl_push_master_worker() {
     PUSH_CMD PUSH_WORKTREE PUSH_STATE_DIR PUSH_GIT_NAME PUSH_GIT_EMAIL PUSH_FETCH_SCRIPT PUSH_PHASE_AGENT PUSH_PHASE_CMD
   exec 9>"$PUSH_STATE/lock"
   flock -n 9 || { echo "another worker holds the lock"; return 0; }
-  exec 8<"$PUSH_STATE"
+  exec 8<"$PUSH_STATE"; _spl_push_master_recount "$lane" "$phase_cmd"
   cd "$PUSH_WT" || { _spl_push_master_end "REFUSED cannot enter $PUSH_WT"; return 1; }
   while (( try < max )); do
     try=$((try + 1)); force=(); _spl_push_master_follow
@@ -573,7 +577,7 @@ landed_rc=$landed_rc" "$out"; return 1
       _spl_push_master_end "PUSHED $sha
 landed_rc=$landed_rc
 tries=$try"
-      _spl_push_master_landed_phase "$branch" "$lane" "$phase_cmd"; return 0
+      _spl_push_master_landed_phase "$branch" "$lane" "$phase_cmd" "$base..$sha"; return 0
     fi
     _spl_push_master_follow
     cat "$out"
@@ -585,17 +589,55 @@ tries=$try"
   _spl_push_master_end "GAVE-UP $remote/$branch moved during each of $max pushes" "$out"; return 1
 }
 
-# _spl_push_master_landed_phase <branch> <agent> <cmd> - after a PUSHED to
-# master, the lane's phase on the fleet lane map is landed (spec 206 F4,
-# SPL-8319): its sha is on master, it waits for its ACCEPTED, and the box
-# pick does not count it. Only a lane id (not a hand push, not a review/*
-# branch); after the status file, so a poll never waits on the hub.
+# _spl_push_master_landed_phase <branch> <agent> <cmd> <range> - after a
+# PUSHED to master whose range closes the lane's issue, the lane's phase on
+# the fleet lane map is landed (spec 206 F4, SPL-8319): its change is on
+# master, it waits for its ACCEPTED, and the box pick does not count it. A
+# range that closes nothing is a piece of a lane that builds on: it writes
+# nothing, so the lane keeps counting (R7 W1, c-182). Only a lane id (not a
+# hand push, not a review/* branch); after the status file, so a poll never
+# waits on the hub, and with the lock released, so the lane's next push
+# starts at once (R7 N2). The phase-landed marker in the state dir tells
+# the lane's next push to write build first (_spl_push_master_recount).
 _spl_push_master_landed_phase() {
   [[ "$1" == master && "$2" =~ ^[a-z]-[0-9]{3,}$ ]] || return 0
-  local rc=0
-  echo "$(date -u +%TZ) phase: $2 -> landed"
+  exec 9>&- 8<&-
+  local rc=0 key
+  key="$(sed -n 1p "${SPOOL_ROOT:-/var/spool-hub}/$2/lifetime/issue" 2>/dev/null)"
+  if ! _spl_push_master_closes "$4" "$key"; then
+    echo "$(date -u +%TZ) phase: $2 not landed: $4 closes no issue key ${key:-(none in its lifetime/issue)}; the lane builds on"
+    return 0
+  fi
+  echo "$(date -u +%TZ) phase: $2 -> landed ($4 closes $key)"
   "$3" "$2" landed || rc=$?
-  (( rc == 0 )) || echo "$(date -u +%TZ) phase: $2 landed not written (rc $rc); the push stands"
+  if (( rc == 0 )); then : >"$PUSH_STATE/phase-landed"
+  else echo "$(date -u +%TZ) phase: $2 landed not written (rc $rc); the push stands"; fi
+  return 0
+}
+
+# _spl_push_master_closes <range> <key> - 0 when a commit of RANGE closes KEY
+# by the landed-fix rule, parsed in one place: issue-close-landed.py --keys.
+_spl_push_master_closes() {
+  [[ "$2" =~ ^[A-Z][A-Z0-9]*-[0-9]+$ ]] || return 1
+  local -a shas
+  mapfile -t shas < <(git rev-list "$1" 2>/dev/null)
+  (( ${#shas[@]} > 0 )) || return 1
+  python3 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../scripts/issue-close-landed.py" --keys . "${shas[@]}" 2>/dev/null |
+    grep -xF "$2" >/dev/null
+}
+
+# _spl_push_master_recount <agent> <cmd> - the worker's first step: a lane
+# whose earlier push wrote landed pushes again, so it works again (a
+# send-back, a CI red fix): its phase is build, and the box pick counts it
+# until its next closing land (R7 W1). Any branch; a failed write never
+# stops the push. Between the land and this push it stays uncounted.
+_spl_push_master_recount() {
+  [[ "$1" =~ ^[a-z]-[0-9]{3,}$ && -e "$PUSH_STATE/phase-landed" ]] || return 0
+  local rc=0
+  rm -f "$PUSH_STATE/phase-landed"
+  echo "$(date -u +%TZ) phase: $1 -> build (it pushes again after a landed write)"
+  "$2" "$1" build || rc=$?
+  (( rc == 0 )) || echo "$(date -u +%TZ) phase: $1 build not written (rc $rc); the push goes on"
   return 0
 }
 

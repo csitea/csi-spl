@@ -16,6 +16,9 @@ comments stripped):
   - a do_* action named anywhere but after "run " (`./run -a do_x`,
     `"${FN:-do_x}"`; "Run do_spl_desk_up first" in a message is no call)
   - a helper .sh script the cron script names (topic-status-card.sh)
+  - a function handed as the first word to a runner, a function that runs
+    its arguments as a command (`"$@"`): `_arn_locked _arp_tick` calls
+    _arp_tick (SPL-8158, the Auth Replicator tick lock)
 It is a static over-approximation of what runs: a path may sit behind a
 branch a tick never takes. It is narrow on purpose (no edge through a file
 that is only sourced, or a script only named in a message), so a hit is a real
@@ -35,6 +38,7 @@ CALL_RE = re.compile(
 )
 ACTION_RE = re.compile(r"(?<![Rr]un )\b(do_[a-z0-9_]+)")
 SCRIPT_RE = re.compile(r"([a-z0-9-]+\.sh)\b")
+RUNS_ARGS_RE = re.compile(r'(?:^|[;&|({]|\bthen|\bdo|\belse)\s*"\$@"', re.M)
 
 
 def code(text):
@@ -61,8 +65,27 @@ def index(orc):
     return funcs, defs, scripts
 
 
+_RUNNER_PAT = {}
+
+
+def runner_args(text, funcs):
+    """the function a runner (a function whose body runs "$@") is handed first"""
+    key = id(funcs)
+    if key not in _RUNNER_PAT:
+        runners = [f for f, body in funcs.items() if RUNS_ARGS_RE.search(body)]
+        alt = "|".join(re.escape(r) for r in sorted(runners))
+        _RUNNER_PAT[key] = alt and re.compile(
+            r"(?:^|[;&|({`]|\$\(|\bthen|\bdo|\belse|!)\s*(?:"
+            + alt
+            + r")\s+([a-z_][a-z0-9_]*)\b",
+            re.M,
+        )
+    pat = _RUNNER_PAT[key]
+    return pat.findall(text) if pat else []
+
+
 def callees(text, funcs, defs):
-    names = CALL_RE.findall(text) + ACTION_RE.findall(text)
+    names = CALL_RE.findall(text) + ACTION_RE.findall(text) + runner_args(text, funcs)
     return {
         w
         for w in names

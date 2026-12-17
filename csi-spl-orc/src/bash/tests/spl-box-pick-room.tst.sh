@@ -21,7 +21,8 @@
 #          16. no cpu_pct keeps the old caps (R7 W1); 17. a box's own
 #          min_idle_pct from the private overlay; 18. a pin to a NO ROOM box
 #          is held (R7 W2); 19. a logged review seat passes the real room
-#          hold in the placer, its class is "no free capacity" (R7 r3 W1).
+#          hold in the placer, its class is "no free capacity" (R7 r3 W1);
+#          20. a box with its own min_idle_pct holds a review seat too.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -250,6 +251,24 @@ o="$(WHY="$WHY" seat claude:plain-task)"
 [[ "$o" == HELD ]] && pass "19. RED CONTROL a plain lane stays held" || fail "19. plain: $o"
 o="$(WHY="$WHY" seat class)"
 [[ "$o" == "no free capacity" ]] && pass "19. the hold's #alerts class is no free capacity" || fail "19. class: $o"
+
+# 20. c-003 2594db14 (SPL-8333 r4): a box that sets its OWN min_idle_pct
+# holds a review seat under its floors too (a heat limit is absolute); the
+# seat goes to a box whose floor is the fleet's, else waits
+cnf "$ON"; stats 1 90 60000000 10 95 60000000; lanes 0 0
+out="$(run BOX_PICK_REVIEW_SEAT=1)"; want "20. RED CONTROL fleet floors only: the review seat takes the more idle box-a" box-a
+cnf '{enabled: true, min_idle_pct: 15, min_avail_gb: 8, per_box: {box-a: {min_idle_pct: 15}}}'
+out="$(run BOX_PICK_REVIEW_SEAT=1)"; want "20. box-a sets its own floor (room per_box): the seat is NO ROOM there, box-b takes it" box-b 'box-a .*NO ROOM \(idle 10% < 15%\)'
+cnf "$ON"; printf 'box_pick:\n  - box-a min_idle_pct=20\n' >"$T/overlay.yaml"
+out="$(run BOX_PICK_REVIEW_SEAT=1 SPL_PRIVATE_CNF="$T/overlay.yaml")"; want "20. box-a's own floor from the overlay binds the seat too, box-b takes it" box-b 'box-a .*NO ROOM \(idle 10% < 20%\)'
+WHY="$(run | sed -n 's/^pick=hold /pick=hold /p')"
+o="$(WHY="$WHY" SPL_PRIVATE_CNF="$T/overlay.yaml" seat claude:r7-reviewer)"
+[[ "$o" == box-b* ]] && pass "20. the placer sends the seat past the room hold to box-b, not to box-a over its own floor" || fail "20. unpinned seat: $o"
+o="$(WHY="$WHY" SPL_PRIVATE_CNF="$T/overlay.yaml" seat claude:r7-reviewer box-a)"
+[[ "$o" == HELD ]] && pass "20. a seat on launch box box-a waits: never started over box-a's own floor" || fail "20. seat on box-a: $o"
+printf 'box_pick:\n  - box-a min_idle_pct=20\n  - box-b min_idle_pct=20\n' >"$T/overlay.yaml"
+o="$(WHY="$WHY" SPL_PRIVATE_CNF="$T/overlay.yaml" seat claude:r7-reviewer)"
+[[ "$o" == HELD ]] && pass "20. both boxes set their own floor: the seat waits" || fail "20. both own: $o"
 
 # 13. the live cnf reads and carries the switch
 LC="$REPO_ROOT/csi-spl-cnf/csi-spl/all.env.yaml"

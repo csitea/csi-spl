@@ -421,7 +421,12 @@ weekly checks are unchanged; review seats keep their bypass: the pick lets
 them under the floors, and the placer lets a logged review seat past the
 room hold as past the overflow and lane-cap holds
 (`spl_spawn_place_seat_past`; the #alerts class is "no free capacity", R7 r3
-W1, test 19). `per_box.<box>` overrides any floor; `BOX_PICK_ROOM=1|0`
+W1, test 19). **Except on a box that sets its own `min_idle_pct`** (in
+`room.per_box`, or its per-box limits, e.g. the private overlay's
+`box_pick`): there every room floor holds a review seat too, because that
+box's heat limit is absolute (c-003 2594db14, deb's 80 % limit). The seat
+goes to a box with room or a fleet floor, else waits; it never starts on
+that box under its floor, pinned or not (test 20). `per_box.<box>` overrides any floor; `BOX_PICK_ROOM=1|0`
 overrides `enabled` and crosses the desk-user hop in `spawn-window.sh`.
 
 **No CPU reading keeps the old caps** (R7 W1). A sample with no `cpu_pct`

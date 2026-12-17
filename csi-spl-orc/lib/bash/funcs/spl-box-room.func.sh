@@ -23,7 +23,9 @@
 # spl_lane_box_sample) has no idle: that box keeps the old limits, the per-core
 # cap and pick max_lanes, and the band order (R7 W1). No mem_avail_kb: the
 # memory floor is not judged. Review seats keep their bypass, as they do of the
-# lane caps. A box's own min_idle_pct in its per-box limits (cnf
+# lane caps, except on a box that sets its own min_idle_pct (room per_box, or
+# its per-box limits): there every room floor holds a review seat too (a box's
+# heat limit is absolute; c-003 2594db14, SPL-8333 r4). A box's own min_idle_pct in its per-box limits (cnf
 # env.box.pick.per_box, or the private overlay's box_pick section for a box the
 # public repo may not name: spl-box-limits.func.sh) wins over the room floors.
 # cnf env.box.pick.room: {enabled, min_idle_pct, min_avail_gb,
@@ -63,7 +65,8 @@ spl_box_room() {
 #                                  max_lanes // $max as the box cap
 #   room_mark($rm; $seat; $b; $r; $o)  on a box row ($o its own limits): idle and gb from its sample
 #                                  $r, rwhy (the floors it is under), noroom
-#                                  (not for a review seat), floor
+#                                  (not for a review seat, unless the box sets
+#                                  its own min_idle_pct), floor
 #   room_seg($rm)                  its line's "idle N% mem G GB  NO ROOM (...)"
 #   room_pick($rm)                 on the pickable rows: the most idle, why "room"
 #   room_hold($seen), room_why     the hold line and the pick line
@@ -83,7 +86,8 @@ spl_box_room_jq() {
         + if $x.gb != null and $x.gb < $f.min_avail_gb then ["mem \($x.gb | gbs) < \($f.min_avail_gb) GB"] else [] end
         + if $f.psi_cpu_some_max > 0 and $r.psi_cpu_some_avg60 != null and $r.psi_cpu_some_avg60 > $f.psi_cpu_some_max then ["psi cpu \($r.psi_cpu_some_avg60) > \($f.psi_cpu_some_max)"] else [] end
         + if $f.psi_mem_some_max > 0 and $r.psi_mem_some_avg60 != null and $r.psi_mem_some_avg60 > $f.psi_mem_some_max then ["psi mem \($r.psi_mem_some_avg60) > \($f.psi_mem_some_max)"] else [] end) as $w
-      | . + {rwhy: $w, noroom: (($w | length) > 0 and ($seat | not)), floor: $f} end;
+      | ((($rm.per_box[$b] // {}) | has("min_idle_pct")) or ($o | type == "object" and has("min_idle_pct"))) as $own
+      | . + {rwhy: $w, noroom: (($w | length) > 0 and (($seat | not) or $own)), floor: $f} end;
     def room_seg($rm):
       if $rm == null then "" else "  idle \(if .idle == null then "unknown" else "\(.idle | ipct)%" end) mem \(.gb | gbs)\(if .noroom then "  NO ROOM (\(.rwhy | join(", "))): not picked" else "" end)" end;
     def room_pick($rm):

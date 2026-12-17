@@ -8,11 +8,14 @@
 #   2. the same with no binary at all
 #   3. the lock held past the wait -> 0 builds: the old binary is kept, with a
 #      WARN on stderr; no binary, or SPL_SPOOL_REBUILD=1 -> FATAL
+#   3b. a real build holds the lock past the wait (SPL-8343): box deploy says
+#      STALE, never OK, for the old binary (CONTROL: the build ended -> OK)
 #   4. no flock on the host -> it builds without the lock
 #   5. the build does not inherit the lock: a process it leaves behind does not
 #      block the next caller
 # The real build.sh runs against a stub go that counts its builds.
-# SPL_CNF_LIB=<file> runs the cases on another tree's lib (the red control).
+# SPL_CNF_LIB=<file> runs the cases on another tree's lib (the red control),
+# SPL_BOX_DEPLOY_LIB=<file> on another tree's spl-box-deploy.func.sh.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -62,6 +65,9 @@ for (( i = 0; i < 600; i++ )); do
   (( at >= T_N || in >= T_N )) && break
   sleep 0.05
 done
+if [[ -n "${T_HOLD:-}" ]]; then
+  for (( i = 0; i < 1200; i++ )); do [[ -e "$T_HOLD" ]] && break; sleep 0.05; done
+fi
 if [[ -n "${T_STRAY:-}" ]]; then sleep 300 >/dev/null 2>&1 & echo $! >"$T_STRAY"; fi
 while (( $# )); do
   case "$1" in -o) out="$2"; shift ;; *main.commit=*) c="${1#*main.commit=}"; c="${c%% *}" ;; esac
@@ -77,6 +83,7 @@ EOS
 chmod +x "$T/stub/go" "$T/stub/flock"
 
 LIB="${SPL_CNF_LIB:-$PROJ_ROOT/lib/bash/funcs/spl-cloud-cnf.func.sh}"
+DEPLOY_LIB="${SPL_BOX_DEPLOY_LIB:-$PROJ_ROOT/src/bash/run/spl-box-deploy.func.sh}"
 # CONTROL: the funcs file with the build step of before SPL-8327.
 OLD="$T/old-lib.sh"
 cat "$LIB" - >"$OLD" <<'EOS'
@@ -102,6 +109,20 @@ call() {
     source "$LIB"
     spl_host_spool || exit 1
     sed -n "s/^# commit=//p" "$SPL_SPOOL"'
+}
+# deploy -> do_spl_box_deploy install, DRY_RUN=0, with the real binary step and
+# the real spl_host_spool; its other steps (prerequisites, crons, pool) stubbed.
+deploy() {
+  env PATH="$T/stub:$PATH" PROJ_PATH="$A/csi-spl-orc" APP_PATH="$A" SPL_ORG_APP=csi-spl ENV=dev USER=tester \
+    SPL_STATE_DIR="$S" SPOOL_ROOT="$T/spool" T_LOG="$T" T_N=0 LIB="$LIB" DEPLOY_LIB="$DEPLOY_LIB" \
+    BOX_DEPLOY_CMD=install DRY_RUN=0 BOX_DEPLOY_CRONTAB=true "$BASH" -c '
+    set -uo pipefail
+    do_log() { echo "$*"; }
+    source "$LIB"; source "$DEPLOY_LIB"
+    spl_require_cloud_env() { :; }; spl_desk_box_default() { echo box; }
+    box_deploy_prereqs() { :; }; box_deploy_run_installers() { :; }
+    box_deploy_keep_lines() { :; }; box_deploy_pool() { :; }
+    do_spl_box_deploy'
 }
 reset() { : >"$T/builds"; : >"$T/flocks"; }
 builds() { wc -l <"$T/builds" | tr -d ' '; }
@@ -153,6 +174,22 @@ out="$(call "$LIB" 0 2>&1)"; rc=$?
 mv "$T/kept" "$B"
 unset SPL_SPOOL_BUILD_WAIT
 exec 8>&-
+
+# --- 3b. a build that outlasts the wait: what box deploy reports --------------------
+reset
+T_HOLD="$T/release" call "$LIB" 0 >"$T/holder" 2>&1 & bg=$!
+wait_event 60 test -s "$T/builds" || fail "3b fixture: the holding build did not start"
+out="$(SPL_SPOOL_BUILD_WAIT=1 deploy 2>&1)"; rc=$?
+eq "3b fixture: the deploy ran through and the old binary is still there" "0 $old" "$rc $(sed -n 's/^# commit=//p' "$B")"
+grep -q '^OK' <<<"$out" && fail "3b OK for a binary known to be old: $(grep '^OK' <<<"$out")" || pass "3b no OK line for the old binary"
+grep -q "^STALE binary: $B " <<<"$out" && pass "3b …it says STALE binary" || fail "3b no STALE line: $out"
+grep -q '^WARN box deploy install done .* STALE' <<<"$out" && pass "3b …and the last line says so too" || fail "3b last line: $out"
+touch "$T/release"; wait "$bg"; bg=""
+eq "3b fixture: the holding build then installed the new binary" "$HEAD" "$(cat "$T/holder")"
+out="$(SPL_SPOOL_STALE=inherited deploy 2>&1)"; rc=$?
+[[ $rc -eq 0 ]] && grep -qx "OK binary: $B" <<<"$out" && grep -q '^OK box deploy install done' <<<"$out" && ! grep -q STALE <<<"$out" &&
+  pass "3b CONTROL the build ended: OK binary, no STALE" || fail "3b CONTROL rc=$rc $out"
+commit four-b
 
 # --- 4. no flock on the host --------------------------------------------------------
 for c in "$T/stub/go" $(for x in awk bash cat cut date dirname env git grep hostname id mkdir mv printf rm sed sha256sum sleep wc chmod; do command -v "$x"; done); do

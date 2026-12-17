@@ -485,9 +485,13 @@ spl_dry_run() {
 # One build per binary at a time (SPL-8327): one api commit landing made every
 # concurrent ./run action rebuild it at once (8 go builds in one second, load
 # 54 on 16 cores). spl_host_spool_build takes the lock; see there.
+# SPL_SPOOL_STALE (SPL-8343): empty, or why the binary is known to be old: the
+# wait for that lock ran out and the old one serves the call, still rc 0. A
+# caller that reports the binary as installed reads it, and must not say OK.
 spl_host_spool() {
   local build="$APP_PATH/$SPL_ORG_APP-api/src/bash/build.sh" verdict why rc=0
   SPL_SPOOL="$SPL_STATE_DIR/bin/spool"
+  SPL_SPOOL_STALE=""
   verdict="$(spl_host_spool_verdict "$SPL_SPOOL")"
   why="${verdict#* }"; verdict="${verdict%% *}"
   case "$verdict" in
@@ -507,6 +511,8 @@ spl_host_spool() {
   # none or the operator asked for a build.
   if [[ -x "$SPL_SPOOL" && "${SPL_SPOOL_REBUILD:-0}" != 1 ]]; then
     do_log "WARN another build of $SPL_SPOOL still holds $SPL_SPOOL.lock; using the old binary for this call ($why)" >&2
+    # shellcheck disable=SC2034  # read by the callers that report the binary
+    SPL_SPOOL_STALE="$why"
     return 0
   fi
   do_log "FATAL another build of $SPL_SPOOL still holds $SPL_SPOOL.lock"

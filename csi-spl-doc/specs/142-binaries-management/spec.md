@@ -303,6 +303,15 @@ apt has no newer Node or jq. The pins and floors are cnf
 | jq | 1.7.0 | 1.7.1 | jqlang GitHub release binary, sha256 from its `sha256sum.txt` |
 | gawk | 5.2.1 | 5.2.1 | apt, through `do_box_pkg_install` (5.2) |
 
+**The awk rule:** code never relies on that floor. An awk program uses no
+`{n}` / `{m,n}` regex interval: write the class out (`[0-9][0-9]`) or check
+`length()`. On the old mawk such a pattern matches nothing and reports
+nothing (the land slot, SPL-8258, and the land queue, SPL-8323, both stuck
+at entry 000001). Enforced by `csi-spl-orc/src/bash/tests/awk-no-intervals.tst.sh`,
+in the orc part's always-run list; it cannot see a regex built at run time
+or set in another file. `grep -E`, `sed -E` and bash `[[ =~ ]]` may use
+intervals.
+
 - `TOOLCHAIN_CMD=check` (read-only): one `OK|BELOW|MISSING <tool> <have>
   floor <floor>` line for each tool that PATH resolves, then `INFO awk is
   <path>`. Exits 3 when any tool is below its floor.

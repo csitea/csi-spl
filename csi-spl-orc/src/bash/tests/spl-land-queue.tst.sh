@@ -23,6 +23,8 @@
 #   6. show lists the queued entries; release is a dry run unless DRY_RUN=0,
 #      writes 000001-done through the hook, show drops it; a hand delete of
 #      an entry passes (it lands nothing)
+# Every case runs on an awk without {n} regex intervals (make_trad_awk), as on
+# Debian 12's mawk: with one in the claim's pick, case 4 is RED (SPL-8323).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -32,6 +34,13 @@ unset AGENT_ID LAND_QUEUE_CMD LAND_QUEUE_GO LAND_QUEUE_SHA LAND_QUEUE_LANE LAND_
   LEASE_MACHINE LEASE_STALE SPL_PREPUSH_OVERRIDE SPL_PREPUSH_TIER
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_COMMON_DIR GIT_PREFIX 2>/dev/null || true
 export IN_ORC_RUN="spl-land-queue spl-land-slot spl-dispatch-lease"
+# shellcheck source=trad-awk-wrap.inc.sh
+source "$TEST_DIR/trad-awk-wrap.inc.sh"
+make_trad_awk "$T/trad-awk" || fail "0. could not build the trad-awk wrapper"
+export PATH="$T/trad-awk:$PATH"
+iv='{6}'  # apart from the awk line: awk-no-intervals.tst.sh scans this file
+[[ -z "$(echo 000002 | awk "/^[0-9]$iv\$/")" && "$(echo 000002 | awk '/^[0-9]+$/')" == 000002 ]] \
+  && pass "0. awk on PATH has no {n} intervals" || fail "0. awk on PATH still matches {6}"
 HOOKS="$PROJ_ROOT/src/bash/features/spawn-agents/hooks"
 SR="$T/spool" BX=tb
 export SPOOL_ROOT="$SR" SPOOL_BOX_TAG="$BX" SPL_PREPUSH_LOG_DIR="$T/pplog"

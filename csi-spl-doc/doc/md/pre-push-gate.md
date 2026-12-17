@@ -204,8 +204,10 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   `require-cloud-env`, `run-eager-files` and the cheap whole-tree guards,
   which scan every orc shell file and name none, so no touched or new file
   selects them: `box-name-from-cnf`, `func-name-unique`,
-  `no-legacy-id-default`, `enc-dirs-untouched`, `no-literal-paths` and
-  `lease-conf-write` (each under 2 s, n=3 at load ~60; SPL-7369: a new
+  `no-legacy-id-default`, `enc-dirs-untouched`, `no-literal-paths`,
+  `lease-conf-write` and `awk-no-intervals` (no `{n}` regex interval in an
+  awk program, SPL-8323: [spec 142](../../specs/142-binaries-management/spec.md)
+  section 5.7) (each under 2 s, n=3 at load ~60; SPL-7369: a new
   orc file broke `box-name-from-cnf` and wf 10 was red 6 h 40 min on
   2026-12-05, 9 runs). The slower guards stay in CI:
   `run-loader-convention` (17 s), `desk-agent-ids` (28 s),

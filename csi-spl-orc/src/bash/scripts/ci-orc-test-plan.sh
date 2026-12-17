@@ -43,8 +43,8 @@
 #      always-run list (`changed-tests.sh --always`, shared with the pre-push
 #      orc part, SPL-7369/SPL-7404: box-name-from-cnf, func-name-unique,
 #      no-legacy-id-default, enc-dirs-untouched, no-literal-paths,
-#      lease-conf-write); the slow ones the pre-push leaves to CI are
-#      ORC_PLAN_TREE_GUARDS. Measured 2026-11-21..27: qto-private-index.tst.sh
+#      lease-conf-write, awk-no-intervals); the slow ones the pre-push leaves
+#      to CI are ORC_PLAN_TREE_GUARDS. Measured 2026-11-21..27: qto-private-index.tst.sh
 #      went red on a doc line (bug-round-52-plan.md) in 2 push gates whose
 #      plan would have left it out. A guard missing from both lists runs on
 #      the next full run only.

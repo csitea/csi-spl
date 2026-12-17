@@ -99,3 +99,58 @@ make_trad_awk() {
   done
   _write_trad_awk_py "$dir" "$real_awk"
 }
+
+# awk_interval_hits <root> - the static half: every {n} / {m,n} interval in an
+# awk program of a tracked shell or .awk file under <root>, one
+# "<file>:<line>: <text>" each; rc 1 with hits, 2 when it cannot scan. It walks
+# each awk command's quoted words (multi-line programs too), and follows
+# -v x="$VAR" to the nearest VAR='...{n}...' set above it in the file. It
+# cannot see a regex built at run time or set in another file. The probes of the wrapper
+# above (trad-awk/awk) are meant to hold an interval and are skipped.
+awk_interval_hits() {
+  command -v python3 >/dev/null 2>&1 || { echo "awk_interval_hits: no python3"; return 2; }
+  python3 -I - "$1" <<'PYEOF'
+import os, re, subprocess, sys
+root = sys.argv[1]
+INTV = re.compile(r"(?<![\\$])\{\d+(?:,\d*)?\}")
+AWK = re.compile(r"(?<!trad-)(?<!trad-awk/)\b[gmn]?awk\b(?=[\s\"])")
+VAR = re.compile(r"-v\s*\w+=\"?\$\{?(\w+)")
+ls = subprocess.run(["git", "-C", root, "ls-files", "-z", "--", "*.sh", "*.bash", "*.awk", "*/run"],
+                    capture_output=True, text=True)
+files = [f for f in ls.stdout.split("\0") if f]
+if ls.returncode or not files:
+    print("awk_interval_hits: no tracked shell file under " + root); sys.exit(2)
+def command(t, i):  # the end of the command at i, and its quoted spans
+    q, start, spans = "", 0, []
+    while i < len(t):
+        c = t[i]
+        if c == "\\" and q != "'": i += 2; continue
+        if q:
+            if c == q: spans.append((start, i)); q = ""
+        elif c in "'\"": q, start = c, i + 1
+        elif c in "\n|;&)": break
+        i += 1
+    return i, spans
+hits = set()
+for f in files:
+    try: t = open(os.path.join(root, f), encoding="utf-8", errors="replace").read()
+    except OSError: continue
+    if "awk" not in f + t or not INTV.search(t): continue
+    def hit(pos): hits.add((f, t.count("\n", 0, pos) + 1))
+    if f.endswith(".awk"):
+        for x in INTV.finditer(t): hit(x.start())
+        continue
+    for m in AWK.finditer(t):
+        if t[t.rfind("\n", 0, m.start()) + 1:m.start()].lstrip().startswith("#"): continue
+        end, spans = command(t, m.end())
+        for a, b in spans:
+            for x in INTV.finditer(t, a, b): hit(x.start())
+        for v in VAR.findall(t[m.end():end]):
+            sets = list(re.finditer(r"(?m)^[^#\n]*\b" + v + r"=('[^']*'|\"[^\"]*\"|\S*)", t[:m.start()]))
+            if sets and INTV.search(sets[-1].group(1)): hit(sets[-1].start(1))
+for f, n in sorted(hits):
+    line = open(os.path.join(root, f), encoding="utf-8", errors="replace").read().split("\n")[n - 1]
+    print(f"{f}:{n}: {line.strip()[:160]}")
+sys.exit(1 if hits else 0)
+PYEOF
+}

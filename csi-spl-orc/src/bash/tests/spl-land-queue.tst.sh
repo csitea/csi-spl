@@ -20,15 +20,19 @@
 #      000002 to lane C (its hook lets C in first) -> B takes 000003
 #   5. RED: a moved ref (a forced push over 000001) -> refused by the hook;
 #      a malformed entry (not empty-tree) and a misnamed ref -> refused
-#   6. show lists the queued entries; release is a dry run unless DRY_RUN=0,
-#      writes 000001-done through the hook, show drops it
+#   6. show lists the queued entries; RED (R7 c-143 W1): another lane's
+#      release of 000001 (by the action, by a hand -done, with no AGENT_ID)
+#      is refused; release is a dry run unless DRY_RUN=0, its own lane writes
+#      000001-done through the hook, show drops it
 #   7. RED (SPL-8288): a delete is refused unless it is the land step's prune:
 #      7a a hand delete of a queued entry; 7b of a released pair under 24 h
 #      old; 7c of a release alone; 7d of an old released pair with no live
 #      holder here; then the prune (on release, holder live) deletes the old
 #      pair 000002 through the real hook; 7e a reused number (000002 again,
-#      a valid GO'd entry) is refused; 7f an old released top entry is kept
-#      by the prune and its hand delete refused
+#      a valid GO'd entry) is refused; 7g (R7 c-143 W1 repro) another lane's
+#      forged old release of the queued 000003, holder live, is refused and
+#      nothing is pruned; 7f the holder's old release of the top entry is
+#      kept by the prune and its hand delete refused
 # Every case runs on an awk without {n} regex intervals (make_trad_awk), as on
 # Debian 12's mawk: with one in the claim's pick, case 4 is RED (SPL-8323).
 #------------------------------------------------------------------------------
@@ -36,7 +40,7 @@ set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
 fails=0
-unset AGENT_ID LAND_QUEUE_CMD LAND_QUEUE_GO LAND_QUEUE_SHA LAND_QUEUE_LANE LAND_QUEUE_SEQ LAND_QUEUE_REMOTE \
+unset AGENT_ID LAND_QUEUE_BY LT_HOLDER LAND_QUEUE_CMD LAND_QUEUE_GO LAND_QUEUE_SHA LAND_QUEUE_LANE LAND_QUEUE_SEQ LAND_QUEUE_REMOTE \
   LEASE_MACHINE LEASE_STALE SPL_PREPUSH_OVERRIDE SPL_PREPUSH_TIER
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_COMMON_DIR GIT_PREFIX 2>/dev/null || true
 export IN_ORC_RUN="spl-land-queue spl-land-slot spl-dispatch-lease"
@@ -194,8 +198,18 @@ has "6. show lists 000001" "land queue 000001 queued c-101@$BX ${A:0:12} go ${GA
 has "6. show lists 000003" "land queue 000003 queued c-102@$BX ${Bs:0:12}" "$out"
 out="$(q lane-a LAND_QUEUE_CMD=release LAND_QUEUE_SEQ=000001)"
 has "6. release is a dry run unless DRY_RUN=0" "DRY_RUN would release land queue entry 000001" "$out"
-out="$(q lane-a LAND_QUEUE_CMD=release LAND_QUEUE_SEQ=000001 DRY_RUN=0)"
-has "6. release writes 000001-done" "OK released land queue entry 000001 (hand)" "$out"
+out="$(q lane-b LAND_QUEUE_CMD=release LAND_QUEUE_SEQ=000001 DRY_RUN=0 AGENT_ID=c-102)"
+has "6. RED: another lane's release of 000001 -> refused" "FATAL LAND-QUEUE: the release of 000001 was refused" "$out"
+D1="$(git -C "$T/lane-b" -c user.name=x -c user.email=x@x commit-tree "$(git -C "$T/lane-b" mktree </dev/null)" -m "land-queue 000001 done" -m "why: hand
+at: 1")"
+git -C "$T/lane-b" fetch -q origin '+refs/land-queue/*:refs/land-queue/*'
+out="$(AGENT_ID=c-102 handpush lane-b "$D1:refs/land-queue/000001-done")"
+has "6. RED: another lane's hand -done of 000001 -> refused by the hook" "REFUSED refs/land-queue/000001-done: c-102 is neither the lane of 000001 (c-101@$BX)" "$out"
+out="$(handpush lane-b "$D1:refs/land-queue/000001-done")"
+has "6. RED: a hand -done with no AGENT_ID -> refused" "REFUSED refs/land-queue/000001-done: no pusher id" "$out"
+remote_has refs/land-queue/000001-done && fail "6. another lane released 000001" || pass "6. 000001 stays queued"
+out="$(q lane-a LAND_QUEUE_CMD=release LAND_QUEUE_SEQ=000001 DRY_RUN=0 AGENT_ID=c-101)"
+has "6. its own lane's release writes 000001-done" "OK released land queue entry 000001 (hand)" "$out"
 remote_has refs/land-queue/000001-done && pass "6. 000001-done is on the origin (through the real hook)" || fail "6. no 000001-done on the origin"
 lacks "6. show drops a released entry" "land queue 000001" "$(q lane-a)"
 remote_has refs/land-queue/000001 && pass "6. a fresh released pair is kept by the release's prune" || fail "6. 000001 was pruned under 24 h"
@@ -214,9 +228,10 @@ deleted "7b. a hand delete of the released pair 000001, under 24 h old" ":refs/l
 has "7b. the reason" "000001 was released under 24 h ago" "$out"
 OLD=$(( $(date +%s) - 90000 ))
 lease c-003 999
-out="$(q lane-a LAND_QUEUE_CMD=release LAND_QUEUE_SEQ=000002 DRY_RUN=0 LAND_QUEUE_NOW="$OLD")"
-has "7. 000002 released 25 h ago (holder stale: no prune)" "OK released land queue entry 000002 (hand)" "$out"
+out="$(q lane-c LAND_QUEUE_CMD=release LAND_QUEUE_SEQ=000002 DRY_RUN=0 LAND_QUEUE_NOW="$OLD" AGENT_ID=c-103)"
+has "7. 000002 released 25 h ago by its lane (holder stale: no prune)" "OK released land queue entry 000002 (hand)" "$out"
 remote_has refs/land-queue/000002 && pass "7. with no live holder here the release prunes nothing" || fail "7. 000002 was pruned with no live holder"
+git -C "$T/lane-a" fetch -q origin '+refs/land-queue/*:refs/land-queue/*'
 deleted "7c. a hand delete of the old release 000002-done alone" ":refs/land-queue/000002-done"
 has "7c. the reason" "delete 000002 and 000002-done together" "$out"
 deleted "7d. a hand delete of the old pair 000002 with no live holder here" ":refs/land-queue/000002" ":refs/land-queue/000002-done"
@@ -230,8 +245,12 @@ remote_has refs/land-queue/000001 && remote_has refs/land-queue/000003 && pass "
 out="$(handpush lane-c "$EC:refs/land-queue/000002")"
 has "7e. a reused number (000002 again) -> refused" "REFUSED refs/land-queue/000002: 000002 is not above the top entry 000003 on origin" "$out"
 remote_has refs/land-queue/000002 && fail "7e. 000002 came back" || pass "7e. 000002 stays gone"
-out="$(q lane-a LAND_QUEUE_CMD=release LAND_QUEUE_SEQ=000003 DRY_RUN=0 LAND_QUEUE_NOW="$OLD")"
-has "7f. the top 000003 released 25 h ago" "OK released land queue entry 000003 (hand)" "$out"
+out="$(q lane-a LAND_QUEUE_CMD=release LAND_QUEUE_SEQ=000003 DRY_RUN=0 LAND_QUEUE_NOW="$OLD" AGENT_ID=c-101)"
+has "7g. RED: lane-a's forged old release of lane-b's queued 000003 (holder live) -> refused" "FATAL LAND-QUEUE: the release of 000003 was refused" "$out"
+lacks "7g. nothing pruned" "OK pruned" "$out"
+remote_has refs/land-queue/000003 && ! remote_has refs/land-queue/000003-done && pass "7g. 000003 stays queued on the origin" || fail "7g. 000003 left the line"
+out="$(q lane-a LAND_QUEUE_CMD=release LAND_QUEUE_SEQ=000003 DRY_RUN=0 LAND_QUEUE_NOW="$OLD" AGENT_ID=c-003)"
+has "7f. the top 000003 released 25 h ago by the live holder" "OK released land queue entry 000003 (hand)" "$out"
 remote_has refs/land-queue/000003 && pass "7f. the prune keeps the top entry" || fail "7f. the prune deleted the top entry"
 deleted "7f. a hand delete of the old top pair 000003" ":refs/land-queue/000003" ":refs/land-queue/000003-done"
 has "7f. the reason" "000003 is the top entry" "$out"

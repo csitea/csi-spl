@@ -35,10 +35,15 @@ if [ -z "$bin" ] || ! has "$vendor"; then
 fi
 [ -n "$bin" ] && has "$vendor" || { echo "gc-session: no $vendor CLI either: no GC this slot" >&2; sleep 30; exit 3; }
 perm="$(spool_claude_perm_flags "$vendor")" || exit 2
+# The cnf model (env.box.agent_model, spec 184 7.1.2), as every seat start:
+# with none on the line agy ran its CLI default, gemini-4-carbon-medium, and
+# the daily model audit raised it (SPL-8132). A GC is orchestration work.
+model="$(spool_agent_model "$vendor" orchestration)" || exit 2
+mw="$(spool_model_args "$vendor" "$model")" || exit 2
 case "$vendor" in
-  claude) args="--name 'gc@${SPOOL_BOX_TAG:-box}' $perm" ;;
-  agy|qwen) args="$perm --prompt-interactive" ;;
-  *) args="$perm" ;;
+  claude) args="--name 'gc@${SPOOL_BOX_TAG:-box}' $perm${mw:+ $mw}" ;;
+  agy|qwen) args="$perm${mw:+ $mw} --prompt-interactive" ;;
+  *) args="$perm${mw:+ $mw}" ;;
 esac
 orc="$(cd "$HERE/../../../.." && pwd)"
 prompt="You are the GC (garbage collector) agent of box ${SPOOL_BOX_TAG:-this box}, pass ${rid}, running as ${vendor}. Read ${HERE}/gc-prompt.md and follow it EXACTLY: it is your complete instructions. Every action runs as: cd ${orc} && sudo -u ${SPOOL_BOX_USER} env SPOOL_ROOT=${SPOOL_ROOT} DRY_RUN=0 GC_CMD=<cmd> ./run -a do_spl_gc"

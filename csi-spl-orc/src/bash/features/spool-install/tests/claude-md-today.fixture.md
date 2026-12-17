@@ -41,6 +41,9 @@ human's own and the agent fleet uses `agent-user`'s.
 
 <!-- /fragment -->
 <!-- fragment spool-install/06-humans-govern-tmux -->
+> Generated from qto doc `ad19373f-6cb7-4937-a5be-4bf9827b36b7`; edit it there. Workspace `system`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
+<a id="ws-doc-5cb8d34a-96a4-48ea-ab00-7bc747e0bb15"></a>
 ## Humans govern: no agent runs outside tmux
 
 Standing order from the human, 2026-12-17 (SPL-8335): "anything which is not

@@ -208,6 +208,50 @@ spl_spawn_q_rows() {
     | sort_by((if .state == "acked" then 0 else 1 end), (.position // 0))' <<<"$out" 2>/dev/null
 }
 
+# PRIO-01 FIRST, AND ALONE (owner HUM-10, 2026-12-17, SPL-8310): "DO NOT
+# ENTER INTO THE QUEUE live anything which is not 1 IF THERE ARE PRIO-01 Not
+# started". Reads ROWS (asks: the fleet's, never one box's) and returns 0
+# while a priority-1 row is queued (any class, any box, held or not), with
+# REPLY = those rows, oldest first ("<ask8> (<placement>)", comma separated)
+# and SPL_SPAWN_P1_EXEMPT = the After: targets of their briefs found here, one
+# slug per line: a prerequisite starts before its priority-1 row, so it is not
+# held behind it. 1 = none queued. Every placement asks it: the placer's line
+# (spl_spawn_place_p1_hold) and every claim (do_spl_spawn_claim: a hand
+# placement, a far box's serve). One jq, the rest builtins, in the caller's shell.
+spl_spawn_q_p1_r() {  # ROWS
+  local d="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}" id slug f l lines
+  REPLY="" SPL_SPAWN_P1_EXEMPT=""
+  lines="$(jq -r '[.[] | select(.state == "queued" and (.priority // 3) == 1)] | sort_by(.enqueued_at // "", .position // 0)
+    | .[] | "\(.ask_id[0:8])\t\(.placement // "")"' <<<"$1" 2>/dev/null)"
+  [[ -n "$lines" ]] || return 1
+  while IFS=$'\t' read -r id slug; do
+    REPLY+="${REPLY:+, }$id (${slug:-no placement})"
+    slug="${slug#*:}"
+    [[ -n "$slug" ]] || continue
+    for f in "$d/$slug.md" "$d/c001-$slug.md"; do
+      [[ -s "$f" ]] || continue
+      while IFS= read -r l || [[ -n "$l" ]]; do
+        [[ "$l" =~ ^After:[[:space:]]*([^[:space:]]+)[[:space:]]*$ ]] && SPL_SPAWN_P1_EXEMPT+="${BASH_REMATCH[1]}"$'\n'
+      done <"$f"
+      break
+    done
+  done <<<"$lines"
+  return 0
+}
+
+# 0 = ROW (an ask) is held by the PRIO-01 gate: it is below priority 1 and
+# not an exempt prerequisite. spl_spawn_q_p1_r must have run just before
+# (REPLY, SPL_SPAWN_P1_EXEMPT). The placement slug is compared whole and
+# without a hand pin prefix.
+spl_spawn_q_p1_holds() {  # ROW
+  [[ -n "$REPLY" ]] || return 1
+  jq -e --arg ex "$SPL_SPAWN_P1_EXEMPT" '
+    def bare: sub("^hand-[a-z0-9]+-|^[a-z0-9]+hand-"; "");
+    ($ex | split("\n") | map(select(. != ""))) as $x
+    | ((.placement // "") | sub("^[a-z]+:"; "")) as $s
+    | (.priority // 3) != 1 and ($s == "" or (($x | index($s)) == null and ($x | map(bare) | index($s | bare)) == null))' >/dev/null 2>&1 <<<"$1"
+}
+
 # The task a reply rides: an owner topic uuid never (a lane relay in it is
 # read by the owner as addressed to him) -> dispatch-<topic8>; none -> spawn-queue.
 spl_spawn_q_task() {

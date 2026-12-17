@@ -142,6 +142,21 @@ Loops", "desktop: topic header -> Loops icon". Read that place in the served
 build, not in the code (owner msg 86eab853: the post named no place, and the
 owner looked in the long-press menu while the control sat in the topic header).
 
+A post that says a feature which produces an output is Live (an Export to
+PDF, a download, a generated file or page, a mail) needs one such output
+opened first: produce it on the served build, open it as the owner would
+(the PDF in a viewer, the file in its app), compare it with what the feature
+promises, and name it on the `checked:` line ("checked: exported doc X to
+PDF on prd, opened it: bold, lists, tables and the 2 pictures as in the doc
+view"). The code, a test and the lane's word are not enough; an output nobody
+opened goes on the `not checked:` line, and the post is not Live (the
+Reflection of 2026-12-11, correction 1, owner msgs 5e98225e and 793746cd:
+the Qto Export to PDF shipped, SPL-7119, printing the markdown as written,
+and the owner found it, msg c6c5b46d: "The export to PDF is
+broken. It doesn't correctly export formatted text but exports wiki.", and
+msg 793746cd: "the formating should be the same as it is seen in the qto doc
+in the html view"; fixed by SPL-7692; SPL-7754).
+
 To accept, send the lane a message whose body STARTS with `ACCEPTED`
 (`ACCEPTED: <id>, <sha> ... Run /exit-clean.`): lane seeds exit only on that
 first word. To refuse, send it back with the exact missing proof. An unproven

@@ -597,6 +597,17 @@ day and measured against the other box (box ids are estate data).
   the line); the next gate run takes slots again.
 - **Not in it**: placing lanes on the box with the most free share
   (`spl-box-pick`) is a follow-up the owner decides after the pilot.
+- **Beside it, the host `spool` rebuild (SPL-8327)**: after an api commit
+  lands, every `./run` action that needs the host binary finds it older than
+  the tree. On 2026-12-17 they all built it at once: 8 go builds at 14:36:33Z,
+  load 54 on 16 cores. Now `spl_host_spool`
+  (`csi-spl-orc/lib/bash/funcs/spl-cloud-cnf.func.sh`) builds under one flock
+  per binary (`cloud/<env>/bin/spool.lock`, so dev and prd are two). A waiter
+  waits up to `SPL_SPOOL_BUILD_WAIT` (300 s), checks again and normally builds
+  nothing; when the wait runs out it uses the old binary with a WARN. Not
+  covered: a tree with uncommitted api changes still builds on every call,
+  now one after the other. Test:
+  `csi-spl-orc/src/bash/tests/host-spool-single-flight.tst.sh`.
 
 ## 3. Interactions
 

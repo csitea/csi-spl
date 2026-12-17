@@ -267,7 +267,10 @@ It reuses the path the desk sidecars already run on:
    host Go toolchain) into `$SPL_STATE_DIR/bin/spool`
    (`$HOME/.local/share/csi-spl/cloud/<env>/bin/spool`). It keeps the binary
    when it was built from this tree's HEAD, builds when the tree is newer,
-   refuses a downgrade, and renames the build into place atomically. Being a
+   refuses a downgrade, and renames the build into place atomically. One build
+   per binary at a time (SPL-8327): callers that find it outdated together
+   queue on `bin/spool.lock`, and after the first build the others use its
+   result ([spec 206](../206-delivery-throughput/spec.md) 2.10). Being a
    subcommand of the same binary, the pool service needs no new artefact and
    no new build step.
 2. **Start**: `do_spl_pool_serve` (`ENV=<env>`) runs `spool pool serve

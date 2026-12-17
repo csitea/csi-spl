@@ -482,8 +482,11 @@ spl_dry_run() {
 # SPL_SPOOL_REBUILD=1 builds regardless (and may downgrade: the operator asked).
 # The WARN goes to stderr: callers such as lane-map.sh --json parse stdout as
 # JSON, and from a tree behind the build it led the document (SPL-3809).
+# One build per binary at a time (SPL-8327): one api commit landing made every
+# concurrent ./run action rebuild it at once (8 go builds in one second, load
+# 54 on 16 cores). spl_host_spool_build takes the lock; see there.
 spl_host_spool() {
-  local build="$APP_PATH/$SPL_ORG_APP-api/src/bash/build.sh" verdict why head
+  local build="$APP_PATH/$SPL_ORG_APP-api/src/bash/build.sh" verdict why rc=0
   SPL_SPOOL="$SPL_STATE_DIR/bin/spool"
   verdict="$(spl_host_spool_verdict "$SPL_SPOOL")"
   why="${verdict#* }"; verdict="${verdict%% *}"
@@ -494,16 +497,51 @@ spl_host_spool() {
   [[ -f "$build" ]] ||
     { do_log "FATAL no spool binary to keep at $SPL_SPOOL and no $build to build one ($APP_PATH has no api tree: a watchdog code snapshot?)"; return 1; }
   mkdir -p "$SPL_STATE_DIR/bin" || return 1
-  spl_host_spool_reap_builds "$SPL_SPOOL"
-  # The build runs in a subshell named by its own pid: its traps remove the tmp
-  # when it is interrupted (^C, timeout, rotation) without touching the
-  # caller's traps, and the reap above spares it while it lives (SPL-7109).
-  ( tmp="$SPL_SPOOL.build.$BASHPID"
+  spl_host_spool_build "$build" "$SPL_SPOOL" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    75) ;;
+    *) do_log "FATAL spool build failed ($build)"; return 1 ;;
+  esac
+  # The wait ran out. The old binary serves this call, except when there is
+  # none or the operator asked for a build.
+  if [[ -x "$SPL_SPOOL" && "${SPL_SPOOL_REBUILD:-0}" != 1 ]]; then
+    do_log "WARN another build of $SPL_SPOOL still holds $SPL_SPOOL.lock; using the old binary for this call ($why)" >&2
+    return 0
+  fi
+  do_log "FATAL another build of $SPL_SPOOL still holds $SPL_SPOOL.lock"
+  return 1
+}
+
+# spl_host_spool_build <build.sh> <bin> -> builds <bin> under an exclusive
+# flock on <bin>.lock: one build per binary at a time (SPL-8327). A caller that
+# finds the lock taken waits up to SPL_SPOOL_BUILD_WAIT s (default 300), then
+# reads the verdict AGAIN: the build it waited for is normally the one it
+# wanted, so it builds nothing. The .src stamp is written under the lock for
+# that reason: the second verdict reads it. rc 75 = the wait ran out, else the
+# build's. With no flock on the host, or a lock file that cannot be opened, it
+# builds without the lock, as before. The build does not inherit the lock's fd,
+# so a process it leaves behind cannot hold the lock.
+# It runs in a subshell named by its own pid: its traps remove the tmp when it
+# is interrupted (^C, timeout, rotation) without touching the caller's traps,
+# and the reap spares that tmp while the pid lives (SPL-7109).
+spl_host_spool_build() {
+  local build="$1" bin="$2" wait="${SPL_SPOOL_BUILD_WAIT:-300}"
+  [[ "$wait" =~ ^[0-9]+$ ]] || wait=300
+  ( tmp="$bin.build.$BASHPID"
     trap 'rm -f "$tmp"' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
-    bash "$build" "$tmp" >/dev/null && mv -f "$tmp" "$SPL_SPOOL" ) ||
-    { do_log "FATAL spool build failed ($build)"; return 1; }
-  head="$(git -C "$APP_PATH" rev-parse HEAD 2>/dev/null)"
-  printf '%s %s\n' "${head:-unknown}" "$(spl_host_spool_tree_state)" >"$SPL_SPOOL.src" 2>/dev/null || true
+    if command -v flock >/dev/null 2>&1 && exec {lk}>>"$bin.lock"; then
+      flock -w "$wait" "$lk" || exit 75
+      verdict="$(spl_host_spool_verdict "$bin")"
+      [[ "$verdict" == build\ * ]] || exit 0
+    else
+      exec {lk}>/dev/null
+    fi
+    spl_host_spool_reap_builds "$bin"
+    bash "$build" "$tmp" >/dev/null {lk}>&- || exit 1
+    mv -f "$tmp" "$bin" || exit 1
+    head="$(git -C "$APP_PATH" rev-parse HEAD 2>/dev/null)"
+    printf '%s %s\n' "${head:-unknown}" "$(spl_host_spool_tree_state)" >"$bin.src" 2>/dev/null || true )
 }
 
 # spl_host_spool_reap_builds <bin> -> removes the <bin>.build.<pid> tmps whose

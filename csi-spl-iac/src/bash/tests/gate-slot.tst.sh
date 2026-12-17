@@ -32,6 +32,11 @@
 #      source wins); a cleared env (as through sudo) still reads box.env; two
 #      gates on a box with 1 never run at once (CONTROL: on a box with no
 #      count of its own both do)
+#  13. SPL-8131: the count is read again on every wait pass: a waiter queued
+#      at box.env 1 with slot 1 busy takes slot 2 once box.env says 2, slot 1
+#      still held; lowered 2 -> 1 while waiting, the waiter takes slot 1 when
+#      it frees, no ticket left; a cnf count that drops to 0 lets it go
+#      without a slot
 #   RED CONTROL: GATE_SLOT_LIB=<a copy whose take skips the flock> -> case 1
 #   reads both gates in at once, FAIL. GATE_SLOT_LIB=<the lib before
 #   SPL-7338> -> 7 and 9 FAIL (no queue order; a nested wait after the cap).
@@ -320,5 +325,47 @@ touch "$T/ba2.go"; wait_event 20 has ba2.out || fail "12: gate ba2 never ended"
 two bn SPOOL_BOX_TAG=boxn SPL_GATE_SLOT_CNF="$T/box.yaml" SPL_GATE_SLOT_DIR="$T/slots-n"
 wait_event 20 has bn2.in && ! has bn1.out && pass "12: control: a box with no count runs two at once" || fail "12: control: gate bn2 waited: $(cat "$T/bn2.log")"
 touch "$T/bn1.go" "$T/bn2.go"; wait_event 20 has bn2.out || fail "12: gate bn2 never ended"
+# 13. the count is read again on every wait pass (SPL-8131), through the
+# box.env and cnf seams of case 12; each part has its own slot dir
+printf 'env:\n  prepush:\n    gate_slots: 2\n    gate_slots_by_box: {}\n' >"$T/live.yaml"
+printf 'SPOOL_BOX_GATE_SLOTS=1\n' >"$T/live.env"
+lv=(SPOOL_BOX_ENV="$T/live.env" SPL_GATE_SLOT_CNF="$T/live.yaml" SPL_GATE_SLOT_DIR="$T/slots-r")
+gate ra "${lv[@]}"; wait_event 20 has ra.in || fail "13: gate ra never got the free slot"
+gate rb "${lv[@]}"
+wait_event 20 logs rb 'all 1 gate slots of this box are busy' && ! has rb.in \
+  || fail "13: control: gate rb did not wait at a count of 1: $(cat "$T/rb.log")"
+printf 'SPOOL_BOX_GATE_SLOTS=2\n' >"$T/live.env.new"; mv -f "$T/live.env.new" "$T/live.env"
+wait_event 20 has rb.in && ! has ra.out && pass "13: a raise to 2 reaches the waiting run: it starts while slot 1 is still held" \
+  || fail "13: the waiting run never took the raised slot: $(cat "$T/rb.log")"
+# the holder record, not the "got" line: that one is printed only after a wait of 1 s or more
+holds() { grep -q -- " x-$2 " "$T/slots-r/slot-$1.who" 2>/dev/null; }
+logs rb 'is now 2 (was 1)' && holds 2 rb && holds 1 ra && pass "13: the waiter says the new count and holds slot 2, ra still slot 1" \
+  || fail "13: the raise is not in the waiter's log: $(cat "$T/rb.log")"
+touch "$T/ra.go" "$T/rb.go"; wait_event 20 has rb.out || fail "13: gate rb never ended"
+# lowered while waiting: 2 held, a third waits, the count drops to 1
+gate rc "${lv[@]}"; wait_event 20 has rc.in || fail "13: gate rc never started"
+gate rd "${lv[@]}"; wait_event 20 has rd.in || fail "13: gate rd never started"
+gate re "${lv[@]}"
+wait_event 20 logs re 'all 2 gate slots of this box are busy' || fail "13: gate re never waited: $(cat "$T/re.log")"
+printf 'SPOOL_BOX_GATE_SLOTS=1\n' >"$T/live.env.new"; mv -f "$T/live.env.new" "$T/live.env"
+wait_event 20 logs re 'is now 1 (was 2)' || fail "13: the waiter never read the lower count: $(cat "$T/re.log")"
+touch "$T/rc.go"
+wait_event 20 has re.in && holds 1 re && pass "13: lowered to 1 while waiting, the waiter takes slot 1 when it frees" \
+  || fail "13: the waiter was stranded after the lower count: $(cat "$T/re.log")"
+noqr() { ! compgen -G "$T/slots-r/q-[0-9]*" >/dev/null; }
+wait_event 5 noqr && pass "13: no ticket is left after the lower count" || fail "13: tickets left: $(ls "$T/slots-r")"
+touch "$T/rd.go" "$T/re.go"; wait_event 20 has re.out || fail "13: gate re never ended"
+# off while waiting: the cnf count drops to 0 (box.env takes 1..99 only)
+lz=(SPOOL_BOX_ENV=/dev/null SPL_GATE_SLOT_CNF="$T/zero.yaml" SPL_GATE_SLOT_DIR="$T/slots-z")
+printf 'env:\n  prepush:\n    gate_slots: 1\n' >"$T/zero.yaml"
+gate za "${lz[@]}"; wait_event 20 has za.in || fail "13: gate za never got the free slot"
+gate zb "${lz[@]}"
+wait_event 20 logs zb 'all 1 gate slots of this box are busy' || fail "13: control: gate zb did not wait: $(cat "$T/zb.log")"
+printf 'env:\n  prepush:\n    gate_slots: 0\n' >"$T/zero.yaml.new"; mv -f "$T/zero.yaml.new" "$T/zero.yaml"
+wait_event 20 has zb.in && ! has za.out && logs zb 'off now (count 0)' && pass "13: a count of 0 while waiting lets the run go without a slot" \
+  || fail "13: the waiter did not go at count 0: $(cat "$T/zb.log")"
+noqz() { ! compgen -G "$T/slots-z/q-[0-9]*" >/dev/null; }
+wait_event 5 noqz && pass "13: the off waiter's ticket was dropped" || fail "13: tickets left: $(ls "$T/slots-z")"
+touch "$T/za.go" "$T/zb.go"; wait_event 20 has zb.out || fail "13: gate zb never ended"
 [[ "$fails" -eq 0 ]] || { echo "gate-slot: $fails failure(s)"; exit 1; }
 echo "gate-slot: all passed"

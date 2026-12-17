@@ -514,6 +514,16 @@ whole number (`0` included), 2 and 3 a whole number from 1 to 99. A tree from be
 holds once every tree that runs a gate there has it. Test: case 12 of
 `gate-slot.tst.sh`.
 
+A run that already waits reads the count again on every wait pass
+(SPL-8131), so a raise in `box.env` reaches it: the head of the line takes
+the new slot on its next pass and logs `the gate slot count of this box is
+now <m> (was <n>)`. Before it the count was read once, and a raise on one
+box (2 -> 3, 2026-12-16) left the new slot empty while 14 tickets waited on
+the old count. A lower count only narrows the slots a waiter tries: no
+ticket is stranded and the order stays. A count that drops to 0 (cnf
+`env.prepush.gate_slots: 0`) lets a waiting run go without a slot and drops
+its ticket. Test: case 13 of `gate-slot.tst.sh`.
+
 A lane that owns a gate ticket or slot (a `q-*` or `slot-*.who` line naming its id, foreground or backgrounded, waiting or running) is never rotated: `do_spl_lane_rotate` logs `DEFER gate` until it ends or is `env.prepush.rotate_defer_max_s` (cnf, 14400) old, and a rotation that goes ahead stops the old session's gate runs and removes their tickets, never another lane's (SPL-7829; test: case 40 of `csi-spl-orc/src/bash/tests/lane-rotate.tst.sh`).
 
 A short part takes no slot (SPL-7705): a slot part whose p50 run time in

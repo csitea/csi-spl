@@ -44,7 +44,7 @@
 #                     run is red, never equal
 #  10 pause-rule      spec 179: fleet-rules-index.md has ONE row "a paused
 #                     discussion frees its agents" that says a held issue is
-#                     `onhold` (paused = on hold), every path and do_* action
+#                     `paused` (rdb 0401, SPL-7681), every path and do_* action
 #                     it names is on the tree, and spool-cli-reference.md
 #                     documents `spool topic-pause` with exactly the flags of
 #                     cmd/spool/topic_pause.go and the `--paused` read of
@@ -387,8 +387,8 @@ _frd_pause_rule() {  # <tree>
     _frd_log "FAIL pause-rule: $_FRD_INDEX has ${rows:-no file, 0} rows starting '$_FRD_PAUSE_ROW', want 1 (spec 179)"
     return 1
   fi
-  grep -qF '`onhold`' <<<"$(grep -F -- "$_FRD_PAUSE_ROW" "$t/$_FRD_INDEX")" \
-    || { _frd_log "FAIL pause-rule: the $_FRD_INDEX pause row never says a held issue is \`onhold\` (paused = on hold, owner msg 58b65193)"; bad=1; }
+  grep -qF '`paused`' <<<"$(grep -F -- "$_FRD_PAUSE_ROW" "$t/$_FRD_INDEX")" \
+    || { _frd_log "FAIL pause-rule: the $_FRD_INDEX pause row never says a held issue is \`paused\` (rdb 0401, SPL-7681)"; bad=1; }
   acts="$(_frd_defined_actions "$t")"
   while IFS=$'\t' read -r kind ref at; do
     n=$((n + 1))

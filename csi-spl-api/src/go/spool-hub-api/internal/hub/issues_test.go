@@ -144,7 +144,7 @@ func TestIssuesCreateReadPatchLive(t *testing.T) {
 		t.Fatalf("counts %v", c)
 	}
 	// rdb 0061 (SPL-966): 05-blocked and 06-onhold sit between 03-diss and 07-qas.
-	if st := fmt.Sprint(out["statuses"]); st != "[eval todo wip diss blocked onhold qas done]" {
+	if st := fmt.Sprint(out["statuses"]); st != "[eval todo wip diss paused blocked onhold qas done]" {
 		t.Fatalf("statuses %s", st)
 	}
 	if c := out["counts"].(map[string]any); c["blocked"] != float64(0) || c["onhold"] != float64(0) {

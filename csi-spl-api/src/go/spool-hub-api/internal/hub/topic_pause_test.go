@@ -111,8 +111,8 @@ func TestTopicPauseRoute(t *testing.T) {
 	if f := readType(t, watcher, "topic_paused"); f["task_id"] != T || f["paused"] != true || f["paused_by"] != "HUM-1" || f["channel"] != "lobby" {
 		t.Fatalf("pause frame: %v", f)
 	}
-	issueFollowFrame(t, watcher, i.Number, "update", store.IssueOnHold)
-	issueFollowNoteOnce(t, e, tid, "HUM-1", i.TaskID, T, "Put on hold (was wip)")
+	issueFollowFrame(t, watcher, i.Number, "update", store.IssuePaused)
+	issueFollowNoteOnce(t, e, tid, "HUM-1", i.TaskID, T, "Paused (was wip)")
 	if n := countContaining(topicBodies(t, e, tid, "HUM-2", T), "Agents paused on this discussion by @HUM-1"); n != 1 {
 		t.Fatalf("%d pause notices, want 1", n)
 	}
@@ -376,8 +376,8 @@ func TestTopicPauseRelayNeedsAPersonsPost(t *testing.T) {
 
 // Spec 179 7.2: archiving a paused topic lifts the pause first, so its held
 // issue is closed from the status it had (wip as todo, as a resume) and an
-// unarchive reopens it there, never onhold. RED CONTROL: drop the
-// pauseBeforeArchive call in handleArchiveTopic -> the issue stays onhold
+// unarchive reopens it there, never paused. RED CONTROL: drop the
+// pauseBeforeArchive call in handleArchiveTopic -> the issue stays paused
 // through the archive and the unarchive.
 func TestTopicArchiveAfterPauseKeepsStatus(t *testing.T) {
 	e := pauseEnv(t)
@@ -398,8 +398,8 @@ func TestTopicArchiveAfterPauseKeepsStatus(t *testing.T) {
 	if code, out := call(t, e, tid, http.MethodPut, pausePath(T), "HUM-1", nil); code != http.StatusOK {
 		t.Fatalf("pause: %d %v", code, out)
 	}
-	if s := status(); s != store.IssueOnHold {
-		t.Fatalf("paused: issue %s, want onhold", s)
+	if s := status(); s != store.IssuePaused {
+		t.Fatalf("paused: issue %s, want paused", s)
 	}
 	if code, out := call(t, e, tid, http.MethodPut, "/v1/messages/"+card+"/archive", "HUM-1", nil); code != http.StatusOK {
 		t.Fatalf("archive: %d %v", code, out)

@@ -257,8 +257,8 @@ run "$T/p"; rc=$?; control "14c pause-rule action" "pause-rule: $IDX:[0-9]* name
 # 14d. the row lost, or the alias line lost.
 plant; sed -i '/^| a paused discussion frees its agents/d' "$T/p/$IDX"
 run "$T/p"; rc=$?; control "14d pause-rule no row" "pause-rule: $IDX has 0 rows"
-plant; sed -i '/^| a paused discussion frees its agents/ s|`onhold`|on hold|g' "$T/p/$IDX"
-run "$T/p"; rc=$?; control "14e pause-rule no onhold" "pause-rule: the $IDX pause row never says"
+plant; sed -i '/^| a paused discussion frees its agents/ s|`paused`|paused|g' "$T/p/$IDX"
+run "$T/p"; rc=$?; control "14e pause-rule no paused status" "pause-rule: the $IDX pause row never says"
 # 14f. the code grows a topic-pause flag the reference does not document.
 plant; sed -i 's|resume := fs.Bool("resume"|reason := fs.String("reason", "", "x")\n\tresume := fs.Bool("resume"|' "$T/p/$CLIGO/topic_pause.go"
 run "$T/p"; rc=$?; control "14f pause-rule topic-pause flags" "pause-rule: $CLIREF documents spool topic-pause flags 'as cause resume task', $CLIGO/topic_pause.go defines 'as cause reason resume task'"

@@ -278,7 +278,7 @@ func MatchEntity(n *Node, e Entity) bool {
 			case "revoked":
 				return e.Revoked
 			case "paused":
-				return e.Type == TypeIssue && e.Status == PausedIssueStatus()
+				return e.Type == TypeIssue && IsPausedIssueStatus(e.Status)
 			}
 		}
 		return false

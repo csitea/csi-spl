@@ -198,7 +198,7 @@ func (s *Server) laneIssueHeld(ctx context.Context, lp lanePause, topic, key str
 		return false
 	}
 	i, err := is.GetIssue(ctx, lp.tenant, n)
-	return err == nil && i.Status == store.IssueOnHold
+	return err == nil && (i.Status == store.IssuePaused || i.Status == store.IssueOnHold)
 }
 
 // issueNumberOfKey is the number of key, an issue key <prefix>-<n> of the

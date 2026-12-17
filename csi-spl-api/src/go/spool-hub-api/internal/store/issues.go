@@ -28,8 +28,12 @@ const (
 	IssueTodo = "todo" // 02-todo
 	IssueWIP  = "wip"  // 03-wip: work in progress
 	IssueDiss = "diss" // 03-diss: discard (stamps canceled_at)
+	// rdb 0401 (SPL-7681, owner 2026-12-17: "THE ISSUES GETS A STATUS
+	// PAUSED"): 04-paused is held by a pause of its discussion or its lane,
+	// and the resume sets the previous status back.
+	IssuePaused = "paused" // 04-paused
 	// rdb 0061 (SPL-966, owner 2026-09-26): 05-blocked waits on something or
-	// someone; 06-onhold is paused on purpose.
+	// someone; 06-onhold is put on hold on purpose by a person.
 	IssueBlocked = "blocked" // 05-blocked
 	IssueOnHold  = "onhold"  // 06-onhold
 	IssueQAS     = "qas"     // 07-qas: quality assurance
@@ -42,21 +46,15 @@ const (
 )
 
 // IssueStatuses is the workflow, in order.
-var IssueStatuses = []string{IssueEval, IssueTodo, IssueWIP, IssueDiss, IssueBlocked, IssueOnHold, IssueQAS, IssueDone}
+var IssueStatuses = []string{IssueEval, IssueTodo, IssueWIP, IssueDiss, IssuePaused, IssueBlocked, IssueOnHold, IssueQAS, IssueDone}
 
 // legacyStatus maps a status of the first set (rdb 0047) to its successor:
 // an agent or an older hub may still send one; rdb 0055 moved the rows.
-// paused is an alias of onhold (SPL-6895, owner msg 58b65193: "on-hold and
-// paused shoud mean interchangiably the same thing"): accepted as input,
-// stored and shown as onhold.
-var legacyStatus = map[string]string{"backlog": IssueEval, "in_progress": IssueWIP, "in_review": IssueQAS, "canceled": IssueDiss,
-	IssuePaused: IssueOnHold}
+// paused was an alias of onhold (SPL-6895) until rdb 0401 (SPL-7681) made it
+// a status of its own; it is no longer mapped.
+var legacyStatus = map[string]string{"backlog": IssueEval, "in_progress": IssueWIP, "in_review": IssueQAS, "canceled": IssueDiss}
 
-// IssuePaused is the input alias of IssueOnHold; it is never stored.
-const IssuePaused = "paused"
-
-// NormalizeIssueStatus is s, or its successor when s is a first-set status
-// or the alias paused.
+// NormalizeIssueStatus is s, or its successor when s is a first-set status.
 func NormalizeIssueStatus(s string) string {
 	if n, ok := legacyStatus[s]; ok {
 		return n

@@ -12,10 +12,10 @@ import (
 // Spec 179 row B1 (rdb 0297, SPL-5980): pause the agents of a discussion.
 
 // TestTopicPauseIssuesRestore: a pause puts the discussion's open issues on
-// hold and keeps their status; a resume puts back every held issue still
-// onhold (wip as todo) even when it got a comment and an updated_at bump
-// after paused_at, and leaves one moved out of onhold by hand. Done, qas,
-// onhold and epics are never held. A repeat of either is a no-op.
+// hold (status paused, rdb 0401, SPL-7681) and keeps their status; a resume
+// puts back every held issue still paused (wip as todo) even when it got a
+// comment and an updated_at bump after paused_at, and leaves one moved out
+// of paused by hand. Done, qas, onhold, paused and epics are never held. A repeat of either is a no-op.
 func TestTopicPauseIssuesRestore(t *testing.T) {
 	for name, s := range drivers(t) {
 		t.Run(name, func(t *testing.T) {
@@ -60,6 +60,7 @@ func TestTopicPauseIssuesRestore(t *testing.T) {
 				mk("done on T", "", IssueDone, T).Number:           IssueDone,
 				mk("qas on T", "", IssueQAS, T).Number:             IssueQAS,
 				mk("onhold on T", "", IssueOnHold, T).Number:       IssueOnHold,
+				mk("paused on T", "", IssuePaused, T).Number:       IssuePaused,
 				mk("epic on T", IssueKindEpic, IssueWIP, T).Number: IssueWIP,
 				mk("todo on U only", "", IssueTodo, U).Number:      IssueTodo,
 			}
@@ -74,7 +75,7 @@ func TestTopicPauseIssuesRestore(t *testing.T) {
 				t.Fatalf("pause: changed=%v held %v, want true %v", st.Changed, got, wantHeld)
 			}
 			for _, f := range st.Followed {
-				if f.Op != IssueFollowPause || f.TaskID != T || f.To != IssueOnHold {
+				if f.Op != IssueFollowPause || f.TaskID != T || f.To != IssuePaused {
 					t.Errorf("pause follow %+v", f)
 				}
 			}
@@ -83,8 +84,8 @@ func TestTopicPauseIssuesRestore(t *testing.T) {
 				t.Fatalf("pause row %+v", p)
 			}
 			for _, n := range wantHeld {
-				if got := status(n); got != IssueOnHold {
-					t.Fatalf("issue %d is %s after the pause, want onhold", n, got)
+				if got := status(n); got != IssuePaused {
+					t.Fatalf("issue %d is %s after the pause, want paused", n, got)
 				}
 			}
 			for n, want := range untouched {
@@ -110,7 +111,7 @@ func TestTopicPauseIssuesRestore(t *testing.T) {
 			}
 
 			// While paused: a comment and an edit on todo (updated_at moves past
-			// paused_at), and byHand is moved out of onhold by hand.
+			// paused_at), and byHand is moved out of paused by hand.
 			if _, err := s.InsertMessage(ctx, msgFor(tid, todo.TaskID, "box-wui", pausedAt.Add(2*time.Minute), now, `{"c":"`+uuid4()+`"}`)); err != nil {
 				t.Fatal(err)
 			}
@@ -135,8 +136,8 @@ func TestTopicPauseIssuesRestore(t *testing.T) {
 				t.Fatalf("resume: changed=%v pause=%+v restored %v, want %v", st.Changed, st.Pause, got, wantBack)
 			}
 			for _, f := range st.Followed {
-				if f.Op != IssueFollowResume || f.From != IssueOnHold || f.To != wantBack[f.Number] {
-					t.Errorf("resume follow %+v, want onhold -> %s", f, wantBack[f.Number])
+				if f.Op != IssueFollowResume || f.From != IssuePaused || f.To != wantBack[f.Number] {
+					t.Errorf("resume follow %+v, want paused -> %s", f, wantBack[f.Number])
 				}
 			}
 			for n, want := range wantBack {

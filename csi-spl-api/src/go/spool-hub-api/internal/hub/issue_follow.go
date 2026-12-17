@@ -66,7 +66,7 @@ func (s *Server) issueFollowGone(ctx context.Context, tenant string, is store.Is
 func issueFollowNote(f store.IssueFollow, actor, at string) string {
 	switch f.Op {
 	case store.IssueFollowPause: // spec 179 3.3.1
-		return fmt.Sprintf("Put on hold (was %s) because discussion /t/%s was paused by %s at %s. Resuming the discussion restores it.",
+		return fmt.Sprintf("Paused (was %s) because discussion /t/%s was paused by %s at %s. Resuming the discussion restores it.",
 			f.From, f.TaskID, actor, at)
 	case store.IssueFollowResume: // spec 179 4.2 step 1
 		return fmt.Sprintf("Restored to %s because discussion /t/%s was resumed by %s at %s.", f.To, f.TaskID, actor, at)

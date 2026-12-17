@@ -27,7 +27,7 @@ import (
 
 // IssueFollowOpen are the statuses a discussion's archive or delete closes.
 // Done, diss and qas (in review) are left as they are.
-var IssueFollowOpen = []string{IssueEval, IssueTodo, IssueWIP, IssueBlocked, IssueOnHold}
+var IssueFollowOpen = []string{IssueEval, IssueTodo, IssueWIP, IssueBlocked, IssueOnHold, IssuePaused}
 
 // The ops of an issue_discussion_closes row.
 const (

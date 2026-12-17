@@ -457,10 +457,11 @@ func TestIssueTopicsHidden(t *testing.T) {
 	}
 }
 
-// rdb 0061 (SPL-966): 05-blocked and 06-onhold, between 03-diss and 07-qas;
+// rdb 0061 (SPL-966): 05-blocked and 06-onhold, between 03-diss and 07-qas
+// (rdb 0401, SPL-7681: 04-paused before them);
 // neither stamps a clock.
 func TestIssueBlockedOnHold(t *testing.T) {
-	want := []string{IssueEval, IssueTodo, IssueWIP, IssueDiss, IssueBlocked, IssueOnHold, IssueQAS, IssueDone}
+	want := []string{IssueEval, IssueTodo, IssueWIP, IssueDiss, IssuePaused, IssueBlocked, IssueOnHold, IssueQAS, IssueDone}
 	if strings.Join(IssueStatuses, ",") != strings.Join(want, ",") {
 		t.Fatalf("order: %v", IssueStatuses)
 	}

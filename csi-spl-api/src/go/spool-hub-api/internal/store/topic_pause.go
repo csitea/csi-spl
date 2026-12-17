@@ -12,11 +12,11 @@ import (
 // agents on this discussion. No need to stand by".
 //
 //   - pause: one topic_pauses row (who, when, why); every OPEN issue the
-//     discussion links goes to onhold, its status kept in
-//     topic_pause_issues (spec 179 3.3.1);
-//   - resume: the row goes; each held issue still onhold goes back to the
+//     discussion links goes to paused (rdb 0401, SPL-7681), its status kept
+//     in topic_pause_issues (spec 179 3.3.1);
+//   - resume: the row goes; each held issue still paused goes back to the
 //     status it had, wip as todo (the lane that ran it was closed, spec 179
-//     4.2 step 1). One moved out of onhold by hand is left as it is. The
+//     4.2 step 1). One moved out of paused by hand is left as it is. The
 //     guard is membership plus status, never updated_at: a comment or an
 //     edit while paused does not stop the restore.
 //
@@ -34,7 +34,7 @@ const (
 const TopicPauseReasonMax = 500
 
 // TopicPauseHold are the statuses a pause puts on hold (spec 179 3.3.1).
-// Done, diss, qas and onhold are left as they are.
+// Done, diss, qas, onhold and paused are left as they are.
 var TopicPauseHold = []string{IssueEval, IssueTodo, IssueWIP, IssueBlocked}
 
 // ErrBadTopicPauseBy refuses a pause or resume with no actor, or one longer

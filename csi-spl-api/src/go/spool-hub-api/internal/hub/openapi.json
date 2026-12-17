@@ -432,6 +432,7 @@
               "todo",
               "wip",
               "diss",
+              "paused",
               "blocked",
               "onhold",
               "qas",

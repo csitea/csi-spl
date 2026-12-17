@@ -168,7 +168,7 @@ func (s *Memory) chainIssuesLocked(p TopicPriority, now time.Time) {
 				}
 			}
 		}
-		own, stamped := s.iss.prioAt[tenant][n]
+		own, stamped := s.iss.ownPriorityAtLocked(tenant, row) // rdb 0397: the stamp, else a chosen creation (SPL-8291)
 		if best == 0 || best == row.Priority || (stamped && !own.Before(newest)) {
 			continue
 		}

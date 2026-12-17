@@ -3274,6 +3274,16 @@ ranked at the default whatever the owner set.
   new as every set row of its topics or newer keeps its own priority; an ask
   whose own priority is newer keeps it. Done and diss issues never move, a
   role seat stays 1.
+- **An unstamped issue counts its creation only at a chosen priority**
+  (rdb 0397, SPL-8291; c-001 ruling f6c3db50): with `priority_set_at` NULL,
+  the issue's own change is its `created_at` when it was created at a
+  priority other than the default 5 and has no priority event since; at the
+  default it follows its topics. The same rule in the trigger
+  (`issue_priority_own_at`), the Memory twin and the hub's sweep
+  (`ownNewerThan`, the follow only: a creation never spreads to a topic).
+  prd 2026-12-17: SPL-8258, created at 1 after its topic's set to 2, keeps 1;
+  SPL-8280, created at 5 after the owner's set to 1, follows to 1. Known
+  limit: an issue deliberately created at 5 reads as the default.
 - **The hub agrees with the trigger**: the follow and the 5-min sweep read
   the lane's topic as a link of its issue (`addLaneTopicLinks`), so the sweep
   never moves the issue back; a spread never writes a lane's topic, so an
@@ -3292,6 +3302,7 @@ ranked at the default whatever the owner set.
 | C203 | store, Memory and Postgres: issues linked to topic A, carried only by a live lane on A, with a newer own change, done, linked to A and B (B = 2), carried by a done lane; a queued ask `dispatch-<A8>` with no discussion; A set to 4, then 1 | 4, 4, own kept, 5, 2, 5; then 1 for the two-topic and the own issue; the lane issue's last event is priority -> 1 by the setter; the ask's discussion is A at priority 1 | no 0390 / no Memory twin: the lane issue stays 5, the ask has no discussion |
 | C204 | hub: a lane's issue linking only the default discussion, PUT its lane topic 2, then the sweep | the issue and the lane read 2; the sweep changes nothing | no 0390 (Postgres): issue and lane read 5 |
 | C205 | hub: asks `dispatch-2405a5ac` (only a set priority row in the workspace) and `dispatch-<two set rows>` | the first takes the topic and ranks at its 1; the second has none | no fallback: no discussion, rank 3 |
+| C206 | store, Memory and Postgres; hub sweep: a topic set at t0, written after issues created at t0+5h at 5, at 1, at 3 then moved to 1 unstamped, and at t0-5h at 5 and at 1; the topic set to 2 | 2, 1, 2, 2, 2; the sweep's dry run lists only the default issue, and its apply keeps the chosen one at 1 with no spread to the topic | 0390 alone, or ownNewerThan on the stamp only: the issue created at 1 goes 1 -> 2 |
 
 ### 3.35 Monitoring opens on the Lanes tab (SPL-6995)
 

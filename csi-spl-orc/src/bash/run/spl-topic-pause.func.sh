@@ -8,14 +8,15 @@
 # @description --cause <msg> [--resume]` on the desk root sends the box
 # @description topic_pause frame. The hub checks that PAUSE_CAUSE_MSG is a
 # @description person's (HUM-<n>) post of that topic who may pause it (the
-# @description workspace's "Who can archive topics", 3.1) and records that
+# @description workspace's "Who can archive topics", 3.1); a post of the
+# @description workspace owner or an admin may be in ANY topic (SPL-7681), and records that
 # @description person as paused_by, never the agent. Prints one JSON line (env,
 # @description tenant, box, agent, op, the hub's answer). Dry run unless DRY_RUN=0.
 # @param ENV (required) - dev, prd or self
 # @param TENANT_ID (required) - the workspace of the topic
 # @param DESK_AGENT (required) - the relaying agent (one its desk announced)
 # @param TOPIC_ID (required) - the topic's full task uuid (the ?topic= of the WUI URL)
-# @param PAUSE_CAUSE_MSG (required) - the msg id of the person's post in the topic that asked for it
+# @param PAUSE_CAUSE_MSG (required) - the msg id of the person's post that asked for it: in the topic, or any topic for the owner or an admin
 # @param TOPIC_PAUSE_OP (optional) - pause (default) or resume
 # @param DESK_BOX (optional) - default this machine's desk box id
 # @param DRY_RUN (optional) - 1 (default) or 0

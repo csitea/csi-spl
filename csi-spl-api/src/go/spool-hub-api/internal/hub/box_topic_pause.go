@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/billing"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
@@ -100,7 +101,11 @@ func (s *Server) boxTopicPause(ctx context.Context, x *session, f wire.Frame) (m
 }
 
 // pauseCause is the person behind cause in task, and whether they may pause
-// it: the pause to run, its paused flag unset.
+// it: the pause to run, its paused flag unset. The post is in task, or, for
+// the workspace owner or an admin (SPL-7681 gap 1: "I MAY PAUSE AND DO
+// ANYTHING HERE", "ALSO OTHER ADMINS"), in any topic of the workspace: they
+// pause a discussion from any discussion or the terminal, with no post in
+// the paused one. The checks on task below run for them too.
 func (s *Server) pauseCause(ctx context.Context, t store.Tenant, task, cause string) (topicPauseDo, *issueErr) {
 	cm, err := s.o.Store.GetEditable(ctx, t.ID, cause, s.o.Now())
 	switch {
@@ -110,12 +115,12 @@ func (s *Server) pauseCause(ctx context.Context, t store.Tenant, task, cause str
 		s.o.Log.Error().Err(err).Str("msg_id", cause).Msg("box topic pause cause")
 		return topicPauseDo{}, &issueErr{http.StatusInternalServerError, "internal", "message unavailable"}
 	}
-	if !strings.EqualFold(cm.TaskID, task) {
-		return topicPauseDo{}, &issueErr{http.StatusBadRequest, "bad_frame", "cause_msg_id is not a message of task_id"}
-	}
 	hum := cm.FromID
 	if cm.FromBox != WUIBox || cm.CopiedFrom != "" || !humanMemberRe.MatchString(hum) {
 		return topicPauseDo{}, &issueErr{http.StatusForbidden, "not_allowed", "cause_msg_id must be a person's post (HUM-<n>) in the topic"}
+	}
+	if !strings.EqualFold(cm.TaskID, task) && !s.isOwnerOrAdmin(ctx, t.ID, hum) {
+		return topicPauseDo{}, &issueErr{http.StatusBadRequest, "bad_frame", "cause_msg_id is not a message of task_id (only the workspace owner or an admin may pause from another topic)"}
 	}
 	may, found, err := s.canReadTopic(ctx, t.ID, task, hum)
 	var card store.EditableMessage
@@ -138,4 +143,10 @@ func (s *Server) pauseCause(ctx context.Context, t store.Tenant, task, cause str
 		return topicPauseDo{}, &issueErr{http.StatusConflict, topicArchivedToken, topicArchivedDetail}
 	}
 	return topicPauseDo{tenant: t.ID, task: task, card: card, by: hum}, nil
+}
+
+// isOwnerOrAdmin is whether hum is the workspace's owner or an admin of it.
+func (s *Server) isOwnerOrAdmin(ctx context.Context, tenant, hum string) bool {
+	a, err := s.access(ctx, hum, tenant)
+	return err == nil && (a.TenantOwner || a.Has(rbac.Admin))
 }

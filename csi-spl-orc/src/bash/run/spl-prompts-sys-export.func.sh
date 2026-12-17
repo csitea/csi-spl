@@ -23,8 +23,9 @@
 # @description (spec 137 section 10.7) with do_spl_doctree_export_md, re-pins
 # @description the spool-install CLAUDE.md fixture when a claude-md fragment
 # @description changed, and: no diff = "no change", exit 0; a diff = one
-# @description commit on prompts-sys/<UTC stamp>, pushed (the pre-push gate
-# @description runs its checks), and ONE spool note to the holder naming the
+# @description commit on prompts-sys/<UTC stamp>, pushed with --no-verify (no
+# @description pre-push gate, no gate slot: the land to master runs the full
+# @description gate, SPL-8292), and ONE spool note to the holder naming the
 # @description branch, its head and the files, so the holder queues the review
 # @description and the normal land. Dry run unless DRY_RUN=0: it exports and
 # @description prints the files and the branch it would push, nothing more.
@@ -314,6 +315,9 @@ M
 # saw no open branch both name the same n, and the remote takes only the
 # first; a run that fetched after it sees its branch open. Prints the head
 # sha; rc 2 = the claim was taken (a lost race), nothing pushed.
+# --no-verify (SPL-8292): this push is only the hand-off to the holder, so it
+# runs no pre-push gate and takes no box gate slot; the holder's land of the
+# branch to master is a normal push and runs the full gate.
 _spl_pse_commit_push() {
   local wt="$1" branch="$2" files="$3" repo="$4" name email n err
   local -a paths
@@ -325,13 +329,13 @@ _spl_pse_commit_push() {
     git -C "$wt" -c "user.name=$name" -c "user.email=$email" commit -q -m "$(_spl_pse_msg "$branch" "$files")" ||
     { do_log "FATAL prompts-sys-export: the commit failed in $wt" >&2; return 1; }
   n="$(_spl_pse_next_claim "$repo")"
-  if ! err="$(git -C "$wt" push -q --atomic origin "HEAD:refs/heads/$branch" "HEAD:refs/prompts-sys-claims/$n" 2>&1)"; then
+  if ! err="$(git -C "$wt" push -q --no-verify --atomic origin "HEAD:refs/heads/$branch" "HEAD:refs/prompts-sys-claims/$n" 2>&1)"; then
     printf '%s\n' "$err" >&2
     if git -C "$wt" ls-remote --exit-code origin "refs/prompts-sys-claims/$n" >/dev/null 2>&1; then
       do_log "INFO prompts-sys-export: claim refs/prompts-sys-claims/$n is taken (a concurrent run), $branch not pushed" >&2
       return 2
     fi
-    do_log "FATAL prompts-sys-export: the push of $branch failed (the pre-push gate, or the remote); the next run retries" >&2
+    do_log "FATAL prompts-sys-export: the push of $branch failed (the remote); the next run retries" >&2
     return 1
   fi
   git -C "$wt" rev-parse HEAD

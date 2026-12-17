@@ -30,6 +30,11 @@
 #      both saw no open branch, the later push loses the shared claim
 #      refs/prompts-sys-claims/<n>, ONE branch (RED CONTROL: a claim number
 #      per run lets both push, two branches).
+#  10. SPL-8292: the export's push runs no pre-push hook (a stub hook in the
+#      repo records every call): a doc hand-off branch never queues a gate
+#      part on the box's gate slots. RED CONTROL: the same push without
+#      --no-verify calls the hook. The land of that branch to master (a
+#      normal push of refs/heads/master) still calls the hook.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -225,6 +230,29 @@ race do_spl_prompts_sys_export
   && pass "9. two racing runs: the later push loses its claim, ONE open branch" || fail "9. race (A=$RA B=$RB nb=$(nb)): $(cat "$T/race.a" "$T/race.b")"
 race '_spl_pse_next_claim() { printf %s "$$"; }; do_spl_prompts_sys_export'
 [ "$(nb)" = 2 ] && pass "9. RED CONTROL: without the shared claim number both runs push, two open branches" || fail "9. race red control (nb=$(nb)): $(cat "$T/race.a" "$T/race.b")"
+
+# 10. SPL-8292: the export push does not run the pre-push hook (the gate);
+# the land of its branch to master does.
+HK="$(cd "$T/repo" && cd "$(git rev-parse --git-common-dir)" && pwd)/hooks"
+mkdir -p "$HK" && cat >"$HK/pre-push" <<E
+#!/bin/bash
+{ echo "hook \$*"; cat; } >>"$T/hook.log"
+E
+chmod +x "$HK/pre-push"
+reset_origin; clean; rm -f "$T/hook.log"; printf '# riname\n\nRename it, no gate.\n' >"$T/docs/$CMD"
+out="$(run DRY_RUN=0 PROMPTS_SYS_NOW=$N8 PROMPTS_SYS_STATE_DIR="$T/state10")"; rc=$?
+B10="$(branches)"
+[ "$rc" = 0 ] && [ "$(nb)" = 1 ] && [ ! -f "$T/hook.log" ] \
+  && pass "10. the export push runs no pre-push hook: no gate run, no gate slot" || fail "10. (rc=$rc nb=$(nb) hook=$(cat "$T/hook.log" 2>/dev/null)): $out"
+git -C "$T/repo" fetch -q origin "refs/heads/$B10" && git -C "$T/repo" push -q origin FETCH_HEAD:refs/heads/master
+grep -q ' refs/heads/master ' "$T/hook.log" 2>/dev/null \
+  && pass "10. the land of $B10 to master runs the pre-push hook (the full gate)" || fail "10. land: hook=$(cat "$T/hook.log" 2>/dev/null)"
+reset_origin; clean; rm -f "$T/hook.log"; printf '# riname\n\nRename it, gated.\n' >"$T/docs/$CMD"
+out="$(SNIP='git() { local a=() x; for x in "$@"; do [ "$x" = --no-verify ] || a+=("$x"); done; command git "${a[@]}"; }; do_spl_prompts_sys_export' \
+  run DRY_RUN=0 PROMPTS_SYS_NOW=$N8 PROMPTS_SYS_STATE_DIR="$T/state10-red")"
+grep -q ' refs/heads/prompts-sys/' "$T/hook.log" 2>/dev/null \
+  && pass "10. RED CONTROL: without --no-verify the export push calls the hook" || fail "10. red control: hook=$(cat "$T/hook.log" 2>/dev/null) $out"
+rm -f "$HK/pre-push"
 
 # 7. the wiring
 MF="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"

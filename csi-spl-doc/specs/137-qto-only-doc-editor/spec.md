@@ -874,9 +874,9 @@ Owner (HUM-10, `t1` topic `24e0e5f1`): msg `3a030019` ("generated on a configura
   0. One run per box: the run holds `flock -n` on `<var app dir>/prompts-sys-export/run.lock` (dry runs too); a second run while it is held logs "another run holds" and does nothing, so it never resets the worktree under an export.
   1. One open branch at a time: while a pushed `prompts-sys/*` branch is not on `origin/master` (no master commit matches its patch, and its files differ there), the run logs that branch and does nothing. Across boxes (a lease handoff, the 180 s mirror window) the remote enforces it: the branch is pushed in ONE `git push --atomic` with the claim `refs/prompts-sys-claims/<n>`, `n` = 1 + the highest claim of the same fetch that saw no open branch. Two runs that both saw none name the same `n`; the remote takes the first, the second logs "a concurrent run claimed the next prompts-sys branch first", exit 0, nothing pushed.
   2. No diff: "no change", exit 0, no branch. Before anything is committed, every changed file must exist and carry a body: a file the export deleted, left empty or blank, or reduced to its front matter, `# title` and `> Generated from qto doc` stamp (what the export writes for an empty doc) refuses the run, exit 1, nothing committed or pushed. A failed export logs the last lines of `do_spl_doctree_export_md`.
-  3. A diff: one commit (explicit pathspecs, the box user's git identity, subject `docs(orc, SPL-7088): regenerate <n> fleet prompt file(s) from t1 /prompts/sys`, a release note) pushed to `prompts-sys/<UTC stamp>`, never to master; the pre-push gate runs its checks on that push.
+  3. A diff: one commit (explicit pathspecs, the box user's git identity, subject `docs(orc, SPL-7088): regenerate <n> fleet prompt file(s) from t1 /prompts/sys`, a release note) pushed to `prompts-sys/<UTC stamp>`, never to master, with `--no-verify`: that push is only the hand-off, so it runs no pre-push gate and takes no box gate slot; the land of the branch to master is a normal push and runs the full gate (SPL-8292).
   4. One spool note (task `prompts-sys-export`) to the dispatch holder names the branch, its head and the files; the holder queues its R7 review and lands it through the normal push. Once it is on master, the next due run may open the next branch.
-- **Tests**: `csi-spl-orc/src/bash/tests/spl-prompts-sys-export.tst.sh` (no change, a change, an open branch with its red control, a landed branch, the fixture re-pin, the gates with a red control, the wiring, the body guard with its red control, the run lock and the two-run race with their red controls).
+- **Tests**: `csi-spl-orc/src/bash/tests/spl-prompts-sys-export.tst.sh` (no change, a change, an open branch with its red control, a landed branch, the fixture re-pin, the gates with a red control, the wiring, the body guard with its red control, the run lock and the two-run race with their red controls, the export push that calls no pre-push hook while the land to master does, with its red control).
 
 ---
 
@@ -892,6 +892,7 @@ Owner (HUM-10, `t1` topic `24e0e5f1`): msg `3a030019` ("generated on a configura
 | v0.3.0 | 2026-10-15 | a-577 | Addendum §10: specs (503 files in 138 specs), agent instructions (~29 files), and our 21 README.md files move to Qto as master; authoring, ticking, and export workflow; import plan with gap handling (G1-G7) and pause rule (owner msg ce0eae22); public repo hidden-workspace gate; test requirements (SPL-2030). |
 | v0.3.1 | 2026-10-30 | c-839 | §9: copy a code block, then scroll to the next step, in the Qto doc view (SPL-4392, owner msgs 4491ddee and 0bd38b1f). |
 | v0.3.2 | 2026-12-03 | a-150 | §10.7: fleet prompt `.md` files master moved to `t1 /prompts/sys` (`rules`, `skills`, `commands`, `briefs`, `agy`) and `qto-docs.tsv` `t1` row form (SPL-7088, owner topic `24e0e5f1`). |
+| v0.3.7 | 2026-12-17 | c-076 | §10.8 step 3: the export push runs with `--no-verify`, no pre-push gate and no gate slot; the land to master runs the full gate (SPL-8292). |
 | v0.3.6 | 2026-12-03 | c-314 | §10.8: `interval_hours` `0` -> `2`, the export is on every 2 hours (owner go t1 `24e0e5f1` msg `c89f4d1c`; SPL-7181). |
 | v0.3.5 | 2026-12-03 | c-305 | §10.8: `interval_hours` ships `0` (off) until one supervised run, then `2` (c-001 ruling `6d7ed409`, SPL-7088 step 2). |
 | v0.3.4 | 2026-12-03 | c-305 | §10.8 (R7 W1, W2): the body guard on exported files, the run lock, the atomic claim `refs/prompts-sys-claims/<n>` that keeps one open branch across boxes (SPL-7088 step 2). |
@@ -902,5 +903,5 @@ See also: [wiki-map.md](wiki-map.md) — the wiki publish map built from the Qto
 See also: [macros.md](macros.md) — three wiki macros in Qto: heading anchors + `qto:<doc>#id` links, inline TOC (`qto-toc`), and live children / page-tree list (`qto-children`) (Draft v0.1, `SPL-7170`).
 See also: [namespaces.md](namespaces.md) — Qto namespaces: separate, nested document trees with title, description, URL slug and rules (Decided v0.5, SPL-7161).
 
-<!-- version: 0.3.6 · updated: 2026-12-03 · last-edit: 2026-12-03T12:30:00Z -->
+<!-- version: 0.3.7 · updated: 2026-12-17 · last-edit: 2026-12-17T07:20:00Z -->
 

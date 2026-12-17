@@ -28,6 +28,9 @@
 #      its rows are freed; a single-use reviewer still gets ACCEPTED
 #  11. a seat launched from a review-standing slug joins the conf; its own
 #      row is never handed to a standing seat
+#  13. the issue-scope rule (owner HUM-10 msgs 534dfb1e, 9678eb75) is the
+#      first thing a standing seat reads: at the top of its rendered prompt,
+#      at the start of each REVIEW hand-off, and before the Pair: line
 #  12. re-review scope (owner msg 0ef12839, spec 206 F11 b): after a PASS,
 #      do_spl_review_ready checks only <last PASS commit>..HEAD and runs its
 #      gate with PRE_PUSH_SLOT_PARTS empty (no gate slot); after a rebase
@@ -119,6 +122,8 @@ if (( rc == 0 )) && grep -q "^SEND --from c-002 --to c-900@boxa --kind task --ta
    [[ "$(awk -F'\t' '$7 == "busy" { print $2, $3, $5 }' "$D/review-standing.tsv")" == "c-900@boxa a-301 c003-lo-reviewer" ]]; then
   pass "2 a free claude standing seat takes the claude review: one task message, one busy row, the ask closed"
 else fail "2 take: rc=$rc $(cat "$SEND_LOG" "$T/hub.log")"; fi
+grep -q "^SEND .*--body REVIEW c003-lo-reviewer (standing reviewer seat, spec 206 F11): FIRST RULE: review only within the issue's scope .* never a FAIL\. Your brief" "$SEND_LOG" &&
+  pass "13 the REVIEW hand-off opens with the issue-scope rule" || fail "13 hand-off: $(cat "$SEND_LOG")"
 f2="$(brief c003-other-reviewer a-302 a-301-lo)"; : >"$SEND_LOG"
 take claude c003-other-reviewer "$f2"; rc=$?
 (( rc == 1 )) && [[ ! -s "$SEND_LOG" ]] && pass "3 the seat is busy, a new author: rc 1, a fresh seat launches" || fail "3 busy: rc=$rc"
@@ -153,6 +158,11 @@ if (( rc == 0 )) && [[ -s "$p2" ]] && grep -q "^Pair: c003-hr-reviewer + c003-hr
    [[ "$(grep -l "${HR:0:7}" "$B"/*.md | wc -l)" == 2 ]]; then
   pass "7 high-risk (rdb): two standing seats get the two briefs, both carry Pair: with the sha (review-go's sibling WAIT needs both PASS)"
 else fail "7 pair: rc=$rc $(cat "$SEND_LOG")"; fi
+rl() { grep -n -m1 "$1" "$2" | cut -d: -f1; }
+for x in "$f" "$p2"; do
+  [[ -n "$(rl 'FIRST RULE: review only within the issue' "$x")" && "$(rl 'FIRST RULE' "$x")" -lt "$(rl '^Pair: ' "$x")" ]] &&
+    pass "13 the Pair section of ${x##*/} states the issue-scope rule before its Pair: line" || fail "13 pair rule: ${x##*/}"
+done
 fresh; seats 'c-900@boxa claude'
 f="$(brief c003-hr-reviewer a-300 a-300-hr)"
 printf '#!/bin/sh\necho "ENQ $ASK_ID $SPAWN_CLASS $SPAWN_PLACE $ASK_BY" >>"%s"\n' "$T/enq.log" >"$T/enq.sh"; chmod +x "$T/enq.sh"; : >"$T/enq.log"
@@ -221,6 +231,12 @@ take claude hand-boxa-review-standing "$f"; rc=$?
 out="$(REVIEW_STANDING_CMD=up REVIEW_STANDING_BOX=boxa REVIEW_STANDING_TOPIC=feb11733-ec39-490e-a4eb-5ad415c24658 AGENT_ID=c-002 do_spl_review_standing 2>&1)"
 [[ "$out" == *"PLAN would write"*"hand-boxa-review-standing.md and queue claude:hand-boxa-review-standing from c-002"* ]] &&
   pass "11 up is a dry run by default: PLAN, nothing written" || fail "11 up: $out"
+DRY_RUN=0 REVIEW_PAIR_ENQUEUE_CMD=true REVIEW_STANDING_CMD=up REVIEW_STANDING_BOX=boxa REVIEW_STANDING_TOPIC=feb11733-ec39-490e-a4eb-5ad415c24658 AGENT_ID=c-002 do_spl_review_standing >/dev/null 2>&1
+up="$(ls "$SPOOL_ROOT"/dispatch/briefs/hand-boxa-review-standing.md 2>/dev/null)"
+if [[ -s "$up" ]] && ! grep -q '<SCOPE-RULE>' "$up" && [[ -n "$(rl 'FIRST RULE: review only within the issue' "$up")" ]] &&
+   (( $(rl 'FIRST RULE' "$up") < $(rl '^## ' "$up") )); then
+  pass "13 the rendered standing prompt states the issue-scope rule before its first section"
+else fail "13 prompt: $(head -15 "$up" 2>/dev/null)"; fi
 
 # --- 12. re-review scope -----------------------------------------------------
 R="$T/rr"; RB="$T/rr.git"

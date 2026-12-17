@@ -1104,6 +1104,12 @@ def restore_candidates(args, recs, live_ids, want):
         if os.path.isfile(held):
             print("SKIP\t%s\theld by its work window (%s)" % (i, held))
             continue
+        # Paused for a priority 1 ask (spec 150 3.4.1, row B16b): its resume
+        # (row B16c) restores it from paused.json, never a reboot.
+        paused = os.path.join(os.path.dirname(held), "paused.json")
+        if os.path.isfile(paused):
+            print("SKIP\t%s\tpaused for a priority 1 ask (%s)" % (i, paused))
+            continue
         # Killed by the restart: the record still says alive (no pass ran since
         # the process vanished), or the first pass after the restart flipped it
         # - inside [since, until]. An agent that exited on its own before the

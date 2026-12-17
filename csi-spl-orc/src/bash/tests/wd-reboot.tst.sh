@@ -51,6 +51,9 @@
 #  13. a lane its work window closed (work-window-held, SPL-7327) is left
 #      alone by the boot pass ("work window: held by ..."), not refused,
 #      given up and counted failed; control: the check cut out -> failed=1
+#  14. a lane a priority 1 ask paused (lifetime/paused.json, spec 150 3.4.1,
+#      row B16b) is left alone by the boot pass: its resume restores it, not
+#      the boot; control: the check cut out -> the boot starts it again
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -456,6 +459,23 @@ grep -qF "$H13" "$D/wd.log" && pass "c-101 held: wd.log names the class, the win
 held13; run13 "$(mutant spl_wd_boot_why 's/spl_work_window_lane_why "\$id"/false/')"
 [[ "$(cat "$W/boot.result" 2>/dev/null)" == "$BT back=1 failed=1 c-101" ]] && grep -q 'BOOT .* c-101 given up' "$D/wd.log" && [[ ! -e "$T/log13/retired" ]] &&
   pass "red: without the check c-101 is refused, given up, boot.result failed=1 c-101, marker removed" || fail "control result: '$(cat "$W/boot.result" 2>/dev/null)'; $(grep 'BOOT.*c-101' "$D/wd.log" | tail -4)"
+wd_env=("${wd_env0[@]}")
+
+# ---- 14. a lane a priority 1 ask paused (spec 150 3.4.1, R7 c-286 W1) ---------
+echo "=== 14. a paused lane: left alone by the boot pass, its resume restores it"
+wd_env0=("${wd_env[@]}")
+wd_env+=(BOOT_CRON_LOG_DIR="$T/log14")
+# paused14: c-101 paused 10 min before the boot (no work-window record)
+paused14() {
+  box "$BT"; mkdir -p "$T/log14"; rm -f "$S/c-101/lifetime/work-window-held"
+  echo '{"paused_at":"2027-01-15T07:50:00Z","preempted_by_ask":"a1111111"}' > "$S/c-101/lifetime/paused.json"
+}
+paused14; run13
+grep -qF "c-101 left alone: paused for a priority 1 ask ($S/c-101/lifetime/paused.json)" "$D/wd.log" && [[ "$(ids)" == "c-102" ]] &&
+  pass "c-101 paused: left alone (wd.log names paused.json), never started; c-102 restarted" || fail "c-101 paused: started '$(ids)'; $(grep 'BOOT.*c-101' "$D/wd.log" | tail -3)"
+paused14; run13 "$(mutant spl_wd_boot_why 's/-f "\$SPOOL_ROOT\/\$id\/lifetime\/paused.json"/-f \/nonexistent/')"
+[[ "$(ids)" == *c-101* ]] && pass "red: without the check the boot starts the paused c-101 again" || fail "control: started '$(ids)'; $(grep 'BOOT.*c-101' "$D/wd.log" | tail -3)"
+rm -f "$S/c-101/lifetime/paused.json"
 wd_env=("${wd_env0[@]}")
 
 echo

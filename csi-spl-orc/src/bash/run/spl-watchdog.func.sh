@@ -733,6 +733,8 @@ spl_wd_boot_why() {
   # refuses it (spl_wd_skip), so a start here was refused, retried and given
   # up as failed; do_spl_work_window_lanes restores it at the open edge
   if m="$(spl_work_window_lane_why "$id")"; then echo "work window: $m"; return 0; fi
+  # paused for a priority 1 ask (spec 150 3.4.1, row B16b): its resume restores it
+  if [[ -f "$SPOOL_ROOT/$id/lifetime/paused.json" ]]; then echo "paused for a priority 1 ask ($SPOOL_ROOT/$id/lifetime/paused.json)"; return 0; fi
   rb="$(spl_wd_boot_running_box "$id")"
   if [[ -n "$rb" && "$rb" != "$ROTATE_BOX" && "$rb" != "${SPOOL_BOX_TAG:-}" ]]; then echo "running_box is $rb, not this box"; return 0; fi
   m="$(awk -v i="$id" '$2 == i {print $1; exit}' "$snap")"

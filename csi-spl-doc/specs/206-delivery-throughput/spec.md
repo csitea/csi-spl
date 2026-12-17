@@ -536,7 +536,8 @@ the tick skips a rebase in progress.
    onto it every 5 min, after `git fetch --all -p` and `git pull --rebase`
    (owner HUM-10 msg fe763590, 2026-12-16 ~22:40Z; it was hourly or at 10+
    behind); a plain rebase with the commit identity, never `-i` (the owner
-   wrote `rebase -i`; an agent cannot answer the editor `-i` opens); no gate on it (the
+   wrote `rebase -i`; an agent cannot answer the editor `-i` opens); commit
+   first, never `git stash`; no gate and no push for it (the
    gate runs at landing); a conflict is resolved by hand, never `-X`.
 2. The count: `spawn-agents/scripts/lane-behind-report.sh`
    (`cd csi-spl-orc && ./run -a do_spl_lane_behind`), per live lane with
@@ -555,7 +556,7 @@ worktree.
 
 **Measure.** `median_behind` and `max_behind` of `do_spl_lane_behind` on
 one box, before and 2 h after the cron line is installed, with n (`lanes=`).
-Target: every lane with work at most 1 h or 10 commits behind (`due=0`
+Target: every lane with work at most 5 min or 10 commits behind (`due=0`
 between nudges).
 
 **Undo.** `LANE_BEHIND_CRON_ACTION=remove DRY_RUN=0 ./run -a
@@ -715,7 +716,7 @@ R7 rule in force then (orch, msg `ade96b60`), not by this plan.
 | R14b | F4 | box side, second half: the `wait-land` call at the enqueue and the `build` calls at the train's send-backs (red culprit, conflict) | `orc/run/spl-land-queue.func.sh` (one call line), `orc/run/spl-land-train.func.sh` (one call line per send-back), `orc/tests/spl-land-train-phase.tst.sh` (new) | RED: a queued lane reads `build`; a lane sent back by the train stays `wait-land` | `complex_coding` | claude / agy | R14a, R10, R11 |
 | R15 | F7 | the instruction line: `spool-send.sh` calls `spl_lane_instr_line` for a state-changing first word to a lane with an issue; scrub + first line only; background, fail-open | `orc/run/spl-lane-instr-line.func.sh` (new), `orc/tests/spl-lane-instr-line.tst.sh` (new), `orc/features/spawn-agents/scripts/spool-send.sh` (one call), `csi-spl-doc/doc/md/lane-issue-and-docs.md` | RED: a body with a key-shaped secret is written to the issue; a failed comment blocks the send | `complex_coding` | claude / agy | none |
 | R16 | F7 | the end post: after ACCEPTED (or an end with a reason) one post through the holder's desk with the poll keep / overrule; an overrule files the follow-up issue | `orc/run/spl-lane-end-post.func.sh` (new), `orc/tests/spl-lane-end-post.tst.sh` (new), `orc/run/spl-accepted-close.func.sh` (one call) | RED: two posts for one lane; a post with no poll | `complex_coding` | claude / agy | R12 (same file), R15 |
-| R17 | F8 | the seed's INTEGRATION (3b) rebase-often rule, the behind count (DUE at 5 min behind) and its hourly nudge with a cron line (SPL-8224) | `orc/features/spawn-agents/scripts/spawn-core.inc.sh` (`REBASE_OFTEN` only), `spawn-agents/scripts/lane-behind-report.sh` (new), `orc/run/spl-lane-behind.func.sh` (new), `orc/run/spl-lane-behind-install-cron.func.sh` (new), `spawn-agents/tests/test-seed-rebase-often.sh` (new), `spawn-agents/tests/test-lane-behind-report.sh` (new), `orc/tests/spl-lane-behind.tst.sh` (new), `spawn-agents/tests/test-spawn-seed-size.sh` (the budget line) | RED: the parent seed has no (3b) (a control per kind); the report script is missing | `complex_coding` | claude / agy | none |
+| R17 | F9 | the seed's INTEGRATION (3b) rebase-often rule, the behind count (DUE at 5 min behind) and its hourly nudge with a cron line (SPL-8224) | `orc/features/spawn-agents/scripts/spawn-core.inc.sh` (`REBASE_OFTEN` only), `spawn-agents/scripts/lane-behind-report.sh` (new), `orc/run/spl-lane-behind.func.sh` (new), `orc/run/spl-lane-behind-install-cron.func.sh` (new), `spawn-agents/tests/test-seed-rebase-often.sh` (new), `spawn-agents/tests/test-lane-behind-report.sh` (new), `orc/tests/spl-lane-behind.tst.sh` (new), `spawn-agents/tests/test-spawn-seed-size.sh` (the budget line) | RED: the parent seed has no (3b) (a control per kind); the report script is missing | `complex_coding` | claude / agy | none |
 
 Waves (what may start together, once the panel and the owner have passed
 this plan):

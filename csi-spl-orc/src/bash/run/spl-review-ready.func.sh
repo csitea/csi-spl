@@ -29,6 +29,16 @@
 # @description      mapped ones), said in read:
 # @description   4. one line for the ready-for-review result:
 # @description      self-check: <sha> PASS|FAIL ran: <a ; b> | read: <...> | log: <path>
+# @description A RE-review (spec 206 F11 (b), SPL-8329; owner HUM-10 msg
+# @description 0ef12839): when this lane's last PASS checked a commit that is
+# @description still in its change (that sha, or its rebased copy found by
+# @description patch-id) and HEAD is past it, the gate and the shellcheck
+# @description cover only <that commit>..HEAD, and no part takes a gate slot
+# @description (PRE_PUSH_SLOT_PARTS empty); read: says so. The full check
+# @description still runs at the land. Switch: cnf
+# @description env.box.review_standing.rereview_fix_only, or
+# @description REVIEW_READY_FIX_ONLY=on|off; off, no earlier PASS, an amended
+# @description last commit or no AGENT_ID: the whole check as before.
 # @description The reviewer still reviews and runs (spec 206 S1): this adds
 # @description no waiver. Needs the gate's PRE_PUSH_REF=review (spec 206 R01,
 # @description SPL-7810); a gate without it is refused (rc 2), never run
@@ -42,6 +52,7 @@
 # @param REVIEW_READY_GATE (optional) - the gate command, run in <tree>/csi-spl-iac, default "./run -a do_check_pre_push"
 # @param REVIEW_READY_LOG (optional) - the run's full log, default ~/.cache/csi-spl/review-ready/<sha12>.log
 # @param REVIEW_READY_PLAN (optional) - 1 = print the steps it would run and exit 0
+# @param REVIEW_READY_FIX_ONLY (optional) - on|off: the re-review scope; default cnf env.box.review_standing.rereview_fix_only (off when absent)
 # @example AGENT_ID=c-364 ./run -a do_spl_review_ready
 # @example REVIEW_READY_PLAN=1 ./run -a do_spl_review_ready
 #------------------------------------------------------------------------------
@@ -60,29 +71,32 @@ _spl_review_ready_parts_fast() {
 
 do_spl_review_ready() {
   local tree="${REVIEW_READY_TREE:-$APP_PATH}" base="${REVIEW_READY_BASE:-origin/master}"
-  local sha changed log brief req="" tier=fast rc=0
+  local sha changed log brief req="" tier=fast rc=0 gbase fix=""
   local -a srr_ran=() srr_read=()
   _spl_review_ready_pre "$tree" "$base" || return 2
   sha="$(git -C "$tree" rev-parse HEAD)"
-  changed="$(git -C "$tree" diff --name-only "$base...HEAD")"
+  gbase="$base"; fix="$(_spl_review_ready_fix_base "$tree" "$base")" && gbase="$fix"
+  changed="$(git -C "$tree" diff --name-only "$gbase...HEAD")"
   brief="${REVIEW_READY_BRIEF:-}"
   [[ -n "$brief" || -z "${SPOOL_ROOT:-}" || -z "${AGENT_ID:-}" ]] || brief="$SPOOL_ROOT/$AGENT_ID/lifetime/brief.md"
   [[ -n "$brief" && -r "$brief" ]] && req="$(_spl_review_ready_c4_list "$brief")"
   [[ ",$req," == *",PRE_PUSH_TIER=full,"* ]] && tier=full
   if [[ "${REVIEW_READY_PLAN:-0}" == 1 ]]; then
-    echo "REVIEW_READY_PLAN sha=$sha base=$base gate=tier-$tier c4=${req:-none} brief=$([[ -r "$brief" ]] && echo "$brief" || echo none)"
+    echo "REVIEW_READY_PLAN sha=$sha base=$gbase gate=tier-$tier${fix:+ rereview=fix-only,no-slot} c4=${req:-none} brief=$([[ -r "$brief" ]] && echo "$brief" || echo none)"
     return 0
   fi
   log="${REVIEW_READY_LOG:-${XDG_CACHE_HOME:-$HOME/.cache}/csi-spl/review-ready/${sha:0:12}.log}"
   { mkdir -p "$(dirname "$log")" && : >"$log"; } 2>/dev/null || { do_log "FATAL review-ready: cannot write $log"; return 2; }
+  [[ -z "$fix" ]] || srr_read+=("re-review: the fix only, ${fix:0:12}..${sha:0:12}, no gate slot (spec 206 F11 b; the full check runs at the land)")
   if [[ "$tier" == full ]]; then
-    _spl_review_ready_gate "$tree" "$base" full all "$log" || rc=1
+    _spl_review_ready_gate "$tree" "$gbase" full all "$log" "$fix" || rc=1
   else
-    _spl_review_ready_gate "$tree" "$base" fast "$(_spl_review_ready_parts_fast)" "$log" || rc=1
+    _spl_review_ready_gate "$tree" "$gbase" fast "$(_spl_review_ready_parts_fast)" "$log" "$fix" || rc=1
   fi
   [[ -n "$brief" && -r "$brief" ]] || srr_read+=("C4: no brief readable at ${brief:-(no REVIEW_READY_BRIEF, SPOOL_ROOT or AGENT_ID)}, no brief-named test run")
   if [[ -n "$req" ]]; then _spl_review_ready_c4_run "$tree" "$req" "$changed" "$log" || rc=1; fi
   _spl_review_ready_line "$sha" "$rc" "$log"
+  (( rc != 0 )) || _spl_review_ready_last_put "$sha"
   (( rc == 0 )) && [[ -n "${AGENT_ID:-}" ]] && { declare -F spl_lane_phase_set >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-phase.func.sh"; } && spl_lane_phase_set "$AGENT_ID" wait-review
   return "$rc"
 }
@@ -105,17 +119,19 @@ _spl_review_ready_pre() {
     || { do_log "FATAL review-ready: the gate in $tree has no PRE_PUSH_REF=review (spec 206 R01, SPL-7810): rebase onto a master that has it"; return 2; }
 }
 
-# _spl_review_ready_gate <tree> <base> <tier> <parts|all> <log>: one gate run
+# _spl_review_ready_gate <tree> <base> <tier> <parts|all> <log> [fix]: one gate run
 # as a review ref. Its whole output goes to <log>; its summary lines to
 # stdout. Adds to the caller's srr_ran / srr_read; rc 1 when the gate failed.
 _spl_review_ready_gate() {
   local tree="$1" base="$2" tier="$3" parts="$4" log="$5" rc=0 out plan
   local gate="${REVIEW_READY_GATE:-./run -a do_check_pre_push}"
+  local -a noslot=()
+  [[ -z "${6:-}" ]] || noslot=(PRE_PUSH_SLOT_PARTS=)  # a re-review: no part takes a gate slot
   echo "review-ready: gate tier=$tier parts=${parts// /,}"
   # shellcheck disable=SC2086 # $gate is a command line
   out="$( cd "$tree/csi-spl-iac" && env -u PRE_PUSH_ONLY -u PRE_PUSH_SKIP_PASSED PRE_PUSH_TREE="$tree" \
     PRE_PUSH_BASE="$base" PRE_PUSH_MODE=fast PRE_PUSH_TIER="$tier" PRE_PUSH_REF=review \
-    PRE_PUSH_REVIEW_PARTS="$parts" $gate </dev/null 2>&1 )" || rc=$?
+    PRE_PUSH_REVIEW_PARTS="$parts" "${noslot[@]}" $gate </dev/null 2>&1 )" || rc=$?
   printf '%s\n' "== gate tier=$tier parts=$parts rc=$rc" "$out" >>"$log"
   grep -E '^  (PASS|FAIL|WARN|SKIP|INTR) ' <<<"$out"
   plan="$(sed -n 's/^PRE_PUSH_PLAN .* parts=//p' <<<"$out" | tail -n1)"
@@ -125,6 +141,49 @@ _spl_review_ready_gate() {
     return 1
   fi
   srr_read+=("gate tier=$tier rc 0")
+}
+
+# The re-review switch (spec 206 F11 b): REVIEW_READY_FIX_ONLY, else cnf
+# env.box.review_standing.rereview_fix_only (true = on), else off.
+_spl_review_ready_fix_switch() {
+  local cnf v
+  [[ -n "${REVIEW_READY_FIX_ONLY:-}" ]] && { printf '%s' "$REVIEW_READY_FIX_ONLY"; return 0; }
+  cnf="${REVIEW_STANDING_CNF:-${APP_PATH:-}/csi-spl-cnf/csi-spl/all.env.yaml}"
+  v="$(yq -r '.env.box.review_standing.rereview_fix_only // false' "$cnf" 2>/dev/null)"
+  if [[ "$v" == true ]]; then printf on; else printf off; fi
+}
+
+# Where this lane's last PASS sha is kept: next to the run logs, per agent.
+_spl_review_ready_last_file() {
+  printf '%s' "${REVIEW_READY_LAST:-${XDG_CACHE_HOME:-$HOME/.cache}/csi-spl/review-ready/last-${AGENT_ID:-}}"
+}
+_spl_review_ready_last_put() {
+  [[ -n "${AGENT_ID:-}" || -n "${REVIEW_READY_LAST:-}" ]] || return 0
+  printf '%s\n' "$1" >"$(_spl_review_ready_last_file)" 2>/dev/null || true
+}
+
+# _spl_review_ready_fix_base <tree> <base>: the commit a re-review's fix
+# starts at, on stdout; rc 1 = check the whole change. It is the lane's last
+# PASS sha when HEAD descends from it and it is not on <base>; else, after a
+# rebase, the one commit of <base>..HEAD with that sha's patch-id. HEAD equal
+# to it (nothing new) or an amended last commit (no match): rc 1.
+_spl_review_ready_fix_base() {
+  local tree="$1" base="$2" last pid c
+  [[ "$(_spl_review_ready_fix_switch)" == on && ( -n "${AGENT_ID:-}" || -n "${REVIEW_READY_LAST:-}" ) ]] || return 1
+  last="$(head -1 "$(_spl_review_ready_last_file)" 2>/dev/null)"
+  [[ "$last" =~ ^[0-9a-f]{40}$ ]] && git -C "$tree" cat-file -e "$last^{commit}" 2>/dev/null || return 1
+  if git -C "$tree" merge-base --is-ancestor "$last" HEAD && ! git -C "$tree" merge-base --is-ancestor "$last" "$base"; then
+    c="$last"
+  else
+    pid="$(git -C "$tree" show "$last" | git -C "$tree" patch-id --stable | cut -d' ' -f1)"
+    [[ -n "$pid" ]] || return 1
+    c=""
+    while read -r r; do
+      [[ "$(git -C "$tree" show "$r" | git -C "$tree" patch-id --stable | cut -d' ' -f1)" == "$pid" ]] && { c="$r"; break; }
+    done < <(git -C "$tree" rev-list "$base..HEAD")
+  fi
+  [[ -n "$c" && "$c" != "$(git -C "$tree" rev-parse HEAD)" ]] || return 1
+  echo "$c"
 }
 
 # _spl_review_ready_c4_list <brief>: the brief's C4 items, comma-separated,

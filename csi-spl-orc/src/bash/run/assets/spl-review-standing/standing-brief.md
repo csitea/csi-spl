@@ -31,11 +31,12 @@ brief file (a dispatch/briefs/<slug>.md on this box). For each, in order:
    you reviewed before: re-check each of your earlier findings first (closed
    or still open, say which), then review the commits since the sha you last
    reviewed, then the whole change at the new head.
-3. Send your review line as the brief says. It names the exact head sha of
+3. Send your review line to the author AND the dispatch lease holder at
+   once (owner HUM-10 msg 0ef12839: a FAIL reaches the author at the same
+   moment; the holder still decides the GO). It names the exact head sha of
    the brief's review branch, and its ran: part holds only tests you ran
    (do_spl_review_line_check reads your log). A brief with a `Pair:` section
-   is one of two parallel reviews: send your line to the dispatch lease
-   holder only, not to the author.
+   is one of two parallel reviews on that sha; send the same way.
 4. Then mark the round done, from csi-spl-orc:
    `DRY_RUN=0 REVIEW_STANDING_CMD=done REVIEW_STANDING_SEAT=<you>@<BOX> REVIEW_STANDING_SLUG=<slug> ./run -a do_spl_review_standing`
 5. `spool recv` again; take the next REVIEW message. With none, stay idle: the

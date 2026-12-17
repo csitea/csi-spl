@@ -28,6 +28,12 @@
 #      its rows are freed; a single-use reviewer still gets ACCEPTED
 #  11. a seat launched from a review-standing slug joins the conf; its own
 #      row is never handed to a standing seat
+#  12. re-review scope (owner msg 0ef12839, spec 206 F11 b): after a PASS,
+#      do_spl_review_ready checks only <last PASS commit>..HEAD and runs its
+#      gate with PRE_PUSH_SLOT_PARTS empty (no gate slot); after a rebase
+#      the last commit's rebased copy (patch-id) is the base; switch off, no
+#      earlier PASS, an amended last commit or nothing new: the whole change
+#      and the slots, as before
 #   REVIEW_STANDING_FUNC points the test at another copy of the library: the
 #   red controls run it against a mutant (see the commit that added it).
 #------------------------------------------------------------------------------
@@ -51,6 +57,8 @@ source "$RUN/spl-spawn-place.func.sh"
 source "$RUN/spl-review-go.func.sh"
 # shellcheck source=../run/spl-accepted-close.func.sh
 source "$RUN/spl-accepted-close.func.sh"
+# shellcheck source=../run/spl-review-ready.func.sh
+source "${REVIEW_READY_FUNC:-$RUN/spl-review-ready.func.sh}"
 # shellcheck source=../run/spl-review-standing.func.sh
 source "$FUNC"
 # the hub side of a placement: logged, not sent
@@ -213,6 +221,49 @@ take claude hand-boxa-review-standing "$f"; rc=$?
 out="$(REVIEW_STANDING_CMD=up REVIEW_STANDING_BOX=boxa REVIEW_STANDING_TOPIC=feb11733-ec39-490e-a4eb-5ad415c24658 AGENT_ID=c-002 do_spl_review_standing 2>&1)"
 [[ "$out" == *"PLAN would write"*"hand-boxa-review-standing.md and queue claude:hand-boxa-review-standing from c-002"* ]] &&
   pass "11 up is a dry run by default: PLAN, nothing written" || fail "11 up: $out"
+
+# --- 12. re-review scope -----------------------------------------------------
+R="$T/rr"; RB="$T/rr.git"
+rr_g=(-c user.name=t -c user.email=t@example.com -c init.defaultBranch=master)
+git "${rr_g[@]}" init -q --bare "$RB" && git "${rr_g[@]}" clone -q "$RB" "$R" 2>/dev/null
+mkdir -p "$R/csi-spl-iac" && echo base >"$R/csi-spl-iac/README" && git -C "$R" add . && git -C "$R" "${rr_g[@]}" commit -qm base && git -C "$R" push -q origin HEAD:master
+git -C "$R" switch -q -c lane
+rr_c() { echo "$2" >"$R/$1" && git -C "$R" add "$1" && git -C "$R" "${rr_g[@]}" commit -qm "$1 $2"; }
+rr_c a.txt one; rr_c b.txt two
+# the stub gate: one line per call, the base it diffed from and the slot knob
+printf '#!/bin/sh\necho "base=$PRE_PUSH_BASE slot=${PRE_PUSH_SLOT_PARTS-UNSET}" >>"%s"\necho "PRE_PUSH_PLAN mode=fast tier=$PRE_PUSH_TIER parts="\n' "$T/rr.calls" >"$T/rr-gate.sh"
+chmod +x "$T/rr-gate.sh"
+rr() {  # one review-ready run; its line on stdout
+  : >"$T/rr.calls"
+  ( unset AGENT_ID; REVIEW_READY_TREE="$R" REVIEW_READY_BASE=origin/master REVIEW_READY_GATE="$T/rr-gate.sh" \
+    REVIEW_READY_BRIEF=/nonexistent REVIEW_READY_LOG="$T/rr.log" REVIEW_READY_LAST="$T/rr.last" do_spl_review_ready 2>/dev/null ) | grep '^self-check:'
+}
+export REVIEW_READY_FIX_ONLY=on; rm -f "$T/rr.last"
+line="$(rr)"; first="$(git -C "$R" rev-parse HEAD)"
+[[ "$(cat "$T/rr.calls")" == "base=origin/master slot=UNSET" && "$line" == "self-check: $first PASS"* && "$(cat "$T/rr.last")" == "$first" ]] &&
+  pass "12 first review: the whole change from origin/master, slots as before; the PASS sha is kept" || fail "12 first: $(cat "$T/rr.calls") | $line"
+rr_c b.txt fixed
+line="$(rr)"
+[[ "$(cat "$T/rr.calls")" == "base=$first slot=" && "$line" == *"re-review: the fix only, ${first:0:12}.."* ]] &&
+  pass "12 re-review: the gate diffs from the last PASS commit and takes no gate slot; read: says so" || fail "12 rereview: $(cat "$T/rr.calls") | $line"
+echo "$first" >"$T/rr.last"
+git -C "$R" switch -q master && rr_c m.txt moved && git -C "$R" push -q origin HEAD:master && git -C "$R" switch -q lane
+git -C "$R" "${rr_g[@]}" rebase -q master 2>/dev/null; git -C "$R" fetch -q origin
+copy="$(git -C "$R" rev-parse HEAD~1)"
+rr >/dev/null
+[[ "$copy" != "$first" && "$(cat "$T/rr.calls")" == "base=$copy slot=" ]] &&
+  pass "12 after a rebase: the base is the last PASS commit's rebased copy (patch-id)" || fail "12 rebase: copy=${copy:0:12} first=${first:0:12} $(cat "$T/rr.calls")"
+echo "$first" >"$T/rr.last"
+REVIEW_READY_FIX_ONLY=off rr >/dev/null
+[[ "$(cat "$T/rr.calls")" == "base=origin/master slot=UNSET" ]] && pass "12 switch off: the whole change, slots as before" || fail "12 off: $(cat "$T/rr.calls")"
+git -C "$R" rev-parse HEAD~1 >"$T/rr.last"; git -C "$R" "${rr_g[@]}" commit -q --amend -m "b.txt amended" --allow-empty
+git -C "$R" reset -q --soft HEAD~1; git -C "$R" "${rr_g[@]}" commit -q --amend -m "a+b squashed"
+rr >/dev/null
+[[ "$(cat "$T/rr.calls")" == "base=origin/master slot=UNSET" ]] && pass "12 the last PASS commit amended away (no patch-id match): the whole change" || fail "12 amended: $(cat "$T/rr.calls")"
+git -C "$R" rev-parse HEAD >"$T/rr.last"
+rr >/dev/null
+[[ "$(cat "$T/rr.calls")" == "base=origin/master slot=UNSET" ]] && pass "12 nothing new since the last PASS: the whole change" || fail "12 same: $(cat "$T/rr.calls")"
+unset REVIEW_READY_FIX_ONLY
 
 echo "spl-review-standing: $fails failure(s)"
 exit $(( fails > 0 ))

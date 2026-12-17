@@ -345,6 +345,7 @@ do_spl_spawn_place() {
     flock -n 6 || { do_log "INFO another placer tick is running: skipped"; return 0; }
     do_log "INFO the orch role is held on ${holder##*@} ($holder): its machine places; here $me places only the rows queued here whose brief is here"
     spl_spawn_place_tick "$me" home
+    spl_spawn_place_home_p1_send "$me"
     return 0
   fi
   exec 6>>"$(spool_asks_dir)/.place.lock"
@@ -2271,17 +2272,22 @@ spl_spawn_place_agy_hold() {  # MARKED ROWS
 # and out of this tick's line, so it blocks no other row; one INFO line and
 # its .place.wait line name the box; the line of a row no longer held is
 # dropped. No writer_box, or this box: not held (4b hands it off as before).
-# Prints ROWS minus the held ones.
+# The After: hold its own box sent the hub (spl_spawn_place_home_p1_send,
+# "held: waiting on ...") is kept at the head of the reason, "on <box>:
+# held: ...; ", so the holder's holds map does not wipe it and the PRIO-01
+# gate still reads the prerequisite (spl_spawn_q_p1_pre, SPL-8310 R7 c-239
+# W1). Prints ROWS minus the held ones.
 spl_spawn_place_away_hold() {  # MARKED ROWS
-  local id slug wb why held=()
-  while IFS=$'\t' read -r id slug wb; do
+  local id slug wb hr why held=() rx='(held: waiting on [^;]*)'
+  while IFS=$'\x1f' read -r id slug wb hr; do
     why="its brief $slug.md is not under ${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs} on $ASKS_BOX: it was queued on $wb, so the file is there; it is placed from $wb, or here once the file is copied here"
+    [[ ! "$hr" =~ $rx ]] || why="on $wb: ${BASH_REMATCH[1]}; $why"
     spl_spawn_place_wait "$id" "$why"
     do_log "INFO hold: ask ${id:0:8}: $why; it stays queued" >&2
     held+=("$id")
   done < <(jq -r --arg box "$ASKS_BOX" '.[] | select(.state == "queued" and (._l | not) and (.placement // "") != ""
       and (.writer_box // "") != "" and .writer_box != $box)
-    | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))\t\(.writer_box)"' <<<"$1")
+    | [.ask_id, (.placement | sub("^[^:]*:"; "")), .writer_box, (.hold_reason // "" | gsub("[\u001f\n]"; " "))] | join("\u001f")' <<<"$1")
   spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "is not under .* on [^:]*: it was queued on "
   jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" '[.[] | select(.ask_id as $i | $h | index($i) | not)]' <<<"$1"
 }
@@ -2697,6 +2703,37 @@ spl_spawn_place_holds_send() {  # HOLDER
   [[ "$(cat "$d/.place.holds.fail" 2>/dev/null)" == "$map" ]] && return 0
   printf '%s\n' "$map" >"$d/.place.holds.fail"
   do_log "WARN the hub did not take the placer's holds ($(head -c 200 "$d/.place.holds.err" 2>/dev/null | tr '\n' ' ')): the Queue tab's Waits on stays as it was; placing is not affected"
+  return 0
+}
+
+# 9h. HOME PLACER, PRIO-01 (SPL-8310, R7 c-239 W1): a priority-1 row queued
+# here whose brief is only here waits on its After: prerequisite, and the
+# holder, with no brief, could not tell which row that is: it held the
+# prerequisite behind the row that waits on it, a fleet-wide deadlock. So the
+# home placer sends the hub its own "held: waiting on ..." reason of such a
+# row (.place.wait, spl_spawn_place_after_hold), inside the hub's current
+# map (the holds op replaces the whole map), only when the hub's reason for
+# the row does not carry it yet. The holder keeps it (spl_spawn_place_away_hold)
+# and the gate exempts the prerequisite (spl_spawn_q_p1_pre).
+spl_spawn_place_home_p1_send() {  # ME
+  local f rows own map
+  f="$(spool_asks_dir)/.place.wait"
+  own="$(awk -F'\t' '$3 ~ /^held: waiting on / { print $1 "\t" $3 }' "$f" 2>/dev/null)"
+  [[ -n "$own" ]] || return 0
+  rows="$(spl_spawn_q_rows)" || return 0
+  own="$(jq -R -s -c '[split("\n")[] | split("\t") | select(length >= 2) | {key: .[0], value: (.[1:] | join(" ") | .[0:240])}] | from_entries' <<<"$own")"
+  map="$(jq -c -S --argjson own "$own" --arg box "$ASKS_BOX" '
+    [.[] | .ask_id as $i | select((.priority // 3) == 1 and .state == "queued" and (.writer_box // "") == $box and $own[$i] != null
+      and ((.hold_reason // "") | contains($own[$i]) | not))] as $send
+    | if ($send | length) == 0 then empty else
+      ([.[] | select((.hold_reason // "") != "") | {key: .ask_id, value: .hold_reason}] | from_entries)
+      + ([$send[] | {key: .ask_id, value: $own[.ask_id]}] | from_entries) end' <<<"$rows" 2>/dev/null)"
+  [[ -n "$map" ]] || return 0
+  if spl_asks_hub holds --fleet "$LANE_FLEET" --by "$1" --holds "$map" >/dev/null 2>&1; then
+    do_log "INFO PRIO-01 first (SPL-8310): the hub has this box's After: hold of its priority-1 row(s), so the holder exempts their prerequisite"
+  else
+    do_log "WARN PRIO-01 first (SPL-8310): the hub did not take this box's After: hold of its priority-1 row(s): the holder holds their prerequisite; retried next tick"
+  fi
   return 0
 }
 

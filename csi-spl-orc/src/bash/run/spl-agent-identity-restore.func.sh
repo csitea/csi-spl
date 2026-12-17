@@ -62,6 +62,10 @@
 # @description no poke reaches). A socket another user owns, or one with no
 # @description owner to read when the caller is not the box user, is a REFUSE
 # @description of the whole run, the dry run too.
+# @description A started agent must have its tmux window after the settle
+# @description (SPL-8341, the fleet rule "an agent runs only in a tmux
+# @description window"): one whose pane is gone has what it left running ended
+# @description (pid and start time) and counts as FAILED.
 # @description Dry run unless DRY_RUN=0: prints the socket and the plan (RESTORE / REFUSE / SKIP / FALLBACK).
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param IDENTITY_RESTORE_IDS (optional) - only these ids ("CLE-07 CLE-12"); the since rule is not applied, and each id not started is named with why (SKIP: no record on this box, already running (pid N); REFUSE ...)
@@ -106,7 +110,7 @@ do_spl_agent_identity_restore() {
   [[ -n "$since" ]] || since="$(_ai_boot_time)"
   until="$(date -u -d "$since + $win minutes" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
   local plan line kind id user sid wt sess title from adapter brief pane dead rid why reg="${SPOOL_ROOT:-/var/spool-hub}/registry.tsv"
-  local n=0 refused=0 failed=0 now started=() tag keep=1
+  local n=0 refused=0 failed=0 now started=() tag keep=1; local -A AI_STARTED_PANE=()
   # Ids named by hand are the admin's restart (spec 102 6.1): the adapter
   # clears their hold. The automatic pass (the boot) keeps every hold.
   [[ -n "${IDENTITY_RESTORE_IDS:-}" ]] && keep=""
@@ -148,7 +152,7 @@ do_spl_agent_identity_restore() {
         now="$(date -u +%Y%m%dT%H%M%SZ)"
         printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$kind" "$pane" "$wt" "$now" >> "$reg" 2>/dev/null
         [[ -n "${IDENTITY_LEGACY_REGISTRY:-}" ]] && printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$kind" "$pane" "$wt" "$now" >> "$IDENTITY_LEGACY_REGISTRY" 2>/dev/null
-        echo "STARTED $id: $kind session $sid in $wt [$pane]${dead:+ in place}"; started+=("$id")
+        echo "STARTED $id: $kind session $sid in $wt [$pane]${dead:+ in place}"; started+=("$id"); AI_STARTED_PANE[$id]="$pane"
         _ai_rlog "$rid" DONE OK "$kind session $sid in $wt [$pane]"
         n=$((n + 1))
         (( pause > 0 )) && sleep "$pause"
@@ -167,6 +171,7 @@ _ai_restore_finish() {  # DRY N REFUSED FAILED BOX-USER AGENT-USER STARTED-ID...
   echo "restore: $n started, $refused refused, $failed failed"
   if [[ "$dry" == 0 && "$n" -gt 0 ]]; then
     sleep "${IDENTITY_RESTORE_SETTLE:-10}"
+    _ai_restore_windows "$@" || failed=$((failed + $?))
     ai_reconcile --apply | grep -vE '^SKIP pid' || true
     ai_check
   fi
@@ -174,6 +179,24 @@ _ai_restore_finish() {  # DRY N REFUSED FAILED BOX-USER AGENT-USER STARTED-ID...
     failed=$((failed + 1))
   fi
   (( failed == 0 ))
+}
+
+# Every STARTED-ID still has the pane it was started in (AI_STARTED_PANE, the
+# caller's); one that has none is ended and named (seat_window_or_end: the
+# re-check proved no other process carried the id before the start). The exit
+# code is how many had none.
+_ai_restore_windows() {  # STARTED-ID...
+  local id bad=0
+  # shellcheck source=../features/spawn-agents/lib/seat-tree.inc.sh
+  source "$PROJ_PATH/src/bash/features/spawn-agents/lib/seat-tree.inc.sh" || return 1
+  # shellcheck disable=SC2034 # seat-tree.inc.sh reads both
+  local SEAT_TREE_TAG=restore SEAT_TM=(ai_tmux)
+  for id in "$@"; do
+    seat_window_or_end "$id" "${AI_STARTED_PANE[$id]}" 0 2>&1 && continue
+    echo "FAILED  $id: no tmux window after its start"; bad=$((bad + 1))
+    _ai_rlog "$(date -u +%Y%m%dT%H%M%SZ)-restore-$id" FAIL FAIL "no tmux window after its start (pane ${AI_STARTED_PANE[$id]})"
+  done
+  return "$bad"
 }
 
 # The box socket this run uses, or a REFUSE (1) when a start there would not

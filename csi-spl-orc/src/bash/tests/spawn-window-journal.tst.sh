@@ -37,6 +37,7 @@ while [ "\${1:-}" = -u ] || [ "\${1:-}" = -S ]; do [ "\$1" = -S ] && shift; shif
 case "\${1:-}" in
   list-sessions) [ -e "$T/no-session" ] || echo '\$1' ;;
   new-window) [ -e "$T/no-pane" ] || echo '%42' ;;
+  list-panes) echo '%42|1' ;;
 esac
 exit 0
 STUB

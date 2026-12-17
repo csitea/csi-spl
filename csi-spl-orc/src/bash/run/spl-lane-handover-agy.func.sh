@@ -258,6 +258,7 @@ case "$op" in
   resume)
     scripts="$1" id="$2" wt="$3" conv="$4" brief="$5" agent="$6"
     . "$scripts/../lib/spool-env.inc.sh"; SPOOL_LIVE_OK=1 spool_env_resolve; spool_tmux_argv
+    . "$scripts/../lib/seat-tree.inc.sh" || { echo "no seat-tree.inc.sh here: this box's checkout is older than SPL-8341, update it first" >&2; exit 2; }
     bash "$scripts/next-agent-id.sh" --claim "$id" >/dev/null || { echo "id $id is taken here" >&2; exit 3; }
     bash "$scripts/trust-workdir.sh" "$wt" "$agent" agy >/dev/null 2>&1 || true
     sess="$("${SPOOL_TM[@]}" list-sessions -F '#{session_attached} #{session_id}' 2>/dev/null | awk '$1 > 0 {print $2; exit}')"
@@ -267,6 +268,7 @@ case "$op" in
     pane="$("${SPOOL_TM[@]}" new-window -d -t "$sess:" -n "$(spool_decorate "$id")" -P -F '#{pane_id}' \
       "env SPOOL_AGENT_USER=$agent bash '$scripts/restore-agy.sh' '$id' '$wt' '$conv' '$kick'" | grep -xE '%[0-9]+' | sed -n 1p)"
     [ -n "$pane" ] || { echo "new-window printed no pane" >&2; exit 4; }
+    seat_window_or_end "$id" "$pane" 0 5 || exit 4
     printf '%s\tagy\t%s\t%s\t%s\t-\n' "$id" "$pane" "$wt" "$(date -u +%Y%m%dT%H%M%SZ)" >>"$SPOOL_ROOT/registry.tsv"
     echo "$id $pane" ;;
   spawn)

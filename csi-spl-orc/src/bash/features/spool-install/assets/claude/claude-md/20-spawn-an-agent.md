@@ -69,6 +69,16 @@ skips every tagged window — it read 5 of 20 live agents on 2026-09-10.
 At {{AGENT_CEILING}} or more: finish it yourself, or close a finished agent first, and say
 which you did. Below {{AGENT_CEILING}}, spawning is the default rather than an escalation.
 
+**An agent runs only in a tmux window** (standing order from the human,
+2026-12-17: "anything which is not visible via tmux CANNOT RUN in the
+spool-hub"; SPL-8341). Start one only through a launcher: a spawn, a restore or
+a respawn that leaves no tmux window is refused, and what it started is ended.
+An agent found running with no window is stopped, not left running:
+`tmux-close-window.sh --agent <ID> --retire` ends its process tree, puts its
+open issue on hold and retires the id. It refuses, naming the file or the
+commit, while the worktree holds work that is on no remote branch: save that
+work first. Role seats and desk services are never closed this way.
+
 The trigger is **"this is a different lane from my brief and nobody owns it"**,
 not "this is big" — a one-file fix in someone else's lane still spawns. Before
 writing the brief, read `git -C <repo> worktree list` so the new scope is

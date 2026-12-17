@@ -245,6 +245,9 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
+          # SPL-8313: the file-type map of ci-doc-only.sh, on a push only and
+          # only when the repo var is 1 (the owner switches it on); off = today
+          CI_PARTS_BY_TYPE: ${{ github.event_name == 'push' && vars.SPOOL_CI_PARTS_BY_TYPE || '0' }}
         run: |
           set -uo pipefail
           cls=csi-spl-orc/src/bash/scripts/ci-doc-only.sh

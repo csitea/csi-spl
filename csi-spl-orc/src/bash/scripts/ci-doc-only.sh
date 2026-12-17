@@ -62,6 +62,24 @@
 #     blog posts, and the scripts the e2e and generate jobs run (WUI_EXTRA).
 #   CI_WUI_EXTERNAL (space-separated) replaces the computed wui list (tests).
 #
+# THE FILE-TYPE MAP (SPL-8313, owner HUM-10 2026-12-17: bash checks only for
+# *.sh or the cnf yaml, python only for *.py, terraform only for *.tf), a
+# SWITCH, OFF by default: CI_PARTS_BY_TYPE=1 (wf 10 sets it on a push only,
+# from repo var SPOOL_CI_PARTS_BY_TYPE; the owner decides when it goes on:
+# it lowers per-commit coverage, the scheduled full run stays the net).
+# With it, before the rules above:
+#   - csi-spl-cnf/csi-spl/** data (.yaml .yml .json .tfvars) -> cnf iac orc hub
+#     (the render, the bash suites and the hub tests that read the cnf), plus
+#     wui ONLY for the files the wui unit tests list: a cnf yaml no longer
+#     selects every part (the browser e2e shards were 45 % of the gate
+#     job minutes of the last 50 runs);
+#   - a csi-spl-orc *.py -> orc iac (its mapped tests, py-cleancode);
+#   - a csi-spl-iac/src/terraform .tf/.tfvars/.tftpl -> iac orc (the tf tests,
+#     the orc tests of the step map); no cnf;
+#   - a .github/workflows file other than 10_ci-quality.yml -> iac (the
+#     workflow tests); wf 10 itself, the actions and the rest of .github stay
+#     the full gate.
+#
 # FAILS SAFE: anything it cannot prove is the full gate:
 #   - an empty or all-zero base (a new branch, a first push), or a base or
 #     head git cannot read (a force-push past a commit the clone lacks);
@@ -111,9 +129,26 @@ listed() {  # <path> <entry>...
   return 1
 }
 
+# The file-type map (CI_PARTS_BY_TYPE=1): the parts of <path>, rc 1 when no
+# typed rule covers it (then the dir rules decide).
+typed_part_of() {  # <path> <wui entry>...
+  local f="$1"; shift
+  case "$f" in
+    csi-spl-cnf/csi-spl/*.yaml | csi-spl-cnf/csi-spl/*.yml | csi-spl-cnf/csi-spl/*.json | csi-spl-cnf/csi-spl/*.tfvars)
+      echo cnf iac orc hub; listed "$f" "$@" && echo wui; return 0 ;;
+    csi-spl-orc/*.py) echo orc iac; listed "$f" "$@" && echo wui; return 0 ;;
+    csi-spl-iac/src/terraform/*.tf | csi-spl-iac/src/terraform/*.tfvars | csi-spl-iac/src/terraform/*.tftpl)
+      echo iac orc; return 0 ;;
+    .github/workflows/10_ci-quality.yml) return 1 ;;
+    .github/workflows/*.yml | .github/workflows/*.yaml) echo iac; return 0 ;;
+  esac
+  return 1
+}
+
 # Prints the parts one path needs, `all`, or nothing.
 part_of() {  # <path> <wui entry>...
   local f="$1"; shift
+  [[ "${CI_PARTS_BY_TYPE:-0}" == 1 ]] && typed_part_of "$f" "$@" && return
   # a part's own dispatcher or shared lib (csi-spl-orc/lib/**, not a feature's lib/)
   [[ "$f" =~ ^csi-spl-[a-z]+/(run|lib/.*)$ ]] && { echo all; return; }
   case "$f" in

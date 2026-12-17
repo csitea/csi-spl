@@ -307,6 +307,23 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   `qto-private-index.tst.sh` in 2 (a doc line, `bug-round-52-plan.md`): the
   reason the tree guards exist.
   Gate: `csi-spl-orc/src/bash/tests/ci-orc-test-plan.tst.sh`.
+- **The CI parts by file type, a switch OFF by default** (SPL-8313, owner
+  HUM-10 2026-12-17: bash checks only for `*.sh` or the cnf yaml, python only
+  for `*.py`, terraform only for `*.tf`). With the repo variable
+  `SPOOL_CI_PARTS_BY_TYPE=1`, a wf 10 PUSH run classifies with
+  `CI_PARTS_BY_TYPE=1` (`ci-doc-only.sh` `typed_part_of`, before the dir
+  rules): a `csi-spl-cnf/csi-spl/**` data file (`.yaml .yml .json .tfvars`)
+  selects `cnf hub iac orc` (wui only when the file is on the wui list)
+  instead of every part; a `csi-spl-orc` `.py` selects `orc iac`; a
+  `csi-spl-iac/src/terraform` `.tf .tfvars .tftpl` selects `iac orc`; a
+  workflow other than wf 10 selects `iac`. wf 10 itself, `.github/actions`
+  and every other path keep today's rule. Unset (the default), every event
+  but a push, and the scheduled full run are unchanged: it lowers per-commit
+  coverage, so the owner switches it on. Effect on the step-2 rows: a cnf
+  yaml from `all` to `cnf hub iac orc` (no `wui` unit and browser e2e jobs; the
+  e2e shards were 45 % of the gate job minutes of the last 50 runs); a step `.tf` and an orc
+  `.py` lose `cnf` (and the `.py` `hub`). Gate:
+  `csi-spl-iac/src/bash/tests/ci-doc-only.tst.sh`.
 - **The orc-features part** (spec 133 F1) runs wf 10's orc feature tests
   (`features/run-ci-tests.sh`) for the features a csi-spl-orc change maps
   to: a file under `features/<f>/` selects `<f>`, a file directly under

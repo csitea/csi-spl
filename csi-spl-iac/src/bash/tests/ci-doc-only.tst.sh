@@ -128,6 +128,20 @@ for f in csi-spl-cnf/csi-spl/dev.env.yaml csi-spl-orc/lib/bash/l.sh csi-spl-orc/
          csi-spl-iac/run Makefile; do
   one parts=all "full gate: $f" "$f"
 done
+# SPL-8313: the file-type map, only with CI_PARTS_BY_TYPE=1 (off above = today)
+export CI_PARTS_BY_TYPE=1
+mkdir -p "$R/csi-spl-orc/src/python" "$R/csi-spl-iac/src/terraform/010-x"
+one "parts=cnf hub iac orc" "typed: a cnf yaml (no wui, no e2e)"         csi-spl-cnf/csi-spl/dev.env.yaml
+one "parts=iac orc"         "typed: an orc .py (no cnf, no hub)"          csi-spl-orc/src/python/x.py
+one "parts=iac orc"         "typed: a step .tf (no cnf)"                  csi-spl-iac/src/terraform/010-x/main.tf
+one "parts=iac"             "typed: a workflow other than wf 10"          .github/workflows/20_x.yml
+one parts=all               "typed: wf 10 itself stays the full gate"     .github/workflows/10_ci-quality.yml
+one parts=all               "typed: a .github action stays the full gate" .github/actions/a/action.yml
+one "parts=cnf hub iac orc" "typed: an orc .sh is unchanged"              csi-spl-orc/src/bash/run/x.func.sh
+WUI_EXT="csi-spl-cnf/csi-spl/dev.env.yaml"
+one "parts=cnf hub iac orc wui" "typed: a cnf yaml on the wui list adds wui" csi-spl-cnf/csi-spl/dev.env.yaml
+WUI_EXT=""
+unset CI_PARTS_BY_TYPE
 
 # --select: <run> TAB <sha> TAB <job> TAB <conclusion>, newest run first
 g reset -q --hard "$base2"; s0=$base2
@@ -252,6 +266,9 @@ check10() {  # <wf 10 file> - prints the first violation, or nothing
   [[ "$run" == *'status=$st'* && "$run" == *'for st in success failure'* \
      && "$(yq '.jobs.classify.steps[] | select(.id == "cls") | .env.BASE' "$f")" != *event.before* ]] \
     || { echo "classify bases are not finished runs (github.event.before may be a superseded, never-gated code push)"; return; }
+  [[ "$(yq '.jobs.classify.steps[] | select(.id == "cls") | .env.CI_PARTS_BY_TYPE' "$f")" \
+       == *"github.event_name == 'push' && vars.SPOOL_CI_PARTS_BY_TYPE || '0'"* ]] \
+    || { echo "the file-type map (CI_PARTS_BY_TYPE) is not push-only behind the repo var, default off"; return; }
   [[ "$(yq '.jobs.classify.steps[] | select(.id == "cls") | .continue-on-error' "$f")" == true ]] \
     || { echo "classify step is not continue-on-error (a classifier crash must not red the gate)"; return; }
   for j in "${!JOB_PART[@]}"; do
@@ -289,6 +306,9 @@ yq '(.jobs.classify.steps[] | select(.id == "cls") | .run) |= sub("head_sha=\$HE
 [[ -n "$(check_reuse "$T/c6.yml")" ]] && pass "CONTROL: a reuse list not filtered on the head is caught" \
   || fail "CONTROL: a reuse list of every head passed"
 
+yq '(.jobs.classify.steps[] | select(.id == "cls") | .env.CI_PARTS_BY_TYPE) = "1"' "$W10" >"$T/c7.yml"
+[[ -n "$(check10 "$T/c7.yml")" ]] && pass "CONTROL: the file-type map switched on for every event is caught" \
+  || fail "CONTROL: CI_PARTS_BY_TYPE=1 hard-wired passed"
 yq 'del(.jobs."hub-suite".if)' "$W10" >"$T/c1.yml"
 [[ -n "$(check10 "$T/c1.yml")" ]] && pass "CONTROL: hub-suite without its run_hub condition is caught" \
   || fail "CONTROL: hub-suite without the condition passed"

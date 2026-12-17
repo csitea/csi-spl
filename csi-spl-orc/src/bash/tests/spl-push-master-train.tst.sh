@@ -19,8 +19,13 @@
 #      with LAND_TRAIN unset; no key reads nothing (off); PUSH_GO names the GO
 #   5. a refused enqueue (a GO with no PASS row, an owner-go hold) -> REFUSED,
 #      status exit 1, nothing queued, master unchanged: never a self-push
-#   6. a sent-back entry (released, no pushes.log line) -> status REFUSED,
+#   6. a sent-back entry (released by hand, why: hand) -> status REFUSED,
 #      exit 1, `ask for a delta GO`
+#   7. R7 W1: one lane queues A, then B on top with its own GO; the gate is
+#      red on B; the train lands A, sends B back -> B's status is REFUSED,
+#      exit 1 (its own <seq>-done, not A's pushes.log line), B not on master
+#   8. R7 W2: GO, master moves, the lane rebases (the seed's step) -> start
+#      enqueues the GO'd sha (the same patch), never pushes itself
 #   RED CONTROL: SPL_PUSH_MASTER_TRAIN_LIB=<spl-push-master.func.sh before
 #   SPL-8286> -> every case FAILs (1: the GO'd push lands itself, its worker
 #   runs, nothing is queued; the later cases cascade).
@@ -60,7 +65,7 @@ mkdir -p "$T/main/${CNF%/*}"
 printf 'env:\n  land_train:\n    max: 4\n' >"$T/main/$CNF"
 git -C "$T/main" add "$CNF" && git -C "$T/main" commit -qm base && git -C "$T/main" push -q origin HEAD:master
 
-printf '#!/bin/bash\nt="$(git -C "$1" rev-parse HEAD^{tree})"; echo "GATE $t PASS" >>"%s/gate.log"\n' "$T" >"$T/gate.sh"
+printf '#!/bin/bash\nt="$(git -C "$1" rev-parse HEAD^{tree})"\ngit -C "$1" cat-file -e HEAD:bad.txt 2>/dev/null && { echo "GATE $t FAIL" >>"%s/gate.log"; exit 1; }\necho "GATE $t PASS" >>"%s/gate.log"\n' "$T" "$T" >"$T/gate.sh"
 printf '#!/bin/bash\necho "SEND $*" >>"%s/send.log"\n' "$T" >"$T/send.sh"
 
 uuid() { printf '%08x-0000-4000-8000-%012x\n' "$1" "$1"; }
@@ -177,8 +182,37 @@ out="$(SNIPPET='cd "$WT" && do_spl_land_queue' in_orc WT="$T/main" LAND_QUEUE_CM
 has "6. setup: entry 000002 released by hand" "OK released land queue entry 000002" "$out"
 out="$(run c-106 PUSH_CMD=status)"; rc=$?
 [[ "$rc" == 1 ]] && pass "6. status exit 1" || fail "6. status exit $rc"
-has "6. it says the train sent it back" "released, not landed" "$out"
+has "6. it says the train sent it back" "released (hand), not landed" "$out"
 has "6. and what to do" "ask for a delta GO" "$out"
+
+# 7. R7 W1: a sent-back entry never reads PUSHED from another entry's land
+W="$(lanewt c-110)"; A7="$(commit "$W" a7.txt a7)"; go c-110 "$A7"
+out="$(run c-110 LAND_TRAIN=1)"
+has "7. setup: A queued" "queued as land queue entry 000003" "$out"
+B7="$(commit "$W" bad.txt b7)"; go c-110 "$B7"
+out="$(run c-110 LAND_TRAIN=1)"
+has "7. setup: B queued on top of A" "queued as land queue entry 000004" "$out"
+out="$(train)"
+has "7. setup: the train lands one lane" "LANDED LAND-TRAIN: " "$out"
+git --git-dir="$B" log --format=%s master | grep 'a7.txt' >/dev/null && pass "7. A landed" || fail "7. A not on master"
+out="$(run c-110 PUSH_CMD=status)"; rc=$?
+[[ "$rc" == 1 ]] && pass "7. B's status exit 1" || { fail "7. B's status exit $rc"; printf '%s\n' "$out" | sed 's/^/    | /'; }
+has "7. B reads its own release: sent back" "released (sent-back), not landed" "$out"
+git --git-dir="$B" log --format=%s master | grep 'bad.txt' >/dev/null && fail "7. B is on master" || pass "7. B is not on master"
+
+# 8. R7 W2: the GO'd head rebased onto a moved master is still the train's
+W="$(lanewt c-111)"; P8="$(commit "$W" p8.txt p8)"; go c-111 "$P8"
+git -C "$T/main" fetch -q origin && git -C "$T/main" checkout -q --detach origin/master
+printf 'q\n' >"$T/main/q8.txt"; git -C "$T/main" add q8.txt && git -C "$T/main" commit -qm "feat(x, SPL-1): q8.txt" && git -C "$T/main" push -q origin HEAD:master
+git -C "$W" fetch -q origin && git -C "$W" rebase -q origin/master
+P8R="$(git -C "$W" rev-parse HEAD)"
+[[ "$P8R" != "$P8" ]] && pass "8. setup: the rebase gave HEAD a new sha" || fail "8. setup: HEAD unchanged"
+M8="$(master)"
+out="$(run c-111 LAND_TRAIN=1)"; rc=$?
+has "8. it finds the GO'd sha by its patch" "the GO'd ${P8:0:12} is queued, not HEAD" "$out"
+has "8. and queues it" "queued as land queue entry 000005" "$out"
+[[ "$rc" == 0 && "$(master)" == "$M8" ]] && pass "8. exit 0, master unchanged: no self-push" || fail "8. rc $rc, master moved"
+[[ "$(first c-111)" == "QUEUED $P8" ]] && pass "8. the status file says QUEUED <the GO'd sha>" || fail "8. status first line: $(first c-111)"
 
 echo "spl-push-master-train: $fails failure(s)"
 [[ "$fails" == 0 ]]

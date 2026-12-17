@@ -666,9 +666,27 @@ seat row.
    `land-train`) gets two reviewers on that sha: both briefs carry a `Pair:`
    section with the sha, the second is `dispatch/briefs/<slug>-p2[-reviewer].md`,
    for a second standing seat or a queued overflow row. Review-go's sibling
-   WAIT (rc 10) already needs both PASS. Both seats send their line to the
-   holder only; `spl_review_pair_merge` (run by `do_spl_review_go`) sends each
-   author ONE send-back with both lines once both are in and one is FAIL.
+   WAIT (rc 10) already needs both PASS. Each seat sends its line to the
+   author and the holder at once (item 6); `spl_review_pair_merge` (run by
+   `do_spl_review_go`) then sends each author ONE send-back that holds both
+   lines once both are in and one is FAIL.
+6. A FAIL reaches the author lane at the same moment as the holder (owner
+   HUM-10 msg 0ef12839, poll 08a5f122 answer A; the holder still decides the
+   GO). Measured before the change (prd db, 12-10..12-17): 40 of 40 FAIL
+   verdicts were already sent to the author by the reviewer itself in the
+   same minute, so this item writes the rule into the standing seat's brief
+   and the `Pair:` section; it removes no measured wait.
+7. A re-review's pre-review check covers only the fix and takes no gate slot
+   (same owner message). `do_spl_review_ready` keeps the lane's last PASS sha
+   (`~/.cache/csi-spl/review-ready/last-<id>`); on the next run, when that
+   commit is still in the change (itself, or its rebased copy found by
+   patch-id) and HEAD is past it, the gate and the shellcheck diff from it,
+   and the gate runs with `PRE_PUSH_SLOT_PARTS` empty, so no part waits for a
+   slot; its `read:` says `re-review: the fix only`. An amended last commit,
+   nothing new, no earlier PASS or the switch off: the whole check as before.
+   The full gate still runs at the land (the push worker), unchanged. The
+   split that motivated it (n=4, suggested only): FAIL -> fix commit p50 ~24
+   min, fix -> self-check PASS p50 ~11 min, self-check -> next ask 1..6 min.
 
 **Keeps.** No review skipped or made lighter; the vendor rule unchanged (the
 row's vendor, and never an author's id letter); every review-go hold (rc
@@ -693,7 +711,9 @@ by path class.
 `pair_high_risk: false` (or `REVIEW_STANDING=off REVIEW_PAIR=off` in the
 placer's env): the placer returns before it reads the brief, and every
 review seat is placed as before (`spl-review-standing.tst.sh` case 1 proves
-it, with a mutant that fails it).
+it, with a mutant that fails it). `rereview_fix_only: false` (or
+`REVIEW_READY_FIX_ONLY=off`): every self-check covers the whole change and
+takes its slots (case 12).
 
 ## 3. Interactions
 

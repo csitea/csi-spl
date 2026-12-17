@@ -353,6 +353,7 @@ Approved on the daily box report (owner poll `5a4af031`, msg `1078769b`):
   | `min_free_gb` | its latest sample's `mem_avail_kb` is under it, or missing; review seats and the every-box-degraded fallback do not pass it |
   | `disk_mounts` | ANY listed mount is at or over the disk headroom mark (85 %), in place of the first of `/mnt/data`, `/` alone; a listed mount the sample lacks is named on the box's line |
   | `review_seat_overflow_pct` | for a review seat only: its load is at or over this % of its high, in place of the fleet's `review_seat_overflow_pct`; 0 = no review seats |
+  | `min_idle_pct` | while the free-capacity rule (`env.box.pick.room`, spec 206 section 2.5.1) is on: its CPU idle is under it, in place of the room floors; a value outside 0..100 holds the box (SPL-8333) |
 
   Set them in the cnf, `env.box.pick.per_box.<box>`. A box id this public repo
   may not name has them in the private overlay's list section `box_pick`, one

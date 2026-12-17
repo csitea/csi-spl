@@ -413,10 +413,28 @@ MemAvailable >= `min_avail_gb` (8); PSI cpu/mem some avg60 is judged against
 `psi_cpu_some_max` / `psi_mem_some_max` only when the sample carries it (no
 `box_stats` sample does yet: adding it is an api + rdb follow-up). A box
 under a floor reads `NO ROOM (...): not picked`; of the boxes with room the
-one with the most CPU idle is picked. `lanes_per_core` stops being the limit;
-`max_lanes` stays a hard safety cap (raised 10 -> 16 where it was 10). Cordons, disk, CI-busy,
-vendor and weekly checks are unchanged; review seats keep their bypass.
-`per_box.<box>` overrides any floor; `BOX_PICK_ROOM=1|0` overrides `enabled`.
+one with the most CPU idle is picked. For a box whose sample has `cpu_pct`,
+`lanes_per_core` stops being the limit and `room.max_lanes` (per box, else
+fleet), else `pick.per_box.<box>.max_lanes`, is its hard safety cap (sat:
+16, its old 10 stays in `pick.per_box`). Cordons, disk, CI-busy, vendor and
+weekly checks are unchanged; review seats keep their bypass. `per_box.<box>`
+overrides any floor; `BOX_PICK_ROOM=1|0` overrides `enabled`.
+
+**No CPU reading keeps the old caps** (R7 W1). A sample with no `cpu_pct`
+(the bash collector's fallback, `spl_lane_box_sample`) has no idle: that box
+keeps the per-core cap and its `pick.per_box` `max_lanes`, and the band order
+(test 16).
+
+**A box's own floor** (blocker c-001 0b50750e: a box held at 80 % CPU for
+heat). `min_idle_pct` is also a per-box limit (`spl-box-limits.func.sh`): in
+`pick.per_box.<box>` or, for a box the public repo may not name, as an item of
+the private overlay's `box_pick` section (`<box> min_idle_pct=20`, merged with
+`do_spl_private_overlay_merge` on the overlay's master box). It wins over the
+room floors; a value outside 0..100 holds that box (test 17).
+
+**A pin to a box with no room is held** (R7 W2). The placer's pinned-row check
+(`spl_spawn_place_pin_full`) holds a row pinned to a box whose line says
+`NO ROOM (...)`, as it does one at its lane cap (test 18).
 
 **Idle counts the load too** (blocker 174f5e35). The idle judged is the lesser
 of `100 - cpu_pct` and `100 - load5 * 100 / cpus`. `cpu_pct` is taken over

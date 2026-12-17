@@ -16,19 +16,25 @@
 # tops out near 78 and reads 22 points too idle; load5 over the sample's cpus
 # does not (deb blocker 174f5e35). A box past its overflow mark is never the
 # room pick, as it is never a band pick.
-# Of the boxes with room the one with the most CPU idle is picked; the per-core
-# lane cap (lanes_per_core) is not the limit any more; max_lanes stays a hard
-# cap. A sample with no cpu_pct or no mem_avail_kb is unknown for that floor:
-# the box is judged by the rest, as before. Review seats keep their bypass, as
-# they do of the lane caps.
+# Of the boxes with room the one with the most CPU idle is picked; for a box
+# whose sample has a cpu_pct the per-core lane cap (lanes_per_core) is not the
+# limit any more, and its hard cap is room max_lanes (per box, else fleet),
+# else pick max_lanes. A sample with no cpu_pct (the bash collector's fallback,
+# spl_lane_box_sample) has no idle: that box keeps the old limits, the per-core
+# cap and pick max_lanes, and the band order (R7 W1). No mem_avail_kb: the
+# memory floor is not judged. Review seats keep their bypass, as they do of the
+# lane caps. A box's own min_idle_pct in its per-box limits (cnf
+# env.box.pick.per_box, or the private overlay's box_pick section for a box the
+# public repo may not name: spl-box-limits.func.sh) wins over the room floors.
 # cnf env.box.pick.room: {enabled, min_idle_pct, min_avail_gb,
-# psi_cpu_some_max, psi_mem_some_max, per_box: {<box>: {any of the four}}};
+# psi_cpu_some_max, psi_mem_some_max, max_lanes, per_box: {<box>: {any of the
+# five}}};
 # BOX_PICK_ROOM (1|0) overrides enabled. Off or no key: the pick is today's,
 # byte for byte (spl-box-pick-room.tst.sh proves it).
 #------------------------------------------------------------------------------
 
 # spl_box_room CNF -> "null" (off) or {"min_idle_pct", "min_avail_gb",
-# "psi_cpu_some_max", "psi_mem_some_max", "per_box": {...}}. A bad value is
+# "psi_cpu_some_max", "psi_mem_some_max", "max_lanes"?, "per_box": {...}}. A bad value is
 # FATAL, never read as no floor.
 spl_box_room() {
   local r on="${BOX_PICK_ROOM-}"
@@ -38,19 +44,24 @@ spl_box_room() {
   [[ "$on" =~ ^[01]$ ]] || { do_log "FATAL BOX_PICK_ROOM must be 1 or 0, got '$on'" >&2; return 1; }
   [[ "$on" == 1 ]] || { echo null; return 0; }
   jq -c '
-    def bad: [to_entries[] | select((.key | IN("min_idle_pct", "min_avail_gb", "psi_cpu_some_max", "psi_mem_some_max") | not)
-      or (.value | type == "number" and . >= 0 | not)) | .key];
-    {min_idle_pct: (.min_idle_pct // 15), min_avail_gb: (.min_avail_gb // 8),
-     psi_cpu_some_max: (.psi_cpu_some_max // 0), psi_mem_some_max: (.psi_mem_some_max // 0), per_box: (.per_box // {})} as $o
+    def bad: [to_entries[] | select((.key | IN("min_idle_pct", "min_avail_gb", "psi_cpu_some_max", "psi_mem_some_max", "max_lanes") | not)
+      or (.value | type == "number" and . >= 0 | not) or (.key == "max_lanes" and (.value | type == "number" and . >= 1 and . == floor | not))) | .key];
+    ({min_idle_pct: (.min_idle_pct // 15), min_avail_gb: (.min_avail_gb // 8),
+      psi_cpu_some_max: (.psi_cpu_some_max // 0), psi_mem_some_max: (.psi_mem_some_max // 0), per_box: (.per_box // {})}
+     + if has("max_lanes") then {max_lanes} else {} end) as $o
     | if ($o.per_box | type) != "object" then error("per_box")
       elif ([($o | del(.per_box) | bad[]), ($o.per_box[] | if type == "object" then bad[] else "per_box" end)] | length) > 0
       then error("floor") else $o end' <<<"$r" 2>/dev/null ||
-    { do_log "FATAL cnf env.box.pick.room: a floor is not a non-negative number, or per_box is not a map of box -> floors" >&2; return 1; }
+    { do_log "FATAL cnf env.box.pick.room: a floor is not a non-negative number, max_lanes not a whole number >= 1, or per_box is not a map of box -> floors" >&2; return 1; }
 }
 
 # spl_box_room_jq -> the jq defs do_spl_box_pick's decide uses; $rm is
 # spl_box_room's object or null (off: room_mark and room_seg change nothing).
-#   room_mark($rm; $seat; $b; $r)  on a box row: idle and gb from its sample
+#   room_cap($rm; $lc; $b; $r; $max)  the lane cap of a box row: lane_cap as
+#                                  before when off or the sample has no
+#                                  cpu_pct, else no per-core cap and room
+#                                  max_lanes // $max as the box cap
+#   room_mark($rm; $seat; $b; $r; $o)  on a box row ($o its own limits): idle and gb from its sample
 #                                  $r, rwhy (the floors it is under), noroom
 #                                  (not for a review seat), floor
 #   room_seg($rm)                  its line's "idle N% mem G GB  NO ROOM (...)"
@@ -59,22 +70,26 @@ spl_box_room() {
 spl_box_room_jq() {
   printf '%s' '
     def gbs: if . == null then "unknown" else "\(. * 10 | floor / 10) GB" end;
-    def room_mark($rm; $seat; $b; $r):
+    def ipct: if . < 0 then 0 else floor end;
+    def room_cap($rm; $lc; $b; $r; $max):
+      if $rm == null or $r.cpu_pct == null then lane_cap($lc; $b; $r.cpus; $max)
+      else lane_cap($lc + {lpc: 0}; $b; $r.cpus; ((($rm.per_box[$b] // {}).max_lanes) // $rm.max_lanes // $max)) end;
+    def room_mark($rm; $seat; $b; $r; $o):
       if $rm == null or .miss then . else
         (if $r.cpu_pct == null then null else [100 - $r.cpu_pct, 100 - .pct] | min end) as $i
         | . + {idle: $i, iload: ($i != null and 100 - .pct < 100 - $r.cpu_pct), gb: (if $r.mem_avail_kb == null then null else $r.mem_avail_kb / 1048576 end)}
-      | . as $x | ($rm + ($rm.per_box[$b] // {})) as $f
-      | (if $x.idle != null and $x.idle < $f.min_idle_pct then ["idle \($x.idle | floor)%\(if $x.iload then " (load5 \($x.load5) on \($x.cpus) cpus)" else "" end) < \($f.min_idle_pct)%"] else [] end
+      | . as $x | ($rm + ($rm.per_box[$b] // {}) + ($o | if type == "object" and has("min_idle_pct") then {min_idle_pct} else {} end)) as $f
+      | (if $x.idle != null and $x.idle < $f.min_idle_pct then ["idle \($x.idle | ipct)%\(if $x.iload then " (load5 \($x.load5) on \($x.cpus) cpus)" else "" end) < \($f.min_idle_pct)%"] else [] end
         + if $x.gb != null and $x.gb < $f.min_avail_gb then ["mem \($x.gb | gbs) < \($f.min_avail_gb) GB"] else [] end
         + if $f.psi_cpu_some_max > 0 and $r.psi_cpu_some_avg60 != null and $r.psi_cpu_some_avg60 > $f.psi_cpu_some_max then ["psi cpu \($r.psi_cpu_some_avg60) > \($f.psi_cpu_some_max)"] else [] end
         + if $f.psi_mem_some_max > 0 and $r.psi_mem_some_avg60 != null and $r.psi_mem_some_avg60 > $f.psi_mem_some_max then ["psi mem \($r.psi_mem_some_avg60) > \($f.psi_mem_some_max)"] else [] end) as $w
       | . + {rwhy: $w, noroom: (($w | length) > 0 and ($seat | not)), floor: $f} end;
     def room_seg($rm):
-      if $rm == null then "" else "  idle \(if .idle == null then "unknown" else "\(.idle | floor)%" end) mem \(.gb | gbs)\(if .noroom then "  NO ROOM (\(.rwhy | join(", "))): not picked" else "" end)" end;
+      if $rm == null then "" else "  idle \(if .idle == null then "unknown" else "\(.idle | ipct)%" end) mem \(.gb | gbs)\(if .noroom then "  NO ROOM (\(.rwhy | join(", "))): not picked" else "" end)" end;
     def room_pick($rm):
       if $rm == null then null else [.[] | select(.idle != null and (.cpuover | not))] | sort_by(-.idle) | first | if . == null then null else . + {why: "room"} end end;
     def room_hold($seen):
       "pick=hold reason=no box with a sample has free capacity (\([$seen[] | "\(.box) \(if .noroom then .rwhy | join(", ") elif .lcapped then "lanes \(.lanes)/\(.lcap)" else "\(.pct | floor)% past its overflow mark" end)"] | join("; "))): queue the lane, spawn nothing";
     def room_why:
-      "pick=\(.box) reason=\(.box) \(if (.rwhy | length) > 0 then "has the most free CPU of the boxes it may take (review seat, under its floor: \(.rwhy | join(", ")))" else "has the most free CPU of the boxes with room (idle \(.idle | floor)% >= \(.floor.min_idle_pct)%, mem \(.gb | gbs))" end)";'
+      "pick=\(.box) reason=\(.box) \(if (.rwhy | length) > 0 then "has the most free CPU of the boxes it may take (review seat, under its floor: \(.rwhy | join(", ")))" else "has the most free CPU of the boxes with room (idle \(.idle | ipct)% >= \(.floor.min_idle_pct)%, mem \(.gb | gbs))" end)";'
 }

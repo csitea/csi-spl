@@ -15,6 +15,9 @@
 #                             mark, in place of the first of BOX_PICK_DISK_MOUNTS
 #   review_seat_overflow_pct  its own overflow mark for review seats, % of its
 #                             high; 0 = no review seats
+#   min_idle_pct              its own CPU idle floor of the free-capacity rule
+#                             (spl-box-room.func.sh, SPL-8333), over the room
+#                             floors; judged only while that rule is on
 # TWO SOURCES, the second wins per key:
 #   - the cnf, env.box.pick.per_box.<box>.<key> (disk_mounts: a list);
 #   - the private overlay's list section box_pick, for a box id the public repo
@@ -26,7 +29,7 @@
 #------------------------------------------------------------------------------
 
 # spl_box_limits CNF -> {"<box>": {max_lanes, min_free_gb, disk_mounts,
-# review_seat_overflow_pct} | {bad}}, {} when no box has any.
+# review_seat_overflow_pct, min_idle_pct} | {bad}}, {} when no box has any.
 spl_box_limits() {
   # in here, not at top level: the run loader then stubs this file (run-eager-files.tst.sh)
   declare -F spl_private_cnf_path >/dev/null ||
@@ -45,9 +48,10 @@ spl_box_limits() {
     def val($k): if $k == "disk_mounts" then split(",") else (tonumber? // .) end;
     def why:
       if type != "object" then "not a map"
-      elif (keys - ["max_lanes", "min_free_gb", "disk_mounts", "review_seat_overflow_pct"] | length) > 0 then "unknown key"
+      elif (keys - ["max_lanes", "min_free_gb", "disk_mounts", "review_seat_overflow_pct", "min_idle_pct"] | length) > 0 then "unknown key"
       elif has("max_lanes") and (.max_lanes | whole | not) then "max_lanes is not a whole number"
       elif has("min_free_gb") and (.min_free_gb | type == "number" and . >= 0 | not) then "min_free_gb is not a number"
+      elif has("min_idle_pct") and (.min_idle_pct | type == "number" and . >= 0 and . <= 100 | not) then "min_idle_pct is not a number 0..100"
       elif has("review_seat_overflow_pct") and (.review_seat_overflow_pct | whole | not) then "review_seat_overflow_pct is not a whole number"
       elif has("disk_mounts") and (.disk_mounts | type == "array" and length > 0 and all(.[]; type == "string" and test("^/[^ ]*$")) | not) then "disk_mounts is not a list of mounts"
       else null end;

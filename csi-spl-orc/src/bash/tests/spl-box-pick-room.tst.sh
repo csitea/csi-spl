@@ -17,7 +17,10 @@
 #          10. a cordoned box with room is never picked; 11. PSI when the sample
 #          carries it; 12. a bad floor is FATAL; 13. the live cnf reads;
 #          14. idle is also judged by load5 over the sample's cpus (32 cores
-#          capped to 25); 15. a box past its overflow mark is never the pick.
+#          capped to 25); 15. a box past its overflow mark is never the pick;
+#          16. no cpu_pct keeps the old caps (R7 W1); 17. a box's own
+#          min_idle_pct from the private overlay; 18. a pin to a NO ROOM box
+#          is held (R7 W2).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -167,6 +170,46 @@ want "14. CONTROL the same box at load5 5 on 25 cpus has its 22% idle: room" box
 # the mark is its high, 75 %): box-a 25 % idle at 75 % load, box-b 15 % idle
 stats 24 10 60000000 10 85 60000000; out="$(run BOX_PICK_OVERFLOW=100)"
 want "15. box-a at its overflow mark is not picked though more idle; box-b is" box-b
+
+# 16. R7 W1: a sample with no cpu_pct (the bash collector's fallback) keeps the
+# old caps: the box's max_lanes and the per-core cap, as with the rule off
+cnf "$ON" '{box-a: {max_lanes: 10}}'; lanes 12 0; stats 1 null 60000000 31 null 60000000; out="$(run)"
+want "16. no cpu_pct, 12 lanes, max_lanes 10: box-a is AT LANE CAP, box-b takes it" box-b '^BOX box-a .*lanes 12/10 \(cap 10/box\), AT LANE CAP: not picked'
+cnf "$ON"; lanes 100 0; out="$(run)"
+want "16. no cpu_pct, 100 lanes on 32 cpus, no max_lanes: the per-core cap holds box-a" box-b '^BOX box-a .*lanes 100/32 \(cap 1\.0/core\), AT LANE CAP: not picked'
+cnf '{enabled: true, per_box: {box-a: {max_lanes: 16}}}' '{box-a: {max_lanes: 10}}'; lanes 12 0
+stats 1 20 60000000 31 90 60000000; out="$(run)"
+want "16. CONTROL with cpu_pct: room max_lanes 16 is box-a's cap, it takes its 13th lane" box-a
+lanes 16 0; out="$(run)"; want "16. and at 16 lanes room max_lanes holds it (box-b has no room: hold)" hold 'lanes 16/16 \(cap 16/box\), AT LANE CAP'
+cnf '{enabled: true, max_lanes: 0}'; out="$(run)"; grep -q 'FATAL cnf env.box.pick.room' <<<"$out" && pass "16. room max_lanes 0 is FATAL" || fail "16. max 0: $out"
+lanes 0 0
+
+# 17. a box's own min_idle_pct from the private overlay's box_pick section (a
+# box the public repo may not name; c-001@deb 0b50750e: 80 % CPU -> 20)
+printf 'box_pick:\n  - box-a min_idle_pct=20\n' >"$T/overlay.yaml"
+cnf "$ON"; stats 1 82 60000000 10 90 60000000
+out="$(run SPL_PRIVATE_CNF="$T/overlay.yaml")"
+want "17. overlay floor 20: box-a at idle 18% is NO ROOM" hold 'box-a idle 18% < 20%'
+out="$(run)"; want "17. CONTROL without the overlay the fleet floor 15 lets box-a take it at 18%" box-a
+stats 1 78 60000000 10 90 60000000; out="$(run SPL_PRIVATE_CNF="$T/overlay.yaml")"
+want "17. CONTROL overlay floor 20: box-a at idle 22% has room" box-a 'idle 22% >= 20%'
+printf 'box_pick:\n  - box-a min_idle_pct=120\n' >"$T/overlay.yaml"; out="$(run SPL_PRIVATE_CNF="$T/overlay.yaml")"
+want "17. a min_idle_pct over 100 holds that box, never no floor" hold 'LIMITS min_idle_pct is not a number 0..100: not picked'
+
+# 18. R7 W2: the placer's pinned-row check holds a pin to a NO ROOM box
+pin() {
+  printf '%s\n' "$1" >"$T/pick.out"
+  SPAWN_PLACE_PICK_CMD="cat $T/pick.out" bash -c '
+    do_log() { echo "$*"; }
+    source "'"$PROJ_ROOT"'/src/bash/run/spl-spawn-place.func.sh"
+    spl_spawn_place_pin_full box-a'
+}
+line='BOX box-a  load5 36  cpus 32  112%  full  band 50..80 (fleet)'
+o="$(pin "$line  idle 0% (load5 36 on 32 cpus) mem 57.2 GB  NO ROOM (idle 0% (load5 36 on 32 cpus) < 15%, mem 7.9 GB < 8 GB): not picked  claude weekly 10%")"; rc=$?
+[[ $rc == 0 && "$o" == "box box-a NO ROOM (idle 0% (load5 36 on 32 cpus) < 15%, mem 7.9 GB < 8 GB): not picked" ]] &&
+  pass "18. a row pinned to a NO ROOM box is held: $o" || fail "18. pinned no room: rc=$rc $o"
+o="$(pin "$line  idle 40% mem 57.2 GB")"; rc=$?
+[[ $rc == 1 && -z "$o" ]] && pass "18. RED CONTROL the same box with room is not held" || fail "18. control: rc=$rc $o"
 
 # 13. the live cnf reads and carries the switch
 LC="$REPO_ROOT/csi-spl-cnf/csi-spl/all.env.yaml"

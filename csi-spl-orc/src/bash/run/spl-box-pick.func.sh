@@ -140,9 +140,10 @@
 # @description (and its PSI, when the sample carries it, under its marks): its
 # @description line says "idle N% mem G GB" and, under a floor, "NO ROOM (...):
 # @description not picked". Of the boxes with room the most idle one is picked
-# @description ("has the most free CPU"); the per-core lane cap is off and
-# @description max_lanes stays a hard cap. Every box without room -> pick=hold
-# @description naming each. Review seats keep their bypass. Off: today's pick.
+# @description ("has the most free CPU"); for a box with a cpu_pct reading the
+# @description per-core lane cap is off and room max_lanes (else max_lanes)
+# @description is its hard cap; a box with no cpu_pct keeps the old caps.
+# @description Every box without room -> pick=hold naming each. Review seats keep their bypass. Off: today's pick.
 # @param BOX_PICK_OVERFLOW (optional) - the overflow mark as % of each box's high mark, default 200 (100 = hold at high)
 # @param BOX_PICK_LANES_PER_CORE (optional) - overrides cnf env.box.lanes_per_core (default 1.0; 0 disables the per-core lane cap)
 # @param BOX_PICK_ROOM (optional) - 1|0: overrides cnf env.box.pick.room.enabled (the free-capacity rule; no key = 0)
@@ -217,7 +218,6 @@ do_spl_box_pick() {
   own="$(spl_box_limits "$cnf")" || return 1
   room="$(spl_box_room "$cnf")" || return 1
   lcap="$(spl_box_pick_lane_cap "$cnf" "$rows")" && lcap="$(jq -c --argjson o "$own" --argjson h "$(spl_box_pick_held "$stats" "$own")" '. + {own: $o, held: $h}' <<<"$lcap")" || return 1
-  [[ "$room" == null ]] || lcap="$(jq -c '.lpc = 0 | .lpc_str = "0 (free capacity)"' <<<"$lcap")" || return 1
   spl_box_pick_decide "$target" "$stats" "$seed" "$since" "$overflow" "$health" "$ci" "$cicnf" \
     "$(spl_box_pick_nokind "$rows" "${BOX_PICK_KIND:-}")" "${BOX_PICK_KIND:-}" \
     "$(spl_box_pick_quota "$rows" "${BOX_PICK_KIND:-}")" \
@@ -431,7 +431,7 @@ spl_box_pick_decide() {
         | (($lc.own // {})[$b] // {}) as $o | (if $lc.seat then $o.review_seat_overflow_pct // $over else $over end) as $ovr
         | if $r == null or ($r.cpus // 0) < 1 then {box: $b, miss: true}
           else ($r.load5 * 100 / $r.cpus) as $p
-          | lane_cap($lc; $b; $r.cpus; $o.max_lanes) as $lcap
+          | room_cap($rm; $lc; $b; $r; $o.max_lanes) as $lcap
           | {box: $b, load5: $r.load5, cpus: $r.cpus, pct: $p, at: $r.at, band: $band,
              state: (if $p >= $band.high then "full" elif $p >= $band.low then "in band" else "under" end),
              cord: ($cd[$b] != null), until: $cd[$b], disk: $dk[$b], dfull: ($dk[$b] != null and $dk[$b].pct >= $dmax),
@@ -443,7 +443,7 @@ spl_box_pick_decide() {
              held: ($lc.held // {})[$b],
              nokind: ($nk | index($b) != null), wk: $wq[$b],
              wkover: ($kind != "" and (if $wmax == null then ($wq[$b] != null and $wq[$b] >= 100) elif $wq[$b] == null then $ws else $wq[$b] >= $wmax end))}
-          end | room_mark($rm; $lc.seat; $b; $r)] as $rows
+          end | room_mark($rm; $lc.seat; $b; $r; $o)] as $rows
     | ([$rows[] | select(.miss | not)]) as $all | [$all[] | select(.cord | not)] as $uncord | [$uncord[] | select((.dfull | not) and .held == null)] as $open
     | ([$open[] | select(.sick | not)] | if length == 0 then [$open[] | select(.down | not)] else . end | if length == 0 then $open else . end | map(select(.capped | not))) as $seen0
     | [$seen0[] | select(.nokind | not)] as $kinded | [$kinded[] | select(.wkover | not)] as $seen | [$seen[] | select((.lcapped | not) and (.noroom | not) and (.ovr >= 100 or (.cpuover | not)))] as $pickable

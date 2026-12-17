@@ -232,12 +232,20 @@ its roster announces, and a box announces only the agents seated on its desk.
 A lane it does not know (`bad_assignee`) is placed again with no `--assignee`,
 never `--assignee ''`: an issue is never unassigned (SPL-7967, below), so a
 key keeps its holder and a new issue is held by its reporter, the placing desk.
-That holder is only a placeholder, never a keeper (SPL-7172): the lane id is
-named in the description and the placement comment,
+The description always names the lane, box-qualified: `- Lane: <id>@<box>`
+on a filed issue, `Lane: <id>@<box>` under `## Source` of a placed key
+(SPL-8293).
+
+A plain lane is never seated on a desk, so the hub's roster never announces
+it and it is never an assignee: its issue keeps the dispatch seat (or the
+key's holder) on purpose, and the `Lane:` line is the truth (c-001 ruling
+6933734f, SPL-8293). No pending file is written for it.
+
+Only a lane seated on the desk (a seat dir under the desk's spool, made by
+`do_spl_desk_up`) that the roster does not announce yet still gets
 `<spool root>/<lane>/lifetime/issue-assignee-pending` (key, tenant, env,
-placeholder) marks it, and the desk-up seat (`do_spl_desk_up`) assigns the
-lane when it seats it (`LANE_ISSUE_OP=assign`), taking the key from the
-placeholder.
+placeholder). That holder is only a placeholder (SPL-7172), and the desk-up
+seat assigns the lane (`LANE_ISSUE_OP=assign`), taking the key from it.
 
 Every issue has an assignee, always (owner HUM-10, t1 fe1786b9, msgs fa1c4990
 and 5eed8c23, SPL-7967): "until it has an assignee the reporter is the

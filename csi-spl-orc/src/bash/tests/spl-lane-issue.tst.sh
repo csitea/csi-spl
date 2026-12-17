@@ -99,9 +99,9 @@ line="$(head -1 "$T/calls.log")"
   pass "no key: files one and records SPL-42 in lifetime/issue" || fail "file (rc=$rc): $(cat "$T/o")"
 [[ "$line" == "create|--title|make the widget blue (one lane)|--description-file|"*"|--status|wip|--epic|SPL-1|--assignee|c-123|" ]] &&
   pass "... title = the brief's heading, status wip, under the brief's epic, the lane assigned" || fail "create args: $line"
-grep -q '"make it blue"' "$T/desc.md.create" && grep -qx -- '- Lane: c-123' "$T/desc.md.create" &&
+grep -q '"make it blue"' "$T/desc.md.create" && grep -qx -- '- Lane: c-123@box-a' "$T/desc.md.create" &&
   grep -qx -- '- Topic: https://wui.invalid/t/5ea2e615-ca23-451f-9fea-e1b87c369476' "$T/desc.md.create" && ! grep -q 'Paint it' "$T/desc.md.create" &&
-  pass "... description = the owner's words up to the first ## + the lane + the topic link" || fail "description: $(cat "$T/desc.md.create")"
+  pass "... description = the owner's words up to the first ## + the lane, box-qualified (SPL-8293) + the topic link" || fail "description: $(cat "$T/desc.md.create")"
 grep -qx 'Issue: SPL-42' "$S/c-123/lifetime/brief.md" && pass "... the recorded brief carries the key" || fail "brief: $(tail -2 "$S/c-123/lifetime/brief.md")"
 
 # Q4A (spec 135 section 7.1): the card starts the description, names its own
@@ -168,6 +168,26 @@ run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 DRY_RUN=0
 # 5eed8c23; red control: the old func sent --assignee ''), and
 # lifetime/issue-assignee-pending (key, tenant, env, placeholder) for the retry.
 PEND="$S/c-123/lifetime/issue-assignee-pending"
+# SPL-8293 (c-001 ruling 6933734f): a lane NOT seated on the desk is never on
+# the hub's roster (only do_spl_desk_up seats; a plain lane never runs it), so
+# a pending file would wait for ever (18 on sat, 2026-12-17). The issue keeps
+# its holder on purpose, the description names the lane as <id>@<box>, and
+# nothing is pending. Red on the old code: it wrote the pending file here.
+run AGENT_ID=c-123 BRIEF="$T/brief.md" ROSTER=0 DESC_COPY="$T/desc-u.md" DRY_RUN=0
+[[ $rc -eq 0 && ! -e "$PEND" ]] && grep -q '^create|.*|--epic|SPL-1|$' "$T/calls.log" && grep -q 'c-123 is not seated on the t1 desk of box-a' "$T/o" &&
+  grep -qx -- '- Lane: c-123@box-a' "$T/desc-u.md.create" &&
+  pass "SPL-8293: an unseated lane: the desk keeps the new issue on purpose, Lane: c-123@box-a in the description, no pending file" ||
+  fail "unseated create (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o") / $(cat "$PEND" 2>/dev/null)"
+run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 ROSTER=0 DRY_RUN=0
+[[ $rc -eq 0 && ! -e "$PEND" ]] && grep -qx 'update|--ref|SPL-7|--status|wip|' "$T/calls.log" &&
+  pass "SPL-8293: ... a placed key too: the holder kept, no pending file" || fail "unseated key (rc=$rc): $(cat "$T/calls.log") / $(cat "$PEND" 2>/dev/null)"
+GETL='{"result":{"issue":{"key":"SPL-7","description":"## Source\nnone\n","discussions":[]}}}'
+run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 ROSTER=0 ISSUE_GET="$GETL" DESC_COPY="$T/desc-k.md" DRY_RUN=0
+grep -qx 'Lane: c-123@box-a' "$T/desc-k.md.update" 2>/dev/null &&
+  pass "SPL-8293: ... and the placed key's ## Source gains Lane: c-123@box-a" || fail "key lane line: $(cat "$T/desc-k.md.update" 2>&1)"
+# A seated lane the roster does not announce yet (the sidecar lags its seat):
+# the pending file as before, which do_spl_desk_up's seat retries.
+mkdir -p "$T/state/dev/desk/t1/box-a/spool/c-123"
 run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 ROSTER=0 DRY_RUN=0
 [[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-7|--status|wip|' "$T/calls.log" && ! grep -q -- '--assignee||' "$T/calls.log" &&
   grep -q 'does not announce c-123' "$T/o" && [[ "$(cat "$PEND" 2>/dev/null)" == $'SPL-7\tt1\tdev\t' ]] &&
@@ -179,6 +199,7 @@ run AGENT_ID=c-123 BRIEF="$T/brief.md" ROSTER=0 DRY_RUN=0
   [[ "$(cat "$PEND" 2>/dev/null)" == $'SPL-42\tt1\tdev\tc-002' ]] &&
   pass "... a filed issue too: created with no --assignee (the hub gives it its reporter c-002), SPL-42 pending with c-002 as placeholder" ||
   fail "create no assignee (rc=$rc): $(cat "$T/calls.log") / $(cat "$PEND" 2>/dev/null)"
+rmdir "$T/state/dev/desk/t1/box-a/spool/c-123"
 
 # LANE_ISSUE_OP=assign retries it (do_spl_desk_up runs it when it seats the lane).
 run AGENT_ID=c-123 LANE_ISSUE_OP=assign ROSTER=0 DRY_RUN=0
@@ -1030,10 +1051,10 @@ run AGENT_ID=c-123 BRIEF="$T/o-none.md" DESC_COPY="$T/o2.md" LANE_ISSUE_POST=0 D
 { echo '# Brief: make it blue (row 3 of SPL-4420)'; echo; echo 'Issue: SPL-55'; echo 'Report on `dispatch-5ea2e615`.'; } >"$T/o-key.md"
 GET='{"result":{"issue":{"key":"SPL-55","description":"## Source\nnone\n\n## Restart\n- key: SPL-55","discussions":[{"task_id":"5ea2e615-ca23-451f-9fea-e1b87c369476"}]}}}'
 run AGENT_ID=c-123 BRIEF="$T/o-key.md" DESC_COPY="$T/o3.md" ISSUE_GET="$GET" DRY_RUN=0
-[[ $rc -eq 0 && "$(origin_of)" == SPL-4420 ]] && [[ "$(cat "$T/o3.md.update")" == $'## Source\n/t/5ea2e615-ca23-451f-9fea-e1b87c369476\norigin issue: https://wui.invalid/issues?issue=SPL-4420\nnone\n\n## Restart\n- key: SPL-55' ]] &&
+[[ $rc -eq 0 && "$(origin_of)" == SPL-4420 ]] && [[ "$(cat "$T/o3.md.update")" == $'## Source\n/t/5ea2e615-ca23-451f-9fea-e1b87c369476\norigin issue: https://wui.invalid/issues?issue=SPL-4420\nLane: c-123@box-a\nnone\n\n## Restart\n- key: SPL-55' ]] &&
   pass "origin: a placed key's description gains the full topic uuid (from dispatch-<topic8>) and the origin" || fail "origin placed (rc=$rc): $(origin_of) / $(cat "$T/o3.md.update" 2>&1)"
 rm -f "$T/o3.md.update"
-GET2='{"result":{"issue":{"key":"SPL-55","description":"## Source\n/t/5ea2e615-ca23-451f-9fea-e1b87c369476\norigin issue: https://wui.invalid/issues?issue=SPL-4420\n","discussions":[]}}}'
+GET2='{"result":{"issue":{"key":"SPL-55","description":"## Source\n/t/5ea2e615-ca23-451f-9fea-e1b87c369476\norigin issue: https://wui.invalid/issues?issue=SPL-4420\nLane: c-123@box-a\n","discussions":[]}}}'
 run AGENT_ID=c-123 BRIEF="$T/o-key.md" DESC_COPY="$T/o3.md" ISSUE_GET="$GET2" DRY_RUN=0
 [[ $rc -eq 0 && ! -e "$T/o3.md.update" ]] && pass "origin: links already there write nothing" || fail "origin twice: $(cat "$T/o3.md.update" 2>&1)"
 { echo '# Brief: make it blue'; echo; echo 'Issue: SPL-55'; } >"$T/o-self.md"

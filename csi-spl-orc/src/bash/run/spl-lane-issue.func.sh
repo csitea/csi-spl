@@ -320,12 +320,29 @@ spl_lane_issue_assign() {
   (( SLI_DRY )) && { spl_lane_issue_hub "$@" --assignee "$id"; return; }
   out="$(RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub "$@" --assignee "$id" 2>&1)" || rc=$?
   if (( rc != 0 )) && [[ "$out" == *bad_assignee* ]]; then
-    do_log "WARN the hub's roster does not announce $id (a lane not seated on the $TENANT_ID desk): the issue keeps its holder (a new one: the placing desk) until do_spl_desk_up seats $id (lifetime/issue-assignee-pending)" >&2
+    local seated=0; spl_lane_issue_seated "$id" || seated=$?
     rc=0; out="$(RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub "$@" 2>&1)" || rc=$?
-    mkdir -p "$SLI_LIFE" && printf '%s\t%s\n' "$id" "$(spl_lane_issue_assignee_of <<<"$out")" >"$SLI_LIFE/issue-assignee-pending.new"
+    if (( seated == 1 )); then
+      do_log "INFO $id is not seated on the $TENANT_ID desk of ${SLI_BOX:-this box}, so the hub's roster never announces it: the issue keeps its holder (a new one: the placing desk) on purpose, and its description names the lane (Lane: $id@${SLI_BOX:-<box>}); nothing pending (SPL-8293)" >&2
+    else
+      do_log "WARN the hub's roster does not announce $id yet (seated on the $TENANT_ID desk, or its seat unreadable): the issue keeps its holder (a new one: the placing desk) until do_spl_desk_up seats $id (lifetime/issue-assignee-pending)" >&2
+      mkdir -p "$SLI_LIFE" && printf '%s\t%s\n' "$id" "$(spl_lane_issue_assignee_of <<<"$out")" >"$SLI_LIFE/issue-assignee-pending.new"
+    fi
   fi
   (( rc == 0 )) || { do_log "FATAL spool issue $1 for $id: $out" >&2; return 1; }
   printf '%s\n' "$out"
+}
+
+# spl_lane_issue_seated ID: 0 when ID has a seat dir on the $TENANT_ID desk
+# of SLI_BOX (do_spl_desk_up made it, so its sidecar announces ID), 1 when
+# that desk holds no seat of ID (a plain lane: never seated, so never on the
+# hub's roster, SPL-8293), 2 when the desk dir cannot be read (unknown).
+spl_lane_issue_seated() {
+  local d rc=0
+  d="$(spl_desk_dir "$TENANT_ID" "${SLI_BOX:-$(spl_desk_box_default)}" 2>/dev/null)" || rc=$?
+  (( rc == 3 )) && return 2
+  [[ $rc -eq 0 && -d "$d/spool/$1" ]] && return 0
+  return 1
 }
 
 # spl_lane_issue_assign_pending ROOT ID DRY (LANE_ISSUE_OP=assign, SPL-7172):
@@ -423,8 +440,8 @@ spl_lane_issue_reviews() {
 }
 
 spl_lane_issue_place() {
-  local root="$1" id="$2" life="$1/$2/lifetime" brief key topic topic0 title desc out rc=0 st=wip keep
-  SLI_DRY="$3"
+  local root="$1" id="$2" life="$1/$2/lifetime" brief key topic topic0 title desc out rc=0 st=wip keep ln
+  SLI_DRY="$3"; ln="$2@${SLI_BOX:-$(spl_desk_box_default)}"
   rm -f "$life/issue-assignee-pending.new"
   brief="${BRIEF:-$life/brief.md}"
   key="${LANE_ISSUE_KEY:-$(li_key_from_brief "$brief")}"
@@ -432,7 +449,7 @@ spl_lane_issue_place() {
   SLI_ORIGIN="$(li_origin_from_brief "$brief" "$key")"
   if [[ -n "$key" ]]; then
     [[ "$key" =~ ^${LI_KEY_RE}$ ]] || { do_log "FATAL LANE_ISSUE_KEY must be an issue key like SPL-12, got: '$key'"; return 1; }
-    if spl_lane_issue_reviews "$id" "$key" "$brief"; then st='status and assignee left as they are'
+    if spl_lane_issue_reviews "$id" "$key" "$brief"; then st='status and assignee left as they are'; ln=''
       spl_lane_issue_hub comment --ref "$key" --body "Review lane $id placed on $key, $st.${topic:+ Topic: $(spl_lane_issue_link "$topic")}" >/dev/null || return 1
     elif keep="$(spl_lane_issue_keeper "$root" "$key" "$id" "$brief")"; then st="wip, assignee kept: $keep"
       spl_lane_issue_hub update --ref "$key" --status wip >/dev/null || return 1
@@ -441,7 +458,7 @@ spl_lane_issue_place() {
       spl_lane_issue_assign update --ref "$key" --status wip >/dev/null || return 1
       spl_lane_issue_hub comment --ref "$key" --body "Lane $id placed on $key, status wip.${topic:+ Topic: $(spl_lane_issue_link "$topic")}" >/dev/null || return 1
     fi
-    spl_lane_issue_source_links "$key" "$topic" "$brief"
+    spl_lane_issue_source_links "$key" "$topic" "$brief" "$ln"
   else
     [[ -r "$brief" ]] || { do_log "FATAL no issue key and no readable brief to file one from ($brief): pass LANE_ISSUE_KEY=<KEY> or BRIEF=<file>"; return 1; }
     if [[ -n "${SLI_WS:-}" ]]; then
@@ -458,7 +475,7 @@ spl_lane_issue_place() {
     desc="$(mktemp)"
     { spl_lane_issue_card '<new>' "$topic" "$brief" 'the lane starts from its brief'
       awk 'NR > 1 && /^## / { exit } NR > 1 { n += length($0) + 1; if (n > 1500) exit; print }' "$brief"
-      printf '\n- Lane: %s\n' "$id"
+      printf '\n- Lane: %s\n' "$ln"
       [[ "$topic" =~ ^[0-9a-f]{8}-[0-9a-f-]{27}$ ]] && printf -- '- Topic: %s\n' "$(spl_lane_issue_link "$topic")"
     } >"$desc"
     grep -qiE '^Kind:[[:space:]]*answer[[:space:]]*$' "$brief" && LANE_ISSUE_ANSWER=1
@@ -1052,9 +1069,10 @@ spl_lane_issue_source_msgs() {
   ' "$1"
 }
 
-# spl_lane_issue_source_links KEY TOPIC [BRIEF]: a lane placed on an existing
+# spl_lane_issue_source_links KEY TOPIC [BRIEF] [LANE]: a lane placed on an existing
 # issue: the issue's `## Source` gains the discussion, origin issue (spec 153
-# 3.12) and source message ids (spec 195 G8) it lacks. An 8-hex topic goes in
+# 3.12), source message ids (spec 195 G8) and `Lane: <id>@<box>` (SPL-8293:
+# the issue's holder may be a dispatch seat, so the lane is named) it lacks. An 8-hex topic goes in
 # only as the full uuid the issue links; the issue's own key is no origin of
 # itself. Best effort: a placement never fails on it.
 spl_lane_issue_source_links() {
@@ -1065,7 +1083,7 @@ spl_lane_issue_source_links() {
   desc="$(mktemp)"
   RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub get --ref "$1" 2>/dev/null | python3 -c '
 import json, re, sys
-topic, line, smsgs = sys.argv[1], sys.argv[2], [x for x in sys.argv[3].splitlines() if x]
+topic, line, smsgs, lane = sys.argv[1], sys.argv[2], [x for x in sys.argv[3].splitlines() if x], sys.argv[4]
 j = [l for l in sys.stdin.read().splitlines() if l.startswith("{")]
 r = (json.loads(j[-1]).get("result") or {}) if j else {}
 r = r.get("issue", r) if isinstance(r, dict) else {}
@@ -1084,13 +1102,15 @@ for sm in smsgs:
     sline = "Source-Msg: " + sm
     if sline not in d:
         add.append(sline)
+if lane and "Lane: " + lane not in d:
+    add.append("Lane: " + lane)
 if not add:
     sys.exit(3)
 if re.search(r"^## Source$", d, re.M):
     print(re.sub(r"^## Source\n", lambda m: m.group(0) + "\n".join(add) + "\n", d, count=1, flags=re.M))
 else:
     print("## Source\n" + "\n".join(add) + "\n\n" + d)
-' "$2" "$line" "$smsgs" >"$desc" || rc=$?
+' "$2" "$line" "$smsgs" "${4:-}" >"$desc" || rc=$?
   if (( rc == 0 )); then
     RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub update --ref "$1" --description-file "$desc" >/dev/null 2>&1 ||
       do_log "WARN $1: its description did not take the discussion and origin links" >&2

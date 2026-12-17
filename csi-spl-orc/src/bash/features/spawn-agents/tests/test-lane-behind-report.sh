@@ -68,6 +68,16 @@ eq "nudge: held within the hour" "2" "$(grep -c . "$T_TMP/sent.log")"
 has "nudge: says it held" "HELD c-050 nudged 10 min ago" "$o2"
 nud "$((now + 3700))" >/dev/null
 eq "nudge: again after the hour, and c-052 now 66 min behind is due too" "5" "$(grep -c . "$T_TMP/sent.log")"
+# Two --nudge runs at once send one note per DUE lane, not two: a slow stub
+# sender keeps the first run inside its send while the second starts.
+cat >"$T_TMP/slow" <<'SH'
+#!/usr/bin/env bash
+sleep 1; printf '%s\n' "$*" >>"${0%/*}/slow.log"
+SH
+chmod +x "$T_TMP/slow"
+slow() { LANE_BEHIND_NOW="$((now + 7400))" LANE_BEHIND_MIN=60 LANE_BEHIND_SEND="$T_TMP/slow" LANE_BEHIND_FROM=c-001 bash "$R" --nudge >/dev/null 2>&1; }
+slow & slow & wait
+eq "nudge: two runs at once send each DUE lane one note (parent: 6)" "3" "$(grep -c . "$T_TMP/slow.log")"
 check "a report without --nudge sends nothing" sh -c "LANE_BEHIND_NOW=$((now + 9000)) LANE_BEHIND_MIN=60 LANE_BEHIND_SEND='$T_TMP/send' bash '$R' >/dev/null; [ \$(grep -c . '$T_TMP/sent.log') -eq 5 ]"
 
 # LANE_BEHIND_FETCH=1: a commit that reached origin after the clones counts.

@@ -51,7 +51,7 @@
 #   HUB_HOLD     - optional, default 0: 1 = a push-guarded run (a push, or a
 #                  dispatch of "all"), which workflow 20's hold applies to
 #   DEV_HUB_URL  - optional: dev's hub base, read on the prd leg (workflow 20
-#                  holds prd while dev is held)
+#                  holds prd while dev lacks SHA's hub inputs, SPL-8320)
 #   HUB_DEPLOY_COALESCE_MIN - optional, default 120: the hold window in
 #                  minutes, as workflow 20 reads it (0 = no hold)
 #   GITHUB_OUTPUT - optional: held=true|false is appended to it
@@ -131,13 +131,20 @@ hub_carries() {
 # the seconds left in $held_s. Only a push-guarded run is held, as in 20.
 held_s=0
 hub_held() {
-  local h d
+  local h d devbody devserved
   [[ "$hold_on" == 1 ]] || return 1
   h="$(bash "$coalesce" hold-version <<<"$body" 2>/dev/null)" || h=0
   [[ "$h" =~ ^[0-9]+$ ]] || h=0
   if [[ -n "$dev_hub" ]]; then
-    d="$(hub_body "$dev_hub" | bash "$coalesce" hold-version 2>/dev/null)" || d=0
-    [[ "$d" =~ ^[0-9]+$ ]] && ((d > h)) && h=$d
+    # dev's hold counts only while dev lacks SHA's hub inputs: a dev that
+    # already carries them does not hold prd in workflow 20 (SPL-8320)
+    devbody="$(hub_body "$dev_hub")"
+    read -r _ devserved <<<"$(hub_fields <<<"$devbody")"
+    if [[ -z "$sha" || -z "${devserved:-}" ]] ||
+      ! APP_PATH="$app" bash "$guard" carries "$devserved" "$sha" >/dev/null 2>&1; then
+      d="$(bash "$coalesce" hold-version <<<"$devbody" 2>/dev/null)" || d=0
+      [[ "$d" =~ ^[0-9]+$ ]] && ((d > h)) && h=$d
+    fi
   fi
   held_s=$h
   ((h > 0))

@@ -85,7 +85,8 @@ permissions:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # test: the hub suite. A deploy never ships a red tree.
+  # test: the hub suite. prd never ships a red tree; dev may (SPL-8320), as
+  # the land gate and wf 10 ran the same suite before the push.
   # ---------------------------------------------------------------------------
   test:
     name: Hub suite (run-all-tests.sh) ${{ matrix.part }}
@@ -530,8 +531,8 @@ jobs:
       # sleep (a 2 h job would hold the runner and the concurrency group):
       # 21's catch-up waits out the same window and then dispatches trunk head
       # once, which carries every push of the window. A one-env dispatch is
-      # never held. The prd leg also holds while dev is held (the two legs run
-      # in parallel; dev equals or leads prd). Math:
+      # never held. The prd leg (it runs after the suite, ~20 min after dev's)
+      # rolls only what dev already serves: dev equals or leads prd. Math:
       # csi-spl-orc/src/bash/scripts/hub-deploy-coalesce.sh.
       - name: Forward-only guard + 2-hour hold
         id: guard
@@ -560,25 +561,27 @@ jobs:
               *) echo "::error::forward guard could not decide (rc $rc)"; exit 1 ;;
             esac
             if [[ "$ok" == true ]]; then
-              hold="$(bash csi-spl-orc/src/bash/scripts/hub-deploy-coalesce.sh hold-version <<<"$body")" || hold=0
-              [[ "$hold" =~ ^[0-9]+$ ]] || hold=0
-              # prd waits while dev is held, so a held dev never trails a rolled
-              # prd -- unless dev already serves this commit or a later one
-              # (SPL-8320: dev rolls before the suite ends, so its fresh roll of
-              # THIS commit would otherwise hold every prd leg for 2 h)
+              # dev equals or leads prd (SPL-8320): dev rolls ~20 min before prd's
+              # guard runs, so prd rolls only a commit whose hub inputs dev
+              # already serves. dev held, failed or unreadable -> prd stands
+              # down too; 21's catch-up rolls trunk head on both, dev first.
               if [[ "$ENV" == prd && -n "${DEV_API_FQDN:-}" ]]; then
                 devbody="$(curl -fsS --max-time 15 -H 'Cache-Control: no-cache' "https://$DEV_API_FQDN/version" 2>/dev/null)" || devbody=""
                 devserved="$(jq -r 'if type == "object" and (.commit | type) == "string" then .commit else "" end' <<<"$devbody" 2>/dev/null)" || devserved=""
-                if [[ -n "$devserved" ]] && git merge-base --is-ancestor "$GITHUB_SHA" "$devserved" 2>/dev/null; then
-                  echo "dev serves ${devserved:0:8}, which carries ${GITHUB_SHA:0:8}: dev's hold does not hold prd"
+                if bash csi-spl-orc/src/bash/scripts/hub-deploy-guard.sh carries "$devserved" "$GITHUB_SHA"; then
+                  echo "dev serves ${devserved:0:8}, which carries the hub inputs of ${GITHUB_SHA:0:8}"
                 else
-                  devhold="$(bash csi-spl-orc/src/bash/scripts/hub-deploy-coalesce.sh hold-version <<<"$devbody")" || devhold=0
-                  [[ "$devhold" =~ ^[0-9]+$ ]] && ((devhold > hold)) && hold=$devhold
+                  ok=false
+                  echo "::warning::$ENV: dev serves '${devserved:0:8}', which lacks a hub input of ${GITHUB_SHA:0:8} (dev held, failed or unreadable): prd stands down so dev equals or leads prd; 21's catch-up rolls trunk head on both (SPL-8320)"
                 fi
               fi
+            fi
+            if [[ "$ok" == true ]]; then
+              hold="$(bash csi-spl-orc/src/bash/scripts/hub-deploy-coalesce.sh hold-version <<<"$body")" || hold=0
+              [[ "$hold" =~ ^[0-9]+$ ]] || hold=0
               if ((hold > 0)); then
                 ok=false
-                echo "::warning::$ENV: held -- the served build (on prd: or dev's) is younger than ${HUB_DEPLOY_COALESCE_MIN} min; ${hold}s left, then 21's catch-up rolls trunk head (SPL-5641)"
+                echo "::warning::$ENV: held -- the served build is younger than ${HUB_DEPLOY_COALESCE_MIN} min; ${hold}s left, then 21's catch-up rolls trunk head (SPL-5641)"
               fi
             fi
           fi
@@ -968,8 +971,10 @@ jobs:
   # prd: the same body as `deploy` (dev) above, behind the green hub suite.
   deploy-prd:
     name: Deploy hub to ${{ matrix.environment }}
-    needs: [test, prepare-deploy, prebuild]
-    if: ${{ !cancelled() && needs.test.result == 'success' && needs.prepare-deploy.outputs.any == 'true' && contains(needs.prepare-deploy.outputs.envs, '"prd"') }}
+    # deploy: a failed dev leg (its roll or its verify) holds prd too, dev
+    # equals or leads prd (SPL-8320); skipped (a one-env prd dispatch) does not.
+    needs: [test, prepare-deploy, prebuild, deploy]
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.deploy.result != 'failure' && needs.prepare-deploy.outputs.any == 'true' && contains(needs.prepare-deploy.outputs.envs, '"prd"') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # THE serialisation point: one mutation per env's service at a time; an
@@ -1051,8 +1056,8 @@ jobs:
       # sleep (a 2 h job would hold the runner and the concurrency group):
       # 21's catch-up waits out the same window and then dispatches trunk head
       # once, which carries every push of the window. A one-env dispatch is
-      # never held. The prd leg also holds while dev is held (the two legs run
-      # in parallel; dev equals or leads prd). Math:
+      # never held. The prd leg (it runs after the suite, ~20 min after dev's)
+      # rolls only what dev already serves: dev equals or leads prd. Math:
       # csi-spl-orc/src/bash/scripts/hub-deploy-coalesce.sh.
       - name: Forward-only guard + 2-hour hold
         id: guard
@@ -1081,25 +1086,27 @@ jobs:
               *) echo "::error::forward guard could not decide (rc $rc)"; exit 1 ;;
             esac
             if [[ "$ok" == true ]]; then
-              hold="$(bash csi-spl-orc/src/bash/scripts/hub-deploy-coalesce.sh hold-version <<<"$body")" || hold=0
-              [[ "$hold" =~ ^[0-9]+$ ]] || hold=0
-              # prd waits while dev is held, so a held dev never trails a rolled
-              # prd -- unless dev already serves this commit or a later one
-              # (SPL-8320: dev rolls before the suite ends, so its fresh roll of
-              # THIS commit would otherwise hold every prd leg for 2 h)
+              # dev equals or leads prd (SPL-8320): dev rolls ~20 min before prd's
+              # guard runs, so prd rolls only a commit whose hub inputs dev
+              # already serves. dev held, failed or unreadable -> prd stands
+              # down too; 21's catch-up rolls trunk head on both, dev first.
               if [[ "$ENV" == prd && -n "${DEV_API_FQDN:-}" ]]; then
                 devbody="$(curl -fsS --max-time 15 -H 'Cache-Control: no-cache' "https://$DEV_API_FQDN/version" 2>/dev/null)" || devbody=""
                 devserved="$(jq -r 'if type == "object" and (.commit | type) == "string" then .commit else "" end' <<<"$devbody" 2>/dev/null)" || devserved=""
-                if [[ -n "$devserved" ]] && git merge-base --is-ancestor "$GITHUB_SHA" "$devserved" 2>/dev/null; then
-                  echo "dev serves ${devserved:0:8}, which carries ${GITHUB_SHA:0:8}: dev's hold does not hold prd"
+                if bash csi-spl-orc/src/bash/scripts/hub-deploy-guard.sh carries "$devserved" "$GITHUB_SHA"; then
+                  echo "dev serves ${devserved:0:8}, which carries the hub inputs of ${GITHUB_SHA:0:8}"
                 else
-                  devhold="$(bash csi-spl-orc/src/bash/scripts/hub-deploy-coalesce.sh hold-version <<<"$devbody")" || devhold=0
-                  [[ "$devhold" =~ ^[0-9]+$ ]] && ((devhold > hold)) && hold=$devhold
+                  ok=false
+                  echo "::warning::$ENV: dev serves '${devserved:0:8}', which lacks a hub input of ${GITHUB_SHA:0:8} (dev held, failed or unreadable): prd stands down so dev equals or leads prd; 21's catch-up rolls trunk head on both (SPL-8320)"
                 fi
               fi
+            fi
+            if [[ "$ok" == true ]]; then
+              hold="$(bash csi-spl-orc/src/bash/scripts/hub-deploy-coalesce.sh hold-version <<<"$body")" || hold=0
+              [[ "$hold" =~ ^[0-9]+$ ]] || hold=0
               if ((hold > 0)); then
                 ok=false
-                echo "::warning::$ENV: held -- the served build (on prd: or dev's) is younger than ${HUB_DEPLOY_COALESCE_MIN} min; ${hold}s left, then 21's catch-up rolls trunk head (SPL-5641)"
+                echo "::warning::$ENV: held -- the served build is younger than ${HUB_DEPLOY_COALESCE_MIN} min; ${hold}s left, then 21's catch-up rolls trunk head (SPL-5641)"
               fi
             fi
           fi

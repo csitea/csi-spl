@@ -107,6 +107,18 @@ dc "unserved hub input, trunk head == sha"            0 "$H2" "$H2" "$H1"
 T1=$(c csi-spl-api/src/go/b_test.go)
 dc "a push touching only *_test.go deploys nothing"  10 "$T1" "$T1" "$H2"
 
+# --- 3b. carries <served> <sha> (SPL-8320: prd rolls only what dev serves) ----
+cr() {  # <label> <want rc> <served> <sha>
+  local rc=0; g carries "$3" "$4" >/dev/null 2>&1 || rc=$?
+  [[ "$rc" == "$2" ]] && pass "3b. $1 -> rc $rc" || fail "3b. $1: rc $rc, want $2"
+}
+cr "served == sha"                                  0 "$H2" "$H2"
+cr "served is later than sha"                       0 "$I2" "$H2"
+cr "served older, no hub input since"               0 "$H2" "$I2"
+cr "CONTROL: served older, lacks a hub input"       1 "$H1" "$H2"
+cr "CONTROL: served unknown"                        2 "" "$H2"
+cr "CONTROL: served not in this clone"              2 0123456789abcdef0123456789abcdef01234567 "$H2"
+
 # --- 4. served unknown: the trunk-head rule -----------------------------------
 dc "unknown served, newer hub input on trunk"        10 "$H1" "$H2" ""
 dc "unknown served, only iac/orc after sha"           0 "$H2" "$I2" ""

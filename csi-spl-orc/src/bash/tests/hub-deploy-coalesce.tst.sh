@@ -8,9 +8,12 @@
 #      refuses bad input
 #   2b. the 2-hour default and hold-version (a hub /version body's .built_at;
 #      an unreadable one never holds); 2c. workflow 20 wires it, prd on dev's
-#   2d. SPL-8320: the prd leg's REAL guard step skips dev's hold when dev
-#      already serves this commit or a later one (dev rolls before the suite
-#      ends now), and still holds on a fresh dev build that lacks this commit
+#   2d. SPL-8320: the prd leg's REAL guard step (and the real carries) rolls
+#      only what dev serves: dev on this commit, a later one or one with the
+#      same hub inputs -> prd rolls (its own hold still applies); dev lacking
+#      a hub input of this commit -> prd stands down, whatever the age of
+#      dev's build (held, failed or past the window), and so does an unknown
+#      or unreadable dev
 #   3. do_hub_revisions_per_day lists the env's cnf service as the pinned
 #      account, read-only (one `gcloud run revisions list`, no update), and
 #      prints the per-day count; a failed list is a FATAL, not an empty count
@@ -67,39 +70,50 @@ else
 fi
 
 # 2d. the prd leg's real guard step, against a stub curl and a real git repo
-# (the forward guard decide stubbed to "deploy"): dev serving this commit or a
-# later one never holds prd; a fresh dev build without it still does
+# (the forward guard decide stubbed to "deploy"; carries is the real one):
+# prd rolls only a commit whose hub inputs dev already serves
 if [[ -f "$W" ]] && command -v yq >/dev/null; then
-  G="$T/guard"; mkdir -p "$G/w/csi-spl-orc/src/bash/scripts" "$G/bin"
+  G="$T/guard"; GS="$G/w/csi-spl-orc/src/bash/scripts"; mkdir -p "$GS" "$G/bin"
   yq -r '.jobs["deploy-prd"].steps[] | select(.id == "guard") | .run' "$W" >"$G/guard.sh"
-  cp "$S" "$G/w/csi-spl-orc/src/bash/scripts/hub-deploy-coalesce.sh"
-  printf '#!/bin/sh\necho "deploy: stub"\n' >"$G/w/csi-spl-orc/src/bash/scripts/hub-deploy-guard.sh"
+  cp "$S" "$GS/hub-deploy-coalesce.sh"
+  cp "$(dirname "$S")/hub-deploy-guard.sh" "$GS/hub-deploy-guard.real.sh"
+  printf '#!/bin/sh
+[ "$1" = decide ] && { echo "deploy: stub"; exit 0; }
+exec bash "$(dirname "$0")/hub-deploy-guard.real.sh" "$@"
+' >"$GS/hub-deploy-guard.sh"
   cat >"$G/bin/curl" <<'SH'
 #!/bin/sh
 for a; do u="$a"; done
-case "$u" in *dev.example.com*) printf '%s' "$DEV_BODY" ;; *) printf '%s' "$PRD_BODY" ;; esac
+case "$u" in *dev.example.com*) [ -n "$DEV_BODY" ] || exit 22; printf '%s' "$DEV_BODY" ;; *) printf '%s' "$PRD_BODY" ;; esac
 SH
   chmod +x "$G/bin/curl"
   git init -q -b master "$G/o.git" --bare
-  ( cd "$G/w" && git init -q -b master && git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m parent &&
-    git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m this &&
-    git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m later &&
+  gc() { git -c user.name=t -c user.email=t@example.com "$@"; }
+  ( cd "$G/w" && git init -q -b master && echo 1 >.version && git add .version && gc commit -q -m base &&
+    echo a >notes.md && git add notes.md && gc commit -q -m parent-no-hub-input &&
+    echo 2 >.version && gc commit -q -am this-hub-input &&
+    echo b >notes.md && gc commit -q -am later-no-hub-input &&
     git remote add origin "$G/o.git" && git push -q origin master )
   P="$(git -C "$G/w" rev-parse HEAD~2)" THIS="$(git -C "$G/w" rev-parse HEAD~1)" LATER="$(git -C "$G/w" rev-parse HEAD)"
   gnow="$(date -u +%s)"
   body() { printf '{"commit":"%s","built_at":"%s"}' "$1" "$(iso $((gnow - $2 * 60)))"; }
-  guard_ok() { # <dev commit> <dev build age min> -> the step's ok=
+  guard_ok() { # <dev commit|""> <dev build age min> [<this sha>] [<prd build age min>] -> the step's ok=
+    local devb=""
+    [[ -n "$1" ]] && devb="$(body "$1" "$2")"
     : >"$G/out"
-    (cd "$G/w" && PATH="$G/bin:$PATH" GITHUB_OUTPUT="$G/out" GITHUB_SHA="$THIS" ENV=prd GUARD_EVENT=push \
+    (cd "$G/w" && PATH="$G/bin:$PATH" GITHUB_OUTPUT="$G/out" GITHUB_SHA="${3:-$THIS}" ENV=prd GUARD_EVENT=push \
       API_FQDN=prd.example.com DEV_API_FQDN=dev.example.com HUB_DEPLOY_COALESCE_MIN=120 \
-      PRD_BODY="$(body "$P" 300)" DEV_BODY="$(body "$1" "$2")" bash -eo pipefail "$G/guard.sh" >"$G/log" 2>&1)
+      PRD_BODY="$(body "$P" "${4:-300}")" DEV_BODY="$devb" bash -eo pipefail "$G/guard.sh" >"$G/log" 2>&1)
     sed -n 's/^ok=//p' "$G/out"
   }
-  check "$(guard_ok "$THIS" 10)" true "2d: dev rolled THIS commit 10 min ago -> prd is not held by dev's hold"
-  check "$(guard_ok "$LATER" 10)" true "2d: dev serves a later commit, 10 min old -> prd is not held"
-  check "$(guard_ok "$P" 10)" false "2d CONTROL: dev's fresh build lacks this commit -> prd held (dev never trails prd)"
-  check "$(guard_ok 0123456789abcdef0123456789abcdef01234567 10)" false "2d CONTROL: dev serves a commit this clone lacks -> prd held"
-  check "$(guard_ok "$P" 300)" true "2d: dev's build is past the window -> prd rolls, as before"
+  check "$(guard_ok "$THIS" 10)" true "2d: dev rolled THIS commit 10 min ago -> prd rolls (dev's hold does not hold it)"
+  check "$(guard_ok "$LATER" 10)" true "2d: dev serves a later commit, 10 min old -> prd rolls"
+  check "$(guard_ok "$THIS" 10 "$LATER")" true "2d: dev serves an older commit with the same hub inputs -> prd rolls"
+  check "$(guard_ok "$THIS" 10 "$THIS" 30)" false "2d: dev serves this commit, prd's own build is 30 min old -> prd's own hold still holds"
+  check "$(guard_ok "$P" 10)" false "2d CONTROL: dev's fresh build lacks a hub input of this commit -> prd stands down"
+  check "$(guard_ok "$P" 300)" false "2d CONTROL (SPL-8320 W1): dev lacks it and its build is past the window (dev held to the end, or failed) -> prd stands down"
+  check "$(guard_ok 0123456789abcdef0123456789abcdef01234567 10)" false "2d CONTROL: dev serves a commit this clone lacks -> prd stands down"
+  check "$(guard_ok "" 0)" false "2d CONTROL: dev /version unreadable -> prd stands down"
 else
   echo "SKIP: section 2d, no $W or no yq"
 fi

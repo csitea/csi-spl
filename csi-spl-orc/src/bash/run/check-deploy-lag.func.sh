@@ -108,7 +108,8 @@ do_check_deploy_lag() {
   (( ${#wui_paths[@]} )) || { do_log "FATAL workflow 30 names no push paths: $APP_PATH/.github/workflows/30_wui-build-deploy.yml"; return 1; }
 
   # prd waits while dev is held (workflow 20, SPL-5641): the prd hub's hold is
-  # the larger of its own and dev's, read from dev's /version. Unresolvable ->
+  # the larger of its own and dev's, read from dev's /version, while dev lacks
+  # the commit under test (SPL-8320, _spl_lag_hub_planned). Unresolvable ->
   # empty -> prd's own hold only (fails open: never a longer hold).
   local dev_hub_url=""
   if [[ "$ENV" == prd && ( "$component" == hub || "$component" == all ) ]]; then
@@ -201,12 +202,12 @@ _spl_lag_one() {
   fi
   # The 2-hour hold and the catch-up after it (SPL-5641, SPL-6310): pending
   [[ "$comp" == hub ]] && _spl_lag_hub_planned "$body" "$timeout" \
-    "$ENV $comp pending served=${served:0:8} sha=${sha:0:8} n=$n oldest=${oldest:0:8} age=${age_min}m grace=${grace}m age_from=$from" && return 0
+    "$ENV $comp pending served=${served:0:8} sha=${sha:0:8} n=$n oldest=${oldest:0:8} age=${age_min}m grace=${grace}m age_from=$from" "$sha" && return 0
   echo "$ENV $comp lagging served=${served:0:8} sha=${sha:0:8} n=$n oldest=${oldest:0:8} age=${age_min}m grace=${grace}m age_from=$from url=$url"
   return 3
 }
 
-# _spl_lag_hub_planned <body> <timeout s> <pending line head> -> 0 and the
+# _spl_lag_hub_planned <body> <timeout s> <pending line head> <sha> -> 0 and the
 # pending line when the hub lag is one the system planned and is doing, else 1.
 # The 2-hour hold (SPL-5641, owner pick B on poll 9f948a6a): workflow 20
 # stands a guarded hub roll down while the served build is younger than
@@ -215,15 +216,22 @@ _spl_lag_one() {
 # After it, 21 still has to tick (every 15 min) and its roll to run (~40 min):
 # LAG_CATCHUP_MINUTES more of catchup=<m>, then lagging (SPL-6310).
 _spl_lag_hub_planned() {
-  local body="$1" timeout="$2" head="$3"
+  local body="$1" timeout="$2" head="$3" sha="${4:-}"
   local min="${HUB_DEPLOY_COALESCE_MIN:-120}" catchup="${LAG_CATCHUP_MINUTES:-70}"
   [[ "$min" =~ ^[0-9]+$ ]] || return 1  # unreadable window: no hold, as before (fails open)
   [[ "$catchup" =~ ^[0-9]+$ ]] || catchup=70
   ((min > 0)) || catchup=0
-  # prd waits while dev is held: the same max(own, dev) as workflow 20
-  local devbody=""
+  # prd waits while dev lacks <sha>'s hub inputs (workflow 20's prd guard,
+  # SPL-8320): then dev's hold counts too, max(own, dev); a dev that already
+  # carries <sha> does not hold prd, so its hold is not counted
+  local devbody="" devserved
   if [[ "$ENV" == prd && -n "${LAG_DEV_HOLD_URL:-}" ]]; then
     devbody="$(curl -sS --max-time "$timeout" -H 'Cache-Control: no-cache' "$LAG_DEV_HOLD_URL" 2>/dev/null)" || devbody=""
+    devserved="$(jq -r 'if type == "object" and (.commit | type) == "string" then .commit else "" end' <<<"$devbody" 2>/dev/null)" || devserved=""
+    if [[ -n "$sha" && -n "$devserved" ]] &&
+      APP_PATH="$APP_PATH" bash "$PROJ_PATH/src/bash/scripts/hub-deploy-guard.sh" carries "$devserved" "$sha" >/dev/null 2>&1; then
+      devbody=""
+    fi
   fi
   local left by
   read -r left by < <(_spl_lag_hold_left "$body" "$devbody" "$min")

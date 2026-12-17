@@ -26,6 +26,15 @@
 #   hub-deploy-guard.sh paths                -> the hub image pathspecs, one a line
 #   hub-deploy-guard.sh changed <from> <to>  -> exit 0 a hub input changed in
 #                                               from..to, 1 none, 2 bad input
+#   hub-deploy-guard.sh carries <served> <sha>
+#                                            -> exit 0 a hub serving <served>
+#                                               has every hub input of <sha>
+#                                               (<served> is <sha>, a later
+#                                               commit, or no hub input
+#                                               differs), 1 it lacks one, 2 bad
+#                                               input or <served> unknown
+#                                               (SPL-8320: prd rolls only what
+#                                               dev already serves)
 #   hub-deploy-guard.sh decide               -> "deploy|stand-down <why>";
 #                                               exit 0 deploy, 10 stand down, 2 bad input
 #   hub-deploy-guard.sh carried <served> <tip>
@@ -137,6 +146,17 @@ carried() {
   echo "$tip"
 }
 
+# carries <served> <sha>: does a hub serving <served> have every hub input of
+# <sha>? Unknown or unreadable <served> -> 2, which a caller treats as "no".
+carries() {
+  local served="$1" sha="$2"
+  { is_commit "$served" && is_commit "$sha"; } || { echo "::error::not a commit: '${served:0:12}' or '${sha:0:12}'"; return 2; }
+  [[ "$(git -C "$app" rev-parse "$served^{commit}")" == "$(git -C "$app" rev-parse "$sha^{commit}")" ]] && return 0
+  git -C "$app" merge-base --is-ancestor "$sha" "$served" && return 0
+  changed "$served" "$sha"
+  case $? in 0) return 1 ;; 1) return 0 ;; *) return 2 ;; esac
+}
+
 decide() {
   local sha="${SHA:-}" tip="${TIP:-${SHA:-}}" served="${SERVED:-}" rc
   is_commit "$sha" || { echo "::error::SHA '$sha' is not a commit"; return 2; }
@@ -174,7 +194,8 @@ decide() {
 case "${1:-}" in
   paths) hub_paths ;;
   changed) [[ $# -eq 3 ]] || { echo "usage: $0 changed <from> <to>"; exit 2; }; changed "$2" "$3" ;;
+  carries) [[ $# -eq 3 ]] || { echo "usage: $0 carries <served> <sha>"; exit 2; }; carries "$2" "$3" ;;
   carried) [[ $# -eq 3 ]] || { echo "usage: $0 carried <served> <tip>"; exit 2; }; carried "$2" "$3" ;;
   decide) decide ;;
-  *) echo "usage: $0 paths | changed <from> <to> | carried <served> <tip> | decide"; exit 2 ;;
+  *) echo "usage: $0 paths | changed <from> <to> | carries <served> <sha> | carried <served> <tip> | decide"; exit 2 ;;
 esac

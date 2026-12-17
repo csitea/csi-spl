@@ -145,7 +145,7 @@ busy_why() {
   gd="$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null)" || { echo "no git dir"; return 0; }
   # check-pre-push.func.sh _pp_pidfile: "<pid> <start>" keyed by the tree it gates.
   pf="${XDG_CACHE_HOME:-$HOME/.cache}/csi-spl/pre-push.$(printf '%s' "$d" | sha1sum | cut -c1-12).pid"
-  if read -r pid start _ <"$pf" 2>/dev/null && [[ "$pid" =~ ^[0-9]+$ ]] && [ -r "/proc/$pid/stat" ]; then
+  if read -r pid start _ 2>/dev/null <"$pf" && [[ "$pid" =~ ^[0-9]+$ ]] && [ -r "/proc/$pid/stat" ]; then
     cur="$(cat "/proc/$pid/stat" 2>/dev/null || true)"; cur="${cur##*) }"; cur="$(awk '{ print $20 }' <<<"$cur")"
     if [ -z "$start" ] || [ "$start" = "$cur" ]; then echo "its check runs (pre-push pid $pid)"; return 0; fi
   fi

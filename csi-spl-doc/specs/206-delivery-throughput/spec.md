@@ -538,6 +538,32 @@ day and measured against the other box (box ids are estate data).
 - **Not in it**: placing lanes on the box with the most free share
   (`spl-box-pick`) is a follow-up the owner decides after the pilot.
 
+### 2.11 PRIO-01 first, and alone (SPL-8310)
+
+Owner HUM-10, 2026-12-17 ~11:5xZ: "DO NOT ENTER INTO THE QUEUE live
+anything which is not 1 IF THERE ARE PRIO-01 Not started", "this is what
+bypassing means".
+
+- **Today (before)**: text only (global CLAUDE.md). Measured 11:5xZ: two
+  priority 1 rows (feature+bypass) waited 2 days, held by their `After:`
+  lines, while priority 2, 3 and 5 lanes went live.
+- **Target**: while a priority 1 row of the fleet is not started (queued
+  on any box, held or not, or acked and not yet placed), no row below
+  priority 1 is placed: the placer holds them (`spl_spawn_place_p1_hold`,
+  `csi-spl-orc/src/bash/run/spl-spawn-place.func.sh`) and the hub claim
+  refuses a hand placement or a far box's serve of one
+  (`spl_spawn_claim_p1`, `spl-spawn-claim.func.sh`). The oldest priority 1
+  row is placed first, before a ci row.
+- **Rule it keeps**: a priority 1 row's prerequisites are never held behind
+  it (that would hold the fleet forever): every row it waits on through
+  `After:`, by slug or issue key, through a chain, its brief read here or
+  its target read from the hub hold reason the brief's box wrote, hand pins
+  resolved (`spl_spawn_q_p1_r`, `spl-spawn-queue.func.sh`).
+- **Measure**: `do_spl_spawn_queue` shows no live lane started below
+  priority 1 while a priority 1 row waits; each held row's Waits on reads
+  "PRIO-01 first: ...".
+- **Undo**: revert the SPL-8310 commits; there is no switch (owner order).
+
 ## 3. Interactions
 
 1. **F1 x F6.** F1's "quick tests before review" and F6's "full module suite

@@ -18,7 +18,8 @@
 #   5. a socket of another uid: switches with sudo -n -u '#<uid>', passing
 #      TMUX_UNHANG; no password-less sudo -> NO_SUDO, exit 2, no run
 #   6. no socket -> probe DOWN, exit 1; TMUX_UNHANG=1 with no server -> exit 2
-#   7. hook paths default to the installed tmux-agent-status.conf's path
+#   7. hook paths default to the installed tmux-agent-status.conf's path;
+#      7b. and the socket owner's ~/.tmux.conf
 #   8. ./run -a do_tmux_unhang dispatches to it
 #   9. RED CONTROL: the same case 2 against a copy whose stop skips the hook
 #      check signals the non-hook child, and case 2's check catches it
@@ -186,6 +187,15 @@ if [[ "$o7" == *"/inst/scripts/tmux-sort-windows.sh"* && "$(grep -c inst <<<"$o7
   pass "7. hook paths: this checkout's and the installed conf's (once)"
 else
   fail "7. hook paths: $o7"
+fi
+# 7b. the owner's own ~/.tmux.conf (deb: hooks there, no installed conf)
+mkdir -p "$T/home7"
+printf '%s\n' "set-hook -g after-new-window 'run-shell -b \"bash /main/csi-spl-orc/src/bash/features/spawn-agents/scripts/tmux-sort-windows.sh --hook >/dev/null 2>&1\"'" >"$T/home7/.tmux.conf"
+o7b="$(env -u SPOOL_INSTALL_PREFIX TMUX_UNHANG_CONF_HOME="$T/home7" bash -c '. "$1" && tmux_unhang_hook_paths' t "$FUNC_SH")"
+if [[ "$o7b" == *"/main/csi-spl-orc/src/bash/features/spawn-agents/scripts/tmux-sort-windows.sh"* && "$(grep -c /main/ <<<"$o7b")" == 1 ]]; then
+  pass "7b. hook paths: also the owner's ~/.tmux.conf"
+else
+  fail "7b. hook paths from ~/.tmux.conf: $o7b"
 fi
 
 # ---- 8. through ./run ------------------------------------------------------------

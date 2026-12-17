@@ -63,7 +63,7 @@ having read and changed nothing):
 
 A hook child is a direct child of the server whose argv is exactly
 `sh -c 'bash <path> --hook >/dev/null 2>&1'` or `bash <path> --hook`, with
-`<path>` the checkout's `tmux-sort-windows.sh` or the one in the owner's
+`<path>` the checkout's `tmux-sort-windows.sh`, the one in the owner's ~/.tmux.conf, or the one in the owner's
 installed `tmux-agent-status.conf`. Every pane of a restarted server dies
 with it; the agents come back with the identity restore, which reads the
 pane list. The order is read, then unhang, then restart only when unhang

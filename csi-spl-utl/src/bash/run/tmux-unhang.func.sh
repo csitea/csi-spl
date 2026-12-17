@@ -33,7 +33,9 @@
 # @param   else ${TMUX_TMPDIR:-/tmp}/tmux-<uid>/default
 # @param TMUX_UNHANG_TIMEOUT (optional) - probe seconds 1..4, default 3
 # @param TMUX_UNHANG_GRACE (optional) - seconds between TERM and KILL, 1..10, default 2
-# @param TMUX_UNHANG_HOOK_PATHS (optional) - space-separated hook script paths (box-local)
+# @param TMUX_UNHANG_HOOK_PATHS (optional) - space-separated hook script paths (box-local);
+# @param   default: this checkout's, the installed conf's and the owner's ~/.tmux.conf's
+# @param TMUX_UNHANG_CONF_HOME (optional) - test seam: the home whose confs are read
 # @param TMUX_UNHANG_TMUX_BIN / _PROC / _SUDO_CMD / _KILL_CMD (optional) - test seams
 # @example ./run -a do_tmux_unhang
 # @example TMUX_UNHANG=1 ./run -a do_tmux_unhang
@@ -174,8 +176,13 @@ tmux_unhang_hook_paths() {
   p="$(readlink -f "${p%/*}/../../../../csi-spl-orc/src/bash/features/spawn-agents/scripts/tmux-sort-windows.sh" 2>/dev/null)"
   [[ -n "$p" ]] && echo "$p"
   home="$(getent passwd "$(id -u)" | cut -d: -f6)"
-  conf="${SPOOL_INSTALL_PREFIX:-${home:-$HOME}/.local}/share/spool-agent/tmux-agent-status.conf"
-  [[ -r "$conf" ]] && sed -n 's#.*bash \(/[^ ]*/tmux-sort-windows\.sh\) --hook.*#\1#p' "$conf" | sort -u
+  # the installed conf, and the owner's own ~/.tmux.conf: a box whose hooks
+  # sit there (deb, 2026-12-17: /opt/csi/csi-spl/... in ~/.tmux.conf, no
+  # installed conf) would otherwise count 0 hook children and stop nothing
+  home="${TMUX_UNHANG_CONF_HOME:-${home:-$HOME}}"
+  for conf in "${SPOOL_INSTALL_PREFIX:-$home/.local}/share/spool-agent/tmux-agent-status.conf" "$home/.tmux.conf"; do
+    [[ -r "$conf" ]] && sed -n 's#.*bash \(/[^ ]*/tmux-sort-windows\.sh\) --hook.*#\1#p' "$conf"
+  done | sort -u
   return 0
 }
 
@@ -265,6 +272,7 @@ tmux_unhang_stop() {
 # the second word of its own log line, and the switch ran that: exit 127 on
 # the first real box, SPL-8231)
 tmux_unhang_log() {
+  # shellcheck disable=SC2034 # set by do_log, kept local on purpose
   local type_of_msg action rest_of_msg msg
   if declare -F do_log >/dev/null; then do_log "$*"; else echo "$*"; fi
 }

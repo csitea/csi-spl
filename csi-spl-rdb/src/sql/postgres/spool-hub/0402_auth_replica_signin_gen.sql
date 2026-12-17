@@ -1,4 +1,4 @@
--- 0399_auth_replica_signin_gen.sql - the newest login wins (SPL-8158, spec 058
+-- 0402_auth_replica_signin_gen.sql - the newest login wins (SPL-8158, spec 058
 -- "Auth Replicator" section 2.6; owner HUM-10 t1 45c362c9 form e35ddebb
 -- answer 6e8417bd: "S - Only the newest-login-wins part"). Forward-only,
 -- additive.

@@ -278,9 +278,6 @@ is kept up to date as well, just like a regular software project."
   me how to define the issue properly." File it with the first answer
   (`LANE_ISSUE_OP=discussion ./run -a do_spl_lane_issue`); acks, chatter and
   announcements file none.
-- Every issue has an assignee, always (HUM-10, t1 fe1786b9, msgs fa1c4990,
-  5eed8c23): whoever files it holds it until they hand it on by naming the
-  next assignee; the hub gives a new issue its reporter and refuses to clear one.
 - The issue holds condensed state (done, doing, next) and links the
   discussion; it does not become a discussion (msg f2c24a7b).
 - Cite the key in every commit subject (`feat(orc, SPL-123): ...`). Only two
@@ -373,7 +370,7 @@ absence**. Any confident claim that something is NOT happening has to come from
 somewhere other than such a control.
 
 <!-- /fragment -->
-<!-- spool-install: end claude-md sha256=39e9fcb3467d9738fd7c384f18c4be49a4c5b056565bcb79c7fc02ae5dafd92d -->
+<!-- spool-install: end claude-md sha256=a74f38d9c768763786073410f9e954582bd8758d62c3a5ac841db21904f85cd1 -->
 <!-- fragment org/55-personal -->
 ## Personal rule
 

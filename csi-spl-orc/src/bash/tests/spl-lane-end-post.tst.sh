@@ -1,0 +1,248 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: do_spl_lane_end_post (spec 206 F7, row R16, SPL-8357): a lane that
+#          ended gets ONE post with a Keep / Overrule poll, and an overrule
+#          files ONE follow-up issue. A sandbox: its own SPOOL_ROOT (lease,
+#          automation.log, lane lifetimes), desk state dir and git origin.
+#          Stubs log what they were asked: do_spl_desk_reply (it runs the REAL
+#          poll check), do_spl_issue_create, the note sender, the deploy
+#          probe. No network, no hub, no live spool.
+#   Row R16's red controls:
+#     1. two posts for one lane: the next runs, an issue-end beside the
+#        ACCEPTED, a second ACCEPTED line and a run at the same time add none
+#     2. a post with no poll: every post holds one form the WUI's own parser
+#        reads, with the options K and O
+#   Also:
+#     3. the landed post: **Live**, the sha that deploys, checked / not checked
+#     4. an end with a reason posts it; a secret or a refused reason is left out
+#     5. skips: shared issue, secret-class, review seat, workspace lane, no topic
+#     6. first run quiet; old ends quiet; LANE_END_POST=0; dry run; lease away
+#     7. a refusal is final, a failure is retried, then the holder is told once
+#     8. overrule: one issue under the lane's epic and spec, one line, one note;
+#        an agent's answer, another topic's answer and Keep file nothing
+#     9. a failed filing is retried from its record, then the holder is told
+#    10. do_spl_accepted_close calls it (the wiring), its exit code unchanged
+#    11. a lane ACCEPTED by hand (LANE_END_LANE)
+#   LANE_END_FUNC points the test at another copy of the action (red controls).
+#------------------------------------------------------------------------------
+# shellcheck disable=SC2319 # `[[ ... ]]; ok "label" $?`: the condition's rc is what is meant
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=test-lib.inc.sh
+source "$TEST_DIR/test-lib.inc.sh"
+# shellcheck source=wait-event.inc.sh
+source "$TEST_DIR/wait-event.inc.sh"
+fails=0
+unset AGENT_ID
+FUNC="${LANE_END_FUNC:-$PROJ_ROOT/src/bash/run/spl-lane-end-post.func.sh}"
+: "${T:?the sandbox dir of test-lib.inc.sh}"
+SP="$T/spool" LOG="$T/spool/dispatch/automation.log" REC="$T/spool/dispatch/lane-end-post"
+INBOX="$T/state/desk/t1/boxa/spool/c-002/inbox"
+TOPIC=11111111-2222-4333-8444-555555555555
+SPEC=csi-spl-doc/specs/206-delivery-throughput
+G=(-c user.name=lane -c user.email=lane@example.com -c init.defaultBranch=master)
+
+# a clone with three commits: a hub change, then a docs change on top
+git "${G[@]}" init -q --bare "$T/origin.git"
+git "${G[@]}" clone -q "$T/origin.git" "$T/wt" 2>/dev/null
+for f in base hub.go doc.md; do
+  echo "$f" >"$T/wt/$f"; git -C "$T/wt" add "$f"; git -C "$T/wt" "${G[@]}" commit -qm "$f"
+done
+git -C "$T/wt" push -q origin HEAD:master
+S0="$(git -C "$T/wt" rev-parse HEAD~2)" S1="$(git -C "$T/wt" rev-parse HEAD~1)" S2="$(git -C "$T/wt" rev-parse HEAD)"
+# shellcheck disable=SC2016 # the stub expands its own args at run time
+printf '#!/bin/sh\necho "NOTE $*" >>"$NOTE_LOG"\n' >"$T/send.sh"
+
+# fresh: an empty spool, the lease held here by c-002, the first run long past
+fresh() {
+  rm -rf "${T:?}/spool" "${T:?}/state" "${T:?}/posts"
+  mkdir -p "$REC" "$INBOX" "$INBOX/../archive" "$T/posts"
+  printf 'c-002@boxa %s\n' "$(date +%s)" >"$SP/dispatch/lease"
+  printf 'LEASE_ORCH=c-001\nLEASE_MACHINE=boxa\nLEASE_ENV=prd\nLEASE_TENANT=t1\nLEASE_DESK_BOX=boxa\n' >"$SP/dispatch/lease.conf"
+  ago '10 hours' >"$REC/since"
+  : >"$LOG"; : >"$T/notes.log"; : >"$T/issues.log"
+}
+ago() { date -u -d "-$1" +%FT%TZ; }
+# lane <id> <key> [extra brief line]: a lane's lifetime with its brief and key
+lane() {
+  mkdir -p "$SP/$1/lifetime"
+  printf '# Lane brief: build the %s thing\n\nTopic: %s\nEpic: SPL-2398\nSpec: %s\n%s\n' "$2" "$TOPIC" "$SPEC" "${3:-}" >"$SP/$1/lifetime/brief.md"
+  echo "$2" >"$SP/$1/lifetime/issue"
+}
+# accepted <id> <ranges> [age]: Rule 2's automation.log line
+accepted() {
+  printf '%s accepted-close 0a0a0a0a-0000-4000-8000-000000000001 action=accepted actor=c-002 task=dispatch-x author=%s reviewer=g-901 reviewed=%s landed=%s ranges=%s send_rc=0 reviewer_rc=0 audit_rc=0\n' \
+    "$(ago "${3:-5 minutes}")" "$1" "$S2" "${2##*..}" "$2" >>"$LOG"
+}
+# ended <id> <status> <reason> [age]: lifetime/issue-end
+ended() { printf '%s\t%s\t%s\n' "$2" "$3" "$(ago "${4:-5 minutes}")" >"$SP/$1/lifetime/issue-end"; }
+# answer <poll> <topic> <from> <key and words> <msg8>: one message in the holder's desk inbox
+answer() {
+  python3 -c 'import json,sys; print(json.dumps({"v":1,"from":sys.argv[3],"task_id":sys.argv[2],"msg_id":sys.argv[5]+"-0000-4000-8000-000000000009",
+    "ts":"2026-12-17T12:00:00Z","body":"Poll: "+sys.argv[1]+"\nAnswer: "+sys.argv[4]}))' "$@" >"$INBOX/20261217T120000Z--$3--$5.json"
+}
+# run [VAR=value]... : one action ($ACT, default the end post) in a fresh bash
+run() {
+  # shellcheck disable=SC2016 # the script is single-quoted on purpose
+  env PROJ_PATH="$PROJ_ROOT" APP_PATH="$T/wt" SPOOL_ROOT="$SP" SPL_STATE_DIR="$T/state" DRY_RUN=0 LANE_END_SEND="$T/send.sh" \
+    NOTE_LOG="$T/notes.log" ISSUE_LOG="$T/issues.log" POSTS="$T/posts" HUB_SHA="$S1" ACT="${ACT:-do_spl_lane_end_post}" "$@" bash -c '
+    set -uo pipefail
+    do_log() { echo "$*"; }
+    do_require_bin() { return 0; }
+    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$0" || { echo "FATAL cannot source $0"; exit 97; }
+    do_spl_desk_cnf() { SPL_HUB_URL=https://hub.invalid SPL_WUI_URL=https://wui.invalid; }
+    # like the real probe: a base that is no full sha is "cannot tell", all of it
+    _spl_served_components() { [[ "$2" =~ ^[0-9a-f]{40}$ ]] || { echo "hub wui"; return 0; }; git -C "$1" rev-list "$2..$3" | grep "$HUB_SHA" >/dev/null && echo hub; return 0; }
+    li_epic_spec() { printf "%s\t%s\n" "$1" "$2"; }
+    do_spl_desk_reply() {
+      local n; n=$(( $(find "$POSTS" -type f | wc -l) + 1 ))
+      [[ "${REPLY_RC:-0}" == 0 ]] || { echo "FATAL nothing was sent: stub"; return "$REPLY_RC"; }
+      spl_desk_poll_check "$DESK_BODY" || return 1
+      printf "%s %s %s\n%s\n" "$DESK_AGENT" "$DESK_TASK" "$DESK_KIND" "$DESK_BODY" >"$POSTS/$(printf %03d "$n")"
+      [[ -z "${HOLD:-}" ]] || { : >"$HOLD.in"; read -r _ <"$HOLD"; }
+      printf "{\"task_id\":\"%s\",\"send\":{\"msg_id\":\"%08d-aaaa-4aaa-8aaa-aaaaaaaaaaaa\"}}\n" "$DESK_TASK" "$n"; }
+    do_spl_issue_create() {
+      [[ "${CREATE_RC:-0}" == 0 ]] || { echo "FATAL hub away"; return 1; }
+      echo "CREATE as=$DESK_AGENT epic=$ISSUE_EPIC topic=$ISSUE_DISCUSSIONS title=$ISSUE_TITLE desc=$(tr "\n" "|" <<<"$ISSUE_DESCRIPTION")" >>"$ISSUE_LOG"
+      spl_issue_field_args create | tr "\0" "\n" | grep -xE -- "--(parent|description-file|labels|assignee)" >>"$ISSUE_LOG.flags"
+      echo "{\"op\":\"create\",\"result\":{\"issue\":{\"key\":\"SPL-9001\"}}}"; echo "OK filed"; }
+    "$ACT"' "$FUNC" >"$T/out" 2>&1
+}
+posts() { find "$T/posts" -type f | wc -l; }
+lines() { grep -c . "$1"; }
+P1=00000001-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+# ok <label> <condition rc>
+ok() {
+  if [[ "$2" == 0 ]]; then pass "$1"
+  else fail "$1: posts=$(posts) $(cat "$T/posts"/* 2>/dev/null) out=$(tail -5 "$T/out") log=$(cat "$LOG")"; fi
+}
+# form <file>: the WUI's own parser finds one form whose keys are K,O
+form() {
+  [[ -s "$1" ]] && sed 1d "$1" | node --input-type=module -e '
+    const { splitPolls } = await import(process.argv[1])
+    let s = ""; for await (const c of process.stdin) s += c
+    const p = splitPolls(s).filter((x) => x.type === "poll")
+    process.exit(p.length === 1 && !p[0].poll.multi && p[0].poll.questions.length === 1 &&
+      p[0].poll.questions[0].options.map((o) => o.key).join() === "K,O" ? 0 : 1)' "$APP_ROOT/csi-spl-wui/src/utils/poll.mjs"
+}
+
+# --- 1. RED: two posts for one lane -------------------------------------------
+fresh; lane c-901 SPL-11; accepted c-901 "$S0..$S2"
+run; rc=$?
+[[ "$rc" == 0 && "$(posts)" == 1 ]]; ok "1. an ACCEPTED lane gets one post" $?
+cp "$T/posts/001" "$T/landed.post" 2>/dev/null
+run; run
+[[ "$(posts)" == 1 ]]; ok "1. RED two posts: the next two runs post nothing" $?
+ended c-901 diss "nothing left"; accepted c-901 "$S0..$S2" "1 minute"; run
+[[ "$(posts)" == 1 ]]; ok "1. RED two posts: an issue-end and a second ACCEPTED of the same lane and issue post nothing" $?
+mkdir -p "$SP/.retired"; mv "$SP/c-901" "$SP/.retired/c-901.20261217T000000Z"; run
+[[ "$(posts)" == 1 ]]; ok "1. RED two posts: the same lane after its dir is retired posts nothing" $?
+
+# two runs at once: the first is held inside its send until the second is done
+fresh; lane c-901 SPL-11; ended c-901 diss x; mkfifo "$T/hold"
+run HOLD="$T/hold" & first=$!
+wait_event 60 test -e "$T/hold.in" || fail "1. setup: the first run never reached its send"
+run; timeout 60 tee "$T/hold" <<<go >/dev/null; wait "$first"
+[[ "$(posts)" == 1 ]]; ok "1. RED two posts: a run beside one that is sending posts nothing" $?
+
+# --- 2. RED: a post with no poll ----------------------------------------------
+form "$T/landed.post"; ok "2. RED no poll: the landed post holds one Keep / Overrule form" $?
+
+# --- 3. the landed post -------------------------------------------------------
+b="$(cat "$T/landed.post" 2>/dev/null)"
+[[ "$b" == "c-002 $TOPIC result"$'\n'"**Live**: lane c-901 "* && "$b" == *"[SPL-11](https://wui.invalid/issues?issue=SPL-11)"* ]]
+ok "3. the holder's desk posts it in the brief's topic: **Live**, the lane, the issue link" $?
+[[ "$b" == *"\`${S1:0:12}\` is served on dev and prd"* && "$b" == *$'\nchecked: '* && "$b" == *$'\nnot checked: '* && "$b" == *"> build the SPL-11 thing"* ]]
+ok "3. it names the commit that deploys (not the docs one on top), checked / not checked, the title" $?
+fresh; lane c-902 SPL-12; accepted c-902 "$S1..$S2"; run
+grep -q "\`${S2:0:12}\` is on master; no deploy" "$T/posts/001"; ok "3. a change with no build input says no deploy" $?
+fresh; lane c-902 SPL-12; accepted c-902 "$(printf 'a%.0s' {1..40})..$(printf 'b%.0s' {1..40})"; run
+[[ "$(posts)" == 0 ]] && grep -q 'no landed commit could be read' "$T/out"; ok "3. a range this checkout cannot read: nothing is claimed, no post" $?
+
+# --- 4. an end with a reason --------------------------------------------------
+fresh; lane c-903 SPL-13; ended c-903 diss "superseded by SPL-99"; run
+b="$(cat "$T/posts/001" 2>/dev/null)"
+[[ "$(posts)" == 1 && "$b" == *"**Ended without landing** (diss): lane c-903"* && "$b" == *"> Reason: superseded by SPL-99"* ]]
+ok "4. an end with a reason is posted with the reason" $?
+form "$T/posts/001"; ok "4. RED no poll: the ended post holds the form too" $?
+fresh; lane c-903 SPL-13; ended c-903 blocked "the pass""word=$(printf 'x%.0s' {1..12})"; run
+[[ "$(posts)" == 1 ]] && ! grep -q 'Reason\|xxxx' "$T/posts/001"; ok "4. a reason with a secret-shaped value is left out" $?
+fresh; lane c-903 SPL-13; ended c-903 diss "a claim a gate refuses"; run REPLY_RC=1; run
+[[ "$(posts)" == 1 ]] && ! grep -q '^>' "$T/posts/001"; ok "4. a text a desk gate refused is left out of the next try" $?
+
+# --- 5. skips -----------------------------------------------------------------
+skip() { run; run; [[ "$(posts)" == 0 && "$(grep -c 'action=skip' "$LOG")" == 1 ]]; ok "5. no post, one skip line: $1" $?; }
+fresh; lane c-904 SPL-14 "Issue-Role: shared"; ended c-904 diss x; skip "a lane on another lane's issue"
+fresh; lane c-904 SPL-14 "Kind: secret"; ended c-904 diss x; skip "secret-class work"
+fresh; lane c-904 SPL-14; ended c-904 diss x; printf 'acme\tprd\n' >"$SP/c-904/lifetime/issue-tenant"; skip "a workspace repo's lane"
+fresh; lane c-904 SPL-14; ended c-904 diss x; printf '# Brief: no place\nEpic: SPL-1\n' >"$SP/c-904/lifetime/brief.md"; skip "a brief with no topic"
+fresh; lane c-904 SPL-14 "Author: c-905"; ended c-904 diss x; echo SPL-14 >"$SP/c-904/lifetime/origin-issue"
+sed -i '1s/.*/# R7 review of SPL-14/' "$SP/c-904/lifetime/brief.md"; skip "a review seat"
+
+# --- 6. quiet cases -----------------------------------------------------------
+fresh; rm -f "${REC:?}/since"; lane c-906 SPL-16; accepted c-906 "$S0..$S2"; run; run
+[[ "$(posts)" == 0 && -s "$REC/since" ]]; ok "6. the first live run posts nothing for lanes that ended before it" $?
+fresh; ago '30 days' >"$REC/since"; lane c-906 SPL-16; ended c-906 diss x '80 hours'; run
+[[ "$(posts)" == 0 ]]; ok "6. an end older than LANE_END_MAX_AGE_H is not posted" $?
+run LANE_END_MAX_AGE_H=100; [[ "$(posts)" == 1 ]]; ok "6. ...and inside it, it is" $?
+fresh; lane c-906 SPL-16; ended c-906 diss x; run LANE_END_POST=0
+[[ "$(posts)" == 0 ]]; ok "6. LANE_END_POST=0 posts nothing" $?
+run DRY_RUN=1; [[ "$(posts)" == 0 && ! -e "$REC/c-906.SPL-16" && ! -s "$LOG" ]] && grep -q '^PLAN c-002 posts c-906' "$T/out"
+ok "6. the dry run prints the PLAN, sends and records nothing" $?
+printf 'c-002@boxb %s\n' "$(date +%s)" >"$SP/dispatch/lease"; run
+[[ "$(posts)" == 0 ]]; ok "6. the lease on another machine: no post" $?
+
+# --- 7. refused and failed sends ----------------------------------------------
+fresh; lane c-907 SPL-17; ended c-907 diss x; run REPLY_RC=10; run
+[[ "$(posts)" == 0 ]] && grep -q 'c-907.SPL-17 action=refused .*rc=10' "$LOG"; ok "7. a refusal (a paused topic) is final" $?
+fresh; lane c-907 SPL-17; ended c-907 diss x; for _ in 1 2 3 4; do run REPLY_RC=1 LANE_END_TRIES=3; done; run
+[[ "$(posts)" == 0 && "$(lines "$T/notes.log")" == 1 ]] && grep -q 'action=gave-up .*tries=3' "$LOG"
+ok "7. a failing send is tried LANE_END_TRIES times, then the holder is told once" $?
+
+# --- 8. overrule --------------------------------------------------------------
+fresh; lane c-908 SPL-18; accepted c-908 "$S0..$S2"; run
+answer "$P1" "$TOPIC" c-168 "O — Overrule" 01010101; run
+[[ "$(posts)" == 1 && ! -s "$T/issues.log" ]]; ok "8. an agent's answer files nothing" $?
+answer "$P1" 99999999-2222-4333-8444-555555555555 HUM-10 "O — Overrule" 02020202; run
+[[ "$(posts)" == 1 && ! -s "$T/issues.log" ]]; ok "8. an answer in another topic files nothing" $?
+answer "$P1" "$TOPIC" HUM-10 "K — Keep" 03030303; run
+[[ ! -s "$T/issues.log" && "$(posts)" == 1 ]] && grep -q 'action=keep .*from=HUM-10' "$LOG"; ok "8. Keep is recorded, files and posts nothing" $?
+answer "$P1" "$TOPIC" HUM-10 "O — Overrule: file a follow-up issue" 04040404; run; run
+[[ "$(lines "$T/issues.log")" == 1 ]] && grep -q "^CREATE as=c-002 epic=SPL-2398 topic=$TOPIC title=Overruled: .*SPL-18.*Spec: $SPEC" "$T/issues.log"
+ok "8. an overrule files ONE issue under the lane's epic and spec, linked to the topic" $?
+[[ -e "$T/issues.log.flags" && ! -s "$T/issues.log.flags" ]]; ok "8. no empty --parent or --description-file goes to the hub" $?
+[[ "$(posts)" == 2 ]] && grep -q '^\*\*Planned, not built yet.\*\* .*\[SPL-9001\](https://wui.invalid/issues?issue=SPL-9001)\. ' "$T/posts/002"
+ok "8. one line in the topic names the follow-up" $?
+[[ "$(lines "$T/notes.log")" == 1 ]] && grep -q -- "--to c-002 --kind note --task dispatch-${TOPIC:0:8} .*HUM-10 overruled" "$T/notes.log"
+ok "8. one note to the holder" $?
+
+# --- 9. a failed filing -------------------------------------------------------
+fresh; lane c-909 SPL-19; accepted c-909 "$S0..$S2"; run
+answer "$P1" "$TOPIC" HUM-10 "O — Overrule" 05050505; run CREATE_RC=1
+rm -f "${INBOX:?}/20261217T120000Z--HUM-10--05050505.json"; run
+[[ "$(lines "$T/issues.log")" == 1 ]]; ok "9. a failed filing is tried again from its record, not from the inbox" $?
+fresh; lane c-909 SPL-19; accepted c-909 "$S0..$S2"; run
+answer "$P1" "$TOPIC" HUM-10 "O — Overrule" 06060606; for _ in 1 2 3; do run CREATE_RC=1 LANE_END_TRIES=2; done
+[[ "$(lines "$T/notes.log")" == 1 ]] && grep -q 'could not be filed after 2 tries' "$T/notes.log"; ok "9. after the last try the holder is told once" $?
+
+# --- 10. the wiring -----------------------------------------------------------
+fresh; lane c-910 SPL-20; ended c-910 diss x
+ACT=do_spl_accepted_close run LANE_END_TEST=1; rc=$?
+[[ "$rc" == 0 && "$(posts)" == 1 ]]; ok "10. do_spl_accepted_close posts the end of an ended lane" $?
+fresh; lane c-910 SPL-20; ended c-910 diss x
+ACT=do_spl_accepted_close run LANE_END_TEST=1 LANE_END_TRIES=0; rc=$?
+[[ "$rc" == 0 ]] && grep -q 'WARN the lane end posts failed' "$T/out"; ok "10. a failing end post never changes its exit code" $?
+fresh; lane c-910 SPL-20; ended c-910 diss x; ACT=do_spl_accepted_close run
+[[ "$(posts)" == 0 ]] && grep -q 'OK accepted close' "$T/out"; ok "10. under SPOOL_TEST=1 it stays off unless a test asks" $?
+
+# --- 11. ACCEPTED by hand -----------------------------------------------------
+fresh; lane c-911 SPL-21; mkdir -p "$SP/c-911/lifetime/push-master"
+printf '%s %s..%s\n' "$(ago '2 hours')" "$S0" "$S2" >"$SP/c-911/lifetime/push-master/pushes.log"
+run LANE_END_LANE=c-911; run LANE_END_LANE=c-911
+[[ "$(posts)" == 1 ]] && grep -q "\`${S1:0:12}\` is served" "$T/posts/001" && ! grep -q 'rule 2' "$T/posts/001"
+ok "11. LANE_END_LANE posts one end for a lane ACCEPTED by hand, and does not claim rule 2 ran" $?
+lane c-912 SPL-22; run LANE_END_LANE=c-912; rc=$?
+[[ "$rc" == 1 && "$(posts)" == 1 ]]; ok "11. a lane with no push is refused" $?
+
+(( fails == 0 )) && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

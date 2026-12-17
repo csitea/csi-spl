@@ -404,3 +404,29 @@ a result, a dispatch-ci task or a shared / secret / relay-channel lane writes a 
 (W1); a `user:pass@` URL, Basic auth, a phone, an e-mail or a 40-hex run is
 written (W2); a key after char 190 or on a later line is written (W3); a
 resend writes a second line (N2).
+
+## 7. One end post per lane (spec 206 F7, R16)
+
+When a lane ends, the owner gets ONE post in the lane's discussion, from the
+dispatch holder's desk, and can keep the result or overrule it. A lane writes
+no such post itself.
+
+| step | rule | code |
+|---|---|---|
+| 7.1 when | `do_spl_accepted_close` calls it after each run, on the machine that holds the dispatch lease. It reads the ends since the last look: `action=accepted` lines of `dispatch/automation.log`, and `lifetime/issue-end` files (1.5), also of retired lanes. Only lanes of that machine | `spl_lane_end_post_tick`, `_spl_lane_end_rows` |
+| 7.2 the post | the outcome, the sha, served on dev and prd (or "no deploy"), the issue link, what was and was not checked, and a poll Keep / Overrule. A landed lane's post opens with **Live**, so the desk proves the sha again before it sends | `_spl_lane_end_body`, `_spl_lane_end_tip` |
+| 7.3 the scan (S3) | the brief's title and the end's reason pass the scan of 6.3 or are left out; a text a desk gate refuses is left out of the next try | `_spl_lane_end_quote` |
+| 7.4 one per lane | the record `dispatch/lane-end-post/<lane>.<KEY>`: a lane with a post, a skip or a refusal gets no second one | `_spl_lane_end_one` |
+| 7.5 no post | a lane on another lane's issue, secret-class work, a relay or owner channel (6.2), a review seat, a lane of a workspace's own repo, a brief with no topic. One `action=skip` line in `automation.log` says why | `_spl_lane_end_skip` |
+| 7.6 an overrule | a person's answer O to that poll, in that topic, files ONE follow-up issue (`eval`) under the lane's epic and spec, names it in the topic and sends the holder a note. Keep is only recorded | `_spl_lane_end_answers`, `_spl_lane_end_followup` |
+| 7.7 a failure | a refusal of the hub or a desk gate (exit 6 to 10) is final. Anything else is tried on `LANE_END_TRIES` runs (5), then the holder gets one note. Nothing here changes an ACCEPTED or its exit code | `_spl_lane_end_one` |
+| 7.8 the first run | posts nothing: it writes `dispatch/lane-end-post/since`. An end older than `LANE_END_MAX_AGE_H` (72) is never posted | `_spl_lane_end_cut` |
+| 7.9 undo | `LANE_END_POST=0` in the cron's environment, or revert the row | `do_spl_lane_end_post` |
+
+A lane the holder ACCEPTED by hand has no `automation.log` line, so it gets no
+post by itself. The holder posts it: `cd csi-spl-orc && LANE_END_LANE=c-123
+DRY_RUN=0 ./run -a do_spl_lane_end_post` (a dry run prints the post).
+
+Test: `csi-spl-orc/src/bash/tests/spl-lane-end-post.tst.sh`. Its red controls:
+two posts for one lane (planted: the record is not read); a post with no poll
+(planted: the poll is not written).

@@ -105,6 +105,7 @@ do_spl_accepted_close() {
     (( last == 0 )) || rc=$last
   done <<<"$rows"
   do_log "OK accepted close: holder $holder, $n reviewed lane(s) judged$([[ "$dry" == 1 ]] && echo ' (DRY_RUN: planned, nothing sent)')"
+  spl_lane_end_post_tick "$dry" # spec 206 R16: one end post per ended lane
   [[ -n "$one" ]] && return "$rc"
   return 0
 }

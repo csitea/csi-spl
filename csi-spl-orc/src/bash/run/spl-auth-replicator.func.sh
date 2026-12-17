@@ -45,6 +45,14 @@
 # @description it and runs the same action itself (no model in that path, so
 # @description a spent limit still heals). changed=no runs the shell action
 # @description alone: only seats stuck on the login or limit screen restart.
+# @description A resume after a renewal is done only when it ran to its end
+# @description (exit 0 or 1, SPL-8361). Any other end (75: the tick lock still
+# @description held or not openable; another checker running; killed) is kept
+# @description in <state>/resume.pending, the epoch of that try, and every later
+# @description tick of this cron, also one that skips or fails its fetch, runs
+# @description the shell resume again with AUTH_REPLICA_SINCE=<that epoch>: a
+# @description seat restarted since then is left alone, so a retry cut off by
+# @description the cron's time limit goes on where it stopped.
 # @description Prints names, the account label and
 # @description times only, never a byte of the sign-in. The login is the fleet
 # @description agent user's (box.env SPOOL_AGENT_USER, passed to the sync as
@@ -64,7 +72,20 @@
 # @example ./run -a do_spl_auth_replicator
 # @example AUTH_REPLICA_FORCE=1 DRY_RUN=0 ./run -a do_spl_auth_replicator
 #------------------------------------------------------------------------------
-do_spl_auth_replicator() {
+do_spl_auth_replicator() { _ar_run; }
+
+# _ar_run: one tick, then the resume still pending from an earlier one; the
+# tick's exit. A lock around the replicator goes around both.
+_ar_run() {
+  local rc AR_TRIED=0
+  _ar_tick; rc=$?
+  ((AR_TRIED)) || _ar_retry
+  return "$rc"
+}
+
+# _ar_tick: one tick, the fetch to the resume. AR_TRIED=1 = the resume after
+# a renewal was tried in it.
+_ar_tick() {
   local dry="${DRY_RUN:-1}" here st every last now d out rc fsha user before after aexp
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   user="$(spl_auth_replica_agent_user 2>&1)" || { _ar_say "$user"; return 2; }
@@ -101,31 +122,70 @@ do_spl_auth_replicator() {
 
 _ar_utc() { [[ "$1" =~ ^[0-9]+$ ]] && date -u -d "@$(($1 / 1000))" +%FT%TZ || echo '?'; }
 
-# _ar_resume <changed>: the shell resume, its lines indented; its exit is
-# reported, never the replicator's.
+# _ar_resume <changed> [state dir] [since]: the shell resume, its lines
+# indented; its exit is reported, never the replicator's, and settles the
+# pending mark of a changed login. Seats restarted since <since> stay.
 _ar_resume() {
   local rc
   [[ -n "${AUTH_REPLICA_RESUME_CMD:-}" ]] || declare -F do_spl_auth_replica_resume >/dev/null ||
     source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-auth-replica-resume.func.sh"
-  AUTH_REPLICA_CHANGED="$1" DRY_RUN=0 ${AUTH_REPLICA_RESUME_CMD:-do_spl_auth_replica_resume} 2>&1 | sed 's/^/  /'
+  AUTH_REPLICA_CHANGED="$1" AUTH_REPLICA_SINCE="${3:-}" DRY_RUN=0 ${AUTH_REPLICA_RESUME_CMD:-do_spl_auth_replica_resume} 2>&1 | sed 's/^/  /'
   rc="${PIPESTATUS[0]}"; ((rc == 0)) || _ar_say "WARN the resume exited $rc"
+  [[ "$1" != 1 ]] || _ar_settle "$2" "$rc" "$3"
   return 0
 }
 
+# _ar_settle <state dir> <rc> <since>: the one owner of <state>/resume.pending.
+# 0 or 1 = the resume ran to its end: the mark goes, unless it is of a later
+# renewal than this try. Anything else = it did not: the mark stays, or is
+# made with <since>, for the next tick.
+_ar_settle() {
+  local f="$1/resume.pending" at
+  at="$(cat "$f" 2>/dev/null)"
+  if [[ "$2" == 0 || "$2" == 1 ]]; then
+    [[ "$at" =~ ^[0-9]+$ ]] && ((at > $3)) || rm -f -- "$f"
+    return 0
+  fi
+  [[ -n "$at" ]] || { echo "$3" >"$f"; } 2>/dev/null || { _ar_say "WARN cannot write $f: no tick retries the resume"; return 0; }
+  _ar_say "WARN the resume did not run to its end (exit $2): the next tick tries it again"
+}
+
+# _ar_retry: the resume still pending from an earlier tick, by the shell
+# alone: no second checker claude for one renewal. In a dry run a plan only.
+_ar_retry() {
+  local st at
+  st="$(spl_auth_replica_state_dir 2>/dev/null)" && [[ -e "$st/resume.pending" ]] || return 0
+  at="$(cat "$st/resume.pending" 2>/dev/null)"
+  if ! [[ "$at" =~ ^[0-9]{1,12}$ ]]; then
+    at="$(date +%s)"; [[ "${DRY_RUN:-1}" != 0 ]] || echo "$at" >"$st/resume.pending"
+  fi
+  [[ "${DRY_RUN:-1}" == 0 ]] || { _ar_say "PLAN run the resume that is pending since $(date -u -d "@$at" +%FT%TZ)"; return 0; }
+  _ar_say "the resume after a renewal is pending since $(date -u -d "@$at" +%FT%TZ): trying it again"
+  _ar_resume 1 "$st" "$at"
+}
+
 # _ar_checker <state dir> <user> <tag>: ONE plain claude after a renewal
-# (owner 3daa84d5); RESUME-DONE in its answer = it ran the resume, else the
-# shell resume runs here. Another checker running = skipped.
+# (owner 3daa84d5). RESUME-DONE 0 or 1 in its answer = the resume ran; 75 =
+# it did not run, pending for the next tick; any other number or no such line
+# = the shell resume runs here. Another checker running = skipped, pending. A
+# mark of an earlier renewal moves to this one: its seats must restart again.
 _ar_checker() {
-  local out rc
-  exec 7>>"$1/checker.lock" || { _ar_resume 1; return 0; }
-  flock -n 7 || { _ar_say "checker: another one runs - skipped"; exec 7>&-; return 0; }
+  local out rc n at
+  AR_TRIED=1; at="$(date +%s)"
+  [[ ! -e "$1/resume.pending" ]] || echo "$at" >"$1/resume.pending"
+  exec 7>>"$1/checker.lock" || { _ar_resume 1 "$1" "$at"; return 0; }
+  flock -n 7 || { _ar_say "checker: another one runs - skipped"; exec 7>&-; _ar_settle "$1" 75 "$at"; return 0; }
   out="$(_ar_claude "$2" "$(_ar_prompt "$3")" 2>&1)"; rc=$?
   exec 7>&-
-  if ((rc == 0)) && grep -qE '^RESUME-DONE [0-9]+$' <<<"$out"; then
-    _ar_say "checker: claude ran the resume, $(grep -E '^RESUME-DONE [0-9]+$' <<<"$out" | tail -n 1)"; return 0
+  n="$(sed -nE 's/^RESUME-DONE ([0-9]+)$/\1/p' <<<"$out" | tail -n 1)"
+  if ((rc == 0)); then
+    case "$n" in
+      0 | 1) _ar_say "checker: claude ran the resume, RESUME-DONE $n"; _ar_settle "$1" "$n" "$at"; return 0 ;;
+      75) _ar_settle "$1" 75 "$at"; return 0 ;;
+    esac
   fi
   _ar_say "WARN checker: the claude did not finish (exit $rc: $(tail -n 1 <<<"$out" | cut -c1-160)); the shell resume runs instead"
-  _ar_resume 1
+  _ar_resume 1 "$1" "$at"
 }
 
 # _ar_claude <user> <prompt>: claude -p as the agent user, in this checkout.

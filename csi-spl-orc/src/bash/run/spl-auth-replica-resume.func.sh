@@ -32,12 +32,20 @@
 # @description spool blocker to the dispatch holder naming the box and the
 # @description agent, never an account. Any other known dialog, or no input
 # @description box, counts the seat failed, named (exit 1).
-# @description It holds login-check's tick lock (one per box):
-# @description held = nothing done, exit 0, so two ticks never restart at once.
+# @description It holds login-check's tick lock (one per box), so two ticks
+# @description never restart at once. Held: it waits up to cnf
+# @description env.box.auth_replicator.resume_lock_wait_s (60) s. Still held,
+# @description or anything else that stops it before the first seat (the state
+# @description directory, the lock file, a library, a bad parameter or cnf value):
+# @description exit 75, its own code for "did NOT run, nothing restarted, try
+# @description again" (SPL-8361), with what has the lock open when this user
+# @description can read it. Exit 0 = it ran, 1 = it ran and a seat failed.
 # @description Last line: "auth-replica-resume@<tag>: changed=.. seats=..
 # @description stuck=.. stopped=.. restored=.. failed=..". Dry run unless DRY_RUN=0.
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param AUTH_REPLICA_CHANGED (optional) - 1: the login's bytes changed, every running claude seat is restarted; default 0, the stuck ones only
+# @param AUTH_REPLICA_SINCE (optional) - epoch; with AUTH_REPLICA_CHANGED=1 a seat restarted or started at or after it already runs on the new login and is left alone (a retry goes on where the last one stopped)
+# @param AUTH_REPLICA_RESUME_LOCK_WAIT (optional) - s to wait for login-check's tick lock, default cnf env.box.auth_replicator.resume_lock_wait_s, else 60
 # @param AUTH_REPLICA_READY_WAIT (optional) - s a resumed seat gets to draw its input box, default 60
 # @param AUTH_REPLICA_KEYS_CMD (optional, tests) - stands in for tmux send-keys: gets <pane> <key>, one key a call
 # @param SPL_PRIVATE_CNF (optional) - the private overlay, default ~/.gcp/.csi/csi-spl-private.yaml
@@ -50,23 +58,26 @@
 # @example AUTH_REPLICA_CHANGED=1 DRY_RUN=0 ./run -a do_spl_auth_replica_resume
 #------------------------------------------------------------------------------
 do_spl_auth_replica_resume() {
-  local dry="${DRY_RUN:-1}" changed="${AUTH_REPLICA_CHANGED:-0}" wait="${LOGIN_STOP_WAIT:-15}" seats stuck todo
-  [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
-  [[ "$changed" == 0 || "$changed" == 1 ]] || { do_log "FATAL AUTH_REPLICA_CHANGED must be 0 or 1, got: '$changed'"; return 1; }
-  [[ "$wait" =~ ^[0-9]+$ ]] || { do_log "FATAL LOGIN_STOP_WAIT must be seconds"; return 1; }
+  local dry="${DRY_RUN:-1}" changed="${AUTH_REPLICA_CHANGED:-0}" wait="${LOGIN_STOP_WAIT:-15}" seats stuck todo lw
+  [[ "$dry" == 0 || "$dry" == 1 ]] || { _arr_norun "DRY_RUN must be 0 or 1, got: '$dry'"; return; }
+  [[ "$changed" == 0 || "$changed" == 1 ]] || { _arr_norun "AUTH_REPLICA_CHANGED must be 0 or 1, got: '$changed'"; return; }
+  [[ "${AUTH_REPLICA_SINCE:-}" =~ ^[0-9]{0,12}$ ]] || { _arr_norun "AUTH_REPLICA_SINCE must be an epoch, got: '$AUTH_REPLICA_SINCE'"; return; }
+  [[ "$wait" =~ ^[0-9]+$ ]] || { _arr_norun "LOGIN_STOP_WAIT must be seconds, got: '$wait'"; return; }
   declare -F _lc_scan >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-agent-login-check.func.sh"
   declare -F do_spl_agent_identity_restore >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-agent-identity-restore.func.sh"
   _lc_deps
   SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
   # shellcheck source=../features/spawn-agents/lib/agent-identity.inc.sh
-  source "$PROJ_PATH/src/bash/features/spawn-agents/lib/agent-identity.inc.sh" || return 1
+  source "$PROJ_PATH/src/bash/features/spawn-agents/lib/agent-identity.inc.sh" || { _arr_norun "agent-identity.inc.sh does not load"; return; }
   if [[ "${SPOOL_TEST:-}" == 1 ]]; then spool_test_guard || return 96; fi
-  LC_STATE="$(_lc_state_dir)" || return 1
-  mkdir -p "$LC_STATE" 2>/dev/null || { do_log "FATAL cannot create $LC_STATE"; return 1; }
-  exec 8>>"$LC_STATE/tick.lock" || return 1
-  flock -n 8 || { echo "auth-replica-resume: another tick holds $LC_STATE/tick.lock - skipped, nothing restarted"; return 0; }
   LC_TAG="$(ai_tag)"; LC_DRY="$dry"
-  LC_COOL="$(_lc_cooldown_min)" || return 1; LC_COOL=$((LC_COOL * 60))
+  LC_STATE="$(_lc_state_dir)" || { _arr_norun "no login-check state directory"; return; }
+  mkdir -p "$LC_STATE" 2>/dev/null || { _arr_norun "cannot create $LC_STATE"; return; }
+  LC_COOL="$(_lc_cooldown_min)" || { _arr_norun "$LC_COOL"; return; }; LC_COOL=$((LC_COOL * 60))
+  lw="${AUTH_REPLICA_RESUME_LOCK_WAIT:-$(spl_auth_replica_cnf resume_lock_wait_s 60)}"
+  [[ "$lw" =~ ^[0-9]+$ ]] || { _arr_norun "cnf env.box.auth_replicator.resume_lock_wait_s must be whole seconds, got '$lw'"; return; }
+  { exec 8>>"$LC_STATE/tick.lock"; } 2>/dev/null || { _arr_norun "cannot open $LC_STATE/tick.lock"; return; }
+  flock -w "$lw" 8 || { exec 8>&-; _arr_norun "another tick holds $LC_STATE/tick.lock after a wait of $lw s ($(_arr_holder "$LC_STATE/tick.lock"))"; return; }
   [[ -n "${SPOOL_AGENT_USER:-}" ]] || SPOOL_AGENT_USER="$(SPOOL_AGENT_USER=''; _spool_box_env_load; printf '%s' "${SPOOL_AGENT_USER:-}")"
   LC_NOTE=(); LC_WARN=(); LC_STOPPED=0; LC_RESTORED=0; LC_FAILED=0
   seats="$(_lc_agents)"; stuck="$(_lc_scan)"
@@ -78,6 +89,24 @@ do_spl_auth_replica_resume() {
   ((LC_FAILED == 0))
 }
 
+# _arr_norun <why>: the action stopped before the first seat. Exit 75, never
+# 0 or 1 (those say it ran), so the replicator runs it again (_ar_retry).
+_arr_norun() { echo "auth-replica-resume@${LC_TAG:-box}: did NOT run, nothing restarted (exit 75): $1"; return 75; }
+
+# _arr_holder <lock file>: "open in pid <pid> <its do_ action or name>; ..."
+# of the processes that have the lock file open, read from /proc (the kernel's
+# lock table names the flock child, which is gone). Another user's process
+# cannot be read: then "holder not readable". Never a whole command line.
+_arr_holder() {
+  local f p a out=""
+  f="$(readlink -f "$1")"
+  for p in $(find /proc/[0-9]*/fd -lname "$f" 2>/dev/null | cut -d/ -f3 | sort -nu); do
+    a="$(tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null | grep -oE 'do_[a-z0-9_]+' | sed -n 1p)"
+    out+="${out:+; }pid $p ${a:-$(cat "/proc/$p/comm" 2>/dev/null)}"
+  done
+  echo "${out:+open in }${out:-holder not readable}"
+}
+
 # _arr_each <"id pid pane why" lines> <wait>: login-check's stop and restore,
 # seat by seat. A stuck seat (why login|limit) is re-read right before its
 # stop; a seat of a changed login is restarted whatever its pane shows.
@@ -86,6 +115,7 @@ _arr_each() {
   while read -r id pid pane why; do
     [[ -n "$pane" ]] || continue
     if w="$(_lc_cooling "$id" "$pid")"; then LC_NOTE+=("$id left alone: $w"); continue; fi
+    if [[ "$why" == changed ]] && w="$(_arr_since "$id" "$pid")"; then LC_NOTE+=("$id left alone: $w"); continue; fi
     if ! w="$(_lc_restorable "$id")"; then LC_WARN+=("$id ($why) cannot be restored: $w; not stopped"); continue; fi
     if [[ "$LC_DRY" == 1 ]]; then LC_NOTE+=("PLAN stop $id (pane $pane, pid $pid, $why) and resume its own session"); continue; fi
     if [[ "$why" != changed ]] && ! _lc_stuck_now "$pid" "$pane" >/dev/null; then
@@ -96,6 +126,17 @@ _arr_each() {
     _arr_restore "$id"
     date +%s >"$LC_STATE/restored.$id" 2>/dev/null || true
   done <<<"$1"
+}
+
+# _arr_since <id> <pid>: why the seat already runs on the new login, when it
+# does: restored, or its claude started, at or after AUTH_REPLICA_SINCE.
+_arr_since() {
+  local since="${AUTH_REPLICA_SINCE:-}" at age
+  [[ -n "$since" ]] || return 1
+  at="$(cat "$LC_STATE/restored.$1" 2>/dev/null)"
+  if [[ "$at" =~ ^[0-9]+$ ]] && ((at >= since)); then echo "already restored since the new login"; return 0; fi
+  age="$(ps -o etimes= -p "$2" 2>/dev/null | tr -d ' ')"
+  [[ "$age" =~ ^[0-9]+$ ]] && (($(date +%s) - age >= since)) && echo "its claude started after the new login"
 }
 
 # _arr_restore <id>: do_spl_agent_identity_restore of ONE seat (its own

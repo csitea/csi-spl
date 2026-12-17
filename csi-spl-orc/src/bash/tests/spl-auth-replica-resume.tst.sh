@@ -11,8 +11,10 @@
 #   2. changed=0, every seat healthy: nothing stopped, nothing restored
 #   3. changed=0, one seat on the login screen (footer + API-error
 #      transcript): only that seat restarted; one on the limit screen too
-#   4. the box lock (login-check's tick.lock) held: skipped, nothing
-#      restarted
+#   4. the box lock (login-check's tick.lock) held through the wait (the cnf's
+#      resume_lock_wait_s): exit 75, not 0, the holder named, nothing
+#      restarted; freed within the wait: the resume runs; the lock file not
+#      openable, a wait that is no number: exit 75 (SPL-8361)
 #   5. a second changed=1 run right after the first: every seat cools down,
 #      nothing restarted (no restart storm)
 #   6. DRY_RUN=1 plans per seat, touches nothing
@@ -34,7 +36,13 @@
 #      overlay section; no cnf), accounts that cannot be read, a
 #      wrapped option row: no keys, the seat failed, one blocker to the lease
 #      holder that names the box and the agent; no output carries an account
-#   RED control: RESUME_RED=all replays "restart every seat whatever"
+#  13. a retry (AUTH_REPLICA_SINCE, cool-down 0) killed midway, as the cron's
+#      time limit does, then tried again by the replicator's own _ar_retry: no
+#      seat restarted twice, every seat reached (R7 c-298 W1); a claude started
+#      after the new login is left alone, one from before it is not; a bad
+#      parameter: exit 75
+#   RED control: RESUME_RED=nosince replays a retry that starts over (case 13
+#   fails), RESUME_RED=all replays "restart every seat whatever"
 #   (case 2 fails, 1 and 3 with it), RESUME_RED=nolock replays "no box lock"
 #   (case 4 fails), RESUME_RED=noanswer leaves the dialog as is (8 fails),
 #   RESUME_RED=loose replays the match on the quoted title (11 fails),
@@ -44,7 +52,7 @@ set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
 fails=0
-export IN_ORC_RUN="spl-auth-replica-resume spl-agent-login-check"
+export IN_ORC_RUN="spl-auth-replica-resume spl-agent-login-check spl-auth-replicator"
 
 mkdir -p "$T/bin" "$T/panes" "$T/turn"
 printf '#!/bin/sh\ncat "%s/panes/$1" 2>/dev/null\n' "$T" >"$T/bin/capture"
@@ -55,6 +63,7 @@ printf '#!/bin/sh\necho "kill $*" >>"%s/calls"\n' "$T" >"$T/bin/kill"
 cat >"$T/bin/restore" <<EOF_RESTORE
 #!/bin/sh
 for i in \$IDENTITY_RESTORE_IDS; do
+  [ -f "$T/block/\$i" ] && { touch "$T/blocked"; while [ -f "$T/block/\$i" ]; do sleep 0.1; done; exit 1; }
   echo "restore \$i sid=\$(jq -r .session_id "$T/spool/agents/\$i.json") dry=\$DRY_RUN" >>"$T/calls"
   p="%1\${i#c-70}"
   if [ -f "$T/after/\$i" ]; then cp "$T/after/\$i" "$T/panes/\$p"; else cp "$T/box" "$T/panes/\$p"; fi
@@ -103,9 +112,10 @@ reset() {
 stuck() { printf 'old text\n%s\n' "$3" >"$T/panes/$1"; echo error >"$T/turn/$2"; }
 
 run() {
-  local sn='do_spl_auth_replica_resume'
+  local sn="${RUN_SN:-do_spl_auth_replica_resume}"
   case "${RESUME_RED:-}" in
     all) sn='_lc_scan() { _lc_agents | sed "s/$/ login/"; }; _lc_stuck_now() { echo login; }; do_spl_auth_replica_resume' ;;
+    nosince) sn="_arr_since() { return 1; }; $sn" ;;
     nolock) sn='flock() { return 0; }; do_spl_auth_replica_resume' ;;
     noanswer) sn='_arr_account() { return 1; }; do_spl_auth_replica_resume' ;;
     loose) sn='_arr_capture() { if _lc_capture "$1" | grep -q "belongs to another account"; then echo ARR-ACCOUNT-DIALOG; else _lc_capture "$1"; fi; }; do_spl_auth_replica_resume' ;;
@@ -140,15 +150,28 @@ out="$(run DRY_RUN=0)"
 [[ "$(grep '^restore' "$T/calls")" == "restore c-703 sid=s-c-703 dry=0" ]] && pass "3 a seat on the limit screen: only it restarted" || { fail "3 stuck limit"; echo "$out"; cat "$T/calls"; }
 
 # 4: a holder takes the lock and keeps it until $T/release (a fixture wait)
-reset; touch "$T/state/tick.lock"
-flock -x "$T/state/tick.lock" -c "touch '$T/locked'; i=0; while [ ! -f '$T/release' ] && [ \$i -lt 300 ]; do sleep 0.1; i=\$((i + 1)); done" &
-hp=$!
-source "$TEST_DIR/wait-event.inc.sh"
-wait_event 30 test -f "$T/locked"
-out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"; rc=$?
-touch "$T/release"; wait "$hp"; rm -f "$T/locked" "$T/release"
-[[ $rc == 0 && ! -s "$T/calls" && "$out" == *"another tick holds"*"skipped, nothing restarted"* ]] \
-  && pass "4 the box lock held: skipped, nothing restarted" || { fail "4 lock rc=$rc"; echo "$out"; cat "$T/calls"; }
+hold() {
+  touch "$T/state/tick.lock"
+  flock -x "$T/state/tick.lock" -c "touch '$T/locked'; i=0; while [ ! -f '$T/release' ] && [ \$i -lt 600 ]; do sleep 0.1; i=\$((i + 1)); done" &
+  hp=$!; wait_event 30 test -f "$T/locked"
+}
+free() { touch "$T/release"; wait "$hp"; rm -f "$T/locked" "$T/release"; }
+# a process waits for the lock file (the kernel's lock table, "->")
+waited() { grep -q -- "-> FLOCK .*:$(stat -c %i "$T/state/tick.lock") " /proc/locks; }
+printf 'env:\n  box:\n    auth_replicator:\n      resume_lock_wait_s: 1\n' >"$T/cnf-wait.yaml"
+reset; hold; out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 AUTH_REPLICA_CNF="$T/cnf-wait.yaml")"; rc=$?; free
+[[ $rc == 75 && ! -s "$T/calls" && "$out" == *"auth-replica-resume@box1: did NOT run, nothing restarted (exit 75): another tick holds"*"after a wait of 1 s (open in pid $hp flock"* ]] \
+  && pass "4 the box lock held past the cnf's wait: exit 75, the holder named, nothing restarted" || { fail "4 lock held rc=$rc"; echo "$out"; cat "$T/calls"; }
+reset; hold; run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 AUTH_REPLICA_RESUME_LOCK_WAIT=60 >"$T/out4" & rp=$!
+wait_event 20 waited; w=$?; free; wait "$rp"; rc=$?; out="$(cat "$T/out4")"
+[[ $w == 0 && $rc == 0 && "$out" == *"changed=1 seats=3 stuck=0 stopped=3 restored=3 failed=0"* ]] \
+  && pass "4 the box lock freed within the wait: the resume runs" || { fail "4 lock freed waited=$w rc=$rc"; echo "$out"; cat "$T/calls"; }
+reset; mkdir "$T/state/tick.lock"; out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"; rc=$?
+[[ $rc == 75 && ! -s "$T/calls" && "$out" == *"(exit 75): cannot open "*"tick.lock"* ]] \
+  && pass "4 the lock file cannot be opened: exit 75, nothing restarted" || { fail "4 lock unopenable rc=$rc"; echo "$out"; cat "$T/calls"; }
+bad=0; for v in 1m -1 1.5 '1 2'; do reset; out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 AUTH_REPLICA_RESUME_LOCK_WAIT="$v")"; rc=$?
+  [[ $rc == 75 && ! -s "$T/calls" && "$out" == *"must be whole seconds, got '$v'"* ]] || { bad=1; echo "  '$v' rc=$rc $out"; }; done
+((bad == 0)) && pass "4 a wait that is no number: exit 75, nothing restarted" || fail "4 bad wait"
 
 # 5
 reset; run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 >/dev/null; : >"$T/calls"
@@ -224,6 +247,25 @@ reset; dialog user1@example.com user2@example.com >"$T/after/c-702"; no "a malfo
 reset; dialog user1@example.com user2@example.com >"$T/after/c-702"; no "no cnf file" AUTH_REPLICA_CNF="$T/none.yaml"
 reset; dialog user1@example.com user2@example.com | grep -v 'Logged in as' >"$T/after/c-702"; no "an account that cannot be read"
 reset; dialog user1@example.com user2@example.com | sed 's/ → user2.*/ →\n  user2@example.com/' >"$T/after/c-702"; no "the option row wrapped"
+
+# 13: the tick runs in its own process group, killed whole, as timeout does
+reset; mkdir -p "$T/block" "$T/arst"; touch "$T/block/c-702"; date +%s >"$T/arst/resume.pending"; at="$(cat "$T/arst/resume.pending")"
+tick13() { RUN_SN='_ar_retry' run DRY_RUN=0 LOGIN_COOLDOWN_MIN=0 AUTH_REPLICA_STATE_DIR="$T/arst"; }
+set -m; tick13 >"$T/out13" 2>&1 & pg=$!; set +m
+wait_event 60 test -f "$T/blocked"; kill -9 -- "-$pg"; wait "$pg" 2>/dev/null; rm -f "$T/block/c-702"
+k1="$(grep -c '^restore' "$T/calls")"; p1="$(cat "$T/arst/resume.pending" 2>/dev/null)"
+out="$(tick13)"; n3="$(for i in 1 2 3; do grep -c "^restore c-70$i " "$T/calls"; done | paste -sd,)"
+[[ "$k1" == 1 && "$p1" == "$at" && "$n3" == 1,1,1 && "$out" == *"c-701 left alone: already restored since the new login"* && ! -e "$T/arst/resume.pending" ]] \
+  && pass "13 a retry killed midway goes on where it stopped: no seat restarted twice, all reached" || { fail "13 killed retry k1=$k1 mark=$p1/$at restores=$n3"; echo "$out"; cat "$T/calls"; }
+# 13 the claude's own start time, a live process of this test
+reset; sleep 300 & lp=$!; printf 'c-701 %s %%11\n' "$lp" >"$T/agents"; now="$(date +%s)"
+o1="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=1 LOGIN_COOLDOWN_MIN=0 AUTH_REPLICA_SINCE=$((now - 60)))"
+o2="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=1 LOGIN_COOLDOWN_MIN=0 AUTH_REPLICA_SINCE=$((now + 600)))"; kill "$lp"; wait "$lp" 2>/dev/null
+[[ "$o1" == *"c-701 left alone: its claude started after the new login"* && "$o1" != *PLAN* && "$o2" == *"PLAN stop c-701"* ]] \
+  && pass "13 a claude started after the new login is left alone, one from before it is restarted" || { fail "13 start time"; echo "$o1"; echo "$o2"; }
+bad=0; for v in AUTH_REPLICA_SINCE=x LOGIN_STOP_WAIT=1s AUTH_REPLICA_CHANGED=2; do reset; out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 "$v")"; rc=$?
+  [[ $rc == 75 && ! -s "$T/calls" && "$out" == *"did NOT run, nothing restarted (exit 75)"* ]] || { bad=1; echo "  $v rc=$rc $out"; }; done
+((bad == 0)) && pass "13 a bad parameter: exit 75, nothing restarted" || fail "13 bad parameter"
 
 echo "=== spl-auth-replica-resume${RESUME_RED:+ (RED control $RESUME_RED)}: $fails failure(s) ==="
 ((fails == 0))

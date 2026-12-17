@@ -270,12 +270,29 @@ them may switch the account:
 | a **renewal**: claude's own 8 h refresh | the same account label as the login before it | a plain publish, the rules of 2.2: the same account, a later expiry |
 
 Each box records its login in `<state>/login.state` (`<sha12> <label> <gen>
-<at> <kind>`, kind `none`, `renewal`, `signin`, `published`, `stale` or
-`fetched`) and the hub generation it last read in `<state>/hub.gen`. A
-renewal inherits the generation and time of the login it renews. A box with
-no `login.state` yet (one upgraded to this code) records its login as a
-renewal of unknown generation: never a claim, so the upgrade itself cannot
-make a stale box win.
+<at> <kind>`, kind `none`, `renewal`, `signin`, `published`, `stale`,
+`fetched` or `unknown`) and the hub generation it last read in
+`<state>/hub.gen`. A renewal inherits the generation and time of the login
+it renews. A box with no `login.state` yet (one upgraded to this code)
+records its login as `unknown`, and its renewals stay `unknown`. The upgrade
+itself makes no stale copy win, in either direction:
+
+- **push:** an `unknown` login is never sent as a claim;
+- **pull** (R7 W1): the replicator's first compare records the hub's
+  generation as the box's baseline and does not switch; it switches the
+  login only to a sign-in the hub stores later (a higher generation). So a
+  login made on a replica before this code (one the old hub refused as
+  `other_account`) is not thrown away by the deploy, and the next real
+  sign-in anywhere still reaches the box.
+
+**One tick at a time** (R7 W2). The publisher and the replicator are two
+5-min crons; each tick runs under one lock, `<state>/tick.lock`
+(`_arn_locked`, a holder process, so the `claude -p` child of the proof
+cannot keep it). A publish tick therefore never classifies the copy the
+replicator is writing, before its `fetched.sha`, as a sign-in. A tick that
+finds the lock held past `AUTH_REPLICA_LOCK_WAIT_S` (120 s, under the
+cron's 240 s timeout) skips, rc 0; the next tick runs. A dry run takes no
+lock.
 
 **The order is a generation, not an expiry.** The hub keeps, with the
 stored copy (rdb 0396), `signin_gen` (1 for the first copy, +1 at each
@@ -309,6 +326,8 @@ and `signed_in_at` = its time, never later than the hub's clock.
 | the automatic 8 h renewals | unchanged: a renewal of the stored account with a later expiry, from any box | `TestAuthReplicaSignInSpreads`, `TestAuthReplicaReturnPath` |
 | the owner signs in on a box whose newer login has not been published yet, and the hub holds another account | the replicator never overwrites it: it switches a login only when `login.state` names it a known older one (`renewal`, `fetched` or `published` of a lower generation, or `stale`) | orc case 7 |
 | the fetched login fails its `claude -p` proof | the old files are put back (cred-sync guard 4) | orc case 8 |
+| a box upgraded to this code holds a newer login of another account than the hub's | kept: never switched to the hub's copy stored before the first compare, nor at its renewals; a sign-in the hub stores later switches it | orc case 10 (red control `NEWEST_RED=nounknown`) |
+| a publish tick runs while the replicator writes the fetched copy | it waits for the tick lock (skips past 120 s), so the copy is never claimed as a sign-in | orc case 11 |
 
 **The replica side.** The replicator passes `CRED_ACCOUNT_SWITCH=1` to
 `do_spl_agent_cred_sync` only in that case: cred-sync's account guard (a

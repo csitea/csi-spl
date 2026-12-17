@@ -37,7 +37,9 @@
 #      its land slot claim is live, after the lease went c-003 -> c-004 or
 #      stale during its gate; without a live claim (control) or as another
 #      lane with the train's slot number it is refused; N1 the live holder
-#      releases an entry with no lane line
+#      releases an entry with no lane line; also past the claim's cap
+#      (R7 c-259 W1) and beside another lane's live claim made before the
+#      train's (R7 c-282 W1)
 # Every case runs on an awk without {n} regex intervals (make_trad_awk), as on
 # Debian 12's mawk: with one in the claim's pick, case 4 is RED (SPL-8323).
 #------------------------------------------------------------------------------
@@ -317,6 +319,25 @@ out="$(rel lane-c 000009 LT_HOLDER=c-003 LAND_SLOT_NOW="$PAST")"
 has "8. the released claim, past its cap too: nothing" "FATAL LAND-QUEUE: the release of 000009 was refused" "$out"
 out="$(rel lane-c 000009 AGENT_ID=c-004)"
 has "8. N1: the live holder releases 000009 (no lane line)" "OK released land queue entry 000009 (landed-test)" "$out"
+# R7 c-282 W1: another lane's land slot claim, made before the train's, is
+# still live (per-box landing runs them side by side); the release reads no
+# LAND_SLOT_BOX_CAPS, so the one-line schedule calls the train's claim queued.
+# The train's claim still counts: running is its own at, not the schedule.
+slot() {  # <owner> <sha>: a land slot claim on the scratch origin, its number printed
+  SNIPPET='cd "$WT" && _spl_land_slot_claim "$WT" origin "$(_spl_land_slot_owner "$OW")" "$SH"' in_orc WT="$T/lane-c" OW="$1" SH="$2" \
+    SPOOL_ROOT="$SR" SPOOL_BOX_TAG="$BX" SPL_PREPUSH_LOG_DIR="$T/pplog" 2>/dev/null
+}
+OS="$(slot c-201@box-0badc0de "$B8")"
+[[ "$OS" =~ ^[0-9]{6}$ ]] && pass "8. another box's lane claims land slot $OS" || fail "8. no other slot claim (got '$OS')"
+TS2="$(slot land-train "$A8")"
+[[ "$TS2" =~ ^[0-9]{6}$ ]] && pass "8. the train claims land slot $TS2 after $OS" || fail "8. no second train slot claim (got '$TS2')"
+mkent 000010; mkent 000011
+lease c-004
+out="$(rel lane-c 000010 LT_HOLDER=c-003)"
+has "8. W1 r4: another lane's claim live ahead, lease c-003 -> c-004, the train releases 000010" "OK released land queue entry 000010 (landed-test)" "$out"
+lease c-003 400
+out="$(rel lane-c 000011 LT_HOLDER=c-003)"
+has "8. W1 r4: another lane's claim live ahead, lease 400 s old, the train releases 000011" "OK released land queue entry 000011 (landed-test)" "$out"
 
 echo "spl-land-queue: $fails failure(s)"
 [[ "$fails" == 0 ]]

@@ -293,18 +293,19 @@ _spl_land_queue_train_max() {
 }
 
 # _spl_land_queue_train_claim <dir> <now> - the number of this box's land
-# train's running claim in the fetched refs/land-slot/*: started, not released
-# (no -done) and started under _spl_land_queue_train_max ago. Not the claim's
-# cap: the train does not renew its claim, and its gate may outlive the cap
-# (bisect, up to 3 retries); it releases its claim only when it ends, after
-# its land queue releases (R7 c-259 W1).
+# train's running claim in the fetched refs/land-slot/*: not released (no
+# -done) and made (its own `at`) under _spl_land_queue_train_max ago. Not the
+# claim's cap: the train does not renew its claim, and its gate may outlive
+# the cap (bisect, up to 3 retries); it releases its claim only when it ends,
+# after its land queue releases (R7 c-259 W1). Not the land slot schedule
+# either: the release and the hook run without the train's per-box caps
+# (LAND_SLOT_BOX_CAPS), so a claim the train runs beside another lane's
+# would read as queued there (R7 c-282 W1). The bound counts from `at`: the
+# cron row's timeout bounds the whole train, its wait for the slot included.
 _spl_land_queue_train_claim() {
-  local rows; rows="$(_spl_land_slot_rows "$1")"
-  [[ -n "$rows" ]] || return 0
-  awk -v now="$2" -v me="$(_spl_land_queue_train)" -v max="$(_spl_land_queue_train_max)" '
-    NR == FNR { open[$1] = ($5 == "-"); next }
-    $4 == me && open[$1] && $2 <= now && now - $2 < max { s = $1 } END { if (s) print s }' \
-    <(echo "$rows") <(echo "$rows" | _spl_land_slot_schedule "$2")
+  _spl_land_slot_rows "$1" | awk -v now="$2" -v me="$(_spl_land_queue_train)" \
+    -v max="$(_spl_land_queue_train_max)" '
+    $4 == me && $5 == "-" && $2 <= now && now - $2 < max { s = $1 } END { if (s) print s }'
 }
 
 # _spl_land_queue_train_live <dir> <remote> <slot seq> - 0 when that land slot

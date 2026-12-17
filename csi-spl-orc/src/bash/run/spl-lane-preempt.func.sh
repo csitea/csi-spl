@@ -204,7 +204,7 @@ spl_lane_preempt_facts() {  # LANES
   while IFS= read -r id; do
     why="$(spl_rotate_human_hold "$id" 2>/dev/null || true)"
     [[ -n "$why" ]] || why="$(spl_lane_preempt_gate "$id")"
-    grep -rlsqE '"body": ?"ACCEPTED' "$SPOOL_ROOT/$id/inbox" "$SPOOL_ROOT/$id/archive" 2>/dev/null && why="${why:-ACCEPTED}"
+    grep -lsqE '"body": ?"ACCEPTED' "$SPOOL_ROOT/$id"/inbox/*.json "$SPOOL_ROOT/$id"/archive/*.json 2>/dev/null && why="${why:-ACCEPTED}"
     st="$(jq -r '.state // ""' "$SPOOL_ROOT/$id/heartbeat.json" 2>/dev/null || true)"
     jq -n -c --arg i "$id" --arg w "$why" --arg s "$st" '{($i): {protect: $w, idle: ($s == "idle")}}'
   done < <(jq -r --arg b "$here" '.[] | select(.state == "live" and .agent_box == $b) | .agent_id' <<<"$1") | jq -s -c 'add // {}'

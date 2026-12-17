@@ -40,7 +40,7 @@
 #      on the commit; a stub csi-spl-iac/run in the seed records the call and
 #      fails on a planted marker. A failed scan, or a tree with no ./run to
 #      scan with, pushes nothing: no branch, no claim, no note, no stamp. A
-#      caller's PRE_PUSH_PLAN / _ONLY / _REVIEW_PARTS never reaches the scan.
+#      caller's PRE_PUSH_*, HYGIENE_* and SEC_* never reach the scan.
 #      RED CONTROL: without the scan the planted file is pushed.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -64,7 +64,7 @@ printf '# riname\n\nRename the window.\n' >"$S/$CMD"
 printf '# guide\n' >"$S/csi-spl-doc/doc/md/guide.md"
 mkdir -p "$S/csi-spl-iac" && cat >"$S/csi-spl-iac/run" <<E
 #!/bin/bash
-echo "scan \$* ref=\${PRE_PUSH_REF:-} base=\${PRE_PUSH_BASE:-} plan=\${PRE_PUSH_PLAN:-} only=\${PRE_PUSH_ONLY:-} parts=\${PRE_PUSH_REVIEW_PARTS:-} head=\$(git rev-parse HEAD)" >>"$T/scan.log"
+echo "scan \$* ref=\${PRE_PUSH_REF:-} base=\${PRE_PUSH_BASE:-} env=\$(compgen -e | grep -E '^(PRE_PUSH|HYGIENE|SEC)_' | LC_ALL=C sort | paste -sd,) head=\$(git rev-parse HEAD)" >>"$T/scan.log"
 ! git grep -q PLANTED-MARKER HEAD -- ':(top)' ':(top,exclude)csi-spl-iac/run' || { echo "FATAL pre-push: 1 part(s) FAILED"; exit 1; }
 E
 chmod +x "$S/csi-spl-iac/run"
@@ -259,7 +259,7 @@ B10="$(branches)"
   && pass "10. the export push runs no pre-push hook: no gate run, no gate slot" || fail "10. (rc=$rc nb=$(nb) hook=$(cat "$T/hook.log" 2>/dev/null)): $out"
 git -C "$T/repo" fetch -q origin "refs/heads/$B10" && git -C "$T/repo" push -q origin FETCH_HEAD:refs/heads/master
 grep -q ' refs/heads/master ' "$T/hook.log" 2>/dev/null \
-  && pass "10. the land of $B10 to master runs the pre-push hook (the full gate)" || fail "10. land: hook=$(cat "$T/hook.log" 2>/dev/null)"
+  && pass "10. the land of $B10 to master runs the pre-push hook (the normal land gate)" || fail "10. land: hook=$(cat "$T/hook.log" 2>/dev/null)"
 reset_origin; clean; rm -f "$T/hook.log"; printf '# riname\n\nRename it, gated.\n' >"$T/docs/$CMD"
 out="$(SNIP='git() { local a=() x; for x in "$@"; do [ "$x" = --no-verify ] || a+=("$x"); done; command git "${a[@]}"; }; do_spl_prompts_sys_export' \
   run DRY_RUN=0 PROMPTS_SYS_NOW=$N8 PROMPTS_SYS_STATE_DIR="$T/state10-red")"
@@ -272,9 +272,10 @@ claims() { git -C "$T/origin.git" for-each-ref --format='%(refname)' refs/prompt
 refused() { [ "$rc" = 1 ] && [ "$(nb)" = 0 ] && [ "$(claims)" = "$C11" ] && [ "$(sends)" = 0 ] && [ ! -f "$1/last-run" ] \
   && grep -q "FATAL prompts-sys-export: the scan of prompts-sys/.* failed, nothing pushed" <<<"$out"; }
 reset_origin; clean; rm -f "$T/scan.log"; printf '# riname\n\nRename it, scanned.\n' >"$T/docs/$CMD"
-out="$(run DRY_RUN=0 PROMPTS_SYS_NOW=$N8 PROMPTS_SYS_STATE_DIR="$T/state11" PRE_PUSH_PLAN=1 PRE_PUSH_ONLY=lint PRE_PUSH_REVIEW_PARTS=none)"; rc=$?
+out="$(run DRY_RUN=0 PROMPTS_SYS_NOW=$N8 PROMPTS_SYS_STATE_DIR="$T/state11" PRE_PUSH_PLAN=1 PRE_PUSH_ONLY=lint PRE_PUSH_REVIEW_PARTS=none \
+  PRE_PUSH_LINT=0 PRE_PUSH_LINT_ONLY=lint-mdlinks HYGIENE_TREE=/nonexistent SEC_SCAN_ROOT=/nonexistent)"; rc=$?
 [ "$rc" = 0 ] && [ "$(nb)" = 1 ] \
-  && [ "$(cat "$T/scan.log")" = "scan -a do_check_pre_push ref=review base=refs/remotes/origin/master plan= only= parts= head=$(git -C "$T/origin.git" rev-parse "$(branches)")" ] \
+  && [ "$(cat "$T/scan.log")" = "scan -a do_check_pre_push ref=review base=refs/remotes/origin/master env=PRE_PUSH_BASE,PRE_PUSH_MODE,PRE_PUSH_REF,PRE_PUSH_TIER head=$(git -C "$T/origin.git" rev-parse "$(branches)")" ] \
   && pass "11. the pushed commit is scanned once as ref=review, the caller's gate env dropped" || fail "11. (rc=$rc nb=$(nb) scan=$(cat "$T/scan.log" 2>/dev/null)): $out"
 reset_origin; clean; C11="$(claims)"; printf '# riname\n\nPLANTED-MARKER\n' >"$T/docs/$CMD"
 out="$(run DRY_RUN=0 PROMPTS_SYS_NOW=$N8 PROMPTS_SYS_STATE_DIR="$T/state11-bad")"; rc=$?

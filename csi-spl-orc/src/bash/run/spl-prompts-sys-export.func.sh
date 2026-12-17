@@ -316,7 +316,7 @@ M
 # sha; rc 2 = the claim was taken (a lost race), nothing pushed.
 # --no-verify (SPL-8292): this push is only the hand-off to the holder, so it
 # takes no box gate slot; the holder's land of the branch to master is a
-# normal push and runs the full gate. The repo is public, so _spl_pse_scan
+# normal push and runs the land gate. The repo is public, so _spl_pse_scan
 # runs the gate's scans on the commit first; a failure pushes nothing.
 _spl_pse_commit_push() {
   local wt="$1" branch="$2" files="$3" repo="$4" name email n err
@@ -345,11 +345,14 @@ _spl_pse_commit_push() {
 # The scans of the hand-off push (R7 W1), by the worktree's own gate as a
 # review ref: hygiene with the commit message sweep, owner orders, gitleaks,
 # trufflehog and the lint of the touched files; that ref keeps no gate-slot
-# part. The caller's PRE_PUSH_* switches that could empty it are dropped.
+# part. Every PRE_PUSH_*, HYGIENE_* and SEC_* of the caller is dropped: one
+# such switch (PRE_PUSH_LINT_ONLY) left the secret scans out of the run.
 _spl_pse_scan() {
-  local wt="$1" branch="$2"
+  local wt="$1" branch="$2" v
+  local -a drop=()
+  while read -r v; do drop+=(-u "$v"); done < <(compgen -e | grep -E '^(PRE_PUSH|HYGIENE|SEC)_')
   (cd "$wt/csi-spl-iac" && env -u PROJ_PATH -u APP_PATH -u ORG_PATH -u BASE_PATH -u VAR_DIR \
-    -u PRE_PUSH_PLAN -u PRE_PUSH_ONLY -u PRE_PUSH_REVIEW_PARTS -u PRE_PUSH_TREE -u PRE_PUSH_LINT \
+    "${drop[@]}" \
     PRE_PUSH_REF=review PRE_PUSH_MODE=fast PRE_PUSH_TIER=fast PRE_PUSH_BASE=refs/remotes/origin/master \
     ./run -a do_check_pre_push) >"$wt.scan.log" 2>&1 && return 0
   do_log "FATAL prompts-sys-export: the scan of $branch failed, nothing pushed ($wt.scan.log): $(grep -E 'FATAL|FAIL|::error' "$wt.scan.log" | tail -5 | tr '\n' ' ' | cut -c1-600)"

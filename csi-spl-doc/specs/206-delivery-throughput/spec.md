@@ -604,9 +604,11 @@ day and measured against the other box (box ids are estate data).
   (`csi-spl-orc/lib/bash/funcs/spl-cloud-cnf.func.sh`) builds under one flock
   per binary (`cloud/<env>/bin/spool.lock`, so dev and prd are two). A waiter
   waits up to `SPL_SPOOL_BUILD_WAIT` (300 s), checks again and normally builds
-  nothing; when the wait runs out it uses the old binary with a WARN. Not
-  covered: a tree with uncommitted api changes still builds on every call,
-  now one after the other. Test:
+  nothing; when the wait runs out it uses the old binary with a WARN and sets
+  `SPL_SPOOL_STALE` to the reason, so `do_spl_box_deploy` prints
+  `STALE binary:` and not `OK binary:`; its exit code does not change
+  (SPL-8343). Not covered: a tree with uncommitted api changes still builds
+  on every call, now one after the other. Test:
   `csi-spl-orc/src/bash/tests/host-spool-single-flight.tst.sh`.
 
 ## 3. Interactions

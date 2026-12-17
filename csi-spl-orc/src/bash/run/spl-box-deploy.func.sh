@@ -107,6 +107,10 @@ do_spl_box_deploy() {
     do_log "OK DRY_RUN nothing was touched. Re-run with DRY_RUN=0."
     return "$rc"
   fi
+  if [[ "$cmd" == install && -n "${SPL_SPOOL_STALE:-}" ]]; then
+    [[ "$rc" == 0 ]] && do_log "WARN box deploy $cmd done (ENV=$ENV, box $box), but the spool binary is STALE (see STALE binary above)"
+    return "$rc"
+  fi
   if [[ "$before" == "$after" ]]; then
     echo "OK nothing changed: the crontab and the spool binary were already as $cmd leaves them"
   else
@@ -220,13 +224,18 @@ box_deploy_install_pkgs() {
 }
 
 # box_deploy_binary <dry>: step 2, the one build (spl_host_spool keeps a
-# current binary and refuses a downgrade)
+# current binary and refuses a downgrade). STALE, not OK, when another build
+# held the lock past the wait and the old binary is still there (SPL-8343)
 box_deploy_binary() {
   local verdict
   verdict="$(spl_host_spool_verdict "$SPL_STATE_DIR/bin/spool")"
   if [[ "$1" == 1 ]]; then echo "PLAN binary: spl_host_spool -> $SPL_STATE_DIR/bin/spool ($verdict)"; return 0; fi
   echo "DO binary: spl_host_spool ($verdict)"
   spl_host_spool || { do_log "FATAL step binary: spl_host_spool failed"; return 1; }
+  if [[ -n "${SPL_SPOOL_STALE:-}" ]]; then
+    echo "STALE binary: $SPL_SPOOL is still the old one, another build holds its lock ($SPL_SPOOL_STALE); run the install again when that build has ended"
+    return 0
+  fi
   echo "OK binary: $SPL_SPOOL"
 }
 

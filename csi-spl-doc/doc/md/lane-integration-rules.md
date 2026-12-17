@@ -257,6 +257,18 @@ and moving on is not.
 A merged worktree left in `<repo>-wt/` clutters `git worktree list`, which other
 lanes read to see who owns what.
 
+No repo-wide `git worktree prune`, by hand or in a script (SPL-8365). It drops
+every unlocked entry whose folder the CALLER cannot see, so a run as one OS user
+unregisters the live worktree another user keeps under a 0700 folder: that lane
+then gets `fatal: not a git repository` and its staged files are no longer
+tracked. Remove only your own, by path: `git worktree remove -f -f <path>`; when
+that fails on a broken tree, delete its folder and run the same command again,
+which takes the entry. In an action that is `spl_wt_drop <repo> <path>`
+(`csi-spl-orc/lib/bash/funcs/spl-wt-drop.func.sh`). Looking is free:
+`git worktree prune -n -v`. Test: case 8 of
+`csi-spl-orc/src/bash/features/spawn-agents/tests/test-post-checkout-guard.sh`
+refuses a new bare prune in any tracked script.
+
 <a id="ws-doc-732577bc-3be3-4a94-92e9-4a99cebe3945"></a>
 ## 8. Scope (SCOPE a-d)
 

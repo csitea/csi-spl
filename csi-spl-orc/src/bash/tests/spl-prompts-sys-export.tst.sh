@@ -288,6 +288,15 @@ printf '#!/bin/bash\n"%s" "$@" && chmod -x "$1/csi-spl-iac/run"\n' "$T/export" >
 out="$(run DRY_RUN=0 PROMPTS_SYS_NOW=$N8 PROMPTS_SYS_STATE_DIR="$T/state11-norun" PROMPTS_SYS_EXPORT_CMD="$T/export-norun")"; rc=$?
 refused "$T/state11-norun" && pass "11. a tree whose scan cannot run: refused, nothing pushed" || fail "11. no scanner (rc=$rc nb=$(nb)): $out"
 
+# 12. SPL-8365: the worktree's folder is gone, its entry is not: the next run
+#     drops that entry only; a live worktree under a closed folder keeps its own
+mkdir "$T/fence"; git -C "$T/repo" worktree add -q --detach "$T/fence/live" HEAD
+W12="$T/wt12"; git -C "$T/repo" worktree add -q --detach "$W12" HEAD; rm -rf "$W12"; chmod 000 "$T/fence"
+out="$(SNIP='_spl_pse_worktree "$PROMPTS_SYS_REPO" "$W12"' run W12="$W12")"; rc=$?
+chmod 700 "$T/fence"
+[ "$rc" = 0 ] && [ -e "$W12/.git" ] && pass "12. a stale entry of its own is replaced" || fail "12. stale (rc=$rc): $out"
+git -C "$T/fence/live" rev-parse HEAD >/dev/null 2>&1 && pass "12. a live worktree behind a closed folder keeps its entry" || fail "12. the fenced worktree lost its entry"
+
 # 7. the wiring
 MF="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"
 grep -qE '^prompts-sys-export +\| 37 \* \* \* \* +\| src/bash/scripts/prompts-sys-export-cron.sh +\| prompts-sys-export/cron.log +\| +\| desk$' "$MF" \

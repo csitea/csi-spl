@@ -376,7 +376,7 @@ spl_th_cnf_push() {
     { do_log "FATAL CNF push: cannot add a throwaway worktree: $(cat "$tmp/err")"; rm -rf "$tmp"; return 1; }
   do_log "INFO cnf push from the throwaway worktree $tmp/wt (origin/$br)"
   _spl_th_push_in "$tmp" "$br" "$th_msg" "$root" "$agent"; rc=$?
-  git -C "$root" worktree remove --force "$tmp/wt" 2>/dev/null; git -C "$root" worktree prune 2>/dev/null
+  spl_wt_drop "$root" "$tmp/wt"
   rm -rf "$tmp"
   (( rc == 0 )) || return "$rc"
   spl_th_root_sync "$root" "$br" "${paths[@]}"

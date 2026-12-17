@@ -38,6 +38,14 @@
 #           files, so an unrelated cache file cannot red it (SPL-3464, I7)
 #        Red control: PP_FUNC_FROM=<the func file before SPL-3128>: 9a, 9d
 #        (reaped) and 9e FAIL there (9e: the second re-check compiles x).
+#     11. (SPL-8365) the gate never unregisters a live worktree it cannot see: one
+#        under a folder closed to this user (mode 000, what another user's 0700
+#        folder looks like) keeps its entry and its staged file
+#        a. through the base tree's build, reap and cleanup (stable path)
+#        b. the gate's own leftovers still go: one whose folder is gone, one
+#           whose .git file is gone
+#        c. a dead-pid base tree another user made is not reaped (_pp_wt_own)
+#        Red control: PP_FUNC_FROM=<the func file before SPL-8365>: 11a, 11c.
 #   A stub part passes iff <tree>/flag contains 'good'; HEAD and the base ref
 #   carry different flags, so the same part yields different verdicts per tree.
 #------------------------------------------------------------------------------
@@ -386,6 +394,30 @@ if command -v go >/dev/null 2>&1; then
 else
   echo "SKIP: 9e. go is not on PATH"
 fi
+
+# 11. (SPL-8365) a live worktree under a folder this user cannot see
+R11="$ROOT/r11"; git init -q "$R11"; echo a >"$R11/f"; git -C "$R11" add f; git -C "$R11" commit -qm s
+mkdir "$ROOT/fence"; git -C "$R11" worktree add -q --detach "$ROOT/fence/live" HEAD
+echo staged >"$ROOT/fence/live/s.txt"; git -C "$ROOT/fence/live" add s.txt
+gone="$TMPDIR/csi-spl-pre-push-base.999999.gone11"; broken="$TMPDIR/csi-spl-pre-push-base.999999.broken11"
+git -C "$R11" worktree add -q --detach "$gone" HEAD; rm -rf "$gone"
+git -C "$R11" worktree add -q --detach "$broken" HEAD; rm -f "$broken/.git"
+chmod 000 "$ROOT/fence"
+if [[ "$(id -u)" != 0 ]]; then  # root sees through every fence
+  seen="$(git -C "$R11" worktree prune -n -v 2>&1)"
+  grep -q 'worktrees/live:' <<<"$seen" && pass "11. control: a bare prune would drop the fenced live worktree" || fail "11. control" "$seen"
+fi
+_pp_baseline_reap "$R11"; p11="$(_pp_recheck_path "$R11")"
+chmod 700 "$ROOT/fence"
+eq "11a. the fenced live worktree keeps its entry and its staged file" "A  s.txt" "$(git -C "$ROOT/fence/live" status --porcelain 2>&1)"
+eq "11b. the gate's own leftovers and its base tree are gone" "2|" \
+  "$(git -C "$R11" worktree list | wc -l)|$(compgen -G "$TMPDIR/csi-spl-pre-push-base.*")"
+[[ -n "$p11" ]] && pass "11b. ... and the base tree was built" || fail "11b. base tree" "no path"
+git -C "$R11" worktree add -q --detach "$gone" HEAD
+( _pp_wt_own() { return 1; }; _pp_baseline_reap "$R11" )
+[[ -f "$gone/f" ]] && pass "11c. a base tree another user made is not reaped" || fail "11c. other user's" "$(git -C "$R11" worktree list)"
+_pp_baseline_reap "$R11"
+[[ ! -e "$gone" ]] && pass "11c. ... this user's own dead one is" || fail "11c. own" "$(git -C "$R11" worktree list)"
 if [[ -n "$_old_tmpdir" ]]; then export TMPDIR="$_old_tmpdir"; else unset TMPDIR; fi
 
 echo "-- check-pre-push-baseline.tst.sh: $fails failed"

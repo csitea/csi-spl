@@ -84,6 +84,14 @@ out="$(lib 'spl_ld_checkout "$SHA" && git -C "$SPL_LD_WT" rev-parse HEAD && git 
   && pass "4. the checkout is a clean tree of exactly the sha" || fail "4. checkout: $out"
 grep -qx removed <<<"$out" && pass "4. the checkout is removed after the deploy" || fail "4. not removed: $out"
 [[ "$(g worktree list | wc -l)" == 1 ]] && pass "4. no worktree is left registered" || fail "4. worktrees: $(g worktree list)"
+# SPL-8365: the cleanup drops its own entry only: a live worktree under a folder
+# it cannot see stays registered; a checkout with no .git file still goes
+mkdir "$T/fence"; g worktree add -q --detach "$T/fence/live" HEAD; chmod 000 "$T/fence"
+out="$(lib 'spl_ld_checkout "$SHA" && rm -f "$SPL_LD_WT/.git" && spl_ld_cleanup' SHA="$HEAD_SHA" 2>&1)"; rc=$?
+chmod 700 "$T/fence"
+[[ $rc == 0 ]] && git -C "$T/fence/live" rev-parse HEAD >/dev/null 2>&1 && pass "4. a live worktree behind a closed folder keeps its entry" || fail "4. fenced worktree (rc=$rc): $out"
+[[ "$(g worktree list | wc -l)" == 2 ]] && pass "4. a broken checkout of its own leaves no entry" || fail "4. worktrees: $(g worktree list)"
+g worktree remove --force "$T/fence/live"
 
 # --- 5. the mint ---------------------------------------------------------------------------
 mint() {  # <lines do_release_version writes to GITHUB_OUTPUT> <its rc>

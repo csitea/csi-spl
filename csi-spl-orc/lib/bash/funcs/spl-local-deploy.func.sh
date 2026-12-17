@@ -68,8 +68,7 @@ spl_ld_checkout() {
 spl_ld_cleanup() {
   [[ -n "${SPL_LD_WT:-}" && -d "$SPL_LD_WT" ]] || return 0
   if [[ "${KEEP_WORKTREE:-0}" == 1 ]]; then do_log "INFO kept the deploy checkout $SPL_LD_WT"; return 0; fi
-  git -C "$APP_PATH" worktree remove --force "$SPL_LD_WT" >/dev/null 2>&1 || rm -rf "$SPL_LD_WT"
-  git -C "$APP_PATH" worktree prune >/dev/null 2>&1 || true
+  spl_wt_drop "$APP_PATH" "$SPL_LD_WT"
 }
 
 # spl_ld_user_bins -> put the user's own tool dirs ($HOME/.local/bin, $HOME/bin:

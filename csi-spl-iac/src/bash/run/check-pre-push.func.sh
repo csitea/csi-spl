@@ -1434,8 +1434,7 @@ _pp_baseline_stable_tree() {  # <tree> <base>; sets _PP_BASE_WT, or returns 1
   { flock -n "$fd" && [[ "/dev/fd/$fd" -ef "$wt.lock" ]]; } || { exec {fd}>&-; return 1; }
   _PP_BASE_LOCK_FD="$fd" _PP_BASE_LOCK_FILE="$wt.lock"
   # a SIGKILLed run's leftover at this path is ours now, under the lock
-  git -C "$1" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"
-  git -C "$1" worktree prune 2>/dev/null || true
+  _pp_wt_drop "$1" "$wt"
   if git -C "$1" worktree add --detach -q "$wt" "$2" >/dev/null 2>&1; then
     _PP_BASE_WT="$wt"; return 0
   fi
@@ -1447,6 +1446,23 @@ _pp_baseline_unlock() {
   exec {_PP_BASE_LOCK_FD}>&-
   _PP_BASE_LOCK_FD="" _PP_BASE_LOCK_FILE=""
 }
+# Remove this user's OWN worktree <path>: folder and entry, never a repo-wide
+# prune, which also drops the entry of every live worktree whose folder this
+# user cannot see (SPL-8365). The second remove takes the entry of a broken
+# tree once its folder is gone. (orc twin: spl_wt_drop; the gate stands alone.)
+_pp_wt_drop() {  # <tree> <path>
+  git -C "$1" worktree remove -f -f "$2" >/dev/null 2>&1 && return 0
+  rm -rf -- "$2" || true
+  git -C "$1" worktree remove -f -f "$2" >/dev/null 2>&1 || true
+}
+_pp_wt_own() {  # <tree> <path>: 0 when this user made the entry of <path>
+  local g f
+  g="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  for f in "$g"/worktrees/*/gitdir; do
+    [[ -O "$f" && "$(cat "$f" 2>/dev/null)" == "$2/.git" ]] && return 0
+  done
+  return 1
+}
 # A killed hook (timeout, Ctrl-C, a closed pane) used to leave its baseline
 # worktree registered in the SHARED .git: 132 /tmp/tmp.* entries piled up by
 # 2026-10-01. The trap in do_check_pre_push removes it on INT/TERM/HUP; this
@@ -1457,7 +1473,8 @@ _pp_baseline_reap() {  # <tree>
     | grep -E '/csi-spl-pre-push-base\.[0-9]+\.[^/]+$' | while IFS= read -r wt; do
       pid="${wt##*/csi-spl-pre-push-base.}"; pid="${pid%%.*}"
       kill -0 "$pid" 2>/dev/null && continue
-      git -C "$1" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"
+      _pp_wt_own "$1" "$wt" || continue  # kill -0 fails on another user's live pid too
+      _pp_wt_drop "$1" "$wt"
     done || true  # no leftover: grep exits 1, which errexit + pipefail made fatal (SPL-2315)
   # this user's stable ones: dead when nobody holds their lock
   local u fd; u="${TMPDIR:-/tmp}/csi-spl-pre-push-base.u$(id -u)-"
@@ -1467,17 +1484,16 @@ _pp_baseline_reap() {  # <tree>
         [[ "$wt" =~ -[0-9a-f]{12}$ ]] || continue
         exec {fd}>>"$wt.lock" 2>/dev/null || continue
         if flock -n "$fd" && [[ "/dev/fd/$fd" -ef "$wt.lock" ]]; then
-          git -C "$1" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"
+          _pp_wt_drop "$1" "$wt"
           rm -f "$wt.lock"
         fi
         exec {fd}>&-
       done || true
   fi
-  git -C "$1" worktree prune 2>/dev/null || true
 }
 _pp_baseline_cleanup() {  # <tree>
   [[ -n "$_PP_BASE_WT" ]] || return 0
-  git -C "$1" worktree remove --force "$_PP_BASE_WT" >/dev/null 2>&1 || rm -rf "$_PP_BASE_WT"
+  _pp_wt_drop "$1" "$_PP_BASE_WT"
   _PP_BASE_WT=""
   _pp_baseline_unlock
 }

@@ -83,6 +83,8 @@ _spl_land_train_libs() {
     # shellcheck source=/dev/null
     source "$d/${f%%:*}.func.sh" || { echo "FATAL LAND-TRAIN: cannot read $d/${f%%:*}.func.sh"; return 1; }
   done
+  # shellcheck source=../../../lib/bash/funcs/spl-wt-drop.func.sh
+  declare -F spl_wt_drop >/dev/null || source "$d/../../../lib/bash/funcs/spl-wt-drop.func.sh" || return 1
   _spl_land_queue_libs
 }
 
@@ -219,8 +221,7 @@ _spl_land_train_once() {
   LT_WT="$wt" LT_STATE="$state"
   declare -gA LT_GATED=()
   _spl_land_train_land "$remote" "$@" || rc=$?
-  git -C "$dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"
-  git -C "$dir" worktree prune >/dev/null 2>&1
+  spl_wt_drop "$dir" "$wt"
   return "$rc"
 }
 

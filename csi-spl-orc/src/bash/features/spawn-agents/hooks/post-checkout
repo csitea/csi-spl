@@ -60,7 +60,10 @@ done < <(git worktree list --porcelain 2>/dev/null)
 
 rel="${new#"$host"/}"
 cd "$host" || exit 1
-git worktree remove --force --force "$new" >/dev/null 2>&1 || { rm -rf -- "$new"; git worktree prune; }
+git worktree remove --force --force "$new" >/dev/null 2>&1 || {
+  # its own entry only, never a repo-wide prune (SPL-8365)
+  rm -rf -- "$new"; git worktree remove --force --force "$new" >/dev/null 2>&1
+}
 d="$(dirname "$new")"
 while [ "$d" != "$host" ] && rmdir -- "$d" 2>/dev/null; do d="$(dirname "$d")"; done
 cat >&2 <<EOF

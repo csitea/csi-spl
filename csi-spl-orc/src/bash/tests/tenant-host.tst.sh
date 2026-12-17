@@ -682,7 +682,12 @@ sed -e 's/mapped_tenants: \[t1\]/mapped_tenants: [t1, newt]/' -e 's/^      works
 cp "$G/wc/csi-spl-cnf/csi-spl/dev.env.yaml" "$T/edited.yaml"
 push() { SNIPPET='do_spl_cloud_cnf; spl_th_cnf_push "cnf(024): dev tenant hosts +newt"' in_orc REAL_PUSH=1 SPL_TH_PUSH_BACKOFF=0 APP_PATH="$G/wc" 2>&1; }
 wc_head=$(git -C "$G/wc" rev-parse HEAD)
+# SPL-8365: a live worktree under a folder this user cannot see
+mkdir "$G/fence"; git -C "$G/wc" worktree add -q --detach "$G/fence/live" HEAD; chmod 000 "$G/fence"
 out=$(push); rc=$?
+chmod 700 "$G/fence"
+git -C "$G/fence/live" rev-parse HEAD >/dev/null 2>&1 && pass "a live worktree behind a closed folder keeps its entry" || fail "the cnf push dropped the fenced worktree's entry"
+git -C "$G/wc" worktree remove --force "$G/fence/live" 2>/dev/null
 head_ae=$(git -C "$G/origin.git" log -1 --no-mailmap --format='%an|%ae|%ce')
 files=$(git -C "$G/origin.git" show --name-only --format= master)
 body=$(git -C "$G/origin.git" log -1 --format=%B master)

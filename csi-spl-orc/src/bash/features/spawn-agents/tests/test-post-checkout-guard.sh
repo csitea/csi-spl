@@ -13,6 +13,9 @@
 #   5. a sibling worktree outside every checkout -> allowed
 #   6. an ordinary checkout inside a worktree -> untouched (exit 0)
 #   7. a foreign post-checkout is never overwritten
+#   8. SPL-8365: the refusal drops the nested entry only, also when its .git file
+#      is gone: a live worktree behind a closed folder keeps its entry. And no
+#      tracked script runs a repo-wide prune (dry runs, docs and tests aside)
 set -uo pipefail
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_COMMON_DIR GIT_PREFIX 2>/dev/null || true
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -69,6 +72,23 @@ F="$ROOT/foreign"; git init -q "$F"; git -C "$F" commit -q --allow-empty -m x
 printf '#!/bin/sh\necho mine\n' >"$F/.git/hooks/post-checkout"
 bash "$INSTALL" "$F" >/dev/null 2>&1
 eq "7. a foreign post-checkout is left alone" mine "$(sh "$F/.git/hooks/post-checkout")"
+
+# 8. the hook run by hand in a nested tree whose .git file then vanishes: its
+#    own `worktree remove` fails, so the fallback runs
+mkdir "$ROOT/fence"; git -C "$MAIN" worktree add -q --detach "$ROOT/fence/live" HEAD >/dev/null 2>&1
+git -C "$MAIN" -c core.hooksPath=/dev/null worktree add -q --detach "$MAIN/nest" HEAD >/dev/null 2>&1
+mkdir "$ROOT/bin"; printf '#!/bin/sh\n[ "$1 $2" = "worktree remove" ] && rm -f "%s/nest/.git"\nexec "%s" "$@"\n' "$MAIN" "$(command -v git)" >"$ROOT/bin/git"
+chmod +x "$ROOT/bin/git"; chmod 000 "$ROOT/fence"
+( cd "$MAIN/nest" && PATH="$ROOT/bin:$PATH" bash "$HERE/../hooks/post-checkout" 0000 HEAD 1 ) >/dev/null 2>&1
+eq "8. a broken nested tree -> refused" 1 "$?"
+chmod 700 "$ROOT/fence"
+{ [ ! -e "$MAIN/nest" ] && ! git -C "$MAIN" worktree list | grep -F "$MAIN/nest" >/dev/null; } \
+  && pass "8. its folder and entry are gone" || fail "8. its folder and entry are gone" "$(git -C "$MAIN" worktree list)"
+git -C "$ROOT/fence/live" rev-parse HEAD >/dev/null 2>&1 && pass "8. the live worktree behind a closed folder keeps its entry" \
+  || fail "8. the live worktree behind a closed folder keeps its entry"
+TREE="$(cd "$HERE/../../../../../.." && pwd)"
+hits="$(git -C "$TREE" grep -nE 'worktree +prune' -- ':!csi-spl-doc' ':!*/tests/*' ':!*.md' 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#|prune +(-n|--dry-run)')"
+eq "8. no tracked script runs a repo-wide 'worktree prune'" "" "$hits"
 
 echo "-- test-post-checkout-guard.sh: $fails failed"
 [ "$fails" -eq 0 ]

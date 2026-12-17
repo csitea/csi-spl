@@ -25,6 +25,8 @@
 #      never forced
 #   7. S8: a second migration waits for the next train; fix / revert ranges
 #      ride first; LAND_TRAIN_MAX caps a train; a bad cnf value is FATAL
+#   8. SPL-8365: a train run keeps the entry of a live worktree under a folder
+#      it cannot see (a repo-wide prune dropped it) and removes its own scratch
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -229,6 +231,18 @@ printf 'env:\n  land_train:\n    max: zero\n' >"$T/bad.yaml"
 has "7. a bad cnf value is FATAL" "FATAL LAND-TRAIN: LAND_TRAIN_MAX (or cnf env.land_train.max) must be a positive integer" "$(train SPL_CNF="$T/bad.yaml")"
 printf 'env:\n  land_train:\n    max: 7\n    wait_s: 9\n' >"$T/ok.yaml"
 has "7. the cnf sets the knobs" "(max 7" "$(WK2="$(lanewt c-117)"; enqueue "$WK2" c-117 "$(commit "$WK2" q.txt q)"; train SPL_CNF="$T/ok.yaml" LAND_TRAIN_NOW=$(( $(date +%s) + 10 )))"
+
+# 8. a live worktree behind a closed folder (what another user's 0700 one looks like)
+mkdir "$T/fence"; git -C "$T/train" worktree add -q --detach "$T/fence/live" HEAD
+echo staged >"$T/fence/live/s.txt"; git -C "$T/fence/live" add s.txt
+WP="$(lanewt c-118)"; P1="$(commit "$WP" p.txt p)"; enqueue "$WP" c-118 "$P1"
+chmod 000 "$T/fence"
+out="$(train LAND_TRAIN_CMD=run DRY_RUN=0 LAND_TRAIN_NOW=$(( $(date +%s) + 301 )))"
+chmod 700 "$T/fence"
+has "8. the train lands beside a fenced worktree" "LANDED LAND-TRAIN: " "$out"
+got="$(git -C "$T/fence/live" status --porcelain 2>&1)"
+[[ "$got" == "A  s.txt" ]] && pass "8. the fenced live worktree keeps its entry and its staged file" || fail "8. the fenced worktree: $got"
+[[ "$(git -C "$T/train" worktree list | wc -l)" == 2 ]] && pass "8. the train's own scratch worktree is gone" || fail "8. left: $(git -C "$T/train" worktree list)"
 
 echo "spl-land-train: $fails failure(s)"
 [[ "$fails" == 0 ]]

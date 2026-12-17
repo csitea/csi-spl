@@ -194,7 +194,8 @@ _spl_pse_worktree() {
     git -C "$wt" checkout -q --force --detach refs/remotes/origin/master && git -C "$wt" clean -fdq ||
       { do_log "FATAL prompts-sys-export: cannot reset $wt to origin/master"; return 1; }
   else
-    git -C "$repo" worktree prune
+    # only this action's own stale entry, never a repo-wide prune (SPL-8365)
+    git -C "$repo" worktree remove -f -f "$wt" >/dev/null 2>&1 || true
     git -C "$repo" worktree add -q --detach "$wt" refs/remotes/origin/master ||
       { do_log "FATAL prompts-sys-export: cannot add worktree $wt"; return 1; }
   fi

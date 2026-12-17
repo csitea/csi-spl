@@ -10,11 +10,13 @@
 #   a. tree kills z (300 s cap), trunk z green in 276 s -> WARN, not counted
 #      failed, label TRUNK SLOW, verdict WARN-trunk-slow with tree>300s and
 #      trunk=276s/300s, logged NOT blocking, never "NEW failure"
-#   b. trunk z green in 100 s   -> FAIL (NEW), as before
+#   b. trunk z green in 100 s   -> FAIL INCONCLUSIVE, never TRUNK SLOW
+#      (SPL-8278; its cases: check-pre-push-timeout-inconclusive.tst.sh)
 #   c. trunk z green in 270 s (exactly 90%) -> FAIL: over 90% only
 #   d. tree kills z AND fails y, trunk green (z 290 s) -> FAIL: a real
 #      failure rides with the slow one
-#   e. tree kills z, trunk green but prints no time for z -> FAIL (no proof)
+#   e. tree kills z, trunk green but prints no time for z -> FAIL (no proof
+#      it is slow; INCONCLUSIVE since SPL-8278)
 #   f. tree kills y and z, both over 90% on trunk -> WARN, both named
 #   g. trunk kills z too -> WARN-pre-existing, as before
 #   h. no baseline tree -> FAIL (NEW), as before
@@ -81,8 +83,9 @@ has   "a. ... logged NOT blocking" "NOT blocking your push" "$out"
 hasnt "a. ... never 'a NEW failure'" "NEW failure" "$out"
 
 out="$(run "$(took z.tst.sh 100)good" "$(killed z.tst.sh 300)")"
-has   "b. trunk z 100 s of 300 -> FAIL (NEW), as before" "RESULT 1|FAIL|" "$out"
-has   "b. ... logged a NEW failure" "NEW failure" "$out"
+has   "b. trunk z 100 s of 300 -> FAIL, as before" "RESULT 1|FAIL|" "$out"
+has   "b. ... INCONCLUSIVE, not a NEW failure (SPL-8278)" "VERDICT iac INCONCLUSIVE" "$out"
+hasnt "b. ... never 'a NEW failure'" "NEW failure" "$out"
 hasnt "b. ... never TRUNK SLOW" "TRUNK SLOW" "$out"
 
 out="$(run "$(took z.tst.sh 270)good" "$(killed z.tst.sh 300)")"

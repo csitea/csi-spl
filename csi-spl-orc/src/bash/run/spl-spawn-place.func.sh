@@ -419,6 +419,8 @@ spl_spawn_place_tick() {  # HOLDER [home]
   fi
   rows="$all"
   [[ -z "$home" ]] || rows="$(spl_spawn_place_home_rows "$holder" "$all")"
+  SPAWN_PLACE_P1_EXEMPT=""
+  ! spl_spawn_q_p1_r "$all" || SPAWN_PLACE_P1_EXEMPT="$SPL_SPAWN_P1_EXEMPT"
   SPAWN_PLACE_BARRIER="$(spl_spawn_place_barrier "$all" "$(spl_spawn_place_prio_exempt)")"
   [[ -n "$home" ]] || spl_spawn_place_supply "$holder" "$rows"
   rows="$(spl_spawn_place_mark "$rows")"
@@ -550,7 +552,14 @@ spl_spawn_place_prio_jq() { printf '%s' 'def eprio: if (.class // "") == "ci" th
 # 2c. held($b): the barrier $b holds this row (priority 4 or 5 above $b;
 # priority 3 too while $b is 1, owner HUM-10 2026-12-17). One rule for the
 # barrier line, the review-seat alarm and the grace notice.
-spl_spawn_place_held_jq() { spl_spawn_place_prio_jq; printf '%s' ' def held($b): eprio as $p | ($p > 3 and $p > $b) or ($p == 3 and $b == 1);'; }
+# A priority 1 row's prerequisite (SPAWN_PLACE_P1_EXEMPT, the tick's
+# spl_spawn_q_p1_r, SPL-8310) is never held: it starts before that row.
+spl_spawn_place_held_jq() {
+  spl_spawn_place_prio_jq
+  # shellcheck disable=SC2086 # one ask id per word
+  printf ' def p1pre: %s; def held($b): eprio as $p | (.ask_id as $i | p1pre | index($i) | not) and (($p > 3 and $p > $b) or ($p == 3 and $b == 1));' \
+    "$(spl_spawn_place_json_ids ${SPAWN_PLACE_P1_EXEMPT:-})"
+}
 
 # 2c. THE PRIORITY BARRIER (spec 150 section 3.4.1, row B15b; owner HUM-10,
 # poll 42eb27c6 Q9 = B, msg 9b05df65; t1 45c362c9 msg 2823645a: "I can see

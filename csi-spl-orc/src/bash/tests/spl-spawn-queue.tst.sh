@@ -3654,6 +3654,25 @@ got="$(p1g '[{"ask_id":"8310c501","state":"acked","priority":1,"placement":"clau
   {"ask_id":"8310c502","state":"queued","priority":5,"placement":"claude:p1g-five"}]')"
 [[ "$got" == "8310c501" ]] &&
   pass "47i. W5: an acked, not yet placed priority 1 row holds the priority 5 row" || fail "47i. W5 acked: got '$got'"
+# 47j. R7 c-239 W3: the acked priority 1 row holds only for SPAWN_PLACE_LOCK_MIN after its last write
+# (RED on cb9d9a4fcf: held forever); written a minute ago it still holds
+P1J_NEW="$(date -u -d '-1 min' +%Y-%m-%dT%H:%M:%SZ)"; P1J_OLD="$(date -u -d '-31 min' +%Y-%m-%dT%H:%M:%SZ)"
+got="$(p1g '[{"ask_id":"8310c501","state":"acked","priority":1,"placement":"claude:p1g-hd","enqueued_at":"2026-12-17T10:00:00Z","acked_by":"c-003@sat","raised_at":"'"$P1J_OLD"'","updated_at":"'"$P1J_NEW"'"},
+  {"ask_id":"8310c502","state":"queued","priority":5,"placement":"claude:p1g-five"}]')"
+[[ "$got" == "8310c501" ]] && pass "47j. W3: an acked priority 1 row written 1 min ago still holds" || fail "47j. W3 fresh: got '$got'"
+got="$(p1g '[{"ask_id":"8310c501","state":"acked","priority":1,"placement":"claude:p1g-hd","enqueued_at":"2026-12-17T10:00:00Z","acked_by":"c-003@sat","raised_at":"'"$P1J_OLD"'","updated_at":"'"$P1J_OLD"'"},
+  {"ask_id":"8310c502","state":"queued","priority":5,"placement":"claude:p1g-five"}]')"
+[[ "$got" == "8310c501 8310c502" ]] &&
+  pass "47j. W3: an acked priority 1 row last written 31 min ago no longer holds the priority 5 row" || fail "47j. W3 stale: got '$got'"
+# 47k. R7 c-239 W2: the hub hold reason in its key form "held: waiting on <slug> (<KEY>): ..."
+# (RED on cb9d9a4fcf: the anchored regex read no target, the prerequisite held)
+got="$(p1g '[{"ask_id":"8310a801","state":"queued","priority":1,"placement":"claude:p1g-far","enqueued_at":"2026-12-17T10:00:00Z","hold_reason":"on sat: held: waiting on p1g-farpre (SPL-77): review/p1g-farpre not on origin/master"},
+  {"ask_id":"8310a802","state":"queued","priority":3,"placement":"claude:p1g-renamed","issue_key":"SPL-77"},
+  {"ask_id":"8310a803","state":"queued","priority":3,"placement":"claude:p1g-farpre"},
+  {"ask_id":"8310a804","state":"queued","priority":3,"placement":"claude:p1g-other"}]')"
+[[ "$got" == "8310a801 8310a802 8310a803" ]] &&
+  pass "47k. W2: a hold reason \"<slug> (<KEY>):\" behind a box prefix exempts the row of that slug and the row of that key" ||
+  fail "47k. W2 key form: got '$got'"
 rm -f "$T/briefs/p1g-two.md" "$T/briefs/p1g-k2.md" "$T/briefs/p1g-pre.md" "$T/briefs/p1g-hp.md"
 rm -f "$T/briefs/p1g-one.md" "$T/briefs/p1g-five.md"
 jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"

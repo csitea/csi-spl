@@ -319,13 +319,18 @@ box idle behind one 27-min push.
    passes only from the live dispatch lease holder on the pushing machine
    (a hand drain; checked first, so it releases even an entry with no
    readable `lane:` line, R7 c-231 N1), this box's land train while its
-   land slot claim is live, or the entry's own lane: the pusher is
+   land slot claim is running, or the entry's own lane: the pusher is
    `LAND_QUEUE_BY` (the train sets it to the holder it read before its
    gate), else `AGENT_ID` (R7 c-143 W1). The train names its live claim
    (`LAND_QUEUE_TRAIN`, the `land-train@<box tag>` claim in
    `refs/land-slot/*`), so it releases what it landed even when the lease
-   changed hands or went stale during its gate (R7 c-231 W1); once that
-   claim has ended, the old holder id releases nothing. So no lane removes
+   changed hands or went stale during its gate (R7 c-231 W1). Running is
+   not the claim's cap: the train never renews its claim and its gate may
+   outlive the cap (bisect, retries), so its claim counts as running from
+   its start until its `-done` or the train's own bound
+   (`LAND_TRAIN_CRON_TIMEOUT_S`, default 7200 s, + 600 s), whichever comes
+   first (R7 c-259 W1). Once that claim has ended, the old holder id
+   releases nothing. So no lane removes
    another's place in the line, by a delete or by a release; the `at:` time
    a release carries, which the prune's 24 h reads, is written only by
    those, who may release that entry anyway. A new entry must be above every number on the remote
@@ -336,7 +341,10 @@ box idle behind one 27-min push.
    only a long-released pair below the top, as the step would.
    **Limit:** every check is in the client's pre-push hook. `git push
    --no-verify`, or a pusher who sets another lane's `AGENT_ID` /
-   `LAND_QUEUE_BY`, or names the train's live claim in `LAND_QUEUE_TRAIN`, skips it; the hook stops mistakes and hand edits, not
+   `LAND_QUEUE_BY`, or names a running `land-train@<box tag>` claim in `LAND_QUEUE_TRAIN`
+   (no real train needed: `LAND_SLOT_CMD=claim
+   LAND_SLOT_AGENT=land-train@<box>` makes one, R7 c-259 N1; no more power
+   than a forged `AGENT_ID`), skips it; the hook stops mistakes and hand edits, not
    a lane that sets out to forge. No server-side rule on `refs/land-queue/*`
    is in place.
 3. The train worker (`do_spl_land_train`, on the lease holder's box, the

@@ -285,20 +285,38 @@ out="$(rel lane-c 000004 LAND_QUEUE_TRAIN="$TS" AGENT_ID=c-102)"
 has "8. RED: another lane with the train's slot number but no LT_HOLDER -> refused" "FATAL LAND-QUEUE: the release of 000004 was refused" "$out"
 out="$(rel lane-c 000004 LT_HOLDER=c-003)"
 has "8. W1: lease handed c-003 -> c-004 during the gate, the train releases 000004" "OK released land queue entry 000004 (landed-test)" "$out"
-grep -q "refs/land-queue/000004-done: released by the land train (c-003, land slot $TS live)" "$T/pplog/pre-push.log" && pass "8. the hook logged the train's release" || fail "8. no train release line in the hook log"
+grep -q "refs/land-queue/000004-done: released by the land train (c-003, land slot $TS running)" "$T/pplog/pre-push.log" && pass "8. the hook logged the train's release" || fail "8. no train release line in the hook log"
 lease c-003 200
 out="$(rel lane-c 000005 LT_HOLDER=c-003)"
 has "8. W1: lease 200 s old (stale) during the gate, the train releases 000005" "OK released land queue entry 000005 (landed-test)" "$out"
 lacks "8. show drops both landed entries" "queued" "$(q lane-a | grep -E 'land queue 00000[45]')"
-SNIPPET='cd "$WT" && _spl_land_slot_release "$WT" origin "$TS" train' in_orc WT="$T/lane-c" TS="$TS" SPOOL_ROOT="$SR" SPOOL_BOX_TAG="$BX" SPL_PREPUSH_LOG_DIR="$T/pplog" >/dev/null 2>&1
-EN="$(git -C "$T/lane-a" -c user.name=x -c user.email=x@x commit-tree "$(git -C "$T/lane-a" mktree </dev/null)" -m "land-queue 000006" -m "sha: $A8
+mkent() {  # <seq>: an entry with no lane line, pushed past the hook (scratch origin only)
+  local e; e="$(git -C "$T/lane-a" -c user.name=x -c user.email=x@x commit-tree "$(git -C "$T/lane-a" mktree </dev/null)" -m "land-queue $1" -m "sha: $A8
 at: 1")"
-git -C "$T/lane-a" push -q --no-verify origin "$EN:refs/land-queue/000006" 2>/dev/null
+  git -C "$T/lane-a" push -q --no-verify origin "$e:refs/land-queue/$1" 2>/dev/null
+}
+# R7 c-259 W1: the train's gate outlives its claim's cap (3600 s here); the
+# claim is still running (no -done, under the train's bound 7200 + 600 s)
+mkent 000006; mkent 000007; mkent 000008
+PAST=$(( $(date +%s) + 3700 )); OVER=$(( $(date +%s) + 7900 ))
 lease c-004
-out="$(rel lane-c 000006 LT_HOLDER=c-003)"
-has "8. the train's slot ended: its stale holder id releases nothing" "FATAL LAND-QUEUE: the release of 000006 was refused" "$out"
-out="$(rel lane-c 000006 AGENT_ID=c-004)"
-has "8. N1: the live holder releases 000006 (no lane line)" "OK released land queue entry 000006 (landed-test)" "$out"
+out="$(rel lane-c 000006 LT_HOLDER=c-003 LAND_SLOT_NOW="$PAST")"
+has "8. W1 r3: lease handed c-003 -> c-004, gate past the cap, the train releases 000006" "OK released land queue entry 000006 (landed-test)" "$out"
+lease c-003 400
+out="$(rel lane-c 000007 LT_HOLDER=c-003 LAND_SLOT_NOW="$PAST")"
+has "8. W1 r3: lease 400 s old, gate past the cap, the train releases 000007" "OK released land queue entry 000007 (landed-test)" "$out"
+lease c-004
+out="$(rel lane-c 000008 LT_HOLDER=c-003 LAND_SLOT_NOW="$OVER")"
+has "8. RED: past the train's own bound (7200 + 600 s) the claim no longer counts -> refused" "FATAL LAND-QUEUE: the release of 000008 was refused" "$out"
+SNIPPET='cd "$WT" && _spl_land_slot_release "$WT" origin "$TS" train' in_orc WT="$T/lane-c" TS="$TS" SPOOL_ROOT="$SR" SPOOL_BOX_TAG="$BX" SPL_PREPUSH_LOG_DIR="$T/pplog" >/dev/null 2>&1
+mkent 000009
+lease c-004
+out="$(rel lane-c 000009 LT_HOLDER=c-003)"
+has "8. the train's slot released (-done): its stale holder id releases nothing" "FATAL LAND-QUEUE: the release of 000009 was refused" "$out"
+out="$(rel lane-c 000009 LT_HOLDER=c-003 LAND_SLOT_NOW="$PAST")"
+has "8. the released claim, past its cap too: nothing" "FATAL LAND-QUEUE: the release of 000009 was refused" "$out"
+out="$(rel lane-c 000009 AGENT_ID=c-004)"
+has "8. N1: the live holder releases 000009 (no lane line)" "OK released land queue entry 000009 (landed-test)" "$out"
 
 echo "spl-land-queue: $fails failure(s)"
 [[ "$fails" == 0 ]]

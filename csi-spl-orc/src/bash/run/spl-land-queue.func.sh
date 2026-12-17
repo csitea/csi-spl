@@ -266,11 +266,12 @@ nonce: $$-$RANDOM$RANDOM")" || { echo "FATAL LAND-QUEUE: cannot make the entry c
 # The pusher the hook checks: the train's holder (LT_HOLDER), else AGENT_ID.
 # In the train (LT_HOLDER set) it also names the train's live land slot claim
 # (LAND_QUEUE_TRAIN): the lease may change hands or go stale during the gate,
-# and the train still releases what it landed (R7 c-231 W1).
+# and the train still releases what it landed (R7 c-231 W1), also past the
+# claim's cap (R7 c-259 W1, _spl_land_queue_train_claim).
 _spl_land_queue_release() {
   local obj tr="" by="${LAND_QUEUE_BY:-${LT_HOLDER:-${AGENT_ID:-}}}"
   [[ -n "${LT_HOLDER:-}" ]] && _spl_land_slot_fetch "$1" "$2" &&
-    tr="$(_spl_land_slot_mine "$1" "$(_spl_land_queue_train)" "$(_spl_land_slot_now)")"
+    tr="$(_spl_land_queue_train_claim "$1" "$(_spl_land_slot_now)")"
   obj="$(_spl_land_slot_commit "$1" "land-queue $3 done" "why: $4
 at: $(_spl_land_queue_now)
 nonce: $$-$RANDOM$RANDOM")" || { echo "FATAL LAND-QUEUE: cannot make the release of $3"; return 1; }
@@ -283,13 +284,36 @@ nonce: $$-$RANDOM$RANDOM")" || { echo "FATAL LAND-QUEUE: cannot make the release
 # _spl_land_queue_train - this box's land train as a land slot owner.
 _spl_land_queue_train() { _spl_land_slot_owner "land-train@$(spl_box_name)"; }
 
+# _spl_land_queue_train_max - how long a train may run, in seconds: the cron
+# row's timeout (LAND_TRAIN_CRON_TIMEOUT_S, default 7200) + 600, its own bound.
+_spl_land_queue_train_max() {
+  local t="${LAND_TRAIN_CRON_TIMEOUT_S:-7200}"
+  [[ "$t" =~ ^[1-9][0-9]{0,4}$ ]] || t=7200
+  echo $((t + 600))
+}
+
+# _spl_land_queue_train_claim <dir> <now> - the number of this box's land
+# train's running claim in the fetched refs/land-slot/*: started, not released
+# (no -done) and started under _spl_land_queue_train_max ago. Not the claim's
+# cap: the train does not renew its claim, and its gate may outlive the cap
+# (bisect, up to 3 retries); it releases its claim only when it ends, after
+# its land queue releases (R7 c-259 W1).
+_spl_land_queue_train_claim() {
+  local rows; rows="$(_spl_land_slot_rows "$1")"
+  [[ -n "$rows" ]] || return 0
+  awk -v now="$2" -v me="$(_spl_land_queue_train)" -v max="$(_spl_land_queue_train_max)" '
+    NR == FNR { open[$1] = ($5 == "-"); next }
+    $4 == me && open[$1] && $2 <= now && now - $2 < max { s = $1 } END { if (s) print s }' \
+    <(echo "$rows") <(echo "$rows" | _spl_land_slot_schedule "$2")
+}
+
 # _spl_land_queue_train_live <dir> <remote> <slot seq> - 0 when that land slot
-# claim on the remote is live (not ended) and this box's land train owns it.
+# claim on the remote is this box's land train's running claim
+# (_spl_land_queue_train_claim): past its cap too, never after its release.
 _spl_land_queue_train_live() {
   [[ "$3" =~ ^[0-9]{6}$ ]] || return 1
   _spl_land_slot_fetch "$1" "$2" || return 1
-  _spl_land_slot_rows "$1" | _spl_land_slot_schedule "$(_spl_land_slot_now)" |
-    awk -v s="$3" -v me="$(_spl_land_queue_train)" '$1 == s && $4 == me && $5 != "ended" { f = 1 } END { exit !f }'
+  [[ "$(_spl_land_queue_train_claim "$1" "$(_spl_land_slot_now)")" == "$3" ]]
 }
 
 # _spl_land_queue_here - 0 and the holder's bare id when the live dispatch
@@ -381,7 +405,7 @@ _spl_land_queue_hook_prune() {
 # _spl_land_queue_hook_release <dir> <remote> <seq> <ls-remote lines> - a
 # release of entry <seq> passes only from the live holder on this machine (a
 # hand drain), this box's land train while its land slot claim
-# (LAND_QUEUE_TRAIN) is live (it landed the entry; the lease may have moved or
+# (LAND_QUEUE_TRAIN) is running (it landed the entry; the lease may have moved or
 # gone stale meanwhile, R7 c-231 W1), or the entry's own lane: the pusher is
 # LAND_QUEUE_BY, else AGENT_ID. So no lane takes another's place out of the
 # line (R7 c-143 W1). The holder goes first: it releases even an entry with
@@ -391,7 +415,7 @@ _spl_land_queue_hook_release() {
   [[ "$by" =~ ^[a-z]-[0-9]{3}$ ]] || { echo "no pusher id (AGENT_ID, got '$by'): only the entry's lane or the live holder releases it"; return 1; }
   h="$(_spl_land_queue_here 2>/dev/null)" && [[ "$by" == "$h" ]] && { echo "released by the live holder $by"; return 0; }
   [[ -n "${LAND_QUEUE_TRAIN:-}" ]] && _spl_land_queue_train_live "$1" "$2" "$LAND_QUEUE_TRAIN" &&
-    { echo "released by the land train ($by, land slot $LAND_QUEUE_TRAIN live)"; return 0; }
+    { echo "released by the land train ($by, land slot $LAND_QUEUE_TRAIN running)"; return 0; }
   e="$(awk -v r="refs/land-queue/$3" '$2 == r { print $1; exit }' <<<"$4")"
   lane="$(_spl_land_queue_field "$1" "$e" lane)"
   [[ -n "$lane" ]] || { echo "the remote's entry $3 cannot be read here (fetch refs/land-queue/* first)"; return 1; }

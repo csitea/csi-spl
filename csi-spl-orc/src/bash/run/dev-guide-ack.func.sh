@@ -14,6 +14,10 @@
 #   lane branch's agent id, else $USER
 # @param DEV_GUIDE_ACK_FILE (optional) - the store, default
 #   ${XDG_STATE_HOME:-$HOME/.local/state}/csi-spl/dev-guide-ack.tsv
+# @param DEV_GUIDE_ACK_BOX_FILE (optional) - the box store an agent id's ack
+#   also goes to, so it counts whichever box user pushes (SPL-8469), default
+#   ${SPOOL_ROOT:-/var/spool-hub}/dev-guide-ack.tsv; none when only
+#   DEV_GUIDE_ACK_FILE is given
 # @example ./run -a do_dev_guide_ack
 # @example AGENT_ID=c-123 DEV_GUIDE_ACK=yes ./run -a do_dev_guide_ack
 #------------------------------------------------------------------------------

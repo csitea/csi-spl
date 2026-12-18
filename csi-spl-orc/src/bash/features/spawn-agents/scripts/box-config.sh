@@ -31,7 +31,7 @@ for kv in "$@"; do
   case "$kv" in *=*) ;; *) echo "box-config: '$kv' is not KEY=VALUE" >&2; exit 2 ;; esac
   case " $SPOOL_BOX_ENV_KEYS " in *" $k "*) ;; *) echo "box-config: unknown key '$k' (one of: $SPOOL_BOX_ENV_KEYS)" >&2; exit 2 ;; esac
   case "$v" in *[[:space:]\'\"\$\`]*) echo "box-config: '$k' value must be one plain word" >&2; exit 2 ;; esac
-  if [ "$k" = SPOOL_AGENT_USER ] && [ -n "$v" ] && ! getent passwd "$v" >/dev/null; then
+  if { [ "$k" = SPOOL_AGENT_USER ] || [ "$k" = SPOOL_GIT_USER ]; } && [ -n "$v" ] && ! getent passwd "$v" >/dev/null; then
     echo "box-config: no such user '$v'" >&2; exit 2
   fi
   # specs/058: a machine's own desk box id and agent-id band (the band is

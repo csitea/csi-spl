@@ -9,6 +9,15 @@
 # written by `cd csi-spl-orc && ./run -a do_dev_guide_ack` and read by the
 # pre-push hook (dga_check) of the user that pushes.
 #
+#   box store  a seat's ack (who is an agent id) is also written to the box
+#              store $DEV_GUIDE_ACK_BOX_FILE, default
+#              ${SPOOL_ROOT:-/var/spool-hub}/dev-guide-ack.tsv (group
+#              spool-agents), and read from it: one ack counts for the seat
+#              whichever OS user of the box pushes (SPL-8469; on a box where
+#              only the agent user holds the push credential the ack and the
+#              push ran as different users). An explicit DEV_GUIDE_ACK_FILE
+#              alone pins that one store. A $USER ack stays per user.
+#
 #   who        AGENT_ID > SPOOL_AGENT_ID > the agent id a lane branch starts
 #              with (c-736-dev-guide-ack -> c-736) > $USER
 #   material   an ack is for ONE blob sha of the guide: any change to its blob
@@ -25,6 +34,15 @@ DGA_CUTOFF_DEFAULT="2026-10-11T00:00:00Z"
 
 dga_store() { printf '%s\n' "${DEV_GUIDE_ACK_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/csi-spl/dev-guide-ack.tsv}"; }
 
+# The box store; empty when an explicit DEV_GUIDE_ACK_FILE pins one store.
+dga_box_store() {
+  if [ -n "${DEV_GUIDE_ACK_BOX_FILE:-}" ]; then printf '%s\n' "$DEV_GUIDE_ACK_BOX_FILE"
+  elif [ -z "${DEV_GUIDE_ACK_FILE:-}" ]; then printf '%s\n' "${SPOOL_ROOT:-/var/spool-hub}/dev-guide-ack.tsv"
+  fi
+}
+
+dga_is_seat() { [[ "$1" =~ ^([acgmq]-[0-9]{3}|(CLE|GRK|AGY|QWN)-[0-9]+)$ ]]; }
+
 dga_who() {  # <top>
   local b
   [ -n "${AGENT_ID:-}" ] && { printf '%s\n' "$AGENT_ID"; return 0; }
@@ -39,14 +57,26 @@ dga_who() {  # <top>
 # The guide blob HEAD carries (what a push ships); empty when there is none.
 dga_head_sha() { git -C "$1" rev-parse -q --verify "HEAD:$DGA_GUIDE_REL" 2>/dev/null || true; }
 
-dga_has_ack() {  # <who> <sha>
-  local f; f="$(dga_store)"
-  [ -r "$f" ] && awk -F'\t' -v w="$1" -v s="$2" '$2 == w && $3 == s { found = 1 } END { exit !found }' "$f"
+_dga_in() {  # <file> <who> <sha>
+  [ -r "$1" ] && awk -F'\t' -v w="$2" -v s="$3" '$2 == w && $3 == s { found = 1 } END { exit !found }' "$1"
 }
 
+dga_has_ack() {  # <who> <sha>
+  _dga_in "$(dga_store)" "$1" "$2" && return 0
+  dga_is_seat "$1" && _dga_in "$(dga_box_store)" "$1" "$2"
+}
+
+# The per-user line must land; the box line is best effort (a box without a
+# writable spool root keeps today's per-user ack), group-writable for the
+# other box user.
 dga_record() {  # <who> <sha>
-  local f; f="$(dga_store)"
-  mkdir -p "${f%/*}" && printf '%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$1" "$2" >>"$f"
+  local f b line; f="$(dga_store)" b="$(dga_box_store)"
+  line="$(printf '%s\t%s\t%s' "$(date -u +%FT%TZ)" "$1" "$2")"
+  mkdir -p "${f%/*}" && printf '%s\n' "$line" >>"$f" || return 1
+  if dga_is_seat "$1" && [ -n "$b" ] && [ -d "${b%/*}" ] && ! _dga_in "$b" "$1" "$2"; then
+    ( umask 002; printf '%s\n' "$line" >>"$b" ) 2>/dev/null || true
+  fi
+  return 0
 }
 
 # When the work tree was created: the birth of its git dir, else (no birth
@@ -86,6 +116,6 @@ dga_check() {  # <top>
   if dga_has_ack "$who" "$sha"; then DGA_WHY="acked by $who (${sha:0:9})"; return 0; fi
   if dga_grandfathered "$top" "$sha"; then DGA_WHY="grandfathered tree, guide unchanged since the cutoff"; return 0; fi
   DGA_WHY="no ack by $who for developer guide ${sha:0:9}"
-  echo "pre-push: REFUSED -- $who has not confirmed reading the developer guide (blob ${sha:0:9}). Read $DGA_GUIDE_REL, then, as the user that pushes ($(id -un 2>/dev/null)): cd $top/csi-spl-orc && AGENT_ID=$who DEV_GUIDE_ACK=yes ./run -a do_dev_guide_ack" >&2
+  echo "pre-push: REFUSED -- $who has not confirmed reading the developer guide (blob ${sha:0:9}). Read $DGA_GUIDE_REL, then, as $(id -un 2>/dev/null) or, for an agent id, any user of this box: cd $top/csi-spl-orc && AGENT_ID=$who DEV_GUIDE_ACK=yes ./run -a do_dev_guide_ack" >&2
   return 1
 }

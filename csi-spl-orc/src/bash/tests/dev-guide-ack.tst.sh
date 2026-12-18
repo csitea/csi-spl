@@ -81,4 +81,28 @@ chk DEV_GUIDE_ACK_CUTOFF=2020-01-01T00:00:00Z AGENT_ID=c-999; eq "6. no guide in
 eq "7. default store" "$T/h/.local/state/csi-spl/dev-guide-ack.tsv" \
   "$(env -u DEV_GUIDE_ACK_FILE -u XDG_STATE_HOME HOME="$T/h" bash -c '. "$1/src/bash/features/spawn-agents/lib/dev-guide-ack.inc.sh"; dga_store' _ "$PROJ_ROOT")"
 
+# 8. a deb-shaped box (SPL-8469): the seat acks as one OS user (HOME h1) and
+#    pushes as the other (HOME h2). Their per-user stores do not see each
+#    other; the box store under the spool root does, so try 1 passes. An
+#    empty variable counts as unset, as in the lib.
+git -C "$R" reset -q --hard HEAD~1
+B="$T/box/dev-guide-ack.tsv"; mkdir -p "$T/box" "$T/h1" "$T/h2"
+as() {  # HOME [env...] -> do_dev_guide_ack as that OS user, no per-user override
+  local h="$1"; shift
+  act DEV_GUIDE_ACK_FILE= XDG_STATE_HOME= HOME="$h" DEV_GUIDE_ACK_BOX_FILE="$B" DEV_GUIDE_ACK=yes "$@"
+}
+deb() { chk DEV_GUIDE_ACK_FILE= XDG_STATE_HOME= DEV_GUIDE_ACK_CUTOFF=2020-01-01T00:00:00Z "$@"; }
+as "$T/h1"; eq "8. the seat acks as the first user" 0 "$?"
+deb HOME="$T/h2" DEV_GUIDE_ACK_BOX_FILE="$B"; eq "8. ... the push as the second user passes on try 1" 0 "$?"
+grep -q "acked by c-901" "$T/why" && pass "8. ... acked by the seat" || fail "8. ... acked by the seat: $(cat "$T/why")"
+deb HOME="$T/h2" DEV_GUIDE_ACK_BOX_FILE="$B" AGENT_ID=c-902; eq "8. red control: another seat's ack does not count" 1 "$?"
+deb HOME="$T/h2" DEV_GUIDE_ACK_BOX_FILE= SPOOL_ROOT="$T/nobox"; eq "8. red control: no box store, the second user is refused" 1 "$?"
+git -C "$R" switch -q -c topic-no-id
+as "$T/h1" USER=dev1; eq "8. a \$USER ack" 0 "$?"
+eq "8. ... stays in its user's store, never the box store" "c-901" "$(cut -f2 "$B" | sort -u | tr '\n' ' ' | sed 's/ $//')"
+git -C "$R" switch -q c-901-some-lane
+box() { env -u DEV_GUIDE_ACK_BOX_FILE "$@" bash -c '. "$1/src/bash/features/spawn-agents/lib/dev-guide-ack.inc.sh"; dga_box_store' _ "$PROJ_ROOT" 2>/dev/null; }
+eq "8. an explicit DEV_GUIDE_ACK_FILE pins that one store" "" "$(box DEV_GUIDE_ACK_FILE=/x)"
+eq "8. the box store lives in the spool root" "$T/sr/dev-guide-ack.tsv" "$(box -u DEV_GUIDE_ACK_FILE SPOOL_ROOT="$T/sr")"
+
 (( fails == 0 )) && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

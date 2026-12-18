@@ -49,4 +49,20 @@ for k in claude grok agy qwen mistral; do
   has "$k: control renders a seed" "Your spool agent id is ${id}" "$c"
   hasnt "$k: control (no DEV_GUIDE): step 0 is missing -> FAIL" "STEP 0" "$c"
 done
+
+# A deb-shaped box (SPL-8469): only the agent user holds the push credential,
+# so box.env names it SPOOL_GIT_USER. Step 0, the review-ready, the push and
+# the ff-merge name that user; the lease show stays the box user's. The box
+# above (no key) is the control: it keeps the box user.
+has "no SPOOL_GIT_USER: the push names the box user" "sudo -u ${SPOOL_BOX_USER} env AGENT_ID=c-079 " "$(cat "$T_TMP/plan-claude-repo/prompt.txt")"
+echo "SPOOL_GIT_USER=git-user-x" >"$SPOOL_ROOT/box.env"
+s="$(seed "$T_SCRIPTS" claude c-079 "$T_TMP/repo" "$T_TMP/plan-deb")"
+has "deb: all git as the git user" "all git as 'sudo -u git-user-x'" "$s"
+has "deb: step 0 acks as the git user" "sudo -u git-user-x env AGENT_ID=c-079 DEV_GUIDE_ACK=yes ./run -a do_dev_guide_ack" "$s"
+has "deb: the review-ready runs as the git user" "sudo -u git-user-x env AGENT_ID=c-079 ./run -a do_spl_review_ready" "$s"
+has "deb: the push runs as the git user" "sudo -u git-user-x env AGENT_ID=c-079 " "$s"
+has "deb: the ff-merge runs as the git user" "sudo -u git-user-x git -C " "$s"
+hasnt "deb: no AGENT_ID command left on the box user" "sudo -u ${SPOOL_BOX_USER} env AGENT_ID=c-079 " "$s"
+has "deb: the lease show stays the box user's" "sudo -u ${SPOOL_BOX_USER} env SPOOL_ROOT=" "$s"
+rm -f "$SPOOL_ROOT/box.env"
 t_done

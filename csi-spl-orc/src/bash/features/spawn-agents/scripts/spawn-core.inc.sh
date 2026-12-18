@@ -560,6 +560,18 @@ _spawn_lane_issue_topic() {
         // ([$r[].topic] | unique | if length == 1 then .[0] else empty end) // empty' 2>/dev/null
 }
 
+# The box's git user (box.env SPOOL_GIT_USER, SPL-8469): on a box where only
+# the agent user holds the push credential, the git, ack, review-ready, push
+# and ff-merge commands of _spawn_seed_blocks name that user; the first push
+# no longer fails as the box user. Unset, the text names the box user as
+# before. Guard: tests/test-seed-dev-guide.sh.
+_spawn_seed_git_user() {
+  [ -n "${SPOOL_GIT_USER:-}" ] && [ "$SPOOL_GIT_USER" != "$SPOOL_BOX_USER" ] || return 0
+  INTEGRATION="${INTEGRATION//"sudo -u ${SPOOL_BOX_USER}"/"sudo -u ${SPOOL_GIT_USER}"}"
+  DEV_GUIDE="${DEV_GUIDE//"sudo -u ${SPOOL_BOX_USER}"/"sudo -u ${SPOOL_GIT_USER}"}"
+  DEPLOY_GATE="${DEPLOY_GATE//"sudo -u ${SPOOL_BOX_USER}"/"sudo -u ${SPOOL_GIT_USER}"}"
+}
+
 # SCOPE INTEGRATION SPOOL_PROTO — the seed-prompt blocks every kind receives.
 _spawn_seed_blocks() {
 SCOPE=""; INTEGRATION=""; DEPLOY_GATE=""; DEV_GUIDE=""
@@ -951,6 +963,7 @@ spawn_init_dirs() {
   _spawn_worktree
   _spawn_lane_put
   _spawn_seed_blocks
+  _spawn_seed_git_user
   _spawn_channel_rules
 
   PROMPT=""

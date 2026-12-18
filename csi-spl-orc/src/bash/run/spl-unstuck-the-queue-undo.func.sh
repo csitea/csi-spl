@@ -35,7 +35,7 @@ do_spl_unstuck_the_queue_undo() {
   [[ -n "$row" ]] || { do_log "FATAL $run is no open run of $ENV in $dir/ledger.tsv (unknown, closed or undone): refused"; return 1; }
   later="$(_spl_unstuck_open "$dir" | awk -F'\t' -v t="$(cut -f5 <<<"$row")" '$5 > t { print $1 }' | paste -sd' ')"
   [[ -z "$later" ]] || { do_log "FATAL a later run is still open on $ENV: $later - undo it first (newest first): refused"; return 1; }
-  local bk; bk="$(cut -f6 <<<"$row")"
+  local bk f; bk="$(cut -f6 <<<"$row")"
   for f in topic_priorities issues fleet_asks; do
     [[ -s "$bk/$f.before.csv" ]] || { do_log "FATAL the backup $bk/$f.before.csv is missing: refused, nothing changed"; return 1; }
   done

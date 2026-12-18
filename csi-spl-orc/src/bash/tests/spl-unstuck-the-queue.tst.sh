@@ -139,6 +139,7 @@ ask a2 queued NULL "$T1" "" OP-1 ""
 ask a3 queued 1 "" claude:a3 OP-7 ""
 ask a4 queued 2 "" claude:a4 OP-2 ""
 ask a5 queued 5 "" claude:a5 OP-5 ""
+ask a6 queued 5 "$T2" claude:a6 OP-5 ""
 ask c1 queued NULL "$TK" claude:c1 OP-10 ""
 lane() { # <agent> <box> <state> <issue> <topic>
   psql_owner -c "INSERT INTO fleet_lanes (tenant_id, fleet, agent_id, agent_box, topic, state, writer_box, issue_key)
@@ -153,6 +154,10 @@ snap() { psql_owner -c "SELECT md5(string_agg(x, '|' ORDER BY x)) FROM (
 iprio() { psql_owner -c "SELECT priority FROM issues i JOIN issue_counters c USING (tenant_id) WHERE c.prefix || '-' || i.number = '$1'"; }
 tprio() { psql_owner -c "SELECT priority FROM topic_priorities WHERE task_id = '$1'"; }
 aprio() { psql_owner -c "SELECT coalesce(priority::text, '-') FROM fleet_asks WHERE ask_id = '$(aid "$1")'"; }
+# The rank the hub reads (store askFillPriorities): own vs discussion, newer write wins, own wins a tie.
+aeff() { psql_owner -c "SELECT CASE WHEN a.priority BETWEEN 1 AND 5 AND (tp.priority IS NULL OR tp.set_at <= a.priority_at)
+  THEN a.priority ELSE coalesce(tp.priority, 3) END FROM fleet_asks a LEFT JOIN topic_priorities tp
+  ON tp.tenant_id = a.tenant_id AND tp.task_id = a.discussion WHERE a.ask_id = '$(aid "$1")'"; }
 S0="$(snap)"
 
 # --- refusals in the SQL -------------------------------------------------------
@@ -213,10 +218,12 @@ p1="$(psql_owner -c "SELECT string_agg(c.prefix || '-' || i.number, ' ' ORDER BY
 [[ "$p1" == "OP-10 OP-11" ]] && pass "UNSTUCK_ISSUE is the only open priority-1 issue (role seat OP-11 aside)" || fail "open p1: $p1"
 got="a1=$(aprio a1) a2=$(aprio a2) a3=$(aprio a3) a4=$(aprio a4) a5=$(aprio a5) c1=$(aprio c1)"
 [[ "$got" == "a1=2 a2=2 a3=2 a4=3 a5=5 c1=1" ]] && pass "queue rows: unstartable -> 2, own-ranked n+1, 5 stays, the key's row own 1" || fail "asks: $got"
+got="$(aprio a6)/$(aeff a6)"
+[[ "$got" == "5/5" ]] && pass "an own-5 row whose discussion shifts stays ranked 5 (restamped, R7 W1)" || fail "own-5 row with a shifted discussion: own/rank $got (want 5/5)"
 wr="$(psql_owner -c "SELECT (SELECT count(*) FROM fleet_asks WHERE priority_by = '$MSG unstuck-the-queue') || ' '
   || (SELECT count(*) FROM topic_priorities WHERE set_by = '$MSG unstuck-the-queue') || ' '
   || (SELECT count(*) FROM issues WHERE updated_by = '$MSG unstuck-the-queue')")"
-[[ "$wr" == "5 5 8" ]] && pass "every write records the owner msg id as its writer (5 queue rows, 5 topics, 8 issues)" || fail "writers: $wr"
+[[ "$wr" == "6 5 8" ]] && pass "every write records the owner msg id as its writer (6 queue rows, 5 topics, 8 issues)" || fail "writers: $wr"
 # PRIO-01 first (SPL-8310) over the hub's own list of the queue after the run.
 list="$(psql_owner -c "SELECT json_agg(json_build_object('ask_id', a.ask_id, 'state', a.state, 'priority',
   CASE WHEN a.priority BETWEEN 1 AND 5 AND (tp.priority IS NULL OR tp.set_at <= a.priority_at) THEN a.priority ELSE coalesce(tp.priority, 3) END))
@@ -225,7 +232,7 @@ held="$(env PROJ_PATH="$PROJ_ROOT" ROWS="$list" bash -c 'do_log() { :; }; source
   spl_spawn_q_p1_pre() { SPL_SPAWN_P1_EXEMPT=""; }
   spl_spawn_q_p1_r "$ROWS" >/dev/null; ahead="$REPLY"
   for r in $(jq -c ".[]" <<<"$ROWS"); do REPLY="$ahead"; spl_spawn_q_p1_holds "$r" && jq -r .ask_id <<<"$r"; done | cut -c1-2 | sort | paste -sd" "')"
-[[ "$held" == "a1 a2 a3 a4 a5" ]] && pass "PRIO-01 first holds every row at priority 2 or lower; the key's row c1 places" || fail "p1 hold: '$held'"
+[[ "$held" == "a1 a2 a3 a4 a5 a6" ]] && pass "PRIO-01 first holds every row at priority 2 or lower; the key's row c1 places" || fail "p1 hold: '$held'"
 for f in topic_priorities issues fleet_asks; do [[ -s "$T/bk/$RUN/$f.before.csv" ]] || fail "no backup $f"; done
 grep -q ",$T1,1,HUM-10," "$T/bk/$RUN/topic_priorities.before.csv" && pass "the backup CSVs hold the values before the run" || fail "backup content"
 grep -q "undo (owner's order only, refused while a later run is open): ENV=dev UNSTUCK_RUN=$RUN" "$T/out" && pass "the run prints the exact undo" || fail "no undo line"

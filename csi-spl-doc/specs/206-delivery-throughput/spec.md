@@ -56,7 +56,7 @@ Numbering: `ls csi-spl-doc/specs` on that tree ends at `205-qto-doc-versions`;
 | F7 | SPL-7816 | R15, R16 | Each instruction to an agent becomes one line in its issue, and each lane ends with one post the owner can keep or overrule. |
 | F10 | SPL-8315 | section 2.10 | Share the box, not the slots: each gate part runs in its own cgroup with a % of the CPU, RAM and IO, behind a cnf switch; pilot on one box for a day, the other box the control (owner HUM-10, poll 5594693f answer A). |
 | F11 | SPL-8330 | R18, R19 | Keep pre-push hooks sub-second (fast formatting and secret scanning only; heavier static analysis to parallel CI jobs) and use remote build/test caching across CI runners and agent sandboxes (owner HUM-10, t1 e0b0eb5c, msg 13c20a0f; poll cdf9f3a8 answer 0904e8be). |
-| F14 | SPL-8403 | section 2.14 | Unstuck the queue: one named operation demotes the priority-1 rows that cannot start, shifts every open priority n+1, pins the one fleet blocker to 1 and tells every live lane (owner HUM-10, 2026-12-18 ~10:0xZ). |
+| F14 | SPL-8403 | section 2.14 | Unstuck the queue: one named operation demotes the priority-1 rows that cannot start, shifts every open priority n+1, pins the one fleet blocker to 1 and tells every live and paused lane (owner HUM-10, 2026-12-18 ~10:0xZ). |
 | F12 | SPL-8329 | section 2.12 | Standing reviewer seats (one per box) keep their lanes' re-reviews, and a change on the high-risk paths gets two parallel reviewers; two cnf switches (owner HUM-10, poll 66cf1766 answer A). |
 | F13 | SPL-8310 | section 2.13 | PRIO-01 first, and alone: while a priority 1 row of the fleet is not started, no row below priority 1 is placed or claimed by hand; its `After:` prerequisites stay in line (owner HUM-10, 2026-12-17 ~11:5xZ). |
 
@@ -1161,13 +1161,14 @@ rinse and repeat with this up to 3 times".
   discussion, or that name no brief, get own priority 2), B shift (n+1 on
   every set topic below 5 that is not archived, on every open issue once,
   trigger-moved ones included, and on every queue row ranked by its own
-  priority; 5 stays 5, 0 stays 0), C pin (the key, the topics it links and
+  priority; 5 stays 5, 0 stays 0, and a row at own 5 whose discussion
+  the run writes is restamped so it keeps ranking 5), C pin (the key, the topics it links and
   its queue rows to 1; refused, named, when a pinned topic would put another
   open issue, lane or queue row at 1), then a read-back: the key is the only
   open priority 1 issue of the instance and its rows the only priority 1
   rows, or nothing commits. Role seats (001-003) are never written for their
   own sake. Backups (CSV) go to `/var/tmp/<run id>/` first. After the
-  COMMIT, D tell: one spool note per live lane agent (any box, role seats
+  COMMIT, D tell: one spool note per live or paused lane agent (any box, role seats
   FYI), the dispatch lease holder and the orch, task
   `dispatch-unstuck-<KEY>`; the same inputs again resend only the failed
   ones. Ledger `<spool root>/dispatch/unstuck/ledger.tsv`: at most 3 open

@@ -57,6 +57,9 @@
 # @description      bug, owner bypass feature) is taken as it is;
 # @description      then a review seat queued on the owner's review-seat GO
 # @description      (SPL-3349: in the local bypass log, any class);
+# @description      then a lander (SPL-8441: a -land slug whose brief has an
+# @description      `R7 PASS` or `Reviewed-Head:` line), whatever its
+# @description      discussion's priority (spl_spawn_place_lander);
 # @description      otherwise the queued row of the class furthest under its band
 # @description      of the live lanes (do_spl_spawn_share) is taken, a class over
 # @description      its band only when no other class waits; ties refactor > bug
@@ -849,7 +852,7 @@ spl_spawn_place_dispatch() {
 # or flagged or dragged
 # (a rank_by, spec 153 3.22.8), a blocker (its brief's `Blocker: <why>`,
 # _k, SPL-7709: "it gets prioritized") next, a review seat on the owner's
-# review-seat GO next, or HEAD when the share cannot be read (the hub's order holds). The hub
+# review-seat GO next, a lander of a PASSed review next (SPL-8441), or HEAD when the share cannot be read (the hub's order holds). The hub
 # orders by priority first, so a ci row on an unset discussion sits behind
 # every priority 1 or 2 row. The share goes to jq as a file, never argv: its
 # bypass list is over one argument's 128 KiB (171 KB on sat 2026-10-29,
@@ -883,6 +886,11 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
   pick="$(spl_spawn_place_seat "$2")"
   if [[ -n "$pick" ]]; then
     do_log "INFO review-seat pick: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "") \(.placement), queue position \(.position))"' <<<"$pick") on owner GO ${SPL_SPAWN_REVIEW_SEAT_GO:0:8}, ahead of the bands" >&2
+    printf '%s' "$pick"; return 0
+  fi
+  pick="$(spl_spawn_place_lander "$2")"
+  if [[ -n "$pick" ]]; then
+    do_log "INFO lander pick: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "") \(.placement), priority \(.priority // 3), queue position \(.position))"' <<<"$pick") lands a PASSed review: in the review-seat band, ahead of new lanes (SPL-8441)" >&2
     printf '%s' "$pick"; return 0
   fi
   spl_spawn_place_band_tier "$1" && return 0
@@ -966,6 +974,28 @@ spl_spawn_place_seats() {  # ROWS
   while IFS= read -r r; do
     if spl_spawn_place_seat_slug "$(jq -r '.placement // ""' <<<"$r")"; then printf '%s\n' "$r"; fi
   done < <(jq -c '.[]' <<<"$rows") | jq -s -c '.'
+}
+
+# 3b. The first lander of ROWS by position, nothing when none (SPL-8441;
+# owner 2026-12-18, relayed c-001@deb 90c8c4cf: "a REVIEWER's PASS is
+# landed; review seats and takeover lanes go AHEAD of every new lane"). A
+# lander is a queued row the placer can launch whose slug ends in -land and
+# whose brief names the PASSed review: a line with `R7 PASS` or a
+# `Reviewed-Head:` line. The hub ranks it by its discussion's priority (a
+# set discussion is never overwritten), so before it sat at priority 3
+# behind ~45 new rows; it now goes with the review seats, after them. Any
+# other row, a -land slug without that line included, is not one.
+spl_spawn_place_lander() {  # ROWS
+  local id slug
+  while IFS=$'\t' read -r id slug; do
+    spl_spawn_place_brief_r "$slug"
+    [[ -n "$REPLY" ]] || continue
+    grep -qE '\bR7 PASS\b|^Reviewed-Head:' "$REPLY" 2>/dev/null || continue
+    jq -c --arg i "$id" '[.[] | select(.ask_id == $i)] | .[0] // empty' <<<"$1"
+    return 0
+  done < <(jq -r '[.[] | select(.state == "queued" and ._l != false and ((.placement // "") | sub("^[^:]*:"; "") | test("-land$")))]
+    | sort_by(.position) | .[] | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))"' <<<"$1" 2>/dev/null)
+  return 0
 }
 
 # 2a. May this logged seat pass the weekly hold? Its first "# " heading says review,

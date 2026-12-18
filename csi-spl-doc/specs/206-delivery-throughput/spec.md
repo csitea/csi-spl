@@ -1199,6 +1199,12 @@ rinse and repeat with this up to 3 times".
   DRY_RUN=0 ./run -a do_spl_unstuck_the_queue_undo` restores the rows that
   still carry the run's writer from its backup; refused while a later run
   is open (newest first).
+- **Landers (SPL-8441)**: owner 2026-12-18, "a REVIEWER's PASS is landed;
+  review seats and takeover lanes go AHEAD of every new lane". A queued
+  `-land` row whose brief has an `R7 PASS` or `Reviewed-Head:` line is
+  placed right after the logged review seats, whatever its discussion's
+  priority (`spl_spawn_place_lander`, `spl-spawn-place-owner-prio.tst.sh` 4);
+  before, it ranked at priority 3 behind ~45 new rows (n=5 landers, 13:4xZ).
 
 ### 2.15 F15: smaller lanes, docs and tests without R7, stacked lanes (SPL-8404)
 

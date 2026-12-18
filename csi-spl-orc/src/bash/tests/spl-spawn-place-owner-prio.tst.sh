@@ -16,6 +16,12 @@
 #      band pick took the bug under its band)
 #   3. a priority 2 head is taken ahead of the bands (spec 150 B15b, C411;
 #      RED before: it went through the bands)
+#   4. SPL-8441: a lander (-land slug, brief with an `R7 PASS` or a
+#      `Reviewed-Head:` line) on a priority 3 discussion is picked before a
+#      priority 2 new feature head (RED on origin/master: the priority 2
+#      head); CONTROLS: a -land slug whose brief names no PASS, and a
+#      non-lander bug on the same discussion, are not picked; a logged
+#      review seat still goes first
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -94,6 +100,46 @@ r="$(rows 2)"
 run spl_spawn_place_band "$(jq -c '.[0]' <<<"$r")" "$r"
 [[ "$(picked)" == s0000000-0000-4000-8000-000000000001 ]] &&
   pass "3 a logged priority 3 review seat keeps its place ahead of a priority 2 head (C411)" || fail "3 seat vs priority 2: out $(head -c 200 "$T/out")"
+
+# 4. SPL-8441: a lander of a PASSed review, on a priority 3 discussion
+B="$T/spool/dispatch/briefs"; mkdir -p "$B"
+printf '# land SPL-8353\n\nR7 PASS by g-101@sat on 1a2b3c4d5e6f\n' >"$B/c003-spl8353-land.md"
+printf '# land SPL-8170\n\nReviewed-Head: 0f8586d2aa11\n' >"$B/c003-spl8170-r2-land.md"
+printf '# land SPL-8344, review not done yet\n\nIssue: SPL-8344\n' >"$B/c003-spl8344-land.md"
+lrows() {  # LANDER_SLUG
+  jq -n -c --arg l "claude:$1" '[
+    {ask_id: "f0000000-0", state: "queued", class: "feature", position: 1, priority: 2, placement: "claude:new-feature"},
+    {ask_id: "b0000000-0", state: "queued", class: "bug", position: 2, priority: 3, discussion: "d3", placement: "claude:same-disc-bug"},
+    {ask_id: "l0000000-0", state: "queued", class: "bug", position: 3, priority: 3, discussion: "d3", placement: $l}]'
+}
+r="$(lrows c003-spl8353-land)"
+run spl_spawn_place_band "$(jq -c '.[0]' <<<"$r")" "$r"
+[[ "$(picked)" == l0000000-0 ]] && grep -q "INFO lander pick: ask l0000000 (bug claude:c003-spl8353-land, priority 3, queue position 3)" "$T/err" &&
+  pass "4 a priority 3 lander (R7 PASS line) is picked before a priority 2 new feature head (SPL-8441)" ||
+  fail "4 lander R7 PASS: out $(head -c 200 "$T/out") | err $(head -c 400 "$T/err")"
+r="$(lrows c003-spl8170-r2-land)"
+run spl_spawn_place_band "$(jq -c '.[0]' <<<"$r")" "$r"
+[[ "$(picked)" == l0000000-0 ]] &&
+  pass "4 a lander whose brief has a Reviewed-Head: line is picked the same way" ||
+  fail "4 lander Reviewed-Head: out $(head -c 200 "$T/out") | err $(head -c 400 "$T/err")"
+r="$(lrows c003-spl8344-land)"
+run spl_spawn_place_band "$(jq -c '.[0]' <<<"$r")" "$r"
+[[ "$(picked)" == f0000000-0 ]] && ! grep -q "lander pick" "$T/err" &&
+  pass "4 CONTROL: a -land slug whose brief names no PASSed review keeps its place behind the priority 2 head" ||
+  fail "4 control no PASS: out $(head -c 200 "$T/out") | err $(head -c 400 "$T/err")"
+r="$(lrows c003-spl8353-land | jq -c '[.[] | select(.ask_id != "l0000000-0")]')"
+run spl_spawn_place_band "$(jq -c '.[0]' <<<"$r")" "$r"
+[[ "$(picked)" == f0000000-0 ]] && ! grep -q "lander pick" "$T/err" &&
+  pass "4 CONTROL: a non-lander on the same priority 3 discussion is not picked before the priority 2 head" ||
+  fail "4 control non-lander: out $(head -c 200 "$T/out") | err $(head -c 400 "$T/err")"
+r="$(lrows c003-spl8353-land | jq -c '. + [{ask_id: "s0000000-0000-4000-8000-000000000001", state: "queued", class: "bug", position: 4, priority: 3, placement: "agy:x-reviewer"}]')"
+run spl_spawn_place_band "$(jq -c '.[0]' <<<"$r")" "$r"
+[[ "$(picked)" == s0000000-0000-4000-8000-000000000001 ]] &&
+  pass "4 a logged review seat still goes before the lander" || fail "4 seat vs lander: out $(head -c 200 "$T/out")"
+r="$(lrows c003-spl8353-land | jq -c 'map(if .ask_id == "l0000000-0" then . + {_l: false} else . end)')"
+run spl_spawn_place_band "$(jq -c '.[0]' <<<"$r")" "$r"
+[[ "$(picked)" == f0000000-0 ]] &&
+  pass "4 a lander the placer cannot launch (_l false) is not picked" || fail "4 lander _l false: out $(head -c 200 "$T/out")"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

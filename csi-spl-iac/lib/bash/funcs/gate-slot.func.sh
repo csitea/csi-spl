@@ -321,6 +321,20 @@ _gs_poll() {  # <dir> <n>; reads the caller's land, reads and sets its tk, place
   return 1
 }
 
+# The count again on every wait pass, under the guard (SPL-8131): read once
+# before the loop, a box.env raise (2 -> 3 on one box, 2026-12-16 01:15Z) left
+# the new slot empty while 14 tickets waited on the old count. A raise is taken
+# by the head of the line on its next pass; a lower count only narrows the
+# slots tried, so no ticket is stranded and the order stays. A bad value's WARN
+# was said on the first read and is not repeated each pass.
+_gs_recount() {  # sets the caller's n; rc 1 when the count is now 0 (off)
+  local m; m="$(gate_slot_count 2>/dev/null)"
+  [[ "$m" =~ ^[0-9]+$ ]] || return 0
+  [[ "$m" == "$n" ]] || echo "gate-slot: the gate slot count of this box is now $m (was $n) -- $_GS_LABEL waits for one of $m"
+  n="$m"
+  (( n > 0 ))
+}
+
 gate_slot_acquire() {  # <label>
   GATE_SLOT_FD="" GATE_SLOT_FILE="" GATE_SLOT_WAITED=0
   local _GS_LABEL="${1:-gate}" n dir real g t t0="$SECONDS" said=-1 max tk="" place="0 0" land=0
@@ -341,6 +355,12 @@ gate_slot_acquire() {  # <label>
   if _gs_is_land; then land=1 _GS_LABEL+=" [land turn]"; fi
   while :; do
     flock "$g"
+    if ! _gs_recount; then
+      [[ -n "$tk" ]] && rm -f "$tk"
+      exec {g}<&-; GATE_SLOT_WAITED=$((SECONDS - t0))
+      echo "gate-slot: the gate slots of this box are off now (count 0) -- $_GS_LABEL runs without a slot"
+      return 0
+    fi
     if _gs_poll "$dir" "$n"; then exec {g}<&-; break; fi
     if (( SECONDS - t0 >= max )); then
       [[ -n "$tk" ]] && rm -f "$tk"

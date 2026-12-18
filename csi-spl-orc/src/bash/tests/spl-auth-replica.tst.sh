@@ -56,6 +56,9 @@
 #  12. a resume that did not run (SPL-8361): exit 75 through the checker or
 #      the shell = pending, retried by each next tick (skipped or failed
 #      fetch too) until one ran; RESUME-DONE 0 and 1 are done
+#   11h-k (SPL-8374): changed= compares the renewal-blind id: the same login
+#      with or without refreshToken (+ refreshTokenExpiresAt) is changed=no,
+#      no checker; a later expiry is changed=yes; the helper's ident op.
 #      AR_RED=noalways replays the sync without CRED_ALWAYS: 11a/11c/11d/11g fail
 #   CONTROL (red): case 3's copy check fails when the replicator's sync runs
 #   against a directory with an older login (nothing copied)
@@ -357,6 +360,33 @@ p1="$(cat "$PEND" 2>/dev/null)"; o="$(t12)"; ALL+="$o"
 [[ "$p1" =~ ^[0-9]+$ && "$o" == *"skip: the last fetch was"*"pending since"* && "$(alog)" == "resume changed=1 dry=0" && "$(cat "$T/since")" == "$p1" && ! -e "$PEND" ]] \
   && pass "12i the first try killed by the cron: pending, the next tick runs it" || { fail "12i killed first try pending=$p1 log=$(alog)"; cat "$T/out12i"; echo "$o"; }
 rm -f "$T/checker.rc" "$T/resume.rc" "$T/checker.fail"
+# 11h (SPL-8374): one login in two byte forms - the hub copy with the renewal
+# token, the box's without it (a box where only another one renews strips it).
+# Same account, access token and expiry = changed=no: no checker, no restart.
+rtok() { jq -c --arg r "$SECRET-renew" '.claudeAiOauth += {refreshToken: $r, refreshTokenExpiresAt: 1950000000000}' "$1" >"$1.t" && mv "$1.t" "$1" && chmod 600 "$1"; }
+reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1900000000000 u-1; rtok "$SH/.claude/.credentials.json"
+o="$(r11)"; rc=$?; ALL+="$o"
+[[ $rc == 0 && "$o" == *"changed=no"* && "$(alog)" == "resume changed=0 dry=0" ]] && cmp -s "$SH/.claude/.credentials.json" "$HH/.claude/.credentials.json" \
+  && pass "11h the hub copy with the renewal token over the same login without it: installed, changed=no, no checker" || { fail "11h renewal token added rc=$rc log=$(alog)"; echo "$o"; }
+# 11i the other way: the box's copy carries the renewal token, the fetched one not
+reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1900000000000 u-1; rtok "$HH/.claude/.credentials.json"
+o="$(r11)"; rc=$?; ALL+="$o"
+[[ $rc == 0 && "$o" == *"changed=no"* && "$(alog)" == "resume changed=0 dry=0" ]] \
+  && pass "11i the same login without the renewal token over one with it: changed=no, no checker" || { fail "11i renewal token dropped rc=$rc log=$(alog)"; echo "$o"; }
+# 11j a real change: a later expiry (renewal token on both sides) -> changed=yes, ONE checker
+reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1800000000000 u-1; rtok "$SH/.claude/.credentials.json"; rtok "$HH/.claude/.credentials.json"
+o="$(r11)"; rc=$?; ALL+="$o"
+[[ $rc == 0 && "$o" == *"changed=yes"* && "$(alog)" == checker ]] \
+  && pass "11j a later expiry is a change: changed=yes, ONE checker claude" || { fail "11j later expiry rc=$rc log=$(alog)"; echo "$o"; }
+# 11k the helper's ident: one id with and without the renewal token, another for another access token or expiry
+reset; mkclaude "$HH" 1900000000000 u-1
+idof() { LOGIN_AGENT_USER="$ME" LOGIN_AGENT_HOME="$HH" LOGIN_SUDO='' bash "$CRED" ident 2>&1; }
+i1="$(idof)"; rtok "$HH/.claude/.credentials.json"; i2="$(idof)"
+jq -c '.claudeAiOauth.accessToken += "x"' "$HH/.claude/.credentials.json" >"$T/c" && cp "$T/c" "$HH/.claude/.credentials.json"; i3="$(idof)"
+jq -c '.claudeAiOauth.expiresAt = 1900000000001' "$HH/.claude/.credentials.json" >"$T/c" && cp "$T/c" "$HH/.claude/.credentials.json"; i4="$(idof)"
+rm -f "$HH/.claude/.credentials.json"; i5="$(idof)"
+[[ "$i1" =~ ^[0-9a-f]{12}\ 1900000000000$ && "$i1" == "$i2" && "$i3" != "$i2" && "$i4" != "$i3" && "$i4" == *" 1900000000001" && "$i5" == none ]] \
+  && pass "11k ident: the renewal token does not change the id, the access token and the expiry do, no file = none" || fail "11k ident '$i1' '$i2' '$i3' '$i4' '$i5'"
 
 [[ "$ALL" != *"$SECRET"* ]] && pass "no output line carries the token" || fail "an output line carries the token"
 echo "=== spl-auth-replica: $fails failure(s) ==="

@@ -418,3 +418,80 @@ One small lane each; the dispatch holder files their issues.
    the hub, and its publisher re-seals at the next tick.
 8. **ER-8** restart cap (row 20): at most N restarts per seat per hour, then
    one alert.
+
+## 5. Lessons from the manual login switch (SPL-8409)
+
+Owner HUM-10, t1 45c362c9 (msgs d57ae022, c1e1c4a0): "also check this doc"
+(the DevOps guide, Qto doc `78e51717`), "and combine the lessons learnt into
+the Auth Replicator tool". Its section 18 "Agent CLI logins" moves a box to
+another login by hand with `do_spl_agent_cred_sync`. Each of its parts is
+one row below: the lesson, what the replicator does today, the gap, the rule
+the replicator adopts, its test and its build row (5.1).
+
+Read on origin/master `eef6e2aada`, 2026-12-18, from the code and the Qto
+export of the guide only: no replicator, sync or publisher was run for this
+table (n = 0 runs). Line numbers are those of that sha. Files:
+`run/` = `csi-spl-orc/src/bash/run/`, `scripts/` = `csi-spl-orc/src/bash/scripts/`.
+Nothing here is built yet: this section is the plan.
+
+The operator view of the replicator, with these lessons in short, is the Qto
+doc "Auth Replicator" (`66359115-0814-4979-a1f3-1681cb22c204`, workspace
+t1; owner msg a292603d "create also a separate qto doc for hte Auth
+Replicator"); it links here and copies none of sections 4 and 5.
+
+| # | guide | lesson | what the replicator does today | gap | rule it adopts | test | build |
+|---|---|---|---|---|---|---|---|
+| LS-1 | 18.1 when to switch | switch at 97 % weekly to a box holding another account with room; all boxes on one account share its quota | it never reads the weekly usage. All trusted boxes converge on the hub's one copy, the newest login (owner form e35ddebb answered S: the newest login wins, no owner form before the weekly limit). The weekly alert posts at 90, 95, 99 (`run/spl-weekly-limit-alert.func.sh:37`), in #alerts, not to the dispatch holder, and names no next step | nothing asks for the switch at 97 %, and nothing says that with the replicator one sign-in of another trusted account on any trusted box is the whole switch | at 97 % claude weekly on a trusted box (cnf `env.box.auth_replicator.switch_at_pct`, 97), ONE note per reset week to the dispatch holder: the account label, its %, its reset, and the step "sign in with another trusted account on any trusted box; the replicator spreads it". No automatic pick of a second account: no box holds one for the replicator today (the hub keeps one copy per workspace and kind), and an automatic one is the owner's to decide | stub quota reader at 96 / 97 / 98 and a second tick in the same week: one note at 97, none after; red control: the cnf mark at 101 sends none | LB-1 |
+| LS-2 | 18.2 measure | read every box's weekly % before a switch (`do_spl_box_pick`), the reading may be cached | the run line (`run/spl-auth-replicator.func.sh:139`) names the shas, the id, the expiry and `changed`, never the usage | after an install nobody sees whether the new login has room | the run line adds `weekly <n>%` of this box's claude from `spl_box_quota_here` (`csi-spl-orc/lib/bash/funcs/spl-box-quota.func.sh:541`, no new probe), or `weekly ?` with no reading, never 0 | the run line with a stub reading and with none | LB-2 |
+| LS-3 | 18.3 the owner's Go | another account on a main login only on an owner Go, a hub message id | the owner's standing go d39c2734 (`run/spl-auth-replicator.func.sh:253`) and the trusted list (`:260-274`) go to the sync, which moves the account only when both are trusted (`run/spl-agent-cred-sync.func.sh:237`, `:258-268`); any other account is REFUSED, exit 2 | no gap in the guard. The refusal is one cron log line: nobody is told (the same gap as ER-4, row 8 of section 4) | keep the guard. A REFUSED other account sends one blocker to the dispatch holder per stored copy (labels only, never an address). The seat dialog for a trusted move is SPL-8389's (`approvedAccountMoves`), not this row's | sync stub that exits 2 with the other-account line: one blocker, a second tick with the same copy none; red control: no blocker without the row | LB-3 (with ER-4) |
+| LS-4 | 18.4 dry run | read the PLAN line before the real run | `DRY_RUN=1` is the default (`run/spl-auth-replicator.func.sh:104`) and reaches the sync (`:124-126`), which prints `PLAN <what>, then the claude -p proof` (`run/spl-agent-cred-sync.func.sh:254`); a pending resume prints its own PLAN (`run/spl-auth-replicator.func.sh:194`). The dry run skips the enroll (`:118`) | the dry run does not say what follows the install: `changed` and so the checker claude or the shell resume. `changed` needs the fetched copy's id, and the peer serves read ops without `ident` (`scripts/auth-replica-peer.sh`, its `case` of ops) | one replicator line in a dry run: `PLAN install <label> expires <UTC>, changed=<yes\|no>, then <the checker claude\|the shell resume>`, from the fetched copy's `ident` (the peer serves `ident` as one more read op) | dry run over a same-id copy (`changed=no`, shell resume) and a new-token copy (`changed=yes`, checker); nothing written, no `replicator.last` | LB-4 |
+| LS-5 | 18.5 real run | temp + mv as the agent user, mode 600, `.bak-cred-<UTC>`; one `claude -p` proof; a failed proof puts every file back, exit 1 | built in, the sync's: `lc_write` (`scripts/agent-login-cred.sh:257-268`), the proof (`run/spl-agent-cred-sync.func.sh:296-303`), the put-back (`:306-327`); the proof runs without the agent-session env (`scripts/agent-login-cred.sh:61-63`, SPL-8387). Under `CRED_ALWAYS` a same-byte write has no proof (`run/spl-agent-cred-sync.func.sh:295`) and `limited` keeps the copy (`:297-298`) | none in the install. A failed proof is a log line only (ER-4) | keep. The failed-proof line is one of the events LB-3 / ER-4 report | the existing cases of `spl-auth-replica.tst.sh` (case 11) and `spl-agent-cred-sync.tst.sh` stay green | - (ER-4) |
+| LS-6 | 18.6 a target behind a jump host | a hand-made `CRED_PEER_CMD` wrapper, the helper copied to the target's `/tmp` by hand; "not built into the action yet" | the replicator needs no ssh: every box reaches the hub outbound (section 1) and its peer is a local 0700 directory (`scripts/auth-replica-peer.sh`). The hand sync still has only a direct ssh destination (`run/spl-agent-cred-sync.func.sh:173-177`); none = `REFUSED no ssh destination for the peer` (`:145`) | for a trusted box: none, the hub path is the jump. For the fallback: the wrapper and the helper copy are by hand, and the copy is left in `/tmp` when the run is cut off | the fallback gets a built-in jump peer: a box.env peer value `jump:<jump dest>/<user there>/<dest from there>` makes `_cs_at` run the two hops and stream the helper as the direct path does (`bash -c "$(cat helper)"`), so no file is copied to the target and nothing is left to remove; stdin passes through | stub `ssh` on PATH: two hops recorded, the login bytes passed on stdin, no file written on the target; red control: the value form with the parse removed is REFUSED | LB-5 |
+| LS-7 | 18.7 prove it, notify | a second dry run says nothing copied; tell the orchestrator and the target box's seat (labels, expiry, proof line) | every run logs its line (`run/spl-auth-replicator.func.sh:139`). After `changed=yes` only the checker claude sends a note, to the dispatch lease holder (`:243`); when the checker does not finish, the shell resume runs (`:221-222`) and nobody is told of the install. The box seat is never told | the notice depends on a model run; the box's own seat and an account move are not named | after `changed=yes` the replicator itself (shell, no model) sends ONE note to the dispatch holder and the box's own orchestrator seat: label before -> after, expiry, the proof line, then the resume's last line. The checker's prompt keeps its own note | stub checker that fails: the note is still sent once; `changed=no`: none | LB-6 |
+| LS-8 | 18.8 roll back | automatic on a failed proof; a passed switch is undone the other way with a new Go, or from the `.bak-cred-<UTC>` copies | the automatic put-back is the sync's (LS-5). By hand: each write keeps the newest `LOGIN_BAK_KEEP` (5) `.bak-cred-*` (`scripts/agent-login-cred.sh:272`), and a same-byte write on every run (2.6) makes one each run, so after 5 runs the last different login is gone (2.6, R7 N1); a restored `.bak` is replaced at the next fetch whenever the hub copy is newer, the usual case after a switch | a passed switch cannot be undone on a replica box: its `.bak` of the old login is pruned within about 5 x `every_min`, and the next tick installs the hub copy again | a same-byte write keeps no new `.bak` (nothing to put back); the replicator honours a hold file `<state>/hold` (written by a named rollback action with the owner's msg id and an end time): held = one line, no fetch, no install. The rollback action puts back the newest `.bak-cred-*` of another login id, as the agent user, mode 600, then the proof | 6 same-byte runs: the last different `.bak` is still there; hold set: no sync call; hold past its end: the sync runs; rollback dry run prints PLAN | LB-7 |
+| LS-9 | 18.9 control flow | the flowchart of the manual switch | the replicator's own flow is sections 2.5 to 2.7 | the guide shows the hand path as the only path | the guide's section 18 points to this spec (5.2) | - | LB-8 |
+
+### 5.1 The build rows
+
+One small lane each; the dispatch holder files their issues. Every row
+lands with its test and a red control (`rounds-rulebook.md` C2). Open lanes
+read on 2026-12-18 (read only):
+
+- **SPL-8374** is on master (`eef6e2aada`); nothing waits for it.
+- **SPL-8158 r2** (c-356, `origin/wip/c-356-spl8158-r2` at `abe39dbe6`)
+  changes `run/spl-auth-replicator.func.sh`, `run/spl-agent-cred-sync.func.sh`,
+  `scripts/agent-login-cred.sh`, `scripts/auth-replica-peer.sh`,
+  `run/spl-auth-replica-publish.func.sh`, their tests and this spec.
+- **SPL-8389** (c-761, `origin/review/c-761-c003-p1-approved-account-moves`
+  at `4733be0aa`) changes `cnf/box-crons/box-crons.manifest`,
+  `tests/install-box-crons.tst.sh`, the cnf `all.env.yaml` and its rendered
+  json, and adds `spl-claude-account-moves.*`.
+
+So every row that touches a file of either waits until that lane has landed.
+
+| build | rows | files | waits for |
+|---|---|---|---|
+| LB-1 | LS-1 | `run/spl-weekly-limit-alert.func.sh` (or a new `run/spl-auth-replica-switch-ask.func.sh`), cnf `all.env.yaml`, a new test | SPL-8389 (cnf) |
+| LB-2 | LS-2 | `run/spl-auth-replicator.func.sh`, `tests/spl-auth-replica.tst.sh` | SPL-8158 r2 |
+| LB-3 | LS-3, LS-5 | `run/spl-auth-replicator.func.sh`, `tests/spl-auth-replica.tst.sh`; folds into ER-4 when that is filed | SPL-8158 r2 |
+| LB-4 | LS-4 | `run/spl-auth-replicator.func.sh`, `scripts/auth-replica-peer.sh`, `tests/spl-auth-replica.tst.sh` | SPL-8158 r2 |
+| LB-5 | LS-6 | `run/spl-agent-cred-sync.func.sh`, `tests/spl-agent-cred-sync.tst.sh` | SPL-8158 r2 |
+| LB-6 | LS-7 | `run/spl-auth-replicator.func.sh`, `tests/spl-auth-replica.tst.sh` | SPL-8158 r2 |
+| LB-7 | LS-8 | `scripts/agent-login-cred.sh` (no `.bak` on a same-byte write), `run/spl-auth-replicator.func.sh` (the hold), a new rollback action and its test | SPL-8158 r2 |
+| LB-8 | LS-9 | the Qto doc `78e51717` (DevOps guide section 18), then its export | LB-1 to LB-7 landed |
+
+### 5.2 What section 18 of the DevOps guide becomes
+
+Once LB-1 to LB-7 have landed (not before; the Qto doc is not edited by this
+lane):
+
+- 18 opens with: on a trusted box the Auth Replicator (this spec) moves and
+  spreads the login; the switch is one sign-in of another trusted account on
+  any trusted box, asked for at 97 % (LB-1).
+- 18.1 to 18.5 and 18.7 point to 5 and to 2.5 to 2.7 here, and keep only
+  what the operator reads (the note of LB-6, the run line of LB-2).
+- `do_spl_agent_cred_sync` by hand stays the fallback, for a box that is
+  not trusted or a hub that is down: 18.4 and 18.5 as today, 18.6 with the
+  built-in jump peer (LB-5) instead of the wrapper and the helper copy, 18.8
+  with the hold and the rollback action (LB-7).
+- 18.9 gets the replicator's flow beside the hand path.

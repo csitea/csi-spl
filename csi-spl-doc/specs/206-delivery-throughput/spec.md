@@ -56,6 +56,7 @@ Numbering: `ls csi-spl-doc/specs` on that tree ends at `205-qto-doc-versions`;
 | F7 | SPL-7816 | R15, R16 | Each instruction to an agent becomes one line in its issue, and each lane ends with one post the owner can keep or overrule. |
 | F10 | SPL-8315 | section 2.10 | Share the box, not the slots: each gate part runs in its own cgroup with a % of the CPU, RAM and IO, behind a cnf switch; pilot on one box for a day, the other box the control (owner HUM-10, poll 5594693f answer A). |
 | F11 | SPL-8330 | R18, R19 | Keep pre-push hooks sub-second (fast formatting and secret scanning only; heavier static analysis to parallel CI jobs) and use remote build/test caching across CI runners and agent sandboxes (owner HUM-10, t1 e0b0eb5c, msg 13c20a0f; poll cdf9f3a8 answer 0904e8be). |
+| F14 | SPL-8403 | section 2.14 | Unstuck the queue: one named operation demotes the priority-1 rows that cannot start, shifts every open priority n+1, pins the one fleet blocker to 1 and tells every live lane (owner HUM-10, 2026-12-18 ~10:0xZ). |
 | F12 | SPL-8329 | section 2.12 | Standing reviewer seats (one per box) keep their lanes' re-reviews, and a change on the high-risk paths gets two parallel reviewers; two cnf switches (owner HUM-10, poll 66cf1766 answer A). |
 | F13 | SPL-8310 | section 2.13 | PRIO-01 first, and alone: while a priority 1 row of the fleet is not started, no row below priority 1 is placed or claimed by hand; its `After:` prerequisites stay in line (owner HUM-10, 2026-12-17 ~11:5xZ). |
 
@@ -1135,6 +1136,52 @@ bypassing means".
   priority 1 while a priority 1 row waits; each held row's Waits on reads
   "PRIO-01 first: ...".
 - **Undo**: revert the SPL-8310 commits; there is no switch (owner order).
+
+### 2.14 F14: unstuck the queue (SPL-8403)
+
+Owner HUM-10, in the orch's terminal (c-001), 2026-12-18 ~10:0xZ: "now we should have
+an operation for this one, which is called unstuck-the-queue"; "prioritize
+over EVERYTHING THIS ONE issue"; "of course do not touch the role seats";
+"all of this should be done as much as possible automatically"; "we can
+rinse and repeat with this up to 3 times".
+
+- **Today (before)**: F13's hold is a catch-22 when a priority 1 row cannot
+  start. Measured 2026-12-18: two priority 1 rows held by an unlanded
+  `After:` froze the queue; the orch (c-001) unfroze it by hand SQL (09:47Z: own
+  priority 2 on both rows, 50 rows released on the next tick; 09:54Z: n+1
+  on 251 topics, 130 issues moved by the rdb 0390 trigger, 173 more by
+  hand; then SPL-8402 set to 1, which also raised its topic).
+- **Target**: `cd csi-spl-orc && ENV=<env> UNSTUCK_ISSUE=<KEY>
+  UNSTUCK_OWNER_MSG=<owner msg id> ./run -a do_spl_unstuck_the_queue`
+  (`csi-spl-orc/src/bash/run/spl-unstuck-the-queue.func.sh`, SQL
+  `csi-spl-orc/src/sql/unstuck-the-queue/run.sql`). DRY_RUN=1 (default)
+  runs every write and rolls back; DRY_RUN=0 needs that dry run's counts
+  (60 min) and AGENT_ID. One transaction: A rows (queued priority 1 rows of
+  other issues whose hold reason is an unlanded `After:` or a paused
+  discussion, or that name no brief, get own priority 2), B shift (n+1 on
+  every set topic below 5 that is not archived, on every open issue once,
+  trigger-moved ones included, and on every queue row ranked by its own
+  priority; 5 stays 5, 0 stays 0), C pin (the key, the topics it links and
+  its queue rows to 1; refused, named, when a pinned topic would put another
+  open issue, lane or queue row at 1), then a read-back: the key is the only
+  open priority 1 issue of the instance and its rows the only priority 1
+  rows, or nothing commits. Role seats (001-003) are never written for their
+  own sake. Backups (CSV) go to `/var/tmp/<run id>/` first. After the
+  COMMIT, D tell: one spool note per live lane agent (any box, role seats
+  FYI), the dispatch lease holder and the orch, task
+  `dispatch-unstuck-<KEY>`; the same inputs again resend only the failed
+  ones. Ledger `<spool root>/dispatch/unstuck/ledger.tsv`: at most 3 open
+  runs, a run closes when its key is done.
+- **Rule it keeps**: S2 (DRY_RUN=0 on prd only on the owner's msg id, which
+  every written row carries) and F13 (after the run every queued row at
+  priority 2 or lower holds while the key's row places).
+- **Measure**: the dry run's PLAN line and the read-back; the test
+  `csi-spl-orc/src/bash/tests/spl-unstuck-the-queue.tst.sh` (real Postgres
+  with the rdb migrations).
+- **Undo**: `ENV=<env> UNSTUCK_RUN=<run id> UNSTUCK_OWNER_MSG=<owner msg id>
+  DRY_RUN=0 ./run -a do_spl_unstuck_the_queue_undo` restores the rows that
+  still carry the run's writer from its backup; refused while a later run
+  is open (newest first).
 
 ## 3. Interactions
 

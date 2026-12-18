@@ -122,7 +122,7 @@
 # @description B, [6] when the line's reviewer box is B. The verifier of B
 # @description (do_spl_review_verify) sends the holder `review-verified:
 # @description <msg_id> <sha> line=ok|rc<n> author-brief=<sha256|none>
-# @description [author=<id>@<box>] [branch=<b>]`, then the author brief's
+# @description [author=<id>@<box>] [branch=<b>] [task=<task>]`, then the author brief's
 # @description text. It is read only when its spool from is role seat 1 of
 # @description B (`[acgmq]-001@B`; another agent of B, or a sender of another
 # @description box naming B in its text, is ignored), for the same msg_id and
@@ -1255,8 +1255,9 @@ _spl_review_go_age() {
 # spool `from` is role seat 1 of B, `[acgmq]-001@B`: never a box named in the
 # text, never another agent of B (spec 206 F2 target 2); and for the review
 # message's own task: its task= field names it or, without one, its spool
-# task_id is that task or review-verify (do_spl_review_verify's task,
-# which does not write task= yet). Sets VN_FROM, VN_LINE, VN_HASH,
+# task_id is that task, literal review-verify, or its relayed uuid5
+# (uuid5(NAMESPACE_URL, "spool-task:review-verify") =
+# c0214d07-fc22-5ff7-bf61-571ddd64586a). Sets VN_FROM, VN_LINE, VN_HASH,
 # VN_AUTHOR, VN_BRANCH and VN_BRIEF: ok (the text after the note's
 # `--- author brief (sha256 ...) ---` line hashes to author-brief=, with up to
 # 3 newlines that the sender's $(cat) cut: written to VN_FILE), none, or
@@ -1267,9 +1268,10 @@ _spl_review_go_vnote() {
   kinds="$( { [[ -n "${SPOOL_NOTE_KINDS:-}" ]] && declare -F spool_kind_in >/dev/null; } ||
     source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh" >/dev/null 2>&1; echo "${SPOOL_NOTE_KINDS:-note}")"
   out="$(python3 - "$SPOOL_ROOT/$1" "$2" "$3" "$4" "${VN_FILE:-/dev/null}" "${REVIEW_GO_MAX_AGE:-60}" "${REVIEW_GO_NOW:-}" "result|$kinds" "${5:-}" <<'EOF_PY'
-import datetime as dt, hashlib, json, os, re, sys
+import datetime as dt, hashlib, json, os, re, sys, uuid
 src, mid, sha, box, outf, mins, now = sys.argv[1:8]
 kinds, task = set(sys.argv[8].split("|")), sys.argv[9]
+rv_uuid = str(uuid.uuid5(uuid.NAMESPACE_URL, "spool-task:review-verify"))
 now = dt.datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") if now else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
 cut = (now - dt.timedelta(minutes=int(mins))).strftime("%Y%m%dT%H%M%SZ")
 FROM = re.compile(r"[acgmq]-001@" + re.escape(box))
@@ -1292,7 +1294,7 @@ for sub in ("inbox", "archive"):
         body = str(m.get("body", ""))
         h = HDR.fullmatch(body.split("\n", 1)[0].strip())
         ft = dict(t.split("=", 1) for t in h.group(5).split()).get("task") if h else None
-        if not h or not task or (ft != task if ft is not None else str(m.get("task_id", "")) not in (task, "review-verify")):
+        if not h or not task or (ft != task if ft is not None else str(m.get("task_id", "")) not in (task, "review-verify", rv_uuid)):
             continue
         if h.group(1) == mid and h.group(2) == sha and (best is None or str(m.get("ts", "")) > best[0]):
             best = (str(m.get("ts", "")), str(m.get("from")), h, body)

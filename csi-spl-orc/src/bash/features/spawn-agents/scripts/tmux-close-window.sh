@@ -592,7 +592,7 @@ tcw_red_jobs() {
 # whose discussion's resources were freed ("resources freed by ...", SPL-7064).
 tcw_is_readonly_review() {
   local brief="${SPOOL_ROOT}/${AGENT_ID}/lifetime/brief.md" key
-  [[ -r "$brief" ]] && grep -qiE '^[-*_ >]*read-only:' "$brief" || return 1
+  [[ -r "$brief" ]] && grep -qiE '^[-*_ >]*(read-only:|accepted in advance([^a-z]|$))' "$brief" || return 1
   if ! declare -F li_review_lane >/dev/null; then
     local li
     li="$(dirname "$_sp_lib")/lane-issue.inc.sh"

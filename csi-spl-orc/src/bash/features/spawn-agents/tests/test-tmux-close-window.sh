@@ -645,6 +645,12 @@ EOF
   close15 c-450 "$P15R7"
   check "15. SPL-8241: a read-only review lane with 0 commits writes ok (not fail:F3)" row15 c-450 ok
   has "15. ... output says review-only" "ok review-only (no commit expected)" "$(cat "$T_TMP/o15-c-450")"
+  P15ADV="$(lane15 c-451 0)"
+  mkdir -p "$SPOOL_ROOT/c-451/lifetime"
+  printf '# Lane brief: R7 REVIEW r3 of SPL-78\n\nIssue: SPL-78\nIssue-Role: shared\nAuthor: c-975@box2\n\nACCEPTED IN ADVANCE (owner order, SPL-8240): this seat is used once.\n' >"$SPOOL_ROOT/c-451/lifetime/brief.md"
+  printf 'SPL-78\n' >"$SPOOL_ROOT/c-451/lifetime/origin-issue"
+  close15 c-451 "$P15ADV"
+  check "15. SPL-8241: an ACCEPTED IN ADVANCE review seat with 0 commits writes ok (not fail:F3)" row15 c-451 ok
   P15U="$(lane15 c-444 unpushed)"; close15 c-444 "$P15U"; check "15. a lane whose work is unpushed (--landed non-zero) writes fail:F3" row15 c-444 fail:F3
   P15P="$(lane15 c-445 1)"; echo 9005 >"$T_TMP/gh15/runs.$(sha15 c-445)"; echo 9004 >"$T_TMP/gh15/runs.$(sha15 c-445 '^')"
   printf '105\tcsi-spl-wui\n' >"$T_TMP/gh15/jobs.9005"; printf '104\tcsi-spl-wui\n' >"$T_TMP/gh15/jobs.9004"

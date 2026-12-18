@@ -81,7 +81,12 @@ A pass, in order:
 
 A send-back is a `reject` from the lease holder to the lane on the task of its
 GO message (`spool-send.sh`, `LAND_TRAIN_SEND_CMD` in tests), and releases the
-entry: the lane rebases onto `origin/master` and asks for a delta GO.
+entry: the lane rebases onto `origin/master` and asks for a delta GO. It
+also writes the lane's phase `build` on the fleet lane map (row R14b,
+SPL-8401): the lane works again, so the box pick counts it; the enqueue
+wrote `wait-land` (`do_spl_land_queue`). The box of that row is the `@box`
+of the GO's `to` (a bare `to` is the holder's), used only when it hashes to
+the entry's box tag; test `csi-spl-orc/src/bash/tests/spl-land-train-phase.tst.sh`.
 
 ### 1.1 A conflict stops the lane
 
@@ -137,8 +142,6 @@ the R09 head `d91a3effce` plus this row, n=1 run per state:
   the how-to: `csi-spl-doc/doc/md/runbook-orchestrator.md` section 3.2.
 - Rule 2 reading a train range that holds other lanes' commits: row R12,
   section 5.
-- The lane phase calls (`wait-land`, `build` on a send-back): row R14b
-  (`_spl_land_train_sendback` is the one send-back path).
 - While master is red, landing only the fix / revert and changes clear of the
   red job's paths (spec 206 section 3 item 4): not built. Here `fix` / `revert`
   ranges only ride first.

@@ -20,8 +20,8 @@ M="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"
 CRON="$PROJ_ROOT/src/bash/scripts/land-train-cron.sh"
 
 # --- 1. the manifest row --------------------------------------------------------------
-grep -qE '^land-train +\| \* \* \* \* \* +\| src/bash/scripts/land-train-cron.sh +\| land-train/cron.log( *\| *)?$' "$M" &&
-  pass "1. manifest row land-train runs land-train-cron.sh every minute, every box" || fail "1. no manifest row land-train"
+grep -qE '^land-train +\| \* \* \* \* \* +\| src/bash/scripts/land-train-cron.sh +\| land-train/cron.log +\| *\| *desk:any *$' "$M" &&
+  pass "1. manifest row land-train runs land-train-cron.sh every minute, every box, as desk:any (R14b)" || fail "1. no manifest row land-train"
 
 # --- 2. executable, refuses a worktree ------------------------------------------------
 [[ -x "$CRON" ]] && pass "2. the cron script is executable" || fail "2. $CRON not executable"

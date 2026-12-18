@@ -72,8 +72,10 @@ main-checkout-ff  | */5 * * * *     | src/bash/scripts/main-checkout-ff-cron.sh 
 # with unlanded commits onto origin/master (never mid-check or mid-push; a conflict aborted + noted), note other lanes' overlapping branches
 lane-rebase       | * * * * *       | src/bash/features/spawn-agents/scripts/lane-rebase-tick.sh | lane-rebase/cron.log | | desk
 # spec 206 F3 (SPL-7813): the land train's schedule; do_spl_land_train runs only on the dispatch lease holder's box and leaves
-# by its own rule (2+ queued, or the oldest waited cnf env.land_train.wait_s); off: LAND_TRAIN_CRON=0 in the dispatch lease.conf
-land-train        | * * * * *       | src/bash/scripts/land-train-cron.sh                     | land-train/cron.log   |
+# by its own rule (2+ queued, or the oldest waited cnf env.land_train.wait_s); off: LAND_TRAIN_CRON=0 in the dispatch lease.conf.
+# desk:any (spec 206 F4 row R14b): a send-back writes the lane phase through the lane map, which reaches a moved desk by
+# its own hop (spl_lane_desk_at), as lane-rotate does; the train stays in the crontab it ran from
+land-train        | * * * * *       | src/bash/scripts/land-train-cron.sh                     | land-train/cron.log   | | desk:any
 gc                | * * * * *       | src/bash/scripts/gc-cron.sh                             | gc/cron.log           |
 reverse-tunnel    | * * * * *       | src/bash/scripts/reverse-tunnel-cron.sh                 | reverse-tunnel/cron.log | | | tunnel
 token-burn        | * * * * *       | src/bash/scripts/token-burn-collect-cron.sh             | token-burn/cron.log   | | desk

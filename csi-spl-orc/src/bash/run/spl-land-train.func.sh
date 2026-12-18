@@ -27,7 +27,9 @@
 # @description the gated sha to master (a fast-forward, never forced; a moved
 # @description master rebuilds the train, LAND_TRAIN_RETRIES times), then per
 # @description lane `<iso> <base>..<top>` in its pushes.log (spec 157 Rule 2)
-# @description and its entry released. The why: csi-spl-doc/specs/016-spool-testability/land-train.md.
+# @description and its entry released. Every send-back writes the lane's
+# @description phase build again (spl_lane_phase_set, spec 206 F4 row R14b):
+# @description it works again, so the box pick counts it. The why: csi-spl-doc/specs/016-spool-testability/land-train.md.
 # @description LAND_TRAIN_CMD=show (default) prints the queue and what a train
 # @description would take; run is a dry run (the plan, nothing pushed, sent or
 # @description released) unless DRY_RUN=0.
@@ -78,7 +80,7 @@ _spl_land_train_libs() {
   local d="${BASH_SOURCE[0]%/*}" f
   declare -F do_log >/dev/null || do_log() { echo "$*" >&2; }
   for f in spl-land-queue:_spl_land_queue_verify spl-accepted-close:_spl_accepted_close_patches \
-    spl-done-claim-check:spl_done_claim_patch_id spl-push-master:_spl_push_master_moved; do
+    spl-done-claim-check:spl_done_claim_patch_id spl-push-master:_spl_push_master_moved spl-lane-phase:spl_lane_phase_set; do
     declare -F "${f#*:}" >/dev/null && continue
     # shellcheck source=/dev/null
     source "$d/${f%%:*}.func.sh" || { echo "FATAL LAND-TRAIN: cannot read $d/${f%%:*}.func.sh"; return 1; }
@@ -443,6 +445,7 @@ _spl_land_train_sendback() {
   task="$(_spl_land_train_go_task "$go")"
   body="SENT BACK by the land train: entry $seq (${sha:0:12}) does not land: $2. Rebase onto origin/master, then ask for a delta GO; your entry is released."
   _spl_land_train_log "send back $seq to ${lane%@*}: $2"
+  spl_lane_phase_set "${lane%@*}" build "$(_spl_land_train_lane_box "$lane" "$go")"
   if [[ -n "${LAND_TRAIN_SEND_CMD:-}" ]]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
     $LAND_TRAIN_SEND_CMD --from "$LT_HOLDER" --to "${lane%@*}" --kind reject --task "$task" --body "$body" >/dev/null 2>&1 || rc=$?
@@ -452,6 +455,23 @@ _spl_land_train_sendback() {
   fi
   (( rc )) && _spl_land_train_log "WARN the send-back to ${lane%@*} failed (rc $rc)"
   _spl_land_queue_release "$LT_WT" "$LT_REMOTE" "$seq" sent-back | sed "s/^/$(date -u +%TZ) /"
+}
+
+# _spl_land_train_lane_box <lane id@box-tag> <go> - the lane's box name for
+# its phase row: the @box of its GO's `to` (a bare `to` is the holder's box,
+# as the queue's check (a) reads it), only when it hashes to the entry's tag;
+# else nothing, and the writer takes the lane's one open row.
+_spl_land_train_lane_box() {
+  local c to=""
+  for c in "${SPOOL_ROOT:-/var/spool-hub}/$LT_HOLDER/outbox/"*"-${2:0:8}.json"; do
+    [[ -f "$c" ]] || continue
+    to="$(jq -r --arg g "$2" 'select(.msg_id == $g) | .to // ""' "$c" 2>/dev/null)"
+    [[ -n "$to" ]] && break
+  done
+  [[ -n "$to" ]] || return 0
+  [[ "$to" == *@* ]] || to="$to@$(_spl_land_queue_holder_box)"
+  [[ "${to##*@}" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$(_spl_land_slot_owner "$to")" == "$1" ]] && echo "${to##*@}"
+  return 0
 }
 
 # _spl_land_train_go_task <go> - the task_id of the GO message in the

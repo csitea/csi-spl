@@ -438,6 +438,56 @@ h95="$(git -C "$W/c-095" rev-parse HEAD)"
 out="$(SPOOL_AGENT_USER=no-sudo-user PATH="$B:$PATH" LANE_REBASE_NOW=$((t0 + 2700)) bash "$R" 2>&1)"
 has "an agent user whose processes cannot be read reads PERM" "PERM c-095 its processes could not be read as no-sudo-user: sudo: a password is required (its agent may be alive: not rebased, nothing written)" "$out"
 eq "and the lane is where it was" "$h95" "$(git -C "$W/c-095" rev-parse HEAD)"
+# SPL-8475 (R7 r10 c-316 N1/N2, c-320 N1/N2): a PERM of the agent's last
+# read, right before the move, is not a failed replay: not remembered, the
+# next tick replays. Decided on move_lane's rc, not its text: both alive()
+# PERMs (the agent user's processes, the folder's owner) are covered. Stubs:
+# sudo refuses flaky-user from its 2nd call (the 1st is the lane's first
+# read); git arms find when the move's unwritable check runs, find arms stat,
+# stat then fails once on c-095 (alive()'s read of the owner).
+FB="$T_TMP/flakybin"; mkdir -p "$FB"
+cat >"$FB/sudo" <<EOF
+#!/usr/bin/env bash
+if [ "\$3" = flaky-user ]; then
+  echo x >>"$T_TMP/flaky.n"
+  [ "\$(wc -l <"$T_TMP/flaky.n")" -lt 2 ] || { echo "sudo: a password is required" >&2; exit 1; }
+fi
+exec "$B/sudo" "\$@"
+EOF
+cat >"$FB/git" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" -C $W/c-095 diff --no-renames --name-only "*) [ ! -e "$T_TMP/arm" ] || { rm -f "$T_TMP/arm"; touch "$T_TMP/arm-find"; } ;; esac
+exec $(command -v git) "\$@"
+EOF
+cat >"$FB/find" <<EOF
+#!/usr/bin/env bash
+[ "\$1" != /proc ] || [ ! -e "$T_TMP/arm-find" ] || { rm -f "$T_TMP/arm-find"; touch "$T_TMP/arm-stat"; }
+exec $(command -v find) "\$@"
+EOF
+cat >"$FB/stat" <<EOF
+#!/usr/bin/env bash
+[ "\$*" != "-c %U $W/c-095" ] || [ ! -e "$T_TMP/arm-stat" ] || { rm -f "$T_TMP/arm-stat"; exit 1; }
+exec $(command -v stat) "\$@"
+EOF
+chmod +x "$FB/sudo" "$FB/git" "$FB/find" "$FB/stat"
+: >"$T_TMP/flaky.n"
+out="$(SPOOL_AGENT_USER=flaky-user PATH="$FB:$B:$PATH" LANE_REBASE_NOW=$((t0 + 3000)) bash "$R" 2>&1)"
+has "a PERM of the processes read right before the move" "PERM c-095 its processes could not be read as flaky-user: sudo: a password is required (its agent may be alive: not moved, nothing written)" "$out"
+has "counts as a PERM" "rebased=0 skipped=0 conflicts=0 overlaps=0 median_behind=1 max_behind=1 perms=1" "$out"
+eq "the lane is where it was" "$h95" "$(git -C "$W/c-095" rev-parse HEAD)"
+out="$(PATH="$B:$PATH" LANE_REBASE_NOW=$((t0 + 3300)) bash "$R" 2>&1)"
+hasnt "it is not remembered (SPL-8475)" "remembered" "$out"
+has "the next tick replays and moves it" "REBASED c-095 ${h95:0:10}.." "$out"
+commit "$T_TMP/seed" f.txt four && g -C "$T_TMP/seed" push -q origin master && git -C "$W/c-095" fetch -q --all
+h95="$(git -C "$W/c-095" rev-parse HEAD)"
+touch "$T_TMP/arm"
+out="$(PATH="$FB:$B:$PATH" LANE_REBASE_NOW=$((t0 + 3600)) bash "$R" 2>&1)"
+has "the folder's owner unknown right before the move reads PERM" "PERM c-095 its folder's owner is unknown (its agent may be alive: not moved, nothing written)" "$out"
+eq "the stubs fired, in order" "" "$(compgen -G "$T_TMP/arm*")"
+eq "the lane is where it was, again" "$h95" "$(git -C "$W/c-095" rev-parse HEAD)"
+out="$(PATH="$B:$PATH" LANE_REBASE_NOW=$((t0 + 3900)) bash "$R" 2>&1)"
+hasnt "nor is that PERM remembered (rc, not text: R7 r10 N2)" "remembered" "$out"
+has "the next tick moves it" "REBASED c-095 ${h95:0:10}.." "$out"
 # R7 W2: two live lanes conflict with one keyed branch: one hub read of its
 # key per tick, not one per lane
 cat >"$T_TMP/count-status.sh" <<EOF2
@@ -456,7 +506,7 @@ g -C "$T_TMP/peer" fetch -q origin && g -C "$T_TMP/peer" checkout -qb review/c-0
   g -C "$T_TMP/peer" push -q origin review/c-068-k
 for id in c-066 c-067; do git -C "$W/$id" fetch -q --all; done
 out="$(LANE_REBASE_PANES="%066 %067" LANE_REBASE_LIVE_IDS="c-066 c-067 c-068:SPL-68" LI_HUB_STATUS_CMD="$T_TMP/count-status.sh" \
-  LANE_REBASE_NOW=$((t0 + 3000)) bash "$R" 2>&1)"
+  LANE_REBASE_NOW=$((t0 + 4200)) bash "$R" 2>&1)"
 has "the first live lane is told" "c-066 OVERLAP review/c-068-k c-068@box1 k.txt" "$out"
 has "and the second" "c-067 OVERLAP review/c-068-k c-068@box1 k.txt" "$out"
 eq "one hub read of the key in the tick (R7 W2)" 1 "$(grep -c '^SPL-68$' "$T_TMP/reads")"

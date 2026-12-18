@@ -1,0 +1,121 @@
+package hub
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+)
+
+// TestMain lowers the required issue attributes (SPL-8203) to optional for
+// this package's suites: they create bare issues to test other things. The
+// tests of the rule itself set Options.IssueAttrs = IssueAttrsRequired.
+func TestMain(m *testing.M) {
+	issueAttrsDefault = IssueAttrsOptional
+	os.Exit(m.Run())
+}
+
+// ctxDesc is SPL-8203's own description, the reference example of the
+// phase 1 format (its other lines belong to SPL-8204..8207).
+const ctxDesc = "## Source\n/t/457d4cd2-7ab5-4bc4-915f-d6f13cafef69\n\n" +
+	"Context / Why: the owner cannot trace what agents do from the discussions to the issues.\n" +
+	"Scope & Non-Goals: in scope: a required Context / Why value.\n" +
+	"Type & Priority: feature, prio 2\n"
+
+func sp(v string) *string { return &v }
+
+// The live rule of SPL-8203: the Context / Why line.
+func TestMissingIssueAttrsContextWhy(t *testing.T) {
+	if len(IssueAttrLines) == 0 || IssueAttrLines[0] != "Context / Why" {
+		t.Fatalf("IssueAttrLines must start with Context / Why: %q", IssueAttrLines)
+	}
+	// Its own list: a line the other attribute lanes append changes nothing here.
+	lines := []string{"Context / Why"}
+	q := func(desc string) issueRequest { return issueRequest{Title: sp("t"), Description: sp(desc)} }
+	ctx := []string{"Context / Why"}
+	cases := []struct {
+		name string
+		q    issueRequest
+		want []string
+	}{
+		{"present (the SPL-8203 reference)", q(ctxDesc), nil},
+		{"absent", q(strings.Replace(ctxDesc, "Context / Why:", "Why:", 1)), ctx},
+		{"no description at all", issueRequest{Title: sp("t")}, ctx},
+		{"an empty value is missing", q("Context / Why:   \nScope & Non-Goals: x"), ctx},
+		{"the value on the next line is no value", q("Context / Why:\nbecause"), ctx},
+		{"the empty WUI template is refused", q("Context / Why: \n"), ctx},
+		{"a list marker and bold count", q("- **Context / Why:** the relay key is old"), nil},
+		{"bold name, colon outside", q("* **Context / Why**: the relay key is old"), nil},
+		{"the name in another case counts", q("context / why: the relay key is old"), nil},
+		{"leading spaces count", q("   Context / Why: x"), nil},
+		{"inside a sentence is no line", q("We need Context / Why: later."), ctx},
+		{"a prefix word is no line", q("Old Context / Why: a"), ctx},
+		{"a suffix word on the name is no line", q("Context / Whyever: a"), ctx},
+		{"CRLF line ends", q("Title: t\r\nContext / Why: a\r\n"), nil},
+		{"an epic is exempt", issueRequest{Title: sp("t"), Kind: sp("epic")}, nil},
+		{"a feature is exempt", issueRequest{Title: sp("t"), Kind: sp("feature")}, nil},
+		{"the epic label is exempt", issueRequest{Title: sp("t"), Labels: &[]string{"epic"}}, nil},
+		{"kind issue is checked", issueRequest{Title: sp("t"), Kind: sp("issue")}, ctx},
+	}
+	for _, c := range cases {
+		got := missingIssueAttrs(c.q, lines, nil)
+		if strings.Join(got, "|") != strings.Join(c.want, "|") {
+			t.Errorf("%s: missing %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// The shared check the other attribute lanes plug into: every line and every
+// check that fails is named, in order, in one list.
+func TestMissingIssueAttrsSeam(t *testing.T) {
+	lines := []string{"Context / Why", "Acceptance Criteria"}
+	noEpic := func(q issueRequest, _ string) string {
+		if q.Epic == nil {
+			return "epic"
+		}
+		return ""
+	}
+	typed := func(_ issueRequest, desc string) string {
+		if v, ok := IssueAttrValue(desc, "Type & Priority"); ok && strings.HasPrefix(strings.ToLower(v), "bug") {
+			return ""
+		}
+		return "Type & Priority"
+	}
+	checks := []issueAttrCheck{noEpic, typed}
+	all := []string{"Context / Why", "Acceptance Criteria", "epic", "Type & Priority"}
+	if got := missingIssueAttrs(issueRequest{Title: sp("t")}, lines, checks); strings.Join(got, "|") != strings.Join(all, "|") {
+		t.Fatalf("nothing: %q, want %q", got, all)
+	}
+	done := issueRequest{Title: sp("t"), Epic: sp("SPL-1"),
+		Description: sp("Context / Why: a\nAcceptance Criteria: b\nType & Priority: Bug, 2")}
+	if got := missingIssueAttrs(done, lines, checks); got != nil {
+		t.Fatalf("complete: %q", got)
+	}
+	if v, ok := IssueAttrValue("x\nType & Priority:  Bug, 2 \n", "Type & Priority"); !ok || v != "Bug, 2" {
+		t.Fatalf("IssueAttrValue: %q %v", v, ok)
+	}
+}
+
+func TestIssueAttrsSwitch(t *testing.T) {
+	for _, c := range []struct {
+		opt, def string
+		want     bool
+	}{
+		{IssueAttrsRequired, IssueAttrsOptional, true},
+		{IssueAttrsOptional, IssueAttrsRequired, false},
+		{"", IssueAttrsRequired, true}, // production: Options.IssueAttrs unset
+		{"", IssueAttrsOptional, false},
+		{"bogus", IssueAttrsOptional, true}, // fail closed
+	} {
+		if got := issueAttrsOn(c.opt, c.def); got != c.want {
+			t.Errorf("IssueAttrs %q, default %q: on %v, want %v", c.opt, c.def, got, c.want)
+		}
+	}
+	s := &Server{o: Options{IssueAttrs: IssueAttrsRequired}}
+	if ie := s.checkIssueAttrs(context.Background(), "t1", issueRequest{Title: sp("t")}); ie == nil || ie.status != 400 || ie.token != "issue_attrs_required" {
+		t.Fatalf("refusal: %v", ie)
+	}
+	if ie := (&Server{o: Options{IssueAttrs: IssueAttrsOptional}}).checkIssueAttrs(context.Background(), "t1", issueRequest{Title: sp("t")}); ie != nil {
+		t.Fatalf("optional refused: %v", ie)
+	}
+}

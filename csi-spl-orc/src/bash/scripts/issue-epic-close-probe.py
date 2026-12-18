@@ -63,7 +63,8 @@ def finish(rc, extra=None):
     return rc
 
 
-def main():
+def missing_env():
+    """The first required PROBE_* setting that is empty, or ""."""
     for k, v in (
         ("PROBE_API", API),
         ("PROBE_TENANT", TENANT),
@@ -71,8 +72,15 @@ def main():
         ("PROBE_PW_FILE", PW_FILE),
     ):
         if not v:
-            print(f"FATAL {k} must be set", file=sys.stderr)
-            return 2
+            return k
+    return ""
+
+
+def main():
+    k = missing_env()
+    if k:
+        print(f"FATAL {k} must be set", file=sys.stderr)
+        return 2
     m3 = load_m3()
     with open(PW_FILE) as f:
         pw = f.read().strip()
@@ -107,6 +115,9 @@ def main():
             "/v1/issues",
             {
                 "title": f"SPL-1643 probe issue {i} {tag}",
+                # SPL-8203: the required Context / Why line
+                "description": "Context / Why: a probe issue of the epic close"
+                " cascade (SPL-1643); the probe closes it with its epic.",
                 "epic": epic,
                 "status": "todo",
             },

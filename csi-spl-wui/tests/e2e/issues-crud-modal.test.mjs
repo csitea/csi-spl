@@ -425,6 +425,10 @@ try {
     ok(`M2a ${W}: a page re-render while the title is typed keeps the typed text`, reRendered > 0 && typed === 'Beta via modal', { reRendered, typed })
     await p.click('[data-test=issues-detail-rendered]')
     await p.waitForSelector('[data-test=issues-detail-body]', { visible: true, timeout: 5000 })
+    /* SPL-8203: a new issue's description opens with the required-attribute template */
+    const tpl = await p.$eval('[data-test=issues-detail-body]', (el) => el.value)
+    ok(`M2t ${W}: a new issue's description opens with the \`Context / Why: \` template line (SPL-8203)`, tpl.startsWith('Context / Why: '), { tpl })
+    await p.$eval('[data-test=issues-detail-body]', (el) => el.select())
     await p.type('[data-test=issues-detail-body]', 'described in the modal')
     await p.keyboard.press('Escape')
     await p.waitForFunction(() => document.querySelector('[data-test=issues-detail-rendered]')?.textContent.trim() === 'described in the modal', { timeout: 5000 }).catch(() => {})

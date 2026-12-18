@@ -64,6 +64,8 @@ async function create(p, title, body) {
     await p.waitForSelector('[data-test=issues-detail-rendered]', { visible: true, timeout: 5000 })
     await p.click('[data-test=issues-detail-rendered]')
     await p.waitForSelector('[data-test=issues-detail-body]', { visible: true, timeout: 5000 })
+    /* SPL-8203: a new issue opens with the `Context / Why: ` template; the body replaces it */
+    await p.$eval('[data-test=issues-detail-body]', (el) => el.select())
     await p.type('[data-test=issues-detail-body]', body)
     await p.click('[data-test=issues-detail-title]')
     await p.waitForFunction((want) => document.querySelector('[data-test=issues-detail-rendered]')?.textContent.trim() === want, { timeout: 5000 }, body)

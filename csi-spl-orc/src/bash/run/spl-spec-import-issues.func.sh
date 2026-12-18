@@ -248,6 +248,7 @@ _spl_spec_apply_row() {
     return 1
   fi
   _spl_spec_issue_env "$kind" "$desc" "$title" "$status" "$labels" "$pkey"
+  [[ "$action" == create ]] && _spl_spec_attrs_env "$kind" "$labels" "$pkey" "${item%/*}"
   _spl_spec_write_op "$action" "$ref"
   if (( rc != 0 )); then
     do_log "FATAL $action $item failed: $(printf '%s\n' "$out" | tail -n 1)"
@@ -395,7 +396,7 @@ _spl_spec_issue_env() {
   local kind="$1" desc="$2" title="$3" status="$4" labels="$5" pkey="$6"
   unset ISSUE_TITLE ISSUE_DESCRIPTION ISSUE_DESCRIPTION_FILE ISSUE_STATUS ISSUE_LABELS \
     ISSUE_PARENT ISSUE_EPIC ISSUE_KIND ISSUE_REF ISSUE_ASSIGNEE ISSUE_PRIORITY \
-    ISSUE_LEVEL ISSUE_DEADLINE ISSUE_BODY ISSUE_BODY_FILE
+    ISSUE_LEVEL ISSUE_DEADLINE ISSUE_BODY ISSUE_BODY_FILE ISSUE_CONTEXT
   ISSUE_DESCRIPTION_FILE="$desc"
   export ISSUE_DESCRIPTION_FILE
   if [[ "$kind" != epic ]]; then
@@ -405,6 +406,17 @@ _spl_spec_issue_env() {
     ISSUE_PARENT="$pkey"
     export ISSUE_TITLE ISSUE_STATUS ISSUE_LABELS ISSUE_PARENT
   fi
+}
+
+# _spl_spec_attrs_env <kind> <labels> <parent key> <spec dir>: a created task
+# or doc row carries the required attribute lines (SPL-8203; SPL-8204..8207
+# add theirs; do_spl_issue_create appends them; csi-spl-doc/doc/help/issues.md
+# section 7). An epic needs none; an update never sets them, so an issue
+# already filed is not rewritten.
+_spl_spec_attrs_env() {
+  [[ "$1" == epic ]] && return 0
+  ISSUE_CONTEXT="a task of spec $4 under epic $3, imported from its tasks.md (do_spl_spec_import_issues); the why is the spec's"
+  export ISSUE_CONTEXT
 }
 
 # _spl_spec_write_op <create|update> <ref>: the write, up to 3 tries with a

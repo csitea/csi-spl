@@ -112,7 +112,7 @@ spl_tdi_archive_guard() {
          do_log "WARN $topic has no done deployment issue, archived on the owner's override ${TOPIC_DEPLOY_OVERRIDE}: $(tail -n 1 <<<"$out")"
          return 0
        fi
-       do_log "FATAL $topic: its lanes landed but no deployment issue is done ($(tail -n 1 <<<"$out")). File one: ISSUE_LABELS=$(spl_tdi_cnf TOPIC_DEPLOY_LABEL topic_deploy_issue_label deploy) ISSUE_DISCUSSIONS=$topic ./run -a do_spl_issue_create, and close it once dev and prd serve the change (SPL-8233)"
+       do_log "FATAL $topic: its lanes landed but no deployment issue is done ($(tail -n 1 <<<"$out")). File one: ISSUE_LABELS=$(spl_tdi_cnf TOPIC_DEPLOY_LABEL topic_deploy_issue_label deploy) ISSUE_DISCUSSIONS=$topic ISSUE_CONTEXT='<why: the change of $topic is not yet served on dev and prd>' ./run -a do_spl_issue_create, and close it once dev and prd serve the change (SPL-8233)"
        return 1 ;;
     *) do_log "WARN the deployment issue check of $topic did not read (rc $rc), archive goes on: $(tail -n 1 <<<"$out")"
        return 0 ;;

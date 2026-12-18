@@ -26,6 +26,7 @@
 # @param ISSUE_DISCUSSIONS - needed: the discussions it links, topic ids or /t/<id> links, comma separated (at least one; the hub refuses none: discussion_required). A /t/<id> link in the description stands in for it
 # @param ISSUE_EPIC (needed for a level-2 issue) - the level-1 row (epic or feature) above it, e.g. SPL-17; a level-2 issue without it is refused (owner t1 7a98c2d1 msg 5863d0d6)
 # @param ISSUE_OWNER_GO (optional) - the full lowercase uuid of the owner's (HUM-<n>) message that ordered this issue, in one of ISSUE_DISCUSSIONS (or a /t/<id> of the description): a level-2 issue then needs no git spec (SPL-4443); refused in t1 and with both ISSUE_DESCRIPTION and ISSUE_DESCRIPTION_FILE; an original post, never a spec 169 copy (its messages row, do_spl_db_message_show as the env SA, says copied_from null); read from the hub only when DRY_RUN=0
+# @param ISSUE_CONTEXT (optional) - the issue's Context / Why value (SPL-8203, csi-spl-doc/doc/help/issues.md section 7): appended to the description as its `Context / Why: <value>` line; a description that already carries that line needs none
 # @param ISSUE_PARENT (optional) - a level-2 issue's key: the new issue is its subtask (level 3)
 # @param ISSUE_KIND (optional) - issue (default) | epic | feature (epics and features are level 1)
 # @param ISSUE_DESCRIPTION (needed for a level-2 issue: it names the spec, `Spec: csi-spl-doc/specs/NNN-<slug>`) - markdown, no fence needed (csi-spl-doc/doc/help/how-to-post.md); or ISSUE_DESCRIPTION_FILE
@@ -48,12 +49,37 @@ do_spl_issue_create() {
   spl_issue_qas_guard create || return 1
   local SPL_ISSUE_GO_TMP=""
   spl_issue_create_epic_spec || { rm -f "$SPL_ISSUE_GO_TMP"; return 1; }
-  local args=()
+  local args=() SPL_ISSUE_ATTR_TMP=""
+  spl_issue_attrs_append || { rm -f "$SPL_ISSUE_GO_TMP" "$SPL_ISSUE_ATTR_TMP"; return 1; }
   mapfile -d '' -t args < <(spl_issue_field_args create)
-  spl_desk_issue create "${args[@]}" || { rm -f "$SPL_ISSUE_GO_TMP"; return 1; }
-  rm -f "$SPL_ISSUE_GO_TMP"
+  spl_desk_issue create "${args[@]}" || { rm -f "$SPL_ISSUE_GO_TMP" "$SPL_ISSUE_ATTR_TMP"; return 1; }
+  rm -f "$SPL_ISSUE_GO_TMP" "$SPL_ISSUE_ATTR_TMP"
   [[ "${DRY_RUN:-1}" == 0 ]] && do_log "OK ${DESK_AGENT} filed an issue in ${TENANT_ID}"
   return 0
+}
+
+# spl_issue_attrs_append: the required attribute lines (SPL-8203) of each
+# set ISSUE_CONTEXT (SPL-8204..8207 add their pair here), appended to the
+# description that is sent: the file when ISSUE_DESCRIPTION_FILE is set (a
+# copy, SPL_ISSUE_ATTR_TMP, removed by do_spl_issue_create; spool sends the
+# file over ISSUE_DESCRIPTION), else ISSUE_DESCRIPTION. None set: nothing.
+spl_issue_attrs_append() {
+  local lines="" pair v
+  local -a pairs=('ISSUE_CONTEXT=Context / Why')
+  for pair in "${pairs[@]}"; do
+    v="${pair%%=*}"; v="${!v:-}"
+    [[ -n "$v" ]] || continue
+    lines+="${pair#*=}: $(printf '%s' "$v" | tr '\t\r\n' '   ')"$'\n'
+  done
+  [[ -n "$lines" ]] || return 0
+  if [[ -n "${ISSUE_DESCRIPTION_FILE:-}" ]]; then
+    SPL_ISSUE_ATTR_TMP="$(mktemp)" || return 1
+    { cat "$ISSUE_DESCRIPTION_FILE" && printf '\n%s' "$lines"; } >"$SPL_ISSUE_ATTR_TMP" ||
+      { do_log "FATAL cannot read ISSUE_DESCRIPTION_FILE $ISSUE_DESCRIPTION_FILE"; return 1; }
+    ISSUE_DESCRIPTION_FILE="$SPL_ISSUE_ATTR_TMP"
+    return 0
+  fi
+  ISSUE_DESCRIPTION="${ISSUE_DESCRIPTION:+$ISSUE_DESCRIPTION$'\n\n'}$lines"
 }
 
 # spl_issue_create_epic_spec: a level-2 issue has an epic and names a spec

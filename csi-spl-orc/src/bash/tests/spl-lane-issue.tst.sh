@@ -719,12 +719,28 @@ run AGENT_ID=c-128 BRIEF="$T/class.md" DRY_RUN=0
 grep -q '^create|--title|evaluate the bug|.*|--labels|answer,bug|' "$T/calls.log" &&
   pass "Kind: answer + Class: bug: both labels, one --labels" || fail "answer + class (rc=$rc): $(cat "$T/calls.log")"
 
+# SPL-8203 (spec 135 section 12): a filed issue's description carries the
+# required `Context / Why:` line (the hub will refuse one without it, step 2).
+# RED with spl_lane_issue_attrs removed from the place and discussion ops.
+run AGENT_ID=c-123 BRIEF="$T/brief.md" DESC_COPY="$T/dc.md" LANE_ISSUE_POST=0 DRY_RUN=0
+grep -qx 'Context / Why: make the widget blue (one lane). The why: the brief of lane c-123 and discussion t1 /t/5ea2e615-ca23-451f-9fea-e1b87c369476.' "$T/dc.md.create" &&
+  pass "attrs: no line in the brief: Context / Why is derived from its heading and topic" || fail "attrs derived: $(cat "$T/dc.md.create")"
+{ sed -n 1,2p "$T/brief.md"; printf -- '- **Context / Why:** the widget is unreadable in the dark theme\n'; sed -n '3,$p' "$T/brief.md"; } >"$T/b-why.md"
+run AGENT_ID=c-123 BRIEF="$T/b-why.md" DESC_COPY="$T/dw.md" LANE_ISSUE_POST=0 DRY_RUN=0
+[[ $rc -eq 0 && "$(grep -c '^Context / Why:' "$T/dw.md.create")" == 1 ]] && grep -qx 'Context / Why: the widget is unreadable in the dark theme' "$T/dw.md.create" &&
+  pass "attrs: the brief's own Context / Why line (list marker, bold) wins, written once" || fail "attrs brief (rc=$rc): $(cat "$T/dw.md.create")"
+run AGENT_ID=c-123 BRIEF="$T/b-why.md" DESC_COPY="$T/dw2.md" LANE_ISSUE_POST=0 LANE_ISSUE_CONTEXT=$'the env\nwins' DRY_RUN=0
+grep -qx 'Context / Why: the env wins' "$T/dw2.md.create" &&
+  pass "attrs: LANE_ISSUE_CONTEXT beats the brief, on one line" || fail "attrs env: $(cat "$T/dw2.md.create")"
+
 # discussion: the first answer files the discussion's issue (owner Q1A).
 run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=5ea2e615-ca23-451f-9fea-e1b87c369476 LANE_ISSUE_TITLE='Evaluate the runner' LANE_ISSUE_TEXT='"is the VM dead?"' LANE_ISSUE_ANSWER=1 LANE_ISSUE_SPEC=csi-spl-doc/specs/135-work-process LANE_ISSUE_EPIC=SPL-1 DESC_COPY="$T/d2.md" DRY_RUN=0
 [[ $rc -eq 0 ]] && grep -q '^create|--title|Evaluate the runner|.*|--status|eval|--labels|answer|--epic|SPL-1|--assignee|c-002|' "$T/calls.log" &&
   grep -qx 'SPL-42' "$T/o" && grep -qx -- '- Topic: https://wui.invalid/t/5ea2e615-ca23-451f-9fea-e1b87c369476' "$T/d2.md.create" && grep -q 'is the VM dead' "$T/d2.md.create" &&
   grep -qx '## Source' "$T/d2.md.create" && grep -qx 'post|5ea2e615-ca23-451f-9fea-e1b87c369476|0|\*\*Planned, not built yet.\*\* Tracked as \*\*SPL-42\*\*: Evaluate the runner (lane c-002).|' "$T/calls.log" &&
   pass "discussion: eval, answer label, the taker assigned, the card, the key printed and posted back" || fail "discussion (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+grep -qx 'Context / Why: discussion t1 /t/5ea2e615-ca23-451f-9fea-e1b87c369476 asks: Evaluate the runner' "$T/d2.md.create" &&
+  pass "discussion: the issue carries a Context / Why line from the title and topic (SPL-8203)" || fail "discussion attrs: $(cat "$T/d2.md.create")"
 ! grep -q '^post|.*In progress' "$T/calls.log" &&
   pass "... a discussion's first answer builds nothing: its post-back stays Planned, never In progress (SPL-6912)" || fail "discussion post says In progress: $(cat "$T/calls.log")"
 run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=5ea2e615-ca23-451f-9fea-e1b87c369476 DRY_RUN=0

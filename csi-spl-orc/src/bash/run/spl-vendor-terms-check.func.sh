@@ -108,6 +108,8 @@ _spl_vendor_terms_query_existing() {
 _spl_vendor_terms_create_issue() {
   local title="$1" epic="$2" disc="$3" desc="$4" tenant="$5" agent="$6"
   do_log "ALERT vendor terms changed or missing; opening issue: $title"
+  # SPL-8203: the required Context / Why line, for both ways of filing
+  desc="$desc"$'\n\n'"Context / Why: a vendor's published terms changed or could not be read, so the fleet must re-check that its use of that vendor is still allowed ($title)"
   if [[ -n "${VENDOR_TERMS_ISSUE_CMD:-}" ]]; then
     ISSUE_TITLE="$title" \
     ISSUE_EPIC="$epic" \

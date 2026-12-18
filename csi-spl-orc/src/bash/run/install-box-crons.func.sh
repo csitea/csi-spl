@@ -110,16 +110,20 @@ do_install_box_crons() {
   do_log "OK the box crons are $([[ "$act" == install ]] && echo "installed (${#sel[@]} row(s)${du:+, ${#dsel[@]} as $du})" || echo removed)"
 }
 
-# box_crons_paused_re - a hand-paused tagged line (SPL-8471): BASH_REMATCH[1]
-# is its `#PAUSED-...` prefix, [2] its tag
-box_crons_paused_re='^[[:space:]]*(#PAUSED-[^[:space:]]*)[[:space:]].* # csi-spl:box-cron:([a-z0-9-]+)$'
+# box_crons_paused <line> - true for a hand-paused tagged line (SPL-8471):
+# BASH_REMATCH[1] is its `#PAUSED-...` prefix, [2] its tag. A function, not a
+# top-level variable: the file stays lazy (run-eager-files.tst.sh)
+box_crons_paused() {
+  local re='^[[:space:]]*(#PAUSED-[^[:space:]]*)[[:space:]].* # csi-spl:box-cron:([a-z0-9-]+)$'
+  [[ "$1" =~ $re ]]
+}
 
 # box_crons_paused_scan <crontab text> - adds each hand-paused tag to the
 # caller's paused (tag -> prefix): install appends no active line for it
 box_crons_paused_scan() {
   local line
   while IFS= read -r line; do
-    [[ "$line" =~ $box_crons_paused_re ]] && paused[${BASH_REMATCH[2]}]="${BASH_REMATCH[1]}"
+    box_crons_paused "$line" && paused[${BASH_REMATCH[2]}]="${BASH_REMATCH[1]}"
   done <<<"$1"
 }
 
@@ -272,7 +276,7 @@ box_crons_apply() {
   fi
   box_crons_filter "${want[@]}" <"$before" >"$after"
   while IFS= read -r l; do
-    [[ "$l" =~ $box_crons_paused_re ]] && echo "PAUSED box-cron:${BASH_REMATCH[2]} (${BASH_REMATCH[1]}) cron$lbl: kept as it is, no active line added; remove the prefix to undo the pause"
+    box_crons_paused "$l" && echo "PAUSED box-cron:${BASH_REMATCH[2]} (${BASH_REMATCH[1]}) cron$lbl: kept as it is, no active line added; remove the prefix to undo the pause"
   done <"$before"
   for l in "${want[@]}"; do
     [[ "$l" =~ \ \#\ csi-spl:box-cron:([a-z0-9-]+)$ && -n "${paused[${BASH_REMATCH[1]}]:-}" ]] && continue
@@ -371,7 +375,7 @@ box_crons_select() {
 # this run owns: the tagged lines of the selected rows (every tagged line when
 # no ONLY), and on install the engine lines the selected rows replace. The
 # first copy of a wanted line stays where it is; a hand-paused line
-# (box_crons_paused_re) is never this run's: it stays, on remove too
+# (box_crons_paused) is never this run's: it stays, on remove too
 box_crons_filter() {
   local line tag i p
   local -a drop=() parts=()
@@ -383,7 +387,7 @@ box_crons_filter() {
   done
   while IFS= read -r line || [[ -n "$line" ]]; do
     # a hand-paused line stays as it is on every run (SPL-8471)
-    [[ "$line" =~ $box_crons_paused_re ]] && { printf '%s\n' "$line"; continue; }
+    box_crons_paused "$line" && { printf '%s\n' "$line"; continue; }
     if [[ "$line" =~ \ \#\ csi-spl:box-cron:([a-z0-9-]+)$ ]]; then
       tag="${BASH_REMATCH[1]}"
       for p in "$@"; do

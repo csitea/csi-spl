@@ -72,12 +72,14 @@
 # @description `GO <HEAD sha>` message in the lane's inbox or archive, or PUSH_GO) never pushes itself: start
 # @description enqueues HEAD on the land queue (do_spl_land_queue, its checks (a)..(d)) and writes
 # @description `QUEUED <sha>`; no worker, no rebase, no gate (the train does all three). A HEAD with no GO
-# @description but the same patch (git patch-id) as an unlanded GO'd sha (the seed rebased it onto a moved
-# @description master) enqueues that GO'd sha. A refused enqueue is
-# @description REFUSED, never a push. status then reads the queue: queued -> exit 3 with its place in line;
+# @description but the same patch (git patch-id --verbatim) as an unlanded GO'd sha (the seed rebased it onto a
+# @description moved master) enqueues that GO'd sha. Any other HEAD while a GO'd sha of the lane has not landed
+# @description (a new commit, a rebase next to a line master changed, a dedent) is REFUSED: it needs a delta GO
+# @description (SPL-8354). A refused enqueue is REFUSED, never a push. status then reads the queue: queued -> exit 3
+# @description with its place in line;
 # @description released with its own refs/land-queue/<seq>-done `why: landed-<top12>`, that top on
 # @description <remote>/master -> `PUSHED <top>`; any other release -> REFUSED (the train sent it back). No GO
-# @description for HEAD or its patch, another branch, or LAND_TRAIN 0: today's push. csi-spl-doc/doc/md/runbook-orchestrator.md section 3.2.
+# @description for HEAD or its patch and none open, another branch, or LAND_TRAIN 0: today's push. csi-spl-doc/doc/md/runbook-orchestrator.md section 3.2.
 # @description status exit: 0 PUSHED, 1 REFUSED / GAVE-UP / DIED, 3 RUNNING or QUEUED, 4 none, 5 NOTHING-TO-PUSH.
 # @param PUSH_CMD (optional) - start (default) or status
 # @param PUSH_WORKTREE (optional) - the lane's checkout; default the current dir; held to the AGENT_ID worktree rule too
@@ -879,19 +881,11 @@ _spl_push_master_patch() {
   git -C "$1" diff "$b" "$2" 2>/dev/null | git patch-id --verbatim | awk '{ print $1; exit }'
 }
 
-# _spl_push_master_train_go_same <worktree> <head> - prints `<sha> <go id>`
-# for the newest GO in the lane's inbox or archive whose sha is not <head>, is
-# a commit here, is not on <remote>/master and carries <head>'s patch (the
-# GO'd head before a rebase onto a moved master, SPL-8286 R7 W2). 1 if none.
-_spl_push_master_train_go_same() {
-  local wt="$1" head="$2" remote="${PUSH_REMOTE:-origin}" d="${SPOOL_ROOT:-/var/spool-hub}/$AGENT_ID" want s id
-  git -C "$wt" fetch -q "$remote" master 2>/dev/null
-  want="$(_spl_push_master_patch "$wt" "$head" "$remote")"; [[ -n "$want" ]] || return 1
-  while read -r s id; do
-    [[ "$s" != "$head" ]] && git -C "$wt" cat-file -e "$s^{commit}" 2>/dev/null || continue
-    git -C "$wt" merge-base --is-ancestor "$s" "$remote/master" 2>/dev/null && continue
-    [[ "$(_spl_push_master_patch "$wt" "$s" "$remote")" == "$want" ]] && { echo "$s $id"; return 0; }
-  done < <({ grep -rlsE --include="*.json" '"GO [0-9a-f]{40}' "$d/inbox" "$d/archive" || :; } | python3 -c '
+# _spl_push_master_train_gos - prints `<sha> <go id>` per `GO <sha>` message
+# in the lane's inbox or archive, newest (by ts) first.
+_spl_push_master_train_gos() {
+  local d="${SPOOL_ROOT:-/var/spool-hub}/$AGENT_ID"
+  { grep -rlsE --include="*.json" '"GO [0-9a-f]{40}' "$d/inbox" "$d/archive" || :; } | python3 -c '
 import json, re, sys
 rows = []
 for f in sys.stdin.read().splitlines():
@@ -903,7 +897,43 @@ for f in sys.stdin.read().splitlines():
     if g and re.fullmatch(r"[0-9a-f-]{36}", str(m.get("msg_id") or "")):
         rows.append((str(m.get("ts") or ""), g.group(1), m["msg_id"]))
 for ts, s, i in sorted(rows, reverse=True):
-    print(s, i)')
+    print(s, i)'
+}
+
+# _spl_push_master_train_go_same <worktree> <head> - prints `<sha> <go id>`
+# for the newest GO in the lane's inbox or archive whose sha is not <head>, is
+# a commit here, is not on <remote>/master and carries <head>'s patch (the
+# GO'd head before a rebase onto a moved master, SPL-8286 R7 W2). 1 if none.
+_spl_push_master_train_go_same() {
+  local wt="$1" head="$2" remote="${PUSH_REMOTE:-origin}" want s id
+  git -C "$wt" fetch -q "$remote" master 2>/dev/null
+  want="$(_spl_push_master_patch "$wt" "$head" "$remote")"; [[ -n "$want" ]] || return 1
+  while read -r s id; do
+    [[ "$s" != "$head" ]] && git -C "$wt" cat-file -e "$s^{commit}" 2>/dev/null || continue
+    git -C "$wt" merge-base --is-ancestor "$s" "$remote/master" 2>/dev/null && continue
+    [[ "$(_spl_push_master_patch "$wt" "$s" "$remote")" == "$want" ]] && { echo "$s $id"; return 0; }
+  done < <(_spl_push_master_train_gos)
+  return 1
+}
+
+# _spl_push_master_train_go_open <worktree> - prints `<sha> <go id>` for the
+# newest GO in the lane's inbox or archive whose sha is a commit here and has
+# not landed: not on <remote>/master, and no commit there since their merge
+# base is its tip as a rebase leaves it (the same author, author date and
+# subject: the train's and the seed's rebase keep all three). A HEAD with
+# neither a GO nor a GO'd patch while one is open is a changed GO'd head (a
+# new commit, a rebase next to a line master changed, a dedent): it needs a
+# delta GO (SPL-8354). 1 if none is open.
+_spl_push_master_train_go_open() {
+  local wt="$1" remote="${PUSH_REMOTE:-origin}" s id b k
+  while read -r s id; do
+    git -C "$wt" cat-file -e "$s^{commit}" 2>/dev/null || continue
+    git -C "$wt" merge-base --is-ancestor "$s" "$remote/master" 2>/dev/null && continue
+    b="$(git -C "$wt" merge-base "$s" "$remote/master" 2>/dev/null)" || continue
+    k="$(git -C "$wt" log -1 --no-mailmap --format='%ae %at %s' "$s")"
+    git -C "$wt" log --no-mailmap --format='%ae %at %s' "$b..$remote/master" 2>/dev/null | grep -Fx -- "$k" >/dev/null && continue
+    echo "$s $id"; return 0
+  done < <(_spl_push_master_train_gos)
   return 1
 }
 
@@ -923,8 +953,13 @@ _spl_push_master_train_start() {
   if ! go="$(_spl_push_master_train_go "$sha")"; then
     # The seed rebases before every push: a GO'd sha rebased onto a moved
     # master has a new sha and the same patch. Its GO'd sha is queued.
-    go="$(_spl_push_master_train_go_same "$wt" "$sha")" || {
-      echo "PUSH: LAND_TRAIN on, but no GO ${sha:0:12} for $AGENT_ID: it pushes itself"; return 9; }
+    if ! go="$(_spl_push_master_train_go_same "$wt" "$sha")"; then
+      go="$(_spl_push_master_train_go_open "$wt")" || {
+        echo "PUSH: LAND_TRAIN on, but no GO ${sha:0:12} for $AGENT_ID: it pushes itself"; return 9; }
+      out="REFUSED HEAD ${sha:0:12} is not the GO'd ${go:0:12} (GO ${go#* }) and not its patch (git patch-id --verbatim): it needs a delta GO; nothing pushed, nothing queued"
+      printf '%s\nfinished=%s\n' "$out" "$(date -u +%FT%TZ)" >"$state/status.tmp" && mv -f "$state/status.tmp" "$state/status"
+      echo "$out"; return 1
+    fi
     echo "PUSH: no GO for HEAD ${sha:0:12}, but GO ${go#* } is for ${go:0:12}, the same patch (git patch-id): the GO'd ${go:0:12} is queued, not HEAD"
     sha="${go%% *}"; go="${go#* }"
   fi

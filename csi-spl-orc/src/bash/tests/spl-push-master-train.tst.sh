@@ -33,11 +33,21 @@
 #  10. R7 r2 W2: the train landed the entry but the status call cannot fetch
 #      master (origin/master.lock held) -> still QUEUED, exit 3, never
 #      REFUSED; with the fetch back -> PUSHED
-#  11. R7 r2 N1: a whitespace-only change after the GO is another patch: no
-#      GO'd sha rides on it, the push says no GO
+#  11. R7 r2 N1 + N2 (SPL-8354): a whitespace-only change after the GO is
+#      another patch: no GO'd sha rides on it, and the head is REFUSED, it
+#      needs a delta GO: not queued, not pushed
+#  12. SPL-8354 (a): the GO'd head rebased next to a line master changed
+#      (another patch, git patch-id --verbatim) -> REFUSED, needs a delta GO,
+#      master unchanged, nothing queued; case 8 is its control (a clean
+#      replay, the same patch: the GO'd sha is queued)
+#  13. SPL-8354 (b): a new commit on a GO'd head -> REFUSED, needs a delta GO
+#  14. SPL-8354 control: a GO'd sha the train landed (rebased: another sha)
+#      blocks nothing: the lane's next commit with no GO pushes itself
 #   RED CONTROL: SPL_PUSH_MASTER_TRAIN_LIB=<spl-push-master.func.sh before
 #   SPL-8286> -> every case FAILs (1: the GO'd push lands itself, its worker
-#   runs, nothing is queued; the later cases cascade).
+#   runs, nothing is queued; the later cases cascade). The one before SPL-8354
+#   (origin/master d8f9783bd8) -> 11, 12 and 13 FAIL: each changed GO'd head
+#   pushes itself.
 #------------------------------------------------------------------------------
 # test-timeout: 300
 set -uo pipefail
@@ -280,18 +290,61 @@ has "10. it says why" "still QUEUED, poll again" "$out"
 out="$(run c-115 PUSH_CMD=status)"; rc=$?
 [[ "$rc" == 0 && "$(subj "$(sed -n '1s/^PUSHED //p' <<<"$out")")" == *z10.txt ]] && pass "10. with the fetch back: PUSHED its own top" || { fail "10. rc $rc"; printf '%s\n' "$out" | sed 's/^/    | /'; }
 
-# 11. R7 r2 N1: a dedent after the GO is another patch
+# refused <case> <id> <head> <GO'd sha> <out> <rc> <master before> <entries before>
+refused() {
+  has "$1 REFUSED: it needs a delta GO" "REFUSED HEAD ${3:0:12} is not the GO'd ${4:0:12}" "$5"
+  has "$1 the words" "it needs a delta GO; nothing pushed" "$5"
+  [[ "$6" == 1 && "$(master)" == "$7" && "$(queued)" == "$8" ]] && ! on_master "$3" &&
+    pass "$1 exit 1, master unchanged, nothing queued" || fail "$1 rc $6, entries $(queued) (was $8)"
+  [[ "$(first "$2")" == REFUSED* ]] && pass "$1 the status file says REFUSED" || fail "$1 status first line: $(first "$2")"
+  grep -q "try 1/" "$SR/$2/lifetime/push-master/log" 2>/dev/null && fail "$1 a push worker ran" || pass "$1 no push worker ran"
+  local r; run "$2" PUSH_CMD=status >/dev/null; r=$?
+  [[ "$r" == 1 ]] && pass "$1 status exit 1" || fail "$1 status exit $r"
+}
+
+# 11. R7 r2 N1 + N2: a dedent after the GO is another patch, and needs a delta GO
 W="$(lanewt c-116)"; printf 'if x\n    y\n' >"$W/n11.txt"; git -C "$W" add n11.txt; git -C "$W" commit -qm "feat(x, SPL-1): n11"
 N11="$(git -C "$W" rev-parse HEAD)"; go c-116 "$N11"
 git -C "$W" reset -q --soft HEAD~1; printf 'if x\n  y\n' >"$W/n11.txt"; git -C "$W" add n11.txt; git -C "$W" commit -qm "feat(x, SPL-1): n11"
 N11B="$(git -C "$W" rev-parse HEAD)"
 [[ "$N11B" != "$N11" ]] && pass "11. setup: the dedent made a new head" || fail "11. setup: same head"
-out="$(run c-116 LAND_TRAIN=1)"
-has "11. a whitespace-only change rides on no GO" "no GO ${N11B:0:12} for c-116: it pushes itself" "$out"
-[[ "$(first c-116)" != QUEUED* ]] && pass "11. not queued" || fail "11. queued: $(first c-116)"
-# its own worker's end, read from its status file (no queue fetch per try)
-selfdone() { [[ "$(first c-116)" == PUSHED* || "$(first c-116)" == QUEUED* ]]; }
-wait_event 60 selfdone >/dev/null
+M11="$(master)"; Q11="$(queued)"
+out="$(run c-116 LAND_TRAIN=1)"; rc=$?
+grep -qF "the GO'd ${N11:0:12} is queued" <<<"$out" && fail "11. the GO'd sha rode on a whitespace-only change" || pass "11. no GO'd sha rides on a whitespace-only change"
+refused "11." c-116 "$N11B" "$N11" "$out" "$rc" "$M11" "$Q11"
+
+# 12. SPL-8354 (a): the GO'd head rebased next to a line master changed
+git -C "$T/main" fetch -q origin && git -C "$T/main" checkout -q --detach origin/master
+printf '%s\n' 1 2 3 4 5 6 7 8 9 >"$T/main/l12.txt"; git -C "$T/main" add l12.txt && git -C "$T/main" commit -qm "feat(x, SPL-1): l12.txt" && git -C "$T/main" push -q origin HEAD:master
+W="$(lanewt c-117)"; sed -i 's/^6$/six/' "$W/l12.txt"; git -C "$W" commit -qam "feat(x, SPL-1): l12 six"
+P12="$(git -C "$W" rev-parse HEAD)"; go c-117 "$P12"
+git -C "$T/main" fetch -q origin && git -C "$T/main" checkout -q --detach origin/master
+sed -i 's/^3$/three/' "$T/main/l12.txt"; git -C "$T/main" commit -qam "feat(x, SPL-1): l12 three" && git -C "$T/main" push -q origin HEAD:master
+git -C "$W" fetch -q origin && git -C "$W" rebase -q origin/master
+P12R="$(git -C "$W" rev-parse HEAD)"
+[[ "$P12R" != "$P12" && "$(git -C "$W" show "$P12R" | git patch-id --verbatim | cut -d' ' -f1)" != "$(git -C "$W" show "$P12" | git patch-id --verbatim | cut -d' ' -f1)" ]] &&
+  pass "12. setup: a clean rebase, but master's line is in the hunk: another patch" || fail "12. setup: the rebase kept the patch"
+M12="$(master)"; Q12="$(queued)"
+out="$(run c-117 LAND_TRAIN=1)"; rc=$?
+refused "12." c-117 "$P12R" "$P12" "$out" "$rc" "$M12" "$Q12"
+
+# 13. SPL-8354 (b): a new commit on a GO'd head
+W="$(lanewt c-118)"; A13="$(commit "$W" a13.txt a13)"; go c-118 "$A13"
+B13="$(commit "$W" b13.txt b13)"
+M13="$(master)"; Q13="$(queued)"
+out="$(run c-118 LAND_TRAIN=1)"; rc=$?
+refused "13." c-118 "$B13" "$A13" "$out" "$rc" "$M13" "$Q13"
+
+# 14. control: a GO'd sha the train landed as another sha blocks nothing
+W="$T/wt/c-113"
+git -C "$W" fetch -q origin
+[[ "$(git -C "$W" log -1 --format='%ae %at %s' "$B9")" == "$(git --git-dir="$B" log --format='%ae %at %s' master | grep -F b9.txt)" ]] && ! on_master "$B9" &&
+  pass "14. setup: the train landed B9 as another sha" || fail "14. setup: B9 landed as itself or not at all"
+git -C "$W" -c advice.skippedCherryPicks=false rebase -q origin/master; C14="$(commit "$W" c14.txt c14)"
+out="$(run c-113 LAND_TRAIN=1)"
+has "14. a landed GO'd sha is not open: it pushes itself" "no GO ${C14:0:12} for c-113: it pushes itself" "$out"
+out="$(verdict c-113)"
+has "14. PUSHED by its own worker" "PUSHED $C14" "$out"
 
 echo "spl-push-master-train: $fails failure(s)"
 [[ "$fails" == 0 ]]

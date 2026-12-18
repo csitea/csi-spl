@@ -14,6 +14,8 @@ L="$T_SCRIPTS/mcp-start-chromium-ext.sh"
 O="$T_SCRIPTS/chromium-ext-open.sh"
 t_sandbox
 unset MCP_BOT_EXT_USER_DATA_DIR MCP_BOT_EXT_BROWSER PLAYWRIGHT_MCP_EXTENSION_TOKEN
+# the owner's seat (SPL-8422); its refusal without the switch: test-seat-headless.sh
+export MCP_BOT_OWNER_BROWSER=1
 PROF="$T_TMP/profile"
 
 mkdir -p "$T_TMP/bin"

@@ -43,12 +43,17 @@ browser belongs to a person, so closing it would close their window.
 ```json
 "chromium-ext": {"type": "stdio", "command": "sudo",
   "args": ["-u", "<BOX_USER>", "-H",
-           "--preserve-env=MCP_BOT_EXT_USER_DATA_DIR,PLAYWRIGHT_MCP_EXTENSION_TOKEN",
+           "--preserve-env=MCP_BOT_OWNER_BROWSER,MCP_BOT_EXT_USER_DATA_DIR,PLAYWRIGHT_MCP_EXTENSION_TOKEN",
            "<MCP_BOT_HOME>/mcp-start-chromium-ext.sh"]}
 ```
 
-3. Set `MCP_BOT_EXT_USER_DATA_DIR` to that browser's `--user-data-dir`. The
-   launcher refuses to start without it.
+3. Set `MCP_BOT_OWNER_BROWSER=1` and set `MCP_BOT_EXT_USER_DATA_DIR` to that
+   browser's `--user-data-dir`. The launcher refuses to start without either
+   one. Without `MCP_BOT_OWNER_BROWSER=1` it exits 7 (SPL-8422): this seat
+   drives a browser the owner sees, so only the owner sets the switch, for
+   a seat the owner asked for. No agent seat config carries it, and
+   `do_spl_mcp_seat_headless` removes every `--extension` entry from agent
+   seat configs.
 4. Without a `PLAYWRIGHT_MCP_EXTENSION_TOKEN`, the person clicks **Allow** in
    the browser on each new connection and picks the tab group the agent may
    use. A token skips that prompt. It is a secret, so keep it only in the
@@ -56,6 +61,7 @@ browser belongs to a person, so closing it would close their window.
 
 | variable | default | meaning |
 |---|---|---|
+| `MCP_BOT_OWNER_BROWSER` | unset, required | `1` = the owner asked for this seat; anything else exits 7 |
 | `MCP_BOT_EXT_USER_DATA_DIR` | none, required | the running browser's profile dir |
 | `MCP_BOT_EXT_BROWSER` | `/usr/bin/chromium` | the browser binary the shim hands the URL to |
 | `PLAYWRIGHT_MCP_EXTENSION_TOKEN` | unset | skips the Allow prompt |
@@ -77,3 +83,7 @@ Chromium. It checks:
 - the shim refuses when only a child process or another profile's browser
   is running;
 - the shim passes only the URL, with the profile added.
+
+It runs with `MCP_BOT_OWNER_BROWSER=1` set. The refusal without it (exit 7,
+no server started) is checked in
+`csi-spl-orc/src/bash/features/mcp-bot/tests/test-seat-headless.sh`.

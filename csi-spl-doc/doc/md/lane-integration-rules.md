@@ -51,6 +51,18 @@ rebase becomes unresolvable. The fast changes stand on their own, cannot break
 what they do not touch, and are usually the part the owner is waiting to read.
 The same holds for verification: if item 3 of N fails, push the other N-1.
 
+Continuously means to the lane's BRANCH, `review/<branch>` (rule (4),
+`PUSH_BRANCH`), never master (SPL-8463, owner FINAL order 67117faf, Qto t1
+item 43913d8e). Master takes a change only after an R7 PASS on its head AND
+the dispatch holder's GO, and then the land train or the seat the holder
+names lands it, never the author waiting idle: the author runs DEPLOY-GATE
+(a), sends READY (issue, branch, head sha, tests, self-check line) and exits
+at once. Rules (5) and (7) are the lander's. A seat that commits nothing (a
+review, a check, a role seat) pushes nothing. Until 2026-12-18 rule (2) said
+"after 20 min unpushed, land what is green"; that day two lanes landed before
+any review (SPL-8459 50f35de20f, SPL-8449 5f3ff7ff9d). Guard:
+`spawn-agents/tests/test-seed-no-master-before-r7.sh`.
+
 <a id="ws-doc-e2815910-92d9-4e44-9a5a-69cd13ec06e4"></a>
 ## 2. Rebase (rule 3)
 
@@ -288,12 +300,12 @@ because a break caught on trunk stalls every deploy (SPL-1250). A memory-only
 `go test` passes what CI's Postgres run then fails, hence (b).
 
 Rule (a) is "gate a change once" (spec 206 F1 and F6, row R03, SPL-7832). The
-lane runs `do_spl_review_ready` once, on its review head, before it asks for
-the review: hygiene, the lint parts on the touched files, the full suite of
+lane runs `do_spl_review_ready` once, on its review head, after its last
+branch push and before its READY: hygiene, the lint parts on the touched files, the full suite of
 every touched module and the tests its brief names, each as a gate part, so
 the land gate re-uses a green verdict whose paths did not move. Its
 `self-check: <sha> PASS|FAIL ran: ... | log: ...` line goes in the
-ready-for-review result ([rounds rulebook](rounds-rulebook.md)). The land gate
+READY ([rounds rulebook](rounds-rulebook.md)). The land gate
 runs once more, in the push worker (`do_spl_push_master`) and the pre-push
 hook, on the exact tree that is pushed. The lane never re-runs the gate by
 hand after a rebase: before R03 the seed said "before EVERY push and AGAIN

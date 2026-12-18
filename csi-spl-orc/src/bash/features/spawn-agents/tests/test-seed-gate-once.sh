@@ -23,7 +23,7 @@ OLD_A="(a) 'cd csi-spl-iac \&\& .\/run -a do_check_pre_push' before EVERY push a
 OLD_3="then re-run the module tests."
 CTL="$T_TMP/ctl/spawn-agents"; mkdir -p "$CTL"
 cp -r "$T_FEAT/scripts" "$T_FEAT/lib" "$CTL/"
-sed -i "s/(a) Once, before you ask for the review: .* after a rebase;/${OLD_A}/; s/; the module tests ran in DEPLOY-GATE (a), never again by hand\./, ${OLD_3}/" \
+sed -i "s/(a) Once, after your last branch push and before READY: .* after a rebase;/${OLD_A}/; s/; the module tests ran in DEPLOY-GATE (a), never again by hand\./, ${OLD_3}/" \
   "$CTL/scripts/spawn-core.inc.sh"
 check "control: the old (a) text is back in the copy" grep -q 'AGAIN after the mandatory rebase' "$CTL/scripts/spawn-core.inc.sh"
 check "control: the old (3) text is back in the copy" grep -q 're-run the module tests' "$CTL/scripts/spawn-core.inc.sh"
@@ -39,9 +39,9 @@ for k in claude grok agy qwen mistral; do
   [ "$k" = qwen ] && id="q-079"; [ "$k" = mistral ] && id="m-079"
   s="$(seed "$T_SCRIPTS" "$k" "$id" "$T_TMP/plan-$k")"
   has "$k: renders a seed" "Your spool agent id is ${id}" "$s"
-  has "$k: (a) runs review-ready once before the review" "(a) Once, before you ask for the review: 'cd csi-spl-orc && sudo -u " "$s"
+  has "$k: (a) runs review-ready once before READY" "(a) Once, after your last branch push and before READY: 'cd csi-spl-orc && sudo -u " "$s"
   has "$k: ... under its own id" "env AGENT_ID=${id} ./run -a do_spl_review_ready'" "$s"
-  has "$k: ... its self-check line goes in the ready-for-review result" "its 'self-check:' line goes in your ready-for-review result" "$s"
+  has "$k: ... its self-check line goes in the READY" "its 'self-check:' line goes in your READY." "$s"
   has "$k: the push worker runs the land gate" "The push worker runs the land gate" "$s"
   has "$k: never re-run the gate by hand after a rebase" "never re-run the gate by hand after a rebase" "$s"
   has "$k: (3) rebases before every push, no re-test by hand" "(3) Before EVERY push: FETCH then 'git rebase origin/master'; the module tests ran in DEPLOY-GATE (a), never again by hand." "$s"

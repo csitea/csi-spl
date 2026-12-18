@@ -263,7 +263,7 @@ hasnt "git: deploy-gate footer no longer re-runs the gate after the rebase" "AGA
 has "git: deploy-gate footer names the lint parts" "do_check_pre_push_lint" "$prompt"
 has "git: deploy-gate footer names the tool installer" "do_install_lint_tools" "$prompt"
 has "git: deploy-gate footer checks the scanner workflows on the sha" "gh run list --commit <sha>': 61..67 and 85" "$prompt"
-has "git: deploy-gate footer: a scanner red on your sha is yours" "a scanner red on your sha is your red" "$prompt"
+has "git: deploy-gate footer: a scanner red on the landed sha is the lander's" "the lander checks 'gh run list --commit <sha>': 61..67 and 85: a scanner red there is its red" "$prompt"
 # ... and NOT on a non-git session (checked at the top loop).
 hasnt "claude: no deploy-gate footer outside a repo" "DEPLOY-GATE (SPL-1250" "$(cat "$T_TMP/plan-claude/prompt.txt")"
 

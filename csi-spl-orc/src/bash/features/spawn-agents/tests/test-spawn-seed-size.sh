@@ -108,7 +108,8 @@ for k in claude grok agy qwen mistral; do
   # 10350: +250 for INTEGRATION (3b) rebase often (owner HUM-10 t1 feb11733 msgs ef52136a, aa85a2c3, SPL-8224; mistral 10330)
   # 10400: +50 for (3b) "commit first, never stash" and "no gate or push for it" (owner order relay 2cb97fd0, R7 c-206 W2/N1, SPL-8224; mistral 10369)
   # 10500: +100 for (3b) conflict = rebase --abort + the BLOCKED line (owner msg 4fd9909e, holder ruling a49ada52, SPL-8224; mistral 10470)
-  check "$k: seed is at most 10500 bytes at the live paths (got $n)" [ "$n" -le 10500 ]
+  # 11050: +550 for LAND_RULE: push the branch, never master before R7 PASS + GO, READY, exit (owner order 67117faf, SPL-8463; mistral 11030)
+  check "$k: seed is at most 11050 bytes at the live paths (got $n)" [ "$n" -le 11050 ]
   # Every vendor's seed asks for the BLOCKED line (SPL-7494), in its shared spool block.
   has "$k: the seed asks for the BLOCKED line" "'BLOCKED BY <X> IN <channel / discussion / issue>, BECAUSE <explanation>'; send the same line --to orchestrator." "$prompt"
   has "$k: the sized seed carries STEP 0" "STEP 0, before any edit" "$prompt"
@@ -135,8 +136,8 @@ done
 # Controls: a grok-only sentence, and a rule a kind loses, both show.
 has "control: a grok-only sentence is caught" "Read every skill first." \
   "$(seed_extra "${SEED_NORM[grok]} Read every skill first." "${SEED_NORM[claude]}")"
-has "control: a rule a kind loses is caught" "(5) After (4)" \
-  "$(seed_extra "${SEED_NORM[grok]//"(5) After (4)"/}" "${SEED_NORM[claude]}")"
+has "control: a rule a kind loses is caught" "(5) The lander" \
+  "$(seed_extra "${SEED_NORM[grok]//"(5) The lander"/}" "${SEED_NORM[claude]}")"
 has "control: a sentence outside the kinds' blocks is caught" "Read every skill first." \
   "$(seed_extra "$(seed_shared "${SEED_NORM[grok]//"HOW TO WRITE A POST"/"Read every skill first. HOW TO WRITE A POST"}")" "${SEED_SHARED[claude]}")"
 eq "control: seed_shared cuts exactly the kind's blocks" "a $SEED_PROTO_HEAD b" "$(seed_shared "a ${SEED_SCOPE_HEAD}x HARNESS NOTE (k): y. $SEED_PROTO_HEAD b")"

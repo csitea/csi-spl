@@ -231,9 +231,12 @@ spl_lane_preempt_immune() {  # ID
 }
 
 # "mid-push or gate: <cmd>" when a descendant of the lane's CLI runs a gate
-# (ROTATE_LANE_GATE_RE), nothing otherwise.
+# (ROTATE_LANE_GATE_RE, else spl_gate_re plus the land push, terraform and
+# do_provision), nothing otherwise. The gate pattern lives only in
+# spl-gate-re.func.sh (wd-gate-hold.tst.sh case 4).
 spl_lane_preempt_gate() {  # ID
-  local p m re="${ROTATE_LANE_GATE_RE:-do_check_pre_push|git push|do_spl_push_master|terraform (apply|plan)|do_provision}"
+  declare -F spl_gate_re >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-gate-re.func.sh"
+  local p m re="${ROTATE_LANE_GATE_RE:-$(spl_gate_re)|do_spl_push_master|terraform (apply|plan)|do_provision}"
   declare -F spl_lane_rotate_child_match >/dev/null || return 0
   for p in $(spl_rotate_pids "$1" 2>/dev/null); do
     m="$(spl_lane_rotate_child_match "$p" "$re" 2>/dev/null)"

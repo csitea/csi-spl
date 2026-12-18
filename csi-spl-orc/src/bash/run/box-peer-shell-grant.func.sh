@@ -20,7 +20,7 @@
 # @description      every other line kept, a backup written first; the same tag
 # @description      in any other listed user's file is dropped. A peer user with
 # @description      no local user of its name: one WARN line, no key fetched,
-# @description      nothing placed. Idempotent.
+# @description      nothing placed, any old line of it dropped. Idempotent.
 # @description The port is the one recorded for the tunnel to the peer
 # @description (<state>/<peer>.conf), else REVERSE_TUNNEL_PORT, else 2222.
 # @description Undo: PEER_SHELL_CMD=revoke drops the tagged lines (backup first).
@@ -41,7 +41,7 @@
 #------------------------------------------------------------------------------
 do_box_peer_shell_grant() {
   local cmd="${PEER_SHELL_CMD:-grant}" box="${FROM_BOX:-sat}" root="${SPOOL_ROOT:-/var/spool-hub}" dry=1
-  local benv me locals port k s dest u lu l pub line fp
+  local benv me locals port k s dest u lu l pub line fp nomatch
   case "$cmd" in grant|revoke) ;; *) do_log "FATAL PEER_SHELL_CMD must be grant or revoke, got: '$cmd'"; return 1 ;; esac
   [[ "$box" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { do_log "FATAL FROM_BOX must be a box id (e.g. sat), got: '$box'"; return 1; }
   spl_bpshg_names PEER_SHELL_USERS "${PEER_SHELL_USERS:-}" || return 1
@@ -62,21 +62,24 @@ do_box_peer_shell_grant() {
     return 0
   fi
   for u in $PEER_SHELL_USERS; do
-    line=""
-    if [[ "$cmd" == grant ]]; then
-      [[ " $locals " == *" $u "* ]] ||
-        { do_log "WARN $u@$box: no local user $u in [$locals], its key is placed nowhere (one to one)"; continue; }
+    line="" nomatch=0
+    if [[ "$cmd" == grant && " $locals " != *" $u "* ]]; then
+      nomatch=1
+    elif [[ "$cmd" == grant ]]; then
       pub="$(spl_bpshg_pub "$dest" "$u" "$me" "$port" "$u")" || return 1
       line="$pub spl-$box-shell:$u"
     fi
     # one to one: the line only in $u's own file; any other listed user's
-    # copy of that tag (an older grant) is dropped. A revoke drops it from all.
+    # copy of that tag (an older grant) is dropped, also when $u has no
+    # local user here (no key fetched then). A revoke drops it from all.
     for lu in $locals; do
       l=""; [[ "$lu" == "$u" ]] && l="$line"
       spl_bpsg_as "$lu" bash -c "$(spl_bpshg_local_script)" box-peer-shell "spl-$box-shell:$u" "$l" ||
         { do_log "FATAL cannot write the authorized_keys of $lu"; return 1; }
     done
-    if [[ "$cmd" == grant ]]; then
+    if (( nomatch )); then
+      do_log "WARN $u@$box: no local user $u in [$locals]: no key fetched or placed, any old line of it dropped (one to one)"
+    elif [[ "$cmd" == grant ]]; then
       fp="$(ssh-keygen -lf - <<<"$pub" 2>/dev/null | cut -d' ' -f2)"
       do_log "OK $u@$box has a shell here as $u only (key ${fp:-?}); on $box, as $u: ssh $me-shell"
     else

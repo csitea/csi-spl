@@ -16,6 +16,8 @@
 #   3b. a peer user with no local user of its name: one WARN line naming it,
 #       no ssh, nothing placed anywhere
 #   3c. a line of that tag in another user's list (an older grant) is dropped
+#   3d. a peer user with no local match whose key an older grant put in a
+#       listed user's list (r2: the first local user): that line is dropped
 #   4. idempotent: a second grant changes nothing, writes no new backup
 #      (the old backups are removed first, so a same-second name cannot hide one)
 #   4b. a begin marker without its end marker in the peer's config: refused,
@@ -108,6 +110,11 @@ check "3b. a peer user with no local match: one WARN naming it, no ssh, placed n
 echo "ssh-ed25519 $PUB1 spl-sat-shell:$ME" >>"$AKO"
 g PEER_SHELL_USERS="$ME" DRY_RUN=0
 check "3c. $ME's tag in own's list (an older grant) is dropped, $ME's own line kept" '! grep -q " spl-sat-shell:$ME\$" "$AKO" && grep -qx "ssh-ed25519 $PUB1 spl-sat-shell:$ME" "$AK" && [[ $(ntag "$AKO") == 1 ]]'
+
+# --- 3d. no local match, but an older grant's line of it in a listed list: dropped --
+echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOLDGRANTOLDGRANTOLDGRANTOLDGRANTOLDGR spl-sat-shell:own" >>"$AK"
+g PEER_SHELL_USERS="$ME own" SHELL_GRANT_LOCAL_USERS="$ME" DRY_RUN=0; rc=$?
+check "3d. no local own: own's old line in $ME's list is dropped, WARN, $ME's line kept" '[[ $rc == 0 && $(grep -c " spl-sat-shell:own\$" "$AK") == 0 ]] && grep -q "^WARN own@sat: no local user own" "$T/o" && grep -qx "ssh-ed25519 $PUB1 spl-sat-shell:$ME" "$AK"'
 
 # --- 4. idempotent ----------------------------------------------------------------------------
 # the old backups go first: a backup name has one-second resolution, so a

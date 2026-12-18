@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: do_spl_claude_account_moves (SPL-8389), offline, on fixture
+#          .claude.json files and a fixture private overlay in the test's temp
+#          dir (placeholder addresses and ids only).
+#   1. DRY_RUN is the default: counts the entries to add, writes nothing
+#   2. DRY_RUN=0 adds every directed pair of the trusted accounts' login keys,
+#      keeps every entry already there, sets a false one true, skips the
+#      untrusted account, matches the address in any letter case, leaves the
+#      rest of the file as it was, mode 0600, a .bak of the file before
+#   3. a re-run adds nothing and does not write
+#   4. a trusted account the file has not seen is counted (unseen=)
+#   5. no address and no id in the output
+#   6. DRY_RUN=cnf writes only when cnf claude_account_moves.apply is true
+#   7. refusals: a bad DRY_RUN (2); an empty trusted list writes nothing;
+#      a missing file is nothing to do
+#   8. red control: a helper that replaces approvedAccountMoves instead of
+#      adding to it fails case 2
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=test-lib.inc.sh
+source "$TEST_DIR/test-lib.inc.sh"
+fails=0
+for b in yq jq; do command -v "$b" >/dev/null || { echo "SKIP: no $b"; exit 0; }; done
+
+A1=00000000-0000-4000-8000-0000000000a1; A2=00000000-0000-4000-8000-0000000000a2; A3=00000000-0000-4000-8000-0000000000a3; A4=00000000-0000-4000-8000-0000000000a4
+O1=00000000-0000-4000-8000-0000000000b1; O2=00000000-0000-4000-8000-0000000000b2; O3=00000000-0000-4000-8000-0000000000b3; O4=00000000-0000-4000-8000-0000000000b4
+F="$T/home/.claude.json"; mkdir -p "$T/home" "$T/cnf"
+fixture() {
+  jq -n --arg a1 "$A1" --arg a2 "$A2" --arg a3 "$A3" --arg o1 "$O1" --arg o2 "$O2" --arg o3 "$O3" --arg a4 "$A4" --arg o4 "$O4" '{
+    numStartups: 7, projects: {"/x": {allowedTools: []}},
+    knownAccounts: {
+      ($a1): {emailAddress: "User1@Example.com", organizations: {($o1): {name: "o"}}},
+      ($a2): {emailAddress: "user2@example.com", organizations: {($o2): {name: "o"}}},
+      ($a3): {emailAddress: "stranger@example.com", organizations: {($o3): {name: "o"}}},
+      ($a4): {emailAddress: "user4@example.com", organizations: {($o4): {name: "o"}}}},
+    approvedAccountMoves: {
+      ("login:\($a1):\($o1)>login:\($a2):\($o2)"): true,
+      ("login:\($a2):\($o2)>login:\($a1):\($o1)"): false,
+      "login:kept-1:kept-2>login:kept-3:kept-4": true}}' >"$F"
+  chmod 600 "$F"; rm -f "$F.bak"
+}
+printf 'claude_trusted_accounts:\n  - user1@example.com\n  - user2@example.com\n  - USER4@example.com\n  - user9@example.com\n' >"$T/overlay.yaml"
+printf 'env:\n  box:\n    auth_replicator:\n      trusted_accounts: []\n    claude_account_moves:\n      apply: false\n' >"$T/cnf/off.yaml"
+printf 'env:\n  box:\n    auth_replicator:\n      trusted_accounts: []\n    claude_account_moves:\n      apply: true\n' >"$T/cnf/on.yaml"
+HELPER="$PROJ_ROOT/src/bash/scripts/claude-account-moves.sh"
+
+# run <name> [ENV=VAL ...]: the action; output in $T/<name>.log, rc in $T/<name>.rc
+run() {
+  local n="$1"; shift
+  env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPOOL_TEST=1 SPOOL_BOX_TAG=box1 SPL_PRIVATE_CNF="$T/overlay.yaml" \
+    CLAUDE_MOVES_CNF="$T/cnf/off.yaml" CLAUDE_MOVES_FILES="$F" MUT="${MUT:-}" "$@" bash -c '
+    set -uo pipefail
+    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh; do source "$f"; done
+    do_log() { echo "$*"; }
+    source "$PROJ_PATH/src/bash/run/spl-claude-account-moves.func.sh"
+    if [[ -n "$MUT" ]]; then eval "$(declare -f _cam_one | sed "s#bash \"\$s\"#bash \"$MUT\"#")"; fi
+    do_spl_claude_account_moves' >"$T/$n.log" 2>&1 </dev/null
+  echo $? >"$T/$n.rc"
+}
+want_moves() {
+  local k=("login:$A1:$O1" "login:$A2:$O2" "login:$A4:$O4") x y
+  { for x in "${k[@]}"; do for y in "${k[@]}"; do [[ "$x" == "$y" ]] || echo "$x>$y"; done; done
+    echo "login:kept-1:kept-2>login:kept-3:kept-4"; } | sort
+}
+
+# 1. dry run
+fixture; cp "$F" "$T/orig"
+run dry
+[[ "$(cat "$T/dry.rc")" == 0 ]] && grep -q 'user=.* add=5 wrote=0' "$T/dry.log" && cmp -s "$F" "$T/orig" && [[ ! -e "$F.bak" ]] &&
+  pass "1. DRY_RUN default: add=5 counted, file untouched, no .bak" || fail "1. dry run: rc=$(cat "$T/dry.rc") $(cat "$T/dry.log")"
+
+# 2. apply
+check_apply() {
+  local n="$1" l="$2"
+  [[ "$(cat "$T/$n.rc")" == 0 ]] && grep -q 'add=5 wrote=1' "$T/$n.log" &&
+  [[ "$(jq -r '.approvedAccountMoves | to_entries[] | select(.value == true) | .key' "$F" | sort)" == "$(want_moves)" ]] &&
+  [[ "$(jq -r '.approvedAccountMoves | length' "$F")" == 7 ]] &&
+  ! grep -F -- "$A3" <<<"$(jq -r '.approvedAccountMoves | keys[]' "$F")" >/dev/null &&
+  [[ "$(jq -S 'del(.approvedAccountMoves)' "$F")" == "$(jq -S 'del(.approvedAccountMoves)' "$T/orig")" ]] &&
+  [[ "$(stat -c %a "$F")" == 600 && "$(stat -c %a "$F.bak")" == 600 ]] && cmp -s "$F.bak" "$T/orig" &&
+  pass "2. $l" || fail "2. $l: rc=$(cat "$T/$n.rc") $(cat "$T/$n.log") moves=$(jq -c .approvedAccountMoves "$F")"
+}
+run apply DRY_RUN=0
+check_apply apply "DRY_RUN=0: all 6 directed pairs of 3 trusted accounts true (4 added), the kept entry kept, the false one set true, the stranger skipped, the rest unchanged, 0600, .bak = before"
+
+# 3. re-run
+cp "$F" "$T/after"; run again DRY_RUN=0
+[[ "$(cat "$T/again.rc")" == 0 ]] && grep -q 'add=0 wrote=0' "$T/again.log" && cmp -s "$F" "$T/after" &&
+  pass "3. a re-run adds nothing, writes nothing" || fail "3. re-run: $(cat "$T/again.log")"
+
+# 4. unseen
+grep -q 'matched=3 unseen=1' "$T/apply.log" && grep -q 'unseen: 1 trusted account(s) never logged in here' "$T/apply.log" &&
+  pass "4. the trusted account the file has not seen is counted, unseen=1" || fail "4. unseen: $(cat "$T/apply.log")"
+
+# 5. no address, no id
+if grep -iE '@example|0000000000|kept-' "$T"/*.log >/dev/null; then fail "5. an address or id reached the output"; else pass "5. no address and no id in any output"; fi
+
+# 6. DRY_RUN=cnf
+fixture; cp "$F" "$T/orig"; run cnfoff DRY_RUN=cnf
+[[ "$(cat "$T/cnfoff.rc")" == 0 ]] && grep -q 'dry=1' "$T/cnfoff.log" && cmp -s "$F" "$T/orig" &&
+  pass "6. DRY_RUN=cnf with apply false: a plan" || fail "6. cnf off: $(cat "$T/cnfoff.log")"
+run cnfon DRY_RUN=cnf CLAUDE_MOVES_CNF="$T/cnf/on.yaml"
+check_apply cnfon "DRY_RUN=cnf with apply true writes"
+
+# 7. refusals
+fixture; cp "$F" "$T/orig"; run badd DRY_RUN=2
+[[ "$(cat "$T/badd.rc")" == 2 ]] && cmp -s "$F" "$T/orig" && pass "7. a bad DRY_RUN: exit 2" || fail "7. bad DRY_RUN: $(cat "$T/badd.log")"
+printf 'customer_strings:\n  - x\n' >"$T/empty.yaml"; run empty DRY_RUN=0 SPL_PRIVATE_CNF="$T/empty.yaml"
+[[ "$(cat "$T/empty.rc")" == 0 ]] && grep -q 'skip: the trusted list is empty' "$T/empty.log" && cmp -s "$F" "$T/orig" &&
+  pass "7. an empty trusted list writes nothing" || fail "7. empty list: $(cat "$T/empty.log")"
+run nofile DRY_RUN=0 CLAUDE_MOVES_FILES="$T/none/.claude.json"
+[[ "$(cat "$T/nofile.rc")" == 0 ]] && grep -q 'nothing to do' "$T/nofile.log" && [[ ! -e "$T/none" ]] &&
+  pass "7. a missing .claude.json is nothing to do" || fail "7. no file: $(cat "$T/nofile.log")"
+printf '{"approvedAccountMoves": []}' >"$T/bad.json"; run badjson DRY_RUN=0 CLAUDE_MOVES_FILES="$T/bad.json"
+[[ "$(cat "$T/badjson.rc")" == 1 ]] && grep -q 'FAILED' "$T/badjson.log" && [[ "$(cat "$T/bad.json")" == '{"approvedAccountMoves": []}' ]] &&
+  pass "7. an approvedAccountMoves that is not an object: exit 1, untouched" || fail "7. bad json: $(cat "$T/badjson.log")"
+
+# 8. red control
+sed 's/(\$have + (\[ \$add\[\]/((\[ \$add[]/' "$HELPER" >"$T/mut.sh"
+if cmp -s "$HELPER" "$T/mut.sh"; then fail "8. red control: the mutation did not apply"; else
+  fixture; cp "$F" "$T/orig"; MUT="$T/mut.sh" run red DRY_RUN=0
+  out="$(check_apply red x)"
+  [[ "$out" == FAIL* ]] && pass "8. red control: a helper that drops the entries already there fails case 2" || fail "8. red control passed: $out"
+fi
+
+[[ $fails -eq 0 ]] && echo "ALL PASS" || { echo "$fails FAIL"; exit 1; }

@@ -93,6 +93,9 @@ agy-cred-sync     | * * * * *       | src/bash/scripts/agy-cred-sync-cron.sh    
 # the source (role home) and the replicas (role login-replica); they talk to the hub as the desk.
 auth-replica-pub  | */5 * * * *     | src/bash/scripts/auth-replica-publish-cron.sh           | auth-replica/publish.log | | desk | home,login-replica
 auth-replicator   | */5 * * * *     | src/bash/scripts/auth-replicator-cron.sh                | auth-replica/replicator.log | | desk | home,login-replica
+# SPL-8389 (spec 058 "Claude account moves", owner HUM-10 t1 811203de msg 176565ca: every box): approvedAccountMoves in the
+# agent user's and the UI user's ~/.claude.json gets every move between the owner's trusted accounts, 2 min after the replicator.
+claude-account-moves | 2-59/5 * * * * | src/bash/scripts/claude-account-moves-cron.sh          | claude-account-moves/cron.log |
 file-streams      | * * * * *       | src/bash/scripts/file-stream-follow-cron.sh             | file-streams/cron.log | | desk:any
 weekly-limit-alert | */5 * * * *    | src/bash/scripts/weekly-limit-alert-cron.sh             | weekly-limit-alert/cron.log | | desk
 agent-model-audit | 17 6 * * *    | src/bash/scripts/agent-model-audit-cron.sh              | agent-model-audit/cron.log | | desk

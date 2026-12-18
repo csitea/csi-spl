@@ -1,0 +1,75 @@
+# 058 add-on: Claude account moves (SPL-8389)
+
+Owner HUM-10, t1 811203de, 2026-12-18: msg 2e1298b8 ("make the
+approvedAccountMoves in the .claude.json does have all of the following
+emails", the private overlay's `claude_trusted_accounts`) and msg 176565ca
+("this should be a setting for the whole cluster on all of the boxes").
+
+## 1. What Claude Code reads
+
+Claude Code 2.1.346 and newer shows "This session belongs to another
+account" when a session started under one login resumes under another,
+unless `~/.claude.json` already approves that move (c-345, msg 739c2401;
+2.1.323 and older do not read the key):
+
+- `knownAccounts`: `{<account uuid>: {emailAddress, organizations: {<org uuid>: ...}}}`,
+  written by Claude Code at each account's first login on that box, as that
+  OS user.
+- `approvedAccountMoves`: `{"login:<acct>:<org>>login:<acct>:<org>": true}`,
+  one entry per directed move; the dialog's "don't ask again" writes it.
+
+## 2. The action
+
+`cd csi-spl-orc && ./run -a do_spl_claude_account_moves`
+(`csi-spl-orc/src/bash/run/spl-claude-account-moves.func.sh`; the per-file
+part: `csi-spl-orc/src/bash/scripts/claude-account-moves.sh`).
+
+- Which files: the `~/.claude.json` of box.env `SPOOL_AGENT_USER` (the agent
+  fleet) and of box.env `SPOOL_UI_USER` (the human who runs UI programs).
+  A box whose box.env names no `SPOOL_UI_USER` prints a WARN line and covers
+  the agent user only; `CLAUDE_MOVES_USERS=<u1>,<u2>` names them by hand.
+- Which accounts: those of `knownAccounts` whose `emailAddress` is on the
+  trusted list, the same one the resume reads (section 2.7 of
+  [auth-replicator.md](auth-replicator.md)): the private overlay's section
+  `claude_trusted_accounts` of the user running the action, plus cnf
+  `env.box.auth_replicator.trusted_accounts` (empty in git). Whole address,
+  any letter case.
+- What it writes: the union of `approvedAccountMoves` with every directed
+  pair of those accounts' `login:<acct>:<org>` keys (an account with two
+  organizations has two keys). An entry already there is kept; one that says
+  `false` is set `true`; nothing is removed. Nothing to add = no write.
+- How: as the file's own user (`sudo -n -u <user> -H` for another user), a
+  `.claude.json.bak` (0600), then a 0600 temp file in the same directory,
+  checked as JSON, `mv`'d over the file, only while the file is still the one
+  read (sha256; else read again, 3 tries).
+- Output: counts only, one line per user, `known= trusted= matched= unseen=
+  keys= have= add= wrote=`, then `files= trusted= add= dry= rc=`. Never an
+  address, uuid or token; the addresses reach the helper on stdin, not argv.
+- An account the user has never logged in with on that box is not in
+  `knownAccounts`, so it has no uuid there: it is counted (`unseen=`), not
+  invented. After its first login on that box as that user, the next run adds
+  its pairs.
+- Exit: 0 done, 1 a file failed (named), 2 a refusal.
+
+## 3. On every box
+
+Cron row `claude-account-moves` of `csi-spl-orc/cnf/box-crons/box-crons.manifest`,
+every 5 minutes at minute 2, 7, ... (2 minutes after the auth replicator's
+row), every role, the box user's crontab; installed by `do_install_box_crons`
+like every row. Script: `csi-spl-orc/src/bash/scripts/claude-account-moves-cron.sh`,
+log `<state dir>/claude-account-moves/cron.log`.
+
+The cron runs `DRY_RUN=cnf`: it writes only while cnf
+`env.box.claude_account_moves.apply` is `true`. It lands `false`, so every
+box first logs its plan (the counts). The owner's go, after those counts,
+is the commit that sets it `true`.
+
+## 4. Tests
+
+`csi-spl-orc/src/bash/tests/spl-claude-account-moves.tst.sh`, on fixture
+files with placeholder addresses and ids: the dry run writes nothing; the
+write adds every missing pair, keeps the entries already there, sets a false
+one true, skips an untrusted account, matches any letter case, leaves the
+rest of the file unchanged, 0600, `.bak`; a re-run writes nothing; the unseen
+count; no address or id in any output; `DRY_RUN=cnf` both ways; refusals; a
+red control (a helper that replaces instead of adding fails).

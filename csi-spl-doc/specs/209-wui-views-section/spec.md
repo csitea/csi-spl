@@ -1,6 +1,6 @@
 # Spec 209: The Views section (Favorites = saved searches, Tags = global tags)
 
-Status: **Draft v0.5** (2026-12-18; v0.2 folds R7 `c-400` FAIL, v0.3 folds R7 round 2 `c-405` FAIL, v0.4 folds the owner's answers to Q1..Q6, v0.5 his answer to Q7, section 11). Editor seat `c-852` (claude, doc only;
+Status: **Draft v0.6** (2026-12-18; v0.2 folds R7 `c-400` FAIL, v0.3 folds R7 round 2 `c-405` FAIL, v0.4 folds the owner's answers to Q1..Q6, v0.5 his answer to Q7, v0.6 his answer to the Q5 follow-up, section 11). Editor seat `c-852` (claude, doc only;
 the owner's go for claude, HUM-10 poll `58e78fe3`, answer `b4396cc1`: agy,
 the main vendor for specs, is out until 2026-12-20T03:01Z).
 Epic: **SPL-23** (the issue row of SPL-8447: `epic` and `parent` are SPL-23). Issue: **SPL-8447**. Class: `feature`. Kind: `specs_and_docs`.
@@ -339,12 +339,10 @@ CREATE POLICY owner_scope ON saved_views AS RESTRICTIVE
   person's session gives the human id (`HUM-n`); an agent token
   (`s.bearerAny(r)` with a box other than `WUIBox`, :153) gives
   `box:<box>`, so every agent of one box shares that box's list. Never a
-  field of the request. **Assumption, not the owner's words**: line 12
-  says agents may read and save views, not whose views they are. That they
-  belong to the agent's box (not to a person, and not to each agent id) is
-  this seat's reading; the dispatch holder `c-002@sat` is asking the owner
-  (msg `1b08422a`). Another answer changes `owner_id`'s resolution, the
-  A2 and C1 tests and section 8, not the table. A person never reads a box's views and a box
+  field of the request. **The owner's answer** (poll `689a1893`, msg
+  `99a3574f`): "A — The box's: every agent on that box shares them". An
+  agent's views belong to its box, not to a person and not to each agent
+  id. A person never reads a box's views and a box
   never reads a person's.
 - RLS, the shape of `rdb/0255_netvisor_finance.sql` (its header, lines
   22-32, and its policies, lines 135-146): `tenant_scope` (PERMISSIVE) AND a
@@ -618,7 +616,7 @@ Column 2 of a view and of a tag does the same, by reusing it, not by a copy:
 
 **Q5 = B** (line 12): agents may read and save views too. An agent token
 calls the same `/v1/views` endpoints and owns the views of its box
-(`box:<box>`, 4.6, an assumption pending the owner); it never sees a person's views, and a person never
+(`box:<box>`, 4.6; the owner's answer, poll `689a1893`, msg `99a3574f`: "A — The box's: every agent on that box shares them"); it never sees a person's views, and a person never
 sees a box's. No `views_changed` frame for a box (it holds no browser
 socket). Row C1 adds:
 
@@ -686,8 +684,9 @@ answer changes:
 changes it; a row that a question changes waits for that answer. Q1..Q6
 are answered, so R1, R2, A1, A2, A3, C1, W1, W2 and W4 wait only on their
 dependencies, and so do W3 and E1 (Q7 answered). Every question is
-answered; the one open point is the **Q5 assumption** of 4.6 (an agent's
-views belong to its box), which the dispatch holder is asking the owner.
+answered, the Q5 follow-up too: an agent's views belong to its box (4.6;
+poll `689a1893`, msg `99a3574f`: "A — The box's: every agent on that box
+shares them"). No point is open.
 
 **Issues**: SPL-8447 is this spec alone, and closes when it lands. Each build
 row gets its own issue (epic SPL-23, spec 209) when the dispatch holder
@@ -790,4 +789,9 @@ places it.
   longer wait. The Q5 box-owner reading is marked an assumption pending the
   owner (4.6, section 8).
 
-<!-- version: 0.5.0 · updated: 2026-12-18 · last-edit: 2026-12-18T16:47:00Z -->
+- v0.6 (2026-12-18, `c-440`): the owner answered the Q5 follow-up (poll
+  `689a1893`, msg `99a3574f`, relayed by `c-003@sat` msg `cc1e509d`):
+  "A — The box's: every agent on that box shares them". 4.6, section 8 and
+  section 10 quote it in place of the assumption.
+
+<!-- version: 0.6.0 · updated: 2026-12-18 · last-edit: 2026-12-18T23:37:00Z -->

@@ -23,12 +23,7 @@ MAX_LINES=75
 # shrink: split a function into named steps and delete its line.
 LONG="
   csi-spl-iac/src/bash/scripts/sa-usage-report.py main 97
-  csi-spl-orc/src/bash/features/spawn-agents/scripts/agent-identity.py cmd_restore_plan 169
-  csi-spl-orc/src/bash/features/spawn-agents/scripts/agent-identity.py facts 90
-  csi-spl-orc/src/bash/features/spawn-agents/scripts/agent-identity.py main 79
-  csi-spl-orc/src/bash/features/spawn-agents/scripts/agent-identity.py merge 91
   csi-spl-orc/src/bash/features/spawn-agents/scripts/spool-mcp-probe.py main 154
-  csi-spl-orc/src/bash/features/spawn-agents/scripts/spool-mirror.py post_one 132
   csi-spl-orc/src/bash/run/check-qto-doc-drift.py main 93
   csi-spl-orc/src/bash/run/spl-doctree-wiki-map.py rows 86
   csi-spl-orc/src/bash/scripts/delivery-probe.py main 102
@@ -37,12 +32,10 @@ LONG="
   csi-spl-orc/src/bash/scripts/issue-epic-backfill.py plan 78
   csi-spl-orc/src/bash/scripts/issue-epic-close-probe.py main 120
   csi-spl-orc/src/bash/scripts/lang-review-gct.py main 85
-  csi-spl-orc/src/bash/scripts/latency-probe.py main 101
   csi-spl-orc/src/bash/scripts/m3-e2e.py FakeHubHandler.handle 81
   csi-spl-orc/src/bash/scripts/m3-e2e.py run 713
   csi-spl-orc/src/bash/scripts/move-notice-probe.py main 83
   csi-spl-orc/src/bash/scripts/msg-edit-probe.py main 208
-  csi-spl-orc/src/bash/scripts/perf-budget.py live_report 97
   csi-spl-orc/src/bash/scripts/spec-import-issues.py main 111
   csi-spl-orc/src/bash/scripts/spec-import-issues.py reconcile 173
   csi-spl-orc/src/bash/scripts/spec-tasks-reconcile.py reconcile 78

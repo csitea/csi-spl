@@ -29,9 +29,32 @@
 #   AGENT_TOP_PIDFILE        the badge loop's pidfile (default /tmp/agent-top-badge-loop.pid,
 #                            the same file the frozen engine's copy uses, so at
 #                            most one badge loop of either copy runs)
+#   AGENT_TOP_STATUS_TTL     seconds one --status-line is served from its cache (default 15)
 #
 # Never calls select-window or refresh-client.
 set -uo pipefail
+
+# --status-line is tmux's status-right #(). tmux re-runs a #() job on each
+# status redraw, up to once a second per client, not once per status-interval:
+# 8 clients and the badge loop's renames ran it 227 times a minute on one box,
+# ~270 process starts a run, 65 % of every exec there (SPL-8421). So every
+# client is served one cached line, <socket>.agent-top-status, read with bash
+# builtins only; one caller per AGENT_TOP_STATUS_TTL rebuilds it, under a lock.
+# Only when the socket is known from the env (tmux sets TMUX for its jobs).
+STATUS_CACHE=""
+for _a in "$@"; do [ "$_a" = --status-line ] || continue
+  _s="${TMUX:-${SPOOL_TMUX_SOCKET:-}}"; _s="${_s%%,*}"
+  [ -n "$_s" ] || break
+  STATUS_CACHE="$_s.agent-top-status" _at="" _line=""
+  [ -r "$STATUS_CACHE" ] && IFS=$'\t' read -r _at _line <"$STATUS_CACHE"
+  [[ "$_at" =~ ^[0-9]+$ ]] && (( EPOCHSECONDS - _at < ${AGENT_TOP_STATUS_TTL:-15} )) && { printf '%s\n' "$_line"; exit 0; }
+  # Stale: the lock holder rebuilds it; the others print the old line.
+  if ! { exec 7>>"$STATUS_CACHE.lock"; } 2>/dev/null || ! flock -n 7; then
+    [ -n "$_line" ] && { printf '%s\n' "$_line"; exit 0; }
+    STATUS_CACHE=""
+  fi
+  break
+done
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 CFG="${XDG_CONFIG_HOME:-$HOME/.config}/spool-agent/env"
@@ -219,7 +242,12 @@ apply_badges() {
 
 case "$MODE" in
   table)  collect_rows | print_table ;;
-  status) collect_rows | print_status ;;
+  status)
+    line="$(collect_rows | print_status)"
+    printf '%s\n' "$line"
+    [ -n "$STATUS_CACHE" ] && { printf '%s\t%s\n' "$EPOCHSECONDS" "$line" >"$STATUS_CACHE.$$" \
+      && mv -f "$STATUS_CACHE.$$" "$STATUS_CACHE"; } 2>/dev/null
+    ;;
   badges) collect_rows | apply_badges; collect_rows | print_table ;;
   watch)  while true; do date -u +%Y-%m-%dT%H:%M:%SZ; collect_rows | print_table; sleep "$INTERVAL"; done ;;
   ensure-loop)

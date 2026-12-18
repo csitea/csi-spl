@@ -254,8 +254,9 @@ short`, a docs-only land request of an author on the other box is verified
 by that box's review-verified note, and its post-land seat is a short diff
 read (under 5 min) when only regular `*.md` files on the docs allow-list
 landed (`csi-spl-doc/` outside the specs, or a `README.md`; a spec, a test
-fixture, a skill, a spec-kit or `.claude/` file, a `CLAUDE.md`, `AGENTS.md`,
-`GEMINI.md` or `SKILL.md` at any depth, code, a code revert or an unreadable
+fixture, a skill, a file under any dot-dir such as `.specify/` or `.claude/`,
+a `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `GEMINI.md`, `QWEN.md` or
+`SKILL.md` at any depth, code, a code revert or an unreadable
 commit: the R7 seat); `full` is today's rule.
 Measure, rule and undo: [review-depth-by-type.md](review-depth-by-type.md).
 

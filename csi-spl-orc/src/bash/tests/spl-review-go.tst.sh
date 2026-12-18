@@ -2701,6 +2701,16 @@ DA55=$(land55 "docs(orc, SPL-1): a nested AGENTS.md" csi-spl-doc/doc/md/AGENTS.m
 DG55=$(land55 "docs(orc, SPL-1): a nested GEMINI.md" csi-spl-doc/doc/md/GEMINI.md="agents")
 DS55=$(land55 "docs(orc, SPL-1): a doc-tree SKILL.md" csi-spl-doc/doc/md/s55/SKILL.md="skill")
 DL5C=$(land55 "docs(orc, SPL-1): a .claude command" csi-spl-doc/.claude/commands/c55.md="cmd")
+# R7 c-865 W1: every dot-dir and the qwen and claude-local instruction files; N1: a gitlink
+DQ55=$(land55 "docs(orc, SPL-1): a doc-tree QWEN.md" csi-spl-doc/QWEN.md="agents")
+DCL55=$(land55 "docs(orc, SPL-1): a CLAUDE.local.md" csi-spl-doc/CLAUDE.local.md="rules")
+DAW55=$(land55 "docs(orc, SPL-1): an .agent workflow" csi-spl-doc/.agent/workflows/x55.md="wf")
+DGC55=$(land55 "docs(orc, SPL-1): a .gemini command" csi-spl-doc/.gemini/commands/x55.md="cmd")
+DCX55=$(land55 "docs(orc, SPL-1): a nested .codex prompt" csi-spl-doc/doc/.codex/prompts/x55.md="cmd")
+"${G[@]}" -C "$T/repo2" fetch -q origin master && "${G[@]}" -C "$T/repo2" checkout -q --detach origin/master &&
+  "${G[@]}" -C "$T/repo2" update-index --add --cacheinfo 160000,"$L55",csi-spl-doc/doc/md/g55.md &&
+  "${G[@]}" -C "$T/repo2" commit -qm "docs(orc, SPL-1): a gitlink" && "${G[@]}" -C "$T/repo2" push -q origin HEAD:master
+GL55=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
 "${G[@]}" -C "$T/repo2" rm -q csi-spl-orc/src/bash/run/p-short.func.sh && "${G[@]}" -C "$T/repo2" commit -qm "docs(orc, SPL-1): drop p-short" &&
   "${G[@]}" -C "$T/repo2" push -q origin HEAD:master
 DL55=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
@@ -2710,7 +2720,9 @@ for kv in "a landed code revert:$C55" "docs plus code:$X55" "a non-ASCII spec pa
   "a tests/fixtures *.md:$F55" "a *.fixture.md under tests/:$E55" "a tests/ *.md under csi-spl-doc:$D55" "a SKILL.md:$SK55" \
   "a claude-md part:$CM55" "a .github *.md:$GH55" "AGENTS.md:$AG55" "a deleted code file:$DL55" \
   "a .specify prompt:$SP55" "a .specify template:$ST55" "the .specify constitution:$SM55" "csi-spl-doc/CLAUDE.md:$DC55" \
-  "a doc-tree AGENTS.md:$DA55" "a doc-tree GEMINI.md:$DG55" "a doc-tree SKILL.md:$DS55" "a .claude/ *.md:$DL5C"; do
+  "a doc-tree AGENTS.md:$DA55" "a doc-tree GEMINI.md:$DG55" "a doc-tree SKILL.md:$DS55" "a .claude/ *.md:$DL5C" \
+  "a doc-tree QWEN.md:$DQ55" "a CLAUDE.local.md:$DCL55" "an .agent/workflows *.md:$DAW55" "a .gemini/ *.md:$DGC55" \
+  "a nested .codex/ *.md:$DCX55" "a *.md gitlink:$GL55"; do
   row55 $M55 "${kv#*:}"; run REVIEW_DEPTH_DOCS=short
   grep -qF -- "$(body55 $M55 "${kv#*:}" "Place a cross-vendor R7 seat")" "$T/s/sent.log" && ! grep -q SHORT "$T/s/sent.log" ||
     { ok55=0; fail "55. depth short, ${kv%%:*}: want the R7 seat, sent=$(cat "$T/s/sent.log")"; }
@@ -2719,7 +2731,7 @@ for kv in "an unreadable sha:0000000000000000000000000000000000000055" "no sha:"
   got=$(REVIEW_DEPTH_DOCS=short bash -c 'source "$1"; _spl_review_go_seat_text "$2" "$3" 2>/dev/null' _ "$FUNC" "$T/repo2" "${kv#*:}")
   [[ "$got" == "$([[ ${kv%%:*} == *GREEN* ]] && echo "$SHORT55" || echo "Place a cross-vendor R7 seat")" ]] || { ok55=0; fail "55. depth short, ${kv%%:*}: got '$got'"; }
 done
-(( ok55 )) && pass "55. RED CONTROL depth short: a landed code revert, docs plus code, a non-ASCII spec path, a *.md symlink, a test fixture, a skill, a claude-md part, a .github or AGENTS.md file, a deleted code file, a .specify or .claude *.md, a CLAUDE.md, AGENTS.md, GEMINI.md or SKILL.md under csi-spl-doc/, an unreadable or no sha -> the R7 seat, never SHORT; a README.md -> SHORT"
+(( ok55 )) && pass "55. RED CONTROL depth short: a landed code revert, docs plus code, a non-ASCII spec path, a *.md symlink, a test fixture, a skill, a claude-md part, a .github or AGENTS.md file, a deleted code file, a *.md under any dot-dir (.specify, .claude, .agent, .gemini, .codex), a *.md gitlink, a CLAUDE.md, CLAUDE.local.md, AGENTS.md, GEMINI.md, QWEN.md or SKILL.md under csi-spl-doc/, an unreadable or no sha -> the R7 seat, never SHORT; a README.md -> SHORT"
 row55 $M55 "$L55"; run; rc=$?
 want="$(body55 $M55 "$L55" "Place a cross-vendor R7 seat")"
 (( rc == 0 )) && [[ $(holds) == 1 && "$(sed -n 's/^SEND .* --body /--body /p' "$T/s/sent.log")" == "$want" ]] &&

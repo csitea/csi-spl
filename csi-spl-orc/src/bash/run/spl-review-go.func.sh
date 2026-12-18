@@ -1701,17 +1701,18 @@ _spl_review_go_seat_text() {
 # _spl_review_go_seat_short_paths: rc 0 when every `--raw` line on stdin is a
 # regular `*.md` file (no symlink or gitlink on either side) on the allow-list:
 # under csi-spl-doc/ but not its specs/ or src/, or the repo's or a module's
-# own README.md; never one with a tests, fixtures, skills, claude-md, rules,
-# .github, .claude or .specify segment, nor a CLAUDE.md, AGENTS.md, GEMINI.md
-# or SKILL.md at any depth (a test fixture, a skill, a spec-kit prompt or an
-# agent instructions file drives code or agents, R7 c-835 W1, c-304 W1). A
-# path git still quotes starts with `"`, so it is not.
+# own README.md; never one with a tests, fixtures, skills, claude-md or rules
+# segment, nor any dot-dir segment (.github, .claude, .specify, .agent,
+# .gemini, .codex ...), nor a CLAUDE.md, CLAUDE.local.md, AGENTS.md, GEMINI.md,
+# QWEN.md or SKILL.md at any depth (a test fixture, a skill, a spec-kit prompt
+# or an agent instructions file drives code or agents, R7 c-835 W1, c-304 W1,
+# c-865 W1). A path git still quotes starts with `"`, so it is not.
 _spl_review_go_seat_short_paths() {
   awk -F'\t' '{split($1, m, " "); sub(/^:/, "", m[1])}
     $2 !~ /\.md$/ || m[1] ~ /^1[26]0000$/ || m[2] ~ /^1[26]0000$/ ||
       !($2 ~ /^csi-spl-doc\// && $2 !~ /^csi-spl-doc\/(specs|src)\// || $2 ~ /^([^\/]+\/)?README\.md$/) ||
-      $2 ~ /(^|\/)(tests?|fixtures?|skills|claude-md|rules|\.github|\.claude|\.specify)\// ||
-      $2 ~ /(^|\/)(CLAUDE|AGENTS|GEMINI|SKILL)\.md$/ {f = 1; exit}
+      $2 ~ /(^|\/)(tests?|fixtures?|skills|claude-md|rules|\.[^\/]+)\// ||
+      $2 ~ /(^|\/)(CLAUDE|CLAUDE\.local|AGENTS|GEMINI|QWEN|SKILL)\.md$/ {f = 1; exit}
     END {exit f}'
 }
 

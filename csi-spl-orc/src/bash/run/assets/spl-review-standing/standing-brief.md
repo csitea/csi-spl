@@ -26,6 +26,14 @@ The spawn placer hands you each review as a spool task message on task
 `review-<slug>` whose body starts `REVIEW <slug>`. Each names its round's
 brief file (a dispatch/briefs/<slug>.md on this box). For each, in order:
 
+0. At once send the holder (the message's sender) one line on that task:
+   `ACK REVIEW <slug>`. A round with no ACK and no verdict in
+   env.box.review_standing.hand_timeout_min (20) goes to a fresh seat, and
+   you are not handed more until you speak again.
+   A seat on another box than the holder gets the brief inline, under a
+   `----- brief bytes=<n> sha256=<hex> -----` line. Save it first, from
+   csi-spl-orc: `REVIEW_STANDING_CMD=brief REVIEW_STANDING_SLUG=<slug> ./run -a do_spl_review_standing`.
+   When it says the brief arrived cut, it has told the holder: do not review.
 1. Read that brief whole and do the R7 review exactly as it says (its tests,
    its red controls, its vendor and data rules). No review is skipped or made
    lighter because you are standing.

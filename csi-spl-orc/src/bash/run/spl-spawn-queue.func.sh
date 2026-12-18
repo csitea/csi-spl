@@ -228,27 +228,31 @@ spl_spawn_q_rows() {
 # SPL-8402: a queued priority-1 row that cannot start (spl_spawn_q_p1_stuck:
 # held on its After: line, or its discussion paused) holds no row: it is not
 # in REPLY, but in SPL_SPAWN_P1_STUCK ("<ask8> (<placement>): <why>", one per
-# line), and its prerequisites keep their exemption. Before, 2 priority-1
+# line; its full ask id in SPL_SPAWN_P1_STUCK_IDS), and its prerequisites
+# keep their exemption, also when every priority-1 row is stuck and the
+# return is 1 (R7 c-839 W1: the caller reads SPL_SPAWN_P1_EXEMPT whatever
+# the return). Before, 2 priority-1
 # rows held on unlanded After: keys froze 50 of 53 rows of the fleet for
 # 1 h 40 min (2026-12-18).
 spl_spawn_q_p1_r() {  # ROWS
-  local lines id slug row ahead="" stuck=""
-  REPLY="" SPL_SPAWN_P1_EXEMPT="" SPL_SPAWN_P1_STUCK=""
+  local lines id slug row ahead="" stuck="" sids=""
+  REPLY="" SPL_SPAWN_P1_EXEMPT="" SPL_SPAWN_P1_STUCK="" SPL_SPAWN_P1_STUCK_IDS=""
   jq -e 'type == "array"' >/dev/null 2>&1 <<<"$1" ||
     { do_log "WARN PRIO-01 first (SPL-8310): the queue rows could not be read: every row below priority 1 holds" >&2; REPLY="the queue rows could not be read"; return 0; }
   lines="$(jq -r --argjson lock "$(spl_spawn_q_p1_lock)" "$(spl_spawn_q_p1_jq)"'[.[] | select((.priority // 3) == 1 and (.state == "queued" or (.state == "acked" and (.enqueued_at // "") != "" and spl_p1_placing($lock))))]
-    | sort_by(.enqueued_at // "", .position // 0) | .[] | [.ask_id[0:8], (.placement // ""), tojson] | join("\u001f")' <<<"$1" 2>/dev/null)" ||
+    | sort_by(.enqueued_at // "", .position // 0) | .[] | [.ask_id, (.placement // ""), tojson] | join("\u001f")' <<<"$1" 2>/dev/null)" ||
     { do_log "WARN PRIO-01 first (SPL-8310): a queue row could not be read: every row below priority 1 holds" >&2; REPLY="a queue row could not be read"; return 0; }
   [[ -n "$lines" ]] || return 1
   while IFS=$'\x1f' read -r id slug row; do  # not a tab: IFS whitespace folds an empty placement
-    if spl_spawn_q_p1_stuck "$row"; then stuck+="${stuck:+$'\n'}$id (${slug:-no placement}): $REPLY"
-    else ahead+="${ahead:+, }$id (${slug:-no placement})"; fi
+    if spl_spawn_q_p1_stuck "$row"; then
+      stuck+="${stuck:+$'\n'}${id:0:8} (${slug:-no placement}): $REPLY"; sids+="${sids:+$'\n'}$id"
+    else ahead+="${ahead:+, }${id:0:8} (${slug:-no placement})"; fi
   done <<<"$lines"
-  # shellcheck disable=SC2034 # read by spl_spawn_place_p1_hold
-  SPL_SPAWN_P1_STUCK="$stuck"
-  [[ -n "$ahead" ]] || { REPLY=""; return 1; }
-  spl_spawn_q_p1_pre "$1"  # its helpers write REPLY
+  # shellcheck disable=SC2034 # read by spl_spawn_place_p1_hold, spl_spawn_place_p1_stuck_ids
+  SPL_SPAWN_P1_STUCK="$stuck" SPL_SPAWN_P1_STUCK_IDS="$sids"
+  spl_spawn_q_p1_pre "$1"  # every priority-1 row's prerequisites, a stuck one's too (R7 c-839 W1); its helpers write REPLY
   REPLY="$ahead"
+  [[ -n "$ahead" ]] || return 1
   return 0
 }
 

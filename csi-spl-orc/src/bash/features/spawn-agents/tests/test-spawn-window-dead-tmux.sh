@@ -26,10 +26,14 @@ mkdir -p "$T_TMP/bin"
 # T_KILL=after:  let new-window create the window and print its pane, then kill.
 # T_KILL=check:  let the pane check after new-window pass, then kill.
 # T_PANE_CMD:    the pane runs this in place of the launcher (server kept).
+# Every capture-pane is one poll of the start check (its only caller in
+# spawn-window.sh): a line each in $POLLS.
+POLLS="$T_TMP/start-check-polls"
 cat >"$T_TMP/bin/tmux" <<EOS
 #!/usr/bin/env bash
 case " \$* " in
   *" new-window "*) [ -z "\${T_PANE_CMD:-}" ] || set -- "\${@:1:\$#-1}" "\$T_PANE_CMD" ;;
+  *" capture-pane "*) echo poll >>"$POLLS"; exec "$REAL_TMUX" "\$@" ;;
   *" display-message -p -t %"*" #{pane_id} "*)
     [ "\${T_KILL:-}" = check ] || exec "$REAL_TMUX" "\$@"
     "$REAL_TMUX" "\$@"; rc=\$?; "$REAL_TMUX" -S "\$SPOOL_TMUX_SOCKET" kill-server; exit \$rc ;;
@@ -80,9 +84,15 @@ if [ -n "$nxt" ] && [ "$nxt" != "${ID:-}" ]; then ok "...and is then never hande
 # never draws an input box. The start check must see the pane gone at once
 # (no server = gone), not wait its full 20 s for a box that cannot come. The
 # server is the one the CONTROL above spawned on.
-t0=$SECONDS
+# SPL-8400: "at once" is counted in polls, not timed. The run's wall clock
+# also holds the SPL-8341 sweep for what a windowless start left running
+# (seat_end_windowless: a 3 s settle, 16 /proc scans); at load 8..17 the
+# whole run took 8..10 s (reported 15..20 s at load 27..35), and the old
+# "< 10 s" bound failed 2 of 10 runs on an unchanged master (e9edcd80e0,
+# 2026-12-18).
+: >"$POLLS"; t0=$SECONDS
 out="$(T_KILL=check SPAWN_START_CHECK=1 SPAWN_START_CHECK_WAIT=20 START_CHECK_POLL=0.2 sw claude auto "$WD")"; rc=$?
-took=$((SECONDS - t0))
+took=$((SECONDS - t0)); polls="$(grep -c . "$POLLS")"
 ID3="$(grep -oE 'the claim on c-[0-9]{3} is released' <<<"$out" | grep -oE 'c-[0-9]{3}')"
 check "CONTROL check: the window landed (${ID3:-no pane named})" grep -qE "^spawn-window: ${ID3:-none} %[0-9]+: " <<<"$out"
 if "$REAL_TMUX" -S "$SPOOL_TMUX_SOCKET" has-session 2>/dev/null; then nok "CONTROL check: the server still runs"; else ok "CONTROL check: the shim killed the server"; fi
@@ -90,7 +100,7 @@ eq "a server gone during the start check is exit 4 (SPL-2627)" 4 "$rc"
 has "...names the pane and says it ended" "${ID3:-none} %" "$(grep 'the pane ended before an input box was drawn' <<<"$out")"
 hasnt "...no '<ID> <PANE>' line: callers that skip the exit code see no start" "%" "$(grep -E '^c-[0-9]{3} ' <<<"$out")"
 hasnt "...no WARN, exit 0 for it any more" "WARN ${ID3:-none} %" "$out"
-if [ "$took" -lt 10 ]; then ok "...at once (${took} s), not after the full start-check wait"; else nok "...took ${took} s: the start check waited for a dead pane"; fi
+eq "...at once: the start check read the screen once and saw the pane gone, not after the full 20 s wait (whole run ${took} s)" 1 "$polls"
 eq "no orphan window" "" "$(wins)"
 check "...the claim on ${ID3:-none} is released (no orphan spool dir)" test -n "${ID3:-}" -a ! -e "$R/${ID3:-none}"
 eq "...journalled fail:F1" 4 "$(grep -c 'fail:F1' "$R/dispatch/attempts.tsv")"

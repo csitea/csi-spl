@@ -108,7 +108,8 @@ land() {  # SUBJECT [AGO_SECONDS]
   GIT_COMMITTER_DATE="$d" GIT_AUTHOR_DATE="$d" gq -C "$T/pusher" commit -q --allow-empty -m "$1" &&
     git -C "$T/pusher" push -q origin HEAD:master 2>/dev/null
 }
-ES=$'Spec: csi-spl-doc/specs/135-work-process\nEpic: SPL-1\nTopic: 7c0de153-0000-4000-8000-000000003170'
+# an R7 seat brief (r8-reviewer) asks for the review: first line, or the enqueue refuses it (SPL-8443)
+ES=$'Spec: csi-spl-doc/specs/135-work-process\nEpic: SPL-1\nTopic: 7c0de153-0000-4000-8000-000000003170\nONE first line `review: <you>@<box> claude PASS|FAIL <40-hex sha> ran: <each command> | read: <real outputs> | log: <you>@<box>:<session log>`'
 # the hub's issue read (li_hub_read's seam): HUB_ISSUES "KEY=status ..."
 cat >"$T/bin/issue" <<'STUB'
 #!/usr/bin/env bash

@@ -202,6 +202,11 @@
 #      After: prerequisite of a priority 1 brief is not held; 47e-i (R7 c-221
 #      W1-W5): by issue key, through a chain, named by the hub hold reason of
 #      a far brief, across hand pins; an acked unplaced priority 1 row holds
+#  48. SPL-8443: an R7 seat (slug -reviewer, a hand pin too) whose brief does
+#      not ask for the `review: <you>@<box> ... ran: ... | log:` first line
+#      is refused at the enqueue, one FATAL line, nothing queued; CONTROLS: a
+#      seat brief with the line and a lander brief without it queue;
+#      SPAWN_HEADER_CHECK=off skips the read
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -227,7 +232,10 @@ git -C "$T/specs" add -A && git -C "$T/specs" -c user.name='FirstName LastName' 
   git -C "$T/specs" remote add origin "$T/specs.git" && git -C "$T/specs" push -q origin master 2>/dev/null
 export LI_SPEC_REPO="$T/specs"
 # Every placed brief names its discussion too (spec 153 3.20, SPL-4797): case 16c.
-ES=$'Spec: csi-spl-doc/specs/135-work-process\nEpic: SPL-1\nTopic: 7c0de153-0000-4000-8000-000000003170'
+# Every R7 seat brief (slug -reviewer) asks for the review: first line (SPL-8443): case 48.
+# shellcheck disable=SC2016 # the backticks are the brief's literal text
+RL='ONE first line `review: <you>@<box> claude PASS|FAIL <40-hex sha> ran: <each command> | read: <real outputs> | log: <you>@<box>:<your session log path>`'
+ES=$'Spec: csi-spl-doc/specs/135-work-process\nEpic: SPL-1\nTopic: 7c0de153-0000-4000-8000-000000003170\n'"$RL"
 
 # The hub stub: rdb 0097 + 0099 + 0180 rows in one JSON file, epoch times.
 cat >"$T/bin/hub" <<'STUB'
@@ -3819,6 +3827,38 @@ got="$(p1g '[{"ask_id":"8310c701","state":"acked","priority":1,"placement":"clau
   pass "47l. N1: a row jq cannot process holds the priority 5 row (the gate fails closed)" || fail "47l. N1 unreadable row: got '$got'"
 rm -f "$T/briefs/p1g-two.md" "$T/briefs/p1g-k2.md" "$T/briefs/p1g-pre.md" "$T/briefs/p1g-hp.md"
 rm -f "$T/briefs/p1g-one.md" "$T/briefs/p1g-five.md"
+jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+
+# 48. SPL-8443: an R7 seat brief that does not ask for the review: first line is refused ----
+# (RED before: c-382 SPL-8435 and c-388 SPL-8422 r2 were queued with such briefs and their
+# verdicts could not be checked). ES carries the line, so the controls take it out.
+NORL=$'Spec: csi-spl-doc/specs/135-work-process\nEpic: SPL-1\nTopic: 7c0de153-0000-4000-8000-000000003170\nReview the branch and send PASS or FAIL.'
+printf '# R7 review\nAuthor: c-845@box-desk\n%s\n' "$NORL" >"$T/briefs/rl-no-reviewer.md"
+printf '# R7 review\nAuthor: c-845@box-desk\n%s\n' "$ES" >"$T/briefs/rl-yes-reviewer.md"
+printf '# Lane brief\n%s\n' "$NORL" >"$T/briefs/rl-lander.md"
+RL1=48484848-0000-4000-8000-000000000001 RL2=48484848-0000-4000-8000-000000000002 RL3=48484848-0000-4000-8000-000000000003
+RL4=48484848-0000-4000-8000-000000000004
+put "$RL1" c-002@box-desk dispatch-7c0de153 "SPAWN REQUEST rl-no-reviewer"
+put "$RL2" c-002@box-desk dispatch-7c0de153 "SPAWN REQUEST rl-yes-reviewer"
+put "$RL3" c-002@box-desk dispatch-7c0de153 "SPAWN REQUEST rl-lander"
+put "$RL4" c-002@box-desk dispatch-7c0de153 "SPAWN REQUEST hand-sat-rl-no-reviewer"
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$RL1" SPAWN_CLASS=bug SPAWN_PLACE=claude:rl-no-reviewer 2>&1)"; rc=$?
+(( rc != 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$RL1")")" == open && "$(grep -c FATAL <<<"$out")" == 1 ]] &&
+  grep -q "FATAL ask not queued: R7 seat claude:rl-no-reviewer: brief $T/briefs/rl-no-reviewer.md asks for no \`review: <you>@<box>" <<<"$out" &&
+  pass "48a. an R7 seat brief with no review: first line is refused: one FATAL line, nothing queued" || fail "48a. rc=$rc $out | $(hubrow "$RL1")"
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$RL4" SPAWN_CLASS=bug SPAWN_PLACE=claude:hand-sat-rl-no-reviewer 2>&1)"; rc=$?
+(( rc != 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$RL4")")" == open ]] && grep -q 'FATAL ask not queued: R7 seat claude:hand-sat-rl-no-reviewer' <<<"$out" &&
+  pass "48b. the same brief behind a hand pin is refused too" || fail "48b. rc=$rc $out"
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$RL2" SPAWN_CLASS=bug SPAWN_PLACE=claude:rl-yes-reviewer 2>&1)"; rc=$?
+(( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$RL2")")" == queued ]] && ! grep -q FATAL <<<"$out" &&
+  pass "48c. control: an R7 seat brief that asks for the review: line is queued" || fail "48c. rc=$rc $out"
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$RL3" SPAWN_CLASS=bug SPAWN_PLACE=claude:rl-lander 2>&1)"; rc=$?
+(( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$RL3")")" == queued ]] && ! grep -q 'R7 seat' <<<"$out" &&
+  pass "48d. control: a lander brief without the line is queued (non-reviewer slugs unchanged)" || fail "48d. rc=$rc $out"
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$RL1" SPAWN_CLASS=bug SPAWN_PLACE=claude:rl-no-reviewer SPAWN_HEADER_CHECK=off 2>&1)"; rc=$?
+(( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$RL1")")" == queued ]] &&
+  pass "48e. SPAWN_HEADER_CHECK=off (a parked row's restore) skips the read" || fail "48e. rc=$rc $out"
+rm -f "$T/briefs/rl-no-reviewer.md" "$T/briefs/rl-yes-reviewer.md" "$T/briefs/rl-lander.md"
 jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 
 echo

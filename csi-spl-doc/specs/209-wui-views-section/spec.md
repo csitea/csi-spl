@@ -1,6 +1,6 @@
 # Spec 209: The Views section (Favorites = saved searches, Tags = global tags)
 
-Status: **Draft v0.3** (2026-12-18; v0.2 folds R7 `c-400` FAIL, v0.3 folds R7 round 2 `c-405` FAIL, section 11). Editor seat `c-852` (claude, doc only;
+Status: **Draft v0.4** (2026-12-18; v0.2 folds R7 `c-400` FAIL, v0.3 folds R7 round 2 `c-405` FAIL, v0.4 folds the owner's answers to Q1 and Q7, section 11). Editor seat `c-852` (claude, doc only;
 the owner's go for claude, HUM-10 poll `58e78fe3`, answer `b4396cc1`: agy,
 the main vendor for specs, is out until 2026-12-20T03:01Z).
 Epic: **SPL-23** (the issue row of SPL-8447: `epic` and `parent` are SPL-23). Issue: **SPL-8447**. Class: `feature`. Kind: `specs_and_docs`.
@@ -51,17 +51,28 @@ Follow-ups, relayed by the dispatch holder `c-002@sat` (msg `3c992a07`):
 Read together (7-9): **any search can be saved as a view; clicking the view
 runs that saved search again** and shows its hits.
 
+The owner's answers to the poll `fbe0c307` (section 10), relayed by the
+dispatch holder `c-003@sat`:
+
+10. msg `9c26a3f9` (Q1): "well they shoud be draggable as all ofthose except the help , te archive , the docs , the settings and the workspace settings"
+11. msg `865b83e7` (Q7, chat): "A + it should be cycle-able the same as the search panel now"
+12. msg `3066ebe2` (the form answers to Q2..Q7): "Answer 2: A — Keep it, same tag store Answer 3: A — Private to each person (v1) Answer 4: A — Every kind it is on Answer 5: B — Agents may read and save views too Answer 6: A — 100 Answer 7: B — Opens the search panel directly"
+
+Lines 11 and 12 disagree on Q7. **Q7 is pending the owner** (the dispatch
+holder's one-question form `379855fe`); section 9.2 says what changes on
+each answer.
+
 ### 0.1 What this spec decides (the owner's words mapped)
 
 | # | decision | owner line |
 |---|---|---|
 | D1 | A new rail button **Views**, its own section (not a sub-tab of Channels) | 1, 2 |
-| D2 | Default position: directly after Channels; reorderable like every rail button | 3 |
+| D2 | Default position: directly after Channels. **Draggable** like every rail item; the only fixed items are Help, Archive, Docs, Settings and Workspace settings (Q1 answered) | 3, 10 |
 | D3 | Three columns like Channels: column 1 the list, column 2 the hits of the selection, column 3 the open item | 2, 5 |
 | D4 | Column 1 has two tabs: **Favorites** (saved searches, each one called a *view*) and **Tags** (the global tags of spec 196) | 4, 5 |
 | D5 | A view and a tag list every object kind they match, each with its icon; opening a non-topic object jumps to its own section with that object selected | 6 |
 | D6 | Any search (the `/s` panel, a tag filter, the calendar search) can be saved as a view | 7 |
-| D7 | Clicking a view runs its saved query live, under the clicker's own rights. **Recommended, waits on Q7**: the hits are listed in column 2, and "Open in search" opens the same query in the search panel (Q7 = B: the click opens the search panel directly; section 9.2 says what changes) | 8, 9 |
+| D7 | Clicking a view runs its saved query live, under the clicker's own rights. **Pending the owner (Q7, form `379855fe`)**. Written for A + cycling (line 11): the hits are listed in column 2, "Open in search" opens the same query in the search panel, and column 2 cycles like the search panel (section 6.1). On B (line 12) the click opens the search panel directly (9.2) | 8, 9, 11, 12 |
 | D8 | One tag store: the Tags tab reads spec 196's table; nothing new is stored for tags | 4 |
 
 ---
@@ -131,14 +142,26 @@ with `grep -oE "^\s+'?[a-z-]+'?:" wui/utils/uiIcons.ts`). Row W1 adds
 - New rail id **`views`**: icon `bookmark`, label key `sidebar.views`
   ("Views"). `RAIL_TABS` gets it **second, directly after `channels`**, so
   every never-reordered person sees Channels, Views, Direct messages, ...
-- Reorderable and collapsible like every rail button (drag in the rail, or
-  Settings -> Behaviour -> Left panel order with drag and up/down). Archive
-  stays pinned last.
+- **Draggable** and collapsible like every rail item (drag in the rail, or
+  Settings -> Behaviour -> Left panel order with drag and up/down):
+  `isRailMovable('views')` is true (`wui/utils/rail-order.ts:189-191`, which
+  refuses only Archive). The owner's answer to Q1 (line 10) names the fixed
+  items, and this spec changes none of them:
+  - **Archive**: the one fixed `RailId`, pinned last (`RAIL_PINNED_LAST`,
+    `pinRailOrder`, `isRailMovable`).
+  - **Help**, **Docs** (Qto docs, `/workspace/docs`), **Settings** and
+    **Workspace settings** (`/tenant-settings`): not `RailId`s at all but the
+    fixed links at the foot of the rail (`wui/components/ChannelSidebar.vue`,
+    the `sidebar-rail__help`, `sidebar-rail__qto` and
+    `sidebar-rail__settings` links), outside `RAIL_TABS` and the stored order.
+  Every other rail item stays draggable, Views included.
 - A stored order from before (no `views`): `parseRailOrder` inserts `views`
   **directly after `channels`** (not at the end) and writes nothing back
-  until the person reorders. This changes the append rule for this one tab,
-  so the owner's "just after the channels button by default" holds for
-  everyone (open question **Q1**).
+  until the person reorders; the person then drags it anywhere. This
+  changes the append rule for this one tab, so the owner's "just after the
+  channels button by default" (line 3) holds for everyone. The answer to Q1
+  (line 10) settles that Views is draggable; it does not name another first
+  place, so the spec keeps line 3's.
 - The hub: rdb widens `humans_rail_order_check` with `views` (the 0268
   pattern, forward-only, applied before the hub that writes it) and
   `IsRailOrder` admits `views`: `RailTabs` gains `views`, and the fifteen
@@ -198,10 +221,11 @@ the query again, live, under the clicker's own rights (197 Q1 = `LIV`).
 
 ### 4.2 Who owns it
 
-Per person, per workspace: a view belongs to the human who saved it, in the
+Per owner, per workspace: a view belongs to the person who saved it (or,
+saved through an agent token, to that agent's box, Q5 = B, 4.6), in the
 workspace it was saved in. Nobody else sees it, an admin included (another
 person's view is `404`). A view does not follow the person to another
-workspace. Shared (workspace-wide) views are not in v1 (**Q3**).
+workspace. Shared (workspace-wide) views are not in v1 (**Q3 = A**, line 12).
 
 ### 4.3 Saving any search as a view (D6, owner lines 7-9)
 
@@ -216,7 +240,7 @@ Every search surface that holds a search line gets **Save as view**:
 - The button opens a small dialog: a name field (prefilled with the search
   line, cut to 80 characters), Save and Cancel. Enter saves.
 - A name already taken: the dialog shows `views.name_taken` and stays open.
-- At the cap (100 views per person per workspace, **Q6**): the button is
+- At the cap (100 views per owner per workspace, **Q6 = A**, line 12): the button is
   disabled with the tooltip `views.cap_reached`.
 - Keyboard: `Ctrl`/`Cmd`+`S` while focus is in the search panel opens the
   same dialog (the browser's save-page default is prevented only there).
@@ -225,9 +249,10 @@ Every search surface that holds a search line gets **Save as view**:
 
 ### 4.4 Clicking a view (D7, owner lines 8-9)
 
-This section is the recommended answer to **Q7** (A). On Q7 = B the click
-opens the search panel with the view's query, column 2 is not used for a
-view, and only the Tags tab fills column 2 (section 9.2).
+This section is written for **Q7** = A plus cycling (line 11). Q7 is
+pending the owner (form `379855fe`); on B (line 12) the click opens the
+search panel with the view's query, column 2 is not used for a view, and
+only the Tags tab fills column 2 (section 9.2).
 
 - A click on a view row opens `/views/v/<view_id>`: column 2 runs the view's
   query (`GET /v1/view/search?q=<q>&sort=<sort>`, with `type:` from `types`)
@@ -272,7 +297,7 @@ SET LOCAL lock_timeout = '5s';
 
 CREATE TABLE IF NOT EXISTS saved_views (
     tenant_id  text        NOT NULL REFERENCES tenants (tenant_id) ON DELETE CASCADE,
-    human_id   text        NOT NULL CHECK (char_length(human_id) BETWEEN 1 AND 64),
+    owner_id   text        NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 70),
     view_id    uuid        NOT NULL,
     name       text        NOT NULL CHECK (char_length(name) BETWEEN 1 AND 80),
     name_key   text        NOT NULL CHECK (char_length(name_key) BETWEEN 1 AND 80),
@@ -283,11 +308,11 @@ CREATE TABLE IF NOT EXISTS saved_views (
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (tenant_id, view_id),
-    UNIQUE (tenant_id, human_id, name_key)
+    UNIQUE (tenant_id, owner_id, name_key)
 );
 
 CREATE INDEX IF NOT EXISTS saved_views_by_owner
-    ON saved_views (tenant_id, human_id, position);
+    ON saved_views (tenant_id, owner_id, position);
 
 ALTER TABLE saved_views ENABLE ROW LEVEL SECURITY;
 ALTER TABLE saved_views FORCE ROW LEVEL SECURITY;
@@ -297,29 +322,40 @@ CREATE POLICY tenant_scope ON saved_views
     USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), ''))
     WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), ''));
 
--- RESTRICTIVE: ANDed with tenant_scope, never ORed (a PERMISSIVE human
+-- RESTRICTIVE: ANDed with tenant_scope, never ORed (a PERMISSIVE owner
 -- policy would be ORed with tenant_scope and let every member read every
--- member's views). The 0255 owner_scope shape.
+-- member's views). The 0255 owner_scope shape, on its own setting.
 DROP POLICY IF EXISTS owner_scope ON saved_views;
 CREATE POLICY owner_scope ON saved_views AS RESTRICTIVE
-    USING (human_id = NULLIF(current_setting('app.human_id', true), '')
+    USING (owner_id = NULLIF(current_setting('app.view_owner', true), '')
            OR current_setting('app.rls_scope', true) = 'saved_views_member_gone')
-    WITH CHECK (human_id = NULLIF(current_setting('app.human_id', true), ''));
+    WITH CHECK (owner_id = NULLIF(current_setting('app.view_owner', true), ''));
 ```
 
 - `name_key` = the name folded (lower case, accents off, `search.Fold`),
   set by the hub, so "Q4 plan" and "q4 plan" are one name. The hub checks
   `q` at 512 UTF-16 units (the column's 1024 leaves room for the count).
+- **The owner** (Q5 = B, line 12: agents may read and save views too).
+  `owner_id` is the authenticated caller, resolved the way `docsCaller`
+  resolves it today (`api/internal/hub/workspace_docs.go:143-175`): a
+  person's session gives the human id (`HUM-n`); an agent token
+  (`s.bearerAny(r)` with a box other than `WUIBox`, :153) gives
+  `box:<box>`, so every agent of one box shares that box's list. Never a
+  field of the request. A person never reads a box's views and a box
+  never reads a person's.
 - RLS, the shape of `rdb/0255_netvisor_finance.sql` (its header, lines
   22-32, and its policies, lines 135-146): `tenant_scope` (PERMISSIVE) AND a
-  **RESTRICTIVE** `owner_scope` on `app.human_id`, which the store sets
-  transaction-locally from the authenticated human session only (the
-  0255 `inNetvisorOwner` pattern; A2 adds `inViewOwner`). **No
-  `operator_scope`** (the 0255 / 0174 shape): the operator scope and the ops
-  psql read 0 rows. Another member, an admin, an agent and a statement with
-  the tenant alone read and write 0 rows, so every read and write of
-  another person's view is `404`. (Developer guide 2.6.4 covers the tenant
-  part only.)
+  **RESTRICTIVE** `owner_scope` on its own setting `app.view_owner`, which
+  the store sets transaction-locally from that resolved caller only (the
+  0255 `inNetvisorOwner` pattern; A2 adds `inViewOwner`). Its own setting,
+  not `app.human_id`: that one is held to `netvisor_postgres.go` and
+  `tax_postgres.go` by `TestNetvisorHumanScopeCallers`
+  (`api/internal/store/netvisor_test.go:335-361`), and a box is not a
+  human. **No `operator_scope`** (the 0255 / 0174 shape): the operator
+  scope and the ops psql read 0 rows. Another member, an admin, another
+  box and a statement with the tenant alone read and write 0 rows, so every
+  read and write of another owner's view is `404`. (Developer guide 2.6.4
+  covers the tenant part only.)
 - Runtime grants from `spool-hub-roles/runtime-grants.sql` default
   privileges (DML only).
 - A human removed from the workspace: their views go with the membership.
@@ -328,26 +364,28 @@ CREATE POLICY owner_scope ON saved_views AS RESTRICTIVE
   and `BanMember` share. As its **last statement**, after the
   `tenant_memberships` DELETE, it sets
   `app.rls_scope = 'saved_views_member_gone'` transaction-locally and runs
-  `DELETE FROM saved_views WHERE tenant_id = $1 AND human_id = $2`; it then
+  `DELETE FROM saved_views WHERE tenant_id = $1 AND owner_id = $2`; it then
   restores the scope it found (`current_setting('app.rls_scope', true)`,
   read before the set), so a scope the caller set earlier in that shared
   tenant transaction is never changed for what runs after it. That
   scope opens `USING` only (it can delete or read, never write a row for
-  another human: `WITH CHECK` keeps the human rule), and the store sets it
+  another owner: `WITH CHECK` keeps the owner rule), and the store sets it
   in that one call alone (the 0255 `netvisor_ingest` pattern). A workspace
   delete cascades through the `tenants` foreign key (referential actions are
-  not filtered by RLS).
+  not filtered by RLS). A box's views (`box:<box>`) stay until the
+  workspace is deleted; a box whose token is revoked reads nothing, so
+  they are unreachable, not exposed.
 - **Concurrency (the cap and the position)**: a create, a reorder and a
   delete run in one transaction that first takes
-  `pg_advisory_xact_lock(hashtextextended('saved_views:' || tenant_id || ':' || human_id, 0))`,
+  `pg_advisory_xact_lock(hashtextextended('saved_views:' || tenant_id || ':' || owner_id, 0))`,
   then counts (the cap) and reads `max(position)` (the end of the list).
   Two writers of one person in one workspace are serialised; two people
   never wait on each other. The Memory store does the same under its
   mutex. A rename or an edit takes the same lock (the name key).
 
-Hub endpoints (session door, a workspace member; a demo visitor reads an
-empty list and every write gets the demo door's refusal; agent tokens are
-refused `403` in v1, **Q5**):
+Hub endpoints (a workspace member's session, or an agent token of the
+workspace, **Q5 = B**, line 12; a demo visitor reads an empty list and every
+write gets the demo door's refusal):
 
 ```
 GET    /v1/views                -> {"views":[{view_id,name,q,sort,types,position,updated_at}]}  (own, by position)
@@ -391,7 +429,7 @@ DELETE /v1/views/{view_id}      -> 204
   channel, and every process pushes to the sockets it holds.
   - Postgres: the statement that stores a create, rename, edit, reorder or
     delete ends with
-    `SELECT pg_notify('spool_wui', $1 || '|v:' || $2)` (tenant, human) when
+    `SELECT pg_notify('spool_wui', $1 || '|v:' || $2)` (tenant, owner) when
     it changed a row, the `read_marks.go:211` shape on `WUIWakeChannel`
     (`api/internal/store/wui_wake.go:18`); Postgres delivers it on commit.
     The member-removal DELETE of 4.6 sends none (the human has no session
@@ -429,10 +467,10 @@ first Save as view, never on the home page.
   sub-tab). Until A3 lands, the Tags tab lists the topic tags.
 - Column 2 for a tag (or an AND of tags) runs the search `tag:a tag:b`
   (section 6): topics, issues, Qto docs and calendar entries, each with its
-  icon (owner line 6, **Q4**). The `/tag/<a>,<b>` page in Channels stays as
+  icon (owner line 6, **Q4 = A**, line 12). The `/tag/<a>,<b>` page in Channels stays as
   it is (topics only, with its selection bar).
 - The Tags sub-tab of the Channels section stays until the owner says
-  otherwise (**Q2**); both read the one store.
+  otherwise (**Q2 = A**, line 12); both read the one store.
 
 ---
 
@@ -476,6 +514,51 @@ How each kind opens (owner line 6: "jump to the channels, to the qto docs etc.")
   search returns it.
 
 ---
+
+### 6.1 Cycling through the hits, as the search panel does (owner line 11; Q7 pending)
+
+The search panel today (`origin/master` `173671e764`):
+
+- The list is `SideHitList.vue` in `mode="search"`
+  (`wui/components/SearchSidePanel.vue:57-73`). Its key handler
+  (`SideHitList.vue:197-218`) walks the hits with ArrowDown / ArrowUp
+  (wrapping), Home and End through `cycleIndex`
+  (`wui/utils/side-hit-list.ts:40-52`), emits `active` and `cycle`, and keeps
+  the focus in the list. Enter and Shift+O emit `commit`; a double-click or
+  the row's Open emit `commit`; a click emits `open`.
+- `SearchSidePanel.vue:182-206`: a click (`onOpen`) previews at once; a key
+  step (`onCycle`) previews once the walk rests on a hit for
+  `CYCLE_REST_MS = 180` ms; `onCommit` opens for real. `preview(row)`
+  (`:294-299`) shows the hit on the right, alone, with the list kept
+  (`replace` history after the first preview); `commit(row)` (`:318`) opens
+  it for real. A phone has no room: a tap shows the hit over the list and
+  Back returns to it (`tapOpen`, `:303`).
+- Its e2e: `tests/e2e/search-panel.test.mjs` step 8 ("ArrowDown cycles: the
+  next hit previews on the right", :126-130) and
+  `tests/e2e/search-left.test.mjs` step 3 (:80-84, wrapping).
+
+Column 2 of a view and of a tag does the same, by reusing it, not by a copy:
+
+- `ViewHitList.vue` draws its rows with `SideHitList.vue` in
+  `mode="search"` (the same component, the same keys, `cycleIndex`).
+- W3 moves the rest-timer and the preview / commit split out of
+  `SearchSidePanel.vue` into one composable, `wui/composables/useHitCycle.ts`
+  (`onOpen`, `onCycle`, `onCommit`, `CYCLE_REST_MS`, given a `preview(row)`
+  and a `commit(row)`), and both panels call it. The search panel's
+  behaviour and its e2e stay as they are.
+- **Preview** (a click, or Up / Down resting 180 ms) shows the hit in
+  **column 3** with column 2 kept, for every kind: a topic, message or file
+  in `TopicPane`, an issue, a Qto doc or a calendar entry in the same
+  preview the search panel shows on the right for it. The URL keeps the
+  selection (`?hit=<key>`, `replace` history after the first preview), so
+  Back leaves the view, not each step.
+- **Open for real** (Enter, Shift+O, a double-click or the row's Open) does
+  what section 6's table says: a topic stays in column 3, the other kinds
+  **jump** to their own section. So the table's "click" column is the
+  *open* action; a single click previews, as in the search panel.
+- A phone (390 px) has no column 3 beside the list: a tap opens the hit at
+  level 3 and Back returns to column 2 with its scroll and chosen hit
+  (`tapOpen`'s rule).
 
 ## 7. Phone, i18n, a11y, empty states
 
@@ -530,8 +613,17 @@ How each kind opens (owner line 6: "jump to the channels, to the qto docs etc.")
 
 ## 8. Agents (CLI and MCP)
 
-Not in v1: a view is a person's UI shortcut; an agent runs the search
-itself. The hub refuses agent tokens on `/v1/views` (`403`). **Q5** asks.
+**Q5 = B** (line 12): agents may read and save views too. An agent token
+calls the same `/v1/views` endpoints and owns the views of its box
+(`box:<box>`, 4.6); it never sees a person's views, and a person never
+sees a box's. No `views_changed` frame for a box (it holds no browser
+socket). Row C1 adds:
+
+- CLI: `spool view list`, `spool view save --name <n> --q <line> [--sort]
+  [--types]`, `spool view run <name|id>` (runs the saved line through the
+  search the CLI already calls), `spool view rm <name|id>`.
+- MCP: one tool `spool_view` with `op` = list, save, run, delete, the
+  same answers as the CLI (the `spool_issue` shape).
 
 ---
 
@@ -540,14 +632,15 @@ itself. The hub refuses agent tokens on `/v1/views` (`403`). **Q5** asks.
 | row | lane | what | depends on | files (the lane's own) |
 |---|---|---|---|---|
 | **R1** | rdb | widen `humans_rail_order_check` with `views` (0268 pattern) | none | `rdb/<NNNN>_human_rail_order_views.sql` |
-| **R2** | rdb | `saved_views`, RLS (tenant + human), grants (4.6) | none | `rdb/<NNNN>_saved_views.sql` |
+| **R2** | rdb | `saved_views`, RLS (tenant + owner), grants (4.6) | none | `rdb/<NNNN>_saved_views.sql` |
 | **A1** | api | `IsRailOrder` admits `views`: `RailTabs` + `views`, the new `legacyRailTabs15` | R1 | `api/internal/auth/handler.go`, its test |
 | **A2** | api | `SavedViewStore` (Memory + Postgres), `/v1/views`, refusals, `views_changed` (the `v:<human>` announcement and the `wuiWakeWorker` case of 4.7), member-removal cleanup, `contracts/views-v1.md` | R2 | `api/internal/store/saved_views*.go`, `api/internal/hub/views*.go`, the contract |
 | **A3** | api | `GET /v1/view/topic-tags?kinds=all` counts every readable kind; the default answer unchanged | none | `api/internal/hub/topic_tags.go`, `api/internal/store/topic_tags*.go` (spec 196's files, this one change) |
 | **W1** | wui | the rail button and the empty section: `RailId`, `RAIL_TABS` (second), `parseRailOrder` insert after Channels, `views` in `RAIL_HUB_PENDING` until A1 is deployed, `SideTab`, `SIDE_TABS`, `tabForPath`, `PANE_VIEWS` + seed, the `bookmark` icon, routes `/views`, `/views/v/[id]`, `/views/t/[slug]`, the tabs shell, i18n keys + GCT | A1 before an order with `views` is saved | `rail-order.ts`, `sidebar-tabs.mjs`, `pane-widths.mjs`, `uiIcons.ts`, `ChannelSidebar.vue`, `pages/views/**`, `SidebarViews.vue`, locales |
 | **W2** | wui | Favorites: `stores/views.ts`, the list, rename / edit / delete / reorder, the live frame; Save as view in the search panel, the tag filter bar and the calendar search | A2, W1 | `stores/views.ts`, `SidebarViewsFavorites.vue`, `ViewSaveDialog.vue`, `SearchPanel.vue` (button), `pages/tag/[slug].vue` (button), `CalendarPhoneSearch.vue` (button) |
-| **W3** | wui | column 2 `ViewHitList.vue` for a view and a tag, the kinds of section 6 (column 3 or jump), Open in search, Refresh, the `?hit=` back state; the Tags tab with the link-base prop | W1 (W2 for views, A3 for all-kind tags) | `ViewHitList.vue`, `pages/views/**`, `SidebarTopicTags.vue` (the prop) |
+| **W3** | wui | column 2 `ViewHitList.vue` for a view and a tag, the kinds of section 6 (column 3 or jump), the cycling of 6.1 (`SideHitList` in `mode="search"`, `useHitCycle.ts` shared with `SearchSidePanel.vue`), Open in search, Refresh, the `?hit=` back state; the Tags tab with the link-base prop | W1 (W2 for views, A3 for all-kind tags) | `ViewHitList.vue`, `composables/useHitCycle.ts`, `SearchSidePanel.vue` (calls the composable), `pages/views/**`, `SidebarTopicTags.vue` (the prop) |
 | **W4** | wui | phone (7.1): the stack levels, 44 px, Move up / down | W2, W3 | the Views components' phone CSS and stack calls |
+| **C1** | api | the CLI verbs `spool view ...` and the MCP tool `spool_view` (section 8) | A2 | the spool CLI and MCP server sources in `api/` |
 | **E1** | e2e | browser tests at 1440 and 390 | W1..W4 | `tests/e2e/views-*.test.mjs` |
 
 Order: R1, R2 and A3 in parallel; then A1, A2; then W1; then W2 and W3;
@@ -558,39 +651,38 @@ then W4; E1 last. Each W row lands its own unit tests.
 | row | test | proves | red control |
 |---|---|---|---|
 | R1 | migration test: an order with `views` is stored; every older order stays valid | the widened CHECK | before R1 the insert fails the CHECK |
-| R2 | `store/saved_views_test.go` (Postgres): another human's row and another workspace's row are invisible; a tenant-only statement and the operator scope read 0 rows; the `saved_views_member_gone` scope deletes a member's rows but cannot insert one for another human | RLS on tenant and human (restrictive) | make `owner_scope` PERMISSIVE: the test reads another member's row |
+| R2 | `store/saved_views_test.go` (Postgres): another owner's row (a person's for a box, a box's for a person, another person's) and another workspace's row are invisible; a tenant-only statement and the operator scope read 0 rows; the `saved_views_member_gone` scope deletes a member's rows but cannot insert one for another human | RLS on tenant and human (restrictive) | make `owner_scope` PERMISSIVE: the test reads another member's row |
 | A1 | `auth` test: `IsRailOrder` with `views` true, an unknown id false | the hub admits the id | revert: false |
-| A2 | `hub/views_test.go` (Memory + Postgres): create, rename, edit, reorder, delete; every refusal of 4.6; another person's id `404`; cap `409`; a `q` with `type:` plus `types` is `400 bad_query`; agent token `403`; the frame reaches the same human's second session and no other human's; **two hub servers on one Postgres**: a save through server 1 reaches the same human's socket on server 2, and no other human's socket on either; **two writers at 99 views**: two concurrent POSTs store exactly 100 (one `409 views_cap`) and two concurrent saves get two different positions | the contract and its lock | each refusal red with its check removed; drop the advisory lock: the two-writer test stores 101 or a duplicate position (Postgres, run in a loop of 50); drop the `pg_notify`: the two-server test gets no frame on server 2 |
+| A2 | `hub/views_test.go` (Memory + Postgres): create, rename, edit, reorder, delete; every refusal of 4.6; another person's id `404`; cap `409`; a `q` with `type:` plus `types` is `400 bad_query`; an agent token saves and reads its box's views (`box:<box>`) and gets `404` on a person's view id, and a person gets `404` on a box's; the frame reaches the same human's second session and no other human's; **two hub servers on one Postgres**: a save through server 1 reaches the same human's socket on server 2, and no other human's socket on either; **two writers at 99 views**: two concurrent POSTs store exactly 100 (one `409 views_cap`) and two concurrent saves get two different positions | the contract and its lock | each refusal red with its check removed; resolve an agent token to its human instead of `box:<box>`: the box test reads the person's view; drop the advisory lock: the two-writer test stores 101 or a duplicate position (Postgres, run in a loop of 50); drop the `pg_notify`: the two-server test gets no frame on server 2 |
+| C1 | CLI and MCP tests: save, list, run, delete through an agent token; `run` gives the same hits as the search with that line; a person's view id is `not_found` | Q5 = B | point the verb at a person's list: the not_found step fails |
 | A3 | `hub/topic_tags_test.go`: a tag only an issue carries is listed with `kinds=all` and not without; a doc locked to another person is not counted | all-kind counts under the doors | skip the door: the locked doc is counted |
-| W1 | unit: the default order has `views` second; a stored order without `views` draws it after `channels`; `viewOf('/views/v/x')` is `views` | the rail and widths | revert the insert: drawn last |
+| W1 | unit: the default order has `views` second; a stored order without `views` draws it after `channels`; `isRailMovable('views')` is true and `isRailMovable('archive')` false; `RAIL_IDS` holds no `help`, `docs`, `settings` or `tenant-settings`; `viewOf('/views/v/x')` is `views` | the rail and widths; Q1 (line 10) | revert the insert: drawn last; pin `views` in `isRailMovable`: the movable assertion fails |
 | W2 | unit: the store's optimistic add and its rollback on `409`; e2e: Save as view from `/s deploy`, the row appears and survives a reload | save any search | no button: the test fails |
-| W3 | e2e: a view `tag:billing` lists a topic, an issue and a Qto doc, each with its icon; the topic opens in column 3; the doc jumps to `/workspace/docs?doc=` and Back returns to the view | mixed kinds, jumps | a topics-only list fails the issue and doc rows |
+| W3 | e2e: a view `tag:billing` lists a topic, an issue and a Qto doc, each with its icon; the topic opens in column 3; the doc jumps to `/workspace/docs?doc=` and Back returns to the view. **Cycling** (6.1): focus column 2, ArrowDown previews the next hit in column 3 with column 2 kept, ArrowUp from the first wraps to the last, Enter on the doc jumps; `search-panel.test.mjs` and `search-left.test.mjs` stay green on the shared composable | mixed kinds, jumps, Q7 (line 11) | a topics-only list fails the issue and doc rows; `ViewHitList` with `mode="list"` (no preview on a key): the ArrowDown step fails |
 | W4 | e2e at 390x844: level 1 -> 2 -> 3 and Back; no control under 44 px | phone | a hover-only `⋯` fails |
-| E1 | `views-section.test.mjs`: Views after Channels on the rail, the three columns with their own widths, clicking a view re-runs it (a hit made after the save appears), Open in search opens the panel with the saved line | owner lines 1-9 end to end | each step's assertion red on `origin/master` (no Views section) |
+| E1 | `views-section.test.mjs`: Views after Channels on the rail, the three columns with their own widths, clicking a view re-runs it (a hit made after the save appears), Open in search opens the panel with the saved line; Views is dragged below Issues and stays there after a reload; ArrowDown in column 2 previews the second hit | owner lines 1-9 end to end | each step's assertion red on `origin/master` (no Views section) |
 
 ### 9.2 The rows wait on the owner's answers
 
 The rows and tests above are written for the **recommended** answer (A) to
 every question of section 10. **No row that a question touches starts
-before that question is answered, except R2** (the rule below the table).
-On a B answer:
+before that question is answered** (the rule below the table). What each
+answer changes:
 
 | question | rows and tests that change on B |
 |---|---|
-| Q1 (Views after Channels in a stored order) | W1: `parseRailOrder` appends `views` (no special insert); W1's unit test and E1's rail step expect it last before Archive |
-| Q2 (keep the Channels Tags sub-tab) | a new wui row removes `SidebarTopicTags` from `ChannelSidebar.vue`'s Channels panel and sends `/tag/*` to `/views/t/*`; W3's link-base prop is then not needed |
-| Q3 (private views) | a new forward migration after R2 (R2 itself is unchanged) and A2 grow a `shared` flag and a workspace read; the restrictive `owner_scope` admits shared rows on read; a sharing UI row joins W2 |
-| Q4 (a tag lists every kind) | W3 lists a tag through `GET /v1/view/topics?tag=` (topics only, spec 196 3.3); A3 is dropped; W3's and E1's mixed-kind steps apply to views only |
-| Q5 (no agents) | A2 admits agent tokens with the agent's human scope; a new row adds the CLI verb and MCP tool |
-| Q6 (cap 100) | A2's cap constant and its two-writer test use the owner's number |
-| Q7 (column 2 for a view) | W3's view part becomes "open the search panel with the view's query"; 4.4's column-2 header, Refresh and `?hit=` back state apply to tags only; E1's "a hit made after the save appears" step runs in the search panel |
+| Q1 (Views after Channels in a stored order) | **answered** (line 10): Views is draggable, the fixed items are Help, Archive, Docs, Settings and Workspace settings; no B change. W1 and E1 carry the drag assertions |
+| Q2 (keep the Channels Tags sub-tab) | **answered A** (line 12); no change |
+| Q3 (private views) | **answered A** (line 12); no change |
+| Q4 (a tag lists every kind) | **answered A** (line 12); no change |
+| Q5 (no agents) | **answered B** (line 12), folded: `owner_id` (a person or `box:<box>`), `app.view_owner`, agent tokens on `/v1/views` (4.6, section 8), row C1, the R2 / A2 / C1 tests |
+| Q6 (cap 100) | **answered A** (line 12); no change |
+| Q7 (column 2 for a view) | **pending the owner** (form `379855fe`; line 11 says A + cycling, line 12 says B). On A + cycling: as written (4.4, 6.1, W3, E1). On B: W3's view part becomes "open the search panel with the view's query" (the panel already cycles, so 6.1's composable and its W3 test are dropped); 4.4's column-2 header, Refresh and `?hit=` back state apply to tags only; E1's "a hit made after the save appears" step runs in the search panel |
 
 **The one rule**: a row starts on the spec's PASS when no open question
-changes it; a row that a question changes waits for that answer. **R2 is
-the single exception, by construction**: it starts on PASS with the
-private-only policy of 4.6, and a Q3 = B answer never edits R2's migration;
-it adds a new forward migration (the `shared` flag and the workspace read
-policy). So R1, R2 and A1 may start on PASS; A2 waits for Q3, Q5 and Q6.
+changes it; a row that a question changes waits for that answer. Q1..Q6
+are answered, so R1, R2, A1, A2, A3, C1, W1, W2 and W4 wait only on their
+dependencies. **W3 and E1 wait for Q7.**
 
 **Issues**: SPL-8447 is this spec alone, and closes when it lands. Each build
 row gets its own issue (epic SPL-23, spec 209) when the dispatch holder
@@ -603,21 +695,27 @@ places it.
 1. **Q1** A person who already reordered the rail: Views right after
    Channels (**A, recommended**: "just after the channels button" for
    everyone), or at the end like every earlier new button (B)?
+   **Answered** (line 10): draggable, like every item except Help, Archive,
+   Docs, Settings and Workspace settings (section 2).
 2. **Q2** The Tags sub-tab in the Channels section: keep it, both read the
    one tag store (**A, recommended**), or remove it now that Views has Tags
-   (B)?
+   (B)? **Answered A** (line 12).
 3. **Q3** Views private to each person (**A, recommended for v1**), or also
-   views shared with the whole workspace (B, a later row)?
+   views shared with the whole workspace (B, a later row)? **Answered A** (line 12).
 4. **Q4** A tag in Views lists every kind it is on (topics, issues, Qto docs,
    calendar entries) (**A, recommended**, owner line 6), or topics only like
-   the Channels tag page (B)?
+   the Channels tag page (B)? **Answered A** (line 12).
 5. **Q5** Views for people only in v1 (**A, recommended**), or agents may
-   read and save views through the CLI and MCP too (B)?
+   read and save views through the CLI and MCP too (B)? **Answered B**
+   (line 12): sections 4.6 and 8, row C1.
 6. **Q6** At most 100 views per person per workspace (**A, recommended**),
-   or another number (B, give it)?
+   or another number (B, give it)? **Answered A**, 100 (line 12).
 7. **Q7** Clicking a view lists its hits in column 2 with an Open in search
    button (**A, recommended**: the 3-column section asked for), or clicking
    a view opens the search panel directly (B)?
+   **Pending the owner**: line 11 (chat) says A plus cycling like the
+   search panel, line 12 (the form) says B. The dispatch holder asked one
+   form, `379855fe`; 9.2 says what changes on each.
 
 ---
 
@@ -663,4 +761,23 @@ places it.
   - N5: 9.2 has one rule. R2 starts on PASS with the private-only policy,
     and a Q3 = B answer adds a forward migration.
 
-<!-- version: 0.3.0 · updated: 2026-12-18 · last-edit: 2026-12-18T16:40:00Z -->
+- v0.4 (2026-12-18, `c-852`): folds the owner's answers to the poll
+  `fbe0c307`, relayed by `c-003@sat` (msgs `e61be3be`, `fbd054a6`,
+  `b0cbfb1a`):
+  - Q2, Q3, Q4, Q6 = A and Q5 = B (msg `3066ebe2`, line 12). Q5 = B: the
+    owner is a person or a box (`owner_id`, `app.view_owner`, the
+    `docsCaller` resolution), agent tokens use `/v1/views`, new row C1 (CLI
+    and MCP), and the R2, A2 and C1 tests.
+  - Q1 (msg `9c26a3f9`): Views is draggable; the fixed items are Help,
+    Archive, Docs, Settings and Workspace settings (section 0 line 10, D2,
+    section 2, W1 and E1 tests, 9.2, section 10).
+  - Q7: **pending the owner**. The chat (msg `865b83e7`, A plus cycling)
+    and the form (msg `3066ebe2`, B) disagree, and the holder's form
+    `379855fe` asks again. The spec is written for A plus cycling: the new
+    6.1 cites the search-panel cycling on `origin/master` and reuses it
+    (`SideHitList` in `mode="search"`, a shared `useHitCycle.ts`). 9.2
+    says what changes on B. W3 and E1 wait for Q7.
+  - Fixes v0.3's last-edit stamp, which read 16:40:00Z for a commit made at
+    about 16:18Z.
+
+<!-- version: 0.4.0 · updated: 2026-12-18 · last-edit: 2026-12-18T16:45:00Z -->

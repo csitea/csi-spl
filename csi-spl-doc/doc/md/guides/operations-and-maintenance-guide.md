@@ -145,6 +145,8 @@ One line per row. `PLAN remove` or `REMOVE`: the directory is older than the lim
 
 An `ALERT critical disk` line means 8% or less of a disk is free: rows older than 6 hours go, oldest first. Check the disk with `df -h` and read the sweep's other steps in `box-disk-sweep.log`.
 
+Where lane worktrees live (SPL-8353): a new lane's worktree goes to `<main checkout>-wt/<id>`, unless the box has a row in cnf `env.box.lane_wt_root_by_box` (key: the box tag `box-<first 8 hex of sha256(box name)>` or the box name; value: a token form such as `${SPL_VAR_APP_DIR}-wt`, which is `/var/<org>/<app>-wt` on a box whose checkout is under `/opt`). Use it on a box whose `/` fills with lanes while another disk has room. Lanes made before the row stay under `<main checkout>-wt` until this sweep removes them; the untabled-worktree scan (`WORKDIR_SWEEP_ORPHANS=1`), `wt-dead-sweep.sh`, the lane map, `do_spl_box_clean_tree` and `do_spl_review_line_check` read both roots. To roll the row out on a box: create the root first, with the owner, group and ACL of `<main checkout>-wt` (its parent `/var/<org>` is usually root's, so the spawn cannot make it; when it cannot, it prints a `WARN` and uses `<main checkout>-wt`), fast-forward the main checkout, then check the next spawn's `Worktree:` line. Which mount the placement disk hold judges is separate: `env.box.pick.per_box.<box>.disk_mounts` (or the private overlay's `box_pick` item).
+
 <a id="ws-doc-49e00f04-a42c-465e-98ae-7539af69267f"></a>
 ## 2.10 Clean finished lane workdirs, apply
 

@@ -21,7 +21,9 @@ the reference does it:
 
 - **tmux visibility.** Windows are created with `new-window -d` in the session
   the box user's client is attached to. No spawn ever runs `select-window`.
-- **Isolation.** Each agent gets its own git worktree, `<repo>-wt/<ID>`, on a
+- **Isolation.** Each agent gets its own git worktree, `<repo>-wt/<ID>` (or
+  `<root>/<ID>` on a box with a cnf `env.box.lane_wt_root_by_box` row, for a
+  new lane; SPL-8353), on a
   branch off `origin/<trunk>`. An existing `<repo>-wt/<ID>` is reused only
   when it is a git work tree of its own, whichever of the box user and the
   agent user owns it: what one user's git refuses to read ("dubious

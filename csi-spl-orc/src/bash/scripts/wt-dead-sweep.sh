@@ -35,7 +35,9 @@
 #
 #   DRY_RUN=1 (default) | 0
 #   WT_REPO           the main checkout (default: this script's checkout)
-#   WT_ROOT           default <WT_REPO>-wt
+#   WT_ROOT           the lane roots, colon separated; default the
+#                     spawner's (spl_wt_roots, SPL-8353): this box's cnf
+#                     env.box.lane_wt_root_by_box root, then <WT_REPO>-wt
 #   WT_TRUNK          default origin/master
 #   WT_SWEEP_AGE_H    default 72
 #   WT_SWEEP_KEEP_RE  default ^(<SPL_ROLE_SEAT_RX>|CLE-00[1-3])$ (role seats, any vendor letter)
@@ -71,7 +73,7 @@ PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH
 dry="${DRY_RUN:-1}"
 self_dir="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 repo="${WT_REPO:-$(git -C "$self_dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null | sed 's|/\.git$||')}"
-wt_root="${WT_ROOT:-${repo}-wt}"
+wt_root="${WT_ROOT:-}"
 trunk="${WT_TRUNK:-origin/master}"
 age_h="${WT_SWEEP_AGE_H:-72}"
 tmp_root="${WT_SWEEP_TMP_ROOT:-}"
@@ -92,11 +94,22 @@ if [[ -n "$tmp_root" ]]; then
   [[ -d "$tmp_root" ]] || refuse "WT_SWEEP_TMP_ROOT '$tmp_root' is not a dir"
   tmp_root="$(readlink -f "$tmp_root")"
 fi
-[[ -d "$wt_root" || -n "$tmp_root" ]] || { say "OK no worktree root $wt_root: nothing to sweep"; exit 0; }
-# A missing WT_ROOT (only reachable with the tmp root set) matches nothing:
-# never "", which would take every worktree under / and glob /*.stale-*.
-if [[ -d "$wt_root" ]]; then wt_root="$(readlink -f "$wt_root")"
+if [[ -z "$wt_root" ]]; then
+  # shellcheck source=../../../lib/bash/funcs/spl-run-paths.func.sh
+  source "$self_dir/../../../lib/bash/funcs/spl-run-paths.func.sh" 2>/dev/null &&
+    wt_root="$(spl_wt_roots "$repo" | paste -sd:)"
+  wt_root="${wt_root:-${repo}-wt}"
+fi
+# Each root that exists, resolved; a missing one matches nothing: never "",
+# which would take every worktree under / and glob /*.stale-*.
+wt_root_list=()
+IFS=: read -r -a _roots <<<"$wt_root"
+for r in "${_roots[@]}"; do [[ -n "$r" && -d "$r" ]] && wt_root_list+=("$(readlink -f "$r")"); done
+(( ${#wt_root_list[@]} )) || [[ -n "$tmp_root" ]] || { say "OK no worktree root $wt_root: nothing to sweep"; exit 0; }
+if (( ${#wt_root_list[@]} )); then wt_root="$(IFS=:; printf '%s' "${wt_root_list[*]}")"
 else say "INFO no worktree root $wt_root: only $tmp_root is swept"; wt_root=""; fi
+# in_wt_root <dir>: <dir> is one of the lane roots
+in_wt_root() { local r; for r in "${wt_root_list[@]}"; do [[ "$1" == "$r" ]] && return 0; done; return 1; }
 g -C "$repo" rev-parse --verify -q "$trunk^{commit}" >/dev/null || refuse "no trunk ref $trunk in $repo"
 [[ -d "$spool/agents" && -r "$spool/agents" ]] || refuse "cannot read the agent records in $spool/agents"
 
@@ -137,19 +150,18 @@ n_rm=0 kb_rm=0 n_keep=0 n_sv=0 kb_sv=0
 
 # Every linked worktree, then every bare <ID>.stale-<UTC> dir (no .git).
 list_dirs() {
-  local d
+  local d r
   g -C "$repo" worktree list --porcelain | sed -n 's/^worktree //p' | tail -n +2
-  [[ -n "$wt_root" ]] || return 0
-  for d in "$wt_root"/*.stale-*; do
+  for r in "${wt_root_list[@]}"; do for d in "$r"/*.stale-*; do
     [[ "${d##*/}" =~ ^[^/]+\.stale-[0-9]{8}T[0-9]{6}Z$ && -d "$d" && ! -L "$d" && ! -e "$d/.git" ]] && printf 'stale %s\n' "$d"
-  done
+  done; done
 }
 
 while IFS= read -r wt; do
   stale=0; [[ "$wt" == "stale "* ]] && { stale=1; wt="${wt#stale }"; }
   wt="$(readlink -f "$wt")"
   id="${wt##*/}"; why=""; br=""; sv_sha=""; patched=""
-  if [[ -n "$wt_root" && "${wt%/*}" == "$wt_root" ]]; then :
+  if in_wt_root "${wt%/*}"; then :
   elif (( ! stale )) && [[ -n "$tmp_root" && "${wt%/*}" == "$tmp_root" && "$id" =~ $tmp_ere ]]; then id="${BASH_REMATCH[1]}"
   else continue
   fi

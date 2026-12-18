@@ -75,7 +75,53 @@ t_sandbox() {
   export SPOOL_FIXED_ID_CNF="$T_TMP/no-fixed-ids.yaml"
   unset SPOOL_FIXED_AGENT_IDS SPAWN_ID_FIXED SPAWN_ID_REUSE
   mkdir -p "$SPOOL_ROOT"
-  trap 't_cleanup' EXIT
+  # t_cleanup on EXIT, after an EXIT trap this same shell set before the call.
+  # Only this shell's: a ( subshell )'s `trap -p` still prints its parent's
+  # trap, which must never run in the subshell (it removed the parent's files).
+  local prev=""
+  [ "${T_EXIT_PID:-}" = "$BASHPID" ] && prev="${T_EXIT_H:-}"
+  T_CLEANED=0 T_SANDBOX_PID="$BASHPID"
+  # shellcheck disable=SC2064  # the handler text is set as recorded
+  trap "${prev:--}" EXIT
+}
+# SPL-8466: in the shell that ran t_sandbox, an EXIT trap the test sets
+# (`trap finish EXIT`, `trap 'kill $SIDECAR' EXIT`, `trap - EXIT`) never
+# replaces t_cleanup: this wrapper of the builtin chains it after the test's
+# handler, once. Before it, a test that set its own EXIT trap after t_tmux
+# dropped t_cleanup, and its server, `sleep 600` panes and their children
+# lived on until the home pane's poll (one box, 2026-12-18: the orphan
+# advisory and the runtime-tree check counted them as live work). In any
+# other shell (a subshell, a job, a command substitution: $BASHPID differs)
+# the trap is the builtin's as given, so a subshell's exit never removes the
+# sandbox it shares. TERM, INT and HUP end the test through the EXIT trap
+# (bash runs it on a fatal signal), so they need none of their own. The
+# wrapper remembers the last EXIT handler and the shell that set it, so
+# t_sandbox keeps one set before it. -p, -l and every other signal are the
+# builtin's.
+# shellcheck disable=SC2064  # the handler is the caller's text, set as given
+trap() {
+  case "${1:-}" in -l|-p|-lp|-pl|'') builtin trap "$@"; return ;; --) shift ;; esac
+  local h s rc=0 cur
+  if [ "$#" -eq 1 ]; then h=-; else h="$1"; shift; fi
+  [ -n "$h" ] || h=-
+  for s in "$@"; do
+    case "$s" in
+      EXIT|exit|SIGEXIT|0)
+        T_EXIT_PID="$BASHPID" T_EXIT_H="$h"
+        [ "$h" = - ] && T_EXIT_H=""
+        cur="$h"
+        if [ "${T_SANDBOX_PID:-}" = "$BASHPID" ]; then
+          case "$h" in
+            -) cur='t_cleanup' ;;
+            *t_cleanup*) ;;
+            *) cur="$h"$'\n''t_cleanup' ;;
+          esac
+        fi
+        builtin trap "$cur" EXIT || rc=$? ;;
+      *) builtin trap "$h" "$s" || rc=$? ;;
+    esac
+  done
+  return "$rc"
 }
 # Write (or, with no lines, remove) the sandbox's box.env. Refuses unless
 # SPOOL_ROOT is inside this run's mktemp dir: a test line pasted or mis-parsed
@@ -91,6 +137,8 @@ t_box_env() {  # [LINE ...]
 # The private server and every process its panes started, by pid: kill-server
 # alone leaves a pane that ignores SIGHUP (SPL-7947, lib/tmux-server-reap.inc.sh).
 t_cleanup() {
+  [ "${T_CLEANED:-0}" = 1 ] && return 0
+  T_CLEANED=1
   # shellcheck source=../lib/tmux-server-reap.inc.sh
   . "$T_FEAT/lib/tmux-server-reap.inc.sh" && tmux_server_reap "$SPOOL_TMUX_SOCKET" >/dev/null
   tmux -S "$SPOOL_TMUX_SOCKET" kill-server 2>/dev/null || true

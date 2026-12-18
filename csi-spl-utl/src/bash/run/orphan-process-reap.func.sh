@@ -80,6 +80,17 @@
 # @description   Throttled by ORPHAN_PROCESS_STATE_DIR/alert.stamp (default 30 min).
 # @description   Exit 0 when 0 orphans found; exit 1 when orphans detected;
 # @description   exit 2 on usage / configuration error.
+# @description
+# @description TEST FIXTURES (SPL-8466):
+# @description   An orphan whose parent chain (up to 64 steps) holds a tmux server
+# @description   on a TEST socket (its `-S` path matches ORPHAN_TEST_TMUX_SOCKS:
+# @description   the spawn-agents t_tmux socket under a pre-push gate's /tmp/ppf.*
+# @description   dir or a test's mktemp dir), or whose own environ holds
+# @description   SPOOL_TEST=1 (the test sandbox), is a leaked test fixture, not a
+# @description   lane runner: its provenance starts with test-fixture:, its report
+# @description   line and JSON say kind=test-fixture, and the note counts it apart
+# @description   from the runners, so nobody sends a lane after it (one box, 2026-12-18:
+# @description   the 5 orphans of retired c-584 were test fixtures).
 # @param ORPHAN_PROC_DIR (optional) - procfs root, default /proc
 # @param ORPHAN_ACTIVE_REGISTRY (optional) - default $SPOOL_ROOT/registry.tsv
 # @param ORPHAN_RETIRED_REGISTRY (optional) - default $SPOOL_ROOT/registry.retired.tsv
@@ -95,6 +106,7 @@
 # @param ORPHAN_PROCESS_SEND_TIMEOUT (optional) - default 20
 # @param ORPHAN_PROCESS_ALERT_TO / _FROM / _TASK (optional) - alert routing
 # @param DRY_RUN (optional) - 1 (default) plans the alert (and the kill); 0 sends it (and kills with ORPHAN_PROCESS_KILL=1)
+# @param ORPHAN_TEST_TMUX_SOCKS (optional) - space list of globs for a test tmux socket, default "*/ppf.*/*tmux.sock */tmp.*/tmux.sock"
 # @example cd csi-spl-utl && ./run -a do_fleet_orphan_process_reap
 # @example cd csi-spl-utl && ./run -a do_orphan_process_reap
 # @example DRY_RUN=0 cd csi-spl-utl && ./run -a do_fleet_orphan_process_reap
@@ -298,6 +310,38 @@ orphan_process_clear() {
   return 0
 }
 
+# orphan_process_test_fixture <proc dir> <pid>: true, printing the evidence
+# (tmux:<socket> or SPOOL_TEST=1), when the pid is a leaked TEST fixture
+# (SPL-8466): it or a parent (up to 64 steps) is a tmux server whose `-S`
+# socket matches ORPHAN_TEST_TMUX_SOCKS, or its own environ holds SPOOL_TEST=1.
+orphan_process_test_fixture() {
+  local proc_dir="$1" cur="$2" steps=0 comm cmd sock g stat_content _st ppid
+  local -a globs
+  read -ra globs <<<"${ORPHAN_TEST_TMUX_SOCKS:-*/ppf.*/*tmux.sock */tmp.*/tmux.sock}"
+  while [[ "$cur" =~ ^[0-9]+$ ]] && ((cur > 1 && steps < 64)); do
+    steps=$((steps + 1))
+    comm=""
+    [[ -r "$proc_dir/$cur/comm" ]] && comm="$(<"$proc_dir/$cur/comm")" 2>/dev/null
+    if [[ "$comm" == tmux* && -r "$proc_dir/$cur/cmdline" ]]; then
+      cmd="$(tr '\0' ' ' <"$proc_dir/$cur/cmdline" 2>/dev/null)"
+      if [[ "$cmd" =~ (^|[[:space:]])-S[[:space:]]+([^[:space:]]+) ]]; then
+        sock="${BASH_REMATCH[2]}"
+        for g in "${globs[@]}"; do
+          # shellcheck disable=SC2053  # g is a glob on purpose
+          [[ "$sock" == $g ]] && { printf 'tmux:%s' "$sock"; return 0; }
+        done
+      fi
+    fi
+    [[ -r "$proc_dir/$cur/stat" ]] || break
+    stat_content="$(<"$proc_dir/$cur/stat")" 2>/dev/null || break
+    read -r _st ppid _ <<<"${stat_content##*)}"
+    [[ "$ppid" != "$cur" ]] || break
+    cur="$ppid"
+  done
+  grep -qszx 'SPOOL_TEST=1' "$proc_dir/$2/environ" 2>/dev/null || return 1
+  printf 'SPOOL_TEST=1'
+}
+
 orphan_process_alert() {
   local orphan_count="$1" orphan_summary="$2" dry="$3"
   local stamp prev_count=0 prev_time=0 now box body from
@@ -321,7 +365,10 @@ orphan_process_alert() {
     return 0
   fi
 
-  body="orphan-process ADVISORY on $box: $orphan_count orphaned runner process(es) detected: $orphan_summary. ${ORPHAN_PROCESS_KILL_NOTE:-Advisory only (no ORPHAN_PROCESS_KILL=1): termination left to lane lifecycle and harness exit traps.}"
+  # Leaked test fixtures are counted apart: not a lane's work (SPL-8466)
+  local fx="${orphan_fixture_n:-0}" what="$orphan_count orphaned runner process(es) detected"
+  ((fx > 0)) && what="$((orphan_count - fx)) orphaned runner process(es) and $fx leaked test-fixture process(es) detected (test-fixture: a test's private tmux server or its SPOOL_TEST=1 processes, not a lane runner; no lane to send, stop each by its own tmux server)"
+  body="orphan-process ADVISORY on $box: $what: $orphan_summary. ${ORPHAN_PROCESS_KILL_NOTE:-Advisory only (no ORPHAN_PROCESS_KILL=1): termination left to lane lifecycle and harness exit traps.}"
 
   if [[ "$dry" != 0 ]]; then
     do_log "INFO PLAN note to $to on task $task: $body"
@@ -666,6 +713,11 @@ orphan_process_filter() {
     orphan_cmdline["$cand_pid"]="${p_cmdline:0:80}"
     orphan_ppid["$cand_pid"]="$p_ppid"
     orphan_prov["$cand_pid"]="${candidate_provenance[$cand_pid]}"
+    local fx_why
+    if fx_why="$(orphan_process_test_fixture "$proc_dir" "$cand_pid")"; then
+      orphan_prov["$cand_pid"]="test-fixture:$fx_why,${orphan_prov[$cand_pid]}"
+      orphan_fixture_n=$((orphan_fixture_n + 1))
+    fi
   done
 }
 
@@ -728,14 +780,15 @@ orphan_process_kill() {
 # --json: print the orphans as one JSON array (reads orphan_pids and the maps)
 orphan_process_json() {
   local -a json_items=()
-  local opid e_agent e_comm e_prov e_cwd e_cmd
+  local opid e_agent e_comm e_prov e_cwd e_cmd e_kind
   for opid in "${orphan_pids[@]}"; do
     e_agent="$(orphan_process_json_escape "${candidate_agent[$opid]:-}")"
     e_comm="$(orphan_process_json_escape "${orphan_comm[$opid]}")"
     e_prov="$(orphan_process_json_escape "${orphan_prov[$opid]}")"
     e_cwd="$(orphan_process_json_escape "${candidate_cwd[$opid]:-}")"
     e_cmd="$(orphan_process_json_escape "${orphan_cmdline[$opid]}")"
-    json_items+=("{\"pid\":$opid,\"ppid\":${orphan_ppid[$opid]},\"agent_id\":\"$e_agent\",\"comm\":\"$e_comm\",\"provenance\":\"$e_prov\",\"cwd\":\"$e_cwd\",\"cmdline\":\"$e_cmd\"}")
+    e_kind=runner; [[ "${orphan_prov[$opid]}" == test-fixture:* ]] && e_kind=test-fixture
+    json_items+=("{\"pid\":$opid,\"ppid\":${orphan_ppid[$opid]},\"kind\":\"$e_kind\",\"agent_id\":\"$e_agent\",\"comm\":\"$e_comm\",\"provenance\":\"$e_prov\",\"cwd\":\"$e_cwd\",\"cmdline\":\"$e_cmd\"}")
   done
   printf '[%s]\n' "$(IFS=,; echo "${json_items[*]}")"
 }
@@ -743,9 +796,10 @@ orphan_process_json() {
 # Report detected orphans
 orphan_process_report() {
   local orphan_count="$1" scanned_pids="$2" ms="$3"
-  local opid
+  local opid kind
   for opid in "${orphan_pids[@]}"; do
-    do_log "WARN orphan pid=$opid ppid=${orphan_ppid[$opid]} agent=${candidate_agent[$opid]:--} comm=${orphan_comm[$opid]} provenance=${orphan_prov[$opid]} cwd=${candidate_cwd[$opid]:--} cmdline=${orphan_cmdline[$opid]}"
+    kind=runner; [[ "${orphan_prov[$opid]}" == test-fixture:* ]] && kind=test-fixture
+    do_log "WARN orphan pid=$opid ppid=${orphan_ppid[$opid]} kind=$kind agent=${candidate_agent[$opid]:--} comm=${orphan_comm[$opid]} provenance=${orphan_prov[$opid]} cwd=${candidate_cwd[$opid]:--} cmdline=${orphan_cmdline[$opid]}"
   done
 
   do_log "WARN orphan-process ADVISORY: $orphan_count orphan process(es) detected (scanned $scanned_pids pids in ${ms} ms)"
@@ -817,6 +871,7 @@ do_fleet_orphan_process_reap() {
   local dry="${DRY_RUN:-1}"
   local t0 ms scanned_pids=0
   local json_mode=0
+  local orphan_fixture_n=0  # leaked test fixtures among the orphans (step 4, SPL-8466)
 
   for arg in "$@"; do
     case "$arg" in

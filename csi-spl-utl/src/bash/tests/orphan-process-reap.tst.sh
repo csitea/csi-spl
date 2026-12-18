@@ -56,6 +56,10 @@
 #      by a live seat, by both a retired and a live id, by an unknown id, a
 #      live seat's environ in a retired clone, and a reused id's new process
 #      are not
+#  48-50. Test fixtures (SPL-8466): an orphan under a tmux server on a test
+#      socket (/tmp/ppf.*/.../tmux.sock), or with SPOOL_TEST=1 in its environ,
+#      is tagged kind=test-fixture and counted apart in the note; one under
+#      the box's own tmux socket stays a runner
 #  37-39. Opt-in kill (SPL-7680): ORPHAN_PROCESS_KILL=1 lists under DRY_RUN=1,
 #      signals by pid under DRY_RUN=0 only when the start time still matches,
 #      never without the flag, and refuses the real kill on a fixture procfs;
@@ -893,6 +897,51 @@ if ((rc == 0 && rc2 == 1)) && [[ "$out" == *"orphan-process OK: 0 orphan process
 else
   fail "42. W3 id tokens (rc=$rc rc2=$rc2 out=$out out2=$out2)"
 fi
+
+# ---- 48-50. Leaked test fixtures are tagged, not lane runners (SPL-8466) -----
+# One box, 2026-12-18: the 5 "orphans" of retired c-584 were a test's -bash and
+# notice-strip panes under its private tmux server /tmp/ppf.*/tmux.sock.
+FX_SOCK="$T/ppf.Khx4MX/tmp.Ab12Cd/tmux.sock"  # the gate's /tmp/ppf.* layout, under this run's dir
+clear_procs; rm -f "$STAMP" "$SENT"
+plant_proc 1601 "tmux: server" "tmux -S $FX_SOCK -f /dev/null new-session -d -s t -n home" "" "" 1
+plant_proc 1602 "bash" "-bash" "" "/opt/csi/csi-spl-wt/c-004/csi-spl-orc" 1601
+plant_proc 1603 "tail" "tail -F notices.log" "c-004" "/tmp/scratch" 1602
+out=$(run_check 0 2>&1); rc=$?
+js=$(run_check 1 --json 2>/dev/null)
+if ((rc == 1)) && [[ "$out" == *"orphan pid=1602 ppid=1601 kind=test-fixture"*"provenance=test-fixture:tmux:$FX_SOCK,retired-worktree"* ]] \
+   && [[ "$out" == *"orphan pid=1603 ppid=1602 kind=test-fixture"* && "$out" != *"orphan pid=1601"* ]] \
+   && grep -q "0 orphaned runner process(es) and 2 leaked test-fixture process(es) detected" "$SENT" \
+   && [[ "$(jq -r '[.[].kind] | unique | join(",")' <<<"$js")" == test-fixture ]]; then
+  pass "48. Panes of a test tmux server (/tmp/ppf.*/tmux.sock): kind=test-fixture, counted apart in the note and the JSON"
+else
+  fail "48. test tmux fixture (rc=$rc out=$out sent=$(cat "$SENT") json=$js)"
+fi
+
+# 49: a `sleep 600` reparented to 1 once its test server died, SPOOL_TEST=1
+clear_procs; rm -f "$STAMP" "$SENT"
+plant_proc 1701 "sleep" "sleep 600" "c-004" "/tmp/scratch" 1
+printf 'AGENT_ID=c-004\0SPOOL_TEST=1\0SPOOL_ROOT=/tmp/tmp.Zz/spool\0' >"$PROC/1701/environ"
+out=$(run_check 1 2>&1); rc=$?
+if ((rc == 1)) && [[ "$out" == *"orphan pid=1701 ppid=1 kind=test-fixture"*"provenance=test-fixture:SPOOL_TEST=1,retired-agent:c-004"* ]]; then
+  pass "49. An orphan whose environ holds SPOOL_TEST=1: kind=test-fixture"
+else
+  fail "49. SPOOL_TEST=1 fixture (rc=$rc out=$out)"
+fi
+
+# 50: control - the same pane under the box's own tmux socket stays a runner,
+# and the note keeps its runner-only text
+clear_procs; rm -f "$STAMP" "$SENT"
+plant_proc 1801 "tmux: server" "tmux -S /tmp/tmux-1000/default new-session -d" "" "" 1
+plant_proc 1802 "bash" "-bash" "" "/opt/csi/csi-spl-wt/c-004/csi-spl-orc" 1801
+printf 'AGENT_ID=c-004\0SPOOL_TEST=0\0' >"$PROC/1802/environ"
+out=$(run_check 0 2>&1); rc=$?
+if ((rc == 1)) && [[ "$out" == *"orphan pid=1802 ppid=1801 kind=runner"* && "$out" != *"test-fixture"* ]] \
+   && grep -q "1 orphaned runner process(es) detected: pid 1802" "$SENT"; then
+  pass "50. Control: a pane under the box's tmux socket stays a runner"
+else
+  fail "50. runner control (rc=$rc out=$out sent=$(cat "$SENT"))"
+fi
+rm -f "$STAMP" "$SENT"
 
 # ---- 43. W4: a root or unknown-uid process is never signalled ----------------
 clear_procs

@@ -534,7 +534,7 @@ never worked around.
 
 - **Backing up untracked tests:** Read the copy's result before reporting the backup. A mode 711 file owned by another user needs a different copy (`sudo` and a `cmp` check).
 
-- **Exit gate ACCEPTED:** An `ACCEPTED` line must come from a role seat or the spawner. An editor's line is refused, and a seat on the other box needs its own line from the spawner. Exception (SPL-8241): a read-only `PASS` R7 review lane whose reviewed sha has already landed on `origin/master` (or whose `review/` branch was deleted on `origin` and `Issue:` is `done`, with no newer `REJECT` / `SEND-BACK`) passes `--gate` without waiting for `ACCEPTED`.
+- **Exit gate ACCEPTED:** An `ACCEPTED` line must come from a role seat or the spawner. An editor's line is refused, and a seat on the other box needs its own line from the spawner. Exception (SPL-8241): a read-only `PASS` R7 review lane whose reviewed sha has already landed on `origin/master` (or whose `review/` branch was deleted on `origin` and `Issue:` is `done`, with no newer `REJECT` / `SEND-BACK`) passes `--gate` without waiting for `ACCEPTED`. So does a review seat whose brief has a line that starts with `ACCEPTED IN ADVANCE` (owner order, SPL-8240), once its own `review: <id>[@<box>] <vendor> PASS|FAIL <40-hex sha>` line is in its outbox, sent to another agent, with no newer `REJECT` / `SEND-BACK`; the holder sends such a seat no ACCEPTED. A coding lane still needs one.
 
 - **Pre-push override:** Only the owner can set `SPL_PREPUSH_OVERRIDE`. A permission denied on the hook's log is not a failing test.
 

@@ -35,6 +35,13 @@ itself with exit clean, "in the loop". For an agy lane the loop is this:
    When cloning a throwaway copy for a read-only review, pass
    `--reference <main checkout>` to `git clone` so objects are shared locally
    instead of fetched over HTTPS.
+6. ACCEPTED IN ADVANCE review seats (SPL-8241, owner order SPL-8240): if
+   your brief has a line that starts with `ACCEPTED IN ADVANCE`, the seat is
+   used once. Send your one verdict line
+   (`review: <your id>[@<box>] <vendor> PASS|FAIL <40-hex sha>`) to the
+   dispatch holder, then run `/exit-clean`; the gate passes on that sent line
+   (no newer `REJECT` / `SEND-BACK`), PASS or FAIL. A coding lane whose
+   brief only quotes those words still waits for a real `ACCEPTED`.
 
 Why: a-884 retired itself before its work was accepted (2026-10-10). The
 dispatcher's send-back was then refused ("retired on this machine less than

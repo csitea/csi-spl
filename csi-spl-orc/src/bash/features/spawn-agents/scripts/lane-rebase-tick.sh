@@ -46,7 +46,9 @@
 #        move); else one SKIP or PERM line and nothing written. A replay
 #        that failed (CONFLICT, PERM, an ignored file in the way) is not run
 #        again for the same HEAD, trunk and upstream: the next ticks repeat
-#        its line, marked remembered (state <ID>/lifetime/rebase-failed). A commit
+#        its line, marked remembered (state <ID>/lifetime/rebase-failed);
+#        a PERM of the agent's last read is not a failed replay and is not
+#        remembered (move_lane rc 5, SPL-8475). A commit
 #        made on the branch between that check and the move is put back on
 #        it (the move's own entry in HEAD's reflog names the commit it moved
 #        from). No step ever aborts or resets a change in the lane's folder.
@@ -395,7 +397,8 @@ moved_from() {
 
 # move_lane ID RUNDIR OLD REF NEW BEHIND: the folder from OLD to NEW by `git
 # reset --keep`, only when it is fully clean, nothing ignored is in the way
-# and the owner may write it; rc 0 moved, 2 skipped, 4 PERM.
+# and the owner may write it; rc 0 moved, 2 skipped, 4 PERM, 5 PERM of the
+# last read of its agent (alive() rc 2: not a failed replay, never remembered).
 move_lane() {
   local id="$1" d="$2" old="$3" ref="$4" new="$5" x why err from nonce="lane-rebase-tick-$$-$now-$1"
   local k=(as_owner "$d" env LC_ALL=C GIT_REFLOG_ACTION="$nonce" git -C "$d" -c core.logAllRefUpdates=always -c core.hooksPath=/dev/null)
@@ -409,7 +412,7 @@ move_lane() {
   # directory; nothing may be uncommitted
   x=0; why="$(alive "$id" "$d")" || x=$?
   [ "$x" != 0 ] || { echo "SKIP $id its agent is alive again (not moved, nothing written)"; return 2; }
-  [ "$x" != 2 ] || { echo "PERM $id $why (its agent may be alive: not moved, nothing written)"; return 4; }
+  [ "$x" != 2 ] || { echo "PERM $id $why (its agent may be alive: not moved, nothing written)"; return 5; }
   if why="$(tree_busy_why "$d")"; then echo "SKIP $id $why, started while the tick ran (not moved, nothing written)"; return 2; fi
   if [ -n "$(git -C "$d" status --porcelain --untracked-files=all 2>/dev/null)" ] || ! git -C "$d" diff --cached --quiet HEAD -- 2>/dev/null; then
     echo "SKIP $id its folder changed while the tick ran (not moved, nothing written)"; return 2
@@ -580,7 +583,8 @@ rebase_lane() {
     line="$(move_lane "$id" "$d" "$old" "$ref" "$new" "$3")" || rc=$?
     echo "$line"
     case "$rc" in
-      4) [[ "$line" == *"its processes could not be read"* ]] || remember "$id" "$key" 4 move "$line" ;;
+      5) rc=4 ;;
+      4) remember "$id" "$key" 4 move "$line" ;;
       2) [[ "$line" != "SKIP $id an ignored file is in the way"* ]] || remember "$id" "$key" 2 move "$line" ;;
     esac
     return "$rc"

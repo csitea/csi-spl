@@ -13,7 +13,7 @@
 # @description pieces are spl-rotate-lib.func.sh (CLE-77939).
 # @description   GATE     switch, lease.conf, this
 # @description            machine holds the dispatch lease (FR-044; a standby box only replaces a
-# @description            seat whose vendor is out, watchdog S2 limit/auth: SPL-1777), boot grace, the last rotation and
+# @description            seat whose vendor is out, watchdog S2 limit/auth/login: SPL-1777, SPL-8390), boot grace, the last rotation and
 # @description            the master at least ROTATE_DISPATCH_MIN_AGE old, no orch
 # @description            rotation in flight (FR-051), not stalled (FR-022), the failover
 # @description            able to take the lease (SPL-1890: no fresh watchdog HIT, no stall),
@@ -74,6 +74,8 @@
 # @param   rotation (spl_rotate_role_vendor; agy here only, never the orch,
 # @param   SPL-3395); a grok or agy with no CLI, auth or quota, or that the
 # @param   lease would not count, = claude, logged; empty (default) = claude
+# @param ROTATE_DISP_LOGIN_GRACE (optional) - s a seat sits on a login screen (S2 kind=login) before the standby swap counts it out, default WD_LOGIN_HEAL_GRACE (900); a watchdog ask for a human counts at once
+# @param ROTATE_DISP_LOGIN_FRESH (optional) - s an S2 kind=login verdict holds for the standby swap, default 604800 (a login does not heal by waiting)
 # @param ROTATE_* (optional) - every other knob and switch of spl_rotate_conf (env > rotate.conf > default)
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -336,27 +338,81 @@ spl_disp_standby_swap() {
   return "$rc"
 }
 
-# spl_disp_seat_out ID PID: "S2 kind=<limit|auth> <age>s ago: <evidence>"
+# spl_disp_seat_out ID PID: "S2 kind=<limit|auth|login> <age>s ago: <evidence>"
 # when ID's newest watchdog verdict (any instance, ctx*/<id>/out.s2) is S2
-# kind=limit or kind=auth, within lane-mix's windows (LANE_MIX_LIMIT_FRESH,
-# LANE_MIX_AUTH_FRESH) and newer than PID (a verdict on an earlier process
-# says nothing of this one); nothing otherwise. A file read: one lane-mix
-# call took 72 s (measured 2026-10-14 on sat), too slow for the heal cron.
+# kind=limit, kind=auth or kind=login, within its window (LANE_MIX_LIMIT_FRESH,
+# LANE_MIX_AUTH_FRESH, ROTATE_DISP_LOGIN_FRESH) and newer than PID (a verdict
+# on an earlier process says nothing of this one); nothing otherwise. A login
+# does not heal by waiting, unlike a limit: its verdict holds as long as an
+# auth one, until the seat writes a clean one. It counts only once
+# login-check could not restore the seat (spl_disp_login_stuck, SPL-8390:
+# a standby box 2026-12-18, c-002 and c-003 on /login for ~5 h, never swapped). A file
+# read: one lane-mix call took 72 s (measured 2026-10-14 on sat), too slow
+# for the heal cron.
 spl_disp_seat_out() {
-  local wd="${LANE_MIX_WD_DIR:-$SPOOL_ROOT/dispatch/wd}" f t best=-1 bestf="" now age hit k fresh
+  local wd="${LANE_MIX_WD_DIR:-$SPOOL_ROOT/dispatch/wd}" f t best=-1 bestf="" now age hit k fresh ep=""
   for f in "$wd"/ctx*/"$1"/out.s2; do
     t="$(stat -c %Y "$f" 2>/dev/null)" || continue
     if (( t > best )); then best="$t" bestf="$f"; fi
   done
   [[ -n "$bestf" ]] || return 0
-  hit="$(grep -m1 -E '^HIT S2 kind=(limit|auth)( |$)' "$bestf" 2>/dev/null || true)"
+  hit="$(grep -m1 -E '^HIT S2 kind=(limit|auth|login)( |$)' "$bestf" 2>/dev/null || true)"
   [[ -n "$hit" ]] || return 0
   k="${hit#HIT S2 kind=}"; k="${k%% *}"
-  fresh="${LANE_MIX_AUTH_FRESH:-604800}"
-  [[ "$k" == limit ]] && fresh="${LANE_MIX_LIMIT_FRESH:-21600}"
+  case "$k" in
+    limit) fresh="${LANE_MIX_LIMIT_FRESH:-21600}" ;;
+    login) fresh="${ROTATE_DISP_LOGIN_FRESH:-604800}" ;;
+    *) fresh="${LANE_MIX_AUTH_FRESH:-604800}" ;;
+  esac
   now="$(date +%s)"; age="$(spl_rotate_age "$2")"; age="${age:-0}"
   (( now - best <= fresh && now - best <= age )) || return 0
-  echo "S2 kind=$k $(( now - best ))s ago: ${hit#HIT S2 kind=$k }"
+  if [[ "$k" == login ]]; then ep="$(spl_disp_login_stuck "${WD_STATE_DIR:-$wd}" "$1" "$now")" || return 0; fi
+  echo "S2 kind=$k $(( now - best ))s ago${ep:+, $ep}: ${hit#HIT S2 kind=$k }"
+}
+
+# spl_disp_login_stuck WD ID NOW: why ID's login screen is past what
+# login-check heals by itself, and 0; non-zero while it still may. Read from
+# the watchdog's own episode files (<WD>/<id>.ep.S2.*, gone once S2 stops
+# hitting): .dm = it asked a human to /login (spl_wd_login_human); else the
+# episode began (.lc_since, .lc) ROTATE_DISP_LOGIN_GRACE s ago or more
+# (default WD_LOGIN_HEAL_GRACE, 900). No episode file = not yet.
+spl_disp_login_stuck() {
+  local d="$1" id="$2" now="$3" grace="${ROTATE_DISP_LOGIN_GRACE:-${WD_LOGIN_HEAL_GRACE:-900}}" f t="" since=""
+  if [[ -e "$d/$id.ep.S2.dm" ]]; then
+    read -r t _ < "$d/$id.ep.S2.dm" 2>/dev/null || true
+    [[ "$t" =~ ^[0-9]+$ ]] && t=" $(( now - t ))s ago" || t=""
+    echo "the watchdog asked a human to /login$t"; return 0
+  fi
+  for f in "$d/$id.ep.S2.lc_since" "$d/$id.ep.S2.lc"; do
+    t=""; read -r t _ < "$f" 2>/dev/null || true
+    [[ "$t" =~ ^[0-9]+$ ]] || continue
+    if [[ -z "$since" ]] || (( t < since )); then since="$t"; fi
+  done
+  [[ -n "$since" ]] || return 1
+  (( now - since >= grace )) || return 1
+  echo "on the login screen $(( now - since ))s (>= ${grace}s), login-check did not restore it"
+}
+
+# spl_disp_standby_vendor ID -> ROTATE_KIND, ROTATE_VENDOR_WHY: the guard
+# (spl_disp_vendor), then a claude pick while claude cannot act on this box
+# (spl_rotate_claude_out: a limit, a dead key, a login) goes to the grok
+# standby when grok can act (spl_rotate_grok_why), SPL-8390. A same-vendor
+# successor never helps: it starts under the same OS user and the same
+# ~/.claude login, so it opens on the same screen. ROTATE_ROLE_VENDOR set
+# (it decided already, SPL-1869), ROTATE_GROK_STANDBY=0 or a seat on the
+# second login (ROTATE_CLAUDE_CONFIG_DIR) keep the guard's pick.
+spl_disp_standby_vendor() {
+  local cwhy gwhy
+  spl_disp_vendor "$1"
+  [[ "$ROTATE_KIND" == claude && -z "${ROTATE_ROLE_VENDOR:-}" && -z "${ROTATE_CLAUDE_CONFIG_DIR:-}" &&
+    "${ROTATE_GROK_STANDBY:-1}" == 1 ]] || return 0
+  cwhy="$(spl_rotate_claude_out)"
+  [[ -n "$cwhy" ]] || return 0
+  gwhy="$(spl_rotate_grok_why)"
+  if [[ -n "$gwhy" ]]; then
+    ROTATE_VENDOR_WHY="$ROTATE_VENDOR_WHY; claude cannot act ($cwhy), but the grok standby cannot either ($gwhy)"; return 0
+  fi
+  ROTATE_KIND=grok ROTATE_VENDOR_WHY="$ROTATE_VENDOR_WHY; but claude cannot act ($cwhy): the grok standby"
 }
 
 # The vendor an id's letter names (a legacy CLE- id is claude).
@@ -380,7 +436,7 @@ spl_disp_standby_one() {
   was="$(spl_disp_seat_vendor "$id")"
   if [[ "${6:-0}" != 1 ]]; then
     ROTATE_VENDOR_AT="$(date +%s)"
-    spl_disp_vendor "$id"
+    spl_disp_standby_vendor "$id"
   fi
   if [[ "$ROTATE_KIND" == "$was" ]]; then
     spl_disp_standby_say "$rid" "$id ($was) is out ($why), but its successor would be $was too ($ROTATE_VENDOR_WHY): no replacement"
@@ -461,7 +517,9 @@ spl_disp_standby_refresh_one() {
   local rid="$1" role="$2" id="$3" pid="$4" pane="$5" age="$6" rc=0 was rec
   was="$(spl_disp_seat_vendor "$id")"
   ROTATE_VENDOR_AT="$(date +%s)"
-  spl_disp_vendor "$id"
+  # a seat the swap moved off claude (SPL-8390) stays off it while claude
+  # cannot act; a claude seat that can work is refreshed as itself
+  if [[ "$was" == claude ]]; then spl_disp_vendor "$id"; else spl_disp_standby_vendor "$id"; fi
   if [[ "$ROTATE_KIND" != "$was" ]]; then
     spl_disp_standby_one "$rid" "$role" "$id" "$pid" "due at ${age}s, and the guard gives $ROTATE_KIND, not $was ($ROTATE_VENDOR_WHY)" 1
     return $?

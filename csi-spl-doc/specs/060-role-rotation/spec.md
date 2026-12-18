@@ -459,9 +459,10 @@ is never rewritten to swap `LEASE_MASTER` and `LEASE_FAILOVER`:
   rotated at its next slot, if it is old enough.
   The vendor swap (SPL-1777): on a standby machine, the dispatch rotation and its
   heal cron replace a dispatch seat whose vendor is out. That means the seat's
-  newest watchdog verdict is `S2 kind=limit` or `kind=auth`, and the verdict is
-  newer than the seat's process. The replacement is the guard's vendor
-  (`spl_rotate_role_vendor`). It goes through the rotation's own QUIESCE ..
+  newest watchdog verdict is `S2 kind=limit`, `kind=auth` or `kind=login`
+  (C7), and the verdict is newer than the seat's process. The replacement is
+  the guard's vendor (`spl_rotate_role_vendor`; a claude pick while claude
+  cannot act goes to the grok standby, C7). It goes through the rotation's own QUIESCE ..
   CLOSE and seat switch, with no hold, release or lease note: a standby machine
   never writes the lease file. A healthy seat is left to FR-046.
   If the guard picks the same dead vendor, nothing is replaced and the log says
@@ -1016,6 +1017,35 @@ after a switch.
   newer clean verdict whose seat is not idle or unproven since the hit
   (heartbeat `progress_ts > hit` when `ctx*/<id>/heartbeat` exists). Tests:
   `orch-rotate.tst.sh` section 20, `dispatch-rotate.tst.sh` section 19.
+- **C7 a login screen is out, and its swap goes to another vendor**
+  (`spl_disp_seat_out`, `spl_disp_login_stuck`, `spl_disp_standby_vendor`,
+  dispatch-rotate; SPL-8390). A standby box, 2026-12-18: c-002 and c-003 sat on
+  `Login expired` for about 5 h (watchdog asks 7ab00684, 7e69c1b6), and the
+  standby swap never judged them out: it read only `kind=limit|auth`.
+  - `S2 kind=login` is out with its own window, `ROTATE_DISP_LOGIN_FRESH`
+    (default 604800 s, as long as a dead key: a login does not heal by
+    waiting, unlike a limit; a newer clean verdict of the seat ends it).
+  - It counts only once login-check could not restore the seat, read from
+    the watchdog's own episode files `<wd>/<id>.ep.S2.*`: `.dm` (the
+    watchdog asked a human to /login) at once, else an episode
+    (`.lc_since`, `.lc`) at least `ROTATE_DISP_LOGIN_GRACE` s old (default
+    `WD_LOGIN_HEAL_GRACE`, 900). No episode file = not yet.
+  - Does a swap help? Not to claude: the successor starts under the same OS
+    user and the same `~/.claude` login, so it opens on the same screen.
+    With no `ROTATE_ROLE_VENDOR` (the box default) the guard said
+    `dispatch seats: claude`, and the swap ended `no replacement`. Now
+    `spl_disp_standby_vendor` sends a claude pick while claude cannot act
+    (`spl_rotate_claude_out`, C6) to the grok standby when grok can act
+    (`spl_rotate_grok_why`); else nothing is replaced and both reasons are
+    logged. The same applies to a claude seat out on a limit or a dead key.
+    `ROTATE_ROLE_VENDOR` set, `ROTATE_GROK_STANDBY=0` and a seat on the
+    second login (`ROTATE_CLAUDE_CONFIG_DIR`) keep the guard's pick. A
+    second-login (claude2) standby is not picked here.
+  - The swapped-in grok seat's 30-min refresh (FR-046) asks the same pick,
+    so it is refreshed as grok while claude cannot act, and handed back to
+    claude by the first refresh after claude can act. A claude seat that
+    is due is refreshed as itself.
+  - Test: `dispatch-rotate.tst.sh` sections 19 and 29 (SPL-8390 cases).
 
 Open, not built here (each n=1..2): #5 and #7, claude judged able while its
 login is on a limit. The watchdog's `<id>.limit` reset epoch is no guard: on
@@ -1041,5 +1071,6 @@ seconds as SPAWN.
 | 1.7 | 2026-12-11 | FR-064 (SPL-7718, R7 a-992 W2): a fresh claude restore (sid `-`) with extra flags puts `--` before its kick; "a restore needs none" held only with `--resume` |
 | 1.8 | 2026-12-14 | FR-065 (SPL-7886): one test for a signed-in agy, the unified and the legacy form; four readers knew only the legacy token file, so a box signed in with agy 1.5.30 got no agy lane |
 | 1.9 | 2026-12-18 | SPL-8378 (C6): `spl_rotate_claude_out` and `spl_rotate_limit_since` match `S2 kind=login`; active/live Claude hits are not masked by an idle seat's clean `out.s2` |
+| 1.10 | 2026-12-18 | SPL-8390 (C7, FR-044): the standby swap counts `S2 kind=login` out once login-check could not restore the seat, and a claude seat out goes to the grok standby, not to claude on the same login |
 
 <!-- last-edit: 2026-10-02T04:40:00Z — CLE-77941 -->

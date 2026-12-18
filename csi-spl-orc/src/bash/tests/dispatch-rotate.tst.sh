@@ -99,6 +99,12 @@
 #      than the seat's process, or a healthy seat = GATE SKIP standby
 #      SPL-1869: claude seats under ROTATE_ROLE_VENDOR=claude, one on its
 #      limit = the grok standby; control: ROTATE_GROK_STANDBY=0 = no swap
+#      SPL-8390: a claude seat on "Login expired" (S2 kind=login) past
+#      login-check's grace, or one the watchdog asked a human for, with no
+#      ROTATE_ROLE_VENDOR = the grok standby (a claude successor opens on the
+#      same login); controls: a young episode or none = no swap; grok unable =
+#      no replacement, both reasons named; the grok seat's 30-min refresh
+#      keeps grok while claude cannot act
 #  20. SPL-1837: a run inside the master or the failover pane re-runs itself
 #      detached (setsid), both locks let go first, no hold; a detached run
 #      still inside refuses (no loop); control: a run outside rotates
@@ -1158,6 +1164,49 @@ act DRY_RUN=0 "${V8378[@]}" ROTATE_CMD=heal ROTATE_HEAL_CONFIRM=0 >"$T/o" 2>&1; 
   pass "19. SPL-8378 control: c-217 itself clears -> a-003 -> c-003 handback completes" ||
   fail "19. SPL-8378 control rc=$rc: $(cat "$T/o") $(cat "$T/spawn.log" 2>/dev/null)"
 rm -rf "$S"/[acgmq]-00[23] "$D/briefs/brief-dispatcher-"[acgmq]-00* "$D/wd" "$D/role-failover"
+# SPL-8390 (a standby box 2026-12-18: c-002 / c-003 on "Login expired" ~5 h, watchdog
+# asks 7ab00684, 7e69c1b6, never swapped): no ROTATE_ROLE_VENDOR (the box
+# default), c-002 on S2 kind=login; its episode (<wd>/c-002.ep.S2.lc) began
+# ARG s ago; grok able (lane-mix picks it)
+sbl() {
+  sbc
+  echo "HIT S2 kind=login pane: Login expired · Please run /login" >"$D/wd/ctx.1/c-002/out.s2"
+  [[ -z "$1" ]] || echo "$(( $(date +%s) - $1 ))" >"$D/wd/c-002.ep.S2.lc"
+}
+V8390=("${V18[@]}" ROTATE_ROLE_VENDOR= ROTATE_CLAUDE_BIN="$T/bin/claude-cli")
+sbl 3600; act "${V8390[@]}" >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 && ! -e "$T/spawn.log" ]] && grep -qx 'LEASE_MASTER=c-002' "$D/lease.conf" && ! grep -q 'failover STANDBY' "$T/o" &&
+  grep -q -- "-master STANDBY PLAN c-002 (claude, pid 102) is out (S2 kind=login [0-9]*s ago, on the login screen 36[0-9][0-9]s (>= 900s), login-check did not restore it: pane: Login expired · Please run /login): the master seat goes to g-002 (grok: dispatch seats: claude; but claude cannot act (c-002 S2 kind=login 0m ago: pane: Login expired · Please run /login): the grok standby)" "$T/o" &&
+  pass "19. SPL-8390 c-002 on S2 kind=login for 1 h, no ROTATE_ROLE_VENDOR: the grok standby g-002 is planned, nothing moved" ||
+  fail "19. SPL-8390 plan rc=$rc: $(cat "$T/o")"
+sbl 3600; act DRY_RUN=0 "${V8390[@]}" ROTATE_CMD=heal ROTATE_HEAL_CONFIRM=0 >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 ]] && grep -q "^spawn grok g-002 " "$T/spawn.log" && ! grep -q "^spawn claude " "$T/spawn.log" &&
+  grep -qx 'LEASE_MASTER=g-002' "$D/lease.conf" && grep -qx 'LEASE_FAILOVER=c-003' "$D/lease.conf" &&
+  grep -q -- "-master DONE OK standby master seat: g-002 (grok, pid [0-9]*) replaces c-002" "$T/o" && ! grep -q ERRTRAP "$T/o" &&
+  pass "19. SPL-8390 the heal cron swaps c-002 (login) for grok g-002, c-003 untouched" ||
+  fail "19. SPL-8390 heal rc=$rc: $(cat "$T/o") $(cat "$T/spawn.log" 2>/dev/null)"
+sbl 60; echo "$(( $(date +%s) - 30 ))" >"$D/wd/c-002.ep.S2.dm"
+act "${V8390[@]}" >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 ]] && grep -q -- "-master STANDBY PLAN c-002 (claude, pid 102) is out (S2 kind=login [0-9]*s ago, the watchdog asked a human to /login [0-9]*s ago: .*the master seat goes to g-002 (grok:" "$T/o" &&
+  pass "19. SPL-8390 a young episode the watchdog already asked a human for (.ep.S2.dm): out at once, grok planned" ||
+  fail "19. SPL-8390 dm rc=$rc: $(cat "$T/o")"
+# controls: login-check may still restore it (episode 60 s old, or no episode
+# file): no swap; seats under ROTATE_DISPATCH_MIN_AGE, so GATE SKIP standby
+for ep in 60 ""; do
+  sbl "$ep"; act DRY_RUN=0 "${V8390[@]}" ROTATE_DISPATCH_MIN_AGE=99999 >"$T/o" 2>&1; rc=$?
+  [[ $rc -eq 0 && ! -e "$T/spawn.log" ]] && grep -qx 'LEASE_MASTER=c-002' "$D/lease.conf" && ! grep -q STANDBY "$T/o" &&
+    grep -q ' GATE SKIP standby (dispatch lease: c-002@sat)' "$T/o" &&
+    pass "19. SPL-8390 control: a login episode ${ep:-with no file} (< 900 s, no human asked): not out, no swap" ||
+    fail "19. SPL-8390 young '${ep}' rc=$rc: $(cat "$T/o")"
+done
+# control: grok cannot act either -> no replacement, both reasons named
+sbl 3600; printf 'grok      100%%        0%%     0%%     0 no   skip (no grok cli); share to claude\npick=claude reason=claude under\n' >"$T/mix.out"
+act DRY_RUN=0 "${V8390[@]}" >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 && ! -e "$T/spawn.log" ]] && grep -qx 'LEASE_MASTER=c-002' "$D/lease.conf" &&
+  grep -q -- "-master STANDBY SKIP c-002 (claude) is out (S2 kind=login .*), but its successor would be claude too (dispatch seats: claude; claude cannot act (c-002 S2 kind=login .*), but the grok standby cannot either (no grok cli)): no replacement" "$T/o" &&
+  pass "19. SPL-8390 control: grok cannot act either -> no replacement, both reasons in the log" ||
+  fail "19. SPL-8390 no grok rc=$rc: $(cat "$T/o")"
+rm -rf "$S"/[acgmq]-00[23] "$D/briefs/brief-dispatcher-"[acgmq]-00* "$D/wd"
 
 # --- 20. SPL-1837 (1): a run started INSIDE a dispatcher pane re-runs itself detached ------------
 cat >"$T/bin/setsid" <<'EOF'
@@ -1442,6 +1491,15 @@ act DRY_RUN=0 "${V18[@]}" ROTATE_ROLE_VENDOR=grok >"$T/o" 2>&1; rc=$?
   grep -q -- "-master DONE OK standby master seat refreshed: g-002 pid 102 -> " "$D/rotate.log" &&
   pass "29. control: the guard gives grok -> g-002 refreshed in place under its own id" || fail "29. same-vendor rc=$rc: $(cat "$T/o")"
 ! grep -q ERRTRAP "$T/o" "$T/ack.out" && pass "29. no stray failing command under the ERR trap" || fail "29. ERRTRAP: $(grep ERRTRAP "$T/o" "$T/ack.out")"
+# the swapped-in grok seat's 30-min refresh: the guard gives claude, claude
+# still on its login -> refreshed as grok g-002, no handback onto the login
+sbg; mkdir -p "$D/wd/ctx.1/c-217"; echo "HIT S2 kind=login pane: Login expired · Please run /login" >"$D/wd/ctx.1/c-217/out.s2"
+echo 'pick=grok reason=grok is the main' >"$T/mix.out"
+act DRY_RUN=0 "${V8390[@]}" >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 ]] && grep -q "^spawn grok g-002 " "$T/spawn.log" && ! grep -q '^spawn claude ' "$T/spawn.log" && grep -qx 'LEASE_MASTER=g-002' "$D/lease.conf" &&
+  grep -q -- "-master DONE OK standby master seat refreshed: g-002 pid 102 -> " "$D/rotate.log" &&
+  pass "29. SPL-8390 a grok standby seat due while claude is on its login: refreshed as grok, no handback onto the login" ||
+  fail "29. SPL-8390 refresh rc=$rc: $(cat "$T/o") $(cat "$T/spawn.log" 2>/dev/null)"
 rm -rf "$S"/[acgmq]-00[23] "$D/briefs/brief-dispatcher-"[acgmq]-00*
 
 # --- 30. SPL-5333: the lease comes back after ROTATE_PROMOTE_WAIT = RELEASE OK, not FAIL ---------

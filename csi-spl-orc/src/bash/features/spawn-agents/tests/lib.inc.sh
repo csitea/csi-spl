@@ -113,9 +113,26 @@ t_agy_stub() {  # [ID ...]
 }
 
 # A private tmux server whose first window is a placeholder that stays active.
+# SPL-8400: the server keeps none of the test's open files (fd 3 and up: a
+# gate's lock fd stayed held by a server that outlived its test), and its home
+# pane (fixtures/t-home-pane.sh) reaps the server once the test is gone
+# without its EXIT trap (a SIGKILL from the gate's timeout).
 t_tmux() {  # [ENV=VAL ...] — extra env for the server (panes inherit it)
-  env "$@" tmux -S "$SPOOL_TMUX_SOCKET" -f /dev/null new-session -d -s t -n home -x 200 -y 50 'sleep 600'
+  local home
+  printf -v home 'exec bash %q %q %q' "$T_HERE/fixtures/t-home-pane.sh" "$$" "$SPOOL_TMUX_SOCKET"
+  ( t_close_fds
+    exec env "$@" tmux -S "$SPOOL_TMUX_SOCKET" -f /dev/null new-session -d -s t -n home -x 200 -y 50 "$home" )
   tmux -S "$SPOOL_TMUX_SOCKET" set-option -g remain-on-exit on >/dev/null
+}
+# Close every fd above 2 of the calling (sub)shell, so what it execs next
+# inherits none of them.
+t_close_fds() {
+  local f n
+  for f in /proc/"$BASHPID"/fd/*; do
+    n="${f##*/}"
+    [[ "$n" =~ ^[0-9]+$ ]] && (( n > 2 )) && eval "exec $n>&-" 2>/dev/null
+  done
+  return 0
 }
 # A window named NAME running CMD; prints its pane id.
 t_window() {  # NAME CMD

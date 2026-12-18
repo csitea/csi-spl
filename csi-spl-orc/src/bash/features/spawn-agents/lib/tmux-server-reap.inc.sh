@@ -31,9 +31,11 @@ _tsr_tree() {
 # its server pid and its panes' process trees, then kill-server, then SIGTERM
 # to each of those pids and SIGKILL to the ones still alive after TMUX_REAP_GRACE_S
 # (default 2) seconds. Prints `tmux-reap: <socket> <n> pid(s)` per server it
-# found. Returns 0; a socket nothing answers on is skipped.
+# found. Returns 0; a socket nothing answers on is skipped. The caller's own
+# process is never signalled: a pane may reap its own server (the t_tmux home
+# pane of the spawn-agents tests does once its test is gone, SPL-8400).
 tmux_server_reap() {
-  local s p left t
+  local s p left t me="${BASHPID:-$$}"
   local -a pids
   for s in "$@"; do
     [ -S "$s" ] || continue
@@ -41,7 +43,7 @@ tmux_server_reap() {
     for p in $(tmux -S "$s" display-message -p '#{pid}' 2>/dev/null) \
              $(tmux -S "$s" list-panes -a -F '#{pane_pid}' 2>/dev/null); do
       [[ "$p" =~ ^[0-9]+$ ]] || continue
-      mapfile -t -O "${#pids[@]}" pids < <(_tsr_tree "$p")
+      mapfile -t -O "${#pids[@]}" pids < <(_tsr_tree "$p" | grep -vxF "$me")
     done
     (( ${#pids[@]} )) || continue
     echo "tmux-reap: $s ${#pids[@]} pid(s)"

@@ -20,9 +20,10 @@
 #      has not started for that long runs once anyway, so under sustained
 #      load each shed job still runs once per window (SPL-7974; 0 = no
 #      maximum). cron-no-stack.sh reads it and logs a SHED-OVERDUE line.
-#   4. shed and under high - hysteresis_pct for undo_after_samples (3) ticks
-#      in a row (SPL-8027; the count is <guard dir>/under, reset by any tick at
-#      or over that mark and by a SHED): UNDO. It removes the switch, lifts its
+#   4. shed and under high - hysteresis_pct (10) for undo_after_samples (3)
+#      ticks in a row (SPL-8027; the count is <guard dir>/under, reset by any
+#      tick at or over that mark and by a SHED): UNDO. Both are the box's own,
+#      by the band's chain below (SPL-8465). It removes the switch, lifts its
 #      own cordon (never one set by anyone else) and sends one note. While it
 #      counts the box stays shed and its cordon is renewed.
 #
@@ -32,11 +33,17 @@
 #                              id never has to be named in the public repo
 #   env.box.cpu_guard.high_pct_by_box.<box>  the cnf (<env>.env.yaml over
 #                              all.env.yaml), cached until a cnf file changes
+# The release gap and the UNDO count, the same way (SPL-8465), first set wins:
+#   CPU_GUARD_HYSTERESIS_PCT / CPU_GUARD_UNDO_AFTER          the env
+#   SPOOL_BOX_CPU_HYSTERESIS_PCT / SPOOL_BOX_CPU_UNDO_AFTER  the box.env
+#   env.box.cpu_guard.hysteresis_pct_by_box.<box> / undo_after_samples_by_box.<box>
+#   env.box.cpu_guard.hysteresis_pct / undo_after_samples    the fleet's
+#   10 / 3                                                   built in
 #
 # Env: SPOOL_ROOT (/var/spool-hub); CPU_GUARD_DIR (<spool root>/.cpu-guard,
 # its sample and cnf cache); CRON_NO_STACK_SHED_FILE (<that dir>/shed);
-# CPU_GUARD_STAT (/proc/stat); CPU_GUARD_UNDO_AFTER (else cnf
-# env.box.cpu_guard.undo_after_samples, else 3); CPU_GUARD_CNF_DIR (the csi-spl-cnf/csi-spl of
+# CPU_GUARD_STAT (/proc/stat); CPU_GUARD_HYSTERESIS_PCT and
+# CPU_GUARD_UNDO_AFTER (the chain above); CPU_GUARD_CNF_DIR (the csi-spl-cnf/csi-spl of
 # this tree); CPU_GUARD_ENV (SPOOL_FLEET_ENV of box.env, else prd);
 # CPU_GUARD_CORDON_DIR (<spool root>/dispatch/cordon); CPU_GUARD_ALERT_TO
 # (orchestrator); CPU_GUARD_ALERT_FROM (else SPOOL_AGENT_ID, else LEASE_ORCH);
@@ -116,9 +123,9 @@ cnf_read() {
     # shellcheck disable=SC2016 # yq's own $g
     BOX="$BOX" "$yq" ea -r '. as $i ireduce ({}; . * $i) | (.env.box.cpu_guard // {}) as $g | [
       "high=" + ((($g.high_pct_by_box // {})[strenv(BOX)] // "") | tostring),
-      "hyst=" + ($g.hysteresis_pct // 10 | tostring),
+      "hyst=" + ((($g.hysteresis_pct_by_box // {})[strenv(BOX)] // $g.hysteresis_pct // 10) | tostring),
       "min=" + ($g.cordon_min // 10 | tostring),
-      "undo=" + ($g.undo_after_samples // 3 | tostring),
+      "undo=" + ((($g.undo_after_samples_by_box // {})[strenv(BOX)] // $g.undo_after_samples // 3) | tostring),
       "maxshed=" + ($g.max_shed_min // 60 | tostring),
       "jobs=" + (($g.shed_jobs // []) | join(" "))] | .[]' "$all" ${one:+"$one"} >"$cache.tmp" 2>/dev/null &&
       mv -f "$cache.tmp" "$cache" || { rm -f "$cache.tmp"; say "WARN the cnf did not parse ($all${one:+ $one})"; return 0; }
@@ -228,11 +235,21 @@ if [ -z "$high" ]; then
   ((shed)) && undo "the band is gone"
   exit 0
 fi
-undo_after="${CPU_GUARD_UNDO_AFTER:-$C_UNDO}"
-[[ "$high" =~ ^[0-9]{1,3}$ && "$C_HYST" =~ ^[0-9]{1,3}$ && "$C_MIN" =~ ^[0-9]{1,4}$ && "$undo_after" =~ ^[0-9]{1,3}$ && "$C_MAXSHED" =~ ^[0-9]{1,5}$ ]] &&
+# knob VAR ENV BOXENV CNF: VAR = the first set of the env, box.env and cnf
+# value (the cnf's own by_box over its fleet value), VAR_src = which one
+knob() {
+  local v="${!2:-}" s=env
+  [ -n "$v" ] || { v="$(boxenv "$3")"; s=box.env; }
+  [ -n "$v" ] || { v="$4"; s=cnf; }
+  printf -v "$1" '%s' "$v"; printf -v "$1_src" '%s' "$s"
+}
+hyst="" hyst_src="" undo_after="" undo_after_src=""
+knob hyst CPU_GUARD_HYSTERESIS_PCT SPOOL_BOX_CPU_HYSTERESIS_PCT "$C_HYST"
+knob undo_after CPU_GUARD_UNDO_AFTER SPOOL_BOX_CPU_UNDO_AFTER "$C_UNDO"
+[[ "$high" =~ ^[0-9]{1,3}$ && "$hyst" =~ ^[0-9]{1,3}$ && "$C_MIN" =~ ^[0-9]{1,4}$ && "$undo_after" =~ ^[0-9]{1,3}$ && "$C_MAXSHED" =~ ^[0-9]{1,5}$ ]] &&
   ((high >= 1 && high <= 100 && C_MIN >= 1 && undo_after >= 1)) ||
-  { say "FATAL a band must be 1..100 %, hysteresis 0..999, cordon_min >= 1, undo_after_samples 1..999, max_shed_min 0..99999: high='$high' ($src) hysteresis='$C_HYST' cordon_min='$C_MIN' undo_after_samples='$undo_after' max_shed_min='$C_MAXSHED'"; exit 2; }
-low=$((high - C_HYST))
+  { say "FATAL a band must be 1..100 %, hysteresis 0..999, cordon_min >= 1, undo_after_samples 1..999, max_shed_min 0..99999: high='$high' ($src) hysteresis='$hyst' ($hyst_src) cordon_min='$C_MIN' undo_after_samples='$undo_after' ($undo_after_src) max_shed_min='$C_MAXSHED'"; exit 2; }
+low=$((high - hyst))
 
 if ((pct > high)); then
   under_reset
@@ -251,7 +268,7 @@ if ((shed && pct < low)); then
   n=0; [ -f "$UNDER" ] && { read -r n <"$UNDER" || true; }
   [[ "$n" =~ ^[0-9]+$ ]] || n=0
   n=$((n + 1))
-  if ((n >= undo_after)); then undo "us+sy ${pct}% < ${low}% (high ${high}% - ${C_HYST}), $n ticks in a row"; exit 0; fi
+  if ((n >= undo_after)); then undo "us+sy ${pct}% < ${low}% (high ${high}% - ${hyst}), $n ticks in a row"; exit 0; fi
   [ "$DRY" = 1 ] || { printf '%s\n' "$n" >"$UNDER"; cordon_on; }
   say "SHED $BOX us+sy ${pct}% under ${low}% $n/$undo_after: still shed"
   exit 0

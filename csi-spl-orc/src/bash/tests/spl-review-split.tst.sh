@@ -7,8 +7,8 @@
 #          a bare origin with review branches of a known size, briefs in a
 #          temp dir, do_spl_spawn_enqueue and do_spl_ask_put stubbed (they
 #          log their env). No network, no hub, no live spool.
-#     1. RED CONTROL a priority-3 change of 10 lines -> one seat, the brief
-#        byte-identical, no second brief
+#     1. NEGATIVE CONTROL a priority-3 change of 10 lines -> one seat, the
+#        brief byte-identical, no second brief
 #     2. PRIO-01, 10 lines, dry run -> two seats planned, nothing written
 #     3. PRIO-01 live -> the brief is the CODE half, <slug>-tests-r7.md the
 #        TESTS half: Review-Half / Review-Pair / Review-Vendor after Head:,
@@ -23,10 +23,19 @@
 #     6. a brief already split -> not split again (rc 0, unchanged)
 #     7. no Head: sha -> rc 1; a sha not here is fetched from its branch;
 #        not here, no branch, priority 3 -> rc 1 (decide by hand); a -reviewer
-#        slug -> <x>-tests-reviewer; a slug with neither -> <slug>-tests
+#        slug -> <x>-tests-reviewer; a slug with neither -> <slug>-tests; a
+#        Head: with no branch and a dispatch `Branch:` line -> fetched from it
 #     8. REVIEW_SPLIT_ASK + DRY_RUN=0 -> the CODE seat on that ask, the
 #        TESTS seat on a new ask (put with the brief's Task: as topic), two
 #        enqueue calls; no SPAWN_CLASS -> rc 1 before any enqueue
+#     9. RED CONTROL (R7 c-391 W1) no SPAWN_CLASS -> rc 1 with nothing written,
+#        so the re-run WITH it splits and queues (on 0d6352be36 run 1 wrote
+#        both briefs and run 2 was a silent no-op, 0 rows); a TESTS enqueue
+#        that fails after the briefs are written -> rc 1 with the re-run
+#        hint, and the re-run queues the same two rows (the same TESTS ask
+#        id); the TESTS half with REVIEW_SPLIT_ASK -> rc 1, nothing queued
+#    10. RED CONTROL (R7 c-376 W1) REVIEW_SPLIT_ASK + SPAWN_CLASS with
+#        DRY_RUN=1 -> rc 0, nothing queued, both enqueue: lines printed
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -64,7 +73,7 @@ run() {
     set -uo pipefail
     do_log() { echo "$*"; }
     spl_role_seat() { echo c-001; }
-    do_spl_spawn_enqueue() { echo "enqueue ask=$ASK_ID place=$SPAWN_PLACE class=$SPAWN_CLASS" >>"$CALLS"; }
+    do_spl_spawn_enqueue() { echo "enqueue ask=$ASK_ID place=$SPAWN_PLACE class=$SPAWN_CLASS" >>"$CALLS"; [[ "$SPAWN_PLACE" != "${FAIL_PLACE:-}" ]]; }
     do_spl_ask_put() { echo "put ask=$ASK_ID kind=$ASK_KIND from=$ASK_FROM topic=$ASK_TOPIC" >>"$CALLS"; }
     source "$0" || { echo "FATAL cannot source $0"; exit 97; }
     do_spl_review_split' "$FUNC" >"$T/out" 2>&1
@@ -76,7 +85,7 @@ brief c001-spl1-r7 3 "$S10" s10; cp "$B/c001-spl1-r7.md" "$T/orig"
 run REVIEW_BRIEF="$B/c001-spl1-r7.md"; rc=$?
 (( rc == 0 )) && grep -qx 'review-split: one seat (not PRIO-01, 10 changed lines, at most 300)' "$T/out" &&
   cmp -s "$T/orig" "$B/c001-spl1-r7.md" && [[ ! -e "$B/c001-spl1-tests-r7.md" ]] &&
-  pass "1. RED CONTROL: a priority-3 change of 10 lines keeps one seat, the brief byte-identical" ||
+  pass "1. NEGATIVE CONTROL: a priority-3 change of 10 lines keeps one seat, the brief byte-identical" ||
   fail "1. one seat rc=$rc out=$(cat "$T/out")"
 
 # --- 2. PRIO-01, dry run --------------------------------------------------------------
@@ -139,6 +148,11 @@ brief c001-spl1-r7 3 "$S301" s301; run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_
 rm -rf "$B"; brief c001-spl1-r7 3 0123456789abcdef0123456789abcdef01234567 gone
 run REVIEW_BRIEF="$B/c001-spl1-r7.md" DRY_RUN=1; (( $? == 1 )) && grep -q 'FATAL .* cannot be counted here' "$T/out" &&
   pass "7. not here, no branch, priority 3 -> rc 1, decide by hand" || fail "7. uncounted: $(cat "$T/out")"
+rm -rf "$B" "$T/repo3"; "${G[@]}" clone -q --no-local --single-branch --branch master "$T/origin.git" "$T/repo3" 2>/dev/null
+brief c001-spl1-r7 3 "$S301" s301; sed -i 's/^Head: \([0-9a-f]*\).*/Head: \1 (round 1)\nBranch: review\/s301/' "$B/c001-spl1-r7.md"
+run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_REPO="$T/repo3" DRY_RUN=1; rc=$?
+(( rc == 0 )) && grep -qx 'Branch: review/s301' "$B/c001-spl1-r7.md" && grep -q '^review-split: two seats (301 changed lines over 300)' "$T/out" &&
+  pass "7. a Head: with no branch is fetched from the dispatch Branch: line" || fail "7. Branch: rc=$rc out=$(cat "$T/out")"
 for c in "c001-x-agy-reviewer:c001-x-agy-tests-reviewer" "c001-x:c001-x-tests"; do
   rm -rf "$B"; brief "${c%%:*}" 1 "$S10" s10; run REVIEW_BRIEF="$B/${c%%:*}.md"
   [[ -s "$B/${c#*:}.md" ]] && pass "7. slug ${c%%:*} -> TESTS ${c#*:}" || fail "7. slug ${c%%:*}: $(ls "$B")"
@@ -157,6 +171,38 @@ rm -rf "$B"; brief c001-spl1-r7 1 "$S10" s10; : >"$T/calls"
 run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_ASK=8a70dfd7 SPAWN_CLASS=; rc=$?
 (( rc == 1 )) && [[ ! -s "$T/calls" ]] && grep -q 'FATAL REVIEW_SPLIT_ASK needs SPAWN_CLASS' "$T/out" &&
   pass "8. REVIEW_SPLIT_ASK with no SPAWN_CLASS -> rc 1, nothing queued" || fail "8. no class rc=$rc calls=$(cat "$T/calls")"
+
+# --- 9. a failed queue is re-run as it was -----------------------------------------------------
+rm -rf "$B"; brief c001-spl1-r7 1 "$S10" s10; cp "$B/c001-spl1-r7.md" "$T/orig"; : >"$T/calls"
+run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_ASK=8a70dfd7 SPAWN_CLASS=; rc1=$?
+w1="$(cmp -s "$T/orig" "$B/c001-spl1-r7.md" && [[ ! -e "$B/c001-spl1-tests-r7.md" ]] && echo none || echo written)"
+run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_ASK=8a70dfd7 SPAWN_CLASS=feature; rc2=$?
+mapfile -t calls <"$T/calls"
+(( rc1 == 1 && rc2 == 0 )) && [[ "$w1" == none && ${#calls[@]} == 3 && "${calls[0]}" == "enqueue ask=8a70dfd7 place=agy:c001-spl1-r7 class=feature" ]] &&
+  grep -q '^Review-Half: CODE' "$B/c001-spl1-r7.md" && [[ -s "$B/c001-spl1-tests-r7.md" ]] &&
+  pass "9. RED CONTROL: no SPAWN_CLASS writes nothing (rc 1), the re-run with it splits and queues both seats" ||
+  fail "9. retry rc1=$rc1 rc2=$rc2 run1=$w1 calls=$(cat "$T/calls") out=$(tail -3 "$T/out")"
+rm -rf "$B"; brief c001-spl1-r7 1 "$S10" s10; : >"$T/calls"
+run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_ASK=8a70dfd7 SPAWN_CLASS=feature FAIL_PLACE=grok:c001-spl1-tests-r7; rc1=$?
+grep -q 'FATAL the briefs are written, not queued: run again' "$T/out"; hint=$?
+mapfile -t first <"$T/calls"; : >"$T/calls"
+run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_ASK=8a70dfd7 SPAWN_CLASS=feature; rc2=$?
+mapfile -t calls <"$T/calls"
+(( rc1 == 1 && hint == 0 && rc2 == 0 )) && [[ ${#first[@]} == 3 && "${calls[*]}" == "${first[*]}" ]] &&
+  grep -q 'is split already: queueing its two seats' "$T/out" &&
+  pass "9. a TESTS enqueue failing after the write -> rc 1 + re-run hint; the re-run queues the same two rows, the same TESTS ask" ||
+  fail "9. requeue rc1=$rc1 hint=$hint rc2=$rc2 first=${first[*]} calls=${calls[*]} out=$(tail -3 "$T/out")"
+: >"$T/calls"; run REVIEW_BRIEF="$B/c001-spl1-tests-r7.md" REVIEW_SPLIT_ASK=8a70dfd7 SPAWN_CLASS=feature; rc=$?
+(( rc == 1 )) && [[ ! -s "$T/calls" ]] && grep -q 'FATAL .* is the TESTS half: queue the pair with REVIEW_BRIEF set to its CODE half' "$T/out" &&
+  pass "9. the TESTS half with REVIEW_SPLIT_ASK -> rc 1, nothing queued" || fail "9. tests half rc=$rc calls=$(cat "$T/calls") out=$(cat "$T/out")"
+
+# --- 10. a dry run never queues ---------------------------------------------------------------------
+rm -rf "$B"; brief c001-spl1-r7 1 "$S10" s10; : >"$T/calls"
+run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_ASK=8a70dfd7 SPAWN_CLASS=feature DRY_RUN=1; rc=$?
+(( rc == 0 )) && [[ ! -s "$T/calls" ]] && grep -qx "enqueue: SPAWN_PLACE=agy:c001-spl1-r7 (CODE half, the R7 ask)" "$T/out" &&
+  grep -qx "enqueue: SPAWN_PLACE=grok:c001-spl1-tests-r7 (TESTS half, its own ask: one row per ask)" "$T/out" &&
+  pass "10. RED CONTROL: REVIEW_SPLIT_ASK + SPAWN_CLASS in a dry run -> rc 0, nothing queued, both enqueue: lines" ||
+  fail "10. dry ask rc=$rc calls=$(cat "$T/calls") out=$(cat "$T/out")"
 
 echo "spl-review-split: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

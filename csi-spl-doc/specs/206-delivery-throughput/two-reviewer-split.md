@@ -41,7 +41,12 @@ How the holder runs it:
    (a dry run: it says one seat or two, and why).
 3. `REVIEW_BRIEF=<file> REVIEW_SPLIT_ASK=<ask> SPAWN_CLASS=<class> DRY_RUN=0 ./run -a do_spl_review_split`
    writes the halves and queues both rows; without `REVIEW_SPLIT_ASK` it
-   writes them and prints the two `enqueue:` lines.
+   writes them and prints the two `enqueue:` lines. A missing `SPAWN_CLASS`
+   is refused before anything is written. A queue that fails after the
+   write (rc 1, "the briefs are written, not queued") is re-run with the
+   same three variables: the CODE half then queues its pair again, the same
+   two rows (the TESTS ask id is a uuid5 of the R7 ask and the TESTS slug;
+   both puts are idempotent). A dry run never queues.
 
 ## 3. Not in code yet
 

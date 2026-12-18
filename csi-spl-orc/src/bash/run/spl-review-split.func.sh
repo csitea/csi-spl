@@ -30,9 +30,16 @@
 # @description and DRY_RUN=0 it queues them (one row per ask): the CODE seat
 # @description on that ask, the TESTS seat on a new ask (do_spl_ask_put, kind
 # @description task, topic the brief's Task:) through do_spl_spawn_enqueue,
-# @description SPAWN_CLASS from the caller. A brief with a Review-Half: line
-# @description is not split again (rc 0). No Head: sha, or no count and no
-# @description priority 1: FATAL, rc 1. Dry run unless DRY_RUN=0: PLAN lines.
+# @description SPAWN_CLASS from the caller, checked before any brief is
+# @description written. The TESTS ask id is a uuid5 of the R7 ask and the
+# @description TESTS slug, and both puts are idempotent, so a run that failed
+# @description after writing the briefs is re-run as it was: the CODE half
+# @description (its Review-Half: line) is queued again, the same two rows.
+# @description A brief with a Review-Half: line is not split again (rc 0);
+# @description the TESTS half with REVIEW_SPLIT_ASK: FATAL, queue the CODE
+# @description half. The branch is read from the Head: line, else a
+# @description `Branch:` line. No Head: sha, or no count and no priority 1:
+# @description FATAL, rc 1. Dry run unless DRY_RUN=0: PLAN lines.
 # @param REVIEW_BRIEF (required) - the R7 brief, e.g. <spool root>/dispatch/briefs/<slug>.md
 # @param REVIEW_SPLIT_LINES (optional) - changed lines over which two seats review, default 300
 # @param REVIEW_SPLIT_REPO (optional) - the repo whose origin holds the head, default this checkout
@@ -48,10 +55,13 @@ do_spl_review_split() {
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1"; return 1; }
   [[ "$max" =~ ^[0-9]+$ ]] || { do_log "FATAL REVIEW_SPLIT_LINES must be a whole number, got: '$max'"; return 1; }
   [[ -r "$brief" ]] || { do_log "FATAL REVIEW_BRIEF is no readable file: '$brief'"; return 1; }
-  if grep -qE '^Review-Half:' "$brief"; then do_log "INFO $brief is one seat of a two-seat review already: not split again"; return 0; fi
+  [[ -z "${REVIEW_SPLIT_ASK:-}" || "$dry" == 1 || -n "${SPAWN_CLASS:-}" ]] ||
+    { do_log "FATAL REVIEW_SPLIT_ASK needs SPAWN_CLASS (the queue class of the review seats): nothing written, nothing queued"; return 1; }
+  if grep -qE '^Review-Half:' "$brief"; then _spl_review_split_requeue "$brief" "$dry"; return; fi
   sha="$(_spl_review_split_field "$brief" Head '[0-9a-f]{40}')"
   [[ -n "$sha" ]] || { do_log "FATAL $brief has no 'Head: <40-hex sha>' line"; return 1; }
   branch="$(grep -m1 -E '^Head:' "$brief" | sed -nE 's/.*branch origin\/([A-Za-z0-9._\/-]+).*/\1/p')"
+  [[ -n "$branch" ]] || branch="$(grep -m1 -E '^Branch:' "$brief" | sed -nE 's/^Branch:[[:space:]]*(origin\/)?([A-Za-z0-9._\/-]+).*/\2/p')"
   author="$(_spl_review_split_field "$brief" Author '[acgmq]-[0-9]{3,}')"
   kind="$(_spl_review_split_field "$brief" Kind '[a-z_]+')"
   n="$(_spl_review_split_count "$sha" "$branch")"
@@ -70,10 +80,34 @@ do_spl_review_split() {
     _spl_review_split_write "$brief" "${brief%/*}/$tslug.md" TESTS CODE "$slug" "${v[1]}" "$sha" "$why" &&
       _spl_review_split_write "$brief" "$brief" CODE TESTS "$tslug" "${v[0]}" "$sha" "$why" || return 1
   fi
-  echo "enqueue: SPAWN_PLACE=${v[0]}:$slug (CODE half, the R7 ask)"
-  echo "enqueue: SPAWN_PLACE=${v[1]}:$tslug (TESTS half, its own ask: one row per ask)"
-  [[ -n "${REVIEW_SPLIT_ASK:-}" && "$dry" == 0 ]] || return 0
-  _spl_review_split_enqueue "$brief" "${v[0]}:$slug" "${v[1]}:$tslug"
+  _spl_review_split_seats "$brief" "$dry" "${v[0]}:$slug" "${v[1]}:$tslug"
+}
+
+# _spl_review_split_seats <brief> <dry> <vendor:CODE slug> <vendor:TESTS slug>:
+# the two enqueue: lines; with REVIEW_SPLIT_ASK and DRY_RUN=0 both seats queued.
+_spl_review_split_seats() {
+  echo "enqueue: SPAWN_PLACE=$3 (CODE half, the R7 ask)"
+  echo "enqueue: SPAWN_PLACE=$4 (TESTS half, its own ask: one row per ask)"
+  [[ -n "${REVIEW_SPLIT_ASK:-}" && "$2" == 0 ]] || return 0
+  _spl_review_split_enqueue "$1" "$3" "$4" ||
+    { do_log "FATAL the briefs are written, not queued: run again with the same REVIEW_BRIEF, REVIEW_SPLIT_ASK and SPAWN_CLASS (the same two rows)"; return 1; }
+}
+
+# _spl_review_split_requeue <brief> <dry>: a brief split already. Without
+# REVIEW_SPLIT_ASK (or in a dry run) nothing to do; with it, the CODE half
+# queues its pair from its Review-Pair: / Review-Vendor: lines.
+_spl_review_split_requeue() {
+  local half slug tslug v0 v1 ts
+  if [[ -z "${REVIEW_SPLIT_ASK:-}" || "$2" == 1 ]]; then do_log "INFO $1 is one seat of a two-seat review already: not split again"; return 0; fi
+  half="$(_spl_review_split_field "$1" Review-Half '(CODE|TESTS)')"
+  [[ "$half" == CODE ]] || { do_log "FATAL $1 is the ${half:-unknown} half: queue the pair with REVIEW_BRIEF set to its CODE half"; return 1; }
+  tslug="$(_spl_review_split_field "$1" Review-Pair '[A-Za-z0-9._-]+')" && ts="${1%/*}/$tslug.md"
+  v0="$(_spl_review_split_field "$1" Review-Vendor '[a-z]+')"
+  v1="$(_spl_review_split_field "$ts" Review-Vendor '[a-z]+' 2>/dev/null)"
+  [[ -n "$tslug" && -n "$v0" && -n "$v1" ]] || { do_log "FATAL $1 is split, but its TESTS half '$ts' or a Review-Vendor: line is missing: queue by hand"; return 1; }
+  slug="${1##*/}" && slug="${slug%.md}"
+  do_log "INFO $1 is split already: queueing its two seats"
+  _spl_review_split_seats "$1" "$2" "$v0:$slug" "$v1:$tslug"
 }
 
 # _spl_review_split_field <brief> <Name> <value regex>: the value of the
@@ -129,8 +163,8 @@ _spl_review_split_vendors() {
 _spl_review_split_write() {
   local t body
   t="$(cat "$PROJ_PATH/src/bash/run/assets/spl-review-split/two-seat.md")" || { do_log "FATAL no two-seat.md template"; return 1; }
-  t="${t//\{\{HALF\}\}/$3}" && t="${t//\{\{OTHER_HALF\}\}/$4}" && t="${t//\{\{OTHER_SLUG\}\}/$5}"
-  t="${t//\{\{SHA\}\}/$7}" && t="${t//\{\{WHY\}\}/$8}"
+  t="${t//\{\{HALF\}\}/"$3"}" && t="${t//\{\{OTHER_HALF\}\}/"$4"}" && t="${t//\{\{OTHER_SLUG\}\}/"$5"}"
+  t="${t//\{\{SHA\}\}/"$7"}" && t="${t//\{\{WHY\}\}/"$8"}"
   body="$(awk -v h="Review-Half: $3" -v p="Review-Pair: $5" -v v="Review-Vendor: $6" \
     '{ print } !d && /^Head:/ { print h; print p; print v; d = 1 }' "$1")" || return 1
   printf '%s\n%s\n' "$body" "$t" >"$2.tmp.$$" && mv -f "$2.tmp.$$" "$2" || { do_log "FATAL cannot write $2"; return 1; }
@@ -138,13 +172,13 @@ _spl_review_split_write() {
 }
 
 # _spl_review_split_enqueue <brief> <vendor:CODE slug> <vendor:TESTS slug>:
-# the CODE seat on REVIEW_SPLIT_ASK, the TESTS seat on a new ask (one row per
-# ask), both through do_spl_spawn_enqueue.
+# the CODE seat on REVIEW_SPLIT_ASK, the TESTS seat on its own ask (one row
+# per ask), both through do_spl_spawn_enqueue. The TESTS ask id is uuid5 of
+# the R7 ask and the TESTS slug: a re-run puts and queues the same ask.
 _spl_review_split_enqueue() {
   local id task
-  [[ -n "${SPAWN_CLASS:-}" ]] || { do_log "FATAL REVIEW_SPLIT_ASK needs SPAWN_CLASS (the queue class of the review seats)"; return 1; }
   ASK_ID="$REVIEW_SPLIT_ASK" SPAWN_PLACE="$2" do_spl_spawn_enqueue || { do_log "FATAL the CODE seat $2 was not queued"; return 1; }
-  id="$(python3 -c 'import uuid; print(uuid.uuid4())')" || return 1
+  id="$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "spl-review-split:" + sys.argv[1] + ":" + sys.argv[2]))' "$REVIEW_SPLIT_ASK" "${3#*:}")" || return 1
   task="$(_spl_review_split_field "$1" Task '[A-Za-z0-9._-]+')"
   ASK_ID="$id" ASK_KIND=task ASK_FROM="${ASK_BY:-$(spl_role_seat 1)}" ASK_TOPIC="$task" \
     ASK_SUMMARY="R7 TESTS half ${3#*:} (SPL-8408 two-seat review)" do_spl_ask_put ||

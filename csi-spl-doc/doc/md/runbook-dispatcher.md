@@ -261,7 +261,7 @@ closed by the orchestrator, not kept open "in case".
 
 - **Spawn HOLD:** A spawn answered HOLD (rc 10, "nothing was spawned") still leaves a remote request behind. Drop the duplicate before it spawns.
 
-- **Queue frozen -> do_spl_unstuck_the_queue (SPL-8403):** priority-1 rows that cannot start (their `After:` has not landed, their discussion is paused, they name no brief) hold every other row (PRIO-01 first), and the owner names the one issue that must go first. Dry run, then read it: `cd csi-spl-orc && ENV=prd UNSTUCK_ISSUE=<KEY> UNSTUCK_OWNER_MSG=<owner msg id> ./run -a do_spl_unstuck_the_queue`. `DRY_RUN=0 AGENT_ID=<your id>` only on the owner's order, by that msg id. It shifts every open priority n+1 fleet-wide, pins the issue to 1 and tells every live lane; at most 3 runs open; undo: `do_spl_unstuck_the_queue_undo`. Its header says what it changes.
+- **Queue frozen -> do_spl_unstuck_the_queue (SPL-8403):** priority-1 rows that cannot start (their `After:` has not landed, their discussion is paused, they name no brief) hold every other row (PRIO-01 first), and the owner names the one issue that must go first. Dry run, then read it: `cd csi-spl-orc && ENV=prd UNSTUCK_ISSUE=<KEY> UNSTUCK_OWNER_MSG=<owner msg id> ./run -a do_spl_unstuck_the_queue`. `DRY_RUN=0 AGENT_ID=<your id>` only on the owner's order, by that msg id. It shifts every open priority n+1 fleet-wide, pins the issue to 1 and tells every live and paused lane; at most 3 runs open (counted per box: run it on the orch's box); undo: `do_spl_unstuck_the_queue_undo`. Its header says what it changes.
 
 <a id="ws-doc-2c996df0-a7d6-4c68-9bef-79de340283b2"></a>
 ### 6.1 Work classes and bands (SPL-1817)

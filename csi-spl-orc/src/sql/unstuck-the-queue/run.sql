@@ -190,6 +190,16 @@ SELECT 'queue row', a.tenant_id, a.ask_id || ' ' || coalesce(nullif(a.issue_key,
  WHERE a.issue_key <> current_setting('u.key') AND a.src <> 'own'
    AND a.ask_id NOT IN (SELECT ask_id FROM u_a);
 SELECT 'CONFLICT', what, tenant_id, id, task_id FROM u_conflict ORDER BY 1, 2, 3, 4;
+
+-- An own-ranked row at 5 whose discussion this run writes (shift or pin)
+-- keeps its own 5: restamped now, so its own write stays the newer (R7 c-366
+-- W1: else the discussion's new set_at won and a parked 5 jumped to 3).
+CREATE TEMP TABLE u_stamp ON COMMIT DROP AS
+SELECT a.ask_id FROM u_ask a
+ WHERE a.src = 'own' AND a.eff = 5
+   AND a.ask_id NOT IN (SELECT ask_id FROM u_a) AND a.ask_id NOT IN (SELECT ask_id FROM u_keyrow)
+   AND EXISTS (SELECT 1 FROM (SELECT tenant_id, task_id FROM u_topic UNION SELECT tenant_id, task_id FROM u_pin) t
+                WHERE t.tenant_id = a.tenant_id AND t.task_id = a.discussion);
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM u_conflict) THEN
     RAISE EXCEPTION 'unstuck: pinning % to 1 would raise its topics and put the CONFLICT rows above at 1 too: refused, nothing changed',
@@ -224,6 +234,11 @@ WITH w AS (
     FROM u_op p WHERE f.tenant_id = p.tenant_id AND f.ask_id IN (SELECT ask_id FROM u_own)
   RETURNING 1)
 SELECT 'DONE', 'own', count(*) FROM w;
+WITH w AS (
+  UPDATE fleet_asks f SET priority_by = left(:'by', 64), priority_at = now()
+    FROM u_op p WHERE f.tenant_id = p.tenant_id AND f.ask_id IN (SELECT ask_id FROM u_stamp)
+  RETURNING 1)
+SELECT 'DONE', 'own 5 restamped', count(*) FROM w;
 WITH w AS (
   UPDATE topic_priorities t SET priority = t.priority + 1, set_by = left(:'by', 64), set_at = now()
     FROM u_topic u WHERE t.tenant_id = u.tenant_id AND t.task_id = u.task_id

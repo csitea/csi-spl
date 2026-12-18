@@ -310,6 +310,7 @@
 # @param SPAWN_PLACE_DARK_ALARM_MIN (optional) - minutes a row waits on a silent box before its one blocker to the holder (SPL-5143), default 120
 # @param SPAWN_PLACE_HOME (optional) - 0: a box that does not hold the orch role places nothing (before SPL-7310); default 1, it places the rows queued from it whose brief is only there (the home placer)
 # @param SPAWN_PLACE_HOME_MIN (optional) - minutes a row queued from this box waits in line before this box, not holding the orch role, places it (the holder's first), default 10
+# @param SPAWN_PLACE_P1_RECHECK_MIN (optional) - minutes after which a home placer with no priority-1 hold of its own reads the hub again for a stale "held: waiting on" reason of its rows (SPL-8402), default 15
 # @param SPAWN_PLACE_GAP_FLOOR_MIN (optional) - minutes between two placements at least, when the placed lane shows progress, default 3
 # @param TOKEN_BURN_STATE_DIR (optional) - the token burn collector's state dir, whose buckets.tsv shows a lane's progress on this box, default <SPL_VAR_APP_DIR>/token-burn (spl_token_burn_state_dir)
 # @param SPAWN_PLACE_ARCHIVED_CMD (optional, tests) - gets a topic id, prints the hub's `lane --archived --topic` answer
@@ -3209,12 +3210,12 @@ spl_spawn_place_holds_send() {  # HOLDER
 # stayed for good (the holder's away hold copies it back each tick).
 # <asks dir>/.place.p1sent lists the rows held here or whose hub reason
 # still carries it (a refused send is retried), so a box with neither asks
-# the hub nothing.
+# the hub nothing, until the file is due (spl_spawn_place_p1sent_due).
 spl_spawn_place_home_p1_send() {  # ME
   local f rows own map ex="" mine sent
   f="$(spool_asks_dir)/.place.wait"; sent="$(spool_asks_dir)/.place.p1sent"
   own="$(awk -F'\t' '$3 ~ /^held: waiting on / { print $1 "\t" $3 }' "$f" 2>/dev/null)"
-  [[ -n "$own" || -s "$sent" ]] || return 0
+  [[ -n "$own" || -s "$sent" ]] || spl_spawn_place_p1sent_due "$sent" || return 0
   rows="$(spl_spawn_q_rows)" || return 0
   spl_spawn_q_p1_r "$rows" 2>/dev/null && ex="$SPL_SPAWN_P1_EXEMPT"
   mine="$(spl_spawn_place_home_rows "$1" "$rows" | jq -c '[.[] | select(.state == "queued") | .ask_id]')" || mine='[]'
@@ -3237,6 +3238,17 @@ spl_spawn_place_home_p1_send() {  # ME
     do_log "WARN PRIO-01 first (SPL-8310): the hub did not take this box's After: hold of its priority-1 row(s) and their prerequisites: the holder holds the rows they wait on; retried next tick"
   fi
   return 0
+}
+
+# SPL-8402 (R7 c-366 W1): an empty .place.p1sent alone kept a stale "held:
+# waiting on" reason on the hub for good when the file did not list its row:
+# no file at all (the first tick after a deploy, a lost file) or a row that
+# came to this box's placer later (a writer_box change). So a missing file,
+# or one not rewritten for SPAWN_PLACE_P1_RECHECK_MIN (15) minutes, makes
+# the box read the hub once (each read rewrites the file).
+spl_spawn_place_p1sent_due() {  # SENT
+  [[ -e "$1" ]] || return 0
+  [[ -n "$(find "$1" -mmin +"${SPAWN_PLACE_P1_RECHECK_MIN:-15}" 2>/dev/null)" ]]
 }
 
 # 4b. The brief needs the orchestrator: one blocker to the holder.

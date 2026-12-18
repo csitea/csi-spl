@@ -253,6 +253,17 @@ spl_review_standing_hand() {  # HOLDER SEAT SLUG BRIEF AUTHORS SHA
   do_log "INFO review $3 handed to standing seat $2${earlier:+ (delta: $earlier)}"
 }
 
+# The hub settings (LANE_FLEET, the desk) the put below needs. The placer has
+# them from its own spl_asks_init; `up` by hand had none and died on
+# LANE_FLEET, then on LANE_DESK_DIR, with its brief written and no ask put
+# (SPL-8367). Settled here, before `up` writes anything.
+spl_review_standing_hub_init() {
+  [[ "${LANE_MODE:-}" == hub && -n "${LANE_FLEET:-}" ]] && return 0
+  declare -F spl_asks_init >/dev/null || source "$PROJ_PATH/src/bash/run/spl-asks-open.func.sh"
+  declare -F spl_spawn_q_init >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-queue.func.sh"
+  spl_spawn_q_init
+}
+
 # One queued row of its own: an ask (a stable id from KEY) put on the hub,
 # then enqueued as VENDOR:SLUG. REVIEW_PAIR_ENQUEUE_CMD replaces both (tests).
 spl_review_standing_enqueue() {  # HOLDER CLASS TOPIC VENDOR SLUG KEY SUMMARY
@@ -263,6 +274,7 @@ spl_review_standing_enqueue() {  # HOLDER CLASS TOPIC VENDOR SLUG KEY SUMMARY
     # shellcheck disable=SC2086 # a command line, split on purpose
     ASK_ID="$id" SPAWN_CLASS="$2" SPAWN_PLACE="$4:$5" ASK_BY="$1" $REVIEW_PAIR_ENQUEUE_CMD; return $?
   fi
+  spl_review_standing_hub_init || { do_log "WARN $5: no fleet hub settings on this machine: not queued"; return 1; }
   out="$(spl_asks_hub put --fleet "$LANE_FLEET" --id "$id" --kind task --role orch --from "$1" \
     ${3:+--topic "$3"} --summary "$7" 2>&1)" ||
     { do_log "WARN $5: the hub did not take the ask: $(tail -1 <<<"$out" | cut -c1-200)"; return 1; }
@@ -286,6 +298,8 @@ spl_review_standing_up() {  # HOLDER BOX VENDOR TOPIC
   [[ "$2" =~ ^[A-Za-z0-9._]+$ && "$3" =~ ^[a-z]+$ && "$4" =~ $uuid ]] ||
     { do_log "FATAL up needs REVIEW_STANDING_BOX, REVIEW_STANDING_VENDOR and REVIEW_STANDING_TOPIC (a topic uuid), got '$2' '$3' '$4'"; return 1; }
   if [[ "${DRY_RUN:-1}" != 0 ]]; then do_log "PLAN would write $dir/$slug.md and queue $3:$slug from $1"; return 0; fi
+  [[ -n "${REVIEW_PAIR_ENQUEUE_CMD:-}" ]] || spl_review_standing_hub_init ||
+    { do_log "WARN no fleet hub settings on this machine: $dir/$slug.md not written, not queued"; return 1; }
   mkdir -p "$dir" && sed -e "s/<BOX>/$2/g" -e "s/<TOPIC>/$4/g" "$tpl" | awk -v r="$(spl_review_scope_rule)" '$0 == "<SCOPE-RULE>" { print r; next } 1' >"$dir/$slug.md" && [[ -s "$dir/$slug.md" ]] ||
     { do_log "WARN the brief $dir/$slug.md was not written: not queued"; return 1; }
   spl_review_standing_enqueue "$1" feature "$4" "$3" "$slug" "review-standing:$2:$3" \

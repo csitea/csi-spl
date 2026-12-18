@@ -359,21 +359,21 @@ spl_spawn_after_fetch() {
 # no close of another row drops it), its reason in .place.wait ("held: ...").
 # Prints ROWS minus the held ones.
 spl_spawn_place_after_hold() {  # MARKED ROWS
-  local id slug brief st held=() fetched=0
-  while IFS=$'\t' read -r id slug; do
+  local id slug prio brief st held=() fetched=0
+  while IFS=$'\t' read -r id slug prio; do
     spl_spawn_place_brief_r "$slug"; brief="$REPLY"
     spl_spawn_after_of_r "$brief"; [[ -n "$REPLY" ]] || continue
     (( fetched )) || { spl_spawn_after_fetch; fetched=1; }
     spl_spawn_after_li  # here, not once per $(...) below (SPL-7555)
     st="$(spl_spawn_after_state "$brief")"
     if [[ "$st" == held$'\t'* ]]; then
-      spl_spawn_place_wait "$id" "held: ${st#held$'\t'}"
+      spl_spawn_place_wait "$id" "held: ${st#held$'\t'}$(spl_spawn_place_p1_note "$prio")"
       do_log "INFO hold: ask ${id:0:8} ($slug) is ${st#held$'\t'}; it stays queued" >&2
       held+=("$id")
     else
       do_log "INFO ask ${id:0:8} ($slug): ${st#free$'\t'}: released to the line" >&2
     fi
-  done < <(jq -r '.[] | select(.state == "queued" and ._l) | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))"' <<<"$1")
+  done < <(jq -r '.[] | select(.state == "queued" and ._l) | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))\t\(.priority // 3)"' <<<"$1")
   spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "^held: waiting on "
   jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" '[.[] | select(.ask_id as $i | $h | index($i) | not)]' <<<"$1"
 }

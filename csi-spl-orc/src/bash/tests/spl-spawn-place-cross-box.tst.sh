@@ -47,6 +47,15 @@
 #      the hold of p8-mid too, so the holder follows the chain and places
 #      p8-last (RED on b84a7488c0: only the priority 1 row's hold was sent,
 #      the holder held p8-last behind it, nothing was placed)
+#      Since SPL-8402 cases 7 and 8 run beside a priority 1 row that can
+#      start (p1-anchor, queued on box-b a minute ago: held on another box,
+#      never on its After:), as the held one alone holds no row (case 9)
+#   9. SPL-8402: a priority 1 row held on its After: key on box-b, its brief
+#      only there, is the only priority 1 row: the holder places the lower
+#      row on box-a (RED on e9edcd80e0: held, 2026-12-18 50 of 53 rows); the
+#      key lands: box-b's next pass takes its "held: waiting on" reason off
+#      the hub (RED: it stayed for good), and the holder holds the next lower
+#      row again behind the priority 1 row, which can start now
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -356,17 +365,19 @@ fresh; : >"$T/holds.log"; rm -f "$T/box-a/spool/asks/.place.wait" "$T/box-b/spoo
 brief box-b p1-far; echo 'After: SPL-77' >>"$T/box-b/briefs/p1-far.md"
 brief box-a p1-pre; echo 'Issue: SPL-77' >>"$T/box-a/briefs/p1-pre.md"
 brief box-a p1-other
-queue box-a "$OT" p1-other 3700; queue box-a "$PR" p1-pre 3600; queue box-b "$P1" p1-far 3500
-jq --arg p "$P1" 'map(if .ask_id == $p then .priority = 1 else . end)' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+AN=83100709-0000-4000-8000-000000000009
+brief box-b p1-anchor
+queue box-a "$OT" p1-other 3700; queue box-a "$PR" p1-pre 3600; queue box-b "$P1" p1-far 3500; queue box-b "$AN" p1-anchor 60
+jq --arg p "$P1" --arg a "$AN" 'map(if .ask_id == $p or .ask_id == $a then .priority = 1 else . end)' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 AFT=(SPAWN_AFTER_FETCH=0 "SPAWN_AFTER_GIT_DIR=$T/specs")
 out_b="$(tick box-b LAUNCH_ID=c-911 "${AFT[@]}" 2>&1)"
-[[ ! -s "$T/launch.log" && "$(field "$P1" hold_reason)" == "held: waiting on SPL-77: not landed on origin/master" ]] &&
-  grep -q "^box-b {.*\"$P1\":\"held: waiting on SPL-77: not landed on origin/master\"" "$T/holds.log" &&
+[[ ! -s "$T/launch.log" && "$(field "$P1" hold_reason)" == "held: waiting on SPL-77: not landed on origin/master; priority 1: does not hold the queue (SPL-8402)" ]] &&
+  grep -qF "\"$P1\":\"held: waiting on SPL-77: not landed on origin/master; priority 1: does not hold the queue (SPL-8402)\"" "$T/holds.log" &&
   pass "7 box-b holds its priority 1 row on its After: line and sends the hub that reason" ||
   fail "7 home send: $out_b | $(hubrow "$P1") | $(cat "$T/holds.log")"
 out_a="$(tick box-a LAUNCH_ID=c-912 "${AFT[@]}" 2>&1)"
 [[ "$(launches p1-pre)" == 1 && "$(launches p1-other)" == 0 && "$(launches p1-far)" == 0 ]] &&
-  [[ "$(field "$P1" hold_reason)" == "on box-b: held: waiting on SPL-77: not landed on origin/master; its brief p1-far.md is not under"* ]] &&
+  [[ "$(field "$P1" hold_reason)" == "on box-b: held: waiting on SPL-77: not landed on origin/master; priority 1: does not hold the queue (SPL-8402); its brief p1-far.md is not under"* ]] &&
   pass "7 the holder places the prerequisite (Issue: SPL-77), holds the unrelated row and keeps box-b's reason at the head of its own" ||
   fail "7 holder: $out_a | $(cat "$T/launch.log") | $(hubrow "$P1")"
 n="$(grep -c '^box-b ' "$T/holds.log")"
@@ -380,8 +391,9 @@ fresh; : >"$T/holds.log"; rm -f "$T/box-a/spool/asks/.place.wait" "$T/box-b/spoo
 brief box-b p8-far; echo 'After: p8-mid' >>"$T/box-b/briefs/p8-far.md"
 brief box-b p8-mid; echo 'After: p8-last' >>"$T/box-b/briefs/p8-mid.md"
 brief box-a p8-last
-queue box-a "$QL" p8-last 3700; queue box-b "$QM" p8-mid 3600; queue box-b "$Q1" p8-far 3500
-jq --arg p "$Q1" 'map(if .ask_id == $p then .priority = 1 else . end)' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+brief box-b p1-anchor
+queue box-a "$QL" p8-last 3700; queue box-b "$QM" p8-mid 3600; queue box-b "$Q1" p8-far 3500; queue box-b "$AN" p1-anchor 60
+jq --arg p "$Q1" --arg a "$AN" 'map(if .ask_id == $p or .ask_id == $a then .priority = 1 else . end)' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 for r in 1 2; do
   tick box-b LAUNCH_ID=c-92$r "${AFT[@]}" >/dev/null 2>&1
   out_a="$(tick box-a LAUNCH_ID=c-93$r "${AFT[@]}" 2>&1)"
@@ -392,6 +404,32 @@ done
 [[ "$(launches p8-last)" == 1 && "$(launches p8-mid)" == 0 && "$(launches p8-far)" == 0 ]] &&
   pass "8 the holder follows the chain across boxes and places its last link" ||
   fail "8 holder: $out_a | $(cat "$T/launch.log") | $(hubrow "$QL")"
+
+# 9. SPL-8402: a priority 1 row held on its After: holds no row, until it lands -------
+P9=83100901-0000-4000-8000-000000000001 O9=83100902-0000-4000-8000-000000000002 O9B=83100903-0000-4000-8000-000000000003
+fresh; : >"$T/holds.log"; rm -f "$T/box-a/spool/asks/.place.wait" "$T/box-b/spool/asks/.place.wait" "$T/box-b/spool/asks/.place.p1sent"
+brief box-b p9-far; echo 'After: SPL-78' >>"$T/box-b/briefs/p9-far.md"
+brief box-a p9-low; brief box-a p9-low2
+queue box-a "$O9" p9-low 3700; queue box-a "$O9B" p9-low2 3650; queue box-b "$P9" p9-far 3500
+jq --arg p "$P9" 'map(if .ask_id == $p then .priority = 1 else . end)' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+tick box-b LAUNCH_ID=c-941 "${AFT[@]}" >/dev/null 2>&1
+out_a="$(tick box-a LAUNCH_ID=c-942 "${AFT[@]}" 2>&1)"
+[[ "$(launches p9-low)" == 1 && "$(launches p9-far)" == 0 ]] &&
+  grep -q "INFO PRIO-01 first (SPL-8402): priority-1 row(s) that cannot start hold no row: ${P9:0:8} (claude:p9-far): held on SPL-78" <<<"$out_a" &&
+  pass "9 the holder places a lower row past the only priority 1 row, held on its After: key on box-b" ||
+  fail "9 stuck p1: $out_a | $(cat "$T/launch.log") | $(hubrow "$P9")"
+git -C "$T/specs" -c user.name='FirstName LastName' -c user.email=dev@example.com commit -q --allow-empty -m 'fix(orc, SPL-78): landed' &&
+  git -C "$T/specs" push -q origin master 2>/dev/null
+# box-b's pass without its launch (a tick would place the row at once): the After: hold, then the send
+on box-b 'spl_asks_init; rows="$(spl_spawn_q_rows)"; spl_spawn_place_after_hold "$(spl_spawn_place_mark "$(spl_spawn_place_home_rows c-001@box-b "$rows")")" >/dev/null; spl_spawn_place_home_p1_send c-001@box-b' "${AFT[@]}" >/dev/null 2>&1
+[[ "$(field "$P9" hold_reason)" != *"held: waiting on"* ]] && [[ "$(tail -1 "$T/holds.log")" == "box-b "* ]] &&
+  pass "9 SPL-78 landed: box-b takes its \"held: waiting on\" reason off the hub" ||
+  fail "9 drop: $(hubrow "$P9") | $(cat "$T/holds.log")"
+out_a="$(tick box-a LAUNCH_ID=c-943 "${AFT[@]}" 2>&1)"
+[[ "$(launches p9-low2)" == 0 && "$(field "$O9B" state)" == queued ]] &&
+  grep -q "INFO PRIO-01 first (SPL-8310): 1 row(s) below priority 1 hold (${O9B:0:8})" <<<"$out_a" &&
+  pass "9 the priority 1 row can start now: the holder holds the next lower row again" ||
+  fail "9 holds again: $out_a | $(cat "$T/launch.log")"
 
 echo "spl-spawn-place-cross-box: $fails failure(s)"
 (( fails == 0 ))

@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: do_spl_review_split (SPL-8408; owner HUM-10, 2026-12-18): a
+#          PRIO-01 change, or one over REVIEW_SPLIT_LINES (300) changed
+#          lines, gets two R7 briefs, a CODE half and a TESTS half, one
+#          queue row each; any other change keeps its one seat. A sandbox:
+#          a bare origin with review branches of a known size, briefs in a
+#          temp dir, do_spl_spawn_enqueue and do_spl_ask_put stubbed (they
+#          log their env). No network, no hub, no live spool.
+#     1. RED CONTROL a priority-3 change of 10 lines -> one seat, the brief
+#        byte-identical, no second brief
+#     2. PRIO-01, 10 lines, dry run -> two seats planned, nothing written
+#     3. PRIO-01 live -> the brief is the CODE half, <slug>-tests-r7.md the
+#        TESTS half: Review-Half / Review-Pair / Review-Vendor after Head:,
+#        the two-seat section naming the half, the other slug and the sha;
+#        the rest of the brief kept; both read as review briefs
+#        (spool_review_brief) and carry the GO rule
+#     4. 301 changed lines at priority 3 -> two seats; 300 -> one
+#     5. vendors by agy -> grok -> claude: a claude author -> agy + grok, an
+#        agy author -> grok + claude, a grok author -> agy + claude, Kind
+#        secret with a claude author -> grok + claude, secret with a grok
+#        author -> claude twice
+#     6. a brief already split -> not split again (rc 0, unchanged)
+#     7. no Head: sha -> rc 1; a sha not here is fetched from its branch;
+#        not here, no branch, priority 3 -> rc 1 (decide by hand); a -reviewer
+#        slug -> <x>-tests-reviewer; a slug with neither -> <slug>-tests
+#     8. REVIEW_SPLIT_ASK + DRY_RUN=0 -> the CODE seat on that ask, the
+#        TESTS seat on a new ask (put with the brief's Task: as topic), two
+#        enqueue calls; no SPAWN_CLASS -> rc 1 before any enqueue
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=test-lib.inc.sh
+source "$TEST_DIR/test-lib.inc.sh"
+fails=0
+FUNC="${REVIEW_SPLIT_FUNC:-$PROJ_ROOT/src/bash/run/spl-review-split.func.sh}"
+FEAT="$PROJ_ROOT/src/bash/features/spawn-agents"
+G=(git -c user.name=t -c user.email=t@example.com -c init.defaultBranch=master)
+B="$T/briefs"
+
+"${G[@]}" init -q --bare "$T/origin.git"
+"${G[@]}" clone -q "$T/origin.git" "$T/repo" 2>/dev/null
+seq 1 400 >"$T/repo/a.txt" && "${G[@]}" -C "$T/repo" add a.txt && "${G[@]}" -C "$T/repo" commit -qm base
+"${G[@]}" -C "$T/repo" push -q origin HEAD:master
+# head <name> <changed lines>: a commit on origin/review/<name> off master changing that many lines; prints its sha
+head_of() {
+  "${G[@]}" -C "$T/repo" checkout -q -B "$1" origin/master
+  seq 1 "$2" | sed 's/^/x/' >"$T/repo/b-$1.txt" && "${G[@]}" -C "$T/repo" add "b-$1.txt" && "${G[@]}" -C "$T/repo" commit -qm "$1"
+  "${G[@]}" -C "$T/repo" push -q origin "HEAD:refs/heads/review/$1"
+  "${G[@]}" -C "$T/repo" rev-parse HEAD
+}
+S10=$(head_of s10 10); S300=$(head_of s300 300); S301=$(head_of s301 301)
+"${G[@]}" -C "$T/repo" checkout -q master
+# brief <slug> <prio> <sha> <branch> [author] [kind]: an R7 brief as the template fills it
+brief() {
+  mkdir -p "$B"
+  printf '# Lane brief: R7 of SPL-1 (%s): a fix, %s on review/%s (%s@boxa)\n\nIssue: SPL-1\nKind: %s\nPriority: %s\nAuthor: %s@boxa (x)\nHead: %s (branch origin/review/%s)\nTask: dispatch-r7-spl1\n\nFRESH session, read-only.\n\n## Scope\n1. the fix\n' \
+    "PRIO-0$2" "$3" "$4" "${5:-c-222}" "${6:-specs_and_docs}" "$2" "${5:-c-222}" "$3" "$4" >"$B/$1.md"
+}
+# run [VAR=value]...: the action in a fresh bash; output in $T/out, rc returned
+run() {
+  # shellcheck disable=SC2016 # the script is single-quoted on purpose
+  env PROJ_PATH="$PROJ_ROOT" REVIEW_SPLIT_REPO="$T/repo" DRY_RUN=0 CALLS="$T/calls" "$@" bash -c '
+    set -uo pipefail
+    do_log() { echo "$*"; }
+    spl_role_seat() { echo c-001; }
+    do_spl_spawn_enqueue() { echo "enqueue ask=$ASK_ID place=$SPAWN_PLACE class=$SPAWN_CLASS" >>"$CALLS"; }
+    do_spl_ask_put() { echo "put ask=$ASK_ID kind=$ASK_KIND from=$ASK_FROM topic=$ASK_TOPIC" >>"$CALLS"; }
+    source "$0" || { echo "FATAL cannot source $0"; exit 97; }
+    do_spl_review_split' "$FUNC" >"$T/out" 2>&1
+}
+is_review() { ( . "$FEAT/lib/review-scope.inc.sh" && spool_review_brief "$@" ) 2>/dev/null; }
+
+# --- 1. one seat -----------------------------------------------------------------
+brief c001-spl1-r7 3 "$S10" s10; cp "$B/c001-spl1-r7.md" "$T/orig"
+run REVIEW_BRIEF="$B/c001-spl1-r7.md"; rc=$?
+(( rc == 0 )) && grep -qx 'review-split: one seat (not PRIO-01, 10 changed lines, at most 300)' "$T/out" &&
+  cmp -s "$T/orig" "$B/c001-spl1-r7.md" && [[ ! -e "$B/c001-spl1-tests-r7.md" ]] &&
+  pass "1. RED CONTROL: a priority-3 change of 10 lines keeps one seat, the brief byte-identical" ||
+  fail "1. one seat rc=$rc out=$(cat "$T/out")"
+
+# --- 2. PRIO-01, dry run --------------------------------------------------------------
+rm -rf "$B"; brief c001-spl1-r7 1 "$S10" s10; cp "$B/c001-spl1-r7.md" "$T/orig"
+run REVIEW_BRIEF="$B/c001-spl1-r7.md" DRY_RUN=1; rc=$?
+(( rc == 0 )) && grep -qx 'review-split: two seats (PRIO-01, 10 changed lines): CODE agy:c001-spl1-r7, TESTS grok:c001-spl1-tests-r7' "$T/out" &&
+  grep -q '^PLAN write' "$T/out" && cmp -s "$T/orig" "$B/c001-spl1-r7.md" && [[ ! -e "$B/c001-spl1-tests-r7.md" ]] &&
+  pass "2. PRIO-01 dry run: two seats planned, nothing written" || fail "2. dry rc=$rc out=$(cat "$T/out")"
+
+# --- 3. PRIO-01 live -----------------------------------------------------------------
+run REVIEW_BRIEF="$B/c001-spl1-r7.md"; rc=$?
+C="$B/c001-spl1-r7.md" TS="$B/c001-spl1-tests-r7.md"
+hdr() { grep -A3 -m1 '^Head:' "$1" | tail -n 3 | paste -sd'|'; }
+if (( rc == 0 )) && [[ "$(hdr "$C")" == "Review-Half: CODE|Review-Pair: c001-spl1-tests-r7|Review-Vendor: agy" &&
+  "$(hdr "$TS")" == "Review-Half: TESTS|Review-Pair: c001-spl1-r7|Review-Vendor: grok" ]] &&
+  grep -qF 'Your half: **CODE**. The other seat'"'"'s half: TESTS, placed as' "$C" && grep -qF '`c001-spl1-tests-r7`' "$C" &&
+  grep -qF 'Your half: **TESTS**. The other seat'"'"'s half: CODE, placed as' "$TS" &&
+  grep -qF "merge-base(origin/master, $S10)..$S10" "$TS" && grep -qxF 'PRIO-01, 10 changed lines.' "$C" &&
+  diff <(grep -v '^Review-' "$C" | sed '/^## Two-seat review/,$d') <(cat "$T/orig"; echo) >/dev/null &&
+  grep -qx "enqueue: SPAWN_PLACE=agy:c001-spl1-r7 (CODE half, the R7 ask)" "$T/out" &&
+  grep -qx "enqueue: SPAWN_PLACE=grok:c001-spl1-tests-r7 (TESTS half, its own ask: one row per ask)" "$T/out" && [[ ! -s "$T/calls" ]]; then
+  pass "3. PRIO-01: the CODE half in place, the TESTS half beside it, header lines after Head:, the section, two enqueue lines, nothing queued"
+else fail "3. live rc=$rc out=$(cat "$T/out") code=$(hdr "$C") tests=$(hdr "$TS" 2>/dev/null)"; fi
+[[ -s "$C" && -s "$TS" ]] && is_review "$C" && is_review "$TS" && pass "3. both halves read as review briefs" || fail "3. a half is no review brief"
+GR='sends the change back; one PASS while the other seat has not reported'
+grep -qF "$GR" "$C" && grep -qF "$GR" "$TS" && pass "3. both halves carry the GO rule" || fail "3. a half lacks the GO rule"
+
+# --- 4. the line count -------------------------------------------------------------------
+for c in "$S301:s301:two seats (301 changed lines over 300)" "$S300:s300:one seat (not PRIO-01, 300 changed lines, at most 300)"; do
+  IFS=: read -r sha br want <<<"$c"
+  rm -rf "$B"; brief c001-spl1-r7 3 "$sha" "$br"
+  run REVIEW_BRIEF="$B/c001-spl1-r7.md"; rc=$?
+  (( rc == 0 )) && grep -q "^review-split: $want" "$T/out" && pass "4. $br at priority 3: $want" || fail "4. $br rc=$rc out=$(cat "$T/out")"
+done
+
+# --- 5. vendors ----------------------------------------------------------------------------
+for c in "a-333 specs_and_docs grok claude" "g-111 specs_and_docs agy claude" "c-222 secret grok claude" "g-111 secret claude claude" "c-222 orchestration grok claude"; do
+  read -r au kd v1 v2 <<<"$c"
+  rm -rf "$B"; brief c001-spl1-r7 1 "$S10" s10 "$au" "$kd"
+  run REVIEW_BRIEF="$B/c001-spl1-r7.md" DRY_RUN=1
+  grep -q "CODE $v1:c001-spl1-r7, TESTS $v2:c001-spl1-tests-r7\$" "$T/out" && pass "5. author $au, Kind $kd -> $v1 + $v2" ||
+    fail "5. $au $kd: $(cat "$T/out")"
+done
+
+# --- 6. not split twice -----------------------------------------------------------------------
+rm -rf "$B"; brief c001-spl1-r7 1 "$S10" s10; run REVIEW_BRIEF="$B/c001-spl1-r7.md"; cp "$B/c001-spl1-r7.md" "$T/split"
+rm -f "$B/c001-spl1-tests-r7.md"; run REVIEW_BRIEF="$B/c001-spl1-r7.md"; rc=$?
+(( rc == 0 )) && grep -q 'not split again' "$T/out" && cmp -s "$T/split" "$B/c001-spl1-r7.md" && [[ ! -e "$B/c001-spl1-tests-r7.md" ]] &&
+  pass "6. a split brief is not split again" || fail "6. twice rc=$rc out=$(cat "$T/out")"
+
+# --- 7. the head -------------------------------------------------------------------------------
+rm -rf "$B"; brief c001-spl1-r7 1 "$S10" s10; sed -i '/^Head:/d' "$B/c001-spl1-r7.md"
+run REVIEW_BRIEF="$B/c001-spl1-r7.md"; (( $? == 1 )) && grep -q "FATAL .* has no 'Head: <40-hex sha>' line" "$T/out" &&
+  pass "7. no Head: line -> rc 1" || fail "7. no head: $(cat "$T/out")"
+rm -rf "$B" "$T/repo2"; "${G[@]}" clone -q --no-local --single-branch --branch master "$T/origin.git" "$T/repo2" 2>/dev/null
+"${G[@]}" -C "$T/repo2" cat-file -e "$S301^{commit}" 2>/dev/null && fail "7. fixture: the clone has the review sha" || true
+brief c001-spl1-r7 3 "$S301" s301; run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_REPO="$T/repo2" DRY_RUN=1; rc=$?
+(( rc == 0 )) && grep -q '^review-split: two seats (301 changed lines over 300)' "$T/out" && pass "7. a sha not here is fetched from its branch and counted" ||
+  fail "7. fetch rc=$rc out=$(cat "$T/out")"
+rm -rf "$B"; brief c001-spl1-r7 3 0123456789abcdef0123456789abcdef01234567 gone
+run REVIEW_BRIEF="$B/c001-spl1-r7.md" DRY_RUN=1; (( $? == 1 )) && grep -q 'FATAL .* cannot be counted here' "$T/out" &&
+  pass "7. not here, no branch, priority 3 -> rc 1, decide by hand" || fail "7. uncounted: $(cat "$T/out")"
+for c in "c001-x-agy-reviewer:c001-x-agy-tests-reviewer" "c001-x:c001-x-tests"; do
+  rm -rf "$B"; brief "${c%%:*}" 1 "$S10" s10; run REVIEW_BRIEF="$B/${c%%:*}.md"
+  [[ -s "$B/${c#*:}.md" ]] && pass "7. slug ${c%%:*} -> TESTS ${c#*:}" || fail "7. slug ${c%%:*}: $(ls "$B")"
+done
+
+# --- 8. queued ------------------------------------------------------------------------------
+rm -rf "$B"; brief c001-spl1-r7 1 "$S10" s10; : >"$T/calls"
+run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_ASK=8a70dfd7 SPAWN_CLASS=feature; rc=$?
+mapfile -t calls <"$T/calls"
+if (( rc == 0 )) && [[ ${#calls[@]} == 3 && "${calls[0]}" == "enqueue ask=8a70dfd7 place=agy:c001-spl1-r7 class=feature" ]] &&
+  [[ "${calls[1]}" =~ ^put\ ask=([0-9a-f-]{36})\ kind=task\ from=c-001\ topic=dispatch-r7-spl1$ ]] &&
+  [[ "${calls[2]}" == "enqueue ask=${BASH_REMATCH[1]} place=grok:c001-spl1-tests-r7 class=feature" ]]; then
+  pass "8. REVIEW_SPLIT_ASK: CODE on the R7 ask, TESTS on a new ask put with the brief's Task:, one row each"
+else fail "8. queue rc=$rc calls=$(cat "$T/calls") out=$(tail -3 "$T/out")"; fi
+rm -rf "$B"; brief c001-spl1-r7 1 "$S10" s10; : >"$T/calls"
+run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_ASK=8a70dfd7 SPAWN_CLASS=; rc=$?
+(( rc == 1 )) && [[ ! -s "$T/calls" ]] && grep -q 'FATAL REVIEW_SPLIT_ASK needs SPAWN_CLASS' "$T/out" &&
+  pass "8. REVIEW_SPLIT_ASK with no SPAWN_CLASS -> rc 1, nothing queued" || fail "8. no class rc=$rc calls=$(cat "$T/calls")"
+
+echo "spl-review-split: ${fails} failure(s)"
+[ "$fails" -eq 0 ]

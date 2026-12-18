@@ -1,0 +1,154 @@
+#!/bin/bash
+#------------------------------------------------------------------------------
+# @description Two R7 seats for a PRIO-01 or large change, the work split
+# @description (SPL-8408; owner HUM-10, 2026-12-18, relayed by c-001 msgs
+# @description 6b1086a7, cf42dfd6, 5b7ea31d: "PRIO-01 changes and changes over
+# @description ~300 lines get TWO R7 reviewers at once, cross-vendor ... one
+# @description reads and judges the CODE, the other runs and judges the
+# @description TESTS"). The dispatch holder writes the R7 brief (template:
+# @description run/assets/spl-review-split/r7-brief-template.md) and runs this
+# @description before it queues the seat. It reads the brief's `Head:
+# @description <40-hex> (branch origin/<b>)`, `Priority:`, `Author: <id>@<box>`
+# @description and `Kind:` lines and counts the head's changed lines
+# @description (insertions + deletions of merge-base(origin/master, head)..head;
+# @description the sha is fetched from its branch when it is not here):
+# @description   one seat: the priority is not 1 (or PRIO-01) and the count is
+# @description     at most REVIEW_SPLIT_LINES: `review-split: one seat (<why>)`,
+# @description     the brief unchanged (today's rule)
+# @description   two seats: the brief becomes the CODE half (in place) and a
+# @description     second brief, its slug with -tests before a trailing -r7 or
+# @description     -reviewer (else appended), the TESTS half. Each gets the
+# @description     header lines `Review-Half: CODE|TESTS`, `Review-Pair: <the
+# @description     other slug>` and `Review-Vendor: <vendor>` after its Head:
+# @description     line, and the two-seat section (assets/spl-review-split/
+# @description     two-seat.md). The vendors: the first two of agy -> grok ->
+# @description     claude, the author's vendor skipped except claude (the last
+# @description     step), agy skipped on Kind secret or orchestration; when
+# @description     one is left both seats take it. The placer still re-seats
+# @description     a vendor that is out (SPL-8301).
+# @description It prints one `enqueue:` line per seat. With REVIEW_SPLIT_ASK
+# @description and DRY_RUN=0 it queues them (one row per ask): the CODE seat
+# @description on that ask, the TESTS seat on a new ask (do_spl_ask_put, kind
+# @description task, topic the brief's Task:) through do_spl_spawn_enqueue,
+# @description SPAWN_CLASS from the caller. A brief with a Review-Half: line
+# @description is not split again (rc 0). No Head: sha, or no count and no
+# @description priority 1: FATAL, rc 1. Dry run unless DRY_RUN=0: PLAN lines.
+# @param REVIEW_BRIEF (required) - the R7 brief, e.g. <spool root>/dispatch/briefs/<slug>.md
+# @param REVIEW_SPLIT_LINES (optional) - changed lines over which two seats review, default 300
+# @param REVIEW_SPLIT_REPO (optional) - the repo whose origin holds the head, default this checkout
+# @param REVIEW_SPLIT_ASK (optional) - the R7 ask id; with DRY_RUN=0 the seats are queued (needs SPAWN_CLASS)
+# @param SPAWN_CLASS (optional) - the queue class, passed to do_spl_spawn_enqueue; needed with REVIEW_SPLIT_ASK
+# @param ASK_BY (optional) - the acting agent <ID>@<box> for the new ask; default role seat 1
+# @param DRY_RUN (optional) - 1 (default) or 0
+# @example REVIEW_BRIEF=/var/spool-hub/dispatch/briefs/c001-spl8408-r7.md ./run -a do_spl_review_split
+# @example REVIEW_BRIEF=/var/spool-hub/dispatch/briefs/c001-spl8408-r7.md REVIEW_SPLIT_ASK=8a70dfd7 SPAWN_CLASS=feature DRY_RUN=0 ./run -a do_spl_review_split
+#------------------------------------------------------------------------------
+do_spl_review_split() {
+  local brief="${REVIEW_BRIEF:-}" dry="${DRY_RUN:-1}" max="${REVIEW_SPLIT_LINES:-300}" sha branch author kind n why slug tslug v
+  [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1"; return 1; }
+  [[ "$max" =~ ^[0-9]+$ ]] || { do_log "FATAL REVIEW_SPLIT_LINES must be a whole number, got: '$max'"; return 1; }
+  [[ -r "$brief" ]] || { do_log "FATAL REVIEW_BRIEF is no readable file: '$brief'"; return 1; }
+  if grep -qE '^Review-Half:' "$brief"; then do_log "INFO $brief is one seat of a two-seat review already: not split again"; return 0; fi
+  sha="$(_spl_review_split_field "$brief" Head '[0-9a-f]{40}')"
+  [[ -n "$sha" ]] || { do_log "FATAL $brief has no 'Head: <40-hex sha>' line"; return 1; }
+  branch="$(grep -m1 -E '^Head:' "$brief" | sed -nE 's/.*branch origin\/([A-Za-z0-9._\/-]+).*/\1/p')"
+  author="$(_spl_review_split_field "$brief" Author '[acgmq]-[0-9]{3,}')"
+  kind="$(_spl_review_split_field "$brief" Kind '[a-z_]+')"
+  n="$(_spl_review_split_count "$sha" "$branch")"
+  why="$(_spl_review_split_why "$brief" "$n" "$max")" || {
+    [[ -n "$n" ]] || { do_log "FATAL ${sha:0:12} cannot be counted here (not fetched from '${branch:-no branch}') and the brief is no priority 1: split or not, decide by hand"; return 1; }
+    echo "review-split: one seat ($why)"; return 0
+  }
+  slug="${brief##*/}" && slug="${slug%.md}"
+  if [[ "$slug" =~ ^(.+)-(r7|reviewer)$ ]]; then tslug="${BASH_REMATCH[1]}-tests-${BASH_REMATCH[2]}"; else tslug="$slug-tests"; fi
+  [[ ! -e "${brief%/*}/$tslug.md" ]] || { do_log "FATAL ${brief%/*}/$tslug.md exists already: remove it or split by hand"; return 1; }
+  read -r -a v <<<"$(_spl_review_split_vendors "${author%%-*}" "$kind")"
+  echo "review-split: two seats ($why): CODE ${v[0]}:$slug, TESTS ${v[1]}:$tslug"
+  if [[ "$dry" == 1 ]]; then
+    echo "PLAN write $brief (CODE half) and ${brief%/*}/$tslug.md (TESTS half)"
+  else
+    _spl_review_split_write "$brief" "${brief%/*}/$tslug.md" TESTS CODE "$slug" "${v[1]}" "$sha" "$why" &&
+      _spl_review_split_write "$brief" "$brief" CODE TESTS "$tslug" "${v[0]}" "$sha" "$why" || return 1
+  fi
+  echo "enqueue: SPAWN_PLACE=${v[0]}:$slug (CODE half, the R7 ask)"
+  echo "enqueue: SPAWN_PLACE=${v[1]}:$tslug (TESTS half, its own ask: one row per ask)"
+  [[ -n "${REVIEW_SPLIT_ASK:-}" && "$dry" == 0 ]] || return 0
+  _spl_review_split_enqueue "$brief" "${v[0]}:$slug" "${v[1]}:$tslug"
+}
+
+# _spl_review_split_field <brief> <Name> <value regex>: the value of the
+# first `<Name>:` line when it opens with the regex; nothing otherwise.
+_spl_review_split_field() {
+  grep -m1 -E "^$2:" "$1" | sed -nE "s/^$2:[[:space:]]*($3).*/\\1/p"
+}
+
+# _spl_review_split_count <sha> <branch>: insertions + deletions of
+# merge-base(origin/master, sha)..sha in REVIEW_SPLIT_REPO; the sha is
+# fetched from origin/<branch> once when it is not here. Nothing when it
+# cannot be counted.
+_spl_review_split_count() {
+  local repo base
+  repo="${REVIEW_SPLIT_REPO:-$(git -C "$PROJ_PATH" rev-parse --show-toplevel 2>/dev/null)}"
+  git -C "$repo" cat-file -e "$1^{commit}" 2>/dev/null ||
+    { [[ -n "$2" ]] && timeout 120 git -C "$repo" fetch --quiet origin "$2" >/dev/null 2>&1; }
+  base="$(git -C "$repo" merge-base origin/master "$1" 2>/dev/null)" || return 0
+  git -C "$repo" diff --shortstat "$base" "$1" 2>/dev/null |
+    awk '{ n = 0; for (i = 1; i < NF; i++) if ($(i + 1) ~ /^(insertion|deletion)/) n += $i; print n } END { if (NR == 0) print 0 }'
+}
+
+# _spl_review_split_why <brief> <count> <max>: rc 0 and why there are two
+# seats (priority 1, or the count over max); rc 1 and why there is one.
+_spl_review_split_why() {
+  local p=0
+  grep -qiE '^Priority:[[:space:]]*(1|PRIO-01)([^0-9]|$)' "$1" && p=1
+  if (( p )) && [[ -n "$2" ]] && (( $2 > $3 )); then echo "PRIO-01, $2 changed lines over $3"; return 0; fi
+  (( p )) && { echo "PRIO-01, ${2:-uncounted} changed lines"; return 0; }
+  [[ -n "$2" ]] || { echo "not PRIO-01, lines uncounted"; return 1; }
+  (( $2 > $3 )) && { echo "$2 changed lines over $3"; return 0; }
+  echo "not PRIO-01, $2 changed lines, at most $3"; return 1
+}
+
+# _spl_review_split_vendors <author id letter> <kind>: the two seats' vendors,
+# the review precedence agy -> grok -> claude (20-spawn-an-agent.md
+# "Reviews:"): the author's vendor skipped except claude, agy skipped on a
+# secret-class kind; one left: both seats.
+_spl_review_split_vendors() {
+  local av="" v out=()
+  case "$1" in a) av=agy ;; g) av=grok ;; c) av=claude ;; esac
+  for v in agy grok claude; do
+    [[ "$v" == agy && "$2" =~ ^(secret|orchestration)$ ]] && continue
+    [[ "$v" == "$av" && "$v" != claude ]] && continue
+    out+=("$v")
+  done
+  echo "${out[0]} ${out[1]:-${out[0]}}"
+}
+
+# _spl_review_split_write <from> <to> <half> <other half> <other slug>
+# <vendor> <sha> <why>: <to> is <from> with the three Review- header lines
+# after its Head: line and the two-seat section at its end.
+_spl_review_split_write() {
+  local t body
+  t="$(cat "$PROJ_PATH/src/bash/run/assets/spl-review-split/two-seat.md")" || { do_log "FATAL no two-seat.md template"; return 1; }
+  t="${t//\{\{HALF\}\}/$3}" && t="${t//\{\{OTHER_HALF\}\}/$4}" && t="${t//\{\{OTHER_SLUG\}\}/$5}"
+  t="${t//\{\{SHA\}\}/$7}" && t="${t//\{\{WHY\}\}/$8}"
+  body="$(awk -v h="Review-Half: $3" -v p="Review-Pair: $5" -v v="Review-Vendor: $6" \
+    '{ print } !d && /^Head:/ { print h; print p; print v; d = 1 }' "$1")" || return 1
+  printf '%s\n%s\n' "$body" "$t" >"$2.tmp.$$" && mv -f "$2.tmp.$$" "$2" || { do_log "FATAL cannot write $2"; return 1; }
+  do_log "OK wrote $2 ($3 half, $6)"
+}
+
+# _spl_review_split_enqueue <brief> <vendor:CODE slug> <vendor:TESTS slug>:
+# the CODE seat on REVIEW_SPLIT_ASK, the TESTS seat on a new ask (one row per
+# ask), both through do_spl_spawn_enqueue.
+_spl_review_split_enqueue() {
+  local id task
+  [[ -n "${SPAWN_CLASS:-}" ]] || { do_log "FATAL REVIEW_SPLIT_ASK needs SPAWN_CLASS (the queue class of the review seats)"; return 1; }
+  ASK_ID="$REVIEW_SPLIT_ASK" SPAWN_PLACE="$2" do_spl_spawn_enqueue || { do_log "FATAL the CODE seat $2 was not queued"; return 1; }
+  id="$(python3 -c 'import uuid; print(uuid.uuid4())')" || return 1
+  task="$(_spl_review_split_field "$1" Task '[A-Za-z0-9._-]+')"
+  ASK_ID="$id" ASK_KIND=task ASK_FROM="${ASK_BY:-$(spl_role_seat 1)}" ASK_TOPIC="$task" \
+    ASK_SUMMARY="R7 TESTS half ${3#*:} (SPL-8408 two-seat review)" do_spl_ask_put ||
+    { do_log "FATAL the TESTS seat's ask $id was not put: queue ${3} by hand"; return 1; }
+  ASK_ID="$id" SPAWN_PLACE="$3" do_spl_spawn_enqueue || { do_log "FATAL the TESTS seat $3 was not queued (ask $id)"; return 1; }
+  do_log "OK queued both seats: $2 on ask $REVIEW_SPLIT_ASK, $3 on ask $id"
+}

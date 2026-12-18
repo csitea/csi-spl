@@ -1,0 +1,66 @@
+# Two R7 seats for a PRIO-01 or large change (SPL-8408)
+
+Part of spec 206 (delivery throughput), epic SPL-2398. Issue SPL-8408.
+
+## 1. The owner's words
+
+Owner HUM-10, 2026-12-18 10:53Z-10:54Z, relayed by c-001 (msgs 6b1086a7,
+cf42dfd6, 5b7ea31d on task d50ef410; discussion 45c362c9):
+
+- "yes, post the 2-reviewer rule as my order", asked "can we assign 2
+  reviewers on 1 lane": PRIO-01 changes and changes over ~300 lines get TWO
+  R7 reviewers at once, cross-vendor (agy -> grok -> claude; Kind secret:
+  no agy), the work split: one reads and judges the CODE, the other runs
+  and judges the TESTS, red controls included. GO on one PASS when the
+  other has no FAIL; a FAIL from either sends it back. All other changes:
+  one R7 reviewer, as now. Both seats fresh and single-use (amends
+  SPL-8240).
+- "and improve the qto prompts to implement it in the prompting next time
+  when reviewers are instantiated".
+- "create a new issue with prio-01 to codify as much as possible this
+  change" -> SPL-8408.
+
+"GO on one PASS when the other has no FAIL" is read as: the other seat's
+line is in and it is no FAIL. One PASS while the other seat has not
+reported waits, as check [10] of `do_spl_review_go` already did for any
+second seat.
+
+## 2. What is in code
+
+| part | where | what it does |
+|---|---|---|
+| the brief template | `csi-spl-orc/src/bash/run/assets/spl-review-split/r7-brief-template.md` | the R7 brief the dispatch holder fills: `Priority:`, `Author:`, `Head: <sha> (branch origin/<b>)`, `Task:`, the scope and the verdict line |
+| the split | `do_spl_review_split` (`csi-spl-orc/src/bash/run/spl-review-split.func.sh`) | reads the brief, counts the head's changed lines (insertions + deletions of merge-base(origin/master, head)..head). Priority 1 or over `REVIEW_SPLIT_LINES` (300): the brief becomes the CODE half and `<slug>-tests[-r7\|-reviewer].md` the TESTS half, each with `Review-Half:`, `Review-Pair:` and `Review-Vendor:` lines and the section `assets/spl-review-split/two-seat.md`; else one seat, the brief byte-identical. The vendors: the first two of agy -> grok -> claude, the author's skipped except claude, agy skipped on Kind secret or orchestration. It prints one `enqueue:` line per seat, and with `REVIEW_SPLIT_ASK` and `DRY_RUN=0` queues the CODE seat on that ask and the TESTS seat on a new ask (one row per ask) |
+| the prompt | `spawn-agents/assets/seed-review-split.txt`, rendered by `spool_review_split_seed` (`spawn-agents/lib/review-scope.inc.sh`) | a brief with a `Review-Half:` line gets the split rule, its half filled in, right after the issue-scope rule, in every vendor's seed (`spawn-core.inc.sh`), a rotation's and a restart's, and in chain and task prompts (`spawn-chain-core.inc.sh`) |
+| the GO | `_spl_review_go_pair_fail`, check [10] of `do_spl_review_go` | in a two-seat review, another reviewer's newest R7 line for the sha in the holder's spool that is a FAIL turns this PASS into a WAIT naming it; that seat's later PASS on the sha still sends the one GO. A one-seat review keeps today's rule |
+
+How the holder runs it:
+
+1. Fill the template, save it as `dispatch/briefs/<slug>.md`.
+2. `cd csi-spl-orc && REVIEW_BRIEF=<that file> ./run -a do_spl_review_split`
+   (a dry run: it says one seat or two, and why).
+3. `REVIEW_BRIEF=<file> REVIEW_SPLIT_ASK=<ask> SPAWN_CLASS=<class> DRY_RUN=0 ./run -a do_spl_review_split`
+   writes the halves and queues both rows; without `REVIEW_SPLIT_ASK` it
+   writes them and prints the two `enqueue:` lines.
+
+## 3. Not in code yet
+
+- The placer (`spl-spawn-place.func.sh`) and `do_spl_spawn_enqueue` do not
+  split a review brief by themselves: the holder runs the action. Those two
+  files belonged to the SPL-8367 lane while this lane ran; a hook there is a
+  follow-up.
+- The review line check still refuses a `ran:` with no test, so the CODE
+  seat runs at least one test; the other brief-named tests go in `read:` as
+  `NOT RUN <test>: TESTS half` (check [12] reads that form).
+
+## 4. Tests
+
+- `csi-spl-orc/src/bash/tests/spl-review-split.tst.sh`: one seat at
+  priority 3 and 10 lines, two seats at PRIO-01 (dry run and live), 301 vs
+  300 lines, the vendors, not split twice, the head fetched, the queue rows.
+- `csi-spl-orc/src/bash/tests/spl-review-go.tst.sh` case 56: PASS + the other
+  seat's FAIL holds, PASS + none holds, PASS + PASS GOes, a one-seat review
+  keeps today's rule.
+- `csi-spl-orc/src/bash/features/spawn-agents/tests/test-seed-review-scope.sh`
+  case 6: the CODE and TESTS seeds of claude, grok and agy carry the split
+  rule once, a one-seat review none.

@@ -26,3 +26,22 @@ The placer does this by itself (`spl_spawn_place_review_vendor` and
 If you place or hand-place a review seat, place it the same way. The rule's
 one home is the "Reviews:" rule of the fleet CLAUDE.md
 (`csi-spl-orc/src/bash/features/spool-install/assets/claude/claude-md/20-spawn-an-agent.md`).
+
+## Two seats for a PRIO-01 or large change (SPL-8408)
+
+Owner HUM-10, 2026-12-18 (t1 45c362c9, relayed by c-001): "post the
+2-reviewer rule as my order".
+
+1. A PRIO-01 change, or one over ~300 changed lines, gets TWO R7 seats at
+   once, cross-vendor by the order above (secret-class work: no agy).
+2. The work is split. Your brief's `Review-Half:` line says your half:
+   CODE reads and judges the code; TESTS runs and judges the tests, each
+   red control red on origin/master and green on head. Do only your half.
+3. GO on one PASS while the other seat's line is in and is no FAIL; a FAIL
+   from either seat sends the change back.
+4. Every other change keeps one R7 seat. Both seats are fresh and
+   single-use.
+
+`do_spl_review_split` writes the two briefs; `do_spl_review_go` holds the GO
+on the other seat's FAIL. The rule's home is the "Reviews:" rule of the
+fleet CLAUDE.md, as above.

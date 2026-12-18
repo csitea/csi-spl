@@ -38,7 +38,9 @@
 # @description in the topic and sends the holder a note. Keep is only recorded.
 # @description The answer is read from every dispatcher seat of this machine's
 # @description desk: it lands with the seat that posted, and the lease may have
-# @description moved since (SPL-8364).
+# @description moved since (SPL-8364). A seat dir it cannot read gets one WARN
+# @description naming it, and the read window is not moved on, so the next run
+# @description reads the same answers again (SPL-8435).
 # @description The first live run posts nothing: it writes the start time, so
 # @description lanes that ended before this action existed stay quiet.
 # @description LANE_END_POST=0 turns it off. Dry run unless DRY_RUN=0.
@@ -416,16 +418,22 @@ _spl_lane_end_note() {
 
 # _spl_lane_end_answers: the people's answers to the end polls, read from the
 # desk inbox and archive of every dispatcher seat here (spl_dispatch_seat_spools). A file is read once: only those written
-# since the last look (2 min overlap). K is recorded; O is recorded as
+# since the last look (2 min overlap); a seat dir it cannot read is named in a
+# WARN and keeps that look where it was, so the next run reads the window again
+# (SPL-8435). K is recorded; O is recorded as
 # `overrule`, then every open overrule is filed, so a failed filing is tried
 # again from its record, not from the inbox.
 _spl_lane_end_answers() {
-  local d poll topic msg from pick rec start
+  local d poll topic msg from pick rec start u unread
   local -a seats
   compgen -G "$LEP_DIR/by-poll/*" >/dev/null || return 0
   d="$(spl_desk_dir "$TENANT_ID" "$DESK_BOX")" || [[ $? -eq 1 ]] || return 0
   start="$(date +%s)"
   mapfile -t seats < <(spl_dispatch_seat_spools "$d/spool" "$LEP_HOLDER")
+  unread="$(_spl_lane_end_unreadable "${seats[@]}")"
+  while IFS= read -r u; do
+    [[ -n "$u" ]] && do_log "WARN cannot read the seat dir $u: answers.since kept, the next run reads the window again"
+  done <<<"$unread"
   while IFS=$'\t' read -r poll topic msg from pick; do
     [[ -n "$poll" ]] || continue
     rec="$LEP_DIR/$(cat "$LEP_DIR/by-poll/$poll")"
@@ -435,11 +443,25 @@ _spl_lane_end_answers() {
     elif [[ ! -e "$rec/keep" ]]; then printf '%s\t%s\n' "$msg" "$from" >"$rec/keep"; _spl_lane_end_log "${rec##*/}" keep "from=$from msg=$msg"; fi
   done < <(_spl_lane_end_scan "$LEP_DIR/by-poll" "$(cat "$LEP_DIR/answers.since" 2>/dev/null || echo 0)" "${seats[@]}")
   [[ "$LEP_DRY" == 1 ]] && return 0
-  echo "$(( start - 120 ))" >"$LEP_DIR/answers.since"
+  [[ -n "$unread" ]] || echo "$(( start - 120 ))" >"$LEP_DIR/answers.since"
   for rec in "$LEP_DIR"/*/overrule; do
     rec="${rec%/overrule}"
     [[ -e "$rec/overrule" && ! -e "$rec/followup" && ! -e "$rec/followup-failed" ]] || continue
     (( $(date +%s) < $(cat "$rec/followup-next" 2>/dev/null || echo 0) )) || _spl_lane_end_followup "$rec"
+  done
+  return 0
+}
+
+# _spl_lane_end_unreadable SPOOL_DIR...: each seat dir, or its inbox or
+# archive, that exists but cannot be listed, one per line. The scan skips it,
+# so the answers in it would be passed over for good (SPL-8435).
+_spl_lane_end_unreadable() {
+  local s p
+  for s in "$@"; do
+    for p in "$s" "$s/inbox" "$s/archive"; do
+      [[ "$p" == "$s" || -e "$p" ]] || continue
+      [[ -r "$p" && -x "$p" ]] || { printf '%s\n' "$p"; break; }
+    done
   done
   return 0
 }

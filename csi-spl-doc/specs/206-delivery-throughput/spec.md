@@ -569,7 +569,11 @@ line on an issue; nothing calls it per instruction.
    discussion through the dispatch holder's desk: outcome, sha, served on
    dev / prd, the issue link, and a `poll` block (how-to-post section 7)
    with "keep" and "overrule". An overrule files the follow-up issue
-   (the poll answer path of spec 157 Rule 5).
+   (the poll answer path of spec 157 Rule 5). The answer is read from the
+   desk spool of every dispatcher seat of the lease machine (SPL-8364); a
+   seat dir that cannot be read is named in a WARN and the read window
+   (`answers.since`) stays where it was, so the next run reads it again
+   (SPL-8435).
 
 **Keeps.** S3: the issue line is the first line of the body only, passed
 through the hygiene scan (`do_check_dist_hygiene`'s patterns) and a secret

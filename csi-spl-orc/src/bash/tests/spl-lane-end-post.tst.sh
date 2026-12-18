@@ -34,6 +34,11 @@
 #        earlier holder's seat files ONE issue, as the new holder; a copy in
 #        both seats files one; with no move it files one (control); a lane's
 #        seat is not read
+#   SPL-8435 (N1 of the SPL-8364 review):
+#    13. a seat dir it cannot read: one WARN naming it, answers.since kept,
+#        and the answer in it is read once the dir is readable again; a
+#        readable seat moves answers.since on (control). Root reads every
+#        dir, so these cases run only as another user.
 #   LANE_END_FUNC points the test at another copy of the action (red controls).
 #------------------------------------------------------------------------------
 # shellcheck disable=SC2319 # `[[ ... ]]; ok "label" $?`: the condition's rc is what is meant
@@ -339,5 +344,23 @@ fresh; seat c-003 >/dev/null; lane c-931 SPL-41; accepted c-931 "$S0..$S2"; run;
 one_issue c-002; ok "12. control, no move: one issue, as the holder" $?
 moved; answer "$P1" "$TOPIC" HUM-10 "O — Overrule" 12120006; mv "$INBOX"/*12120006.json "$(seat c-777)/"; run
 [[ ! -s "$T/issues.log" ]]; ok "12. a copy in a lane's own seat only is not read" $?
+
+# --- 13. a seat dir it cannot read (SPL-8435) ---------------------------------
+if [[ "$(id -u)" != 0 ]]; then
+  # since10: the last look 10 minutes ago, the answer in c-003 5 minutes old
+  since10() { echo "$(( $(date +%s) - 600 ))" | tee "$REC/answers.since"; }
+  C3="${INBOX%/c-002/inbox}/c-003"
+  moved; answer "$P1" "$TOPIC" HUM-10 "O — Overrule" 13130001; mv "$INBOX"/*13130001.json "$C3/inbox/"
+  touch -d '-5 minutes' "$C3/inbox"/*13130001.json; s0="$(since10)"; chmod 000 "$C3"; run; chmod 700 "$C3"
+  [[ "$(grep -c "WARN cannot read the seat dir $C3:" "$T/out")" == 1 && "$(cat "$REC/answers.since")" == "$s0" && ! -s "$T/issues.log" ]]
+  ok "13. RED an unreadable seat dir: one WARN naming it, answers.since kept, nothing filed" $?
+  run; one_issue c-003; ok "13. RED ...and once readable, the next run reads the answer in it: one issue" $?
+  moved; s0="$(since10)"; chmod 000 "$C3/inbox"; run; chmod 700 "$C3/inbox"
+  grep -q "WARN cannot read the seat dir $C3/inbox:" "$T/out" && [[ "$(cat "$REC/answers.since")" == "$s0" ]]
+  ok "13. an unreadable inbox of a seat: WARN, answers.since kept" $?
+  moved; s0="$(since10)"; run
+  ! grep -q 'WARN cannot read the seat dir' "$T/out" && (( $(cat "$REC/answers.since") > s0 ))
+  ok "13. control, every seat readable: no WARN, answers.since moves on" $?
+fi
 
 (( fails == 0 )) && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

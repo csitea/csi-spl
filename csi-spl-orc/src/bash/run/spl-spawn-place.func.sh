@@ -501,9 +501,15 @@ spl_spawn_place_mark() {  # ROWS
 # prerequisite their briefs name (After:) is not held (spl_spawn_q_p1_r).
 # Before, the rule was text only: 2 priority-1 rows held by their After:
 # lines waited 2 days while priority 2, 3 and 5 lanes were placed past them.
+# A priority-1 row that cannot start (held on its After:, paused) holds no
+# row (spl_spawn_q_p1_stuck, SPL-8402): one INFO line a tick names it, and
+# its own WAIT line says so (spl_spawn_place_p1_note).
 spl_spawn_place_p1_hold() {  # ALL MARKED_ROWS
-  local id row ahead held=()
-  if ! spl_spawn_q_p1_r "$1"; then
+  local id row ahead held=() rc=0
+  spl_spawn_q_p1_r "$1" || rc=$?
+  [[ -z "$SPL_SPAWN_P1_STUCK" ]] ||
+    do_log "INFO PRIO-01 first (SPL-8402): priority-1 row(s) that cannot start hold no row: ${SPL_SPAWN_P1_STUCK//$'\n'/; }" >&2
+  if (( rc != 0 )); then
     spl_spawn_place_wait_keep held "" "^PRIO-01 first: "
     printf '%s' "$2"; return 0
   fi
@@ -517,6 +523,15 @@ spl_spawn_place_p1_hold() {  # ALL MARKED_ROWS
   (( ${#held[@]} == 0 )) ||
     do_log "INFO PRIO-01 first (SPL-8310): ${#held[@]} row(s) below priority 1 hold ($(printf '%s\n' "${held[@]}" | cut -c1-8 | paste -sd' ')): priority-1 row(s) not started: $ahead" >&2
   jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" '[.[] | select(.ask_id as $i | $h | index($i) | not)]' <<<"$2"
+}
+
+# The WAIT line's tail for a held row of priority PRIO (SPL-8402): "; priority
+# 1: does not hold the queue (SPL-8402)" for priority 1, as the hold that
+# writes it (held on its After:, paused) is one the PRIO-01 gate lets pass
+# (spl_spawn_q_p1_stuck); nothing for any other priority. Short: the reason
+# goes to the hub cut at 240 characters.
+spl_spawn_place_p1_note() {  # PRIO
+  [[ "$1" != 1 ]] || printf '; priority 1: does not hold the queue (SPL-8402)'
 }
 
 # The arguments as a JSON array of strings.
@@ -1630,6 +1645,7 @@ spl_spawn_place_paused_hold() {  # MARKED ROWS [take]
     spl_spawn_paused_why placed "${ts[@]}" || continue
     why="$SPL_SPAWN_PAUSED_WHY"
     id="$(jq -r '.ask_id' <<<"${rows[i]}")"
+    why+="$(spl_spawn_place_p1_note "$(jq -r '.priority // 3' <<<"${rows[i]}")")"
     spl_spawn_place_wait "$id" "$why"
     do_log "INFO hold: ask ${id:0:8}: $why; it stays queued, never declined, and is placed in its turn once the discussion is resumed (spec 179)" >&2
     held+=("$id")
@@ -2464,16 +2480,16 @@ spl_spawn_place_agy_hold() {  # MARKED ROWS
 # gate still reads the prerequisite (spl_spawn_q_p1_pre, SPL-8310 R7 c-239
 # W1). Prints ROWS minus the held ones.
 spl_spawn_place_away_hold() {  # MARKED ROWS
-  local id slug wb hr why held=() rx='(held: waiting on [^;]*)'
-  while IFS=$'\x1f' read -r id slug wb hr; do
+  local id slug wb prio hr why held=() rx='(held: waiting on [^;]*)'
+  while IFS=$'\x1f' read -r id slug wb prio hr; do
     why="its brief $slug.md is not under ${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs} on $ASKS_BOX: it was queued on $wb, so the file is there; it is placed from $wb, or here once the file is copied here"
-    [[ ! "$hr" =~ $rx ]] || why="on $wb: ${BASH_REMATCH[1]}; $why"
+    [[ ! "$hr" =~ $rx ]] || why="on $wb: ${BASH_REMATCH[1]}$(spl_spawn_place_p1_note "$prio"); $why"
     spl_spawn_place_wait "$id" "$why"
     do_log "INFO hold: ask ${id:0:8}: $why; it stays queued" >&2
     held+=("$id")
   done < <(jq -r --arg box "$ASKS_BOX" '.[] | select(.state == "queued" and (._l | not) and (.placement // "") != ""
       and (.writer_box // "") != "" and .writer_box != $box)
-    | [.ask_id, (.placement | sub("^[^:]*:"; "")), .writer_box, (.hold_reason // "" | gsub("[\u001f\n]"; " "))] | join("\u001f")' <<<"$1")
+    | [.ask_id, (.placement | sub("^[^:]*:"; "")), .writer_box, (.priority // 3 | tostring), (.hold_reason // "" | gsub("[\u001f\n]"; " "))] | join("\u001f")' <<<"$1")
   spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "is not under .* on [^:]*: it was queued on "
   jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" '[.[] | select(.ask_id as $i | $h | index($i) | not)]' <<<"$1"
 }
@@ -2928,20 +2944,35 @@ spl_spawn_place_holds_send() {  # HOLDER
 # every row a priority-1 row waits on through After: links (the exempt ids,
 # R7 c-267 W1): a prerequisite held here on its own After: line, its brief
 # only here, sends its reason too, so the holder follows the chain past it.
+# SPL-8402: the hub reason is also what the gate reads to let a priority-1
+# row that cannot start hold no row (spl_spawn_q_p1_stuck), so a reason
+# that ended here (the prerequisite landed) is taken off the hub: every row
+# of this home placer (spl_spawn_place_home_rows) with no "held: waiting on"
+# line here whose hub reason still carries one loses that reason. Before, it
+# stayed for good (the holder's away hold copies it back each tick).
+# <asks dir>/.place.p1sent lists the rows held here or whose hub reason
+# still carries it (a refused send is retried), so a box with neither asks
+# the hub nothing.
 spl_spawn_place_home_p1_send() {  # ME
-  local f rows own map ex=""
-  f="$(spool_asks_dir)/.place.wait"
+  local f rows own map ex="" mine sent
+  f="$(spool_asks_dir)/.place.wait"; sent="$(spool_asks_dir)/.place.p1sent"
   own="$(awk -F'\t' '$3 ~ /^held: waiting on / { print $1 "\t" $3 }' "$f" 2>/dev/null)"
-  [[ -n "$own" ]] || return 0
+  [[ -n "$own" || -s "$sent" ]] || return 0
   rows="$(spl_spawn_q_rows)" || return 0
   spl_spawn_q_p1_r "$rows" 2>/dev/null && ex="$SPL_SPAWN_P1_EXEMPT"
+  mine="$(spl_spawn_place_home_rows "$1" "$rows" | jq -c '[.[] | select(.state == "queued") | .ask_id]')" || mine='[]'
   own="$(jq -R -s -c '[split("\n")[] | split("\t") | select(length >= 2) | {key: .[0], value: (.[1:] | join(" ") | .[0:240])}] | from_entries' <<<"$own")"
-  map="$(jq -c -S --argjson own "$own" --arg box "$ASKS_BOX" --arg ex "$ex" '($ex | split("\n")) as $x
+  map="$(jq -c -S --argjson own "$own" --argjson mine "${mine:-[]}" --arg box "$ASKS_BOX" --arg ex "$ex" '($ex | split("\n")) as $x
     | [.[] | .ask_id as $i | select(((.priority // 3) == 1 or ($x | index($i)) != null) and .state == "queued" and (.writer_box // "") == $box and $own[$i] != null
       and ((.hold_reason // "") | contains($own[$i]) | not))] as $send
-    | if ($send | length) == 0 then empty else
+    | [.[] | .ask_id as $i | select(($mine | index($i)) != null and $own[$i] == null and ((.hold_reason // "") | contains("held: waiting on")))] as $drop
+    | if ($send | length) + ($drop | length) == 0 then empty else
       ([.[] | select((.hold_reason // "") != "") | {key: .ask_id, value: .hold_reason}] | from_entries)
-      + ([$send[] | {key: .ask_id, value: $own[.ask_id]}] | from_entries) end' <<<"$rows" 2>/dev/null)"
+      + ([$send[] | {key: .ask_id, value: $own[.ask_id]}] | from_entries)
+      | delpaths([$drop[] | [.ask_id]]) end' <<<"$rows" 2>/dev/null)"
+  jq -r --argjson own "$own" --argjson mine "${mine:-[]}" '.[] | .ask_id as $i | select(.state == "queued" and ($own[$i] != null
+      or (($mine | index($i)) != null and ((.hold_reason // "") | contains("held: waiting on"))))) | $i' <<<"$rows" >"$sent.$$" 2>/dev/null &&
+    mv -f "$sent.$$" "$sent" || rm -f "$sent.$$"
   [[ -n "$map" ]] || return 0
   if spl_asks_hub holds --fleet "$LANE_FLEET" --by "$1" --holds "$map" >/dev/null 2>&1; then
     do_log "INFO PRIO-01 first (SPL-8310): the hub has this box's After: hold of its priority-1 row(s) and their prerequisites, so the holder exempts the rows they wait on"

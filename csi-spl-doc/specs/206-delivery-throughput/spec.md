@@ -57,7 +57,7 @@ Numbering: `ls csi-spl-doc/specs` on that tree ends at `205-qto-doc-versions`;
 | F10 | SPL-8315 | section 2.10 | Share the box, not the slots: each gate part runs in its own cgroup with a % of the CPU, RAM and IO, behind a cnf switch; pilot on one box for a day, the other box the control (owner HUM-10, poll 5594693f answer A). |
 | F11 | SPL-8330 | R18, R19 | Keep pre-push hooks sub-second (fast formatting and secret scanning only; heavier static analysis to parallel CI jobs) and use remote build/test caching across CI runners and agent sandboxes (owner HUM-10, t1 e0b0eb5c, msg 13c20a0f; poll cdf9f3a8 answer 0904e8be). |
 | F12 | SPL-8329 | section 2.12 | Standing reviewer seats (one per box) keep their lanes' re-reviews, and a change on the high-risk paths gets two parallel reviewers; two cnf switches (owner HUM-10, poll 66cf1766 answer A). |
-| F13 | SPL-8310 | section 2.13 | PRIO-01 first, and alone: while a priority 1 row of the fleet is not started, no row below priority 1 is placed or claimed by hand; its `After:` prerequisites stay in line (owner HUM-10, 2026-12-17 ~11:5xZ). |
+| F13 | SPL-8310, SPL-8402 | section 2.13 | PRIO-01 first, and alone: while a priority 1 row of the fleet is not started, no row below priority 1 is placed or claimed by hand; its `After:` prerequisites stay in line (owner HUM-10, 2026-12-17 ~11:5xZ); a priority 1 row that cannot start (held on an unlanded `After:`, paused) holds no row (2026-12-18). |
 
 The issue keys per F are the dispatch holder's (c-003, prio 1, epic SPL-2398,
 t1 discussion `68a77df1`); a row's commit cites its F's key. R00 (the
@@ -1131,9 +1131,26 @@ bypassing means".
   wait on, so the chain is followed across boxes,
   `spl_spawn_place_home_p1_send`), hand pins resolved (`spl_spawn_q_p1_r`,
   `spl_spawn_q_p1_pre`, `spl-spawn-queue.func.sh`).
+- **A priority 1 row that cannot start holds no row** (SPL-8402; owner
+  HUM-10, 2026-12-18 ~10:0xZ, "create a bug fix lane to fix this issue"):
+  queued and held on an `After:` prerequisite that has not landed on
+  origin/master (the placer's own test, `spl_spawn_after_state`, its
+  delay included; for a brief on another box the "held: waiting on ..."
+  reason its box sent the hub), or its discussion paused
+  (`spl_spawn_q_p1_stuck`). It stays queued at priority 1 and is taken
+  first the moment it can start; its prerequisites keep their exemption;
+  one INFO line a tick names it, and its own Waits on ends "priority 1:
+  does not hold the queue (SPL-8402)". The box that holds its brief takes
+  that hub reason off once the prerequisite lands (before, it stayed for
+  good). Measured by the orchestrator (c-001) on prd, 2026-12-18, n=1: 08:0xZ..09:47Z, 50 of 53 rows
+  held behind 2 priority 1 rows that were both held on their `After:`
+  keys (SPL-8374, SPL-8235); the last land was at 08:51Z, until the two
+  rows were set to priority 2 by hand. A row acked off the queue, held on
+  another box, pinned, or without a placement still counts as able to
+  start and holds every lower row, as before.
 - **Measure**: `do_spl_spawn_queue` shows no live lane started below
-  priority 1 while a priority 1 row waits; each held row's Waits on reads
-  "PRIO-01 first: ...".
+  priority 1 while a priority 1 row that can start waits; each held row's
+  Waits on reads "PRIO-01 first: ...".
 - **Undo**: revert the SPL-8310 commits; there is no switch (owner order).
 
 ## 3. Interactions

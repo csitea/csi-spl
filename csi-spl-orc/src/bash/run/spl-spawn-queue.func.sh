@@ -225,18 +225,64 @@ spl_spawn_q_rows() {
 # (spl_spawn_place_p1_hold) and every claim (do_spl_spawn_claim: a hand
 # placement, a far box's serve). Rows jq cannot read hold everything, with
 # one WARN line (a gate that fails closed). In the caller's shell.
+# SPL-8402: a queued priority-1 row that cannot start (spl_spawn_q_p1_stuck:
+# held on its After: line, or its discussion paused) holds no row: it is not
+# in REPLY, but in SPL_SPAWN_P1_STUCK ("<ask8> (<placement>): <why>", one per
+# line), and its prerequisites keep their exemption. Before, 2 priority-1
+# rows held on unlanded After: keys froze 50 of 53 rows of the fleet for
+# 1 h 40 min (2026-12-18).
 spl_spawn_q_p1_r() {  # ROWS
-  local lines id slug ahead=""
-  REPLY="" SPL_SPAWN_P1_EXEMPT=""
+  local lines id slug row ahead="" stuck=""
+  REPLY="" SPL_SPAWN_P1_EXEMPT="" SPL_SPAWN_P1_STUCK=""
   jq -e 'type == "array"' >/dev/null 2>&1 <<<"$1" ||
     { do_log "WARN PRIO-01 first (SPL-8310): the queue rows could not be read: every row below priority 1 holds" >&2; REPLY="the queue rows could not be read"; return 0; }
   lines="$(jq -r --argjson lock "$(spl_spawn_q_p1_lock)" "$(spl_spawn_q_p1_jq)"'[.[] | select((.priority // 3) == 1 and (.state == "queued" or (.state == "acked" and (.enqueued_at // "") != "" and spl_p1_placing($lock))))]
-    | sort_by(.enqueued_at // "", .position // 0) | .[] | "\(.ask_id[0:8])\t\(.placement // "")"' <<<"$1" 2>/dev/null)" ||
+    | sort_by(.enqueued_at // "", .position // 0) | .[] | [.ask_id[0:8], (.placement // ""), tojson] | join("\u001f")' <<<"$1" 2>/dev/null)" ||
     { do_log "WARN PRIO-01 first (SPL-8310): a queue row could not be read: every row below priority 1 holds" >&2; REPLY="a queue row could not be read"; return 0; }
   [[ -n "$lines" ]] || return 1
-  while IFS=$'\t' read -r id slug; do ahead+="${ahead:+, }$id (${slug:-no placement})"; done <<<"$lines"
+  while IFS=$'\x1f' read -r id slug row; do  # not a tab: IFS whitespace folds an empty placement
+    if spl_spawn_q_p1_stuck "$row"; then stuck+="${stuck:+$'\n'}$id (${slug:-no placement}): $REPLY"
+    else ahead+="${ahead:+, }$id (${slug:-no placement})"; fi
+  done <<<"$lines"
+  # shellcheck disable=SC2034 # read by spl_spawn_place_p1_hold
+  SPL_SPAWN_P1_STUCK="$stuck"
+  [[ -n "$ahead" ]] || { REPLY=""; return 1; }
   spl_spawn_q_p1_pre "$1"  # its helpers write REPLY
   REPLY="$ahead"
+  return 0
+}
+
+# 0 = ROW, a queued priority-1 ask, cannot start, so it holds no other row
+# (SPL-8402); REPLY = why ("held on <KEY|slug>", "topic <t8> paused by ...").
+# The same tests the placer holds the row itself on: its brief here, the
+# After: state on the last fetched trunk (spl_spawn_after_state, the delay
+# included); its brief not here, the "held: waiting on <slug>[ (<KEY>)]:"
+# reason its own box sent the hub (spl_spawn_place_home_p1_send); its
+# discussion or a topic its brief names paused (spl_spawn_paused_why; a read
+# that fails counts as live). An acked row, a row on any other hold (a far
+# box, a pin, a quota) and a row with no placement can start: 1, it holds.
+spl_spawn_q_p1_stuck() {  # ROW
+  local out st slug hr rx='held: waiting on ([^:[:space:]]+)( \(([A-Z][A-Z0-9]{0,9}-[1-9][0-9]*)\))?:'
+  REPLY=""
+  out="$(jq -r '[.state // "", ((.placement // "") | sub("^[^:]*:"; "")), (.hold_reason // "" | gsub("[\u001f\n]"; " "))] | join("\u001f")' <<<"$1" 2>/dev/null)" || return 1
+  IFS=$'\x1f' read -r st slug hr <<<"$out"
+  [[ "$st" == queued && -n "$slug" ]] || return 1
+  declare -F spl_spawn_place_brief_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
+  declare -F spl_spawn_after_state >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-after.func.sh"
+  spl_spawn_place_brief_r "$slug"
+  if [[ -n "$REPLY" ]]; then
+    out="$REPLY"; spl_spawn_after_of_r "$out"; hr=""
+    if [[ -n "$REPLY" ]]; then
+      spl_spawn_after_li
+      hr="$(spl_spawn_after_state "$out" 2>/dev/null)"
+      [[ "$hr" == held$'\t'* ]] && hr="held: ${hr#held$'\t'}" || hr=""
+    fi
+  fi
+  if [[ "$hr" =~ $rx ]]; then REPLY="held on ${BASH_REMATCH[3]:-${BASH_REMATCH[1]}}"; return 0; fi
+  REPLY=""
+  spl_spawn_place_topics_r pause "$1"
+  (( ${#SPL_ROW_TOPICS[@]} > 0 )) && spl_spawn_paused_why "PRIO-01 first counts it as live" "${SPL_ROW_TOPICS[@]}" || return 1
+  REPLY="$SPL_SPAWN_PAUSED_WHY"
   return 0
 }
 

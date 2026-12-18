@@ -1014,17 +1014,20 @@ rm -rf "$S"/[acgmq]-00[23] "$D/briefs/brief-dispatcher-"[acgmq]-00*
 
 # --- 19. T-STANDBY-SWAP (SPL-1777): a standby box replaces a seat whose vendor is out ----------
 # sb: grok seats g-002 / g-003, the dispatch lease on sat, g-002 on grok's limit
+# a stub claude cli: claude can act here on any host, the CI runner included
+# (it has no ~/.local/bin/claude; SPL-8390's standby vendor reads that as out)
+printf '#!/bin/sh\n' >"$T/bin/claude-cli"; chmod +x "$T/bin/claude-cli"
 sb() {
   w18 g; rm -rf "$D/wd" "$T/mix.out"
   echo 'LEASE_FLEET=main' >>"$D/lease.conf"; echo "g-002@sat $(date +%s)" >"$D/lease"; cp "$D/lease" "$T/lease.before"
   mkdir -p "$D/wd/ctx.1/g-002" "$D/wd/ctx.1/g-003"
   echo 'HIT S2 kind=limit pane: You hit your weekly limit' >"$D/wd/ctx.1/g-002/out.s2"; : >"$D/wd/ctx.1/g-003/out.s2"
 }
-sb; act "${V18[@]}" ROTATE_ROLE_VENDOR= >"$T/o" 2>&1; rc=$?
+sb; act "${V18[@]}" ROTATE_ROLE_VENDOR= ROTATE_CLAUDE_BIN="$T/bin/claude-cli" >"$T/o" 2>&1; rc=$?
 [[ $rc -eq 0 ]] && grep -q -- '-master STANDBY PLAN g-002 (grok, pid 102) is out (S2 kind=limit [0-9]*s ago: pane: You hit your weekly limit): the master seat goes to c-002 (claude: dispatch seats: claude); the dispatch lease stays g-002@sat' "$T/o" &&
   ! grep -q 'failover STANDBY' "$T/o" && [[ ! -e "$T/spawn.log" && ! -e "$S/c-002" ]] && grep -qx 'LEASE_MASTER=g-002' "$D/lease.conf" &&
   pass "19. dry run: plans g-002 -> c-002, leaves g-003, moves nothing" || fail "19. dry rc=$rc: $(cat "$T/o")"
-sb; act DRY_RUN=0 "${V18[@]}" ROTATE_ROLE_VENDOR= >"$T/o" 2>&1; rc=$?
+sb; act DRY_RUN=0 "${V18[@]}" ROTATE_ROLE_VENDOR= ROTATE_CLAUDE_BIN="$T/bin/claude-cli" >"$T/o" 2>&1; rc=$?
 rid="$(awk '$3 == "STANDBY" && $4 == "OK" {print $2}' "$D/rotate.log" | sed -n 1p)"
 [[ $rc -eq 0 && "$rid" == *-master ]] && grep -q "^spawn claude c-002 " "$T/spawn.log" && ! grep -q ' g-003 ' "$T/spawn.log" &&
   [[ "$(cat "$T/proc/2002/comm" 2>/dev/null)" == claude && ! -d "$T/proc/102" && -d "$T/proc/103" ]] &&
@@ -1038,7 +1041,7 @@ cmp -s "$D/lease" "$T/lease.before" && [[ ! -e "$D/rotate.hold" ]] && ! grep -q 
 grep -q "send c-900 -> c-900 result dispatch-rotate-$rid .*STANDBY SWAP $rid on box-desk: g-002 (grok) was out .*c-002 (claude) now holds the standby master seat. The dispatch lease stays g-002@sat. Seat its desks: do_spl_desk_up" "$T/send.log" &&
   pass "19. the orchestrator gets one STANDBY SWAP result naming do_spl_desk_up" || fail "19. note: $(cat "$T/send.log")"
 ! grep -q ERRTRAP "$T/o" "$T/ack.out" && pass "19. no stray failing command under the ERR trap" || fail "19. ERRTRAP: $(grep ERRTRAP "$T/o" "$T/ack.out")"
-sb; act DRY_RUN=0 "${V18[@]}" ROTATE_CMD=heal ROTATE_HEAL_CONFIRM=0 ROTATE_ROLE_VENDOR= >"$T/o" 2>&1; rc=$?
+sb; act DRY_RUN=0 "${V18[@]}" ROTATE_CMD=heal ROTATE_HEAL_CONFIRM=0 ROTATE_ROLE_VENDOR= ROTATE_CLAUDE_BIN="$T/bin/claude-cli" >"$T/o" 2>&1; rc=$?
 [[ $rc -eq 0 ]] && grep -q "^spawn claude c-002 " "$T/spawn.log" && grep -qx 'LEASE_MASTER=c-002' "$D/lease.conf" && cmp -s "$D/lease" "$T/lease.before" &&
   ! grep -q 'HEAL SKIP standby' "$T/o" &&
   pass "19. the heal cron (ROTATE_CMD=heal) replaces it the same way" || fail "19. heal rc=$rc: $(cat "$T/o")"
@@ -1068,7 +1071,6 @@ grep -q ' GATE SKIP standby (dispatch lease: g-002@sat)' "$T/o" && [[ ! -e "$T/s
 # SPL-1869 (owner t1 e799211c, answer A): claude seats under
 # ROTATE_ROLE_VENDOR=claude, c-002 on its limit, grok able: the grok standby
 # replaces it; control: ROTATE_GROK_STANDBY=0 = claude again, no replacement
-printf '#!/bin/sh\n' >"$T/bin/claude-cli"; chmod +x "$T/bin/claude-cli"
 sbc() {
   w18 c; rm -rf "$D/wd" "$T/mix.out"
   echo 'LEASE_FLEET=main' >>"$D/lease.conf"; echo "c-002@sat $(date +%s)" >"$D/lease"
@@ -1474,7 +1476,7 @@ sbg() {
   echo 'LEASE_FLEET=main' >>"$D/lease.conf"; echo "c-002@sat $(date +%s)" >"$D/lease"; cp "$D/lease" "$T/lease.before"
   mkdir -p "$D/wd/ctx.1/g-002" "$D/wd/ctx.1/g-003"; : >"$D/wd/ctx.1/g-002/out.s2"; : >"$D/wd/ctx.1/g-003/out.s2"
 }
-sbg; act DRY_RUN=0 "${V18[@]}" ROTATE_ROLE_VENDOR= >"$T/o" 2>&1; rc=$?
+sbg; act DRY_RUN=0 "${V18[@]}" ROTATE_ROLE_VENDOR= ROTATE_CLAUDE_BIN="$T/bin/claude-cli" >"$T/o" 2>&1; rc=$?
 mrid="$(awk '$3 == "STANDBY" && $4 == "OK" && $2 ~ /-master$/ {print $2}' "$D/rotate.log" | sed -n 1p)"
 [[ $rc -eq 0 && -n "$mrid" ]] && grep -q "^spawn claude c-002 " "$T/spawn.log" && grep -q "^spawn claude c-003 " "$T/spawn.log" &&
   ! grep -q '^spawn grok ' "$T/spawn.log" && grep -qx 'LEASE_MASTER=c-002' "$D/lease.conf" && grep -qx 'LEASE_FAILOVER=c-003' "$D/lease.conf" &&

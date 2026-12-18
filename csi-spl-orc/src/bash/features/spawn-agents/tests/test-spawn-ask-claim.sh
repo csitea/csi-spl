@@ -36,6 +36,10 @@
 #      the priority 5 ask starts once none is queued, an ask the placer
 #      already acked is not judged again; a priority 1 row acked off the
 #      queue and not placed yet still refuses it (R7 c-221 W5)
+#  12. SPL-8402: the only priority 1 row is held on its After: key (its hub
+#      hold reason): a priority 5 hand placement starts (RED on e9edcd80e0:
+#      refused, 2026-12-18); CONTROL: a second priority 1 row that can start
+#      still refuses the far box's serve, naming only that row
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -268,5 +272,20 @@ hub_reset "$(jq -c '. + {enqueued_at: "2026-12-17T10:00:00Z"}' <<<"$(prio "$(row
 sw c-376 seat-p5 SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
 eq "11. RED CONTROL a priority 1 row acked off the queue, not placed yet: the priority 5 hand placement is refused, exit 16 (FAILs on 195135a9d0: 0)" 16 "$RC"
 check "11. ... no seat started" no_seat c-376
+
+# ---- 12. SPL-8402: a priority 1 row that cannot start holds no claim ------------
+# 2026-12-18: the only priority 1 rows were held on their After: keys, so no
+# hand placement or far box's serve below priority 1 could start anywhere.
+# Its brief is on another box: the hub reason its box sent says it is held.
+HELD='{"hold_reason": "on sat: held: waiting on SPL-8374: not landed on origin/master; priority 1: does not hold the queue (SPL-8402)"}'
+hub_reset "$(jq -c --argjson h "$HELD" '. + $h + {enqueued_at: "2026-12-18T07:00:00Z"}' <<<"$(prio "$(row "$A1" claude:seat-p1 queued)" 1)")" "$(prio "$(row "$A2" claude:seat-p5 queued)" 5)"
+sw c-377 seat-p5 SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "12. RED CONTROL the only priority 1 row is held on its After: key: the priority 5 hand placement starts, exit 0 (FAILs on e9edcd80e0: 16)" 0 "$RC"
+check "12. ... c-377 started" started c-377
+hub_reset "$(jq -c --argjson h "$HELD" '. + $h + {enqueued_at: "2026-12-18T07:00:00Z"}' <<<"$(prio "$(row "$A1" claude:seat-p1 queued)" 1)")" \
+  "$(jq -c '. + {enqueued_at: "2026-12-18T07:01:00Z"}' <<<"$(prio "$(row "$A3" claude:seat-p1b queued)" 1)")" "$(prio "$(row "$A2" claude:seat-p5 queued)" 5)"
+sw c-378 "" SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-b SPAWN_ASK_ID="$A2"
+eq "12. CONTROL a second priority 1 row that can start: the far box's serve of the priority 5 ask is refused, exit 16" 16 "$RC"
+has "12. ... naming only the row that can start" "PRIO-01 first, priority-1 row(s) not started: 33333333 (claude:seat-p1b) (SPL-8310)" "$(cat "$T_TMP/o")"
 
 t_done

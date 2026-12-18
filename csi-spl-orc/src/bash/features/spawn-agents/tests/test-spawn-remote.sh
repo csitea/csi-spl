@@ -680,7 +680,14 @@ mkdir -p "$R19/csi-spl-iac" && git -C "$R19" init -q -b master
 g19() { git -C "$R19" -c user.name=t -c user.email=t@example.com "$@"; }
 echo a >"$R19/csi-spl-iac/f" && g19 add -A && g19 commit -qm base && g19 checkout -qb lane
 echo b >"$R19/csi-spl-iac/f" && g19 commit -qam change
-c4="$(env SPOOL_ROOT="$A" AGENT_ID=c-009 PROJ_PATH="$T_REPO/csi-spl-orc" REVIEW_READY_TREE="$R19" REVIEW_READY_BASE=master \
+# A lane's self-check runs this file under its own REVIEW_READY_BRIEF, which
+# the gate passes on: read here, it named the lane's brief, not c-009's, and
+# both checks below went red on master (SPL-8462). The call drops every
+# inherited REVIEW_READY_*; the planted one shows a lost strip.
+printf '# a lane brief\nRun test-other.sh green.\n' >"$T_TMP/lane-brief.md"
+c4="$(export REVIEW_READY_BRIEF="$T_TMP/lane-brief.md"
+  rr=(env); for v in $(compgen -e); do [[ "$v" == REVIEW_READY_* ]] && rr+=(-u "$v"); done
+  "${rr[@]}" SPOOL_ROOT="$A" AGENT_ID=c-009 PROJ_PATH="$T_REPO/csi-spl-orc" REVIEW_READY_TREE="$R19" REVIEW_READY_BASE=master \
   REVIEW_READY_GATE=true REVIEW_READY_PLAN=1 bash -c 'do_log() { echo "$*"; }; . "$1/spl-review-go.func.sh"; . "$1/spl-review-ready.func.sh"; do_spl_review_ready' \
   _ "$T_REPO/csi-spl-orc/src/bash/run" 2>&1)"
 has "19. ... review-ready's C4 reads the brief's test" "c4=test-spawn-remote.sh" "$c4"

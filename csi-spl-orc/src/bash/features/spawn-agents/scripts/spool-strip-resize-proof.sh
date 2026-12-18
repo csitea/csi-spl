@@ -104,7 +104,9 @@ for ((i = 1; i <= rows - FRAME - 1; i++)); do
 done
 frame
 trap 'exit 0' TERM INT
-while :; do sleep 0.2; done
+# The pty relay (script) blocks the SIGHUP of a tmux kill, so this subject ends
+# itself: when cleanup removes this file, or after 120 s (--keep, a SIGKILL).
+while [ -e "$0" ] && [ "$SECONDS" -lt 120 ]; do sleep 0.2; done
 INNEREOF
 chmod +x "$T/inkish.sh"
 

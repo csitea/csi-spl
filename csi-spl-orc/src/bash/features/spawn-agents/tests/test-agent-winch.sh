@@ -43,10 +43,13 @@ unset TMUX TMUX_PANE
 
 # The probe stands where the CLI stands: it logs its size on start and on
 # every SIGWINCH, reading the size from its own stdin, as a TUI does.
+# It ends itself once this file is gone (the EXIT trap removes it) or after
+# 120 s: the su/sudo pty relay blocks the SIGHUP of a tmux kill, and the probe
+# runs as another user, so the trap cannot signal it.
 cat > "$T/probe.sh" <<'EOF'
 f="$1"; trap 'echo "WINCH $(stty size 2>/dev/null)" >> "$f"' WINCH
 echo "start $(stty size 2>/dev/null)" >> "$f"
-while :; do sleep 0.1; done
+while [ -e "$0" ] && [ "$SECONDS" -lt 120 ]; do sleep 0.1; done
 EOF
 chmod 644 "$T/probe.sh"
 
@@ -80,6 +83,17 @@ elif sudo -n su - "$AGENT" -c true >/dev/null 2>&1; then
   else skip "sudo-i: no ($AGENT) NOPASSWD rule here"; fi
 else
   skip "run-as: no passwordless sudo to $AGENT here"
+fi
+
+if [ "$((PASS + FAIL))" -gt 0 ]; then
+  # What the EXIT trap does, done here so the result can be checked.
+  tmux -L "$SRV" kill-server 2>/dev/null; rm -f "$T/probe.sh"
+  left=1
+  for ((i = 0; i < 100 && left > 0; i++)); do
+    left="$(ps -eo args= | awk -v f="$T/probe.sh" 'index($0, f) && !/awk/' | wc -l)"
+    [ "$left" -eq 0 ] || sleep 0.1
+  done
+  is "run-as: no probe outlives its tmux server" "$left" 0
 fi
 
 if [ "$(id -u)" -eq 0 ] || sudo -n su - "$AGENT" -c true >/dev/null 2>&1; then

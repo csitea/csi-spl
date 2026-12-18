@@ -16,7 +16,8 @@ set -uo pipefail
 PROOF="$T_SCRIPTS/spool-strip-resize-proof.sh"
 check "the resize proof exists and is executable" test -x "$PROOF"
 
-out="$(bash "$PROOF" 2>&1)"; rc=$?
+PROOF_TMP="$(mktemp -d)"
+out="$(TMPDIR="$PROOF_TMP" bash "$PROOF" 2>&1)"; rc=$?
 eq "the measurement comes out the way the code assumes" 0 "$rc"
 
 # The two facts the -h split rests on. Asserting the SENTENCES rather than
@@ -37,5 +38,15 @@ has "…and says where the complete fix is" "spawn-window.sh splits the strip BE
 # The transcript row is the number that matters, in both directions.
 has "the height case reports the top row MOVING" "top transcript row: TX-0" "$out"
 has "the width case reports it unmoved" "top transcript row: TX-001" "$out"
+
+# The subject sits behind a pty relay that blocks the SIGHUP of a tmux kill, so
+# it must end itself: 90 of them were found running, for up to 3.6 days.
+left=1
+for ((i = 0; i < 100 && left > 0; i++)); do
+  left="$(ps -eo args= | awk -v d="$PROOF_TMP/" 'index($0, d) && !/awk/' | wc -l)"
+  [ "$left" -eq 0 ] || sleep 0.1
+done
+eq "the proof leaves no process behind" 0 "$left"
+rm -rf "$PROOF_TMP"
 
 t_done

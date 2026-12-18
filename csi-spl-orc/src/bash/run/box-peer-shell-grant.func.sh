@@ -129,6 +129,7 @@ key="$HOME/.ssh/id_ed25519_spl_shell_$me"
 [ -f "$key" ] || ssh-keygen -q -t ed25519 -N '' -C "spl-shell-$me" -f "$key" </dev/null >/dev/null || exit 1
 cfg="$HOME/.ssh/config" b="# csi-spl:peer-shell:$me begin" e="# csi-spl:peer-shell:$me end"
 touch "$cfg"
+[ "$(grep -cxF -- "$b" "$cfg")" = "$(grep -cxF -- "$e" "$cfg")" ] || { echo "$cfg: a '$b' line without its end line, fix it by hand" >&2; exit 1; }
 awk -v b="$b" -v e="$e" '$0==b{s=1} !s{print} $0==e{s=0}' "$cfg" >"$cfg.new" || exit 1
 printf '%s\nHost %s-shell\n  HostName 127.0.0.1\n  Port %s\n  User %s\n  IdentityFile %s\n  IdentitiesOnly yes\n  StrictHostKeyChecking accept-new\n%s\n' \
   "$b" "$me" "$port" "$login" "$key" "$e" >>"$cfg.new" && mv "$cfg.new" "$cfg" && chmod 600 "$cfg" || exit 1

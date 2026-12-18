@@ -11,6 +11,9 @@
 #      tunnel port, no private key in any output
 #      (User = the same name when it is a local user here)
 #   4. idempotent: a second grant changes nothing, writes no new backup
+#      (the old backups are removed first, so a same-second name cannot hide one)
+#   4b. a begin marker without its end marker in the peer's config: refused,
+#      the config left as it was (it would drop the rest of the file)
 #   5. a changed peer key replaces its line, never adds a second one
 #   6. PEER_SHELL_KEYS_DIR: keys from files, no ssh; a bad key is refused
 #   7. revoke: the tagged lines go, the others stay
@@ -84,9 +87,17 @@ check "3. a peer user that is also a local user logs in as itself" '''g PEER_SHE
 g PEER_SHELL_USERS="$ME" PEER_SHELL_CMD=revoke DRY_RUN=0
 
 # --- 4. idempotent ----------------------------------------------------------------------------
-b="$(nbak)"; cp "$AK" "$T/ak.before"
+# the old backups go first: a backup name has one-second resolution, so a
+# rewrite in the same second as step 3 would reuse a name and keep the count
+find "$T/home/.ssh" -name 'authorized_keys.bak-spl-shell-*' -delete; cp "$AK" "$T/ak.before"
 g PEER_SHELL_USERS="agent own" DRY_RUN=0
-check "4. second grant: same file, no new backup, one Host block" 'cmp -s "$AK" "$T/ak.before" && [[ $(nbak) == "$b" && $(grep -c "^Host hub1-shell" "$T/peer/agent/.ssh/config") == 1 ]]'
+check "4. second grant: same file, no backup at all, one Host block" 'cmp -s "$AK" "$T/ak.before" && [[ $(nbak) == 0 && $(grep -c "^Host hub1-shell" "$T/peer/agent/.ssh/config") == 1 ]]'
+
+# --- 4b. a begin marker with no end marker on the peer: refused, config kept --
+printf '# csi-spl:peer-shell:hub1 begin\nHost hub1-shell\n  Port 1\nHost keep-me\n  HostName example.com\n' >"$T/peer/own/.ssh/config"
+cp "$T/peer/own/.ssh/config" "$T/cfg.before"
+check "4b. a half block in the peer config is refused, the config kept" '! g PEER_SHELL_USERS="own" DRY_RUN=0 && grep -q "FATAL on satellite: no key for own" "$T/o" && cmp -s "$T/peer/own/.ssh/config" "$T/cfg.before"'
+printf '# csi-spl:peer-shell:hub1 begin\nHost hub1-shell\n# csi-spl:peer-shell:hub1 end\n' >"$T/peer/own/.ssh/config"
 
 # --- 5. a changed key replaces its line -------------------------------------------------------
 rm -f "$T/peer/agent/.ssh/id_ed25519_spl_shell_hub1" "$T/peer/agent/.ssh/id_ed25519_spl_shell_hub1.pub"

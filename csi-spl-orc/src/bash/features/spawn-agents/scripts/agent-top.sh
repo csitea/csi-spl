@@ -245,8 +245,12 @@ case "$MODE" in
   status)
     line="$(collect_rows | print_status)"
     printf '%s\n' "$line"
-    [ -n "$STATUS_CACHE" ] && { printf '%s\t%s\n' "$EPOCHSECONDS" "$line" >"$STATUS_CACHE.$$" \
-      && mv -f "$STATUS_CACHE.$$" "$STATUS_CACHE"; } 2>/dev/null
+    # An `if`, not `[ ] && ...`: with no cache path known (a CLI call from a
+    # plain shell) the arm must still exit 0, as a printed line is a success.
+    if [ -n "$STATUS_CACHE" ]; then
+      { printf '%s\t%s\n' "$EPOCHSECONDS" "$line" >"$STATUS_CACHE.$$" \
+        && mv -f "$STATUS_CACHE.$$" "$STATUS_CACHE"; } 2>/dev/null || true
+    fi
     ;;
   badges) collect_rows | apply_badges; collect_rows | print_table ;;
   watch)  while true; do date -u +%Y-%m-%dT%H:%M:%SZ; collect_rows | print_table; sleep "$INTERVAL"; done ;;

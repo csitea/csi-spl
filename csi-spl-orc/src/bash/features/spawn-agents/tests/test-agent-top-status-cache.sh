@@ -14,6 +14,8 @@
 #   5. another tmux server never reads this server's line
 #   6. with the cache lock held by another caller, a stale line is printed
 #      and nothing is rebuilt
+#   7. no cache path known (TMUX unset, the socket only in the cfg file): the
+#      line is printed and the call exits 0
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 # shellcheck source=../../../tests/wait-event.inc.sh
@@ -91,4 +93,14 @@ eq "6. lock held elsewhere: the stale line is printed" "stale line" \
   "$(PATH="$SHIM:$PATH" TMUX="$TMUX_JOB" bash "$TOP" --status-line 2>/dev/null)"
 eq "6. ... and only the lock attempt ran, no rebuild" "flock" "$(sort -u "$LOG" | tr '\n' ' ' | sed 's/ $//')"
 exec 9>&-
+
+# --- 7 ------------------------------------------------------------------------------
+# A CLI call from a plain shell: TMUX unset, the socket only in the cfg file, so
+# no cache path is known. The line is printed and the call exits 0 (W1, R7 bababf93).
+mkdir -p "$XDG_CONFIG_HOME/spool-agent"
+printf 'SPOOL_TMUX_SOCKET=%s\n' "$SPOOL_TMUX_SOCKET" >"$XDG_CONFIG_HOME/spool-agent/env"
+out7="$(env -u TMUX -u SPOOL_TMUX_SOCKET bash "$TOP" --status-line)"; rc7=$?
+eq "7. no cache path known: the line is printed" "agents 6  >2 ?1 !1 .1  orc=1" "$out7"
+eq "7. ... and the call exits 0" 0 "$rc7"
+rm -f "$XDG_CONFIG_HOME/spool-agent/env"
 t_done

@@ -1,9 +1,9 @@
 # Spec 209: The Views section (Favorites = saved searches, Tags = global tags)
 
-Status: **Draft v0.2** (2026-12-18; v0.2 folds R7 `c-400` FAIL, section 11). Editor seat `c-852` (claude, doc only;
+Status: **Draft v0.3** (2026-12-18; v0.2 folds R7 `c-400` FAIL, v0.3 folds R7 round 2 `c-405` FAIL, section 11). Editor seat `c-852` (claude, doc only;
 the owner's go for claude, HUM-10 poll `58e78fe3`, answer `b4396cc1`: agy,
 the main vendor for specs, is out until 2026-12-20T03:01Z).
-Epic: **SPL-23**. Issue: **SPL-8447**. Class: `feature`. Kind: `specs_and_docs`.
+Epic: **SPL-23** (the issue row of SPL-8447: `epic` and `parent` are SPL-23). Issue: **SPL-8447**. Class: `feature`. Kind: `specs_and_docs`.
 Discussion: `topic:3d9033fa-8bbe-48ec-a816-8910e573ea55` (`t1`, the owner's).
 Builds on: [196 topic tags](../196-topic-tags/spec.md) (the global tag
 table, its listing, `tag:`), [197 universal search](../197-universal-search-results/spec.md)
@@ -112,9 +112,10 @@ runs that saved search again** and shows its hits.
   `git grep -c openPanel origin/master -- csi-spl-wui/src/stores/search.ts` -> 4)
   and the share link `/search?q=<q>[&sort=][&type=]` (197 FR-US-18): the
   query is evaluated live under the opener's rights (197 Q1 = `LIV`).
-- **No saved-search store exists**: `git grep -i 'saved.\?search'` in wui,
-  api and rdb -> 0 hits (checked by `c-003@sat`, 2026-12-18 14:4xZ; not
-  re-run by this seat). Spec 197 section 4 lists saved searches as out of
+- **No saved-search store exists**:
+  `git grep -n -i 'saved.\?search' origin/master -- csi-spl-wui/src csi-spl-api csi-spl-rdb`
+  -> 0 hits, and `'saved_view\|savedview'` -> 0 hits (re-run by R7 round 2
+  `c-405` on `173671e764`). Spec 197 section 4 lists saved searches as out of
   scope; this spec adds them.
 
 ### 1.4 Icons
@@ -142,8 +143,8 @@ with `grep -oE "^\s+'?[a-z-]+'?:" wui/utils/uiIcons.ts`). Row W1 adds
   pattern, forward-only, applied before the hub that writes it) and
   `IsRailOrder` admits `views`: `RailTabs` gains `views`, and the fifteen
   ids of today become a new legacy set `legacyRailTabs15`
-  (`api/internal/auth/handler.go:1083-1088` lists `legacyRailTabs6` ..
-  `legacyRailTabs14`), so every stored order stays valid.
+  (`api/internal/auth/handler.go:1045..1084` declares `legacyRailTabs6` ..
+  `legacyRailTabs14`, and `IsRailOrder` at :1088-1089 admits them), so every stored order stays valid.
 - Until A1 is deployed, the WUI never saves an order holding `views`: W1
   puts `views` in `RAIL_HUB_PENDING` (`wui/utils/rail-order.ts:148`, the ids
   `wireRailOrder` drops from a save, `:156`) and the row that follows A1's
@@ -322,9 +323,15 @@ CREATE POLICY owner_scope ON saved_views AS RESTRICTIVE
 - Runtime grants from `spool-hub-roles/runtime-grants.sql` default
   privileges (DML only).
 - A human removed from the workspace: their views go with the membership.
-  The removal transaction (A2 names the store call) sets
+  The removal transaction is `removeMemberTx`
+  (`api/internal/store/humans_rbac_postgres.go:239`), which `RemoveMember`
+  and `BanMember` share. As its **last statement**, after the
+  `tenant_memberships` DELETE, it sets
   `app.rls_scope = 'saved_views_member_gone'` transaction-locally and runs
-  `DELETE FROM saved_views WHERE tenant_id = $1 AND human_id = $2`. That
+  `DELETE FROM saved_views WHERE tenant_id = $1 AND human_id = $2`; it then
+  restores the scope it found (`current_setting('app.rls_scope', true)`,
+  read before the set), so a scope the caller set earlier in that shared
+  tenant transaction is never changed for what runs after it. That
   scope opens `USING` only (it can delete or read, never write a row for
   another human: `WITH CHECK` keeps the human rule), and the store sets it
   in that one call alone (the 0255 `netvisor_ingest` pattern). A workspace
@@ -371,14 +378,32 @@ DELETE /v1/views/{view_id}      -> 204
 
 ### 4.7 Live update
 
-- A write sends one frame `views_changed` `{"op":"put"|"delete"|"order","view_id"?}`
-  to **the same person's** other sessions in that workspace (another tab,
-  the phone), never to anyone else. The store re-reads `GET /v1/views` on
-  the frame and on `live.onReconnected`.
-- The route: a per-person push already exists. `pushFlowCounts(ctx, tenant, member)`
-  sends to `s.flowSockets(tenant)[member]`, the sockets of one member in
-  one workspace (`api/internal/hub/flow.go:323-331`). A2 sends
-  `views_changed` the same way, to the saving human's sockets only.
+- A write sends one frame `views_changed` `{}` (no fields: the store
+  re-reads the whole list, at most 100 rows) to **the same person's** other
+  sessions in that workspace (another tab, the phone, on any hub process),
+  never to anyone else. The store re-reads `GET /v1/views` on the frame and
+  on `live.onReconnected`.
+- **Across hub processes.** The hub runs up to 2 instances
+  (`max_instances = 2` in `csi-spl-cnf/csi-spl/{dev,prd}/tf/030-cloud-run-hub.vars.tfvars`),
+  and `flowSockets` (`api/internal/hub/flow.go:216-229`) holds only this
+  process's sockets. So the frame goes the way the per-member flow counts
+  already go (spec 062): the store **announces** the write on the listen
+  channel, and every process pushes to the sockets it holds.
+  - Postgres: the statement that stores a create, rename, edit, reorder or
+    delete ends with
+    `SELECT pg_notify('spool_wui', $1 || '|v:' || $2)` (tenant, human) when
+    it changed a row, the `read_marks.go:211` shape on `WUIWakeChannel`
+    (`api/internal/store/wui_wake.go:18`); Postgres delivers it on commit.
+    The member-removal DELETE of 4.6 sends none (the human has no session
+    left in that workspace).
+  - Memory: `s.wake.notifyWUI(tenant, "v:"+humanID)`, as
+    `read_marks.go:91` does for `f:`.
+  - The hub: `wuiWakeWorker` (`api/internal/hub/wui_wake.go:51-62`) gains a
+    `v:` case next to `flowMarkWake`'s `f:` case: `viewsWake(key)` cuts the
+    prefix and sends `views_changed` to `s.flowSockets(tenant)[human]`. A
+    `v:` key is never read as a msg id (a msg id is a uuid, no colon).
+  - No waker (a store without `ListenWakes`): the handler pushes on its own
+    process, as `read_marks.go:131-136` does when `!s.wuiWaking.Load()`.
 
 ### 4.8 The WUI store
 
@@ -517,7 +542,7 @@ itself. The hub refuses agent tokens on `/v1/views` (`403`). **Q5** asks.
 | **R1** | rdb | widen `humans_rail_order_check` with `views` (0268 pattern) | none | `rdb/<NNNN>_human_rail_order_views.sql` |
 | **R2** | rdb | `saved_views`, RLS (tenant + human), grants (4.6) | none | `rdb/<NNNN>_saved_views.sql` |
 | **A1** | api | `IsRailOrder` admits `views`: `RailTabs` + `views`, the new `legacyRailTabs15` | R1 | `api/internal/auth/handler.go`, its test |
-| **A2** | api | `SavedViewStore` (Memory + Postgres), `/v1/views`, refusals, `views_changed`, member-removal cleanup, `contracts/views-v1.md` | R2 | `api/internal/store/saved_views*.go`, `api/internal/hub/views*.go`, the contract |
+| **A2** | api | `SavedViewStore` (Memory + Postgres), `/v1/views`, refusals, `views_changed` (the `v:<human>` announcement and the `wuiWakeWorker` case of 4.7), member-removal cleanup, `contracts/views-v1.md` | R2 | `api/internal/store/saved_views*.go`, `api/internal/hub/views*.go`, the contract |
 | **A3** | api | `GET /v1/view/topic-tags?kinds=all` counts every readable kind; the default answer unchanged | none | `api/internal/hub/topic_tags.go`, `api/internal/store/topic_tags*.go` (spec 196's files, this one change) |
 | **W1** | wui | the rail button and the empty section: `RailId`, `RAIL_TABS` (second), `parseRailOrder` insert after Channels, `views` in `RAIL_HUB_PENDING` until A1 is deployed, `SideTab`, `SIDE_TABS`, `tabForPath`, `PANE_VIEWS` + seed, the `bookmark` icon, routes `/views`, `/views/v/[id]`, `/views/t/[slug]`, the tabs shell, i18n keys + GCT | A1 before an order with `views` is saved | `rail-order.ts`, `sidebar-tabs.mjs`, `pane-widths.mjs`, `uiIcons.ts`, `ChannelSidebar.vue`, `pages/views/**`, `SidebarViews.vue`, locales |
 | **W2** | wui | Favorites: `stores/views.ts`, the list, rename / edit / delete / reorder, the live frame; Save as view in the search panel, the tag filter bar and the calendar search | A2, W1 | `stores/views.ts`, `SidebarViewsFavorites.vue`, `ViewSaveDialog.vue`, `SearchPanel.vue` (button), `pages/tag/[slug].vue` (button), `CalendarPhoneSearch.vue` (button) |
@@ -535,7 +560,7 @@ then W4; E1 last. Each W row lands its own unit tests.
 | R1 | migration test: an order with `views` is stored; every older order stays valid | the widened CHECK | before R1 the insert fails the CHECK |
 | R2 | `store/saved_views_test.go` (Postgres): another human's row and another workspace's row are invisible; a tenant-only statement and the operator scope read 0 rows; the `saved_views_member_gone` scope deletes a member's rows but cannot insert one for another human | RLS on tenant and human (restrictive) | make `owner_scope` PERMISSIVE: the test reads another member's row |
 | A1 | `auth` test: `IsRailOrder` with `views` true, an unknown id false | the hub admits the id | revert: false |
-| A2 | `hub/views_test.go` (Memory + Postgres): create, rename, edit, reorder, delete; every refusal of 4.6; another person's id `404`; cap `409`; a `q` with `type:` plus `types` is `400 bad_query`; agent token `403`; the frame reaches the same human's second session and no other human's; **two writers at 99 views**: two concurrent POSTs store exactly 100 (one `409 views_cap`) and two concurrent saves get two different positions | the contract and its lock | each refusal red with its check removed; drop the advisory lock: the two-writer test stores 101 or a duplicate position (Postgres, run in a loop of 50) |
+| A2 | `hub/views_test.go` (Memory + Postgres): create, rename, edit, reorder, delete; every refusal of 4.6; another person's id `404`; cap `409`; a `q` with `type:` plus `types` is `400 bad_query`; agent token `403`; the frame reaches the same human's second session and no other human's; **two hub servers on one Postgres**: a save through server 1 reaches the same human's socket on server 2, and no other human's socket on either; **two writers at 99 views**: two concurrent POSTs store exactly 100 (one `409 views_cap`) and two concurrent saves get two different positions | the contract and its lock | each refusal red with its check removed; drop the advisory lock: the two-writer test stores 101 or a duplicate position (Postgres, run in a loop of 50); drop the `pg_notify`: the two-server test gets no frame on server 2 |
 | A3 | `hub/topic_tags_test.go`: a tag only an issue carries is listed with `kinds=all` and not without; a doc locked to another person is not counted | all-kind counts under the doors | skip the door: the locked doc is counted |
 | W1 | unit: the default order has `views` second; a stored order without `views` draws it after `channels`; `viewOf('/views/v/x')` is `views` | the rail and widths | revert the insert: drawn last |
 | W2 | unit: the store's optimistic add and its rollback on `409`; e2e: Save as view from `/s deploy`, the row appears and survives a reload | save any search | no button: the test fails |
@@ -547,20 +572,25 @@ then W4; E1 last. Each W row lands its own unit tests.
 
 The rows and tests above are written for the **recommended** answer (A) to
 every question of section 10. **No row that a question touches starts
-before that question is answered.** On a B answer:
+before that question is answered, except R2** (the rule below the table).
+On a B answer:
 
 | question | rows and tests that change on B |
 |---|---|
 | Q1 (Views after Channels in a stored order) | W1: `parseRailOrder` appends `views` (no special insert); W1's unit test and E1's rail step expect it last before Archive |
 | Q2 (keep the Channels Tags sub-tab) | a new wui row removes `SidebarTopicTags` from `ChannelSidebar.vue`'s Channels panel and sends `/tag/*` to `/views/t/*`; W3's link-base prop is then not needed |
-| Q3 (private views) | R2 and A2 grow a `shared` flag and a workspace read; the restrictive `owner_scope` admits shared rows on read; a sharing UI row joins W2 |
+| Q3 (private views) | a new forward migration after R2 (R2 itself is unchanged) and A2 grow a `shared` flag and a workspace read; the restrictive `owner_scope` admits shared rows on read; a sharing UI row joins W2 |
 | Q4 (a tag lists every kind) | W3 lists a tag through `GET /v1/view/topics?tag=` (topics only, spec 196 3.3); A3 is dropped; W3's and E1's mixed-kind steps apply to views only |
 | Q5 (no agents) | A2 admits agent tokens with the agent's human scope; a new row adds the CLI verb and MCP tool |
 | Q6 (cap 100) | A2's cap constant and its two-writer test use the owner's number |
 | Q7 (column 2 for a view) | W3's view part becomes "open the search panel with the view's query"; 4.4's column-2 header, Refresh and `?hit=` back state apply to tags only; E1's "a hit made after the save appears" step runs in the search panel |
 
-R1, R2 (without Q3's flag) and A1 depend on no question; they may start on
-the spec's PASS.
+**The one rule**: a row starts on the spec's PASS when no open question
+changes it; a row that a question changes waits for that answer. **R2 is
+the single exception, by construction**: it starts on PASS with the
+private-only policy of 4.6, and a Q3 = B answer never edits R2's migration;
+it adds a new forward migration (the `shared` flag and the workspace read
+policy). So R1, R2 and A1 may start on PASS; A2 waits for Q3, Q5 and Q6.
 
 **Issues**: SPL-8447 is this spec alone, and closes when it lands. Each build
 row gets its own issue (epic SPL-23, spec 209) when the dispatch holder
@@ -616,4 +646,21 @@ places it.
   - N6: 9.2 states that SPL-8447 is the spec alone and each build row gets
     its own issue.
 
-<!-- version: 0.2.0 · updated: 2026-12-18 · last-edit: 2026-12-18T15:45:00Z -->
+- v0.3 (2026-12-18, `c-852`): folds R7 round 2 `c-405` (claude, same vendor)
+  FAIL on `dba4cf22f7` (msg `cad2fd3e`), 1 W and 5 N:
+  - W1: 4.7 names the cross-process path. The store announces a views write
+    as `v:<human>` on `spool_wui`, and each process's `wuiWakeWorker` pushes
+    `views_changed` to the sockets it holds (the spec 062 `f:<member>` path).
+    The frame carries no fields. A2 adds a test with two hub servers on one
+    Postgres, red without the `pg_notify`.
+  - N1: the epic is SPL-23. The issue row of SPL-8447 says `epic` and
+    `parent` SPL-23; the header cites it.
+  - N2: 1.3 states the saved-search grep as measured, with the command.
+  - N3: the `legacyRailTabs` citation is `handler.go:1045..1084`, and
+    `IsRailOrder` is :1088-1089.
+  - N4: 4.6 names `removeMemberTx` (`humans_rbac_postgres.go:239`). The
+    views DELETE is its last statement, and it restores the scope it found.
+  - N5: 9.2 has one rule. R2 starts on PASS with the private-only policy,
+    and a Q3 = B answer adds a forward migration.
+
+<!-- version: 0.3.0 · updated: 2026-12-18 · last-edit: 2026-12-18T16:40:00Z -->

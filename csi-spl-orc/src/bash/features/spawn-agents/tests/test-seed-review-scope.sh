@@ -8,6 +8,10 @@
 #   3. spawn-core: the lane seed of each vendor, rendered for real
 #   4. a rotation or restart: BRIEF is a seed file, lifetime/brief.md the task
 #   5. spawn-chain-core: chain and task prompts (CHAIN_PRINT=1)
+#   6. one seat of a two-seat review (SPL-8408, a `Review-Half:` line, written by
+#      do_spl_review_split): the split rule (assets/seed-review-split.txt) with
+#      its half follows the scope rule, once; a one-seat review and a coding
+#      brief get none. Control: the source before SPL-8408 renders no split rule.
 # The r7-request.md of a local replay: csi-spl-orc/src/bash/tests/spl-local-replay.tst.sh 5a.
 # Control: the same builders with the rule's uses removed (the source before
 # SPL-8346) -> no review seed carries it.
@@ -139,5 +143,40 @@ for v in claude-chain grok-chain claude-task grok-task; do
   out="$(chain "$CTL" "$v" "$B/r7.md")"
   has "5. $v: control renders a review prompt" "\"$TRUTH " "$out"
   eq "5. $v: control (old source): no scope rule -> FAIL" 0 "$(copies "$out")"
+done
+
+# --- 6. one seat of a two-seat review (SPL-8408) ----------------------------
+SPLIT="$(cat "$T_FEAT/assets/seed-review-split.txt" 2>/dev/null)"
+[ -n "$SPLIT" ] || SPLIT="TWO-SEAT REVIEW <HALF>"
+eq "6. the split rule is one line" 1 "$(wc -l <"$T_FEAT/assets/seed-review-split.txt" 2>/dev/null || echo 0)"
+for w in "two cross-vendor R7 seats review it at once and the work is SPLIT" "Your half is <HALF>" \
+  "a FAIL from either seat sends the change back" "each red control red on origin/master and green on head" "NOT RUN <test>: TESTS half"; do
+  has "6. the split rule says: ${w:0:60}" "$w" "$SPLIT"
+done
+printf 'Review-Half: CODE\nReview-Pair: c003-spl12-tests-r7\n' | cat "$B/r7.md" - >"$B/c003-spl12-r7.md"
+printf 'Review-Half: TESTS\nReview-Pair: c003-spl12-r7\n' | cat "$B/r7.md" - >"$B/c003-spl12-tests-r7.md"
+printf 'Review-Half: CODE\n' | cat "$B/about.md" - >"$B/codehalf.md"
+CTL2="$T_TMP/ctl2/spawn-agents"; mkdir -p "$CTL2"
+cp -r "$T_FEAT/scripts" "$T_FEAT/lib" "$T_FEAT/assets" "$CTL2/"
+sed -i '/^  spool_review_split_seed "\$@"$/d' "$CTL2/lib/review-scope.inc.sh"
+check "6. control: the old source does not render the split rule" sh -c "! grep -n '^  spool_review_split_seed' '$CTL2/lib/review-scope.inc.sh'"
+splits() { grep -oF -- "TWO-SEAT REVIEW (owner HUM-10" <<<"$1" | wc -l; }
+for k in claude grok agy; do
+  case "$k" in claude) id='c-081' ;; grok) id='g-081' ;; agy) id='a-081' ;; esac
+  for h in CODE TESTS; do
+    f="$B/c003-spl12-r7.md"; [ "$h" = CODE ] || f="$B/c003-spl12-tests-r7.md"
+    s="$(seed "$T_FEAT" "$k" "$id" "$f" "$T_TMP/p6-$k-$h")"
+    has "6. $k $h: truth, scope rule, then the split rule with its half" "$TRUTH $RULE ${SPLIT//<HALF>/$h} As your VERY FIRST action" "$s"
+    eq "6. $k $h: ... once" 1 "$(splits "$s")"
+    c="$(seed "$CTL2" "$k" "$id" "$f" "$T_TMP/c6-$k-$h")"
+    has "6. $k $h: control renders the review seed" "$TRUTH $RULE As your VERY FIRST action" "$c"
+    eq "6. $k $h: control (old source): no split rule -> FAIL" 0 "$(splits "$c")"
+  done
+  eq "6. $k: a one-seat review seed has no split rule" 0 "$(splits "$(seed "$T_FEAT" "$k" "$id" "$B/r7.md" "$T_TMP/p6-$k-one")")"
+  eq "6. $k: a coding brief with a Review-Half: line has none" 0 "$(splits "$(seed "$T_FEAT" "$k" "$id" "$B/codehalf.md" "$T_TMP/p6-$k-cd")")"
+done
+for v in claude-task grok-chain; do
+  has "6. $v: the TESTS half's prompt carries the split rule" "\"$TRUTH $RULE ${SPLIT//<HALF>/TESTS} " "$(chain "$T_FEAT" "$v" "$B/c003-spl12-tests-r7.md")"
+  eq "6. $v: control (old source): none -> FAIL" 0 "$(splits "$(chain "$CTL2" "$v" "$B/c003-spl12-tests-r7.md")")"
 done
 t_done

@@ -8,6 +8,8 @@
 # restart's too), spawn-chain-core.inc.sh (chain and task prompts) and
 # scripts/local-replay.py (its r7-request.md reads the same file).
 # Guard: tests/test-seed-review-scope.sh.
+# One seat of a two-seat review (SPL-8408, a `Review-Half:` line) also gets
+# the split rule, assets/seed-review-split.txt, right after it.
 
 _RS_LIB_DIR="$(cd "${BASH_SOURCE[0]%/*}" && pwd)"
 
@@ -66,12 +68,30 @@ spool_review_brief() {
   return 1
 }
 
+# spool_review_split_seed BRIEF... -> for one seat of a two-seat review (the
+# first readable brief with a `Review-Half: CODE|TESTS` line, written by
+# do_spl_review_split, SPL-8408) the split rule of assets/seed-review-split.txt
+# with its half filled in, and one space; nothing for any other brief.
+spool_review_split_seed() {
+  local f h="" r
+  for f in "$@"; do
+    [ -n "$f" ] && [ -r "$f" ] || continue
+    h="$(sed -nE 's/^Review-Half:[[:space:]]*(CODE|TESTS)([^A-Za-z].*)?$/\1/p' "$f" | sed -n 1p)"
+    [ -z "$h" ] || break
+  done
+  [ -n "$h" ] || return 0
+  r="$(cat "${_RS_LIB_DIR}/../assets/seed-review-split.txt" 2>/dev/null)" || true
+  [ -n "$r" ] || { echo "WARN review-scope: no assets/seed-review-split.txt: a two-seat review seed lacks its split rule" >&2; return 0; }
+  printf '%s ' "${r//<HALF>/$h}"
+}
+
 # spool_review_scope_seed BRIEF... -> the rule and one space for a review
 # seat's brief, nothing for any other: a seed builder puts it right after the
-# truth rule.
+# truth rule. One seat of a two-seat review gets the split rule after it.
 spool_review_scope_seed() {
   local r
   spool_review_brief "$@" || return 0
   r="$(spool_review_scope_rule)" || return 0
   printf '%s ' "$r"
+  spool_review_split_seed "$@"
 }

@@ -18,7 +18,7 @@
 # @description   3. "CLEAN: every live lane pushed" (exit 0) or "NOT CLEAN: <n>
 # @description      live lanes hold unpushed or dirty work" (exit 3).
 # @description Read-only: it writes nothing, sends nothing, fetches nothing.
-# @param SPOOL_WT_ROOT (optional) - the worktree root, default SPL_WT_ROOT (<main checkout>-wt, spl_run_paths)
+# @param SPOOL_WT_ROOT (optional) - the worktree roots, colon separated, default SPL_WT_ROOTS (this box's cnf lane root, then <main checkout>-wt; spl_run_paths)
 # @param SPOOL_ROOT (optional) - the spool root (its registry.tsv), default /var/spool-hub
 # @param CLEAN_TREE_LIST_RETIRED (optional) - 1 = also list the dirty retired ids; default 0
 # @param LEASE_PROC_ROOT (tests) - the /proc to read the live ids from
@@ -32,7 +32,7 @@ declare -F spl_run_paths >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/..
 
 do_spl_box_clean_tree() {
   spl_run_paths || { do_log "FATAL cannot derive the worktree root (no APP_PATH)"; return 1; }
-  local root="${SPOOL_WT_ROOT:-$SPL_WT_ROOT}" list="${CLEAN_TREE_LIST_RETIRED:-0}"
+  local root="${SPOOL_WT_ROOT:-${SPL_WT_ROOTS:-$SPL_WT_ROOT}}" list="${CLEAN_TREE_LIST_RETIRED:-0}" r
   [[ "$list" =~ ^[01]$ ]] || { do_log "FATAL CLEAN_TREE_LIST_RETIRED must be 0 or 1, got '$list'"; return 1; }
   local -a ids=() rest=()
   local id d p bad=0 seen=" " scanned=0 dirty=0
@@ -47,7 +47,9 @@ do_spl_box_clean_tree() {
     echo "   $id | $p | ${d:-none}"
   done
   (( ${#ids[@]} )) || echo "   (no live lanes)"
-  for d in "$root"/*/; do
+  local -a roots=() dirs=(); IFS=: read -r -a roots <<<"$root"
+  for r in "${roots[@]}"; do dirs+=("$r"/*/); done
+  for d in "${dirs[@]}"; do
     [[ -d "$d" ]] || continue
     d="${d%/}"
     [[ "$seen" == *" $(readlink -f "$d") "* ]] && continue
@@ -67,9 +69,9 @@ do_spl_box_clean_tree() {
 # The worktree of a live <id>: its latest registry run dir when it exists, else
 # <root>/<id> when it exists, else empty (no own worktree).
 spl_box_clean_tree_dir() {
-  local d
+  local d r
   d="$(spl_box_rundir "$1")"
   [[ -n "$d" && -d "$d" ]] && { echo "$d"; return 0; }
-  [[ -d "$2/$1" ]] && echo "$2/$1"
+  for r in ${2//:/ }; do [[ -d "$r/$1" ]] && { echo "$r/$1"; return 0; }; done
   return 0
 }

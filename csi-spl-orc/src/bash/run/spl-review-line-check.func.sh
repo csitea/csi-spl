@@ -196,7 +196,7 @@ _spl_review_line_read() {
     echo "NOTE read as $owner (sudo -n)"
   fi
   spl_run_paths >/dev/null 2>&1 || true
-  out="$(_spl_review_line_as "$owner" python3 -I -c "$_SPL_REVIEW_LINE_PY" read "$path" "$2" "${SPOOL_WT_ROOT:-${SPL_WT_ROOT:-}}")"; rc=$?
+  out="$(_spl_review_line_as "$owner" python3 -I -c "$_SPL_REVIEW_LINE_PY" read "$path" "$2" "${SPOOL_WT_ROOT:-${SPL_WT_ROOTS:-${SPL_WT_ROOT:-}}}")"; rc=$?
   (( rc == 0 )) || { echo "$out"; return "$rc"; }
   printf '%s\n' "$out" >>"$5"
 }
@@ -535,7 +535,8 @@ _spl_review_line_tests() {
 # session's prepush-r2.log). Python `read` mode: exit 1 when the log belongs
 # to another agent than the reviewer or holds 2+ sessions, else its commands.
 # The worktree root a log's cwd must sit in is SPOOL_WT_ROOT, else derived
-# (SPL_WT_ROOT, spl_run_paths, SPL-5527).
+# (SPL_WT_ROOTS, spl_run_paths, SPL-5527; colon separated, SPL-8353: a lane
+# may sit under this box's cnf root or the old <main checkout>-wt).
 declare -F spl_run_paths >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-run-paths.func.sh"
 _spl_review_line_match() {
   python3 -I -c "$_SPL_REVIEW_LINE_PY" match "$1"
@@ -547,7 +548,7 @@ import json, os, re, shlex, sys
 mode = sys.argv[1]
 path = sys.argv[2]
 rid = sys.argv[3] if len(sys.argv) > 3 else ""
-wt_root = (sys.argv[4] if len(sys.argv) > 4 else "").rstrip("/")
+wt_roots = [r.rstrip("/") for r in (sys.argv[4] if len(sys.argv) > 4 else "").split(":") if r.rstrip("/")]
 cmds = []
 def agy(v):
     a = v.get("args") if v.get("name") == "run_command" else None
@@ -604,7 +605,7 @@ def segments(p):
     fs = [x for x in (os.listdir(c) if os.path.isdir(c) else ()) if re.fullmatch(r"segment_[0-9]+\.md", x)]
     return [os.path.join(c, x) for x in sorted(fs, key=lambda x: int(x[8:-3]))]
 ID = r"([acgmq]-[0-9]{3,})(?![0-9])"
-WT = (re.escape(wt_root) if wt_root else "-wt") + "/" + ID
+WT = ("(?:" + "|".join(re.escape(r) for r in wt_roots) + ")" if wt_roots else "-wt") + "/" + ID
 def load(f):
     try:
         with open(f, encoding="utf-8", errors="replace") as fh:

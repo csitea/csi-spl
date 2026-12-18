@@ -30,8 +30,10 @@ cd csi-spl-orc && CLEAN_TREE_LIST_RETIRED=1 ./run -a do_spl_box_clean_tree
 - A **live lane** is an agent id a running process carries
   (`SPOOL_AGENT_ID`, read from `/proc` as the lease loop reads it). Its
   worktree is its latest `registry.tsv` run dir, else `<worktree root>/<id>`.
-- A **retired worktree** is every other folder of the worktree root
-  (`SPOOL_WT_ROOT`, default `/opt/csi/csi-spl-wt`).
+- A **retired worktree** is every other folder of the worktree roots
+  (`SPOOL_WT_ROOT`, colon separated; default `SPL_WT_ROOTS` of
+  `spl_run_paths`: this box's cnf `env.box.lane_wt_root_by_box` root, then
+  `<main checkout>-wt`, SPL-8353).
 - **Pushed** is read as `do_spl_box_leave`'s table reads it: `yes`,
   `no (<n> unpushed, <m> dirty)`, or `n/a (no own worktree)` for an agent
   that works in the main checkout.

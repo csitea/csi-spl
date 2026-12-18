@@ -68,8 +68,8 @@
 #   HOME_SCRATCH_REPO      a checkout of the repo (default: the one holding this file)
 #   HOME_SCRATCH_LINK_ROOTS dirs searched for .git files and alternates that
 #                          point into a candidate (default: HOME_SCRATCH_ROOTS,
-#                          HOME_SCRATCH_TMP_ROOTS and the lane worktree root
-#                          SPL_WT_ROOT; a missing one is skipped)
+#                          HOME_SCRATCH_TMP_ROOTS and the lane worktree roots
+#                          SPL_WT_ROOTS; a missing one is skipped)
 #   HOME_SCRATCH_TMP_ROOTS the temp dirs of that default (/tmp /var/tmp)
 #   HOME_SCRATCH_SUDO      1 (default) | 0: read /proc with sudo -n
 #   HOME_SCRATCH_LANES     (tests) a file holding lane-map.sh --json output
@@ -101,14 +101,14 @@ for w in "${root_words[@]}"; do
   is_root["$w"]=1; root_list+=("$w")
 done
 # link_default (SPL-7288, R7 N1 of SPL-7248): the scan roots plus the temp
-# dirs (HOME_SCRATCH_TMP_ROOTS) and the lane worktree root (SPL_WT_ROOT,
-# spl_run_paths: <main checkout>-wt), where a lane puts a clone that borrows
+# dirs (HOME_SCRATCH_TMP_ROOTS) and the lane worktree roots (SPL_WT_ROOTS,
+# spl_run_paths: this box's cnf lane root and <main checkout>-wt), where a lane puts a clone that borrows
 # objects (--reference) or a linked worktree. Git keeps no back-pointer for
 # alternates: a borrower outside every link root is still not seen.
 link_default() {
   local wt="" lib="$self_dir/../../../../csi-spl-orc/lib/bash/funcs/spl-run-paths.func.sh"
   # shellcheck source=/dev/null
-  [[ -r "$lib" ]] && source "$lib" && spl_run_paths 2>/dev/null && wt="${SPL_WT_ROOT:-}"
+  [[ -r "$lib" ]] && source "$lib" && spl_run_paths 2>/dev/null && wt="${SPL_WT_ROOTS:-${SPL_WT_ROOT:-}}" && wt="${wt//:/ }"
   printf '%s ' "${root_list[@]}" "${HOME_SCRATCH_TMP_ROOTS:-/tmp /var/tmp}" "$wt"
 }
 # link roots canonical, shortest first; one that does not exist is skipped,

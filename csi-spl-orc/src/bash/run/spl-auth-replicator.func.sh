@@ -46,6 +46,11 @@
 # @description refreshTokenExpiresAt), never the file sha (SPL-8374: a box that
 # @description strips the renewal token and the hub copy that carries it are
 # @description one login; counted as a change, every seat restarted each run).
+# @description On a box whose box.env says it does not renew the login (cnf
+# @description login_renew.box_env_key, SPOOL_LOGIN_RENEW=0; unset = cnf
+# @description login_renew.default, 1) the fetched login loses refreshToken and
+# @description refreshTokenExpiresAt before the install (SPL-8436), so that box
+# @description never holds the renewal token; the box that renews is unchanged.
 # @description Then the resume (SPL-8156, owner msgs ca68fe31 and 3daa84d5):
 # @description changed=yes (a renewal) starts ONE plain `claude -p` as the
 # @description agent user (a flock, <state>/checker.lock: one at a time) with
@@ -79,6 +84,7 @@
 # @param AUTH_REPLICA_HUB_CMD (optional, tests) - stands in for the hub: gets `auth-replica fetch --kind claude --dir <d>`
 # @param SPL_PRIVATE_CNF (optional) - the private overlay that holds claude_trusted_accounts, default the user's own
 # @param AUTH_REPLICA_SYNC_CMD (optional, tests) - the sync, default do_spl_agent_cred_sync
+# @param SPOOL_LOGIN_RENEW (optional) - box.env (key name: cnf env.box.auth_replicator.login_renew.box_env_key): 0 = another box renews, the renewal token is stripped before the install; unset = cnf login_renew.default
 # @param AUTH_REPLICA_STATE_DIR (optional) - default <var app dir>/auth-replica
 # @param AUTH_REPLICA_TMP (optional, tests) - the parent of the 0700 directory, default /dev/shm
 # @param AUTH_REPLICA_CHECKER_CMD (optional, tests) - stands in for the checker claude: gets the prompt as $1
@@ -119,6 +125,7 @@ _ar_tick() {
   out="$(_ar_fetch "$d")"; rc=$?
   if ((rc != 0)); then rm -rf -- "$d"; _ar_refused "$out" "$now" "$st" "$dry"; return; fi
   _ar_say "fetched $(jq -r '"\(.account_label) expires \(.expires_at), published \(.published_at)"' <<<"$out" 2>/dev/null)"
+  _ar_strip_renewal "$d" || { rm -rf -- "$d"; return 1; }
   before="$(spl_auth_replica_cred "$user" stat 2>/dev/null | cut -d' ' -f1)"; bid="$(_ar_ident "$user")"
   fsha="$(sha256sum "$d/$(spl_auth_replica_files files | sed -n 1p)" 2>/dev/null | cut -c1-12)"
   CRED_AGENT_USER="$user" CRED_VENDOR=claude CRED_SRC_BOX=auth-replica CRED_DST_BOX="$here" CRED_PEERS="auth-replica=$d" SPOOL_BOX_TAG="$here" \
@@ -150,6 +157,29 @@ _ar_ident() {
   out="$(spl_auth_replica_cred "$1" ident 2>/dev/null)" || { printf unreadable; return 0; }
   read -r id _ <<<"$out"
   if [[ "$id" =~ ^[0-9a-f]{12}$ || "$id" == none ]]; then printf '%s' "$id"; else printf unreadable; fi
+}
+
+# _ar_strip_renewal <dir>: on a box that does not renew the login (box.env
+# <cnf login_renew.box_env_key> = 0; unset = cnf login_renew.default), the
+# fetched login loses claudeAiOauth.refreshToken and refreshTokenExpiresAt in
+# <dir>, BEFORE the sync installs it (SPL-8436: only one box renews, the
+# others never hold the renewal token, not even until a box cron strips it).
+# The id (_ar_ident) is blind to both keys, so the install stays changed=no.
+# A box that renews: nothing touched. A bad value or a failed strip = FATAL,
+# exit 1, nothing installed.
+_ar_strip_renewal() {
+  local key renew f
+  key="$(spl_auth_replica_cnf login_renew.box_env_key SPOOL_LOGIN_RENEW)"
+  [[ "$key" =~ ^[A-Z_][A-Z0-9_]*$ ]] || { _ar_say "FATAL cnf env.box.auth_replicator.login_renew.box_env_key is no box.env key, got '$key'"; return 1; }
+  renew="$(spl_box_key "$key")"; [[ -n "$renew" ]] || renew="$(spl_auth_replica_cnf login_renew.default 1)"
+  [[ "$renew" == 0 || "$renew" == 1 ]] || { _ar_say "FATAL box.env $key must be 0 or 1, got '$renew'"; return 1; }
+  ((renew)) && return 0
+  f="$1/$(spl_auth_replica_files files | sed -n 1p)"
+  if ! { [[ -f "$f" ]] && (umask 077 && jq -c 'del(.claudeAiOauth.refreshToken, .claudeAiOauth.refreshTokenExpiresAt)' "$f" >"$f.strip" 2>/dev/null) &&
+    [[ -s "$f.strip" ]] && mv -f -- "$f.strip" "$f"; }; then
+    rm -f -- "$f.strip"; _ar_say "FATAL $key=0 and the fetched login's renewal token cannot be stripped (jq missing or failing): nothing installed"; return 1
+  fi
+  _ar_say "$key=0 (another box renews the login): the renewal token stripped before the install"
 }
 
 _ar_utc() { [[ "$1" =~ ^[0-9]+$ ]] && date -u -d "@$(($1 / 1000))" +%FT%TZ || echo '?'; }

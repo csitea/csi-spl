@@ -70,6 +70,10 @@
 #      no checker; a later expiry is changed=yes; the helper's ident op;
 #      11l: jq failing = ident exits 1 (named), the replicator falls back to
 #      the file sha (R7 c-339 W1).
+#   11m-p (SPL-8436): box.env <cnf login_renew.box_env_key>=0 (a box that does
+#      not renew) installs the login without refreshToken/refreshTokenExpiresAt,
+#      changed=no; =1 or no key (cnf default) keeps both; a bad value = FATAL,
+#      nothing installed.
 #      AR_RED=noalways replays the sync without CRED_ALWAYS: 11a/11c/11d/11g fail
 #   CONTROL (red): case 3's copy check fails when the replicator's sync runs
 #   against a directory with an older login (nothing copied)
@@ -462,6 +466,36 @@ reset; mkclaude "$SH" 1900000000000 u-1; cp -a "$SH/.claude" "$HH/"; cp "$SH/.cl
 o="$(r11 AUTH_REPLICA_CRED_CMD="$T/cred-noid")"; rc=$?; ALL+="$o"
 [[ $rc == 0 && "$o" == *"falls back to the file sha"* && "$o" == *"changed=no"* && "$(alog)" == "resume changed=0 dry=0" ]] \
   && pass "11l ids unreadable, the same bytes: the file sha decides, changed=no" || { fail "11l unreadable same rc=$rc log=$(alog)"; echo "$o"; }
+
+# 11m-p (SPL-8436): a box whose box.env says it does not renew the login
+# (cnf login_renew.box_env_key = 0) installs the fetched login WITHOUT
+# refreshToken and refreshTokenExpiresAt; the box that renews (=1, or no key:
+# cnf default 1) keeps both. The id is the same, so changed=no either way.
+hasrt() { jq -e '.claudeAiOauth | has("refreshToken") or has("refreshTokenExpiresAt")' "$1" >/dev/null; }
+RK="$(yq -r '.env.box.auth_replicator.login_renew.box_env_key' "$CNF")"
+reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1900000000000 u-1; rtok "$SH/.claude/.credentials.json"
+printf '%s=0\n' "$RK" >"$T/spool/box.env"
+o="$(r11)"; rc=$?; ALL+="$o"
+[[ $rc == 0 && "$RK" == SPOOL_LOGIN_RENEW && "$o" == *"renewal token stripped before the install"* && "$o" == *"changed=no"* && "$(alog)" == "resume changed=0 dry=0" ]] &&
+  ! hasrt "$HH/.claude/.credentials.json" && jq -e '.claudeAiOauth.accessToken | length > 0' "$HH/.claude/.credentials.json" >/dev/null &&
+  [[ "$(cat "$T/st/fetched.sha")" == "$(sha256sum "$HH/.claude/.credentials.json" | cut -c1-12)" ]] && hasrt "$SH/.claude/.credentials.json" \
+  && pass "11m a non-renewing box ($RK=0): installed with neither renewal key, changed=no, fetched.sha = the installed file" || { fail "11m non-renewing box rc=$rc log=$(alog)"; echo "$o"; }
+reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1900000000000 u-1; rtok "$SH/.claude/.credentials.json"
+printf '%s=1\n' "$RK" >"$T/spool/box.env"
+o="$(r11)"; rc=$?; ALL+="$o"
+[[ $rc == 0 && "$o" != *"stripped"* && "$o" == *"changed=no"* ]] && hasrt "$HH/.claude/.credentials.json" && cmp -s "$SH/.claude/.credentials.json" "$HH/.claude/.credentials.json" \
+  && pass "11n the renewing box ($RK=1): both renewal keys kept, the same bytes as the hub copy" || { fail "11n renewing box rc=$rc log=$(alog)"; echo "$o"; }
+reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1900000000000 u-1; rtok "$SH/.claude/.credentials.json"
+: >"$T/spool/box.env"
+o="$(r11)"; rc=$?; ALL+="$o"
+[[ $rc == 0 && "$o" != *"stripped"* ]] && hasrt "$HH/.claude/.credentials.json" && cmp -s "$SH/.claude/.credentials.json" "$HH/.claude/.credentials.json" \
+  && pass "11o no $RK in box.env: the cnf default (1), both renewal keys kept" || { fail "11o default rc=$rc log=$(alog)"; echo "$o"; }
+reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1800000000000 u-1; rtok "$SH/.claude/.credentials.json"; cp "$HH/.claude/.credentials.json" "$T/before"
+printf '%s=no\n' "$RK" >"$T/spool/box.env"
+o="$(r11)"; rc=$?; ALL+="$o"
+[[ $rc == 1 && "$o" == *"FATAL box.env $RK must be 0 or 1"* && -z "$(alog)" ]] && cmp -s "$T/before" "$HH/.claude/.credentials.json" && [[ -z "$(ls -A "$T/shm")" ]] \
+  && pass "11p a bad $RK value: FATAL, exit 1, nothing installed, the fetch dir removed" || { fail "11p bad value rc=$rc log=$(alog)"; echo "$o"; }
+: >"$T/spool/box.env"
 
 [[ "$ALL" != *"$SECRET"* ]] && pass "no output line carries the token" || fail "an output line carries the token"
 echo "=== spl-auth-replica: $fails failure(s) ==="

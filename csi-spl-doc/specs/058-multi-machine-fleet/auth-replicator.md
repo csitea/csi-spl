@@ -191,6 +191,27 @@ another account still is `changed=yes`. When the id cannot be read (jq
 missing or failing; `ident` exits 1), `changed` falls back to the file sha
 with a WARN line, never to two equal "none"s. Test: `spl-auth-replica.tst.sh`
 cases 11h to 11l.
+
+**A box that does not renew strips before it installs (SPL-8436).** Only
+one box renews the claude login; the others must never hold its renewal
+token. Before SPL-8436 a replica installed the hub copy WITH
+`refreshToken` and `refreshTokenExpiresAt`, and only a later box cron
+(box-local, not in this repo) removed them, so the token sat on that box
+for up to ~30 minutes each run. Now the replicator reads box.env key cnf
+`env.box.auth_replicator.login_renew.box_env_key` (`SPOOL_LOGIN_RENEW`):
+
+| box.env | done |
+|---|---|
+| `SPOOL_LOGIN_RENEW=0` | the fetched copy loses both keys in its 0700 temp directory, BEFORE the sync; the installed file never carries them; log line `SPOOL_LOGIN_RENEW=0 (another box renews the login): the renewal token stripped before the install` |
+| `=1` | unchanged: the hub copy is installed as it is |
+| no key | cnf `login_renew.default` (1): unchanged |
+| any other value, or a strip that fails (jq) | FATAL, exit 1, nothing installed, the temp directory removed |
+
+The id of the change rule above is blind to both keys, so a stripped
+install over a stripped login is `changed=no`, and `fetched.sha` is the
+stripped file's sha: the publish never sends the stripped copy back to the
+hub. Set the key on every replica, never on the box that renews. Test:
+`spl-auth-replica.tst.sh` cases 11m to 11p.
 Without `CRED_ALWAYS` (an ssh sync by hand, the agy cron) the sync is
 unchanged.
 

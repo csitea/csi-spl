@@ -84,13 +84,18 @@
 #      when the hub is silent), never the bare id (SPL-8450: one box's
 #      c-040 branch was read as the other box's c-040; a reused id got the old lane's
 #      branches): the live lane holding the issue key in the branch's commit
-#      subjects (`fix(orc, SPL-12): ...`), whatever its id; else the one
-#      live lane of the id in its name, with no key known when the branch
+#      subjects (`fix(orc, SPL-12): ...`), whatever its id, and of several
+#      lanes holding it (a shared key) the one of the id in its name; else
+#      the one live lane of that id, with no key known when the branch
 #      has one; the lane itself is left
 #      out (a takeover of another id's branch). No such lane, the id
 #      live on two boxes with no key, or the key diss or done on the hub (one
-#      do_spl_issue_status read per key per tick, only for a branch that
-#      conflicts; there is no cached read): no line.
+#      do_spl_issue_status read per key per tick, in the tick's shell, only
+#      for a branch that conflicts; there is no cached read between ticks):
+#      no line. A shared key none of whose lanes is the branch's id, or a key
+#      no live lane holds while the id's one live lane holds another, is no
+#      guess: one `<lane> OWNER? <branch> <files>: <why>` line in the tick's
+#      log, no note (SPL-8450 R7 W1, N1).
 # Last line: lanes= rebased= skipped= conflicts= overlaps= median_behind=
 # max_behind= (behind before this tick's rebases) perms=.
 #
@@ -593,7 +598,7 @@ live_ids() {
       k="${t#*:}"; [ "$k" != "$t" ] || k=-; id="${t%%:*}"
       [[ "$id" == *@* ]] || id="$(spool_decorate "$id")"
       echo "$id $k"
-    done
+    done | sort -u
     return 0
   fi
   m="$(LANE_CHECK_TIMEOUT=60 timeout 90 bash "$_here/lane-map.sh" list --json 2>/dev/null |
@@ -615,36 +620,57 @@ branch_key() {
 }
 
 # owner_of ID KEY -> `<id>@<box>` of the live lane that owns a branch: the one
-# holding KEY; else the one live lane of ID, with no key known when KEY is
-# given (a lane map row of an older spawn, `unknown`); rc 1 for none.
+# holding KEY, and of several (a shared key, Issue-Role: shared) the one of
+# ID; else the one live lane of ID, with no key known when KEY is given (a
+# lane map row of an older spawn, `unknown`); rc 1 for none. rc 2 and why on
+# stdout when it cannot say and must not guess (SPL-8450 R7 W1, N1): KEY held
+# by several lanes, none (or more than one) of them of ID; KEY held by none
+# while ID's one live lane holds another key.
 owner_of() {
-  local o=""
-  [ -z "$2" ] || o="$(awk -v k="$2" '$2 == k { print $1; exit }' <<<"$live")"
+  local o="" h="" n
+  [ -z "$2" ] || h="$(awk -v k="$2" '$2 == k { print $1 }' <<<"$live" | sort -u)"
+  n="$(grep -c . <<<"$h" || true)"
+  if [ "$n" = 1 ]; then o="$h"
+  elif [ "$n" -gt 1 ]; then
+    o="$(awk -v i="$1" '{ x = $1; sub(/@.*/, "", x) } x == i' <<<"$h")"
+    [ "$(grep -c . <<<"$o" || true)" = 1 ] && { echo "$o"; return 0; }
+    echo "its key $2 is held by $(paste -sd, - <<<"$h"), not one of them $1 (no guess)"; return 2
+  fi
   if [ -z "$o" ]; then
     o="$(awk -v i="$1" -v k="$2" '{ x = $1; sub(/@.*/, "", x) }
            x == i && (k == "" || $2 == "-" || $2 == "unknown") { print $1 }' <<<"$live" | sort -u)"
-    [ "$(grep -c . <<<"$o")" = 1 ] || o=""
+    [ "$(grep -c . <<<"$o" || true)" = 1 ] || o=""
   fi
-  [ -n "$o" ] && echo "$o"
+  [ -n "$o" ] && { echo "$o"; return 0; }
+  [ -n "$2" ] || return 1
+  o="$(awk -v i="$1" '{ x = $1; sub(/@.*/, "", x) } x == i { print $1 " on " $2 }' <<<"$live")"
+  [ "$(grep -c . <<<"$o" || true)" = 1 ] || return 1
+  echo "its key $2 is held by no live lane; $1 is $o (a reused id or a second issue: no guess)"; return 2
 }
 
 # key_ended KEY: rc 0 when the hub says KEY is diss or done (one read per key
-# per tick, lane-issue.inc.sh li_hub_status); an unread status is not ended.
+# per tick, lane-issue.inc.sh li_hub_status; the cache is this shell's, as
+# overlap runs in it, never in a subshell per lane: SPL-8450 R7 W2); an
+# unread status is not ended. The library is sourced in the read's subshell
+# only, so it sets nothing of the tick's.
 declare -A key_st=()
 key_ended() {
   if [ -z "${key_st[$1]+x}" ]; then
     # shellcheck source=../lib/lane-issue.inc.sh
-    declare -F li_hub_status >/dev/null || . "$_here/../lib/lane-issue.inc.sh"
-    key_st[$1]="$(li_hub_status "$1" 2>/dev/null || true)"
+    key_st[$1]="$(. "$_here/../lib/lane-issue.inc.sh" || exit 0; li_hub_status "$1" 2>/dev/null || true)"
   fi
   case "${key_st[$1]}" in diss|done) return 0 ;; esac
   return 1
 }
 
-# overlap ID RUNDIR -> OVERLAP lines for the other lanes' review/wip branches
-# changed since this lane's last tick (state: <ID>/lifetime/overlap.seen).
+# overlap ID RUNDIR: ol = the OVERLAP lines for the other lanes' review/wip
+# branches changed since this lane's last tick (state:
+# <ID>/lifetime/overlap.seen), ol_skip = an OWNER? line per conflicting
+# branch whose owner owner_of cannot name (the tick's log, not the note).
+# Run in the tick's shell (never `$(overlap)`): key_ended's cache is per tick.
 overlap() {
-  local id="$1" d="$2" seen="$R/$1/lifetime/overlap.seen" mine slug ref sha ct name own key files cur="" k mt
+  local id="$1" d="$2" seen="$R/$1/lifetime/overlap.seen" mine slug ref sha ct name own key files cur="" k mt why
+  ol=""; ol_skip=""
   local -A was=()
   if [ -r "$seen" ]; then
     while read -r k sha; do [ -z "$k" ] || was["$k"]="$sha"; done <"$seen"
@@ -662,7 +688,7 @@ overlap() {
     [ -n "$mine" ] || continue
     [[ "/$name" =~ [^a-z]([acgmoqu]-[0-9]{3})([^0-9]|$) ]] || continue
     key="$(branch_key "$d" "$sha")"
-    own="$(owner_of "${BASH_REMATCH[1]}" "$key")" || continue
+    why=""; own="$(owner_of "${BASH_REMATCH[1]}" "$key")" || { [ "$?" = 2 ] || continue; why="$own"; own=""; }
     # a branch of the lane's own issue (a takeover of another id's branch)
     [ "$own" != "$(spool_decorate "$id")" ] || continue
     # rc 0 merges clean, 1 conflicts (its conflicted paths after the tree id)
@@ -671,7 +697,8 @@ overlap() {
     files="$(awk 'NR > 1 && !NF { exit } NR > 1' <<<"$mt" | sort -u | comm -12 - <(printf '%s\n' "$mine") | paste -sd, -)"
     [ -n "$files" ] || continue
     [ -z "$key" ] || ! key_ended "$key" || continue
-    echo "OVERLAP $name $own $files"
+    if [ -n "$why" ]; then ol_skip+="OWNER? $name $files: $why"$'\n'; continue; fi
+    ol+="OVERLAP $name $own $files"$'\n'
   done < <(git -C "$d" for-each-ref --format='%(refname) %(objectname) %(committerdate:unix)' \
              refs/remotes/origin/review refs/remotes/origin/wip 2>/dev/null)
   [ "$dry" = 1 ] || { mkdir -p "${seen%/*}" && printf '%s' "$cur" >"$seen"; }
@@ -701,8 +728,10 @@ while IFS=$'\t' read -r id rundir alive; do
     fi
   fi
   [ "$alive" = 1 ] || continue
-  ol="$(overlap "$id" "$rundir")"
+  overlap "$id" "$rundir" || true
+  [ -z "$ol_skip" ] || printf '%s' "$ol_skip" | sed "s/^/$id /"
   [ -n "$ol" ] || continue
+  ol="${ol%$'\n'}"
   printf '%s\n' "$ol" | sed "s/^/$id /"
   ovl=$((ovl + $(grep -c . <<<"$ol")))
   send_note "$id" "Other lanes' in-flight branches change files your branch changes (SPL-8237); compare scopes and talk to that lane before you go on:"$'\n'"$ol" || true

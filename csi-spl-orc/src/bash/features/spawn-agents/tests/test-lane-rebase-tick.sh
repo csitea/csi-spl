@@ -35,9 +35,13 @@ mkdir -p "$LANE_REBASE_TMPDIR"
 # this box's (SPL-8450): c-094 is live only on box2, c-095's issue is diss
 # on the hub, c-096 now holds SPL-7 (its id is reused) and SPL-96 is held by
 # c-097@box2, c-098 holds SPL-99 (its old branch's SPL-98 is no live lane's),
-# c-058 holds SPL-58, c-089's key is not known
+# c-058 holds SPL-58, c-089's key is not known; R7 W1: SPL-77 is shared by
+# c-061 and c-062@box2, SPL-58 by c-058 and c-064 (Issue-Role: shared); N1:
+# c-065 holds SPL-65 (its branch cites SPL-66, no live lane's). The tick
+# sorts these rows as it sorts the lane map's (R7 N2), so c-061 is the first
+# holder of SPL-77 in both.
 export SPOOL_BOX_TAG=box1
-export LANE_REBASE_LIVE_IDS="c-050 c-051 c-052 c-053 c-090 c-091 c-092 c-094@box2 c-095:SPL-95 c-096:SPL-7 c-097@box2:SPL-96 c-098:SPL-99 c-058:SPL-58 c-089"
+export LANE_REBASE_LIVE_IDS="c-050 c-051 c-052 c-053 c-090 c-091 c-092 c-094@box2 c-095:SPL-95 c-096:SPL-7 c-097@box2:SPL-96 c-098:SPL-99 c-058:SPL-58 c-089 c-064:SPL-58 c-061:SPL-77 c-062@box2:SPL-77 c-065:SPL-65"
 # the hub's issue status (lane-issue.inc.sh li_hub_read): SPL-95 is diss
 cat >"$T_TMP/issue-status.sh" <<'EOF2'
 #!/usr/bin/env bash
@@ -94,6 +98,10 @@ peer_branch review/c-096-old "feat(orc, SPL-96): a.txt, taken over"
 peer_branch review/c-098-old "fix(orc, SPL-98): a.txt of an ended lane"
 peer_branch review/c-099-t "feat(orc, SPL-58): a.txt, c-058 takes it over"
 peer_branch review/c-089-k "fix(orc, SPL-89): a.txt of a lane whose key the map lacks"
+peer_branch review/c-062-s "fix(orc, SPL-77): a.txt of a shared key, the 2nd holder's"
+peer_branch review/c-063-a "fix(orc, SPL-77): a.txt of a shared key, no holder of its id"
+peer_branch review/c-064-s "feat(orc, SPL-58): a.txt of the key c-064 shares with c-058"
+peer_branch review/c-065-n "fix(orc, SPL-66): a.txt of c-065's second issue"
 # trunk moves on: c-052's shared.txt now conflicts
 commit "$T_TMP/seed" shared.txt two && commit "$T_TMP/seed" c.txt trunk && g -C "$T_TMP/seed" push -q origin master
 for id in c-050 c-051 c-052 c-053 c-058; do
@@ -147,8 +155,17 @@ hasnt "never this box's lane of that id" "c-094@box1" "$out"
 hasnt "a branch whose issue is diss is not reported (SPL-8450)" "review/c-095-d" "$out"
 has "a branch whose id is not its issue's lane names the issue's lane (SPL-8450)" "c-058 OVERLAP review/c-096-old c-097@box2 a.txt" "$out"
 hasnt "never the lane that now holds the reused id" "c-096@box1" "$out"
-hasnt "a branch whose issue no live lane holds is not reported (SPL-8450)" "review/c-098-old" "$out"
-hasnt "a branch of the lane's own issue is not reported (SPL-8450)" "review/c-099-t" "$out"
+hasnt "a branch whose issue no live lane holds is not reported (SPL-8450)" "OVERLAP review/c-098-old" "$out"
+has "but said in the log, its id's lane holding another key (R7 N1)" "c-058 OWNER? review/c-098-old a.txt: its key SPL-98 is held by no live lane; c-098 is c-098@box1 on SPL-99 (a reused id or a second issue: no guess)" "$out"
+has "a live owner's branch of a second issue is said, not dropped (R7 N1)" "c-058 OWNER? review/c-065-n a.txt: its key SPL-66 is held by no live lane; c-065 is c-065@box1 on SPL-65" "$out"
+hasnt "a branch of the lane's own issue is not reported (SPL-8450)" "OVERLAP review/c-099-t" "$out"
+has "a shared key names the holder of the branch's id, not the first (R7 W1a)" "c-058 OVERLAP review/c-062-s c-062@box2 a.txt" "$out"
+hasnt "never the first holder in sort order" "OVERLAP review/c-062-s c-061@box1" "$out"
+has "the ticked lane sharing the key still gets the branch's lane (R7 W1b)" "c-058 OVERLAP review/c-064-s c-064@box1 a.txt" "$out"
+has "a shared key with no holder of the branch's id is said, not guessed (R7 W1)" "c-058 OWNER? review/c-063-a a.txt: its key SPL-77 is held by c-061@box1,c-062@box2, not one of them c-063 (no guess)" "$out"
+hasnt "and not sent" "OVERLAP review/c-063-a" "$out"
+has "the lane's own key shared, a 3rd id's branch is said, not guessed" "c-058 OWNER? review/c-099-t a.txt: its key SPL-58 is held by c-058@box1,c-064@box1, not one of them c-099 (no guess)" "$out"
+hasnt "an OWNER? line is the log's, not the note's" "OWNER?" "$(cat "$SENT")"
 has "a keyed branch of a live id whose key the map lacks names that lane" "c-058 OVERLAP review/c-089-k c-089@box1 a.txt" "$out"
 has "the note names the owner with its box" "c-094@box2 a.txt" "$(cat "$SENT")"
 hasnt "a lane whose agent is gone gets no overlap" "c-050 OVERLAP" "$out"
@@ -157,7 +174,7 @@ hasnt "a shared file that merges clean is not reported" "review/c-092-h" "$out"
 hasnt "a branch of a lane that is not live is not reported" "review/c-093-old" "$out"
 hasnt "a lane's own branch is not reported" "OVERLAP review/c-053-work" "$out"
 has "the overlap is noted to the lane" "--to c-058 --kind note --no-ask --body Other lanes' in-flight branches" "$(cat "$SENT")"
-has "the summary line" "lanes=5 rebased=1 skipped=3 conflicts=1 overlaps=4 median_behind=2 max_behind=2" "$out"
+has "the summary line" "lanes=5 rebased=1 skipped=3 conflicts=1 overlaps=6 median_behind=2 max_behind=2" "$out"
 hasnt "a lane with no pre-push pidfile prints no shell error" "No such file" "$out"
 
 eq "a minute later the tick does nothing" "" "$(LANE_REBASE_NOW=$((t0 + 60)) bash "$R" 2>&1)"
@@ -421,6 +438,28 @@ h95="$(git -C "$W/c-095" rev-parse HEAD)"
 out="$(SPOOL_AGENT_USER=no-sudo-user PATH="$B:$PATH" LANE_REBASE_NOW=$((t0 + 2700)) bash "$R" 2>&1)"
 has "an agent user whose processes cannot be read reads PERM" "PERM c-095 its processes could not be read as no-sudo-user: sudo: a password is required (its agent may be alive: not rebased, nothing written)" "$out"
 eq "and the lane is where it was" "$h95" "$(git -C "$W/c-095" rev-parse HEAD)"
+# R7 W2: two live lanes conflict with one keyed branch: one hub read of its
+# key per tick, not one per lane
+cat >"$T_TMP/count-status.sh" <<EOF2
+#!/usr/bin/env bash
+echo "\$1" >>"$T_TMP/reads"
+printf 'issue-status\t%s\twip\n' "\$1"
+EOF2
+chmod +x "$T_TMP/count-status.sh"; : >"$T_TMP/reads"
+: >"$SPOOL_ROOT/registry.tsv"
+for id in c-066 c-067; do
+  g clone -q "$O" "$W/$id" && g -C "$W/$id" checkout -qb "$id-work" && commit "$W/$id" k.txt "$id"
+  printf '%s\tclaude\t%%%s\t%s\t20261218T100000Z\n' "$id" "${id#c-}" "$W/$id" >>"$SPOOL_ROOT/registry.tsv"
+done
+g -C "$T_TMP/peer" fetch -q origin && g -C "$T_TMP/peer" checkout -qb review/c-068-k origin/master &&
+  commit "$T_TMP/peer" k.txt peer68 && g -C "$T_TMP/peer" commit -q --amend -m "fix(orc, SPL-68): k.txt" &&
+  g -C "$T_TMP/peer" push -q origin review/c-068-k
+for id in c-066 c-067; do git -C "$W/$id" fetch -q --all; done
+out="$(LANE_REBASE_PANES="%066 %067" LANE_REBASE_LIVE_IDS="c-066 c-067 c-068:SPL-68" LI_HUB_STATUS_CMD="$T_TMP/count-status.sh" \
+  LANE_REBASE_NOW=$((t0 + 3000)) bash "$R" 2>&1)"
+has "the first live lane is told" "c-066 OVERLAP review/c-068-k c-068@box1 k.txt" "$out"
+has "and the second" "c-067 OVERLAP review/c-068-k c-068@box1 k.txt" "$out"
+eq "one hub read of the key in the tick (R7 W2)" 1 "$(grep -c '^SPL-68$' "$T_TMP/reads")"
 eq "a bad cadence is refused" 64 "$(LANE_REBASE_EVERY_MIN=x bash "$R" >/dev/null 2>&1; echo $?)"
 eq "a bad argument is refused" 64 "$(bash "$R" --now >/dev/null 2>&1; echo $?)"
 t_done

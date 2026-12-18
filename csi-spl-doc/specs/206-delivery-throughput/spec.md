@@ -619,12 +619,20 @@ the other boxes' in-flight branches.
      never the bare id in the branch name (an id is reused, and the same id
      lives on two boxes: one box's c-040 branch was read as the other box's). The
      owner is the live lane holding the issue key in the branch's commit
-     subjects (`fix(orc, SPL-12): ...`), whatever its id; with no key, or
+     subjects (`fix(orc, SPL-12): ...`), whatever its id, and of several
+     lanes holding it (a shared key, `Issue-Role: shared`) the one of the
+     branch's id; with no key, or
      no live lane holding it, the one live lane of the branch's id whose
      map row has no known key. No owner, the id live on two boxes with no
      key, the lane's own issue, or a key the hub reads diss or done (one
-     `do_spl_issue_status` read per key per tick, only for a branch that
-     conflicts; no cached status read exists): no line.
+     `do_spl_issue_status` read per key per tick, in the tick's own shell
+     for all its lanes, only for a branch that conflicts; no status is
+     kept between ticks): no line. Never a guess (SPL-8450 R7 W1, N1): a
+     shared key none of whose lanes is the branch's id (or more than one),
+     or a key no live lane holds while the id's one live lane holds
+     another (a reused id or the lane's second issue), makes one
+     `<lane> OWNER? <branch> <files>: <why>` line in the tick's log and no
+     note.
 - **Rule it keeps**: never under a running check or land push, never over
   anything uncommitted (staged, unstaged or untracked), a
   rebase in progress or a detached HEAD: one `SKIP` line. A conflict: the

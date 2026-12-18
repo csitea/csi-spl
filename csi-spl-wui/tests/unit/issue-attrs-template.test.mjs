@@ -9,7 +9,10 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { ISSUE_ATTR_LINES, issueAttrsTemplate } from '../../src/utils/issue-attrs.ts'
+import { importTs } from './lib/load-ts.mjs'
+
+/* via importTs: the unit suite also runs on node 20, which cannot load .ts */
+const { ISSUE_ATTR_LINES, issueAttrsTemplate } = await importTs('src/utils/issue-attrs.ts')
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 

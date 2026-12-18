@@ -30,7 +30,7 @@ LONG="
   csi-spl-orc/src/bash/scripts/desk-probe.py main 264
   csi-spl-orc/src/bash/scripts/invite-e2e.py agent_answers 107
   csi-spl-orc/src/bash/scripts/issue-epic-backfill.py plan 78
-  csi-spl-orc/src/bash/scripts/issue-epic-close-probe.py main 120
+  csi-spl-orc/src/bash/scripts/issue-epic-close-probe.py main 118
   csi-spl-orc/src/bash/scripts/lang-review-gct.py main 85
   csi-spl-orc/src/bash/scripts/m3-e2e.py FakeHubHandler.handle 81
   csi-spl-orc/src/bash/scripts/m3-e2e.py run 713

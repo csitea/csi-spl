@@ -54,7 +54,7 @@ Each FATAL names the short sha, the subject, what is missing and the fix:
 - **names no key**: put the issue in the subject scope or add a
   `Closes: SPL-<n>` trailer. If there is no issue yet, file one linked to
   the discussion it came from:
-  `spool issue create --title <t> --discussions <topic id> --epic SPL-<epic>`
+  `spool issue create --title <t> --discussions <topic id> --epic SPL-<epic> --description 'Context / Why: <the problem it solves>'`
   (a lane: `LANE_ISSUE_OP=discussion ./run -a do_spl_lane_issue`).
 - **names a key the workspace has no issue for**: a typo, or a key from
   another workspace. Cite the real issue.

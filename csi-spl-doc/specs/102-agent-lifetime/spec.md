@@ -436,6 +436,34 @@ after the agent is done.
   `/opt` or `/tmp` (rows that exist for c-001 and retired ids) made the slug a
   prefix of every lane's and planned the removal of every live lane's idle
   scratch (R7 W1). Test: `test-lane-scratch-reap.sh` (cases 2, 3, 3b, 7, 8).
+- **The `s/<id>` scratch layout is swept and reaped too** (SPL-8370,
+  2026-12-18): Claude Code 2.1.346 keeps a session's scratch in
+  `/tmp/claude-<uid>/s/<id>/` instead of `/tmp/claude-<uid>/<project
+  slug>/<session uuid>/`, and neither handler knew it: on one box `s/` held
+  19 GB in 193 dirs, the hourly sweep's dry run would have freed 0 MB, and
+  `/tmp` reached 88% (inodes 86%, n=1). `<id>` is 12 digits: the first 8
+  bytes of sha256(`<session uuid>`) read big-endian, mod 10^12,
+  zero-padded. Measured on that box (2.1.346, n=1 run): 61 of 156 `s/` dirs
+  are named so by a transcript `~/.claude/projects/<slug>/<uuid>.jsonl`, the
+  other 95 by none (sessions that keep no transcript), and none contradicts
+  it; a session's registry entry (`~/.claude/sessions/<pid>.json`) and its
+  open files do not name the dir, and a session that never used its scratch
+  has none. The two handlers:
+  - `tmp-scratch-sweep.sh` (`do_tmp_scratch_sweep`, hourly cron) also
+    sweeps `<root>/s/<id>/` under its rules: a real dir owned by the agent
+    user, idle past `SCRATCH_SWEEP_AGE_H`, and no live session claims it
+    (a running registry pid or a uuid on a running command line whose
+    `<id>` it is). Both layouts are also kept while a running process it
+    can read has its cwd, an open file or a command-line argument under
+    the dir (`KEEP in-use`). `<root>/s` itself is never removed. Test:
+    `tmp-scratch-sweep.tst.sh` (section 5).
+  - `lane-scratch-reap.sh` (retire step 8) also removes the retired lane's
+    `s/<id>` dirs: those of the sessions whose transcript is
+    `<projects>/<worktree slug>[-*]/<uuid>.jsonl` (`<projects>` the root
+    owner's `~/.claude/projects`, `LANE_SCRATCH_PROJECTS`), under the same
+    "no process holds it" rule. An `s/<id>` no transcript of the lane names
+    is never removed by the retire; the sweep takes it. Test:
+    `test-lane-scratch-reap.sh` (case 9).
 - **A retired seat's git worktrees under /tmp are removed at retire**
   (SPL-6347, 2026-11-24): review seats (mostly grok) leave worktrees of the
   main checkout directly under /tmp (a review checkout, a red-control or

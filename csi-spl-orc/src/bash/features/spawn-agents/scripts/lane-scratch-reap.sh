@@ -14,6 +14,14 @@
 # harness dirs + a Postgres data dir) and /tmp reached 93%; the hourly
 # do_tmp_scratch_sweep waits 24 h of idleness, closing a lane removed nothing.
 #
+# Claude Code 2.1.346 on keeps a session's scratch in /tmp/claude-<uid>/s/<id>/
+# instead (SPL-8370), <id> a hash of the session uuid (s_ids; the mapping and
+# its measurement: csi-spl-orc/src/bash/scripts/tmp-scratch-sweep.sh). The
+# lane's s/<id> dirs are those of the sessions whose transcript is
+# <projects>/<slug>[-*]/<uuid>.jsonl, <projects> the root owner's
+# ~/.claude/projects (LANE_SCRATCH_PROJECTS). An s/<id> no transcript of the
+# lane names is not the lane's: it is left to do_tmp_scratch_sweep.
+#
 # A dir is removed only when it is a real dir (no symlink) and NO process has
 # its cwd or an open fd under it (every process's /proc read via sudo -n; a
 # scan that cannot read them all keeps everything). It is removed as its
@@ -26,7 +34,8 @@
 # Env: LANE_SCRATCH_TMP (default /tmp), LANE_SCRATCH_SUDO=1|0 (0: only this
 #   user's processes are read and only its dirs removed; tests),
 #   LANE_SCRATCH_LOG (default $XDG_STATE_HOME or ~/.local/state, then
-#   <org>-<app>/lane-scratch-reap.log; "" = no log file)
+#   <org>-<app>/lane-scratch-reap.log; "" = no log file),
+#   LANE_SCRATCH_PROJECTS (default <root owner's home>/.claude/projects)
 # A /tmp/claude-<uid> root is 0700, its user's: one this user cannot read is
 # read as its owner (sudo -n -u; LANE_SCRATCH_SUDO=0: never), and one it still
 # cannot read gets a WARN line naming it and exit 3, never "OK no scratch".
@@ -81,6 +90,26 @@ in_root() {  # ROOT CMD...: CMD as a user that can read ROOT (its owner, else th
   local r="$1"; shift
   if readable "$r"; then "$@"; else sudo -n -u "$(stat -c %U -- "$r")" -- "$@"; fi
 }
+# s_ids UUID...: the s/<id> name of each session uuid, one per line (as in
+# tmp-scratch-sweep.sh).
+s_ids() {
+  python3 -c 'import hashlib, sys
+for u in sys.argv[1:]:
+    print(str(int.from_bytes(hashlib.sha256(u.encode()).digest()[:8], "big") % 10**12).zfill(12))' "$@"
+}
+# lane_s_dirs ROOT: ROOT/s/<id> of each session of the lane that has one.
+lane_s_dirs() {
+  local r="$1" p id u=()
+  in_root "$r" test -d "$r/s" || return 0
+  p="${LANE_SCRATCH_PROJECTS:-$(getent passwd "$(stat -c %U -- "$r")" | cut -d: -f6)/.claude/projects}"
+  mapfile -t u < <(in_root "$r" find "$p" -mindepth 2 -maxdepth 2 \( -path "$p/$slug/*.jsonl" -o -path "$p/$slug-*/*.jsonl" \) \
+    -printf '%f\n' 2>/dev/null | sed -nE 's/^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/\1/p' | sort -u)
+  [ "${#u[@]}" -gt 0 ] || return 0
+  while IFS= read -r id; do
+    in_root "$r" test -e "$r/s/$id" -o -L "$r/s/$id" && printf '%s\n' "$r/s/$id"
+  done < <(s_ids "${u[@]}")
+  return 0
+}
 dirs=() blind=()
 for r in "$tmp"/claude-*; do
   [ -d "$r" ] && [ ! -L "$r" ] || continue
@@ -89,6 +118,7 @@ for r in "$tmp"/claude-*; do
   fi
   while IFS= read -r d; do [ -n "$d" ] && dirs+=("$d"); done \
     < <(in_root "$r" find "$r" -mindepth 1 -maxdepth 1 \( -name "$slug" -o -name "$slug-*" \) -print 2>/dev/null | sort)
+  while IFS= read -r d; do [ -n "$d" ] && dirs+=("$d"); done < <(lane_s_dirs "$r")
 done
 blind_warn() {  # to stderr under --list (its stdout is paths only)
   local r
@@ -106,7 +136,7 @@ if [ "$LIST" = 1 ]; then
   blind_warn; exit "$rc"
 fi
 if [ "${#dirs[@]}" -eq 0 ]; then
-  if [ "$rc" = 0 ]; then say "OK no scratch of $WT under $tmp/claude-*/$slug"; else blind_warn; fi
+  if [ "$rc" = 0 ]; then say "OK no scratch of $WT under $tmp/claude-*/$slug nor its sessions' s/<id>"; else blind_warn; fi
   exit "$rc"
 fi
 

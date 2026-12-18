@@ -4,16 +4,27 @@
 # runners that share it (workflow 10 run 37031322430: "no space left on
 # device"; /tmp/claude-<uid> held 15 GB of 24 GB used, 2026-10-02).
 #
-# Claude Code keeps one dir per session: <root>/<project-slug>/<session-uuid>/
-# (scratchpad, tasks). A session dir is removed only when ALL hold:
-#   - its name is a session uuid, it is a real dir (no symlink) owned by us;
+# Claude Code keeps one dir per session, in one of two layouts:
+#   - <root>/<project-slug>/<session-uuid>/ (scratchpad, tasks; up to 2.1.3xx)
+#   - <root>/s/<id>/ (2.1.346 on, SPL-8370): <id> is 12 digits, the first 8
+#     bytes of sha256(<session-uuid>) read big-endian, mod 10^12, zero-padded
+#     (s_ids below). Measured on a box running 2.1.346, 2026-12-18: 61 of 156
+#     s/ dirs are named so by a transcript ~/.claude/projects/*/<uuid>.jsonl;
+#     the other 95 match no transcript (sessions that keep none); none
+#     contradicts it.
+# A session dir is removed only when ALL hold:
+#   - its name is a session uuid (or s/<12 digits>), it is a real dir (no
+#     symlink) owned by us;
 #   - no live session claims it: a pid in <sessions>/*.json that still runs
 #     with that sessionId, or a running process of ours whose command line
-#     names the uuid (a --resume);
+#     names the uuid (a --resume); an s/<id> dir is that of a live uuid when
+#     <id> is the uuid's s_ids name;
+#   - no running process we can read has its cwd, an open file or a command
+#     line argument under it;
 #   - nothing under it changed in the last SCRATCH_SWEEP_AGE_H hours.
 # A sessions dir that cannot be read decides nothing (exit 2). A project dir
-# left empty by the sweep is removed too. Nothing else under the root, and
-# nothing outside it, is ever touched.
+# left empty by the sweep is removed too (never <root>/s). Nothing else under
+# the root, and nothing outside it, is ever touched.
 #
 # The age is 2 h, not 24 (sat, 2026-10-31 23:07Z: /tmp had 3658 inodes free
 # of 1048576 at 54% bytes used; every lane rotates about hourly and leaves a
@@ -107,9 +118,25 @@ fi
 [[ -O "$root" ]] || refuse "$root is not owned by $(id -un)"
 [[ -d "$sessions" && -r "$sessions" && -x "$sessions" ]] || refuse "cannot read the live sessions in $sessions"
 
+# s_ids UUID...: the s/<id> name of each session uuid, one per line.
+s_ids() {
+  python3 -c 'import hashlib, sys
+for u in sys.argv[1:]:
+    print(str(int.from_bytes(hashlib.sha256(u.encode()).digest()[:8], "big") % 10**12).zfill(12))' "$@"
+}
+# hold_path <path>: marks the session dir under the root that <path> is in.
+declare -A held=()
+hold_path() {
+  local rel
+  [[ "$1" == "$root/"* ]] || return 0
+  rel="${1#"$root/"}"
+  [[ "$rel" =~ ^(s/[0-9]{12}|[^/]+/${uuid_ere})(/|$) ]] && held["${BASH_REMATCH[1]}"]=1
+  return 0
+}
+
 # The live session ids: a registry entry whose pid still runs, plus any uuid
 # on the command line of a running process of ours.
-declare -A live=()
+declare -A live=() live_s=()
 for f in "$sessions"/*.json; do
   [[ -f "$f" ]] || continue
   read -r pid sid < <(python3 -c 'import json,sys
@@ -121,10 +148,18 @@ except Exception:
 done
 for c in /proc/[0-9]*/cmdline; do
   [[ -O "$c" ]] || continue
-  while IFS= read -r sid; do
-    [[ -n "$sid" ]] && live["$sid"]=1
-  done < <(tr '\0' '\n' <"$c" 2>/dev/null | grep -oE "$uuid_ere")
+  while IFS= read -r arg; do
+    hold_path "$arg"
+    while [[ "$arg" =~ ($uuid_ere) ]]; do
+      live["${BASH_REMATCH[1]}"]=1; arg="${arg#*"${BASH_REMATCH[1]}"}"
+    done
+  done < <(tr '\0' '\n' <"$c" 2>/dev/null)
 done
+(( ${#live[@]} == 0 )) || while IFS= read -r s; do live_s["$s"]=1; done < <(s_ids "${!live[@]}")
+# The cwd and open files of every process we can read (another user's are not
+# readable: its dirs are not ours either).
+while IFS= read -r l; do hold_path "$l"; done \
+  < <(find /proc -mindepth 2 -maxdepth 3 \( -path '/proc/[0-9]*/cwd' -o -path '/proc/[0-9]*/fd/*' \) -printf '%l\n' 2>/dev/null | sort -u)
 
 # remove_dir <dir> <why> [<inodes>]: PLAN in a dry run, else REMOVE (and an
 # emptied project dir); counts it. Returns 1 when the removal failed.
@@ -137,7 +172,7 @@ remove_dir() {
     say "PLAN remove ${kb}KB $d${why}"
   else
     rm -rf -- "$d" && say "REMOVE ${kb}KB $d${why}" || { say "WARN could not remove $d"; return 1; }
-    rmdir -- "${d%/*}" 2>/dev/null && say "REMOVE empty ${d%/*}"
+    [[ "${d%/*}" == "$root/s" ]] || { rmdir -- "${d%/*}" 2>/dev/null && say "REMOVE empty ${d%/*}"; }
   fi
   n_rm=$((n_rm + 1)); kb_rm=$((kb_rm + kb)); in_rm=$((in_rm + in))
 }
@@ -146,10 +181,13 @@ read -r i_total i_free < <(inodes)  # before the sweep: freed inodes are added
 say "START root=$root dry_run=$dry age_h=$age_h live_sessions=${#live[@]} used=$(used)"
 recent=()  # dead dirs kept for age only: the inode guard's candidates
 while IFS= read -r -d '' d; do
-  sid="${d##*/}"
-  [[ "$sid" =~ ^${uuid_ere}$ ]] || continue
+  sid="${d##*/}" rel="${d#"$root/"}"
+  if [[ "$rel" =~ ^s/[0-9]{12}$ ]]; then is_live="${live_s[$sid]:-}"
+  elif [[ "$sid" =~ ^${uuid_ere}$ ]]; then is_live="${live[$sid]:-}"
+  else continue; fi
   [[ -O "$d" ]] || { say "KEEP not-ours $d"; n_keep=$((n_keep + 1)); continue; }
-  if [[ -n "${live[$sid]:-}" ]]; then say "KEEP live $d"; n_keep=$((n_keep + 1)); continue; fi
+  if [[ -n "$is_live" ]]; then say "KEEP live $d"; n_keep=$((n_keep + 1)); continue; fi
+  if [[ -n "${held[$rel]:-}" ]]; then say "KEEP in-use $d"; n_keep=$((n_keep + 1)); continue; fi
   if [[ -n "$(find "$d" -newermt "-${age_h} hours" -print -quit 2>/dev/null)" ]]; then
     say "KEEP recent $d"; n_keep=$((n_keep + 1)); recent+=("$d"); continue
   fi

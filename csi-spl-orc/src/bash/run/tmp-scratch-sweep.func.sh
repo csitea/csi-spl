@@ -4,10 +4,13 @@
 # @description agent user (SPOOL_AGENT_USER, else the box config's, else the
 # @description running user; run as another user it runs itself again as the
 # @description agent user via sudo -n, SPL-4463) from the shared /tmp tmpfs
-# @description (/tmp/claude-<uid>/<project>/<session-uuid>/), which the CI
-# @description runners share: a dir goes only when no live session claims it
-# @description (a running pid in ~/.claude/sessions/*.json, or its uuid on a
-# @description running command line) AND nothing in it changed for
+# @description (/tmp/claude-<uid>/<project>/<session-uuid>/, and since Claude
+# @description Code 2.1.346 /tmp/claude-<uid>/s/<id>/, <id> a hash of the
+# @description session uuid), which the CI runners share: a dir goes only when
+# @description no live session claims it (a running pid in
+# @description ~/.claude/sessions/*.json, or its uuid on a running command
+# @description line), no process has its cwd or an open file in it, AND
+# @description nothing in it changed for
 # @description SCRATCH_SWEEP_AGE_H hours (2: lanes rotate hourly). Inode
 # @description guard: below SCRATCH_INODE_MIN_FREE_PCT free inodes, the dead
 # @description dirs idle SCRATCH_PRESSURE_AGE_M minutes go too, oldest first,

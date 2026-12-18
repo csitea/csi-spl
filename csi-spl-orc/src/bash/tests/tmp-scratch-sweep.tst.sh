@@ -24,6 +24,12 @@
 #      (CONTROL: the running user as agent calls no sudo; a sudo that fails
 #      refuses, exit 2); the install writes THAT user's crontab (crontab -u)
 #      and its line logs under that user's home
+#   5. SPL-8370, the s/<id> layout of Claude Code 2.1.346 (<id> from the
+#      session uuid, two measured pairs): a dead session's s/<id> idle past
+#      the age is planned, then removed (s/ stays); a live one (registry pid
+#      or uuid on a command line), one a process has its cwd or a file open
+#      in, a young one, a symlink and a non-id entry are kept; the old
+#      <project>/<uuid> layout beside it is still swept
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -158,6 +164,56 @@ for row in 'tmpfs 1000 920 - 92% /tmp' 'tmpfs - 920 80 92% /tmp'; do
   [ "$rc" = 0 ] && ! grep -q PRESSURE <<<"$out" && ! grep -q 'PLAN remove' <<<"$out" && grep -q 'ifree~0/0$' <<<"$out" \
     && pass "3b. a df row '$row' reads as no count: no pressure" || fail "3b. bad df '$row' (rc $rc: $out)"
 done
+
+# 5. the s/<id> layout (SPL-8370, Claude Code 2.1.346): <root>/s/<id>/, <id>
+# the first 8 bytes of sha256(<session uuid>) big-endian, mod 10^12, 12
+# digits. The test computes it its own way (the first 16 hex digits) and
+# checks two pairs measured on a 2.1.346 box (transcript name -> its s/ dir).
+sid12() { python3 -c 'import hashlib,sys; print("%012d" % (int(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:16], 16) % 10**12))' "$1"; }
+[ "$(sid12 9483e125-c221-47e3-bff4-0e2419368842)" = 551527207325 ] && [ "$(sid12 89693f62-9eb7-4488-ab90-e0240c8f73c7)" = 044905999753 ] \
+  && pass "5. the s/<id> name of two measured sessions" || fail "5. sid12 vectors"
+N="$T/snew" OUT2="$T/outside2"
+n_dead=$(uuid) n_live=$(uuid) n_cwd=$(uuid) n_fd=$(uuid) n_young=$(uuid) n_resumed=$(uuid) n_old=$(uuid)
+for u in "$n_dead" "$n_live" "$n_cwd" "$n_fd" "$n_young" "$n_resumed"; do
+  mkdir -p "$N/s/$(sid12 "$u")/scratchpad"; echo x >"$N/s/$(sid12 "$u")/scratchpad/f"
+done
+mkdir -p "$N/-opt-g/$n_old/scratchpad" "$N/s/not-an-id" "$OUT2/precious"; echo x >"$N/-opt-g/$n_old/scratchpad/f"
+echo x >"$N/s/not-an-id/f"; echo x >"$OUT2/precious/file"; ln -s "$OUT2/precious" "$N/s/123456789012"
+find "$N" "$OUT2" -exec touch -h -d '3 days ago' {} +
+touch "$N/s/$(sid12 "$n_young")/scratchpad/f"
+printf '{"pid":%s,"sessionId":"%s"}\n' "$$" "$n_live" >"$S/$$-s.json"
+( cd "$N/s/$(sid12 "$n_cwd")/scratchpad" && exec sleep 600 ) >/dev/null 2>&1 & cwd_pid=$!
+( exec 3<"$N/s/$(sid12 "$n_fd")/scratchpad/f"; exec sleep 600 ) >/dev/null 2>&1 & fd_pid=$!
+bash -c 'sleep 600 & trap "kill $!" TERM; wait' "$n_resumed" & res_pid=$!
+wait_event 30 test "$(readlink "/proc/$cwd_pid/cwd")" = "$N/s/$(sid12 "$n_cwd")/scratchpad"
+wait_event 30 test "$(readlink "/proc/$fd_pid/fd/3" 2>/dev/null)" = "$N/s/$(sid12 "$n_fd")/scratchpad/f"
+wait_event 30 grep -qF "$n_resumed" "/proc/$res_pid/cmdline"
+nsweep() { SNIPPET='do_tmp_scratch_sweep' in_orc SCRATCH_ROOT="$N" SCRATCH_SESSIONS="$S" SCRATCH_INODE_MIN_FREE_PCT=0 "$@" 2>&1; }
+
+out="$(nsweep)"; rc=$?
+[ "$rc" = 0 ] && grep -q "PLAN remove [0-9]*KB $N/s/$(sid12 "$n_dead")\$" <<<"$out" && [ -d "$N/s/$(sid12 "$n_dead")" ] \
+  && pass "5a. the dry run plans a dead session's s/<id> idle past the age, removes nothing" || fail "5a. dry run (rc $rc: $out)"
+grep -q "PLAN remove [0-9]*KB $N/-opt-g/$n_old\$" <<<"$out" && [ "$(grep -c 'PLAN remove' <<<"$out")" = 2 ] \
+  && pass "5f. ...and the old <project>/<uuid> dir beside it, nothing else" || fail "5f. planned: $(grep PLAN <<<"$out")"
+out="$(nsweep DRY_RUN=0)"; rc=$?
+[ "$rc" = 0 ] && [ ! -e "$N/s/$(sid12 "$n_dead")" ] && grep -q "REMOVE [0-9]*KB $N/s/$(sid12 "$n_dead")\$" <<<"$out" && [ -d "$N/s" ] \
+  && pass "5a. DRY_RUN=0 removes it; s/ itself stays" || fail "5a. live run (rc $rc: $out)"
+grep -q "KEEP live $N/s/$(sid12 "$n_live")\$" <<<"$out" && [ -f "$N/s/$(sid12 "$n_live")/scratchpad/f" ] \
+  && pass "5b. a live session's s/<id> (registry pid) is kept" || fail "5b. live ($out)"
+grep -q "KEEP live $N/s/$(sid12 "$n_resumed")\$" <<<"$out" && [ -f "$N/s/$(sid12 "$n_resumed")/scratchpad/f" ] \
+  && pass "5b. ...and one whose uuid is on a running command line" || fail "5b. resumed ($out)"
+grep -q "KEEP in-use $N/s/$(sid12 "$n_cwd")\$" <<<"$out" && [ -f "$N/s/$(sid12 "$n_cwd")/scratchpad/f" ] \
+  && pass "5c. a dead session's s/<id> a process has its cwd in is kept" || fail "5c. cwd ($out)"
+grep -q "KEEP in-use $N/s/$(sid12 "$n_fd")\$" <<<"$out" && [ -f "$N/s/$(sid12 "$n_fd")/scratchpad/f" ] \
+  && pass "5c. ...and one a process has a file open in" || fail "5c. fd ($out)"
+grep -q "KEEP recent $N/s/$(sid12 "$n_young")\$" <<<"$out" && [ -f "$N/s/$(sid12 "$n_young")/scratchpad/f" ] \
+  && pass "5d. a dead s/<id> written inside the age window is kept" || fail "5d. young ($out)"
+[ -L "$N/s/123456789012" ] && [ -f "$OUT2/precious/file" ] && ! grep -q "123456789012" <<<"$out" \
+  && pass "5e. a symlink s/<id> is never followed nor named; its target stays" || fail "5e. symlink ($out)"
+[ -f "$N/s/not-an-id/f" ] && ! grep -q "not-an-id" <<<"$out" && pass "5. an s/ entry not 12 digits is untouched" || fail "5. not-an-id ($out)"
+[ ! -e "$N/-opt-g" ] && grep -q "REMOVE [0-9]*KB $N/-opt-g/$n_old\$" <<<"$out" \
+  && pass "5f. the old layout is still swept, its emptied project dir too" || fail "5f. old layout ($out)"
+kill "$cwd_pid" "$fd_pid" "$res_pid" 2>/dev/null; wait "$cwd_pid" "$fd_pid" "$res_pid" 2>/dev/null
 
 CT="$T/crontab"
 printf '%s\n' '*/5 * * * * bash /x/a.sh # csi-spl:desk-reconcile-prd' '* * * * * bash /x/b.sh # csi-spl:tmp-scratch-sweep-other' '@reboot /usr/bin/true' >"$CT"

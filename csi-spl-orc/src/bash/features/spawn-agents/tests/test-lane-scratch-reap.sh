@@ -17,7 +17,7 @@ RET="$T_SCRIPTS/agent-id-retire.sh"
 SWEEP="$(cd "$T_FEAT/../../../../.." && pwd)/csi-spl-utl/src/bash/scripts/workdir-sweep.sh"
 R="$SPOOL_ROOT" TR="$T_TMP/tmp" LOGF="$T_TMP/reap.log"
 export RETIRE_WORKTREE=0 RETIRE_DESKS=0 RETIRE_LANE=0 RETIRE_SCRATCH=1
-export LANE_SCRATCH_TMP="$TR" LANE_SCRATCH_SUDO=0 LANE_SCRATCH_LOG="$LOGF"
+export LANE_SCRATCH_TMP="$TR" LANE_SCRATCH_SUDO=0 LANE_SCRATCH_LOG="$LOGF" LANE_SCRATCH_PROJECTS="$T_TMP/projects"
 S="$TR/claude-$(id -u)"
 slug() { local p="$T_TMP/wt/$1"; printf '%s' "${p//[^A-Za-z0-9]/-}"; }
 lane() {  # ID -> a registry row naming its worktree, a planted 1 MB scratch
@@ -152,5 +152,41 @@ check "8. ...the retire says it did not reap" grep -qF "scratch of $T_TMP/wt not
 hasnt "8. ...and no scratch step ran" "scratch " "$(grep -E '^(DO|PLAN) scratch' "$T_TMP/o")"
 out="$(bash "$T_SCRIPTS/lane-scratch-reap.sh" "$T_TMP/wt/c-207" 2>&1)"; eq "8. CONTROL: the lane's own worktree is read, exit 0" 0 "$?"
 has "8. ...and its scratch is planned" "PLAN remove" "$out"
+
+# 9. SPL-8370, Claude Code 2.1.346's s/<id> layout: the lane's s/<id> dirs
+#    (<id> from the uuid of each transcript <projects>/<slug>[-*]/<uuid>.jsonl)
+#    are removed with its slug dirs; another lane's (c-210, and c-2091 whose
+#    id only starts the same) and an s/<id> no transcript names are never
+#    touched; one a process has its cwd in is kept and listed.
+sid12() { python3 -c 'import hashlib,sys; print("%012d" % (int(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:16], 16) % 10**12))' "$1"; }
+uuid() { cat /proc/sys/kernel/random/uuid; }
+PJ="$LANE_SCRATCH_PROJECTS"
+g1=$(uuid) g2=$(uuid) g3=$(uuid) g4=$(uuid) g5=$(uuid)
+mkdir -p "$PJ/$(slug c-209)" "$PJ/$(slug c-209)-csi-orc" "$PJ/$(slug c-210)" "$PJ/$(slug c-2091)"
+: >"$PJ/$(slug c-209)/$g1.jsonl"; : >"$PJ/$(slug c-209)-csi-orc/$g2.jsonl"; : >"$PJ/$(slug c-209)/$g4.jsonl"
+: >"$PJ/$(slug c-210)/$g3.jsonl"; : >"$PJ/$(slug c-2091)/$g5.jsonl"
+for u in "$g1" "$g2" "$g3" "$g4" "$g5"; do mkdir -p "$S/s/$(sid12 "$u")/scratchpad"; echo x >"$S/s/$(sid12 "$u")/scratchpad/f"; done
+mkdir -p "$S/s/000000000001/scratchpad"; echo x >"$S/s/000000000001/scratchpad/f"
+( cd "$S/s/$(sid12 "$g4")/scratchpad" && exec sleep 600 ) >/dev/null 2>&1 & hold=$!
+for _ in $(seq 300); do [ "$(readlink "/proc/$hold/cwd")" = "$S/s/$(sid12 "$g4")/scratchpad" ] && break; sleep 0.1; done
+WT9="$T_TMP/wt/c-209"
+out="$(bash "$T_SCRIPTS/lane-scratch-reap.sh" "$WT9" 2>&1)"; eq "9. the dry run exits 0" 0 "$?"
+has "9. ...plans the s/<id> of the lane's session" "PLAN remove" "$(grep -F "$S/s/$(sid12 "$g1")" <<<"$out")"
+has "9. ...and of its subdir session" "PLAN remove" "$(grep -F "$S/s/$(sid12 "$g2")" <<<"$out")"
+check "9. ...and removes nothing" test -d "$S/s/$(sid12 "$g1")"
+lst="$(bash "$T_SCRIPTS/lane-scratch-reap.sh" --list "$WT9" 2>&1)"
+eq "9. --list names exactly the lane's three s/<id> dirs" "$(printf '%s\n' "$S/s/$(sid12 "$g1")" "$S/s/$(sid12 "$g2")" "$S/s/$(sid12 "$g4")" | sort)" "$(grep -F "$S/s/" <<<"$lst" | sort)"
+bash "$T_SCRIPTS/lane-scratch-reap.sh" --apply "$WT9" >"$T_TMP/o" 2>&1; eq "9. --apply exits 0" 0 "$?"
+check "9. the lane's s/<id> is gone" test ! -e "$S/s/$(sid12 "$g1")"
+check "9. ...its subdir session's too" test ! -e "$S/s/$(sid12 "$g2")"
+check "9. ...a DO line names it" grep -qE "DO remove [0-9]+KB owner=.* $S/s/$(sid12 "$g1")\$" "$T_TMP/o"
+check "9. the one a process has its cwd in stays" test -f "$S/s/$(sid12 "$g4")/scratchpad/f"
+check "9. ...a KEEP in-use line names it" grep -qF "KEEP in-use $S/s/$(sid12 "$g4") " "$T_TMP/o"
+check "9. another lane's s/<id> is untouched" test -f "$S/s/$(sid12 "$g3")/scratchpad/f"
+check "9. ...and c-2091's (id starts the same)" test -f "$S/s/$(sid12 "$g5")/scratchpad/f"
+check "9. an s/<id> no transcript names is untouched" test -f "$S/s/000000000001/scratchpad/f"
+check "9. ...and never named" bash -c "! grep -qF -e '000000000001' -e '$(sid12 "$g3")' -e '$(sid12 "$g5")' '$T_TMP/o'"
+check "9. s/ itself stays" test -d "$S/s"
+kill "$hold" 2>/dev/null; wait "$hold" 2>/dev/null
 
 t_done

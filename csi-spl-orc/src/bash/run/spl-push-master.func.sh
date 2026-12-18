@@ -471,6 +471,40 @@ _spl_push_master_fetch() {
   bash "$PUSH_FETCH" -C "$PUSH_WT" --remote "$remote" --branch "$branch" "$@" >&2
 }
 
+# _spl_push_master_review_stale <remote> <branch> <onto> - for a review/<x>
+# push onto an existing <remote>/review/<x> (SPL-8451): 1 (the status file
+# written: REFUSED) when the rebase onto it would replay commits that are
+# already on <remote>/master, 0 when it would not. That happens when the old
+# review head is behind master and the lane HEAD is rebased on master: the rebase
+# copies the master commits between them as NEW shas onto the review head
+# (n=1: c-976 SPL-8277 pushed 1 lane commit + 5 copied master commits), and
+# an R7 reading <remote>/master...review/<x> sees them all. Rebasing onto
+# master instead cannot be pushed without a force, so the push is refused
+# and the refusal names the next free review/<x>-rN, which starts on master.
+# A HEAD that holds the review head with no merge past it is a fast-forward:
+# the rebase copies nothing, master commits in it keep their shas, so it
+# passes (a merge past it is linearised, its master commits copied: counted);
+# so does a lane stacked on the review head with no master commit past it. <remote>/master is fetched first; a failed fetch reads
+# the local ref (the lane rebased on it) and logs that.
+_spl_push_master_review_stale() {
+  local remote="$1" branch="$2" onto="$3" n stem k next
+  [[ "$branch" == review/?* && "$onto" == "$remote/$branch" ]] || return 0
+  git merge-base --is-ancestor "$onto" HEAD 2>/dev/null && [[ "$(git rev-list --merges --count "$onto..HEAD")" == 0 ]] && return 0
+  git fetch -q "$remote" master 2>/dev/null \
+    || echo "$(date -u +%TZ) fetch of $remote/master failed: the stale-review check reads the local ref" >&2
+  git rev-parse -q --verify "$remote/master" >/dev/null || return 0
+  n="$(git rev-list --count "$onto..HEAD" ^"$remote/master" 2>/dev/null)" || return 0
+  n=$(( $(git rev-list --count "$onto..HEAD") - n ))
+  (( n > 0 )) || return 0
+  stem="$branch" k=2
+  [[ "$branch" =~ ^(.+)-r([0-9]+)$ ]] && { stem="${BASH_REMATCH[1]}"; k=$(( 10#${BASH_REMATCH[2]} + 1 )); }
+  while git ls-remote --exit-code "$remote" "refs/heads/$stem-r$k" >/dev/null 2>&1 && (( k < 99 )); do k=$((k + 1)); done
+  next="$stem-r$k"
+  _spl_push_master_end "REFUSED $branch is behind master: a rebase onto $onto would replay $n master commit(s) as new shas (SPL-8451)
+HEAD is rebased on $remote/master past the old review head; never force: push to a new review branch, PUSH_BRANCH=$next"
+  return 1
+}
+
 # _spl_push_master_pregate_run <branch> <out> - runs the deploy-gate on this tree
 # BEFORE `git push` opens its connection (SPL-7697). The hook ran it inside
 # the push: a gate that waited > 300 s for a box gate slot held the SSH
@@ -562,7 +596,7 @@ _spl_push_master_worker() {
     if ! onto="$(_spl_push_master_fetch "$remote" "$branch" "${force[@]}")"; then
       _spl_push_master_end "GAVE-UP the fetch of ${onto:-$remote/$branch} failed"; return 1
     fi
-    echo "$(date -u +%TZ) try $try/$max: rebase onto $onto"
+    _spl_push_master_review_stale "$remote" "$branch" "$onto" || return 1; echo "$(date -u +%TZ) try $try/$max: rebase onto $onto"
     if ! git "${G[@]}" rebase "$onto" >"$out" 2>&1; then
       git rebase --abort >/dev/null 2>&1
       _spl_push_master_end "REFUSED rebase onto $onto conflicts (aborted; resolve by hand)" "$out"; return 1

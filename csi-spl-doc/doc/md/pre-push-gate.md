@@ -867,6 +867,25 @@ worker push logs `lane=-` unless `SPOOL_AGENT_ID` is set. Tests:
 `csi-spl-orc/src/bash/tests/spl-push-master-review-ref.tst.sh`,
 `csi-spl-orc/src/bash/features/spawn-agents/tests/test-pre-push-review-ref.sh`.
 
+**A `review/<x>` push onto a stale review head** (SPL-8451). The worker
+rebases a `PUSH_BRANCH=review/<x>` push onto `origin/review/<x>` when that
+ref exists (onto `origin/master` when it does not, SPL-4317), so a lane that
+only adds commits on top of its review head pushes a fast-forward. When the
+old review head is behind master and the lane HEAD is already rebased on
+master, that rebase would copy the master commits between them as new shas
+onto the review head, and an R7 reading `origin/master...review/<x>` would
+see them as the lane's (n=1: c-976, SPL-8277, 1 lane commit + 5 copied
+master commits); so would a merge of master past the review head, which
+the rebase linearises. Before the rebase the worker counts the commits of
+`origin/review/<x>..HEAD` that are already on `origin/master` (fetched
+first; a failed fetch reads the local ref and logs it), unless the review
+head is an ancestor of HEAD with no merge past it (a fast-forward copies
+nothing): any such commit ends the push `REFUSED review/<x> is behind master: ...` with origin and
+HEAD unchanged, and the refusal names the next free `review/<x>-rN`
+(`-r2`, or one past the branch's own `-rN`), which is not on origin yet and
+so starts on master. Never a force push. Master's path is unchanged. Test:
+`csi-spl-orc/src/bash/tests/spl-push-master-review-stale.tst.sh`.
+
 ## 2. Lint parts
 
 **Lint parts** (CLE-77829, owner 2026-10-01: "why cannot they be ran via

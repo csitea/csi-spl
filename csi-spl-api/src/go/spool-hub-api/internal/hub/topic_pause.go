@@ -181,7 +181,7 @@ func pauseNoticeText(d topicPauseDo, at time.Time) string {
 	if d.reason != "" {
 		why = " — " + d.reason
 	}
-	return fmt.Sprintf("Agents paused on this discussion by @%s (%s)%s. Running agents stop cleanly and open issues move to on-hold.", d.by, when, why)
+	return fmt.Sprintf("Agents paused on this discussion by @%s (%s)%s. Running agents stop cleanly and open issues move to paused.", d.by, when, why)
 }
 
 // postPauseNotice stores the notice as the acting person's reply in the

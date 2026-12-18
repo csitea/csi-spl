@@ -288,7 +288,7 @@ Every code path that acts on a discussion checks `topic_pauses` deterministicall
 Every transition writes one level-2 thread message (`is_parent = 0`, `kind = "note"`, `from_box = "box-wui"`, `to_box = "box-wui"`, `from_id = <acting HUM-n>`, `to_id = "ALL-0"`, `env_sig = ""`) into the discussion via `s.commitRow`:
 
 - **On Pause**:
-  `Agents paused on this discussion by @HUM-<n> (YYYY-MM-DD HH:MM UTC)[ — <reason>]. Running agents stop cleanly and open issues move to on-hold.`
+  `Agents paused on this discussion by @HUM-<n> (YYYY-MM-DD HH:MM UTC)[ — <reason>]. Running agents stop cleanly and open issues move to paused.`
 - **On Resume**:
   `Agents resumed on this discussion by @HUM-<n> (YYYY-MM-DD HH:MM UTC).`
 

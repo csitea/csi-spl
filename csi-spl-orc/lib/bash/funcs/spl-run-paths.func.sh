@@ -13,7 +13,14 @@
 # @description   SPL_ORG_DIR        <base>/<org>, the org's repos
 # @description   SPL_VAR_APP_DIR    <var>/<org>/<app>, state and logs
 # @description   SPL_VAR_ORG_DIR    <var>/<org>, the org's state
-# @description   SPL_WT_ROOT        <main checkout>-wt, the lane worktrees
+# @description   SPL_WT_ROOT        the root NEW lane worktrees go to: this
+# @description                      box's cnf env.box.lane_wt_root_by_box
+# @description                      row (spl_wt_root_cnf, SPL-8353), else
+# @description                      <main checkout>-wt
+# @description   SPL_WT_ROOTS       every root a lane worktree may sit under,
+# @description                      colon separated: SPL_WT_ROOT, then
+# @description                      <main checkout>-wt when it differs (the
+# @description                      lanes made before the row; spl_wt_roots)
 # @description   SPL_DESK_DIR       <main checkout>-desk-cron
 # @description <var> is run.sh's rule: <base>/../var. A cnf value carries the
 # @description tokens ${SPL_ORG_DIR} / ${SPL_VAR_APP_DIR}; its reader expands
@@ -61,18 +68,78 @@ spl_main_checkout() {
 }
 
 # spl_run_paths: export SPL_ORG_DIR, SPL_VAR_APP_DIR, SPL_VAR_ORG_DIR
-# (<var>/<org>, org state), SPL_WT_ROOT and SPL_DESK_DIR (one already set
-# is kept). rc 1 when no tree is known.
+# (<var>/<org>, org state), SPL_WT_ROOT, SPL_WT_ROOTS and SPL_DESK_DIR (one
+# already set is kept; an SPL_WT_ROOT from the env is the only root, so a
+# test's own root never reads the box's lanes). rc 1 when no tree is known.
 spl_run_paths() {
-  local main org base
+  local main org base wt=""
   main="$(spl_main_checkout)" || return 1
   org="${main%/*}"; base="${org%/*}"
   : "${SPL_ORG_DIR:=$org}"
   : "${SPL_VAR_APP_DIR:=${base%/*}/var/${org##*/}/${main##*/}}"
   : "${SPL_VAR_ORG_DIR:=${base%/*}/var/${org##*/}}"
-  : "${SPL_WT_ROOT:=${main}-wt}"
+  if [[ -z "${SPL_WT_ROOT:-}" ]]; then
+    wt="$(spl_wt_root_cnf "$main")"
+    SPL_WT_ROOT="${wt:-${main}-wt}"
+    SPL_WT_ROOTS="${SPL_WT_ROOT}${wt:+:${main}-wt}"
+  fi
+  # an SPL_WT_ROOTS that does not start with SPL_WT_ROOT came from another
+  # tree or env: the one root then is SPL_WT_ROOT
+  [[ "${SPL_WT_ROOTS:-}" == "$SPL_WT_ROOT" || "${SPL_WT_ROOTS:-}" == "$SPL_WT_ROOT:"* ]] || SPL_WT_ROOTS="$SPL_WT_ROOT"
   : "${SPL_DESK_DIR:=${main}-desk-cron}"
-  export SPL_ORG_DIR SPL_VAR_APP_DIR SPL_VAR_ORG_DIR SPL_WT_ROOT SPL_DESK_DIR
+  export SPL_ORG_DIR SPL_VAR_APP_DIR SPL_VAR_ORG_DIR SPL_WT_ROOT SPL_WT_ROOTS SPL_DESK_DIR
+}
+
+# spl_wt_root_cnf <main> -> this box's root for NEW lane worktrees of the main
+# checkout <main> (SPL-8353: a box whose / fills with lanes puts them on
+# another disk): the row of cnf env.box.lane_wt_root_by_box in <main>'s own
+# csi-spl-cnf/csi-spl/all.env.yaml whose key is this box's tag,
+# box-<first 8 hex of sha256(box name)> (a box the public repo may not name,
+# as env.prepush.land_concurrency_by_box), else its box name (spl_box_name).
+# The value is a token form: ${SPL_VAR_APP_DIR} and ${SPL_ORG_DIR} expand for
+# <main>, so ${SPL_VAR_APP_DIR}-wt is <var>/<org>/<app>-wt, the same
+# <base>/<org>/<app>-wt/<id> shape run.sh and resolve-oap read. Prints
+# nothing (the root stays <main>-wt) with no cnf file, no row, or a value that
+# is not an absolute path once expanded (that one with a WARN on stderr).
+spl_wt_root_cnf() {
+  local main="${1%/}" f box tag v org base tv='${SPL_VAR_APP_DIR}' to='${SPL_ORG_DIR}'
+  f="$main/csi-spl-cnf/csi-spl/all.env.yaml"
+  [[ -n "$main" && -r "$f" ]] || return 0
+  declare -F spl_box_name >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-desk-box.func.sh" 2>/dev/null || return 0
+  box="$(spl_box_name)"; [[ -n "$box" ]] || return 0
+  tag="$(printf '%s' "$box" | sha256sum)"; tag="box-${tag:0:8}"
+  v="$(awk -v b="$box" -v t="$tag" '
+    /^[^ #]/ { e = ($0 ~ /^env:/); x = 0; m = 0; next }
+    e && /^  [^ #]/ { x = ($0 ~ /^  box:/); m = 0; next }
+    !x || /^[ ]*(#.*)?$/ { next }
+    /^    [^ ]/ { m = ($0 ~ /^    lane_wt_root_by_box:[ ]*(#.*)?$/); next }
+    m && /^      [^ ]/ {
+      l = $0; sub(/[ ]+#.*$/, "", l); sub(/^[ ]+/, "", l)
+      k = l; sub(/:.*/, "", k); gsub(/["\047]/, "", k)
+      w = l; sub(/^[^:]*:[ ]*/, "", w); gsub(/["\047]/, "", w); sub(/[ ]+$/, "", w)
+      if (k == t) tv = w; else if (k == b) bv = w }
+    END { print (tv != "" ? tv : bv) }' "$f" 2>/dev/null)"
+  [[ -n "$v" ]] || return 0
+  org="${main%/*}"; base="${org%/*}"
+  v="${v//"$tv"/${base%/*}/var/${org##*/}/${main##*/}}"
+  v="${v//"$to"/$org}"
+  v="${v%/}"
+  if [[ ! "$v" =~ ^/[A-Za-z0-9._/-]+$ || "$v" == *"/.."* || "$v" == "$main" ]]; then
+    echo "WARN cnf env.box.lane_wt_root_by_box for this box is not an absolute path once expanded ('$v'): new lane worktrees stay under $main-wt" >&2
+    return 0
+  fi
+  printf '%s\n' "$v"
+}
+
+# spl_wt_roots <main> -> every root a lane worktree of <main> may sit under,
+# one per line: this box's cnf root (spl_wt_root_cnf) first, then <main>-wt,
+# where the lanes made before the row stay until the disk sweep removes them.
+spl_wt_roots() {
+  local main="${1%/}" r
+  [[ -n "$main" ]] || return 1
+  r="$(spl_wt_root_cnf "$main")"
+  [[ -n "$r" && "$r" != "$main-wt" ]] && printf '%s\n' "$r"
+  printf '%s\n' "$main-wt"
 }
 
 # spl_var_app_subdir <var> <sub>: set <var> (the caller's) to

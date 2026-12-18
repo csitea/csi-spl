@@ -267,6 +267,21 @@ _spawn_sync_main() {
   fi
 }
 
+# WORKTREE_DIR of TITLE (SPL-8353): <repo>-wt/<TITLE> when it is already
+# there (a respawn reuses it: live lanes never move), else under this box's
+# cnf root of REPO (env.box.lane_wt_root_by_box, spl_wt_root_cnf in
+# lib/bash/funcs/spl-run-paths.func.sh), else <repo>-wt/<TITLE> as before.
+_spawn_wt_dir() {
+  local root=""
+  WORKTREE_DIR="${REPO}-wt/${TITLE}"
+  [ -e "$WORKTREE_DIR" ] && return 0
+  declare -F spl_wt_root_cnf >/dev/null ||
+    . "${_SP_DIR}/../../../../../lib/bash/funcs/spl-run-paths.func.sh" 2>/dev/null || return 0
+  root="$(spl_wt_root_cnf "$REPO")"
+  [ -n "$root" ] && WORKTREE_DIR="${root}/${TITLE}"
+  return 0
+}
+
 # RUNDIR REPO BRANCH WORKTREE_DIR DEFBRANCH, creating the worktree when live.
 # A WORKDIR in a checkout git REFUSES to read (dubious ownership: SPL-7907)
 # fails the spawn with git's own message; only a dir with no .git at or
@@ -291,7 +306,7 @@ _spawn_worktree() {
 
   _spawn_sync_main
 
-  WORKTREE_DIR="${REPO}-wt/${TITLE}"
+  _spawn_wt_dir
   safe_slug="$(printf '%s' "$SLUG" | tr '[:upper:]' '[:lower:]' | tr ' _/' '---' | tr -cd 'a-z0-9-')"
   safe_slug="$(printf '%s' "$safe_slug" | sed -E 's/-+/-/g; s/^-//; s/-$//')"
   if [ -n "$safe_slug" ]; then BRANCH="${TITLE}-${safe_slug}"; else BRANCH="$TITLE"; fi
@@ -317,6 +332,10 @@ _spawn_worktree() {
   BRANCH="$cand"
 
   if _sp_live; then
+    if ! mkdir -p "$(dirname "$WORKTREE_DIR")" 2>/dev/null && [ "$WORKTREE_DIR" != "${REPO}-wt/${TITLE}" ]; then
+      echo "WARN: cannot make the lane worktree root $(dirname "$WORKTREE_DIR") (cnf env.box.lane_wt_root_by_box): ${TITLE} goes to ${REPO}-wt" >&2
+      WORKTREE_DIR="${REPO}-wt/${TITLE}"
+    fi
     mkdir -p "$(dirname "$WORKTREE_DIR")" || _sp_fail "mkdir -p $(dirname "$WORKTREE_DIR") FAILED"
     git -C "$REPO" worktree add -b "$BRANCH" "$WORKTREE_DIR" "origin/${DEFBRANCH}"; rv=$?
     [ $rv -eq 0 ] || _sp_fail "git worktree add FAILED (rv=$rv)"

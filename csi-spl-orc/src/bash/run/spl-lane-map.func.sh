@@ -419,17 +419,27 @@ spl_lane_repo_tops() {
   done
 }
 
-# This machine's lanes as rows: every worktree at <repo>-wt/<ID> of the repos
-# in LANE_REPO_DIRS. A JSON array.
+# The roots a lane worktree of main checkout TOP may sit under, one per
+# line in _SPL_LANE_WT_ROOTS[TOP] (spl_wt_roots, SPL-8353: this box's cnf
+# root, then <top>-wt), read once per top in this shell, not per lane.
+spl_lane_wt_roots() {  # TOP
+  [[ "$(declare -p _SPL_LANE_WT_ROOTS 2>/dev/null)" == "declare -A"* ]] || declare -gA _SPL_LANE_WT_ROOTS=()
+  [[ -n "${_SPL_LANE_WT_ROOTS[$1]+x}" ]] && return 0
+  declare -F spl_wt_roots >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-run-paths.func.sh"
+  _SPL_LANE_WT_ROOTS[$1]="$(spl_wt_roots "$1")"
+}
+
+# This machine's lanes as rows: every worktree at <root>/<ID> of the repos
+# in LANE_REPO_DIRS, for each root of spl_lane_wt_roots. A JSON array.
 spl_lane_local_rows() {
-  local top wt br
+  local top wt br roots
   for top in $(spl_lane_repo_tops); do
-    wt="" br=""
+    spl_lane_wt_roots "$top"; wt="" br="" roots="${_SPL_LANE_WT_ROOTS[$top]}"
     while IFS= read -r line; do
       case "$line" in
         "worktree "*) wt="${line#worktree }" br="" ;;
         "branch "*) br="${line#branch refs/heads/}" ;;
-        "") spl_lane_local_row "$top" "$wt" "$br"; wt="" ;;
+        "") spl_lane_local_row "$top" "$wt" "$br" "$roots"; wt="" ;;
       esac
     done < <(git -C "$top" worktree list --porcelain 2>/dev/null; echo)
   done | jq -R -s -c --arg b "$LANE_BOX" '[split("\n")[] | select(length > 0) | split("\t")
@@ -439,9 +449,10 @@ spl_lane_local_rows() {
 # One TSV line per lane worktree: id, repo, branch (a git ref holds no tab or
 # newline). Names by parameter expansion and one jq for all rows, not a
 # dirname/basename/jq fork per worktree (perf p7-02: 113 lanes were 4.4 s).
+# ROOTS: the lane roots of TOP, one per line (default <top>-wt).
 spl_lane_local_row() {
-  local top="$1" wt="$2" br="$3" id
-  [[ -n "$wt" && "${wt%/*}" == "${top}-wt" ]] || return 0
+  local top="$1" wt="$2" br="$3" roots="${4:-$1-wt}" id
+  [[ -n "$wt" && $'\n'"$roots"$'\n' == *$'\n'"${wt%/*}"$'\n'* ]] || return 0
   id="${wt##*/}"
   declare -F spl_is_agent_id >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
   [[ "$id" =~ ^${SPOOL_PARTICIPANT_RX}$ ]] || return 0
@@ -800,16 +811,21 @@ spl_lane_clean_here() {  # ROWS LIVE_HERE (JSON array)
 }
 
 # The worktree of lane ID here: <top>-wt/<ID> of a LANE_REPO_DIRS repo, or
-# <repo>-wt/<ID> beside it for the row's REPO. Fails when there is none.
-# TOPS (spl_lane_repo_tops' lines) is read when not given: a scan passes it
-# once, not two git calls per worktree (perf p8-04).
+# <repo>-wt/<ID> beside it for the row's REPO, or <root>/<ID> under this
+# box's cnf lane root of that top (spl_lane_wt_roots, SPL-8353). Fails when
+# there is none. TOPS (spl_lane_repo_tops' lines) is read when not given: a
+# scan passes it once, not two git calls per worktree (perf p8-04).
 spl_lane_wt_dir() {  # ID REPO [TOPS]
-  local top d tops
+  local top d r tops
   if (( $# >= 3 )); then tops="$3"; else tops="$(spl_lane_repo_tops)"; fi
   for top in $tops; do
     for d in "${top}-wt/$1" ${2:+"$(dirname "$top")/$2-wt/$1"}; do
       [[ -e "$d/.git" ]] && { printf '%s\n' "$d"; return 0; }
     done
+    spl_lane_wt_roots "$top"
+    while IFS= read -r r; do
+      [[ -n "$r" && -e "$r/$1/.git" ]] && { printf '%s\n' "$r/$1"; return 0; }
+    done <<<"${_SPL_LANE_WT_ROOTS[$top]}"
   done
   return 1
 }
@@ -844,11 +860,12 @@ spl_lane_wt_changes() {  # WT
 # then says "no such job" for it and keeps it in the pool, so a worker that
 # is gone (kill -0 fails: reaped) leaves `running` before each wait.
 spl_lane_wt_scan() (  # ROWS
-  local id repo wt tops tmp="" n=0 i j done_pid wt_rows=() wt_ids=() pids=() running=()
+  local id repo wt top tops tmp="" n=0 i j done_pid wt_rows=() wt_ids=() pids=() running=()
   trap '[[ -z "$tmp" ]] || rm -rf "$tmp"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
   tops="$(spl_lane_repo_tops)"
+  for top in $tops; do spl_lane_wt_roots "$top"; done  # once here, not in each lane's subshell
   tmp="$(mktemp -d)" || exit 1
   mapfile -t wt_rows < <(jq -r --arg b "$LANE_BOX" '.[] | select(.agent_box == $b) | [.agent_id, .repo] | @tsv' <<<"$1")
   for i in "${wt_rows[@]}"; do

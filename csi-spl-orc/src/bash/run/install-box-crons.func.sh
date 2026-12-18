@@ -32,6 +32,13 @@
 # @description BOX_CRONS_ROLES names one of them: elsewhere install and check
 # @description skip it (one SKIP line) and keep a line of it already there;
 # @description BOX_CRONS_ONLY naming it installs it anyway. remove acts on all.
+# @description A hand-paused row (SPL-8471): an operator pauses a row by putting
+# @description `#PAUSED-<who>-<when>` in front of its line (leading blanks allowed)
+# @description and undoes the pause by removing that prefix. install, remove and
+# @description BOX_CRONS_ONLY runs keep such a line as it is, install appends no
+# @description active line for its tag while it is there (in either crontab),
+# @description and every run prints one PAUSED line per kept pause; check counts
+# @description a paused row as PAUSED, not missing.
 # @description Dry run unless DRY_RUN=0 (prints the crontab diff).
 # @param BOX_CRONS_ACTION (optional) - install (default) | check (fails 1 when any manifest row has no crontab line) | remove (drops the
 # @param   tagged lines only; it never puts an engine line back)
@@ -61,6 +68,7 @@ do_install_box_crons() {
   local state="${BOX_CRONS_STATE_DIR:-}" ct="${BOX_CRONS_CRONTAB:-crontab}"
   local man="${BOX_CRONS_MANIFEST:-$PROJ_PATH/cnf/box-crons/box-crons.manifest}"
   local -a names=() scheds=() scripts=() logs=() repls=() ases=() roles=() sel=() oos=() bsel=() dsel=()
+  local -A paused=()
   local i missing="" du dct
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   case "$act" in install|check|remove) ;; *) do_log "FATAL BOX_CRONS_ACTION must be install, check or remove, got: '$act'"; return 1 ;; esac
@@ -89,8 +97,10 @@ do_install_box_crons() {
   fi
   du="$(box_crons_desk_user)" || return 1
   bsel=("${sel[@]}")
+  box_crons_paused_scan "$($ct -l 2>/dev/null)"
   if [[ -n "$du" ]]; then
     dct="${BOX_CRONS_DESK_CRONTAB:-sudo -n crontab -u $du}"
+    box_crons_paused_scan "$($dct -l 2>/dev/null)"
     box_crons_split "$du" "$dct" || return 1
     # the desk user's first: refused, the box user's still holds every row
     box_crons_apply "$dct" " ($du)" "${dsel[@]}" || return 1
@@ -98,6 +108,19 @@ do_install_box_crons() {
   box_crons_apply "$ct" "${du:+ ($(id -un))}" "${bsel[@]}" || return 1
   [[ "$dry" == 1 ]] && { do_log "OK DRY_RUN nothing was touched. Re-run with DRY_RUN=0."; return 0; }
   do_log "OK the box crons are $([[ "$act" == install ]] && echo "installed (${#sel[@]} row(s)${du:+, ${#dsel[@]} as $du})" || echo removed)"
+}
+
+# box_crons_paused_re - a hand-paused tagged line (SPL-8471): BASH_REMATCH[1]
+# is its `#PAUSED-...` prefix, [2] its tag
+box_crons_paused_re='^[[:space:]]*(#PAUSED-[^[:space:]]*)[[:space:]].* # csi-spl:box-cron:([a-z0-9-]+)$'
+
+# box_crons_paused_scan <crontab text> - adds each hand-paused tag to the
+# caller's paused (tag -> prefix): install appends no active line for it
+box_crons_paused_scan() {
+  local line
+  while IFS= read -r line; do
+    [[ "$line" =~ $box_crons_paused_re ]] && paused[${BASH_REMATCH[2]}]="${BASH_REMATCH[1]}"
+  done <<<"$1"
 }
 
 # box_crons_box_roles - this box's roles, one per line: BOX_CRONS_ROLES when
@@ -120,7 +143,7 @@ box_crons_box_roles() {
 box_crons_check() {
   local c="$1" du dct tab="" dtab="" line i miss="" n_miss=0 n_skip=0 raw_skip="" skip_note="" t
   local tag_re=' # csi-spl:box-cron:([a-z0-9-]+)$'
-  local -A have=() skip=()
+  local -A have=() skip=() paused=()
   if [[ -n "${BOX_CRONS_SKIP+x}" ]]; then
     raw_skip="$BOX_CRONS_SKIP"
   else
@@ -139,8 +162,13 @@ box_crons_check() {
     [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
     [[ "$line" =~ $tag_re ]] && have[${BASH_REMATCH[1]}]=1
   done < <(printf '%s\n%s\n' "$tab" "$dtab")
+  box_crons_paused_scan "$(printf '%s\n%s\n' "$tab" "$dtab")"
   for i in "${sel[@]}"; do
     [[ -n "${have[${names[$i]}]:-}" ]] && continue
+    if [[ -n "${paused[${names[$i]}]:-}" ]]; then
+      echo "PAUSED box-cron:${names[$i]} (${paused[${names[$i]}]}): paused by hand, not missing"
+      continue
+    fi
     if [[ -n "${skip[${names[$i]}]:-}" ]]; then
       echo "SKIP box-cron:${names[$i]} (BOX_CRONS_SKIP)"
       n_skip=$((n_skip + 1)); continue
@@ -243,7 +271,13 @@ box_crons_apply() {
     : >"$before"
   fi
   box_crons_filter "${want[@]}" <"$before" >"$after"
-  for l in "${want[@]}"; do grep -qxF -- "$l" "$after" || printf '%s\n' "$l" >>"$after"; done
+  while IFS= read -r l; do
+    [[ "$l" =~ $box_crons_paused_re ]] && echo "PAUSED box-cron:${BASH_REMATCH[2]} (${BASH_REMATCH[1]}) cron$lbl: kept as it is, no active line added; remove the prefix to undo the pause"
+  done <"$before"
+  for l in "${want[@]}"; do
+    [[ "$l" =~ \ \#\ csi-spl:box-cron:([a-z0-9-]+)$ && -n "${paused[${BASH_REMATCH[1]}]:-}" ]] && continue
+    grep -qxF -- "$l" "$after" || printf '%s\n' "$l" >>"$after"
+  done
   if cmp -s "$before" "$after"; then
     echo "OK cron$lbl: nothing to change"; rm -f "$before" "$after"; return 0
   fi
@@ -336,7 +370,8 @@ box_crons_select() {
 # box_crons_filter [wanted line...] - stdin crontab -> stdout without the lines
 # this run owns: the tagged lines of the selected rows (every tagged line when
 # no ONLY), and on install the engine lines the selected rows replace. The
-# first copy of a wanted line stays where it is
+# first copy of a wanted line stays where it is; a hand-paused line
+# (box_crons_paused_re) is never this run's: it stays, on remove too
 box_crons_filter() {
   local line tag i p
   local -a drop=() parts=()
@@ -347,6 +382,8 @@ box_crons_filter() {
     for p in "${parts[@]}"; do p="$(box_crons_trim "$p")"; [[ -n "$p" ]] && drop+=("ysg-box/$p"); done
   done
   while IFS= read -r line || [[ -n "$line" ]]; do
+    # a hand-paused line stays as it is on every run (SPL-8471)
+    [[ "$line" =~ $box_crons_paused_re ]] && { printf '%s\n' "$line"; continue; }
     if [[ "$line" =~ \ \#\ csi-spl:box-cron:([a-z0-9-]+)$ ]]; then
       tag="${BASH_REMATCH[1]}"
       for p in "$@"; do

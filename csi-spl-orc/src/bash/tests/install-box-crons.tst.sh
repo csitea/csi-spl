@@ -32,6 +32,12 @@
 #      literal box path): with no tree and no override each logs one FATAL
 #      line and exits 2; from a tree the reverse-tunnel gate reads
 #      <var>/<org>/<app>/reverse-tunnel (no conf there: rc 0, silent)
+#  13. SPL-8471: a hand-paused line (`#PAUSED-<who>-<when> ...` before a tagged
+#      line, leading blanks allowed) is kept as it is by install (dry and
+#      real), BOX_CRONS_ONLY and remove; install appends no active line for its
+#      tag and prints one PAUSED line naming tag and prefix; an unpaused tagged
+#      line is still replaced; a paused line of a tag not in the manifest is
+#      kept; check prints PAUSED and does not call the row missing
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -416,6 +422,39 @@ printf 'x | * * * * * | src/bash/scripts/gc-cron.sh | x.log | | | Bad_Role\n' >"
 out="$(inst BOX_CRONS_MANIFEST="$T/bad12.manifest")"; rc=$?
 [ "$rc" -ne 0 ] && grep -q 'FATAL manifest line 1: roles must be' <<<"$out" \
   && pass "12f. a malformed roles field refuses the manifest" || fail "12f. bad roles (rc $rc: $out)"
+
+# --- 13. a hand-paused line stays paused (SPL-8471) ---------------------------
+P13="#PAUSED-c001-20261217T2120Z"
+PL="$P13 * * * * * /x/lane-rebase-tick.sh >> /x/cron.log 2>&1 # csi-spl:box-cron:lane-rebase"
+PX="  $P13 0 1 * * * /x/gone.sh # csi-spl:box-cron:not-in-manifest"
+STALE="0 3 * * * /x/old-gc.sh # csi-spl:box-cron:gc"
+cp "$T/crontab.orig" "$CT"; printf '%s\n%s\n%s\n' "$PL" "$PX" "$STALE" >>"$CT"; cp "$CT" "$T/crontab13.orig"
+out="$(inst)"; rc=$?
+[ "$rc" -eq 0 ] && cmp -s "$CT" "$T/crontab13.orig" \
+  && grep -qxF "PAUSED box-cron:lane-rebase ($P13) cron: kept as it is, no active line added; remove the prefix to undo the pause" <<<"$out" \
+  && ! grep -q '^  [-+].*csi-spl:box-cron:lane-rebase$' <<<"$out" \
+  && pass "13a. the dry run keeps the paused lane-rebase line, plans no active one and says PAUSED" || fail "13a. dry paused (rc $rc: $out)"
+out="$(inst DRY_RUN=0)"; rc=$?
+[ "$rc" -eq 0 ] && grep -qxF -- "$PL" "$CT" && [ "$(grep -c ' # csi-spl:box-cron:lane-rebase$' "$CT")" = 1 ] \
+  && grep -q "^PAUSED box-cron:lane-rebase ($P13) cron: kept" <<<"$out" \
+  && pass "13b. DRY_RUN=0 keeps the paused line byte for byte and appends no active lane-rebase line" || fail "13b. real paused (rc $rc: $(grep lane-rebase "$CT"))"
+grep -qxF -- "$PX" "$CT" && grep -q "^PAUSED box-cron:not-in-manifest ($P13) cron: kept" <<<"$out" \
+  && pass "13c. a paused line of a tag not in the manifest is kept" || fail "13c. paused stale tag ($(grep not-in-manifest "$CT"))"
+! grep -qxF -- "$STALE" "$CT" && [ "$(grep -c ' # csi-spl:box-cron:gc$' "$CT")" = 1 ] && grep -q 'gc-cron.sh.* # csi-spl:box-cron:gc$' "$CT" \
+  && pass "13d. an unpaused tagged line is still replaced" || fail "13d. stale gc ($(grep box-cron:gc "$CT"))"
+out="$(inst DRY_RUN=0)"
+grep -q 'OK cron: nothing to change' <<<"$out" && grep -q '^PAUSED box-cron:lane-rebase' <<<"$out" \
+  && pass "13e. a second install is a no-op and still says PAUSED" || fail "13e. rerun ($out)"
+out="$(inst DRY_RUN=0 BOX_CRONS_ONLY=lane-rebase)"; rc=$?
+[ "$rc" -eq 0 ] && grep -qxF -- "$PL" "$CT" && [ "$(grep -c ' # csi-spl:box-cron:lane-rebase$' "$CT")" = 1 ] \
+  && pass "13f. BOX_CRONS_ONLY=lane-rebase keeps the pause too" || fail "13f. only (rc $rc: $out)"
+out="$(inst BOX_CRONS_ACTION=check)"; rc=$?
+grep -qxF "PAUSED box-cron:lane-rebase ($P13): paused by hand, not missing" <<<"$out" && ! grep -q '^MISSING box-cron:lane-rebase' <<<"$out" \
+  && [ "$rc" -eq 0 ] && pass "13g. check says PAUSED, not MISSING (rc 0)" || fail "13g. check (rc $rc: $out)"
+out="$(inst DRY_RUN=0 BOX_CRONS_ACTION=remove)"; rc=$?
+[ "$rc" -eq 0 ] && grep -qxF -- "$PL" "$CT" && grep -qxF -- "$PX" "$CT" \
+  && [ "$(grep -vc '^[[:space:]]*#PAUSED-' <(grep ' # csi-spl:box-cron:' "$CT"))" = 0 ] \
+  && pass "13h. remove drops the active tagged lines and keeps both paused ones" || fail "13h. remove (rc $rc: $(grep box-cron "$CT"))"
 
 echo "install-box-crons: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

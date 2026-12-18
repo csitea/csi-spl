@@ -462,6 +462,15 @@ them to the homes; no lane edits a home or crontab by hand.
 | Y10 run completion (Q3) | `csi-spl-orc/lib/bash/completions/run.completion.bash`; an `install.sh` step replaces the engine `.bashrc` line with a marked csi-spl one | completes `./run -a` for `csi-spl-iac/run` and `csi-spl-orc/run` in a sandbox shell; the `.bashrc` edit is idempotent | `grep -c '/opt/<box-user>/' ~/.bashrc` -> only the personal `wifi-up` line (H3) |
 | Y8 satellite | S1, S2, S3, S5, S6; S4 deleted; users into `csi-spl-cnf` | `satellite-ansible.tst.sh`, `satellite-actions.tst.sh` assert no engine clone | sat re-provisions on a throwaway VM with no `<engine>` |
 
+Y3 hand pause (SPL-8471): to pause a box cron, put `#PAUSED-<who>-<when>` in
+front of its tagged line (leading blanks allowed); to undo it, remove that
+prefix. `do_install_box_crons` keeps such a line as it is on install (dry and
+real), `BOX_CRONS_ONLY` and remove runs, appends no active line for its tag
+while it is in either crontab, and prints one `PAUSED box-cron:<tag> (<prefix>)`
+line per kept pause; its check and the cron health check
+(`do_cron_heartbeat_snitch`) print the row as `PAUSED`, never missing, with no
+install advice.
+
 Order: Y9 (the probe, so sat is measured), then Y1, Y4, Y5 (live agent paths),
 then Y2+Y3 together (boot), Y6, Y10, Y7, Y8. Y4 and Y5 both edit `install.sh`: run
 them in sequence, not in parallel; so do Y6, Y7 and Y10, which also edit it.

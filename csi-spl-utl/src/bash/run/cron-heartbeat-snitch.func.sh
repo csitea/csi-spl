@@ -47,6 +47,9 @@
 #   A row with `roles` (7th field, SPL-7525) that names none of this box's
 #   BOX_CRONS_ROLES is not this box's: missing, it is SKIPPED (reason=roles),
 #   never MISSING.
+#   A row an operator paused by hand (its line starts with `#PAUSED-<who>-<when>`,
+#   leading blanks allowed, SPL-8471) is PAUSED (prefix=<prefix>), never
+#   MISSING: no alert and no install advice (do_install_box_crons keeps the pause).
 #
 # Exit: 0 nothing silent/missing, 1 a SILENT/MISSING line or no cron daemon, 2 no crontab.
 #
@@ -403,11 +406,10 @@ _chs_verdicts() {
   return 0
 }
 
-# _chs_desk_tags: active `# csi-spl:<tag>` names in the desk user's crontab
-# (when CRON_HB_DESK_CRONTAB_FILE is set, or SPOOL_DESK_USER differs from us).
-_chs_desk_tags() {
-  local dtab="" du="" benv="${SPOOL_ROOT:-/var/spool-hub}/box.env" line
-  local tag_re='#[[:space:]]*csi-spl:([^[:space:]]+)[[:space:]]*$'
+# _chs_desk_tab: the desk user's crontab text (when CRON_HB_DESK_CRONTAB_FILE
+# is set, or SPOOL_DESK_USER differs from us); empty otherwise.
+_chs_desk_tab() {
+  local dtab="" du="" benv="${SPOOL_ROOT:-/var/spool-hub}/box.env"
   if [[ -n "${CRON_HB_DESK_CRONTAB_FILE:-}" ]]; then
     [[ -r "$CRON_HB_DESK_CRONTAB_FILE" ]] && dtab="$(< "$CRON_HB_DESK_CRONTAB_FILE")"
   elif [[ -z "${CRON_HB_CRONTAB_FILE:-}" ]]; then
@@ -415,10 +417,19 @@ _chs_desk_tags() {
     [[ -n "$du" || ! -r "$benv" ]] || du="$(sed -n 's/^SPOOL_DESK_USER=\([A-Za-z0-9._-]*\)$/\1/p' "$benv" | tail -1)"
     [[ -n "$du" && "$du" != "$(id -un)" ]] && dtab="$(sudo -n crontab -u "$du" -l 2>/dev/null || true)"
   fi
+  printf '%s' "$dtab"
+}
+
+# _chs_tab_tags <crontab text>: fills the caller's have (active `# csi-spl:<tag>`
+# names) and paused (box-cron row name -> its `#PAUSED-...` prefix, SPL-8471).
+_chs_tab_tags() {
+  local line tag_re='#[[:space:]]*csi-spl:([^[:space:]]+)[[:space:]]*$'
+  local paused_re='^[[:space:]]*(#PAUSED-[^[:space:]]*)[[:space:]].* # csi-spl:box-cron:([a-z0-9-]+)$'
   while IFS= read -r line; do
+    [[ "$line" =~ $paused_re ]] && { paused[${BASH_REMATCH[2]}]="${BASH_REMATCH[1]}"; continue; }
     [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
-    [[ "$line" =~ $tag_re ]] && printf '%s\n' "${BASH_REMATCH[1]}"
-  done <<< "$dtab"
+    [[ "$line" =~ $tag_re ]] && have[${BASH_REMATCH[1]}]=1
+  done <<< "$1"
 }
 
 # _chs_manifest_skip: comma/space-separated row names opted out for this box
@@ -473,9 +484,10 @@ _chs_missing_manifest() {
     man="$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/cnf/box-crons/box-crons.manifest"
   fi
   [[ -n "$man" && "$man" != none && -r "$man" ]] || return 0
-  local -A have=() skip=()
+  local -A have=() skip=() paused=()
   for t in "${_CHS_TAGS[@]}"; do have[$t]=1; done
-  while IFS= read -r t; do [[ -n "$t" ]] && have[$t]=1; done < <(_chs_desk_tags)
+  _chs_tab_tags "$(_chs_desk_tab)"
+  _chs_tab_tags "${tab:-}"
   raw_skip="$(_chs_manifest_skip)"
   for t in ${raw_skip//,/ }; do [[ -n "$t" ]] && skip[$t]=1; done
   box_roles="$(_chs_box_roles)"; box_roles=" ${box_roles//,/ } "
@@ -485,6 +497,10 @@ _chs_missing_manifest() {
     name="${name#"${name%%[![:space:]]*}"}"; name="${name%"${name##*[![:space:]]}"}"
     [[ -n "$name" ]] || continue
     [[ -n "${have[box-cron:$name]:-}" ]] && continue
+    if [[ -n "${paused[$name]:-}" ]]; then
+      printf '%-9s %-40s prefix=%s\n' "PAUSED" "box-cron:$name" "${paused[$name]}"
+      continue
+    fi
     if [[ -n "${skip[$name]:-}" ]]; then
       printf '%-9s %-40s reason=BOX_CRONS_SKIP\n' "SKIPPED" "box-cron:$name"
       continue

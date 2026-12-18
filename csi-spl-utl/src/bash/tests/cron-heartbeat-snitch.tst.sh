@@ -28,6 +28,8 @@
 #      with 670 s suspended since it is OK; no suspend, too little suspend,
 #      another boot or an old beat without the field stays SILENT
 #  19. --beat records the suspend gap and the boot id (seam and real clocks)
+#  22. a hand-paused manifest row (#PAUSED- prefix, SPL-8471) is PAUSED, never
+#      MISSING: no note, no install advice
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -464,6 +466,30 @@ if [[ "$out" == *"MISSING   box-cron:tax-sync "* && "$out" == *"SKIPPED   box-cr
   pass "21c. BOX_CRONS_ROLES from box.env decides the rows (finance: tax-sync MISSING, reverse-tunnel SKIPPED)"
 else
   fail "21c. box.env roles (rc=$rc, out=$out)"
+fi
+
+# 22. SPL-8471: a manifest row an operator paused by hand (`#PAUSED-<who>-<when>`
+# before its line, leading blanks allowed) is PAUSED with its prefix, never
+# MISSING: rc 0, no note, no install advice. In the desk crontab and in the
+# running user's own. RED CONTROL: a plain `#` comment is still MISSING (20c).
+P22="#PAUSED-c001-20261217T2120Z"
+echo "$P22 * * * * * /bin/bash '/x/paused-seats-free-cron.sh' >> '/var/x/cron.log' 2>&1 # csi-spl:box-cron:paused-seats-free" > "$T/desk22"
+fresh_all
+rm -f "$SEND_LOG" "$STAMP_FILE"
+out=$(CRON_HB_MANIFEST="$MAN20" CRON_HB_DESK_CRONTAB_FILE="$T/desk22" run_check 0 2>&1); rc=$?
+if [[ $rc -eq 0 && "$out" == *"PAUSED    box-cron:paused-seats-free"*"prefix=$P22"* && "$out" == *"missing=0"* \
+   && "$out" != *"MISSING"* && "$out" != *"do_install_box_crons"* && ! -f "$SEND_LOG" ]]; then
+  pass "22a. a hand-paused row in the desk crontab reads PAUSED (prefix), not MISSING: rc 0, no note, no install advice"
+else
+  fail "22a. paused desk row (rc=$rc, out=$out, send=$(cat "$SEND_LOG" 2>&1))"
+fi
+cp "$TAB" "$T/tab22"
+echo "   $P22 * * * * * /bin/bash '/x/paused-seats-free-cron.sh' # csi-spl:box-cron:paused-seats-free" >> "$T/tab22"
+out=$(CRON_HB_CRONTAB_FILE="$T/tab22" CRON_HB_MANIFEST="$MAN20" CRON_HB_DESK_CRONTAB_FILE=/dev/null run_check 0 2>&1); rc=$?
+if [[ $rc -eq 0 && "$out" == *"PAUSED    box-cron:paused-seats-free"*"prefix=$P22"* && "$out" != *"MISSING"* && ! -f "$SEND_LOG" ]]; then
+  pass "22b. a hand-paused row (leading blanks) in the running user's crontab reads PAUSED, not MISSING (rc 0)"
+else
+  fail "22b. paused own row (rc=$rc, out=$out)"
 fi
 
 echo "=========================================="

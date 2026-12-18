@@ -687,7 +687,8 @@ _spl_review_go_siblings() {
 # review, an unreadable brief (a seat of another box) or no such FAIL.
 _spl_review_go_pair_fail() {
   [[ -n "$3" && -r "$3" ]] && grep -qE '^Review-Half: *(CODE|TESTS)\b' "$3" || return 0
-  grep -rlF --include='*.json' -- "$4" "$SPOOL_ROOT/$1/inbox" "$SPOOL_ROOT/$1/archive" 2>/dev/null |
+  find "$SPOOL_ROOT/$1/inbox" "$SPOOL_ROOT/$1/archive" -maxdepth 1 -name '*.json' -print0 2>/dev/null |
+    xargs -0 -r grep -lF -- "$4" 2>/dev/null |
     python3 -c '
 import json, re, sys
 me, sha = sys.argv[1], sys.argv[2]

@@ -6,6 +6,10 @@
 # names this script. A cron job reads no profile: the PATH is set here.
 # The action writes only when cnf env.box.claude_account_moves.apply is true
 # (DRY_RUN=cnf); CLAUDE_MOVES_CRON_DRY_RUN=1 makes the tick a plan anyway.
+# A tick that fails names the action's exit in the log (124: the
+# CLAUDE_MOVES_CRON_TIMEOUT, default 120 s, ran out), so a tick cut short
+# is not read as a clean plan (SPL-8473). Test:
+# src/bash/tests/claude-account-moves-cron.tst.sh.
 #
 # Exit: 0 done or nothing to do, 1 the action failed, 2 a refusal.
 set -uo pipefail
@@ -20,7 +24,10 @@ case "$ORC" in
 esac
 [ -x "$ORC/run" ] || { say "FATAL $ORC/run not found or not executable"; exit 2; }
 
-( cd "$ORC" && env DRY_RUN="${CLAUDE_MOVES_CRON_DRY_RUN:-cnf}" timeout 120 ./run -a do_spl_claude_account_moves 2>&1 ) |
+( cd "$ORC" && env DRY_RUN="${CLAUDE_MOVES_CRON_DRY_RUN:-cnf}" timeout "${CLAUDE_MOVES_CRON_TIMEOUT:-120}" ./run -a do_spl_claude_account_moves 2>&1 ) |
   grep -E '^(claude-account-moves|FATAL)' | sed "s/^/$(date -u +%Y-%m-%dT%H:%M:%SZ) /"
 rc="${PIPESTATUS[0]}"
-[ "$rc" = 0 ] || exit 1
+[ "$rc" = 0 ] && exit 0
+why=""; [ "$rc" = 124 ] && why=" (timed out after ${CLAUDE_MOVES_CRON_TIMEOUT:-120} s)"
+say "claude-account-moves: FATAL do_spl_claude_account_moves exit $rc$why"
+exit 1

@@ -7,7 +7,8 @@
 # @description account" when a session started under one login resumes under
 # @description another, unless ~/.claude.json approvedAccountMoves holds that
 # @description move. On this box, for the agent user (box.env
-# @description SPOOL_AGENT_USER) AND the human UI user (box.env SPOOL_UI_USER),
+# @description SPOOL_AGENT_USER) AND the human UI user (box.env SPOOL_UI_USER,
+# @description else the running user: the cron's, the box user; SPL-8473),
 # @description each in its own ~/.claude.json: read knownAccounts, keep the
 # @description accounts whose emailAddress is on the owner's trusted list (the
 # @description private overlay's section claude_trusted_accounts, plus cnf
@@ -27,7 +28,7 @@
 # @description env.box.claude_account_moves.apply is true. Exit 0 done, 1 a
 # @description file failed, 2 a refusal (a bad parameter, no user named).
 # @param DRY_RUN (optional) - 1 (default), 0, or cnf: 0 only when cnf env.box.claude_account_moves.apply is true
-# @param CLAUDE_MOVES_USERS (optional) - comma list of OS users, default box.env SPOOL_AGENT_USER and SPOOL_UI_USER
+# @param CLAUDE_MOVES_USERS (optional) - comma list of OS users, default box.env SPOOL_AGENT_USER and SPOOL_UI_USER (unset: the running user)
 # @param CLAUDE_MOVES_FILES (optional, tests) - comma list of .claude.json paths of the running user, in place of the users
 # @param CLAUDE_MOVES_CNF (optional) - the cnf, default <checkout>/<org>-<app>-cnf/<org>-<app>/all.env.yaml
 # @param SPL_PRIVATE_CNF (optional) - the private overlay, default ~/.gcp/.csi/csi-spl-private.yaml
@@ -97,15 +98,25 @@ _cam_targets() {
     tr ',' '\n' <<<"$CLAUDE_MOVES_FILES" | while read -r x; do [[ -n "$x" ]] && printf '%s\t%s\n' "$(id -un)" "$x"; done
     return
   fi
-  [[ -n "${CLAUDE_MOVES_USERS:-}" || -n "$(spl_box_key SPOOL_UI_USER)" ]] ||
-    _cam_say "WARN box.env names no SPOOL_UI_USER: the human UI user's .claude.json is not covered here" >&2
-  for u in $(tr ',' ' ' <<<"${CLAUDE_MOVES_USERS:-$(spl_box_key SPOOL_AGENT_USER),$(spl_box_key SPOOL_UI_USER)}"); do
+  for u in $(tr ',' ' ' <<<"${CLAUDE_MOVES_USERS:-$(spl_box_key SPOOL_AGENT_USER),$(_cam_ui_user)}"); do
     [[ "$seen" == *",$u,"* ]] && continue; seen+="$u,"
     [[ "$u" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { _cam_say "WARN '$u' is not a user name: skipped" >&2; continue; }
     h="$(getent passwd "$u" | cut -d: -f6)"
     [[ -n "$h" ]] || { _cam_say "WARN no user $u on this box: skipped" >&2; continue; }
     printf '%s\t%s\n' "$u" "$h/.claude.json"
   done
+}
+
+# _cam_ui_user: the human UI user: box.env SPOOL_UI_USER, else the running
+# user (the cron's: the box user's crontab holds the row, SPL-8473); root is
+# never a default (a WARN, none).
+_cam_ui_user() {
+  local u
+  u="$(spl_box_key SPOOL_UI_USER)"
+  [[ -n "$u" ]] || u="$(id -un)"
+  [[ "$u" == root && -z "$(spl_box_key SPOOL_UI_USER)" ]] &&
+    { _cam_say "WARN box.env names no SPOOL_UI_USER and this runs as root: the human UI user's .claude.json is not covered here" >&2; return 0; }
+  printf '%s' "$u"
 }
 
 # _cam_one <user> <file> <plan|apply>: the helper, as <user>; stdin the

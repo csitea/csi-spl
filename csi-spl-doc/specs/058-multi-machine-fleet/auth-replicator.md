@@ -175,7 +175,7 @@ calls the sync with `CRED_ALWAYS=1`:
 | here names no expiry (`expiresAt` 0, what claude writes on "could not be refreshed") | copied, then the proof |
 | newer | copied, then the proof (as before) |
 | older | refused, nothing written (as before) |
-| another account label, both accounts trusted | replaced (SPL-8387): the replicator passes the owner's standing go d39c2734 as `CRED_REPLACE_ACCOUNT` and the trusted list as `CRED_REPLACE_TRUSTED`; newer only still holds (an older source is not copied), then the proof, the roll back on a failed one |
+| another account label, both accounts trusted | replaced (SPL-8387) only when the hub holds the newer sign-in (SPL-8158, 2.8): the replicator then passes the owner's standing go d39c2734 as `CRED_REPLACE_ACCOUNT` and the trusted list as `CRED_REPLACE_TRUSTED`; newer only still holds (an older source is not copied), then the proof, the roll back on a failed one |
 | another account label, either account not trusted | refused, exit 2, nothing written; an unlabelled target is refused too |
 
 The trusted list is one list for the whole fleet (owner msgs 2e1298b8 and
@@ -417,11 +417,19 @@ and `signed_in_at` = its time, never later than the hub's clock.
 | a box upgraded to this code holds a newer login of another account than the hub's | kept: never switched to the hub's copy stored before the first compare, nor at its renewals; a sign-in the hub stores later switches it | orc case 10 (red control `NEWEST_RED=nounknown`) |
 | a publish tick runs while the replicator writes the fetched copy | it waits for the tick lock (skips past 120 s), so the copy is never claimed as a sign-in | orc case 11 |
 
-**The replica side.** The replicator passes `CRED_ACCOUNT_SWITCH=1` to
-`do_spl_agent_cred_sync` only in that case: cred-sync's account guard (a
-main login is never written with another account label) is lifted for this
-call alone; the copy keeps the old files as `.bak-cred-<UTC>`, runs the
-`claude -p` proof and rolls back on a failure. Inside `every_min` a tick
+**The replica side.** The replicator passes the owner's standing go
+(`CRED_REPLACE_ACCOUNT`) and the trusted list (`CRED_REPLACE_TRUSTED`) to
+`do_spl_agent_cred_sync` only in that case, so an account switch needs all
+three: the hub holds the newer sign-in (this section), BOTH accounts are on
+the trusted list, and the fetched token is not older than the one here (the
+SPL-8387 rule of 2.6; orc cases 6, 6b, 6c). In every other case the sync
+gets no go and its account guard refuses the other account. The copy keeps
+the old files as `.bak-cred-<UTC>`, runs the `claude -p` proof and rolls
+back on a failure. A box with no `login.state` yet (its first tick after
+the deploy) is not switched even when both accounts are trusted; the next
+sign-in on any box switches it (ruled by the orchestrator, c-001 msg
+ce3398c6: a switch on the first tick could replace a newer sign-in with an
+older copy; orc case 4h). Inside `every_min` a tick
 still fetches when the hub holds a newer sign-in of another account
 (`_arn_hub_newer`, one `recipients` read), so a sign-in reaches every box
 within one 5-min tick of its publish, and the publisher sends it within one

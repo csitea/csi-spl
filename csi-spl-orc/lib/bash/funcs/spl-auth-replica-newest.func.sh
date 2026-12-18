@@ -84,7 +84,8 @@ _arn_published() {
 
 # _arn_switch <dir> <user> <fetch answer JSON> <dry>: prints 1 when the
 # replicator may switch the main login here to the fetched copy's other
-# account (CRED_ACCOUNT_SWITCH), else 0 with the reason on stderr. Records the
+# account (the replicator then hands the sync the standing go and the
+# trusted list), else 0 with the reason on stderr. Records the
 # hub generation. The same account = 0 (the sync's newer-only rule holds).
 _arn_switch() {
   local st="$1" fl fg lsha llabel psha plabel pgen pat pkind

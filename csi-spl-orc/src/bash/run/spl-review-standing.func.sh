@@ -36,23 +36,44 @@
 # @description      brief's path, the authors, the sha, its earlier rounds)
 # @description      and one busy row in $SPOOL_ROOT/dispatch/review-standing.tsv;
 # @description      the ask is closed `placed: <seat>` as a launch closes it
-# @description Limits: a placer hands only the seats of its own box (the
-# @description brief is a file of this box's dispatch dir); the pair merge
-# @description runs where the pair file and the holder's spool are.
+# @description Seats of every box (SPL-8367; c-576 msgs da552566, 5fab0d21):
+# @description the seats are the conf's lines plus the live lanes of the hub
+# @description lane map whose branch is <id>-hand-<box>-review-standing, so a
+# @description lease move to another box still sees every seat. A seat on the
+# @description holder's box is picked first. A seat on another box gets the
+# @description round's brief inline (a `bytes= sha256=` line, then the text);
+# @description it saves it with `brief`, which refuses a truncated copy and
+# @description tells the holder. Each hand-off asks the seat for an ACK at
+# @description once; the placer's sweep (each take) sets busy -> verdict when
+# @description the seat's review line is in the holder's spool, and a round
+# @description with neither ACK nor verdict after
+# @description env.box.review_standing.hand_timeout_min (20) is re-queued as
+# @description a fresh seat (busy -> lost); the seat is not free until a
+# @description message of it reaches the holder again. The busy rows are the
+# @description holder box's: a lease move loses them (at worst one seat handed
+# @description twice within REVIEW_STANDING_BUSY_MIN, one delta review done in
+# @description full). The pair merge runs where the pair file and the
+# @description holder's spool are.
 # @description This action, by hand or by the seat:
 # @description   list     the seats, each `free` or `busy <slug>`, the switches
 # @description   done     the seat sent its verdict on SLUG: busy -> verdict
 # @description   release  AUTHOR landed (do_spl_accepted_close): its rows
 # @description            -> released; the seat stays (no ACCEPTED, no exit)
 # @description   add      SEAT (`<id>@<box>`) VENDOR into the conf
+# @description   brief    the seat saves the inline brief of SLUG from its
+# @description            REVIEW message (bytes and sha256 checked)
+# @description   sweep    the holder's sweep of its busy rows by hand (the
+# @description            placer runs it on each review row it takes)
 # @description   up       queue one standing seat for BOX (VENDOR, default
 # @description            claude): the template brief
 # @description            assets/spl-review-standing/standing-brief.md as
 # @description            dispatch/briefs/hand-<box>-review-standing.md
 # @description Dry run unless DRY_RUN=0 for done, release, add and up.
-# @param REVIEW_STANDING_CMD (optional) - list (default), done, release, add or up
+# @param REVIEW_STANDING_CMD (optional) - list (default), done, release, add, brief, sweep or up
 # @param REVIEW_STANDING_SEAT (optional) - <id>@<box>; done and add need it
-# @param REVIEW_STANDING_SLUG (optional) - the review slug; done needs it
+# @param REVIEW_STANDING_SLUG (optional) - the review slug; done and brief need it
+# @param REVIEW_STANDING_LANES_CMD (optional, tests) - prints the lane map's JSON ({lanes: [...]}) instead of do_spl_lane_map
+# @param REVIEW_STANDING_HAND_MIN (optional) - minutes a handed round waits for the seat's ACK or verdict, default cnf env.box.review_standing.hand_timeout_min, else 20
 # @param REVIEW_STANDING_AUTHOR (optional) - the author id; release needs it
 # @param REVIEW_STANDING_VENDOR (optional) - the seat's vendor; add needs it, up defaults to claude
 # @param REVIEW_STANDING_BOX (optional) - the box of the seat; up needs it
@@ -70,8 +91,10 @@ do_spl_review_standing() {
     done) spl_review_standing_set seat "${REVIEW_STANDING_SEAT:-}" "${REVIEW_STANDING_SLUG:-}" busy verdict ;;
     release) spl_review_standing_set author "${REVIEW_STANDING_AUTHOR:-}" '' 'busy|verdict' released ;;
     add) spl_review_standing_add "${REVIEW_STANDING_SEAT:-}" "${REVIEW_STANDING_VENDOR:-}" ;;
+    brief) spl_review_standing_brief_save "${AGENT_ID:-}" "${REVIEW_STANDING_SLUG:-}" ;;
+    sweep) REVIEW_STANDING_HOLDER="${AGENT_ID:-${LEASE_ORCH:-$(spl_role_seat 1)}}"; spl_review_standing_sweep "$REVIEW_STANDING_HOLDER" ;;
     up) spl_review_standing_up "${AGENT_ID:-${LEASE_ORCH:-$(spl_role_seat 1)}}" "${REVIEW_STANDING_BOX:-}" "${REVIEW_STANDING_VENDOR:-claude}" "${REVIEW_STANDING_TOPIC:-}" ;;
-    *) do_log "FATAL REVIEW_STANDING_CMD must be list, done, release, add or up, got '${REVIEW_STANDING_CMD}'"; return 1 ;;
+    *) do_log "FATAL REVIEW_STANDING_CMD must be list, done, release, add, brief, sweep or up, got '${REVIEW_STANDING_CMD}'"; return 1 ;;
   esac
 }
 
@@ -90,23 +113,48 @@ spl_review_standing_cnf_switch() {  # ENV-VALUE KEY
 spl_review_standing_switch() { spl_review_standing_cnf_switch "${REVIEW_STANDING:-}" enabled; }
 spl_review_pair_switch() { spl_review_standing_cnf_switch "${REVIEW_PAIR:-}" pair_high_risk; }
 
-# The seats, `<id>@<box> <vendor>` per line; comments and junk skipped.
+# The seats, `<id>@<box> <vendor>` per line, each once: the conf's lines
+# (comments and junk skipped), then the hub's (spl_review_standing_hub_seats).
 spl_review_standing_seats() {
   local f; f="$(spl_review_standing_conf)"
-  [[ -r "$f" ]] || return 0
-  grep -E '^[acgmq]-[0-9]{3}@[A-Za-z0-9._-]+ +[a-z]+ *$' "$f" | tr -s ' ' | sed 's/ *$//'
+  { [[ -r "$f" ]] && grep -E '^[acgmq]-[0-9]{3}@[A-Za-z0-9._-]+ +[a-z]+ *$' "$f" | tr -s ' ' | sed 's/ *$//'
+    spl_review_standing_hub_seats; } | awk '!seen[$1]++'
 }
 
-# This box's seats only: a handed review names a brief file of this box's
-# dispatch dir, which a seat on another box cannot read. Each box's placer
-# (the orch placer, a home placer) hands its own box's seats.
+# The standing seats of every box from the hub lane map: a live lane whose
+# branch is <id>-hand-<box>-review-standing, its vendor by its id letter.
+# Read once per shell (a placer tick). The map can miss a live lane (then a
+# fresh seat launches) or list a dead one (the hand-off timeout re-queues).
+spl_review_standing_hub_seats() {
+  if [[ -z "${REVIEW_STANDING_HUB_SEATS+x}" ]]; then
+    local out
+    if [[ -n "${REVIEW_STANDING_LANES_CMD:-}" ]]; then
+      # shellcheck disable=SC2086 # a command line, split on purpose
+      out="$($REVIEW_STANDING_LANES_CMD 2>/dev/null)"
+    elif [[ "${SPOOL_TEST:-}" == 1 ]]; then
+      out=""  # a test never reads the live lane map
+    else
+      out="$(LANE_FORMAT=json LANE_ALL=1 timeout "${SPAWN_SHARE_TIMEOUT:-90}" bash "$PROJ_PATH/run" -a do_spl_lane_map 2>/dev/null | grep -E '^\{' | tail -1)"
+    fi
+    REVIEW_STANDING_HUB_SEATS="$(jq -r '.lanes[]? | select(.state == "live" and ((.branch // "") | test("^[acgmq]-[0-9]{3}-hand-[A-Za-z0-9._]+-review-standing$")))
+      | "\(.agent_id)@\(.agent_box)"' <<<"$out" 2>/dev/null)"
+  fi
+  local s
+  while read -r s; do
+    [[ "$s" =~ ^[acgmq]-[0-9]{3}@[A-Za-z0-9._-]+$ ]] && printf '%s %s\n' "$s" "$(spl_kind_of_agent_id "${s%@*}")"
+  done <<<"$REVIEW_STANDING_HUB_SEATS"
+}
+
+# The box this placer runs on: a seat here reads the brief by its path, a
+# seat elsewhere gets it inline.
 spl_review_standing_box() {
   local here="${REVIEW_STANDING_HERE:-${ASKS_BOX:-}}"
   [[ -n "$here" ]] || here="$(spl_desk_box_default 2>/dev/null)"
   printf '%s' "$here"
 }
-spl_review_standing_here() {
-  spl_review_standing_seats | awk -v h="$(spl_review_standing_box)" '{ b = $1; sub(/^[^@]*@/, "", b) } b == h'
+# Every seat, this box's first (the brief needs no copy there).
+spl_review_standing_fleet() {
+  spl_review_standing_seats | awk -v h="$(spl_review_standing_box)" '{ b = $1; sub(/^[^@]*@/, "", b) } b == h { print; next } { far[++n] = $0 } END { for (i = 1; i <= n; i++) print far[i] }'
 }
 
 # The brief's authors as <id>@<box>, space-separated: the box the brief
@@ -150,18 +198,18 @@ spl_review_standing_sticky() {  # AUTHORS
 # not in the conf, or whose id letter is an author's, is never picked.
 spl_review_standing_pick() {  # VENDOR AUTHORS N
   local s v seats got=() letters="" a
-  seats="$(spl_review_standing_here)"
+  seats="$(spl_review_standing_fleet)"
   for a in $2; do letters+="${a:0:1}"; done
   while read -r s; do
     [[ -n "$s" ]] || continue
     v="$(awk -v s="$s" '$1 == s { print $2 }' <<<"$seats")"
-    [[ "$v" == "$1" && "$letters" != *"${s:0:1}"* ]] && got+=("$s")
+    [[ "$v" == "$1" && "$letters" != *"${s:0:1}"* ]] && ! spl_review_standing_lost "$s" && got+=("$s")
   done < <(spl_review_standing_sticky "$2")
   while read -r s v; do
     (( ${#got[@]} < $3 )) || break
     [[ -n "$s" && "$v" == "$1" && "$letters" != *"${s:0:1}"* ]] || continue
     [[ " ${got[*]} " == *" $s "* ]] && continue
-    spl_review_standing_busy "$s" || got+=("$s")
+    spl_review_standing_busy "$s" || spl_review_standing_lost "$s" || got+=("$s")
   done <<<"$seats"
   (( ${#got[@]} == 0 )) || printf '%s\n' "${got[@]:0:$3}"
 }
@@ -238,9 +286,15 @@ spl_review_standing_hand() {  # HOLDER SEAT SLUG BRIEF AUTHORS SHA
   local send="${SPAWN_QUEUE_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}" tsv earlier body rc=0
   tsv="$(spl_review_standing_tsv)"
   earlier="$(awk -F'\t' -v s="$2" -v a=" $5 " -v h="$(spl_review_standing_box)" "$(spl_review_standing_awk_q)"' $2 == s && $7 != "released" && index(a, " " q($3) " ") { printf "%s%s (%s)", sep, $5, $4; sep = ", " }' "$tsv" 2>/dev/null)"
-  body="REVIEW ${3} (standing reviewer seat, spec 206 F12): $(spl_review_scope_rule) Your brief for this round is ${4}; read it whole and review as it says. Author(s): ${5}. Head: ${6:-as the brief names it}."
+  local far=0 path="$4"
+  [[ "${2#*@}" == "$(spl_review_standing_box)" ]] || { far=1; path="dispatch/briefs/${3}.md on your box (save it first, below)"; }
+  body="REVIEW ${3} (standing reviewer seat, spec 206 F12): $(spl_review_scope_rule) Your brief for this round is ${path}; read it whole and review as it says. Author(s): ${5}. Head: ${6:-as the brief names it}. First send the holder ${1} one line on this task: ACK REVIEW ${3} (no ACK or verdict in $(spl_review_standing_hand_min) min and the round goes to a fresh seat)."
   [[ -z "$earlier" ]] || body+=" You reviewed these authors before: ${earlier}. This is a delta review: re-check each earlier finding first, then the commits since the sha you reviewed."
   body+=" Your review line names this exact head sha and its ran: part passes do_spl_review_line_check, as for any R7. Then mark it done: DRY_RUN=0 REVIEW_STANDING_CMD=done REVIEW_STANDING_SEAT=${2} REVIEW_STANDING_SLUG=${3} ./run -a do_spl_review_standing. Never /exit-clean on a verdict: a standing seat stays."
+  if (( far )); then
+    body+=" This brief is a file of the holder's box, so it follows inline. Save it from csi-spl-orc: REVIEW_STANDING_CMD=brief REVIEW_STANDING_SLUG=${3} ./run -a do_spl_review_standing; it checks the bytes and sha256 below and, when they differ, refuses and tells the holder: then do not review."
+    body+=$'\n'"$(spl_review_standing_brief_block "$4")" || { do_log "WARN review $3: the brief $4 cannot be read: not handed to $2"; return 1; }
+  fi
   bash "$send" --from "${1%@*}" --to "$2" --kind task --task "review-$3" --body "$body" >/dev/null 2>&1 || rc=$?
   (( rc == 0 )) || { do_log "WARN review $3 was not handed to standing seat $2 (send rc $rc)"; return 1; }
   mkdir -p "$(dirname "$tsv")"
@@ -315,6 +369,9 @@ spl_review_standing_take() {  # HOLDER ROW VENDOR SLUG BRIEF
   std="$(spl_review_standing_switch)"; pair="$(spl_review_pair_switch)"
   [[ "$std" == on || "$pair" == on ]] || return 1
   [[ "$4" != *review-standing ]] || return 1  # the standing seat's own row launches
+  REVIEW_STANDING_HOLDER="$1"; spl_review_standing_sweep "$1"
+  # a round a standing seat dropped (re-queued by the sweep) launches fresh
+  ! awk -F'\t' -v g="$4" '$5 == g && $7 == "lost" { f = 1 } END { exit !f }' "$(spl_review_standing_tsv)" 2>/dev/null || return 1
   authors="$(spl_review_standing_authors "$5")"
   sha="$(spl_review_standing_sha "$5")"
   [[ -n "$sha" || "$pair" != on ]] || do_log "WARN review $4: no head sha (no review/ branch to fetch, no 40-hex sha in $5): the high-risk check cannot run, one seat (R7 N2)"
@@ -335,6 +392,142 @@ spl_review_standing_take() {  # HOLDER ROW VENDOR SLUG BRIEF
   declare -F spl_review_notify_placed >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-review-notify.func.sh"
   spl_review_notify_placed "$1" "${seats[0]}" "$4" "$5"
   return 0
+}
+
+# The inline copy of BRIEF for a seat on another box: a check line, the
+# text, an end line. The seat's `brief` command reads it back.
+spl_review_standing_brief_block() {  # BRIEF
+  [[ -r "$1" ]] || return 1
+  printf -- '----- brief bytes=%s sha256=%s -----\n' "$(wc -c <"$1" | tr -d ' ')" "$(sha256sum "$1" | cut -c1-64)"
+  cat -- "$1"
+  printf -- '\n----- end brief -----'
+}
+
+# `brief`: the seat SEAT writes the inline brief of SLUG (its newest REVIEW
+# message on task review-<slug>) to its dispatch/briefs/<slug>.md. Bytes or
+# sha256 not as the check line says (a cut message): nothing written, the
+# holder told, rc 1.
+spl_review_standing_brief_save() {  # SEAT SLUG
+  local dir="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}" got why send="${SPAWN_QUEUE_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
+  [[ "${1%@*}" =~ ^[acgmq]-[0-9]{3}$ && "$2" =~ ^[A-Za-z0-9._-]+$ ]] ||
+    { do_log "FATAL brief needs AGENT_ID (the seat) and REVIEW_STANDING_SLUG, got '$1' '$2'"; return 1; }
+  mkdir -p "$dir" || return 1
+  got="$(python3 - "$SPOOL_ROOT/${1%@*}" "review-$2" "$dir/$2.md" <<'EOF_PY'
+import glob, hashlib, json, os, re, sys
+d, task, out = sys.argv[1:4]
+msgs = []
+for f in glob.glob(os.path.join(d, "inbox", "*.json")) + glob.glob(os.path.join(d, "archive", "*.json")):
+    try:
+        m = json.load(open(f))
+    except (OSError, ValueError):
+        continue
+    if m.get("task_id") == task and "----- brief bytes=" in str(m.get("body", "")):
+        msgs.append((str(m.get("ts", "")), m))
+if not msgs:
+    print("none\tno REVIEW message with an inline brief on task " + task); sys.exit(0)
+m = sorted(msgs, key=lambda x: x[0])[-1][1]
+body = str(m["body"])
+r = re.search(r"----- brief bytes=(\d+) sha256=([0-9a-f]{64}) -----\n", body)
+end = body.rfind("\n----- end brief -----")
+frm = str(m.get("from", ""))
+if not r or end < r.end():
+    print("cut\t" + frm + "\tthe end line is missing"); sys.exit(0)
+text = body[r.end():end].encode()
+want_n, want_h = int(r.group(1)), r.group(2)
+got_h = hashlib.sha256(text).hexdigest()
+if len(text) != want_n or got_h != want_h:
+    print("cut\t%s\tgot %d bytes sha256 %s, the check line says %d bytes sha256 %s" % (frm, len(text), got_h[:12], want_n, want_h[:12])); sys.exit(0)
+open(out, "wb").write(text)
+print("ok\t" + frm)
+EOF_PY
+)" || return 1
+  case "${got%%$'\t'*}" in
+    ok) do_log "OK the brief of $2 is $dir/$2.md (bytes and sha256 as sent)"; return 0 ;;
+    none) do_log "FATAL ${got#*$'\t'}"; return 1 ;;
+  esac
+  why="${got#*$'\t'}"; why="${why#*$'\t'}"
+  do_log "FATAL the inline brief of $2 arrived cut ($why): not saved, do not review"
+  bash "$send" --from "${1%@*}" --to "$(cut -f2 <<<"$got")" --kind note --task "review-$2" \
+    --body "REFUSED REVIEW $2: the inline brief arrived cut ($why); not reviewed. Hand it again or to a fresh seat." >/dev/null 2>&1 ||
+    do_log "WARN the holder was not told (send failed)"
+  return 1
+}
+
+# Minutes a handed round waits for the seat's ACK or verdict.
+spl_review_standing_hand_min() {
+  local v="${REVIEW_STANDING_HAND_MIN:-}" cnf
+  if [[ -z "$v" ]]; then
+    cnf="${REVIEW_STANDING_CNF:-${APP_PATH:-}/csi-spl-cnf/csi-spl/all.env.yaml}"
+    v="$(yq -r '.env.box.review_standing.hand_timeout_min // ""' "$cnf" 2>/dev/null)"
+  fi
+  [[ "$v" =~ ^[1-9][0-9]*$ ]] || v=20
+  printf '%s' "$v"
+}
+
+# What the holder HOLDER heard from SEAT since SINCE (epoch) in its inbox and
+# archive: `verdict` (a review line of the seat on SHA12), `ack` (any message
+# of the seat on task review-<SLUG>, or any at all when SLUG is empty), else
+# nothing.
+spl_review_standing_heard() {  # HOLDER SEAT SLUG SHA12 SINCE
+  python3 - "$SPOOL_ROOT/${1%@*}" "${2%@*}" "$3" "$4" "$5" <<'EOF_PY'
+import calendar, glob, json, os, re, sys, time
+d, seat, slug, sha, since = sys.argv[1:6]
+best = ""
+for f in glob.glob(os.path.join(d, "inbox", "*.json")) + glob.glob(os.path.join(d, "archive", "*.json")):
+    try:
+        m = json.load(open(f))
+        ts = calendar.timegm(time.strptime(str(m.get("ts", ""))[:19], "%Y-%m-%dT%H:%M:%S"))
+    except (OSError, ValueError):
+        continue
+    if str(m.get("from", "")).split("@")[0] != seat or ts < int(since):
+        continue
+    body = str(m.get("body", ""))
+    if sha and re.search(r"review: " + re.escape(seat) + r"(@\S+)? [a-z]+ (PASS|FAIL) " + re.escape(sha), body):
+        print("verdict"); sys.exit(0)
+    if not slug or m.get("task_id") == "review-" + slug:
+        best = "ack"
+print(best)
+EOF_PY
+}
+
+# 0 when SEAT's newest row is `lost` and the holder heard nothing from it
+# since: a seat that dropped a round is not free until it speaks again.
+spl_review_standing_lost() {  # SEAT
+  local row
+  row="$(awk -F'\t' -v s="$1" '$2 == s { r = $1 "\t" $7 } END { print r }' "$(spl_review_standing_tsv)" 2>/dev/null)"
+  [[ "${row#*$'\t'}" == lost ]] || return 1
+  [[ -z "$(spl_review_standing_heard "${REVIEW_STANDING_HOLDER:-}" "$1" '' '' "${row%%$'\t'*}")" ]]
+}
+
+# The placer's sweep of its busy rows: a verdict in the holder's spool sets
+# busy -> verdict; no ACK and no verdict after the hand-off minutes re-queues
+# the round as a fresh seat (the seat's vendor) and sets busy -> lost, its
+# time the mark's. A failed re-queue leaves the row busy for the next sweep.
+spl_review_standing_sweep() {  # HOLDER
+  local tsv now lim ts seat sha slug brief heard topic
+  tsv="$(spl_review_standing_tsv)"; [[ -s "$tsv" ]] || return 0
+  now="$(date +%s)"; lim=$(( $(spl_review_standing_hand_min) * 60 ))
+  while IFS=$'\t' read -r ts seat sha slug brief; do
+    heard="$(spl_review_standing_heard "$1" "$seat" "$slug" "$sha" "$ts")"
+    if [[ "$heard" == verdict ]]; then
+      DRY_RUN=0 spl_review_standing_set seat "$seat" "$slug" busy verdict >/dev/null 2>&1; continue
+    fi
+    [[ -z "$heard" ]] && (( now - ts >= lim )) || continue
+    topic="$(grep -m1 -oE '^Topic: *[0-9a-f-]{36}' "$brief" 2>/dev/null | grep -oE '[0-9a-f-]{36}$')"
+    spl_review_standing_enqueue "$1" feature "$topic" "$(spl_kind_of_agent_id "${seat%@*}")" "$slug" "review-requeue:$slug:$sha:$ts" \
+      "R7 seat $slug re-queued: standing seat $seat gave no ACK or verdict in $((lim / 60)) min" || continue
+    spl_review_standing_mark_lost "$seat" "$slug" "$now"
+    do_log "WARN review $slug: standing seat $seat gave no ACK or verdict in $((lim / 60)) min: re-queued as a fresh seat, $seat not free until it speaks"
+  done < <(awk -F'\t' '$7 == "busy" && !seen[$2 FS $5]++ { print $1 "\t" $2 "\t" $4 "\t" $5 "\t" $6 }' "$tsv")
+}
+
+spl_review_standing_mark_lost() {  # SEAT SLUG NOW
+  local tsv; tsv="$(spl_review_standing_tsv)"
+  {
+    flock -w 30 9 || do_log "WARN $tsv.lock: no lock in 30 s, rewriting anyway"
+    awk -F'\t' -v OFS='\t' -v s="$1" -v g="$2" -v t="$3" '$2 == s && $5 == g && $7 == "busy" { $1 = t; $7 = "lost" } { print }' "$tsv" >"$tsv.new" &&
+      cat "$tsv.new" >"$tsv" && rm -f "$tsv.new"
+  } 9>>"$tsv.lock"
 }
 
 # After a launch: a seat placed from a review-standing slug joins the conf.
@@ -378,7 +571,8 @@ spl_review_standing_list() {
   printf 'standing=%s pair_high_risk=%s conf=%s\n' "$(spl_review_standing_switch)" "$(spl_review_pair_switch)" "$(spl_review_standing_conf)"
   while read -r s v; do
     [[ -n "$s" ]] || continue
-    if spl_review_standing_busy "$s"; then
+    if spl_review_standing_lost "$s"; then printf '%s %s lost\n' "$s" "$v"
+    elif spl_review_standing_busy "$s"; then
       printf '%s %s busy %s\n' "$s" "$v" "$(awk -F'\t' -v s="$s" '$2 == s && $7 == "busy" { l = $5 } END { print l }' "$(spl_review_standing_tsv)")"
     else printf '%s %s free\n' "$s" "$v"; fi
   done < <(spl_review_standing_seats)

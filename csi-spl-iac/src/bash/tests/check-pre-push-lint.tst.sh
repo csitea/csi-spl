@@ -42,6 +42,7 @@
 #      in ruff format's shape are REFUSED; the formatted .py passes
 #  21. lint-tf (real terraform, when installed): an unformatted .tf and a
 #      .tfvars that does not parse are REFUSED; a formatted .tf passes
+#  6u. lint-test-timing is selected by a test file only (SPL-8395)
 #  22. lint-sigpipe: a pushed .sh with `| grep -q` under pipefail is REFUSED
 #      and names its reproduce command; the fixed form passes
 #  18. a .vue whose TEMPLATE does not compile -> lint-wui-syntax FAIL; a clean
@@ -533,6 +534,13 @@ c="$(full_plan_of csi-spl-iac/src/terraform/030-x/README.md)"
 [[ " $c " != *" lint-checkov "* ]] && pass "6s. a .md under terraform runs no checkov (.tf only)" || fail "6s" "$c"
 p="$(PRE_PUSH_LINT_ONLY=lint-syntax plan_of csi-spl-orc/x.mk j.json)"
 eq6 "6t. PRE_PUSH_LINT_ONLY=lint-syntax still names the syntax parts" "lint-syntax-json lint-syntax-make" "$p"
+# 6u, SPL-8395: lint-test-timing is selected by a test file only
+mkdir -p "$R/csi-spl-orc/src/bash/features/f/tests" "$R/csi-spl-orc/src/bash/tests"
+for f in csi-spl-orc/src/bash/features/f/tests/test-a.sh csi-spl-orc/src/bash/tests/b.tst.sh csi-spl-api/src/go/spool-hub-api/c_test.go; do echo x >"$R/$f"; done
+p="$(plan_of csi-spl-orc/src/bash/features/f/tests/test-a.sh)"; q="$(plan_of csi-spl-orc/src/bash/tests/b.tst.sh)"
+u="$(plan_of csi-spl-api/src/go/spool-hub-api/c_test.go)"; v="$(plan_of csi-spl-orc/src/bash/run/py.sh)"
+[[ " $p " == *" lint-test-timing "* && " $q " == *" lint-test-timing "* && " $u " == *" lint-test-timing "* && " $v " != *" lint-test-timing "* ]] \
+  && pass "6u. a test-*.sh, a .tst.sh, a _test.go -> lint-test-timing; a plain .sh does not" || fail "6u" "p='$p' q='$q' u='$u' v='$v'"
 unset _PPL_FILES
 
 # 8. the REAL shellcheck, when installed

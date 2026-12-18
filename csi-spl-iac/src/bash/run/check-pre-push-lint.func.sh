@@ -62,6 +62,12 @@
 # @description                    redirect, or an assignment). A per-run dir is mkdtemp,
 # @description                    mktemp -d, t.TempDir or SHOT_DIR. Existing hits are counts
 # @description                    in .tmp-path-baseline.txt; a new one fails (tmp-path-lint.py)
+# @description   lint-test-timing touched *.tst.sh, test-*.sh and Go _test.go: an ADDED line that
+# @description                    asserts a fixed wall-clock bound of <= 10 s (an elapsed time vs
+# @description                    a literal, timeout N, sleep N then a check, time.After) fails;
+# @description                    pre-existing lines never (SPL-8395, timing-assert-lint.py).
+# @description                    Wait on the event (wait_event) or scale the bound by load;
+# @description                    SPL_TIMING_ASSERT_OK=<file:line> allows one, logged
 # @description FULL tier only (too slow for the hook, CI owns them; measured
 # @description 2026-10-01 over the whole tree): lint-checkov (65, 65 s, when
 # @description a .tf is touched) and lint-gosec (62, >300 s). CodeQL (60) and DAST (68) need the whole
@@ -80,7 +86,7 @@
 # @example PRE_PUSH_MODE=full ./run -a do_check_pre_push_lint
 #------------------------------------------------------------------------------
 
-_PPL_FAST="lint-syntax-bash lint-syntax-yaml lint-syntax-json lint-syntax-toml lint-syntax-make lint-migration lint-compose lint-shellcheck lint-actionlint lint-hadolint lint-eslint lint-mdlinks lint-py lint-py-heredoc lint-tf lint-trufflehog lint-gitleaks lint-wui-syntax lint-wui-lock lint-semgrep lint-gomod lint-sigpipe lint-tmp-path"
+_PPL_FAST="lint-syntax-bash lint-syntax-yaml lint-syntax-json lint-syntax-toml lint-syntax-make lint-migration lint-compose lint-shellcheck lint-actionlint lint-hadolint lint-eslint lint-mdlinks lint-py lint-py-heredoc lint-tf lint-trufflehog lint-gitleaks lint-wui-syntax lint-wui-lock lint-semgrep lint-gomod lint-sigpipe lint-tmp-path lint-test-timing"
 _PPL_SLOW="lint-checkov lint-gosec"
 
 # ruff: syntax + pyflakes + the security codes with a zero baseline. Never
@@ -168,6 +174,7 @@ _ppl_select() {  # <scanner> <changed> <tree>
       lint-tmp-path)
         [[ "$f" == *.tst.sh || "$f" == *_test.go ]] && echo "$f"
         [[ "$f" == csi-spl-wui/tests/e2e/*.mjs && "$f" != csi-spl-wui/tests/e2e/*/* ]] && echo "$f" ;;
+      lint-test-timing) [[ "$f" == *.tst.sh || "$f" == *_test.go || ( "$b" == test-*.sh ) ]] && echo "$f" ;;
     esac
   done <<<"$changed"
   return 0
@@ -213,7 +220,8 @@ _ppl_plan() {  # <changed> <mode> <tier> <tree>
       [[ "$sc" == lint-trufflehog ]] && sel="$(git -C "$tree" ls-files 2>/dev/null)"
       case "$sc" in
         lint-syntax-*|lint-mdlinks|lint-sigpipe|lint-compose|lint-wui-syntax|lint-py|lint-py-heredoc|lint-tf) sel="$(_ppl_select "$sc" "$(git -C "$tree" ls-files 2>/dev/null)" "$tree")" ;;
-        lint-migration) sel="$(_ppl_select "$sc" "$(_pp_changed "$tree" "${PRE_PUSH_BASE:-origin/master}")" "$tree")" ;;
+        # added lines only: full mode checks the files that differ from the base too
+        lint-migration|lint-test-timing) sel="$(_ppl_select "$sc" "$(_pp_changed "$tree" "${PRE_PUSH_BASE:-origin/master}")" "$tree")" ;;
       esac
     else
       sel="$(_ppl_select "$sc" "$changed" "$tree")"
@@ -275,6 +283,7 @@ _ppl_missing() {  # <scanner>
     lint-mdlinks)    _ppl_need python3 ;;
     lint-sigpipe)    _ppl_need awk ;;
     lint-tmp-path)   _ppl_need python3 ;;
+    lint-test-timing) _ppl_need python3; _ppl_need git ;;
     lint-checkov)    _ppl_need checkov ;;
     lint-semgrep)    _ppl_need semgrep ;;
     lint-gosec)      _ppl_need gosec ;;
@@ -322,6 +331,7 @@ _ppl_repro() {  # <scanner>
     lint-tmp-path)
       if [[ "$sel" == ALL ]]; then echo "cd csi-spl-iac && PRE_PUSH_MODE=full PRE_PUSH_LINT_ONLY=lint-tmp-path ./run -a do_check_pre_push_lint"; return 0; fi
       echo "python3 csi-spl-iac/src/bash/scripts/tmp-path-lint.py $(printf '%s\n' "$sel" | paste -sd' ' -)"; return 0 ;;
+    lint-test-timing) echo "python3 csi-spl-iac/src/bash/scripts/timing-assert-lint.py --diff-base ${PRE_PUSH_BASE:-origin/master} $(printf '%s\n' "$sel" | paste -sd' ' -)"; return 0 ;;
     *) echo "cd csi-spl-iac && ./run -a do_check_pre_push_lint"; return 0 ;;
   esac
   if [[ -z "${var:-}" || "$sel" == ALL ]]; then echo "cd csi-spl-iac && ./run -a $act"; return 0; fi
@@ -491,6 +501,7 @@ _ppl_run_one() {  # <scanner> <tree>
       mapfile -t tf < <(_ppl_tmp_files "$tree")
       [[ ${#tf[@]} -eq 0 ]] && return 0
       ( cd "$tree" && python3 "$(_ppl_scripts)/tmp-path-lint.py" "${tf[@]}" ) || rc=1 ;;
+    lint-test-timing) _ppl_test_timing "$tree" "$files" || rc=1 ;;
     lint-checkov)    SEC_CHECKOV_ROOT="$tree" do_sec_checkov || rc=$? ;;
     lint-semgrep)
       if [[ "${_PPL_FILES[$sc]:-}" == ALL ]]; then SEC_SEMGREP_ROOT="$tree" do_sec_semgrep || rc=$?
@@ -701,6 +712,27 @@ _pp_part_lint_gomod()      { _ppl_run_timed lint-gomod "$1"; }
 _pp_part_lint_gosec()      { _ppl_run_timed lint-gosec "$1"; }
 _pp_part_lint_sigpipe()    { _ppl_run_timed lint-sigpipe "$1"; }
 _pp_part_lint_tmp_path()   { _ppl_run_timed lint-tmp-path "$1"; }
+_pp_part_lint_test_timing() { _ppl_run_timed lint-test-timing "$1"; }
+
+# lint-test-timing (SPL-8395): the lines the push ADDS to its test files may
+# not assert a fixed wall-clock bound of <= 10 s. On the BASE tree there is no
+# added line, so it passes there: a finding is always new. A hit named in
+# SPL_TIMING_ASSERT_OK (<file:line>, space-separated) is allowed and logged.
+_ppl_test_timing() {  # <tree> <files>
+  local tree="$1" base="${PRE_PUSH_BASE:-origin/master}" rc=0 out line
+  [[ "$tree" == "${_PP_TOP:-}" ]] || return 0
+  local -a tf=(); mapfile -t tf <<<"$2"
+  out="$(cd "$tree" && python3 "$(_ppl_scripts)/timing-assert-lint.py" --diff-base "$base" \
+    --ok "${SPL_TIMING_ASSERT_OK:-}" "${tf[@]}" 2>&1)" || rc=$?
+  while IFS= read -r line; do
+    if [[ "$line" == ALLOWED\ * ]]; then
+      do_log "WARN pre-push: SPL_TIMING_ASSERT_OK -- the fixed timing bound ${line#ALLOWED } is ALLOWED by the pusher"
+    elif [[ -n "$line" ]]; then
+      echo "$line"
+    fi
+  done <<<"$out"
+  return "$rc"
+}
 
 # Spelling: WARN only (owner: no CI gate yet). typos-cli with the repo-root
 # _typos.toml on the touched whole files, reporting only the lines the push

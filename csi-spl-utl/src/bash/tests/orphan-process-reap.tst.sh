@@ -65,6 +65,12 @@
 #      provenance and never killed (W2); whole-id tokens with o-/u- prefixes
 #      (W3); a root (real or effective uid 0) or unknown-uid process is
 #      never signalled (W4)
+#  44-46. Owner UI browser (SPL-8455): a Chromium tree whose root runs with
+#      --user-data-dir under */.local/mcp-bot/cr-* (and its children, and the
+#      crashpad handler's --database there), cwd in a retired worktree, is
+#      SPARED (one line per tree) and never killed, also under --json; a plain
+#      orphan beside it and look-alike profiles are still listed; red control:
+#      the reaper without the spare lists and kills the browser
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -886,6 +892,62 @@ if ((rc == 1)) && [[ "$(cat "$KILL_LOG")" == "KILL 1503" && "$out" == *"skip kil
 else
   fail "43. W4 root guard (rc=$rc kills=$(cat "$KILL_LOG") out=$out)"
 fi
+
+# ---- 44-46. Owner UI browser tree is spared (SPL-8455) -----------------------
+UI_PROF="/srv/ui-user/.local/mcp-bot/cr-mail-x"
+UI_WT="/opt/csi/csi-spl-wt/c-004"
+plant_owner_ui() {
+  clear_procs
+  plant_proc 1601 "chromium" "/usr/lib/chromium/chromium --user-data-dir=$UI_PROF --remote-debugging-port=9341" "" "$UI_WT" 1
+  plant_proc 1602 "chromium" "/usr/lib/chromium/chromium --type=zygote" "" "$UI_WT" 1601
+  plant_proc 1603 "chromium" "/usr/lib/chromium/chromium --type=renderer" "" "$UI_WT" 1602
+  plant_proc 1604 "chrome_crashpad" "/usr/lib/chromium/chrome_crashpad_handler --database=$UI_PROF/Crashpad" "" "$UI_WT" 1
+  plant_proc 1605 "node" "node serve.js" "" "$UI_WT" 1
+  plant_proc 1606 "chromium" "/usr/lib/chromium/chromium --user-data-dir=/srv/ui-user/.config/chromium" "" "$UI_WT" 1
+  plant_proc 1607 "chromium" "/usr/lib/chromium/chromium --xuser-data-dir=$UI_PROF" "" "$UI_WT" 1
+  plant_proc 1608 "chromium" "/usr/lib/chromium/chromium --user-data-dir=/srv/ui-user/.local/mcp-bot/cr-" "" "$UI_WT" 1
+  # A start time before c-004's retire (so the kill path may signal), keeping each ppid
+  local pid ppid ticks=$(( ($(date -u -d '2026-10-02T11:00:00Z' +%s) - RACE_BOOT) * RACE_TCK ))
+  for pid in 1601 1602 1603 1604 1605 1606 1607 1608; do
+    read -r _ _ _ ppid _ <"$PROC/$pid/stat"
+    printf '%s (x) S %s 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 %s\n' "$pid" "$ppid" "$ticks" >"$PROC/$pid/stat"
+  done
+  echo "btime $RACE_BOOT" >"$PROC/stat"
+}
+plant_owner_ui
+: >"$KILL_LOG"; rm -f "$STAMP"
+out=$(ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" run_check 0 2>&1); rc=$?
+kills=$(sort "$KILL_LOG" | tr '\n' ' ')
+if ((rc == 1)) && [[ "$out" == *"SPARED owner-ui tree root=1601 profile=$UI_PROF pids="* &&
+  "$out" == *"SPARED owner-ui tree root=1604 profile=$UI_PROF pids=1604"* &&
+  "$(grep -c 'SPARED owner-ui' <<<"$out")" == 2 && "$out" != *"orphan pid=160"[1-4]* &&
+  "$out" == *"orphan pid=1605"* && "$out" == *"orphan pid=1606"* && "$out" == *"orphan pid=1607"* && "$out" == *"orphan pid=1608"* &&
+  "$kills" == "KILL 1605 KILL 1606 KILL 1607 KILL 1608 " ]]; then
+  pass "44. Owner UI Chromium tree (root, zygote, renderer) and its crashpad handler: one SPARED line per tree, never listed or killed; the plain orphan and look-alike profiles are"
+else
+  fail "44. Owner UI spare (rc=$rc kills=$kills out=$out)"
+fi
+ui_pids=$(grep -o 'root=1601 [^ ]* pids=[0-9,]*' <<<"$out"); ui_pids="${ui_pids##*pids=}"
+if [[ "$(tr ',' '\n' <<<"$ui_pids" | sort | tr '\n' ' ')" == "1601 1602 1603 " ]]; then
+  pass "45. The root's SPARED line names the whole tree: 1601,1602,1603"
+else
+  fail "45. SPARED tree pids ($ui_pids)"
+fi
+
+rm -f "$STAMP"
+json_out=$(run_check 1 --json 2>"$T/json.err"); rc=$?
+json_ok=$(python3 -c "import json, sys; d=json.loads(sys.stdin.read()); print(sorted(x['pid'] for x in d) == [1605, 1606, 1607, 1608])" <<<"$json_out" 2>/dev/null || echo "False")
+red_func="$T/orphan-process-reap.red.func.sh"
+sed 's/if ui_root="\$(orphan_process_owner_ui_root "\$proc_dir" "\$cand_pid")"; then/if false; then/' "$FUNC_SH" >"$red_func"
+: >"$KILL_LOG"; rm -f "$STAMP"
+red_out=$( (source "$red_func"; DRY_RUN=0 ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" do_fleet_orphan_process_reap) 2>&1)
+if ((rc == 1)) && [[ "$json_ok" == True && "$(cat "$T/json.err")" == *"SPARED owner-ui tree root=1601"* ]] &&
+  ! cmp -s "$FUNC_SH" "$red_func" && [[ "$red_out" == *"orphan pid=1601"* ]] && grep -qx 'KILL 1601' "$KILL_LOG"; then
+  pass "46. --json keeps stdout a JSON array of the 4 orphans, SPARED on stderr; red control without the spare lists and kills the owner's browser"
+else
+  fail "46. Owner UI --json / red control (rc=$rc json_ok=$json_ok err=$(cat "$T/json.err") red=$red_out)"
+fi
+
 rm -f "$STAMP"; unset KILL_LOG_FILE
 
 echo "=========================================="

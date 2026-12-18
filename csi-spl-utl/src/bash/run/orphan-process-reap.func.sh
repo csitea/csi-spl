@@ -36,6 +36,16 @@
 # @description      - systemd (system and user daemons, sd-pam)
 # @description      - do_spl_watchdog (box watchdog daemon)
 # @description      - runner listeners (GitHub Actions Runner.Listener / Runner.Worker)
+# @description   4. Process is NOT in the owner's UI browser tree (SPL-8455): its own
+# @description      command line, or one of its parents', holds --user-data-dir (or
+# @description      chrome_crashpad_handler's --database) under */.local/mcp-bot/cr-*,
+# @description      the profile a lane leaves open for the owner on purpose (its
+# @description      --remote-debugging-port runs in that profile). Such a tree is
+# @description      never listed or killed; one `SPARED owner-ui` line names it.
+# @description      DISPLAY / WAYLAND_DISPLAY is NOT the test: a tmux server started
+# @description      from a desktop terminal hands them to every pane, so it would
+# @description      spare every real orphan, while the profile path is set only by
+# @description      the browser that the owner sees.
 # @description
 # @description REPORT-ONLY BY DEFAULT; KILL IS OPT-IN (SPL-7680):
 # @description   Without ORPHAN_PROCESS_KILL=1 it never signals any process.
@@ -116,6 +126,34 @@ orphan_process_is_never_listed() {
   fi
 
   return 1
+}
+
+# orphan_process_owner_ui_profile <cmdline>: the mcp-bot cr-* profile dir its
+# --user-data-dir (or crashpad's --database) names, else nothing and false.
+# The flag is a whole argv token; the path must hold /.local/mcp-bot/cr-<name>.
+orphan_process_owner_ui_profile() {
+  [[ "$1" =~ (^|[[:space:]])--(user-data-dir|database)[=[:space:]]([^[:space:]]*/\.local/mcp-bot/cr-[^/[:space:]]+) ]] || return 1
+  printf '%s' "${BASH_REMATCH[3]}"
+}
+
+# orphan_process_owner_ui_root <proc dir> <pid>: "<root pid> <profile>" when the
+# pid or a parent (up to 64 steps) runs in an owner UI profile; the root is the
+# topmost such process, so a browser and its children make one tree (SPL-8455).
+orphan_process_owner_ui_root() {
+  local proc_dir="$1" cur="$2" root="" prof="" p cmd stat_content _st ppid steps=0
+  while [[ "$cur" =~ ^[0-9]+$ ]] && ((cur > 1 && steps < 64)); do
+    steps=$((steps + 1))
+    cmd=""
+    [[ -r "$proc_dir/$cur/cmdline" ]] && cmd="$(tr '\0' ' ' <"$proc_dir/$cur/cmdline" 2>/dev/null)"
+    if p="$(orphan_process_owner_ui_profile "$cmd")"; then root="$cur"; prof="$p"; fi
+    [[ -r "$proc_dir/$cur/stat" ]] || break
+    stat_content="$(<"$proc_dir/$cur/stat")" 2>/dev/null || break
+    read -r _st ppid _ <<<"${stat_content##*)}"
+    [[ "$ppid" != "$cur" ]] || break
+    cur="$ppid"
+  done
+  [[ -n "$root" ]] || return 1
+  printf '%s %s' "$root" "$prof"
 }
 
 orphan_process_stamp() {
@@ -474,6 +512,15 @@ orphan_process_filter() {
       continue
     fi
 
+    # The owner's UI browser tree (mcp-bot cr-* profile): never listed (SPL-8455)
+    local ui_root ui_pid ui_prof
+    if ui_root="$(orphan_process_owner_ui_root "$proc_dir" "$cand_pid")"; then
+      ui_pid="${ui_root%% *}"; ui_prof="${ui_root#* }"
+      spared_profile["$ui_pid"]="$ui_prof"
+      spared_pids["$ui_pid"]+="${spared_pids[$ui_pid]:+,}$cand_pid"
+      continue
+    fi
+
     # Fallback to extract agent ID from cwd path if environ lacked AGENT_ID
     if [[ -z "${candidate_agent[$cand_pid]:-}" ]]; then
       local raw_cwd="${candidate_cwd[$cand_pid]:-}"
@@ -597,12 +644,24 @@ orphan_process_summary_alert() {
   orphan_process_alert "$orphan_count" "$summary_str" "$dry"
 }
 
+# One SPARED line per owner UI tree (SPL-8455); on stderr under --json, so the
+# JSON array stays the only stdout. Reads spared_profile / spared_pids.
+orphan_process_spared() {
+  local root line
+  for root in "${!spared_profile[@]}"; do
+    line="INFO SPARED owner-ui tree root=$root profile=${spared_profile[$root]} pids=${spared_pids[$root]}"
+    if (($1)); then do_log "$line" >&2; else do_log "$line"; fi
+  done
+  return 0
+}
+
 # Print the result (--json, the OK line, or the report + alert).
 # Exit 0 when 0 orphans found, 1 when orphans detected.
 orphan_process_emit() {
   local json_mode="$1" dry="$2" scanned_pids="$3" ms="$4" proc_dir="$5"
   local orphan_count=${#orphan_pids[@]}
 
+  orphan_process_spared "$json_mode"
   if ((json_mode)); then
     orphan_process_json
     if ((orphan_count == 0)); then return 0; else return 1; fi
@@ -646,11 +705,13 @@ do_fleet_orphan_process_reap() {
   #   candidate_provenance / _agent / _cwd   per-pid candidates (step 3, read by 4)
   #   active_env_pids                   pids whose environ names an active id (step 3)
   #   orphan_pids, orphan_comm / _cmdline / _ppid / _prov / _start   the kept orphans (step 4)
+  #   spared_profile / spared_pids      owner UI trees left alone (step 4, SPL-8455)
   #   scanned_pids                      the pid count (step 3)
   local -A active_agents=() retired_agents=()
   local -A candidate_provenance=() candidate_agent=() candidate_cwd=() active_env_pids=()
   local -a orphan_pids=()
   local -A orphan_comm=() orphan_cmdline=() orphan_ppid=() orphan_prov=() orphan_start=()
+  local -A spared_profile=() spared_pids=()
 
   orphan_process_active_ids "$active_tsv"
   orphan_process_retired_ids "$retired_tsv"

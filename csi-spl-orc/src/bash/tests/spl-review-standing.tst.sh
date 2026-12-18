@@ -16,7 +16,9 @@
 #   3. the seat busy, a new author: rc 1 (a fresh single-use seat launches)
 #   4. sticky: a re-review of the first author goes to the same busy seat,
 #      named a delta review with the earlier round
-#   5. the vendor rule: a seat whose id letter is the author's is never taken
+#   5. the vendor rule: a seat whose id letter is the author's is never taken;
+#      a free seat of another box takes the review with the brief inline
+#      (SPL-8367; before, it was never handed this box's brief)
 #   6. done / release move the rows; a released author is not sticky
 #   7. high-risk: two seats get the two briefs (the -p2 copy), both carry
 #      `Pair:` with the sha; one seat: the pair's second is queued; a
@@ -144,7 +146,8 @@ REVIEW_STANDING_TSV="$T/none.tsv" take claude c003-cl-reviewer "$f4"; rc=$?
 (( rc == 1 )) && [[ ! -s "$SEND_LOG" ]] && pass "5 a claude author never gets a free claude standing seat" || fail "5 vendor: rc=$rc"
 f5="$(brief c003-far-reviewer a-303 a-301-lo)"; : >"$SEND_LOG"
 REVIEW_STANDING_CONF="$T/far.conf" REVIEW_STANDING_TSV="$T/none.tsv" take claude c003-far-reviewer "$f5" <<<"" ; rc=$?
-(( rc == 1 )) && [[ ! -s "$SEND_LOG" ]] && pass "5 a free seat on another box is never handed this box's brief" || fail "5 far box: rc=$rc"
+(( rc == 0 )) && grep -q '^SEND --from c-002 --to c-907@boxb --kind task --task review-c003-far-reviewer' "$SEND_LOG" && grep -q '^----- brief bytes=' "$SEND_LOG" &&
+  pass "5 a free seat on another box takes it, the brief inline (SPL-8367)" || fail "5 far box: rc=$rc $(cat "$SEND_LOG")"
 DRY_RUN=0 REVIEW_STANDING_CMD="done" REVIEW_STANDING_SEAT=c-900@boxa REVIEW_STANDING_SLUG=c003-lo-reviewer do_spl_review_standing 2>/dev/null
 DRY_RUN=0 REVIEW_STANDING_CMD="done" REVIEW_STANDING_SEAT=c-900@boxa REVIEW_STANDING_SLUG=c003-lo-r2-reviewer do_spl_review_standing 2>/dev/null
 st1="$(cut -f7 "$D/review-standing.tsv" | sort -u | paste -sd,)"

@@ -52,10 +52,21 @@ Their state (the last run, `fetched.sha`) is in `<var app dir>/auth-replica`
 (`spl_run_paths`), the same for the cron and a run by hand; no such dir
 known is FATAL, exit 1, never `/tmp` (SPL-8078).
 
-The desk key that opens a copy, `<spool root>/.hub/desk-x25519.key`, must be
-mode 0600: a key its group can read is refused. `do_provision_spool_root`
-and `do_repair_spool_root` open every other file of the spool root to the
-group and set this one to 0600 with no ACL (SPL-8078).
+The desk key that opens a copy, `<desk dir>/spool/.hub/desk-x25519.key`, must
+be mode 0600: a key its group can read is refused (`keydesk/seal.go:99-100`,
+`action/auth_replica.go:304-305`). Both actions run the spool with
+`SPOOL_ROOT=<desk dir>/spool` (`spl-auth-replica.func.sh:20-22`; desk dir =
+`<state root>/desk/<workspace>/<desk id>`, `spl-cloud-cnf.func.sh:183`), so the
+key is in the desk user's state root, not in the box spool root (cnf
+`env.box.spool_root`). `do_provision_spool_root` and `do_repair_spool_root`
+walk only the box spool root (`provision-spool-root.func.sh:52`, `:83`): they
+set a `desk-x25519.key` found there to 0600 with no ACL (SPL-8078), and never
+reach the replicator's key. Nothing re-seats it either: the spool makes the
+key only when it is missing (`keydesk/seal.go:111`, O_EXCL) and refuses one of
+the wrong mode. The fix is by hand, as the desk user that owns the file:
+`setfacl -b <key> && chmod 600 <key>` (the two steps of
+`provision-spool-root.func.sh:83`). Deleting the key instead makes a new one
+at the next enroll: a rotated key, row 13c.
 
 The replica's copy keeps every guard of the ssh copy: newer only (the token
 expiry), each file through a temp file and a rename as the agent user, mode
@@ -402,7 +413,7 @@ of 4.1.
 | 11b | a corrupt copy in transit | the hub takes only armored age (`hub/auth_replica.go:255`); the box writes the opened files temp + rename (`action/auth_replica.go:354`); the publisher checks the sha it read (`spl-auth-replica-publish.func.sh:106-107`). A stored copy that does not open fails every fetch (`action/auth_replica.go:283`), and the publisher re-seals only when its login or the recipients change (`spl-auth-replica-publish.func.sh:77`): up to one 8 h renewal cycle | the replica reports it, and the publisher re-seals at its next tick | **yes** | ER-7 |
 | 12 | a revoked login (signed out, or revoked by the vendor) | the probe reads `expired` (`agent-login-cred.sh:89`); the publisher never sends it (`spl-auth-replica-publish.func.sh:96`); login-check alerts the dispatch holder (`spl-agent-login-check.func.sh:523`). Every box on that token is dead | a sign-in on any box spreads (no live login anywhere: the one allowed human step) | **yes** (the spread) | SPL-8158 |
 | 13 | desk key missing | `enroll` makes one, mode 0600 (`action/auth_replica.go:84-104`), and registers it; the publisher seals to it at its next recheck, 10 min (2.1); `stale_key` until then (`spl-auth-replicator.func.sh:121-123`) | as today | no | - |
-| 13b | desk key of the wrong mode | the key is refused (`keydesk/seal.go:99-100`, `action/auth_replica.go:304-305`): the enroll warns, every fetch fails, retried as row 8 says (after `every_min`, or at every tick inside the lead), no alert; the fix is `do_repair_spool_root` (its `_spool_root_perm_cmds`, `repair-spool-root.func.sh:47`, sets the key back to 0600: `provision-spool-root.func.sh:83`) | as row 8: the dispatch holder told, the repair action named | **yes** | ER-4 |
+| 13b | desk key of the wrong mode | the key is refused (`keydesk/seal.go:99-100`, `action/auth_replica.go:304-305`): the enroll warns, every fetch fails, retried as row 8 says (after `every_min`, or at every tick inside the lead), no alert; `do_repair_spool_root` does not fix it: its `_spool_root_perm_cmds` (`repair-spool-root.func.sh:47`, `provision-spool-root.func.sh:83`) walk only cnf `env.box.spool_root` (`provision-spool-root.func.sh:52`), and the key is in the desk's spool (`spl-auth-replica.func.sh:20-22`). The fix today is by hand, as the desk user: `setfacl -b` and `chmod 600` on `<desk dir>/spool/.hub/desk-x25519.key` (section 2) | as row 8: the dispatch holder told, the fix named | **yes** | ER-4 |
 | 13c | desk key rotated, or the box re-pinned | `enroll` registers the new key; `repinned` until the session is signed by the current pin (2.1); `stale_key` until the publisher re-seals | as today | no | - |
 | 14 | a box untrusted, revoked or new | the hub refuses `untrusted` / `revoked`: one line, exit 0 (`spl-auth-replicator.func.sh:125-128`, `spl-auth-replica-publish.func.sh:65`). Trust is the owner's or an admin's step (section 3) | as today: trusting a box is a security decision, not a sign-in | no (by design) | - |
 | 15 | cron not running, or the box rebooted | the crontab and the state dir (`<var app dir>/auth-replica`) survive a reboot (SPL-8078); `box-sessions-boot` brings the seats back (`box-crons.manifest:45`). A missing cron row is the snitch's (`box-crons.manifest:114`); a row present that does not run (crond stopped): unchecked | a trusted box with no fetch for 2 x `every_min` is reported (the hub already audits every fetch, 2.3) | **yes** | ER-4 |

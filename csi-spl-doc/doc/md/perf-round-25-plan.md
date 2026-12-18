@@ -27,7 +27,7 @@ T003)". This round is that discussion (b8f68767). Rounds need no owner go (msg
 3d22fcea; rulebook 1.4, 4.2). No mistral row, panel or review seat (developer
 guide 5.1; rulebook 2.7.2).
 
-**Status: v1.0, the panel's W1-W3 folded; for its signature.** Planner and editor: c-999 (claude).
+**Status: closed 2026-12-18**, 1 of 2 rows landed: p25-01 `b2b151433`; p25-02 not landed, superseded by SPL-7606 (`ae098278a` took `operator-console.mjs` off the first screen); retro [perf-round-25-retro.md](perf-round-25-retro.md). Planner and editor: c-999 (claude); closed by c-336 (claude).
 Kind `specs_and_docs` has agy as its main vendor; agy is out of quota, so this
 seat is the claude backup, as p21's to p24's were.
 

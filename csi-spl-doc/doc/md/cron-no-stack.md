@@ -130,6 +130,15 @@ wrapper, which never sheds it):
    `all.env.yaml`, cached until a cnf file changes). A box id is estate
    data, so a box that may not be named in this public repo sets its band in
    its `box.env`. A box with none is unguarded.
+   The release gap (`hysteresis_pct`, 4) and the UNDO count
+   (`undo_after_samples`, 4) are the box's own by the same chain (SPL-8465),
+   the first set: `CPU_GUARD_HYSTERESIS_PCT` / `CPU_GUARD_UNDO_AFTER` (env),
+   the `box.env` `SPOOL_BOX_CPU_HYSTERESIS_PCT` / `SPOOL_BOX_CPU_UNDO_AFTER`,
+   the cnf `hysteresis_pct_by_box.<box>` / `undo_after_samples_by_box.<box>`,
+   the cnf `hysteresis_pct` / `undo_after_samples` (the fleet's), then 10 / 3.
+   Why: one box at high 62 flapped SHED/UNDO about every 10 minutes on the
+   fleet's 52 % release for 3 ticks; it sets its own gap and count in its
+   `box.env`, the other boxes keep 10 / 3 (`cpu-guard.tst.sh` case 16).
 3. Over the high mark: SHED. It writes the switch
    `$SPOOL_ROOT/.cpu-guard/shed` (`CRON_NO_STACK_SHED_FILE`), one job per
    line from cnf `env.box.cpu_guard.shed_jobs`; cordons the box
@@ -151,8 +160,8 @@ wrapper, which never sheds it):
    Why: on 2026-12-15 one box flipped SHED/UNDO 11 times in 97 minutes on
    one-minute samples, three UNDOs lasting 1-2 minutes, each lifting the
    cordon long enough for the spawn queue to place a lane. A band that is
-   gone (unguarded) still UNDOes at once. `CPU_GUARD_UNDO_AFTER` overrides
-   the cnf (a test); a value under 1 exits 2.
+   gone (unguarded) still UNDOes at once. Both values are per box (2); a
+   count under 1, or a gap that is not 0..999, exits 2.
 
 `DRY_RUN=1 bash cpu-guard-cron.sh` says what it would do and writes nothing.
 Its log: `<state dir>/cpu-guard/cron.log`, one `OK`, `SHED` or `UNDO` line a

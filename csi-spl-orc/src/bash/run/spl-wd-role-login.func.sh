@@ -10,7 +10,8 @@
 # @description end (spl_wd_episodes_end: the seat off the login screen)
 # @description removes it. Past WD_ROLE_LOGIN_MIN minutes it sends ONE note per
 # @description episode to the dispatch lease holder (spl_wd_dispatcher; the
-# @description orchestrator when there is none or the holder is this seat),
+# @description orchestrator when there is none or the holder is this seat on
+# @description this box; the same id on another box is the holder),
 # @description naming seat, box, minutes and the pane line. A held-out seat is
 # @description still reported: the note touches no pane.
 # @param WD_ROLE_LOGIN_MIN (optional) - minutes before the alert; default cnf env.box.login_check.role_seat_alert_min, else 5
@@ -28,7 +29,8 @@ spl_wd_s2_role_login() {
   [[ "$since" =~ ^[0-9]+$ ]] && (( since <= now )) || { echo "$now" > "$f"; since="$now"; }
   (( now - since > min * 60 )) || { echo "login $(( (now - since) / 60 )) min, alert past $min"; return 0; }
   to="$(spl_wd_dispatcher)"
-  [[ "${to%@*}" == "${id%@*}" ]] && to=orchestrator
+  # the stuck seat holds the lease only on THIS box; the same id on another box is another seat
+  [[ "$to" == "${id%@*}" || "$to" == "${id%@*}@$ROTATE_BOX" || "$to" == "${id%@*}@${SPOOL_BOX_TAG:-}" ]] && to=orchestrator
   WD_GATE_NO_HELDOUT=1 spl_wd_once "$id" S2 rolealert "$now" "$ctx" spl_wd_send "$to" note "$id" \
     "WATCHDOG (093 S2 kind=login, role seat): $id on box $ROTATE_BOX has shown a login screen for $(( (now - since) / 60 )) min $(( (now - since) % 60 )) s (since $(date -u -d "@$since" +%FT%TZ)), over the $min min mark. Pane ${pane:-none}: ${ev#kind=login }. A login does not heal by waiting: a human runs /login in that pane, or the seat moves to another login. One alert per episode."
 }

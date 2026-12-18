@@ -13,7 +13,8 @@
 #   2. a lane on the same screen as long: no alert, its login-check note stays
 #   3. recovery ends the episode (clock removed); a new episode alerts again
 #      only past the mark
-#   4. the holder is the stuck seat itself -> the orchestrator gets it
+#   4. the holder is the stuck seat itself -> the orchestrator gets it; the
+#      same id on another box is the holder and gets it (R7 2386e90b W1)
 #   5. a held-out role seat is still reported (the note touches no pane)
 #   6. the mark: WD_ROLE_LOGIN_MIN=2 alerts at 3 min; the cnf reader reads the
 #      repo cnf (5) and SPL_CNF, and falls back to 5
@@ -121,6 +122,10 @@ reset_box c-002 c-002@box1; upto 30; upto 360
 if [[ "$(n_sent "$ALERT")" == 1 ]] && grep "$ALERT" "$T/sent" | grep -F -- "--to orchestrator" >/dev/null; then
   pass "4. the holder is the stuck seat: the alert goes to the orchestrator"
 else fail "4. self-holder: $(cat "$T/sent" 2>/dev/null)"; fi
+reset_box c-003 c-003@box2; upto 30; upto 360
+if [[ "$(n_sent "$ALERT")" == 1 && "$(n_sent "--to c-003@box2 --kind note --task wd-c-003")" == 1 ]]; then
+  pass "4. the same id holds the lease on another box: the alert goes to that holder"
+else fail "4. cross-box holder: $(cat "$T/sent" 2>/dev/null)"; fi
 
 # 5. held out: still reported
 reset_box c-002; mkdir -p "$S/c-002/lifetime"; echo "test hold" > "$S/c-002/lifetime/heldout"; upto 30; upto 390

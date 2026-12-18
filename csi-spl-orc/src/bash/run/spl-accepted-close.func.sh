@@ -63,6 +63,11 @@
 # @description are group-writable; the checks catch corruption, stale rows
 # @description and an invented review, not a same-user forger (spec 157
 # @description Rule 2 check 2): the audit note keeps that with the holder.
+# @description Start watermark (SPL-8423): a run over all lanes judges only
+# @description PASS rows at or after $LEASE_DIR/accepted-close/since; the first
+# @description live run on a box writes it (now), so a first install skips
+# @description every older review silently (no refusal, no note). A one-lane
+# @description run (ACCEPT_AUTHOR) is not cut.
 # @description The cron line: do_spl_accepted_close_install_cron.
 # @param ACCEPT_AUTHOR (optional) - judge only this lane (bare id); the exit code is its verdict
 # @param ACCEPT_TASK (optional) - with ACCEPT_AUTHOR: only this task
@@ -94,6 +99,7 @@ do_spl_accepted_close() {
     flock -n 7 || { do_log "INFO another accepted-close run holds $LEASE_DIR/accepted-close.lock - skipped"; return 0; }
   fi
   rows="$(_spl_accepted_close_rows "$log" "$one" "${ACCEPT_TASK:-}")"
+  [[ -n "$one" ]] || rows="$(_spl_accepted_close_since "$dry" "$rows")" || return 1
   if [[ -n "$one" && -z "$rows" ]]; then
     echo "REFUSED: no verified PASS record in automation.log for $one${ACCEPT_TASK:+ on $ACCEPT_TASK} (rc 6)"; return 6
   fi
@@ -121,6 +127,22 @@ _spl_accepted_close_holder() {
   fi
   spl_lease_remote && { do_log "INFO the dispatch lease is held by $LH, on another machine: its machine accepts" >&2; return 1; }
   spl_lease_holder_id
+}
+
+# _spl_accepted_close_since <dry> <rows>: the rows whose PASS is at or after
+# the box's start watermark, $LEASE_DIR/accepted-close/since (SPL-8423). The
+# first run (no valid since file) records now (a dry run only assumes it), so
+# a first install judges no review older than itself: older rows are skipped
+# silently, no refusal and no note to the holder.
+_spl_accepted_close_since() {
+  local f="$LEASE_DIR/accepted-close/since" since
+  since="$(cat "$f" 2>/dev/null)"
+  if [[ ! "$since" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+    since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    if [[ "$1" == 0 ]]; then echo "$since" >"$f" || { do_log "FATAL cannot write $f" >&2; return 1; }; fi
+    do_log "OK first run: the start watermark is $since; only reviews from then on are judged$([[ "$1" == 1 ]] && echo ' (DRY_RUN: not written)')" >&2
+  fi
+  [[ -z "$2" ]] || awk -F'\t' -v c="$since" '$6 >= c' <<<"$2"
 }
 
 # _spl_accepted_close_rows <log> [author] [task]: one TSV row (msg task

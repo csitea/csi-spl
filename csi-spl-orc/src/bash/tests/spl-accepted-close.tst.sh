@@ -46,6 +46,12 @@
 #    13. a train lane under the top (its landed sha has no CI run of its
 #        own): CI is read on the train's pushed top through the recorded
 #        ranges -> rc 0; the top red -> rc 7; no next range -> DEFER rc 8
+#   Start watermark (SPL-8423):
+#    14. a run over all lanes on a box with no since file and only old
+#        reviews (one landed, one of a lane with no worktree) sends 0
+#        messages, logs no refusal and writes the watermark; a second run
+#        too; a review after the watermark is judged as before -> ACCEPTED,
+#        the old row of the lane with no worktree stays skipped
 #   ACCEPT_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -423,6 +429,28 @@ train13
 acc; rc=$?
 (( rc == 8 )) && [[ "$(accepted)" == 0 ]] && grep -q 'DEFER .*CI not finished.*none started' "$T/out" &&
   pass "13. no run on the lane's sha and no recorded range after it -> DEFER rc 8" || fail "13. no next: rc=$rc $(tail -3 "$T/out")"
+
+# --- 14. the start watermark: a first install judges no older review (SPL-8423) ----------------
+fresh
+lc 3 alpha "feat(orc, SPL-1): alpha"; review "$M1"; push || fail "14. push"
+nb "$M3" "$T/journal.jsonl" "$(git -C "$L" rev-parse HEAD)" 2026-01-01T00:00:01Z c-903 g-903 dispatch-retired
+sed -i "s/^PASS [^ ]* $M1 /PASS 2026-01-01T00:00:00Z $M1 /" "$LOG"
+acc ACCEPT_AUTHOR=; rc=$?
+since="$(cat "$SP/dispatch/accepted-close/since" 2>/dev/null)"
+if (( rc == 0 )) && [[ ! -s "$T/sends.log" && "$since" =~ ^20[0-9-]+T[0-9:]+Z$ ]] && ! grep -q ' accepted-close ' "$LOG" && grep -q '0 reviewed lane(s) judged' "$T/out"; then
+  pass "14. first run, 2 old reviews (one landed, one with no worktree): 0 sends, no refusal logged, watermark $since written"
+else fail "14. first run: rc=$rc since=$since sends=$(cat "$T/sends.log") log=$(grep accepted-close "$LOG") out=$(tail -4 "$T/out")"; fi
+acc ACCEPT_AUTHOR=; rc=$?
+(( rc == 0 )) && [[ ! -s "$T/sends.log" && "$(cat "$SP/dispatch/accepted-close/since")" == "$since" ]] &&
+  pass "14. the next run keeps the watermark and still skips the old reviews silently" || fail "14. second run: rc=$rc sends=$(cat "$T/sends.log")"
+# a new lane history on the same box (the watermark kept), the old c-903 row still in the log
+fresh; mkdir -p "$SP/dispatch/accepted-close"; echo "$since" >"$SP/dispatch/accepted-close/since"
+nb "$M3" "$T/journal.jsonl" "$(git -C "$L" rev-parse HEAD)" 2026-01-01T00:00:01Z c-903 g-903 dispatch-retired
+lc 9 beta "feat(orc, SPL-1): beta"; review "$M2"; push || fail "14. push 2"
+acc ACCEPT_AUTHOR=; rc=$?
+(( rc == 0 )) && [[ "$(accepted)" == 2 ]] && grep -qF -- "--body ACCEPTED (auto, spec 157 rule 2, automation.log $M2)" "$T/sends.log" && ! grep -q "c-903" "$T/sends.log" &&
+  pass "14. a review after the watermark is judged as before -> ACCEPTED; the old one stays skipped" ||
+  fail "14. after watermark: rc=$rc sends=$(cat "$T/sends.log") out=$(tail -4 "$T/out")"
 
 echo "spl-accepted-close: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

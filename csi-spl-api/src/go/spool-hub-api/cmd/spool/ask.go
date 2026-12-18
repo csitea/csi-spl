@@ -63,7 +63,7 @@ func cmdAsk(cfg *config.Config, args []string) int {
 	set := fs.Bool("set", false, "pool: write the fields given below (with --by)")
 	holds := fs.String("holds", "", `holds: the placer's whole map as a JSON object {"<ask_id>": "<reason>"}; {} clears every hold`)
 	poolFields := askPoolFlags(fs)
-	before, after, ownerMsg := askPositionFlags(fs)
+	above, below, ownerMsg := askPositionFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -86,7 +86,7 @@ func cmdAsk(cfg *config.Config, args []string) int {
 		Gen: *gen, Refuse: *refuse, Free: *free, Seat: *seat, Vendor: *vendor, Harness: *harness, Caps: splitList(*caps),
 		IssueKey: *issue, DedupeKey: *dedupe, VendorAllow: *vendorAllow, Needs: *needs, LeaseS: *lease, NeedsOwner: *needsOwner,
 		PoolSet: *set, Pool: poolFields(), WorkKind: *workKind, CategoryPath: *category, Holds: holdMap,
-		Before: *before, After: *after, OwnerMsg: *ownerMsg})
+		Above: *above, Below: *below, OwnerMsg: *ownerMsg})
 	if err != nil {
 		return fail(err)
 	}
@@ -112,11 +112,11 @@ func askHoldsFlag(op, raw string) (map[string]string, error) {
 
 // askPositionFlags declares the position flags (spec 153 3.22.7): the
 // dispatch holder moves a queued row on the owner's word.
-func askPositionFlags(fs *flag.FlagSet) (before, after, ownerMsg *string) {
-	before = fs.String("before", "", "position: put --id right before this queued ask (or --after)")
-	after = fs.String("after", "", "position: put --id right after this queued ask (or --before)")
-	ownerMsg = fs.String("owner-msg", "", "position: the owner message id that asked for the move (a lowercase UUID; recorded in rank_by)")
-	return before, after, ownerMsg
+func askPositionFlags(fs *flag.FlagSet) (above, below, ownerMsg *string) {
+	above = fs.String("above", "", "position: move --id directly above this queued ask, taking its priority (or --below)")
+	below = fs.String("below", "", "position: move --id directly below this queued ask (or --above)")
+	ownerMsg = fs.String("owner-msg", "", "position: the owner message id that asked for the move (a UUID; recorded in rank_by)")
+	return above, below, ownerMsg
 }
 
 // askPoolFlags declares the pool --set fields on fs; the func it returns,

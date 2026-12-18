@@ -182,18 +182,18 @@ Record, escalate, or resolve asks to the orchestrator, and manage on-demand pool
 | `--vendor-out <v>` | none | Paused vendor |
 | `--out-until <ts>` | none | Pause expiration RFC 3339 timestamp |
 | `--kinds <kinds>` | none | Comma-separated enabled job kinds |
-| `--before <ask_id>` | none | `position`: move `--id` right before this queued ask (exactly one of `--before` and `--after`) |
-| `--after <ask_id>` | none | `position`: move `--id` right after this queued ask |
+| `--above <ask_id>` | none | `position`: move `--id` directly above this queued ask (exactly one of `--above` and `--below`) |
+| `--below <ask_id>` | none | `position`: move `--id` directly below this queued ask |
 | `--owner-msg <uuid>` | none | `position`: the owner message id that asked for the move (required, recorded in `rank_by`) |
 
 ```bash
 spool ask list --fleet default --role orch
 ```
 
-`spool ask position` is the dispatch holder's move of a queued row when the owner asks in words (spec 153 section 3.22.7): the row takes the priority of the row it now sits directly above, and the hub's answer is that row with its new `position` and `priority`. The client refuses a missing or non-UUID `--owner-msg`, and both or neither of `--before` and `--after`, before it dials; the hub answers `409 stale_position` when the neighbour is no longer queued.
+`spool ask position` is the dispatch holder's move of a queued row when the owner asks in words (spec 153 section 3.22.7). Name one anchor, a queued ask of the same role: `--above X` puts the row directly above X, `--below X` directly below it. The hub's `ask_op position` takes both neighbours of the slot (`before` = the ask directly above, `after` = the ask directly below, null at the top or the bottom), so the client reads the open asks first and fills in X's neighbour on the other side. The row takes the priority of the row it now sits directly above (of the row above it when it lands last). The hub answers the moved row with its new `position`, `priority` and `rank_by` (`<by> msg <owner msg>`). The client refuses a missing or non-UUID `--owner-msg`, both or neither of `--above` and `--below`, and an anchor that is not queued in the moved row's role. The hub answers `409 stale_position` when the queue changed between the read and the move: run it again.
 
 ```bash
-spool ask position --fleet default --id <ask_id> --by c-003@<box> --owner-msg <owner msg uuid> --before <ask_id>
+spool ask position --fleet default --id <ask_id> --by c-003@<box> --owner-msg <owner msg uuid> --above <ask_id>
 ```
 
 <a id="ws-doc-813c0ce8-2775-4535-97bc-ba3715c7f4eb"></a>

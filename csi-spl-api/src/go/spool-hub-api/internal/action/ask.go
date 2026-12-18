@@ -24,8 +24,9 @@ import (
 //	category                      a spawn request's WorkKind and CategoryPath, By acting (spec 143 4.4, rdb 0204)
 //	holds                         the placer's whole map of passed-over asks to reasons, By the placer,
 //	                              Role default orch (spec 153 3.22.8): the hub writes only what changed
-//	position                      move queued AskID right Before or After another queued ask, By the
-//	                              dispatch holder, OwnerMsg the owner's message that asked for it (spec 153 3.22.7)
+//	position                      move queued AskID directly Above or Below another queued ask of its role,
+//	                              By the dispatch holder, OwnerMsg the owner's message that asked for it
+//	                              (spec 153 3.22.7); the client reads the queue for the slot's other neighbour
 //
 // The OD pool's jobs, role od (spec 134 3.4, rdb 0183):
 //
@@ -78,9 +79,10 @@ type AskArgs struct {
 	SourceMsgIDs []string
 	// holds (spec 153 3.22.8): ask id -> the reason the placer passed it over; empty = every row waits for room
 	Holds map[string]string
-	// position (spec 153 3.22.7): the neighbour ask ids, exactly one set, and the owner's message uuid
-	Before   string
-	After    string
+	// position (spec 153 3.22.7): the queued ask the moved one lands directly
+	// above, or directly below (exactly one), and the owner's message uuid
+	Above    string
+	Below    string
 	OwnerMsg string
 	Hub      *hubclient.Client // nil = hubclient.New(cfg)
 }
@@ -98,6 +100,7 @@ func Ask(ctx context.Context, cfg *config.Config, in AskArgs) (json.RawMessage, 
 	if in.Op == "" {
 		in.Op = "list"
 	}
+	in = askPositionLower(in)
 	body, err := askBody(in)
 	if err != nil {
 		return nil, err
@@ -106,8 +109,11 @@ func Ask(ctx context.Context, cfg *config.Config, in AskArgs) (json.RawMessage, 
 	if hc == nil {
 		hc = hubclient.New(cfg)
 	}
-	if in.Op == "list" {
+	switch in.Op {
+	case "list":
 		return askListAll(ctx, hc, in.Fleet, body)
+	case "position":
+		return askPosition(ctx, hc, in)
 	}
 	return hc.Ask(ctx, in.Op, in.Fleet, body)
 }
@@ -117,8 +123,8 @@ func askBody(in AskArgs) (json.RawMessage, error) {
 	if len(in.SourceMsgIDs) > 0 && in.Op != "put" {
 		return nil, fmt.Errorf("ask: --source-msg goes with put only")
 	}
-	if in.Op != "position" && in.Before+in.After+in.OwnerMsg != "" {
-		return nil, fmt.Errorf("ask: --before, --after and --owner-msg go with position only")
+	if in.Op != "position" && in.Above+in.Below+in.OwnerMsg != "" {
+		return nil, fmt.Errorf("ask: --above, --below and --owner-msg go with position only")
 	}
 	var v any
 	switch in.Op {
@@ -159,7 +165,10 @@ func askBody(in AskArgs) (json.RawMessage, error) {
 		}
 		v = map[string]any{"by": in.By, "role": in.Role, "holds": h}
 	case "position":
-		return askPositionBody(in)
+		if err := askPositionCheck(in); err != nil {
+			return nil, err
+		}
+		v = map[string]any{}
 	case "release":
 		if in.AskID == "" {
 			if !store.ValidAskAgent(in.By) || in.By == "" {
@@ -177,32 +186,6 @@ func askBody(in AskArgs) (json.RawMessage, error) {
 		v = m
 	}
 	return json.Marshal(v)
-}
-
-// askPositionBody checks a position (the dispatch holder's move on the
-// owner's word, spec 153 3.22.7) and builds the hub's askPositionReq
-// {ask_id, by, before, after, owner_msg}: the unset neighbour is null.
-func askPositionBody(in AskArgs) (json.RawMessage, error) {
-	switch {
-	case !store.ValidAskAgent(in.By) || in.By == "":
-		return nil, fmt.Errorf("ask: position needs --by, the dispatch holder <ID>@<box>")
-	case !store.AskIDRe.MatchString(in.AskID):
-		return nil, fmt.Errorf("ask: --id must be the ask's id (a lowercase UUID)")
-	case !store.AskIDRe.MatchString(in.OwnerMsg):
-		return nil, fmt.Errorf("ask: position needs --owner-msg, the owner message id that asked for the move (a lowercase UUID)")
-	case (in.Before == "") == (in.After == ""):
-		return nil, fmt.Errorf("ask: position needs exactly one of --before and --after")
-	}
-	m := map[string]any{"ask_id": in.AskID, "by": in.By, "before": nil, "after": nil, "owner_msg": in.OwnerMsg}
-	key, n := "before", in.Before
-	if n == "" {
-		key, n = "after", in.After
-	}
-	if !store.AskIDRe.MatchString(n) || n == in.AskID {
-		return nil, fmt.Errorf("ask: --%s must be another queued ask's id (a lowercase UUID)", key)
-	}
-	m[key] = n
-	return json.Marshal(m)
 }
 
 // askPutBody checks a put (role defaults to orch on this copy) and builds its ask object.

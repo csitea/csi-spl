@@ -79,7 +79,7 @@ the reference does it:
 | `scripts/agent-top.sh`, `lib/agent-state.inc.sh` | the fleet view (`agent-top.sh`), the tmux status line (`--status-line`: `agents N  >busy ?waiting !ended .idle`) and the window badges (`--badge-loop`); reads the spool |
 | `assets/tmux-agent-status.conf` | the status line, the badge loop and the window-access keys for a fleet; the installer fills in this checkout's path and prints its `source-file` line |
 | `harness-parity.tsv` | where every file of the frozen box engine's feature went (specs/048) |
-| `tests/run-all-tests.sh` | every test. Each one uses a throwaway root and a private tmux server |
+| `tests/run-all-tests.sh` | every test. Each one uses a throwaway root and a private tmux server that reaps itself: `t_sandbox` chains `t_cleanup` after any EXIT trap the test sets in that shell, before or after it (a `trap()` wrapper; a subshell's trap stays its own in `tests/lib.inc.sh`, SPL-8466), and bash runs that trap on exit, TERM, INT and HUP; a SIGKILLed test's server is reaped by its home pane (SPL-8400). Both stop the server and every pane process by pid (`lib/tmux-server-reap.inc.sh`), never by pattern. Proof: `tests/test-fixture-reap.sh` |
 
 ## 2. Configuration
 

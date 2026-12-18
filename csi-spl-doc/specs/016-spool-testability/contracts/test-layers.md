@@ -25,6 +25,8 @@
 
 Runs **A–F** (via hub-suite + wui-suite), **G** (`wui-e2e`: generate mock tenant, serve `.output/public`, then the scripts in row G), **I** (`iac-suite`), **J** (`orc-suite`, all files; checked out as `csi/csi-spl`), **K** (`cnf-suite`), **H** (`hub-live`, SPL-2167), **L** (`orc-features`) and **M**. In I and J a `SKIP:` line fails the job and gcloud/gsutil/bq are traps (any call fails the job).
 
+Row L's private tmux server never outlives its test (SPL-8466): `t_sandbox` (`spawn-agents/tests/lib.inc.sh`) chains `t_cleanup` after any EXIT trap the test sets in the shell that ran it (a subshell's trap stays its own), so a normal exit, TERM, INT or HUP stops the server and every process its panes started, by pid; a SIGKILLed test's server is ended by its own home pane (SPL-8400). `spawn-agents/tests/test-fixture-reap.sh` proves it.
+
 `20_hub-build-deploy.yml` `test` job = A–D again. `30_wui-build-deploy.yml` `test` job = E–F again. Browser e2e is the `10` `wui-e2e` job, not `30`.
 
 ## 3. Dual-driver rule (store)

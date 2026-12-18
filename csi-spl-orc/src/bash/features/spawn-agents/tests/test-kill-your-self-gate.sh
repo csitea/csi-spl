@@ -303,4 +303,68 @@ rev_lane a-904 2026-12-16T10:30:00Z "$SHA_LANDED"
 msg a-904 2026-12-16T10:00:00Z c-001@sat reject "REJECT: missing test"
 g="$(gate_rev a-904)"
 eq "SPL-8241: outbox PASS newer than earlier REJECT passes once sha landed" 0 "${g%%|*}"
+
+# SPL-8241 part B (bug 083f253b): an R7 seat whose brief says "ACCEPTED IN
+# ADVANCE (owner order, SPL-8240)" exits once its one verdict line is in its
+# outbox, PASS or FAIL, sent to another agent; no hand ACCEPTED (n=6 seats
+# waited for one on 2026-12-17). A coding lane with the same line does not.
+ADV='ACCEPTED IN ADVANCE (owner order, SPL-8240): this seat is used once. Once you have sent your one verdict line, you are done: run /exit-clean.'
+adv_lane() {  # ID HEADING [EXTRA_BRIEF_LINE]
+  mkdir -p "$SPOOL_ROOT/$1/lifetime" "$SPOOL_ROOT/$1/outbox"
+  printf '%s\n\nIssue: SPL-78\nIssue-Role: shared\nAuthor: c-975@box2 (claude)\nBranch: review/c-975-p3\n\n%s\n%s\n' "$2" "$ADV" "${3:-}" >"$SPOOL_ROOT/$1/lifetime/brief.md"
+  printf 'SPL-78\n' >"$SPOOL_ROOT/$1/lifetime/origin-issue"
+}
+verdict() {  # ID TS TO VERDICT SHA [ID_IN_LINE]
+  jq -n --arg ts "$2" --arg from "$1" --arg to "$3" --arg body "review: ${6:-$1}@box1 claude $4 $5 ran: bash t.sh | read: ok | log: $1@box1:~/s.jsonl" \
+    '{v: 1, msg_id: "a2222222-0000-4000-8000-000000000002", ts: $ts, from: $from, to: $to, kind: "result", task_id: "dispatch-r7b", body: $body, files: []}' \
+    >"$SPOOL_ROOT/$1/outbox/$2--verdict.json"
+}
+SHA40=0123456789abcdef0123456789abcdef01234567
+
+# (a) review seat + the line + its sent verdict: exits 0 (PASS and FAIL alike)
+adv_lane c-911 '# Lane brief: R7 REVIEW r3 (claude seat) of SPL-78'
+verdict c-911 2026-12-17T10:00:00Z c-003@sat PASS "$SHA40"
+g="$(gate c-911)"
+eq "B(a): ACCEPTED IN ADVANCE review seat with its PASS sent exits 0" 0 "${g%%|*}"
+has "B(a): the line names the advance rule and the verdict" "ACCEPTED IN ADVANCE review seat sent its PASS 0123456789ab" "$g"
+adv_lane c-912 '# Lane brief: R7 REVIEW r3 (claude seat) of SPL-78'
+verdict c-912 2026-12-17T10:00:00Z c-003@sat FAIL "$SHA40"
+g="$(gate c-912)"
+eq "B(a): a FAIL verdict sent also exits 0" 0 "${g%%|*}"
+has "B(a): the line names the FAIL" "sent its FAIL" "$g"
+
+# (b) the same seat with no verdict sent: refused
+adv_lane c-913 '# Lane brief: R7 REVIEW r3 (claude seat) of SPL-78'
+g="$(gate c-913)"
+eq "B(b): ACCEPTED IN ADVANCE seat with no verdict sent: refused" 3 "${g%%|*}"
+has "B(b): the refusal names the missing ACCEPTED" "refused: no ACCEPTED" "$g"
+adv_lane c-914 '# Lane brief: R7 REVIEW r3 (claude seat) of SPL-78'
+verdict c-914 2026-12-17T10:00:00Z c-914 PASS "$SHA40"
+eq "B(b): a verdict addressed to itself is not sent: refused" 3 "$(gate c-914 | cut -d'|' -f1)"
+adv_lane c-915 '# Lane brief: R7 REVIEW r3 (claude seat) of SPL-78'
+verdict c-915 2026-12-17T10:00:00Z c-003@sat PASS "$SHA40" c-999
+eq "B(b): a relayed verdict naming another reviewer id: refused" 3 "$(gate c-915 | cut -d'|' -f1)"
+adv_lane c-916 '# Lane brief: R7 REVIEW r3 (claude seat) of SPL-78'
+verdict c-916 2026-12-17T10:00:00Z c-003@sat PASS 0123456
+eq "B(b): a short sha is no verdict line: refused" 3 "$(gate c-916 | cut -d'|' -f1)"
+adv_lane c-917 '# Lane brief: R7 REVIEW r3 (claude seat) of SPL-78'
+verdict c-917 2026-12-17T10:00:00Z c-003@sat PASS "$SHA40"
+msg c-917 2026-12-17T10:30:00Z c-001@sat reject "REJECT: the verdict line has no log"
+eq "B(b): a holder REJECT newer than the verdict: refused" 3 "$(gate c-917 | cut -d'|' -f1)"
+
+# (c) a coding lane whose brief carries the line (quoted or at line start) but
+# no ACCEPTED: refused, whatever it sent
+mkdir -p "$SPOOL_ROOT/c-918/lifetime" "$SPOOL_ROOT/c-918/outbox"
+printf '# Lane brief: fix the exit gate\n\nIssue: SPL-78\n\n%s\nEvery R7 seat brief says "%s"\n' "$ADV" "$ADV" >"$SPOOL_ROOT/c-918/lifetime/brief.md"
+printf 'SPL-78\n' >"$SPOOL_ROOT/c-918/lifetime/origin-issue"
+verdict c-918 2026-12-17T10:00:00Z c-003@sat PASS "$SHA40"
+g="$(gate c-918)"
+eq "B(c): a coding lane with the line and a verdict-shaped result but no ACCEPTED: refused" 3 "${g%%|*}"
+has "B(c): the refusal names the missing ACCEPTED" "refused: no ACCEPTED" "$g"
+# a review seat whose brief only quotes the words mid-line has no advance line
+mkdir -p "$SPOOL_ROOT/c-919/lifetime" "$SPOOL_ROOT/c-919/outbox"
+printf '# Lane brief: R7 REVIEW of SPL-78\n\nIssue: SPL-78\nAuthor: c-975@box2\n\nThe seats say "%s"\n' "$ADV" >"$SPOOL_ROOT/c-919/lifetime/brief.md"
+printf 'SPL-78\n' >"$SPOOL_ROOT/c-919/lifetime/origin-issue"
+verdict c-919 2026-12-17T10:00:00Z c-003@sat PASS "$SHA40"
+eq "B(c): the words quoted mid-line are no advance line: refused" 3 "$(gate c-919 | cut -d'|' -f1)"
 t_done

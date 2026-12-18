@@ -56,6 +56,7 @@ git -C "$T" commit -q --allow-empty -m head
 # Source the action and stub the run.sh callables it uses.
 do_log() { :; }
 do_check_dist_hygiene() { return 0; }
+# shellcheck disable=SC2034  # read by the sourced do_check_pre_push
 APP_PATH="$T"
 # shellcheck source=../run/check-pre-push.func.sh
 . "$FUNC"

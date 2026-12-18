@@ -31,6 +31,11 @@ fi
 # No unverified curl-of-a-tarball: every tarball/binary download is followed by
 # a checksum. Guard against a future step that curls a release asset raw.
 naked=$(grep -nE 'curl .*releases/download/.*\.(tar\.gz|tgz)' "$WF" | wc -l)
+if [[ "$naked" -eq 0 ]]; then
+  pass "no step of the sec workflow curls a release tarball raw"
+else
+  fail "$naked line(s) of the sec workflow curl a release tarball raw"
+fi
 checks=$(grep -cE 'sha256sum -c' "$WF")
 if [[ "$checks" -ge 1 ]]; then
   pass "the sec workflow contains $checks sha256 verification(s) for its tool downloads"

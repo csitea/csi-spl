@@ -43,6 +43,7 @@ env:
 EOF
 do_log() { echo "$*"; }
 # offline stand-ins: the SA pin and a gcloud that serves guest-attribute host keys
+# shellcheck disable=SC2034  # read by the sourced do_satellite_pin_host_key
 do_gcp_pin_account() { GCP_ACCOUNT=sa@test-proj.iam.gserviceaccount.com; }
 mkdir -p "$T/bin"
 cat >"$T/bin/gcloud" <<'STUB'

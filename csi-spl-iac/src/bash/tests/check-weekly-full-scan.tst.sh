@@ -26,6 +26,7 @@ fail() { echo "FAIL: $1 -- ${2:-}"; fails=$((fails + 1)); }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 do_log() { echo "$*"; }
+# shellcheck disable=SC2034  # read by the sourced do_install_weekly_full_scan_cron and _wfs_root
 APP_PATH="$(cd "$TEST_DIR/../../.." && pwd)"
 # shellcheck source=../run/install-weekly-full-scan-cron.func.sh
 . "$RUN_DIR/install-weekly-full-scan-cron.func.sh"

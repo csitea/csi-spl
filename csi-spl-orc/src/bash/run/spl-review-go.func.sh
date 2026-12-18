@@ -1703,16 +1703,19 @@ _spl_review_go_seat_text() {
 # under csi-spl-doc/ but not its specs/ or src/, or the repo's or a module's
 # own README.md; never one with a tests, fixtures, skills, claude-md or rules
 # segment, nor any dot-dir segment (.github, .claude, .specify, .agent,
-# .gemini, .codex ...), nor a CLAUDE.md, CLAUDE.local.md, AGENTS.md, GEMINI.md,
-# QWEN.md or SKILL.md at any depth (a test fixture, a skill, a spec-kit prompt
-# or an agent instructions file drives code or agents, R7 c-835 W1, c-304 W1,
-# c-865 W1). A path git still quotes starts with `"`, so it is not.
+# .gemini, .codex ...), nor an agent instructions name at any depth, in any
+# case and with any dotted infix: agent, agents, claude, gemini, qwen or skill
+# (AGENTS.md, Agents.md, AGENT.md, Claude.md, CLAUDE.local.md,
+# AGENTS.override.md ...: grok and codex load those too; a test fixture, a
+# skill, a spec-kit prompt or an agent instructions file drives code or agents,
+# R7 c-835 W1, c-304 W1, c-865 W1, c-882 W1). A path git still quotes starts
+# with `"`, so it is not.
 _spl_review_go_seat_short_paths() {
   awk -F'\t' '{split($1, m, " "); sub(/^:/, "", m[1])}
     $2 !~ /\.md$/ || m[1] ~ /^1[26]0000$/ || m[2] ~ /^1[26]0000$/ ||
       !($2 ~ /^csi-spl-doc\// && $2 !~ /^csi-spl-doc\/(specs|src)\// || $2 ~ /^([^\/]+\/)?README\.md$/) ||
       $2 ~ /(^|\/)(tests?|fixtures?|skills|claude-md|rules|\.[^\/]+)\// ||
-      $2 ~ /(^|\/)(CLAUDE|CLAUDE\.local|AGENTS|GEMINI|QWEN|SKILL)\.md$/ {f = 1; exit}
+      tolower($2) ~ /(^|\/)(agents?|claude|gemini|qwen|skill)(\.[^\/]*)?\.md$/ {f = 1; exit}
     END {exit f}'
 }
 

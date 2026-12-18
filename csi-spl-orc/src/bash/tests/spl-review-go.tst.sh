@@ -2707,6 +2707,12 @@ DCL55=$(land55 "docs(orc, SPL-1): a CLAUDE.local.md" csi-spl-doc/CLAUDE.local.md
 DAW55=$(land55 "docs(orc, SPL-1): an .agent workflow" csi-spl-doc/.agent/workflows/x55.md="wf")
 DGC55=$(land55 "docs(orc, SPL-1): a .gemini command" csi-spl-doc/.gemini/commands/x55.md="cmd")
 DCX55=$(land55 "docs(orc, SPL-1): a nested .codex prompt" csi-spl-doc/doc/.codex/prompts/x55.md="cmd")
+# R7 c-882 W1: grok loads Agents.md, AGENT.md, Claude.md; codex AGENTS.override.md
+DAm55=$(land55 "docs(orc, SPL-1): a doc-tree Agents.md" csi-spl-doc/Agents.md="agents")
+DAs55=$(land55 "docs(orc, SPL-1): a doc-tree AGENT.md" csi-spl-doc/AGENT.md="agents")
+DCm55=$(land55 "docs(orc, SPL-1): a doc-tree Claude.md" csi-spl-doc/Claude.md="rules")
+DAo55=$(land55 "docs(orc, SPL-1): a doc-tree AGENTS.override.md" csi-spl-doc/AGENTS.override.md="agents")
+DAn55=$(land55 "docs(orc, SPL-1): a nested AGENT.md" csi-spl-doc/doc/md/AGENT.md="agents")
 "${G[@]}" -C "$T/repo2" fetch -q origin master && "${G[@]}" -C "$T/repo2" checkout -q --detach origin/master &&
   "${G[@]}" -C "$T/repo2" update-index --add --cacheinfo 160000,"$L55",csi-spl-doc/doc/md/g55.md &&
   "${G[@]}" -C "$T/repo2" commit -qm "docs(orc, SPL-1): a gitlink" && "${G[@]}" -C "$T/repo2" push -q origin HEAD:master
@@ -2722,7 +2728,8 @@ for kv in "a landed code revert:$C55" "docs plus code:$X55" "a non-ASCII spec pa
   "a .specify prompt:$SP55" "a .specify template:$ST55" "the .specify constitution:$SM55" "csi-spl-doc/CLAUDE.md:$DC55" \
   "a doc-tree AGENTS.md:$DA55" "a doc-tree GEMINI.md:$DG55" "a doc-tree SKILL.md:$DS55" "a .claude/ *.md:$DL5C" \
   "a doc-tree QWEN.md:$DQ55" "a CLAUDE.local.md:$DCL55" "an .agent/workflows *.md:$DAW55" "a .gemini/ *.md:$DGC55" \
-  "a nested .codex/ *.md:$DCX55" "a *.md gitlink:$GL55"; do
+  "a nested .codex/ *.md:$DCX55" "a *.md gitlink:$GL55" "a doc-tree Agents.md:$DAm55" "a doc-tree AGENT.md:$DAs55" \
+  "a doc-tree Claude.md:$DCm55" "a doc-tree AGENTS.override.md:$DAo55" "a nested AGENT.md:$DAn55"; do
   row55 $M55 "${kv#*:}"; run REVIEW_DEPTH_DOCS=short
   grep -qF -- "$(body55 $M55 "${kv#*:}" "Place a cross-vendor R7 seat")" "$T/s/sent.log" && ! grep -q SHORT "$T/s/sent.log" ||
     { ok55=0; fail "55. depth short, ${kv%%:*}: want the R7 seat, sent=$(cat "$T/s/sent.log")"; }
@@ -2731,7 +2738,7 @@ for kv in "an unreadable sha:0000000000000000000000000000000000000055" "no sha:"
   got=$(REVIEW_DEPTH_DOCS=short bash -c 'source "$1"; _spl_review_go_seat_text "$2" "$3" 2>/dev/null' _ "$FUNC" "$T/repo2" "${kv#*:}")
   [[ "$got" == "$([[ ${kv%%:*} == *GREEN* ]] && echo "$SHORT55" || echo "Place a cross-vendor R7 seat")" ]] || { ok55=0; fail "55. depth short, ${kv%%:*}: got '$got'"; }
 done
-(( ok55 )) && pass "55. RED CONTROL depth short: a landed code revert, docs plus code, a non-ASCII spec path, a *.md symlink, a test fixture, a skill, a claude-md part, a .github or AGENTS.md file, a deleted code file, a *.md under any dot-dir (.specify, .claude, .agent, .gemini, .codex), a *.md gitlink, a CLAUDE.md, CLAUDE.local.md, AGENTS.md, GEMINI.md, QWEN.md or SKILL.md under csi-spl-doc/, an unreadable or no sha -> the R7 seat, never SHORT; a README.md -> SHORT"
+(( ok55 )) && pass "55. RED CONTROL depth short: a landed code revert, docs plus code, a non-ASCII spec path, a *.md symlink, a test fixture, a skill, a claude-md part, a .github or AGENTS.md file, a deleted code file, a *.md under any dot-dir (.specify, .claude, .agent, .gemini, .codex), a *.md gitlink, a CLAUDE.md, CLAUDE.local.md, AGENTS.md, GEMINI.md, QWEN.md or SKILL.md under csi-spl-doc/, an Agents.md, AGENT.md, Claude.md or AGENTS.override.md in any case, an unreadable or no sha -> the R7 seat, never SHORT; a README.md -> SHORT"
 row55 $M55 "$L55"; run; rc=$?
 want="$(body55 $M55 "$L55" "Place a cross-vendor R7 seat")"
 (( rc == 0 )) && [[ $(holds) == 1 && "$(sed -n 's/^SEND .* --body /--body /p' "$T/s/sent.log")" == "$want" ]] &&

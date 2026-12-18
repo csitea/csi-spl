@@ -60,11 +60,16 @@ With `short`:
    the repo's or a module's own `README.md`; never a path with a `tests`,
    `fixtures`, `skills`, `claude-md` or `rules` segment, nor any dot-dir
    segment (`.github`, `.claude`, `.specify`, `.agent`, `.gemini`,
-   `.codex` and every other), nor a `CLAUDE.md`, `CLAUDE.local.md`,
-   `AGENTS.md`, `GEMINI.md`, `QWEN.md` or `SKILL.md` at any depth (a test
-   fixture, a skill, a CLAUDE.md part, a spec-kit prompt or template, or an
-   agent instructions file drives code or agents, R7 c-835 W1, c-304 W1,
-   c-865 W1). Then the LANDED note asks the holder for "a SHORT docs
+   `.codex` and every other), nor an agent instructions name at any
+   depth, in any case and with any dotted infix: `agent`, `agents`,
+   `claude`, `gemini`, `qwen` or `skill` (`CLAUDE.md`, `CLAUDE.local.md`,
+   `AGENTS.md`, `Agents.md`, `AGENT.md`, `Claude.md`, `AGENTS.override.md`,
+   `GEMINI.md`, `QWEN.md`, `SKILL.md`; grok loads `Agents.md`, `AGENT.md`
+   and `Claude.md` in every directory, codex `AGENTS.override.md`; a
+   lower-case page such as `doc/help/agents.md` then gets the R7 seat too,
+   the safe side) (a test fixture, a skill, a CLAUDE.md part, a spec-kit
+   prompt or template, or an agent instructions file drives code or agents,
+   R7 c-835 W1, c-304 W1, c-865 W1, c-882 W1). Then the LANDED note asks the holder for "a SHORT docs
    check seat": any vendor but the author's, it reads only the diff
    (`git show` of the landed commits), runs no test, target under 5
    minutes. It sends the same `review:` line; the line check passes a

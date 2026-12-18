@@ -189,4 +189,14 @@ check "9. ...and never named" bash -c "! grep -qF -e '000000000001' -e '$(sid12 
 check "9. s/ itself stays" test -d "$S/s"
 kill "$hold" 2>/dev/null; wait "$hold" 2>/dev/null
 
+# 9b. A root whose s is a symlink out of it is never followed: the lane's
+#     <id> under the link target survives --apply and is never named.
+g6=$(uuid); : >"$PJ/$(slug c-209)/$g6.jsonl"
+S9="$TR/claude-999999"; mkdir -p "$S9" "$T_TMP/outside/$(sid12 "$g6")"; echo x >"$T_TMP/outside/$(sid12 "$g6")/f"
+ln -s "$T_TMP/outside" "$S9/s"
+bash "$T_SCRIPTS/lane-scratch-reap.sh" --apply "$WT9" >"$T_TMP/o" 2>&1; eq "9b. --apply with a symlinked s exits 0" 0 "$?"
+check "9b. the <id> outside the root survives" test -f "$T_TMP/outside/$(sid12 "$g6")/f"
+check "9b. ...and is never named" bash -c "! grep -qF '$(sid12 "$g6")' '$T_TMP/o'"
+check "9b. ...the link itself stays" test -L "$S9/s"
+
 t_done

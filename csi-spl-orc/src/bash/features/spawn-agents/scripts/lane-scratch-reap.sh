@@ -98,9 +98,10 @@ for u in sys.argv[1:]:
     print(str(int.from_bytes(hashlib.sha256(u.encode()).digest()[:8], "big") % 10**12).zfill(12))' "$@"
 }
 # lane_s_dirs ROOT: ROOT/s/<id> of each session of the lane that has one.
+# A symlinked ROOT/s is never followed: its <id> would sit outside ROOT.
 lane_s_dirs() {
   local r="$1" p id u=()
-  in_root "$r" test -d "$r/s" || return 0
+  in_root "$r" test -d "$r/s" -a ! -L "$r/s" || return 0
   p="${LANE_SCRATCH_PROJECTS:-$(getent passwd "$(stat -c %U -- "$r")" | cut -d: -f6)/.claude/projects}"
   mapfile -t u < <(in_root "$r" find "$p" -mindepth 2 -maxdepth 2 \( -path "$p/$slug/*.jsonl" -o -path "$p/$slug-*/*.jsonl" \) \
     -printf '%f\n' 2>/dev/null | sed -nE 's/^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/\1/p' | sort -u)

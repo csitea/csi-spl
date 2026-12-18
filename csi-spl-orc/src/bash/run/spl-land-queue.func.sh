@@ -70,6 +70,10 @@ _spl_land_queue_libs() {
 
 # _spl_land_queue_put <dir> <remote> <check|enqueue> <dry> - the enqueue (or
 # the check alone): validates the inputs, runs (a)..(d), then claims a number.
+# A new entry writes the lane's phase wait-land on the fleet lane map
+# (spl_lane_phase_set, spec 206 F4 row R14b): the lane only waits for the
+# train, so the box pick does not count it. Its row on this box; a failed
+# write never fails the enqueue (LANE_PHASE_OFF=1 writes none).
 _spl_land_queue_put() {
   local dir="$1" remote="$2" go="${LAND_QUEUE_GO:-}" lane="${LAND_QUEUE_LANE:-${AGENT_ID:-}}" sha who why seq
   [[ "$go" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || { echo "FATAL LAND-QUEUE: LAND_QUEUE_GO must be the GO message id (a uuid), got '$go'"; return 1; }
@@ -86,6 +90,7 @@ _spl_land_queue_put() {
   (($4)) && { echo "DRY_RUN would enqueue ${sha:0:12} of $who (GO $go) on $remote; DRY_RUN=0 to enqueue"; return 0; }
   seq="$(_spl_land_queue_claim "$dir" "$remote" "$who" "$sha" "$go")" || return 1
   echo "OK enqueued ${sha:0:12} of $who as land queue entry $seq on $remote"
+  { declare -F spl_lane_phase_set >/dev/null || source "${BASH_SOURCE[0]%/*}/spl-lane-phase.func.sh"; } && spl_lane_phase_set "$lane" wait-land "$(spl_box_name)"
   _spl_land_queue_show "$dir"
 }
 

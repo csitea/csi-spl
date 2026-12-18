@@ -1044,7 +1044,12 @@ after a switch.
   - The swapped-in grok seat's 30-min refresh (FR-046) asks the same pick,
     so it is refreshed as grok while claude cannot act, and handed back to
     claude by the first refresh after claude can act. A claude seat that
-    is due is refreshed as itself.
+    is due is refreshed as itself. For this pick a `kind=login` verdict
+    holds `ROTATE_DISP_LOGIN_FRESH` too (`spl_rotate_claude_out` with
+    `ROTATE_CLAUDE_LOGIN_FRESH`), not the 6 h limit window: after the swap
+    nothing writes the out seat's verdict again, and a 6 h window handed the
+    grok seat back onto the dead login (R7 W1). Claude can act again only on
+    a newer clean claude verdict. A limit keeps the 6 h window: it heals.
   - Test: `dispatch-rotate.tst.sh` sections 19 and 29 (SPL-8390 cases).
 
 Open, not built here (each n=1..2): #5 and #7, claude judged able while its

@@ -329,7 +329,10 @@ spl_rotate_weekly_first() {
 #   kind claude, else a c- or CLE- id), the newest watchdog verdict
 #   (ctx*/<id>/out.s2, newest per seat) within ROTATE_CLAUDE_LIMIT_FRESH s
 #   (default 21600, lane-mix's limit window) that says S2 kind=limit,
-#   kind=auth or kind=login. An active verdict (within ROTATE_CLAUDE_ACTIVE_S,
+#   kind=auth or kind=login; a kind=login verdict within
+#   ROTATE_CLAUDE_LOGIN_FRESH s instead (default the limit window; the
+#   standby swap passes ROTATE_DISP_LOGIN_FRESH: a login does not heal by
+#   waiting, SPL-8390). An active verdict (within ROTATE_CLAUDE_ACTIVE_S,
 #   default 90 s, or on a live claude seat) is never masked by another seat's
 #   clean verdict; an older non-live one is cleared only by a newer clean
 #   verdict whose seat is not idle/unproven since the hit (heartbeat
@@ -360,10 +363,15 @@ spl_rotate_claude_out() {
     newest[$id]="$t" newf[$id]="$f"
   done < <(_spl_rotate_mtimes "${cand[@]}")
   now="$(date +%s)"
+  local fresh="${ROTATE_CLAUDE_LIMIT_FRESH:-21600}" lfresh
+  lfresh="${ROTATE_CLAUDE_LOGIN_FRESH:-$fresh}"
   for id in "${!newest[@]}"; do
     t="${newest[$id]}"
-    (( now - t <= ${ROTATE_CLAUDE_LIMIT_FRESH:-21600} )) || continue
+    (( now - t <= (lfresh > fresh ? lfresh : fresh) )) || continue
     hit="$(grep -m1 -E '^HIT S2 kind=(limit|auth|login)( |$)' "${newf[$id]}" 2>/dev/null || true)"
+    # a login verdict keeps its own window, any other one the limit window
+    if [[ "$hit" == "HIT S2 kind=login"* ]]; then (( now - t <= lfresh )) || continue
+    else (( now - t <= fresh )) || continue; fi
     if [[ -z "$hit" ]]; then
       clean_t[$id]="$t" clean_f[$id]="${newf[$id]}"
       continue

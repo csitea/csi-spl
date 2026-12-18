@@ -1500,6 +1500,24 @@ act DRY_RUN=0 "${V8390[@]}" >"$T/o" 2>&1; rc=$?
   grep -q -- "-master DONE OK standby master seat refreshed: g-002 pid 102 -> " "$D/rotate.log" &&
   pass "29. SPL-8390 a grok standby seat due while claude is on its login: refreshed as grok, no handback onto the login" ||
   fail "29. SPL-8390 refresh rc=$rc: $(cat "$T/o") $(cat "$T/spawn.log" 2>/dev/null)"
+# R7 W1: the login verdict is 7 h old (past the 6 h limit window), no clean
+# claude verdict since: a login does not heal by waiting -> still grok g-002
+sbg; mkdir -p "$D/wd/ctx.1/c-217"; echo "HIT S2 kind=login pane: Login expired · Please run /login" >"$D/wd/ctx.1/c-217/out.s2"
+touch -d "@$(( $(date +%s) - 25200 ))" "$D/wd/ctx.1/c-217/out.s2"
+echo 'pick=grok reason=grok is the main' >"$T/mix.out"
+act DRY_RUN=0 "${V8390[@]}" >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 ]] && grep -q "^spawn grok g-002 " "$T/spawn.log" && ! grep -q '^spawn claude ' "$T/spawn.log" && grep -qx 'LEASE_MASTER=g-002' "$D/lease.conf" &&
+  grep -q -- "-master DONE OK standby master seat refreshed: g-002 pid 102 -> " "$D/rotate.log" &&
+  pass "29. SPL-8390 R7 W1 the login verdict 7 h old, no clean claude verdict: g-002 refreshed as grok, not handed back onto the login" ||
+  fail "29. SPL-8390 R7 W1 7 h login rc=$rc: $(cat "$T/o") $(cat "$T/spawn.log" 2>/dev/null)"
+# control: a limit verdict 7 h old heals (the 6 h window holds for limits) -> handed back to claude c-002
+sbg; mkdir -p "$D/wd/ctx.1/c-217"; echo "HIT S2 kind=limit pane: You've hit your limit" >"$D/wd/ctx.1/c-217/out.s2"
+touch -d "@$(( $(date +%s) - 25200 ))" "$D/wd/ctx.1/c-217/out.s2"
+echo 'pick=grok reason=grok is the main' >"$T/mix.out"
+act DRY_RUN=0 "${V8390[@]}" >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 ]] && grep -q "^spawn claude c-002 " "$T/spawn.log" && ! grep -q '^spawn grok g-002 ' "$T/spawn.log" && grep -qx 'LEASE_MASTER=c-002' "$D/lease.conf" &&
+  pass "29. SPL-8390 R7 W1 control: a limit verdict 7 h old has healed -> g-002 handed back to claude c-002" ||
+  fail "29. SPL-8390 R7 W1 control 7 h limit rc=$rc: $(cat "$T/o") $(cat "$T/spawn.log" 2>/dev/null)"
 rm -rf "$S"/[acgmq]-00[23] "$D/briefs/brief-dispatcher-"[acgmq]-00*
 
 # --- 30. SPL-5333: the lease comes back after ROTATE_PROMOTE_WAIT = RELEASE OK, not FAIL ---------

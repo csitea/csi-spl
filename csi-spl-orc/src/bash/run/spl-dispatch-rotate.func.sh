@@ -75,7 +75,7 @@
 # @param   SPL-3395); a grok or agy with no CLI, auth or quota, or that the
 # @param   lease would not count, = claude, logged; empty (default) = claude
 # @param ROTATE_DISP_LOGIN_GRACE (optional) - s a seat sits on a login screen (S2 kind=login) before the standby swap counts it out, default WD_LOGIN_HEAL_GRACE (900); a watchdog ask for a human counts at once
-# @param ROTATE_DISP_LOGIN_FRESH (optional) - s an S2 kind=login verdict holds for the standby swap, default 604800 (a login does not heal by waiting)
+# @param ROTATE_DISP_LOGIN_FRESH (optional) - s an S2 kind=login verdict holds for the standby swap and for the standby refresh's handback to claude, default 604800 (a login does not heal by waiting)
 # @param ROTATE_* (optional) - every other knob and switch of spl_rotate_conf (env > rotate.conf > default)
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -406,7 +406,10 @@ spl_disp_standby_vendor() {
   spl_disp_vendor "$1"
   [[ "$ROTATE_KIND" == claude && -z "${ROTATE_ROLE_VENDOR:-}" && -z "${ROTATE_CLAUDE_CONFIG_DIR:-}" &&
     "${ROTATE_GROK_STANDBY:-1}" == 1 ]] || return 0
-  cwhy="$(spl_rotate_claude_out)"
+  # a login does not heal by waiting: its verdict holds ROTATE_DISP_LOGIN_FRESH,
+  # not the 6 h limit window, so a swapped-in grok seat is not handed back
+  # onto the dead login once the verdict passes 6 h (SPL-8390 R7 W1)
+  cwhy="$(ROTATE_CLAUDE_LOGIN_FRESH="${ROTATE_DISP_LOGIN_FRESH:-604800}" spl_rotate_claude_out)"
   [[ -n "$cwhy" ]] || return 0
   gwhy="$(spl_rotate_grok_why)"
   if [[ -n "$gwhy" ]]; then

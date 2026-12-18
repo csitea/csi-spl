@@ -483,6 +483,28 @@ out=$(SNIPPET='do_spl_tenant_host_reconcile' wait_rec DRY_RUN=0 HOST_WAIT_LIMIT=
   pass "5e. CONTROL: a HOST_WAIT_LIMIT that is not whole minutes is refused" || fail "5e. bad limit rc=$rc :: $out"
 rm -f "$T/tenant-host.lock"
 
+# --- 5e2. SPL-8460: a slug the public cnf names, not mapped: pending provision --
+# zq-named stands under a tenant key of all.env.yaml (public), is neither
+# mapped nor a 052 bucket, and has no placeholder: the reserve never makes one
+ALLF="$FAKE/csi-spl-cnf/csi-spl/all.env.yaml"; cp "$ALLF" "$T/all.5e2"
+printf '  docs:\n    repo_export_tenants: [zq-named]\n' >>"$ALLF"
+reset
+out=$(SNIPPET='do_spl_tenant_host_reconcile' wait_rec STUB_ROWS=$'row zq-named pending active on 1860' 2>&1); rc=$?
+[[ $rc == 0 && ! -s "$STUB_LOG" ]] && grep -q 'wait \[\] pending-provision \[zq-named\]' <<<"$out" && grep -q '^apply=0$' <<<"$out" &&
+  pass "5e2. DRY_RUN: a cnf-named, unmapped row is pending provision, outside apply" || fail "5e2. dry rc=$rc :: $out"
+reset
+out=$(SNIPPET='do_spl_tenant_host_reconcile' wait_rec DRY_RUN=0 REAL_MARK=1 STUB_ROWS=$'row zq-named failed active on 1860' 2>&1); rc=$?
+[[ $rc == 0 && ! -s "$STUB_LOG" ]] && grep -q 'tenant_hosts zq-named .* -> pending (pending provision: the public cnf names it' <<<"$out" &&
+  grep -q 'TENANT_ID=zq-named TENANT_VISIBLE=1 DRY_RUN=0' <<<"$out" && ! grep -q -- '-> failed' <<<"$out" && ! grep -q FATAL <<<"$out" &&
+  ! grep -q zq-named "$CNF" && grep -q '^OK .*pending-provision \[zq-named\]' <<<"$out" &&
+  pass "5e2. past HOST_WAIT_LIMIT (31 > 30 min) a cnf-named row stays pending with the provision command, the run is green, no make" ||
+  fail "5e2. limit rc=$rc make=[$(cat "$STUB_LOG")] :: $out"
+reset
+out=$(SNIPPET='do_spl_tenant_host_reconcile' wait_rec DRY_RUN=0 REAL_MARK=1 STUB_ROWS=$'row zq-named pending active on 1860\nrow zq-wait pending active on 1860' 2>&1); rc=$?
+[[ $rc != 0 ]] && grep -q 'tenant_hosts zq-wait pending -> failed (waited 31 min' <<<"$out" && grep -q 'tenant_hosts zq-named .* -> pending (pending provision' <<<"$out" &&
+  pass "5e2. CONTROL: an unnamed hidden row of the same run still fails past the limit" || fail "5e2. control rc=$rc :: $out"
+cp "$T/all.5e2" "$ALLF"; rm -f "$T/tenant-host.lock"
+
 # --- 5f. spec 158 H5: a reserved placeholder is held HOST_RESERVE_HOLD minutes --
 # zq-res has a line the master box's reserve wrote (`# reserved <ts>`), so the
 # other boxes' pull cron has it before the cnf names ws-hidden-02

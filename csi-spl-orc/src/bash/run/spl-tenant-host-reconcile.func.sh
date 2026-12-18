@@ -23,6 +23,12 @@
 # @description                      edit, no apply, the run stays green; stays
 # @description                      pending with detail saying what it waits
 # @description                      for; past HOST_WAIT_LIMIT -> failed (red)
+# @description   pending / failed, a slug the public cnf names under a tenant
+# @description                      key (spl_thr_cnf_names: public) that is not
+# @description                      mapped yet -> PENDING PROVISION (SPL-8460):
+# @description                      no edit, no apply, stays pending with the
+# @description                      provision command in detail, never failed
+# @description                      past HOST_WAIT_LIMIT, the run stays green
 # @description   pending / failed, a placeholder the master box reserved (H5,
 # @description                      do_spl_tenant_host_reserve) under
 # @description                      HOST_RESERVE_HOLD minutes ago -> WAIT, so
@@ -83,7 +89,8 @@ do_spl_tenant_host_reconcile() {
   mapfile -t row_ids < <(awk '$1 == "row" { print $2 }' <<<"$rows")
   spl_th_ci_mask "$cnf" "${row_ids[@]}" || return 1
   local -a add=() chk=() del=() held=()
-  local -a off=() wait=()
+  local -a off=() wait=() prov=()
+  local named=
   local -A wait_age=()
   local tag t st bill act age
   # only `row <tenant> <status> <billing> <on|off|gone> <age s>` lines: the proxy
@@ -100,11 +107,12 @@ do_spl_tenant_host_reconcile() {
     elif [[ "$act" == off ]]; then off+=("$t")
     elif [[ "$bill" == unpaid ]]; then held+=("$t")
     elif spl_th_is_apex "$cnf" "$t"; then chk+=("$t")
+    elif spl_th_pending_provision "$cnf" "$t"; then prov+=("$t")
     elif spl_th_waits "$cnf" "$t" >/dev/null; then wait+=("$t"); wait_age[$t]="$age"
     elif ! spl_th_cnf_has "$cnf" "$t" || spl_th_apply_unfinished "$t"; then add+=("$t")
     else chk+=("$t"); fi
   done <<<"$rows"
-  local open=$(( ${#add[@]} + ${#chk[@]} + ${#del[@]} + ${#wait[@]} )) apply=$(( ${#add[@]} + ${#del[@]} ))
+  local open=$(( ${#add[@]} + ${#chk[@]} + ${#del[@]} + ${#wait[@]} + ${#prov[@]} )) apply=$(( ${#add[@]} + ${#del[@]} ))
   [[ "${CHECK_ONLY:-0}" == 1 ]] && apply=0
   spl_th_output open "$open"; spl_th_output apply "$apply"
   (( ${#held[@]} )) && do_log "INFO left pending (billing unpaid): ${held[*]}"
@@ -113,7 +121,7 @@ do_spl_tenant_host_reconcile() {
     do_log "OK nothing to reconcile in $ENV"
     return 0
   fi
-  do_log "INFO $ENV reconcile: check [${chk[*]}] add [${add[*]}] remove [${del[*]}] wait [${wait[*]}]${CHECK_ONLY:+ CHECK_ONLY=$CHECK_ONLY}"
+  do_log "INFO $ENV reconcile: check [${chk[*]}] add [${add[*]}] remove [${del[*]}] wait [${wait[*]}] pending-provision [${prov[*]}]${CHECK_ONLY:+ CHECK_ONLY=$CHECK_ONLY}"
   if (( dry )); then
     (( apply )) && spl_th_issue_dry
     do_log "OK DRY_RUN nothing was touched. Re-run with DRY_RUN=0 to apply."
@@ -124,13 +132,43 @@ do_spl_tenant_host_reconcile() {
   local fails=0
   for t in "${chk[@]}"; do spl_th_finish "$t" || fails=$((fails + 1)); done
   [[ "${CHECK_ONLY:-0}" == 1 ]] || spl_th_wait_mark "$cnf" || return 1
+  [[ "${CHECK_ONLY:-0}" == 1 ]] || spl_th_prov_mark
   if (( apply )); then
     spl_th_reconcile_apply "$cnf" || return 1
   elif (( ${#add[@]} + ${#del[@]} )); then
     do_log "INFO CHECK_ONLY: add [${add[*]}] remove [${del[*]}] left for a full run"
   fi
   (( fails == 0 )) || { do_log "FATAL $fails tenant host(s) not ready in $ENV (tenant_hosts.status = failed, retried next run)"; return 1; }
-  do_log "OK $ENV tenant hosts reconciled: check [${chk[*]}] add [${add[*]}] remove [${del[*]}] wait [${wait[*]}]"
+  do_log "OK $ENV tenant hosts reconciled: check [${chk[*]}] add [${add[*]}] remove [${del[*]}] wait [${wait[*]}] pending-provision [${prov[*]}]"
+}
+
+# spl_th_pending_provision <cnf> <tenant> (SPL-8460) -> 0 when the row is a
+# slug the public cnf names under a tenant key (spl_thr_cnf_names, the list
+# the master box's reserve skips) that is neither mapped nor a 052 docs
+# bucket, and would otherwise be a new hidden one. Such a row has no
+# placeholder and gets none: it waited, then failed every scheduled run
+# past HOST_WAIT_LIMIT, though only a person can provision it (public,
+# TENANT_VISIBLE=1). The names are read once per run into the caller's
+# `named`; a cnf that does not read WARNs once and the row waits as before.
+spl_th_pending_provision() {
+  { spl_th_cnf_has "$1" "$2" || spl_th_docs_has "$1" "$2"; } && return 1
+  spl_th_new_hidden "$2" || return 1
+  if [[ -z "$named" ]]; then
+    if named="$(spl_thr_cnf_names "${1%/*}")"; then named=$'\n'"$named"$'\n'
+    else named=-; do_log "WARN the cnf names do not read (${1%/*}): a row the cnf names waits as a hidden one"; fi
+  fi
+  [[ "$named" == *$'\n'"$2"$'\n'* ]]
+}
+
+# spl_th_prov_mark: each of the caller's prov rows stays pending, with the
+# command that provisions it in detail; never failed, whatever its age
+spl_th_prov_mark() {
+  local t
+  (( ${#prov[@]} )) || return 0
+  do_log "INFO $ENV pending provision (named in the public cnf, not mapped, never failed by HOST_WAIT_LIMIT): ${prov[*]}"
+  for t in "${prov[@]}"; do
+    spl_th_mark_one "$t" pending "pending provision: the public cnf names it, it is not mapped; a person provisions it: cd csi-spl-orc && ENV=$ENV TENANT_ID=$t TENANT_VISIBLE=1 DRY_RUN=0 TH_ISSUE=<issue key> ./run -a do_spl_tenant_host_provision" || :
+  done
 }
 
 # spl_th_waits <cnf> <tenant> -> 0 and the reason on stdout when the row

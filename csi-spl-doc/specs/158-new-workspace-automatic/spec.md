@@ -380,12 +380,19 @@ only thing that applies.**
    one writer, so no copy loses a line. The overlay line carries the stamp
    (`  ws-hidden-NN: <slug>  # reserved <ts>`), so wf 40 reads the age from the
    secret's copy (v0.7).
-   Never reserved (SPL-8318): a slug that any `csi-spl-cnf/csi-spl/*.env.yaml`
-   already names (key, value or list item: it is public), and a slug that is a
+   Never reserved (SPL-8318): a slug that a `csi-spl-cnf/csi-spl/*.env.yaml`
+   already names under a tenant key (a key whose name ends in `tenant(s)`,
+   `workspace(s)` or `workspace_ids`; its value, list item, comma item or map
+   key: it is public; SPL-8460 narrowed it from every scalar of every key), and a slug that is a
    word in the tracked tree, refused with one WARN until a person provisions it with
    `TENANT_VISIBLE=1` or lists it under `forms_only:`, as the hygiene gate would
    fail on every such file ([private overlay](../../doc/md/private-overlay.md)
-   section 2).
+   section 2). Enforced by `spl_thr_cnf_names` and `spl_thr_env_read`
+   (`csi-spl-orc/src/bash/run/spl-tenant-host-reserve.func.sh`, SPL-8460): each
+   cnf-named row it skips is named in one INFO line, and an absent
+   `all.env.yaml` or an empty, non-map or unparsable cnf file is a FATAL line
+   with nothing reserved in that env and the run red, never a partial list.
+   Test: `csi-spl-orc/src/bash/tests/tenant-host-reserve.tst.sh` case 9.
 2. A pull cron on every other box (`do_spl_private_overlay_pull`, every 2
    minutes since v0.7; an equal copy is not rewritten), so no box FATALs on a
    placeholder (M27).
@@ -439,6 +446,15 @@ before anything is edited.
 - Past `HOST_WAIT_LIMIT` (default 30 minutes) it is marked `failed` with that
   reason, and the run reports it as it does a failed check. Red is then earned:
   the master box's cron is not working.
+- A slug the public cnf names under a tenant key (10.4 item 1) that is not
+  mapped is neither a `wait` nor an add (SPL-8460): the reserve never makes it
+  a placeholder, so before SPL-8460 it waited and then failed every scheduled
+  run from minute 30 on. It is now `pending-provision`: it stays `pending`
+  with the provision command in `detail` (`TENANT_VISIBLE=1`, a person runs it),
+  it is not in `apply`, `HOST_WAIT_LIMIT` never fails it, and the run stays
+  green. Enforced by `spl_th_pending_provision` and `spl_th_prov_mark`
+  (`csi-spl-orc/src/bash/run/spl-tenant-host-reconcile.func.sh`); test:
+  `csi-spl-orc/src/bash/tests/tenant-host.tst.sh` case 5e2.
 - A failed apply still marks every add of that run failed and retries: terraform
   applies them together, so one bad row can hold others for one run. The detail
   says so. Splitting the apply per tenant is not worth its cost.

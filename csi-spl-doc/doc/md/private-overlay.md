@@ -67,9 +67,13 @@ customer_channels:     # the channels the customer check reads
 
 - **Hide a slug:** add its `ws-hidden-NN` line, write the placeholder in
   place of the slug in the cnf, `ENV=<env> ./run -a do_tpl_gen` (csi-spl-iac).
-- **Never hidden by the reserve** (SPL-8318): a slug that any
-  `csi-spl-cnf/csi-spl/*.env.yaml` already names (a key, a value, a list item)
-  is public, so `do_spl_tenant_host_reserve` skips it.
+- **Never hidden by the reserve** (SPL-8318): a slug that a
+  `csi-spl-cnf/csi-spl/*.env.yaml` already names under a tenant key (a key
+  ending in `tenant(s)`, `workspace(s)` or `workspace_ids`) is public, so
+  `do_spl_tenant_host_reserve` skips it, in one INFO line that names it, and
+  workflow 40 keeps it `pending provision` until a person provisions it with
+  `TENANT_VISIBLE=1` (SPL-8460). A missing or empty `all.env.yaml` reserves
+  nothing (spec 158 section 10.4 item 1 names the code).
 - **Refused under `workspaces:`** (SPL-8318): a new slug that is a word in the
   tracked tree, because the gate would fail on every such file.
   `spl_private_add` refuses it, and the reserve skips it with one WARN. A

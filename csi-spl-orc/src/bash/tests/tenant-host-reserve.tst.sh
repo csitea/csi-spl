@@ -23,10 +23,12 @@
 #   7. the dry run reads, counts and writes nothing
 #   8. a failing psql / proxy that prints the slug: the read and the detail
 #      write log a fixed line and the rc, never the slug
-#   9. SPL-8318: a slug any cnf file names (all.env.yaml's
+#   9. SPL-8318: a slug any cnf file names under a tenant key (all.env.yaml's
 #      docs.repo_export_tenants, a map key, a comma list) is never reserved,
 #      a longer name that only contains it is; an unreadable cnf file
-#      reserves nothing in that env
+#      reserves nothing in that env. SPL-8460: each skip is one INFO line
+#      (N2); the value of a key that names no workspace is no public name
+#      (N2); an absent or empty all.env.yaml reserves nothing, run red (N1)
 #  10. SPL-8318: a slug that is a word in the tracked tree is refused with one
 #      line and no name; the other rows of the pass are still reserved
 #------------------------------------------------------------------------------
@@ -45,7 +47,9 @@ for e in dev prd; do
 done
 # the shared cnf names slugs outside the two lists of the env file (SPL-8318)
 ALL="$FAKE/csi-spl-cnf/csi-spl/all.env.yaml"
-printf 'env:\n  docs:\n    repo_export_tenants: [zq-sys, t1]\n    private_repos:\n      zq-key: example-org/example-docs\n  hub:\n    seats: "t1, zq-csv"\n' >"$ALL"
+# under TENANT KEYS only (SPL-8460 N2): a list, a map's keys, a comma list;
+# zq-np is the value of a key that names no workspace, so it is no public name
+printf 'env:\n  docs:\n    repo_export_tenants: [zq-sys, t1]\n    seat_workspaces:\n      zq-key: example-org/example-docs\n  hub:\n    pilot_tenants: "t1, zq-csv"\n    commit_issue_prefix: zq-np\n    max_workspaces: 50\n' >"$ALL"
 cp "$ALL" "$T/all.keep"
 # the tree the word guard reads: a synthetic checkout, never this repo (this
 # file names every zq-* slug)
@@ -235,6 +239,22 @@ for t in zq-sys zq-key zq-csv; do
   out=$(run DRY_RUN=0 RESERVE_GH_TOKEN_FILE="$T/token" STUB_ROWS_dev="row $t pending active on 60" STUB_ROWS_prd="row $t pending active on 60"); rc=$?
   [[ $rc -eq 0 && "$(grep -c ws-hidden "$OVL")" == 1 && ! -s "$GH_LOG" && ! -s "$ORDER_LOG" ]] &&
     pass "9. $t, named only in all.env.yaml, is not reserved" || fail "9. $t rc=$rc ovl=[$(cat "$OVL")] :: $out"
+  [[ "$(grep -c "INFO dev: 1 open row(s) named in the cnf, public, not reserved: $t (workflow 40 reports each as pending provision" <<<"$out")" == 1 ]] &&
+    pass "9. SPL-8460 N2: the skip of $t is said in one INFO line" || fail "9. no skip line for $t :: $out"
+done
+reset
+out=$(run DRY_RUN=0 RESERVE_GH_TOKEN_FILE="$T/token" STUB_ROWS_dev='row zq-np pending active on 60' STUB_ROWS_prd=''); rc=$?
+[[ $rc -eq 0 ]] && grep -q 'ws-hidden-02: zq-np' "$OVL" && ! grep -q 'named in the cnf' <<<"$out" &&
+  pass "9. SPL-8460 N2: a slug that is only the value of a non-tenant key (commit_issue_prefix) is reserved" || fail "9. zq-np rc=$rc ovl=[$(cat "$OVL")] :: $out"
+# SPL-8460 N1: no all.env.yaml, or an empty one, is no partial list: nothing reserved, the run red
+for how in absent empty; do
+  reset
+  if [[ $how == absent ]]; then mv "$ALL" "$T/all.moved"; else : >"$ALL"; fi
+  out=$(run DRY_RUN=0 RESERVE_GH_TOKEN_FILE="$T/token" STUB_ROWS_dev='row zq-new pending active on 60' STUB_ROWS_prd='row zq-new pending active on 60'); rc=$?
+  [[ $rc -ne 0 && "$(grep -c ws-hidden "$OVL")" == 1 && ! -s "$GH_LOG" ]] && grep -q 'FATAL .*all.env.yaml is' <<<"$out" &&
+    grep -q 'WARN dev: the cnf files do not read' <<<"$out" && grep -q 'WARN prd: the cnf files do not read' <<<"$out" &&
+    pass "9. SPL-8460 N1: all.env.yaml $how: a FATAL line, nothing reserved in either env, the run is red" || fail "9. all.env.yaml $how rc=$rc ovl=[$(cat "$OVL")] :: $out"
+  rm -f "$T/all.moved"; cp "$T/all.keep" "$ALL"
 done
 reset
 out=$(run DRY_RUN=0 RESERVE_GH_TOKEN_FILE="$T/token" STUB_ROWS_dev='row zq-sys2 pending active on 60'); rc=$?

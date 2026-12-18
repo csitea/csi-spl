@@ -9,8 +9,11 @@
 # @description   1. read the open tenant_hosts rows of each env (RESERVE_ENVS)
 # @description      as the env SA, with the reconcile's own filters: pending
 # @description      or failed, not unpaid, not suspended / archived, not an
-# @description      e2e* slug, not the apex, not named by any cnf file (any
-# @description      key, value or list item: the slug is public, SPL-8318)
+# @description      e2e* slug, not the apex, not named under a tenant key of
+# @description      any cnf file (spl_thr_cnf_names: the slug is public,
+# @description      SPL-8318; each such row is named in one INFO line, and
+# @description      an absent all.env.yaml or an empty cnf file reads nothing
+# @description      in that env, the run red, SPL-8460)
 # @description   2. each such row with no placeholder: spl_private_add under
 # @description      its lock, the line stamped `# reserved <ts>`. A slug that is
 # @description      a word in the tracked tree is refused with one WARN line
@@ -122,30 +125,48 @@ spl_thr_env_read() {
   rows="$(spl_via_proxy _spl_th_open_rows 2>/dev/null)" || rrc=$?
   (( rrc == 0 )) || { do_log "WARN $ENV: the open rows read failed (rc $rrc; its output withheld, it may name a hidden slug)"; return 1; }
   : >"$tmp/cand.$ENV"
+  local -a pub=()
   while read -r tag t st bill act age; do
     [[ "$tag" == row && -n "$t" ]] || continue
     printf '%s %s %s %s %s\n' "$t" "$st" "$bill" "$act" "$age" >>"$tmp/rows.$ENV"
     spl_thr_open_paid "$st" "$bill" "$act" "$t" || continue
     spl_th_is_apex "$cnf" "$t" && continue
-    grep -qxF -- "$t" "$tmp/named.$ENV" && continue
+    grep -qxF -- "$t" "$tmp/named.$ENV" && { spl_th_new_hidden "$t" && pub+=("$t"); continue; }
     spl_th_new_hidden "$t" && printf '%s\n' "$t" >>"$tmp/cand.$ENV"
   done <<<"$rows"
+  # SPL-8460 N2: a skip is said, never silent. The slug stands under a tenant
+  # key of the public cnf, so it is public and may be named
+  (( ${#pub[@]} == 0 )) || do_log "INFO $ENV: ${#pub[@]} open row(s) named in the cnf, public, not reserved: ${pub[*]} (workflow 40 reports each as pending provision until it is provisioned with TENANT_VISIBLE=1)"
   touch "$tmp/rows.$ENV"
 }
 
-# spl_thr_cnf_names <cnf dir> -> every slug-shaped name in its *.env.yaml
-# files, one per line: each map key, each value, each item of a list or of a
-# comma separated value. A slug in here is public already. SPL-8318: only the
-# env file's mapped_tenants and 052 workspaces were read, so a workspace named
-# in all.env.yaml (docs.repo_export_tenants) was hidden. Non-zero when there
-# is no such file or one does not parse, never a partial list
+# spl_thr_cnf_names <cnf dir> -> the workspace slugs its *.env.yaml files
+# name, one per line: each value, list item, comma separated item or map key
+# under a TENANT KEY, a map key whose name ends in tenant(s), workspace(s) or
+# workspace_ids (case ignored: mapped_tenants, docs.repo_export_tenants,
+# SPOOL_HUB_TAX_WORKSPACE, public_dataset.workspace_ids). A slug in here is
+# public already. SPL-8318: only the env file's mapped_tenants and 052
+# workspaces were read, so a workspace named in all.env.yaml was hidden.
+# SPL-8460 N2: any scalar of any key matched (a prefix, an org name, a word),
+# so a hidden workspace that shares a value with an unrelated key was never
+# reserved; a number or true / false never names one. N1: non-zero and a
+# FATAL line, never a partial list, when all.env.yaml is absent, or a file
+# is empty, is not a map or does not parse
 spl_thr_cnf_names() {
-  local f out all=""
-  for f in "$1"/*.env.yaml; do
-    out="$(yq -r '.. | (select(kind == "scalar"), (select(kind == "map") | keys | .[]))' "$f" 2>/dev/null)" || return 1
+  local d="$1" f out all="" rx='(?i)(^|_)(tenants?|workspaces?|workspace_ids)$'
+  [[ -f "$d/all.env.yaml" ]] || { do_log "FATAL $d/all.env.yaml is absent: the shared cnf names public workspaces, none is known (SPL-8460)" >&2; return 1; }
+  for f in "$d"/*.env.yaml; do
+    [[ -s "$f" && "$(yq -r 'tag' "$f" 2>/dev/null)" == '!!map' ]] ||
+      { do_log "FATAL $f is empty, not a map or does not parse: which workspaces are public is unknown (SPL-8460)" >&2; return 1; }
+    out="$(RX="$rx" yq -r '.. | select((kind == "scalar" or kind == "map") and (path | map(select(tag == "!!str")) | length) > 0)
+      | select(path | map(select(tag == "!!str")) | .[length - 1] | test(strenv(RX)))
+      | (select(kind == "scalar"), (select(kind == "map") | keys | .[]))' "$f" 2>/dev/null)" ||
+      { do_log "FATAL $f does not read with yq: which workspaces are public is unknown (SPL-8460)" >&2; return 1; }
     all+="$out"$'\n'
   done
-  tr ',' '\n' <<<"$all" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g' | grep -xE '[a-z0-9][a-z0-9-]{0,31}' | sort -u
+  # no name at all is a valid answer, not a failure: grep's rc 1 is absorbed
+  tr ',' '\n' <<<"$all" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g' |
+    { grep -xE '[a-z0-9][a-z0-9-]{0,31}' || :; } | { grep -E '[a-z]' || :; } | { grep -vxE 'true|false|null' || :; } | sort -u
 }
 
 # spl_thr_word_filter <tmp> <env>: drops from <tmp>/cand.<env> each slug that

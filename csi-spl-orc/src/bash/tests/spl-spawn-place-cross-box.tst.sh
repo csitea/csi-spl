@@ -56,6 +56,14 @@
 #      key lands: box-b's next pass takes its "held: waiting on" reason off
 #      the hub (RED: it stayed for good), and the holder holds the next lower
 #      row again behind the priority 1 row, which can start now
+#  10. SPL-8402 R7 c-366 W1: case 9 with box-b's .place.p1sent gone before
+#      the key lands (the first tick after a deploy, a lost file): box-b
+#      still reads the hub and takes the reason off, the holder holds the next
+#      lower row (RED on a2bed7f721: the reason stayed, p9-low2 launched)
+#  11. the same with an empty .place.p1sent (a row that came to box-b's
+#      placer later, a writer_box change): a fresh empty file keeps box-b
+#      quiet (CONTROL: the reason stays); one older than
+#      SPAWN_PLACE_P1_RECHECK_MIN makes box-b read the hub and drop it
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -427,6 +435,50 @@ out_a="$(tick box-a LAUNCH_ID=c-943 "${AFT[@]}" 2>&1)"
   grep -q "INFO PRIO-01 first (SPL-8310): 1 row(s) below priority 1 hold (${O9B:0:8})" <<<"$out_a" &&
   pass "9 the priority 1 row can start now: the holder holds the next lower row again" ||
   fail "9 holds again: $out_a | $(cat "$T/launch.log")"
+
+# 10-11. SPL-8402 R7 c-366 W1: the drop does not depend on .place.p1sent ------------
+# p1case N KEY SENT: case 9's rows under ids 8402NN.., held on KEY; SENT (rm|empty)
+# is done to box-b's .place.p1sent right before KEY lands
+p1case() {  # N KEY SENT
+  P9="84020${1}1-0000-4000-8000-000000000001"; O9="84020${1}2-0000-4000-8000-000000000002"; O9B="84020${1}3-0000-4000-8000-000000000003"
+  fresh; : >"$T/holds.log"; rm -f "$T/box-a/spool/asks/.place.wait" "$T/box-b/spool/asks/.place.wait" "$T/box-b/spool/asks/.place.p1sent"
+  brief box-b "p$1-far"; echo "After: $2" >>"$T/box-b/briefs/p$1-far.md"
+  brief box-a "p$1-low"; brief box-a "p$1-low2"
+  queue box-a "$O9" "p$1-low" 3700; queue box-a "$O9B" "p$1-low2" 3650; queue box-b "$P9" "p$1-far" 3500
+  jq --arg p "$P9" 'map(if .ask_id == $p then .priority = 1 else . end)' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+  tick box-b LAUNCH_ID=c-951 "${AFT[@]}" >/dev/null 2>&1
+  tick box-a LAUNCH_ID=c-952 "${AFT[@]}" >/dev/null 2>&1
+  [[ "$(launches "p$1-low")" == 1 && "$(field "$P9" hold_reason)" == *"held: waiting on $2"* ]] ||
+    fail "$1 setup: the lower row is placed and the priority 1 row's reason is on the hub: $(cat "$T/launch.log") | $(hubrow "$P9")"
+  case "$3" in rm) rm -f "$T/box-b/spool/asks/.place.p1sent" ;; empty) : >"$T/box-b/spool/asks/.place.p1sent" ;; esac
+  git -C "$T/specs" -c user.name='FirstName LastName' -c user.email=dev@example.com commit -q --allow-empty -m "fix(orc, $2): landed" &&
+    git -C "$T/specs" push -q origin master 2>/dev/null
+}
+# box-b's pass without its launch (as in case 9)
+p1home() { on box-b 'spl_asks_init; rows="$(spl_spawn_q_rows)"; spl_spawn_place_after_hold "$(spl_spawn_place_mark "$(spl_spawn_place_home_rows c-001@box-b "$rows")")" >/dev/null; spl_spawn_place_home_p1_send c-001@box-b' "${AFT[@]}" >/dev/null 2>&1; }
+# box-b's pass, then a holder tick, 3 times (the reviewer's run)
+p1pass() {  # N
+  local n="$1" r
+  for r in 1 2 3; do
+    p1home
+    out_a="$(tick box-a LAUNCH_ID="c-96$r" "${AFT[@]}" 2>&1)"
+  done
+  [[ "$(field "$P9" hold_reason)" != *"held: waiting on"* && "$(launches "p$n-low2")" == 0 && "$(field "$O9B" state)" == queued ]] &&
+    grep -q "INFO PRIO-01 first (SPL-8310): 1 row(s) below priority 1 hold (${O9B:0:8})" <<<"$out_a"
+}
+p1case 10 SPL-80 rm
+p1pass 10 &&
+  pass "10 .place.p1sent lost before the key lands: box-b still takes the reason off the hub, the holder holds the next lower row" ||
+  fail "10 lost file: $out_a | $(hubrow "$P9") | $(cat "$T/launch.log") | $(cat "$T/holds.log")"
+p1case 11 SPL-81 empty
+p1home
+[[ "$(field "$P9" hold_reason)" == *"held: waiting on SPL-81"* ]] &&
+  pass "11 CONTROL: a fresh empty .place.p1sent keeps box-b quiet, the reason stays" ||
+  fail "11 control: $(hubrow "$P9") | $(cat "$T/holds.log")"
+touch -d '-20 minutes' "$T/box-b/spool/asks/.place.p1sent"
+p1pass 11 &&
+  pass "11 an empty .place.p1sent older than SPAWN_PLACE_P1_RECHECK_MIN: box-b reads the hub and takes the reason off" ||
+  fail "11 recheck: $out_a | $(hubrow "$P9") | $(cat "$T/launch.log") | $(cat "$T/holds.log")"
 
 echo "spl-spawn-place-cross-box: $fails failure(s)"
 (( fails == 0 ))

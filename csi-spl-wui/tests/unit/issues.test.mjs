@@ -69,7 +69,7 @@ describe('groupIssues: one group per status, workflow order, counts', () => {
   it('keeps empty groups by default, in Linear order', () => {
     const g = groupIssues(list)
     assert.deepEqual(g.map((x) => x.status), ISSUE_STATUSES)
-    assert.deepEqual(g.map((x) => x.count), [2, 1, 0, 0, 0, 0, 0, 1]) // eval, todo, wip, diss, blocked, onhold, qas, done
+    assert.deepEqual(g.map((x) => x.count), [2, 1, 0, 0, 0, 0, 0, 0, 1]) // eval, todo, wip, diss, paused, blocked, onhold, qas, done
     assert.deepEqual(g[0].issues.map((i) => i.key), ['SPL-1', 'SPL-3'])
   })
   it('hideEmpty + filter + sort', () => {
@@ -307,9 +307,9 @@ describe('deadline picker: 24-hour, 07:00-22:00 (owner, topic 32a56460)', async 
 describe('the owner statuses and prio 1..5 (rdb 0054, topics f2c32da2 + d81cbf47)', async () => {
   const { ISSUE_STATUSES: S, normalizeStatus, normalizeIssue: n5, createMockIssues, PRIO_DEFAULT } = await import('../../src/utils/issues.mjs')
   const { statusLabel, statusHintKey, ISSUE_PRIORITIES } = await import('../../src/utils/issues-view.mjs')
-  it('the eight statuses in the owner order, shown with their numbers (rdb 0061: 05-blocked, 06-onhold)', () => {
-    assert.deepEqual(S, ['eval', 'todo', 'wip', 'diss', 'blocked', 'onhold', 'qas', 'done'])
-    assert.deepEqual(S.map(statusLabel), ['01-eval', '02-todo', '03-wip', '03-diss', '05-blocked', '06-on-hold', '07-qas', '09-done'])
+  it('the nine statuses in the owner order, shown with their numbers (rdb 0061: 05-blocked, 06-onhold; rdb 0401: 04-paused)', () => {
+    assert.deepEqual(S, ['eval', 'todo', 'wip', 'diss', 'paused', 'blocked', 'onhold', 'qas', 'done'])
+    assert.deepEqual(S.map(statusLabel), ['01-eval', '02-todo', '03-wip', '03-diss', '04-paused', '05-blocked', '06-on-hold', '07-qas', '09-done'])
     assert.equal(statusHintKey('wip'), 'issues.status_hint.wip')
     const page = readFileSync(new URL('../../src/pages/issues.vue', import.meta.url), 'utf8')
     /* T017e (SPL-7364): the Status filter is components/IssueFilterStatus.vue */

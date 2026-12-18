@@ -47,7 +47,7 @@ function withArchived(c: SearchSideItemsOpts, r: Record<string, unknown>, where:
   return r.archived === true ? [where, c.t('search.archived')].filter(Boolean).join(' · ') : where
 }
 
-/** SPL-7627: a paused topic or an on-hold issue (the hub marks it paused): its place says so. */
+/** SPL-7627: a paused topic or a paused or on-hold issue (the hub marks it paused): its place says so. */
 function withPaused(c: SearchSideItemsOpts, r: Record<string, unknown>, where: string): string {
   return r.paused === true ? [where, c.t('search.paused')].filter(Boolean).join(' · ') : where
 }

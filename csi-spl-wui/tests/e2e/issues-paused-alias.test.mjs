@@ -1,10 +1,11 @@
-// SPL-6895 (owner, t1 d7496805, msgs 58b65193 and 255b1d71): paused is an
-// alias of onhold. In a real browser, mock bundle, 1440:
+// SPL-7681 (owner 2026-12-17: "THE ISSUES GETS A STATUS PAUSED"; rdb 0401):
+// paused is a status of its own, no longer onhold's alias (SPL-6895). In a
+// real browser, mock bundle, 1440:
 //
-//   1  /issues?status=paused and /issues?status=onhold list the same rows (two
-//      seeded holds, one seeded as paused); the address settles on onhold.
-//      CONTROL: status=wip lists the other row only
-//   2  the status shows as 06-on-hold, never paused
+//   1  /issues?status=paused lists the row seeded paused only, and
+//      /issues?status=onhold the row seeded onhold only; the address keeps
+//      paused. CONTROL: status=wip lists the other row only
+//   2  the paused row shows 04-paused, the held row 06-on-hold
 //   3  a row's right-click menu has Pause / set on-hold; it sets onhold
 //   4  Lanes: a row's right-click menu has the same item, usable on a lane with
 //      an open issue, disabled with the reason on a lane with none
@@ -81,16 +82,18 @@ try {
   const held = await open(browser, '/issues?status=onhold&view=list', errors)
   const onhold = await rows(held.p)
   const paused = await open(browser, '/issues?status=paused&view=list', errors)
-  const viaAlias = await rows(paused.p)
-  const addr = await paused.p.waitForFunction(() => new URL(window.location.href).searchParams.get('status') === 'onhold', { timeout: 8000 }).then(() => 'onhold', () => new URL(paused.p.url()).searchParams.get('status'))
-  ok('1 status=paused lists the same rows as status=onhold, both held rows; the address settles on onhold',
-    onhold.length === 2 && viaAlias.join() === onhold.join() && addr === 'onhold', { onhold, viaAlias, addr })
+  const pausedRows = await rows(paused.p)
+  const addr = new URL(paused.p.url()).searchParams.get('status')
+  ok('1 status=paused lists the paused row only, status=onhold the held row only; the address keeps paused',
+    onhold.length === 1 && pausedRows.length === 1 && pausedRows[0] !== onhold[0] && addr === 'paused', { onhold, pausedRows, addr })
   const wip = await open(browser, '/issues?status=wip&view=list', errors)
   const running = await rows(wip.p)
-  ok('1 CONTROL status=wip lists the running row only', running.length >= 1 && !running.some((k) => onhold.includes(k)), { running, onhold })
+  ok('1 CONTROL status=wip lists the running row only', running.length >= 1 && !running.some((k) => onhold.includes(k) || pausedRows.includes(k)), { running, onhold, pausedRows })
 
-  const codes = await held.p.$$eval(`${ROW} [data-test=issues-row-status] .issues-status-code`, (els) => els.map((e) => e.textContent.trim()))
-  ok('2 a held row shows 06-on-hold, never paused', codes.length === 2 && codes.every((c) => c === '06-on-hold'), codes)
+  const code = async (s) => s.p.$$eval(`${ROW} [data-test=issues-row-status] .issues-status-code`, (els) => els.map((e) => e.textContent.trim()))
+  const heldCodes = await code(held)
+  const pausedCodes = await code(paused)
+  ok('2 the paused row shows 04-paused, the held row 06-on-hold', pausedCodes.join() === '04-paused' && heldCodes.join() === '06-on-hold', { pausedCodes, heldCodes })
 
   /* the unfiltered list: under status=wip a held row leaves the list */
   const key = running[0]

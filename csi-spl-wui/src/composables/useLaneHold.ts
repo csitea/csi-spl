@@ -5,8 +5,8 @@ import { laneHoldKeys } from '~/utils/monitoring-lanes.mjs'
 /**
  * SPL-6895 (owner msg 255b1d71: "the right click menu and option should be
  * pause / set on-hold"): a lane row's right-click menu holds one item. It sets
- * the lane's open issues of this workspace to onhold (laneHoldKeys); paused
- * is onhold's alias, never a status of its own. The lanes page had no row
+ * the lane's open issues of this workspace to onhold (laneHoldKeys), a
+ * person's hold; the status paused (rdb 0401, SPL-7681) is set by a pause. The lanes page had no row
  * menu before; the result shows on the prio note line.
  */
 type HoldLane = { issues: { key: string, status: string }[] }

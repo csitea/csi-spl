@@ -1849,6 +1849,7 @@
       "todo": "de făcut",
       "wip": "în lucru",
       "diss": "abandonat",
+      "paused": "în pauză - oprită de o pauză a discuției sau a liniei sale",
       "blocked": "blocată - așteaptă ceva sau pe cineva; spune ce într-un comentariu",
       "onhold": "în așteptare - oprită intenționat",
       "qas": "asigurarea calității",

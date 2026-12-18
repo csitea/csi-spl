@@ -1290,6 +1290,7 @@ const STATUS_ICON: Record<string, string> = {
   wip: 'status-progress',
   diss: 'status-canceled',
   blocked: 'status-blocked',
+  paused: 'status-onhold',
   onhold: 'status-onhold',
   qas: 'status-review',
   done: 'status-done',
@@ -2098,7 +2099,7 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
 .issues-st--done, .issues-st--eval { color: var(--color-ok); }
 .issues-st--diss, .issues-st--todo { color: var(--color-muted); }
 .issues-st--blocked { color: var(--color-danger); } /* the SPL-952 blocker red */
-.issues-st--onhold, .issues-st--archived { color: var(--color-muted); }
+.issues-st--paused, .issues-st--onhold, .issues-st--archived { color: var(--color-muted); }
 /* SPL-7077: archived rows read as muted with a subtle pill */
 .issues-row--archived, .issues-card--archived { opacity: 0.68; }
 .issues-row--archived .issues-title, .issues-card--archived .issues-card__title { color: var(--color-muted); }

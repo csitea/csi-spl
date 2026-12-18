@@ -1849,6 +1849,7 @@
       "todo": "jāizdara",
       "wip": "procesā",
       "diss": "atmests",
+      "paused": "pauzēts - apturēts ar tā diskusijas vai līnijas pauzi",
       "blocked": "bloķēts - gaida kaut ko vai kādu; komentārā uzraksti ko",
       "onhold": "aizturēts - apturēts apzināti",
       "qas": "kvalitātes nodrošināšana",

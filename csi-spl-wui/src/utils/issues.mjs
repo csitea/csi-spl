@@ -14,18 +14,19 @@ export const ISSUE_KINDS = ['epic', 'feature', 'issue', 'subtask']
 export const isTopKind = (k) => k === 'epic' || k === 'feature'
 
 /** The owner's statuses in list order (rdb 0054, topic f2c32da2; rdb 0061,
- *  SPL-966): shown as 01-eval, 02-todo, 03-wip, 03-diss, 05-blocked,
- *  06-onhold, 07-qas, 09-done (issues-v1 §2). */
-export const ISSUE_STATUSES = ['eval', 'todo', 'wip', 'diss', 'blocked', 'onhold', 'qas', 'done']
+ *  SPL-966; rdb 0401, SPL-7681): shown as 01-eval, 02-todo, 03-wip, 03-diss,
+ *  04-paused, 05-blocked, 06-onhold, 07-qas, 09-done (issues-v1 §2). */
+export const ISSUE_STATUSES = ['eval', 'todo', 'wip', 'diss', 'paused', 'blocked', 'onhold', 'qas', 'done']
 /** SPL-7077 (owner HUM-10, t1 327bbab9): per-epic status filter values for archived rows. */
 export const ISSUE_STATUS_ARCHIVED = 'archived'
 export const ISSUE_STATUS_NON_ARCHIVED = 'non-archived'
-/** paused is onhold's alias, never stored (SPL-6895, owner msg 58b65193) */
-const aliasStatus = (s) => (s === 'paused' ? 'onhold' : s)
-const queryStatus = (s) => (s === '10-archived' ? ISSUE_STATUS_ARCHIVED : aliasStatus(s))
-/** a first-set status (before rdb 0054) -> its successor; the alias too */
+/* SPL-7681 (owner 2026-12-17: "THE ISSUES GETS A STATUS PAUSED"): paused is
+   a status of its own since rdb 0401, set by a pause of the issue's
+   discussion or lane; it was onhold's alias before (SPL-6895). */
+const queryStatus = (s) => (s === '10-archived' ? ISSUE_STATUS_ARCHIVED : s)
+/** a first-set status (before rdb 0054) -> its successor */
 const LEGACY_STATUS = { backlog: 'eval', in_progress: 'wip', in_review: 'qas', canceled: 'diss' }
-export const normalizeStatus = (s) => LEGACY_STATUS[s] || aliasStatus(s)
+export const normalizeStatus = (s) => LEGACY_STATUS[s] || s
 /** Filter-only normalization: maps 10-archived -> archived, keeps non-archived. */
 export const normalizeFilterStatus = (s) => (s === '10-archived' ? ISSUE_STATUS_ARCHIVED : s === ISSUE_STATUS_NON_ARCHIVED ? ISSUE_STATUS_NON_ARCHIVED : normalizeStatus(s))
 /** prio (rdb 0054, topic d81cbf47): 1 highest .. 5 lowest, 5 for a new issue */

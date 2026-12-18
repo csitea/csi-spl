@@ -57,7 +57,7 @@ function menuItemsFor(tg: IssueMenuTarget, fromButton: boolean): IssueMenuItem[]
   items.push({ id: 'tasks', icon: 'calendar', labelKey: 'tasks.menu' })
   if (!tg.top) {
     items.push({ id: 'status', icon: 'pencil', labelKey: 'issues_menu.status' })
-    /* SPL-6895 (owner msg 255b1d71): one item sets onhold; paused is its alias */
+    /* SPL-6895 (owner msg 255b1d71): one item sets onhold, a person's hold; the status paused (rdb 0401, SPL-7681) is set by a pause */
     items.push({ id: 'hold', icon: 'pause', labelKey: 'issues_menu.hold' })
     items.push({ id: 'assign', icon: 'user', labelKey: 'issues_menu.assign' })
     items.push({ id: 'move', icon: 'move', labelKey: 'issues_menu.move' })

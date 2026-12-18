@@ -1849,6 +1849,7 @@
       "todo": "tehtävä",
       "wip": "työn alla",
       "diss": "hylätty",
+      "paused": "tauotettu - pysäytetty keskustelunsa tai kaistansa tauolla",
       "blocked": "estetty - odottaa jotain tai jotakuta; kerro kommentissa mitä",
       "onhold": "pidossa - tauolla tarkoituksella",
       "qas": "laadunvarmistus",

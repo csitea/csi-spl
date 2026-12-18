@@ -465,7 +465,7 @@ function mockWords(q) {
 
 /**
  * SPL-7627, as the hub: is:paused answers the mock tenant's paused topics and
- * its on-hold issues, each marked paused; the free words narrow both, and
+ * its paused and on-hold issues, each marked paused; the free words narrow both, and
  * type:topic / type:issue keeps one section.
  */
 async function mockPausedGroups(mk, q) {
@@ -484,7 +484,7 @@ async function mockPausedGroups(mk, q) {
   topics.sort((a, b) => String(b.last_ts).localeCompare(String(a.last_ts)))
   const { createMockIssues } = await import('./issues.mjs')
   const all = (await mk.issuesMock((me) => createMockIssues({ me })).list('')).issues || []
-  const issues = all.filter((it) => it.status === 'onhold' && has(`${it.key} ${it.title}`)).map((it) => ({ key: it.key, number: it.number,
+  const issues = all.filter((it) => (it.status === 'paused' || it.status === 'onhold') && has(`${it.key} ${it.title}`)).map((it) => ({ key: it.key, number: it.number,
     title: { text: it.title, highlights: [] }, status: it.status, priority: it.priority, assignee: it.assignee || null, labels: it.labels || [],
     task_id: it.task_id || null, updated_at: it.updated_at, paused: true }))
   return {
@@ -493,7 +493,7 @@ async function mockPausedGroups(mk, q) {
   }
 }
 
-/** The mock tenant's search answer: its messages and channels (in:archive: its archived topics only, SPL-7280; is:paused: its paused topics and on-hold issues, SPL-7627), its Qto documents (spec 100 section 14) and, for in:contacts, its contacts (spec 154 2.3). */
+/** The mock tenant's search answer: its messages and channels (in:archive: its archived topics only, SPL-7280; is:paused: its paused topics and paused or on-hold issues, SPL-7627), its Qto documents (spec 100 section 14) and, for in:contacts, its contacts (spec 154 2.3). */
 async function mockSearchAnswer(mk, q) {
   await mockSearchFault()
   const res = mockSearch(mk.state.messages, q, mk.state.channels, mk.state.archived)

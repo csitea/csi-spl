@@ -221,7 +221,7 @@ describe('taskFilters: what the To-do view asks the hub for (row B2)', () => {
   it('the range is [start of the first day, start of the day after the last), open tasks, mine', () => {
     const f = taskFilters({ range: calTodoRange('week', '2026-11-04'), today: '2026-11-04', mine: true, zone })
     assert.deepEqual(f.window, {
-      kind: 'issue,subtask', status: ['eval', 'todo', 'wip', 'blocked', 'onhold', 'qas'], assignee: ['me'],
+      kind: 'issue,subtask', status: ['eval', 'todo', 'wip', 'paused', 'blocked', 'onhold', 'qas'], assignee: ['me'],
       deadlineAfter: '2026-11-01T22:00:00.000Z', deadlineBefore: '2026-11-08T22:00:00.000Z',
     })
   })

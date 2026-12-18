@@ -60,7 +60,7 @@ export function listStateFromQuery(q: Record<string, unknown> = {}, me = ''): Is
     view: inList(ISSUES_VIEWS, one(q.view)) as IssuesView | '',
     sort: sortFromQuery(q),
     unread: one(q.unread) === '1',
-    /* SPL-6895: ?status=paused is ?status=onhold; SPL-7077: archived / 10-archived / non-archived per epic */
+    /* SPL-7681: ?status=paused is its own status (rdb 0401); SPL-7077: archived / 10-archived / non-archived per epic */
     status: inList(statuses, normalizeFilterStatus(one(q.status))),
     priority: inList(ISSUE_PRIORITIES, one(q.priority)),
     level: inList(ISSUE_LEVELS, one(q.level)),

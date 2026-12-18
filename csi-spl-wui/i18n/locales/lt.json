@@ -1849,6 +1849,7 @@
       "todo": "atlikti",
       "wip": "vykdoma",
       "diss": "atmesta",
+      "paused": "pristabdyta - sustabdyta jos diskusijos ar linijos pauze",
       "blocked": "užblokuota - laukia kažko ar kažkieno; komentare parašykite ko",
       "onhold": "sustabdyta - pristabdyta tyčia",
       "qas": "kokybės užtikrinimas",

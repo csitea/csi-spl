@@ -1849,6 +1849,7 @@
       "todo": "por hacer",
       "wip": "en curso",
       "diss": "descartado",
+      "paused": "pausada - detenida por una pausa de su discusión o línea",
       "blocked": "bloqueada - espera algo o a alguien; di qué en un comentario",
       "onhold": "en pausa - detenida a propósito",
       "qas": "control de calidad",

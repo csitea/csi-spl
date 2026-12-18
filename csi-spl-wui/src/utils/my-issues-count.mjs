@@ -8,7 +8,7 @@
  */
 
 /** Every status but done and diss (discarded) is still something to do. */
-export const OPEN_ISSUE_STATUSES = Object.freeze(['eval', 'todo', 'wip', 'blocked', 'onhold', 'qas'])
+export const OPEN_ISSUE_STATUSES = Object.freeze(['eval', 'todo', 'wip', 'paused', 'blocked', 'onhold', 'qas'])
 
 /** How many of issues are open; a level-1 row (epic / feature) is not a task. */
 export function openIssueCount(issues) {

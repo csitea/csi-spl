@@ -307,14 +307,14 @@ export function laneIssueRef(issue, lane, pageTenant) {
   return ws && ws !== page ? { kind: 'issue', workspace_id: ws, ref: key } : null
 }
 
-/** the statuses a hold moves to onhold; done, diss, qas and onhold stay (spl_lane_issue_close) */
+/** the statuses a hold moves to onhold; done, diss, qas, paused and onhold stay (spl_lane_issue_close) */
 const LANE_HOLD_FROM = ['eval', 'todo', 'wip', 'blocked']
 
 /**
  * SPL-6895 (owner msg 255b1d71): the keys a lane's "Pause / set on-hold"
  * moves to onhold: its issues the hub answered with a status (so they are
- * this page's workspace, laneIssueRef) and still open. paused, the alias, is
- * read as onhold and stays. The issue a reviewer reviews is its author's
+ * this page's workspace, laneIssueRef) and still open. A paused issue (rdb
+ * 0401, SPL-7681: held by a pause) stays paused. The issue a reviewer reviews is its author's
  * (3.39): a reviewer's pause never holds it.
  * @param {{ issues?: { key: string, status?: string, review?: boolean }[] }} lane
  * @returns {string[]}

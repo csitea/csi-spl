@@ -1849,6 +1849,7 @@
       "todo": "to do",
       "wip": "work in progress",
       "diss": "discard",
+      "paused": "paused - stopped by a pause of its discussion or lane",
       "blocked": "blocked - waiting on something or someone; say what in a comment",
       "onhold": "on hold - paused on purpose",
       "qas": "quality assurance",

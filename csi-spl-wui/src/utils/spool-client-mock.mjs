@@ -466,7 +466,7 @@ function mockPauseNotice(state, id, paused, at) {
   const card = state.messages.find((m) => m.task_id === id && m.is_parent !== 0)
   const when = `${at.slice(0, 10)} ${at.slice(11, 16)} UTC`
   const body = paused
-    ? `Agents paused on this discussion by @${state.me.id} (${when}). Running agents stop cleanly and open issues move to on-hold.`
+    ? `Agents paused on this discussion by @${state.me.id} (${when}). Running agents stop cleanly and open issues move to paused.`
     : `Agents resumed on this discussion by @${state.me.id} (${when}).`
   state.messages.push({
     v: 1, msg_id: `${id}-pause-${at}`, task_id: id, ts: at, from: state.me.id, from_box: 'box-wui', to: 'ALL-0', to_box: 'box-wui',

@@ -40,7 +40,7 @@ m.patch({ settings: { [BLOCKER_KEY_MINUTES]: null } })
 ok('null resets it to the default', m.settings().settings[BLOCKER_KEY_MINUTES] === 3)
 
 console.log('blocker-issue: the Issues rail count')
-ok('open = every status but done and diss', same([...OPEN_ISSUE_STATUSES].sort(), ['blocked', 'eval', 'onhold', 'qas', 'todo', 'wip']))
+ok('open = every status but done and diss', same([...OPEN_ISSUE_STATUSES].sort(), ['blocked', 'eval', 'onhold', 'paused', 'qas', 'todo', 'wip']))
 const rows = [
   { key: 'SPL-1', status: 'todo', kind: 'issue', unopened: true },
   { key: 'SPL-2', status: 'wip', kind: 'issue', unopened: true },

@@ -7,10 +7,12 @@
 #   2. tmux_server_reap on the socket of a server whose test died before its
 #      trap (SIGKILL): the server, a pane and that pane's child all end
 #   3. CONTROL: a socket nothing answers on is skipped, rc 0, silent
-#   4. SPL-8400: a test that holds a lock fd, starts t_tmux and a strip pane,
-#      then dies by SIGKILL (a gate's `timeout -k`): its server holds no fd
-#      of it, and the home pane reaps the server, the strip and its child, so
-#      no process of that sandbox is left and the lock is free
+#   4. SPL-8400: a test that holds a lock fd, starts t_tmux, a strip pane and
+#      a pane that ignores TERM, then dies by SIGKILL (a gate's `timeout -k`):
+#      its server holds no fd of it, and the home pane reaps the server and
+#      every pane with its children (it never signals itself, so it lives to
+#      KILL the stubborn one), no process of that sandbox is left and the
+#      lock is free
 # Every pid this test starts is recorded and stopped by pid in its own trap.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
@@ -74,6 +76,9 @@ echo "\$T_TMP" >"$W/v.tmp"
 exec 9>"$W/lock"; flock 9
 t_tmux
 t_window strip "sleep 600 | while read -r _; do :; done" >/dev/null
+# a pane that ignores TERM: only KILL ends it, so a reaper that would KILL
+# its own caller (the home pane) dies first and leaves this one behind
+t_window stubborn "trap '' TERM HUP; sleep 600; :" >/dev/null
 echo "\$SPOOL_ROOT" >"$W/v.root"
 { tmux -S "\$SPOOL_TMUX_SOCKET" display-message -p '#{pid}'
   for p in \$(tmux -S "\$SPOOL_TMUX_SOCKET" list-panes -a -F '#{pane_pid}'); do echo "\$p"; ps -o pid= --ppid "\$p"; done
@@ -83,10 +88,10 @@ kill -KILL \$\$
 EOS
 { bash "$W/victim.sh" >/dev/null 2>&1; } 2>/dev/null; rc=$?
 eq "4. the sandbox died by SIGKILL, before its trap" 137 "$rc"
-check "4. ...its server and panes were running: server, home, strip and the strip's children" test "$(grep -c . "$W/v.left")" -ge 4
+check "4. ...its server and panes were running: server, home, strip, stubborn and their children" test "$(grep -c . "$W/v.left")" -ge 6
 eq "4. the server and its panes hold no fd of the test (its lock)" 0 "$(cat "$W/v.lockfds")"
 all_gone() { local p; for p in $(cat "$W/v.left"); do _tsr_alive "$p" && return 1; done; return 0; }
-check "4. the home pane reaped the server, the strip and its children" wait_event 15 all_gone
+check "4. the home pane reaped the server and every pane with its children (stubborn one too)" wait_event 15 all_gone
 check "4. no process of that sandbox is left (SPOOL_ROOT=$(cat "$W/v.root"))" wait_event 5 env_idle "SPOOL_ROOT=$(cat "$W/v.root")"
 check "4. the lock is free" flock -n "$W/lock" true
 

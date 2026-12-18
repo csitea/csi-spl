@@ -4,7 +4,7 @@
 # command (CRED_PEER_CMD) for the Auth Replicator (SPL-7854, spec 058 "Auth
 # Replicator"): the "peer" is the sign-in `spool auth-replica fetch` just
 # opened into <dir>, a 0700 directory of this user. Served: the READ ops of
-# agent-login-cred.sh (fstat, fget, facct, facctget) on a plain relative file
+# agent-login-cred.sh (fstat, fget, facct, facctget, facctmail) on a plain relative file
 # under <dir>, read as this user with no sudo; anything else is refused,
 # exit 2, before any file is touched. Every write op of the sync runs on the
 # target (here), never through this script.
@@ -18,7 +18,7 @@ dir="${1:-}" op="${2:-}" f="${3:-}" jq="${4:-}"
 (( $# >= 3 && $# <= 4 )) || refuse "takes <dir> <op> <file> [jq]"
 [[ -d "$dir" && "$dir" == /* && "$(stat -c %a "$dir" 2>/dev/null)" == 700 && "$(stat -c %U "$dir" 2>/dev/null)" == "$(id -un)" ]] ||
   refuse "the directory is not this user's 0700 directory"
-case "$op" in fstat|fget|facct|facctget) ;; *) refuse "op '$op' is not served (read ops only)" ;; esac
+case "$op" in fstat|fget|facct|facctget|facctmail) ;; *) refuse "op '$op' is not served (read ops only)" ;; esac
 [[ "$f" =~ ^[A-Za-z0-9_.][A-Za-z0-9_./-]*$ && "$f" != *..* ]] || refuse "the file is not a plain relative path"
 [[ -z "$jq" || ( "$op" == fstat && "$jq" =~ ^\.[A-Za-z0-9_.]+$ ) ]] || refuse "bad jq path"
 exec env LOGIN_AGENT_USER="$(id -un)" LOGIN_SUDO="" LOGIN_AGENT_HOME="$dir" LOGIN_KIND=claude \

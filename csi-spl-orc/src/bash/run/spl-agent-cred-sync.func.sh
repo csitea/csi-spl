@@ -36,6 +36,13 @@
 # @description      t1 f6cd98ad msg 4b6e759e) replaces a main login of another
 # @description      known label, even with an older token; one unknown is still
 # @description      REFUSED. Guards 3 and 4 hold for it as for any copy.
+# @description      With CRED_REPLACE_TRUSTED (the Auth Replicator's standing
+# @description      go, SPL-8387, owner HUM-10 msg d39c2734 and msgs 2e1298b8,
+# @description      176565ca) the go holds only when BOTH accounts' emails are
+# @description      on that list (sha256 of the lowercased address, compared
+# @description      in the f-op facctmail: no address on argv or in a line),
+# @description      else REFUSED, exit 2; and guard 1 still holds (never an
+# @description      older token).
 # @description   3. each file temp + mv as the agent user, mode 600, the old
 # @description      one kept as <file>.bak-cred-<UTC>.
 # @description   4. after the copy one headless prompt on the target box as the
@@ -60,6 +67,7 @@
 # @param CRED_DST_BOX (optional) - the box tag the login is copied to
 # @param CRED_SLOT (optional) - the target's slot: main (default), or 2 for claude, its second config folder; the source is always its main login
 # @param CRED_REPLACE_ACCOUNT (optional) - the owner's msg id (a lowercase UUID) whose go replaces a main login of another known account label; not a lowercase UUID = FATAL, exit 1
+# @param CRED_REPLACE_TRUSTED (optional) - with CRED_REPLACE_ACCOUNT: the trusted accounts, a comma list of the sha256 (64 hex) of each lowercased email, or "none"; set = the go is a standing one: only between two listed accounts, never an older token; else FATAL, exit 1
 # @param CRED_ALWAYS (optional) - 1: write the login also when it is the same or of the same expiry (never an older one); default 0
 # @param CRED_AGENT_USER (optional) - default SPOOL_AGENT_USER (env, else box.env), else this user
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -88,6 +96,9 @@ do_spl_agent_cred_sync() {
   CS_REPLACE="${CRED_REPLACE_ACCOUNT:-}"
   [[ -z "$CS_REPLACE" || "$CS_REPLACE" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
     { do_log "FATAL CRED_REPLACE_ACCOUNT must be the owner's msg id, a lowercase UUID: nothing copied"; return 1; }
+  CS_TRUSTED="${CRED_REPLACE_TRUSTED:-}"
+  [[ -z "$CS_TRUSTED" || ( -n "$CS_REPLACE" && "$CS_TRUSTED" =~ ^(none|[0-9a-f]{64}(,[0-9a-f]{64})*)$ ) ]] ||
+    { do_log "FATAL CRED_REPLACE_TRUSTED must be none or a comma list of sha256 hex, with CRED_REPLACE_ACCOUNT: nothing copied"; return 1; }
   CS_ALWAYS="${CRED_ALWAYS:-0}"; CS_RESAME=0
   [[ "$CS_ALWAYS" == 0 || "$CS_ALWAYS" == 1 ]] || { do_log "FATAL CRED_ALWAYS must be 0 or 1, got: '$CS_ALWAYS'"; return 1; }
   CS_NAME="$vendor $slot ${CRED_SRC_BOX:-?} -> ${CRED_DST_BOX:-?}"
@@ -223,9 +234,11 @@ _cs_sync() {
   if ((main)) && [[ -n "$CS_SLAB" && "$CS_DLAB" != "$CS_SLAB" ]]; then
     [[ "$CS_DLAB" != none && -z "${CS_REPLACE:-}" ]] && { _cs_say "REFUSED the target's main login is another account ($CS_DLAB, the source $CS_SLAB): a main login is never written with another label"; return 2; }
     [[ "$CS_DLAB" != none ]] && swap=1
+    ((swap)) && [[ -n "$CS_TRUSTED" ]] && { _cs_trusted_pair || return 2; }
     ((swap)) || [[ "${CS_DNEW[0]}" == 1 ]] || { _cs_say "REFUSED the target's main login names no account: its label is unknown, nothing copied"; return 2; }
   fi
-  if ((swap)); then _cs_swap_info; what="replaced the account $CS_DLAB with $CS_SLAB on the owner's go, expires $u"
+  if ((swap)) && [[ -z "$CS_TRUSTED" ]]; then _cs_swap_info; what="replaced the account $CS_DLAB with $CS_SLAB on the owner's go, expires $u"
+  elif ((swap)) && ((CS_SAME)); then what="the token files the same (${CS_SSHA[*]}), the account fields replaced, expires $u"
   elif ! ((main)) && [[ -n "$CS_SLAB" && "$CS_DLAB" != "$CS_SLAB" ]]; then what="replaced the stale account $CS_DLAB with $CS_SLAB"
   elif ((CS_SAME)) && ((${#CS_MNEW[@]} == 0)) && [[ "$CS_ALWAYS" == 1 ]]; then CS_RESAME=1; what="installed again, the same files (${CS_SLAB:+$CS_SLAB }${CS_SSHA[*]}), expires $u"
   elif ((CS_SAME)) && ((${#CS_MNEW[@]} == 0)); then _cs_say "up to date (${CS_SLAB:+$CS_SLAB, }${CS_SSHA[*]})"; return 0
@@ -237,8 +250,21 @@ _cs_sync() {
   elif ((CS_SEXP == CS_DEXP)) && [[ "$CS_ALWAYS" == 1 ]]; then what="copied ${CS_SLAB:+$CS_SLAB }${CS_SSHA[*]} of the same expiry, expires $u"
   else _cs_say "the source is not newer (expires $u, the target $(_l2_utc $((CS_DEXP * 1000)))): nothing copied"; return 0
   fi
+  ((swap)) && [[ -n "$CS_TRUSTED" ]] && { CS_RESAME=0; what="replaced the account $CS_DLAB with $CS_SLAB (both trusted, the standing go $CS_REPLACE): $what"; }
   [[ "$CS_DRY" == 1 ]] && { _cs_say "PLAN $what, then the $CS_PROOF -p proof (DRY_RUN)"; return 0; }
   _cs_copy "$what"
+}
+
+# _cs_trusted_pair: 0 when the source's and the target's account emails are
+# both on CS_TRUSTED (sha256s); the hashes stay in this function.
+_cs_trusted_pair() {
+  local sm dm sin=no din=no
+  sm="$(_cs_at "$CS_SRC" facctmail "$CS_SACCT" 2>/dev/null)"; dm="$(_cs_at "$CS_DST" facctmail "$CS_ACCT" 2>/dev/null)"
+  [[ "$sm" =~ ^[0-9a-f]{64}$ && ",$CS_TRUSTED," == *",$sm,"* ]] && sin=yes
+  [[ "$dm" =~ ^[0-9a-f]{64}$ && ",$CS_TRUSTED," == *",$dm,"* ]] && din=yes
+  [[ "$sin$din" == yesyes ]] && return 0
+  _cs_say "REFUSED the target's main login is another account ($CS_DLAB, the source $CS_SLAB) and the standing go holds only between trusted accounts (the source trusted: $sin, the target: $din): nothing copied"
+  return 1
 }
 
 # CRED_REPLACE_ACCOUNT: the owner's go named, and an older source token said.

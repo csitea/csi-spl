@@ -48,6 +48,8 @@
 #                                600, the old one kept as FILE.bak-cred-TS); "<sha12>"
 #   agent-login-cred.sh facct    FILE       the account label of a .claude.json FILE
 #   agent-login-cred.sh facctget FILE       its {oauthAccount, hasCompletedOnboarding}
+#   agent-login-cred.sh facctmail FILE      the sha256 (64 hex) of the account's email,
+#                                lowercased, or "none": never the address (SPL-8387)
 #   agent-login-cred.sh facctput FILE TS    acctput into FILE, kept first as .bak-cred-TS
 #   agent-login-cred.sh frestore FILE TS [new]  FILE.bak-cred-TS back to FILE; with
 #                                no .bak and "new" (the copy made FILE) it is removed,
@@ -56,6 +58,9 @@
 #                                a marker of the login, SPL-7877), else "no"
 #   agent-login-cred.sh fprobe   BIN ENV ARG...  the probe with <home>/.local/bin/BIN
 #                                (else BIN on PATH), ENV "NAME=<dir under home>" or "-"
+# Every probe runs without the caller's agent-session env (SPOOL_*, CLAUDE*,
+# ANTHROPIC_*, TMUX*; SPL-8387): run from an agent's session, the spool hooks
+# answered that agent's inbox in the probe, and an API key proves no login.
 #
 # Spec 192 row L8 (the web-UI login copy, do_spl_ws_login_copy): with
 # LOGIN_TENANT=<W> the user is the one THIS box binds to workspace <W>, never
@@ -279,6 +284,14 @@ lc_acct() {
   if [ -n "$u" ]; then printf 'acct-%s\n' "$(printf '%s' "$u" | sha256sum | cut -c1-8)"; else echo none; fi
 }
 
+# lc_acctmail: the sha256 of the account's lowercased email, or "none"; the
+# address itself never leaves this function (stdin of sha256sum, no argv).
+lc_acctmail() {
+  local m
+  m="$(lc_as jq -r '.oauthAccount.emailAddress // empty' "$LC_JSON" 2>/dev/null)"
+  if [ -n "$m" ]; then printf '%s' "${m,,}" | sha256sum | cut -c1-64; else echo none; fi
+}
+
 # Merge {oauthAccount, hasCompletedOnboarding} from stdin into the slot's
 # .claude.json (Q3 of the design: nothing else crosses boxes), temp + mv, 600.
 lc_acctput() {
@@ -297,7 +310,8 @@ lc_acctput() {
 }
 
 lc_probe() {
-  local out rc cmd bin
+  local out rc cmd bin v LC_PROBE_UNSET=()
+  for v in $(compgen -e); do [[ "$v" =~ ^(SPOOL_|CLAUDE|ANTHROPIC_|TMUX) ]] && LC_PROBE_UNSET+=(-u "$v"); done
   if [ -n "${LOGIN_PROBE_CMD:-}" ]; then cmd="$LOGIN_PROBE_CMD"
   elif [ -n "${LC_PROBE_LINE:-}" ]; then cmd="$LC_PROBE_LINE"
   else
@@ -309,7 +323,7 @@ lc_probe() {
       cmd="$LC_SU env HOME=$LC_HOME timeout ${LOGIN_PROBE_TIMEOUT:-120} $bin -p 'Reply with the single word ok.'"
     fi
   fi
-  out="$(cd / && LOGIN_PROBE_SLOT="$LC_SLOT" bash -c "$cmd" </dev/null 2>&1)"; rc=$?
+  out="$(cd / && env "${LC_PROBE_UNSET[@]}" LOGIN_PROBE_SLOT="$LC_SLOT" bash -c "$cmd" </dev/null 2>&1)"; rc=$?
   out="$(printf '%s' "$out" | tr -s '\n\r\t' '   ' | cut -c1-160)"
   if grep -qiE "$LC_EXPIRED_RE" <<<"$out"; then echo "expired $out"
   elif grep -qiE "$LC_LIMITED_RE" <<<"$out"; then echo "limited $out"
@@ -403,6 +417,7 @@ case "${1:-}" in
   fget)  lc_as cat "$(lc_rel "${2:-}")" ;;
   fput)  lc_ts "${3:-}"; f="$(lc_rel "${2:-}")"; lc_mkparent "$f" && lc_write "$f" bak-cred "$3" ;;
   facct) LC_JSON="$(lc_rel "${2:-}")"; lc_acct ;;
+  facctmail) LC_JSON="$(lc_rel "${2:-}")"; lc_acctmail ;;
   facctget) lc_as jq -c '{oauthAccount, hasCompletedOnboarding}' "$(lc_rel "${2:-}")" ;;
   facctput) lc_ts "${3:-}"; LC_JSON="$(lc_rel "${2:-}")"
             if lc_as test -e "$LC_JSON"; then lc_as cp -p "$LC_JSON" "$LC_JSON.bak-cred-$3" || exit 1; fi

@@ -42,6 +42,10 @@
 # @description      the profile a lane leaves open for the owner on purpose (its
 # @description      --remote-debugging-port runs in that profile). Such a tree is
 # @description      never listed or killed; one `SPARED owner-ui` line names it.
+# @description      Not spared (W1): a cr-profile / cr-profile-<id|pid<n>> dir, the
+# @description      per-agent headless MCP browser of mcp-start-chrome.sh, and any
+# @description      tree with a --headless argv token on its chain (the owner's
+# @description      browser is headed).
 # @description      DISPLAY / WAYLAND_DISPLAY is NOT the test: a tmux server started
 # @description      from a desktop terminal hands them to every pane, so it would
 # @description      spare every real orphan, while the profile path is set only by
@@ -131,28 +135,41 @@ orphan_process_is_never_listed() {
 # orphan_process_owner_ui_profile <cmdline>: the mcp-bot cr-* profile dir its
 # --user-data-dir (or crashpad's --database) names, else nothing and false.
 # The flag is a whole argv token; the path must hold /.local/mcp-bot/cr-<name>.
+# cr-profile and cr-profile-<id|pid<n>> are the per-agent headless MCP browsers
+# of mcp-start-chrome.sh, never the owner's UI: not spared (SPL-8455 W1).
 orphan_process_owner_ui_profile() {
   [[ "$1" =~ (^|[[:space:]])--(user-data-dir|database)[=[:space:]]([^[:space:]]*/\.local/mcp-bot/cr-[^/[:space:]]+) ]] || return 1
-  printf '%s' "${BASH_REMATCH[3]}"
+  local prof="${BASH_REMATCH[3]}"
+  [[ "${prof##*/}" =~ ^cr-profile(-|$) ]] && return 1
+  printf '%s' "$prof"
+}
+
+# orphan_process_is_headless <cmdline>: true when a --headless argv token is on it.
+orphan_process_is_headless() {
+  [[ "$1" =~ (^|[[:space:]])--headless(=[^[:space:]]*)?([[:space:]]|$) ]]
 }
 
 # orphan_process_owner_ui_root <proc dir> <pid>: "<root pid> <profile>" when the
 # pid or a parent (up to 64 steps) runs in an owner UI profile; the root is the
 # topmost such process, so a browser and its children make one tree (SPL-8455).
+# The owner's UI browser is headed: a --headless one on the chain spares nothing.
 orphan_process_owner_ui_root() {
-  local proc_dir="$1" cur="$2" root="" prof="" p cmd stat_content _st ppid steps=0
+  local proc_dir="$1" cur="$2" root="" prof="" p cmd stat_content _st ppid steps=0 headless=0
   while [[ "$cur" =~ ^[0-9]+$ ]] && ((cur > 1 && steps < 64)); do
     steps=$((steps + 1))
     cmd=""
     [[ -r "$proc_dir/$cur/cmdline" ]] && cmd="$(tr '\0' ' ' <"$proc_dir/$cur/cmdline" 2>/dev/null)"
-    if p="$(orphan_process_owner_ui_profile "$cmd")"; then root="$cur"; prof="$p"; fi
+    if p="$(orphan_process_owner_ui_profile "$cmd")"; then
+      root="$cur"; prof="$p"
+      orphan_process_is_headless "$cmd" && headless=1
+    fi
     [[ -r "$proc_dir/$cur/stat" ]] || break
     stat_content="$(<"$proc_dir/$cur/stat")" 2>/dev/null || break
     read -r _st ppid _ <<<"${stat_content##*)}"
     [[ "$ppid" != "$cur" ]] || break
     cur="$ppid"
   done
-  [[ -n "$root" ]] || return 1
+  [[ -n "$root" && "$headless" == 0 ]] || return 1
   printf '%s %s' "$root" "$prof"
 }
 

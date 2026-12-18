@@ -71,6 +71,11 @@
 #      SPARED (one line per tree) and never killed, also under --json; a plain
 #      orphan beside it and look-alike profiles are still listed; red control:
 #      the reaper without the spare lists and kills the browser
+#  47. Agent headless MCP Chrome (SPL-8455 W1): a --headless root on
+#      cr-profile-<id> (mcp-start-chrome.sh) with a child and its crashpad
+#      handler, and a --headless root on another cr-* dir with a child, are
+#      listed and killed, never SPARED; red controls: each rule removed spares
+#      its tree again
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -906,9 +911,12 @@ plant_owner_ui() {
   plant_proc 1606 "chromium" "/usr/lib/chromium/chromium --user-data-dir=/srv/ui-user/.config/chromium" "" "$UI_WT" 1
   plant_proc 1607 "chromium" "/usr/lib/chromium/chromium --xuser-data-dir=$UI_PROF" "" "$UI_WT" 1
   plant_proc 1608 "chromium" "/usr/lib/chromium/chromium --user-data-dir=/srv/ui-user/.local/mcp-bot/cr-" "" "$UI_WT" 1
-  # A start time before c-004's retire (so the kill path may signal), keeping each ppid
+  owner_ui_started 1601 1602 1603 1604 1605 1606 1607 1608
+}
+# A start time before c-004's retire (so the kill path may signal), keeping each ppid
+owner_ui_started() {
   local pid ppid ticks=$(( ($(date -u -d '2026-10-02T11:00:00Z' +%s) - RACE_BOOT) * RACE_TCK ))
-  for pid in 1601 1602 1603 1604 1605 1606 1607 1608; do
+  for pid in "$@"; do
     read -r _ _ _ ppid _ <"$PROC/$pid/stat"
     printf '%s (x) S %s 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 %s\n' "$pid" "$ppid" "$ticks" >"$PROC/$pid/stat"
   done
@@ -940,12 +948,42 @@ json_ok=$(python3 -c "import json, sys; d=json.loads(sys.stdin.read()); print(so
 red_func="$T/orphan-process-reap.red.func.sh"
 sed 's/if ui_root="\$(orphan_process_owner_ui_root "\$proc_dir" "\$cand_pid")"; then/if false; then/' "$FUNC_SH" >"$red_func"
 : >"$KILL_LOG"; rm -f "$STAMP"
-red_out=$( (source "$red_func"; DRY_RUN=0 ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" do_fleet_orphan_process_reap) 2>&1)
+red_out=$( (source "$FUNC_SH"; source "$red_func"; DRY_RUN=0 ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" do_fleet_orphan_process_reap) 2>&1)
 if ((rc == 1)) && [[ "$json_ok" == True && "$(cat "$T/json.err")" == *"SPARED owner-ui tree root=1601"* ]] &&
   ! cmp -s "$FUNC_SH" "$red_func" && [[ "$red_out" == *"orphan pid=1601"* ]] && grep -qx 'KILL 1601' "$KILL_LOG"; then
   pass "46. --json keeps stdout a JSON array of the 4 orphans, SPARED on stderr; red control without the spare lists and kills the owner's browser"
 else
   fail "46. Owner UI --json / red control (rc=$rc json_ok=$json_ok err=$(cat "$T/json.err") red=$red_out)"
+fi
+
+# ---- 47. An agent's headless MCP Chrome is not the owner's UI (SPL-8455 W1) ---
+AGENT_PROF="/srv/ui-user/.local/mcp-bot/cr-profile-c-004"
+HEADLESS_PROF="/srv/ui-user/.local/mcp-bot/cr-mail-y"
+clear_procs
+plant_proc 1701 "chrome" "/usr/bin/google-chrome --headless --user-data-dir=$AGENT_PROF --remote-debugging-pipe" "" "$UI_WT" 1
+plant_proc 1702 "chrome" "/opt/google/chrome/chrome --type=renderer --user-data-dir=$AGENT_PROF" "" "$UI_WT" 1701
+plant_proc 1703 "chrome_crashpad" "/opt/google/chrome/chrome_crashpad_handler --database=$AGENT_PROF/Crashpad" "" "$UI_WT" 1
+plant_proc 1704 "chrome" "/usr/bin/google-chrome --headless=new --user-data-dir=$HEADLESS_PROF" "" "$UI_WT" 1
+plant_proc 1705 "chrome" "/opt/google/chrome/chrome --type=gpu-process --user-data-dir=$HEADLESS_PROF" "" "$UI_WT" 1704
+owner_ui_started 1701 1702 1703 1704 1705
+: >"$KILL_LOG"; rm -f "$STAMP"
+out=$(ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" run_check 0 2>&1); rc=$?
+kills=$(sort "$KILL_LOG" | tr '\n' ' ')
+red_prof="$T/orphan-process-reap.red-prof.func.sh"
+red_hl="$T/orphan-process-reap.red-headless.func.sh"
+sed '/\^cr-profile(-|\$) \]\] && return 1$/d' "$FUNC_SH" >"$red_prof"
+sed 's/orphan_process_is_headless "\$cmd" && headless=1/:/' "$FUNC_SH" >"$red_hl"
+rm -f "$STAMP"
+red_prof_out=$( (source "$FUNC_SH"; source "$red_prof"; DRY_RUN=1 do_fleet_orphan_process_reap) 2>&1)
+rm -f "$STAMP"
+red_hl_out=$( (source "$FUNC_SH"; source "$red_hl"; DRY_RUN=1 do_fleet_orphan_process_reap) 2>&1)
+if ((rc == 1)) && [[ "$out" != *"SPARED"* && "$kills" == "KILL 1701 KILL 1702 KILL 1703 KILL 1704 KILL 1705 " ]] &&
+  ! cmp -s "$FUNC_SH" "$red_prof" && ! cmp -s "$FUNC_SH" "$red_hl" &&
+  [[ "$red_prof_out" == *"SPARED owner-ui tree root=1703 profile=$AGENT_PROF"* && "$red_prof_out" != *"profile=$HEADLESS_PROF"* ]] &&
+  [[ "$red_hl_out" == *"SPARED owner-ui tree root=1704 profile=$HEADLESS_PROF"* && "$red_hl_out" != *"profile=$AGENT_PROF"* ]]; then
+  pass "47. Agent headless Chrome on cr-profile-c-004 (root, child, crashpad) and a --headless root on cr-mail-y (with child): listed and killed, none SPARED; red controls: without the cr-profile rule its crashpad is SPARED, without the headless rule cr-mail-y is"
+else
+  fail "47. Headless agent Chrome (rc=$rc kills=$kills out=$out red_prof=$red_prof_out red_hl=$red_hl_out)"
 fi
 
 rm -f "$STAMP"; unset KILL_LOG_FILE

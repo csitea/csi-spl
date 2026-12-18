@@ -33,6 +33,11 @@ TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
 fails=0
 for b in yq jq python3 gzip; do command -v "$b" >/dev/null || { echo "SKIP: no $b"; exit 0; }; done
+# the tree may belong to another user than the caller, and HOME may be empty
+# (in_orc empties it): trust this repo for every git call of the test and the
+# action through the environment, never the caller's git config (SPL-8459)
+_gc=${GIT_CONFIG_COUNT:-0}
+export "GIT_CONFIG_KEY_$_gc=safe.directory" "GIT_CONFIG_VALUE_$_gc=$APP_ROOT" GIT_CONFIG_COUNT=$((_gc + 1))
 
 FUNC="$PROJ_ROOT/src/bash/run/spl-public-dataset-export.func.sh"
 SQLD="$PROJ_ROOT/src/sql/public-dataset/v1"

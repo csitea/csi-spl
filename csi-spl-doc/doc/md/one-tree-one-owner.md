@@ -28,6 +28,10 @@ Git refuses a tree whose owner is not the caller ("dubious ownership")
 unless the caller's own config names it in `safe.directory`; the agent user's
 config carries it, as on the working box. A test that runs git with a
 throwaway `HOME` has no such config: that case is SPL-7925's.
+Such a test trusts its own repo through the environment, never through
+the caller's config: `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>=safe.directory`,
+`GIT_CONFIG_VALUE_<n>=<the repo>`, appended after any the caller set
+(`csi-spl-orc/src/bash/tests/public-dataset-export.tst.sh`, SPL-8459).
 
 ## 2. What was off, measured on the split box (2026-12-14)
 

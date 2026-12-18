@@ -12,13 +12,14 @@ import (
 )
 
 // askOps is every `spool ask` op, for the usage line.
-const askOps = "list put ack done decline raise escalate release dead queue pause enqueue lock-next renew reopen pool category holds"
+const askOps = "list put ack done decline raise escalate release dead queue pause enqueue lock-next renew reopen pool category holds position"
 
 // cmdAsk is `spool ask <op>` (CLE-77929): record, work or list the fleet's
 // asks to the orchestrator - the primitive do_spl_asks_* build on - and the
 // OD pool's jobs, role od (spec 134 3.4: enqueue, lock-next, renew, release,
-// done, decline, reopen, pool, list --role od --free). Prints the hub's
-// answer {fleet, created, asks[, dead][, pool]}.
+// done, decline, reopen, pool, list --role od --free), and position, the
+// dispatch holder's move of a queued row on the owner's word (spec 153
+// 3.22.7). Prints the hub's answer {fleet, created, asks[, dead][, pool]}.
 func cmdAsk(cfg *config.Config, args []string) int {
 	op := "list"
 	if len(args) > 0 && len(args[0]) > 0 && args[0][0] != '-' {
@@ -36,7 +37,7 @@ func cmdAsk(cfg *config.Config, args []string) int {
 	discussion := fs.String("discussion", "", "put: the owner topic it works for, a lowercase uuid (default: the hub resolves --topic dispatch-<topic8>)")
 	var sourceMsgs stringList
 	fs.Var(&sourceMsgs, "source-msg", "put: a source message uuid the ask acts on (repeatable)")
-	by := fs.String("by", "", "ack|done|decline|raise|escalate|release|dead|queue|renew|reopen|pool --set: the acting agent, <ID>@<box>")
+	by := fs.String("by", "", "ack|done|decline|raise|escalate|release|dead|queue|renew|reopen|position|pool --set: the acting agent, <ID>@<box>")
 	reason := fs.String("reason", "", "done|decline|dead: why (a decline and a dead-letter need one)")
 	placement := fs.String("placement", "", "queue: what the placer launches, <vendor>:<slug> (optional)")
 	class := fs.String("class", "", "queue: the work class, ci, refactor, bug or feature (required unless stored)")
@@ -62,6 +63,7 @@ func cmdAsk(cfg *config.Config, args []string) int {
 	set := fs.Bool("set", false, "pool: write the fields given below (with --by)")
 	holds := fs.String("holds", "", `holds: the placer's whole map as a JSON object {"<ask_id>": "<reason>"}; {} clears every hold`)
 	poolFields := askPoolFlags(fs)
+	before, after, ownerMsg := askPositionFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -83,7 +85,8 @@ func cmdAsk(cfg *config.Config, args []string) int {
 		Class: *class, Flag: *flagF, FlagMsg: *flagMsg,
 		Gen: *gen, Refuse: *refuse, Free: *free, Seat: *seat, Vendor: *vendor, Harness: *harness, Caps: splitList(*caps),
 		IssueKey: *issue, DedupeKey: *dedupe, VendorAllow: *vendorAllow, Needs: *needs, LeaseS: *lease, NeedsOwner: *needsOwner,
-		PoolSet: *set, Pool: poolFields(), WorkKind: *workKind, CategoryPath: *category, Holds: holdMap})
+		PoolSet: *set, Pool: poolFields(), WorkKind: *workKind, CategoryPath: *category, Holds: holdMap,
+		Before: *before, After: *after, OwnerMsg: *ownerMsg})
 	if err != nil {
 		return fail(err)
 	}
@@ -105,6 +108,15 @@ func askHoldsFlag(op, raw string) (map[string]string, error) {
 		return nil, fmt.Errorf("ask: --holds must be a JSON object of ask id to reason, e.g. {} or {\"<ask_id>\": \"<why>\"}")
 	}
 	return m, nil
+}
+
+// askPositionFlags declares the position flags (spec 153 3.22.7): the
+// dispatch holder moves a queued row on the owner's word.
+func askPositionFlags(fs *flag.FlagSet) (before, after, ownerMsg *string) {
+	before = fs.String("before", "", "position: put --id right before this queued ask (or --after)")
+	after = fs.String("after", "", "position: put --id right after this queued ask (or --before)")
+	ownerMsg = fs.String("owner-msg", "", "position: the owner message id that asked for the move (a lowercase UUID; recorded in rank_by)")
+	return before, after, ownerMsg
 }
 
 // askPoolFlags declares the pool --set fields on fs; the func it returns,

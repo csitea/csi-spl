@@ -2031,7 +2031,9 @@ pick changes (3.22.8, row Q1): a head with a `rank_by` is taken as it is.
 **Who may drag.** An operator admin, in the page. An agent has no drag door. When
 the owner asks in words ("put this one ahead"), the dispatch holder uses the same
 op through `ask_op position`, with the owner's msg id required and recorded in
-`rank_by`, as `SPAWN_BYPASS` does today.
+`rank_by`, as `SPAWN_BYPASS` does today. The box CLI verb is
+`spool ask position --id <ask> --by <ID>@<box> --owner-msg <uuid> --before|--after <ask>`
+(SPL-8454).
 
 **Not only a mouse.** HTML drag does not fire on a phone and has no keyboard. Each
 row also has Move up, Move down and "Move to position" (a number), all the same

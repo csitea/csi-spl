@@ -149,7 +149,7 @@ Record, escalate, or resolve asks to the orchestrator, and manage on-demand pool
 
 | Flag | Default | Description |
 |---|---|---|
-| Operation argument | `list` | Subcommand: `list`, `put`, `ack`, `done`, `decline`, `raise`, `escalate`, `release`, `dead`, `queue`, `enqueue`, `lock-next`, `renew`, `reopen`, `pool` |
+| Operation argument | `list` | Subcommand: `list`, `put`, `ack`, `done`, `decline`, `raise`, `escalate`, `release`, `dead`, `queue`, `enqueue`, `lock-next`, `renew`, `reopen`, `pool`, `category`, `holds`, `position` |
 | `--fleet <slug>` | none | Target fleet identifier |
 | `--id <msg_id>` | none | Ask identifier (original message ID) |
 | `--role <role>` | `orch` (put) | Recipient role or list filter |
@@ -182,9 +182,18 @@ Record, escalate, or resolve asks to the orchestrator, and manage on-demand pool
 | `--vendor-out <v>` | none | Paused vendor |
 | `--out-until <ts>` | none | Pause expiration RFC 3339 timestamp |
 | `--kinds <kinds>` | none | Comma-separated enabled job kinds |
+| `--before <ask_id>` | none | `position`: move `--id` right before this queued ask (exactly one of `--before` and `--after`) |
+| `--after <ask_id>` | none | `position`: move `--id` right after this queued ask |
+| `--owner-msg <uuid>` | none | `position`: the owner message id that asked for the move (required, recorded in `rank_by`) |
 
 ```bash
 spool ask list --fleet default --role orch
+```
+
+`spool ask position` is the dispatch holder's move of a queued row when the owner asks in words (spec 153 section 3.22.7): the row takes the priority of the row it now sits directly above, and the hub's answer is that row with its new `position` and `priority`. The client refuses a missing or non-UUID `--owner-msg`, and both or neither of `--before` and `--after`, before it dials; the hub answers `409 stale_position` when the neighbour is no longer queued.
+
+```bash
+spool ask position --fleet default --id <ask_id> --by c-003@<box> --owner-msg <owner msg uuid> --before <ask_id>
 ```
 
 <a id="ws-doc-813c0ce8-2775-4535-97bc-ba3715c7f4eb"></a>

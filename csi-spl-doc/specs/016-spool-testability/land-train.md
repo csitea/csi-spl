@@ -133,13 +133,26 @@ the R09 head `d91a3effce` plus this row, n=1 run per state:
   (`LAND_TRAIN=1`), its status reading the queue, and the runbook's land-turn
   steps: row R11 (SPL-8286), built. A GO'd push enqueues only when the
   switch is on (`LAND_TRAIN=1` for one push, or cnf `env.land_train.enqueue`
-  1); the switch stays off on every box until a changed patch needs a delta
-  GO (SPL-8354), so until then the row `land-train` (section 1) runs the
-  train only on entries pushed by hand or by a `LAND_TRAIN=1` push. The
-  lane's `PUSH_CMD=status` reads its entry's own release: `PUSHED <its own
+  1). The switch is off on every box until the orchestrator turns it on,
+  so until then the row `land-train` (section 1) runs the train only on
+  entries pushed by hand or by a `LAND_TRAIN=1` push.
+  The lane's `PUSH_CMD=status` reads its entry's own release: `PUSHED <its own
   landed top>` with its own `range=` (the train's top is `train=`), and
   `QUEUED`, exit 3, while that land cannot be confirmed (a failed fetch);
   the how-to: `csi-spl-doc/doc/md/runbook-orchestrator.md` section 3.2.
+- **A changed GO'd head needs a delta GO** (SPL-8354, built; R7 r2 N1 + N2
+  of SPL-8286). With the switch on, a HEAD with no GO of its own enqueues
+  the GO'd sha only when its patch is that sha's (`git patch-id --verbatim`
+  of `<merge base>..<sha>`: a clean replay onto a moved master). While a GO'd
+  sha of the lane has not landed (not on master, and no commit there is it as
+  a rebase leaves it: the same author, author date and subject), any other
+  HEAD is `REFUSED ... it needs a delta GO`, exit 1, never queued and never
+  pushed: a new commit on the GO'd head, a rebase next to a line master
+  changed (the hunk's context is another patch), a whitespace-only change
+  such as a dedent. A GO'd sha the train landed blocks nothing: the lane's
+  next commit with no GO pushes as before. Tests: cases 11 to 14 of
+  `csi-spl-orc/src/bash/tests/spl-push-master-train.tst.sh` (case 8 is the
+  clean replay).
 - Rule 2 reading a train range that holds other lanes' commits: row R12,
   section 5.
 - While master is red, landing only the fix / revert and changes clear of the

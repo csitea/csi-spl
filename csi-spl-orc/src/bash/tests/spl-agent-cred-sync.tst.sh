@@ -29,6 +29,10 @@
 #      lines name the id and both labels), 600, .bak-cred kept; set and the
 #      proof fails -> both files put back; set on an unlabelled target ->
 #      REFUSED, exit 2; DRY_RUN=1 plans only
+#  13b. (SPL-8387) CRED_REPLACE_TRUSTED: not "none" or a list of sha256 hex,
+#      or set without CRED_REPLACE_ACCOUNT -> FATAL, exit 1, nothing copied;
+#      "none" with the go -> another account REFUSED (no one trusted), exit 2
+#      (the trusted swap itself: spl-auth-replica.tst.sh cases 4b-4g)
 #   9. do_spl_agent_login2_sync is the wrapper: CRED_* boxes in the caller's
 #      env do not reach it; no cron row runs claude's cred sync (owner N); the
 #      one agy row agy-cred-sync runs its script (SPL-7877)
@@ -165,6 +169,17 @@ c13_dry() { local r="$1" out rc
   [[ $rc == 0 && "$out" == *"PLAN replaced the account $(lab uuid-b) with $(lab uuid-a) on the owner's go"*"(DRY_RUN)"* ]] && c13_kept && [[ ! -s "$PLOG" ]] &&
     ! ls "$PH"/.claude.json.bak-cred-* >/dev/null 2>&1 || { echo "  rc=$rc out=$out"; return 1; }
 }
+c13_trusted() { local r="$1" out rc v h
+  h="$(printf x | sha256sum | cut -c1-64)"
+  for v in "yes|$GO" "${h^^}|$GO" "$h,|$GO" "$h|"; do
+    c13_fix; out="$($r CRED_VENDOR=claude CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0 CRED_REPLACE_TRUSTED="${v%%|*}" CRED_REPLACE_ACCOUNT="${v#*|}")"; rc=$?; ALL+="$out"
+    [[ $rc == 1 && "$out" == *"FATAL CRED_REPLACE_TRUSTED must be none or a comma list of sha256 hex, with CRED_REPLACE_ACCOUNT: nothing copied"* ]] && c13_kept && [[ ! -s "$PLOG" ]] ||
+      { echo "  '$v' rc=$rc out=$out"; return 1; }
+  done
+  c13_fix; out="$($r CRED_VENDOR=claude CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0 CRED_REPLACE_TRUSTED=none CRED_REPLACE_ACCOUNT="$GO")"; rc=$?; ALL+="$out"
+  [[ $rc == 2 && "$out" == *"REFUSED the target's main login is another account"*"the source trusted: no, the target: no"* ]] && c13_kept && [[ ! -s "$PLOG" ]] ||
+    { echo "  none rc=$rc out=$out"; return 1; }
+}
 c14_newer() { local r="$1" out rc
   reset; mkuni "$HH" 2030-01-01T00:00:00Z; mkagy "$PH" 2029-01-01T00:00:00Z
   out="$($r CRED_VENDOR=agy CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0)"; rc=$?; ALL+="$out"
@@ -273,6 +288,7 @@ chk c13_bad run && pass "13. CRED_REPLACE_ACCOUNT not a lowercase UUID: FATAL, e
 chk c13_swap run && pass "13. CRED_REPLACE_ACCOUNT on a labelled main target: replaced though older, INFO id + labels, 600, .bak-cred kept" || fail "13c. $(cat "$T/msg")"
 chk c13_rollback run && pass "13. CRED_REPLACE_ACCOUNT and a failed proof: the credential and the .claude.json put back, exit 1" || fail "13d. $(cat "$T/msg")"
 chk c13_unknown run && pass "13. CRED_REPLACE_ACCOUNT on an unlabelled main target: REFUSED, exit 2" || fail "13e. $(cat "$T/msg")"
+chk c13_trusted run && pass "13b. CRED_REPLACE_TRUSTED malformed or without the go: FATAL, exit 1; none: another account REFUSED, exit 2" || fail "13g. $(cat "$T/msg")"
 chk c13_dry run && pass "13. CRED_REPLACE_ACCOUNT with DRY_RUN=1: plans the replace, changes nothing" || fail "13f. $(cat "$T/msg")"
 
 chk c14_newer run && pass "14. agy unified, newer source: the token copied, the marker made (600, empty), the target's legacy pair kept, the proof" || fail "14a. $(cat "$T/msg")"

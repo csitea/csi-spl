@@ -21,8 +21,16 @@
 # @description pinned key) opens the sealed copy into a fresh 0700 directory on
 # @description tmpfs; then do_spl_agent_cred_sync copies it, source = that
 # @description directory (auth-replica-peer.sh, read ops only), target = this
-# @description box, CRED_ALWAYS=1, with every guard of the sync: never older, never another
-# @description account label on the main login, temp + mv mode 600 with the
+# @description box, CRED_ALWAYS=1, with every guard of the sync: never older; another
+# @description account label on the main login only between two TRUSTED accounts
+# @description (SPL-8387: the standing go, owner HUM-10 t1 811203de msg d39c2734
+# @description "set it now to replicate the auth automatically", passed as
+# @description CRED_REPLACE_ACCOUNT; the trusted list, msgs 2e1298b8 and 176565ca:
+# @description one list for the whole fleet, the private overlay's section
+# @description claude_trusted_accounts plus cnf env.box.auth_replicator.trusted_accounts,
+# @description handed to the sync as CRED_REPLACE_TRUSTED, sha256 of each lowercased
+# @description address, never an address); any other account still REFUSED, exit 2;
+# @description an unlabelled target still refused; temp + mv mode 600 with the
 # @description old file kept as .bak-cred-<UTC>, a headless `claude -p` proof,
 # @description and the old files put back when the proof fails. Running
 # @description agents keep working: the same file swap the ssh sync does. The
@@ -64,6 +72,7 @@
 # @param AUTH_REPLICA_ENV (optional) - dev or prd, default box.env SPOOL_FLEET_ENV, else cnf env.box.auth_replicator.fleet.env
 # @param AUTH_REPLICA_TENANT (optional) - the fleet workspace, default box.env SPOOL_FLEET_TENANT, else cnf env.box.auth_replicator.fleet.tenant
 # @param AUTH_REPLICA_HUB_CMD (optional, tests) - stands in for the hub: gets `auth-replica fetch --kind claude --dir <d>`
+# @param SPL_PRIVATE_CNF (optional) - the private overlay that holds claude_trusted_accounts, default the user's own
 # @param AUTH_REPLICA_SYNC_CMD (optional, tests) - the sync, default do_spl_agent_cred_sync
 # @param AUTH_REPLICA_STATE_DIR (optional) - default <var app dir>/auth-replica
 # @param AUTH_REPLICA_TMP (optional, tests) - the parent of the 0700 directory, default /dev/shm
@@ -108,7 +117,8 @@ _ar_tick() {
   before="$(spl_auth_replica_cred "$user" stat 2>/dev/null | cut -d' ' -f1)"
   fsha="$(sha256sum "$d/$(spl_auth_replica_files files | sed -n 1p)" 2>/dev/null | cut -c1-12)"
   CRED_AGENT_USER="$user" CRED_VENDOR=claude CRED_SRC_BOX=auth-replica CRED_DST_BOX="$here" CRED_PEERS="auth-replica=$d" SPOOL_BOX_TAG="$here" \
-    CRED_PEER_CMD="bash $PROJ_PATH/src/bash/scripts/auth-replica-peer.sh" CRED_ALWAYS=1 DRY_RUN="$dry" ${AUTH_REPLICA_SYNC_CMD:-do_spl_agent_cred_sync}
+    CRED_PEER_CMD="bash $PROJ_PATH/src/bash/scripts/auth-replica-peer.sh" CRED_ALWAYS=1 DRY_RUN="$dry" \
+    CRED_REPLACE_ACCOUNT="$(_ar_go)" CRED_REPLACE_TRUSTED="$(_ar_trusted)" ${AUTH_REPLICA_SYNC_CMD:-do_spl_agent_cred_sync}
   rc=$?
   rm -rf -- "$d"
   ((dry == 0 && rc == 0)) && printf '%s\n' "$now" >"$st/replicator.last"
@@ -214,6 +224,33 @@ _ar_prompt() {
 }
 
 _ar_say() { echo "auth-replicator: $*"; }
+
+# _ar_go: the owner's standing go for the account move (SPL-8387, HUM-10 t1
+# 811203de msg d39c2734); the sync honours it only between two trusted
+# accounts. A function, not a top-level constant: the ./run loader keeps
+# this file lazy (run-eager-files.tst.sh).
+_ar_go() { echo d39c2734-73fb-4893-a5a4-e123f2dc481d; }
+
+# _ar_trusted: the fleet's trusted Claude accounts (cnf
+# env.box.auth_replicator.trusted_accounts, empty in this public repo, plus
+# the private overlay's section claude_trusted_accounts) as the sha256 of
+# each lowercased address, comma joined; "none" when there is none or the
+# overlay does not read. No address reaches argv or a line.
+_ar_trusted() {
+  local oa cnf list more="" a out=""
+  oa="$(basename "$PROJ_PATH")"; oa="${oa%-orc}"
+  cnf="${AUTH_REPLICA_CNF:-$PROJ_PATH/../$oa-cnf/$oa/all.env.yaml}"
+  list="$(yq -r '.env.box.auth_replicator.trusted_accounts // [] | .[]' "$cnf" 2>/dev/null)"
+  # shellcheck source=/dev/null
+  declare -F spl_private_list_strict >/dev/null || source "$PROJ_PATH/../$oa-iac/lib/bash/funcs/spl-private-cnf.func.sh" 2>/dev/null
+  if [[ -s "$(spl_private_cnf_path 2>/dev/null)" ]]; then
+    more="$(spl_private_list_strict claude_trusted_accounts 2>/dev/null)" || { _ar_say "WARN the private overlay's claude_trusted_accounts does not read: no account is trusted" >&2; more=""; }
+  fi
+  while IFS= read -r a; do
+    [[ "$a" == *?@?* ]] && out+="${out:+,}$(printf '%s' "${a,,}" | sha256sum | cut -c1-64)"
+  done <<<"$list"$'\n'"$more"
+  printf '%s\n' "${out:-none}"
+}
 
 # _ar_expiring <user> <now>: 0 when the login here has expired (a dead file
 # with expiresAt 0 too) or expires within cnf

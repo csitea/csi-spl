@@ -58,11 +58,17 @@ and `do_repair_spool_root` open every other file of the spool root to the
 group and set this one to 0600 with no ACL (SPL-8078).
 
 The replica's copy keeps every guard of the ssh copy: newer only (the token
-expiry), a main login is never written with another account label, each file
-through a temp file and a rename as the agent user, mode 600, the old file
-kept as `.bak-cred-<UTC>`, then a headless `claude -p` proof, and the old
-files put back when the proof fails. Running agents keep working; it is the
-same file swap as before.
+expiry), each file through a temp file and a rename as the agent user, mode
+600, the old file kept as `.bak-cred-<UTC>`, then a headless `claude -p`
+proof, and the old files put back when the proof fails. Running agents keep
+working; it is the same file swap as before. One guard differs (SPL-8387): a
+main login of another account label is replaced when BOTH accounts are
+trusted, on the owner's standing go (HUM-10 t1 811203de, msg d39c2734 "set it
+now to replicate the auth automatically"); see the table in 2.6. The ssh copy
+by hand keeps the refusal. The proof runs without the caller's agent-session
+environment (`SPOOL_*`, `CLAUDE*`, `ANTHROPIC_*`, `TMUX*`): started from an
+agent's session, the spool hooks once answered that agent's inbox in the
+proof, which then read `unknown` and rolled a good login back.
 
 ### 2.1 The box lane ops (`wire/auth_replica.go`)
 
@@ -152,7 +158,20 @@ calls the sync with `CRED_ALWAYS=1`:
 | here names no expiry (`expiresAt` 0, what claude writes on "could not be refreshed") | copied, then the proof |
 | newer | copied, then the proof (as before) |
 | older | refused, nothing written (as before) |
-| another account label | refused unless `CRED_REPLACE_ACCOUNT` (as before) |
+| another account label, both accounts trusted | replaced (SPL-8387): the replicator passes the owner's standing go d39c2734 as `CRED_REPLACE_ACCOUNT` and the trusted list as `CRED_REPLACE_TRUSTED`; newer only still holds (an older source is not copied), then the proof, the roll back on a failed one |
+| another account label, either account not trusted | refused, exit 2, nothing written; an unlabelled target is refused too |
+
+The trusted list is one list for the whole fleet (owner msgs 2e1298b8 and
+176565ca): the private overlay's section `claude_trusted_accounts`, the same
+list the resume answers the account dialog with (2.7), plus cnf
+`env.box.auth_replicator.trusted_accounts`, which stays empty in this public
+repo. The addresses never reach git, argv or a log: the sync compares the
+sha256 of each lowercased address (the f-op `facctmail`). An overlay with no
+such section, or one that does not read, trusts nobody. This list is not
+Claude Code's own `.claude.json` key `approvedAccountMoves` (2.1.346: directed
+account pairs `login:<account uuid>:<org uuid>><same>` -> true, beside
+`knownAccounts`), which its "another account" dialog keeps; the replicator
+does not write that key.
 
 A proof that answers `limited` (the login signs in, its usage limit is spent)
 keeps the copy under `CRED_ALWAYS`; `expired` or `unknown` still puts the old

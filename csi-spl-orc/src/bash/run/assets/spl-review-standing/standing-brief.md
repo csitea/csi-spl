@@ -1,7 +1,7 @@
 # Standing R7 review seat on <BOX> (spec 206 F12)
 
 Task: review-standing-<BOX>
-Kind: code_review
+Kind: specs_and_docs
 Class: feature
 Priority: 1
 Epic: SPL-2398

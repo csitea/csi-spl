@@ -109,7 +109,10 @@ do_spl_spawn_enqueue() {
   (( rc == 0 )) || return "$rc"
   pos="$(jq -r '.position // 0' <<<"$row")"
   len="$(jq -r '.queue_len // 0' <<<"$row")"
-  if ! spl_spawn_q_reply "$row" "$by" "queued, position $pos of $len, placed when the box has room${SPAWN_AFTER:+ and $SPAWN_AFTER has landed on origin/master} (ask ${id:0:8}; the queue: \`./run -a do_spl_spawn_queue\`)"; then
+  # SPAWN_ENQUEUE_TOLD: 0 = the sender was not told; a caller that reports it reads it (spl_review_standing_up)
+  # shellcheck disable=SC2034 # read by that caller
+  if SPAWN_ENQUEUE_TOLD=1 && ! spl_spawn_q_reply "$row" "$by" "queued, position $pos of $len, placed when the box has room${SPAWN_AFTER:+ and $SPAWN_AFTER has landed on origin/master} (ask ${id:0:8}; the queue: \`./run -a do_spl_spawn_queue\`)"; then
+    SPAWN_ENQUEUE_TOLD=0
     do_log "WARN ask ${id:0:8} is queued but its sender was not told"
   fi
 }

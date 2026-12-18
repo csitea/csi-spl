@@ -13,7 +13,8 @@
 #   3. go hits: time.Since(..) > 5*time.Second, a Since var >= 600 ms,
 #      time.After(2 * time.Second); passes: time.After(base + 5s), 30 s
 #   4. --diff-base: a pre-existing hit is not reported, an added one is;
-#      --ok allows it as ALLOWED (exit 0); a bad base fails closed (exit 2)
+#      --ok allows it as ALLOWED (exit 0); a bad base fails closed (exit 2);
+#      a renamed test's moved lines stay old, only its new line is refused
 #   5. the pre-push part: an added assert is a lint-test-timing FAIL naming
 #      its command; an event wait or a load-scaled bound passes; a push that
 #      touches no test does not run the part; SPL_TIMING_ASSERT_OK allows a
@@ -112,6 +113,16 @@ rc=0; out="$(cd "$R" && python3 "$LINT" --diff-base base --ok "a.tst.sh:3" a.tst
 [[ "$rc" == 0 && "$out" == *"ALLOWED a.tst.sh:3: timeout"* ]] && pass "4b. --ok allows it, printed as ALLOWED" || fail "4b" "rc=$rc $out"
 rc=0; out="$(cd "$R" && python3 "$LINT" --diff-base no-such-rev a.tst.sh 2>&1)" || rc=$?
 [[ "$rc" == 2 ]] && pass "4c. an unknown base fails closed (exit 2)" || fail "4c" "rc=$rc $out"
+# 4d. R7 a-371 W1: a moved test keeps its old lines as old. The file list is
+# the NEW path only (as _pp_changed gives it), and that must not hide the
+# rename from git diff -M.
+git -C "$R" branch -f base2
+git -C "$R" mv a.tst.sh moved.tst.sh
+printf '%s\n' 'sleep @1@; [[ -f x ]] && pass new' | fx >>"$R/moved.tst.sh"
+git -C "$R" add moved.tst.sh; git -C "$R" commit -qm move
+rc=0; out="$(cd "$R" && python3 "$LINT" --diff-base base2 moved.tst.sh 2>&1)" || rc=$?
+[[ "$rc" == 1 && "$out" == *"TIMING moved.tst.sh:4: sleep"* && "$out" != *"moved.tst.sh:2:"* && "$out" != *"moved.tst.sh:3:"* ]] \
+  && pass "4d. a renamed test: only its added line is refused, the moved old ones are not" || fail "4d" "rc=$rc $out"
 
 # 5. the pre-push part
 RUN_DIR="$TEST_DIR/../run"

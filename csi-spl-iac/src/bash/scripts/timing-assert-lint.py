@@ -203,8 +203,13 @@ def hits_of(path):
 
 
 def added_lines(base, files):
-    """{file: set(line numbers)} of the lines base...HEAD adds."""
-    cmd = ["git", "diff", "-U0", "-M", "--no-color", base + "...HEAD", "--"] + files
+    """{file: set(line numbers)} of the lines base...HEAD adds to <files>.
+
+    No pathspec: a pathspec of the new paths hides a renamed file's old
+    path from -M, and the moved file would read as all added (R7 a-371 W1).
+    The whole diff is read and only <files> are kept.
+    """
+    cmd = ["git", "diff", "-U0", "-M", "--no-color", base + "...HEAD"]
     res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode != 0:
         print(

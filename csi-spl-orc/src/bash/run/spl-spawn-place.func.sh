@@ -422,7 +422,7 @@ spl_spawn_place_tick() {  # HOLDER [home]
   [[ -z "$home" ]] || rows="$(spl_spawn_place_home_rows "$holder" "$all")"
   SPAWN_PLACE_P1_EXEMPT=""
   ! spl_spawn_q_p1_r "$all" || SPAWN_PLACE_P1_EXEMPT="$SPL_SPAWN_P1_EXEMPT"
-  SPAWN_PLACE_BARRIER="$(spl_spawn_place_barrier "$all" "$(spl_spawn_place_prio_exempt)")"
+  SPAWN_PLACE_BARRIER="$(spl_spawn_place_barrier "$all" "$(spl_spawn_place_p1_stuck_ids "$all" "$(spl_spawn_place_prio_exempt)")")"
   [[ -n "$home" ]] || spl_spawn_place_supply "$holder" "$rows"
   rows="$(spl_spawn_place_mark "$rows")"
   if [[ -z "$home" ]]; then
@@ -679,6 +679,18 @@ spl_spawn_place_prio_hold_track() {  # ALL
     mv -f "$f.$$" "$f" || rm -f "$f.$$"
 }
 
+# 2c. SPL-8402 (dispatch holder c-003, GO b0edb535): the JSON array EXTRA
+# plus the full ask ids of ALL whose priority-1 row cannot start (this
+# tick's SPL_SPAWN_P1_STUCK, spl_spawn_q_p1_r: "<ask8> (...)" lines). The
+# priority barrier reads the unfiltered queue, so such a row set it to 1 and
+# held every priority-3 row (SPL-8167): the freeze SPL-8402 ended, one layer
+# down. Both barrier reads (strict and with the grace) leave them out, so no
+# grace notice is sent for them.
+spl_spawn_place_p1_stuck_ids() {  # ALL [EXTRA]
+  jq -c --arg s "$(cut -c1-8 <<<"${SPL_SPAWN_P1_STUCK:-}")" --argjson x "${2:-[]}" '($s | split("\n") | map(select(. != ""))) as $k
+    | $x + [.[] | select(.ask_id[0:8] as $i | $k | index($i) != null) | .ask_id] | unique' <<<"$1" 2>/dev/null || printf '%s' "${2:-[]}"
+}
+
 # 2c. The asks of .place.prio-hold held for the grace time or longer, a JSON
 # array of ids; [] when the grace time is 0 or none is.
 spl_spawn_place_prio_exempt() {
@@ -725,8 +737,8 @@ spl_spawn_place_prio_unblock() {  # HOLDER LINE STRICT BAR ALL
 spl_spawn_place_tier_line() {  # HOLDER LINE ALL [HOME]
   local strict
   spl_spawn_place_prio_hold_track "$3"
-  strict="$(spl_spawn_place_barrier "$3")"
-  SPAWN_PLACE_BARRIER="$(spl_spawn_place_barrier "$3" "$(spl_spawn_place_prio_exempt)")"
+  strict="$(spl_spawn_place_barrier "$3" "$(spl_spawn_place_p1_stuck_ids "$3")")"
+  SPAWN_PLACE_BARRIER="$(spl_spawn_place_barrier "$3" "$(spl_spawn_place_p1_stuck_ids "$3" "$(spl_spawn_place_prio_exempt)")")"
   if [[ -z "${4:-}" && "$SPAWN_PLACE_BARRIER" != "$strict" ]]; then
     spl_spawn_place_prio_unblock "$1" "$2" "$strict" "$SPAWN_PLACE_BARRIER" "$3"
   fi

@@ -1150,7 +1150,10 @@ bypassing means".
   (the first tick after a deploy, a lost file) or older than
   `SPAWN_PLACE_P1_RECHECK_MIN` (15) minutes (a row that came to it later,
   a writer_box change), so a stale reason never depends on that file
-  (R7 c-366 W1, `spl_spawn_place_p1sent_due`). Measured by the orchestrator (c-001) on prd, 2026-12-18, n=1: 08:0xZ..09:47Z, 50 of 53 rows
+  (R7 c-366 W1, `spl_spawn_place_p1sent_due`). Such a row sets no priority
+  barrier either (SPL-8167, `spl_spawn_place_barrier` reads the unfiltered
+  queue): both barrier reads leave it out (`spl_spawn_place_p1_stuck_ids`),
+  else it held every priority 3 row. Measured by the orchestrator (c-001) on prd, 2026-12-18, n=1: 08:0xZ..09:47Z, 50 of 53 rows
   held behind 2 priority 1 rows that were both held on their `After:`
   keys (SPL-8374, SPL-8235); the last land was at 08:51Z, until the two
   rows were set to priority 2 by hand. A row acked off the queue, held on

@@ -687,6 +687,13 @@ ACK-COMMAND: $ack
 6. The orchestrator never runs terraform itself: $ROTATE_SPEC section 1.4.
 7. BLOCKED lines: collect every agent's 'BLOCKED BY <X> IN <...>, BECAUSE <...>'
    line; nobody stays blocked over 4 h: $ROTATE_SPEC section 1.
+8. Cluster and box orchestrator (owner PRIO-01, 2026-12-18): $ROTATE_SPEC
+   section 1.5. You are the box orchestrator of your own box: keep every seat
+   on it running smoothly at the load band set in the preferences, filled to
+   the max. The first box of LEASE_PRIORITY_ORCH is the default cluster
+   orchestrator (the 'orch' lease holder; the next boxes its failover): it sees the whole fleet, places lanes
+   across the boxes, handles network and infra. Never code: decide who does
+   what and delegate; spawn as many agents as the resources allow.
 
 $(spl_rotate_open_takes_seed)
 EOF

@@ -30,7 +30,7 @@ the parameter's letter. Test: `spawn-agents/tests/test-role-seat-vendor-param.sh
 
 | id | role | does | never does |
 |---|---|---|---|
-| `c-001` | orchestrator | decides; spawns, re-seats and closes agents; verifies "live" claims; runs the production operations agents' harnesses refuse (prd reads, prd desk and issue writes, deploys the owner pre-approved); in every channel (2.1), it takes a post only as section 3 says | takes a post the dispatch lease holder has taken; routes routine traffic; runs terraform jobs itself (plan, apply, reconcile: spawns a lane for them, section 1.4) |
+| `c-001` | orchestrator: one per box (the box orchestrator), and exactly one of them, `c-001@<cluster box>` by default, is the cluster orchestrator (section 1.5) | sees the whole picture, decides who does what and delegates, never codes; spawns as many agents as the resources allow; decides; spawns, re-seats and closes agents; verifies "live" claims; runs the production operations agents' harnesses refuse (prd reads, prd desk and issue writes, deploys the owner pre-approved); in every channel (2.1), it takes a post only as section 3 says | takes a post the dispatch lease holder has taken; routes routine traffic; runs terraform jobs itself (plan, apply, reconcile: spawns a lane for them, section 1.4) |
 | `c-002` | master dispatcher | takes every new post (section 3): answers it itself and owns its topic; does the work itself when it fits its session, spawns a new lane when it is real lane work; delivers agents' owner texts to their topics after checking the claim; escalates decisions to `c-001` | runs the prd operations its harness refuses (those stay `c-001`'s); decides for the owner |
 | `c-003` | failover dispatcher | the same as `c-002`, but only while it holds the lease (section 4) | dispatches while on standby |
 | `c-NNN` | lane agents | one brief each: build, test, land, prove live, report to `c-001` | route other lanes' traffic |
@@ -149,6 +149,45 @@ owner apply go comes to the orchestrator (or is placed on it), it places a
 lane (kind `complex_coding`, claude) that carries the owner's go msg id,
 re-plans, applies only the plan the owner approved, and reports back to the
 orchestrator.
+
+<a id="ws-doc-12bb3ede-3266-41ee-a030-29016f4ed367"></a>
+### 1.5 Cluster and box orchestrators (owner PRIO-01, 2026-12-18)
+
+Owner orders, HUM-10, 2026-12-18 about 14:30Z to 14:45Z, typed into the c-077 pane, PRIO-01 (verbatim):
+"each box should be to the max", "we need one orchestrator for each box",
+"and they should be coordinating between each other", "and there should be
+1..1 cluster orchestrator", "and the other box orchestrators should be fail
+ovre cluster orchestrators", "and the cluster orchestrator should be the one
+on the [<cluster box>] box", "and the default one should be c-001@[<cluster box>]", "so each box
+orchestrator should observe for the box of his own that everything is running
+smoothly and according to the laod which has bee nset in the preferences , but
+the cluster orchestrator should deal with over boxes and network and infra
+things as well", "it is responsibility of the orchestrator to rationalize who
+is doing what , but not code , but delegate , the orchestrator should beable t
+osee the whole picture and hie could spawn as many agents as the resources
+allow".
+
+| role | who | does | never does |
+|---|---|---|---|
+| cluster orchestrator, exactly 1 | `c-001@<cluster box>` by default (the first box of `LEASE_PRIORITY_ORCH`); while it is silent, the first live failover in the ranking takes it, and the cluster box takes it back when it returns (section 4.1) | sees the whole fleet: who does what on which box, the spawn queue, the placement between boxes, the network between the boxes and the hub, the infra (GCP, hub, CI runners); moves lanes off a box that is full or degraded onto one with room; decides and delegates | codes; does a lane's work itself; leaves a box with room idle while lanes wait in the queue |
+| box orchestrator, 1 per box | `c-001@<box>` on every box; on the cluster box the cluster orchestrator is also the box orchestrator | watches its OWN box: every seat on it runs smoothly, the load stays in the band set in the preferences (`spool fleet-load get`, section `do_spl_box_pick`), and the box is filled to the max of that band: spawns as many agents as the box's resources allow; reports what it cannot fix on its box to the cluster orchestrator | codes; places lanes on another box (the cluster orchestrator does); changes another box's seats |
+| failover cluster orchestrator | the other box orchestrators, in the order of `LEASE_PRIORITY_ORCH` after the cluster box | takes the cluster role only while it holds the `orch` lease (section 4.1), and hands it back to the cluster box | acts as cluster orchestrator while the cluster box holds the lease |
+
+**The ranking that makes the cluster box the default:** `LEASE_PRIORITY_ORCH=<cluster box>,<failover 1>,<failover 2>`
+in `<spool root>/dispatch/lease.conf`, the SAME line on every box (one box
+alone would give two claimants). The box names stay box-local, never in
+this repo. Set on all three boxes at 14:33Z, 2026-12-18 (msgs
+9d380fca, c4c62f26).
+
+**Coordination:** the box orchestrators and the cluster orchestrator talk
+through the spool (`spool-send.sh --to c-001@<box>`). A box orchestrator
+tells the cluster orchestrator when its box is full, idle or degraded; the
+cluster orchestrator answers with a placement decision, never with code.
+
+**No orchestrator codes.** It rationalizes who does what and delegates: every
+piece of work goes to a lane (section 1.1), placed through the spawn queue on
+the box with room. The limit on lanes is the resources (the 40-window ceiling
+per box and the load band), never the orchestrator's own capacity.
 
 <a id="ws-doc-dd1b1c90-390b-4c60-a421-a317af4db98e"></a>
 ## 2. Where messages come from

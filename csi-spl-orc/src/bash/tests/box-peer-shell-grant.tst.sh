@@ -113,7 +113,9 @@ check "3c. $ME's tag in own's list (an older grant) is dropped, $ME's own line k
 
 # --- 3d. no local match, but an older grant's line of it in a listed list: dropped --
 echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOLDGRANTOLDGRANTOLDGRANTOLDGRANTOLDGR spl-sat-shell:own" >>"$AK"
+: >"$T/calls.log"
 g PEER_SHELL_USERS="$ME own" SHELL_GRANT_LOCAL_USERS="$ME" DRY_RUN=0; rc=$?
+check "3d. no local own: no key fetched for own, one fetch for $ME" '! grep -q "sudo -n -u own" "$T/calls.log" && [[ $(grep -c "sudo -n -u $ME" "$T/calls.log") == 1 ]]'
 check "3d. no local own: own's old line in $ME's list is dropped, WARN, $ME's line kept" '[[ $rc == 0 && $(grep -c " spl-sat-shell:own\$" "$AK") == 0 ]] && grep -q "^WARN own@sat: no local user own" "$T/o" && grep -qx "ssh-ed25519 $PUB1 spl-sat-shell:$ME" "$AK"'
 
 # --- 4. idempotent ----------------------------------------------------------------------------

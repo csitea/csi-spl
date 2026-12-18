@@ -145,7 +145,7 @@ spl_review_standing_hub_seats() {
     else
       out="$(LANE_FORMAT=json LANE_ALL=1 timeout "${SPAWN_SHARE_TIMEOUT:-90}" bash "$PROJ_PATH/run" -a do_spl_lane_map 2>/dev/null | grep -E '^\{' | tail -1)"
     fi
-    REVIEW_STANDING_HUB_SEATS="$(jq -r '.lanes[]? | select(.state == "live" and ((.branch // "") | test("^[acgmq]-[0-9]{3}-hand-[A-Za-z0-9._]+-review-standing$")))
+    REVIEW_STANDING_HUB_SEATS="$(jq -r '.lanes[]? | select(.state == "live" and ((.branch // "") | test("^[acgmq]-[0-9]{3}-hand-[A-Za-z0-9._-]+-review-standing$")))
       | "\(.agent_id)@\(.agent_box)"' <<<"$out" 2>/dev/null)"
   fi
   local s
@@ -390,7 +390,7 @@ spl_review_pair_enqueue() {  # HOLDER ROW VENDOR P2SLUG SHA
 spl_review_standing_up() {  # HOLDER BOX VENDOR TOPIC
   local dir="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}" slug tpl uuid='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
   slug="hand-$2-review-standing"; tpl="$PROJ_PATH/src/bash/run/assets/spl-review-standing/standing-brief.md"
-  [[ "$2" =~ ^[A-Za-z0-9._]+$ && "$3" =~ ^[a-z]+$ && "$4" =~ $uuid ]] ||
+  [[ "$2" =~ ^[A-Za-z0-9._-]+$ && "$3" =~ ^[a-z]+$ && "$4" =~ $uuid ]] ||
     { do_log "FATAL up needs REVIEW_STANDING_BOX, REVIEW_STANDING_VENDOR and REVIEW_STANDING_TOPIC (a topic uuid), got '$2' '$3' '$4'"; return 1; }
   [[ -n "$1" ]] ||
     { do_log "FATAL up: this caller proves no agent id (no AGENT_ID, no agent window, not a box job): set AGENT_ID=<your id>; no brief written, nothing queued"; return 1; }
@@ -600,9 +600,13 @@ spl_review_standing_mark_lost() {  # SEAT SLUG NOW [STATE lost|refused]
 }
 
 # After a launch: a seat placed from a review-standing slug joins the conf.
+# The hand-<box>- pin is cut by the placer's own parse (spl_spawn_place_pin_r,
+# known boxes longest first), so a box with a dash is cut whole (SPL-8419:
+# hand-<a>-<b>-review-standing was cut at the first dash and never joined).
 spl_review_standing_launched() {  # SLUG AGENT VENDOR
-  local bare="$1"
-  [[ "$bare" =~ ^hand-[A-Za-z0-9._]+-(.+)$ ]] && bare="${BASH_REMATCH[1]}"
+  local bare
+  declare -F spl_spawn_place_pin_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
+  spl_spawn_place_pin_r "$1"; bare="$PIN_SLUG"
   [[ "$bare" =~ ^review-standing(-[A-Za-z0-9._-]+)?$ ]] || return 0
   DRY_RUN=0 spl_review_standing_add "$2" "$3"
 }

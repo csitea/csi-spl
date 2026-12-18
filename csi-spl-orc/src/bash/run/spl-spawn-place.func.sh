@@ -1008,7 +1008,7 @@ spl_spawn_place_seats() {  # ROWS
   [[ -s "$f" ]] || { echo '[]'; return 0; }
   declare -F spl_spawn_q_review_seat_go >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-enqueue.func.sh"
   rows="$(jq -c --slurpfile ids <(awk -F'\t' -v m="$SPL_SPAWN_REVIEW_SEAT_GO" '$3 == m { print $2 }' "$f" | jq -R -s -c 'split("\n") | map(select(length > 0))') \
-    '$ids[0] as $ids | [.[] | select(.state == "queued" and ((.placement // "") | sub("^[^:]*:"; "") | test("-reviewer$|^hand-[A-Za-z0-9._]+-review-standing$|-panel-seat"))
+    '$ids[0] as $ids | [.[] | select(.state == "queued" and ((.placement // "") | sub("^[^:]*:"; "") | test("-reviewer$|^hand-[A-Za-z0-9._-]+-review-standing$|-panel-seat"))
     and (.ask_id as $a | $ids | index($a)))] | sort_by(.position)' <<<"$1")" || return 1
   [[ "$rows" == *-panel-seat* ]] || { printf '%s\n' "$rows"; return 0; }
   while IFS= read -r r; do
@@ -2369,7 +2369,7 @@ spl_spawn_place_review_next() {  # BRIEF VENDOR RC OUT TRIED ROW BOX
 # spl_spawn_place_review (any heading word) is not one: a coding lane may say
 # review in its title.
 spl_spawn_place_review_seat() {  # BRIEF KIND
-  [[ "$(basename "$1" .md)" == *-reviewer || "$(basename "$1" .md)" =~ ^hand-[A-Za-z0-9._]+-review-standing$ ]] && return 0
+  [[ "$(basename "$1" .md)" == *-reviewer || "$(basename "$1" .md)" =~ ^hand-[A-Za-z0-9._-]+-review-standing$ ]] && return 0
   [[ "$2" == review || "$2" == code_review ]]
 }
 
@@ -2388,7 +2388,7 @@ spl_spawn_place_review_seat() {  # BRIEF KIND
 spl_spawn_place_seat_slug() {  # PLACEMENT [KIND]
   local s="${1#*:}" brief="" kind="${2:-}"
   [[ -n "$s" ]] || return 1
-  [[ "$s" == *-reviewer || "$s" =~ ^hand-[A-Za-z0-9._]+-review-standing$ ]] && return 0
+  [[ "$s" == *-reviewer || "$s" =~ ^hand-[A-Za-z0-9._-]+-review-standing$ ]] && return 0
   [[ "$s" == *-panel-seat* ]] || return 1
   declare -F spl_lane_mix_review_target >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-mix.func.sh"
   [[ "$s" == */* || "$s" == *..* ]] || { SPOOL_ROOT="${SPOOL_ROOT:-}" spl_spawn_place_brief_r "$s"; brief="$REPLY"; }

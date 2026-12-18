@@ -1059,7 +1059,10 @@ seat row.
    one, from the template `orc/run/assets/spl-review-standing/standing-brief.md`
    (slug `hand-<box>-review-standing`); the launched seat joins the conf
    (`spl_spawn_after_launched`). It is kept alive as every lane is (hourly
-   rotation, watchdog restart) and never exits on a verdict.
+   rotation, watchdog restart) and never exits on a verdict. A box id may
+   hold dashes (SPL-8419): `up`, the hub-seat select and the placer's
+   review-seat tests take `[A-Za-z0-9._-]+`, and the launched seat's
+   `hand-<box>-` is cut by the placer's known-box parse (`spl_spawn_place_pin_r`).
 2. The placer hands a review to a standing seat of the row's vendor (the
    dispatcher's cross-vendor pick is kept; a seat whose id letter is an
    author's is never taken): a seat that holds an unreleased round of one of

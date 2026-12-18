@@ -303,7 +303,7 @@
 # @param SPAWN_PLACE_SEAT_ALARM_GAP_MIN (optional) - minutes between two such alarms at least; a seat due meanwhile goes in the next one, default 30
 # @param SPAWN_PLACE_LOCK_MIN (optional) - minutes a placing request may stay unclosed before it goes back in line, default 30
 # @param SPAWN_PLACE_GAP_MIN (optional) - minutes between two placements at most (the ceiling), default 10
-# @param SPAWN_PREEMPT (optional) - dry (default until the resume, row B16c, is built: a pause with no resume strands the lane): only names the victim; live: a priority 1 head on a window-ceiling or load hold pauses one priority 3..5 lane of this box (spec 150 3.4.1, row B16b); off: neither
+# @param SPAWN_PREEMPT (optional) - dry (default, until the owner turns it live; the resume, row B16c, re-queues a paused lane): only names the victim; live: a priority 1 head on a window-ceiling or load hold pauses one priority 3..5 lane of this box (spec 150 3.4.1, row B16b); off: neither
 # @param SPAWN_PREEMPT_COOLDOWN_MIN (optional) - minutes a resumed lane (<spool>/<id>/lifetime/resumed, written by the resume, row B16c) cannot be paused again, default 5; one priority 1 ask pauses at most one lane, ever
 # @param SPAWN_PLACE_HOLD_TRIES (optional) - rows one tick tries while the launcher answers HOLD (SPL-4265), default 5
 # @param SPAWN_PLACE_DARK_RETRY_MIN (optional) - minutes before a box that gave no reply is tried again (SPL-5143), default 30
@@ -466,7 +466,7 @@ spl_spawn_place_take_next() {  # HOLDER HEAD LINE
   local head="$2" rows="$3" n=1 rc
   while :; do
     rc=0
-    spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h, ._k)' <<<"$head")" || rc=$?
+    spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h, ._k, ._r)' <<<"$head")" || rc=$?
     (( rc == 10 && n < ${SPAWN_PLACE_HOLD_TRIES:-5} )) || return 0
     rows="$(jq -c --arg i "$(jq -r '.ask_id' <<<"$head")" '[.[] | select(._l and .ask_id != $i)]' <<<"$rows")"
     rows="$(spl_spawn_place_dark_hold "$rows")"
@@ -478,23 +478,26 @@ spl_spawn_place_take_next() {  # HOLDER HEAD LINE
 }
 
 # 2. Marks each row: _l = the placer can launch it (a placement and its brief
-# file here), _k = that brief marks a blocker (spl_ww_blocker), _h = it was handed to the holder (<asks dir>/.place.handed, one
+# file here), _k = that brief marks a blocker (spl_ww_blocker), _r = that
+# brief resumes a lane a priority 1 ask paused (its `Resume-Lane: <id>` line,
+# spec 150 3.4.1 row B16c), _h = it was handed to the holder (<asks dir>/.place.handed, one
 # ask_id per line, pruned to the rows still in line). The .place.wait lines of
 # asks no longer in the queue are pruned too (SPL-3138).
 spl_spawn_place_mark() {  # ROWS
-  local f id slug launchable=() handed=() blockers=()
+  local f id slug launchable=() handed=() blockers=() resumes=()
   spl_spawn_place_wait_keep queued "$(jq -r '.[].ask_id' <<<"$1")"
   f="$(spool_asks_dir)/.place.handed"
   while IFS=$'\t' read -r id slug; do
     spl_spawn_place_brief_r "$slug"; [[ -n "$REPLY" ]] || continue
     launchable+=("$id")
+    grep -qE '^[*]*Resume-Lane[*]*: *[a-z]-[0-9]{3}' "$REPLY" 2>/dev/null && resumes+=("$id")
     spl_ww_blocker "$REPLY" && blockers+=("$id")
   done < <(jq -r '.[] | select((.placement // "") != "") | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))"' <<<"$1")
   [[ -r "$f" ]] && mapfile -t handed < <(grep -xF -f <(jq -r '.[].ask_id' <<<"$1") "$f" | sort -u)
   if { (( ${#handed[@]} == 0 )) || printf '%s\n' "${handed[@]}"; } >"$f.$$"; then mv -f "$f.$$" "$f"; else rm -f "$f.$$"; fi
   jq -c --argjson l "$(spl_spawn_place_json_ids "${launchable[@]}")" --argjson h "$(spl_spawn_place_json_ids "${handed[@]}")" \
-    --argjson k "$(spl_spawn_place_json_ids "${blockers[@]}")" \
-    '[.[] | .ask_id as $i | . + {_l: ($l | index($i) != null), _h: ($h | index($i) != null), _k: ($k | index($i) != null)}]' <<<"$1"
+    --argjson k "$(spl_spawn_place_json_ids "${blockers[@]}")" --argjson r "$(spl_spawn_place_json_ids "${resumes[@]}")" \
+    '[.[] | .ask_id as $i | . + {_l: ($l | index($i) != null), _h: ($h | index($i) != null), _k: ($k | index($i) != null), _r: ($r | index($i) != null)}]' <<<"$1"
 }
 
 # PRIO-01 FIRST, AND ALONE (SPL-8310; owner HUM-10, 2026-12-17: "DO NOT
@@ -885,6 +888,11 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
     do_log "INFO review-seat pick: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "") \(.placement), queue position \(.position))"' <<<"$pick") on owner GO ${SPL_SPAWN_REVIEW_SEAT_GO:0:8}, ahead of the bands" >&2
     printf '%s' "$pick"; return 0
   fi
+  pick="$(spl_spawn_place_resume_pick "$1" "$2")"
+  if [[ -n "$pick" ]]; then
+    do_log "INFO resume pick: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "") \(.placement), priority \(.priority // 3), queue position \(.position))"' <<<"$pick") resumes a lane a priority 1 ask paused: after any review seat, ahead of the bands of its priority (spec 150 3.4.1, row B16c)" >&2
+    printf '%s' "$pick"; return 0
+  fi
   spl_spawn_place_band_tier "$1" && return 0
   share="${SPAWN_PLACE_SHARE:-}"
   [[ -n "$share" ]] || share="$(spl_spawn_share)" || { do_log "WARN the live share could not be read: the queue's order holds" >&2; printf '%s' "$1"; return 0; }
@@ -899,6 +907,18 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
   [[ -n "$pick" ]] || { printf '%s' "$1"; return 0; }
   do_log "INFO band pick: ask $(jq -r '"\(.ask_id[0:8]) (\(._c) at \(._p)%, queue position \(.position))"' <<<"$pick") of $(spl_spawn_share_line "$share")" >&2
   jq -c 'del(._t, ._o, ._c, ._p, ._s)' <<<"$pick"
+}
+
+# 3b. The resume ask of a paused lane (spec 150 3.4.1 step 4, row B16c, Q11 =
+# B / Q13 = A): the first queued launchable row of ROWS marked _r (its brief's
+# Resume-Lane: line) at HEAD's effective priority, nothing when none. ROWS
+# went through the priority barrier: a resume ask of a lower priority than
+# HEAD never jumps it, and one the barrier holds is not in ROWS. The band
+# calls it after the review-seat pick: a tier reads logged review seat ->
+# Resume-Lane: -> class-band peers.
+spl_spawn_place_resume_pick() {  # HEAD ROWS
+  jq -c --argjson hp "$(jq "$(spl_spawn_place_prio_jq) eprio" <<<"$1")" "$(spl_spawn_place_prio_jq)"'
+    [.[] | select(.state == "queued" and ._r == true and ._l != false and eprio == $hp)] | sort_by(.position) | .[0] // empty' <<<"$2"
 }
 
 # 3b. The tiers of spec 150 section 3.4.1 (row B15b): a priority 2 HEAD
@@ -1118,7 +1138,7 @@ spl_spawn_place_seat_take() {  # HOLDER ROWS WHY
   [[ "$3" == *"per-core lane cap"* && "$3" != *"overflow mark"* ]] && what="per-core lane cap"
   [[ "$3" == *"has free capacity"* ]] && what="no free capacity"
   do_log "INFO review seat past the $what hold: ask $(jq -r '.ask_id[0:8]' <<<"$seat") launches on the review seats' overflow mark $(spl_spawn_place_seat_overflow)% (pick $pick); every other row holds: $3"
-  spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h, ._k)' <<<"$seat")" || :
+  spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h, ._k, ._r)' <<<"$seat")" || :
   return 0
 }
 
@@ -1278,7 +1298,7 @@ spl_spawn_place_no_room() {
 # head now (the gap skipped), or logs the hold left; 0. 1: nothing paused.
 spl_spawn_place_preempt_take() {  # HOLDER HEAD ROWS WHY
   local why head="$2"
-  spl_spawn_place_preempt "$2" "$4" || return 1
+  spl_spawn_place_preempt "$2" "$4" "$1" || return 1
   if why="$(SPAWN_PLACE_GAP_MIN=0 spl_spawn_place_no_room)"; then
     do_log "INFO hold: $why after the pause; ask $(jq -r '.ask_id[0:8]' <<<"$2") starts when it frees (spec 150 3.4.1)"
     return 0
@@ -1298,11 +1318,12 @@ spl_spawn_place_preempt_take() {  # HOLDER HEAD ROWS WHY
 # then the caller re-checks room with SPAWN_PLACE_GAP_MIN=0: the launch skips
 # the gap. At most ONE pause per ask, ever (spec 150 3.4.1 Trigger; <asks
 # dir>/.place.preempt "<ask_id>\t<epoch>"), so a load hold that outlives
-# the pause never takes a second lane for the same ask. SPAWN_PREEMPT=dry (the
-# default until the resume, row B16c, is built)
+# the pause never takes a second lane for the same ask. The pause queues the
+# lane's resume ask (row B16c), sent as HOLDER. SPAWN_PREEMPT=dry (the default
+# until the owner turns it live)
 # only names the victim, in the tick's output too; =off skips it. 0 when a lane was paused (its
 # "<id>@<box> (...)" in SPAWN_PLACE_PREEMPTED), 1 otherwise.
-spl_spawn_place_preempt() {  # HEAD WHY
+spl_spawn_place_preempt() {  # HEAD WHY [HOLDER]
   local ask f now last mode="${SPAWN_PREEMPT:-dry}" out rc=0
   SPAWN_PLACE_PREEMPTED=""
   [[ "$mode" == off ]] && return 1
@@ -1315,7 +1336,7 @@ spl_spawn_place_preempt() {  # HEAD WHY
     do_log "INFO priority 1 head: ask ${ask:0:8} already paused a lane at $(date -u -d "@$last" +%FT%TZ); at most one pause per ask (spec 150 3.4.1)"; return 1
   fi
   do_log "INFO priority 1 head: ask ${ask:0:8} waits on a capacity hold ($2): pausing a priority 3..5 lane (spec 150 3.4.1, SPAWN_PREEMPT=$mode)"
-  out="$(PREEMPT_ASK="$ask" PREEMPT_BOX="$ASKS_BOX" PREEMPT_TOPIC="$(jq -r '.discussion // .topic // ""' <<<"$1")" \
+  out="$(PREEMPT_ASK="$ask" PREEMPT_BOX="$ASKS_BOX" PREEMPT_FROM="${3:-}" PREEMPT_TOPIC="$(jq -r '.discussion // .topic // ""' <<<"$1")" \
     DRY_RUN="$([[ "$mode" == live ]] && echo 0 || echo 1)" do_spl_lane_preempt)" || rc=$?
   if [[ "$mode" != live ]]; then
     do_log "INFO priority 1 head: ask ${ask:0:8} would pause $(awk -F'\t' '$1 == "preempt-victim" {print $2; exit}' <<<"$out" | grep . || echo 'no lane (none eligible)') (SPAWN_PREEMPT=$mode: nothing paused)"; return 1

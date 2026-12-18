@@ -67,7 +67,7 @@ run() {
   env "$@" SPOOL_ROOT="$T/spool" ASKS_BOX=boxa PREEMPT_LANES_FILE="$T/lanes.json" PREEMPT_ASK="${ASK:-1a2b3c4d}" \
     PREEMPT_FUNC="$PREEMPT_FUNC" ROT="$PROJ_ROOT/src/bash/run/spl-rotate-lib.func.sh" T="$T" \
     WIPF="$PROJ_ROOT/src/bash/run/spl-lane-wip-push.func.sh" PREEMPT_CLOSE="$T/close.sh" SPAWN_PREEMPT_GRACE_SEC="${GRACE:-0}" PREEMPT_POLL_SEC=0 \
-    WIP_GIT_NAME=t WIP_GIT_EMAIL=t@example.com bash -c '
+    WIP_GIT_NAME=t WIP_GIT_EMAIL=t@example.com PREEMPT_RUN="$T/run.sh" SPAWN_PLACE_BRIEF_DIR="$T/briefs" bash -c '
     do_log() { printf "%s\n" "$*"; }
     source "$ROT"
     source "$WIPF"
@@ -85,6 +85,8 @@ run() {
     spl_lane_preempt_issue() { printf "%s|%s\n" "$1" "$2" >>"$T/issue"; }
     spl_spawn_place_dispatch() { printf c-002@boxa; }
     spl_spawn_q_send() { printf "%s|%s|%s\n" "$2" "$3" "$5" >>"$T/sent"; }
+    spl_spawn_q_rows() { [[ -s "$T/queue.json" ]] || return 1; sed "s/SELF/$(cat "$T/rask" 2>/dev/null)/g" "$T/queue.json"; }
+    spl_hub_operator_call() { printf "%s %s %s\n" "$1" "$2" "$3" >>"$T/ops"; SPL_HUB_OP_STATUS=200; SPL_HUB_OP_BODY="{}"; }
     do_spl_lane_preempt' >"$T/out" 2>&1
   echo $? >"$T/rc"
 }
@@ -154,6 +156,16 @@ run DRY_RUN=2; [[ "$(cat "$T/rc")" != 0 ]] && grep -q "FATAL DRY_RUN must be 0 o
 ASK='x;rm' run; [[ "$(cat "$T/rc")" != 0 ]] && grep -q "FATAL PREEMPT_ASK" "$T/out" && pass "5 a bad PREEMPT_ASK is refused" || fail "5 ask: $(cat "$T/out")"
 
 # 6. the live pause (row B16b, case C414a), on a sandbox origin
+# The ./run of do_spl_ask_put and do_spl_spawn_enqueue (row B16c): logs the
+# action and its env; $T/run-fail.<action> makes it refuse.
+cat >"$T/run.sh" <<'RUNEOF'
+#!/usr/bin/env bash
+printf '%s ASK_ID=%s ASK_FROM=%s ASK_TOPIC=%s ASK_DISCUSSION=%s SPAWN_CLASS=%s SPAWN_PLACE=%s\n' "$2" "${ASK_ID:-}" "${ASK_FROM:-}" \
+  "${ASK_TOPIC:-}" "${ASK_DISCUSSION:-}" "${SPAWN_CLASS:-}" "${SPAWN_PLACE:-}" >>"$T/runs"
+printf '%s' "${ASK_ID:-}" >"$T/rask"
+[[ ! -e "$T/run-fail.$2" ]] || { echo "FATAL $2 refused by the test"; exit 1; }
+RUNEOF
+chmod +x "$T/run.sh"
 gq() { git -c user.name=t -c user.email=t@example.com -c init.defaultBranch=master -c advice.detachedHead=false "$@" >/dev/null 2>&1; }
 gq init --bare "$T/origin.git"; gq clone "$T/origin.git" "$T/repo"
 mkdir -p "$T/repo/csi-spl-x"; echo base >"$T/repo/csi-spl-x/edit.txt"; gq -C "$T/repo" add csi-spl-x/edit.txt
@@ -166,7 +178,7 @@ wt() {
   printf '%s\tclaude\t%%1\t%s\t20261216T000000Z\n' "$1" "$T/wt/$1" >>"$T/spool/registry.tsv"
 }
 wipref() { git -C "$T/origin.git" rev-parse -q --verify "refs/heads/wip/$1-x" 2>/dev/null; }
-reset6() { reset; rm -rf "$T/wt" "$T/closed" "$T/issue" "$T"/gc.* "$T/gate-late" "$T"/gp.* "$T/gate-push"; gq -C "$T/repo" worktree prune
+reset6() { reset; rm -rf "$T/wt" "$T/closed" "$T/issue" "$T"/gc.* "$T/gate-late" "$T"/gp.* "$T/gate-push" "$T/runs" "$T/rask" "$T/ops" "$T/queue.json" "$T/briefs" "$T"/run-fail.*; gq -C "$T/repo" worktree prune
   for b in $(git -C "$T/repo" for-each-ref --format='%(refname:short)' refs/heads/ | grep -- '-x$'); do gq -C "$T/repo" branch -D "$b"; done
   for r in $(git -C "$T/origin.git" for-each-ref --format='%(refname)' refs/heads/wip/); do gq -C "$T/origin.git" update-ref -d "$r"; done; }
 ISS='{"issues":[{"key":"SPL-11","status":"wip"}],"vendor":"claude","topic_id":"45c362c9-1d33-40c3-974d-7bf630dd9b40"}'
@@ -186,10 +198,10 @@ grep -q '^w5|note|\*\*PAUSED for priority-1 ask 1a2b3c4d (topic feedbeef):\*\* f
 r="$(wipref w5)"; [[ -n "$r" ]] && [[ "$(git -C "$T/origin.git" show "$r:csi-spl-x/edit.txt" 2>/dev/null)" == "work of w5" ]] &&
   [[ "$(git -C "$T/origin.git" show "$r:csi-spl-x/new.txt" 2>/dev/null)" == "new of w5" ]] &&
   pass "6 w5's dirty edit and its new file are on refs/heads/wip/w5-x of the origin" || fail "6 wip: ref '$r' $(cat "$T/out")"
-[[ -f "$P" ]] && jq -e --arg wt "$T/wt/w5" '.preempted_by_ask == "1a2b3c4d" and .preempted_by_topic == "feedbeef-0000" and .original_priority == 5
+[[ -f "$P" ]] && jq -e --arg wt "$T/wt/w5" --arg r "$(cat "$T/rask" 2>/dev/null)" '.preempted_by_ask == "1a2b3c4d" and .preempted_by_topic == "feedbeef-0000" and .original_priority == 5
   and .original_issue == "SPL-11" and .branch == "w5-x" and .wip_ref == "refs/heads/wip/w5-x" and .worktree == $wt
-  and .session_id == "s-123" and .vendor == "claude" and .box == "boxa" and .resume_ask_id == null and (.paused_at | length) == 20' "$P" >/dev/null &&
-  pass "6 paused.json holds the ask, topic, priority, issue, worktree, branch, wip ref, session, vendor, box" || fail "6 paused.json: $(cat "$P" 2>/dev/null)"
+  and .session_id == "s-123" and .vendor == "claude" and .box == "boxa" and .resume_ask_id == $r and ($r | length) == 36 and (.paused_at | length) == 20' "$P" >/dev/null &&
+  pass "6 paused.json holds the ask, topic, priority, issue, worktree, branch, wip ref, session, vendor, box, resume ask (B16c)" || fail "6 paused.json: $(cat "$P" 2>/dev/null)"
 [[ "$(cat "$T/wt/w5/csi-spl-x/edit.txt" 2>/dev/null)" == "work of w5" ]] && git -C "$T/repo" show-ref -q --verify refs/heads/w5-x && pass "6 the worktree, its edit and the branch stay" || fail "6 kept"
 [[ "$(cat "$T/closed" 2>/dev/null)" == "--agent w5" ]] && pass "6 its window is closed by id (tmux-close-window.sh --agent w5)" || fail "6 close: $(cat "$T/closed" 2>/dev/null)"
 grep -q '^c-002@boxa|note|\*\*Paused w5@boxa (priority 5, SPL-11) for priority 1 ask 1a2b3c4d' "$T/sent" && grep -q '^SPL-11|\*\*Paused w5@boxa' "$T/issue" &&
@@ -259,7 +271,7 @@ pre7; ptake "$(prow b3333333 2)" "$CEIL"
 pre7; ptake "$(prow a1111111 1)" "the last placement started under 3 min ago (the floor)"
 [[ "$(cat "$T/rc")" == 1 && ! -e "$T/pcalls" ]] && pass "7 the gap is no capacity hold: nothing paused" || fail "7 gap: $(cat "$T/pcalls" 2>/dev/null)"
 pre7; ptake "$(prow a1111111 1)" "$CEIL"
-[[ "$(cat "$T/rc")" == 1 && "$(cat "$T/pcalls")" == *"dry=1" && ! -e "$T/taken" ]] && grep -q "ask a1111111 would pause w5@boxa (priority 5, worker, idle, age 1s) (SPAWN_PREEMPT=dry: nothing paused)" "$T/out" && pass "7 the default (SPAWN_PREEMPT unset) is dry until B16c: the tick names the victim (DRY_RUN=1), nothing taken" || fail "7 dry: $(cat "$T/pcalls" "$T/out" 2>/dev/null)"
+[[ "$(cat "$T/rc")" == 1 && "$(cat "$T/pcalls")" == *"dry=1" && ! -e "$T/taken" ]] && grep -q "ask a1111111 would pause w5@boxa (priority 5, worker, idle, age 1s) (SPAWN_PREEMPT=dry: nothing paused)" "$T/out" && pass "7 the default (SPAWN_PREEMPT unset) is dry until the owner turns it live: the tick names the victim (DRY_RUN=1), nothing taken" || fail "7 dry: $(cat "$T/pcalls" "$T/out" 2>/dev/null)"
 pre7; ptake "$(prow a1111111 1)" "$CEIL" SPAWN_PREEMPT=off
 [[ "$(cat "$T/rc")" == 1 && ! -e "$T/pcalls" ]] && pass "7 SPAWN_PREEMPT=off: nothing" || fail "7 off"
 
@@ -278,6 +290,147 @@ run DRY_RUN=0
 [[ ! -e "$T/spool/w5/lifetime/paused.json" && ! -e "$T/closed" ]] && grep -q '^w5|note|\*\*Pause called off:\*\* you started a push or gate' "$T/sent" &&
   grep -q "started during the wip push" "$T/out" && ! grep -q "^preempt-paused" "$T/out" &&
   pass "8 a gate started during the wip push: no paused.json, the window stays, w5 told" || fail "8 gate in push: $(cat "$T/out") $(cat "$T/sent" 2>/dev/null)"
+
+# 9. row B16c, case C414b (Q7 = A): the resume
+# 9a. the pause queues the resume ask: brief, ask, queue row, paused.json, notes
+reset6; wt w5; hb w5 idle
+printf '{"state":"idle","session":"s-9"}' >"$T/spool/w5/heartbeat.json"
+printf '# Lane brief: w5 work\nClass: bug\nKind: complex_coding\nIssue: SPL-11\nAfter: SPL-9\nAgent-Id: w5\n\n## Do\nthe work of w5\n' >"$T/spool/w5/brief.md"
+TOPIC9=45c362c9-1d33-40c3-974d-7bf630dd9b40
+lanes "$(lane w5 5 boxa 100 "$ISS")"
+printf '[{"ask_id":"x2222222-0000-4000-8000-000000000000","state":"queued","priority":2,"position":1},
+ {"ask_id":"a5555555-0000-4000-8000-000000000000","state":"queued","priority":5,"position":2},
+ {"ask_id":"b5555555-0000-4000-8000-000000000000","state":"queued","priority":5,"position":3},
+ {"ask_id":"SELF","state":"queued","priority":5,"position":4}]' >"$T/queue.json"
+run DRY_RUN=0
+R="$(cat "$T/rask" 2>/dev/null)"; B="$(ls "$T/briefs"/resume-lane-w5-*.md 2>/dev/null | sed -n 1p)"
+grep -q "^do_spl_ask_put ASK_ID=$R ASK_FROM=c-002@boxa ASK_TOPIC=$TOPIC9 ASK_DISCUSSION=$TOPIC9 " "$T/runs" 2>/dev/null &&
+  grep -q "^do_spl_spawn_enqueue ASK_ID=$R .* ASK_DISCUSSION=$TOPIC9 SPAWN_CLASS=bug SPAWN_PLACE=claude:resume-lane-w5-[0-9]\{14\}$" "$T/runs" &&
+  pass "9a the pause puts the resume ask on the lane's discussion, class bug (its brief) and vendor claude" || fail "9a ask: $(cat "$T/runs" 2>/dev/null) $(cat "$T/out")"
+[[ -n "$B" ]] && grep -qx 'Resume-Lane: w5' "$B" && grep -qx 'Issue: SPL-11' "$B" && grep -qx "Ask-Topic: $TOPIC9" "$B" && grep -qx 'WIP: refs/heads/wip/w5-x' "$B" &&
+  grep -qx 'the work of w5' "$B" && grep -qx 'Kind: complex_coding' "$B" && ! grep -qE '^(After|Agent-Id): ' "$B" && [[ "$(grep -c '^Issue:' "$B")" == 1 ]] &&
+  pass "9a its brief: Resume-Lane: w5, the issue, topic and wip ref, then w5's brief without its After:, Agent-Id: and Issue: lines" || fail "9a brief: $(cat "$B" 2>/dev/null)"
+jq -e --arg r "$R" '.resume_ask_id == $r and (.resume_place | startswith("claude:resume-lane-w5-"))' "$T/spool/w5/lifetime/paused.json" >/dev/null &&
+  grep -q "^c-002@boxa|note|.*Resume ask: ${R:0:8} (Resume-Lane: w5, at the front of priority 5" "$T/sent" &&
+  jq -e -s --arg r "$R" '.[0].resume_ask == $r' "$T/spool/dispatch/queue-events.jsonl" >/dev/null &&
+  pass "9a paused.json, the holder's note and queue.lane_preempted name the resume ask" || fail "9a told: $(cat "$T/sent")"
+# 9b. the front of its tier: directly above the first other priority 5 row
+grep -qxF "PUT /v1/operator/fleet-asks/$R/position?fleet=main {\"before\":\"x2222222-0000-4000-8000-000000000000\",\"after\":\"a5555555-0000-4000-8000-000000000000\"}" "$T/ops" 2>/dev/null &&
+  [[ "$(grep -c . "$T/ops")" == 1 ]] && grep -q "standing owner msg 9b05df65" "$T/out" &&
+  pass "9b the resume ask goes to the FRONT of priority 5 (before the older a5, after the priority 2 row), citing 9b05df65" || fail "9b front: $(cat "$T/ops" 2>/dev/null) $(cat "$T/out")"
+# a priority the hub put lower is set to the lane's first; no peer at 5: no move
+front() {  # QUEUE-JSON [P] -> $T/ops of spl_lane_preempt_resume_front R P (5)
+  printf '%s' "$1" >"$T/queue.json"; rm -f "$T/ops"; printf 'r0000000-0000-4000-8000-000000000000' >"$T/rask"
+  T="$T" PREEMPT_FUNC="$PREEMPT_FUNC" bash -c 'do_log() { printf "%s\n" "$*"; }; source "$PREEMPT_FUNC"
+    spl_spawn_q_rows() { sed "s/SELF/$(cat "$T/rask")/g" "$T/queue.json"; }
+    spl_hub_operator_call() { printf "%s %s %s\n" "$1" "$2" "$3" >>"$T/ops"; SPL_HUB_OP_STATUS=200; }
+    spl_lane_preempt_resume_front r0000000-0000-4000-8000-000000000000 "$1"' _ "${2:-5}" >"$T/out" 2>&1
+}
+front '[{"ask_id":"x2","state":"queued","priority":2,"position":1},{"ask_id":"c4","state":"queued","priority":4,"position":2},{"ask_id":"SELF","state":"queued","priority":5,"position":3}]'
+[[ ! -e "$T/ops" ]] && grep -q "already first of priority 5" "$T/out" &&
+  pass "9b no other priority 5 row: no move (never under a P+1 row, which would take its priority)" || fail "9b no peer: $(cat "$T/ops" 2>/dev/null)"
+front '[{"ask_id":"SELF","state":"queued","priority":3,"position":1},{"ask_id":"a5","state":"queued","priority":5,"position":2}]'
+[[ "$(sed -n 1p "$T/ops")" == "PUT /v1/operator/fleet-asks/r0000000-0000-4000-8000-000000000000/priority?fleet=main {\"priority\":5}" ]] &&
+  pass "9b the ask's priority is set to the lane's (5) first" || fail "9b prio: $(cat "$T/ops" 2>/dev/null)"
+front '[{"ask_id":"x2","state":"queued","priority":2,"position":1},{"ask_id":"SELF","state":"queued","priority":5,"position":2},{"ask_id":"a5","state":"queued","priority":5,"position":3}]'
+[[ ! -e "$T/ops" ]] && pass "9b already first of its tier: no move" || fail "9b first: $(cat "$T/ops")"
+front '[{"ask_id":"d5","state":"queued","priority":5,"position":1},{"ask_id":"SELF","state":"queued","priority":4,"position":2}]' 4
+[[ ! -e "$T/ops" ]] && pass "9b a priority 4 resume ask is never moved under a priority 5 row (it would take priority 5)" || fail "9b demote: $(cat "$T/ops")"
+# a refused enqueue: the pause stands, the holder gets a blocker naming the hand restore
+reset6; wt w5; hb w5 idle; touch "$T/run-fail.do_spl_spawn_enqueue"
+lanes "$(lane w5 5 boxa 100 "$ISS")"
+run DRY_RUN=0
+[[ -f "$T/spool/w5/lifetime/paused.json" ]] && jq -e '.resume_ask_id == null' "$T/spool/w5/lifetime/paused.json" >/dev/null &&
+  grep -q '^c-002@boxa|blocker|\*\*SPAWN QUEUE: the resume ask of paused lane w5 was NOT queued\*\*.*do_spl_spawn_enqueue refused: FATAL.*RESUME_LANE=w5 DRY_RUN=0 ./run -a do_spl_lane_resume' "$T/sent" &&
+  grep -q "Resume ask: NOT queued" "$T/sent" && pass "9a a refused enqueue: the pause stands, one blocker names the hand restore" || fail "9a refused: $(cat "$T/sent")"
+
+# 9c. the placer: logged review seat -> Resume-Lane: -> class-band peers (Q11 = B / Q13 = A)
+PLACE_FUNC="$PROJ_ROOT/src/bash/run/spl-spawn-place.func.sh"
+prow9() {  # ID PRIO CLASS POS [extra json]
+  jq -n -c --arg i "$1" --argjson p "$2" --arg c "$3" --argjson n "$4" --argjson x "${5:-{\}}" \
+    '{ask_id: $i, state: "queued", class: $c, priority: $p, position: $n, placement: "claude:s-\($i)", _l: true, _k: false, _r: false} + $x'
+}
+band() {  # HEAD-ID ROWS... -> the picked ask_id
+  local h="$1"; shift
+  local rows; rows="$(printf '%s\n' "$@" | jq -s -c .)"
+  env SPOOL_ROOT="$T/spool" SPOOL_ASKS_DIR="$T/asks" ASKS_BOX=boxa PROJ_PATH="$PROJ_ROOT" APP_PATH="$T/none" T="$T" PLACE_FUNC="$PLACE_FUNC" \
+    SPL_SPAWN_REVIEW_SEAT_GO=994f2257-8ad1-4010-88c8-4f0a16230937 SPAWN_PLACE_SHARE='{"by":{"bug":{"pct":0,"lo":10,"hi":40},"feature":{"pct":0,"lo":10,"hi":40},"refactor":{"pct":0,"lo":10,"hi":40}}}' bash -c '
+    do_log() { :; }
+    source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
+    source "$PLACE_FUNC"
+    spl_spawn_place_bypass_note() { :; }
+    spl_spawn_place_band "$(jq -c --arg h "$1" "first(.[] | select(.ask_id == \$h))" <<<"$2")" "$2" | jq -r .ask_id' _ "$h" "$rows" 2>/dev/null
+}
+rm -rf "$T/asks"; mkdir -p "$T/asks"
+RSM='{"_r":true}'
+got="$(band b4 "$(prow9 b4 4 bug 1)" "$(prow9 f4 4 feature 2)" "$(prow9 r4 4 feature 3 "$RSM")")"
+[[ "$got" == r4 ]] && pass "9c a priority 4 Resume-Lane: row goes ahead of its tier's class-band peers" || fail "9c resume first: '$got'"
+printf '2026-12-18T00:00:00Z\tv4\t994f2257-8ad1-4010-88c8-4f0a16230937\tc-002@boxa\tseat\n' >"$T/asks/bypass.tsv"
+got="$(band b4 "$(prow9 b4 4 bug 1)" "$(prow9 r4 4 feature 2 "$RSM")" "$(prow9 v4 4 feature 3 '{"placement":"agy:s-v4-reviewer"}')")"
+[[ "$got" == v4 ]] && pass "9c a logged review seat of the tier goes ahead of the Resume-Lane: row (Q11 = B)" || fail "9c seat first: '$got'"
+rm -f "$T/asks/bypass.tsv"
+got="$(band c3 "$(prow9 c3 3 bug 1)" "$(prow9 r4 4 feature 2 "$RSM")")"
+[[ "$got" == c3 ]] && pass "9c a priority 4 Resume-Lane: row never jumps a priority 3 head" || fail "9c tier: '$got'"
+got="$(band b4 "$(prow9 b4 4 bug 1)" "$(prow9 r4 4 feature 2 '{"_r":true,"_l":false}')")"
+[[ "$got" != r4 ]] && pass "9c a Resume-Lane: row this box cannot launch is not picked" || fail "9c _l: '$got'"
+# the barrier: a prio 4 resume waits behind a queued prio 3, a prio 5 review seat behind a queued prio 4 resume (Q13 = A)
+held9() {  # ALL-ROWS EXEMPT ROW -> true|false
+  env PLACE_FUNC="$PLACE_FUNC" SPOOL_ROOT="$T/spool" bash -c 'source "$PLACE_FUNC"
+    b="$(spl_spawn_place_barrier "$1" "$2")"; jq -r --argjson b "$b" "$(spl_spawn_place_held_jq) held(\$b)" <<<"$3"' _ "$1" "$2" "$3"
+}
+ALL="[$(prow9 c3 3 bug 1),$(prow9 r4 4 feature 2 "$RSM")]"
+[[ "$(held9 "$ALL" '[]' "$(prow9 r4 4 feature 2 "$RSM")")" == true ]] && pass "9c a priority 4 resume ask waits while a priority 3 ask is queued (Q9 = B)" || fail "9c barrier 3"
+[[ "$(held9 "$ALL" '["c3"]' "$(prow9 r4 4 feature 2 "$RSM")")" == false ]] && pass "9c ... and starts once that ask is past its grace (Q10 = C / Q12 = C exempt)" || fail "9c grace"
+ALL="[$(prow9 r4 4 feature 1 "$RSM"),$(prow9 v5 5 feature 2 '{"placement":"agy:s-v5-reviewer"}')]"
+[[ "$(held9 "$ALL" '[]' "$(prow9 v5 5 feature 2 '{"placement":"agy:s-v5-reviewer"}')")" == true ]] && pass "9c a priority 5 review seat waits behind a queued priority 4 Resume-Lane: ask (Q13 = A)" || fail "9c Q13"
+# the mark: a brief with a Resume-Lane: line is _r
+mkdir -p "$T/spool/dispatch/briefs"; printf 'Resume-Lane: c-123\n' >"$T/spool/dispatch/briefs/s-r1.md"; printf 'Issue: SPL-1\n' >"$T/spool/dispatch/briefs/s-n1.md"
+got="$(env SPOOL_ROOT="$T/spool" SPOOL_ASKS_DIR="$T/asks" ASKS_BOX=boxa PROJ_PATH="$PROJ_ROOT" PLACE_FUNC="$PLACE_FUNC" bash -c 'do_log() { :; }
+  source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"; source "$PLACE_FUNC"
+  spl_spawn_place_mark "[{\"ask_id\":\"r1\",\"state\":\"queued\",\"placement\":\"claude:s-r1\"},{\"ask_id\":\"n1\",\"state\":\"queued\",\"placement\":\"claude:s-n1\"}]" | jq -r "map(\"\(.ask_id)=\(._r)\") | join(\" \")"' 2>/dev/null)"
+[[ "$got" == "r1=true n1=false" ]] && pass "9c the placer marks a Resume-Lane: brief's row _r" || fail "9c mark: '$got'"
+
+# 9d. do_spl_lane_resume: A restores in the worktree, B falls back to a fresh lane
+RESUME_FUNC="$PROJ_ROOT/src/bash/run/spl-lane-resume.func.sh"
+pj9() {  # write c-905's paused.json, worktree $T/wt9
+  mkdir -p "$T/spool/c-905/lifetime" "$T/wt9"; rm -f "$T/spool/c-905/lifetime"/paused.json* "$T/spool/c-905/lifetime/resumed"
+  jq -n --arg wt "$T/wt9" '{paused_at: "2026-12-18T10:00:00Z", preempted_by_ask: "1a2b3c4d", original_priority: 4, original_issue: "SPL-11",
+    worktree: $wt, branch: "c-905-x", wip_ref: "refs/heads/wip/c-905-x", session_id: "s-9", vendor: "claude", box: "boxa", resume_ask_id: "r9"}' >"$T/spool/c-905/lifetime/paused.json"
+}
+resume() {  # RESTORE-OUTPUT [VAR=val...]
+  local o="$1"; shift
+  rm -f "$T/sent" "$T/issue" "$T/spool/dispatch/queue-events.jsonl" "$T/pj-at-restore"
+  printf '#!/usr/bin/env bash\n[[ -e "%s/spool/$1/lifetime/paused.json" ]] && echo present >"%s/pj-at-restore"\nprintf "%%s\\n" "%s"\n' "$T" "$T" "$o" >"$T/restore.sh"; chmod +x "$T/restore.sh"
+  env DRY_RUN=0 "$@" SPOOL_ROOT="$T/spool" ASKS_BOX=boxa RESUME_FUNC="$RESUME_FUNC" PREEMPT_FUNC="$PREEMPT_FUNC" T="$T" RESUME_RESTORE_CMD="$T/restore.sh" bash -c '
+    do_log() { printf "%s\n" "$*" >&2; }
+    source "$PREEMPT_FUNC"; source "$RESUME_FUNC"
+    spl_lane_preempt_issue() { printf "%s|%s\n" "$1" "$2" >>"$T/issue"; }
+    spl_spawn_place_dispatch() { printf c-002@boxa; }
+    spl_spawn_q_send() { printf "%s|%s|%s\n" "$2" "$3" "$5" >>"$T/sent"; }
+    do_spl_lane_resume' >"$T/out" 2>"$T/err"
+  echo $? >"$T/rc"
+}
+pj9; resume 'STARTED c-905: claude session s-9 in /x [%42]' RESUME_LANE=c-905
+L="$T/spool/c-905/lifetime"
+[[ "$(cat "$T/rc")" == 0 && "$(cat "$T/out")" == "c-905 %42" && ! -e "$T/pj-at-restore" ]] &&
+  pass "9d A: c-905 restored in its worktree (restore-<vendor>.sh by id), '<id> <pane>' printed, paused.json aside before the restore" || fail "9d A: $(cat "$T/rc") $(cat "$T/out" "$T/err")"
+[[ ! -e "$L/paused.json" && ! -e "$L/paused.json.resuming" ]] && ls "$L"/paused.json.*.A >/dev/null 2>&1 && [[ -e "$L/resumed" ]] &&
+  pass "9d A: paused.json cleared (kept as paused.json.<ts>.A), lifetime/resumed touched (the cooldown)" || fail "9d A clear: $(ls "$L")"
+grep -q '^c-905|note|\*\*RESUMED after the priority 1 pause:\*\*' "$T/sent" && grep -q '^c-002@boxa|note|\*\*Resumed c-905 (priority 4, SPL-11)\*\* in its own worktree' "$T/sent" &&
+  grep -q '^SPL-11|\*\*Resumed c-905' "$T/issue" && jq -e -s '.[0].kind == "queue.lane_resumed" and .[0].lane == "c-905@boxa" and .[0].mode == "A" and .[0].priority == 4 and .[0].resume_ask == "r9"' "$T/spool/dispatch/queue-events.jsonl" >/dev/null &&
+  pass "9d A: the lane, the holder and SPL-11 are told; queue.lane_resumed is logged" || fail "9d A told: $(cat "$T/sent" "$T/issue" 2>/dev/null)"
+pj9; resume 'REFUSE  c-905: its session is unknown' RESUME_LANE=c-905
+[[ "$(cat "$T/rc")" == 3 && ! -e "$L/paused.json" && ! -e "$L/paused.json.resuming" ]] && ls "$L"/paused.json.*.B >/dev/null 2>&1 &&
+  grep -q '^c-002@boxa|note|\*\*Resumed c-905 (priority 4, SPL-11) as a fresh lane (handover Mode B)\*\*.*REFUSE c-905: its session is unknown.*refs/heads/wip/c-905-x' "$T/sent" &&
+  ! grep -q '^c-905|' "$T/sent" && jq -e -s '.[0].mode == "B"' "$T/spool/dispatch/queue-events.jsonl" >/dev/null &&
+  pass "9d B: a refused restore: rc 3 (a fresh lane from the wip ref), paused.json not left stale, the holder told why" || fail "9d B: $(cat "$T/rc") $(ls "$L") $(cat "$T/sent")"
+pj9; rm -rf "$T/wt9"; resume 'STARTED c-905: never called [%1]' RESUME_LANE=c-905
+[[ "$(cat "$T/rc")" == 3 ]] && grep -q "worktree '$T/wt9' is gone" "$T/sent" && pass "9d B: the worktree is gone: no restore, rc 3" || fail "9d gone: $(cat "$T/sent")"
+rm -f "$L"/paused.json*; resume x RESUME_LANE=c-905
+[[ "$(cat "$T/rc")" == 3 && ! -s "$T/sent" ]] && pass "9d no paused.json here: rc 3, nothing told" || fail "9d none: $(cat "$T/rc")"
+pj9; printf 'Resume-Lane: c-905\n' >"$T/rb.md"; resume 'STARTED c-905: x [%42]' RESUME_BRIEF="$T/rb.md" DRY_RUN=1
+[[ "$(cat "$T/rc")" == 0 && -e "$L/paused.json" && ! -s "$T/sent" ]] && grep -qP '^resume-mode\tc-905\tA$' "$T/out" &&
+  pass "9d DRY_RUN=1 (the default) reads the id from the brief, plans A and changes nothing" || fail "9d dry: $(cat "$T/out")"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

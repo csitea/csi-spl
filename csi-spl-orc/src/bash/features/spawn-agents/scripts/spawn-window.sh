@@ -610,6 +610,42 @@ sw_fixed_carry() {  # BRIEF
   { grep -v '^Agent-Id:' "$1"; printf 'Agent-Id: %s%s\n' "$SW_FIXED" "$r"; } > "$f"
   printf '%s' "$f"
 }
+# RESUME-LANE (spec 150 3.4.1 step 4, row B16c, case C414b): a brief with a
+# `Resume-Lane: <id>` line is the resume ask of a lane a priority 1 ask
+# paused. Before any box is picked (its worktree and paused.json are on this
+# box), do_spl_lane_resume restores <id> in its own worktree and session:
+# its "<id> <pane>" line, exit 0, no new id. Its rc 3 (no paused.json here,
+# the worktree gone, or the restore did not start it) falls through to a
+# fresh lane on this brief, which takes the work from the wip ref (handover
+# Mode B). Any other rc: REFUSED, exit 1, the ask goes back in line. A dry
+# run prints the plan and spawns as before. SPAWN_RESUME_CMD replaces the
+# action (tests).
+sw_resume_lane() {  # BRIEF
+  local id out rc=0
+  [ -n "${1:-}" ] && [ -r "$1" ] || return 0
+  id="$(sed -nE 's/^[*]*Resume-Lane[*]*: *([a-z]-[0-9]{3})\b.*/\1/p' "$1" | sed -n 1p)"
+  [ -n "$id" ] || return 0
+  if [ -n "${SPAWN_RESUME_CMD:-}" ]; then
+    # shellcheck disable=SC2086 # a command line, split on purpose
+    out="$(env RESUME_LANE="$id" RESUME_BRIEF="$1" DRY_RUN="${SPAWN_DRY_RUN:-0}" SPOOL_ROOT="$SPOOL_ROOT" $SPAWN_RESUME_CMD 2>&1)" || rc=$?
+  else
+    out="$(env RESUME_LANE="$id" RESUME_BRIEF="$1" DRY_RUN="${SPAWN_DRY_RUN:-0}" SPOOL_ROOT="$SPOOL_ROOT" \
+      bash "${SPAWN_ORC_RUN:-$HERE/../../../../../run}" -a do_spl_lane_resume 2>&1 6>&- 7>&- 8>&- 9>&-)" || rc=$?
+  fi
+  if [ "${SPAWN_DRY_RUN:-0}" = 1 ]; then
+    echo "PLAN resume      Resume-Lane: $id: $(grep -m1 '^resume-mode' <<<"$out" | cut -f3 | sed 's/^A$/restore in its worktree/; s/^B$/a fresh lane (Mode B)/')"
+    return 0
+  fi
+  case "$rc" in
+    0) grep -E "^$id %[0-9]+\$" <<<"$out" | tail -1
+       echo "spawn-window: RESUMED $id in its worktree (Resume-Lane:, spec 150 3.4.1)" >&2
+       exit 0 ;;
+    3) echo "spawn-window: Resume-Lane: $id not restored here: a fresh lane on its brief (handover Mode B)" >&2 ;;
+    *) echo "spawn-window: REFUSED Resume-Lane: $id: do_spl_lane_resume exit $rc: $(tail -1 <<<"$out")" >&2
+       exit 1 ;;
+  esac
+}
+sw_resume_lane "${4:-}"
 SW_FIXED_CARRY=""
 sw_fixed_resolve "${4:-}" || exit $?
 TARGET="$(place_box)" || exit $?

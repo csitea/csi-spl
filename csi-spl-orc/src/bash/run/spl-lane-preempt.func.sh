@@ -34,8 +34,19 @@
 # @description   6. tells the dispatch holder (spawn-queue) and the lane's issue
 # @description      (do_spl_issue_comment), and appends queue.lane_preempted to
 # @description      <spool root>/dispatch/queue-events.jsonl
+# @description   7. (row B16c, case C414b, Q7 = A) enqueues the resume ask: a
+# @description      brief <briefs>/resume-lane-<id>-<ts>.md carrying
+# @description      `Resume-Lane: <id>`, the lane's issue, discussion, class and
+# @description      its paused lane's brief; do_spl_ask_put + do_spl_spawn_enqueue
+# @description      (SPAWN_PLACE=<vendor>:<slug>), its priority set to the
+# @description      lane's, then moved to the FRONT of that priority tier (PUT
+# @description      /v1/operator/fleet-asks/<id>/position, standing owner msg
+# @description      9b05df65) when other rows of that priority are queued; its
+# @description      id is paused.json's resume_ask_id. Not queued: one blocker
+# @description      to the dispatch holder, the pause stands. The placer places
+# @description      it like any row (the priority barrier holds it) and
+# @description      spawn-window.sh restores the lane (do_spl_lane_resume).
 # @description A pause called off moves to the next victim (PREEMPT_TRIES, 3).
-# @description The resume ask (Resume-Lane:) is row B16c: resume_ask_id is null.
 # @param PREEMPT_ASK (required) - the priority 1 ask id (8+ hex) that waits
 # @param PREEMPT_BOX (optional) - the box of a per-box hold; empty = global
 # @param ENV (required) - dev or prd, the hub whose GET /v1/operator/fleet-lanes is read
@@ -46,6 +57,9 @@
 # @param SPAWN_PREEMPT_GRACE_SEC (optional) - seconds the lane gets to finish its command, default 60
 # @param PREEMPT_TRIES (optional) - victims tried at most when a pause is called off, default 3
 # @param SPAWN_PREEMPT_COOLDOWN_MIN (optional) - minutes a resumed lane is immune (its <spool>/<id>/lifetime/resumed, written by the resume, row B16c, is younger), default 5
+# @param PREEMPT_FROM (optional) - the resume ask's sender, <ID>@<box>; default the dispatch lease holder
+# @param PREEMPT_RUN (optional, tests) - replaces ./run for do_spl_ask_put and do_spl_spawn_enqueue
+# @param LANE_FLEET (optional) - the fleet of the resume ask's position, default main
 # @param DRY_RUN (optional) - 1 (default) names the victim; 0 pauses it
 # @example ENV=prd PREEMPT_ASK=1a2b3c4d ./run -a do_spl_lane_preempt
 # @example ENV=prd PREEMPT_ASK=1a2b3c4d PREEMPT_BOX=sat DRY_RUN=0 ./run -a do_spl_lane_preempt
@@ -119,6 +133,8 @@ spl_lane_preempt_pause() {  # ASK ID ROW
   fi
   spl_lane_preempt_paused_json "$ask" "$id" "$row" "${w[wt]}" "${w[branch]}" || { PREEMPT_WHY="paused.json could not be written: nothing paused"; return 1; }
   spl_lane_preempt_close "$id" || do_log "WARN prio-1 preemption: the window of $id did not close; paused.json stays, the slot frees when it exits"
+  spl_lane_preempt_resume_ask "$ask" "$id" "$row" ||
+    spl_lane_preempt_holder blocker "**SPAWN QUEUE: the resume ask of paused lane $id was NOT queued** (spec 150 3.4.1, row B16c): $PREEMPT_WHY. Its work is on refs/heads/wip/${w[branch]} and $SPOOL_ROOT/$id/lifetime/paused.json stays: queue a lane on its brief, or restore it by hand (\`cd csi-spl-orc && RESUME_LANE=$id DRY_RUN=0 ./run -a do_spl_lane_resume\`)."
   spl_lane_preempt_told "$ask" "$id" "$row" "${w[branch]}"
   return 0
 }
@@ -161,12 +177,13 @@ spl_lane_preempt_told() {  # ASK ID ROW BRANCH
   issue="$(jq -r '.origin_issue.key // .issues[0].key // ""' <<<"${3:-{\}}")"
   p="$(jq -r "$(spl_lane_preempt_jq)"' lprio' <<<"${3:-{\}}")"
   box="$(spl_lane_preempt_here)"
-  text="**Paused $2@$box (priority $p${issue:+, $issue}) for priority 1 ask ${1:0:8}${PREEMPT_TOPIC:+ (topic ${PREEMPT_TOPIC:0:8})}** (spec 150 3.4.1, row B16b): WIP on refs/heads/wip/$4, worktree and branch kept, $SPOOL_ROOT/$2/lifetime/paused.json. Resume ask: none yet (row B16c)."
+  text="**Paused $2@$box (priority $p${issue:+, $issue}) for priority 1 ask ${1:0:8}${PREEMPT_TOPIC:+ (topic ${PREEMPT_TOPIC:0:8})}** (spec 150 3.4.1, row B16b): WIP on refs/heads/wip/$4, worktree and branch kept, $SPOOL_ROOT/$2/lifetime/paused.json. Resume ask: ${PREEMPT_RESUME_ASK:+${PREEMPT_RESUME_ASK:0:8} (Resume-Lane: $2, at the front of priority $p; row B16c)}${PREEMPT_RESUME_ASK:-NOT queued (see the blocker)}."
   spl_lane_preempt_holder note "$text"
   if [[ -n "$issue" ]] && declare -F spl_lane_preempt_issue >/dev/null; then spl_lane_preempt_issue "$issue" "$text"; fi
   mkdir -p "$SPOOL_ROOT/dispatch" &&
     jq -n -c --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg ask "$1" --arg id "$2" --arg box "$box" --argjson p "$p" --arg issue "$issue" --arg br "$4" \
-      '{kind: "queue.lane_preempted", ts: $ts, ask: $ask, lane: "\($id)@\($box)", priority: $p, issue: $issue, wip_ref: "refs/heads/wip/\($br)"}' \
+      --arg r "${PREEMPT_RESUME_ASK:-}" \
+      '{kind: "queue.lane_preempted", ts: $ts, ask: $ask, lane: "\($id)@\($box)", priority: $p, issue: $issue, wip_ref: "refs/heads/wip/\($br)", resume_ask: $r}' \
       >>"$SPOOL_ROOT/dispatch/queue-events.jsonl"
 }
 
@@ -177,6 +194,135 @@ spl_lane_preempt_issue() {  # ISSUE TEXT
   declare -F do_spl_issue_comment spl_lane_issue_desk >/dev/null || return 0
   (spl_lane_issue_desk "$SPOOL_ROOT" 0 >/dev/null 2>&1 && ISSUE_REF="$1" ISSUE_BODY="$2" DRY_RUN=0 do_spl_issue_comment >/dev/null 2>&1) ||
     do_log "WARN prio-1 preemption: the comment on $1 was not posted"
+}
+
+# B16c. The resume ask of the paused lane ID (spec 150 3.4.1 step 4, Q7 = A):
+# its brief (spl_lane_preempt_resume_brief), the ask (do_spl_ask_put) and its
+# queue row (do_spl_spawn_enqueue, SPAWN_PLACE=<vendor>:<slug>) on the lane's
+# discussion and class, at the lane's priority and the front of that tier
+# (spl_lane_preempt_resume_front); its id goes to paused.json and
+# PREEMPT_RESUME_ASK. 0 queued; 1 not, the reason in PREEMPT_WHY.
+spl_lane_preempt_resume_ask() {  # ASK ID ROW
+  local id="$2" row="${3:-{\}}" life="$SPOOL_ROOT/$2/lifetime" p topic vendor class slug brief rask from out at
+  PREEMPT_RESUME_ASK=""
+  p="$(jq -r "$(spl_lane_preempt_jq)"' lprio' <<<"$row")"
+  topic="$(jq -r '.topic_id // ""' <<<"$row")"
+  [[ "$topic" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || topic=""
+  vendor="$(jq -r '.vendor // ""' "$life/paused.json" 2>/dev/null)"
+  [[ "$vendor" =~ ^[a-z]{2,16}$ ]] || vendor="$(spl_lane_preempt_vendor "$id")"
+  [[ -n "$vendor" ]] || { PREEMPT_WHY="no vendor for $id (fleet-lanes row, or its id letter)"; return 1; }
+  from="${PREEMPT_FROM:-$(spl_spawn_place_dispatch 2>/dev/null)}"
+  [[ -n "$from" ]] || { PREEMPT_WHY="no sender for the resume ask (PREEMPT_FROM, or the dispatch lease holder)"; return 1; }
+  at="$(jq -r '.paused_at // ""' "$life/paused.json" 2>/dev/null)"
+  slug="resume-lane-$id-$(date -u +%Y%m%d%H%M%S)"
+  brief="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}/$slug.md"
+  class="$(spl_lane_preempt_class "$id")"
+  { mkdir -p "${brief%/*}" && spl_lane_preempt_resume_brief "$1" "$id" "$class" >"$brief"; } ||
+    { PREEMPT_WHY="the resume brief $brief was not written"; return 1; }
+  rask="$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "spl-lane-resume:" + sys.argv[1]))' "$id/$at")" ||
+    { PREEMPT_WHY="no ask id minted"; return 1; }
+  out="$(spl_lane_preempt_run ASK_ID="$rask" ASK_KIND=task ASK_FROM="$from" ASK_TOPIC="${topic:-lane-preempt-$id}" ${topic:+ASK_DISCUSSION="$topic"} \
+    ASK_SUMMARY="resume of paused lane $id (priority $p, paused for priority 1 ask ${1:0:8}; spec 150 3.4.1)" -- do_spl_ask_put)" ||
+    { PREEMPT_WHY="do_spl_ask_put refused: $(grep -m1 FATAL <<<"$out" | cut -c1-200)"; return 1; }
+  out="$(spl_lane_preempt_run ASK_ID="$rask" SPAWN_CLASS="$class" SPAWN_PLACE="$vendor:$slug" ASK_BY="$from" ${topic:+ASK_DISCUSSION="$topic"} \
+    -- do_spl_spawn_enqueue)" ||
+    { PREEMPT_WHY="do_spl_spawn_enqueue refused: $(grep -m1 FATAL <<<"$out" | cut -c1-200)"; return 1; }
+  PREEMPT_RESUME_ASK="$rask"
+  jq --arg r "$rask" --arg s "$vendor:$slug" '.resume_ask_id = $r | .resume_place = $s' "$life/paused.json" >"$life/paused.json.$$" &&
+    mv -f "$life/paused.json.$$" "$life/paused.json"
+  spl_lane_preempt_resume_front "$rask" "$p"
+  do_log "INFO prio-1 preemption: resume ask ${rask:0:8} queued for $id ($vendor:$slug, $class, priority $p)"
+  return 0
+}
+
+# B16c. The resume brief of the lane ID paused for ASK: the Resume-Lane: line
+# spawn-window.sh reads, then how a fresh lane takes the work over when the
+# lane cannot be restored in its worktree (handover Mode B, from its wip ref),
+# then the paused lane's own brief without its Issue:, Ask-Topic:, Agent-Id:,
+# After:, Class: and Resume-Lane: lines.
+spl_lane_preempt_resume_brief() {  # ASK ID CLASS
+  local pj="$SPOOL_ROOT/$2/lifetime/paused.json" key topic wip wt br src
+  key="$(jq -r '.original_issue // ""' "$pj")"; topic="$(jq -r '.topic // ""' "$pj")"
+  wip="$(jq -r '.wip_ref // ""' "$pj")"; wt="$(jq -r '.worktree // ""' "$pj")"; br="$(jq -r '.branch // ""' "$pj")"
+  printf '# Lane brief: resume lane %s (paused for priority 1 ask %s)\n\n' "$2" "${1:0:8}"
+  printf 'Resume-Lane: %s\n' "$2"
+  [[ -z "$key" ]] || printf 'Issue: %s\n' "$key"
+  [[ -z "$topic" ]] || printf 'Ask-Topic: %s\n' "$topic"
+  printf 'Class: %s\nWIP: %s\n\n' "$3" "$wip"
+  printf '## Resume (spec 150 3.4.1 step 4, row B16c)\n\n'
+  printf 'The placer restores %s in its worktree %s, branch %s (do_spl_lane_resume). This brief starts a fresh lane only when that cannot be done (handover Mode B):\n\n' "$2" "$wt" "$br"
+  # shellcheck disable=SC2016 # the backticks are markdown
+  printf '1. `git fetch origin %s` and take its work onto your branch: %s'"'"'s unfinished work at the pause.\n' "$wip" "$2"
+  [[ -z "$key" ]] || printf '2. Read the Restart card of %s: done, doing, next.\n' "$key"
+  printf '3. The paused lane'"'"'s brief follows; its scope is yours.\n\n---\n\n'
+  src="$SPOOL_ROOT/$2/brief.md"; [[ -r "$src" ]] || src="$SPOOL_ROOT/$2/lifetime/brief.md"
+  [[ -r "$src" ]] && grep -vE '^[*]*(Issue|Ask-Topic|Agent-Id|After|After-Delay|Class|Resume-Lane)[*]*:' "$src"
+  return 0
+}
+
+# B16c. The resume ask RASK at priority P (the paused lane's), then at the
+# FRONT of tier P: directly above the first other queued row of priority P
+# (owner msg 9b05df65, the standing authorisation of spec 150 3.4.1 step 4),
+# through the operator door (PUT /v1/operator/fleet-asks/<id>/{priority,
+# position}). No other row of priority P: no move (a move under a P+1 row
+# would take its priority). A failed read or move logs one WARN: the ask stays
+# queued where the enqueue put it.
+spl_lane_preempt_resume_front() {  # RASK P
+  local rows mv path="/v1/operator/fleet-asks/$1" q="?fleet=${LANE_FLEET:-main}"
+  rows="$(spl_lane_preempt_queue)" || { do_log "WARN prio-1 preemption: the queue was not read: resume ask ${1:0:8} stays where it was queued"; return 0; }
+  if [[ "$(jq -r --arg a "$1" 'first(.[] | select(.ask_id == $a) | .priority // 3) // ""' <<<"$rows")" != "$2" ]]; then
+    spl_lane_preempt_op PUT "$path/priority$q" "{\"priority\":$2}" || { do_log "WARN prio-1 preemption: resume ask ${1:0:8} keeps its priority: $PREEMPT_OP_WHY"; return 0; }
+    rows="$(spl_lane_preempt_queue)" || return 0
+  fi
+  mv="$(jq -c --arg a "$1" --argjson p "$2" 'def eprio: if (.class // "") == "ci" then 1 else (.priority // 3) end;
+    [.[] | select(.state == "queued")] | sort_by(.position) as $q
+    | ($q | map(.ask_id != $a and eprio == $p) | index(true)) as $i
+    | if $i == null then empty
+      elif $i > 0 and $q[$i - 1].ask_id == $a then empty
+      else {before: (if $i == 0 then null else $q[$i - 1].ask_id end), after: $q[$i].ask_id} end' <<<"$rows")"
+  if [[ -z "$mv" ]]; then
+    do_log "INFO prio-1 preemption: resume ask ${1:0:8} is already first of priority $2"; return 0
+  fi
+  spl_lane_preempt_op PUT "$path/position$q" "$mv" ||
+    { do_log "WARN prio-1 preemption: resume ask ${1:0:8} was not moved to the front of priority $2: $PREEMPT_OP_WHY"; return 0; }
+  do_log "INFO prio-1 preemption: resume ask ${1:0:8} moved to the front of priority $2 ($mv; standing owner msg 9b05df65-2777-4d4e-843a-0dc6af103a36, spec 150 3.4.1)"
+}
+
+# B16c. One operator call; 0 on a 2xx, else 1 with PREEMPT_OP_WHY.
+spl_lane_preempt_op() {  # METHOD PATH BODY
+  PREEMPT_OP_WHY=""
+  spl_hub_operator_call "$1" "$2" "$3" || { PREEMPT_OP_WHY="the hub did not answer $1 $2"; return 1; }
+  [[ "${SPL_HUB_OP_STATUS:-}" =~ ^2 ]] || { PREEMPT_OP_WHY="$1 $2 answered HTTP ${SPL_HUB_OP_STATUS:-?}: $(cut -c1-160 <<<"${SPL_HUB_OP_BODY:-}")"; return 1; }
+}
+
+# B16c. The queue rows (spl_spawn_q_rows, the placer's read), else 1.
+spl_lane_preempt_queue() {
+  declare -F spl_spawn_q_rows >/dev/null || return 1
+  spl_spawn_q_rows
+}
+
+# B16c. One ./run action, its output and rc (PREEMPT_RUN replaces ./run in tests).
+spl_lane_preempt_run() {  # VAR=VALUE... -- ACTION
+  local -a vars=()
+  while [[ $# -gt 0 && "$1" != -- ]]; do vars+=("$1"); shift; done
+  shift
+  env "${vars[@]}" SPOOL_ROOT="$SPOOL_ROOT" timeout 300 "${PREEMPT_RUN:-$PROJ_PATH/run}" -a "$1" </dev/null 2>&1 6>&- 7>&- 8>&- 9>&-
+}
+
+# B16c. The vendor of an agent id by its letter (spec 061), nothing when unknown.
+spl_lane_preempt_vendor() {  # ID
+  case "${1%%-*}" in
+    c) echo claude ;; g) echo grok ;; a) echo agy ;; m) echo mistral ;; q) echo qwen ;; o) echo codex ;;
+  esac
+}
+
+# B16c. The work class of the lane ID: its brief's Class: line, else feature.
+spl_lane_preempt_class() {  # ID
+  local f="$SPOOL_ROOT/$1/brief.md" c
+  [[ -r "$f" ]] || f="$SPOOL_ROOT/$1/lifetime/brief.md"
+  c="$(sed -nE 's/^[*]*Class[*]*: *[*]*([a-z]+).*/\1/p' "$f" 2>/dev/null | sed -n 1p)"
+  [[ "$c" =~ ^(ci|refactor|bug|feature)$ ]] || c=feature
+  printf '%s' "$c"
 }
 
 # The fleet-lanes view: PREEMPT_LANES_FILE, else the env's hub.

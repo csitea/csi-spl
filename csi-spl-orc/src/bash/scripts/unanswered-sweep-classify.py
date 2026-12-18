@@ -34,6 +34,15 @@ by priority (1 first), then the oldest unanswered post first. FORMAT
 metadata-json also writes report.json: the same items as ids, times, seats,
 ages and priorities, never a body, an excerpt or a take line, whatever the
 workspace (spec 177 7.1).
+
+SPL-8373: column 17 is the topic's seat, the dedicated agents bound to its
+topic or its channel (spec 144, dedicated_agents) as space-separated
+<agent>@<box>, topic bindings first; '' when none. A seated item is listed
+like any other, and its NEW and AGAIN go to its seat (seat.<n>.to /
+seat.<n>.md, one note per seat) instead of the lease holder: the seat is the
+agent the topic waits on. Its escalation goes to the orchestrator as usual.
+A topic in a flagged private scope is not in the rows at all (the read drops
+it), so nothing of it reaches a seat note or the report.
 """
 
 import json, os, re, sys, time
@@ -147,13 +156,19 @@ for line in open(rows_f, encoding="utf-8", errors="replace"):
         continue
     tenant, tname, chan, task, msg, ts, who, to_id, by, topic, cstate, files = f[:12]
     ts = int(ts)
-    first_ts, first_msg, prio = ts, msg, 3
-    if len(f) in (15, 16):
+    first_ts, first_msg, prio, seat = ts, msg, 3, []
+    if len(f) in (15, 16, 17):
         body = f[12]
         if f[13].isdigit() and f[14]:
             first_ts, first_msg = int(f[13]), f[14]
-        if len(f) == 16 and f[15] in ("1", "2", "3", "4", "5"):
+        if len(f) >= 16 and f[15] in ("1", "2", "3", "4", "5"):
             prio = int(f[15])
+        if len(f) == 17:
+            seat = [
+                x
+                for x in f[16].split()
+                if re.fullmatch(r"[A-Za-z0-9._-]+@[a-z0-9][a-z0-9-]{0,31}", x)
+            ]
     else:
         body = "\t".join(f[12:])
     c = counts.setdefault(
@@ -239,6 +254,8 @@ for line in open(rows_f, encoding="utf-8", errors="replace"):
         c["handled"] += 1
         continue
     where = "#" + chan if chan else "dm " + to_id
+    if seat:
+        where += ", seat " + " ".join(seat)
     row = dict(
         tenant=tenant,
         where=where,
@@ -249,6 +266,7 @@ for line in open(rows_f, encoding="utf-8", errors="replace"):
         first_msg=first_msg,
         who=who,
         prio=prio,
+        seat=seat,
         take=take,
         text=body[:120] if body else ("(files)" if files == "files" else "(empty)"),
     )
@@ -409,6 +427,7 @@ def meta(r):
         who=r["who"],
         priority=r["prio"],
         taken=r["take"],
+        seat=r["seat"],
         stage=r.get("stage", ""),
     )
 
@@ -446,11 +465,20 @@ if e.get("FORMAT") == "metadata-json":
         json.dump(doc, fh, sort_keys=True)
         fh.write("\n")
 
+# SPL-8373: a seated item's NEW / AGAIN goes to its seat, not the holder
+seat_rows = {}
+for tag, rows in (("NEW", send_new), ("AGAIN", send_again)):
+    for r in rows:
+        for a in r["seat"]:
+            seat_rows.setdefault(a, []).append(dict(r, tag=tag))
+send_new_h = [r for r in send_new if not r["seat"]]
+send_again_h = [r for r in send_again if not r["seat"]]
+
 holder = ""
-if send_new or send_again:
+if send_new_h or send_again_h:
     holder = (
         "**Unanswered sweep** (%s, %s): %d new, %d still unanswered after %s.\n\n"
-        % (envn, stamp, len(send_new), len(send_again), age(resend))
+        % (envn, stamp, len(send_new_h), len(send_again_h), age(resend))
     )
     holder += (
         "A human posted last in each topic below and no agent answered. Answer or route each one "
@@ -467,12 +495,33 @@ if send_new or send_again:
         % (age(resend), orch)
     )
     holder += HDR + table(
-        [dict(r, tag="NEW") for r in send_new]
-        + [dict(r, tag="AGAIN") for r in send_again],
+        [dict(r, tag="NEW") for r in send_new_h]
+        + [dict(r, tag="AGAIN") for r in send_again_h],
         "",
         max_items,
     )
 open(os.path.join(out, "holder.md"), "w").write(holder)
+
+for i, a in enumerate(sorted(seat_rows)):
+    rows = seat_rows[a]
+    note = (
+        "**Unanswered sweep, your seat** (%s, %s): %d topic(s) you are dedicated to have a human post "
+        "no agent answered.\n\n" % (envn, stamp, len(rows))
+    )
+    note += (
+        "Answer each one in its topic. An item that needs no agent reply: "
+        "`./run -a do_spl_unanswered_ack TOPIC=<uuid> REASON=<why>`. "
+        + (
+            "Still open %s after its oldest unanswered post, it is escalated to %s.\n\n"
+            % (age(esc_age), orch)
+            if esc_age
+            else "Still open, it is sent once more after %s, then escalated to %s.\n\n"
+            % (age(resend), orch)
+        )
+    )
+    note += HDR + table(rows, "", max_items)
+    open(os.path.join(out, "seat.%d.to" % i), "w").write(a + "\n")
+    open(os.path.join(out, "seat.%d.md" % i), "w").write(note)
 
 esc = ""
 if escalate:

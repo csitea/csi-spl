@@ -1,19 +1,27 @@
 #!/usr/bin/env bash
 # Spec 144 T006, control C3 (spec section 12.2): do_spl_unanswered_sweep never
-# lists a private scope (rdb 0219), so no dispatcher is handed a private
-# discussion. Against a REAL throwaway Postgres with the real migrations, as
-# the runtime role so row-level security binds:
-#   1. the full read keeps a public human-last topic and leaves out a topic in
-#      a private channel, a private topic, a topic with a dedicated agent and
-#      a topic in a channel with a dedicated agent
-#   2. the classifier report lists the public topic and 0 private items
+# lists a FLAGGED private scope (rdb 0219), so no dispatcher is handed a
+# private discussion. SPL-8373: a topic with a dedicated agent on it or its
+# channel and no flag is swept, column 17 naming its seat. Against a REAL
+# throwaway Postgres with the real migrations, as the runtime role so
+# row-level security binds:
+#   1. the full read keeps a public human-last topic, a topic with a dedicated
+#      agent (seat c-901@box-a) and a topic in a channel with a dedicated
+#      agent (seat c-902@box-a), and leaves out a topic in a private channel
+#      and a private topic
+#   2. the classifier report lists the public and the two seated topics (each
+#      with its seat) and 0 private items
 #   3. CONTROL: the same reads with the private filter off (the statement
-#      before T006) carry and list all four private topics
+#      before T006) carry and list both flagged private topics
+#  3b. RED CONTROL (SPL-8373): master's filter before this fix (a dedicated
+#      binding counted as private) drops both seated topics: the prd miss of
+#      feb11733 msg b9757e54, in no bucket for 26 min
 #   4. the delta read: cache + delta == the full read after a public post, a
 #      post in a private channel, a public topic going private (a flagged
 #      line), a dedicated agent bound to a cached topic and a cached topic's
-#      channel made private; the merge drops the three cached rows
-#   5. CONTROL: with the filter off the merge keeps all four private topics
+#      channel made private; the merge drops the two flagged cached rows and
+#      keeps the bound one, its seat now c-903@box-a
+#   5. CONTROL: with the filter off the merge keeps all four
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJ_ROOT="$(cd "$HERE/../../.." && pwd)"; APP_ROOT="$(cd "$PROJ_ROOT/.." && pwd)"
@@ -85,6 +93,15 @@ sweep() {
     source "$PROJ_PATH/lib/bash/funcs/spl-cloud-cnf.func.sh"
     source "$PROJ_PATH/src/bash/run/spl-unanswered-sweep.func.sh"
     [[ "$SW_NOPRIV" == 1 ]] && _spl_sweep_private_sql() { printf false; }
+    # SW_NOPRIV=old: the filter as it was before SPL-8373 (a binding was private)
+    [[ "$SW_NOPRIV" == old ]] && _spl_sweep_private_sql() {
+      printf "%s" "($1.is_private_scope
+          OR EXISTS (SELECT 1 FROM channels pc WHERE pc.tenant_id = $1.tenant_id
+                        AND pc.channel_id = $1.channel AND pc.is_private_scope)
+          OR EXISTS (SELECT 1 FROM dedicated_agents pd WHERE pd.tenant_id = $1.tenant_id
+                        AND ((pd.scope_type = '"'"'channel'"'"' AND pd.scope_id = $1.channel)
+                          OR (pd.scope_type = '"'"'topic'"'"' AND pd.scope_id = $1.task_id::text))))"
+    }
     "$@"' _ "$@"
 }
 # report <rows>: the classifier's report over a row file
@@ -97,25 +114,35 @@ report() {
     do_spl_unanswered_sweep'
 }
 has() { awk -F'\t' -v t="$(tk "$2")" '$4 == t && $5 != "" { f = 1 } END { exit !f }' "$1"; }
+seat() { awk -F'\t' -v t="$(tk "$2")" '$4 == t { print $17 }' "$1"; }
 srt() { LC_ALL=C sort "$1"; }
 
 # 1. + 2. the full read and its report
 sleep 1.1
 sweep _spl_sweep_rows_read "$T/f0" "$T/now0" 2>"$T/e0" || fail "1. read: $(cat "$T/e0")"
-has "$T/f0" 1 && has "$T/f0" 6 && has "$T/f0" 9 && has "$T/f0" 10 && ! has "$T/f0" 2 && ! has "$T/f0" 3 && ! has "$T/f0" 4 && ! has "$T/f0" 5 &&
-  pass "1. the full read keeps the public topics and leaves out the private channel, private topic, dedicated topic and dedicated channel" ||
-  fail "1. rows: $(cut -f3,4,9 "$T/f0" | tr '\n' ' ') $(cat "$T/e0")"
+has "$T/f0" 1 && has "$T/f0" 6 && has "$T/f0" 9 && has "$T/f0" 10 && ! has "$T/f0" 2 && ! has "$T/f0" 3 && has "$T/f0" 4 && has "$T/f0" 5 &&
+  [[ "$(seat "$T/f0" 4)|$(seat "$T/f0" 5)|$(seat "$T/f0" 1)" == "c-901@box-a|c-902@box-a|" ]] &&
+  pass "1. the full read keeps the public, the dedicated-topic and the dedicated-channel topics (column 17 their seat) and leaves out the private channel and private topic" ||
+  fail "1. rows: $(cut -f3,4,9,17 "$T/f0" | tr '\n' ' ') $(cat "$T/e0")"
 report "$T/f0" >"$T/r0" 2>&1
 grep -q "^| open | t1 | #dev | $(tk 1) |" "$T/r0" && grep -q "^| open | t1 | #dev | $(tk 6) |" "$T/r0" &&
-  [[ "$(grep -c '^| open |' "$T/r0")" == 4 ]] && ! grep -q 'question in a' "$T/r0" &&
-  pass "2. C3: the report lists the public topic and 0 private items" || fail "2. report: $(grep '^| open' "$T/r0")"
+  grep -q "^| open | t1 | #dev, seat c-901@box-a | $(tk 4) |" "$T/r0" && grep -q "^| open | t1 | #bound, seat c-902@box-a | $(tk 5) |" "$T/r0" &&
+  [[ "$(grep -c '^| open |' "$T/r0")" == 6 ]] && ! grep -q 'question in a private' "$T/r0" &&
+  pass "2. C3: the report lists the public and the two seated topics (with their seat) and 0 private items" || fail "2. report: $(grep '^| open' "$T/r0")"
 
 # 3. CONTROL: the filter off
 SW_NOPRIV=1 sweep _spl_sweep_rows_read "$T/c0" 2>"$T/ec" || fail "3. read: $(cat "$T/ec")"
 report "$T/c0" >"$T/rc" 2>&1
 has "$T/c0" 2 && has "$T/c0" 3 && has "$T/c0" 4 && has "$T/c0" 5 &&
   [[ "$(grep -c '^| open | t1 | .*| \(question in a \(private\|dedicated\)\)' "$T/rc")" == 4 ]] &&
-  pass "3. CONTROL: with the filter off the 4 private topics are read and listed" || fail "3. CONTROL: $(grep '^| open' "$T/rc")"
+  pass "3. CONTROL: with the filter off the 2 private and 2 seated topics are read and listed" || fail "3. CONTROL: $(grep '^| open' "$T/rc")"
+
+# 3b. RED CONTROL: master's filter (a binding was private) drops the seated topics
+SW_NOPRIV=old sweep _spl_sweep_rows_read "$T/o0" 2>"$T/eo" || fail "3b. read: $(cat "$T/eo")"
+report "$T/o0" >"$T/ro" 2>&1
+! has "$T/o0" 4 && ! has "$T/o0" 5 && ! grep -q 'question in a dedicated' "$T/ro" &&
+  pass "3b. RED CONTROL: the pre-SPL-8373 filter leaves both seated topics out of the read and the report (in no bucket)" ||
+  fail "3b. RED CONTROL: the old filter kept them: $(cut -f4 "$T/o0" | tr '\n' ' ')"
 
 # 4. the delta read: a public post, a post in the private channel, topic 6
 # going private (its new line flagged, spec 3.2)
@@ -134,8 +161,8 @@ delta() { # <rows prefix>: full + delta in one snapshot, then the merge of f0
 }
 delta d1 || fail "4. read: $(cat "$T/d1.e")"
 cmp -s <(srt "$T/d1.m") <(srt "$T/d1.f") && has "$T/d1.m" 7 && has "$T/d1.m" 1 && ! has "$T/d1.m" 6 && ! has "$T/d1.m" 8 &&
-  ! has "$T/d1.m" 9 && ! has "$T/d1.m" 10 &&
-  pass "4. cache + delta == the full read: the new public post is in; the private channel's post, the topic gone private, the topic bound later and the channel made private later are not" ||
+  has "$T/d1.m" 9 && [[ "$(seat "$T/d1.m" 9)" == c-903@box-a ]] && ! has "$T/d1.m" 10 &&
+  pass "4. cache + delta == the full read: the new public post is in, the topic bound later is in with its seat; the private channel's post, the topic gone private and the channel made private later are not" ||
   fail "4. merged: $(cut -f4,13 "$T/d1.m" | tr '\n' ' ') / full: $(cut -f4 "$T/d1.f" | tr '\n' ' ') $(cat "$T/d1.e")"
 
 # 5. CONTROL: the filter off, the merge keeps them

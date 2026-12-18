@@ -54,6 +54,10 @@
 #      to self (column 9 'self') with no real human anchor is counted 'self'
 #      and never listed. CONTROL: a 'self' last line after a still unanswered
 #      real human post (columns 14/15) lists that post, keyed from it
+#  15. SPL-8373: a topic with a dedicated agent (column 17, the seat; prd
+#      feb11733 msg b9757e54, in no bucket for 26 min) is listed and its NEW
+#      goes to the seat, not the holder; ESC to the orchestrator at 5 min.
+#      CONTROL: an unseated topic in the same sweep goes to the holder only
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -472,6 +476,41 @@ self14="$(awk -F' [|] ' '/^[|] workspace [|]/{for(i=1;i<=NF;i++) if($i=="self") 
   pass "14. a note to self with no real ask before it: counted self, not listed (n=1 row)" || fail "14. self: '$self14' row '$row14' $(grep -c "$N1" "$T/o")"
 grep -q "| $N2 | .* | 1h01m | HUM-10 | (asked before a note to self) |" "$T/o" &&
   pass "14. CONTROL: a real unanswered ask before the note is still listed, aged from the ask (1h01m, the note is 1h00m)" || fail "14. control: $(grep -n "$N2\|$A2" "$T/o")"
+
+# --- 15. SPL-8373: a seated topic's owner post goes to its seat ------------------------------------
+# prd 2026-12-17, feb11733: the owner's 15:32:21Z question in a topic whose
+# channel has a dedicated agent (c-576) was in NO bucket of any sweep for 26
+# min. The read now keeps it (column 17, the seat); the classifier lists it
+# and sends its NEW to the seat, not to the holder; the escalation still goes
+# to the orchestrator. CONTROL: an unseated topic in the same sweep goes to
+# the holder only.
+S="$T/spool15"; mkdir -p "$S/dispatch"; rm -f "$T/sent"
+echo "CLE-002 $NOW" >"$S/dispatch/lease"
+printf 'LEASE_MASTER=CLE-002\nLEASE_FAILOVER=CLE-003\nLEASE_ORCH=CLE-001\n' >"$S/dispatch/lease.conf"
+P1=00000000-0000-4000-8000-0000000000a1 P2=00000000-0000-4000-8000-0000000000a2
+Q0=$((NOW - 240))   # 4 min ago: past SWEEP_MIN_AGE=3, not yet SWEEP_ESCALATE_AGE=5
+{
+  printf 't1\t\tspool-hub-bugs\t%s\t10000000-0000-4000-8000-0000000000a1\t%s\tHUM-10\tALL-0\thuman\topen\tlive\t-\t%s\t%s\t10000000-0000-4000-8000-0000000000a1\t3\t%s\n' \
+    "$P1" "$Q0" "what would be the most logical step to shorten this time" "$Q0" "c-576@box-b"
+  printf 't1\t\tdev\t%s\t10000000-0000-4000-8000-0000000000a2\t%s\tHUM-10\tALL-0\thuman\topen\tlive\t-\t%s\t%s\t10000000-0000-4000-8000-0000000000a2\t3\t\n' \
+    "$P2" "$Q0" "an unseated question" "$Q0"
+} >"$T/rows15.tsv"
+sw15() { sweep SWEEP_ROWS_FILE="$T/rows15.tsv" SWEEP_MIN_AGE=3 SWEEP_ESCALATE_AGE=5 "$@"; }
+sw15 >"$T/o" 2>&1
+grep -q "^| open | t1 | #spool-hub-bugs, seat c-576@box-b | $P1 |" "$T/o" && grep -q '^| t1 | 2 | ' "$T/o" &&
+  grep -q '^PLAN send to seat c-576@box-b: \*\*Unanswered sweep, your seat\*\*' "$T/o" &&
+  pass "15. a seated topic's owner post is open (listed with its seat) and planned to its seat" || fail "15. report: $(grep -n 'open\|PLAN\|^| t1' "$T/o")"
+sw15 DELIVER=1 >"$T/o" 2>&1; rc=$?
+seat15="$(awk '/^TO c-576@box-b$/{f=1} f&&/^END$/{f=0} f' "$T/sent")"
+hold15="$(awk '/^TO CLE-002$/{f=1} f&&/^END$/{f=0} f' "$T/sent")"
+[[ $rc -eq 0 && "$(sends)" == 2 ]] && grep -q "^| NEW | t1 | #spool-hub-bugs, seat c-576@box-b | $P1 |" <<<"$seat15" &&
+  ! grep -q "$P1" <<<"$hold15" && grep -q "^| NEW | t1 | #dev | $P2 |" <<<"$hold15" && ! grep -q "$P2" <<<"$seat15" &&
+  pass "15. DELIVER=1: the seated item's NEW goes to its seat c-576@box-b, not the holder; CONTROL: the unseated one to the holder only" ||
+  fail "15. sent rc=$rc: $(cat "$T/sent")"
+rm -f "$T/sent"
+sw15 DELIVER=1 SWEEP_NOW=$((NOW + 60)) >"$T/o" 2>&1
+grep -q '^TO CLE-001$' "$T/sent" && grep -q "^| ESC | t1 | #spool-hub-bugs, seat c-576@box-b | $P1 |" "$T/sent" && ! grep -q '^TO c-576@box-b$' "$T/sent" &&
+  pass "15. 5 min after the post the seated item is escalated to the orchestrator, once" || fail "15. esc: $(cat "$T/sent" 2>/dev/null)"
 
 echo
 (( fails == 0 )) && { echo "unanswered-sweep: all passed"; exit 0; }

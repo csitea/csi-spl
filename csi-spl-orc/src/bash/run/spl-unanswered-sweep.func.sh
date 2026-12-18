@@ -106,6 +106,11 @@
 # @description instead of the markdown report: ids, times, channels, seats,
 # @description ages and priorities, never a body or an excerpt, from ANY
 # @description workspace (spec 177 7.1, the Reporter's facts); report only.
+# @description SPL-8373: a topic with a dedicated agent (spec 144) on it or
+# @description its channel, and no private-scope flag, is swept: column 17
+# @description names that seat (<agent>@<box>), and its NEW and AGAIN items
+# @description go to the seat instead of the lease holder (escalation as
+# @description usual); meta v=5. A flagged private scope is still not read.
 # @param ENV (required) - dev or prd
 # @param DELIVER (optional) - 1 sends and records; default 0 (report only)
 # @param SWEEP_MIN_AGE (optional) - minutes a human post waits before it counts, default 15
@@ -193,6 +198,9 @@ spl_sweep_run() {
       if (( seats )); then echo "PLAN send to peers: $(spl_sweep_items "$tmp/$f.md" | wc -l) note(s), one per item: $(head -1 "$tmp/$f.md")"
       else echo "PLAN send to $([[ $f == holder ]] && echo "$to" || echo "$orch"): $(head -1 "$tmp/$f.md")"; fi
     done
+    for f in "$tmp"/seat.*.to; do
+      [[ -s "$f" ]] && echo "PLAN send to seat $(<"$f"): $(head -1 "${f%.to}.md")"
+    done
     do_log "OK report only - DELIVER=1 sends the NEW items and records them"
     return 0
   fi
@@ -204,6 +212,7 @@ spl_sweep_run() {
     [[ -s "$tmp/holder.md" ]] && { spl_sweep_send "$to" "$tmp/holder.md" || ok=0; }
     [[ -s "$tmp/orch.md" ]] && { spl_sweep_send "$orch" "$tmp/orch.md" || ok=0; }
   fi
+  spl_sweep_send_seats "$tmp" || ok=0
   # the memory moves only when every send landed: a failed one is re-tried
   # as NEW on the next sweep rather than forgotten
   if (( ok )); then
@@ -224,6 +233,21 @@ spl_sweep_seated() {
   # shellcheck source=../features/spawn-agents/lib/spool-fleet.inc.sh
   declare -F spool_fleet_has_seats >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../features/spawn-agents/lib/spool-fleet.inc.sh"
   spool_fleet_has_seats "${SPOOL_ROOT:-/var/spool-hub}"
+}
+
+# spl_sweep_send_seats <tmp> (SPL-8373): each seat.<n>.md the classifier
+# wrote goes to its seat, seat.<n>.to (<agent>@<box>, a dedicated agent of
+# the topic or its channel), instead of the lease holder or peers. 1 when any
+# send failed (the items then stay NEW for the next sweep).
+spl_sweep_send_seats() {
+  local f a rc=0
+  for f in "$1"/seat.*.to; do
+    [[ -s "$f" ]] || continue
+    a="$(head -1 "$f")"
+    [[ "$a" =~ ^[A-Za-z0-9._-]+@[a-z0-9][a-z0-9-]{0,31}$ ]] || { do_log "WARN not a seat address: '$a'"; rc=1; continue; }
+    spl_sweep_send "$a" "${f%.to}.md" || rc=1
+  done
+  return $rc
 }
 
 # spl_sweep_items <note>: the item rows of a holder.md / orch.md table.
@@ -314,10 +338,11 @@ spl_sweep_rows() {
 
 # spl_sweep_rows_cached <out> (perf round 5 P5-01): a delivering sweep keeps
 # its row set in $LEASE_DIR/unanswered.rows, with the DB time it was read at
-# (unanswered.rows.meta, v=4). v=2 means a spool_enc workspace's body is empty
+# (unanswered.rows.meta, v=5). v=2 means a spool_enc workspace's body is empty
 # in every row; v=3 adds column 10 'paused' (spec 179 5.2 row 7) and skips the
 # hub's pause notices; v=4 adds column 16, the topic's priority (spec 177
-# 4.2); a cache with another v is stale and is replaced by a full read.
+# 4.2); v=5 adds column 17, the topic's seat (SPL-8373); a cache with
+# another v is stale and is replaced by a full read.
 # Otherwise the next run reads only the topics that moved since
 # then less SWEEP_OVERLAP s (a write that committed late), and merges them in
 # (spl_sweep_merge). With no cache, a cache of another ENV or SWEEP_DAYS, or
@@ -336,7 +361,7 @@ spl_sweep_rows_cached() {
       case "$k" in env) m_env="$v" ;; days) m_days="$v" ;; now) m_now="$v" ;; full) m_full="$v" ;; v) m_v="$v" ;; esac
     done <"$meta"
   fi
-  [[ "$m_env" == "$ENV" && "$m_days" == "$days" && "$m_v" == 4 && "$m_now" =~ ^[0-9]+$ && "$m_full" =~ ^[0-9]+$ ]] &&
+  [[ "$m_env" == "$ENV" && "$m_days" == "$days" && "$m_v" == 5 && "$m_now" =~ ^[0-9]+$ && "$m_full" =~ ^[0-9]+$ ]] &&
     since=$((m_now - overlap))
   [[ -n "$since" ]] && read -r tns tks < <(spl_sweep_keep "$cache")
   if [[ -n "$since" ]] && (( $(date +%s) - m_full < every )); then
@@ -363,7 +388,7 @@ spl_sweep_rows_cached() {
   fi
   # the cache before its meta: a meta left behind only re-reads more
   cp "$out" "$cache.tmp" && mv -f "$cache.tmp" "$cache" &&
-    printf 'env=%s\ndays=%s\nnow=%s\nfull=%s\nv=4\n' "$ENV" "$days" "$now" "$full" >"$meta.tmp" &&
+    printf 'env=%s\ndays=%s\nnow=%s\nfull=%s\nv=5\n' "$ENV" "$days" "$now" "$full" >"$meta.tmp" &&
     mv -f "$meta.tmp" "$meta" && mv -f "$info.tmp" "$info" || { do_log "FATAL cannot write the row cache in $LEASE_DIR"; return 1; }
   rm -f "$out.now" "$out.delta" "$out.merged"
 }
@@ -544,7 +569,7 @@ SQL
                                           AND a.task_id = l.task_id AND a.archived_at IS NOT NULL)"
   cat <<'SQL'
 UNION ALL
-SELECT k.tenant_id, NULL, NULL, k.task_id, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+SELECT k.tenant_id, NULL, NULL, k.task_id, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
   FROM k WHERE k.msg_id IS NULL
  ORDER BY 1, 6
 SQL
@@ -576,17 +601,30 @@ _spl_sweep_pause_notice_sql() {
 
 # _spl_sweep_private_sql <alias>: true when that message, a topic's last
 # line, is in a private scope (spec 144 section 5.3, rdb 0219): the line is
-# flagged (a private topic flags its lines, spec 3.2), its channel is
-# flagged, or a dedicated agent is bound to its channel or its topic. The
-# delta read turns such a topic into a key-only row, so the merge drops a
-# cached row of a topic that went private.
+# flagged (a private topic flags its lines, spec 3.2) or its channel is
+# flagged. The delta read turns such a topic into a key-only row, so the
+# merge drops a cached row of a topic that went private.
+# SPL-8373: a dedicated agent bound to the topic or its channel no longer
+# drops it. Unflagged, it is the topic's SEAT (column 17,
+# _spl_sweep_seat_sql): the sweep lists its unanswered post and sends it to
+# that seat. Dropping it hid an owner question in a seated topic from every
+# sweep for 26 min (prd 2026-12-17, feb11733 msg b9757e54: in no bucket).
 _spl_sweep_private_sql() {
   printf '%s' "($1.is_private_scope
           OR EXISTS (SELECT 1 FROM channels pc WHERE pc.tenant_id = $1.tenant_id
-                        AND pc.channel_id = $1.channel AND pc.is_private_scope)
-          OR EXISTS (SELECT 1 FROM dedicated_agents pd WHERE pd.tenant_id = $1.tenant_id
-                        AND ((pd.scope_type = 'channel' AND pd.scope_id = $1.channel)
-                          OR (pd.scope_type = 'topic' AND pd.scope_id = $1.task_id::text))))"
+                        AND pc.channel_id = $1.channel AND pc.is_private_scope))"
+}
+
+# _spl_sweep_seat_sql <alias> (SPL-8373): the topic's seat, every dedicated
+# agent (spec 144, dedicated_agents) bound to that message's topic or its
+# channel, as space-separated <agent>@<box>, topic bindings first; '' when
+# none. One probe of idx_dedicated_agents_scope per row.
+_spl_sweep_seat_sql() {
+  printf '%s' "coalesce((SELECT string_agg(sd.agent_id || '@' || sd.box_id, ' '
+                    ORDER BY (sd.scope_type = 'topic') DESC, sd.agent_id, sd.box_id)
+            FROM dedicated_agents sd WHERE sd.tenant_id = $1.tenant_id
+             AND ((sd.scope_type = 'topic' AND sd.scope_id = $1.task_id::text)
+               OR (sd.scope_type = 'channel' AND sd.scope_id = $1.channel))), '')"
 }
 
 # _spl_sweep_rows_tail <archived predicate>: the select list and joins of
@@ -595,6 +633,7 @@ _spl_sweep_private_sql() {
 # and never the oldest-human anchor (columns 14/15): no agent is meant to
 # answer it, so it neither opens a topic nor ends one.
 # Spec 177 4.2 item 2: column 16 is the topic's priority, 3 when unset.
+# SPL-8373: column 17 is the topic's seat (_spl_sweep_seat_sql), '' when none.
 _spl_sweep_rows_tail() {
   cat <<SQL
 SELECT l.tenant_id, coalesce(t.display_name, ''), coalesce(l.channel, ''), l.task_id, l.msg_id,
@@ -626,7 +665,7 @@ SQL
                  AND NOT coalesce(t.settings->'spool_enc' = 'true'::jsonb, false)
             THEN regexp_replace(left(l.body, 400), '[[:space:]]+', ' ', 'g') ELSE '' END,
        coalesce(extract(epoch FROM f.received_at)::bigint::text, ''), coalesce(f.msg_id::text, ''),
-       coalesce(tp.priority, 3)
+       coalesce(tp.priority, 3), $(_spl_sweep_seat_sql l)
   FROM k
   JOIN messages l ON l.tenant_id = k.tenant_id AND l.msg_id = k.msg_id
   JOIN tenants t ON t.tenant_id = l.tenant_id

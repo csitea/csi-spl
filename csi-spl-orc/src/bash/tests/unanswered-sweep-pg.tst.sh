@@ -415,7 +415,7 @@ L13="$T/l13"; mkdir -p "$L13"
 cp "$T/rows13" "$L13/unanswered.rows"
 printf 'env=prd\ndays=7\nnow=%s\nfull=%s\nv=2\n' "$((now13 - 60))" "$((now13 - 60))" >"$L13/unanswered.rows.meta"
 r1="$(cache13 "$L13")"; v1="$(sed -n 's/^v=//p' "$L13/unanswered.rows.meta")"; sleep 1.1; r2="$(cache13 "$L13")"
-[[ "$r1 $v1 $r2" == "full 4 delta" ]] && pass "13. a v=2 row cache is replaced by a full read (meta v=4), the next read is a delta" ||
+[[ "$r1 $v1 $r2" == "full 5 delta" ]] && pass "13. a v=2 row cache is replaced by a full read (meta v=5), the next read is a delta" ||
   fail "13. cache: '$r1' v='$v1' then '$r2'"
 k13() { awk -F'\t' -v t="70000000-0000-4000-8000-00000000000$2" '$4 == t { print $10 }' "$1"; }
 # a long-quiet topic: its head older than the delta's since (SWEEP_OVERLAP)
@@ -441,7 +441,7 @@ psql_owner -c "INSERT INTO messages (tenant_id, msg_id, task_id, channel, ts, fr
   fail "14. seed the secret post"
 read13 "$PROJ_ROOT/src/bash/run/spl-unanswered-sweep.func.sh" "$T/rows14"
 c14() { awk -F'\t' -v t="$1" '$4 == t { print NF, $16 }' "$T/rows14"; }
-[[ "$(c14 "$T8") / $(c14 "$T6") / $(c14 00000000-0000-4000-8000-000000000001)" == "16 1 / 16 2 / 16 3" ]] &&
+[[ "$(c14 "$T8") / $(c14 "$T6") / $(c14 00000000-0000-4000-8000-000000000001)" == "17 1 / 17 2 / 17 3" ]] &&
   awk -F'\t' -v t="$SECRET_T" '$4 == t && $13 ~ /SECRET-CUSTOMER-LINE/ { f = 1 } END { exit !f }' "$T/rows14" &&
   pass "14. column 16 is the topic's priority (set 1, set 2, unset 3); the non-spool_enc body is in the rows" ||
   fail "14. rows: '$(c14 "$T8")' '$(c14 "$T6")' '$(c14 00000000-0000-4000-8000-000000000001)'"

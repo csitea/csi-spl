@@ -327,6 +327,21 @@ WITH k AS MATERIALIZED (
 ```
 This guarantees that private scopes and dedicated discussions are never classified as "unanswered" and are never dispatched to general workers.
 
+**Amended by SPL-8373 (2026-12-18): a binding alone is a seat, not a private scope.** The
+`dedicated_agents` clause above is gone from `_spl_sweep_private_sql`; only the two
+`is_private_scope` flags (the line's, its channel's) keep a topic out of the read, so a
+flagged private scope is still never listed, sent or escalated (C3 holds for it). A topic
+with a dedicated agent on it or on its channel and no flag is swept: column 17 of the read
+names its seat(s) (`<agent>@<box>`, topic bindings first, `_spl_sweep_seat_sql`), the
+report lists the item with `seat <agent>@<box>`, and its NEW and AGAIN notes go to that
+seat instead of the lease holder; the escalation (`SWEEP_ESCALATE_AGE`) goes to the
+orchestrator as for any item, so a dead seat is not a dead end. Why: on prd 2026-12-17 the
+owner's question b9757e54 in t1 discussion feb11733 (#spool-hub-bugs, a channel with a
+dedicated agent, no flag) was in no bucket of any sweep from 15:33Z to 15:59Z and stayed
+unanswered 26 min. Tests: `csi-spl-orc/src/bash/tests/unanswered-sweep-private-scope.tst.sh`
+(cases 1 to 5, red control 3b: the old filter drops both seated topics) and
+`unanswered-sweep.tst.sh` case 15.
+
 ### 5.4 Leak-proof boundaries
 
 1. **Issues (`issues_agent.go`):**

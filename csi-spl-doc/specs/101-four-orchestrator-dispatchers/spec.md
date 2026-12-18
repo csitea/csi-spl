@@ -245,6 +245,13 @@ How a lane finds the right one: it does not. It sends to `orchestrator`
   bug. From M4 it runs from every box; its note is itself a `to: peers`
   message, so one seat takes it. It is retired only by a separate decision
   after the M5 numbers (owner question 7).
+  A topic with a dedicated agent (spec 144) on it or its channel and no
+  private-scope flag is swept too (SPL-8373): its item names that seat and
+  its NEW and AGAIN go to the seat itself, not to `peers` or the holder;
+  its escalation goes to the orchestrator. Before, such a topic was in no
+  bucket at all (prd 2026-12-17, feb11733: an owner question unanswered
+  26 min while every sweep read `open=0`). Spec 144 section 5.3 has the
+  rule and its tests.
 - **Two schedulers** (r3 4.3): while an id has a seat file,
   `do_spl_orch_rotate` / `do_spl_dispatch_rotate` skip it (`SKIP seat`), and a
   watchdog takeover of a seat writes no `rotate.hold` (**D9**). This matters

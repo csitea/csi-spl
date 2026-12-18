@@ -22,6 +22,15 @@
 #   that gap + grace. Per line:
 #     OK         beat age <= period + grace
 #     SILENT     beat age >  period + grace (alerted)
+#     SHED       beat age >  period + grace, but the line runs through
+#                cron-no-stack.sh and its job is listed in the CPU guard's
+#                shed file (cpu-guard-cron.sh writes it, cron-no-stack.sh
+#                reads it, nobody edits a crontab): the job did not run
+#                because it was shed (SPL-8474). Not alerted; the line names
+#                the shed file and since when (its header's at=). A job shed
+#                longer than the file's max_shed_s still runs once
+#                (SHED-OVERDUE), so past max_shed_s + period + grace it is
+#                SILENT again.
 #   The time the box was suspended since the beat (the lid closed, a sleep)
 #   is taken off the age first: cron fires nothing while the box sleeps, so
 #   that gap is no silence (SPL-6928). It is the rise of the BOOTTIME -
@@ -46,7 +55,10 @@
 #   the running user's or desk user's crontab; a missing row is MISSING (alerted).
 #   A row with `roles` (7th field, SPL-7525) that names none of this box's
 #   BOX_CRONS_ROLES is not this box's: missing, it is SKIPPED (reason=roles),
-#   never MISSING.
+#   never MISSING. A row whose job acts only where a run-time rule holds
+#   (_chs_acts_here, SPL-8474: land-train on the fresh dispatch lease
+#   holder's box, agy-cred-sync where box.env names SPOOL_LOGIN_PEERS) is,
+#   missing elsewhere, SKIPPED (reason=acts:...), never MISSING.
 #
 # Exit: 0 nothing silent/missing, 1 a SILENT/MISSING line or no cron daemon, 2 no crontab.
 #
@@ -62,6 +74,10 @@
 #     from env or ${SPOOL_LIVE_ROOT:-$SPOOL_ROOT}/box.env via spl_box_key).
 #   CRON_HB_BOX_ROLES: comma/space-separated roles of this box (beats
 #     BOX_CRONS_ROLES; default BOX_CRONS_ROLES from env or box.env, as the skip).
+#   CRON_HB_SHED_FILE: the CPU guard's shed file (default
+#     CRON_NO_STACK_SHED_FILE, else $SPOOL_ROOT/.cpu-guard/shed, as cron-no-stack.sh).
+#   CRON_HB_LEASE_DIR: the dispatch lease dir for land-train's rule (default
+#     $SPOOL_ROOT/dispatch); LEASE_STALE (180) and LEASE_MACHINE as the lease.
 #   CRON_HB_STATE_DIR: state dir (default $SPL_STATE_DIR or ~/.local/state/csi-spl).
 #   CRON_HB_DIR: beat dir (default $CRON_HB_STATE_DIR/heartbeat).
 #   CRON_HB_GRACE_MIN_S: smallest grace in seconds (default 300, so a 1 min job
@@ -139,6 +155,43 @@ _chs_slept() {
   [[ -n "$_CHS_SUSP" && "$_CHS_BOOT" == "$bboot" ]] || return 0
   (( _CHS_SUSP > bsusp )) && _CHS_SLEPT=$((_CHS_SUSP - bsusp))
   return 0
+}
+
+# _chs_shed_read: read the CPU guard's shed file, the switch cron-no-stack.sh
+# reads, once per check and only for a line over its limit (SPL-8474).
+# _CHS_SHED maps each job name it lists to 1 (a whole line, as cron-no-stack.sh
+# compares it); _CHS_SHED_SINCE is its header's at= (else the file's mtime),
+# _CHS_SHED_MAX its header's max_shed_s= (default 3600, as cron-no-stack.sh).
+# No file: an empty map, nothing is shed.
+_chs_shed_read() {
+  local l at_re='^#.*[[:space:]]at=([^[:space:]]+)' max_re='^#.*[[:space:]]max_shed_s=([0-9]{1,7})([[:space:]]|$)' mt
+  declare -gA _CHS_SHED=()
+  _CHS_SHED_FILE="${CRON_HB_SHED_FILE:-${CRON_NO_STACK_SHED_FILE:-${SPOOL_ROOT:-/var/spool-hub}/.cpu-guard/shed}}"
+  _CHS_SHED_SINCE="" _CHS_SHED_MAX=3600 _CHS_SHED_READ=1
+  [[ -f "$_CHS_SHED_FILE" && -r "$_CHS_SHED_FILE" ]] || return 0
+  while IFS= read -r l || [[ -n "$l" ]]; do
+    if [[ "$l" == '#'* ]]; then
+      [[ "$l" =~ $at_re ]] && _CHS_SHED_SINCE="${BASH_REMATCH[1]}"
+      [[ "$l" =~ $max_re ]] && _CHS_SHED_MAX=$((10#${BASH_REMATCH[1]}))
+    elif [[ -n "$l" ]]; then
+      _CHS_SHED[$l]=1
+    fi
+  done < "$_CHS_SHED_FILE"
+  if [[ -z "$_CHS_SHED_SINCE" ]] && mt="$(stat -c %Y -- "$_CHS_SHED_FILE" 2>/dev/null)"; then
+    _CHS_SHED_SINCE="$(date -u -d "@$mt" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
+  fi
+  return 0
+}
+
+# _chs_shed <job> <age s> <limit s>: true when the line's job is shed now, so
+# its silence is the guard's and not the job's. A job shed longer than
+# max_shed_s still runs once (cron-no-stack.sh, SHED-OVERDUE): past
+# max_shed_s + its limit it is silent again (max_shed_s 0: no maximum).
+_chs_shed() {
+  [[ -n "$1" ]] || return 1
+  [[ -n "${_CHS_SHED_READ:-}" ]] || _chs_shed_read
+  [[ -n "${_CHS_SHED[$1]:-}" ]] || return 1
+  (( _CHS_SHED_MAX == 0 || $2 <= _CHS_SHED_MAX + $3 ))
 }
 
 # _chs_expand <field> <min> <max>: set _CHS_SET to the sorted values of one
@@ -273,8 +326,22 @@ _chs_fmt_age() {
   else _CHS_AGE="$((s / 86400))d"; fi
 }
 
-# _chs_read_lines <crontab text>: fill _CHS_TAGS, _CHS_SCHEDS, _CHS_PERIODS
-# and _CHS_LOGS from the active lines tagged `# csi-spl:<tag>`.
+# _chs_job <command>: set _CHS_JOB to the job name cron-no-stack.sh checks
+# against the CPU guard's shed file (the basename of the command it runs, or of
+# the script after a bash / sh), or empty when the line does not run through
+# cron-no-stack.sh (such a line is never shed).
+_chs_job() {
+  local q="'?" w="([^'[:space:]]+)"
+  local re="cron-no-stack\.sh[[:space:]]+[^[:space:]]+[[:space:]]+$q$w$q([[:space:]]+$q$w$q)?"
+  _CHS_JOB=""
+  [[ "$1" =~ $re ]] || return 0
+  _CHS_JOB="${BASH_REMATCH[1]##*/}"
+  case "$_CHS_JOB" in bash | sh) _CHS_JOB="${BASH_REMATCH[3]:-}"; _CHS_JOB="${_CHS_JOB##*/}" ;; esac
+  return 0
+}
+
+# _chs_read_lines <crontab text>: fill _CHS_TAGS, _CHS_SCHEDS, _CHS_PERIODS,
+# _CHS_LOGS and _CHS_JOBS from the active lines tagged `# csi-spl:<tag>`.
 _chs_read_lines() {
   local tab="$1" line tag sched cmd f1 f2 f3 f4 f5 period ov
   local tag_re='#[[:space:]]*csi-spl:([^[:space:]]+)[[:space:]]*$'
@@ -282,7 +349,7 @@ _chs_read_lines() {
   local five_re="^[[:space:]]*$f$f$f$f$f(.*)$" at_re="^[[:space:]]*(@[^[:space:]]+)[[:space:]]+(.*)$"
   local -A overrides=()
   for ov in ${CRON_HB_PERIOD_OVERRIDES:-}; do overrides[${ov%%=*}]="${ov#*=}"; done
-  _CHS_TAGS=() _CHS_SCHEDS=() _CHS_PERIODS=() _CHS_LOGS=()
+  _CHS_TAGS=() _CHS_SCHEDS=() _CHS_PERIODS=() _CHS_LOGS=() _CHS_JOBS=()
   declare -gA _CHS_PCACHE=()
   while IFS= read -r line; do
     [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
@@ -314,7 +381,8 @@ _chs_read_lines() {
     fi
     [[ -n "${overrides[$tag]:-}" ]] && period="${overrides[$tag]}"
     _chs_log_path "$cmd"
-    _CHS_TAGS+=("$tag") _CHS_SCHEDS+=("$sched") _CHS_PERIODS+=("$period") _CHS_LOGS+=("$_CHS_LOG")
+    _chs_job "$cmd"
+    _CHS_TAGS+=("$tag") _CHS_SCHEDS+=("$sched") _CHS_PERIODS+=("$period") _CHS_LOGS+=("$_CHS_LOG") _CHS_JOBS+=("$_CHS_JOB")
   done <<< "$tab"
 }
 
@@ -360,11 +428,11 @@ _chs_daemon() {
 # _chs_verdicts: print one verdict line per tagged line and fill the
 # caller's `count` map and its `silent` / `silent_lines` arrays.
 _chs_verdicts() {
-  local i st tag period age grace src last rc hbf hbline limit log slept
+  local i st tag period age grace src last rc hbf hbline limit log slept shed
   for i in "${!_CHS_TAGS[@]}"; do
     tag="${_CHS_TAGS[$i]}" period="${_CHS_PERIODS[$i]}" log="${_CHS_LOGS[$i]}"
     hbf="$hb_dir/${tag//\//_}"
-    src="-" age="-" grace="-" rc="-" last="never" slept=""
+    src="-" age="-" grace="-" rc="-" last="never" slept="" shed=""
     if [[ "$period" == "boot" ]]; then
       st=BOOT
     elif [[ -z "$period" ]]; then
@@ -378,7 +446,13 @@ _chs_verdicts() {
         read -r hbline < "$hbf" 2>/dev/null
         [[ "$hbline" =~ rc=([0-9]+) ]] && rc="${BASH_REMATCH[1]}"
         if (( age > limit )); then _chs_slept "$hbline"; slept="$_CHS_SLEPT"; fi
-        if (( age - ${slept:-0} > limit )); then st=SILENT; else st=OK; fi
+        if (( age - ${slept:-0} <= limit )); then
+          st=OK
+        elif _chs_shed "${_CHS_JOBS[$i]}" "$((age - ${slept:-0}))" "$limit"; then
+          st=SHED shed=" shed=$_CHS_SHED_FILE since=${_CHS_SHED_SINCE:-?}"
+        else
+          st=SILENT
+        fi
       elif [[ -n "$log" && -n "${mtime[$log]:-}" ]]; then
         src=log age=$((now - mtime[$log]))
         if (( age > limit )); then st=LOG-STALE; else st=LOG-OK; fi
@@ -393,8 +467,8 @@ _chs_verdicts() {
       period="${period}s" grace="${grace}s"
     fi
     count[$st]=$(( ${count[$st]:-0} + 1 ))
-    printf '%-9s %-40s sched="%s" period=%s grace=%s source=%s age=%s rc=%s%s\n' \
-      "$st" "$tag" "${_CHS_SCHEDS[$i]}" "$period" "$grace" "$src" "$age" "$rc" "${slept:+ suspended=${slept}s}"
+    printf '%-9s %-40s sched="%s" period=%s grace=%s source=%s age=%s rc=%s%s%s\n' \
+      "$st" "$tag" "${_CHS_SCHEDS[$i]}" "$period" "$grace" "$src" "$age" "$rc" "${slept:+ suspended=${slept}s}" "$shed"
     if [[ "$st" == "SILENT" ]]; then
       silent+=("$tag")
       silent_lines+=("  - $tag: schedule \"${_CHS_SCHEDS[$i]}\", last beat $last${slept:+ (${slept}s of it suspended)}, limit $period + $grace")
@@ -464,6 +538,62 @@ _chs_not_this_box() {
   return 0
 }
 
+# _chs_box_key <KEY>: KEY from the env, else from box.env via spl_box_key; the
+# same lookup and the same test isolation as _chs_box_roles.
+_chs_box_key() {
+  if [[ -n "${!1+x}" ]]; then
+    printf '%s' "${!1}"
+  elif [[ -n "${SPOOL_BOX_ENV:-}" || -z "${CRON_HB_CRONTAB_FILE:-}" ]]; then
+    local cnf_lib
+    cnf_lib="$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/lib/bash/funcs/spl-cloud-cnf.func.sh"
+    # shellcheck disable=SC1090
+    declare -F spl_box_key >/dev/null || { [[ -r "$cnf_lib" ]] && source "$cnf_lib"; } || return 0
+    SPOOL_LIVE_ROOT="${SPOOL_LIVE_ROOT:-${SPOOL_ROOT:-/var/spool-hub}}" spl_box_key "$1"
+  fi
+}
+
+# _chs_lease_here: true when this box holds the fresh dispatch lease, the land
+# train's own gate (do_spl_land_train: spl_lease_remote, LEASE_STALE): the
+# lease file names a holder written at most LEASE_STALE (180) s before the
+# caller's `now`, bare (one machine) or as <id>@<this box> (LEASE_MACHINE of
+# lease.conf, else the desk box id). Else false, the reason in _CHS_ACTS.
+_chs_lease_here() {
+  local dir="${CRON_HB_LEASE_DIR:-${SPOOL_ROOT:-/var/spool-hub}/dispatch}" lh=none lt=0 here
+  local stale="${LEASE_STALE:-180}"
+  [[ "$stale" =~ ^[1-9][0-9]{0,6}$ ]] || stale=180
+  [[ -s "$dir/lease" ]] && read -r lh lt < "$dir/lease"
+  [[ "$lt" =~ ^[0-9]{1,12}$ ]] || lt=0
+  if [[ -z "$lh" || "$lh" == none* || "$lt" == 0 ]] || (( now - lt > stale )); then
+    _CHS_ACTS="lease-holder:no-fresh-lease"; return 1
+  fi
+  [[ "$lh" == *@* ]] || return 0
+  here="${LEASE_MACHINE:-$(sed -n 's/^LEASE_MACHINE=\([a-z0-9][a-z0-9-]*\)$/\1/p' "$dir/lease.conf" 2>/dev/null | tail -1)}"
+  [[ -n "$here" ]] || ! declare -F spl_desk_box_default >/dev/null || here="$(spl_desk_box_default)"
+  [[ -n "$here" && "${lh##*@}" == "$here" ]] && return 0
+  _CHS_ACTS="lease-holder:held-on-${lh##*@}"
+  return 1
+}
+
+# _chs_acts_here <row name>: false, the reason in _CHS_ACTS, when the row's job
+# cannot act on this box by a rule the job itself reads at run time (SPL-8474);
+# such a row, missing, is SKIPPED (reason=acts:...), never MISSING. Not a
+# `roles` value: the install still puts these rows on every box (the dispatch
+# holder moves; a box may gain login peers), only the check reads the rule.
+#   land-train    - acts only on the fresh dispatch lease holder's box
+#                   (land-train-cron.sh -> do_spl_land_train)
+#   agy-cred-sync - acts only where box.env names SPOOL_LOGIN_PEERS, the
+#                   refresher box (agy-cred-sync-cron.sh)
+# A row not named here acts on every box its roles allow.
+_chs_acts_here() {
+  _CHS_ACTS=""
+  case "$1" in
+    land-train) _chs_lease_here ;;
+    agy-cred-sync)
+      [[ -n "$(_chs_box_key SPOOL_LOGIN_PEERS)" ]] || { _CHS_ACTS="login-peers:none"; return 1; } ;;
+    *) return 0 ;;
+  esac
+}
+
 # _chs_missing_manifest: check box-crons.manifest rows against the installed
 # crontabs (running user + desk user), honoring per-box BOX_CRONS_SKIP. Fills
 # caller's count[MISSING], missing and missing_lines (SPL-7068).
@@ -492,6 +622,10 @@ _chs_missing_manifest() {
     IFS='|' read -r _ _ _ _ _ _ rl _ <<<"$line"
     if _chs_not_this_box "$rl" "$box_roles"; then
       printf '%-9s %-40s reason=roles:%s\n' "SKIPPED" "box-cron:$name" "${rl//[[:space:]]/}"
+      continue
+    fi
+    if ! _chs_acts_here "$name"; then
+      printf '%-9s %-40s reason=acts:%s\n' "SKIPPED" "box-cron:$name" "$_CHS_ACTS"
       continue
     fi
     count[MISSING]=$(( ${count[MISSING]:-0} + 1 ))
@@ -550,7 +684,7 @@ do_cron_heartbeat_snitch() {
   local to="${CRON_HB_ALERT_TO:-orchestrator}"
   local from="${CRON_HB_ALERT_FROM:-${SPOOL_AGENT_ID:-cron-heartbeat-snitch@$box_name}}"
   local task="${CRON_HB_ALERT_TASK:-cron-heartbeat-snitch}"
-  _CHS_CLOCK_READ=""
+  _CHS_CLOCK_READ="" _CHS_SHED_READ=""
 
   # 1. The crontab, read once, and its tagged active lines.
   local tab
@@ -571,7 +705,7 @@ do_cron_heartbeat_snitch() {
   _chs_verdicts
   _chs_missing_manifest
   local ms=$(( (${EPOCHREALTIME/[.,]/} - t0) / 1000 ))
-  do_log "INFO cron-heartbeat-snitch: lines=${#_CHS_TAGS[@]} ok=${count[OK]:-0} silent=${count[SILENT]:-0} log_ok=${count[LOG-OK]:-0} log_stale=${count[LOG-STALE]:-0} no_data=${count[NO-DATA]:-0} boot=${count[BOOT]:-0} unsched=${count[UNSCHED]:-0} missing=${count[MISSING]:-0} daemon=$daemon hb_dir=$hb_dir elapsed_ms=$ms"
+  do_log "INFO cron-heartbeat-snitch: lines=${#_CHS_TAGS[@]} ok=${count[OK]:-0} silent=${count[SILENT]:-0} shed=${count[SHED]:-0} log_ok=${count[LOG-OK]:-0} log_stale=${count[LOG-STALE]:-0} no_data=${count[NO-DATA]:-0} boot=${count[BOOT]:-0} unsched=${count[UNSCHED]:-0} missing=${count[MISSING]:-0} daemon=$daemon hb_dir=$hb_dir elapsed_ms=$ms"
   _chs_alert
 }
 

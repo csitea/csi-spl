@@ -19,6 +19,8 @@
 #      tree; files the gate skips, a longer word, an accented neighbour and an
 #      untracked file are no hit; a forms_only slug is added; a tree that
 #      cannot be searched adds nothing
+#      5e. SPL-8460: no FATAL of the add names the value it was given (a
+#      line that does not read back, a value that is not a slug)
 #   7. the tracked cnf of this repo: every placeholder it names is a token
 #      shape the resolver knows (no stray ws-hidden-x form)
 #------------------------------------------------------------------------------
@@ -132,6 +134,16 @@ out=$(SPL_PRIVATE_TREE="$T/no-tree" spl_private_add zz-nt 2>&1); rc=$?
   pass "5d. a tree that cannot be searched: refused, nothing added" || fail "5d. no tree rc=$rc: $out"
 [[ "$(SPL_PRIVATE_TREE="$T/no-tree" spl_private_add zz-alpha)" == ws-hidden-01 ]] &&
   pass "5d. an already hidden slug keeps its placeholder, no search" || fail "5d. existing slug"
+# 5e. SPL-8460 N3: no FATAL of the add names the slug it was given. A line
+# that does not read back (the token lookup after the write is stubbed to
+# miss) and a value that is not a slug are each refused without the value
+cp "$T/before5d.yaml" "$SPL_PRIVATE_CNF"
+out=$( spl_private_token() { printf '%s\n' "$1"; }; spl_private_add zz-notake 2>&1 ); rc=$?
+[[ $rc -eq 1 && "$out" == "FATAL "*"did not take"* && "$out" != *zz-notake* ]] &&
+  pass "5e. an add that does not read back: rc 1, its FATAL names no slug" || fail "5e. did not take rc=$rc: $out"
+out=$(spl_private_add 'Zz-Upper' 2>&1); rc=$?
+[[ $rc -eq 1 && "$out" == "FATAL not a workspace slug"* && "$out" != *Zz-Upper* ]] && ! grep -qi zz-upper "$SPL_PRIVATE_CNF" &&
+  pass "5e. a value that is not a slug: refused, its FATAL does not echo it" || fail "5e. bad slug rc=$rc: $out"
 cp "$T/keep.yaml" "$SPL_PRIVATE_CNF"
 
 # --- 6. gate patterns -----------------------------------------------------------

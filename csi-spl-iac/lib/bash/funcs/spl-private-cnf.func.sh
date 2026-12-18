@@ -131,7 +131,7 @@ spl_private_token() {
 # spl_private_tree_word): under workspaces: the gate refuses it anywhere.
 spl_private_add() {
   local slug="$1" note="${2:-}" f
-  [[ "$slug" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "FATAL not a workspace slug: '$slug'" >&2; return 1; }
+  [[ "$slug" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "FATAL not a workspace slug (lower-case letters, digits and dashes); the value stays out of this line (SPL-8460)" >&2; return 1; }
   [[ "$note" =~ ^[A-Za-z0-9:._\ -]*$ ]] || { echo "FATAL an overlay line comment is letters, digits, spaces and :._- only" >&2; return 1; }
   command -v flock >/dev/null || { echo "FATAL spl_private_add needs flock (the overlay lock)" >&2; return 1; }
   spl_private_require || return 1
@@ -167,7 +167,7 @@ _spl_private_add_locked() {
     { print }
     END { if (inw && !done) print l }
   ' "$f" >"$f.tmp.$$" && chmod 600 "$f.tmp.$$" && mv -f "$f.tmp.$$" "$f" || { rm -f "$f.tmp.$$"; return 1; }
-  [[ "$(spl_private_token "$slug")" == "$tok" ]] || { echo "FATAL $f: adding $slug did not take" >&2; return 1; }
+  [[ "$(spl_private_token "$slug")" == "$tok" ]] || { echo "FATAL $f: the new $tok line does not read back, the add did not take (the slug stays out of this line, SPL-8460)" >&2; return 1; }
   printf '%s\n' "$tok"
 }
 

@@ -6,6 +6,13 @@
 # so it needs no checkout there.
 #
 #   agent-login-cred.sh stat    "<sha12> <expiresAt ms> <mtime epoch>", or "none"
+#   agent-login-cred.sh ident   claude only: "<id12> <expiresAt ms>", "none" (no
+#                               or an empty file); a file it cannot read as JSON
+#                               (jq missing or failing) = a line on stderr, exit 1;
+#                               id12 = sha256 of the login's sorted JSON without
+#                               the renewal token (refreshToken and
+#                               refreshTokenExpiresAt): the same login with or
+#                               without it has one id (SPL-8374)
 #   agent-login-cred.sh probe   "<ok|expired|limited|unknown> <one short line>"
 #   agent-login-cred.sh get     the credential on stdout (only ever into a pipe)
 #   agent-login-cred.sh put     the credential from stdin: checked, the old one
@@ -199,6 +206,21 @@ lc_stat() {
   [[ "$exp" =~ ^[0-9]+$ ]] || exp=0
   mt="$(lc_as stat -c %Y "$file")"
   printf '%s %s %s\n' "$sha" "$exp" "$mt"
+}
+
+# lc_ident: the renewal-blind id of the claude login (SPL-8374): a box that
+# strips the renewal token (only one box renews) and the hub copy that
+# carries it are the same login; any other field (access token, expiry,
+# account) changes the id.
+lc_ident() {
+  local j id exp
+  lc_as test -s "$LC_FILE" || { echo none; return 0; }
+  j="$(lc_as jq -S -c 'del(.claudeAiOauth.refreshToken, .claudeAiOauth.refreshTokenExpiresAt)' "$LC_FILE" 2>/dev/null)" && [[ -n "$j" ]] ||
+    { echo "ident: the login file cannot be read as JSON (jq missing or failing)" >&2; return 1; }
+  id="$(printf '%s' "$j" | sha256sum | cut -c1-12)"
+  exp="$(jq -r '.claudeAiOauth.expiresAt // 0' <<<"$j" 2>/dev/null)"
+  [[ "$exp" =~ ^[0-9]+$ ]] || exp=0
+  printf '%s %s\n' "$id" "$exp"
 }
 
 # A unified agy login is never served: put would write it under the legacy
@@ -404,6 +426,8 @@ case "${1:-}" in
   frestore) lc_ts "${3:-}"; lc_frestore "$(lc_rel "${2:-}")" "$3" "${4:-}" ;;
   fprobe) shift; lc_fprobe "${1:-}" "${2:--}" "${@:3}" ;;
   stat)  lc_stat ;;
+  ident) [ "$LC_KIND" = claude ] || { echo "usage: ident is claude's only, LOGIN_KIND=$LC_KIND" >&2; exit 2; }
+         lc_ident ;;
   probe) lc_probe ;;
   get)   lc_get ;;
   put)   lc_put ;;
@@ -415,5 +439,5 @@ case "${1:-}" in
       acctget) lc_as jq -c '{oauthAccount, hasCompletedOnboarding}' "$LC_JSON" ;;
       *) lc_acctput ;;
     esac ;;
-  *) echo "usage: agent-login-cred.sh stat|probe|get|put|renew|acct|acctget|acctput [1|2], or an f-op (see the header)" >&2; exit 2 ;;
+  *) echo "usage: agent-login-cred.sh stat|ident|probe|get|put|renew|acct|acctget|acctput [1|2], or an f-op (see the header)" >&2; exit 2 ;;
 esac

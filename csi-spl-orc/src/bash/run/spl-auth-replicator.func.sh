@@ -41,6 +41,11 @@
 # @description (no_blob) or that published the stored copy itself (own_copy)
 # @description logs one line and exits 0. One line per real run: "login
 # @description <sha12 before> -> <sha12 after>, expires <UTC>, changed=yes|no".
+# @description changed compares the login's renewal-blind id (agent-login-cred.sh
+# @description ident: the sorted JSON without refreshToken and
+# @description refreshTokenExpiresAt), never the file sha (SPL-8374: a box that
+# @description strips the renewal token and the hub copy that carries it are
+# @description one login; counted as a change, every seat restarted each run).
 # @description Then the resume (SPL-8156, owner msgs ca68fe31 and 3daa84d5):
 # @description changed=yes (a renewal) starts ONE plain `claude -p` as the
 # @description agent user (a flock, <state>/checker.lock: one at a time) with
@@ -96,7 +101,7 @@ _ar_run() {
 # _ar_tick: one tick, the fetch to the resume. AR_TRIED=1 = the resume after
 # a renewal was tried in it.
 _ar_tick() {
-  local dry="${DRY_RUN:-1}" here st every last now d out rc fsha user before after aexp
+  local dry="${DRY_RUN:-1}" here st every last now d out rc fsha user before after aexp bid aid ch
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   user="$(spl_auth_replica_agent_user 2>&1)" || { _ar_say "$user"; return 2; }
   here="$(spl_box_key SPOOL_BOX_TAG)"
@@ -114,7 +119,7 @@ _ar_tick() {
   out="$(_ar_fetch "$d")"; rc=$?
   if ((rc != 0)); then rm -rf -- "$d"; _ar_refused "$out" "$now" "$st" "$dry"; return; fi
   _ar_say "fetched $(jq -r '"\(.account_label) expires \(.expires_at), published \(.published_at)"' <<<"$out" 2>/dev/null)"
-  before="$(spl_auth_replica_cred "$user" stat 2>/dev/null | cut -d' ' -f1)"
+  before="$(spl_auth_replica_cred "$user" stat 2>/dev/null | cut -d' ' -f1)"; bid="$(_ar_ident "$user")"
   fsha="$(sha256sum "$d/$(spl_auth_replica_files files | sed -n 1p)" 2>/dev/null | cut -c1-12)"
   CRED_AGENT_USER="$user" CRED_VENDOR=claude CRED_SRC_BOX=auth-replica CRED_DST_BOX="$here" CRED_PEERS="auth-replica=$d" SPOOL_BOX_TAG="$here" \
     CRED_PEER_CMD="bash $PROJ_PATH/src/bash/scripts/auth-replica-peer.sh" CRED_ALWAYS=1 DRY_RUN="$dry" \
@@ -126,9 +131,25 @@ _ar_tick() {
     printf '%s\n' "$fsha" >"$st/fetched.sha"
   ((dry == 0 && rc == 0)) || return "$rc"
   read -r after aexp _ < <(spl_auth_replica_cred "$user" stat 2>/dev/null)
-  _ar_say "login ${before:-none} -> ${after:-none}, expires $(_ar_utc "$aexp"), changed=$([[ "${before:-none}" != "${after:-none}" ]] && echo yes || echo no)"
-  if [[ "${before:-none}" != "${after:-none}" ]]; then _ar_checker "$st" "$user" "$here"; else _ar_resume 0; fi
+  aid="$(_ar_ident "$user")"; ch=no; [[ "$bid" != "$aid" ]] && ch=yes
+  if [[ "$bid" == unreadable || "$aid" == unreadable ]]; then
+    _ar_say "WARN the login's id cannot be read (jq missing or failing): changed= falls back to the file sha"
+    ch=no; [[ "${before:-none}" != "${after:-none}" ]] && ch=yes
+  fi
+  _ar_say "login ${before:-none} -> ${after:-none} (id $bid -> $aid), expires $(_ar_utc "$aexp"), changed=$ch"
+  if [[ "$ch" == yes ]]; then _ar_checker "$st" "$user" "$here"; else _ar_resume 0; fi
   return 0
+}
+
+# _ar_ident <user>: the login's renewal-blind id (agent-login-cred.sh ident);
+# "none" when there is no login, "unreadable" when the helper cannot read it
+# (jq missing or failing, a broken file): the caller then compares the file
+# sha, never two equal "none"s (R7 c-339 W1).
+_ar_ident() {
+  local out id
+  out="$(spl_auth_replica_cred "$1" ident 2>/dev/null)" || { printf unreadable; return 0; }
+  read -r id _ <<<"$out"
+  if [[ "$id" =~ ^[0-9a-f]{12}$ || "$id" == none ]]; then printf '%s' "$id"; else printf unreadable; fi
 }
 
 _ar_utc() { [[ "$1" =~ ^[0-9]+$ ]] && date -u -d "@$(($1 / 1000))" +%FT%TZ || echo '?'; }

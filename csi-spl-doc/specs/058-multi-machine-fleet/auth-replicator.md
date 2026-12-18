@@ -176,7 +176,21 @@ does not write that key.
 A proof that answers `limited` (the login signs in, its usage limit is spent)
 keeps the copy under `CRED_ALWAYS`; `expired` or `unknown` still puts the old
 files back. Every run logs one line, sha prefixes and the expiry only:
-`auth-replicator: login <sha12 before> -> <sha12 after>, expires <UTC>, changed=yes|no`.
+`auth-replicator: login <sha12 before> -> <sha12 after> (id <id12 before> -> <id12 after>), expires <UTC>, changed=yes|no`.
+
+**The change rule (SPL-8374).** `changed` compares the login's
+renewal-blind id, never the file sha: `agent-login-cred.sh ident` hashes the
+login's sorted JSON without `claudeAiOauth.refreshToken` and
+`refreshTokenExpiresAt`. A box where only another box renews removes the
+renewal token from its copy; the hub copy carries it. Counted by file sha,
+the same account with the same access token and expiry read as a new login
+on every run, and every claude seat of the box restarted about every 35
+minutes (one replica, 2026-12-17/18: waves of 5 to 19 seats). With the id, the two
+forms are one login (`changed=no`); a new access token, a new expiry or
+another account still is `changed=yes`. When the id cannot be read (jq
+missing or failing; `ident` exits 1), `changed` falls back to the file sha
+with a WARN line, never to two equal "none"s. Test: `spl-auth-replica.tst.sh`
+cases 11h to 11l.
 Without `CRED_ALWAYS` (an ssh sync by hand, the agy cron) the sync is
 unchanged.
 
@@ -189,7 +203,7 @@ the renewal to check that the agents are unstuck, if they are stuck to
 restart them and exit" (msg 3daa84d5). After a real run (`DRY_RUN=0`, the
 sync exit 0):
 
-- `changed=yes` (the login's sha changed: a renewal reached this box): the
+- `changed=yes` (the login's id changed: a renewal reached this box): the
   replicator starts ONE plain `claude -p --dangerously-skip-permissions` as
   the agent user, in its checkout, under a flock (`<state>/checker.lock`;
   held = skipped, the resume stays pending, below). Its prompt is fixed: run
@@ -216,7 +230,8 @@ sync exit 0):
   that the cron's 240 s limit cuts off goes on at the next tick where it
   stopped, and restarts no seat twice. A newer renewal moves the epoch, so
   every seat restarts for it. A dry run prints the pending resume as a plan.
-- `changed=no` (the same bytes, or nothing taken): the shell action alone,
+- `changed=no` (the same login, with or without its renewal token, or
+  nothing taken): the shell action alone,
   with `AUTH_REPLICA_CHANGED=0`. It restarts only seats stuck on the login
   or the usage-limit screen, so an unchanged login with healthy seats
   restarts nothing.

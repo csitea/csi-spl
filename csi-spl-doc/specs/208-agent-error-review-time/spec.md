@@ -1,0 +1,225 @@
+# Spec 208: Agent Error Prevention, Post-Error Process, and Review Time
+
+Status: **v0.1 draft** (2026-12-18). Docs only; this specification builds nothing and changes no gate, workflow, or prompt.  
+Epic: **SPL-2398** · Issues: **SPL-8344** (lead), **SPL-8345**, **SPL-8347** · Class: `feature` · Kind: `specs_and_docs` · Priority: `PRIO-02` · Lane: `a-358` · Placement slug: `c003-spec-agent-error-review-time`.  
+Topics (HUM-10, t1, 2026-12-17):
+- `a63d0a0b-6d53-49c3-8296-409008115c70` (post `97fe038a`, poll `d275ef41` answer `a0ebc79f`) — **SPL-8347** (1. Prevent Errors Before Code Is Written, Parts 1–4)
+- `e2b17b80-2f13-4999-8ee8-69ee4b63121d` (post `f9d3e422`, poll `4ade06d0` answer `878600e1`) — **SPL-8345** (2. Fix the Post-Error Process, Parts 5–7)
+- `efed6da3-7801-4008-8ad3-ff7f6ed79eac` (post `09e88595`, poll `42aec5b5` answer `ba999b9f`) — **SPL-8344** (3. Cut Human and Agents' Review Time, Parts 8–11)
+
+Every `file:line` and measurement below was read on `origin/master` `a3bd56bac6ebac87275ede4d1ba3f336f501f706` (`a3bd56bac`, 2026-12-18).  
+Numbering: `do_spl_numbered_id_check` (`NUMBERED_ID_CMD=next NUMBERED_ID_KIND=spec`) returned `NEXT 208`.
+
+---
+
+## Summary of the 11 Build Lanes
+
+| Part | Issue | Topic | Summary | Build Lane Slug (1 small task each) |
+|---|---|---|---|---|
+| 1 | SPL-8347 | `a63d0a0b` | Architecture boundary checks in `do_check_pre_push` | `build-s208-p01-arch-checks-gate` |
+| 2 | SPL-8347 | `a63d0a0b` | Fixed brief body template check in `do_spl_brief_header_check` | `build-s208-p02-brief-template-check` |
+| 3 | SPL-8347 | `a63d0a0b` | Golden-path templates for `./run` action + test and WUI part | `build-s208-p03-golden-path-templates` |
+| 4 | SPL-8347 | `a63d0a0b` | Prune global `CLAUDE.md` and memory index with line budget check | `build-s208-p04-prune-claude-md-memory` |
+| 5 | SPL-8345 | `e2b17b80` | Cleanup queue for `N` notes; never hold a land | `build-s208-p05-n-notes-cleanup-queue` |
+| 6 | SPL-8345 | `e2b17b80` | Circuit breaker: 2x same error in one lane -> stop + summary | `build-s208-p06-lane-circuit-breaker` |
+| 7 | SPL-8345 | `e2b17b80` | Weekly top-5 `W` categories report + rule/check promotion | `build-s208-p07-weekly-w-categories` |
+| 8 | SPL-8344 | `efed6da3` | Diff cap (200 code lines) in `do_check_pre_push` | `build-s208-p08-diff-cap-push-gate` |
+| 9 | SPL-8344 | `efed6da3` | Fixed 5-line author summary incl. blast radius before R7 seat | `build-s208-p09-author-5line-summary` |
+| 10 | SPL-8344 | `efed6da3` | Risk tiers (low / medium / high) for review and sign-off routing | `build-s208-p10-risk-tiers-routing` |
+| 11 | SPL-8344 | `efed6da3` | Track reviewer false-`W` rate per vendor; tighten prompt > 15% | `build-s208-p11-reviewer-false-w-rate` |
+
+---
+
+## Section 1 — Prevent Errors Before Code Is Written (SPL-8347)
+
+### 1.1 Part 1: Architecture checks in the push gate
+
+- **Owner's words** (`a63d0a0b`, post `97fe038a`, poll `d275ef41` answer `a0ebc79f` A): *"Architecture checks in the push gate"*.
+- **What exists today** (`origin/master` `a3bd56bac`):
+  - `csi-spl-iac/src/bash/run/check-pre-push.func.sh:7-55` defines the gate parts (`hygiene`, `stale-tree`, `owner-orders`, `commit-links`, `iac`, `wui-vendor`, `wui`, `wui-lang-review`, `wui-e2e`, `api`, `orc`, `orc-features`, `cnf`, `blog`, `lint-*`).
+  - Clean-code limits (function line cap 75, nesting depth 4, parameter count, `SELECT *` ban, folded helpers) exist per language: `csi-spl-api/src/go/spool-hub-api/internal/cleancode/cleancode_test.go`, `csi-spl-wui/tests/unit/cleancode.test.mjs`, `csi-spl-iac/src/bash/tests/bash-cleancode.tst.sh`, `csi-spl-iac/src/bash/tests/py-cleancode.tst.sh` (`csi-spl-doc/doc/md/developer-guide.md:177-210`).
+  - `csi-spl-orc/src/bash/tests/no-literal-paths.tst.sh` and `csi-spl-iac/src/bash/tests/no-box-path-source.tst.sh` check path layout rules (`developer-guide.md:232-234`).
+- **The gap**: There is no cross-layer dependency / architecture boundary check in `do_check_pre_push`. Three candidate forbidden edges already exist on `origin/master` `a3bd56bac`: `internal/store` -> `internal/wire` (12 non-test files, e.g. `csi-spl-api/src/go/spool-hub-api/internal/store/dm_mirror.go:8`), WUI `src/utils/` -> `src/components/` (`csi-spl-wui/src/utils/msg-print-run.ts:11` imports `~/components/MessagePrint.vue`), and `csi-spl-orc/lib/` -> `src/bash/features/` (`csi-spl-orc/lib/bash/funcs/spl-box-quota.func.sh:145,239,311` source `src/bash/features/spawn-agents/lib/spool-env.inc.sh`). Scanning changed files without a shrink-only baseline would fail unrelated edits to those files.
+- **Proposed rule**: Add a deterministic `arch-checks` sub-check in `do_check_pre_push` (fast tier, `PRE_PUSH_REF=review` and `master`) reading an explicit allowed/forbidden import table in `csi-spl-cnf/csi-spl/arch-boundaries.yaml` and a shrink-only baseline `csi-spl-cnf/csi-spl/arch-boundaries-baseline.txt` (matching `no-literal-paths.baseline` in `developer-guide.md:233-234`) for Go `internal/*`, WUI `src/*`, and Bash `lib/` vs `run/` vs `features/`. Existing baseline entries are allowed only to shrink; any new violation fails.
+- **Checked by code**:
+  - `csi-spl-iac/src/bash/run/check-pre-push-arch.func.sh` (called from `_pp_part_hygiene` or a dedicated `arch` part in `check-pre-push.func.sh`) parses Go `import (...)` statements, WUI `import ... from` statements, and Bash `source`/`.` lines in `origin/master...HEAD` changed files against the forbidden-edge table and shrink-only baseline, exiting 1 with `ARCH-VIOLATION <file>:<line> <from> -> <to>` on any non-baselined violation.
+- **Test**: `csi-spl-iac/src/bash/tests/check-pre-push-arch.tst.sh` with red controls on synthetic temp fixtures not in the baseline: (1) new Go file in `internal/store` importing `internal/hub` -> FAIL, (2) new WUI `src/utils/` file importing `src/pages/` -> FAIL, (3) valid import or baselined file -> PASS.
+- **Build lane**: `build-s208-p01-arch-checks-gate` (`simple_coding`, 1 task: add boundary table + `check-pre-push-arch.func.sh` + test).
+
+### 1.2 Part 2: Fixed brief template (inputs, outputs, edge cases, touched modules, red test)
+
+- **Owner's words** (`a63d0a0b`, post `97fe038a`, poll `d275ef41` answer `a0ebc79f` B): *"Fixed brief template: inputs, outputs, edge cases, touched modules, red test"*.
+- **What exists today** (`origin/master` `a3bd56bac`):
+  - `csi-spl-orc/src/bash/run/spl-brief-header-check.func.sh:4-18` (`do_spl_brief_header_check`) checks only header metadata lines: `Issue:`, `Epic:`, `Spec:`, `Kind:`, `Topic:`, and optional `Blocker:`.
+  - `csi-spl-orc/src/bash/run/spl-spawn-enqueue.func.sh:313-323` (`spl_spawn_q_enqueue_header`) calls `spl_brief_header_refuse` / `spl_brief_header_missing` via `SPAWN_HEADER_CHECK` (default `warn`, `refuse`, or `off`).
+- **The gap**: `do_spl_brief_header_check` never checks whether a coding brief defines its contract before code is written: `Inputs:`, `Outputs:`, `Edge cases:`, `Touched modules:`, and `Red test:`. Missing edge cases or missing red-test names cause rework in R7.
+- **Proposed rule**: Extend `do_spl_brief_header_check` for coding kinds (`simple_coding`, `complex_coding`, `tests`) so that a `SPAWN_PLACE` brief must include non-empty sections or fields for `Inputs`, `Outputs`, `Edge cases`, `Touched modules`, and `Red test` (exempting `specs_and_docs`, `i18n`, `orchestration`, and `-reviewer` / `-review` briefs). Set `SPAWN_HEADER_CHECK=refuse` for coding briefs once existing queue briefs conform.
+- **Checked by code**:
+  - `spl_brief_header_refuse` in `csi-spl-orc/src/bash/run/spl-brief-header-check.func.sh` checks `Kind:` against coding kinds and verifies the 5 required section headings/keys (`Inputs`, `Outputs`, `Edge cases`, `Touched modules`, `Red test`) are present and non-empty (not `TBD`/`none` without justification), returning rc 1 with `FATAL brief <path> missing contract sections: ...`.
+- **Test**: `csi-spl-orc/src/bash/tests/spl-brief-header-check.tst.sh` (add cases for coding brief missing `Red test` or `Edge cases` -> FAIL; `specs_and_docs` brief without them -> PASS; complete coding brief -> PASS).
+- **Build lane**: `build-s208-p02-brief-template-check` (`simple_coding`, 1 task: extend `spl-brief-header-check.func.sh` + update brief template docs + test).
+
+### 1.3 Part 3: Golden-path templates for a `./run` action + test, and a WUI part
+
+- **Owner's words** (`a63d0a0b`, post `97fe038a`, poll `d275ef41` answer `a0ebc79f` C): *"Golden-path templates for a ./run action + test, and a WUI part"*.
+- **What exists today** (`origin/master` `a3bd56bac`):
+  - `csi-spl-doc/doc/md/developer-guide.md:270-325` describes `./run` action conventions (`do_<verb>_<noun>`, `@description`, `@param`, `@example`, `set -uo pipefail`), and lines `446-485` describe WUI i18n and unit-test conventions.
+  - No `csi-spl-orc/src/bash/features/spawn-agents/assets/templates/` or `csi-spl-doc/doc/templates/` directory exists (`ls csi-spl-orc/src/bash/run/*template* csi-spl-doc/doc/md/*template*` -> no such file or directory). Agents copy arbitrary existing files, often copying legacy patterns or baseline exceptions.
+- **The gap**: There is no single canonical, gate-clean golden-path template for (a) a `./run` action (`*.func.sh`) + its hermetic `*.tst.sh` test, and (b) a WUI component/composable + its unit test (`*.test.mjs`) + i18n keys.
+- **Proposed rule**: Maintain canonical golden-path starter templates under `csi-spl-doc/doc/templates/`:
+  1. `run-action.func.sh.tmpl` + `run-action.tst.sh.tmpl` (compliant with `action-header-tags.tst.sh`, `param-required.tst.sh`, `bash-cleancode.tst.sh`, `SPOOL_TEST=1`, `mktemp -d`, no literal box paths).
+  2. `wui-component.vue.tmpl` + `wui-component.test.mjs.tmpl` (compliant with `cleancode.test.mjs`, `i18n-no-raw-text.test.mjs`, `font-size.test.mjs`, `focus-tokens.test.mjs`).
+- **Checked by code**:
+  - A new test `csi-spl-iac/src/bash/tests/golden-templates.tst.sh` instantiates the `./run` template in a `mktemp -d` and runs `bash-cleancode`, `action-header-tags`, and `param-required` against it; and `csi-spl-wui/tests/unit/golden-templates.test.mjs` validates the WUI template against `cleancode` and `i18n-no-raw-text` rules so templates can never rot.
+- **Test**: `golden-templates.tst.sh` and `golden-templates.test.mjs` (both with red control: introduce a raw string or missing `@description` in a temp copy -> FAIL).
+- **Build lane**: `build-s208-p03-golden-path-templates` (`simple_coding`, 1 task: add templates + both self-validating tests).
+
+### 1.4 Part 4: Prune global `CLAUDE.md` and the memory index
+
+- **Owner's words** (`a63d0a0b`, post `97fe038a`, poll `d275ef41` answer `a0ebc79f` D): *"Prune global CLAUDE.md and the memory index"*.
+- **What exists today** (`origin/master` `a3bd56bac`):
+  - The global `CLAUDE.md` fragments live in `csi-spl-orc/src/bash/features/spool-install/assets/claude/claude-md/*.md` (11 files, `376` lines total; `20-spawn-an-agent.md` alone is `108` lines).
+  - `csi-spl-orc/src/bash/features/spool-install/steps/y18-grok-memory.sh` and `y20-agy-memory.sh` (`install.sh:93-108`) link/render the Claude `MEMORY.md` index into Grok and Agy rules.
+- **The gap**: Global `CLAUDE.md` and `MEMORY.md` accumulate prose rules and historical incidents, consuming context tokens on every turn across every agent without a size ceiling or stale-entry pruning check.
+- **Proposed rule**:
+  1. Prune `spool-install/assets/claude/claude-md/*.md` to concise imperative rules + pointers (target ceiling `<= 250` total lines across all fragments) and prune `MEMORY.md` index to active pointers (`<= 120` lines).
+  2. Enforce a deterministic line-count ceiling in `csi-spl-orc/src/bash/features/spool-install/tests/test-claude-md-budget.sh` (and a memory-index line/broken-link check in `test-y20-agy-memory.sh`). Because `MEMORY.md` is a per-user file under `$HOME/.claude/projects/.../memory/MEMORY.md` (not tracked in git), the test reads `CLAUDE_MEMORY_FILE` (a fixture file in hermetic CI runs, or the active `MEMORY.md` locally).
+- **Checked by code**:
+  - `test-claude-md-budget.sh` counts lines of `assets/claude/claude-md/*.md` against `CLAUDE_MD_MAX_LINES=250` and fails if exceeded; when `CLAUDE_MEMORY_FILE` is set (or present), checks line count (`<= 120`) and that every linked `csi-spl-doc/` path exists on the tree.
+- **Test**: `csi-spl-orc/src/bash/features/spool-install/tests/test-claude-md-budget.sh` (red control: exceeding 250 lines fails).
+- **Build lane**: `build-s208-p04-prune-claude-md-memory` (`specs_and_docs`, 1 task: prune fragments + add budget test).
+
+---
+
+## Section 2 — Fix the Post-Error Process (SPL-8345)
+
+### 2.1 Part 5: Cleanup queue for `N` notes; they never hold a land
+
+- **Owner's words** (`e2b17b80`, post `f9d3e422`, poll `4ade06d0` answer `878600e1` A): *"Cleanup queue for N notes; they never hold a land"*.
+- **What exists today** (`origin/master` `a3bd56bac`):
+  - `csi-spl-orc/src/bash/run/spl-review-go.func.sh:18-21,1150-1161` parses `W<n>` findings in the `read:` part of an R7 `PASS` line and holds GO (rc 13) when a `W<n>` is open; `N<n>` notes are non-blocking in `review-go`, but there is no structured extraction or follow-up queue for `N<n>` notes.
+  - Because `N` notes have no queue, reviewers either escalate `N` notes into `W` findings (holding the land) or `N` notes are forgotten permanently.
+- **The gap**: No code extracts `N<n>` notes from R7 review messages into a persistent cleanup queue, so authors/dispatchers either lose them or block lands over non-blocking cleanups.
+- **Proposed rule**:
+  1. `N<n>` notes **never** hold GO or landing (`do_spl_review_go` only blocks on `W<n>`, never `N<n>`).
+  2. When `do_spl_review_go` processes a `PASS` review message containing `N<n>` items in `read:`, it appends each `N<n>` note (task, reviewer, sha, note text, timestamp) to `$SPOOL_ROOT/dispatch/n-notes-queue.tsv` (or a hub cleanup queue) via a dedicated helper `do_spl_n_notes_queue` (`add|list|take|done`).
+  3. Cleanup lanes batch-drain open `N` notes asynchronously without blocking the original author's land.
+- **Checked by code**:
+  - `spl-review-go.func.sh` explicitly asserts `N<n>` never triggers rc 13, and invokes `spl_n_notes_enqueue` on `PASS` lines with `N<n>` notes.
+  - `do_spl_n_notes_queue` manages the TSV queue under `flock`.
+- **Test**: `csi-spl-orc/src/bash/tests/spl-n-notes-queue.tst.sh` + case in `spl-review-go.tst.sh` proving `PASS` with open `N1, N2` still sends `GO` (rc 0) and records `N1, N2` in `n-notes-queue.tsv`.
+- **Build lane**: `build-s208-p05-n-notes-cleanup-queue` (`simple_coding`, 1 task: `spl-n-notes-queue.func.sh` + `spl-review-go.func.sh` hook + tests).
+
+### 2.2 Part 6: Circuit breaker: same error 2 times in one lane, stop and post a failure summary
+
+- **Owner's words** (`e2b17b80`, post `f9d3e422`, poll `4ade06d0` answer `878600e1` B): *"Circuit breaker: same error 2 times in one lane, stop and post you a failure summary"*.
+- **What exists today** (`origin/master` `a3bd56bac`):
+  - `csi-spl-orc/src/bash/run/spl-lane-mix.func.sh:124,450-451` implements `LANE_MIX_TRIES_MAX=2` across *separate* lane spawns on the same `task_id` (switching vendor after 2 failed lanes in `attempts.tsv` via `spl-lane-mix-journal.func.sh:33-55`).
+  - `csi-spl-iac/src/bash/run/check-pre-push.func.sh` logs `PART <part> FAIL ...` to `~/.cache/csi-spl/pre-push.log` with `lane=<AGENT_ID>`.
+- **The gap**: Inside a *single* running lane, an agent can hit the same gate failure or test failure 3, 5, or 10 times in a loop, burning tokens and gate slots without stopping or escalating. `LANE_MIX_TRIES_MAX=2` only triggers *after* a lane exits and fails.
+- **Proposed rule**:
+  1. Track consecutive identical failure signatures per lane (`<agent_id>:<part>:<failing-test-or-lint>`) in `$SPOOL_ROOT/<agent_id>/circuit-breaker.tsv` (or gate log state).
+  2. On the **2nd consecutive identical failure** in the same lane (`count >= 2`), the gate/wrapper returns exit code `42` (`CIRCUIT-BREAKER-TRIPPED`), writes a structured failure summary (`agent`, `task`, `part`, `signature`, `last 20 log lines`), and posts a `blocker` message to the owner's discussion (`ask_topic` / `Topic:` from the brief, via the dispatch holder / `--to orchestrator` for routing) so the lane stops and posts the owner a failure summary instead of retrying blindly.
+- **Checked by code**:
+  - `csi-spl-orc/src/bash/run/spl-circuit-breaker.func.sh` (called by `do_check_pre_push` on `PART ... FAIL` when `AGENT_ID` is set, or by `do_spl_review_ready`) records `(lane, sha_or_tree_unchanged_fix, signature)` and trips at `count >= 2`, resetting on `PASS` or when the failing signature changes.
+- **Test**: `csi-spl-orc/src/bash/tests/spl-circuit-breaker.tst.sh` (red control: 1st fail -> rc 1, 2nd identical fail -> rc 42 + summary message written to mock spool; different signature resets count).
+- **Build lane**: `build-s208-p06-lane-circuit-breaker` (`simple_coding`, 1 task: `spl-circuit-breaker.func.sh` + gate hook + test).
+
+### 2.3 Part 7: Weekly top 5 `W` categories, each turned into a check or a brief rule
+
+- **Owner's words** (`e2b17b80`, post `f9d3e422`, poll `4ade06d0` answer `878600e1` C): *"Weekly top 5 W categories, each turned into a check or a brief rule"*.
+- **What exists today** (`origin/master` `a3bd56bac`):
+  - `csi-spl-orc/src/bash/run/report-delivery-throughput.func.sh` computes weekly delivery-throughput metrics (`SINCE..UNTIL`, reading `$SPOOL_ROOT/*/outbox`, `automation.log`, `pre-push.log`).
+  - `csi-spl-iac/src/bash/run/report-ci-gate.func.sh` reports per-job CI failure counts.
+  - Neither report parses `W<n>` findings from R7 `FAIL` / `PASS` messages to categorize recurring review defects.
+- **The gap**: Recurring `W` findings (e.g., missing red control, unpinned path, missing `Docs: none`, wrong identity, stale test) are fixed ad-hoc lane by lane without weekly aggregation into automated checks or brief rules.
+- **Proposed rule**:
+  1. Add `do_spl_report_w_categories` (reading `$SPOOL_ROOT/*/outbox` / `dispatch` review messages over `SINCE..UNTIL`, default 7 days), classifying each `W<n>` finding into canonical categories via a deterministic keyword/pattern table (`csi-spl-cnf/csi-spl/w-categories.yaml`, plus `other` bucket), and printing the **Top 5 `W` categories** with counts, sample message IDs, and current enforcement status (`gate` | `brief-rule` | `none`).
+  2. Wire it into the weekly report (`report-delivery-throughput.func.sh` or weekly ops summary) so each top-5 `none` category spawns one `simple_coding` check/rule task.
+- **Checked by code**:
+  - `csi-spl-orc/src/bash/run/spl-report-w-categories.func.sh` parses `review: ... FAIL|PASS` messages, extracts `W<n>` clauses, matches against `w-categories.yaml`, and outputs the ranked top-5 table (never inventing categories; unmatched items go to `uncategorized` for review).
+- **Test**: `csi-spl-orc/src/bash/tests/spl-report-w-categories.tst.sh` using fixture outbox JSON messages with known `W1..W5` findings -> asserts exact top-5 counts and ranking.
+- **Build lane**: `build-s208-p07-weekly-w-categories` (`simple_coding`, 1 task: `w-categories.yaml` + `spl-report-w-categories.func.sh` + test).
+
+---
+
+## Section 3 — Cut Human and Agents' Review Time (SPL-8344)
+
+### 3.1 Part 8: Diff cap (~200 lines per lane), checked in the push gate
+
+- **Owner's words** (`efed6da3`, post `09e88595`, poll `42aec5b5` answer `ba999b9f` A): *"Diff cap ~200 lines per lane, checked in the push gate"*.
+- **Empirical measurement on `origin/master`** (`a3bd56bac`, last `200` commits):
+  - All files (`git log -n 200 --shortstat origin/master`): `n = 200`, `min = 1`, `median = 103.5` changed lines (`insertions + deletions`), `p90 = 371`, `p95 = 525`, `max = 1459`; `> 200`: `56 / 200` (`28.0%`); `> 300`: `32 / 200` (`16.0%`); `> 400`: `18 / 200` (`9.0%`).
+  - With cap exclusions applied (`*.tfvars`, `*.lock`, `pnpm-lock.yaml`, `go.sum`, `csi-spl-wui/i18n/locales/*.json`, `csi-spl-doc/specs/**`, `*.svg`): `n = 200`, `min = 0`, `median = 97.0`, `p90 = 369`, `p95 = 525`, `max = 1377`, `> 200`: `51 / 200` (`25.5%`); non-zero commits only (`n = 196`): `median = 106.0`, `p90 = 369`, `> 200`: `51 / 196` (`26.0%`).
+- **What exists today** (`origin/master` `a3bd56bac`):
+  - `csi-spl-iac/src/bash/run/check-pre-push.func.sh` has no diff-size check. Lanes routinely push 400–1400 line diffs, slowing down both agent R7 review and human review.
+- **The gap**: Nothing in `do_check_pre_push` measures or caps the changed-line count of `origin/master...HEAD`.
+- **Proposed rule**:
+  1. Matching the owner's `"Diff cap ~200 lines per lane"` and the measured median (`97.0` excluded / `103.5` total), set the default **code diff cap** to `200` changed lines (`insertions + deletions`, configurable via `env.prepush.diff_cap_lines: 200` in `csi-spl-cnf/csi-spl/all.env.yaml`), excluding generated/data/doc-spec files (`*.tfvars`, `*.lock`, `pnpm-lock.yaml`, `go.sum`, `csi-spl-wui/i18n/locales/*.json`, `csi-spl-doc/specs/**`, `*.svg`).
+  2. Checked in `do_check_pre_push` (`PRE_PUSH_REF=review` and `master`, inside `_pp_part_hygiene` or `diff-cap` part). Exceeding the cap is `FAIL` unless the commit carries an explicit `Diff-cap-waiver: <owner msg uuid>` trailer (or `PRE_PUSH_DIFF_CAP_WAIVER=<uuid>` verified against the owner message, matching the `Owner-go:` pattern).
+- **Checked by code**:
+  - `git -C "$tree" diff --numstat "$base...HEAD"` filtered by the exclusion globs; sum `added + deleted` (binary `-` lines skipped or counted as 0); compare against `diff_cap_lines` (`200`).
+- **Test**: `csi-spl-iac/src/bash/tests/check-pre-push-diff-cap.tst.sh` (red control: 210-line `.sh`/`.go` diff without waiver -> FAIL; 260-line `csi-spl-doc/specs/` or `i18n/locales/*.json` diff -> PASS; 180-line code diff -> PASS).
+- **Build lane**: `build-s208-p08-diff-cap-push-gate` (`simple_coding`, 1 task: cnf key + `check-pre-push-diff-cap` check + test).
+
+### 3.2 Part 9: Fixed 5-line author summary incl. blast radius, checked before the R7 seat
+
+- **Owner's words** (`efed6da3`, post `09e88595`, poll `42aec5b5` answer `ba999b9f` B): *"Fixed 5-line author summary incl. blast radius, checked before the R7 seat"*.
+- **What exists today** (`origin/master` `a3bd56bac`):
+  - `csi-spl-orc/src/bash/run/spl-review-ready.func.sh:30-31` outputs `self-check: <sha> PASS|FAIL ran: ... | read: ... | log: ...`.
+  - `csi-spl-orc/src/bash/run/spl-spawn-enqueue.func.sh` queues an R7 seat when the author sends `READY`, without checking whether the author provided a structured 5-line summary.
+- **The gap**: Reviewers spend turns re-discovering what changed, why, what the blast radius is, and what proof ran, because author `READY` reports vary freely in format.
+- **Proposed rule**:
+  1. Every author `READY` report (and `do_spl_review_ready` output) must include a fixed 5-line `Author-Summary:` block:
+     - `1. What changed:` (files/symbols, 1 line)
+     - `2. Why:` (issue + root cause / goal, 1 line)
+     - `3. Blast radius:` (affected modules, tenants, or `docs-only`, 1 line)
+     - `4. Proof:` (exact test/command + verdict, 1 line)
+     - `5. Risk tier:` (`low` | `medium` | `high`, 1 line — spec addition beyond the owner's 4 items, tied to Part 10)
+  2. Checked deterministically before placing the R7 seat (`do_spl_spawn_enqueue` when `SPAWN_PLACE` is a `-reviewer` / `-r7` slug and `REVIEW_SUMMARY_FILE` / message body is provided, or via `do_spl_author_summary_check`). Missing or malformed lines refuse the R7 placement with `FATAL missing 5-line author summary`.
+- **Checked by code**:
+  - `csi-spl-orc/src/bash/run/spl-author-summary-check.func.sh` validates the 5 numbered/labelled lines exist, are non-empty, and `5. Risk tier:` is one of `low|medium|high` matching the diff's tier.
+- **Test**: `csi-spl-orc/src/bash/tests/spl-author-summary-check.tst.sh` (red control: missing `3. Blast radius:` -> FAIL; invalid risk tier -> FAIL; valid 5-line block -> PASS).
+- **Build lane**: `build-s208-p09-author-5line-summary` (`simple_coding`, 1 task: `spl-author-summary-check.func.sh` + enqueue/review-ready integration + test).
+
+### 3.3 Part 10: Risk tiers (low / medium / high) and path globs from the real tree
+
+- **Owner's words** (`efed6da3`, post `09e88595`, poll `42aec5b5` answer `ba999b9f` C): *"Risk tiers: docs/tests land on CI green + agent review; auth, billing, schema, infra keep a full R7 + your sign-off"*.
+- **What exists today** (`origin/master` `a3bd56bac`):
+  - `csi-spl-orc/src/bash/run/spl-review-standing.func.sh:241-244` already defines a single high-risk regex `REVIEW_HIGH_RISK_RX`:
+    `^csi-spl-rdb/|^csi-spl-api/src/go/spool-hub-api/internal/(store|auth)/|spl-push-master|spl-land-|lane-rebase-tick|land-train`
+  - When `pair_high_risk: true` (`csi-spl-cnf/csi-spl/all.env.yaml:1943`), high-risk changes get two parallel R7 reviewers.
+  - There is no `low` / `medium` / `high` tier classification that differentiates docs/tests from general code and from auth/billing/schema/infra.
+- **The gap**: Low-risk docs/test changes wait on the same review/sign-off path as general code, while `REVIEW_HIGH_RISK_RX` does not yet cover `billing`, `payments`, `rbac`, `key*`, or `csi-spl-iac/src/terraform/` infra paths.
+- **Proposed rule — Risk Tiers (path globs from the real tree `a3bd56bac`)**:
+  - **Tier `high`** (any touched file matches -> **full R7 (pair if enabled) + owner sign-off / `Owner-go:` required** — strictly the 4 areas named by the owner: auth, billing, schema, infra):
+    - Schema / DB: `csi-spl-rdb/**`
+    - Auth / RBAC / Keys / Crypto: `csi-spl-api/src/go/spool-hub-api/internal/auth/**`, `internal/rbac/**`, `internal/enc/**`, `internal/sign/**`, `internal/key*/**`, `internal/lockkey/**`, `internal/vendorkey/**`, `internal/secretfile/**`
+    - Billing / Payments: `csi-spl-api/src/go/spool-hub-api/internal/billing/**`, `internal/payments/**`
+    - Infra / Terraform / CI / Deploy: `csi-spl-iac/src/terraform/**`, `.github/workflows/**`, `csi-spl-cnf/csi-spl/**`
+  - **Tier `low`** (ALL touched files match -> **CI green + single agent review PASS, no human sign-off**):
+    - Docs & specs: `csi-spl-doc/**`, `*.md`
+    - Tests & fixtures only: `**/tests/**`, `**/*_test.go`, `**/*.tst.sh`, `**/*.test.mjs`, `**/testdata/**`, `**/fixtures/**`
+  - **Tier `medium`** (everything else not `high` and not `low`-only -> **cross-vendor R7 PASS + `do_spl_review_go` automated GO**; paths matching `internal/store/**`, `internal/hub/**`, or `csi-spl-orc/src/bash/**` / `csi-spl-iac/src/bash/**` for `spl-push-master|spl-land-|lane-rebase-tick|land-train` keep `pair_high_risk` pair R7 as today without adding owner sign-off):
+    - Remaining `csi-spl-api/**`, `csi-spl-wui/**`, `csi-spl-orc/**`, `csi-spl-iac/**`, `csi-spl-utl/**`.
+  - *Note for dispatch holder*: reconcile `low`/`medium` single-reviewer routing with concurrent review-speedup orders (`SPL-8408` two-reviewer split, `SPL-8379` auto GO) before placing `build-s208-p10-risk-tiers-routing`.
+- **Checked by code**:
+  - `csi-spl-orc/src/bash/run/spl-risk-tier.func.sh` (reading globs from `csi-spl-cnf/csi-spl/risk-tiers.yaml`) classifies any `base..head` diff as `high`, `medium`, or `low` (highest tier of any touched file wins). `spl-review-go.func.sh` and `spl-review-standing.func.sh` read this single classifier instead of hardcoding `REVIEW_HIGH_RISK_RX` separately.
+- **Test**: `csi-spl-orc/src/bash/tests/spl-risk-tier.tst.sh` testing representative paths from every tier (`csi-spl-doc/specs/x.md` -> `low`, `csi-spl-wui/src/pages/index.vue` -> `medium`, `internal/billing/foo.go` -> `high`, mixed `low`+`high` -> `high`).
+- **Build lane**: `build-s208-p10-risk-tiers-routing` (`simple_coding`, 1 task: `risk-tiers.yaml` + `spl-risk-tier.func.sh` + `spl-review-standing.func.sh` integration + test).
+
+### 3.4 Part 11: Count wrong `W` findings per reviewer vendor; above 15% tighten the prompt
+
+- **Owner's words** (`efed6da3`, post `09e88595`, poll `42aec5b5` answer `ba999b9f` D): *"Count wrong W findings per reviewer vendor; above 15% the prompt is tightened"*.
+- **What exists today** (`origin/master` `a3bd56bac`):
+  - `csi-spl-orc/src/bash/run/spl-review-go.func.sh` logs `HOLD` and `PASS` verdicts to `$SPOOL_ROOT/dispatch/automation.log`, and reviewers send `FAIL` / `PASS` lines with `W<n>` findings to the dispatch holder.
+  - There is no counter for false-positive `W` findings (a `W` finding later overruled as `false-W` / `invalid` by the dispatcher, second reviewer in a pair, or owner).
+- **The gap**: Reviewer vendors that produce noisy/wrong `W` findings (> 15% false-positive rate) waste author turns and delay lands without triggering prompt tightening.
+- **Proposed rule**:
+  1. Add a structured ruling verb `FALSE-W <msg_id> <W_id> <reviewer_vendor> <reason>` (recorded via `do_spl_review_false_w record` into `$SPOOL_ROOT/dispatch/false-w.tsv` when a `W` finding is overruled).
+  2. Add `do_spl_report_reviewer_false_w` (over `SINCE..UNTIL`, default 14 days, minimum sample `n >= 10` `W` findings per vendor) computing `false_w_rate = false_w_count / total_w_count` per reviewer vendor (`c`, `g`, `a`, `q`, `m`).
+  3. Any vendor with `n >= 10` and `false_w_rate > 0.15` (`15%`) is flagged `ALERT tighten-prompt` in the report and emits a note to `--to orchestrator` to open a prompt-tightening task (or disable the noisy check).
+- **Checked by code**:
+  - `csi-spl-orc/src/bash/run/spl-review-false-w.func.sh` handles `record` and `report` subcommands deterministically from `false-w.tsv` + spool review messages, failing closed (`n/a`) if `total_w_count < 10`.
+- **Test**: `csi-spl-orc/src/bash/tests/spl-review-false-w.tst.sh` with fixture messages + `false-w.tsv` rows: vendor at 2/10 (20%) -> `ALERT tighten-prompt`; vendor at 1/10 (10%) -> `OK`; vendor at 2/5 (n < 10) -> `INSUFFICIENT-SAMPLE`.
+- **Build lane**: `build-s208-p11-reviewer-false-w-rate` (`simple_coding`, 1 task: `spl-review-false-w.func.sh` + test).

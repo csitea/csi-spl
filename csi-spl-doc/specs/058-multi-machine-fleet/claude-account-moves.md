@@ -25,9 +25,13 @@ unless `~/.claude.json` already approves that move (c-345, msg 739c2401;
 part: `csi-spl-orc/src/bash/scripts/claude-account-moves.sh`).
 
 - Which files: the `~/.claude.json` of box.env `SPOOL_AGENT_USER` (the agent
-  fleet) and of box.env `SPOOL_UI_USER` (the human who runs UI programs).
-  A box whose box.env names no `SPOOL_UI_USER` prints a WARN line and covers
-  the agent user only; `CLAUDE_MOVES_USERS=<u1>,<u2>` names them by hand.
+  fleet) and of the human who runs UI programs: box.env `SPOOL_UI_USER`, else
+  the user running the action (SPL-8473). The cron row is in the box user's
+  crontab, so on a box whose box.env names no `SPOOL_UI_USER` the UI user
+  is the box user, with no WARN line. Run by hand as
+  the agent user, that default is the agent user itself: one file. Run as
+  root with no `SPOOL_UI_USER`, root is not taken: a WARN line, the agent
+  user only. `CLAUDE_MOVES_USERS=<u1>,<u2>` names them by hand.
 - Which accounts: those of `knownAccounts` whose `emailAddress` is on the
   trusted list, the same one the resume reads (section 2.7 of
   [auth-replicator.md](auth-replicator.md)): the private overlay's section
@@ -60,7 +64,13 @@ Cron row `claude-account-moves` of `csi-spl-orc/cnf/box-crons/box-crons.manifest
 every 5 minutes at minute 2, 7, ... (2 minutes after the auth replicator's
 row), every role, the box user's crontab; installed by `do_install_box_crons`
 like every row. Script: `csi-spl-orc/src/bash/scripts/claude-account-moves-cron.sh`,
-log `<state dir>/claude-account-moves/cron.log`.
+log `<state dir>/claude-account-moves/cron.log`. The script keeps the
+action's `claude-account-moves@<box>:` lines and its `FATAL` lines, each
+stamped with the UTC time. A tick whose action fails ends its log with
+`claude-account-moves: FATAL do_spl_claude_account_moves exit <n>` (exit
+124: `(timed out after <s> s)`, `CLAUDE_MOVES_CRON_TIMEOUT`, default 120),
+and the script exits 1; it refuses an agent worktree and a missing `./run`
+(exit 2).
 
 The cron runs `DRY_RUN=cnf`: it writes only while cnf
 `env.box.claude_account_moves.apply` is `true`. It lands `false`, so every
@@ -75,4 +85,12 @@ write adds every missing pair, keeps the entries already there, sets a false
 one true, skips an untrusted account, matches any letter case, leaves the
 rest of the file unchanged, 0600, `.bak`; a re-run writes nothing; the unseen
 count; no address or id in any output; `DRY_RUN=cnf` both ways; refusals; a
-red control (a helper that replaces instead of adding fails).
+red control (a helper that replaces instead of adding fails). The user path
+(box.env, getent and sudo shims): `SPOOL_UI_USER` unset = the running user,
+no WARN; as root no default; a set `SPOOL_UI_USER` wins.
+
+`csi-spl-orc/src/bash/tests/claude-account-moves-cron.tst.sh`, the cron
+script on a fixture tree with a stub `./run`: `DRY_RUN=cnf`, the system PATH
+first, the log filter and time stamp, `CLAUDE_MOVES_CRON_DRY_RUN=1`, a failed
+action and a timeout named in the log, the worktree and missing `./run`
+refusals.

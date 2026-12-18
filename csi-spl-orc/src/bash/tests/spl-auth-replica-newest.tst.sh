@@ -18,10 +18,13 @@
 #      claims a sign-in
 #   5. publish: the hub's stale_signin / signin_future exit 0 and mark the
 #      login stale; its next renewal stays stale (never a claim)
-#   6. replicator: the hub's newer sign-in of another account replaces a
+#   6. replicator: the hub's newer sign-in of another TRUSTED account
+#      (SPL-8387's trusted pair, c-001@sat ruling ce3398c6) replaces a
 #      known older login here through the real sync: the account switched,
 #      the old file kept as .bak-cred-*, the claude -p proof ran;
-#      login.state records the fetched generation
+#      login.state records the fetched generation; 6b: its token expiring
+#      before the login here, nothing copied (never an older token); 6c: an
+#      account not on the trusted list, REFUSED
 #   7. replicator: a login here that is a sign-in the hub has not stored
 #      yet, or one not classified yet, is never switched (REFUSED, untouched)
 #   8. replicator: a switch whose proof fails is rolled back
@@ -33,8 +36,8 @@
 #      sign-in the hub stores later (a higher generation) does switch it
 #  11. tick lock (R7 W2): a tick while another holds the lock skips (rc 0,
 #      nothing sent); the lock goes with the tick, also its claude -p child
-#   CONTROL (red): with CRED_ACCOUNT_SWITCH ignored by the sync, case 6
-#   fails (NEWEST_RED=noswitch replays it); with the unknown-login guard
+#   CONTROL (red): with no account trusted, case 6 fails
+#   (NEWEST_RED=notrusted replays it); with the unknown-login guard
 #   gone, case 10 fails (NEWEST_RED=nounknown)
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -48,7 +51,7 @@ ME="$(id -un)"; CRED="$PROJ_ROOT/src/bash/scripts/agent-login-cred.sh"
 CNF="$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml"
 HH="$T/here"; SH="$T/src"; PLOG="$T/probe.log"; HLOG="$T/hub.log"
 mkclaude() { mkdir -p "$1/.claude"; printf '{"claudeAiOauth":{"accessToken":"%s-%s","expiresAt":%s}}\n' "$SECRET" "$2" "$2" >"$1/.claude/.credentials.json"
-  printf '{"oauthAccount":{"accountUuid":"%s"},"hasCompletedOnboarding":true,"projects":{"p":1}}\n' "$3" >"$1/.claude.json"; chmod 600 "$1/.claude/.credentials.json" "$1/.claude.json"; }
+  printf '{"oauthAccount":{"accountUuid":"%s","emailAddress":"%s@example.com"},"hasCompletedOnboarding":true,"projects":{"p":1}}\n' "$3" "$3" >"$1/.claude.json"; chmod 600 "$1/.claude/.credentials.json" "$1/.claude.json"; }
 lab() { printf 'acct-%s' "$(printf '%s' "$1" | sha256sum | cut -c1-8)"; }
 reset() { rm -rf "$HH" "$SH" "$T/st" "$T/shm" "$T/pub"; mkdir -p "$HH/.local/bin" "$T/st" "$T/shm"; : >"$PLOG"; : >"$HLOG"
   printf '#!/bin/bash\necho "$*" >>%q\necho "${FAKE_PROOF_OUT:-ok}"\n' "$PLOG" >"$HH/.local/bin/claude"; chmod +x "$HH/.local/bin/claude"; }
@@ -84,13 +87,16 @@ LOGIN_AGENT_USER=$ME LOGIN_AGENT_HOME=\${CRED_HOME:-$HH} LOGIN_SUDO= exec bash $
 C
 chmod +x "$T/cred"
 mkdir -p "$T/spool"; : >"$T/spool/box.env"
-common=(SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/spool/box.env" SPOOL_BOX_TAG=box-a SPOOL_AGENT_USER="$ME" AUTH_REPLICA_CRED_CMD="$T/cred"
+# the trusted pair (SPL-8387): a switch moves only between listed accounts; placeholder addresses
+trust() { printf 'claude_trusted_accounts:\n' >"$T/overlay.yaml"; local a; for a in "$@"; do printf '  - %s@example.com\n' "$a" >>"$T/overlay.yaml"; done; }
+trust u-a u-b
+common=(SPL_PRIVATE_CNF="$T/overlay.yaml" SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/spool/box.env" SPOOL_BOX_TAG=box-a SPOOL_AGENT_USER="$ME" AUTH_REPLICA_CRED_CMD="$T/cred"
   AUTH_REPLICA_HUB_CMD="$T/hub" AUTH_REPLICA_STATE_DIR="$T/st" AUTH_REPLICA_TMP="$T/shm" AUTH_REPLICA_CNF="$CNF")
 publ() { SNIPPET="${RED:-}do_spl_auth_replica_publish" in_orc "${common[@]}" CRED_HOME="$HH" "$@" 2>&1; }
 RED=""
-# the red control: the sync loses CRED_ACCOUNT_SWITCH (the real one renamed, a wrapper sets 0)
+# the red control: no account is trusted (the trusted-pair rule of SPL-8387 refuses every switch)
 [[ "${NEWEST_RED:-}" == nounknown ]] && RED='_arn_unknown_older() { return 0; }; '
-[[ "${NEWEST_RED:-}" == noswitch ]] && RED='eval "_red_sync() $(declare -f do_spl_agent_cred_sync | tail -n +2)"; do_spl_agent_cred_sync() { CRED_ACCOUNT_SWITCH=0 _red_sync; }; '
+[[ "${NEWEST_RED:-}" == notrusted ]] && RED='_ar_trusted() { echo none; }; '
 repl() { SNIPPET="${RED}do_spl_auth_replicator" in_orc "${common[@]}" CRED_HOME="$HH" CRED_AGENT_HOME="$HH" CRED_SUDO= CRED_SYNC_CNF="$CNF" \
   FETCH_HOME="$SH" "$@" 2>&1; }
 A="$(lab u-a)"; B="$(lab u-b)"
@@ -142,14 +148,22 @@ o="$(publ DRY_RUN=0 HUB_RCPT="$(rcpt "$A" 2)")"; ALL+="$o"
   && pass "5 stale_signin / signin_future exit 0, the login is stale and its renewal is never a claim" || { fail "5 stale"; echo "$o"; }
 
 # 6
-c6() { reset; mkclaude "$SH" 1900000000000 u-b; mkclaude "$HH" 1950000000000 u-a
+c6() { reset; mkclaude "$SH" "${C6_SRC_EXP:-1990000000000}" u-b; mkclaude "$HH" 1950000000000 u-a
   printf '%s %s 1 0 %s\n' "$(sha256sum "$HH/.claude/.credentials.json" | cut -c1-12)" "$A" "${1:-renewal}" >"$T/st/login.state"; }
 c6; o="$(repl DRY_RUN=0 FETCH_LABEL="$B" FETCH_GEN=2)"; rc=$?; ALL+="$o"
-if [[ $rc == 0 && "$o" == *"replaced the account $A with $B: the hub's newer sign-in"* && "$o" == *"the claude -p proof is ok"* ]] \
+if [[ $rc == 0 && "$o" == *"replaced the account $A with $B (both trusted, the standing go"* && "$o" == *"the claude -p proof is ok"* ]] \
   && cmp -s "$SH/.claude/.credentials.json" "$HH/.claude/.credentials.json" && grep -q 1950000000000 "$HH/.claude/.credentials.json".bak-cred-* \
   && [[ "$(jq -r '.oauthAccount.accountUuid' "$HH/.claude.json")" == u-b && "$(state)" == *" $B 2 "*" fetched" && -s "$PLOG" ]]; then
-  pass "6 the hub's newer sign-in of another account replaces an older login here (an older expiry too), .bak kept, proof ok"
+  pass "6 the hub's newer sign-in of another trusted account replaces an older login here, .bak kept, proof ok"
 else fail "6 switch rc=$rc state='$(state)'"; echo "$o"; fi
+C6_SRC_EXP=1900000000000 c6; cp "$HH/.claude/.credentials.json" "$T/before"
+o="$(repl DRY_RUN=0 FETCH_LABEL="$B" FETCH_GEN=2)"; rc=$?; ALL+="$o"
+[[ $rc == 0 && "$o" == *"the source is not newer"*"nothing copied"* ]] && cmp -s "$T/before" "$HH/.claude/.credentials.json" && [[ ! -s "$PLOG" ]] \
+  && pass "6b a newer sign-in whose token expires before the login here: nothing copied (SPL-8387 guard 1: never an older token)" || { fail "6b older token rc=$rc"; echo "$o"; }
+trust u-a; c6; cp "$HH/.claude/.credentials.json" "$T/before"
+o="$(repl DRY_RUN=0 FETCH_LABEL="$B" FETCH_GEN=2)"; rc=$?; ALL+="$o"; trust u-a u-b
+[[ $rc == 2 && "$o" == *"REFUSED the target's main login is another account"*"the source trusted: no, the target: yes"* ]] && cmp -s "$T/before" "$HH/.claude/.credentials.json" && [[ ! -s "$PLOG" ]] \
+  && pass "6c a newer sign-in of an account not on the trusted list: REFUSED, untouched (SPL-8387)" || { fail "6c untrusted rc=$rc"; echo "$o"; }
 
 # 7
 bad=0
@@ -176,7 +190,7 @@ o2="$(repl DRY_RUN=0 HUB_RCPT="$(rcpt "$B" 2)" FETCH_LABEL="$B" FETCH_GEN=2)"; A
   && pass "9 inside every_min: the same account skips, a newer sign-in of another account is fetched at this tick" || { fail "9 fast tick"; echo "$o1"; echo "---"; echo "$o2"; }
 
 # 10
-reset; mkclaude "$SH" 1900000000000 u-a; mkclaude "$HH" 1950000000000 u-b; cp "$HH/.claude/.credentials.json" "$T/before"
+reset; mkclaude "$SH" 1990000000000 u-a; mkclaude "$HH" 1950000000000 u-b; cp "$HH/.claude/.credentials.json" "$T/before"
 o1="$(publ DRY_RUN=0 HUB_RCPT="$(rcpt "$A" 1)")"
 o2="$(repl DRY_RUN=0 HUB_RCPT="$(rcpt "$A" 1)" FETCH_LABEL="$A" FETCH_GEN=1)"; r2=$?; s2="$(state)"; k2=0; cmp -s "$T/before" "$HH/.claude/.credentials.json" && k2=1
 mkclaude "$HH" 1960000000000 u-b; rm -f "$T/st/replicator.last"

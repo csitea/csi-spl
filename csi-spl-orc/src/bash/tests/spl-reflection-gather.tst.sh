@@ -64,6 +64,12 @@
 #      issue's updated_at is its canceled_at (the diss was its last write),
 #      "by HUM-10"; a later write leaves the line without "by" and the
 #      section says why once. Red control: master named no actor
+#  15b. section 3 lists the archived diss issues too (SPL-8476: on 12-17 the
+#      diss-only read listed 1 of 29): the read asks --status diss,archived;
+#      an archived and a live diss issue in the window are both listed, only
+#      the archived one marked " (archived)"; an archived done issue is not
+#      listed; a full page still in the window says so. Red control: master's
+#      file (--status diss, no mark) fails the read and the mark
 #  16. section 7 lists the stalled wip issues (SPL-5825, owner msg 8389d2d8):
 #      a wip issue no live lane, no live ask and no master commit of the last
 #      72 h names is listed with its title cut to 80 chars and its last commit
@@ -424,6 +430,27 @@ grep -qxF -- '- SPL-902 ended diss 2026-01-15T13:00:00Z by HUM-10: set by the ow
   fail "15. gathered: $(sed -n '/^## 3/,/^## 4/p' "$GF" 2>/dev/null)"
 got="$(printf '{"result":{"issues":[]}}' | fn spl_reflection_ended 2026-01-14T19:30:00Z 2026-01-15T19:30:00Z)"
 [[ "$got" == "(none)" ]] && pass "15. no diss in the window: (none), no note" || fail "15. empty: $got"
+
+# --- 15b. section 3: the archived diss issues too (SPL-8476) ----------------------
+cat >"$T/diss-arc.json" <<'EOF'
+{"op": "list", "result": {"next_cursor": "", "issues": [
+ {"key": "SPL-912", "title": "archived after its diss", "status": "diss", "canceled_at": "2026-01-15T14:00:00Z", "updated_at": "2026-01-15T15:00:00Z", "updated_by": "c-003", "archived_at": "2026-01-15T15:00:00Z"},
+ {"key": "SPL-911", "title": "a live diss", "status": "diss", "canceled_at": "2026-01-15T13:30:00Z", "updated_at": "2026-01-15T13:30:00Z", "updated_by": "c-002"},
+ {"key": "SPL-910", "title": "archived done", "status": "done", "completed_at": "2026-01-15T13:00:00Z", "updated_at": "2026-01-15T13:00:00Z", "archived_at": "2026-01-15T13:00:00Z"}]}}
+EOF
+got="$(bash -c 'do_log() { :; }; source "$1"; do_spl_desk_cnf() { :; }; spl_desk_issue_run() { echo "$*"; }; spl_reflection_ended_read' _ "$FUNC")"
+[[ "$got" == "list --status diss,archived --sort updated --limit 500" ]] &&
+  pass "15b. the read lists the diss and the archived issues" || fail "15b. read: $got"
+got="$(fn spl_reflection_ended 2026-01-14T19:30:00Z 2026-01-15T19:30:00Z <"$T/diss-arc.json")"
+grep -qxF -- '- SPL-912 ended diss 2026-01-15T14:00:00Z (archived): archived after its diss' <<<"$got" &&
+  grep -qxF -- '- SPL-911 ended diss 2026-01-15T13:30:00Z by c-002: a live diss' <<<"$got" &&
+  [[ "$(grep -c '(archived)' <<<"$got")" == 1 ]] && ! grep -q 'SPL-910\|page full' <<<"$got" &&
+  pass "15b. an archived and a live diss both listed, only the archived one marked; an archived done one not" || fail "15b. lines: $got"
+got="$(sed 's/"next_cursor": ""/"next_cursor": "c2"/' "$T/diss-arc.json" | fn spl_reflection_ended 2026-01-14T19:30:00Z 2026-01-15T19:30:00Z)"
+grep -qxF -- '(page full: the list holds more issues updated since 2026-01-15T13:00:00Z; diss issues past the page are not listed)' <<<"$got" &&
+  pass "15b. a full page still in the window says so" || fail "15b. page full: $got"
+got="$(sed 's/"next_cursor": ""/"next_cursor": "c2"/' "$T/diss-arc.json" | fn spl_reflection_ended 2026-01-15T13:10:00Z 2026-01-15T19:30:00Z)"
+! grep -q 'page full' <<<"$got" && pass "15b. a full page that reaches past the window says nothing" || fail "15b. page past window: $got"
 
 # --- 16. section 7: the stalled wip issues (SPL-5825) ------------------------------
 s7() { sed -n '/^## 7\. Stalled wip issues/,$p' "$GF" 2>/dev/null | grep -v '^#\|^$'; }

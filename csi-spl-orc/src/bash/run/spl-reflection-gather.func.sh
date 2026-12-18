@@ -423,10 +423,15 @@ spl_reflection_reverts() {
   echo "${out:-(none)}"
 }
 
-# spl_reflection_ended_read: one page of diss issues, newest update first.
+# spl_reflection_ended_read: one page of the diss and the archived issues,
+# newest update first. The list leaves an archived row out unless its status
+# filter names the pseudo status archived (SPL-7077), which matches archived
+# rows of every status, so spl_reflection_ended keeps the diss ones.
+# SPL-8476: on 2026-12-17 --status diss alone listed 1 of the 29 issues set
+# diss in the window; the other 28 were archived.
 spl_reflection_ended_read() {
   do_spl_desk_cnf >/dev/null 2>&1 || return 1
-  spl_desk_issue_run list --status diss --sort updated --limit 200
+  spl_desk_issue_run list --status diss,archived --sort updated --limit 500
 }
 
 # spl_reflection_ended <since iso> <until iso> < issues JSON: the ones ended
@@ -435,20 +440,28 @@ spl_reflection_ended_read() {
 # updated_by (store applyPatch, txCloseTree, issue_follow), so updated_at ==
 # canceled_at makes updated_by the actor. A later write hides it: the agent
 # issue ops have no history read (issue_events is the members' History tab),
-# so that line has no "by" and the section says why once.
+# so that line has no "by" and the section says why once. An archived
+# issue's line says " (archived)" after its time and actor. A page with a
+# next_cursor whose oldest update is still in the window may hold back more
+# of the window's issues: one line says so.
 spl_reflection_ended() {
   jq -r --arg s "${1:0:19}" --arg u "${2:0:19}" '
-    [((.result // .).issues // [])[]
+    (.result // .) as $r
+    | ([($r.issues // [])[] | (.updated_at // "") | .[0:19]] | min // "") as $oldest
+    | [($r.issues // [])[] | select((.status // "diss") == "diss")
      | ((if (.canceled_at // "") != "" then .canceled_at else (.updated_at // "") end) | .[0:19]) as $at
      | select($at >= $s and $at < $u)
      | ((.updated_by // "") | gsub("[[:space:]]"; "")) as $ub
      | (if (.canceled_at // "") != "" and .canceled_at == .updated_at and $ub != "" then " by \($ub)" else "" end) as $by
-     | {by: $by, line: "- \(.key) ended diss \($at)Z\($by): \((.title // "") | gsub("[\r\n]"; " "))"}]
-    | if length == 0 then "(none)" else
+     | (if (.archived_at // "") != "" then " (archived)" else "" end) as $arc
+     | {by: $by, line: "- \(.key) ended diss \($at)Z\($by)\($arc): \((.title // "") | gsub("[\r\n]"; " "))"}]
+    | (if length == 0 then "(none)" else
         (.[].line),
         ([.[] | select(.by == "")] | length | select(. > 0)
          | "(no actor on \(.) line(s): the issue changed after its diss; the issue list names only its last writer, and agents have no issue history read)")
-      end'
+      end),
+      (if ($r.next_cursor // "") != "" and $oldest >= $s then
+         "(page full: the list holds more issues updated since \($oldest)Z; diss issues past the page are not listed)" else empty end)'
 }
 
 # spl_reflection_owner_msgs <since epoch> <until epoch>: msg_id, task_id,

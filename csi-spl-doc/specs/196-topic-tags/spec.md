@@ -18,6 +18,7 @@ Channels left panel), [003 spool message bus](../003-spool-message-bus/spec.md)
 (3-level stack, 44 px tap targets, 16 px inputs), [099 topic head](../099-topic-head/spec.md)
 (fast topic listing), and [150 topic list priority](../150-topic-list-priority/spec.md)
 (per-topic side metadata, `change_stamp`, fused `ViewTopicDoor`, live topic frames).
+Used by: [209 Views section](../209-wui-views-section/spec.md): its Tags tab mounts this spec's tag list (no second tag store) and a tag there lists every kind through `tag:`.
 
 Line references were measured on `origin/master` `bfdbd57d5` (none of the
 referenced files changed since `d5a2422f4`).
@@ -859,4 +860,4 @@ Nothing is built until the answer.
 | `search/tag_test.go` | the 1.12 types | |
 | WUI e2e `doc-tags.test.mjs` | add and remove a doc tag, the chip's `tag:` search hit, 1440 and 390 | |
 
-<!-- version: 0.6.0 · updated: 2026-12-13 · last-edit: 2026-12-13T01:10:00Z -->
+<!-- version: 0.6.1 · updated: 2026-12-18 · last-edit: 2026-12-18T17:00:00Z -->

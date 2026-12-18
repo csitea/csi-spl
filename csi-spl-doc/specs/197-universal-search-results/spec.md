@@ -329,7 +329,7 @@ Audited via `git ls-tree -r --name-only origin/master csi-spl-wui/src/pages`. Ev
 - Cross-workspace / federated multi-tenant search in a single list (search stays strictly single-workspace and RLS-isolated, per `search-v1.md` §0 & §8).
 - Semantic / vector search, external search engines, or indexing inside binary file contents (`search-v1.md` §8, spec 100 §3.2 — stays inside Postgres with 0 sync lag and `$0` extra infra).
 - Linkable routes accounted for in Section 3.3b (`goals`, `releases`, `help`, `blog`, `roadmap`, `expenses`, `reporting`, `archive`, spec 187 scheduled tasks) unless promoted by owner poll **Q8**.
-- Saved searches, scheduled search alerts, or frozen/shared snapshot tables (**Q1 = `LIV` confirmed**).
+- Saved searches, scheduled search alerts, or frozen/shared snapshot tables (**Q1 = `LIV` confirmed**). Saved searches are now specified in [209 Views section](../209-wui-views-section/spec.md) (a view stores the query, never a snapshot, so `LIV` holds); alerts and snapshots stay out.
 - Kind filter chips above the listing in v1 (**Q3 = `NO` confirmed**; filter via `type:` in the Omnibox) and bulk actions beyond Multicast, Copy links, Open in tabs, and Export CSV (**Q2 = `ALL` confirmed**).
 
 ---

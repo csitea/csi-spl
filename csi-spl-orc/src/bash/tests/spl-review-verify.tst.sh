@@ -35,6 +35,9 @@
 #        hash as a live one; never a second note, neither for a message
 #        verified while the reviewer was live; too old, in a retired inbox, or
 #        in a dir that is no retired generation: not read
+#    12. author=<id>@<box>, branch=<branch>, task=<task> in the header:
+#        included when known (author on this box or @<box> in the row),
+#        author= omitted when the author's box is unknown
 #    13. review depth short (SPL-8334): a `docs-only:` land request sent by
 #        its author on this box -> one note, line=ok, the author's lifetime
 #        brief hash and text; RED CONTROL depth full (today) -> no note,
@@ -251,6 +254,51 @@ run
 if [[ $(notes) == 1 ]] && grep -qF "review-verified: $M1 " "$T/s/sent.log"; then
   pass "11. a second generation (.2) is read; too old, a retired inbox, no generation dir: not read"
 else fail "11. scan sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"; fi
+
+# --- 12. author=, branch=, task= in the review-verified header ---------------
+reset
+msg 20261212T115900Z g-111 "$(line g-111)" "$M1" g-111/outbox >/dev/null
+run
+if [[ $(notes) == 1 ]] && grep -qF "review-verified: $M1 $SHA line=ok author-brief=$(hash_of "$S/c-222/lifetime/brief.md") author=c-222@boxb branch=review/c-222-x task=$TASK" "$T/s/sent.log"; then
+  pass "12. GREEN: author=<id>@<box>, branch=<branch>, task=<task> in the note header"
+else fail "12. header sent=$(cat "$T/s/sent.log")"; fi
+reset
+rbrief g-111 "c-222 (claude), SPL-1"
+msg 20261212T115900Z g-111 "$(line g-111)" "$M1" g-111/outbox >/dev/null
+run
+if [[ $(notes) == 1 ]] && grep -qF "author=c-222@boxb branch=review/c-222-x task=$TASK" "$T/s/sent.log"; then
+  pass "12. bare author on this box resolves @boxb and includes author=c-222@boxb"
+else fail "12. bare local author sent=$(cat "$T/s/sent.log")"; fi
+reset
+rbrief g-111 "c-999 (claude), SPL-1"
+msg 20261212T115900Z g-111 "$(line g-111)" "$M1" g-111/outbox >/dev/null
+run
+if [[ $(notes) == 1 ]] && grep -qF "branch=review/c-222-x task=$TASK" "$T/s/sent.log" && ! grep -qF "author=" "$T/s/sent.log"; then
+  pass "12. bare author whose box is unknown omits author= and keeps branch= and task="
+else fail "12. unknown box sent=$(cat "$T/s/sent.log")"; fi
+reset
+rbrief g-111 "c-222@boxa (claude), SPL-1"
+msg 20261212T115900Z g-111 "$(line g-111)" "$M1" g-111/outbox >/dev/null
+run
+if [[ $(notes) == 1 ]] && grep -qF "author=c-222@boxa branch=review/c-222-x task=$TASK" "$T/s/sent.log"; then
+  pass "12. author on another box (@boxa) includes author=c-222@boxa"
+else fail "12. remote author sent=$(cat "$T/s/sent.log")"; fi
+NT="review-c-123"
+NT_UUID="$(python3 -c 'import sys,uuid; print(uuid.uuid5(uuid.NAMESPACE_URL,"spool-task:"+sys.argv[1]))' "$NT")"
+OLD_TASK="$TASK"
+TASK="$NT"; reset
+msg 20261212T115900Z g-111 "$(line g-111)" "$M1" g-111/outbox >/dev/null
+run
+if [[ $(notes) == 1 ]] && grep -qF "author=c-222@boxb branch=review/c-222-x task=$NT" "$T/s/sent.log"; then
+  pass "12. named task in reviewer outbox emits task=$NT"
+else fail "12. named task sent=$(cat "$T/s/sent.log")"; fi
+TASK="$NT_UUID"; reset
+msg 20261212T115900Z g-111@boxc "$(line g-111 boxc)" "$M1" c-222/inbox >/dev/null
+run RUN_PRE='_spl_review_go_brief() { echo "$SPOOL_ROOT/g-111/lifetime/brief.md"; }'
+if [[ $(notes) == 1 ]] && grep -qF "author=c-222@boxb branch=review/c-222-x task=$NT_UUID" "$T/s/sent.log"; then
+  pass "12. relayed uuid5 task in local author inbox emits task=$NT_UUID"
+else fail "12. relayed named task sent=$(cat "$T/s/sent.log")"; fi
+TASK="$OLD_TASK"
 
 # --- 13. review depth short: a docs-only land request (SPL-8334) -------------
 DLINE="docs-only: c-222@boxb $SHA review/c-222-docs"

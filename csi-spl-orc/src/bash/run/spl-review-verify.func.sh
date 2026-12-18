@@ -27,7 +27,8 @@
 # @description through the hub like every cross-box message), kind note,
 # @description task review-verify, sent ONLY as this box's role seat 1
 # @description (spl_role_seat 1): first line `review-verified: <msg_id> <sha>
-# @description line=ok|rc<n> author-brief=<sha256|none>`, then the brief's
+# @description line=ok|rc<n> author-brief=<sha256|none> [author=<id>@<box>]
+# @description [branch=<branch>] [task=<task>]`, then the brief's
 # @description text, so review-go can check the hash and run its owner-go
 # @description check [4] on it. Review-go accepts the note (spec 206 row R06)
 # @description only from <role seat 1 of B>@B, B the box the line names.
@@ -144,7 +145,7 @@ EOF_PY
 # PASS line when its reviewer or its author is on this box, then the note.
 # rc 0 a note sent (or planned), 1 skipped (another box's line), 9 a failed send.
 _spl_review_verify_one() {
-  local mid="$1" task="$2" from="$3" line="$4" log="$5" dry="$6" here mbox rid sha="" brief abox="" author="" rest
+  local mid="$1" task="$2" from="$3" line="$4" log="$5" dry="$6" here mbox rid sha="" brief abox="" author="" branch="" author_arg=""
   local abrief="" hash=none lrc=0 lstate
   here="$(_spl_review_go_here)" mbox="${from##*@}"
   [[ "$from" == *@* ]] || mbox="$here"
@@ -153,7 +154,7 @@ _spl_review_verify_one() {
   brief="$(_spl_review_go_brief "$rid" "$mbox" "$sha" "$task" 2>/dev/null)" || brief=""
   [[ "$mbox" != "$here" || -s "$brief" ]] || brief="$(_spl_review_verify_gone_brief "$rid")"
   if [[ -n "$brief" && -s "$brief" ]]; then
-    IFS=$'\037' read -r author abox rest < <(_spl_review_go_row "$brief" "$sha" "$task" | tr '\t' '\037')
+    IFS=$'\037' read -r author abox branch _ < <(_spl_review_go_row "$brief" "$sha" "$task" | tr '\t' '\037')
     [[ -z "${author:-}" || -n "${abox:-}" || ! -s "$SPOOL_ROOT/${author:-none}/lifetime/brief.md" ]] || abox="$here"
   fi
   if [[ "$mbox" != "$here" && ( -z "${author:-}" || "${abox:-}" != "$here" ) ]]; then
@@ -161,11 +162,13 @@ _spl_review_verify_one() {
     printf 'SKIP %s %s reviewer=%s@%s author=%s@%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$mid" "$rid" "$mbox" "${author:-unknown}" "${abox:-unknown}" >>"$log"
     return 1
   fi
+  [[ -n "${author:-}" && -n "${abox:-}" && "${author}@${abox}" =~ ^[acgmq]-[0-9]{3,}@[A-Za-z0-9._-]+$ ]] && author_arg="${author}@${abox}"
+  [[ "${branch:-}" =~ ^[A-Za-z0-9._/-]+$ ]] || branch=""
   [[ -n "$brief" ]] && abrief="$(_spl_review_verify_abrief "$brief" "${author:-}" "${abox:-}" "$here")"
   [[ -n "$abrief" ]] && hash="$(sha256sum "$abrief" | cut -d' ' -f1)"
   REVIEW_LINE="$line" do_spl_review_line_check >/dev/null 2>&1 || lrc=$?
   lstate="rc$lrc"; (( lrc == 0 )) && lstate=ok
-  _spl_review_verify_send "$mid" "$sha" "$lstate" "$hash" "$abrief" "$log" "$dry"
+  _spl_review_verify_send "$mid" "$sha" "$lstate" "$hash" "$abrief" "$log" "$dry" "$author_arg" "$branch" "$task"
 }
 
 # _spl_review_verify_gone_brief <id>: the lifetime brief of the newest retired
@@ -192,13 +195,15 @@ _spl_review_verify_abrief() {
 }
 
 # _spl_review_verify_send <msg> <sha> <line state> <hash> <brief|""> <log>
-# <dry>: the review-verified note to the lease holder, from this box's role
-# seat 1 only; the VERIFIED record after a send that delivered (exit 0, or
-# 5 / 6 / 7: delivered, the pane not rung, as review-go counts them).
+# <dry> [author=<id>@<box>] [branch] [task]: the review-verified note to the
+# lease holder, from this box's role seat 1 only; the VERIFIED record after a
+# send that delivered (exit 0, or 5 / 6 / 7: delivered, the pane not rung, as
+# review-go counts them).
 _spl_review_verify_send() {
   local seat send="${REVIEW_VERIFY_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}" head body src=0
+  local author="${8:-}" branch="${9:-}" task="${10:-}"
   seat="$(spl_role_seat 1)" || { do_log "WARN msg $1: no role seat 1 on this box: no note"; return 9; }
-  head="review-verified: $1 $2 line=$3 author-brief=$4"
+  head="review-verified: $1 $2 line=$3 author-brief=$4${author:+ author=$author}${branch:+ branch=$branch}${task:+ task=$task}"
   body="$head"
   [[ -n "$5" ]] && body+=$'\n\n'"--- author brief (sha256 $4) ---"$'\n'"$(cat "$5")"
   if [[ "$7" == 1 ]]; then

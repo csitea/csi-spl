@@ -2465,6 +2465,13 @@ reset3; vnote 20261028T120100Z c-001@boxb $M ok - "author=c-222@boxa branch=revi
 run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "53. RED CONTROL task= beats a matching spool task_id -> rc 3" $? 3 "no review-verified note"
 RT=$TASK; reset3; TASK=review-verify vnote 20261028T120100Z c-001@boxb $M ok - "author=c-222@boxa branch=review/c002-x task=$RT"
 run50 REVIEW_GO_MSG="$f"; goed "53. GREEN a note on task review-verify whose task= names the review task" $? $M
+RV_UUID=c0214d07-fc22-5ff7-bf61-571ddd64586a
+reset3; TASK="$RV_UUID" vnote 20261028T120100Z c-001@boxb $M ok - "author=c-222@boxa branch=review/c002-x"
+run50 REVIEW_GO_MSG="$f"; goed "53. GREEN a note on relayed review-verify uuid5 task_id, no task=" $? $M
+reset3; TASK="$RV_UUID" vnote 20261028T120100Z c-001@boxb $M ok - "author=c-222@boxa branch=review/c002-x task=other-task"
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "53. RED CONTROL a note on relayed review-verify uuid5 whose task= names another task -> rc 3" $? 3 "no review-verified note"
+reset3; TASK="$RV_UUID" vnote 20261028T120100Z c-001@boxb $M ok - "author=c-222@boxa branch=review/c002-x task=$RT"
+run50 REVIEW_GO_MSG="$f"; goed "53. GREEN a note on relayed review-verify uuid5 whose task= names the review task" $? $M
 # the cron scan: a waiting message is checked again; the note arrives -> one GO
 M=50000000-0000-4000-8000-000000000004
 reset; rm -rf "$T/s/logs"; msg 20261028T115900Z g-111@boxa "$(xline)" $M >/dev/null

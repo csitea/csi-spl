@@ -27,8 +27,12 @@ Agent ids follow the grammar in [spec 061 section 0](../../specs/061-agent-id-re
 `^[acgmq]-[0-9]{3}$` (`c-`, `a-`, `g-`, `q-`, `m-` with 3 digits `004`..`999`; role seats `001`..`003`). Legacy ids end at `2026-10-03T20:59:59Z`.
 
 2.1 There is one file per agent, `$SPOOL_ROOT/agents/<ID>.json`. Each is
-written atomically (temp file plus rename) by `do_spl_agent_identity_record`,
-and by nothing else.
+written atomically (temp file plus rename) by `agent-identity.py`, and by
+nothing else. Its record pass runs from `do_spl_agent_identity_record`, from
+`do_spl_agent_identity_reconcile` (the per-minute cron line, the tmux
+`after-new-window` and `pane-exited` hooks, `riname.sh`, the boot restore),
+and as `adopt` from the hourly rotation; `set-title`, `rename` and `retire`
+change a record that exists.
 
 | field | from |
 |---|---|
@@ -51,6 +55,24 @@ changes.
 2.3 An id that two live processes carry is reported as CONFLICT and never
 recorded. A process whose environment carries no id is skipped, with the
 reason.
+
+2.4 A process that only carries a seat's id never writes that seat's record
+(SPL-8464). A CLI started by hand in a seat's tmux session inherits its
+`SPOOL_AGENT_ID`: on 2026-12-17 and 18 a bare agy in c-001's scratch session
+wrote `agents/c-001.json` as kind agy with no session, and the boot restore
+could not resume the seat. A pass, `adopt` included, refuses the write when:
+
+- the process's kind is not its id's vendor letter (`c-` claude, `g-` grok,
+  `a-` agy, `q-` qwen, `m-` mistral; legacy `CLE-`, `GRK-`, `AGY-`, `QWN-`);
+- outside `adopt`, the record's own process still runs (its pid with its
+  start time) and this pass could not read it, so it is no CONFLICT.
+
+While the record's process runs, the record is kept exactly as it is; once it
+is gone it turns `alive: false` as ever, its kind and session kept for the
+restore. Each refusal is a `SKIP pid <pid> (<kind>): REFUSED write: <why>`
+line of the pass, and one line per id and pid in `agents/refused.log` (a
+dry run writes none). A seat started again under its own kind is recorded as
+ever. Test: `spawn-agents/tests/test-agent-identity-inherited-id.sh`.
 
 <a id="ws-doc-688cc564-366c-4729-85df-778b73fa90db"></a>
 ## 3. Liveness

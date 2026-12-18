@@ -1386,6 +1386,7 @@ spl_wd_act() {
 spl_wd_s2_login() {
   local id="$1" ev="$2" pane="$3" now="$4" ctx="$5" why head
   head="WATCHDOG (093 S2): $id cannot act, a login or access screen: ${ev#kind=login }. Harness $(spl_wd_harness "$id"), OS user $(spl_wd_user "$ctx"), box $ROTATE_BOX, pane ${pane:-none}."
+  spl_wd_is_role_seat "$id" && printf 'role: %s; ' "$(source "$SPL_WD_RUN_DIR/spl-wd-role-login.func.sh" && spl_wd_s2_role_login "$id" "$ev" "$pane" "$now" "$ctx")"  # SPL-8390
   if why="$(spl_wd_login_human "$id" "$ev" "$now")"; then
     spl_wd_once "$id" S2 dm "$now" "$ctx" spl_wd_send orchestrator alarm "$id" \
       "$head A restart does not fix a login: a human runs /login in that pane. Why a human: $why."

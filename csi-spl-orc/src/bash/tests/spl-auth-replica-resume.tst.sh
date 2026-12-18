@@ -41,12 +41,22 @@
 #      seat restarted twice, every seat reached (R7 c-298 W1); a claude started
 #      after the new login is left alone, one from before it is not; a bad
 #      parameter: exit 75
+#  14. a seat parked on the dialog that this run did not resume (SPL-8461:
+#      a hand restart; changed=0 with healthy seats, or changed=1 with the
+#      seat left alone by its cool-down): both accounts trusted = the same
+#      keys as case 8, nothing stopped or restored; an account outside the
+#      list = no keys, failed, one blocker, and a second run sends no second
+#      one, a new claude pid does; an Enter that leaves the dialog: failed,
+#      reported; a quoted dialog above an input box: no keys; DRY_RUN=1: a
+#      plan, no keys
 #   RED control: RESUME_RED=nosince replays a retry that starts over (case 13
 #   fails), RESUME_RED=all replays "restart every seat whatever"
 #   (case 2 fails, 1 and 3 with it), RESUME_RED=nolock replays "no box lock"
 #   (case 4 fails), RESUME_RED=noanswer leaves the dialog as is (8 fails),
 #   RESUME_RED=loose replays the match on the quoted title (11 fails),
-#   RESUME_RED=notrust answers whatever the accounts are (12 fails).
+#   RESUME_RED=notrust answers whatever the accounts are (12 fails),
+#   RESUME_RED=noparked replays "only the seats this run resumed" (14 fails;
+#   origin/master before SPL-8461 is the same).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -76,7 +86,7 @@ EOF_RESTORE
 cat >"$T/bin/keys" <<EOF_KEYS
 #!/bin/sh
 echo "keys \$1 \$2" >>"$T/calls"; f="$T/panes/\$1"
-[ "\$2" = Enter ] && { cp "$T/box" "\$f"; exit 0; }
+[ "\$2" = Enter ] && { [ -f "$T/enterstuck" ] || cp "$T/box" "\$f"; exit 0; }
 [ -f "$T/frozen" ] && exit 0
 d=1; [ "\$2" = Up ] && d=-1
 awk -v d="\$d" '{ l[NR] = \$0 } /^  ❯ /{ c = NR } END { sub(/❯/, " ", l[c]); sub(/^   /, "  ❯", l[c + d]); for (i = 1; i <= NR; i++) print l[i] }' "\$f" >"\$f.n" && mv "\$f.n" "\$f"
@@ -103,7 +113,7 @@ rec() {
   printf '{\n "id": "%s",\n "kind": "claude",\n "session_id": "s-%s",\n "worktree": "%s"\n}\n' "$1" "$1" "$wt" >"$T/spool/agents/$1.json"
 }
 reset() {
-  rm -rf "$T/spool" "$T/state" "$T/calls" "$T/after" "$T/nopane" "$T/frozen" "$T/sent" "$T/panes/"* "$T/turn/"* "${T:?}/wt" "${T:?}/home"
+  rm -rf "$T/spool" "$T/state" "$T/calls" "$T/after" "$T/nopane" "$T/frozen" "$T/enterstuck" "$T/sent" "$T/panes/"* "$T/turn/"* "${T:?}/wt" "${T:?}/home"
   mkdir -p "$T/spool" "$T/state" "$T/after"; touch "$T/calls" "$T/sent"
   rec c-701; rec c-702; rec c-703
   printf 'c-701 999999701 %%11\nc-702 999999702 %%12\nc-703 999999703 %%13\n' >"$T/agents"
@@ -120,6 +130,7 @@ run() {
     noanswer) sn='_arr_account() { return 1; }; do_spl_auth_replica_resume' ;;
     loose) sn='_arr_capture() { if _lc_capture "$1" | grep -q "belongs to another account"; then echo ARR-ACCOUNT-DIALOG; else _lc_capture "$1"; fi; }; do_spl_auth_replica_resume' ;;
     notrust) sn='_arr_trusted() { return 0; }; do_spl_auth_replica_resume' ;;
+    noparked) sn="_arr_parked() { :; }; $sn" ;;
   esac
   SNIPPET="$sn" in_orc SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/spool/box.env" SPOOL_BOX_TAG=box1 SPOOL_AGENT_USER="$(id -un)" \
     LOGIN_STATE_DIR="$T/state" LOGIN_AGENTS_CMD="cat '$T/agents'" LOGIN_CAPTURE_CMD="$T/bin/capture" LOGIN_TURN_CMD="$T/bin/turn" \
@@ -266,6 +277,33 @@ o2="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=1 LOGIN_COOLDOWN_MIN=0 AUTH_REPLICA_SIN
 bad=0; for v in AUTH_REPLICA_SINCE=x LOGIN_STOP_WAIT=1s AUTH_REPLICA_CHANGED=2; do reset; out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 "$v")"; rc=$?
   [[ $rc == 75 && ! -s "$T/calls" && "$out" == *"did NOT run, nothing restarted (exit 75)"* ]] || { bad=1; echo "  $v rc=$rc $out"; }; done
 ((bad == 0)) && pass "13 a bad parameter: exit 75, nothing restarted" || fail "13 bad parameter"
+
+# 14: c-702 (pane %12) is parked on the dialog; no run resumed it
+reset; dialog user1@example.com user2@example.com >"$T/panes/%12"
+out="$(run AUTH_REPLICA_CHANGED=0 DRY_RUN=0)"; rc=$?
+[[ $rc == 0 && "$(keys)" == "%12 Down|%12 Down|%12 Down|%12 Enter|" && ! "$(grep -E '^(kill|restore)' "$T/calls")" && ! -s "$T/sent" \
+  && "$out" == *"c-702: parked on Claude's account dialog (pane %12), answered"* && "$out" == *"stopped=0 restored=0 failed=0 parked=1"* && "$out" != *@example* ]] \
+  && pass "14 a seat parked by a hand restart, both accounts trusted: answered, nothing stopped or restored" || { fail "14 parked trusted rc=$rc"; echo "$out"; cat "$T/calls"; }
+reset; run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 >/dev/null; : >"$T/calls"; dialog user1@example.com user2@example.com >"$T/panes/%11"
+out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"; rc=$?
+[[ $rc == 0 && "$(keys)" == "%11 Down|%11 Down|%11 Down|%11 Enter|" && ! "$(grep '^restore' "$T/calls")" && "$out" == *"c-701 left alone: restored by this check"* && "$out" == *"parked=1"* ]] \
+  && pass "14 changed=1, a seat left alone by its cool-down and parked: answered" || { fail "14 parked cooling rc=$rc"; echo "$out"; cat "$T/calls"; }
+reset; dialog user1@example.com other@example.com >"$T/panes/%13"
+o1="$(run DRY_RUN=0)"; r1=$?; o2="$(run DRY_RUN=0)"; r2=$?; s2="$(grep -c . "$T/sent")"
+sed -i 's/^c-703 999999703/c-703 999999713/' "$T/agents"; o3="$(run DRY_RUN=0)"; s3="$(grep -c . "$T/sent")"
+[[ $r1 == 1 && $r2 == 1 && -z "$(keys)" && "$s2" == 1 && "$s3" == 2 && "$o1" == *"c-703: Claude's account dialog NOT answered: an account in it is not on the owner's trusted list"* \
+  && "$o2" == *"c-703: the blocker about its account dialog was sent before; not again"* && "$o2" == *"failed=1 parked=1"* ]] \
+  && grep -q -- '--to c-001 --kind blocker .*auth-replica-resume@box1.*agent c-703 ' "$T/sent" && ! grep -qi '@example' "$T/sent" && [[ "${o1,,}${o2,,}${o3,,}" != *@example* ]] \
+  && pass "14 parked under an account outside the list: no keys, failed, one blocker per seat and claude pid" || { fail "14 parked untrusted r1=$r1 r2=$r2 sent=$s2/$s3"; echo "$o1"; echo "$o2"; cat "$T/calls" "$T/sent"; }
+reset; touch "$T/enterstuck"; dialog user1@example.com user2@example.com >"$T/panes/%12"; out="$(run DRY_RUN=0)"; rc=$?
+[[ $rc == 1 && "$(keys)" == "%12 Down|%12 Down|%12 Down|%12 Enter|" && "$(grep -c . "$T/sent")" == 1 && "$out" == *"c-702 stays parked on Claude's account dialog"* ]] \
+  && pass "14 an Enter that leaves the dialog on the screen: failed, reported" || { fail "14 enter stuck rc=$rc"; echo "$out"; cat "$T/calls"; }
+reset; { dialog user1@example.com user2@example.com; cat "$T/box"; } >"$T/panes/%12"; out="$(run DRY_RUN=0)"; rc=$?
+[[ $rc == 0 && -z "$(keys)" && ! -s "$T/sent" && "$out" == *"parked=0"* ]] \
+  && pass "14 the dialog quoted above a drawn input box: not parked, no keys" || { fail "14 quoted rc=$rc"; echo "$out"; cat "$T/calls"; }
+reset; dialog user1@example.com user2@example.com >"$T/panes/%12"; out="$(run DRY_RUN=1)"
+[[ ! -s "$T/calls" && ! -s "$T/sent" && "$out" == *"PLAN answer Claude's account dialog c-702 is parked on (pane %12)"* && "$out" == *"parked=1 (DRY_RUN)"* ]] \
+  && pass "14 DRY_RUN=1: the parked seat planned, no keys" || { fail "14 dry"; echo "$out"; cat "$T/calls"; }
 
 echo "=== spl-auth-replica-resume${RESUME_RED:+ (RED control $RESUME_RED)}: $fails failure(s) ==="
 ((fails == 0))

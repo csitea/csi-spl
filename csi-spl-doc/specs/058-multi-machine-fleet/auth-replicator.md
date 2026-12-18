@@ -319,16 +319,28 @@ unreadable list, a wrapped or unknown option row: no Enter is sent, the seat
 counts as failed, and one spool `blocker` (task
 `dispatch-auth-replica-resume`) tells the dispatch lease holder the box, the
 agent and which of these it was. No log line or message carries an address.
-A seat this action did not resume itself (parked by a hand restart) is not
-looked at.
+
+**A seat parked on the dialog that this run did not resume** (SPL-8461: a
+hand restart, a login-check restore, a seat left alone by its cool-down) is
+picked up on every run of the action, `changed=0` included, so at every real
+replicator run (`every_min`). Each running claude seat of the identity map
+whose screen shows the dialog live (the same footer rule) gets the same rule:
+both accounts trusted = the same keys, nothing stopped or restored; anything
+else = no keys, the seat counts as failed, and the blocker is sent once per
+seat and claude pid (the mark `<login-check state>/parked.<id>.<pid>`),
+not at every run; the mark goes when the dialog is gone. An Enter after which
+the dialog stays on the screen is failed and reported too. A dry run plans it.
+The summary line counts these seats as `parked=<n>`. The enforcing code:
+`_arr_parked` in `csi-spl-orc/src/bash/run/spl-auth-replica-resume.func.sh`.
 
 Tests: `csi-spl-orc/src/bash/tests/spl-auth-replica-resume.tst.sh` (the
 seat list, healthy = nothing, stuck = only it, the lock held past the wait,
 freed within it or not openable, the cool-down, a retry killed midway, a
 dry run, a seat that could not resume, the account dialog of two trusted
 accounts answered, of any other account reported with no keys, quoted in a
-ready seat left alone, another dialog failed;
-`RESUME_RED=all|nolock|nosince|noanswer|loose|notrust` replays the gaps red) and case 11 of `spl-auth-replica.tst.sh` (the table of 2.6
+ready seat left alone, another dialog failed, a parked seat this run did
+not resume answered or reported once (case 14);
+`RESUME_RED=all|nolock|nosince|noanswer|loose|notrust|noparked` replays the gaps red) and case 11 of `spl-auth-replica.tst.sh` (the table of 2.6
 and both resume paths) and case 12 (a resume that did not run is retried by
 the next tick, a real `RESUME-DONE 0` is not); `AR_RED=noalways` replays the
 sync without `CRED_ALWAYS`: 4 FAIL.

@@ -94,5 +94,26 @@ got="$(s1 400 a-992)"
 { step 200 MODEL PLANNER_RESPONSE; step 100 MODEL GENERIC ERROR; } | brain "$C1"
 got="$(s1 400 a-992)"
 [[ -z "$got" ]] && pass "7. CONTROL: a DONE step after the job still counts beside a failed one" || fail "7. done + failed: '$got'"
+# 8. S2 on an agy seat: SPOOL pokes and Claude auth/login wording do not false-positive
+s2_of() {
+  local x="$G/ctx.s2.$1"; rm -rf "$x"; mkdir -p "$x"; echo "$N" >"$x/now"
+  cat "$G/proc/$1/comm" >"$x/proc_comm"; tail_of "$1" >"$x/transcript"; cat >"$x/pane"
+  WD_CTX="$x" bash "$PROJ_ROOT/src/bash/features/watchdog/situations/s2.sh" "$2" "$1" %9 2>&1
+}
+step 60 MODEL PLANNER_RESPONSE | brain "$C1"
+got="$(printf '> : '\''SPOOL a-992: note from c-001 :: login-check:\n  Login expired · Please run /login; OAuth token has expired :: run: spool recv --as a-992'\''\n\n>\n' | s2_of 400 a-992)"
+[[ -z "$got" ]] && pass "8. agy seat with SPOOL poke carrying Claude login/oauth text: no S2" || fail "8. agy poke S2: '$got'"
+got="$(printf '  Login expired · Please run /login\n  OAuth token has expired\n>\n' | s2_of 400 a-992)"
+[[ -z "$got" ]] && pass "8. agy seat quoting Claude login/oauth text: no S2" || fail "8. agy quote S2: '$got'"
+got="$(s2_of 400 a-992 < "$TEST_DIR/fixtures/wd-situations/s2-agy-quota.pane")"
+[[ "$got" == "HIT S2 kind=limit pane: Individual quota reached, Resets in 13h53m38s."* ]] &&
+  pass "8. CONTROL: agy quota banner still hits S2 ($got)" || fail "8. agy quota: '$got'"
+got="$(s2_of 400 a-992 < "$TEST_DIR/fixtures/wd-situations/s2-agy-login.pane")"
+[[ "$got" == "HIT S2 kind=auth pane: You are currently not signed in" ]] &&
+  pass "8. CONTROL: agy login screen still hits S2 ($got)" || fail "8. agy login: '$got'"
+rm -f "$cdir/s.jsonl"
+got="$(s2_of 402 c-951 < "$TEST_DIR/fixtures/fleet-lease/login-expired-2026-10-05.pane")"
+[[ "$got" == "HIT S2 kind=login pane: Login expired" ]] &&
+  pass "8. CONTROL: claude seat with real Login expired screen still hits S2 ($got)" || fail "8. claude S2: '$got'"
 (( fails == 0 )) || { echo "FAILED: $fails"; exit 1; }
 echo "ALL PASS"

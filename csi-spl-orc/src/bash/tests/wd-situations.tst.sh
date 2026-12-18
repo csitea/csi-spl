@@ -272,6 +272,28 @@ cp "$FX/s2-agy-quota.pane" "$C/pane"; echo 3 > "$C/spin_age"
 nohit "S2 control: agy's quota banner under a moving spinner is no hit" s2 a-900
 ctx s2at; cp "$FX/agy-task-row.pane" "$C/pane"
 nohit "S2 control: agy's normal screen with its timer row is no S2" s2 a-849
+# SPL-8380: SPOOL poke lines in wd_foot and Claude auth/login regexes in agy panes
+ctx s2ap1; printf '> : '\''SPOOL a-900: note from c-001 task dispatch-123 msg 456 :: login-check: login expired / OAuth token has expired / please run /login :: run: spool recv --as a-900'\''\n\n>\n' > "$C/pane"
+nohit "S2 agy: single-line SPOOL poke carrying login/oauth text is no S2" s2 a-900
+ctx s2ap2; printf '> : '\''SPOOL a-900: note from c-001 task dispatch-123 msg 456 :: login-check:\n  login expired on sat; OAuth token has expired; please run /login\n  :: run: spool recv --as a-900'\''\n\n>\n' > "$C/pane"
+nohit "S2 agy: wrapped SPOOL poke carrying login/oauth text is no S2" s2 a-900
+ctx s2ap3; printf '  Login expired · Please run /login\n  OAuth token has expired\n  Invalid API key\n  Organization has disabled\n  Usage limit reached\n>\n' > "$C/pane"
+nohit "S2 agy: Claude auth/login/limit wording outside a poke is no S2 on a-*" s2 a-900
+ctx s2ap4; echo agy > "$C/proc_comm"; cp "$T/ctx/s2ap3/pane" "$C/pane"
+nohit "S2 agy: Claude auth/login wording is no S2 when proc_comm is agy" s2 x-900
+ctx s2ac1; printf '> : '\''SPOOL a-900: note from c-001 :: login expired :: run: spool recv --as a-900'\''\n\n' > "$C/pane"
+cat "$FX/s2-agy-quota.pane" >> "$C/pane"
+grep -qE '^HIT S2 kind=limit pane: Individual quota reached, Resets in 13h53m38s\.[[:space:]]*$' <<<"$(run_s s2 a-900)" &&
+  pass "S2 agy control: real agy quota banner after a SPOOL poke still hits" || fail "S2 agy quota after poke: '$(run_s s2 a-900)'"
+ctx s2ac2; printf '> : '\''SPOOL a-900: note from c-001 :: login expired :: run: spool recv --as a-900'\''\n\n' > "$C/pane"
+cat "$FX/s2-agy-login.pane" >> "$C/pane"
+[[ "$(run_s s2 a-900)" == "HIT S2 kind=auth pane: You are currently not signed in" ]] &&
+  pass "S2 agy control: real agy login screen after a SPOOL poke still hits" || fail "S2 agy login after poke: '$(run_s s2 a-900)'"
+ctx s2cp; printf '❯ : '\''SPOOL c-900: note from c-001 task dispatch-123 msg 456 :: login-check:\n  Login expired · Please run /login; OAuth token has expired :: run: spool recv --as c-900'\''\n\n❯\n' > "$C/pane"
+nohit "S2 claude: wrapped SPOOL poke carrying login/oauth text is no S2" s2 c-900
+ctx s2cc; cp "$FL/login-expired-2026-10-05.pane" "$C/pane"
+grep -q '^HIT S2 kind=login pane: Login expired' <<<"$(run_s s2 c-900)" &&
+  pass "S2 claude control: real Login expired line below SPOOL poke still hits" || fail "S2 claude after poke: '$(run_s s2 c-900)'"
 
 # S1 on vibe's unfinished plan (c-001@sat 2026-10-09, m-617 / m-618 idle
 # mid-plan after a Stop, inbox empty, n=2): a job of its own

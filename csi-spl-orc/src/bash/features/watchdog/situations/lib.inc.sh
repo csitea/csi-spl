@@ -44,6 +44,10 @@ WD_HB_FRESH="${WD_HB_FRESH:-120}"
 # `agy -p`'s "authentication required. Run 'agy' to log in." (spec 127 B0,
 # b0-cli-measure.md 2.6 and 4.2). A stall banner and kind=auth.
 WD_AGY_AUTH_RE="you are currently not signed in|authentication required\. run 'agy' to log in"
+# agy's own stall banners only: its quota banner (SPL-3022) and its missing
+# login (spec 132 section 7). Claude/vibe/grok auth/login/limit regexes are
+# skipped for agy because wd_last_turn is unknown for agy (SPL-8380).
+WD_AGY_STALL_RE="${WD_AGY_STALL_RE:-${WD_STALL_RE:-individual quota reached|$WD_AGY_AUTH_RE}}"
 # The banners of a seat that cannot act (the lease's LEASE_STALL_RE, plus the
 # org lock-out of spec 6.1 S2, plus grok's weekly-limit panel of spec 102
 # T029: "You hit your weekly limit." Not a bare "weekly limit": grok's normal
@@ -82,8 +86,38 @@ wd_hb() {
   return 0
 }
 
-# The pane's last non-blank lines (its footer).
-wd_foot() { wd_f pane | grep -v '^[[:space:]]*$' | tail -n "${WD_PANE_TAIL:-12}"; }
+# The pane's last non-blank lines (its footer), skipping SPOOL poke lines
+# (including wrapped continuation lines, SPL-8380) in pure bash (no fork).
+wd_foot() {
+  wd_has pane || return 0
+  local l rest in_poke=0 n="${WD_PANE_TAIL:-12}" start sq="'"
+  local sp=": ${sq}SPOOL "
+  local -a out=()
+  local blank_re="^[[:space:]]*$"
+  local stop_re="^([[:space:]]|│|┃)*(─|━|═|╭|╰|⎿|●|○|◆|✻|⚠|\? for shortcuts)"
+  local prompt_re="^([[:space:]]|│|┃)*(❯|›|>)[[:space:]]*(: 'SPOOL |$)"
+  local poke_start_re="^([[:space:]]|│|┃)*((❯|›|>)[[:space:]]*)?: 'SPOOL "
+  local poke_end_re=":: run: spool recv (--encrypted )?--as [A-Za-z0-9_-]+'([[:space:]]|│|┃)*$"
+  [[ "$n" =~ ^[0-9]+$ ]] || n=12
+  while IFS= read -r l || [[ -n "$l" ]]; do
+    if [[ "$l" =~ $blank_re ]]; then in_poke=0; continue; fi
+    if (( in_poke )); then
+      if [[ "$l" =~ $stop_re || "$l" =~ $prompt_re ]]; then in_poke=0
+      else [[ "$l" == *"$sq"* ]] && in_poke=0; continue; fi
+    fi
+    if [[ "$l" =~ $poke_start_re ]]; then
+      rest="${l#*"$sp"}"
+      [[ "$rest" == *"$sq"* ]] || in_poke=1
+      continue
+    fi
+    if [[ "$l" =~ $poke_end_re ]]; then in_poke=0; continue; fi
+    out+=("$l")
+  done < "$WD_CTX/pane"
+  (( n > 0 && ${#out[@]} )) || return 0
+  start=$(( ${#out[@]} - n ))
+  (( start < 0 )) && start=0
+  printf '%s\n' "${out[@]:$start}"
+}
 
 # 0 while the spinner's timer moved within WD_SPIN_MOVED s (45).
 wd_spin_moving() {

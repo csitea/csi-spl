@@ -5,7 +5,7 @@
     "launchOptions": {
       "channel": "moz-firefox",
       "executablePath": "__MCP_BOT_HOME__/firefox/firefox",
-      "headless": false,
+      "headless": true,
       "args": ["--marionette"],
       "firefoxUserPrefs": {
         "marionette.port": 2929,

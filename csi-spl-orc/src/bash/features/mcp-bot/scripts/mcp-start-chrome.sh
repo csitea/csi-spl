@@ -13,8 +13,10 @@
 #   2. IT REAPS. Every start prunes cr-profile-* dirs older than
 #      $MCP_BOT_CHROME_TTL_DAYS (default 14) that no live browser is holding,
 #      so the directory cannot grow without bound.
-#   3. HEADLESS BY DEFAULT, so it works from any agent with no dependency on
-#      a Wayland/X11 session. MCP_BOT_CHROME_HEADLESS=0 opens a window.
+#   3. HEADLESS, so it works from any agent with no dependency on a
+#      Wayland/X11 session and never takes the owner's focus (SPL-8422). A
+#      window opens only with MCP_BOT_CHROME_HEADLESS=0 AND
+#      MCP_BOT_OWNER_BROWSER=1 (lib/headless.inc.sh).
 #   4. IDLE TIMEOUT. A browser nobody drives for MCP_BOT_CHROME_IDLE_MIN
 #      minutes (default 15) is closed; the next tool call starts a new one.
 #      See section 8.
@@ -54,6 +56,9 @@ log() { printf '[mcp-start-chrome] %s\n' "$*" >&2; }
 # _id_from_ancestry (the agent id from the process tree) has one copy, in lib/.
 # shellcheck source=../lib/id-from-ancestry.inc.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/id-from-ancestry.inc.sh"
+# shellcheck source=../lib/headless.inc.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/headless.inc.sh"
+HEADLESS=$(_mcp_bot_headless "${MCP_BOT_CHROME_HEADLESS:-1}")
 
 AGENT_ID="${MCP_BOT_AGENT_ID:-}"
 # a literal, unexpanded "${…}" means the harness did not substitute — ignore it
@@ -152,25 +157,23 @@ if [ -L "$PROFILE/SingletonLock" ] || [ -e "$PROFILE/SingletonLock" ]; then
 fi
 
 # ── 6. per-agent MCP config (base config with this profile substituted) ─────
-if [ "$PROFILE" = "$BASE_PROFILE" ]; then
-  CONFIG="$BASE_CONFIG"
-else
-  CONFIG="$RUN_DIR/mcp-config-chrome-$AGENT_ID.json"
-  python3 - "$BASE_CONFIG" "$CONFIG" "$PROFILE" "${MCP_BOT_CHROME_HEADLESS:-1}" <<'PY'
+# Written for the base profile too (run/mcp-config-chrome-base.json): the
+# headless flag comes from this launcher, never from a hand-edited base config.
+CONFIG="$RUN_DIR/mcp-config-chrome-$AGENT_ID.json"
+python3 - "$BASE_CONFIG" "$CONFIG" "$PROFILE" "$HEADLESS" <<'PY'
 import json, sys
 src, dst, profile, headless = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 cfg = json.load(open(src))
 b = cfg.setdefault("browser", {})
 b["userDataDir"] = profile
 lo = b.setdefault("launchOptions", {})
-lo["headless"] = headless not in ("0", "false", "no", "")
+lo["headless"] = headless == "1"
 json.dump(cfg, open(dst, "w"), indent=2)
 PY
-fi
 
 # ── 7. session env, then run the server ─────────────────────────────────────
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-if [ "${MCP_BOT_CHROME_HEADLESS:-1}" = "0" ]; then
+if [ "$HEADLESS" = 0 ]; then
   # headed: Chrome needs a display. Xwayland (:0) works for the desktop user.
   # Mutter rotates .mutter-Xwaylandauth.* per session and leaves the previous
   # cookie in place, so the newest file is the live display's authority.

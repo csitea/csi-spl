@@ -18,6 +18,9 @@ copy is canonical.
 |---|---|
 | `scripts/mcp-start-chrome.sh` | the entrypoint: picks the profile, writes the per-agent config, runs the server behind the idle relay |
 | `scripts/mcp-start.sh` | the Firefox entrypoint: clones the base profile `ff-profile` per agent, runs the server under the desktop session |
+| `scripts/mcp-start-chromium-ext.sh` | the owner's browser seat: drives tabs of his running Chromium through the Playwright extension; refuses without `MCP_BOT_OWNER_BROWSER=1` (section 3) |
+| `scripts/seat-headless.py` | rewrites the live configs headless and drops owner-browser entries from agent seat configs; run by `do_spl_mcp_seat_headless` (section 3) |
+| `lib/headless.inc.sh` | `_mcp_bot_headless`, the one headless decision both launchers make |
 | `scripts/reap-profiles.sh` | removes retired `ff-profile-<ID>` clones; run by `mcp-start.sh` on every start (`MCP_BOT_REAP=0` turns it off) |
 | `assets/mcp-config-chrome.json`, `assets/mcp-config.json` | base `@playwright/mcp` configs; `__MCP_BOT_HOME__` is replaced at install |
 | `tests/run-all-tests.sh` | every test; each builds its own `MCP_BOT_HOME` under a tmp dir |
@@ -69,8 +72,29 @@ else an ephemeral `cr-profile-pid<PID>` removed when the server exits.
 
 Profiles start empty (no base-profile clone unless `cr-profile/` exists).
 Every start removes `cr-profile-*` dirs unused for `MCP_BOT_CHROME_TTL_DAYS`
-(default 14) that no live browser holds. `MCP_BOT_CHROME_HEADLESS=0` opens a
-visible window instead of running headless.
+(default 14) that no live browser holds.
+
+Every agent seat's browser is headless and never drives the owner's browser
+(SPL-8422, owner 2026-12-18: "WHY YOU KEEP STEALING MY FOCUS"). Both
+launchers write `launchOptions.headless=true` into every config they write,
+the base profile's included (`run/mcp-config-base.json`,
+`run/mcp-config-chrome-base.json`), whatever the base config says; a headless
+Firefox gets no Wayland session.
+
+The one exception is the owner's: **`MCP_BOT_OWNER_BROWSER=1`** in the
+server's env, set only when the owner asks for a browser he can see. With it,
+`MCP_BOT_CHROME_HEADLESS=0` or `MCP_BOT_FIREFOX_HEADLESS=0` opens a window,
+and `scripts/mcp-start-chromium-ext.sh` (the owner-Chrome Playwright seat,
+`--extension`) starts; without it a headed switch runs headless and logs why,
+and the extension launcher exits 7. No agent seat config carries the switch.
+
+Configs already on a box are rewritten by a named action, dry run by
+default: `cd csi-spl-orc && AGENT_USER=<agent user> ./run -a do_spl_mcp_seat_headless`
+prints one line per headed config and per owner-browser entry (an
+`--extension` server, the extension launcher, or the owner's Chrome or
+Chromium profile) in the agent user's CLI configs, then the before and after
+counts; `DRY_RUN=0` writes them and keeps each changed agent config as
+`<file>.bak-<ts>`. A running agent CLI picks the change up on its restart.
 
 <a id="ws-doc-6372ff4a-f784-49b6-bac8-f05bfa9f15e4"></a>
 ## 4. Idle timeout
@@ -103,6 +127,10 @@ Each close is logged to stderr (the CLI's MCP server log) as
 seeded with links into a stand-in engine, and checks that all three
 entrypoints end up resolving into this checkout. `tests/test-reap-profiles.sh`
 is the reaper's suite (master guard, liveness, age).
+`tests/test-seat-headless.sh` proves a generated seat config is headless and
+runs no `--extension` server, that only `MCP_BOT_OWNER_BROWSER=1` opens a
+window or starts the extension launcher, and the dry run and the write of
+`do_spl_mcp_seat_headless`.
 
 `tests/test-chrome-idle.sh` needs no browser: a fake `npx` records the bytes
 the server is sent, and sleeping processes carrying `--user-data-dir` stand in

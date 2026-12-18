@@ -46,6 +46,12 @@
 # (lock/.parentlock left by a dead Firefox) is removed before launch; a lock
 # held by a LIVE process is never touched — no other agent's browser is killed.
 #
+# HEADLESS (SPL-8422, owner 2026-12-18: "WHY YOU KEEP STEALING MY FOCUS"):
+# every config this writes has launchOptions.headless=true, whatever the base
+# config says. A window opens only with MCP_BOT_FIREFOX_HEADLESS=0 AND
+# MCP_BOT_OWNER_BROWSER=1 (lib/headless.inc.sh); only then does the server get
+# the Wayland session env.
+#
 # Marionette: the base profile pins port 2929 (wa-bot owns 2828) so the SAME
 # live browser can be driven by hand:
 #   geckodriver --connect-existing --marionette-port <port>
@@ -66,6 +72,9 @@ log() { printf '[mcp-start] %s\n' "$*" >&2; }
 # _id_from_ancestry (the agent id from the process tree) has one copy, in lib/.
 # shellcheck source=../lib/id-from-ancestry.inc.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/id-from-ancestry.inc.sh"
+# shellcheck source=../lib/headless.inc.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/headless.inc.sh"
+HEADLESS=$(_mcp_bot_headless "${MCP_BOT_FIREFOX_HEADLESS:-1}")
 
 AGENT_ID="${MCP_BOT_AGENT_ID:-}"
 # a literal, unexpanded "${…}" means the harness did not substitute — ignore it
@@ -149,32 +158,39 @@ if [ -L "$PROFILE/lock" ] || [ -e "$PROFILE/.parentlock" ]; then
 fi
 
 # ── 4. per-agent MCP config (base config with the profile + a free marionette port) ─
-if [ "$PROFILE" = "$BASE_PROFILE" ]; then
-  CONFIG="$BASE_CONFIG"
-else
-  CONFIG="$RUN_DIR/mcp-config-$AGENT_ID.json"
+# Written for the base profile too (run/mcp-config-base.json, its port kept):
+# the headless flag comes from this launcher, never from the base config.
+CONFIG="$RUN_DIR/mcp-config-$AGENT_ID.json"
+PORT=0
+if [ "$PROFILE" != "$BASE_PROFILE" ]; then
   # deterministic port per id in 30000-30999 (base keeps 2929, wa-bot 2828)
   PORT=$(( 30000 + $(printf '%s' "$AGENT_ID" | cksum | cut -d' ' -f1) % 1000 ))
-  python3 - "$BASE_CONFIG" "$CONFIG" "$PROFILE" "$PORT" <<'PY'
+fi
+python3 - "$BASE_CONFIG" "$CONFIG" "$PROFILE" "$PORT" "$HEADLESS" <<'PY'
 import json, sys
-src, dst, profile, port = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+src, dst, profile, port, headless = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5]
 cfg = json.load(open(src))
 b = cfg.setdefault("browser", {})
 b["userDataDir"] = profile
 lo = b.setdefault("launchOptions", {})
+lo["headless"] = headless == "1"
 prefs = lo.setdefault("firefoxUserPrefs", {})
-if "marionette.port" in prefs:
+if port and "marionette.port" in prefs:
     prefs["marionette.port"] = port
 json.dump(cfg, open(dst, "w"), indent=2)
 PY
-  printf '%s\n' "$PORT" > "$RUN_DIR/$AGENT_ID.marionette-port"
-fi
+if [ "$PORT" != 0 ]; then printf '%s\n' "$PORT" > "$RUN_DIR/$AGENT_ID.marionette-port"; fi
 
 # ── 5. desktop session env, then run the server ─────────────────────────────
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
-export MOZ_ENABLE_WAYLAND=1
 unset DISPLAY
+if [ "$HEADLESS" = 0 ]; then
+  export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
+  export MOZ_ENABLE_WAYLAND=1
+else
+  # headless: no display at all, so nothing can reach the owner's screen
+  unset WAYLAND_DISPLAY
+fi
 # the caller's cwd may be unreadable for this user (npx spawns `sh` there)
 cd "$MCP_BOT_HOME"
 

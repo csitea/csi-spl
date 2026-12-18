@@ -62,7 +62,10 @@
 #   WORKDIR_SWEEP_ORPHANS      0 (default) | 1: also sweep the untabled worktrees
 #   WORKDIR_SWEEP_ROOT_RM      0 (default) | 1: root removes a candidate tree its
 #                              owner's rm left (needs WORKDIR_SWEEP_SUDO=1)
-#   WORKDIR_SWEEP_WT_ROOT      default "<main checkout>-wt" (the spawner's rule)
+#   WORKDIR_SWEEP_WT_ROOT      the lane roots, colon separated; default the
+#                              spawner's rule (spl_wt_roots, SPL-8353): this
+#                              box's cnf env.box.lane_wt_root_by_box root,
+#                              then "<main checkout>-wt"
 #   WORKDIR_SWEEP_WINDOWS      a file of window names (tests); default the box
 #                              user's tmux (WORKDIR_SWEEP_TMUX_SOCKET)
 #   SPOOL_NOW                  the clock (tests)
@@ -166,27 +169,37 @@ last_active() {
 }
 n_orph=0
 if [[ "$orphans" == 1 ]]; then
-  wt_root="${WORKDIR_SWEEP_WT_ROOT:-}"
-  if [[ -z "$wt_root" ]]; then
-    wt_root="$(git -c safe.directory='*' -C "$self_dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
-    wt_root="${wt_root:+${wt_root%/.git}-wt}"
+  wt_roots="${WORKDIR_SWEEP_WT_ROOT:-}"
+  if [[ -z "$wt_roots" ]]; then
+    main="$(git -c safe.directory='*' -C "$self_dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+    main="${main%/.git}"
+    if [[ -n "$main" ]]; then
+      # shellcheck source=../../../../csi-spl-orc/lib/bash/funcs/spl-run-paths.func.sh
+      source "$self_dir/../../../../csi-spl-orc/lib/bash/funcs/spl-run-paths.func.sh" 2>/dev/null &&
+        wt_roots="$(spl_wt_roots "$main" | paste -sd:)"
+      wt_roots="${wt_roots:-${main}-wt}"
+    fi
   fi
-  if [[ -z "$wt_root" || ! -d "$wt_root" ]]; then say "WARN orphans: no worktree root '${wt_root}': untabled worktrees not swept"
-  elif ! windows_list >"$wins" 2>/dev/null; then say "WARN orphans: cannot read this box's tmux windows: untabled worktrees not swept"
+  if ! windows_list >"$wins" 2>/dev/null; then say "WARN orphans: cannot read this box's tmux windows: untabled worktrees not swept"
   else
-    n_skip=0
-    for d in "${wt_root%/}"/*; do
-      [[ -e "$d" || -L "$d" ]] || continue
-      id="${d##*/}"
-      [[ "$id" =~ $id_rx ]] || { n_skip=$((n_skip + 1)); continue; }
-      awk -F'\t' -v p="$d" '$1 == p { f = 1 } END { exit !f }' "$table" && continue
-      o="$(stat -c %U -- "$d" 2>/dev/null)" br="" t=""
-      [[ -L "$d" || -z "$o" || "$o" == root ]] || { br="$(g "$o" "$d" symbolic-ref -q --short HEAD 2>/dev/null)"; t="$(last_active "$d" "$o")"; }
-      t="$(date -u -d "@${t:-$(stat -c %Y -- "$d" 2>/dev/null || echo 0)}" +%Y-%m-%dT%H:%M:%SZ)"
-      printf '%s\x1f%s\x1fworktree\x1f%s\x1f-\x1f%s\x1f%s\x1fo\n' "$t" "$d" "$id" "$br" "$t" >>"$orph"
-      n_orph=$((n_orph + 1))
+    IFS=: read -r -a wt_root_list <<<"$wt_roots"
+    [[ ${#wt_root_list[@]} -gt 0 ]] || wt_root_list=("")
+    for wt_root in "${wt_root_list[@]}"; do
+      if [[ -z "$wt_root" || ! -d "$wt_root" ]]; then say "WARN orphans: no worktree root '${wt_root}': untabled worktrees not swept there"; continue; fi
+      n_skip=0 n_here=0
+      for d in "${wt_root%/}"/*; do
+        [[ -e "$d" || -L "$d" ]] || continue
+        id="${d##*/}"
+        [[ "$id" =~ $id_rx ]] || { n_skip=$((n_skip + 1)); continue; }
+        awk -F'\t' -v p="$d" '$1 == p { f = 1 } END { exit !f }' "$table" && continue
+        o="$(stat -c %U -- "$d" 2>/dev/null)" br="" t=""
+        [[ -L "$d" || -z "$o" || "$o" == root ]] || { br="$(g "$o" "$d" symbolic-ref -q --short HEAD 2>/dev/null)"; t="$(last_active "$d" "$o")"; }
+        t="$(date -u -d "@${t:-$(stat -c %Y -- "$d" 2>/dev/null || echo 0)}" +%Y-%m-%dT%H:%M:%SZ)"
+        printf '%s\x1f%s\x1fworktree\x1f%s\x1f-\x1f%s\x1f%s\x1fo\n' "$t" "$d" "$id" "$br" "$t" >>"$orph"
+        n_orph=$((n_orph + 1)) n_here=$((n_here + 1))
+      done
+      say "INFO orphans: root=$wt_root untabled=$n_here not-an-agent-id=$n_skip"
     done
-    say "INFO orphans: root=$wt_root untabled=$n_orph not-an-agent-id=$n_skip"
   fi
 fi
 

@@ -352,6 +352,14 @@
 #        symlink or an unreadable sha -> the R7 seat (R7 c-272 W1, N1);
 #        full -> the note byte-identical to today's; the cnf key docs_only short / full / missing via
 #        REVIEW_DEPTH_CNF
+#    56. two seats, one change (SPL-8408): the reviewer's brief has a
+#        `Review-Half:` line. RED CONTROL PASS + the other seat's FAIL on
+#        the sha (its brief on another box, so no sibling) -> rc 10, no GO,
+#        a WAIT naming the FAIL (master: GO); PASS + none from a live
+#        second seat -> rc 10; the other seat's newest line PASS (an older
+#        FAIL) -> GO; the FAIL seat's later PASS on the sha -> GO; controls:
+#        a one-seat brief (no Review-Half:) with another seat's FAIL -> GO,
+#        today's rule; a FAIL on another sha holds nothing
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -2760,6 +2768,48 @@ done
 (( ok55 )) && pass "55. the cnf key docs_only: short -> the short seat; full, a missing key, an upper-case or unknown value, no or a malformed cnf file, no yq -> the R7 seat"
 [[ "$(yq -r '.env.box.review_depth.docs_only' "$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml")" =~ ^(short|full)$ ]] &&
   pass "55. the cnf names the review depth (short or full)" || fail "55. all.env.yaml has no env.box.review_depth.docs_only"
+
+# --- 56. two seats, one change: a FAIL from either holds the GO (SPL-8408) ------------------------------------
+# half <reviewer> <CODE|TESTS> <other slug>: the reviewer's placed brief is one seat of a two-seat review
+half() { printf 'Review-Half: %s\nReview-Pair: %s\n' "$2" "$3" >>"$S/$1/lifetime/brief.md"; }
+# other <file-ts> <verdict> <msg id> [sha]: a-333@boxb's line in the holder's archive (its brief is on boxb)
+other() { msg "$1" a-333@boxb "$(line a-333 agy "$2" | sed "s/^review: a-333@boxa/review: a-333@boxb/; s/ $SHA / ${4:-$SHA} /")" "$3" result archive >/dev/null; }
+reset; half g-111 TESTS c002-x-code-r7; other 20261028T115000Z FAIL 56000000-0000-4000-8000-0000000000f1
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 56000000-0000-4000-8000-000000000001)
+run REVIEW_GO_MSG="$f"; rc=$?
+if (( rc == 10 )) && [[ $(gos) == 0 && $(holds) == 1 ]] && ! grep -q '^PASS ' "$LOG" &&
+  grep -qE "^WAIT [^ ]+ 56000000-0000-4000-8000-000000000001 $TASK c-222 g-111 $SHA " "$LOG" &&
+  grep -q 'FAIL from a-333@boxb on this sha: a FAIL from either seat' "$T/s/sent.log"; then
+  pass "56. RED CONTROL: a two-seat PASS while the other seat's FAIL stands -> rc 10, no GO, WAIT naming the FAIL"
+else fail "56. PASS+FAIL rc=$rc gos=$(gos) holds=$(holds) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"; fi
+reset16; live a-333 c002-x-agy-strings; printf 'Review-Half: TESTS\nReview-Pair: c002-x-agy-strings\n' >>"$S/dispatch/briefs/c002-x-grok-reviewer.md"
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 56000000-0000-4000-8000-000000000002)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 10 && $(gos) == 0 && $(waits) == 1 )) && pass "56. PASS + none from the live second seat -> rc 10, no GO" ||
+  fail "56. PASS+none rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+reset; half g-111 TESTS c002-x-code-r7
+other 20261028T115000Z FAIL 56000000-0000-4000-8000-0000000000f2; other 20261028T115500Z PASS 56000000-0000-4000-8000-0000000000f3
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 56000000-0000-4000-8000-000000000003)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 && $(gos) == 1 && $(waits) == 0 )) && pass "56. PASS + PASS (the other seat's newest line, after its FAIL) -> GO" ||
+  fail "56. PASS+PASS rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+reset; half g-111 TESTS c002-x-code-r7; other 20261028T115000Z FAIL 56000000-0000-4000-8000-0000000000f4
+f=$(msg 20261028T115800Z g-111@boxa "$(line g-111 grok PASS)" 56000000-0000-4000-8000-000000000004)
+run REVIEW_GO_MSG="$f"
+mv "$f" "$S/c-002/archive/"
+rbrief a-333 "c-222@boxa (claude), SPL-1" "${SHA:0:12}"; half a-333 CODE c002-x-grok-r7; rlog a-333 "bash csi-spl-orc/src/bash/tests/foo.tst.sh"
+f=$(msg 20261028T115900Z a-333@boxa "$(line a-333 agy PASS)" 56000000-0000-4000-8000-000000000005)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 && $(gos) == 1 && $(waits) == 1 )) && grep -qE "^PASS [^ ]+ 56000000-0000-4000-8000-000000000005 $TASK c-222 a-333 $SHA$" "$LOG" &&
+  pass "56. the FAIL seat's later PASS on the sha, the other seat's WAIT logged -> the one GO" ||
+  fail "56. later PASS rc=$rc gos=$(gos) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"
+for c in "a one-seat brief (no Review-Half:), today's rule|reset; other 20261028T115000Z FAIL 56000000-0000-4000-8000-0000000000f6" \
+         "a FAIL on another sha|reset; half g-111 TESTS c002-x-code-r7; other 20261028T115000Z FAIL 56000000-0000-4000-8000-0000000000f7 0123456789abcdef0123456789abcdef01234567"; do
+  eval "${c#*|}"
+  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 56000000-0000-4000-8000-000000000006)
+  run REVIEW_GO_MSG="$f"; rc=$?
+  (( rc == 0 && $(gos) == 1 )) && pass "56. control: ${c%%|*} with another seat's FAIL -> GO" || fail "56. ${c%%|*} rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+done
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

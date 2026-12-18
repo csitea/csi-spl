@@ -115,7 +115,14 @@
 # @description       the hub (placement <vendor>:[hand-<box>-]<slug>, every
 # @description       state) were all declined or dead was never placed and
 # @description       waits for nothing (SPL-8024); the hub unread, or no
-# @description       such ask (a hand placement), it still waits
+# @description       such ask (a hand placement), it still waits; and in a
+# @description       two-seat review (the reviewer's brief has a
+# @description       `Review-Half: CODE|TESTS` line, do_spl_review_split,
+# @description       SPL-8408) no other reviewer's newest R7 line for the
+# @description       sha in the holder's spool is a FAIL: a FAIL from either
+# @description       seat sends it back, so this PASS is logged as a WAIT
+# @description       naming that FAIL (its seat's later PASS on the sha
+# @description       still sends the GO); a one-seat review: as before
 # @description A check held only because it is on another box B is done there
 # @description (spec 206 F2, rows R05 / R06, SPL-7833): [3] when the reviewer's
 # @description box (the message's from) is B, [7] when the row's author box is
@@ -670,6 +677,38 @@ _spl_review_go_siblings() {
     miss+=("$slug")
   done < <(grep -lF -- "${4:0:7}" "$SPOOL_ROOT"/dispatch/briefs/*.md 2>/dev/null)
   echo "${miss[*]}"
+}
+
+# _spl_review_go_pair_fail <holder> <reviewer> <its brief> <sha>: in a
+# two-seat review (SPL-8408: the brief has a `Review-Half: CODE|TESTS` line)
+# the OTHER reviewers whose newest R7 line for <sha> in the holder's spool
+# (inbox/, archive/; sent by the reviewer it names, as _spl_review_go_scan
+# reads it) is a FAIL, as <id>@<box>, space-separated. Nothing for a one-seat
+# review, an unreadable brief (a seat of another box) or no such FAIL.
+_spl_review_go_pair_fail() {
+  [[ -n "$3" && -r "$3" ]] && grep -qE '^Review-Half: *(CODE|TESTS)\b' "$3" || return 0
+  grep -rlF --include='*.json' -- "$4" "$SPOOL_ROOT/$1/inbox" "$SPOOL_ROOT/$1/archive" 2>/dev/null |
+    python3 -c '
+import json, re, sys
+me, sha = sys.argv[1], sys.argv[2]
+RX = re.compile(r"^review: ([acgmq]-[0-9]{3,})@(\S+) [a-z]+ (PASS|FAIL) " + sha + " ")
+new = {}
+for f in sys.stdin.read().split("\n"):
+    try:
+        with open(f) as fh:
+            m = json.load(fh)
+    except (OSError, ValueError):
+        continue
+    if not isinstance(m, dict):
+        continue
+    for l in str(m.get("body", "")).split("\n"):
+        r = RX.match(l.strip())
+        if r and r.group(1) != me and str(m.get("from", "")).split("@")[0] == r.group(1):
+            k, ts = r.group(1) + "@" + r.group(2), str(m.get("ts", ""))
+            if k not in new or ts >= new[k][0]:
+                new[k] = (ts, r.group(3))
+print(" ".join(sorted(k for k, v in new.items() if v[1] == "FAIL")))
+' "$2" "$4"
 }
 
 # _spl_review_go_bare <slug>: the slug without a hand-<box>- placement prefix.
@@ -1326,7 +1365,7 @@ EOF_PY
 # `msg`: do_log writes the global msg, which a local msg here would take (b27-01).
 _spl_review_go_one() {
   local holder="$1" mid="$2" task="$3" line="$4" log="$5" dry="$6" from="${7:-}" mts="${8:--}" rx why rc here mbox
-  local rid rbox rven verdict sha author="" abox="" branch="" rtask="" brief="" abrief where=""
+  local rid rbox rven verdict sha author="" abox="" branch="" rtask="" brief="" abrief where="" fails
   [[ "$line" == "docs-only: "* ]] && { _spl_review_go_docs "$@"; return; }
   [[ "$line" == "revert: "* ]] && { _spl_review_go_revert "$@"; return; }
   set -- "${@:1:6}"
@@ -1374,6 +1413,8 @@ _spl_review_go_one() {
     do_log "INFO msg $mid: the reviewed ${sha:0:12} $where" >&2
   fi
   why="$(_spl_review_go_siblings "$rid" "$brief" "$author" "$sha" "$log" "$holder")"
+  fails="$(_spl_review_go_pair_fail "$holder" "$rid" "$brief" "$sha")"
+  [[ -z "$fails" ]] || why="${why:+$why; }FAIL from $fails on this sha: a FAIL from either seat of a two-seat review sends it back (SPL-8408)"
   [[ -z "$why" ]] || { _spl_review_go_wait "$@" "$author" "$rid" "$sha" "$(_spl_review_go_slug "$rid" "$brief")" "$why"; return 10; }
   _spl_review_go_postland "$author" "$sha" "$log" && { _spl_review_go_postland_pass "$mid" "$task" "$author" "$rid" "$sha" "$log" "$dry"; return 0; }
   _spl_review_go_send "$holder" "$mid" "$task" "$author" "$abox" "$rid" "$sha" "$log" "$dry" "${rtask:-$task}" "$where"

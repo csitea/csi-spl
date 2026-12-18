@@ -39,6 +39,12 @@
 #        and the answer in it is read once the dir is readable again; a
 #        readable seat moves answers.since on (control). Root reads every
 #        dir, so these cases run only as another user.
+#   SPL-8448 (out-of-scope notes 1 and 2 of the SPL-8435 review):
+#    14. one unreadable answer file in a readable inbox: one WARN naming it,
+#        answers.since kept, read once readable (one issue, also on the run
+#        after); a desk spool root it cannot search: one WARN naming the
+#        root, answers.since kept, the answer under it read once searchable.
+#        As root, skipped like 13.
 #   LANE_END_FUNC points the test at another copy of the action (red controls).
 #------------------------------------------------------------------------------
 # shellcheck disable=SC2319 # `[[ ... ]]; ok "label" $?`: the condition's rc is what is meant
@@ -366,6 +372,21 @@ if [[ "$(id -u)" != 0 ]]; then
   moved; s0="$(since10)"; run
   ! grep -q 'WARN cannot read the seat dir' "$T/out" && (( $(cat "$REC/answers.since") > s0 ))
   ok "13. control, every seat readable: no WARN, answers.since moves on" $?
+fi
+
+# --- 14. one unreadable file; an unsearchable spool root (SPL-8448) -----------
+if [[ "$(id -u)" != 0 ]]; then
+  ROOT="${INBOX%/c-002/inbox}"
+  moved; answer "$P1" "$TOPIC" HUM-10 "O — Overrule" 14140001; F="$(echo "$INBOX"/*14140001.json)"
+  touch -d '-5 minutes' "$F"; s0="$(since10)"; chmod 000 "$F"; run; chmod 600 "$F"
+  [[ "$(grep -c "WARN cannot read the answer file $F:" "$T/out")" == 1 && "$(cat "$REC/answers.since")" == "$s0" && ! -s "$T/issues.log" ]]
+  ok "14. RED one unreadable file in a readable inbox: one WARN naming it, answers.since kept, nothing filed" $?
+  run; run; one_issue c-003; ok "14. RED ...and once readable, the next run reads it: one issue, and the run after files none again" $?
+  moved; answer "$P1" "$TOPIC" HUM-10 "O — Overrule" 14140002; mv "$INBOX"/*14140002.json "$C3/inbox/"
+  touch -d '-5 minutes' "$C3/inbox"/*14140002.json; s0="$(since10)"; chmod 600 "$ROOT"; run; chmod 700 "$ROOT"
+  [[ "$(grep -c "WARN cannot search the desk spool root $ROOT:" "$T/out")" == 1 && "$(cat "$REC/answers.since")" == "$s0" && ! -s "$T/issues.log" ]]
+  ok "14. RED an unsearchable desk spool root: one WARN naming it, answers.since kept, nothing filed" $?
+  run; run; one_issue c-003; ok "14. RED ...and once searchable, the next run reads the answer under it: one issue, and the run after files none again" $?
 fi
 
 (( fails == 0 )) && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

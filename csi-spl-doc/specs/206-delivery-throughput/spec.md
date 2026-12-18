@@ -573,7 +573,9 @@ line on an issue; nothing calls it per instruction.
    desk spool of every dispatcher seat of the lease machine (SPL-8364); a
    seat dir that cannot be read is named in a WARN and the read window
    (`answers.since`) stays where it was, so the next run reads it again
-   (SPL-8435).
+   (SPL-8435). The same holds for one answer file in that window it cannot
+   open, and for a desk dir or desk spool root it cannot search, each named
+   in its own WARN (SPL-8448).
 
 **Keeps.** S3: the issue line is the first line of the body only, passed
 through the hygiene scan (`do_check_dist_hygiene`'s patterns) and a secret

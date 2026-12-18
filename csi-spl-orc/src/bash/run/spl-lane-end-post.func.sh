@@ -40,7 +40,8 @@
 # @description desk: it lands with the seat that posted, and the lease may have
 # @description moved since (SPL-8364). A seat dir it cannot read gets one WARN
 # @description naming it, and the read window is not moved on, so the next run
-# @description reads the same answers again (SPL-8435).
+# @description reads the same answers again (SPL-8435). So do one answer file
+# @description it cannot read and a desk dir or spool root it cannot search (SPL-8448).
 # @description The first live run posts nothing: it writes the start time, so
 # @description lanes that ended before this action existed stay quiet.
 # @description LANE_END_POST=0 turns it off. Dry run unless DRY_RUN=0.
@@ -420,15 +421,18 @@ _spl_lane_end_note() {
 # desk inbox and archive of every dispatcher seat here (spl_dispatch_seat_spools). A file is read once: only those written
 # since the last look (2 min overlap); a seat dir it cannot read is named in a
 # WARN and keeps that look where it was, so the next run reads the window again
-# (SPL-8435). K is recorded; O is recorded as
+# (SPL-8435); so do one answer file it cannot read and a desk dir or spool root
+# it cannot search (SPL-8448). K is recorded; O is recorded as
 # `overrule`, then every open overrule is filed, so a failed filing is tried
 # again from its record, not from the inbox.
 _spl_lane_end_answers() {
-  local d poll topic msg from pick rec start u unread
+  local d poll topic msg from pick rec start u unread held=""
   local -a seats
   compgen -G "$LEP_DIR/by-poll/*" >/dev/null || return 0
   d="$(spl_desk_dir "$TENANT_ID" "$DESK_BOX")" || [[ $? -eq 1 ]] || return 0
   start="$(date +%s)"
+  if [[ -e "$d" && ! -x "$d" ]]; then u="dir $d"; elif [[ -e "$d/spool" && ! -x "$d/spool" ]]; then u="spool root $d/spool"; else u=""; fi
+  [[ -z "$u" ]] || { do_log "WARN cannot search the desk $u: answers.since kept, the next run reads the window again"; held=1; }
   mapfile -t seats < <(spl_dispatch_seat_spools "$d/spool" "$LEP_HOLDER")
   unread="$(_spl_lane_end_unreadable "${seats[@]}")"
   while IFS= read -r u; do
@@ -436,6 +440,7 @@ _spl_lane_end_answers() {
   done <<<"$unread"
   while IFS=$'\t' read -r poll topic msg from pick; do
     [[ -n "$poll" ]] || continue
+    [[ "$poll" == '!' ]] && { do_log "WARN cannot read the answer file $topic: answers.since kept, the next run reads the window again"; held=1; continue; }
     rec="$LEP_DIR/$(cat "$LEP_DIR/by-poll/$poll")"
     [[ "$(cut -f2 "$rec/post")" == "$topic" && ! -e "$rec/overrule" ]] || continue
     [[ "$LEP_DRY" == 1 ]] && { echo "PLAN ${rec##*/}: $from answered $pick (msg $msg)"; continue; }
@@ -443,7 +448,7 @@ _spl_lane_end_answers() {
     elif [[ ! -e "$rec/keep" ]]; then printf '%s\t%s\n' "$msg" "$from" >"$rec/keep"; _spl_lane_end_log "${rec##*/}" keep "from=$from msg=$msg"; fi
   done < <(_spl_lane_end_scan "$LEP_DIR/by-poll" "$(cat "$LEP_DIR/answers.since" 2>/dev/null || echo 0)" "${seats[@]}")
   [[ "$LEP_DRY" == 1 ]] && return 0
-  [[ -n "$unread" ]] || echo "$(( start - 120 ))" >"$LEP_DIR/answers.since"
+  [[ -n "$unread$held" ]] || echo "$(( start - 120 ))" >"$LEP_DIR/answers.since"
   for rec in "$LEP_DIR"/*/overrule; do
     rec="${rec%/overrule}"
     [[ -e "$rec/overrule" && ! -e "$rec/followup" && ! -e "$rec/followup-failed" ]] || continue
@@ -469,13 +474,15 @@ _spl_lane_end_unreadable() {
 # _spl_lane_end_scan BY_POLL_DIR SINCE SPOOL_DIR...: one TSV row per person's
 # answer K or O to a known end poll, oldest first: poll, topic, msg id, from,
 # key; a message that several dirs hold is one row (the body: csi-spl-wui/src/utils/poll.mjs answerBody).
+# A file in the window it cannot open is one row `!<TAB>path`, last (SPL-8448);
+# one gone since the listing (moved to archive/) is not.
 _spl_lane_end_scan() {
   python3 - "$@" <<'EOF_PY'
 import json, os, re, sys
 polls, since, spools = set(os.listdir(sys.argv[1])), float(sys.argv[2]), sys.argv[3:]
 U = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 BODY = re.compile(r"Poll:\s*(" + U + r")\s*\nAnswer:\s+([KO])(?:\s+—[^\n]*)?\s*")
-rows = set()
+rows, bad = set(), set()
 for d in [os.path.join(s, sub) for s in spools for sub in ("inbox", "archive")]:
     try:
         entries = list(os.scandir(d))
@@ -487,7 +494,12 @@ for d in [os.path.join(s, sub) for s in spools for sub in ("inbox", "archive")]:
                 continue
             with open(e.path, encoding="utf-8") as f:
                 m = json.load(f)
-        except (OSError, ValueError):
+        except FileNotFoundError:
+            continue
+        except OSError:
+            bad.add(e.path)
+            continue
+        except ValueError:
             continue
         if not isinstance(m, dict):
             continue
@@ -497,6 +509,8 @@ for d in [os.path.join(s, sub) for s in spools for sub in ("inbox", "archive")]:
             rows.add((str(m.get("ts", "")), b.group(1), task, mid, frm, b.group(2)))
 for r in sorted(rows):
     print("\t".join(r[1:]))
+for p in sorted(bad):
+    print("!\t" + p)
 EOF_PY
 }
 

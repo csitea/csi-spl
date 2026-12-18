@@ -1,6 +1,6 @@
 # Spec 209: The Views section (Favorites = saved searches, Tags = global tags)
 
-Status: **Draft v0.4** (2026-12-18; v0.2 folds R7 `c-400` FAIL, v0.3 folds R7 round 2 `c-405` FAIL, v0.4 folds the owner's answers to Q1 and Q7, section 11). Editor seat `c-852` (claude, doc only;
+Status: **Draft v0.5** (2026-12-18; v0.2 folds R7 `c-400` FAIL, v0.3 folds R7 round 2 `c-405` FAIL, v0.4 folds the owner's answers to Q1..Q6, v0.5 his answer to Q7, section 11). Editor seat `c-852` (claude, doc only;
 the owner's go for claude, HUM-10 poll `58e78fe3`, answer `b4396cc1`: agy,
 the main vendor for specs, is out until 2026-12-20T03:01Z).
 Epic: **SPL-23** (the issue row of SPL-8447: `epic` and `parent` are SPL-23). Issue: **SPL-8447**. Class: `feature`. Kind: `specs_and_docs`.
@@ -58,9 +58,9 @@ dispatch holder `c-003@sat`:
 11. msg `865b83e7` (Q7, chat): "A + it should be cycle-able the same as the search panel now"
 12. msg `3066ebe2` (the form answers to Q2..Q7): "Answer 2: A — Keep it, same tag store Answer 3: A — Private to each person (v1) Answer 4: A — Every kind it is on Answer 5: B — Agents may read and save views too Answer 6: A — 100 Answer 7: B — Opens the search panel directly"
 
-Lines 11 and 12 disagree on Q7. **Q7 is pending the owner** (the dispatch
-holder's one-question form `379855fe`); section 9.2 says what changes on
-each answer.
+13. msg `8d82f20b` (poll `379855fe`, Q7 again, relayed by `c-002@sat`, msg `1b08422a`): "Answer: A — Column 2 with an Open in search button, and cycle-able like the search panel"
+
+Line 13 supersedes line 12's Q7 = B: **Q7 = A plus cycling**.
 
 ### 0.1 What this spec decides (the owner's words mapped)
 
@@ -72,7 +72,7 @@ each answer.
 | D4 | Column 1 has two tabs: **Favorites** (saved searches, each one called a *view*) and **Tags** (the global tags of spec 196) | 4, 5 |
 | D5 | A view and a tag list every object kind they match, each with its icon; opening a non-topic object jumps to its own section with that object selected | 6 |
 | D6 | Any search (the `/s` panel, a tag filter, the calendar search) can be saved as a view | 7 |
-| D7 | Clicking a view runs its saved query live, under the clicker's own rights. **Pending the owner (Q7, form `379855fe`)**. Written for A + cycling (line 11): the hits are listed in column 2, "Open in search" opens the same query in the search panel, and column 2 cycles like the search panel (section 6.1). On B (line 12) the click opens the search panel directly (9.2) | 8, 9, 11, 12 |
+| D7 | Clicking a view runs its saved query live, under the clicker's own rights. **Q7 = A plus cycling (answered, line 13)**: the hits are listed in column 2, "Open in search" opens the same query in the search panel, and column 2 cycles like the search panel (section 6.1) | 8, 9, 11, 13 |
 | D8 | One tag store: the Tags tab reads spec 196's table; nothing new is stored for tags | 4 |
 
 ---
@@ -249,10 +249,8 @@ Every search surface that holds a search line gets **Save as view**:
 
 ### 4.4 Clicking a view (D7, owner lines 8-9)
 
-This section is written for **Q7** = A plus cycling (line 11). Q7 is
-pending the owner (form `379855fe`); on B (line 12) the click opens the
-search panel with the view's query, column 2 is not used for a view, and
-only the Tags tab fills column 2 (section 9.2).
+This section is the owner's answer to **Q7**: A, plus column 2 cycles like
+the search panel (lines 11 and 13; section 6.1).
 
 - A click on a view row opens `/views/v/<view_id>`: column 2 runs the view's
   query (`GET /v1/view/search?q=<q>&sort=<sort>`, with `type:` from `types`)
@@ -341,7 +339,12 @@ CREATE POLICY owner_scope ON saved_views AS RESTRICTIVE
   person's session gives the human id (`HUM-n`); an agent token
   (`s.bearerAny(r)` with a box other than `WUIBox`, :153) gives
   `box:<box>`, so every agent of one box shares that box's list. Never a
-  field of the request. A person never reads a box's views and a box
+  field of the request. **Assumption, not the owner's words**: line 12
+  says agents may read and save views, not whose views they are. That they
+  belong to the agent's box (not to a person, and not to each agent id) is
+  this seat's reading; the dispatch holder `c-002@sat` is asking the owner
+  (msg `1b08422a`). Another answer changes `owner_id`'s resolution, the
+  A2 and C1 tests and section 8, not the table. A person never reads a box's views and a box
   never reads a person's.
 - RLS, the shape of `rdb/0255_netvisor_finance.sql` (its header, lines
   22-32, and its policies, lines 135-146): `tenant_scope` (PERMISSIVE) AND a
@@ -515,7 +518,7 @@ How each kind opens (owner line 6: "jump to the channels, to the qto docs etc.")
 
 ---
 
-### 6.1 Cycling through the hits, as the search panel does (owner line 11; Q7 pending)
+### 6.1 Cycling through the hits, as the search panel does (owner lines 11 and 13, Q7 = A)
 
 The search panel today (`origin/master` `173671e764`):
 
@@ -615,7 +618,7 @@ Column 2 of a view and of a tag does the same, by reusing it, not by a copy:
 
 **Q5 = B** (line 12): agents may read and save views too. An agent token
 calls the same `/v1/views` endpoints and owns the views of its box
-(`box:<box>`, 4.6); it never sees a person's views, and a person never
+(`box:<box>`, 4.6, an assumption pending the owner); it never sees a person's views, and a person never
 sees a box's. No `views_changed` frame for a box (it holds no browser
 socket). Row C1 adds:
 
@@ -677,12 +680,14 @@ answer changes:
 | Q4 (a tag lists every kind) | **answered A** (line 12); no change |
 | Q5 (no agents) | **answered B** (line 12), folded: `owner_id` (a person or `box:<box>`), `app.view_owner`, agent tokens on `/v1/views` (4.6, section 8), row C1, the R2 / A2 / C1 tests |
 | Q6 (cap 100) | **answered A** (line 12); no change |
-| Q7 (column 2 for a view) | **pending the owner** (form `379855fe`; line 11 says A + cycling, line 12 says B). On A + cycling: as written (4.4, 6.1, W3, E1). On B: W3's view part becomes "open the search panel with the view's query" (the panel already cycles, so 6.1's composable and its W3 test are dropped); 4.4's column-2 header, Refresh and `?hit=` back state apply to tags only; E1's "a hit made after the save appears" step runs in the search panel |
+| Q7 (column 2 for a view) | **answered A plus cycling** (line 13, superseding line 12's B); as written: 4.4, 6.1, W3, E1 |
 
 **The one rule**: a row starts on the spec's PASS when no open question
 changes it; a row that a question changes waits for that answer. Q1..Q6
 are answered, so R1, R2, A1, A2, A3, C1, W1, W2 and W4 wait only on their
-dependencies. **W3 and E1 wait for Q7.**
+dependencies, and so do W3 and E1 (Q7 answered). Every question is
+answered; the one open point is the **Q5 assumption** of 4.6 (an agent's
+views belong to its box), which the dispatch holder is asking the owner.
 
 **Issues**: SPL-8447 is this spec alone, and closes when it lands. Each build
 row gets its own issue (epic SPL-23, spec 209) when the dispatch holder
@@ -713,9 +718,8 @@ places it.
 7. **Q7** Clicking a view lists its hits in column 2 with an Open in search
    button (**A, recommended**: the 3-column section asked for), or clicking
    a view opens the search panel directly (B)?
-   **Pending the owner**: line 11 (chat) says A plus cycling like the
-   search panel, line 12 (the form) says B. The dispatch holder asked one
-   form, `379855fe`; 9.2 says what changes on each.
+   **Answered A plus cycling** (line 13, poll `379855fe`, superseding the
+   form's B of line 12).
 
 ---
 
@@ -780,4 +784,10 @@ places it.
   - Fixes v0.3's last-edit stamp, which read 16:40:00Z for a commit made at
     about 16:18Z.
 
-<!-- version: 0.4.0 · updated: 2026-12-18 · last-edit: 2026-12-18T16:45:00Z -->
+- v0.5 (2026-12-18, `c-852`): Q7 = A plus cycling (owner msg `8d82f20b`,
+  poll `379855fe`, relayed by `c-002@sat` msg `1b08422a`), superseding the
+  form's B. D7, 4.4, 6.1, 9.2 and section 10 say answered; W3 and E1 no
+  longer wait. The Q5 box-owner reading is marked an assumption pending the
+  owner (4.6, section 8).
+
+<!-- version: 0.5.0 · updated: 2026-12-18 · last-edit: 2026-12-18T16:47:00Z -->

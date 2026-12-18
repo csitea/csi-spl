@@ -74,8 +74,9 @@
 # @description FATAL, exit 2. The newest login wins (SPL-8158, spec 058
 # @description section 2.6): a tick inside every_min still fetches when the
 # @description hub holds a newer sign-in of another account; such a copy
-# @description replaces the main login here (CRED_ACCOUNT_SWITCH=1 to the
-# @description sync, every other guard kept) only when the login here is a
+# @description replaces the main login here (the standing go and the trusted
+# @description list go to the sync only then: both accounts trusted, never an
+# @description older token, every other guard kept) only when the login here is a
 # @description known older one (<state>/login.state: a renewal, a fetched
 # @description copy or a published sign-in of a lower generation, or a
 # @description refused one), never a sign-in made here that the hub has not

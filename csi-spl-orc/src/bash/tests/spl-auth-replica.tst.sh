@@ -27,7 +27,10 @@
 #      proof -> both files put back, exit 1; only one side trusted -> REFUSED;
 #      an unlabelled target -> REFUSED; the proof runs without the caller's
 #      agent-session env (SPOOL_AGENT_ID, CLAUDECODE, ANTHROPIC_API_KEY)
-#      CONTROL (red): 4b fails on origin/master before SPL-8387
+#      CONTROL (red): 4b fails on origin/master before SPL-8387. With
+#      SPL-8158 a trusted pair switches only on the hub's newer sign-in
+#      (login.state known at a lower generation); 4h: no login.state yet,
+#      no switch (first tick ruled (a), c-001@sat ce3398c6)
 #   5. publish: a box the hub does not trust -> exit 0, nothing
 #      sent; else the login's files reach `publish` (the account file holds
 #      oauthAccount and hasCompletedOnboarding only), the next tick is up to
@@ -107,7 +110,8 @@ case "${HUB_MODE:-ok}:$op" in
     rm -rf "$T/pub"; cp -a "$dir" "$T/pub"; echo '{"kind":"claude","state":"published","sealed_to":["far-box"],"files":2,"published_at":"2026-12-13T00:00:00Z"}' ;;
   ok:fetch) mkdir -p "$dir/.claude"; cp "$FETCH_HOME/.claude/.credentials.json" "$dir/.claude/"
     jq -c '{oauthAccount, hasCompletedOnboarding}' "$FETCH_HOME/.claude.json" >"$dir/.claude.json"
-    echo '{"kind":"claude","account_label":"acct-x","expires_at":"2030-01-01T00:00:00Z","published_at":"2026-12-13T00:00:00Z","files":[".claude.json",".claude/.credentials.json"]}' ;;
+    printf '{"kind":"claude","account_label":"%s","expires_at":"2030-01-01T00:00:00Z","published_at":"2026-12-13T00:00:00Z"%s,"files":[".claude.json",".claude/.credentials.json"]}\n' \
+      "${FETCH_LABEL:-acct-x}" "${FETCH_GEN:+,\"signin_gen\":$FETCH_GEN}" ;;
   ok:recipients) [[ -n "${HUB_RCPT:-}" ]] && echo "$HUB_RCPT" ||
     echo '{"kind":"claude","recipients":[{"box":"far-box","recipient":"age1x"}],"unenrolled":[],"sealed_to":null}' ;;
 esac
@@ -187,10 +191,15 @@ o="$(repl DRY_RUN=0)"; rc=$?; ALL+="$o"
 
 # 4b-4g (SPL-8387): placeholder addresses only; the overlay is this test's own
 M1=Owner.One@example.com; M2=owner.two@example.com; M3=stranger@example.com
+# known: the login here is a known renewal at hub generation 1 (login.state),
+# so the fetched copy at generation 2 is the newer sign-in (SPL-8158): a
+# trusted pair switches only then (first-tick case ruled (a), c-001@sat ce3398c6)
+known() { printf '%s %s 1 0 renewal\n' "$(sha256sum "$HH/.claude/.credentials.json" | cut -c1-12)" "$(lab u-1)" >"$T/st/login.state"; }
+NEWER=(FETCH_LABEL="$(lab u-other)" FETCH_GEN=2)
 trust() { printf 'claude_trusted_accounts:\n' >"$T/overlay.yaml"; local a; for a in "$@"; do printf '  - %s\n' "$a" >>"$T/overlay.yaml"; done; }
-c4b() { local o rc; reset; trust "${M1,,}" "$M2"; mkclaude "$SH" 1900000000000 u-other "$M1"; mkclaude "$HH" 1800000000000 u-1 "$M2"
+c4b() { local o rc; reset; trust "${M1,,}" "$M2"; mkclaude "$SH" 1900000000000 u-other "$M1"; mkclaude "$HH" 1800000000000 u-1 "$M2"; known
   cp "$HH/.claude/.credentials.json" "$T/c4c"; cp "$HH/.claude.json" "$T/c4j"
-  o="$(repl DRY_RUN=0 AUTH_REPLICA_FORCE=1)"; rc=$?; ALL+="$o"
+  o="$(repl DRY_RUN=0 AUTH_REPLICA_FORCE=1 "${NEWER[@]}")"; rc=$?; ALL+="$o"
   [[ $rc == 0 && "$o" == *"replaced the account $(lab u-1) with $(lab u-other) (both trusted, the standing go d39c2734-73fb-4893-a5a4-e123f2dc481d)"*"the claude -p proof is ok"* ]] \
     && cmp -s "$SH/.claude/.credentials.json" "$HH/.claude/.credentials.json" && [[ "$(jq -r '.oauthAccount.accountUuid, .projects.p' "$HH/.claude.json" | paste -sd,)" == u-other,1 ]] \
     && [[ "$(stat -c %a "$HH/.claude/.credentials.json" "$HH/.claude.json" | paste -sd,)" == 600,600 ]] \
@@ -198,33 +207,41 @@ c4b() { local o rc; reset; trust "${M1,,}" "$M2"; mkclaude "$SH" 1900000000000 u
     && [[ "$o" != *@* && ! "$o" =~ [0-9a-f]{64} ]] || { echo "  rc=$rc out=$o"; return 1; }
 }
 c4b && pass "4b replicator, both accounts trusted: the main login's account replaced (600, .bak-cred kept), the proof ran, no address or hash printed" || fail "4b trusted swap"
-reset; trust "$M1" "$M2"; mkclaude "$SH" 1700000000000 u-other "$M1"; mkclaude "$HH" 1800000000000 u-1 "$M2"; cp "$HH/.claude/.credentials.json" "$T/before"
-o="$(repl DRY_RUN=0 AUTH_REPLICA_FORCE=1)"; rc=$?; ALL+="$o"
+reset; trust "$M1" "$M2"; mkclaude "$SH" 1700000000000 u-other "$M1"; mkclaude "$HH" 1800000000000 u-1 "$M2"; known; cp "$HH/.claude/.credentials.json" "$T/before"
+o="$(repl DRY_RUN=0 AUTH_REPLICA_FORCE=1 "${NEWER[@]}")"; rc=$?; ALL+="$o"
 [[ $rc == 0 && "$o" == *"the source is not newer"*"nothing copied"* ]] && cmp -s "$T/before" "$HH/.claude/.credentials.json" && jq -e '.oauthAccount.accountUuid == "u-1"' "$HH/.claude.json" >/dev/null \
   && [[ ! -s "$PLOG" ]] && ! ls "$HH"/.claude/.credentials.json.bak-cred-* >/dev/null 2>&1 \
   && pass "4c replicator, both trusted but an older source: nothing copied, no proof" || { fail "4c older trusted rc=$rc"; echo "$o"; }
-reset; trust "$M1" "$M2"; mkclaude "$SH" 1900000000000 u-other "$M1"; mkclaude "$HH" 1800000000000 u-1 "$M2"; cp "$HH/.claude/.credentials.json" "$T/before"; cp "$HH/.claude.json" "$T/beforej"
-o="$(repl DRY_RUN=0 AUTH_REPLICA_FORCE=1 FAKE_PROOF_OUT='please run /login')"; rc=$?; ALL+="$o"
+reset; trust "$M1" "$M2"; mkclaude "$SH" 1900000000000 u-other "$M1"; mkclaude "$HH" 1800000000000 u-1 "$M2"; known; cp "$HH/.claude/.credentials.json" "$T/before"; cp "$HH/.claude.json" "$T/beforej"
+o="$(repl DRY_RUN=0 AUTH_REPLICA_FORCE=1 "${NEWER[@]}" FAKE_PROOF_OUT='please run /login')"; rc=$?; ALL+="$o"
 [[ $rc == 1 && "$o" == *"FAILED the claude -p proof on the target (expired)"*"(restored restored)"* ]] && cmp -s "$T/before" "$HH/.claude/.credentials.json" && cmp -s "$T/beforej" "$HH/.claude.json" \
   && [[ ! -e "$T/st/fetched.sha" && ! -e "$T/st/replicator.last" ]] \
   && pass "4d replicator, both trusted and a failed proof: both files put back, exit 1" || { fail "4d rollback rc=$rc"; echo "$o"; }
 for side in src dst none; do
   reset; case $side in src) trust "$M1" ;; dst) trust "$M2" ;; none) rm -f "$T/overlay.yaml" ;; esac
-  mkclaude "$SH" 1900000000000 u-other "$M1"; mkclaude "$HH" 1800000000000 u-1 "$M2"; cp "$HH/.claude/.credentials.json" "$T/before"
-  o="$(repl DRY_RUN=0 AUTH_REPLICA_FORCE=1)"; rc=$?; ALL+="$o"
+  mkclaude "$SH" 1900000000000 u-other "$M1"; mkclaude "$HH" 1800000000000 u-1 "$M2"; known; cp "$HH/.claude/.credentials.json" "$T/before"
+  o="$(repl DRY_RUN=0 AUTH_REPLICA_FORCE=1 "${NEWER[@]}")"; rc=$?; ALL+="$o"
   case $side in src) w="the source trusted: yes, the target: no" ;; dst) w="the source trusted: no, the target: yes" ;; none) w="the source trusted: no, the target: no" ;; esac
   [[ $rc == 2 && "$o" == *"REFUSED the target's main login is another account"*"$w"* ]] && cmp -s "$T/before" "$HH/.claude/.credentials.json" && [[ ! -s "$PLOG" ]] \
     && pass "4e replicator, trusted $side only: REFUSED, exit 2, untouched" || { fail "4e trusted $side rc=$rc"; echo "$o"; }
 done
-reset; trust "$M1" "$M2" "$M3"; mkclaude "$SH" 1900000000000 u-other "$M1"; mkclaude "$HH" 1800000000000 u-1 "$M2"; rm "$HH/.claude.json"; cp "$HH/.claude/.credentials.json" "$T/before"
-o="$(repl DRY_RUN=0 AUTH_REPLICA_FORCE=1)"; rc=$?; ALL+="$o"
+reset; trust "$M1" "$M2" "$M3"; mkclaude "$SH" 1900000000000 u-other "$M1"; mkclaude "$HH" 1800000000000 u-1 "$M2"; known; rm "$HH/.claude.json"; cp "$HH/.claude/.credentials.json" "$T/before"
+o="$(repl DRY_RUN=0 AUTH_REPLICA_FORCE=1 "${NEWER[@]}")"; rc=$?; ALL+="$o"
 [[ $rc == 2 && "$o" == *"REFUSED the target's main login names no account"* ]] && cmp -s "$T/before" "$HH/.claude/.credentials.json" && [[ ! -e "$HH/.claude.json" ]] \
   && pass "4f replicator, an unlabelled target: still REFUSED with a trusted list" || { fail "4f unlabelled rc=$rc"; echo "$o"; }
-reset; trust "$M1" "$M2"; mkclaude "$SH" 1900000000000 u-other "$M1"; mkclaude "$HH" 1800000000000 u-1 "$M2"
+reset; trust "$M1" "$M2"; mkclaude "$SH" 1900000000000 u-other "$M1"; mkclaude "$HH" 1800000000000 u-1 "$M2"; known
 printf '#!/bin/bash\necho "agent=${SPOOL_AGENT_ID:-} cc=${CLAUDECODE:-} key=${ANTHROPIC_API_KEY:-} cc_sid=${CLAUDE_CODE_SESSION_ID:-}" >>%q\necho ok\n' "$PLOG" >"$HH/.local/bin/claude"
-o="$(SPOOL_AGENT_ID=c-999 CLAUDECODE=1 ANTHROPIC_API_KEY=fake-key CLAUDE_CODE_SESSION_ID=fake-sid repl DRY_RUN=0 AUTH_REPLICA_FORCE=1)"; rc=$?
+o="$(SPOOL_AGENT_ID=c-999 CLAUDECODE=1 ANTHROPIC_API_KEY=fake-key CLAUDE_CODE_SESSION_ID=fake-sid repl DRY_RUN=0 AUTH_REPLICA_FORCE=1 "${NEWER[@]}")"; rc=$?
 [[ $rc == 0 && "$(cat "$PLOG")" == "agent= cc= key= cc_sid=" ]] \
   && pass "4g the proof runs without the caller's agent-session env (SPOOL_AGENT_ID, CLAUDECODE, ANTHROPIC_API_KEY, CLAUDE_CODE_*)" || { fail "4g probe env rc=$rc: $(cat "$PLOG")"; echo "$o"; }
+
+# 4h: the first tick after the deploy (no login.state), both trusted and a
+# later expiry: no switch (ruled (a), c-001@sat ce3398c6: only a later sign-in
+# switches an unknown login)
+reset; trust "$M1" "$M2"; mkclaude "$SH" 1900000000000 u-other "$M1"; mkclaude "$HH" 1800000000000 u-1 "$M2"; cp "$HH/.claude/.credentials.json" "$T/before"
+o="$(repl DRY_RUN=0 AUTH_REPLICA_FORCE=1 "${NEWER[@]}")"; rc=$?; ALL+="$o"
+[[ $rc == 2 && "$o" == *"no account switch"* && "$o" == *"REFUSED the target's main login is another account"* ]] && cmp -s "$T/before" "$HH/.claude/.credentials.json" && [[ ! -s "$PLOG" ]] \
+  && pass "4h replicator, both trusted but no login.state yet (first tick): no switch, untouched" || { fail "4h first tick rc=$rc"; echo "$o"; }
 
 # 5
 reset; mkclaude "$SH" 1900000000000 u-1

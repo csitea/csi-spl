@@ -43,6 +43,9 @@
 # @description no waiver. Needs the gate's PRE_PUSH_REF=review (spec 206 R01,
 # @description SPL-7810); a gate without it is refused (rc 2), never run
 # @description whole in its place.
+# @description While it runs the tree is marked busy (csi-spl-iac
+# @description lib/bash/funcs/tree-busy.func.sh, SPL-8458): the lane rebase
+# @description tick never moves the tree under the self-check.
 # @description Exit: 0 PASS, 1 FAIL, 2 not run (dirty tree, unknown base, no
 # @description change, a gate with no review ref).
 # @param REVIEW_READY_TREE (optional) - the lane checkout, default $APP_PATH
@@ -88,6 +91,9 @@ do_spl_review_ready() {
   log="${REVIEW_READY_LOG:-${XDG_CACHE_HOME:-$HOME/.cache}/csi-spl/review-ready/${sha:0:12}.log}"
   { mkdir -p "$(dirname "$log")" && : >"$log"; } 2>/dev/null || { do_log "FATAL review-ready: cannot write $log"; return 2; }
   [[ -z "$fix" ]] || srr_read+=("re-review: the fix only, ${fix:0:12}..${sha:0:12}, no gate slot (spec 206 F12 b; the full check runs at the land)")
+  # the lane rebase tick skips the tree while this runs (SPL-8458)
+  { declare -F tree_busy_mark >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-iac/lib/bash/funcs/tree-busy.func.sh"; } \
+    && tree_busy_mark "$tree" "review-ready self-check"
   if [[ "$tier" == full ]]; then
     _spl_review_ready_gate "$tree" "$gbase" full all "$log" "$fix" || rc=1
   else
@@ -95,6 +101,7 @@ do_spl_review_ready() {
   fi
   [[ -n "$brief" && -r "$brief" ]] || srr_read+=("C4: no brief readable at ${brief:-(no REVIEW_READY_BRIEF, SPOOL_ROOT or AGENT_ID)}, no brief-named test run")
   if [[ -n "$req" ]]; then _spl_review_ready_c4_run "$tree" "$req" "$changed" "$log" || rc=1; fi
+  declare -F tree_busy_drop >/dev/null && tree_busy_drop "$tree"
   _spl_review_ready_line "$sha" "$rc" "$log"
   # the last PASS is the next re-review's base: kept only with the switch on (R7 N5)
   (( rc != 0 )) || [[ "$(_spl_review_ready_fix_switch)" != on ]] || _spl_review_ready_last_put "$sha" "$tree"

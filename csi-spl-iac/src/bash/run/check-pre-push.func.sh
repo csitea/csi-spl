@@ -1511,11 +1511,22 @@ _pp_starttime() {  # <pid>
   s="${s##*) }"; awk '{ print $20 }' <<<"$s"
 }
 # Remove the pidfile only while it still names this run (a newer run on the same
-# tree may have replaced it).
+# tree may have replaced it), and this run's busy marker of the tree.
 _pp_pidfile_drop() {
+  [[ -z "${_PP_BUSY_TREE:-}" ]] || { tree_busy_drop "$_PP_BUSY_TREE"; _PP_BUSY_TREE=""; }
   [[ -n "${_PP_PIDFILE:-}" ]] || return 0
   local pid; read -r pid _ <"$_PP_PIDFILE" 2>/dev/null || return 0
   [[ "$pid" == "$_PP_PID" ]] && rm -f "$_PP_PIDFILE"
+  return 0
+}
+# Marks <tree> busy for this run (lib/bash/funcs/tree-busy.func.sh, SPL-8458):
+# the lane rebase tick skips a tree while its gate runs. Never fails the gate.
+_pp_busy_mark() {  # <tree>
+  declare -F tree_busy_mark >/dev/null || {
+    # shellcheck source=../../../lib/bash/funcs/tree-busy.func.sh
+    . "$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && cd ../../.. && pwd)/lib/bash/funcs/tree-busy.func.sh"
+  } || return 0
+  tree_busy_mark "$1" "pre-push gate" && _PP_BUSY_TREE="$1"
   return 0
 }
 
@@ -2034,6 +2045,8 @@ _pp_run_parts() {  # <tree> <base> <only> <changed>
   printf '%s %s %s %s\n' "$_PP_PID" "$(ps -o pgid= -p "$_PP_PID" 2>/dev/null | tr -d ' ')" \
     "$(_pp_starttime "$_PP_PID")" "$tree" >"$_PP_PIDFILE" 2>/dev/null \
     || do_log "WARN pre-push: cannot write $_PP_PIDFILE -- do_stop_pre_push will not find this run"
+  local _PP_BUSY_TREE=""
+  _pp_busy_mark "$tree"
   # a kill mid-run must not leave the baseline worktree (or the pidfile)
   # behind, nor end the run with no verdict (_pp_interrupted)
   local _pp_old_traps; _pp_old_traps="$(trap -p INT TERM HUP)"

@@ -54,8 +54,13 @@
 #        and git's own (`reset --keep` drops a change that is only staged
 #        and a symlink where the new commit has a directory); there is no
 #        live agent in such a folder to make one.
-#      Skipped too, one SKIP line: its pre-push gate runs (the pidfile of
-#      check-pre-push.func.sh, pid and start time alive), its push worker
+#      Skipped too, one SKIP line: its pre-push gate or its
+#      do_spl_review_ready self-check runs (SPL-8458: the busy marker both
+#      write in the lane's git dir, csi-spl-iac lib/bash/funcs/
+#      tree-busy.func.sh, pid and start time alive; a dead one is removed,
+#      never blocks; and for a gate of older code the pidfile of
+#      check-pre-push.func.sh, "<pid> <pgid> <start> <tree>", the pgid blank
+#      when ps gave none), its push worker
 #      holds its lock (spl-push-master.func.sh), a rebase, merge,
 #      cherry-pick, revert or index.lock is there, HEAD is detached, or
 #      anything is uncommitted. Every git step that writes (the fetch, the
@@ -108,6 +113,8 @@ _here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 # shellcheck source=../lib/spool-env.inc.sh
 . "$_here/../lib/spool-env.inc.sh"
 spool_env_resolve
+# shellcheck source=../../../../../../csi-spl-iac/lib/bash/funcs/tree-busy.func.sh
+. "$_here/../../../../../../csi-spl-iac/lib/bash/funcs/tree-busy.func.sh"
 
 R="$SPOOL_ROOT"
 dry=0
@@ -295,11 +302,25 @@ pp_pid() {
   [ -z "$home" ] || as_owner "$d" cat "$home/.cache/$f" 2>/dev/null || true
 }
 
+# pp_start LINE -> the start time in a pidfile line: the gate writes
+# "<pid> <pgid> <start> <tree>", the pgid blank when ps gave none, so the
+# start is the last field before the tree (the first " /"). SPL-8458: read
+# as "<pid> <start>", the pgid was taken for the start time and every running
+# gate for a gone one (c-676's gate rebased under it). rc 1 when none.
+pp_start() {
+  local f
+  read -r -a f <<<"${1%% /*}"
+  [ "${#f[@]}" -ge 2 ] && echo "${f[-1]}"
+}
+
 # busy_why RUNDIR ID -> why a rebase must wait this tick; rc 1 = free.
 busy_why() {
-  local d="$1" id="$2" gd pid start cur lk
+  local d="$1" id="$2" gd pid start cur lk line
   gd="$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null)" || { echo "no git dir"; return 0; }
-  while read -r pid start _; do
+  # the busy marker of a gate or a review-ready self-check (SPL-8458)
+  tree_busy_why "$d" && return 0
+  while read -r line; do
+    pid="${line%% *}"; start="$(pp_start "$line")" || start=""
     [[ "$pid" =~ ^[0-9]+$ ]] && [ -r "/proc/$pid/stat" ] || continue
     cur="$(cat "/proc/$pid/stat" 2>/dev/null || true)"; cur="${cur##*) }"; cur="$(awk '{ print $20 }' <<<"$cur")"
     if [ -z "$start" ] || [ "$start" = "$cur" ]; then echo "its check runs (pre-push pid $pid)"; return 0; fi
@@ -384,6 +405,7 @@ move_lane() {
   x=0; why="$(alive "$id" "$d")" || x=$?
   [ "$x" != 0 ] || { echo "SKIP $id its agent is alive again (not moved, nothing written)"; return 2; }
   [ "$x" != 2 ] || { echo "PERM $id $why (its agent may be alive: not moved, nothing written)"; return 4; }
+  if why="$(tree_busy_why "$d")"; then echo "SKIP $id $why, started while the tick ran (not moved, nothing written)"; return 2; fi
   if [ -n "$(git -C "$d" status --porcelain --untracked-files=all 2>/dev/null)" ] || ! git -C "$d" diff --cached --quiet HEAD -- 2>/dev/null; then
     echo "SKIP $id its folder changed while the tick ran (not moved, nothing written)"; return 2
   fi

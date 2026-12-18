@@ -14,6 +14,11 @@
 #     5. a stale pidfile naming a LIVE dummy with another start time (a
 #        re-used pid) -> removed, the dummy is NOT signalled
 #     6. a gate that finishes normally removes its own pidfile
+#     7. SPL-8458: while it runs the gate holds its tree's busy marker
+#        (lib/bash/funcs/tree-busy.func.sh: pid, start time, "pre-push gate",
+#        read by the lane rebase tick); a normal end removes it; a stopped
+#        gate's marker (the stop may KILL it before its cleanup) never reads
+#        busy and its first reader removes it
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_COMMON_DIR GIT_PREFIX 2>/dev/null || true
@@ -51,6 +56,8 @@ do_check_dist_hygiene() {
 }
 # shellcheck source=../run/stop-pre-push.func.sh
 . "$PROJ_ROOT/src/bash/run/stop-pre-push.func.sh"
+# shellcheck source=../../../lib/bash/funcs/tree-busy.func.sh
+. "$PROJ_ROOT/lib/bash/funcs/tree-busy.func.sh"
 
 for r in A B; do
   git init -q "$T/$r"; echo x >"$T/$r/f"
@@ -97,6 +104,9 @@ eq "2. pidfile names the gate pid" "$GA" "$p"
 eq "2. ... its start time" "$(_pp_starttime "$GA")" "$s"
 eq "2. ... its tree" "$T/A" "$tr"
 [[ "$g" =~ ^[0-9]+$ ]] && pass "2. ... its pgid" || fail "2. ... its pgid" "'$g'"
+BMA="$(tree_busy_file "$T/A" "$GA")"
+eq "7. the running gate holds its tree's busy marker" "$GA $(_pp_starttime "$GA") pre-push gate" "$(cat "$BMA" 2>/dev/null)"
+eq "7. ... which the lane rebase tick reads as busy" "its pre-push gate runs (pid $GA)" "$(tree_busy_why "$T/A")"
 
 # 3 + 4
 stop "$T/A"; eq "3. stop tree A -> rc 0" 0 "$?"
@@ -104,6 +114,8 @@ sleep 0.3
 eq "3. tree A's gate is gone" gone "$(alive "$GA")"
 eq "3. ... and the part it was running" gone "$(alive "$CA")"
 eq "3. ... its pidfile is removed" no "$([[ -e "$PFA" ]] && echo yes || echo no)"
+eq "7. ... a stopped gate's busy marker never reads busy" "" "$(tree_busy_why "$T/A")"
+eq "7. ... and its reader removes it" no "$([[ -e "$BMA" ]] && echo yes || echo no)"
 eq "3. dummy 1 (argv has do_check_pre_push) survives" alive "$(alive "$D1")"
 eq "3. dummy 2 (claude stand-in) survives" alive "$(alive "$D2")"
 eq "4. tree B's gate still runs" alive "$(alive "$GB")"
@@ -124,6 +136,7 @@ grep -q 'stale pidfile' "$T/stop.out" && pass "5. ... says stale" || fail "5. ..
 rm -f "$T/A.child"; gate_bg "$T/A" 0; wait "$GATE_PID"
 eq "6. a quick gate passes" 0 "$?"
 eq "6. ... and removes its own pidfile" no "$([[ -e "$PFA" ]] && echo yes || echo no)"
+eq "7. ... and its busy marker" "" "$(find "$(dirname "$BMA")" -type f 2>/dev/null)"
 eq "6. dummy 2 survives to the end" alive "$(alive "$D2")"
 
 echo ""

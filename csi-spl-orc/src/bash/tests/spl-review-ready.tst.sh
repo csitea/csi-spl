@@ -23,6 +23,9 @@
 #      base, a tree whose gate has no PRE_PUSH_REF=review (spec 206 R01)
 #   7. REVIEW_READY_PLAN=1 prints the plan and calls no gate; an orc change
 #      plans no orc=tier-full (SPL-8239)
+#   8. while it runs the tree holds its busy marker (SPL-8458, csi-spl-iac
+#      lib/bash/funcs/tree-busy.func.sh: "<pid> <start> review-ready
+#      self-check", the pid alive), read by the lane rebase tick; gone after
 #  RED on master: the action does not exist (every case fails).
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -165,6 +168,17 @@ run "$GATE" REVIEW_READY_PLAN=1
 [[ $rc == 0 && ! -s "$T/calls" && "$out" == *"REVIEW_READY_PLAN sha=$(g rev-parse HEAD) base=master gate=tier-fast c4=none brief=none"* \
    && "$out" != *"orc=tier-full"* ]] \
   && pass "7. REVIEW_READY_PLAN=1 prints the plan, calls no gate, an orc change plans no orc=tier-full" || fail "7. rc=$rc out=$out"
+
+# 8. the busy marker (the stub gate reads it while the action runs)
+printf '#!/usr/bin/env bash\ncat "$(git -C "$PRE_PUSH_TREE" rev-parse --absolute-git-dir)"/spl-busy/[0-9]* >"$GATE_CALLS.busy" 2>/dev/null\nfor p in $(cut -d" " -f1 "$GATE_CALLS.busy"); do kill -0 "$p" 2>/dev/null && echo "$p" >>"$GATE_CALLS.alive"; done\necho "PRE_PUSH_PLAN mode=fast tier=$PRE_PUSH_TIER parts="\n' >"$T/busy.sh"
+g checkout -q ok
+rm -f "$T/calls.busy" "$T/calls.alive"
+run "bash $T/busy.sh"
+busy="$(cat "$T/calls.busy" 2>/dev/null)"
+[[ $rc == 0 && "$busy" =~ ^[0-9]+\ [0-9]+\ review-ready\ self-check$ && "$(cat "$T/calls.alive" 2>/dev/null)" == "${busy%% *}" ]] \
+  && pass "8. while it runs, the tree holds its live review-ready busy marker" || fail "8. rc=$rc busy='$busy' out=$out"
+left="$(find "$(git -C "$R" rev-parse --absolute-git-dir)/spl-busy" -type f 2>/dev/null)"
+[[ -z "$left" ]] && pass "8. ... and no marker is left after it" || fail "8. left: $left"
 
 echo
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }

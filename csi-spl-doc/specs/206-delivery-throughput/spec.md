@@ -623,9 +623,8 @@ the other boxes' in-flight branches.
      key, the lane's own issue, or a key the hub reads diss or done (one
      `do_spl_issue_status` read per key per tick, only for a branch that
      conflicts; no cached status read exists): no line.
-- **Rule it keeps**: never under a running check or land push (the pre-push
-  pidfile, in the tick user's cache and in the owner's; the push worker
-  lock), never over anything uncommitted (staged, unstaged or untracked), a
+- **Rule it keeps**: never under a running check or land push, never over
+  anything uncommitted (staged, unstaged or untracked), a
   rebase in progress or a detached HEAD: one `SKIP` line. A conflict: the
   throwaway worktree is dropped and the lane's folder is never touched, one
   `CONFLICT <lane> ... aborted in a throwaway worktree` line and one
@@ -633,6 +632,24 @@ the other boxes' in-flight branches.
   posts `BLOCKED BY rebase conflict with <sha / lane> IN <your topic>,
   BECAUSE <files>` and sends the same line to the orchestrator (owner msg
   4fd9909e).
+- **A running check (SPL-8458)**: the pre-push gate (`do_check_pre_push`,
+  also the one `do_spl_push_master` runs before its push) and the
+  `do_spl_review_ready` self-check each mark the lane's tree busy while
+  they run: one file `<the tree's git dir>/spl-busy/<pid>` holding
+  `<pid> <start time> <what>` (`csi-spl-iac/lib/bash/funcs/tree-busy.func.sh`,
+  written by `check-pre-push.func.sh` `_pp_run_parts` and
+  `spl-review-ready.func.sh`). The tick (`busy_why`, and again right before
+  the move in `move_lane`) skips the lane with `SKIP <lane> its <what> runs
+  (pid <n>)`. A marker names a run only while that pid lives with that start
+  time: a killed run's marker never blocks, its first reader removes it. A
+  gate of older code is still read by its pidfile (`~/.cache/csi-spl/
+  pre-push.<tree hash>.pid` of the tick user and of the owner), in the order
+  the gate writes it, `<pid> <pgid> <start> <tree>` (the pgid blank when `ps`
+  gave none); the push worker by its lock. Before it the tick read the
+  pidfile as `<pid> <start>`, took the pgid for the start time and every
+  running gate for a gone one (c-676's gate was rebased under it), and read
+  nothing of the self-check (c-740's). Test:
+  `spawn-agents/tests/test-lane-rebase-tick-busy.sh`.
 - **Alive** (R7 r8 W2, W3): the registry pane of the lane's id, or of
   another id on the same folder, is in tmux (every lane when tmux lists no
   pane); or a process other than the tick's has the folder, or a folder

@@ -83,6 +83,7 @@
 # @param REVIEW_STANDING_LANES_CMD (optional, tests) - prints the lane map's JSON ({lanes: [...]}) instead of do_spl_lane_map
 # @param REVIEW_STANDING_HAND_MIN (optional) - minutes a handed round waits for the seat's ACK or verdict, default cnf env.box.review_standing.hand_timeout_min, else 20
 # @param REVIEW_STANDING_AUTHOR (optional) - the author id; release needs it
+# @param AGENT_ID (optional) - the id `up` acts as; default the caller's own agent window, else (a box job only) the lease seat; any other caller is refused
 # @param REVIEW_STANDING_VENDOR (optional) - the seat's vendor; add needs it, up defaults to claude
 # @param REVIEW_STANDING_BOX (optional) - the box of the seat; up needs it
 # @param REVIEW_STANDING_TOPIC (optional) - the seat's discussion uuid; up needs it
@@ -101,7 +102,7 @@ do_spl_review_standing() {
     add) spl_review_standing_add "${REVIEW_STANDING_SEAT:-}" "${REVIEW_STANDING_VENDOR:-}" ;;
     brief) spl_review_standing_brief_save "${AGENT_ID:-}" "${REVIEW_STANDING_SLUG:-}" ;;
     sweep) REVIEW_STANDING_HOLDER="${AGENT_ID:-${LEASE_ORCH:-$(spl_role_seat 1)}}"; spl_review_standing_sweep "$REVIEW_STANDING_HOLDER" "$([[ "${DRY_RUN:-1}" == 0 ]] || echo plan)" ;;
-    up) spl_review_standing_up "${AGENT_ID:-${LEASE_ORCH:-$(spl_role_seat 1)}}" "${REVIEW_STANDING_BOX:-}" "${REVIEW_STANDING_VENDOR:-claude}" "${REVIEW_STANDING_TOPIC:-}" ;;
+    up) spl_review_standing_up "$(spl_review_standing_actor)" "${REVIEW_STANDING_BOX:-}" "${REVIEW_STANDING_VENDOR:-claude}" "${REVIEW_STANDING_TOPIC:-}" ;;
     *) do_log "FATAL REVIEW_STANDING_CMD must be list, done, release, add, brief, sweep or up, got '${REVIEW_STANDING_CMD}'"; return 1 ;;
   esac
 }
@@ -316,6 +317,37 @@ spl_review_standing_hand() {  # HOLDER SEAT SLUG BRIEF AUTHORS SHA
   do_log "INFO review $3 handed to standing seat $2${earlier:+ (delta: $earlier)}"
 }
 
+# The id `up` acts as: AGENT_ID, else the caller's own proven pane id
+# (spl_asks_proven_id), else, for a box job (cron) only, the lease's orch
+# seat; anything else proves no id and gets none. The enqueue sends its
+# queued note --from it, and spool-send.sh refuses any id but the caller's
+# own (exit 10): c-003 ran `up` on sat with no AGENT_ID, it acted as c-001
+# and its note was never sent (SPL-8367). A detached shell fell back to the
+# lease seat too and queued its row under that seat's name (R7 W1).
+spl_review_standing_actor() {
+  [[ -z "${AGENT_ID:-}" ]] || { printf '%s' "$AGENT_ID"; return 0; }
+  declare -F spl_asks_proven_id >/dev/null || source "$PROJ_PATH/src/bash/run/spl-asks-open.func.sh"
+  local id; id="$(spl_asks_proven_id)"
+  [[ -n "$id" ]] && { printf '%s' "$id"; return 0; }
+  spl_review_standing_caller_is_job && printf '%s' "${LEASE_ORCH:-$(spl_role_seat 1)}"
+  return 0
+}
+
+# 0 when this caller is a box job (send_caller_proof says `job`), the one
+# caller spool-send.sh lets send as any id. Under SPOOL_TEST=1 only the seam
+# (SPOOL_FROM_GUARD_PROC) is read, as spl_asks_proven_id does.
+spl_review_standing_caller_is_job() {
+  local mode=real id
+  if [[ "${SPOOL_TEST:-}" == 1 ]]; then
+    [[ -n "${SPOOL_FROM_GUARD_PROC:-}" ]] || return 1
+    mode=seam
+  fi
+  declare -F send_caller_proof >/dev/null ||
+    source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-caller.inc.sh" || return 1
+  read -r id _ < <(send_caller_proof "$mode" 2>/dev/null)
+  [[ "$id" == job ]]
+}
+
 # The hub settings (LANE_FLEET, the desk) the put below needs. The placer has
 # them from its own spl_asks_init; `up` by hand had none and died on
 # LANE_FLEET, then on LANE_DESK_DIR, with its brief written and no ask put
@@ -339,7 +371,7 @@ spl_review_standing_enqueue() {  # HOLDER CLASS TOPIC VENDOR SLUG KEY SUMMARY
   fi
   spl_review_standing_hub_init || { do_log "WARN $5: no fleet hub settings on this machine: not queued"; return 1; }
   out="$(spl_asks_hub put --fleet "$LANE_FLEET" --id "$id" --kind task --role orch --from "$1" \
-    ${3:+--topic "$3"} --summary "$7" 2>&1)" ||
+    ${3:+--topic "$3"} ${ASK_DISCUSSION:+--discussion "$ASK_DISCUSSION"} --summary "$7" 2>&1)" ||
     { do_log "WARN $5: the hub did not take the ask: $(tail -1 <<<"$out" | cut -c1-200)"; return 1; }
   ASK_ID="$id" SPAWN_CLASS="$2" SPAWN_PLACE="$4:$5" ASK_BY="$1" SPAWN_URGENT=0 SPAWN_BYPASS='' \
     do_spl_spawn_enqueue || { do_log "WARN $5: the enqueue failed"; return 1; }
@@ -360,13 +392,20 @@ spl_review_standing_up() {  # HOLDER BOX VENDOR TOPIC
   slug="hand-$2-review-standing"; tpl="$PROJ_PATH/src/bash/run/assets/spl-review-standing/standing-brief.md"
   [[ "$2" =~ ^[A-Za-z0-9._]+$ && "$3" =~ ^[a-z]+$ && "$4" =~ $uuid ]] ||
     { do_log "FATAL up needs REVIEW_STANDING_BOX, REVIEW_STANDING_VENDOR and REVIEW_STANDING_TOPIC (a topic uuid), got '$2' '$3' '$4'"; return 1; }
+  [[ -n "$1" ]] ||
+    { do_log "FATAL up: this caller proves no agent id (no AGENT_ID, no agent window, not a box job): set AGENT_ID=<your id>; no brief written, nothing queued"; return 1; }
   if [[ "${DRY_RUN:-1}" != 0 ]]; then do_log "PLAN would write $dir/$slug.md and queue $3:$slug from $1"; return 0; fi
   [[ -n "${REVIEW_PAIR_ENQUEUE_CMD:-}" ]] || spl_review_standing_hub_init ||
     { do_log "WARN no fleet hub settings on this machine: $dir/$slug.md not written, not queued"; return 1; }
   mkdir -p "$dir" && sed -e "s/<BOX>/$2/g" -e "s/<TOPIC>/$4/g" "$tpl" | awk -v r="$(spl_review_scope_rule)" '$0 == "<SCOPE-RULE>" { print r; next } 1' >"$dir/$slug.md" && [[ -s "$dir/$slug.md" ]] ||
     { do_log "WARN the brief $dir/$slug.md was not written: not queued"; return 1; }
-  spl_review_standing_enqueue "$1" feature "$4" "$3" "$slug" "review-standing:$2:$3" \
-    "Standing R7 review seat on $2 (spec 206 F12, SPL-8329)"
+  # the topic is its discussion: the queue ranks a row by its discussion's
+  # priority, and without one `up` sat at priority 3 behind ~25 rows (SPL-8367)
+  SPAWN_ENQUEUE_TOLD=''
+  ASK_DISCUSSION="$4" spl_review_standing_enqueue "$1" feature "$4" "$3" "$slug" "review-standing:$2:$3" \
+    "Standing R7 review seat on $2 (spec 206 F12, SPL-8329)" || return 1
+  [[ "$SPAWN_ENQUEUE_TOLD" != 0 ]] ||
+    { do_log "WARN $3:$slug is queued, but its queued note to $1 was NOT delivered (see the WARN above): not OK"; return 1; }
 }
 
 # The placer's hook for one logged review seat row (spl_spawn_place_launch).

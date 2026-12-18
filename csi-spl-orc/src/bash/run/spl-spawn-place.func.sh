@@ -752,8 +752,9 @@ spl_spawn_place_seat() {  # ROWS
 }
 
 # The logged review seats of ROWS by position, a JSON array: queued, a seat
-# placement (spl_spawn_place_seat_slug: -reviewer, or a panel seat since
-# SPL-6834), ask in the local bypass log on the review-seat GO.
+# placement (spl_spawn_place_seat_slug: -reviewer, a standing seat since
+# SPL-8367, or a panel seat since SPL-6834), ask in the local bypass log on
+# the review-seat GO.
 # The hub keeps such a row unflagged (a bypass is a feature flag there, rdb
 # 0195), so the log is its record (spl_spawn_q_enqueue). The ids go to jq as a
 # file: the log only grows (SPL-4156). jq keeps the -reviewer and -panel-seat
@@ -764,7 +765,7 @@ spl_spawn_place_seats() {  # ROWS
   [[ -s "$f" ]] || { echo '[]'; return 0; }
   declare -F spl_spawn_q_review_seat_go >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-enqueue.func.sh"
   rows="$(jq -c --slurpfile ids <(awk -F'\t' -v m="$SPL_SPAWN_REVIEW_SEAT_GO" '$3 == m { print $2 }' "$f" | jq -R -s -c 'split("\n") | map(select(length > 0))') \
-    '$ids[0] as $ids | [.[] | select(.state == "queued" and ((.placement // "") | sub("^[^:]*:"; "") | test("-reviewer$|-panel-seat"))
+    '$ids[0] as $ids | [.[] | select(.state == "queued" and ((.placement // "") | sub("^[^:]*:"; "") | test("-reviewer$|^hand-[A-Za-z0-9._]+-review-standing$|-panel-seat"))
     and (.ask_id as $a | $ids | index($a)))] | sort_by(.position)' <<<"$1")" || return 1
   [[ "$rows" == *-panel-seat* ]] || { printf '%s\n' "$rows"; return 0; }
   while IFS= read -r r; do
@@ -2060,17 +2061,21 @@ spl_spawn_place_review_next() {  # BRIEF VENDOR RC OUT TRIED ROW BOX
 
 # A review seat (SPL-3776): its brief's file name, the placement slug, ends in
 # -reviewer (the review-seat GO's mechanical mark, spl_spawn_q_review_seat_go),
-# or its "Kind:" (KIND) is review or code_review. The wider "review" match of
+# or its "Kind:" (KIND) is review or code_review, or it is a standing
+# reviewer seat's (hand-<box>-review-standing, SPL-8367: its brief says Kind
+# specs_and_docs, as every R7 brief). The wider "review" match of
 # spl_spawn_place_review (any heading word) is not one: a coding lane may say
 # review in its title.
 spl_spawn_place_review_seat() {  # BRIEF KIND
-  [[ "$(basename "$1" .md)" == *-reviewer ]] && return 0
+  [[ "$(basename "$1" .md)" == *-reviewer || "$(basename "$1" .md)" =~ ^hand-[A-Za-z0-9._]+-review-standing$ ]] && return 0
   [[ "$2" == review || "$2" == code_review ]]
 }
 
 # The review-seat GO's seat (spl_spawn_q_review_seat_go), by the PLACEMENT
 # (<vendor>:<slug>) in hand at enqueue and at placement: a slug ending in
-# -reviewer, or a panel seat (SPL-6834): a slug ending -panel-seat,
+# -reviewer, a standing reviewer seat hand-<box>-review-standing (SPL-8367:
+# `up` queued it as a plain feature at position 27 of 30), or a panel seat
+# (SPL-6834): a slug ending -panel-seat,
 # -panel-seat-<digits> or -panel-seat-<vendor>[-<suffix>] that
 # spl_lane_mix_review_target calls a panel seat (its one pattern; so not
 # -panel-seat-no-ui-swap, nor a panel slug of a coding kind). KIND is the
@@ -2081,7 +2086,7 @@ spl_spawn_place_review_seat() {  # BRIEF KIND
 spl_spawn_place_seat_slug() {  # PLACEMENT [KIND]
   local s="${1#*:}" brief="" kind="${2:-}"
   [[ -n "$s" ]] || return 1
-  [[ "$s" == *-reviewer ]] && return 0
+  [[ "$s" == *-reviewer || "$s" =~ ^hand-[A-Za-z0-9._]+-review-standing$ ]] && return 0
   [[ "$s" == *-panel-seat* ]] || return 1
   declare -F spl_lane_mix_review_target >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-mix.func.sh"
   [[ "$s" == */* || "$s" == *..* ]] || { SPOOL_ROOT="${SPOOL_ROOT:-}" spl_spawn_place_brief_r "$s"; brief="$REPLY"; }

@@ -58,6 +58,8 @@ Numbering: `ls csi-spl-doc/specs` on that tree ends at `205-qto-doc-versions`;
 | F11 | SPL-8330 | R18, R19 | Keep pre-push hooks sub-second (fast formatting and secret scanning only; heavier static analysis to parallel CI jobs) and use remote build/test caching across CI runners and agent sandboxes (owner HUM-10, t1 e0b0eb5c, msg 13c20a0f; poll cdf9f3a8 answer 0904e8be). |
 | F12 | SPL-8329 | section 2.12 | Standing reviewer seats (one per box) keep their lanes' re-reviews, and a change on the high-risk paths gets two parallel reviewers; two cnf switches (owner HUM-10, poll 66cf1766 answer A). |
 | F13 | SPL-8310 | section 2.13 | PRIO-01 first, and alone: while a priority 1 row of the fleet is not started, no row below priority 1 is placed or claimed by hand; its `After:` prerequisites stay in line (owner HUM-10, 2026-12-17 ~11:5xZ). |
+| F15 | SPL-8404 | section 2.15, R20, R21, R22 | Smaller, faster lanes: a diff-size cap per lane (~200 lines, split above it), docs and tests land on the deterministic gates alone with no R7, and stacked lanes (a dependent lane starts on its parent's unlanded branch) (owner HUM-10, topic 83a983d9, poll b329b9dc answer A,B,C, msg 9743150a). |
+| F16 | SPL-8404 | section 2.16, R23, R24, R25 | Verify by progressive delivery: API contract tests between the WUI and the hub with the browser e2e cut to a smoke set in the critical path, a WUI canary (a Firebase Hosting preview channel, then promote), and a rollback trigger on latency and error SLOs after the canary window (owner HUM-10, topic d3ad74f8, poll 505a1752 answer A,B,C, msg d8d8194c). |
 
 The issue keys per F are the dispatch holder's (c-003, prio 1, epic SPL-2398,
 t1 discussion `68a77df1`); a row's commit cites its F's key. R00 (the
@@ -1136,6 +1138,387 @@ bypassing means".
   "PRIO-01 first: ...".
 - **Undo**: revert the SPL-8310 commits; there is no switch (owner order).
 
+### 2.15 F15: smaller lanes, docs and tests without R7, stacked lanes (SPL-8404)
+
+Owner HUM-10, topic `83a983d9`: "Enforce micro-PRs behind feature flags ...
+(under ~200 lines) ... Implement risk-based auto-merge ... Use stacked PRs".
+Poll `b329b9dc`, owner answer msg `9743150a` (15:20:56Z): "A,B,C — A
+diff-size cap per lane (~200 lines, split above it); Docs and tests land on
+the deterministic gates alone, with no R7; Stacked lanes: a dependent lane
+starts on its parent's unlanded branch". Ordered as rows, no measurement
+first; the "today" lines below are what the tree and the log show, read
+2026-12-18 on `origin/master` `a3bd56bac`.
+
+#### 2.15.1 Row C (R20): a diff-size cap per lane
+
+- **Today.**
+  - No cap: `git grep -i -E 'diff.?size|DIFF_MAX|LINES_MAX|lane.?split'` over
+    `orc/run/`, `iac/run/` and `orc/features/spawn-agents/scripts/` -> no hit.
+    A lane's size is whatever its brief makes it.
+  - Measured on `origin/master`, commits 2026-12-11T00Z..12-18T00Z, every
+    path counted (added + deleted lines of `git log --numstat`, no
+    exemption, so generated files and locales are in it): 539 commits, p50
+    80 lines, p90 458, 148 over 200; grouped by the `SPL-<n>` key in the
+    subject scope (a lane's change, roughly), 235 keys, p50 192, p90 884,
+    115 over 200.
+- **Target.**
+  1. **The count.** The lane's change is `merge-base(origin/master,
+     HEAD)..HEAD`; its size is the sum of added + deleted lines of
+     `git diff --numstat` over that range, binary files 0.
+  2. **Exempt paths** (counted and printed, never capped): files a generator
+     writes and its test proves (the tpl-gen `*.tfvars` and rendered cnf
+     twins, `pnpm-lock.yaml`, `go.sum`, the doctree exports that open with
+     "Generated from qto doc"); the 18 non-English locale files when
+     `en.json` changes by the same keys (only `en.json` counts); a new
+     migration under `csi-spl-rdb/` (forward-only, S8: it cannot be split
+     after it lands, so it is one unit); and moved files with no content
+     change (`git diff -M`, 100 % similarity). The exempt list is one
+     file, `orc/run/assets/spl-diff-cap/exempt.txt`, so a reviewer reads it
+     in one place.
+  3. **The cap.** `env.box.diff_cap.lines` in the cnf, 200 (the owner's
+     "~200"). `do_spl_review_ready` (F6, R04) prints `diff-cap: <n> lines
+     (<m> exempt) cap 200` in its `self-check:` line and refuses above it
+     with `SPLIT: <n> > 200`, naming the files by size, largest first.
+     Review-go refuses a review line on a change above the cap (a new rc)
+     unless the brief carries `Diff-cap-ok: <owner msg id>` (one change the
+     owner allows whole, checked the way `Owner-go:` is).
+  4. **The split.** Above the cap the lane splits by what can land alone:
+     the first part lands behind a flag or as unused code (the owner's
+     "behind feature flags"), the next starts as a stacked lane on it (row
+     E). The lane says so in its issue, one line per part.
+- **Keeps.** S1 (every part is still reviewed; a smaller review is not a
+  lighter one), S6 (the counter ships with a red control), S8 (a migration
+  is one unit). Under F5 a smaller land is a smaller revert.
+- **Measure.** R00: lines per lane change (p50, p90, the share over 200),
+  rounds per change and FAIL share before / after (F12's query), review
+  time ask -> verdict by size class (0-200, 201-500, 500+). Target: the
+  share over 200 from 115 / 235 keys toward 0 outside `Diff-cap-ok`.
+- **Test (RED first).** `orc/tests/spl-diff-cap.tst.sh` (new): a fixture
+  repo with a 199-line change passes, a 201-line change refuses `SPLIT`; a
+  change of 150 code lines plus a 2,000-line `pnpm-lock.yaml` and 18
+  locale files passes; RED controls: a hand-edited `*.tfvars` with no
+  tpl-gen twin counts; a renamed file with one changed line counts that
+  line; a 201-line change with `Diff-cap-ok:` naming no owner message is
+  refused.
+- **Undo.** `env.box.diff_cap.lines: 0` (off): the self-check prints the
+  count and refuses nothing; review-go skips the new rc.
+- **Open questions for the owner.**
+  1. Do tests and docs count toward the 200, or only code (a change and its
+     test often double the lines; counting only code keeps tests cheap to
+     write)?
+  2. Is 200 a hard refusal, or a warning up to a second cap (e.g. 400) and a
+     refusal above it?
+  3. A spec (this file is over 1,700 lines) or a new feature with no flag: does a
+     spec count at all, and is `Diff-cap-ok:` the right way out?
+
+#### 2.15.2 Row D (R21): docs and tests land on the deterministic gates alone
+
+- **Today.**
+  - Every change needs a cross-vendor R7 PASS before the land (S1), except
+    a docs-only change: it lands first and gets its R7 within 1 h
+    (`rounds-rulebook.md` 2.7.3), and with cnf
+    `env.box.review_depth.docs_only: short` a short docs check seat instead
+    of the R7 seat for `*.md` on the docs allow-list
+    ([review-depth-by-type](review-depth-by-type.md), F12 / SPL-8334, poll
+    `f60b3046`). A tests-only change has no exception.
+  - Measured there (2026-12-10..12-17, n=134 verdicts): docs-only 10 (6 PASS,
+    4 FAIL, all 4 FAILs on spec files and design findings); tests-only 6 (6
+    PASS, ask -> verdict p50 27 min, p90 118 min).
+  - The deterministic gates a land already runs: the land gate's `hygiene`,
+    `owner-orders`, `commit-links`, `lint-mdlinks` on touched `*.md`, the
+    touched module suites (F1), and CI wf 10 after the push.
+- **Target.**
+  1. **"Docs"** is the docs allow-list of review-depth-by-type section 2
+     item 2, as it is: regular `*.md` under `csi-spl-doc/` but not its
+     `specs/` or `src/`, or a `README.md`; never a `tests`, `fixtures`,
+     `skills`, `claude-md` or `rules` segment, a dot-dir, or an agent
+     instructions name. Specs keep their R7: they carry the design, and
+     every docs-only FAIL measured was on a spec.
+  2. **"Tests"** is, by path: `*_test.go`, `*.tst.sh`, `test-*.sh`,
+     `*.test.mjs`, `*.test.ts`, `*.spec.ts`, `*.proof.mjs`, and files under
+     a `tests/` or `testdata/` segment. Never a test of a high-risk path
+     (F12 `REVIEW_HIGH_RISK_RX`: `csi-spl-rdb/`, hub `internal/store/` and
+     `internal/auth/`, `spl-push-master`, `spl-land-*`, `lane-rebase-tick`,
+     `land-train`): its tests are the guard of that path and keep the R7
+     (one reviewer, not F12's pair). Never a baseline or ratchet file
+     (`*-baseline*`, `*-keep*.json`, `go-coverage-floor.txt`, the
+     clean-code lists): raising one loosens a gate.
+  3. **The rule.** A change set whose every path is docs or tests (as
+     above) lands on the deterministic gates alone: no R7 before or after,
+     no short seat. Review-go GOs it on the land gate's PASS plus two
+     checks in code: no test file deleted and no fewer assertions than
+     before in a changed test file (a count of `t.Error|t.Fatal|assert|expect|ok -|not ok|fail ` lines per file, base vs head); a test
+     change that drops one keeps the R7. A mixed change set (docs or tests
+     plus any other path) keeps today's path.
+  4. **Interaction with F12.** The review-depth switch stays for the
+     post-land short seat of `*.md` off this rule's list; F12's standing
+     seats and pair are untouched for everything else.
+- **Keeps.** S1 is narrowed by the owner's order to "no unreviewed code":
+  docs and tests on this list run no product code on master; S2 (the
+  `owner-orders` part still reads every diff, and an owner-go keyword in a
+  doc still holds); S3 (`hygiene`, gitleaks); S6 (a test that drops an
+  assertion is not on this path). A test file runs on the CI runner, so
+  the self-hosted runner's rule set is unchanged by it (wf 10 runs every
+  push the same).
+- **Measure.** R00: docs / tests changes landed per week, push -> land time
+  for them (before: the R7 round, p50 27 min tests-only), and red episodes
+  caused by a docs or tests change (must stay at today's count; F5 reverts
+  them).
+- **Test (RED first).** `orc/tests/spl-review-go.tst.sh`, new cases: a
+  tests-only change (`*_test.go`, `*.tst.sh`) GOs on the land-gate PASS with
+  no review line; RED controls: a test under `internal/store/` waits for
+  the R7; a deleted test file waits; a `.tst.sh` with one `fail` line fewer
+  waits; a `*-baseline.txt` change waits; a docs + `.sh` change waits; a
+  spec file waits.
+- **Undo.** cnf `env.box.review_depth.docs_tests_no_r7: false`: every docs
+  and tests change takes today's path (the review-depth switch then rules
+  `*.md` as before).
+- **Open questions for the owner.**
+  1. Specs: keep their R7 (proposed: the measured docs-only FAILs were all
+     on specs), or land them on the gates too?
+  2. Should a test of a high-risk path keep its R7 (proposed), or go with
+     the others?
+  3. The assertion count is a crude guard: is a test change that removes an
+     assertion and adds another (same count) acceptable without a review?
+
+#### 2.15.3 Row E (R22): stacked lanes
+
+- **Today.**
+  - A dependent row waits: a brief with `After: <issue key | row slug>`
+    is held by the placer until the prerequisite has landed on
+    `origin/master` (`orc/run/spl-spawn-after.func.sh:5-7`); a slug whose
+    lane pushed `review/<slug>` counts as landed only when every commit of
+    that branch has its twin on trunk (`:28-37`).
+  - Every lane's worktree starts on trunk:
+    `git worktree add -b "$BRANCH" "$WORKTREE_DIR" "origin/${DEFBRANCH}"`
+    (`orc/features/spawn-agents/scripts/spawn-core.inc.sh:321`).
+  - So a dependent lane starts after its parent's review, GO and land; it
+    cannot overlap with any of them.
+- **Target.**
+  1. **Start.** A brief line `Stack-On: <row slug>` (instead of `After:`)
+     places the row as soon as its parent's lane has pushed
+     `review/<parent slug>` with a self-check PASS (`do_spl_review_ready`);
+     its worktree starts on that branch's head, not on trunk, and its brief
+     names the parent head sha it started on.
+  2. **Review.** The child's R7 reads only its own commits:
+     `review/<parent slug>..review/<child slug>`; the brief names that
+     range, and the reviewer never re-reviews the parent's commits.
+  3. **Land order.** The child lands only after its parent is on master
+     (the push worker refuses a child whose parent's patch-ids are not on
+     trunk: the S1 check of F3's train reads the same). Under F3 a stack
+     goes into one train, parent first; a red parent sends back the whole
+     stack.
+  4. **The parent moves.** When the parent's review branch is sent back and
+     amended, or rebased onto a moved trunk: the child is told (spool note,
+     kind `note`, `PARENT-MOVED <old sha> <new sha>`) and rebases its own
+     commits with `git rebase --onto <new parent head> <old parent head>`;
+     a conflict is a blocker to the child, as any rebase conflict is today.
+     A child review PASS on the old parent head stays valid when its own
+     patch-ids are unchanged after the rebase (F12's re-review rule: the fix
+     only); else it is reviewed again.
+  5. **The parent ends.** A parent that is dropped (`diss`) ends its
+     stack: each child is told and either rebases onto trunk (its brief
+     says it can stand alone) or ends too. Depth: at most 2 children on one
+     parent chain, so a send-back moves at most 2 lanes.
+- **Keeps.** S1 (each commit is reviewed once, by its own lane's R7; the
+  land order keeps an unreviewed parent off master), S5 (the `--onto`
+  rebase is the child's own branch; nothing force-pushes master), S7 (a
+  child records its files like any lane; its parent's files are in its
+  base, not its change).
+- **Measure.** R00: for stacked rows, parent push -> child start, and child
+  start -> child land, against `After:` rows of the same week (place ->
+  land); rebases forced by a parent move per stack.
+- **Test (RED first).** `orc/tests/spl-spawn-stack.tst.sh` (new): a fixture
+  origin with `review/p` and a `Stack-On: p` row: the row is placed and its
+  worktree head is `review/p`'s; the child brief's review range is
+  `review/p..review/c`; RED controls: the child's land is refused while
+  `review/p` is not on trunk; after `review/p` is amended, the
+  `PARENT-MOVED` note goes out and the rebase keeps only the child's own
+  commits; a third level of stack is refused.
+- **Undo.** cnf `env.box.spawn.stack_on: false`: a `Stack-On:` line is read
+  as `After:` (wait for the land), as today.
+- **Open questions for the owner.**
+  1. Start on the parent's self-check PASS (proposed), or only on its R7
+     PASS (fewer rebases, later start)?
+  2. The depth cap of 2: right, or 1 (parent and one child) at first?
+
+### 2.16 F16: contract tests, WUI canary, SLO rollback (SPL-8404)
+
+Owner HUM-10, topic `d3ad74f8`: "Swap heavy E2E tests for contract tests
+... keep only a minimal smoke suite in the critical path. Shift verification
+to progressive delivery ... canary rollouts ... automated rollback triggers
+tied to real-time error rates and latency SLOs". Poll `505a1752`, owner
+answer msg `d8d8194c`: "A,B,C — API contract tests between the WUI and the
+hub, and the browser e2e cut to a smoke set in the critical path; A canary
+for the WUI too (a Firebase Hosting preview channel, then promote); A
+rollback trigger on latency and error SLOs after the canary window". Read
+2026-12-18 on `origin/master` `a3bd56bac`.
+
+#### 2.16.1 Row F (R23): WUI-hub contract tests, browser e2e cut to a smoke set
+
+- **Today.**
+  - The hub publishes `csi-spl-api/src/go/spool-hub-api/internal/hub/openapi.json`
+    (376 paths, 484 operations, 184 of them with a response body schema);
+    `openapi_routes_test.go` proves every `/v1` route has exactly one
+    operation and every operation a route (spec 104). Nothing checks the
+    WUI against it: `git grep -l -w pact` -> none, and the WUI's
+    in-browser mock tenant (`csi-spl-wui/src/utils/spool-client-mock.mjs`
+    and the other `*-mock.mjs`) answers what the e2e tests read, with no
+    check that it answers what the hub answers.
+  - Browser e2e: `csi-spl-wui/tests/e2e` holds 492 `*.test.mjs` and 148
+    `*.proof.mjs`, all on the mock tenant (`NUXT_PUBLIC_USE_MOCK: "1"`,
+    `10_ci-quality.yml:830`). In the critical path today: the land gate's
+    `wui-e2e` part (mapped files, at most `PRE_PUSH_E2E_MAX` 35 and
+    `PRE_PUSH_E2E_BUDGET` 240 CI seconds, `iac/run/check-pre-push-e2e.func.sh:44-45`),
+    then wf 10's mapped shards on a push and the whole suite on 8 shards
+    on the 3-hourly run (`10_ci-quality.yml:866-886`). The WUI deploy
+    (wf 30) waits only for its unit tests + typecheck (`30_wui-build-deploy.yml:356`),
+    not for e2e.
+- **Target.**
+  1. **Contract tests, both sides of one file.** `openapi.json` is the
+     contract. Hub side: a Go test runs each operation that has a
+     response schema against the test hub and validates the body (status
+     and schema); an operation the WUI calls must have one. WUI side: a
+     unit test lists every hub call of `spool-client.mjs` (method + path
+     template) and fails on one that is not an operation of `openapi.json`,
+     and validates every mock-tenant answer for that call against its
+     response schema, so the mock the e2e tests drive cannot drift from the
+     hub. Both run in the module suites (F1), seconds, no browser.
+  2. **A smoke set.** `csi-spl-wui/tests/e2e/smoke.txt` lists at most 15
+     files: sign-in, workspace load, post and read a message, open a topic,
+     the phone layout, no console errors, no horizontal scroll at 360 px
+     (the flows that only a browser shows). Only those run in the land gate
+     and in wf 10's push run; the rest of the e2e suite runs on the
+     3-hourly full run and on a WUI change's own self-check (its mapped
+     files), off the land path. A red there is F5's, as today.
+  3. **Measured cut**: e2e files on the land path from up to 35 per push to
+     at most 15, the same 15 every time.
+- **Keeps.** S6 (each contract test ships with a red control); the
+  CLAUDE.md cheap-gate row "anything the browser renders: test:e2e" stays
+  for the lane's own self-check (its mapped files) before the review; the
+  `e2e-no-swallowed-waits` rules hold for the smoke files; F5 bounds a red
+  only the full run sees.
+- **Measure.** R00: land-gate `wui-e2e` part seconds per push (p50, p90),
+  wf 10 e2e shard minutes per push, reds first seen by the 3-hourly run
+  and not by the smoke set (target: no rise in red hours, F5), contract
+  test count against operations the WUI calls (target: all).
+- **Test (RED first).** `csi-spl-wui/tests/unit/hub-contract.test.mjs`
+  (new) and `internal/hub/openapi_contract_test.go` (new); RED controls: a
+  WUI call to a path not in `openapi.json` fails; a mock answer with a
+  field renamed fails the schema; a hub handler that drops a required field
+  fails the Go side. `iac/tests/ci-wui-e2e-plan.tst.sh`: a push run selects
+  only `smoke.txt` files; RED: a non-smoke file on the land path.
+- **Undo.** cnf `env.prepush.wui_e2e_smoke_only: false`: the land gate and
+  wf 10's push run map e2e files as today; the contract tests stay (they
+  only add).
+- **Open questions for the owner.**
+  1. 300 of 484 operations have no response schema: write schemas for the
+     calls the WUI makes first (proposed), or for all?
+  2. Who keeps `smoke.txt`: the owner's list, or the 15 files that caught
+     the most reds in R00's history?
+  3. Pact-style consumer contracts (a broker, versioned) or the one
+     `openapi.json` both sides test against (proposed: no new tool)?
+
+#### 2.16.2 Row G (R24): a WUI canary on a Firebase Hosting preview channel
+
+- **Today.** wf 30 deploys the WUI straight to the live site:
+  `firebase-tools deploy --only hosting` (`30_wui-build-deploy.yml:586-594`),
+  dev and prd as two legs of one matrix that run side by side
+  (`fail-fast: false`, `:204`; no `max-parallel`), then probes that
+  `build.json` names the deployed commit and `/` answers 200. No preview
+  channel is used: `git grep -i 'hosting:channel'` -> none. A bad bundle is
+  served to every user at once; going back is a new deploy of the old
+  commit.
+- **Target.**
+  1. **Preview first.** Each env deploys the bundle to a preview channel
+     (`firebase hosting:channel:deploy canary-<sha8> --expires 1d`), which
+     gets its own URL and serves no user.
+  2. **The window.** On the preview URL: the probes of today (`build.json`
+     commit, `/` 200), the smoke set of row F run against it with a real
+     hub (not the mock), and a console-error check, for
+     `env.wui.canary.minutes` (proposed 5).
+  3. **Promote.** All green: `firebase hosting:clone <site>:canary-<sha8>
+     <site>:live` (the same files, no rebuild), then today's live probes.
+     A red: the live site is untouched, the leg fails, the channel expires.
+  4. **Dev before prd.** prd's leg waits for dev's promote (S4), which today
+     runs side by side.
+- **Keeps.** S4 (dev leads prd, now in order); S2 (the deploy SA and its
+  roles are unchanged; a channel is a Hosting deploy the same SA may make;
+  the terraform side, if any, is the owner's go); "done means deployed on
+  dev and prd" (`do_check_deploy_lag` reads live, which moves only on the
+  promote).
+- **Measure.** R00 / `do_check_deploy_lag`: push -> live time per env
+  (before / after: the window adds minutes), bad WUI deploys stopped at the
+  canary (count), and rollback deploys of the WUI per month (target down).
+- **Test (RED first).** `orc/tests/wui-canary-flow.tst.sh` (new) on a
+  stubbed `firebase-tools`: a green window calls `hosting:clone` once and
+  only after the probes; RED controls: a red probe on the channel still
+  clones; prd clones before dev's promote; a stale `build.json` on the
+  channel passes.
+- **Undo.** cnf `env.wui.canary.enabled: false`: wf 30 deploys to live as
+  today.
+- **Open questions for the owner.**
+  1. Smoke on the preview channel against the real dev / prd hub: it writes
+     a message there; a test workspace per env (proposed), or read-only
+     smoke only?
+  2. A share of live traffic (a true canary) needs the load balancer in
+     front of Hosting; the preview channel serves no user. Is
+     preview-then-promote enough (proposed), or is a traffic split wanted?
+
+#### 2.16.3 Row H (R25): rollback on latency and error SLOs after the canary window
+
+- **Today.**
+  - The hub rolls through a canary (SPL-2249) on dev and on prd (cnf
+    `env.hub.cloud_run.canary.enabled: true` in `prd.env.yaml:337-339`;
+    defaults `all.env.yaml:485-508`: 10 %, window 3..10 min, 7 probes, 5xx
+    gate `max_5xx` 3 and `max_5xx_pct` 1). `do_canary_hub_deploy`
+    (`orc/run/canary-hub-deploy.func.sh`) judges 5xx and the WebSocket
+    upgrades of the new revision during the window only, no latency; on
+    pass it moves traffic `--to-latest` (`:159`) and nothing watches the
+    revision after that.
+  - The 070 alert policies (`csi-spl-iac/src/terraform/070-gcp-monitoring/05-policies.tf`:
+    uptime, 429, 5xx rate `:92`, error logs, memory, instances) notify; none
+    rolls back. Cloud Run's `request_latencies` carry no path (`:285`).
+- **Target.**
+  1. **The SLOs.** cnf `env.hub.cloud_run.slo`: error rate (5xx share of
+     requests, proposed < 1 % over 5 min) and latency (p95 of
+     `request_latencies`, proposed < the previous revision's p95 x 1.5 and
+     < 2 s, WebSocket upgrades excluded: a WS is one request for its whole
+     life).
+  2. **The watch.** After the promote, `do_canary_hub_deploy` hands over to
+     a watch for `env.hub.cloud_run.slo.watch_minutes` (proposed 30): every
+     minute it reads the new revision's Monitoring series and compares
+     them with the SLOs and with the old revision's last hour.
+  3. **The trigger.** A breach for 2 reads in a row pins the previous
+     revision at 100 % (`CANARY_CMD=rollback` does this today for a split),
+     logs `SLO-ROLLBACK <rev> <metric> <value>`, and tells the orchestrator
+     and the holder (spool note): F5's red rule takes it from there (fix
+     forward or revert the commit). A rollback across a migration is
+     refused (S8): the watch only alerts there.
+  4. **The WUI.** Row G's promote is the WUI's window; its rollback is a
+     `hosting:clone` of the previous live version, on the same trigger read
+     from the hub's error rate for WUI routes (open question 2).
+- **Keeps.** S2: a rollback to the previous revision is the deploy's own
+  undo, already done by `CANARY_CMD=rollback` without an owner go; it never
+  applies terraform or changes IAM. S4 (dev first: the watch runs on dev
+  before prd's roll starts); S8 (no rollback over a migration).
+- **Measure.** R00: SLO breaches per week, rollbacks fired, time from
+  breach to rollback (target < 3 min), false rollbacks (rollback with no
+  fix commit after, target 0), red hours on prd.
+- **Test (RED first).** `orc/tests/canary-hub-deploy.tst.sh`, new cases on
+  stubbed Monitoring reads: a p95 above the SLO for 2 reads pins the old
+  revision; RED controls: one bad read rolls back (must not); a breach after
+  `watch_minutes` rolls back (must not); a rollback across a migration
+  fires (must not).
+- **Undo.** cnf `env.hub.cloud_run.slo.watch_minutes: 0`: the canary ends at
+  the promote, as today.
+- **Open questions for the owner.**
+  1. The thresholds (1 % 5xx, p95 x 1.5 and 2 s, 30 min watch) are
+     proposals: the owner's numbers?
+  2. The WUI has no server-side metric of its own on Hosting: roll it back
+     on the hub's error rate, on client error reports, or keep the WUI to
+     row G's pre-promote window only?
+
 ## 3. Interactions
 
 1. **F1 x F6.** F1's "quick tests before review" and F6's "full module suite
@@ -1314,6 +1697,20 @@ file is in a live lane.
 |---|---|---|---|---|---|---|---|
 | R18 | F11 | strip heavy linters, type-checkers, and integration/unit suites from `hooks/pre-push` (keep only sub-second formatting, secret scanning, and non-ff/ack/commit-msg guards; target `< 1 s`); offload heavy static analysis to parallel CI jobs; land gate (`do_spl_push_master` / F3 train) keeps F1 correctness & module checks | `orc/features/spawn-agents/hooks/pre-push`, `iac/run/check-pre-push.func.sh` (hook vs land-gate profile), `.github/workflows/10_ci-quality.yml` (parallel lint jobs), `spawn-agents/tests/test-pre-push-subsecond.sh` (new), `csi-spl-doc/doc/md/pre-push-gate.md` | `test-pre-push-subsecond.sh`: fixture push touching `.go/.ts/.sh/.tf` completes `< 1 s`; RED: invoking a heavy linter or suite fails part-selection and timing check | `complex_coding` | claude / agy | R02 |
 | R19 | F11 | shared build and test cache across CI runners and agent worktrees (Go build/test cache, pnpm/WUI store & build cache, content-keyed test-verdict cache); candidate tools evaluated first (Bazel, Nx, Turborepo, sccache, or GCS CAS), no choice made here | `iac/run/check-pre-push.func.sh` (remote verdict cache backend), `.github/workflows/10_ci-quality.yml`, `.github/workflows/20_hub-build-deploy.yml`, `.github/workflows/30_wui-build-deploy.yml`, `orc/run/report-delivery-throughput.func.sh` (hit rate & minutes saved), `iac/tests/shared-cache-verdict.tst.sh` (new), `csi-spl-doc/doc/md/pre-push-gate.md` | `shared-cache-verdict.tst.sh`: second clean worktree gets cache HIT on identical inputs; RED: mutating any input file or toolchain version causes MISS and re-run | `complex_coding` | claude / agy | R00, R18 |
+
+## 4b. Build rows for F15 and F16 (R20..R25)
+
+Each row's open questions (sections 2.15, 2.16) are the owner's before it
+is placed.
+
+| row | F | what | files (only these) | test (RED first) | kind | vendor | After |
+|---|---|---|---|---|---|---|---|
+| R20 | F15 | diff-size cap: count, exempt list, `diff-cap:` in the self-check line, `SPLIT` above `env.box.diff_cap.lines`, review-go rc for a change above it without `Diff-cap-ok:` | `orc/run/spl-diff-cap.func.sh` (new), `orc/run/assets/spl-diff-cap/exempt.txt` (new), `orc/tests/spl-diff-cap.tst.sh` (new), `orc/run/spl-review-ready.func.sh` (one call), `orc/run/spl-review-go.func.sh` (one rc), `csi-spl-cnf/csi-spl/all.env.yaml` (`env.box.diff_cap` only), `csi-spl-doc/doc/md/rounds-rulebook.md` | RED: a hand-edited `*.tfvars` is exempt; a 201-line change passes; `Diff-cap-ok:` with no owner message passes | `complex_coding` | claude / agy | R04 |
+| R21 | F15 | docs and tests on the deterministic gates alone: the tests path class, the high-risk and baseline exclusions, the assertion-count check, the GO without review line | `orc/run/spl-review-go.func.sh`, `orc/tests/spl-review-go.tst.sh`, `csi-spl-cnf/csi-spl/all.env.yaml` (`env.box.review_depth.docs_tests_no_r7` only), `csi-spl-doc/specs/206-delivery-throughput/review-depth-by-type.md`, `csi-spl-doc/doc/md/rounds-rulebook.md` (2.7.3 only) | RED: a store test, a deleted test, a test with one assertion fewer, a baseline change or a spec GOs without a review | `complex_coding` | claude / agy | R08 (same review-go file), R20 |
+| R22 | F15 | stacked lanes: `Stack-On:`, worktree on the parent's review head, child review range, land order, `PARENT-MOVED` note, depth cap | `orc/run/spl-spawn-after.func.sh`, `orc/features/spawn-agents/scripts/spawn-core.inc.sh` (the `worktree add` base only), `orc/run/spl-push-master.func.sh` (the parent check only), `orc/tests/spl-spawn-stack.tst.sh` (new), `csi-spl-doc/specs/157-dispatch-automation/spec.md` (section 4.2 only) | RED: a child lands before its parent; a parent move keeps the parent's old commits in the child; a third level is placed | `complex_coding` | claude / agy | R10, R12 (land order in the train) |
+| R23 | F16 | contract tests on `openapi.json` (WUI calls + mock answers; hub handlers), `smoke.txt`, land gate and wf 10 push run on the smoke set | `csi-spl-wui/tests/unit/hub-contract.test.mjs` (new), `csi-spl-api/src/go/spool-hub-api/internal/hub/openapi_contract_test.go` (new), `csi-spl-api/src/go/spool-hub-api/internal/hub/openapi.json` (response schemas the WUI needs), `csi-spl-wui/tests/e2e/smoke.txt` (new), `iac/run/check-pre-push-e2e.func.sh`, `iac/tests/ci-wui-e2e-plan.tst.sh`, `.github/workflows/10_ci-quality.yml` (the e2e plan only), `csi-spl-doc/doc/md/pre-push-gate.md` | RED: a WUI call not in the contract passes; a renamed mock field passes; a non-smoke file runs on the land path | `complex_coding` | claude / agy | none |
+| R24 | F16 | WUI canary: preview channel deploy, window probes + smoke on the channel, `hosting:clone` promote, prd after dev | `.github/workflows/30_wui-build-deploy.yml` (the deploy steps only), `orc/run/wui-canary.func.sh` (new), `orc/tests/wui-canary-flow.tst.sh` (new), `csi-spl-cnf/csi-spl/all.env.yaml` (`env.wui.canary` only), `csi-spl-doc/doc/md/developer-guide.md` via its qto doc (1.2 only) | RED: a red channel probe promotes; prd promotes before dev | `complex_coding` | claude / agy | R23 (the smoke set) |
+| R25 | F16 | SLO watch after the hub promote: `env.hub.cloud_run.slo`, Monitoring reads, 2-read trigger, `CANARY_CMD=rollback`, no rollback over a migration, the note to the orchestrator | `orc/run/canary-hub-deploy.func.sh`, `orc/tests/canary-hub-deploy.tst.sh`, `csi-spl-cnf/csi-spl/all.env.yaml` (`env.hub.cloud_run.slo` only), `.github/workflows/20_hub-build-deploy.yml` (the watch step only), `csi-spl-doc/doc/md/runbook-orchestrator.md` (one section) | RED: one bad read rolls back; a breach after the watch rolls back; a rollback over a migration fires | `complex_coding` | claude / agy | R07 (F5's red rule) |
 
 ## 5. Open points for the panel and the owner
 

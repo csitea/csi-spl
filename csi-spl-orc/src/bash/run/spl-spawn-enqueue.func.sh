@@ -68,6 +68,11 @@
 # @description slug (SPL-7202, spec 039 section Reviewer); the placement sets
 # @description the agent <ID>@<box>. A refused write leaves the reviewer as it
 # @description was (one line) and the ask is queued anyway.
+# @description An R7 seat whose SPAWN_PLACE slug ends in -reviewer is refused
+# @description (one FATAL line, nothing queued) when its brief holds no line
+# @description that asks for the `review: <you>@<box> ... ran: ... | log: ...`
+# @description first line: without it the seat's verdict cannot be checked by
+# @description do_spl_review_line_check (SPL-8443). SPAWN_HEADER_CHECK=off skips it.
 # @param SPAWN_CLASS (required) - ci (a CI-red fix on trunk), refactor, bug or feature; no default, never guessed
 # @param SPAWN_URGENT (optional) - 1: a bug placed even over its band (owner-reported prd breakage; the dispatcher's call)
 # @param SPAWN_BYPASS (optional) - the owner message id (a UUID) that explicitly asked for this feature outside the bands; ONLY on the owner's ask, recorded and listed by do_spl_spawn_share. The owner's review-seat GO (SPL_SPAWN_REVIEW_SEAT_GO) also takes a review seat of class refactor or bug (SPL-3349), queued as a feature + bypass, the hub's one flag ahead of the bands (SPL-5638); unset on a review seat (a SPAWN_PLACE slug ending in -reviewer, or a -panel-seat panel seat since SPL-6834; no SPAWN_URGENT) it IS that GO (SPL-3762)
@@ -283,6 +288,7 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
     local brief; brief="$(SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" spl_spawn_place_brief "${place#*:}")"
     [[ -z "$brief" ]] || LI_REFUSED="ask not queued" li_brief_epic_spec "$brief" >/dev/null || return 1
     [[ -z "$brief" ]] || spl_spawn_q_enqueue_header "$brief" || return 1  # spec 193 O3
+    [[ -z "$brief" ]] || spl_spawn_q_enqueue_review_line "$place" "$brief" || return 1  # SPL-8443
     local closed; closed="$([[ -z "$brief" ]] || li_brief_epic_closed "$brief")"
     [[ "$closed" != *$'\t'auto-closed ]] || { spl_spawn_q_enqueue_reopen "$brief" "${place#*:}" "${closed%$'\t'auto-closed}"; closed=""; }
     [[ -z "$closed" ]] || { do_log "FATAL ask not queued: $closed" >&2; return 1; }
@@ -323,6 +329,21 @@ spl_spawn_q_enqueue_header() {  # BRIEF
   out="$(spl_brief_header_missing "$1" "$cnf")" ||
     do_log "WARN brief header (spec 193 O3, SPAWN_HEADER_CHECK=warn): brief $1: $(paste -sd';' <<<"$out" | sed 's/;/; /g')" >&2
   return 0
+}
+
+# SPL-8443: an R7 seat (a placement slug ending in -reviewer) whose brief
+# does not ask for the `review: <you>@<box> <vendor> PASS|FAIL <sha> ran: ...
+# | read: ... | log: ...` first line sends a verdict do_spl_review_line_check
+# cannot verify, and the round is redone (c-382 SPL-8435, c-388 SPL-8422 r2 on
+# 2026-12-18; n=2, a brief with the line got a checked one back, n=1). Such a
+# brief is refused here, while its writer can add the line. Any other slug,
+# and SPAWN_HEADER_CHECK=off (a restore of a row checked at its first
+# enqueue), is not read.
+spl_spawn_q_enqueue_review_line() {  # PLACE BRIEF
+  [[ "${1#*:}" == *-reviewer && "${SPAWN_HEADER_CHECK:-warn}" != off ]] || return 0
+  grep -qE 'review: <you>@<box>.*ran:.*\|[[:space:]]*log:' "$2" && return 0
+  do_log "FATAL ask not queued: R7 seat $1: brief $2 asks for no \`review: <you>@<box> <vendor> PASS|FAIL <40-hex sha> ran: <each command> | read: <real outputs> | log: <you>@<box>:<session log>\` first line, so do_spl_review_line_check could not verify its verdict (SPL-8443): add that line to the brief" >&2
+  return 1
 }
 
 # SPL-6167 (bug round 33 row 01, the holder's option A, msg 08e9399f): a

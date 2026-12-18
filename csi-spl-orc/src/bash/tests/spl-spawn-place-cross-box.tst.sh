@@ -201,7 +201,10 @@ on() {  # BOX ACTION [env...]
 hubrow() { jq -c --arg i "$1" '.[] | select(.ask_id == $i)' "$T/hub/main.json" 2>/dev/null; }
 field() { jq -r ".$2 // \"\"" <<<"$(hubrow "$1")"; }
 brief() {  # BOX SLUG
-  printf 'Kind: simple_coding\nEpic: SPL-8\nSpec: csi-spl-doc/specs/135-work-process\nTopic: 7c0de153-0000-4000-8000-000000007310\nbrief\n' >"$T/$1/briefs/$2.md"
+  # an R7 seat brief (claim-seat-reviewer) asks for the review: first line, or the enqueue refuses it (SPL-8443)
+  # shellcheck disable=SC2016 # the backticks are the brief's literal text
+  printf 'Kind: simple_coding\nEpic: SPL-8\nSpec: csi-spl-doc/specs/135-work-process\nTopic: 7c0de153-0000-4000-8000-000000007310\nbrief\n%s\n' \
+    'ONE first line `review: <you>@<box> claude PASS|FAIL <40-hex sha> ran: <each command> | read: <real outputs> | log: <you>@<box>:<session log>`' >"$T/$1/briefs/$2.md"
 }
 # queue ID with SLUG from BOX, AGO seconds ago (the hub's enqueued_at)
 queue() {  # BOX ID SLUG AGO

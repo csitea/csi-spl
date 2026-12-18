@@ -43,7 +43,7 @@ do_spl_claude_account_moves() {
   [[ "$dry" == 0 || "$dry" == 1 ]] || { _cam_say "FATAL DRY_RUN must be 0, 1 or cnf, got: '$dry'"; return 2; }
   mode=plan; ((dry == 0)) && mode=apply
   trusted="$(_cam_trusted "$cnf")" || { _cam_say "FATAL the private overlay's section claude_trusted_accounts does not read"; return 2; }
-  t="$(grep -c @ <<<"$trusted")"
+  t="$(_cam_count "$trusted")"
   ((t > 0)) || { _cam_say "skip: the trusted list is empty on this box (private overlay, section claude_trusted_accounts)"; return 0; }
   while IFS=$'\t' read -r u f; do
     [[ -n "$u" ]] || continue
@@ -56,6 +56,13 @@ do_spl_claude_account_moves() {
   ((n > 0)) || { _cam_say "FATAL no user named: box.env SPOOL_AGENT_USER / SPOOL_UI_USER or CLAUDE_MOVES_USERS"; return 2; }
   _cam_say "files=$n trusted=$t add=$added dry=$dry rc=$rc"
   return "$rc"
+}
+
+# _cam_count <list>: the unique trusted addresses, as the helper counts them
+# (trimmed, lowercased, one @, no space).
+_cam_count() {
+  tr -d '\r' <<<"$1" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' |
+    grep -E '^[^@[:space:]]+@[^@[:space:]]+$' | sort -u | grep -c . || true
 }
 
 _cam_say() { printf 'claude-account-moves@%s: %s\n' "$(spl_box_key SPOOL_BOX_TAG 2>/dev/null || true)" "$*"; }

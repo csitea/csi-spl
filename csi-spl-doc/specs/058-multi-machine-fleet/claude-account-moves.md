@@ -41,7 +41,10 @@ part: `csi-spl-orc/src/bash/scripts/claude-account-moves.sh`).
 - How: as the file's own user (`sudo -n -u <user> -H` for another user), a
   `.claude.json.bak` (0600), then a 0600 temp file in the same directory,
   checked as JSON, `mv`'d over the file, only while the file is still the one
-  read (sha256; else read again, 3 tries).
+  read (sha256; else read again, 3 tries). The recheck and the `mv` are two
+  steps: a claude write in that short window is lost, and a running claude
+  that later writes its in-memory copy can drop the new entries. Neither
+  loses an approval for long: the next 5-minute run adds them again.
 - Output: counts only, one line per user, `known= trusted= matched= unseen=
   keys= have= add= wrote=`, then `files= trusted= add= dry= rc=`. Never an
   address, uuid or token; the addresses reach the helper on stdin, not argv.

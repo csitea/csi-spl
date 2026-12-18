@@ -10,7 +10,7 @@
 # and UNIONs approvedAccountMoves with every directed pair of their
 # "login:<account uuid>:<org uuid>" keys, "<from>><to>": true. An entry already
 # there is kept as it is; one that says false is set true (the owner approves
-# every move between his own accounts); nothing is ever removed.
+# every move between the owner's own accounts); nothing is ever removed.
 #
 # apply: only when something is to add: a .bak first (mode 0600), then a temp
 # file in the same directory, mode 0600, checked as JSON, mv'd over the file;

@@ -16,6 +16,9 @@
 #      a missing file is nothing to do
 #   8. red control: a helper that replaces approvedAccountMoves instead of
 #      adding to it fails case 2
+#   9. the user path (box.env users, getent, sudo -n -u; shims): the WARN when
+#      SPOOL_UI_USER is unset, one file when both users are one, a bad name and
+#      a missing user skipped, a sudo refusal FAILED rc 1; red control
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -41,7 +44,7 @@ fixture() {
       "login:kept-1:kept-2>login:kept-3:kept-4": true}}' >"$F"
   chmod 600 "$F"; rm -f "$F.bak"
 }
-printf 'claude_trusted_accounts:\n  - user1@example.com\n  - user2@example.com\n  - USER4@example.com\n  - user9@example.com\n' >"$T/overlay.yaml"
+printf 'claude_trusted_accounts:\n  - user1@example.com\n  - user2@example.com\n  - USER4@example.com\n  - user9@example.com\n  - User1@EXAMPLE.com\n' >"$T/overlay.yaml"
 printf 'env:\n  box:\n    auth_replicator:\n      trusted_accounts: []\n    claude_account_moves:\n      apply: false\n' >"$T/cnf/off.yaml"
 printf 'env:\n  box:\n    auth_replicator:\n      trusted_accounts: []\n    claude_account_moves:\n      apply: true\n' >"$T/cnf/on.yaml"
 HELPER="$PROJ_ROOT/src/bash/scripts/claude-account-moves.sh"
@@ -50,11 +53,12 @@ HELPER="$PROJ_ROOT/src/bash/scripts/claude-account-moves.sh"
 run() {
   local n="$1"; shift
   env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPOOL_TEST=1 SPOOL_BOX_TAG=box1 SPL_PRIVATE_CNF="$T/overlay.yaml" \
-    CLAUDE_MOVES_CNF="$T/cnf/off.yaml" CLAUDE_MOVES_FILES="$F" MUT="${MUT:-}" "$@" bash -c '
+    CLAUDE_MOVES_CNF="$T/cnf/off.yaml" CLAUDE_MOVES_FILES="$F" MUT="${MUT:-}" MUTT="${MUTT:-}" "$@" bash -c '
     set -uo pipefail
     for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh; do source "$f"; done
     do_log() { echo "$*"; }
     source "$PROJ_PATH/src/bash/run/spl-claude-account-moves.func.sh"
+    if [[ -n "$MUTT" ]]; then eval "$(declare -f _cam_targets | sed "/seen+=/d")"; fi
     if [[ -n "$MUT" ]]; then eval "$(declare -f _cam_one | sed "s#bash \"\$s\"#bash \"$MUT\"#")"; fi
     do_spl_claude_account_moves' >"$T/$n.log" 2>&1 </dev/null
   echo $? >"$T/$n.rc"
@@ -70,6 +74,8 @@ fixture; cp "$F" "$T/orig"
 run dry
 [[ "$(cat "$T/dry.rc")" == 0 ]] && grep -q 'user=.* add=5 wrote=0' "$T/dry.log" && cmp -s "$F" "$T/orig" && [[ ! -e "$F.bak" ]] &&
   pass "1. DRY_RUN default: add=5 counted, file untouched, no .bak" || fail "1. dry run: rc=$(cat "$T/dry.rc") $(cat "$T/dry.log")"
+grep -q 'files=1 trusted=4 add=5' "$T/dry.log" && [[ "$(grep -c 'trusted=4 ' "$T/dry.log")" == 2 ]] &&
+  pass "1. both trusted= count the unique addresses (a case twin counted once)" || fail "1. trusted counts: $(cat "$T/dry.log")"
 
 # 2. apply
 check_apply() {
@@ -124,5 +130,55 @@ if cmp -s "$HELPER" "$T/mut.sh"; then fail "8. red control: the mutation did not
   out="$(check_apply red x)"
   [[ "$out" == FAIL* ]] && pass "8. red control: a helper that drops the entries already there fails case 2" || fail "8. red control passed: $out"
 fi
+
+# 9. the user path the cron takes (no CLAUDE_MOVES_FILES): box.env names the
+#    users, getent finds their homes, sudo -n -u runs the helper as each one.
+#    Shims on PATH: getent knows agentu and uiuser (fixture homes), sudo logs
+#    its argv and runs the rest as the test user, or refuses (sudo.fail).
+mkdir -p "$T/bin" "$T/h/agentu" "$T/h/uiuser"
+cat >"$T/bin/getent" <<SH
+#!/usr/bin/env bash
+case "\$2" in agentu|uiuser) echo "\$2:x:4242:4242::$T/h/\$2:/bin/bash" ;; *) exit 2 ;; esac
+SH
+cat >"$T/bin/sudo" <<SH
+#!/usr/bin/env bash
+echo "\$*" | cut -d' ' -f1-4 >>"$T/sudo.log"
+[[ -e "$T/sudo.fail" ]] && { echo "sudo: a password is required" >&2; exit 1; }
+while [[ "\${1:-}" == -* ]]; do [[ "\$1" == -u ]] && shift; shift; done
+exec "\$@"
+SH
+chmod +x "$T/bin/getent" "$T/bin/sudo"
+homes() { local u; for u in agentu uiuser; do fixture; cp "$F" "$T/h/$u/.claude.json"; rm -f "$T/h/$u/.claude.json.bak"; done; cp "$F" "$T/orig"; rm -f "$T/sudo.log" "$T/sudo.fail"; }
+urun() { local n="$1" e="$2"; shift 2; printf '%b' "$e" >"$T/$n.env"
+  run "$n" PATH="$T/bin:$PATH" CLAUDE_MOVES_FILES= SPOOL_BOX_ENV="$T/$n.env" "$@"; }
+untouched() { cmp -s "$T/h/$1/.claude.json" "$T/orig" && [[ ! -e "$T/h/$1/.claude.json.bak" ]]; }
+
+homes; urun uiunset 'SPOOL_AGENT_USER=agentu\n' DRY_RUN=0
+[[ "$(cat "$T/uiunset.rc")" == 0 ]] && grep -q 'WARN box.env names no SPOOL_UI_USER' "$T/uiunset.log" &&
+  grep -q 'user=agentu .*add=5 wrote=1' "$T/uiunset.log" && grep -q 'files=1 ' "$T/uiunset.log" &&
+  [[ "$(cat "$T/sudo.log")" == "-n -u agentu -H" ]] && untouched uiuser &&
+  pass "9. SPOOL_UI_USER unset: the WARN, the agent user's file only, written via sudo -n -u agentu -H" || fail "9. UI user unset: rc=$(cat "$T/uiunset.rc") $(cat "$T/uiunset.log") sudo=$(cat "$T/sudo.log" 2>/dev/null)"
+
+homes; urun same 'SPOOL_AGENT_USER=uiuser\nSPOOL_UI_USER=uiuser\n'
+[[ "$(cat "$T/same.rc")" == 0 ]] && grep -q 'files=1 ' "$T/same.log" && ! grep -q WARN "$T/same.log" && untouched uiuser &&
+  pass "9. SPOOL_AGENT_USER = SPOOL_UI_USER: one file, no WARN, a dry run writes nothing" || fail "9. same user: $(cat "$T/same.log")"
+
+homes; urun skips '' DRY_RUN=0 'CLAUDE_MOVES_USERS=agentu,Bad User,ghost,agentu'
+[[ "$(cat "$T/skips.rc")" == 0 ]] && grep -q "WARN 'Bad' is not a user name: skipped" "$T/skips.log" &&
+  grep -q 'WARN no user ghost on this box: skipped' "$T/skips.log" && grep -q 'files=1 ' "$T/skips.log" &&
+  [[ "$(grep -c . "$T/sudo.log")" == 1 ]] && untouched uiuser &&
+  pass "9. a bad name and a user getent does not find: WARN, skipped, rc 0; a name twice runs once" || fail "9. skips: rc=$(cat "$T/skips.rc") $(cat "$T/skips.log")"
+
+homes; touch "$T/sudo.fail"; urun sudono 'SPOOL_AGENT_USER=agentu\nSPOOL_UI_USER=uiuser\n' DRY_RUN=0
+[[ "$(cat "$T/sudono.rc")" == 1 ]] && [[ "$(grep -c 'FAILED (exit 1): sudo: a password is required' "$T/sudono.log")" == 2 ]] &&
+  grep -q 'files=2 .*rc=1' "$T/sudono.log" && untouched agentu && untouched uiuser &&
+  pass "9. sudo refuses: FAILED per user, rc 1, both files untouched" || fail "9. sudo refusal: rc=$(cat "$T/sudono.rc") $(cat "$T/sudono.log")"
+
+# 9 red control: _cam_targets without its each-user-once guard fails the
+# one-file case
+homes; MUTT=1 urun samered 'SPOOL_AGENT_USER=uiuser\nSPOOL_UI_USER=uiuser\n'
+grep -q 'files=1 ' "$T/samered.log" && fail "9. red control: a doubled user still read files=1" ||
+  pass "9. red control: without the each-user-once guard the one-file case fails ($(grep -o 'files=[0-9]*' "$T/samered.log"))"
+if grep -iE '@example|0000000000|kept-' "$T"/*.log >/dev/null; then fail "9. an address or id reached the output"; else pass "9. no address and no id in the user-path output"; fi
 
 [[ $fails -eq 0 ]] && echo "ALL PASS" || { echo "$fails FAIL"; exit 1; }

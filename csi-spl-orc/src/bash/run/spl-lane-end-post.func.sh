@@ -518,10 +518,14 @@ _spl_lane_end_followup() {
 
 # _spl_lane_end_file TITLE TOPIC EPIC SPEC FROM LANE KEY POLL MSG: file the
 # follow-up issue. Unset, not empty: a set ISSUE_* goes to the hub as a flag.
+# The description carries its own Context / Why line (SPL-8203, spec 135
+# section 12), so a caller's ISSUE_CONTEXT is unset too: one line, not two.
 _spl_lane_end_file() (
-  unset ISSUE_PARENT ISSUE_DESCRIPTION_FILE ISSUE_OWNER_GO ISSUE_LABELS ISSUE_ASSIGNEE ISSUE_PRIORITY ISSUE_LEVEL ISSUE_DEADLINE
+  unset ISSUE_PARENT ISSUE_DESCRIPTION_FILE ISSUE_OWNER_GO ISSUE_LABELS ISSUE_ASSIGNEE ISSUE_PRIORITY ISSUE_LEVEL ISSUE_DEADLINE ISSUE_CONTEXT
   ISSUE_TITLE="$1" ISSUE_DISCUSSIONS="$2" ISSUE_EPIC="$3" ISSUE_KIND=issue ISSUE_STATUS=eval DRY_RUN=0 \
     ISSUE_DESCRIPTION="Spec: $4
+
+Context / Why: $5 overruled the end of lane $6 ($7) in discussion $2, so the work $7 tracked is not finished; this issue holds what must change.
 
 $5 overruled the end of lane $6 on $7.
 

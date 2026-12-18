@@ -172,6 +172,13 @@ if grep -q "SPL-2398" "$T/issue.log" &&
 else
   fail "7. opened issue missing required epic, spec, topic or fingerprint: $(cat "$T/issue.log")"
 fi
+# SPL-8203: the description carries its own Context / Why line (the hub
+# refuses a new issue without it). RED without the line in _spl_vendor_terms_create_issue.
+if grep -q "^Context / Why: a vendor's published terms changed or could not be read, so the fleet must re-check" "$T/issue.log"; then
+  pass "8. SPL-8203: the opened issue's description carries a Context / Why line"
+else
+  fail "8. no Context / Why line: $(cat "$T/issue.log")"
+fi
 
 # Test 8: Missing quote (quote removed completely) -> issue opened
 sed -i "/You are welcome to share/d" "$T/fixtures/grok-consumer.html"

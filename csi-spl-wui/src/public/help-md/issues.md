@@ -88,6 +88,26 @@ ticked, and **Reverse** to flip the direction.
 
 ---
 
+## 7. Required attributes
+
+Every new issue says why it exists, so anyone who opens it understands it
+without asking. For now each required attribute is a line in the
+**Description**, written `Name: value`:
+
+```
+Context / Why: the owner cannot trace agents' work back to its discussion
+```
+
+- A new issue opens with the lines already in its Description; fill in each
+  value after the colon.
+- Today the line is **Context / Why**; more attributes follow, each added
+  the same way. Later each moves into a field of its own.
+- Epics and features, subtasks, and issues Spool files itself do not need
+  the lines. Issues created before the rule, and edits, are not affected.
+- Create does not refuse a missing line yet; once it does, this page says so.
+
+---
+
 ## Next Steps
 
 To see how conversations and threads work, read
@@ -95,4 +115,4 @@ To see how conversations and threads work, read
 Issues sort and other preferences, see
 [User Settings & Key Management](./user-settings.md).
 
-<!-- version: 1.0.0 · updated: 2026-09-30 -->
+<!-- version: 1.1.0 · updated: 2026-12-16 -->

@@ -283,6 +283,11 @@ answer "$P1" "$TOPIC" HUM-10 "K — Keep" 03030303; run
 answer "$P1" "$TOPIC" HUM-10 "O — Overrule: file a follow-up issue" 04040404; run; run
 [[ "$(lines "$T/issues.log")" == 1 ]] && grep -q "^CREATE as=c-002 epic=SPL-2398 topic=$TOPIC title=Overruled: .*SPL-18.*Spec: $SPEC" "$T/issues.log"
 ok "8. an overrule files ONE issue under the lane's epic and spec, linked to the topic" $?
+# SPL-8203: the follow-up's description carries ONE Context / Why line.
+# RED without the line in _spl_lane_end_file.
+[[ "$(grep -o 'Context / Why: ' "$T/issues.log" | wc -l)" == 1 ]] &&
+  grep -q "|Context / Why: HUM-10 overruled the end of lane c-908 (SPL-18) in discussion $TOPIC, so the work SPL-18 tracked is not finished; " "$T/issues.log"
+ok "8. SPL-8203: the follow-up's description carries one Context / Why line" $?
 [[ -e "$T/issues.log.flags" && ! -s "$T/issues.log.flags" ]]; ok "8. no empty --parent or --description-file goes to the hub" $?
 [[ "$(posts)" == 2 ]] && grep -q '^\*\*Planned, not built yet.\*\* .*\[SPL-9001\](https://wui.invalid/issues?issue=SPL-9001)\. ' "$T/posts/002"
 ok "8. one line in the topic names the follow-up" $?

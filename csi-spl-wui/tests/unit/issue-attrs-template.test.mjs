@@ -1,0 +1,34 @@
+// SPL-8203, phase 1: the new-issue draft opens with the required attribute
+// lines (Context / Why; SPL-8204..8207 add theirs) as a template in
+// Description, in the hub's order and
+// spelling (hub/issue_required_attrs.go IssueAttrLines), each value empty
+// for the person to fill in, and the issue form uses it.
+//
+// Run: node --test tests/unit/issue-attrs-template.test.mjs
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { ISSUE_ATTR_LINES, issueAttrsTemplate } from '../../src/utils/issue-attrs.ts'
+
+const root = fileURLToPath(new URL('../../', import.meta.url))
+
+describe('issueAttrsTemplate', () => {
+  it('starts with Context / Why, each line an empty "Name: " value', () => {
+    assert.equal(ISSUE_ATTR_LINES[0], 'Context / Why')
+    assert.equal(issueAttrsTemplate(), ISSUE_ATTR_LINES.map((n) => `${n}: \n`).join(''))
+    assert.ok(issueAttrsTemplate().startsWith('Context / Why: \n'))
+  })
+  it('names exactly the hub\'s IssueAttrLines', () => {
+    const go = readFileSync(`${root}../csi-spl-api/src/go/spool-hub-api/internal/hub/issue_required_attrs.go`, 'utf8')
+    const m = go.match(/var IssueAttrLines = \[\]string\{([^}]*)\}/)
+    assert.ok(m, 'IssueAttrLines not found in the hub')
+    const hub = [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1])
+    assert.deepEqual([...ISSUE_ATTR_LINES], hub)
+  })
+  it('is what a new draft starts with (useIssueDetailForm newDraft)', () => {
+    const src = readFileSync(`${root}src/composables/useIssueDetailForm.ts`, 'utf8')
+    const draft = src.slice(src.indexOf('function newDraft()'), src.indexOf('/* what the form shows'))
+    assert.match(draft, /description: issueAttrsTemplate\(\)/)
+  })
+})

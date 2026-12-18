@@ -1,0 +1,141 @@
+package hub
+
+import (
+	"context"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
+)
+
+// The required issue attributes, phase 1 (SPL-8203..8207, spec 135 section
+// 12; owner HUM-10, t1 457d4cd2, msgs 83fedc09 and 835e06b1: "At creation:
+// every new issue", first as "<attribute-name>: <attribute-value>" in the
+// Description, later in their own fields).
+//
+// This file is the one check every attribute plugs into. A new issue created
+// through a door (the browser POST /v1/issues, the agent issue create) is
+// refused, in ONE 400 issue_attrs_required naming every missing field, when
+// its description lacks a non-empty line of IssueAttrLines or a check of
+// issueAttrChecks names a field. Epics and features (the anchors themselves),
+// subtasks (their parent, a level-2 issue, carries the lines) and issues the
+// hub files itself (the blocker sweep, the epic cascade bug: they pass no
+// door) are not checked. Updates and existing issues are not touched.
+//
+// To add an attribute (the lanes of SPL-8204..8207): append its line name to
+// IssueAttrLines (the WUI template, csi-spl-wui/src/utils/issue-attrs.ts,
+// must list the same names; its unit test compares them), and, when a
+// present line is not enough (a value from a fixed set, an epic, a linked
+// discussion), append a check to issueAttrChecks. Phase 2 moves the values
+// into columns.
+
+// IssueAttrLines are the `Name: value` lines every new issue's description
+// carries, in the order the WUI template and the agents write them.
+var IssueAttrLines = []string{
+	"Context / Why", // SPL-8203
+}
+
+// issueAttrCheck looks at a create beyond its lines: the field to name in
+// the refusal when q fails it, else "". desc is q's description ("" if none).
+type issueAttrCheck func(q issueRequest, desc string) string
+
+// issueAttrChecks are the extra checks, run after the lines, in order.
+var issueAttrChecks []issueAttrCheck
+
+// The switch of Options.IssueAttrs.
+const (
+	IssueAttrsRequired = "required"
+	IssueAttrsOptional = "optional"
+)
+
+// issueAttrsDefault is what Options.IssueAttrs "" means: required. Only the
+// package's TestMain lowers it, for the suites that test other things.
+var issueAttrsDefault = IssueAttrsRequired
+
+// issueAttrLineRe matches one `Name: value` line at the start of a line:
+// optional list marker and bold around the name, the name in any case, the
+// value non-empty on the same line.
+func issueAttrLineRe(name string) *regexp.Regexp {
+	return regexp.MustCompile(`(?im)^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?` + regexp.QuoteMeta(name) +
+		`(?:\*\*)?[ \t]*:(?:\*\*)?[ \t]*(\S[^\n]*)$`)
+}
+
+// IssueAttrValue is the value of desc's `name:` line, trimmed; ok false when
+// there is no such line or its value is empty. For a check that reads one.
+func IssueAttrValue(desc, name string) (string, bool) {
+	m := issueAttrLineRe(name).FindStringSubmatch(desc)
+	if m == nil {
+		return "", false
+	}
+	v := strings.TrimSpace(m[1])
+	return v, v != ""
+}
+
+// issueAttrsOn reads the switch: opt, else def when opt is ""; any value
+// but "optional" requires (fail closed).
+func issueAttrsOn(opt, def string) bool {
+	if opt == "" {
+		opt = def
+	}
+	return opt != IssueAttrsOptional
+}
+
+// missingIssueAttrs lists each field q lacks, by lines then checks; nil when
+// it is complete or is an epic or a feature.
+func missingIssueAttrs(q issueRequest, lines []string, checks []issueAttrCheck) []string {
+	if issueRequestIsEpic(q) {
+		return nil
+	}
+	desc := ""
+	if q.Description != nil {
+		desc = *q.Description
+	}
+	var miss []string
+	for _, n := range lines {
+		if _, ok := IssueAttrValue(desc, n); !ok {
+			miss = append(miss, n)
+		}
+	}
+	for _, c := range checks {
+		if f := c(q, desc); f != "" {
+			miss = append(miss, f)
+		}
+	}
+	return miss
+}
+
+func issueRequestIsEpic(q issueRequest) bool {
+	if q.Kind != nil && (*q.Kind == store.IssueKindEpic || *q.Kind == store.IssueKindFeature) {
+		return true
+	}
+	return q.Labels != nil && contains(*q.Labels, store.IssueEpicLabel)
+}
+
+// isSubtaskCreate: q names a parent (not an epic) that is a level-2 issue.
+func (s *Server) isSubtaskCreate(ctx context.Context, tenant string, q issueRequest) bool {
+	if q.Epic != nil && strings.TrimSpace(*q.Epic) != "" || q.Parent == nil {
+		return false
+	}
+	n, ok := store.ParseIssueRef(*q.Parent)
+	if !ok {
+		return false
+	}
+	p, ok := s.storeGetter(ctx, tenant)(n)
+	return ok && !p.IsEpic()
+}
+
+// checkIssueAttrs is the door's check: one 400 issue_attrs_required naming
+// every missing field, or nil.
+func (s *Server) checkIssueAttrs(ctx context.Context, tenant string, q issueRequest) *issueErr {
+	if !issueAttrsOn(s.o.IssueAttrs, issueAttrsDefault) || s.isSubtaskCreate(ctx, tenant, q) {
+		return nil
+	}
+	miss := missingIssueAttrs(q, IssueAttrLines, issueAttrChecks)
+	if len(miss) == 0 {
+		return nil
+	}
+	return &issueErr{http.StatusBadRequest, "issue_attrs_required", "a new issue needs every required attribute; missing: " +
+		strings.Join(miss, "; ") + ". Write each as a `Name: value` line in the description, e.g. `" +
+		IssueAttrLines[0] + ": <why this issue exists>` (csi-spl-doc/doc/help/issues.md section 7)"}
+}

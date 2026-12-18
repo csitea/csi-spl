@@ -67,16 +67,25 @@
 #      unwritable directory) is one PERM line, never a CONFLICT and no note.
 #   3. the overlap, for each lane whose agent is alive: each origin/review/*
 #      and origin/wip/* branch of another
-#      LIVE lane (its id in the name and live in the fleet lane map,
-#      lane-map.sh, any box; this box's live lanes when the hub is silent),
-#      changed since the lane's last tick and committed in the last
+#      LIVE lane, changed since the lane's last tick and committed in the last
 #      LANE_OVERLAP_MAX_DAYS (3) days, that conflicts with the lane: `git
 #      merge-tree --write-tree HEAD <ref>` exits 1 (hunks, not file names: two
 #      lanes adding keys to the shared cnf files is no overlap; c-128's
 #      measure 19:3xZ, ~60 branches by file name, one live lane). Each makes
 #      one line `OVERLAP <branch> <owner lane> <conflicting file,...>`, sent to
 #      the lane as one note per tick. The lane's own branches (its id or its
-#      branch slug in the name) are left out.
+#      branch slug in the name) are left out. The owner lane is `<id>@<box>`
+#      from the fleet lane map (lane-map.sh, any box; this box's live lanes
+#      when the hub is silent), never the bare id (SPL-8450: one box's
+#      c-040 branch was read as the other box's c-040; a reused id got the old lane's
+#      branches): the live lane holding the issue key in the branch's commit
+#      subjects (`fix(orc, SPL-12): ...`), whatever its id; else the one
+#      live lane of the id in its name, with no key known when the branch
+#      has one; the lane itself is left
+#      out (a takeover of another id's branch). No such lane, the id
+#      live on two boxes with no key, or the key diss or done on the hub (one
+#      do_spl_issue_status read per key per tick, only for a branch that
+#      conflicts; there is no cached read): no line.
 # Last line: lanes= rebased= skipped= conflicts= overlaps= median_behind=
 # max_behind= (behind before this tick's rebases) perms=.
 #
@@ -87,8 +96,10 @@
 #      LANE_REBASE_CNF_DIR (csi-spl-cnf/csi-spl), LANE_REBASE_ENV (box.env
 #      SPOOL_FLEET_ENV, else prd), LANE_REBASE_FROM (the orchestrator id),
 #      LANE_REBASE_SEND (the sender, default spool-send.sh), LANE_REBASE_NOW
-#      (epoch seconds; tests), LANE_REBASE_LIVE_IDS (the live lane ids,
-#      space-separated, instead of the lane map; tests), LANE_REBASE_PANES
+#      (epoch seconds; tests), LANE_REBASE_LIVE_IDS (the live lanes,
+#      space-separated `<id>[@<box>][:<issue key>]`, a bare id this box's,
+#      instead of the lane map; tests), LI_HUB_STATUS_CMD (the issue status
+#      read, lane-issue.inc.sh; tests), LANE_REBASE_PANES
 #      (the tmux pane ids alive, space-separated, instead of tmux; tests),
 #      LANE_REBASE_TMPDIR (where the throwaway worktrees go, /var/tmp).
 set -euo pipefail
@@ -550,20 +561,68 @@ rebase_lane() {
   replay_failed "$id" "$d" "$step" "$err" "$key" "$old" "$3"
 }
 
-# live_ids LANES -> the live lane ids of the fleet (lane map) and of this box
-# (the lanes whose agent is alive).
+# live_ids LANES -> the live lanes of the fleet (lane map) and of this box
+# (the lanes whose agent is alive), one `<id>@<box> <issue key or ->` line
+# each (SPL-8450: the box and the key, never the bare id).
 live_ids() {
-  if [ -n "${LANE_REBASE_LIVE_IDS+x}" ]; then echo " $LANE_REBASE_LIVE_IDS "; return 0; fi
-  local m
-  m="$(LANE_CHECK_TIMEOUT=60 timeout 90 bash "$_here/lane-map.sh" list 2>/dev/null |
-       awk '$2 == "live" { sub(/@.*/, "", $1); print $1 }' || true)"
-  echo " $(printf '%s\n%s\n' "$m" "$(awk -F'\t' '$3 == 1 { print $1 }' <<<"$1")" | sort -u | paste -sd' ' -) "
+  local m id k t
+  if [ -n "${LANE_REBASE_LIVE_IDS+x}" ]; then
+    for t in $LANE_REBASE_LIVE_IDS; do
+      k="${t#*:}"; [ "$k" != "$t" ] || k=-; id="${t%%:*}"
+      [[ "$id" == *@* ]] || id="$(spool_decorate "$id")"
+      echo "$id $k"
+    done
+    return 0
+  fi
+  m="$(LANE_CHECK_TIMEOUT=60 timeout 90 bash "$_here/lane-map.sh" list --json 2>/dev/null |
+       jq -r '.lanes[]? | select(.state == "live") |
+              "\(.agent_id)\(if (.agent_box // "") == "" then "" else "@" + .agent_box end) \(.issue_key // "-")"' 2>/dev/null || true)"
+  while read -r id; do
+    [ -n "$id" ] || continue
+    k="$(grep -m1 -oE '^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]*$' "$R/$id/lifetime/issue" 2>/dev/null || true)"
+    m+=$'\n'"$(spool_decorate "$id") ${k:--}"
+  done < <(awk -F'\t' '$3 == 1 { print $1 }' <<<"$1")
+  printf '%s\n' "$m" | awk 'NF == 2' | sort -u
+}
+
+# branch_key DIR SHA -> the issue key in the scope of the branch's newest
+# commit subject that has one (`fix(orc, SPL-12): ...`), or nothing.
+branch_key() {
+  git -C "$1" log --format=%s "origin/$br..$2" 2>/dev/null |
+    sed -nE 's/^[a-z]+\(([^)]*)\)!?:.*/\1/p' | grep -m1 -oE '[A-Z][A-Z0-9]{0,9}-[1-9][0-9]*' || true
+}
+
+# owner_of ID KEY -> `<id>@<box>` of the live lane that owns a branch: the one
+# holding KEY; else the one live lane of ID, with no key known when KEY is
+# given (a lane map row of an older spawn, `unknown`); rc 1 for none.
+owner_of() {
+  local o=""
+  [ -z "$2" ] || o="$(awk -v k="$2" '$2 == k { print $1; exit }' <<<"$live")"
+  if [ -z "$o" ]; then
+    o="$(awk -v i="$1" -v k="$2" '{ x = $1; sub(/@.*/, "", x) }
+           x == i && (k == "" || $2 == "-" || $2 == "unknown") { print $1 }' <<<"$live" | sort -u)"
+    [ "$(grep -c . <<<"$o")" = 1 ] || o=""
+  fi
+  [ -n "$o" ] && echo "$o"
+}
+
+# key_ended KEY: rc 0 when the hub says KEY is diss or done (one read per key
+# per tick, lane-issue.inc.sh li_hub_status); an unread status is not ended.
+declare -A key_st=()
+key_ended() {
+  if [ -z "${key_st[$1]+x}" ]; then
+    # shellcheck source=../lib/lane-issue.inc.sh
+    declare -F li_hub_status >/dev/null || . "$_here/../lib/lane-issue.inc.sh"
+    key_st[$1]="$(li_hub_status "$1" 2>/dev/null || true)"
+  fi
+  case "${key_st[$1]}" in diss|done) return 0 ;; esac
+  return 1
 }
 
 # overlap ID RUNDIR -> OVERLAP lines for the other lanes' review/wip branches
 # changed since this lane's last tick (state: <ID>/lifetime/overlap.seen).
 overlap() {
-  local id="$1" d="$2" seen="$R/$1/lifetime/overlap.seen" mine slug ref sha ct name own files cur="" k mt
+  local id="$1" d="$2" seen="$R/$1/lifetime/overlap.seen" mine slug ref sha ct name own key files cur="" k mt
   local -A was=()
   if [ -r "$seen" ]; then
     while read -r k sha; do [ -z "$k" ] || was["$k"]="$sha"; done <"$seen"
@@ -580,13 +639,16 @@ overlap() {
     [ "${was[$name]:-}" != "$sha" ] || continue
     [ -n "$mine" ] || continue
     [[ "/$name" =~ [^a-z]([acgmoqu]-[0-9]{3})([^0-9]|$) ]] || continue
-    own="${BASH_REMATCH[1]}"
-    [[ "$live" == *" $own "* ]] || continue
+    key="$(branch_key "$d" "$sha")"
+    own="$(owner_of "${BASH_REMATCH[1]}" "$key")" || continue
+    # a branch of the lane's own issue (a takeover of another id's branch)
+    [ "$own" != "$(spool_decorate "$id")" ] || continue
     # rc 0 merges clean, 1 conflicts (its conflicted paths after the tree id)
     mt="$(as_owner "$d" git -C "$d" merge-tree --write-tree --name-only HEAD "$sha" 2>/dev/null)" && continue
     [ "$?" = 1 ] || continue
     files="$(awk 'NR > 1 && !NF { exit } NR > 1' <<<"$mt" | sort -u | comm -12 - <(printf '%s\n' "$mine") | paste -sd, -)"
     [ -n "$files" ] || continue
+    [ -z "$key" ] || ! key_ended "$key" || continue
     echo "OVERLAP $name $own $files"
   done < <(git -C "$d" for-each-ref --format='%(refname) %(objectname) %(committerdate:unix)' \
              refs/remotes/origin/review refs/remotes/origin/wip 2>/dev/null)

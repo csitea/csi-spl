@@ -613,6 +613,16 @@ the other boxes' in-flight branches.
      `git merge-tree --write-tree HEAD <branch>` conflicts makes one line
      `OVERLAP <branch> <lane> <files>`, sent once per branch head to the lane,
      which talks to that lane (c-001 cc only when they cannot agree).
+     **Addressing (SPL-8450)**: `<lane>` is `<id>@<box>` from the lane map,
+     never the bare id in the branch name (an id is reused, and the same id
+     lives on two boxes: one box's c-040 branch was read as the other box's). The
+     owner is the live lane holding the issue key in the branch's commit
+     subjects (`fix(orc, SPL-12): ...`), whatever its id; with no key, or
+     no live lane holding it, the one live lane of the branch's id whose
+     map row has no known key. No owner, the id live on two boxes with no
+     key, the lane's own issue, or a key the hub reads diss or done (one
+     `do_spl_issue_status` read per key per tick, only for a branch that
+     conflicts; no cached status read exists): no line.
 - **Rule it keeps**: never under a running check or land push (the pre-push
   pidfile, in the tick user's cache and in the owner's; the push worker
   lock), never over anything uncommitted (staged, unstaged or untracked), a

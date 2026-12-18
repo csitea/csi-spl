@@ -43,6 +43,13 @@
 #      until=<epoch>, is none, as the cordon readers count it: a SHED replaces
 #      it with the guard's own, which the UNDO lifts; one still live is kept
 #      (case 6)
+#  16. the release gap and the UNDO count per box, like the high mark: the
+#      first set wins, CPU_GUARD_HYSTERESIS_PCT / CPU_GUARD_UNDO_AFTER (env) >
+#      box.env SPOOL_BOX_CPU_HYSTERESIS_PCT / SPOOL_BOX_CPU_UNDO_AFTER > cnf
+#      hysteresis_pct_by_box / undo_after_samples_by_box .<box> (<env> over
+#      all) > cnf hysteresis_pct / undo_after_samples > 10 / 3. A box with its
+#      own 5 / 2 at high 62 releases under 57 after 2 ticks; a box without
+#      keeps 52 after 3; a bad box.env gap exits 2
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -352,6 +359,55 @@ B=boxv; printf 'until=%s at=x by=c-002 min=240\n' "$((EPOCHSECONDS + 600))" >"$T
 tick $B 10 10 "${H[@]}" >/dev/null; out="$(tick $B 80 15 "${H[@]}")"
 cmp -s "$T/cordon/$B" "$T/live" && [[ "$out" == *"someone else's cordon: kept"* ]] &&
   pass "15 a live cordon of someone else (10 min left) is kept through the SHED" || fail "15 live kept: $out / $(cat "$T/cordon/$B")"
+
+# --- 16: the release gap and the UNDO count per box ---------------------------
+# One box flapped SHED/UNDO about every 10 min at high 62: release under 52 for
+# 3 ticks was fleet-wide. Each knob now has the high mark's chain.
+cnf4="$T/cnf4"; mkdir -p "$cnf4"
+cat >"$cnf4/all.env.yaml" <<'EOF'
+env:
+  box:
+    cpu_guard:
+      high_pct_by_box: {}
+      hysteresis_pct: 7
+      undo_after_samples: 2
+      hysteresis_pct_by_box: {b16k: 20}
+      undo_after_samples_by_box: {b16k: 4}
+      cordon_min: 10
+      shed_jobs: [job-a-cron.sh]
+EOF
+printf 'env:\n  box:\n    cpu_guard:\n      hysteresis_pct_by_box: {b16m: 4}\n      undo_after_samples_by_box: {b16m: 1}\n' >"$cnf4/prd.env.yaml"
+for b in b16d b16k b16e; do printf 'SPOOL_BOX_CPU_HIGH_PCT=62\nSPOOL_BOX_CPU_HYSTERESIS_PCT=5\nexport SPOOL_BOX_CPU_UNDO_AFTER="2"\n' >"$T/$b.box.env"; done
+for b in b16n b16m b16f; do printf 'SPOOL_BOX_CPU_HIGH_PCT=62\n' >"$T/$b.box.env"; done
+B=b16d; tick $B 10 10 >/dev/null; tick $B 60 10 >/dev/null
+o1="$(tick $B 48 10)"; o2="$(tick $B 46 10)"; o3="$(tick $B 46 10)"
+[[ "$o1" == *"58% not under 57% yet: still shed"* && "$o2" == *"56% under 57% 1/2: still shed"* &&
+   "$o3" == *"UNDO us+sy 56% < 57% (high 62% - 5"*"2 ticks in a row"* && ! -e "$T/g-$B/shed" ]] &&
+  pass "16 box.env gap 5, count 2 at high 62: released under 57 after 2 ticks" || fail "16 box.env own: $o1 / $o2 / $o3"
+B=b16n; tick $B 10 10 >/dev/null; tick $B 60 10 >/dev/null
+o1="$(tick $B 46 10)"; o2="$(tick $B 40 10)"; o3="$(tick $B 40 10)"; o4="$(tick $B 40 10)"
+[[ "$o1" == *"56% not under 52% yet"* && "$o2" == *"under 52% 1/3"* && "$o3" == *"under 52% 2/3"* &&
+   "$o4" == *"UNDO us+sy 50% < 52% (high 62% - 10"*"3 ticks in a row"* ]] &&
+  pass "16 a box without its own keeps 10 / 3: released under 52 after 3 ticks" || fail "16 no override: $o1 / $o2 / $o3 / $o4"
+B=b16k; H=(CPU_GUARD_CNF_DIR="$cnf4"); tick $B 10 10 "${H[@]}" >/dev/null; tick $B 60 10 "${H[@]}" >/dev/null
+o1="$(tick $B 46 10 "${H[@]}")"; o2="$(tick $B 46 10 "${H[@]}")"
+[[ "$o1" == *"under 57% 1/2"* && "$o2" == *UNDO*"2 ticks in a row"* ]] &&
+  pass "16 box.env beats the cnf by_box (20 / 4)" || fail "16 box.env over by_box: $o1 / $o2"
+B=b16m; tick $B 10 10 "${H[@]}" >/dev/null; tick $B 60 10 "${H[@]}" >/dev/null
+o1="$(tick $B 47 10 "${H[@]}")"
+[[ "$o1" == *"UNDO us+sy 57% < 58% (high 62% - 4"*"1 ticks in a row"* ]] &&
+  pass "16 the cnf by_box of <env>.env.yaml (4 / 1) beats the fleet's (7 / 2)" || fail "16 cnf by_box: $o1"
+B=b16f; tick $B 10 10 "${H[@]}" >/dev/null; tick $B 60 10 "${H[@]}" >/dev/null
+o1="$(tick $B 44 10 "${H[@]}")"; o2="$(tick $B 44 10 "${H[@]}")"
+[[ "$o1" == *"54% under 55% 1/2"* && "$o2" == *"UNDO us+sy 54% < 55% (high 62% - 7"* ]] &&
+  pass "16 a box in no by_box takes the fleet's 7 / 2" || fail "16 fleet default: $o1 / $o2"
+B=b16e; tick $B 10 10 >/dev/null; tick $B 60 10 >/dev/null
+o1="$(tick $B 49 10 CPU_GUARD_HYSTERESIS_PCT=2 CPU_GUARD_UNDO_AFTER=3)"
+[[ "$o1" == *"59% under 60% 1/3"* ]] && pass "16 the env beats box.env" || fail "16 env over box.env: $o1"
+B=b16x; printf 'SPOOL_BOX_CPU_HIGH_PCT=62\nSPOOL_BOX_CPU_HYSTERESIS_PCT=x\n' >"$T/$B.box.env"
+tick $B 10 10 >/dev/null; out="$(tick $B 60 10)"; rc=$?
+[[ $rc == 2 && "$out" == *"FATAL"*"hysteresis='x' (box.env)"* && ! -e "$T/g-$B/shed" ]] &&
+  pass "16 a bad box.env gap is refused, exit 2" || fail "16 bad box.env gap (rc $rc): $out"
 
 [[ $fails -eq 0 ]] && echo "PASS: all cpu-guard.tst.sh assertions" || echo "FAIL: $fails cpu-guard.tst.sh assertion(s)"
 exit $((fails > 0))

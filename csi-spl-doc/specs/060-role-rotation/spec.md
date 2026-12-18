@@ -981,8 +981,8 @@ after a switch.
   just before the seat switch the decided vendor's watchdog verdicts
   (`<wd>/ctx*/<id>/out.s2`, the files `spl_rotate_failover_vendor` and
   `spl_rotate_grok_out` read) are read again, no second lane-mix call. Its
-  newest verdict since the decision saying `S2 kind=limit` (claude: or
-  `kind=auth`) ends the run as `FAIL SPAWN: the decided vendor <v> went on
+  newest verdict since the decision saying `S2 kind=limit` (claude:
+  `kind=auth` or `kind=login`) ends the run as `FAIL SPAWN: the decided vendor <v> went on
   its limit after the decision (<evidence>): no spawn`; the old session
   keeps the role, and no vendor known out is spawned instead. The start
   check's `usage limit` dialog now carries its hint (the login has no
@@ -1007,6 +1007,15 @@ after a switch.
   second claude login (`ROTATE_CLAUDE_CONFIG_DIR`) and
   `ROTATE_GROK_STANDBY=0` are left as they are. Test:
   `csi-spl-orc/src/bash/tests/rotate-weekly-first.tst.sh`.
+- **C6 active Claude S2 verdicts and idle seats** (`spl_rotate_claude_out`,
+  `spl_rotate_limit_since`, rotate-lib; SPL-8378): `S2 kind=login` counts as
+  Claude unable to act alongside `kind=limit` and `kind=auth`. An active
+  Claude hit (within `ROTATE_CLAUDE_ACTIVE_S`, default 90 s, or on a live
+  Claude seat from `agent-run.tsv` / readable proc entries) is never masked by
+  another seat's clean `out.s2`; an older non-live hit is cleared only by a
+  newer clean verdict whose seat is not idle or unproven since the hit
+  (heartbeat `progress_ts > hit` when `ctx*/<id>/heartbeat` exists). Tests:
+  `orch-rotate.tst.sh` section 20, `dispatch-rotate.tst.sh` section 19.
 
 Open, not built here (each n=1..2): #5 and #7, claude judged able while its
 login is on a limit. The watchdog's `<id>.limit` reset epoch is no guard: on
@@ -1031,5 +1040,6 @@ seconds as SPAWN.
 | 1.6 | 2026-12-11 | FR-064 (SPL-7718): `--` before the seed when extra flags are set; the variadic `--mcp-config` swallowed the seed and the c-715 lane restart started no claude |
 | 1.7 | 2026-12-11 | FR-064 (SPL-7718, R7 a-992 W2): a fresh claude restore (sid `-`) with extra flags puts `--` before its kick; "a restore needs none" held only with `--resume` |
 | 1.8 | 2026-12-14 | FR-065 (SPL-7886): one test for a signed-in agy, the unified and the legacy form; four readers knew only the legacy token file, so a box signed in with agy 1.5.30 got no agy lane |
+| 1.9 | 2026-12-18 | SPL-8378 (C6): `spl_rotate_claude_out` and `spl_rotate_limit_since` match `S2 kind=login`; active/live Claude hits are not masked by an idle seat's clean `out.s2` |
 
 <!-- last-edit: 2026-10-02T04:40:00Z — CLE-77941 -->

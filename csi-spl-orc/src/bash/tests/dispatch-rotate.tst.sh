@@ -1111,7 +1111,53 @@ sb4728 "S2 ok"
   pass "19. SPL-4728 control: a clean grok verdict filed after the decision -> grok g-002 is spawned" ||
   fail "19. SPL-4728 control rc=$rc: $(cat "$T/spawn.log" 2>/dev/null) $(grep -E 'FAIL|SPAWN' "$D/rotate.log" 2>/dev/null)"
 rm -f "$T/tmux/hook" "$T/tmux/hook.armed" "$T/tmux/hook.ran"
-rm -rf "$S"/[acgmq]-00[23] "$D/briefs/brief-dispatcher-"[acgmq]-00* "$D/wd"
+# SPL-8378: a-003@sat handback blocked when claude seats show S2 kind=login (even with idle c-346 clean)
+sba03() {
+  world; rm -rf "$S/c-90"* "$S"/[acgmq]-00[23] "$D/briefs/brief-dispatcher-"[acgmq]-00* "$D/wd" "$D/role-failover"
+  printf 'LEASE_MASTER=c-002\nLEASE_FAILOVER=a-003\nLEASE_ORCH=c-900\nLEASE_ENV=prd\nLEASE_TENANT=t1\nASKS_OWNER=HUM-10\nLEASE_FLEET=main\n' >"$D/lease.conf"
+  mkdir -p "$S/c-002/inbox" "$S/c-002/outbox" "$S/c-002/archive" "$S/a-003/inbox" "$S/a-003/outbox" "$S/a-003/archive" "$D/role-failover"
+  for n in 002 003; do echo "brief of c-$n: read your inbox" >"$D/briefs/brief-dispatcher-c-$n.md"; done
+  echo "c-003 a-003 agy 20261218T0200Z-failover-dispatch 1700000000" >"$D/role-failover/seat.003"
+  rm -rf "$T/proc/"[0-9]*; "$T/bin/proc" 102 c-002 7200 claude; "$T/bin/proc" 103 a-003 7200 agy
+  printf '%%2\t102\t$0\tc-002@box > dispatcher\n%%3\t103\t$0\ta-003@box > dispatcher\n' >"$T/tmux/panes"
+  echo "c-002@sat $(date +%s)" >"$D/lease"
+}
+V8378=(ROTATE_ROLE_ID_FOLLOWS_VENDOR=1 ROTATE_SWITCH_DESK_ENVS= ROTATE_ROLE_VENDOR=claude ROTATE_CLAUDE_BIN="$T/bin/claude-cli")
+sba03; now8378=$(date +%s)
+mkdir -p "$D/wd/ctx.1/c-217" "$D/wd/ctx.1/c-346"
+echo "HIT S2 kind=login pane: Login expired · Please run /login" >"$D/wd/ctx.1/c-217/out.s2"
+touch -d "@$(( now8378 - 20 ))" "$D/wd/ctx.1/c-217/out.s2"
+: >"$D/wd/ctx.1/c-346/out.s2"
+printf '{"state":"idle","progress_ts":"%s"}\n' "$(date -u -d "@$(( now8378 - 3600 ))" +%FT%TZ)" >"$D/wd/ctx.1/c-346/heartbeat"
+touch -d "@$(( now8378 - 5 ))" "$D/wd/ctx.1/c-346/out.s2"
+act DRY_RUN=0 "${V8378[@]}" ROTATE_CMD=heal ROTATE_HEAL_CONFIRM=0 >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 && ! -e "$T/spawn.log" ]] && grep -qx 'LEASE_FAILOVER=a-003' "$D/lease.conf" &&
+  grep -q 'HEAL SKIP standby (dispatch lease: c-002@sat)' "$T/o" &&
+  pass "19. SPL-8378: S2 kind=login on c-217 + idle clean c-346: heal skips, no a-003 -> c-003 handback" ||
+  fail "19. SPL-8378 heal login+idle rc=$rc: $(cat "$T/o") $(cat "$T/spawn.log" 2>/dev/null)"
+# active S2 kind=limit + newer clean c-346 (5s later) also keeps a-003 (fails on origin/master too)
+echo "HIT S2 kind=limit pane: You have hit your limit" >"$D/wd/ctx.1/c-217/out.s2"
+touch -d "@$(( now8378 - 20 ))" "$D/wd/ctx.1/c-217/out.s2"
+act DRY_RUN=0 "${V8378[@]}" ROTATE_CMD=heal ROTATE_HEAL_CONFIRM=0 >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 && ! -e "$T/spawn.log" ]] && grep -qx 'LEASE_FAILOVER=a-003' "$D/lease.conf" &&
+  pass "19. SPL-8378: active S2 kind=limit on c-217 + newer clean c-346: no handback" ||
+  fail "19. SPL-8378 heal limit+clean rc=$rc: $(cat "$T/o")"
+# spl_rotate_limit_since counts S2 kind=login for claude
+mkdir -p "$D/wd/ctx.1/c-009"
+echo "HIT S2 kind=login pane: Login expired" >"$D/wd/ctx.1/c-009/out.s2"
+touch -d "@$(( now8378 + 5 ))" "$D/wd/ctx.1/c-009/out.s2"
+out_ls="$(SPOOL_ROOT="$S" LANE_MIX_WD_DIR="$D/wd" bash -c 'source "$1"; spl_rotate_limit_since claude "$2"' _ "$PROJ_ROOT/src/bash/run/spl-rotate-lib.func.sh" "$now8378")"
+[[ "$out_ls" == "c-009 S2 kind=login "* ]] &&
+  pass "19. SPL-8378: spl_rotate_limit_since catches S2 kind=login for claude" ||
+  fail "19. SPL-8378 limit_since: '$out_ls'"
+rm -rf "$D/wd/ctx.1/c-009"
+# control: c-217 itself clears -> a-003 -> c-003 handback runs
+: >"$D/wd/ctx.1/c-217/out.s2"
+act DRY_RUN=0 "${V8378[@]}" ROTATE_CMD=heal ROTATE_HEAL_CONFIRM=0 >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 ]] && grep -q '^spawn claude c-003 ' "$T/spawn.log" && grep -qx 'LEASE_FAILOVER=c-003' "$D/lease.conf" &&
+  pass "19. SPL-8378 control: c-217 itself clears -> a-003 -> c-003 handback completes" ||
+  fail "19. SPL-8378 control rc=$rc: $(cat "$T/o") $(cat "$T/spawn.log" 2>/dev/null)"
+rm -rf "$S"/[acgmq]-00[23] "$D/briefs/brief-dispatcher-"[acgmq]-00* "$D/wd" "$D/role-failover"
 
 # --- 20. SPL-1837 (1): a run started INSIDE a dispatcher pane re-runs itself detached ------------
 cat >"$T/bin/setsid" <<'EOF'

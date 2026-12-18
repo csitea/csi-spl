@@ -319,30 +319,33 @@ spl_rotate_weekly_first() {
 }
 
 # spl_rotate_claude_out: why claude cannot act on this box, nothing when it
-# can (SPL-1869). File reads, no model call, no lane-mix (to lane-mix claude
-# is always there):
+# can (SPL-1869, SPL-8378). File reads, no model call, no lane-mix (to
+# lane-mix claude is always there):
 # - no claude CLI: ROTATE_CLAUDE_BIN, else CLAUDE_BIN, else the agent user's
 #   ~/.local/bin/claude (the binary the spawn would start) is not executable,
 #   asked as the agent user too (its home is 0700 to the box user on sat:
 #   asked as the box user alone, a live claude read as "no claude cli");
-# - a limit: among the claude seats of this box (registry kind claude, else a
-#   c- or CLE- id), the newest watchdog verdict (ctx*/<id>/out.s2, newest per
-#   seat) within ROTATE_CLAUDE_LIMIT_FRESH s (default 21600, lane-mix's limit
-#   window) that says S2 kind=limit or kind=auth is not older than every
-#   clean one. A claude seat that works again writes a newer clean verdict:
-#   claude is back;
+# - a limit / auth / login: among the claude seats of this box (registry
+#   kind claude, else a c- or CLE- id), the newest watchdog verdict
+#   (ctx*/<id>/out.s2, newest per seat) within ROTATE_CLAUDE_LIMIT_FRESH s
+#   (default 21600, lane-mix's limit window) that says S2 kind=limit,
+#   kind=auth or kind=login. An active verdict (within ROTATE_CLAUDE_ACTIVE_S,
+#   default 90 s, or on a live claude seat) is never masked by another seat's
+#   clean verdict; an older non-live one is cleared only by a newer clean
+#   verdict whose seat is not idle/unproven since the hit (heartbeat
+#   progress_ts > hit when heartbeat exists). A claude seat that works again
+#   writes its own newer clean verdict: claude is back;
 # - silence: this box's dispatch lease is held by a claude seat that has not
 #   renewed it for more than LEASE_STALE s (180): no claude seat of the box,
 #   the failover included, keeps it fresh.
 spl_rotate_claude_out() {
-  local wd="${LANE_MIX_WD_DIR:-$SPOOL_ROOT/dispatch/wd}" bin f id k t now hit hitt=-1 hitl="" clean=-1 age
-  local -A newest=() newf=()
+  local wd="${LANE_MIX_WD_DIR:-$SPOOL_ROOT/dispatch/wd}" bin f id k t now hit age
+  local -A newest=() newf=() rk=() hit_t=() hit_l=() clean_t=() clean_f=()
+  local -a cand=()
   bin="${ROTATE_CLAUDE_BIN:-${CLAUDE_BIN:-${ROTATE_AGENT_HOME:-$HOME}/.local/bin/claude}}"
   [[ "$bin" == /* ]] || bin="$(command -v "$bin" 2>/dev/null || true)"
   [[ -n "$bin" ]] && { [[ -x "$bin" ]] || spl_rotate_as_agent test -x "$bin" 2>/dev/null; } ||
     { echo "no claude cli${bin:+ at $bin}"; return 0; }
-  local -A rk=()
-  local -a cand=()
   _spl_rotate_kinds_load
   for f in "$wd"/ctx*/*/out.s2; do
     [[ -f "$f" ]] || continue
@@ -360,16 +363,19 @@ spl_rotate_claude_out() {
   for id in "${!newest[@]}"; do
     t="${newest[$id]}"
     (( now - t <= ${ROTATE_CLAUDE_LIMIT_FRESH:-21600} )) || continue
-    hit="$(grep -m1 -E '^HIT S2 kind=(limit|auth)( |$)' "${newf[$id]}" 2>/dev/null || true)"
+    hit="$(grep -m1 -E '^HIT S2 kind=(limit|auth|login)( |$)' "${newf[$id]}" 2>/dev/null || true)"
     if [[ -z "$hit" ]]; then
-      (( t <= clean )) || clean="$t"
+      clean_t[$id]="$t" clean_f[$id]="${newf[$id]}"
       continue
     fi
-    (( t > hitt )) || continue
     hit="${hit#HIT S2 }"
-    hitt="$t" hitl="$id S2 ${hit%% *} $(( (now - t) / 60 ))m ago: ${hit#* }"
+    hit_t[$id]="$t" hit_l[$id]="$id S2 ${hit%% *} $(( (now - t) / 60 ))m ago: ${hit#* }"
   done
-  (( hitt < 0 || hitt < clean )) || { echo "$hitl"; return 0; }
+  if (( ${#hit_t[@]} )); then
+    local bestl=""
+    bestl="$(_spl_rotate_claude_active_hit "$now")"
+    [[ -z "$bestl" ]] || { echo "$bestl"; return 0; }
+  fi
   spl_lease_read
   (( LT > 0 )) || return 0
   ! spl_lease_remote || return 0
@@ -378,6 +384,73 @@ spl_rotate_claude_out() {
   age=$(( $(spl_lease_now) - LT ))
   (( age <= LEASE_STALE )) || echo "the dispatch lease holder $id (claude) is silent ${age}s, past LEASE_STALE ${LEASE_STALE}s"
   return 0
+}
+
+# _spl_rotate_claude_active_hit NOW: prints the newest unmasked hit line from
+# the caller's hit_t/hit_l/clean_t/clean_f arrays (SPL-8378).
+_spl_rotate_claude_active_hit() {
+  local now="$1" active_s="${ROTATE_CLAUDE_ACTIVE_S:-90}" live_loaded=0 live=""
+  local hid ht cid masked=0 bestt=-1 bestl=""
+  for hid in "${!hit_t[@]}"; do
+    ht="${hit_t[$hid]}"
+    masked=0
+    if (( now - ht > active_s )); then
+      if (( ! live_loaded )); then
+        live="$(_spl_rotate_claude_live_ids "$now")"
+        live_loaded=1
+      fi
+      if [[ "$live" != *"|$hid|"* ]]; then
+        for cid in "${!clean_t[@]}"; do
+          (( clean_t[$cid] > ht )) || continue
+          _spl_rotate_clean_proven "${clean_f[$cid]}" "$ht" || continue
+          masked=1; break
+        done
+      fi
+    fi
+    (( ! masked )) || continue
+    if (( ht > bestt )); then bestt="$ht" bestl="${hit_l[$hid]}"; fi
+  done
+  [[ -z "$bestl" ]] || echo "$bestl"
+}
+
+# _spl_rotate_claude_live_ids NOW: "|<id>|...|" of live claude seats from
+# a fresh agent-run.tsv or readable proc entries (0 awk, 0 stat).
+_spl_rotate_claude_live_ids() {
+  local f="${SPAWN_PLACE_AGENT_RUN:-$SPOOL_ROOT/dispatch/agent-run.tsv}" at="" id ids="|"
+  if [[ -r "$f" ]]; then
+    read -r _ _ _ at _ < "$f" || true
+    if [[ "$at" =~ ^[0-9]+$ ]] && (( $1 - at <= ${ROTATE_AGENT_RUN_STALE:-300} )); then
+      while IFS=$'\t' read -r id _; do
+        [[ "$id" == \#* || -z "$id" ]] || ids+="$id|"
+      done < "$f"
+      echo "$ids"; return 0
+    fi
+  fi
+  local root="${LEASE_PROC_ROOT:-/proc}" d comm e
+  local -a env=()
+  for d in "$root"/[0-9]*; do
+    [[ -r "$d/environ" ]] || continue
+    comm=""; { read -r comm < "$d/comm"; } 2>/dev/null || true
+    case "$comm" in claude|node|bun) ;; *) continue ;; esac
+    env=(); { mapfile -d '' -t env < "$d/environ"; } 2>/dev/null || continue
+    for e in "${env[@]}"; do
+      [[ "$e" == SPOOL_AGENT_ID=* ]] && { ids+="${e#SPOOL_AGENT_ID=}|"; break; }
+    done
+  done
+  echo "$ids"
+}
+
+# _spl_rotate_clean_proven OUT_S2 HIT_EPOCH: 0 when this clean verdict's seat
+# has no heartbeat (unit-test fixture) or its heartbeat proves real model
+# progress after HIT_EPOCH (not an idle/starting/errored seat).
+_spl_rotate_clean_proven() {
+  local hb="${1%/*}/heartbeat" st="" pts="" api="" pt=0
+  [[ -s "$hb" ]] || return 0
+  IFS=$'\t' read -r st pts api < <(jq -r '[.state // "-", .progress_ts // "-", (if .api_error then "err" else "-" end)] | join("\t")' "$hb" 2>/dev/null || true)
+  [[ -n "$st" && "$api" != err && "$st" != starting ]] || return 1
+  [[ -n "$pts" && "$pts" != "-" ]] || return 1
+  pt="$(date -u -d "$pts" +%s 2>/dev/null || echo 0)"
+  [[ "$pt" =~ ^[0-9]+$ ]] && (( pt > $2 ))
 }
 
 # spl_rotate_id_kind ID: the vendor of a seat id: its registry kind, else
@@ -450,8 +523,8 @@ spl_rotate_grok_out() {
 
 # spl_rotate_limit_since KIND EPOCH: "<id> S2 kind=<k> <age>m ago: <evidence>"
 # when the newest watchdog verdict written after EPOCH by a KIND seat of this
-# box (registry kind, else the id's letter) says S2 kind=limit (claude: or
-# kind=auth, as spl_rotate_claude_out counts it); nothing otherwise. The
+# box (registry kind, else the id's letter) says S2 kind=limit (claude:
+# kind=auth or kind=login, as spl_rotate_claude_out counts it); nothing otherwise. The
 # standby swap decides its vendor once (C3) and spawns it minutes later:
 # this re-reads that vendor's verdicts, no second lane-mix decision
 # (SPL-4728: box 1 2026-10-24 16:05:03Z "grok replaces it", g-002's limit
@@ -461,7 +534,7 @@ spl_rotate_limit_since() {
   local -A rk=()
   local -a cand=()
   rx='^HIT S2 kind=limit( |$)'
-  [[ "$kind" == claude ]] && rx='^HIT S2 kind=(limit|auth)( |$)'
+  [[ "$kind" == claude ]] && rx='^HIT S2 kind=(limit|auth|login)( |$)'
   _spl_rotate_kinds_load
   for f in "$wd"/ctx*/*/out.s2; do
     [[ -f "$f" ]] || continue

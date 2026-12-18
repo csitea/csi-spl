@@ -940,6 +940,35 @@ echo "c-902@elsewhere $(( $(date +%s) - 400 ))" >"$D/lease"
 act "${SB[@]}" >"$T/o" 2>&1
 grep -q " SPAWN PLAN .* $T/bin/spawn claude c-900 .*vendor: ROTATE_ROLE_VENDOR=claude: claude$" "$T/o" &&
   pass "20. control: a stale lease held on another machine says nothing of this box: claude" || fail "20. remote: $(plan)"
+# SPL-8378: S2 kind=login and an idle seat's clean out.s2 must not mask an active outage
+CLOGIN='HIT S2 kind=login pane: Login expired · Please run /login'
+sb20; WDS2_NOW=$(date +%s); wds2 c-217 ctx.1 20 "$CLOGIN"; wds2 c-346 ctx.1 5 ''
+printf '{"state":"idle","progress_ts":"%s"}\n' "$(date -u -d "@$(( WDS2_NOW - 3600 ))" +%FT%TZ)" >"$D/wd/ctx.1/c-346/heartbeat"
+unset WDS2_NOW
+act "${SB[@]}" >"$T/o" 2>&1
+grep -q " SPAWN PLAN .* $T/bin/spawn grok c-900 .*claude cannot act (c-217 S2 kind=login 0m ago: pane: Login expired · Please run /login): the grok standby$" "$T/o" &&
+  pass "20. SPL-8378: S2 kind=login + newer clean idle c-346 -> grok standby" || fail "20. spl8378 login+idle: $(plan)"
+sb20; WDS2_NOW=$(date +%s); wds2 c-217 ctx.1 20 "$CLIM"; wds2 c-346 ctx.1 5 ''
+unset WDS2_NOW
+act "${SB[@]}" >"$T/o" 2>&1
+grep -q " SPAWN PLAN .* $T/bin/spawn grok c-900 .*claude cannot act (c-217 S2 kind=limit 0m ago: .*): the grok standby$" "$T/o" &&
+  pass "20. SPL-8378: active S2 kind=limit (20s ago) + newer clean c-346 (5s ago) -> grok standby" || fail "20. spl8378 active+clean: $(plan)"
+sb20; WDS2_NOW=$(date +%s); wds2 c-217 ctx.1 300 "$CLOGIN"; wds2 c-346 ctx.1 5 ''
+printf '{"state":"idle","progress_ts":"%s"}\n' "$(date -u -d "@$(( WDS2_NOW - 3600 ))" +%FT%TZ)" >"$D/wd/ctx.1/c-346/heartbeat"
+unset WDS2_NOW
+act "${SB[@]}" >"$T/o" 2>&1
+grep -q " SPAWN PLAN .* $T/bin/spawn grok c-900 .*claude cannot act (c-217 S2 kind=login 5m ago: .*): the grok standby$" "$T/o" &&
+  pass "20. SPL-8378: 5m-old S2 kind=login + idle c-346 (progress_ts before hit) -> grok standby" || fail "20. spl8378 old+idle: $(plan)"
+sb20; WDS2_NOW=$(date +%s); wds2 c-217 ctx.1 300 "$CLOGIN"; wds2 c-346 ctx.1 5 ''
+printf '{"state":"idle","progress_ts":"%s"}\n' "$(date -u -d "@$(( WDS2_NOW - 60 ))" +%FT%TZ)" >"$D/wd/ctx.1/c-346/heartbeat"
+unset WDS2_NOW
+act "${SB[@]}" >"$T/o" 2>&1
+grep -q " SPAWN PLAN .* $T/bin/spawn claude c-900 .*vendor: ROTATE_ROLE_VENDOR=claude: claude$" "$T/o" &&
+  pass "20. SPL-8378 control: dead 5m-old S2 + c-346 with progress_ts after hit -> claude" || fail "20. spl8378 proven: $(plan)"
+sb20; WDS2_NOW=$(date +%s); wds2 c-217 ctx.1 120 "$CLOGIN"; wds2 c-217 ctx.2 5 ''; unset WDS2_NOW
+act "${SB[@]}" >"$T/o" 2>&1
+grep -q " SPAWN PLAN .* $T/bin/spawn claude c-900 .*vendor: ROTATE_ROLE_VENDOR=claude: claude$" "$T/o" &&
+  pass "20. SPL-8378 control: c-217 itself clears S2 kind=login -> claude" || fail "20. spl8378 self-clear: $(plan)"
 rm -rf "$D/wd" "$D/lease"
 ! grep -q ERRTRAP "$T/o" && pass "20. no stray failing command under the ERR trap" || fail "20. ERRTRAP: $(grep ERRTRAP "$T/o")"
 

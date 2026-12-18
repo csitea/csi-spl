@@ -72,7 +72,8 @@ const setField = (p, sel, value) => p.evaluate((s, v) => {
 async function openPage(browser, base) {
   const p = await browser.newPage()
   await p.setViewport({ width: 1440, height: 900 })
-  await p.goto(`${base}/`, { waitUntil: 'networkidle2', timeout: NAV })
+  const resp = await p.goto(`${base}/`, { waitUntil: 'networkidle2', timeout: NAV })
+  if (!resp?.ok()) throw new Error(`the app shell answered ${resp?.status()}`)
   await p.waitForSelector('[data-test=top-bar]', { timeout: NAV })
   if (!(await signIn(p))) throw new Error('no session store')
   return p
@@ -203,15 +204,17 @@ async function cron(p) {
   await p.evaluate(() => { const d = document.querySelector('[data-test=sched-editor-advanced]'); if (d) d.open = true })
   await clickSel(p, '[data-test=sched-trigger-cron]')
   await visible(p, '[data-test=sched-editor-cron]')
+  /* the client works its times out between these two reads: a run across 09:00 UTC may see either list */
+  const before = Date.now()
   await setField(p, '[data-test=sched-editor-cron]', '0 9 * * 1-5')
   await setField(p, '[data-test=sched-editor-tz]', 'UTC')
   await setField(p, '[data-test=sched-editor-mention]', '@HUM-1')
-  const now = Date.now()
-  await p.waitForFunction(() => document.querySelectorAll('[data-test=sched-editor-cron-next] li').length === 3 &&
-    !document.querySelector('[data-test=sched-editor-cron-next] li.muted'), { timeout: 5000 }).catch(() => null)
+  const listed = await p.waitForFunction(() => document.querySelectorAll('[data-test=sched-editor-cron-next] li').length === 3 &&
+    !document.querySelector('[data-test=sched-editor-cron-next] li.muted'), { timeout: 5000 }).then(() => true, () => false)
   const next = await p.$$eval('[data-test=sched-editor-cron-next] li', (els) => els.map((e) => e.textContent.trim()))
-  const want = weekdayNines(now)
-  check(`${tag}: the editor lists the next three times, weekdays at 09:00 UTC`, JSON.stringify(next) === JSON.stringify(want), { next, want })
+  const wants = [weekdayNines(before), weekdayNines(Date.now())]
+  const want = wants.find((w) => JSON.stringify(next) === JSON.stringify(w)) || wants[0]
+  check(`${tag}: the editor lists the next three times, weekdays at 09:00 UTC`, listed && JSON.stringify(next) === JSON.stringify(want), { listed, next, want })
   const s = await editorState(p)
   check(`${tag}: the summary names the rule and its next times`, Boolean(s?.summary.includes('0 9 * * 1-5')) && want.every((w) => s.summary.includes(w)), s?.summary)
   const saved = await saveEditor(p)
@@ -225,14 +228,15 @@ async function runNow(p) {
   const name = 'Weekly status report'
   const before = (await rowsIn(p, SETTINGS)).find((r) => r.name === name)
   check(`${tag}: before a run the last run reads none yet`, before?.last === 'Last run: none yet', before)
+  let ran = true
   for (let i = 0; i < 2; i++) {
     await rowAct(p, SETTINGS, name, 'run')
-    await p.waitForFunction((r, n) => [...document.querySelectorAll(`${r} [data-test=sched-tasks-row]`)].some((row) =>
+    ran = await p.waitForFunction((r, n) => [...document.querySelectorAll(`${r} [data-test=sched-tasks-row]`)].some((row) =>
       row.querySelector('[data-test=sched-tasks-name]')?.textContent.trim() === n && row.querySelector('[data-test=sched-tasks-last]')?.textContent.includes('done') &&
-      !row.querySelector('[data-test=sched-tasks-run]')?.disabled), { timeout: 10000 }, SETTINGS, name).catch(() => null)
+      !row.querySelector('[data-test=sched-tasks-run]')?.disabled), { timeout: 10000 }, SETTINGS, name).then(() => ran, () => false)
   }
   const after = (await rowsIn(p, SETTINGS)).find((r) => r.name === name)
-  check(`${tag} run now: the last run reads done`, after?.last === 'Last run: done', after)
+  check(`${tag} run now: the last run reads done`, ran && after?.last === 'Last run: done', { ran, ...after })
   check(`${tag} history: the button is there`, await rowAct(p, SETTINGS, name, 'history'))
   const listed = await visible(p, '[data-test=sched-history] [data-test=sched-history-row]')
   const hist = await p.$$eval('[data-test=sched-history-row]', (els) => els.map((e) => ({ outcome: e.getAttribute('data-outcome'), link: e.querySelector('[data-test=sched-history-link]')?.getAttribute('href') || '' })))
@@ -282,10 +286,10 @@ async function newIssue(p, title) {
 /* the dialog is up for `kind` (and `id`) and its list has loaded: the names it lists */
 async function dialogNames(p, kind, id) {
   const sel = `${DIALOG}[data-kind="${kind}"]${id ? `[data-id="${id}"]` : ''}`
-  const up = await visible(p, `${sel} [data-test=sched-tasks-template]`)
-  await p.waitForFunction((s) => document.querySelector(`${s} [data-test=sched-tasks-list], ${s} [data-test=sched-tasks-empty]`), { timeout: 10000 }, sel).catch(() => null)
-  const names = up ? (await rowsIn(p, sel)).map((r) => r.name).sort() : null
-  return { up, names }
+  const shown = await visible(p, `${sel} [data-test=sched-tasks-template]`)
+  const loaded = shown && await p.waitForFunction((s) => document.querySelector(`${s} [data-test=sched-tasks-list], ${s} [data-test=sched-tasks-empty]`), { timeout: 10000 }, sel).then(() => true, () => false)
+  const names = loaded ? (await rowsIn(p, sel)).map((r) => r.name).sort() : null
+  return { up: loaded, shown, names }
 }
 
 async function closeDialog(p) {
@@ -334,10 +338,10 @@ async function dialogs(browser, base) {
   /* an epic: the title-row button on its filtered view */
   await go(p, '/issues?epic=SPL-1')
   await visible(p, '[data-test=issues-page]')
-  await p.waitForFunction(() => { const b = document.querySelector('[data-test=issues-epic-menu]'); return b && b.getAttribute('data-disabled') !== 'true' }, { timeout: 10000 }).catch(() => null)
+  const ready = await p.waitForFunction(() => { const b = document.querySelector('[data-test=issues-epic-menu]'); return b && b.getAttribute('data-disabled') !== 'true' }, { timeout: 10000 }).then(() => true, () => false)
   await clickSel(p, '[data-test=issues-epic-menu]')
   await visible(p, '[data-test=issues-ctxmenu]')
-  check('T6 epic: its menu has Scheduled tasks', await clickSel(p, '[data-test=issues-ctxmenu-tasks]'))
+  check('T6 epic: its menu has Scheduled tasks', ready && await clickSel(p, '[data-test=issues-ctxmenu-tasks]'), { ready })
   d = await dialogNames(p, 'epic', 'SPL-1')
   check('T6 epic: the dialog lists only the epic\'s task', d.up && JSON.stringify(d.names) === '["Epic report"]', d)
   await closeDialog(p)

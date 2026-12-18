@@ -100,7 +100,7 @@ _spl_cl_verdicts() {
 _spl_cl_why() {
   local hub="$1" tenant="$2" prefix="$3" ks="$4" links="$5" k f n h miss="" nod="" hash=""
   if [[ -z "$ks" ]]; then
-    echo "names no $prefix-<n> issue key. Cite the issue that justifies it in the subject scope, 'feat(<area>, $prefix-<n>): ...', or a 'Closes: $prefix-<n>' trailer; with no issue yet, file one linked to its discussion: spool issue create --title <t> --discussions <topic id> --epic $prefix-<epic>"
+    echo "names no $prefix-<n> issue key. Cite the issue that justifies it in the subject scope, 'feat(<area>, $prefix-<n>): ...', or a 'Closes: $prefix-<n>' trailer; with no issue yet, file one linked to its discussion: spool issue create --title <t> --description 'Context / Why: <why>' --discussions <topic id> --epic $prefix-<epic>"
     return 1
   fi
   [[ "$hub" == none ]] && return 0
@@ -113,7 +113,7 @@ _spl_cl_why() {
   [[ -n "$miss" ]] && echo -n "names${miss} that $tenant has no issue for. "
   [[ -n "$nod" ]] && echo -n "${nod# } links no discussion of its own (only the $tenant backlog topic): spool issue link --ref ${nod##* } --discussion <topic id where it came from>. "
   [[ -n "$hash" ]] && echo -n "${hash# } links only a relay hash (a version-5 uuid of a task name, not a discussion): spool issue link --ref ${hash##* } --discussion <topic id where it came from>. "
-  [[ -z "$nod$hash" ]] && echo -n "Cite an existing $tenant issue, or file one linked to its discussion: spool issue create --title <t> --discussions <topic id> --epic $prefix-<epic>"
+  [[ -z "$nod$hash" ]] && echo -n "Cite an existing $tenant issue, or file one linked to its discussion: spool issue create --title <t> --description 'Context / Why: <why>' --discussions <topic id> --epic $prefix-<epic>"
   echo
   return 1
 }

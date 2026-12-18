@@ -65,7 +65,7 @@ type Options struct {
 	Log                   zerolog.Logger
 	TenantHostPattern     string // "{tenant}.<fqdn>"
 	// IssueAttrs: "required" (and "", the production default) refuses a
-	// new issue without the five required attributes (SPL-8203,
+	// new issue without its required attributes (SPL-8203,
 	// issue_required_attrs.go); "optional" lets it through.
 	IssueAttrs string
 	// WUIApexTenant is the workspace served at the bare <fqdn>; "" = none.

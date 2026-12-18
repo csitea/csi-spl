@@ -1028,6 +1028,18 @@ deciding and answering an ask stay the agent's.
 
 - Without a fleet (no `LEASE_FLEET`) the journal is the whole book: the
   one-machine behaviour.
+- **Which source is the truth for open and done** (SPL-8467). Ack, close,
+  `do_spl_asks_open` and the tick read ONE merged book
+  (`spl_asks_rows`): the hub row wins for every id the hub knows, except a
+  close (`done`, `declined`, `dead`) journaled on this machine that the hub
+  has not taken yet (`synced` false): that close wins, shown `src journal`,
+  and the next tick pushes it. So an ask closed on any source is neither
+  listed open nor re-raised, and an ask open on the hub stays in the book.
+  The tick reads the book again right before its handover and re-raise
+  sends, so an ask another seat closed in between does not go out as
+  "still open". The time inside a close's reason (e.g. "answered at
+  00:20:05Z") is the sender's text; the close time is the row's
+  `updated_at`.
 - Tests: `TestFleetAskLifecycle` / `TestCheckFleetAsk` (memory + Postgres),
   `TestBoxFleetAskSurvivesTheOrchestrator` (two boxes: the home holder lists
   the ask and dies before acking, the other machine's successor gets it,

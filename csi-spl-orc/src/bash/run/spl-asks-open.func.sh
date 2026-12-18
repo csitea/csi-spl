@@ -19,6 +19,10 @@
 # @description             journal while the hub does not answer
 # @description Without a fleet (no ASKS_FLEET / lease.conf LEASE_FLEET) the
 # @description journal is the whole book: the one-machine behaviour.
+# @description The truth for open and done (SPL-8467): the hub row, except a
+# @description close journaled here the hub has not taken yet, which wins; a
+# @description closed ask is never listed open (ack, close and the tick read
+# @description the same book).
 # @param ASKS_FORMAT (optional) - table (default) or json
 # @param ASKS_ALL (optional) - 1 also lists the closed asks (the hub keeps them a week)
 # @param ASKS_ROLE (optional) - the recipient role whose log this is (the topic), default orch
@@ -170,7 +174,11 @@ spl_asks_sync_pending() {
 # The merged book as a JSON array, open first then oldest first. Hub rows win
 # for the ids the hub knows and are mirrored into the journal; a journal
 # entry the hub does not know is kept while unsynced (src journal) and dropped
-# once synced (the hub pruned it a week after it closed).
+# once synced (the hub pruned it a week after it closed). One exception
+# (SPL-8467): a close (done, declined, dead) journaled here that the hub has
+# not taken yet (synced false) wins over the hub's open or acked row, src
+# journal: a closed ask is never listed or re-raised as open because only
+# one source knows it is closed.
 spl_asks_rows() {
   local hub="" now ok=false
   now="$(date -u +%s)"
@@ -187,7 +195,10 @@ spl_asks_rows() {
   # 128 KiB in one argument) exec fails with "Argument list too long"
   jq -c --argjson ok "$ok" --arg role "${ASKS_ROLE:-orch}" --argjson now "$now" --slurpfile loc <(spool_ask_journal_list) '
     def secs: if . == null or . == "" then null else (sub("\\.[0-9]+"; "") | fromdateiso8601) end;
-    map(. + {src: "hub"}) as $h
+    def shut: .state == "done" or .state == "declined" or .state == "dead";
+    ([ $loc[] | select(type == "object" and (.ask_id | type) == "string" and .synced == false and shut) | {key: .ask_id, value: .} ] | from_entries) as $closed
+    | map(. + {src: "hub"} | ($closed[.ask_id] // null) as $j
+          | if $j != null and (shut | not) then . + {state: $j.state, closed_by: ($j.closed_by // ""), reason: ($j.reason // ""), src: "journal"} else . end) as $h
     | ($h | map({key: .ask_id, value: true}) | from_entries) as $known
     | $h + [ $loc[] | select((.role // "orch") == $role) | select(($known[.ask_id] // false) | not) | select(.synced == false or ($ok | not))
              | . + {src: "journal", age_s: ($now - (.created_at | secs)),

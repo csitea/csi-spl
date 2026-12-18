@@ -73,6 +73,13 @@
 #      sends no --source-msg flag (CONTROL, older spool binaries keep syncing);
 #      spool_ask_journal_open takes arg 9 only (ignores ambient env, N1) and
 #      refuses a bad source msg id before writing the journal
+#  21. SPL-8467: an ask closed done is neither listed open nor re-raised,
+#      a really open one still is. (a) the close is journaled here and the
+#      hub has not taken it (it lists, it refuses the done): on master the
+#      hub's open row won, so do_spl_asks_open listed it and the tick
+#      re-raised it to every DO seat. (b) the close lands on the hub after
+#      the tick read its book and before it sends (another seat closes it
+#      meanwhile): on master the stale book went out as "still open"
 #  20. SPL-7377: the no-orchestrator alert does not depend on the dispatch
 #      holder's box being well (2026-12-06: 462 min late, that box was
 #      benched). Three boxes read the same hub row and beats: the holder's box
@@ -142,6 +149,8 @@ if op == "put":
          "raised_n": 0, "writer_box": box, "c": now, "u": now}
     rows.append(r); save()
     print(json.dumps({"fleet": kv["fleet"], "created": True, "asks": [out(r)]})); sys.exit(0)
+if op in os.environ.get("HUB_FAIL_OPS", "").split(","):  # a hub that lists but does not take this op (section 21)
+    print("hub refused: internal (500): asks unavailable", file=sys.stderr); sys.exit(1)
 for r in rows:
     if r["ask_id"] == kv["id"]:
         if r["state"] in ("done", "declined", "dead"):
@@ -1050,6 +1059,50 @@ rc=0; out="$(on sm 'source "'"$PROJ_ROOT"'/src/bash/features/spawn-agents/lib/sp
 [[ $rc == 2 && "$out" == *"too many source msg ids (max 64)"* && -z "$(jrn sm "$SA8")" ]] &&
   pass "19. N1: 65 unique source msg ids are refused (exit 2) before writing the journal" ||
   fail "19. N1 65 ids: rc=$rc out=$out jrn=$(jrn sm "$SA8")"
+
+# 21. SPL-8467: a closed ask is not listed open, not re-raised ---------------
+mkdir -p "$T/dz/spool/dispatch" "$T/dz/spool/asks"
+printf 'LEASE_ORCH=c-001\nLEASE_FLEET=stale\n' >"$T/dz/spool/dispatch/lease.conf"
+echo "c-001@box-desk $(date +%s)" >"$T/dz/spool/dispatch/lease.orch"
+echo "c-001@box-desk" >"$T/dz/spool/asks/.holder"   # no handover: this is the re-raise
+X1=84670001-0000-4000-8000-000000000001  # closed here, the hub has not taken the done
+X2=84670002-0000-4000-8000-000000000002  # really open
+X3=84670003-0000-4000-8000-000000000003  # closed on the hub by another seat mid-tick
+stalerow() { jq -c --arg i "$1" '.[] | select(.ask_id == $i)' "$T/hub/stale.json" 2>/dev/null; }
+for x in "$X1" "$X2" "$X3"; do
+  on dz do_spl_ask_put ASK_ID="$x" ASK_KIND=task ASK_FROM=c-002 ASK_TOPIC=line-check ASK_SUMMARY="line check ${x: -1}" >/dev/null 2>&1
+done
+on dz 'ASK_ID='"$X1"' ASK_REASON="answered at 00:20:05Z" do_spl_ask_close' HUB_FAIL_OPS=done,decline >/dev/null 2>&1
+j1="$(jrn dz "$X1" | jq -c '[.state, .synced]')"
+[[ "$j1" == '["done",false]' && "$(stalerow "$X1" | jq -r .state)" == open ]] &&
+  pass "21. setup: the close of X1 is journaled (done, unsynced), the hub still holds it open" ||
+  fail "21. setup: journal $j1 hub $(stalerow "$X1")"
+out="$(on dz do_spl_asks_open HUB_FAIL_OPS=done,decline 2>&1)"
+if ! grep -q "^${X1:0:8} " <<<"$out" && grep -q "^${X2:0:8} " <<<"$out" && grep -q "^${X3:0:8} " <<<"$out"; then
+  pass "21a. do_spl_asks_open: the ask closed here is not listed, the open ones are"
+else fail "21a. asks_open lists the closed X1 or drops an open one: $out"; fi
+st="$(on dz 'ASKS_ALL=1 ASKS_FORMAT=json do_spl_asks_open' HUB_FAIL_OPS=done,decline 2>/dev/null | grep '^{' | jq -r --arg i "$X1" '.asks[] | select(.ask_id == $i) | .state + " " + .src')"
+[[ "$st" == "done journal" ]] && pass "21a. the full book shows X1 done, src journal (the close nobody else knows yet)" || fail "21a. X1 in the full book: '$st'"
+: >"$T/dz/send.log"
+on dz do_spl_asks_tick ASKS_RERAISE_MIN=0 HUB_FAIL_OPS=done,decline SEATS=c-002@box-desk >/dev/null 2>&1
+if grep -q "ASKS STILL OPEN" "$T/dz/send.log" && ! grep -q "${X1:0:8}" "$T/dz/send.log" && grep -q "${X2:0:8}" "$T/dz/send.log"; then
+  pass "21a. the tick re-raises the open ask and not the one closed here"
+else fail "21a. re-raise: $(cat "$T/dz/send.log")"; fi
+# (b) another seat closes X3 on the hub while the tick is between its read and its send
+cat >"$T/bin/seats-closing" <<STUB
+#!/usr/bin/env bash
+HUB_DIR="$T/hub" SPOOL_DESK_BOX=sat "$T/bin/hub" ask done --fleet stale --id "$X3" --by c-003@sat --reason "closed meanwhile" >/dev/null 2>&1
+printf '%s\n' c-002@box-desk
+STUB
+chmod +x "$T/bin/seats-closing"
+: >"$T/dz/send.log"
+out="$(on dz do_spl_asks_tick ASKS_RERAISE_MIN=0 ASKS_SEATS_CMD="$T/bin/seats-closing" 2>&1)"
+if [[ "$(stalerow "$X3" | jq -r .state)" == "done" ]] && grep -q "ASKS STILL OPEN" "$T/dz/send.log" &&
+   ! grep -q "${X3:0:8}" "$T/dz/send.log" && grep -q "${X2:0:8}" "$T/dz/send.log"; then
+  pass "21b. an ask closed on the hub after the tick read its book is not sent as still open; the open one is"
+else fail "21b. mid-tick close: hub $(stalerow "$X3") sent $(cat "$T/dz/send.log") / $out"; fi
+[[ "$(stalerow "$X1" | jq -r .state)" == "done" ]] && pass "21. once the hub takes ops again the tick pushed X1's done (nothing lost)" ||
+  fail "21. X1 on the hub after the tick: $(stalerow "$X1")"
 
 echo
 if (( fails > 0 )); then echo "asks.tst.sh: $fails FAILED"; exit 1; fi

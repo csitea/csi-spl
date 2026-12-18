@@ -224,6 +224,7 @@ spl_asks_handover() {
   f="$(spool_asks_dir)/.holder"
   prev="$(cat "$f" 2>/dev/null)"
   [[ "$prev" == "$holder" ]] && return 1
+  rows="$(spl_asks_still_open "$rows")"
   n="$(jq length <<<"$rows")"
   if (( n == 0 )); then echo "$holder" >"$f"; return 1; fi
   spl_asks_send "$holder" "$(printf '**ASKS HANDOVER: %s open ask(s) for %s** (the orch role was %s). Each one is OPEN until you ack and close it; whoever held the role before you may have read them and died before acking.\n\n%s\n%s' \
@@ -243,6 +244,9 @@ spl_asks_reraise() {  # HOLDER ROWS SEATS
     '[.[] | select(($x == 0 or (.raised_n // 0) < $x) and (.lock_expired or (.quiet_s >= $m and (.state == "open" or .overdue))))]' <<<"$rows")"
   n="$(jq length <<<"$due")"
   (( n > 0 )) || return 0
+  due="$(spl_asks_still_open "$due")"
+  n="$(jq length <<<"$due")"
+  (( n > 0 )) || return 0
   body="$(printf '**ASKS STILL OPEN: %s ask(s) nobody has acked for %s+ min, or whose holder went quiet %s+ min after acking** - re-raised to %s and every live DO seat (delivery limit %s); any DO seat may take one: ack it as yourself, then close it.\n\n%s\n%s' \
     "$n" "${ASKS_RERAISE_MIN:-15}" "${ASKS_LOCK_MIN:-60}" "$holder" "${ASKS_MAX_RAISES:-4}" "$(spl_asks_lines "$due")" "$(spl_asks_footer)")"
   while IFS= read -r seat; do
@@ -251,6 +255,25 @@ spl_asks_reraise() {  # HOLDER ROWS SEATS
   (( sent > 0 )) || return 0
   while IFS= read -r id; do spl_asks_mark raise "$id" "$holder"; done < <(jq -r '.[].ask_id' <<<"$due")
   do_log "OK re-raised $n ask(s) to $holder and $((sent - 1)) more DO seat(s)"
+}
+
+# ROWS without the asks a fresh read of the book (hub and journal,
+# spl_asks_load) no longer shows open or acked (SPL-8467): the tick's book
+# was read before the summary, the lock release and the seat lookup, and a
+# close that lands in between must not go out as "still open". The book
+# comes in by file, never as an argument (section 11 of asks.tst.sh: a 3 MB
+# book). A failed read keeps ROWS: an open ask is never dropped for it.
+spl_asks_still_open() {  # ROWS
+  local rows="$1" tmp gone
+  spl_asks_load || { printf '%s' "$rows"; return 0; }
+  tmp="$(mktemp)" || { printf '%s' "$rows"; return 0; }
+  printf '%s' "$ASKS_ROWS" >"$tmp"
+  gone="$(jq -r --slurpfile cur "$tmp" '($cur[0] | map(select(.state == "open" or .state == "acked") | {key: .ask_id, value: true}) | from_entries) as $o
+    | [.[] | select(($o[.ask_id] // false) | not) | .ask_id[0:8]] | join(" ")' <<<"$rows")"
+  [[ -n "$gone" ]] && do_log "INFO closed since this tick read the book, not raised: $gone" >&2
+  jq -c --slurpfile cur "$tmp" '($cur[0] | map(select(.state == "open" or .state == "acked") | {key: .ask_id, value: true}) | from_entries) as $o
+    | [.[] | select($o[.ask_id] // false)]' <<<"$rows"
+  rm -f "$tmp"
 }
 
 # The live DO seats as <ID>@<box>, the holder first, one per line, unique:

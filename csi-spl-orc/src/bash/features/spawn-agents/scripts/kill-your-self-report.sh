@@ -65,6 +65,16 @@
 #   - a human who typed /exit-clean in the pane: EXIT_CLEAN_BY=human plus a
 #     non-empty EXIT_CLEAN_REASON. A refusal never names it, and every use
 #     appends a line to <spool root>/exit-override.log for the dispatcher.
+# Two more for a review seat (li_review_lane: an R7 / reviewer heading and an
+# Author: that is not itself), never for a coding lane (SPL-8241):
+#   - its PASS landed: a `review: ... PASS <sha>` in its outbox, newer than
+#     any counted REJECT, whose sha is on origin/master (or whose review/
+#     branch is gone and the issue landed), with a `Read-only:` or an
+#     ACCEPTED IN ADVANCE brief line;
+#   - ACCEPTED IN ADVANCE (owner order, SPL-8240): its brief has a line that
+#     starts with those words, and its outbox holds its one verdict line,
+#     `review: <its id>[@<box>] <vendor> PASS|FAIL <40-hex sha>`, sent to
+#     another agent and newer than any counted REJECT.
 set -uo pipefail
 _here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 # shellcheck source=../lib/spool-env.inc.sh
@@ -207,9 +217,34 @@ ksr_topic_paused_on_hub() {
 ksr_is_readonly_review() {
   local life="$SPOOL_ROOT/$ID/lifetime" key
   [ -r "$life/brief.md" ] || return 1
-  grep -qiE '^[-*_ >]*read-only:' "$life/brief.md" || return 1
+  grep -qiE '^[-*_ >]*(read-only:|accepted in advance([^a-z]|$))' "$life/brief.md" || return 1
   key="$(li_key_of_agent "$SPOOL_ROOT" "$ID")"
   [ -n "$key" ] && li_review_lane "$SPOOL_ROOT" "$ID" "$key" >/dev/null 2>&1
+}
+
+# ksr_advance_verdict_ok REJ_TS -> 0 when ID is a review seat whose brief
+# carries a line starting "ACCEPTED IN ADVANCE" (owner order, SPL-8240) and
+# whose outbox holds its own verdict line `review: <ID>[@<box>] <vendor>
+# PASS|FAIL <40-hex sha>` sent to another agent, newer than REJ_TS. Sets
+# REV_SHA and REV_VERDICT. A coding lane (no review heading) never passes.
+ksr_advance_verdict_ok() {
+  local rej_ts="$1" life="$SPOOL_ROOT/$ID/lifetime" key self="${ID%@*}" ts verdict sha
+  [ -r "$life/brief.md" ] || return 1
+  grep -qiE '^[-*_ >]*accepted in advance([^a-z]|$)' "$life/brief.md" || return 1
+  key="$(li_key_of_agent "$SPOOL_ROOT" "$ID")"
+  [ -n "$key" ] && li_review_lane "$SPOOL_ROOT" "$ID" "$key" >/dev/null 2>&1 || return 1
+  IFS=$'\t' read -r ts verdict sha < <(find "$SPOOL_ROOT/$ID/outbox" -maxdepth 1 -type f -name '*.json' -print0 2>/dev/null |
+    xargs -0 -r jq -r 'select(type == "object") | [(.ts // ""), ((.to // "") | sub("@.*$"; "")), ((.body // "") | .[0:200])] | @tsv' 2>/dev/null |
+    awk -F'\t' -v me="$self" '$2 != "" && $2 != me {
+      n = split($3, w, /[[:space:]]+/)
+      if (n < 5 || w[1] != "review:") next
+      id = w[2]; sub(/@.*$/, "", id)
+      if (id != me || (w[4] != "PASS" && w[4] != "FAIL") || w[5] !~ /^[0-9a-f]+$/ || length(w[5]) != 40) next
+      if ($1 > best) { best = $1; v = w[4]; s = w[5] }
+    } END { if (best != "") print best "\t" v "\t" s }')
+  [ -n "${ts:-}" ] || return 1
+  if [ -n "$rej_ts" ] && ! [[ "$ts" > "$rej_ts" ]]; then return 1; fi
+  REV_SHA="$sha" REV_VERDICT="$verdict"
 }
 
 # ksr_review_landed_ok REJ_TS -> 0 when a read-only review lane sent a PASS
@@ -255,7 +290,7 @@ ksr_review_landed_ok() {
 
 # The exit gate (see the header). 0 = may exit; 3 = refused, one line on stderr.
 ksr_gate() {
-  local reason ts from kind task body id up bare rep_bare why REV_SHA=""
+  local reason ts from kind task body id up bare rep_bare why REV_SHA="" REV_VERDICT=""
   local acc_ts="" acc_id="" acc_task="" rej_ts="" rej_id="" rej_from="" pau_ts="" pau_id="" pau_from=""
   if [ -z "$ID" ]; then
     echo "exit-clean refused: no agent id (SPOOL_AGENT_ID, worktree path or window); nothing retired, closed or reported" >&2
@@ -311,6 +346,8 @@ ksr_gate() {
     echo "exit gate: ACCEPTED $acc_id at $acc_ts on task $acc_task" >&2
   elif ksr_review_landed_ok "$rej_ts"; then
     echo "exit gate: read-only PASS review ${REV_SHA:0:12} landed on origin/master; no ACCEPTED needed (SPL-8241)" >&2
+  elif ksr_advance_verdict_ok "$rej_ts"; then
+    echo "exit gate: ACCEPTED IN ADVANCE review seat sent its $REV_VERDICT ${REV_SHA:0:12} verdict; no ACCEPTED needed (SPL-8241, SPL-8240)" >&2
   elif [ -n "$rej_ts" ]; then
     echo "exit-clean refused: REJECT $rej_id from $rej_from at $rej_ts is newer than any ACCEPTED; fix it, send your result, wait for an ACCEPTED (nothing retired, closed or reported)" >&2
     return 3

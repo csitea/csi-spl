@@ -40,7 +40,11 @@ holds a sent `review: ... PASS <sha>` verdict (with no newer `REJECT` /
 `SEND-BACK`), `--gate` also exits 0 once the reviewed sha has landed on
 `origin/master` (or its `review/` branch was deleted on `origin` and its
 `Issue:` is `done`), so the reviewer does not wait indefinitely for `ACCEPTED`
-(SPL-8241). If it exits 3: stop. Land, report, close and retire nothing; the
+(SPL-8241). A review seat whose brief has a line that starts with `ACCEPTED IN
+ADVANCE` (owner order, SPL-8240) passes once its own verdict line
+(`review: <its id>[@<box>] <vendor> PASS|FAIL <40-hex sha>`) is in its outbox,
+sent to another agent, with no newer `REJECT` / `SEND-BACK`; a coding lane
+whose brief quotes those words still needs a real ACCEPTED. If it exits 3: stop. Land, report, close and retire nothing; the
 one line it printed names the missing ACCEPTED or the newer REJECT. Fix what a
 REJECT asks, send your result, stay idle.
 Only when a human typed `/exit-clean` in your pane as their own turn (never a
@@ -68,7 +72,7 @@ holds unpushed, and the spec tasks.md files to tick. It changes nothing.
 bash {{HARNESS_DIR}}/scripts/kill-your-self-report.sh
 ```
 
-A read-only review lane skips the `tasks.md` scan and is not expected to have
+A read-only (or ACCEPTED IN ADVANCE) review lane skips the `tasks.md` scan and is not expected to have
 a commit of its own on `origin/<trunk>` (SPL-8241).
 
 Everything finished is committed with explicit pathspecs and on the trunk

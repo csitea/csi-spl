@@ -31,7 +31,12 @@
 # @description done ... STALE" when every step passed but the deploy kept an
 # @description old spool binary, because another build held its lock past
 # @description SPL_SPOOL_BUILD_WAIT (SPL-8343, SPL-8352): run it again when
-# @description that build has ended. A failed step wins over STALE.
+# @description that build has ended. A failed step wins over STALE. These
+# @description are this function's last lines; through ./run (the cron) a
+# @description code of 1 or 75 adds "ERROR Action failed with status <rc>" and
+# @description "FATAL Command 'do_spl_box_update' failed ... status <rc>"
+# @description after them, so in the cron.out a box-update FATAL with
+# @description status 75 is STALE (run again), not a failed step.
 # @description Dry run unless DRY_RUN=0 (every step prints its plan).
 # @param ENV (required) - dev or prd (the box's desk env, for step 3)
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -84,6 +89,7 @@ do_spl_box_update() {
     return 75
   fi
   do_log "OK box update done (DRY_RUN=$dry)"
+  return 0
 }
 
 # box_update_fetch <dry>: fetch trunk; fast-forward the main checkout on master

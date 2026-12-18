@@ -771,8 +771,14 @@ day and measured against the other box (box ids are estate data).
   `STALE step deploy:` and ends with a `WARN box update done ... STALE` line
   and exit 75, never `OK box update done`; a failed step still wins with
   exit 1 (SPL-8352, test `csi-spl-orc/src/bash/tests/spl-box-update.tst.sh`
-  case 8). Its one caller, the `box-update` cron line, ignores the exit code
-  and appends the output to its `cron.out`. Not covered: a tree with uncommitted api changes still builds
+  case 8). Its one caller, the `box-update` cron line, runs it through
+  `./run`, ignores the exit code and appends the output to its `cron.out`.
+  `./run` adds `ERROR Action failed with status 75` and
+  `FATAL Command 'do_spl_box_update' failed ... status 75.` after the WARN
+  (`run.sh` `execute_step`: the ERROR line for any non-zero rc,
+  `error_handler`: the FATAL line for any but 11), so the bug-round cron sweep, which
+  greps `cron.out` for `FATAL` and `ERROR`, sees it: a box-update FATAL with
+  status 75 is STALE (run it again), not a failed step (status 1). Not covered: a tree with uncommitted api changes still builds
   on every call, now one after the other. Test:
   `csi-spl-orc/src/bash/tests/host-spool-single-flight.tst.sh`.
 

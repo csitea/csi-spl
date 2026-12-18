@@ -15,7 +15,7 @@
 #   7. a failing step: the later steps still run, and the run exits non-zero
 #   8. a STALE deploy (SPL-8352): the last line is WARN ... STALE, never OK,
 #      exit 75; a failing step with it still exits 1 (CONTROL: case 1 ends
-#      OK, exit 0)
+#      OK, exit 0); the OK path exits 0 even when do_log fails (N1)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -49,6 +49,7 @@ STUBS='
 do_spl_spool_refresh() { echo "refresh DRY_RUN=$DRY_RUN" >>"$STUB_LOG"; [[ -z "${STUB_REFRESH_FAIL:-}" ]]; }
 do_spl_box_deploy() { echo "deploy $BOX_DEPLOY_CMD DRY_RUN=$DRY_RUN missing=${BOX_DEPLOY_MISSING:-} pool=${BOX_DEPLOY_POOL:-}" >>"$STUB_LOG"
   [[ -z "${BOX_DEPLOY_STALE_FILE:-}" ]] || printf "%s" "${STUB_STALE:-}" >"$BOX_DEPLOY_STALE_FILE"; }
+[[ -z "${STUB_DOLOG_FAIL:-}" ]] || do_log() { echo "$*"; return 1; }
 '
 # LAG: "<env> <comp> <verdict>" lines the lag stub prints for every env
 upd() {
@@ -136,5 +137,8 @@ out="$(upd DRY_RUN=0 STUB_STALE=x STUB_REFRESH_FAIL=1)"; rc=$?
 out="$(upd DRY_RUN=0)"; rc=$?
 [ "$rc" -eq 0 ] && [[ "$(tail -n 1 <<<"$out")" == *"OK box update done (DRY_RUN=0)"* ]] && ! grep -q STALE <<<"$out" \
   && pass "8. CONTROL no STALE: the last line is OK, exit 0" || fail "8. control ($rc: $out)"
+out="$(upd DRY_RUN=0 STUB_DOLOG_FAIL=1)"; rc=$?
+[ "$rc" -eq 0 ] && [[ "$(tail -n 1 <<<"$out")" == *"OK box update done (DRY_RUN=0)"* ]] \
+  && pass "8. the OK path exits 0 even when the log line's write fails" || fail "8. OK rc follows do_log ($rc: $out)"
 
 [ "$fails" -eq 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

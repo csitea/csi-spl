@@ -46,6 +46,10 @@
 # @param   installer's lines are added, or only named (do_spl_box_update: skip)
 # @param BOX_DEPLOY_POOL (optional) - start (default) | status: status starts
 # @param   no desk (do_spl_box_update: status)
+# @param BOX_DEPLOY_STALE_FILE (optional) - a file this run writes (DRY_RUN=0
+# @param   install/remove): the reason the spool binary is STALE, or nothing
+# @param   (do_spl_box_update reads it). On a STALE install the changed /
+# @param   nothing-changed summary still prints, then a closing WARN, not OK
 # @param BOX_DEPLOY_CRONTAB (optional, tests) - the crontab command, default crontab
 # @param BOX_DEPLOY_ALLOW_WORKTREE (optional, tests) - 1 accepts a linked worktree
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
@@ -107,14 +111,21 @@ do_spl_box_deploy() {
     do_log "OK DRY_RUN nothing was touched. Re-run with DRY_RUN=0."
     return "$rc"
   fi
-  if [[ "$cmd" == install && -n "${SPL_SPOOL_STALE:-}" ]]; then
+  local stale=""
+  [[ "$cmd" == install ]] && stale="${SPL_SPOOL_STALE:-}"
+  # the caller's marker (do_spl_box_update runs this in a subshell): the reason, or empty
+  [[ -z "${BOX_DEPLOY_STALE_FILE:-}" ]] || printf '%s' "$stale" >"$BOX_DEPLOY_STALE_FILE" ||
+    { do_log "FAIL cannot write BOX_DEPLOY_STALE_FILE=$BOX_DEPLOY_STALE_FILE"; rc=1; }
+  if [[ "$before" != "$after" ]]; then
+    echo "DONE changed: the crontab and/or the spool binary ($cmd)"
+  elif [[ -n "$stale" ]]; then
+    echo "SAME nothing changed: the crontab and the spool binary are as before ($cmd); the binary is the old one"
+  else
+    echo "OK nothing changed: the crontab and the spool binary were already as $cmd leaves them"
+  fi
+  if [[ -n "$stale" ]]; then
     [[ "$rc" == 0 ]] && do_log "WARN box deploy $cmd done (ENV=$ENV, box $box), but the spool binary is STALE (see STALE binary above)"
     return "$rc"
-  fi
-  if [[ "$before" == "$after" ]]; then
-    echo "OK nothing changed: the crontab and the spool binary were already as $cmd leaves them"
-  else
-    echo "DONE changed: the crontab and/or the spool binary ($cmd)"
   fi
   [[ "$rc" == 0 ]] && do_log "OK box deploy $cmd done (ENV=$ENV, box $box)"
   return "$rc"

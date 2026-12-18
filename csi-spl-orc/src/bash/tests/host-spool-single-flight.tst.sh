@@ -9,7 +9,9 @@
 #   3. the lock held past the wait -> 0 builds: the old binary is kept, with a
 #      WARN on stderr; no binary, or SPL_SPOOL_REBUILD=1 -> FATAL
 #   3b. a real build holds the lock past the wait (SPL-8343): box deploy says
-#      STALE, never OK, for the old binary (CONTROL: the build ended -> OK)
+#      STALE, never OK, for the old binary (CONTROL: the build ended -> OK);
+#      it still prints its changed / nothing-changed summary and writes the
+#      reason to BOX_DEPLOY_STALE_FILE (SPL-8352; CONTROL: empty when current)
 #   4. no flock on the host -> it builds without the lock
 #   5. the build does not inherit the lock: a process it leaves behind does not
 #      block the next caller
@@ -179,16 +181,19 @@ exec 8>&-
 reset
 T_HOLD="$T/release" call "$LIB" 0 >"$T/holder" 2>&1 & bg=$!
 wait_event 60 test -s "$T/builds" || fail "3b fixture: the holding build did not start"
-out="$(SPL_SPOOL_BUILD_WAIT=1 deploy 2>&1)"; rc=$?
+out="$(BOX_DEPLOY_STALE_FILE="$T/stale" SPL_SPOOL_BUILD_WAIT=1 deploy 2>&1)"; rc=$?
 eq "3b fixture: the deploy ran through and the old binary is still there" "0 $old" "$rc $(sed -n 's/^# commit=//p' "$B")"
 grep -q '^OK' <<<"$out" && fail "3b OK for a binary known to be old: $(grep '^OK' <<<"$out")" || pass "3b no OK line for the old binary"
 grep -q "^STALE binary: $B " <<<"$out" && pass "3b …it says STALE binary" || fail "3b no STALE line: $out"
 grep -q '^WARN box deploy install done .* STALE' <<<"$out" && pass "3b …and the last line says so too" || fail "3b last line: $out"
+grep -qE '^(DONE changed|SAME nothing changed): ' <<<"$out" && pass "3b …and prints the changed / nothing-changed summary" || fail "3b no summary: $out"
+[[ -s "$T/stale" ]] && pass "3b …and writes the reason to BOX_DEPLOY_STALE_FILE ($(cat "$T/stale"))" || fail "3b BOX_DEPLOY_STALE_FILE is empty"
 touch "$T/release"; wait "$bg"; bg=""
 eq "3b fixture: the holding build then installed the new binary" "$HEAD" "$(cat "$T/holder")"
-out="$(SPL_SPOOL_STALE=inherited deploy 2>&1)"; rc=$?
+out="$(BOX_DEPLOY_STALE_FILE="$T/stale" SPL_SPOOL_STALE=inherited deploy 2>&1)"; rc=$?
 [[ $rc -eq 0 ]] && grep -qx "OK binary: $B" <<<"$out" && grep -q '^OK box deploy install done' <<<"$out" && ! grep -q STALE <<<"$out" &&
   pass "3b CONTROL the build ended: OK binary, no STALE" || fail "3b CONTROL rc=$rc $out"
+[[ -f "$T/stale" && ! -s "$T/stale" ]] && pass "3b CONTROL BOX_DEPLOY_STALE_FILE is empty" || fail "3b CONTROL marker: $(cat "$T/stale" 2>&1)"
 commit four-b
 
 # --- 4. no flock on the host --------------------------------------------------------

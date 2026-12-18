@@ -763,7 +763,14 @@ day and measured against the other box (box ids are estate data).
   nothing; when the wait runs out it uses the old binary with a WARN and sets
   `SPL_SPOOL_STALE` to the reason, so `do_spl_box_deploy` prints
   `STALE binary:` and not `OK binary:`; its exit code does not change
-  (SPL-8343). Not covered: a tree with uncommitted api changes still builds
+  (SPL-8343). On that path it still prints its `DONE changed:` /
+  `SAME nothing changed:` summary, then a closing WARN, and writes the reason
+  to `BOX_DEPLOY_STALE_FILE` when set. `do_spl_box_update` sets it, prints
+  `STALE step deploy:` and ends with a `WARN box update done ... STALE` line
+  and exit 75, never `OK box update done`; a failed step still wins with
+  exit 1 (SPL-8352, test `csi-spl-orc/src/bash/tests/spl-box-update.tst.sh`
+  case 8). Its one caller, the `box-update` cron line, ignores the exit code
+  and appends the output to its `cron.out`. Not covered: a tree with uncommitted api changes still builds
   on every call, now one after the other. Test:
   `csi-spl-orc/src/bash/tests/host-spool-single-flight.tst.sh`.
 

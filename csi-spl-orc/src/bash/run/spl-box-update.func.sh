@@ -25,7 +25,13 @@
 # @description               NEVER dispatched: the newest green sha is named
 # @description               and the next run decides. The version is minted by
 # @description               the workflow (do_release_version), never here.
-# @description Every step runs; the exit code is non-zero when any failed.
+# @description Every step runs. Exit code: 0 and a last line "OK box update
+# @description done" when every step passed; 1 and "FAIL box update" when
+# @description any failed; 75 (EX_TEMPFAIL) and a last line "WARN box update
+# @description done ... STALE" when every step passed but the deploy kept an
+# @description old spool binary, because another build held its lock past
+# @description SPL_SPOOL_BUILD_WAIT (SPL-8343, SPL-8352): run it again when
+# @description that build has ended. A failed step wins over STALE.
 # @description Dry run unless DRY_RUN=0 (every step prints its plan).
 # @param ENV (required) - dev or prd (the box's desk env, for step 3)
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -41,7 +47,7 @@
 # @example ENV=dev DRY_RUN=0 ./run -a do_spl_box_update
 #------------------------------------------------------------------------------
 do_spl_box_update() {
-  local dry="${DRY_RUN:-1}" rc=0 head0 head1 trunk
+  local dry="${DRY_RUN:-1}" rc=0 head0 head1 trunk stale_f stale=""
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   [[ -n "${ENV:-}" ]] || { do_log "FATAL ENV must be set (no default): dev or prd"; return 1; }
   echo "BOX update: ENV=$ENV user=$USER APP_PATH=$APP_PATH DRY_RUN=$dry at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -61,13 +67,23 @@ do_spl_box_update() {
   echo "STEP refresh: do_spl_spool_refresh"
   ( DRY_RUN="$dry" do_spl_spool_refresh ) || { rc=1; echo "FAIL step refresh"; }
   echo "STEP deploy: BOX_DEPLOY_CMD=install BOX_DEPLOY_MISSING=skip BOX_DEPLOY_POOL=status do_spl_box_deploy"
-  ( BOX_DEPLOY_CMD=install BOX_DEPLOY_MISSING=skip BOX_DEPLOY_POOL=status DRY_RUN="$dry" do_spl_box_deploy ) ||
-    { rc=1; echo "FAIL step deploy"; }
+  if stale_f="$(mktemp)"; then
+    ( BOX_DEPLOY_STALE_FILE="$stale_f" BOX_DEPLOY_CMD=install BOX_DEPLOY_MISSING=skip BOX_DEPLOY_POOL=status DRY_RUN="$dry" do_spl_box_deploy ) ||
+      { rc=1; echo "FAIL step deploy"; }
+    stale="$(cat "$stale_f" 2>/dev/null)"; rm -f "$stale_f"
+    [[ -z "$stale" ]] || echo "STALE step deploy: the spool binary is the old one ($stale)"
+  else
+    rc=1; echo "FAIL step deploy: mktemp failed, not run"
+  fi
   echo "STEP lag: dev and prd at ${trunk:-<no origin/master>}"
   box_update_lag "$dry" "$trunk" || { rc=1; echo "FAIL step lag"; }
 
-  [[ "$rc" == 0 ]] && do_log "OK box update done (DRY_RUN=$dry)" || do_log "FAIL box update: a step failed (named above)"
-  return "$rc"
+  if [[ "$rc" != 0 ]]; then do_log "FAIL box update: a step failed (named above)"; return "$rc"; fi
+  if [[ -n "$stale" ]]; then
+    do_log "WARN box update done (DRY_RUN=$dry), but the spool binary is STALE (see STALE above): run it again when that build has ended"
+    return 75
+  fi
+  do_log "OK box update done (DRY_RUN=$dry)"
 }
 
 # box_update_fetch <dry>: fetch trunk; fast-forward the main checkout on master

@@ -13,6 +13,9 @@
 #   6. fetch: a checkout behind trunk is fast-forwarded (DRY_RUN=0 only);
 #      one not on master is refused
 #   7. a failing step: the later steps still run, and the run exits non-zero
+#   8. a STALE deploy (SPL-8352): the last line is WARN ... STALE, never OK,
+#      exit 75; a failing step with it still exits 1 (CONTROL: case 1 ends
+#      OK, exit 0)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -44,7 +47,8 @@ chmod +x "$T/gh"
 
 STUBS='
 do_spl_spool_refresh() { echo "refresh DRY_RUN=$DRY_RUN" >>"$STUB_LOG"; [[ -z "${STUB_REFRESH_FAIL:-}" ]]; }
-do_spl_box_deploy() { echo "deploy $BOX_DEPLOY_CMD DRY_RUN=$DRY_RUN missing=${BOX_DEPLOY_MISSING:-} pool=${BOX_DEPLOY_POOL:-}" >>"$STUB_LOG"; }
+do_spl_box_deploy() { echo "deploy $BOX_DEPLOY_CMD DRY_RUN=$DRY_RUN missing=${BOX_DEPLOY_MISSING:-} pool=${BOX_DEPLOY_POOL:-}" >>"$STUB_LOG"
+  [[ -z "${BOX_DEPLOY_STALE_FILE:-}" ]] || printf "%s" "${STUB_STALE:-}" >"$BOX_DEPLOY_STALE_FILE"; }
 '
 # LAG: "<env> <comp> <verdict>" lines the lag stub prints for every env
 upd() {
@@ -119,5 +123,18 @@ g -C "$T/app" checkout -q master; upd DRY_RUN=0 >/dev/null
 out="$(upd DRY_RUN=0 STUB_REFRESH_FAIL=1)"; rc=$?
 [ "$rc" -ne 0 ] && grep -q '^deploy install DRY_RUN=0 ' "$T/calls.log" && grep -q 'FAIL step refresh' <<<"$out" && grep -q 'OK lag' <<<"$out" \
   && pass "7. a failing refresh: deploy and lag still run, the run exits non-zero" || fail "7. ($rc: $out)"
+
+# 8. a STALE deploy
+out="$(upd DRY_RUN=0 STUB_STALE='lock held past 1s')"; rc=$?
+last="$(tail -n 1 <<<"$out")"
+[ "$rc" -eq 75 ] && grep -q '^STALE step deploy: the spool binary is the old one (lock held past 1s)$' <<<"$out" \
+  && [[ "$last" == *"WARN box update done (DRY_RUN=0), but the spool binary is STALE"* ]] && ! grep -q 'OK box update done' <<<"$out" \
+  && pass "8. a STALE deploy: exit 75, the last line WARNs STALE, no OK" || fail "8. ($rc: $out)"
+out="$(upd DRY_RUN=0 STUB_STALE=x STUB_REFRESH_FAIL=1)"; rc=$?
+[ "$rc" -eq 1 ] && [[ "$(tail -n 1 <<<"$out")" == *"FAIL box update"* ]] \
+  && pass "8. STALE and a failing step: the failure wins, exit 1" || fail "8. stale+fail ($rc: $out)"
+out="$(upd DRY_RUN=0)"; rc=$?
+[ "$rc" -eq 0 ] && [[ "$(tail -n 1 <<<"$out")" == *"OK box update done (DRY_RUN=0)"* ]] && ! grep -q STALE <<<"$out" \
+  && pass "8. CONTROL no STALE: the last line is OK, exit 0" || fail "8. control ($rc: $out)"
 
 [ "$fails" -eq 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

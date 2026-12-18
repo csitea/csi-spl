@@ -16,8 +16,9 @@
 #      a missing file is nothing to do
 #   8. red control: a helper that replaces approvedAccountMoves instead of
 #      adding to it fails case 2
-#   9. the user path (box.env users, getent, sudo -n -u; shims): the WARN when
-#      SPOOL_UI_USER is unset, one file when both users are one, a bad name and
+#   9. the user path (box.env users, getent, sudo -n -u; shims): SPOOL_UI_USER
+#      unset = the running user (the cron's, SPL-8473), no WARN; as root no
+#      default and a WARN; one file when both users are one, a bad name and
 #      a missing user skipped, a sudo refusal FAILED rc 1; red control
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -133,12 +134,20 @@ fi
 
 # 9. the user path the cron takes (no CLAUDE_MOVES_FILES): box.env names the
 #    users, getent finds their homes, sudo -n -u runs the helper as each one.
-#    Shims on PATH: getent knows agentu and uiuser (fixture homes), sudo logs
-#    its argv and runs the rest as the test user, or refuses (sudo.fail).
-mkdir -p "$T/bin" "$T/h/agentu" "$T/h/uiuser"
+#    Shims on PATH: getent knows agentu, uiuser and the running user (fixture
+#    homes; the running user's is h/self), sudo logs its argv and runs the
+#    rest as the test user, or refuses (sudo.fail); id says root while
+#    id.root exists.
+ME="$(id -un)"
+mkdir -p "$T/bin" "$T/h/agentu" "$T/h/uiuser" "$T/h/self"
 cat >"$T/bin/getent" <<SH
 #!/usr/bin/env bash
-case "\$2" in agentu|uiuser) echo "\$2:x:4242:4242::$T/h/\$2:/bin/bash" ;; *) exit 2 ;; esac
+case "\$2" in agentu|uiuser) echo "\$2:x:4242:4242::$T/h/\$2:/bin/bash" ;; "$ME") echo "\$2:x:4243:4243::$T/h/self:/bin/bash" ;; *) exit 2 ;; esac
+SH
+cat >"$T/bin/id" <<SH
+#!/usr/bin/env bash
+[[ -e "$T/id.root" && "\$*" == "-un" ]] && { echo root; exit 0; }
+exec /usr/bin/id "\$@"
 SH
 cat >"$T/bin/sudo" <<SH
 #!/usr/bin/env bash
@@ -147,17 +156,29 @@ echo "\$*" | cut -d' ' -f1-4 >>"$T/sudo.log"
 while [[ "\${1:-}" == -* ]]; do [[ "\$1" == -u ]] && shift; shift; done
 exec "\$@"
 SH
-chmod +x "$T/bin/getent" "$T/bin/sudo"
-homes() { local u; for u in agentu uiuser; do fixture; cp "$F" "$T/h/$u/.claude.json"; rm -f "$T/h/$u/.claude.json.bak"; done; cp "$F" "$T/orig"; rm -f "$T/sudo.log" "$T/sudo.fail"; }
+chmod +x "$T/bin/getent" "$T/bin/sudo" "$T/bin/id"
+homes() { local u; rm -f "$T/id.root"; for u in agentu uiuser self; do fixture; cp "$F" "$T/h/$u/.claude.json"; rm -f "$T/h/$u/.claude.json.bak"; done; cp "$F" "$T/orig"; rm -f "$T/sudo.log" "$T/sudo.fail"; }
 urun() { local n="$1" e="$2"; shift 2; printf '%b' "$e" >"$T/$n.env"
   run "$n" PATH="$T/bin:$PATH" CLAUDE_MOVES_FILES= SPOOL_BOX_ENV="$T/$n.env" "$@"; }
 untouched() { cmp -s "$T/h/$1/.claude.json" "$T/orig" && [[ ! -e "$T/h/$1/.claude.json.bak" ]]; }
 
 homes; urun uiunset 'SPOOL_AGENT_USER=agentu\n' DRY_RUN=0
-[[ "$(cat "$T/uiunset.rc")" == 0 ]] && grep -q 'WARN box.env names no SPOOL_UI_USER' "$T/uiunset.log" &&
-  grep -q 'user=agentu .*add=5 wrote=1' "$T/uiunset.log" && grep -q 'files=1 ' "$T/uiunset.log" &&
-  [[ "$(cat "$T/sudo.log")" == "-n -u agentu -H" ]] && untouched uiuser &&
-  pass "9. SPOOL_UI_USER unset: the WARN, the agent user's file only, written via sudo -n -u agentu -H" || fail "9. UI user unset: rc=$(cat "$T/uiunset.rc") $(cat "$T/uiunset.log") sudo=$(cat "$T/sudo.log" 2>/dev/null)"
+[[ "$(cat "$T/uiunset.rc")" == 0 ]] && ! grep -q WARN "$T/uiunset.log" &&
+  grep -q 'user=agentu .*add=5 wrote=1' "$T/uiunset.log" && grep -q "user=$ME .*add=5 wrote=1" "$T/uiunset.log" &&
+  grep -q 'files=2 ' "$T/uiunset.log" && [[ "$(cat "$T/sudo.log")" == "-n -u agentu -H" ]] &&
+  ! cmp -s "$T/h/self/.claude.json" "$T/orig" && [[ -e "$T/h/self/.claude.json.bak" ]] && untouched uiuser &&
+  pass "9. SPOOL_UI_USER unset: the running user (the cron's) is the UI user, no WARN; agentu via sudo -n -u agentu -H, the running user's own file directly" || fail "9. UI user unset: rc=$(cat "$T/uiunset.rc") $(cat "$T/uiunset.log") sudo=$(cat "$T/sudo.log" 2>/dev/null)"
+
+homes; touch "$T/id.root"; urun uiroot 'SPOOL_AGENT_USER=agentu\n'
+[[ "$(cat "$T/uiroot.rc")" == 0 ]] && grep -q 'WARN box.env names no SPOOL_UI_USER and this runs as root' "$T/uiroot.log" &&
+  grep -q 'files=1 ' "$T/uiroot.log" && ! grep -q 'user=root' "$T/uiroot.log" && untouched self &&
+  pass "9. SPOOL_UI_USER unset, run as root: no default UI user, the WARN, the agent user only" || fail "9. as root: rc=$(cat "$T/uiroot.rc") $(cat "$T/uiroot.log")"
+rm -f "$T/id.root"
+
+homes; urun uiset 'SPOOL_AGENT_USER=agentu\nSPOOL_UI_USER=uiuser\n'
+[[ "$(cat "$T/uiset.rc")" == 0 ]] && grep -q 'files=2 ' "$T/uiset.log" && grep -q 'user=uiuser ' "$T/uiset.log" &&
+  ! grep -q "user=$ME " "$T/uiset.log" && ! grep -q WARN "$T/uiset.log" &&
+  pass "9. SPOOL_UI_USER set in box.env wins over the running user" || fail "9. UI user set: $(cat "$T/uiset.log")"
 
 homes; urun same 'SPOOL_AGENT_USER=uiuser\nSPOOL_UI_USER=uiuser\n'
 [[ "$(cat "$T/same.rc")" == 0 ]] && grep -q 'files=1 ' "$T/same.log" && ! grep -q WARN "$T/same.log" && untouched uiuser &&

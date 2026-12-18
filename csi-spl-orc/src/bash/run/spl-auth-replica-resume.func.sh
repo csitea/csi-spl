@@ -32,6 +32,13 @@
 # @description spool blocker to the dispatch holder naming the box and the
 # @description agent, never an account. Any other known dialog, or no input
 # @description box, counts the seat failed, named (exit 1).
+# @description Then every other running claude seat of the box (one this run
+# @description did not resume: parked by a hand restart, a login-check
+# @description restore, a seat left alone above) whose screen shows that
+# @description dialog live gets the SAME rule (SPL-8461): both accounts
+# @description trusted = answered; else no keys, the seat failed, and one
+# @description blocker per seat and claude pid (<state>/parked.<id>.<pid>),
+# @description not one per run. A dry run plans it, no keys.
 # @description It holds login-check's tick lock (one per box), so two ticks
 # @description never restart at once. Held: it waits up to cnf
 # @description env.box.auth_replicator.resume_lock_wait_s (60) s. Still held,
@@ -41,7 +48,7 @@
 # @description again" (SPL-8361), with what has the lock open when this user
 # @description can read it. Exit 0 = it ran, 1 = it ran and a seat failed.
 # @description Last line: "auth-replica-resume@<tag>: changed=.. seats=..
-# @description stuck=.. stopped=.. restored=.. failed=..". Dry run unless DRY_RUN=0.
+# @description stuck=.. stopped=.. restored=.. failed=.. parked=..". Dry run unless DRY_RUN=0.
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param AUTH_REPLICA_CHANGED (optional) - 1: the login's bytes changed, every running claude seat is restarted; default 0, the stuck ones only
 # @param AUTH_REPLICA_SINCE (optional) - epoch; with AUTH_REPLICA_CHANGED=1 a seat restarted or started at or after it already runs on the new login and is left alone (a retry goes on where the last one stopped)
@@ -79,12 +86,13 @@ do_spl_auth_replica_resume() {
   { exec 8>>"$LC_STATE/tick.lock"; } 2>/dev/null || { _arr_norun "cannot open $LC_STATE/tick.lock"; return; }
   flock -w "$lw" 8 || { exec 8>&-; _arr_norun "another tick holds $LC_STATE/tick.lock after a wait of $lw s ($(_arr_holder "$LC_STATE/tick.lock"))"; return; }
   [[ -n "${SPOOL_AGENT_USER:-}" ]] || SPOOL_AGENT_USER="$(SPOOL_AGENT_USER=''; _spool_box_env_load; printf '%s' "${SPOOL_AGENT_USER:-}")"
-  LC_NOTE=(); LC_WARN=(); LC_STOPPED=0; LC_RESTORED=0; LC_FAILED=0
+  LC_NOTE=(); LC_WARN=(); LC_STOPPED=0; LC_RESTORED=0; LC_FAILED=0; ARR_DONE=" "; ARR_PARKED=0; ARR_ONCE=""
   seats="$(_lc_agents)"; stuck="$(_lc_scan)"
   if [[ "$changed" == 1 ]]; then todo="$(awk 'NF >= 3 { print $1, $2, $3, "changed" }' <<<"$seats")"; else todo="$stuck"; fi
   [[ -n "$todo" ]] && _arr_each "$todo" "$wait"
+  _arr_parked "$seats"
   local n; for n in "${LC_NOTE[@]}" "${LC_WARN[@]}"; do echo "  $n"; done
-  echo "auth-replica-resume@${LC_TAG:-box}: changed=$changed seats=$(grep -c . <<<"$seats") stuck=$(grep -c . <<<"$stuck") stopped=$LC_STOPPED restored=$LC_RESTORED failed=$LC_FAILED$([[ "$dry" == 1 ]] && echo ' (DRY_RUN)')"
+  echo "auth-replica-resume@${LC_TAG:-box}: changed=$changed seats=$(grep -c . <<<"$seats") stuck=$(grep -c . <<<"$stuck") stopped=$LC_STOPPED restored=$LC_RESTORED failed=$LC_FAILED parked=$ARR_PARKED$([[ "$dry" == 1 ]] && echo ' (DRY_RUN)')"
   exec 8>&-
   ((LC_FAILED == 0))
 }
@@ -145,6 +153,7 @@ _arr_since() {
 # [%N]"). Not started, or no pane named = failed.
 _arr_restore() {
   local id="$1" out rc pane
+  ARR_DONE+="$id "
   if [[ -n "${LOGIN_RESTORE_CMD:-}" ]]; then out="$(IDENTITY_RESTORE_IDS="$id" DRY_RUN=0 bash -c "$LOGIN_RESTORE_CMD" 2>&1)"; rc=$?
   else out="$(IDENTITY_RESTORE_IDS="$id" DRY_RUN=0 IDENTITY_RESTORE_PAUSE="${LOGIN_RESTORE_PAUSE:-3}" do_spl_agent_identity_restore 2>&1)"; rc=$?; fi
   printf '%s\n' "$out" | sed 's/^/  restore: /'
@@ -173,6 +182,34 @@ _arr_ready() {
     fi
     LC_FAILED=$((LC_FAILED + 1)); LC_WARN+=("$id NOT ready after its resume (pane $pane): $name$(spool_start_hint "$name")"); return 1
   done
+}
+
+# _arr_parked <"id pid pane" lines>: the seats this run did not resume
+# (SPL-8461: a seat restarted by hand that stops on Claude's account dialog
+# was never looked at). One whose screen shows the dialog live gets the rule
+# of _arr_account; answered = the dialog must be gone after the Enter. Not
+# answered: failed, and its blocker is sent once per seat and claude pid
+# (ARR_ONCE, the mark <state>/parked.<id>.<pid>); a seat with no live dialog
+# loses its marks, so a later park is reported again.
+_arr_parked() {
+  local id pid pane ok
+  while read -r id pid pane _; do
+    [[ -n "$pane" && "$ARR_DONE" != *" $id "* && "$id" =~ ^[A-Za-z0-9._-]+$ ]] || continue
+    if [[ -z "$(_arr_dialog "$pane")" ]]; then rm -f -- "$LC_STATE/parked.$id".* 2>/dev/null; continue; fi
+    ARR_PARKED=$((ARR_PARKED + 1))
+    if [[ "$LC_DRY" == 1 ]]; then LC_NOTE+=("PLAN answer Claude's account dialog $id is parked on (pane $pane), only if both its accounts are trusted"); continue; fi
+    ARR_ONCE="$LC_STATE/parked.$id.${pid//[^0-9]/}"; ok=0
+    if _arr_account "$id" "$pane"; then
+      if [[ -z "$(_arr_dialog "$pane")" ]]; then ok=1; else _arr_report "$id" "it is still on the screen after the Enter"; fi
+    fi
+    if ((ok)); then
+      rm -f -- "$LC_STATE/parked.$id".* 2>/dev/null
+      LC_NOTE+=("$id: parked on Claude's account dialog (pane $pane), answered \"Continue, and don't ask again\" (both accounts are on the trusted list)")
+    else
+      LC_FAILED=$((LC_FAILED + 1)); LC_WARN+=("$id stays parked on Claude's account dialog (pane $pane)")
+    fi
+    ARR_ONCE=""
+  done <<<"$1"
 }
 
 # _arr_capture <pane>: the pane's screen; while Claude's account dialog is
@@ -262,13 +299,17 @@ _arr_key() {
 }
 
 # _arr_report <id> <why>: the blocker to the dispatch lease holder, the box
-# and the agent named, never an account.
+# and the agent named, never an account. With ARR_ONCE (a parked seat) it is
+# sent once: the mark file is written after the send, and while it exists
+# the next pass only logs.
 _arr_report() {
   local to send="${LOGIN_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
-  to="$(_lc_alert_to)"
   LC_WARN+=("$1: Claude's account dialog NOT answered: $2")
+  if [[ -n "${ARR_ONCE:-}" && -e "$ARR_ONCE" ]]; then LC_NOTE+=("$1: the blocker about its account dialog was sent before; not again"); return 0; fi
+  to="$(_lc_alert_to)"
   SPOOL_ROOT="$SPOOL_ROOT" SPOOL_ASKS=0 bash "$send" --from "$(_lc_alert_from)" --to "$to" --kind blocker \
     --task dispatch-auth-replica-resume --no-ask \
     --body "**auth-replica-resume@${LC_TAG:-box}**: agent $1 is parked on Claude's \"This session belongs to another account\" dialog, not answered: $2 (private overlay, section \`claude_trusted_accounts\`). A person must choose in its pane." >/dev/null 2>&1 ||
-    LC_WARN+=("the blocker about $1 to $to was not sent")
+    { LC_WARN+=("the blocker about $1 to $to was not sent"); return 0; }
+  [[ -z "${ARR_ONCE:-}" ]] || : >"$ARR_ONCE" 2>/dev/null || LC_WARN+=("cannot write $ARR_ONCE: the blocker about $1 may be sent again")
 }

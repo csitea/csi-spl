@@ -630,6 +630,113 @@ def drop_retired(live, skipped, d):
     return kept
 
 
+# The kind an id belongs to, by its letter (new) or prefix (legacy): the rule
+# of spl_kind_of_agent_id in lib/spool-env.inc.sh.
+ID_KIND = {
+    "c": "claude",
+    "g": "grok",
+    "a": "agy",
+    "q": "qwen",
+    "m": "mistral",
+    "CLE": "claude",
+    "GRK": "grok",
+    "AGY": "agy",
+    "QWN": "qwen",
+}
+
+
+def id_kind(aid):
+    return ID_KIND.get(aid.split("-", 1)[0], "")
+
+
+def old_running(old, proc):
+    """True when OLD's own process still runs: its pid with its start time."""
+    if not old or not old.get("pid"):
+        return False
+    _, start = proc.stat(str(old["pid"]))
+    return bool(start) and start == str(old.get("proc_start") or "")
+
+
+def held_by_other(old, f, proc, seen):
+    """True when OLD's own process still runs and is not f's: the record's
+    seat is alive, f only carries its id. A seat process this pass read itself
+    (SEEN, its pids) is merge()'s CONFLICT instead."""
+    if not old or str(old.get("pid")) in seen or str(old.get("pid")) == str(f["pid"]):
+        return False
+    return old_running(old, proc)
+
+
+def intruder_reason(f, old, proc, seen, adopt=False):
+    """Why fact f may not write its id's record; '' = it may (SPL-8464)."""
+    want = id_kind(f["id"])
+    if want and f["kind"] != want:
+        return "%s is a %s id, this process is %s: an inherited SPOOL_AGENT_ID" % (
+            f["id"],
+            want,
+            f["kind"],
+        )
+    if not adopt and held_by_other(old, f, proc, seen):
+        return (
+            "%s's record names live pid %s (%s); this process only carries its id"
+            % (
+                f["id"],
+                old["pid"],
+                old.get("kind") or "?",
+            )
+        )
+    return ""
+
+
+def drop_intruders(live, skipped, recs, proc, d, adopt=False):
+    """A process that merely carries another seat's id never writes its record
+    (SPL-8464, deb 2026-12-17/18): a bare agy started by hand in c-001's scratch
+    tmux session inherited SPOOL_AGENT_ID=c-001 and the pass wrote
+    agents/c-001.json as kind=agy, so the boot restore could not resume the
+    seat. Refused: a kind that is not its id's vendor letter, and (outside
+    adopt) any pid while the record's own process still runs. Returns (kept,
+    held ids): a refused id whose seat process still runs keeps its record as
+    it is (a dead seat's turns alive=false, as ever); each refusal is logged
+    to <d>/refused.log (once per id and pid; not by a dry run, d=None), since
+    the tmux hooks drop the pass's output."""
+    kept, held = [], set()
+    seen = {str(f["pid"]) for f in live}
+    for f in live:
+        why = intruder_reason(f, recs.get(f["id"]), proc, seen, adopt)
+        if not why:
+            kept.append(f)
+            continue
+        if old_running(recs.get(f["id"]), proc):
+            held.add(f["id"])
+        skipped.append((f["pid"], f["kind"], "REFUSED write: " + why))
+        if d:
+            log_refusal(d, f, why)
+    return kept, held
+
+
+def log_refusal(d, f, why):
+    """One line per id and pid in <d>/refused.log: the per-minute pass would
+    repeat it for as long as the process lives."""
+    path, key = (
+        os.path.join(d, "refused.log"),
+        " REFUSED %s pid %s " % (f["id"], f["pid"]),
+    )
+    try:
+        with open(path) as fh:
+            if any(key in line for line in fh):
+                return
+    except OSError:
+        pass
+    try:
+        os.makedirs(d, exist_ok=True)
+        with open(path, "a") as fh:
+            fh.write(
+                "%s%s(%s, cwd %s): %s\n"
+                % (now_utc(), key, f["kind"], f.get("worktree"), why)
+            )
+    except OSError:
+        pass
+
+
 def canon(r):
     return json.dumps(
         {k: r.get(k) for k in FIELDS if k not in VOLATILE},
@@ -730,10 +837,12 @@ def live_record(i, old, f):
     return r
 
 
-def merge(recs, live):
+def merge(recs, live, held=()):
     """The records as they should be: (new_records, changes, conflicts).
     changes: [(id, [changed fields])]; conflicts: {id: [pids]} - an id two live
-    processes carry is never recorded (which one is the agent is unknowable)."""
+    processes carry is never recorded (which one is the agent is unknowable).
+    A held id (drop_intruders) with no other live process keeps its record
+    exactly as it is."""
     per_id = {}
     for f in live:
         per_id.setdefault(f["id"], []).append(f)
@@ -743,7 +852,7 @@ def merge(recs, live):
     new, changes = {}, []
     for i in sorted(set(recs) | set(per_id)):
         old = recs.get(i)
-        if i in conflicts:
+        if i in conflicts or (i in held and i not in per_id):
             if old:
                 new[i] = old
             continue
@@ -769,7 +878,10 @@ def cmd_record(args, proc):
     live, skipped = facts(proc, read_panes(sys.stdin))
     live = drop_retired(live, skipped, args.dir)
     recs = load(args.dir)
-    new, changes, conflicts = merge(recs, live)
+    live, held = drop_intruders(
+        live, skipped, recs, proc, args.dir if args.apply else None
+    )
+    new, changes, conflicts = merge(recs, live, held)
     verb = "WRITE" if args.apply else "PLAN"
     for pid, kind, why in skipped:
         print("SKIP pid %s (%s): %s" % (pid, kind, why))
@@ -901,7 +1013,10 @@ def cmd_reconcile(args, proc):
     live, skipped = facts(proc, read_panes(sys.stdin))
     live = drop_retired(live, skipped, args.dir)
     recs = load(args.dir)
-    new, changes, conflicts = merge(recs, live)
+    live, held = drop_intruders(
+        live, skipped, recs, proc, args.dir if args.apply else None
+    )
+    new, changes, conflicts = merge(recs, live, held)
     if args.apply:
         os.makedirs(args.dir, exist_ok=True)
         for i, _ in changes:
@@ -1290,6 +1405,11 @@ def cmd_adopt(args, proc):
         print("adopt: pid %s is not a live agent carrying %s" % (args.pid, args.id))
         return 4
     recs = load(args.dir)
+    skipped = []
+    mine, _ = drop_intruders(mine, skipped, recs, proc, args.dir, adopt=True)
+    if not mine:
+        print("adopt: pid %s: %s" % (args.pid, skipped[0][2]))
+        return 4
     new, changes, _ = merge({args.id: recs[args.id]} if args.id in recs else {}, mine)
     if changes:
         os.makedirs(args.dir, exist_ok=True)

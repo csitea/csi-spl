@@ -75,6 +75,8 @@ lane-rebase       | * * * * *       | src/bash/features/spawn-agents/scripts/lan
 # by its own rule (2+ queued, or the oldest waited cnf env.land_train.wait_s); off: LAND_TRAIN_CRON=0 in the dispatch lease.conf.
 # desk:any (spec 206 F4 row R14b): a send-back writes the lane phase through the lane map, which reaches a moved desk by
 # its own hop (spl_lane_desk_at), as lane-rotate does; the train stays in the crontab it ran from
+# No roles: the holder moves, so every box installs it; the cron snitch, missing, calls it MISSING only on the fresh
+# holder's box (SKIPPED reason=acts elsewhere: _chs_acts_here in csi-spl-utl cron-heartbeat-snitch.func.sh, SPL-8474)
 land-train        | * * * * *       | src/bash/scripts/land-train-cron.sh                     | land-train/cron.log   | | desk:any
 gc                | * * * * *       | src/bash/scripts/gc-cron.sh                             | gc/cron.log           |
 reverse-tunnel    | * * * * *       | src/bash/scripts/reverse-tunnel-cron.sh                 | reverse-tunnel/cron.log | | | tunnel
@@ -87,6 +89,8 @@ push-orphan-check | * * * * *       | src/bash/scripts/push-orphan-check-cron.sh
 restore-drill-red-note | 7,37 * * * *  | src/bash/scripts/restore-drill-red-note-cron.sh         | restore-drill-red-note/cron.log |
 login2-sync       | */5 * * * *     | src/bash/scripts/login2-sync-cron.sh                    | login2-sync/cron.log  |
 # SPL-7877: this box's agy login, newer only, to each SPOOL_LOGIN_PEERS tag (only the refresher box names peers)
+# No roles: installed everywhere, a no-op without peers; the cron snitch, missing, calls it MISSING only where box.env
+# names SPOOL_LOGIN_PEERS (SKIPPED reason=acts elsewhere, SPL-8474)
 agy-cred-sync     | * * * * *       | src/bash/scripts/agy-cred-sync-cron.sh                  | agy-cred-sync/cron.log |
 # SPL-7854 (spec 058 "Auth Replicator", both ways: owner HUM-10 msg 57d3813f): every trusted box publishes the Claude login it
 # renewed, sealed to the other trusted boxes, and fetches every cnf env.box.auth_replicator.every_min minutes. Both rows on

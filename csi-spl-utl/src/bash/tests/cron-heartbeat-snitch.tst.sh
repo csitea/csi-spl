@@ -28,6 +28,15 @@
 #      with 670 s suspended since it is OK; no suspend, too little suspend,
 #      another boot or an old beat without the field stays SILENT
 #  19. --beat records the suspend gap and the boot id (seam and real clocks)
+#  20. box-crons.manifest parity: MISSING, desk crontab, BOX_CRONS_SKIP
+#  21. manifest roles: a row for other roles is SKIPPED (reason=roles)
+#  22. SPL-8474: a job the CPU guard shed (its cron-no-stack.sh job named in
+#      the shed file) reads SHED, not SILENT, and is not alerted; no shed
+#      file, another job, or shed past max_shed_s stays SILENT
+#  23. SPL-8474: land-train off the fresh dispatch holder's box and
+#      agy-cred-sync without SPOOL_LOGIN_PEERS, missing, are SKIPPED
+#      (reason=acts:...), never MISSING; on the holder's box / with peers
+#      they are MISSING as before
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -73,6 +82,8 @@ export CRON_HB_PIDFILE="$T/crond.pid"
 export CRON_HB_PROC_DIR="$T/proc"
 export CRON_HB_NOW=$NOW
 export DEV_BOX="PC"
+export SPOOL_ROOT="$T/spool"
+unset CRON_NO_STACK_SHED_FILE CRON_HB_SHED_FILE CRON_HB_LEASE_DIR LEASE_MACHINE LEASE_STALE SPOOL_LOGIN_PEERS SPOOL_BOX_ENV
 unset SPOOL_AGENT_ID CRON_HB_ALERT_FROM CRON_HB_DIR CRON_HB_PERIOD_OVERRIDES SPL_STATE_DIR BOX_CRONS_SKIP CRON_HB_MANIFEST_SKIP BOX_CRONS_ROLES CRON_HB_BOX_ROLES
 
 # beat <tag> <age_s> [rc]: a beat file aged <age_s> before NOW
@@ -464,6 +475,131 @@ if [[ "$out" == *"MISSING   box-cron:tax-sync "* && "$out" == *"SKIPPED   box-cr
   pass "21c. BOX_CRONS_ROLES from box.env decides the rows (finance: tax-sync MISSING, reverse-tunnel SKIPPED)"
 else
   fail "21c. box.env roles (rc=$rc, out=$out)"
+fi
+
+# 22. SPL-8474: shed by the CPU guard is SHED, not SILENT. The deb case:
+# rel-tmux-health shed 21:33-21:40Z, read at 21:40 (beat 420 s old, a 1 min
+# job's limit is 360 s). cpu-guard writes the shed file, cron-no-stack.sh
+# reads it; the check reads the same file.
+TAB22="$T/crontab22" SHED22="$T/shed22"
+cat > "$TAB22" << EOF_T22
+* * * * * /x/cron-no-stack.sh /x/l/rel-tmux-health.cron.lock /bin/bash '/x/rel-tmux-health-cron.sh' >> '$T/log/th.log' 2>&1 # csi-spl:box-cron:rel-tmux-health
+* * * * * /x/cron-no-stack.sh /x/l/other.cron.lock /bin/bash '/x/other-cron.sh' >> '$T/log/o.log' 2>&1 # csi-spl:box-cron:other
+EOF_T22
+printf '# by=cpu-guard box=PC at=2026-12-18T21:33:00Z pct=95 high=80 max_shed_s=3600\nrel-tmux-health-cron.sh\nlane-rotate-cron.sh\n' > "$SHED22"
+beat box-cron:rel-tmux-health 420; beat box-cron:other 420
+rm -f "$SEND_LOG" "$STAMP_FILE"
+out=$(CRON_HB_CRONTAB_FILE="$TAB22" CRON_HB_SHED_FILE="$SHED22" CRON_HB_MANIFEST=none run_check 0 2>&1); rc=$?
+if [[ $rc -eq 1 && "$out" == *"SHED      box-cron:rel-tmux-health"*"shed=$SHED22 since=2026-12-18T21:33:00Z"* \
+   && "$out" == *"SILENT    box-cron:other "* && "$out" == *"silent=1 shed=1"* ]] \
+   && grep -q "box-cron:other" "$SEND_LOG" && ! grep -q "rel-tmux-health" "$SEND_LOG"; then
+  pass "22a. a shed job reads SHED (shed file, since) and is not alerted; an unshed silent job still is"
+else
+  fail "22a. shed job (rc=$rc, out=$out, send=$(cat "$SEND_LOG" 2>&1))"
+fi
+out=$(CRON_HB_CRONTAB_FILE="$TAB22" CRON_HB_SHED_FILE="$T/no-such-shed" CRON_HB_MANIFEST=none run_check 1 2>&1); rc=$?
+if [[ $rc -eq 1 && "$out" == *"SILENT    box-cron:rel-tmux-health "* && "$out" == *"silent=2 shed=0"* ]]; then
+  pass "22b. RED CONTROL: no shed file, the same 420 s beat is SILENT"
+else
+  fail "22b. no shed file (rc=$rc, out=$out)"
+fi
+# the default path, as cron-no-stack.sh: CRON_NO_STACK_SHED_FILE, else $SPOOL_ROOT/.cpu-guard/shed
+mkdir -p "$SPOOL_ROOT/.cpu-guard" && cp "$SHED22" "$SPOOL_ROOT/.cpu-guard/shed"
+out=$(CRON_HB_CRONTAB_FILE="$TAB22" CRON_HB_MANIFEST=none run_check 1 2>&1); rc=$?
+rm -f "$SPOOL_ROOT/.cpu-guard/shed"
+if [[ "$out" == *"SHED      box-cron:rel-tmux-health"*"shed=$SPOOL_ROOT/.cpu-guard/shed"* ]]; then
+  pass "22c. the default shed file is \$SPOOL_ROOT/.cpu-guard/shed, as cron-no-stack.sh"
+else
+  fail "22c. default shed path (rc=$rc, out=$out)"
+fi
+# max_shed_s 600: the job runs once anyway past 600 s (SHED-OVERDUE), so a
+# beat 1000 s old (> 600 + 360) is silent; 900 s old is still SHED
+sed 's/max_shed_s=3600/max_shed_s=600/' "$SHED22" > "$T/shed22b"
+beat box-cron:rel-tmux-health 1000
+out=$(CRON_HB_CRONTAB_FILE="$TAB22" CRON_HB_SHED_FILE="$T/shed22b" CRON_HB_MANIFEST=none run_check 1 2>&1); rc=$?
+beat box-cron:rel-tmux-health 900
+out2=$(CRON_HB_CRONTAB_FILE="$TAB22" CRON_HB_SHED_FILE="$T/shed22b" CRON_HB_MANIFEST=none run_check 1 2>&1)
+if [[ $rc -eq 1 && "$out" == *"SILENT    box-cron:rel-tmux-health "* && "$out2" == *"SHED      box-cron:rel-tmux-health"* ]]; then
+  pass "22d. shed past max_shed_s + limit is SILENT again (1000 s), within it SHED (900 s)"
+else
+  fail "22d. max_shed_s (rc=$rc, out=$out, out2=$out2)"
+fi
+# no at= in the header: since is the shed file's mtime, UTC
+printf '# by=cpu-guard\nrel-tmux-health-cron.sh\n' > "$T/shed22c"
+touch -d "@$((NOW - 400))" "$T/shed22c"
+beat box-cron:rel-tmux-health 420
+want="$(date -u -d "@$((NOW - 400))" +%Y-%m-%dT%H:%M:%SZ)"
+out=$(CRON_HB_CRONTAB_FILE="$TAB22" CRON_HB_SHED_FILE="$T/shed22c" CRON_HB_MANIFEST=none run_check 1 2>&1)
+if [[ "$out" == *"SHED      box-cron:rel-tmux-health"*"since=$want"* ]]; then
+  pass "22e. a header with no at=: since is the shed file's mtime ($want)"
+else
+  fail "22e. since from mtime (want=$want, out=$out)"
+fi
+# the job name, as cron-no-stack.sh takes it: the command's basename, or the
+# script's after bash / sh; a line not through cron-no-stack.sh has none
+# shellcheck disable=SC2016
+jobs22="$(bash -c 'source "$1"
+for c in "/x/cron-no-stack.sh /l/a.lock /x/y-cron.sh >> /l/y.log" \
+         "/x/cron-no-stack.sh /l/a.lock sh /x/z-cron.sh" \
+         "/x/cron-no-stack.sh /l/a.lock /bin/bash '"'"'/x/q-cron.sh'"'"' >> '"'"'/l/q.log'"'"'" \
+         "/bin/bash /x/plain-cron.sh >> /l/p.log"; do _chs_job "$c"; printf "[%s]" "$_CHS_JOB"; done' _ "$FUNC_SH")"
+if [[ "$jobs22" == "[y-cron.sh][z-cron.sh][q-cron.sh][]" ]]; then
+  pass "22f. job names: direct, after sh, after bash (quoted), none without cron-no-stack.sh"
+else
+  fail "22f. job names (got=$jobs22)"
+fi
+
+# 23. SPL-8474: rows that act only where a run-time rule holds. land-train
+# acts only on the fresh dispatch lease holder's box; agy-cred-sync only where
+# box.env names SPOOL_LOGIN_PEERS. Missing elsewhere: SKIPPED, never MISSING.
+MAN23="$T/box-crons23.manifest" L23="$T/lease23"
+cat > "$MAN23" << 'EOF_M23'
+gc            | * * * * * | src/bash/scripts/gc-cron.sh            | gc/cron.log            |
+land-train    | * * * * * | src/bash/scripts/land-train-cron.sh    | land-train/cron.log    | | desk:any
+agy-cred-sync | * * * * * | src/bash/scripts/agy-cred-sync-cron.sh | agy-cred-sync/cron.log |
+plain-row     | * * * * * | src/bash/scripts/plain-row-cron.sh     | plain-row/cron.log     |
+EOF_M23
+mkdir -p "$L23"
+printf 'LEASE_MACHINE=deb\n' > "$L23/lease.conf"
+printf 'BOX_CRONS_ROLES=tunnel\n' > "$T/box23.env"
+printf 'BOX_CRONS_ROLES=tunnel\nSPOOL_LOGIN_PEERS=sat=u@sat\n' > "$T/box23p.env"
+fresh_all
+run23() { CRON_HB_MANIFEST="$MAN23" CRON_HB_LEASE_DIR="$L23" SPOOL_BOX_ENV="$1" run_check 1 2>&1; }
+printf 'c-003@sat %s\n' "$((NOW - 30))" > "$L23/lease"
+out=$(run23 "$T/box23.env"); rc=$?
+if [[ $rc -eq 1 && "$out" == *"SKIPPED   box-cron:land-train"*"reason=acts:lease-holder:held-on-sat"* \
+   && "$out" == *"SKIPPED   box-cron:agy-cred-sync"*"reason=acts:login-peers:none"* \
+   && "$out" == *"MISSING   box-cron:plain-row "* && "$out" == *"missing=1"* ]]; then
+  pass "23a. holder on another box, no login peers: land-train and agy-cred-sync SKIPPED, a plain row MISSING"
+else
+  fail "23a. acts skip (rc=$rc, out=$out)"
+fi
+printf 'c-001@deb %s\n' "$((NOW - 30))" > "$L23/lease"
+out=$(run23 "$T/box23p.env"); rc=$?
+if [[ $rc -eq 1 && "$out" == *"MISSING   box-cron:land-train "* && "$out" == *"MISSING   box-cron:agy-cred-sync "* && "$out" == *"missing=3"* ]]; then
+  pass "23b. RED CONTROL: on the holder's box with login peers both rows are MISSING"
+else
+  fail "23b. acts red control (rc=$rc, out=$out)"
+fi
+printf 'c-001 %s\n' "$((NOW - 30))" > "$L23/lease"
+out=$(run23 "$T/box23.env")
+printf 'c-001@deb %s\n' "$((NOW - 1000))" > "$L23/lease"
+out2=$(run23 "$T/box23.env")
+rm -f "$L23/lease"
+out3=$(run23 "$T/box23.env")
+if [[ "$out" == *"MISSING   box-cron:land-train "* && "$out2" == *"SKIPPED   box-cron:land-train"*"reason=acts:lease-holder:no-fresh-lease"* \
+   && "$out3" == *"SKIPPED   box-cron:land-train"*"no-fresh-lease"* ]]; then
+  pass "23c. a bare fresh holder (one machine) is this box: MISSING; a stale or no lease: SKIPPED"
+else
+  fail "23c. lease forms (bare=$out, stale=$out2, none=$out3)"
+fi
+# the rule names rows of the real manifest, with no roles (a roles value would
+# change what installs where; these rows install on every box)
+roles23="$(awk -F'|' '{n=$1; gsub(/[[:space:]]/, "", n)} n == "land-train" || n == "agy-cred-sync" {r=$7; gsub(/[[:space:]]/, "", r); printf "%s=[%s]", n, r}' "$MAN21")"
+if [[ "$roles23" == "land-train=[]agy-cred-sync=[]" ]]; then
+  pass "23d. land-train and agy-cred-sync are rows of the real manifest, with no roles"
+else
+  fail "23d. real manifest rows (got=$roles23)"
 fi
 
 echo "=========================================="

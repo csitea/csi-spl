@@ -634,7 +634,7 @@ On this box, from the main checkout, as a user who may sudo to the local users n
 cd /opt/csi/csi-spl/csi-spl-orc && PEER_SHELL_USERS="<AGENT_USER> <OWNER_USER>" SHELL_GRANT_LOCAL_USERS="<AGENT_USER> <OWNER_USER>" DRY_RUN=0 ./run -a do_box_peer_shell_grant
 ```
 
-For each satellite user it makes (on the satellite, if missing) the key `~/.ssh/id_ed25519_spl_shell_<this box>` and a `Host <this box>-shell` block (`127.0.0.1:<tunnel port>`), and puts the public key in the `authorized_keys` of each local user as one plain line tagged ` spl-sat-shell:<user>`: no forced command, no `restrict`. A backup is written first, every other line is kept, and a re-run changes nothing. The port is the one recorded for the tunnel. When this box cannot ssh to the satellite, hand it the public keys as `<user>.pub` files in `PEER_SHELL_KEYS_DIR`.
+The keys are placed one to one (owner poll dfc57886, least privilege): a satellite user's key goes only into the `authorized_keys` of the local user of the same name, so the agent user's key opens only the agent user's login and the owner user's key only the owner user's. For each satellite user that has a local user of its name among `SHELL_GRANT_LOCAL_USERS`, it makes (on the satellite, if missing) the key `~/.ssh/id_ed25519_spl_shell_<this box>` and a `Host <this box>-shell` block (`127.0.0.1:<tunnel port>`, `User <user>`), and puts the public key in that one user's `authorized_keys` as one plain line tagged ` spl-sat-shell:<user>`: no forced command, no `restrict`. The same tag in any other listed user's file, left by an older grant, is dropped. A satellite user with no local user of its name gets one `WARN` line naming it and nothing else: no key is fetched or placed. A backup is written before a file changes, every other line is kept, and a re-run changes nothing. The port is the one recorded for the tunnel. When this box cannot ssh to the satellite, hand it the public keys as `<user>.pub` files in `PEER_SHELL_KEYS_DIR`.
 
 From the satellite, as either user:
 
@@ -644,7 +644,7 @@ ssh <THIS_BOX>-shell hostname
 
 After a reboot of either box nothing has to be run: this box's cron starts the tunnel again within a minute (the `box-cron:reverse-tunnel` row, which needs `tunnel` in `BOX_CRONS_ROLES` of this box's `box.env`, 9.3), `cron` and `ssh` are enabled at boot on both boxes (`systemctl is-enabled cron ssh`), and the keys and the satellite's keep-alive drop-in (12.4.4) are files on disk.
 
-To undo: `PEER_SHELL_CMD=revoke` with the same users drops the tagged lines, and `REVERSE_TUNNEL_CMD=stop TO_BOX=sat DRY_RUN=0 ./run -a do_setup_reverse_tunnel` stops the tunnel and drops its record.
+To undo: `PEER_SHELL_CMD=revoke` with the same users drops their tagged lines from every listed user's file, and `REVERSE_TUNNEL_CMD=stop TO_BOX=sat DRY_RUN=0 ./run -a do_setup_reverse_tunnel` stops the tunnel and drops its record.
 
 <a id="ws-doc-5aa6022c-a6da-43d0-b6cb-30e9981a9ba0"></a>
 # 13 First boot checks

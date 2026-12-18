@@ -420,8 +420,8 @@ spl_spawn_place_tick() {  # HOLDER [home]
   fi
   rows="$all"
   [[ -z "$home" ]] || rows="$(spl_spawn_place_home_rows "$holder" "$all")"
-  SPAWN_PLACE_P1_EXEMPT=""
-  ! spl_spawn_q_p1_r "$all" || SPAWN_PLACE_P1_EXEMPT="$SPL_SPAWN_P1_EXEMPT"
+  spl_spawn_q_p1_r "$all" || :  # the exemption holds whatever the return: a stuck priority-1 row's prerequisites too (R7 c-839 W1)
+  SPAWN_PLACE_P1_EXEMPT="$SPL_SPAWN_P1_EXEMPT"
   SPAWN_PLACE_BARRIER="$(spl_spawn_place_barrier "$all" "$(spl_spawn_place_p1_stuck_ids "$all" "$(spl_spawn_place_prio_exempt)")")"
   [[ -n "$home" ]] || spl_spawn_place_supply "$holder" "$rows"
   rows="$(spl_spawn_place_mark "$rows")"
@@ -680,15 +680,15 @@ spl_spawn_place_prio_hold_track() {  # ALL
 }
 
 # 2c. SPL-8402 (dispatch holder c-003, GO b0edb535): the JSON array EXTRA
-# plus the full ask ids of ALL whose priority-1 row cannot start (this
-# tick's SPL_SPAWN_P1_STUCK, spl_spawn_q_p1_r: "<ask8> (...)" lines). The
+# plus the ask ids of ALL whose priority-1 row cannot start (this tick's
+# SPL_SPAWN_P1_STUCK_IDS, spl_spawn_q_p1_r: full ids, R7 c-839 N1). The
 # priority barrier reads the unfiltered queue, so such a row set it to 1 and
 # held every priority-3 row (SPL-8167): the freeze SPL-8402 ended, one layer
 # down. Both barrier reads (strict and with the grace) leave them out, so no
 # grace notice is sent for them.
 spl_spawn_place_p1_stuck_ids() {  # ALL [EXTRA]
-  jq -c --arg s "$(cut -c1-8 <<<"${SPL_SPAWN_P1_STUCK:-}")" --argjson x "${2:-[]}" '($s | split("\n") | map(select(. != ""))) as $k
-    | $x + [.[] | select(.ask_id[0:8] as $i | $k | index($i) != null) | .ask_id] | unique' <<<"$1" 2>/dev/null || printf '%s' "${2:-[]}"
+  jq -c --arg s "${SPL_SPAWN_P1_STUCK_IDS:-}" --argjson x "${2:-[]}" '($s | split("\n") | map(select(. != ""))) as $k
+    | $x + [.[] | select(.ask_id as $i | $k | index($i) != null) | .ask_id] | unique' <<<"$1" 2>/dev/null || printf '%s' "${2:-[]}"
 }
 
 # 2c. The asks of .place.prio-hold held for the grace time or longer, a JSON
@@ -3229,7 +3229,7 @@ spl_spawn_place_home_p1_send() {  # ME
   own="$(awk -F'\t' '$3 ~ /^held: waiting on / { print $1 "\t" $3 }' "$f" 2>/dev/null)"
   [[ -n "$own" || -s "$sent" ]] || spl_spawn_place_p1sent_due "$sent" || return 0
   rows="$(spl_spawn_q_rows)" || return 0
-  spl_spawn_q_p1_r "$rows" 2>/dev/null && ex="$SPL_SPAWN_P1_EXEMPT"
+  spl_spawn_q_p1_r "$rows" 2>/dev/null || :; ex="$SPL_SPAWN_P1_EXEMPT"  # a stuck priority-1 row's prerequisites too (R7 c-839 W1)
   mine="$(spl_spawn_place_home_rows "$1" "$rows" | jq -c '[.[] | select(.state == "queued") | .ask_id]')" || mine='[]'
   own="$(jq -R -s -c '[split("\n")[] | split("\t") | select(length >= 2) | {key: .[0], value: (.[1:] | join(" ") | .[0:240])}] | from_entries' <<<"$own")"
   map="$(jq -c -S --argjson own "$own" --argjson mine "${mine:-[]}" --arg box "$ASKS_BOX" --arg ex "$ex" '($ex | split("\n")) as $x

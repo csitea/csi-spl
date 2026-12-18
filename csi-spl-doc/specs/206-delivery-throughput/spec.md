@@ -1155,7 +1155,8 @@ bypassing means".
   delay included; for a brief on another box the "held: waiting on ..."
   reason its box sent the hub), or its discussion paused
   (`spl_spawn_q_p1_stuck`). It stays queued at priority 1 and is taken
-  first the moment it can start; its prerequisites keep their exemption;
+  first the moment it can start; its prerequisites keep their exemption,
+  also when every priority 1 row is such a row (R7 c-839 W1);
   one INFO line a tick names it, and its own Waits on ends "priority 1:
   does not hold the queue (SPL-8402)". The box that holds its brief takes
   that hub reason off once the prerequisite lands (before, it stayed for

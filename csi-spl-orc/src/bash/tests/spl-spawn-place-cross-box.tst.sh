@@ -64,6 +64,13 @@
 #      placer later, a writer_box change): a fresh empty file keeps box-b
 #      quiet (CONTROL: the reason stays); one older than
 #      SPAWN_PLACE_P1_RECHECK_MIN makes box-b read the hub and drop it
+#  12. SPL-8402 R7 c-839 W1: EVERY priority 1 row is stuck (held on its
+#      After: p12-pre on box-b, its brief only there), its prerequisite
+#      p12-pre is priority 4 and a priority 2 row is queued behind it, both
+#      on box-a: the prerequisite keeps its exemption from the priority
+#      barrier (2 here), so the holder places it ahead of the priority 2 row
+#      (RED on 4017356815: spl_spawn_q_p1_r returned 1 before it read the
+#      prerequisites, the barrier held p12-pre and p12-two launched)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -479,6 +486,23 @@ touch -d '-20 minutes' "$T/box-b/spool/asks/.place.p1sent"
 p1pass 11 &&
   pass "11 an empty .place.p1sent older than SPAWN_PLACE_P1_RECHECK_MIN: box-b reads the hub and takes the reason off" ||
   fail "11 recheck: $out_a | $(hubrow "$P9") | $(cat "$T/launch.log") | $(cat "$T/holds.log")"
+
+# 12. SPL-8402 R7 c-839 W1: every priority 1 row stuck, its priority 4 prerequisite still exempt --
+P12=84021201-0000-4000-8000-000000000001 PP12=84021202-0000-4000-8000-000000000002 TW12=84021203-0000-4000-8000-000000000003
+fresh; : >"$T/holds.log"; rm -f "$T/box-a/spool/asks/.place.wait" "$T/box-b/spool/asks/.place.wait" "$T/box-b/spool/asks/.place.p1sent"
+brief box-b p12-far; echo 'After: p12-pre' >>"$T/box-b/briefs/p12-far.md"
+brief box-a p12-pre; brief box-a p12-two
+queue box-a "$PP12" p12-pre 3700; queue box-a "$TW12" p12-two 3650; queue box-b "$P12" p12-far 3500
+jq --arg p "$P12" --arg r "$PP12" --arg t "$TW12" 'map(if .ask_id == $p then .priority = 1 elif .ask_id == $r then .priority = 4 elif .ask_id == $t then .priority = 2 else . end)' \
+  "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+tick box-b LAUNCH_ID=c-971 "${AFT[@]}" >/dev/null 2>&1
+[[ "$(field "$P12" hold_reason)" == *"held: waiting on p12-pre"* && "$(launches p12-far)" == 0 ]] ||
+  fail "12 setup: box-b holds its priority 1 row on p12-pre and sends the hub that reason: $(hubrow "$P12") | $(cat "$T/launch.log")"
+out_a="$(tick box-a LAUNCH_ID=c-972 "${AFT[@]}" 2>&1)"
+[[ "$(launches p12-pre)" == 1 && "$(launches p12-two)" == 0 && "$(field "$TW12" state)" == queued ]] &&
+  grep -q "INFO PRIO-01 first (SPL-8402): priority-1 row(s) that cannot start hold no row: ${P12:0:8} (claude:p12-far): held on p12-pre" <<<"$out_a" &&
+  pass "12 every priority 1 row stuck: its priority 4 prerequisite keeps its exemption and is placed ahead of the priority 2 row" ||
+  fail "12 stuck p1 prerequisite: $out_a | $(cat "$T/launch.log") | $(hubrow "$PP12")"
 
 echo "spl-spawn-place-cross-box: $fails failure(s)"
 (( fails == 0 ))

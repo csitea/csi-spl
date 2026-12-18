@@ -1,6 +1,6 @@
 # Spec 209: The Views section (Favorites = saved searches, Tags = global tags)
 
-Status: **Draft v0.1** (2026-12-18). Editor seat `c-852` (claude, doc only;
+Status: **Draft v0.2** (2026-12-18; v0.2 folds R7 `c-400` FAIL, section 11). Editor seat `c-852` (claude, doc only;
 the owner's go for claude, HUM-10 poll `58e78fe3`, answer `b4396cc1`: agy,
 the main vendor for specs, is out until 2026-12-20T03:01Z).
 Epic: **SPL-23**. Issue: **SPL-8447**. Class: `feature`. Kind: `specs_and_docs`.
@@ -61,7 +61,7 @@ runs that saved search again** and shows its hits.
 | D4 | Column 1 has two tabs: **Favorites** (saved searches, each one called a *view*) and **Tags** (the global tags of spec 196) | 4, 5 |
 | D5 | A view and a tag list every object kind they match, each with its icon; opening a non-topic object jumps to its own section with that object selected | 6 |
 | D6 | Any search (the `/s` panel, a tag filter, the calendar search) can be saved as a view | 7 |
-| D7 | Clicking a view runs its saved query live, under the clicker's own rights, and lists the hits in column 2; "Open in search" opens the same query in the search panel | 8, 9 |
+| D7 | Clicking a view runs its saved query live, under the clicker's own rights. **Recommended, waits on Q7**: the hits are listed in column 2, and "Open in search" opens the same query in the search panel (Q7 = B: the click opens the search panel directly; section 9.2 says what changes) | 8, 9 |
 | D8 | One tag store: the Tags tab reads spec 196's table; nothing new is stored for tags | 4 |
 
 ---
@@ -70,7 +70,7 @@ runs that saved search again** and shows its hits.
 
 ### 1.1 The rail and the Channels section
 
-- Rail ids: `wui/utils/rail-order.ts:15` `RailId = 'dm' | 'channels' | 'issues' | 'flow' | 'archive' | 'people' | 'calendar' | 'monitoring' | 'reporting' | 'notes' | 'expenses'`.
+- Rail ids: `wui/utils/rail-order.ts:16` `RailId = 'dm' | 'channels' | 'issues' | 'flow' | 'archive' | 'people' | 'calendar' | 'monitoring' | 'reporting' | 'notes' | 'expenses'`.
   The default order is `RAIL_TABS`, Channels first. A person's order is
   `humans.rail_order` (rdb 0063), sent as the `rail_order` session claim;
   `parseRailOrder` draws a stored order that lacks a newer tab with that tab
@@ -140,8 +140,14 @@ with `grep -oE "^\s+'?[a-z-]+'?:" wui/utils/uiIcons.ts`). Row W1 adds
   everyone (open question **Q1**).
 - The hub: rdb widens `humans_rail_order_check` with `views` (the 0268
   pattern, forward-only, applied before the hub that writes it) and
-  `IsRailOrder` admits `views`. Until both land, the WUI never saves an
-  order holding `views` (it inserts it only when drawing).
+  `IsRailOrder` admits `views`: `RailTabs` gains `views`, and the fifteen
+  ids of today become a new legacy set `legacyRailTabs15`
+  (`api/internal/auth/handler.go:1083-1088` lists `legacyRailTabs6` ..
+  `legacyRailTabs14`), so every stored order stays valid.
+- Until A1 is deployed, the WUI never saves an order holding `views`: W1
+  puts `views` in `RAIL_HUB_PENDING` (`wui/utils/rail-order.ts:148`, the ids
+  `wireRailOrder` drops from a save, `:156`) and the row that follows A1's
+  deploy takes it out again.
 - Routes: `/views` (the section, nothing selected), `/views/v/<view_id>` (a
   saved view), `/views/t/<slug>[,<slug>...]` (one tag, or an AND of up to
   10, spec 196's cap). `tabForPath` maps `/views` and `/views/*` to `views`.
@@ -185,7 +191,7 @@ the query again, live, under the clicker's own rights (197 Q1 = `LIV`).
 | `name` | text | 1..80 characters after trim, unique per person per workspace (folded) |
 | `q` | text | the raw search line, 1..512 UTF-16 units, at most 32 terms (search-v1 limits); must parse with the grammar the hub runs |
 | `sort` | text | `newest` (default) or `relevance` |
-| `types` | text, null | the share link's `type=` (a comma list of search kinds); null = the query's own `type:` or the default kinds |
+| `types` | text, null | the share link's `type=` (a comma list of search kinds); null = the query's own `type:` or the default kinds. search-v1 admits at most one `type:` term (search-v1.md:151), so a `q` that holds a `type:` term and a non-null `types` together is refused at save time with `400 bad_query`; the Save dialog sends `types` only when `q` has no `type:` term |
 | `position` | int | the person's order in the Favorites list |
 | `created_at`, `updated_at` | timestamptz | |
 
@@ -217,6 +223,10 @@ Every search surface that holds a search line gets **Save as view**:
   then the hub's answer; a refusal rolls back and shows the error).
 
 ### 4.4 Clicking a view (D7, owner lines 8-9)
+
+This section is the recommended answer to **Q7** (A). On Q7 = B the click
+opens the search panel with the view's query, column 2 is not used for a
+view, and only the Tags tab fills column 2 (section 9.2).
 
 - A click on a view row opens `/views/v/<view_id>`: column 2 runs the view's
   query (`GET /v1/view/search?q=<q>&sort=<sort>`, with `type:` from `types`)
@@ -277,19 +287,56 @@ CREATE TABLE IF NOT EXISTS saved_views (
 
 CREATE INDEX IF NOT EXISTS saved_views_by_owner
     ON saved_views (tenant_id, human_id, position);
+
+ALTER TABLE saved_views ENABLE ROW LEVEL SECURITY;
+ALTER TABLE saved_views FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_scope ON saved_views;
+CREATE POLICY tenant_scope ON saved_views
+    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), ''))
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), ''));
+
+-- RESTRICTIVE: ANDed with tenant_scope, never ORed (a PERMISSIVE human
+-- policy would be ORed with tenant_scope and let every member read every
+-- member's views). The 0255 owner_scope shape.
+DROP POLICY IF EXISTS owner_scope ON saved_views;
+CREATE POLICY owner_scope ON saved_views AS RESTRICTIVE
+    USING (human_id = NULLIF(current_setting('app.human_id', true), '')
+           OR current_setting('app.rls_scope', true) = 'saved_views_member_gone')
+    WITH CHECK (human_id = NULLIF(current_setting('app.human_id', true), ''));
 ```
 
 - `name_key` = the name folded (lower case, accents off, `search.Fold`),
   set by the hub, so "Q4 plan" and "q4 plan" are one name. The hub checks
   `q` at 512 UTF-16 units (the column's 1024 leaves room for the count).
-- RLS: ENABLE and FORCE, the tenant policy (rdb 0014 pattern) **and** a
-  policy on `human_id` = the request's human (developer guide 2.6.4). A row
-  of another person is not visible, so every read and write of it is `404`.
+- RLS, the shape of `rdb/0255_netvisor_finance.sql` (its header, lines
+  22-32, and its policies, lines 135-146): `tenant_scope` (PERMISSIVE) AND a
+  **RESTRICTIVE** `owner_scope` on `app.human_id`, which the store sets
+  transaction-locally from the authenticated human session only (the
+  0255 `inNetvisorOwner` pattern; A2 adds `inViewOwner`). **No
+  `operator_scope`** (the 0255 / 0174 shape): the operator scope and the ops
+  psql read 0 rows. Another member, an admin, an agent and a statement with
+  the tenant alone read and write 0 rows, so every read and write of
+  another person's view is `404`. (Developer guide 2.6.4 covers the tenant
+  part only.)
 - Runtime grants from `spool-hub-roles/runtime-grants.sql` default
   privileges (DML only).
-- A human removed from the workspace: their views go with the membership
-  (the removal path deletes the `(tenant_id, human_id)` rows; row A2 names
-  the place). A workspace delete cascades.
+- A human removed from the workspace: their views go with the membership.
+  The removal transaction (A2 names the store call) sets
+  `app.rls_scope = 'saved_views_member_gone'` transaction-locally and runs
+  `DELETE FROM saved_views WHERE tenant_id = $1 AND human_id = $2`. That
+  scope opens `USING` only (it can delete or read, never write a row for
+  another human: `WITH CHECK` keeps the human rule), and the store sets it
+  in that one call alone (the 0255 `netvisor_ingest` pattern). A workspace
+  delete cascades through the `tenants` foreign key (referential actions are
+  not filtered by RLS).
+- **Concurrency (the cap and the position)**: a create, a reorder and a
+  delete run in one transaction that first takes
+  `pg_advisory_xact_lock(hashtextextended('saved_views:' || tenant_id || ':' || human_id, 0))`,
+  then counts (the cap) and reads `max(position)` (the end of the list).
+  Two writers of one person in one workspace are serialised; two people
+  never wait on each other. The Memory store does the same under its
+  mutex. A rename or an edit takes the same lock (the name key).
 
 Hub endpoints (session door, a workspace member; a demo visitor reads an
 empty list and every write gets the demo door's refusal; agent tokens are
@@ -328,12 +375,10 @@ DELETE /v1/views/{view_id}      -> 204
   to **the same person's** other sessions in that workspace (another tab,
   the phone), never to anyone else. The store re-reads `GET /v1/views` on
   the frame and on `live.onReconnected`.
-- Row A2 names the per-person frame route it uses. I did not find one by
-  name (`git grep -n "func (.*) \(publish\|broadcast\|send\)[A-Za-z]*(" origin/master -- 'csi-spl-api/src/go/spool-hub-api/internal/hub/*.go'`
-  shows `broadcastStatus`, per workspace, and nothing per human); unchecked
-  whether another route already does it under another name. If none
-  exists, A2 sends the frame to the workspace's sessions filtered by human
-  and says so in its commit.
+- The route: a per-person push already exists. `pushFlowCounts(ctx, tenant, member)`
+  sends to `s.flowSockets(tenant)[member]`, the sockets of one member in
+  one workspace (`api/internal/hub/flow.go:323-331`). A2 sends
+  `views_changed` the same way, to the saving human's sockets only.
 
 ### 4.8 The WUI store
 
@@ -471,10 +516,10 @@ itself. The hub refuses agent tokens on `/v1/views` (`403`). **Q5** asks.
 |---|---|---|---|---|
 | **R1** | rdb | widen `humans_rail_order_check` with `views` (0268 pattern) | none | `rdb/<NNNN>_human_rail_order_views.sql` |
 | **R2** | rdb | `saved_views`, RLS (tenant + human), grants (4.6) | none | `rdb/<NNNN>_saved_views.sql` |
-| **A1** | api | `IsRailOrder` admits `views` | R1 | `api/internal/auth/handler.go`, its test |
+| **A1** | api | `IsRailOrder` admits `views`: `RailTabs` + `views`, the new `legacyRailTabs15` | R1 | `api/internal/auth/handler.go`, its test |
 | **A2** | api | `SavedViewStore` (Memory + Postgres), `/v1/views`, refusals, `views_changed`, member-removal cleanup, `contracts/views-v1.md` | R2 | `api/internal/store/saved_views*.go`, `api/internal/hub/views*.go`, the contract |
 | **A3** | api | `GET /v1/view/topic-tags?kinds=all` counts every readable kind; the default answer unchanged | none | `api/internal/hub/topic_tags.go`, `api/internal/store/topic_tags*.go` (spec 196's files, this one change) |
-| **W1** | wui | the rail button and the empty section: `RailId`, `RAIL_TABS` (second), `parseRailOrder` insert after Channels, `SideTab`, `SIDE_TABS`, `tabForPath`, `PANE_VIEWS` + seed, the `bookmark` icon, routes `/views`, `/views/v/[id]`, `/views/t/[slug]`, the tabs shell, i18n keys + GCT | A1 before an order with `views` is saved | `rail-order.ts`, `sidebar-tabs.mjs`, `pane-widths.mjs`, `uiIcons.ts`, `ChannelSidebar.vue`, `pages/views/**`, `SidebarViews.vue`, locales |
+| **W1** | wui | the rail button and the empty section: `RailId`, `RAIL_TABS` (second), `parseRailOrder` insert after Channels, `views` in `RAIL_HUB_PENDING` until A1 is deployed, `SideTab`, `SIDE_TABS`, `tabForPath`, `PANE_VIEWS` + seed, the `bookmark` icon, routes `/views`, `/views/v/[id]`, `/views/t/[slug]`, the tabs shell, i18n keys + GCT | A1 before an order with `views` is saved | `rail-order.ts`, `sidebar-tabs.mjs`, `pane-widths.mjs`, `uiIcons.ts`, `ChannelSidebar.vue`, `pages/views/**`, `SidebarViews.vue`, locales |
 | **W2** | wui | Favorites: `stores/views.ts`, the list, rename / edit / delete / reorder, the live frame; Save as view in the search panel, the tag filter bar and the calendar search | A2, W1 | `stores/views.ts`, `SidebarViewsFavorites.vue`, `ViewSaveDialog.vue`, `SearchPanel.vue` (button), `pages/tag/[slug].vue` (button), `CalendarPhoneSearch.vue` (button) |
 | **W3** | wui | column 2 `ViewHitList.vue` for a view and a tag, the kinds of section 6 (column 3 or jump), Open in search, Refresh, the `?hit=` back state; the Tags tab with the link-base prop | W1 (W2 for views, A3 for all-kind tags) | `ViewHitList.vue`, `pages/views/**`, `SidebarTopicTags.vue` (the prop) |
 | **W4** | wui | phone (7.1): the stack levels, 44 px, Move up / down | W2, W3 | the Views components' phone CSS and stack calls |
@@ -488,15 +533,38 @@ then W4; E1 last. Each W row lands its own unit tests.
 | row | test | proves | red control |
 |---|---|---|---|
 | R1 | migration test: an order with `views` is stored; every older order stays valid | the widened CHECK | before R1 the insert fails the CHECK |
-| R2 | `store/saved_views_test.go` (Postgres): another human's row and another workspace's row are invisible | RLS on tenant and human | drop the human policy: the test reads the row |
+| R2 | `store/saved_views_test.go` (Postgres): another human's row and another workspace's row are invisible; a tenant-only statement and the operator scope read 0 rows; the `saved_views_member_gone` scope deletes a member's rows but cannot insert one for another human | RLS on tenant and human (restrictive) | make `owner_scope` PERMISSIVE: the test reads another member's row |
 | A1 | `auth` test: `IsRailOrder` with `views` true, an unknown id false | the hub admits the id | revert: false |
-| A2 | `hub/views_test.go` (Memory + Postgres): create, rename, edit, reorder, delete; every refusal of 4.6; another person's id `404`; cap `409`; agent token `403`; the frame reaches the same human's second session and no other human's | the contract | each refusal red with its check removed |
+| A2 | `hub/views_test.go` (Memory + Postgres): create, rename, edit, reorder, delete; every refusal of 4.6; another person's id `404`; cap `409`; a `q` with `type:` plus `types` is `400 bad_query`; agent token `403`; the frame reaches the same human's second session and no other human's; **two writers at 99 views**: two concurrent POSTs store exactly 100 (one `409 views_cap`) and two concurrent saves get two different positions | the contract and its lock | each refusal red with its check removed; drop the advisory lock: the two-writer test stores 101 or a duplicate position (Postgres, run in a loop of 50) |
 | A3 | `hub/topic_tags_test.go`: a tag only an issue carries is listed with `kinds=all` and not without; a doc locked to another person is not counted | all-kind counts under the doors | skip the door: the locked doc is counted |
 | W1 | unit: the default order has `views` second; a stored order without `views` draws it after `channels`; `viewOf('/views/v/x')` is `views` | the rail and widths | revert the insert: drawn last |
 | W2 | unit: the store's optimistic add and its rollback on `409`; e2e: Save as view from `/s deploy`, the row appears and survives a reload | save any search | no button: the test fails |
 | W3 | e2e: a view `tag:billing` lists a topic, an issue and a Qto doc, each with its icon; the topic opens in column 3; the doc jumps to `/workspace/docs?doc=` and Back returns to the view | mixed kinds, jumps | a topics-only list fails the issue and doc rows |
 | W4 | e2e at 390x844: level 1 -> 2 -> 3 and Back; no control under 44 px | phone | a hover-only `⋯` fails |
 | E1 | `views-section.test.mjs`: Views after Channels on the rail, the three columns with their own widths, clicking a view re-runs it (a hit made after the save appears), Open in search opens the panel with the saved line | owner lines 1-9 end to end | each step's assertion red on `origin/master` (no Views section) |
+
+### 9.2 The rows wait on the owner's answers
+
+The rows and tests above are written for the **recommended** answer (A) to
+every question of section 10. **No row that a question touches starts
+before that question is answered.** On a B answer:
+
+| question | rows and tests that change on B |
+|---|---|
+| Q1 (Views after Channels in a stored order) | W1: `parseRailOrder` appends `views` (no special insert); W1's unit test and E1's rail step expect it last before Archive |
+| Q2 (keep the Channels Tags sub-tab) | a new wui row removes `SidebarTopicTags` from `ChannelSidebar.vue`'s Channels panel and sends `/tag/*` to `/views/t/*`; W3's link-base prop is then not needed |
+| Q3 (private views) | R2 and A2 grow a `shared` flag and a workspace read; the restrictive `owner_scope` admits shared rows on read; a sharing UI row joins W2 |
+| Q4 (a tag lists every kind) | W3 lists a tag through `GET /v1/view/topics?tag=` (topics only, spec 196 3.3); A3 is dropped; W3's and E1's mixed-kind steps apply to views only |
+| Q5 (no agents) | A2 admits agent tokens with the agent's human scope; a new row adds the CLI verb and MCP tool |
+| Q6 (cap 100) | A2's cap constant and its two-writer test use the owner's number |
+| Q7 (column 2 for a view) | W3's view part becomes "open the search panel with the view's query"; 4.4's column-2 header, Refresh and `?hit=` back state apply to tags only; E1's "a hit made after the save appears" step runs in the search panel |
+
+R1, R2 (without Q3's flag) and A1 depend on no question; they may start on
+the spec's PASS.
+
+**Issues**: SPL-8447 is this spec alone, and closes when it lands. Each build
+row gets its own issue (epic SPL-23, spec 209) when the dispatch holder
+places it.
 
 ---
 
@@ -526,6 +594,26 @@ then W4; E1 last. Each W row lands its own unit tests.
 ## 11. Review log
 
 - v0.1 (2026-12-18, `c-852`): first draft from the lane brief and the owner's
-  follow-ups 7-9 (msg `3c992a07`). Review: none yet.
+  follow-ups 7-9 (msg `3c992a07`), `28394d5b04`.
+- v0.2 (2026-12-18, `c-852`): folds R7 `c-400` (claude, same vendor) FAIL on
+  `28394d5b04` (msg `aa7b0e8f`), 4 W and 6 N:
+  - W1: 4.6 now carries the RLS SQL. `owner_scope` is RESTRICTIVE (0255 shape),
+    with no operator scope. Member removal runs under the `saved_views_member_gone`
+    scope. R2's red control is a PERMISSIVE policy.
+  - W2: a per-(tenant, human) advisory lock covers the cap and the position.
+    A2 has a two-writer test at 99 views.
+  - W3: D7 and 4.4 are tied to Q7. The new 9.2 lists, per question, the rows
+    and tests that change on a B answer, and says no row a question touches
+    starts before it is answered.
+  - W4: the `RailId` citation is `rail-order.ts:16`.
+  - N1: 4.7 now uses the existing per-member push (`pushFlowCounts` /
+    `flowSockets`, `flow.go:323-331`).
+  - N2: W1 uses `RAIL_HUB_PENDING`, and A1 names `legacyRailTabs15`.
+  - N3: a `q` with `type:` plus a non-null `types` is refused with `bad_query`.
+  - N4: spec 197 gets a stamp line.
+  - N5: not changed. The lane brief says `Epic: SPL-23` (its line 4), which
+    is what this header says.
+  - N6: 9.2 states that SPL-8447 is the spec alone and each build row gets
+    its own issue.
 
-<!-- version: 0.1.0 · updated: 2026-12-18 · last-edit: 2026-12-18T17:00:00Z -->
+<!-- version: 0.2.0 · updated: 2026-12-18 · last-edit: 2026-12-18T15:45:00Z -->

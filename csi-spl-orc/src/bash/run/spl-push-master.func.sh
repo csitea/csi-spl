@@ -536,6 +536,33 @@ _spl_push_master_pregate() {
   _spl_push_master_end "REFUSED HEAD moved during the pre-push gate: $2 is not the tree it passed; nothing pushed (SPL-7697)" "$out"; return 1
 }
 
+# _spl_push_master_hold - the worker's <state>/lock, held by a HOLDER process
+# (flock -o ... tail --pid=<worker>), never by an fd of the worker (SPL-8514):
+# an fd lock is inherited by the rebase, the hook, the gate and whatever they
+# leave behind; a gate's leaked test stubs held it for 10 min and the lane's
+# next push read "a push is already running". The holder ends within 0.2 s of
+# the worker, so a killed worker still frees it (spl_agent_id_lock's pattern).
+# 0 = held: PUSH_HOLDER is the holder's tail, PUSH_HOLDER_FLOCK its flock (a
+# child of the worker); 1 = another worker holds it.
+_spl_push_master_hold() {
+  local fd got="" me="$BASHPID"
+  exec {fd}< <(flock -n -o "$PUSH_STATE/lock" bash -c 'echo "held $$"; exec tail --pid="$1" -s 0.2 -f /dev/null >/dev/null' \
+    _ "$me" </dev/null 2>/dev/null 8<&- 9>&-)
+  PUSH_HOLDER_FLOCK=$!
+  read -r -t 30 got PUSH_HOLDER <&"$fd"
+  exec {fd}<&-
+  [[ "$got" == held && "$PUSH_HOLDER" =~ ^[0-9]+$ ]]
+}
+
+# _spl_push_master_unhold - ends the holder; the lock is free once its flock
+# has exited, which the worker waits for.
+_spl_push_master_unhold() {
+  [[ "${PUSH_HOLDER:-}" =~ ^[0-9]+$ ]] || return 0
+  kill "$PUSH_HOLDER" 2>/dev/null
+  wait "$PUSH_HOLDER_FLOCK" 2>/dev/null
+  PUSH_HOLDER="" PUSH_HOLDER_FLOCK=""
+}
+
 _spl_push_master_worker() {
   local remote="${PUSH_REMOTE:-origin}" branch="${PUSH_BRANCH:-master}" max="${PUSH_RETRIES:-4}"
   local try=0 out="$PUSH_STATE/push.out" sha base bad landed_rc moved onto rc lane="${PUSH_PHASE_AGENT:-}" phase_cmd="${PUSH_PHASE_CMD:-_spl_push_master_phase_run}"
@@ -548,8 +575,7 @@ _spl_push_master_worker() {
   # PUSH_GIT_EMAIL reached their identity check (29 FAILs, SPL-4437).
   unset SPL_PREPUSH_OVERRIDE AGENT_ID PUSH_REMOTE PUSH_BRANCH PUSH_RETRIES \
     PUSH_CMD PUSH_WORKTREE PUSH_STATE_DIR PUSH_GIT_NAME PUSH_GIT_EMAIL PUSH_FETCH_SCRIPT PUSH_PHASE_AGENT PUSH_PHASE_CMD
-  exec 9>"$PUSH_STATE/lock"
-  flock -n 9 || { echo "another worker holds the lock"; return 0; }
+  _spl_push_master_hold || { echo "another worker holds the lock"; return 0; }
   exec 8<"$PUSH_STATE"; _spl_push_master_recount "$lane" "$phase_cmd"
   cd "$PUSH_WT" || { _spl_push_master_end "REFUSED cannot enter $PUSH_WT"; return 1; }
   while (( try < max )); do
@@ -624,7 +650,7 @@ tries=$try"
 # the lane's next push to write build first (_spl_push_master_recount).
 _spl_push_master_landed_phase() {
   [[ "$1" == master && "$2" =~ ^[a-z]-[0-9]{3,}$ ]] || return 0
-  exec 9>&- 8<&-
+  _spl_push_master_unhold; exec 8<&-
   local rc=0 key
   key="$(sed -n 1p "${SPOOL_ROOT:-/var/spool-hub}/$2/lifetime/issue" 2>/dev/null)"
   if ! _spl_push_master_closes "$4" "$key"; then

@@ -867,6 +867,17 @@ worker push logs `lane=-` unless `SPOOL_AGENT_ID` is set. Tests:
 `csi-spl-orc/src/bash/tests/spl-push-master-review-ref.tst.sh`,
 `csi-spl-orc/src/bash/features/spawn-agents/tests/test-pre-push-review-ref.sh`.
 
+The push worker's lock, `<state>/lock` (SPL-8514): "a push is already
+running" means a process holds it. It is held by a holder process
+(`flock -o ... tail --pid=<worker>`, `_spl_push_master_hold` in
+`spl-push-master.func.sh`), never by an fd of the worker, so nothing the
+rebase, the hook or the gate starts inherits it. Before, the worker held it
+on fd 9 and every child did too: on 2026-12-19 a gate's leaked test stubs
+(about 70, ppid 1) held it and the lane's next push was refused for up to
+10 min. The holder ends within 0.2 s of the worker, so a killed worker
+frees it too. Test: `csi-spl-orc/src/bash/tests/spl-push-master-pregate.tst.sh`
+cases 8 and 9.
+
 ## 2. Lint parts
 
 **Lint parts** (CLE-77829, owner 2026-10-01: "why cannot they be ran via

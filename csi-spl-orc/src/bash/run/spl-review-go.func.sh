@@ -1330,8 +1330,12 @@ EOF_PY
 # sat's spool archives since 2026-12-01: `W1-W3 closed`, `W1-W4 folded
 # cleanly`, `W1 W2 N1 resolved`, `W1-W3, N1-N6 closed`, `W1 <file>:<line> fixed`
 # close; `W1..W5 blocking`, `W1 <file>:<line> ...`, `W1 isn't closed`,
-# `W1 open, W2 closed` (W1) stay open. A false hold is the safe side (a
-# hand GO). rc 1 when none is open.
+# `W1 open, W2 closed` (W1) stay open. A W<n> is a finding only where a
+# finding line starts: at the start of a clause, or after `, `, `; `, `: `
+# or `. ` (markup `*`, a backtick, `>` or `-` may come first), as the first
+# ref list there; a W<n> inside free text (`3 fail (the W1 cases) with
+# <sha> funcs`, a red-control count) is no finding (SPL-8492). A false hold
+# is the safe side (a hand GO). rc 1 when none is open.
 _spl_review_go_open_w() {
   [[ "$1" == *" | read: "* ]] || return 1
   python3 - "$1" <<'EOF_PY'
@@ -1344,13 +1348,15 @@ FILL = r"(?:of [a-z0-9-]+|[^ ]+:[0-9]+|is|are|was|were|now|all|both|been|has|hav
 CLOSE = re.compile(r"\b(" + GROUP + r") (?:" + FILL + r" )*(?:closed|folded|fixed|resolved)\b")
 NEG = re.compile(r"\b(?:not|no|never|cannot|nor|without)\b|n't\b")
 W = re.compile(r"\bw ?([0-9]+)\b")
+LEAD = re.compile(r"(?:^|[,;:.] )[ *`>-]*(" + GROUP + r")")
 out = []
 for c in re.split(r";|\.(?: |$)|,(?! ?" + REF + ")", r):
     shut = set()
     for m in CLOSE.finditer(c):
         if not NEG.search(c[:m.end()]):
             shut.update(W.findall(m.group(1)))
-    for n in W.findall(c):
+    lead = [n for m in LEAD.finditer(c.strip()) for n in W.findall(m.group(1))]
+    for n in lead:
         if n not in shut and "W" + n not in out:
             out.append("W" + n)
 if not out:

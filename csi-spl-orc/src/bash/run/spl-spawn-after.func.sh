@@ -183,7 +183,8 @@ spl_spawn_after_lanes() {
   else
     out="$(LANE_FORMAT=json LANE_ALL=1 timeout "${SPAWN_AFTER_LANES_TIMEOUT:-90}" bash "$PROJ_PATH/run" -a do_spl_lane_map 2>/dev/null | grep -E '^\{' | tail -1)"
   fi
-  jq -e '.hub == "ok" and (.lanes | type == "array")' >/dev/null 2>&1 <<<"$out" || return 1
+  # an empty answer is no answer: under -e jq 1.6 exits 0 on it, jq 1.7 exits 4 (SPL-8517)
+  [[ "$out" == *[![:space:]]* ]] && jq -e '.hub == "ok" and (.lanes | type == "array")' >/dev/null 2>&1 <<<"$out" || return 1
   [[ "${SPAWN_AFTER_READONLY:-0}" == 1 ]] || { printf '%s\n' "$out" >"$f.$$" && mv -f "$f.$$" "$f"; }
   printf '%s\n' "$out"
 }
@@ -545,7 +546,9 @@ spl_spawn_after_hub_row() {  # SLUG
   local out
   declare -F spl_asks_hub_list >/dev/null || return 2
   out="$(spl_asks_hub_list)" || return 2
-  jq -e --arg s "$1" 'any(.[]; (.placement // "") | test("^[^:]+:") and sub("^[^:]*:"; "") == $s)' >/dev/null 2>&1 <<<"$out" || return 1
+  # an empty answer has no row on every jq (under -e jq 1.6 exits 0 on it, SPL-8517)
+  [[ "$out" == *[![:space:]]* ]] &&
+    jq -e --arg s "$1" 'any(.[]; (.placement // "") | test("^[^:]+:") and sub("^[^:]*:"; "") == $s)' >/dev/null 2>&1 <<<"$out" || return 1
 }
 
 # Replaces BRIEF's After: and After-Delay: lines with AFTER and DELAY, in

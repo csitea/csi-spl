@@ -176,12 +176,15 @@ spl_desk_up_seated() {
 # spl_desk_wait_roster waited out its ~100 s on every reconcile tick, in every
 # workspace. That link is replaced by a real dir (the caller's mkdir -p); its
 # target, and the mail in it, is left as it is. The one link kept is spec 058
-# L3's compat link <ID> -> <ID>@<box>: the scan counts its target dir.
+# L3's compat link <ID> -> <ID>@<box>, a relative link to a real dir in the
+# same spool dir: the scan counts its target dir.
 spl_desk_seat_real() {
   local s="$1" a="$2" t
   if [[ -L "$s/$a" ]]; then
     t="$(readlink "$s/$a")"
-    [[ "${t##*/}" == "$a@"* && -d "$s/$a" && ! -L "$s/${t##*/}" ]] && return 0
+    # only a direct child of $s (no "/" in the target) to a real dir: a link
+    # out of $s named <ID>@<box> is no compat link (R7 W1 round 1)
+    [[ "$t" != */* && "$t" == "$a@"* && -d "$s/$t" && ! -L "$s/$t" ]] && return 0
     do_log "WARN $s/$a is a symlink to $(readlink "$s/$a"): the hub never announces a linked seat (spec 058), so it is replaced by a real dir; the target is left as it is"
     rm -f "$s/$a" || { do_log "FATAL cannot remove the symlink $s/$a"; return 2; }
     return 1

@@ -266,7 +266,11 @@ seated dirs and every reconcile tick waited out `spl_desk_wait_roster`
 a real dir before it starts the sidecar (`spl_desk_seat_real` in
 `csi-spl-orc/src/bash/run/spl-desk-up.func.sh`) and logs a WARN naming the
 target, whose dir and mail it leaves as they are. The L3 compat link
-`<ID>` -> `<ID>@<box>` is kept: the scan counts its target dir.
+`<ID>` -> `<ID>@<box>` is kept: the scan counts its target dir. Only a
+relative link to a real dir in the same desk root counts as that compat
+link; a link out of the root whose target is named `<ID>@<box>`
+(`/var/spool-hub/a-001@sat`) is replaced like any other, and nothing is
+written into its target.
 `do_spl_desk_up_all` still seats an agent whose desk entry is such a link,
 so the reconcile repairs it on its next tick. Test:
 `csi-spl-orc/src/bash/tests/desk-up-symlink-seat.tst.sh`.

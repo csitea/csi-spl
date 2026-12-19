@@ -98,6 +98,7 @@ environment always wins over it.
 | `SPOOL_ROOT` | `/var/spool-hub` |
 | `SPOOL_BOX_USER` | the owner of `$SPOOL_ROOT`, else the current user. This user owns the tmux server |
 | `SPOOL_AGENT_USER` | the box config, else `$SPOOL_BOX_USER`. The agent CLIs run as this user |
+| `SPOOL_PUSH_USER` | the box config, else `$SPOOL_BOX_USER`. The user a lane's seed names for its git, push, dev-guide ack and review-ready (`spool_push_user`; set it to the agent user where only that user holds the push credential, SPL-8515) |
 | `SPOOL_RUN_AS_AGENT` | `su-dash` (`sudo su - <agent>`), or `sudo-i` |
 | `SPOOL_TMUX_SOCKET` | `/tmp/tmux-<uid of box user>/default` |
 | `SPOOL_BOX_TAG` | empty. When set, window and claude session names read `<ID>@<tag>` (the owner's `<ID>@<box>` naming, specs/058; 3 letters preferred) |

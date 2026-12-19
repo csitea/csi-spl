@@ -216,7 +216,12 @@
 # @description a log line and the GO went out every minute, b27-01). Any refusal sends the holder one note on task
 # @description review-go (no GO, no REJECT: the judgement stays the
 # @description dispatcher's) and logs `<ts> review-go <msg_id> action=refused
-# @description rc=<n> ...`. A message seen once is never checked again. A
+# @description rc=<n> ...`. A message seen once is never checked again, except a
+# @description retry-later hold (SPL-8618): rc 6, or rc 3 / 7 for "no
+# @description review-verified note for this msg and sha" (the check is on
+# @description another box, its note may still come); the next run checks it
+# @description again, a same-rc hold is not told twice, a GO or a terminal
+# @description hold ends it. A
 # @description send that exits 5, 6 or 7 delivered the GO (its pane was not
 # @description rung): recorded as sent with a WARN naming the rc, never sent
 # @description again. A PASS for an author and sha that already have a PASS
@@ -326,9 +331,30 @@ _spl_review_go_holder() {
 }
 
 # _spl_review_go_seen <msg> <log>: 0 when automation.log already holds a PASS,
-# a WAIT, a POSTLAND or a review-go line for the message.
+# a WAIT, a POSTLAND or a review-go line for the message, except a refused row
+# of the retry-later kind (_spl_review_go_waitrow): the next run checks again.
 _spl_review_go_seen() {
-  grep -qE "^(PASS|WAIT|POSTLAND) [^ ]+ $1 | review-go $1 " "$2" 2>/dev/null
+  awk -v m="$1" -v vw="$REVIEW_GO_VW" '
+    $1 ~ /^(PASS|WAIT|POSTLAND)$/ && $3 == m { f = 1; exit }
+    $2 == "review-go" && $3 == m && !($4 == "action=refused" && ($5 == "rc=6" || ($5 ~ /^rc=[37]$/ && index($0, vw)))) { f = 1; exit }
+    END { exit !f }' "$2" 2>/dev/null
+}
+
+# The retry-later refusals (SPL-8618): a check done on another box whose
+# review-verified note has not reached this holder yet (_spl_review_go_xbox).
+# rc 6 always is one (the reviewer's log is on another box, never fetched);
+# rc 3 (the reviewer's brief) and rc 7 (the author's brief) only when held
+# for the missing note, REVIEW_GO_VW in the why. rc 11 (still inside
+# REVIEW_GO_VERIFY_WAIT) logs no row at all. Every other refusal (FAIL, C4
+# misses, owner go, a note that came and failed: rc 8, ...) is terminal.
+REVIEW_GO_VW="no review-verified note for this msg and sha"
+
+# _spl_review_go_waitrow <msg> <rc> <log>: 0 when automation.log already holds
+# a refused row of the retry-later kind for the message and that rc.
+_spl_review_go_waitrow() {
+  awk -v m="$1" -v rc="rc=$2" -v vw="$REVIEW_GO_VW" '
+    $2 == "review-go" && $3 == m && $4 == "action=refused" && $5 == rc && (rc == "rc=6" || index($0, vw)) { f = 1; exit }
+    END { exit !f }' "$3" 2>/dev/null
 }
 
 # _spl_review_go_postland <author|regex> <sha> <log>: 0 when automation.log
@@ -1421,7 +1447,7 @@ _spl_review_go_xbox() {
       do_log "INFO msg $mid: rc $rc waits for a review-verified note from role seat 1 of $b (${age} of ${wait} min): $why" >&2
       return 11
     fi
-    _spl_review_go_hold "$@" "$rc" "$why; no review-verified note for this msg and sha from role seat 1 of $b (<x>-001@$b) within $wait min"
+    _spl_review_go_hold "$@" "$rc" "$why; $REVIEW_GO_VW from role seat 1 of $b (<x>-001@$b) within $wait min"
     return "$rc"
   fi
   case "$rc" in
@@ -2367,6 +2393,10 @@ _spl_review_go_hold() {
   local who="${REVIEW_GO_FROM:-${LEASE_ORCH:-$(spl_role_seat 1)}}" send="${REVIEW_GO_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
   if [[ "$dry" == 1 ]]; then
     echo "PLAN HOLD msg $mid (rc $rc): $why"
+    return 0
+  fi
+  if _spl_review_go_waitrow "$mid" "$rc" "$log"; then
+    do_log "INFO msg $mid: still held (rc $rc), its review-verified note not here yet: the holder was told already"
     return 0
   fi
   SPOOL_ROOT="$SPOOL_ROOT" bash "$send" --from "$who" --to "$holder" --kind note --task review-go \

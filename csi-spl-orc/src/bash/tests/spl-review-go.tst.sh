@@ -376,6 +376,14 @@
 #        before the PASS, it carries the GO condition) -> GO (was rc 10,
 #        WAIT on the lander); control: a real second seat (-reviewer) with
 #        that land brief still waits at rc 10, for the seat alone.
+#    59. a retry-later hold is checked again (SPL-8618): rc 6 held past
+#        REVIEW_GO_VERIFY_WAIT, then the review-verified note arrives -> the
+#        next run (cron scan, and REVIEW_GO_MSG) sends the one GO (on
+#        origin/master before: `not checked again`, no GO); a re-run with no
+#        note yet holds again silently (no second note or row); rc 7 held for
+#        the missing note, then the note -> GO; controls: a terminal hold
+#        stays seen (rc 8 line=rc1, then a line=ok note: no GO; rc 1 FAIL;
+#        rc 3 a note with no author=), the holder told once
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -2997,6 +3005,59 @@ run REVIEW_GO_MSG="$f"; rc=$?
   ! grep -q 'c003-x-land' "$T/s/sent.log" &&
   pass "58. control: a real second seat still waits at rc 10 for the seat alone, never the land brief" ||
   fail "58. pair rc=$rc gos=$(gos) waits=$(waits) sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"
+
+# --- 59. a retry-later hold is checked again (SPL-8618) ------------------------------------------------
+# held59 <case> <rc> <want> [row rc]: still held as before: rc, no GO, the holder told once, one
+# refused row of <row rc> (default <want>; a run that only reads the log returns 0)
+held59() {
+  if (( $2 == $3 )) && [[ $(gos) == 0 && $(holds) == 1 && $(count "$LOG" "action=refused rc=${4:-$3} ") == 1 ]] && ! grep -q '^PASS ' "$LOG"; then
+    pass "$1: still held, told once, one row"
+  else fail "$1: rc=$2 (want $3) gos=$(gos) holds=$(holds) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"; fi
+}
+# goed59 <case> <rc> <msg>: the GO after the hold: one GO, one PASS row, the one hold note of before
+goed59() {
+  if (( $2 == 0 )) && [[ $(gos) == 1 && $(holds) == 1 && $(count "$LOG" "^PASS [^ ]* $3 ") == 1 ]]; then pass "$1: one GO, one PASS row"
+  else fail "$1: rc=$2 gos=$(gos) holds=$(holds) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"; fi
+}
+# rc 6, the cron scan: held past the wait, the note arrives, the next tick sends the GO
+M=59000000-0000-4000-8000-000000000001
+reset; rm -rf "$T/s/logs"; msg 20261028T115900Z g-111@boxa "$(xline)" $M >/dev/null
+run50 REVIEW_GO_NOW=$LATE; held59 "59. cron tick 1: rc 6 held past REVIEW_GO_VERIFY_WAIT" 0 0 6
+run50 REVIEW_GO_NOW=$LATE; held59 "59. cron tick 2: no note yet -> held again silently" 0 0 6
+grep -q "msg $M: still held (rc 6)" "$T/out" && pass "59. tick 2 says it is still held, not told again" || fail "59. tick 2 out=$(tail -3 "$T/out")"
+vnote 20261028T122400Z c-001@boxb $M ok
+run50 REVIEW_GO_NOW=$LATE; rc=$?
+if (( rc == 0 )) && [[ $(gos) == 1 && $(count "$LOG" "^PASS [^ ]* $M ") == 1 ]]; then pass "59. RED CONTROL tick 3: the note arrived after the rc 6 hold -> one GO"
+else fail "59. tick 3: rc=$rc gos=$(gos) log=$(cat "$LOG") out=$(tail -3 "$T/out")"; fi
+run50 REVIEW_GO_NOW=$LATE; [[ $(gos) == 1 && $(count "$LOG" "^PASS [^ ]* $M ") == 1 ]] && pass "59. tick 4: the GO is not sent twice" || fail "59. tick 4: gos=$(gos)"
+# rc 6, REVIEW_GO_MSG: the same message checked again by hand
+reset; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M)
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; held59 "59. REVIEW_GO_MSG rc 6 held past the wait" $? 6
+vnote 20261028T122400Z c-001@boxb $M ok
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; goed59 "59. RED CONTROL REVIEW_GO_MSG: the note after the rc 6 hold -> GO" $? $M
+# rc 7: the author on boxb, held for the missing note, then the note
+M=59000000-0000-4000-8000-000000000002
+reset; rbrief g-111 "c-222@boxb (claude), SPL-1" "${SHA:0:12}"; rm -rf "${S:?}/c-222"; f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" $M)
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; held59 "59. rc 7 held for the missing note" $? 7
+vnote 20261028T122400Z c-001@boxb $M rc2 "Do: a small orc fix. Tests green."
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; goed59 "59. RED CONTROL rc 7: the note after the hold -> GO" $? $M
+# controls: a terminal hold stays seen, a good note after it changes nothing
+M=59000000-0000-4000-8000-000000000003
+reset; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M)
+vnote 20261028T120100Z c-001@boxb $M rc1
+run50 REVIEW_GO_MSG="$f"; held59 "59. control rc 8 (line=rc1 from boxb)" $? 8
+vnote 20261028T122400Z c-001@boxb $M ok
+run50 REVIEW_GO_MSG="$f"; held59 "59. control rc 8 stays seen: no GO after a later line=ok" $? 0 8
+grep -q "msg $M is in .* already: not checked again" "$T/out" && pass "59. control rc 8: not checked again" || fail "59. rc 8 out=$(tail -3 "$T/out")"
+M=59000000-0000-4000-8000-000000000004
+reset; f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok FAIL)" $M)
+run50 REVIEW_GO_MSG="$f"; held59 "59. control rc 1 (FAIL)" $? 1
+run50 REVIEW_GO_MSG="$f"; held59 "59. control rc 1 stays seen" $? 0 1
+M=59000000-0000-4000-8000-000000000005
+reset; rm -rf "${S:?}/g-111" "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxb "$(xline)" $M)
+vnote 20261028T120100Z c-001@boxb $M ok
+run50 REVIEW_GO_MSG="$f"; held59 "59. control rc 3 (a note with no author=)" $? 3
+run50 REVIEW_GO_MSG="$f"; held59 "59. control rc 3 for a note that came and failed stays seen" $? 0 3
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

@@ -663,6 +663,8 @@ then W4; E1 last. Each W row lands its own unit tests.
 | W4 | e2e at 390x844: level 1 -> 2 -> 3 and Back; no control under 44 px | phone | a hover-only `⋯` fails |
 | E1 | `views-section.test.mjs`: Views after Channels on the rail, the three columns with their own widths, clicking a view re-runs it (a hit made after the save appears), Open in search opens the panel with the saved line; Views is dragged below Issues and stays there after a reload; ArrowDown in column 2 previews the second hit | owner lines 1-9 end to end | each step's assertion red on `origin/master` (no Views section) |
 
+Build note R2 (SPL-8626): rdb `0405_saved_views.sql`; its test is `store/saved_views_rls_test.go` at the SQL level (no A2 store yet), named apart so `saved_views_test.go` stays free for A2's store test.
+
 ### 9.2 The rows wait on the owner's answers
 
 The rows and tests above are written for the **recommended** answer (A) to

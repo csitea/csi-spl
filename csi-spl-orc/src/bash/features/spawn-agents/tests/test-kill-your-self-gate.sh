@@ -261,7 +261,9 @@ git -C "$T_TMP/rev-src" -c user.name='FirstName LastName' -c user.email='dev@exa
 SHA_UNLANDED="$(git -C "$T_TMP/rev-src" rev-parse HEAD)"
 git -C "$T_TMP/rev-src" push -q origin review/c-975-p2 2>/dev/null
 W_REV="$T_TMP/wt-rev"
-git clone -q "$T_TMP/rev-origin.git" "$W_REV" 2>/dev/null
+# -b master: the bare origin's HEAD follows the runner's init.defaultBranch
+# (main for some users), so a plain clone would check out the review branch.
+git clone -q -b master "$T_TMP/rev-origin.git" "$W_REV" 2>/dev/null
 
 rev_lane() {  # ID TS SHA [BRANCH]
   local id="$1" ts="$2" sha="$3" br="${4:-review/c-975-p2}"

@@ -24,6 +24,13 @@
 # @description     or /var/spool-hub/dispatch, or inside the desk state
 # @description   - a file flag (--file, --path) naming any file but
 # @description     DOCTREE_IN, and --out (it would write as the box user)
+# @description After create, head and read it prints the doc's openable WUI
+# @description link on stderr as `link: <url>` (SPL-8522; stdout stays the
+# @description verb's JSON): workspace tree <tenant WUI>/workspace/docs?doc=<id>&view=doc,
+# @description repo tree <WUI>/docs/<md path> from the qto map (/docs/ opens a
+# @description repository path, never an id). The host comes from the cnf
+# @description (SPL_WUI_URL); none, or an unmapped repo doc: a WARN, no link.
+# @description Post this link; never hand-build one.
 # @description The writing verbs (create add edit move delete rename folder folder-delete move-node
 # @description asset-put media-put) are a dry run unless DRY_RUN=0; the reads (list nodes
 # @description head read export asset-get) run as they are. A dry run still
@@ -53,6 +60,8 @@
 # @param DOCTREE_FS (optional) - the tree: workspace (default) or repo, the
 # @param   repository docs (spec 137); the hub lets only the operator
 # @param   workspace's agents and admins write repo
+# @param QTO_MAP (optional) - the qto map a repo-tree link reads its md path
+# @param   from; default <repo>/csi-spl-doc/doc/md/qto-docs.tsv
 # @param DESK_BOX (optional) - default this machine's desk box (spl_desk_box_default)
 # @param DRY_RUN (optional) - 1 (default) or 0; reads ignore it
 # @param AGENT_ID (optional) - the caller's own id; a DRY_RUN=0 write needs it
@@ -109,6 +118,40 @@ do_spl_desk_doctree() {
     return 1
   fi
   printf '%s\n' "$out"
+  [[ " create head read " != *" $verb "* ]] || _spl_desk_doctree_link "$verb" "$fs" "$tenant" "$out" "${args[1]:-}"
+}
+
+# _spl_desk_doctree_link <verb> <fs> <tenant> <verb output> <first arg>: the
+# doc's openable WUI link after create, head and read, on STDERR as
+# `link: <url>` (stdout stays the verb's JSON: callers redirect it to a file).
+# SPL-8522: agents hand-built /docs/<id> for a workspace doc, which the WUI
+# answers "There is no such doc". The doc id is the create answer's "id", else
+# the verb's doc argument. Workspace tree: <base>/workspace/docs?doc=<id>&view=doc,
+# base the tenant's WUI host (_spl_desk_reply_link_base). Repo tree
+# (DOCTREE_FS=repo): /docs/ opens a repository PATH, not an id, so the link is
+# <env WUI>/docs/<md path> from the qto map (QTO_MAP, default
+# <repo>/csi-spl-doc/doc/md/qto-docs.tsv). Both bases come from the cnf
+# (do_spl_desk_cnf: SPL_WUI_URL), never a literal host. No base, no id or an
+# unmapped repo doc: a WARN on stderr, never a guessed link.
+_spl_desk_doctree_link() {
+  local verb="$1" fs="$2" tenant="$3" out="$4" id="$5" base="${SPL_WUI_URL:-}" path map
+  if [[ "$verb" == create ]]; then
+    id="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("id") or "")' "$out" 2>/dev/null)" || id=""
+  fi
+  [[ "$id" =~ ^[0-9A-Za-z-]+$ ]] || { echo "WARN no doc id in the $verb answer: no link printed" >&2; return 0; }
+  [[ -n "${base%/}" ]] || { echo "WARN the cnf gives no WUI host for ENV=${ENV:-}: no link printed for doc $id" >&2; return 0; }
+  if [[ "$fs" == repo ]]; then
+    map="${QTO_MAP:-${APP_PATH:-}/csi-spl-doc/doc/md/qto-docs.tsv}"
+    path="$(awk -F'\t' -v id="$id" '$1 == id && $3 == "repo" { print $2; exit }' "$map" 2>/dev/null)"
+    [[ -n "$path" ]] ||
+      { echo "WARN repo doc $id has no row in the qto map ($map): /docs/ opens a repository path, so no link until do_spl_doctree_export_md maps it" >&2; return 0; }
+    echo "link: ${base%/}/docs/$path" >&2
+    return 0
+  fi
+  declare -F _spl_desk_reply_link_base >/dev/null ||
+    source "$(dirname "${BASH_SOURCE[0]}")/spl-desk-reply.func.sh"
+  base="$(_spl_desk_reply_link_base "$tenant")"
+  echo "link: ${base%/}/workspace/docs?doc=$id&view=doc" >&2
 }
 
 # _spl_desk_doctree_check <state dir> <box> <tenant> <fs> <array name>: the

@@ -32,6 +32,12 @@
 #      numbers and full uuids pass; every arg after a bare -- is a positional
 #  11. _spl_desk_args_split / _spl_desk_in_file helpers, one-copy across
 #      spl-desk-doctree and spl-desk-wsdoc, and standalone lazy-load (r12-02)
+#  12. the openable link (SPL-8522): create, head and read print
+#      `link: <url>` on stderr, base from the cnf's SPL_WUI_URL; workspace
+#      tree: /workspace/docs?doc=<id>&view=doc (never /docs/<id>: /docs/ is
+#      the repo docs by path and answers "There is no such doc"); repo tree:
+#      /docs/<md path> from the qto map. An unmapped repo doc, no WUI host,
+#      a dry run or another verb: no link. Stdout stays the verb's JSON alone
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -63,6 +69,8 @@ if [[ "$1 $2" == "doctree --check" ]]; then
 fi
 # The hub keys docs by uuid: an 8-hex short doc id is its 404 (section 10).
 if [[ "${3:-}" =~ ^[0-9a-f]{8}$ ]]; then echo "spool: hub 404: workspace doc $3 not found" >&2; exit 1; fi
+# STUB_CREATE_ID: a create answers the hub's {"id","root"} (section 12).
+if [[ "$2" == create && -n "${STUB_CREATE_ID:-}" ]]; then echo "{\"id\":\"$STUB_CREATE_ID\",\"root\":\"r1\"}"; exit 0; fi
 echo '{"docs":[{"id":"42","title":"Rebuild guide"}]}'
 EOF_STUB
 chmod +x "$T/state/dev/bin/spool"
@@ -295,6 +303,50 @@ out="$(WSDOC_IN="$IN/body.md" APP_PATH="$APP_ROOT" SPL_STATE_DIR="$T/state/dev" 
   printf "V=%s\n" "$v"' _ "$ws_f" 2>&1)"; rc=$?
 [[ $rc -eq 0 && "$out" == "V=$IN/body.md" ]] &&
   pass "11: standalone: spl-desk-wsdoc resolves valid WSDOC_IN via _spl_desk_in_file" || fail "11: standalone ws ok ($rc: $out)"
+
+# --- 12. the openable link (SPL-8522) ----------------------------------------------------
+DOC=4a91be96-1111-4222-8333-444455556666
+printf '%s\trepo-a.md\trepo\n%s\tws-only.md\tt1\n' "$U2" "$U1" >"$T/qto-docs.tsv"
+JSON='{"docs":[{"id":"42","title":"Rebuild guide"}]}'
+# run12 [VAR=value]...: the action; stdout in $T/so, stderr in $T/se, rc in $rc
+run12() {
+  : >"$T/calls"
+  SNIPPET='do_spl_desk_cnf() { SPL_HUB_URL=https://hub.invalid; }
+do_spl_desk_doctree' in_orc TENANT_ID=t1 DESK_BOX=box-desk DESK_AGENT=a-177 AGENT_ID=a-177 CALLS="$T/calls" \
+    SPL_WUI_URL=https://wui.invalid QTO_MAP="$T/qto-docs.tsv" STUB_CREATE_ID="$DOC" "$@" >"$T/so" 2>"$T/se"
+  rc=$?
+}
+link_of() { sed -n 's/^link: //p' "$T/se" "$T/so"; }
+WS="https://wui.invalid/workspace/docs?doc=$DOC&view=doc"
+for v in "head $DOC" "read $DOC" "read $DOC --item $U1"; do
+  run12 DOCTREE_ARGS="$v"
+  [[ $rc -eq 0 && "$(link_of)" == "$WS" && "$(cat "$T/so")" == "$JSON" ]] &&
+    pass "12: workspace '$v' prints /workspace/docs?doc=<id>&view=doc on stderr; stdout stays the JSON" ||
+    fail "12: workspace $v (rc=$rc): out=$(cat "$T/so") err=$(cat "$T/se")"
+done
+run12 DOCTREE_ARGS='create --title X' DRY_RUN=0
+[[ $rc -eq 0 && "$(link_of)" == "$WS" && "$(cat "$T/so")" == "{\"id\":\"$DOC\",\"root\":\"r1\"}" ]] &&
+  pass "12: workspace create prints the new doc's link from the answer's id" || fail "12: create (rc=$rc): out=$(cat "$T/so") err=$(cat "$T/se")"
+[[ "$(link_of)" != */docs/"$DOC"* ]] &&
+  pass "12: a workspace link is never the repo /docs/<id> form" || fail "12: workspace link is /docs/<id>: $(link_of)"
+run12 DOCTREE_ARGS="head $U2" DOCTREE_FS=repo
+[[ $rc -eq 0 && "$(link_of)" == "https://wui.invalid/docs/repo-a.md" && "$(cat "$T/so")" == "$JSON" ]] &&
+  pass "12: repo head prints /docs/<md path> from the qto map" || fail "12: repo head (rc=$rc): $(cat "$T/se")"
+run12 DOCTREE_ARGS="read $U1" DOCTREE_FS=repo
+[[ $rc -eq 0 && -z "$(link_of)" ]] && grep -q "WARN repo doc $U1 has no row in the qto map" "$T/se" &&
+  pass "12: a repo doc without a repo row in the map: a WARN, no guessed link" || fail "12: repo unmapped (rc=$rc): $(cat "$T/se")"
+run12 DOCTREE_ARGS='create --title X' DOCTREE_FS=repo DRY_RUN=0
+[[ $rc -eq 0 && -z "$(link_of)" ]] && grep -q "WARN repo doc $DOC has no row" "$T/se" &&
+  pass "12: a fresh repo create (not mapped yet): a WARN, no link" || fail "12: repo create (rc=$rc): $(cat "$T/se")"
+run12 DOCTREE_ARGS="head $DOC" SPL_WUI_URL=
+[[ $rc -eq 0 && -z "$(link_of)" ]] && grep -q 'WARN the cnf gives no WUI host' "$T/se" &&
+  pass "12: no WUI host from the cnf: a WARN, no link" || fail "12: no base (rc=$rc): $(cat "$T/se")"
+run12 DOCTREE_ARGS=list
+[[ $rc -eq 0 && ! -s "$T/se" ]] && pass "12: list prints no link" || fail "12: list (rc=$rc): $(cat "$T/se")"
+run12 DOCTREE_ARGS='create --title X'
+[[ $rc -eq 0 && -z "$(link_of)" ]] && pass "12: a dry-run create prints no link" || fail "12: dry create: $(cat "$T/so" "$T/se")"
+grep -qE 'https?://[A-Za-z0-9-]+\.[A-Za-z]' "$PROJ_ROOT/src/bash/run/spl-desk-doctree.func.sh" &&
+  fail "12: a literal host in spl-desk-doctree.func.sh" || pass "12: the action names no literal host"
 
 echo "desk-doctree: $fails failure(s)"
 ((fails == 0))

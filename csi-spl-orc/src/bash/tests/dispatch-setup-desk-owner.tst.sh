@@ -12,6 +12,8 @@
 #      a desk not seated yet plans do_spl_desk_up under that same hop
 #   4. CONTROL: SPL_STATE_DIR still overrides the owner's root
 #   5. CONTROL: the owner is the runner itself: the runner's HOME, as before
+#   6. RED (SPL-8485): DRY_RUN=0 under the owner hop: the desk_up behind the
+#      sudo (which resets the environment) still receives ENV, as planned
 # A sandbox HOME per user under $T, getent and sudo as shell stubs (no real
 # user, no real sudo), no hub, no tmux. Synthetic users and slugs only.
 #------------------------------------------------------------------------------
@@ -91,6 +93,26 @@ out="$(run "$show" SPOOL_DESK_USER=owner SPL_STATE_DIR="$T/other" 2>&1)"
 out="$(run "$show" SPOOL_DESK_USER="$(id -un)" 2>&1)"
 [[ "$out" == *"FATAL no workspace: set DISPATCH_TENANTS (none pinned under $RH/.local/share/$OA/cloud/prd/desk)"* ]] &&
   pass "5. CONTROL owner = runner: the runner's HOME root (no pin there: the FATAL)" || fail "5. got: $out"
+
+# --- 6. the hop drops the caller's env: ENV rides in the desk_up argv ------------
+# sudo is replayed with env -i (its env_reset); "$PROJ_PATH/run" becomes a recorder
+chmod 000 "$OST/desk"
+: >"$CALLS"
+code6='spl_dispatch_cnf || exit 1; SPL_DISPATCH_DRY=0
+sudo() {
+  echo "sudo $*" >>"$CALLS"; [[ "$1 $2 $3" == "-n -u owner" ]] || return 99; shift 3
+  if [[ "${*: -1}" == do_spl_desk_up ]]; then
+    env -i PATH="$PATH" "${@:1:$#-3}" bash -c "echo \"desk_up ENV=\${ENV:-unset} TENANT_ID=\$TENANT_ID\"" >>"$CALLS"; return
+  fi
+  chmod 700 "$OST/desk"; "$@"; local rc=$?; chmod 000 "$OST/desk"; return $rc
+}
+spl_dispatch_desks c-002'
+out="$(run "$code6" SPOOL_DESK_USER=owner 2>&1)"; rc=$?
+[[ $rc -eq 0 && "$out" == *"PLAN desk sudo -n -u owner do_spl_desk_up ENV=prd TENANT_ID=ws-b DESK_AGENT=c-002 DESK_BOX=box-desk"* ]] &&
+  grep -qx 'desk_up ENV=prd TENANT_ID=ws-b' "$CALLS" &&
+  pass "6. the owner hop: the desk_up of ws-b receives ENV=prd, and the PLAN names what runs" ||
+  fail "6. rc=$rc: $out calls: $(cat "$CALLS")"
+chmod 700 "$OST/desk"
 
 echo "dispatch-setup-desk-owner: $fails failure(s)"
 [[ $fails -eq 0 ]]

@@ -641,19 +641,150 @@ _spl_review_go_wt_slug() {
   return 0
 }
 
-# _spl_review_go_slug <reviewer> <its brief>: the reviewer's placement slug:
-# the brief's name when it is a dispatch/briefs copy, else its identity
-# title, else its worktree branch's slug (_spl_review_go_wt_slug), else `-`
-# (no sibling brief is then ever matched to it).
+# _spl_review_go_slug <reviewer[@box]> <its brief> [box] [author] [sha] [task]:
+# the reviewer's placement slug: the brief's name when it is a
+# dispatch/briefs copy; for a local seat (box empty or this box), its
+# identity title, else its worktree branch's slug (_spl_review_go_wt_slug);
+# for a cross-box seat, _spl_review_go_remote_slug (never local records of
+# the same id); else `-` (no sibling brief is then ever matched to it).
 _spl_review_go_slug() {
-  local t
+  local id="$1" box="${3:-}" here t
+  [[ "$id" == *@* ]] && box="${id#*@}" id="${id%@*}"
   if [[ "$2" == "$SPOOL_ROOT/dispatch/briefs/"*.md ]]; then t="${2##*/}"; echo "${t%.md}"; return 0; fi
-  t="$(_spl_review_go_title "$1")"
-  [[ -n "$t" ]] || t="$(_spl_review_go_wt_slug "$1")"
+  here="$(_spl_review_go_here)"
+  if [[ -z "$box" || "$box" == "$here" ]]; then
+    t="$(_spl_review_go_title "$id")"
+    [[ -n "$t" ]] || t="$(_spl_review_go_wt_slug "$id")"
+  else
+    t="$(_spl_review_go_remote_slug "$id" "$box" "${4:-}" "${5:-}" "${6:-}")"
+  fi
   echo "${t:--}"
 }
 
-# _spl_review_go_siblings <reviewer> <its brief> <author> <sha> <log> <holder>:
+# _spl_review_go_remote_slug <id> <box> [author] [sha] [task]: placement slug
+# of a cross-box seat <id>@<box>: standing table (review-standing.tsv), lane
+# map (<id>-<slug> branch or unique scope match), asks placement record
+# (`placed: <id>@<box>` in asks/*.json or hub asks), or task `review-<slug>`
+# when that brief exists. Empty when none resolves.
+_spl_review_go_remote_slug() {
+  local id="$1" box="$2" author="${3:-}" sha="${4:-}" task="${5:-}"
+  local tsv="${REVIEW_STANDING_TSV:-$SPOOL_ROOT/dispatch/review-standing.tsv}" t b
+  if [[ -s "$tsv" ]]; then
+    t="$(awk -F'\t' -v s="$id@$box" -v sh="${sha:0:12}" '
+      $2 == s && $5 ~ /^[A-Za-z0-9._-]+$/ { last = $5; if (sh != "" && index(sh, $4) == 1 && $4 != "") hit = $5 }
+      END { print (hit != "" ? hit : last) }' "$tsv" 2>/dev/null)"
+    [[ -n "$t" ]] && { echo "$t"; return 0; }
+  fi
+  t="$(_spl_review_go_lane_slug "$id" "$box")"
+  [[ -n "$t" ]] && { echo "$t"; return 0; }
+  t="$(_spl_review_go_asks_slug "$id" "$box" "$author" "$sha")"
+  [[ -n "$t" ]] && { echo "$t"; return 0; }
+  if [[ "$task" =~ ^review-([A-Za-z0-9._-]+)$ && "${BASH_REMATCH[1]}" != "$id" ]]; then
+    t="${BASH_REMATCH[1]}"
+    b="$(_spl_review_go_slug_brief "$t")"
+    [[ -s "$b" ]] || b="$(_spl_review_go_slug_brief "$(_spl_review_go_bare "$t")")"
+    [[ -s "$b" ]] && { echo "$t"; return 0; }
+  fi
+  return 0
+}
+
+# _spl_review_go_lane_slug <id> <box>: the slug of <id>@<box> from its newest
+# hub lane map row (<id>-<slug> branch, not rotate; else a unique
+# dispatch/briefs/<slug>.md heading match on its scope). Empty when unread.
+_spl_review_go_lane_slug() {
+  local f rc=0
+  f="$(mktemp)" || return 0
+  _spl_review_go_lanes >"$f" 2>/dev/null || rc=$?
+  (( rc == 0 )) || { rm -f "$f"; return 0; }
+  python3 - "$1" "$2" "$SPOOL_ROOT/dispatch/briefs" "$f" <<'EOF_PY'
+import glob, json, os, re, sys
+rid, box, bdir, src = sys.argv[1:5]
+try:
+    rows = [r for r in json.load(open(src)).get("lanes", []) if isinstance(r, dict) and r.get("agent_id") == rid and r.get("agent_box") == box]
+except (OSError, ValueError, AttributeError):
+    sys.exit(0)
+rows.sort(key=lambda r: str(r.get("updated_at", "")), reverse=True)
+for r in rows:
+    br = str(r.get("branch") or "")
+    slug = br[len(rid) + 1:] if br.startswith(rid + "-") else ""
+    if re.fullmatch(r"[A-Za-z0-9._-]+", slug) and slug != "rotate":
+        print(slug)
+        sys.exit(0)
+    sc = str(r.get("scope") or "").strip()
+    if len(sc) < 12:
+        continue
+    hit = []
+    for f in sorted(glob.glob(os.path.join(bdir, "*.md"))):
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                h = next((re.sub(r"^Brief: *", "", re.sub(r"^#+ +", "", l.strip())) for l in fh if re.match(r"#+ ", l)), "")
+        except OSError:
+            continue
+        if h.startswith(sc) or (len(sc) >= 120 and h.startswith(sc[:-1])):
+            hit.append(os.path.basename(f)[:-3])
+    if len(hit) == 1:
+        print(hit[0])
+        sys.exit(0)
+EOF_PY
+  rm -f "$f"
+}
+
+# _spl_review_go_asks_slug <id> <box> [author] [sha]: the placement slug of
+# <id>@<box> from done `placed: <id>@<box>` asks (local $SPOOL_ROOT/asks/*.json
+# and hub spl_asks_hub_list), newest first, preferring one whose brief in
+# dispatch/briefs/ names <sha> (and <author>). Empty when none matches.
+_spl_review_go_asks_slug() {
+  local hf asks=""
+  hf="$(mktemp)" || return 0
+  declare -F spl_asks_init >/dev/null || source "${BASH_SOURCE[0]%/*}/spl-asks-open.func.sh" 2>/dev/null || true
+  if declare -F spl_asks_init >/dev/null; then
+    asks="$(spl_asks_init >/dev/null 2>&1 && spl_asks_hub_list 2>/dev/null)" || asks=""
+  fi
+  printf '%s' "${asks:-[]}" >"$hf"
+  python3 - "$1" "$2" "$3" "$4" "$SPOOL_ROOT/asks" "$SPOOL_ROOT/dispatch/briefs" "$hf" <<'EOF_PY'
+import glob, json, os, re, sys
+rid, box, author, sha, adir, bdir, hf = sys.argv[1:8]
+rows = []
+for f in glob.glob(os.path.join(adir, "*.json")):
+    try:
+        rows.append(json.load(open(f)))
+    except (OSError, ValueError):
+        continue
+try:
+    hub = json.load(open(hf))
+    if isinstance(hub, list):
+        rows.extend(hub)
+except (OSError, ValueError):
+    pass
+pat = re.compile(r"^placed:\s*" + re.escape(rid + "@" + box) + r"(?:\s|$)")
+cands = []
+for r in rows:
+    if not isinstance(r, dict) or r.get("state") != "done" or not pat.match(str(r.get("reason") or "")):
+        continue
+    pl = str(r.get("placement") or "")
+    m = re.fullmatch(r"[^:]+:([A-Za-z0-9._-]+)", pl)
+    if m:
+        cands.append((str(r.get("updated_at") or ""), m.group(1)))
+cands.sort(key=lambda x: x[0], reverse=True)
+if sha and len(sha) >= 7:
+    for _, sl in cands:
+        bare = re.sub(r"^hand-[A-Za-z0-9._]+-", "", sl)
+        paths = [os.path.join(bdir, sl + ".md"), os.path.join(bdir, bare + ".md")] + glob.glob(os.path.join(bdir, "hand-*-" + bare + ".md"))
+        for p in paths:
+            try:
+                txt = open(p, encoding="utf-8", errors="replace").read()
+            except OSError:
+                continue
+            if sha[:7] in txt and (not author or author in txt):
+                print(sl)
+                sys.exit(0)
+if cands:
+    print(cands[0][1])
+EOF_PY
+  rm -f "$hf"
+}
+
+# _spl_review_go_siblings <reviewer[@box]> <its brief> <author> <sha> <log> <holder> [box] [task] [own_slug]:
 # the slugs of the OTHER review seats for the same author and sha still
 # without a WAIT line, space-separated; nothing when none waits. A sibling is
 # a dispatch/briefs/<slug>.md, not the reviewer's own (by slug or content),
@@ -663,10 +794,11 @@ _spl_review_go_slug() {
 # line, drops the prefix the hand placement's brief name carries).
 _spl_review_go_siblings() {
   local own f slug base gone miss=()
-  own="$(_spl_review_go_bare "$(_spl_review_go_slug "$1" "$2")")"
+  own="${9:-$(_spl_review_go_slug "$1" "$2" "${7:-}" "$3" "$4" "${8:-}")}"
+  own="$(_spl_review_go_bare "$own")"
   while IFS= read -r f; do
     slug="${f##*/}" && slug="${slug%.md}" && base="$(_spl_review_go_bare "$slug")"
-    [[ "$base" == "$own" ]] || cmp -s "$f" "$2" && continue
+    [[ "$base" == "$own" ]] || { [[ -n "$2" ]] && cmp -s "$f" "$2"; } && continue
     [[ "$(_spl_review_go_row "$f" "$4" '@@no-task@@' | cut -f1)" == "$3" ]] || continue
     grep -qE "^WAIT [^ ]+ [^ ]+ [^ ]+ $3 [^ ]+ $4 (hand-[A-Za-z0-9._]+-)?${base//./\\.}\$" "$5" 2>/dev/null && continue
     if gone="$(_spl_review_go_gone "$base" "$4" "$6")"; then
@@ -1420,10 +1552,17 @@ _spl_review_go_one() {
       { _spl_review_go_hold "$@" 5 "branch '${branch:-none}' on origin is ${why:-missing}, not the reviewed ${sha:0:12}: re-review${where:+ ($where)}"; return 5; }
     do_log "INFO msg $mid: the reviewed ${sha:0:12} $where" >&2
   fi
-  why="$(_spl_review_go_siblings "$rid" "$brief" "$author" "$sha" "$log" "$holder")"
-  fails="$(_spl_review_go_pair_fail "$holder" "$rid" "$brief" "$sha")"
+  local own_slug p_brief
+  own_slug="$(_spl_review_go_slug "$rid" "$brief" "$mbox" "$author" "$sha" "$task")"
+  p_brief="$brief"
+  if [[ -z "$p_brief" && "$own_slug" != - ]]; then
+    p_brief="$(_spl_review_go_slug_brief "$own_slug")"
+    [[ -r "$p_brief" ]] || p_brief="$(_spl_review_go_slug_brief "$(_spl_review_go_bare "$own_slug")")"
+  fi
+  why="$(_spl_review_go_siblings "$rid" "$brief" "$author" "$sha" "$log" "$holder" "$mbox" "$task" "$own_slug")"
+  fails="$(_spl_review_go_pair_fail "$holder" "$rid" "$p_brief" "$sha")"
   [[ -z "$fails" ]] || why="${why:+$why; }FAIL from $fails on this sha: a FAIL from either seat of a two-seat review sends it back (SPL-8408)"
-  [[ -z "$why" ]] || { _spl_review_go_wait "$@" "$author" "$rid" "$sha" "$(_spl_review_go_slug "$rid" "$brief")" "$why"; return 10; }
+  [[ -z "$why" ]] || { _spl_review_go_wait "$@" "$author" "$rid" "$sha" "$own_slug" "$why"; return 10; }
   _spl_review_go_postland "$author" "$sha" "$log" && { _spl_review_go_postland_pass "$mid" "$task" "$author" "$rid" "$sha" "$log" "$dry"; return 0; }
   _spl_review_go_send "$holder" "$mid" "$task" "$author" "$abox" "$rid" "$sha" "$log" "$dry" "${rtask:-$task}" "$where"
 }

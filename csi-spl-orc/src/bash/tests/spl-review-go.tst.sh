@@ -360,6 +360,16 @@
 #        FAIL) -> GO; the FAIL seat's later PASS on the sha -> GO; controls:
 #        a one-seat brief (no Review-Half:) with another seat's FAIL -> GO,
 #        today's rule; a FAIL on another sha holds nothing
+#    57. cross-box reviewer's own slug (SPL-8592): a reviewer on another box
+#        (no local lifetime brief, identity or worktree) whose PASS is for a
+#        one-seat brief in dispatch/briefs/: RED CONTROL (rc 10 naming its
+#        own slug on origin/master) via asks journal, hub asks, lane map
+#        (<id>@<box> <id>-<slug>), standing table, or review-<slug> task ->
+#        GO; local identity of the same id is never read for another box;
+#        controls: a real two-seat pair (Review-Pair: / Review-Half:) still
+#        waits at rc 10 for the other seat (and catches its FAIL), and the
+#        WAIT line carries the cross-box reviewer's own slug so the second
+#        seat's PASS sends the one GO.
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -2846,6 +2856,117 @@ for c in "a one-seat brief (no Review-Half:), today's rule|reset; other 20261028
   run REVIEW_GO_MSG="$f"; rc=$?
   (( rc == 0 && $(gos) == 1 )) && pass "56. control: ${c%%|*} with another seat's FAIL -> GO" || fail "56. ${c%%|*} rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
 done
+
+# --- 57. cross-box reviewer's own slug: its own brief is never its sibling (SPL-8592) --------------------
+# a-333@boxb reviewed $SHA for c-222@boxa; boxa holds dispatch/briefs/a003-spl8475-agy-reviewer.md,
+# no $S/a-333, no local identity for boxb's a-333, no local worktree.
+cat >"$T/hub57.sh" <<'HUB57'
+#!/bin/sh
+if [ "$1" = ask ]; then cat "$ASKS_JSON"; exit 0; fi
+st=""; while [ $# -gt 0 ]; do [ "$1" = --state ] && st="$2"; shift; done
+jq -c --arg st "$st" '{lanes: [.lanes[] | select($st == "" or .state == $st)]}' "$LANES_JSON"
+HUB57
+chmod +x "$T/hub57.sh"
+M57=57000000-0000-4000-8000-000000000001
+# reset57 [extra-brief-lines] [task-id]: cross-box reviewer a-333@boxb verified via review-verified note
+reset57() {
+  reset; rm -rf "${S:?}/a-333" "$S/agents"
+  dbrief a003-spl8475-agy-reviewer "c-222@boxa (claude)" "Seat brief: R7 review of spl8475"
+  [[ -z "${1:-}" ]] || printf '%s\n' "$1" >>"$S/dispatch/briefs/a003-spl8475-agy-reviewer.md"
+  : >"$T/s/lanes.json"
+  printf '{"asks":[]}\n' >"$T/s/asks.json"
+  local t="${2:-$TASK}"
+  f=$(TASK="$t" msg 20261028T115900Z a-333@boxb "$(line a-333 agy PASS "" boxb | sed 's/^review: a-333@boxa /review: a-333@boxb /')" $M57)
+  TASK="$t" vnote 20261028T120100Z c-001@boxb $M57 ok - "author=c-222@boxa branch=review/c002-x"
+}
+ask57() {
+  mkdir -p "$S/asks"
+  jq -cn --arg id "$1" --arg r "$2" --arg p "$3" --arg u "$4" \
+    '{ask_id:$id,state:"done",reason:$r,placement:$p,updated_at:$u}' >"$S/asks/$1.json"
+}
+
+# 1. Local asks journal placement record (no hub/lane-map needed) + local id collision control
+reset57
+ask57 57000000-0000-4000-8000-0000000000a1 "placed: a-333@boxb" "agy:a003-spl8475-agy-reviewer" "2026-10-28T11:50:00Z"
+live a-333 c002-other-local
+run50 REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 && $(gos) == 1 && $(waits) == 0 )) && grep -qE "^PASS [^ ]+ $M57 $TASK c-222 a-333 $SHA$" "$LOG" &&
+  pass "57. RED CONTROL: cross-box one-seat PASS (placed via asks journal, ignoring local a-333 title) -> GO, no rc 10" ||
+  fail "57. asks journal rc=$rc gos=$(gos) waits=$(waits) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"
+
+# 2. Stale ask vs newer matching ask for reused cross-box id
+reset57
+ask57 57000000-0000-4000-8000-0000000000a0 "placed: a-333@boxb" "agy:c002-stale-other" "2026-10-28T10:00:00Z"
+ask57 57000000-0000-4000-8000-0000000000a1 "placed: a-333@boxb" "agy:a003-spl8475-agy-reviewer" "2026-10-28T11:50:00Z"
+run50 REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 && $(gos) == 1 && $(waits) == 0 )) &&
+  pass "57. newer matching ask wins over older ask for reused cross-box id -> GO" ||
+  fail "57. stale ask rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+
+# 3. Hub asks book (no local asks journal, no lane row)
+reset57
+printf '{"asks":[{"ask_id":"57000000-0000-4000-8000-0000000000a2","state":"done","reason":"placed: a-333@boxb","placement":"agy:a003-spl8475-agy-reviewer","updated_at":"2026-10-28T11:50:00Z"}]}\n' >"$T/s/asks.json"
+run50 LANE_FLEET=main LANE_BOX=boxa LANE_HUB_CMD="$T/hub57.sh" ASKS_HUB_CMD="$T/hub57.sh" \
+  LANES_JSON="$T/s/lanes.json" ASKS_JSON="$T/s/asks.json" REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 && $(gos) == 1 && $(waits) == 0 )) &&
+  pass "57. RED CONTROL: cross-box one-seat PASS (placed via hub asks book) -> GO" ||
+  fail "57. hub asks rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+
+# 4. Lane map branch <id>-hand-<box>-<slug> when brief file has bare <slug>.md (review-verified rc 3 -> brief="")
+reset57
+lanes "a-333@boxb|a-333-hand-boxb-a003-spl8475-agy-reviewer|unrelated scope"
+run50 LANE_FLEET=main LANE_BOX=boxa LANE_HUB_CMD="$T/hub57.sh" ASKS_HUB_CMD="$T/hub57.sh" \
+  LANES_JSON="$T/s/lanes.json" ASKS_JSON="$T/s/asks.json" REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 && $(gos) == 1 && $(waits) == 0 )) &&
+  pass "57. RED CONTROL: cross-box lane map branch a-333-hand-boxb-<slug> with bare <slug>.md brief -> GO" ||
+  fail "57. lane hand branch rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+
+# 5. Standing seat table (review-standing.tsv) when brief was resolved via review-verified (brief="")
+reset57
+printf '1730116000\ta-333@boxb\tc-222\t%s\ta003-spl8475-agy-reviewer\t%s/none.md\tbusy\tc-002@boxa\n' "${SHA:0:12}" "$T/s" >"$S/dispatch/review-standing.tsv"
+run50 REVIEW_STANDING_TSV="$S/dispatch/review-standing.tsv" REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 && $(gos) == 1 && $(waits) == 0 )) &&
+  pass "57. RED CONTROL: cross-box standing seat in review-standing.tsv -> GO" ||
+  fail "57. standing tsv rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+
+# 6. Review message task_id review-<slug> (no asks, no lane map, no standing tsv)
+reset57 "" "review-a003-spl8475-agy-reviewer"
+run50 REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 && $(gos) == 1 && $(waits) == 0 )) &&
+  pass "57. RED CONTROL: cross-box message on task review-<slug> -> GO" ||
+  fail "57. task review-slug rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+
+# 7. Real two-seat pair (Review-Pair: / Review-Half:) still waits at rc 10 for the other seat, and logs its own slug on WAIT
+reset57 $'Review-Half: CODE\nReview-Pair: a003-spl8475-grok-r7'
+dbrief a003-spl8475-grok-r7 "c-222@boxa (claude)" "Seat brief: R7 tests of spl8475"
+printf 'Review-Half: TESTS\nReview-Pair: a003-spl8475-agy-reviewer\n' >>"$S/dispatch/briefs/a003-spl8475-grok-r7.md"
+ask57 57000000-0000-4000-8000-0000000000a1 "placed: a-333@boxb" "agy:a003-spl8475-agy-reviewer" "2026-10-28T11:50:00Z"
+live g-111 a003-spl8475-grok-r7
+run50 REVIEW_GO_MSG="$f"; rc=$?
+if (( rc == 10 && $(gos) == 0 && $(waits) == 1 )) &&
+  grep -qE "^WAIT [^ ]+ $M57 $TASK c-222 a-333 $SHA a003-spl8475-agy-reviewer$" "$LOG" &&
+  grep -q 'other review seat(s): a003-spl8475-grok-r7\.' "$T/s/sent.log" &&
+  ! grep -q 'seat(s):.*a003-spl8475-agy-reviewer' "$T/s/sent.log"; then
+  pass "57. two-seat pair: cross-box seat waits rc 10 for the other seat only, WAIT records its own slug"
+else fail "57. pair wait rc=$rc gos=$(gos) waits=$(waits) log=$(cat "$LOG" 2>/dev/null) sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"; fi
+# Second seat's PASS sees the WAIT line and sends the one GO
+rbrief g-111 "c-222@boxa (claude)" "${SHA:0:12}"
+rlog g-111 "bash csi-spl-orc/src/bash/tests/foo.tst.sh"
+M57_2=57000000-0000-4000-8000-000000000002
+f2=$(msg 20261028T115930Z g-111@boxa "$(line g-111 grok PASS)" $M57_2)
+run50 REVIEW_GO_MSG="$f2"; rc=$?
+(( rc == 0 && $(gos) == 1 )) && grep -qE "^PASS [^ ]+ $M57_2 $TASK c-222 g-111 $SHA$" "$LOG" &&
+  pass "57. two-seat pair: second seat's PASS matches cross-box WAIT -> GO" ||
+  fail "57. pair second rc=$rc gos=$(gos) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"
+
+# 8. Two-seat cross-box PASS resolved via review-verified (brief="") still catches other seat's FAIL
+reset57 $'Review-Half: CODE\nReview-Pair: a003-spl8475-grok-r7'
+ask57 57000000-0000-4000-8000-0000000000a1 "placed: a-333@boxb" "agy:a003-spl8475-agy-reviewer" "2026-10-28T11:50:00Z"
+msg 20261028T115000Z g-111@boxb "$(line g-111 grok FAIL | sed 's/^review: g-111@boxa/review: g-111@boxb/')" 57000000-0000-4000-8000-0000000000f1 result archive >/dev/null
+run50 REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 10 && $(gos) == 0 && $(waits) == 1 )) && grep -q 'FAIL from g-111@boxb on this sha' "$T/s/sent.log" &&
+  pass "57. two-seat pair: cross-box seat resolved via review-verified still holds on other seat's FAIL" ||
+  fail "57. pair fail rc=$rc gos=$(gos) sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

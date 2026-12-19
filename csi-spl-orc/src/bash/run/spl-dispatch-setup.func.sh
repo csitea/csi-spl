@@ -530,8 +530,9 @@ spl_dispatch_desks() {
       d="$(spl_dispatch_desk "$t")" || return 1
       [[ ! -e "$d/pinned" && -n "${DISPATCH_ROOT_KEY_DIR:-}" ]] && key="$DISPATCH_ROOT_KEY_DIR/$t.json"
     fi
-    spl_dispatch_do desk "${hop[*]:+${hop[*]} }do_spl_desk_up ENV=$ENV TENANT_ID=$t DESK_AGENT=$id${key:+ ROOT_KEY_JSON=$key}" \
-      "${hop[@]}" env TENANT_ID="$t" DESK_AGENT="$id" DESK_BOX="$DISPATCH_DESK_BOX" ${key:+ROOT_KEY_JSON="$key"} DRY_RUN=0 \
+    # ENV rides in the argv: a sudo hop drops the caller's environment (SPL-8485)
+    spl_dispatch_do desk "${hop[*]:+${hop[*]} }do_spl_desk_up ENV=$ENV TENANT_ID=$t DESK_AGENT=$id DESK_BOX=$DISPATCH_DESK_BOX${key:+ ROOT_KEY_JSON=$key}" \
+      "${hop[@]}" env ENV="$ENV" TENANT_ID="$t" DESK_AGENT="$id" DESK_BOX="$DISPATCH_DESK_BOX" ${key:+ROOT_KEY_JSON="$key"} DRY_RUN=0 \
       "$PROJ_PATH/run" -a do_spl_desk_up || return 1
   done
 }

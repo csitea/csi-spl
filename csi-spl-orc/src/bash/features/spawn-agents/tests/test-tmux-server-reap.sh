@@ -27,6 +27,8 @@ w_cleanup() {
   local p v
   for p in $(pids_of); do kill -9 "$p" 2>/dev/null; done
   tmux -S "$W/s2/tmux.sock" kill-server 2>/dev/null
+  tmux -S "$W/s5/tmux.sock" kill-server 2>/dev/null
+  tmux -S "$W/s5q/tmux.sock" kill-server 2>/dev/null
   v="$(cat "$W/v.tmp" 2>/dev/null)"
   if [ -n "$v" ] && [ -d "$v" ]; then
     tmux_server_reap "$v/tmux.sock" >/dev/null
@@ -105,5 +107,57 @@ check "4. the home pane finished its reap and exited" wait_event 120 home_gone
 check "4. the home pane reaped the server and every pane with its children (stubborn one too)" wait_event 2 all_gone
 check "4. no process of that sandbox is left (SPOOL_ROOT=$(cat "$W/v.root"))" wait_event 5 env_idle "SPOOL_ROOT=$(cat "$W/v.root")"
 check "4. the lock is free" flock -n "$W/lock" true
+
+# 5. SPL-8607: deduplicated pids (each signalled at most once) and wall-clock
+#    TERM grace (a slow ps / _tsr_alive no longer stretches a 1 s grace into
+#    10+ s), while a TERM-ignoring pane is still KILLed; plus quick exit ends
+#    a long grace early.
+mkdir -p "$W/s5" "$W/bin"; S5="$W/s5/tmux.sock"
+tmux -S "$S5" -f /dev/null new-session -d -s t -n home 'sleep 600'
+tmux -S "$S5" new-window -d -t t: -n strip "sleep 600 | while read -r _; do :; done" >/dev/null
+stub5_pane="$(tmux -S "$S5" new-window -d -t t: -n stubborn -P -F '#{pane_id}' "trap '' TERM HUP; sleep 600; :")"
+STUB5="$(tmux -S "$S5" display-message -p -t "$stub5_pane" '#{pane_pid}')"
+{ tmux -S "$S5" display-message -p '#{pid}'
+  for x in $(tmux -S "$S5" list-panes -a -F '#{pane_pid}'); do echo "$x"; ps -o pid= --ppid "$x"; done
+} | tr -d ' ' | sort -u >"$W/c5.pid"
+cat >"$W/bin/ps" <<'EOS'
+#!/usr/bin/env bash
+case " $* " in *" -o stat="*) sleep 0.05 ;; esac
+exec /usr/bin/ps "$@"
+EOS
+chmod +x "$W/bin/ps"
+(
+  PATH="$W/bin:$PATH"
+  # shellcheck disable=SC2317 # overrides builtin kill inside this subshell
+  kill() {
+    printf '%s %s %s\n' "${EPOCHREALTIME//[!0-9]/}" "$1" "$2" >>"$W/c5.kills"
+    builtin kill "$@"
+  }
+  out="$(TMUX_REAP_GRACE_S=1 tmux_server_reap "$S5")"
+  printf '%s\n' "$out" >"$W/c5.out"
+)
+c5_out="$(cat "$W/c5.out")"
+c5_t_term="$(awk '$2 == "-TERM" { print $1; exit }' "$W/c5.kills")"
+c5_t_kill="$(awk '$2 == "-KILL" { print $1; exit }' "$W/c5.kills")"
+c5_grace_ms=$(( (c5_t_kill - c5_t_term) / 1000 ))
+has "5. the reap names the socket" "tmux-reap: $S5" "$c5_out"
+check "5. the stubborn pane pid was read" grep -qxE '[0-9]+' <<<"$STUB5"
+check "5. slow ps: 1 s grace ran at least ~1 s and stayed within grace + 1 s (${c5_grace_ms} ms in 900..2000 ms)" test "$c5_grace_ms" -ge 900 -a "$c5_grace_ms" -le 2000
+check "5. the stubborn pane that ignores TERM was KILLed" gone "$STUB5"
+check "5. stub recorded kill signals" test -s "$W/c5.kills"
+check "5. stubborn pane received -KILL" grep -qE "^[0-9]+ -KILL ${STUB5}$" "$W/c5.kills"
+dup_term="$(awk '$2 == "-TERM" { c[$3]++ } END { for (p in c) if (c[p] > 1) printf "%s:%d ", p, c[p] }' "$W/c5.kills")"
+dup_kill="$(awk '$2 == "-KILL" { c[$3]++ } END { for (p in c) if (c[p] > 1) printf "%s:%d ", p, c[p] }' "$W/c5.kills")"
+eq "5. no pid was sent -TERM twice" "" "$dup_term"
+eq "5. no pid was sent -KILL twice" "" "$dup_kill"
+while IFS= read -r x; do check "5. pid $x ended" gone "$x"; done <"$W/c5.pid"
+# Quick exit: a 5 s grace ends early when panes exit on TERM
+mkdir -p "$W/s5q"; S5Q="$W/s5q/tmux.sock"
+tmux -S "$S5Q" -f /dev/null new-session -d -s t -n home 'sleep 600'
+t0="${EPOCHREALTIME//[!0-9]/}"
+TMUX_REAP_GRACE_S=5 tmux_server_reap "$S5Q" >/dev/null
+t1="${EPOCHREALTIME//[!0-9]/}"
+c5q_ms=$(( (t1 - t0) / 1000 ))
+check "5. quick exit: 5 s grace ended early (${c5q_ms} ms < 2000 ms)" test "$c5q_ms" -lt 2000
 
 t_done

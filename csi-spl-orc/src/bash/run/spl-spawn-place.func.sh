@@ -56,7 +56,8 @@
 # @description      when the placer can launch it; then a flagged head (urgent
 # @description      bug, owner bypass feature) is taken as it is;
 # @description      then a review seat queued on the owner's review-seat GO
-# @description      (SPL-3349: in the local bypass log, any class);
+# @description      (SPL-3349, any class: its hub row flagged bypass on the GO, read
+# @description      on every placer box since SPL-8596, or in the local bypass log);
 # @description      otherwise the queued row of the class furthest under its band
 # @description      of the live lanes (do_spl_spawn_share) is taken, a class over
 # @description      its band only when no other class waits; ties refactor > bug
@@ -996,20 +997,26 @@ spl_spawn_place_seat() {  # ROWS
 
 # The logged review seats of ROWS by position, a JSON array: queued, a seat
 # placement (spl_spawn_place_seat_slug: -reviewer, a standing seat since
-# SPL-8367, or a panel seat since SPL-6834), ask in the local bypass log on
-# the review-seat GO.
-# The hub keeps such a row unflagged (a bypass is a feature flag there, rdb
-# 0195), so the log is its record (spl_spawn_q_enqueue). The ids go to jq as a
-# file: the log only grows (SPL-4156). jq keeps the -reviewer and -panel-seat
-# candidates; only a -panel-seat one is then read by spl_spawn_place_seat_slug.
+# SPL-8367, or a panel seat since SPL-6834), on the review-seat GO: either its
+# hub row is flagged bypass with flag_msg = the GO, or its ask is in the local
+# bypass log on the GO.
+# The hub row is the fleet's record (SPL-8596): the enqueue queues such a seat
+# as feature + bypass with the GO as flag_msg (SPL-5638) and logs it only in
+# the QUEUING box's bypass.tsv, so a placer on another box read none of it and
+# left the seat in plain FIFO behind newer lanes (sat's f31c50fe, 2 h+ on
+# 2026-12-18). The local log still counts for an older row the hub keeps
+# unflagged. A non-review row flagged bypass never matches: the slug filter
+# holds it out. The log ids go to jq as a file: the log only grows
+# (SPL-4156). jq keeps the -reviewer and -panel-seat candidates; only a
+# -panel-seat one is then read by spl_spawn_place_seat_slug.
 spl_spawn_place_seats() {  # ROWS
   local f rows r
   f="$(spool_asks_dir)/bypass.tsv"
-  [[ -s "$f" ]] || { echo '[]'; return 0; }
+  [[ -s "$f" ]] || f=/dev/null
   declare -F spl_spawn_q_review_seat_go >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-enqueue.func.sh"
-  rows="$(jq -c --slurpfile ids <(awk -F'\t' -v m="$SPL_SPAWN_REVIEW_SEAT_GO" '$3 == m { print $2 }' "$f" | jq -R -s -c 'split("\n") | map(select(length > 0))') \
+  rows="$(jq -c --arg go "$SPL_SPAWN_REVIEW_SEAT_GO" --slurpfile ids <(awk -F'\t' -v m="$SPL_SPAWN_REVIEW_SEAT_GO" '$3 == m { print $2 }' "$f" | jq -R -s -c 'split("\n") | map(select(length > 0))') \
     '$ids[0] as $ids | [.[] | select(.state == "queued" and ((.placement // "") | sub("^[^:]*:"; "") | test("-reviewer$|^hand-[A-Za-z0-9._-]+-review-standing$|-panel-seat"))
-    and (.ask_id as $a | $ids | index($a)))] | sort_by(.position)' <<<"$1")" || return 1
+    and (((.flag // "") == "bypass" and (.flag_msg // "") == $go) or (.ask_id as $a | $ids | index($a))))] | sort_by(.position)' <<<"$1")" || return 1
   [[ "$rows" == *-panel-seat* ]] || { printf '%s\n' "$rows"; return 0; }
   while IFS= read -r r; do
     if spl_spawn_place_seat_slug "$(jq -r '.placement // ""' <<<"$r")"; then printf '%s\n' "$r"; fi

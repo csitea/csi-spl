@@ -207,6 +207,9 @@
 #      is refused at the enqueue, one FATAL line, nothing queued; CONTROLS: a
 #      seat brief with the line and a lander brief without it queue;
 #      SPAWN_HEADER_CHECK=off skips the read
+#  49. SPL-8525: DRY_RUN=1 of the enqueue lists the hub and writes nothing
+#      (no queue op, no discussion, no After:/Issue-Role: line, no note),
+#      one DRY_RUN line; DRY_RUN=yes is refused; CONTROL: unset queues
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -3891,6 +3894,45 @@ out="$(on pc do_spl_spawn_enqueue ASK_ID="$RL1" SPAWN_CLASS=bug SPAWN_PLACE=clau
 (( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$RL1")")" == queued ]] &&
   pass "48e. SPAWN_HEADER_CHECK=off (a parked row's restore) skips the read" || fail "48e. rc=$rc $out"
 rm -f "$T/briefs/rl-no-reviewer.md" "$T/briefs/rl-yes-reviewer.md" "$T/briefs/rl-lander.md"
+jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+
+# 49. SPL-8525: DRY_RUN=1 writes nothing (the orchestrator ran it on 10 rows on
+# 2026-12-19 and the hub took every write). The hub stub behind a logger: a
+# dry run asks it only for the list, its row stays open with no discussion,
+# the brief keeps its bytes (no After:, no Issue-Role: line), the sender is
+# not told, and one DRY_RUN line names ask, class, placement, priority and
+# discussion. CONTROL: the same call without DRY_RUN queues and writes them.
+# shellcheck disable=SC2016 # expanded by the stubs, not here
+printf '#!/usr/bin/env bash\necho "$2" >>"$HUB_OPS_LOG"\nexec "%s" "$@"\n' "$T/bin/hub" >"$T/bin/hub-ops"; chmod +x "$T/bin/hub-ops"
+# shellcheck disable=SC2016 # expanded by the stub, not here
+printf '#!/usr/bin/env bash\necho "card of $1"\n' >"$T/bin/card"; chmod +x "$T/bin/card"
+printf '# Lane brief\nKind: specs_and_docs\nIssue: SPL-9\n%s\n' "$ES" >"$T/briefs/q49-dry.md"
+printf '# Lane brief\n%s\n' "$ES" >"$T/briefs/q49-pre.md"
+D1=49494949-0000-4000-8000-000000008525; DD=49d15c00-0000-4000-8000-000000008525
+put "$D1" c-002@box-desk dispatch-7c0de153 "SPAWN REQUEST q49-dry"
+sum0="$(md5sum <"$T/briefs/q49-dry.md")"; : >"$T/send.log"; : >"$T/hub-ops.log"
+q49() { on pc do_spl_spawn_enqueue ASK_ID="$D1" SPAWN_CLASS=bug SPAWN_PLACE=claude:q49-dry SPAWN_AFTER=q49-pre ASK_DISCUSSION="$DD" \
+  ASKS_HUB_CMD="$T/bin/hub-ops" HUB_OPS_LOG="$T/hub-ops.log" LI_HUB_CARD_CMD="$T/bin/card" "$@" 2>&1; }
+out="$(q49 DRY_RUN=1)"; rc=$?
+(( rc == 0 )) && [[ "$(sort -u "$T/hub-ops.log")" == list ]] && [[ "$(jq -r '"\(.state)/\(.discussion)"' <<<"$(hubrow "$D1")")" == open/ ]] &&
+  grep -q "DRY_RUN ask ${D1:0:8} would be queued by c-001@box-desk: class bug, placement claude:q49-dry, priority 3 (default), discussion $DD (would be set); nothing written" <<<"$out" &&
+  pass "49a. DRY_RUN=1: the hub is only listed, the row stays open with no discussion, one line names class, placement, priority and discussion" ||
+  fail "49a. rc=$rc ops=[$(sort -u "$T/hub-ops.log" | paste -sd,)] $(hubrow "$D1") | $out"
+[[ "$(md5sum <"$T/briefs/q49-dry.md")" == "$sum0" && ! -s "$T/send.log" ]] && grep -q 'DRY_RUN would write After: q49-pre' <<<"$out" &&
+  grep -q 'DRY_RUN ask 49494949: would read the card of SPL-9 and write Issue-Role: shared' <<<"$out" &&
+  pass "49b. DRY_RUN=1: the brief keeps its bytes (After: and Issue-Role: only printed), the sender is not told" ||
+  fail "49b. brief: $(cat "$T/briefs/q49-dry.md") | sends: $(sends) | $out"
+: >"$T/hub-ops.log"; out="$(q49 DRY_RUN=yes)"; rc=$?
+(( rc != 0 )) && [[ ! -s "$T/hub-ops.log" ]] && grep -q "FATAL DRY_RUN must be 1 (print only) or 0 (unset = 0), got 'yes'" <<<"$out" &&
+  pass "49c. DRY_RUN=yes is refused before any hub call" || fail "49c. rc=$rc ops=$(paste -sd, "$T/hub-ops.log") | $out"
+: >"$T/hub-ops.log"; out="$(q49)"; rc=$?
+(( rc == 0 )) && grep -qx queue "$T/hub-ops.log" && grep -qx put "$T/hub-ops.log" &&
+  [[ "$(jq -r '"\(.state)/\(.discussion)"' <<<"$(hubrow "$D1")")" == "queued/$DD" ]] &&
+  grep -qx 'After: q49-pre' "$T/briefs/q49-dry.md" && grep -qx 'Issue-Role: shared' "$T/briefs/q49-dry.md" &&
+  grep -q "^c-001 c-002 note dispatch-7c0de153 queued, position" "$T/send.log" &&
+  pass "49d. control: unset DRY_RUN queues, puts the discussion, writes After: and Issue-Role: and tells the sender" ||
+  fail "49d. rc=$rc ops=$(paste -sd, "$T/hub-ops.log") $(hubrow "$D1") | $(cat "$T/briefs/q49-dry.md") | $(sends) | $out"
+rm -f "$T/briefs/q49-dry.md" "$T/briefs/q49-pre.md"
 jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 
 echo

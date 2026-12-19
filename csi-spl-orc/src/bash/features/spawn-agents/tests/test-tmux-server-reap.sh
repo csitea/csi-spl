@@ -80,6 +80,7 @@ t_window strip "sleep 600 | while read -r _; do :; done" >/dev/null
 # its own caller (the home pane) dies first and leaves this one behind
 t_window stubborn "trap '' TERM HUP; sleep 600; :" >/dev/null
 echo "\$SPOOL_ROOT" >"$W/v.root"
+tmux -S "\$SPOOL_TMUX_SOCKET" display-message -p -t t:home '#{pane_pid}' >"$W/v.home"
 { tmux -S "\$SPOOL_TMUX_SOCKET" display-message -p '#{pid}'
   for p in \$(tmux -S "\$SPOOL_TMUX_SOCKET" list-panes -a -F '#{pane_pid}'); do echo "\$p"; ps -o pid= --ppid "\$p"; done
 } | tr -d ' ' >"$W/v.left"
@@ -91,7 +92,17 @@ eq "4. the sandbox died by SIGKILL, before its trap" 137 "$rc"
 check "4. ...its server and panes were running: server, home, strip, stubborn and their children" test "$(grep -c . "$W/v.left")" -ge 6
 eq "4. the server and its panes hold no fd of the test (its lock)" 0 "$(cat "$W/v.lockfds")"
 all_gone() { local p; for p in $(cat "$W/v.left"); do _tsr_alive "$p" && return 1; done; return 0; }
-check "4. the home pane reaped the server and every pane with its children (stubborn one too)" wait_event 15 all_gone
+# Wait on the reap's own end, the home pane's exit, not on a wall time
+# (SPL-8499): the reaper's TERM grace counts polls that each run ps once per
+# pid (the server's tree lists every pane a second time), and the stubborn
+# pane always uses the whole grace. Its "2 s" took 11 s for 13 pids at load
+# 12 and the whole reap 16-17 s here; a 15 s wait failed at load 38. 120 s
+# is only a cap. Once the home pane is gone every KILL was sent: all_gone
+# then gets 2 s for the kernel, so a process the reap left still fails it.
+home_gone() { ! _tsr_alive "$(cat "$W/v.home")"; }
+check "4. the home pane had a pid" grep -qxE '[0-9]+' "$W/v.home"
+check "4. the home pane finished its reap and exited" wait_event 120 home_gone
+check "4. the home pane reaped the server and every pane with its children (stubborn one too)" wait_event 2 all_gone
 check "4. no process of that sandbox is left (SPOOL_ROOT=$(cat "$W/v.root"))" wait_event 5 env_idle "SPOOL_ROOT=$(cat "$W/v.root")"
 check "4. the lock is free" flock -n "$W/lock" true
 

@@ -55,6 +55,16 @@ run_capped
   && pass "an out-of-memory shellcheck fails and names only hang.func.sh" \
   || { fail "out-of-memory shellcheck not named (rc=$rc)"; sed 's/^/    | /' <<<"$out"; }
 
+# --- a runtime that refuses to start under the cap (exit 1 + "too low", as the
+# CI runner's shellcheck under a 128 MB cap) is the memory cap, never findings
+stub shellcheck "$CTL"'
+for f in "$@"; do [[ "$f" == */hang.func.sh ]] && { echo "shellcheck: the current resource limit for virtual memory (ulimit -v or RLIMIT_AS) is too low." >&2; exit 1; }; done; exit 0'
+run_capped
+[[ "$rc" -ne 0 ]] && grep -q 'cap: .*/hang.func.sh: .*memory' <<<"$out" \
+  && ! grep -q 'cap: .*/a.func.sh' <<<"$out" \
+  && pass "a runtime too big for the cap (exit 1, too low) fails and names only hang.func.sh" \
+  || { fail "runtime refusing the cap passed as findings (rc=$rc)"; sed 's/^/    | /' <<<"$out"; }
+
 # --- CONTROL: a batch slow only as a whole re-runs per file and passes ---------
 # Each file takes 1 s; the batch of 3 is over a 2 s cap, each file alone is not.
 stub shellcheck "$CTL"'
@@ -83,8 +93,12 @@ if [[ -n "$REAL_SC" ]]; then
   set +e
   SEC_SHELLCHECK_MEM_KB=131072 _sec_shellcheck_par "$REAL_SC" warning warn "$T/r.log" "$P/tiny.sh" "$P/big.sh"; prc=$?
   set -e
-  [[ "$prc" -eq 2 ]] && grep -q "cap: $P/big.sh: .*memory" "$T/r.log" && ! grep -q "cap: $P/tiny.sh" "$T/r.log" \
-    && pass "real shellcheck: big.sh over a 128 MB cap is named, tiny.sh passes" \
+  # tiny.sh passes, unless this binary's runtime cannot start under 128 MB at
+  # all (the CI runner's asks 144 MiB): then it is named for the memory cap too.
+  tiny_ok=1
+  grep -q "cap: $P/tiny.sh" "$T/r.log" && ! grep -q "cap: $P/tiny.sh: .*memory" "$T/r.log" && tiny_ok=0
+  [[ "$prc" -eq 2 && "$tiny_ok" -eq 1 ]] && grep -q "cap: $P/big.sh: .*memory" "$T/r.log" \
+    && pass "real shellcheck: big.sh over a 128 MB cap is named, tiny.sh passes or is named for the same cap" \
     || { fail "real shellcheck cap (rc=$prc)"; sed 's/^/    | /' "$T/r.log"; }
 else
   pass "(no shellcheck on this host; real-tool cap leg not applicable)"

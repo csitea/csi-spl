@@ -187,19 +187,27 @@ _sec_shellcheck_par() {
 # One xargs batch: d bin sev to mem file... Exit 124/137 is timeout's (time
 # cap), 251 is the GHC runtime's "out of memory" under ulimit -v (memory cap,
 # measured with shellcheck 0.10.0); any other exit over 1 is a tool error.
+# A runtime that refuses to start under the cap ("resource limit for virtual
+# memory ... is too low", exit 1, seen on the CI runner's shellcheck) is the
+# memory cap too, never exit 1's "findings" (SPL-8519: it passed silently).
 # shellcheck disable=SC2016 # the batch's own bash -c expands it
 _SEC_SHELLCHECK_BATCH='
   d="$1" bin="$2" sev="$3" to="$4" mem="$5"; shift 5
-  sc() { ( ulimit -v "$mem" 2>/dev/null; exec timeout -k 10 "$to" "$bin" -S "$sev" -f gcc "$@" ); }
+  sc() {
+    local o="$1" r=0; shift
+    ( ulimit -v "$mem" 2>/dev/null; exec timeout -k 10 "$to" "$bin" -S "$sev" -f gcc "$@" ) >"$o" 2>&1 || r=$?
+    [[ "$r" -eq 1 ]] && grep -q "resource limit for virtual memory" "$o" && r=251
+    return "$r"
+  }
   over() { case "$1" in 124) echo "over the ${to} s time cap" ;; 137) echo "killed (the ${to} s time cap, or SIGKILL)" ;; 251) echo "over the ${mem} kB memory cap" ;; *) return 1 ;; esac; }
   out=$(mktemp "$d/b.XXXXXX") || exit 255
-  rc=0; sc "$@" >"$out" 2>&1 || rc=$?
+  rc=0; sc "$out" "$@" || rc=$?
   if why=$(over "$rc") && [[ "$#" -eq 1 ]]; then
     echo "shellcheck cap: $1: $why (exit $rc)" >"$out.cap"; : >"$out"; rc=0
   elif over "$rc" >/dev/null; then
     : >"$out"; rc=0
     for f in "$@"; do
-      r=0; sc "$f" >"$out.one" 2>&1 || r=$?
+      r=0; sc "$out.one" "$f" || r=$?
       if why=$(over "$r"); then echo "shellcheck cap: $f: $why (exit $r)" >>"$out.cap"
       else cat "$out.one" >>"$out"; [[ "$r" -le 1 ]] || rc=$r; fi
     done

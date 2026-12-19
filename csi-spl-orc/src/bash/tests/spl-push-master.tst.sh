@@ -127,6 +127,15 @@
 #      AGENT_ID never write landed; a stub that fails leaves PUSHED as it is.
 #      The lock is free while a slow landed writer still runs (R7 N2; the
 #      red: the worker held it to its exit, a next push got rc 3).
+#  23. a review/ ref is never rebased onto (SPL-8526, c-452 / c-462 / c-486):
+#      a lane pushes review/<x> = R (one commit on master M1), master moves
+#      to M3, the lane rebases locally onto M3 (head H) and pushes the same
+#      PUSH_BRANCH again -> REFUSED: origin/review/<x> is not an ancestor of
+#      H, a force-with-lease push of that ref is needed and the dispatch
+#      holder decides; the ref stays R, the local branch stays H. The red
+#      before the fix: PUSHED, the ref = R + M2..M3 re-picked, the local
+#      branch reset to it. A new name -> PUSHED H itself; a next commit to
+#      that ref (an ancestor) -> PUSHED, one commit on H, master unchanged.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -657,6 +666,38 @@ flock -n "$S/lock" true; lrc=$?; idle22 'phase: c-999 -> landed'; for _ in $(seq
   && pass "22. the lock is free while a slow landed writer runs: the lane's next push is not refused" \
   || fail "22. lock held by the landed writer (vrc $vrc, flock -n rc $lrc, calls: $(cat "$T/phase22.calls"))"
 rm -f "$T/phase22.slow" "$S/phase-landed"
+
+# 23 a review/ ref the local head left (rebased onto a moved master) is never rebased onto
+L23="$T/lane23" R23=review/c-999-s23 S23="$T/state23"
+git "${G[@]}" clone -q "$B" "$L23" 2>/dev/null
+git -C "$L23" config user.name lane; git -C "$L23" config user.email "$EM"; git -C "$L23" config core.hooksPath "$T/hooks"
+echo ok >"$T/hook.mode"; git -C "$L23" switch -q -c lane23
+run23() { run PUSH_WORKTREE="$L23" PUSH_STATE_DIR="$S23" "$@" >/dev/null; v="$(verdict23)"; vrc=$?; }
+verdict23() { local out rc; for _ in $(seq 1 60); do out="$(run PUSH_STATE_DIR="$S23" PUSH_CMD=status)"; rc=$?; [ "$rc" -ne 3 ] && { printf '%s\n' "$out"; return "$rc"; }; sleep 0.5; done; printf 'TIMEOUT\n%s\n' "$out"; return 9; }
+printf 'r23\n' >"$L23/r23.txt"; git -C "$L23" add r23.txt && git -C "$L23" "${G[@]}" commit -qm 'r23'
+run23 PUSH_BRANCH="$R23"; r23="$(git -C "$L23" rev-parse HEAD)"
+[ "$vrc" -eq 0 ] && [ "$(git --git-dir="$B" rev-parse "refs/heads/$R23" 2>/dev/null)" = "$r23" ] \
+  && pass "23. the first push of $R23 -> PUSHED R" || fail "23. first push (rc $vrc: $v)"
+git -C "$O" switch -q master && git -C "$O" pull -q --rebase origin master 2>/dev/null
+for n in 2 3; do printf '%s\n' "$n" >"$O/m23-$n.txt"; git -C "$O" add "m23-$n.txt" && git -C "$O" "${G[@]}" commit -qm "m23-$n"; done
+git -C "$O" push -q origin HEAD:master; m23="$(git --git-dir="$B" rev-parse master)"
+git -C "$L23" fetch -q origin && git -C "$L23" "${G[@]}" rebase -q origin/master; h23="$(git -C "$L23" rev-parse HEAD)"
+run23 PUSH_BRANCH="$R23"
+[ "$vrc" -eq 1 ] && grep -q "^REFUSED origin/$R23 .* is not an ancestor of HEAD" <<<"$v" && grep -q 'force-with-lease' <<<"$v" \
+  && grep -q 'dispatch holder decides' <<<"$v" \
+  && [ "$(git --git-dir="$B" rev-parse "refs/heads/$R23")" = "$r23" ] && [ "$(git -C "$L23" rev-parse HEAD)" = "$h23" ] \
+  && [ "$(git --git-dir="$B" rev-parse master)" = "$m23" ] \
+  && pass "23. the same review/ ref again after a local rebase onto a moved master -> REFUSED, ref and local branch unchanged, nothing re-picked" \
+  || fail "23. review ref re-picked (rc $vrc: $(head -n 2 <<<"$v" | tr '\n' ' ') | ref $(git --git-dir="$B" rev-list --count "$r23..refs/heads/$R23") commits past R | local $(git -C "$L23" rev-parse --short HEAD) want $(git -C "$L23" rev-parse --short "$h23"))"
+run23 PUSH_BRANCH="$R23-r2"
+[ "$vrc" -eq 0 ] && grep -qx "PUSHED $h23" <<<"$v" && [ "$(git --git-dir="$B" rev-parse "refs/heads/$R23-r2")" = "$h23" ] \
+  && pass "23. a new review/ name -> PUSHED the rebased head itself" || fail "23. new name (rc $vrc: $v)"
+printf 'r23b\n' >"$L23/r23b.txt"; git -C "$L23" add r23b.txt && git -C "$L23" "${G[@]}" commit -qm 'r23b'
+run23 PUSH_BRANCH="$R23-r2"; s23="$(git -C "$L23" rev-parse HEAD)"
+[ "$vrc" -eq 0 ] && grep -qx "PUSHED $s23" <<<"$v" && [ "$(git --git-dir="$B" rev-parse "$s23^")" = "$h23" ] \
+  && [ "$(git --git-dir="$B" rev-parse master)" = "$m23" ] \
+  && pass "23. a next commit on a review/ ref it builds on -> PUSHED, one commit on it, master unchanged" \
+  || fail "23. ancestor push (rc $vrc: $v)"
 
 echo "spl-push-master: $fails failure(s)"
 [ "$fails" -eq 0 ]

@@ -876,6 +876,21 @@ worker push logs `lane=-` unless `SPOOL_AGENT_ID` is set. Tests:
 `csi-spl-orc/src/bash/tests/spl-push-master-review-ref.tst.sh`,
 `csi-spl-orc/src/bash/features/spawn-agents/tests/test-pre-push-review-ref.sh`.
 
+A `review/<x>` ref that is already on origin is never rebased onto
+(SPL-8526). The worker pushes the lane's own head on top of it when the ref
+is an ancestor of `HEAD` (a next commit on the same review branch). When it
+is not (the lane rebased onto a moved master after its last review push),
+the worker ends `REFUSED origin/review/<x> (<sha>) is not an ancestor of
+HEAD`: nothing is rebased, pushed or reset. Before, the rebase onto the old
+review ref re-picked every new master commit onto it and reset the lane's
+branch to that (c-452, c-462, c-473, c-486 on 2026-12-19: about 20 foreign
+commits in each R7 range). Moving that ref back needs a force-with-lease
+push, which no agent makes on its own: the dispatch holder decides. Or push
+the head to a new name (`PUSH_BRANCH=review/<x>-r2`). A review ref that is
+not on origin yet is rebased onto `origin/master` and created, as before;
+master pushes are unchanged. Test: case 23 of
+`csi-spl-orc/src/bash/tests/spl-push-master.tst.sh`.
+
 ## 2. Lint parts
 
 **Lint parts** (CLE-77829, owner 2026-10-01: "why cannot they be ran via

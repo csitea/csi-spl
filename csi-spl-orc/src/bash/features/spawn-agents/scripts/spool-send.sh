@@ -85,7 +85,9 @@
 #   2   usage error (nothing sent), also an empty or whitespace-only body
 #       (--body "" or an empty --body-file; a missing --body-file is an error)
 #   3   refused (nothing sent): --kind task to a lane of this machine that
-#       already owns another topic (its first task's task_id since spawn);
+#       already owns another topic (its brief's Task: / Topic: /
+#       Discussion:, else its first non-role task's task_id since spawn;
+#       a role task such as dispatch-lease is never a topic, SPL-8605);
 #       spawn a new lane. SPOOL_SECOND_TOPIC_OK=1 overrides, logged to
 #       $SPOOL_ROOT/second-topic.log. Role seats (001-003, lease.conf) take
 #       any topic. A body over 1200 chars only WARNs on stderr: send a path.
@@ -274,21 +276,61 @@ send_desk_root_guard() {  # FROM TO
   return 1
 }
 
-# The topic a live lane of this machine owns: the task_id of the first task it
-# received since its registry row was written (a reused id starts clean).
-# Read from the lane's own inbox + archive, not from the hub lane map: that is
-# a ~15 s signed hub call per send, and its topic column was empty in 186 of
-# 186 live rows on 2026-10-03. Prints nothing for a role seat, an id with no
-# registry row, or a lane that has no task yet.
+# The topics a live lane of this machine owns, one per line (SPL-8605). First
+# its spawn record, $SPOOL_ROOT/<ID>/lifetime/brief.md (spawn_record_brief):
+# its `Task:` id and the uuid of its `Topic:` / `Discussion:` line. SPAWN_LANE_
+# TOPIC is recorded nowhere else, and the brief names it there. A brief older
+# than the registry row (by more than SEND_LANE_BRIEF_SLACK s, 600) is a former
+# lane's of the same id and does not count. Only a lane with no such brief
+# falls back to the task_id of the first task it received since its registry
+# row (a reused id starts clean), and a task on a role task never sets it:
+# c-070@sat's first task came on dispatch-lease, so its own GO on its spawn
+# topic was refused (c-001@sat b4ed178b, 2026-12-19).
+# Read from the lane's own files, not from the hub lane map: that is a ~15 s
+# signed hub call per send, and its topic column was empty in 186 of 186 live
+# rows on 2026-10-03. Prints nothing for a role seat, an id with no registry
+# row, or a lane that has no brief and no task yet.
+SEND_ROLE_TASK_RX='^(dispatch-lease|review-go|(dispatch-rotate|lane-rotate|done-claim|gc)-[A-Za-z0-9._:-]+)$'
+SEND_UUID_RX='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 send_lane_topic() {  # ID
-  local id="$1" since
+  local id="$1" since s_ep b t
   send_role_seat "$id" && return 0
   since="$(awk -F'\t' -v id="$id" '$1 == id { s = $5 } END { print s }' "$SPOOL_ROOT/registry.tsv" 2>/dev/null)"
   [[ "$since" =~ ^([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})([0-9]{2})Z$ ]] || return 0
   since="${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}T${BASH_REMATCH[4]}:${BASH_REMATCH[5]}:${BASH_REMATCH[6]}Z"
+  b="$SPOOL_ROOT/$id/lifetime/brief.md"
+  s_ep="$(date -u -d "$since" +%s 2>/dev/null)" || s_ep=""
+  if [ -n "$s_ep" ] && [ -r "$b" ] && [ "$(stat -c %Y "$b" 2>/dev/null || echo 0)" -ge $(( s_ep - ${SEND_LANE_BRIEF_SLACK:-600} )) ]; then
+    t="$(send_brief_topics "$b")"
+    [ -n "$t" ] && { printf '%s\n' "$t"; return 0; }
+  fi
   find "$SPOOL_ROOT/$id/inbox" "$SPOOL_ROOT/$id/archive" -maxdepth 1 -name '*.json' -print0 2>/dev/null |
     xargs -0r jq -r --arg s "$since" 'select(.kind == "task" and .ts >= $s and (.task_id // "") != "") | "\(.ts)\t\(.task_id)"' 2>/dev/null |
-    sort | sed -n 1p | cut -f2
+    sort | cut -f2 | grep -vE "$SEND_ROLE_TASK_RX" | sed -n 1p
+}
+# The `Task:` id and the `Topic:` / `Discussion:` uuids a brief names, at the
+# start of a line (backticks and a trailing note allowed), one per line.
+send_brief_topics() {  # FILE
+  sed -nE 's/^(Task|Topic|Discussion):[[:space:]]*`?([A-Za-z0-9._:-]+)`?([[:space:]].*)?$/\1 \2/p' "$1" 2>/dev/null |
+    while read -r k v; do
+      case "$k" in
+        Task) [[ "$v" =~ $SEND_ROLE_TASK_RX ]] || echo "$v" ;;
+        *) [[ "$v" =~ ^${SEND_UUID_RX}$ ]] && echo "$v" ;;
+      esac
+    done | awk '!seen[$0]++'
+}
+# 0 = TASK is one of the lane's topics (LIST, one per line), a role task, or
+# dispatch-<first 8 hex of one of its topic uuids>[-<name>]: agents talk about
+# an owner topic on that name (spool-send's owner-topic rule), the same topic.
+send_lane_topic_has() {  # LIST TASK
+  local t task="$2"
+  [ -n "$task" ] || return 1
+  [[ "$task" =~ $SEND_ROLE_TASK_RX ]] && return 0
+  while IFS= read -r t; do
+    [ "$t" = "$task" ] && return 0
+    [[ "$t" =~ ^${SEND_UUID_RX}$ ]] && [[ "$task" =~ ^dispatch-${t:0:8}(-[A-Za-z0-9._:-]+)?$ ]] && return 0
+  done <<<"$1"
+  return 1
 }
 
 # "owner" or "agent" for a topic uuid (scripts/spool-topic-kind.sh, run as the
@@ -560,8 +602,8 @@ if [ "$POKE_ONLY" -eq 0 ]; then
   # both, and neither closes. Measured 2026-10-03 on the spool archive, n=35
   # worker lanes that got a task in 24 h: 8 got a second task topic.
   if [ "$KIND" = task ] && [ "$FROM" != "$TO" ] && [ -z "$TO_BOX" ] && [ "$PEERS" -eq 0 ]; then
-    _lt="$(send_lane_topic "$TO")"
-    if [ -n "$_lt" ] && [ "$_lt" != "$TASK" ]; then
+    _lts="$(send_lane_topic "$TO")"; _lt="${_lts%%$'\n'*}"
+    if [ -n "$_lt" ] && ! send_lane_topic_has "$_lts" "$TASK"; then
       if [ "${SPOOL_SECOND_TOPIC_OK:-0}" = 1 ]; then
         echo "topic: WARN SPOOL_SECOND_TOPIC_OK=1: ${FROM} gives ${TO} a second topic (${TASK:-new}) beside ${_lt}" >&2
         printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$FROM" "$TO" "$_lt" "${TASK:-new}" \

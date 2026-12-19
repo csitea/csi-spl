@@ -348,7 +348,11 @@ resume is still pending from an earlier tick (`_ar_retry`, called by `_ar_run`
 at `:103` after every tick that tried none). **The pass does NOT run** on a
 tick of `do_spl_auth_replicator`
 (`csi-spl-orc/src/bash/run/spl-auth-replicator.func.sh`) that returns from
-`_ar_tick` before its resume at `:147`, unless a resume is pending:
+`_ar_tick` before its resume at `:147`, unless a resume is pending and the
+tick runs with `DRY_RUN=0`: with any other `DRY_RUN`, `_ar_retry` prints a
+`PLAN` line and returns before the resume (`:236` on origin/master
+915d3b9b5), so on a dry-run tick or a `DRY_RUN` refusal a pending resume
+does not run the pass either. The list:
 
 - a skip tick (`:121`): the cron ticks every 5 min and a fetch is due only
   every cnf `every_min` (30) minutes, so most ticks skip;
@@ -363,6 +367,10 @@ tick of `do_spl_auth_replicator`
   cannot be stripped (`:128`);
 - a renewal tick whose checker finds another checker running (`:241`): the
   resume stays pending for the next tick.
+
+A run of `do_spl_auth_replica_resume` that stops with exit 75 ("did NOT
+run", `spl-auth-replica-resume.func.sh:69-87`) ends before `_arr_parked`
+(`:93`), so it does not run the pass either.
 
 Running it on every tick is SPL-8508 (it changes `spl-auth-replicator.func.sh`,
 which c-356's SPL-8158 branch touches too).

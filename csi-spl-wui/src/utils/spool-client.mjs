@@ -852,6 +852,44 @@ function topicTagTap() {
   }
 }
 
+/**
+ * SPL-8581: a line the channel list can draw as a topic's card (channel-feed
+ * topicStarterCards): not a reply from the topics pane (is_parent 0) and not
+ * a sub-thread line (parent_task_id).
+ */
+export function canBeCard(m) {
+  return !!m && !!m.task_id && m.is_parent !== 0 && !m.parent_task_id
+}
+
+/** SPL-8581: at most this many oldest-first pages are read to find a topic's card. */
+export const CARD_SEARCH_PAGES = 4
+
+/**
+ * SPL-8581 (owner HUM-10, t1 3f078f98: "it shows all of the time one, but it
+ * does not show where"): the lines of one topic listMessages holds - its
+ * newest `limit` and, when it has more, its oldest line - plus its card when
+ * neither holds one. A topic whose oldest lines are is_parent 0 (prd t1
+ * 7738ebdd: 2 lines of 12-07 before its only is_parent 1 card of 12-14, 45
+ * lines) had no card in the list while its unread reply still counted on
+ * the channel row. The card is read oldest-first after the opening line,
+ * CARD_SEARCH_PAGES pages at most; only the card itself is kept.
+ */
+async function topicLines(api, t, limit) {
+  const page = t.inline || await api.getTopic(t.task_id, { order: 'desc', limit })
+  if (!(Number(t.count) > page.messages.length)) return page
+  const first = await api.getTopic(t.task_id, { limit: 1 })
+  const lines = [...page.messages, ...first.messages]
+  if (lines.some(canBeCard)) return { ...page, messages: lines }
+  let after = first.next
+  for (let i = 0; after && i < CARD_SEARCH_PAGES; i++) {
+    const more = await api.getTopic(t.task_id, { limit: PER_TOPIC_MAX, after })
+    const card = more.messages.find(canBeCard)
+    if (card) return { ...page, messages: [...lines, card] }
+    after = more.next
+  }
+  return { ...page, messages: lines }
+}
+
 /** A channel's or a DM's flat feed: listMessages, built on listTopics + getTopic. */
 /* `api` is the client itself: listMessages reads its (gated) listTopics / getTopic at call time. */
 function feedReads(api, mock, mk) {
@@ -881,12 +919,7 @@ function feedReads(api, mock, mk) {
          loses its opening line - and with it the middle card, because every
          later line may be is_parent 0. The oldest message is read on its own
          then. A page that already holds the whole topic costs nothing more. */
-      const pages = await pool(list.topics, TOPIC_READS_IN_FLIGHT, async (t) => {
-        const page = t.inline || await api.getTopic(t.task_id, { order: 'desc', limit })
-        if (!(Number(t.count) > page.messages.length)) return page
-        const first = await api.getTopic(t.task_id, { limit: 1 })
-        return { ...page, messages: [...page.messages, ...first.messages] }
-      })
+      const pages = await pool(list.topics, TOPIC_READS_IN_FLIGHT, (t) => topicLines(api, t, limit))
       const seen = new Set()
       const out = []
       /* dc6d5e3f: a DM view's pointers - the channel lines between the reader
@@ -902,12 +935,17 @@ function feedReads(api, mock, mk) {
       }
       out.sort((a, b) => String(a.received_at || a.ts).localeCompare(String(b.received_at || b.ts)))
       /* The cap keeps the newest `limit` lines, but never drops a topic's
-         opening line: that line is the topic's middle card. */
+         opening line, nor its earliest line that can be its card (SPL-8581:
+         the opening line may be is_parent 0, which is never a card). */
       const opener = new Set()
       const seenTask = new Set()
+      const seenCard = new Set()
       for (const m of out) {
-        if (!m.task_id || seenTask.has(m.task_id)) continue
+        if (!m.task_id) continue
+        if (!seenTask.has(m.task_id)) opener.add(m)
         seenTask.add(m.task_id)
+        if (!canBeCard(m) || seenCard.has(m.task_id)) continue
+        seenCard.add(m.task_id)
         opener.add(m)
       }
       const cut = out.length - limit

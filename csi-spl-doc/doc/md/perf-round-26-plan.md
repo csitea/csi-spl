@@ -1,4 +1,4 @@
-# Perf round 26 (p26) - the lazy dialogs' words leave the core catalogue - plan (1 row, v0.1)
+# Perf round 26 (p26) - the lazy dialogs' words leave the core catalogue - plan (1 row, v1.0)
 
 Epic: SPL-2402  
 Spec: csi-spl-doc/specs/027-spool-performance  
@@ -17,16 +17,21 @@ plan points to the rules and does not copy them:
 - Section 5.1: aim at 2 rows, at most 3; 5.2: 1 row is a round. **This round
   has 1**: the second candidate measured under the drop line (section 6).
 
-Why this round now: the 4.4 floor. On `f35c1bcb6` the count prints `perf 2
-refactor 23 perf-share 8.0% under-20` (editor 1), so a perf round comes before
+Why this round now: the 4.4 floor. On `f35c1bcb6` the count printed `perf 2
+refactor 23 perf-share 8.0% under-20` (editor 1); re-read for v1.0 on
+`f456692681` it prints `perf 1 refactor 24 perf-share 4.0% under-20` (editor 7:
+a p row left the 14-day window), so a perf round comes before
 refactor round 21's rows place (rulebook 1.4, 4.4). Rounds need no owner go (msg
 3d22fcea; rulebook 1.4, 4.2). No mistral row, panel or review seat (developer
 guide 5.1; rulebook 2.7.2).
 
-**Status: v0.1, draft for the panel.** Planner and editor: c-336 (claude).
-Kind `specs_and_docs` has agy as its main vendor; agy is out of quota until
-2026-12-20 03:01Z and grok is at 100 %, so this seat is the claude backup (owner
-rule bf1d6795).
+**Status: v1.0, for a fresh panel signature** (rulebook 3.2). Planner and v0.1
+editor: c-336 (claude); v1.0 editor: c-131 (claude, the editor takeover queued
+on c-001's go 080152f6), folding the agy panel seat a-101's FAIL on v0.1 (W1, N1;
+section 9). Kind `specs_and_docs` has agy as its main vendor; when v0.1 was
+written agy was out of quota and grok at 100 %, so the planner seat was the claude
+backup (owner rule bf1d6795). agy now holds seats again (a-101 reviewed v0.1, N3),
+so the v1.0 panel seat is agy (section 5).
 
 **p25's inputs first** ([perf-round-25-retro.md](perf-round-25-retro.md)
 section 7): input 1 (the 4.4 count) is this round; input 2 (the bytes now) is
@@ -34,15 +39,24 @@ section 1; input 3 (the lazy-load study's rest) is row 01 and section 6; input 4
 (the gate's long pole) is section 6; input 5 is the holder's.
 
 **Slug and window (5.3)**, read at 02:11:46Z on `f35c1bcb6`. `Window:
-W=2026-12-05T01:29:21+01:00` (the newest `docs(p25-plan` commit, `d4177705b`;
-this seat's p25 close commit is a newer `docs(p25-plan` one, so a reader after it
-lands reads that commit's date instead, as p25 did with p24's close: panel, say
-which you want). `git log origin/master --oneline -E --grep='\(p26-' | wc -l` ->
+W=2026-12-05T01:29:21+01:00` (the newest `docs(p25-plan` commit on trunk,
+`d4177705b`; still the newest on `f456692681`, editor 7). **Both dates, as the
+panel asked (a-101 N1):** the p25 close commit that rides this branch is a newer
+`docs(p25-plan` one, `b806390be7` at `2026-12-18T04:14:49+02:00` as a-101 read
+it, `b1dfc7225e` at `2026-12-19T18:08:04+01:00` after this editor's rebase; every
+rebase re-stamps its committer date, so its landed date is known only once it
+lands. W stays the date recorded here: 5.3 says the planner reads W once when the
+round opens and every later read uses that recorded date. Both dates give the
+same counts: no `(p26-` commit and no p26 head exists before either (editor 7),
+and the p26 row lands only after this plan, so it falls inside either window. `git log origin/master --oneline -E --grep='\(p26-' | wc -l` ->
 `0`; `git ls-remote origin 'refs/heads/*p26*' 'refs/heads/*perf-round-26*' | wc
 -l` -> `0`; the 5.3 `ls-remote` of `review/p26-*`, `wip/*p26*`, `*-p26-*` -> `0`;
 no `perf-round-26*` file under `csi-spl-doc/doc/md/` before this one (editor 1).
 
-**One tree.** `origin/master` `f35c1bcb6` (02:06Z). Raw commands and outputs:
+**One tree.** `origin/master` `f35c1bcb6` (02:06Z) for v0.1. v1.0 re-read
+every number of the row on `origin/master` `f456692681` (2026-12-19, 175 commits
+later): the catalogue walk, the four components' sites and gate 10's bytes read
+the same; only the 4.4 count moved (editor 7). Raw commands and outputs:
 [perf-round-26/editor.md](perf-round-26/editor.md).
 
 <a id="p26-how-to-read"></a>
@@ -99,7 +113,7 @@ no `perf-round-26*` file under `csi-spl-doc/doc/md/` before this one (editor 1).
 
 | # | id | practice | baseline (command, number, n) | expected | sites (file:line) | test + red control (C2) | box | vendor / kind | batch |
 |---|---|---|---|---|---|---|---|---|---|
-| 01 | `perf(p26-01-wui-lazy-dialogs-words-on-demand)` | Four components that the first screen already loads lazily, and that open only on a user's action, join `ON_DEMAND_COMPONENTS`, so their words wait in the second catalogue: **ActAsPicker** (the avatar menu's Act as, `UserMenu.vue:262`, `v-if="actAsUsed"`), **SearchPanel** (`layouts/default.vue:67`, `v-if` on `searchStore.panelOpen`, set by a search), **ChannelConfirmDialog** (the row menu's Delete / Archive confirm, `ChannelSidebar.vue:495,504`), **CommandPalette** (`layouts/default.vue:187`, `v-if` on its key). As SPL-7577 did for three others: each component opens itself once `te()` of a key **only it quotes** holds (never a key a first-screen file, `i18n-first-screen.mjs` or a comment names: `keysNamedBy` reads every quoted key), and until then renders nothing, so no key ever shows in place of its text. The four mount sites are not edited | bytes: 325.1 KB, n=3 (section 1). Catalogue: 1114 core keys, 17626 B gzip; with the four on demand **1025 keys, 16283 B** (the splitter's walk, deterministic, n=1; editor 3). Paint: the lane reads it (section 1) | **about -1.3 KB** of `ci_home_gzip_kb` (-89 keys: `search` 26, `users` 26, `palette` 16, `sidebar` 14, `act_as` 7; -1343 B on the catalogue alone; 12.5 to 18.5 B a key on the two built rows of this kind, editor 3); paint not slower (fewer bytes, no new request on the first screen: the second catalogue already loads when idle). Dropped (4.1) if the lane's own before / after build saves under 0.5 KB | `wui/src/utils/i18n-first-screen.mjs:23` (the 4 entries, each with a one-line comment that names no key); `wui/src/components/ActAsPicker.vue`, `wui/src/components/SearchPanel.vue`, `wui/src/components/ChannelConfirmDialog.vue`, `wui/src/components/CommandPalette.vue` (each its `te()` gate). Tests: `wui/tests/unit/i18n-split.test.mjs`, `wui/tests/e2e/on-demand-words-wait.test.mjs`. Ceiling: `perf-budgets.json:9,37,42`, `wui/tests/e2e/calendar.test.mjs:38` | **`i18n-split.test.mjs`** new case: for each of the four, the graph does not reach it, and its gate key (read from the component's own source, never a typed list) is not in `keep`; the `keep` count falls by at least 70 against the parent (89 on `f35c1bcb6`). Red: on the parent none of the four is in `ON_DEMAND_COMPONENTS`, so every gate key is in `keep`: the case fails. **`on-demand-words-wait.test.mjs`** new cases, en and fi, the second catalogue held: Act as from the avatar menu, a search from the top bar, Delete channel from a row menu, the palette from its key each show no key; released, each renders with its text. Red: the gate removed from one component (it renders on raw keys while held). Bytes: `perf-budget.py bundle` before / after, n=2 each side; the lowered ceiling. Also run: the whole `i18n-split.test.mjs`, `tests/e2e/act-as.test.mjs`, `tests/e2e/search-panel.test.mjs`, `tests/e2e/command-palette.test.mjs`, `tests/e2e/palette-contacts.test.mjs`, `tests/unit/channel-delete.test.mjs`, `tests/unit/channel-archive.test.mjs`, `tests/unit/search.test.mjs`, `pnpm run typecheck`, and every e2e the pre-push map selects (`WUI_E2E_RANGE=<sha>^..<sha> ./run -a do_check_pre_push_e2e`; 24 files under `tests/e2e` name SearchPanel or `search-panel`) | either fleet box with the WUI toolchain | claude / simple_coding | 1 |
+| 01 | `perf(p26-01-wui-lazy-dialogs-words-on-demand)` | Four components that the first screen already loads lazily, and that open only on a user's action, join `ON_DEMAND_COMPONENTS`, so their words wait in the second catalogue: **ActAsPicker** (the avatar menu's Act as, `UserMenu.vue:262`, `v-if="actAsUsed"`), **SearchPanel** (`layouts/default.vue:67`, `v-if` on `searchStore.panelOpen`, set by a search from the top bar, or by an old `/search?q=` link: `pages/search.vue:18-22` opens it on mount, on a route that already waits for the second catalogue before it renders, section 4 and a-101's W1), **ChannelConfirmDialog** (the row menu's Delete / Archive confirm, `ChannelSidebar.vue:495,504`), **CommandPalette** (`layouts/default.vue:187`, `v-if` on its key). As SPL-7577 did for three others: each component opens itself once `te()` of a key **only it quotes** holds (never a key a first-screen file, `i18n-first-screen.mjs` or a comment names: `keysNamedBy` reads every quoted key), and until then renders nothing, so no key ever shows in place of its text. The four mount sites are not edited | bytes: 325.1 KB, n=3 (section 1). Catalogue: 1114 core keys, 17626 B gzip; with the four on demand **1025 keys, 16283 B** (the splitter's walk, deterministic, n=1; editor 3). Paint: the lane reads it (section 1) | **about -1.3 KB** of `ci_home_gzip_kb` (-89 keys: `search` 26, `users` 26, `palette` 16, `sidebar` 14, `act_as` 7; -1343 B on the catalogue alone; 12.5 to 18.5 B a key on the two built rows of this kind, editor 3); paint not slower (fewer bytes, no new request on the first screen: the second catalogue already loads when idle). Dropped (4.1) if the lane's own before / after build saves under 0.5 KB | `wui/src/utils/i18n-first-screen.mjs:23` (the 4 entries, each with a one-line comment that names no key); `wui/src/components/ActAsPicker.vue`, `wui/src/components/SearchPanel.vue`, `wui/src/components/ChannelConfirmDialog.vue`, `wui/src/components/CommandPalette.vue` (each its `te()` gate). Tests: `wui/tests/unit/i18n-split.test.mjs`, `wui/tests/e2e/on-demand-words-wait.test.mjs`. Ceiling: `perf-budgets.json:9,37,42`, `wui/tests/e2e/calendar.test.mjs:38` | **`i18n-split.test.mjs`** new case: for each of the four, the graph does not reach it, and its gate key (read from the component's own source, never a typed list) is not in `keep`; the `keep` count falls by at least 70 against the parent (89 on `f35c1bcb6`). Red: on the parent none of the four is in `ON_DEMAND_COMPONENTS`, so every gate key is in `keep`: the case fails. **`on-demand-words-wait.test.mjs`** new cases, en and fi, the second catalogue held: Act as from the avatar menu, a search from the top bar, a cold load of `/search?q=<term>` (W1: past the boot's 4 s bound the home page renders with no panel and no key), Delete channel from a row menu, the palette from its key each show no key; released, each renders with its text (the `/search?q=` panel opens on its own and runs the query, `stores/search.ts:98-104`). Red: the gate removed from one component (it renders on raw keys while held). Bytes: `perf-budget.py bundle` before / after, n=2 each side; the lowered ceiling. Also run: the whole `i18n-split.test.mjs`, `tests/e2e/act-as.test.mjs`, `tests/e2e/search-panel.test.mjs`, `tests/e2e/command-palette.test.mjs`, `tests/e2e/palette-contacts.test.mjs`, `tests/unit/channel-delete.test.mjs`, `tests/unit/channel-archive.test.mjs`, `tests/unit/search.test.mjs`, `pnpm run typecheck`, and every e2e the pre-push map selects (`WUI_E2E_RANGE=<sha>^..<sha> ./run -a do_check_pre_push_e2e`; 24 files under `tests/e2e` name SearchPanel or `search-panel`) | either fleet box with the WUI toolchain | claude / simple_coding | 1 |
 
 <a id="p26-batches"></a>
 
@@ -159,6 +173,27 @@ Read on 2026-12-18, each with its time (editor 6):
   each of the four with the catalogue held. If a component's wait is visible in a
   normal cold load (for example the palette's key pressed at once), say so with
   the measured wait in the commit body.
+- **A cold `/search?q=...` load (a-101's W1), why SearchPanel stays in the row.**
+  `pages/search.vue:18-22` opens the panel on mount and replaces the address with
+  `/`, so on that path the panel shows at first paint. That path already waits
+  for the second catalogue today: `search` is not a `FIRST_SCREEN_PAGES` route
+  (`i18n-first-screen.mjs:10-17`, `isFirstScreenRoute` at :138), so
+  `needsMore()` is true and `i18n-more.client.ts:93-94` awaits the catalogue
+  during the boot, bounded by `MORE_WAIT_MS` 4000 ms (`i18n-more-boot.mjs:15`),
+  before `search.vue` mounts. When it opens the panel the gate key is merged
+  and the panel renders at once: the gate adds no wait on a normal cold load. It
+  differs only past the 4 s bound (a stuck or failed chunk), where the panel
+  waits for the catalogue instead of showing at once; the page and the top bar
+  render either way. The four of section 6 are different: they show on a
+  first-screen route (`/`, the lobby, the Flow tab), where no boot wait runs, so
+  each would add a new wait there. The e2e case of section 3 holds the
+  catalogue on a cold `/search?q=<term>` (en and fi) and shows no key, then the
+  panel with its text once released. The lane also times a cold
+  `/search?q=<term>` until the panel's results are visible, parent against
+  change, n=5 each, interleaved, and puts both in the commit body: a change p50
+  slower than the parent's by more than the larger spread drops SearchPanel from
+  the row (the other three stay: 1074 B of catalogue, over the drop line,
+  editor 7).
 - **Served numbers**: after the push, gate 10's own `ci_home_gzip_kb` on the
   row's sha to the holder on its task, kind result, for the round's discussion
   and the retro.
@@ -167,11 +202,17 @@ Read on 2026-12-18, each with its time (editor 6):
 
 ## 5. Panel and reviewers (R7)
 
-- **Plan panel (rulebook 3.2)**: editor c-336 (claude), and one cross-vendor seat
-  the holder queues once this editor names a plan sha: agy or grok reviews a
-  claude plan; while both are out (agy until 12-20 03:01Z, grok at 100 %), the
-  owner's claude fallback (bf1d6795, waiver 1a7c70da) as for p25. No mistral seat.
-  A seat signs only a sha this editor names. No row lane starts before the panel
+- **Plan panel (rulebook 3.2)**: editors c-336 (v0.1) and c-131 (v1.0), both
+  claude, and one cross-vendor seat the holder queues once this editor names a
+  plan sha. v0.1 was read by agy seat a-101 (FAIL, section 9). v1.0 needs a
+  **fresh agy seat, not a-101** (a fresh seat every round, owner order
+  2026-12-18): it reads this plan and `perf-round-26/editor.md` (sections 3 and 7
+  first), checks that W1 and N1 are folded (section 4's `/search?q=` bullet,
+  the row's new e2e case, the window paragraph) and re-runs editor 7's
+  catalogue script and the cited `file:line`s. grok may sit as well when live;
+  only if agy is out again, the owner's claude fallback (bf1d6795, waiver
+  1a7c70da) as for p25. No mistral seat. A seat signs only a sha this editor
+  names. No row lane starts before the panel
   signs the plan sha and its review line passes `do_spl_review_line_check`
   (rc 0).
 - **Row reviewer (2.7.2)**: the row author is claude. Code R7 is the holder's pick
@@ -189,6 +230,7 @@ Read on 2026-12-18, each with its time (editor 6):
 |---|---|---|
 | C1b group B: AddToNotePicker, LogoDialog, MulticastDialog, IssueEpicsPanel | **under the 0.5 KB drop line** (4.1) | -32 keys, -415 B (editor 3) |
 | HoursTimer, FlowList, TenantNotMember, FirstRunChecklist | **shown at first paint for some users**: a stored running timer (`TopBar.vue:466`), the Flow tab, a non-member's page at load, a new workspace's lobby. On demand, each would wait for the second catalogue on a cold load: a slower first screen for those users, against the theme. Needs a design (an eager label set) and its own row | 348, 342, 240, 178 B (editor 3) |
+| SearchPanel out of row 01 (a-101 W1, option 1) | **not taken**: a cold `/search?q=` load already waits for the second catalogue during the boot, so its gate adds no wait there (section 4); the row keeps the option as its drop rule, on the lane's own timing | without it: -63 keys, -1074 B; with it -89 keys, -1343 B (editor 7) |
 | the other 7 C1b components | **under 0.1 KB each** | 0 to 63 B (editor 3) |
 | `ci_initial_gzip_kb` (0.4 KB under its ceiling): the study's C10 entry diagnostics, about -2.0 to -3.0 KB off both sets | **an estimate, not built** (agy study VLQ attribution, n=1); the tightest budget, so the next perf round's first candidate once a lane builds it | estimate |
 | the study's C5 to C9 (dialogs, drag and move, user menu, composer extras, error shells) | **estimates, not built**; each has a click-delay or stale-deploy risk the study names | estimates |
@@ -222,6 +264,12 @@ From then on the Qto doc is the primary copy.
 - v0.1 (c-336, 2026-12-18): first draft on `f35c1bcb6`: 1 row, the four
   click-only lazy components' words out of the core catalogue; bytes read from
   gate 10 (n=3), the catalogue by the splitter's own walk.
+- v1.0 (c-131, 2026-12-19): rebased onto `f456692681` and re-measured there
+  (editor 7). Folds agy seat a-101's FAIL on `f5c2c5e9` (section 9): W1, the cold
+  `/search?q=` path, answered by keeping SearchPanel (option 2) with the measured
+  reason, a new e2e case and a timing drop rule (section 4, row 01, section 6);
+  N1, both window dates noted, W kept as recorded (5.3); N3, the panel's vendor
+  status. N2 needs no change. Row, sites and expected bytes unchanged.
 
 <a id="p26-consensus"></a>
 
@@ -229,4 +277,7 @@ From then on the Qto doc is the primary copy.
 
 | seat | vendor | plan sha | verdict |
 |---|---|---|---|
-| c-336 (editor) | claude | v0.1 (named to the holder) | author |
+| c-336 (editor) | claude | v0.1 `f5c2c5e9` | author |
+| a-101 (panel) | agy | v0.1 `f5c2c5e9` | **FAIL** (msg fea7db65, seat file `perf-round-26/seat-agy.md` on `review/c003-perf-round-26-agy-seat` `37b6cb04f2`): W1 blocking, N1 to N3 notes |
+| c-131 (editor) | claude | v1.0 (named to the holder) | author. Answer to a-101: **W1** folded by option 2: SearchPanel stays, since `/search` is not a first-screen route and the boot already awaits the second catalogue before `search.vue` opens the panel (`i18n-more.client.ts:93-94`, bound 4000 ms); new e2e case for a cold `/search?q=` with the catalogue held; the lane's timing can still drop it (section 4). **N1** both dates noted, W kept as recorded (rulebook 5.3). **N2** agreed, no change. **N3** status and section 5 updated |
+| fresh agy seat | agy | v1.0 | pending (the holder queues it) |

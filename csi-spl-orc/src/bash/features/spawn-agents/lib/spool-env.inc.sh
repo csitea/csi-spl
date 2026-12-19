@@ -327,10 +327,12 @@ spool_valid_id() {  # ID
 # read no profile, so the tag lives here too, or they name windows bare.
 # SPOOL_DESK_USER (spec 069 section 8.3): the OS user whose home holds the
 # desks and who runs their sidecars; unset = SPOOL_BOX_USER, as before.
+# SPOOL_PUSH_USER (SPL-8515): the OS user a lane runs its git, push, dev-guide
+# ack and review-ready as; unset = SPOOL_BOX_USER, as before.
 # SPL_WS_BASE, SPOOL_TMUX_SOCKET, SPOOL_FLEET_ROOT, SPL_GO_BIN (SPL-7870): a
 # fleet box with its own layout; the desk actions read them with
 # spl_box_env_apply (lib/bash/funcs/spl-box-env-apply.func.sh).
-SPOOL_BOX_ENV_KEYS="SPOOL_AGENT_USER SPOOL_RUN_AS_AGENT CLAUDE_BIN GROK_BIN AGY_BIN QWEN_BIN MISTRAL_BIN CODEX_BIN SPOOL_AGENT_ID_RANGE SPOOL_DESK_BOX SPOOL_FLEET_ENV SPOOL_FLEET_TENANT SPOOL_DIR_LAYOUT SPOOL_BOX_TAG SPOOL_LOGIN_PEERS SPOOL_DESK_USER SPL_WS_BASE SPOOL_TMUX_SOCKET SPOOL_FLEET_ROOT SPL_GO_BIN"
+SPOOL_BOX_ENV_KEYS="SPOOL_AGENT_USER SPOOL_RUN_AS_AGENT CLAUDE_BIN GROK_BIN AGY_BIN QWEN_BIN MISTRAL_BIN CODEX_BIN SPOOL_AGENT_ID_RANGE SPOOL_DESK_BOX SPOOL_FLEET_ENV SPOOL_FLEET_TENANT SPOOL_DIR_LAYOUT SPOOL_BOX_TAG SPOOL_LOGIN_PEERS SPOOL_DESK_USER SPOOL_PUSH_USER SPL_WS_BASE SPOOL_TMUX_SOCKET SPOOL_FLEET_ROOT SPL_GO_BIN"
 
 # Fill each unset SPOOL_BOX_ENV_KEYS variable from the box config.
 _spool_box_env_load() {
@@ -357,6 +359,16 @@ _spool_feature_dir() {
 # so an unset key keeps the desks where they are today. After spool_env_resolve.
 spool_desk_user() {
   printf '%s' "${SPOOL_DESK_USER:-$SPOOL_BOX_USER}"
+}
+
+# spool_push_user: the OS user a lane's git and push run as (SPL-8515), the
+# one that holds the repo's push credential. SPOOL_PUSH_USER (environment,
+# else the box config), else SPOOL_BOX_USER, so an unset key changes nothing.
+# One user for the push, the dev-guide ack and the review-ready mark: each
+# keeps its state under that user's $HOME, and an ack made as another user
+# refused the push (SPL-8462). After spool_env_resolve.
+spool_push_user() {
+  printf '%s' "${SPOOL_PUSH_USER:-$SPOOL_BOX_USER}"
 }
 
 # spool_desk_state ENV: the desk user's cloud state root for ENV,

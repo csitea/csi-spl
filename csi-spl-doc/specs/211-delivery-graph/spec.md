@@ -1,11 +1,11 @@
-# Spec 208: Delivery Flow as a LangGraph State Machine
+# Spec 211: Delivery Flow as a LangGraph State Machine
 
 Status: **v0.3 draft** (2026-12-18). Lanes `a-850` (`agy`, v0.1-v0.2) and `c-477` (`claude`, v0.3, R7 round 2 fixes and the owner's §4 answers), `specs_and_docs`. Docs only: this spec builds nothing ([specs README](../README.md) §2.4).
 Epic: **SPL-2398**. Issue: **SPL-8446**. Class: `feature`. Kind: `specs_and_docs`. Priority: 2.
 Discussion: `t1` topic `45fb0e6b-4c94-4de3-a844-9a0312198fb4` (task `dispatch-45fb0e6b-delivery-graph`).
 Builds on: [206 delivery throughput](../206-delivery-throughput/spec.md), [120 Qto doc tree](../120-qto-doc-tree/spec.md), [137 Qto as the only doc editor](../137-qto-only-doc-editor/spec.md), [190 media in Qto docs](../190-qto-doc-media/spec.md), [205 Qto doc versions](../205-qto-doc-versions/spec.md), [pre-push gate](../../doc/md/pre-push-gate.md), [rounds rulebook](../../doc/md/rounds-rulebook.md).
 
-**Numbering & collision note:** Checked on `origin/master` `173671e764` (`git ls-tree --name-only origin/master csi-spl-doc/specs/ | tail -n 3` -> `206-delivery-throughput`, `207-fleet-time`, `README.md`). `208-delivery-graph` is the next free slot.
+**Numbering & collision note:** Checked on `origin/master` `173671e764` (`git ls-tree --name-only origin/master csi-spl-doc/specs/ | tail -n 3` -> `206-delivery-throughput`, `207-fleet-time`, `README.md`). `208-delivery-graph` is the next free slot. **Renumbered to 211** (SPL-8446 follow-up, on `origin/master` `389da1551c`): `208-agent-error-review-time` (SPL-8344) also took 208, `209-wui-views-section` is on master and `210-topic-default-dispatcher` (SPL-8488) is on a review branch, so 211 is the next free number.
 
 Paths below: `orc/` = `csi-spl-orc/src/bash/`, `iac/` = `csi-spl-iac/src/bash/`, `wui/` = `csi-spl-wui/src/`, `wf10` = `.github/workflows/10_ci-quality.yml`. Every `file:line` citation was verified on `origin/master` `173671e764`.
 

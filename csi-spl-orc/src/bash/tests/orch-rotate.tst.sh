@@ -26,6 +26,11 @@
 #   8. T-ORCH-RESUME: left at ACK with its ack on disk -> finishes; left at
 #      SPAWN with the new pid dead -> fails cleanly; abort (FR-091)
 #   9. T-ACK-FORGED: a wrong pid, an unknown rid -> exit 3
+#  9b. SPL-8516: a send guard refuses the ack (spool-send exit 10, its ERROR on
+#      stderr): ACK FAIL names spool-send's own words; a refusal that clears
+#      (1 refusal, then sent) = ACK WAIT with those words, then ACK OK and the
+#      ack in the outbox; ROTATE_ACK_SEND_WAIT=0 = no retry. RED control:
+#      origin/master logs only "spool-send exit 10" and fails the cleared one
 #  10. T-CRON: dry run, exact line at :05, idempotent, check, CRON_REMOVE=1,
 #      a worktree source refused, a missing tool named; say, check_tools and
 #      rotate_cron_orc defined once, in rotate-cron.inc.sh (r86-01)
@@ -246,6 +251,14 @@ EOF
 # spool-send.sh: the v:1 object into <to>/inbox and <from>/outbox
 cat >"$T/bin/send" <<'EOF'
 #!/usr/bin/env bash
+# $T/send.refuse holds N: the next N sends are a guard's refusal, exit 10
+n="$(cat "$T/send.refuse" 2>/dev/null || echo 0)"
+if (( n > 0 )); then
+  echo $((n - 1)) >"$T/send.refuse"; echo "refused $*" >>"$T/send.log"
+  echo "spool-env: WARN /x/bin/spool is older than its sources; not using it." >&2
+  echo "ERROR: --from c-900: this caller proves no agent id (- tmux, in no pane of its own): an agent sends from its own window's process chain (SPL-7850). Nothing was sent." >&2
+  exit 10
+fi
 from="" to="" kind="" task="" body=""
 while [ $# -gt 0 ]; do case "$1" in --from) from="$2"; shift 2 ;; --to) to="$2"; shift 2 ;; --kind) kind="$2"; shift 2 ;;
   --task) task="$2"; shift 2 ;; --body) body="$2"; shift 2 ;; *) shift ;; esac; done
@@ -541,6 +554,29 @@ act ROTATE_CMD=ack ROTATE_ID="$rid" ROTATE_CALLER_PID=1001 >"$T/o" 2>&1; rc=$?
 act ROTATE_CMD=ack ROTATE_ID=20000101T0000Z-orch ROTATE_CALLER_PID=2001 >"$T/o" 2>&1; rc=$?
 [[ $rc -eq 3 ]] && grep -q 'refused: not the rotation in flight' "$T/o" && pass "9. an unknown rid: exit 3" || fail "9. rid rc=$rc $(cat "$T/o")"
 ! grep -q "orch-rotate-$rid" "$T/send.log" 2>/dev/null && pass "9. ... and nothing was sent" || fail "9. a forged ack was sent"
+
+# --- 9b. SPL-8516: a send guard's refusal of the ack is logged, and retried -------------------
+# 2026-12-19 01:05Z (n=2 on one box, n=3 on another): ACK FAIL spool-send exit 10, its words
+# in /dev/null. The rotation above waits at ACK for pid 2001.
+WHY="ERROR: --from c-900: this caller proves no agent id (- tmux, in no pane of its own)"
+echo 99 >"$T/send.refuse"; rm -f "$T/send.log"
+act ROTATE_CMD=ack ROTATE_ID="$rid" ROTATE_CALLER_PID=2001 ROTATE_ACK_SEND_WAIT=3 >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 1 ]] && grep -qF " $rid ACK FAIL spool-send exit 10: $WHY" "$T/o" && grep -qF " $rid ACK FAIL spool-send exit 10: $WHY" "$D/rotate.log" &&
+  ! grep -q 'older than its sources' <(grep ' ACK ' "$T/o") &&
+  pass "9b. always refused: ACK FAIL carries spool-send's ERROR line (screen + rotate.log), not the WARN" || fail "9b. refused rc=$rc $(grep ' ACK ' "$T/o")"
+[[ "$(grep -c " $rid ACK WAIT spool-send refused (exit 10, try [0-9]): $WHY" "$T/o")" -ge 2 ]] && ! grep -q "^send " "$T/send.log" &&
+  pass "9b. ... each refusal is an ACK WAIT in those words, and nothing was sent" || fail "9b. waits: $(grep ' ACK ' "$T/o")"
+echo 1 >"$T/send.refuse"; rm -f "$T/send.log"
+act ROTATE_CMD=ack ROTATE_ID="$rid" ROTATE_CALLER_PID=2001 >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 ]] && grep -F " $rid ACK WAIT spool-send refused (exit 10, try 1): $WHY" "$T/o" | grep "Nothing was sent\.; again in 1s$" >/dev/null && grep -q " $rid ACK OK sent by pid 2001" "$T/o" &&
+  [[ "$(grep -c '^send c-900 -> c-900 result orch-rotate-' "$T/send.log")" == 1 ]] && { jq -r .task_id "$S/$OLD_ID/outbox/"*.json | grep -x "orch-rotate-$rid" >/dev/null; } &&
+  pass "9b. a refusal that clears: one ACK WAIT, then ACK OK and one ack in the outbox" || fail "9b. cleared rc=$rc $(grep ' ACK ' "$T/o"; cat "$T/send.log"; ls -la "$S/$OLD_ID/outbox/")"
+echo 1 >"$T/send.refuse"
+act ROTATE_CMD=ack ROTATE_ID="$rid" ROTATE_CALLER_PID=2001 ROTATE_ACK_SEND_WAIT=0 >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 1 ]] && grep -qF "ACK FAIL spool-send exit 10: $WHY" "$T/o" && ! grep -q 'ACK WAIT spool-send' "$T/o" &&
+  pass "9b. control: ROTATE_ACK_SEND_WAIT=0 tries once, ACK FAIL with the words" || fail "9b. wait=0 rc=$rc $(grep ' ACK ' "$T/o")"
+! grep -q ERRTRAP "$T/o" && pass "9b. no stray failing command under the ERR trap" || fail "9b. ERRTRAP: $(grep ERRTRAP "$T/o")"
+rm -f "$T/send.refuse"
 
 # --- 11. T-ORCH-PENDING-INPUT (CLE-77951): RETIRE types into an emptied box ---------------------
 # CLE-77939 rotation 20261002T0454Z-orch: the QUIESCE Escape put a queued

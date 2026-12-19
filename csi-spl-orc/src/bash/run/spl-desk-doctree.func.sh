@@ -118,7 +118,30 @@ do_spl_desk_doctree() {
     return 1
   fi
   printf '%s\n' "$out"
-  [[ " create head read " != *" $verb "* ]] || _spl_desk_doctree_link "$verb" "$fs" "$tenant" "$out" "${args[1]:-}"
+  [[ " create head read " != *" $verb "* ]] || _spl_desk_doctree_link "$verb" "$fs" "$tenant" "$out" "$(_spl_desk_doctree_first_pos args)"
+}
+
+# _spl_desk_doctree_first_pos <array name>: prints the verb's first positional
+# argument (its doc id for head and read), skipping flags and their values the
+# way _spl_desk_doctree_full_ids reads them (`--item <v>`, `--item=<v>`, a bare
+# boolean, every arg after `--` a positional), so `read --item <i> <doc>` and
+# `head -- <doc>` link <doc>, never `--item` or `--` (SPL-8522 R7 W1).
+_spl_desk_doctree_first_pos() {
+  local -n _dt_pos="$1"
+  local i a f skip=0 ended=0
+  local bools=" json dotted replace tight tight-end unnumbered "
+  for ((i = 1; i < ${#_dt_pos[@]}; i++)); do
+    a="${_dt_pos[$i]}"
+    (( skip )) && { skip=0; continue; }
+    if (( ! ended )) && [[ "$a" == -- ]]; then ended=1; continue; fi
+    if (( ! ended )) && [[ "$a" == -* ]]; then
+      f="${a#-}"; f="${f#-}"
+      [[ "$f" == *=* || "$bools" == *" $f "* ]] || skip=1
+      continue
+    fi
+    printf '%s' "$a"
+    return 0
+  done
 }
 
 # _spl_desk_doctree_link <verb> <fs> <tenant> <verb output> <first arg>: the
@@ -138,7 +161,7 @@ _spl_desk_doctree_link() {
   if [[ "$verb" == create ]]; then
     id="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("id") or "")' "$out" 2>/dev/null)" || id=""
   fi
-  [[ "$id" =~ ^[0-9A-Za-z-]+$ ]] || { echo "WARN no doc id in the $verb answer: no link printed" >&2; return 0; }
+  [[ "$id" =~ ^[0-9A-Za-z][0-9A-Za-z-]*$ ]] || { echo "WARN no doc id in the $verb answer: no link printed" >&2; return 0; }
   [[ -n "${base%/}" ]] || { echo "WARN the cnf gives no WUI host for ENV=${ENV:-}: no link printed for doc $id" >&2; return 0; }
   if [[ "$fs" == repo ]]; then
     map="${QTO_MAP:-${APP_PATH:-}/csi-spl-doc/doc/md/qto-docs.tsv}"

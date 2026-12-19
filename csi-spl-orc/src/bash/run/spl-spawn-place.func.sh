@@ -70,7 +70,11 @@
 # @description   4. TAKE - the ask is read again first: claimed since the tick
 # @description      read the queue (a hand placement) -> not placed, the tick
 # @description      ends; closed or paused since -> skipped (SPL-7908). Else
-# @description      the row is acked by the orch holder (placing), then
+# @description      the row is acked by the orch holder (placing) and read
+# @description      again: no longer its, or a box's spawn-reply "ok" names
+# @description      its seat (then closed as placed, also at each tick's
+# @description      start for a queued or placing row) -> not launched
+# @description      (SPL-8624); then
 # @description      a. with a placement <vendor>:<slug> and its brief file: the
 # @description         existing launcher, `spawn-window.sh <vendor> auto
 # @description         <SPAWN_PLACE_WORKDIR> <brief> <slug>`; the new id -> done
@@ -415,6 +419,9 @@ spl_spawn_place_tick() {  # HOLDER [home]
   spl_ww_state
   [[ -n "$home" ]] || spl_spawn_group_feed "$holder"
   all="$(spl_spawn_q_rows)" || { do_log "WARN the hub did not answer: nothing placed this tick"; return 0; }
+  if spl_spawn_place_replied_close "$holder" "$all"; then
+    all="$(spl_spawn_q_rows)" || return 0
+  fi
   if [[ -z "$home" ]] && spl_spawn_place_stalled "$holder" "$all"; then
     all="$(spl_spawn_q_rows)" || return 0
   fi
@@ -1636,6 +1643,7 @@ spl_spawn_place_take() {  # HOLDER HEAD
   [[ -n "$closed" || -z "$place" || -z "$brief" ]] || closed="$(spl_spawn_place_no_links "$2" "$brief")"
   spl_spawn_place_unclaimed "$id" || return $?
   spl_spawn_q_op ack "$id" "$holder" >/dev/null || return 0
+  spl_spawn_place_still_ours "$holder" "$id" || return $?
   if [[ -n "$place" && -n "$brief" && -z "$closed" ]] && ! vendor="$(spl_spawn_place_vendor "${place%%:*}" "$brief" "$id")"; then
     spl_spawn_place_hand "$holder" "$2" "$vendor"
   elif [[ -n "$place" && -n "$brief" && -z "$closed" ]]; then
@@ -1676,6 +1684,74 @@ spl_spawn_place_unclaimed() {  # ASK_ID
   esac
   do_log "INFO ask ${1:0:8} left the queue since this tick read it: not placed ($state, SPL-7908)"
   return 10
+}
+
+# 4. SPL-8624: is ask ID still this placer's, read again on the hub after its
+# ack and right before the launch, and has no box already answered a spawn of
+# it? On 2026-12-19 the box2 placer acked ask 865e7630 and launched a second
+# seat while c-294@sat, placed for it by spawn-remote at 16:39Z, had answered
+# "ok" at 16:40Z (cron.out 186852-186854: the close was refused, ask_closed,
+# "placed: c-294@sat"). 0 = acked by HOLDER and no reply: launch; 10 = not
+# launched, one INFO line, the next row goes: closed, declined, paused, back
+# in line or acked by another holder since the ack, or a spawn-reply names
+# its seat (spl_spawn_place_replied: then closed as placed with that seat);
+# 1 = the hub did not answer: nothing launched, the row stays placing.
+spl_spawn_place_still_ours() {  # HOLDER ASK_ID
+  local out state by seat
+  out="$(spl_asks_hub list --fleet "$LANE_FLEET" --role orch 2>/dev/null)" &&
+    out="$(jq -er --arg i "$2" '.asks | arrays | (map(select(.ask_id == $i)) | .[0] // {}) | "\(.state // "closed") \(.acked_by // "-")"' <<<"$out" 2>/dev/null)" ||
+    { do_log "WARN the hub did not answer the read of ask ${2:0:8} after its ack: not launched this tick, it stays placing (SPL-8624)"; return 1; }
+  read -r state by <<<"$out"
+  if [[ "$state" != acked || "$by" != "$1" ]]; then
+    do_log "INFO ask ${2:0:8} is no longer this placer's since its ack ($state, acked by $by): not launched (SPL-8624)"
+    return 10
+  fi
+  seat="$(spl_spawn_place_replied "$1" | awk -F'\t' -v i="$2" '$1 == i { s = $2 } END { print s }')"
+  [[ -n "$seat" ]] || return 0
+  do_log "INFO ask ${2:0:8}: a spawn-reply says $seat runs it: closed as placed, not launched again (SPL-8624)"
+  spl_spawn_placed_close "$2" "$1" "$seat" >&2
+  return 10
+}
+
+# SPL-8624: "<ask_id>\t<ID>@<box>" per ask a box answered "ok" for: a
+# spawn-request (spawn-remote.sh) carrying "ask: <id>" in its head and the
+# spawn-reply "status: ok" whose "request:" is that request's msg_id, both in
+# HOLDER's inbox, outbox or archive, written in the last
+# SPAWN_PLACE_REPLY_MIN (default 240) minutes. A late reply used to reach
+# nobody: the placer had put the row back in line (spawn-window exit 8 on
+# spawn-remote exit 5), or the row stayed placing until a hand close.
+spl_spawn_place_replied() {  # HOLDER
+  local me="${1%@*}" d
+  local -a dirs=()
+  for d in inbox outbox archive; do [[ -d "$SPOOL_ROOT/$me/$d" ]] && dirs+=("$SPOOL_ROOT/$me/$d"); done
+  (( ${#dirs[@]} > 0 )) || return 0
+  find "${dirs[@]}" -maxdepth 1 -type f -name '*.json' -mmin "-${SPAWN_PLACE_REPLY_MIN:-240}" -print0 2>/dev/null |
+    xargs -0r grep -lE 'spawn-(request|reply) v1' 2>/dev/null | tr '\n' '\0' |
+    xargs -0r -n 50 jq -r 'def f($k): map(select(startswith($k + ": "))) | (.[0] // "") | ltrimstr($k + ": ");
+      ((.body // "") | split("\n")) as $l | ($l | .[0:($l | index("---") // length)]) as $h
+      | if $h[0] == "spawn-request v1" then "Q\t\(.msg_id // "")\t\($h | f("ask"))"
+        elif $h[0] == "spawn-reply v1" and ($h | index("status: ok")) then "R\t\($h | f("request"))\t\($h | f("agent"))"
+        else empty end' 2>/dev/null |
+    awk -F'\t' '$2 != "" && $3 != "" { if ($1 == "Q") q[$2] = $3; else r[$2] = $3 }
+      END { for (m in r) if ((m in q) && r[m] ~ /^[a-zA-Z0-9-]+@[a-z0-9][a-z0-9-]*$/) print q[m] "\t" r[m] }'
+}
+
+# 1. SPL-8624: a row of ROWS a box already answered "ok" for is closed as
+# placed with that seat (spl_spawn_placed_close: the sender told, an R7
+# seat's reviewer set), never launched again, never left placing until a
+# hand close or SPAWN_PLACE_LOCK_MIN. Queued rows and rows HOLDER acked
+# (placing); a row another holder acked is that holder's. 0 = one closed.
+spl_spawn_place_replied_close() {  # HOLDER ROWS
+  local id seat n=0
+  local -A map=()
+  while IFS=$'\t' read -r id seat; do [[ -n "$id" ]] && map[$id]="$seat"; done < <(spl_spawn_place_replied "$1")
+  (( ${#map[@]} > 0 )) || return 1
+  while IFS= read -r id; do
+    [[ -n "$id" && -n "${map[$id]:-}" ]] || continue
+    do_log "INFO ask ${id:0:8}: a spawn-reply says ${map[$id]} runs it: closed as placed (SPL-8624)"
+    spl_spawn_placed_close "$id" "$1" "${map[$id]}" >&2 && n=$((n + 1))
+  done < <(jq -r --arg by "$1" '.[] | select(.state == "queued" or (.state == "acked" and (.acked_by // "") == $by)) | .ask_id' <<<"$2")
+  (( n > 0 ))
 }
 
 # The topic a row works for, for the archive read: its discussion (a full or

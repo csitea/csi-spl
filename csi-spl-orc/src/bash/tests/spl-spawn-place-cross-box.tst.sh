@@ -82,6 +82,16 @@
 #      wins): the "held: waiting on" reason stays on the hub (RED on
 #      54ee74be17: dropped, as if SPL-83 had landed); CONTROL: SPL-83 lands,
 #      the same pass takes it off
+#  14. SPL-8624: ask 865e7630 was placed twice on 2026-12-19 (c-294@sat by
+#      spawn-remote, its "ok" reply at 16:40Z, then c-118@box2 by the box2
+#      placer, whose close found the ask done, ask_closed). (a) a head closed
+#      on the hub right after the placer's ack is NOT launched (RED on
+#      fcbd131d60: launched); (b) a placing row (acked by the holder) whose
+#      spawn-reply "ok" is in the holder's spool is closed "placed: <seat>"
+#      at the tick, nothing launched (RED: it stayed placing); (c) a queued
+#      head with such a reply is closed the same way, never launched again
+#      (RED: launched a second seat); CONTROL: an open head, no reply, and a
+#      reply that is not "ok" or names another request: launched
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -165,6 +175,8 @@ for r in rows:
         if r["state"] == "acked" and r["acked_by"] != kv["by"]:
             print("hub refused: ask_held (409): acked by %s" % r["acked_by"], file=sys.stderr); sys.exit(1)
         r["state"], r["acked_by"], r["u"] = "acked", kv["by"], now
+        # ACK_CLOSE: a hand close lands right after this ack (case 14)
+        if os.environ.get("ACK_CLOSE"): r["state"], r["closed_by"], r["reason"] = "done", kv["by"], os.environ["ACK_CLOSE"]
     elif op in ("done", "decline", "dead"):
         r["state"], r["closed_by"], r["reason"], r["u"] = {"done": "done", "decline": "declined", "dead": "dead"}[op], kv["by"], kv.get("reason", ""), now
     elif op == "queue":
@@ -553,6 +565,50 @@ p13home
 [[ "$(field "$P9" hold_reason)" != *"held: waiting on"* ]] &&
   pass "13 CONTROL: SPL-83 landed, the same overwritten line: box-b takes the reason off" ||
   fail "13 control: $(hubrow "$P9") | $(cat "$T/holds.log")"
+
+# 14. SPL-8624: the closed head, the spawn-reply of a placing or queued row ------
+brief box-a reply-row
+S1=73100014-0000-4000-8000-000000000014
+spool_msg() {  # DIR MSG_ID BODY: a v:1 spool file as spool-send writes it
+  mkdir -p "$1" && jq -n --arg m "$2" --arg b "$3" '{v: 1, msg_id: $m, from: "c-001@box-a", body: $b}' >"$1/$(date -u +%Y%m%dT%H%M%SZ)--$2.json"
+}
+req_reply() {  # ASK STATUS REQUEST_REF: the holder's request for ASK and box-b's reply
+  rm -rf "${T:?}/box-a/spool/c-001/outbox" "${T:?}/box-a/spool/c-001/archive"
+  spool_msg "$T/box-a/spool/c-001/outbox" 865e7630-0000-4000-8000-0000000000a1 \
+    "$(printf 'spawn-request v1\nkind: claude\nslug: reply-row\nask: %s\n---\n# brief\nask: 00000000-0000-4000-8000-000000000000' "$1")"
+  spool_msg "$T/box-a/spool/c-001/archive" 865e7630-0000-4000-8000-0000000000b2 \
+    "$(printf 'spawn-reply v1\nstatus: %s\nagent: c-294@box-b\npane: %%16127\nrequest: %s' "$2" "$3")"
+}
+REQ=865e7630-0000-4000-8000-0000000000a1
+fresh; queue box-a "$S1" reply-row 3600; rm -rf "${T:?}/box-a/spool/c-001/outbox" "${T:?}/box-a/spool/c-001/archive"
+out="$(tick box-a LAUNCH_ID=c-118 SPAWN_SHARE_LANES_CMD=false ACK_CLOSE="placed: c-294@box-b" 2>&1)"
+[[ "$(launches reply-row)" == 0 && "$(field "$S1" reason)" == "placed: c-294@box-b" ]] &&
+  grep -q "INFO ask ${S1:0:8} is no longer this placer's since its ack (closed, acked by -): not launched (SPL-8624)" <<<"$out" &&
+  pass "14a a head closed on the hub right after the placer's ack is not launched" || fail "14a closed head: $out | $(hubrow "$S1") | $(cat "$T/launch.log")"
+fresh; queue box-a "$S1" reply-row 3600; req_reply "$S1" ok "$REQ"
+HUB_DIR="$T/hub" SPOOL_DESK_BOX=box-a "$T/bin/hub" ask ack --fleet main --id "$S1" --by c-001@box-a >/dev/null
+out="$(tick box-a LAUNCH_ID=c-118 SPAWN_SHARE_LANES_CMD=false 2>&1)"
+[[ "$(launches reply-row)" == 0 && "$(field "$S1" state)" == "done" && "$(field "$S1" reason)" == "placed: c-294@box-b" ]] &&
+  grep -q "INFO ask ${S1:0:8}: a spawn-reply says c-294@box-b runs it: closed as placed (SPL-8624)" <<<"$out" &&
+  pass "14b a placing row whose box answered ok is closed 'placed: c-294@box-b' by the tick, nothing launched" ||
+  fail "14b placing + reply: $out | $(hubrow "$S1") | $(cat "$T/launch.log")"
+fresh; queue box-a "$S1" reply-row 3600; req_reply "$S1" ok "$REQ"
+out="$(tick box-a LAUNCH_ID=c-118 SPAWN_SHARE_LANES_CMD=false 2>&1)"
+[[ "$(launches reply-row)" == 0 && "$(field "$S1" reason)" == "placed: c-294@box-b" ]] &&
+  pass "14c a queued head whose box answered ok (a late reply) is closed as placed, never launched a second time" ||
+  fail "14c queued + reply: $out | $(hubrow "$S1") | $(cat "$T/launch.log")"
+for how in none failed other; do
+  fresh; queue box-a "$S1" reply-row 3600
+  case "$how" in
+    none) rm -rf "${T:?}/box-a/spool/c-001/outbox" "${T:?}/box-a/spool/c-001/archive" ;;
+    failed) req_reply "$S1" failed "$REQ" ;;
+    other) req_reply "$S1" ok 865e7630-0000-4000-8000-0000000000ff ;;
+  esac
+  out="$(tick box-a LAUNCH_ID=c-118 SPAWN_SHARE_LANES_CMD=false 2>&1)"
+  [[ "$(launches reply-row)" == 1 && "$(field "$S1" reason)" == "placed: c-118@box-a" ]] &&
+    pass "14 CONTROL an open head, reply $how: launched and closed 'placed: c-118@box-a'" ||
+    fail "14 control $how: $out | $(hubrow "$S1") | $(cat "$T/launch.log")"
+done
 
 echo "spl-spawn-place-cross-box: $fails failure(s)"
 (( fails == 0 ))

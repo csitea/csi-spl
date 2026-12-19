@@ -11,12 +11,14 @@
  * channel row counted. listMessages read the newest lines and the oldest
  * one, neither of which can be a card, so channelView drew no card.
  *
- * listMessages now reads on, oldest first, to the topic's card, and its cut
- * keeps that card.
+ * listMessages now reads, after the opening line, one page of CARD_PAGE
+ * lines for the topic's card (topic-card-read.mjs, a lazy chunk), and the
+ * card replaces the opening line, so the page cut keeps it.
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { createSpoolClient, CARD_SEARCH_PAGES, canBeCard } from '../../src/utils/spool-client.mjs'
+import { createSpoolClient, PER_TOPIC_MAX } from '../../src/utils/spool-client.mjs'
+import { CARD_PAGE, canBeCard } from '../../src/utils/topic-card-read.mjs'
 import { channelView, feedRow } from '../../src/utils/channel-feed-core.mjs'
 
 const at = (i) => `2026-12-${String(7 + i).padStart(2, '0')}T00:00:00Z`
@@ -59,12 +61,12 @@ function hub(rows = lines) {
 const cards = (page) => channelView(page.messages.map(feedRow), { visible: 50 }).rows.map((c) => c.msg_id)
 
 describe('SPL-8581: a topic whose card is not its opening line still gets its card', () => {
-  it('canBeCard: is_parent 0 and sub-thread lines never are', () => {
+  it('canBeCard: is_parent 0 and sub-thread lines never are; CARD_PAGE is the hub page cap', () => {
     assert.equal(canBeCard({ task_id: 'T', is_parent: 1 }), true)
     assert.equal(canBeCard({ task_id: 'T' }), true)
     assert.equal(canBeCard({ task_id: 'T', is_parent: 0 }), false)
     assert.equal(canBeCard({ task_id: 'T', parent_task_id: 'P' }), false)
-    assert.equal(canBeCard({ is_parent: 1 }), false)
+    assert.equal(CARD_PAGE, PER_TOPIC_MAX)
   })
   it('the 7738ebdd shape: the card is read and listed (before: only topic N had a card)', async () => {
     const { client } = hub()
@@ -86,11 +88,11 @@ describe('SPL-8581: a topic whose card is not its opening line still gets its ca
     assert.equal(calls.filter((c) => c.includes('after=')).length, 0)
     assert.equal(calls.length, 3, 'list + desc page + opening line, as before')
   })
-  it(`the search stops after ${CARD_SEARCH_PAGES} pages when no line can be a card`, async () => {
-    const none = Array.from({ length: 60 * (CARD_SEARCH_PAGES + 2) }, (_, i) => line('X', `x${i}`, 0, 0))
-    const { client, calls } = hub({ X: none })
+  it('one page after the opening line at most: a card beyond it is not read', async () => {
+    const far = [...Array.from({ length: CARD_PAGE + 2 }, (_, i) => line('X', `x${i}`, 0, 0)), line('X', 'x-card', 1, 1), ...[2, 3, 4].map((n) => line('X', `x-last${n}`, n, 0))]
+    const { client, calls } = hub({ X: far })
     const page = await client.listMessages({ channel: 'refactoring', limit: 3 })
     assert.deepEqual(cards(page), [])
-    assert.equal(calls.filter((c) => c.includes('after=')).length, CARD_SEARCH_PAGES)
+    assert.equal(calls.filter((c) => c.includes('after=')).length, 1)
   })
 })

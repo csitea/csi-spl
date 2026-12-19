@@ -452,7 +452,8 @@ spl_spawn_place_tick() {  # HOLDER [home]
   if why="$(spl_spawn_place_no_room)"; then
     spl_spawn_place_seat_take "$holder" "$rows" "$why" && return 0
     [[ -z "$home" ]] && spl_spawn_place_preempt_take "$holder" "$head" "$rows" "$why" && return 0
-    do_log "INFO hold: $why; ask $(jq -r '.ask_id[0:8]' <<<"$head") stays position $(jq -r '"\(.position) of \(.queue_len)"' <<<"$head")"
+    # SPL-8608: the UTC time of each hold, for do_spl_spawn_place_gap_report
+    do_log "INFO hold: $why; ask $(jq -r '.ask_id[0:8]' <<<"$head") stays position $(jq -r '"\(.position) of \(.queue_len)"' <<<"$head"); at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     return 0
   fi
   head="$(spl_spawn_place_band "$head" "$rows" "$holder")"
@@ -1381,18 +1382,20 @@ spl_spawn_place_preempt() {  # HEAD WHY [HOLDER]
 # placed lane (<asks dir>/.place.agent, written by its launch) shows progress
 # since the launch (spl_spawn_place_progress), else at SPAWN_PLACE_GAP_MIN
 # (10). No progress signal at all, or a failed launch (no .place.agent newer
-# than .place.last), holds to the ceiling.
+# than .place.last), holds to the ceiling. The floor line names the placed
+# lane too (SPL-8608), so do_spl_spawn_place_gap_report splits every gap
+# minute by the box the lane went to.
 spl_spawn_place_gap_hold() {
   local d last now agent="" ceil=$(( ${SPAWN_PLACE_GAP_MIN:-10} * 60 )) floor=$(( ${SPAWN_PLACE_GAP_FLOOR_MIN:-3} * 60 ))
   d="$(spool_asks_dir)"; now="$(date +%s)"
   last="$(stat -c %Y "$d/.place.last" 2>/dev/null || echo 0)"
   (( now - last >= ceil )) && return 1
   (( floor > ceil )) && floor=$ceil
-  (( now - last < floor )) && { printf 'the last placement started under %s min ago (the floor)' "${SPAWN_PLACE_GAP_FLOOR_MIN:-3}"; return 0; }
   if (( $(stat -c %Y "$d/.place.agent" 2>/dev/null || echo 0) >= last )); then
     agent="$(head -1 "$d/.place.agent" 2>/dev/null)"
     [[ "$agent" =~ ^${SPOOL_AGENT_ID_NEW_RX}(@[a-z0-9-]+)?$ ]] || agent=""
   fi
+  (( now - last < floor )) && { printf 'the last placement started under %s min ago (the floor), its lane %s' "${SPAWN_PLACE_GAP_FLOOR_MIN:-3}" "${agent:-unknown}"; return 0; }
   [[ -n "$agent" ]] && spl_spawn_place_progress "$agent" "$last" && return 1
   printf 'the last placement started under %s min ago and %s has no heartbeat or token-burn progress since' "${SPAWN_PLACE_GAP_MIN:-10}" "${agent:-its lane}"
   return 0
@@ -1409,8 +1412,13 @@ spl_spawn_place_gap_hold() {
 #      buckets.tsv in spl_token_burn_state_dir (no dir: no proof); for a
 #      lane on another box: the hub's GET /v1/operator/fleet-tokens
 #      by_agent row of <box, ID> (spl_spawn_place_burn_hub), where every box
-#      pushes its buckets.
-# A pane that is only alive (an unmetered sample) is no progress.
+#      pushes its buckets. A grok lane's row counts unmetered too
+#      (SPL-8608): grok writes its token counts (usage.json) only when a
+#      turn ends, and a lane's first turn often runs past the 10 min cap,
+#      so the box's collector sends an unmetered grok sample for each
+#      minute the session logged a model answer (updates.jsonl), and only
+#      then: no grok sample says a pane is merely alive.
+# A pane that is only alive (an unmetered agy or qwen sample) is no progress.
 spl_spawn_place_progress() {  # AGENT LAST
   local id="${1%@*}" box="${ASKS_BOX:-}" ts f
   [[ "$1" == *@* ]] && box="${1#*@}"
@@ -1428,7 +1436,7 @@ spl_spawn_place_progress() {  # AGENT LAST
     return
   fi
   ts="$(spl_spawn_place_burn_hub | jq -r --arg a "$id" --arg b "$box" \
-    '[.by_agent[]? | select(.agent_id == $a and .box == $b and .is_metered == true) | .last_active] | max // empty' 2>/dev/null)"
+    '[.by_agent[]? | select(.agent_id == $a and .box == $b and (.is_metered == true or .vendor == "grok")) | .last_active] | max // empty' 2>/dev/null)"
   [[ -n "$ts" ]] && (( $(spl_spawn_place_epoch "$ts") + 60 > $2 ))
 }
 

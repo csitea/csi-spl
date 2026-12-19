@@ -791,7 +791,8 @@ EOF_PY
 # whose row (_spl_review_go_row, matched by the sha only) names the author,
 # and whose seat is not gone (_spl_review_go_gone). A slug and its
 # hand-<box>-<slug> are one seat (SPL-5670: the window title, so the WAIT
-# line, drops the prefix the hand placement's brief name carries).
+# line, drops the prefix the hand placement's brief name carries). Only a
+# review seat's brief counts (_spl_review_go_is_seat, SPL-8617).
 _spl_review_go_siblings() {
   local own f slug base gone miss=()
   own="${9:-$(_spl_review_go_slug "$1" "$2" "${7:-}" "$3" "$4" "${8:-}")}"
@@ -799,6 +800,7 @@ _spl_review_go_siblings() {
   while IFS= read -r f; do
     slug="${f##*/}" && slug="${slug%.md}" && base="$(_spl_review_go_bare "$slug")"
     [[ "$base" == "$own" ]] || { [[ -n "$2" ]] && cmp -s "$f" "$2"; } && continue
+    _spl_review_go_is_seat "$f" || continue
     [[ "$(_spl_review_go_row "$f" "$4" '@@no-task@@' | cut -f1)" == "$3" ]] || continue
     grep -qE "^WAIT [^ ]+ [^ ]+ [^ ]+ $3 [^ ]+ $4 (hand-[A-Za-z0-9._]+-)?${base//./\\.}\$" "$5" 2>/dev/null && continue
     if gone="$(_spl_review_go_gone "$base" "$4" "$6")"; then
@@ -809,6 +811,20 @@ _spl_review_go_siblings() {
     miss+=("$slug")
   done < <(grep -lF -- "${4:0:7}" "$SPOOL_ROOT"/dispatch/briefs/*.md 2>/dev/null)
   echo "${miss[*]}"
+}
+
+# _spl_review_go_is_seat <brief>: 0 when the brief places a review seat
+# (SPL-8617): its slug ends -reviewer or -review (a -r<n> round allowed), its
+# title is an R7 REVIEW or starts "Lane brief: review", or it carries a
+# Review-Half: / Review-Pair: line. A land brief (or any other) names the sha
+# only to carry the GO condition: rc 1, never a sibling.
+_spl_review_go_is_seat() {
+  local slug="${1##*/}" title
+  slug="${slug%.md}"
+  [[ "$slug" =~ -review(er)?(-r[0-9]+)?$ ]] && return 0
+  grep -qE '^Review-(Half|Pair):' "$1" 2>/dev/null && return 0
+  title="$(grep -m1 '^# ' "$1" 2>/dev/null)"
+  [[ "$title" == *"R7 REVIEW"* || "$title" =~ ^#\ *Lane\ brief:\ *(R7\ )?([Rr]eview|REVIEW)([^A-Za-z]|$) ]]
 }
 
 # _spl_review_go_pair_fail <holder> <reviewer> <its brief> <sha>: in a

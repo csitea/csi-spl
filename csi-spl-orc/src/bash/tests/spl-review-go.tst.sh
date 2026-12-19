@@ -371,6 +371,11 @@
 #        waits at rc 10 for the other seat (and catches its FAIL), and the
 #        WAIT line carries the cross-box reviewer's own slug so the second
 #        seat's PASS sends the one GO.
+#    58. a land brief is no review seat (SPL-8617): RED CONTROL the grok
+#        PASS while a live LAND brief names the author and sha (written
+#        before the PASS, it carries the GO condition) -> GO (was rc 10,
+#        WAIT on the lander); control: a real second seat (-reviewer) with
+#        that land brief still waits at rc 10, for the seat alone.
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -2973,6 +2978,25 @@ run50 REVIEW_GO_MSG="$f"; rc=$?
 (( rc == 10 && $(gos) == 0 && $(waits) == 1 )) && grep -q 'FAIL from g-111@boxb on this sha' "$T/s/sent.log" &&
   pass "57. two-seat pair: cross-box seat resolved via review-verified still holds on other seat's FAIL" ||
   fail "57. pair fail rc=$rc gos=$(gos) sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"
+
+# --- 58. a land brief naming the reviewed sha is no review seat (SPL-8617) ---------------------------------
+# lbrief <slug>: a LAND brief that names the author and the sha (the holder's GO condition)
+# shellcheck disable=SC2016 # the backticks are markdown, not an expansion
+lbrief() { printf '# Lane brief: LAND SPL-1 (a small orc fix), grok R7 PASS + line ok\n\nAuthor c-222@boxa (claude). Branch `review/c002-x` at `%s`. Land it once the GO is sent.\n' "${SHA:0:12}" >"$S/dispatch/briefs/$1.md"; }
+reset14; lbrief c003-x-land; live c-555 c003-x-land
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 58000000-0000-4000-8000-000000000001)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 && $(gos) == 1 && $(waits) == 0 )) && grep -qE "^PASS [^ ]+ 58000000-0000-4000-8000-000000000001 $TASK c-222 g-111 $SHA$" "$LOG" &&
+  pass "58. RED CONTROL: a live LAND brief naming the author and sha is no review seat -> GO, no rc 10" ||
+  fail "58. land brief rc=$rc gos=$(gos) waits=$(waits) sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"
+reset14; lbrief c003-x-land; live c-555 c003-x-land
+pbrief c002-x-agy-reviewer "Author c-222@boxa (claude). Branch \`review/c002-x\` at \`${SHA:0:12}\`."; live a-333 c002-x-agy-reviewer
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 58000000-0000-4000-8000-000000000002)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 10 && $(gos) == 0 && $(waits) == 1 )) && grep -q 'other review seat(s): c002-x-agy-reviewer\.' "$T/s/sent.log" &&
+  ! grep -q 'c003-x-land' "$T/s/sent.log" &&
+  pass "58. control: a real second seat still waits at rc 10 for the seat alone, never the land brief" ||
+  fail "58. pair rc=$rc gos=$(gos) waits=$(waits) sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

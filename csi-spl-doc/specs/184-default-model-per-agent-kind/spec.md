@@ -864,6 +864,9 @@ itself an alert, and a cached model list is thrown away when it happens.
   does not name. The cnf names the `agent_model` default, every `by_kind`
   cell and, for agy, the `agy_fallback` models. The calls are counted by
   `scripts/model-audit.py`. Test: `csi-spl-orc/src/bash/tests/agent-model-audit.tst.sh`.
+  A claude login that moved between two accounts the Auth Replicator trusts
+  (`_ar_trusted`, its SPL-8387 go; matched on the first 8 hex of their
+  sha256) is one INFO line in the log, not an alert (SPL-8512).
 
 Not yet covered (outside this lane, to file separately): the WUI's per-kind
 model values reaching a launch on the same path as the cnf (section 3.4,

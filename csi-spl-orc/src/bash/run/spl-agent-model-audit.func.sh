@@ -6,7 +6,9 @@
 # @description (box-crons manifest row agent-model-audit), no agent session.
 # @description Per vendor with a log reader (agy, claude) it posts ONE line in
 # @description the #alerts channel when (1) the CLI's signed-in account changed
-# @description since the last run (sha256/8 of the address, never the address),
+# @description since the last run (sha256/8 of the address, never the address;
+# @description a claude move between two trusted accounts, the Auth Replicator's
+# @description SPL-8387 go, is one INFO line and no alert, SPL-8512),
 # @description or (2) a seat's session log holds model calls of the last
 # @description MODEL_AUDIT_HOURS that the cnf does not name (env.box.agent_model
 # @description default and by_kind cells, and for agy the agy_fallback models):
@@ -39,14 +41,18 @@ do_spl_agent_model_audit() {
   for v in ${MODEL_AUDIT_VENDORS:-agy claude}; do
     now[$v]="$(spool_agent_account_hash "$v" 2>/dev/null)" || now[$v]="${was[$v]:-}"
     if [[ -n "${was[$v]:-}" && -n "${now[$v]}" && "${was[$v]}" != "${now[$v]}" ]]; then
-      lines+="${lines:+$'\n'}${SPOOL_BOX_TAG:-${BOX_TAG:-this box}}: the $v login changed account (${was[$v]} -> ${now[$v]}, sha256/8); its models may differ"
+      if spl_agent_model_audit_trusted_move "$v" "${was[$v]}" "${now[$v]}"; then
+        do_log "INFO the $v login moved between two trusted accounts (${was[$v]} -> ${now[$v]}, sha256/8): the Auth Replicator's move, no alert"
+      else
+        lines+="${lines:+$'\n'}${SPOOL_BOX_TAG:-${BOX_TAG:-this box}}: the $v login changed account (${was[$v]} -> ${now[$v]}, sha256/8); its models may differ"
+      fi
     fi
     while IFS=$'\t' read -r line; do
       [[ -n "$line" ]] && { lines+="${lines:+$'\n'}$line"; bad=$((bad + 1)); }
     done < <(spl_agent_model_audit_calls "$v" "$feat" "$hours")
   done
   if [[ -z "$lines" ]]; then
-    do_log "OK agent model audit: every seat ran a cnf model in the last ${hours} h; no login changed account"
+    do_log "OK agent model audit: every seat ran a cnf model in the last ${hours} h; no login changed account but between trusted ones"
   elif [[ "$dry" == 1 ]]; then
     printf 'PLAN post in #alerts: %s\n' "$lines"
   elif spl_agent_model_audit_post "agent model audit (spec 184 11, SPL-7759):"$'\n'"$lines"; then
@@ -58,6 +64,21 @@ do_spl_agent_model_audit() {
   mkdir -p "$(dirname "$st")" || return 1
   for v in "${!now[@]}"; do [[ -n "${now[$v]}" ]] && printf '%s\t%s\n' "$v" "${now[$v]}"; done | sort >"$st.tmp.$$" &&
     mv -f "$st.tmp.$$" "$st"
+}
+
+# 0 when VENDOR is claude and both WAS and NOW (sha256/8 of the lower-cased
+# address) are trusted accounts: _ar_trusted (the Auth Replicator's own list,
+# cnf env.box.auth_replicator.trusted_accounts + the private overlay's
+# claude_trusted_accounts) gives each as the full sha256 of the lower-cased
+# address, so an 8-hex hash matches the first 8 hex of one of them. The
+# replicator moves claude logins only; an agy change always alerts. No
+# address reaches argv or a line: only hashes are compared.
+spl_agent_model_audit_trusted_move() {  # VENDOR WAS NOW
+  local t
+  [[ "$1" == claude && "$2" =~ ^[0-9a-f]{8}$ && "$3" =~ ^[0-9a-f]{8}$ ]] || return 1
+  declare -F _ar_trusted >/dev/null || return 1
+  t=",$(_ar_trusted 2>/dev/null),"
+  [[ "$t" =~ ,$2[0-9a-f]{56}, && "$t" =~ ,$3[0-9a-f]{56}, ]]
 }
 
 # The models the cnf names for VENDOR, comma-joined: the default, every

@@ -13,6 +13,10 @@
 #   4. a cnf that names no agy model checks no calls
 #   5. the agy_fallback models count as named (a fallback seat is no alarm)
 #   6. the manifest row agent-model-audit runs the cron script once a day
+#   7. the claude login (SPL-8512): a move between two accounts the Auth
+#      Replicator trusts (_ar_trusted, full sha256) is one INFO line and no
+#      post; a move to an untrusted account posts its line (hashes only)
+#      RED CONTROL 7: on the parent function the trusted move posts.
 #   RED CONTROL: case 1 with the cnf naming Hydrogen names the Neon seat and
 #   not the Hydrogen one, so the seat line is the cnf comparison's doing.
 #------------------------------------------------------------------------------
@@ -36,9 +40,9 @@ login() {  # ADDRESS STAMP: a cli log of a start at STAMP whose auth names ADDRE
 }
 hash8() { printf '%s' "$1" | sha256sum | cut -c1-8; }
 run() {
-  SNIPPET='do_spl_agent_model_audit' IN_ORC_RUN='spl-agent-model-audit' in_orc SPOOL_ROOT="$T/spool" SPOOL_LIVE_OK=1 \
+  SNIPPET='do_spl_agent_model_audit' IN_ORC_RUN='spl-agent-model-audit spl-auth-replicator' in_orc SPOOL_ROOT="$T/spool" SPOOL_LIVE_OK=1 \
     SPOOL_AGENT_USER="$(id -un)" SPOOL_AGENT_HOME="$H" SPOOL_AGENT_MODEL_CNF="$T/cnf.yaml" SPOOL_BOX_TAG=box-a \
-    MODEL_AUDIT_CMD="$T/post-ok" MODEL_AUDIT_STATE="$T/st.tsv" MODEL_AUDIT_VENDORS=agy MODEL_AUDIT_HOURS=9999 "$@" 2>&1
+    AUTH_REPLICA_CNF="$T/ar.yaml" SPL_PRIVATE_CNF="$T/no-private.yaml" MODEL_AUDIT_CMD="$T/post-ok" MODEL_AUDIT_STATE="$T/st.tsv" MODEL_AUDIT_VENDORS=agy MODEL_AUDIT_HOURS=9999 "$@" 2>&1
 }
 n() { [ -s "$T/posts" ] && grep -c 'ran ' "$T/posts" || echo 0; }
 
@@ -88,6 +92,21 @@ out="$(run DRY_RUN=0)"
 grep -qE '^agent-model-audit +\| 17 6 \* \* \* +\| src/bash/scripts/agent-model-audit-cron.sh +\| agent-model-audit/cron.log \| +\| desk$' "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" &&
   [ -x "$PROJ_ROOT/src/bash/scripts/agent-model-audit-cron.sh" ] &&
   pass "6. the manifest row runs the cron script daily" || fail "6. manifest row"
+
+# 7
+printf 'env:\n  box:\n    auth_replicator:\n      trusted_accounts: [Trusted.One@example.com, trusted.two@example.com]\n' >"$T/ar.yaml"
+claude_login() { printf '{"oauthAccount":{"emailAddress":"%s"}}\n' "$1" >"$H/.claude.json"; }
+rm -f "$T/st.tsv"; : >"$T/posts"; cnf gemini-4-neon-high
+claude_login trusted.one@example.com; out="$(run DRY_RUN=0 MODEL_AUDIT_VENDORS=claude)"
+grep -qx "claude	$(hash8 trusted.one@example.com)" "$T/st.tsv" 2>/dev/null &&
+  pass "7. the first claude run records the account hash" || fail "7. first run ($out)"
+claude_login Trusted.Two@example.com; out="$(run DRY_RUN=0 MODEL_AUDIT_VENDORS=claude)"
+[ ! -s "$T/posts" ] && grep -q "INFO the claude login moved between two trusted accounts ($(hash8 trusted.one@example.com) -> $(hash8 trusted.two@example.com), sha256/8)" <<<"$out" &&
+  ! grep -q '@example.com' <<<"$out" && grep -qx "claude	$(hash8 trusted.two@example.com)" "$T/st.tsv" &&
+  pass "7. a trusted -> trusted move: an INFO line, no post, the new hash kept" || fail "7. trusted move ($out; $(cat "$T/posts"))"
+claude_login stranger@example.com; out="$(run DRY_RUN=0 MODEL_AUDIT_VENDORS=claude)"
+grep -q "box-a: the claude login changed account ($(hash8 trusted.two@example.com) -> $(hash8 stranger@example.com), sha256/8)" "$T/posts" &&
+  ! grep -q '@example.com' "$T/posts" && ! grep -q '@example.com' <<<"$out" && pass "7. a trusted -> untrusted move posts its line, hashes only" || fail "7. untrusted move ($out; $(cat "$T/posts"))"
 
 echo "agent-model-audit: $fails failure(s)"
 [ "$fails" -eq 0 ]

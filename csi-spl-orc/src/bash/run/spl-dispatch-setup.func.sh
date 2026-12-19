@@ -286,12 +286,16 @@ spl_dispatch_cnf() {
 
 # spl_dispatch_desk_owner: the OS user whose state root holds this box's desks
 # (SPL-7894): DISPATCH_DESK_USER, else spl_desk_user (SPOOL_DESK_USER), else the
-# agent user (DISPATCH_AGENT_USER, SPOOL_AGENT_USER). Empty when that is the
-# runner itself: the runner's own root, as before.
+# box user (SPOOL_BOX_USER, environment or box.env, else DISPATCH_BOX_USER), as
+# spool_desk_user defaults it (spec 069 section 8.3). Never the agent user: a
+# box whose box.env sets no SPOOL_DESK_USER keeps its desks under the box user,
+# and the heal looked under the agent user's home (SPL-8510). Empty when that
+# is the runner itself: the runner's own root, as before.
 spl_dispatch_desk_owner() {
   local u="${DISPATCH_DESK_USER:-}"
   [[ -n "$u" ]] || ! declare -F spl_desk_user >/dev/null || u="$(spl_desk_user)"
-  [[ -n "$u" ]] || u="${DISPATCH_AGENT_USER:-$(spl_box_key SPOOL_AGENT_USER)}"
+  [[ -n "$u" ]] || u="$(spl_box_key SPOOL_BOX_USER)"
+  [[ -n "$u" ]] || u="${DISPATCH_BOX_USER:-}"
   [[ "$u" == "$(id -un)" ]] || printf '%s' "$u"
 }
 

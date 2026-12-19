@@ -150,11 +150,11 @@ out="$(run spl_desk_cron_checkout SPL_DESK_CRON_CREATE=1)"; rc=$?
 still='FATAL /r/repo is still a shallow clone: git -C /r/repo fetch --unshallow origin failed'
 touch "$SHALLOW"
 out="$(GIT_FAIL_ON=--unshallow run spl_desk_cron_checkout SPL_DESK_CRON_CREATE=1)"; rc=$?
-[ "$rc" = 1 ] && grep -qxF "$still" <<<"$out" && ! calls | grep -q 'worktree add' &&
+[ "$rc" = 1 ] && grep -qxF "$still" <<<"$out" && ! grep -q 'worktree add' <<<"$(calls)" &&
   pass "7. a failed unshallow: FATAL, rc 1, no worktree add" || fail "7. unshallow fails ($rc: $out / $(calls))"
 touch "$SHALLOW"
 out="$(run spl_desk_cron_checkout SPL_DESK_CRON_CREATE=1 GIT_KEEP_SHALLOW=1)"; rc=$?
-[ "$rc" = 1 ] && grep -qxF "$still" <<<"$out" && ! calls | grep -q 'worktree add' &&
+[ "$rc" = 1 ] && grep -qxF "$still" <<<"$out" && ! grep -q 'worktree add' <<<"$(calls)" &&
   pass "7. still shallow after the unshallow: FATAL, rc 1, no worktree add" || fail "7. still shallow ($rc: $out / $(calls))"
 rm -f "$SHALLOW"
 

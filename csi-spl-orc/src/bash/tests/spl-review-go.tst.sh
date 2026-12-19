@@ -2507,6 +2507,21 @@ TASK="$NT_UUID"; reset3; TASK="$NT" vnote 20261028T120100Z c-001@boxb $M ok - "a
 run50 REVIEW_GO_MSG="$f"; goed "53. GREEN relayed named review task matched by note spool task_id=<local name> without task=" $? $M
 TASK="$NT_UUID"; reset3; TASK="$RV_UUID" vnote 20261028T120100Z c-001@boxb $M ok - "author=c-222@boxa branch=review/c002-x task=other-name"
 run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "53. RED CONTROL relayed named review task whose task= names another name -> rc 3" $? 3 "no review-verified note"
+# SPL-8493: the SPL-8395 row 2 fields (sat's c-003 held rc 6 VERIFY-WAIT on 2026-12-18): the review
+# on its own uuid task, the reviewer's log on boxb; boxb's role seat 1 answers on the relayed
+# review-verify uuid5 task_id with no task= (the note as the sender wrote it then), and with
+# task=<the review task> (as it writes it since 2d3c7a33e); the note in the holder's archive/
+M=50000000-0000-4000-8000-000000008493
+TASK=403ec93e-0000-4000-8000-000000008493
+vrc6() { TASK="$RV_UUID" msg 20261028T120100Z c-001@boxb "review-verified: $M $SHA line=ok author-brief=none$1" "5$(printf '%07d' "$RANDOM")-0000-4000-8000-000000008493" note archive >/dev/null; }
+reset; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M)
+run50 REVIEW_GO_MSG="$f"; waited "53. SPL-8493 rc 6 on a uuid review task, no note yet" $?
+reset; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M); vrc6 ""
+run50 REVIEW_GO_MSG="$f"; goed "53. SPL-8493 RED CONTROL rc 6: an archived note on the relayed review-verify uuid5, no task= -> GO" $? $M
+reset; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M); vrc6 " author=c-222@boxa branch=review/c002-x task=$TASK"
+run50 REVIEW_GO_MSG="$f"; goed "53. SPL-8493 rc 6: the note as the sender writes it now (task=<review task>) -> GO" $? $M
+reset; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M); vrc6 " task=665f4b9c-787d-5511-bf62-54f5ec000000"
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "53. SPL-8493 control rc 6: task= names another review task -> held" $? 6 "no review-verified note"
 TASK="$OLD_TASK"
 # the cron scan: a waiting message is checked again; the note arrives -> one GO
 M=50000000-0000-4000-8000-000000000004

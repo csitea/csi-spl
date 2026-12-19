@@ -15,6 +15,9 @@
 #      that class -> no blocker
 #   3. review-seat pick, a bypass log whose GO ids are over 200 KiB: the
 #      queued reviewer row is picked (red before the fix)
+#   3c. SPL-8596: a seat flagged bypass on the GO on the hub, absent from the
+#      local log, is taken before an older bug row (red before); CONTROL: a
+#      plain bypass feature and a reviewer on another owner msg are no seats
 #   3b. SPL-6834: logged -panel-seat, -panel-seat-grok-2 and -panel-seat-3 rows
 #      are seats, -panel-seat-no-ui-swap and a plain slug are not (red before)
 #   Bands by phase (spec 166 row B2, SPL-4499): the share is computed by the
@@ -141,6 +144,29 @@ run spl_spawn_place_seats "$panel_rows"
 run spl_spawn_place_seat "$panel_rows"
 [[ "$(jq -r .placement "$T/out" 2>/dev/null)" == grok:a-panel-seat ]] && pass "3b the first logged seat is the -panel-seat row" ||
   fail "3b seat pick: out $(head -c 200 "$T/out") | err $(head -c 300 "$T/err")"
+# 3c. SPL-8596: a review seat queued on ANOTHER box (its hub row flagged bypass
+# on the GO, its ask in that box's bypass log, not in this one) is taken before
+# an older bug row, with this box's log holding other ids and with no log at
+# all; CONTROL: a plain feature row flagged bypass on the GO (no seat slug) and
+# a reviewer row flagged bypass on another owner msg keep today's FIFO
+xb_rows="$(jq -n -c --arg go "$GO" '[{ask_id: "xb000000-1", state: "queued", class: "bug", position: 1, priority: 4},
+  {ask_id: "xb000000-2", state: "queued", class: "feature", position: 2, priority: 4, flag: "bypass", flag_msg: $go, placement: "claude:spl-8498-reviewer"}]')"
+xb_ctl="$(jq -n -c --arg go "$GO" '[{ask_id: "xb000000-1", state: "queued", class: "bug", position: 1, priority: 4},
+  {ask_id: "xb000000-3", state: "queued", class: "feature", position: 2, priority: 4, flag: "bypass", flag_msg: $go, placement: "claude:spl-8498-plain-fix"},
+  {ask_id: "xb000000-4", state: "queued", class: "feature", position: 3, priority: 4, flag: "bypass", flag_msg: "8cb6cc7d-0000-4000-8000-000000000000", placement: "claude:spl-8499-reviewer"}]')"
+cp "$T/asks/bypass.tsv" "$T/bypass.keep"
+for logc in "other ids" "no log"; do
+  [[ "$logc" == "no log" ]] && rm -f "$T/asks/bypass.tsv"
+  run spl_spawn_place_band "$(jq -c '.[0]' <<<"$xb_rows")" "$xb_rows"
+  [[ "$(jq -r .ask_id "$T/out" 2>/dev/null)" == xb000000-2 ]] && grep -q "INFO review-seat pick: ask xb000000" "$T/err" &&
+    pass "3c a seat flagged bypass on the GO on the hub, not in this box's log ($logc): taken before the older bug row" ||
+    fail "3c cross-box seat ($logc): out $(head -c 200 "$T/out") | err $(head -c 300 "$T/err")"
+  run spl_spawn_place_seats "$xb_ctl"
+  [[ "$(cat "$T/out")" == '[]' ]] &&
+    pass "3c CONTROL ($logc): a plain bypass feature and a reviewer on another owner msg are no seats" ||
+    fail "3c control ($logc): out $(head -c 300 "$T/out") | err $(head -c 300 "$T/err")"
+done
+cp "$T/bypass.keep" "$T/asks/bypass.tsv"
 
 # 4-8. bands by phase ------------------------------------------------------------
 NIGHT=2026-01-15T22:00Z DAY=2026-01-15T12:00Z

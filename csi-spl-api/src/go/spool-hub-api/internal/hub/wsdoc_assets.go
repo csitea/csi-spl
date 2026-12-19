@@ -311,8 +311,12 @@ func docAssetAttrs(raw json.RawMessage, path, id string) (string, error) {
 }
 
 // fileKept reports whether a blob of tenant must stay although no message
-// carries it: a doc's attrs.assets names it. A store without docs keeps none.
+// carries it: a doc's attrs.assets names it, or a fleet ask names it as its
+// brief (askBriefHeld, SPL-8520). A store without docs keeps no doc asset.
 func (s *Server) fileKept(ctx context.Context, tenant, fileID string) (bool, error) {
+	if held, err := s.askBriefHeld(ctx, tenant, fileID); err != nil || held {
+		return held, err
+	}
 	d, ok := s.o.Store.(docAssetStore)
 	if !ok {
 		return false, nil

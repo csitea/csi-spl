@@ -18,7 +18,7 @@ const askCols = `ask_id, role, kind, from_agent, topic, summary, state, deadline
 	class, flag, flag_msg, flag_by, flag_at,
 	lock_until, lease_s, gen, dedupe_key, issue_key, vendor_allow, needs, not_by, COALESCE(discussion::text, ''),
 	COALESCE(priority, 0), COALESCE(priority_by, ''), priority_at, COALESCE(queue_rank, 0), COALESCE(rank_by, ''), rank_at,
-	COALESCE(hold_reason, ''), source_msg_ids::text[]`
+	COALESCE(hold_reason, ''), source_msg_ids::text[], brief_sha`
 
 func scanAsk(row pgx.Row, fleet string, now time.Time) (FleetAsk, error) {
 	a := FleetAsk{Fleet: fleet}
@@ -27,7 +27,7 @@ func scanAsk(row pgx.Row, fleet string, now time.Time) (FleetAsk, error) {
 		&a.Reason, &a.RaisedN, &raised, &escalated, &a.WriterBox, &a.CreatedAt, &a.UpdatedAt, &enqueued, &a.Placement,
 		&a.Class, &a.Flag, &a.FlagMsg, &a.FlagBy, &flagAt,
 		&lockUntil, &a.LeaseS, &a.Gen, &a.DedupeKey, &a.IssueKey, &a.VendorAllow, &a.Needs, &a.NotBy, &a.Discussion,
-		&a.OwnPriority, &a.PriorityBy, &prioAt, &a.QueueRank, &a.RankBy, &rankAt, &a.HoldReason, &a.SourceMsgIDs); err != nil {
+		&a.OwnPriority, &a.PriorityBy, &prioAt, &a.QueueRank, &a.RankBy, &rankAt, &a.HoldReason, &a.SourceMsgIDs, &a.BriefSHA); err != nil {
 		return a, err
 	}
 	if a.NotBy == nil {
@@ -134,13 +134,14 @@ func writeAsk(ctx context.Context, tx pgx.Tx, tenant string, a FleetAsk) error {
 		raised_n = $8, raised_at = $9, escalated_at = $10, writer_box = $11, updated_at = $12,
 		enqueued_at = $13, placement = $14, lock_until = $15, gen = $16, not_by = $17,
 		class = $18, flag = $19, flag_msg = $20, flag_by = $21, flag_at = $22,
-		queue_rank = NULLIF($23, 0)::bigint, rank_by = NULLIF($24, ''), rank_at = $25, hold_reason = NULLIF($26, '')
+		queue_rank = NULLIF($23, 0)::bigint, rank_by = NULLIF($24, ''), rank_at = $25, hold_reason = NULLIF($26, ''),
+		issue_key = $27, brief_sha = $28
 		WHERE tenant_id = $1 AND fleet = $2 AND ask_id = $3`,
 		tenant, a.Fleet, a.AskID, a.State, a.AckedBy, a.ClosedBy, a.Reason, a.RaisedN,
 		nullTime(a.RaisedAt), nullTime(a.EscalatedAt), a.WriterBox, a.UpdatedAt,
 		nullTime(a.EnqueuedAt), a.Placement, nullTime(a.LockUntil), a.Gen, notByArr(a.NotBy),
 		a.Class, a.Flag, a.FlagMsg, a.FlagBy, nullTime(a.FlagAt),
-		a.QueueRank, a.RankBy, nullTime(a.RankAt), a.HoldReason)
+		a.QueueRank, a.RankBy, nullTime(a.RankAt), a.HoldReason, a.IssueKey, a.BriefSHA)
 	return err
 }
 

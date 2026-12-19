@@ -115,7 +115,8 @@ type AskRow struct {
 	LeaseS      int      `json:"lease_s,omitempty"`
 	Gen         int64    `json:"gen,omitempty"`
 	DedupeKey   string   `json:"dedupe_key,omitempty"`
-	IssueKey    string   `json:"issue_key,omitempty"`
+	IssueKey    string   `json:"issue_key,omitempty"` // od enqueue; a queued spawn request's issue too (SPL-8520)
+	BriefSHA    string   `json:"brief_sha,omitempty"` // rdb 0403: a queued spawn request's brief blob, any box of the tenant reads it
 	VendorAllow string   `json:"vendor_allow,omitempty"`
 	Needs       string   `json:"needs,omitempty"`
 	NotBy       []string `json:"not_by,omitempty"`
@@ -131,9 +132,11 @@ type askUpdate struct {
 	By        string `json:"by"`
 	Reason    string `json:"reason"`
 	Placement string `json:"placement"`
-	Class     string `json:"class"`    // queue (rdb 0195)
-	Flag      string `json:"flag"`     // queue: urgent | bypass
-	FlagMsg   string `json:"flag_msg"` // queue, bypass: the owner message id
+	Class     string `json:"class"`     // queue (rdb 0195)
+	Flag      string `json:"flag"`      // queue: urgent | bypass
+	FlagMsg   string `json:"flag_msg"`  // queue, bypass: the owner message id
+	IssueKey  string `json:"issue_key"` // queue: the lane's issue, SPL-n (SPL-8520)
+	BriefSHA  string `json:"brief_sha"` // queue: the brief's sha256 hub blob (rdb 0403)
 	Role      string `json:"role"`
 	All       bool   `json:"all"`
 	Free      bool   `json:"free"`   // list, role od: only the jobs a seat could lock now
@@ -199,7 +202,7 @@ func askRow(a store.FleetAsk) AskRow {
 		EnqueuedAt: askTime(a.EnqueuedAt), Placement: a.Placement,
 		Class: a.Class, Flag: a.Flag, FlagMsg: a.FlagMsg, FlagBy: a.FlagBy, FlagAt: askTime(a.FlagAt), Priority: a.Priority,
 		PrioritySource: a.PrioritySource, PriorityBy: a.PriorityBy, QueueRank: a.QueueRank, RankBy: a.RankBy, HoldReason: a.HoldReason, Position: a.Position, QueueLen: a.QueueLen, WriterBox: a.WriterBox,
-		LockUntil: askTime(a.LockUntil), LeaseS: a.LeaseS, Gen: a.Gen, DedupeKey: a.DedupeKey, IssueKey: a.IssueKey,
+		LockUntil: askTime(a.LockUntil), LeaseS: a.LeaseS, Gen: a.Gen, DedupeKey: a.DedupeKey, IssueKey: a.IssueKey, BriefSHA: a.BriefSHA,
 		VendorAllow: a.VendorAllow, Needs: a.Needs, NotBy: a.NotBy,
 		CreatedAt: askTime(a.CreatedAt), UpdatedAt: askTime(a.UpdatedAt),
 		AgeS: int64(a.Age.Seconds()), QuietS: int64(a.Quiet.Seconds())}
@@ -415,13 +418,16 @@ func (s *Server) askUpdate(ctx context.Context, x *session, f wire.Frame) (askAn
 	if (in.Class != "" || in.Flag != "") && f.AskOp != store.AskQueue {
 		return askAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", "class and flag go with a queue op only"}
 	}
+	if why := store.CheckAskBrief(f.AskOp, in.IssueKey, in.BriefSHA); why != "" {
+		return askAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", why}
+	}
 	if f.AskOp == store.AskPause {
 		if ae := s.askPauseTopicGate(ctx, x, f.Fleet, in.AskID); ae != nil {
 			return askAnswer{}, ae
 		}
 	}
 	u := store.AskUpdate{Fleet: f.Fleet, AskID: in.AskID, Op: f.AskOp, By: in.By, Reason: in.Reason, Placement: in.Placement,
-		Class: in.Class, Flag: in.Flag, FlagMsg: in.FlagMsg, Gen: in.Gen, Refuse: in.Refuse}
+		Class: in.Class, Flag: in.Flag, FlagMsg: in.FlagMsg, IssueKey: in.IssueKey, BriefSHA: in.BriefSHA, Gen: in.Gen, Refuse: in.Refuse}
 	got, err := s.o.Store.UpdateFleetAsk(ctx, x.tenant, u, x.box, s.o.Now())
 	switch {
 	case errors.Is(err, store.ErrNotFound):

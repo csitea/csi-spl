@@ -54,7 +54,7 @@ func cmdAsk(cfg *config.Config, args []string) int {
 	vendor := fs.String("vendor", "", "lock-next: the seat's vendor (claude, grok)")
 	harness := fs.String("harness", "", "lock-next: the seat's harness for not_by (default the vendor)")
 	caps := fs.String("caps", "", "lock-next: the seat's caps, comma-separated (prd); the hub adds its box")
-	issue := fs.String("issue", "", "enqueue: the issue key, SPL-n")
+	issue := fs.String("issue", "", "enqueue|queue: the issue key, SPL-n")
 	dedupe := fs.String("dedupe", "", "enqueue: one open job per kind and this key")
 	vendorAllow := fs.String("vendor-allow", "", "enqueue: only this vendor's seats lock it (claude, grok)")
 	needs := fs.String("needs", "", "enqueue: box:<box> or prd")
@@ -64,6 +64,7 @@ func cmdAsk(cfg *config.Config, args []string) int {
 	holds := fs.String("holds", "", `holds: the placer's whole map as a JSON object {"<ask_id>": "<reason>"}; {} clears every hold`)
 	poolFields := askPoolFlags(fs)
 	above, below, ownerMsg := askPositionFlags(fs)
+	briefSHA, briefFile := askBriefFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -86,7 +87,7 @@ func cmdAsk(cfg *config.Config, args []string) int {
 		Gen: *gen, Refuse: *refuse, Free: *free, Seat: *seat, Vendor: *vendor, Harness: *harness, Caps: splitList(*caps),
 		IssueKey: *issue, DedupeKey: *dedupe, VendorAllow: *vendorAllow, Needs: *needs, LeaseS: *lease, NeedsOwner: *needsOwner,
 		PoolSet: *set, Pool: poolFields(), WorkKind: *workKind, CategoryPath: *category, Holds: holdMap,
-		Above: *above, Below: *below, OwnerMsg: *ownerMsg})
+		Above: *above, Below: *below, OwnerMsg: *ownerMsg, BriefSHA: *briefSHA, BriefFile: *briefFile})
 	if err != nil {
 		return fail(err)
 	}
@@ -117,6 +118,15 @@ func askPositionFlags(fs *flag.FlagSet) (above, below, ownerMsg *string) {
 	below = fs.String("below", "", "position: move --id directly below this queued ask (or --above)")
 	ownerMsg = fs.String("owner-msg", "", "position: the owner message id that asked for the move (a UUID; recorded in rank_by)")
 	return above, below, ownerMsg
+}
+
+// askBriefFlags declares the queue op's brief flags (SPL-8520, rdb 0403): a
+// brief any box of the fleet reads from the hub, so a placer on another box
+// than the enqueuer's finds it.
+func askBriefFlags(fs *flag.FlagSet) (sha, file *string) {
+	sha = fs.String("brief-sha", "", "queue: the brief's sha256 file id, a blob already on the hub")
+	file = fs.String("brief", "", "queue: a brief file: blob it, upload it to the hub and name it as --brief-sha")
+	return sha, file
 }
 
 // askPoolFlags declares the pool --set fields on fs; the func it returns,

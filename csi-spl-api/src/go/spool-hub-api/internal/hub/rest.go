@@ -332,6 +332,9 @@ func (s *Server) fileReadableBy(ctx context.Context, tenant, fileID, box, hum st
 		if err == nil && !may {
 			may, err = s.boxMemberReadsFile(ctx, tenant, fileID, box, now)
 		}
+		if err == nil && !may {
+			may, err = s.askBriefHeld(ctx, tenant, fileID)
+		}
 	} else {
 		var mine []string
 		if mine, err = s.readerChannels(ctx, tenant, hum); err == nil {

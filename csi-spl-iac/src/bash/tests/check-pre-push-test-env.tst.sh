@@ -72,7 +72,7 @@ eq "2 the feature runner sees no lane-only var, the controls survive" \
 
 # 3
 got="$( export MY_PRE_PUSH_X=1 SPL_GATE_SLOTS=2 REVIEW_READYX=1 PUSH_CMD=status
-  envv=(env); _pp_test_env_drop 2>/dev/null; printf '%s\n' "${envv[@]}" | grep -vx -- '-u' | grep -E 'PRE_PUSH|GATE_SLOT|REVIEW_READY|PUSH_CMD' | sort | paste -sd' ' - )"
+  envv=(env); _pp_test_env_drop 2>/dev/null; printf '%s\n' "${envv[@]}" | grep -xE 'MY_PRE_PUSH_X|SPL_GATE_SLOTS|REVIEW_READYX|PUSH_CMD' | sort | paste -sd' ' - )"
 eq "3 only whole prefixes are dropped (PUSH_CMD), never a var that shares a word" "PUSH_CMD" "$got"
 
 echo "check-pre-push-test-env: $fails failure(s)"

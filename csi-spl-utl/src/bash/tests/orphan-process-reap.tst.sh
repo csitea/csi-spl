@@ -76,6 +76,13 @@
 #      handler, and a --headless root on another cr-* dir with a child, are
 #      listed and killed, never SPARED; red controls: each rule removed spares
 #      its tree again
+#  48-50. Owner UI user (SPL-8509): a process of the owner's UI user (box.env
+#      SPOOL_UI_USER, or ORPHAN_UI_USER), a browser on a non-mcp-bot profile in a
+#      retired worktree, is SPARED (one user= line) and never listed or killed,
+#      also under --json; a plain orphan of another uid beside it still is. The
+#      rule is off (one INFO line, the process listed and killed) when the UI
+#      user is also the box or the agent user, or root. Red control: the reaper
+#      without the user rule lists and kills the owner's browser.
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -167,6 +174,9 @@ export ORPHAN_PROCESS_SEND_CMD="$BIN/send-stub"
 export PROJ_PATH="$UTL_ROOT"
 export DEV_BOX="PC"
 unset SPOOL_AGENT_ID ORPHAN_PROCESS_ALERT_FROM
+# The owner's UI user comes from this run's box.env fixture, never the box's (SPL-8509)
+unset SPOOL_UI_USER SPOOL_BOX_USER SPOOL_AGENT_USER ORPHAN_UI_USER
+export SPOOL_BOX_ENV="$T/box.env"; : >"$SPOOL_BOX_ENV"
 
 # Helper to plant a mock process in $PROC
 plant_proc() {
@@ -946,7 +956,7 @@ rm -f "$STAMP"
 json_out=$(run_check 1 --json 2>"$T/json.err"); rc=$?
 json_ok=$(python3 -c "import json, sys; d=json.loads(sys.stdin.read()); print(sorted(x['pid'] for x in d) == [1605, 1606, 1607, 1608])" <<<"$json_out" 2>/dev/null || echo "False")
 red_func="$T/orphan-process-reap.red.func.sh"
-sed 's/if ui_root="\$(orphan_process_owner_ui_root "\$proc_dir" "\$cand_pid")"; then/if false; then/' "$FUNC_SH" >"$red_func"
+sed 's/if ui_root="\$(orphan_process_owner_ui_root "\$1" "\$2")"; then/if false; then/' "$FUNC_SH" >"$red_func"
 : >"$KILL_LOG"; rm -f "$STAMP"
 red_out=$( (source "$FUNC_SH"; source "$red_func"; DRY_RUN=0 ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" do_fleet_orphan_process_reap) 2>&1)
 if ((rc == 1)) && [[ "$json_ok" == True && "$(cat "$T/json.err")" == *"SPARED owner-ui tree root=1601"* ]] &&
@@ -984,6 +994,67 @@ if ((rc == 1)) && [[ "$out" != *"SPARED"* && "$kills" == "KILL 1701 KILL 1702 KI
   pass "47. Agent headless Chrome on cr-profile-c-004 (root, child, crashpad) and a --headless root on cr-mail-y (with child): listed and killed, none SPARED; red controls: without the cr-profile rule its crashpad is SPARED, without the headless rule cr-mail-y is"
 else
   fail "47. Headless agent Chrome (rc=$rc kills=$kills out=$out red_prof=$red_prof_out red_hl=$red_hl_out)"
+fi
+
+# ---- 48-50. The owner's UI user is spared (SPL-8509) -------------------------
+UI_NAME="$(id -un)" UI_UID="$(id -u)"
+OTHER_UID=$((UI_UID + 1))
+plant_ui_user() {
+  clear_procs
+  plant_proc 1801 "chromium" "/usr/lib/chromium/chromium --user-data-dir=/srv/ui-user/.config/chromium --ozone-platform=wayland" "" "$UI_WT" 1
+  plant_proc 1802 "node" "node serve.js" "" "$UI_WT" 1
+  owner_ui_started 1801 1802
+  printf 'Name:\tchromium\nUid:\t%s\t%s\t%s\t%s\n' "$UI_UID" "$UI_UID" "$UI_UID" "$UI_UID" >"$PROC/1801/status"
+  printf 'Name:\tnode\nUid:\t%s\t%s\t%s\t%s\n' "$OTHER_UID" "$OTHER_UID" "$OTHER_UID" "$OTHER_UID" >"$PROC/1802/status"
+}
+plant_ui_user
+printf 'SPOOL_BOX_USER=box-u\nSPOOL_AGENT_USER=agent-u\nSPOOL_UI_USER=%s\n' "$UI_NAME" >"$SPOOL_BOX_ENV"
+: >"$KILL_LOG"; rm -f "$STAMP"
+out=$(ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" run_check 0 2>&1); rc=$?
+kills=$(sort "$KILL_LOG" | tr '\n' ' ')
+rm -f "$STAMP"
+env_out=$(ORPHAN_UI_USER="$UI_UID" SPOOL_BOX_ENV="$T/none.env" run_check 1 2>&1); env_rc=$?
+if ((rc == 1 && env_rc == 1)) && [[ "$out" == *"SPARED owner-ui user=$UI_NAME uid=$UI_UID pids=1801"* && "$out" != *"orphan pid=1801"* &&
+  "$out" == *"orphan pid=1802"* && "$kills" == "KILL 1802 " &&
+  "$env_out" == *"SPARED owner-ui user=$UI_UID uid=$UI_UID pids=1801"* && "$env_out" != *"orphan pid=1801"* ]]; then
+  pass "48. A process of the owner's UI user (box.env SPOOL_UI_USER, or ORPHAN_UI_USER as a uid) in a retired worktree: SPARED, never listed or killed; the other uid's orphan is"
+else
+  fail "48. Owner UI user spare (rc=$rc env_rc=$env_rc kills=$kills out=$out env_out=$env_out)"
+fi
+
+rm -f "$STAMP"
+json_out=$(run_check 1 --json 2>"$T/json.err"); rc=$?
+json_ok=$(python3 -c "import json, sys; d=json.loads(sys.stdin.read()); print([x['pid'] for x in d] == [1802])" <<<"$json_out" 2>/dev/null || echo "False")
+red_func="$T/orphan-process-reap.red-user.func.sh"
+sed 's/\[\[ -n "\$ui_uid" && "\$(orphan_process_uid "\$1" "\$2")" == "\$ui_uid" \]\] || return 1/return 1/' "$FUNC_SH" >"$red_func"
+: >"$KILL_LOG"; rm -f "$STAMP"
+red_out=$( (source "$FUNC_SH"; source "$red_func"; DRY_RUN=0 ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" do_fleet_orphan_process_reap) 2>&1)
+if ((rc == 1)) && [[ "$json_ok" == True && "$(cat "$T/json.err")" == *"SPARED owner-ui user=$UI_NAME"* ]] &&
+  ! cmp -s "$FUNC_SH" "$red_func" && [[ "$red_out" == *"orphan pid=1801"* ]] && grep -qx 'KILL 1801' "$KILL_LOG"; then
+  pass "49. --json keeps stdout the one orphan, SPARED user= on stderr; red control without the user rule lists and kills the owner's browser"
+else
+  fail "49. Owner UI user --json / red control (rc=$rc json_ok=$json_ok err=$(cat "$T/json.err") red=$red_out)"
+fi
+
+off_ok=1 off_log=""
+for env_case in "SPOOL_BOX_USER=$UI_NAME" "SPOOL_AGENT_USER=$UI_NAME" "SPOOL_AGENT_USER=$UI_UID" "SPOOL_UI_USER=0" "SPOOL_UI_USER=no-such-user-x9"; do
+  if [[ "$env_case" == SPOOL_UI_USER=* ]]; then
+    printf 'SPOOL_BOX_USER=box-u\n%s\n' "$env_case" >"$SPOOL_BOX_ENV"
+  else
+    printf 'SPOOL_UI_USER=%s\n%s\n' "$UI_NAME" "$env_case" >"$SPOOL_BOX_ENV"
+  fi
+  : >"$KILL_LOG"; rm -f "$STAMP"
+  out=$(ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" run_check 0 2>&1); rc=$?
+  kills=$(sort "$KILL_LOG" | tr '\n' ' ')
+  if ! ((rc == 1)) || [[ "$out" != *"INFO owner-ui user rule off:"* || "$out" == *"SPARED"* || "$kills" != "KILL 1801 KILL 1802 " ]]; then
+    off_ok=0; off_log+=" [$env_case rc=$rc kills=$kills out=$out]"
+  fi
+done
+: >"$SPOOL_BOX_ENV"
+if ((off_ok)); then
+  pass "50. UI user rule off (INFO line, the browser listed and killed) when it is the box user, the agent user (by name or uid), root, or no user"
+else
+  fail "50. UI user rule off cases:$off_log"
 fi
 
 rm -f "$STAMP"; unset KILL_LOG_FILE

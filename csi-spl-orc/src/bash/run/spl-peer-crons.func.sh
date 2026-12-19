@@ -79,11 +79,7 @@ do_spl_peer_crons() {
     do_log "FATAL no seat in $PEER_SEATS: the peer crons would restart nobody while the role rotations are gone - nothing changed (PEER_CRONS_FORCE=1 overrides)"
     return 1
   fi
-  if [[ "$SPL_DESK_CRON_CREATE" == 1 ]]; then
-    git -C "$SPL_DESK_CRON_REPO" fetch -q origin "${DESK_CRON_TRUNK:-master}" &&
-      git -C "$SPL_DESK_CRON_REPO" worktree add -q --detach "$SPL_DESK_CRON_SRC" "origin/${DESK_CRON_TRUNK:-master}" ||
-      { rm -rf "$tmp"; do_log "FATAL could not create the self-updating checkout $SPL_DESK_CRON_SRC - nothing changed"; return 1; }
-  fi
+  spl_desk_cron_checkout "$SPL_DESK_CRON_SRC" "${DESK_CRON_TRUNK:-master}" || { rm -rf "$tmp"; return 1; }
   while IFS= read -r name; do
     [[ -x "$name" ]] || { do_log "FATAL $name is missing or not executable (is it on trunk yet?) - nothing changed"; bad=1; }
   done < "$tmp/scripts"
@@ -178,11 +174,7 @@ spl_peer_cron_install() {
     do_log "OK peer-$name is out of the crontab"
     return 0
   fi
-  if [[ "$SPL_DESK_CRON_CREATE" == 1 ]]; then
-    git -C "$SPL_DESK_CRON_REPO" fetch -q origin "${DESK_CRON_TRUNK:-master}" &&
-      git -C "$SPL_DESK_CRON_REPO" worktree add -q --detach "$SPL_DESK_CRON_SRC" "origin/${DESK_CRON_TRUNK:-master}" ||
-      { do_log "FATAL could not create the self-updating checkout $SPL_DESK_CRON_SRC"; return 1; }
-  fi
+  spl_desk_cron_checkout "$SPL_DESK_CRON_SRC" "${DESK_CRON_TRUNK:-master}" || return 1
   [[ -x "$SPL_PEER_CRON_SCRIPT" ]] || { do_log "FATAL $SPL_PEER_CRON_SCRIPT is missing or not executable (is it on trunk yet?)"; return 1; }
   mkdir -p "$SPL_PEER_CRON_LOGDIR" 2>/dev/null || { do_log "FATAL cannot create $SPL_PEER_CRON_LOGDIR"; return 1; }
   spl_desk_cron_write "$SPL_PEER_CRON_TAG" "$SPL_PEER_CRON_LINE" || return 1

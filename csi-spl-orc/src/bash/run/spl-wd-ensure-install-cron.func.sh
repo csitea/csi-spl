@@ -199,11 +199,7 @@ spl_wd_cron_dry() {
 # Write the lines. Refuses when the crontab after fails spec 068 8.1.
 spl_wd_cron_install() {
   local tmp current trunk="${DESK_CRON_TRUNK:-master}" i
-  if [[ "${SPL_DESK_CRON_CREATE:-0}" == 1 ]]; then
-    git -C "$SPL_DESK_CRON_REPO" fetch -q origin "$trunk" &&
-      git -C "$SPL_DESK_CRON_REPO" worktree add -q --detach "$SPL_DESK_CRON_SRC" "origin/$trunk" ||
-      { do_log "FATAL could not create the self-updating checkout $SPL_DESK_CRON_SRC"; return 1; }
-  fi
+  spl_desk_cron_checkout "$SPL_DESK_CRON_SRC" "$trunk" || return 1
   [[ -x "$SPL_WD_CRON_SCRIPT" ]] || { do_log "FATAL $SPL_WD_CRON_SCRIPT is missing or not executable (is it on trunk yet?)"; return 1; }
   mkdir -p "$SPL_WD_CRON_LOGDIR" 2>/dev/null || { do_log "FATAL cannot create $SPL_WD_CRON_LOGDIR"; return 1; }
   tmp="$(mktemp)" || return 1

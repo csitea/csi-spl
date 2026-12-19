@@ -102,11 +102,7 @@ spl_brx_cron_build() {
 # spl_brx_cron_apply TAG: write the line and read it back.
 spl_brx_cron_apply() {
   local tag="$1" current
-  if [[ "$SPL_DESK_CRON_CREATE" == 1 ]]; then
-    git -C "$SPL_DESK_CRON_REPO" fetch -q origin "${DESK_CRON_TRUNK:-master}" &&
-      git -C "$SPL_DESK_CRON_REPO" worktree add -q --detach "$SPL_DESK_CRON_SRC" "origin/${DESK_CRON_TRUNK:-master}" ||
-      { do_log "FATAL could not create the self-updating checkout $SPL_DESK_CRON_SRC"; return 1; }
-  fi
+  spl_desk_cron_checkout "$SPL_DESK_CRON_SRC" "${DESK_CRON_TRUNK:-master}" || return 1
   [[ -x "$SPL_BRX_CRON_SCRIPT" ]] || { do_log "FATAL $SPL_BRX_CRON_SCRIPT is missing or not executable (is it on trunk yet?)"; return 1; }
   mkdir -p "$SPL_BRX_CRON_LOGDIR" 2>/dev/null || { do_log "FATAL cannot create $SPL_BRX_CRON_LOGDIR"; return 1; }
   spl_desk_cron_write "$tag" "$SPL_BRX_CRON_LINE" || return 1

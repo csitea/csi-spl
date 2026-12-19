@@ -97,6 +97,8 @@ declare -F spl_desk_cron_update_pre >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-desk-cron-lock.func.sh"
 declare -F spl_desk_user >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-cloud-cnf.func.sh"
+declare -F spl_desk_cron_checkout >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-desk-cron-checkout.func.sh"
 
 do_spl_desk_install_service() {
   do_require_bin crontab python3 || return 1
@@ -171,9 +173,7 @@ do_spl_desk_install_service() {
 _spl_desk_service_install() {
   local src="$1" script="$2" logdir="$3" tag="$4" line="$5" btag="$6" bline="$7" every="$8" got
   if [[ "$SPL_DESK_CRON_CREATE" == 1 ]]; then
-    git -C "$SPL_DESK_CRON_REPO" fetch -q origin "${DESK_CRON_TRUNK:-master}" &&
-      git -C "$SPL_DESK_CRON_REPO" worktree add -q --detach "$src" "origin/${DESK_CRON_TRUNK:-master}" ||
-      { do_log "FATAL could not create the self-updating checkout $src"; return 1; }
+    spl_desk_cron_checkout "$src" "${DESK_CRON_TRUNK:-master}" || return 1
     [[ -x "$script" ]] || { do_log "FATAL $script is missing in the new checkout $src"; return 1; }
   fi
   mkdir -p "$logdir" 2>/dev/null || { do_log "FATAL cannot create $logdir"; return 1; }

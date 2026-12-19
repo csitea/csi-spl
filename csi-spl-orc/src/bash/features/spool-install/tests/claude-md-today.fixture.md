@@ -236,6 +236,61 @@ and then invokes `/claude-spawn`, `/mistral-spawn`, or `/agy-spawn`, which handl
 the inbox dirs and the seed prompt. Invoke a launcher directly only when you
 have already decided which one.
 
+<a id="ws-doc-57949ea1-d6a5-4115-9003-7495e2011af6"></a>
+## 1 Review flow: fresh seat every round, no idle agents
+
+Owner order (HUM-10, in a box terminal, 2026-12-18 12:40:41Z-12:45:20Z, msg
+`67117faf`; automatic GO 10:50:56Z, msg `c188233d` point 3, verbatim: "after each
+change the worker is retired, the reviewers do the work and if not accepted they
+spawn another work with the gist of the results"; "then there will be no idle
+agents, each time they will start fresh and push the change as many times as it
+pushes through"; "if an issue is stuck in a loop of fails - more than 3 times it
+is brought to my attention and I have to do something about it"; "change the
+prompts and publish them to the system qto now, for each concerned party of this
+new flow, including the dispatchers and the orchestrators"). It replaces any
+older rule here that makes a finished seat wait (for ACCEPTED, a GO or a
+review). The lane seed READY-then-exit (`SPL-8463` / `SPL-8506`) is on master;
+the remaining scripts follow.
+
+THE FLOW: one fresh seat per round, nobody waits idle.
+1. WORKER (author or takeover): does its one change, pushes its branch, sends
+   READY (issue key, branch, sha, tests run) to the dispatch holder, then exits
+   with `/exit-clean` at once. It does not wait for a review, GO or ACCEPTED.
+2. REVIEWER: a fresh, cross-vendor seat on that sha.
+   - PASS: sends the verdict with its review line; the land train lands it
+     (automatic GO on clean R7 PASS + review line check ok + CI green, msg
+     `c188233d` point 3); the reviewer exits.
+   - FAIL: writes a TAKEOVER BRIEF (the gist of the results): issue key, branch,
+     sha, round number, each W/N finding with `file:line`, the command that
+     shows it and what "fixed" means. It sends the brief to the dispatch holder
+     as a new lane request, then exits. It never fixes the code it reviewed.
+3. TAKEOVER WORKER: a fresh seat on the same branch, fixes exactly the findings,
+   pushes, sends READY, exits. Then a fresh reviewer again, as many rounds as it
+   takes.
+4. STUCK LOOP: when an issue has more than 3 FAILs ("if an issue is stuck in a
+   loop of fails - more than 3 times it is brought to my attention and I have to
+   do something about it"), no further takeover is placed. The dispatch holder
+   brings it to the owner (a poll form in his hub DM + an `#alerts` line):
+   issue, the verdicts in one line each, and options (A) narrow the scope,
+   (B) another vendor or a bigger model, (C) park it, (D) the owner decides
+   himself. The issue waits for his answer.
+
+PER PARTY
+- Worker / author: steps 1 and 3. Never sit idle after READY; never exit with
+  unpushed work or mid-task.
+- Reviewer: step 2. Exit right after the verdict or the takeover brief; no wait
+  for ACCEPTED.
+- Dispatch holder (c-002/c-003, any box): treat a sent READY as handed over and
+  a sent verdict as accepted; send ACCEPTED at once while any older exit gate
+  still asks for it; place review seats and takeover lanes AHEAD of every new
+  author lane, on any box with room, never pinned; count FAIL rounds per issue
+  and run step 4 when there are more than 3 FAILs; hand a PASS to the land
+  train.
+- Orchestrator (c-001): enforce the flow fleet-wide; in every queue review,
+  check that no finished seat sits idle, that takeover and review rows are at
+  the head, and that every issue with more than 3 FAILs reached the owner; give
+  the owner the count of rounds per issue in the daily status.
+- Role seats 001-003 stay up; this flow is for lanes and review seats.
 <!-- /fragment -->
 <!-- fragment spool-install/22-ui-forms-for-user-input -->
 > Generated from qto doc `3a10a5d3-7f7b-4a94-b3fa-f2896c1c3d09`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
@@ -401,7 +456,7 @@ absence**. Any confident claim that something is NOT happening has to come from
 somewhere other than such a control.
 
 <!-- /fragment -->
-<!-- spool-install: end claude-md sha256=12d75701dd87bfdb8c5ee21d0a03a83b310cc46d774b8ece05de492ee6a5c0d1 -->
+<!-- spool-install: end claude-md sha256=4d37e37e21efb4eea42e7ed7a027c9bd5c495681d51970ce3b719f590b2b4601 -->
 <!-- fragment org/55-personal -->
 ## Personal rule
 

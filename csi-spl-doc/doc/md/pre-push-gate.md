@@ -454,6 +454,15 @@ A `perf-*.sh` budget is report-only in the local gate too, as in CI
 prefixes that line with `::warning::`), yields no item (SPL-5330). A run
 killed by the part's timeout prints no closing line; the runner's
 `UNFINISHED` and the part's `FAILED:` lines then end the section and count.
+A failing item inside a feature file's section (`=== <feature>/<file>.sh`)
+also yields that file's `suite <feature>/<file>.sh` item (SPL-8482), so one
+file reads the same at one granularity on both trees: a `FAILED:` line for
+it on one tree is no NEW item when the other failed an assertion of that
+file without one. Before it, c-999's land (n=1) read `NEW on your tree:
+suite spawn-agents/test-spawn-window-dead-tmux.sh` while trunk failed the
+same assertion, and c-054's (n=4 runs over 2 tries) let that row through on
+its 1st try and refused it as NEW on its 2nd. A new assertion in that file
+still reads NEW (`check-pre-push-baseline.tst.sh`, case 14).
 The orc and iac re-runs on trunk run only the test files that failed on your
 tree (their `suite <file>` / `timeout <file>` items, `_pp_sig_suites`), under
 the same gate slot. An item that is no plain `*.tst.sh` name (the runner's

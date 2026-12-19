@@ -46,6 +46,9 @@
 #           whose .git file is gone
 #        c. a dead-pid base tree another user made is not reaped (_pp_wt_own)
 #        Red control: PP_FUNC_FROM=<the func file before SPL-8365>: 11a, 11c.
+#     14. (SPL-8482) a feature file that fails the same assertion on both
+#        trees reads the same, with or without a FAILED: line on one of them;
+#        a new assertion in that file is still NEW (14a-14e).
 #   A stub part passes iff <tree>/flag contains 'good'; HEAD and the base ref
 #   carry different flags, so the same part yields different verdicts per tree.
 #------------------------------------------------------------------------------
@@ -294,6 +297,48 @@ map a1:22:33:44 kept|map a1:22:33:45 kept
 day 2026-12-14 kept|day 2026-12-15 kept
 in /opt/a/tmp.x|in /opt/b/tmp.x
 PAIRS
+
+# 14. (SPL-8482) one failing feature file reads the same on both trees at one
+#     granularity. c-999's land try 4 (n=1) and c-054's SPL-8288 tries (n=4):
+#     the tree printed run-ci-tests.sh's section, its table row FAIL(rc=1) and
+#     _pp_part_orc_features' 'FAILED: <feature>/<file>'; the base re-check
+#     failed the same assertion but printed no FAILED: line, so `suite <file>`
+#     read 'NEW on your tree' and a pre-existing red refused the land. Now an
+#     assertion inside a '=== <feature>/<file>.sh' section also yields that
+#     file's suite item. Lines shaped on that log (sat, push.out 19644-19663).
+#     Red control: PP_SIG_FROM=<the old _pp_sig>: 7 FAIL there (14a, 14b, the
+#     3 rows of 14c, the 14d naming, 14e).
+dt='spawn-agents/test-spawn-window-dead-tmux.sh'
+f14() {  # <secs> [with-FAILED-line] [extra FAIL line]: one run-ci-tests.sh output
+  printf '%s\n' "=== $dt" "ok - a dead server at new-window is exit 4" \
+    "FAIL - ...took $1 s: the start check waited for a dead pane" ${3:+"$3"} "-- ${dt##*/}: 9 passed, 1 failed" \
+    "=== feature tests: file / verdict / seconds (jobs=6)"
+  [[ -n "${2:-}" ]] && printf '%-55s %-11s %6.1f\n' "$dt" "FAIL(rc=1)" "$1" && echo "FAILED: $dt"
+  echo "=== 0/1 feature test files passed in $1 s"
+}
+f14 15 1 >"$ROOT/f14-tree.log"; f14 15 >"$ROOT/f14-base.log"
+eq "14a. a feature file's failing assertion -> its fail item AND its suite item" \
+  "fail ...took <dur>: the start check waited for a dead pane;suite $dt" \
+  "$(_pp_sig "$ROOT/f14-base.log" "$ROOT" | LC_ALL=C sort | paste -sd';' -)"
+eq "14b. the tree's FAILED: line beside the same assertion -> the same signature as the base" \
+  "$(_pp_sig "$ROOT/f14-base.log" "$ROOT")" "$(_pp_sig "$ROOT/f14-tree.log" "$ROOT")"
+_f14_part() { grep -q '^good$' "$1/flag" && return 0; cat "$1/flag"; return 1; }
+# 14c. the gate verdict on c-999's pair, then two consecutive tries of one
+#      worker (c-054: 12 s/14 s, then 17 s/20 s): WARN every time
+for pr in "15 15" "12 14" "17 20"; do
+  read -r hs bs <<<"$pr"
+  eq "14c. the dead-tmux row on base ($bs s, no FAILED:) and tree ($hs s, FAILED:) -> WARN" "0|WARN" \
+    "$(names "$(f14 "$bs")" "$(f14 "$hs" 1)" _f14_part | cut -d'|' -f1,2)"
+done
+# 14d. a truly new assertion in the same file is still NEW (as 7b, 8b)
+out14d="$(names "$(f14 15)" "$(f14 15 1 'FAIL - the claim stays held')" _f14_part)"
+eq "14d. the same file, one more failing assertion on the tree -> FAIL" "1|FAIL" "$(cut -d'|' -f1,2 <<<"$out14d")"
+case "$out14d" in *"NEW on your tree: fail the claim stays held)"*) pass "14d. ... naming only that assertion as NEW" ;; *) fail "14d. ... naming only that assertion as NEW" "$out14d" ;; esac
+# 14e. a FAIL outside every file section (after the table header, after a
+#      perf section) belongs to no file
+printf '%b\n' "=== $dt\nFAIL - a\n=== feature tests: file / verdict / seconds (jobs=6)\nFAIL - b\n=== spawn-agents/x.sh\n=== perf, reported, not gating: spawn-agents/perf-y.sh\n=== perf spawn-agents/perf-y.sh: PASS\nFAIL - c" >"$ROOT/f14e.log"
+eq "14e. only a FAIL inside a file's section adds that file's suite item" \
+  "fail a;fail b;fail c;suite $dt" "$(_pp_sig "$ROOT/f14e.log" "$ROOT" | LC_ALL=C sort | paste -sd';' -)"
 
 # 4. the per-part timeout kills a hanging suite (the tf-steps hang) instead of
 #    blocking the push forever. Point _pp_part_iac at a fake hanging suite.

@@ -742,7 +742,7 @@ cat >"$T/bin/xbox17-lanes" <<'STUB'
 echo '{"hub": "ok", "lanes": [{"agent_id": "c-970", "agent_box": "box-far", "branch": "c-970-slug-xbox", "issue_key": "SPL-9701", "state": "wip"}]}'
 STUB
 chmod +x "$T/bin/xbox17-lanes"
-st17() { rm -f "$T/spool/asks/.place.lanes"; on "spl_asks_init; spl_spawn_after_state $T/briefs/row-after-far.md" SPAWN_AFTER_LANES_CMD="${1:-$T/bin/xbox17-lanes}" 2>/dev/null; }
+st17() { rm -f "$T/spool/asks/.place.lanes"; on "spl_asks_init; spl_spawn_after_state $T/briefs/row-after-far.md" SPAWN_AFTER_LANES_CMD="${1:-$T/bin/xbox17-lanes}" "${@:2}" 2>/dev/null; }
 got="$(st17)"
 [[ "$got" == $'held\twaiting on slug-xbox (SPL-9701): not landed on origin/master' ]] &&
   pass "17. its key read from the hub lane row of c-970@box-far: HELD until SPL-9701 lands" || fail "17. held: $got"
@@ -766,6 +766,25 @@ done
 got="$(st17 false)"
 [[ "$got" == $'held\twaiting on slug-xbox: its lane has no issue key known on this box, and the hub lane map did not answer' ]] &&
   pass "17. CONTROL the hub lane map silent: HELD, the reason says so" || fail "17. lanes silent: $got"
+# SPL-8517: under -e jq 1.6 exits 0 on an empty input (jq 1.7: 4), so on a jq 1.6 box the silent
+# map read as an answer with no lane ("... or on the hub yet"). RED before the fix on the deb box
+# (jq 1.6, n=2) and here under this jq 1.6 shim; the same verdict on every jq now.
+mkdir -p "$T/jq16"
+{ echo '#!/usr/bin/env bash'; echo "JQ=$(printf %q "$(command -v jq)")"; cat <<'STUB'; } >"$T/jq16/jq"
+[[ -t 0 || " $* " != *" -e "* ]] && exec "$JQ" "$@"
+in="$(cat)"
+[[ "$in" == *[![:space:]]* ]] || exit 0
+exec "$JQ" "$@" <<<"$in"
+STUB
+chmod +x "$T/jq16/jq"
+PATH="$T/jq16:$PATH" jq -e . <<<"" >/dev/null 2>&1 || fail "17. setup: the jq 1.6 shim must exit 0 on an empty input"
+got="$(st17 true PATH="$T/jq16:$PATH")"
+[[ "$got" == $'held\twaiting on slug-xbox: its lane has no issue key known on this box, and the hub lane map did not answer' ]] &&
+  pass "17. jq 1.6: an empty lane map answer is no answer: HELD, the reason says so (SPL-8517)" || fail "17. jq 1.6 lanes empty: $got"
+[[ ! -s "$T/spool/asks/.place.lanes" ]] && pass "17. jq 1.6: an empty lane map answer is not kept in .place.lanes" ||
+  fail "17. jq 1.6: .place.lanes kept '$(head -c 80 "$T/spool/asks/.place.lanes")'"
+got="$(on "spl_asks_hub_list() { :; }; spl_spawn_after_hub_row slug-xbox; echo rc=\$?" PATH="$T/jq16:$PATH" 2>/dev/null | tail -1)"
+[[ "$got" == rc=1 ]] && pass "17. jq 1.6: an empty hub queue answer has no row placed as <vendor>:slug-xbox: rc 1" || fail "17. jq 1.6 hub row empty: $got"
 land "feat(orc, SPL-9701): the far lane's work"
 git -C "$T/app" fetch -q origin
 got="$(st17)"

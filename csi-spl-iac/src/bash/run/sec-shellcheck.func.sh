@@ -28,7 +28,7 @@ _SEC_SHELLCHECK_MEM_KB=8388608
 # The trees a whole-tree scan reads, relative to the repo root.
 _SEC_SHELLCHECK_TREES="csi-spl-iac/src/bash csi-spl-iac/lib/bash csi-spl-orc/src/bash csi-spl-orc/lib/bash csi-spl-cnf/src/bash csi-spl-api/src csi-spl-wui/src"
 
-# shellcheck source=../../../lib/bash/funcs/sec-baseline.func.sh
+# shellcheck source=../../../lib/bash/funcs/sec-baseline.func.sh disable=SC1091
 declare -F _sec_baseline_gate >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/sec-baseline.func.sh"
 
 _sec_shellcheck_root() {
@@ -187,6 +187,7 @@ _sec_shellcheck_par() {
 # One xargs batch: d bin sev to mem file... Exit 124/137 is timeout's (time
 # cap), 251 is the GHC runtime's "out of memory" under ulimit -v (memory cap,
 # measured with shellcheck 0.10.0); any other exit over 1 is a tool error.
+# shellcheck disable=SC2016 # the batch's own bash -c expands it
 _SEC_SHELLCHECK_BATCH='
   d="$1" bin="$2" sev="$3" to="$4" mem="$5"; shift 5
   sc() { ( ulimit -v "$mem" 2>/dev/null; exec timeout -k 10 "$to" "$bin" -S "$sev" -f gcc "$@" ); }

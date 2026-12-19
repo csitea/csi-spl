@@ -126,9 +126,10 @@ _spl_dispatch_subs_file() {
 # proxy session spl_via_proxy opened (the desk cron runs this every tick, and
 # a proxy per workspace cost a start each): read them all, then <fn> each one
 # (a DRY_RUN=0 apply still runs in that session). A workspace that cannot be
-# read is skipped and fails the run.
+# read is skipped and fails the run, and SPL_DISPATCH_READ_PARTIAL=1 tells
+# <fn> the read is not every workspace (SPL-8597 W1).
 _spl_dispatch_with_subs_all() {
-  local fn="$1" rd="$2" t f own="" rc=0
+  local fn="$1" rd="$2" t f own="" rc=0 SPL_DISPATCH_READ_PARTIAL=0
   if [[ -z "${SPL_DISPATCH_SEEN_DIR:-}" ]]; then
     own="$(mktemp -d)" || return 1
     SPL_DISPATCH_SEEN_DIR="$own"
@@ -136,7 +137,7 @@ _spl_dispatch_with_subs_all() {
   for t in $DISPATCH_TENANTS; do
     f="$SPL_DISPATCH_SEEN_DIR/$t.txt"
     "$rd" "$t" >"$f" && continue
-    rm -f "$f"; rc=1
+    rm -f "$f"; rc=1 SPL_DISPATCH_READ_PARTIAL=1
     if [[ -n "${DISPATCH_SUBS_DIR:-}" ]]; then do_log "FATAL no $DISPATCH_SUBS_DIR/$t.txt"
     else do_log "FATAL could not read the channels of $t"; fi
   done
@@ -236,12 +237,13 @@ spl_dispatch_subscribe_tenant() {
   absent="$(spl_dispatch_fleet_boxes | grep -vxF -f <(printf '%s\n' $boxes) | tr '\n' ' ')"
   # An OD id the box seats in no workspace read is one it does not run
   # (SPL-8507's rule, spl_dispatch_box_runs): NOT-RUN, not UNSEATED, so the
-  # tick raises no GAP for it (SPL-8597)
+  # tick raises no GAP for it (SPL-8597). A partial read judges no NOT-RUN:
+  # the unread workspace may be the one that seats it (W1)
   local notrun=""
   for fb in $boxes; do
     for a in $(spl_dispatch_od_ids); do
       spl_dispatch_seat_on "$data" "$fb" "$a" >/dev/null && continue
-      if spl_dispatch_box_runs "$fb" "$a"; then unseated+="${unseated:+ }$a@$fb"; else notrun+="${notrun:+ }$a@$fb"; fi
+      if (( ${SPL_DISPATCH_READ_PARTIAL:-0} )) || spl_dispatch_box_runs "$fb" "$a"; then unseated+="${unseated:+ }$a@$fb"; else notrun+="${notrun:+ }$a@$fb"; fi
     done
   done
   for ch in "${chans[@]}"; do

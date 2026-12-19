@@ -20,6 +20,8 @@
 #      (report only), never UNSEATED, so the tick raises no GAP for it; one the
 #      box seats in another workspace is still UNSEATED, also when the
 #      workspace that seats it is read after the one that misses it
+#  13. SPL-8597 W1: when a workspace fails to read, no NOT-RUN is judged: an
+#      id the unread workspace may seat stays UNSEATED and the run fails rc 1
 #   9. SPL-2423: a humans-only channel (hon|, its people removed every agent)
 #      gets no OD seat add, is reported HUMANS-ONLY, and is no GAP for the check
 #  10. SPL-2650: another box's role seat under another vendor letter is not
@@ -250,6 +252,17 @@ run DISPATCH_TENANTS="w12a w12c"; rc=$?
 : >"$T/calls"
 run DISPATCH_TENANTS="w12a w12b" DRY_RUN=0; rc=$?
 [[ $rc -eq 0 && ! -s "$T/calls" ]] && pass "12. ... and DRY_RUN=0 adds nothing for a NOT-RUN id" || fail "12. calls: rc=$rc $(cat "$T/calls")"
+
+# --- 13. SPL-8597 W1: a workspace that fails to read makes no NOT-RUN -------------------------
+# The unread workspace may be the one that seats c-002 on box-sat: judging
+# against the partial read would call it NOT-RUN and clear the tick's GAP.
+cp "$SUBS/w12a.txt" "$SUBS/w13a.txt"
+rm -f "$SUBS/w13_missing.txt"
+run DISPATCH_TENANTS="w13a w13_missing"; rc=$?
+[[ $rc -eq 1 ]] && grep -qx 'UNSEATED w13a c-002@box-sat (no roster row in w13a: seat it with do_spl_desk_up; report only)' "$T/o" &&
+  ! grep -q '^NOT-RUN' "$T/o" &&
+  pass "13. a workspace that fails to read: the missing seat stays UNSEATED, never NOT-RUN, rc 1" ||
+  fail "13. partial read: rc=$rc $(cat "$T/o")"
 rm -f "$T/spool/dispatch/lease.conf"
 
 # --- 11. spec 158 R2 (row S4 = T10): the tick subscribes the role seats of a new workspace ------

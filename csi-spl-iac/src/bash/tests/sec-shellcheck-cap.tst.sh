@@ -5,6 +5,7 @@
 #          gate slot. A hung or memory-eating run must fail within its cap and
 #          name the file; a clean file in the same batch must still pass.
 #------------------------------------------------------------------------------
+# shellcheck disable=SC1091,SC2016,SC2015,SC2001,SC2317 # stub bodies are literal code; pass/fail chains as the sibling tests
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"

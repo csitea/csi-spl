@@ -257,6 +257,20 @@ So the one local namespace that changes is L1, plus the code that reads it
 (L2, L3). Everything else is already `<ID>@<box>`, private to one machine,
 or a file whose writer would break a symlink (L5).
 
+A desk seat is a real dir, never a link to another id (SPL-8483). The L2
+scan skips links in each desk root too, so a seat behind one is never
+announced. On prd sat (2026-12-18, n=8 customer workspaces) `a-001` and
+`a-003` were links to `c-001` / `c-003`; `do_spl_desk_up` took them for
+seated dirs and every reconcile tick waited out `spl_desk_wait_roster`
+(about 100 s) per workspace. `do_spl_desk_up` now replaces such a link with
+a real dir before it starts the sidecar (`spl_desk_seat_real` in
+`csi-spl-orc/src/bash/run/spl-desk-up.func.sh`) and logs a WARN naming the
+target, whose dir and mail it leaves as they are. The L3 compat link
+`<ID>` -> `<ID>@<box>` is kept: the scan counts its target dir.
+`do_spl_desk_up_all` still seats an agent whose desk entry is such a link,
+so the reconcile repairs it on its next tick. Test:
+`csi-spl-orc/src/bash/tests/desk-up-symlink-seat.tst.sh`.
+
 ### 6.2 Why no message can be lost
 
 - After the move both names reach the SAME directory. A writer that still

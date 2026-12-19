@@ -5,10 +5,17 @@
 # @description human asking. It runs the two read-only checks of this box:
 # @description   csi-spl-iac  do_box_os_drift         (the OS baseline, H1)
 # @description   csi-spl-orc  do_spl_box_seat_check   (the 6 seat start checks)
-# @description and prints one summary line:
-# @description   box-os <STATE> drift=<n> seat_fail=<n> errors=<n>
-# @description   OK     the baseline matches and every seat check passes
-# @description   DRIFT  a drift / missing line, or a failing seat check
+# @description and a third, read-only git step (SPL-8481): every shared git
+# @description tree of the box must be a full clone; `git rev-parse
+# @description --is-shallow-repository` printing true is a `WARN shallow <path>`
+# @description finding (on a shallow clone every is-ancestor / landed? /
+# @description rev-list count past the boundary is wrong). It prints one
+# @description summary line:
+# @description   box-os <STATE> drift=<n> seat_fail=<n> errors=<n> shallow=<n>
+# @description   OK     the baseline matches, every seat check passes and no
+# @description          tree is shallow
+# @description   DRIFT  a drift / missing line, a failing seat check or a
+# @description          shallow tree
 # @description   ERROR  a check could not run (no BOX_CLASS, a check's
 # @description          rc outside its contract): the box was not measured
 # @description followed by one line per finding (`drift ...`, `missing ...`,
@@ -22,6 +29,11 @@
 # @description OK clears the stamp. Exit 0 OK, 1 DRIFT / ERROR, 2 usage.
 # @param BOX_OS_CHECK_IAC (optional) - the csi-spl-iac dir, default <repo>/csi-spl-iac
 # @param BOX_OS_CHECK_ORC (optional) - the csi-spl-orc dir, default <repo>/csi-spl-orc
+# @param BOX_OS_CHECK_GIT_TREES (optional) - space-separated trees the shallow
+# @param   step reads; unset: the shared checkout (the parent of this tree's
+# @param   git common dir), its <shared>-desk-cron sibling when it exists, and
+# @param   every `cd <dir> && flock ... desk-cron-checkout.lock` tree of the
+# @param   running user's crontab; set empty: the step reads none
 # @param BOX_OS_CHECK_TIMEOUT (optional) - seconds per check, default 120
 # @param BOX_OS_CHECK_STATE_DIR (optional) - default <SPL_STATE_DIR or
 # @param   $HOME/.local/state/csi-spl>/box-os-check
@@ -42,16 +54,17 @@ type do_log &>/dev/null || do_log() { echo "$*"; }
 declare -F spl_box_name >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/lib/bash/funcs/spl-desk-box.func.sh"
 
 do_box_os_daily_check() {
-  local dry="${DRY_RUN:-1}" repo state n_drift=0 n_seat=0 n_err=0
+  local dry="${DRY_RUN:-1}" repo state n_drift=0 n_seat=0 n_err=0 n_shallow=0
   local -a found=()
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 2; }
   repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
   box_os_check_drift "${BOX_OS_CHECK_IAC:-$repo/csi-spl-iac}"
   box_os_check_seat "${BOX_OS_CHECK_ORC:-$repo/csi-spl-orc}"
+  box_os_check_shallow "$repo"
   state=OK
-  ((n_drift + n_seat)) && state=DRIFT
+  ((n_drift + n_seat + n_shallow)) && state=DRIFT
   ((n_err)) && state=ERROR
-  printf 'box-os %s drift=%s seat_fail=%s errors=%s\n' "$state" "$n_drift" "$n_seat" "$n_err"
+  printf 'box-os %s drift=%s seat_fail=%s errors=%s shallow=%s\n' "$state" "$n_drift" "$n_seat" "$n_err" "$n_shallow"
   ((${#found[@]})) && printf '%s\n' "${found[@]}"
   if [[ "$state" == OK ]]; then
     [[ "$dry" == 0 ]] && rm -f "$(box_os_check_dir)/last-alert.stamp" 2>/dev/null
@@ -96,6 +109,42 @@ box_os_check_seat() {
     found+=("$line"); n_seat=$((n_seat + 1))
   done < <(awk '$3 == "verdict=fail" { sub(/^check=/, "", $2); sub(/^detail=/, "", $4); print "seat " $2 " " $4 }' <<<"$out")
   return 0
+}
+
+# box_os_check_shallow <repo> - SPL-8481: a `WARN shallow <path>` finding per
+# tree whose git reads shallow; a tree git cannot read is an error
+box_os_check_shallow() {
+  local t v
+  while IFS= read -r t; do
+    [[ -n "$t" ]] || continue
+    v="$(git -C "$t" rev-parse --is-shallow-repository 2>/dev/null)"
+    case "$v" in
+      false) ;;
+      true)
+        found+=("WARN shallow $t: a shallow clone, every is-ancestor / landed? / rev-list read past its boundary is wrong (fix, with the orchestrator's go: git -C $t fetch --unshallow origin)")
+        n_shallow=$((n_shallow + 1)) ;;
+      *) found+=("error shallow check: git cannot read $t"); n_err=$((n_err + 1)) ;;
+    esac
+  done < <(box_os_check_git_trees "$1")
+  return 0
+}
+
+# box_os_check_git_trees <repo> - the trees the shallow step reads, one per
+# line, each once: BOX_OS_CHECK_GIT_TREES when set, else the shared checkout,
+# its -desk-cron sibling and the crontab's self-updating checkouts
+box_os_check_git_trees() {
+  local common shared
+  if [[ -n "${BOX_OS_CHECK_GIT_TREES+x}" ]]; then
+    tr ' ' '\n' <<<"$BOX_OS_CHECK_GIT_TREES" | grep . || true
+    return 0
+  fi
+  {
+    common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && {
+      shared="$(dirname "$common")"; echo "$shared"
+      [[ -d "$shared-desk-cron" ]] && echo "$shared-desk-cron"
+    }
+    crontab -l 2>/dev/null | sed -n 's#^[^\#]*cd \([^ ;&]*\) && flock .*desk-cron-checkout\.lock.*#\1#p'
+  } | awk 'NF && !seen[$0]++'
 }
 
 # box_os_check_run <module dir> <action> - the module's ./run of a read-only

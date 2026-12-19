@@ -451,6 +451,7 @@ ACK-COMMAND, run it first; without that ack within ${ROLE_FAILOVER_ACK_WAIT}s th
 is rolled back. Then act in your role:
 $ROTATE_SPEC section 1 ($role), 4.1 (fleet lease), 4.3 (asks).
 Do not greet; post nothing about the switch.
+$(spl_rotate_screen_rule)
 
 The fleet lease names you at its next tick and tells you ACTIVE; until then
 read and stay ready. Check it with:

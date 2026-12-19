@@ -679,6 +679,7 @@ ack you are closed instead and it keeps the role.
 2. The handoff: $ROTATE_HANDOFF - what the previous session was doing when
    it was stopped (its screen, open asks, last hour of outbox, unread inbox,
    lanes, hold notes, the tail of its transcript). Pick up what it left.
+   $(spl_rotate_screen_rule)
 3. The inbox: $inbox
 4. The ack, exactly:
 ACK-COMMAND: $ack

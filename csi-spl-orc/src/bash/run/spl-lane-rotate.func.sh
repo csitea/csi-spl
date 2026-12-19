@@ -1143,8 +1143,7 @@ spl_lane_rotate_handoff_body() {
   echo "## 1. In flight: the old pane's last terminal lines (after quiesce)"
   if [[ -n "$pane" ]]; then
     echo '```text'
-    spl_rotate_tmux capture-pane -p -J -S -300 -t "$pane" 2>/dev/null | grep -v '^[[:space:]]*$' |
-      tail -n "${ROTATE_SCREEN_LINES:-60}" | sed -E 's/^(.{200}).*/\1/' || true
+    spl_rotate_handoff_screen "$pane"
     echo '```'
   else echo "UNAVAILABLE: no pane"; fi
   echo
@@ -1206,7 +1205,7 @@ ${files}
 You are the new $id@$ROTATE_BOX session: same id, same inbox, same worktree and branch, same task. The hourly rotation (owner HUM-10: no session runs past 60 min) replaced the previous session with you. Do not greet; post nothing about the rotation.
 
 1. Your task brief, unchanged: $brief. Its steps you already did stay done (the git log, your outbox and the handoff show which).
-2. The handoff: $ROTATE_HANDOFF - what the previous session was doing when it was stopped (its screen, git state, outbox, unread inbox, transcript tail).
+2. The handoff: $ROTATE_HANDOFF - what the previous session was doing when it was stopped (its screen, git state, outbox, unread inbox, transcript tail). $(spl_rotate_screen_rule)
 3. Run the ack, exactly, before anything else:
 ACK-COMMAND: $ack
    Without the ack within $((ROTATE_ACK_TIMEOUT / 60)) min you are closed and the previous session keeps the task.

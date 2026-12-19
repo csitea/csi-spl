@@ -250,6 +250,21 @@ spl_spawn_q_parent_open() {  # PARENT OWN LANES
 # the hub's row on stdout, the log on stderr. The one path every queue row
 # takes: a single enqueue, and each row a work group feeds
 # (spl-spawn-group-put.func.sh; a single ask is a group of one row, width 1).
+# The queue op of spl_spawn_q_enqueue (SPL-8520): with a brief, the row also
+# gets its Issue: key and the brief as a hub blob, so a placer on any box
+# reads it (spl_spawn_brief_fetch). A hub or desk binary that refuses them
+# (too old, or the upload failed) queues the row without them, one WARN line;
+# a closed ask (rc 3) is not retried.
+spl_spawn_q_enqueue_op() {  # ID BY PLACE CLASS FLAG BYPASS_MSG [BRIEF]
+  local key="" rc=0
+  [[ -z "${7:-}" ]] || key="$(li_key_from_brief "$7" 2>/dev/null)" || key=""
+  [[ -n "${7:-}" ]] || { spl_spawn_q_op queue "$1" "$2" "" "$3" "$4" "$5" "$6"; return; }
+  spl_spawn_q_op queue "$1" "$2" "" "$3" "$4" "$5" "$6" "$key" "$7" || rc=$?
+  (( rc == 1 )) || return "$rc"
+  do_log "WARN ask ${1:0:8}: the hub did not take its issue key and brief blob: queued without them (a placer on another box cannot read the brief)" >&2
+  spl_spawn_q_op queue "$1" "$2" "" "$3" "$4" "$5" "$6"
+}
+
 spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
   # bymsg, never msg: the run's do_log sets a GLOBAL msg, which would overwrite a local msg here (SPL-3762)
   local id="$1" by="$2" place="$3" class="$4" bymsg="$6" flag="" seat="" row rc=0
@@ -296,7 +311,7 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
     spl_spawn_after_enqueue "$id" "$place" "$brief" || return 1  # spec 157 4.2: the dependent row
     [[ -z "$brief" ]] || spl_spawn_q_enqueue_shared "$id" "$brief"  # SPL-6167
   fi
-  row="$(spl_spawn_q_op queue "$id" "$by" "" "$place" "$class" "$flag" "$bymsg")" || rc=$?
+  row="$(spl_spawn_q_enqueue_op "$id" "$by" "$place" "$class" "$flag" "$bymsg" "${brief:-}")" || rc=$?
   (( rc == 0 )) || return "$rc"
   if [[ "$flag" == bypass ]]; then
     local what="feature "; [[ -z "$seat" ]] || what="review-seat "

@@ -1,0 +1,42 @@
+# Tasks: 210 Topic default dispatcher
+
+Each task is sized as **one implementation lane** with its own tests.
+Spec: [spec.md](spec.md) · Issue: `SPL-8488` · Epic: `SPL-2398`
+
+## 1. `csi-spl-rdb` (Database schema & RLS)
+
+- **T1.1 — Migration `NNNN_topic_default_dispatcher.sql` + RLS test**
+  - Claim migration number with `DRY_RUN=0 ./run -a do_rdb_migration_next`.
+  - Create `topic_default_dispatchers (tenant_id, task_id, seat_id, assigned_by, assigned_at, updated_at)` with `PRIMARY KEY (tenant_id, task_id)`, `FK` to `tenants`, `CHECK` on `assigned_by`, and `tenant_scope` RLS (`ENABLE` + `FORCE`).
+  - **Tests:** `csi-spl-rdb/src/bash/tests/topic-default-dispatcher-rls.tst.sh` (verify PK, FK, RLS enforcement under runtime role), plus existing `TestRLSCoversEveryTenantTable` and `TestRLSControl` (`csi-spl-api/src/go/spool-hub-api/internal/store/rls_test.go`).
+
+## 2. `csi-spl-api` (Store, API, Routing, Fallback, CLI)
+
+- **T2.1 — Store methods & HTTP/box endpoints for `topic_default_dispatchers`**
+  - Add `TopicDefaultDispatcher` store interface + Postgres & memory store implementations (`GetTopicDefaultDispatcher`, `SetTopicDefaultDispatcher` with `if_unset` support).
+  - Add `GET /v1/topics/{task_id}/default-dispatcher` and `PUT /v1/topics/{task_id}/default-dispatcher`, plus box frame & CLI `spool topic-dispatcher get|set`.
+  - **Tests:** `csi-spl-api/src/go/spool-hub-api/internal/store/topic_default_dispatcher_test.go` (Postgres + memory store, `if_unset` race), `internal/hub/topic_default_dispatcher_test.go` (HTTP authz + frame).
+- **T2.2 — Unaddressed classifier & channel delivery routing**
+  - Implement `IsUnaddressedPost(msg *msg.Message) bool` (no `to` agent/human, no `@agent` or bare `c-NNN` mention outside code blocks).
+  - Update `routeChannel` / `recvAgents` (`internal/hub/channels.go`) to target only `default_dispatcher` when the post is unaddressed and `D` is online, or the dispatch lease holder when `D` is unset or down.
+  - **Tests:** `internal/msg/unaddressed_test.go` (table-driven boundary cases: `@c-001`, bare `c-002`, code blocks, `@HUM-1`, plain text), `internal/hub/topic_dispatcher_routing_test.go` (addressed vs unaddressed, `D` online vs down vs unset).
+- **T2.3 — Fallback targeting (`fallback.go`)**
+  - Update `fallbackPick` (`internal/hub/fallback.go`) so an unaddressed post checks `topic_default_dispatchers` first (delivering only to `D` if online), else the current dispatch lease holder, eliminating multi-seat `SPL-7141` fallback storms.
+  - **Tests:** `internal/hub/fallback_topic_dispatcher_test.go` (unaddressed post with `D` online, `D` offline -> lease holder, addressed post unchanged).
+
+## 3. `csi-spl-orc` (Take, Sweep, Failover re-assign)
+
+- **T3.1 — `do_spl_take` sets default dispatcher on first take**
+  - Update `do_spl_take` (`csi-spl-orc/src/bash/run/spl-take.func.sh`) to call `spool topic-dispatcher set --if-unset` when taking a topic, and to record `assigned_by=failover` when the lease holder takes over for a down `D`.
+  - **Tests:** `csi-spl-orc/src/bash/tests/take-default-dispatcher.tst.sh` (first take sets `D`, second take does not overwrite, failover re-assigns).
+- **T3.2 — `do_spl_unanswered_sweep` per-dispatcher routing (cache `v=6`)**
+  - Bump `spl_sweep_rows_cached` (`csi-spl-orc/src/bash/run/spl-unanswered-sweep.func.sh`) to `v=6`, selecting column 18 `default_dispatcher`.
+  - Route unaddressed open items to `D` (reusing `spl_sweep_send_seats`) when `D` is online, and to the lease holder / `c-001` when `D` is down or past escalation threshold.
+  - **Tests:** `csi-spl-orc/src/bash/tests/unanswered-sweep-default-dispatcher.tst.sh` (cache `v=6` upgrade, routing to `D`, fallback to lease holder when `D` is down).
+
+## 4. `csi-spl-wui` (Topic header badge & live updates)
+
+- **T4.1 — Topic default dispatcher badge in topic header & live WS**
+  - Surface `default_dispatcher` in `view-api-core.mjs` and `live-ws.mjs`, and render a compact badge in the topic header (matching `MessageCard.vue`'s `.msg-responsible` style).
+  - Add i18n key `topic.defaultDispatcher` across `en.json` and all 18 other locale files.
+  - **Tests:** `csi-spl-wui/tests/unit/topic-default-dispatcher.test.mjs`, `i18n-parity.test.mjs`, `i18n-no-raw-text.test.mjs`, and `csi-spl-wui/tests/e2e/topic-default-dispatcher.test.mjs` (Chrome desktop + 360px mobile).

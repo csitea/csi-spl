@@ -73,6 +73,17 @@
 # @description that asks for the `review: <you>@<box> ... ran: ... | log: ...`
 # @description first line: without it the seat's verdict cannot be checked by
 # @description do_spl_review_line_check (SPL-8443). SPAWN_HEADER_CHECK=off skips it.
+# @description DRY_RUN=1 (SPL-8525) runs every check above and prints what it
+# @description would do (the ask, class, flag, placement, its priority and
+# @description discussion now) as DRY_RUN lines: nothing is written to the hub
+# @description (no queue op, discussion, epic reopen or reviewer), no line into
+# @description the brief, the sender is not told. Unset or 0: as before.
+# @description The queued priority is the discussion's (ASK_DISCUSSION, a
+# @description helper's parent's, else the hub's resolve of a dispatch-<topic8>
+# @description topic), else 3; the operator workspace's own priority of the
+# @description ask, newer write wins (spec 153 3.22.6). A brief's `Priority:`
+# @description line sets none: the hub has no agent door to an ask's priority.
+# @param DRY_RUN (optional) - 1 prints what it would queue and writes nothing; unset (the default) or 0 queues
 # @param SPAWN_CLASS (required) - ci (a CI-red fix on trunk), refactor, bug or feature; no default, never guessed
 # @param SPAWN_URGENT (optional) - 1: a bug placed even over its band (owner-reported prd breakage; the dispatcher's call)
 # @param SPAWN_BYPASS (optional) - the owner message id (a UUID) that explicitly asked for this feature outside the bands; ONLY on the owner's ask, recorded and listed by do_spl_spawn_share. The owner's review-seat GO (SPL_SPAWN_REVIEW_SEAT_GO) also takes a review seat of class refactor or bug (SPL-3349), queued as a feature + bypass, the hub's one flag ahead of the bands (SPL-5638); unset on a review seat (a SPAWN_PLACE slug ending in -reviewer, or a -panel-seat panel seat since SPL-6834; no SPAWN_URGENT) it IS that GO (SPL-3762)
@@ -90,6 +101,7 @@
 # @param ASK_BY (optional) - the acting agent, <ID>@<box>; default this machine's orchestrator
 # @param ASKS_FLEET ASKS_ENV ASKS_TENANT ASKS_DESK_BOX ASKS_HUB_CMD (optional) - as do_spl_asks_open
 # @example ASK_ID=8a70dfd7 SPAWN_CLASS=refactor ./run -a do_spl_spawn_enqueue
+# @example DRY_RUN=1 ASK_ID=8a70dfd7 SPAWN_CLASS=bug SPAWN_PLACE=claude:hub-pg-split ASK_DISCUSSION=59f725e4-08ca-4e6e-8490-1902a708eba3 ./run -a do_spl_spawn_enqueue
 # @example ASK_ID=8a70dfd7 SPAWN_CLASS=bug SPAWN_PLACE=claude:hub-pg-split ./run -a do_spl_spawn_enqueue
 # @example ASK_ID=9d54a51b SPAWN_CLASS=feature SPAWN_PLACE=claude:c002-spec170-b3 SPAWN_AFTER=SPL-5001 SPAWN_AFTER_DELAY=30 ./run -a do_spl_spawn_enqueue
 # @example ASK_ID=8a70dfd7 SPAWN_CLASS=feature SPAWN_PLACE=claude:c091-helper-tests SPAWN_PARENT_LANE=c-091 ./run -a do_spl_spawn_enqueue
@@ -100,6 +112,13 @@
 
 do_spl_spawn_enqueue() {
   local by id row pos len rc=0
+  # SPL-8525: read by the helpers below (dynamic scope); a work group's spl_spawn_q_enqueue never sets it
+  local SPL_SPAWN_Q_DRY=0
+  case "${DRY_RUN:-}" in
+    ""|0) ;;
+    1) SPL_SPAWN_Q_DRY=1 ;;
+    *) do_log "FATAL DRY_RUN must be 1 (print only) or 0 (unset = 0), got '$DRY_RUN'"; return 1 ;;
+  esac
   spl_spawn_q_init || return 1
   spl_asks_discussion_ok || return 1
   by="$(spl_asks_by)" || return 1
@@ -112,6 +131,7 @@ do_spl_spawn_enqueue() {
   spl_spawn_q_discussion "$id"
   row="$(spl_spawn_q_enqueue "$id" "$by" "${SPAWN_PLACE:-}" "${SPAWN_CLASS:-}" "${SPAWN_URGENT:-0}" "${SPAWN_BYPASS:-}")" || rc=$?
   (( rc == 0 )) || return "$rc"
+  (( SPL_SPAWN_Q_DRY == 0 )) || return 0
   pos="$(jq -r '.position // 0' <<<"$row")"
   len="$(jq -r '.queue_len // 0' <<<"$row")"
   # SPAWN_ENQUEUE_TOLD: 0 = the sender was not told; a caller that reports it reads it (spl_review_standing_up)
@@ -129,6 +149,10 @@ do_spl_spawn_enqueue() {
 spl_spawn_q_discussion() {  # ID
   [[ -n "${ASK_DISCUSSION:-}" ]] || return 0
   local rec out row got
+  if (( ${SPL_SPAWN_Q_DRY:-0} )); then
+    do_log "DRY_RUN would put discussion $ASK_DISCUSSION on ask ${1:0:8} (the hub fills it while the row has none)" >&2
+    return 0
+  fi
   rec="$(spool_ask_journal_get "$1")" || { do_log "WARN ask ${1:0:8} is not in this machine's journal: discussion not set" >&2; return 0; }
   rec="$(jq -c --arg d "$ASK_DISCUSSION" '. + {discussion: $d}' <<<"$rec")"
   if ! out="$(spl_asks_put_rec "$rec" 2>&1)"; then
@@ -184,6 +208,10 @@ spl_spawn_q_parent() {  # ID
     [[ -z "${ASK_DISCUSSION:-}" || "$ASK_DISCUSSION" == "$topic" ]] ||
       { spl_spawn_q_parent_no "$id" "ASK_DISCUSSION $ASK_DISCUSSION is not the parent's discussion $topic: a helper works for its parent's"; return 1; }
     ASK_DISCUSSION="$topic"
+  fi
+  if (( ${SPL_SPAWN_Q_DRY:-0} )); then
+    do_log "DRY_RUN ask ${id:0:8} would be helper $((n + 1)) of $allow of lane $par (priority $prio): Parent-Lane: $par not written into $brief" >&2
+    return 0
   fi
   grep -qixE "Parent-Lane: *$par *" "$brief" ||
     { { [[ ! -s "$brief" || -z "$(tail -c1 "$brief")" ]] || printf '\n'; printf 'Parent-Lane: %s\n' "$par"; } >>"$brief"; } ||
@@ -308,8 +336,12 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
     [[ "$closed" != *$'\t'auto-closed ]] || { spl_spawn_q_enqueue_reopen "$brief" "${place#*:}" "${closed%$'\t'auto-closed}"; closed=""; }
     [[ -z "$closed" ]] || { do_log "FATAL ask not queued: $closed" >&2; return 1; }
     [[ -z "$brief" ]] || spl_spawn_q_enqueue_links "$id" "$brief" || return 1
-    spl_spawn_after_enqueue "$id" "$place" "$brief" || return 1  # spec 157 4.2: the dependent row
+    spl_spawn_q_enqueue_after "$id" "$place" "$brief" || return 1  # spec 157 4.2: the dependent row
     [[ -z "$brief" ]] || spl_spawn_q_enqueue_shared "$id" "$brief"  # SPL-6167
+  fi
+  if (( ${SPL_SPAWN_Q_DRY:-0} )); then  # before the queue op: no row, no issue key, no brief blob (SPL-8520) on the hub
+    spl_spawn_q_enqueue_dry "$id" "$by" "$place" "$class" "$flag" "$bymsg"
+    return
   fi
   row="$(spl_spawn_q_enqueue_op "$id" "$by" "$place" "$class" "$flag" "$bymsg" "${brief:-}")" || rc=$?
   (( rc == 0 )) || return "$rc"
@@ -325,6 +357,33 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
   fi
   do_log "OK ask ${id:0:8} queued ($class${flag:+, $flag}): position $(jq -r '.position // 0' <<<"$row") of $(jq -r '.queue_len // 0' <<<"$row")${place:+, placement $place}" >&2
   printf '%s\n' "$row"
+}
+
+# spl_spawn_after_enqueue (spec 157 4.2), which writes SPAWN_AFTER into
+# BRIEF; under DRY_RUN=1 (SPL-8525) it checks and writes a throwaway copy.
+spl_spawn_q_enqueue_after() {  # ID PLACE BRIEF
+  if (( ! ${SPL_SPAWN_Q_DRY:-0} )) || [[ -z "${SPAWN_AFTER:-}" || -z "$3" ]]; then spl_spawn_after_enqueue "$@"; return; fi
+  local copy rc=0
+  copy="$(mktemp)" && cp "$3" "$copy" || { rm -f "$copy"; do_log "FATAL DRY_RUN: no copy of brief $3 to check SPAWN_AFTER on" >&2; return 1; }
+  spl_spawn_after_enqueue "$1" "$2" "$copy" || rc=$?
+  rm -f "$copy"
+  (( rc != 0 )) || do_log "DRY_RUN would write After: $SPAWN_AFTER${SPAWN_AFTER_DELAY:+ (After-Delay: $SPAWN_AFTER_DELAY)} into $3" >&2
+  return "$rc"
+}
+
+# SPL-8525: DRY_RUN=1 of do_spl_spawn_enqueue, every check passed: one line
+# with what the queue op would write, and the row's priority and discussion
+# as the hub's book holds them now (else the journal's), nothing written. The
+# priority is the discussion's, else 3 (fleet-rules-index.md, the spawn queue
+# row); no line of the brief sets it.
+spl_spawn_q_enqueue_dry() {  # ID BY PLACE CLASS FLAG BYPASS_MSG
+  local row prio disc
+  row="$(jq -c --arg i "$1" 'first(.[] | select(.ask_id == $i)) // empty' <<<"${ASKS_ROWS:-[]}" 2>/dev/null)"
+  [[ -n "$row" ]] || row="$(spool_ask_journal_get "$1" 2>/dev/null)"
+  prio="$(jq -r '"\(.priority // 3) (\(.priority_source // "default"))"' <<<"${row:-"{}"}" 2>/dev/null)"
+  disc="$(jq -r '.discussion // ""' <<<"${row:-"{}"}" 2>/dev/null)"
+  [[ -n "$disc" || -z "${ASK_DISCUSSION:-}" ]] || disc="$ASK_DISCUSSION (would be set)"
+  do_log "DRY_RUN ask ${1:0:8} would be queued by $2: class $4${5:+, $5${6:+ on owner msg ${6:0:8}}}, placement ${3:-none}, priority ${prio:-3 (default)}, discussion ${disc:-none}; nothing written to the hub or the brief, the sender not told" >&2
 }
 
 # Spec 193 4.7 O3 (row B7): the placed brief's header lines, checked by
@@ -384,6 +443,10 @@ spl_spawn_q_enqueue_shared() {  # ID BRIEF
   [[ "$kind" == specs_and_docs ]] || return 0
   key="$(li_key_from_brief "$brief")" || return 0
   ! grep -qiE '^[-*_ >]*Issue[- ]Role[*_ ]*:' "$brief" || return 0
+  if (( ${SPL_SPAWN_Q_DRY:-0} )); then
+    do_log "DRY_RUN ask ${1:0:8}: would read the card of $key and write Issue-Role: shared into $brief (SPL-6167)" >&2
+    return 0
+  fi
   if ! spl_spawn_q_issue_card "$key" >/dev/null; then
     do_log "WARN ask ${1:0:8}: the card of $key could not be read: brief $brief left as it is (no Issue-Role: line, so the lane may not exit on $key)" >&2
     return 0
@@ -521,6 +584,10 @@ spl_spawn_q_review_seat_go() {  # PLACE MSG [KIND] -> 0: the review-seat GO on a
 # anyway: the placer tries the reopen again before it launches the row.
 spl_spawn_q_enqueue_reopen() {  # BRIEF SLUG WHY
   local failed
+  if (( ${SPL_SPAWN_Q_DRY:-0} )); then
+    do_log "DRY_RUN would reopen the auto-closed epic of brief $2: $3 (SPL-3060)" >&2
+    return 0
+  fi
   failed="$(spl_spawn_place_reopen "$1" "$2" "$3" "Reopened by do_spl_spawn_enqueue: auto-closed (SPL-1729), queued brief $2 names it on its Epic: line, and its lane files its issue under it (SPL-3060).")"
   [[ -z "$failed" ]] || do_log "WARN ask queued with its epic still closed: $failed; the placer tries the reopen again before it launches" >&2
   return 0

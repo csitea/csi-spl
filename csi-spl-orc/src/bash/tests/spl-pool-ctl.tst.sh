@@ -39,6 +39,22 @@ cleanup() {
 }
 trap cleanup EXIT
 : >"$T/pids"
+# SPL-8501: a gate's SIGKILL runs no EXIT trap, and the lease and peer stubs
+# sit in their own sessions (setsid), out of the gate's process group. This
+# watcher, in its own session with no fd of the test, waits while the test
+# runs (SPL_TEST_OWNER, test-lib.inc.sh), then ends what $T/pids names, only
+# a pid whose environment carries this run's SPL_TEST_OWNER, and removes $T.
+cat >"$T/reap.sh" <<'EOF'
+o="$SPL_TEST_OWNER"; pid="${o%%:*}"
+started() { awk '{ sub(/^.*\) /, ""); print $20 }' "/proc/$pid/stat" 2>/dev/null; }
+while [ "${o#*:}" = "$(started)" ]; do sleep 1; done
+while read -r p; do
+  grep -qzxF "SPL_TEST_OWNER=$o" "/proc/$p/environ" 2>/dev/null && { kill -- "-$p" 2>/dev/null; kill "$p" 2>/dev/null; }
+done <"$1/pids" 2>/dev/null
+rm -rf "$1"
+EOF
+( for f in /proc/"$BASHPID"/fd/*; do n="${f##*/}"; [[ "$n" =~ ^[0-9]+$ ]] && (( n > 2 )) && eval "exec $n>&-" 2>/dev/null; done
+  exec setsid bash "$T/reap.sh" "$T" ) </dev/null >/dev/null 2>&1 &
 
 mkdir -p "$T/stub" "$T/root/dispatch" "$T/root/peer" "$T/state/dev/bin"
 for d in t1/box-desk acme/box-desk; do mkdir -p "$T/state/dev/desk/$d/spool/.hub"; done
@@ -67,14 +83,23 @@ chmod +x "$T/stub/"* "$T/state/dev/bin/spool"
 
 # The stub actions: started runtimes are sleeps under the real argv0 / pid
 # file / lock; the lease and peer STOPS are the real ones.
+# A stub keeps none of the caller's fds above 2 (SPL-8501: a gate's lock fd
+# stayed held by the setsid stubs of a SIGKILLed run).
 cat >"$T/stubs.sh" <<'EOF'
+stub_nofd() {
+  local f n
+  for f in /proc/"$BASHPID"/fd/*; do
+    n="${f##*/}"; [[ "$n" =~ ^[0-9]+$ ]] && (( n > 2 )) && eval "exec $n>&-" 2>/dev/null
+  done
+  return 0
+}
 stub_bg() {
   if [[ -n "${3:-}" ]]; then
-    setsid flock "$3" bash -c "exec -a '$1' sleep 300" </dev/null >/dev/null 2>&1 &
+    ( stub_nofd; exec setsid flock "$3" bash -c "exec -a '$1' sleep 300" ) </dev/null >/dev/null 2>&1 &
     echo $! >"$2"; echo $! >>"$T_PIDS"
     local i; for ((i = 0; i < 50; i++)); do flock -n "$3" true || break; sleep 0.1; done
   else
-    bash -c "exec -a '$1' sleep 300" </dev/null >/dev/null 2>&1 &
+    ( stub_nofd; exec bash -c "exec -a '$1' sleep 300" ) </dev/null >/dev/null 2>&1 &
     echo $! >"$2"; echo $! >>"$T_PIDS"
   fi
 }

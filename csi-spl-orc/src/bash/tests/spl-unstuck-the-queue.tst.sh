@@ -242,7 +242,7 @@ grep -q "^c-101@boxa	FLEET PRIORITY SHIFT: a new fleet blocker OP-10 \"issue 10\
   && grep -q "^c-001@boxa	.*Your lane OP-11 is a role seat: it stays at priority 1" "$T/sent.log" \
   && grep -q "^c-003@boxb	.*NOT reached: c-102@boxb" "$T/sent.log" && grep -q "^orchestrator	" "$T/sent.log" \
   && grep -q "WARN step D: 1 note(s) NOT delivered: c-102@boxb - the DB step stands" "$T/out" \
-  && pass "step D: one note per live lane agent, the role seat FYI, holder and orch; a failed send is listed, the commit stands" \
+  && pass "step D: one note per live or paused lane agent, the role seat FYI, holder and orch; a failed send is listed, the commit stands" \
   || fail "tell: $(cat "$T/sent.log") $(grep 'step D' "$T/out")"
 rm -f "$T/send-fail"; S1="$(snap)"; n1="$(wc -l <"$T/sent.log")"
 act UNSTUCK_ISSUE=OP-10 UNSTUCK_OWNER_MSG=$MSG DRY_RUN=0 AGENT_ID=c-900; rc=$?

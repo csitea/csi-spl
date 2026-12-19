@@ -303,7 +303,7 @@ UNION ALL
 SELECT 'AFTER', 'open issues', i.priority, count(*) FROM issues i JOIN u_open o USING (tenant_id, number) GROUP BY i.priority
 ORDER BY 2, 3;
 
--- Step D's list: every open lane of the fleet, any box, with its issue's
+-- Step D's list: every live or paused lane of the fleet, any box, with its issue's
 -- priority before and after (role seats too: FYI, they stay at 1).
 SELECT 'TELL', l.tenant_id, l.agent_id, l.agent_box, coalesce(nullif(l.issue_key, ''), '-'),
        coalesce(o.priority::text, '-'), coalesce(i.priority::text, '-'),

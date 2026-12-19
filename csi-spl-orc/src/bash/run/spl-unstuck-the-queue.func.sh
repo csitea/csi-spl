@@ -22,10 +22,11 @@
 # @description           in the dry run), its waiting queue rows to own 1.
 # @description           It REFUSES when a pinned topic would put any other
 # @description           open issue, lane or queue row back at 1 (CONFLICT)
-# @description  D tell   after the COMMIT, one spool note to every live lane
-# @description           agent of the fleet, any box, plus the dispatch lease
-# @description           holder and the orch: the fleet priority shifted.
-# @description           Running lanes are NOT stopped, only told.
+# @description  D tell   after the COMMIT, one spool note to every live and
+# @description           paused lane agent of the fleet, any box, plus the
+# @description           dispatch lease holder and the orch: the fleet
+# @description           priority shifted. Those lanes are NOT stopped or
+# @description           resumed, only told.
 # @description A-C run in ONE transaction with count guards and a read-back:
 # @description afterwards UNSTUCK_ISSUE is the only open priority-1 issue of the
 # @description instance and its rows the only priority-1 rows, or nothing is
@@ -172,7 +173,7 @@ _spl_unstuck_report() {  # OUT
     $1 == "AFTER"    { after[$2] = after[$2] " p" $3 "=" $4 }
     $1 == "TELL"     { n++; if ($8 == 1) r++ }
     END { for (t in after) printf "AFTER %s:%s\n", t, after[t]
-          printf "D   %d live lane agent(s) to tell (%d role seat(s): FYI, they stay at 1)\n", n, r }' <<<"$1"
+          printf "D   %d live or paused lane agent(s) to tell (%d role seat(s): FYI, they stay at 1)\n", n, r }' <<<"$1"
   grep -E '^(psql:|ERROR)' <<<"$1" || true
 }
 
@@ -203,8 +204,8 @@ _spl_unstuck_close() {  # DIR OUT DRY
   do_log "INFO ledger: the runs of $keys closed (their issue is no longer open)"
 }
 
-# Step D. One spool note per live lane agent of the run (any box, role seats
-# too), then one to the dispatch lease holder and one to the orch; each
+# Step D. One spool note per live or paused lane agent of the run (any box,
+# role seats too), then one to the dispatch lease holder and one to the orch; each
 # address once per run (<run dir>/told.tsv), so the same inputs again send
 # only what failed. A failed send is listed, never undoes the COMMIT.
 _spl_unstuck_tell() {  # RUN_DIR KEY MSG
@@ -230,7 +231,7 @@ _spl_unstuck_tell() {  # RUN_DIR KEY MSG
     do_log "WARN step D: ${#failed[@]} note(s) NOT delivered: ${failed[*]} - the DB step stands; run the same command again to resend only these"
     return 0
   fi
-  do_log "OK step D: every live lane agent, the dispatch lease holder and the orch are told (task dispatch-unstuck-$key)"
+  do_log "OK step D: every live and paused lane agent, the dispatch lease holder and the orch are told (task dispatch-unstuck-$key)"
 }
 
 # 0 = ADDR has the note of this run: sent now, or before (told.tsv).

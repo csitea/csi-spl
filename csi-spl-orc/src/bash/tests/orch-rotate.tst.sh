@@ -1083,8 +1083,9 @@ grep -q ' SWITCH OK CLE-900 -> c-900: 2 rename step(s), lease.conf LEASE_ORCH=c-
   pass "13. the role rename ran (dev+prd desks) and lease.conf names c-900" || fail "13. switch: $(grep SWITCH "$T/o"; cat "$D/lease.conf")"
 grep -q "^spawn claude c-900 " "$T/spawn.log" && grep -qx 'adopt c-900 2001' "$T/ai.log" &&
   pass "13. the successor starts as c-900 (SPOOL_AGENT_ID=c-900) and the map adopts it" || fail "13. spawn: $(cat "$T/spawn.log" "$T/ai.log")"
-grep -q "send c-900 -> c-900 result orch-rotate-$rid: ACK" "$T/send.log" && [[ ! -d "$T/proc/1001" ]] &&
-  pass "13. the ack comes from c-900; the old CLE-900 session is retired" || fail "13. ack/retire: $(cat "$T/send.log")"
+grep -qF "send c-900 -> c-900 result orch-rotate-$rid: ACK rotation $rid: c-900 pid 2001 took the role; reads the handoff and the inbox next." "$T/send.log" &&
+  [[ ! -d "$T/proc/1001" ]] &&
+  pass "13. the ack comes from c-900, true when sent (took the role, reads next: SPL-8478); the old CLE-900 session is retired" || fail "13. ack/retire: $(cat "$T/send.log")"
 grep -q " DONE OK c-900@box-desk is pid 2001" "$T/o" && ! grep -q 'CLE-900' "$D/handoff/$rid-CLE-900.seed.md" &&
   pass "13. DONE as c-900@box-desk; the seed names only the new id" || fail "13. done: $(grep -E 'DONE|CLOSE' "$T/o")"
 ! grep -q ERRTRAP "$T/o" "$T/ack.out" && pass "13. no stray failing command under the ERR trap" || fail "13. ERRTRAP: $(grep ERRTRAP "$T/o" "$T/ack.out")"

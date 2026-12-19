@@ -85,7 +85,8 @@ type FleetAsk struct {
 	LeaseS      int       // the lease lock-next and renew grant, seconds
 	Gen         int64     // +1 on every lock and release: the fence renew, done, decline and release carry
 	DedupeKey   string    // one open row per (kind, dedupe_key)
-	IssueKey    string    // the spec 135 card, SPL-n; "" until filed
+	IssueKey    string    // the spec 135 card, SPL-n; "" until filed (od enqueue; a queue op sets it too, SPL-8520)
+	BriefSHA    string    // a queued spawn request's brief, a sha256 hub blob any box of the tenant reads (rdb 0403); "" = none
 	VendorAllow string    // "" | claude | grok
 	Needs       string    // "" | box:<box> | prd
 	NotBy       []string  // the harnesses that refused it: lock-next skips them
@@ -126,6 +127,7 @@ type AskUpdate struct {
 	Fleet, AskID, Op, By, Reason string
 	Placement                    string // AskQueue: "<vendor>:<slug>", "" keeps the stored one
 	Class, Flag, FlagMsg         string // AskQueue: "" keeps the stored one (rdb 0195)
+	IssueKey, BriefSHA           string // AskQueue: "" keeps the stored one (SPL-8520, rdb 0403)
 	Gen                          int64  // role od: the holder's fence (renew, done, decline, release)
 	Refuse                       string // role od release: the holder's harness joins not_by
 }
@@ -135,7 +137,23 @@ var (
 	AskIDRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	// AskPlacementRe is 0180's placement: "" or <vendor>:<slug>.
 	AskPlacementRe = regexp.MustCompile(`^([a-z]{2,16}:[a-z0-9][a-z0-9._-]{0,63})?$`)
+	// AskBriefSHARe is 0403's brief_sha: "" or a sha256 file id.
+	AskBriefSHARe = regexp.MustCompile(`^([0-9a-f]{64})?$`)
 )
+
+// CheckAskBrief names the first thing wrong with a queue op's issue key and
+// brief sha as sent ("" = fine; "" fields keep the stored ones).
+func CheckAskBrief(op, issueKey, briefSHA string) string {
+	switch {
+	case !IssueKeyRe.MatchString(issueKey):
+		return "issue_key must be an issue key (SPL-n) or empty"
+	case !AskBriefSHARe.MatchString(briefSHA):
+		return "brief_sha must be a sha256 file id (64 lowercase hex)"
+	case (issueKey != "" || briefSHA != "") && op != AskQueue:
+		return "issue_key and brief_sha go with a queue op only"
+	}
+	return ""
+}
 
 // The work classes of a queued spawn request (rdb 0195, SPL-1817), in the
 // queue's order; the bands of the live lanes are the placer's. The rule's
@@ -507,6 +525,12 @@ func applyAskOp(a *FleetAsk, u AskUpdate, box string, now time.Time) {
 		}
 		if u.Flag != "" {
 			a.Flag, a.FlagMsg, a.FlagBy, a.FlagAt = u.Flag, u.FlagMsg, u.By, now
+		}
+		if u.IssueKey != "" {
+			a.IssueKey = u.IssueKey
+		}
+		if u.BriefSHA != "" {
+			a.BriefSHA = u.BriefSHA
 		}
 	case AskPause:
 		a.State, a.HoldReason, a.ClosedBy, a.Reason = "paused", "", "", ""

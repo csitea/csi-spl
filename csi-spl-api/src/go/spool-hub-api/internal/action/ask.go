@@ -62,7 +62,7 @@ type AskArgs struct {
 	Vendor      string
 	Harness     string
 	Caps        []string
-	IssueKey    string
+	IssueKey    string // enqueue; queue too (SPL-8520): the lane's issue, SPL-n
 	DedupeKey   string
 	VendorAllow string
 	Needs       string
@@ -84,7 +84,11 @@ type AskArgs struct {
 	Above    string
 	Below    string
 	OwnerMsg string
-	Hub      *hubclient.Client // nil = hubclient.New(cfg)
+	// queue (SPL-8520, rdb 0403): the brief as a hub blob any box of the
+	// fleet reads; BriefFile is blobbed and uploaded first and names BriefSHA
+	BriefSHA  string
+	BriefFile string
+	Hub       *hubclient.Client // nil = hubclient.New(cfg)
 }
 
 // Ask runs one op and returns the hub's answer {fleet, created, asks}. Hub
@@ -101,13 +105,17 @@ func Ask(ctx context.Context, cfg *config.Config, in AskArgs) (json.RawMessage, 
 		in.Op = "list"
 	}
 	in = askPositionLower(in)
-	body, err := askBody(in)
-	if err != nil {
-		return nil, err
-	}
 	hc := in.Hub
 	if hc == nil {
 		hc = hubclient.New(cfg)
+	}
+	in, err := askBriefUpload(ctx, cfg, hc, in)
+	if err != nil {
+		return nil, err
+	}
+	body, err := askBody(in)
+	if err != nil {
+		return nil, err
 	}
 	switch in.Op {
 	case "list":
@@ -230,11 +238,14 @@ func askOpBody(in AskArgs) (map[string]any, error) {
 	if (in.Class != "" || in.Flag != "") && in.Op != store.AskQueue {
 		return nil, fmt.Errorf("ask: --class and --flag go with queue only")
 	}
+	if why := store.CheckAskBrief(in.Op, in.IssueKey, in.BriefSHA); why != "" {
+		return nil, fmt.Errorf("ask: %s", why)
+	}
 	m := map[string]any{"ask_id": in.AskID, "by": in.By, "reason": in.Reason}
 	if in.Place != "" {
 		m["placement"] = in.Place
 	}
-	for k, v := range map[string]string{"class": in.Class, "flag": in.Flag, "flag_msg": in.FlagMsg} {
+	for k, v := range map[string]string{"class": in.Class, "flag": in.Flag, "flag_msg": in.FlagMsg, "issue_key": in.IssueKey, "brief_sha": in.BriefSHA} {
 		if v != "" {
 			m[k] = v
 		}

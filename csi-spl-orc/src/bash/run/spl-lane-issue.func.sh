@@ -111,12 +111,17 @@
 # @description     and wrote lifetime/issue-assignee-pending (key, tenant, env,
 # @description     placeholder). This assigns the lane to that key in that
 # @description     tenant and removes the file; still not announced: kept, rc 0.
+# @description   LANE_ISSUE_KEY on end or assign (SPL-8479): the key is the
+# @description     lane's own (lifetime/issue, or the pending assignee file),
+# @description     never the caller's; a LANE_ISSUE_KEY that differs from it
+# @description     is refused in one FATAL line, nothing read from or written
+# @description     to the hub: another issue moves with do_spl_issue_update.
 # @description Landing moves the issue on (the landed-fix rule: a commit on
 # @description master that cites the key). Dry run unless DRY_RUN=0.
 # @param AGENT_ID (required) - the lane's spool id, e.g. c-123
 # @param LANE_ISSUE_OP (optional) - place (default) | discussion | end | assign
 # @param BRIEF (optional, place) - the brief file; default <spool root>/<id>/lifetime/brief.md
-# @param LANE_ISSUE_KEY (optional, place) - an existing key to link, e.g. SPL-123; default the brief's Issue: line
+# @param LANE_ISSUE_KEY (optional) - place: an existing key to link, e.g. SPL-123; default the brief's Issue: line. end and assign take the lane's own key only: a different key is refused, nothing changed (SPL-8479; another issue: do_spl_issue_update ISSUE_REF=<key>)
 # @param LANE_ISSUE_SPEC (place: default the brief's; needed, discussion) - the spec folder, csi-spl-doc/specs/NNN-<slug>, on origin/master
 # @param LANE_ISSUE_EPIC (optional, place/discussion) - the level-1 epic key; default the brief's Epic: line, the spec's pin, the hub's "Spec NNN - ..." epic
 # @param LANE_ISSUE_TOPIC (optional, place) - the discussion's topic id or its 8-hex short id; default the first one after "topic" (or "dispatch-") in the brief. The issue links it (SPL-1593, rdb 0194); none, or one the hub cannot resolve to exactly one topic of the tenant, links the tenant's default discussion and logs one WARN line naming the brief - a placement never fails on the link
@@ -152,6 +157,7 @@ do_spl_lane_issue() {
   [[ "${LANE_ISSUE_STATUS:-}" == paused ]] && LANE_ISSUE_STATUS=onhold # SPL-6895: paused is onhold's alias, local and remote ends alike
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   SLI_LIFE="$(spl_lane_issue_life "$root" "$id")"
+  spl_lane_issue_foreign_key "$id" "$op" || return 1
   [[ "$op" != end ]] || spl_lane_issue_shared "$id" || return 1
   spl_lane_issue_ws "$root" "$id" "$op" || return 1
   spl_lane_issue_where "$root" || return 1
@@ -202,6 +208,23 @@ spl_lane_issue_shared() {
   key="$(spl_lane_issue_key "$SLI_LIFE")" || return 0
   owner="$(li_review_lane "${d%/*}" "${d##*/}" "$key")" || return 0
   do_log "FATAL refused, nothing changed: $key is $owner's, lane $1 only reviews or shares it (lifetime/origin-issue + its brief): its /exit-clean passes with no end, and $owner lands or ends $key"
+  return 1
+}
+
+# spl_lane_issue_foreign_key ID OP: end and assign act on the lane's own key
+# (lifetime/issue; assign: the key of lifetime/issue-assignee-pending), never
+# on LANE_ISSUE_KEY. A caller that set it to another key meant another issue,
+# and the end would have dissed the lane's own instead (SPL-8479: c-116's dry
+# run of an end with LANE_ISSUE_KEY=SPL-8245 named its seed issue SPL-8228).
+# Refused in one FATAL line, nothing read from or written to the hub. Unset,
+# empty or equal to the lane's key: rc 0, the end unchanged.
+spl_lane_issue_foreign_key() {
+  local want="${LANE_ISSUE_KEY:-}" own="" p="$SLI_LIFE/issue-assignee-pending"
+  [[ "$2" =~ ^(end|assign)$ && -n "$want" ]] || return 0
+  [[ "$2" == assign && -s "$p" ]] && own="$(cut -f1 "$p" | sed -n 1p)"
+  [[ -n "$own" ]] || own="$(spl_lane_issue_key "$SLI_LIFE")" || own=""
+  [[ "$want" == "$own" ]] && return 0
+  do_log "FATAL refused, nothing changed: LANE_ISSUE_OP=$2 acts on lane $1's own issue (${own:-none}), never on LANE_ISSUE_KEY=$want; to change $want use: cd csi-spl-orc && ISSUE_REF=$want ./run -a do_spl_issue_update"
   return 1
 }
 

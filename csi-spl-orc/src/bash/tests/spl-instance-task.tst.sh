@@ -18,6 +18,10 @@
 #      trigger_spec.at is dropped), then reads it back
 #   8. delete: DELETE then a list without it; a list that still has it fails
 #   9. a 4xx answer fails the run with the hub's detail
+#  10. set-settings refuses a non-object or a non tasks.* key before any call;
+#      DRY_RUN prints the PUT and calls nothing; settings reads under DRY_RUN=1
+#  11. DRY_RUN=0 set-settings PUTs {"settings": ...} and reads each key back
+#  12. a read-back that differs from what was sent fails the run
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -140,6 +144,30 @@ QSET="q GET.1 200 '{\"tasks\":[]}'; q POST.1 400 '{\"error\":\"bad_task\",\"deta
   run DRY_RUN=0 INSTANCE_TASK_CMD=create TASK_NAME=n TASK_CRON="* * * * *" TASK_TENANTS=t1 TASK_PROMPT=x
 [[ $rc -ne 0 ]] && grep -q 'FAIL create: http 400 cron: below the floor' "$T/o" &&
   pass "9. a 4xx fails the run with the hub's detail" || fail "9. rc=$rc $(cat "$T/o")"
+
+# 10 --------------------------------------------------------------------------
+bad=0
+for v in '' '[1]' '{}' '{"runs":1}' 'x'; do
+  run INSTANCE_TASK_CMD=set-settings TASK_SETTINGS="$v"
+  if [[ $rc -eq 0 || -s "$T/calls.log" ]] || ! grep -q 'set-settings needs TASK_SETTINGS' "$T/o"; then bad=1; echo "  case '$v': rc=$rc $(cat "$T/o")"; fi
+done
+SET='{"tasks.instance.runs_per_day":100}'
+run INSTANCE_TASK_CMD=set-settings TASK_SETTINGS="$SET"; r1=$rc; o1="$(cat "$T/o")"; c1="$(calls)"
+QSET="q GET.1 200 '{\"settings\":{\"tasks.instance.runs_per_day\":50,\"tasks.enabled\":true}}'" run INSTANCE_TASK_CMD=settings
+(( bad == 0 )) && [[ $r1 -eq 0 && -z "$c1" ]] && grep -q '^PUT /v1/operator/task-settings {"settings":{"tasks.instance.runs_per_day":100}}$' <<<"$o1" &&
+  [[ $rc -eq 0 && "$(calls)" == "GET https://hub.example.com/v1/operator/task-settings " ]] && grep -q '^tasks.instance.runs_per_day=50$' "$T/o" &&
+  pass "10. set-settings args refused before any call; its dry run calls nothing; settings reads" || fail "10. r1=$r1 rc=$rc $o1 $(cat "$T/o")"
+
+# 11 --------------------------------------------------------------------------
+QSET="q PUT.1 200 '{}'; q GET.1 200 '{\"settings\":{\"tasks.instance.runs_per_day\":100}}'" run DRY_RUN=0 INSTANCE_TASK_CMD=set-settings TASK_SETTINGS="$SET"
+[[ $rc -eq 0 ]] && grep -q '^PUT https://hub.example.com/v1/operator/task-settings {"settings":{"tasks.instance.runs_per_day":100}}$' "$T/q/calls" &&
+  grep -q '^tasks.instance.runs_per_day=100$' "$T/o" && grep -q 'OK set 1 instance task setting(s) in dev, read back' "$T/o" &&
+  pass "11. DRY_RUN=0 set-settings PUTs the keys and reads them back" || fail "11. rc=$rc $(calls) $(cat "$T/o")"
+
+# 12 --------------------------------------------------------------------------
+QSET="q PUT.1 200 '{}'; q GET.1 200 '{\"settings\":{\"tasks.instance.runs_per_day\":50}}'" run DRY_RUN=0 INSTANCE_TASK_CMD=set-settings TASK_SETTINGS="$SET"
+[[ $rc -ne 0 ]] && grep -q 'FAIL set-settings read back: tasks.instance.runs_per_day=50, sent 100' "$T/o" &&
+  pass "12. a read-back that differs fails the run" || fail "12. rc=$rc $(cat "$T/o")"
 
 echo "fails=$fails"
 exit $(( fails > 0 ))

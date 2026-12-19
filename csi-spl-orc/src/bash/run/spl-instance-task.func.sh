@@ -6,11 +6,13 @@
 # @description (a member's /v1/tasks takes a signed-in session only). An
 # @description instance task runs as HUB-0 in each workspace of TASK_TENANTS;
 # @description its runs post in that workspace's #scheduled-runs, one topic per
-# @description task. list and runs only read and always call the hub; create,
-# @description update and delete print their request with DRY_RUN=1 (default)
-# @description and send nothing, then send it with DRY_RUN=0 and read it back.
+# @description task. list, runs and settings only read and always call the
+# @description hub; create, update, delete and set-settings print their request
+# @description with DRY_RUN=1 (default) and send nothing, then send it with
+# @description DRY_RUN=0 and read it back. settings / set-settings are the
+# @description instance limits of spec 187 5.1 (/v1/operator/task-settings).
 # @param ENV (required) - dev or prd
-# @param INSTANCE_TASK_CMD (optional) - list (default), runs, create, update or delete
+# @param INSTANCE_TASK_CMD (optional) - list (default), runs, create, update, delete, settings or set-settings
 # @param TASK_ID (optional) - the task uuid; needed by update and delete, narrows runs
 # @param TASK_NAME (optional) - the task's name, 1..120 characters; needed by create
 # @param TASK_PROMPT (optional) - the agent prompt, 1..4000 characters; create needs it or TASK_PROMPT_FILE
@@ -24,6 +26,7 @@
 # @param TASK_SCOPE_QUERY (optional) - search query of the scope; default name:scheduled-runs
 # @param TASK_MAX_OBJECTS (optional) - objects quoted in the prompt, 1..500; default 1
 # @param TASK_STATE (optional) - on or paused (update: pause or resume)
+# @param TASK_SETTINGS (optional) - set-settings: a JSON object of 5.1 keys, e.g. {"tasks.instance.runs_per_day":100}; null resets a key
 # @param RUNS_LIMIT (optional) - runs to list, 1..100; default 20
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ENV=prd INSTANCE_TASK_CMD=create TASK_NAME="Issue triage" TASK_CRON="0 */2 * * *" TASK_TENANTS=t1 TASK_PROMPT_FILE=p.md ./run -a do_spl_instance_task
@@ -34,7 +37,7 @@ do_spl_instance_task() {
   spl_require_cloud_env || return 1
   _spl_instance_task_args "$cmd" || return 1
   if [[ "$cmd" == create ]]; then body="$(_spl_instance_task_create_body)" || return 1; fi
-  if [[ "$cmd" == list || "$cmd" == runs ]]; then dry=0
+  if [[ "$cmd" == list || "$cmd" == runs || "$cmd" == settings ]]; then dry=0
   elif spl_dry_run; then :
   else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   do_spl_cloud_cnf || return 1
@@ -51,14 +54,19 @@ do_spl_instance_task() {
     create) _spl_instance_task_create "$body" ;;
     update) _spl_instance_task_update ;;
     delete) _spl_instance_task_delete ;;
+    settings) _spl_instance_task_settings ;;
+    set-settings) _spl_instance_task_set_settings ;;
   esac
 }
 
 # _spl_instance_task_args <cmd>: every refusal before cnf, gcloud or the hub.
 _spl_instance_task_args() {
   local cmd="$1" id="${TASK_ID:-}" t
-  case "$cmd" in list|runs|create|update|delete) ;; *)
-    do_log "FATAL INSTANCE_TASK_CMD must be list, runs, create, update or delete, got: '$cmd'"; return 1 ;; esac
+  case "$cmd" in list|runs|create|update|delete|settings|set-settings) ;; *)
+    do_log "FATAL INSTANCE_TASK_CMD must be list, runs, create, update, delete, settings or set-settings, got: '$cmd'"; return 1 ;; esac
+  if [[ "$cmd" == set-settings ]] && { [[ -z "${TASK_SETTINGS:-}" ]] || ! jq -e 'type == "object" and length > 0 and all(keys[]; startswith("tasks."))' <<<"${TASK_SETTINGS:-}" >/dev/null 2>&1; }; then
+    do_log "FATAL set-settings needs TASK_SETTINGS, a JSON object of tasks.* keys, got: '${TASK_SETTINGS:-}'"; return 1
+  fi
   if [[ -n "$id" || "$cmd" == update || "$cmd" == delete ]]; then
     [[ "$id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
       || { do_log "FATAL TASK_ID must be a lower-case task uuid, got: '$id'"; return 1; }
@@ -111,6 +119,7 @@ _spl_instance_task_dry() {
     create) printf 'POST /v1/operator/tasks %s\n' "$body" ;;
     update) printf 'PUT /v1/operator/tasks/%s <the task as listed, with:%s>\n' "$TASK_ID" "$(_spl_instance_task_changes_desc)" ;;
     delete) printf 'DELETE /v1/operator/tasks/%s\n' "$TASK_ID" ;;
+    set-settings) printf 'PUT /v1/operator/task-settings %s\n' "$(jq -c '{settings: .}' <<<"$TASK_SETTINGS")" ;;
   esac
   do_log "OK DRY_RUN would $cmd an instance task through $SPL_HUB_URL in $ENV as the env service account, the request above; sent nothing. Re-run with DRY_RUN=0."
 }
@@ -222,4 +231,28 @@ _spl_instance_task_delete() {
     do_log "FAIL delete $TASK_ID: the list still has it"; return 1
   fi
   do_log "OK deleted instance task $TASK_ID in $ENV: gone from the list (its row and runs stay 30 days)"
+}
+
+# _spl_instance_task_settings: GET /v1/operator/task-settings, key=value lines.
+_spl_instance_task_settings() {
+  spl_hub_operator_call GET /v1/operator/task-settings || return 1
+  _spl_instance_task_ok 200 settings || return 1
+  jq -r '.settings | to_entries[] | "\(.key)=\(.value | tojson)"' <<<"$SPL_HUB_OP_BODY"
+  do_log "OK the instance task settings in force in $ENV"
+}
+
+# _spl_instance_task_set_settings: PUT the keys (the hub checks every value
+# before it writes any), then each set key reads back as sent (null: any).
+_spl_instance_task_set_settings() {
+  local body bad
+  body="$(jq -c '{settings: .}' <<<"$TASK_SETTINGS")"
+  spl_hub_operator_call PUT /v1/operator/task-settings "$body" || return 1
+  _spl_instance_task_ok 200 set-settings || return 1
+  spl_hub_operator_call GET /v1/operator/task-settings || return 1
+  _spl_instance_task_ok 200 "settings read back" || return 1
+  bad="$(jq -r --argjson want "$TASK_SETTINGS" '.settings as $got | $want | to_entries[]
+    | select(.value != null and $got[.key] != .value) | "\(.key)=\($got[.key] | tojson), sent \(.value | tojson)"' <<<"$SPL_HUB_OP_BODY")"
+  [[ -z "$bad" ]] || { do_log "FAIL set-settings read back: $bad"; return 1; }
+  jq -r --argjson want "$TASK_SETTINGS" '.settings as $got | $want | keys[] | "\(.)=\($got[.] | tojson)"' <<<"$SPL_HUB_OP_BODY"
+  do_log "OK set $(jq 'length' <<<"$TASK_SETTINGS") instance task setting(s) in $ENV, read back"
 }

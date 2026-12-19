@@ -594,10 +594,12 @@ hub URL from cnf `env.dns.api_fqdn`.
 | `create` | `POST /v1/operator/tasks` | a `cron` task with the `agent` action: `TASK_NAME`, `TASK_CRON`, `TASK_TENANTS`, and `TASK_PROMPT` or `TASK_PROMPT_FILE`; optional `TASK_TZ` (UTC), `TASK_AGENT`, `TASK_STATE` |
 | `update` | `PUT /v1/operator/tasks/{id}` | `TASK_ID`, and only the `TASK_*` to change (`TASK_STATE=paused` pauses, `on` resumes) |
 | `delete` | `DELETE /v1/operator/tasks/{id}` | `TASK_ID`; a soft delete (4.4) |
+| `settings` | `GET /v1/operator/task-settings` | the 5.1 keys in force, one `key=value` line each; a read |
+| `set-settings` | `PUT /v1/operator/task-settings` | `TASK_SETTINGS`, a JSON object of 5.1 keys, e.g. `{"tasks.instance.runs_per_day":100}` (`null` writes the default); each key is read back |
 
-- `create`, `update` and `delete` print their request with `DRY_RUN=1` (the
-  default) and send nothing. With `DRY_RUN=0` they send it, then read the
-  task back from the list.
+- `create`, `update`, `delete` and `set-settings` print their request
+  with `DRY_RUN=1` (the default) and send nothing. With `DRY_RUN=0` they
+  send it, then read back the task (from the list) or the settings.
 - `create` refuses a name that a live instance task already has, so a
   second run never makes a twin. It also needs `TASK_TENANTS`: an empty
   list would run the task in every workspace (4.5, D4).
@@ -1395,5 +1397,6 @@ and D24. No question is open.
 - v0.12 (2026-12-19, lane `c-504`, SPL-8546): 5.1 adds the agent's door
   to the instance tasks, `do_spl_instance_task` (list, runs, create,
   update, delete through `/v1/operator/tasks` as the env's service
-  account), and says how an instance task differs from a member's task.
-  No contract of 9.1 changes.
+  account, and the 5.1 limits with `settings` / `set-settings`), and says
+  how an instance task differs from a member's task. No contract of 9.1
+  changes.

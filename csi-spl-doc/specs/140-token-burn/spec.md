@@ -565,6 +565,17 @@ to the session's (717 of 717 sessions on one box, 2026-10-18). A session first
 seen takes as its baseline the turns that ended before the window; its
 newer turns count.
 
+**Answers before the turn ends (SPL-8608).** grok rewrites `usage.json`
+only when a turn ends, and a lane's first turn can run longer than the
+spawn placer's 10 min launch gap (spec 206 R26: g-544 ran 20:40:19Z to
+20:50:29Z on 2026-12-19). The collector also reads each session's
+`updates.jsonl` from its byte offset and, for a `g-NNN` lane, sends one
+unmetered grok sample (model null, zero counts) for the minute of the newest
+line carrying `"_meta":{"totalTokens":...}` (a model answer), unless that
+minute already has a metered bucket. It adds no token: the minute's counts
+still come from `usage.json` alone. A grok sample is never sent for a pane
+that is only alive; the tick counts them as `grok_answers=`.
+
 **Backfill, once per box.** `./run -a do_spl_token_burn_grok_backfill`
 (csi-spl-orc, `DRY_RUN=1` by default: frames under
 `<TOKEN_BURN_STATE_DIR>/backfill`, nothing pushed) reads every

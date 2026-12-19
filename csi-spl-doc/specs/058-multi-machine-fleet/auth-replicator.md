@@ -18,6 +18,8 @@ trusts a box.** Epic SPL-2398. Owner HUM-10, t1 4c62d073:
 v1 (c-001, msg 64398de6) was one way; the owner's Q1 made it both ways. The
 hub still holds ciphertext only, with no push frame: each box polls. Still
 the owner's: dropping the ssh peer path of the home box's login copy.
+Section 6 (SPL-8611) is the plan for the other sign-in kinds. Nothing in
+it is built.
 
 ## 1. Why the hub
 
@@ -601,7 +603,7 @@ of 4.1.
 | 18 | agents stuck on the login or the limit screen | login-check (every minute, every box, `box-crons.manifest:51`) finds them by two signals and restarts them one by one with `do_spl_agent_identity_restore`, only while the probe is `ok` (`spl-agent-login-check.func.sh:412-443`); nothing starts that check right after an install | resume right after the install, each seat with its own session (owner 3daa84d5: one plain claude checks, then exits) | **yes** | SPL-8156 |
 | 19 | the resume claude cannot start (limit spent) | no resume claude exists today | the shell runs the same resume action itself, no AI (c-571's design, msg c3f06838) | **yes** | SPL-8156 |
 | 20 | restart storm | login-check: one stop per seat per tick, a 10 min cool-down per seat (cnf `env.box.login_check.cooldown_min`), one tick at a time (`spl-agent-login-check.func.sh:112`). No cap found in lines 412-443: a seat that stays stuck while the probe is `ok` is restarted every 10 min for ever | at most N restarts per seat per hour, then one alert, and the seat left alone | **yes** | ER-8 |
-| 21 | agy and grok logins | out of scope: the Auth Replicator carries `claude` only (`store/auth_replica.go:19`). agy: cron `agy-cred-sync` over ssh (SPL-7877, `box-crons.manifest:79`); grok: on demand only (SPL-8037, spec 058 9.2) | their own discussions | - | SPL-7877, SPL-8037 |
+| 21 | agy and grok logins | the hub stores one kind (section 6). agy moves over ssh (SPL-7877). grok is copied on demand (SPL-8037) | the same sealed copy and the same trust, plus a grok peer cron meanwhile (section 6, SPL-8611). Not built | **yes** | SPL-8611 |
 
 ### 4.1 The new rows, by risk
 
@@ -708,3 +710,140 @@ lane):
   built-in jump peer (LB-5) instead of the wrapper and the helper copy, 18.8
   with the hold and the rollback action (LB-7).
 - 18.9 gets the replicator's flow beside the hand path.
+
+## 6. Every kind, one registry (SPL-8611)
+
+Nothing in this section is built. Each claim line names the tree it was
+read on. The ssh peer rows stay the fallback until that kind's hub path
+is on.
+
+**Owner.** HUM-10, 2026-12-19, msg bc87d6db-c3e6-41fa-8bf7-61e13ca26511:
+"A — Yes: one lane adds grok and agy to the hub replicator (same sealed
+copy, same trust), and a grok cron row meanwhile". The factory order, msg
+0c5364b6, verbatim: "aka do not do the work here , but just take it into
+considreation , aka use factory design pattern to be able to add 1 or more
+kinds of ai agents in every possible functoin where this will be used".
+
+**Hub kind today.** The store names one kind. Both kind checks, on the
+blob and on the audit, name that same kind. Migrations 0392 and 0402 leave
+the kind check alone. The account-label check is the same shape on both
+tables. The agy slot and the grok slot have no account key; only the
+claude slots do.
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -nF 'AuthReplicaKinds = ' csi-spl-api/src/go/spool-hub-api/internal/store/auth_replica.go` -> var AuthReplicaKinds = []string{"claude"}
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF "kind IN ('claude')" csi-spl-rdb/src/sql/postgres/spool-hub/0386_auth_replica.sql` -> 2
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'kind IN' csi-spl-rdb/src/sql/postgres/spool-hub/0392_auth_replica_enroll.sql` -> 0
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'kind IN' csi-spl-rdb/src/sql/postgres/spool-hub/0402_auth_replica_signin_gen.sql` -> 0
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'acct-[0-9a-f]{8}' csi-spl-rdb/src/sql/postgres/spool-hub/0386_auth_replica.sql` -> 2
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'account: .claude.json' csi-spl-cnf/csi-spl/all.env.yaml` -> 1
+
+**claude.** Registry slot `env.box.agent_cred_sync.claude.main`. One login
+file. The expiry path is `.claudeAiOauth.expiresAt`. The proof command is
+`claude`. A second slot, `"2"`, is another directory of the same program,
+not a second hub kind. The hub keeps one blob per tenant and kind. The
+expiry count and the proof count below are the main slot and slot `"2"`
+together.
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'files: [.claude/.credentials.json]' csi-spl-cnf/csi-spl/all.env.yaml` -> 1
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF '.claudeAiOauth.expiresAt' csi-spl-cnf/csi-spl/all.env.yaml` -> 2
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'proof: claude' csi-spl-cnf/csi-spl/all.env.yaml` -> 2
+
+Which box renews: one designated box. The cnf names the box.env key. When
+that value is 0, the refresh token is removed from the first file before
+install. The box that renews is the one that does not strip.
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'box_env_key: SPOOL_LOGIN_RENEW' csi-spl-cnf/csi-spl/all.env.yaml` -> 1
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'del(.claudeAiOauth.refreshToken' csi-spl-orc/src/bash/run/spl-auth-replicator.func.sh` -> 1
+
+**agy.** Registry slot `env.box.agent_cred_sync.agy.main`. The unified
+token is the login file; markers and the legacy pair are the other files
+of that slot ([agy-login-sync.md](../060-role-rotation/agy-login-sync.md)).
+The expiry path is `.token.expiry`. The proof command is `agy`. The
+program refreshes the access token on the box that holds the files, so a
+copy with a later expiry waits. The box that names `SPOOL_LOGIN_PEERS`
+pushes, newer only.
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'files: [.gemini/antigravity-cli/antigravity-oauth-token-unified]' csi-spl-cnf/csi-spl/all.env.yaml` -> 1
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF '.token.expiry' csi-spl-cnf/csi-spl/all.env.yaml` -> 1
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'proof: agy' csi-spl-cnf/csi-spl/all.env.yaml` -> 1
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -c '^agy-cred-sync' csi-spl-orc/cnf/box-crons/box-crons.manifest` -> 1
+
+**grok.** Registry slot `env.box.agent_cred_sync.grok.main`. One file,
+`.grok/auth.json`. The expiry value is a jq filter, kept out of a table
+cell: `'[.[] | .expires_at? | strings] | max'`. The proof command is
+`grok`. The program refreshes the access token on the box that holds the
+file ([grok-login-sync.md](../060-role-rotation/grok-login-sync.md)). No
+repo cron row today.
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'files: [.grok/auth.json]' csi-spl-cnf/csi-spl/all.env.yaml` -> 1
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'expires_at? | strings' csi-spl-cnf/csi-spl/all.env.yaml` -> 1
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'proof: grok' csi-spl-cnf/csi-spl/all.env.yaml` -> 1
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -c grok-cred-sync csi-spl-orc/cnf/box-crons/box-crons.manifest` -> 0
+
+**Meanwhile row, not built here.** A `grok-cred-sync` cron beside the agy
+one: ssh push to `SPOOL_LOGIN_PEERS`, newer only, `grok -p` proof. The
+snitch skips `agy-cred-sync` when no peers are named; the grok row needs
+the same skip, or a box with no peers is reported missing. The cpu-guard
+shed list names the agy script and not a grok script.
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'agy-cred-sync)' csi-spl-utl/src/bash/run/cron-heartbeat-snitch.func.sh` -> 1
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF -e '- agy-cred-sync-cron.sh' csi-spl-cnf/csi-spl/all.env.yaml` -> 1
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF grok-cred-sync-cron.sh csi-spl-cnf/csi-spl/all.env.yaml` -> 0
+
+**State directory today.** One flat directory. A second kind must not
+share `fetched.sha` and `login.state`.
+
+On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'spl_var_app_subdir d auth-replica' csi-spl-orc/lib/bash/funcs/spl-auth-replica.func.sh` -> 1
+
+**Registry flags the code will read.** These keys are not in the cnf yet.
+`renewer` is `designated` for claude and `self` for agy and grok.
+`strip_refresh` lists the two refresh paths and is set only on claude.
+`resume` is set only on claude. `state_layout` is `flat` only on claude,
+so the live files stay put; any other value uses a subdirectory named by
+the kind. Production code checks the flags. A kind name stays in the
+registry.
+
+**Account label for a slot with no account key.** The publisher writes
+`acct-` plus the first 8 hex digits of the sha256 of the kind name. The
+existing check holds, and one row per tenant and kind stays the whole
+copy. Claude keeps the label it already publishes. The check is not
+widened for these kinds. This does not say the programs themselves emit
+that label.
+
+**Factory.** One factory returns a kind's handlers from the registry
+(`env.box.agent_cred_sync.<kind>`: files, expiry, proof, renewer, and the
+flags above). Publish, enroll, fetch, install, resume, trust and the cron
+entry loop the registry's kinds and call the factory. No kind name in
+those functions outside the registry. Tests and the cnf may name kinds.
+Adding a kind is one cnf entry plus its proof command, and no code change.
+A test proves it with a fake fourth kind. A kind missing from the registry
+is refused; that refusal is the red control.
+
+**Hub after that change.** The hub does not read the box yaml, so a
+registered kind on the hub cannot mean the box registry. The hub accepts
+a kind token that matches `^[a-z][a-z0-9-]{0,15}$`. The box factory
+refuses a kind that is not in the registry. A new forward-only migration
+widens both kind checks. The number comes from `do_rdb_migration_next`.
+Migration 0386 is not edited. The Go test that sets the kind to `other`
+and expects a refusal has to use a malformed token instead: `other`
+matches the pattern, so that test would stay green for the wrong reason.
+
+**Qto.** The operator doc `66359115-0814-4979-a1f3-1681cb22c204` (workspace
+t1) section 1 still says Claude only. That line is the doc lane's. This
+lane names it and does not edit the doc.

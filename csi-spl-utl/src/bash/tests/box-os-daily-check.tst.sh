@@ -18,6 +18,11 @@
 #  12. read only: the two checks are the only actions run, each once, and
 #      no apply action is run
 #  13. red control: a drift line the fake prints is not dropped
+#  14. SPL-8481: a shallow tree -> DRIFT, a `WARN shallow <path>` line, exit 1;
+#      a full one -> OK; red control: the shallow fixture reads shallow
+#  15. SPL-8481: a path git cannot read -> ERROR (not measured)
+#  16. SPL-8481: the default trees: the shared checkout, its -desk-cron
+#      sibling and the crontab's self-updating checkouts, each once
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -58,12 +63,17 @@ seat_rows() { # <hidepid verdict> <ptrace verdict>
 set_drift() { printf '%s\n' "$2" >"$T/do_box_os_drift.out"; echo "$1" >"$T/do_box_os_drift.rc"; }
 set_seat() { seat_rows "$1" "$2" >"$T/do_spl_box_seat_check.out"; echo "$3" >"$T/do_spl_box_seat_check.rc"; }
 
+# git fixtures (SPL-8481): a full repo, and a --depth 1 clone of it
+gq() { git -c user.name=t -c user.email=t@example.invalid -c init.defaultBranch=master -c protocol.file.allow=always "$@"; }
+gq init -q "$T/full" && gq -C "$T/full" commit -q --allow-empty -m c1 && gq -C "$T/full" commit -q --allow-empty -m c2
+gq clone -q --depth 1 "file://$T/full" "$T/shallow" 2>/dev/null
+
 STATE="$T/state"; STAMP="$STATE/last-alert.stamp"
 export FAKE_DIR="$T" FAKE_LOG="$T/fake.log" SEND_LOG="$T/send.log"
 run_check() { # [VAR=val ...]
   env BOX_OS_CHECK_IAC="$T/iac" BOX_OS_CHECK_ORC="$T/orc" BOX_OS_CHECK_STATE_DIR="$STATE" \
     BOX_OS_CHECK_SEND_CMD="$T/send" BOX_OS_CHECK_ALERT_FROM=c-001 SPOOL_ROOT="$T/spool" SPOOL_DESK_BOX=testbox \
-    PROJ_PATH="$UTL_ROOT" "$@" bash -c 'source "$1"; do_box_os_daily_check' _ "$FUNC_SH" 2>&1
+    BOX_OS_CHECK_GIT_TREES="$T/full" PROJ_PATH="$UTL_ROOT" "$@" bash -c 'source "$1"; do_box_os_daily_check' _ "$FUNC_SH" 2>&1
 }
 sends() { [[ -f "$SEND_LOG" ]] && grep -c '^SEND ' "$SEND_LOG" || echo 0; }
 
@@ -142,5 +152,38 @@ out="$(run_check DRY_RUN=1)"
 grep -qx 'drift mode ${BOX_OS_GATE_DIR} want=2770 have=0755 x:y' <<<"$out" && grep -q 'box-os DRIFT drift=1' <<<"$out" \
   && pass "13. red control: a mode drift line (a token path) is reported as written" || fail "13. mode drift ($out)"
 
+# 14. a shallow tree is a WARN finding naming the path; a full one is OK
+rm -f "$STAMP"; set_drift 0 "$OKD"; set_seat pass pass 0
+[[ "$(git -C "$T/shallow" rev-parse --is-shallow-repository)" == true && "$(git -C "$T/full" rev-parse --is-shallow-repository)" == false ]] \
+  && pass "14. control: the --depth 1 fixture reads shallow, its origin full" || fail "14. control: the fixtures"
+out="$(run_check DRY_RUN=1 BOX_OS_CHECK_GIT_TREES="$T/full $T/shallow")"; rc=$?
+[[ "$rc" == 1 ]] && grep -q 'box-os DRIFT drift=0 seat_fail=0 errors=0 shallow=1' <<<"$out" \
+  && grep -q "^WARN shallow $T/shallow: a shallow clone" <<<"$out" && grep -q "git -C $T/shallow fetch --unshallow origin" <<<"$out" \
+  && ! grep -q "WARN shallow $T/full" <<<"$out" && grep -q 'PLAN note to orchestrator' <<<"$out" \
+  && pass "14. a shallow tree -> DRIFT, one WARN line naming it, the note planned" || fail "14. shallow (rc $rc: $out)"
+out="$(run_check DRY_RUN=1 BOX_OS_CHECK_GIT_TREES="$T/full")"; rc=$?
+[[ "$rc" == 0 ]] && grep -q 'box-os OK drift=0 seat_fail=0 errors=0 shallow=0' <<<"$out" && ! grep -q WARN <<<"$out" \
+  && pass "14. a full tree -> OK, exit 0" || fail "14. full (rc $rc: $out)"
+
+# 15. a path git cannot read is an error, never a silent pass
+out="$(run_check DRY_RUN=1 BOX_OS_CHECK_GIT_TREES="$T/nope")"; rc=$?
+[[ "$rc" == 1 ]] && grep -q 'box-os ERROR' <<<"$out" && grep -qx "error shallow check: git cannot read $T/nope" <<<"$out" \
+  && pass "15. an unreadable tree -> ERROR naming it" || fail "15. unreadable (rc $rc: $out)"
+
+# 16. the default trees, each once (a stub crontab; the shared checkout is the fixture's)
+mkdir -p "$T/bin" "$T/full-desk-cron"
+{
+  echo '#!/bin/sh'
+  echo "echo '*/5 * * * * cd $T/dc && flock -w 300 \"\$(git rev-parse --absolute-git-dir)/desk-cron-checkout.lock\" sh -c x; y # csi-spl:a'"
+  echo "echo '*/5 * * * * cd $T/full-desk-cron && flock -w 300 \"\$(git rev-parse --absolute-git-dir)/desk-cron-checkout.lock\" sh -c x; y # csi-spl:b'"
+  echo "echo '# */5 * * * * cd $T/commented && flock -w 300 \"x/desk-cron-checkout.lock\" # csi-spl:c'"
+  echo "echo '* * * * * cd $T/other && ./run -a x # csi-spl:d'"
+} >"$T/bin/crontab"
+chmod +x "$T/bin/crontab"
+got="$(env -u BOX_OS_CHECK_GIT_TREES PATH="$T/bin:$PATH" bash -c 'source "$1"; box_os_check_git_trees "$2"' _ "$FUNC_SH" "$T/full")"
+want="$(printf '%s\n' "$T/full" "$T/full-desk-cron" "$T/dc")"
+[[ "$got" == "$want" ]] && pass "16. default: shared checkout, its -desk-cron, the crontab trees, each once" || fail "16. default trees: [$got]"
+got="$(BOX_OS_CHECK_GIT_TREES='' PATH="$T/bin:$PATH" bash -c 'source "$1"; box_os_check_git_trees "$2"' _ "$FUNC_SH" "$T/full")"
+[[ -z "$got" ]] && pass "16. set empty: no tree" || fail "16. empty: [$got]"
 echo "box-os-daily-check: ${fails} failure(s)"
 [[ "$fails" -eq 0 ]]

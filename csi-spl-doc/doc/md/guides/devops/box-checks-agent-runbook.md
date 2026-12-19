@@ -65,10 +65,23 @@ classed).
 cd csi-spl-utl && ./run -a do_box_os_daily_check
 ```
 
-Prints `box-os OK|DRIFT|ERROR drift=<n> seat_fail=<n> errors=<n>` and one
-line per finding; with `DRY_RUN=0` it sends one note to the orchestrator per
+Prints `box-os OK|DRIFT|ERROR drift=<n> seat_fail=<n> errors=<n> shallow=<n>`
+and one line per finding; with `DRY_RUN=0` it sends one note to the orchestrator per
 new set of findings. Box cron `rel-box-os` (`23 5 * * *`, reliability round
-row 13) runs it daily. Install the row once per box:
+row 13) runs it daily.
+
+`shallow=<n>` (SPL-8481) counts the box's git trees that are shallow clones:
+the shared checkout, its `-desk-cron` sibling and every self-updating
+checkout in the running user's crontab (`BOX_OS_CHECK_GIT_TREES` replaces
+the list). On a shallow clone every `merge-base --is-ancestor`, "landed?"
+and `rev-list --count` read past its boundary is wrong, so each one is a
+`WARN shallow <path>` finding and the state is DRIFT. The fix,
+`git -C <path> fetch --unshallow origin`, waits for the orchestrator's go.
+The install-cron actions unshallow a shallow clone themselves before they
+add a new self-updating checkout to it (`spl_git_unshallow`,
+`csi-spl-orc/lib/bash/funcs/spl-desk-cron-checkout.func.sh`).
+
+Install the row once per box:
 
 ```bash
 cd csi-spl-orc && DRY_RUN=0 BOX_CRONS_ONLY=rel-box-os ./run -a do_install_box_crons

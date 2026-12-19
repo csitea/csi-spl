@@ -123,7 +123,8 @@ act "$UP" >/dev/null
 
 # 3. the pair's second seat ------------------------------------------------------
 ROW='{"ask_id":"11111111-2222-5333-a444-555555555555","class":"feature","topic":"'"$TOPIC"'"}'
-printf '# R7 pair seat\n\nKind: code_review\nEpic: SPL-2398\nSpec: csi-spl-doc/specs/206-delivery-throughput\nTopic: %s\n' "$TOPIC" >"$T/briefs/c003-x-p2-reviewer.md"
+# a -p2 brief is a byte copy of an R7 brief, which asks for the review: line (SPL-8443)
+printf '# R7 pair seat\n\nKind: code_review\nEpic: SPL-2398\nSpec: csi-spl-doc/specs/206-delivery-throughput\nTopic: %s\n\nFirst line: review: <you>@<box> <vendor> PASS|FAIL <sha> ran: <cmds> | read: <outputs> | log: <you>@<box>:<log>\n' "$TOPIC" >"$T/briefs/c003-x-p2-reviewer.md"
 out="$(act "spl_review_pair_enqueue c-001@box-desk '$ROW' claude c003-x-p2-reviewer $(printf 'a%.0s' {1..40})")"; rc=$?
 (( rc == 0 )) && [[ "$(asks '.placement == "claude:c003-x-p2-reviewer" and .state == "queued"')" == 1 ]] && ! grep -q 'unbound variable' <<<"$out" &&
   pass "the pair's second seat, no LANE_* in env: its ask put and queued" || fail "pair enqueue (rc $rc): $out"

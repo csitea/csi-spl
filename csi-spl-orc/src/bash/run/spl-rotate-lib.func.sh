@@ -2248,10 +2248,55 @@ spl_rotate_ack_send() {
   caller="${ROTATE_CALLER_PID:-$(spl_rotate_claude_ancestor)}"
   [[ -n "$caller" && "$caller" == "$ROTATE_NEW_PID" ]] ||
     { spl_rotate_log "$ROTATE_ID" ACK FAIL "refused: caller pid '${caller:-none}' is not the new session $ROTATE_NEW_PID"; return 3; }
-  SPOOL_ROOT="$SPOOL_ROOT" bash "$ROTATE_SEND" --from "$id" --to "$id" --kind result --task "$(spl_rotate_ack_task "$ROTATE_ID")" \
+  # SPL-8516: the send keeps its stdout and stderr off the screen; its wrapper
+  # logs a guard's refusal on this saved stdout, in spool-send's own words
+  local ROTATE_ACK_OUT ROTATE_ACK_ERR=""
+  exec {ROTATE_ACK_OUT}>&1
+  SPOOL_ROOT="$SPOOL_ROOT" spl_rotate_ack_spool_send --from "$id" --to "$id" --kind result --task "$(spl_rotate_ack_task "$ROTATE_ID")" \
     --no-ask --no-poke --body "ACK rotation $ROTATE_ID: $id pid $caller took the role; reads the handoff and the inbox next." >/dev/null 2>&1 7>&- 8>&- 9>&- || rc=$?
-  (( rc < 10 && rc != 2 )) || { spl_rotate_log "$ROTATE_ID" ACK FAIL "spool-send exit $rc"; return 1; }
+  exec {ROTATE_ACK_OUT}>&-
+  (( rc < 10 && rc != 2 )) || { spl_rotate_log "$ROTATE_ID" ACK FAIL "spool-send exit $rc: ${ROTATE_ACK_ERR:-it printed nothing}"; return 1; }
   spl_rotate_log "$ROTATE_ID" ACK OK "sent by pid $caller"
+}
+
+# spl_rotate_ack_spool_send ARGS...: spool-send.sh (ROTATE_SEND) with ARGS, its
+# stderr kept: ROTATE_ACK_ERR = the line that says why (spl_rotate_ack_send_why).
+# Exit 10 is a send guard's refusal (send_from_guard or send_watcher_guard;
+# nothing written, no poke): logged as ACK WAIT on fd ROTATE_ACK_OUT and tried
+# again, each try under the full guard, every ROTATE_POLL s for up to
+# ROTATE_ACK_SEND_WAIT s (default 90, under the CLI's 120 s tool timeout).
+# Why (SPL-8516): the guard refused a new session's first ack, sent seconds
+# after its spawn, and passed the same command from the same session later
+# (box 1, n=3: 2026-12-16 09:34Z, 12-18 00:17Z and 19:16Z, the same ack 13..96 s
+# later; box 2, n=2: 2026-12-19 01:05Z, then a send by hand). Its words went to
+# /dev/null, so which guard refused and why is not known; this keeps them.
+# Returns spool-send's last exit code.
+spl_rotate_ack_spool_send() {
+  local errf t0=$SECONDS try=1 rc wait="${ROTATE_ACK_SEND_WAIT:-90}"
+  [[ "$wait" =~ ^[0-9]+$ ]] || wait=90
+  errf="$(mktemp "${TMPDIR:-/tmp}/rotate-ack-send.XXXXXX")" || errf=""
+  while :; do
+    rc=0
+    bash "$ROTATE_SEND" "$@" 2>"${errf:-/dev/null}" {ROTATE_ACK_OUT}>&- || rc=$?
+    ROTATE_ACK_ERR="$(spl_rotate_ack_send_why "$errf")"
+    (( rc == 10 && SECONDS - t0 + ROTATE_POLL <= wait )) || break
+    spl_rotate_log "$ROTATE_ID" ACK WAIT "spool-send refused (exit 10, try $try): ${ROTATE_ACK_ERR:-it printed nothing}; again in ${ROTATE_POLL}s" >&"$ROTATE_ACK_OUT"
+    try=$((try + 1)); sleep "$ROTATE_POLL"
+  done
+  [[ -z "$errf" ]] || rm -f "$errf"
+  return "$rc"
+}
+
+# spl_rotate_ack_send_why FILE: the line of spool-send's stderr FILE that says
+# why: its last ERROR line, else its last non-empty line; control characters
+# dropped, at most 300 chars. Nothing for no file or an empty one.
+spl_rotate_ack_send_why() {
+  [[ -n "${1:-}" && -s "$1" ]] || return 0
+  local l
+  l="$(grep -a '^ERROR' "$1" | tail -n 1 || true)"
+  [[ -n "$l" ]] || l="$(grep -a '[^[:space:]]' "$1" | tail -n 1 || true)"
+  l="$(tr -d '\000-\010\013-\037\177' <<<"$l")"
+  printf '%s' "${l:0:300}"
 }
 
 # ---- ALERT (FR-075) ----------------------------------------------------------------

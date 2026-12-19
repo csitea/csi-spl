@@ -415,6 +415,15 @@ is never rewritten to swap `LEASE_MASTER` and `LEASE_FAILOVER`:
   from the wrong pid, or for an unknown or finished rid, is refused (exit 3)
   and logged. The old session never sees the rid (it is created after
   QUIESCE), so it cannot ack by mistake.
+  A send guard's refusal of that message (spool-send exit 10:
+  `send_from_guard` or `send_watcher_guard`, nothing written) is logged with
+  spool-send's own ERROR line, `ACK WAIT spool-send refused (exit 10, try
+  <n>): <line>`, and the send is tried again under the full guard every
+  `ROTATE_POLL` s for up to `ROTATE_ACK_SEND_WAIT` s (default 90, under the
+  CLI's 120 s tool timeout); still refused = `ACK FAIL spool-send exit 10:
+  <line>`, exit 1 (SPL-8516: the first ack of a just-spawned session was
+  refused and the same command passed later, n=3 on one box and n=2 on another,
+  2026-12-16..19, the refusal's words thrown away).
 - **FR-042** The inbox command: `./run -a do_spl_orch_inbox` (orch), or
   `spool recv --as <ID>` (dispatchers).
 - **FR-043** The seed and the handoff name the old transcript's path only.

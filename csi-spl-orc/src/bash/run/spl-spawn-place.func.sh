@@ -3265,13 +3265,14 @@ spl_spawn_place_holds_send() {  # HOLDER
 # row that cannot start hold no row (spl_spawn_q_p1_stuck), so a reason
 # that ended here (the prerequisite landed) is taken off the hub: every row
 # of this home placer (spl_spawn_place_home_rows) with no "held: waiting on"
-# line here whose hub reason still carries one loses that reason. Before, it
+# line here whose hub reason still carries one loses that reason, unless its
+# brief's After: still holds it (spl_spawn_place_p1_still_held). Before, it
 # stayed for good (the holder's away hold copies it back each tick).
 # <asks dir>/.place.p1sent lists the rows held here or whose hub reason
 # still carries it (a refused send is retried), so a box with neither asks
 # the hub nothing, until the file is due (spl_spawn_place_p1sent_due).
 spl_spawn_place_home_p1_send() {  # ME
-  local f rows own map ex="" mine sent
+  local f rows own map ex="" mine sent keep
   f="$(spool_asks_dir)/.place.wait"; sent="$(spool_asks_dir)/.place.p1sent"
   own="$(awk -F'\t' '$3 ~ /^held: waiting on / { print $1 "\t" $3 }' "$f" 2>/dev/null)"
   [[ -n "$own" || -s "$sent" ]] || spl_spawn_place_p1sent_due "$sent" || return 0
@@ -3279,10 +3280,12 @@ spl_spawn_place_home_p1_send() {  # ME
   spl_spawn_q_p1_r "$rows" 2>/dev/null || :; ex="$SPL_SPAWN_P1_EXEMPT"  # a stuck priority-1 row's prerequisites too (R7 c-839 W1)
   mine="$(spl_spawn_place_home_rows "$1" "$rows" | jq -c '[.[] | select(.state == "queued") | .ask_id]')" || mine='[]'
   own="$(jq -R -s -c '[split("\n")[] | split("\t") | select(length >= 2) | {key: .[0], value: (.[1:] | join(" ") | .[0:240])}] | from_entries' <<<"$own")"
-  map="$(jq -c -S --argjson own "$own" --argjson mine "${mine:-[]}" --arg box "$ASKS_BOX" --arg ex "$ex" '($ex | split("\n")) as $x
+  keep="$(spl_spawn_place_p1_still_held "$rows" "$own" "${mine:-[]}")"
+  map="$(jq -c -S --argjson own "$own" --argjson mine "${mine:-[]}" --arg box "$ASKS_BOX" --arg ex "$ex" --arg keep "$keep" '($ex | split("\n")) as $x | ($keep | split("\n")) as $k
     | [.[] | .ask_id as $i | select(((.priority // 3) == 1 or ($x | index($i)) != null) and .state == "queued" and (.writer_box // "") == $box and $own[$i] != null
       and ((.hold_reason // "") | contains($own[$i]) | not))] as $send
-    | [.[] | .ask_id as $i | select(($mine | index($i)) != null and $own[$i] == null and ((.hold_reason // "") | contains("held: waiting on")))] as $drop
+    | [.[] | .ask_id as $i | select(($mine | index($i)) != null and $own[$i] == null and ($k | index($i)) == null
+      and ((.hold_reason // "") | contains("held: waiting on")))] as $drop
     | if ($send | length) + ($drop | length) == 0 then empty else
       ([.[] | select((.hold_reason // "") != "") | {key: .ask_id, value: .hold_reason}] | from_entries)
       + ([$send[] | {key: .ask_id, value: $own[.ask_id]}] | from_entries)
@@ -3296,6 +3299,23 @@ spl_spawn_place_home_p1_send() {  # ME
   else
     do_log "WARN PRIO-01 first (SPL-8310): the hub did not take this box's After: hold of its priority-1 row(s) and their prerequisites: the holder holds the rows they wait on; retried next tick"
   fi
+  return 0
+}
+
+# SPL-8402 (R7 c-428 W1): the ask ids, one per line, of this home placer's
+# queued rows (MINE) with no "held: waiting on" line in .place.wait (OWN)
+# whose hub reason carries one and whose brief's After: still holds them
+# (spl_spawn_after_held, as spl_spawn_q_p1_stuck reads it). .place.wait holds
+# one line per ask, and an earlier hold of the tick (a pause, an agy quota, a
+# pin, ...) overwrites the After: line, so "no line this tick" is not "the
+# prerequisite landed": such a row keeps its hub reason.
+spl_spawn_place_p1_still_held() {  # ROWS OWN MINE
+  local id pl
+  declare -F spl_spawn_after_held >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-after.func.sh"
+  while IFS=$'\t' read -r id pl; do
+    spl_spawn_after_held "$pl" && printf '%s\n' "$id"
+  done < <(jq -r --argjson own "$2" --argjson mine "$3" '.[] | .ask_id as $i | select(.state == "queued" and ($mine | index($i)) != null
+    and $own[$i] == null and ((.hold_reason // "") | contains("held: waiting on"))) | "\(.ask_id)\t\(.placement // "")"' <<<"$1" 2>/dev/null)
   return 0
 }
 

@@ -71,6 +71,12 @@
 #      barrier (2 here), so the holder places it ahead of the priority 2 row
 #      (RED on 4017356815: spl_spawn_q_p1_r returned 1 before it read the
 #      prerequisites, the barrier held p12-pre and p12-two launched)
+#  13. SPL-8402 R7 c-428 W1: case 9's set-up, SPL-83 not landed; box-b's
+#      pass with the priority 1 row's After: line in .place.wait overwritten
+#      by an agy-quota hold (one line per ask, an earlier hold of the tick
+#      wins): the "held: waiting on" reason stays on the hub (RED on
+#      54ee74be17: dropped, as if SPL-83 had landed); CONTROL: SPL-83 lands,
+#      the same pass takes it off
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -420,6 +426,7 @@ done
   pass "8 the holder follows the chain across boxes and places its last link" ||
   fail "8 holder: $out_a | $(cat "$T/launch.log") | $(hubrow "$QL")"
 
+
 # 9. SPL-8402: a priority 1 row held on its After: holds no row, until it lands -------
 P9=83100901-0000-4000-8000-000000000001 O9=83100902-0000-4000-8000-000000000002 O9B=83100903-0000-4000-8000-000000000003
 fresh; : >"$T/holds.log"; rm -f "$T/box-a/spool/asks/.place.wait" "$T/box-b/spool/asks/.place.wait" "$T/box-b/spool/asks/.place.p1sent"
@@ -448,7 +455,8 @@ out_a="$(tick box-a LAUNCH_ID=c-943 "${AFT[@]}" 2>&1)"
 
 # 10-11. SPL-8402 R7 c-366 W1: the drop does not depend on .place.p1sent ------------
 # p1case N KEY SENT: case 9's rows under ids 8402NN.., held on KEY; SENT (rm|empty)
-# is done to box-b's .place.p1sent right before KEY lands
+# is done to box-b's .place.p1sent right before KEY lands; SENT unlanded: KEY
+# does not land
 p1case() {  # N KEY SENT
   P9="84020${1}1-0000-4000-8000-000000000001"; O9="84020${1}2-0000-4000-8000-000000000002"; O9B="84020${1}3-0000-4000-8000-000000000003"
   fresh; : >"$T/holds.log"; rm -f "$T/box-a/spool/asks/.place.wait" "$T/box-b/spool/asks/.place.wait" "$T/box-b/spool/asks/.place.p1sent"
@@ -460,7 +468,7 @@ p1case() {  # N KEY SENT
   tick box-a LAUNCH_ID=c-952 "${AFT[@]}" >/dev/null 2>&1
   [[ "$(launches "p$1-low")" == 1 && "$(field "$P9" hold_reason)" == *"held: waiting on $2"* ]] ||
     fail "$1 setup: the lower row is placed and the priority 1 row's reason is on the hub: $(cat "$T/launch.log") | $(hubrow "$P9")"
-  case "$3" in rm) rm -f "$T/box-b/spool/asks/.place.p1sent" ;; empty) : >"$T/box-b/spool/asks/.place.p1sent" ;; esac
+  case "$3" in rm) rm -f "$T/box-b/spool/asks/.place.p1sent" ;; empty) : >"$T/box-b/spool/asks/.place.p1sent" ;; unlanded) return 0 ;; esac
   git -C "$T/specs" -c user.name='FirstName LastName' -c user.email=dev@example.com commit -q --allow-empty -m "fix(orc, $2): landed" &&
     git -C "$T/specs" push -q origin master 2>/dev/null
 }
@@ -506,6 +514,24 @@ out_a="$(tick box-a LAUNCH_ID=c-972 "${AFT[@]}" 2>&1)"
   grep -q "INFO PRIO-01 first (SPL-8402): priority-1 row(s) that cannot start hold no row: ${P12:0:8} (claude:p12-far): held on p12-pre" <<<"$out_a" &&
   pass "12 every priority 1 row stuck: its priority 4 prerequisite keeps its exemption and is placed ahead of the priority 2 row" ||
   fail "12 stuck p1 prerequisite: $out_a | $(cat "$T/launch.log") | $(hubrow "$PP12")"
+
+# 13. SPL-8402 R7 c-428 W1: an earlier hold overwrites the After: line in .place.wait --
+# box-b's pass as in case 9, then an agy-quota hold of the same row in .place.wait
+p13home() {
+  on box-b 'spl_asks_init; rows="$(spl_spawn_q_rows)"; spl_spawn_place_after_hold "$(spl_spawn_place_mark "$(spl_spawn_place_home_rows c-001@box-b "$rows")")" >/dev/null
+    spl_spawn_place_wait "$P9" "agy is out of quota until 18:00Z"; spl_spawn_place_home_p1_send c-001@box-b' "${AFT[@]}" P9="$P9" >/dev/null 2>&1
+}
+p1case 13 SPL-83 unlanded
+p13home
+[[ "$(field "$P9" hold_reason)" == *"held: waiting on SPL-83"* ]] &&
+  pass "13 the After: line overwritten by an agy-quota hold, SPL-83 not landed: box-b keeps the \"held: waiting on\" reason on the hub" ||
+  fail "13 keep: $(hubrow "$P9") | $(cat "$T/holds.log")"
+git -C "$T/specs" -c user.name='FirstName LastName' -c user.email=dev@example.com commit -q --allow-empty -m 'fix(orc, SPL-83): landed' &&
+  git -C "$T/specs" push -q origin master 2>/dev/null
+p13home
+[[ "$(field "$P9" hold_reason)" != *"held: waiting on"* ]] &&
+  pass "13 CONTROL: SPL-83 landed, the same overwritten line: box-b takes the reason off" ||
+  fail "13 control: $(hubrow "$P9") | $(cat "$T/holds.log")"
 
 echo "spl-spawn-place-cross-box: $fails failure(s)"
 (( fails == 0 ))

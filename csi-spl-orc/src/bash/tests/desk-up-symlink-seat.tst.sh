@@ -15,6 +15,10 @@
 #   4. CONTROL: no entry at all is a new seat, made a real dir
 #   5. CONTROL: spec 058 L3's compat link a-002 -> a-002@box-desk is a seat
 #      the scan counts (its target dir): kept as it is, an existing seat
+#   6. a link OUT of the desk spool whose target is named <ID>@<box>
+#      (a-004 -> <elsewhere>/a-004@sat, R7 W1 round 1) is no compat link: it
+#      is replaced by a real dir, a new seat, and nothing is written into the
+#      external target
 # No cloud, tmux or spool call: every seam past the seat step is stubbed.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -88,6 +92,16 @@ mkdir -p "$D/spool/a-002@box-desk/inbox"; ln -s a-002@box-desk "$D/spool/a-002"
 out=$(up a-002); rc=$?
 [[ $rc -eq 0 && -L "$D/spool/a-002" && "$(readlink "$D/spool/a-002")" == a-002@box-desk && "$out" == *"SIDECAR seat_new=0"* && "$out" == *"ANNOUNCED a-002"* && "$out" != *WARN* ]] &&
   pass "5. CONTROL the compat link a-002 -> a-002@box-desk is kept, an existing seat" || fail "5. compat link (rc=$rc): $(ls -la "$D/spool") $out"
+
+# --- 6. an external <ID>@<box> link is no compat link --------------------------------
+mkdir -p "$T/ext/a-004@sat/inbox"; ln -s "$T/ext/a-004@sat" "$D/spool/a-004"
+out=$(up a-004); rc=$?
+[[ -d "$D/spool/a-004" && ! -L "$D/spool/a-004" ]] &&
+  pass "6. a-004 -> $T/ext/a-004@sat is replaced by a real dir" || fail "6. a-004 is still a link or gone: $(ls -la "$D/spool") rc=$rc $out"
+[[ $rc -eq 0 && "$out" == *"SIDECAR seat_new=1"* && "$out" == *"ANNOUNCED a-004"* && "$out" == *"WARN $D/spool/a-004 is a symlink to $T/ext/a-004@sat"* ]] &&
+  pass "6. it is announced as a NEW seat, a WARN names the external link" || fail "6. external link (rc=$rc): $out"
+[[ "$(find "$T/ext" | sort | tr '\n' ' ')" == "$T/ext $T/ext/a-004@sat $T/ext/a-004@sat/inbox " ]] &&
+  pass "6. nothing is written into the external target" || fail "6. external target changed: $(find "$T/ext" | sort)"
 
 echo "=== $([[ $fails -eq 0 ]] && echo 'all desk-up-symlink-seat.tst.sh assertions' || echo "$fails FAILED")"
 [[ $fails -eq 0 ]]

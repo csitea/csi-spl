@@ -1073,7 +1073,7 @@ type ScheduledTask struct {
 
 // TaskTriggerSpec is trigger_spec; only the fields of its kind are set.
 type TaskTriggerSpec struct {
-	At          time.Time `json:"at,omitempty"`           // once
+	At          time.Time `json:"at,omitzero"`            // once (omitzero: a recurring task sends no "at", SPL-8615)
 	IntervalMin int       `json:"interval_min,omitempty"` // every_n_minutes
 	AtTime      string    `json:"at_time,omitempty"`      // "hh:mm": daily, weekly, monthly
 	Weekdays    []int     `json:"weekdays,omitempty"`     // 1..7 = Mon..Sun: weekly

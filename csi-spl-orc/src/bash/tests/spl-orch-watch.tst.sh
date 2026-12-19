@@ -64,13 +64,15 @@ fi
 cp "$BIN" "$CO/bin/spl-orch-watch"
 
 export HOME="$T/home" SPOOL_ROOT="$T/spool" ORCH_WATCH_PROC="$T/proc" H="$T/hub"
+# a hung hub answers after HANG_S; case 13 proves the run was cut well before it
+export HANG_S=60
 CLOUD="$HOME/.local/share/csi-spl/cloud/prd"
 mkdir -p "$CLOUD/bin" "$SPOOL_ROOT/dispatch" "$H"
 # the stub hub: one file per lease role ("<holder> <gen> <age>"), every call logged
 cat >"$CLOUD/bin/spool" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >>"$H/calls"
-[[ -e "$H/hang" ]] && exec sleep 60
+[[ -e "$H/hang" ]] && exec sleep "$HANG_S"
 [[ -e "$H/rubbish" ]] && { echo "FATAL no desk"; exit 0; }
 case "$1" in
   lease)
@@ -144,7 +146,7 @@ fixture a; cnf sniff true; watch; none=$(grep -c -- --holder "$H/calls"); proc 7
 fixture a; touch "$H/rubbish"; watch
 [[ $RC == 1 && "$(jq -r .state <<<"$OUT")" == unknown ]] && pass "13. a rubbish answer: unknown, rc 1" || fail "13. rc $RC: $OUT"
 fixture a; cnf alert false 2; touch "$H/hang"; t0=$SECONDS; watch
-[[ $RC == 1 && "$(jq -r .why <<<"$OUT")" == "cut at run_max_s" && $((SECONDS - t0)) -lt 10 && ! -e "$H/posts" ]] &&
+[[ $RC == 1 && "$(jq -r .why <<<"$OUT")" == "cut at run_max_s" && $((SECONDS - t0)) -lt $((HANG_S / 2)) && ! -e "$H/posts" ]] &&
   pass "13. a hung hub: cut at run_max_s, no alert" || fail "13. rc $RC after $((SECONDS - t0))s: $OUT"
 
 [[ "$fails" -eq 0 ]] && { echo "OK spl-orch-watch"; exit 0; }

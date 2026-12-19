@@ -243,8 +243,8 @@ files, which cnf lists as `legacy`. Detail:
 ## 8. grok and the other CLIs
 
 **grok** is `~/.grok/auth.json`, copied by `do_spl_agent_cred_sync` with
-`CRED_VENDOR=grok`. No row of this repo runs it, and nothing copies it to the
-satellite. On the third box the box user's own script `grok-login-sync` pulls it
+`CRED_VENDOR=grok`. The repo row `grok-cred-sync` pushes it, newer only, to each tag in `SPOOL_LOGIN_PEERS` (SPL-8611).
+On the third box the box user's own script `grok-login-sync` pulls it
 from the satellite every 30 minutes and then removes the renewal token, as for
 claude. A grok login made on the third box itself is never overwritten. (The
 plan to run it in the 15-minute line, after agy, was not in that crontab on

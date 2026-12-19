@@ -41,7 +41,9 @@ stop the next. The grok step:
 
 `env CRED_VENDOR=grok CRED_SRC_BOX=sat CRED_DST_BOX=<its tag> DRY_RUN=0 ./run -a do_spl_agent_cred_sync >> <its grok log> 2>&1`
 
-That box's crontab is its own, not a row of this repo.
+That box's crontab is its own, not a row of this repo. This repo's row
+`grok-cred-sync` pushes to `SPOOL_LOGIN_PEERS`, newer only, the same way
+the agy row does (SPL-8611). The third box's own crontab is unchanged.
 
 ## 4. Tests
 
@@ -55,3 +57,4 @@ file.
 | version | date | change |
 |---|---|---|
 | 1.0 | 2026-12-15 | grok joins the login copy: cnf, the pull step, tests (SPL-8037) |
+| 1.1 | 2026-12-19 | the repo row grok-cred-sync pushes to SPOOL_LOGIN_PEERS (SPL-8611). The third box's own crontab is unchanged |

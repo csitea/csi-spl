@@ -92,6 +92,10 @@ login2-sync       | */5 * * * *     | src/bash/scripts/login2-sync-cron.sh      
 # No roles: installed everywhere, a no-op without peers; the cron snitch, missing, calls it MISSING only where box.env
 # names SPOOL_LOGIN_PEERS (SKIPPED reason=acts elsewhere, SPL-8474)
 agy-cred-sync     | * * * * *       | src/bash/scripts/agy-cred-sync-cron.sh                  | agy-cred-sync/cron.log |
+# SPL-8611: this box's grok login, newer only, to each SPOOL_LOGIN_PEERS tag.
+# No roles, same as the row above: a no-op without peers. The snitch skips it
+# where box.env names no peers.
+grok-cred-sync    | * * * * *       | src/bash/scripts/grok-cred-sync-cron.sh                 | grok-cred-sync/cron.log |
 # SPL-7854 (spec 058 "Auth Replicator", both ways: owner HUM-10 msg 57d3813f): every trusted box publishes the Claude login it
 # renewed, sealed to the other trusted boxes, and fetches every cnf env.box.auth_replicator.every_min minutes. Both rows on
 # the source (role home) and the replicas (role login-replica); they talk to the hub as the desk.

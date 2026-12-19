@@ -35,7 +35,7 @@
 #      (the trusted swap itself: spl-auth-replica.tst.sh cases 4b-4g)
 #   9. do_spl_agent_login2_sync is the wrapper: CRED_* boxes in the caller's
 #      env do not reach it; no cron row runs claude's cred sync (owner N); the
-#      one agy row agy-cred-sync runs its script (SPL-7877)
+#      agy row and the grok row each run their script (SPL-7877, SPL-8611)
 #  14. (SPL-7877) agy's unified login (one token file + an empty session
 #      marker), cases 1..6 above run on the cnf legacy pair (the source has no
 #      unified token): a newer source -> the token copied and the marker made
@@ -49,6 +49,11 @@
 #      (https://auth.x.ai::<id>), expiry its ISO expires_at: a newer source ->
 #      copied (600, .bak-cred kept, the account key kept), the grok -p proof
 #      on the target; older -> nothing; the same -> up to date
+#  17. (SPL-8611) grok-cred-sync-cron.sh: one sync per SPOOL_LOGIN_PEERS tag,
+#      this box -> the peer, DRY_RUN=0; no peers or a missing box.env -> nothing
+#      run; a missing tag, a worktree, or a missing run -> exit 2; a failed
+#      sync or a missing timeout command -> exit 1 and the stub is not handed
+#      a login file. The stub is the action, so grok is never started.
 #   CONTROL (red): cases 1, 2, 3, 4, 5, 10, 11, 13, 14 and 16 each FAIL on a copy of the action with
 #   that guard taken out
 #------------------------------------------------------------------------------
@@ -266,9 +271,12 @@ out="$(SNIPPET='do_spl_agent_login2_sync' in_orc SPOOL_AGENT_USER="$ME" LOGIN2_S
   CRED_SRC_BOX=box-a CRED_DST_BOX=box-b CLAUDE2_CONFIG_DIR="$T/x" DRY_RUN=0 2>&1)"; rc=$?
 [[ $rc == 0 && "$out" == "login2-sync: WARN no source set"* ]] && pass "9. login2-sync is the wrapper: the caller's CRED_* boxes do not reach it" || fail "9. rc=$rc $out"
 MF="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"
-[[ "$(grep -cE 'cred.sync' "$MF")" == 1 ]] && grep -qE '^agy-cred-sync +\| \* \* \* \* \* +\| src/bash/scripts/agy-cred-sync-cron.sh ' "$MF" &&
+[[ "$(grep -cE 'cred.sync' "$MF")" == 2 ]] && grep -qE '^agy-cred-sync +\| \* \* \* \* \* +\| src/bash/scripts/agy-cred-sync-cron.sh ' "$MF" &&
+  grep -qE '^grok-cred-sync +\| \* \* \* \* \* +\| src/bash/scripts/grok-cred-sync-cron.sh ' "$MF" &&
   grep -q 'CRED_VENDOR=agy' "$PROJ_ROOT/src/bash/scripts/agy-cred-sync-cron.sh" && ! grep -q 'CRED_VENDOR=claude' "$PROJ_ROOT/src/bash/scripts/agy-cred-sync-cron.sh" &&
-  pass "9. one cron row runs the cred sync, agy only (claude on demand)" || fail "9. the cron rows: $(grep -E 'cred.sync' "$MF")"
+  grep -q 'CRED_VENDOR=grok' "$PROJ_ROOT/src/bash/scripts/grok-cred-sync-cron.sh" && ! grep -q 'CRED_VENDOR=claude' "$PROJ_ROOT/src/bash/scripts/grok-cred-sync-cron.sh" &&
+  ! grep -q 'CRED_VENDOR=agy' "$PROJ_ROOT/src/bash/scripts/grok-cred-sync-cron.sh" &&
+  pass "9. two cron rows run the cred sync, agy and grok (claude on demand)" || fail "9. the cron rows: $(grep -E 'cred.sync' "$MF")"
 
 chk c10_expiry run && pass "10. an unreadable expiry (target, source) or an unreachable target: REFUSED, exit 2" || fail "10. $(cat "$T/msg")"
 chk c11_noacct run && pass "11. claude main, a target credential with no account: REFUSED, exit 2" || fail "11. $(cat "$T/msg")"
@@ -309,6 +317,41 @@ out="$(cronrun SPOOL_BOX_TAG=box-a)"; rc=$?
 
 chk c16_newer run && pass "16. grok, newer source: auth.json copied, 600, .bak-cred kept, the account key kept, the grok proof on the target" || fail "16a. $(cat "$T/msg")"
 chk c16_older run && pass "16. grok, older source: nothing copied; the same file: up to date, no proof" || fail "16b. $(cat "$T/msg")"
+
+# 17. the grok cron, its sync command stubbed. Output stays out of ALL (case 5).
+GCRON="$PROJ_ROOT/src/bash/scripts/grok-cred-sync-cron.sh"; GCLOG="$T/grok-cron-calls.log"; GCMD="$T/grok-cron-cmd.log"
+printf '#!/bin/bash\necho "$CRED_VENDOR $CRED_SRC_BOX $CRED_DST_BOX $DRY_RUN" >> %q\ntr "\\0" " " < /proc/$$/cmdline >> %q\nif [ "$CRED_DST_BOX" = box-c ]; then echo "FATAL stub"; exit 1; fi\necho "cred-sync[stub]: up to date"\n' "$GCLOG" "$GCMD" > "$T/grok-sync-stub"; chmod +x "$T/grok-sync-stub"
+gcronrun() { printf '%s\n' "$@" > "$T/grok-box.env"; : > "$GCLOG"; : > "$GCMD"
+  env -u SPOOL_BOX_TAG -u SPOOL_LOGIN_PEERS SPOOL_BOX_ENV="$T/grok-box.env" GROK_SYNC_ALLOW_WORKTREE=1 GROK_SYNC_RUN_CMD="$T/grok-sync-stub" bash "$GCRON" 2>&1; }
+out="$(gcronrun SPOOL_BOX_TAG=box-a 'SPOOL_LOGIN_PEERS=box-b=peer-b,box-d=peer-d')"; rc=$?
+[[ $rc == 0 && "$(cat "$GCLOG")" == $'grok box-a box-b 0\ngrok box-a box-d 0' && "$(grep -c 'cred-sync\[stub\]: up to date' <<<"$out")" == 2 && -s "$GCMD" ]] \
+  && ! grep -q 'auth.json' "$GCMD" && ! grep -q '=' "$GCMD" \
+  && ! grep -q 'auth.json' "$T/grok-sync-stub" && ! grep -q 'auth.json' "$GCRON" \
+  && pass "17. the cron: one grok sync per peer tag, DRY_RUN=0, stub cmdline has no login file" || fail "17a. rc=$rc out=$out calls=$(cat "$GCLOG") cmd=$(cat "$GCMD")"
+out="$(gcronrun SPOOL_BOX_TAG=box-a)"; rc=$?
+[[ $rc == 0 && -z "$out" && ! -s "$GCLOG" ]] && pass "17. the cron, no peers: nothing run, nothing logged" || fail "17b. rc=$rc out=$out"
+out="$(gcronrun 'SPOOL_LOGIN_PEERS=box-b=peer-b')"; rc=$?
+[[ $rc == 2 && "$out" == *"FATAL no SPOOL_BOX_TAG"* && ! -s "$GCLOG" ]] && pass "17. the cron, peers and no tag: FATAL, exit 2, nothing run" || fail "17c. rc=$rc out=$out"
+out="$(gcronrun SPOOL_BOX_TAG=box-a 'SPOOL_LOGIN_PEERS=box-c=peer-c')"; rc=$?
+[[ $rc == 1 && "$out" == *"FATAL stub"* && "$(cat "$GCLOG")" == "grok box-a box-c 0" ]] && pass "17. the cron, a failed sync: exit 1" || fail "17d. rc=$rc out=$out"
+out="$(gcronrun SPOOL_BOX_TAG=box-a 'SPOOL_LOGIN_PEERS=box-b=peer-b,box-c=peer-c')"; rc=$?
+[[ $rc == 1 && "$out" == *"cred-sync[stub]: up to date"* && "$out" == *"FATAL stub"* && "$(grep -c grok "$GCLOG")" == 2 ]] &&
+  pass "17. the cron, one peer fails: exit 1, the other peer still logged" || fail "17e. rc=$rc out=$out calls=$(cat "$GCLOG")"
+: > "$GCLOG"
+out="$(env -u SPOOL_BOX_TAG -u SPOOL_LOGIN_PEERS -u GROK_SYNC_ALLOW_WORKTREE SPOOL_BOX_ENV="$T/grok-box.env" GROK_SYNC_RUN_CMD="$T/grok-sync-stub" bash "$GCRON" 2>&1)"; rc=$?
+[[ $rc == 2 && "$out" == *"FATAL"*"worktree"* && ! -s "$GCLOG" ]] && pass "17. the cron in a worktree without the allow: exit 2, nothing run" || fail "17f. rc=$rc out=$out"
+: > "$GCLOG"
+mkdir -p "$T/plain/src/bash/scripts"; cp "$GCRON" "$T/plain/src/bash/scripts/grok-cred-sync-cron.sh"; chmod +x "$T/plain/src/bash/scripts/grok-cred-sync-cron.sh"
+out="$(env -u SPOOL_BOX_TAG -u SPOOL_LOGIN_PEERS SPOOL_BOX_ENV="$T/grok-box.env" GROK_SYNC_ALLOW_WORKTREE=1 GROK_SYNC_RUN_CMD="$T/grok-sync-stub" bash "$T/plain/src/bash/scripts/grok-cred-sync-cron.sh" 2>&1)"; rc=$?
+[[ $rc == 2 && "$out" == *"FATAL"*"not found"* && ! -s "$GCLOG" ]] && pass "17. the cron, run missing: exit 2, nothing run" || fail "17g. rc=$rc out=$out"
+out="$(GROK_SYNC_CRON_DRY_RUN=1 gcronrun SPOOL_BOX_TAG=box-a 'SPOOL_LOGIN_PEERS=box-b=peer-b')"; rc=$?
+[[ $rc == 0 && "$(cat "$GCLOG")" == "grok box-a box-b 1" ]] && pass "17. the cron, GROK_SYNC_CRON_DRY_RUN=1: the stub sees DRY_RUN=1" || fail "17h. rc=$rc calls=$(cat "$GCLOG")"
+: > "$GCLOG"
+out="$(env -u SPOOL_BOX_TAG -u SPOOL_LOGIN_PEERS SPOOL_BOX_ENV="$T/no-such-box.env" GROK_SYNC_ALLOW_WORKTREE=1 GROK_SYNC_RUN_CMD="$T/grok-sync-stub" bash "$GCRON" 2>&1)"; rc=$?
+[[ $rc == 0 && -z "$out" && ! -s "$GCLOG" ]] && pass "17. the cron, box.env missing: nothing run, nothing logged" || fail "17i. rc=$rc out=$out"
+: > "$GCLOG"
+out="$(GROK_SYNC_TIMEOUT_CMD="$T/no-such-timeout" gcronrun SPOOL_BOX_TAG=box-a 'SPOOL_LOGIN_PEERS=box-b=peer-b')"; rc=$?
+[[ $rc == 1 && ! -s "$GCLOG" ]] && pass "17. the cron, timeout command missing: exit 1, the stub is not run" || fail "17j. rc=$rc out=$out calls=$(cat "$GCLOG")"
 
 chk c5_quiet "$ALL" && pass "5. every output: sha prefixes and labels only, no token, path or account id" || fail "5. $(cat "$T/msg")"
 

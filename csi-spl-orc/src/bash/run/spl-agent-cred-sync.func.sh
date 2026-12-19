@@ -7,7 +7,8 @@
 # @description pushes this box's login to each SPOOL_LOGIN_PEERS tag every
 # @description minute (SPL-7877, owner HUM-10 2026-12-13: "make sure you have
 # @description the script which automatically updates the same auth to the sat
-# @description box"); claude stays on demand here. One direction,
+# @description box"); the grok cron row does the same push (SPL-8611). Claude
+# @description stays on demand here. One direction,
 # @description CRED_SRC_BOX -> CRED_DST_BOX, box tags; one of them is this box
 # @description (SPOOL_BOX_TAG), the other a peer of box.env (SPOOL_LOGIN_PEERS
 # @description or SPOOL_LOGIN2_PEER, <tag>=<ssh dest>), reached over ssh from

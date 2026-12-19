@@ -33,10 +33,10 @@
 #  22. SPL-8474: a job the CPU guard shed (its cron-no-stack.sh job named in
 #      the shed file) reads SHED, not SILENT, and is not alerted; no shed
 #      file, another job, or shed past max_shed_s stays SILENT
-#  23. SPL-8474: land-train off the fresh dispatch holder's box and
-#      agy-cred-sync without SPOOL_LOGIN_PEERS, missing, are SKIPPED
-#      (reason=acts:...), never MISSING; on the holder's box / with peers
-#      they are MISSING as before
+#  23. SPL-8474: land-train off the fresh dispatch holder's box, and
+#      agy-cred-sync and grok-cred-sync without SPOOL_LOGIN_PEERS, missing,
+#      are SKIPPED (reason=acts:...), never MISSING; on the holder's box /
+#      with peers they are MISSING as before
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -550,13 +550,15 @@ else
 fi
 
 # 23. SPL-8474: rows that act only where a run-time rule holds. land-train
-# acts only on the fresh dispatch lease holder's box; agy-cred-sync only where
-# box.env names SPOOL_LOGIN_PEERS. Missing elsewhere: SKIPPED, never MISSING.
+# acts only on the fresh dispatch lease holder's box; agy-cred-sync and
+# grok-cred-sync only where box.env names SPOOL_LOGIN_PEERS. Missing
+# elsewhere: SKIPPED, never MISSING.
 MAN23="$T/box-crons23.manifest" L23="$T/lease23"
 cat > "$MAN23" << 'EOF_M23'
 gc            | * * * * * | src/bash/scripts/gc-cron.sh            | gc/cron.log            |
 land-train    | * * * * * | src/bash/scripts/land-train-cron.sh    | land-train/cron.log    | | desk:any
 agy-cred-sync | * * * * * | src/bash/scripts/agy-cred-sync-cron.sh | agy-cred-sync/cron.log |
+grok-cred-sync | * * * * * | src/bash/scripts/grok-cred-sync-cron.sh | grok-cred-sync/cron.log |
 plain-row     | * * * * * | src/bash/scripts/plain-row-cron.sh     | plain-row/cron.log     |
 EOF_M23
 mkdir -p "$L23"
@@ -569,15 +571,17 @@ printf 'c-003@sat %s\n' "$((NOW - 30))" > "$L23/lease"
 out=$(run23 "$T/box23.env"); rc=$?
 if [[ $rc -eq 1 && "$out" == *"SKIPPED   box-cron:land-train"*"reason=acts:lease-holder:held-on-sat"* \
    && "$out" == *"SKIPPED   box-cron:agy-cred-sync"*"reason=acts:login-peers:none"* \
+   && "$out" == *"SKIPPED   box-cron:grok-cred-sync"*"reason=acts:login-peers:none"* \
    && "$out" == *"MISSING   box-cron:plain-row "* && "$out" == *"missing=1"* ]]; then
-  pass "23a. holder on another box, no login peers: land-train and agy-cred-sync SKIPPED, a plain row MISSING"
+  pass "23a. holder on another box, no login peers: land-train, agy and grok SKIPPED, a plain row MISSING"
 else
   fail "23a. acts skip (rc=$rc, out=$out)"
 fi
 printf 'c-001@deb %s\n' "$((NOW - 30))" > "$L23/lease"
 out=$(run23 "$T/box23p.env"); rc=$?
-if [[ $rc -eq 1 && "$out" == *"MISSING   box-cron:land-train "* && "$out" == *"MISSING   box-cron:agy-cred-sync "* && "$out" == *"missing=3"* ]]; then
-  pass "23b. RED CONTROL: on the holder's box with login peers both rows are MISSING"
+if [[ $rc -eq 1 && "$out" == *"MISSING   box-cron:land-train "* && "$out" == *"MISSING   box-cron:agy-cred-sync "* \
+   && "$out" == *"MISSING   box-cron:grok-cred-sync "* && "$out" == *"missing=4"* ]]; then
+  pass "23b. RED CONTROL: on the holder's box with login peers the three rows are MISSING"
 else
   fail "23b. acts red control (rc=$rc, out=$out)"
 fi
@@ -595,9 +599,9 @@ else
 fi
 # the rule names rows of the real manifest, with no roles (a roles value would
 # change what installs where; these rows install on every box)
-roles23="$(awk -F'|' '{n=$1; gsub(/[[:space:]]/, "", n)} n == "land-train" || n == "agy-cred-sync" {r=$7; gsub(/[[:space:]]/, "", r); printf "%s=[%s]", n, r}' "$MAN21")"
-if [[ "$roles23" == "land-train=[]agy-cred-sync=[]" ]]; then
-  pass "23d. land-train and agy-cred-sync are rows of the real manifest, with no roles"
+roles23="$(awk -F'|' '{n=$1; gsub(/[[:space:]]/, "", n)} n == "land-train" || n == "agy-cred-sync" || n == "grok-cred-sync" {r=$7; gsub(/[[:space:]]/, "", r); printf "%s=[%s]", n, r}' "$MAN21")"
+if [[ "$roles23" == "land-train=[]agy-cred-sync=[]grok-cred-sync=[]" ]]; then
+  pass "23d. land-train, agy-cred-sync and grok-cred-sync are rows of the real manifest, with no roles"
 else
   fail "23d. real manifest rows (got=$roles23)"
 fi

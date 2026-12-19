@@ -57,7 +57,8 @@
 #   BOX_CRONS_ROLES is not this box's: missing, it is SKIPPED (reason=roles),
 #   never MISSING. A row whose job acts only where a run-time rule holds
 #   (_chs_acts_here, SPL-8474: land-train on the fresh dispatch lease
-#   holder's box, agy-cred-sync where box.env names SPOOL_LOGIN_PEERS) is,
+#   holder's box, agy-cred-sync and grok-cred-sync where box.env names
+#   SPOOL_LOGIN_PEERS) is,
 #   missing elsewhere, SKIPPED (reason=acts:...), never MISSING.
 #
 # Exit: 0 nothing silent/missing, 1 a SILENT/MISSING line or no cron daemon, 2 no crontab.
@@ -583,12 +584,15 @@ _chs_lease_here() {
 #                   (land-train-cron.sh -> do_spl_land_train)
 #   agy-cred-sync - acts only where box.env names SPOOL_LOGIN_PEERS, the
 #                   refresher box (agy-cred-sync-cron.sh)
+#   grok-cred-sync - the same peer rule (grok-cred-sync-cron.sh)
 # A row not named here acts on every box its roles allow.
 _chs_acts_here() {
   _CHS_ACTS=""
   case "$1" in
     land-train) _chs_lease_here ;;
     agy-cred-sync)
+      [[ -n "$(_chs_box_key SPOOL_LOGIN_PEERS)" ]] || { _CHS_ACTS="login-peers:none"; return 1; } ;;
+    grok-cred-sync)
       [[ -n "$(_chs_box_key SPOOL_LOGIN_PEERS)" ]] || { _CHS_ACTS="login-peers:none"; return 1; } ;;
     *) return 0 ;;
   esac

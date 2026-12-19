@@ -215,9 +215,10 @@ SPL-7426. Case 13 holds the maximum shed time (4.5).
 ### 4.5 A maximum shed time (SPL-7974)
 
 The guard renews its cordon every still-shed minute and had no maximum: under
-sustained load the 13 shed jobs never ran. With the agy login sync among them
-(`agy-cred-sync-cron.sh`, SPL-7877), a peer's agy sign-in could expire while
-the box stayed loaded (g-021's review of SPL-7877, N1).
+sustained load the 13 shed jobs never ran. With the agy and grok login syncs
+among them (`agy-cred-sync-cron.sh`, SPL-7877; `grok-cred-sync-cron.sh`,
+SPL-8611), a peer's sign-in could expire while the box stayed loaded
+(g-021's review of SPL-7877, N1).
 
 - cnf `env.box.cpu_guard.max_shed_min` (60; 0 = no maximum, the old
   behaviour). The guard writes it into the switch's header line as

@@ -18,8 +18,8 @@ trusts a box.** Epic SPL-2398. Owner HUM-10, t1 4c62d073:
 v1 (c-001, msg 64398de6) was one way; the owner's Q1 made it both ways. The
 hub still holds ciphertext only, with no push frame: each box polls. Still
 the owner's: dropping the ssh peer path of the home box's login copy.
-Section 6 (SPL-8611) is the plan for the other sign-in kinds. Nothing in
-it is built.
+Section 6 (SPL-8611) is the plan for the other sign-in kinds. The grok
+peer cron of that section is built. The factory is not.
 
 ## 1. Why the hub
 
@@ -603,7 +603,7 @@ of 4.1.
 | 18 | agents stuck on the login or the limit screen | login-check (every minute, every box, `box-crons.manifest:51`) finds them by two signals and restarts them one by one with `do_spl_agent_identity_restore`, only while the probe is `ok` (`spl-agent-login-check.func.sh:412-443`); nothing starts that check right after an install | resume right after the install, each seat with its own session (owner 3daa84d5: one plain claude checks, then exits) | **yes** | SPL-8156 |
 | 19 | the resume claude cannot start (limit spent) | no resume claude exists today | the shell runs the same resume action itself, no AI (c-571's design, msg c3f06838) | **yes** | SPL-8156 |
 | 20 | restart storm | login-check: one stop per seat per tick, a 10 min cool-down per seat (cnf `env.box.login_check.cooldown_min`), one tick at a time (`spl-agent-login-check.func.sh:112`). No cap found in lines 412-443: a seat that stays stuck while the probe is `ok` is restarted every 10 min for ever | at most N restarts per seat per hour, then one alert, and the seat left alone | **yes** | ER-8 |
-| 21 | agy and grok logins | the hub stores one kind (section 6). agy moves over ssh (SPL-7877). grok is copied on demand (SPL-8037) | the same sealed copy and the same trust, plus a grok peer cron meanwhile (section 6, SPL-8611). Not built | **yes** | SPL-8611 |
+| 21 | agy and grok logins | the hub stores one kind (section 6). agy moves over ssh (SPL-7877). grok moves over ssh on the peer cron (SPL-8611) | the same sealed copy and the same trust. The peer cron is built. The factory is not | **yes** | SPL-8611 |
 
 ### 4.1 The new rows, by risk
 
@@ -713,9 +713,9 @@ lane):
 
 ## 6. Every kind, one registry (SPL-8611)
 
-Nothing in this section is built. Each claim line names the tree it was
-read on. The ssh peer rows stay the fallback until that kind's hub path
-is on.
+The grok peer cron of this section is built. The factory is not. Each
+claim line names the tree it was read on. The ssh peer rows stay the
+fallback until that kind's hub path is on.
 
 **Owner.** HUM-10, 2026-12-19, msg bc87d6db-c3e6-41fa-8bf7-61e13ca26511:
 "A — Yes: one lane adds grok and agy to the hub replicator (same sealed
@@ -783,8 +783,9 @@ On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -c '^agy-cred-sync' csi-spl-
 `.grok/auth.json`. The expiry value is a jq filter, kept out of a table
 cell: `'[.[] | .expires_at? | strings] | max'`. The proof command is
 `grok`. The program refreshes the access token on the box that holds the
-file ([grok-login-sync.md](../060-role-rotation/grok-login-sync.md)). No
-repo cron row today.
+file ([grok-login-sync.md](../060-role-rotation/grok-login-sync.md)). The
+repo row pushes that file, newer only, to each tag in `SPOOL_LOGIN_PEERS`.
+The proof runs inside the copy action.
 
 On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'files: [.grok/auth.json]' csi-spl-cnf/csi-spl/all.env.yaml` -> 1
 
@@ -792,19 +793,22 @@ On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'expires_at? | strings' 
 
 On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'proof: grok' csi-spl-cnf/csi-spl/all.env.yaml` -> 1
 
-On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -c grok-cred-sync csi-spl-orc/cnf/box-crons/box-crons.manifest` -> 0
+`grep -cE '^grok-cred-sync' csi-spl-orc/cnf/box-crons/box-crons.manifest` -> 1
 
-**Meanwhile row, not built here.** A `grok-cred-sync` cron beside the agy
-one: ssh push to `SPOOL_LOGIN_PEERS`, newer only, `grok -p` proof. The
-snitch skips `agy-cred-sync` when no peers are named; the grok row needs
-the same skip, or a box with no peers is reported missing. The cpu-guard
-shed list names the agy script and not a grok script.
+**Meanwhile row.** The grok peer cron sits beside the agy one: an ssh push
+to `SPOOL_LOGIN_PEERS`, newer only, with the `grok -p` proof inside the
+copy action. The snitch skips both rows when no peers are named. The
+cpu-guard shed list names both scripts. This cron names its vendor, the
+same way the agy row does. That name moves into the registry when the
+factory lands. The factory below is not built.
 
 On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'agy-cred-sync)' csi-spl-utl/src/bash/run/cron-heartbeat-snitch.func.sh` -> 1
 
+`grep -cF 'grok-cred-sync)' csi-spl-utl/src/bash/run/cron-heartbeat-snitch.func.sh` -> 1
+
 On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF -e '- agy-cred-sync-cron.sh' csi-spl-cnf/csi-spl/all.env.yaml` -> 1
 
-On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF grok-cred-sync-cron.sh csi-spl-cnf/csi-spl/all.env.yaml` -> 0
+`grep -cF grok-cred-sync-cron.sh csi-spl-cnf/csi-spl/all.env.yaml` -> 1
 
 **State directory today.** One flat directory. A second kind must not
 share `fetched.sha` and `login.state`.

@@ -267,6 +267,8 @@ cd /opt/csi/csi-spl/csi-spl-orc && ./run -a do_provision_spool_root
 bash /opt/csi/csi-spl/csi-spl-orc/src/bash/features/spawn-agents/scripts/box-config.sh SPOOL_AGENT_USER=<AGENT_USER> SPOOL_DESK_BOX=<BOX> SPOOL_BOX_TAG=<BOX> SPOOL_FLEET_ENV=prd SPOOL_FLEET_TENANT=<TENANT>
 ```
 
+A seat's CLI starts behind `su --pty - <AGENT_USER>`, whose login shell drops the spawner's `SPOOL_BOX_USER` and `SPOOL_TMUX_SOCKET`. The launch line therefore exports them under seat names, `SPOOL_SEAT_BOX_USER` and `SPOOL_SEAT_TMUX_SOCKET`, and `spool_env_resolve` fills an empty `SPOOL_BOX_USER` / `SPOOL_TMUX_SOCKET` from them. A seat started before that falls back to its `<KIND>_TMUX_SOCK` and the owner of that socket's directory. Only then does it guess from the owner of the spool root. Without this, on a box whose spool root is not the box user's, a seat took itself as the box user and `spool-send.sh` refused every send ("tmux, in no pane of its own", SPL-8622). Under `SPOOL_TEST=1` the seat names are ignored, so a test keeps its sandbox socket.
+
 <a id="ws-doc-633635ca-aacf-46b0-a387-9f5181929a42"></a>
 ## 6.4 Limits for this box
 

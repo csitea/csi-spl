@@ -41,7 +41,7 @@ t_sandbox() {
   # A test run from inside a live agent's pane inherits that agent's pane,
   # socket and id; scripts that honour them would reach the REAL box tmux
   # (CLE-77907: 4 tests red only when run from an agent pane).
-  unset TMUX TMUX_PANE MCP_BOT_AGENT_ID SPOOL_AGENT_ID SPOOL_NOTIFY_CMD SPOOL_BOX_ENV
+  unset TMUX TMUX_PANE MCP_BOT_AGENT_ID SPOOL_AGENT_ID SPOOL_NOTIFY_CMD SPOOL_BOX_ENV SPOOL_SEAT_BOX_USER SPOOL_SEAT_TMUX_SOCKET
   local k
   for k in CLE GRK AGY QWN; do unset "${k}_TMUX_PANE" "${k}_TMUX_SOCK"; done
   T_TMP="$(mktemp -d)"

@@ -475,6 +475,35 @@ spool_close_fds() {  # [KEEP_FD ...]
   done
 }
 
+# SPL-8622: a seat's CLI runs behind `su --pty - <agent user>`, and a login
+# shell starts with a clean environment: SPOOL_BOX_USER and SPOOL_TMUX_SOCKET
+# never reach the seat. The stat of the spool root below then guesses the box
+# user; on a box where that root is not the box user's (root-owned, another
+# user's) it guessed the caller itself, its own empty tmux, and every send from
+# the seat was refused ("tmux, in no pane of its own"). The launch line carries
+# both under seat names (SPOOL_SEAT_BOX_USER, SPOOL_SEAT_TMUX_SOCKET; not the
+# real names, which would beat a test's sandbox socket in every SPOOL_TEST=1
+# suite run from a seat); a seat started before that still has its
+# <KIND>_TMUX_SOCK; the box user is the owner of that socket's directory (the
+# socket itself sits in a 0700 dir the agent user cannot stat). Fills only what
+# is empty, and never under SPOOL_TEST=1.
+_spool_seat_tmux_env() {
+  [ "${SPOOL_TEST:-}" = 1 ] && return 0
+  local sock="${SPOOL_SEAT_TMUX_SOCKET:-}" u="${SPOOL_SEAT_BOX_USER:-}" v
+  if [ -z "$sock" ]; then
+    for v in $(compgen -v | grep -E '^[A-Z]+_TMUX_SOCK$'); do
+      [ -n "${!v:-}" ] && { sock="${!v}"; break; }
+    done
+  fi
+  if [ -z "$u" ] && [ -n "$sock" ]; then
+    u="$(stat -c %U "${sock%/*}" 2>/dev/null || true)"
+    case "$u" in root|UNKNOWN) u="" ;; esac
+  fi
+  [ -n "${SPOOL_BOX_USER:-}" ] || SPOOL_BOX_USER="$u"
+  [ -n "${SPOOL_TMUX_SOCKET:-}" ] || SPOOL_TMUX_SOCKET="$sock"
+  return 0
+}
+
 spool_env_resolve() {
   # exit, not return: callers source this and run unchecked, so a refusal that
   # returned would fall through to the send it exists to stop.
@@ -482,6 +511,7 @@ spool_env_resolve() {
   spool_live_root_guard || exit 96
   SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
   _spool_box_env_load
+  _spool_seat_tmux_env
   # Not $SUDO_USER: under `sudo -u <box user>` that names the CALLER, and an
   # agent calling spool-send.sh as itself would ring its own (empty) tmux.
   # The desk sidecar (spl-desk-up, spl-desk-rebox) runs with SPOOL_ROOT = the

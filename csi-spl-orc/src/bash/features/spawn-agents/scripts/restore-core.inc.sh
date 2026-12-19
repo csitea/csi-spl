@@ -261,7 +261,7 @@ restore_main() {
   _rs_model "$title"; _rs_mem "$title"
   args="$(spool_claude_perm_flags "$RESTORE_KIND")${RESTORE_EXTRA_FLAGS:+ ${RESTORE_EXTRA_FLAGS}}${RS_MODEL_FLAGS:+ ${RS_MODEL_FLAGS}} $("$RESTORE_ARGS" "$sid")" || _rs_fail "no permission flags for ${RESTORE_KIND}"
   [ "$RESTORE_KIND" = claude ] && args="--name '${display}' ${args}"
-  cmd="export ${pane_env}_TMUX_PANE='${pane}' ${pane_env}_TMUX_SOCK='${sock}' SPOOL_ROOT='${SPOOL_ROOT}' SPOOL_AGENT_ID='${title}' MCP_BOT_AGENT_ID='${title}' ${SPOOL_CLI_ENV}; cd '${rundir}' && exec ${RS_MEM_PREFIX:+${RS_MEM_PREFIX} }${RESTORE_EXEC_PREFIX:+${RESTORE_EXEC_PREFIX} }bash '${_RS_DIR}/spool-harness.sh' --as '${title}' --mirror ${RESTORE_UMASK:+--umask '${RESTORE_UMASK}' }-- '${bin}' ${args}"
+  cmd="export ${pane_env}_TMUX_PANE='${pane}' ${pane_env}_TMUX_SOCK='${sock}' SPOOL_ROOT='${SPOOL_ROOT}' SPOOL_AGENT_ID='${title}' MCP_BOT_AGENT_ID='${title}' SPOOL_SEAT_BOX_USER='${SPOOL_BOX_USER}' SPOOL_SEAT_TMUX_SOCKET='${SPOOL_TMUX_SOCKET}' ${SPOOL_CLI_ENV}; cd '${rundir}' && exec ${RS_MEM_PREFIX:+${RS_MEM_PREFIX} }${RESTORE_EXEC_PREFIX:+${RESTORE_EXEC_PREFIX} }bash '${_RS_DIR}/spool-harness.sh' --as '${title}' --mirror ${RESTORE_UMASK:+--umask '${RESTORE_UMASK}' }-- '${bin}' ${args}"
   stub="$(spool_agent_cmd_text) -c 'cd \"${rundir}\" ; ${RESTORE_UMASK:+umask ${RESTORE_UMASK} ; }${RESTORE_EXEC_PREFIX:+${RESTORE_EXEC_PREFIX} }${bin##*/} ${args}'"
   kick_file="${SPOOL_ROOT}/${title}/lifetime/kick.txt"
   if [ -n "$kick" ]; then spool_dq_escape kick_esc "Read and follow your restore note: ${kick_file}"; fi

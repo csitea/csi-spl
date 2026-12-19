@@ -29,6 +29,7 @@ has "1. grok resumes by session with both permission flags" "'grok' --dangerousl
 has "1. through spool-harness --as the id" "spool-harness.sh' --as 'GRK-07' --" "$out"
 has "1. ...with the terminal mirror (specs/036)" "spool-harness.sh' --as 'GRK-07' --mirror -- " "$out"
 has "1. exports its pane var, SPOOL_ROOT and the id" "export GRK_TMUX_PANE='' GRK_TMUX_SOCK='' SPOOL_ROOT='$SPOOL_ROOT' SPOOL_AGENT_ID='GRK-07'" "$out"
+has "1. carries the box user and socket across the su hop (SPL-8622)" "SPOOL_SEAT_BOX_USER='$SPOOL_BOX_USER' SPOOL_SEAT_TMUX_SOCKET='$SPOOL_TMUX_SOCKET'" "$out"
 has "3. grok takes the kick pointer positionally" "s-1 \"Read and follow your restore note: $SPOOL_ROOT/GRK-07/lifetime/kick.txt\"" "$out"
 has "3. ... the kick itself is in the plan, not the command" "KICK-BEGIN $SPOOL_ROOT/GRK-07/lifetime/kick.txt
 go on" "$out"

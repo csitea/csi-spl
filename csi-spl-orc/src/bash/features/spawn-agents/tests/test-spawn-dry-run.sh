@@ -48,6 +48,9 @@ for k in claude grok agy qwen mistral; do
   launch="$(cat "$T_TMP/plan-$k/launch.cmd")"
   has "$k: launch exports SPOOL_ROOT" "SPOOL_ROOT='${SPOOL_ROOT}'" "$launch"
   has "$k: launch exports SPOOL_AGENT_ID" "SPOOL_AGENT_ID='${id}'" "$launch"
+  # SPL-8622: the su - hop drops SPOOL_BOX_USER and SPOOL_TMUX_SOCKET; the seat gets them under seat names.
+  has "$k: launch carries the box user across the su hop" "SPOOL_SEAT_BOX_USER='${SPOOL_BOX_USER}'" "$launch"
+  has "$k: launch carries the box tmux socket across the su hop" "SPOOL_SEAT_TMUX_SOCKET='${SPOOL_TMUX_SOCKET}'" "$launch"
   has "$k: the CLI starts through spool-harness --as (spec 012 T013), mirrored (specs/036)" "spool-harness.sh' --as '${id}' --mirror $([ "$k" = qwen ] && printf "%s " "--umask '077'")-- '" "$launch"
   [ "$k" = grok ] && printf '%s\n' "$out" > "$T_TMP/grok.out"
   # Normalise the kind-specific parts for the parity check below (the

@@ -36,7 +36,7 @@ spl_spawn_brief_missing() {  # ROWS
 # One "BRIEF-MISSING <ask8> <slug> ..." line per row of spl_spawn_brief_missing
 # ROWS, for the queue view and the orch inbox. Nothing when none is missing.
 spl_spawn_brief_missing_lines() {  # ROWS
-  local id box slug prio here="${ASKS_BOX:-$(hostname -s 2>/dev/null)}"
+  local id box slug prio here="${ASKS_BOX:-this box}"
   while IFS=$'\t' read -r id box slug prio; do
     echo "BRIEF-MISSING ${id:0:8} $slug (priority $prio, queued on $box): no brief on $here, so a placer here reads no After: or Issue: line for it (SPL-8503)"
   done < <(spl_spawn_brief_missing "$1")

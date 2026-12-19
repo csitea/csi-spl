@@ -43,7 +43,13 @@ export SPOOL_FLEET_RELAY_CMD="$T_TMP/relay" SPOOL_LANE_MAP_CMD="$T_TMP/map" SPOO
 n_out() { find "$OB" -maxdepth 1 -name '*.json' 2>/dev/null | wc -l; }
 n_relay() { grep -c . "$T_TMP/relay.calls" 2>/dev/null || echo 0; }
 n_map() { grep -c . "$T_TMP/map.calls" 2>/dev/null || echo 0; }
-reset() { rm -f "$T_TMP/relay.calls" "$T_TMP/map.calls" "$SPOOL_ROOT/dispatch/lane-map-send.cache.json"; rm -rf "$OB"; }
+# An allowed send past the TTL leaves a detached map refresh (SPL-6512); reset
+# waits for it to end, or it lands its good cache on the next case's planted
+# one and appends to its map.calls (SPL-8527: case 12 read "0 8" under load).
+reset() {
+  wait_event 10 env_idle "SPOOL_ROOT=$SPOOL_ROOT"
+  rm -f "$T_TMP/relay.calls" "$T_TMP/map.calls" "$SPOOL_ROOT/dispatch/lane-map-send.cache.json"; rm -rf "$OB"
+}
 send() {  # TO -> rc; stderr in $T_TMP/err
   bash "$SS" --from c-370 --to "$1" --kind note --body "go $1" --no-poke >/dev/null 2>"$T_TMP/err"
 }

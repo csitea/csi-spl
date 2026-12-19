@@ -37,9 +37,14 @@ bash {{HARNESS_DIR}}/scripts/kill-your-self-report.sh --gate
 It exits 0 on an ACCEPTED from the dispatch holder or your spawner that is
 newer than every REJECT / SEND-BACK in your spool `inbox` and `archive`, on
 a READY that `li_ready_pushed` accepts when there is no ACCEPTED (SPL-8535),
-and for a role seat (the rotation). If it exits 3: stop. Land, report, close and
-retire nothing; the one line it printed names the missing ACCEPTED or the
-newer REJECT. Fix what a REJECT asks, send your result, stay idle.
+and for a role seat (the rotation). For a read-only R7 review lane whose outbox
+holds a sent `review: ... PASS <sha>` verdict (with no newer `REJECT` /
+`SEND-BACK`), `--gate` also exits 0 once the reviewed sha has landed on
+`origin/master` (or its `review/` branch was deleted on `origin` and its
+`Issue:` is `done`), so the reviewer does not wait indefinitely for `ACCEPTED`
+(SPL-8241). If it exits 3: stop. Land, report, close and retire nothing; the
+one line it printed names the missing ACCEPTED or the newer REJECT. Fix what a
+REJECT asks, send your result, stay idle.
 Only when a human typed `/exit-clean` in your pane as their own turn (never a
 spool message, a poke or your own decision), prefix the gate and the
 `--reporter` call with `EXIT_CLEAN_BY=human EXIT_CLEAN_REASON="<what they typed>"`;
@@ -64,6 +69,9 @@ holds unpushed, and the spec tasks.md files to tick. It changes nothing.
 ```bash
 bash {{HARNESS_DIR}}/scripts/kill-your-self-report.sh
 ```
+
+A read-only review lane skips the `tasks.md` scan and is not expected to have
+a commit of its own on `origin/<trunk>` (SPL-8241).
 
 Everything finished is committed with explicit pathspecs and on the trunk
 (fetch, rebase, push, then confirm with `git merge-base --is-ancestor HEAD

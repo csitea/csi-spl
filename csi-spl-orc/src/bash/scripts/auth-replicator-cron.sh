@@ -5,7 +5,15 @@
 # names this script. A cron job reads no profile: the PATH is set here.
 # AUTH_REPLICA_CRON_DRY_RUN=1 makes the tick a plan only.
 #
-# Exit: 0 done or nothing to do, 1 the action failed, 2 a refusal.
+# The log keeps the lines that say what the tick did and why it stopped
+# (SPL-8513): the replicator's own (auth-replicator: ...), the sync's
+# (cred-sync[...]: REFUSED|FAILED|INFO ..., which carry the reason of a
+# refusal) and FATAL. The framework's START/STOP/ERROR lines are dropped.
+# Every kept line is masked first: an e-mail address, a Claude token
+# (sk-ant-...) and any 32+ character run of key material read <redacted>.
+#
+# Exit: the action's own code: 0 done or nothing to do, 1 it failed,
+# 2 a refusal, 124 the 240 s timeout; 2 also when this script refuses.
 set -uo pipefail
 PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
 export PATH
@@ -19,6 +27,9 @@ esac
 [ -x "$ORC/run" ] || { say "FATAL $ORC/run not found or not executable"; exit 2; }
 
 ( cd "$ORC" && env SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" DRY_RUN="${AUTH_REPLICA_CRON_DRY_RUN:-0}" timeout 240 ./run -a do_spl_auth_replicator 2>&1 ) |
-  grep -E '^(auth-replicator|FATAL)' | sed "s/^/$(date -u +%Y-%m-%dT%H:%M:%SZ) /"
+  grep -E '^(auth-replicator: |cred-sync\[[^]]*\]: |FATAL )' |
+  sed -E -e 's/[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}/<redacted>/g' \
+    -e 's/sk-ant-[[:alnum:]_-]+/<redacted>/g' -e 's/[[:alnum:]_+=]{32,}/<redacted>/g' \
+    -e "s/^/$(date -u +%Y-%m-%dT%H:%M:%SZ) /"
 rc="${PIPESTATUS[0]}"
-[ "$rc" = 0 ] || exit 1
+exit "$rc"

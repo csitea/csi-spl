@@ -1156,8 +1156,8 @@ _pp_part_iac() {
 # header says when it keeps the whole selection. Each picked test's reason
 # is in the run-all-tests.sh "changed-only: run" line.
 # FULL tier: every file, as CI runs it. Both then run bash-cleancode.
-# The agent's SPOOL_* env is dropped (CI has none; an inherited SPOOL_BOX_TAG
-# reddens orch-rotate). On the base-ref tree nothing has changed, so it is
+# The caller's lane-only env (SPOOL_*, REVIEW_READY_*, PRE_PUSH_*, ...) is
+# dropped: CI has none (_pp_test_env_drop, SPL-8504). On the base-ref tree nothing has changed, so it is
 # handed the files that failed on the tree (_PP_BASE_ONLY, from _pp_run) and
 # runs only those, without the always-run list: the verdict compares only the
 # tree's failures, and the whole plan again cost 415..672 s for them (n=3,
@@ -1196,10 +1196,10 @@ _pp_orc_shell_changed() {  # <changed-list> <tree>
   return 1
 }
 _pp_part_orc() {  # <tree>
-  local t="$1/csi-spl-orc/src/bash/tests" rc=0 plan files="" v f ext_only=0
+  local t="$1/csi-spl-orc/src/bash/tests" rc=0 plan files="" f ext_only=0
   _pp_load_read
   local -a envv=(env) args=()
-  for v in $(compgen -e); do [[ "$v" == SPOOL_* ]] && envv+=(-u "$v"); done
+  _pp_test_env_drop
   if [[ -n "${_PP_BASE_ONLY:-}" && "$1" != "${_PP_TOP:-}" ]]; then
     for f in $_PP_BASE_ONLY; do files+="${files:+ }csi-spl-orc/src/bash/tests/$f"; done
     echo "pre-push orc: the trunk re-check runs only the files that failed on your tree: $_PP_BASE_ONLY"

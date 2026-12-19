@@ -17,7 +17,7 @@
 # @description                                          (5+ characters)
 # @description The FULL tier runs every feature. The run is wf 10's own:
 # @description features/run-ci-tests.sh <features>, with a short TMPDIR (tmux
-# @description sockets) and the agent's SPOOL_* env dropped, under
+# @description sockets) and the caller's lane-only env dropped, under
 # @description PRE_PUSH_FEATURES_TIMEOUT. Measured 2026-10-12 on the first box
 # @description (16 cpus, load 15.7, n=1): spawn-agents, 80 files, 85 s.
 # @param PRE_PUSH_FEATURES (optional) - 0 = never select the part, default 1
@@ -94,18 +94,46 @@ _ppf_parts() {
   return 0
 }
 
+# _pp_test_env_drop - add `-u <var>` to the caller's envv (bash scoping) for
+# every lane-only var of the gate's caller, so no test the gate runs (the orc
+# part, orc-features) reads it (SPL-8504; CI has none of them). Before, only
+# SPOOL_* was dropped, and REVIEW_READY_* / PRE_PUSH_* reached every test:
+#   SPOOL_*            the agent's spool (an inherited SPOOL_BOX_TAG reddened
+#                      orch-rotate)
+#   REVIEW_READY_*     do_spl_review_ready (spl-review-ready.func.sh); read by
+#                      test-spawn-remote.sh, spl-review-ready.tst.sh,
+#                      spl-review-standing.tst.sh, spl-lane-phase.tst.sh
+#   PRE_PUSH_*         the gate's own switches, already read by this shell
+#                      (_PP_TIER, the parts, the budgets); a test that runs a
+#                      gate (test-pre-push-hook.sh, spl-push-master-pregate.tst.sh)
+#                      took the caller's PRE_PUSH_CACHE / _PASS / _TIER / _REF
+#   PUSH_*             do_spl_push_master (PUSH_BRANCH, PUSH_CMD, PUSH_STATE_DIR);
+#                      read by spl-push-master*.tst.sh, spl-land-slot.tst.sh
+#   SPL_PUSH_MASTER_*  the push worker's land token and state dir, and
+#   SPL_GATE_SLOT_PRIO its land turn (spl-push-master.func.sh); read by the
+#                      pre-push hook (test-pre-push-lane-push.sh) and gate-slot
+# Kept: SPL_GATE_SLOT_HELD (the suite must not queue for a second slot under
+# the one the gate holds), PATH, HOME, TMPDIR and the ORC_TEST_* the part
+# itself adds after the drops.
+_PP_TEST_ENV_DROP_RX='^(SPOOL_|REVIEW_READY_|PRE_PUSH_|PUSH_|SPL_PUSH_MASTER_)|^SPL_GATE_SLOT_PRIO$'
+_pp_test_env_drop() {
+  local v
+  for v in $(compgen -e); do [[ "$v" =~ $_PP_TEST_ENV_DROP_RX ]] && envv+=(-u "$v"); done
+  return 0
+}
+
 # _pp_part_orc_features <tree> - run the selected features that exist in
 # <tree> (a feature new in the push is absent on trunk: the re-check then
 # runs nothing and passes, so the push's red stays its own). Each failing
 # file is also printed as `FAILED: <feature>/<file>`, so the signature
 # names it even when the test printed no FAIL line.
 _pp_part_orc_features() {
-  local tree="$1" f feats="" tmp rc=0 v
+  local tree="$1" f feats="" tmp rc=0
   for f in $_PPF_FEATS; do [[ -d "$tree/csi-spl-orc/src/bash/features/$f/tests" ]] && feats+=" $f"; done
   [[ -n "$feats" ]] || { echo "orc-features: no selected feature in this tree"; return 0; }
   echo "orc-features: runs${feats}"
   local -a envv=(env)
-  for v in $(compgen -e); do [[ "$v" == SPOOL_* ]] && envv+=(-u "$v"); done
+  _pp_test_env_drop
   # a tmux socket path over 107 bytes fails to bind: a short TMPDIR, not the agent's
   tmp="$(mktemp -d /tmp/ppf.XXXXXX)" || return 1
   # shellcheck disable=SC2086 # feats: one word each

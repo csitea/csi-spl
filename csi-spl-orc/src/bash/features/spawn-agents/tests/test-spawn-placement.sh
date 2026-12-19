@@ -50,7 +50,9 @@
 #      2026-10-21): the remote does not answer in time but its lane for the
 #      slug is live in the lane map -> its "<ID>@<box> -", exit 0, nothing
 #      starts here; CONTROL no such slug in the map -> the fallback still
-#      starts here; a done row or another slug does not block it
+#      starts here; a done row or another slug does not block it; a branch
+#      "<ID>-<slug>-<n>" matches too. SPL-8593: a reply that came after the
+#      wait (spawn-remote.sh --reply) -> its line, exit 0; CONTROL no reply
 #  16. CORDON (SPL-4318, found by c-177): the three paths that place without
 #      the load target pick honour do_spl_box_cordon. 1) no pick line: the
 #      busy count skips a cordoned box, every box cordoned = exit 10, no lane
@@ -119,11 +121,18 @@ cd "$ORC" && SPOOL_ROOT="$SPOOL_ROOT" LANE_BOX="$HERE_BOX" LANE_HUB_CMD="$T_TMP/
   source src/bash/run/spl-lane-map.func.sh
   do_spl_lane_map'
 STUB
-# spawn-remote stub: logs its args, answers REMOTE_RC / "<ID>@<box> %9"
+# spawn-remote stub: logs its args, answers REMOTE_RC / "<ID>@<box> %9";
+# REMOTE_TASK prints the filed request's "task <id>" on a failure; --reply
+# answers LATE_LINE, else exit 5 (no reply)
 cat > "$T_TMP/bin/remote" <<STUB
 #!/usr/bin/env bash
+if [ "\$1" = --reply ]; then
+  echo "\$*" >> "$T_TMP/reply.calls"
+  [ -n "\${LATE_LINE:-}" ] || exit 5
+  echo "\$LATE_LINE"; exit 0
+fi
 echo "\$*" >> "$T_TMP/remote.calls"
-[ "\${REMOTE_RC:-0}" = 0 ] || { echo "spawn-remote: no reply" >&2; exit "\$REMOTE_RC"; }
+[ "\${REMOTE_RC:-0}" = 0 ] || { [ -z "\${REMOTE_TASK:-}" ] || echo "task \$REMOTE_TASK"; echo "spawn-remote: no reply" >&2; exit "\$REMOTE_RC"; }
 echo "c-200@\$2 %9"
 STUB
 chmod +x "$T_TMP/bin/"*
@@ -386,6 +395,29 @@ rm -f "$T_TMP/remote.calls"
 OUT="$(REMOTE_RC=5 bash "$SW" claude auto "$T_TMP/wd" "$T_TMP/brief.md" 2>&1)"; RC=$?
 check "15. CONTROL no slug given: nothing to match, starts here" \
   bash -c '[ "$1" = 5 ] && [[ "$2" == *"no tmux session"* ]]' _ "$RC" "$OUT"
+slug_rows live c002-s143-r3-releases-2
+spawn_slug c002-s143-r3-releases
+check "15. its branch took a -<n> suffix (spawn-core: the name was taken): still its line, not started here" \
+  bash -c '[ "$1" = 0 ] && [[ "$2" == *"c-740@'"$OTHER"' -"* ]] && [[ "$2" != *"no tmux session"* ]]' _ "$RC" "$OUT"
+slug_rows live c002-s143-r3-releases-x
+spawn_slug c002-s143-r3-releases
+check "15. CONTROL another slug that only starts with it: starts here" \
+  bash -c '[ "$1" = 5 ] && [[ "$2" == *"no tmux session"* ]]' _ "$RC" "$OUT"
+# SPL-8593 (2026-12-19, a-523 on the other box, a-149 here): the far box
+# answered after the wait, its lane not yet in the map. One read of the reply
+# after the withdraw finds it: its line, exit 0, nothing starts here.
+slug_rows live c002-other-slug
+rm -f "$T_TMP/reply.calls"
+OUT="$(REMOTE_TASK=0b1c2d3e-0000-5000-8000-000000000001 LATE_LINE="a-523@$OTHER %7" REMOTE_RC=5 \
+  bash "$SW" claude auto "$T_TMP/wd" "$T_TMP/brief.md" c002-s143-r3-releases 2>&1)"; RC=$?
+check "15. a reply that came after the wait: exit 0, the far seat's line, not started here" \
+  bash -c '[ "$1" = 0 ] && [[ "$2" == *"a-523@'"$OTHER"' %7"* ]] && [[ "$2" != *"no tmux session"* ]] && [[ "$2" != *"starting here instead"* ]]' _ "$RC" "$OUT"
+has "15. ... the reply was read for the filed task" "--reply --box $OTHER --task 0b1c2d3e-0000-5000-8000-000000000001" "$(cat "$T_TMP/reply.calls" 2>/dev/null)"
+has "15. ... and says why on stderr" "answered after the wait (spawn-remote exit 5): a-523@$OTHER runs it there" "$OUT"
+OUT="$(REMOTE_TASK=0b1c2d3e-0000-5000-8000-000000000001 REMOTE_RC=5 \
+  bash "$SW" claude auto "$T_TMP/wd" "$T_TMP/brief.md" c002-s143-r3-releases 2>&1)"; RC=$?
+check "15. CONTROL no reply and no live lane for the slug: the fallback still starts here" \
+  bash -c '[ "$1" = 5 ] && [[ "$2" == *"no tmux session"* ]] && [[ "$2" == *"starting here instead"* ]]' _ "$RC" "$OUT"
 
 # 16. the cordon on the paths without the pick (SPL-4318)
 cordon() {  # BOX [SECONDS from now, default 3600]

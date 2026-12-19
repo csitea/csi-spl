@@ -108,7 +108,9 @@
 # does not answer within SPAWN_REMOTE_WAIT falls back to this box, with a
 # WARN on stderr, after withdrawing that request (spawn-remote.sh --cancel)
 # so the target's serve does not start it later. Before that fallback starts
-# anything, a fresh lane map read looks for a live lane on any box whose
+# anything, one more read of the reply (spawn-remote.sh --reply, SPL-8593):
+# a far box that answered after the wait has started the lane, so stdout is
+# its "<ID>@<box> <PANE>" and exit 0. Then a fresh lane map read looks for a live lane on any box whose
 # branch carries this SLUG (a remote that started it but answered late, the
 # relay took 4 min on 2026-10-21, SPL-2801): if one does, stdout is its
 # "<ID>@<box> -" and exit 0, nothing starts here. pick=hold (exit 10) files
@@ -356,6 +358,23 @@ sw_withdraw_remote() {  # BOX OUT
   echo "spawn-window: WARN could not withdraw remote request $task on $1: it may still spawn there" >&2
   return 1
 }
+# The far seat of a remote request this process filed, as "<ID>@<box> <PANE>",
+# when its reply came after the wait (SPL-8593: the far box had started
+# a-523, the reply sat in the inbox, and a-149 started here too). One read,
+# after the withdraw: a reply already in the inbox wins over the fallback.
+sw_late_reply() {  # BOX OUT
+  local task late
+  [ -n "${1:-}" ] || return 0
+  task="$(printf '%s\n' "${2:-}" | sed -n 's/^task //p' | tail -1)"
+  [ -n "$task" ] || return 0
+  if [ -n "${SPAWN_REMOTE_CMD:-}" ]; then
+    # shellcheck disable=SC2086 # a command line, split on purpose
+    late="$($SPAWN_REMOTE_CMD --reply --box "$1" --task "$task" 2>/dev/null)"
+  else
+    late="$(bash "$HERE/spawn-remote.sh" --reply --box "$1" --task "$task" 2>/dev/null)"
+  fi
+  printf '%s\n' "$late" | grep -E '^[A-Za-z][A-Za-z0-9-]*@[a-z0-9-]+ (%[0-9]+|-)$' | tail -1
+}
 # The lane map JSON, read at most once per process (SW_MAP).
 sw_load_map() {
   [ -z "${SW_MAP_READ:-}" ] || return 0
@@ -369,14 +388,15 @@ sw_load_map() {
 }
 # The live lane that already carries SLUG on any box, as "<ID>@<box>", or
 # nothing (SPL-2801). A remote that answers after SPAWN_REMOTE_WAIT has still
-# started its lane; its row (branch "<ID>-<slug>", spawn-core) is on the hub.
+# started its lane; its row (branch "<ID>-<slug>", or "<ID>-<slug>-<n>" when
+# that branch was taken, spawn-core) is on the hub.
 # The map is read FRESH: the one placement read is a whole wait old.
 sw_slug_live() {  # SLUG
   local s
   s="$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]' | tr ' _/' '---' | tr -cd 'a-z0-9-' | sed -E 's/-+/-/g; s/^-//; s/-$//')"
   [ -n "$s" ] || return 0
   SW_MAP_READ=""; sw_load_map
-  jq -r --arg s "$s" '.lanes[]? | select(.state == "live" and .branch == "\(.agent_id)-\($s)")
+  jq -r --arg s "$s" '.lanes[]? | select(.state == "live" and (.agent_id as $id | (.branch // "") | test("^\($id)-\($s)(-[0-9]+)?$")))
     | "\(.agent_id)@\(.agent_box)"' <<<"${SW_MAP:-}" 2>/dev/null | sed -n 1p
 }
 # 0 when BOX is measured without the $KIND CLI (VENDOR CLI above); a box
@@ -685,6 +705,11 @@ if [ -n "$TARGET" ]; then
   [ -z "${SPAWN_BOX:-}" ] || { echo "spawn-window: the spawn on SPAWN_BOX=${TARGET} did not start (spawn-remote exit ${rc})" >&2; exit 8; }
   SW_REMOTE_BOX="$TARGET" SW_REMOTE_OUT="$out"
   sw_withdraw_remote "$TARGET" "$out"
+  late="$(sw_late_reply "$TARGET" "$out")"
+  if [ -n "$late" ]; then
+    echo "spawn-window: the spawn on ${TARGET} answered after the wait (spawn-remote exit ${rc}): ${late%% *} runs it there: not starting it again here" >&2
+    printf '%s\n' "$late"; SW_JOURNAL_ID="${late%% *}"; exit 0
+  fi
   dup="$(sw_slug_live "${5:-}")"
   if [ -n "$dup" ]; then
     echo "spawn-window: the spawn on ${TARGET} did not answer in time (spawn-remote exit ${rc}), but ${dup} already runs slug ${5}: not starting it again here" >&2

@@ -114,6 +114,8 @@
 #
 # --cancel --box <box> --task <task_id> withdraws a request this sender filed
 # and will not use. The target's --serve then does not spawn it.
+# --reply --box <box> --task <task_id> reads the reply to such a request once
+# (SPL-8593): stdout and exits as a request's, 5 when none has come.
 # Exit (request): 0 spawned, 2 usage, 3 the send failed, 4 refused (reject
 # reply, reason on stderr), 5 no reply within --wait (stdout: `task <id>`),
 # 16 the far spawn-window refused it as a second placer of its ask (SPL-7233).
@@ -146,6 +148,12 @@ send() {  # spool-send.sh args...
   fi
 }
 local_orch() { local id; id="$(_spool_fleet_conf LEASE_ORCH)"; printf '%s' "${id:-$SPOOL_ORCHESTRATOR_ID}"; }
+# A request's task id: a v5 uuid (a hashed name, never an owner topic). A random
+# v4 was moved by spool-send to dispatch-<8hex> whenever this box could not
+# tell it from an owner topic (SPL-8521), the relay hashed that name, the far
+# box answered on the hash, and the requester polled the v4 for its whole wait,
+# then spawn-window started the row a second time here (SPL-8593).
+new_task() { python3 -c 'import uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "spool-task:spawn-remote:" + str(uuid.uuid4())))'; }
 
 # The body of a message file, or "" (jq reads, nothing is evaluated).
 body_of() { jq -r '.body // ""' "$1" 2>/dev/null; }
@@ -229,26 +237,54 @@ request() {
       ${topic:+"topic: $topic"} ${scope:+"scope: $scope"} ${files:+"files: $files"} ${ask:+"ask: $ask"} ${claim:+"claim: $claim"} ${asked:+"asked_by: $asked"} "---"
     if [ -n "$brief" ]; then cat -- "$brief"; fi
   } >"$tmp"
-  task="$(python3 -c 'import uuid; print(uuid.uuid4())')" || { rm -f "$tmp"; exit 3; }
+  task="$(new_task)" || { rm -f "$tmp"; exit 3; }
   out="$(send --from "$from" --to "$to@$box" --kind task --task "$task" --no-ask --no-poke --body-file "$tmp" 2>&1)"; rc=$?
   rm -f "$tmp"
   # 5 = delivered, no pane rang (the serve tick needs none)
   [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ] || { say "the request did not leave (rc=$rc): $out"; exit 3; }
   if [ "$wait" = 0 ]; then echo "task $task"; return 0; fi
-  local end=$(( $(date +%s) + wait )) b w
+  local end=$(( $(date +%s) + wait )) b
   while :; do
-    if b="$(reply_body "$from" "$task")"; then
-      case "$(sed -n 's/^status: //p' <<<"$b" | sed -n 1p)" in
-        ok) w="$(sed -n 's/^warn: //p' <<<"$b" | sed -n 1p)"; [ -z "$w" ] || say "$box: $w"
-            printf '%s %s\n' "$(sed -n 's/^agent: //p' <<<"$b" | sed -n 1p)" "$(sed -n 's/^pane: //p' <<<"$b" | sed -n 1p)"; return 0 ;;
-        *) w="$(sed -n 's/^reason: //p' <<<"$b" | sed -n 1p)"; say "refused by $box: $w"
-           case "$w" in "spawn-window rc=16: "*) exit 16 ;; esac
-           exit 4 ;;
-      esac
-    fi
+    if b="$(reply_body "$from" "$task")"; then reply_verdict "$box" "$b"; return 0; fi
     [ "$(date +%s)" -lt "$end" ] || { say "no reply from $box within ${wait}s (task $task); it may still come: spool tail --task $task"; printf 'task %s\n' "$task"; exit 5; }
     sleep "${SPAWN_REMOTE_POLL:-5}"
   done
+}
+
+# A spawn-reply BODY from BOX: ok prints "<ID>@<box> <PANE>" (its warn on
+# stderr) and returns 0; anything else says the reason and exits 4, or 16 when
+# the far spawn-window refused a second placer of the ask (SPL-7233).
+reply_verdict() {  # BOX BODY
+  local w
+  if [ "$(sed -n 's/^status: //p' <<<"$2" | sed -n 1p)" = ok ]; then
+    w="$(sed -n 's/^warn: //p' <<<"$2" | sed -n 1p)"; [ -z "$w" ] || say "$1: $w"
+    printf '%s %s\n' "$(sed -n 's/^agent: //p' <<<"$2" | sed -n 1p)" "$(sed -n 's/^pane: //p' <<<"$2" | sed -n 1p)"
+    return 0
+  fi
+  w="$(sed -n 's/^reason: //p' <<<"$2" | sed -n 1p)"; say "refused by $1: $w"
+  case "$w" in "spawn-window rc=16: "*) exit 16 ;; esac
+  exit 4
+}
+
+# One read of the reply to a request this sender filed, after its wait
+# (spawn-window's fallback, SPL-8593): a far box that answered late has started
+# the lane, so the caller must not start it again. Exits as a request does.
+late_reply() {
+  local box="" from="${SPOOL_AGENT_ID:-}" task="" b
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --box)  [ "$#" -ge 2 ] || usage; box="$2"; shift 2 ;;
+      --from) [ "$#" -ge 2 ] || usage; from="$2"; shift 2 ;;
+      --task) [ "$#" -ge 2 ] || usage; task="$2"; shift 2 ;;
+      *) say "unknown option $1"; usage ;;
+    esac
+  done
+  [[ "$box" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { say "--reply needs --box <box>"; usage; }
+  [[ "$task" =~ ^[0-9A-Za-z-]{8,64}$ ]] || { say "--reply needs --task <task id>"; exit 2; }
+  [ -n "$from" ] || from="$(local_orch)"
+  spl_is_participant_id "$from" || { say "bad --from '$from'"; exit 2; }
+  b="$(reply_body "$from" "$task")" || { say "no reply from $box (task $task)"; exit 5; }
+  reply_verdict "$box" "$b"
 }
 
 # The *.json files directly in DIR that hold TEXT. find, because a glob overflows
@@ -488,7 +524,7 @@ issue_token_take() {  # BRIEF
 # Send an issue request's body file (removed here); stdout: the task id.
 issue_send() {  # FROM TO BOX FILE
   local task out rc
-  task="$(python3 -c 'import uuid; print(uuid.uuid4())')" || { rm -f "$4"; exit 3; }
+  task="$(new_task)" || { rm -f "$4"; exit 3; }
   out="$(send --from "$1" --to "$2@$3" --kind task --task "$task" --no-ask --no-poke --body-file "$4" 2>&1)"; rc=$?
   rm -f "$4"
   [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ] || { say "FATAL the issue request did not leave (rc=$rc): $out"; exit 3; }
@@ -838,6 +874,7 @@ cancel() {
 case "${1:-}" in
   --serve) [ "$#" -eq 1 ] || usage; serve ;;
   --cancel) shift; cancel "$@" ;;
+  --reply) shift; late_reply "$@" ;;
   --issue) shift; issue_request "$@" ;;
   --issue-end) shift; issue_end_request "$@" ;;
   --restore) shift; restore_request "$@" ;;

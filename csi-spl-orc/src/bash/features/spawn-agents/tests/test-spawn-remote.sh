@@ -33,6 +33,9 @@ while [ "\$#" -gt 0 ]; do
   shift 2
 done
 case "\$tobox" in home) root="$A" ;; sat) root="$B" ;; *) echo "cannot resolve to_box" >&2; exit 3 ;; esac
+# a task that is no uuid is hashed to one, as spool-fleet-relay.sh does
+[ -z "\$task" ] || [[ "\$task" =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}\$ ]] ||
+  task="\$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "spool-task:" + sys.argv[1]))' "\$task")"
 id="\$(python3 -c 'import uuid; print(uuid.uuid4())')"
 jq -n --arg m "\$id" --arg t "\${task:-\$id}" --arg f "\$from@\$FAKE_FROM_BOX" --arg to "\$to" \
   --arg k "\$kind" --arg b "\$body" '{v:1, msg_id:\$m, task_id:\$t, ts:"x", from:\$f, to:\$to, kind:\$k, body:\$b, files:[]}' \
@@ -696,5 +699,32 @@ rm -rf "$A/c-009"
 FAKE_RECORD=1 req_b "$T_TMP/r19b" claude auto "$WORK" "$T_TMP/shared.md" shared-kept
 eq "19. CONTROL a launcher that recorded the brief (topic text appended): exit 0" 0 "$(cat "$T_TMP/r19b.rc")"
 eq "19. CONTROL ... its lifetime/brief.md is left as the launcher wrote it" "recorded by the launcher" "$(cat "$A/c-009/lifetime/brief.md")"
+
+# ---- 20. the reply comes back on the task the send really used (SPL-8593) -----
+# 2026-12-19 (measured by c-001, dups a-523/a-149, c-524): spool-send moves a uuid
+# topic this box cannot tell from an owner topic to dispatch-<8hex> (SPL-8521),
+# the relay hashes that name to a v5 uuid, and the far box answered on it. A
+# random v4 request task was moved; the requester polled the v4 for its whole
+# wait, exited 5, and spawn-window started the row a second time here. The
+# topic probe below answers "unknown", as a box that relayed only its own rows.
+printf '#!/usr/bin/env bash\necho unknown\n' >"$T_TMP/kind-unknown"; chmod +x "$T_TMP/kind-unknown"
+before="$(calls)" REQ_WAIT_KEEP="$REQ_WAIT" REQ_WAIT="${T_REQ_WAIT20:-30}"
+SPOOL_OWNER_TOPIC_CMD="$T_TMP/kind-unknown" SPOOL_TOPIC_KIND_INDEX=0 req_b "$T_TMP/r20" claude auto "$WORK" "$T_TMP/brief.md" moved-slug
+REQ_WAIT="$REQ_WAIT_KEEP"
+eq "20. a request over a hub that cannot tell the topic: exit 0" 0 "$(cat "$T_TMP/r20.rc")"
+eq "20. ... stdout is the far seat" "c-009@home %42" "$(cat "$T_TMP/r20")"
+eq "20. ... spawned there once" "$((before + 1))" "$(calls)"
+t20="$(SPOOL_OWNER_TOPIC_CMD="$T_TMP/kind-unknown" SPOOL_TOPIC_KIND_INDEX=0 on "$B" sat bash "$SR" --box home --wait 0 claude auto "$WORK" "$T_TMP/brief.md" moved-nowait 2>/dev/null | sed -n 's/^task //p')"
+req20="$(grep -l 'slug: moved-nowait' "$A"/c-001/inbox/*.json | sed -n 1p)"
+eq "20. --wait 0 prints the task the far box received (the one a cancel names)" "$(jq -r .task_id "$req20" 2>/dev/null)" "$t20"
+eq "20. ... a v5 uuid, which spool-send leaves as it is" 5 "${t20:14:1}"
+# spawn-window's fallback reads the reply once more after the wait (--reply)
+r20="$(grep -l 'slug: moved-slug' "$A"/c-001/inbox/*.json "$A"/c-001/archive/*.json 2>/dev/null | sed -n 1p)"
+out="$(on "$B" sat bash "$SR" --reply --box home --task "$(jq -r .task_id "$r20" 2>/dev/null)" 2>/dev/null)"; rc=$?
+eq "20. --reply on a request the far box answered: exit 0" 0 "$rc"
+eq "20. ... its far seat on stdout" "c-009@home %42" "$out"
+out="$(on "$B" sat bash "$SR" --reply --box home --task "$t20" 2>&1)"; rc=$?
+eq "20. CONTROL --reply on a request not answered yet: exit 5" 5 "$rc"
+has "20. CONTROL ... says so" "no reply from home" "$out"
 
 t_done

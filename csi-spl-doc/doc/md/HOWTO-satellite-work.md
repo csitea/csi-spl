@@ -178,7 +178,17 @@ crontab, finds it in that inbox or archive, and runs ITS OWN `spawn-window.sh`
 - **Live-slug guard on local fallback (SPL-2801)**: before `spawn-window`'s
   local fallback starts anything after a remote that did not answer in time, it
   reads the lane map fresh; if a live lane on any box already carries the slug
-  (branch `<ID>-<slug>`), it prints that `<ID>@<box>` and starts nothing.
+  (branch `<ID>-<slug>`, or `<ID>-<slug>-<n>` when that name was taken), it
+  prints that `<ID>@<box>` and starts nothing.
+- **Late reply before local fallback (SPL-8593)**: before that lane map read,
+  `spawn-window` withdraws the request and reads its reply once more
+  (`spawn-remote.sh --reply --box <box> --task <task>`). A far box that
+  answered after the wait has started the lane: its `<ID>@<box> <PANE>` is
+  printed and nothing starts here. A request's task id is a v5 uuid:
+  `spool-send.sh` moves a uuid it cannot tell from an owner topic to
+  `dispatch-<8hex>` (SPL-8521), which a random v4 was, and the far box then
+  answered on a task the requester never polled (2026-12-19: every request
+  from one box to another waited 300 s and started a second seat locally).
 - **Hub DNS check before the claim (SPL-4253)**: the box that launches first
   resolves the hub API host (`UPLINK_PROBE_CMD=dns ./run -a do_spl_uplink_probe`,
   cnf `env.dns.api_fqdn`, 5 s). On the target this is the serve's own

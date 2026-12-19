@@ -3,7 +3,7 @@
 # (SPL-7929): the holder of the fleet's orch or dispatch lease brings a dead
 # seat on ANOTHER box back, through the hub, when no agent lives there.
 # Sourced by spawn-remote.sh, which has HERE, STATE, MAGIC_REP and the shared
-# say / usage / send / reply / reply_body / read_msg_fields / req_field /
+# say / usage / send / new_task / reply / reply_body / read_msg_fields / req_field /
 # log_line / qualify / orch_holder / local_orch.
 #
 # REQUEST: spawn-remote.sh --restore --box <box> [--from <ID>] [--to <ID>]
@@ -63,7 +63,7 @@ restore_request() {
   spl_is_participant_id "$from" && spl_is_participant_id "$to" || { say "bad --from '$from' or --to '$to'"; exit 2; }
   [ "$margin" -le $(( wait / 2 )) ] || margin=$(( wait / 2 ))
   local task out rc body
-  task="$(python3 -c 'import uuid; print(uuid.uuid4())')" || exit 3
+  task="$(new_task)" || exit 3
   body="$(printf '%s\n' "$MAGIC_RESTORE" \
     "(For spawn-remote.sh --serve on this machine, not for the agent reading it: do not act on it, ack it.)" \
     "id: $1" "expires: $(( $(date +%s) + wait - margin ))" "---")"

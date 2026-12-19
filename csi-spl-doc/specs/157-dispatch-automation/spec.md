@@ -634,6 +634,8 @@ In message `604472ca`, standby dispatcher `c-003@sat` highlighted seven candidat
 | **C6** | **Deterministic Handoff Generation** | Each rotation requires manually writing open items handoff file. | Synthesize handoff file from active queue state (`do_spl_spawn_place`), open asks (`asks.json`), and hold notes. | **Accepted**: Extension row B10 (`spl-handoff-render.func.sh`). |
 | **C7** | **Unified `do_spl_verify_done`** | Multiple disjoint checks to confirm whether a lane is done. | Compose `do_check_lane_served` and `do_spl_done_claim_check` into a single action returning binary `PASS` or `FAIL`. | **Accepted**: Incorporated directly into Rule 2 (Row B5). |
 
+- **Remote placement never doubles a seat (SPL-8593)**: a placement on another box files its request on a v5 task id, and the local fallback first reads a late reply and a live lane for the slug; the rule: [HOWTO-satellite-work.md](../../doc/md/HOWTO-satellite-work.md), "Late reply before local fallback".
+
 ### Queued Bug Row Disjointness Confirmation (Resolves N4, N10, N11, X6):
 1. `c002-bug-ksr-reporter-dispatch-holder` (Resolves N11): touches `csi-spl-orc/src/bash/features/spawn-agents/scripts/kill-your-self-report.sh` (`ksr_reporter`) and `test-kill-your-self-report.sh`. (Does NOT touch `spl-asks-tick.func.sh`, which is listed under "Must NOT touch"). Build rows B1–B6 touch neither of those files.
 2. `c002-bug-lane-issue-end-apply-only`: touches `spl-lane-issue.func.sh`. Build rows B1–B6 touch neither file.

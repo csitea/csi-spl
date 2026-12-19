@@ -800,6 +800,7 @@ one box ran 6 land pushes at once on 3 gate slots and landed none in 1 h 40
 min (2026-12-16); the why: [spec 206](../../specs/206-delivery-throughput/spec.md)
 section 3a. Test: `csi-spl-orc/src/bash/tests/spl-land-lock.tst.sh`.
 
+<a id="ws-doc-f17153d5-8498-4ca1-9fa9-6176df63cb52"></a>
 ### 1.5 Gate a change once: the auto tier and the review push
 
 Spec 206 F1 (SPL-7810), row R01, the gate half: the heavy parts run once, at
@@ -867,6 +868,7 @@ worker push logs `lane=-` unless `SPOOL_AGENT_ID` is set. Tests:
 `csi-spl-orc/src/bash/tests/spl-push-master-review-ref.tst.sh`,
 `csi-spl-orc/src/bash/features/spawn-agents/tests/test-pre-push-review-ref.sh`.
 
+<a id="ws-doc-2a614fe9-783d-4d85-bc3f-8d6843822bcf"></a>
 ## 2. Lint parts
 
 **Lint parts** (CLE-77829, owner 2026-10-01: "why cannot they be ran via

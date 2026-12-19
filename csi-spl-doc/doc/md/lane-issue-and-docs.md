@@ -362,7 +362,8 @@ cases, and the box map cases of 5.6), `desk-live-proof.tst.sh` case 10
 (`LIVE_REPO` through the map) and `spl-issue-close-landed.tst.sh` case 18,
 each with a control.
 
-## 6. One issue line per instruction to a lane (spec 206 F7, R15)
+<a id="ws-doc-762a542f-cde2-4349-b6be-e7da90a3ce9a"></a>
+## 7. One issue line per instruction to a lane (spec 206 F7, R15)
 
 The owner reads what the dispatchers told a lane on its issue, not in the
 spool. Every `spool-send.sh` send of **kind `task`** whose body's first word
@@ -405,7 +406,8 @@ a result, a dispatch-ci task or a shared / secret / relay-channel lane writes a 
 written (W2); a key after char 190 or on a later line is written (W3); a
 resend writes a second line (N2).
 
-## 7. One end post per lane (spec 206 F7, R16)
+<a id="ws-doc-dd9fbb25-2706-416a-bec6-e56dd2a7901f"></a>
+## 8. One end post per lane (spec 206 F7, R16)
 
 When a lane ends, the owner gets ONE post in the lane's discussion, from the
 dispatch holder's desk, and can keep the result or overrule it. A lane writes

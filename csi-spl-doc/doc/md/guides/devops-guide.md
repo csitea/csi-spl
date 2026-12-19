@@ -56,6 +56,20 @@ Do not copy these. The fleet rules index, the developer guide and the repo `CLAU
 From the box you work on, this opens a new terminal window with a shell on the other box, in a tmux session of its own (`main`), so you do not have to reuse the tmux you are already in. `-A` attaches to `main` when it already runs on that box, else creates it. It needs a desktop with `gnome-terminal`, an ssh login to `$DEV_BOX`, and the two names set once (1.4.1).
 
 ```bash
+gnome-terminal --window -- bash -c 'ssh -t <other-box> "sudo -iu <box-user> ssh -t <target-box> '\''tmux new-session -A -s main'\''"; exec bash'
+
+
+gnome-terminal --window -- bash -c 'ssh -t <other-box> "sudo -iu <box-user> tmux new-session -A -s main"; exec bash'
+```
+
+
+
+
+```bash
+gnome-terminal -- ssh -t <other-box> "sudo -iu <box-user> ssh -t <target-box> 'tmux new-session -A -s main'"
+
+
+```bash
 gnome-terminal -- ssh -t "$DEV_BOX" "sudo -iu $DEV_USER tmux new-session -A -s main" &
 ```
 
@@ -908,8 +922,130 @@ Thresholds of the `workdirs` step, cnf `env.box.workdir_sweep` in `csi-spl-cnf/c
 
 The sweep's other limits are env vars on the cron line (`BOX_SWEEP_LOW_FREE_PCT` 15, `BOX_SWEEP_CRIT_FREE_PCT` 7, the age of each step): see the header of `box-disk-sweep.sh`.
 
+<a id="ws-doc-f56e6456-b4dc-4dfa-a7d7-9087ad66d85a"></a>
+### 17.1 The CPU guard
+
+The CPU guard reads the box's CPU use every minute. Over the limit it skips the box crons that can wait, stops new lanes on the box and tells the orchestrator; under it, it undoes all three. It ends no running work. Install it on a box that has a load limit:
+
+```bash
+cd <CHECKOUT>/csi-spl-orc && sudo -u <OWNER_USER> env BOX_CRONS_ONLY=cpu-guard DRY_RUN=0 ./run -a do_install_box_crons
+```
+
+- **The limit** is `SPOOL_BOX_CPU_HIGH_PCT` in the box's `box.env`. It is a share of ALL CPUs of the machine. Where systemd caps the fleet to fewer CPUs (`AllowedCPUs`), convert it: 80% of 25 allowed CPUs on a 32-CPU box is 62. A limit of 80 could never be reached there.
+- **It needs `yq` on cron's PATH.** Without it the log says `WARN yq is not installed: no cnf read`, and no cron is skipped.
+- **It does not replace a pause set by someone else.** With a cordon file of another author in `<spool root>/dispatch/cordon`, even an expired one, it writes none of its own, although its note says `cordoned`. Read its log line.
+- **It watches the CPU only**, not heat, memory or disk. A box that stalls on memory is in the Operations and Maintenance Guide, section 8.1.
+
+<a id="ws-doc-ad521f28-bf91-4992-a726-ff6cd15a8e22"></a>
+## 18 Agent CLI logins
+
+Every agent on a box runs as the box's agent user on ONE login per vendor (claude, agy, grok). When that login's weekly usage reaches the limit, every agent on the box stops at once. This section moves a box to another login with `do_spl_agent_cred_sync` (csi-spl-orc): one direction, a source box to a target box, dry run first, the owner's Go in the hub for an account change, an automatic proof and roll back. It prints only sha prefixes, account labels (`acct-<8 hex>`) and expiry times, never a token.
+
+On a trusted box the Auth Replicator installs and spreads the claude login by itself; this section stays the manual fallback: Qto doc "Auth Replicator" (`66359115-0814-4979-a1f3-1681cb22c204`) section 6.
+
+<a id="ws-doc-08597db9-1dd3-4698-a46d-0121262fa0a2"></a>
+### 18.1 When to switch
+
+Switch when the box's weekly usage of a vendor reaches 97 % (owner rule) and another box holds a login of a different account with room. Switching the main login moves EVERY agent of the box; agents already running pick it up on their next token refresh or restart. Boxes that share one account share its weekly quota.
+
+<a id="ws-doc-e0e1153f-df14-476f-b4ae-f638734aad6b"></a>
+### 18.2 Measure the usage
+
+Read the weekly usage of every box for the vendor (`claude weekly <n>%` per `BOX` line); the reading may be cached for some minutes.
+
+```bash
+cd csi-spl-orc && BOX_PICK_KIND=claude ./run -a do_spl_box_pick
+```
+
+<a id="ws-doc-91d94fca-a733-4c4e-930d-6b31af66eef3"></a>
+### 18.3 The owner's Go
+
+A main login is never written with another account label unless the owner's Go names it. The Go must be a HUB message of the owner (a terminal line has no id the action can check). The owner posts one line in any topic of the workspace, e.g. `Go: switch <dst-box>'s claude main login from acct-<old> to acct-<new>`; its msg id (a lowercase uuid) is passed as `CRED_REPLACE_ACCOUNT`. Without it the dry run prints `REFUSED the target's main login is another account (acct-<old>, the source acct-<new>)`, which also tells you both labels.
+
+<a id="ws-doc-745f9f53-3412-4ca1-8cf5-15c46648c870"></a>
+### 18.4 Dry run
+
+From the source or the target box (one of the two must be the box you run on), the other being a peer of `box.env` (`SPOOL_LOGIN_PEERS=<tag>=<ssh dest>`). Read the `PLAN` line.
+
+```bash
+cd csi-spl-orc && CRED_VENDOR=claude CRED_SRC_BOX=<src-box> CRED_DST_BOX=<dst-box> CRED_REPLACE_ACCOUNT=<owner msg uuid> ./run -a do_spl_agent_cred_sync
+```
+
+<a id="ws-doc-3963bc2b-f2de-44b9-80df-7f709faa5792"></a>
+### 18.5 Real run
+
+The same command with `DRY_RUN=0`. Each file is written temp + mv as the agent user, mode 600, the old one kept as `<file>.bak-cred-<UTC>`; then one headless `claude -p` runs on the target as the agent user. A failed proof puts every file back and exits 1. Success reads `replaced the account acct-<old> with acct-<new> ... the claude -p proof is ok`.
+
+```bash
+cd csi-spl-orc && CRED_VENDOR=claude CRED_SRC_BOX=<src-box> CRED_DST_BOX=<dst-box> CRED_REPLACE_ACCOUNT=<owner msg uuid> DRY_RUN=0 ./run -a do_spl_agent_cred_sync
+```
+
+<a id="ws-doc-05f1b094-d05b-4aa4-94c5-076fdb1620d8"></a>
+### 18.6 A target reached only through a jump host
+
+When the box you run on has no ssh to the target (`REFUSED no ssh destination for the peer`) but reaches it through a jump host (as in 1.4), the action's peer call can be replaced: copy the helper `agent-login-cred.sh` to the target once, then point `CRED_PEER_CMD` at a wrapper that runs the helper over the jump. stdin must pass through (the login bytes travel on it). Not built into the action yet: a stop-gap, remove the helper copy afterwards.
+
+Copy the helper to the target:
+
+```bash
+cd csi-spl-orc && ssh -o BatchMode=yes <jump-host> "sudo -iu <box-user> ssh -o BatchMode=yes <dst-ssh-alias> 'umask 077; cat > /tmp/agent-login-cred.sh'" < src/bash/scripts/agent-login-cred.sh
+```
+
+The wrapper, saved as `/tmp/dst-peer.sh` (mode 700):
+
+```bash
+#!/usr/bin/env bash
+shift
+cmd="bash /tmp/agent-login-cred.sh$(printf ' %q' "$@")"
+ssh -o BatchMode=yes -o ConnectTimeout=30 <jump-host> "sudo -iu <box-user> ssh -o BatchMode=yes -o ConnectTimeout=30 <dst-ssh-alias> $(printf %q "$cmd")"
+```
+
+Check that it reaches the target (prints a sha prefix and two times):
+
+```bash
+bash /tmp/dst-peer.sh x stat
+```
+
+Then 18.4 and 18.5 with two more variables:
+
+```bash
+cd csi-spl-orc && CRED_VENDOR=claude CRED_SRC_BOX=<src-box> CRED_DST_BOX=<dst-box> CRED_PEERS="<dst-box>=via-jump" CRED_PEER_CMD="bash /tmp/dst-peer.sh" CRED_REPLACE_ACCOUNT=<owner msg uuid> ./run -a do_spl_agent_cred_sync
+```
+
+<a id="ws-doc-f6030c10-299d-453f-8eaa-9f5c7b4949af"></a>
+### 18.7 Prove it
+
+Run the dry run again: it must print `the source is not newer (expires <t>, the target <t>): nothing copied`. Then re-read 18.2 once the usage reading refreshes, and tell the orchestrator and the target box's seat (labels, expiry, proof line; never token content).
+
+<a id="ws-doc-1824dfe5-d0e3-48c5-a08c-9ad2aa4c8f0b"></a>
+### 18.8 Roll back
+
+The action rolls back by itself when the proof fails. To undo a switch that passed, run the same action in the other direction from a box that still holds the old account, with a new owner Go; or put the `<file>.bak-cred-<UTC>` copies back on the target as the agent user (mode 600) and run `claude -p` there.
+
+<a id="ws-doc-6a73e016-18d0-44a1-963b-7d2bd1359aff"></a>
+### 18.9 Control flow
+
+```mermaid
+flowchart TD
+  A["Box vendor weekly usage >= 97 %"] --> B["18.2 measure every box: do_spl_box_pick"]
+  B --> C{"Another box holds a login of another account with room?"}
+  C -- no --> Z["Tell the owner: no login left; lanes wait"]
+  C -- yes --> D["18.4 dry run do_spl_agent_cred_sync"]
+  D --> E{"Dry run result"}
+  E -- "REFUSED no ssh destination" --> F["18.6 jump host wrapper, CRED_PEER_CMD"]
+  F --> D
+  E -- "REFUSED another account" --> G["18.3 owner posts the Go in the hub"]
+  G --> H["CRED_REPLACE_ACCOUNT = owner msg uuid"]
+  H --> D
+  E -- "PLAN replaced ..." --> I["18.5 DRY_RUN=0"]
+  I --> J{"claude -p proof on the target"}
+  J -- "not ok" --> K["Files put back from .bak-cred, exit 1: find the cause"]
+  J -- ok --> L["18.7 re-run: nothing copied; notify orch + box seat"]
+  L --> M["Running agents switch on refresh or restart"]
+```
+
 <a id="ws-doc-b3b747e9-7b1b-41d1-869a-a4aec5e92645"></a>
-## 18 Rollback
+## 19 Rollback
 
 Point an environment back at a release it served before (SPL-2131). Two actions in `csi-spl-orc`, the WUI first, then the hub, always on `dev` first and the same `TO` on `prd` afterwards:
 
@@ -930,7 +1066,7 @@ cd csi-spl-orc && ENV=dev TO=previous ./run -a do_hub_rollback
 The compose path and the details: `DEPLOY.md` section 2.5.
 
 <a id="ws-doc-925991a0-30e3-44af-9590-058f10e0bd91"></a>
-## 19 Gaps
+## 20 Gaps
 
 A step with no action, or an action that refuses the from-scratch case. Each one is a candidate lane. None of these was written above as if it already worked.
 
@@ -948,7 +1084,7 @@ A step with no action, or an action that refuses the from-scratch case. Each one
 | D10 | no action or endpoint re-issues a lost workspace root key; `box-wui` cannot be re-pinned without it | join tokens seat desks (8.3.5); secret rotation section 5 row 6 is "to build" |
 
 <a id="ws-doc-383be4b8-5cc5-4018-a082-7d6adf8c02ae"></a>
-## 20 Docs this guide replaces
+## 21 Docs this guide replaces
 
 | doc | what happens to it |
 |---|---|
@@ -959,7 +1095,7 @@ A step with no action, or an action that refuses the from-scratch case. Each one
 | the system guide, the installation guide, the operations guide | the other three guides |
 
 <a id="ws-doc-af3aa8f4-395a-4c2d-826e-b51b29e90e03"></a>
-## 21 How a count was taken
+## 22 How a count was taken
 
 The `grep -c` figures in this guide are the count of the function line `^<action>()` in the file named next to it. They were taken on commit `b51567f09`. Those function files are unchanged through `396613b00`. The count for `do_spl_wine_box_budget_tf` is on commit `bfede0918`, in the wine-box section. The form is one action, one file.
 

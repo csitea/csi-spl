@@ -170,6 +170,7 @@ In the **Flow** list these keys act on the **selected line**, the same keys the 
 | **`Shift + C`** | Selected Flow line, desktop | Copy link |
 | **`Shift + K`** | Selected Flow line, desktop | Change kind |
 
+<a id="ws-doc-9ceb23dd-165b-4fcd-a6e0-0d372673ac12"></a>
 ## 12. Topic tags
 
 The **Channels** section of the left panel has two tabs, **Channels** and **Tags** ([topic tags](./message-levels-and-topics.md)). Tags are set in an open topic's header and combined on the tag page (`/tag/<slug1>,<slug2>`). While **Settings → Behaviour → Keyboard shortcuts** is off, `j` / `k` do nothing in the Tags list and `Enter` on a tag row only opens its page; the other keys always work.

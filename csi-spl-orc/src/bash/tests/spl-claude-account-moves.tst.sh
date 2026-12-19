@@ -24,6 +24,11 @@
 #      held lock is waited for and its save kept with every move; a lock
 #      held too long = exit 1, nothing written; a dead holder's lock is
 #      removed; a lock-less save between build and mv is caught (sha256)
+#  11. SPL-8528: the hold is bounded under Claude Code's 10 s stale age (a
+#      build past CLAUDE_MOVES_LOCK_HOLD writes nothing); a lock a claude
+#      took over while the helper held it is neither written under nor
+#      removed; a TERM or HUP mid-build leaves no .claude.json.moves.* copy
+#      and no lock
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -262,5 +267,62 @@ hk nolock PATH="$T/jqbin:$PATH"; wait $!
 [[ "$(cat "$T/nolock.rc")" == 0 && ! -e "$T/jq.once" ]] && [[ "$(jq .numStartups "$F")" == 9 ]] && has_moves &&
   pass "10. a lock-less save between build and mv: caught by the sha256 recheck, read again, both updates kept" ||
   fail "10. lock-less writer: rc=$(cat "$T/nolock.rc") $(cat "$T/nolock.err") numStartups=$(jq .numStartups "$F")"
+
+# 11. SPL-8528. A jq shim plays a slow build: on the build call it does
+#     what $T/jq.mode says, then runs the real jq. "sleep <s>": the build
+#     takes that long (a fixture, not a wait); "steal": a claude took the
+#     helper's lock as stale and holds its own (rmdir, then mkdir a new one).
+JQ_REAL="$(command -v jq)"
+cat >"$T/jqbin/jq" <<SH
+#!/usr/bin/env bash
+if [[ "\$*" == *"--arg out doc"* && -s "$T/jq.mode" ]]; then
+  read -r m a <"$T/jq.mode"
+  case "\$m" in
+    sleep) sleep "\$a" & echo \$! >"$T/jq.pid"; wait ;;
+    steal) rmdir "$F.lock" && sleep 0.05 && mkdir "$F.lock" ;;
+  esac
+fi
+exec "$JQ_REAL" "\$@"
+SH
+chmod +x "$T/jqbin/jq"
+moves_tmp() { find "$T/home" -maxdepth 1 -name '.claude.json.moves.*' | grep -c .; }
+untouched_f() { cmp -s "$F" "$T/orig"; }
+
+# 11a. a build past the hold: exit 1, nothing written, our lock released
+fixture; cp "$F" "$T/orig"; echo 'sleep 2' >"$T/jq.mode"
+hk hold PATH="$T/jqbin:$PATH" CLAUDE_MOVES_LOCK_HOLD=1; wait $!
+[[ "$(cat "$T/hold.rc")" == 1 ]] && grep -q 'FATAL .*\.lock held over 1 s or no longer ours; nothing written' "$T/hold.err" &&
+  untouched_f && [[ ! -e "$F.lock" && "$(moves_tmp)" == 0 ]] &&
+  pass "11. a build past CLAUDE_MOVES_LOCK_HOLD (under Claude Code's 10 s stale age): exit 1, file untouched, our lock removed, no temp copy" ||
+  fail "11. hold bound: rc=$(cat "$T/hold.rc") $(cat "$T/hold.err") lock=$([[ -e "$F.lock" ]] && echo left) tmp=$(moves_tmp)"
+
+# 11b. a claude took the lock over mid-build: nothing written, its lock kept
+fixture; cp "$F" "$T/orig"; echo 'steal' >"$T/jq.mode"
+hk steal PATH="$T/jqbin:$PATH"; wait $!
+[[ "$(cat "$T/steal.rc")" == 1 ]] && grep -q 'no longer ours; nothing written' "$T/steal.err" &&
+  grep -q 'WARN .*\.lock is no longer the one this helper made: left to its holder' "$T/steal.err" &&
+  untouched_f && [[ -d "$F.lock" && "$(moves_tmp)" == 0 ]] &&
+  pass "11. a lock a claude took over while the helper held it: not written under, and the claude's lock left in place" ||
+  fail "11. stolen lock: rc=$(cat "$T/steal.rc") $(cat "$T/steal.err") lock=$([[ -d "$F.lock" ]] && echo kept || echo removed) numStartups=$(jq .numStartups "$F")"
+rmdir "$F.lock" 2>/dev/null
+
+# 11c. TERM, and HUP, while the helper builds: no .moves. copy, no lock.
+#      (INT is trapped too, but a job started with & ignores SIGINT from
+#      birth in a non-interactive bash and cannot trap it: untested here.)
+#      The shim's "sleep" runs in the background and leaves its pid in
+#      $T/jq.pid; the signal goes to the helper, then the sleep is ended so
+#      the build returns and the helper acts on the signal.
+for sig in TERM HUP; do
+  fixture; cp "$F" "$T/orig"; echo 'sleep 30' >"$T/jq.mode"; rm -f "$T/jq.pid"
+  env PATH="$T/jqbin:$PATH" bash "$HELPER" apply "$F" <<<"$TRUSTED" >"$T/sig.out" 2>"$T/sig.err" & hpid=$!
+  wait_event 15 bash -c "[[ -s '$T/jq.pid' ]] && ls -a '$T/home' | grep -q '^\.claude\.json\.moves\.'"
+  kill -s "$sig" "$hpid"; kill "$(cat "$T/jq.pid")"
+  wait "$hpid"; rc=$?
+  [[ "$rc" != 0 && "$(moves_tmp)" == 0 && ! -e "$F.lock" ]] && untouched_f &&
+    pass "11. $sig mid-build: the 0600 .claude.json.moves.* copy and the lock are removed, the file untouched (rc $rc)" ||
+    fail "11. $sig mid-build: rc=$rc tmp=$(moves_tmp) lock=$([[ -e "$F.lock" ]] && echo left) $(cat "$T/sig.err")"
+  find "$T/home" -maxdepth 1 -name '.claude.json.moves.*' -delete; rmdir "$F.lock" 2>/dev/null
+done
+rm -f "$T/jq.mode"
 
 [[ $fails -eq 0 ]] && echo "ALL PASS" || { echo "$fails FAIL"; exit 1; }

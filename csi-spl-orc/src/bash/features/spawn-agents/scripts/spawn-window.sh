@@ -880,6 +880,46 @@ sw_release_claim() {
 }
 sw_issue "$@" || { rc=$?; sw_release_claim; exit "$rc"; }
 
+# DESK SEAT (SPL-8490): a lane the hub refused as its issue's assignee at the
+# issue step (lifetime/issue-assignee-pending: its box's desk did not announce
+# it) is seated now that its window is up, whatever started it: the queue
+# placer, a hand spawn, or the far box's serve of a spawn-remote request.
+# do_spl_lane_issue LANE_ISSUE_OP=seat runs as the desk user (the issue
+# step's hop) and seats it on the pinned desk, which assigns the key; it never
+# mints a desk key. Best effort: the spawn is never failed for it, and one
+# line on stderr says what happened or why not, with the command to run.
+# A dry run prints the PLAN line. Seam: SPAWN_SEAT_CMD replaces the action.
+sw_seat() {  # WORKDIR BRIEF
+  local brief="${2:-}" hop=() where=() out rc=0 p="${SPOOL_ROOT}/${TITLE}/lifetime/issue-assignee-pending"
+  [ -n "$brief" ] && [ "${SPAWN_REUSE_ID:-0}" != 1 ] || return 0
+  git -C "$1" remote get-url origin >/dev/null 2>&1 || return 0
+  if [ "$DRY" = 1 ]; then
+    printf 'PLAN %-10s %s\n' seat "a pending issue assignee: LANE_ISSUE_OP=seat AGENT_ID=${TITLE} ./run -a do_spl_lane_issue (the desk seat, then the assign)"
+    return 0
+  fi
+  [ -s "$p" ] || return 0
+  # shellcheck source=../lib/lane-issue.inc.sh
+  declare -F li_desk_where >/dev/null || . "$HERE/../lib/lane-issue.inc.sh"
+  read -r -a where <<<"$(li_desk_where "$brief")"
+  if [ -n "${SPAWN_SEAT_CMD:-}" ]; then
+    # shellcheck disable=SC2086 # a command line, split on purpose
+    out="$(AGENT_ID="$TITLE" LANE_ISSUE_OP=seat SPOOL_ROOT="$SPOOL_ROOT" $SPAWN_SEAT_CMD 2>&1)" || rc=$?
+  elif li_desk_elsewhere "${where[@]}"; then
+    out="WARN ${TITLE} is not seated: the brief's desk is on ${where[2]}, not this box; that box's desk does not scan this box's lanes"; rc=0
+  else
+    li_desk_hop hop "${where[@]}"
+    out="$(timeout "${SPAWN_SEAT_TIMEOUT:-150}" "${hop[@]}" env SPOOL_ROOT="$SPOOL_ROOT" AGENT_ID="$TITLE" LANE_ISSUE_OP=seat DRY_RUN=0 \
+      bash "${SPAWN_ORC_RUN:-$HERE/../../../../../run}" -a do_spl_lane_issue 2>&1)" || rc=$?
+  fi
+  out="$(printf '%s\n' "$out" | grep -E '(^|[^A-Z])(OK|WARN|FATAL) ' | grep -v 'failed at line' | tail -1 | sed -E 's/^.*[^A-Z]((OK|WARN|FATAL) )/\1/' | cut -c1-400)"
+  if [ "$rc" -ne 0 ]; then
+    echo "spawn-window: WARN seat ${TITLE}: exit ${rc}: ${out:-no output}; its issue keeps its holder until: cd csi-spl-orc && AGENT_ID=${TITLE} LANE_ISSUE_OP=seat DRY_RUN=0 ./run -a do_spl_lane_issue" >&2
+  else
+    echo "spawn-window: seat ${TITLE}: ${out:-done}" >&2
+  fi
+  return 0
+}
+
 # OWNER ORDERS (spec 168 section 4, B2; owner HUM-10 poll 10af03a3 answer A):
 # the owner's explicit orders on the brief's paths, from the ledger of each
 # `Repo:` line (lib/owner-orders.inc.sh), are appended to the brief word for
@@ -1017,6 +1057,7 @@ sw_model_quit() {
 if [ "$DRY" = 1 ]; then
   printf 'PLAN %-10s %s\n' claim "${TITLE} -> ${SPOOL_ROOT}/${TITLE}" \
     window "new-window -d -t ${sess}: -n $(spool_decorate "$TITLE") (socket ${SPOOL_TMUX_SOCKET})"
+  sw_seat "$@"
   bash "$LAUNCHER" "$TITLE" "$@" || exit $?
   printf '%s -\n' "$TITLE"
   exit 0
@@ -1213,3 +1254,7 @@ case "$rc" in
      exit 11 ;;
   *) echo "spawn-window: WARN ${TITLE} ${pane}: ${why} (start check)" >&2 ;;
 esac
+
+# The desk seat last: after the model watch (it must see the first model
+# call) and never for a start that failed on a dialog (exit 11 above).
+sw_seat "$@"

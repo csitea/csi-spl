@@ -23,6 +23,13 @@
 # in the same directory, mode 0600, checked as JSON, mv'd over the file; the
 # file must still be the one read (sha256), else it is read again (3 tries),
 # so a writer that takes no lock (an older claude) is not overwritten either.
+# The hold is bounded (SPL-8528): Claude Code takes a lock older than 10 s
+# as stale, and the helper never refreshes its mtime, so it mv's only while
+# the lock is younger than CLAUDE_MOVES_LOCK_HOLD s (default 5, at most 8)
+# AND is still the directory it made (device, inode and mtime, read right
+# after its mkdir); else exit 1, nothing written. On exit (any path, TERM,
+# INT and HUP included) it removes the lock only while it is still that
+# directory, never a claude's that replaced it, and removes its temp file.
 #
 # Stdout, one line, counts only (never an address, uuid or token):
 #   known=<accounts in knownAccounts> trusted=<trusted addresses>
@@ -63,8 +70,8 @@ run_jq() { jq -r --arg out "$1" --rawfile tr <(printf '%s\n' "$trusted") "$PROG"
 # lock_take: mkdir <file>.lock, Claude Code's lock; 1 = still held by a live
 # holder after CLAUDE_MOVES_LOCK_WAIT s. One "waiting" line on stderr.
 lock_take() {
-  local end=$((SECONDS + ${CLAUDE_MOVES_LOCK_WAIT:-30})) said="" age
-  until mkdir -- "$lock" 2>/dev/null; do
+  local end=$((SECONDS + ${CLAUDE_MOVES_LOCK_WAIT:-30})) said="" age t
+  until t="${EPOCHREALTIME//[!0-9]/}"; mkdir -- "$lock" 2>/dev/null; do
     age=$(($(date +%s) - $(stat -c %Y -- "$lock" 2>/dev/null || date +%s)))
     if ((age > ${CLAUDE_MOVES_LOCK_STALE:-30})); then
       rmdir -- "$lock" 2>/dev/null && echo "WARN removed a stale $lock (${age} s old)" >&2; continue
@@ -73,11 +80,30 @@ lock_take() {
     [[ -n "$said" ]] || { said=1; echo "waiting: $lock is held (a running claude is saving)" >&2; }
     sleep 0.2
   done
-  held=1
+  held="$(lock_id)" t0="$t"
 }
-held=""
+# lock_id: what makes <file>.lock the directory this helper made: its
+# device, inode and mtime (ns). The helper never touches it, so a lock a
+# claude makes after taking ours as stale (>= 10 s later) differs.
+lock_id() { stat -c '%d:%i:%.9Y' -- "$lock" 2>/dev/null; }
+# lock_ours: the lock is still the one this helper made.
+lock_ours() { [[ -n "$held" && "$(lock_id)" == "$held" ]]; }
+# hold_ok: the lock was taken under CLAUDE_MOVES_LOCK_HOLD s ago (ms).
+hold_ok() { local now="${EPOCHREALTIME//[!0-9]/}"; ((${now:0:-3} - ${t0:0:-3} < hold_ms)); }
+# cleanup: on every exit path, the temp copy goes and our lock is released.
+# shellcheck disable=SC2317  # called by the EXIT trap
+cleanup() {
+  [[ -z "$tmp" ]] || rm -f -- "$tmp"
+  if lock_ours; then rmdir -- "$lock" 2>/dev/null
+  elif [[ -n "$held" ]]; then echo "WARN $lock is no longer the one this helper made: left to its holder" >&2; fi
+}
+held="" t0="" tmp=""
 lock="$f.lock"
-trap '[[ -z "$held" ]] || rmdir -- "$lock" 2>/dev/null' EXIT
+hold_s="${CLAUDE_MOVES_LOCK_HOLD:-5}"
+[[ "$hold_s" =~ ^[1-8]$ ]] || { echo "FATAL CLAUDE_MOVES_LOCK_HOLD must be 1..8 s (Claude Code takes a 10 s old lock as stale), got '$hold_s'" >&2; exit 1; }
+hold_ms=$((hold_s * 1000))
+trap cleanup EXIT
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 
 umask 077
 d="$(dirname "$f")"
@@ -89,15 +115,16 @@ for _ in 0 1 2 3; do
     lock_take || { echo "FATAL $lock held for ${CLAUDE_MOVES_LOCK_WAIT:-30} s; nothing written" >&2; exit 1; }
     continue
   fi
-  tmp="$(mktemp "$d/.claude.json.moves.XXXXXXXX")" || { echo "FATAL cannot make a temp file in $d" >&2; exit 1; }
+  tmp="$(mktemp "$d/.claude.json.moves.XXXXXXXX")" || { tmp=""; echo "FATAL cannot make a temp file in $d" >&2; exit 1; }
   if ! run_jq doc "$f" >"$tmp" || ! jq -e 'type == "object"' "$tmp" >/dev/null; then
-    rm -f -- "$tmp"; echo "FATAL the new $f does not build" >&2; exit 1
+    echo "FATAL the new $f does not build" >&2; exit 1
   fi
   chmod 600 "$tmp"
-  [[ "$(sha256sum <"$f")" == "$sum" ]] || { rm -f -- "$tmp"; continue; }
-  if ! { cp -p -- "$f" "$f.bak" && chmod 600 "$f.bak"; }; then rm -f -- "$tmp"; echo "FATAL cannot write $f.bak" >&2; exit 1; fi
-  mv -f -- "$tmp" "$f" || { rm -f -- "$tmp"; echo "FATAL cannot replace $f" >&2; exit 1; }
-  echo "$line wrote=1"; exit 0
+  [[ "$(sha256sum <"$f")" == "$sum" ]] || { rm -f -- "$tmp"; tmp=""; continue; }
+  if ! { cp -p -- "$f" "$f.bak" && chmod 600 "$f.bak"; }; then echo "FATAL cannot write $f.bak" >&2; exit 1; fi
+  if ! { hold_ok && lock_ours; }; then echo "FATAL $lock held over ${hold_s} s or no longer ours; nothing written" >&2; exit 1; fi
+  mv -f -- "$tmp" "$f" || { echo "FATAL cannot replace $f" >&2; exit 1; }
+  tmp=""; echo "$line wrote=1"; exit 0
 done
 echo "FATAL $f changed under every one of 3 tries; nothing written" >&2
 exit 1

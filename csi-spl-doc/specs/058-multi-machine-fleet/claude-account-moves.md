@@ -62,6 +62,20 @@ part: `csi-spl-orc/src/bash/scripts/claude-account-moves.sh`).
   write with nothing to add, takes no lock. A writer that takes no lock (an
   older claude) is still caught by the sha256 recheck, except in the instant
   between that recheck and the `mv`.
+- The hold (SPL-8528): Claude Code takes a lock older than 10 s as stale,
+  and the helper never refreshes its lock's mtime, so its hold is bounded
+  instead. It `mv`s only while the lock is younger than
+  `CLAUDE_MOVES_LOCK_HOLD` s (default 5, 1..8 accepted) and is still the
+  directory it made (device, inode and mtime, read right after its `mkdir`);
+  else exit 1, `FATAL ... held over <s> s or no longer ours; nothing
+  written`. On exit it removes the lock only while it is still that
+  directory: a lock a claude made after taking the helper's as stale is left
+  to the claude, with a WARN line. No owner file goes inside the lock
+  directory, so a killed helper still leaves a lock that `rmdir` clears.
+- Every exit path (an error, TERM, INT, HUP, the end) removes the helper's
+  `.claude.json.moves.XXXXXXXX` temp copy (0600, the whole config) and its
+  lock (SPL-8528). A SIGKILL, or a signal it does not trap (QUIT), can
+  still leave the temp copy.
 - Output: counts only, one line per user, `known= trusted= matched= unseen=
   keys= have= add= wrote=`, then `files= trusted= add= dry= rc=`. Never an
   address, uuid or token; the addresses reach the helper on stdin, not argv.
@@ -106,6 +120,11 @@ claude's save made meanwhile is kept with every move (red on the helper
 without the lock: the claude's save drops the moves); a lock held past the
 wait = exit 1, nothing written, the lock kept; an hour-old lock removed; a
 lock-less save between the build and the `mv` caught by the sha256 recheck.
+Case 11 (SPL-8528), each red on the helper before it: a build slower than
+`CLAUDE_MOVES_LOCK_HOLD` writes nothing and releases the lock; a lock a
+claude took over mid-build is neither written under nor removed; a TERM or
+a HUP mid-build leaves no `.claude.json.moves.*` copy and no lock (INT is
+trapped too; a background job in the test cannot receive it).
 
 `csi-spl-orc/src/bash/tests/claude-account-moves-cron.tst.sh`, the cron
 script on a fixture tree with a stub `./run`: `DRY_RUN=cnf`, the system PATH

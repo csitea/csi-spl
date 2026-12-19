@@ -112,8 +112,8 @@ do_spl_desk_up() {
   # spec 147 5.2: a vendor at its workspace cap is refused before any dir or
   # process (spl-agent-caps.func.sh); the hub's SetRoster gate is the authority.
   spl_desk_cap_check "$d" "$box" "$tenant" "$hub" "$agent" || return 1
-  local seat_new=1
-  [[ -d "$d/spool/$agent" ]] && seat_new=0
+  local seat_new=0
+  spl_desk_seat_real "$d/spool" "$agent" || seat_new=$?; (( seat_new < 2 )) || return 1
   mkdir -p "$d/spool/$agent/inbox" "$d/spool/$agent/outbox" "$d/spool/$agent/archive" "$d/spool/.hub" "$d/keys" ||
     { do_log "FATAL cannot create the desk state under $d"; return 1; }
   chmod -R go-rwx "$d" || return 1
@@ -165,6 +165,28 @@ spl_desk_up_seated() {
   ( TENANT_ID="$1" SPOOL_ROOT="$fleet" AGENT_ID="$3" LANE_ISSUE_OP=assign DESK_AGENT='' DESK_BOX="$2" DRY_RUN=0 do_spl_lane_issue ) ||
     do_log "WARN $3 is seated, but its pending issue assignee ($(cut -f1 "$p" | sed -n 1p)) was not set: AGENT_ID=$3 LANE_ISSUE_OP=assign DRY_RUN=0 ./run -a do_spl_lane_issue"
   return 0
+}
+
+# spl_desk_seat_real <desk spool dir> <agent>: 0 when <agent> already has a
+# REAL dir there (an existing seat), 1 when it has none (a new seat), 2 when a
+# symlink in its place could not be removed. A link to another id is never a
+# seat (SPL-8483): the hub's agent scan (spool.ScanAgents, spec 058 L2) skips
+# links and counts only <ID> or <ID>@<box> dirs, so a seat behind one (a-001
+# -> c-001 on prd sat, 2026-12-18) was never announced and
+# spl_desk_wait_roster waited out its ~100 s on every reconcile tick, in every
+# workspace. That link is replaced by a real dir (the caller's mkdir -p); its
+# target, and the mail in it, is left as it is. The one link kept is spec 058
+# L3's compat link <ID> -> <ID>@<box>: the scan counts its target dir.
+spl_desk_seat_real() {
+  local s="$1" a="$2" t
+  if [[ -L "$s/$a" ]]; then
+    t="$(readlink "$s/$a")"
+    [[ "${t##*/}" == "$a@"* && -d "$s/$a" && ! -L "$s/${t##*/}" ]] && return 0
+    do_log "WARN $s/$a is a symlink to $(readlink "$s/$a"): the hub never announces a linked seat (spec 058), so it is replaced by a real dir; the target is left as it is"
+    rm -f "$s/$a" || { do_log "FATAL cannot remove the symlink $s/$a"; return 2; }
+    return 1
+  fi
+  [[ -d "$s/$a" ]]
 }
 
 # spl_desk_up_caller_ok <desk agent>: 0 unless the caller is a LANE that is

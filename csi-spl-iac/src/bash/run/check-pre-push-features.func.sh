@@ -18,7 +18,10 @@
 # @description The FULL tier runs every feature. The run is wf 10's own:
 # @description features/run-ci-tests.sh <features>, with a short TMPDIR (tmux
 # @description sockets) and the caller's lane-only env dropped, under
-# @description PRE_PUSH_FEATURES_TIMEOUT. Measured 2026-10-12 on the first box
+# @description PRE_PUSH_FEATURES_TIMEOUT, at nice 19 and the idle I/O class
+# @description (ionice -c 3, where ionice is on the box; SPL-8545), at most one
+# @description run of the part per box (_pp_part_slot_take, check-pre-push.func.sh).
+# @description Measured 2026-10-12 on the first box
 # @description (16 cpus, load 15.7, n=1): spawn-agents, 80 files, 85 s.
 # @param PRE_PUSH_FEATURES (optional) - 0 = never select the part, default 1
 # @description A part that runs out of time names every file still running
@@ -112,8 +115,8 @@ _ppf_parts() {
 #   SPL_PUSH_MASTER_*  the push worker's land token and state dir, and
 #   SPL_GATE_SLOT_PRIO its land turn (spl-push-master.func.sh); read by the
 #                      pre-push hook (test-pre-push-lane-push.sh) and gate-slot
-# Kept: SPL_GATE_SLOT_HELD (the suite must not queue for a second slot under
-# the one the gate holds), PATH, HOME, TMPDIR and the ORC_TEST_* the part
+# Kept: SPL_GATE_SLOT_HELD and SPL_GATE_PART_SLOT_HELD (the suite must not
+# queue for a second slot under the one the gate holds), PATH, HOME, TMPDIR and the ORC_TEST_* the part
 # itself adds after the drops.
 _PP_TEST_ENV_DROP_RX='^(SPOOL_|REVIEW_READY_|PRE_PUSH_|PUSH_|SPL_PUSH_MASTER_)|^SPL_GATE_SLOT_PRIO$'
 _pp_test_env_drop() {
@@ -132,8 +135,9 @@ _pp_part_orc_features() {
   for f in $_PPF_FEATS; do [[ -d "$tree/csi-spl-orc/src/bash/features/$f/tests" ]] && feats+=" $f"; done
   [[ -n "$feats" ]] || { echo "orc-features: no selected feature in this tree"; return 0; }
   echo "orc-features: runs${feats}"
-  local -a envv=(env)
+  local -a envv=(env) low=()
   _pp_test_env_drop
+  _ppf_low_prio
   # a tmux socket path over 107 bytes fails to bind: a short TMPDIR, not the agent's
   tmp="$(mktemp -d /tmp/ppf.XXXXXX)" || return 1
   # shellcheck disable=SC2086 # feats: one word each
@@ -141,7 +145,7 @@ _pp_part_orc_features() {
     # shellcheck source=/dev/null
     source csi-spl-api/src/bash/use-go-toolchain.sh 2>/dev/null && spl_export_go_path 2>/dev/null
     timeout -k 10 "$(_pp_budget _pp_part_orc_features)" "${envv[@]}" TMPDIR="$tmp" \
-      bash csi-spl-orc/src/bash/features/run-ci-tests.sh $feats ) >"$tmp.out" 2>&1 || rc=$?
+      "${low[@]}" bash csi-spl-orc/src/bash/features/run-ci-tests.sh $feats ) >"$tmp.out" 2>&1 || rc=$?
   cat "$tmp.out"
   awk '$2 ~ /^FAIL\(rc=/ { print "FAILED: " $1 }
     $1 == "UNFINISHED" { print "FAILED: " $2 " (still running at the timeout)" }' "$tmp.out"
@@ -153,6 +157,20 @@ _pp_part_orc_features() {
   _ppf_reap_tmux "$tmp"
   rm -rf "$tmp" "$tmp.out"
   return "$rc"
+}
+
+# _ppf_low_prio - add to the caller's low (bash scoping) the prefix that runs
+# the part's fixtures at the box's lowest priority (SPL-8545: two parts'
+# thousands of short fixtures at full priority drove a 25-cpu box over its
+# load STOP, n=2): nice -n 19, and ionice -c 3 (idle I/O) where ionice is on
+# the box and the kernel takes the idle class from this user. Without it the
+# part says so and runs under nice alone; without nice, at its own priority.
+_ppf_low_prio() {
+  if command -v nice >/dev/null 2>&1; then low+=(nice -n 19)
+  else echo "orc-features: WARN no nice on this box -- the fixtures run at the gate's own priority"; fi
+  if command -v ionice >/dev/null 2>&1 && ionice -c 3 true 2>/dev/null; then low+=(ionice -c 3)
+  else echo "orc-features: no usable ionice on this box -- the fixtures keep the gate's I/O class"; fi
+  return 0
 }
 
 # The reaper, from this checkout (the tree under test may predate it).

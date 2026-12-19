@@ -676,6 +676,28 @@ run (user 13.6 s + sys 6.9 s, n=3, load1 ~44 on 16 cpus). The heavy parts'
 p50 there is 145..1212 s, so they still queue. Test:
 `csi-spl-iac/src/bash/tests/check-pre-push-slot-skip.tst.sh`.
 
+One `orc-features` per box (SPL-8545): on top of its gate slot, the
+`orc-features` part takes the box's one part slot, a 1-slot queue of the
+same lib in `<gate slot dir>/part-orc-features`, so a second gate run's
+`orc-features` waits for the first. It is taken before the gate slot (a run
+that waits for it holds no gate slot idle) and keeps the gate slots' rules:
+FIFO, the land turn's ticket first, the `SPL_GATE_SLOT_WAIT_MAX` cap
+(refused as `SLOT-BUSY`), off with the box's slots (count 0, CI) and inside
+a test on the real dir. Its wait adds to the PART line's `slot-wait=<s>`;
+a run that found it held also carries `part-slot-wait=<s>
+part-slot-holder=<agent>`. A gate run under a held part slot (a feature
+test) takes no second one (`SPL_GATE_PART_SLOT_HELD`).
+`PRE_PUSH_PART_SLOT_PARTS` overrides the list (`orc-features`; empty =
+off). The part's fixtures run under `nice -n 19` and `ionice -c 3` (idle
+I/O); where `ionice` is missing or the kernel refuses the idle class, the
+part prints `no usable ionice on this box` and runs under `nice` alone.
+Not yet seen by `do_spl_lane_rotate`: a lane waiting only for the part slot
+has no `q-*` in the gate slot dir itself. Measured before it on one 25-CPU
+box, 2026-12-19 (n=2): the load STOP (load5 >= 20) fired at 05:15Z (22.24)
+and 05:29Z (20.78) with no new seat, both times two gate runs'
+`orc-features` at once, thousands of short fixtures at full priority. Test:
+`csi-spl-iac/src/bash/tests/check-pre-push-part-slot.tst.sh`.
+
 Lane shares instead of slots (SPL-8315, spec 206 F10; owner HUM-10: cap the
 resources each test lane runs with, not the number of test runs). A switch,
 default off: with it on, a slot part takes no gate slot. It runs in its own

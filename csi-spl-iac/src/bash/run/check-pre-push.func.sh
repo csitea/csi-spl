@@ -718,6 +718,7 @@ _pp_verdict() {  # <part> <VERDICT> <secs> [detail]
   [[ -z "$dir" || "$dir" == "$_PP_LOG" || -d "$dir" ]] || mkdir -p "$dir" 2>/dev/null || true
   local sw=""; [[ "${_PP_SLOT_WAIT:-0}" -gt 0 ]] && sw=" slot-wait=${_PP_SLOT_WAIT}s"
   [[ -n "${_PP_SLOT_SKIP:-}" ]] && sw+=" slot=skip-p50"
+  [[ -n "${_PP_PSLOT_NOTE:-}" ]] && sw+=" $_PP_PSLOT_NOTE"
   printf '%s\n' "$now $who PART $1 $2 ${3}s tree=$_PP_TOP HEAD=$_PP_HEAD tier=${_PP_TIER:-fast}${_PP_REF:+ ref=$_PP_REF lane=${_PP_LANE:--}}${4:+ $4}$sw" >>"$_PP_LOG" 2>/dev/null || true
 }
 
@@ -788,25 +789,82 @@ _pp_slot_take() {  # <part> <tree>; rc 3 = refused, no slot, do not run
   _PP_SLOT_WAIT=0
   _PP_SLOT_SKIP=""
   [[ -n "$1" && " ${PRE_PUSH_SLOT_PARTS-$_PP_SLOT_PARTS} " == *" $1 "* ]] || return 0
-  _pp_ls_take "$1"; rc=$?; (( rc == 1 )) || return "$rc"; rc=0  # lane shares ON: no slot (SPL-8315)
-  _pp_slot_skip "$1" && return 0
-  [[ -n "${_PP_SLOT_REFUSED:-}" ]] && return 3
   if ! declare -F gate_slot_acquire >/dev/null; then
     # shellcheck source=../../../lib/bash/funcs/gate-slot.func.sh
     . "$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && cd ../../.. && pwd)/lib/bash/funcs/gate-slot.func.sh"
   fi
+  _pp_part_slot_take "$1" "$2" || return 3
+  _pp_ls_take "$1"; rc=$?; (( rc == 1 )) || { (( rc == 0 )) || _pp_part_slot_free; return "$rc"; }; rc=0  # lane shares ON: no slot (SPL-8315)
+  _pp_slot_skip "$1" && return 0
+  [[ -n "${_PP_SLOT_REFUSED:-}" ]] && { _pp_part_slot_free; return 3; }
   SPL_GATE_SLOT_ON_MAX="${PRE_PUSH_SLOT_ON_MAX:-refuse}" gate_slot_acquire "pre-push $1 ${2##*/}" || rc=$?
-  _PP_SLOT_WAIT="${GATE_SLOT_WAITED:-0}"
-  _PP_WAIT_SUM=$(( ${_PP_WAIT_SUM:-0} + _PP_SLOT_WAIT ))
-  [[ "$rc" -eq 3 ]] && { _PP_SLOT_REFUSED=1; return 3; }
+  _PP_SLOT_WAIT=$(( ${GATE_SLOT_WAITED:-0} + _PP_SLOT_WAIT ))
+  _PP_WAIT_SUM=$(( ${_PP_WAIT_SUM:-0} + ${GATE_SLOT_WAITED:-0} ))
+  [[ "$rc" -eq 3 ]] && { _PP_SLOT_REFUSED=1; _pp_part_slot_free; return 3; }
   return 0
 }
 _pp_slot_drop() {
   _pp_ls_drop
   declare -F gate_slot_release >/dev/null && gate_slot_release
+  _pp_part_slot_drop
   _PP_SLOT_WAIT=0
   [[ -n "${_PP_SLOT_SKIP:-}" ]] && unset SPL_GATE_SLOT_HELD
   _PP_SLOT_SKIP=""
+}
+
+# One orc-features per box (SPL-8545): on top of its gate slot, a part of
+# _PP_PART_SLOT_PARTS takes the box's one slot of that part, a 1-slot
+# gate-slot queue in <gate slot dir>/part-<part>. Measured before it on one
+# box (25 cpus, 2026-12-19, c-001 msgs 3ad03547 and b48cdc74, n=2): the box's
+# load STOP (load5 >= 20) fired at 05:15Z (22.24) and 05:29Z (20.78) with no
+# new seat, both times two gate runs' orc-features at once (one a land turn),
+# thousands of short fixtures, spool-mirror.py at 350% and 183%.
+# - Taken BEFORE the gate slot: a run waiting for it holds no gate slot idle.
+# - The queue is gate-slot's own: FIFO, the land turn's ticket first
+#   (SPL-7731), its cap (SPL_GATE_SLOT_WAIT_MAX, refused as SLOT-BUSY), its
+#   test sandbox, off with the box's slots (count 0, CI).
+# - Its wait adds to the PART line's slot-wait=<s>; a run that found the
+#   part slot held adds part-slot-wait=<s> part-slot-holder=<agent> (the
+#   holder's agent id, else its tree's basename).
+# - Re-entrant: the holder exports SPL_GATE_PART_SLOT_HELD, and a gate run
+#   under it (a feature test) takes no second one.
+# PRE_PUSH_PART_SLOT_PARTS overrides the list; empty = off.
+_PP_PART_SLOT_PARTS="orc-features"
+_pp_part_slot_take() {  # <part> <tree>; rc 1 = refused, no slot, do not run
+  local rc=0 base dir who holder="" had="${SPL_GATE_SLOT_HELD+x}" held="${SPL_GATE_SLOT_HELD:-}"
+  _PP_PSLOT_FD="" _PP_PSLOT_FILE="" _PP_PSLOT_NOTE=""
+  [[ " ${PRE_PUSH_PART_SLOT_PARTS-$_PP_PART_SLOT_PARTS} " == *" $1 "* ]] || return 0
+  [[ -z "${SPL_GATE_PART_SLOT_HELD:-}" ]] || return 0
+  [[ -z "${_PP_SLOT_REFUSED:-}" ]] || return 1
+  [[ "$(gate_slot_count)" -gt 0 ]] || return 0
+  base="${SPL_GATE_SLOT_REAL_DIR:-/var/tmp/csi-spl-gate-slots}"
+  dir="${SPL_GATE_SLOT_DIR:-$base}/part-$1"
+  who="$(cat "$dir/slot-1.who" 2>/dev/null)"
+  if _gs_holder_live "$who"; then
+    read -r _ _ _ holder _ <<<"$who"
+    [[ "$holder" == - ]] && holder="${who##* }"
+  fi
+  unset SPL_GATE_SLOT_HELD
+  SPL_GATE_SLOTS=1 SPL_GATE_SLOT_DIR="$dir" SPL_GATE_SLOT_REAL_DIR="$base/part-$1" SPL_GATE_SLOT_LAND_RESERVE=0 \
+    SPL_GATE_SLOT_ON_MAX="${PRE_PUSH_SLOT_ON_MAX:-refuse}" gate_slot_acquire "pre-push $1 ${2##*/}" || rc=$?
+  _PP_PSLOT_FD="${GATE_SLOT_FD:-}" _PP_PSLOT_FILE="${GATE_SLOT_FILE:-}"
+  GATE_SLOT_FD="" GATE_SLOT_FILE="" _GS_CAPPED=""
+  if [[ -n "$had" ]]; then export SPL_GATE_SLOT_HELD="$held"; else unset SPL_GATE_SLOT_HELD; fi
+  _PP_SLOT_WAIT="${GATE_SLOT_WAITED:-0}"
+  _PP_WAIT_SUM=$(( ${_PP_WAIT_SUM:-0} + _PP_SLOT_WAIT ))
+  [[ -n "$holder" ]] && _PP_PSLOT_NOTE="part-slot-wait=${_PP_SLOT_WAIT}s part-slot-holder=$holder"
+  [[ "$rc" -eq 3 ]] && { _PP_SLOT_REFUSED=1; return 1; }
+  [[ -n "$_PP_PSLOT_FD" ]] && export SPL_GATE_PART_SLOT_HELD="$_PP_PSLOT_FILE"
+  return 0
+}
+_pp_part_slot_drop() { _pp_part_slot_free; _PP_PSLOT_NOTE=""; }
+# frees the part slot; its note stays for a refused part's PART line
+_pp_part_slot_free() {
+  [[ -n "${_PP_PSLOT_FD:-}" ]] || return 0
+  GATE_SLOT_FD="$_PP_PSLOT_FD" GATE_SLOT_FILE="$_PP_PSLOT_FILE"
+  gate_slot_release
+  _PP_PSLOT_FD="" _PP_PSLOT_FILE=""
+  unset SPL_GATE_PART_SLOT_HELD
 }
 # A short part takes no slot (SPL-7705): a slot part whose p50 run time in
 # this box user's gate log (_PP_LOG, its last slot_skip.last_n PASS lines of
@@ -1611,7 +1669,7 @@ _pp_run() {  # <label> <fn> <tree> <base> [<part>]
     local why="no gate slot of this box after ${_PP_SLOT_WAIT}s (SPL_GATE_SLOT_WAIT_MAX)"
     [[ "${_PP_SLOT_WAIT:-0}" -gt 0 ]] || why="an earlier part of this run got no gate slot of this box (SPL_GATE_SLOT_WAIT_MAX)"
     _pp_refused "$label" "$part" SLOT-BUSY "" "$why, not run: box load, not your break -- re-run the gate"
-    _PP_SLOT_WAIT=0
+    _PP_SLOT_WAIT=0 _PP_PSLOT_NOTE=""
     return 0
   fi
   _PP_RUN_LEFT="$(_pp_run_left)"

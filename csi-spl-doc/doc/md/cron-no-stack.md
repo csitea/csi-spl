@@ -178,9 +178,14 @@ fork. The cordon is the marker `do_spl_box_cordon` writes, on this box only.
 A placer on another box sees it through the hub: this box's `BOX-0` row
 carries it as `cordon=<box>:<until>`, and `do_spl_box_pick` there skips the
 box until that `until` is past (SPL-8136). The row is written by the 5 min
-box-stats cron and by every lane map run here, so a new cordon, or its UNDO,
-can reach the other boxes up to about 5 minutes late. The whole chain, guard
-to pick: `spl-box-pick.tst.sh` case 17c (SPL-8362).
+box-stats cron and by every lane map run here, so the guard's new cordon, or
+its UNDO, can reach the other boxes up to about 5 minutes late. A cordon set
+or lifted by hand (`do_spl_box_cordon` with `DRY_RUN=0`, for this box or
+another) writes the row at once and says so in one line, `published at
+<UTC>` or `NOT published now (<why>)` (SPL-8586: a placer on another box
+placed a lane 1 minute after a hand cordon, before the next tick). The whole
+chain, guard to pick: `spl-box-pick.tst.sh` case 17c (SPL-8362); hand cordon
+to pick: case 17d.
 
 ### 4.3 The fork cost of every `./run`
 

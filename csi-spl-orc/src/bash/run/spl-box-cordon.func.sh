@@ -14,6 +14,9 @@
 # @description removes the file. Unlike do_spl_box_leave (run ON the leaving
 # @description box) the cordon is set from another box, for one that may be
 # @description switched off already. It stops no lane and moves no lease.
+# @description In a fleet, on and off with DRY_RUN=0 publish this box's BOX-0
+# @description row (cordon=) at once, so every other box's placer reads the
+# @description change now, not at the next box-stats tick (SPL-8586).
 # @param CORDON_CMD (optional) - show (default) | on | off
 # @param BOX (on/off: needed; show: optional) - the box id, e.g. <pc box>
 # @param CORDON_MIN (optional) - on: minutes until it expires, 1..10080, default 240
@@ -38,7 +41,7 @@ do_spl_box_cordon() {
   if [[ "$cmd" == off ]]; then
     [[ -e "$f" ]] || { echo "box-cordon: $box is not cordoned, nothing to lift"; return 0; }
     echo "box-cordon: ${w}lift the cordon on $box ($f)"
-    [[ "$dry" == 0 ]] && { rm -f "$f" || { do_log "FATAL cannot remove $f"; return 1; }; }
+    [[ "$dry" == 0 ]] && { rm -f "$f" || { do_log "FATAL cannot remove $f"; return 1; }; spl_box_cordon_publish; }
     return 0
   fi
   [[ "$min" =~ ^[0-9]+$ ]] && ((min >= 1 && min <= 10080)) ||
@@ -49,6 +52,30 @@ do_spl_box_cordon() {
   mkdir -p "$dir" || { do_log "FATAL cannot create $dir"; return 1; }
   printf 'until=%s at=%s by=%s min=%s\n' "$until" "$(date -u +%FT%TZ)" "${SPOOL_AGENT_ID:-${AGENT_ID:-$USER}}" "$min" >"$f.tmp" &&
     mv -f "$f.tmp" "$f" || { do_log "FATAL cannot write $f"; return 1; }
+  spl_box_cordon_publish
+}
+
+# spl_box_cordon_publish: after an on or off with DRY_RUN=0, this box's BOX-0
+# row (cordon=, spl_lane_box_report) is published at once, so the placer on
+# every other box reads the change now (SPL-8586: the marker alone reached the
+# hub only with the next lane map run or box-stats tick, up to 5 min later; a
+# placer on another box placed a lane on a box 1 min after it was cordoned
+# here). In a subshell: spl_lane_init's globals stay out of the caller. Best
+# effort, always 0, one line that says published or not and why (the box-stats
+# cron logs no publish time): no fleet here -> nothing; a hub that does not
+# answer -> spl_lane_box_refresh's INFO line, and the box-stats tick retries.
+spl_box_cordon_publish() {
+  (
+    declare -F spl_lane_box_refresh >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-map.func.sh" || exit 0
+    local err live
+    spl_lane_init >/dev/null 2>&1 && [[ "$LANE_MODE" == hub ]] || exit 0
+    live="$(spl_lane_live_here)"
+    [[ "$live" != null ]] || { echo "box-cordon: $LANE_BOX's BOX-0 row NOT published now (its tmux panes do not read): the other boxes see this cordon only once a box-stats tick reads them"; exit 0; }
+    err="$(spl_lane_box_refresh "$live" 2>&1 >/dev/null)"
+    if [[ -n "$err" ]]; then echo "box-cordon: $LANE_BOX's BOX-0 row NOT published now ($(tail -1 <<<"$err")): the other boxes read it at the next box-stats tick"
+    else echo "box-cordon: $LANE_BOX's BOX-0 row published at $(date -u +%FT%TZ): every box's placer reads it now"; fi
+  )
+  return 0
 }
 
 # The cordon markers' directory.

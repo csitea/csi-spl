@@ -43,6 +43,9 @@
 #          (cordon=, its own cpu-guard's) counts the same; expired = none.
 #          17c. (SPL-8362) the whole chain: box-a's real cpu-guard tick, its
 #          real BOX-0 row, the pick on this box; undone once until= is past.
+#          17d. (SPL-8586) do_spl_box_cordon on box-a for box-b publishes
+#          box-a's BOX-0 row at once (inside LANE_BOX_ROW_S): the pick here
+#          skips box-b without waiting for box-a's next box-stats tick.
 #          18. disk headroom (SPL-3179): a box whose agent data mount (the
 #          first of /mnt/data, / its sample lists) is at or over the headroom
 #          guard's HIGH mark (85) is never picked, not by the degraded
@@ -1205,6 +1208,51 @@ sed -i -E "s/cordon=box-a:[0-9]+/cordon=box-a:$(( $(date +%s) - 1 ))/" "$T/xrows
 out="$(run LANES="$T/xrows.json")"
 grep -q 'cordon=box-a:' "$T/xrows.json" && [[ "$(pick "$out")" == box-a ]] &&
   pass "17c. the same row once its until= is past: box-a picked again" || fail "17c. expired: $(cat "$T/xrows.json") / $out"
+
+# 17d. SPL-8586: a cordon set BY HAND on box-a for ANOTHER box, box-b
+#      (do_spl_box_cordon, as on sat for deb at 11:51:56Z on 2026-12-19),
+#      while box-a's BOX-0 row is fresh (published 1 s ago, inside
+#      LANE_BOX_ROW_S): the pick on this box, box-desk, must skip box-b at
+#      once, not after box-a's next box-stats tick. Own throwaway spool root.
+mkdir -p "$T/yroot/dispatch/cordon"
+echo '{"fleet":"main","lanes":[]}' >"$T/yrows.json"
+yenv() {
+  env SPOOL_ROOT="$T/yroot" SPOOL_DESK_BOX=box-a SPOOL_AGENT_ID=c-000 LANE_FLEET=main LANE_HUB_CMD="$T/bin/xhub" XROWS="$T/yrows.json" \
+    LANE_CI_CMD="echo 0" LANE_QUOTA_CMD="echo" LANE_PANES_CMD="echo 0 c-999" PROJ_PATH="$PROJ_ROOT" APP_PATH=/x "$@"
+}
+ycordon() {
+  yenv "$@" bash -c '
+    set -uo pipefail
+    do_log() { echo "$*"; }
+    do_require_bin() { command -v "$1" >/dev/null; }
+    source "'"$PROJ_ROOT"'/src/bash/run/spl-box-cordon.func.sh"
+    do_spl_box_cordon'
+}
+target 50 75 '["box-b","box-a"]'
+stats "box-a:1:8" "box-b:1:8"
+yenv bash -c '
+  set -uo pipefail
+  do_log() { echo "$*"; }
+  source "'"$PROJ_ROOT"'/src/bash/run/spl-lane-map.func.sh"
+  spl_lane_init && spl_lane_box_refresh "$(spl_lane_live_here)"'
+out="$(run LANES="$T/yrows.json")"
+[[ "$(pick "$out")" == box-b ]] && grep -q '"agent_box":"box-a"' "$T/yrows.json" && ! grep -q 'cordon=' "$T/yrows.json" &&
+  pass "17d. CONTROL box-a's fresh row has no cordon: box-b (first in order) picked" || fail "17d. control: $(cat "$T/yrows.json") / $out"
+yo="$(ycordon BOX=box-b CORDON_CMD=on CORDON_MIN=15 DRY_RUN=0)"
+out="$(run LANES="$T/yrows.json")"
+grep -q "^box-cordon: box-a's BOX-0 row published at 20[0-9-]*T[0-9:]*Z" <<<"$yo" &&
+  [[ -e "$T/yroot/dispatch/cordon/box-b" && ! -e "$T/spool/dispatch/cordon/box-b" && "$(pick "$out")" == box-a ]] &&
+  grep -q 'cordon=box-b:[0-9]' "$T/yrows.json" && grep -q '^BOX box-b .*  CORDONED (until 20[0-9-]*T[0-9:]*Z)$' <<<"$out" &&
+  pass "17d. RED CONTROL (FAILs before SPL-8586) box-b cordoned by hand on box-a -> box-a's row says so at once, the pick here skips box-b" ||
+  fail "17d. hand cordon on box-a, pick here: cordon '$yo' / row $(cat "$T/yrows.json") / $out"
+ycordon BOX=box-b CORDON_CMD=off DRY_RUN=0 >/dev/null
+out="$(run LANES="$T/yrows.json")"
+[[ ! -e "$T/yroot/dispatch/cordon/box-b" && "$(pick "$out")" == box-b ]] && ! grep -q 'cordon=' "$T/yrows.json" &&
+  pass "17d. lifted on box-a -> its row drops cordon= at once, box-b picked again" || fail "17d. off: $(cat "$T/yrows.json") / $out"
+yrows_before="$(cat "$T/yrows.json")"
+ycordon BOX=box-b CORDON_CMD=on >/dev/null
+[[ ! -e "$T/yroot/dispatch/cordon/box-b" && "$(cat "$T/yrows.json")" == "$yrows_before" ]] &&
+  pass "17d. a dry run (no DRY_RUN=0) writes no marker and publishes nothing" || fail "17d. dry: $(cat "$T/yrows.json")"
 
 # 18. disk headroom (SPL-3179). dstats BOX:LOAD5:CPUS:DISKS_JSON ... (one
 #     older sample first, as stats() writes it: the latest one is read)

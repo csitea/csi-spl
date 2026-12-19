@@ -318,7 +318,10 @@ do_spl_desk_doctree' in_orc TENANT_ID=t1 DESK_BOX=box-desk DESK_AGENT=a-177 AGEN
 }
 link_of() { sed -n 's/^link: //p' "$T/se" "$T/so"; }
 WS="https://wui.invalid/workspace/docs?doc=$DOC&view=doc"
-for v in "head $DOC" "read $DOC" "read $DOC --item $U1"; do
+# R7 W1: flags before the doc id, and `--`, are skipped: the link is <doc>,
+# never ?doc=--item or ?doc=--.
+for v in "head $DOC" "read $DOC" "read $DOC --item $U1" "read --item $U1 $DOC" "read --item=$U1 $DOC" \
+  "head -- $DOC" "read --json $DOC"; do
   run12 DOCTREE_ARGS="$v"
   [[ $rc -eq 0 && "$(link_of)" == "$WS" && "$(cat "$T/so")" == "$JSON" ]] &&
     pass "12: workspace '$v' prints /workspace/docs?doc=<id>&view=doc on stderr; stdout stays the JSON" ||
@@ -329,6 +332,12 @@ run12 DOCTREE_ARGS='create --title X' DRY_RUN=0
   pass "12: workspace create prints the new doc's link from the answer's id" || fail "12: create (rc=$rc): out=$(cat "$T/so") err=$(cat "$T/se")"
 [[ "$(link_of)" != */docs/"$DOC"* ]] &&
   pass "12: a workspace link is never the repo /docs/<id> form" || fail "12: workspace link is /docs/<id>: $(link_of)"
+run12 DOCTREE_ARGS="head -- -x"
+[[ $rc -eq 0 && -z "$(link_of)" ]] && grep -q 'WARN no doc id in the head answer' "$T/se" &&
+  pass "12: a doc id that starts with - is refused: a WARN, no link" || fail "12: dash id (rc=$rc): $(cat "$T/se")"
+run12 DOCTREE_ARGS="read --item $U1 $U2" DOCTREE_FS=repo
+[[ $rc -eq 0 && "$(link_of)" == "https://wui.invalid/docs/repo-a.md" ]] && ! grep -q 'WARN repo doc --item' "$T/se" &&
+  pass "12: repo 'read --item <item> <doc>' maps <doc>, never --item" || fail "12: repo --item (rc=$rc): $(cat "$T/se")"
 run12 DOCTREE_ARGS="head $U2" DOCTREE_FS=repo
 [[ $rc -eq 0 && "$(link_of)" == "https://wui.invalid/docs/repo-a.md" && "$(cat "$T/so")" == "$JSON" ]] &&
   pass "12: repo head prints /docs/<md path> from the qto map" || fail "12: repo head (rc=$rc): $(cat "$T/se")"

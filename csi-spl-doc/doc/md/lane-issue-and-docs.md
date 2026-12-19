@@ -239,6 +239,30 @@ placeholder) marks it, and the desk-up seat (`do_spl_desk_up`) assigns the
 lane when it seats it (`LANE_ISSUE_OP=assign`), taking the key from the
 placeholder.
 
+The spawn seats such a lane itself (SPL-8490). A lane started anywhere (the
+queue placer, a hand spawn, the far box of a `spawn-remote.sh` request) lives
+in the fleet spool root, while a desk announces the agents in its own
+`<desk>/spool`. So a placed lane was not on the roster until someone ran
+`do_spl_desk_up` for it by hand: c-371, c-349 and c-366 on one box,
+2026-12-18. Now `spawn-window.sh` (`sw_seat`) runs
+`do_spl_lane_issue LANE_ISSUE_OP=seat` once the lane's window is up and the
+start did not fail on a dialog, as the desk user, whenever the pending file exists:
+
+- the desk is not pinned on this box: a WARN with the command, nothing run
+  (a lane start never mints a desk key);
+- the desk's spool dir is the fleet spool root itself (a symlink): the lane is
+  on its scan already, so only the assign is retried
+  (`LANE_ISSUE_SEAT_TRIES` x `LANE_ISSUE_SEAT_WAIT`, default 4 x 8 s);
+- else `do_spl_desk_up` seats the lane (idempotent: the pinned box key and the
+  one sidecar are reused), and its seat step assigns the key;
+- a brief whose workspace desk is on another box: a WARN, nothing run.
+
+It never fails the spawn. One `spawn-window: seat <id>: ...` line on stderr
+says what happened, or why not with the command to run. Code:
+`csi-spl-orc/src/bash/run/spl-lane-issue-seat.func.sh`. Tests:
+`spawn-agents/tests/test-spawn-window-seat.sh`, the `seat:` cases of
+`csi-spl-orc/src/bash/tests/spl-lane-issue.tst.sh`.
+
 Every issue has an assignee, always (owner HUM-10, t1 fe1786b9, msgs fa1c4990
 and 5eed8c23, SPL-7967): "until it has an assignee the reporter is the
 assignee". A create with no assignee gets its reporter in the store: rdb 0395's

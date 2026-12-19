@@ -111,10 +111,19 @@
 # @description     and wrote lifetime/issue-assignee-pending (key, tenant, env,
 # @description     placeholder). This assigns the lane to that key in that
 # @description     tenant and removes the file; still not announced: kept, rc 0.
+# @description   LANE_ISSUE_OP=seat (SPL-8490; spawn-window.sh runs it once the
+# @description     lane's window is up, on every spawn path): a pending
+# @description     assignee seats the lane on this box's pinned desk
+# @description     (do_spl_desk_up, which then assigns it), or, where the desk
+# @description     scans the fleet spool root itself, retries the assign until
+# @description     the sidecar announces it. No pinned desk: a WARN, no key
+# @description     minted. Never fails (spl-lane-issue-seat.func.sh).
 # @description Landing moves the issue on (the landed-fix rule: a commit on
 # @description master that cites the key). Dry run unless DRY_RUN=0.
 # @param AGENT_ID (required) - the lane's spool id, e.g. c-123
-# @param LANE_ISSUE_OP (optional) - place (default) | discussion | end | assign
+# @param LANE_ISSUE_OP (optional) - place (default) | discussion | end | assign | seat
+# @param LANE_ISSUE_SEAT_TRIES (optional, seat) - assign tries on a desk that scans the fleet root, default 4
+# @param LANE_ISSUE_SEAT_WAIT (optional, seat) - seconds between those tries, default 8
 # @param BRIEF (optional, place) - the brief file; default <spool root>/<id>/lifetime/brief.md
 # @param LANE_ISSUE_KEY (optional, place) - an existing key to link, e.g. SPL-123; default the brief's Issue: line
 # @param LANE_ISSUE_SPEC (place: default the brief's; needed, discussion) - the spec folder, csi-spl-doc/specs/NNN-<slug>, on origin/master
@@ -148,7 +157,7 @@ do_spl_lane_issue() {
   . "$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh" || return 1
   local root="${SPOOL_ROOT:-/var/spool-hub}" id="${AGENT_ID:-}" op="${LANE_ISSUE_OP:-place}" dry=1
   [[ "$id" =~ ^[A-Za-z]{1,3}-[0-9]{2,5}$ ]] || { do_log "FATAL AGENT_ID must be a lane's spool id like c-123, got: '$id'"; return 1; }
-  [[ "$op" =~ ^(place|discussion|end|assign)$ ]] || { do_log "FATAL LANE_ISSUE_OP must be place, discussion, end or assign, got: '$op'"; return 1; }
+  [[ "$op" =~ ^(place|discussion|end|assign|seat)$ ]] || { do_log "FATAL LANE_ISSUE_OP must be place, discussion, end, assign or seat, got: '$op'"; return 1; }
   [[ "${LANE_ISSUE_STATUS:-}" == paused ]] && LANE_ISSUE_STATUS=onhold # SPL-6895: paused is onhold's alias, local and remote ends alike
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   SLI_LIFE="$(spl_lane_issue_life "$root" "$id")"
@@ -221,7 +230,7 @@ spl_lane_issue_ws() {
   SLI_WS="" SLI_WS_ROW=""
   case "$op" in
     place) t="$(wr_tenant_of_brief "${BRIEF:-$root/$id/lifetime/brief.md}")" ;;
-    end|assign) [[ -s "$SLI_LIFE/issue-tenant" ]] && t="$(cut -f1 "$SLI_LIFE/issue-tenant" | sed -n 1p)" ;;
+    end|assign|seat) [[ -s "$SLI_LIFE/issue-tenant" ]] && t="$(cut -f1 "$SLI_LIFE/issue-tenant" | sed -n 1p)" ;;
   esac
   [[ -n "$t" ]] || return 0
   row="$(wr_row "$t")" || rc=$?

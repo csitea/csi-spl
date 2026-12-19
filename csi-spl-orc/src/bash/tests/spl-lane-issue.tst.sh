@@ -21,7 +21,7 @@
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
-export IN_ORC_RUN="spl-lane-issue spl-lane-issue-applied"  # perf p15-01: only the run files whose functions it runs (in_orc, test-lib.inc.sh)
+export IN_ORC_RUN="spl-lane-issue spl-lane-issue-applied spl-lane-issue-seat spl-desk-up"  # perf p15-01: only the run files whose functions it runs (in_orc, test-lib.inc.sh)
 fails=0
 
 S="$T/spool"
@@ -200,6 +200,63 @@ printf 'SPL-7\tt1\tdev\n' >"$PEND"
 run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 DRY_RUN=0
 [[ $rc -eq 0 && ! -e "$PEND" ]] && grep -qx 'update|--ref|SPL-7|--status|wip|--assignee|c-123|' "$T/calls.log" &&
   pass "a placement the hub assigns removes a stale pending file" || fail "stale pending (rc=$rc): $(cat "$T/calls.log")"
+
+# SPL-8490: LANE_ISSUE_OP=seat, which spawn-window.sh runs once a lane's window
+# is up (every path: placer, hand spawn, a spawn-remote request's far box).
+# The pending assignee seats the lane on this box's pinned desk through
+# do_spl_desk_up (stubbed: it puts the lane in the desk's spool, the roster the
+# sidecar announces, and runs the real seat step spl_desk_up_seated, whose
+# assign clears the key); a desk that scans the fleet root itself only retries
+# the assign; an unpinned desk mints nothing. Red control: without the op the
+# action refuses it, and the lane is never seated.
+SEATD="$T/state/dev/desk/t1/box-a"
+SEAT_STUB='do_spl_desk_up() { printf "desk_up|%s|%s|%s|%s|\n" "$DESK_AGENT" "$DESK_BOX" "$SPOOL_FLEET_ROOT" "$DRY_RUN" >>"$STUB_LOG"
+  [[ "${DESK_UP_FAIL:-0}" == 1 ]] && { echo "FATAL no live hub-run sidecar"; return 1; }
+  mkdir -p "'"$SEATD"'/spool/$DESK_AGENT"; spl_desk_up_seated "$TENANT_ID" "$DESK_BOX" "$DESK_AGENT" https://wui.invalid; }
+'
+seat() {  # VAR=value... -> output in $T/o, rc in $rc
+  : >"$T/calls.log"; : >"$T/calls.log.as"; : >"$T/calls.log.tenant"
+  SNIPPET="${STUBS}${SEAT_STUB}do_spl_lane_issue" in_orc SPOOL_ROOT="$S" SPOOL_DESK_BOX=box-a TENANT_ID= LANE_ISSUE_SEAT_WAIT=0 "$@" >"$T/o" 2>&1; rc=$?
+}
+rm -rf "$SEATD/spool/c-123"; rm -f "$SEATD/pinned"
+printf 'SPL-42\tt1\tdev\tc-002\n' >"$PEND"
+seat AGENT_ID=c-123 LANE_ISSUE_OP=seat DRY_RUN=0
+[[ $rc -eq 0 && -s "$PEND" && ! -s "$T/calls.log" && ! -d "$SEATD/spool/c-123" ]] && grep -q 'WARN c-123 is not seated: the t1 desk box-a (dev) is not pinned on this box' "$T/o" &&
+  grep -q 'DESK_AGENT=c-123 DRY_RUN=0 ./run -a do_spl_desk_up' "$T/o" &&
+  pass "seat: an unpinned desk: a WARN with the command, no desk_up (no key minted), the key kept pending" || fail "seat unpinned (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+echo box-a >"$SEATD/pinned"
+seat AGENT_ID=c-123 LANE_ISSUE_OP=seat
+[[ $rc -eq 0 && -s "$PEND" && ! -s "$T/calls.log" ]] && grep -q 'DRY_RUN would: seat c-123 on box-a in t1 (dev)' "$T/o" &&
+  pass "seat: a dry run plans the seat, calls nothing" || fail "seat dry (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+seat AGENT_ID=c-123 LANE_ISSUE_OP=seat DRY_RUN=0 DESK_UP_FAIL=1
+[[ $rc -eq 0 && -s "$PEND" ]] && grep -q 'WARN c-123 is not seated: do_spl_desk_up failed' "$T/o" &&
+  pass "seat: a failed desk_up is a WARN, rc 0, the key kept pending" || fail "seat fail (rc=$rc): $(cat "$T/o")"
+seat AGENT_ID=c-123 LANE_ISSUE_OP=seat DRY_RUN=0
+[[ $rc -eq 0 && ! -e "$PEND" && -d "$SEATD/spool/c-123" ]] && grep -qx "desk_up|c-123|box-a|$S|0|" "$T/calls.log" &&
+  grep -qx 'update|--ref|SPL-42|--assignee|c-123|' "$T/calls.log" && grep -q 'OK c-123 is seated on box-a in t1 (dev): its pending assignee of SPL-42 is settled' "$T/o" &&
+  pass "seat: a pinned desk seats the lane (in the desk's roster) and its seat step assigns SPL-42; the pending file is gone" ||
+  fail "seat (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+seat AGENT_ID=c-123 LANE_ISSUE_OP=seat DRY_RUN=0
+[[ $rc -eq 0 && ! -s "$T/calls.log" ]] && grep -q 'OK c-123 needs no seat: no pending assignee' "$T/o" &&
+  pass "seat: nothing pending: no desk_up, no hub call" || fail "seat none (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+printf 'SPL-42\tt1\tprd\tc-002\n' >"$PEND"
+seat AGENT_ID=c-123 LANE_ISSUE_OP=seat DRY_RUN=0
+[[ $rc -eq 0 && -s "$PEND" && ! -s "$T/calls.log" ]] && grep -q 'SPL-42 of c-123 is in t1 (prd), not t1 (dev): no seat here' "$T/o" &&
+  pass "seat: a key pending in another env seats nothing here" || fail "seat other env (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+# A desk whose spool dir IS the fleet root (a symlink): the lane is on its scan
+# already, so no desk_up; the assign is retried until the hub announces it.
+S_C002=0; [[ -d "$S/c-002" ]] || { mkdir -p "$S/c-002"; S_C002=1; }
+rm -rf "$SEATD/spool"; ln -s "$S" "$SEATD/spool"
+printf 'SPL-42\tt1\tdev\tc-002\n' >"$PEND"
+seat AGENT_ID=c-123 LANE_ISSUE_OP=seat DRY_RUN=0 ROSTER=0 LANE_ISSUE_SEAT_TRIES=3
+[[ $rc -eq 0 && -s "$PEND" ]] && ! grep -q '^desk_up|' "$T/calls.log" && [[ "$(grep -c '^update|--ref|SPL-42|--assignee|c-123|$' "$T/calls.log")" == 3 ]] &&
+  grep -q 'WARN c-123 is on the desk.s scan .* after 3 tries' "$T/o" &&
+  pass "seat: a desk that scans the fleet root: no desk_up, 3 assign tries, then a WARN, the key kept pending" || fail "seat scanned (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+seat AGENT_ID=c-123 LANE_ISSUE_OP=seat DRY_RUN=0
+[[ $rc -eq 0 && ! -e "$PEND" ]] && ! grep -q '^desk_up|' "$T/calls.log" && grep -qx 'update|--ref|SPL-42|--assignee|c-123|' "$T/calls.log" &&
+  grep -q 'OK c-123 is on the desk.s scan already' "$T/o" &&
+  pass "seat: ... announced: assigned with no desk_up, the pending file gone" || fail "seat scanned ok (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+rm -f "$SEATD/spool" "$SEATD/pinned"; mkdir -p "$SEATD/spool/c-002"; (( S_C002 )) && rmdir "$S/c-002"
 
 # SPL-7723: a lane placed on a key another LIVE agent holds, or with a brief
 # saying Issue-Role: shared, never takes the assignee, at the placement and at

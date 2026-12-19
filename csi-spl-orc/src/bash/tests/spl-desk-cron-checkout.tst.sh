@@ -10,6 +10,14 @@
 #      after a failed fetch
 #   4. the dry twin: the DRY_RUN line only when CREATE=1, rc 0 either way
 #   5. the helper never exits the caller and sets no trap
+#   6. SPL-8481, a shallow repo: fetch, read shallow, fetch --unshallow, read
+#      again, then worktree add; the INFO line names the repo
+#   7. SPL-8481, the unshallow fails or leaves it shallow: FATAL, rc 1, no
+#      worktree add
+#   8. SPL-8481, real git: spl_git_unshallow turns a `clone --depth 1` fixture
+#      into a full clone (an old commit is an ancestor again); a full clone is
+#      left alone (no fetch); red control: the shallow fixture says "not an
+#      ancestor" before the call
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -18,7 +26,19 @@ fails=0
 
 CALLS="$T/git.calls"
 mkdir -p "$T/bin"
-printf '#!/bin/sh\necho "git $*" >>%q\ncase "$*" in *" $GIT_FAIL_ON "*) exit 1 ;; esac\nexit 0\n' "$CALLS" >"$T/bin/git"
+# the stub: rev-parse prints true while $T/shallow exists; a fetch --unshallow
+# removes it unless GIT_KEEP_SHALLOW=1
+SHALLOW="$T/shallow"
+cat >"$T/bin/git" <<EOF
+#!/bin/sh
+echo "git \$*" >>'$CALLS'
+case "\$*" in *" \$GIT_FAIL_ON "*) exit 1 ;; esac
+case "\$*" in
+  *" rev-parse --is-shallow-repository") [ -e '$SHALLOW' ] && echo true || echo false ;;
+  *" fetch -q --unshallow "*) [ "\${GIT_KEEP_SHALLOW:-0}" = 1 ] || rm -f '$SHALLOW' ;;
+esac
+exit 0
+EOF
 chmod +x "$T/bin/git"
 run() {
   local fn="$1"; shift
@@ -36,9 +56,9 @@ out="$(run spl_desk_cron_checkout SPL_DESK_CRON_CREATE=)"; rc=$?
 [ "$rc" = 0 ] && [ ! -f "$CALLS" ] && pass "1. CREATE empty: no git call, rc 0" || fail "1. CREATE empty ($rc: $out / $(calls))"
 
 # 2. CREATE=1: the two calls in order
-want="$(printf '%s\n' 'git -C /r/repo fetch -q origin master' 'git -C /r/repo worktree add -q --detach /r/repo-desk-cron origin/master')"
+want="$(printf '%s\n' 'git -C /r/repo fetch -q origin master' 'git -C /r/repo rev-parse --is-shallow-repository' 'git -C /r/repo worktree add -q --detach /r/repo-desk-cron origin/master')"
 out="$(run spl_desk_cron_checkout SPL_DESK_CRON_CREATE=1)"; rc=$?
-[ "$rc" = 0 ] && [ -z "$out" ] && [ "$(calls)" = "$want" ] && pass "2. CREATE=1: fetch, then worktree add, rc 0" || fail "2. CREATE=1 ($rc: $out / $(calls))"
+[ "$rc" = 0 ] && [ -z "$out" ] && [ "$(calls)" = "$want" ] && pass "2. CREATE=1, a full clone: fetch, shallow read, worktree add, rc 0" || fail "2. CREATE=1 ($rc: $out / $(calls))"
 [ "$(calls | sed -n 1p)" = "git -C /r/repo worktree add -q --detach /r/repo-desk-cron origin/master" ] &&
   fail "2. control: worktree add came first" || pass "2. control: worktree add is not the first call"
 
@@ -116,5 +136,46 @@ traps_part="$(echo "$out" | grep -o 'traps [a-z]*')"
 [ "$rc_part" = "1" ] && [ "$traps_part" = "traps changed" ] && pass "5.2. helper sets a trap: test fails as expected" || fail "5.2. helper sets a trap ($out)"
 grep -nE '^[^#]*\b(exit|trap)\b' "$PROJ_ROOT/lib/bash/funcs/spl-desk-cron-checkout.func.sh" &&
   fail "5. the helper source holds exit or trap" || pass "5. the helper source holds no exit and no trap"
+
+# 6. a shallow repo is made full before the worktree is added
+want6="$(printf '%s\n' 'git -C /r/repo fetch -q origin master' 'git -C /r/repo rev-parse --is-shallow-repository' \
+  'git -C /r/repo fetch -q --unshallow origin' 'git -C /r/repo rev-parse --is-shallow-repository' \
+  'git -C /r/repo worktree add -q --detach /r/repo-desk-cron origin/master')"
+touch "$SHALLOW"
+out="$(run spl_desk_cron_checkout SPL_DESK_CRON_CREATE=1)"; rc=$?
+[ "$rc" = 0 ] && [ "$(calls)" = "$want6" ] && grep -q '^INFO /r/repo is a shallow clone: git fetch --unshallow origin' <<<"$out" &&
+  pass "6. shallow: unshallowed, read full, then worktree add, rc 0" || fail "6. shallow ($rc: $out / $(calls))"
+
+# 7. the unshallow fails, or leaves it shallow: FATAL, no worktree add
+still='FATAL /r/repo is still a shallow clone: git -C /r/repo fetch --unshallow origin failed'
+touch "$SHALLOW"
+out="$(GIT_FAIL_ON=--unshallow run spl_desk_cron_checkout SPL_DESK_CRON_CREATE=1)"; rc=$?
+[ "$rc" = 1 ] && grep -qxF "$still" <<<"$out" && ! calls | grep -q 'worktree add' &&
+  pass "7. a failed unshallow: FATAL, rc 1, no worktree add" || fail "7. unshallow fails ($rc: $out / $(calls))"
+touch "$SHALLOW"
+out="$(run spl_desk_cron_checkout SPL_DESK_CRON_CREATE=1 GIT_KEEP_SHALLOW=1)"; rc=$?
+[ "$rc" = 1 ] && grep -qxF "$still" <<<"$out" && ! calls | grep -q 'worktree add' &&
+  pass "7. still shallow after the unshallow: FATAL, rc 1, no worktree add" || fail "7. still shallow ($rc: $out / $(calls))"
+rm -f "$SHALLOW"
+
+# 8. real git: a --depth 1 clone is made full; a full clone is left alone
+G="$T/real"; mkdir -p "$G"
+gq() { git -c user.name=t -c user.email=t@example.invalid -c init.defaultBranch=master -c protocol.file.allow=always "$@"; }
+gq init -q "$G/o" && for i in 1 2 3; do gq -C "$G/o" commit -q --allow-empty -m "c$i"; done
+first="$(git -C "$G/o" rev-list --max-parents=0 HEAD)"
+gq clone -q --depth 1 "file://$G/o" "$G/s" 2>/dev/null
+ureal() { env PROJ_ROOT="$PROJ_ROOT" bash -c 'do_log() { echo "$*"; }; source "$PROJ_ROOT/lib/bash/funcs/spl-desk-cron-checkout.func.sh"
+  git() { command git -c protocol.file.allow=always "$@"; }; spl_git_unshallow "$1"' _ "$1" 2>&1; }
+[ "$(git -C "$G/s" rev-parse --is-shallow-repository)" = true ] && ! git -C "$G/s" merge-base --is-ancestor "$first" HEAD 2>/dev/null &&
+  pass "8. control: the --depth 1 fixture is shallow and calls c1 not an ancestor" || fail "8. control: the fixture is not shallow"
+out="$(ureal "$G/s")"; rc=$?
+[ "$rc" = 0 ] && [ "$(git -C "$G/s" rev-parse --is-shallow-repository)" = false ] &&
+  git -C "$G/s" merge-base --is-ancestor "$first" HEAD && [ "$(git -C "$G/s" rev-list --count HEAD)" = 3 ] &&
+  pass "8. real git: the shallow clone is full, c1 is an ancestor, 3 commits" || fail "8. real unshallow ($rc: $out)"
+out="$(ureal "$G/o")"; rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && pass "8. real git: a full clone is left alone, silent" || fail "8. full clone ($rc: $out)"
+out="$(ureal "$G/none")"; rc=$?
+[ "$rc" = 1 ] && [ "$out" = "FATAL cannot read whether $G/none is a shallow clone" ] &&
+  pass "8. not a git dir: FATAL, rc 1" || fail "8. not a git dir ($rc: $out)"
 
 [ "$fails" -eq 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

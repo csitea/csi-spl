@@ -168,8 +168,8 @@ spool_notify_is_loop_prompt() {  # ENVELOPE-JSON
 }
 
 # 0 when ENVELOPE-JSON is the hub's move notice (message_move_notice.go,
-# moveNoticeBody): sent FROM the human who moved a message, TO each seat that
-# holds it, on the new topic. Measured on prd (SPL-6679): 8 seats answered
+# moveNoticeBody): sent FROM HUB-0 (the human who moved it until SPL-8621),
+# TO each seat that holds it, on the new topic. Measured on prd (SPL-6679): 8 seats answered
 # "not mine" in their panes and the mirror posted every answer into that topic.
 spool_notify_is_move_notice() {  # ENVELOPE-JSON
   local mark='"body": ?"Moved: message [^ "]+ from [^ "]+ now lives in topic '

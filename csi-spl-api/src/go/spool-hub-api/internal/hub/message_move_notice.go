@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/agentid"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/msg"
@@ -65,8 +66,9 @@ func (s *Server) retaskEnv(ctx context.Context, tenant string, raw []byte, task 
 
 // moveNotice tells every agent that already holds m where it lives now:
 // task (in channel; "" = a DM). The note is new (its own msg_id, so a box
-// that has m in its inbox or archive still writes it), from the mover by,
-// kind note, in task - so an agent that answers the note answers in the new
+// that has m in its inbox or archive still writes it), from the hub
+// (PublicNoticeFrom, not the mover: SPL-8621, 180 moves read as 180 new
+// requests from the human who moved them), kind note, in task - so an agent that answers the note answers in the new
 // topic, and the desk reply's picker finds task in the inbox. Holders are the
 // fallback record's agent and the agents each sent box got m for; only the
 // box sockets this process holds are reached (as for the fallback). Nothing
@@ -87,8 +89,8 @@ func (s *Server) moveNotice(ctx context.Context, tenant string, m store.Editable
 			log.Info().Str("box", h[0]).Str("agent", h[1]).Msg("move notice: box not on this process")
 			continue
 		}
-		n := &msg.Message{V: msg.V1, MsgID: uid.New(), TaskID: task, TS: msg.Now(s.o.Now()), From: by, To: h[1],
-			Kind: "note", Body: moveNoticeBody(m, task), Files: []msg.Attachment{}}
+		n := &msg.Message{V: msg.V1, MsgID: uid.New(), TaskID: task, TS: msg.Now(s.o.Now()), From: PublicNoticeFrom, To: h[1],
+			Kind: "note", Body: moveNoticeBody(m, task, by), Files: []msg.Attachment{}}
 		env, err := s.dispatchEnvelope(h[0], channel, "", pin, n)
 		if err != nil {
 			log.Error().Err(err).Str("box", h[0]).Msg("move notice envelope")
@@ -153,10 +155,20 @@ func (s *Server) moveHolders(ctx context.Context, tenant string, m store.Editabl
 	return out
 }
 
-// moveNoticeBody is the note: where the message lives now, and its head so
-// the agent can answer without another read.
-func moveNoticeBody(m store.EditableMessage, task string) string {
+// moveNoticeBody is the note: where the message lives now, when it was
+// posted and who moved it, that no reply is owed for the move itself, and
+// its head so the agent can tell an old post from a new one without another
+// read (SPL-8621: the notice bore only the move time and said "Answer it", so
+// seats answered old "what is the status" posts again). The first words stay
+// the mark the desk notifier keys on (spool_notify_is_move_notice).
+func moveNoticeBody(m store.EditableMessage, task, by string) string {
+	posted := "at an unknown time"
+	if !m.TS.IsZero() {
+		posted = m.TS.UTC().Format(time.RFC3339)
+	}
 	return fmt.Sprintf("Moved: message %s from %s now lives in topic %s (it was in %s). "+
-		"Answer it in %s, not in the old topic.\n\n> %s", m.MsgID, m.FromID, task, m.TaskID, task,
+		"It was posted %s and moved by %s: an old post re-filed, not a new request. "+
+		"No reply is owed for the move; if it still needs one, reply in %s, not in the old topic.\n\n> %s",
+		m.MsgID, m.FromID, task, m.TaskID, posted, by, task,
 		clip(strings.Join(strings.Fields(m.Body), " "), moveNoticeExcerpt))
 }

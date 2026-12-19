@@ -94,7 +94,7 @@ func TestPromoteAfterDeliveryTellsTheHolderAndTailReadsTheNewTopic(t *testing.T)
 		}
 		return false
 	})
-	if note.TaskID != n || note.From != author(t, r, m1) || note.Kind != "note" ||
+	if note.TaskID != n || note.From != hub.PublicNoticeFrom || note.Kind != "note" ||
 		!strings.Contains(note.Body, m1) || !strings.Contains(note.Body, a) || !strings.Contains(note.Body, "this deserves its own topic") {
 		t.Fatalf("move notice: %+v", note)
 	}
@@ -204,5 +204,47 @@ func TestQueuedCopyOfAPromotedPostCarriesTheNewTopic(t *testing.T) {
 	}
 	if errs := sb.RecvErrors(); len(errs) != 0 {
 		t.Fatalf("box-b refused a frame: %v", errs)
+	}
+}
+
+// SPL-8621 (prd 12-19 13:24-13:28Z, n = 180 moved posts): the notice came
+// from the human who moved the post, bore the move time only and said
+// "Answer it", so seats answered old "what is the status" posts as new
+// requests. The notice is the hub's (HUB-0), states the post's own time and
+// says no reply is owed. Run on the old moveNoticeBody it goes red on all
+// three. CONTROL: the body still starts with the mark the desk notifier keys
+// on (spool_notify_is_move_notice) and still quotes the post.
+func TestMoveNoticeIsTheHubsAndSaysNoReplyOwed(t *testing.T) {
+	r, c0, m1, _, n := promotedAfterDelivery(t)
+	row, err := r.e.st.GetEditable(context.Background(), r.tid, m1, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var note *msg.Message
+	eventually(t, "CLE-001 got the move notice", func() bool {
+		for _, m := range inbox(t, r.desk, "CLE-001") {
+			if m.MsgID != m1 && m.MsgID != c0 {
+				note = m
+				return true
+			}
+		}
+		return false
+	})
+	if note.From != hub.PublicNoticeFrom || note.Kind != "note" {
+		t.Fatalf("notice from %q kind %q, want %q note (not a request from the human)", note.From, note.Kind, hub.PublicNoticeFrom)
+	}
+	posted := row.TS.UTC().Format(time.RFC3339)
+	for _, want := range []string{"posted " + posted, "No reply is owed", "moved by " + author(t, r, m1)} {
+		if !strings.Contains(note.Body, want) {
+			t.Fatalf("notice body lacks %q:\n%s", want, note.Body)
+		}
+	}
+	if strings.Contains(note.Body, "Answer it") {
+		t.Fatalf("notice still asks for an answer:\n%s", note.Body)
+	}
+	// CONTROL: the desk notifier's mark and the quote stay.
+	mark := "Moved: message " + m1 + " from " + row.FromID + " now lives in topic " + n
+	if !strings.HasPrefix(note.Body, mark) || !strings.Contains(note.Body, "> this deserves its own topic") {
+		t.Fatalf("notice lost its mark or quote:\n%s", note.Body)
 	}
 }

@@ -154,9 +154,11 @@ channel topic, so the answer is cut off from the discussion it is about.
     the topic uuid: its body starts `Loop prompt (background; ` and the wire
     carries no loop field (SPL-6309).
   - the hub's move notice (`message_move_notice.go`) is a `task` trigger
-    too: it is sent `from` the human who moved a message, to each seat that
-    holds it, on the new topic's uuid, and its body starts `Moved: message
-    <id> from <id> now lives in topic `. A seat's "not mine" answer to it is
+    too: it is sent `from` `HUB-0` (the hub, not the human who moved the
+    message: SPL-8621), to each seat that holds it, on the new topic's uuid,
+    and its body starts `Moved: message <id> from <id> now lives in topic `.
+    It names the post's own time and the mover and says no reply is owed for
+    the move (180 moved posts were read as new requests, 2026-12-19). A seat's "not mine" answer to it is
     never posted into that topic (SPL-6679; measured on prd: 8 such posts,
     which then made the desk's second-seat gate refuse the topic's own seat).
 - **Mirror echoes stop.** Kinds A (channel-post echo), B (typed-by poke),

@@ -226,11 +226,25 @@ ksr_ready_fields() {
   printf '%s at %s on %s@%s' "$(jq -r '.msg_id // "" | .[0:8]' "$f" 2>/dev/null)" "$(jq -r '.ts // ""' "$f" 2>/dev/null)" "$br" "${rsha:0:12}"
 }
 
+# With no ACCEPTED, a READY that li_ready_pushed accepts stands in
+# (SPL-8535, 67117faf). Prints one stderr line. 0 = continue; 3 = refuse.
+# The li_ready_pushed line is the red-control delete in
+# test-kill-your-self-gate.sh (spaces then the name, no leading if).
+ksr_ready_gate() {
+  local ok=0
+  li_ready_pushed "$SPOOL_ROOT" "$ID" "$WORKDIR" "$(li_key_of_agent "$SPOOL_ROOT" "$ID")" >/dev/null 2>&1 && ok=1
+  if [ "$ok" -eq 1 ]; then
+    echo "exit gate: READY $(ksr_ready_fields); no ACCEPTED needed (67117faf)" >&2
+    return 0
+  fi
+  echo "exit-clean refused: no ACCEPTED on your task from the dispatch holder or your spawner ($REP_TO) in $SPOOL_ROOT/$ID/{inbox,archive}; send your result and stay idle (nothing retired, closed or reported)" >&2
+  return 3
+}
+
 # The exit gate (see the header). 0 = may exit; 3 = refused, one line on stderr.
 ksr_gate() {
   local reason ts from kind task body id up bare rep_bare why
   local acc_ts="" acc_id="" acc_task="" rej_ts="" rej_id="" rej_from="" pau_ts="" pau_id="" pau_from=""
-  local ksr_ready_ok=0
   if [ -z "$ID" ]; then
     echo "exit-clean refused: no agent id (SPOOL_AGENT_ID, worktree path or window); nothing retired, closed or reported" >&2
     return 3
@@ -287,14 +301,7 @@ ksr_gate() {
       return 3
     fi
     if [ -z "$acc_ts" ]; then
-      ksr_ready_ok=0
-      li_ready_pushed "$SPOOL_ROOT" "$ID" "$WORKDIR" "$(li_key_of_agent "$SPOOL_ROOT" "$ID")" >/dev/null 2>&1 && ksr_ready_ok=1
-      if [ "$ksr_ready_ok" -eq 1 ]; then
-        echo "exit gate: READY $(ksr_ready_fields); no ACCEPTED needed (67117faf)" >&2
-      else
-        echo "exit-clean refused: no ACCEPTED on your task from the dispatch holder or your spawner ($REP_TO) in $SPOOL_ROOT/$ID/{inbox,archive}; send your result and stay idle (nothing retired, closed or reported)" >&2
-        return 3
-      fi
+      ksr_ready_gate || return 3
     else
       echo "exit gate: ACCEPTED $acc_id at $acc_ts on task $acc_task" >&2
     fi

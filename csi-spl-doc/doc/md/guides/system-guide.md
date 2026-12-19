@@ -383,3 +383,87 @@ This System guide is one of four guides designed to rebuild the fleet from scrat
 2. **DevOps guide** (G2): Bootstraps GCP, terraform, Cloud SQL, and GitHub workflows.
 3. **Operations and maintenance guide** (G3): Covers the daily/weekly health routines and incident response.
 4. **System guide** (G4): This guide, detailing the architecture, components, and integrations.
+
+<a id="ws-doc-7dfb6856-dff8-42a0-a72d-20a9ee3c46fc"></a>
+## 1.12 Delivery graph (spec 211)
+
+Planned, spec on master; the module is not built yet.
+
+In [spec 211](../../../specs/211-delivery-graph/spec.md), the planned delivery graph will model the `csi-spl` delivery pipeline as a LangGraph `StateGraph` over `DeliveryState`, compiled in Python and exported to Graphviz DOT (`delivery_flow.dot`). Full node tables, file citations, and schema details live in [spec 211](../../../specs/211-delivery-graph/spec.md).
+
+**Workflow.** The planned graph maps onto the existing pipeline from brief validation through `do_check_pre_push` / CI (`10_ci-quality.yml`), cross-vendor R7 review, risk classification, dispatcher `GO` or owner approval, and `do_spl_push_master` + deploy, adding a new circuit-breaker escalation at `max_retries` (default `3`; today's fleet has only vendor failover after 2 failed tries and no circuit breaker):
+
+```dot
+digraph delivery_flow {
+    rankdir=TB;
+    fontname="sans-serif";
+    node [fontname="sans-serif", fontsize=11];
+    edge [fontname="sans-serif", fontsize=10];
+
+    validate_spec [label="validate_spec\n(brief header & acceptance)", shape=box, style="filled", fillcolor="#dbeafe", color="#1d4ed8", fontcolor="#1e3a8a"];
+    code_agent [label="code_agent\n(coding lane)", shape=box, style="rounded,filled", fillcolor="#fef3c7", color="#d97706", fontcolor="#78350f"];
+    deterministic_gates [label="deterministic_gates\n(do_check_pre_push + CI)", shape=box, style="filled", fillcolor="#dbeafe", color="#1d4ed8", fontcolor="#1e3a8a"];
+
+    subgraph cluster_parallel_review {
+        label="parallel_review";
+        style="rounded,dashed";
+        color="#64748b";
+        parallel_review [label="parallel_review\n(cross-vendor R7)", shape=box, style="dashed", color="#64748b"];
+        logic_review_agent [label="logic_review_agent", shape=box, style="rounded,filled", fillcolor="#fef3c7", color="#d97706", fontcolor="#78350f"];
+        security_contract_agent [label="security_contract_agent", shape=box, style="rounded,filled", fillcolor="#fef3c7", color="#d97706", fontcolor="#78350f"];
+        classify_risk [label="classify_risk", shape=box, style="filled", fillcolor="#dbeafe", color="#1d4ed8", fontcolor="#1e3a8a"];
+
+        parallel_review -> logic_review_agent;
+        parallel_review -> security_contract_agent;
+        parallel_review -> classify_risk;
+    }
+
+    triage_review [label="triage_review\n(W/N blockers & journal)", shape=box, style="filled", fillcolor="#dbeafe", color="#1d4ed8", fontcolor="#1e3a8a"];
+    generate_pr_brief [label="generate_pr_brief\n(5-line summary + poll)", shape=box, style="rounded,filled", fillcolor="#fef3c7", color="#d97706", fontcolor="#78350f"];
+    human_review [label="human_review\n(GO / owner interrupt)", shape=diamond, style="filled", fillcolor="#fee2e2", color="#dc2626", fontcolor="#7f1d1d"];
+    merge_queue [label="merge_queue\n(push_master + deploy)", shape=box, style="filled", fillcolor="#dbeafe", color="#1d4ed8", fontcolor="#1e3a8a"];
+    escalate_human [label="escalate_human\n(BLOCKED BY + onhold / blocked)", shape=diamond, style="filled", fillcolor="#fee2e2", color="#dc2626", fontcolor="#7f1d1d"];
+    END [label="END", shape=oval, style="filled", fillcolor="#f3f4f6", color="#6b7280", fontcolor="#111827"];
+
+    validate_spec -> code_agent [label="pass"];
+    validate_spec -> escalate_human [label="fail/ambiguous"];
+    code_agent -> deterministic_gates;
+
+    deterministic_gates -> merge_queue [label="pass & docs/tests only"];
+    deterministic_gates -> parallel_review [label="pass"];
+    deterministic_gates -> code_agent [label="fail (ci_retries < max_retries)"];
+    deterministic_gates -> escalate_human [label="fail (ci_retries >= max_retries)"];
+
+    logic_review_agent -> triage_review;
+    security_contract_agent -> triage_review;
+    classify_risk -> triage_review;
+
+    triage_review -> code_agent [label="blockers (review_retries < max_retries)"];
+    triage_review -> escalate_human [label="blockers (review_retries >= max_retries)"];
+    triage_review -> merge_queue [label="clean & risk == low"];
+    triage_review -> generate_pr_brief [label="clean & risk in (medium, high)"];
+
+    generate_pr_brief -> human_review;
+    human_review -> merge_queue [label="approved"];
+    human_review -> code_agent [label="rejected"];
+
+    merge_queue -> END;
+    escalate_human -> END;
+
+    subgraph cluster_legend {
+        label="Legend";
+        style="rounded";
+        color="#cbd5e1";
+        legend_gate [label="deterministic gate", shape=box, style="filled", fillcolor="#dbeafe", color="#1d4ed8", fontcolor="#1e3a8a"];
+        legend_agent [label="LLM agent", shape=box, style="rounded,filled", fillcolor="#fef3c7", color="#d97706", fontcolor="#78350f"];
+        legend_human [label="human checkpoint", shape=diamond, style="filled", fillcolor="#fee2e2", color="#dc2626", fontcolor="#7f1d1d"];
+        legend_gate -> legend_agent -> legend_human [style=invis];
+    }
+}
+```
+
+**State and pipeline mapping (spec 211 §1).** `DeliveryState` will track `task_id`, `spec`, `branch_name`, `touched_files`, `diff_lines`, `risk_tier` (`low` = docs/tests only, `medium` = standard code, `high` = `REVIEW_HIGH_RISK_RX` / `Owner-go:` paths), `deterministic_errors`, `review_blockers` (`W<n>`), `review_nitpicks` (`N<n>`), `ci_retries`, `review_retries`, `max_retries` (default `3`), `pr_brief`, and `status` (`in_progress`, `awaiting_human`, `merged`, `escalated`). In the planned build, nodes will be colour-coded by class in `delivery_flow.dot`: deterministic gates (`#dbeafe`), LLM agents (`#fef3c7`), and human checkpoints (`#fee2e2`). Docs/tests-only changes will fast-path from `deterministic_gates` to `merge_queue` (planned; today every change runs R7).
+
+**The edit loop (spec 211 §2).** Once built, flow changes will be agreed in a `t1` discussion, then a coding lane will update `graph.py` (raising `GRAPH_VERSION`), regenerate `delivery_flow.dot` via `do_delivery_graph_export`, and update the planned `AGENTS_WORKFLOW.md` Qto doc (rendered in the WUI via ` ```dot ` and exported to `master` via `do_spl_doctree_export_md`). `do_delivery_graph_check` and `tests/test_graph_transitions.py` (both new in the build) will fail on any drift between `graph.py`, `delivery_flow.dot`, and `AGENTS_WORKFLOW.md`.
+
+**Local setup (spec 211 §3).** The Python package will live at `csi-spl-orc/lib/python/delivery-graph/` (Poetry, Python `^3.10`, `langgraph`, `pytest` with 100% branch coverage, `ruff`, `mypy`) and run inside Docker (`csi-spl-orc/src/docker/delivery-graph/Dockerfile`, with `graphviz` installed) as the `delivery-graph` service in `csi-spl-orc/src/docker/docker-compose-tf-infra.yaml` beside `conf-validator`, driven by `csi-spl-orc/src/make/delivery-graph.func.mk`.

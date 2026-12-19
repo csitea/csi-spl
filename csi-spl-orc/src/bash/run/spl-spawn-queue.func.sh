@@ -459,10 +459,12 @@ spl_spawn_q_reply() {  # ROW BY TEXT
 
 # One op on the hub, the answer's row on stdout (and mirrored into the
 # journal). 3 = the ask is already closed (the hub's 409, printed).
-spl_spawn_q_op() {  # OP ID BY [REASON] [PLACEMENT] [CLASS] [FLAG] [FLAG_MSG]
+# ISSUE and BRIEF (queue only, SPL-8520): the row's issue key and its brief
+# file, put as a hub blob any box's placer reads (spl_spawn_brief_fetch).
+spl_spawn_q_op() {  # OP ID BY [REASON] [PLACEMENT] [CLASS] [FLAG] [FLAG_MSG] [ISSUE] [BRIEF]
   local out row
   if ! out="$(spl_asks_hub "$1" --fleet "$LANE_FLEET" --id "$2" --by "$3" --reason "${4:-}" ${5:+--placement "$5"} \
-    ${6:+--class "$6"} ${7:+--flag "$7"} ${8:+--flag-msg "$8"} 2>&1)"; then
+    ${6:+--class "$6"} ${7:+--flag "$7"} ${8:+--flag-msg "$8"} ${9:+--issue "$9"} ${10:+--brief "${10}"} 2>&1)"; then
     if grep -q 'ask_closed' <<<"$out"; then do_log "WARN ask ${2:0:8}: $(tail -1 <<<"$out")" >&2; return 3; fi
     do_log "WARN the hub did not take the $1 of ask ${2:0:8}: $(tail -1 <<<"$out" | cut -c1-200)" >&2
     return 1

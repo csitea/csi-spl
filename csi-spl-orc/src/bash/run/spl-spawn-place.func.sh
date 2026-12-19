@@ -416,6 +416,7 @@ spl_spawn_place_tick() {  # HOLDER [home]
   spl_ww_state
   [[ -n "$home" ]] || spl_spawn_group_feed "$holder"
   all="$(spl_spawn_q_rows)" || { do_log "WARN the hub did not answer: nothing placed this tick"; return 0; }
+  declare -F spl_spawn_brief_fetch >/dev/null || source "${BASH_SOURCE[0]%/*}/spl-spawn-brief-fetch.func.sh"; spl_spawn_brief_fetch "$all"  # SPL-8520
   if [[ -z "$home" ]] && spl_spawn_place_stalled "$holder" "$all"; then
     all="$(spl_spawn_q_rows)" || return 0
   fi

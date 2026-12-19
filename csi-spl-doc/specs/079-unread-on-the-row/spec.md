@@ -124,4 +124,4 @@ New hub counters or endpoints. Changing what Flow counts (062). Mobile-only pres
 | v0.1.4 | FR-005: a line whose topic has no live card is not counted (hub, SPL-2506 send-back) | c-455 |
 | v0.1.5 | FR-005: a topic whose card is not its opening line still shows its card on the channel list (SPL-8581) | c-285 |
 
-<!-- version: 0.1.5 · updated: 2026-12-19 · last-edit: 2026-12-19T19:30:00Z -->
+<!-- version: 0.1.5 · updated: 2026-12-19 · last-edit: 2026-12-19T16:17:57Z -->

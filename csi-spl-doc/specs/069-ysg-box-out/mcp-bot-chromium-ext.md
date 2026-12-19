@@ -53,7 +53,11 @@ browser belongs to a person, so closing it would close their window.
    drives a browser the owner sees, so only the owner sets the switch, for
    a seat the owner asked for. No agent seat config carries it, and
    `do_spl_mcp_seat_headless` removes every `--extension` entry from agent
-   seat configs.
+   seat configs. Every `install.sh --fleet` run as the agent user drops them
+   too (step `y21-agent-browser-mcp.sh`, SPL-8554), with any entry on the
+   owner's Chrome or Chromium profile: an agent that needs a browser opens
+   its own headless Chromium profile (`cr-profile-<ID>`), never the owner's
+   Chrome (owner, 2026-12-19).
 4. Without a `PLAYWRIGHT_MCP_EXTENSION_TOKEN`, the person clicks **Allow** in
    the browser on each new connection and picks the tab group the agent may
    use. A token skips that prompt. It is a secret, so keep it only in the

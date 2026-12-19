@@ -95,6 +95,11 @@ prints one line per headed config and per owner-browser entry (an
 Chromium profile) in the agent user's CLI configs, then the before and after
 counts; `DRY_RUN=0` writes them and keeps each changed agent config as
 `<file>.bak-<ts>`. A running agent CLI picks the change up on its restart.
+`install.sh --fleet`, run as the agent user, drops the same owner-browser
+entries from agy's, claude's and qwen's MCP configs on every run
+(`spool-install/steps/y21-agent-browser-mcp.sh`, SPL-8554; owner
+2026-12-19: an agent opens Chromium, "NOT chrome"), so a hand-added
+`--extension` relay does not outlive the next install.
 
 <a id="ws-doc-6372ff4a-f784-49b6-bac8-f05bfa9f15e4"></a>
 ## 4. Idle timeout
@@ -130,7 +135,9 @@ is the reaper's suite (master guard, liveness, age).
 `tests/test-seat-headless.sh` proves a generated seat config is headless and
 runs no `--extension` server, that only `MCP_BOT_OWNER_BROWSER=1` opens a
 window or starts the extension launcher, and the dry run and the write of
-`do_spl_mcp_seat_headless`.
+`do_spl_mcp_seat_headless`. The install half, the spool-install step
+`y21-agent-browser-mcp.sh`, is gated by
+`../spool-install/tests/test-y21-agent-browser-mcp.sh`.
 
 `tests/test-chrome-idle.sh` needs no browser: a fake `npx` records the bytes
 the server is sent, and sleeping processes carrying `--user-data-dir` stand in

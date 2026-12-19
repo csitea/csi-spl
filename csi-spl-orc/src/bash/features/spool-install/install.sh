@@ -106,6 +106,12 @@
 #      agy-allow.list, in ~/.gemini/config/rules; no list = no index
 #      (steps/y20-agy-memory.sh; both users of a box:
 #      ./run -a do_spl_agy_memory_install)
+#   6j. only with --fleet, and only as the agent user (SPOOL_AGENT_USER, else
+#      the box config's): no agent CLI drives the owner's browser - every MCP
+#      server entry in agy's, claude's and qwen's config that runs
+#      @playwright/mcp --extension or names the owner's Chrome or Chromium
+#      profile is dropped (backup first; steps/y21-agent-browser-mcp.sh,
+#      SPL-8554); an agent's browser is its own headless Chromium profile
 # Re-running it is safe: every step checks before it changes anything.
 #
 # Options:
@@ -1132,6 +1138,7 @@ source "$_here/steps/y9-vendor-lane-rule.sh" && spool_install_vendor_lane_rule |
 [ "$FLEET" = 1 ] && { . "$_here/steps/y16-git-pager-off.sh" && spool_install_git_pager_off "$HOME" "$DRY" || die 7 "git pager: cannot set core.pager in $HOME's git config"; }
 [ "$FLEET" = 1 ] && { . "$_here/steps/y18-grok-memory.sh" && spool_install_grok_memory "$HOME" "$DRY" || die 7 "grok memory: cannot link the claude memory index into $HOME/.grok/rules"; }
 [ "$FLEET" = 1 ] && { . "$_here/steps/y20-agy-memory.sh" && spool_install_agy_memory "$HOME" "$DRY" || die 7 "agy memory: cannot write the allow-listed memory index into $HOME/.gemini/config/rules"; }
+. "$_here/steps/y21-agent-browser-mcp.sh" && spool_install_agent_browser_mcp "$HOME" "$DRY" "$FLEET" || die 6 "agent browser MCP: cannot drop the owner-browser entries from the agent CLI MCP configs"
 [ "$FLEET" = 1 ] && { . "$_here/steps/y19-git-credential-store.sh" && spool_install_git_credential_store "$DRY" || die 7 "git credentials: cannot remove credential.helper=store or empty ~/.git-credentials"; }
 . "$_here/steps/y13-force-push-guard.sh" && spool_install_force_push_guard "$HOME" "$DATA" "$DRY" "$FLEET" || die 7 "force-push-guard: cannot wire the force-push block into the harness settings"
 [ "$SKILLS" = 1 ] && { . "$_here/steps/y6-graft.sh" && y6_graft_install "$ORC" "$BIN" "$DRY" || die 6 "the graft step (spec 069 Y6) failed"; }

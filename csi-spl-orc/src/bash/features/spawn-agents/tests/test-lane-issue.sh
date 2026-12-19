@@ -692,5 +692,80 @@ echo "2026-11-22T11:10:00Z $b..$(git -C "$R" rev-parse HEAD)" >"$SPOOL_ROOT/c-11
 g checkout -q master
 gate "$T_SCRIPTS" c-116
 eq "S7 shared, its pushed commit is on a review branch, not the trunk: refused" 3 "$RC"
+# --- Y. a READY worker on its own issue (SPL-8506) ---------------------------
+# A worker that filed its own issue pushes its review branch, sends READY to
+# the dispatch holder and exits at once (owner 67117faf); its issue stays wip
+# until a lander lands the branch. The gate passes it only when the READY's
+# branch is on origin at a sha the READY names, the tree is clean and nothing
+# is unpushed; it writes no issue-end and leaves the issue wip.
+CTL_RDY="$T_TMP/ctl-rdy/spawn-agents"; mkdir -p "$CTL_RDY"
+cp -r "$T_FEAT/scripts" "$T_FEAT/lib" "$CTL_RDY/"
+sed -i '/li_ready_pushed "\$root"/d' "$CTL_RDY/lib/lane-issue.inc.sh"
+check "control: the copy has no READY step" sh -c "! grep -q 'li_ready_pushed \"\$root\"' '$CTL_RDY/lib/lane-issue.inc.sh'"
+YW="$T_TMP/yw"; git clone -q "$T_TMP/origin.git" "$YW" 2>/dev/null
+yg() { git -C "$YW" -c user.name='FirstName LastName' -c user.email=dev@example.com "$@"; }
+yg checkout -q -b review/c-120-ready-exit
+echo y1 >"$YW/y1.txt"; yg add y1.txt && yg commit -q -m 'fix(orc, SPL-120): the thing'
+yg push -q origin review/c-120-ready-exit 2>/dev/null
+YSHA="$(yg rev-parse HEAD)"
+rv c-120 SPL-120 '' 'Lane brief: fix the thing' 'Issue-Note: the spawn files it'
+mkdir -p "$SPOOL_ROOT/c-120/outbox"
+ready() {  # ID TO KIND BODY: one message in ID's outbox
+  N=$((N + 1))
+  jq -n --arg id "$(printf 'd%07d-0000-4000-8000-000000000000' "$N")" --arg to "$2" --arg k "$3" --arg b "$4" \
+    '{v: 1, msg_id: $id, ts: "2026-12-19T03:00:00Z", from: "c-120", to: $to, kind: $k, task_id: "t", body: $b, files: []}' \
+    >"$SPOOL_ROOT/$1/outbox/r-$N.json"
+}
+gatew() {  # SCRIPTS ID -> rc in $RC, stderr in $T_TMP/e (the worker's worktree)
+  (cd "$YW" && SPOOL_AGENT_ID="$2" bash "$1/kill-your-self-report.sh" --gate "$YW" 2>"$T_TMP/e" >/dev/null); RC=$?
+}
+gatew "$T_SCRIPTS" c-120
+eq "Y0 (c) own issue wip, no READY in the outbox: refused" 3 "$RC"
+has "Y0 ... as wip" "issue SPL-120 is still wip" "$(cat "$T_TMP/e")"
+gatew "$CTL_RDY/scripts" c-120
+eq "Y0 (c) control (no READY step): refused too" 3 "$RC"
+ready c-120 c-003@sat result "READY SPL-120. Branch: review/c-120-ready-exit, head ${YSHA:0:7}0000 (not this sha)."
+gatew "$T_SCRIPTS" c-120
+eq "Y1 (b) READY names a sha that is not the branch's on origin: refused" 3 "$RC"
+has "Y1 ... as wip" "issue SPL-120 is still wip" "$(cat "$T_TMP/e")"
+gatew "$CTL_RDY/scripts" c-120
+eq "Y1 (b) control: refused too" 3 "$RC"
+rm -f "$SPOOL_ROOT/c-120/outbox/"*.json
+ready c-120 c-003@sat result "READY SPL-120 (review result: none).
+
+- Branch: review/c-120-ready-exit, head ${YSHA:0:10}"
+gatew "$T_SCRIPTS" c-120
+eq "Y2 (a) READY to the holder, its branch sha on origin, tree clean, nothing unpushed: exits" 0 "$RC"
+has "Y2 ... the line names the branch, the sha and that the issue stays wip" "issue gate: SPL-120 READY d" "$(cat "$T_TMP/e")"
+has "Y2 ... branch and sha" "review/c-120-ready-exit at ${YSHA:0:12} is on origin" "$(cat "$T_TMP/e")"
+has "Y2 ... left for the lander" "the issue is left wip for the lander" "$(cat "$T_TMP/e")"
+gatew "$CTL_RDY/scripts" c-120
+eq "Y2 (a) control (no READY step, as on origin/master before SPL-8506): refused" 3 "$RC"
+has "Y2 control ... as wip" "issue SPL-120 is still wip" "$(cat "$T_TMP/e")"
+check "Y3 (d) the issue is unchanged after Y2: no end record" test ! -e "$SPOOL_ROOT/c-120/lifetime/issue-end"
+eq "Y3 (d) ... the lane's issue is still SPL-120" SPL-120 "$(cat "$SPOOL_ROOT/c-120/lifetime/issue")"
+eq "Y3 (d) ... and the hub still reads wip" "$(printf 'issue-status\tSPL-120\twip')" "$("$RV_STUB" SPL-120)"
+echo dirty >"$YW/y1.txt"
+gatew "$T_SCRIPTS" c-120
+eq "Y4 the same READY, a dirty tree: refused" 3 "$RC"
+yg checkout -q -- y1.txt
+echo y5 >"$YW/y5.txt"; yg add y5.txt && yg commit -q -m 'fix(orc, SPL-120): more, not pushed'
+gatew "$T_SCRIPTS" c-120
+eq "Y5 the same READY, an unpushed commit on top: refused" 3 "$RC"
+yg reset -q --hard "$YSHA"
+gatew "$T_SCRIPTS" c-120
+eq "Y5 ... back on the pushed sha: exits again" 0 "$RC"
+rm -f "$SPOOL_ROOT/c-120/outbox/"*.json
+ready c-120 c-555 result "READY SPL-120. Branch: review/c-120-ready-exit, head ${YSHA:0:10}"
+gatew "$T_SCRIPTS" c-120
+eq "Y6 READY to a peer that is neither a role seat nor the reporter: refused" 3 "$RC"
+rm -f "$SPOOL_ROOT/c-120/outbox/"*.json
+ready c-120 c-003@sat note "READY SPL-120. Branch: review/c-120-ready-exit, head ${YSHA:0:10}"
+gatew "$T_SCRIPTS" c-120
+eq "Y7 a READY sent as kind note, not result: refused" 3 "$RC"
+rm -f "$SPOOL_ROOT/c-120/outbox/"*.json
+ready c-120 c-003@sat result "READY SPL-120. Branch: review/c-120-no-such-branch, head ${YSHA:0:10}"
+gatew "$T_SCRIPTS" c-120
+eq "Y8 READY names a branch origin does not have: refused" 3 "$RC"
 unset LI_HUB_STATUS_CMD
 t_done

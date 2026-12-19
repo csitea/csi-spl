@@ -643,6 +643,36 @@ li_shared_row() {
   return 0
 }
 
+# li_ready_pushed ROOT ID WORKDIR KEY (SPL-8506): a worker that filed its own
+# issue sends READY and exits at once (owner 67117faf); its issue stays wip
+# until a lander lands the branch, so li_gate would trap it. 0: the newest
+# READY (kind result, body opens READY) in <ROOT>/<ID>/outbox went to a role
+# seat or the lane's reporter (REP_TO), names a review/ or wip/ branch, and
+# `git ls-remote origin` shows that branch at a sha the READY names (7+ hex);
+# WORKDIR is clean and HEAD is that sha or behind it (nothing unpushed). One
+# stderr line; the issue is not read or written (left wip for the lander).
+# 1: anything else (the gate goes on and refuses as before).
+li_ready_pushed() {
+  local w="$3" f body to br rsha tok ok=""
+  f="$(find "$1/$2/outbox" -maxdepth 1 -type f -name '*.json' -print0 2>/dev/null |
+    xargs -0 -r jq -r 'select(type == "object" and .kind == "result" and ((.body // "") | test("^([[:space:]]|[*_#>`])*READY"))) | [(.ts // ""), input_filename] | @tsv' 2>/dev/null |
+    sort | tail -n 1 | cut -f2)"
+  [ -n "$f" ] || return 1
+  body="$(jq -r '.body // ""' "$f" 2>/dev/null)" to="$(jq -r '.to // ""' "$f" 2>/dev/null)"
+  to="${to%@*}"
+  if ! { declare -F send_role_seat >/dev/null && send_role_seat "$to"; } && [ "$to" != "${REP_TO%@*}" ]; then return 1; fi
+  br="$(printf '%s\n' "$body" | grep -oE '(review|wip)/[A-Za-z0-9][A-Za-z0-9._/-]*[A-Za-z0-9]' | sed -n 1p)"
+  [ -n "$br" ] || return 1
+  rsha="$(timeout 30 git -c safe.directory='*' -C "$w" ls-remote origin "refs/heads/$br" 2>/dev/null | awk 'NR == 1 { print $1 }')"
+  [[ "$rsha" =~ ^[0-9a-f]{40}$ ]] || return 1
+  while read -r tok; do [ "${rsha#"$tok"}" != "$rsha" ] && ok=1; done < <(printf '%s\n' "$body" | grep -oE '\b[0-9a-f]{7,40}\b')
+  [ -n "$ok" ] || return 1
+  [ -z "$(li_git "$w" status --porcelain 2>/dev/null)" ] || return 1
+  li_git "$w" merge-base --is-ancestor HEAD "$rsha" 2>/dev/null || return 1
+  echo "issue gate: $4 READY $(jq -r '.msg_id // "" | .[0:8]' "$f" 2>/dev/null) to $to: $br at ${rsha:0:12} is on origin, the worktree clean and nothing unpushed; the issue is left wip for the lander" >&2
+  return 0
+}
+
 # li_gate SPOOL_ROOT ID WORKDIR: 0 = the lane may exit; 3 = refused, one line
 # on stderr naming what is missing and the command that fixes it. With no
 # landed commit and no end reason it asks the hub last: an issue the
@@ -672,6 +702,7 @@ li_gate() {
       echo "issue gate: $key done on the hub (no landed commit)" >&2
       return 0
     fi
+    li_ready_pushed "$root" "$id" "$3" "$key" && return 0
     echo "exit-clean refused: issue $key is still wip: no commit on $(li_trunk "$w" || echo origin/master) closes it (a fix|feat|perf|refactor subject with $key in its scope, or a 'Closes: $key' trailer; fetch first) and no end reason; land a commit citing $key, or end it: $(li_end_cmd "$id"); work landed in another repo: $(li_landed_cmd "$id"); apply-only work: $(li_applied_cmd "$id")" >&2
     return 3
   fi

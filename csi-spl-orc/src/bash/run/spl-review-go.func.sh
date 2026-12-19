@@ -1348,6 +1348,63 @@ for l in sys.stdin.read().split("\n"):
 '
 }
 
+# _spl_review_go_not_said: stdin to stdout, the instruction text less what
+# only reports or forbids a keyword (SPL-8595; rc 4 held the SPL-8471 and
+# SPL-8507 GOs, each ruled a false hold by hand): (1) a section whose heading
+# opens with Defect(s) or Measurement(s) (its subheadings too, up to the next
+# heading at its level or higher), as Measured / Observed already are; (2) a
+# line whose label, after list or quote marks and `**`, is Defect(s),
+# Measured, Measurement(s), Observed, Symptom(s) or Evidence, then `:` or a
+# `(...)` and `:`; (3) in a line that names measured / measurement / observed
+# or `n=<digit>`, a backticked span after that word, not right after run /
+# re-run / then / apply / execute / do, and followed by `->`, `→` or
+# `on <box>:` (a command and its result); (4) a `"..."` or `“...”` quote after Advice,
+# prints, printed, output, message, shows, warns or
+# suggests in the same line (a check's text quoted, not a step); (5) a
+# prohibition: a sentence that opens (after marks) with Do not, Don't or Never
+# loses its words up to the first `,` `;` `:` (a colon right after the
+# opening word is its label), `—`, or then / but / instead / otherwise; what
+# follows still counts (`Never skip the plan; then run ...`). A line that is
+# only a `Do NOT:` / `Never:` label drops the list items right under it, up
+# to a blank or non-item line. Any other shape still holds.
+_spl_review_go_not_said() {
+  python3 -c '
+import re, sys
+MARK = r"^[\s>*|-]*(?:[0-9]+[.)]\s*)?(?:\*\*)?"
+HEAD = re.compile(r"(?i)^(?:defects?|measurements?)\b")
+LABEL = re.compile(MARK + r"(?i:defects?|measured|measurements?|observed|symptoms?|evidence)(?:\*\*)?\s*(?:\([^)]*\))?\s*(?:\*\*)?:")
+MEAS = re.compile(r"(?i)\b(?:measured|measurements?|observed)\b|\bn=[0-9]")
+RES = re.compile(r"`[^`\n]*`(?=\s*(?:->|→|on\s+[\w.@-]+:))")
+QUOTE = re.compile(r"(?i)(\b(?:advice|prints?|printed|output|message|shows|warns|suggests)\b[^\"“\n]*)(?:\"[^\"\n]*\"|“[^”\n]*”)")
+NEG = re.compile(MARK + r"(?i:do\s+not|don[\x27\u2019]t|never)\b\s*(?::\s*)?")
+CUT = re.compile(r"(?i)[,;:—]|\b(?:then|but|instead|otherwise)\b")
+ITEM = re.compile(r"^\s*(?:[-*+]|[0-9]+[.)])\s")
+STEP = re.compile(r"(?i)\b(?:run|re-run|then|apply|execute|do)\s+\Z")
+def neg(s):
+    m = NEG.match(s)
+    if not m:
+        return s
+    c = CUT.search(s, m.end())
+    return s[:m.start()] + (s[c.start():] if c else "")
+out, skip, items = [], 0, False
+for l in sys.stdin.read().split("\n"):
+    h = re.match(r"(#{1,6})\s+(.*)", l)
+    if h and not (skip and len(h.group(1)) > skip):
+        skip = len(h.group(1)) if HEAD.match(h.group(2).strip()) else 0
+    if skip or LABEL.match(l):
+        continue
+    if items and ITEM.match(l):
+        continue
+    items = bool(re.fullmatch(MARK + r"(?i:do\s+not|don[\x27\u2019]t|never)(?:\*\*)?\s*:?\s*(?:\*\*)?\s*", l))
+    m = MEAS.search(l)
+    if m:
+        l = RES.sub(lambda r: r.group(0) if r.start() < m.start() or STEP.search(l, 0, r.start()) else "", l)
+    l = QUOTE.sub(r"\1", l)
+    out.append("".join(neg(s) for s in re.split(r"(?<=[.!?])(?=\s)", l)))
+print("\n".join(out))
+'
+}
+
 # _spl_review_go_owner_go <author brief> <holder>: 0 when the brief's
 # instruction text (_spl_review_go_instr) names no owner-go keyword, or its
 # `Owner-go: <msg id>` names a message from HUM-<n> found in the holder's
@@ -1365,7 +1422,7 @@ _spl_review_go_owner_go() {
   local kw id text b='(^|[^-_./[:alnum:]]|(^|[^_[:alnum:]])[-./])' a='([^-_./[:alnum:]]|$|[-./]([^_[:alnum:]]|$))'
   local fixed='do-provision|do_provision|do-tf-apply|do_tf_apply|do_spl_desk_up|PROBE_PRD_GO|DRY_RUN=0|ENV=prd|service account key|/etc/'
   text="$(_spl_review_go_instr "$1")" || text="$(cat "$1")"
-  text="$(_spl_review_go_not_task <<<"$text" | _spl_review_go_prose_slash)"
+  text="$(_spl_review_go_not_said <<<"$text" | _spl_review_go_not_task | _spl_review_go_prose_slash)"
   kw="$(grep -oiE "${b}apply${a}" <<<"$text" | grep -oiE 'apply')"
   [[ -n "$kw" ]] || kw="$(grep -oE "${fixed}|${b}(IAM|billing)${a}" <<<"$text" | grep -oE "${fixed}|IAM|billing")"
   [[ -n "$kw" ]] || return 0
@@ -1625,7 +1682,7 @@ _spl_review_go_one() {
   fi
   (( rc == 0 )) || { _spl_review_go_hold "$@" 8 "review line check failed (rc $rc): $(tail -n2 <<<"$why" | paste -sd' ')"; return 8; }
   if [[ "$why" != *"DOCS-ONLY "* ]]; then
-    why="$(_spl_review_go_c4_missing "$abrief" "$line")" ||
+    why="$(_spl_review_go_c4_missing "$abrief" "$line" "$brief")" ||
       { _spl_review_go_hold "$@" 12 "review ran:/read: misses brief-named test(s) (C4): $why"; return 12; }
   fi
   why="$(_spl_review_go_tip "$branch")"
@@ -2219,8 +2276,50 @@ print("\n".join(lines))
 EOF_PY
 }
 
-# _spl_review_go_c4_missing <author brief> <review line>: rc 0 when every test
-# the author brief's instruction text requires is named in ran: or as `NOT RUN
+# _spl_review_go_c4_narrow <reviewer brief>: stdin (_spl_review_go_c4_lines)
+# to stdout, narrowed to the holder's later scope (SPL-8595; SPL-8501 held
+# rc 12 on a brief-named test the holder had taken out of the lane, then a
+# GO by hand). The reviewer brief's section whose heading opens with `Scope
+# as narrowed` (any case and level, its subheadings too, up to the next
+# heading at its level or higher) names the tests C4 reads: a test name of
+# the author brief that the section does not name is cut, and the section's
+# own test names are added, so they are required. The rule is the reviewer
+# brief's section, not "the reviewed range does not touch the test": a brief
+# often names a test the lane must run but not edit, and that one must stay
+# required. No such section, no reviewer brief (a cross-box review-verified
+# note carries none), or a section that names no test: stdin unchanged
+# (fails closed); no stdin (an unreadable author brief), no output. The first line (the brief's own id) is kept as it is.
+_spl_review_go_c4_narrow() {
+  python3 -c '
+import re, sys
+TEST = re.compile(r"(?<![\w/.-])(?:[A-Za-z0-9._-]+/)*([A-Za-z0-9._-]+\.(?:tst\.sh|test\.mjs)|test-[A-Za-z0-9._-]+\.sh|rc[0-9]{2}[A-Za-z0-9._-]*\.sh)(?![\w-]|\.[\w/-])")
+src = sys.stdin.read()
+if not src:
+    sys.exit(0)
+src = src.rstrip("\n").split("\n")
+try:
+    rev = open(sys.argv[1], encoding="utf-8", errors="replace").read().split("\n")
+except OSError:
+    rev = []
+sec, lvl = [], 0
+for l in rev:
+    h = re.match(r"(#{1,6})\s+(.*)", l)
+    if h and not (lvl and len(h.group(1)) > lvl):
+        lvl = len(h.group(1)) if re.match(r"(?i)scope as narrowed\b", h.group(2).strip()) else 0
+    elif lvl:
+        sec.append(l)
+keep = list(dict.fromkeys(TEST.findall("\n".join(sec))))
+if not keep:
+    print("\n".join(src))
+    sys.exit(0)
+cut = lambda m: m.group(0) if m.group(1) in keep else ""
+print("\n".join(src[:1] + [TEST.sub(cut, l) for l in src[1:]] + ["Scope as narrowed: " + " ".join(keep)]))
+' "${1:-/dev/null}"
+}
+
+# _spl_review_go_c4_missing <author brief> <review line> [<reviewer brief>]:
+# rc 0 when every test (as the reviewer brief's `Scope as narrowed` leaves
+# them, _spl_review_go_c4_narrow) the author brief's instruction text requires is named in ran: or as `NOT RUN
 # <item>: <why>` in read: (check [12], rulebook C4 rounds-rulebook.md:126);
 # else the missing items, comma-separated, on stdout and rc 1. A sibling row's
 # rc<NN>-<round>.sh is skipped only when <round> is the brief's own round (the
@@ -2236,7 +2335,7 @@ EOF_PY
 # lines are read like prose (b55-02, as b54-02 made it for owner-go: a test
 # the brief names only in a fenced block under `## Do` is required).
 _spl_review_go_c4_missing() {
-  python3 - <(_spl_review_go_c4_lines "$1") "$2" <<'EOF_PY'
+  python3 - <(_spl_review_go_c4_lines "$1" | _spl_review_go_c4_narrow "${3:-}") "$2" <<'EOF_PY'
 import re, sys
 path, line = sys.argv[1:3]
 if " ran: " not in line:

@@ -2411,6 +2411,69 @@ for p in 'do-provision|ctrl_provision' 'DRY_RUN=0|ctrl_toolchain'; do
   f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 52000000-0000-4000-8000-000000000002)
   run REVIEW_GO_MSG="$f"; refused "52. control: ${p#*|} still holds" $? 4 "owner-go keyword '${p%%|*}'"
 done
+# --- 58. a keyword that a brief only reports or forbids; C4 as the holder narrowed it (SPL-8595) -------------
+# rc 4 held SPL-8471 (a-099's PASS b0a78a61): its brief names DRY_RUN=0 only
+# in its Defect text, a check's quoted Advice and a Do NOT line; and SPL-8507
+# (review 926ee0e0): ENV=prd only in its measurement line. rc 12 held
+# SPL-8501 (a-110's PASS e3bb746b) on a brief-named test the holder had taken
+# out of the lane (c-003 3d17abda). Each was ruled a false hold by hand. The
+# red lines are those briefs' shapes (want 0); the controls run the keyword.
+B58="$T/b58" && rm -rf "$B58" && mkdir -p "$B58"
+b58() { printf '%s\n' "$3" >"$B58/$2-$1.md"; }
+b58 red_8471_defect 0 $'## Defect (measured, n=1, sat, origin/master c4f23e0c19)\ndo_install_box_crons drops the paused marker: the next DRY_RUN=0 run of the installer re-enables the line.\n\n## Do\n1. Keep a paused line paused.'
+b58 red_8471_defect_label 0 $'## Do\n1. Keep a paused line paused.\n\nDefect (n=1): the next DRY_RUN=0 run re-enables a paused line.'
+b58 red_8471_advice 0 $'## Do\n1. Keep a paused line paused; the daily check prints Advice: "run DRY_RUN=0 ./run -a do_install_box_crons to re-install".'
+b58 red_8471_donot_label 0 $'## Do\n1. Keep a paused line paused.\n\nDo NOT: Run do_install_box_crons with DRY_RUN=0 on any box.'
+b58 red_8471_donot_items 0 $'## Do\n1. Keep a paused line paused.\n\n**Do NOT:**\n- Run do_install_box_crons with DRY_RUN=0 on any box.\n- Post in any topic.'
+b58 red_8471_never 0 $'## Do\n1. Keep a paused line paused. Never run do_install_box_crons with DRY_RUN=0 on a live box.'
+b58 red_8507_measured 0 $'## Do\n1. Fix the od-not-run rows. Measured n=1: `ENV=prd ./run -a do_spl_dispatch_check` on sat: 9 rows say od-not-run.'
+b58 red_8507_label 0 $'Measured (sat): `ENV=prd ./run -a do_spl_dispatch_check` -> 9 rows.\n\n## Do\n1. Fix the od-not-run rows.'
+b58 ctrl_do_step 1 $'## Defect\nthe next DRY_RUN=0 run re-enables it.\n\n## Do\n1. Then run `DRY_RUN=0 ./run -a do_install_box_crons` on deb.'
+b58 ctrl_prd_apply 1 $'## Do\n1. `ENV=prd make do-provision STEP=019`, then apply.'
+b58 ctrl_never_then 1 $'## Do\n- Never skip the plan; then run `DRY_RUN=0 ./run -a do_x`.'
+b58 ctrl_never_comma 1 $'## Do\nNever wait, run `DRY_RUN=0 ./run -a do_x`.'
+b58 ctrl_after_donot_items 1 $'**Do NOT:**\n- post in a topic\n\nRun `DRY_RUN=0 ./run -a do_x`.'
+b58 ctrl_quoted_step 1 $'## Do\nRun "DRY_RUN=0 ./run -a do_x".'
+b58 ctrl_measured_then_run 1 $'## Do\nAfter it is measured, run `DRY_RUN=0 ./run -a do_x` -> 0 rows.'
+b58 ctrl_result_no_measure 1 $'## Do\n- `ENV=prd ./run -a do_spl_dispatch_check` on sat: fix what it prints.'
+b58 ctrl_defect_word_step 1 $'## Do\n1. Fix the defect, then run `ENV=prd ./run -a do_x`.'
+# shellcheck disable=SC2016 # the script is single-quoted on purpose
+env SPOOL_ROOT="$S" bash -c 'source "$1" || exit 97
+  for b in "$2"/*.md; do _spl_review_go_owner_go "$b" c-002 >/dev/null; r=$?; echo "$(basename "$b" .md) $r"; done' _ "$FUNC" "$B58" >"$T/b58.out" 2>&1
+bad=$(awk '{ split($1, w, "-"); if (w[1] != $2) print }' "$T/b58.out")
+n=$(wc -l <"$T/b58.out")
+[[ -z "$bad" && $n == 17 ]] &&
+  pass "58. RED CONTROL: the 8 report / prohibition shapes pass the owner-go scan, the 9 keyword steps hold" ||
+  fail "58. scan n=$n (want 17), wrong: ${bad:-none} out=$(head -c 600 "$T/b58.out")"
+reset; abrief c-222 "$(cat "$B58/0-red_8471_donot_items.md")"$'\n\n'"$(cat "$B58/0-red_8471_defect.md")"
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 58000000-0000-4000-8000-000000000001)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 && $(gos) == 1 )) && pass "58. RED CONTROL: the SPL-8471 brief shape passes [4] -> GO" ||
+  fail "58. 8471 shape rc=$rc out=$(tail -2 "$T/out")"
+reset; abrief c-222 "$(cat "$B58/1-ctrl_do_step.md")"
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 58000000-0000-4000-8000-000000000002)
+run REVIEW_GO_MSG="$f"; refused "58. control: a Do step that runs DRY_RUN=0 still holds" $? 4 "owner-go keyword 'DRY_RUN=0'"
+# C4: the reviewer brief's `Scope as narrowed` section names the tests C4 reads
+narrow() { printf '\n## Scope as narrowed (c-003 3d17abda)\n%s\n\n## Report\nSend the verdict.\n' "$1" >>"$S/g-111/lifetime/brief.md"; }
+c4brief=$'## Do\n1. Fix the pool.\n2. Tests: `bash csi-spl-orc/src/bash/tests/foo.tst.sh` and `bash csi-spl-orc/src/bash/features/spawn-agents/tests/test-tmux-close-window-windowless.sh`.'
+reset; abrief c-222 "$c4brief"; narrow "Only foo.tst.sh: the windowless test is out of this lane."
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 58000000-0000-4000-8000-000000000003)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 && $(gos) == 1 )) && pass "58. RED CONTROL: a brief-named test the holder narrowed out, not in ran: -> GO" ||
+  fail "58. narrowed rc=$rc out=$(tail -2 "$T/out")"
+reset; abrief c-222 "$c4brief"
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 58000000-0000-4000-8000-000000000004)
+run REVIEW_GO_MSG="$f"; refused "58. control: no Scope as narrowed, the brief-named test missing from ran:" $? 12 "test-tmux-close-window-windowless.sh"
+reset; abrief c-222 "$c4brief"; narrow "Only the windowless test: test-tmux-close-window-windowless.sh."
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 58000000-0000-4000-8000-000000000005)
+run REVIEW_GO_MSG="$f"; refused "58. control: a narrowed-in brief-named test missing from ran:" $? 12 "test-tmux-close-window-windowless.sh"
+reset; abrief c-222 "$c4brief"; narrow "Nothing named here, the lane is smaller."
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 58000000-0000-4000-8000-000000000006)
+run REVIEW_GO_MSG="$f"; refused "58. control: a Scope as narrowed that names no test changes nothing" $? 12 "test-tmux-close-window-windowless.sh"
+reset; abrief c-222 "## Do"$'\n'"1. Fix it. Tests: \`bash csi-spl-orc/src/bash/tests/foo.tst.sh\`."; narrow "foo.tst.sh and bar.tst.sh."
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 58000000-0000-4000-8000-000000000007)
+run REVIEW_GO_MSG="$f"; refused "58. control: a test the narrowed scope adds is required" $? 12 "bar.tst.sh"
+
 # --- 53. the review-verified note of the other box (spec 206 F2, row R06, SPL-7833) -----------------------
 # vnote <file-ts> <from> <msg id> <line state> [brief text|-] [extra header tokens] [sha]: one
 # review-verified note in the holder's spool, as do_spl_review_verify sends it (the brief's text

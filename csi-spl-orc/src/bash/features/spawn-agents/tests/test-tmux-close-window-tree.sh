@@ -22,17 +22,25 @@ set -uo pipefail
 # shellcheck source=../../../tests/wait-event.inc.sh
 . "$T_REPO/csi-spl-orc/src/bash/tests/wait-event.inc.sh"
 t_sandbox
+# SPL-8491: every process this test starts carries T_STUB_OWNER; each stub
+# sources T_STUB_GUARD first (it closes the fds of the test's caller, a gate's
+# lock among them), and a detached watcher ends them all by pid once this test
+# is gone, a SIGKILL that skips the EXIT trap included (fixtures/t-stub-guard.sh).
+T_STUB_GUARD="$T_HERE/fixtures/t-stub-guard.sh"
+T_STUB_OWNER="$$:$(awk '{ sub(/.*\) /, ""); print $20 }' "/proc/$$/stat")"
+export T_STUB_GUARD T_STUB_OWNER
+( t_close_fds; exec setsid env -u T_STUB_OWNER bash "$T_STUB_GUARD" --watch "$T_STUB_OWNER" </dev/null >/dev/null 2>&1 ) &
+disown
 SUT="$T_SCRIPTS/tmux-close-window.sh"
 export CLOSE_LOG_DIR="$T_TMP/logs" SPOOL_BOX_TAG=tbox TCW_TREE_GRACE=2
 mkdir -p "$CLOSE_LOG_DIR" "$SPOOL_ROOT/agents" "$T_TMP/pids"
 PIDS="$T_TMP/pids"
-# Every stub writes its pid here; the end of the test ends whatever is left.
+# Every stub writes its pid here.
+# Ends every process the test started, by pid, launchers included, until none is
+# left: killing a CLI before its launcher let the launcher start it again, and
+# that one outlived even a green run (SPL-8491).
 finish() {
-  local f p
-  for f in "$PIDS"/*; do
-    [ -e "$f" ] || continue
-    p="$(cat "$f")"; [ -n "$p" ] && kill -KILL "$p" 2>/dev/null
-  done
+  env -u T_STUB_OWNER bash "$T_STUB_GUARD" --reap "$T_STUB_OWNER"
   t_cleanup
 }
 trap finish EXIT
@@ -43,8 +51,9 @@ t_tmux
 # writes its pid to $PIDS/TAG.cli / TAG.child.
 cat >"$T_TMP/seat.sh" <<'SEAT'
 #!/usr/bin/env bash
+. "$T_STUB_GUARD"
 setsid bash -c '
-  trap "" HUP; [ "$3" = stubborn ] && trap "" TERM
+  . "$T_STUB_GUARD"; trap "" HUP; [ "$3" = stubborn ] && trap "" TERM
   ( echo "$BASHPID" >"$4/$2.child"; exec -a "$1-child" sleep 600 ) &
   echo "$$" >"$4/$2.cli"; exec -a "$1" sleep 601' _ "$1" "$2" "${3:-}" "$PIDS" &
 [ "${ORPHAN:-}" = 1 ] && exit 0
@@ -68,7 +77,7 @@ record() {  # ID PANE PID - the identity record agent-identity.py writes
 }
 
 # --- 5. the look-alike and the other seat, alive through every case ------------------
-setsid bash -c 'trap "" HUP; echo "$$" >"$1/lookalike.cli"; exec -a claude sleep 601' _ "$PIDS" &
+setsid bash -c '. "$T_STUB_GUARD"; trap "" HUP; echo "$$" >"$1/lookalike.cli"; exec -a claude sleep 601' _ "$PIDS" &
 disown
 wait_event 10 test -s "$PIDS/lookalike.cli"
 OTHER="$(seat c-599 claude other)"

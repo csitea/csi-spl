@@ -37,16 +37,24 @@ set -uo pipefail
 # shellcheck source=../../../tests/wait-event.inc.sh
 . "$T_REPO/csi-spl-orc/src/bash/tests/wait-event.inc.sh"
 t_sandbox
+# SPL-8491: every process this test starts carries T_STUB_OWNER; each stub
+# sources T_STUB_GUARD first (it closes the fds of the test's caller, a gate's
+# lock among them), and a detached watcher ends them all by pid once this test
+# is gone, a SIGKILL that skips the EXIT trap included (fixtures/t-stub-guard.sh).
+T_STUB_GUARD="$T_HERE/fixtures/t-stub-guard.sh"
+T_STUB_OWNER="$$:$(awk '{ sub(/.*\) /, ""); print $20 }' "/proc/$$/stat")"
+export T_STUB_GUARD T_STUB_OWNER
+( t_close_fds; exec setsid env -u T_STUB_OWNER bash "$T_STUB_GUARD" --watch "$T_STUB_OWNER" </dev/null >/dev/null 2>&1 ) &
+disown
 SUT="$T_SCRIPTS/tmux-close-window.sh"
 export CLOSE_LOG_DIR="$T_TMP/logs" SPOOL_BOX_TAG=tbox TCW_TREE_GRACE=2 RETIRE_LANE=0
 PIDS="$T_TMP/pids"
 mkdir -p "$CLOSE_LOG_DIR" "$SPOOL_ROOT/agents" "$PIDS"
+# Ends every process the test started, by pid, launchers included, until none is
+# left: killing a CLI before its launcher let the launcher start it again, and
+# that one outlived even a green run (SPL-8491).
 finish() {
-  local f p
-  for f in "$PIDS"/*; do
-    [ -e "$f" ] || continue
-    p="$(cat "$f")"; [ -n "$p" ] && kill -KILL "$p" 2>/dev/null
-  done
+  env -u T_STUB_OWNER bash "$T_STUB_GUARD" --reap "$T_STUB_OWNER"
   t_cleanup
 }
 trap finish EXIT
@@ -61,10 +69,12 @@ export REAP_SEND_CMD="bash $T_TMP/send.sh" TCW_ISSUE_CMD="bash $T_TMP/issue.sh"
 # sits in its own session, as behind `su --pty`.
 cat >"$T_TMP/restore-stub.sh" <<'SEAT'
 #!/usr/bin/env bash
+. "$T_STUB_GUARD"
 trap "" HUP
 echo "$$" >"$PIDS/$2.launcher"
 for n in cli again; do
   setsid bash -c '
+    . "$T_STUB_GUARD"
     ( echo "$BASHPID" >"$3/$1.$2-child"; exec -a claude-child sleep 600 ) &
     echo "$$" >"$3/$1.$2"; exec -a claude sleep 601' _ "$2" "$n" "$PIDS" && break
 done
@@ -236,7 +246,7 @@ has "13. ...the file is named" "late.txt" "$out"
 
 # --- 14. a tmux server is never the top of a seat (R7 W4) --------------------------------------------
 S2="$T_TMP/second.sock"
-tmux -S "$S2" -f /dev/null new-session -d -s one "env PIDS='$PIDS' SPOOL_AGENT_ID=c-531 bash '$T_TMP/restore-claude.sh' c-531 c-531" 2>/dev/null
+( t_close_fds; exec tmux -S "$S2" -f /dev/null new-session -d -s one "env PIDS='$PIDS' SPOOL_AGENT_ID=c-531 bash '$T_TMP/restore-claude.sh' c-531 c-531" 2>/dev/null )
 wait_event 10 test -s "$PIDS/c-531.cli"; tmux -S "$S2" new-window -d -t one "echo \$\$ >'$PIDS/unrelated'; exec sleep 600"
 wait_event 10 test -s "$PIDS/unrelated"
 srv="$(tmux -S "$S2" display-message -p '#{pid}')"; echo "$srv" >"$PIDS/srv2"
@@ -284,6 +294,7 @@ has "16. ...the commit is named" "$(git -C "$W" rev-parse --short=12 HEAD)" "$ou
 check "16. ...its CLI runs on" runs "$(pid_of c-551.cli)"
 # A CLI that writes in its last moment, on TERM.
 tree c-552; cat >"$T_TMP/last.sh" <<'CLI'
+. "$T_STUB_GUARD"
 trap 'echo bye >"$1/last.txt"; exit 0' TERM
 echo "$$" >"$2"; sleep 600 & wait
 CLI
@@ -300,9 +311,10 @@ has "16. ...the holder is told" "c-552 on this box ran with no tmux window and w
 # --- 17. a launcher deaf to TERM starts the CLI again (note N2), and the bot's id (N3) --------------------
 cat >"$T_TMP/restore-claude.sh" <<'SEAT'
 #!/usr/bin/env bash
+. "$T_STUB_GUARD"
 trap "" HUP TERM
 for n in cli again; do
-  ( trap - TERM; exec setsid bash -c 'echo "$$" >"$3/$1.$2"; exec -a claude sleep 601' _ "$2" "$n" "$PIDS" ) && break
+  ( trap - TERM; exec setsid bash -c '. "$T_STUB_GUARD"; echo "$$" >"$3/$1.$2"; exec -a claude sleep 601' _ "$2" "$n" "$PIDS" ) && break
 done
 SEAT
 env PIDS="$PIDS" SPOOL_AGENT_ID=c-553 setsid bash "$T_TMP/restore-claude.sh" c-553 c-553 </dev/null >/dev/null 2>&1 & disown

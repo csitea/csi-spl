@@ -897,7 +897,7 @@ command that reproduces it.
 | `lint-tf` | — | touched `.tf`: `terraform fmt -check` (cnf's `terraform_version`); touched `.tfvars`: HCL parse. tflint / validate / trivy / render parity stay CI (wf10/70) + `PRE_PUSH_TIER=full` | hook |
 | `lint-wui-syntax` | — | per-file Vue SFC compile (script + template) and TS/JS parse: the template error class typecheck and `nuxt generate` pass | hook |
 | `lint-wui-lock` | — | `pnpm install --frozen-lockfile --lockfile-only` when `package.json`/lock change | hook |
-| `lint-shellcheck` | 67 | `do_sec_shellcheck` -S error, iac/orc/cnf bash trees | hook |
+| `lint-shellcheck` | 67 | `do_sec_shellcheck`: one -S warning pass, error gate + `.shellcheck-warning-baseline.txt` ratchet, iac/orc/cnf/api/wui bash trees, batches of 40. Each batch runs under `SEC_SHELLCHECK_TIMEOUT` (default 120 s) and `ulimit -v SEC_SHELLCHECK_MEM_KB` (default 8 GiB); a batch over a cap is re-run file by file, and a file over its cap alone fails the part with `shellcheck cap: <file>: over the ... cap` (SPL-8519: a source-following run grew to 8.2 GB over 3 h and held a gate slot) | hook |
 | `lint-actionlint` | 85 | `do_sec_actionlint`, with a control proving its shellcheck leg ran | hook |
 | `lint-hadolint` | 66 | `do_sec_hadolint` vs `.hadolint.yaml` | hook |
 | `lint-eslint` | 63 | `do_sec_eslint` vs `.eslint-security-baseline.txt` | hook |

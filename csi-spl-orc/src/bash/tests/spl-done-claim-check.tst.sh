@@ -241,7 +241,8 @@ grep -qE '^done-claim-check +\| \*/5 \* \* \* \* +\| src/bash/scripts/done-claim
 # 9. SPL-2338 (c-355's result 88580b2e, synthetic): a body with a sha line claims
 # only that line's shas. A quoted unknown sha elsewhere raises nothing; an
 # unlanded sha on the sha line alerts, though a landed one is quoted elsewhere;
-# "sha: none" or no sha line reads every sha, as before.
+# "sha: none" or no sha line reads every sha, as before (SPL-7639 round 2:
+# with a trunk sha among them, the result is landed, no note).
 SP="$T/spool9"
 msg c-002/archive quoted c-580 c-002 30 "**Landed, not live yet**
 
@@ -255,9 +256,10 @@ msg c-002/archive nolabel c-583 c-002 30 "landed ${LANDED:0:9}, quoted 9c0ffee12
 for l in c-583 c-584 c-585; do printf '%s\tclaude\t%%9\t%s\t-\n' "$l" "$T/wt/c-563" >>"$SP/registry.tsv"; done
 run; rc=$?
 v="$(for k in quoted unl none nolabel; do printf '%s=%s ' "$k" "$(verdict $k)"; done)"
-[ "$rc" = 0 ] && [ "$v" = "quoted=landed unl=would-alert none=landed nolabel=would-alert " ] &&
+[ "$rc" = 0 ] && [ "$v" = "quoted=landed unl=would-alert none=landed nolabel=landed " ] &&
+  [ "$(awk -F'\t' '$1 == "nolabel" { print $4 }' "$T/o")" = "${LANDED:0:9} 9c0ffee12345" ] &&
   [ "$(awk -F'\t' '$1 == "quoted" { print $4 }' "$T/o")" = "${LANDED:0:9}" ] && [ "$(awk -F'\t' '$1 == "unl" { print $4 }' "$T/o")" = "$LOCAL" ] &&
-  pass "9. SPL-2338: a landed sha on the sha line plus a quoted unknown sha on another line is landed; an unlanded sha on the sha line alerts (a landed sha elsewhere does not save it); 'sha: none' and no sha line read every sha" ||
+  pass "9. SPL-2338: a landed sha on the sha line plus a quoted unknown sha on another line is landed; an unlanded sha on the sha line alerts (a landed sha elsewhere does not save it); 'sha: none' and no sha line read every sha (landed when one is on the trunk, SPL-7639)" ||
   fail "9. sha line (rc $rc) got '$v': $(cat "$T/o")"
 
 # 10. SPL-2420 (c-578's csi-rel result bcee7e0b, synthetic): a customer repo of
@@ -862,7 +864,8 @@ run DONE_CLAIM_STATE_DIR="$T/st22" DONE_CLAIM_LOCAL_REPOS="$T/no-list"; rc=$?
 # branch is pending (SPL-3116), a pre-amend sha with the same stable patch-id
 # included. Controls: a done claim with a sha on no branch alerts, patch-id
 # beside it or not; a review request with a sha of another patch on no branch
-# alerts.
+# alerts. SPL-7639 round 2: a request that also names a landed trunk sha
+# (c-923's "Landed, not live yet") is landed, no longer pending.
 SP="$T/spool23"
 mkdir -p "$SP"
 rg spl fetch -q origin
@@ -908,11 +911,11 @@ msg c-002/archive ctl2 c-923 c-002 30 "R7 review request: \`${RV23:0:9}\` and \`
 k23="pidtab pids r7 ctl1 ctl2"
 run DONE_CLAIM_STATE_DIR="$T/st23"; rc=$?
 v="$(for k in $k23; do printf '%s=%s ' "$k" "$(verdict $k)"; done)"
-[ "$rc" = 0 ] && [ "$v" = "pidtab=landed pids=pending r7=pending ctl1=would-alert ctl2=would-alert " ] &&
+[ "$rc" = 0 ] && [ "$v" = "pidtab=landed pids=landed r7=pending ctl1=would-alert ctl2=would-alert " ] &&
   [ "$(row pidtab)" = "${LANDED:0:9}" ] && [ "$(row ctl1)" = "${NB23:0:9}" ] &&
   [ "$(row r7)" = "$RV23 ${OLD23:0:9}" ] &&
   [ "$(row pids)" = "${LANDED:0:9} ${RV23:0:9}" ] &&
-  pass "23. SPL-4085: patch-ids in a patch-id column, after 'patch-ids' and after 'patch-id (...):' are no shas; a live lane's review request on its review branch is pending, a same-patch pre-amend sha with it; a done claim with a sha on no branch and a review request with another patch on no branch alert" ||
+  pass "23. SPL-4085: patch-ids in a patch-id column, after 'patch-ids' and after 'patch-id (...):' are no shas; a live lane's review request on its review branch is pending, a same-patch pre-amend sha with it; one that also names a trunk sha is landed (SPL-7639); a done claim with a sha on no branch and a review request with another patch on no branch alert" ||
   fail "23. patch-id / review request (rc $rc) got '$v': $(cat "$T/o")"
 : >"$SP/registry.tsv"
 msg c-002/archive r7nl c-923 c-002 30 "${RV23:0:9} and ${OLD23:0:9} (same patch-id), not landed yet"
@@ -1160,7 +1163,9 @@ rm -f "$T/stub/gh"
 # rebase's "<old>-><new>" (its new side a commit) or beside a "job <commit>"
 # still alerts "not an object" (c-289's W1: a commit after "job" never arms
 # the drop), a commit after "job" is still a sha, and "job" in prose ("did
-# the job, <sha>") arms nothing (N2).
+# the job, <sha>") arms nothing (N2). SPL-7639 round 2 (c-845's LANDED
+# 87d5fe92): such a body also names a trunk sha, so it is landed, no note;
+# the pre-rebase sha is still READ (the row's shas), only no longer noted.
 SP="$T/spool29"
 mkdir -p "$SP"
 for l in c-961 c-962 c-963 c-964 c-965 c-966; do printf '%s\tclaude\t%%9\t%s\t-\n' "$l" "$T/wt/c-563" >>"$SP/registry.tsv"; done
@@ -1173,18 +1178,16 @@ msg c-002/archive jobprose c-966 c-002 30 "did the job, feedface0143 pushed"
 k29="jobexit jobver resent prerb jobreal jobprose"
 run DONE_CLAIM_STATE_DIR="$T/st29"; rc=$?
 v="$(for k in $k29; do printf '%s=%s/%s ' "$k" "$(verdict $k)" "$(awk -F'\t' -v k="$k" '$1 == k { print $4 }' "$T/o")"; done)"
-want="jobexit=would-alert/no-sha jobver=would-alert/no-sha resent=would-alert/no-sha prerb=would-alert/feedface0141 ${LANDED:0:12} jobreal=would-alert/${LANDED:0:12} feedface0142 jobprose=would-alert/feedface0143 "
+want="jobexit=would-alert/no-sha jobver=would-alert/no-sha resent=would-alert/no-sha prerb=landed/feedface0141 ${LANDED:0:12} jobreal=landed/${LANDED:0:12} feedface0142 jobprose=would-alert/feedface0143 "
 [ "$rc" = 0 ] && [ "$v" = "$want" ] &&
-  pass "29. SPL-6934: a run-on-box command id after 'job' or in a bare <id>-><id> resend list, and the body's other no-object 12-hex tokens, are no shas; a pre-rebase sha beside a rebase's <old>-><new> or a 'job <commit>' is still read, and so is a sha after 'job' in prose; a commit after 'job' is a landed sha" ||
+  pass "29. SPL-6934: a run-on-box command id after 'job' or in a bare <id>-><id> resend list, and the body's other no-object 12-hex tokens, are no shas; a pre-rebase sha beside a rebase's <old>-><new> or a 'job <commit>' is still read (landed: a trunk sha beside it, SPL-7639), and so is a sha after 'job' in prose; a commit after 'job' is a landed sha" ||
   fail "29. run-on-box command ids (rc $rc) got '$v' want '$want': $(cat "$T/o")"
 run DRY_RUN=0 DONE_CLAIM_TO=c-009 DONE_CLAIM_STATE_DIR="$T/st29a"; rc=$?
-[ "$rc" = 0 ] && [ "$(grep -c '^SEND' "$T/calls.log")" = 6 ] &&
-  [ "$(grep -c 'not an object' "$T/calls.log")" = 3 ] &&
-  grep -q "c-964 result prerb .*: sha feedface0141 not an object in any repository (a pre-rebase sha?)$" "$T/calls.log" &&
-  grep -q "c-965 result jobreal .*: sha feedface0142 not an object in any repository (a pre-rebase sha?)$" "$T/calls.log" &&
+[ "$rc" = 0 ] && [ "$(grep -c '^SEND' "$T/calls.log")" = 4 ] &&
+  [ "$(grep -c 'not an object' "$T/calls.log")" = 1 ] && ! grep -qE 'c-96[45] ' "$T/calls.log" &&
   grep -q "c-966 result jobprose .*: sha feedface0143 not an object in any repository (a pre-rebase sha?)$" "$T/calls.log" &&
   ! grep -qE 'c-96[123] .*not an object|c-965 .*'"${LANDED:0:12}" "$T/calls.log" &&
-  pass "29. DRY_RUN=0: no 'not an object' note for the three run-on-box bodies (each names no sha), one each for the pre-rebase sha beside '<old>-><new>', beside 'job <commit>' and after 'job' in prose; none for the landed 'job <commit>'" ||
+  pass "29. DRY_RUN=0: no 'not an object' note for the three run-on-box bodies (each names no sha), none for a pre-rebase sha beside a landed sha ('<old>-><new>', 'job <commit>', SPL-7639), one for the sha after 'job' in prose" ||
   fail "29. notes (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
 
 
@@ -1316,4 +1319,52 @@ run DONE_CLAIM_STATE_DIR="$T/st31e"; rc=$?
   pass "31e. the check fetches origin's wip/* heads: a live lane's sha only on origin/wip/<id>-..., unfetched before the run, is pending" ||
   fail "31e. wip fetch (rc $rc) got '$(verdict e31)': $(cat "$T/o")"
 
+
+# 32. SPL-7639 round 2 (c-001@sat notes 12d48a86, d6b09602 on c-845's results
+# 1852e275, 87d5fe92 of 12-18, n=2; synthetic here). The lane was retired
+# (workdirs row, branch <id>-rotate) before the check judged them, so its
+# review head was no longer pending: (a) a READY naming its review-branch head
+# alerted "on review branch ..., not on master": a READY is by definition not
+# on the trunk; (b) a LANDED naming its landed trunk sha AND the pre-rebase
+# review head (a rebase that changed the patch, so `git cherry` does not
+# match it) alerted on the review head. Controls: a result whose only sha is
+# on no trunk and no branch, and a READY whose head is on no branch, still note.
+SP="$T/spool32"
+mkdir -p "$SP"
+git clone -q "$T/spl.git" "$T/spl32" 2>/dev/null
+for i in $(seq 1 50); do
+  echo "review $i" >"$T/spl32/x32" && rg spl32 add x32 && rg spl32 commit -q -m "fix(orc, SPL-9036): head $i"
+  H32=$(rg spl32 rev-parse HEAD); [[ "${H32:0:10}" =~ [a-f] ]] && break; rg spl32 reset -q --hard HEAD~1
+done
+rg spl32 push -q origin HEAD:refs/heads/review/c-986-r7-brief-review-line
+rg spl32 reset -q --hard origin/master
+for i in $(seq 1 50); do
+  echo "landed $i" >"$T/spl32/x32" && rg spl32 add x32 && rg spl32 commit -q -m "fix(orc, SPL-9036): head, rebased $i"
+  L32=$(rg spl32 rev-parse HEAD); [[ "${L32:0:10}" =~ [a-f] ]] && break; rg spl32 reset -q --hard HEAD~1
+done
+rg spl32 push -q origin HEAD:master
+for i in $(seq 1 50); do
+  X32=$(rg spl32 commit-tree -p HEAD -m "never pushed 32 $i" "HEAD^{tree}"); [[ "${X32:0:10}" =~ [a-f] ]] && break
+done
+for i in $(seq 1 50); do
+  Y32=$(rg spl32 commit-tree -p HEAD -m "never pushed READY 32 $i" "HEAD^{tree}"); [[ "${Y32:0:10}" =~ [a-f] ]] && break
+done
+# both commits reach the check's clone as objects on no branch: pushed, fetched, deleted, pruned
+rg spl32 push -q origin "$X32:refs/heads/tmp32x" "$Y32:refs/heads/tmp32y" && rg spl fetch -q origin &&
+  rg spl32 push -q origin :refs/heads/tmp32x :refs/heads/tmp32y && rg spl fetch -q -p origin
+: >"$SP/registry.tsv"
+printf '# path\tkind\tagent\tbox\tbranch\tfinished_at\n%s\n%s\n' "$T/wt/c-563	worktree	c-986	box-a	c-986-rotate	$(iso "$NOW")" \
+  "$T/wt/c-563	worktree	c-987	box-a	c-987-c002-spl9037-thing	$(iso "$NOW")" >"$SP/workdirs.tsv"
+msg c-002/archive r32 c-986 c-002 560 "READY SPL-9036 (bug: x). Review result so far: none (asks for a fresh R7).
+- Head: \`$H32\` on \`review/c-986-r7-brief-review-line\` (rebased on origin/master)."
+msg c-002/archive l32 c-986 c-002 240 "LANDED SPL-9036: $L32 on origin/master (review head ${H32:0:10} rebased; FETCH --landed: LANDED). Closes SPL-9036."
+msg c-002/archive n32 c-987 c-002 240 "LANDED SPL-9037: ${X32:0:10} on origin/master."
+msg c-002/archive y32 c-987 c-002 240 "READY SPL-9037: head ${Y32:0:10} for the R7."
+v32() { for k in r32 l32 n32 y32; do printf '%s=%s ' "$k" "$(verdict $k)"; done; }
+run DRY_RUN=0 DONE_CLAIM_TO=c-009 DONE_CLAIM_STATE_DIR="$T/st32"; rc=$?
+[ "$rc" = 0 ] && [ "$(v32)" = "r32=review l32=landed n32=alert y32=alert " ] &&
+  ! grep -q 'c-986' "$T/calls.log" && [ "$(grep -c '^SEND' "$T/calls.log")" = 2 ] &&
+  grep -q "c-987 result n32 .*: sha ${X32:0:10} not in the repository" "$T/calls.log" &&
+  pass "32. a retired lane's READY naming its review-branch head is verdict review (no note), its LANDED naming a trunk sha and its pre-rebase review head is landed (no note); a result whose only sha is on no trunk, and a READY whose head is on no branch, still note" ||
+  fail "32 (rc $rc) got '$(v32)': $(cat "$T/o") // $(cat "$T/calls.log")"
 exit "$fails"

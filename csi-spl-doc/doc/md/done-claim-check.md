@@ -53,7 +53,9 @@ reads and fetches, sends nothing, writes no ledger). Code:
    b6a112a6ae5d exit 0`, or an old->new pair of 12-hex tokens of which
    neither is an object, as in `resent a931cff2199e->66ff40af16d7`). A commit
    after `job`, or a rebase's `<old>-><new>` (its new side is a commit),
-   arms nothing, so a pre-rebase sha there still alerts.
+   arms nothing, so a pre-rebase sha there is still read (since SPL-7639
+   round 2 it no longer alerts when the body also names a trunk sha,
+   section 1.4).
    **The claim is the sha line** (SPL-2338): when a line of the body starts
    with the word `sha` or `shas`, after list marks and bold (`sha:`,
    `- **sha**:`, `- **Sha:**`, `SHA:`, `- sha \`<sha>\``), and such a line
@@ -289,6 +291,18 @@ so the `pending` rule of section 1.1 did not hold them.
   names no state, and still alerts once its lane is retired.
 - A result that claims the review-branch sha landed alerts, with that
   wording. A sha on no branch at all alerts exactly as before.
+- SPL-7639 round 2 (c-001@sat notes 12d48a86, d6b09602 on c-845's results
+  1852e275 and 87d5fe92, 12-18; c-845 was retired at 02:26Z, the notes came
+  at 02:30Z):
+  - A result whose first line starts with the word `READY` is a review
+    request, and its head is by definition not on the trunk: it counts as a
+    body that says "not landed", so a READY whose shas are all on
+    `origin/review/*` is verdict `review`, also after its lane retired. A
+    READY whose head is on no branch still alerts.
+  - A result that names at least one sha on a trunk is verdict `landed`,
+    whatever other shas it quotes: c-845's LANDED named its landed sha
+    04156a4da0 and its pre-rebase review head 805faae2b0, and noted on the
+    review head. A result whose shas are all on no trunk still alerts.
 
 ### 1.5 Box-local clones and patch-ids (SPL-4085)
 
@@ -351,7 +365,8 @@ SPL-2953: run-on-box request ids (`gr-cmd-<hex>`, `.zip`, a labelled one) beside
 a landed sha are no shas: landed.
 SPL-6934: c-752's three run-on-box bodies (`box job <id> exit 0`, `VERIFIED (job
 <id>)`, a bare `<id>-><id>` resend list) name no sha; a pre-rebase sha beside a
-`job <commit>` or a rebase's `<old>-><new>` still alerts "not an object"; a
+`job <commit>` or a rebase's `<old>-><new>` is still read (landed since
+SPL-7639 round 2: the body names a trunk sha too); a
 commit after `job` is still read; `job` in prose (`did the job, <sha>`)
 arms nothing (red on the code before: the command ids
 alerted "not an object in any repository").
@@ -388,3 +403,8 @@ judges nothing, with no note and no ledger row (red on the code before: all
 four results alerted, the two live lanes' too); after a real run a rotation
 re-registers the lanes and the judged results are not judged again; a sha on
 no branch and a finished lane's review sha still alert.
+SPL-7639 round 2 (case 32): a retired lane's READY naming its review-branch
+head is `review`, its LANDED naming its trunk sha and its pre-rebase review
+head (a rebase that changed the patch) is `landed`, neither notes; a LANDED
+whose only sha is on no trunk and a READY whose head is on no branch still
+note (red on the code before: r32 and l32 alerted).

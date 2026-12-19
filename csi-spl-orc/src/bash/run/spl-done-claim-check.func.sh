@@ -187,6 +187,12 @@
 # @description     registry.tsv.lock (the one its rewriters hold), never mid-
 # @description     rewrite; a lock held past DONE_CLAIM_REG_WAIT seconds judges
 # @description     nothing this run (FATAL, no note, no ledger)
+# @description   - SPL-7639 round 2 (c-001@sat notes 12d48a86, d6b09602 on
+# @description     c-845's READY and LANDED, judged after its retire): a
+# @description     result that names at least one sha on a trunk is landed,
+# @description     whatever pre-rebase heads it also quotes; a result whose
+# @description     first line starts with READY says its head is not landed
+# @description     (verdict review when every such sha is on origin/review/*)
 # @description Standing: the box cron done-claim-check (every 5 min). Prints one
 # @description TSV row per decided message (msg_id, lane, landed | rewritten |
 # @description seat | pending | unchecked | review | doc | alert | would-alert, shas or no-sha). DRY_RUN=1 (default) reads and
@@ -246,7 +252,7 @@ do_spl_done_claim_check() {
       verdict=seat; n_seat=$((n_seat + 1))
     elif [[ -z "$shas" ]] && spl_done_claim_doc "$body"; then
       verdict=doc; n_doc=$((n_doc + 1))
-    elif bad="$(spl_done_claim_missing "$tmp/r" "$shas" "$tmp/gh" "$tmp/unchk" "$tmp/ghseen")" && [[ -n "$shas" && -z "$bad" ]]; then
+    elif bad="$(spl_done_claim_missing "$tmp/r" "$shas" "$tmp/gh" "$tmp/unchk" "$tmp/ghseen")" && spl_done_claim_any_landed "$shas" "$bad"; then
       verdict=landed; n_ok=$((n_ok + 1))
     elif [[ -n "$bad" && "$(spl_done_claim_unknown "$tmp/r" "$bad" "$tmp/ghseen")" == "$bad" ]] &&
       spl_done_claim_rewrite "$tmp/r" "$body" "$(spl_done_claim_since "$tmp/reg" "${from%@*}" "$now")"; then
@@ -1009,12 +1015,26 @@ spl_done_claim_patch_id() {
   git -C "$1" show "$2" 2>/dev/null | git patch-id --stable 2>/dev/null | awk '{ print $1; exit }'
 }
 
+# spl_done_claim_any_landed <shas> <missing shas>: true when <shas> holds a
+# sha that is not in <missing shas>, one on a trunk (SPL-7639: c-845's LANDED
+# 87d5fe92 named its landed sha 04156a4da0 and the pre-rebase review head
+# 805faae2b0, and noted on the review head). A result that names a landed
+# sha is no false done-claim, whatever other shas it quotes.
+spl_done_claim_any_landed() {
+  local s
+  for s in $1; do [[ " $2 " == *" $s "* ]] || return 0; done
+  return 1
+}
+
 # spl_done_claim_unlanded <body>: true when the result itself says its sha is
 # not landed: "not (yet) on|in master|main|trunk", "not (yet) landed",
 # "unlanded" or "on a|the review branch" (SPL-3673: c-271's 68039e73 "on a
 # review branch, not on master"). A bare "review" is not one: a "review
-# request" names no state.
+# request" names no state. SPL-7639 (c-845's READY 1852e275): a body whose
+# first line starts with the word READY is a review request for a head that
+# is by definition not on the trunk.
 spl_done_claim_unlanded() {
+  [[ "${1%%$'\037'*}" =~ ^[[:space:]*_\`#-]*READY([^A-Za-z0-9]|$) ]] && return 0
   grep -qiE '(^|[^a-z])(not (yet )?(on|in) (origin/)?(master|main|trunk)|not (yet )?landed|unlanded|on (a|the) review branch)([^a-z]|$)' <<<"${1//$'\037'/$'\n'}"
 }
 

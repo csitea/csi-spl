@@ -30,6 +30,13 @@
 #      (R7 a-885 W3; the red: the ungated sha landed)
 #   7. a tree without csi-spl-iac/run (not the spool tree) -> no gate run by
 #      the worker, PUSHED (the hook lets such a tree through too)
+#   8. a gate that leaves a `setsid sleep 600` behind (a leaked test stub,
+#      SPL-8514) -> PUSHED, the sleep holds no fd on <state>/lock, `flock -n`
+#      on it succeeds, status reads PUSHED, and the next push starts (no "a
+#      push is already running"). The red on master (an fd 9 lock inherited
+#      by the whole gate): the sleep held the lock, the next push refused
+#   9. a worker SIGKILLed while it holds the lock -> the lock is free: its
+#      holder process ends with it
 #   Case 2 also checks the red gate's output reached the worker log (W2).
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -54,6 +61,7 @@ if [ "\${STUB_IN_HOOK:-0}" = 0 ]; then
   case "\$(cat "$T/gate.mode" 2>/dev/null)" in
     retire) mv "$S" "\$(cat "$T/retire.to")" ;;
     switch) git -C .. switch -q --detach origin/master ;;
+    leak) setsid sleep 600 </dev/null >/dev/null 2>&1 & echo "\$!" >"$T/leak.pid" ;;
   esac
 fi
 tree="\$(git rev-parse 'HEAD^{tree}')"
@@ -186,6 +194,32 @@ run >/dev/null; v="$(verdict)"; vrc=$?
 [ "$vrc" -eq 0 ] && grep -qx "PUSHED $sha" <<<"$v" && on_ref "$sha" && [ ! -e "$T/gate.calls" ] \
   && pass "7. a tree without csi-spl-iac/run -> no gate run by the worker, PUSHED" \
   || fail "7. no gate tree (rc $vrc: $v | calls: $(cat "$T/gate.calls" 2>/dev/null | tr '\n' ';'))"
+
+# 8
+git -C "$L" checkout -q HEAD~1 -- csi-spl-iac/run && git -C "$L" "${G[@]}" commit -qm "gate back"
+reset_gate leak; rm -f "$T/leak.pid"; commit eight; sha="$(git -C "$L" rev-parse HEAD)"
+trap 'kill "$(cat "$T/leak.pid" 2>/dev/null)" 2>/dev/null; rm -rf "$T"' EXIT
+run >/dev/null; v="$(verdict)"; vrc=$?
+lp="$(cat "$T/leak.pid" 2>/dev/null)"; held=0
+for f in "/proc/$lp/fd/"*; do [ "$(readlink "$f" 2>/dev/null)" = "$S/lock" ] && held=$((held + 1)); done
+reset_gate ok; commit nine
+next="$(run)"; v2="$(verdict)"; vrc2=$?
+[ "$vrc" -eq 0 ] && grep -qx "PUSHED $sha" <<<"$v" && [ -n "$lp" ] && [ "$(cat "/proc/$lp/comm" 2>/dev/null)" = sleep ] \
+  && [ "$held" -eq 0 ] && flock -n "$S/lock" true && ! grep -q 'already running' <<<"$next" \
+  && [ "$vrc2" -eq 0 ] && grep -qx "PUSHED $(git -C "$L" rev-parse HEAD)" <<<"$v2" \
+  && pass "8. a gate that leaves a setsid sleep behind -> PUSHED, the sleep holds no lock fd, the lock is free, the next push PUSHED" \
+  || fail "8. leaked gate child (rc $vrc: $v | sleep ${lp:-none} lock fds $held | next: $next | rc2 $vrc2: $v2)"
+[ -n "$lp" ] && kill "$lp" 2>/dev/null
+
+# 9
+W="$T/w9"; mkdir -p "$W"
+bash -c 'source "$1" && PUSH_STATE="$2" && _spl_push_master_hold && : >"$2/held" && exec sleep 600' _ "$F" "$W" </dev/null >/dev/null 2>&1 & wp=$!
+wait_event 10 test -e "$W/held"; ! flock -n "$W/lock" true; busy=$?
+kill -9 "$wp" 2>/dev/null; wait "$wp" 2>/dev/null
+wait_event 10 flock -n "$W/lock" true; free=$?
+[ "$busy" -eq 0 ] && [ "$free" -eq 0 ] \
+  && pass "9. the worker is SIGKILLed while its holder holds the lock -> the lock is free (the holder ends with it)" \
+  || fail "9. killed worker (held while alive: $busy, free after the kill: $free)"
 
 echo "spl-push-master-pregate: $fails failure(s)"
 [ "$fails" -eq 0 ]

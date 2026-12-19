@@ -8,10 +8,12 @@
 # (from or to HUM-*) or posted to the channel (to ALL-0) in ANY workspace this
 # box has a live desk in: a topic a human reads in the WUI. "agent" when every
 # live desk answered rc 0, none saw an owner post, and AT LEAST ONE desk saw
-# >=1 row of the topic (all agent-only). "unknown" (exit 3) when every live
-# desk answered rc 0 with 0 rows: hub-tail uses BoxTaskEnvelopes, so a box
-# that was never a party to a topic sees 0 rows with rc 0 and must never call
-# it "agent" (SPL-6527).
+# >=1 row of the topic (all agent-only) that this box did not relay itself.
+# "unknown" (exit 3) when every live desk answered rc 0 with 0 rows, or with
+# only rows this box relayed: hub-tail uses BoxTaskEnvelopes, so a box that
+# was never a party to a topic sees 0 rows with rc 0 and must never call it
+# "agent" (SPL-6527), and a box that only ever sent on it sees nothing but its
+# own relays (SPL-8521).
 # Measured 2026-10-10 on sat's prd desk, n=1313 task uuids of the local spool:
 # 156 owner (148 with a HUM-* post, 8 channel-only), 936 agent, 221 not on
 # the hub; 0.108 s per lookup. The uuid shape cannot tell them apart: all 156
@@ -82,20 +84,35 @@ live_sidecar() {  # TENANT
   return 1
 }
 
-# The topic's kind in one sidecar's workspace: owner | agent | unknown (0 rows);
-# 3 = no answer (timeout, hub error, corrupt JSON).
+# The topic's kind in one sidecar's workspace: owner | agent | unknown (0 rows,
+# or only rows this box relayed itself); 3 = no answer (timeout, hub error,
+# corrupt JSON).
+#
+# Own relays prove nothing (SPL-8521): hub-tail shows a box only the rows it
+# sent, was sent or was delivered, so a box that never received a row of an
+# owner topic sees just the rows it relayed there. Measured 2026-12-19 on
+# a second fleet box (prd, fleet workspace): owner topic 8f048051 read "agent" from
+# its 9 own relays of 2026-12-18 (one lane to the three dispatch seats), and
+# every one went out with no WARN. A relayed row opens with
+# "from_agent: <ID>@<box>" (spool-fleet-relay.sh); the ones naming this
+# sidecar's box are skipped when telling agent from unknown, never when
+# looking for an owner row.
 ask_desk() {  # PID
-  local e out kind
+  local e out kind box=""
   local -a envv=()
   while IFS= read -r -d '' e; do
     case "${e%%=*}" in
       SPOOL_ROOT|SPOOL_KEYS_DIR|SPOOL_PINS_DIR|SPOOL_BOX_ID|SPOOL_HUB_URL|SPOOL_TENANT|SPOOL_MSG_VERSION) envv+=("$e") ;;
     esac
+    [ "${e%%=*}" = SPOOL_BOX_ID ] && box="${e#*=}"
   done 2>/dev/null <"/proc/$1/environ"
   [ "${#envv[@]}" -ge 5 ] || return 3
   out="$(env -i HOME="$HOME" PATH=/usr/bin:/bin SPOOL_LOG_LEVEL=error "${envv[@]}" \
     timeout "${SPOOL_TOPIC_KIND_TIMEOUT:-12}" "$BIN" hub-tail --task "$TASK" --json 2>/dev/null)" || return 3
-  kind="$(awk '/^\{/' <<<"$out" | jq -r -s 'if length == 0 then "unknown" elif any(.[]; ((.from // "") | tostring | startswith("HUM-")) or ((.to // "") | tostring | startswith("HUM-")) or .to == "ALL-0") then "owner" else "agent" end' 2>/dev/null)"
+  kind="$(awk '/^\{/' <<<"$out" | jq -r -s --arg own "from_agent: " --arg box "@$box" '
+    def own: ($box != "@") and ((.body // "") | tostring | split("\n")[0] | startswith($own) and endswith($box));
+    if any(.[]; ((.from // "") | tostring | startswith("HUM-")) or ((.to // "") | tostring | startswith("HUM-")) or .to == "ALL-0") then "owner"
+    elif any(.[]; own | not) then "agent" else "unknown" end' 2>/dev/null)"
   case "$kind" in
     owner|agent|unknown) echo "$kind" ;;
     *) return 3 ;;

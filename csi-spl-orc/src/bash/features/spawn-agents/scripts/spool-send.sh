@@ -408,6 +408,13 @@ send_lane_ask_warn() {  # FROM TO KIND BODY
   echo "lane: WARN ${1} asks the orchestrator for a new lane: the dispatcher that takes real lane work spawns it itself (/spawn-an-agent; SPEC-spool-fleet-roles.md section 3). Sent anyway." >&2
 }
 
+# send_via_hub: 0 when this send goes through the hub (the peers, an agent
+# on another machine), the route the main branch below takes; 1 when it is
+# written to a local inbox.
+send_via_hub() {
+  [ "$PEERS" -eq 1 ] || [ -n "$TO_BOX" ] || { ! spool_fleet_local "$TO" && ! spool_fleet_retired "$TO"; }
+}
+
 # An acceptance to an agent of THIS machine, through the hub to this
 # machine's own desk box (--to-this-box), so the hub stores it and fires
 # `ready`. Fails (non-zero, WARN) when there is no hub leg: the caller then
@@ -521,6 +528,15 @@ if [ "$POKE_ONLY" -eq 0 ]; then
     if [ "$_tkrc" -eq 0 ] && [ "$_tk" = owner ]; then
       echo "ERROR: ${TASK} is an owner topic (the owner reads it in the WUI); agents talk about it on --task dispatch-${TASK:0:8}. Nothing was sent." >&2
       exit 3
+    elif [ "$_tk" = unknown ] && [ "${TASK:14:1}" != 5 ] && send_via_hub; then
+      # SPL-8521: the hub answered, but this box sees no row of the topic it
+      # did not relay itself (spool-topic-kind.sh), so it cannot rule out an
+      # owner topic. 2026-12-18 a lane on another box relayed 9 rows on owner
+      # topic 8f048051 this way. Moved, not refused: the row is still
+      # delivered, on the name every agent uses for an owner topic. A v5 uuid
+      # is a hashed task name (spool-fleet-relay.sh), never an owner topic.
+      echo "topic: WARN cannot tell whether ${TASK} is an owner topic (this box sees no row of it but its own); sent on --task dispatch-${TASK:0:8} instead" >&2
+      TASK="dispatch-${TASK:0:8}"
     elif [ "$_tkrc" -ne 100 ] && { [ "$_tkrc" -ne 0 ] || [ "$_tk" != agent ]; }; then
       echo "topic: WARN cannot tell whether ${TASK} is an owner topic (${_tk:-no hub answer}); sent anyway" >&2
     fi

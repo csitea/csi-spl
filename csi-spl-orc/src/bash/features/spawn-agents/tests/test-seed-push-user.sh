@@ -27,7 +27,7 @@ mkdir -p "$T_TMP/repo/csi-spl-doc/doc/md" && echo guide >"$T_TMP/repo/csi-spl-do
 BU="$SPOOL_BOX_USER" PU="push-user-x"
 CTL="$T_TMP/ctl/spawn-agents"; mkdir -p "$CTL"
 cp -r "$T_FEAT/scripts" "$T_FEAT/lib" "$CTL/"
-sed -i '/^  _sp_pu=/d; s/sudo -u \${_sp_pu}/sudo -u ${SPOOL_BOX_USER}/g' "$CTL/scripts/spawn-core.inc.sh"
+sed -i 's/; _sp_pu="\$(spool_push_user)"//; s/sudo -u \${_sp_pu}/sudo -u ${SPOOL_BOX_USER}/g' "$CTL/scripts/spawn-core.inc.sh"
 check "control: the parent source has no push user" sh -c "! grep -q '_sp_pu[=}]' '$CTL/scripts/spawn-core.inc.sh'"
 
 seed() {  # SCRIPTS_DIR KIND ID PLAN -> prints the rendered seed

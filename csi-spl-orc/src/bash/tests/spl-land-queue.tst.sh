@@ -12,7 +12,8 @@
 #      2a a WAIT row only (rc 10, no GO sent); 2b an owner-go hold (rc 4, no
 #      GO, no PASS row); 2c a GO but no PASS row; 2d a GO from another seat;
 #      2e a GO to another lane; 2f a GO for another sha; 2g no live lease
-#      holder; 2h the holder on another machine
+#      holder; 2h the holder on another machine; 2i a GO to the lane's id on
+#      another box -> OK (SPL-8524); 2j a GO to another id on another box
 #   3. RED: an already-landed docs-only sha with its docs-only GO, its
 #      POSTLAND row and its post-land PASS row -> refused (d), by the action
 #      and by a hand push
@@ -144,6 +145,14 @@ lease c-003
 G8="$(go 8 c-003 c-102@$BX "GO $Bs (the reviewed sha $Bs)")"
 out="$(q lane-b LAND_QUEUE_CMD=check AGENT_ID=c-102 LAND_QUEUE_GO="$G8")"
 has "2. control: the same lane with its GO (to <id>@<box>) and PASS row -> OK" "OK LAND-QUEUE: GO $G8" "$out"
+# SPL-8524: a holder enqueues the GO of an author on another box (it exited):
+# the GO is to <id>@<other box>, the entry's lane is <id> -> OK; a GO to
+# another id on another box is still refused.
+G9="$(go 9 c-003 c-102@far-box "GO $Bs")"
+out="$(q lane-b LAND_QUEUE_CMD=check AGENT_ID=c-102 LAND_QUEUE_GO="$G9")"
+has "2i. a GO to <id>@<another box> for the lane <id> -> OK" "OK LAND-QUEUE: GO $G9" "$out"
+G12="$(go 12 c-003 c-777@far-box "GO $Bs")"
+refused "2j. a GO to another id on another box" "(a) message $G12 is to c-777@far-box, not the lane c-102" "$G12"
 
 # 3. RED: a landed docs-only sha
 GD="$(go 10 c-003 c-102 "GO $DOCS")"

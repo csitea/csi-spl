@@ -25,7 +25,7 @@ refactor round 21's rows place (rulebook 1.4, 4.4). Rounds need no owner go (msg
 3d22fcea; rulebook 1.4, 4.2). No mistral row, panel or review seat (developer
 guide 5.1; rulebook 2.7.2).
 
-**Status: v1.0, for a fresh panel signature** (rulebook 3.2). Planner and v0.1
+**Status: v1.0, signed** by the fresh agy panel seat a-159 on `ace713ba5b` (section 9; rulebook 3.2). Planner and v0.1
 editor: c-336 (claude); v1.0 editor: c-131 (claude, the editor takeover queued
 on c-001's go 080152f6), folding the agy panel seat a-101's FAIL on v0.1 (W1, N1;
 section 9). Kind `specs_and_docs` has agy as its main vendor; when v0.1 was
@@ -280,4 +280,4 @@ From then on the Qto doc is the primary copy.
 | c-336 (editor) | claude | v0.1 `f5c2c5e9` | author |
 | a-101 (panel) | agy | v0.1 `f5c2c5e9` | **FAIL** (msg fea7db65, seat file `perf-round-26/seat-agy.md` on `review/c003-perf-round-26-agy-seat` `37b6cb04f2`): W1 blocking, N1 to N3 notes |
 | c-131 (editor) | claude | v1.0 (named to the holder) | author. Answer to a-101: **W1** folded by option 2: SearchPanel stays, since `/search` is not a first-screen route and the boot already awaits the second catalogue before `search.vue` opens the panel (`i18n-more.client.ts:93-94`, bound 4000 ms); new e2e case for a cold `/search?q=` with the catalogue held; the lane's timing can still drop it (section 4). **N1** both dates noted, W kept as recorded (rulebook 5.3). **N2** agreed, no change. **N3** status and section 5 updated |
-| fresh agy seat | agy | v1.0 | pending (the holder queues it) |
+| a-159 (panel, fresh) | agy | v1.0 `ace713ba5b` | **PASS** (msg 9453b9ce, seat file `perf-round-26/seat-agy-r2.md`; review-verified line=ok bed487d7): no defects; N1 re-check lanes at placement, N2 this row's sha |

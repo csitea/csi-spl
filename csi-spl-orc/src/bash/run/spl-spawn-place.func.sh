@@ -361,6 +361,8 @@ declare -F spl_spawn_place_after_hold >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-after.func.sh"
 declare -F spl_spawn_place_work_window_hold >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-work-windows.func.sh"
+declare -F spl_spawn_brief_missing_warn >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-brief-missing.func.sh"
 
 do_spl_spawn_place() {
   spl_asks_init || return 1
@@ -432,6 +434,7 @@ spl_spawn_place_tick() {  # HOLDER [home]
   [[ -n "$home" ]] || spl_spawn_group_feed "$holder"
   all="$(spl_spawn_q_rows)" || { do_log "WARN the hub did not answer: nothing placed this tick"; return 0; }
   declare -F spl_spawn_brief_fetch >/dev/null || source "${BASH_SOURCE[0]%/*}/spl-spawn-brief-fetch.func.sh"; spl_spawn_brief_fetch "$all"  # SPL-8520
+  [[ -n "$home" ]] || spl_spawn_brief_missing_warn "$all"  # SPL-8503: what the fetch could not bring
   if spl_spawn_place_replied_close "$holder" "$all"; then
     all="$(spl_spawn_q_rows)" || return 0
   fi

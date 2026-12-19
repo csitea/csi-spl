@@ -689,6 +689,14 @@ Origin: c-001@box2, 2026-12-19 (msgs `7eb02d65`, `49a988e5`): ask `865e7630` was
 - **Not covered**: a hand close that lands during the launch itself (the launcher is already running), and a placement made with no spawn-remote request (a hand `spawn-window.sh` on another box) and never recorded with `do_spl_spawn_placed`.
 - **Code**: `csi-spl-orc/src/bash/run/spl-spawn-place.func.sh`. **Test**: case 14 of `csi-spl-orc/src/bash/tests/spl-spawn-place-cross-box.tst.sh`.
 
+### 4.4 A queued row whose brief is on another box is named (SPL-8503)
+
+A queued row's brief lives only in the briefs dir of the box that queued it, the row's `writer_box`. A placer on another box reads no `After:` or `Issue:` line for it, so the PRIO-01 gate (`spl_spawn_q_p1_pre`, SPL-8310) cannot match it as a prerequisite. Seen 2026-12-18 (n=1, origin/master `227bbdb823`): priority 1 row `c1c62634` (`After: SPL-8241`) held its own prerequisites, the SPL-8241 R7 seats, for about 1 h on the placing box, until their briefs were copied there by hand. Measured 2026-12-19 on deb (origin/master `c5e3c97a0`, n=47, `SPAWN_QUEUE_FORMAT=json ./run -a do_spl_spawn_queue`): all 47 queued rows had `writer_box` sat, none of their briefs was in deb's briefs dir, and none had a hub `issue_key`. The guard (`csi-spl-orc/src/bash/run/spl-spawn-brief-missing.func.sh`) makes the gap visible before it stalls the queue:
+- the holder's tick (`spl_spawn_place_tick`, never the home placer's) logs one `WARN ask <ask8> (<slug>, priority <n>, queued on <box>): its brief is not on <here>` per such row, only the first tick it is seen. `<asks dir>/.place.brief-missing` keeps the ids warned, and a row whose brief arrives and then goes again warns again;
+- `do_spl_spawn_queue` prints `BRIEF-MISSING <ask8> <slug> (priority <n>, queued on <box>): no brief on <here>` per such row, and `do_spl_orch_inbox` lists the same lines in its section 4.
+
+Not built here, and a hub follow-up (dispatch holder c-003@sat, msg `2bb5aa51`; queued as ask `b67417a8`): carrying the brief to the placing box (a fleet-readable blob named by its sha256 on the queue row), and storing the brief's issue key on the row (`ask queue --issue`), so the 2p exemption also matches a prerequisite by its hub `issue_key`. Today a queued spawn row has no `issue_key` (`spool ask -h`: `--issue` is for `enqueue` only), and `hub-get-file` serves a blob only to an end of the message that carries it. **Test**: `csi-spl-orc/src/bash/tests/spl-spawn-brief-missing.tst.sh` (red on origin/master `c5e3c97a0`: rc 1, 6 FAILED; green on the lane's tree: rc 0, 8 PASS).
+
 ---
 
 ## 5. Boundary Matrix: Deterministic Script vs. Model Intelligence

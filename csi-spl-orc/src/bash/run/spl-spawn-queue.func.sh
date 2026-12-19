@@ -78,6 +78,8 @@ do_spl_spawn_queue() {
   [[ "${SPAWN_QUEUE_PAUSED:-1}" == 0 ]] || spl_spawn_q_paused "$rows"
   declare -F spl_spawn_q_afters >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-after.func.sh"
   spl_spawn_q_afters "$rows"
+  declare -F spl_spawn_brief_missing_lines >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-brief-missing.func.sh"
+  spl_spawn_brief_missing_lines "$rows"  # SPL-8503
   [[ "${SPAWN_QUEUE_ARCHIVED:-1}" == 0 ]] || spl_spawn_q_archived "$rows"
   do_log "INFO $(jq '[.[] | select(.state == "queued")] | length' <<<"$rows") queued, $(jq '[.[] | select(.state == "acked")] | length' <<<"$rows") placing (fleet $LANE_FLEET)"
   if [[ "${SPAWN_QUEUE_SHARE:-1}" != 0 ]]; then

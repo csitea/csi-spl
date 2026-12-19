@@ -55,6 +55,10 @@ do_spl_orch_inbox() {
     | map(sort_by(.ts) | {from: .[0].from, n: length, last: .[-1]}) | sort_by(.last.ts) | reverse | .[]
     | [.from, "\(.n)x", .last.ts, .last.kind, .last.line] | @tsv' <<<"$msgs" | column -t -s $'\t'
   echo
+  echo "== 4. QUEUED ROWS WHOSE BRIEF IS NOT ON THIS BOX (SPL-8503) =="
+  declare -F spl_spawn_brief_missing_lines >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-brief-missing.func.sh"
+  spl_spawn_brief_missing_lines "$rows"
+  echo
   spl_orch_inbox_archive "$dir" "$msgs" "$rows"
 }
 

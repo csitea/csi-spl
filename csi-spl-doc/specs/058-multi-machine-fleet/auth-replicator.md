@@ -52,6 +52,19 @@ Their state (the last run, `fetched.sha`) is in `<var app dir>/auth-replica`
 (`spl_run_paths`), the same for the cron and a run by hand; no such dir
 known is FATAL, exit 1, never `/tmp` (SPL-8078).
 
+The `auth-replicator` cron row runs
+`csi-spl-orc/src/bash/scripts/auth-replicator-cron.sh`, which writes
+`<var app dir>/auth-replica/replicator.log` (SPL-8513). The log keeps the
+replicator's `auth-replicator: ...` lines, the sync's `cred-sync[...]: ...`
+lines (where a REFUSED or FAILED says why) and `FATAL` lines, with
+the framework's START, STOP and ERROR lines dropped. Every kept line is
+masked first: an e-mail address, an `sk-ant-` token and any run of 32 or
+more key characters show as `<redacted>`. The cron exits with the action's
+own code (0, 1 failed, 2 refused, 124 timed out), never a flattened 1.
+Before SPL-8513 the filter dropped the `cred-sync` lines, so a refusal showed
+only as `FATAL ... failed at line 185 with status 2`. The test is case 13
+of `csi-spl-orc/src/bash/tests/spl-auth-replica.tst.sh`.
+
 The desk key that opens a copy, `<desk dir>/spool/.hub/desk-x25519.key`, must
 be mode 0600: a key its group can read is refused (`keydesk/seal.go:99-100`,
 `action/auth_replica.go:304-305`). Both actions run the spool with

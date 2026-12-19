@@ -78,6 +78,12 @@
 #      changed=no; =1 or no key (cnf default) keeps both; a bad value = FATAL,
 #      nothing installed.
 #      AR_RED=noalways replays the sync without CRED_ALWAYS: 11a/11c/11d/11g fail
+#  13. the cron wrapper auth-replicator-cron.sh (SPL-8513) on a stub ./run:
+#      a cred-sync[..]: REFUSED line and exit 2 -> the line is in the log and
+#      the cron exits 2; a FAILED line and exit 1 -> exit 1; an address and
+#      a token in a kept line are masked; framework lines are dropped.
+#      AR_CRON_SRC=<file> runs another copy of the script (the red control:
+#      origin/master's drops the line and exits 1).
 #   CONTROL (red): case 3's copy check fails when the replicator's sync runs
 #   against a directory with an older login (nothing copied)
 #------------------------------------------------------------------------------
@@ -514,6 +520,21 @@ o="$(r11)"; rc=$?; ALL+="$o"
   && pass "11p a bad $RK value: FATAL, exit 1, nothing installed, the fetch dir removed" || { fail "11p bad value rc=$rc log=$(alog)"; echo "$o"; }
 : >"$T/spool/box.env"
 
+# 13 the cron wrapper: a copy of the script in a temp ORC whose ./run is a stub
+# that prints STUB_OUT and exits STUB_RC.
+mkdir -p "$T/corc/src/bash/scripts"; cp "${AR_CRON_SRC:-$PROJ_ROOT/src/bash/scripts/auth-replicator-cron.sh}" "$T/corc/src/bash/scripts/auth-replicator-cron.sh"
+printf '#!/usr/bin/env bash\nprintf "%%b" "$STUB_OUT"\nexit "$STUB_RC"\n' >"$T/corc/run"; chmod +x "$T/corc/run"
+cronrun() { env AUTH_REPLICA_ALLOW_WORKTREE=1 SPOOL_ROOT="$T/spool" STUB_OUT="$1" STUB_RC="$2" bash "$T/corc/src/bash/scripts/auth-replicator-cron.sh" 2>&1; }
+REF="cred-sync[claude main auth-replica -> box-a]: REFUSED the target's main login is another account (acct-11111111, the source acct-22222222): nothing copied"
+o="$(cronrun "auth-replicator: fetched acct-x expires 2030-01-01T00:00:00Z\n INFO START ::: running function  :: x\n$REF\nERROR Action failed with status 2\nFATAL Command 'do_spl_auth_replicator' failed at line 185 with status 2.\n" 2)"; rc=$?
+[[ $rc == 2 && "$o" =~ (^|$'\n')[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z\ "$REF"($'\n'|$) && "$o" == *"Z auth-replicator: fetched"* && "$o" == *"Z FATAL Command"* && "$o" != *"START"* && "$o" != *"ERROR"* ]] \
+  && pass "13a cron: the cred-sync REFUSED line is kept in the log, the cron exits 2 (the run's code)" || { fail "13a cron refusal rc=$rc"; echo "$o"; }
+o="$(cronrun "cred-sync[claude main auth-replica -> box-a]: FAILED the copy of file 1 (x): put back\n" 1)"; rc=$?
+[[ $rc == 1 && "$o" == *"Z cred-sync[claude main auth-replica -> box-a]: FAILED the copy of file 1"* ]] \
+  && pass "13b cron: a cred-sync FAILED line is kept, the cron exits 1" || { fail "13b cron failure rc=$rc"; echo "$o"; }
+o="$(cronrun "cred-sync[c]: REFUSED (someone@example.org sk-ant-oat01-Ab_c-9 QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo0NTY3) ok\n" 0)"; rc=$?
+[[ $rc == 0 && "$o" == *"REFUSED (<redacted> <redacted> <redacted>) ok"* && "$o" != *"@example"* && "$o" != *"sk-ant"* ]] \
+  && pass "13c cron: an address, a token and key material in a kept line are masked; exit 0 stays 0" || { fail "13c cron mask rc=$rc"; echo "$o"; }
 [[ "$ALL" != *"$SECRET"* ]] && pass "no output line carries the token" || fail "an output line carries the token"
 echo "=== spl-auth-replica: $fails failure(s) ==="
 ((fails == 0))

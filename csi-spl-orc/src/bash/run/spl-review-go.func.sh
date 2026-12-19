@@ -334,6 +334,7 @@ _spl_review_go_holder() {
 # a WAIT, a POSTLAND or a review-go line for the message, except a refused row
 # of the retry-later kind (_spl_review_go_waitrow): the next run checks again.
 _spl_review_go_seen() {
+  _spl_review_go_vw
   awk -v m="$1" -v vw="$REVIEW_GO_VW" '
     $1 ~ /^(PASS|WAIT|POSTLAND)$/ && $3 == m { f = 1; exit }
     $2 == "review-go" && $3 == m && !($4 == "action=refused" && ($5 == "rc=6" || ($5 ~ /^rc=[37]$/ && index($0, vw)))) { f = 1; exit }
@@ -347,11 +348,14 @@ _spl_review_go_seen() {
 # for the missing note, REVIEW_GO_VW in the why. rc 11 (still inside
 # REVIEW_GO_VERIFY_WAIT) logs no row at all. Every other refusal (FAIL, C4
 # misses, owner go, a note that came and failed: rc 8, ...) is terminal.
-REVIEW_GO_VW="no review-verified note for this msg and sha"
+# _spl_review_go_vw sets REVIEW_GO_VW, the why of the missing-note hold (a
+# function, not a top-level line: the file stays lazy for the ./run loader).
+_spl_review_go_vw() { REVIEW_GO_VW="no review-verified note for this msg and sha"; }
 
 # _spl_review_go_waitrow <msg> <rc> <log>: 0 when automation.log already holds
 # a refused row of the retry-later kind for the message and that rc.
 _spl_review_go_waitrow() {
+  _spl_review_go_vw
   awk -v m="$1" -v rc="rc=$2" -v vw="$REVIEW_GO_VW" '
     $2 == "review-go" && $3 == m && $4 == "action=refused" && $5 == rc && (rc == "rc=6" || index($0, vw)) { f = 1; exit }
     END { exit !f }' "$3" 2>/dev/null
@@ -1447,6 +1451,7 @@ _spl_review_go_xbox() {
       do_log "INFO msg $mid: rc $rc waits for a review-verified note from role seat 1 of $b (${age} of ${wait} min): $why" >&2
       return 11
     fi
+    _spl_review_go_vw
     _spl_review_go_hold "$@" "$rc" "$why; $REVIEW_GO_VW from role seat 1 of $b (<x>-001@$b) within $wait min"
     return "$rc"
   fi

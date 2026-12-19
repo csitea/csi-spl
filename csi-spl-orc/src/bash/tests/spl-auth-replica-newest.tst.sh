@@ -34,11 +34,19 @@
 #      another account than the hub's is never switched to the hub's copy
 #      stored before the box first compared them (its renewal neither); a
 #      sign-in the hub stores later (a higher generation) does switch it
-#  11. tick lock (R7 W2): a tick while another holds the lock skips (rc 0,
-#      nothing sent); the lock goes with the tick, also its claude -p child
+#  11. tick lock (R7 W2): a publisher tick while another holds the lock
+#      skips (rc 0, nothing sent); 11b a replicator tick skips too (rc 0,
+#      nothing fetched); 11c the lock goes with the tick: free after it while
+#      the claude -p child it started still runs
+#  12. upgrade with the hub's account (R7 r2 W1): an unknown login of the
+#      hub's account takes the hub's generation as its baseline at the first
+#      compare (12 the replicator's, 12b the publisher's); the next sign-in of
+#      another account switches it
 #   CONTROL (red): with no account trusted, case 6 fails
 #   (NEWEST_RED=notrusted replays it); with the unknown-login guard
-#   gone, case 10 fails (NEWEST_RED=nounknown)
+#   gone, case 10 fails (NEWEST_RED=nounknown); with no replicator tick
+#   lock, case 11b fails (NEWEST_RED=nolock); with the lock an fd of the
+#   tick, case 11c fails (NEWEST_RED=fdlock)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -54,7 +62,7 @@ mkclaude() { mkdir -p "$1/.claude"; printf '{"claudeAiOauth":{"accessToken":"%s-
   printf '{"oauthAccount":{"accountUuid":"%s","emailAddress":"%s@example.com"},"hasCompletedOnboarding":true,"projects":{"p":1}}\n' "$3" "$3" >"$1/.claude.json"; chmod 600 "$1/.claude/.credentials.json" "$1/.claude.json"; }
 lab() { printf 'acct-%s' "$(printf '%s' "$1" | sha256sum | cut -c1-8)"; }
 reset() { rm -rf "$HH" "$SH" "$T/st" "$T/shm" "$T/pub"; mkdir -p "$HH/.local/bin" "$T/st" "$T/shm"; : >"$PLOG"; : >"$HLOG"
-  printf '#!/bin/bash\necho "$*" >>%q\necho "${FAKE_PROOF_OUT:-ok}"\n' "$PLOG" >"$HH/.local/bin/claude"; chmod +x "$HH/.local/bin/claude"; }
+  printf '#!/bin/bash\necho "$*" >>%q\n[[ -n "${FAKE_PROOF_BG:-}" ]] && { sleep 60 </dev/null >/dev/null 2>&1 & echo $! >"$FAKE_PROOF_BG"; }\necho "${FAKE_PROOF_OUT:-ok}"\n' "$PLOG" >"$HH/.local/bin/claude"; chmod +x "$HH/.local/bin/claude"; }
 state() { cat "$T/st/login.state" 2>/dev/null; }
 
 # the stub hub: recipients answers HUB_RCPT; publish records its args and
@@ -97,6 +105,11 @@ RED=""
 # the red control: no account is trusted (the trusted-pair rule of SPL-8387 refuses every switch)
 [[ "${NEWEST_RED:-}" == nounknown ]] && RED='_arn_unknown_older() { return 0; }; '
 [[ "${NEWEST_RED:-}" == notrusted ]] && RED='_ar_trusted() { echo none; }; '
+# the replicator takes no tick lock (c-427 W1): case 11b fails
+[[ "${NEWEST_RED:-}" == nolock ]] && RED='do_spl_auth_replicator() { _ar_run; }; '
+# the lock is an fd of the tick, inherited by its children (c-427 W2): case 11c fails
+[[ "${NEWEST_RED:-}" == fdlock ]] && RED='_arn_locked() { local st; st="$(spl_auth_replica_state_dir)"; mkdir -p "$st"; exec 9>"$st/tick.lock"
+  flock -w "${AUTH_REPLICA_LOCK_WAIT_S:-120}" 9 || { echo "auth-replica: busy: another tick holds $st/tick.lock: this tick skips"; return 0; }; "$@"; }; '
 repl() { SNIPPET="${RED}do_spl_auth_replicator" in_orc "${common[@]}" CRED_HOME="$HH" CRED_AGENT_HOME="$HH" CRED_SUDO= CRED_SYNC_CNF="$CNF" \
   FETCH_HOME="$SH" "$@" 2>&1; }
 A="$(lab u-a)"; B="$(lab u-b)"
@@ -213,6 +226,37 @@ flock -n "$T/st/tick.lock" true; r3=$?; ALL+="$o1$o2"
 [[ $r1 == 0 && $a1 == 0 && "$o1" == *"busy: another tick holds"* && $r2 == 0 && -f "$T/pub.args" && $r3 == 0 ]] \
   && pass "11 a tick while the lock is held skips (rc 0, nothing sent); the next one runs; the lock is free after it" \
   || { fail "11 tick lock r1=$r1 a1=$a1 r2=$r2 r3=$r3"; echo "$o1"; echo "---"; echo "$o2"; }
+c6; cp "$HH/.claude/.credentials.json" "$T/before"; : >"$HLOG"
+flock -o "$T/st/tick.lock" sleep 30 & lp=$!; sleep 0.3
+o1="$(repl DRY_RUN=0 AUTH_REPLICA_LOCK_WAIT_S=1 FETCH_LABEL="$B" FETCH_GEN=2)"; r1=$?
+kill "$lp" 2>/dev/null; wait "$lp" 2>/dev/null; ALL+="$o1"
+[[ $r1 == 0 && "$o1" == *"busy: another tick holds"* ]] && ! grep -q fetch "$HLOG" && cmp -s "$T/before" "$HH/.claude/.credentials.json" && [[ ! -s "$PLOG" ]] \
+  && pass "11b a replicator tick while the lock is held skips (rc 0, nothing fetched, the login untouched)" \
+  || { fail "11b replicator tick lock r1=$r1 hub='$(tr '\n' ';' <"$HLOG")'"; echo "$o1"; }
+c6; rm -f "$T/bg.pid"
+o1="$(repl DRY_RUN=0 FETCH_LABEL="$B" FETCH_GEN=2 FAKE_PROOF_BG="$T/bg.pid")"; r1=$?; ALL+="$o1"
+bp="$(cat "$T/bg.pid" 2>/dev/null)"; b1=0; [[ "$bp" =~ ^[0-9]+$ ]] && kill -0 "$bp" 2>/dev/null && b1=1
+flock -n "$T/st/tick.lock" true; r3=$?
+[[ -n "$bp" ]] && kill "$bp" 2>/dev/null
+[[ $r1 == 0 && $b1 == 1 && $r3 == 0 && "$o1" == *"replaced the account $A with $B"* ]] \
+  && pass "11c the lock goes with the tick: free after it while its claude -p child still runs" \
+  || { fail "11c lock after the tick r1=$r1 child_alive=$b1 flock_n=$r3"; echo "$o1"; }
+
+# 12
+c12() { reset; mkclaude "$SH" 1900000000000 u-a; mkclaude "$HH" 1950000000000 u-a; }
+c12b() { mkclaude "$SH" 1990000000000 u-b; rm -f "$T/st/replicator.last"
+  repl DRY_RUN=0 HUB_RCPT="$(rcpt "$B" 2)" FETCH_LABEL="$B" FETCH_GEN=2; }
+c12; printf '%s %s 0 0 unknown\n' "$(sha256sum "$HH/.claude/.credentials.json" | cut -c1-12)" "$A" >"$T/st/login.state"
+o1="$(repl DRY_RUN=0 HUB_RCPT="$(rcpt "$A" 1)" FETCH_LABEL="$A" FETCH_GEN=1)"; s1="$(state)"; k1=0; grep -q 1950000000000 "$HH/.claude/.credentials.json" && k1=1
+o2="$(c12b)"; ALL+="$o1$o2"
+if [[ $k1 == 1 && "$s1" == *" $A 1 "[1-9]*" unknown" && "$o2" == *"replaced the account $A with $B"* && "$(jq -r '.oauthAccount.accountUuid' "$HH/.claude.json")" == u-b ]]; then
+  pass "12 upgrade with the hub's account (R7 r2 W1): the replicator's compare records the baseline (generation 1); the next sign-in of another account switches it"
+else fail "12 same-account upgrade, replicator k1=$k1 s1='$s1' state='$(state)'"; echo "$o1"; echo "---"; echo "$o2"; fi
+c12; o1="$(publ DRY_RUN=0 HUB_RCPT="$(rcpt "$A" 1)")"; s1="$(state)"
+o2="$(c12b)"; ALL+="$o1$o2"
+if [[ "$s1" == *" $A 1 "[1-9]*" unknown" && "$o2" == *"replaced the account $A with $B"* && "$(jq -r '.oauthAccount.accountUuid' "$HH/.claude.json")" == u-b ]]; then
+  pass "12b upgrade with the hub's account: the publisher's hub read records the baseline; the next sign-in of another account switches it"
+else fail "12b same-account upgrade, publisher s1='$s1' state='$(state)'"; echo "$o1"; echo "---"; echo "$o2"; fi
 
 [[ "$ALL" != *"$SECRET"* ]] && pass "no output line carries the token" || fail "an output line carries the token"
 echo "=== spl-auth-replica-newest: $fails failure(s) ==="

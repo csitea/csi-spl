@@ -86,6 +86,7 @@ _arp_tick() {
   rcp="$(grep -m 1 '^{' <<<"$rcp")"
   _arn_hub_gen "$st" "$dry" "$(jq -r '.signin_gen // 0' <<<"$rcp" 2>/dev/null)" >/dev/null
   hl="$(jq -r '.account_label // empty' <<<"$rcp" 2>/dev/null)"
+  [[ "$skind" == unknown ]] && _arn_baseline "$st" "$dry" "$sha" "$label" "$hl" "$(jq -r '.signin_gen // 0' <<<"$rcp" 2>/dev/null)"
   if [[ "$skind" != signin && -n "$hl" && "$hl" != "$label" ]]; then
     _arp_say "nothing to publish: the login here ($label) is a renewal of another account than the hub's sign-in ($hl, generation $(jq -r '.signin_gen // 0' <<<"$rcp")); the replicator takes the hub's"
     _arp_keep "$st" "$sha" "$now" "$dry"; return 0

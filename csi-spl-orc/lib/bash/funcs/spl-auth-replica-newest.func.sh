@@ -86,7 +86,10 @@ _arn_published() {
 # replicator may switch the main login here to the fetched copy's other
 # account (the replicator then hands the sync the standing go and the
 # trusted list), else 0 with the reason on stderr. Records the
-# hub generation. The same account = 0 (the sync's newer-only rule holds).
+# hub generation. The same account = 0 (the sync's newer-only rule holds);
+# an unknown login here not compared yet takes the hub's generation as its
+# first-compare baseline also then (R7 r2 W1: a box upgraded while it holds
+# the hub's account), so the next sign-in of another account switches it.
 _arn_switch() {
   local st="$1" fl fg lsha llabel psha plabel pgen pat pkind
   fl="$(jq -r '.account_label // empty' <<<"$3" 2>/dev/null)"; fg="$(jq -r '.signin_gen // 0' <<<"$3" 2>/dev/null)"
@@ -94,7 +97,8 @@ _arn_switch() {
   _arn_hub_gen "$st" "$4" "$fg" >/dev/null
   read -r lsha _ < <(spl_auth_replica_cred "$2" stat 2>/dev/null)
   llabel="$(spl_auth_replica_cred "$2" acct 2>/dev/null)"
-  [[ "$llabel" =~ ^acct-[0-9a-f]{8}$ && "$fl" =~ ^acct-[0-9a-f]{8}$ && "$fl" != "$llabel" ]] || { echo 0; return 0; }
+  [[ "$llabel" =~ ^acct-[0-9a-f]{8}$ && "$fl" =~ ^acct-[0-9a-f]{8}$ ]] || { echo 0; return 0; }
+  [[ "$fl" != "$llabel" ]] || { _arn_baseline "$st" "$4" "$lsha" "$llabel" "$fl" "$fg"; echo 0; return 0; }
   read -r psha plabel pgen pat pkind <<<"$(_arn_state "$st")"
   if [[ "$psha" != "$lsha" || "$plabel" != "$llabel" ]]; then
     echo "auth-replicator: no account switch: the login here ($llabel) is not classified yet; the publisher's next tick does it" >&2; echo 0; return 0
@@ -107,6 +111,19 @@ _arn_switch() {
     echo "auth-replicator: the hub holds the newer sign-in $fl (generation $fg, the login here $llabel generation $pgen): switching the account" >&2; echo 1; return 0
   fi
   echo "auth-replicator: no account switch: the login here ($llabel, generation $pgen) is not older than the hub's ($fl, generation $fg)" >&2; echo 0
+}
+
+# _arn_baseline <dir> <dry> <sha> <label> <hub label> <hub gen>: an unknown
+# login here (from before this code) not compared yet, of the hub's account:
+# the hub's generation becomes its first-compare baseline (R7 r2 W1), so a
+# box upgraded while it holds the hub's account switches on the next sign-in
+# of another account. Called by the replicator (_arn_switch) and the
+# publisher (it reads the hub's answer every AUTH_REPLICA_RECHECK_S).
+_arn_baseline() {
+  local psha plabel pgen pat pkind
+  read -r psha plabel pgen pat pkind <<<"$(_arn_state "$1")"
+  [[ "$pkind" == unknown && "$pat" == 0 && "$psha" == "$3" && "$plabel" == "$4" && "$5" == "$4" && "$6" =~ ^[0-9]+$ ]] || return 0
+  _arn_put "$1" "$2" "$3" "$4" "$6" "$(date +%s)" unknown
 }
 
 # _arn_unknown_older <dir> <dry> <sha> <label> <gen> <at> <hub gen> <hub

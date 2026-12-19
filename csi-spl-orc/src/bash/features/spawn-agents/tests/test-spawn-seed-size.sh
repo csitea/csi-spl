@@ -33,9 +33,23 @@ seed_norm() {
   tmp_real="$(readlink -f "$T_TMP")"
   s="$(seed_root "$s" "$tmp_real" /tmp/tmp.XXXXXXXXXX)"; s="$(seed_root "$s" "$T_TMP" /tmp/tmp.XXXXXXXXXX)"
   s="$(seed_root "$s" "$T_ROOT_REAL" /opt/csi/csi-spl-desk-cron)"; s="$(seed_root "$s" "$T_ROOT" /opt/csi/csi-spl-desk-cron)"
+  # The box and agent user (t_sandbox: id -un) sit in the seed as
+  # 'sudo -u <user>' 6 times: a 6-char runner user added +18 B over a
+  # 3-char one (SPL-8241 r3 W1). Size it as a fixed 3-char token.
+  local u q="'"
+  for u in "${SPOOL_BOX_USER:-}" "${SPOOL_AGENT_USER:-}"; do
+    [ -n "$u" ] || continue
+    s="${s//"sudo -u $u "/"sudo -u <u> "}"; s="${s//"sudo -u $u$q"/"sudo -u <u>$q"}"
+  done
   printf '%s' "$s"
 }
 check "control: the size check normalises a checkout path" [ "$(seed_norm "x ${T_ROOT}/a ${T_TMP}/b")" = "x /opt/csi/csi-spl-desk-cron/a /tmp/tmp.XXXXXXXXXX/b" ]
+# The box user's name length does not change the measured size (SPL-8241).
+eq "control: the size check normalises the box user" "x sudo -u <u> env 'sudo -u <u>' y" \
+  "$(SPOOL_BOX_USER=abcdef SPOOL_AGENT_USER=abcdef seed_norm "x sudo -u abcdef env 'sudo -u abcdef' y")"
+eq "control: a 3-char and a 6-char box user size the same" \
+  "$(SPOOL_BOX_USER=abc SPOOL_AGENT_USER=abc seed_norm "sudo -u abc git; 'sudo -u abc'")" \
+  "$(SPOOL_BOX_USER=abcdef SPOOL_AGENT_USER=abcdef seed_norm "sudo -u abcdef git; 'sudo -u abcdef'")"
 # A checkout root that is a prefix of the live root, as pwd and readlink see it.
 eq "control: a prefix checkout root leaves the live root alone" \
   "x /opt/csi/csi-spl-desk-cron/a /opt/csi/csi-spl-desk-cron/b 'cd /opt/csi/csi-spl' /opt/csi/csi-spl-desk-cron" \
@@ -109,7 +123,7 @@ for k in claude grok agy qwen mistral; do
   # 10400: +50 for (3b) "commit first, never stash" and "no gate or push for it" (owner order relay 2cb97fd0, R7 c-206 W2/N1, SPL-8224; mistral 10369)
   # 10500: +100 for (3b) conflict = rebase --abort + the BLOCKED line (owner msg 4fd9909e, holder ruling a49ada52, SPL-8224; mistral 10470)
   # 11050: +550 for LAND_RULE: push the branch, never master before R7 PASS + GO, READY, exit (owner order 67117faf, SPL-8463; mistral 11030)
-  # 11150: +100 for the review-seat exit sentence, PASS landed or ACCEPTED IN ADVANCE (SPL-8241)
+  # 11150: +100 for the review-seat exit sentence, PASS landed or ACCEPTED IN ADVANCE (SPL-8241; mistral 11140, box user sized as 3 chars)
   check "$k: seed is at most 11150 bytes at the live paths (got $n)" [ "$n" -le 11150 ]
   # Every vendor's seed asks for the BLOCKED line (SPL-7494), in its shared spool block.
   has "$k: the seed asks for the BLOCKED line" "'BLOCKED BY <X> IN <channel / discussion / issue>, BECAUSE <explanation>'; send the same line --to orchestrator." "$prompt"

@@ -54,9 +54,13 @@ mkdir -p "$T_TMP/plain"
 printf '# Brief: fix the widget\n\nOwner words.\n\n## Task\nDo it.\n' >"$T_TMP/nokey.md"
 printf '# Brief: fix the gadget\n\nIssue: SPL-77\n\n## Task\nDo it.\n' >"$T_TMP/key.md"
 
-# A copy of the scripts with the placement step cut out (the control).
-CTL="$T_TMP/ctl/spawn-agents"; mkdir -p "$CTL"
+# A copy of the scripts with the placement step cut out (the control). It sits
+# at the real depth beside run/ and scripts/ links, so spawn-window.sh's
+# ../../../run/spl-box-cordon.func.sh (SPL-4318) and lib's ../../../run and
+# ../../../scripts resolve in the copy as in the tree (SPL-8518).
+CTL="$T_TMP/ctl/features/spawn-agents"; mkdir -p "$CTL"
 cp -r "$T_FEAT/scripts" "$T_FEAT/lib" "$CTL/"
+for d in run scripts; do ln -s "$(cd "$T_FEAT/../../$d" && pwd)" "$T_TMP/ctl/$d"; done
 sed -i 's/^sw_issue "\$@" || .*$/:/' "$CTL/scripts/spawn-window.sh"
 sed -i 's/^  li_gate "\$SPOOL_ROOT" "\$ID" "\$WORKDIR" || return 3$/  :/' "$CTL/scripts/kill-your-self-report.sh"
 check "control: the copy has no placement step" sh -c "! grep -q '^sw_issue ' '$CTL/scripts/spawn-window.sh'"
@@ -76,6 +80,7 @@ has "A1 ... the line says a lane without an issue does not start" "a lane withou
 has "A1 ... and names the command that files one" "./run -a do_spl_lane_issue" "$(cat "$T_TMP/o")"
 sw "$CTL/scripts" SPAWN_DRY_RUN=1 SPAWN_ISSUE_CREATE=0 -- claude c-050 "$R" "$T_TMP/nokey.md" widget
 eq "A1 control (no placement step): the same spawn starts -> the refusal is the gate's" 0 "$RC"
+hasnt "A1 control ... every file the copy sources resolves" "No such file or directory" "$(cat "$T_TMP/o")"
 
 sw "$T_SCRIPTS" SPAWN_DRY_RUN=1 -- claude c-051 "$R" "$T_TMP/nokey.md" widget
 eq "A2 no key: the dry run plans" 0 "$RC"

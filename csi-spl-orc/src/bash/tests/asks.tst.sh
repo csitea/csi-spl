@@ -87,6 +87,18 @@
 #      healthy box of the orch ranking, none from the other two. CONTROLS:
 #      a healthy live holder posts it alone; no healthy box, no verdicts or
 #      old ones = the holder's box as before
+#  22. SPL-8623: a dropped hub read is tried again. The hub drops one list:
+#      do_spl_asks_open still shows the hub's book (no "journal only"), the
+#      failed try is named with the hub's reason, and a close of an ask
+#      written on ANOTHER machine works (CONTROL: ASKS_HUB_TRIES=1, the old
+#      single read: journal only, and the close FATALs "no ask ... in this
+#      fleet's book"); a hub down on every try names its reason each time
+#  23. SPL-8623: do_spl_ask_position moves a queued row through the desk's
+#      hub call, never a raw `spool ask position` (no SPOOL_HUB_URL there):
+#      a dry run by default resolves both 8-hex prefixes from the hub's
+#      queued rows and calls nothing; DRY_RUN=0 sends the full ids, the side,
+#      --owner-msg and --by; refused: no owner msg, both or neither side, an
+#      anchor that is not queued, a hub that does not answer
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -129,6 +141,21 @@ def out(r):
     return o
 def save(): json.dump(rows, open(path, "w"))
 box = os.environ.get("SPOOL_DESK_BOX", "box-desk")
+flaky = os.environ.get("HUB_FLAKY_FILE", "")
+if op == "list" and flaky and os.path.exists(flaky):  # the next N reads are dropped (section 22)
+    n = int(open(flaky).read() or 0)
+    if n > 0:
+        open(flaky, "w").write(str(n - 1))
+        print("hub refused: unavailable (503): the service is restarting", file=sys.stderr); sys.exit(1)
+if op == "position":  # spec 153 3.22.7: the moved row takes the anchor's slot (section 23)
+    open(os.path.join(os.environ["HUB_DIR"], "position-args.log"), "a").write(" ".join(a[2:]) + "\n")
+    q = sorted([r for r in rows if r["state"] == "queued"], key=lambda r: r["position"])
+    mv = [r for r in q if r["ask_id"] == kv["id"]]; anc = [r for r in q if r["ask_id"] == kv.get("above", kv.get("below"))]
+    if not mv or not anc:
+        print("hub refused: bad_frame (400): not a queued ask", file=sys.stderr); sys.exit(1)
+    q.remove(mv[0]); q.insert(q.index(anc[0]) + (1 if "below" in kv else 0), mv[0])
+    for i, r in enumerate(q): r["position"] = i + 1
+    save(); print(json.dumps({"fleet": kv["fleet"], "created": False, "asks": [out(mv[0])]})); sys.exit(0)
 if op == "list":
     sel = [r for r in rows if (kv.get("all") or r["state"] in ("open", "acked")) and kv.get("role", "") in ("", r["role"])]
     sel.sort(key=lambda r: (r["state"] not in ("open", "acked"), r["c"]))
@@ -230,7 +257,8 @@ menv() {
   printf '%s\n' "SPOOL_ROOT=$T/$m/spool" "SPOOL_BOX_ENV=$T/$m/spool/box.env" "SPOOL_DESK_BOX=$box" \
     "ASKS_HUB_CMD=$T/bin/hub" "HUB_DIR=$T/hub" "SPOOL_BIN=$T/bin/spool" "SPOOL_ORCHESTRATOR_ID=c-001" \
     "SPOOL_TMUX_SOCKET=$T/tmux.sock" "SPOOL_FLEET_RELAY=0" "ASKS_SEND=$T/bin/send" "SEND_LOG=$T/$m/send.log" \
-    "ASKS_MAX_RAISES=0" "SPOOL_AGENT_ID=" "ASKS_ALERT_CMD=$T/bin/alert" "ALERT_LOG=$T/$m/alert.log" "ASKS_SEATS_CMD=$T/bin/seats"
+    "ASKS_MAX_RAISES=0" "SPOOL_AGENT_ID=" "ASKS_ALERT_CMD=$T/bin/alert" "ALERT_LOG=$T/$m/alert.log" "ASKS_SEATS_CMD=$T/bin/seats" \
+    "ASKS_HUB_BACKOFF=0"
 }
 # on <machine> <action> [env...]: run one action as that machine
 on() {
@@ -239,7 +267,7 @@ on() {
   env "${e[@]}" PROJ_PATH="$PROJ_ROOT" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
-    for f in spl-lane-map spl-asks-open spl-ask-put spl-asks-sync spl-ask-ack spl-ask-close spl-asks-tick spl-orch-inbox; do
+    for f in spl-lane-map spl-asks-open spl-ask-put spl-asks-sync spl-ask-ack spl-ask-close spl-ask-position spl-asks-tick spl-orch-inbox; do
       source "'"$PROJ_ROOT"'/src/bash/run/$f.func.sh"
     done
     '"$a"
@@ -1103,6 +1131,89 @@ if [[ "$(stalerow "$X3" | jq -r .state)" == "done" ]] && grep -q "ASKS STILL OPE
 else fail "21b. mid-tick close: hub $(stalerow "$X3") sent $(cat "$T/dz/send.log") / $out"; fi
 [[ "$(stalerow "$X1" | jq -r .state)" == "done" ]] && pass "21. once the hub takes ops again the tick pushed X1's done (nothing lost)" ||
   fail "21. X1 on the hub after the tick: $(stalerow "$X1")"
+
+# 22. SPL-8623: a dropped hub read is tried again ----------------------------
+for m in fk fs; do
+  mkdir -p "$T/$m/spool/dispatch"
+  printf 'LEASE_ORCH=c-001\nLEASE_FLEET=flaky\n' >"$T/$m/spool/dispatch/lease.conf"
+done
+F1=86230001-0000-4000-8000-000000000001
+F2=86230002-0000-4000-8000-000000000002
+flakyrow() { jq -c --arg i "$1" '.[] | select(.ask_id == $i)' "$T/hub/flaky.json" 2>/dev/null; }
+for f in "$F1" "$F2"; do
+  on fs do_spl_ask_put ASK_ID="$f" ASK_KIND=task ASK_FROM=c-003 ASK_TOPIC=dispatch-flaky ASK_SUMMARY="written on fs" >/dev/null 2>&1
+done
+[[ -z "$(jrn fk "$F1")" && "$(flakyrow "$F1" | jq -r .state)" == open ]] &&
+  pass "22. setup: the asks are on the hub, written on another machine (fk's journal has none)" ||
+  fail "22. setup: fk journal $(jrn fk "$F1") hub $(flakyrow "$F1")"
+echo 1 >"$T/flaky.n"
+out="$(on fk do_spl_asks_open ASKS_HUB_TRIES=1 HUB_FLAKY_FILE="$T/flaky.n" 2>&1)"
+[[ "$out" == *"journal asks only"* && "$out" == *"hub: unreachable"* ]] &&
+  pass "22. CONTROL: one dropped read with a single try = journal only" || fail "22. CONTROL asks_open single try: $out"
+echo 1 >"$T/flaky.n"
+out="$(on fk do_spl_asks_open HUB_FLAKY_FILE="$T/flaky.n" 2>&1)"
+if [[ "$out" != *"journal asks only"* && "$out" == *"(hub: ok)"* && "$out" == *"try 1/3: rc 1: hub refused: unavailable (503)"* ]] &&
+   grep -q "^${F1:0:8} " <<<"$out"; then
+  pass "22. one dropped read is tried again: the hub's book, the failed try named with the hub's reason"
+else fail "22. asks_open retry: $out"; fi
+rm -f "$T/fk/spool/asks/$F1.json" "$T/fk/spool/asks/$F2.json"
+echo 1 >"$T/flaky.n"
+rc=0; out="$(on fk 'ASK_ID='"${F2:0:8}"' ASK_REASON=ctl do_spl_ask_close' ASKS_HUB_TRIES=1 HUB_FLAKY_FILE="$T/flaky.n" 2>&1)" || rc=$?
+[[ $rc != 0 && "$out" == *"no ask ${F2:0:8} in this fleet's book"* && "$(flakyrow "$F2" | jq -r .state)" == open ]] &&
+  pass "22. CONTROL: with a single try the close of another machine's ask FATALs (the 2026-12-19 report)" ||
+  fail "22. CONTROL close single try: rc $rc hub $(flakyrow "$F2"): $out"
+echo 1 >"$T/flaky.n"
+rc=0; out="$(on fk 'ASK_ID='"${F1:0:8}"' ASK_REASON="closed from fk" do_spl_ask_close' HUB_FLAKY_FILE="$T/flaky.n" 2>&1)" || rc=$?
+[[ $rc == 0 && "$(flakyrow "$F1" | jq -r '.state + " " + .closed_by')" == "done c-001@box-desk" ]] &&
+  pass "22. with the retry the close of another machine's ask reaches the hub" ||
+  fail "22. close with retry: rc $rc hub $(flakyrow "$F1"): $out"
+out="$(on fk do_spl_asks_open HUB_DOWN=1 2>&1)"
+[[ "$out" == *"journal asks only"* && "$(grep -c 'try [123]/3: rc 1: dial: connection refused' <<<"$out")" == 3 ]] &&
+  pass "22. a hub down on every try: 3 tries, each names the reason, then journal only" ||
+  fail "22. hub down: $out"
+
+# 23. SPL-8623: do_spl_ask_position -----------------------------------------
+mkdir -p "$T/qa/spool/dispatch"
+printf 'LEASE_ORCH=c-001\nLEASE_FLEET=queue\n' >"$T/qa/spool/dispatch/lease.conf"
+Q1=86231001-0000-4000-8000-000000000001
+Q2=86231002-0000-4000-8000-000000000002
+Q3=86231003-0000-4000-8000-000000000003
+QO=86231004-0000-4000-8000-000000000004
+OM=86239999-0000-4000-8000-000000000009
+python3 - "$T/hub/queue.json" "$Q1" "$Q2" "$Q3" "$QO" <<'PY'
+import json, sys, time
+now = time.time(); rows = []
+for i, a in enumerate(sys.argv[2:]):
+    rows.append({"ask_id": a, "role": "orch", "kind": "task", "from": "c-003@sat", "topic": "dispatch-q", "summary": "row %d" % (i + 1),
+                 "deadline_at": "", "discussion": "", "source_msg_ids": [], "state": "queued" if i < 3 else "open", "acked_by": "", "closed_by": "",
+                 "reason": "", "raised_n": 0, "writer_box": "sat", "c": now - 100 + i, "u": now - 100 + i, "position": i + 1, "priority": 3,
+                 "placement": "claude:q-row-%d" % (i + 1)})
+json.dump(rows, open(sys.argv[1], "w"))
+PY
+qpos() { jq -r --arg i "$1" '.[] | select(.ask_id == $i) | .position' "$T/hub/queue.json"; }
+rc=0; out="$(on qa do_spl_ask_position ASK_ID="${Q3:0:8}" ASK_ABOVE="${Q1:0:8}" ASK_OWNER_MSG="$OM" 2>&1)" || rc=$?
+if [[ $rc == 0 && "$out" == *"hub row $Q3 position 3/"* && "$out" == *"hub row $Q1 position 1/"* && "$out" == *"would move ${Q3:0:8} above ${Q1:0:8}"* &&
+      ! -s "$T/hub/position-args.log" && "$(qpos "$Q3")" == 3 ]]; then
+  pass "23. dry run by default: both prefixes resolved from the hub's queued rows, nothing moved"
+else fail "23. dry run: rc $rc pos $(qpos "$Q3") args $(cat "$T/hub/position-args.log" 2>/dev/null): $out"; fi
+rc=0; out="$(on qa do_spl_ask_position ASK_ID="${Q3:0:8}" ASK_BELOW="${Q1:0:8}" ASK_OWNER_MSG="$OM" DRY_RUN=0 ASK_BY=c-003@sat 2>&1)" || rc=$?
+if [[ $rc == 0 && "$(cat "$T/hub/position-args.log")" == "--fleet queue --id $Q3 --below $Q1 --owner-msg $OM --by c-003@sat" &&
+      "$(qpos "$Q1") $(qpos "$Q3") $(qpos "$Q2")" == "1 2 3" && "$out" == *"OK ask ${Q3:0:8} moved below ${Q1:0:8} by c-003@sat: position 2"* ]]; then
+  pass "23. DRY_RUN=0 sends the full ids, the side, --owner-msg and --by through the desk's hub call"
+else fail "23. move: rc $rc order $(qpos "$Q1") $(qpos "$Q3") $(qpos "$Q2") args $(cat "$T/hub/position-args.log"): $out"; fi
+: >"$T/hub/position-args.log"
+bad=""
+for args in "ASK_ID=${Q2:0:8} ASK_ABOVE=${Q1:0:8}" \
+            "ASK_ID=${Q2:0:8} ASK_ABOVE=${Q1:0:8} ASK_BELOW=${Q3:0:8} ASK_OWNER_MSG=$OM" \
+            "ASK_ID=${Q2:0:8} ASK_OWNER_MSG=$OM" \
+            "ASK_ID=${Q2:0:8} ASK_ABOVE=${QO:0:8} ASK_OWNER_MSG=$OM" \
+            "ASK_ID=${Q2:0:8} ASK_ABOVE=${Q1:0:8} ASK_OWNER_MSG=$OM HUB_DOWN=1"; do
+  rc=0; out="$(on qa do_spl_ask_position $args DRY_RUN=0 2>&1)" || rc=$?
+  [[ $rc != 0 && "$out" == *FATAL* ]] || bad+=" [$args: rc $rc]"
+done
+[[ -z "$bad" && ! -s "$T/hub/position-args.log" ]] &&
+  pass "23. refused, no hub move: no owner msg, both sides, no side, an anchor not queued, the hub down" ||
+  fail "23. refusals:$bad args $(cat "$T/hub/position-args.log")"
 
 echo
 if (( fails > 0 )); then echo "asks.tst.sh: $fails FAILED"; exit 1; fi

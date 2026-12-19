@@ -2034,6 +2034,12 @@ op through `ask_op position`, with the owner's msg id required and recorded in
 `rank_by`, as `SPAWN_BYPASS` does today. The box CLI verb is
 `spool ask position --id <ask> --by <ID>@<box> --owner-msg <uuid> --above|--below <ask>`
 (SPL-8454): it reads the queue and sends both neighbours of that slot.
+A dispatcher does not type that verb: from an agent shell it has no
+`SPOOL_HUB_URL` and refuses "asks need hub mode". It runs
+`cd csi-spl-orc && ASK_ID=<8 hex> ASK_ABOVE|ASK_BELOW=<8 hex> ASK_OWNER_MSG=<uuid> ./run -a do_spl_ask_position`
+(SPL-8623), which reaches the hub through the desk the way every ask action
+does, resolves both rows from the hub's queued rows and prints them; a dry run
+unless `DRY_RUN=0`.
 
 **Not only a mouse.** HTML drag does not fire on a phone and has no keyboard. Each
 row also has Move up, Move down and "Move to position" (a number), all the same

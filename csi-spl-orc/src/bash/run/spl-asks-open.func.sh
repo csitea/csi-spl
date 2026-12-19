@@ -102,12 +102,34 @@ spl_asks_hub() {
   spl_lane_desk_spool "${ASKS_TIMEOUT:-30}" ask "$@"
 }
 
-# The hub's asks (all states) as a JSON array, or exit 1 when it does not answer.
+# The hub's asks (all states) as a JSON array, or exit 1 when it does not
+# answer. Tried ASKS_HUB_TRIES times (default 3), ASKS_HUB_BACKOFF seconds
+# apart (default 2): one dropped read turned that ask action into "journal
+# only", and a close of an ask written on another box then FATALed "no ask in
+# this fleet's book" (SPL-8623, 2026-12-19: the orchestrator's reads failed
+# now and then while other reads on the same box mirrored hub rows minutes
+# apart). Each failed try is logged on stderr with its rc and the hub's last
+# line (ASKS_ERR, when set, gets the raw stderr too): the tries went to
+# /dev/null, so "the hub did not answer" never said why.
 spl_asks_hub_list() {
-  local out
+  local out rc n why tries="${ASKS_HUB_TRIES:-3}" wait="${ASKS_HUB_BACKOFF:-2}" errf
   [[ "$LANE_MODE" == hub ]] || return 1
-  out="$(spl_asks_hub list --fleet "$LANE_FLEET" --role "${ASKS_ROLE:-orch}" --all 2>"${ASKS_ERR:-/dev/null}")" || return 1
-  jq -e -c '.asks | if type == "array" then . else error("no asks") end' <<<"$out" 2>/dev/null
+  [[ "$tries" =~ ^[1-9][0-9]?$ ]] || tries=3
+  [[ "$wait" =~ ^[0-9]+$ ]] || wait=2
+  errf="$(mktemp)" || return 1
+  for (( n = 1; n <= tries; n++ )); do
+    rc=0
+    out="$(spl_asks_hub list --fleet "$LANE_FLEET" --role "${ASKS_ROLE:-orch}" --all 2>"$errf")" || rc=$?
+    if (( rc == 0 )) && jq -e -c '.asks | if type == "array" then . else error("no asks") end' <<<"$out" 2>/dev/null; then
+      rm -f "$errf"; return 0
+    fi
+    why="rc $rc: $(spl_asks_hub_reason "$(cat "$errf"; (( rc == 0 )) && printf 'no asks in the answer\n')")"
+    [[ -n "${ASKS_ERR:-}" ]] && cat "$errf" >>"$ASKS_ERR" 2>/dev/null
+    do_log "WARN the hub asks read try $n/$tries: $why" >&2
+    (( n < tries )) && sleep "$wait"
+  done
+  rm -f "$errf"
+  return 1
 }
 
 # ASK_DISCUSSION, when set, is the owner topic id the hub stores (rdb 0241).

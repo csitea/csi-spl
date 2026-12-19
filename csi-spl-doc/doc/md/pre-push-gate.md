@@ -346,6 +346,11 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   read fails closed: the plan names `ERROR orc-features` and the part runs
   every feature, so the unreadable test goes red instead of being skipped
   (SPL-5669); a path no test names still selects nothing.
+- **The test env**: the orc and orc-features parts run their tests without
+  the caller's lane-only env, `SPOOL_*`, `REVIEW_READY_*`, `PRE_PUSH_*`,
+  `PUSH_*`, `SPL_PUSH_MASTER_*` and `SPL_GATE_SLOT_PRIO`, as CI has none;
+  `SPL_GATE_SLOT_HELD` stays (`_pp_test_env_drop`, SPL-8504, test
+  `check-pre-push-test-env.tst.sh`).
 - **The iac-cross part** runs the csi-spl-iac tests that read files of
   other parts, when a push touches those files but not the iac part's own
   paths (the whole iac suite runs them then). Each test has a row in

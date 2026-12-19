@@ -14,10 +14,17 @@
 # @param SEC_SHELLCHECK_FILES (optional) - newline list of root-relative *.sh to scan
 # @param        INSTEAD of the whole tree (the pre-push lint part: touched files only)
 # @param SEC_SHELLCHECK_JOBS (optional) - parallel shellcheck processes; default nproc
+# @param SEC_SHELLCHECK_TIMEOUT (optional) - seconds one batch (and one file) may run; default 120
+# @param SEC_SHELLCHECK_MEM_KB (optional) - ulimit -v of one batch in kB, or unlimited; default 8388608 (8 GiB)
 # @example ./run -a do_sec_shellcheck
 #------------------------------------------------------------------------------
 
 _SEC_SHELLCHECK_VER=0.10.0
+# The caps of one batch (SPL-8519). Measured on 2827 files, 0.10.0, n=1 run:
+# the slowest batch of 40 took 23 s, the largest file alone (a 325 KB test)
+# 9.6 s and 3.2 GB RSS; it fails at ulimit -v 4 GiB and passes at 6 GiB.
+_SEC_SHELLCHECK_TIMEOUT=120
+_SEC_SHELLCHECK_MEM_KB=8388608
 # The trees a whole-tree scan reads, relative to the repo root.
 _SEC_SHELLCHECK_TREES="csi-spl-iac/src/bash csi-spl-iac/lib/bash csi-spl-orc/src/bash csi-spl-orc/lib/bash csi-spl-cnf/src/bash csi-spl-api/src csi-spl-wui/src"
 
@@ -150,24 +157,55 @@ _sec_shellcheck_scan() {
 # the log is their lines stably sorted by file name. Exit 1 (findings) is not
 # an error here, the caller reads the lines; any other exit of any batch is a
 # tool error: its output stays in the log and this returns 2.
+# Every batch runs under a time and a memory cap (SPL-8519: a run that followed
+# sources grew to 8.2 GB over 3 h and held a gate slot). A batch over a cap is
+# re-run file by file under the same cap, so a batch slow only as a whole still
+# passes; a file over its cap alone is named in a `cap:` line and returns 2.
 _sec_shellcheck_par() {
   local bin="$1" sev="$2" phase="$3" log="$4" d; shift 4
   local jobs="${SEC_SHELLCHECK_JOBS:-$(nproc 2>/dev/null || echo 4)}"
+  local to="${SEC_SHELLCHECK_TIMEOUT:-$_SEC_SHELLCHECK_TIMEOUT}" mem="${SEC_SHELLCHECK_MEM_KB:-$_SEC_SHELLCHECK_MEM_KB}"
+  [[ "$to" =~ ^[1-9][0-9]*$ && "$mem" =~ ^([1-9][0-9]*|unlimited)$ ]] || {
+    do_log "FATAL SEC_SHELLCHECK_TIMEOUT=$to / SEC_SHELLCHECK_MEM_KB=$mem: want whole seconds and kB (or unlimited)"; return 1; }
   d=$(mktemp -d) || return 1
-  printf '%s\0' "$@" | SEC_SHELLCHECK_PHASE="$phase" xargs -0 -P "$jobs" -n 40 bash -c '
-    d="$1" bin="$2" sev="$3"; shift 3
-    out=$(mktemp "$d/b.XXXXXX") || exit 255
-    rc=0; "$bin" -S "$sev" -f gcc "$@" >"$out" 2>&1 || rc=$?
-    [[ "$rc" -le 1 ]] || echo "$rc" >"$out.rc"
-    exit 0' _ "$d" "$bin" "$sev"
-  local xrc=$? bad
-  find "$d" -name 'b.*' ! -name '*.rc' -exec cat {} + | LC_ALL=C sort -s -t: -k1,1 >"$log"
+  printf '%s\0' "$@" | SEC_SHELLCHECK_PHASE="$phase" xargs -0 -P "$jobs" -n 40 bash -c "$_SEC_SHELLCHECK_BATCH" \
+    _ "$d" "$bin" "$sev" "$to" "$mem"
+  local xrc=$? bad caps
+  find "$d" -name 'b.*' ! -name '*.rc' ! -name '*.cap' ! -name '*.one' -exec cat {} + | LC_ALL=C sort -s -t: -k1,1 >"$log"
   bad=$(find "$d" -name '*.rc' -exec cat {} + | sort -u | tr '\n' ' ')
+  caps=$(find "$d" -name '*.cap' -exec cat {} + | LC_ALL=C sort)
   rm -rf "$d"
-  [[ "$xrc" -eq 0 && -z "$bad" ]] && return 0
-  printf 'shellcheck tool error: exit %s(xargs %s)\n' "$bad" "$xrc" >>"$log"
+  [[ "$xrc" -eq 0 && -z "$bad" && -z "$caps" ]] && return 0
+  if [[ -n "$caps" ]]; then
+    do_log "FATAL shellcheck: a file broke its cap (SEC_SHELLCHECK_TIMEOUT=${to} s, SEC_SHELLCHECK_MEM_KB=${mem} kB)"
+    printf '%s\n' "$caps" >>"$log"
+  fi
+  [[ "$xrc" -eq 0 && -z "$bad" ]] || printf 'shellcheck tool error: exit %s(xargs %s)\n' "$bad" "$xrc" >>"$log"
   return 2
 }
+
+# One xargs batch: d bin sev to mem file... Exit 124/137 is timeout's (time
+# cap), 251 is the GHC runtime's "out of memory" under ulimit -v (memory cap,
+# measured with shellcheck 0.10.0); any other exit over 1 is a tool error.
+_SEC_SHELLCHECK_BATCH='
+  d="$1" bin="$2" sev="$3" to="$4" mem="$5"; shift 5
+  sc() { ( ulimit -v "$mem" 2>/dev/null; exec timeout -k 10 "$to" "$bin" -S "$sev" -f gcc "$@" ); }
+  over() { case "$1" in 124) echo "over the ${to} s time cap" ;; 137) echo "killed (the ${to} s time cap, or SIGKILL)" ;; 251) echo "over the ${mem} kB memory cap" ;; *) return 1 ;; esac; }
+  out=$(mktemp "$d/b.XXXXXX") || exit 255
+  rc=0; sc "$@" >"$out" 2>&1 || rc=$?
+  if why=$(over "$rc") && [[ "$#" -eq 1 ]]; then
+    echo "shellcheck cap: $1: $why (exit $rc)" >"$out.cap"; : >"$out"; rc=0
+  elif over "$rc" >/dev/null; then
+    : >"$out"; rc=0
+    for f in "$@"; do
+      r=0; sc "$f" >"$out.one" 2>&1 || r=$?
+      if why=$(over "$r"); then echo "shellcheck cap: $f: $why (exit $r)" >>"$out.cap"
+      else cat "$out.one" >>"$out"; [[ "$r" -le 1 ]] || rc=$r; fi
+    done
+    rm -f "$out.one"
+  fi
+  [[ "$rc" -le 1 ]] || echo "$rc" >"$out.rc"
+  exit 0'
 
 # Warning level is a RATCHET, not a wall (CLE-77915, refactor item 4): 328
 # warnings sat below the error gate on 2026-10-01, most of them deliberate

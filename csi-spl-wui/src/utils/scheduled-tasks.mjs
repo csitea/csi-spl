@@ -75,15 +75,17 @@ export function emptyTaskForm(tz = '') {
   }
 }
 
-/** A `once` task's instant as the form's local yyyy-mm-ddThh:mm in tz. */
+/** A `once` task's instant as the form's local yyyy-mm-ddThh:mm in tz (ignoring Go zero time). */
 function localAt(iso, tz) {
   const t = Date.parse(String(iso || ''))
-  return Number.isNaN(t) ? '' : new Date(zoneCivil(t, tz)).toISOString().slice(0, 16)
+  if (Number.isNaN(t) || new Date(t).getUTCFullYear() <= 1) return ''
+  const civil = zoneCivil(t, tz)
+  return Number.isNaN(civil) ? '' : new Date(civil).toISOString().slice(0, 16)
 }
 
 function triggerForm(f, kind, s) {
   f.trigger = kind === 'cron' || TASK_TRIGGERS.includes(kind) ? kind : f.trigger
-  if (s.at) f.at = localAt(s.at, f.tz)
+  if (f.trigger === 'once' && s.at) f.at = localAt(s.at, f.tz)
   if (s.interval_min) f.interval = Number(s.interval_min)
   if (s.at_time) f.atTime = String(s.at_time)
   if (Array.isArray(s.weekdays) && s.weekdays.length) f.weekdays = s.weekdays.map(Number)

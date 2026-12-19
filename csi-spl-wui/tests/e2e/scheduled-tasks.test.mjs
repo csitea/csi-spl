@@ -18,8 +18,13 @@
 //       listing only its own tasks; a New task from the topic binds it
 //       (topic:<id>, D24)
 //
+//   T7  edit a hub-shaped topic task (trigger_spec.at = 0001-01-01T00:00:00Z,
+//       non-UTC tz) from the topic dialog: editor opens visible on top and
+//       save updates the row (SPL-8537)
+//
 // Red control (plan 3.12): skip the template fill (the Manager opens an
-// empty form for a template) and T1 finds an empty editor.
+// empty form for a template) and T1 finds an empty editor; on origin/master
+// before SPL-8537, T7 fails with RangeError in taskForm/localAt and no editor opens.
 //
 // Run:
 //   BASE_URL=http://127.0.0.1:4321 node tests/e2e/scheduled-tasks.test.mjs
@@ -378,12 +383,63 @@ async function dialogs(browser, base) {
   await p.close()
 }
 
+/* T7: edit a task the member owns in the topic dialog, with Go's zero time.Time in trigger_spec.at */
+async function topicEdit(browser, base) {
+  const p = await openPage(browser, base)
+  const topicId = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+  const seed = [{
+    task_id: '11111111-1111-4111-8111-111111111111',
+    name: 'hourly triage for orchestrator',
+    owner_id: 'HUM-1',
+    scope_object: 'topic',
+    scope_where: ['alerts'],
+    scope_query: `topic:${topicId}`,
+    max_objects: 100,
+    trigger_kind: 'every_n_minutes',
+    trigger_spec: { at: '0001-01-01T00:00:00Z', interval_min: 60 },
+    tz: 'Europe/Sofia',
+    action_kind: 'agent',
+    action_spec: { prompt: 'triage this topic' },
+    state: 'on',
+  }]
+  await p.evaluate((s) => localStorage.setItem('spool.mock.tasks', JSON.stringify(s)), seed)
+  await go(p, '/channel/alerts')
+  await visible(p, ALERTS_CARD)
+  await p.evaluate((sel) => document.querySelector(`${sel} [data-testid=msg-menu-btn]`)?.click(), ALERTS_CARD)
+  await visible(p, '[data-testid=msg-menu-topic-tasks]')
+  await clickSel(p, '[data-testid=msg-menu-topic-tasks]')
+  const up = await dialogNames(p, 'topic', topicId)
+  check('T7 topic edit: dialog lists the member-owned task', up.up && JSON.stringify(up.names) === '["hourly triage for orchestrator"]', up)
+  const clicked = await rowAct(p, DIALOG, 'hourly triage for orchestrator', 'edit')
+  const edVisible = clicked && await visible(p, '[data-test=sched-editor]', 5000)
+  const onTop = edVisible && await p.evaluate(() => {
+    const input = document.querySelector('[data-test=sched-editor-name]')
+    if (!input) return false
+    const r = input.getBoundingClientRect()
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+    return r.width > 0 && r.height > 0 && hit === input
+  })
+  check('T7 topic edit: clicking Edit opens the editor visible and on top', clicked && edVisible && onTop, { clicked, edVisible, onTop })
+  if (edVisible) {
+    await setField(p, '[data-test=sched-editor-name]', 'hourly triage v2')
+    const saved = await saveEditor(p)
+    const updated = saved && await waitRow(p, DIALOG, 'hourly triage v2')
+    const rows = await rowsIn(p, DIALOG)
+    check('T7 topic edit: save updates the task in the dialog', updated && JSON.stringify(rows.map((r) => r.name)) === '["hourly triage v2"]', rows)
+  } else {
+    check('T7 topic edit: save updates the task in the dialog', false, 'editor did not open')
+  }
+  await closeDialog(p)
+  await p.close()
+}
+
 const server = await startServer()
 const browser = await launch()
 let code = 0
 try {
   await settings(browser, server.base)
   await dialogs(browser, server.base)
+  await topicEdit(browser, server.base)
 } catch (e) {
   console.error(e)
   code = 1

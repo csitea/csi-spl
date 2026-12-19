@@ -132,6 +132,22 @@ describe('the wire: form to body and back (9.1.5)', () => {
     assert.equal(b.trigger_spec.at, '2026-12-24T16:00:00.000Z')
     assert.equal(taskForm({ ...b, task_id: 'x' }).at, '2026-12-24T18:00')
   })
+  it('Go zero time in trigger_spec.at does not throw in non-UTC zones (SPL-8537)', () => {
+    const f = taskForm({
+      task_id: '11111111-1111-4111-8111-111111111111',
+      name: 'hourly triage',
+      scope_object: 'topic',
+      trigger_kind: 'every_n_minutes',
+      trigger_spec: { at: '0001-01-01T00:00:00Z', interval_min: 60 },
+      tz: 'Europe/Sofia',
+      action_kind: 'agent',
+      action_spec: { prompt: 'triage' },
+    })
+    assert.equal(f.trigger, 'every_n_minutes')
+    assert.equal(f.interval, 60)
+    assert.equal(f.at, '')
+    assert.equal(taskForm({ task_id: 'x', trigger_kind: 'once', trigger_spec: { at: '0001-01-01T00:00:00Z' }, tz: 'Europe/Sofia' }).at, '')
+  })
   it('an instance body names its workspaces', () => {
     assert.deepEqual(taskBody(form({ tenants: 'ws-a, ws-b' }), { instance: true }).tenants, ['ws-a', 'ws-b'])
     assert.equal('tenants' in taskBody(form()), false)

@@ -421,7 +421,11 @@ permission. Its sections are:
   "Scheduled tasks" item of a channel's, a topic's, an issue's or an epic's
   menu instead. Below it, the **Instance** section shows only to the
   administrators of the instance's main workspace: the limits every workspace
-  works within, and the instance's own tasks.
+  works within, and the instance's own tasks. An instance task runs in the
+  workspaces it lists, posts each run in their **#scheduled-runs** channel
+  as the hub, one topic per task, and counts against the instance's limits,
+  not a workspace's. Agents create and change instance tasks with the
+  `do_spl_instance_task` action (spec 187, section 5.1).
 - **Fleet load**: the band a box's load should stay in, as a percent of its
   cores, and the order the boxes take a new agent. The section is
   `/tenant-settings/fleet-load`, and it shows only for an administrator of the

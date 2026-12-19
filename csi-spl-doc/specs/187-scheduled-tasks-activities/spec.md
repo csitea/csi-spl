@@ -1,6 +1,6 @@
 # Spec 187: Scheduled Tasks and Activities
 
-Status: **Decided v0.11** (2026-12-08). Lanes `c-150` (v0.1, v0.2),
+Status: **Decided v0.12** (2026-12-19). Lanes `c-150` (v0.1, v0.2),
 `c-660` (v0.3) and `c-074` (v0.4 the build plan's form, v0.5 its review,
 v0.6 the owner's answer to Q1b, v0.7 to Q1c), `claude`, backup for
 `specs_and_docs` (agy held by the placer). Questions answered: 1.1.2 to
@@ -577,6 +577,53 @@ Instance list's usage read (6.2, SPL-7560), `GET /v1/operator/task-usage`:
 per live workspace its task count, runs today (UTC) and AI tokens this
 month next to its effective caps (5.3), and the instance tasks' own row
 (D16).
+
+**An instance task from an agent (SPL-8546).** An agent has no member
+session, so it cannot use `/v1/tasks` (403). It uses the service-account
+door of the routes above, through one action:
+`cd csi-spl-orc && ENV=<dev|prd> INSTANCE_TASK_CMD=<cmd> ./run -a do_spl_instance_task`
+(`csi-spl-orc/src/bash/run/spl-instance-task.func.sh`, test
+`csi-spl-orc/src/bash/tests/spl-instance-task.tst.sh`). It runs as the env's
+service account (its key, never the owner account), with an id token for the
+hub URL from cnf `env.dns.api_fqdn`.
+
+| `INSTANCE_TASK_CMD` | request | notes |
+|---|---|---|
+| `list` (default) | `GET /v1/operator/tasks` | one line per live task: id, state, next run, schedule, workspaces, name; a read, so it runs under `DRY_RUN=1` too |
+| `runs` | `GET /v1/operator/task-runs?limit=&task=` | `RUNS_LIMIT` (20), `TASK_ID` optional; a read |
+| `create` | `POST /v1/operator/tasks` | a `cron` task with the `agent` action: `TASK_NAME`, `TASK_CRON`, `TASK_TENANTS`, and `TASK_PROMPT` or `TASK_PROMPT_FILE`; optional `TASK_TZ` (UTC), `TASK_AGENT`, `TASK_STATE` |
+| `update` | `PUT /v1/operator/tasks/{id}` | `TASK_ID`, and only the `TASK_*` to change (`TASK_STATE=paused` pauses, `on` resumes) |
+| `delete` | `DELETE /v1/operator/tasks/{id}` | `TASK_ID`; a soft delete (4.4) |
+
+- `create`, `update` and `delete` print their request with `DRY_RUN=1` (the
+  default) and send nothing. With `DRY_RUN=0` they send it, then read the
+  task back from the list.
+- `create` refuses a name that a live instance task already has, so a
+  second run never makes a twin. It also needs `TASK_TENANTS`: an empty
+  list would run the task in every workspace (4.5, D4).
+- `update` sends the task as listed, with only the set fields changed. A
+  `PUT` replaces every editable field, so a body that held only the
+  change would blank the rest.
+- The scope defaults to one object, the channel `#scheduled-runs`
+  (`TASK_SCOPE_OBJECT=channel`, `TASK_SCOPE_WHERE=scheduled-runs`,
+  `TASK_SCOPE_QUERY=name:scheduled-runs`, `TASK_MAX_OBJECTS=1`). An agent
+  run starts only when its scope matches something (`runTaskBody`,
+  `api/hub/scheduled_task_run.go`: no match, no prompt), and that
+  channel is in every workspace, so each tick asks the agent.
+- The prompt is stored in the task (at most `TaskPromptMax`). A task does
+  not read a prompt from a Qto doc link yet (spec 200 builds that). To
+  change the text, edit the doc, then run `update` with the new
+  `TASK_PROMPT_FILE`.
+
+How it differs from a member's task: a member's task (`/v1/tasks`) belongs
+to one workspace and to the member who made it, runs as that member, and
+counts against the workspace's caps. An instance task belongs to the
+instance and runs as `HUB-0` in each workspace of `TASK_TENANTS`, and counts
+against the instance's own caps (`tasks.instance.runs_per_day` 50,
+`tasks.instance.tokens_per_month` 500 000, 5.3 item 6). Its runs post in
+each of those workspaces' `#scheduled-runs`, one topic per task (6.1), as
+`HUB-0`, not as a box's agent. The Instance section of Settings ->
+Scheduled tasks lists it (6.2).
 
 ### 5.2 The workspace level
 
@@ -1345,3 +1392,8 @@ and D24. No question is open.
   instance task keeps no fail streak (`scheduled_task_run.go`
   `finishTaskRun`); nothing purges runs by `tasks.history_days` yet. No
   contract of 9.1 changes.
+- v0.12 (2026-12-19, lane `c-504`, SPL-8546): 5.1 adds the agent's door
+  to the instance tasks, `do_spl_instance_task` (list, runs, create,
+  update, delete through `/v1/operator/tasks` as the env's service
+  account), and says how an instance task differs from a member's task.
+  No contract of 9.1 changes.

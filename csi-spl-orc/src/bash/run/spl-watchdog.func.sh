@@ -20,7 +20,9 @@
 # @description take the seat over until 2 x WD_JOB_WAIT after that; a harness
 # @description that EXITED on its limit, S2 and S3 together, is S2 until the
 # @description reset + WD_LIMIT_GRACE and S3 from then, SPL-3979), S3 takes
-# @description over, S4 Escape then takeover, S5 Escape + note then takeover,
+# @description over, S4 (a tool call past its cap, or a grok permission
+# @description prompt open past WD_GROK_PERM_MAX) Escape then takeover, S5
+# @description Escape + note then takeover,
 # @description S6 clears a poke-shaped box and re-pokes, S7 Escape once (the
 # @description default-mode offer: bypass settings re-asserted + takeover,
 # @description "No, keep bypass permissions" as the fallback), S8 reports the
@@ -64,6 +66,7 @@
 # @param WD_LIMIT_BACKOFF (optional) - seconds a usage limit with no readable reset time is waited out before that wake, default 3600
 # @param WD_JOBS (optional) - agents checked at once, default 8
 # @param WD_S1_TOOL_CAP (optional) - seconds a running tool call (heartbeat tool + tool_since) holds S1, default 900
+# @param WD_GROK_PERM_MAX (optional) - seconds a grok permission prompt may stay open before S4 hits, default cnf env.box.grok_cli.permission_prompt_max_sec, else 180
 # @param WD_SITUATIONS (optional) - the situation scripts dir (tests)
 # @param WD_ONLY (optional) - space-separated ids: check only these (a drill on scratch ids next to the live loop)
 # @param WD_STATE_DIR (optional) - the state dir (lock, debounces, ctx), default <spool root>/dispatch/wd; another one runs beside the live loop
@@ -178,7 +181,9 @@ spl_wd_init() {
   WD_FROM="${WD_FROM:-${LEASE_ORCH:-$(spl_role_seat 1)}}"
   WD_SEND="${WD_SEND:-$ROTATE_SEND}"
   WD_BOX="${ROTATE_BOX:-}"
-  export WD_JOB_WAIT WD_LOOP_N WD_BOX WD_S1_TOOL_CAP
+  declare -F spl_wd_grok_perm_max >/dev/null || source "$SPL_WD_RUN_DIR/spl-wd-grok-perm.func.sh"
+  WD_GROK_PERM_MAX="$(spl_wd_grok_perm_max)"
+  export WD_JOB_WAIT WD_LOOP_N WD_BOX WD_S1_TOOL_CAP WD_GROK_PERM_MAX
   mkdir -p "$WD_DIR/ctx$WD_SFX" || { do_log "FATAL cannot create $WD_DIR"; return 1; }
   spl_wd_peers_conf || return 1
   spl_wd_upd_conf || return 1
@@ -994,6 +999,15 @@ spl_wd_gather() {
     spl_wd_transcript "$pid" > "$ctx/transcript"
     spl_rotate_user "$pid" > "$ctx/user" 2>/dev/null || true
     spl_wd_gate_run "$pid" "$tick/ps" > "$ctx/gate"
+    # S4's grok permission prompt (SPL-8612): "<epoch> <tool>" of an open
+    # one; the comm read above, no extra fork for any other harness
+    local comm=""; read -r comm < "$ctx/proc_comm" 2>/dev/null || true
+    if [[ "$comm" == grok ]]; then
+      declare -F spl_wd_grok_perm >/dev/null || source "${BASH_SOURCE[0]%/*}/spl-wd-grok-perm.func.sh"
+      comm="$(spl_wd_grok_perm "$pid")"
+      [[ "$comm" == none ]] && comm=""
+      printf '%s' "${comm:+$comm$'\n'}" > "$ctx/grok_perm"
+    fi
   fi
   [[ -n "$pane" ]] || return 0
   spl_wd_tmux capture-pane -p -t "$pane" > "$ctx/pane" 2>/dev/null || rm -f "$ctx/pane"

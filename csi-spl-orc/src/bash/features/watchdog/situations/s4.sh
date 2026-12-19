@@ -11,11 +11,30 @@
 # Not while a gate runs under the harness (wd_gate: the pre-push gate, a
 # module suite, review-ready, a push; SPL-7950): it prints "S4 HELD ..."
 # instead, no HIT, at any age, as the lane rotation never cuts one.
+# A grok permission prompt (SPL-8612): grok_perm "<epoch> <tool>" (the
+# gather's spl_wd_grok_perm: a permission_requested with no
+# permission_resolved in the seat's grok events.jsonl) open longer than
+# WD_GROK_PERM_MAX s (cnf env.box.grok_cli.permission_prompt_max_sec, 180) is
+# a hung call too: nobody answers it on a bypass seat, and grok itself denies
+# it only after ~1000 s. It needs no heartbeat (grok writes none of its own).
 # Usage: s4.sh ID PID PANE (WD_CTX set; see lib.inc.sh)
 # the scripts dir with no dirname fork (SPL-7550); "." for a bare name, as dirname
 if [[ "$0" == */* ]]; then WD_SDIR="${0%/*}"; else WD_SDIR=.; fi
 # shellcheck source=lib.inc.sh
 . "${WD_SDIR:-/}/lib.inc.sh"
+if [[ -n "$WD_PID" ]] && wd_has grok_perm; then
+  read -r psince ptool _ < "$WD_CTX/grok_perm" || true
+  pcap="${WD_GROK_PERM_MAX:-180}"; [[ "$pcap" =~ ^[0-9]+$ ]] || pcap=180
+  if [[ "$psince" =~ ^[0-9]+$ ]] && (( WD_NOW - psince > pcap )); then
+    gate="$(wd_gate)"
+    if [[ -n "$gate" ]]; then
+      echo "S4 HELD tool=$ptool permission prompt open $(( WD_NOW - psince )) s > cap $pcap s, gate pid ${gate%% *} runs: $(wd_short 120 <<<"${gate#* }")"
+      exit 0
+    fi
+    echo "HIT S4 tool=$ptool permission_prompt since=$psince open $(( WD_NOW - psince )) s > cap $pcap s (grok events.jsonl: permission_requested, no permission_resolved)"
+    exit 0
+  fi
+fi
 [[ -n "$WD_PID" && "$(wd_hb state)" == in-tool ]] || exit 0
 tool="$(wd_hb tool)"
 [[ "$tool" != self.sleep ]] || exit 0

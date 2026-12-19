@@ -336,6 +336,30 @@ run AGENT_ID=c-123 LANE_ISSUE_OP=end LANE_ISSUE_REASON='superseded by c-130' DRY
   [[ "$(cut -f1,2 "$S/c-123/lifetime/issue-end")" == $'diss\tsuperseded by c-130' ]] &&
   pass "end: diss, the reason as a comment (naming the desk that booked it for the lane) and in lifetime/issue-end" || fail "end (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
 
+# SPL-8479: end and assign act on the lane's own key, never on LANE_ISSUE_KEY.
+# c-116's dry run of an end with LANE_ISSUE_KEY=SPL-8245 named its own seed
+# issue SPL-8228. Red control: drop the spl_lane_issue_foreign_key call.
+rm -f "$S/c-123/lifetime/issue-end"
+run AGENT_ID=c-123 LANE_ISSUE_OP=end LANE_ISSUE_KEY=SPL-8245 LANE_ISSUE_REASON='superseded by c-130' DRY_RUN=0
+[[ $rc -ne 0 && ! -s "$T/calls.log" && ! -e "$S/c-123/lifetime/issue-end" ]] &&
+  grep -q "FATAL refused, nothing changed: LANE_ISSUE_OP=end acts on lane c-123's own issue (SPL-42), never on LANE_ISSUE_KEY=SPL-8245; to change SPL-8245 use: cd csi-spl-orc && ISSUE_REF=SPL-8245 ./run -a do_spl_issue_update" "$T/o" &&
+  pass "SPL-8479: end with a foreign LANE_ISSUE_KEY: FATAL naming do_spl_issue_update, no hub call, no issue-end" ||
+  fail "SPL-8479 foreign end (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+run AGENT_ID=c-123 LANE_ISSUE_OP=end LANE_ISSUE_KEY=SPL-8245 LANE_ISSUE_REASON='superseded by c-130'
+[[ $rc -ne 0 && ! -s "$T/calls.log" ]] && grep -q 'FATAL refused, nothing changed: LANE_ISSUE_OP=end' "$T/o" && ! grep -q 'would: ' "$T/o" &&
+  pass "SPL-8479: ... a dry run is refused too, it plans no SPL-42 diss" || fail "SPL-8479 foreign dry (rc=$rc): $(cat "$T/o")"
+run AGENT_ID=c-123 LANE_ISSUE_OP=end LANE_ISSUE_KEY=SPL-42 LANE_ISSUE_REASON='superseded by c-130' DRY_RUN=0
+[[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-42|--status|diss|' "$T/calls.log" && [[ "$(cut -f1 "$S/c-123/lifetime/issue-end")" == diss ]] &&
+  pass "SPL-8479 control: LANE_ISSUE_KEY = the lane's own key: the end goes on as before" || fail "SPL-8479 own key (rc=$rc): $(cat "$T/o")"
+printf 'SPL-42\tt1\tdev\tc-002\n' >"$S/c-123/lifetime/issue-assignee-pending"
+run AGENT_ID=c-123 LANE_ISSUE_OP=assign LANE_ISSUE_KEY=SPL-8245 DRY_RUN=0
+[[ $rc -ne 0 && ! -s "$T/calls.log" && -s "$S/c-123/lifetime/issue-assignee-pending" ]] &&
+  grep -q "FATAL refused, nothing changed: LANE_ISSUE_OP=assign acts on lane c-123's own issue (SPL-42), never on LANE_ISSUE_KEY=SPL-8245" "$T/o" &&
+  pass "SPL-8479: assign with a foreign LANE_ISSUE_KEY: refused, the pending file kept, no hub call" || fail "SPL-8479 foreign assign (rc=$rc): $(cat "$T/o")"
+run AGENT_ID=c-123 LANE_ISSUE_OP=assign LANE_ISSUE_KEY=SPL-42 DRY_RUN=0
+[[ $rc -eq 0 && ! -e "$S/c-123/lifetime/issue-assignee-pending" ]] && grep -qx 'update|--ref|SPL-42|--assignee|c-123|' "$T/calls.log" &&
+  pass "SPL-8479 control: assign with the pending key: assigned as before" || fail "SPL-8479 own assign (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+
 # SPL-2287: the end books the LANE as the actor where the hub can. The hub
 # books the --as agent and takes only one the desk's box announces: a seat in
 # the desk's spool. SPL-2236's diss was booked to c-002, not its lane c-311.

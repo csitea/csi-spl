@@ -1836,6 +1836,29 @@ is placed.
 | R24 | F16 | WUI canary: preview channel deploy, window probes + smoke on the channel, `hosting:clone` promote, prd after dev | `.github/workflows/30_wui-build-deploy.yml` (the deploy steps only), `orc/run/wui-canary.func.sh` (new), `orc/tests/wui-canary-flow.tst.sh` (new), `csi-spl-cnf/csi-spl/all.env.yaml` (`env.wui.canary` only), `csi-spl-doc/doc/md/developer-guide.md` via its qto doc (1.2 only) | RED: a red channel probe promotes; prd promotes before dev | `complex_coding` | claude / agy | R23 (the smoke set) |
 | R25 | F16 | SLO watch after the hub promote: `env.hub.cloud_run.slo`, Monitoring reads, 2-read trigger, `CANARY_CMD=rollback`, no rollback over a migration, the note to the orchestrator | `orc/run/canary-hub-deploy.func.sh`, `orc/tests/canary-hub-deploy.tst.sh`, `csi-spl-cnf/csi-spl/all.env.yaml` (`env.hub.cloud_run.slo` only), `.github/workflows/20_hub-build-deploy.yml` (the watch step only), `csi-spl-doc/doc/md/runbook-orchestrator.md` (one section) | RED: one bad read rolls back; a breach after the watch rolls back; a rollback over a migration fires | `complex_coding` | claude / agy | R07 (F5's red rule) |
 
+## 4c. Build row for the placer's launch gap (R26, SPL-8608)
+
+Owner HUM-10, t1 b3bde931, msg d70c98be (poll c8026d95): "A — Fix the remote
+progress proof only; keep one launch at a time". The gap
+(`spl_spawn_place_gap_hold`) keeps its 3 min floor, its 10 min cap and one
+launch at a time; only the proof a remote lane gives changes.
+
+Measured on the placing box's `spawn-place/cron.out` (copy of 2026-12-19 20:58Z, 187801
+lines, n = 1 log; the lines had no time yet, so the counts are per code era,
+lines 16048..187801 since the token-burn proof): 55 held minutes past the
+floor named their lane, 28 of them on a remote grok lane (9 grok lanes on
+two remote boxes, all but one of the remote grok placements of the era), 13 on
+remote claude, 13 on local claude, 1 on remote agy; 447 more followed a
+failed launch, which holds to the cap by design. Why grok: grok writes its
+token counts (`usage.json`) only when a turn ends, and a new lane's first
+turn often runs past the cap (g-544 on a remote box: spawned 20:40:19Z, first
+`turn_completed` 20:50:29Z, while its `updates.jsonl` logged model answers
+from 20:40:22Z).
+
+| row | F | what | files (only these) | test (RED first) | kind | vendor | After |
+|---|---|---|---|---|---|---|---|
+| R26 | F4 | the box's token-burn collector sends one unmetered grok sample for each minute a g- session logged a model answer (`updates.jsonl`, `_meta.totalTokens`) and has no metered bucket yet, never a token (cost unchanged: only `usage.json` counts); the placer takes a remote grok lane's row, metered or not, as progress (agy and qwen unmetered rows stay pane-only, no proof); each room hold line ends `; at <UTC time>` and the floor line names the placed lane; `do_spl_spawn_place_gap_report` prints the gap minutes per window, floor or cap, local or remote, and per vendor | `orc/run/spl-token-burn-collect.func.sh`, `orc/run/spl-spawn-place.func.sh` (`spl_spawn_place_gap_hold`, `spl_spawn_place_progress`, the room hold line), `orc/run/spl-spawn-place-gap-report.func.sh` (new), `orc/tests/spl-token-burn-grok-answers.tst.sh` (new), `orc/tests/spl-spawn-place-gap-report.tst.sh` (new), `orc/tests/spl-spawn-queue.tst.sh` (section 5) | RED on origin/master: a g- session with model answers and no `usage.json` yet gives no sample; counting one tick a minute, a remote grok lane with answers is held 10 minutes (GREEN: 3, free at the floor); controls held 10 on both trees: no row, an agy pane-only row, the same id on another box | `complex_coding` | claude / agy | none |
+
 ## 5. Open points for the panel and the owner
 
 1. F2's rc 2 (57 holds a week on one box, a reviewer of the author's vendor)

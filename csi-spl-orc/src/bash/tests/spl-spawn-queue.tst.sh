@@ -605,8 +605,8 @@ printf '{"progress_ts": "%s"}\n' "$(iso 1)" >"$HB/heartbeat.json"
 out="$(gap 4)"
 [[ "$out" == room ]] && pass "4 min after the launch, progress_ts 1 min ago: the gap ends past the 3 min floor" || fail "heartbeat moved: $out"
 out="$(gap 2)"
-[[ "$out" == "hold: the last placement started under 3 min ago (the floor)" ]] &&
-  pass "2 min after the launch, progress_ts moved: the floor still holds" || fail "floor: $out"
+[[ "$out" == "hold: the last placement started under 3 min ago (the floor), its lane c-281@box-desk" ]] &&
+  pass "2 min after the launch, progress_ts moved: the floor still holds (SPL-8608: the line names the placed lane)" || fail "floor: $out"
 out="$(gap 4 PICK='hold reason=every box past its overflow mark')"
 [[ "$out" == "hold: the fleet load target says hold reason=every box past its overflow mark" ]] &&
   pass "progress_ts moved but the load target says hold: it holds" || fail "load guard: $out"
@@ -663,7 +663,49 @@ out="$(gap 4)"
 hubburn a-394 sat true 6
 out="$(gap 4)"
 [[ "$out" == hold:*"no heartbeat or token-burn progress since" ]] && pass "SPL-3574 CONTROL: the remote lane's last metered minute is before the launch: holds" || fail "remote old: $out"
+# SPL-8608: a remote grok lane counts its tokens only when a turn ends
+# (usage.json), and a first turn ran past the 10 min cap (g-544, deb box,
+# 2026-12-19: 20:40:19Z -> 20:50:29Z), so its box sends an unmetered grok
+# sample for each minute with a model answer. Counting style, one tick a
+# minute after the launch (minutes 0..11): the held minutes, then the first
+# free one. RED on origin/master: the grok lane with answers held 10 minutes.
+gapcount() {  # prints "<held minutes> <first free minute>" over minutes 0..11
+  local m held=0 free=-1 o
+  for m in 0 1 2 3 4 5 6 7 8 9 10 11; do
+    o="$(gap "$m")"
+    if [[ "$o" == hold:* ]]; then held=$((held + 1)); elif (( free < 0 )); then free=$m; fi
+  done
+  echo "$held $free"
+}
+echo g-394@sat >"$GQ/.place.agent"
+jq -n --arg t "$(iso 1)" '{by_agent: [{agent_id: "g-394", box: "sat", vendor: "grok", is_metered: false, last_active: $t}]}' >"$T/burn.json"
+out="$(gapcount)"
+[[ "$out" == "3 3" ]] && pass "SPL-8608: a remote grok lane whose box sent its model answers (unmetered grok rows): held 3 minutes, free at the 3 min floor" ||
+  fail "SPL-8608 remote grok answers: held/free $out"
+out="$(gap 2)"
+[[ "$out" == "hold: the last placement started under 3 min ago (the floor), its lane g-394@sat" ]] &&
+  pass "SPL-8608: the floor still holds a remote grok lane with answers, and names it" || fail "SPL-8608 floor: $out"
+rm -f "$T/burn.json"
+out="$(gapcount)"
+[[ "$out" == "10 10" ]] && pass "SPL-8608 CONTROL: a remote grok lane with no row on the hub: held the full 10 minutes" ||
+  fail "SPL-8608 remote grok none: held/free $out"
+jq -n --arg t "$(iso 1)" '{by_agent: [{agent_id: "a-394", box: "sat", vendor: "agy", is_metered: false, last_active: $t}]}' >"$T/burn.json"
+echo a-394@sat >"$GQ/.place.agent"
+out="$(gapcount)"
+[[ "$out" == "10 10" ]] && pass "SPL-8608 CONTROL: a remote agy lane whose pane is only alive (unmetered agy row): still held the full 10 minutes" ||
+  fail "SPL-8608 remote agy alive: held/free $out"
+jq -n --arg t "$(iso 1)" '{by_agent: [{agent_id: "g-394", box: "box-desk", vendor: "grok", is_metered: false, last_active: $t}]}' >"$T/burn.json"
+echo g-394@sat >"$GQ/.place.agent"
+out="$(gapcount)"
+[[ "$out" == "10 10" ]] && pass "SPL-8608 CONTROL: the same grok id answering on another box: held the full 10 minutes" ||
+  fail "SPL-8608 remote grok other box: held/free $out"
 rm -f "$T/burn.json"; echo c-281@box-desk >"$GQ/.place.agent"
+mkdir -p "$HB"; printf '{"progress_ts": "%s"}\n' "$(iso 0)" >"$HB/heartbeat.json"
+out="$(gapcount)"
+[[ "$out" == "3 3" ]] && pass "SPL-8608: a local lane is unchanged: its heartbeat frees the gap at the 3 min floor" || fail "SPL-8608 local: held/free $out"
+rm -f "$HB/heartbeat.json"
+out="$(gapcount)"
+[[ "$out" == "10 10" ]] && pass "SPL-8608: a local lane with no heartbeat is unchanged: held the full 10 minutes" || fail "SPL-8608 local none: held/free $out"
 out="$(gap 11)"
 [[ "$out" == room ]] && pass "11 min after the launch, no heartbeat: the ceiling ends the gap" || fail "ceiling: $out"
 rm -rf "$HB"

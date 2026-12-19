@@ -12,7 +12,10 @@
 # @description grok: their per-session cumulative counters (vibe journal
 # @description tokenUsage, grok usage.json), so a vibe compaction loses or
 # @description doubles nothing. agy and qwen lanes with a live pane: one
-# @description unmetered sample a minute, never 0 tokens. A bucket carries the
+# @description unmetered sample a minute, never 0 tokens. A grok session that
+# @description logged a model answer (updates.jsonl) in a minute with no
+# @description metered bucket yet: one unmetered grok sample (SPL-8608: grok
+# @description counts its tokens only at turn end). A bucket carries the
 # @description minute's full totals (the hub replaces on its natural key), and
 # @description stays queued until a push is acked. Stdout carries counts and
 # @description the tick's milliseconds, never a token total.
@@ -154,11 +157,12 @@ spl_token_burn_homes() {
 # a subagent's new file does not move any dir the walk would list.
 # Sets the caller's TOKEN_BURN_PY: read builtins, no process forked.
 spl_token_burn_reader_py() {
-  local a b c
+  local a b c g
   spl_token_burn_reader_py_find
+  spl_token_burn_reader_py_grokup
   spl_token_burn_reader_py_read
   spl_token_burn_reader_py_models
-  TOKEN_BURN_PY="$a$b$c"
+  TOKEN_BURN_PY="$a$g$b$c"
 }
 
 # The reader's first half: the state in, the candidate transcripts found.
@@ -210,12 +214,44 @@ for e in ls(home + "/.grok/sessions"):
         for s in ls(e.path):
             if s.is_dir():
                 cand[s.path + "/usage.json"] = "grok"
+                cand[s.path + "/updates.jsonl"] = "grokup"
 for e in ls(home + "/.gemini/antigravity-cli/brain"):
     if e.is_dir() and look(e.name, e.path):
         p = e.path + "/.system_generated/logs/transcript.jsonl"
         if not os.path.exists(p) and os.path.exists(e.path + "/transcript.jsonl"):
             p = e.path + "/transcript.jsonl"
         cand[p] = "agy"
+EOF_PY
+}
+
+# The reader's grok answers (SPL-8608): a grok session's model answers
+# (updates.jsonl lines with "_meta":{"totalTokens":...}) as one "P" row, the
+# newest one's epoch; grok writes usage.json only when a turn ends. Read from
+# the offset, like the second half's tail.
+spl_token_burn_reader_py_grokup() {
+  IFS= read -r -d '' g <<'EOF_PY' || :
+def grokup(f, st):
+    ino, size, old = str(st.st_ino), st.st_size, prev.get(f)
+    if old is None:
+        off = size if mode == "first" else 0
+    else:
+        off = old[1] if old[0] == ino and size >= old[1] else 0
+    newest = 0
+    if off < size:
+        with open(f, "rb") as fh:
+            fh.seek(off)
+            data = fh.read(min(size - off, cap))
+        cut = data.rfind(b"\n")
+        if cut >= 0:
+            for line in data[:cut].split(b"\n"):
+                if line.startswith(b'{"timestamp":') and b'"_meta":{"totalTokens":' in line:
+                    t = line[13:line.find(b",", 13)]
+                    if t.isdigit():
+                        newest = max(newest, int(t))
+            off += cut + 1
+    if newest:
+        emit("P", "grok", f, str(newest))
+    emit("F", "grokup", f, ino, str(off))
 EOF_PY
 }
 
@@ -261,6 +297,8 @@ for f, vendor in todo:
         continue
     if vendor == "grok":
         grok(f, st)
+    elif vendor == "grokup":
+        grokup(f, st)
     elif vendor == "mistral":
         if tail(vendor, f, st, (b'"tokenUsage"',)):
             vibe.add(os.path.dirname(os.path.dirname(f)))
@@ -461,6 +499,7 @@ spl_token_burn_sum() {
     $1 == "L" { listed += $2; next }
     $1 == "M" { origin[$3] = $4; next }
     $1 == "V" { if ($2 == "mistral") vmodel = $3; else if ($2 == "agy") agymodel = $3; else vmodel = $3; next }
+    $1 == "P" { if ($4 >= now - win) gp[++np] = $3 "\t" $4; else late++; next }
     { ev[++n] = $0 }
     END {
       for (e = 1; e <= n; e++) {
@@ -495,12 +534,13 @@ spl_token_burn_sum() {
           add(f[3], f[2], "", now, 0, 0, 0, 0, 0); unm++; continue
         }
       }
+      for (e = 1; e <= np; e++) { split(gp[e], f, "\t"); a = grok_agent(f[1]); if (a ~ /^(g|GRK)-[0-9]+$/) { add(a, "grok", "", f[2], 0, 0, 0, 0, 0); gprog++ } }
       for (id in iseen) print id, iseen[id], im[id, 1] + 0, im[id, 2] + 0, im[id, 3] + 0, im[id, 4] + 0 > (nx "/ids.tsv")
       for (k in sseen) { split(k, p, SUBSEP); print p[1], p[2], sc[k, 1] + 0, sc[k, 2] + 0, sc[k, 3] + 0, sc[k, 4] + 0, sseen[k] > (nx "/sessions.tsv") }
       for (k in bv) { split(k, p, SUBSEP); q += dirty[k]; nb++
         print p[1], bv[k], bm[k], p[2], b1[k] + 0, b2[k] + 0, b3[k] + 0, b4[k] + 0, bmet[k], dirty[k] + 0 > (nx "/buckets.tsv") }
-      printf "token-burn tick mode=%s files=%d listed=%d claude_rows=%d agy_rows=%d session_rows=%d unmetered=%d late=%d buckets=%d queued=%d",
-        mode, files, listed, claude, agy, sessions, unm, late, nb, q > (d "/tick.stats")
+      printf "token-burn tick mode=%s files=%d listed=%d claude_rows=%d agy_rows=%d session_rows=%d unmetered=%d grok_answers=%d late=%d buckets=%d queued=%d",
+        mode, files, listed, claude, agy, sessions, unm, gprog, late, nb, q > (d "/tick.stats")
     }' "$dir/ids.tsv" "$dir/sessions.tsv" "$dir/agents.tsv" "$dir/buckets.tsv" "$4" "$5" || return 1
   mv -f -t "$dir" "$n/files.tsv" "$n/ids.tsv" "$n/sessions.tsv" "$n/buckets.tsv" || return 1
 }

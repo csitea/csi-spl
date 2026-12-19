@@ -61,9 +61,17 @@
 #      the spawn ran first and found old pid 101 alive), the new one starts
 #      in the old window's tmux session; an old pid that survives SIGKILL =
 #      FAIL, nothing started, the dirs back, lease.conf untouched.
+#  17. SPL-8486, the 2026-12-18 04:50..05:02Z picture on sat: the old session
+#      was ended before the new start, the new vendor failed, and the seat
+#      was left with NO session. RED CONTROL: before SPL-8486 nothing started
+#      again. Now the old vendor restarts in the seat (its own id, its own
+#      prompt.txt, lease.conf untouched): a claude seat after a failed grok;
+#      an agy seat after a failed claude2 (the sat case); a restart that
+#      fails too = FAIL "has NO session". No restart when a later vendor took
+#      the seat (5) or when nothing was ended (16).
 #  RED CONTROL: on a tree before SPL-2544 every case fails (no such action);
 #  12 and 13 fail on a tree before SPL-2865; 14 before SPL-2943; 15 before SPL-3980;
-#  16 before SPL-4015.
+#  16 before SPL-4015; 17 before SPL-8486.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -114,6 +122,7 @@ cat >"$T/bin/spawn" <<'EOF'
 id="$2"; n="${id##*-}"; case "$1" in grok) b=3000 ;; agy) b=4000 ;; *) b=5000 ;; esac
 pid=$(( b + 10#$n )); pane="%$pid"
 echo "spawn $1 $2 SPAWN_REUSE_ID=${SPAWN_REUSE_ID:-}" >>"$T/spawn.log"
+[ -f "$T/spawn.fail.$1" ] && { echo "refused: $1 cannot start"; exit 1; }
 [ -n "${OLD_PID_PROBE:-}" ] && { if [ -d "$T/proc/$OLD_PID_PROBE" ]; then echo "at spawn: old pid $OLD_PID_PROBE alive"; else echo "at spawn: old pid $OLD_PID_PROBE gone"; fi; echo "at spawn: session ${SPOOL_SESSION:-none}"; } >>"$T/spawn.log"
 [ -f "$T/spawn.sleep" ] && command sleep "$(cat "$T/spawn.sleep")"
 cp "$4" "$T/seed.$id"
@@ -448,6 +457,40 @@ world; act ROLE_FAILOVER_ROLE=orch DRY_RUN=0 OLD_PID_PROBE=101 KILL_SURVIVE=101 
   grep -q 'SWITCH FAIL the old session (pid 101) of c-001 survived SIGKILL: nothing started' "$T/o" &&
   pass "16. an old pid that survives SIGKILL: nothing started, the dirs back to c-001, lease.conf untouched" ||
   fail "16. survive: rc=$rc spawns=$(spawns) g-001=$(lnk g-001) $(grep -E 'SWITCH (OK|FAIL)' "$T/o" | cut -c1-300)"
+
+# --- 17. SPL-8486: a failed switch leaves a live session in the seat -----------------------
+world; printf '%s\n' "$LOGIN" >"$T/spawn.lease-pane.grok"
+act ROLE_FAILOVER_ROLE=orch DRY_RUN=0 AGY_OUT=1 >"$T/o" 2>&1; rc=$?
+grep -q '^spawn grok g-001' "$T/spawn.log" && grep -q 'SWITCH FAIL grok g-001 .*seat switch back g-001 -> c-001' "$T/o" ||
+  fail "17. setup: the grok start did not fail: $(cat "$T/o")"
+[[ $rc == 0 && "$(spawns)" == 2 && "$(key LEASE_ORCH)" == c-001 && -d "$T/proc/5001" ]] && real c-001 && [[ ! -d "$T/proc/101" ]] &&
+  [[ "$(tail -n1 "$T/spawn.log")" == "spawn claude c-001 SPAWN_REUSE_ID=1" ]] &&
+  grep -q 'SWITCH OK c-001 (claude, pid 5001, pane %5001) restarted in the seat; lease.conf untouched' "$T/o" &&
+  pass "17. RED CONTROL: claude c-001 ended, grok failed, agy out: claude restarts in the seat as c-001 (was: the seat had no session)" ||
+  fail "17. restart: rc=$rc spawns=$(spawns) conf=$(key LEASE_ORCH) $(cat "$T/spawn.log" 2>&1) $(grep -E 'SWITCH (OK|FAIL|WAIT)' "$T/o" | cut -c1-300)"
+[[ "$(cat "$S/c-001/lifetime/prompt.txt")" == "SEED c-001" && -f "$S/c-001/inbox/m1.json" ]] &&
+  grep -q '^SEED c-001$' "$T/seed.c-001" && grep -q '^## Restart after a failed vendor failover .*(SPL-8486)' "$T/seed.c-001" &&
+  pass "17. its first prompt is the seat's own seed plus the restart note; prompt.txt is the seat's own again, the inbox kept" ||
+  fail "17. seed: $(cat "$T/seed.c-001" 2>&1) prompt: $(head -3 "$S/c-001/lifetime/prompt.txt")"
+# the sat case: an agy seat, the claude2 start fails -> agy restarts
+rm -f "$T/spawn.lease-pane.grok"; world; mkdir -p "$C2"; : >"$C2/login"
+act ROLE_FAILOVER_ROLE=orch DRY_RUN=0 GROK_OUT=1 >/dev/null 2>&1
+[[ "$(key LEASE_ORCH)" == a-001 && -d "$T/proc/4001" ]] || fail "17. setup: the seat is not agy a-001: $(cat "$D/lease.conf")"
+printf '%s\n' "$LOGIN" >"$T/pane/4001"; printf '%s\n' "$LOGIN" >"$T/spawn.lease-pane.claude"; : >"$T/spawn.log"
+act ROLE_FAILOVER_ROLE=orch DRY_RUN=0 GROK_OUT=1 ROTATE_CLAUDE_BIN="$T/bin/claude" CLAUDE2_CONFIG_DIR="$C2" >"$T/o" 2>&1; rc=$?
+[[ $rc == 0 && "$(key LEASE_ORCH)" == a-001 && -d "$T/proc/4001" && ! -d "$T/proc/5001" ]] && real a-001 && [[ ! -e "$S/c-001" ]] &&
+  grep -q "^cfg c-001 $C2$" "$T/spawn.log" && [[ "$(tail -n1 "$T/spawn.log")" == "spawn agy a-001 SPAWN_REUSE_ID=1" ]] &&
+  grep -q 'SWITCH OK a-001 (agy, pid 4001, pane %4001) restarted in the seat' "$T/o" &&
+  pass "17. the sat case: agy a-001 ended, the claude2 start failed: agy restarts in the seat as a-001" ||
+  fail "17. sat: rc=$rc conf=$(key LEASE_ORCH) $(cat "$T/spawn.log" 2>&1) $(grep -E 'SWITCH (OK|FAIL|WAIT)' "$T/o" | cut -c1-300)"
+# the restart fails too: said loudly
+world; printf '%s\n' "$LOGIN" >"$T/spawn.lease-pane.grok"; : >"$T/spawn.fail.claude"
+act ROLE_FAILOVER_ROLE=orch DRY_RUN=0 AGY_OUT=1 >"$T/o" 2>&1; rc=$?
+[[ $rc == 0 && "$(key LEASE_ORCH)" == c-001 && ! -d "$T/proc/5001" ]] && real c-001 &&
+  grep -q 'SWITCH FAIL the restart of claude c-001 failed (spawn printed no pane: .*the orch seat has NO session' "$T/o" &&
+  pass "17. a restart that fails too: FAIL, the seat has NO session (said, alerted)" ||
+  fail "17. restart fail: rc=$rc $(grep -E 'SWITCH (OK|FAIL|WAIT)' "$T/o" | cut -c1-300)"
+rm -f "$T/spawn.fail.claude" "$T/spawn.lease-pane.grok"
 
 echo
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }

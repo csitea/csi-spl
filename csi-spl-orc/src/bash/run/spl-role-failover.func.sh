@@ -49,6 +49,11 @@
 # @description      g-001 -> c-001 and the grok seed in c-001's prompt),
 # @description      lease.conf untouched (or put back), that
 # @description      vendor backed off ROLE_FAILOVER_BACKOFF s, the next one tried
+# @description   8. no vendor took the seat after step 5 ended the old session
+# @description      (SPL-8486: 2026-12-18 04:50..05:02Z an agy a-003 was ended,
+# @description      the claude2 start failed, the seat had no session): the old
+# @description      vendor restarts in the seat, its own id and prompt.txt
+# @description      (spl_role_failover_restart); a failed restart = FAIL + alert
 # @description The seat is checked again after a vendor's guards, right before
 # @description its switch: able = SKIP (SPL-2865: the guards take minutes, and a
 # @description seat refused on a fresh watchdog HIT was able by then).
@@ -115,11 +120,13 @@ do_spl_role_failover() {
   if spl_fleet_try "$seat" >/dev/null; then
     spl_role_failover_say "$rid" SKIP "$seat can act again: nothing to switch"; return 0
   fi
+  RF_ENDED=""
   for v in $(spl_fleet_fallback "$role"); do
     (( $(spl_fleet_vtier "$v") > $(spl_fleet_vtier "$(spl_fleet_seat_vendor "$seat")") )) || continue
     n=$((n + 1))
     spl_role_failover_vendor "$rid" "$role" "$key" "$old" "$seat" "$v" && return 0
   done
+  [[ -n "$RF_ENDED" ]] && spl_role_failover_restart "$rid" "$role" "$seat"
   (( n )) || spl_role_failover_say "$rid" SKIP "$seat ($(spl_fleet_vendor "$seat")) cannot act and no vendor is left after it (fallback: '$(spl_fleet_fallback "$role")')"
   return 0
 }
@@ -243,7 +250,7 @@ spl_role_failover_own() {
 # spl_role_failover_run RID ROLE KEY OLD SEAT VENDOR NEW: steps 4-7. Non-zero =
 # failed and put back, ROTATE_ERR says why.
 spl_role_failover_run() {
-  local rid="$1" role="$2" key="$3" old="$4" seat="$5" v="$6" new="$7" opid opane seed rec ack arc
+  local rid="$1" role="$2" key="$3" old="$4" seat="$5" v="$6" new="$7" opid opane seed rec ack arc v_old
   # claude2 (SPL-2943): claude, started with CLAUDE_CONFIG_DIR = the second login
   # shellcheck disable=SC2034 # spl_rotate_spawn reads it
   ROTATE_CLAUDE_CONFIG_DIR="$(if [[ "$v" == claude2 ]]; then spl_role_failover_claude2_dir; fi)"
@@ -275,8 +282,11 @@ spl_role_failover_run() {
     spl_role_failover_back "$rid" "$seat" "$new" "$opane"; return 1
   fi
   if [[ -n "$opid" ]]; then
+    v_old="$(spl_fleet_seat_vendor "$seat")"
     spl_role_failover_end_old "$rid" "$role" "$seat" "$opid" "$opane" ||
       { spl_role_failover_back "$rid" "$seat" "$new" ""; return 1; }
+    # the seat has no session from here on: a run that ends with no vendor in it restarts this one
+    RF_ENDED="$v_old"
     # shellcheck disable=SC2034 # read by spl_rotate_spawn / spl_rotate_restore
     opane="" ROTATE_OLD_PANE=""
   fi
@@ -311,6 +321,40 @@ spl_role_failover_run() {
   spl_rotate_note "$new" "$(spl_rotate_ack_task "$rid")" \
     "VENDOR FAILOVER $rid on $ROTATE_BOX: seat $seat ($(spl_fleet_vendor "$seat")) could not act; $new ($v, pid $ROTATE_NEW_PID) runs the $role seat now, same inbox. The lease names it at its next tick; the hourly rotation hands it back once claude can act. Log: $ROTATE_LOG" result
   return 0
+}
+
+# spl_role_failover_restart RID ROLE SEAT: step 8 (SPL-8486). Every vendor
+# failed after the switch ended SEAT's session (RF_ENDED: the vendor it ran),
+# and spl_role_failover_back put the dirs and SEAT's prompt.txt back: SEAT's
+# vendor starts again in the seat (spl_rotate_spawn, SPAWN_REUSE_ID=1, in the
+# old window's tmux session) with its own prompt.txt as the seed, plus a note
+# on the failed switch. A seat left with no session is worse than one that
+# cannot act: the lease keeps judging it, the next tick tries again. Started
+# = OK, else FAIL and the role's alert.
+spl_role_failover_restart() {
+  local rid="$1" role="$2" seat="$3" v="$RF_ENDED" seed keep rc=0 p="$SPOOL_ROOT/$3/lifetime/prompt.txt"
+  seed="$ROTATE_HANDOFF_DIR/$rid-$seat.restart.seed.md" keep="$ROTATE_HANDOFF_DIR/$rid-$seat.prompt.keep"
+  # the start writes its seed into prompt.txt: the seat's own one is put back after it
+  cp -p "$p" "$keep" 2>/dev/null || keep=""
+  { cat "$p" 2>/dev/null || echo "# Brief: you are the $role seat $seat@$ROTATE_BOX"
+    printf '\n## Restart after a failed vendor failover %s (SPL-8486)\n\nThe switch of this seat to another vendor failed (%s), after your previous\nsession had been ended. You are %s again, the %s seat: read %s, then your inbox.\n' \
+      "$rid" "$(tr '\n' ' ' <<<"${ROTATE_ERR:-}" | cut -c1-200)" "$seat" "$role" "$ROTATE_HANDOFF"
+  } > "$seed" && chmod 0644 "$seed" 2>/dev/null
+  # shellcheck disable=SC2034 # the rotation globals spl_rotate_spawn reads
+  ROTATE_KIND="${v%2}" ROTATE_SWITCH_FROM="$seat" ROTATE_SWITCH_TO="$seat" ROTATE_OLD_PANE="" ROTATE_OLD_PID="" \
+    ROTATE_LANE_SCOPE="role $seat $role (restart after a failed vendor failover)" \
+    ROTATE_CLAUDE_CONFIG_DIR="$(if [[ "$v" == claude2 ]]; then spl_role_failover_claude2_dir; fi)"
+  spl_role_failover_say "$rid" WAIT "no vendor took seat $seat after its session was ended: restarting $v $seat in the seat"
+  SPOOL_SESSION="${ROLE_FAILOVER_SESSION:-${SPOOL_SESSION:-}}" spl_rotate_spawn "$seat" "$seed" || rc=$?
+  [[ -n "$keep" ]] && { cp -p "$keep" "$p" 2>/dev/null && rm -f "$keep"; }
+  if (( rc == 0 )); then
+    spl_role_failover_say "$rid" OK "$seat ($v, pid $ROTATE_NEW_PID, pane $ROTATE_NEW_PANE) restarted in the seat; lease.conf untouched"
+    return 0
+  fi
+  spl_rotate_restore "$seat" "" "${ROTATE_NEW_PANE:-}"
+  spl_role_failover_say "$rid" FAIL "the restart of $v $seat failed ($ROTATE_ERR): the $role seat has NO session"
+  spl_rotate_alert "$([[ "$role" == orch ]] && echo orch || echo master)" "$rid" SWITCH "seat $seat has no session: every vendor failed and the restart of $v failed ($ROTATE_ERR)"
+  return 1
 }
 
 # spl_role_failover_probe RID ROLE NEW ACK: the proof-of-work probe

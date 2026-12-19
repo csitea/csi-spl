@@ -8,6 +8,11 @@
 # idle while it is blocked. The stores:
 #
 #   claude  <home>/.claude.json                projects["<dir>"].hasTrustDialogAccepted
+#           (a claude started with CLAUDE_CONFIG_DIR=<folder> reads <folder>/.claude.json
+#           instead: claude 2.1.346 wrote its .claude.json there, n=1. The caller
+#           names that folder in TRUST_CLAUDE_CONFIG_DIR. SPL-8486: a role
+#           failover to claude2 (the second login) trusted only <home>/.claude.json
+#           and its seat sat on the trust prompt)
 #   grok    <home>/.grok/trusted_folders.toml  [folders."<dir>"] trusted = true
 #           (grok keys a LINKED worktree on its main checkout, the parent of
 #           `git rev-parse --git-common-dir`: for one, that key is written too.
@@ -40,6 +45,8 @@
 # claude's startup write to be over.
 #
 # Usage: trust-workdir.sh [--settle] <DIR> [AGENT_USER] [AGENT …]   (AGENT: claude grok agy qwen mistral codex)
+# Env:   TRUST_CLAUDE_CONFIG_DIR - the CLAUDE_CONFIG_DIR the claude will start
+#        with (empty = none: <home>/.claude.json)
 set -uo pipefail
 
 _here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -229,7 +236,7 @@ def codex(before):
 
 
 STORES = {
-    "claude": (os.path.join(home, ".claude.json"), claude, None),
+    "claude": (os.path.join(os.environ.get("TRUST_CLAUDE_CONFIG_DIR") or home, ".claude.json"), claude, None),
     "agy": (os.path.join(home, ".gemini", "antigravity-cli", "settings.json"),
             agy, "{}\n"),
     "grok": (os.path.join(home, ".grok", "trusted_folders.toml"), grok, ""),
@@ -368,5 +375,7 @@ else
   SPOOL_AGENT_USER="$AGENT_USER" SPOOL_AGENT_PTY=0
   b64="$(printf '%s' "$TRUST_PY" | base64 | tr -d '\n')"
   printf -v args ' %q' "$DIR_ABS" "$SETTLE" "$GROK_MAIN" "${AGENTS[@]}"
-  spool_agent_exec "python3 -c 'import base64; exec(compile(base64.b64decode(\"${b64}\"), \"trust-workdir\", \"exec\"))'${args}" </dev/null
+  # the login shell of the hop drops the caller's env: the claude config folder rides the command
+  cfg=""; [ -n "${TRUST_CLAUDE_CONFIG_DIR:-}" ] && printf -v cfg 'TRUST_CLAUDE_CONFIG_DIR=%q ' "$TRUST_CLAUDE_CONFIG_DIR"
+  spool_agent_exec "${cfg}python3 -c 'import base64; exec(compile(base64.b64decode(\"${b64}\"), \"trust-workdir\", \"exec\"))'${args}" </dev/null
 fi

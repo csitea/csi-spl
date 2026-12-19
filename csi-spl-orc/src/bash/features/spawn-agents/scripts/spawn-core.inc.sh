@@ -984,12 +984,30 @@ spawn_register_agent() {
   # rewrites ~/.claude.json unlocked and dropped a sibling's entry: 2 of 8
   # spawns stuck on the prompt, 2026-10-01). Unverified -> loud stop, never a
   # silently blocked pane.
+  # SPL-8486: a claude under its own config folder reads ITS .claude.json, so
+  # the trust goes there (a claude2 failover sat on the prompt, 2026-12-18)
+  _spawn_claude_cfg
+  _sp_trust_cfg=""; [ "$SPAWN_KIND" = claude ] && _sp_trust_cfg="${SPAWN_CLAUDE_CONFIG_DIR:-}"
   if _sp_live; then
-    bash "${_SP_DIR}/trust-workdir.sh" --settle "$RUNDIR" "$SPOOL_AGENT_USER" "$SPAWN_KIND"
+    TRUST_CLAUDE_CONFIG_DIR="$_sp_trust_cfg" bash "${_SP_DIR}/trust-workdir.sh" --settle "$RUNDIR" "$SPOOL_AGENT_USER" "$SPAWN_KIND"
     _sp_trc=$?
     [ "$_sp_trc" -eq 3 ] && _sp_fail "trust for ${RUNDIR} did not verify -- ${SPAWN_KIND} would stop on its trust prompt"
   fi
-  _sp_plan trust "trust-workdir.sh --settle ${RUNDIR} ${SPOOL_AGENT_USER} ${SPAWN_KIND}"
+  _sp_plan trust "${_sp_trust_cfg:+TRUST_CLAUDE_CONFIG_DIR=${_sp_trust_cfg} }trust-workdir.sh --settle ${RUNDIR} ${SPOOL_AGENT_USER} ${SPAWN_KIND}"
+}
+
+# SPL-2943: a claude seat under the second login (do_spl_role_failover
+# claude2) runs with that account's own config folder
+# SPL-5695: on a box in backup login mode (do_spl_claude_login_mode, spec 060
+# add-on claude-account-failover.md) a new claude seat, and so a rotation,
+# starts under the second folder; a caller's own folder wins.
+# Resolved once, before the trust step (SPL-8486) and the launch read it.
+_spawn_claude_cfg() {
+  if [ "$SPAWN_KIND" = claude ] && [ -z "${SPAWN_CLAUDE_CONFIG_DIR:-}" ] &&
+    . "${_SP_DIR}/../../../../../lib/bash/funcs/spl-claude-login.func.sh" 2>/dev/null; then
+    SPAWN_CLAUDE_CONFIG_DIR="$(spl_claude_login_dir)"
+  fi
+  return 0
 }
 
 # SPL-8044: the lane runs in its own memory-limited scope; _sp_mem gets the
@@ -1027,15 +1045,8 @@ spawn_launch_session() {
   # specs/012 T013: the CLI starts THROUGH spool-harness (dirs, identity,
   # sidecar in hub mode, SPOOL_* env, and with --mirror the terminal mirror
   # hooks of specs/036), not with the env prepared inline here.
-  # SPL-2943: a claude seat under the second login (do_spl_role_failover
-  # claude2) runs with that account's own config folder
-  # SPL-5695: on a box in backup login mode (do_spl_claude_login_mode, spec 060
-  # add-on claude-account-failover.md) a new claude seat, and so a rotation,
-  # starts under the second folder; a caller's own folder wins
-  if [ "$SPAWN_KIND" = claude ] && [ -z "${SPAWN_CLAUDE_CONFIG_DIR:-}" ] &&
-    . "${_SP_DIR}/../../../../../lib/bash/funcs/spl-claude-login.func.sh" 2>/dev/null; then
-    SPAWN_CLAUDE_CONFIG_DIR="$(spl_claude_login_dir)"
-  fi
+  # the claude config folder (_spawn_claude_cfg, resolved before the trust step)
+  _spawn_claude_cfg
   _sp_cfg_env=""
   [ "$SPAWN_KIND" = claude ] && [ -n "${SPAWN_CLAUDE_CONFIG_DIR:-}" ] && _sp_cfg_env=" CLAUDE_CONFIG_DIR='${SPAWN_CLAUDE_CONFIG_DIR}'"
   _spawn_mem_prefix

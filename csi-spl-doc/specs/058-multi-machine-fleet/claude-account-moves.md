@@ -42,13 +42,26 @@ part: `csi-spl-orc/src/bash/scripts/claude-account-moves.sh`).
   pair of those accounts' `login:<acct>:<org>` keys (an account with two
   organizations has two keys). An entry already there is kept; one that says
   `false` is set `true`; nothing is removed. Nothing to add = no write.
-- How: as the file's own user (`sudo -n -u <user> -H` for another user), a
+- How: as the file's own user (`sudo -n -u <user> -H` for another user),
+  under Claude Code's own config lock (SPL-8511), then a
   `.claude.json.bak` (0600), then a 0600 temp file in the same directory,
   checked as JSON, `mv`'d over the file, only while the file is still the one
-  read (sha256; else read again, 3 tries). The recheck and the `mv` are two
-  steps: a claude write in that short window is lost, and a running claude
-  that later writes its in-memory copy can drop the new entries. Neither
-  loses an approval for long: the next 5-minute run adds them again.
+  read (sha256; else read again, 3 tries).
+- The lock: Claude Code (proper-lockfile; read in the 2.1.311 binary) saves
+  `~/.claude.json` only while it holds the directory `~/.claude.json.lock`
+  (made with `mkdir`, its mtime refreshed while held), and re-reads the file
+  under it before it writes. The helper takes the same lock with `mkdir`
+  before its read for the write, and removes it after the `mv`. A running
+  claude that saves meanwhile waits for it, then re-reads the file with the
+  new entries in it; a claude holding the lock makes the helper wait (stderr
+  `waiting:`), then the helper reads the claude's save. Held longer than
+  `CLAUDE_MOVES_LOCK_WAIT` s (default 30): exit 1, nothing written, the lock
+  left to its holder (the next 5-minute run tries again). Older than
+  `CLAUDE_MOVES_LOCK_STALE` s (default 30; a live claude refreshes it about
+  every 5 s): a dead holder's lock, removed with a WARN line. A plan, or a
+  write with nothing to add, takes no lock. A writer that takes no lock (an
+  older claude) is still caught by the sha256 recheck, except in the instant
+  between that recheck and the `mv`.
 - Output: counts only, one line per user, `known= trusted= matched= unseen=
   keys= have= add= wrote=`, then `files= trusted= add= dry= rc=`. Never an
   address, uuid or token; the addresses reach the helper on stdin, not argv.
@@ -88,6 +101,11 @@ count; no address or id in any output; `DRY_RUN=cnf` both ways; refusals; a
 red control (a helper that replaces instead of adding fails). The user path
 (box.env, getent and sudo shims): `SPOOL_UI_USER` unset = the running user,
 no WARN; as root no default; a set `SPOOL_UI_USER` wins.
+The lock (SPL-8511, case 10): a held `<file>.lock` is waited for and the
+claude's save made meanwhile is kept with every move (red on the helper
+without the lock: the claude's save drops the moves); a lock held past the
+wait = exit 1, nothing written, the lock kept; an hour-old lock removed; a
+lock-less save between the build and the `mv` caught by the sha256 recheck.
 
 `csi-spl-orc/src/bash/tests/claude-account-moves-cron.tst.sh`, the cron
 script on a fixture tree with a stub `./run`: `DRY_RUN=cnf`, the system PATH

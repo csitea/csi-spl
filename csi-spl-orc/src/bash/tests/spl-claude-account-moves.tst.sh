@@ -20,6 +20,10 @@
 #      unset = the running user (the cron's, SPL-8473), no WARN; as root no
 #      default and a WARN; one file when both users are one, a bad name and
 #      a missing user skipped, a sudo refusal FAILED rc 1; red control
+#  10. Claude Code's config lock <file>.lock (SPL-8511): a live claude's
+#      held lock is waited for and its save kept with every move; a lock
+#      held too long = exit 1, nothing written; a dead holder's lock is
+#      removed; a lock-less save between build and mv is caught (sha256)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -201,5 +205,62 @@ homes; MUTT=1 urun samered 'SPOOL_AGENT_USER=uiuser\nSPOOL_UI_USER=uiuser\n'
 grep -q 'files=1 ' "$T/samered.log" && fail "9. red control: a doubled user still read files=1" ||
   pass "9. red control: without the each-user-once guard the one-file case fails ($(grep -o 'files=[0-9]*' "$T/samered.log"))"
 if grep -iE '@example|0000000000|kept-' "$T"/*.log >/dev/null; then fail "9. an address or id reached the output"; else pass "9. no address and no id in the user-path output"; fi
+
+
+# 10. Claude Code's own config lock, <file>.lock (SPL-8511). The helper runs
+#     as the file's user, addresses on stdin; hk <name> [ENV=VAL ...] runs it
+#     in the background, stderr in $T/<name>.err, rc in $T/<name>.rc.
+TRUSTED="$(printf 'user1@example.com\nuser2@example.com\nuser4@example.com\n')"
+hk() { local n="$1"; shift
+  ( env "$@" bash "$HELPER" apply "$F" <<<"$TRUSTED" >"$T/$n.out" 2>"$T/$n.err"; echo $? >"$T/$n.rc" ) & }
+has_moves() { [[ "$(jq -r '.approvedAccountMoves | to_entries[] | select(.value == true) | .key' "$F" | sort)" == "$(want_moves)" ]]; }
+# claude_save <numStartups>: what a live claude does under its lock: it
+# re-read the file when it took the lock and now writes its copy (tmp + mv).
+claude_save() { jq ".numStartups = $1" "$T/orig" >"$F.tmp.claude" && mv -f "$F.tmp.claude" "$F"; }
+
+# 10a. a live claude holds the lock: the helper waits, claude saves and
+#      releases, the helper re-reads and both updates are in the file
+fixture; cp "$F" "$T/orig"; mkdir "$F.lock"
+hk lk CLAUDE_MOVES_LOCK_WAIT=20; hpid=$!
+wait_event 15 bash -c "grep -q '^waiting: ' '$T/lk.err' || [[ -s '$T/lk.rc' ]]"
+claude_save 8; rmdir "$F.lock"; wait "$hpid"
+[[ "$(cat "$T/lk.rc")" == 0 ]] && grep -q '^waiting: .*\.lock is held' "$T/lk.err" && grep -q 'add=5 wrote=1' "$T/lk.out" &&
+  [[ "$(jq .numStartups "$F")" == 8 ]] && has_moves && [[ ! -e "$F.lock" ]] &&
+  pass "10. a claude holding <file>.lock: the helper waits for it, then the claude's save AND every move are in the file, the lock is gone" ||
+  fail "10. lock held by claude: rc=$(cat "$T/lk.rc") err=$(cat "$T/lk.err") out=$(cat "$T/lk.out") numStartups=$(jq .numStartups "$F") moves=$(jq -c .approvedAccountMoves "$F")"
+
+# 10b. the lock stays held: nothing written, the claude's lock left alone
+fixture; cp "$F" "$T/orig"; mkdir "$F.lock"
+hk busy CLAUDE_MOVES_LOCK_WAIT=1; wait $!
+[[ "$(cat "$T/busy.rc")" == 1 ]] && grep -q 'FATAL .*\.lock held for 1 s; nothing written' "$T/busy.err" &&
+  cmp -s "$F" "$T/orig" && [[ ! -e "$F.bak" && -d "$F.lock" ]] &&
+  pass "10. a lock held past CLAUDE_MOVES_LOCK_WAIT: exit 1, file untouched, no .bak, the holder's lock kept" ||
+  fail "10. lock never released: rc=$(cat "$T/busy.rc") $(cat "$T/busy.err")"
+rmdir "$F.lock"
+
+# 10c. a dead holder's lock (older than CLAUDE_MOVES_LOCK_STALE) is removed
+fixture; cp "$F" "$T/orig"; mkdir "$F.lock"; touch -d '-1 hour' "$F.lock"
+hk stale CLAUDE_MOVES_LOCK_WAIT=5; wait $!
+[[ "$(cat "$T/stale.rc")" == 0 ]] && grep -q 'WARN removed a stale' "$T/stale.err" && has_moves && [[ ! -e "$F.lock" ]] &&
+  pass "10. a lock an hour old is a dead holder's: removed, the moves written, no lock left" ||
+  fail "10. stale lock: rc=$(cat "$T/stale.rc") $(cat "$T/stale.err")"
+
+# 10d. a writer that takes no lock (an older claude) saves between the
+#      helper's build and its mv (a jq shim plays it, once): the sha256
+#      recheck catches it, the helper reads again, both updates are kept
+mkdir -p "$T/jqbin"
+cat >"$T/jqbin/jq" <<SH
+#!/usr/bin/env bash
+out="\$($(command -v jq) "\$@")"; rc=\$?
+if [[ "\$*" == *"--arg out doc"* && -e "$T/jq.once" ]]; then rm -f "$T/jq.once"
+  $(command -v jq) '.numStartups = 9' "$F" >"$F.tmp.old" && mv -f "$F.tmp.old" "$F"; fi
+printf '%s\n' "\$out"; exit \$rc
+SH
+chmod +x "$T/jqbin/jq"
+fixture; cp "$F" "$T/orig"; touch "$T/jq.once"
+hk nolock PATH="$T/jqbin:$PATH"; wait $!
+[[ "$(cat "$T/nolock.rc")" == 0 && ! -e "$T/jq.once" ]] && [[ "$(jq .numStartups "$F")" == 9 ]] && has_moves &&
+  pass "10. a lock-less save between build and mv: caught by the sha256 recheck, read again, both updates kept" ||
+  fail "10. lock-less writer: rc=$(cat "$T/nolock.rc") $(cat "$T/nolock.err") numStartups=$(jq .numStartups "$F")"
 
 [[ $fails -eq 0 ]] && echo "ALL PASS" || { echo "$fails FAIL"; exit 1; }

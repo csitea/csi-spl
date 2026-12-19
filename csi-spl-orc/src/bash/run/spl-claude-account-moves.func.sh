@@ -15,7 +15,8 @@
 # @description env.box.auth_replicator.trusted_accounts, empty in this public
 # @description repo), and UNION approvedAccountMoves with every directed pair
 # @description of their "login:<account>:<org>" keys. Never removes an entry.
-# @description A write is a .bak, then a 0600 temp file mv'd over the file, as
+# @description A write holds Claude Code's own lock <file>.lock (SPL-8511),
+# @description then a .bak, then a 0600 temp file mv'd over the file, as
 # @description the file's own user (sudo -n -u for another user;
 # @description src/bash/scripts/claude-account-moves.sh). A trusted account
 # @description the user has not logged in with on this box is not in its
@@ -126,7 +127,7 @@ _cam_one() {
   [[ "$1" == "$(id -un)" ]] || run=(sudo -n -u "$1" -H)
   out="$("${run[@]}" bash "$s" "$3" "$2" 2>&1)"; rc=$?
   case $rc in
-    0) printf '%s' "$out" ;;
+    0) printf '%s' "$(tail -n 1 <<<"$out")" ;;
     3) printf 'no .claude.json (never ran claude here): nothing to do'; return 0 ;;
     *) printf 'FAILED (exit %s): %s' "$rc" "$(tail -n 1 <<<"$out" | cut -c1-200)"; return 1 ;;
   esac

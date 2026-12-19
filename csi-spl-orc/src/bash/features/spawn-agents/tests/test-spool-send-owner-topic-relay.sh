@@ -15,6 +15,9 @@ set -uo pipefail
 # shellcheck source=../../../tests/wait-event.inc.sh
 . "$T_FEAT/../../tests/wait-event.inc.sh"
 t_sandbox
+# The local send runs the spool binary: CI has none on PATH (`spool send`
+# not found = exit 10 + 127, 137).
+t_spool_bin || { nok "cannot build spool"; t_done; exit 1; }
 SS="$T_SCRIPTS/spool-send.sh"
 K="$T_SCRIPTS/spool-topic-kind.sh"
 mkdir -p "$SPOOL_ROOT/c-368/inbox" "$SPOOL_ROOT/c-777/inbox"

@@ -25,6 +25,7 @@ var (
 	_ AskBriefs = (*Postgres)(nil)
 )
 
+// AskBriefHeld is the Memory driver's AskBriefs: any stored ask of tenant.
 func (s *Memory) AskBriefHeld(_ context.Context, tenant, fileID string) (bool, error) {
 	if fileID == "" {
 		return false, nil
@@ -39,6 +40,8 @@ func (s *Memory) AskBriefHeld(_ context.Context, tenant, fileID string) (bool, e
 	return false, nil
 }
 
+// AskBriefHeld is the Postgres driver's AskBriefs: one EXISTS in the tenant
+// scope over fleet_asks.brief_sha (rdb 0403, its partial index).
 func (s *Postgres) AskBriefHeld(ctx context.Context, tenant, fileID string) (bool, error) {
 	if fileID == "" {
 		return false, nil

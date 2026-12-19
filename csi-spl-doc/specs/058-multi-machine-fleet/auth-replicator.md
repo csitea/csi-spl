@@ -368,7 +368,12 @@ itself makes no stale copy win, in either direction:
 - **push:** an `unknown` login is never sent as a claim;
 - **pull** (R7 W1): the replicator's first compare records the hub's
   generation as the box's baseline and does not switch; it switches the
-  login only to a sign-in the hub stores later (a higher generation). So a
+  login only to a sign-in the hub stores later (a higher generation). The
+  first compare is also one where the hub holds this box's own account
+  (R7 r2 W1, `_arn_baseline`): the replicator's fetch answer or the
+  publisher's hub read (every `AUTH_REPLICA_RECHECK_S`, 600 s) records the
+  baseline then, so a box upgraded while it holds the hub's account switches
+  on the next sign-in of another account. So a
   login made on a replica before this code (one the old hub refused as
   `other_account`) is not thrown away by the deploy, and the next real
   sign-in anywhere still reaches the box.
@@ -415,7 +420,8 @@ and `signed_in_at` = its time, never later than the hub's clock.
 | the owner signs in on a box whose newer login has not been published yet, and the hub holds another account | the replicator never overwrites it: it switches a login only when `login.state` names it a known older one (`renewal`, `fetched` or `published` of a lower generation, or `stale`) | orc case 7 |
 | the fetched login fails its `claude -p` proof | the old files are put back (cred-sync guard 4) | orc case 8 |
 | a box upgraded to this code holds a newer login of another account than the hub's | kept: never switched to the hub's copy stored before the first compare, nor at its renewals; a sign-in the hub stores later switches it | orc case 10 (red control `NEWEST_RED=nounknown`) |
-| a publish tick runs while the replicator writes the fetched copy | it waits for the tick lock (skips past 120 s), so the copy is never claimed as a sign-in | orc case 11 |
+| a box upgraded to this code holds the same account as the hub | its first compare records the hub's generation as the baseline; the next sign-in of another account switches it | orc cases 12, 12b |
+| a publish tick runs while the replicator writes the fetched copy | it waits for the tick lock (skips past 120 s), so the copy is never claimed as a sign-in; a replicator tick waits the same way, and the lock is free when the tick ends, also while its `claude -p` child still runs | orc cases 11, 11b (red control `NEWEST_RED=nolock`), 11c (`NEWEST_RED=fdlock`) |
 
 **The replica side.** The replicator passes the owner's standing go
 (`CRED_REPLACE_ACCOUNT`) and the trusted list (`CRED_REPLACE_TRUSTED`) to

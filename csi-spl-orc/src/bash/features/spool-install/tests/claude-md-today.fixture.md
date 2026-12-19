@@ -155,7 +155,10 @@ started"). While ANY prio-01 row is not started (queued on any box, held
 or not, or acked and not yet placed, for 30 min after its last write), no
 row of priority 2..5 is started,
 feature+bypass and topic seats included, unless that prio-01 row waits on
-it through `After:` (by slug or issue key, directly or through a chain). In code (SPL-8310): the placer holds every lower row and takes the
+it through `After:` (by slug or issue key, directly or through a chain).
+A prio-01 row that cannot start (held on an `After:` that has not landed,
+or paused) holds no row; it is taken first the moment it can (owner
+2026-12-18, SPL-8402). In code (SPL-8310): the placer holds every lower row and takes the
 oldest prio-01 row first, before a ci row, `spl_spawn_place_p1_hold`
 (`csi-spl-orc/src/bash/run/spl-spawn-place.func.sh`); a hand placement or a
 far box's serve is refused at the hub claim, `spl_spawn_claim_p1`
@@ -398,7 +401,7 @@ absence**. Any confident claim that something is NOT happening has to come from
 somewhere other than such a control.
 
 <!-- /fragment -->
-<!-- spool-install: end claude-md sha256=39e9fcb3467d9738fd7c384f18c4be49a4c5b056565bcb79c7fc02ae5dafd92d -->
+<!-- spool-install: end claude-md sha256=12d75701dd87bfdb8c5ee21d0a03a83b310cc46d774b8ece05de492ee6a5c0d1 -->
 <!-- fragment org/55-personal -->
 ## Personal rule
 

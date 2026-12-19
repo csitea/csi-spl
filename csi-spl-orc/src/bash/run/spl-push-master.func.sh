@@ -9,7 +9,9 @@
 # @description returns at once; PUSH_CMD=status prints the verdict, for short polls.
 # @description The worker loops: FETCH (git-fetch-fresh.sh, --force on a retry)
 # @description -> `git -c user.name -c user.email rebase origin/<branch>` (origin/master
-# @description when <branch> is not on origin yet: the push creates it, SPL-4317) -> the
+# @description when <branch> is not on origin yet: the push creates it, SPL-4317; a review/* <branch>
+# @description already on origin that is not an ancestor of HEAD is REFUSED, never rebased onto: that
+# @description re-picked every new master commit onto the review ref, SPL-8526) -> the
 # @description identity check (%ae and %ce, --no-mailmap) -> the R7 review-line
 # @description check (a round row `<type>(rNN-NN-...`, or bNN-NN / pNN-NN for a bug / perf round, needs a `review: ... PASS
 # @description <40-hex sha> ... | log: <id>[@<box>]:<path>` body line (a commit carries the box-free form, SPL-5634) whose sha
@@ -84,7 +86,7 @@
 # @param PUSH_STATE_DIR (optional) - default <SPOOL_ROOT>/<AGENT_ID>/lifetime/push-master when that lifetime dir exists, else <git-dir>/spl-push-master
 # @param AGENT_ID (optional) - the lane id: picks the default state dir; a lane id must push from its own worktree; its lifetime brief.md may allow a review branch only
 # @param PUSH_REMOTE (optional) - default origin
-# @param PUSH_BRANCH (optional) - default master; a review/* branch skips the R7 review-line check only; unset or master is refused when the AGENT_ID's brief says "to the branch `review/<x>` only"
+# @param PUSH_BRANCH (optional) - default master; a review/* branch skips the R7 review-line check, and when it is already on origin it is never rebased onto: the local (rebased) head is pushed on top of it, or, when it is not an ancestor of HEAD, REFUSED (a force-with-lease push the dispatch holder decides, or a new review/ name; SPL-8526); unset or master is refused when the AGENT_ID's brief says "to the branch `review/<x>` only"
 # @param PUSH_RETRIES (optional) - pushes refused because the branch moved, retried; default 4
 # @param PUSH_GIT_NAME, PUSH_GIT_EMAIL (optional) - the identity for the rebase and the check; default HEAD's author
 # @param PUSH_PHASE_CMD (optional) - the phase writer, run as `<cmd> <agent> landed|build`; default ./run -a do_spl_lane_phase of this orc (LANE_PHASE_OFF=1 writes nothing)
@@ -471,6 +473,27 @@ _spl_push_master_fetch() {
   bash "$PUSH_FETCH" -C "$PUSH_WT" --remote "$remote" --branch "$branch" "$@" >&2
 }
 
+# _spl_push_master_onto <remote> <branch> [--force] - sets the caller's
+# `onto` (the ref the rebase goes onto, _fetch above); 1 = the status file is
+# written, nothing rebased or pushed. A review/<x> ref already on <remote> is
+# only ever built on (SPL-8526): when it is not an ancestor of HEAD (the lane
+# rebased onto a moved master after its last push), a rebase onto it re-picked
+# every new master commit onto the review ref and reset the lane's branch to
+# that (c-452, c-462, c-473, c-486: ~20 foreign commits for R7 to read). It
+# refuses instead: moving that ref back needs a force-with-lease push, which
+# no agent does on its own. Master and a review/ ref not on <remote> yet: as before.
+_spl_push_master_onto() {
+  local remote="$1" branch="$2"
+  if ! onto="$(_spl_push_master_fetch "$@")"; then
+    _spl_push_master_end "GAVE-UP the fetch of ${onto:-$remote/$branch} failed"; return 1
+  fi
+  [[ "$branch" == review/* && "$onto" == "$remote/$branch" ]] || return 0
+  git merge-base --is-ancestor "$onto" HEAD 2>/dev/null && return 0
+  _spl_push_master_end "REFUSED $onto ($(git rev-parse --short "$onto" 2>/dev/null)) is not an ancestor of HEAD ($(git rev-parse --short HEAD)): never rebased onto, that re-picks master commits onto the review ref (SPL-8526)
+Updating $branch needs a force-with-lease push: an agent never force-pushes on its own, the dispatch holder decides. Or push this head to a new PUSH_BRANCH (e.g. $branch-r2)."
+  return 1
+}
+
 # _spl_push_master_pregate_run <branch> <out> - runs the deploy-gate on this tree
 # BEFORE `git push` opens its connection (SPL-7697). The hook ran it inside
 # the push: a gate that waited > 300 s for a box gate slot held the SSH
@@ -559,9 +582,7 @@ _spl_push_master_worker() {
     fi
     (( try > 1 )) && force=(--force)
     echo "$(date -u +%TZ) try $try/$max: fetch"
-    if ! onto="$(_spl_push_master_fetch "$remote" "$branch" "${force[@]}")"; then
-      _spl_push_master_end "GAVE-UP the fetch of ${onto:-$remote/$branch} failed"; return 1
-    fi
+    _spl_push_master_onto "$remote" "$branch" "${force[@]}" || return 1
     echo "$(date -u +%TZ) try $try/$max: rebase onto $onto"
     if ! git "${G[@]}" rebase "$onto" >"$out" 2>&1; then
       git rebase --abort >/dev/null 2>&1

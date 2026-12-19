@@ -181,7 +181,8 @@ _spl_land_queue_holder() {
 
 # _spl_land_queue_go <holder> <go> <lane id@box-tag> - prints the sha of the
 # GO message <go> in the holder's outbox when it is from the holder to that
-# lane (a bare `to` is a lane of this box); 1 with the reason otherwise.
+# lane's agent id, on any box (a bare `to` is a lane of this box); 1 with the
+# reason otherwise.
 _spl_land_queue_go() {
   local f="" c out from to kind body sha
   for c in "${SPOOL_ROOT:-/var/spool-hub}/$1/outbox/"*"-${2:0:8}.json"; do
@@ -196,7 +197,9 @@ print("\t".join(str(m.get(k, "")).replace("\t", " ").splitlines()[0] if m.get(k)
   IFS=$'\t' read -r from to kind body <<<"$out"
   [[ "${from%@*}" == "$1" ]] || { echo "(a) message $2 is from $from, not the lease holder $1"; return 1; }
   [[ "$to" == *@* ]] || to="$to@$(_spl_land_queue_holder_box)"
-  [[ "$(_spl_land_slot_owner "$to")" == "$3" ]] || { echo "(a) message $2 is to $to, not the lane ${3%@*} of this entry"; return 1; }
+  # the agent id decides, not the box: a holder enqueues the GO of an author
+  # on another box (<id>@<box>) under the lane <id> (SPL-8524)
+  [[ "${to%@*}" == "${3%@*}" ]] || { echo "(a) message $2 is to $to, not the lane ${3%@*} of this entry"; return 1; }
   [[ "$body" =~ ^GO\ ([0-9a-f]{40})($|[^0-9a-f]) ]] || { echo "(a) message $2 is no GO <sha> (kind $kind)"; return 1; }
   sha="${BASH_REMATCH[1]}"
   echo "$sha"

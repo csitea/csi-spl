@@ -290,7 +290,10 @@ box idle behind one 27-min push.
    it). The lane then waits (F4).
 2. **Only a GO enqueues.** The entry is refused, at the enqueue and again by
    the train, unless (a) the GO msg id it names is a `GO <sha>` message to
-   that lane from the lease holder, in the holder's spool, and (b)
+   that lane from the lease holder, in the holder's spool (the agent id
+   decides, not the box: a GO to `<id>@<other box>` counts for the lane
+   `<id>`, so the holder can enqueue the GO of an author on another box
+   that exited; a GO to another id is refused, SPL-8524), and (b)
    `automation.log` has the `PASS` row review-go writes only after that GO
    was sent (`_spl_review_go_send`, `spl-review-go.func.sh:1580`) for that
    author and sha. A verified PASS without a GO (a WAIT row, rc 10; an

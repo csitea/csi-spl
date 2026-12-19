@@ -6,7 +6,12 @@
 #          found no pinned desk ("FATAL no workspace") and every heal failed.
 #   1. RED: the runner's HOME has no pin, the desk user's (SPOOL_DESK_USER)
 #      has two: setup finds both, its state dir is the desk user's root
-#   2. RED: no desk user, the agent user (SPOOL_AGENT_USER) owns the desks
+#   2. RED (SPL-8510): no desk user, the BOX user (SPOOL_BOX_USER, box.env)
+#      owns the desks, never the agent user (SPOOL_AGENT_USER): a box whose box.env
+#      sets no SPOOL_DESK_USER keeps its desks under the box user, and the
+#      heal looked under the agent user's home (13 heal failures in a row)
+#   2b. RED (SPL-8510): the agent user alone is no desk owner: the box user is
+#      the runner, so the state dir is the runner's HOME root, as before
 #   3. RED: the owner's desk root is 0700 to the runner: the tenants are
 #      listed and step 7 checks each seat as the owner (sudo -n -u <owner>);
 #      a desk not seated yet plans do_spl_desk_up under that same hop
@@ -36,7 +41,7 @@ mkdir -p "$OST/desk/ws-a/box-desk/spool/c-002"
 run() {
   local code="$1"; shift
   ( cd "$T" && env -u AGENT_ID -u SPOOL_AGENT_ID -u TMUX_PANE -u SPOOL_DESK_USER -u SPL_STATE_DIR -u DISPATCH_TENANTS \
-      -u DISPATCH_DESK_USER -u DISPATCH_AGENT_USER -u SPOOL_BOX_TAG \
+      -u DISPATCH_DESK_USER -u DISPATCH_AGENT_USER -u SPOOL_BOX_TAG -u SPOOL_BOX_USER \
       PROJ_PATH="$PROJ_ROOT" APP_PATH="$R" SPOOL_ROOT="$S" HOME="$RH" SPL_CNF=/dev/null SPL_ORG_APP="$OA" \
       OH="$OH" OST="$OST" CALLS="$CALLS" DISPATCH_BOX_USER=boxuser SPOOL_AGENT_USER="$(id -un)" \
       SPOOL_DESK_BOX=box-desk LEASE_ALLOW_STALE=1 LEASE_ORCH=c-001 LEASE_MASTER=c-002 LEASE_FAILOVER=c-003 \
@@ -63,10 +68,18 @@ out="$(run "$show" SPOOL_DESK_USER=owner 2>&1)"
   pass "1. SPOOL_DESK_USER: setup reads the desk user's root and finds ws-a ws-b (not e2e-x)" ||
   fail "1. got: $out"
 
-# --- 2. no desk user: the agent user ----------------------------------------------
-out="$(run "$show" SPOOL_AGENT_USER=owner 2>&1)"
+# --- 2. no desk user: the box user, never the agent user (SPL-8510) -----------------
+printf 'SPOOL_BOX_USER=owner\nSPOOL_AGENT_USER=agentuser\n' >"$T/box.env"
+out="$(run "$show" SPOOL_BOX_ENV="$T/box.env" SPOOL_AGENT_USER=agentuser 2>&1)"
 [[ "$out" == *"DIR=$OST"* && "$out" == *"TEN=ws-a ws-b"* ]] &&
-  pass "2. SPOOL_AGENT_USER alone: the agent user's root, ws-a ws-b" || fail "2. got: $out"
+  pass "2. box.env SPOOL_BOX_USER=owner, SPOOL_AGENT_USER=agentuser, no SPOOL_DESK_USER: the box user's root, ws-a ws-b" ||
+  fail "2. got: $out"
+out="$(run "$show" SPOOL_BOX_USER=owner SPOOL_AGENT_USER=agentuser 2>&1)"
+[[ "$out" == *"DIR=$OST"* && "$out" == *"TEN=ws-a ws-b"* ]] &&
+  pass "2. env SPOOL_BOX_USER=owner beats SPOOL_AGENT_USER=agentuser" || fail "2. env got: $out"
+out="$(run "$show" SPOOL_AGENT_USER=owner DISPATCH_BOX_USER="$(id -un)" 2>&1)"
+[[ "$out" == *"DIR=$RH/.local/share/$OA/cloud/prd"* ]] &&
+  pass "2b. SPOOL_AGENT_USER=owner alone is no desk owner: the state dir is the runner's HOME root" || fail "2b. got: $out"
 
 # --- 3. the owner's root is 0700 to the runner: the reads hop to the owner --------
 chmod 000 "$OST/desk"

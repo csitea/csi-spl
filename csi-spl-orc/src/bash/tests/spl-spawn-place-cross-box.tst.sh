@@ -71,6 +71,11 @@
 #      barrier (2 here), so the holder places it ahead of the priority 2 row
 #      (RED on 4017356815: spl_spawn_q_p1_r returned 1 before it read the
 #      prerequisites, the barrier held p12-pre and p12-two launched)
+#  8b. SPL-8402 R7 c-429 W1: case 8 with EVERY priority 1 row stuck (no
+#      anchor): p8b-mid and p8b-last priority 4, a priority 2 row p8b-two on
+#      box-a; box-b still sends p8b-mid's hold (the exemption read whatever
+#      spl_spawn_q_p1_r returns), so the holder's first launch is p8b-last
+#      (RED under m1, home_p1_send's "spl_spawn_q_p1_r ... && ex=": p8b-two)
 #  13. SPL-8402 R7 c-428 W1: case 9's set-up, SPL-83 not landed; box-b's
 #      pass with the priority 1 row's After: line in .place.wait overwritten
 #      by an agy-quota hold (one line per ask, an earlier hold of the tick
@@ -426,6 +431,22 @@ done
   pass "8 the holder follows the chain across boxes and places its last link" ||
   fail "8 holder: $out_a | $(cat "$T/launch.log") | $(hubrow "$QL")"
 
+# 8b. SPL-8402 R7 c-429 W1: case 8 with EVERY priority 1 row stuck (no anchor) --
+Q1=84020801-0000-4000-8000-000000000001 QM=84020802-0000-4000-8000-000000000002
+QL=84020803-0000-4000-8000-000000000003 QT=84020804-0000-4000-8000-000000000004
+fresh; : >"$T/holds.log"; rm -f "$T/box-a/spool/asks/.place.wait" "$T/box-b/spool/asks/.place.wait" "$T/box-b/spool/asks/.place.p1sent"
+brief box-b p8b-far; echo 'After: p8b-mid' >>"$T/box-b/briefs/p8b-far.md"
+brief box-b p8b-mid; echo 'After: p8b-last' >>"$T/box-b/briefs/p8b-mid.md"
+brief box-a p8b-last; brief box-a p8b-two
+queue box-a "$QL" p8b-last 3700; queue box-a "$QT" p8b-two 3650; queue box-b "$QM" p8b-mid 3600; queue box-b "$Q1" p8b-far 3500
+jq --arg p "$Q1" --arg m "$QM" --arg l "$QL" --arg t "$QT" \
+  'map(if .ask_id == $p then .priority = 1 elif .ask_id == $m or .ask_id == $l then .priority = 4 elif .ask_id == $t then .priority = 2 else . end)' \
+  "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+tick box-b LAUNCH_ID=c-925 "${AFT[@]}" >/dev/null 2>&1
+out_a="$(tick box-a LAUNCH_ID=c-935 "${AFT[@]}" 2>&1)"
+[[ "$(field "$QM" hold_reason)" == *"held: waiting on p8b-last"* && "$(head -1 "$T/launch.log")" == *" p8b-last" && "$(launches p8b-two)" == 0 ]] &&
+  pass "8b every priority 1 row stuck: box-b still sends its prerequisite's hold, the holder's first launch is the chain's last link" ||
+  fail "8b stuck chain: $out_a | $(cat "$T/launch.log") | $(hubrow "$QM") | $(cat "$T/holds.log")"
 
 # 9. SPL-8402: a priority 1 row held on its After: holds no row, until it lands -------
 P9=83100901-0000-4000-8000-000000000001 O9=83100902-0000-4000-8000-000000000002 O9B=83100903-0000-4000-8000-000000000003

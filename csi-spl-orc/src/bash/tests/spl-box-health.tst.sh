@@ -49,9 +49,9 @@ G0=$(date -u -d 2026-10-15T07:33:44Z +%s)  # box-a's last beat before the gap
 G1=$(date -u -d 2026-10-15T07:36:33Z +%s)  # its first beat after it
 END=$(date -u -d 2026-10-15T08:20:00Z +%s)
 # box-beat list rows: box-a every 10 s with the gap, box-b every 10 s from T0 + 3 s
-jq -nc --argjson t0 "$T0" --argjson g0 "$G0" --argjson g1 "$G1" --argjson end "$END" '
-  [range($t0; $g0 + 1; 10) | {box: "box-a", e: .}] + [range($g1; $end; 10) | {box: "box-a", e: .}]
-  + [range($t0 + 3; $end; 10) | {box: "box-b", e: .}]' >"$T/beats.json"
+jq -nc --argjson t0 "$T0" --argjson g0 "$G0" --argjson g1 "$G1" --argjson tend "$END" '
+  [range($t0; $g0 + 1; 10) | {box: "box-a", e: .}] + [range($g1; $tend; 10) | {box: "box-a", e: .}]
+  + [range($t0 + 3; $tend; 10) | {box: "box-b", e: .}]' >"$T/beats.json"
 # rows NOW: the 41 m read (spl_box_health_since) ending at NOW, plus a beat at
 # NOW itself (the hub's newest beat is "now")
 rows() { jq -c --argjson now "$1" --argjson s "$(( ${2%m} * 60 ))" \
@@ -107,10 +107,10 @@ grep -q 'spl_box_health_since)" 2>&1)")" || {' "$PROJ_ROOT/src/bash/run/spl-box-
 # count is 29 for "now" in [B+20, B+30) only. No gap is over max_gap.
 A=$(date -u -d 2026-10-15T07:40:00Z +%s)
 c5() {  # c5 B: beats.json for box-c with the dip at B (plus box-b as the clock)
-  jq -nc --argjson t0 "$T0" --argjson a "$A" --argjson b "$1" --argjson end "$END" '
+  jq -nc --argjson t0 "$T0" --argjson a "$A" --argjson b "$1" --argjson tend "$END" '
     [range($t0; $a; 10) | {box: "box-c", e: .}]
-    + [range($a; $end; 20) | if . == $b + 20 then $b + 30 else . end | {box: "box-c", e: .}]
-    + [range($t0 + 3; $end; 10) | {box: "box-b", e: .}]' >"$T/beats.json"
+    + [range($a; $tend; 20) | if . == $b + 20 then $b + 30 else . end | {box: "box-c", e: .}]
+    + [range($t0 + 3; $tend; 10) | {box: "box-b", e: .}]' >"$T/beats.json"
 }
 tick5() {  # tick5 FUNC_STATE B: the states of box-c over 10 min of 7 s ticks after the dip
   local now out=""

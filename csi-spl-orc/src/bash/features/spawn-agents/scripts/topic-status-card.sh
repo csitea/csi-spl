@@ -417,8 +417,8 @@ _card_array() {
 # moved inside the window, the default discussion left out, as a JSON array.
 card_ask_topics() {
   local now="${CARD_NOW:-$(date +%s)}" win="${CARD_WINDOW_H:-24}"
-  jq -c --argjson since "$(( now - win * 3600 ))" --arg def "$(jq -r '.result.default_discussion // ""' <<<"$1")" \
-    '[.[] | select(.discussion != $def and ((.updated_at | sub("\\.[0-9]+"; "") | fromdateiso8601? // 0) >= $since))
+  jq -c --argjson since "$(( now - win * 3600 ))" --arg dflt "$(jq -r '.result.default_discussion // ""' <<<"$1")" \
+    '[.[] | select(.discussion != $dflt and ((.updated_at | sub("\\.[0-9]+"; "") | fromdateiso8601? // 0) >= $since))
       | .discussion] | unique' <<<"$CARD_ASKS"
 }
 

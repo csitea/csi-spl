@@ -1549,9 +1549,9 @@ out="$(g21 BOX_PICK_CNF="$CNF21B")"
 # 21. the grok reading: its CLI's billing log (spl_box_quota_grok_read)
 gl() {  # TS_AGE_S PCT PERIOD_END_OFFSET_S [TYPE] -> one unified.jsonl billing line
   jq -nc --arg ts "$(date -u -d "-$1 seconds" +%Y-%m-%dT%H:%M:%S.123Z)" --argjson p "$2" \
-    --arg end "$(date -u -d "+$3 seconds" +%Y-%m-%dT%H:%M:%S.581549+00:00)" --arg ty "${4:-USAGE_PERIOD_TYPE_WEEKLY}" \
+    --arg pend "$(date -u -d "+$3 seconds" +%Y-%m-%dT%H:%M:%S.581549+00:00)" --arg ty "${4:-USAGE_PERIOD_TYPE_WEEKLY}" \
     '{ts: $ts, src: "shell", lvl: "info", msg: "billing: fetched credits config",
-      ctx: {config: {creditUsagePercent: $p, currentPeriod: {type: $ty, start: "2026-11-07T06:30:07.5+00:00", end: $end}}}}'
+      ctx: {config: {creditUsagePercent: $p, currentPeriod: {type: $ty, start: "2026-11-07T06:30:07.5+00:00", end: $pend}}}}'
 }
 gread() { bash -c 'source "'"$PROJ_ROOT"'/lib/bash/funcs/spl-box-quota.func.sh"; spl_box_quota_grok_read' 2>&1; }
 GL="$T/grok-unified.jsonl"

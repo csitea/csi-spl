@@ -229,9 +229,9 @@ _spl_calendar_event_body() {
   rems="$(_spl_calendar_reminders)" || { printf '%s\n' "$rems"; return 1; }
   body="$(jq -cn --arg tenant "$tenant" --arg agent "$agent" --arg ordby "$ordby" --arg title "$title" \
     --arg aud "${AUDIENCE:-}" --argjson mentions "${mentions:-null}" --argjson rems "${rems:-null}" \
-    --arg desc "${DESCRIPTION:-}" --arg start "$start" --arg end "$end" --arg topic "$topic" --arg owner "$owner" \
+    --arg desc "${DESCRIPTION:-}" --arg start "$start" --arg ends "$end" --arg topic "$topic" --arg owner "$owner" \
     --argjson all "$([[ "$all" == 1 ]] && echo true || echo false)" --argjson issues "${issues:-null}" '
-      {tenant: $tenant, agent_id: $agent, title: $title, description: $desc, starts_at: $start, ends_at: $end, all_day: $all}
+      {tenant: $tenant, agent_id: $agent, title: $title, description: $desc, starts_at: $start, ends_at: $ends, all_day: $all}
       + (if $ordby != "" then {ordered_by: $ordby} else {} end)
       + (if $topic != "" then {topic_id: $topic} else {} end)
       + (if $issues == null then {} else {issue_keys: $issues} end)

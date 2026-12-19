@@ -49,13 +49,60 @@ while [ "$#" -gt 0 ]; do
 done
 command -v tmux >/dev/null || { echo "spool-strip-resize-proof: tmux is not installed" >&2; exit 2; }
 command -v script >/dev/null || { echo "spool-strip-resize-proof: script (util-linux) is not installed" >&2; exit 2; }
+REAP_LIB="${STRIP_PROOF_REAP_LIB:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/tmux-server-reap.inc.sh}"
+[ -r "$REAP_LIB" ] || { echo "spool-strip-resize-proof: missing $REAP_LIB" >&2; exit 2; }
+# shellcheck source=../lib/tmux-server-reap.inc.sh
+. "$REAP_LIB"
 MUTANT="${STRIP_PROOF_MUTANT:-}"
 case "$MUTANT" in ''|no-winch) ;; *) echo "spool-strip-resize-proof: unknown STRIP_PROOF_MUTANT: $MUTANT" >&2; exit 2 ;; esac
 
 T="$(mktemp -d)"
 SOCK="$T/tmux.sock"
-cleanup() { tmux -S "$SOCK" kill-server 2>/dev/null; [ "$KEEP" = 1 ] || rm -rf "$T"; }
+stop_server() {
+  # kill-server alone sends SIGHUP, which script(1) ignores while the inkish
+  # child sits in an inner pty session; tmux_server_reap kills the pane tree by pid.
+  if [ -S "$SOCK" ]; then
+    # fail-open: reap errors must not block fallback kill-server or rm -rf "$T"
+    tmux_server_reap "$SOCK" >/dev/null 2>&1 || true
+  fi
+  # fail-open: server is normally already gone after tmux_server_reap
+  tmux -S "$SOCK" kill-server 2>/dev/null || true
+}
+cleanup() {
+  trap '' HUP INT TERM
+  trap - EXIT
+  stop_server
+  [ "$KEEP" = 1 ] || rm -rf "$T"
+}
 trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+PROOF_PID="$$"
+proof_start() {
+  # fail-open: non-Linux hosts without /proc skip the parent-liveness watcher
+  local s; s="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1; s="${s##*) }"
+  [[ "${s%% *}" != Z ]] && cut -d' ' -f20 <<<"$s"
+}
+# fail-open: empty skips the SIGKILL watcher while EXIT/signal traps still run
+PROOF_BORN="$(proof_start "$PROOF_PID" || true)"
+cat > "$T/alive.sh" << INNEREOF
+#!/usr/bin/env bash
+[ -n "$PROOF_BORN" ] || exit 0
+# fail-open: missing /proc stat means the proof process exited
+s="\$(cat "/proc/$PROOF_PID/stat" 2>/dev/null)" || exit 1
+s="\${s##*) }"
+[[ "\${s%% *}" != Z ]] && [ "\$(cut -d' ' -f20 <<<"\$s")" = "$PROOF_BORN" ]
+INNEREOF
+chmod +x "$T/alive.sh"
+cat > "$T/hold.sh" << 'INNEREOF'
+#!/usr/bin/env bash
+trap 'exit 0' HUP TERM INT
+a="$(dirname "$0")/alive.sh"
+while "$a"; do sleep 0.5; done
+INNEREOF
+chmod +x "$T/hold.sh"
 
 # The subject: a full-screen painter that does NOT redraw on SIGWINCH, which is
 # the worst case a partially-redrawing CLI degrades towards. It numbers every
@@ -68,8 +115,13 @@ rows="$(tput lines 2>/dev/null)"; [[ "$rows" =~ ^[0-9]+$ ]] || rows=24
 printf '%s[?1049h%s[H%s[2J' "$esc" "$esc" "$esc"
 for ((i = 1; i < rows; i++)); do printf 'ROW-%03d\n' "$i"; done
 printf 'ROW-END'
-trap 'exit 0' TERM INT
-while :; do sleep 0.2; done
+trap 'exit 0' HUP TERM INT
+n=0
+while :; do
+  sleep 0.2
+  n=$((n + 1))
+  [ $((n % 5)) -eq 0 ] && { "$(dirname "$0")/alive.sh" || exit 0; }
+done
 INNEREOF
 chmod +x "$T/painter.sh"
 
@@ -103,8 +155,13 @@ for ((i = 1; i <= rows - FRAME - 1; i++)); do
   printf 'TX-%03d %s-TXEND-%03d\n' "$i" "$(printf 'w%.0s' $(seq 1 165))" "$i"
 done
 frame
-trap 'exit 0' TERM INT
-while :; do sleep 0.2; done
+trap 'exit 0' HUP TERM INT
+n=0
+while :; do
+  sleep 0.2
+  n=$((n + 1))
+  [ $((n % 5)) -eq 0 ] && { "$(dirname "$0")/alive.sh" || exit 0; }
+done
 INNEREOF
 chmod +x "$T/inkish.sh"
 
@@ -130,7 +187,7 @@ say() { printf '%s\n' "$*"; }
 # refactor round 7 row 03). Every wait below polls every POLL s for at most
 # WAIT_S s of wall clock, and a state that never comes ends the proof with a
 # timeout line on stderr and exit 1, never a hang.
-POLL=0.1 WAIT_S=10
+POLL=0.1 WAIT_S="${STRIP_PROOF_WAIT_S:-10}"
 capture() { tmux -S "$SOCK" capture-pane -p -t w.0 2>/dev/null; }
 now_us() { local t="${EPOCHREALTIME/,/.}"; t="${t/./}"; printf '%s' "$((10#$t))"; }
 deadline_us() { printf '%s' "$(( $(now_us) + WAIT_S * 1000000 ))"; }
@@ -185,11 +242,12 @@ wait_winch() {
 MOVED=""
 case_split() {  # -v|-h SIZE LABEL
   local dir="$1" size="$2" label="$3" before after geom first last moved
-  tmux -S "$SOCK" kill-server 2>/dev/null; sleep 0.2
+  stop_server
   tmux -S "$SOCK" -f /dev/null new-session -d -s p -x "$W" -y "$H" -n w "$T/painter.sh" || return 1
   wait_painted ROW-001 ROW-END
   before="$(tmux -S "$SOCK" capture-pane -p -t w.0 | sed -n '1p')"
-  tmux -S "$SOCK" split-window -d "$dir" -l "$size" -t w.0 'sleep 600' 2>/dev/null
+  # fail-open: wait_settled reports any split/capture failure cleanly
+  tmux -S "$SOCK" split-window -d "$dir" -l "$size" -t w.0 "$T/hold.sh" 2>/dev/null || true
   wait_settled
   geom="$(tmux -S "$SOCK" display-message -p -t w.0 '#{pane_width}x#{pane_height}')"
   after="$(tmux -S "$SOCK" capture-pane -p -t w.0)"
@@ -234,10 +292,11 @@ say ""
 # fix, so that nobody later reads this file as "the distortion is gone".
 ink_case() {  # -v|-h SIZE LABEL
   local dir="$1" size="$2" label="$3" cap rows frame_row tx_first tx_intact winch heard
-  tmux -S "$SOCK" kill-server 2>/dev/null; sleep 0.2
+  stop_server
   tmux -S "$SOCK" -f /dev/null new-session -d -s p -x "$W" -y "$H" -n w "$(ink_cmd)" || return 1
   wait_painted TX-001 FRAME-2
-  tmux -S "$SOCK" split-window -d "$dir" -l "$size" -t w.0 'sleep 600' 2>/dev/null
+  # fail-open: wait_winch/wait_settled report any split/capture failure cleanly
+  tmux -S "$SOCK" split-window -d "$dir" -l "$size" -t w.0 "$T/hold.sh" 2>/dev/null || true
   if wait_winch 1; then heard=yes; else heard=no; fi
   wait_settled
   cap="$(capture)"

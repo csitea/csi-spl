@@ -542,7 +542,9 @@ fi
 # (git-fetch-fresh.sh --landed non-zero in the lane's worktree, or no commit
 # of the lane on origin/master) or when its last landed sha has a red CI job
 # (job level, as do_report_ci_gate; a job gate-fail-fast.sh stopped is no
-# red of its own, SPL-7366) that was not already red on the parent;
+# red of its own, SPL-7366) that was not already red on the nearest
+# first-parent ancestor with a completed CI run (bounded 20 commits; none
+# found in bound does not charge F3, SPL-8609);
 # else `ok`. The row copies task, kind, vendor and start of the lane's last
 # row (the spawn's `run`), source `exit-clean`, appended under the flock of
 # spawn-window.sh's sw_journal. Coded, never judged; a row that cannot be
@@ -561,6 +563,22 @@ tcw_last_landed_sha() {
     git -C "$wt" merge-base --is-ancestor "$sha" origin/master 2>/dev/null && { printf '%s' "$sha"; return 0; }
   done < <(git -C "$wt" reflog show --format='%H %gs' HEAD 2>/dev/null |
              awk '$2 ~ /^(commit|cherry-pick)/ || $0 ~ /^[0-9a-f]+ rebase[^:]*\((pick|reword|edit|squash|fixup)\)/ { print $1 }')
+}
+# Nearest first-parent ancestor of sha (up to 20 commits back) that has a
+# completed CI run; empty when none is found within the bound (SPL-8609).
+tcw_base_run_sha() {
+  local wt="$1" sha="$2" cur="$2" i=0 prev runs
+  while (( i < ${TCW_BASE_RUN_MAX:-20} )); do
+    prev="$(git -C "$wt" rev-parse -q --verify "${cur}^" 2>/dev/null)" || return 0
+    [[ -n "$prev" ]] || return 0
+    runs="$(cd "$wt" 2>/dev/null && timeout 30 gh run list --commit "$prev" --status completed --json databaseId --jq '.[].databaseId' 2>/dev/null || true)"
+    if grep -qE '^[0-9]+$' <<<"$runs"; then
+      printf '%s' "$prev"
+      return 0
+    fi
+    cur="$prev"
+    i=$((i + 1))
+  done
 }
 # The names of the failed jobs of every run on a sha, one per line, sorted.
 # A job that gate-fail-fast.sh stopped (its check run carries the annotation
@@ -603,8 +621,13 @@ tcw_f3_outcome() {
   fi
   sha="$(tcw_last_landed_sha "$wt")"
   [[ -n "$sha" ]] || { echo "fail:F3 no commit of $AGENT_ID on origin/master: nothing landed"; return 0; }
-  red="$(comm -23 <(tcw_red_jobs "$wt" "$sha") <(tcw_red_jobs "$wt" "$(git -C "$wt" rev-parse -q --verify "$sha^" 2>/dev/null)"))"
-  if [[ -n "$red" ]]; then echo "fail:F3 red on ${sha:0:9}, not on its parent: $(paste -sd, <<<"$red")"
+  local sha_red base
+  sha_red="$(tcw_red_jobs "$wt" "$sha")"
+  if [[ -z "$sha_red" ]]; then echo "ok ${sha:0:9} landed, no red job it caused"; return 0; fi
+  base="$(tcw_base_run_sha "$wt" "$sha")"
+  if [[ -z "$base" ]]; then echo "ok ${sha:0:9} landed, no base run to compare"; return 0; fi
+  red="$(comm -23 <(printf '%s\n' "$sha_red") <(tcw_red_jobs "$wt" "$base"))"
+  if [[ -n "$red" ]]; then echo "fail:F3 red on ${sha:0:9}, not on base ${base:0:9}: $(paste -sd, <<<"$red")"
   else echo "ok ${sha:0:9} landed, no red job it caused"; fi
 }
 tcw_journal_f3() {

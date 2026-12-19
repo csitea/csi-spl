@@ -681,6 +681,110 @@ EOF
   eq "15. control: ... red for the empty source alone (outcome ok)" "ok []" "$(awk -F'\t' '$4 == "c-446" { r = $6 " [" $7 "]" } END { print r }' "$J15")"
 }
 
+# --- 15b. SPL-8609: multi-commit land compares against nearest ancestor with a completed run ---
+s15b() {
+  box
+  G15B=(git -c user.name=t -c user.email=t@example.com -c init.defaultBranch=master)
+  J15B="$SPOOL_ROOT/dispatch/attempts.tsv"; mkdir -p "$T_TMP/gh15b" "$SPOOL_ROOT/agents" "${J15B%/*}"
+  "${G15B[@]}" init -q --bare "$T_TMP/o15b.git"
+  "${G15B[@]}" clone -q "$T_TMP/o15b.git" "$T_TMP/seed15b" 2>/dev/null
+  "${G15B[@]}" -C "$T_TMP/seed15b" commit -q --allow-empty -m base && "${G15B[@]}" -C "$T_TMP/seed15b" push -q origin HEAD:master
+  cat >"$T_TMP/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+echo "gh $*" >>"$GH15B/calls"
+case "$1 $2" in
+  "run list")
+    commit=""; completed=0
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --commit) commit="$2"; shift 2 ;;
+        --status) [ "$2" = completed ] && completed=1; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    cat "$GH15B/runs.$commit" 2>/dev/null
+    [ "$completed" -eq 0 ] && cat "$GH15B/inprogress.$commit" 2>/dev/null
+    exit 0 ;;
+  api\ */check-runs/*) r="${2#*/check-runs/}"; cat "$GH15B/ann.${r%%/*}" 2>/dev/null ;;
+  api\ *) r="${2#*/runs/}"
+    case "$*" in *'\(.id)'*) cat "$GH15B/jobs.${r%%/*}" 2>/dev/null ;; *) cut -f2 "$GH15B/jobs.${r%%/*}" 2>/dev/null ;; esac ;;
+esac
+exit 0
+EOF
+  chmod +x "$T_TMP/bin/gh"
+  lane15b() {  # ID NCOMMITS -> pane; clones origin/master, adds NCOMMITS commits, pushes once
+    local w="$T_TMP/w15b-$1" i
+    "${G15B[@]}" clone -q "$T_TMP/o15b.git" "$w" 2>/dev/null
+    for i in $(seq 1 "$2"); do
+      "${G15B[@]}" -C "$w" commit -q --allow-empty -m "work $i of $1"
+    done
+    "${G15B[@]}" -C "$w" push -q origin HEAD:master
+    printf '{"id":"%s","worktree":"%s"}\n' "$1" "$w" >"$SPOOL_ROOT/agents/$1.json"
+    printf 'T15B-%s\tsimple_coding\tclaude\t%s\t1797674965\trun\tspawn-window\n' "$1" "$1" >>"$J15B"
+    p="$(t_window "$1@tbox" 'sleep 600')"
+    printf '%s\tclaude\t%s\t%s\t20261219T200000Z\n' "$1" "$p" "$w" >>"$SPOOL_ROOT/registry.tsv"
+    printf '%s\n' "$p"
+  }
+  sha15b() { git -C "$T_TMP/w15b-$1" rev-parse "HEAD${2:-}"; }
+  row15b() { awk -F'\t' -v id="$1" '$4 == id { r = $0 } END { print r }' "$J15B" |
+             awk -F'\t' -v id="$1" -v o="$2" 'NF == 7 && $1 == "T15B-" id && $2 == "simple_coding" && $3 == "claude" && $5 == 1797674965 && $6 == o && $7 == "exit-clean" { ok = 1 } END { exit !ok }'; }
+  close15b() { CLE_TMUX_PANE="$2" PATH="$T_TMP/bin:$PATH" GH15B="$T_TMP/gh15b" bash "${3:-$SUT}" --agent "$1" --defer --timeout 5 >"$T_TMP/o15b-$1" 2>&1; }
+
+  # Case 1 (SPL-8609): S is red on J, S^ has NO run (same push), S^^ has a completed run also red on J -> ok
+  P15B1="$(lane15b c-452 2)"
+  echo 9100 >"$T_TMP/gh15b/runs.$(sha15b c-452 '^^')"
+  printf '100\ttest-spool-send-owner-topic-relay.sh\n' >"$T_TMP/gh15b/jobs.9100"
+  echo 9101 >"$T_TMP/gh15b/runs.$(sha15b c-452)"
+  printf '101\ttest-spool-send-owner-topic-relay.sh\n' >"$T_TMP/gh15b/jobs.9101"
+  close15b c-452 "$P15B1"
+  check "15b. SPL-8609: multi-commit land with S^ unrun and S^^ red on J writes ok" row15b c-452 ok
+  has "15b. ... output says no red job it caused" "no red job it caused" "$(cat "$T_TMP/o15b-c-452")"
+
+  # Case 2 (control): S is red on J, S^ has NO run, S^^ is GREEN on J -> still fail:F3 ... J
+  P15B2="$(lane15b c-453 2)"
+  echo 9102 >"$T_TMP/gh15b/runs.$(sha15b c-453 '^^')"
+  echo 9103 >"$T_TMP/gh15b/runs.$(sha15b c-453)"
+  printf '103\tnew-red-job\n' >"$T_TMP/gh15b/jobs.9103"
+  close15b c-453 "$P15B2"
+  check "15b. control: multi-commit land with S^^ green on J writes fail:F3" row15b c-453 fail:F3
+  has "15b. control: ... output names the new red job" "fail:F3 red on" "$(grep -F 'new-red-job' "$T_TMP/o15b-c-453")"
+
+  # Case 3: S^ has an in-progress run (not completed), S^^ has a completed run red on J -> skips S^, compares S^^ -> ok
+  P15B3="$(lane15b c-454 2)"
+  echo 9104 >"$T_TMP/gh15b/runs.$(sha15b c-454 '^^')"
+  printf '104\ttest-spool-send-owner-topic-relay.sh\n' >"$T_TMP/gh15b/jobs.9104"
+  echo 9199 >"$T_TMP/gh15b/inprogress.$(sha15b c-454 '^')"
+  echo 9105 >"$T_TMP/gh15b/runs.$(sha15b c-454)"
+  printf '105\ttest-spool-send-owner-topic-relay.sh\n' >"$T_TMP/gh15b/jobs.9105"
+  close15b c-454 "$P15B3"
+  check "15b. SPL-8609: S^ with only in-progress run is skipped in favour of S^^ -> ok" row15b c-454 ok
+
+  # Case 4: no completed run within the 20-commit bound -> do not charge F3 on red alone
+  P15B4="$(lane15b c-455 21)"
+  echo 9106 >"$T_TMP/gh15b/runs.$(sha15b c-455 '~21')"
+  echo 9107 >"$T_TMP/gh15b/runs.$(sha15b c-455)"
+  printf '107\tsome-red-job\n' >"$T_TMP/gh15b/jobs.9107"
+  close15b c-455 "$P15B4"
+  check "15b. SPL-8609: no completed base run within 20 commits writes ok (no F3)" row15b c-455 ok
+  has "15b. ... output says no base run to compare" "no base run to compare" "$(cat "$T_TMP/o15b-c-455")"
+
+  # Red control: pre-SPL-8609 direct sha^ compare reads c-456 (same shape as c-452) as fail:F3
+  spliced "$T_TMP/pre15b"
+  ln -s "$(dirname "$SUT")/git-fetch-fresh.sh" "$T_TMP/pre15b/scripts/git-fetch-fresh.sh"
+  awk '/^tcw_f3_outcome\(\) \{/,/^}/ {
+    if ($0 ~ /^  local sha_red/) { skip = 1; print "  red=\"$(comm -23 <(tcw_red_jobs \"$wt\" \"$sha\") <(tcw_red_jobs \"$wt\" \"$(git -C \"$wt\" rev-parse -q --verify \"$sha^\" 2>/dev/null)\"))\"\n  if [[ -n \"$red\" ]]; then echo \"fail:F3 red on ${sha:0:9}, not on its parent: $(paste -sd, <<<\"$red\")\"\n  else echo \"ok ${sha:0:9} landed, no red job it caused\"; fi\n}"; next }
+    if (skip) next
+  } { print }' "$SUT" >"$T_TMP/pre15b/scripts/tmux-close-window.sh"
+  hasnt "15b. control: tcw_base_run_sha is spliced out" "tcw_base_run_sha" "$(sed -n '/^tcw_f3_outcome() {/,/^}/p' "$T_TMP/pre15b/scripts/tmux-close-window.sh")"
+  P15B5="$(lane15b c-456 2)"
+  echo 9108 >"$T_TMP/gh15b/runs.$(sha15b c-456 '^^')"
+  printf '108\ttest-spool-send-owner-topic-relay.sh\n' >"$T_TMP/gh15b/jobs.9108"
+  echo 9109 >"$T_TMP/gh15b/runs.$(sha15b c-456)"
+  printf '109\ttest-spool-send-owner-topic-relay.sh\n' >"$T_TMP/gh15b/jobs.9109"
+  close15b c-456 "$P15B5" "$T_TMP/pre15b/scripts/tmux-close-window.sh"
+  eq "15b. control: pre-SPL-8609 direct sha^ compare writes fail:F3 on the same shape" red "$(row15b c-456 ok && echo green || echo red)"
+}
+
 # --- 16. a lane cannot close itself while its push runs or before ACCEPTED (SPL-2095) ------
 # m-595 (2026-10-16 01:27:48Z): started do_spl_push_master, sent "push in
 # progress", ran its own /kill-your-self -> `--agent m-595 --defer --retire`
@@ -837,7 +941,7 @@ sub() {
 }
 sub_wait() { local p; for p in "${S_PIDS[@]}"; do wait "$p"; done; }
 J_PIDS=(); J_NAMES=(); S_PIDS=()
-for j in s01 s05 s06 s07 s08 s09 s10 s11 s12 s12b s12c s13 s13b s13c s13d s13e s14 s14b s14c s14d s14e s14f s15 s16 s16b s16c s17 s17b s17c; do
+for j in s01 s05 s06 s07 s08 s09 s10 s11 s12 s12b s12c s13 s13b s13c s13d s13e s14 s14b s14c s14d s14e s14f s15 s15b s16 s16b s16c s17 s17b s17c; do
   job "$j" "$j"
 done
 deadline=$((SECONDS + ${TCW_JOB_MAX:-150}))

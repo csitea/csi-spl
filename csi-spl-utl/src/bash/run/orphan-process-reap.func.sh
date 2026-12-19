@@ -50,6 +50,14 @@
 # @description      from a desktop terminal hands them to every pane, so it would
 # @description      spare every real orphan, while the profile path is set only by
 # @description      the browser that the owner sees.
+# @description   5. Process is NOT run by the owner's UI user (SPL-8509): box.env
+# @description      SPOOL_UI_USER (or ORPHAN_UI_USER), resolved to its uid. One
+# @description      `SPARED owner-ui user=<u> uid=<n> pids=<list>` line names them;
+# @description      they are never listed or killed. The rule is OFF, with one INFO
+# @description      line, when that user is also the box user (SPOOL_BOX_USER) or
+# @description      the agent user (SPOOL_AGENT_USER), because lane runners run as
+# @description      those (rule 4 still spares the browser), when it is root, or
+# @description      when it does not resolve to a uid.
 # @description
 # @description REPORT-ONLY BY DEFAULT; KILL IS OPT-IN (SPL-7680):
 # @description   Without ORPHAN_PROCESS_KILL=1 it never signals any process.
@@ -74,6 +82,7 @@
 # @param ORPHAN_TMP_ROOTS (optional) - space list of clone roots, default "/tmp /var/tmp"
 # @param ORPHAN_PROCESS_KILL (optional) - 1 signals the orphans (SIGTERM by pid) under DRY_RUN=0; default 0
 # @param ORPHAN_PROCESS_KILL_CMD (optional) - kill override for tests, default kill -TERM (only with ORPHAN_PROC_DIR=/proc)
+# @param ORPHAN_UI_USER (optional) - the owner's UI user (name or uid), default box.env SPOOL_UI_USER; empty: no user rule
 # @param ORPHAN_PROCESS_STATE_DIR (optional) - default <SPL_STATE_DIR or
 # @param   $HOME/.local/state/csi-spl>/orphan-process
 # @param ORPHAN_PROCESS_THROTTLE_S (optional) - default 1800
@@ -91,6 +100,8 @@ type do_log &>/dev/null || do_log() { echo "$*"; }
 # spl_box_name: the box name from the config, never the hostname (SPL-4201)
 declare -F spl_box_name >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/lib/bash/funcs/spl-desk-box.func.sh"
 declare -F spl_run_paths >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/lib/bash/funcs/spl-run-paths.func.sh"
+# spl_box_key: a box.env key, the env var of that name first (SPOOL_UI_USER, SPL-8509)
+declare -F spl_box_key >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/lib/bash/funcs/spl-cloud-cnf.func.sh"
 
 orphan_process_ms() { local t="${EPOCHREALTIME/[.,]/}"; printf '%s' "$((10#$t / 1000))"; }
 
@@ -171,6 +182,43 @@ orphan_process_owner_ui_root() {
   done
   [[ -n "$root" && "$headless" == 0 ]] || return 1
   printf '%s %s' "$root" "$prof"
+}
+
+# orphan_process_ui_uid_resolve: sets ui_uid / ui_user (the caller's locals) to
+# the owner's UI user (ORPHAN_UI_USER, else box.env SPOOL_UI_USER) when rule 5
+# may apply; leaves them empty, with one INFO line, when it may not (SPL-8509).
+orphan_process_ui_uid_resolve() {
+  local u="${ORPHAN_UI_USER-$(spl_box_key SPOOL_UI_USER)}" uid other ouid
+  ui_uid=""; ui_user=""
+  [[ -n "$u" ]] || return 0
+  if [[ "$u" =~ ^[0-9]+$ ]]; then uid="$u"; else uid="$(id -u -- "$u" 2>/dev/null)"; fi
+  if [[ ! "$uid" =~ ^[0-9]+$ || "$uid" == 0 ]]; then
+    do_log "INFO owner-ui user rule off: '$u' is root or has no uid"; return 0
+  fi
+  for other in "$(spl_box_key SPOOL_BOX_USER)" "$(spl_box_key SPOOL_AGENT_USER)"; do
+    [[ -n "$other" ]] || continue
+    if [[ "$other" =~ ^[0-9]+$ ]]; then ouid="$other"; else ouid="$(id -u -- "$other" 2>/dev/null)"; fi
+    if [[ "$other" == "$u" || "$ouid" == "$uid" ]]; then
+      do_log "INFO owner-ui user rule off: '$u' is also the box or agent user, whose lane runners it would hide (the browser rule still applies)"
+      return 0
+    fi
+  done
+  ui_uid="$uid"; ui_user="$u"
+}
+
+# orphan_process_spare_owner_ui <proc dir> <pid>: true, and the pid recorded in
+# spared_profile / spared_pids or spared_user_pids, when it is in an owner UI
+# browser tree (rule 4, SPL-8455) or runs as the owner's UI user (rule 5).
+orphan_process_spare_owner_ui() {
+  local ui_root ui_pid
+  if ui_root="$(orphan_process_owner_ui_root "$1" "$2")"; then
+    ui_pid="${ui_root%% *}"
+    spared_profile["$ui_pid"]="${ui_root#* }"
+    spared_pids["$ui_pid"]+="${spared_pids[$ui_pid]:+,}$2"
+    return 0
+  fi
+  [[ -n "$ui_uid" && "$(orphan_process_uid "$1" "$2")" == "$ui_uid" ]] || return 1
+  spared_user_pids+="${spared_user_pids:+,}$2"
 }
 
 orphan_process_stamp() {
@@ -529,14 +577,8 @@ orphan_process_filter() {
       continue
     fi
 
-    # The owner's UI browser tree (mcp-bot cr-* profile): never listed (SPL-8455)
-    local ui_root ui_pid ui_prof
-    if ui_root="$(orphan_process_owner_ui_root "$proc_dir" "$cand_pid")"; then
-      ui_pid="${ui_root%% *}"; ui_prof="${ui_root#* }"
-      spared_profile["$ui_pid"]="$ui_prof"
-      spared_pids["$ui_pid"]+="${spared_pids[$ui_pid]:+,}$cand_pid"
-      continue
-    fi
+    # The owner's UI: its browser tree (SPL-8455) or its user (SPL-8509), never listed
+    orphan_process_spare_owner_ui "$proc_dir" "$cand_pid" && continue
 
     # Fallback to extract agent ID from cwd path if environ lacked AGENT_ID
     if [[ -z "${candidate_agent[$cand_pid]:-}" ]]; then
@@ -661,7 +703,7 @@ orphan_process_summary_alert() {
   orphan_process_alert "$orphan_count" "$summary_str" "$dry"
 }
 
-# One SPARED line per owner UI tree (SPL-8455); on stderr under --json, so the
+# One SPARED line per owner UI tree (SPL-8455), one for the UI user (SPL-8509); on stderr under --json, so the
 # JSON array stays the only stdout. Reads spared_profile / spared_pids.
 orphan_process_spared() {
   local root line
@@ -669,6 +711,9 @@ orphan_process_spared() {
     line="INFO SPARED owner-ui tree root=$root profile=${spared_profile[$root]} pids=${spared_pids[$root]}"
     if (($1)); then do_log "$line" >&2; else do_log "$line"; fi
   done
+  [[ -n "$spared_user_pids" ]] || return 0
+  line="INFO SPARED owner-ui user=$ui_user uid=$ui_uid pids=$spared_user_pids"
+  if (($1)); then do_log "$line" >&2; else do_log "$line"; fi
   return 0
 }
 
@@ -723,12 +768,15 @@ do_fleet_orphan_process_reap() {
   #   active_env_pids                   pids whose environ names an active id (step 3)
   #   orphan_pids, orphan_comm / _cmdline / _ppid / _prov / _start   the kept orphans (step 4)
   #   spared_profile / spared_pids      owner UI trees left alone (step 4, SPL-8455)
+  #   ui_uid / ui_user, spared_user_pids   the owner's UI user and its pids left alone (step 4, SPL-8509)
   #   scanned_pids                      the pid count (step 3)
   local -A active_agents=() retired_agents=()
   local -A candidate_provenance=() candidate_agent=() candidate_cwd=() active_env_pids=()
   local -a orphan_pids=()
   local -A orphan_comm=() orphan_cmdline=() orphan_ppid=() orphan_prov=() orphan_start=()
   local -A spared_profile=() spared_pids=()
+  local ui_uid="" ui_user="" spared_user_pids=""
+  orphan_process_ui_uid_resolve
 
   orphan_process_active_ids "$active_tsv"
   orphan_process_retired_ids "$retired_tsv"

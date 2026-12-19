@@ -478,11 +478,13 @@ _spl_review_go_standing_brief() {
 # _spl_review_go_slug_brief <slug>: dispatch/briefs/<slug>.md; when it does
 # not exist and EXACTLY one hand-<box>-<slug>.md does (a hand placement pins
 # the box in the brief's name, the window title drops it, SPL-5645), that one.
+# The box is cut by _spl_review_go_bare, so a dashed box is cut whole.
 _spl_review_go_slug_brief() {
-  local d="$SPOOL_ROOT/dispatch/briefs" f hits=()
+  local d="$SPOOL_ROOT/dispatch/briefs" f n hits=()
   if [[ ! -e "$d/$1.md" ]]; then
     for f in "$d"/hand-*-"$1".md; do
-      [[ -f "$f" && "${f#"$d"/hand-}" =~ ^[A-Za-z0-9._]+-"$1.md"$ ]] && hits+=("$f")
+      n="${f##*/}"
+      [[ -f "$f" && "$(_spl_review_go_bare "${n%.md}")" == "$1" ]] && hits+=("$f")
     done
     (( ${#hits[@]} == 1 )) && { echo "${hits[0]}"; return 0; }
   fi
@@ -668,7 +670,7 @@ _spl_review_go_siblings() {
     slug="${f##*/}" && slug="${slug%.md}" && base="$(_spl_review_go_bare "$slug")"
     [[ "$base" == "$own" ]] || cmp -s "$f" "$2" && continue
     [[ "$(_spl_review_go_row "$f" "$4" '@@no-task@@' | cut -f1)" == "$3" ]] || continue
-    grep -qE "^WAIT [^ ]+ [^ ]+ [^ ]+ $3 [^ ]+ $4 (hand-[A-Za-z0-9._]+-)?${base//./\\.}\$" "$5" 2>/dev/null && continue
+    _spl_review_go_waited "$3" "$4" "$base" "$5" && continue
     if gone="$(_spl_review_go_gone "$base" "$4" "$6")"; then
       if [[ "$gone" == unplaced:* ]]; then do_log "INFO review seat $slug was never placed (${gone#unplaced: }, no identity record): not waited for" >&2
       else do_log "INFO review seat $slug ($gone) retired with no review line for ${4:0:12}: re-placed, not waited for" >&2; fi
@@ -712,9 +714,34 @@ print(" ".join(sorted(k for k, v in new.items() if v[1] == "FAIL")))
 ' "$2" "$4"
 }
 
+# _spl_review_go_waited <author> <sha> <slug> <log>: 0 when <log> holds a
+# `WAIT <4 fields> <author> <field> <sha> <seat>` line whose seat, without a
+# hand-<box>- prefix (_spl_review_go_bare), is <slug>.
+_spl_review_go_waited() {
+  local w
+  while IFS= read -r w; do
+    [[ "$(_spl_review_go_bare "$w")" == "$3" ]] && return 0
+  done < <(awk -v a="$1" -v s="$2" '$1 == "WAIT" && NF == 8 && $5 == a && $7 == s { print $8 }' "$4" 2>/dev/null)
+  return 1
+}
+
 # _spl_review_go_bare <slug>: the slug without a hand-<box>- placement prefix.
+# The box is the placer's known box, longest first (spl_spawn_place_pin_r,
+# SPL-7944), so a box with a dash is cut whole (SPL-8603: hand-<a>-<b>-box-x
+# was box <a>, slug <b>-box-x). A box no known list names keeps the old cut,
+# no dash ([A-Za-z0-9._]+): an unknown dashed box is not invented.
 _spl_review_go_bare() {
-  if [[ "$1" =~ ^hand-[A-Za-z0-9._]+-(.+)$ ]]; then echo "${BASH_REMATCH[1]}"; else echo "$1"; fi
+  _spl_review_go_pin_lib
+  spl_spawn_place_pin_r "$1"
+  if (( PIN_KNOWN )) && [[ "$1" == "hand-$REPLY-"?* ]]; then echo "$PIN_SLUG"
+  elif [[ "$1" =~ ^hand-[A-Za-z0-9._]+-(.+)$ ]]; then echo "${BASH_REMATCH[1]}"
+  else echo "$1"; fi
+}
+
+# _spl_review_go_pin_lib: the placer's known-box parse (spl_spawn_place_pin_r,
+# spl_spawn_place_boxes_load), sourced once when ./run has not.
+_spl_review_go_pin_lib() {
+  declare -F spl_spawn_place_pin_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
 }
 
 # _spl_review_go_gone <slug> <sha> <holder>: 0 (the retired ids on stdout)
@@ -803,8 +830,12 @@ EOF_PY
 _spl_review_go_never_placed() {
   local asks
   asks="$(spl_asks_init >/dev/null 2>&1 && spl_asks_hub_list)" || return 1
-  jq -e -r --arg s "$1" '
-    [.[] | select((.placement // "") | sub("^[^:]*:"; "") | sub("^hand-[A-Za-z0-9._]+-"; "") == $s)] as $m
+  _spl_review_go_pin_lib && spl_spawn_place_boxes_load
+  jq -e -r --arg s "$1" --arg boxes "${SPL_SPAWN_PLACE_BOXES[*]}" '
+    ($boxes | split(" ") | map(select(. != ""))) as $bx
+    | def bare: . as $p | (first($bx[] as $c | select($p | startswith("hand-" + $c + "-")) | $c) as $b
+        | $p | ltrimstr("hand-" + $b + "-")) // ($p | sub("^hand-[A-Za-z0-9._]+-"; ""));
+    [.[] | select((.placement // "") | sub("^[^:]*:"; "") | bare == $s)] as $m
     | if ($m | length) > 0 and all($m[]; .state == "declined" or .state == "dead")
       then "unplaced: ask \($m[0].ask_id[0:8]) \($m[0].state)" else empty end' <<<"$asks" 2>/dev/null || return 1
 }

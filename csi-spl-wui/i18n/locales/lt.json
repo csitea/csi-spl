@@ -5579,6 +5579,12 @@
       "instance_row": "Instancijos užduotys"
     }
   },
+  "prompt_md": {
+    "maximize": "Išdidinti užklausą",
+    "title": "Užklausa",
+    "preview": "Peržiūra",
+    "write": "Redaguoti"
+  },
   "prompt_doc": {
     "source_label": "Užklausos šaltinis",
     "mode_text": "Rašyti užklausą",

@@ -5579,6 +5579,12 @@
       "instance_row": "Instantietaken"
     }
   },
+  "prompt_md": {
+    "maximize": "Opdracht maximaliseren",
+    "title": "Opdracht",
+    "preview": "Voorbeeld",
+    "write": "Bewerken"
+  },
   "prompt_doc": {
     "source_label": "Bron van opdracht",
     "mode_text": "Opdracht schrijven",

@@ -36,6 +36,8 @@
             <span data-test="sched-tasks-state">{{ t(taskStateKey(task)) }}</span>
             <span>{{ t('tasks.owner', { who: ownerText(task) }) }}</span>
           </p>
+          <!-- spec 182 v0.19 (SPL-8580, msg 49e29593): an agent task's prompt, formatted, about ten lines; maximize reads it whole -->
+          <PromptMarkdown v-if="taskPrompt(task)" class="sched__prompt" :text="taskPrompt(task)" :title="task.name" clamp testid="sched-tasks-prompt" />
         </div>
         <div class="sched__actions">
           <button
@@ -141,6 +143,11 @@ function nextText(task: ScheduledTask) {
   return isoDateTime(task.next_due_at)
 }
 
+function taskPrompt(task: ScheduledTask): string {
+  const p = task.action_kind === 'agent' ? task.action_spec?.prompt : ''
+  return typeof p === 'string' ? p : ''
+}
+
 function ownerText(task: ScheduledTask) {
   return task.owner_id === 'HUB-0' ? t('tasks.owner_instance') : people.label(task.owner_id)
 }
@@ -235,9 +242,10 @@ function act(id: RowAction['id'], task: ScheduledTask) {
 .sched__bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .sched__tpl select { font-size: var(--omnibox-fs); }
 .sched__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.sched__row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 8px 12px; }
+.sched__row { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; justify-content: space-between; border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 8px 12px; }
 .sched__main { flex: 1 1 16rem; min-width: 0; }
 .sched__name { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .sched__meta { margin: 2px 0 0; display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.sched__prompt { margin-top: 6px; padding: 4px 8px; border-inline-start: 3px solid var(--color-border); }
 .sched__actions { display: flex; gap: 4px; flex: 0 0 auto; }
 </style>

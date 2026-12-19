@@ -5579,6 +5579,12 @@
       "instance_row": "Instance tasks"
     }
   },
+  "prompt_md": {
+    "maximize": "Maximize prompt",
+    "title": "Prompt",
+    "preview": "Preview",
+    "write": "Edit"
+  },
   "prompt_doc": {
     "source_label": "Prompt source",
     "mode_text": "Write prompt",

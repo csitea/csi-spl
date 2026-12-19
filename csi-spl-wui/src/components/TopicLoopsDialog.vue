@@ -27,9 +27,30 @@
         <h3 v-if="formTitle" class="topic-loops__title" data-testid="topic-loops-form-title">{{ formTitle }}</h3>
         <!-- v0.11 change 11 (msgs 534340d9, ca849d36, SPL-6592): two columns on a desktop, the prompt left, Run it right -->
         <div class="topic-loops__cols" data-testid="topic-loops-cols">
-        <label class="topic-loops__field">
-          <span>{{ t('feed.topic_loops.prompt') }}</span>
+        <!-- spec 182 v0.19 (SPL-8580, msg e7f786fc): Preview flips the box to the formatted prompt and back;
+             maximize reads the whole prompt as a doc. The textarea stays the editor, 8000 characters -->
+        <div class="topic-loops__field">
+          <div class="topic-loops__field-head">
+            <label :for="promptId">{{ t('feed.topic_loops.prompt') }}</label>
+            <button
+              type="button"
+              class="btn ghost topic-loops__preview-btn"
+              :aria-pressed="preview ? 'true' : 'false'"
+              data-testid="topic-loops-prompt-preview"
+              @click="preview = !preview"
+            >{{ t(preview ? 'prompt_md.write' : 'prompt_md.preview') }}</button>
+            <PromptMarkdown :text="form.prompt" :title="formTitle" :view="false" testid="topic-loops-form-prompt" />
+          </div>
+          <PromptMarkdown
+            v-if="preview"
+            class="topic-loops__preview"
+            :text="form.prompt"
+            :button="false"
+            testid="topic-loops-form-prompt-view"
+          />
           <textarea
+            v-else
+            :id="promptId"
             v-model="form.prompt"
             data-autofocus
             rows="5"
@@ -38,7 +59,7 @@
             :disabled="busy"
             data-testid="topic-loops-prompt"
           />
-        </label>
+        </div>
         <fieldset class="topic-loops__triggers" :disabled="busy">
           <legend>{{ t('feed.topic_loops.triggers') }}</legend>
           <p v-if="form.others.length" class="topic-loops__note" data-testid="topic-loops-multi-note">{{ t('feed.topic_loops.multi_note', { triggers: othersText }) }}</p>
@@ -219,7 +240,8 @@
             </button>
             <div class="topic-loops__body">
               <p class="topic-loops__first" data-testid="topic-loops-row-title">{{ loopTitle(l, t, locale) }}</p>
-              <p class="topic-loops__prompt" data-testid="topic-loops-row-prompt">{{ loopFirstLine(l.prompt) }}</p>
+              <!-- spec 182 v0.19 (SPL-8580): the whole prompt, formatted, about ten lines high; maximize reads it all -->
+              <PromptMarkdown class="topic-loops__prompt" :text="l.prompt" :title="loopTitle(l, t, locale)" clamp testid="topic-loops-row-prompt" />
               <p class="topic-loops__meta muted">
                 <span data-testid="topic-loops-row-state">{{ stateText(l) }}</span>
                 <span v-if="l.silent" data-testid="topic-loops-row-silent">{{ t('feed.loop_silent.silent_badge') }}</span>
@@ -273,7 +295,7 @@ import { createLatest } from '~/utils/latest-only.mjs'
 import { browserTimeZone, isoClock, knownTimeZones } from '~/utils/date-iso.mjs'
 import {
   LOOP_DAILY, LOOP_EVERY_N, LOOP_IDLE, LOOP_INTERVAL_MAX, LOOP_INTERVAL_MIN, LOOP_KEYWORD, LOOP_KEYWORD_MAX, LOOP_PROMPT_MAX, LOOP_TIMED, LOOP_TRIGGERS,
-  emptyLoopForm, formLoop, formOthersLoop, loopBody, loopErrorKey, loopFirstLine, loopForm, loopFormError, loopRowState, loopsFromFrame, loopTitle,
+  emptyLoopForm, formLoop, formOthersLoop, loopBody, loopErrorKey, loopForm, loopFormError, loopRowState, loopsFromFrame, loopTitle,
   loopWindowLabel,
 } from '~/utils/topic-loops.mjs'
 import type { TopicLoop, TopicLoopForm } from '~/utils/topic-loops'
@@ -294,6 +316,9 @@ const error = ref('')
 const form = ref<TopicLoopForm | null>(null)
 const editing = ref('')
 const runsLoop = ref<TopicLoop | null>(null)
+/* spec 182 v0.19 (SPL-8580): the form's prompt box shows the formatted prompt instead of the textarea */
+const preview = ref(false)
+const promptId = useId()
 
 const writable = computed(() => mayEdit.value && !busy.value && !loading.value)
 const lockTitle = computed(() => (mayEdit.value ? undefined : t('feed.topic_loops.locked')))
@@ -361,6 +386,7 @@ function openForm(l: TopicLoop | null) {
   error.value = ''
   runsLoop.value = null
   editing.value = l ? l.loop_id : ''
+  preview.value = false
   form.value = l ? loopForm(l, tz) : emptyLoopForm(tz)
 }
 
@@ -497,6 +523,18 @@ onUnmounted(() => offFrame())
 .topic-loops :is(textarea, input, select) { font-size: var(--omnibox-fs); }
 .topic-loops__form { display: flex; flex-direction: column; gap: 12px; }
 .topic-loops__field { display: flex; flex-direction: column; gap: 4px; }
+.topic-loops__field-head { display: flex; align-items: center; gap: 6px; }
+.topic-loops__field-head > label { flex: 1 1 auto; }
+/* compact on a desktop, so the prompt box still starts level with Run it (v0.11 change 11) */
+@media (min-width: 601px) {
+  .topic-loops__field-head .btn, .topic-loops__field-head :deep(.icon-btn) { height: 1.75rem; min-height: 0; padding-block: 0; }
+  .topic-loops__field-head :deep(.icon-btn) { width: 1.75rem; }
+}
+/* SPL-6593: the Preview button and the prompt's code no smaller than the omnibox */
+.topic-loops__preview-btn { padding: 2px 10px; font-size: var(--omnibox-fs); }
+.topic-loops :deep(.prompt-md code) { font-size: var(--omnibox-fs); }
+/* spec 182 v0.19: the preview takes the textarea's box and scrolls inside it */
+.topic-loops__preview { height: 17vh; min-height: 6lh; overflow-y: auto; resize: vertical; padding: 4px 8px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); box-sizing: border-box; }
 /* v0.11 change 7 (msg ae3a2d5c, SPL-6586): still resizable; by default about
    17% of the screen's height (the owner's hand-sized box, ~11 lines) */
 .topic-loops__field textarea { width: 100%; resize: vertical; height: 17vh; min-height: 6lh; }
@@ -571,7 +609,7 @@ onUnmounted(() => offFrame())
      shrinking it; the padding lets the last fields (daily_at, the work
      window) scroll above it and the docked Save (Android: 0, as before) */
   .topic-loops { padding: 12px 12px var(--kb-inset, 0px); }
-  .topic-loops__field textarea { height: 22vh; }
+  .topic-loops__field textarea, .topic-loops__preview { height: 22vh; }
   .topic-loops__trigger-group { grid-template-columns: minmax(0, 1fr); }
   .topic-loops__trigger-btn { min-height: var(--tap, 44px); }
   .topic-loops :is(input, textarea) { min-height: var(--tap, 44px); box-sizing: border-box; max-width: 100%; }

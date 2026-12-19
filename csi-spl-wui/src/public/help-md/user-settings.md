@@ -419,7 +419,11 @@ permission. Its sections are:
   Pause or Resume, Run now, History and Delete per task, and New task or From
   a template. A member who is not an administrator reaches tasks from the
   "Scheduled tasks" item of a channel's, a topic's, an issue's or an epic's
-  menu instead. Below it, the **Instance** section shows only to the
+  menu instead. A task that runs an agent shows its prompt formatted as
+  markdown; **Maximize prompt** (the corner-arrows button) on the task or in
+  the editor opens the whole prompt as a formatted page, and in the editor,
+  which fills almost the whole screen, **Preview** shows the prompt
+  formatted. Below it, the **Instance** section shows only to the
   administrators of the instance's main workspace: the limits every workspace
   works within, and the instance's own tasks. An instance task runs in the
   workspaces it lists, posts each run in their **#scheduled-runs** channel

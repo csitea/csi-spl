@@ -5579,6 +5579,12 @@
       "instance_row": "משימות מופע"
     }
   },
+  "prompt_md": {
+    "maximize": "הגדל את ההנחיה",
+    "title": "הנחיה",
+    "preview": "תצוגה מקדימה",
+    "write": "עריכה"
+  },
   "prompt_doc": {
     "source_label": "מקור ההנחיה",
     "mode_text": "כתיבת הנחיה",

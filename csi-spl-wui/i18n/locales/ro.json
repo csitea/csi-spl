@@ -5579,6 +5579,12 @@
       "instance_row": "Sarcinile instanței"
     }
   },
+  "prompt_md": {
+    "maximize": "Maximizează instrucțiunea",
+    "title": "Instrucțiune",
+    "preview": "Previzualizare",
+    "write": "Editează"
+  },
   "prompt_doc": {
     "source_label": "Sursa instrucțiunii",
     "mode_text": "Scrie instrucțiune",

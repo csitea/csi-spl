@@ -5579,6 +5579,12 @@
       "instance_row": "Sunucu görevleri"
     }
   },
+  "prompt_md": {
+    "maximize": "İstemi büyüt",
+    "title": "İstem",
+    "preview": "Önizleme",
+    "write": "Düzenle"
+  },
   "prompt_doc": {
     "source_label": "İstem kaynağı",
     "mode_text": "İstem yaz",

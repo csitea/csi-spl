@@ -5579,6 +5579,12 @@
       "instance_row": "Задаци инстанце"
     }
   },
+  "prompt_md": {
+    "maximize": "Увећај упутство",
+    "title": "Упутство",
+    "preview": "Преглед",
+    "write": "Уреди"
+  },
   "prompt_doc": {
     "source_label": "Извор упутства",
     "mode_text": "Напиши упутство",

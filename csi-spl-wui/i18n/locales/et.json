@@ -5579,6 +5579,12 @@
       "instance_row": "Instantsi ülesanded"
     }
   },
+  "prompt_md": {
+    "maximize": "Maksimeeri viip",
+    "title": "Viip",
+    "preview": "Eelvaade",
+    "write": "Muuda"
+  },
   "prompt_doc": {
     "source_label": "Viiba allikas",
     "mode_text": "Kirjuta viip",

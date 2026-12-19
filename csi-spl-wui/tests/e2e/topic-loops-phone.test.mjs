@@ -284,7 +284,8 @@ try {
     /* ---- 8. 44 px targets on the rows ----------------------------------- */
     const targets = await p.evaluate(() => [...document.querySelectorAll('[data-testid=topic-loops-row] :is([data-testid=topic-loops-grip], .icon-btn)')]
       .map((b) => { const r = b.getBoundingClientRect(); return { id: b.dataset.testid, w: Math.round(r.width), h: Math.round(r.height) } }))
-    ok('8 every grip, Edit, Pause and Delete is >= 44 x 44 px', targets.length === 8 && targets.every((t) => t.w >= TAP && t.h >= TAP), targets)
+    /* spec 182 v0.19 (SPL-8580): each row also has its prompt's maximize button, 5 targets a row */
+    ok('8 every grip, Maximize, Edit, Pause and Delete is >= 44 x 44 px', targets.length === 10 && targets.every((t) => t.w >= TAP && t.h >= TAP), targets)
 
     /* ---- 5. reorder by a touch drag of the second grip ------------------ */
     const grips = await p.evaluate(() => [...document.querySelectorAll('[data-testid=topic-loops-grip]')].map((b) => { const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } }))

@@ -5579,6 +5579,12 @@
       "instance_row": "Tareas de la instancia"
     }
   },
+  "prompt_md": {
+    "maximize": "Maximizar instrucción",
+    "title": "Instrucción",
+    "preview": "Vista previa",
+    "write": "Editar"
+  },
   "prompt_doc": {
     "source_label": "Origen de la instrucción",
     "mode_text": "Escribir instrucción",

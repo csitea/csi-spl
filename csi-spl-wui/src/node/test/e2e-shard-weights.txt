@@ -197,6 +197,8 @@
 # mock bundle (`date +%s` around it, n=1, 2026-12-10), until a refresh measures CI.
 # multicast-leftover (SPL-7796) is new: 24 s, the median of its three runs (27, 22, 24 s wall)
 # on a generated mock bundle (n=3, 2026-12-15), until a refresh measures CI.
+# prompt-markdown (SPL-8580) is new: 5 s, its runner line on a generated mock
+# bundle (5 s on each of its two first runs, n=2, 2026-12-19), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -513,6 +515,7 @@ tests/e2e/poll-card-clip.test.mjs 11
 tests/e2e/poll-form-one-answer.test.mjs 13
 tests/e2e/prio-cardsize-scroll-hide.test.mjs 10
 tests/e2e/promote-by-drag.test.mjs 5
+tests/e2e/prompt-markdown.test.mjs 5
 tests/e2e/public-calendar.test.mjs 6
 tests/e2e/pwa-resume-reload.test.mjs 6
 tests/e2e/qto-copy-text-md.test.mjs 10

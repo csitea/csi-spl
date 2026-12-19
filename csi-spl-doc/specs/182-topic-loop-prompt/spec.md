@@ -1,6 +1,6 @@
 # Spec 182: Topic Loop Prompt (Discussion Loops)
 
-Status: **v0.18 (silent loops: post nothing unless a run fails, building)** (2026-12-10); v0.17 (a loop's prompt holds up to 8000 characters, building) (2026-12-02); v0.16 (the archive pause is one store statement, building) (2026-12-02); v0.15 (archiving a topic pauses its loops, building) (2026-12-01); v0.14 (the trigger buttons at the dialog's text size, building) (2026-11-30); v0.13 (the triggers are a group of buttons) (2026-11-28); v0.12 (a work window on the time triggers, building) (2026-11-28); v0.11 (the owner's dialog changes, building) (2026-11-26); v0.10 (ready for build planning) (2026-11-25). Lane `c-301` (`claude`, backup for
+Status: **v0.21 (large markdown prompts read as formatted docs, with a maximize button, building)** (2026-12-19); v0.18 (silent loops: post nothing unless a run fails, building) (2026-12-10); v0.17 (a loop's prompt holds up to 8000 characters, building) (2026-12-02); v0.16 (the archive pause is one store statement, building) (2026-12-02); v0.15 (archiving a topic pauses its loops, building) (2026-12-01); v0.14 (the trigger buttons at the dialog's text size, building) (2026-11-30); v0.13 (the triggers are a group of buttons) (2026-11-28); v0.12 (a work window on the time triggers, building) (2026-11-28); v0.11 (the owner's dialog changes, building) (2026-11-26); v0.10 (ready for build planning) (2026-11-25). Lane `c-301` (`claude`, backup for
 `specs_and_docs`: no agy cli on this box). v0.1 `bc0353485`; v0.2 folds the
 owner's answers to form `2c1c3f5d` (msg `a198ae53`) and the two requirements
 in msgs `eae9e64f` and `19acb8f9`; v0.2 `d17f582cb`; v0.3 folds Q9 (msg
@@ -56,7 +56,11 @@ holds up to 8000 characters, not 4000 (HUM-10, msg `ea3013b3`; 8.13); v0.18
 (lane `a-594`, `agy`, issue **SPL-7654**, epic **SPL-2403**, topic
 `10cc6d04-2b40-4577-80aa-04f322c4a53f`): a per-loop **Silent** setting that
 hides both prompt and reply unless a run fails, plus a last-runs view in the
-dialog (section 11).
+dialog (section 11); v0.21 (lane `c-096`, `claude`, issue **SPL-8580**,
+epic **SPL-2403**, topics `2ad75968-ad8b-4d3a-8385-76fddbeaab5e` and
+`4111ef05`): a loop's and a scheduled task's prompt read as a formatted doc,
+with a maximize button, and the Scheduled tasks dialogs fill almost the whole
+screen (section 12).
 Epic: **SPL-2398**. Issue: **SPL-6022** (v0.1-v0.8); **SPL-6440** (v0.9); **SPL-6474** (v0.10). Class: `feature`. Kind: `specs_and_docs`.
 Discussion: `topic:f08c0c58-9228-4e2a-af00-dbbdbd328083` (`t1`, v0.1-v0.8); `topic:cbb1897b-4d35-44df-93c3-a2bbd2b6defa` (`t1`, v0.9-v0.10).
 Builds on: [179 pause the agents of a discussion](../179-pause-agents-of-a-discussion/spec.md)
@@ -2546,4 +2550,78 @@ implemented by both `Memory` and `Postgres`):
 - **WUI e2e (Chrome, 390x844 phone and 1440x900 / 1280x800 / 1280x707 desktop):** `tests/e2e/topic-loops-dialog.test.mjs` and `tests/e2e/topic-loops-silent.test.mjs` (create silent loop, edit/toggle, inspect last-runs view with ok + failed + no_target runs on desktop and 390x844 phone with 44 px targets and no x-scroll).
 - **Red controls:** (a) skip `withLoopID` in `topicLoopSilentPrepare` -> hub Memory + Postgres tests fail because the `ok` reply becomes visible in `ViewTopic` and `ViewChannelStats`; (b) drop the `loop_id` guard in `flowWriteLocked` / `flowInsertCTE` -> W1 flow assertions in `TestTopicLoopSilentFlow` fail on Memory + Postgres; (c) skip `RevealTopicLoopMessage` on `blocker` -> hub Memory + Postgres tests fail because only 1 visible post appears instead of prompt + reply; (d) drop unmarked matching (`findAwaitedSilentRun`) or `loopAwaited`'s `Awaiting == From` fallback -> `TestReviewProbeSilentUnmarkedAnswerRefires` fails (4 fires instead of 2) on Memory + Postgres; (e) omit the silent checkbox / runs view -> WUI unit + e2e fail. `TestHotStmtCopyCurrent` guards `csi-spl-orc/src/bash/run/spl-db-hot-measure.stmt.sql` after the `flowChannelKeysSQL` filter (W7).
 
-<!-- version: 0.20 · updated: 2026-12-11 · last-edit: 2026-12-11T10:00:00Z -->
+## 12. Large markdown prompts (v0.21, SPL-8580)
+
+### 12.0 The owner's words
+
+HUM-10, t1 #spool-hub-ui, topic `2ad75968`, msg `e7f786fc`: "modify the
+loops UI to accomondate large md based prompts and to show them correctly
+formatted as docs there should be a maximize prompt icon which will allow
+the full read of the md doc as formatted text".
+
+HUM-10, t1 topic `4111ef05`, msg `49e29593`: "prio-02 improve the scheduled
+tasks with proper md formatting on the prompt and make it more user
+friendly to fill almost hte whole screen , als the prompt should have a
+maximize button for one to be able to read it properly".
+
+The owner's loop prompts are now markdown docs of several KB (the nightly Go
+refactor prompt: 5708 characters, headings, lists, code); the cap stays
+`store.TopicLoopPromptMax` = 8000 (8.13).
+
+### 12.1 What the WUI shows
+
+1. **One shared component, `PromptMarkdown.vue`**, used by the Discussion
+   loops dialog and the Scheduled tasks dialogs. It renders the prompt with
+   `MarkdownBlock` in `bare` mode, the one markdown renderer of the WUI:
+   `utils/markdown.mjs` builds an allow-listed node tree and `MarkdownBlock`
+   draws it with `h()`, never `v-html`. Until the lazy engine answers, the
+   plain text shows.
+2. **The list row** (a loop; a scheduled task whose action is the agent's
+   prompt) shows the whole prompt formatted, about ten lines high
+   (`max-height: 12em`), and scrolls inside that box. The loop row no longer
+   shows only the prompt's first line (`loopFirstLine`, 8.8 change 2).
+3. **The form** (Add / Edit loop, the task editor's "What it does" step)
+   keeps the plain textarea as the editor: the loops' 8000 cap
+   (`LOOP_PROMPT_MAX`) and the tasks' cap (`TASK_PROMPT_MAX`) are unchanged.
+   A **Preview** button beside the label flips the box to the formatted
+   prompt, and **Edit** flips it back with the text as it was. The loops
+   prompt box keeps the owner's size of 8.8 change 7 (17% of the screen,
+   resizable), so the form still fits 1280 x 800 with no scroll; the task
+   editor's prompt box is 40% of the screen high, resizable.
+4. **Maximize prompt** (a corner-arrows icon button, aria-label and title
+   from `prompt_md.maximize`) on each row and in each form opens the whole
+   prompt, read-only, as a formatted doc in `PromptMaximizeDialog.vue`: a
+   `UiDialog` of size `xl`, 90% of the screen both ways, that scrolls. Esc,
+   the X or the backdrop leaves it; opened over the loops or the tasks
+   dialog it is the topmost backdrop, so Esc closes it alone and focus goes
+   back to the button. On a phone (600 px or less) the button is a 44 px tap
+   target (section 10).
+5. **The Scheduled tasks dialog and its editor are `xl`** (90% of the screen
+   both ways), not `wide` (70% wide): the owner's "fill almost the whole
+   screen". The Discussion loops dialog keeps its `wide` size (8.8 change 5).
+
+### 12.2 Weight, words and tests
+
+- **First screen: 0 B.** `PromptMaximizeDialog.vue` is a lazy chunk
+  (`LazyPromptMaximizeDialog`, mounted on the click). Both components are in
+  `ON_DEMAND_COMPONENTS` (`i18n-first-screen.mjs`), so the four
+  `prompt_md.*` keys (`maximize`, `title`, `preview`, `write`) wait in the
+  second catalogue. The keys are in all 19 locale files, checked with
+  `do_spl_lang_review_gct`.
+- **Unit:** `tests/unit/prompt-markdown.test.mjs` (a 5-6 KB prompt through
+  `markdownTree` with the `bare` options: headings, lists and code, every
+  node allow-listed, an HTML script stays text, nothing cut; the component
+  renders through `MarkdownBlock`, no `v-html`; the overlay is a read-only
+  `xl` dialog; both dialogs use the component).
+- **E2E (Chrome, the mock bundle, 1440 x 900):**
+  `tests/e2e/prompt-markdown.test.mjs`: a loop and an agent task with a
+  5686-character markdown prompt; the row shows its heading rendered;
+  maximize shows every step heading formatted, about 90% of the screen,
+  scrolling and read-only; Esc and the X close it alone; Preview and Edit in
+  both forms; the task editor fills almost the whole screen.
+  `topic-loops-phone.test.mjs` case 8 counts the row's maximize button among
+  its 44 px targets.
+- **Red control:** the e2e fails on `origin/master` (the row shows the
+  first line as text, no maximize button).
+
+<!-- version: 0.21 · updated: 2026-12-19 · last-edit: 2026-12-19T17:30:00Z -->

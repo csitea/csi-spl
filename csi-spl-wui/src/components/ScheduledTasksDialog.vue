@@ -7,7 +7,8 @@
      the second catalogue (i18n-first-screen.mjs ON_DEMAND_COMPONENTS, idle):
      it renders once te('tasks.title') holds. -->
 <template>
-  <UiDialog v-if="ready" v-model:open="open" :title="title" size="wide" draggable>
+  <!-- spec 182 v0.19 (SPL-8580; HUM-10, t1 4111ef05 msg 49e29593): 90% of the screen both ways (xl) -->
+  <UiDialog v-if="ready" v-model:open="open" :title="title" size="xl" draggable>
     <div class="sched-dialog" data-test="sched-dialog" :data-kind="scope?.kind" :data-id="scope?.id">
       <ScheduledTasksManager v-if="open && scope" :key="scope.kind + ':' + scope.id" :scope="scope" />
     </div>

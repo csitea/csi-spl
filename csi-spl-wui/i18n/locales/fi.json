@@ -5579,6 +5579,12 @@
       "instance_row": "Instanssitehtävät"
     }
   },
+  "prompt_md": {
+    "maximize": "Suurenna kehote",
+    "title": "Kehote",
+    "preview": "Esikatselu",
+    "write": "Muokkaa"
+  },
   "prompt_doc": {
     "source_label": "Kehotteen lähde",
     "mode_text": "Kirjoita kehote",

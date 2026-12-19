@@ -5579,6 +5579,12 @@
       "instance_row": "Eksemplāra uzdevumi"
     }
   },
+  "prompt_md": {
+    "maximize": "Maksimizēt uzvedni",
+    "title": "Uzvedne",
+    "preview": "Priekšskatījums",
+    "write": "Rediģēt"
+  },
   "prompt_doc": {
     "source_label": "Uzvednes avots",
     "mode_text": "Rakstīt uzvedni",

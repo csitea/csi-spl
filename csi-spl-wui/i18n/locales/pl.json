@@ -5579,6 +5579,12 @@
       "instance_row": "Zadania instancji"
     }
   },
+  "prompt_md": {
+    "maximize": "Maksymalizuj polecenie",
+    "title": "Polecenie",
+    "preview": "Podgląd",
+    "write": "Edytuj"
+  },
   "prompt_doc": {
     "source_label": "Źródło polecenia",
     "mode_text": "Napisz polecenie",

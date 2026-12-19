@@ -113,6 +113,11 @@ export const ON_DEMAND_COMPONENTS = {
   // ci_home_gzip_kb (0 B on the first screen)
   "components/TopicLoopsDialog.vue": "idle",
   "components/TopicLoopRuns.vue": "idle",
+  // spec 182 v0.19 (SPL-8580): the formatted prompt and its maximize overlay,
+  // shown only inside the loops and the scheduled tasks dialogs (both gated
+  // above), so their words stay off ci_home_gzip_kb
+  "components/PromptMarkdown.vue": "idle",
+  "components/PromptMaximizeDialog.vue": "idle",
   // SPL-7596: a Qto doc's ```dot diagram (MarkdownBlock's `diagrams`, the
   // doc view only); DotDiagram shows its two labels once te() holds them, so
   // they stay off ci_home_gzip_kb (they put home at +67 B gzip in core)

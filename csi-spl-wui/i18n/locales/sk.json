@@ -5579,6 +5579,12 @@
       "instance_row": "Úlohy inštancie"
     }
   },
+  "prompt_md": {
+    "maximize": "Maximalizovať pokyn",
+    "title": "Pokyn",
+    "preview": "Náhľad",
+    "write": "Upraviť"
+  },
   "prompt_doc": {
     "source_label": "Zdroj pokynu",
     "mode_text": "Napísať pokyn",

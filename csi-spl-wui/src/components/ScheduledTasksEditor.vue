@@ -14,7 +14,8 @@
      the topic:, key: or epic: leaf cannot be removed, and a member has no
      "all channels" choice. An instance task also names its workspaces. -->
 <template>
-  <UiDialog :open="true" :title="t(form.task_id ? 'tasks.editor.title_edit' : 'tasks.editor.title_new')" size="wide" draggable @update:open="(o) => { if (!o) emit('close') }">
+  <!-- spec 182 v0.19 (SPL-8580; HUM-10, t1 4111ef05 msg 49e29593): 90% of the screen both ways (xl), the prompt box tall -->
+  <UiDialog :open="true" :title="t(form.task_id ? 'tasks.editor.title_edit' : 'tasks.editor.title_new')" size="xl" draggable @update:open="(o) => { if (!o) emit('close') }">
     <form class="sched-ed" data-test="sched-editor" @submit.prevent="submit">
       <p v-if="error" class="sched-ed__error" role="alert" data-test="sched-editor-error">{{ t(error) }}</p>
       <label class="sched-ed__field">

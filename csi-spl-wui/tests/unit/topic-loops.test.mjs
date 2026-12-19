@@ -217,10 +217,10 @@ describe('the trigger names the loop (v0.11, change 1)', () => {
     assert.equal(loopTitle({ triggers: ['every_hour'] }, () => 'ilk', 'tr'), '\u0130lk', 'Turkish dotted capital I')
   })
 
-  it('the list row shows the title, then the prompt line', () => {
+  it('the list row shows the title, then the prompt formatted (v0.19, SPL-8580)', () => {
     const dialog = readFileSync(join(root, 'src/components/TopicLoopsDialog.vue'), 'utf8')
     assert.match(dialog, /data-testid="topic-loops-row-title">\{\{ loopTitle\(l, t, locale\) \}\}/)
-    assert.match(dialog, /data-testid="topic-loops-row-prompt">\{\{ loopFirstLine\(l\.prompt\) \}\}/)
+    assert.match(dialog, /<PromptMarkdown class="topic-loops__prompt" :text="l\.prompt"[^>]* clamp testid="topic-loops-row-prompt" \/>/)
     /* v0.13 (SPL-6764): the triggers are buttons of one radio group, no native radio */
     assert.match(dialog, /role="radiogroup"[^>]*data-testid="topic-loops-trigger-group"/)
     assert.match(dialog, /type="button"\s+role="radio"\s+class="topic-loops__trigger-btn"\s+:aria-checked="form\.trigger === k \? 'true' : 'false'"/)

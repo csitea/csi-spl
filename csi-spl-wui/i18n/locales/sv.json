@@ -5579,6 +5579,12 @@
       "instance_row": "Instansuppgifter"
     }
   },
+  "prompt_md": {
+    "maximize": "Maximera instruktionen",
+    "title": "Instruktion",
+    "preview": "Förhandsgranska",
+    "write": "Redigera"
+  },
   "prompt_doc": {
     "source_label": "Instruktionskälla",
     "mode_text": "Skriv instruktion",

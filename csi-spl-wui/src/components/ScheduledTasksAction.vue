@@ -42,10 +42,23 @@
       </label>
     </template>
     <template v-if="form.action === 'agent'">
-      <label class="sched-act__field">
-        <span>{{ t('tasks.editor.prompt') }}</span>
-        <textarea v-model="form.prompt" rows="4" :maxlength="TASK_PROMPT_MAX" data-test="sched-editor-prompt" />
-      </label>
+      <!-- spec 182 v0.19 (SPL-8580; HUM-10, t1 4111ef05 msg 49e29593): Preview shows the prompt formatted,
+           maximize reads it whole as a doc (PromptMarkdown, shared with the Discussion loops) -->
+      <div class="sched-act__field">
+        <div class="sched-act__head">
+          <label :for="promptId">{{ t('tasks.editor.prompt') }}</label>
+          <button
+            type="button"
+            class="btn ghost sched-act__preview-btn"
+            :aria-pressed="preview ? 'true' : 'false'"
+            data-test="sched-editor-prompt-preview"
+            @click="preview = !preview"
+          >{{ t(preview ? 'prompt_md.write' : 'prompt_md.preview') }}</button>
+          <PromptMarkdown :text="form.prompt" :title="form.name" :view="false" testid="sched-editor-prompt" />
+        </div>
+        <PromptMarkdown v-if="preview" class="sched-act__preview" :text="form.prompt" :button="false" testid="sched-editor-prompt-view" />
+        <textarea v-else :id="promptId" v-model="form.prompt" rows="12" :maxlength="TASK_PROMPT_MAX" data-test="sched-editor-prompt" />
+      </div>
       <label class="sched-act__field">
         <span>{{ t('tasks.editor.agent') }}</span>
         <select v-model="form.agent" data-test="sched-editor-agent">
@@ -68,6 +81,8 @@ const props = defineProps<{ labels: IssueLabel[], agents: string[] }>()
 /* the editor's form (ScheduledTasksEditor provides it; R7 W1: no defineModel) */
 const form = inject(SCHED_TASK_FORM) as WritableComputedRef<TaskForm>
 const { t } = useI18n({ useScope: 'global' })
+const preview = ref(false)
+const promptId = useId()
 
 const actions = computed(() => taskActionsFor(form.value.object))
 /* a stored agent no longer on the roster stays pickable */
@@ -82,6 +97,11 @@ watch(actions, (list) => {
 .sched-act { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 6px 12px 10px; min-width: 0; }
 .sched-act :is(input, select, textarea) { font-size: var(--omnibox-fs); }
 .sched-act__field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.sched-act__field textarea { width: 100%; resize: vertical; }
+.sched-act__field textarea { width: 100%; resize: vertical; height: 40vh; min-height: 8lh; }
+.sched-act__head { display: flex; align-items: center; gap: 6px; }
+.sched-act__head > label { flex: 1 1 auto; }
+.sched-act__preview-btn { padding: 2px 10px; }
+/* spec 182 v0.19: the preview takes the textarea's box and scrolls inside it */
+.sched-act__preview { height: 40vh; min-height: 8lh; overflow-y: auto; resize: vertical; padding: 4px 8px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); box-sizing: border-box; }
 .sched-act__check { display: inline-flex; align-items: center; gap: 6px; }
 </style>

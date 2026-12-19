@@ -26,7 +26,9 @@
 # @description   failover) of every fleet box subscribed, where the workspace
 # @description   seats it (owner 2026-10-03, SPEC 2.1; the hub delivers a web UI
 # @description   post to a channel's subscribed agents; do_spl_dispatch_subscribe
-# @description   fixes it); per workspace: every such OD seat seated (rostered)
+# @description   fixes it); per workspace: every such OD seat seated (rostered),
+# @description   counting only the ids a box runs (seats in some workspace read);
+# @description   one it does not run is an ok "not run on this box" row (SPL-8507)
 # @description Read-only: one read of the hub DB per workspace (as the env SA,
 # @description DISPATCH_CHECK_SUBS=0 skips it), no write.
 # @param ENV (required) - dev or prd, the hub the desks seat at
@@ -79,7 +81,7 @@ do_spl_dispatch_check() {
   # the inbound rows judge the desk against the lease holder's box
   spl_lease_read; spl_lease_conf
   if [[ "${DISPATCH_CHECK_SUBS:-1}" != 0 ]]; then
-    spl_dispatch_with_subs spl_dispatch_check_tenant ||
+    spl_dispatch_check_tenants ||
       row "channel subscriptions" "could not read them for: $DISPATCH_TENANTS" "GAP see the log"
   fi
   spl_lease_read
@@ -295,7 +297,7 @@ PY
 # A box with no OD seat in <t> at all is its own desks row's business.
 # Another box's OD seat counts under any vendor letter (spl_dispatch_seat_on).
 spl_dispatch_check_tenant() {
-  local t="$1" data="$2" ch fb a s want have miss unseated="" boxes=""
+  local t="$1" data="$2" ch fb a s want have miss unseated="" notrun="" boxes=""
   for fb in $(spl_dispatch_fleet_boxes); do
     for a in $(spl_dispatch_od_ids); do
       spl_dispatch_seat_on "$data" "$fb" "$a" >/dev/null && { boxes+=" $fb"; break; }
@@ -303,7 +305,8 @@ spl_dispatch_check_tenant() {
   done
   for fb in $boxes; do
     for a in $(spl_dispatch_od_ids); do
-      spl_dispatch_seat_on "$data" "$fb" "$a" >/dev/null || unseated+=" $a@$fb"
+      spl_dispatch_seat_on "$data" "$fb" "$a" >/dev/null && continue
+      if spl_dispatch_box_runs "$fb" "$a"; then unseated+=" $a@$fb"; else notrun+=" $a@$fb"; fi
     done
   done
   for ch in $(sed -n 's/^hon|//p' <<<"$data"); do
@@ -326,6 +329,7 @@ spl_dispatch_check_tenant() {
   done
   [[ -z "$unseated" ]] && row "$t OD seats" "every fleet OD seat seated" ok ||
     row "$t OD seats" "unseated:$unseated" "GAP seat it (do_spl_desk_up), then do_spl_dispatch_subscribe"
+  for a in $notrun; do row "$t OD seats" "$a not run on this box" ok; done
   local l bad
   bad="$(spl_dispatch_inbound "$t" "$data")"
   # The fleet dispatch lease held on another box (spec fleet-roles 4.1): its
@@ -340,6 +344,44 @@ spl_dispatch_check_tenant() {
   else
     while IFS= read -r l; do row "$t inbound" "${l#* "$t" }" "GAP ${l%% *}"; done <<<"$bad"
   fi
+}
+
+# do_spl_dispatch_check's tenant rows: every workspace's channels and roster
+# are read first (the ONE read spl_dispatch_with_subs makes), then each
+# workspace is judged in order, so spl_dispatch_box_runs sees every roster.
+spl_dispatch_check_tenants() {
+  local t rc=0 dir
+  dir="$(mktemp -d)" || return 1
+  SPL_DISPATCH_SEEN_DIR="$dir"
+  spl_dispatch_with_subs spl_dispatch_seen_tenant || rc=1
+  for t in $DISPATCH_TENANTS; do
+    [[ -f "$dir/$t.txt" ]] || continue
+    spl_dispatch_check_tenant "$t" "$(cat "$dir/$t.txt")" || rc=1
+  done
+  rm -rf "$dir"; unset SPL_DISPATCH_SEEN_DIR
+  return $rc
+}
+
+# Keep the data of workspace <t> for spl_dispatch_check_tenants.
+spl_dispatch_seen_tenant() {
+  printf '%s' "$2" > "$SPL_DISPATCH_SEEN_DIR/$1.txt"
+}
+
+# 0 when <box> runs OD seat <id> (SPL-8507): the box seats it (under any
+# vendor letter, spl_dispatch_seat_on) in at least one workspace this check
+# read. A box announces only the agents it runs, so an id seated nowhere is
+# one the box does not run: prd 2026-12-18, a box that retired its c-002 and
+# kept c-001 + c-003 read "unseated: c-002@<box>" in every workspace, a GAP
+# whose advice (do_spl_desk_up) would seat a desk nobody answers. No rosters read (the
+# function called alone): 0, every OD id counts, as before.
+spl_dispatch_box_runs() {
+  local f
+  [[ -n "${SPL_DISPATCH_SEEN_DIR:-}" && -d "$SPL_DISPATCH_SEEN_DIR" ]] || return 0
+  for f in "$SPL_DISPATCH_SEEN_DIR"/*.txt; do
+    [[ -f "$f" ]] || continue
+    spl_dispatch_seat_on "$(cat "$f")" "$1" "$2" >/dev/null && return 0
+  done
+  return 1
 }
 
 # The dispatcher's worktree: the identity map's (<spool root>/agents/<id>.json,

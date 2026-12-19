@@ -336,7 +336,15 @@ grep -qF '| w2 OD seats | every fleet OD seat seated | ok |' "$T/o" && grep -qF 
 { cat "$T/w2.keep"; grep -v 'sub|team|other-box|g-002' "$T/other"; } >"$SUBS/w2.txt"
 gap "another box's aliased seat missing from a channel names its own id" '\| w2 #team \| OD seats 5/6, missing: g-002@other-box \| GAP' DISPATCH_FLEET_BOXES=box-desk,other-box
 { cat "$T/w2.keep"; grep -v 'g-003' "$T/other"; echo 'ros|other-box|m-004'; } >"$SUBS/w2.txt"
+# SPL-8507: other-box runs its 003 (g-003 seated in w1), so w2 still misses it
+cp "$SUBS/w1.txt" "$T/w1.keep"; echo 'ros|other-box|g-003' >>"$SUBS/w1.txt"
 gap "another box with no seat of that number is still unseated" '\| w2 OD seats \| unseated: c-003@other-box \| GAP seat it' DISPATCH_FLEET_BOXES=box-desk,other-box
+cp "$T/w1.keep" "$SUBS/w1.txt"
+# SPL-8507: other-box seats its 003 in no workspace: it does not run it, no GAP
+check DISPATCH_FLEET_BOXES=box-desk,other-box >"$T/o" 2>&1
+grep -qF '| w2 OD seats | c-003@other-box not run on this box | ok |' "$T/o" && ! grep -q 'unseated: c-003@other-box' "$T/o" &&
+  pass "7. an id another box seats in no workspace is not run there: ok row, no GAP (SPL-8507)" ||
+  fail "7. not run: $(grep 'OD seats |' "$T/o")"
 { sed 's/c-003/g-003/' "$T/w2.keep"; cat "$T/other"; } >"$SUBS/w2.txt"
 gap "this box's own seat is never aliased" '\| w2 OD seats \| unseated: c-003@box-desk \| GAP seat it' DISPATCH_FLEET_BOXES=box-desk,other-box
 echo 'hum|6|2' >>"$SUBS/w2.txt"

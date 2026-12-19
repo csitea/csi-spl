@@ -338,7 +338,7 @@ eq "18. ...writes no ref of the repository" "$before" "$(git -C "$W" for-each-re
 has "18. ...and says what it did not fetch" "a dry run fetches nothing" "$out"
 # The layouts in use on a box: a scratch folder that carries no id, with a branch
 # of the id; a session folder named for the lane's worktree, detached; a land tree.
-S1="$T_TMP/claude-1004/s/874432227746/scratchpad"; S2="$T_TMP/claude-1004/-opt-csi-csi-spl-wt-c-572/354d2dcc/scratchpad"; mkdir -p "$S1" "$S2"
+S1="$T_TMP/claude-$(id -u)/s/874432227746/scratchpad"; S2="$T_TMP/claude-$(id -u)/-opt-csi-csi-spl-wt-c-572/354d2dcc/scratchpad"; mkdir -p "$S1" "$S2"
 tree c-571; "${G[@]}" -C "$W" worktree add -q -b c-571-spl1-close "$S1/p2" origin/master; sha="$(W="$S1/p2" work d.txt q71)"; seat c-571 "$W"
 refused_alive "18. layout: a scratch folder with no id, a branch of the id, a commit" c-571 6 "$sha"
 tree c-572; "${G[@]}" -C "$W" worktree add -q --detach "$S2/head2" origin/master; sha="$(W="$S2/head2" work d.txt q72)"; seat c-572 "$W"

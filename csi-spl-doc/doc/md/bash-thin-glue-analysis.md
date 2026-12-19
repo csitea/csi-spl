@@ -9,6 +9,8 @@
   `e534ea6c` (reuse the existing Perl code, `do_log` and the rest)
 - **Measured on:** `c5e3c97a00cb38e72d6e24e2976b1b8f05e3d77b` (`origin/master`),
   2026-12-19 02:27Z to 02:35Z UTC, shellcheck 0.10.0, perl 5.40.1
+- **Owner decisions (D1-D7):** poll `2f33b041`, msg `beb7a309-1a02-4aa2-8d8d-2f7b9439bd4f`
+  (HUM-10, t1 `61260ef8`, 2026-12-19 10:47Z), recorded in section 6.3.
 - **Status:** analysis only. No `.sh`, gate or workflow is changed by it; every
   gate below is a proposal.
 - **Full table:** [bash-thin-glue-analysis.tsv](bash-thin-glue-analysis.tsv),
@@ -50,12 +52,12 @@ What a port reuses, and from where:
   case).
 - **Core modules only, measured on this box** (`perl -MX -e1`): `JSON::PP`,
   `HTTP::Tiny`, `IO::Socket::SSL`, `Digest::SHA`, `Time::HiRes`, `Test::More`
-  load; `YAML::XS`, `YAML::PP` and `Perl::Critic` do not. The Qto logger
+  load; `YAML::XS`, `YAML::PP` and `Perl::Critic` do not (decision D6 installs `YAML::XS` on every box and CI runner). The Qto logger
   depends on `Data::Printer` and Qto's own `Timer`; it is a reference for the
   file-append and level API, not a module to copy.
 - **The test style is already proven:** the box-link suites call the Perl
   engine through its CLI and assert stdout and exit codes. That is the
-  characterization pattern of section 4.
+  characterization pattern of section 4 (using the repo's `*.tst.sh` style only, decision D2).
 
 ## 1. Inventory
 
@@ -146,8 +148,9 @@ Read with care:
   `set -uo pipefail`, 63 `set -euo pipefail`, 129 `set -e`. The `.func.sh`
   actions inherit `set -u -o pipefail` and the ERR trap from `run.sh`
   (`run.sh:855`, `:191`), which is why only 254 non-test files name
-  `pipefail` themselves. The owner's `-Eeuo` + `IFS` is applied nowhere yet:
-  decision D1.
+  `pipefail` themselves. The owner's `-Eeuo` + `IFS` is applied nowhere yet; decision D1 sets
+  `set -Eeuo pipefail`, `IFS=$'\n\t'` and an `EXIT` trap on standalone scripts,
+  while sourced actions keep `set -uo pipefail`.
 - **Python is already the escape hatch.** 696 `.sh` files name python; 226
   non-test files carry a python heredoc or `python3 -c`
   (`git grep -lE '<<.?PY|python3? -c|python3? - ' -- '*.sh'`, tests
@@ -179,29 +182,42 @@ commits in 90 days) are this analysis's choice; the owner's text gives none.
 
 Rules, in order:
 
-1. a test file: kept in Bash; it is the characterization suite of its
-   subject (decision D4);
+1. a test file: **ported with its subject** (decision D4); it stays `*.tst.sh`
+   (D2) to characterize the Bash version first, then is ported alongside its
+   subject;
 2. one of the four identical `run.sh`: kept in Bash as the `./run` loader
    (decision D3);
 3. no trigger and logic < 80: **Bash**;
 4. no trigger and 80..100 logic: **Bash (watch)**;
-5. any trigger: **Perl**; **Python** only when the script needs a
+5. any trigger, and a hub-HTTP / ask / desk JSON / `spool` messaging action in
+   `csi-spl-orc/` (decision D5): **Go (`spool`)**;
+6. any other trigger: **Perl**; **Python** only when the script needs a
    Python-only library (none today, section 2).
+
+D5 selection rule (55 rows, 8,184 logic lines; 16 in wave 1, 39 outside wave 1):
+from the 720 triggered non-test rows, select paths under `csi-spl-orc/` whose
+basename matches `^(spl-)?asks?[-_.]` | `^spool-asks` | `^spl-owner-ask-` |
+`^spl-paused-asks-` | `^spl-desk-` | `^desk-` | `^spl-fleet-desk-` |
+`^spool-send` | `^(spl-)?lane-map` | `^spl-gc\.func\.sh$` | `^spl-hub-` |
+`^spl-channel-`, excluding local service/container/doc-export lifecycle
+(`up`, `down`, `install-service`, `doctree`, `wsdoc`, `cron-lock`,
+`reconcile-cron`).
 
 | verdict | files | logic lines |
 |---|---|---|
-| Perl | 720 | 119,957 |
+| Perl | 665 | 111,773 |
+| Go (`spool`) | 55 | 8,184 |
 | Bash | 676 | 22,648 |
 | Bash (watch: 80-100) | 77 | 6,946 |
 | Bash, the `./run` loader | 4 | 3,112 |
-| test, kept | 1458 | 194,661 |
+| test, port with subject | 1458 | 194,661 |
 | Python | 0 | 0 |
 
 Why Perl fits every trigger here: `JSON::PP` and `HTTP::Tiny` are core and
 load on the box (section 0), so the `jq` and `curl` work needs nothing new.
-The gap is **YAML**: 650 files name `yq`, and Perl has no core YAML module
-(decision D6). A ported script that needs one YAML value can still call `yq`
-as an external tool, as the Bash does now.
+The gap is **YAML**: 650 files name `yq`, and Perl has no core YAML module;
+decision D6 installs `YAML::XS` (`libyaml-libyaml-perl`) on every box and CI
+runner.
 
 A `*.func.sh` action that turns Perl keeps its Bash function as a stub of a
 few lines (`do_x() { perl "$PROJ_PATH/src/perl/run/x.pl" "$@"; }`). The
@@ -213,15 +229,20 @@ This does not silently replace an earlier recommendation:
 `csi-spl-doc/specs/011-spool-project-refactor/rust-candidates-analysis.md`
 (v1.0) put the actions that speak hub HTTP, signing or ask/desk JSON
 (`spool-send.sh`, lane-map, asks, desk-reply, gc) into the Go `spool`
-binary, and Rust only into stateless guards. The owner's later order says
-Perl first; decision D5 settles which one wins for the hub-HTTP rows.
+binary, and Rust only into stateless guards. Decision D5 settles it in favour of the Go `spool` binary for those 55 rows.
 
 ## 4. First wave
 
 The top 10 % of the 1477 non-test files by score: **148 files**, 59,039 of
 152,663 non-test logic lines (39 %) and 89.5 % of the total non-test score
-(lowest score in the wave: 1,740). 144 are Perl, 4 are the `run.sh` loader
-copies. Column `wave1 = 1` in the `.tsv`; for each wave row it also holds
+(lowest score in the wave: 1,740). 128 are Perl, 16 are Go (`spool`, D5), and 4 are the `run.sh` loader
+copies (D3). The 16 wave-1 Go (`spool`) rows are `spl-desk-reply.func.sh`,
+`spl-lane-map.func.sh`, `spool-send.sh`, `spl-gc.func.sh`,
+`spl-asks-tick.func.sh`, `spl-channel-workspace-move.func.sh`,
+`spl-desk-move.func.sh`, `spl-desk-welcome.func.sh`, `spl-asks-open.func.sh`,
+`spl-desk-issue.func.sh`, `spl-desk-check.func.sh`, `spl-desk-pin.func.sh`,
+`spl-channel-agent-add-op.func.sh`, `spl-desk-rebox.func.sh`,
+`spl-desk-post.func.sh`, and `spl-desk-poll-ack.func.sh`. Column `wave1 = 1` in the `.tsv`; for each wave row it also holds
 the contract columns:
 
 - `entry`: the `./run -a do_*` actions the file defines (`^do_x()`), or its
@@ -249,10 +270,11 @@ Next in the wave: `spool-install/install.sh`, `spawn-core.inc.sh`, the root
 `spl-cloud-cnf.func.sh`, `spl-dispatch-rotate.func.sh`, and on (the `.tsv`).
 
 For every wave row the existing `*.tst.sh` suites that already call it
-(`test_callers`) run unchanged and must stay green. The new characterization
-suite pins what they do not: every exit code in `exit_codes`, the exact
-stdout of the read verbs, and stderr. A port lands only when both stay green
-on the Perl version (section 6).
+(`test_callers`) run unchanged and must stay green during the port, and under
+D4 each subject's own `*.tst.sh` test file is then ported with its subject. The
+new characterization suite (`*.tst.sh`, D2) pins what they do not: every exit
+code in `exit_codes`, the exact stdout of the read verbs, and stderr. A port
+lands only when both stay green on the ported version (section 6).
 
 ## 5. Gates
 
@@ -270,8 +292,8 @@ What runs for shell today (`csi-spl-doc/doc/md/pre-push-gate.md`,
 | `action-header-tags.tst.sh`, `param-required.tst.sh` | header tags and the `(required)` form | iac suite |
 
 Not present: `shfmt` (no config and no tool; refactor round 5 plan:
-"one format wave over every live lane's files"), `bats` (not installed),
-`perlcritic` (not installed), a per-file line cap.
+"one format wave over every live lane's files"), `perlcritic` (not installed),
+a per-file line cap.
 
 Proposed (each a lint part on touched files plus a baseline that only
 shrinks, the pattern the repo already uses; none is built by this lane):
@@ -282,18 +304,22 @@ shrinks, the pattern the repo already uses; none is built by this lane):
 2. **shfmt -d:** a part `lint-shfmt` on touched `.sh` only, `shfmt -i 2 -ci`;
    no repo-wide format wave (it would collide with every live lane).
 3. **new-`.sh` cap:** a part refusing a NEW non-test `.sh` over 100 logic
-   lines (or 80, decision D7); existing files sit on a baseline that only
-   shrinks. It does not replace the 75-line function cap of
-   `bash-cleancode.tst.sh`: that one limits a function, this one a file.
-4. **bats-core in CI:** a job, pinned and sha256-checked like shellcheck in
-   workflow 67, running the `src/bash/tests/bats/*.bats` of the module
-   touched.
-5. **Perl:** for every ported script, `perl -c`, `perlcritic --severity 4`
-   (with `use strict; use warnings;`) and its characterization suite;
-   `perlcritic` is installed through `do_box_pkg_install`.
+   lines (decision D7); existing files sit on a baseline that only shrinks. It
+   does not replace the 75-line function cap of `bash-cleancode.tst.sh`: that
+   one limits a function, this one a file.
+4. **characterization suites (`*.tst.sh`, D2):** written in the repo's
+   `*.tst.sh` style in `<module>/src/bash/tests/`, run by the existing module
+   test runner (`run-all-tests.sh` / push gate); no `.bats` and no `bats-core`.
+5. **Perl and Go (`spool`):** for every Perl-ported script, `perl -c`,
+   `perlcritic --severity 4` (with `use strict; use warnings;`) and its
+   characterization suite; `perlcritic` and `YAML::XS` (`libyaml-libyaml-perl`,
+   D6) are installed through `do_box_pkg_install` and CI setup. For every Go
+   `spool` port (D5), `go test ./...` and its `*.tst.sh` characterization
+   suite.
 
-Strict mode for what stays in Bash: decision D1. The repo's own rule
-(`set -uo pipefail`, functions return codes) holds until the owner decides.
+Strict mode for what stays in Bash (decision D1): standalone scripts use
+`set -Eeuo pipefail`, `IFS=$'\n\t'` and an `EXIT` trap; sourced actions keep
+`set -uo pipefail`.
 
 ## 6. How the next refactor rounds use it
 
@@ -302,22 +328,31 @@ the next rows of `wave1 = 1` in score order, skips rows a live lane holds
 (`lane-map.sh --check`), and copies this row template into the round plan
 (the columns of the existing round plans, plus the port columns):
 
-| # | script | score (logic x churn90 x (sc_warn+1)) | triggers | target | CLI contract kept | callers (`git grep -l <basename or action>`, n) | characterization suite (written and green BEFORE the port) | port gate | box | vendor | kind | batch |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 01 `refactor(rNN-01-<module>-perl-<stem>)` | `<path>` | `<n>` on `<sha>` | `T1,T3,...` | Perl (Python only with the library named) | entry `./run -a do_x`; env `<@param list>`; stdout `<what>`; stderr `do_log`; exits `<codes>` | `<n>` (CI `<n>`, tests `<n>`) | `<module>/src/bash/tests/bats/<stem>.bats`: one case per exit code and per read verb; red control: a case fails on a planted change of one output line | `perl -c`, `perlcritic -4`, the `.bats` and the existing `*.tst.sh` green on the Perl version; the Bash stub keeps its header tags | | claude | complex_coding | |
+| # | script | score (logic x churn90 x (sc_warn+1)) | triggers | target | CLI contract kept | callers (`git grep -l <basename or action>`, n) | characterization suite (written and green BEFORE the port) | port gate | subject test (ported with subject, D4) | box | vendor | kind | batch |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 01 `refactor(rNN-01-<module>-<lang>-<stem>)` | `<path>` | `<n>` on `<sha>` | `T1,T3,...` | Perl or Go (`spool`, D5) (Python only with the library named) | entry `./run -a do_x`; env `<@param list>`; stdout `<what>`; stderr `do_log`; exits `<codes>` | `<n>` (CI `<n>`, tests `<n>`) | `<module>/src/bash/tests/<stem>.tst.sh` (repo `*.tst.sh` style only, D2; no `.bats`): one case per exit code and per read verb; red control: a case fails on a planted change of one output line | Perl: `perl -c`, `perlcritic -4`; Go `spool`: `go test ./...`; plus `<stem>.tst.sh` and existing `*.tst.sh` green on the ported version; Bash stub keeps its header tags | `<module>/src/bash/tests/<subject>.tst.sh` ported with its subject (D4) | | claude | complex_coding | |
 
-Two rows per script, in this order, each its own push: (a) the
-characterization suite against the Bash version (`test(...)`), (b) the port
-behind the same entrypoint (`refactor(...)`). Re-measure the score on the
+Three steps per script, in this order, each its own push (with the subject
+test port folded into `(b)` when small): (a) the characterization suite in
+`*.tst.sh` against the Bash version (`test(...)`, D2), (b) the port behind
+the same entrypoint (`refactor(...)`, Perl or Go `spool` per D5), (c) port the
+subject's `*.tst.sh` test file with it (D4). Re-measure the score on the
 round's base sha (6.4); a port that lands drops its row.
 
 ### 6.1 Order inside the wave
 
-1. `Spl::Log` and `Spl::Util` (section 0) first, with their own tests; every
-   port uses them.
-2. Leaf libraries before the actions that source them (e.g.
+1. `Spl::Log` and `Spl::Util` (section 0) first, with their own tests, and
+   `YAML::XS` (`libyaml-libyaml-perl`, D6) installed on every box and CI runner;
+   every Perl port uses them.
+2. Go `spool` subcommands (`spool send`, `spool lane map`, `spool gc`,
+   `spool ask`, `spool desk ...`, `spool hub ...`, `spool channel ...`) for the
+   55 D5 rows (16 in wave 1) land in `csi-spl-api/src/go/spool-hub-api` with
+   `go test` before their Bash wrappers become thin stubs.
+3. Leaf libraries before the actions that source them (e.g.
    `spl-rotate-lib.func.sh` before the rotate actions).
-3. The four `run.sh` copies: one shared copy, not ported (decision D3).
+4. The four `run.sh` copies: one shared copy, not ported (decision D3).
+5. Each ported subject carries its own `*.tst.sh` test file port with it (D4)
+   after the `*.tst.sh` characterization (D2) is green.
 
 ### 6.2 What a port must not change
 
@@ -325,23 +360,21 @@ The entrypoint, every `@param` env var and flag, stdout byte for byte, the
 exit codes, and the files it writes. The callers (CI YAML, hooks, cron
 lines, other agents' commands) change nothing.
 
-### 6.3 Owner decisions this analysis needs
+### 6.3 Owner decisions
 
-- D1 strict mode for Bash that stays: `-Eeuo pipefail` + `IFS` + EXIT trap
-  on standalone scripts only, sourced actions keep `set -uo pipefail`
-  (recommended); or everywhere.
-- D2 characterization format: bats-core for each ported script, the
-  existing `*.tst.sh` kept (recommended); or the repo's `*.tst.sh` style
-  only.
-- D3 the `./run` loader: keep it in Bash and fold the four identical copies
-  into one (recommended); or port it to Perl.
-- D4 the 1458 test files: kept in Bash as characterization (recommended);
-  or ported with their subjects.
-- D5 hub-HTTP / ask / desk JSON actions: Perl (recommended, owner
-  f4e63d0f); or the Go `spool` binary (spec 011 rust analysis v1.0).
-- D6 YAML in Perl: install `YAML::XS` (`libyaml-libyaml-perl`) on every box
-  and CI runner (recommended); or call `yq` from Perl.
-- D7 new-`.sh` cap: 100 logic lines (recommended); or 80.
+Answered by HUM-10 in t1 `61260ef8` on `2026-12-19 10:47Z` (msg
+`beb7a309-1a02-4aa2-8d8d-2f7b9439bd4f`) to poll `2f33b041` (`c-003`, 02:37Z):
+
+- **D1:** `A` — `set -Eeuo pipefail`, `IFS` and an `EXIT` trap on standalone
+  scripts; sourced actions keep `set -uo pipefail`.
+- **D2:** `B` — the repo's `*.tst.sh` style only (no `bats-core`, no `.bats`).
+- **D3:** `A` — Keep in Bash, fold the 4 copies into 1.
+- **D4:** `B` — Port them with their subjects (the 1458 Bash test files are
+  ported with their subjects, not kept as characterization).
+- **D5:** `B` — The Go `spool` binary (hub-HTTP / ask / desk JSON actions go to
+  `spool`, not Perl).
+- **D6:** `A` — Install `YAML::XS` on every box and CI runner.
+- **D7:** `A` — 100 logic lines (new-`.sh` cap).
 
 ### 6.4 Re-measuring
 

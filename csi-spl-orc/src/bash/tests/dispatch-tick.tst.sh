@@ -122,12 +122,21 @@ grep -qx 'DISPATCH cleared GAP c-003 process: GAP not running' "$T/o" && [[ "$(g
   pass "5. a gone gap is logged as cleared, nothing sent" || fail "5. cleared: $(cat "$T/o")"
 
 # --- 5b. an unseated OD seat (owner 2026-10-03: every OD in every channel) ---------------------
+# w5b seats c-001 on box-desk, so the box runs it (SPL-8507's rule, SPL-8597)
+mkdir -p "$T/state/desk/w5b/box-desk"; touch "$T/state/desk/w5b/box-desk/pinned"
+printf 'chan|lobby\nros|box-desk|c-001\nsub|lobby|box-desk|c-001|invite\n' >"$SUBS/w5b.txt"
 cp "$SUBS/w1.txt" "$T/w1.keep"; grep -v '^ros|box-desk|c-001$' "$T/w1.keep" >"$SUBS/w1.txt"
 tick ENV=dev
 grep -qx 'DISPATCH gap GAP w1 OD seats: unseated, seat them with do_spl_desk_up (c-001@box-desk)' "$T/o" &&
   pass "5b. an OD seat the workspace does not seat is a GAP item" || fail "5b. unseated: $(cat "$T/o")"
 cp "$T/w1.keep" "$SUBS/w1.txt"; tick ENV=dev
 grep -q '^DISPATCH cleared GAP w1 OD seats' "$T/o" && pass "5b. seated again: cleared" || fail "5b. cleared: $(cat "$T/o")"
+# SPL-8597: an OD id the box seats in no workspace (it does not run it) is no GAP item
+rm -rf "$T/state/desk/w5b" "$SUBS/w5b.txt"; tick ENV=dev
+grep -v '^ros|box-desk|c-001$' "$T/w1.keep" >"$SUBS/w1.txt"; tick ENV=dev
+! grep -q 'GAP w1 OD seats' "$T/o" && pass "5b. an OD id seated in no workspace (not run on this box): no GAP item" ||
+  fail "5b. not run: $(cat "$T/o")"
+cp "$T/w1.keep" "$SUBS/w1.txt"; tick ENV=dev
 
 # --- 5c. SILENT while the fleet lease is held on another box (c-001, sat 2026-10-03) ----------
 mkdir -p "$T/state/desk/w1/box-desk/spool/c-002/inbox"

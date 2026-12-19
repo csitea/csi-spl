@@ -16,6 +16,10 @@
 #   8. fleet mode: every box of the lease rankings gets its rostered OD seats;
 #      an unrostered one is UNSEATED (report only), never added; a box with no
 #      OD seat in the workspace at all is ABSENT (report only)
+#  12. SPL-8597: an OD id a fleet box seats in no workspace read is NOT-RUN
+#      (report only), never UNSEATED, so the tick raises no GAP for it; one the
+#      box seats in another workspace is still UNSEATED, also when the
+#      workspace that seats it is read after the one that misses it
 #   9. SPL-2423: a humans-only channel (hon|, its people removed every agent)
 #      gets no OD seat add, is reported HUMANS-ONLY, and is no GAP for the check
 #  10. SPL-2650: another box's role seat under another vendor letter is not
@@ -166,8 +170,10 @@ grep -q 'remove w7 lobby box-desk CLE-002' "$T/calls" && grep -q 'remove w7 lobb
 mkdir -p "$T/spool/dispatch"
 printf 'LEASE_FLEET=main\nLEASE_PRIORITY=box-desk,box-sat,box-old\nLEASE_PRIORITY_ORCH=box-sat,box-desk\n' >"$T/spool/dispatch/lease.conf"
 printf "chan|lobby\n${ODS}ros|box-sat|c-001\nros|box-sat|c-002\nsub|lobby|box-desk|c-001|invite\nsub|lobby|box-desk|c-002|invite\nsub|lobby|box-desk|c-003|invite\nsub|lobby|box-sat|c-002|invite\n" >"$SUBS/w8.txt"
+# w8b: box-sat seats c-003 there, so box-sat runs c-003 (SPL-8507's rule)
+printf "chan|lobby\nros|box-sat|c-003\nsub|lobby|box-sat|c-003|invite\n" >"$SUBS/w8b.txt"
 : >"$T/calls"
-run DISPATCH_TENANTS=w8; rc=$?
+run DISPATCH_TENANTS="w8 w8b"; rc=$?
 [[ $rc -eq 0 ]] && grep -qx 'PLAN add w8 #lobby c-001 (box-sat)' "$T/o" && ! grep -q 'PLAN add w8 #lobby .*(box-desk)' "$T/o" &&
   pass "8. fleet mode: the other box's rostered OD seats are added, this box's complete one is not" || fail "8. fleet plan: rc=$rc $(cat "$T/o")"
 grep -qx 'UNSEATED w8 c-003@box-sat (no roster row in w8: seat it with do_spl_desk_up; report only)' "$T/o" &&
@@ -216,6 +222,34 @@ grep -qx 'UNSEATED w11 c-002@box-sat (no roster row in w11: seat it with do_spl_
   pass "10. ... a role seat with no row under any letter is still UNSEATED" || fail "10. missing seat: $(cat "$T/o")"
 ! grep -q 'PLAN add w1[01] .*(box-sat)' "$T/o" && pass "10. ... and what subscribe adds is unchanged (no add for the aliased seat)" ||
   fail "10. adds: $(grep PLAN "$T/o")"
+rm -f "$T/spool/dispatch/lease.conf"
+
+# --- 12. SPL-8597: an OD id the box does not run is NOT-RUN, never UNSEATED --------------------
+# prd 2026-12-18: a box that retired its c-002 and runs c-001 + c-003 read
+# "UNSEATED <t> c-002@<box>" every tick in every workspace, and the tick made
+# it "GAP <t> OD seats: unseated" (spl-dispatch-tick.func.sh parses UNSEATED).
+mkdir -p "$T/spool/dispatch"
+printf 'LEASE_FLEET=main\nLEASE_PRIORITY=box-desk,box-sat\n' >"$T/spool/dispatch/lease.conf"
+printf "chan|lobby\n${ODS}ros|box-sat|c-001\nros|box-sat|c-003\nsub|lobby|box-desk|c-001|invite\nsub|lobby|box-desk|c-002|invite\nsub|lobby|box-desk|c-003|invite\nsub|lobby|box-sat|c-001|invite\nsub|lobby|box-sat|c-003|invite\n" >"$SUBS/w12a.txt"
+cp "$SUBS/w12a.txt" "$SUBS/w12b.txt"
+: >"$T/calls"
+run DISPATCH_TENANTS="w12a w12b"; rc=$?
+[[ $rc -eq 0 ]] && ! grep -q '^UNSEATED' "$T/o" &&
+  grep -qx 'NOT-RUN w12a c-002@box-sat (seated in no workspace read: the box does not run it; report only)' "$T/o" &&
+  grep -qx 'NOT-RUN w12b c-002@box-sat (seated in no workspace read: the box does not run it; report only)' "$T/o" &&
+  grep -q 'SUM  w12a: .* 0 OD seat(s) unseated' "$T/o" &&
+  pass "12. an OD id box-sat seats in no workspace is NOT-RUN, never UNSEATED (no tick GAP)" ||
+  fail "12. not run: rc=$rc $(cat "$T/o")"
+# box-sat runs c-002 (seated in w12c, read LAST): w12a still misses it, a real GAP
+printf "chan|lobby\nros|box-sat|g-002\nsub|lobby|box-sat|g-002|invite\n" >"$SUBS/w12c.txt"
+run DISPATCH_TENANTS="w12a w12c"; rc=$?
+[[ $rc -eq 0 ]] && grep -qx 'UNSEATED w12a c-002@box-sat (no roster row in w12a: seat it with do_spl_desk_up; report only)' "$T/o" &&
+  ! grep -q '^NOT-RUN w12a' "$T/o" &&
+  pass "12. ... an id the box seats in a workspace read later (g-002) is still UNSEATED where it is missing" ||
+  fail "12. runs: rc=$rc $(cat "$T/o")"
+: >"$T/calls"
+run DISPATCH_TENANTS="w12a w12b" DRY_RUN=0; rc=$?
+[[ $rc -eq 0 && ! -s "$T/calls" ]] && pass "12. ... and DRY_RUN=0 adds nothing for a NOT-RUN id" || fail "12. calls: rc=$rc $(cat "$T/calls")"
 rm -f "$T/spool/dispatch/lease.conf"
 
 # --- 11. spec 158 R2 (row S4 = T10): the tick subscribes the role seats of a new workspace ------

@@ -26,6 +26,11 @@
 # @description            subscription until do_spl_desk_up seats it there
 # @description            (another box's role seat counts under any vendor
 # @description            letter, spl_dispatch_seat_on, as in the check, SPL-2650)
+# @description   NOT-RUN - REPORT ONLY: an OD id a fleet box seats in no
+# @description            workspace read: the box does not run it (SPL-8507's
+# @description            rule, spl_dispatch_box_runs), so no UNSEATED and no
+# @description            tick GAP for it (SPL-8597). Every workspace is read
+# @description            before any is judged
 # @description   legacy - spec 061 L6: a role's OLD id (CLE-002 for c-002,
 # @description            from <spool root>/agent-id-aliases.tsv) is removed
 # @description            where the role's new id is already subscribed on
@@ -95,30 +100,52 @@ do_spl_dispatch_subscribe() {
 #                             but routed to its one seat only, never the desk)
 # DISPATCH_SUBS_DIR (<dir>/<tenant>.txt holding those lines) replaces the hub
 # DB, for the tests and for an offline look at an export.
+# Every workspace is read first, then <fn> runs per workspace in order, with
+# SPL_DISPATCH_SEEN_DIR holding every workspace's data, so <fn> can ask
+# spl_dispatch_box_runs which OD ids a box runs (SPL-8507, SPL-8597). A
+# caller that set SPL_DISPATCH_SEEN_DIR keeps it (do_spl_dispatch_check).
 spl_dispatch_with_subs() {
-  local fn="$1" t rc=0
+  local fn="$1"
   if [[ -n "${DISPATCH_SUBS_DIR:-}" ]]; then
-    for t in $DISPATCH_TENANTS; do
-      [[ -f "$DISPATCH_SUBS_DIR/$t.txt" ]] || { do_log "FATAL no $DISPATCH_SUBS_DIR/$t.txt"; rc=1; continue; }
-      "$fn" "$t" "$(cat "$DISPATCH_SUBS_DIR/$t.txt")" || rc=1
-    done
-    return $rc
+    _spl_dispatch_with_subs_all "$fn" _spl_dispatch_subs_file
+    return
   fi
   do_require_bin yq psql || return 1
   do_spl_cloud_cnf || return 1
   do_gcp_pin_account "$SPL_CNF" || return 1
   do_gcp_require_live_account "$GCP_ACCOUNT" || return 1
-  spl_via_proxy _spl_dispatch_with_subs_all "$fn"
+  spl_via_proxy _spl_dispatch_with_subs_all "$fn" _spl_dispatch_subs_read
 }
 
-# Every workspace through the ONE proxy session spl_via_proxy opened: the desk
-# cron runs this every tick, and a proxy per workspace cost a start each.
+# The fixture reader: DISPATCH_SUBS_DIR/<tenant>.txt.
+_spl_dispatch_subs_file() {
+  cat "$DISPATCH_SUBS_DIR/$1.txt" 2>/dev/null
+}
+
+# _spl_dispatch_with_subs_all <fn> <reader>: every workspace through the ONE
+# proxy session spl_via_proxy opened (the desk cron runs this every tick, and
+# a proxy per workspace cost a start each): read them all, then <fn> each one
+# (a DRY_RUN=0 apply still runs in that session). A workspace that cannot be
+# read is skipped and fails the run.
 _spl_dispatch_with_subs_all() {
-  local fn="$1" t data rc=0
+  local fn="$1" rd="$2" t f own="" rc=0
+  if [[ -z "${SPL_DISPATCH_SEEN_DIR:-}" ]]; then
+    own="$(mktemp -d)" || return 1
+    SPL_DISPATCH_SEEN_DIR="$own"
+  fi
   for t in $DISPATCH_TENANTS; do
-    data="$(_spl_dispatch_subs_read "$t")" || { do_log "FATAL could not read the channels of $t"; rc=1; continue; }
-    "$fn" "$t" "$data" || rc=1
+    f="$SPL_DISPATCH_SEEN_DIR/$t.txt"
+    "$rd" "$t" >"$f" && continue
+    rm -f "$f"; rc=1
+    if [[ -n "${DISPATCH_SUBS_DIR:-}" ]]; then do_log "FATAL no $DISPATCH_SUBS_DIR/$t.txt"
+    else do_log "FATAL could not read the channels of $t"; fi
   done
+  for t in $DISPATCH_TENANTS; do
+    f="$SPL_DISPATCH_SEEN_DIR/$t.txt"
+    [[ -f "$f" ]] || continue
+    "$fn" "$t" "$(cat "$f")" || rc=1
+  done
+  [[ -n "$own" ]] && { rm -rf "$own"; unset SPL_DISPATCH_SEEN_DIR; }
   return $rc
 }
 
@@ -207,9 +234,14 @@ spl_dispatch_subscribe_tenant() {
   local boxes absent
   boxes="$(spl_dispatch_served_boxes "$data")"
   absent="$(spl_dispatch_fleet_boxes | grep -vxF -f <(printf '%s\n' $boxes) | tr '\n' ' ')"
+  # An OD id the box seats in no workspace read is one it does not run
+  # (SPL-8507's rule, spl_dispatch_box_runs): NOT-RUN, not UNSEATED, so the
+  # tick raises no GAP for it (SPL-8597)
+  local notrun=""
   for fb in $boxes; do
     for a in $(spl_dispatch_od_ids); do
-      spl_dispatch_seat_on "$data" "$fb" "$a" >/dev/null || unseated+="${unseated:+ }$a@$fb"
+      spl_dispatch_seat_on "$data" "$fb" "$a" >/dev/null && continue
+      if spl_dispatch_box_runs "$fb" "$a"; then unseated+="${unseated:+ }$a@$fb"; else notrun+="${notrun:+ }$a@$fb"; fi
     done
   done
   for ch in "${chans[@]}"; do
@@ -245,6 +277,7 @@ spl_dispatch_subscribe_tenant() {
     [[ -n "$dead" ]] && { n_dead=$((n_dead + 1)); echo "DEAD $t #$ch $dead (no live process on this box; report only)"; }
   done
   [[ -n "${absent// /}" ]] && echo "ABSENT $t ${absent% } (no OD seat of that box in $t: not judged here; report only)"
+  [[ -n "$notrun" ]] && echo "NOT-RUN $t $notrun (seated in no workspace read: the box does not run it; report only)"
   [[ -n "$unseated" ]] && echo "UNSEATED $t $unseated (no roster row in $t: seat it with do_spl_desk_up; report only)"
   spl_dispatch_inbound "$t" "$data"
   echo "SUM  $t: ${#chans[@]} channel(s), $n_ok already right, $n_add OD seat add(s), $n_leg legacy role row(s) to remove, $n_dead with dead subscriptions, $(wc -w <<<"$unseated") OD seat(s) unseated"

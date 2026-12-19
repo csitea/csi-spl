@@ -346,6 +346,16 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   read fails closed: the plan names `ERROR orc-features` and the part runs
   every feature, so the unreadable test goes red instead of being skipped
   (SPL-5669); a path no test names still selects nothing.
+- **One orc-features run per box** (SPL-8572: on one box 6 gate STOPs at
+  load5 >= 20 in one day, each with both gate slots on orc-features): the
+  part first waits for the box lock `orc-features.lock` in the gate-slot
+  dir (holding no slot while it waits; `waiting for orc-features held by
+  pid N` once a minute), up to `PRE_PUSH_FEATURES_LOCK_WAIT_MAX` (default
+  `SPL_GATE_SLOT_WAIT_MAX`), then FAILs as SLOT-BUSY; a lock whose holder
+  is gone is taken over, the holder is never killed; `PRE_PUSH_FEATURES_LOCK=0`
+  turns it off. Its tests run under `nice -n 19` and `ionice -c3` (nice
+  alone, said in one line, where there is no ionice). Test
+  `check-pre-push-features-lock.tst.sh`.
 - **The test env**: the orc and orc-features parts run their tests without
   the caller's lane-only env, `SPOOL_*`, `REVIEW_READY_*`, `PRE_PUSH_*`,
   `PUSH_*`, `SPL_PUSH_MASTER_*` and `SPL_GATE_SLOT_PRIO`, as CI has none;

@@ -24,6 +24,11 @@
 # @description A part that runs out of time names every file still running
 # @description (FAILED: <feature>/<file> (still running at the timeout)).
 # @param PRE_PUSH_FEATURES_TIMEOUT (optional) - seconds for the part, default cnf row orc_features_<tier>
+# @description One orc-features run per box at a time (SPL-8572): the part
+# @description waits for the box's orc-features lock (gate-slot dir) and runs
+# @description its tests under nice -n 19 and ionice -c3.
+# @param PRE_PUSH_FEATURES_LOCK (optional) - 0 = no box lock, default 1
+# @param PRE_PUSH_FEATURES_LOCK_WAIT_MAX (optional) - seconds to wait for the lock, default SPL_GATE_SLOT_WAIT_MAX, else 3600; past it the part FAILs as SLOT-BUSY
 # @example FEATURES_CHANGED="csi-spl-orc/src/bash/run/spl-lane-map.func.sh" ./run -a do_check_pre_push_features
 # @example FEATURES_RANGE=origin/master..HEAD ./run -a do_check_pre_push_features
 #------------------------------------------------------------------------------
@@ -136,11 +141,15 @@ _pp_part_orc_features() {
   _pp_test_env_drop
   # a tmux socket path over 107 bytes fails to bind: a short TMPDIR, not the agent's
   tmp="$(mktemp -d /tmp/ppf.XXXXXX)" || return 1
+  local -a nicev=()
+  _ppf_nice_argv
   # shellcheck disable=SC2086 # feats: one word each
   ( cd "$tree" || exit 1
+    # the box lock stays with the gate shell: no test inherits its fd (SPL-8572)
+    [[ -n "${_PPF_LOCK_FD:-}" ]] && exec {_PPF_LOCK_FD}<&-
     # shellcheck source=/dev/null
     source csi-spl-api/src/bash/use-go-toolchain.sh 2>/dev/null && spl_export_go_path 2>/dev/null
-    timeout -k 10 "$(_pp_budget _pp_part_orc_features)" "${envv[@]}" TMPDIR="$tmp" \
+    timeout -k 10 "$(_pp_budget _pp_part_orc_features)" "${nicev[@]}" "${envv[@]}" TMPDIR="$tmp" \
       bash csi-spl-orc/src/bash/features/run-ci-tests.sh $feats ) >"$tmp.out" 2>&1 || rc=$?
   cat "$tmp.out"
   awk '$2 ~ /^FAIL\(rc=/ { print "FAILED: " $1 }
@@ -167,11 +176,132 @@ _ppf_reap_tmux() {
   local -a socks
   mapfile -t socks < <(find "$1" -type s 2>/dev/null)
   (( ${#socks[@]} )) || return 0
-  # shellcheck source=../../../../csi-spl-orc/src/bash/features/spawn-agents/lib/tmux-server-reap.inc.sh
+  # shellcheck source=../../../../csi-spl-orc/src/bash/features/spawn-agents/lib/tmux-server-reap.inc.sh disable=SC1091
   if ! . "$_PPF_REAP_LIB" 2>/dev/null; then
     echo "WARN orc-features: cannot read $_PPF_REAP_LIB; tmux sockets left under $1: ${socks[*]}"
     return 0
   fi
   tmux_server_reap "${socks[@]}" | sed 's/^/orc-features: /'
+  return 0
+}
+
+# _ppf_nice_argv - the caller's nicev (bash scoping): the part's tests run
+# under `nice -n 19` and `ionice -c3` (idle I/O class), so a feature run never
+# starves the box's other work (SPL-8572: on one box 6 gate STOPs at
+# load5 >= 20 in one day, each with two orc-features runs at once). No
+# ionice on the box: nice alone, said in one line. _PPF_IONICE names the
+# binary (a test points it at a missing one).
+_ppf_nice_argv() {
+  local io="${_PPF_IONICE:-ionice}"
+  nicev=(nice -n 19)
+  if command -v "$io" >/dev/null 2>&1; then nicev+=("$io" -c3)
+  else echo "orc-features: no $io on this box -- the tests run under nice 19 only"; fi
+  return 0
+}
+
+# ONE orc-features run per box (SPL-8572). The gate slots cap heavy parts at
+# N, but two orc-features parts in two slots were enough to push one box past
+# load5 20 (6 STOPs in one day, both slots on orc-features each time). So the
+# part also takes a box-wide lock: orc-features.lock in the gate-slot dir
+# (SPL_GATE_SLOT_DIR, default SPL_GATE_SLOT_REAL_DIR, default
+# /var/tmp/csi-spl-gate-slots), an flock held by the gate shell, never by the
+# tests (the part's subshell closes the fd). The holder records itself in
+# orc-features.lock.who (pid, start time, user, agent, since, tree) and writes
+# "released" there when done. A waiter prints "waiting for orc-features held
+# by pid N" once a minute and waits up to PRE_PUSH_FEATURES_LOCK_WAIT_MAX
+# (default SPL_GATE_SLOT_WAIT_MAX, default 3600 s), then is refused (rc 3,
+# the part FAILs as SLOT-BUSY). It never kills the holder: a lock whose .who
+# names a gone or released holder (a leaked child keeps the fd) is taken over
+# by putting a fresh, already locked file at its path. Take and take-over run
+# under orc-features.guard, so two waiters never both take it. Off:
+# PRE_PUSH_FEATURES_LOCK=0, CI (GITHUB_ACTIONS=true), no flock, an unusable
+# dir (a WARN), a run under a holder (SPL_PPF_LOCK_HELD), and a test on the
+# box's real dir (gate-slot's _gs_in_test rule).
+_PPF_GS_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/lib/bash/funcs/gate-slot.func.sh"
+_PPF_LOCK_FD="" _PPF_LOCK_FILE="" _PPF_LOCK_WAITED=0
+
+# _ppf_lock_take <tree> - rc 0: held, or the lock is off; rc 3: refused.
+_ppf_lock_take() {
+  _PPF_LOCK_FD="" _PPF_LOCK_WAITED=0
+  [[ "${PRE_PUSH_FEATURES_LOCK:-1}" == 0 || "${GITHUB_ACTIONS:-}" == true ]] && return 0
+  [[ -n "${SPL_PPF_LOCK_HELD:-}" ]] && return 0
+  command -v flock >/dev/null 2>&1 || { echo "orc-features: WARN no flock -- runs without the box lock"; return 0; }
+  # shellcheck source=../../../lib/bash/funcs/gate-slot.func.sh disable=SC1091
+  declare -F _gs_holder_live >/dev/null || . "$_PPF_GS_LIB" 2>/dev/null ||
+    { echo "orc-features: WARN cannot read $_PPF_GS_LIB -- runs without the box lock"; return 0; }
+  local real="${SPL_GATE_SLOT_REAL_DIR:-/var/tmp/csi-spl-gate-slots}" dir g t t0="$SECONDS" said=-1 max
+  dir="${SPL_GATE_SLOT_DIR:-$real}"
+  [[ "${dir%/}" == "${real%/}" || "$dir" -ef "$real" ]] && _gs_in_test && return 0
+  [[ -d "$dir" ]] || { mkdir -p "${dir%/*}" 2>/dev/null; mkdir -m 0777 "$dir" 2>/dev/null; } || true
+  if [[ ! -e "$dir/orc-features.guard" ]]; then
+    t="$(_gs_new_file "$dir/orc-features.guard")" && mv -n "$t" "$dir/orc-features.guard"; rm -f "${t:-}"
+  fi
+  exec {g}<"$dir/orc-features.guard" 2>/dev/null ||
+    { echo "orc-features: WARN cannot open $dir/orc-features.guard -- runs without the box lock"; return 0; }
+  max="${PRE_PUSH_FEATURES_LOCK_WAIT_MAX:-${SPL_GATE_SLOT_WAIT_MAX:-3600}}"
+  while :; do
+    flock "$g"
+    if _ppf_lock_try "$dir/orc-features.lock" "${1##*/}"; then exec {g}<&-; break; fi
+    flock -u "$g"
+    if (( SECONDS - t0 >= max )); then
+      exec {g}<&-
+      _PPF_LOCK_WAITED=$((SECONDS - t0))
+      echo "orc-features: REFUSED waited ${_PPF_LOCK_WAITED}s for orc-features held by $(_ppf_lock_holder "$dir/orc-features.lock") (PRE_PUSH_FEATURES_LOCK_WAIT_MAX, one orc-features run per box) -- not run"
+      return 3
+    fi
+    if (( said < 0 || SECONDS - said >= 60 )); then
+      echo "orc-features: waiting for orc-features held by $(_ppf_lock_holder "$dir/orc-features.lock") -- one per box, $((SECONDS - t0))s so far"
+      said="$SECONDS"
+    fi
+    sleep "${SPL_GATE_SLOT_POLL:-3}"
+  done
+  _PPF_LOCK_WAITED=$((SECONDS - t0))
+  (( _PPF_LOCK_WAITED > 0 )) && echo "orc-features: got the box's orc-features lock after ${_PPF_LOCK_WAITED}s"
+  return 0
+}
+
+# _ppf_lock_holder <lock> - "pid N (<agent>, <user>, <s>s)" from its .who
+_ppf_lock_holder() {
+  local pid user agent since _
+  read -r pid _ user agent since _ <"$1.who" 2>/dev/null
+  [[ "${since:-}" =~ ^[0-9]+$ ]] || { echo "pid ${pid:-?}"; return 0; }
+  echo "pid $pid ($agent, $user, held $(( $(date +%s) - since ))s)"
+}
+
+# _ppf_lock_try <lock> <label> - under the guard: take it, or take it over
+# from a gone holder; sets _PPF_LOCK_FD/_FILE on rc 0.
+_ppf_lock_try() {
+  local fd t who
+  if [[ ! -e "$1" ]]; then t="$(_gs_new_file "$1")" && mv -n "$t" "$1"; rm -f "${t:-}"; fi
+  exec {fd}<"$1" 2>/dev/null || return 1
+  if flock -n "$fd"; then _ppf_lock_mine "$1" "$fd" "$2"; return 0; fi
+  exec {fd}<&-
+  who="$(cat "$1.who" 2>/dev/null)"
+  _gs_holder_live "$who" && return 1
+  t="$(_gs_new_file "$1")" || return 1
+  exec {fd}<"$t" 2>/dev/null || { rm -f "$t"; return 1; }
+  if ! { flock -n "$fd" && mv -f "$t" "$1"; }; then exec {fd}<&-; rm -f "$t"; return 1; fi
+  echo "orc-features: took over the box's orc-features lock: its holder is gone (${who:-no record}), a leftover process kept the old file"
+  _ppf_lock_mine "$1" "$fd" "$2"
+}
+
+_ppf_lock_mine() {  # <lock> <fd> <label>
+  local me="$BASHPID"
+  _gs_who_write "$1" "$me $(_gs_starttime "$me") ${USER:-$(id -un 2>/dev/null)} ${SPOOL_AGENT_ID:-${AGENT_ID:--}} $(date +%s) $3" || true
+  _PPF_LOCK_FD="$2" _PPF_LOCK_FILE="$1"
+  export SPL_PPF_LOCK_HELD="$me"
+}
+
+# _ppf_lock_drop - free the lock this shell holds (a no-op when none): marks
+# the .who released first, so a leftover child cannot pin it.
+_ppf_lock_drop() {
+  [[ -n "${_PPF_LOCK_FD:-}" ]] || return 0
+  local g
+  if exec {g}<"${_PPF_LOCK_FILE%/*}/orc-features.guard" 2>/dev/null; then
+    flock "$g"; _gs_who_write "$_PPF_LOCK_FILE" "0 0 released" || true; exec {g}<&-
+  fi
+  exec {_PPF_LOCK_FD}<&-
+  _PPF_LOCK_FD="" _PPF_LOCK_FILE=""
+  unset SPL_PPF_LOCK_HELD
   return 0
 }

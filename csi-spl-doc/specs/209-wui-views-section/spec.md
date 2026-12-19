@@ -647,6 +647,8 @@ socket). Row C1 adds:
 Order: R1, R2 and A3 in parallel; then A1, A2; then W1; then W2 and W3;
 then W4; E1 last. Each W row lands its own unit tests.
 
+R1 note (SPL-8625, narrowest reading): `rdb/0404_human_rail_order_views.sql` admits `views` only in the full sixteen (the fifteen of 0268 plus `views`), never added to an older set, as 0268 did for `expenses`.
+
 ### 9.1 Acceptance tests per row
 
 | row | test | proves | red control |

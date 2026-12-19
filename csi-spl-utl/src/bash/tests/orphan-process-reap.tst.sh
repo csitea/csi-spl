@@ -83,6 +83,13 @@
 #      rule is off (one INFO line, the process listed and killed) when the UI
 #      user is also the box or the agent user, or root. Red control: the reaper
 #      without the user rule lists and kills the owner's browser.
+#  51-52. Owner UI crashpad handler (SPL-8509 W1): a re-parented (ppid 1)
+#      chrome_crashpad_handler with the default --database, cwd in a retired
+#      worktree, which a cr-* browser process names by --crashpad-handler-pid,
+#      and its --monitor-self twin (same --database, same start tick), are
+#      SPARED in one tree with the rule 5 user rule OFF (51) and ON (52); a
+#      crashpad handler no owner browser names is listed and killed. Red
+#      control: the reaper without the crashpad link kills both handlers.
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -956,7 +963,7 @@ rm -f "$STAMP"
 json_out=$(run_check 1 --json 2>"$T/json.err"); rc=$?
 json_ok=$(python3 -c "import json, sys; d=json.loads(sys.stdin.read()); print(sorted(x['pid'] for x in d) == [1605, 1606, 1607, 1608])" <<<"$json_out" 2>/dev/null || echo "False")
 red_func="$T/orphan-process-reap.red.func.sh"
-sed 's/if ui_root="\$(orphan_process_owner_ui_root "\$1" "\$2")"; then/if false; then/' "$FUNC_SH" >"$red_func"
+sed 's/if ui_root="\$(orphan_process_owner_ui_root "\$1" "\$2")" ||/if false ||/' "$FUNC_SH" >"$red_func"
 : >"$KILL_LOG"; rm -f "$STAMP"
 red_out=$( (source "$FUNC_SH"; source "$red_func"; DRY_RUN=0 ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" do_fleet_orphan_process_reap) 2>&1)
 if ((rc == 1)) && [[ "$json_ok" == True && "$(cat "$T/json.err")" == *"SPARED owner-ui tree root=1601"* ]] &&
@@ -1055,6 +1062,54 @@ if ((off_ok)); then
   pass "50. UI user rule off (INFO line, the browser listed and killed) when it is the box user, the agent user (by name or uid), root, or no user"
 else
   fail "50. UI user rule off cases:$off_log"
+fi
+
+# ---- 51-52. The owner UI browser's crashpad handler is spared (SPL-8509 W1) --
+CP_DB="/srv/ui-user/.config/chromium/Crash Reports"
+plant_ui_crashpad() {
+  clear_procs
+  plant_proc 1901 "chromium" "/usr/lib/chromium/chromium --user-data-dir=$UI_PROF --remote-debugging-port=9341" "" "$UI_WT" 1
+  plant_proc 1903 "chromium" "/usr/lib/chromium/chromium --type=renderer --crashpad-handler-pid=1902 --user-data-dir=$UI_PROF" "" "$UI_WT" 1901
+  plant_proc 1902 "chrome_crashpad" "/usr/lib/chromium/chrome_crashpad_handler --monitor-self --database=$CP_DB --annotation=plat=Linux" "" "$UI_WT" 1
+  plant_proc 1904 "chrome_crashpad" "/usr/lib/chromium/chrome_crashpad_handler --no-periodic-tasks --database=$CP_DB --annotation=plat=Linux" "" "$UI_WT" 1
+  plant_proc 1905 "chrome_crashpad" "/usr/lib/chromium/chrome_crashpad_handler --monitor-self --database=/srv/other/Crash Reports" "" "$UI_WT" 1
+  owner_ui_started 1901 1902 1903 1904 1905
+  # 1905 starts one tick later: not the twin of 1902, and the kill recheck has its start
+  local pid st
+  read -ra st <"$PROC/1905/stat"; st[21]=$((st[21] + 1)); echo "${st[*]}" >"$PROC/1905/stat"
+  for pid in 1901 1902 1903 1904; do
+    printf 'Name:\tx\nUid:\t%s\t%s\t%s\t%s\n' "$UI_UID" "$UI_UID" "$UI_UID" "$UI_UID" >"$PROC/$pid/status"
+  done
+  printf 'Name:\tx\nUid:\t%s\t%s\t%s\t%s\n' "$OTHER_UID" "$OTHER_UID" "$OTHER_UID" "$OTHER_UID" >"$PROC/1905/status"
+}
+plant_ui_crashpad
+: >"$SPOOL_BOX_ENV"
+: >"$KILL_LOG"; rm -f "$STAMP"
+out=$(ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" run_check 0 2>&1); rc=$?
+kills=$(sort "$KILL_LOG" | tr '\n' ' ')
+red_func="$T/orphan-process-reap.red-crashpad.func.sh"
+sed 's/ui_root="\$(orphan_process_owner_ui_crashpad "\$1" "\$2")"; then/false; then/' "$FUNC_SH" >"$red_func"
+: >"$KILL_LOG"; rm -f "$STAMP"
+red_out=$( (source "$FUNC_SH"; source "$red_func"; DRY_RUN=0 ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" do_fleet_orphan_process_reap) 2>&1)
+red_kills=$(sort "$KILL_LOG" | tr '\n' ' ')
+if ((rc == 1)) && [[ "$out" == *"SPARED owner-ui tree root=1902 profile=$UI_PROF pids=1902,1904"* && "$out" != *"orphan pid=1902"* &&
+  "$out" != *"orphan pid=1904"* && "$out" == *"orphan pid=1905"* && "$kills" == "KILL 1905 " && "$out" != *"SPARED owner-ui user="* ]] &&
+  ! cmp -s "$FUNC_SH" "$red_func" && [[ "$red_out" == *"orphan pid=1902"* && "$red_kills" == "KILL 1902 KILL 1904 KILL 1905 " ]]; then
+  pass "51. Rule 5 OFF: the owner browser's re-parented crashpad handler (named by --crashpad-handler-pid) and its monitor twin are SPARED, never listed or killed; an unnamed handler is; red control without the link kills both"
+else
+  fail "51. Owner UI crashpad, rule 5 off (rc=$rc kills=$kills red_kills=$red_kills out=$out red=$red_out)"
+fi
+
+printf 'SPOOL_BOX_USER=box-u\nSPOOL_AGENT_USER=agent-u\nSPOOL_UI_USER=%s\n' "$UI_NAME" >"$SPOOL_BOX_ENV"
+: >"$KILL_LOG"; rm -f "$STAMP"
+out=$(ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" run_check 0 2>&1); rc=$?
+kills=$(sort "$KILL_LOG" | tr '\n' ' ')
+: >"$SPOOL_BOX_ENV"
+if ((rc == 1)) && [[ "$out" == *"SPARED owner-ui tree root=1902 profile=$UI_PROF pids=1902,1904"* && "$out" != *"orphan pid=1902"* &&
+  "$out" != *"orphan pid=1904"* && "$out" == *"orphan pid=1905"* && "$kills" == "KILL 1905 " ]]; then
+  pass "52. Rule 5 ON: the owner browser's crashpad handler and twin are still SPARED as its tree; the other uid's unnamed handler is listed and killed"
+else
+  fail "52. Owner UI crashpad, rule 5 on (rc=$rc kills=$kills out=$out)"
 fi
 
 rm -f "$STAMP"; unset KILL_LOG_FILE

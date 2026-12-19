@@ -42,6 +42,11 @@
 # @description      the profile a lane leaves open for the owner on purpose (its
 # @description      --remote-debugging-port runs in that profile). Such a tree is
 # @description      never listed or killed; one `SPARED owner-ui` line names it.
+# @description      Its crashpad handler is spared too (SPL-8509 W1), whether rule 5
+# @description      is on or off: Chromium starts it with the default --database and
+# @description      it re-parents to pid 1, so the link is the browser's own
+# @description      --crashpad-handler-pid=<n>; the handler's --monitor-self twin
+# @description      (same --database, same start tick) goes with it.
 # @description      Not spared (W1): a cr-profile / cr-profile-<id|pid<n>> dir, the
 # @description      per-agent headless MCP browser of mcp-start-chrome.sh, and any
 # @description      tree with a --headless argv token on its chain (the owner's
@@ -184,6 +189,64 @@ orphan_process_owner_ui_root() {
   printf '%s %s' "$root" "$prof"
 }
 
+# orphan_process_crashpad_db <cmdline>: the --database dir of a crashpad handler
+# (it holds spaces: up to the next " --" token), else nothing and false.
+orphan_process_crashpad_db() {
+  [[ "$1" =~ (^|[[:space:]])--database=(.*) ]] || return 1
+  local db="${BASH_REMATCH[2]}"
+  printf '%s' "${db%% --*}"
+}
+
+# orphan_process_ui_crashpad_build <proc dir>: once per run, fills ui_crashpad
+# (handler pid -> profile) with each pid an owner UI browser process names by
+# --crashpad-handler-pid=<n>, and ui_crashpad_twin ("<database>|<start ticks>"
+# -> that handler pid) for its --monitor-self twin (SPL-8509 W1). Chromium
+# starts its crashpad handler with the default --database, not the profile, and
+# the handler re-parents to pid 1, so neither its argv nor its parents name the
+# cr-* profile; the browser's own processes name its pid.
+orphan_process_ui_crashpad_build() {
+  local f cmd prof hp hcmd db st
+  ((ui_crashpad_built)) && return 0
+  ui_crashpad_built=1
+  while IFS= read -r f; do
+    cmd="$(tr '\0' ' ' <"$f" 2>/dev/null)" || continue
+    [[ "$cmd" =~ (^|[[:space:]])--crashpad-handler-pid=([0-9]+) ]] || continue
+    hp="${BASH_REMATCH[2]}"
+    [[ -z "${ui_crashpad[$hp]:-}" ]] || continue
+    prof="$(orphan_process_owner_ui_profile "$cmd")" || continue
+    orphan_process_is_headless "$cmd" && continue
+    ui_crashpad["$hp"]="$prof"
+    hcmd=""
+    [[ -r "$1/$hp/cmdline" ]] && hcmd="$(tr '\0' ' ' <"$1/$hp/cmdline" 2>/dev/null)"
+    db="$(orphan_process_crashpad_db "$hcmd")" || continue
+    st="$(orphan_process_start_ticks "$1" "$hp")"
+    [[ -n "$st" ]] && ui_crashpad_twin["$db|$st"]="$hp"
+  done < <(grep -s -a -l -e '--crashpad-handler-pid=' "$1"/[0-9]*/cmdline 2>/dev/null)
+  return 0
+}
+
+# orphan_process_owner_ui_crashpad <proc dir> <pid>: "<root pid> <profile>" when
+# the pid is the crashpad handler of an owner UI browser, or that handler's
+# self-monitor twin: a chrome_crashpad_handler with the same --database and the
+# same start tick (the root is then the handler the browser names). Reads the
+# maps of orphan_process_ui_crashpad_build, which the caller runs first.
+orphan_process_owner_ui_crashpad() {
+  local cmd argv0 db st hp
+  if [[ -n "${ui_crashpad[$2]:-}" ]]; then
+    printf '%s %s' "$2" "${ui_crashpad[$2]}"; return 0
+  fi
+  [[ -r "$1/$2/cmdline" ]] || return 1
+  cmd="$(tr '\0' ' ' <"$1/$2/cmdline" 2>/dev/null)"
+  argv0="${cmd%% *}"
+  [[ "${argv0##*/}" == chrome_crashpad_handler ]] || return 1
+  db="$(orphan_process_crashpad_db "$cmd")" || return 1
+  st="$(orphan_process_start_ticks "$1" "$2")"
+  [[ -n "$st" ]] || return 1
+  hp="${ui_crashpad_twin[$db|$st]:-}"
+  [[ -n "$hp" ]] || return 1
+  printf '%s %s' "$hp" "${ui_crashpad[$hp]}"
+}
+
 # orphan_process_ui_uid_resolve: sets ui_uid / ui_user (the caller's locals) to
 # the owner's UI user (ORPHAN_UI_USER, else box.env SPOOL_UI_USER) when rule 5
 # may apply; leaves them empty, with one INFO line, when it may not (SPL-8509).
@@ -208,10 +271,13 @@ orphan_process_ui_uid_resolve() {
 
 # orphan_process_spare_owner_ui <proc dir> <pid>: true, and the pid recorded in
 # spared_profile / spared_pids or spared_user_pids, when it is in an owner UI
-# browser tree (rule 4, SPL-8455) or runs as the owner's UI user (rule 5).
+# browser tree or is that browser's crashpad handler (rule 4, SPL-8455; SPL-8509
+# W1: whether rule 5 is on or off), or runs as the owner's UI user (rule 5).
 orphan_process_spare_owner_ui() {
   local ui_root ui_pid
-  if ui_root="$(orphan_process_owner_ui_root "$1" "$2")"; then
+  orphan_process_ui_crashpad_build "$1"
+  if ui_root="$(orphan_process_owner_ui_root "$1" "$2")" ||
+    ui_root="$(orphan_process_owner_ui_crashpad "$1" "$2")"; then
     ui_pid="${ui_root%% *}"
     spared_profile["$ui_pid"]="${ui_root#* }"
     spared_pids["$ui_pid"]+="${spared_pids[$ui_pid]:+,}$2"
@@ -769,6 +835,7 @@ do_fleet_orphan_process_reap() {
   #   orphan_pids, orphan_comm / _cmdline / _ppid / _prov / _start   the kept orphans (step 4)
   #   spared_profile / spared_pids      owner UI trees left alone (step 4, SPL-8455)
   #   ui_uid / ui_user, spared_user_pids   the owner's UI user and its pids left alone (step 4, SPL-8509)
+  #   ui_crashpad / ui_crashpad_twin    owner UI crashpad handlers, built on first use (step 4, SPL-8509 W1)
   #   scanned_pids                      the pid count (step 3)
   local -A active_agents=() retired_agents=()
   local -A candidate_provenance=() candidate_agent=() candidate_cwd=() active_env_pids=()
@@ -776,6 +843,8 @@ do_fleet_orphan_process_reap() {
   local -A orphan_comm=() orphan_cmdline=() orphan_ppid=() orphan_prov=() orphan_start=()
   local -A spared_profile=() spared_pids=()
   local ui_uid="" ui_user="" spared_user_pids=""
+  local -A ui_crashpad=() ui_crashpad_twin=()
+  local ui_crashpad_built=0
   orphan_process_ui_uid_resolve
 
   orphan_process_active_ids "$active_tsv"

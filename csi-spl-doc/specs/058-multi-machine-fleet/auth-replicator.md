@@ -620,19 +620,13 @@ read on 2026-12-18 (read only):
   `internal/{action,hub,store,wire}/auth_replica*.go` and
   `cmd/spool/auth_replica.go` (with tests), migration
   `0402_auth_replica_signin_gen.sql`, and this spec.
-- **SPL-8389** (c-761, `origin/review/c-761-c003-p1-approved-account-moves`
-  at `4733be0aa`) changes `cnf/box-crons/box-crons.manifest`,
-  `tests/install-box-crons.tst.sh`, the cnf `all.env.yaml` and its rendered
-  json, and adds `run/spl-claude-account-moves.func.sh`,
-  `scripts/claude-account-moves.sh`, `scripts/claude-account-moves-cron.sh`,
-  `tests/spl-claude-account-moves.tst.sh` and the spec add-on
-  `claude-account-moves.md`.
+- **SPL-8389** is on master (`05ff6ed7fb`); nothing waits for it.
 
 So every row that touches a file of either waits until that lane has landed.
 
 | build | rows | files | waits for |
 |---|---|---|---|
-| LB-1 | LS-1 | `run/spl-weekly-limit-alert.func.sh` (or a new `run/spl-auth-replica-switch-ask.func.sh`), cnf `all.env.yaml`, a new test | SPL-8389 (cnf) |
+| LB-1 | LS-1 | `run/spl-weekly-limit-alert.func.sh` (or a new `run/spl-auth-replica-switch-ask.func.sh`), cnf `all.env.yaml`, a new test | - |
 | LB-2 | LS-2 | `run/spl-auth-replicator.func.sh`, `tests/spl-auth-replica.tst.sh` | SPL-8158 r2 |
 | LB-3 | LS-3, LS-5 | `run/spl-auth-replicator.func.sh`, `tests/spl-auth-replica.tst.sh`; folds into ER-4 when that is filed | SPL-8158 r2 |
 | LB-4 | LS-4 | `run/spl-auth-replicator.func.sh`, `scripts/auth-replica-peer.sh`, `tests/spl-auth-replica.tst.sh` | SPL-8158 r2 |

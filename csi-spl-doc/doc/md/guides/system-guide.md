@@ -383,3 +383,74 @@ This System guide is one of four guides designed to rebuild the fleet from scrat
 2. **DevOps guide** (G2): Bootstraps GCP, terraform, Cloud SQL, and GitHub workflows.
 3. **Operations and maintenance guide** (G3): Covers the daily/weekly health routines and incident response.
 4. **System guide** (G4): This guide, detailing the architecture, components, and integrations.
+
+<a id="ws-doc-7dfb6856-dff8-42a0-a72d-20a9ee3c46fc"></a>
+## 1.12 Delivery graph (spec 211)
+
+Planned, spec on master; the module is not built yet.
+
+In [spec 211](../../../specs/211-delivery-graph/spec.md), the planned delivery graph will model the `csi-spl` delivery pipeline as a LangGraph `StateGraph` over `DeliveryState`, compiled in Python and exported to Graphviz DOT (`delivery_flow.dot`). Full node tables, file citations, and schema details live in [spec 211](../../../specs/211-delivery-graph/spec.md).
+
+**Workflow.** The planned graph maps onto the existing pipeline from brief validation through `do_check_pre_push` / CI (`10_ci-quality.yml`), cross-vendor R7 review, risk classification, dispatcher `GO` or owner approval, and `do_spl_push_master` + deploy, adding a new circuit-breaker escalation at `max_retries` (default `3`; today's fleet has only vendor failover after 2 failed tries and no circuit breaker):
+
+```mermaid
+flowchart TD
+    validate_spec["validate_spec<br/>(brief header & acceptance)"]
+    code_agent(["code_agent<br/>(coding lane)"])
+    deterministic_gates["deterministic_gates<br/>(do_check_pre_push + CI)"]
+
+    subgraph cluster_parallel_review["parallel_review (cross-vendor R7)"]
+        parallel_review["parallel_review"]
+        logic_review_agent(["logic_review_agent"])
+        security_contract_agent(["security_contract_agent"])
+        classify_risk["classify_risk"]
+        parallel_review --> logic_review_agent
+        parallel_review --> security_contract_agent
+        parallel_review --> classify_risk
+    end
+
+    triage_review["triage_review<br/>(W/N blockers & journal)"]
+    generate_pr_brief(["generate_pr_brief<br/>(5-line summary + poll)"])
+    human_review{"human_review<br/>(GO / owner interrupt)"}
+    merge_queue["merge_queue<br/>(push_master + deploy)"]
+    escalate_human{"escalate_human<br/>(BLOCKED BY + onhold / blocked)"}
+    END([END])
+
+    validate_spec -->|pass| code_agent
+    validate_spec -->|fail/ambiguous| escalate_human
+    code_agent --> deterministic_gates
+
+    deterministic_gates -->|"pass & docs/tests only"| merge_queue
+    deterministic_gates -->|pass| parallel_review
+    deterministic_gates -->|"fail (ci_retries < max_retries)"| code_agent
+    deterministic_gates -->|"fail (ci_retries >= max_retries)"| escalate_human
+
+    logic_review_agent --> triage_review
+    security_contract_agent --> triage_review
+    classify_risk --> triage_review
+
+    triage_review -->|"blockers (review_retries < max_retries)"| code_agent
+    triage_review -->|"blockers (review_retries >= max_retries)"| escalate_human
+    triage_review -->|"clean & risk == low"| merge_queue
+    triage_review -->|"clean & risk in (medium, high)"| generate_pr_brief
+
+    generate_pr_brief --> human_review
+    human_review -->|approved| merge_queue
+    human_review -->|rejected| code_agent
+
+    merge_queue --> END
+    escalate_human --> END
+
+    classDef gate fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a
+    classDef agent fill:#fef3c7,stroke:#d97706,color:#78350f
+    classDef human fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+    class validate_spec,deterministic_gates,classify_risk,triage_review,merge_queue gate
+    class code_agent,logic_review_agent,security_contract_agent,generate_pr_brief agent
+    class human_review,escalate_human human
+```
+
+**State and pipeline mapping (spec 211 §1).** `DeliveryState` will track `task_id`, `spec`, `branch_name`, `touched_files`, `diff_lines`, `risk_tier` (`low` = docs/tests only, `medium` = standard code, `high` = `REVIEW_HIGH_RISK_RX` / `Owner-go:` paths), `deterministic_errors`, `review_blockers` (`W<n>`), `review_nitpicks` (`N<n>`), `ci_retries`, `review_retries`, `max_retries` (default `3`), `pr_brief`, and `status` (`in_progress`, `awaiting_human`, `merged`, `escalated`). In the planned build, nodes will be colour-coded by class in `delivery_flow.dot`: deterministic gates (`#dbeafe`), LLM agents (`#fef3c7`), and human checkpoints (`#fee2e2`). Docs/tests-only changes will fast-path from `deterministic_gates` to `merge_queue` (planned; today every change runs R7).
+
+**The edit loop (spec 211 §2).** Once built, flow changes will be agreed in a `t1` discussion, then a coding lane will update `graph.py` (raising `GRAPH_VERSION`), regenerate `delivery_flow.dot` via `do_delivery_graph_export`, and update the planned `AGENTS_WORKFLOW.md` Qto doc (rendered in the WUI via ` ```dot ` and exported to `master` via `do_spl_doctree_export_md`). `do_delivery_graph_check` and `tests/test_graph_transitions.py` (both new in the build) will fail on any drift between `graph.py`, `delivery_flow.dot`, and `AGENTS_WORKFLOW.md`.
+
+**Local setup (spec 211 §3).** The Python package will live at `csi-spl-orc/lib/python/delivery-graph/` (Poetry, Python `^3.10`, `langgraph`, `pytest` with 100% branch coverage, `ruff`, `mypy`) and run inside Docker (`csi-spl-orc/src/docker/delivery-graph/Dockerfile`, with `graphviz` installed) as the `delivery-graph` service in `csi-spl-orc/src/docker/docker-compose-tf-infra.yaml` beside `conf-validator`, driven by `csi-spl-orc/src/make/delivery-graph.func.mk`.

@@ -19,8 +19,9 @@ close the window before `/exit`.
 
 A lane runs this only after the reviewer's verdict: a spool message on its
 task whose body starts with `ACCEPTED`, from the dispatch holder or its
-spawner, or a human typing `/exit-clean`. Its own "done" is not that: send the
-result, then stay idle and answer send-backs. A lane that retired before the
+spawner; or after it has pushed its `review/` or `wip/` branch and sent
+READY (owner 67117faf, SPL-8535); or a human typing `/exit-clean`. Its own
+"done" is not that: send the result, then stay idle and answer send-backs. A lane that retired before the
 verdict made the ACCEPTED bounce ("retired on this machine less than 24 h
 ago", c-878 and a-884, 2026-10-10). Every kind, mistral (vibe,
 `~/.vibe/skills`) included.
@@ -34,8 +35,9 @@ bash {{HARNESS_DIR}}/scripts/kill-your-self-report.sh --gate
 ```
 
 It exits 0 on an ACCEPTED from the dispatch holder or your spawner that is
-newer than every REJECT / SEND-BACK in your spool `inbox` and `archive`, and
-for a role seat (the rotation). If it exits 3: stop. Land, report, close and
+newer than every REJECT / SEND-BACK in your spool `inbox` and `archive`, on
+a READY that `li_ready_pushed` accepts when there is no ACCEPTED (SPL-8535),
+and for a role seat (the rotation). If it exits 3: stop. Land, report, close and
 retire nothing; the one line it printed names the missing ACCEPTED or the
 newer REJECT. Fix what a REJECT asks, send your result, stay idle.
 Only when a human typed `/exit-clean` in your pane as their own turn (never a
@@ -45,7 +47,7 @@ each use is logged in `{{SPOOL_ROOT}}/exit-override.log` for the dispatcher.
 The report send's `--reporter` runs the same gate, so a refused lane has no
 recipient.
 
-After the ACCEPTED the same gate checks your issue (the `YOUR ISSUE` key of
+After the ACCEPTED or that READY the same gate checks your issue (the `YOUR ISSUE` key of
 your seed): it refuses while no commit on origin/<trunk> cites the key and the
 issue has no end reason, and when those commits change behaviour with no
 `csi-spl-doc/` change and no `Docs: none (<why>)` line. Its line names the
@@ -112,7 +114,7 @@ which).
 `--body-file` is the summary `--result` printed, never the detail file.
 `<ACCEPTED-TASK-ID>` is the `task_id` of the ACCEPTED message you just
 received (`spool recv`), so the report lands in the topic of whoever accepted
-you; with no ACCEPTED (a human or the rotation ran this), your brief's task.
+you; with no ACCEPTED (a READY, a human or the rotation ran this), your brief's task.
 
 <a id="ws-doc-f38cfc05-478f-4edf-88ab-7c2c4187014e"></a>
 ## 3. Schedule the window close, then exit

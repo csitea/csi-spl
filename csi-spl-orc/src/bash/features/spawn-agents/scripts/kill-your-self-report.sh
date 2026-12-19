@@ -47,8 +47,10 @@
 # "<id> retired at <rfc3339>. Your <kind> (msg <id>) was not delivered and
 # does not queue". c-376 was locked out by a-380's bounce f95f26fd after an
 # ACCEPTED. Else one line on stderr names the missing ACCEPTED or the newer
-# REJECT, and exit 3.
-# After the ACCEPTED, the lane's issue (li_gate, lib/lane-issue.inc.sh; rule:
+# REJECT, and exit 3. With no ACCEPTED, a READY that li_ready_pushed
+# accepts counts in its place (SPL-8535, 67117faf); a newer REJECT still
+# refuses first.
+# After the ACCEPTED or that READY, the lane's issue (li_gate, lib/lane-issue.inc.sh; rule:
 # csi-spl-doc/doc/md/lane-issue-and-docs.md): refused while its key is still
 # wip with no commit on origin/<trunk> citing it and no end reason
 # (lifetime/issue-end), or when those commits change behaviour with no
@@ -60,11 +62,18 @@
 # lane's lifetime/issue-end records onhold and its push is not RUNNING; the
 # issue gate (li_gate) still runs. do_spl_paused_seats_free sends that note.
 # A FREED note (Free up resources / Close lane, SPL-7064) counts the same way.
-# The two ways out with no ACCEPTED (c-767 cd0d55925):
+# The ways out with no ACCEPTED (c-767 cd0d55925; READY is SPL-8535):
 #   - the rotation: it retires only role seats, and a role seat's id passes;
 #   - a human who typed /exit-clean in the pane: EXIT_CLEAN_BY=human plus a
 #     non-empty EXIT_CLEAN_REASON. A refusal never names it, and every use
-#     appends a line to <spool root>/exit-override.log for the dispatcher.
+#     appends a line to <spool root>/exit-override.log for the dispatcher;
+#   - a READY that li_ready_pushed accepts (owner 67117faf): newest outbox
+#     kind=result body opening READY, to a role seat or the reporter, names
+#     a review/ or wip/ branch origin has at a sha the READY names (7+ hex),
+#     the worktree clean and HEAD at or behind that sha. stderr:
+#     `exit gate: READY <id8> at <ts> on <branch>@<sha12>; no ACCEPTED
+#     needed (67117faf)`. A REJECT/SEND-BACK newer than any ACCEPTED still
+#     refuses first. Then li_gate runs as today.
 set -uo pipefail
 _here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 # shellcheck source=../lib/spool-env.inc.sh
@@ -202,10 +211,26 @@ ksr_topic_paused_on_hub() {
   [ -n "$out" ] && printf '%s\n' "$out"
 }
 
+# Format the READY line after li_ready_pushed has already accepted it
+# (SPL-8535). Acceptance lives in li_ready_pushed; this only names the
+# newest READY's id, ts, branch and origin sha for stderr.
+ksr_ready_fields() {
+  local f body br rsha
+  f="$(find "$SPOOL_ROOT/$ID/outbox" -maxdepth 1 -type f -name '*.json' -print0 2>/dev/null |
+    xargs -0 -r jq -r 'select(type == "object" and .kind == "result" and ((.body // "") | test("^([[:space:]]|[*_#>`])*READY"))) | [(.ts // ""), input_filename] | @tsv' 2>/dev/null |
+    sort | tail -n 1 | cut -f2)"
+  [ -n "$f" ] || return 1
+  body="$(jq -r '.body // ""' "$f" 2>/dev/null)"
+  br="$(printf '%s\n' "$body" | grep -oE '(review|wip)/[A-Za-z0-9][A-Za-z0-9._/-]*[A-Za-z0-9]' | sed -n 1p)"
+  rsha="$(timeout 30 git -c safe.directory='*' -C "$WORKDIR" ls-remote origin "refs/heads/$br" 2>/dev/null | awk 'NR == 1 { print $1 }')"
+  printf '%s at %s on %s@%s' "$(jq -r '.msg_id // "" | .[0:8]' "$f" 2>/dev/null)" "$(jq -r '.ts // ""' "$f" 2>/dev/null)" "$br" "${rsha:0:12}"
+}
+
 # The exit gate (see the header). 0 = may exit; 3 = refused, one line on stderr.
 ksr_gate() {
   local reason ts from kind task body id up bare rep_bare why
   local acc_ts="" acc_id="" acc_task="" rej_ts="" rej_id="" rej_from="" pau_ts="" pau_id="" pau_from=""
+  local ksr_ready_ok=0
   if [ -z "$ID" ]; then
     echo "exit-clean refused: no agent id (SPOOL_AGENT_ID, worktree path or window); nothing retired, closed or reported" >&2
     return 3
@@ -262,10 +287,17 @@ ksr_gate() {
       return 3
     fi
     if [ -z "$acc_ts" ]; then
-      echo "exit-clean refused: no ACCEPTED on your task from the dispatch holder or your spawner ($REP_TO) in $SPOOL_ROOT/$ID/{inbox,archive}; send your result and stay idle (nothing retired, closed or reported)" >&2
-      return 3
+      ksr_ready_ok=0
+      li_ready_pushed "$SPOOL_ROOT" "$ID" "$WORKDIR" "$(li_key_of_agent "$SPOOL_ROOT" "$ID")" >/dev/null 2>&1 && ksr_ready_ok=1
+      if [ "$ksr_ready_ok" -eq 1 ]; then
+        echo "exit gate: READY $(ksr_ready_fields); no ACCEPTED needed (67117faf)" >&2
+      else
+        echo "exit-clean refused: no ACCEPTED on your task from the dispatch holder or your spawner ($REP_TO) in $SPOOL_ROOT/$ID/{inbox,archive}; send your result and stay idle (nothing retired, closed or reported)" >&2
+        return 3
+      fi
+    else
+      echo "exit gate: ACCEPTED $acc_id at $acc_ts on task $acc_task" >&2
     fi
-    echo "exit gate: ACCEPTED $acc_id at $acc_ts on task $acc_task" >&2
   fi
   # The lane's issue and docs (lib/lane-issue.inc.sh li_gate).
   li_gate "$SPOOL_ROOT" "$ID" "$WORKDIR" || return 3

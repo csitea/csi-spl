@@ -8,8 +8,9 @@
 #   on stderr and exit 3. A retired-recipient bounce (kind=reject, body
 #   "<id> retired at <ts>. Your <kind> (msg <id>) was not delivered and does
 #   not queue") never counts: c-376 was locked out by a-380's bounce f95f26fd
-#   after an ACCEPTED. Ways out with no ACCEPTED: a role seat (the rotation)
-#   and a human's logged override.
+#   after an ACCEPTED. Ways out with no ACCEPTED: a role seat (the rotation),
+#   a human's logged override, and a READY that li_ready_pushed accepts
+#   (SPL-8535, owner 67117faf).
 # Control: KSR_SCRIPT=<master's kill-your-self-report.sh> runs these checks on
 # the old script; the REJECT-only --reporter case lets the report through.
 set -uo pipefail
@@ -159,4 +160,86 @@ for s in exit-clean kill-your-self; do
   has "$s: a refusal stops the flow" "exits 3: stop" "$(cat "$f")"
   has "$s: --rebirth reports with --no-gate" "--reporter --no-gate" "$(cat "$f")"
 done
+
+# SPL-8535: ksr_gate runs before li_gate and used to refuse a worker that
+# pushed its review/ branch and sent READY, for want of an ACCEPTED (owner
+# 67117faf). A READY that li_ready_pushed accepts now counts in its place.
+# The dummy $W above is not a git repo; these cases need a clone+push fixture
+# (the same shape as test-lane-issue.sh section Y) and no ACCEPTED planted.
+git init -q --bare "$T_TMP/origin.git"
+YW="$T_TMP/yw"
+git init -q -b master "$YW"
+yg() { git -C "$YW" -c user.name='FirstName LastName' -c user.email=dev@example.com "$@"; }
+yg commit -q --allow-empty -m init
+yg remote add origin "$T_TMP/origin.git"
+yg push -q origin master 2>/dev/null
+yg checkout -q -b review/m-920-ready-exit
+echo y1 >"$YW/y1.txt"; yg add y1.txt && yg commit -q -m 'fix(orc, SPL-8535): the thing'
+yg push -q origin review/m-920-ready-exit 2>/dev/null
+YSHA="$(yg rev-parse HEAD)"
+READY_BODY="READY SPL-8535 (review result: none).
+
+- Branch: review/m-920-ready-exit, head ${YSHA:0:10}"
+ready() {  # ID TO KIND BODY: one message in ID's outbox (to is real)
+  N=$((N + 1))
+  mkdir -p "$SPOOL_ROOT/$1/outbox"
+  jq -n --arg id "$(printf 'd%07d-0000-4000-8000-000000000000' "$N")" \
+    --arg ts "2026-12-19T03:00:00Z" --arg from "$1" --arg to "$2" --arg k "$3" --arg b "$4" \
+    '{v: 1, msg_id: $id, ts: $ts, from: $from, to: $to, kind: $k, task_id: "t", body: $b, files: []}' \
+    >"$SPOOL_ROOT/$1/outbox/r-$N.json"
+}
+gatew() {  # ID [SCRIPT] -> "rc|stderr" (the worker's worktree)
+  local e rc script="${2:-$R}"
+  e="$(SPOOL_AGENT_ID="$1" bash "$script" --gate "$YW" 2>&1 >/dev/null)"; rc=$?
+  printf '%s|%s' "$rc" "$e"
+}
+CTL_KSR="$T_TMP/ctl-ksr/spawn-agents"
+mkdir -p "$CTL_KSR"
+cp -r "$T_FEAT/scripts" "$T_FEAT/lib" "$CTL_KSR/"
+sed -i '/^[[:space:]]*li_ready_pushed /d' "$CTL_KSR/scripts/kill-your-self-report.sh"
+check "control: the copy has no READY step" sh -c "! grep -qE '^[[:space:]]*li_ready_pushed ' '$CTL_KSR/scripts/kill-your-self-report.sh'"
+
+life m-920 c-928
+ready m-920 c-003@sat result "$READY_BODY"
+g="$(gatew m-920)"
+eq "K1 READY to the holder, branch sha on origin, tree clean, nothing unpushed, no ACCEPTED: runs" 0 "${g%%|*}"
+has "K1 ... the line names READY" "exit gate: READY d" "$g"
+has "K1 ... ts, branch and sha12" "at 2026-12-19T03:00:00Z on review/m-920-ready-exit@${YSHA:0:12}" "$g"
+has "K1 ... no ACCEPTED needed (67117faf)" "no ACCEPTED needed (67117faf)" "$g"
+g="$(gatew m-920 "$CTL_KSR/scripts/kill-your-self-report.sh")"
+eq "K1 control (no READY step, as on origin/master before SPL-8535): refused" 3 "${g%%|*}"
+has "K1 control ... missing ACCEPTED" "refused: no ACCEPTED" "$g"
+
+life m-921 c-928
+ready m-921 c-555 result "$READY_BODY"
+eq "K2 READY to a peer that is neither a role seat nor the reporter: refused" 3 "$(gatew m-921 | cut -d'|' -f1)"
+
+life m-922 c-928
+ready m-922 c-003@sat note "$READY_BODY"
+eq "K3 a READY sent as kind note, not result: refused" 3 "$(gatew m-922 | cut -d'|' -f1)"
+
+life m-923 c-928
+ready m-923 c-003@sat result "READY SPL-8535. Branch: review/m-920-no-such-branch, head ${YSHA:0:10}"
+eq "K4 READY names a branch origin does not have: refused" 3 "$(gatew m-923 | cut -d'|' -f1)"
+
+life m-924 c-928
+ready m-924 c-003@sat result "$READY_BODY"
+echo dirty >"$YW/y1.txt"
+eq "K5 the same READY, a dirty tree: refused" 3 "$(gatew m-924 | cut -d'|' -f1)"
+yg checkout -q -- y1.txt
+
+life m-925 c-928
+ready m-925 c-003@sat result "$READY_BODY"
+echo y5 >"$YW/y5.txt"; yg add y5.txt && yg commit -q -m 'fix(orc, SPL-8535): more, not pushed'
+eq "K6 the same READY, an unpushed commit on top: refused" 3 "$(gatew m-925 | cut -d'|' -f1)"
+yg reset -q --hard "$YSHA"
+
+life m-926 c-928
+ready m-926 c-003@sat result "$READY_BODY"
+msg m-926 2026-12-19T04:00:00Z c-928 msg "REJECT: not landed, send it again"
+g="$(gatew m-926)"
+eq "K7 REJECT newer than the READY, no ACCEPTED: refused" 3 "${g%%|*}"
+has "K7 ... names the REJECT" "REJECT" "$g"
+hasnt "K7 ... does not take the READY path" "no ACCEPTED needed" "$g"
+
 t_done

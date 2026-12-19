@@ -236,6 +236,13 @@ before: no READY, a READY sent as a note or to a peer, a branch or sha that is
 not on origin, a dirty tree, an unpushed commit (`li_ready_pushed`; test
 section Y of `test-lane-issue.sh`).
 
+`ksr_gate` (`kill-your-self-report.sh --gate`) now lets that same READY stand
+in for ACCEPTED, so `/exit-clean` reaches `li_gate` (SPL-8535, owner 67117faf).
+With no ACCEPTED, a READY that `li_ready_pushed` accepts prints
+`exit gate: READY <id8> at <ts> on <branch>@<sha12>; no ACCEPTED needed (67117faf)`
+and continues; a REJECT/SEND-BACK newer than any ACCEPTED still refuses first
+(test-kill-your-self-gate.sh K1–K7).
+
 The issue is filed by a seated desk of the fleet lease (`LEASE_MASTER`, then
 `LEASE_ORCH`, then `LEASE_FAILOVER` in `<spool root>/dispatch/lease.conf`,
 in its `LEASE_ENV` / `LEASE_TENANT`), the first of them that the box's desk

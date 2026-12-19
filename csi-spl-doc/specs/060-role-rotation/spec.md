@@ -49,7 +49,7 @@ its weekly limit on 2026-10-01.
 | **old / new session** | the claude process holding the role id before the rotation / the one the rotation starts under the SAME id |
 | **acting** | the session named by the role's local lease file (`lease.orch`, `lease`): its own id and box, at most 180 s old (fleet-roles 4.1). Only the acting session routes, spawns or posts |
 | **handoff** | the markdown file the script writes for the new session (section 6) |
-| **ack** | the new session's one command saying it has read the handoff and its inbox (FR-041) |
+| **ack** | the new session's first command, run before it reads anything: it says the session took the role and reads the handoff and its inbox next (FR-041, SPL-8478) |
 | **run id (`rid`)** | `<UTC yyyymmddThhmmZ>-<role>`, one per attempt; every log line and file of the attempt carries it |
 | **idle pane** | `classify_screen` (`agent-state.inc.sh`) = `idle` and the visible screen byte-identical over `ROTATE_IDLE_SEC` (10 s) |
 | **stalled pane** | the CLE-77935 rule: the pane footer matches `LEASE_STALL_RE` (usage limit, `/login`, invalid key, onboarding, trust screen) |

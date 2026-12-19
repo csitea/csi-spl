@@ -17,6 +17,17 @@
 // Then the held chunks are released:
 //   6 the operator console renders, with no key
 //   7 the Move to workspace dialog renders its plan, with no key
+// p26-01: Act as, the search panel, the channel Delete confirm and the
+// command palette the same way, on a second held page:
+//   8 the first screen is up and a chunk is held
+//   9 Delete channel from a row menu shows no key
+//  10 Act as from the avatar menu shows no key
+//  11 a search from the top bar shows no key (the store opened the panel)
+//  12 the palette from its key shows no key
+//  13 released: the four render, with no key
+// and on a third, a cold load of an old /search?q= link:
+//  14 past the boot's bound the home page renders, with no panel and no key
+//  15 released: the panel opens on its own with its results, with no key
 //
 // Run:
 //   BASE_URL=<generated bundle> node tests/e2e/on-demand-words-wait.test.mjs
@@ -183,6 +194,95 @@ try {
       ok(`${code} 7 released: the Move to workspace dialog renders its plan, with no key`, plan && !(await keysShown(p)).length, { plan, keys: await keysShown(p) })
     } catch (e) {
       ok(`${code}: the steps ran to the end`, false, String(e.message).slice(0, 200))
+    } finally {
+      await ctx.close()
+    }
+  }
+  /* p26-01: each opened while the catalogue is held stays shut, then renders once it is merged */
+  const BOX = '[data-test=top-bar-omnibox] textarea'
+  const PANEL = '[data-testid=search-panel]'
+  const signIn = async (p, code) => {
+    await p.goto(server.base + prefix(code) + '/lobby', { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT })
+    await p.evaluate(() => localStorage.setItem('spool.mock.session', JSON.stringify({ hum: 'HUM-1', name: 'Admin', email: 'admin@example.com', t: 'mock' })))
+  }
+  for (const code of split ? LOCALES : []) {
+    console.log(`-- ${code}, p26-01, second catalogue held`)
+    const { p, ctx, held, release } = await heldPage(browser)
+    try {
+      await signIn(p, code)
+      await p.reload({ waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT })
+      const up = await shown(p, '[data-test=user-menu-trigger]', NAV_TIMEOUT)
+      for (let i = 0; i < 40 && !held.length; i++) await sleep(250)
+      ok(`${code} 8 the first screen is up and a chunk is held`, up && held.length > 0, { up, held: held.length })
+
+      const made = await p.evaluate(async (name) => {
+        const ch = document.querySelector('#__nuxt')?.__vue_app__?.config?.globalProperties?.$pinia?._s.get('channel')
+        const row = ch ? await ch.createChannel(name) : null
+        return String(row?.channel_id || '')
+      }, `p26-01-${code}`)
+      await click(p, '[data-testid=sidebar-tab-channels]')
+      await shown(p, `[data-testid=sidebar-row-menu][data-menu-id="ch:${made}"]`)
+      await click(p, `[data-testid=sidebar-row-menu][data-menu-id="ch:${made}"]`)
+      const delItem = await shown(p, '[data-testid=sidebar-row-menu-delete]')
+      await click(p, '[data-testid=sidebar-row-menu-delete]')
+      await sleep(1000)
+      ok(`${code} 9 Delete channel from a row menu shows no key before its words arrive`, Boolean(made) && delItem && !(await keysShown(p)).length, { made, delItem, keys: await keysShown(p) })
+
+      await click(p, '[data-test=user-menu-trigger]')
+      const actItem = await shown(p, '[data-test=user-menu-act-as]')
+      await click(p, '[data-test=user-menu-act-as]')
+      await sleep(1000)
+      ok(`${code} 10 Act as from the avatar menu shows no key before its words arrive`, actItem && !(await keysShown(p)).length, { actItem, keys: await keysShown(p) })
+
+      const box = await shown(p, BOX)
+      await p.click(BOX)
+      await p.type(BOX, '/s type:cal')
+      await click(p, '[data-test=omnibox-search]')
+      await sleep(1000)
+      /* the search ran: the store opened the panel, which waits for its words */
+      const ran = await p.evaluate(() => Boolean(document.querySelector('#__nuxt')?.__vue_app__?.config?.globalProperties?.$pinia?._s.get('search')?.panelOpen))
+      ok(`${code} 11 a search from the top bar shows no key before its words arrive`, box && ran && !(await keysShown(p)).length, { box, ran, keys: await keysShown(p) })
+
+      await p.keyboard.down('Control')
+      await p.keyboard.press('k')
+      await p.keyboard.up('Control')
+      await sleep(1000)
+      ok(`${code} 12 the palette from its key shows no key before its words arrive`, !(await keysShown(p)).length, await keysShown(p))
+
+      await release()
+      const opened = {
+        palette: await shown(p, '[data-testid=command-palette]', 15000),
+        actAs: await shown(p, '[data-test=act-as-select]', 15000),
+        del: await shown(p, '[data-testid=delete-channel-body]', 15000),
+        panel: await shown(p, PANEL, 15000),
+      }
+      await sleep(500)
+      ok(`${code} 13 released: the palette, Act as, the Delete confirm and the search panel render, with no key`, Object.values(opened).every(Boolean) && !(await keysShown(p)).length, { ...opened, keys: await keysShown(p) })
+    } catch (e) {
+      ok(`${code}: the p26-01 steps ran to the end`, false, String(e.message).slice(0, 200))
+    } finally {
+      await ctx.close()
+    }
+  }
+  for (const code of split ? LOCALES : []) {
+    console.log(`-- ${code}, p26-01, a cold /search?q= with the second catalogue held`)
+    const { p, ctx, held, release } = await heldPage(browser)
+    try {
+      await signIn(p, code)
+      const before = held.length
+      await p.goto(server.base + prefix(code) + '/search?q=' + encodeURIComponent('type:cal'), { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT })
+      const left = await p.waitForFunction(() => !location.pathname.endsWith('/search'), { timeout: NAV_TIMEOUT }).then(() => true, () => false)
+      const box = await shown(p, BOX, NAV_TIMEOUT)
+      await sleep(1000)
+      const panelShut = !(await p.$(PANEL))
+      ok(`${code} 14 past the boot's bound the home page renders, with no panel and no key`, held.length > before && left && box && panelShut && !(await keysShown(p)).length, { held: held.length - before, left, box, panelShut, keys: await keysShown(p) })
+
+      await release()
+      const panel = await shown(p, `${PANEL} [data-testid=left-entry], ${PANEL} [data-test=side-search-empty]`, 15000)
+      await sleep(500)
+      ok(`${code} 15 released: the panel opens on its own with its results, with no key`, panel && !(await keysShown(p)).length, { panel, keys: await keysShown(p) })
+    } catch (e) {
+      ok(`${code}: the cold /search steps ran to the end`, false, String(e.message).slice(0, 200))
     } finally {
       await ctx.close()
     }

@@ -8,6 +8,7 @@
      the section strip (SPL-6702: the strip stays painted at every level,
      SPL-3785). -->
 <template>
+  <template v-if="ready">
   <aside
     v-show="!search.asideFrom"
     class="search-panel"
@@ -28,6 +29,7 @@
     @input="setWidth"
     @reset="resetWidth"
   />
+  </template>
 </template>
 
 <script setup lang="ts">
@@ -36,7 +38,12 @@ import { useMobileStack } from '~/composables/useMobileStack'
 import { SEARCH_W_KEY, searchPanelBounds, searchPanelDefault, clampSearchPanel } from '~/utils/search-panel'
 import { storageGetJson, storageSetJson } from '~/utils/prefs.mjs'
 
-const { t } = useI18n({ useScope: 'global' })
+const { t, te } = useI18n({ useScope: 'global' })
+/* p26-01: its words are in the second catalogue (i18n-first-screen
+   ON_DEMAND_COMPONENTS); a search before they are merged shows the panel once they are merged. The key is one no
+   first-screen file quotes, or it would sit in the core catalogue and hold
+   at first paint. */
+const ready = computed(() => te('search.close_results'))
 const search = useSearchStore()
 const phone = useMobileStack().isMobile
 /* a phone tap stepped the panel aside: Back to that page brings it back.

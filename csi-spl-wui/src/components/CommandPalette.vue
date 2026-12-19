@@ -17,7 +17,7 @@
      back on Esc; this also covers the backdrop click, whose mousedown moves
      the focus to the body after the dialog closed. -->
 <template>
-  <UiDialog v-model:open="open" :title="t('palette.title')" size="md">
+  <UiDialog :open="open && ready" :title="t('palette.title')" size="md" @update:open="open = $event">
     <div class="palette" data-testid="command-palette">
       <input
         v-model="query"
@@ -80,8 +80,13 @@ import { loadRecent, parseQuery, rankItems } from '~/utils/palette.mjs'
 /** Rows drawn at most: the ranking puts the good ones first. */
 const MAX_ROWS = 50
 
-const { t } = useI18n({ useScope: 'global' })
+const { t, te } = useI18n({ useScope: 'global' })
 const open = usePaletteOpen()
+/* p26-01: its words are in the second catalogue (i18n-first-screen
+   ON_DEMAND_COMPONENTS); a key pressed before they are merged opens it once they are merged. The key is one no
+   first-screen file quotes, or it would sit in the core catalogue and hold
+   at first paint. */
+const ready = computed(() => te('palette.title'))
 const palette = usePaletteItems()
 const query = ref('')
 const active = ref(0)

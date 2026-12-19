@@ -7,7 +7,7 @@
      needed only after the channel's creator picks the item. -->
 <template>
   <UiConfirm
-    :open="open"
+    :open="open && ready"
     :title="t(`sidebar.${action}_channel.title`, { name })"
     :testid="`${action}-channel`"
     :confirm-label="t(`sidebar.${action}_channel.confirm`)"
@@ -26,7 +26,12 @@ import { useChannelStore } from '~/stores/channel'
 
 const props = defineProps<{ open: boolean, action: 'delete' | 'archive', channelId: string, name: string }>()
 const emit = defineEmits<{ 'update:open': [boolean], done: [string] }>()
-const { t } = useI18n({ useScope: 'global' })
+const { t, te } = useI18n({ useScope: 'global' })
+/* p26-01: its words are in the second catalogue (i18n-first-screen
+   ON_DEMAND_COMPONENTS); a Delete or Archive picked before they are merged opens it once they are merged. The key is one no
+   first-screen file quotes, or it would sit in the core catalogue and hold
+   at first paint. */
+const ready = computed(() => te('sidebar.delete_channel.title'))
 const channel = useChannelStore()
 const busy = ref(false)
 const error = ref('')

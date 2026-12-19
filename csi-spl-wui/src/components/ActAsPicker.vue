@@ -5,7 +5,7 @@
      never a peer admin), plus Act as / Cancel. The hub re-checks the permission
      and the ceiling on start; this only offers eligible people. -->
 <template>
-  <UiDialog :open="open" size="md" :title="t('act_as.dialog_title')" @update:open="emit('update:open', $event)">
+  <UiDialog :open="open && ready" size="md" :title="t('act_as.dialog_title')" @update:open="emit('update:open', $event)">
     <div class="actas-pick">
       <p class="actas-pick__hint">{{ t('act_as.hint') }}</p>
       <label class="actas-pick__field">
@@ -54,7 +54,12 @@ import { createLatest } from '~/utils/latest-only.mjs'
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ 'update:open': [boolean] }>()
 
-const { t } = useI18n({ useScope: 'global' })
+const { t, te } = useI18n({ useScope: 'global' })
+/* p26-01: its words are in the second catalogue (i18n-first-screen
+   ON_DEMAND_COMPONENTS); an open before they are merged shows once they are merged. The key is one no
+   first-screen file quotes, or it would sit in the core catalogue and hold
+   at first paint. */
+const ready = computed(() => te('act_as.dialog_title'))
 const api = useSpoolApi()
 const auth = useAuthClient()
 const access = useAccessStore()

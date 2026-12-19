@@ -132,6 +132,18 @@ export const ON_DEMAND_COMPONENTS = {
   "utils/spool-client-lazy.mjs": "idle",
   "utils/checkout-client.ts": "idle",
   "utils/contacts-client.mjs": "idle",
+  // p26-01: four that the first screen already loads lazily and that open
+  // only on a user's action; each opens itself once te() of a key only it
+  // quotes holds, as SPL-7577 above, so their text stays off ci_home_gzip_kb.
+  // The avatar menu's Act as picker.
+  "components/ActAsPicker.vue": "idle",
+  // The search results panel (a search from the top bar, or an old /search
+  // link, a route the loader awaits).
+  "components/SearchPanel.vue": "idle",
+  // A channel row's Delete / Archive confirm (its row menu).
+  "components/ChannelConfirmDialog.vue": "idle",
+  // The command palette (its key).
+  "components/CommandPalette.vue": "idle",
 }
 
 /** True when the route renders a first-screen page (its strings are all in core). */

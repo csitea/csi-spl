@@ -31,7 +31,7 @@ describe('first-screen graph', () => {
   })
   it('reaches the layout, rail, feed and composer, and lazy first-screen parts', () => {
     for (const p of ['app.vue', 'layouts/default.vue', 'components/ChannelSidebar.vue', 'components/MessageCard.vue',
-      'components/MessageComposer.vue', 'components/SearchSidePanel.vue', 'components/common/DebugPanel.vue']) {
+      'components/MessageComposer.vue', 'components/common/DebugPanel.vue']) {
       assert.ok(reached.has(p), p)
     }
   })
@@ -154,6 +154,26 @@ describe('split', () => {
     assert.deepEqual(leafKeys(en).filter((k) => k.startsWith('channel_move.') && keep.has(k)), [])
     assert.equal(keep.has('channel_move.target'), false)
   })
+  it('keeps Act as, the search panel, the channel Delete / Archive confirm and the command palette out of core, their gate keys too (p26-01)', () => {
+    /* each opens only on a user's action; in core their words put about 1.3 KB on ci_home_gzip_kb */
+    const four = ['components/ActAsPicker.vue', 'components/SearchPanel.vue', 'components/ChannelConfirmDialog.vue', 'components/CommandPalette.vue']
+    for (const p of four) {
+      assert.ok(!reached.has(p), p)
+      /* the gate key is read from the component itself: in core it would hold at first paint
+         and the view would open on raw keys (the SPL-7577 pitfall) */
+      const gate = read(`src/${p}`).match(/const ready = computed\(\(\) => te\('([\w.]+)'\)\)/)
+      assert.ok(gate, `${p}: no te() gate`)
+      assert.equal(keep.has(gate[1]), false, `${p}: its gate key ${gate[1]} is in core`)
+    }
+    /* the results list the panel mounts goes with it */
+    assert.ok(!reached.has('components/SearchSidePanel.vue'))
+    /* the parent: the same walk with the four reachable again (89 keys more on f35c1bcb6) */
+    const saved = four.map((p) => [p, ON_DEMAND_COMPONENTS[p]])
+    for (const p of four) delete ON_DEMAND_COMPONENTS[p]
+    let parent
+    try { parent = keysNamedBy(firstScreenFiles(), en) } finally { for (const [p, v] of saved) if (v !== undefined) ON_DEMAND_COMPONENTS[p] = v }
+    assert.ok(parent.size - keep.size >= 70, `core keys ${parent.size} -> ${keep.size}`)
+  })
   it('keeps the local dev toolbar out of core: a deployed page never downloads its text (spec 148 B7)', () => {
     assert.ok(![...keep].some((k) => k.startsWith('dev_toolbar.')), [...keep].filter((k) => k.startsWith('dev_toolbar.')).join(' '))
   })
@@ -185,7 +205,7 @@ describe('loader gates', () => {
     assert.ok(!isFirstScreenRoute({ name: undefined }))
   })
   it('the Settings modal is mounted only on ?settings=, which the loader awaits', () => {
-    assert.deepEqual(Object.keys(ON_DEMAND_COMPONENTS), ['components/SettingsDialog.vue', 'components/ChannelWorkspaceMoveDialog.vue', 'components/ChannelPropertiesDialog.vue', 'components/OperatorPane.vue', 'components/ReleaseNotesDialog.vue', 'components/StatusPicker.vue', 'components/ComposerStatusLine.vue', 'components/DemoIntro.vue', 'components/AttachmentRemoveX.vue', 'components/PollBody.vue', 'components/PollForm.vue', 'components/TopicTagsBar.vue', 'components/SearchErrorNotice.vue', 'components/PlainErrorNotice.vue', 'components/AwaitReply.vue', 'components/FeedEmpty.vue', 'components/ComposerDraftState.vue', 'components/TabletStrip.vue', 'components/OfflineBanner.vue', 'components/DevToolbar.vue', 'utils/topic-lane.mjs', 'components/TopicCloseConfirm.vue', 'utils/topic-free-notice.mjs', 'utils/topic-free.mjs', 'components/ScheduledTasksDialog.vue', 'components/TopicLoopDeleteConfirm.vue', 'components/TopicLoopsDialog.vue', 'components/TopicLoopRuns.vue', 'components/DotDiagram.vue', 'components/PromptSourceField.vue', 'utils/prompt-doc.mjs', 'utils/spool-client-lazy.mjs', 'utils/checkout-client.ts', 'utils/contacts-client.mjs'])
+    assert.deepEqual(Object.keys(ON_DEMAND_COMPONENTS), ['components/SettingsDialog.vue', 'components/ChannelWorkspaceMoveDialog.vue', 'components/ChannelPropertiesDialog.vue', 'components/OperatorPane.vue', 'components/ReleaseNotesDialog.vue', 'components/StatusPicker.vue', 'components/ComposerStatusLine.vue', 'components/DemoIntro.vue', 'components/AttachmentRemoveX.vue', 'components/PollBody.vue', 'components/PollForm.vue', 'components/TopicTagsBar.vue', 'components/SearchErrorNotice.vue', 'components/PlainErrorNotice.vue', 'components/AwaitReply.vue', 'components/FeedEmpty.vue', 'components/ComposerDraftState.vue', 'components/TabletStrip.vue', 'components/OfflineBanner.vue', 'components/DevToolbar.vue', 'utils/topic-lane.mjs', 'components/TopicCloseConfirm.vue', 'utils/topic-free-notice.mjs', 'utils/topic-free.mjs', 'components/ScheduledTasksDialog.vue', 'components/TopicLoopDeleteConfirm.vue', 'components/TopicLoopsDialog.vue', 'components/TopicLoopRuns.vue', 'components/DotDiagram.vue', 'components/PromptSourceField.vue', 'utils/prompt-doc.mjs', 'utils/spool-client-lazy.mjs', 'utils/checkout-client.ts', 'utils/contacts-client.mjs', 'components/ActAsPicker.vue', 'components/SearchPanel.vue', 'components/ChannelConfirmDialog.vue', 'components/CommandPalette.vue'])
     /* spec 182 "On a phone" (SPL-7622): a loop's delete confirm opens only once its strings are merged */
     assert.match(read('src/components/TopicLoopDeleteConfirm.vue'), /const ready = computed\(\(\) => te\('feed\.loop_delete\.title'\)\)/)
     assert.equal(keep.has('feed.loop_delete.title'), false)

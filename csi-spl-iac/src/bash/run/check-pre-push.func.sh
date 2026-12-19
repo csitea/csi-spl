@@ -1855,7 +1855,14 @@ _pp_orphans_reap() {  # <tee pid>
 #                          'file.vue:L:C - error ...' -- line:col dropped,
 #                          so an edit above a trunk finding does not "move" it
 #   fail <desc>            bash 'FAIL: <desc> -- <detail>' / 'FAIL - <desc>' (detail dropped)
-#   suite <file>           'FAILED: <file>' (the iac/orc suite runners)
+#   suite <file>           'FAILED: <file>' (the iac/orc suite runners); also
+#                          every <feature>/<file>.sh of run-ci-tests.sh (its
+#                          '=== <feature>/<file>.sh' header) whose section holds
+#                          a failing item, so the file reads the same on both
+#                          trees at one granularity: one tree's FAILED: line
+#                          for it is no NEW item when the other tree failed an
+#                          assertion of that file but printed no FAILED: line
+#                          (SPL-8482, c-999's and c-054's land gates)
 #   timeout <file>         'TIMED OUT ... killed: <file>'
 #   test <title>           TAP 'not ok N - <title>', node '✖ <title>'
 #   e2e <spec> › <title>   playwright '✘ ... › <spec> › <title>'
@@ -1913,14 +1920,17 @@ _pp_sig() {  # <output-file> <tree-root>
       gsub(/[ \t]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s)
       return s }
     function emit(kind, s) { s = norm(s); if (s == "") return
+      if (sect != "" && kind != "suite" && kind != "timeout") own[sect] = 1
       s = kind " " s; if (s ~ /<(time|dur)>/ && ++seen[s] > 1) s = s " (x" seen[s] ")"; print s }
     function nojson(s) { sub(/[ \t]+[[{][^ \t]*[ \t]*$/, "", s); return s }
     function after(s, re) { if (match(s, re)) return substr(s, RSTART + RLENGTH); return s }
     { line = $0; gsub(/\033\[[0-9;]*[A-Za-z]/, "", line) }
-    line ~ /^=== perf, reported, not gating: / { perf = 1; next }
+    line ~ /^=== perf, reported, not gating: / { perf = 1; sect = ""; next }
     line ~ /^(::warning::)?=== perf [^ ]+: (PASS|OVER BUDGET)/ { perf = 0; next }
     perf && line ~ /^(FAILED: |UNFINISHED |TIMED OUT )/ { perf = 0 }
     perf { next }
+    line ~ /^=== [^ \/]+\/[^ \/]+\.sh[ \t]*$/ { sect = line; sub(/^=== /, "", sect); sub(/[ \t]+$/, "", sect); next }
+    line ~ /^===/ { sect = "" }
     fmt && line ~ /^[ \t]*[^ \t]+\.go[ \t]*$/ { emit("gofmt", line); next }
     { fmt = 0 }
     line ~ /^gofmt needed on:/ { fmt = 1; next }
@@ -1946,7 +1956,8 @@ _pp_sig() {  # <output-file> <tree-root>
     line ~ /^[ \t]*(vet: )?[^ \t:]+\.[A-Za-z0-9]+:[0-9]+(:[0-9]+)?(:| - )/ {
       s = line; sub(/^[ \t]*(vet: )?/, "", s); f1 = s; sub(/:.*/, "", f1); sub(/^\.\//, "", f1)
       emit("diag", f1 ": " after(s, ":[0-9]+(:[0-9]+)?(:| - )[ \\t]*")); next }
-    END { for (i = 1; i <= un; i++) if (!usum || (ukf[i] in ufail)) emit("unit", ukf[i] " › " ukc[i]) }
+    END { sect = ""; for (i = 1; i <= un; i++) if (!usum || (ukf[i] in ufail)) emit("unit", ukf[i] " › " ukc[i])
+      for (o in own) emit("suite", o) }
   ' "$1" | sort -u
 }
 

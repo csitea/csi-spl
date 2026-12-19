@@ -225,6 +225,40 @@ EOF8
   _PPF_FEATS="alpha"; out="$(_pp_part_orc_features "$T")"
   grep -q 'tmux-reap' <<<"$out" && fail "8. CONTROL: a clean run names no server" "$out" \
     || pass "8. CONTROL: a clean run names no server"
+
+  # 9: resize proof under _pp_part_orc_features (normal run + gate timeout cut mid-proof)
+  # shellcheck source=../../../csi-spl-orc/src/bash/tests/wait-event.inc.sh
+  . "$PROJ_ROOT/../csi-spl-orc/src/bash/tests/wait-event.inc.sh"
+  T9="$ROOT/resize"; F9="$T9/csi-spl-orc/src/bash/features"
+  mkdir -p "$F9/spawn-agents/tests" "$F9/spawn-agents/scripts" "$F9/spawn-agents/lib" "$T9/csi-spl-orc/src/bash/tests"
+  cp "$PROJ_ROOT/../csi-spl-orc/src/bash/features/run-ci-tests.sh" "$F9/"
+  cp "$PROJ_ROOT/../csi-spl-orc/src/bash/features/spawn-agents/scripts/spool-strip-resize-proof.sh" "$F9/spawn-agents/scripts/"
+  cp "$PROJ_ROOT/../csi-spl-orc/src/bash/features/spawn-agents/lib/tmux-server-reap.inc.sh" "$F9/spawn-agents/lib/"
+  printf 'bash "$(cd "$(dirname "$0")/.." && pwd)/scripts/spool-strip-resize-proof.sh"\n' >"$F9/spawn-agents/tests/test-resize.sh"
+  tag9a="ppf-resize-$$-$RANDOM-a"
+  _pp_budget() { echo 60; }
+  _PPF_FEATS="spawn-agents"
+  out="$(STRIP_PROOF_TAG="$tag9a" _pp_part_orc_features "$T9")"; rc=$?
+  eq "9a. resize proof under orc-features passes" 0 "$rc"
+  wait_event 5 env_idle "STRIP_PROOF_TAG=$tag9a" \
+    && pass "9a. 0 inkish/script processes left after orc-features resize proof" \
+    || fail "9a. 0 inkish/script processes left after orc-features resize proof" "still running for $tag9a"
+  tag9b="ppf-resize-$$-$RANDOM-b"
+  _pp_budget() { echo 3; }
+  out="$(STRIP_PROOF_TAG="$tag9b" STRIP_PROOF_MUTANT=no-winch STRIP_PROOF_WAIT_S=30 _pp_part_orc_features "$T9")"; rc=$?
+  eq "9b. gate cut mid-proof fails with 124" 124 "$rc"
+  wait_event 5 env_idle "STRIP_PROOF_TAG=$tag9b" \
+    && pass "9b. 0 inkish/script processes left when gate cuts mid-proof" \
+    || fail "9b. 0 inkish/script processes left when gate cuts mid-proof" "still running for $tag9b"
+  _pp_budget() { echo 60; }
+  for _f9 in /proc/[0-9]*/environ; do
+    # fail-open: proc entry may vanish while walking /proc
+    if grep -qzxF -e "STRIP_PROOF_TAG=$tag9a" -e "STRIP_PROOF_TAG=$tag9b" "$_f9" 2>/dev/null; then
+      _p9="${_f9#/proc/}"; _p9="${_p9%/environ}"
+      # fail-open: process may have exited between /proc read and kill
+      [ "$_p9" != "$$" ] && kill -KILL "$_p9" 2>/dev/null || true
+    fi
+  done
 else
   pass "SKIP case 8: no tmux on PATH"
 fi

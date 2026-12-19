@@ -321,7 +321,8 @@
 #        hold as before; REVIEW_GO_REMOTE_VERIFY=0 -> rc 6 at once; rc 13:
 #        RED CONTROL a PASS whose read: names an open W1, W 1 or w1 -> held;
 #        (also W  1, W<TAB>1, W<NBSP>1, W1 isn't closed, W1 open, W2 closed);
-#        W1-W3 closed, W1-W4 folded, w1 closed, W1 W2 N1 resolved -> GO
+#        W1-W3 closed, W1-W4 folded, w1 closed, W1 W2 N1 resolved -> GO;
+#        a W1 inside free text (`3 fail (the W1 cases)`, SPL-8492) -> GO
 #    54. a revert land request (spec 206 F5, row R08, SPL-8186): GREEN
 #        `revert: c-222@boxa <sha> revert/<end12> <last green>..<end>` from
 #        its author, the sha ONE commit on the range end (on origin/master)
@@ -2556,6 +2557,11 @@ r13 "W1-W3 closed" '0 W, 0 N; W1-W3 and N1-N3 closed on the delta; 9 PASS' 0
 r13 "W1 and W2 closed in one clause" 'W1 closed (a) and W2 closed (b); unit 18/18' 0
 r13 "W1-W4 folded" 'W1-W4 folded cleanly; hygiene rc 0' 0
 r13 "no W at all" '5 PASS, 0 failures' 0
+# SPL-8492: a W<n> inside free text of read: (a red-control count) is no
+# finding; only a W<n> where a finding line starts is (RED on 60a28ae19)
+r13 "RED CONTROL SPL-8492 a W1 inside a test-count phrase GOs" 'section 53 alone 0 fail head, 4 fail with origin/master funcs, 3 fail (the W1 cases) with b674dce8 funcs' 0
+r13 "SPL-8492 an open W1 after a count still holds" 'section 53 alone 0 fail head, W1 csi-spl-orc/x.sh:12 drops the lock' 13
+r13 "SPL-8492 an open bold W1 after a label still holds" 'blocking: **W1** x.sh:12 drops the lock; 5 PASS' 13
 
 # --- 54. a revert land request: a pure inverse GOs without an R7 (spec 206 F5, row R08) ---------------
 "${G[@]}" -C "$T/repo2" fetch -q origin master && "${G[@]}" -C "$T/repo2" checkout -q --detach origin/master

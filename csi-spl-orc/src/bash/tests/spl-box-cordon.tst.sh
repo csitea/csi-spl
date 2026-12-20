@@ -11,6 +11,10 @@
 #          6. the placer's pinned-row check holds a row pinned to a box
 #             whose BOX line says CORDONED (RED CONTROL: the same line
 #             without CORDONED is not held).
+#          7. do_spl_box_cordon_publish (SPL-8684, the CPU guard's publish):
+#             no fleet here -> no line, exit 0; a hub that does not answer ->
+#             one "NOT published now" line, exit 0; a hub that answers -> one
+#             "published at" line, exit 0, and the hub got this box's row.
 #          The pick side (a cordoned box is never picked): spl-box-pick.tst.sh 17.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -88,6 +92,34 @@ out="$(pin "$line  CORDONED (until 2026-10-20T04:00:00Z)")"; rc=$?
   pass "6. a row pinned to a CORDONED box is held: $out" || fail "6. pinned cordoned: rc=$rc $out"
 out="$(pin "$line")"; rc=$?
 [[ $rc == 1 && -z "$out" ]] && pass "6. RED CONTROL the same line without CORDONED is not held" || fail "6. control: rc=$rc $out"
+
+# 7. the action the CPU guard runs on its SHED and UNDO (SPL-8684)
+mkdir -p "$T/bin"
+cat >"$T/bin/hub" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$HUB_LOG"
+[ "${HUB_DOWN:-0}" = 1 ] && exit 1
+echo '{"fleet":"main","lanes":[]}'
+STUB
+chmod +x "$T/bin/hub"
+publish() {
+  env -u LANE_FLEET SPOOL_ROOT="$T/pspool" SPOOL_DESK_BOX=box-a LANE_HUB_CMD="$T/bin/hub" HUB_LOG="$T/hub.log" LANE_HUB_TRIES=1 \
+    LANE_PANES_CMD="echo 0 c-999" LANE_CI_CMD="echo 0" LANE_QUOTA_CMD=echo PROJ_PATH="$PROJ_ROOT" APP_PATH=/x "$@" bash -c '
+    set -uo pipefail
+    do_log() { echo "$*"; }
+    do_require_bin() { command -v "$1" >/dev/null; }
+    source "'"$PROJ_ROOT"'/src/bash/run/spl-box-cordon-publish.func.sh"
+    do_spl_box_cordon_publish' 2>&1
+}
+: >"$T/hub.log"
+out="$(publish)"; rc=$?
+[[ $rc == 0 && -z "$out" && ! -s "$T/hub.log" ]] && pass "7. publish, no fleet here: no line, exit 0, no hub call" || fail "7. no fleet: rc=$rc '$out'"
+out="$(publish LANE_FLEET=main HUB_DOWN=1)"; rc=$?
+[[ $rc == 0 && "$out" == "box-cordon: box-a's BOX-0 row NOT published now ("*"): the other boxes read it at the next box-stats tick" ]] &&
+  pass "7. publish, the hub does not answer: one NOT published line, exit 0" || fail "7. hub down: rc=$rc '$out'"
+: >"$T/hub.log"; out="$(publish LANE_FLEET=main)"; rc=$?
+[[ $rc == 0 && "$out" == "box-cordon: box-a's BOX-0 row published at "*": every box's placer reads it now" ]] && grep -q -- '--agent BOX-0' "$T/hub.log" &&
+  pass "7. publish, the hub answers: one published line, exit 0, the BOX-0 row sent" || fail "7. published: rc=$rc '$out' / $(cat "$T/hub.log")"
 
 echo "spl-box-cordon: $fails failure(s)"
 [ "$fails" -eq 0 ]

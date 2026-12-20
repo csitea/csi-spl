@@ -28619,6 +28619,18 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "description": "which kinds count: absent or empty = channel topics only (spec 196 §2.4); all = every kind the reader may read: the channel topics, the issues as GET /v1/issues lists them and the Qto documents under docs.read. Any other value is 400 bad_kinds. Contract: csi-spl-doc/specs/209-wui-views-section/spec.md §9, A3 note.",
+            "in": "query",
+            "name": "kinds",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -28626,7 +28638,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "description": "The workspace's tags as the reader sees them: only live, unarchived channel topics the reader may read count; most used first, then by slug; a tag no visible topic carries is not listed. Contract: csi-spl-doc/specs/196-topic-tags/spec.md §2.4.",
+                  "description": "The workspace's tags as the reader sees them, most used first, then by slug; a tag nothing counted carries is not listed. Without kinds only live, unarchived channel topics the reader may read count (csi-spl-doc/specs/196-topic-tags/spec.md §2.4). With kinds=all a count also adds the live, unarchived issues and the Qto documents the reader may open (docs.read; a document locked to another person does not count); calendar entries never count (csi-spl-doc/specs/209-wui-views-section/spec.md §9, A3 note).",
                   "properties": {
                     "tags": {
                       "items": {
@@ -28656,6 +28668,16 @@
               }
             },
             "description": "OK: the tags"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Bad Request: bad_kinds, kinds is neither absent, empty nor all"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"

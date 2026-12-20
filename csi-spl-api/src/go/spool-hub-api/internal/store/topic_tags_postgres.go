@@ -186,6 +186,41 @@ func (s *Postgres) TopicTagLinks(ctx context.Context, tenant string, taskIDs []s
 	return out, nil
 }
 
+// objectTagCountsSQL counts the links of the issues ($2) and the documents
+// ($3): an issue's are kind topic on its task_id, the live, unarchived
+// issues only (ListIssues' rows); a document's are kind doc, joined to
+// workspace_doc under its RLS, so one locked to another person (rdb 0256's
+// human_lock) is no row and its links do not count. Each link is one
+// (object, tag), so count(*) counts objects.
+const objectTagCountsSQL = `SELECT tt.slug, count(*)::int FROM topic_tag_links ttl
+	JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
+	WHERE ttl.tenant_id = $1 AND (
+		($2 AND ttl.kind = 'topic' AND EXISTS (SELECT 1 FROM issues i WHERE i.tenant_id = $1 AND i.task_id = ttl.task_id
+			AND i.deleted_at IS NULL AND i.archived_at IS NULL))
+		OR ($3 AND ttl.kind = 'doc' AND EXISTS (SELECT 1 FROM workspace_doc d WHERE d.tenant_id = $1 AND d.id = ttl.task_id)))
+	GROUP BY tt.slug ORDER BY 2 DESC, tt.slug COLLATE "C"`
+
+// ViewObjectTagCounts implements ObjectTagCounter in one statement, in the
+// workspace's scope with ctx's reader human (humanScope).
+func (s *Postgres) ViewObjectTagCounts(ctx context.Context, tenant string, q ObjectTagCountQuery) ([]TopicTagCount, error) {
+	if err := checkTenant(tenant); err != nil {
+		return nil, err
+	}
+	out := []TopicTagCount{}
+	if !q.Issues && !q.Docs {
+		return out, nil
+	}
+	err := s.queryTenant(ctx, tenant, objectTagCountsSQL, []any{tenant, q.Issues, q.Docs}, func(rows pgx.Rows) error {
+		var c TopicTagCount
+		if err := rows.Scan(&c.Slug, &c.Count); err != nil {
+			return err
+		}
+		out = append(out, c)
+		return nil
+	})
+	return out, err
+}
+
 // dropTopicTagsTx is DeleteTopic's part (spec 196 2.2): the topics' stamps
 // (their locks) and links go, then the tags no topic uses.
 func dropTopicTagsTx(ctx context.Context, tx pgx.Tx, tenant string, tasks []string) error {

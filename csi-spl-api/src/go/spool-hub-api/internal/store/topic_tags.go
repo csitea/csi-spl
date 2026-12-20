@@ -137,6 +137,44 @@ var (
 	_ TopicTagStore = (*Postgres)(nil)
 )
 
+// ObjectTagCountQuery asks for the workspace's tags on the kinds past
+// channel topics (spec 209 row A3, GET /v1/view/topic-tags?kinds=all):
+// Issues counts each live, unarchived issue's links (on its discussion's
+// task_id, rdb 0371), Docs each Qto document's (kind doc, rdb 0383). Who may
+// read which kind is the hub's: it sets Docs only for a docs.read reader
+// and puts the reader's human on ctx (WithHuman), so a document locked to
+// another person reads as no row (rdb 0256).
+type ObjectTagCountQuery struct {
+	Issues bool
+	Docs   bool
+}
+
+// ObjectTagCounter counts those tags: each object once per tag, most used
+// first, then by slug.
+type ObjectTagCounter interface {
+	ViewObjectTagCounts(ctx context.Context, tenant string, q ObjectTagCountQuery) ([]TopicTagCount, error)
+}
+
+var (
+	_ ObjectTagCounter = (*Memory)(nil)
+	_ ObjectTagCounter = (*Postgres)(nil)
+)
+
+// MergeTopicTagCounts is a and b summed per slug, in the listing's order
+// (most used first, then by slug).
+func MergeTopicTagCounts(a, b []TopicTagCount) []TopicTagCount {
+	sum := map[string]int{}
+	for _, c := range append(append([]TopicTagCount{}, a...), b...) {
+		sum[c.Slug] += c.Count
+	}
+	out := make([]TopicTagCount, 0, len(sum))
+	for slug, n := range sum {
+		out = append(out, TopicTagCount{Slug: slug, Count: n})
+	}
+	sortTopicTagCounts(out)
+	return out
+}
+
 // checkTopicTag validates a write before it reaches a store: the stored
 // task id and the slug.
 func checkTopicTag(tenant, taskID, raw string) (string, string, error) {
@@ -311,6 +349,39 @@ func (s *Memory) TopicTagLinks(_ context.Context, tenant string, taskIDs []strin
 			out[task] = append(out[task], tt.links[[2]string{tenant, task}][slug])
 		}
 	}
+	return out, nil
+}
+
+// ViewObjectTagCounts implements ObjectTagCounter. Memory keeps no Qto
+// documents (DocSearcher is Postgres only), so only the issues count: the
+// links on a live issue's task_id.
+func (s *Memory) ViewObjectTagCounts(_ context.Context, tenant string, q ObjectTagCountQuery) ([]TopicTagCount, error) {
+	if err := checkTenant(tenant); err != nil {
+		return nil, err
+	}
+	if !q.Issues {
+		return []TopicTagCount{}, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	live := map[string]bool{} // ListIssues' rows: not isTask, which also holds the archived and deleted
+	for _, r := range s.iss.rows[tenant] {
+		live[r.TaskID] = true
+	}
+	counts := map[string]int{}
+	for k, links := range s.topicTagsLocked().links {
+		if k[0] != tenant || !live[k[1]] {
+			continue
+		}
+		for slug := range links {
+			counts[slug]++
+		}
+	}
+	out := make([]TopicTagCount, 0, len(counts))
+	for slug, n := range counts {
+		out = append(out, TopicTagCount{Slug: slug, Count: n})
+	}
+	sortTopicTagCounts(out)
 	return out, nil
 }
 

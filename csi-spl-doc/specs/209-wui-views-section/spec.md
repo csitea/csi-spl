@@ -647,6 +647,8 @@ socket). Row C1 adds:
 Order: R1, R2 and A3 in parallel; then A1, A2; then W1; then W2 and W3;
 then W4; E1 last. Each W row lands its own unit tests.
 
+A3 note (SPL-8627, the narrowest reading where the spec is silent): `kinds` takes only `all` (anything else is `400 bad_kinds`); `all` adds the issues as `GET /v1/issues` lists them (live, unarchived, every member) and the Qto documents as the search's doc section opens them (`docs.read`, rdb 0256 lock), calendar entries are not counted, and the box owner lock and moderation recount stays on the topic part only.
+
 ### 9.1 Acceptance tests per row
 
 | row | test | proves | red control |

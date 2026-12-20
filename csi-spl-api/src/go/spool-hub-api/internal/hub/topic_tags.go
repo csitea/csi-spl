@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
@@ -20,6 +21,9 @@ import (
 //     {"tags": [{"slug", "count"}]}, most used first: only live, unarchived
 //     channel topics the reader may read count (D2), and a topic the box
 //     owner lock or the demo moderation hides from the reader does not.
+//     With ?kinds=all (spec 209 row A3) the issues and the Qto documents
+//     the reader may read count too (otherKindTagCounts); without it the
+//     answer is unchanged.
 //   - GET /v1/view/topics?tag=a,b (and repeated &tag=): channel topics that
 //     carry EVERY tag (form 115fd5b2 #4B); topicTagsQuery parses it.
 //   - POST /v1/topics/{task_id}/tags {"tag"} and DELETE
@@ -63,6 +67,10 @@ type topicTagsBody struct {
 }
 
 func (s *Server) handleViewTopicTags(w http.ResponseWriter, r *http.Request, t store.Tenant) {
+	all, ok := topicTagKinds(w, r.URL.Query())
+	if !ok {
+		return
+	}
 	hum, ok := s.readerID(r, t.ID)
 	if !ok {
 		writeErr(w, http.StatusInternalServerError, "internal", "topic tags unavailable")
@@ -83,6 +91,9 @@ func (s *Server) handleViewTopicTags(w http.ResponseWriter, r *http.Request, t s
 	if err == nil {
 		counts, err = s.hiddenTagCounts(r.Context(), t.ID, sq, counts)
 	}
+	if err == nil && all {
+		counts, err = s.otherKindTagCounts(r.Context(), t.ID, hum, counts)
+	}
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("tenant", t.ID).Msg("topic tags")
 		writeErr(w, http.StatusInternalServerError, "internal", "topic tags unavailable")
@@ -92,6 +103,41 @@ func (s *Server) handleViewTopicTags(w http.ResponseWriter, r *http.Request, t s
 		body.Tags = append(body.Tags, viewTopicTag{Slug: c.Slug, Count: c.Count})
 	}
 	writeJSON(w, http.StatusOK, body)
+}
+
+// topicTagKinds reads kinds= of the tag listing: absent or "" is the
+// channel topics only (spec 196 2.4), "all" every readable kind (spec 209
+// row A3); anything else is 400 bad_kinds. false has answered.
+func topicTagKinds(w http.ResponseWriter, q url.Values) (bool, bool) {
+	switch q.Get("kinds") {
+	case "":
+		return false, true
+	case "all":
+		return true, true
+	}
+	writeErr(w, http.StatusBadRequest, "bad_kinds", "kinds must be all, or absent")
+	return false, false
+}
+
+// otherKindTagCounts adds to counts the tags of the kinds past channel
+// topics (spec 209 row A3), each under its own read door: the issues as
+// GET /v1/issues and the search list them (every member: live, not
+// archived), the Qto documents as the search's doc section opens them
+// (docSection: a reader whose role grants docs.read, in that reader's human
+// scope, so a document locked to another person does not count, rdb 0256).
+// The topics' count, and the box owner lock and moderation recount of it,
+// stay as they are.
+func (s *Server) otherKindTagCounts(ctx context.Context, tenant, hum string, counts []store.TopicTagCount) ([]store.TopicTagCount, error) {
+	oc, ok := s.o.Store.(store.ObjectTagCounter)
+	if !ok {
+		return counts, nil
+	}
+	q := store.ObjectTagCountQuery{Issues: true, Docs: hum != "" && s.allowed(ctx, hum, tenant, rbac.DocsRead)}
+	more, err := oc.ViewObjectTagCounts(store.WithHuman(ctx, hum), tenant, q)
+	if err != nil {
+		return nil, err
+	}
+	return store.MergeTopicTagCounts(counts, more), nil
 }
 
 // hiddenTagCounts recounts counts when the box owner lock or the demo

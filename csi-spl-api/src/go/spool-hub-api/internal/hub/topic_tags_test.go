@@ -484,3 +484,107 @@ func TestTopicTagsModeratedCounts(t *testing.T) {
 		}
 	}
 }
+
+// tagCounts is GET /v1/view/topic-tags (query appended) as as, slug ->
+// count.
+func tagCounts(t *testing.T, e *env, tid, query, as string) map[string]int {
+	t.Helper()
+	code, out := call(t, e, tid, http.MethodGet, "/v1/view/topic-tags"+query, as, nil)
+	if code != http.StatusOK {
+		t.Fatalf("topic-tags%s as %s: %d %v", query, as, code, out)
+	}
+	got := map[string]int{}
+	for _, row := range asSlice(out["tags"]) {
+		m, _ := row.(map[string]any)
+		n, _ := m["count"].(float64)
+		got[m["slug"].(string)] = int(n)
+	}
+	return got
+}
+
+// Spec 209 row A3 (SPL-8627): ?kinds=all also counts the issues every
+// member reads (their labels, links on the issue's task_id, rdb 0371); the
+// default answer stays the channel topics' only. A tag only an issue carries
+// is listed with kinds=all and not without; a tag a topic and an issue both
+// carry counts both; an archived issue's tag does not count; any other
+// kinds= is 400 bad_kinds.
+// RED CONTROL: otherKindTagCounts not called -> the issue-only tag is
+// missing from kinds=all (commit body).
+func TestTopicTagsAllKindsIssues(t *testing.T) {
+	e := tagEnv(t)
+	tid, _ := e.tenant()
+	ctx, now := context.Background(), time.Now().UTC()
+	is := e.st.(store.Issues)
+	for _, l := range []string{"billing", "invoice-only", "archived-only"} {
+		if _, err := is.CreateIssueLabel(ctx, store.IssueLabel{TenantID: tid, LabelID: l, Name: l, CreatedBy: "HUM-1"}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, labels := range [][]string{{"billing", "invoice-only"}, {"archived-only"}} {
+		if _, err := is.CreateIssue(ctx, store.Issue{Discussions: []string{testDiscussion}, TenantID: tid, Title: "Invoice run",
+			Labels: labels, TaskID: uuidV4(), CreatedBy: "HUM-1"}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := is.ListIssues(ctx, tid)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("issues: %v %v", all, err)
+	}
+	for _, it := range all {
+		if len(it.Labels) == 1 {
+			if _, _, err := is.ArchiveIssue(ctx, tid, it.Number, "HUM-1", now, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	task := uuidV4()
+	tagCard(t, e, tid, task, "lobby", "HUM-1", "")
+	if code, out := addTag(t, e, tid, task, "HUM-1", "billing"); code != http.StatusOK {
+		t.Fatalf("tag: %d %v", code, out)
+	}
+	if got := tagCounts(t, e, tid, "", "HUM-2"); !reflect.DeepEqual(got, map[string]int{"billing": 1}) {
+		t.Errorf("default: %v, want the topic's billing only", got)
+	}
+	if got := tagCounts(t, e, tid, "?kinds=all", "HUM-2"); !reflect.DeepEqual(got, map[string]int{"billing": 2, "invoice-only": 1}) {
+		t.Errorf("kinds=all: %v, want billing 2 (topic + issue) and invoice-only 1", got)
+	}
+	code, out := call(t, e, tid, http.MethodGet, "/v1/view/topic-tags?kinds=all", "HUM-2", nil)
+	if code != http.StatusOK || !reflect.DeepEqual(out["tags"], []any{map[string]any{"slug": "billing", "count": float64(2)},
+		map[string]any{"slug": "invoice-only", "count": float64(1)}}) {
+		t.Errorf("kinds=all order: %d %v, want most used first", code, out["tags"])
+	}
+	for _, q := range []string{"?kinds=topic", "?kinds=ALL", "?kinds=all,doc"} {
+		if code, out := call(t, e, tid, http.MethodGet, "/v1/view/topic-tags"+q, "HUM-2", nil); code != http.StatusBadRequest || out["error"] != "bad_kinds" {
+			t.Errorf("%s: %d %v, want 400 bad_kinds", q, code, out)
+		}
+	}
+}
+
+// Spec 209 row A3 on testkit Postgres (the Qto documents and their lock are
+// Postgres only): ?kinds=all counts a document's tags for a reader who may
+// open it, and a document locked to another person (rdb 0256) is not
+// counted; the default answer counts no document.
+// RED CONTROL: objectTagCountsSQL without its workspace_doc EXISTS (the
+// door skipped) -> the locked doc's tag is counted for another admin
+// (commit body).
+//
+//	go test ./internal/hub -run TopicTagsAllKindsDocLock -v   (SPOOL_TEST_PG_DSN)
+func TestTopicTagsAllKindsDocLock(t *testing.T) {
+	r := newDocLockRig(t)
+	owner, admin := r.viewers[0].hum, r.viewers[1].hum
+	for _, l := range []struct{ doc, tag string }{{r.locked, "locked-only"}, {r.locked, "both"}, {r.open, "open-doc"}, {r.open, "both"}} {
+		mustCall(t, r.e, r.tid, http.MethodPost, docTreeAPI+"/"+l.doc+"/tags", owner, map[string]any{"tag": l.tag}, 200)
+	}
+	for _, c := range []struct {
+		as, query string
+		want      map[string]int
+	}{
+		{owner, "?kinds=all", map[string]int{"both": 2, "locked-only": 1, "open-doc": 1}},
+		{admin, "?kinds=all", map[string]int{"both": 1, "open-doc": 1}},
+		{owner, "", map[string]int{}},
+	} {
+		if got := tagCounts(t, r.e, r.tid, c.query, c.as); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s topic-tags%s: %v, want %v", c.as, c.query, got, c.want)
+		}
+	}
+}

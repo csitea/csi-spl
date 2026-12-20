@@ -85,6 +85,7 @@ type MembershipSettings struct {
 	LinkPreviews     *string        `json:"link_previews,omitempty"`
 	EmailClient      *string        `json:"email_client,omitempty"`
 	PhoneApp         *string        `json:"phone_app,omitempty"`
+	PaneArrangement  *string        `json:"pane_arrangement,omitempty"`
 	IssueColumns     map[string]int `json:"issues_columns,omitempty"`
 	Diagnostics      *bool          `json:"diagnostics_enabled,omitempty"`
 	IssuesSort       *IssuesSort    `json:"issues_sort,omitempty"`
@@ -197,6 +198,9 @@ func overlayViewPrefs(base map[string]string, o MembershipSettings) map[string]s
 	}
 	if o.PhoneApp != nil {
 		vp[PrefPhoneApp] = *o.PhoneApp
+	}
+	if o.PaneArrangement != nil {
+		vp[PrefPaneArrangement] = *o.PaneArrangement
 	}
 	return vp
 }

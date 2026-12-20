@@ -480,6 +480,7 @@ func TestHumansPreferredLocale(t *testing.T) {
 				"link_previews":     {"off", "on", ""},            // topic e1f8f797, rdb 0120
 				"email_client":      {"outlook-web", "gmail", ""}, // SPL-1609, rdb 0193
 				"phone_app":         {"viber", "whatsapp", ""},    // SPL-1609, rdb 0193
+				"pane_arrangement":  {"stacked", "side", ""},      // SPL-8708, rdb 0408
 			} {
 				if got, err := h.ViewPref(ctx, hum, key); err != nil || got != "" {
 					t.Fatalf("unset %s %q %v", key, got, err)

@@ -221,7 +221,13 @@
 # @description a log line and the GO went out every minute, b27-01). Any refusal sends the holder one note on task
 # @description review-go (no GO, no REJECT: the judgement stays the
 # @description dispatcher's) and logs `<ts> review-go <msg_id> action=refused
-# @description rc=<n> ...`. A message seen once is never checked again. A
+# @description rc=<n> ...`. A message with a final line is never checked
+# @description again; a waiting hold is (SPL-8755): a WAIT row (rc 10) and a
+# @description hold rc 3 / 6 / 7 for a review-verified note that did not come
+# @description within REVIEW_GO_VERIFY_WAIT are checked again on each run,
+# @description while the message is within REVIEW_GO_MAX_AGE, until it GOes or
+# @description holds for a final reason; a re-check that holds or waits again
+# @description sends no second note and logs no second line. A
 # @description send that exits 5, 6 or 7 delivered the GO (its pane was not
 # @description rung): recorded as sent with a WARN naming the rc, never sent
 # @description again. A PASS for an author and sha that already have a PASS
@@ -339,11 +345,22 @@ _spl_review_go_holder() {
   spl_lease_holder_id
 }
 
-# _spl_review_go_seen <msg> <log>: 0 when automation.log already holds a PASS,
-# a WAIT, a POSTLAND or a review-go line for the message.
+# _spl_review_go_seen <msg> <log>: 0 when automation.log holds a FINAL line
+# for the message: a PASS or POSTLAND row, or a review-go line (a refusal,
+# a dedup) that is no waiting hold. A waiting hold is checked again on each
+# later run until it GOes, holds for a final reason or leaves the
+# REVIEW_GO_MAX_AGE window (SPL-8755; SPL-8655's GO went by hand): a WAIT
+# row (rc 10, the other seat) and an `action=refused` line whose why says
+# no review-verified note came within REVIEW_GO_VERIFY_WAIT (rc 3, 6 or 7,
+# the check of another box, _spl_review_go_xbox).
 _spl_review_go_seen() {
-  grep -qE "^(PASS|WAIT|POSTLAND) [^ ]+ $1 | review-go $1 " "$2" 2>/dev/null
+  awk -v m="$1" -v w="$SPL_REVIEW_GO_NOTE_WAIT" '
+    ($1 == "PASS" || $1 == "POSTLAND") && $3 == m { f = 1 }
+    $2 == "review-go" && $3 == m && !($4 == "action=refused" && index($0, w)) { f = 1 }
+    END { exit !f }' "$2" 2>/dev/null
 }
+# the why of a hold that waits for the other box's review-verified note
+SPL_REVIEW_GO_NOTE_WAIT="no review-verified note for this msg and sha"
 
 # _spl_review_go_postland <author|regex> <sha> <log>: 0 when automation.log
 # holds a POSTLAND row (`POSTLAND <ts> <msg_id> <task_id> <author_id> <sha>
@@ -1573,7 +1590,7 @@ _spl_review_go_xbox() {
       do_log "INFO msg $mid: rc $rc waits for a review-verified note from role seat 1 of $b (${age} of ${wait} min): $why" >&2
       return 11
     fi
-    _spl_review_go_hold "$@" "$rc" "$why; no review-verified note for this msg and sha from role seat 1 of $b (<x>-001@$b) within $wait min"
+    _spl_review_go_hold "$@" "$rc" "$why; $SPL_REVIEW_GO_NOTE_WAIT from role seat 1 of $b (<x>-001@$b) within $wait min"
     return "$rc"
   fi
   case "$rc" in
@@ -2556,6 +2573,9 @@ _spl_review_go_send() {
 _spl_review_go_wait() {
   local who="${REVIEW_GO_FROM:-${LEASE_ORCH:-$(spl_role_seat 1)}}" send="${REVIEW_GO_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
   local why="PASS by $8 verified for $7 ${9:0:12}; the GO waits for the other review seat(s): ${11}"
+  if grep -qE "^WAIT [^ ]+ $2 " "$5" 2>/dev/null; then
+    do_log "INFO msg $2: still WAIT (rc 10), logged and told before: $why"; return 0
+  fi
   if [[ "$6" == 1 ]]; then
     echo "PLAN WAIT msg $2 (rc 10): $why"
     return 0
@@ -2575,6 +2595,10 @@ _spl_review_go_hold() {
   if [[ "$dry" == 1 ]]; then
     echo "PLAN HOLD msg $mid (rc $rc): $why"
     return 0
+  fi
+  # a waiting hold checked again (SPL-8755) is told and logged once
+  if [[ "$why" == *"$SPL_REVIEW_GO_NOTE_WAIT"* ]] && grep -qF " review-go $mid action=refused rc=$rc " "$log" 2>/dev/null; then
+    do_log "INFO msg $mid: still held (rc $rc), logged and told before: $why"; return 0
   fi
   SPOOL_ROOT="$SPOOL_ROOT" bash "$send" --from "$who" --to "$holder" --kind note --task review-go \
     --body "REVIEW-GO HOLD (spec 157 rule 1, rc $rc): review msg $mid on task $task: $why. No GO sent; the next step is yours." \

@@ -1953,7 +1953,13 @@ async function unarchiveChannel(ctx, channel) {
 async function listIssues(ctx, { filter = {}, sort = '', dir = '', limit = 0, cursor = '' } = {}) {
   const { live, mock, issuesMock } = ctx
   const q = issueQuery(filter, sort, { dir, limit, cursor })
-  if (mock) return issuesMock().list(q)
+  if (mock) {
+    /* SPL-8717: a cold /m/<msg_id> asks which issue owns a topic before any
+       issues view bound the mock; fall back to the store that view binds
+       (as makeBlockerIssue does), never answer "not bound" */
+    const { createMockIssues } = await import('./issues.mjs')
+    return issuesMock((me) => createMockIssues({ me })).list(q)
+  }
   return live(`/v1/view/issues${q ? `?${q}` : ''}`)
 }
 

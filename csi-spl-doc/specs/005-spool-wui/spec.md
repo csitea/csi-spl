@@ -290,6 +290,15 @@ opening it.
   `node tests/unit/issue-key-links.test.mjs`, `tests/e2e/commit-links.test.mjs`,
   `go test ./internal/hub -run TestIssueListLastNumber`,
   `go test ./internal/store -run TestIssueLastNumber`.
+  A message link into an issue's own topic (channel `issues`) opens that issue
+  the same way (SPL-8717): `/m/<msg_id>` lands on `/issues?issue=<KEY>` with the
+  message shown and marked in the issue's discussion, and `/m/<task_id>` of the
+  topic opens the issue. The issue is looked up by the message's own topic
+  (`issueLookupTasks`, `utils/parent-section.mjs`), never by another topic open
+  on the right, which landed a link followed from that topic on the bare Issues
+  list (owner HUM-10, t1 5f8f3c32, msg 0ae8de3e). Check:
+  `node --test tests/unit/parent-section.test.mjs`,
+  `tests/e2e/msg-link-issue-topic.test.mjs`.
 - **FR-019** — Implemented (SPL-5889): a human is labelled by their name, never by the id
   when a name is known. The name is the roster's `display_name` (`GET /v1/view/roster`, the
   hub's join of first and last name), shown through `HumanName` / `useHumanNames`; the

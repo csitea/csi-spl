@@ -47,7 +47,7 @@ export function mayBeIssueTopic(msg) {
 }
 
 /** Is `target` the open topic this message is shown in? */
-function holdsMessage(target, m) {
+export function holdsMessage(target, m) {
   if (!target || typeof target !== 'object' || !target.taskId) return false
   const id = String(target.taskId)
   return String(m.task_id || '') === id
@@ -164,6 +164,23 @@ export function parentSectionHref(section, pathFor = (p) => p) {
   if (!section || !section.path) return ''
   const qs = new URLSearchParams(section.query || {}).toString()
   return String(pathFor(section.path) || section.path) + (qs ? '?' + qs : '') + (section.hash || '')
+}
+
+/**
+ * SPL-8717: the topic ids an issue lookup tries for this message, its own
+ * first: the reply's parent, its own task, then the open topic only when that
+ * topic holds the message. The open topic alone named the wrong issue (none)
+ * for a /m/<msg_id> link followed from another topic, and the link stopped on
+ * the bare Issues list.
+ * @param {unknown} msg
+ * @param {{ taskId?: string } | null} [target] the topic open on the right
+ * @returns {string[]}
+ */
+export function issueLookupTasks(msg, target = null) {
+  const m = msg && typeof msg === 'object' ? msg : {}
+  const ids = [parentTopicOf(m), String(m.task_id || '')]
+  if (holdsMessage(target, m)) ids.push(String(target.taskId))
+  return [...new Set(ids.filter(Boolean))]
 }
 
 /**

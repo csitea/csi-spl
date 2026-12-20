@@ -1059,6 +1059,8 @@ declare module '~/utils/parent-section.mjs' {
   export function parentSection(msg: unknown, opts?: { self?: string, target?: { taskId?: string, mode?: string, parentTaskId?: string } | null, issueKey?: string, topicLevel?: boolean }): ParentSection | null
   export function parentSectionHref(section: { path: string, query?: Record<string, string>, hash?: string } | null, pathFor?: (path: string) => string): string
   export function issueKeyForTask(list: unknown, taskId: string): string
+  export function issueLookupTasks(msg: unknown, target?: { taskId?: string } | null): string[]
+  export function holdsMessage(target: unknown, msg: Record<string, unknown>): boolean
 }
 
 declare module '~/utils/parent-section-open.mjs' {

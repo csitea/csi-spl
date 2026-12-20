@@ -3,7 +3,7 @@ import { useTopicStore } from '~/stores/topic'
 import { useSidePane } from '~/composables/useSidePane'
 import { withSessionRetry } from './live-follow.mjs'
 import { scrollRowToTop } from './pane-scroll.mjs'
-import { cardScrollDelta, hashOnlyLocation, issueKeyForTask, mayBeIssueTopic, parentSection, parentTopicOf } from './parent-section.mjs'
+import { cardScrollDelta, hashOnlyLocation, issueKeyForTask, issueLookupTasks, mayBeIssueTopic, parentSection } from './parent-section.mjs'
 
 /**
  * (SPL-15): what "Open parent section" does, loaded only when the
@@ -53,7 +53,11 @@ export async function openParentSection(msg, deps) {
   if (mayBeIssueTopic(msg)) {
     try {
       const list = await withSessionRetry(api, () => api.listIssues())
-      issueKey = issueKeyForTask(list, (open && open.taskId) || parentTopicOf(msg))
+      /* SPL-8717: the message's own topic, never an open topic that does not hold it */
+      for (const id of issueLookupTasks(msg, open)) {
+        issueKey = issueKeyForTask(list, id)
+        if (issueKey) break
+      }
     } catch {
       /* no answer: the Issues tab (or the retired #tasks) is still the place */
     }

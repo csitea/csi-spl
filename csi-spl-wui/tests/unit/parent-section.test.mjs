@@ -11,6 +11,7 @@ import {
   ISSUE_CHANNEL,
   isTopicStarter,
   issueKeyForTask,
+  issueLookupTasks,
   mayBeIssueTopic,
   parentChannelOf,
   parentKindOf,
@@ -115,6 +116,20 @@ describe('parentSection: an issue discussion', () => {
     assert.equal(issueKeyForTask(list, 'nope'), '')
     assert.equal(issueKeyForTask(null, TOPIC), '')
     assert.equal(issueKeyForTask(list, ''), '')
+  })
+
+  it('SPL-8717: looks the issue up by the message\'s own topic, not an open topic that does not hold it', () => {
+    const OTHER = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+    const msg = { msg_id: MSG, task_id: TOPIC, channel: 'issues' }
+    /* the owner's case: a /m/<msg_id> link followed from another open topic */
+    assert.deepEqual(issueLookupTasks(msg, { taskId: OTHER }), [TOPIC])
+    const list = { issues: [{ key: 'SPL-15', task_id: TOPIC }] }
+    assert.equal(issueLookupTasks(msg, { taskId: OTHER }).map((id) => issueKeyForTask(list, id)).find(Boolean), 'SPL-15')
+    /* a reply: its parent topic first, then its own task */
+    assert.deepEqual(issueLookupTasks({ msg_id: MSG, task_id: CHILD, parent_task_id: TOPIC }, null), [TOPIC, CHILD])
+    /* the open topic still counts when it holds the message */
+    assert.deepEqual(issueLookupTasks({ msg_id: OTHER, task_id: CHILD }, { taskId: OTHER }), [CHILD, OTHER])
+    assert.deepEqual(issueLookupTasks(null, null), [])
   })
 })
 

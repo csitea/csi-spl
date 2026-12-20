@@ -378,6 +378,11 @@
 #        before the PASS, it carries the GO condition) -> GO (was rc 10,
 #        WAIT on the lander); control: a real second seat (-reviewer) with
 #        that land brief still waits at rc 10, for the seat alone.
+#    59. a keyword a brief only reports or forbids (SPL-8595): RED CONTROL
+#        Defect / measured / quoted-advice / Do NOT shapes pass the owner-go
+#        scan; controls: a step that runs it holds, also a quote after
+#        "then run" or a clause break, and a `# Defect` comment in a fence;
+#        C4 reads the holder's `Scope as narrowed` section.
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -2411,7 +2416,7 @@ for p in 'do-provision|ctrl_provision' 'DRY_RUN=0|ctrl_toolchain'; do
   f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 52000000-0000-4000-8000-000000000002)
   run REVIEW_GO_MSG="$f"; refused "52. control: ${p#*|} still holds" $? 4 "owner-go keyword '${p%%|*}'"
 done
-# --- 58. a keyword that a brief only reports or forbids; C4 as the holder narrowed it (SPL-8595) -------------
+# --- 59. a keyword that a brief only reports or forbids; C4 as the holder narrowed it (SPL-8595) -------------
 # rc 4 held SPL-8471 (a-099's PASS b0a78a61): its brief names DRY_RUN=0 only
 # in its Defect text, a check's quoted Advice and a Do NOT line; and SPL-8507
 # (review 926ee0e0): ENV=prd only in its measurement line. rc 12 held
@@ -2437,42 +2442,46 @@ b58 ctrl_quoted_step 1 $'## Do\nRun "DRY_RUN=0 ./run -a do_x".'
 b58 ctrl_measured_then_run 1 $'## Do\nAfter it is measured, run `DRY_RUN=0 ./run -a do_x` -> 0 rows.'
 b58 ctrl_result_no_measure 1 $'## Do\n- `ENV=prd ./run -a do_spl_dispatch_check` on sat: fix what it prints.'
 b58 ctrl_defect_word_step 1 $'## Do\n1. Fix the defect, then run `ENV=prd ./run -a do_x`.'
+b58 ctrl_quote_after_then 1 $'## Do\n1. Check the output, then run "DRY_RUN=0 ./run -a do_x".'
+b58 ctrl_quote_after_comma 1 $'## Do\n1. Read the message; "DRY_RUN=0 ./run -a do_x" applies it.'
+b58 ctrl_fence_defect_comment 1 $'## Do\n```bash\n# Defect fix:\nDRY_RUN=0 ./run -a do_x\n```'
+b58 ctrl_fence_tilde_measurement 1 $'## Do\n~~~\n# Measurements\n~~~\nRun `DRY_RUN=0 ./run -a do_x`.'
 # shellcheck disable=SC2016 # the script is single-quoted on purpose
 env SPOOL_ROOT="$S" bash -c 'source "$1" || exit 97
   for b in "$2"/*.md; do _spl_review_go_owner_go "$b" c-002 >/dev/null; r=$?; echo "$(basename "$b" .md) $r"; done' _ "$FUNC" "$B58" >"$T/b58.out" 2>&1
 bad=$(awk '{ split($1, w, "-"); if (w[1] != $2) print }' "$T/b58.out")
 n=$(wc -l <"$T/b58.out")
-[[ -z "$bad" && $n == 17 ]] &&
-  pass "58. RED CONTROL: the 8 report / prohibition shapes pass the owner-go scan, the 9 keyword steps hold" ||
-  fail "58. scan n=$n (want 17), wrong: ${bad:-none} out=$(head -c 600 "$T/b58.out")"
+[[ -z "$bad" && $n == 21 ]] &&
+  pass "59. RED CONTROL: the 8 report / prohibition shapes pass the owner-go scan, the 13 keyword steps hold" ||
+  fail "59. scan n=$n (want 21), wrong: ${bad:-none} out=$(head -c 600 "$T/b58.out")"
 reset; abrief c-222 "$(cat "$B58/0-red_8471_donot_items.md")"$'\n\n'"$(cat "$B58/0-red_8471_defect.md")"
 f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 58000000-0000-4000-8000-000000000001)
 run REVIEW_GO_MSG="$f"; rc=$?
-(( rc == 0 && $(gos) == 1 )) && pass "58. RED CONTROL: the SPL-8471 brief shape passes [4] -> GO" ||
-  fail "58. 8471 shape rc=$rc out=$(tail -2 "$T/out")"
+(( rc == 0 && $(gos) == 1 )) && pass "59. RED CONTROL: the SPL-8471 brief shape passes [4] -> GO" ||
+  fail "59. 8471 shape rc=$rc out=$(tail -2 "$T/out")"
 reset; abrief c-222 "$(cat "$B58/1-ctrl_do_step.md")"
 f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 58000000-0000-4000-8000-000000000002)
-run REVIEW_GO_MSG="$f"; refused "58. control: a Do step that runs DRY_RUN=0 still holds" $? 4 "owner-go keyword 'DRY_RUN=0'"
+run REVIEW_GO_MSG="$f"; refused "59. control: a Do step that runs DRY_RUN=0 still holds" $? 4 "owner-go keyword 'DRY_RUN=0'"
 # C4: the reviewer brief's `Scope as narrowed` section names the tests C4 reads
 narrow() { printf '\n## Scope as narrowed (c-003 3d17abda)\n%s\n\n## Report\nSend the verdict.\n' "$1" >>"$S/g-111/lifetime/brief.md"; }
 c4brief=$'## Do\n1. Fix the pool.\n2. Tests: `bash csi-spl-orc/src/bash/tests/foo.tst.sh` and `bash csi-spl-orc/src/bash/features/spawn-agents/tests/test-tmux-close-window-windowless.sh`.'
 reset; abrief c-222 "$c4brief"; narrow "Only foo.tst.sh: the windowless test is out of this lane."
 f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 58000000-0000-4000-8000-000000000003)
 run REVIEW_GO_MSG="$f"; rc=$?
-(( rc == 0 && $(gos) == 1 )) && pass "58. RED CONTROL: a brief-named test the holder narrowed out, not in ran: -> GO" ||
-  fail "58. narrowed rc=$rc out=$(tail -2 "$T/out")"
+(( rc == 0 && $(gos) == 1 )) && pass "59. RED CONTROL: a brief-named test the holder narrowed out, not in ran: -> GO" ||
+  fail "59. narrowed rc=$rc out=$(tail -2 "$T/out")"
 reset; abrief c-222 "$c4brief"
 f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 58000000-0000-4000-8000-000000000004)
-run REVIEW_GO_MSG="$f"; refused "58. control: no Scope as narrowed, the brief-named test missing from ran:" $? 12 "test-tmux-close-window-windowless.sh"
+run REVIEW_GO_MSG="$f"; refused "59. control: no Scope as narrowed, the brief-named test missing from ran:" $? 12 "test-tmux-close-window-windowless.sh"
 reset; abrief c-222 "$c4brief"; narrow "Only the windowless test: test-tmux-close-window-windowless.sh."
 f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 58000000-0000-4000-8000-000000000005)
-run REVIEW_GO_MSG="$f"; refused "58. control: a narrowed-in brief-named test missing from ran:" $? 12 "test-tmux-close-window-windowless.sh"
+run REVIEW_GO_MSG="$f"; refused "59. control: a narrowed-in brief-named test missing from ran:" $? 12 "test-tmux-close-window-windowless.sh"
 reset; abrief c-222 "$c4brief"; narrow "Nothing named here, the lane is smaller."
 f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 58000000-0000-4000-8000-000000000006)
-run REVIEW_GO_MSG="$f"; refused "58. control: a Scope as narrowed that names no test changes nothing" $? 12 "test-tmux-close-window-windowless.sh"
+run REVIEW_GO_MSG="$f"; refused "59. control: a Scope as narrowed that names no test changes nothing" $? 12 "test-tmux-close-window-windowless.sh"
 reset; abrief c-222 "## Do"$'\n'"1. Fix it. Tests: \`bash csi-spl-orc/src/bash/tests/foo.tst.sh\`."; narrow "foo.tst.sh and bar.tst.sh."
 f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 58000000-0000-4000-8000-000000000007)
-run REVIEW_GO_MSG="$f"; refused "58. control: a test the narrowed scope adds is required" $? 12 "bar.tst.sh"
+run REVIEW_GO_MSG="$f"; refused "59. control: a test the narrowed scope adds is required" $? 12 "bar.tst.sh"
 
 # --- 53. the review-verified note of the other box (spec 206 F2, row R06, SPL-7833) -----------------------
 # vnote <file-ts> <from> <msg id> <line state> [brief text|-] [extra header tokens] [sha]: one

@@ -1201,7 +1201,9 @@ _spl_review_go_unplaced() {
 # line (its own cell, in a markdown table of 4 or more columns) nor the
 # next non-blank line holds a command (`./run`, `&&`, `-a do_`, terraform,
 # gcloud, sudo, make, cd, ...). Any other shape still holds: a new real test
-# description is a false hold to clear by hand, never a false go.
+# description is a false hold to clear by hand, never a false go. A fenced
+# line that opens with `#` (a shell comment) comes out indented one space, so
+# _spl_review_go_not_said never reads it as a Defect heading (SPL-8595 W2).
 _spl_review_go_instr() {
   python3 - "$1" <<'EOF_PY'
 import re, sys
@@ -1237,7 +1239,7 @@ for l in lines:
         skip = len(h.group(1)) if NARR.match(t) or NEVER.match(t) else 0
     elif skip or re.match(r"\s*>", l):
         continue
-    out.append(l)
+    out.append(" " + l if fence and l.startswith("#") else l)
 neg = r"(?i)\b(?:(?:(?:does|do|did|will|would|should|shall|may|might|can|could|must)\s+not|doesn't|don't|didn't|won't|cannot|can't|never)\s+|no(?:[^\S\n]+(?!(?:and|then|but|so)\b)\w[\w-]*){0,3}[^\S\n]+)apply\b"
 out += [re.sub(r"`[^`]*`\s*->", "", "\n".join(quote))]
 txt = "\n".join(out)
@@ -1359,14 +1361,18 @@ for l in sys.stdin.read().split("\n"):
 # or `n=<digit>`, a backticked span after that word, not right after run /
 # re-run / then / apply / execute / do, and followed by `->`, `→` or
 # `on <box>:` (a command and its result); (4) a `"..."` or `“...”` quote after Advice,
-# prints, printed, output, message, shows, warns or
-# suggests in the same line (a check's text quoted, not a step); (5) a
+# prints, printed, output, message, shows, warns or suggests in the same
+# line (a check's text quoted, not a step), unless a `,` `;` `:` `—` or
+# then / but / instead / otherwise / run / re-run / apply / execute / do sits
+# between that word (and its own label colon) and the quote; (5) a
 # prohibition: a sentence that opens (after marks) with Do not, Don't or Never
 # loses its words up to the first `,` `;` `:` (a colon right after the
 # opening word is its label), `—`, or then / but / instead / otherwise; what
 # follows still counts (`Never skip the plan; then run ...`). A line that is
 # only a `Do NOT:` / `Never:` label drops the list items right under it, up
-# to a blank or non-item line. Any other shape still holds.
+# to a blank or non-item line. A `#` line inside a ``` or ~~~ fence is no
+# heading (a bash comment `# Defect fix:` starts no Defect section). Any
+# other shape still holds.
 _spl_review_go_not_said() {
   python3 -c '
 import re, sys
@@ -1375,7 +1381,10 @@ HEAD = re.compile(r"(?i)^(?:defects?|measurements?)\b")
 LABEL = re.compile(MARK + r"(?i:defects?|measured|measurements?|observed|symptoms?|evidence)(?:\*\*)?\s*(?:\([^)]*\))?\s*(?:\*\*)?:")
 MEAS = re.compile(r"(?i)\b(?:measured|measurements?|observed)\b|\bn=[0-9]")
 RES = re.compile(r"`[^`\n]*`(?=\s*(?:->|→|on\s+[\w.@-]+:))")
-QUOTE = re.compile(r"(?i)(\b(?:advice|prints?|printed|output|message|shows|warns|suggests)\b[^\"“\n]*)(?:\"[^\"\n]*\"|“[^”\n]*”)")
+SAYS = r"\b(?:advice|prints?|printed|output|message|shows|warns|suggests)\b"
+QUOTE = re.compile(r"(?i)(" + SAYS + r"\s*:?)((?:(?!" + SAYS + r")[^\"“\n])*)(?:\"[^\"\n]*\"|“[^”\n]*”)")
+DOES = re.compile(r"(?i)[,;:—]|\b(?:then|but|instead|otherwise|run|re-run|apply|execute|do)\b")
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 NEG = re.compile(MARK + r"(?i:do\s+not|don[\x27\u2019]t|never)\b\s*(?::\s*)?")
 CUT = re.compile(r"(?i)[,;:—]|\b(?:then|but|instead|otherwise)\b")
 ITEM = re.compile(r"^\s*(?:[-*+]|[0-9]+[.)])\s")
@@ -1386,9 +1395,12 @@ def neg(s):
         return s
     c = CUT.search(s, m.end())
     return s[:m.start()] + (s[c.start():] if c else "")
-out, skip, items = [], 0, False
+out, skip, items, fence = [], 0, False, ""
 for l in sys.stdin.read().split("\n"):
-    h = re.match(r"(#{1,6})\s+(.*)", l)
+    f = FENCE.match(l)
+    if f and (not fence or f.group(1)[0] == fence[0] and len(f.group(1)) >= len(fence)):
+        fence = "" if fence else f.group(1)
+    h = not fence and not f and re.match(r"(#{1,6})\s+(.*)", l)
     if h and not (skip and len(h.group(1)) > skip):
         skip = len(h.group(1)) if HEAD.match(h.group(2).strip()) else 0
     if skip or LABEL.match(l):
@@ -1399,7 +1411,7 @@ for l in sys.stdin.read().split("\n"):
     m = MEAS.search(l)
     if m:
         l = RES.sub(lambda r: r.group(0) if r.start() < m.start() or STEP.search(l, 0, r.start()) else "", l)
-    l = QUOTE.sub(r"\1", l)
+    l = QUOTE.sub(lambda q: q.group(0) if DOES.search(q.group(2)) else q.group(1) + q.group(2), l)
     out.append("".join(neg(s) for s in re.split(r"(?<=[.!?])(?=\s)", l)))
 print("\n".join(out))
 '

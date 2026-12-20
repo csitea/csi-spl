@@ -262,8 +262,8 @@ func (s *Server) boxAsk(ctx context.Context, x *session, f wire.Frame) (askAnswe
 		return s.askCategory(ctx, x, f)
 	case "position":
 		return s.askPosition(ctx, x, f) // spec 153 3.22.7, fleet_ask_order.go
-	case "holds":
-		return s.askHolds(ctx, x, f) // spec 153 3.22.8, fleet_queue_view.go
+	case "holds", "holds_merge":
+		return s.askHolds(ctx, x, f) // spec 153 3.22.8, spec 206 held-markers 5.5; fleet_queue_view.go
 	default:
 		return s.askUpdate(ctx, x, f)
 	}

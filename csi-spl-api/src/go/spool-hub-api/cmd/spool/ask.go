@@ -12,7 +12,7 @@ import (
 )
 
 // askOps is every `spool ask` op, for the usage line.
-const askOps = "list put ack done decline raise escalate release dead queue pause enqueue lock-next renew reopen pool category holds position"
+const askOps = "list put ack done decline raise escalate release dead queue pause enqueue lock-next renew reopen pool category holds holds_merge position"
 
 // cmdAsk is `spool ask <op>` (CLE-77929): record, work or list the fleet's
 // asks to the orchestrator - the primitive do_spl_asks_* build on - and the
@@ -61,7 +61,7 @@ func cmdAsk(cfg *config.Config, args []string) int {
 	lease := fs.Int("lease", 0, "enqueue: the lease in seconds, 15..86400 (default 120)")
 	needsOwner := fs.Bool("needs-owner", false, "enqueue: the job waits for a human (needs_owner), never locked")
 	set := fs.Bool("set", false, "pool: write the fields given below (with --by)")
-	holds := fs.String("holds", "", `holds: the placer's whole map as a JSON object {"<ask_id>": "<reason>"}; {} clears every hold`)
+	holds := fs.String("holds", "", `holds: the placer's whole map as a JSON object {"<ask_id>": "<reason>"}; {} clears every hold. holds_merge: only the named asks, "" clears one`)
 	poolFields := askPoolFlags(fs)
 	above, below, ownerMsg := askPositionFlags(fs)
 	briefSHA, briefFile := askBriefFlags(fs)
@@ -96,11 +96,11 @@ func cmdAsk(cfg *config.Config, args []string) int {
 }
 
 // askHoldsFlag reads --holds: a JSON object of strings, required by the
-// holds op and refused with any other.
+// holds and holds_merge ops and refused with any other.
 func askHoldsFlag(op, raw string) (map[string]string, error) {
-	if op != "holds" {
+	if op != "holds" && op != "holds_merge" {
 		if raw != "" {
-			return nil, fmt.Errorf("ask: --holds goes with holds only")
+			return nil, fmt.Errorf("ask: --holds goes with holds or holds_merge only")
 		}
 		return nil, nil
 	}

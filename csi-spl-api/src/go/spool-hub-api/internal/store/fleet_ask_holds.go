@@ -16,14 +16,22 @@ import (
 // written, so a second tick with the same map writes nothing. The line is
 // what the placer reads (spl_spawn_q_rows): state queued, or acked with an
 // enqueued_at. A map key that is no row of the line is ignored.
+//
+// ask_op holds_merge (spec 206 held-markers section 5 item 5, SPL-8690) is
+// the same write with Merge set: only the asks the map names change (an
+// empty reason clears one), every other row keeps its reason. So two
+// writers that each name their own asks (the holder's whole-map holds and a
+// box's own P1 hold) no longer wipe each other's holds.
 
 // AskHoldsMax caps the map one holds op carries.
 const AskHoldsMax = 500
 
 // AskHolds is one holds op: the role's line in Fleet, the reasons by ask id.
+// Merge (holds_merge) leaves the rows the map does not name as they are.
 type AskHolds struct {
 	Fleet, Role string
 	Holds       map[string]string
+	Merge       bool
 }
 
 // FleetAskHolder is the hold write; Memory and Postgres implement it.
@@ -49,7 +57,11 @@ func askPlanHolds(line []FleetAsk, h AskHolds) []FleetAsk {
 		if a.Role != h.Role || !AskInLine(a) {
 			continue
 		}
-		if want := h.Holds[a.AskID]; want != a.HoldReason {
+		want, named := h.Holds[a.AskID]
+		if h.Merge && !named {
+			continue
+		}
+		if want != a.HoldReason {
 			a.HoldReason = want
 			out = append(out, a)
 		}

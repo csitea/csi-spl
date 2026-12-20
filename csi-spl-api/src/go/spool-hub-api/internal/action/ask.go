@@ -160,9 +160,9 @@ func askBody(in AskArgs) (json.RawMessage, error) {
 			return nil, fmt.Errorf("ask: %s", why)
 		}
 		v = map[string]any{"ask_id": in.AskID, "by": in.By, "work_kind": in.WorkKind, "category_path": in.CategoryPath}
-	case "holds":
+	case "holds", "holds_merge":
 		if !store.ValidAskAgent(in.By) || in.By == "" {
-			return nil, fmt.Errorf("ask: holds needs --by, the placer <ID>@<box>")
+			return nil, fmt.Errorf("ask: %s needs --by, the placer <ID>@<box>", in.Op)
 		}
 		if len(in.Holds) > store.AskHoldsMax {
 			return nil, fmt.Errorf("ask: --holds names at most %d asks", store.AskHoldsMax)

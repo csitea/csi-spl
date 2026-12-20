@@ -181,11 +181,14 @@ type askHoldsReq struct {
 
 // askHolds writes the placer's hold map (ask_op holds, spec 153 3.22.8,
 // C122); the answer's asks are the rows it wrote, none when nothing changed.
+// ask_op holds_merge (spec 206 held-markers section 5 item 5) writes only
+// the asks its map names, an empty reason clearing one; the rest keep theirs.
 func (s *Server) askHolds(ctx context.Context, x *session, f wire.Frame) (askAnswer, *issueErr) {
 	var in askHoldsReq
 	if err := json.Unmarshal(f.Ask, &in); err != nil {
 		return askAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", "ask must be {by, role, holds: {ask_id: reason}}"}
 	}
+	merge := f.AskOp == "holds_merge"
 	var ae *issueErr
 	if in.By, ae = s.resolveAgent(ctx, x.tenant, in.By, ""); ae != nil {
 		return askAnswer{}, ae
@@ -194,29 +197,30 @@ func (s *Server) askHolds(ctx context.Context, x *session, f wire.Frame) (askAns
 	if in.Role == "" {
 		in.Role = fleetQueueRole
 	}
-	if why := checkAskHolds(in); why != "" {
+	if why := checkAskHolds(in, merge); why != "" {
 		return askAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", why}
 	}
 	st, ok := s.o.Store.(store.FleetAskHolder)
 	if !ok {
 		return askAnswer{}, &issueErr{http.StatusNotImplemented, "unsupported", "this hub's store keeps no hold reasons"}
 	}
-	got, err := st.SetFleetAskHolds(ctx, x.tenant, store.AskHolds{Fleet: f.Fleet, Role: in.Role, Holds: in.Holds}, s.o.Now().UTC())
+	got, err := st.SetFleetAskHolds(ctx, x.tenant, store.AskHolds{Fleet: f.Fleet, Role: in.Role, Holds: in.Holds, Merge: merge}, s.o.Now().UTC())
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("fleet", f.Fleet).Msg("fleet ask holds")
 		return askAnswer{}, &issueErr{http.StatusInternalServerError, "internal", "asks unavailable"}
 	}
 	if len(got) > 0 {
 		s.o.Log.Info().Str("tenant", x.tenant).Str("box", x.box).Str("fleet", f.Fleet).Str("by", in.By).
-			Int("holds", len(in.Holds)).Int("written", len(got)).Msg("fleet ask holds")
+			Bool("merge", merge).Int("holds", len(in.Holds)).Int("written", len(got)).Msg("fleet ask holds")
 	}
 	return askAnswer{Fleet: f.Fleet, Asks: askRows(got)}, nil
 }
 
 // checkAskHolds is a holds request's shape: the writer, a role slug, at most
 // store.AskHoldsMax entries, each a lowercase ask id to a one-line reason of
-// 1..store.AskTextMax bytes.
-func checkAskHolds(in askHoldsReq) string {
+// 1..store.AskTextMax bytes; with merge an empty reason is taken too (it
+// clears that ask's hold).
+func checkAskHolds(in askHoldsReq, merge bool) string {
 	switch {
 	case !store.ValidAskAgent(in.By) || in.By == "":
 		return "by must be the placer, <ID>@<box>"
@@ -229,7 +233,7 @@ func checkAskHolds(in askHoldsReq) string {
 		if !store.AskIDRe.MatchString(id) {
 			return "each holds key must be an ask id (a lowercase UUID)"
 		}
-		if why == "" || len(why) > store.AskTextMax || !utf8.ValidString(why) || strings.ContainsAny(why, "\n\r") {
+		if (why == "" && !merge) || len(why) > store.AskTextMax || !utf8.ValidString(why) || strings.ContainsAny(why, "\n\r") {
 			return "each hold reason must be one line of 1..500 bytes"
 		}
 	}

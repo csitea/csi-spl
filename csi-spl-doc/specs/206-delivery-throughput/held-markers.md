@@ -65,7 +65,11 @@ waiting on`, so a far P1's prerequisite stayed held. Done in eb3c9dedf.
 3. A P1 on an agy, quota, cordon or silent-box hold counted as startable. Owner ruled A (poll 
 cc00cd61, msg 7e64bbe7): not startable. Done in eb3c9dedf.
 4. The room hold set no reason. Done in eb3c9dedf.
-5. `home_p1_send` sends a whole snapshot map, racing `holds_send` (`p:3289`). OPEN: the hub's 
-`holds` op replaces the whole map (`askPlanHolds`) and no other op writes `hold_reason`, so per-ask 
-needs a hub op and deploy first; its own issue (dispatch holder, STOP-5).
+5. `home_p1_send` sends a whole snapshot map, racing `holds_send` (`p:3289`): the hub's `holds` 
+op replaces the whole map (`askPlanHolds`), so the later send wipes the other's holds. Part 1 done 
+(SPL-8690): ask op `holds_merge` (`spool ask holds_merge --by <ID>@<box> --holds '{"<ask_id>": 
+"<why>"}'`), same body, line rules, `AskHoldsMax` cap and changed-rows-only write as `holds`, but 
+only the named asks change, an empty reason clears one, the rest keep theirs; `holds` unchanged 
+(`store.AskHolds.Merge`; tests `hub/fleet_ask_holds_merge_test.go`). Part 2 OPEN: the orc switch, 
+`home_p1_send` uses `holds_merge`, the whole map on a hub without it (live on dev and prd first).
 

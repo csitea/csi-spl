@@ -65,3 +65,22 @@ func holdsDecode(t *testing.T, raw json.RawMessage) map[string]any {
 	}
 	return m
 }
+
+// TestAskBodyHoldsMerge: holds_merge (spec 206 held-markers 5.5, SPL-8690)
+// builds the same body as holds, and refuses a missing --by by its own name.
+func TestAskBodyHoldsMerge(t *testing.T) {
+	in := AskArgs{Op: "holds_merge", By: "c-001@sat", Role: "orch", Holds: map[string]string{askID: ""}}
+	raw, err := askBody(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := holdsDecode(t, raw)
+	h, ok := got["holds"].(map[string]any)
+	if got["by"] != in.By || !ok || len(h) != 1 || h[askID] != "" {
+		t.Fatalf("body %v", got)
+	}
+	in.By = ""
+	if _, err := askBody(in); err == nil || !strings.Contains(err.Error(), "holds_merge needs --by") {
+		t.Fatalf("no by: err %v", err)
+	}
+}

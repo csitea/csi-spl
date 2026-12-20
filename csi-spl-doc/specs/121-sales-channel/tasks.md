@@ -317,6 +317,11 @@ prd before T302..T304. T306 (the sales agent) needs T104 and T304.
   T203's API, not SQL. Files: `csi-spl-cnf/csi-spl/{dev,prd}.env.yaml` and
   their rendered files. Done: `do_tpl_gen` + `git diff --exit-code`; the
   loader answers on dev, then prd.
+  State (SPL-8730, 2026-12-20): dev on since bfdf032e2a (loader 200 on
+  dev); prd on in the SPL-8730 commit, the owner's go (HUM-10, csitea
+  2f7b6ede, msg 2119c523). Left: the csitea `embed_customers` row on each
+  env (0 rows on dev and prd, 2026-12-20): the API needs the workspace
+  owner's session, so it goes to the seat that drives the owner's browser.
 - [ ] T208 **csi-web side, LAST lane of phase 2** (claude; needs T207 on
   dev for the dev deploy, on prd for the prd deploy). In the separate repo
   `/opt/csi/csi-web`, `csi-web-wui/src` only: the one script tag on

@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/msg"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/pollform"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
@@ -16,12 +17,15 @@ import (
 // an edit, an added emoji, a move or a merge into the topic, the undo of a
 // promote or a merge back into it, a visitor's embed post, and since SPL-4993
 // a fold, a kind change, a priority, a delete and a merge of the topic itself
-// (owner, msg f305bf70). A box send never comes here, so an agent that finishes after the
-// archive still reports, and Unarchive lifts the refusal with the stamp.
+// (owner, msg f305bf70). A box send comes here only when it asks a ```poll
+// (SPL-8651, archivedPollRefusal): an agent that finishes after the archive
+// still reports, and Unarchive lifts the refusal with the stamp.
 
 const (
 	topicArchivedToken  = "topic_archived"
 	topicArchivedDetail = "this topic is archived: unarchive it to add to it"
+	// topicArchivedPollDetail is a box poll's refusal: nothing was sent.
+	topicArchivedPollDetail = "this topic is archived: a poll asks nobody in it; nothing was sent"
 )
 
 // topicClosed answers whether any of ids names an archived topic, a card or
@@ -58,6 +62,30 @@ func (s *Server) wuiArchivedRefusal(ctx context.Context, tenant string, m *msg.M
 		return nil
 	}
 	return &frameRefusal{topicArchivedToken, http.StatusConflict, topicArchivedDetail}
+}
+
+// archivedPollRefusal refuses a box send whose body asks a ```poll in an
+// archived topic, a card or its thread, or anything under one, or in a DM
+// whose --ref is one (SPL-8651): a person is asked nothing from a closed
+// discussion. A plain report, result or note passes (spec 041 §3.1), and so
+// does the resend of a msg_id already stored. Only a body with a poll fence
+// reads the stamp.
+func (s *Server) archivedPollRefusal(ctx context.Context, tenant string, m *msg.Message, ref string) *frameRefusal {
+	if !pollform.Has(m.Body) {
+		return nil
+	}
+	closed, err := s.topicClosed(ctx, tenant, m.TaskID, ref)
+	if err != nil {
+		s.o.Log.Error().Err(err).Str("task_id", m.TaskID).Msg("box poll archive check")
+		return &frameRefusal{"internal", http.StatusInternalServerError, "topic unavailable"}
+	}
+	if !closed {
+		return nil
+	}
+	if _, _, err := s.o.Store.MessageTimes(ctx, tenant, m.MsgID); err == nil {
+		return nil
+	}
+	return &frameRefusal{topicArchivedToken, http.StatusConflict, topicArchivedPollDetail}
 }
 
 // topicTreeOpenDoor is topicOpenDoor for a write that takes the card's whole

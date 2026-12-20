@@ -27,9 +27,12 @@ import (
 // DM's ref, and only for a send a person would read.
 
 // sendTopicRefusal is onSend's topic step: the channel's box rule (spec 164
-// 5.1), then the pause.
+// 5.1), a poll into an archived topic (SPL-8651), then the pause.
 func (s *Server) sendTopicRefusal(ctx context.Context, x *session, env *wire.Envelope, m *msg.Message, f wire.Frame) *frameRefusal {
 	if rf := s.sendChannelBoxRefusal(ctx, x, env, m); rf != nil {
+		return rf
+	}
+	if rf := s.archivedPollRefusal(ctx, x.tenant, m, f.RefTaskID); rf != nil {
 		return rf
 	}
 	return s.topicPausedRefusal(ctx, x, env, m, f)

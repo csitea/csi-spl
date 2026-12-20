@@ -90,3 +90,21 @@ func mustCompile(t *testing.T, re string) *regexp.Regexp {
 	}
 	return r
 }
+
+// Has is true for a ```poll fence outside another fence, a form or not
+// (SPL-8651), and false for none or one quoted inside another fence.
+func TestHas(t *testing.T) {
+	for body, want := range map[string]bool{
+		"```poll\nGo?\n(A) Go\n```":      true,
+		"text\n```poll\nno options\n```": true,
+		"```poll\nnever closed":          true,
+		"":                               false,
+		"plain":                          false,
+		"text ```poll inline":            false,
+		"````md\n```poll\nGo?\n(A) Go\n```\n````": false,
+	} {
+		if got := Has(body); got != want {
+			t.Errorf("Has(%q) = %v, want %v", body, got, want)
+		}
+	}
+}

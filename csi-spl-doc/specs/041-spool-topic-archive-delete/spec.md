@@ -64,6 +64,16 @@ Two additions the same evening (relayed by CLE-001):
   topic stays archived. (Gmail brings a thread back on a new reply; here the owner did not
   ask for it, and an agent reply un-archiving a topic a human put away is the surprise the
   soft delete exists to prevent.) **INFERRED** — say so if you want the Gmail rule.
+- **An agent asks nothing in an archived topic** (SPL-8651, reflection 2026-12-19 row 1;
+  owner msgs 7d64e662 and 7975f38d: "ignore this discussion it was arhived", "this
+  discussion is closed"). A box send whose body carries a ```poll fence (outside any
+  other fence; grammar `csi-spl-wui/src/utils/poll.mjs`, hub port `internal/pollform`
+  `Has`) into an archived topic, a card or its thread, anything under one at any depth,
+  or a DM whose `--ref` is one, is refused with `409 topic_archived` before anything is
+  claimed, stored or delivered (`hub/topic_archived_input.go` `archivedPollRefusal`, the
+  topic step of `ws.go` `onSend`). The plain report, result or note of the point above
+  still lands; a resend of a msg_id already stored passes. Test:
+  `hub/topic_archived_poll_test.go` `TestBoxPollToArchivedTopicIsRefused`.
 - **Found again**: the **Archive** entry in the left rail (icon: Material "archive", the
   Gmail glyph) opens `/archive`: every archived card of the tenant the viewer may read,
   newest archived first, each with **Unarchive**. There is no **Delete** here: the owner's
@@ -328,4 +338,4 @@ latest line, not the card), `TestZombieTopicsOpenScope`
 `order` or `scope` is 400) in
 `csi-spl-api/src/go/spool-hub-api/internal/hub/zombie_topics_test.go`.
 
-<!-- version: 0.3.2 · updated: 2026-11-14 · last-edit: 2026-11-14T23:10:00Z -->
+<!-- version: 0.3.3 · updated: 2026-12-20 · last-edit: 2026-12-20T09:42:03Z -->

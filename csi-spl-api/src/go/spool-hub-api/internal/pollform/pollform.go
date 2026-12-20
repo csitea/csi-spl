@@ -125,9 +125,28 @@ func bareWhy(qs []*question) string {
 // form, one line per problem; nil when they would, or when there is none. A
 // ```poll inside another fence is that fence's content.
 func Problems(body string) []string {
-	lines := strings.Split(strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\r", "\n"), "\n")
+	lines, at := polls(body)
 	var out []string
-	forms := 0
+	for n, p := range at {
+		if s := formProblem(lines, p[0], p[1], n+1); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// Has answers whether body carries a ```poll fence outside any other fence,
+// a form or not: the archive refuses a box send that asks one (SPL-8651).
+func Has(body string) bool {
+	_, at := polls(body)
+	return len(at) > 0
+}
+
+// polls is body's lines and each ```poll fence outside another fence: its
+// opening line and its closer (-1: never closed, the last one walked).
+func polls(body string) ([]string, [][2]int) {
+	lines := strings.Split(strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\r", "\n"), "\n")
+	var at [][2]int
 	for i := 0; i < len(lines); i++ {
 		open := openRE.FindStringSubmatch(lines[i])
 		fence := open
@@ -139,17 +158,14 @@ func Problems(body string) []string {
 		}
 		end := closer(lines, i, len(fence[1]))
 		if open != nil {
-			forms++
-			if p := formProblem(lines, i, end, forms); p != "" {
-				out = append(out, p)
-			}
+			at = append(at, [2]int{i, end})
 		}
 		if end < 0 {
 			break
 		}
 		i = end
 	}
-	return out
+	return lines, at
 }
 
 // formProblem is the problem of the forms-th ```poll fence opened on line i

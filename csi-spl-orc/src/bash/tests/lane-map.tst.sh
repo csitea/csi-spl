@@ -1039,6 +1039,30 @@ for sig in INT TERM; do
     fail "a scan stopped by $sig left $left temp entr(ies) under TMPDIR ($mid there during the scan, scan pid '${sp}'): $(ls -A "$td" | tr '\n' ' ')"
 done
 
+# 24. LANE_ARCHIVED_TOPICS (SPL-8774): the archive state of each discussion,
+#     `<id> TAB <rc> TAB <at>`, the placer's read; no map. The spawn's
+#     lane-row topic fallback takes only rc 1 (live). A hub that does not
+#     answer is rc 2 for each id, never live.
+AT_A=feb11733-ec39-490e-a4eb-5ad415c24658 AT_L=db3b180a-1584-4145-973a-a7c416fc9900
+cat >"$T/bin/hub-arch" <<STUB
+#!/usr/bin/env bash
+echo "\$*" >>"$T/hub/arch.calls"
+[ "\${HUB_DOWN:-0}" = 1 ] && { echo "dial: connection refused" >&2; exit 1; }
+printf '{"fleet":"main","lanes":[],"topics":[{"topic":"%s","full":"%s","topic_archived_at":"2026-12-20T22:00:00Z"},{"topic":"%s","full":"%s"}]}\n' $AT_A $AT_A $AT_L $AT_L
+STUB
+chmod +x "$T/bin/hub-arch"
+out="$(on pc do_spl_lane_map "${F[@]}" LANE_HUB_CMD="$T/bin/hub-arch" LANE_ARCHIVED_TOPICS="$AT_A,$AT_L,not-an-id" 2>/dev/null)"; rc=$?
+want="$(printf '%s\t0\t2026-12-20T22:00:00Z\n%s\t1\t' "$AT_A" "$AT_L")"
+[[ $rc -eq 0 && "$out" == "$want" ]] && pass "archived read: one line per discussion id, archived rc 0 with its stamp, live rc 1, no map" ||
+  fail "archived read (rc=$rc): $(cat -A <<<"$out")"
+[[ "$(cat "$T/hub/arch.calls")" == "lane --fleet main --archived --topics $AT_A,$AT_L,not-an-id" ]] &&
+  pass "...one batch hub call (--archived --topics)" || fail "archived read calls: $(cat "$T/hub/arch.calls")"
+out="$(on pc do_spl_lane_map "${F[@]}" LANE_HUB_CMD="$T/bin/hub-arch" HUB_DOWN=1 LANE_ARCHIVED_TOPICS="$AT_L" 2>/dev/null)"
+[[ "$out" == "$AT_L"$'\t'2$'\t'* ]] && pass "...a hub that does not answer is rc 2 (unread), never live" ||
+  fail "archived read, hub down: $(cat -A <<<"$out")"
+out="$(on pc do_spl_lane_map LANE_ARCHIVED_TOPICS="$AT_L" 2>&1)"; rc=$?
+[[ $rc -eq 1 && "$out" == *"no fleet hub"* ]] && pass "...no fleet: refused, exit 1" || fail "archived read, no fleet (rc=$rc): $out"
+
 echo
 if [ "$fails" -eq 0 ]; then echo "lane-map: all passed"; exit 0; fi
 echo "lane-map: $fails FAILED"; exit 1

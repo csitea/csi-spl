@@ -50,6 +50,7 @@
 # @param LANE_ALL (optional) - 1 also lists done rows (the hub keeps them a week) and the older rows the table hides
 # @param LANE_CHECK (optional) - comma-separated paths the caller is about to own; exit 3 on an overlap with another live lane, exit 4 when none overlaps but a live build lane has no files recorded
 # @param LANE_AGENT (optional) - the caller's own id, skipped by LANE_CHECK
+# @param LANE_ARCHIVED_TOPICS (optional) - comma-separated discussion ids: print only their archive state, one `<id> TAB <rc> TAB <at>` line each (spl_lane_topics_archived, SPL-8774), no map
 # @param LANE_REPO_DIRS (optional) - space-separated repos whose local worktrees join the map; default the repo holding this tree
 # @param LANE_WT_JOBS (optional) - how many lane worktrees --check reads at a time, default 8
 # @param LANE_HUB_CMD (optional, tests) - replaces the hub call: gets `lane <args>`, prints the hub's answer
@@ -77,6 +78,7 @@ do_spl_lane_map() {
   local rows hub_json="" fmt="${LANE_FORMAT:-table}" rc=0 live_here load
   [[ "$fmt" =~ ^(table|json)$ ]] || { do_log "FATAL LANE_FORMAT must be table or json"; return 1; }
   spl_lane_init || return 1
+  [[ -z "${LANE_ARCHIVED_TOPICS:-}" ]] || { spl_lane_topics_archived "$LANE_ARCHIVED_TOPICS"; return; }
   if [[ "$LANE_MODE" == hub ]]; then
     if spl_lane_hub_read; then
       LANE_HUB_STATE=ok hub_json="$LANE_HUB_JSON"
@@ -109,6 +111,28 @@ do_spl_lane_map() {
     spl_lane_check "$rows" "$load" || rc=$?
   fi
   return "$rc"
+}
+
+# spl_lane_topics_archived IDS: the archive state of each comma-separated
+# discussion id, one `<id> TAB <rc> TAB <at>` line per id, as the placer reads
+# it (spl_spawn_topics_state, one batch; spl_spawn_topic_archived per id from
+# an older hub): rc 0 archived at <at>, 1 live, 2 no readable answer (<at> is
+# its last line), 3 a too-old binary or hub. The spawn's lane-row topic
+# fallback (_spawn_lane_issue_topic, SPL-8774) takes only an rc 1 id: a done
+# lane's row still names a discussion archived since (t1 feb11733, 316 rows).
+spl_lane_topics_archived() {  # IDS
+  local id m rc at
+  local -a ids=()
+  [[ "$LANE_MODE" == hub ]] || { do_log "FATAL no fleet hub on this machine: no archive state to read"; return 1; }
+  declare -F spl_spawn_topic_archived >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place.func.sh"
+  IFS=, read -r -a ids <<<"$1"
+  spl_spawn_topics_state archived "${ids[@]}"
+  for id in "${ids[@]}"; do
+    [[ "$id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || continue
+    m="${SPL_SPAWN_TOPICS_MEMO[$id]-${SPL_SPAWN_TOPICS_MEMO[@down]-}}"
+    if [[ -z "$m" ]]; then rc=0; at="$(spl_spawn_topic_archived "$id")" || rc=$?; m="$rc"$'\t'"$at"; fi
+    printf '%s\t%s\n' "$id" "$m"
+  done
 }
 
 # LANE_MODE hub|local, LANE_HUB_STATE ok|unreachable|off, and the hub call's

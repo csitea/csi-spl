@@ -22,6 +22,11 @@
 #       set it done, keeping its other fields (exit-clean); a role seat
 #       (c-001..c-003, or an id in the dispatch lease.conf) is a no-op: the
 #       rotation successor carries the same id, so its lane never ends
+#   lane-map.sh archived --topics <id,...>
+#       the hub's archive state of each discussion, one `<id> TAB <rc> TAB <at>`
+#       line per id, the placer's read (spl_spawn_topic_archived): rc 0
+#       archived at <at>, 1 live, 2 no readable answer, 3 a too-old binary
+#       or hub (SPL-8774: the spawn's lane-row topic fallback)
 #
 # The action runs as the desk user, spool_desk_user (SPOOL_DESK_USER, else
 # $SPOOL_BOX_USER; spec 069 section 8.3): the desk keys that sign the hub call
@@ -38,10 +43,10 @@ _here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 . "$_here/../lib/spool-env.inc.sh"
 SPOOL_ENV_NO_BINS=1 spool_env_resolve
 
-usage() { sed -n '9,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 64; }
+usage() { sed -n '9,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 
 verb=list
-case "${1:-}" in list|put|done) verb="$1"; shift ;; -h|--help) usage ;; esac
+case "${1:-}" in list|put|done|archived) verb="$1"; shift ;; -h|--help) usage ;; esac
 vars=()
 quiet=()
 while [ $# -gt 0 ]; do
@@ -55,6 +60,7 @@ while [ $# -gt 0 ]; do
     --topic)  vars+=("LANE_TOPIC=${2:-}"); shift 2 ;;
     --issue)  vars+=("LANE_ISSUE=${2:-}"); shift 2 ;;
     --origin-issue) vars+=("LANE_ORIGIN_ISSUE=${2:-}"); shift 2 ;;
+    --topics) vars+=("LANE_ARCHIVED_TOPICS=${2:-}"); shift 2 ;;
     --json)   vars+=("LANE_FORMAT=json"); shift ;;
     --all)    vars+=("LANE_ALL=1"); shift ;;
     *) echo "lane-map.sh: unknown argument '$1'" >&2; usage ;;
@@ -67,7 +73,12 @@ case "$verb" in
 esac
 _lane_agent=""
 for _v in "${vars[@]}"; do case "$_v" in LANE_AGENT=*) _lane_agent="${_v#LANE_AGENT=}" ;; esac; done
-if [ "$verb" != list ] && ! spl_is_agent_id "$_lane_agent"; then
+_lane_topics=""
+for _v in "${vars[@]}"; do case "$_v" in LANE_ARCHIVED_TOPICS=*) _lane_topics="${_v#LANE_ARCHIVED_TOPICS=}" ;; esac; done
+if [ "$verb" = archived ] && [ -z "$_lane_topics" ]; then
+  echo "lane-map.sh: archived needs --topics <id,...>" >&2; exit 64
+fi
+if [ "$verb" != list ] && [ "$verb" != archived ] && ! spl_is_agent_id "$_lane_agent"; then
   echo "lane-map.sh: $verb needs --agent <ID>" >&2; exit 64
 fi
 

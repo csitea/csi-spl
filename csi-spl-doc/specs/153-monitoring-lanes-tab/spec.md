@@ -2489,6 +2489,29 @@ Cases (`spawn-agents/tests/test-spawn-lane-review-row.sh`, a stub
 - Red control: on master 8fc74467b, 13 of 16 fail (one put of the hash, no
   second put, no WARN); the control C136 passes.
 
+Amendment (2026-12-21, SPL-8774): the retry never takes an archived
+discussion. Seen 2026-12-20: a-780@sat and a-783@sat, the R7 seats of
+SPL-8737, were put on the archived t1 discussion feb11733: their brief's
+topic was refused and the Author's DONE row still named feb11733
+(`lane-map.sh list --all --json` on 2026-12-20 23:16Z and again 2026-12-21:
+0 live rows and 316 done rows name it). Now `_spawn_lane_issue_topic`
+reads the archive state of every candidate discussion in one call,
+`lane-map.sh archived --topics <id,...>` (`do_spl_lane_map` with
+`LANE_ARCHIVED_TOPICS`, the placer's read `spl_spawn_topics_state` /
+`spl_spawn_topic_archived`), and takes only one the hub reads as live: the
+Author's live row before its done one, else the one live discussion every
+other row names. An archived discussion, or one whose state could not be
+read, is skipped with one line in `lane.log`; nothing left is no second
+put and the WARN above. Not changed: the hub still accepts a lane row on an
+archived discussion; refusing it there is a `csi-spl-api` follow-up.
+Cases: `test-spawn-lane-review-row.sh` section 7 (a done row on an
+archived discussion is skipped, also as the Author's; a live discussion
+beside it is taken; the Author's live row before its done one; an unread
+state is no retry) and `tests/lane-map.tst.sh` section 24 (one line per id,
+rc 0 archived / 1 live / 2 unread, one batch hub call). Red control: on
+origin/master 6f3214754 the review-row file fails 11 of 35 and the lane-map
+section 4 of 4.
+
 ### 3.27 Sort and filter as the Event log; Refresh where Clear log is (SPL-5276)
 
 Owner HUM-10, t1 e1e97af9 (03:54Z): msg 7ccb6bfa "Sorting and filtering in

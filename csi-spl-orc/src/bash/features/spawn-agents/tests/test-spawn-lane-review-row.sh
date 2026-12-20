@@ -6,7 +6,10 @@
 # Now a refused put retries with the discussion of the issue's other lane (the
 # Author: lane first), and a row still not written says so in ONE WARN line in
 # <ID>/lane-unlinked.log. The hub is a stub lane-map.sh: a put lands only for a
-# topic in $FAKE_GOOD, `list` prints $FAKE_LIST.
+# topic in $FAKE_GOOD, `list` prints $FAKE_LIST, `archived` reads every topic
+# live but those in $FAKE_ARCHIVED (rc 0) and $FAKE_UNREAD (rc 2).
+# SPL-8774: the retry never takes an archived discussion (t1 feb11733: 316
+# done rows named it, two R7 seats were put there on 2026-12-20).
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -18,6 +21,16 @@ cat >"$FAKE/scripts/lane-map.sh" <<'EOF'
 #!/usr/bin/env bash
 verb="$1"; shift
 if [ "$verb" = list ]; then echo list >>"$FAKE_CALLS"; cat "$FAKE_LIST"; exit 0; fi
+if [ "$verb" = archived ]; then
+  [ "$1" = --topics ] || exit 64
+  echo "$2" >>"$FAKE_CALLS.arch"
+  for t in ${2//,/ }; do
+    case " ${FAKE_ARCHIVED:-} " in *" $t "*) printf '%s\t0\t2026-12-20T22:00:00Z\n' "$t"; continue ;; esac
+    case " ${FAKE_UNREAD:-} " in *" $t "*) printf '%s\t2\thub did not answer\n' "$t"; continue ;; esac
+    printf '%s\t1\t\n' "$t"
+  done
+  exit 0
+fi
 while [ $# -gt 0 ]; do [ "$1" = --topic ] && t="$2"; shift; done
 echo "put ${t:-}" >>"$FAKE_CALLS"
 case " ${FAKE_DOWN:-} " in *" ${t:-none} "*) echo "[WARN] lane not written (live): hub did not answer"; exit 2 ;; esac
@@ -26,7 +39,7 @@ case " $FAKE_GOOD " in *" ${t:-none} "*) echo "[OK] lane put"; exit 0 ;; esac
 echo "[WARN] lane not written (live): bad_frame: topic ${t:-} names no single discussion (rdb 0264: a lane needs one)"
 exit 2
 EOF
-export FAKE_CALLS FAKE_LIST="$T_TMP/list.json" FAKE_GOOD FAKE_DOWN="" FAKE_SLOW=""
+export FAKE_CALLS FAKE_LIST="$T_TMP/list.json" FAKE_GOOD FAKE_DOWN="" FAKE_SLOW="" FAKE_ARCHIVED="" FAKE_UNREAD=""
 # shellcheck source=../scripts/spawn-core.inc.sh
 . "$T_SCRIPTS/spawn-core.inc.sh"
 row() { printf '{"agent_id":"%s","agent_box":"%s","topic":"%s","issue_key":"%s","state":"%s"}' "$1" "${5:-box-a}" "$2" "$3" "$4"; }
@@ -106,4 +119,35 @@ FAKE_DOWN=""; FAKE_SLOW="$E"
 eq "timeout on a good topic: one put, no list" "put $E" "$(put c-861 "${REVIEW/$H/$E}" "$E")"
 has "...WARN" "WARN: LANE ROW REFUSED: c-861" "$(warn c-861)"
 FAKE_SLOW=""
+
+# 7. SPL-8774: an archived discussion is never the retry (t1 feb11733).
+A=feb11733-ec39-490e-a4eb-5ad415c24658
+FAKE_GOOD="$A $D $E"; FAKE_ARCHIVED="$A"
+# (a) the only other lane is a done row on an archived discussion: skipped
+lanes "$(row c-679 "$A" SPL-8737 "done")"
+eq "(a) a done row on an archived discussion is no retry" "put $H list" "$(put c-870 "${REVIEW//SPL-5273/SPL-8737}" "$H")"
+has "...one WARN line" "WARN: LANE ROW REFUSED: c-870" "$(warn c-870)"
+hasnt "...no retry with the archived discussion" "nor with $A" "$(warn c-870)"
+has "...lane.log says why it was skipped" "$A not taken from SPL-8737's other lane: archived at" "$(cat "$SPOOL_ROOT/c-870/lane.log" 2>/dev/null)"
+eq "...one archive read for the issue's topics" "$A" "$(cat "$T_TMP/calls-c-870.arch" 2>/dev/null)"
+# ...nor when it is the Author's row
+lanes "$(row c-815 "$A" SPL-5273 "done")"
+eq "(a) the Author's done row on an archived discussion is no retry" "put $H list" "$(put c-871 "$REVIEW" "$H")"
+# (b) a live row on a live discussion beside it: that one
+lanes "$(row c-679 "$A" SPL-8737 "done")" "$(row c-680 "$D" SPL-8737 live)"
+eq "(b) the live discussion, not the archived one" "put $H list put $D" "$(put c-872 "${REVIEW//SPL-5273/SPL-8737}" "$H")"
+# ...two other discussions, one archived: the one left is no guess
+lanes "$(row c-901 "$A" SPL-5273 "done")" "$(row c-902 "$E" SPL-5273 "done")"
+eq "(b) one live discussion of two, no Author: that one" "put $H list put $E" "$(put c-873 "${REVIEW/Author: c-815@box-a/}" "$H")"
+# ...the Author's archived row loses to its other row on a live discussion
+lanes "$(row c-815 "$A" SPL-5273 "done")" "$(row c-815 "$D" SPL-5273 "done")"
+eq "(b) the Author's archived row is passed over" "put $H list put $D" "$(put c-874 "$REVIEW" "$H")"
+# (c) a read that failed counts none: no guess
+FAKE_ARCHIVED=""; FAKE_UNREAD="$D"; lanes "$(row c-815 "$D" SPL-5273 live)"
+eq "(c) an unread archive state is no retry" "put $H list" "$(put c-875 "$REVIEW" "$H")"
+has "...lane.log says so" "its archive state is unread" "$(cat "$SPOOL_ROOT/c-875/lane.log" 2>/dev/null)"
+FAKE_UNREAD=""
+# The Author's live row wins over its done one, both live discussions
+lanes "$(row c-815 "$D" SPL-5273 "done")" "$(row c-815 "$E" SPL-5273 live)"
+eq "the Author's live row before its done one" "put $H list put $E" "$(put c-876 "${REVIEW/c-815@box-a/c-815}" "$H")"
 t_done

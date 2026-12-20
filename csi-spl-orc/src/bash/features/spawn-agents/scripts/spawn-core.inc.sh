@@ -491,7 +491,8 @@ _spawn_lane_put() {
 # discussion (c-845: `Topic:` = the relay hash of archived-seats-free), so
 # the hub refuses the row (rdb 0264, SPL-5353). A put the hub refused for its
 # topic (_SPAWN_LANE_TOPIC_REFUSED in its output) is tried once more with the
-# discussion of the issue's other lane (_spawn_lane_issue_topic); a hub that
+# discussion of the issue's other lane (_spawn_lane_issue_topic), never an
+# archived one (SPL-8774); a hub that
 # did not answer, or answered after the timeout, refused nothing, so its topic
 # is never replaced (R7 c-053 B1). A row still not written is ONE WARN line in
 # <ID>/lane-unlinked.log, not only lane.log; spawn-remote relays it when the
@@ -501,7 +502,7 @@ _spawn_lane_put_live() {
   local repo="$1" scope="$2" topic="$3" issue="$4" origin="$5" log="$6" alt=""
   _spawn_role_seat_discussion "$repo" "$scope" "$topic" "$log" && return 0
   _spawn_lane_put_once "$repo" "$scope" "$topic" "$issue" "$origin" >"$log" 2>&1 && return 0
-  grep -qE "$_SPAWN_LANE_TOPIC_REFUSED" "$log" 2>/dev/null && alt="$(_spawn_lane_issue_topic "$issue" "$topic")"
+  grep -qE "$_SPAWN_LANE_TOPIC_REFUSED" "$log" 2>/dev/null && alt="$(_spawn_lane_issue_topic "$issue" "$topic" 2>>"$log")"
   if [ -n "$alt" ]; then
     echo "lane row of ${TITLE}: topic ${topic:-<none>} refused; again with ${alt}, the discussion of ${issue}'s other lane" >>"$log"
     _spawn_lane_put_once "$repo" "$scope" "$alt" "$issue" "$origin" >>"$log" 2>&1 && return 0
@@ -541,23 +542,43 @@ _spawn_lane_put_once() {  # REPO SCOPE TOPIC ISSUE ORIGIN
 # _spawn_lane_issue_topic ISSUE REFUSED: the discussion of ISSUE's other lane
 # in the fleet lane map, the one a review lane reviews: the row of the brief's
 # `Author:` lane (on its box when the line names one, `c-815@<box>`: one id
-# can hold a row on two boxes, R7 c-053 N2), else the one discussion every
-# other row of ISSUE names. "" for no issue, no such row or two discussions
-# with no Author: no guess.
+# can hold a row on two boxes, R7 c-053 N2), its live row before a done one,
+# else the one discussion every other row of ISSUE names. Only a discussion
+# the hub reads as live counts (`lane-map.sh archived`, SPL-8774): a done
+# lane's row keeps naming a discussion archived since (t1 feb11733: 316 done
+# rows, two R7 seats put there on 2026-12-20), and a failed read counts none.
+# "" for no issue, no such row, or two discussions with no Author: no guess.
+# Each skipped discussion is one line on stderr (the caller's lane.log).
 _spawn_lane_issue_topic() {
-  local issue="$1" refused="$2" author="" abox="" b a
+  local issue="$1" refused="$2" author="" abox="" b a rows ids t k rc
+  local -A live=()
   [ -n "$issue" ] || return 0
   for b in "$BRIEF" "${SPOOL_ROOT:-}/${TITLE:-}/lifetime/brief.md"; do
     [ -z "$author" ] && [ -r "$b" ] || continue
     a="$(grep -m1 -iE '^Author:' "$b" | grep -oE '\b[acgmq]-[0-9]{3}(@[a-z0-9][a-z0-9-]{0,31})?' | grep -v "^${TITLE}\(@\|\$\)" | sed -n 1p)"
     author="${a%%@*}"; [[ "$a" == *@* ]] && abox="${a#*@}"
   done
-  timeout 60 bash "${_SP_DIR}/lane-map.sh" list --all --json 2>/dev/null |
+  # A <topic> line per Author row (live first), then R <topic> per row
+  rows="$(timeout 60 bash "${_SP_DIR}/lane-map.sh" list --all --json 2>/dev/null |
     jq -r --arg k "$issue" --arg me "$TITLE" --arg a "$author" --arg ab "$abox" --arg no "$refused" '
       [.lanes[]? | select(.issue_key == $k and .agent_id != $me and .topic != $no
         and (.topic // "" | test("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")))] as $r
-      | ([$r[] | select(.agent_id == $a and ($ab == "" or .agent_box == $ab)) | .topic] | first)
-        // ([$r[].topic] | unique | if length == 1 then .[0] else empty end) // empty' 2>/dev/null
+      | ([$r[] | select(.agent_id == $a and ($ab == "" or .agent_box == $ab))]
+          | sort_by(if .state == "live" then 0 else 1 end) | .[] | "A \(.topic)"),
+        ($r[] | "R \(.topic)")' 2>/dev/null)"
+  [ -n "$rows" ] || return 0
+  ids="$(awk '{print $2}' <<<"$rows" | awk '!s[$0]++' | paste -sd,)"
+  while IFS=$'\t' read -r t rc a; do
+    if [ "$rc" = 1 ]; then live[$t]=1
+    elif [ -n "$t" ]; then echo "lane row of ${TITLE}: ${t} not taken from ${issue}'s other lane: $([ "$rc" = 0 ] && echo "archived at ${a}" || echo "its archive state is unread (rc ${rc}: ${a})")" >&2
+    fi
+  done < <(timeout 60 bash "${_SP_DIR}/lane-map.sh" archived --topics "$ids" 2>/dev/null)
+  while read -r k t; do
+    [ "$k" = A ] && [ -n "${live[$t]+x}" ] && { printf '%s\n' "$t"; return 0; }
+  done <<<"$rows"
+  t="$(awk '$1 == "R" {print $2}' <<<"$rows" | while read -r t; do [ -n "${live[$t]+x}" ] && echo "$t"; done | sort -u)"
+  [ -n "$t" ] && [ "$(wc -l <<<"$t")" -eq 1 ] && printf '%s\n' "$t"
+  return 0
 }
 
 # The box's git user (box.env SPOOL_GIT_USER, SPL-8469): on a box where only

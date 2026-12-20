@@ -143,7 +143,7 @@ box_os_check_git_trees() {
       shared="$(dirname "$common")"; echo "$shared"
       [[ -d "$shared-desk-cron" ]] && echo "$shared-desk-cron"
     }
-    crontab -l 2>/dev/null | sed -n 's#^[^\#]*cd \([^ ;&]*\) && flock .*desk-cron-checkout\.lock.*#\1#p'
+    crontab -l 2>/dev/null | sed -n 's#^[^\#]*cd \([^ ;&]*\) && .*flock .*desk-cron-checkout\.lock.*#\1#p'
   } | awk 'NF && !seen[$0]++'
 }
 

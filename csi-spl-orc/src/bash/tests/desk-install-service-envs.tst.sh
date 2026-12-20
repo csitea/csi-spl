@@ -60,7 +60,7 @@ svc() {
     do_spl_desk_install_service' 2>&1
 }
 
-PRE="cd $C && flock -w 300 \"\$(git rev-parse --absolute-git-dir)/desk-cron-checkout.lock\" sh -c 'git fetch -q origin master && git checkout -q --detach origin/master'; "
+PRE="$(bash -c 'source "$1" && spl_desk_cron_update_pre "$2" master' _ "$PROJ_ROOT/lib/bash/funcs/spl-desk-cron-lock.func.sh" "$C")"
 PD="\$HOME/.local/share/$OA/cloud/prd/m3-e2e/e2e"
 DEV3="*/3 * * * * ${PRE}ENV=dev TENANT_ID=t1 DESK_MUTE=c-010 $SCRIPT >> $L/cron.out 2>&1 # $OA:desk-reconcile"
 PRD3="1-59/3 * * * * ${PRE}ENV=prd TENANT_ID=t1 DESK_MUTE=c-010 PROBE_EMAIL=\$(cat $PD/human-email) PROBE_PW_FILE=$PD/pw-human $SCRIPT >> $L/cron-prd.out 2>&1 # $OA:desk-reconcile-prd"

@@ -76,7 +76,15 @@ Measure it again: `crontab -l | grep -o '# csi-spl:[a-z0-9:-]*$'`.
 **Where the crons' code comes from (SPL-8010).** Two checkouts feed the
 crontabs. The `<shared checkout>-desk-cron` one moves itself: every line that
 runs from it starts with `git fetch` + `git checkout --detach origin/master`
-under its lock (`spl_desk_cron_update_pre`). Every other line (the box-cron
+under its lock (`spl_desk_cron_update_pre`). Since SPL-8698 only the first
+line of an interval fetches: under the lock a line fetches only when
+`<git dir>/desk-cron-fetch.at` (the epoch second of the last fetch) is
+`DESK_CRON_FETCH_MIN_S` seconds old or more (default 50, set when the line is
+installed; 0 = every line fetches); every line still checks out
+`origin/master`. 14 lines in one minute on a fixture: 142 processes before,
+63 after (`csi-spl-orc/src/bash/tests/desk-cron-fetch-once.tst.sh`: 1 fetch,
+was 14). A line takes the new form when its install action runs again.
+Every other line (the box-cron
 rows, the sweeps, the reaps, the identity and login checks)
 runs from the MAIN checkout (`$APP_PATH`, on `master`; 26 crontab lines of the two box users on one box, 2026-12-15), which until SPL-8010
 moved only as a side effect: a spawn's `_spawn_sync_main`

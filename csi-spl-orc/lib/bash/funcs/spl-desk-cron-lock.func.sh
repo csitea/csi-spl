@@ -17,22 +17,38 @@
 # The lock file name, inside `git rev-parse --absolute-git-dir` of the checkout.
 SPL_DESK_CRON_LOCK_NAME="${SPL_DESK_CRON_LOCK_NAME:-desk-cron-checkout.lock}"
 
+# The fetch stamp, inside the same git directory: the epoch second the last
+# fetch of this checkout started (SPL-8698).
+SPL_DESK_CRON_FETCH_STAMP="${SPL_DESK_CRON_FETCH_STAMP:-desk-cron-fetch.at}"
+
 #------------------------------------------------------------------------------
 # @description Print the crontab prefix that moves <src> to origin/<trunk>
 # @description under the lock: cd, then flock (waits up to
 # @description DESK_CRON_LOCK_WAIT seconds, default 300) around fetch +
 # @description checkout. It ends in "; ", so the job after it runs even when the
 # @description move failed, as before (the reconcile tick reports a stuck tree).
+# @description ONE FETCH PER CHECKOUT PER INTERVAL (SPL-8698): up to 16 lines
+# @description start in the same minute and each one fetched; on a loaded box
+# @description that was ~1,700 processes per 10 min. Under the lock, a line
+# @description fetches only when the stamp <git dir>/desk-cron-fetch.at is
+# @description DESK_CRON_FETCH_MIN_S seconds old or more (default 50, so a line
+# @description each minute still fetches each minute; 0 = every line fetches),
+# @description then checks out origin/<trunk> as before. The check is bash
+# @description builtins only ($EPOCHSECONDS, read): no extra process. A stamp it
+# @description cannot write (another user's) only means every line fetches, as
+# @description before; a stamp in the future (clock set back) counts as old.
 # @param src (required) - the checkout path (SPL_DESK_CRON_SRC)
 # @param trunk (required) - the trunk branch, already checked as a branch name
 # @return 0
 # @example pre="$(spl_desk_cron_update_pre "$src" "$trunk")"
 #------------------------------------------------------------------------------
 spl_desk_cron_update_pre() {
-  local src="$1" trunk="$2" wait="${DESK_CRON_LOCK_WAIT:-300}"
+  local src="$1" trunk="$2" wait="${DESK_CRON_LOCK_WAIT:-300}" min="${DESK_CRON_FETCH_MIN_S:-50}"
   [[ "$wait" =~ ^[0-9]+$ ]] || wait=300
-  printf 'cd %s && flock -w %s "$(git rev-parse --absolute-git-dir)/%s" sh -c '\''git fetch -q origin %s && git checkout -q --detach origin/%s'\''; ' \
-    "$src" "$wait" "$SPL_DESK_CRON_LOCK_NAME" "$trunk" "$trunk"
+  [[ "$min" =~ ^[0-9]{1,5}$ ]] || min=50
+  # No percent sign may reach the line: cron turns an unescaped one into a newline.
+  printf 'cd %s && d="$(git rev-parse --absolute-git-dir)" && flock -w %s "$d/%s" bash -c '\''f="$0/%s"; t=0; read -r t 2>/dev/null <"$f"; [[ $t =~ ^[0-9]+$ ]] || t=0; n=$EPOCHSECONDS; if (( n - t >= %s || n < t )); then git fetch -q origin %s || exit 1; { echo "$n" >"$f"; } 2>/dev/null; fi; git checkout -q --detach origin/%s'\'' "$d"; ' \
+    "$src" "$wait" "$SPL_DESK_CRON_LOCK_NAME" "$SPL_DESK_CRON_FETCH_STAMP" "$((10#$min))" "$trunk" "$trunk"
 }
 
 #------------------------------------------------------------------------------

@@ -222,7 +222,8 @@ git clone -q --bare "$C12" "$B12"
 g12 remote add origin "$B12" && g12 fetch -q origin && g12 checkout -q --detach origin/master
 if [[ -f "$LOCK_LIB" ]]; then
   # shellcheck source=/dev/null
-  source "$LOCK_LIB"; PRE12="$(spl_desk_cron_update_pre "$C12" master)"
+  # every line fetches here (SPL-8698's once-per-interval fetch off): the mover needs each move seen
+  source "$LOCK_LIB"; PRE12="$(DESK_CRON_FETCH_MIN_S=0 spl_desk_cron_update_pre "$C12" master)"
 else
   PRE12="cd $C12 && git fetch -q origin master && git checkout -q --detach origin/master; "
 fi

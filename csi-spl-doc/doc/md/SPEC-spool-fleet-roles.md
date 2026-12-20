@@ -1125,7 +1125,12 @@ it is not restated here.
   keeps an entry (SPL-4031, orch panel row B2: a letter link let a stray
   session of the old letter share the seat's inbox). The spool resolves a
   letter with no entry to its live sibling on send, recv and delivery and
-  mints no dir for it; the lease reads it the same way (`spl_fleet_seat_id`),
+  mints no dir for it, and so does the poke path: the notice record and the
+  retry queue of such a letter write the live seat's `.pokes`
+  (`spool_poke_queue_dir`, SPL-8643; before it, the notice of a send to
+  `a-001` one minute after an `a-001` -> `c-001` switch made a real `a-001`
+  dir, which then kept every later mail to `a-001` unread); the lease reads
+  it the same way (`spl_fleet_seat_id`),
   and a legacy alias (`CLE-00N`) is pointed at the new id. Mail sent to the
   old id, a `${X:-c-001}` default or a queued message still lands in the live
   inbox, and the desk dirs move the same way. `lease.conf` (`LEASE_ORCH`, `LEASE_MASTER`, `LEASE_FAILOVER`, and the

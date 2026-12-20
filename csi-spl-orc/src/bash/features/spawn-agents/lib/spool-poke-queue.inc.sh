@@ -23,9 +23,39 @@
 #   SPOOL_POKE_RETRY_EVERY  seconds between sweeps             default 2
 #   SPOOL_POKE_RETRY_CMD    the retry script (default: this feature's)
 
-# The queue dir of an agent, created on demand.
+# The queue dir of an agent, created on demand. A role seat letter with no
+# entry of its own is its live sibling's (spool_poke_seat_id_var).
 spool_poke_queue_dir() {  # ID
-  printf '%s/%s/.pokes' "$SPOOL_ROOT" "$1"
+  local __pq_id
+  spool_poke_seat_id_var __pq_id "$1"
+  printf '%s/%s/.pokes' "$SPOOL_ROOT" "$__pq_id"
+}
+
+# Put into VAR the id whose spool dir holds role seat ID's notices (SPL-8643).
+# After a seat switch (role-seat-switch.sh) only the live letter has an entry,
+# and the spool binary delivers mail to the old letter into the live inbox
+# (liveRoleSeat). The notice record of such a send ran `mkdir -p
+# <root>/<old>/.pokes`: on one box 2026-12-19 02:05:24, the minute of the
+# a-001 -> c-001 switch, a send to a-001 made a real a-001 dir, and from then
+# on liveRoleSeat saw an entry and every mail to a-001 waited in that orphan.
+# Same rule as liveRoleSeat: a bare role seat letter with no entry whose other
+# letters all resolve to ONE dir is that letter; anything else keeps ID.
+spool_poke_seat_id_var() {  # VAR ID
+  local __v="$1" __id="${2:-}" __l __alt __r __live="" __real=""
+  printf -v "$__v" '%s' "$__id"
+  [ -n "${SPOOL_ROOT:-}" ] && [[ "$__id" =~ ^[acgmoqu]-00[1-3]$ ]] || return 0
+  [ -e "$SPOOL_ROOT/$__id" ] || [ -L "$SPOOL_ROOT/$__id" ] && return 0
+  for __l in a c g m o q u; do
+    __alt="$__l-${__id#?-}"
+    [ "$__alt" != "$__id" ] && [ -d "$SPOOL_ROOT/$__alt" ] || continue
+    __r="$(readlink -f "$SPOOL_ROOT/$__alt")"
+    if [ -z "$__real" ]; then __live="$__alt" __real="$__r"
+    elif [ "$__r" != "$__real" ]; then return 0
+    elif [ "${__r##*/}" = "$__alt" ]; then __live="$__alt"
+    fi
+  done
+  [ -z "$__live" ] || printf -v "$__v" '%s' "$__live"
+  return 0
 }
 
 # Queue one already-rendered poke line for ID. Prints the entry path.

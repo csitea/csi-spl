@@ -13,15 +13,17 @@
 # git_trust_file <config file> - safe.directory=* in that one file, named by
 # path: `git config --global` could follow XDG_CONFIG_HOME or
 # GIT_CONFIG_GLOBAL out of the throwaway HOME. Refused (exit 1, the test
-# stops): a file under the user's passwd home or /etc, so a test that forgot
-# to set its HOME never edits a real git config.
+# stops): the user's own global config (passwd home, its .gitconfig or
+# .config/git/) or a file under /etc, so a test that forgot to set its HOME
+# never edits a real git config. A temp dir deeper under the passwd home
+# passes: a CI runner's TMPDIR is /home/runner/work/_temp.
 git_trust_file() {
   local dir real
   dir="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" || { echo "FAIL: git_trust_file: no directory for $1"; exit 1; }
   real="$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6)"
   real="$(cd "${real:-/nonexistent}" 2>/dev/null && pwd -P)"
   case "$dir/" in
-    /etc/* | "${real:-/etc}"/*) echo "FAIL: git_trust_file: $1 is a real git config, not a throwaway one"; exit 1 ;;
+    /etc/* | "${real:-/etc}"/ | "${real:-/etc}"/.config/git/) echo "FAIL: git_trust_file: $1 is a real git config, not a throwaway one"; exit 1 ;;
   esac
   git config --file "$1" safe.directory '*' || { echo "FAIL: git_trust_file: cannot write $1"; exit 1; }
 }

@@ -6,8 +6,9 @@
 #   1. CONTROL: a throwaway HOME with no safe.directory: git refuses
 #   2. after git_trust_file "$HOME/.gitconfig" git reads the checkout, and an
 #      XDG_CONFIG_HOME / GIT_CONFIG_GLOBAL of the caller is not written
-#   3. a file in the passwd home, in /etc or in no directory is refused and
-#      nothing is written
+#   3. a file in the passwd home, its .config/git, in /etc or in no
+#      directory is refused and nothing is written
+#   4. a temp dir deeper under the passwd home (a CI runner's TMPDIR) passes
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -31,9 +32,14 @@ out="$(reads)"
 
 # the passwd home is played by a getent stub: the real one is never a target
 printf '#!/bin/sh\necho "u:x:1:1::%s:/bin/sh"\n' "$T/pwhome" >"$T/stub/getent"; chmod +x "$T/stub/getent"
-for f in "$T/pwhome/.gitconfig" /etc/gitconfig-spl-7925 "$T/none/.gitconfig"; do
+mkdir -p "$T/pwhome/.config/git" "$T/pwhome/work/_temp/home"
+for f in "$T/pwhome/.gitconfig" "$T/pwhome/.config/git/config" /etc/gitconfig-spl-7925 "$T/none/.gitconfig"; do
   out="$(PATH="$T/stub:$PATH"; git_trust_file "$f")"; rc=$?
   [[ $rc -eq 1 && "$out" == FAIL:* && ! -e "$f" ]] && pass "3. refused, nothing written: ${f#"$T"/}" || fail "3. $f: rc=$rc out=$out"
 done
+
+out="$(PATH="$T/stub:$PATH"; git_trust_file "$T/pwhome/work/_temp/home/.gitconfig")"; rc=$?
+[[ $rc -eq 0 && "$(git config --file "$T/pwhome/work/_temp/home/.gitconfig" safe.directory)" == '*' ]] \
+  && pass "4. a temp dir under the passwd home (CI's TMPDIR) is written" || fail "4. rc=$rc out=$out"
 
 (( fails == 0 )) && echo "git-trust: ALL PASS" || { echo "git-trust: $fails FAIL"; exit 1; }

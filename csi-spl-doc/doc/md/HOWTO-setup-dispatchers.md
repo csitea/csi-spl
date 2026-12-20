@@ -47,8 +47,9 @@ export ENV=prd CHECKOUT=/path/to/your/checkout DISPATCH_MASTER=CLE-002 DISPATCH_
 Optional: limit the workspaces of the desk, subscription and check steps
 (the default is every workspace with a pinned desk box on this machine,
 except the `e2e` probe workspace). The pins are read from the desk owner's
-state root (`DISPATCH_DESK_USER`, else `SPOOL_DESK_USER`, else the agent
-user `SPOOL_AGENT_USER`), not from the runner's `$HOME`; a root that is
+state root (`DISPATCH_DESK_USER`, else `SPOOL_DESK_USER` from env or
+`box.env`, else the box user `SPOOL_BOX_USER` from env or `box.env`, else
+`DISPATCH_BOX_USER`, never the agent user), not from the runner's `$HOME`; a root that is
 0700 to the runner is read, and a missing seat set up, through
 `sudo -n -u <owner>`; that seat's `do_spl_desk_up` gets `ENV` in its own
 argv, since the hop drops the runner's environment (SPL-8485). `SPL_STATE_DIR` still overrides it (SPL-7894: the

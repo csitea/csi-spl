@@ -1,19 +1,22 @@
 # Held markers of the spawn queue and placer (SPL-8402)
-As on origin/master `621a1e977c`. `p:` `q:` `a:` `c:` = 
-`csi-spl-orc/src/bash/run/spl-spawn-{place,queue,after,claim}.func.sh`; files live in `<asks dir>`; 
-`.place.lock` (`p:359`) is a mutex.
+As on origin/master `621a1e977c`; section 5's fixes (SPL-8402 r3) are cited by function. `p:` `q:` 
+`a:` `c:` = `csi-spl-orc/src/bash/run/spl-spawn-{place,queue,after,claim}.func.sh`; files live in 
+`<asks dir>`; `.place.lock` (`p:359`) is a mutex.
 ## 1. Held markers (meaning; set; clear; effect)
 - **Hub `hold_reason`** (`store/fleet_ask_holds.go:106`, <=240 chars): the `.place.wait` reason, 
-`held: waiting on` = `After:`. Set: `holds_send` `p:3232`, home rows `home_p1_send` `p:3274`. 
-Cleared by the next map; pause/resume NULL (`store/topic_pause_postgres.go:139-141`). Read 
-cross-box by `q_p1_stuck` `q:268`, `q_p1_pre` `q:318`; `away_hold` `p:2799` keeps its `held: 
-waiting on` head.
-- **Room hold, no marker**: `no_room` `p:1312` (windows, gap, load) holds the line at `p:452-456`; 
-the head keeps its place; trace: a log line, `hold_reason ""` (gap 4).
-- **`.place.wait`** (`id\tepoch\twhy`): set by every hold via `place_wait` `p:3201`. Clear: launch 
-`p:3070`; `wait_keep` `p:3217` from `mark` `p:487` and each hold. Seen: `WAIT` of `q_waits` `q:110` 
-(`STALE` >15m), `spl_desk_running_ask` (`spl-desk-running-ask.func.sh:26`, reads `:74-76`), 
-`spl_fsa_hold` (`spl-fleet-stopped-alarm.func.sh:148`).
+`held: waiting on` = `After:`, first in the line even under an earlier hold (gap 2). Set: 
+`holds_send` `p:3232`, home rows `home_p1_send` `p:3274`. Cleared by the next map; pause/resume 
+NULL (`store/topic_pause_postgres.go:139-141`). Read cross-box by `q_p1_stuck` `q:268`, `q_p1_pre` 
+`q:318`; `away_hold` `p:2799` keeps its `held: waiting on` head.
+- **Room hold**: `no_room` `p:1312` (windows, gap, load) holds the line at `p:452-456`; the head 
+keeps its place; `room_wait` writes `no room: <why>` to its `.place.wait`, drops every other `no 
+room: ` line, all of them when there is room (gap 4). Not a P1 or grace class; the seat alarm 
+re-judges it.
+- **`.place.wait`** (`id\tepoch\twhy`): set by every hold and the room hold via `place_wait` 
+`p:3201`. Clear: launch `p:3070`; `wait_keep` `p:3217` from `mark` `p:487` and each hold. Seen: 
+`WAIT` of `q_waits` `q:110` (`STALE` >15m), `spl_desk_running_ask` 
+(`spl-desk-running-ask.func.sh:26`, reads `:74-76`), `spl_fsa_hold` 
+(`spl-fleet-stopped-alarm.func.sh:148`).
 - **`.place.last` / `.place.agent`**: the gap after a launch. `take` touches `.last` `p:1644`, a 
 HOLD puts it back `p:1649`; the launch writes `.agent` `p:3069`. `gap_hold` `p:1385` (via `no_room` 
 `p:1317`) holds 3 min, then up to 10 min until that lane shows progress.
@@ -26,33 +29,43 @@ for an eprio-1 head on a window or load hold, once per ask ever; `SPAWN_PREEMPT=
 - **`.place.prio-hold`**: P1..P4 rows on `After:`, cordon, silent-box or quota holds (`p:665`); at 
 120 min `prio_exempt` `p:699` lifts the barrier, not PRIO-01; noted once (`p:715`, `p:731`).
 - **`.place.dark` / `.handed` / `.unread`**: silent box retry (`p:3164`, cleared `p:3147`); handed 
-to the holder (`p:3343`, pruned `p:490`); launch exit 0, no id (`p:3123`, `p:1302`), never put back.
+to the holder (`p:3343`, pruned `p:490`); launch exit 0, no id (`p:3123`, `p:1302`), never put 
+back.
 - **`.place.after-alarm` / `.place.seat-alarm`**: one blocker per ask and kind, pruned to the 
 queue: `after_alarm` `a:432`, `seat_alarm` `p:1239` (file `p:1241`).
 - **Queue view** (`q:60-79`): `POS` `placing` or `pos/len`; `WAIT` (`q_waits`, placer pauses of 
 `queued` rows by `q_paused` `q:131`, called `q:78`); `HELD`/`RELEASED` (`q_afters` `a:573`). Hub 
 `state='paused'` rows never show: `q_rows` `q:200` keeps `queued`/`acked`.
-- **PRIO-01 globals**: `SPL_SPAWN_P1_EXEMPT` (prerequisites of every P1 row) reset `q:239`, set by 
-`q_p1_pre` `q:346`, used as `SPAWN_PLACE_P1_EXEMPT` `p:424` and by `q_p1_holds` `q:352`. 
-`SPL_SPAWN_P1_STUCK_IDS` `q:252` leave `SPAWN_PLACE_BARRIER` (`p:425`, `p:692`), the queue's min 
-eprio; `held_jq` `p:576` holds P4/P5 above it, P3 when it is 1.
+- **PRIO-01 globals** (rows of `eprio` 1, `q_eprio_jq`: priority 1 or `ci`, gap 1): 
+`SPL_SPAWN_P1_EXEMPT` (prerequisites of every P1 row) reset `q:239`, set by `q_p1_pre` `q:346`, 
+used as `SPAWN_PLACE_P1_EXEMPT` `p:424` and by `q_p1_holds` `q:352`. `SPL_SPAWN_P1_STUCK_IDS` 
+`q:252` leave `SPAWN_PLACE_BARRIER` (`p:425`, `p:692`), the queue's min eprio; `held_jq` `p:576` 
+holds P4/P5 above it, P3 when it is 1.
 ## 2. Row states
 `queued` -> held (still `queued`) | `paused` (hub) | `placing` (`acked`) | `declined`. `placing` -> 
 `placed` (`done`, `placed: <ID>@<box>`) | `queued` after 30 min (`stalled` `p:1288`, not 
 `.unread`). The slug claim frees when the seat is gone (`c:156`).
 ## 3. Holds in tick order: the first one wins
 `p:437-446`: `p1_hold`, `paused`, `work_window`, `review_vendor`, `agy`, `away`, `pin`, `agy_box`, 
-`dark`, `after_hold`. Each drops its rows from the line (`p:1941`, `p:2783`, `p:2811`, `p:2881`).
+`dark`, `after_hold`. Each drops its rows from the line (`p:1941`, `p:2783`, `p:2811`, `p:2881`), 
+so the first hold's why is the row's line. One exception (gap 2): `after_hold` also tests the rows 
+an earlier hold dropped; held on `After:`, the line is `held: <state>; <earlier why>`.
 ## 4. The P1 rule (PRIO-01 first)
-While a fleet P1 row is `queued` (or `placing` < 30 min) and can start, every non-exempt row below 
-P1 holds (`p1_hold` `p:518`, claims `c:74`). One that cannot start (`q_p1_stuck`: `After:` held, 
-topic paused) holds nothing; its prerequisites stay exempt. A hub `paused` P1 row is outside the 
-set (`q_p1_r` `q:242` selects `queued`/`acked`). A P1 head may preempt.
-## 5. Gaps, PROPOSED
-1. `ci` = eprio 1 (barrier, preempt `p:570`); PRIO-01 reads `.priority` (`q:242`). PROPOSED: align.
-2. First hold wins: a row also paused or pinned never reaches `after_hold`; the hub gets no `held: 
-waiting on`, so a far P1's prerequisite stays held. PROPOSED: test `After:` there too.
-3. A P1 on an agy, quota, cordon or silent-box hold counts as startable. PROPOSED: owner decides.
-4. The room hold sets no reason. PROPOSED: write `no_room`'s text to the head's `.place.wait`.
-5. `home_p1_send` sends a whole snapshot map, racing `holds_send` (`p:3289`). PROPOSED: per-ask.
+P1 = `eprio` 1: priority 1 or a `ci` row, as for the barrier and the preempt (gap 1); the band 
+still takes the oldest priority-1 row before a `ci` row. While a fleet P1 row is `queued` (or 
+`placing` < 30 min) and can start, every non-exempt row below P1 holds (`p1_hold` `p:518`, claims 
+`c:74`). One that cannot start (`q_p1_stuck`: `After:` held, topic paused, or its last hold agy, 
+vendor quota, cordon or silent box, `q_p1_hold_r`: this box's `.place.wait`, else the hub reason; 
+gap 3) holds nothing; its prerequisites stay exempt. A hub `paused` P1 row is outside the set 
+(`q_p1_r` `q:242` selects `queued`/`acked`). A P1 head may preempt.
+## 5. Gaps (SPL-8402)
+1. `ci` = eprio 1 (barrier, preempt `p:570`); PRIO-01 read `.priority` (`q:242`). Done in 2b772d699.
+2. First hold wins: a row also paused or pinned never reached `after_hold`; the hub got no `held: 
+waiting on`, so a far P1's prerequisite stayed held. Done in 2b772d699.
+3. A P1 on an agy, quota, cordon or silent-box hold counted as startable. Owner ruled A (poll 
+cc00cd61, msg 7e64bbe7): not startable. Done in 2b772d699.
+4. The room hold set no reason. Done in 2b772d699.
+5. `home_p1_send` sends a whole snapshot map, racing `holds_send` (`p:3289`). OPEN: the hub's 
+`holds` op replaces the whole map (`askPlanHolds`) and no other op writes `hold_reason`, so per-ask 
+needs a hub op and deploy first; its own issue (dispatch holder, STOP-5).
 

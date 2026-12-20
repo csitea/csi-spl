@@ -189,10 +189,14 @@
 # @description     nothing this run (FATAL, no note, no ledger)
 # @description   - SPL-7639 round 2 (c-001@sat notes 12d48a86, d6b09602 on
 # @description     c-845's READY and LANDED, judged after its retire): a
-# @description     result that names at least one sha on a trunk is landed,
-# @description     whatever pre-rebase heads it also quotes; a result whose
-# @description     first line starts with READY says its head is not landed
-# @description     (verdict review when every such sha is on origin/review/*)
+# @description     result whose first line starts with READY says its head is
+# @description     not landed (verdict review when every such sha is on
+# @description     origin/review/*). Round 3: a sha on no trunk is dropped
+# @description     only as the pre-rebase head of a trunk sha the same result
+# @description     names (on origin/review/*, same patch-id or same subject and
+# @description     paths; or marked "<old> -> <trunk sha>"), never under a
+# @description     claim line; any other one still notes, a trunk sha beside
+# @description     it or not
 # @description Standing: the box cron done-claim-check (every 5 min). Prints one
 # @description TSV row per decided message (msg_id, lane, landed | rewritten |
 # @description seat | pending | unchecked | review | doc | alert | would-alert, shas or no-sha). DRY_RUN=1 (default) reads and
@@ -252,7 +256,7 @@ do_spl_done_claim_check() {
       verdict=seat; n_seat=$((n_seat + 1))
     elif [[ -z "$shas" ]] && spl_done_claim_doc "$body"; then
       verdict=doc; n_doc=$((n_doc + 1))
-    elif bad="$(spl_done_claim_missing "$tmp/r" "$shas" "$tmp/gh" "$tmp/unchk" "$tmp/ghseen")" && spl_done_claim_any_landed "$shas" "$bad"; then
+    elif bad="$(spl_done_claim_missing "$tmp/r" "$shas" "$tmp/gh" "$tmp/unchk" "$tmp/ghseen")" && bad="$(spl_done_claim_rebased "$tmp/r" "$body" "$shas" "$bad")" && [[ -n "$shas" && -z "$bad" ]]; then
       verdict=landed; n_ok=$((n_ok + 1))
     elif [[ -n "$bad" && "$(spl_done_claim_unknown "$tmp/r" "$bad" "$tmp/ghseen")" == "$bad" ]] &&
       spl_done_claim_rewrite "$tmp/r" "$body" "$(spl_done_claim_since "$tmp/reg" "${from%@*}" "$now")"; then
@@ -358,15 +362,24 @@ spl_done_claim_results() {
 # line hides every other sha of the body, the lane's own unlanded one too
 # (case B3), the same risk a sha line carries since SPL-2338.
 spl_done_claim_shas() {
-  local claim lines
-  lines="$(tr '\037' '\n' <<<"$1")"
-  claim="$(grep -iE '^[[:space:]>*+_`-]*(landed( sha)?|trunk sha)[*_`]*:' <<<"$lines" | spl_done_claim_tokens "${2:-}")"
-  [[ -n "$claim" ]] || claim="$(grep -iE '^[[:space:]>*+_`-]*shas?[*_`]*([[:space:]]|:|$)' <<<"$lines" | spl_done_claim_tokens "${2:-}")"
+  local claim
+  claim="$(spl_done_claim_label "$1" "${2:-}")"
   [[ -n "$claim" ]] || claim="$(spl_done_claim_tokens "${2:-}" <<<"$1")"
   [[ -n "${2:-}" ]] || { echo "$claim"; return 0; }
   claim="$(spl_done_claim_minus "$claim" "$(spl_done_claim_patch_ids "$1" "$2" | tr ' ' '\n' | sed '/^$/d; s/$/\t/')")"
   spl_done_claim_runbox "$1" "$2" || { echo "$claim"; return 0; }
   spl_done_claim_minus "$claim" "$(spl_done_claim_unknown "$2" "$claim" | tr ' ' '\n' | grep -xE '[0-9a-f]{12}' | sed 's/$/\t/')"
+}
+
+# spl_done_claim_label <body> [repos file]: the shas of the body's claim line,
+# a "landed:" / "landed sha:" / "trunk sha:" line first, else a "sha:" line;
+# empty when it has neither (then every sha of the body is read).
+spl_done_claim_label() {
+  local lines claim
+  lines="$(tr '\037' '\n' <<<"$1")"
+  claim="$(grep -iE '^[[:space:]>*+_`-]*(landed( sha)?|trunk sha)[*_`]*:' <<<"$lines" | spl_done_claim_tokens "${2:-}")"
+  [[ -n "$claim" ]] || claim="$(grep -iE '^[[:space:]>*+_`-]*shas?[*_`]*([[:space:]]|:|$)' <<<"$lines" | spl_done_claim_tokens "${2:-}")"
+  echo "$claim"
 }
 
 # spl_done_claim_runbox <body> <repos file>: true when <body> names a
@@ -1015,15 +1028,55 @@ spl_done_claim_patch_id() {
   git -C "$1" show "$2" 2>/dev/null | git patch-id --stable 2>/dev/null | awk '{ print $1; exit }'
 }
 
-# spl_done_claim_any_landed <shas> <missing shas>: true when <shas> holds a
-# sha that is not in <missing shas>, one on a trunk (SPL-7639: c-845's LANDED
-# 87d5fe92 named its landed sha 04156a4da0 and the pre-rebase review head
-# 805faae2b0, and noted on the review head). A result that names a landed
-# sha is no false done-claim, whatever other shas it quotes.
-spl_done_claim_any_landed() {
-  local s
-  for s in $1; do [[ " $2 " == *" $s "* ]] || return 0; done
-  return 1
+# spl_done_claim_rebased <repos file> <body> <shas> <missing shas>: <missing
+# shas> without the pre-rebase heads of a trunk sha the same result names
+# (SPL-7639 round 3: c-845's LANDED 87d5fe92 named its landed sha 04156a4da0
+# and its review head 805faae2b0, rebased, so `git cherry` did not match it).
+# A missing sha is such a head only when
+# - it is on an origin/review/* branch and a trunk sha of <shas> (one not
+#   missing) has its stable patch-id, or its subject and changed paths
+#   (c-845's pair: same subject, same 5 paths, patch-ids differ), or
+# - the body marks it "<old> -> <trunk sha>", <trunk sha> one of those.
+# A body with a claim line (spl_done_claim_label) keeps its rule: every sha on
+# it must be on a trunk, none is dropped. Any other missing sha stays missing,
+# a trunk sha quoted beside it or not (round 2's any-sha rule, rejected:
+# "rebased onto <trunk sha>, landed <unlanded sha>" hid a real missed land).
+spl_done_claim_rebased() {
+  local s l o n top ref full lf keep out=() trunk=() pairs
+  [[ -n "$4" && -z "$(spl_done_claim_label "$2" "$1")" ]] || { echo "$4"; return 0; }
+  for l in $3; do [[ " $4 " == *" $l "* ]] || trunk+=("$l"); done
+  (( ${#trunk[@]} )) || { echo "$4"; return 0; }
+  pairs="$(tr '\037' '\n' <<<"$2" | grep -oE '(^|[^0-9a-zA-Z])[0-9a-f]{7,40}[[:space:]]*->[[:space:]]*[0-9a-f]{7,40}([^0-9a-zA-Z]|$)' |
+    grep -oE '[0-9a-f]{7,40}[[:space:]]*->[[:space:]]*[0-9a-f]{7,40}' | sed -E 's/[[:space:]]*->[[:space:]]*/ /')"
+  for s in $4; do
+    keep=1
+    while read -r o n; do
+      [[ -n "$o" && ( "$o" == "$s"* || "$s" == "$o"* ) ]] || continue
+      for l in "${trunk[@]}"; do [[ "$n" == "$l"* || "$l" == "$n"* ]] && keep=0; done
+    done <<<"$pairs"
+    while (( keep )) && read -r top ref; do
+      full="$(git -C "$top" rev-parse -q --verify "$s^{commit}" 2>/dev/null)" || continue
+      [[ -n "$(git -C "$top" branch -r --list 'origin/review/*' --contains "$full" 2>/dev/null)" ]] || continue
+      for l in "${trunk[@]}"; do
+        lf="$(git -C "$top" rev-parse -q --verify "$l^{commit}" 2>/dev/null)" || continue
+        spl_done_claim_same_change "$top" "$full" "$lf" && { keep=0; break; }
+      done
+    done <"$1"
+    (( keep )) && out+=("$s")
+  done
+  echo "${out[*]}"
+}
+
+# spl_done_claim_same_change <top> <sha a> <sha b>: true when the two commits
+# carry one change: the same stable patch-id, or the same subject and the
+# same changed paths (a rebase that changed the context of a hunk).
+spl_done_claim_same_change() {
+  local pa pb
+  pa="$(spl_done_claim_patch_id "$1" "$2")" && pb="$(spl_done_claim_patch_id "$1" "$3")"
+  [[ -n "$pa" && "$pa" == "$pb" ]] && return 0
+  [[ "$(git -C "$1" log -1 --format=%s "$2" 2>/dev/null)" == "$(git -C "$1" log -1 --format=%s "$3" 2>/dev/null)" ]] || return 1
+  pa="$(git -C "$1" diff-tree --no-commit-id --name-only -r "$2" 2>/dev/null)" && pb="$(git -C "$1" diff-tree --no-commit-id --name-only -r "$3" 2>/dev/null)" &&
+    [[ -n "$pa" && "$pa" == "$pb" ]]
 }
 
 # spl_done_claim_unlanded <body>: true when the result itself says its sha is

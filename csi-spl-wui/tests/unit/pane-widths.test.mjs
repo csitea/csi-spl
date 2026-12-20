@@ -407,7 +407,8 @@ describe('pane-widths wiring', () => {
     assert.equal(layout.includes('pane="sidebar"'), true)
     assert.equal(layout.includes('pane="topic"'), true)
     assert.equal(layout.includes('topicPaneOpen'), true)
-    assert.equal(layout.includes(':style="shellStyle"'), true)
+    /* SPL-8708: the stacked arrangement adds --topic-h beside the widths */
+    assert.equal(layout.includes(':style="[shellStyle, stackStyle]"'), true)
     const composable = read('src/composables/usePaneWidths.ts')
     assert.equal(composable.includes('--sidebar-w'), true)
     assert.equal(composable.includes('--topic-w'), true)
@@ -418,7 +419,8 @@ describe('pane-widths wiring', () => {
   it('PaneDivider is a vertical ARIA separator with keyboard and pointer hooks', () => {
     const src = read('src/components/PaneDivider.vue')
     assert.equal(src.includes('role="separator"'), true)
-    assert.equal(src.includes('aria-orientation="vertical"'), true)
+    /* SPL-8708: vertical, unless the stacked arrangement's divider says horizontal */
+    assert.equal(src.includes(`:aria-orientation="horizontal ? 'horizontal' : 'vertical'"`), true)
     assert.equal(src.includes('aria-valuenow'), true)
     assert.equal(src.includes('aria-valuemin'), true)
     assert.equal(src.includes('aria-valuemax'), true)
@@ -430,7 +432,8 @@ describe('pane-widths wiring', () => {
     assert.equal(src.includes('pointerDelta'), true)
     const down = src.slice(src.indexOf('function onDown'), src.indexOf('function onMove'))
     assert.equal(down.includes('e.preventDefault'), false, 'pointerdown must not preventDefault (dblclick reset)')
-    assert.equal(src.includes('Math.abs(e.clientX - startX.value) < 3'), true)
+    /* SPL-8708: at(e) is clientX, or clientY on the stacked divider */
+    assert.equal(src.includes('Math.abs(at(e) - startX.value) < 3'), true)
     assert.equal(src.includes('lastTapAt'), true)
     assert.equal(src.includes("emit('reset')"), true)
   })

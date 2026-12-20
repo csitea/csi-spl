@@ -278,7 +278,13 @@
       "clock": "Clock",
       "wave": "Wave"
     },
-    "calendar_google": "Google Sync"
+    "calendar_google": "Google Sync",
+    "pane_arrangement": {
+      "label": "Topic pane position",
+      "side": "Beside the messages",
+      "stacked": "Below the messages",
+      "hint": "On tablets and computers. The switch in the topic pane changes the view you are in; a choice here applies to every view. Kept on your account."
+    }
   },
   "auth": {
     "error": {
@@ -1332,7 +1338,12 @@
     "expand_messages": "Expand messages",
     "collapse_thread": "Collapse thread",
     "expand_thread": "Expand thread",
-    "skip_to_msgs": "Skip to messages"
+    "skip_to_msgs": "Skip to messages",
+    "arrange": {
+      "to_stacked": "Show the topic below the list",
+      "to_side": "Show the topic beside the list",
+      "resize": "Resize topic pane height"
+    }
   },
   "pages": {
     "feed_label": "{target}, newest first",

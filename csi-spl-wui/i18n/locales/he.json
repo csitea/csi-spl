@@ -278,7 +278,13 @@
       "clock": "שעון",
       "wave": "גל"
     },
-    "calendar_google": "סנכרון Google"
+    "calendar_google": "סנכרון Google",
+    "pane_arrangement": {
+      "label": "מיקום חלונית הנושא",
+      "side": "לצד ההודעות",
+      "stacked": "מתחת להודעות",
+      "hint": "בטאבלטים ובמחשבים. המתג בחלונית הנושא משנה את התצוגה שבה אתה נמצא; בחירה כאן חלה על כל התצוגות. נשמר בחשבון שלך."
+    }
   },
   "auth": {
     "error": {
@@ -1332,7 +1338,12 @@
     "expand_messages": "הרחב הודעות",
     "collapse_thread": "כווץ שרשור",
     "expand_thread": "הרחב שרשור",
-    "skip_to_msgs": "דלג להודעות"
+    "skip_to_msgs": "דלג להודעות",
+    "arrange": {
+      "to_stacked": "הצג את הנושא מתחת לרשימה",
+      "to_side": "הצג את הנושא לצד הרשימה",
+      "resize": "שינוי גובה חלונית הנושא"
+    }
   },
   "pages": {
     "feed_label": "{target}, החדשות ראשונות",

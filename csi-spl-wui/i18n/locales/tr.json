@@ -278,7 +278,13 @@
       "clock": "Saat",
       "wave": "Dalga"
     },
-    "calendar_google": "Google Eşitleme"
+    "calendar_google": "Google Eşitleme",
+    "pane_arrangement": {
+      "label": "Konu panelinin konumu",
+      "side": "Mesajların yanında",
+      "stacked": "Mesajların altında",
+      "hint": "Tabletlerde ve bilgisayarlarda. Konu panelindeki anahtar bulunduğunuz görünümü değiştirir; burada yapılan seçim tüm görünümlere uygulanır. Hesabınızda saklanır."
+    }
   },
   "auth": {
     "error": {
@@ -1332,7 +1338,12 @@
     "expand_messages": "Mesajları genişlet",
     "collapse_thread": "İletileri daralt",
     "expand_thread": "İletileri genişlet",
-    "skip_to_msgs": "Mesajlara geç"
+    "skip_to_msgs": "Mesajlara geç",
+    "arrange": {
+      "to_stacked": "Konuyu listenin altında göster",
+      "to_side": "Konuyu listenin yanında göster",
+      "resize": "Konu panelinin yüksekliğini değiştir"
+    }
   },
   "pages": {
     "feed_label": "{target}, en yeniler önce",

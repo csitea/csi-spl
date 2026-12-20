@@ -28,8 +28,10 @@
       <div v-else class="shell-late shell-late--bar" aria-hidden="true" />
       <div
         class="spool-shell"
+        ref="shellEl"
         style="max-width:100%;min-width:0"
-        :style="shellStyle"
+        :style="[shellStyle, stackStyle]"
+        :data-pane-arrange="stack.isMobile.value ? undefined : arrange.arrangement.value"
         :data-mobile-level="stack.level.value"
         :data-mobile-topic="topicPaneOpen ? '1' : undefined"
         :data-topic-browse="topicPage ? '1' : undefined"
@@ -90,8 +92,20 @@
           <PaneCollapseToggle v-if="!docsTreePage" pane="topic" />
         </main>
         </template>
+        <!-- SPL-8708 (spec 078 3.6): stacked, pane 3 sits below pane 2 and
+             this divider is horizontal: its value is pane 3's height -->
         <PaneDivider
-          v-if="topicPaneOpen && showTopicDivider && !collapse.collapsed.threads && !mainCollapsed"
+          v-if="topicPaneOpen && stackedOn && !collapse.collapsed.threads && !mainCollapsed"
+          pane="topic"
+          orientation="horizontal"
+          :value="arrange.topicH.value"
+          :min="arrange.bounds.value.min"
+          :max="arrange.bounds.value.max"
+          @input="arrange.setTopicH"
+          @reset="arrange.resetTopicH"
+        />
+        <PaneDivider
+          v-else-if="topicPaneOpen && !stackedOn && showTopicDivider && !collapse.collapsed.threads && !mainCollapsed"
           pane="topic"
           :value="displayed.topic"
           :min="topicBounds.min"
@@ -240,6 +254,7 @@ import { productPath } from '~/utils/signed-out-redirect.mjs'
 import { useTopicStore } from '~/stores/topic'
 import { useLiveFeed } from '~/stores/live'
 import { usePaneRailOnly, usePaneWidths } from '~/composables/usePaneWidths'
+import { usePaneArrange } from '~/composables/usePaneArrange'
 import { CHANNEL, LIVE, NONE, OPERATOR, closes, operatorCloses, topicSection } from '~/utils/topic-pane.mjs'
 import { useOperatorPane } from '~/stores/operator-pane'
 /* spec 074 T008: the operator console's chunk loads on its first open only */
@@ -382,6 +397,17 @@ const filler = computed(() => fillerPane({ ...collapse.collapsed, topic: mainCol
 /* SPL-989: the phone stack. Level 3 follows either topic store; Back from it
    closes whichever is open, exactly as the pane's own Close does. */
 const stack = useMobileStack()
+/* SPL-8708 (spec 078 3.6): panes 2 and 3 side by side or stacked; above
+   820 px only. Stacked, pane 3 takes no width, so the widths clamp as if it
+   were closed, and its height (--topic-h) follows the shell's height. */
+const arrange = usePaneArrange()
+const stackedOn = computed(() => !stack.isMobile.value && arrange.stacked.value)
+const shellEl = ref<HTMLElement | null>(null)
+const stackStyle = computed(() => (stackedOn.value ? { '--topic-h': `${arrange.topicH.value}px` } : {}))
+const measureShell = () => arrange.measureShell(shellEl.value)
+watch([stackedOn, topicPaneOpen], ([on, open]) => { if (on && open) void nextTick(measureShell) })
+onMounted(() => { window.addEventListener('resize', measureShell); if (stackedOn.value) measureShell() })
+onUnmounted(() => window.removeEventListener('resize', measureShell))
 stack.install({
   topicOpen: topicPaneOpen,
   closeTopic: () => { livePane.close(); topic.close(); operatorPane.close() },
@@ -568,7 +594,7 @@ const {
   setTopic,
   resetSidebar,
   resetTopic,
-} = usePaneWidths({ topicOpen: topicPaneOpen })
+} = usePaneWidths({ topicOpen: computed(() => topicPaneOpen.value && !stackedOn.value) })
 /* SPL-6821: on a rail-only page the sidebar is the icon rail and its divider
    would move nothing; a page with a left panel of its own draws one (SECTION_PANE) */
 const paneRailOnly = usePaneRailOnly()

@@ -156,6 +156,21 @@ When you click on a message or its **Replies** button in the Middle Pane, the Ri
 - **Closing the Pane**: Clicking the close button (`✕`) collapses Pane 3 and expands the Middle Pane to fill the remaining space. On a phone the browser Back (or a right swipe) closes it.
 - **Changing section closes it**: On a wide screen, opening another section from the rail or a link (Issues, Archive, People, Calendar, Monitoring, Reporting, Help, Docs, Workspace settings) or running a search closes the right pane, whatever it holds: a topic, a channel's topic, or the operator console. Its rail button opens the console again. Moving between channels and direct messages keeps the pane, and the browser **Back** never closes it. Opening a topic link (`/?topic=<id>`) opens that topic instead.
 
+### 5.1 Beside or below the messages
+
+On a tablet or computer the topic pane can sit **beside** the message list
+(the default) or **below** it, like Outlook's reading pane at the bottom.
+The switch is the small layout icon in the topic pane's control row, left of
+the replies' height control: one click moves the pane, a second moves it
+back. It changes the section you are in only (Channels, Issues, …); each
+section keeps its own choice in this browser. The default for every section
+is **Settings → Behaviour → Topic pane position**; choosing there applies to
+all sections again. Below the messages, the border between the two is a
+horizontal divider: drag it, or focus it and press `ArrowUp` / `ArrowDown`
+(16 px), `Home` / `End`, double-click to reset (half the height). Each pane
+keeps at least 160 px. The left pane (channels, tags) always stays a column
+on the left. Phones are unchanged: one pane at a time.
+
 > [!NOTE]
 > Where the `✕` sits — the top-left corner (**Mac style**, the default) or the
 > top-right (**Windows style**) — follows your **Settings → Behaviour → Close

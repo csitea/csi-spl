@@ -840,6 +840,10 @@ html.pane-dragging * {
     min-height: 32px;
   }
 }
+/* SPL-8708 (spec 078 3.6): the beside / below switcher sits just left of
+   the replies' height control, both at the row's right end */
+.topic-head__row2 > .pane-arrange-btn { order: 2; margin-inline-start: auto; }
+.topic-head__row2 > .pane-arrange-btn + .clip-slot { margin-inline-start: 0; }
 .topic-head__row2 > .prio-slot { order: 1; display: flex; align-items: center; min-width: 0; }
 /* SPL-7707: on a phone Pause agents follows the priority on row 2 */
 .topic-head__row2 > .topic-pause { order: 1; flex-shrink: 0; }
@@ -1856,4 +1860,74 @@ form.composer.omnibox--called .omnibox-field { animation: omnibox-called-field 1
   input[type='checkbox'].tap-check:checked::after { content: ''; position: absolute; left: 50%; top: 50%; width: 5px; height: 9px; border: solid var(--color-on-accent); border-width: 0 2px 2px 0; transform: translate(-50%, -60%) rotate(45deg); }
   input[type='checkbox'].tap-check:indeterminate::after { content: ''; position: absolute; left: 50%; top: 50%; width: 8px; height: 2px; background: var(--color-on-accent); transform: translate(-50%, -50%); }
   input[type='checkbox'].tap-check:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -8px; }
+}
+
+/* SPL-8708, spec 078 section 3.6 (owner HUM-10, t1 5cf02e4f, msg 3bdb8c26:
+   "not only by a vertical split , but also by a horizontal split , the same
+   way Microsoft Outlook does it"): panes 2 and 3 stacked, pane 3 below pane 2
+   like Outlook's reading pane "Bottom". Pane 1 (and the search panel, each
+   with its divider) keep their columns, top to bottom; pane 2, the
+   horizontal divider and pane 3 share the last column. With no pane 3 the
+   two last rows are empty and pane 2 fills the column. Desktop only: the
+   layout sets data-pane-arrange only above 820 px, and this block is behind
+   the same width. */
+@media (min-width: 821px) {
+  .spool-shell[data-pane-arrange="stacked"] {
+    display: grid;
+    grid-template-columns: auto auto auto auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto auto;
+    grid-auto-flow: column;
+  }
+  .spool-shell[data-pane-arrange="stacked"] > * { grid-row: 1 / -1; min-height: 0; }
+  .spool-shell[data-pane-arrange="stacked"] > .shell-late { width: var(--sidebar-w); }
+  .spool-shell[data-pane-arrange="stacked"] > .spool-main { grid-column: 5; grid-row: 1; }
+  .spool-shell[data-pane-arrange="stacked"] > .pane-divider[data-pane="topic"] {
+    display: block;
+    grid-column: 5;
+    grid-row: 2;
+    width: auto;
+    height: 6px;
+    cursor: row-resize;
+  }
+  .spool-shell[data-pane-arrange="stacked"] > .pane-divider[data-pane="topic"]::before { inset: -4px 0; }
+  .spool-shell[data-pane-arrange="stacked"] > .pane-divider[data-pane="topic"]::after {
+    inset: 2px 0 auto 0;
+    width: auto;
+    height: 2px;
+  }
+  /* pane 3: the whole column's width, its stored height; never the
+     <= 1100 px overlay of the side arrangement */
+  .spool-shell[data-pane-arrange="stacked"] > .topic {
+    grid-column: 5;
+    grid-row: 3;
+    position: relative;
+    inset: auto;
+    width: auto;
+    height: var(--topic-h, 50%);
+    border-left: 0;
+    border-top: 1px solid var(--color-border);
+    box-shadow: none;
+    z-index: auto;
+  }
+  /* spec 050 collapse, stacked: a collapsed pane is a strip across the
+     column, the other one fills it */
+  .spool-shell[data-pane-arrange="stacked"][data-collapse-threads="1"] > .topic {
+    width: auto;
+    min-width: 0;
+    height: var(--pane-strip-w);
+    margin-inline-start: 0;
+    border-inline: 0;
+  }
+  .spool-shell[data-pane-arrange="stacked"][data-collapse-topic="1"] {
+    grid-template-rows: var(--pane-strip-w) auto minmax(0, 1fr);
+  }
+  .spool-shell[data-pane-arrange="stacked"][data-collapse-topic="1"] > .topic { height: auto; }
+  .spool-shell[data-pane-arrange="stacked"][data-collapse-topic="1"] > .spool-main { min-width: 0; margin-inline-start: 0; }
+  .spool-shell[data-pane-arrange="stacked"] > .topic > .pane-collapse--collapsed,
+  .spool-shell[data-pane-arrange="stacked"] > .spool-main > .pane-collapse--collapsed { inset-block-end: 1px; }
+}
+html.pane-dragging-h,
+html.pane-dragging-h * {
+  cursor: row-resize !important;
+  user-select: none !important;
 }

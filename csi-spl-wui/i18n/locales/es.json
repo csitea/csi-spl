@@ -278,7 +278,13 @@
       "clock": "Reloj",
       "wave": "Onda"
     },
-    "calendar_google": "Sincronización de Google"
+    "calendar_google": "Sincronización de Google",
+    "pane_arrangement": {
+      "label": "Posición del panel del tema",
+      "side": "Junto a los mensajes",
+      "stacked": "Debajo de los mensajes",
+      "hint": "En tabletas y ordenadores. El interruptor del panel del tema cambia la vista en la que estás; lo que elijas aquí se aplica a todas las vistas. Se guarda en tu cuenta."
+    }
   },
   "auth": {
     "error": {
@@ -1332,7 +1338,12 @@
     "expand_messages": "Desplegar mensajes",
     "collapse_thread": "Plegar hilo",
     "expand_thread": "Desplegar hilo",
-    "skip_to_msgs": "Ir a los mensajes"
+    "skip_to_msgs": "Ir a los mensajes",
+    "arrange": {
+      "to_stacked": "Mostrar el tema debajo de la lista",
+      "to_side": "Mostrar el tema junto a la lista",
+      "resize": "Cambiar la altura del panel del tema"
+    }
   },
   "pages": {
     "feed_label": "{target}, los más recientes primero",

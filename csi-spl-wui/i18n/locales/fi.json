@@ -278,7 +278,13 @@
       "clock": "Kello",
       "wave": "Aalto"
     },
-    "calendar_google": "Google-synkronointi"
+    "calendar_google": "Google-synkronointi",
+    "pane_arrangement": {
+      "label": "Aihepaneelin sijainti",
+      "side": "Viestien vieressä",
+      "stacked": "Viestien alla",
+      "hint": "Tableteilla ja tietokoneilla. Aihepaneelin kytkin muuttaa näkymää, jossa olet; tässä tehty valinta koskee kaikkia näkymiä. Tallennetaan tilillesi."
+    }
   },
   "auth": {
     "error": {
@@ -1332,7 +1338,12 @@
     "expand_messages": "Laajenna viestit",
     "collapse_thread": "Pienennä ketju",
     "expand_thread": "Laajenna ketju",
-    "skip_to_msgs": "Siirry viesteihin"
+    "skip_to_msgs": "Siirry viesteihin",
+    "arrange": {
+      "to_stacked": "Näytä aihe luettelon alla",
+      "to_side": "Näytä aihe luettelon vieressä",
+      "resize": "Muuta aihepaneelin korkeutta"
+    }
   },
   "pages": {
     "feed_label": "{target}, uusimmat ensin",

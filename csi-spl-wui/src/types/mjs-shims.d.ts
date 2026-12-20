@@ -764,7 +764,7 @@ declare module '~/utils/auth-client.mjs' {
     saveTheme(theme: string): Promise<NativeResult>
     saveSubmitKey(key: string): Promise<NativeResult>
     saveRailOrder(order: string[] | null): Promise<NativeResult>
-    saveViewPref(key: 'message_order' | 'composer_position' | 'issues_view' | 'close_buttons' | 'email_client' | 'phone_app', value: string | null): Promise<NativeResult>
+    saveViewPref(key: 'message_order' | 'composer_position' | 'issues_view' | 'close_buttons' | 'email_client' | 'phone_app' | 'pane_arrangement', value: string | null): Promise<NativeResult>
     saveIssueColumns(cols: Record<string, number> | null, opts?: { keepalive?: boolean }): Promise<NativeResult>
     switchTenant(tenant: string): Promise<NativeResult>
     providers(): Promise<string[]>
@@ -803,7 +803,7 @@ declare module '~/utils/auth-client-core.mjs' {
     saveTheme(theme: string): Promise<NativeResult>
     saveSubmitKey(key: string): Promise<NativeResult>
     saveRailOrder(order: string[] | null): Promise<NativeResult>
-    saveViewPref(key: 'message_order' | 'composer_position' | 'issues_view' | 'close_buttons' | 'email_client' | 'phone_app', value: string | null): Promise<NativeResult>
+    saveViewPref(key: 'message_order' | 'composer_position' | 'issues_view' | 'close_buttons' | 'email_client' | 'phone_app' | 'pane_arrangement', value: string | null): Promise<NativeResult>
     saveIssueColumns(cols: Record<string, number> | null, opts?: { keepalive?: boolean }): Promise<NativeResult>
     switchTenant(tenant: string): Promise<NativeResult>
     providers(): Promise<string[]>
@@ -1735,7 +1735,7 @@ declare module '~/utils/view-prefs.mjs' {
   export type ComposerPosition = 'top' | 'bottom'
   export type IssuesView = 'list' | 'status'
   export type CloseButtons = 'mac' | 'windows'
-  export type ViewPrefKey = 'message_order' | 'composer_position' | 'issues_view' | 'close_buttons' | 'email_client' | 'phone_app'
+  export type ViewPrefKey = 'message_order' | 'composer_position' | 'issues_view' | 'close_buttons' | 'email_client' | 'phone_app' | 'pane_arrangement'
   export const MESSAGE_ORDERS: readonly MessageOrder[]
   export const COMPOSER_POSITIONS: readonly ComposerPosition[]
   export const ISSUES_VIEWS: readonly IssuesView[]

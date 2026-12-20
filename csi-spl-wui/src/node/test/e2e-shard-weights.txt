@@ -203,6 +203,8 @@
 # bundle (5 s on each of its two first runs, n=2, 2026-12-19), until a refresh measures CI.
 # msg-link-issue-topic (SPL-8717) is new: 10 s, its one runner line on a generated mock
 # bundle (n=1, 2026-12-20, local), until a refresh measures CI.
+# pane-arrange (SPL-8708) is new: 11 s, the median of its three runner lines (13, 11, 11 s)
+# on a generated mock bundle (n=3, 2026-12-20), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -489,6 +491,7 @@ tests/e2e/own-picture.test.mjs 8
 tests/e2e/page-never-scrolls.test.mjs 4
 tests/e2e/page-size.test.mjs 13
 tests/e2e/palette-contacts.test.mjs 14
+tests/e2e/pane-arrange.test.mjs 11
 tests/e2e/pane-keys.test.mjs 9
 tests/e2e/pane-width-per-section.test.mjs 16
 tests/e2e/panel-collapse.test.mjs 18

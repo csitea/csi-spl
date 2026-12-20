@@ -315,6 +315,19 @@ renders once, in the parent, for every section.
   pop-up is a hover card; the phone search sheet was retired, SPL-1005).
 - Proof: `tests/e2e/close-buttons.test.mjs` (mock, 1440 + 390).
 
+### 3.10 Behaviour → Topic pane position (SPL-8708, owner 2026-12-20)
+
+- **Two values**, `pane_arrangement`: `side` (the topic pane right of the
+  message list, **the default** for a person who never picked) | `stacked`
+  (below it). `humans.pane_arrangement` (rdb 0408, NULL or one of the two,
+  CHECK), a hub view pref (`auth.ViewPrefs`, `PUT /api/v1/auth/preferences`,
+  `GET /session`, native login answer), the per-tenant override key in
+  `tenant_memberships.settings` (per-tenant-settings.md).
+- The behaviour (per-view switcher, the stacked divider, phones unchanged) is
+  [spec 078 section 3.6](../078-desktop-wide-thread-layout/spec.md); this key
+  is its default. Picking it in Settings clears the browser's per-view
+  switches.
+
 ## 4. Requirements
 
 - **FR-001** `/settings` is the two-column layout of 3.4; the user menu's

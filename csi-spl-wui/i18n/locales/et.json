@@ -278,7 +278,13 @@
       "clock": "Kell",
       "wave": "Laine"
     },
-    "calendar_google": "Google'i sünkroonimine"
+    "calendar_google": "Google'i sünkroonimine",
+    "pane_arrangement": {
+      "label": "Teemapaneeli asukoht",
+      "side": "Sõnumite kõrval",
+      "stacked": "Sõnumite all",
+      "hint": "Tahvelarvutites ja arvutites. Teemapaneeli lüliti muudab vaadet, milles sa oled; siin tehtud valik kehtib kõigis vaadetes. Hoitakse sinu kontol."
+    }
   },
   "auth": {
     "error": {
@@ -1332,7 +1338,12 @@
     "expand_messages": "Laienda sõnumid",
     "collapse_thread": "Ahenda lõim",
     "expand_thread": "Laienda lõim",
-    "skip_to_msgs": "Mine sõnumite juurde"
+    "skip_to_msgs": "Mine sõnumite juurde",
+    "arrange": {
+      "to_stacked": "Näita teemat loendi all",
+      "to_side": "Näita teemat loendi kõrval",
+      "resize": "Muuda teemapaneeli kõrgust"
+    }
   },
   "pages": {
     "feed_label": "{target}, uusimad eespool",

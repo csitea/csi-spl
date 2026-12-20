@@ -278,7 +278,13 @@
       "clock": "Klocka",
       "wave": "Våg"
     },
-    "calendar_google": "Google-synkronisering"
+    "calendar_google": "Google-synkronisering",
+    "pane_arrangement": {
+      "label": "Ämnespanelens placering",
+      "side": "Bredvid meddelandena",
+      "stacked": "Under meddelandena",
+      "hint": "På surfplattor och datorer. Reglaget i ämnespanelen ändrar vyn du är i; ett val här gäller alla vyer. Sparas på ditt konto."
+    }
   },
   "auth": {
     "error": {
@@ -1332,7 +1338,12 @@
     "expand_messages": "Fäll ut meddelanden",
     "collapse_thread": "Fäll ihop tråd",
     "expand_thread": "Fäll ut tråd",
-    "skip_to_msgs": "Hoppa till meddelanden"
+    "skip_to_msgs": "Hoppa till meddelanden",
+    "arrange": {
+      "to_stacked": "Visa ämnet under listan",
+      "to_side": "Visa ämnet bredvid listan",
+      "resize": "Ändra höjden på ämnespanelen"
+    }
   },
   "pages": {
     "feed_label": "{target}, nyaste först",

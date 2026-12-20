@@ -278,7 +278,13 @@
       "clock": "Klok",
       "wave": "Golf"
     },
-    "calendar_google": "Google-synchronisatie"
+    "calendar_google": "Google-synchronisatie",
+    "pane_arrangement": {
+      "label": "Positie van het onderwerppaneel",
+      "side": "Naast de berichten",
+      "stacked": "Onder de berichten",
+      "hint": "Op tablets en computers. De schakelaar in het onderwerppaneel wijzigt de weergave waarin je bent; een keuze hier geldt voor alle weergaven. Wordt op je account bewaard."
+    }
   },
   "auth": {
     "error": {
@@ -1332,7 +1338,12 @@
     "expand_messages": "Berichten uitklappen",
     "collapse_thread": "Thread inklappen",
     "expand_thread": "Thread uitklappen",
-    "skip_to_msgs": "Naar de berichten"
+    "skip_to_msgs": "Naar de berichten",
+    "arrange": {
+      "to_stacked": "Toon het onderwerp onder de lijst",
+      "to_side": "Toon het onderwerp naast de lijst",
+      "resize": "Hoogte van onderwerppaneel wijzigen"
+    }
   },
   "pages": {
     "feed_label": "{target}, nieuwste eerst",

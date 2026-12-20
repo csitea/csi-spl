@@ -47,6 +47,8 @@ export interface SessionClaims {
   email_client?: string | null
   /** SPL-1609 "Phone numbers open in": whatsapp | tel | viber | telegram | signal | teams; null = never picked (WhatsApp). */
   phone_app?: string | null
+  /** SPL-8708: Settings -> Behaviour "Topic pane position": side | stacked; null = side */
+  pane_arrangement?: string | null
   /** SPL-1132 Issues sheet column widths: column -> px; null = never sized (automatic layout). */
   issues_columns?: Record<string, number> | null
   /** SPL-1181 Issues list default sort: {col, dir}; null = never picked (priority ascending). */
@@ -183,7 +185,7 @@ function claimMirrors(claims: Ref<SessionClaims | null>) {
   }
 
   /** Topic c6994436: mirror a layout choice (optimistic; reverted on a failed save). */
-  function setViewPref(key: 'message_order' | 'composer_position' | 'issues_view' | 'close_buttons' | 'link_previews' | 'email_client' | 'phone_app', value: string) {
+  function setViewPref(key: 'message_order' | 'composer_position' | 'issues_view' | 'close_buttons' | 'link_previews' | 'email_client' | 'phone_app' | 'pane_arrangement', value: string) {
     mirror({ [key]: value })
   }
 

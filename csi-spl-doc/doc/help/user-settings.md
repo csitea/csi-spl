@@ -252,6 +252,15 @@ message feeds (the lobby, a channel, a DM, a topic and its replies),
 then press **Enter** or leave the field; a number outside 1-999 is not saved.
 Issues reads at most 500 rows at a time. Kept for this workspace.
 
+### 5.12 Topic pane position
+Where an open topic sits on a tablet or computer: **Beside the messages**
+(the default, the topic pane on the right) or **Below the messages** (the
+topic pane under the message list, like Outlook's reading pane at the
+bottom). The channel list on the left stays where it is either way. The
+small switch in the topic pane's control row changes it for the section you
+are in only; a choice here applies to every section again. Kept on your
+account; phones always show one pane at a time.
+
 ---
 
 <a id="ws-doc-66df809c-31e3-4c44-9d14-abe5ade6adbf"></a>

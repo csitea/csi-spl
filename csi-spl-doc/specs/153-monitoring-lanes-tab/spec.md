@@ -1,5 +1,12 @@
 # 153 Monitoring: the tab row beside the heading, and a live Lanes tab
 
+Addendum (2026-12-20, SPL-8683): section 3.41 "Live means a tmux window":
+on a box whose own tmux report is fresh, the operator view marks a lane Live
+only when its agent window exists, shows a live row with no window as
+`no_window`, and lists a window with no lane row as its own row. Owner HUM-10,
+t1 `f11c6364`, msgs `73d32c18`, `ceea4411`, `1671fb0d`, `264924cf`. Cases
+C206-C212.
+
 Addendum (2026-12-15, SPL-8085): section 3.34.5 "The chain in the
 database": a topic's priority set moves, by a Postgres trigger (rdb 0390),
 the issues of its open lanes too, not only the issues that link it, and links
@@ -3669,6 +3676,99 @@ Cases:
 | C53 | a topic with no lane | the entry listed, disabled, "No lane for this topic"; a click goes nowhere | `tests/e2e/topic-menu-jump-lane.test.mjs` J2 | master `f00023bef`: no entry |
 | C54 | the rule: topic id, discussion or `dispatch-<topic8>`; live first; a queued ask never | as stated | `tests/unit/topic-lane.test.mjs` | none: new code |
 | C55 | the first download | the two keys and the lanes page's keys out of the core catalogue | `tests/unit/topic-lane.test.mjs`, `tests/unit/i18n-split.test.mjs` | none |
+
+### 3.41 Live means a tmux window (SPL-8683)
+
+Owner HUM-10, t1 `f11c6364`, 2026-12-20 11:49Z, msg `73d32c18` (a
+screenshot of `/monitoring/lanes?sort=box&dir=asc`): "stil lthe lanes do not
+show the real situation on the boxes - check this"; msg `ceea4411` (the
+second box's tmux tree): "and compare it to this"; msgs `1671fb0d` and
+`264924cf` (the other two boxes' trees): "/and this".
+
+#### 3.41.1 What was measured (prd, 2026-12-20 14:06:43-14:07:10Z, n = 1)
+
+The view (`GET /v1/operator/fleet-lanes`, 415 rows, 34 live and 1 paused)
+against the agent windows of each box's tmux (the window-name pattern of the
+40-window count) and the raw `fleet_lanes` rows (1432):
+
+| box | windows | live or paused rows in the view | window, no row in the view | row in the view, no window |
+|---|---|---|---|---|
+| box 1 (home) | 10 | 10 | 0 | 0 |
+| box 2 | 15 | 14 | 1, its row written done 42 s after its box's report: timing | 0 |
+| box 3 | 25 | 11 | 14 | 0 |
+
+The 14 of box 3: 10 rows are `live` and written 1.1 to 51 h ago, their
+agents with no token burn for 15 min, so 3.2's activity rule drops them
+although their windows are open; 2 windows have a `done` row; 2 have no row
+at all. Separately, 8 rows of boxes 1 and 2 are listed in workspace
+`csitea`, so the page's Workspace preset (3.37) hides them for a reader in
+the operator workspace: that is the filter working, not a defect. And 4
+role-seat rows (`a-001`, `a-002`, `a-003`) are `live` for 38 to 58 h with no
+window: the activity rule hides them, so nothing on the page said they are
+stale.
+
+The page does not read tmux, but the hub already holds it: every box
+writes its load row `BOX-0@<box>` (`spl_lane_box_report`,
+`csi-spl-orc/src/bash/run/spl-lane-map.func.sh`) from the box-stats cron
+every 5 min (`spl_lane_box_refresh`), and that row's scope ends `live=<the
+agent ids of the box's live tmux panes>` (`spl_lane_live_here`, the id is
+the window name's first token). At the read the three rows were 75, 180
+and 125 s old, their scopes 227, 311 and 316 characters of the 500 the box
+cuts at. The view drops the `BOX-0` row (3.2, C13) and decides Live by the
+burn and the write alone.
+
+#### 3.41.2 The design
+
+- **The report.** For each box, the newest `BOX-0@<box>` row in state
+  `live`, written within `fleetLaneWindowsFresh` (15 min, three box-stats
+  ticks), whose scope has a `live=` field, is that box's window report: the
+  set of lane ids (`^[acgmoqu]-[0-9]{3}$`) in `live=`, and the time the row
+  was written. A `BOX-0` row with no `live=` field is no report. A scope of
+  500 characters or more whose last field is `live=` was cut by the box: the
+  report is **partial** (its last id is dropped, it may have lost others).
+  No new column, no new box write: the box already sends it.
+- **Live needs a window.** On a box with a full report, a `live` row written
+  before the report is Live exactly when its id is in the report, whatever
+  its burn or its age; when it is not, the row is listed with state
+  `no_window` (a stale row, or an agent that quit without `/exit-clean`). A
+  row written after the report keeps 3.2's rule: the report cannot know a
+  lane spawned since. On a box with a partial report, an id in the report is
+  Live, and a row not in it keeps 3.2's rule. A box with no fresh report
+  keeps 3.2's rule for every row. A `paused` row stays as it is (spec 179).
+- **A window with no row.** An id in a box's report (full or partial) with
+  no `live` or `paused` row of `<id>@<box>`, and no row of it written after
+  the report (a `done` written since says the window closed after the box
+  read tmux), is its own row: state `live`, `no_lane_row: true`, the box,
+  the vendor from the id (or the burn), no scope, no topic, no issue,
+  `updated_at` the report's time, `last_active` from the burn, the operator
+  workspace. Its prio is 3.14's (a role seat 1, else the owner's default),
+  read only (`prio_lock: no_discussion`). Rows of that agent that ended
+  (3.32) are still listed after the queue.
+- **Where.** Only the operator route (3.3) adds the window rows; the rule
+  for Live and `no_window` sits in the shared active-lane filter, so the
+  workspace views (3.6, 3.17) and the lane console (its active lanes) read
+  the same truth. Code: `hub/lanes_tmux.go`.
+- **The page.** It shows a state it has no word for as sent (its
+  `stateLabel`), so `no_window` reads as such until the follow-up row W1
+  adds its words: a label for `no_window` and the reason "no lane row" in
+  the empty discussion and issue cells of a `no_lane_row` row (3.11), in
+  every locale, with the GCT language check.
+- **Not done here.** Closing or retiring the agents found without a row,
+  or the rows found without a window: c-001 decides. The box's 500-character
+  cut (a box with about 45 agents would reach it): a follow-up row if a
+  partial report is ever measured.
+
+#### 3.41.3 Cases
+
+| # | case | expected | where | red control |
+|---|---|---|---|---|
+| C206 | a box with a full fresh report naming `c-401`; `c-401` live, written 3 h ago, no burn | listed, state `live` | `hub/lanes_tmux_test.go` | master: absent (3.2's rule) |
+| C207 | the same report; `c-402` live, written 2 min before the report, burnt a minute ago, not in the report | listed, state `no_window` | same | master: state `live` |
+| C208 | the same report; `c-403` live, written after the report, not in it | state `live` (3.2's rule) | same | none (C): the rule kept |
+| C209 | the report names `c-404` (no row) and `c-405` (a `done` row written before the report) | each one row, state `live`, `no_lane_row` true, no issue, the operator workspace; `c-405`'s ended row still listed too | same | master: neither listed live |
+| C210 | the report names `c-406`, whose `done` row was written after the report | no window row | same | none (C) |
+| C211 | a box whose `BOX-0` row is 20 min old, or has no `live=` field | 3.2's rule for every row of it, no window row | same, and C13 of `fleet_lanes_view_test.go` unchanged | none (C) |
+| C212 | a partial report (500 characters, ending in `live=`) on a box with `c-407` live 3 h old not in it | `c-407` absent (3.2's rule), never `no_window` | same | the full-report twin lists it `no_window` |
 
 ## 4. Cases
 

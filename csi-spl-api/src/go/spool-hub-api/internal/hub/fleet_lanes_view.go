@@ -29,7 +29,9 @@ import (
 //
 // Active (decision P1) = state live AND a lane id (^[acgmoqu]-[0-9]{3}$) AND
 // (token burn of agent_id under box_tag = agent_box within
-// fleetLaneBurnFresh OR updated_at within fleetLaneWriteFresh).
+// fleetLaneBurnFresh OR updated_at within fleetLaneWriteFresh). On a box
+// whose tmux report is fresh, its window decides instead (3.41,
+// lanes_tmux.go): Live with a window, no_window without one.
 
 const (
 	fleetLaneBurnFresh  = 15 * time.Minute
@@ -103,6 +105,9 @@ type fleetLaneViewJSON struct {
 	// or feature) and the release that carries it (state feature)
 	LandedSHA string `json:"landed_sha,omitempty"`
 	Release   string `json:"release,omitempty"`
+	// spec 153 3.41 (SPL-8683): an agent window its box reports with no
+	// live or paused lane row: no topic, no issue
+	NoLaneRow bool `json:"no_lane_row,omitempty"`
 	// what lanesInstancePrio reads, never sent: the lane's topic, its own
 	// key and the workspace whose issues that key numbers (its lane row's)
 	prioTopic, prioKey, prioHome string
@@ -159,7 +164,7 @@ func (s *Server) handleFleetLanesView(w http.ResponseWriter, r *http.Request) {
 // workspaces (3.8); reader is the member whose topic door decides the
 // titles ("" = the service account).
 func (s *Server) fleetLanesView(ctx context.Context, tenant, fleet, reader string, ended time.Duration) (fleetLanesViewJSON, error) {
-	out, active, burn, err := s.activeFleetLanes(ctx, tenant, fleet)
+	out, active, windows, burn, err := s.activeFleetLanesWindows(ctx, tenant, fleet)
 	if err != nil {
 		return out, err
 	}
@@ -201,6 +206,9 @@ func (s *Server) fleetLanesView(ctx context.Context, tenant, fleet, reader strin
 		liveDiscussion(&v, l, titles) // 3.34
 		place(&v, l.Topic)
 		out.Lanes = append(out.Lanes, v)
+	}
+	for _, l := range windows { // 3.41: a window with no lane row
+		out.Lanes = append(out.Lanes, windowOnlyRow(l, burn, tenant))
 	}
 	others, err := s.otherWorkspacesOwnLanes(ctx, tenant, fleet, burn, names)
 	if err != nil {
@@ -270,41 +278,55 @@ func (s *Server) laneRowLinks(v *fleetLaneViewJSON, l store.FleetLane, titles ma
 // workspace view (3.6) share.
 func (s *Server) activeFleetLanes(ctx context.Context, tenant, fleet string) (
 	fleetLanesViewJSON, []store.FleetLane, map[[2]string]store.FleetTokenBucket, error) {
+	out, active, _, burn, err := s.activeFleetLanesWindows(ctx, tenant, fleet)
+	return out, active, burn, err
+}
+
+// activeFleetLanesWindows is activeFleetLanes and the windows with no lane
+// row (3.41), for the operator view.
+func (s *Server) activeFleetLanesWindows(ctx context.Context, tenant, fleet string) (
+	fleetLanesViewJSON, []store.FleetLane, []store.FleetLane, map[[2]string]store.FleetTokenBucket, error) {
 	now := s.o.Now()
 	out := fleetLanesViewJSON{AsOf: now.UTC().Format(time.RFC3339), Fleet: fleet, Lanes: []fleetLaneViewJSON{}}
 	burn, err := s.fleetLaneBurn(ctx, now)
 	if err != nil {
-		return out, nil, nil, err
+		return out, nil, nil, nil, err
 	}
-	active, err := s.activeLanesBurnt(ctx, tenant, fleet, burn)
-	return out, active, burn, err
+	active, windows, err := s.activeLanesWindows(ctx, tenant, fleet, burn)
+	return out, active, windows, burn, err
 }
 
 // activeLanesBurnt is tenant's active lanes of fleet by the rule above, on a
 // token burn already read (one read serves every workspace, 3.17).
 func (s *Server) activeLanesBurnt(ctx context.Context, tenant, fleet string, burn map[[2]string]store.FleetTokenBucket) ([]store.FleetLane, error) {
+	active, _, err := s.activeLanesWindows(ctx, tenant, fleet, burn)
+	return active, err
+}
+
+// activeLanesWindows is activeLanesBurnt, a live row with no window state
+// no_window among them, and the reported windows with no lane row (3.41).
+func (s *Server) activeLanesWindows(ctx context.Context, tenant, fleet string, burn map[[2]string]store.FleetTokenBucket) (
+	[]store.FleetLane, []store.FleetLane, error) {
 	now := s.o.Now()
 	ls, err := s.o.Store.ListFleetLanes(ctx, tenant, fleet, now)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	wins := laneBoxWindows(ls)
 	active := []store.FleetLane{}
 	for _, l := range ls {
-		b, burnt := burn[[2]string{l.AgentBox, l.AgentID}]
-		if l.State == store.LanePaused && laneIDRe.MatchString(l.AgentID) { // stopped: no burn, no write (spec 179 3.4)
-			active = append(active, l)
-		} else if l.State == store.LaneLive && laneIDRe.MatchString(l.AgentID) &&
-			((burnt && now.Sub(b.Minute) <= fleetLaneBurnFresh) || l.Age <= fleetLaneWriteFresh) {
+		if st, ok := laneActiveState(l, wins, burn, now); ok {
+			l.State = st
 			active = append(active, l)
 		}
 	}
 	if err := s.laneTopicsFromIssues(ctx, tenant, active); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := s.laneDispatchTopics(ctx, tenant, active); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return active, nil
+	return active, laneWindowsOnly(ls, wins, now), nil
 }
 
 // fleetLaneRow is one active lane's row before its links: no title, no issues.

@@ -26,7 +26,7 @@
 # @param LAND_QUEUE_CMD (optional) - show (default) | enqueue | release | check
 # @param LAND_QUEUE_GO (optional) - enqueue / check: the GO message id (a uuid); needed for both
 # @param LAND_QUEUE_SHA (optional) - enqueue / check: the GO'd sha, default HEAD
-# @param LAND_QUEUE_LANE (optional) - enqueue / check: the lane id, default AGENT_ID
+# @param LAND_QUEUE_LANE (optional) - enqueue / check: the lane, <id> (a lane of this box) or <id>@<box>, default AGENT_ID
 # @param LAND_QUEUE_SEQ (optional) - release: the entry number, NNNNNN
 # @param LAND_QUEUE_REMOTE (optional) - default origin
 # @param SPOOL_ROOT (optional) - the spool root (the holder's outbox, dispatch/automation.log), default /var/spool-hub
@@ -72,14 +72,19 @@ _spl_land_queue_libs() {
 # the check alone): validates the inputs, runs (a)..(d), then claims a number.
 # A new entry writes the lane's phase wait-land on the fleet lane map
 # (spl_lane_phase_set, spec 206 F4 row R14b): the lane only waits for the
-# train, so the box pick does not count it. Its row on this box; a failed
-# write never fails the enqueue (LANE_PHASE_OFF=1 writes none).
+# train, so the box pick does not count it. Its row on the lane's box (a
+# bare lane is a lane of this box: the same agent is the same id AND the same
+# box, SPL-8524); a failed write never fails the enqueue (LANE_PHASE_OFF=1
+# writes none).
 _spl_land_queue_put() {
-  local dir="$1" remote="$2" go="${LAND_QUEUE_GO:-}" lane="${LAND_QUEUE_LANE:-${AGENT_ID:-}}" sha who why seq
+  local dir="$1" remote="$2" go="${LAND_QUEUE_GO:-}" lane="${LAND_QUEUE_LANE:-${AGENT_ID:-}}" box sha who why seq
   [[ "$go" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || { echo "FATAL LAND-QUEUE: LAND_QUEUE_GO must be the GO message id (a uuid), got '$go'"; return 1; }
-  [[ "$lane" =~ ^[a-z]-[0-9]{3}$ ]] || { echo "FATAL LAND-QUEUE: the lane (LAND_QUEUE_LANE, else AGENT_ID) must be an agent id, got '$lane'"; return 1; }
+  [[ "$lane" =~ ^[a-z]-[0-9]{3}(@[a-z0-9][a-z0-9-]{0,31})?$ ]] ||
+    { echo "FATAL LAND-QUEUE: the lane (LAND_QUEUE_LANE, else AGENT_ID) must be <id> or <id>@<box>, got '$lane'"; return 1; }
+  box="$(spl_box_name)"; [[ "$lane" == *@* ]] && box="${lane##*@}"
+  lane="${lane%@*}"
   sha="$(git -C "$dir" rev-parse -q --verify "${LAND_QUEUE_SHA:-HEAD}^{commit}")" || { echo "FATAL LAND-QUEUE: '${LAND_QUEUE_SHA:-HEAD}' is no commit here"; return 1; }
-  who="$(_spl_land_slot_owner "$lane@$(spl_box_name)")"
+  who="$(_spl_land_slot_owner "$lane@$box")"
   if ! why="$(_spl_land_queue_verify "$dir" "$remote" "$who" "$sha" "$go")"; then
     echo "REFUSED LAND-QUEUE: $why"; return 2
   fi
@@ -90,7 +95,7 @@ _spl_land_queue_put() {
   (($4)) && { echo "DRY_RUN would enqueue ${sha:0:12} of $who (GO $go) on $remote; DRY_RUN=0 to enqueue"; return 0; }
   seq="$(_spl_land_queue_claim "$dir" "$remote" "$who" "$sha" "$go")" || return 1
   echo "OK enqueued ${sha:0:12} of $who as land queue entry $seq on $remote"
-  { declare -F spl_lane_phase_set >/dev/null || source "${BASH_SOURCE[0]%/*}/spl-lane-phase.func.sh"; } && spl_lane_phase_set "$lane" wait-land "$(spl_box_name)"
+  { declare -F spl_lane_phase_set >/dev/null || source "${BASH_SOURCE[0]%/*}/spl-lane-phase.func.sh"; } && spl_lane_phase_set "$lane" wait-land "$box"
   _spl_land_queue_show "$dir"
 }
 
@@ -162,7 +167,7 @@ _spl_land_queue_verify() {
   _spl_land_queue_pass_row "${lane%@*}" "$sha" ||
     { echo "(b) automation.log has no PASS row for ${lane%@*} ${sha:0:12} (a WAIT row or an owner-go hold sends no GO)"; return 1; }
   why="$(_spl_land_queue_unlanded "$dir" "$remote" "$sha")" || { echo "$why"; return 1; }
-  echo "GO $go from $holder to ${lane%@*} for ${sha:0:12}, its PASS row, not on $remote/master"
+  echo "GO $go from $holder to $(_spl_land_slot_shown "$lane") for ${sha:0:12}, its PASS row, not on $remote/master"
 }
 
 # _spl_land_queue_holder - after spl_lease_read (LH, LT): the bare id of the
@@ -181,8 +186,8 @@ _spl_land_queue_holder() {
 
 # _spl_land_queue_go <holder> <go> <lane id@box-tag> - prints the sha of the
 # GO message <go> in the holder's outbox when it is from the holder to that
-# lane's agent id, on any box (a bare `to` is a lane of this box); 1 with the
-# reason otherwise.
+# lane: the same agent id on the same box (a bare `to` is a lane of the
+# holder's box); 1 with the reason otherwise.
 _spl_land_queue_go() {
   local f="" c out from to kind body sha
   for c in "${SPOOL_ROOT:-/var/spool-hub}/$1/outbox/"*"-${2:0:8}.json"; do
@@ -197,9 +202,10 @@ print("\t".join(str(m.get(k, "")).replace("\t", " ").splitlines()[0] if m.get(k)
   IFS=$'\t' read -r from to kind body <<<"$out"
   [[ "${from%@*}" == "$1" ]] || { echo "(a) message $2 is from $from, not the lease holder $1"; return 1; }
   [[ "$to" == *@* ]] || to="$to@$(_spl_land_queue_holder_box)"
-  # the agent id decides, not the box: a holder enqueues the GO of an author
-  # on another box (<id>@<box>) under the lane <id> (SPL-8524)
-  [[ "${to%@*}" == "${3%@*}" ]] || { echo "(a) message $2 is to $to, not the lane ${3%@*} of this entry"; return 1; }
+  # ids repeat across boxes (roles 001-003 everywhere, 004-999 per box): a GO
+  # to c-002@<box A> never counts for c-002@<box B> (SPL-8524); the holder enqueues
+  # an author on another box as LAND_QUEUE_LANE=<id>@<box>
+  [[ "$(_spl_land_slot_owner "$to")" == "$3" ]] || { echo "(a) message $2 is to $to, not the lane $(_spl_land_slot_shown "$3") of this entry"; return 1; }
   [[ "$body" =~ ^GO\ ([0-9a-f]{40})($|[^0-9a-f]) ]] || { echo "(a) message $2 is no GO <sha> (kind $kind)"; return 1; }
   sha="${BASH_REMATCH[1]}"
   echo "$sha"

@@ -427,10 +427,13 @@ _spl_land_train_push() {
 
 # _spl_land_train_record <entry> <base> <top> - `<iso> <base>..<top>` in the
 # lane's pushes.log (spec 157 Rule 2 reads every range of a lane, as one the
-# lane's own push worker wrote).
+# lane's own push worker wrote). Only for a lane of this box: the same id on
+# another box is another agent, its spool is not here (SPL-8524).
 _spl_land_train_record() {
   local seq lane sha go d
   read -r seq lane sha go <<<"$1"
+  [[ "$lane" == "$(_spl_land_slot_owner "${lane%@*}@$(spl_box_name)")" ]] ||
+    { _spl_land_train_log "WARN ${lane%@*} is a lane of another box: ${2:0:12}..${3:0:12} not recorded here"; return 0; }
   d="${SPOOL_ROOT:-/var/spool-hub}/${lane%@*}/lifetime"
   [[ -d "$d" ]] || { _spl_land_train_log "WARN no $d: ${2:0:12}..${3:0:12} of ${lane%@*} not recorded"; return 0; }
   mkdir -p "$d/push-master" && echo "$(date -u +%FT%TZ) $2..$3" >>"$d/push-master/pushes.log" ||
@@ -440,20 +443,23 @@ _spl_land_train_record() {
 # _spl_land_train_sendback <entry> <why> - tells the lane (kind reject, on the
 # task of its GO) and releases its entry: the lane rebases and asks for a delta GO.
 _spl_land_train_sendback() {
-  local seq lane sha go task body rc=0
+  local seq lane sha go task body to rc=0
   read -r seq lane sha go <<<"$1"
   task="$(_spl_land_train_go_task "$go")"
   body="SENT BACK by the land train: entry $seq (${sha:0:12}) does not land: $2. Rebase onto origin/master, then ask for a delta GO; your entry is released."
-  _spl_land_train_log "send back $seq to ${lane%@*}: $2"
-  spl_lane_phase_set "${lane%@*}" build "$(_spl_land_train_lane_box "$lane" "$go")"
-  if [[ -n "${LAND_TRAIN_SEND_CMD:-}" ]]; then
+  to="$(_spl_land_train_lane_to "$lane" "$go")"
+  _spl_land_train_log "send back $seq to ${to:-${lane%@*}}: $2"
+  [[ -n "$to" ]] && spl_lane_phase_set "${lane%@*}" build "$(_spl_land_train_lane_box "$lane" "$go")"
+  if [[ -z "$to" ]]; then
+    _spl_land_train_log "WARN ${lane%@*} is a lane of another box its GO does not name: not sent back (the same id here is another agent)"
+  elif [[ -n "${LAND_TRAIN_SEND_CMD:-}" ]]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
-    $LAND_TRAIN_SEND_CMD --from "$LT_HOLDER" --to "${lane%@*}" --kind reject --task "$task" --body "$body" >/dev/null 2>&1 || rc=$?
+    $LAND_TRAIN_SEND_CMD --from "$LT_HOLDER" --to "$to" --kind reject --task "$task" --body "$body" >/dev/null 2>&1 || rc=$?
   else
-    bash "${BASH_SOURCE[0]%/*}/../features/spawn-agents/scripts/spool-send.sh" --from "$LT_HOLDER" --to "${lane%@*}" \
+    bash "${BASH_SOURCE[0]%/*}/../features/spawn-agents/scripts/spool-send.sh" --from "$LT_HOLDER" --to "$to" \
       --kind reject --task "$task" --body "$body" >/dev/null 2>&1 || rc=$?
   fi
-  (( rc )) && _spl_land_train_log "WARN the send-back to ${lane%@*} failed (rc $rc)"
+  (( rc )) && _spl_land_train_log "WARN the send-back to $to failed (rc $rc)"
   _spl_land_queue_release "$LT_WT" "$LT_REMOTE" "$seq" sent-back | sed "s/^/$(date -u +%TZ) /"
 }
 
@@ -472,6 +478,18 @@ _spl_land_train_lane_box() {
   [[ "$to" == *@* ]] || to="$to@$(_spl_land_queue_holder_box)"
   [[ "${to##*@}" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$(_spl_land_slot_owner "$to")" == "$1" ]] && echo "${to##*@}"
   return 0
+}
+
+# _spl_land_train_lane_to <lane id@box-tag> <go> - where a lane is sent to:
+# its bare id on this box, <id>@<box> on another box (the box of its GO,
+# _spl_land_train_lane_box); nothing for a lane of another box its GO does
+# not name: the same id here is another agent (SPL-8524).
+_spl_land_train_lane_to() {
+  local box here
+  box="$(_spl_land_train_lane_box "$1" "$2")"; here="$(spl_box_name)"
+  if [[ -n "$box" && "$box" != "$here" ]]; then echo "${1%@*}@$box"
+  elif [[ "$1" == "$(_spl_land_slot_owner "${1%@*}@$here")" ]]; then echo "${1%@*}"
+  fi
 }
 
 # _spl_land_train_go_task <go> - the task_id of the GO message in the

@@ -12,8 +12,11 @@
 #      2a a WAIT row only (rc 10, no GO sent); 2b an owner-go hold (rc 4, no
 #      GO, no PASS row); 2c a GO but no PASS row; 2d a GO from another seat;
 #      2e a GO to another lane; 2f a GO for another sha; 2g no live lease
-#      holder; 2h the holder on another machine; 2i a GO to the lane's id on
-#      another box -> OK (SPL-8524); 2j a GO to another id on another box
+#      holder; 2h the holder on another machine; 2i a GO to <id>@<another
+#      box> for the lane <id>@<that box> -> OK (SPL-8524); 2j a GO to another
+#      id on another box; 2k a GO to <id>@<another box> for the lane <id> of
+#      this box (bare, or <id>@<this box>) -> refused: the same agent is the
+#      same id AND the same box (SPL-8524 round 2)
 #   3. RED: an already-landed docs-only sha with its docs-only GO, its
 #      POSTLAND row and its post-land PASS row -> refused (d), by the action
 #      and by a hand push
@@ -146,13 +149,24 @@ G8="$(go 8 c-003 c-102@$BX "GO $Bs (the reviewed sha $Bs)")"
 out="$(q lane-b LAND_QUEUE_CMD=check AGENT_ID=c-102 LAND_QUEUE_GO="$G8")"
 has "2. control: the same lane with its GO (to <id>@<box>) and PASS row -> OK" "OK LAND-QUEUE: GO $G8" "$out"
 # SPL-8524: a holder enqueues the GO of an author on another box (it exited):
-# the GO is to <id>@<other box>, the entry's lane is <id> -> OK; a GO to
-# another id on another box is still refused.
+# the GO is to <id>@<other box>, the entry's lane is <id>@<other box> -> OK;
+# a GO to another id on another box is still refused.
 G9="$(go 9 c-003 c-102@far-box "GO $Bs")"
-out="$(q lane-b LAND_QUEUE_CMD=check AGENT_ID=c-102 LAND_QUEUE_GO="$G9")"
-has "2i. a GO to <id>@<another box> for the lane <id> -> OK" "OK LAND-QUEUE: GO $G9" "$out"
+out="$(q lane-b LAND_QUEUE_CMD=check LAND_QUEUE_LANE=c-102@far-box LAND_QUEUE_GO="$G9")"
+has "2i. a GO to <id>@<another box> for the lane <id>@<that box> -> OK" "OK LAND-QUEUE: GO $G9" "$out"
+out="$(q lane-b LAND_QUEUE_CMD=enqueue LAND_QUEUE_LANE=c-102@far-box LAND_QUEUE_GO="$G9")"
+has "2i. the entry's lane carries the author's box, not this one" "DRY_RUN would enqueue ${Bs:0:12} of $(SNIPPET="_spl_land_slot_owner c-102@far-box" in_orc 2>/dev/null) (GO $G9)" "$out"
+out="$(q lane-b LAND_QUEUE_CMD=check LAND_QUEUE_LANE='c-102@Far Box' LAND_QUEUE_GO="$G9")"
+has "2i. a lane that is no <id>[@<box>] is FATAL" "FATAL LAND-QUEUE: the lane (LAND_QUEUE_LANE, else AGENT_ID) must be <id> or <id>@<box>" "$out"
 G12="$(go 12 c-003 c-777@far-box "GO $Bs")"
 refused "2j. a GO to another id on another box" "(a) message $G12 is to c-777@far-box, not the lane c-102" "$G12"
+# SPL-8524 round 2 (R7 W1): ids repeat across boxes, so a GO to c-102@far-box
+# is no GO for c-102 of this box: refused by the action (bare lane, and the
+# lane named with this box) and by the hook (refused() pushes an entry whose
+# lane is c-102 of this box).
+refused "2k. a GO to <id>@<another box> for the bare lane <id> of this box" "(a) message $G9 is to c-102@far-box, not the lane c-102@$BX" "$G9"
+out="$(q lane-b LAND_QUEUE_CMD=check LAND_QUEUE_LANE="c-102@$BX" LAND_QUEUE_GO="$G9")"
+has "2k. the same with the lane named <id>@<this box>" "REFUSED LAND-QUEUE: (a) message $G9 is to c-102@far-box, not the lane c-102@$BX" "$out"
 
 # 3. RED: a landed docs-only sha
 GD="$(go 10 c-003 c-102 "GO $DOCS")"

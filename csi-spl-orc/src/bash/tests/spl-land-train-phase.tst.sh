@@ -21,6 +21,11 @@
 #      entry's tag); a GO to the id on another box is not taken
 #   6. a refused entry (no PASS row, pushed past the hook) sent back by the
 #      train reads build too; a dry run of the train writes nothing
+#   7. RED (SPL-8524 round 2): a lane of another box (LAND_QUEUE_LANE=
+#      <id>@<box>, its GO to <id>@<box>) -> the enqueue writes that box's
+#      row, the send-back goes to <id>@<box> and writes that box's row; the
+#      same id of this box gets no message and keeps its row; the train
+#      records no range in this box's spool for it
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -197,6 +202,25 @@ sed -i "/ c-130 /d" "$SR/dispatch/automation.log"   # its PASS row gone: the tra
 out="$(train LAND_TRAIN_NOW=$(( $(date +%s) + 301 )))"
 grep -q -- '--to c-130 .*automation.log has no PASS row' "$T/send.log" && pass "6. setup: c-130 is refused again by the train" || { fail "6. setup"; printf '%s\n' "$out" | tail -n 12; }
 check "6. the refused lane sent back reads build" build "$(phase c-130)" "$out"
+
+# 7. RED: a lane of another box is sent back there, never to the same id here
+: >"$T/send.log"
+lanerow c-140; lanerow c-140 far-box
+WM="$(lanewt c-140)"; M1="$(commit "$WM" red-m.txt m)"
+git -C "$WM" push -q -f origin "$M1:refs/heads/review/c-140"
+go c-140@far-box "$M1"; passrow c-140 "$M1"
+EQ="$(SNIPPET='cd "$WT" && do_spl_land_queue' in_orc WT="$WM" "${HUBENV[@]}" LAND_QUEUE_CMD=enqueue LAND_QUEUE_GO="$GO_ID" \
+  LAND_QUEUE_LANE=c-140@far-box DRY_RUN=0 2>&1)"
+check "7. the enqueue writes the row of the lane's box" wait-land "$(phase c-140 far-box)" "$EQ"
+check "7. the same id's row of this box is untouched" build "$(phase c-140)"
+jq -c '.lanes |= map(if .agent_id == "c-140" and .agent_box == "tb" then .phase = "wait-go" else . end)' "$T/hub/main.json" >"$T/hub/m" && mv "$T/hub/m" "$T/hub/main.json"
+out="$(train LAND_TRAIN_NOW=$(( $(date +%s) + 301 )))"
+grep -q -- '--to c-140@far-box --kind reject' "$T/send.log" && pass "7. the send-back goes to <id>@<its box>" || { fail "7. no send-back to c-140@far-box ($(cat "$T/send.log"))"; printf '%s\n' "$out" | tail -n 12; }
+grep -q -- '--to c-140 ' "$T/send.log" && fail "7. the same id of this box got the send-back" || pass "7. the same id of this box got no message"
+check "7. the send-back writes build on the lane's box row" build "$(phase c-140 far-box)" "$out"
+check "7. the same id's row of this box keeps its phase" wait-go "$(phase c-140)"
+got="$(SNIPPET="_spl_land_train_record \"000099 \$(_spl_land_slot_owner c-140@far-box) $M1 x\" aaaa bbbb; _spl_land_train_record \"000098 \$(_spl_land_slot_owner c-140@$BX) $M1 x\" cccc dddd" in_orc 2>&1)"
+check "7. the train records only the range of the lane of this box in this box's spool" "cccc..dddd" "$(awk '{ print $2 }' "$SR/c-140/lifetime/push-master/pushes.log" 2>/dev/null)" "$got"
 
 echo "spl-land-train-phase: $fails failure(s)"
 [[ "$fails" == 0 ]]

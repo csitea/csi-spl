@@ -183,8 +183,9 @@ spl_wsd_role_seats() {
 # spl_wsd_role_aliases: the other vendor letters' ids of the role seats
 # (spl_role_seat_ids: c-001 -> a-001 g-001 m-001 q-001), one per line. A row
 # of one is that role seat (its roster row already counts for item seat), so
-# its channel membership is not judged apart: the seat's own row is
-# (SPL-8731: 36 a-001 / a-003 rows on prd were reported off the baseline).
+# its missing channel membership is not reported while another id of that
+# number on the same (workspace, box) is a member (SPL-8731: 36 a-001 / a-003
+# rows on prd were reported off the baseline); a sole alias is (R7 W1).
 spl_wsd_role_aliases() {
   local s
   while read -r s; do spl_role_seat_ids "$s" | grep -vxF -- "$s"; done < <(spl_wsd_role_seats)
@@ -237,6 +238,12 @@ spl_wsd_eval_awk() {
 # out: one row, only for an item on the list; "box" in its <who acts> column
 # lets this box repair its own row, anything else is reported.
 function out(i, w, b, d, o) { if (i in on) print i, w, b, d, (who[i] == "box" ? o : 0) }
+# covered: an alias row (a-001 for c-001) is that role seat only when its
+# (workspace, box) rosters another id of the same number that IS a member of
+# the channel (no nosub row); a sole alias missing it is reported (R7 W1).
+function covered(t, c, x, b,   s, X, m, j) { s = x; sub(/^[a-z]-/, "", s); m = split(RI[t, b, s], X, " ")
+  for (j = 1; j <= m; j++) if (X[j] != x && !((t, c, X[j], b) in NB)) return 1
+  return 0 }
 BEGIN { nk = split("fleet_seating notice pin seat channel dispatch spool_version wui_pin host", K, " ")
   for (k = 1; k <= nk; k++) chk[K[k]] = 1
   while ((getline l < basef) > 0) { split(l, a, "\t"); if (a[1] == "") continue; on[a[1]] = 1; who[a[1]] = a[3]
@@ -247,8 +254,8 @@ BEGIN { nk = split("fleet_seating notice pin seat channel dispatch spool_version
 $1 == "ws" && !($2 in sk) { W[++nw] = $2; fl[$2] = $3; no[$2] = $4; wp[$2] = $5 }
 $1 == "fbox" { B[++nb] = $2 }
 $1 == "pin" { P[$2, $3] = 1 }
-$1 == "seat" { s = $4; sub(/^[a-z]-/, "", s); SN[$2, s] = 1 }
-$1 == "nosub" && !($2 in sk) && !($4 in al) { k = $2 SUBSEP $4 "@" $5; if (!(k in NS)) NK[++nn] = k; NS[k] = NS[k] " #" $3 }
+$1 == "seat" { s = $4; sub(/^[a-z]-/, "", s); SN[$2, s] = 1; RI[$2, $3, s] = RI[$2, $3, s] " " $4 }
+$1 == "nosub" && !($2 in sk) { NU[++nr] = $2 SUBSEP $3 SUBSEP $4 SUBSEP $5; NB[$2, $3, $4, $5] = 1 }
 $1 == "host" { HS[$2] = $3; HA[$2] = $4 }
 $1 == "ver" { V[$2] = $3 }
 END {
@@ -264,6 +271,9 @@ END {
       if ((w, s) in SN) continue
       if (I[j] in hr) out("seat", w, I[j] "@" box, "role seat in no roster row", 1)
       else out("seat", w, I[j], "role seat in no roster row", 0) } }
+  for (i = 1; i <= nr; i++) { split(NU[i], a, SUBSEP)
+    if ((a[3] in al) && covered(a[1], a[2], a[3], a[4])) continue
+    k = a[1] SUBSEP a[3] "@" a[4]; if (!(k in NS)) NK[++nn] = k; NS[k] = NS[k] " #" a[2] }
   for (i = 1; i <= nn; i++) { split(NK[i], a, SUBSEP)
     if (!(a[1] in fl) || fl[a[1]] != "t") continue
     b = a[2]; sub(/^.*@/, "", b)

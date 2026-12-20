@@ -279,6 +279,11 @@ spool-send refuses any other sender, and a refused send logs spool-send's
 own error line (SPL-8731). A role seat's row under another vendor letter
 (`a-001` for `c-001`, `spl_role_seat_ids`) counts as that seat: neither
 this check nor the dispatch subscribe reports it while the seat is live.
+This check drops an alias row's missing channel only while the same
+workspace and box roster another id of that number that is a member of the
+channel; a sole alias (`g-003` on a box with no `c-003`, or `a-001` where
+no `c-001` is rostered) missing a channel is reported or repaired (SPL-8731
+R7 W1).
 
 ## 8. Rollout
 

@@ -146,13 +146,15 @@ wrapper, which never sheds it):
    every minute while shed; a live cordon someone else set is kept, one past
    its `until=` or with no `until=<epoch>` is none, as the cordon readers count
    it, and is replaced: SPL-8340, an expired one had kept the guard's own
-   cordon off for good, `cpu-guard.tst.sh` case 15); sends one
+   cordon off for good, `cpu-guard.tst.sh` case 15); when it wrote its own
+   cordon, publishes this box's `BOX-0` row at once (4.2); sends one
    note to the orchestrator (task `cpu-guard-<box>`).
    A shed job still runs once per `max_shed_min` (60) under sustained load
    (4.5).
    Every every-minute row of `box-crons.manifest` is shed (13 of 17) except 4 kept: `cpu-guard` (it undoes the shed), `uplink-probe` and `reverse-tunnel` (the box stays reachable), `rel-box-beat` (it stays beating); `cpu-guard.tst.sh` case 11 fails on a new one on neither list.
 4. Under high - `hysteresis_pct` (10) for `undo_after_samples` (3) ticks
-   in a row: UNDO. The switch goes, its own cordon is lifted, one note.
+   in a row: UNDO. The switch goes, its own cordon is lifted and, when it
+   lifted one, the `BOX-0` row is published at once (4.2), one note.
    Between the two marks it stays as it is. The count (SPL-8027) lives in
    `$SPOOL_ROOT/.cpu-guard/under`; any tick at or over the low mark, and a
    SHED, resets it. While it counts the box stays shed, its cordon is renewed
@@ -178,14 +180,24 @@ fork. The cordon is the marker `do_spl_box_cordon` writes, on this box only.
 A placer on another box sees it through the hub: this box's `BOX-0` row
 carries it as `cordon=<box>:<until>`, and `do_spl_box_pick` there skips the
 box until that `until` is past (SPL-8136). The row is written by the 5 min
-box-stats cron and by every lane map run here, so the guard's new cordon, or
-its UNDO, can reach the other boxes up to about 5 minutes late. A cordon set
-or lifted by hand (`do_spl_box_cordon` with `DRY_RUN=0`, for this box or
-another) writes the row at once and says so in one line, `published at
-<UTC>` or `NOT published now (<why>)` (SPL-8586: a placer on another box
-placed a lane 1 minute after a hand cordon, before the next tick). The whole
-chain, guard to pick: `spl-box-pick.tst.sh` case 17c (SPL-8362); hand cordon
-to pick: case 17d.
+box-stats cron and by every lane map run here, and at once on each cordon
+change: a cordon set or lifted by hand (`do_spl_box_cordon` with
+`DRY_RUN=0`, for this box or another) writes the row at once and says so in
+one line, `published at <UTC>` or `NOT published now (<why>)` (SPL-8586: a
+placer on another box placed a lane 1 minute after a hand cordon, before the
+next tick). The guard does the same (SPL-8684): when its SHED writes its own
+cordon, and when its UNDO lifts it, it runs `./run -a
+do_spl_box_cordon_publish` (the same `spl_box_cordon_publish`) and logs that
+line as `INFO SHED: ...` / `INFO UNDO: ...`. A still-shed tick, which only
+renews the cordon, and a SHED or UNDO that keeps someone else's cordon,
+publish nothing. Best effort: a publish that fails, or runs past
+`CPU_GUARD_PUBLISH_TIMEOUT_S` (30 s), is one `WARN` line; the tick still
+exits 0 with its cordon written, and the box-stats tick publishes it later.
+Why: a box's guard cordoned it at 05:02:02Z on 2026-12-20, a placer on
+another box, which had not seen it, sent a spawn there at 05:03:06Z, and the
+box refused it (n=1, as reported in SPL-8684). Tests: `cpu-guard.tst.sh` case 17, `spl-box-cordon.tst.sh`
+case 7. The whole chain, guard to pick: `spl-box-pick.tst.sh` case 17c
+(SPL-8362); hand cordon to pick: case 17d.
 
 ### 4.3 The fork cost of every `./run`
 

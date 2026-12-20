@@ -50,6 +50,13 @@
 #      all) > cnf hysteresis_pct / undo_after_samples > 10 / 3. A box with its
 #      own 5 / 2 at high 62 releases under 57 after 2 ticks; a box without
 #      keeps 52 after 3; a bad box.env gap exits 2
+#  17. the guard's cordon reaches the other boxes at once (SPL-8684): its
+#      SHED publishes this box's BOX-0 row once (do_spl_box_cordon_publish,
+#      stubbed by CPU_GUARD_PUBLISH_CMD), a still-shed tick does not, the UNDO
+#      that lifts its own cordon publishes once; someone else's live cordon
+#      kept through SHED and UNDO publishes nothing; DRY_RUN=1 nothing; a
+#      publish that fails, or hangs past CPU_GUARD_PUBLISH_TIMEOUT_S, is one
+#      WARN line: the tick still exits 0 and the cordon file is written
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -77,6 +84,16 @@ cat >"$T/send.sh" <<'EOF'
 printf '%s\n' "$*" >>"$SEND_LOG"
 EOF
 : >"$T/send.log"
+# the publish stub (case 17): one line per call, the box first; PUB_RC its
+# exit, PUB_HANG a hung hub (a fixture, capped by the guard's timeout)
+cat >"$T/pub.sh" <<'EOF2'
+#!/usr/bin/env bash
+printf '%s %s\n' "$SPOOL_DESK_BOX" "$*" >>"$PUB_LOG"
+[ -z "${PUB_HANG:-}" ] || sleep "$PUB_HANG"
+echo "box-cordon: $SPOOL_DESK_BOX's BOX-0 row published at 2026-12-20T00:00:00Z: every box's placer reads it now"
+exit "${PUB_RC:-0}"
+EOF2
+chmod +x "$T/pub.sh"; : >"$T/pub.log"
 
 # tick NAME USER% SYS% [env...]: one guard tick of box NAME after a minute at
 # USER% user and SYS% system; the stat file only grows, as /proc/stat does
@@ -90,8 +107,10 @@ tick() {
   env SPOOL_ROOT="$T/spool-$b" CPU_GUARD_DIR="$T/g-$b" CPU_GUARD_STAT="$T/$b.stat" \
     CPU_GUARD_CNF_DIR="$cnf" CPU_GUARD_ENV=prd CPU_GUARD_CORDON_DIR="$T/cordon" \
     SPOOL_BOX_ENV="$T/$b.box.env" SPOOL_DESK_BOX="$b" CPU_GUARD_ALERT_SEND_BIN="$T/send.sh" \
-    CPU_GUARD_ALERT_FROM=c-999 SEND_LOG="$T/send.log" CPU_GUARD_MIN_GAP_S=0 "$@" bash "$G" 2>&1
+    CPU_GUARD_ALERT_FROM=c-999 SEND_LOG="$T/send.log" CPU_GUARD_MIN_GAP_S=0 \
+    CPU_GUARD_PUBLISH_CMD="$T/pub.sh" PUB_LOG="$T/pub.log" "$@" bash "$G" 2>&1
 }
+pubs() { local n=0 l; while IFS= read -r l; do [[ "$l" == "$1 -a do_spl_box_cordon_publish" ]] && n=$((n + 1)); done <"$T/pub.log"; echo "$n"; }
 notes() { local n=0 l; while IFS= read -r l; do [[ "$l" == *"--task cpu-guard-$1 "* ]] && n=$((n + 1)); done <"$T/send.log"; echo "$n"; }
 
 # --- 1..5: box boxa, band 80 from the env ------------------------------------
@@ -408,6 +427,33 @@ B=b16x; printf 'SPOOL_BOX_CPU_HIGH_PCT=62\nSPOOL_BOX_CPU_HYSTERESIS_PCT=x\n' >"$
 tick $B 10 10 >/dev/null; out="$(tick $B 60 10)"; rc=$?
 [[ $rc == 2 && "$out" == *"FATAL"*"hysteresis='x' (box.env)"* && ! -e "$T/g-$B/shed" ]] &&
   pass "16 a bad box.env gap is refused, exit 2" || fail "16 bad box.env gap (rc $rc): $out"
+
+# --- 17: the guard's cordon is published at once (SPL-8684) -------------------
+B=b17a; H=(CPU_GUARD_HIGH_PCT=80 CPU_GUARD_UNDO_AFTER=1)
+tick $B 10 10 "${H[@]}" >/dev/null; out="$(tick $B 80 15 "${H[@]}")"
+[[ "$out" == *"SHED b17a us+sy 95%"* && "$out" == *"INFO SHED: box-cordon: b17a's BOX-0 row published at"* && "$(pubs $B)" == 1 && -e "$T/cordon/$B" ]] &&
+  pass "17 SHED: the guard's new cordon publishes the BOX-0 row once" || fail "17 SHED publish: $(pubs $B) / $out"
+out="$(tick $B 80 15 "${H[@]}")"
+[[ "$out" == *"still shed"* && "$(pubs $B)" == 1 ]] &&
+  pass "17 a still-shed tick (cordon renewed) does not publish again" || fail "17 still shed: $(pubs $B) / $out"
+out="$(tick $B 10 10 "${H[@]}")"
+[[ "$out" == *UNDO*"INFO UNDO: box-cordon: b17a's BOX-0 row published at"* && "$(pubs $B)" == 2 && ! -e "$T/cordon/$B" ]] &&
+  pass "17 UNDO of its own cordon publishes once" || fail "17 UNDO publish: $(pubs $B) / $out"
+B=b17b; printf 'until=%s at=x by=c-001 min=240\n' "$((EPOCHSECONDS + 9999))" >"$T/cordon/$B"; cp "$T/cordon/$B" "$T/other17"
+tick $B 10 10 "${H[@]}" >/dev/null; o1="$(tick $B 80 15 "${H[@]}")"; o2="$(tick $B 10 10 "${H[@]}")"
+[[ "$o1" == *"someone else's cordon: kept"* && "$o2" == *"someone else's cordon: kept"*UNDO* && "$(pubs $B)" == 0 ]] && cmp -s "$T/cordon/$B" "$T/other17" &&
+  pass "17 someone else's live cordon kept through SHED and UNDO: no publish" || fail "17 other's cordon: $(pubs $B) / $o1 / $o2"
+B=b17r; tick $B 10 10 "${H[@]}" >/dev/null; out="$(tick $B 80 15 "${H[@]}" DRY_RUN=1)"
+[[ "$out" == *"WOULD SHED"* && "$(pubs $B)" == 0 ]] && pass "17 DRY_RUN=1: no publish" || fail "17 dry run: $(pubs $B) / $out"
+B=b17f; tick $B 10 10 "${H[@]}" >/dev/null; out="$(tick $B 80 15 "${H[@]}" PUB_RC=3)"; rc=$?
+read -r c <"$T/cordon/$B" 2>/dev/null || c=""
+[[ $rc == 0 && "$(pubs $B)" == 1 && "$c" == *" by=cpu-guard "* && -e "$T/g-$B/shed" &&
+   "$out" == *"WARN SHED: the BOX-0 row was not published (do_spl_box_cordon_publish rc 3: box-cordon: "* ]] &&
+  pass "17 a failed publish: one WARN line, the tick exits 0, the cordon is written" || fail "17 failed publish (rc $rc): $c / $out"
+B=b17h; tick $B 10 10 "${H[@]}" >/dev/null; out="$(tick $B 80 15 "${H[@]}" PUB_HANG=30 CPU_GUARD_PUBLISH_TIMEOUT_S=1)"; rc=$?
+read -r c <"$T/cordon/$B" 2>/dev/null || c=""
+[[ $rc == 0 && "$c" == *" by=cpu-guard "* && "$out" == *"WARN SHED: the BOX-0 row was not published (do_spl_box_cordon_publish rc 124)"* ]] &&
+  pass "17 a hung publish is cut at CPU_GUARD_PUBLISH_TIMEOUT_S: WARN, exit 0, the cordon written" || fail "17 hung publish (rc $rc): $c / $out"
 
 [[ $fails -eq 0 ]] && echo "PASS: all cpu-guard.tst.sh assertions" || echo "FAIL: $fails cpu-guard.tst.sh assertion(s)"
 exit $((fails > 0))

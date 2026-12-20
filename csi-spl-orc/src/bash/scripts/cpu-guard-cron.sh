@@ -14,7 +14,10 @@
 #      env.box.cpu_guard.shed_jobs, one per line; cron-no-stack.sh then exits
 #      0 for them with a SHED line. It cordons the box (the cordon file
 #      do_spl_box_cordon writes, by=cpu-guard, cordon_min minutes, renewed
-#      every tick while shed) and sends ONE note to the orchestrator.
+#      every tick while shed) and sends ONE note to the orchestrator. When it
+#      wrote its own cordon, it publishes this box's BOX-0 row at once
+#      (do_spl_box_cordon_publish, as do_spl_box_cordon does; SPL-8684), so
+#      every box's placer sees the cordon now, not at the next box-stats tick.
 #      The switch's header carries max_shed_s (cnf
 #      env.box.cpu_guard.max_shed_min x 60, default 60 min): a shed job that
 #      has not started for that long runs once anyway, so under sustained
@@ -24,7 +27,8 @@
 #      ticks in a row (SPL-8027; the count is <guard dir>/under, reset by any
 #      tick at or over that mark and by a SHED): UNDO. Both are the box's own,
 #      by the band's chain below (SPL-8465). It removes the switch, lifts its
-#      own cordon (never one set by anyone else) and sends one note. While it
+#      own cordon (never one set by anyone else), publishes the BOX-0 row at
+#      once when it lifted one, and sends one note. While it
 #      counts the box stays shed and its cordon is renewed.
 #
 # The band, first one set wins (the box id is spl_box_name):
@@ -48,6 +52,9 @@
 # CPU_GUARD_CORDON_DIR (<spool root>/dispatch/cordon); CPU_GUARD_ALERT_TO
 # (orchestrator); CPU_GUARD_ALERT_FROM (else SPOOL_AGENT_ID, else LEASE_ORCH);
 # CPU_GUARD_ALERT_SEND_BIN (spool-send.sh; "none" sends nothing);
+# CPU_GUARD_PUBLISH_CMD (this tree's ./run, run as `-a
+# do_spl_box_cordon_publish`; "none" publishes nothing);
+# CPU_GUARD_PUBLISH_TIMEOUT_S (30, the publish's cap; it never fails a tick);
 # DRY_RUN (0 here: the cron is the guard; 1 says WOULD and changes nothing,
 # the sample included); CPU_GUARD_YQ_DIRS (the dirs yq is looked for in when
 # it is not on PATH, default /usr/local/bin /usr/bin /snap/bin
@@ -163,7 +170,8 @@ note() {
 # a live cordon someone else set is left as it is. One past its until= (or
 # with no until=<epoch>) is none, as the cordon readers count it
 # (spl_box_cordon_active), so it is replaced (SPL-8340: an expired one kept
-# the guard's own cordon off for good).
+# the guard's own cordon off for good). 0 when the guard's cordon is written,
+# 1 when it is not (someone else's kept, a dir or write that failed).
 cordon_on() {
   local f="$CORDON_DIR/$BOX" l="" u
   [ -f "$f" ] && { IFS= read -r l <"$f" || true; }
@@ -172,21 +180,41 @@ cordon_on() {
     *)
       u="${l#until=}"; u="${u%% *}"
       if [[ "$l" == until=* && "$u" =~ ^[0-9]{1,12}$ ]] && ((10#$u > EPOCHSECONDS)); then
-        say "INFO $f is someone else's cordon: kept"; return 0
+        say "INFO $f is someone else's cordon: kept"; return 1
       fi
       say "INFO $f is someone else's cordon, expired or without until= ($l): replaced" ;;
   esac
-  [ -d "$CORDON_DIR" ] || mkdir -p "$CORDON_DIR" || return 0
+  [ -d "$CORDON_DIR" ] || mkdir -p "$CORDON_DIR" || return 1
   printf 'until=%s at=%(%Y-%m-%dT%H:%M:%SZ)T by=cpu-guard min=%s\n' "$((EPOCHSECONDS + C_MIN * 60))" -1 "$C_MIN" >"$f.tmp" &&
     mv -f "$f.tmp" "$f"
 }
 
-# cordon_off: lifts the cordon only when this guard set it.
+# cordon_off: lifts the cordon only when this guard set it. 0 when it lifted
+# one, 1 when there was none or it is someone else's (kept).
 cordon_off() {
   local f="$CORDON_DIR/$BOX" l=""
-  [ -f "$f" ] || return 0
+  [ -f "$f" ] || return 1
   IFS= read -r l <"$f" || true
-  case "$l" in *" by=cpu-guard "*) rm -f "$f" ;; *) say "INFO $f is someone else's cordon: kept" ;; esac
+  case "$l" in *" by=cpu-guard "*) rm -f "$f" ;; *) say "INFO $f is someone else's cordon: kept"; return 1 ;; esac
+}
+
+# publish WHAT: after the guard set (SHED) or lifted (UNDO) its own cordon,
+# this box's BOX-0 row (cordon=) is published at once, so every box's placer
+# reads it now, not up to 5 min later at the next box-stats tick (SPL-8684: a
+# placer on another box sent a spawn to a box its guard had cordoned 1 min
+# before, which refused it). The same call do_spl_box_cordon makes (SPL-8586):
+# ./run -a do_spl_box_cordon_publish, i.e. spl_box_cordon_publish. Best
+# effort: capped at CPU_GUARD_PUBLISH_TIMEOUT_S (30) s, never fails the tick,
+# one line. CPU_GUARD_PUBLISH_CMD replaces ./run (a test); none: no publish.
+publish() {
+  local cmd="${CPU_GUARD_PUBLISH_CMD:-$HERE/../../../run}" out rc l line=""
+  [ "$cmd" = none ] && return 0
+  out="$(timeout "${CPU_GUARD_PUBLISH_TIMEOUT_S:-30}" "$cmd" -a do_spl_box_cordon_publish 2>&1)"; rc=$?
+  while IFS= read -r l; do [[ "$l" == *"box-cordon: "* ]] && line="box-cordon: ${l#*box-cordon: }"; done <<<"$out"
+  if ((rc != 0)); then say "WARN $1: the BOX-0 row was not published (do_spl_box_cordon_publish rc $rc${line:+: $line}): the other boxes read it at the next box-stats tick"
+  elif [ -n "$line" ]; then say "INFO $1: $line"
+  else say "INFO $1: no BOX-0 row published (no fleet here)"; fi
+  return 0
 }
 
 shed_on() {  # PCT HIGH
@@ -200,8 +228,10 @@ under_reset() { [ "$DRY" = 1 ] || [ ! -f "$UNDER" ] || rm -f "$UNDER"; }
 
 undo() {  # WHY
   if [ "$DRY" = 1 ]; then say "WOULD UNDO $1"; return 0; fi
-  rm -f "$SHED" "$UNDER"; cordon_off
+  local lifted=0
+  rm -f "$SHED" "$UNDER"; cordon_off && lifted=1
   say "UNDO $1"
+  ((lifted == 0)) || publish UNDO
   note "cpu-guard UNDO on $BOX: $1; the shed crons run again, the guard's cordon is lifted"
 }
 
@@ -259,8 +289,9 @@ if ((pct > high)); then
     exit 0
   fi
   if [ "$DRY" = 1 ]; then say "WOULD SHED $BOX us+sy ${pct}% > ${high}% ($src): ${C_JOBS:-<no job>}"; exit 0; fi
-  shed_on "$pct" "$high"; cordon_on
+  cordoned=0; shed_on "$pct" "$high"; cordon_on && cordoned=1
   say "SHED $BOX us+sy ${pct}% > ${high}% ($src): ${C_JOBS:-<no job>} skip until under ${low}%; cordoned"
+  ((cordoned == 0)) || publish SHED
   note "cpu-guard SHED on $BOX: us+sy ${pct}% over its band high ${high}% ($src). Shed every-minute crons: ${C_JOBS:-none listed}; box cordoned. Undone below ${low}%."
   exit 0
 fi

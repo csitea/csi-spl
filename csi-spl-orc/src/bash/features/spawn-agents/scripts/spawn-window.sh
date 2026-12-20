@@ -329,7 +329,9 @@ sw_cordon_map() {
 }
 # 0 when BOX has a live cordon (CORDON above).
 sw_cordoned() {  # BOX
-  jq -e --arg b "$1" 'has($b)' >/dev/null 2>&1 <<<"$(sw_cordon_map)"
+  local m; m="$(sw_cordon_map)"
+  # no map is no cordon: under -e jq 1.6 exits 0 on empty input, jq 1.7 exits 4 (SPL-8637)
+  [[ "$m" == *[![:space:]]* ]] && jq -e --arg b "$1" 'has($b)' >/dev/null 2>&1 <<<"$m"
 }
 sw_hold_cordon() {  # BOX WHY
   echo "spawn-window: HOLD ${TITLE}: $1 is CORDONED (do_spl_box_cordon) and $2. Queue it; nothing was spawned." >&2
@@ -421,7 +423,8 @@ sw_refuse_kind() {  # BOX WHY
 sw_place_by_busy() {  # HERE
   local here="$1" floor best cordon
   sw_load_map
-  jq -e '.load | type == "array"' >/dev/null 2>&1 <<<"${SW_MAP:-}" || {
+  # an empty map is no map: under -e jq 1.6 exits 0 on it, jq 1.7 exits 4 (SPL-8637)
+  { [[ "${SW_MAP:-}" == *[![:space:]]* ]] && jq -e '.load | type == "array"' >/dev/null 2>&1 <<<"$SW_MAP"; } || {
     ! sw_lacks_kind "$here" || { sw_refuse_kind "$here" "no lane map load and this box has no ${KIND} CLI"; return; }
     ! sw_cordoned "$here" || { sw_hold_cordon "$here" "there is no lane map load to place elsewhere"; return; }
     echo "spawn-window: WARN no lane map load (hub or lane map down): starting here" >&2; return 0; }

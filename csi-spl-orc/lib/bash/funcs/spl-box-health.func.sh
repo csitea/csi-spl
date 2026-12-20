@@ -72,7 +72,8 @@ spl_box_health_since() { echo "$(( (BH_HOLD_S + BH_WINDOW_S) / 60 + 1 ))m"; }
 # ({rows: [{box, beat_at}]}). HOLD_S default BH_HOLD_S; 0 = judge now only.
 # Fails (rc 1, no output) when the answer has no rows array.
 spl_box_health_verdicts() {
-  jq -e 'type == "object" and (.rows | type == "array")' >/dev/null 2>&1 <<<"$1" || return 1
+  # an empty answer is no answer: under -e jq 1.6 exits 0 on it, jq 1.7 exits 4 (SPL-8637)
+  [[ "$1" == *[![:space:]]* ]] && jq -e 'type == "object" and (.rows | type == "array")' >/dev/null 2>&1 <<<"$1" || return 1
   jq -c --argjson w "$BH_WINDOW_S" --argjson pct "$BH_MIN_PCT" --argjson bs "$BH_BEAT_S" \
     --argjson gap "$BH_MAX_GAP_S" --argjson hold "${2:-$BH_HOLD_S}" '
     def epoch: sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | (try fromdateiso8601 catch null);

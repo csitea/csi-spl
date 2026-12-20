@@ -60,7 +60,8 @@ do_spl_lane_put() {
     # answer with none (a wrong or renamed box) is "cannot tell", as rlc_no_row.
     # SPL-5344: a given LANE_TOPIC does not change it: a done closes a row, it
     # never mints one (a review lane's task names no discussion: bad_frame).
-    if [[ -z "$cur" ]] &&
+    # An empty read is no answer: under -e jq 1.6 exits 0 on it, jq 1.7 exits 4 (SPL-8637).
+    if [[ -z "$cur" && "$rows" == *[![:space:]]* ]] &&
       jq -e --arg b "$LANE_BOX" '[.lanes[]? | select(.agent_box == $b)] | length > 0' <<<"$rows" >/dev/null 2>&1; then
       do_log "INFO no hub lane row of $LANE_AGENT on $LANE_BOX: nothing to close"
       return 6

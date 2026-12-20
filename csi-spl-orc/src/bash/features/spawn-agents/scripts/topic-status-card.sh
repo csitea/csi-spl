@@ -408,7 +408,8 @@ card_sync() {
 
 # _card_array JSON PATH NAME: PATH of JSON is an array, else one WARN line.
 _card_array() {
-  jq -e "$2 | type == \"array\"" >/dev/null 2>&1 <<<"$1" && return 0
+  # an empty answer is no answer: under -e jq 1.6 exits 0 on it, jq 1.7 exits 4 (SPL-8637)
+  [[ "$1" == *[![:space:]]* ]] && jq -e "$2 | type == \"array\"" >/dev/null 2>&1 <<<"$1" && return 0
   say "WARN $3 could not be read; no card touched this tick"
   return 1
 }

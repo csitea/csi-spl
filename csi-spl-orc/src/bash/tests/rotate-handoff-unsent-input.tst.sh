@@ -16,6 +16,12 @@
 #   6. a submitted prompt with a reply after it, no box: unchanged
 #   7. the seed sentence (spl_rotate_screen_rule) is called by the lane,
 #      dispatch, orch and role-failover seed writers
+#   8. agy (fixture agy-task-row.pane, a timer row in a box below the
+#      prompt): the empty ">" box is unchanged and the timer row kept; a
+#      typed box is labelled in place, the timer row kept (R7 W1)
+#   9. a queued row above the box, a ⏺ row inside the box, the hint below:
+#      the queued row, the box row and the hint are each labelled (R7 W2)
+#  10. a reply that says "queued message" is no hint: unchanged (R7 W3)
 #------------------------------------------------------------------------------
 set -uo pipefail
 while read -r v; do unset "$v"; done < <(compgen -e | grep -E '^(SPOOL_|ROTATE_|LEASE_)')
@@ -86,6 +92,32 @@ for f in spl-lane-rotate:spl_lane_rotate_seed spl-dispatch-rotate:spl_disp_seed_
   body="$(awk -v fn="${f#*:}" '$0 ~ "^" fn "\\(\\)" {on = 1} on {print} on && /^}/ {exit}' "$PROJ_ROOT/src/bash/run/${f%%:*}.func.sh")"
   grep -q 'spl_rotate_screen_rule' <<<"$body" && pass "7. ${f#*:} carries the sentence" || fail "7. ${f#*:} lacks spl_rotate_screen_rule"
 done
+
+# plain: the screen as the handoff prints it with no label (scr runs under
+# env -i, the C locale: the 200 cut counts bytes there)
+plain() { LC_ALL=C sed -E "s/\x1b\[[0-9;?]*[A-Za-z]//g; s/$NB/ /g" | grep -av '^[[:space:]]*$' | tail -n 60 | LC_ALL=C sed -E 's/^(.{200}).*/\1/'; }
+
+# 8. agy: an empty ">" box and its timer row (R7 W1)
+cp "$PROJ_ROOT/src/bash/tests/fixtures/wd-situations/agy-task-row.pane" "$T/screen"
+out="$(scr)"
+[[ "$out" == "$(plain <"$T/screen")" ]] && grep -aq '● \[17:34:10\] Wait for c-844 running' <<<"$out" &&
+  pass "8. agy empty > box: unchanged, the timer row kept" || fail "8. agy empty: $(grep -an -B1 -A1 UNSENT <<<"$out")"
+sed 's/^>$/> please also fix the wui/' "$PROJ_ROOT/src/bash/tests/fixtures/wd-situations/agy-task-row.pane" >"$T/screen"
+out="$(scr)"
+want="$(awk -v lab="$LAB" '/^> please also fix the wui$/ { print lab } { print }' "$T/screen" | plain)"
+[[ "$out" == "$want" ]] && [[ "$(grep -ac UNSENT <<<"$out")" == 1 ]] &&
+  pass "8. agy typed box: labelled in place, the timer row kept" || fail "8. agy typed: $(grep -an -B1 -A1 -e UNSENT -e 'fix the wui' -e '17:34:10' <<<"$out")"
+
+# 9. queued row above the box, a ⏺ row inside it, the hint below (R7 W2)
+printf '⏺ Working on it.\n❯ push 4.9.13\n%s\n  ⏺ typed in the box\n%s\n  Press up to edit queued messages\n' "$rule" "$rule" >"$T/screen"
+out="$(scr)"
+want="$(printf '⏺ Working on it.\n%s\n❯ push 4.9.13\n%s\n%s\n  ⏺ typed in the box\n%s\n%s\n  Press up to edit queued messages' "$LAB" "$rule" "$LAB" "$rule" "$LAB")"
+[[ "$out" == "$want" ]] && pass "9. queued row, box row and hint: each labelled, the box row as typed" || fail "9. queued+box: $out"
+
+# 10. a reply that says "queued message" is not the hint (R7 W3)
+printf '⏺ The doc says queued message handling is fine.\n> please commit\n%s\n❯ \n%s\n' "$rule" "$rule" >"$T/screen"
+out="$(scr)"
+[[ "$out" == "$(plain <"$T/screen")" ]] && pass "10. a reply naming queued messages: unchanged" || fail "10. reply: $out"
 
 echo
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }

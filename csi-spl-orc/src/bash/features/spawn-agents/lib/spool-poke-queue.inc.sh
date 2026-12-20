@@ -43,7 +43,7 @@ spool_poke_queue_dir() {  # ID
 spool_poke_seat_id_var() {  # VAR ID
   local __v="$1" __id="${2:-}" __l __alt __r __live="" __real=""
   printf -v "$__v" '%s' "$__id"
-  [ -n "${SPOOL_ROOT:-}" ] && [[ "$__id" =~ ^[acgmoqu]-00[1-3]$ ]] || return 0
+  [ -n "${SPOOL_ROOT:-}" ] && [[ "$__id" =~ ^${SPL_ROLE_SEAT_RX:-}$ ]] || return 0
   [ -e "$SPOOL_ROOT/$__id" ] || [ -L "$SPOOL_ROOT/$__id" ] && return 0
   for __l in a c g m o q u; do
     __alt="$__l-${__id#?-}"

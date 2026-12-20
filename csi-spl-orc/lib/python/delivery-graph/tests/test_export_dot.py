@@ -151,3 +151,37 @@ def test_dot_renders_the_committed_file(tmp_path: Path) -> None:
     svg = tmp_path / "flow.svg"
     subprocess.run([dot, "-Tsvg", str(export_dot.DOT_PATH), "-o", str(svg)], check=True)
     assert svg.read_text(encoding="utf-8").lstrip().startswith("<?xml")
+
+
+def test_adhoc_dot_has_expected_nodes_and_renders(tmp_path: Path) -> None:
+    adhoc_path = export_dot.DOT_PATH.with_name("adhoc_flow.dot")
+    text = adhoc_path.read_text(encoding="utf-8")
+    assert text.splitlines()[0] == f"// graph_version: {GRAPH_VERSION}"
+    for token in (
+        "digraph adhoc_flow {",
+        '"owner_topic_post"',
+        '"owner_order_bypass"',
+        '"owner_prio_01"',
+        '"owner_hand_go"',
+        '"owner_hand_placement"',
+        '"owner_poll_answer"',
+        '"do_spl_take_auto"',
+        '"do_spl_spawn_enqueue_bypass"',
+        '"spl_spawn_place_p1_hold"',
+        '"do_spl_push_master"',
+        '"spawn_window_claim"',
+        '"do_spl_desk_poll_ack"',
+        '"validate_spec"',
+        '"code_agent"',
+        '"human_review"',
+        '"merge_queue"',
+        "skipped",
+        "style=dashed",
+    ):
+        assert token in text
+    dot = shutil.which("dot")
+    if dot is None:
+        pytest.skip("graphviz is not installed (the container and the CI job have it)")
+    svg = tmp_path / "adhoc.svg"
+    subprocess.run([dot, "-Tsvg", str(adhoc_path), "-o", str(svg)], check=True)
+    assert svg.read_text(encoding="utf-8").lstrip().startswith("<?xml")

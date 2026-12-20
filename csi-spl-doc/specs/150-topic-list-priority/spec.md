@@ -1,6 +1,14 @@
 # 150 Topic-list controls and discussion priority
 
-Version v2.1 (2026-11-26, SPL-6591): folds the owner's answers Q12-Q13
+Version v2.2 (2026-12-20, SPL-8702): an issue's priority change sets
+the issue only; its discussions, their other issues and their lanes do
+not move (section 3.4 item 4; the owner, csitea `79158414`, msg
+`f5d2dc24`: "the changing of the prio of the issue MUST not reflect to a
+change of the prio of the discussoin"). This ends the issue ->
+discussions half of v1.3; the discussion -> issues direction stays, and
+the 5-min sweep spreads no issue change to a discussion.
+
+v2.1 (2026-11-26, SPL-6591): folds the owner's answers Q12-Q13
 (HUM-10, t1 `#spool-hub-biz` topic `c2838b08`, msg
 `877622f3-ac0d-4510-a464-2702e37a925e`, 2026-11-26T10:40Z, form `9813894b`)
 into section 3.4.1, cases C411-C414b and C420, build rows B15b-B15c and
@@ -293,9 +301,10 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
     `:344-370` (`agentPrioSync`): immediately on a topic priority write and
     every 5 minutes via `do_spl_topic_prio_sync`, open issues take the
     highest priority set on their linked discussions (operator issues only
-    accept sets by an operator workspace owner, `:217`), while a newer direct
-    issue priority change spreads back to its discussions
-    (`hub/topic_priority_spread.go`).
+    accept sets by an operator workspace owner, `:217`); a newer direct
+    issue priority change keeps its own value and moves no discussion
+    (v2.2, SPL-8702; the v1.3 spread, `hub/topic_priority_spread.go`, is
+    gone).
   - `hub/fleet_lanes_view.go:158,172` (`lanePrio`): a live lane's priority is
     computed on read as the highest priority among its issues. **No code
     today pauses, stops or signals a running lane when a priority changes.**
@@ -786,14 +795,12 @@ configurable in channel settings; an unset channel defaults to **3**; only
      operator's owner sets a csitea topic to 1 and then a csitea owner who
      does not own the operator workspace sets it to 5, the topic shows 5
      in csitea, csitea's own issues follow 5, and the operator issue and
-     the queued ask keep 1, by the PUT and by the sweep alike. The other
-     set rows still count as "newer" against an issue's own change for
-     the spread (the last change wins, below), never for the follow: an
+     the queued ask keep 1, by the PUT and by the sweep alike. An
      operator issue weighs its own change only against the rows that may
      order it (`ownNewerThan`), so a rejected set never reopens an older
      operator owner's row over the issue's newer own change (R7 W1). A
-     set by an agent in another workspace (inherit-priority, the spread of
-     an agent's change) has no operator owner as its setter either, so it
+     set by an agent in another workspace (inherit-priority) has no
+     operator owner as its setter either, so it
      orders no operator issue: intended, only t1 owners order the agents'
      work. At create, an operator issue reads its own workspace's rows only
      (`hub/issue_prio_default.go`), which agrees. Rows set before this rule
@@ -822,54 +829,40 @@ configurable in channel settings; an unset channel defaults to **3**; only
      op `link`) now applies the follow to that issue at once
      (`followIssue`), reading what the sweep reads; it never moves an issue
      whose own change is newer, and a failure is logged, never the link's.
-   - **The last prio change wins, both ways** (v1.3, SPL-5223; owner
-     HUM-10, t1 20da7236, msg `76af2576`: "I should be able to control the
-     priority of the stuff which is getting built by just changing either
-     the priority of the discussions or by changing the priority of the
-     actual tasks. These should propagate"; msg `01c1f25e`: an issue
-     linked to two discussions sets both).
+   - **An issue's change sets the issue only** (v2.2, SPL-8702; owner
+     HUM-10, csitea `79158414`, msg `1b02dffa`: "whey when I change the
+     prio of one of the issues - all of them change", msg `f5d2dc24`: "the
+     changing of the prio of the issue MUST not reflect to a change of the
+     prio of the discussoin"). It replaces, for the issue -> discussions
+     direction only, v1.3's "the last prio change wins, both ways" (t1
+     20da7236, msgs `76af2576` and `01c1f25e`, SPL-5223).
      - A person's or an agent's change of an issue's priority (the issue
        update path, `PATCH /v1/issues/{ref}` and the agent op `update`)
        stamps `issues.priority_set_at` (rdb 0273). A change the issue takes
        from its discussions does not: its time is the discussion's
        `topic_priorities.set_at`.
-     - **Issue -> discussions.** The change sets EVERY discussion the issue
-       links, the workspace's default discussion and a link to another
-       workspace's topic (`origin_tenant`, SPL-5126) left out, at the
-       issue's own time and by whoever changed it (the sweep's seat when the
-       sweep spreads it)
-       (`hub/topic_priority_spread.go`). Each set discussion then applies
-       as a PUT does: its other open issues follow it (the rule above),
-       their lanes follow them, and the open views get the
-       `topic_priority` frame. The issue's history names who changed it;
-       each issue that follows gets an update by the same person.
+     - **Issue -> discussions: none.** The change sets that issue only. No
+       discussion it links, no other issue of those discussions and no
+       lane of those issues moves (a lane still shows the highest of its
+       own issues, so the changed issue's own lane may move).
      - **Discussion -> issues** works as before: an open issue takes the
        highest priority set on its discussions.
      - **The newest change wins.** An issue whose own change is as new as
-       the set row of every discussion it links, or newer, is never moved
-       by them; it sets them instead. Where one topic has a set row in two
+       the set row of every discussion it links that may order it, or
+       newer, is never moved by them: it keeps its own value until one of
+       those discussions is set again. Where one topic has a set row in two
        workspaces the newer row counts, among the rows that may order the
-       issue ("Only an owner of the operator workspace", above). Two issues set one after the other
-       on one discussion: the second wins, the first follows it. Every change
-       is stamped to the microsecond, so a PUT in the same second as an
-       issue change is still the newer.
-     - **Across workspaces.** From the operator workspace a change writes
-       the topic in the workspace that holds it (`topicWorkspace`: the
-       fleet's lane issue on the owner's t1 topic sets t1's row). From any
-       other workspace it writes that workspace's own rows only.
-     - **No loop.** Only the update path and the sweep spread; the follow
-       a spread starts never spreads again. A failed spread is logged,
-       never the update's error: the sweep spreads it.
+       issue ("Only an owner of the operator workspace", above). Every
+       change is stamped to the microsecond, so a PUT in the same second
+       as an issue change is still the newer.
      - Existing issues have no stamp, so their discussions win, as in v1.2.
    - **Every 5 minutes, the safety net**: the agent issue op `prio-sync`
      (`spool issue prio-sync [--apply]`, a dry run without `--apply`) applies
      it to every issue of the caller's workspace, and from the operator
      workspace to every workspace of the hub: each takes only its own
-     discussions' priorities. It first spreads every newer issue change
-     (oldest first, so the newest is written last; the answer's `spread`
-     list: topic workspace, topic, issue, old -> new), then the other
-     issues follow. A dry run lists the spreads but not the follows they
-     would start. `cd csi-spl-orc && ./run -a do_spl_topic_prio_sync`
+     discussions' priorities. An issue whose own change is newer is left
+     as it is, and the sweep writes no discussion (v2.2: the v1.3 spread
+     and the answer's `spread` list are gone). `cd csi-spl-orc && ./run -a do_spl_topic_prio_sync`
      calls it as the dispatch lease holder's desk, on that holder's box only,
      dry run unless `DRY_RUN=0`, one log line per issue (workspace, key,
      old -> new, topic) and the count of open issues with no set discussion.

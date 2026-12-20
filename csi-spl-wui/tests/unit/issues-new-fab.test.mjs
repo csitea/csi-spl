@@ -37,6 +37,16 @@ describe('SPL-978 the New issue button is a round +', () => {
     assert.match(src, /\.issues-fab:hover \{/)
     assert.match(src, /\.issues-fab:active::after \{/)
   })
+  it('SPL-8729: 20% smaller on desktop (2rem, plus 1.1rem), the phone FAB keeps 56px and a 22px plus', () => {
+    const css = /\.issues-fab \{([^}]*)\}/.exec(src)[1]
+    assert.match(css, /width:\s*2rem;/)
+    assert.match(css, /height:\s*2rem;/)
+    assert.match(src, /\n\.issues-fab \.ui-icon \{ width: 1\.1rem; height: 1\.1rem; \}/)
+    const phone = /@media \(max-width: 820px\) \{[\s\S]*?\.issues-fab \{([^}]*)\}\s*\.issues-fab \.ui-icon \{ width: 22px; height: 22px; \}/.exec(src)
+    assert.ok(phone, 'phone .issues-fab rule followed by its 22px icon rule')
+    assert.match(phone[1], /width:\s*56px;/)
+    assert.match(phone[1], /height:\s*56px;/)
+  })
   it('the C shortcut still starts a new issue', () => {
     /* r13-06: the page's keys are composables/useIssueKeys.ts */
     assert.match(readFileSync(join(WUI, 'src/composables/useIssueKeys.ts'), 'utf8'), /if \(k === 'c'\) \{ o\.startCreate\(\)/)

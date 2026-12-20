@@ -1756,8 +1756,8 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.5rem;
-  height: 2.5rem;
+  width: 2rem;
+  height: 2rem;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -1768,6 +1768,9 @@ onUnmounted(() => {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 1px 2px rgba(0, 0, 0, 0.2);
   transition: box-shadow 0.15s ease, background-color 0.15s ease, transform 0.1s ease;
 }
+/* SPL-8729 (owner, t1 74cac3cf msg 263cdb76): "20% smaller" on desktop:
+   2.5rem -> 2rem, the 22px plus -> 1.1rem (17.6px). The phone FAB keeps 56px. */
+.issues-fab .ui-icon { width: 1.1rem; height: 1.1rem; }
 .issues-fab:hover {
   background: var(--color-accent-pressed);
   box-shadow: 0 3px 6px rgba(0, 0, 0, 0.3), 0 2px 4px rgba(0, 0, 0, 0.22);
@@ -2424,6 +2427,7 @@ select.issues-pctl { appearance: auto; }
     height: 56px;
     box-shadow: 0 3px 5px rgba(0, 0, 0, 0.2), 0 6px 10px rgba(0, 0, 0, 0.14), 0 1px 18px rgba(0, 0, 0, 0.12);
   }
+  .issues-fab .ui-icon { width: 22px; height: 22px; }
   .issues-mbar { flex: 0 0 auto; display: flex; gap: 8px; padding: 0 12px; min-width: 0; }
   .issues-mbar { align-items: center; }
   .issues-mbar__btn { position: relative; z-index: 0; flex: none; min-height: var(--tap, 44px); min-width: var(--tap, 44px); display: inline-flex; align-items: center; justify-content: center; padding: 0; }

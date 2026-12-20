@@ -34,6 +34,8 @@ const LAZY_METHODS = [
   'setTopicPaused',
   /* SPL-7333: a write, as setTopicPaused; topicPriorities keeps the read and the note */
   'setTopicPriority',
+  /* SPL-8677: a queued request's own priority (spec 153 3.31) */
+  'setFleetAskPriority',
   'setTopicFree',
   'closeTopic',
   'memberActivity',

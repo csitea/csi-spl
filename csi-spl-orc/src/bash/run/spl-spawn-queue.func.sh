@@ -135,7 +135,7 @@ spl_spawn_q_paused() {  # ROWS
   spl_spawn_paused_reset
   while IFS= read -r row; do
     id="$(jq -r '.ask_id' <<<"$row")"
-    awk -F'\t' -v i="$id" '$1 == i && $3 ~ /^topic [0-9a-f]+ paused by / { f = 1 } END { exit !f }' "$f" 2>/dev/null && continue
+    awk -F'\t' -v i="$id" '$1 == i && $3 ~ /(^|; )topic [0-9a-f]+ paused by / { f = 1 } END { exit !f }' "$f" 2>/dev/null && continue
     mapfile -t ts < <(spl_spawn_place_row_topics "$row")
     (( ${#ts[@]} > 0 )) || continue
     ids+=("$id") tsl+=("${ts[*]}") all+=("${ts[@]}")
@@ -237,9 +237,10 @@ spl_spawn_q_rows() {
 spl_spawn_q_p1_r() {  # ROWS
   local lines id slug row ahead="" stuck="" sids=""
   REPLY="" SPL_SPAWN_P1_EXEMPT="" SPL_SPAWN_P1_STUCK="" SPL_SPAWN_P1_STUCK_IDS=""
+  spl_spawn_q_place_load
   jq -e 'type == "array"' >/dev/null 2>&1 <<<"$1" ||
     { do_log "WARN PRIO-01 first (SPL-8310): the queue rows could not be read: every row below priority 1 holds" >&2; REPLY="the queue rows could not be read"; return 0; }
-  lines="$(jq -r --argjson lock "$(spl_spawn_q_p1_lock)" "$(spl_spawn_q_p1_jq)"'[.[] | select((.priority // 3) == 1 and (.state == "queued" or (.state == "acked" and (.enqueued_at // "") != "" and spl_p1_placing($lock))))]
+  lines="$(jq -r --argjson lock "$(spl_spawn_q_p1_lock)" "$(spl_spawn_q_eprio_jq) $(spl_spawn_q_p1_jq)"'[.[] | select(eprio == 1 and (.state == "queued" or (.state == "acked" and (.enqueued_at // "") != "" and spl_p1_placing($lock))))]
     | sort_by(.enqueued_at // "", .position // 0) | .[] | [.ask_id, (.placement // ""), tojson] | join("\u001f")' <<<"$1" 2>/dev/null)" ||
     { do_log "WARN PRIO-01 first (SPL-8310): a queue row could not be read: every row below priority 1 holds" >&2; REPLY="a queue row could not be read"; return 0; }
   [[ -n "$lines" ]] || return 1
@@ -263,8 +264,12 @@ spl_spawn_q_p1_r() {  # ROWS
 # included); its brief not here, the "held: waiting on <slug>[ (<KEY>)]:"
 # reason its own box sent the hub (spl_spawn_place_home_p1_send); its
 # discussion or a topic its brief names paused (spl_spawn_paused_why; a read
-# that fails counts as live). An acked row, a row on any other hold (a far
-# box, a pin, a quota) and a row with no placement can start: 1, it holds.
+# that fails counts as live); SPL-8402 gap 3 (owner HUM-10, poll cc00cd61 =
+# A, msg 7e64bbe7: "Counts as not startable: rows below P1 may start"): its
+# last hold an agy, vendor-quota, cordon or silent-box one
+# (spl_spawn_q_p1_hold_class). An acked row, a row on any other hold (a far
+# box, a room hold, a box's health or disk) and a row with no placement can
+# start: 1, it holds.
 spl_spawn_q_p1_stuck() {  # ROW
   local out st slug hr rx='held: waiting on ([^:[:space:]]+)( \(([A-Z][A-Z0-9]{0,9}-[1-9][0-9]*)\))?:'
   REPLY=""
@@ -283,10 +288,63 @@ spl_spawn_q_p1_stuck() {  # ROW
     fi
   fi
   if [[ "$hr" =~ $rx ]]; then REPLY="held on ${BASH_REMATCH[3]:-${BASH_REMATCH[1]}}"; return 0; fi
-  REPLY=""
+  spl_spawn_q_p1_hold_r "$1"
+  [[ -z "$REPLY" ]] || return 0
   spl_spawn_place_topics_r pause "$1"
   (( ${#SPL_ROW_TOPICS[@]} > 0 )) && spl_spawn_paused_why "PRIO-01 first counts it as live" "${SPL_ROW_TOPICS[@]}" || return 1
   REPLY="$SPL_SPAWN_PAUSED_WHY"
+  return 0
+}
+
+# The jq def eprio, the one priority every priority rule reads (SPL-8402
+# gap 1): a ci row is 1 (trunk red never waits), a row with no priority 3
+# (spec 150 section 3.4.1). The barrier, the preempt and the PRIO-01 rule
+# (spl_spawn_q_p1_r, spl_spawn_q_p1_pre, spl_spawn_q_p1_holds,
+# spl_spawn_place_p1_hold, spl_spawn_place_home_p1_send) all read it, so a
+# ci row counts as priority 1 for the PRIO-01 rule too: it holds the rows
+# below priority 1 and no priority-1 row holds it. Before, PRIO-01 read
+# .priority and held a ci row behind a priority-1 row the barrier ranked
+# its equal. Which of them starts first stays the band's: the oldest
+# priority-1 row before any ci row (spl_spawn_place_band, SPL-8310).
+# Its home is spl_spawn_place_prio_jq; spl_spawn_q_place_load first, in the
+# caller's shell (a $(...) would source the place file on every call).
+spl_spawn_q_eprio_jq() { spl_spawn_place_prio_jq; }
+spl_spawn_q_place_load() {
+  declare -F spl_spawn_place_prio_jq >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
+}
+
+# SPL-8402 gap 3: REPLY = "<class>: <why>" when ROW's last placer hold is one
+# that makes a priority-1 row not startable (spl_spawn_q_p1_hold_class), else
+# "". The why is this box's .place.wait line of the row (the placer that
+# holds it wrote it on its last tick), else the hub's hold_reason (the
+# holder's map; the far box's own reason). The tick's PRIO-01 read comes
+# before its holds, so it reads the last tick's: a hold that just ended
+# counts one tick more, then the row holds again.
+spl_spawn_q_p1_hold_r() {  # ROW
+  local id why="" d cls
+  REPLY=""
+  id="$(jq -r '.ask_id // ""' <<<"$1" 2>/dev/null)"
+  d="$(spool_asks_dir 2>/dev/null)"
+  [[ -z "$id" || -z "$d" || ! -r "$d/.place.wait" ]] ||
+    why="$(awk -F'\t' -v a="$id" '$1 == a { sub(/^[^\t]*\t[^\t]*\t/, ""); print; exit }' "$d/.place.wait" 2>/dev/null)"
+  [[ -n "$why" ]] || why="$(jq -r '.hold_reason // ""' <<<"$1" 2>/dev/null)"
+  cls="$(spl_spawn_q_p1_hold_class "$why")"
+  [[ -z "$cls" ]] || REPLY="$cls: ${why:0:120}"
+}
+
+# SPL-8402 gap 3: the class of the hold line WHY that makes a priority-1 row
+# not startable, nothing for every other: "agy" (agy out of quota, its
+# program or login missing, on any box or the target box), "vendor quota"
+# (a pinned box past its vendor's weekly mark), "box cordoned", "silent
+# box". A room hold ("no room: ", gap 4) is everyone's, never the row's.
+spl_spawn_q_p1_hold_class() {  # WHY
+  case "$1" in
+    "no room: "*) ;;
+    *CORDONED*) echo "box cordoned" ;;
+    *"no reply from "*) echo "silent box" ;;
+    "placed as agy, and "*|*"stays cross-vendor (SPL-2942), and "*|*"agy on "*" quota limit"*|*"agy is out of quota"*|*"agy program or its login is missing"*) echo "agy" ;;
+    *" weekly "*"not picked"*) echo "vendor quota" ;;
+  esac
   return 0
 }
 
@@ -331,8 +389,8 @@ spl_spawn_q_p1_pre() {  # ROWS
     spl_spawn_place_pin_r "$slug"
     if [[ "$prio" == 1 ]]; then read -r -a tt <<<"$t"; todo+=("${tt[@]}"); continue; fi
     ids+=("$id") slugs+=("${PIN_SLUG}") keys+=("$key") afters+=("$t")
-  done < <(jq -r --argjson lock "$(spl_spawn_q_p1_lock)" "$(spl_spawn_q_p1_jq)"'.[] | select(.state == "queued" or (.state == "acked" and (.enqueued_at // "") != "" and spl_p1_placing($lock)))
-    | [.ask_id, ((.priority // 3) | tostring), ((.placement // "") | sub("^[^:]*:"; "")), (.issue_key // ""), (.hold_reason // "" | gsub("[\u001f\n]"; " "))] | join("\u001f")' <<<"$1" 2>/dev/null)
+  done < <(jq -r --argjson lock "$(spl_spawn_q_p1_lock)" "$(spl_spawn_q_eprio_jq) $(spl_spawn_q_p1_jq)"'.[] | select(.state == "queued" or (.state == "acked" and (.enqueued_at // "") != "" and spl_p1_placing($lock)))
+    | [.ask_id, (eprio | tostring), ((.placement // "") | sub("^[^:]*:"; "")), (.issue_key // ""), (.hold_reason // "" | gsub("[\u001f\n]"; " "))] | join("\u001f")' <<<"$1" 2>/dev/null)
   for (( n = 0; n < ${#todo[@]} && n < 64; n++ )); do
     t="${todo[n]}"
     if ! spl_spawn_after_is_key "$t"; then spl_spawn_place_pin_r "$t"; t="$PIN_SLUG"; fi
@@ -351,7 +409,8 @@ spl_spawn_q_p1_pre() {  # ROWS
 # (REPLY, SPL_SPAWN_P1_EXEMPT).
 spl_spawn_q_p1_holds() {  # ROW
   [[ -n "$REPLY" ]] || return 1
-  jq -e --arg ex "$SPL_SPAWN_P1_EXEMPT" '($ex | split("\n")) as $x | (.priority // 3) != 1 and (.ask_id as $i | $x | index($i) == null)' >/dev/null 2>&1 <<<"$1"
+  spl_spawn_q_place_load
+  jq -e --arg ex "$SPL_SPAWN_P1_EXEMPT" "$(spl_spawn_q_eprio_jq)"' ($ex | split("\n")) as $x | eprio != 1 and (.ask_id as $i | $x | index($i) == null)' >/dev/null 2>&1 <<<"$1"
 }
 
 # The task a reply rides: an owner topic uuid never (a lane relay in it is

@@ -545,9 +545,18 @@ out="$(on pc do_spl_spawn_place WINDOWS=40 2>&1)"
 if [[ "$(jq -r .state <<<"$(hubrow "$A1")")" == queued && ! -s "$T/launch.log" ]] && grep -q "hold: agent windows 40 >= the ceiling 40" <<<"$out"; then
   pass "ceiling full (40 windows): the head stays queued, nothing launched, the hold says why"
 else fail "ceiling: $out | $(hubrow "$A1")"; fi
+# 49d. SPL-8402 gap 4: the room hold writes "no room: <why>" to the head's .place.wait line,
+# and the holds map carries it to the hub (RED on eb228b838: no line, hold_reason "")
+grep -q "^$A1	[0-9]*	no room: agent windows 40 >= the ceiling 40$" "$T/pc/spool/asks/.place.wait" 2>/dev/null &&
+  [[ "$(jq -r '.hold_reason // ""' <<<"$(hubrow "$A1")")" == "no room: agent windows 40 >= the ceiling 40" ]] &&
+  pass "49d. gap 4: the room hold's why is the head's WAIT line and its hub hold_reason" ||
+  fail "49d. gap 4 room line: $(cat "$T/pc/spool/asks/.place.wait" 2>&1) | $(hubrow "$A1")"
 out="$(on pc do_spl_spawn_place PICK='hold reason=every box past its overflow mark' 2>&1)"
 [[ "$(jq -r .state <<<"$(hubrow "$A1")")" == queued && ! -s "$T/launch.log" ]] && grep -q "load target says hold" <<<"$out" &&
   pass "the fleet load target says hold: the head stays queued" || fail "load hold: $out"
+[[ "$(grep -c "^$A1	" "$T/pc/spool/asks/.place.wait" 2>/dev/null)" == 1 ]] &&
+  grep -q "^$A1	[0-9]*	no room: the fleet load target says hold reason=every box past its overflow mark$" "$T/pc/spool/asks/.place.wait" &&
+  pass "49d. gap 4: the next room hold replaces the line, one line per ask" || fail "49d. gap 4 load line: $(cat "$T/pc/spool/asks/.place.wait" 2>&1)"
 out="$(on sat do_spl_spawn_place 2>&1)"
 [[ "$(jq -r .state <<<"$(hubrow "$A1")")" == queued && ! -s "$T/launch.log" ]] &&
   pass "a machine that does not hold the orch role places nothing" || fail "non-holder: $out"
@@ -570,6 +579,8 @@ grep -qx "hub-pg-split SPAWN_LANE_TOPIC=$OWNER_TOPIC" "$T/launch.log.env" &&
 r2="$(listrow "$A2")"
 [[ "$(jq -r .position <<<"$r2")" == 1 && "$(jq -r .queue_len <<<"$r2")" == 1 ]] &&
   pass "the next request moves up: position 1 of 1" || fail "shift: $r2"
+! grep -q "	no room: " "$T/pc/spool/asks/.place.wait" 2>/dev/null &&
+  pass "49d. gap 4: with room the tick drops every \"no room: \" line" || fail "49d. gap 4 room left: $(cat "$T/pc/spool/asks/.place.wait")"
 
 # 5. the gap ---------------------------------------------------------------------
 out="$(on pc do_spl_spawn_place SPAWN_PLACE_GAP_MIN=10 2>&1)"
@@ -1930,8 +1941,8 @@ rm -rf "$WD13/ctx.3"
 printf 'dead0000-0000-4000-8000-000000000000\t1\twaiting: claude weekly\n' >>"$T/pc/spool/asks/.place.wait"
 out="$(on pc do_spl_spawn_place WINDOWS=40 2>&1)"
 [[ "$(jq -r .state <<<"$(hubrow "$Q3")")" == queued && ! -s "$T/launch.log" ]] && grep -q "hold: agent windows 40" <<<"$out" &&
-  ! grep -q "^${Q3}"$'\t' "$T/pc/spool/asks/.place.wait" && ! grep -q "agy is out of quota" "$T/pc/spool/asks/.place.wait" &&
-  pass "SPL-3138: agy back, the row not launched (ceiling): its stale agy WAIT line is dropped" || fail "stale agy wait: $out | $(cat "$T/pc/spool/asks/.place.wait")"
+  grep -q "^${Q3}"$'\t'"[0-9]*"$'\t'"no room: agent windows 40 >= the ceiling 40$" "$T/pc/spool/asks/.place.wait" && ! grep -q "agy is out of quota" "$T/pc/spool/asks/.place.wait" &&
+  pass "SPL-3138: agy back, the row not launched (ceiling): its stale agy WAIT line is dropped (its line is the room hold's since SPL-8402 gap 4)" || fail "stale agy wait: $out | $(cat "$T/pc/spool/asks/.place.wait")"
 ! grep -q "^dead0000-" "$T/pc/spool/asks/.place.wait" &&
   pass "SPL-3138: the WAIT line of an ask no longer queued is pruned" || fail "dead wait line kept: $(cat "$T/pc/spool/asks/.place.wait")"
 printf '%s\t1\tagy is out of quota until x\nbbbb0009-0000-4000-8000-000000000009\t1\tpinned to sat: overflow\n' "$Q3" >"$T/wait-keep.tsv"
@@ -3876,7 +3887,7 @@ printf '%s\nAfter: SPL-8374\n' "$ES" >"$T/briefs/p1g-r1.md"; printf '%s\nAfter: 
 P1M='[{"ask_id":"2e17e2f7","state":"queued","priority":1,"placement":"claude:p1g-r1","enqueued_at":"2026-12-18T07:00:00Z"},
   {"ask_id":"c2bf98d0","state":"queued","priority":1,"placement":"claude:p1g-r2","enqueued_at":"2026-12-18T07:05:00Z"},
   {"ask_id":"8310m003","state":"queued","priority":2,"placement":"claude:p1g-low2"},
-  {"ask_id":"8310m004","state":"queued","priority":3,"placement":"grok:p1g-low3","class":"ci"},
+  {"ask_id":"8310m004","state":"queued","priority":3,"placement":"grok:p1g-low3","class":"bug"},
   {"ask_id":"8310m005","state":"queued","priority":5}]'
 got="$(p1g "$P1M")"
 [[ "$got" == "2e17e2f7 c2bf98d0 8310m003 8310m004 8310m005" ]] &&
@@ -3886,11 +3897,12 @@ out="$(on pc 'spl_asks_init; spl_spawn_place_p1_hold "$(cat "$P1G_ROWS")" "$(cat
 grep -q "INFO PRIO-01 first (SPL-8402): priority-1 row(s) that cannot start hold no row: 2e17e2f7 (claude:p1g-r1): held on SPL-8374; c2bf98d0 (claude:p1g-r2): held on SPL-8235" <<<"$out" &&
   ! grep -q "row(s) below priority 1 hold" <<<"$out" &&
   pass "47m. ... one INFO line names each priority 1 row and the key it is held on" || fail "47m. INFO line: $out"
-# 47n. CONTROL: a priority 1 row that can start still holds every lower row, ci included;
+# 47n. CONTROL: a priority 1 row that can start still holds every lower row (a ci row is
+# priority 1 for this rule since SPL-8402 gap 1: case 49a);
 # the held rows' After: prerequisites are not in this queue
 got="$(p1ga "$P1M")"
 [[ "$got" == "2e17e2f7 c2bf98d0 8310ff01" ]] &&
-  pass "47n. CONTROL: beside them a priority 1 row that can start holds every lower row (ci too)" || fail "47n. control: got '$got'"
+  pass "47n. CONTROL: beside them a priority 1 row that can start holds every lower row" || fail "47n. control: got '$got'"
 # 47o. their prerequisites keep the exemption: a row of SPL-8374 stays in line beside the anchor
 got="$(p1ga "$(jq -c '. + [{"ask_id":"8310m006","state":"queued","priority":3,"placement":"claude:p1g-fix","issue_key":"SPL-8374"}]' <<<"$P1M")")"
 [[ "$got" == "2e17e2f7 c2bf98d0 8310m006 8310ff01" ]] &&
@@ -3957,6 +3969,75 @@ out="$(on pc do_spl_spawn_enqueue ASK_ID="$RL1" SPAWN_CLASS=bug SPAWN_PLACE=clau
   pass "48e. SPAWN_HEADER_CHECK=off (a parked row's restore) skips the read" || fail "48e. rc=$rc $out"
 rm -f "$T/briefs/rl-no-reviewer.md" "$T/briefs/rl-yes-reviewer.md" "$T/briefs/rl-lander.md"
 jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+
+# 49. SPL-8402, held-markers.md section 5 (spec 206) -------------------------------
+# 49a. gap 1: a ci row is priority 1 for the PRIO-01 rule too, as for the barrier and the
+# preempt (one eprio, spl_spawn_q_eprio_jq). RED on eb228b838: the ci row held nobody
+# (all three in line), was held behind a priority 1 row, and its After: prerequisite held.
+got="$(p1g '[{"ask_id":"8402a001","state":"queued","priority":3,"class":"ci","placement":"claude:g1-ci","enqueued_at":"2026-12-19T10:00:00Z"},
+  {"ask_id":"8402a002","state":"queued","priority":2,"placement":"claude:g1-two"},
+  {"ask_id":"8402a003","state":"queued","priority":5}]')"
+[[ "$got" == "8402a001" ]] &&
+  pass "49a. gap 1: a ci row at priority 3 holds the priority 2 and 5 rows (PRIO-01 reads eprio)" || fail "49a. ci holds: got '$got'"
+got="$(p1ga '[{"ask_id":"8402a001","state":"queued","priority":3,"class":"ci","placement":"claude:g1-ci","enqueued_at":"2026-12-19T10:00:00Z"},
+  {"ask_id":"8402a002","state":"queued","priority":2,"placement":"claude:g1-two"}]')"
+[[ "$got" == "8402a001 8310ff01" ]] &&
+  pass "49a. gap 1: a priority 1 row does not hold a ci row (both priority 1; the band still takes the priority 1 row first, 47b)" || fail "49a. ci not held: got '$got'"
+printf '%s\nAfter: g1-pre\n' "$ES" >"$T/briefs/g1-ci.md"
+got="$(p1ga '[{"ask_id":"8402a001","state":"queued","priority":3,"class":"ci","placement":"claude:g1-ci","enqueued_at":"2026-12-19T10:00:00Z"},
+  {"ask_id":"8402a004","state":"queued","priority":3,"placement":"claude:g1-pre"},
+  {"ask_id":"8402a005","state":"queued","priority":3,"placement":"claude:g1-other"}]')"
+[[ "$got" == "8402a001 8402a004 8310ff01" ]] &&
+  pass "49a. gap 1: the After: prerequisite of a ci row is exempt like a priority 1 row's" || fail "49a. ci prerequisite: got '$got'"
+rm -f "$T/briefs/g1-ci.md"
+# 49b. gap 2 (first hold wins): a row an earlier hold of the tick took out of the line (paused,
+# pinned) is tested on its After: too; held, its line is "held: <state>; <earlier why>", the
+# After: part first, so the hub reason names the prerequisite (spl_spawn_q_p1_pre) and the home
+# placer sends it (spl_spawn_place_home_p1_send reads "^held: waiting on "). RED on eb228b838:
+# the paused row kept "topic ... paused by ..." alone. CONTROL: a row with no After: keeps its line.
+printf '%s\nAfter: SPL-8374\n' "$ES" >"$T/briefs/g2-paused.md"; printf '%s\n' "$ES" >"$T/briefs/g2-free.md"
+G2M='[{"ask_id":"8402b001","state":"queued","priority":1,"placement":"claude:g2-paused","_l":true},
+  {"ask_id":"8402b002","state":"queued","priority":3,"placement":"claude:g2-free","_l":true},
+  {"ask_id":"8402b003","state":"queued","priority":3,"placement":"claude:g2-free","_l":true}]'
+out="$(on pc 'spl_asks_init; f="$(spool_asks_dir)/.place.wait"; rm -f "$f"
+  spl_spawn_place_wait 8402b001 "topic 7c0de153 paused by c-001 since 2026-12-19T10:00Z"
+  spl_spawn_place_wait 8402b002 "pinned to sat: box sat is CORDONED (do_spl_box_cordon)"
+  echo "line: $(spl_spawn_place_after_hold "$(jq -c "[.[] | select(.ask_id == \"8402b003\")]" <<<"$G2M")" "$G2M" 2>/dev/null)"; cat "$f"' G2M="$G2M" SPAWN_AFTER_FETCH=0 2>&1)"
+grep -q "^8402b001	[0-9]*	held: waiting on SPL-8374: .*; priority 1: does not hold the queue (SPL-8402); topic 7c0de153 paused by c-001 since 2026-12-19T10:00Z$" <<<"$out" &&
+  grep -q "^8402b002	[0-9]*	pinned to sat: box sat is CORDONED (do_spl_box_cordon)$" <<<"$out" &&
+  grep -q '^line: \[{"ask_id":"8402b003"' <<<"$out" &&
+  pass "49b. gap 2: a paused priority 1 row also held on its After: gets \"held: waiting on SPL-8374\" first in its line; CONTROL: a pinned row with no After: keeps its line" ||
+  fail "49b. gap 2: $out"
+out="$(on pc 'spl_asks_init; f="$(spool_asks_dir)/.place.wait"
+  spl_spawn_place_wait 8402b001 "topic 7c0de153 paused by c-001 since 2026-12-19T10:00Z"
+  spl_spawn_place_after_hold "[]" "$G2M" >/dev/null 2>&1; spl_spawn_place_after_hold "[]" "$G2M" >/dev/null 2>&1; grep -c "^8402b001	" "$f"; cat "$f"' G2M="$G2M" SPAWN_AFTER_FETCH=0 2>&1)"
+[[ "$(head -1 <<<"$out")" == 1 ]] && [[ "$(grep -o "held: waiting on" <<<"$out" | wc -l)" == 1 ]] &&
+  pass "49b. gap 2: a second pass does not stack the After: part" || fail "49b. gap 2 twice: $out"
+on pc 'spl_asks_init; rm -f "$(spool_asks_dir)/.place.wait"' >/dev/null 2>&1
+rm -f "$T/briefs/g2-paused.md" "$T/briefs/g2-free.md"
+# 49c. gap 3 (owner HUM-10, poll cc00cd61 = A): a priority 1 row whose last hold is agy, a vendor
+# quota, a cordon or a silent box cannot start: it holds no row below priority 1, its prerequisite
+# stays exempt. RED on eb228b838: the priority 3 row was held behind it.
+g3() {  # HOLD_REASON -> the ids left in line
+  p1g "$(jq -n -c --arg h "$1" '[{ask_id: "8402c001", state: "queued", priority: 1, placement: "claude:g3-p1", enqueued_at: "2026-12-19T10:00:00Z", hold_reason: $h},
+    {ask_id: "8402c002", state: "queued", priority: 3, placement: "claude:g3-other"}]')"
+}
+for h in "pinned to sat: box sat is CORDONED (do_spl_box_cordon)" "no reply from sat since 2026-12-19T09:00Z" \
+  "placed as agy, and agy is out of quota until 2026-12-20T00:00Z (n=3)" "agy on sat is at its quota limit until 2026-12-20T00:00Z" \
+  "pinned to sat: box sat claude weekly 97% >= 95%: not picked"; do
+  got="$(g3 "$h")"
+  [[ "$got" == "8402c001 8402c002" ]] && pass "49c. gap 3: a priority 1 row held on \"${h:0:40}...\" holds no row" || fail "49c. gap 3 '$h': got '$got'"
+done
+for h in "" "no room: agent windows 40 >= the ceiling 40" "pinned to sat: box sat is DEGRADED" "its brief g3-p1.md is not under x on pc: it was queued on sat"; do
+  got="$(g3 "$h")"
+  [[ "$got" == "8402c001" ]] && pass "49c. CONTROL: a priority 1 row held on \"${h:-nothing}\" still holds" || fail "49c. control '$h': got '$got'"
+done
+got="$(on pc 'spl_asks_init; f="$(spool_asks_dir)/.place.wait"; rm -f "$f"; spl_spawn_place_wait 8402c001 "no reply from sat since 2026-12-19T09:00Z"
+  spl_spawn_place_p1_hold "$G3" "$G3" | jq -r "[.[].ask_id] | join(\" \")"' G3='[{"ask_id":"8402c001","state":"queued","priority":1,"placement":"claude:g3-p1","enqueued_at":"2026-12-19T10:00:00Z"},
+  {"ask_id":"8402c004","state":"queued","priority":3,"placement":"claude:g3-other"}]' 2>/dev/null)"
+[[ "$got" == "8402c001 8402c004" ]] &&
+  pass "49c. gap 3: this box's .place.wait line (a silent box, no hub reason yet) counts too" || fail "49c. gap 3 local line: got '$got'"
+on pc 'spl_asks_init; rm -f "$(spool_asks_dir)/.place.wait"' >/dev/null 2>&1
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

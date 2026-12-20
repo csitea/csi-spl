@@ -608,23 +608,8 @@ func (s *Server) wuiSend(ctx context.Context, c *wuiConn, f wuiIn) {
 	if fb != nil { // retired_reply.go: a legacy id with no successor
 		rt.fallback = fb
 	}
-	if rf == nil { // SPL-1018 (spec 044 FR-OS-017): before anything is stored or delivered
-		rf = s.senderAllowed(ctx, c, m, rt.signing.agent)
-	}
-	if rf == nil { // specs/077 T014, demo_dm.go
-		rf = frameRefusalOf(s.demoDM(ctx, c, rt.channel, m))
-	}
 	if rf == nil {
-		rf = frameRefusalOf(s.admit(ctx, c.tenant, c.member, m))
-	}
-	if rf == nil && (rt.signing.agent != "" || rt.signing.fanOut) { // specs/077 T013, before any delivery is built
-		rf = frameRefusalOf(s.demoAgentTurn(ctx, c.tenant, c.member, m.MsgID))
-	}
-	if rf == nil && (rt.signing.agent != "" || rt.signing.fanOut) { // specs/121 T304, token_budget.go
-		rf = frameRefusalOf(s.tokenBudget(ctx, c.tenant, rt.channel, m.MsgID))
-	}
-	if rf == nil { // specs/077 T025: the demo audit, last check before the store write
-		rf = frameRefusalOf(s.demoAuditPost(ctx, c.tenant, c.member, rt.channel, m))
+		rf = s.wuiSendChecks(ctx, c, m, rt)
 	}
 	if rf != nil {
 		s.wuiRefuse(ctx, c, f, rf)
@@ -660,6 +645,29 @@ func (s *Server) wuiSend(ctx context.Context, c *wuiConn, f wuiIn) {
 	if r.inserted {
 		s.wuiAfterStore(ctx, c, rt, env, m, isParent)
 	}
+}
+
+// wuiSendChecks is a routed browser send's refusals, in order, before
+// anything is stored or delivered; nil lets the send through.
+func (s *Server) wuiSendChecks(ctx context.Context, c *wuiConn, m *msg.Message, rt wuiRouted) *frameRefusal {
+	if rf := s.senderAllowed(ctx, c, m, rt.signing.agent); rf != nil { // SPL-1018 (spec 044 FR-OS-017)
+		return rf
+	}
+	if rf := frameRefusalOf(s.demoDM(ctx, c, rt.channel, m)); rf != nil { // specs/077 T014, demo_dm.go
+		return rf
+	}
+	if rf := frameRefusalOf(s.admit(ctx, c.tenant, c.member, m)); rf != nil {
+		return rf
+	}
+	if rt.signing.agent != "" || rt.signing.fanOut {
+		if rf := frameRefusalOf(s.demoAgentTurn(ctx, c.tenant, c.member, m.MsgID)); rf != nil { // specs/077 T013, before any delivery is built
+			return rf
+		}
+		if rf := frameRefusalOf(s.tokenBudget(ctx, c.tenant, rt.channel, m.MsgID)); rf != nil { // specs/121 T304, token_budget.go
+			return rf
+		}
+	}
+	return frameRefusalOf(s.demoAuditPost(ctx, c.tenant, c.member, rt.channel, m)) // specs/077 T025: the demo audit, last check before the store write
 }
 
 // wuiAfterStore is a stored browser send's after-ack steps: the ordinary
@@ -1059,13 +1067,31 @@ func (s *Server) fanoutWUI(ctx context.Context, row store.Message) {
 	if row.LoopID != "" { // spec 182 5.2: a loop prompt is shown to nobody
 		return
 	}
+	targets := s.wuiTargets(ctx, row)
+	if len(targets) == 0 {
+		return
+	}
+	trimmed, parent, ok := wuiFrameEnv(row.Env, row.TaskID, row.Channel)
+	if !ok {
+		return
+	}
+	b, err := encodeFrame(wuiMessageFrame(row, trimmed, parent))
+	if err != nil {
+		return
+	}
+	for _, c := range targets {
+		c.writeRaw(ctx, b) //nolint:errcheck
+	}
+}
+
+// wuiTargets is the tenant's browser sockets that want row, after the
+// system fence. One membership lookup per stored message, outside the lock:
+// wants() runs under srv.mu and cannot go to the store, and a set cached on
+// the socket would keep delivering to someone removed from the channel
+// seconds ago.
+func (s *Server) wuiTargets(ctx context.Context, row store.Message) []*wuiConn {
 	tenant, taskID, channel := row.TenantID, row.TaskID, row.Channel
 	p := parties{row.FromID, row.FromBox, row.ToID, row.ToBox}
-	receivedAt, env, isParent, typedBy := row.ReceivedAt, row.Env, row.IsParent, row.TypedBy
-	// One membership lookup per stored message, outside the lock: wants()
-	// runs under srv.mu and cannot go to the store, and a set cached on the
-	// socket would keep delivering to someone removed from the channel
-	// seconds ago.
 	members := s.channelMemberSet(ctx, tenant, channel)
 	s.tenantLocks(ctx, tenant) //nolint:errcheck // refreshes the snapshot wants reads; an error forgets it, so box frames hide
 	s.fanoutFlow(ctx, row)     // spec 062: the line's flow events, to their members' sockets
@@ -1077,30 +1103,27 @@ func (s *Server) fanoutWUI(ctx context.Context, row store.Message) {
 		}
 	}
 	s.mu.Unlock()
-	targets = s.dropSystemFenced(ctx, tenant, targets) // SPL-8295 R7 W1: a demoted admin of system
-	if len(targets) == 0 {
-		return
+	return s.dropSystemFenced(ctx, tenant, targets) // SPL-8295 R7 W1: a demoted admin of system
+}
+
+// wuiMessageFrame is the `message` frame of a stored row whose env
+// wuiFrameEnv trimmed to trimmed (parent: its parent_task_id, "" for none).
+// No `envelope` copy of env.msg (db-payload-audit-2026-10-02 cut 3): the
+// WUI reads only `env`, and the copy was 36 % of every frame per tab.
+// No `cursor` either (round 2, R2-3): the WUI rebuilds it, see trimWUIEnv.
+func wuiMessageFrame(row store.Message, trimmed json.RawMessage, parent string) map[string]any {
+	frame := map[string]any{"type": "message", "task_id": row.TaskID,
+		"received_at": rfc(row.ReceivedAt), "env": trimmed,
+		"is_parent": row.IsParent}
+	opt := func(key, v string) {
+		if v != "" {
+			frame[key] = v
+		}
 	}
-	trimmed, parent, ok := wuiFrameEnv(env, taskID, channel)
-	if !ok {
-		return
-	}
-	// No `envelope` copy of env.msg (db-payload-audit-2026-10-02 cut 3): the
-	// WUI reads only `env`, and the copy was 36 % of every frame per tab.
-	// No `cursor` either (round 2, R2-3): the WUI rebuilds it, see trimWUIEnv.
-	frame := map[string]any{"type": "message", "task_id": taskID,
-		"received_at": rfc(receivedAt), "env": trimmed,
-		"is_parent": isParent}
-	if channel != "" {
-		frame["channel"] = channel
-	}
-	if parent != "" {
-		frame["parent_task_id"] = parent
-	}
-	if typedBy != "" { // specs/036 FR-011: top level, like edited_by
-		frame["typed_by"] = typedBy
-	}
-	if row.NoteToSelf { // spec 042 "Note to self", as the view row carries it
+	opt("channel", row.Channel)
+	opt("parent_task_id", parent)
+	opt("typed_by", row.TypedBy) // specs/036 FR-011: top level, like edited_by
+	if row.NoteToSelf {          // spec 042 "Note to self", as the view row carries it
 		frame["note_to_self"] = true
 	}
 	// Spec 068: the responsible seat, as the view row carries it. A stored
@@ -1110,24 +1133,12 @@ func (s *Server) fanoutWUI(ctx context.Context, row store.Message) {
 	if responsible == "" {
 		responsible = store.InsertResponsible(row.ToID, row.ToBox)
 	}
-	if responsible != "" {
-		frame["responsible"] = responsible
-	}
+	opt("responsible", responsible)
 	// Spec 067: as the view row carries them; the frame only, never a box's
 	// envelope (dm_ref.go).
-	if row.RefTaskID != "" {
-		frame["ref_task_id"] = row.RefTaskID
-	}
-	if row.MirrorOf != "" {
-		frame["mirror_of"] = row.MirrorOf
-	}
-	b, err := encodeFrame(frame)
-	if err != nil {
-		return
-	}
-	for _, c := range targets {
-		c.writeRaw(ctx, b) //nolint:errcheck
-	}
+	opt("ref_task_id", row.RefTaskID)
+	opt("mirror_of", row.MirrorOf)
+	return frame
 }
 
 // wuiFlateThreshold is the smallest browser frame the hub deflates (R2-3).

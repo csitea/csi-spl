@@ -439,6 +439,8 @@ type loginResp struct {
 	IssuesSort *IssuesSort `json:"issues_sort"`
 	// IssuesEpicsSort as GET /session answers it (spec 039 FR-014), null when unset.
 	IssuesEpicsSort *IssuesSort `json:"issues_epics_sort"`
+	// IssuesColOrder as GET /session answers it (SPL-8734), null when unset.
+	IssuesColOrder []string `json:"issues_col_order"`
 	// PaneSizes as GET /session answers it (CLE-35099, SPL-1182), null when unset.
 	PaneSizes json.RawMessage `json:"pane_sizes"`
 	// TimeZone as GET /session answers it (CLE-77908), null when unset.
@@ -654,7 +656,8 @@ func (n *native) loginAnswer(ctx context.Context, sess Session, redirect string)
 		IssuesView: n.h.viewPref(ctx, sess, PrefIssuesView), CloseButtons: n.h.viewPref(ctx, sess, PrefCloseButtons),
 		LinkPreviews: n.h.viewPref(ctx, sess, PrefLinkPreviews),
 		EmailClient:  n.h.viewPref(ctx, sess, PrefEmailClient), PhoneApp: n.h.viewPref(ctx, sess, PrefPhoneApp),
-		IssuesColumns: n.h.issueColumns(ctx, sess), IssuesSort: n.h.issuesSort(ctx, sess), IssuesEpicsSort: n.h.issuesEpicsSort(ctx, sess), PaneSizes: n.h.paneSizes(ctx, sess),
+		IssuesColumns: n.h.issueColumns(ctx, sess), IssuesSort: n.h.issuesSort(ctx, sess), IssuesEpicsSort: n.h.issuesEpicsSort(ctx, sess),
+		IssuesColOrder: n.h.issuesColOrder(ctx, sess), PaneSizes: n.h.paneSizes(ctx, sess),
 		TimeZone: n.h.timeZone(ctx, sess), KeyboardShortcuts: n.h.keyboardShortcuts(ctx, sess),
 		HoursReading: n.h.hoursReading(ctx, sess), AwaitAnims: n.h.awaitAnims(ctx, sess), SecondCurrency: n.h.secondCurrency(ctx, sess),
 		CalendarFilter: n.h.calendarFilter(ctx, sess), PageSize: n.h.pageSize(ctx, sess)}

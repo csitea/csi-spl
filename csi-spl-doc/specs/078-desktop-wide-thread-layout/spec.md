@@ -79,6 +79,58 @@ cdd8c4da: one width per left rail section, "also after and between logins"):
 
 A message card's body is capped at about 100 characters (`max-width: 100ch` on the body, see Q4), and the card's action buttons sit at the end of the capped card rather than at the far pane edge. Code blocks keep their own wrapping and the no-x-scroll rule.
 
+### 3.6 Panes 2 and 3 side by side or stacked (SPL-8708)
+
+Owner HUM-10, t1 5cf02e4f, 2026-12-20, msgs 3bdb8c26 and 6d26728c, verbatim:
+"it shold be possible to arrange the second and third panes in all ofthe
+views , not only by a vertical split , but also by a horizontal split , the
+same way Microsoft Outlook does it , the the 1 st panel ( for the channels
+and the tags for now should be only vertical"; "there should be some kind of
+\"view swticher small control\" , and the default setting should be
+settable in the personal settings".
+
+- **Two arrangements.** `side` (today: pane 3 right of pane 2, the vertical
+  divider of §3.3) and `stacked` (pane 3 below pane 2, like Outlook's reading
+  pane "Bottom"). Pane 1 (channels, tags, the rail) stays a vertical column
+  left of both in either arrangement; its divider is unchanged.
+- **Every view.** The arrangement is a property of the shell
+  (`layouts/default.vue`, `data-pane-arrange` on `.spool-shell`), so it
+  applies wherever the shell shows pane 3: channels, DMs, Flow, Issues,
+  Archive, People, Help, Docs and the rest. With no pane 3 open, `stacked`
+  looks like `side`: pane 2 fills the space.
+- **The horizontal divider.** In `stacked` the divider between pane 2 and
+  pane 3 is horizontal (`role="separator"`, `aria-orientation="horizontal"`,
+  pointer drag, ArrowUp / ArrowDown 16 px, Home / End, double click resets).
+  Pane 3's height defaults to 50 % of the shell's height, is clamped so each
+  of pane 2 and pane 3 keeps at least 160 px, and a dragged height is stored
+  per view (the §3.4 views) as a fraction of the shell's height in this
+  browser (`spool.pane-arrange`, key `h`). Pane 2's width in `stacked` is the
+  whole space right of pane 1; pane 1's width clamps as if pane 3 were
+  closed, since pane 3 takes no width.
+- **The switcher.** A small icon toggle in pane 3's control row
+  (`.topic-head__row2`, beside the replies' height control) of the channel
+  and the live topic pane: one button, keyboard reachable, its
+  `aria-label` / `title` say what it does next ("Show the topic below the
+  list" / "Show the topic beside the list", keys `pane.arrange.to_stacked`,
+  `pane.arrange.to_side`), its icon draws the arrangement it switches to,
+  `aria-pressed` is true in `stacked`. Desktop only (> 820 px).
+- **Per view, not global.** The switcher sets the arrangement of the view it
+  is used in (§3.4 views), kept in this browser (`spool.pane-arrange`, key
+  `views`). Why per view: Outlook keeps the reading pane position per folder,
+  and the views differ in shape: Issues' wide sheet reads better with the
+  thread below, a chat channel with the thread beside. A view with no switch
+  of its own follows the personal default.
+- **The personal default.** Settings -> Behaviour "Topic pane position":
+  `side` (the default) or `stacked`, the account view preference
+  `pane_arrangement` (spec 023: a `humans` column, rdb 0408, and the
+  per-tenant override key in `tenant_memberships.settings`, as
+  `composer_position`). Picking it in Settings sets every view: it clears
+  this browser's per-view switches, like Outlook's "apply to all folders".
+  Signed out or never picked = `side`, so nobody's layout changes until they
+  choose.
+- **Phone unchanged.** At <= 820 px (spec 043) the one-pane stack ignores the
+  arrangement: no `data-pane-arrange`, no switcher.
+
 ## 4. User stories
 
 | ID | Priority | Role | Story | Benefit |
@@ -88,6 +140,7 @@ A message card's body is capped at about 100 characters (`max-width: 100ch` on t
 | **US3** | **P1** | Member on a wide screen | Open a topic in a channel and get a right pane wide enough for its title and sender | 73f13491; no truncation at 1440 |
 | **US4** | **P2** | Member | Set a wider thread pane in channels and a narrower one in Issues, and have each remembered | widths fit each view |
 | **US5** | **P2** | Member on 1920+ | Read messages at a comfortable line length | readability |
+| **US6** | **P2** | Member on a desktop | Put the topic below the list instead of beside it, per view, with a default in Settings | owner 3bdb8c26, 6d26728c (§3.6) |
 
 ## 5. Functional requirements
 
@@ -103,6 +156,10 @@ A message card's body is capped at about 100 characters (`max-width: 100ch` on t
 | **FR-008** | A message body is capped at the readable measure (Q4) and the card actions follow the capped card | Planned |
 | **FR-009** | At ≤ 820 px nothing in this spec changes behaviour (the phone stack is untouched) | Planned |
 | **FR-010** | Help `interface-overview.md` §1, §5, §6 describe the new layout and the per-view widths | Planned |
+| **FR-011** | At > 820 px panes 2 and 3 are `side` or `stacked` (§3.6); pane 1 stays a vertical column; at <= 820 px nothing changes | Planned |
+| **FR-012** | In `stacked` a horizontal divider sets pane 3's height, stored per view as a fraction of the shell height, each pane >= 160 px | Planned |
+| **FR-013** | A switcher in pane 3's control row toggles the arrangement of the current view; keyboard reachable, `aria-label` from i18n, `aria-pressed` | Planned |
+| **FR-014** | Settings -> Behaviour "Topic pane position" stores `pane_arrangement` (`side` \| `stacked`) on the account; a view without its own switch follows it; picking it clears the per-view switches | Planned |
 
 ## 6. Acceptance scenarios
 
@@ -117,6 +174,10 @@ A message card's body is capped at about 100 characters (`max-width: 100ch` on t
 | **AC7** | unit: drag-commit in view `issues` leaves `channel` unchanged; a stored flat `{sidebar: .2, topic: .3}` loads as `default` | FR-007 |
 | **AC8** | e2e, 1920: the widest message body is ≤ the measure (Q4) in px at the default font level; `no-x-scroll` stays green | FR-008 |
 | **AC9** | e2e, 390x844: the existing phone suites (`mobile-*`, `boxes-three-panes`) stay green | FR-009 |
+| **AC10** | unit (`pane-arrange`): the arrangement of a view = its switch, else the claim, else `side`; height clamp (160 px each); the stored shape round-trips; a bad value reads as `side` | FR-011, FR-012 |
+| **AC11** | e2e, 1440x900 (`pane-arrange`): in `#feedback` and in Issues, open pane 3, switch side -> stacked -> side: pane 3 below pane 2 (top >= pane 2's bottom, same left edge) then right of it again; pane 1's left and width unchanged throughout | FR-011, FR-013 |
+| **AC12** | e2e: with claim `pane_arrangement: stacked` and no switch, a reload shows pane 3 below pane 2 in a view never switched; the Settings radio PUTs `pane_arrangement` | FR-014 |
+| **AC13** | Go (`preferences_test`): `pane_arrangement` admits `side`, `stacked`, null; refuses anything else with `unsupported_pane_arrangement`; GET /session and the native login answer carry it | FR-014 |
 
 ## 7. Overlaps
 
@@ -130,7 +191,7 @@ A message card's body is capped at about 100 characters (`max-width: 100ch` on t
 
 ## 8. Not in scope
 
-Split view (owner ea6330ff: not now). The phone layout. The Topics list's content (clean rows are their own spec, consensus L6). Collapsing with a key (050 Q7: no shortcut).
+Split view (owner ea6330ff: not now; §3.6 is not split view: it moves pane 3, it does not open two threads). The phone layout. The Topics list's content (clean rows are their own spec, consensus L6). Collapsing with a key (050 Q7: no shortcut).
 
 ## 9. Open questions, each with a recommended answer
 
@@ -147,5 +208,6 @@ Split view (owner ea6330ff: not now). The phone layout. The Topics list's conten
 | Version | Change | Author |
 |---|---|---|
 | v0.1 | First spec from the consensus (L1 + L2): Topics two panes, close on section change, proportional default, per-view widths, readable measure | c-245 |
+| v0.2 | §3.6 side or stacked panes 2 and 3, the switcher, the personal default (SPL-8708, owner 3bdb8c26, 6d26728c); FR-011..014, AC10..13, US6 | c-666 |
 
-<!-- version: 0.1.0 · updated: 2026-10-04 · last-edit: 2026-10-04T22:00:00Z -->
+<!-- version: 0.2.0 · updated: 2026-12-20 · last-edit: 2026-12-20T17:30:00Z -->

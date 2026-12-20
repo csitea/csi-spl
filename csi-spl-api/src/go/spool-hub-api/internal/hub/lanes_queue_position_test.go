@@ -38,6 +38,7 @@ type queuedLaneRow = struct {
 	PrioritySource string `json:"priority_source"`
 	PrioSet        bool   `json:"prio_set"`
 	PrioLock       string `json:"prio_lock"`
+	PrioVia        string `json:"prio_via"`
 }
 
 // queuedRowOf is the row of ask id; ok false = not sent.
@@ -146,12 +147,14 @@ func TestLanesQueuedPrioMovesPosition(t *testing.T) {
 }
 
 // C158: who sees the control. The operator admin: on the two rows whose
-// discussion is an operator topic; no discussion and a topic elsewhere stay
-// read only with their reason. A product owner under the "admins" archive
-// policy: not_allowed, as the PUT itself answers 403.
+// discussion is an operator topic, and (SPL-8677) on the topic elsewhere,
+// whose control writes the ask's own priority (prio_via ask); no
+// discussion stays read only with its reason. A product owner under the
+// "admins" archive policy: not_allowed, as the PUT itself answers 403, and
+// the topic elsewhere keeps its lock.
 func TestLanesQueuedPrioSettable(t *testing.T) {
 	q := newQueuedSeed(t)
-	want := map[string]string{q.bug: "no_discussion", q.featA: "", q.featB: "", q.x: "other_workspace"}
+	want := map[string]string{q.bug: "no_discussion", q.featA: "", q.featB: "", q.x: ""}
 	seen := 0
 	for _, l := range getQueuedLanes(t, q.r, q.r.admin).Lanes {
 		w, ok := want[l.AskID]
@@ -172,6 +175,9 @@ func TestLanesQueuedPrioSettable(t *testing.T) {
 	}
 	if l, ok := queuedRowOf(getQueuedLanes(t, q.r, po), q.featA); !ok || l.PrioSet || l.PrioLock != "not_allowed" {
 		t.Errorf("C158 product owner: %+v (found %v), want not_allowed", l, ok)
+	}
+	if l, ok := queuedRowOf(getQueuedLanes(t, q.r, po), q.x); !ok || l.PrioSet || l.PrioLock != "other_workspace" {
+		t.Errorf("C158 product owner, topic elsewhere: %+v (found %v), want other_workspace", l, ok)
 	}
 	if code, _ := putPriority(t, q.r.e, q.r.op, q.discA, po, map[string]any{"priority": 1}); code == http.StatusOK {
 		t.Errorf("C158 the PUT let the product owner set it: the flag would lie")

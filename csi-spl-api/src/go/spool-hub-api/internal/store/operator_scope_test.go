@@ -17,6 +17,7 @@ import (
 // could choose. A new asOperator caller fails TestOperatorScopeCallers until
 // it is added here with its reason, i.e. until someone has reviewed it.
 var operatorCallers = map[string]string{
+	"askListPriorities":          "the fleet ask queue's priorities (SPL-8677, spec 153 3.22.6): a discussion's topic_priorities row is read in the workspace that holds the topic, which may not be the ask's; one read inside the ask list's own tenant transaction (asOperatorInTx), keyed by the asks' discussion ids, never a caller's tenant choice; answers only task id, priority and set time",
 	"Sweep":                      "retention sweeper (hub goroutine), global by design; no route",
 	"ClaimDueTopicLoops":         "discussion loop time ticker (spec 182 4.2 step 5, row L1; the goroutine is row L2's runTopicLoopTimer): claims the due loops of every workspace; no route",
 	"ClaimDueChannelLoops":       "channel loop time ticker (spec 182 9.6, row C1; the goroutine is row C2b's): claims the due loops of every workspace's live channels; no route",

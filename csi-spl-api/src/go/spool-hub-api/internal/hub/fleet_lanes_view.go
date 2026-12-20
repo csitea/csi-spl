@@ -88,7 +88,9 @@ type fleetLaneViewJSON struct {
 	// topic whose priority orders it). prio_set: the reader may set that
 	// discussion's priority here (PUT /v1/topics/{discussion}/priority);
 	// else prio_lock says why not (queuedPrioLock*). Spec 153 3.34: a live
-	// row too, its discussion its topic (liveDiscussion).
+	// row too, its discussion its topic (liveDiscussion). prio_via "ask"
+	// (SPL-8677): prio_set writes the ask's own priority instead,
+	// PUT /v1/operator/fleet-asks/{ask_id}/priority (queuedPrioViaAsk).
 	AskID      string `json:"ask_id,omitempty"`
 	Position   int    `json:"position,omitempty"`
 	QueueLen   int    `json:"queue_len,omitempty"`
@@ -96,6 +98,7 @@ type fleetLaneViewJSON struct {
 	Discussion string `json:"discussion,omitempty"`
 	PrioSet    bool   `json:"prio_set,omitempty"`
 	PrioLock   string `json:"prio_lock,omitempty"`
+	PrioVia    string `json:"prio_via,omitempty"`
 	// spec 153 3.32 (SPL-6827): an ended lane's landed commit (state done
 	// or feature) and the release that carries it (state feature)
 	LandedSHA string `json:"landed_sha,omitempty"`

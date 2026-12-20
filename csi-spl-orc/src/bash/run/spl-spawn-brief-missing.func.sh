@@ -8,10 +8,12 @@
 # queued rows had writer_box sat and none of their briefs was on deb.
 #
 # This file is the guard: it names those rows, so the orchestrator sees the gap
-# before a stall. Carrying the brief to the placing box and matching a
-# prerequisite by a hub issue_key need a hub change and are a follow-up of
-# their own (dispatch holder c-003@sat, msg 2bb5aa51). The placer logs one WARN per such row (once per row, not per
-# tick), and do_spl_spawn_queue and do_spl_orch_inbox list them.
+# before a stall. SPL-8520 (spl-spawn-brief-fetch.func.sh) since carries the
+# brief as a hub blob and the key as the row's issue_key, and the tick fetches
+# first; the guard runs after that fetch, so it names only what the fetch could
+# not bring (a row queued before SPL-8520, a blob that did not come). The
+# placer logs one WARN per such row (once per row, not per tick), and
+# do_spl_spawn_queue and do_spl_orch_inbox list them.
 # Helpers only, no action; sourced by spl-spawn-place.func.sh,
 # spl-spawn-queue.func.sh and spl-orch-inbox.func.sh.
 #------------------------------------------------------------------------------
@@ -53,7 +55,7 @@ spl_spawn_brief_missing_warn() {  # ROWS
   while IFS=$'\t' read -r id box slug prio; do
     now+=("$id")
     grep -qxF "$id" "$f" 2>/dev/null && continue
-    do_log "WARN ask ${id:0:8} ($slug, priority $prio, queued on $box): its brief is not on ${ASKS_BOX:-this box}: the placer here reads no After: or Issue: line for it, so the PRIO-01 gate cannot exempt it as a prerequisite (SPL-8503)"
+    do_log "WARN ask ${id:0:8} ($slug, priority $prio, queued on $box): its brief is not on ${ASKS_BOX:-this box}: the placer here reads no After: or Issue: line for it, so the PRIO-01 gate can exempt it as a prerequisite only by its hub issue_key, if it has one (SPL-8503)"
   done < <(spl_spawn_brief_missing "$1")
   if (( ${#now[@]} )); then printf '%s\n' "${now[@]}" >"$f" 2>/dev/null; else rm -f "$f"; fi
   return 0

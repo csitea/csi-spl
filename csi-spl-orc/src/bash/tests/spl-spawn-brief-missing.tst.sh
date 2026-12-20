@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
-# Purpose: SPL-8503 (fix 3 of its brief; fixes 1 and 2 are a hub follow-up):
+# Purpose: SPL-8503 (fix 3 of its brief; fixes 1 and 2 landed as SPL-8520):
 #          a queued spawn row's brief lives only on the box that queued it
 #          (writer_box). A placer on another box reads no After: or Issue:
 #          line for it, and on 2026-12-18 the PRIO-01 gate held the SPL-8241
@@ -16,6 +16,8 @@
 #      whose brief arrives leaves the list, and warns again if it goes again
 #   4. the placer's tick calls the guard as the holder, never as a home
 #      placer (its rows are the ones whose brief is here)
+#   5. the guard runs after the hub brief fetch (SPL-8520): a row whose brief
+#      the fetch brought warns nothing; only what it could not bring warns
 #   RED CONTROL: on origin/master c5e3c97a0 (no guard) cases 1-3 fail:
 #      PLACE_PROJ_ROOT=<an orc tree at that sha> runs this file against it
 #------------------------------------------------------------------------------
@@ -98,6 +100,28 @@ w4="$(g)"
 line="$(grep -n 'spl_spawn_brief_missing_warn "\$all"' "$PROJ_ROOT/src/bash/run/spl-spawn-place.func.sh")"
 [[ "$line" == *'[[ -n "$home" ]] || spl_spawn_brief_missing_warn "$all"'* ]] &&
   pass "4. spl_spawn_place_tick calls the guard on every fleet row, as the holder only" || fail "4. call site: ${line:-none}"
+
+# 5. after the SPL-8520 fetch: a row whose brief the hub blob brought warns
+#    nothing, and the tick runs the guard only after the fetch
+body=$'Issue: SPL-8241\nAfter: SPL-1\n'
+sha="$(printf '%s' "$body" | sha256sum | cut -d' ' -f1)"
+printf '#!/usr/bin/env bash\n[[ "$1" == %s ]] && printf %%s %q\n' "$sha" "$body" >"$T/bin/blob"
+chmod +x "$T/bin/blob"
+rm -f "$T/briefs/far-seat.md" "$T/spool/asks/.place.brief-missing"
+rows5="$(jq -c --arg s "$sha" '.asks | map(if .ask_id | startswith("22222222") then . + {brief_sha: $s} else . end)' "$T/asks.json")"
+w5="$(export SPOOL_ROOT="$T/spool" SPAWN_PLACE_BRIEF_DIR="$T/briefs" ASKS_BOX=deb PROJ_PATH="$PROJ_ROOT" SPAWN_BRIEF_FETCH_CMD="$T/bin/blob"
+   do_log() { printf '%s\n' "$*"; }
+   source "$PROJ_ROOT/src/bash/features/spawn-agents/lib/spool-asks.inc.sh" 2>/dev/null
+   source "$PROJ_ROOT/src/bash/run/spl-spawn-place.func.sh" 2>/dev/null
+   source "$PROJ_ROOT/src/bash/run/spl-spawn-brief-fetch.func.sh" 2>/dev/null
+   spl_spawn_brief_fetch "$rows5"; spl_spawn_brief_missing_warn "$rows5" 2>&1)"
+[[ -s "$T/briefs/far-seat.md" && -z "$(grep '^WARN ask 22222222' <<<"$w5")" ]] &&
+  pass "5. a brief the hub fetch brought: no WARN for its row" || fail "5. after the fetch: $w5"
+fl="$(grep -n 'spl_spawn_brief_fetch "\$all"' "$PROJ_ROOT/src/bash/run/spl-spawn-place.func.sh" | sed -n 1p | cut -d: -f1)"
+wl="$(grep -n 'spl_spawn_brief_missing_warn "\$all"' "$PROJ_ROOT/src/bash/run/spl-spawn-place.func.sh" | sed -n 1p | cut -d: -f1)"
+[[ -n "$fl" && -n "$wl" ]] && (( wl > fl )) &&
+  pass "5. spl_spawn_place_tick runs the guard after the brief fetch (line $wl > $fl)" ||
+  fail "5. the guard must follow the fetch: fetch line ${fl:-none}, guard line ${wl:-none}"
 
 echo "---"
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }

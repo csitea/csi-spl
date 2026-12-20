@@ -24,7 +24,8 @@
 #      10b an edit of one of two rows of an id: rc 0; the trunk row edited
 #      and a second row added: rc 1
 #  11. the merge-tree writes nothing into the repo's .git/objects; a
-#      read-only object store still works
+#      read-only object store still works (the fixture runs no auto
+#      maintenance, whose lock file would race the snapshot)
 #  12. a shallow clone and a --depth=1 fetch of a colliding ref: NOTE and
 #      COLLISION, rc 1 (it is not skipped silently)
 #  13. next spec also reads a ref's specs README row; a bad
@@ -47,7 +48,11 @@ chk() {
     for kv in "$@"; do export "${kv?}"; done
     do_spl_numbered_id_check ) 2>&1
 }
-gw() { git -C "$1" -c user.name=t -c user.email=t@example.com "${@:2}"; }
+# gw REPO ARGS: the fixture's git. maintenance.auto=false: a fetch or commit
+# of git 2.47+ starts `git maintenance run --auto --detach`, whose
+# .git/objects/maintenance.lock can sit in case 11's "before" snapshot and
+# be gone by "after" (wf 13, git 2.56.1, SPL-8644)
+gw() { git -C "$1" -c user.name=t -c user.email=t@example.com -c maintenance.auto=false "${@:2}"; }
 # put REPO PATH TEXT: write a file in a clone and stage it
 put() { mkdir -p "$(dirname "$1/$2")"; printf '%s\n' "$3" >"$1/$2"; gw "$1" add "$2"; }
 # ins REPO AFTER TEXT: insert TEXT after the line AFTER of $SPEC, stage it

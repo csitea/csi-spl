@@ -1902,6 +1902,8 @@
     "col_key": "Atslēga",
     "col_title": "Nosaukums",
     "col_resize": "Mainīt kolonnas {col} platumu",
+    "col_move_hint": "Velciet, lai pārvietotu kolonnu {col} (vai Alt+Shift+bulta pa kreisi/pa labi)",
+    "col_order_reset": "Atiestatīt kolonnu secību",
     "comment_hint": "Enter jaunai rindai · Ctrl+Enter vai Cmd+Enter, lai sūtītu",
     "comment_hint_enter": "Enter nosūta, Shift+Enter pievieno rindu"
   },

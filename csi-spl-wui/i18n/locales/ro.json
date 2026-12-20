@@ -1902,6 +1902,8 @@
     "col_key": "Cheie",
     "col_title": "Titlu",
     "col_resize": "Redimensionează coloana {col}",
+    "col_move_hint": "Trageți pentru a muta coloana {col} (sau Alt+Shift+săgeată stânga/dreapta)",
+    "col_order_reset": "Resetează ordinea coloanelor",
     "comment_hint": "Enter pentru un rând nou · Ctrl+Enter sau Cmd+Enter pentru a trimite",
     "comment_hint_enter": "Enter trimite, Shift+Enter adaugă un rând"
   },

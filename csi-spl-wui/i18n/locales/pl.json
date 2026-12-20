@@ -1902,6 +1902,8 @@
     "col_key": "Klucz",
     "col_title": "Tytuł",
     "col_resize": "Zmień szerokość kolumny {col}",
+    "col_move_hint": "Przeciągnij, aby przenieść kolumnę {col} (lub Alt+Shift+strzałka w lewo/w prawo)",
+    "col_order_reset": "Przywróć kolejność kolumn",
     "comment_hint": "Enter dodaje wiersz · Ctrl+Enter lub Cmd+Enter wysyła",
     "comment_hint_enter": "Enter wysyła, Shift+Enter dodaje wiersz"
   },

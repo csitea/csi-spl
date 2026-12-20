@@ -1902,6 +1902,8 @@
     "col_key": "Клуч",
     "col_title": "Наслов",
     "col_resize": "Промена на ширината на колоната {col}",
+    "col_move_hint": "Повлечете за да ја преместите колоната {col} (или Alt+Shift+стрелка лево/десно)",
+    "col_order_reset": "Ресетирај го редоследот на колоните",
     "comment_hint": "Enter за нов ред · Ctrl+Enter или Cmd+Enter за испраќање",
     "comment_hint_enter": "Enter испраќа, Shift+Enter додава ред"
   },

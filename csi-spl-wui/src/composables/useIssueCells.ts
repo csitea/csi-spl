@@ -17,6 +17,8 @@ export type IssueCellsOpts = {
   openMenu: (kind: string, issue: Issue, ev?: Event) => void
   askDelete: (issue: Issue) => void
   choose: (issue: Issue) => void
+  /* SPL-8734: the sheet's columns in their drawn order (the person may move them) */
+  cols?: () => readonly string[]
 }
 
 const SHEET_COLS = ['key', 'title', 'status', 'priority', 'level', 'assignee', 'reviewer', 'label', 'deadline', 'updated', 'actions'] as const
@@ -42,9 +44,10 @@ export function useIssueCells(o: IssueCellsOpts) {
   function stepCol(delta: number) {
     if (!o.cursorKey.value) o.cursorKey.value = o.flat.value[0]?.key || ''
     if (!o.cursorKey.value) return
-    const at = SHEET_COLS.indexOf(cursorCol.value as typeof SHEET_COLS[number])
+    const cols: readonly string[] = o.cols ? [...o.cols(), 'actions'] : SHEET_COLS
+    const at = cols.indexOf(cursorCol.value)
     const from = at < 0 ? (delta > 0 ? 0 : 1) : at
-    cursorCol.value = SHEET_COLS[Math.max(0, Math.min(SHEET_COLS.length - 1, from + (at < 0 ? 0 : delta)))]
+    cursorCol.value = cols[Math.max(0, Math.min(cols.length - 1, from + (at < 0 ? 0 : delta)))]
     focusCell()
   }
   const edits = useCellEdits(o, cursorCol, focusCell)

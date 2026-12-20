@@ -1902,6 +1902,8 @@
     "col_key": "Anahtar",
     "col_title": "Başlık",
     "col_resize": "{col} sütununu yeniden boyutlandır",
+    "col_move_hint": "{col} sütununu taşımak için sürükleyin (veya Alt+Shift+sol/sağ ok)",
+    "col_order_reset": "Sütun sırasını sıfırla",
     "comment_hint": "yeni satır için Enter · göndermek için Ctrl+Enter veya Cmd+Enter",
     "comment_hint_enter": "Enter gönderir, Shift+Enter satır ekler"
   },

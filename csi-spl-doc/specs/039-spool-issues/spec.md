@@ -212,7 +212,8 @@ Refined the same morning (binding where it differs from the first request):
     on the way.
   - Clear filters clears the sort and the filters; `view`, `epic` and `fold`
     are not filters and stay.
-  - Left out, on purpose: column widths (personal layout, stored per person),
+  - Left out, on purpose: column widths and column order (personal layout,
+    stored per person),
     how many pages Load more has read, the row selection, the keyboard cursor
     and an open sheet or picker (they do not decide which rows the list holds).
 
@@ -248,6 +249,40 @@ topics", "they should not be shown be default").
 - Code: `pages/issues.vue`, `composables/useIssueBulk.ts`; the tick rules
   are the shared `utils/issues-bulk.ts`. Tests: `tests/e2e/issues.test.mjs`
   (17a..18e4), `tests/e2e/issues-frow-density.test.mjs` (5).
+
+### Column order (SPL-8734)
+
+Owner HUM-10, t1 a2e64d82 (2026-12-20, msg 8b531f7e): "The users should be
+able to create a personalized view here ... by being able to drag the ordre
+of the columns and each time after the dragging when the user accesses it the
+last order whould be the current one".
+
+- **Who moves what.** On a desktop sheet (List and By status) a person drags
+  a column's name to a new place; a bar marks where it lands, and a press that
+  does not travel stays a click (it sorts). The keyboard way:
+  `Alt+Shift+ArrowLeft` / `ArrowRight` on the focused name moves it one place
+  (the focus follows it); `Alt+ArrowLeft` / `ArrowRight` alone stays the
+  width's key. Key is the sheet's frozen first column (it holds the row
+  boxes) and never moves; the row actions stay last. The names row, the
+  filter row, the new-issue row, every issue row and the cell cursor's Left /
+  Right all follow the order. The phone's cards have no columns: unchanged.
+- **Where it is kept.** Like the widths: signed in, it is the person's, per
+  workspace, in the membership override (`issues_col_order`, rdb 0078, no
+  DDL), answered as the `issues_col_order` session claim (GET /session and
+  the native login answer) and written with `PUT /api/v1/auth/preferences
+  {"issues_col_order": [...]}`, one PUT per move. The hub admits 1..9
+  distinct columns of title, status, priority, level, assignee, reviewer,
+  label, deadline, updated (`auth.IsIssuesColOrder`), else 400
+  `unsupported_issues_col_order`; a column the list does not name follows the
+  named ones in the default order. Signed out it is kept per browser
+  (`localStorage` `spool.issues.colorder`).
+- **Reset.** "Reset column order", on the title row beside Clear filters,
+  shows only while the order is not the default one; it stores null (the
+  sheet's own order). Clear filters does not touch the order.
+- Code: `utils/issues-colorder.mjs`, `composables/useIssueColumnOrder.ts`,
+  `pages/issues.vue`; hub `internal/auth/issues_col_order.go`. Tests:
+  `tests/unit/issues-colorder.test.mjs`, `tests/e2e/issues-col-order.test.mjs`
+  (O0..O7), `internal/auth/issues_col_order_test.go`.
 
 ## Epic panel: order, sort, filter (FR-014, SPL-6455)
 
@@ -763,4 +798,4 @@ Only the planned keys change; every other byte stays. A plan holding a key
 above the workspace's `last_number` is refused whole (exit 2, SPL-5073). Dry run unless
 `DRY_RUN=0`. Test: `csi-spl-orc/src/bash/tests/spl-issue-ref-rewrite.tst.sh`.
 
-<!-- version: 0.12.0 · updated: 2026-12-03 · last-edit: 2026-12-03T12:40:00Z -->
+<!-- version: 0.12.1 · updated: 2026-12-20 · last-edit: 2026-12-20T21:30:00Z -->

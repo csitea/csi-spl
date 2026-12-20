@@ -1902,6 +1902,8 @@
     "col_key": "Ключ",
     "col_title": "Название",
     "col_resize": "Изменить ширину столбца {col}",
+    "col_move_hint": "Перетащите, чтобы переместить столбец {col} (или Alt+Shift+стрелка влево/вправо)",
+    "col_order_reset": "Сбросить порядок столбцов",
     "comment_hint": "Enter для новой строки · Ctrl+Enter или Cmd+Enter для отправки",
     "comment_hint_enter": "Enter отправляет, Shift+Enter добавляет строку"
   },

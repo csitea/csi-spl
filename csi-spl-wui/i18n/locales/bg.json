@@ -1902,6 +1902,8 @@
     "col_key": "Ключ",
     "col_title": "Заглавие",
     "col_resize": "Промяна на ширината на колоната {col}",
+    "col_move_hint": "Плъзнете, за да преместите колоната {col} (или Alt+Shift+стрелка наляво/надясно)",
+    "col_order_reset": "Нулиране на реда на колоните",
     "comment_hint": "Enter за нов ред · Ctrl+Enter или Cmd+Enter за изпращане",
     "comment_hint_enter": "Enter изпраща, Shift+Enter добавя ред"
   },

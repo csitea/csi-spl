@@ -1902,6 +1902,8 @@
     "col_key": "Raktas",
     "col_title": "Pavadinimas",
     "col_resize": "Keisti stulpelio {col} plotį",
+    "col_move_hint": "Vilkite, kad perkeltumėte stulpelį {col} (arba Alt+Shift+rodyklė kairėn/dešinėn)",
+    "col_order_reset": "Atkurti stulpelių tvarką",
     "comment_hint": "Enter naujai eilutei · Ctrl+Enter arba Cmd+Enter išsiųsti",
     "comment_hint_enter": "Enter siunčia, Shift+Enter prideda eilutę"
   },

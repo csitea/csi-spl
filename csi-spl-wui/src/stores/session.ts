@@ -53,6 +53,8 @@ export interface SessionClaims {
   issues_columns?: Record<string, number> | null
   /** SPL-1181 Issues list default sort: {col, dir}; null = never picked (priority ascending). */
   issues_sort?: { col: string, dir: string } | null
+  /** SPL-8734 Issues sheet column order: the movable columns in order (Key stays first), per workspace; null = never dragged (the sheet's order). */
+  issues_col_order?: string[] | null
   /** SPL-1182 The two vertical dividers' widths as window fractions; null = never dragged (default layout).
       Spec 078 FR-007: per view ({default: {sidebar, topic}, channel?, issues?, help?, docs?}); an old flat {sidebar, topic} reads as default. */
   pane_sizes?: Record<string, number | Record<string, number>> | null
@@ -230,6 +232,14 @@ function pageSizeMirror(claims: Ref<SessionClaims | null>) {
   return { setPageSize }
 }
 
+/* SPL-8734: mirror the Issues sheet column order (optimistic; reverted on a failed save); null = the sheet's order. */
+function colOrderMirror(claims: Ref<SessionClaims | null>) {
+  function setIssuesColOrder(order: string[] | null) {
+    if (claims.value) claims.value = { ...claims.value, issues_col_order: order }
+  }
+  return { setIssuesColOrder }
+}
+
 /* Spec 097 11.8.2 (row T16): mirror the remembered Calendar filter after its save, without another probe; null forgets it. */
 function calendarFilterMirror(claims: Ref<SessionClaims | null>) {
   function setCalendarFilter(filter: CalendarFilter | null) {
@@ -301,5 +311,5 @@ export const useSessionStore = defineStore('session', () => {
   const label = computed(() => claims.value?.hum || claims.value?.name || claims.value?.email || '')
 
   watchSignedOutHint(state)
-  return { state, claims, label, ...probeActions(state, claims, auth), ...claimMirrors(claims), ...calendarFilterMirror(claims), ...pageSizeMirror(claims), ...signOutActions(state, claims, auth) }
+  return { state, claims, label, ...probeActions(state, claims, auth), ...claimMirrors(claims), ...calendarFilterMirror(claims), ...pageSizeMirror(claims), ...colOrderMirror(claims), ...signOutActions(state, claims, auth) }
 })

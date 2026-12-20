@@ -1902,6 +1902,8 @@
     "col_key": "Nyckel",
     "col_title": "Titel",
     "col_resize": "Ändra bredden på kolumnen {col}",
+    "col_move_hint": "Dra för att flytta kolumnen {col} (eller Alt+Skift+vänster-/högerpil)",
+    "col_order_reset": "Återställ kolumnordningen",
     "comment_hint": "Enter för en ny rad · Ctrl+Enter eller Cmd+Enter för att skicka",
     "comment_hint_enter": "Enter skickar, Shift+Enter lägger till en rad"
   },

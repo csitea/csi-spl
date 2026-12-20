@@ -1902,6 +1902,8 @@
     "col_key": "Ключ",
     "col_title": "Назва",
     "col_resize": "Змінити ширину стовпця {col}",
+    "col_move_hint": "Перетягніть, щоб перемістити стовпець {col} (або Alt+Shift+стрілка ліворуч/праворуч)",
+    "col_order_reset": "Скинути порядок стовпців",
     "comment_hint": "Enter для нового рядка · Ctrl+Enter або Cmd+Enter, щоб надіслати",
     "comment_hint_enter": "Enter надсилає, Shift+Enter додає рядок"
   },

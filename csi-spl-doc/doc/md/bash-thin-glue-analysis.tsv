@@ -2163,7 +2163,7 @@ csi-spl-iac/src/bash/run/put-github-app-key.func.sh	lib	37	2	0	0	0	74	0	0	0	0	0	
 csi-spl-orc/src/bash/features/spawn-agents/tests/test-pre-push-lane-push.sh	test	74	1	1	0	0	74	0	1	0	1	0	8	1	0	0	0	0	0	1	2	0	0	0	-	test: port with subject (owner decision D4)	0								
 csi-spl-orc/src/bash/features/spool-install/steps/y19-git-credential-store.sh	script	74	1	1	0	0	74	0	0	0	0	0	5	5	0	0	0	0	0	0	0	0	0	0	-	Bash	0								
 csi-spl-orc/src/bash/run/spl-box-restart-check.func.sh	lib	37	2	1	0	0	74	0	0	0	0	0	2	1	0	0	0	0	0	0	0	0	0	0	-	Bash	0								
-csi-spl-orc/src/bash/run/spl-channel-move-pickup.func.sh	lib	74	1	0	0	0	74	0	0	0	0	0	6	5	8	0	0	0	0	0	0	0	0	0	T3http/struct	Perl	0								
+csi-spl-orc/src/bash/run/spl-channel-move-pickup.func.sh	lib	74	1	0	0	0	74	0	0	0	0	0	6	5	8	0	0	0	0	0	0	0	0	0	T3http/struct	Go (spool) (owner decision D5)	0								
 csi-spl-orc/src/bash/run/spl-doctree-media-put-bulk.func.sh	lib	74	1	0	0	0	74	0	0	0	0	0	5	3	0	0	0	0	0	0	0	2	0	0	-	Bash	0								
 csi-spl-orc/src/bash/scripts/ci-disk-guard.sh	script	37	2	0	0	0	74	0	1	0	0	0	0	0	0	0	0	0	0	0	2	0	0	0	-	Bash	0								
 csi-spl-orc/src/bash/scripts/fleet-stopped-alarm-cron.sh	script	37	2	1	0	0	74	0	1	0	0	0	2	1	0	0	0	0	0	1	0	0	0	0	-	Bash	0								

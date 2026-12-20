@@ -149,7 +149,7 @@ Read with care:
   actions inherit `set -u -o pipefail` and the ERR trap from `run.sh`
   (`run.sh:855`, `:191`), which is why only 254 non-test files name
   `pipefail` themselves. The owner's `-Eeuo` + `IFS` is applied nowhere yet; decision D1 sets
-  `set -Eeuo pipefail`, `IFS=$'\n\t'` and an `EXIT` trap on standalone scripts,
+  `set -Eeuo pipefail`, `IFS` (written here as `IFS=$'\n\t'`, the analysis's choice) and an `EXIT` trap on standalone scripts,
   while sourced actions keep `set -uo pipefail`.
 - **Python is already the escape hatch.** 696 `.sh` files name python; 226
   non-test files carry a python heredoc or `python3 -c`
@@ -182,9 +182,10 @@ commits in 90 days) are this analysis's choice; the owner's text gives none.
 
 Rules, in order:
 
-1. a test file: **ported with its subject** (decision D4); it stays `*.tst.sh`
+1. a test file: **follows its subject's verdict** (decision D4); it stays `*.tst.sh`
    (D2) to characterize the Bash version first, then is ported alongside its
-   subject;
+   subject when the subject is ported (Perl or Go), or stays Bash when its
+   subject stays Bash (676 + 77 rows, plus the 4 `run.sh` loader rows);
 2. one of the four identical `run.sh`: kept in Bash as the `./run` loader
    (decision D3);
 3. no trigger and logic < 80: **Bash**;
@@ -194,19 +195,20 @@ Rules, in order:
 6. any other trigger: **Perl**; **Python** only when the script needs a
    Python-only library (none today, section 2).
 
-D5 selection rule (55 rows, 8,184 logic lines; 16 in wave 1, 39 outside wave 1):
-from the 720 triggered non-test rows, select paths under `csi-spl-orc/` whose
+D5 selection rule (56 rows, 8,258 logic lines; 16 in wave 1, 40 outside wave 1):
+from the 720 Perl rows (non-loader triggered non-test rows), select paths under `csi-spl-orc/` whose
 basename matches `^(spl-)?asks?[-_.]` | `^spool-asks` | `^spl-owner-ask-` |
 `^spl-paused-asks-` | `^spl-desk-` | `^desk-` | `^spl-fleet-desk-` |
 `^spool-send` | `^(spl-)?lane-map` | `^spl-gc\.func\.sh$` | `^spl-hub-` |
 `^spl-channel-`, excluding local service/container/doc-export lifecycle
-(`up`, `down`, `install-service`, `doctree`, `wsdoc`, `cron-lock`,
-`reconcile-cron`).
+matched as whole tokens `-(up|down|install-service|doctree|wsdoc|cron-lock|reconcile-cron)\b`
+on the basename (so `spl-channel-move-pickup.func.sh` is included, not excluded by `up`).
+`spl-desk-live-proof-render.func.sh` (renders from git, served builds and CI without a hub call), `spl-desk-waits-zero.func.sh`, and `spl-desk-lease-gate.func.sh` are kept under `Go (spool)` so the whole `spl-desk-*` family moves together under D5.
 
 | verdict | files | logic lines |
 |---|---|---|
-| Perl | 665 | 111,773 |
-| Go (`spool`) | 55 | 8,184 |
+| Perl | 664 | 111,699 |
+| Go (`spool`) | 56 | 8,258 |
 | Bash | 676 | 22,648 |
 | Bash (watch: 80-100) | 77 | 6,946 |
 | Bash, the `./run` loader | 4 | 3,112 |
@@ -229,7 +231,7 @@ This does not silently replace an earlier recommendation:
 `csi-spl-doc/specs/011-spool-project-refactor/rust-candidates-analysis.md`
 (v1.0) put the actions that speak hub HTTP, signing or ask/desk JSON
 (`spool-send.sh`, lane-map, asks, desk-reply, gc) into the Go `spool`
-binary, and Rust only into stateless guards. Decision D5 settles it in favour of the Go `spool` binary for those 55 rows.
+binary, and Rust only into stateless guards. Decision D5 settles it in favour of the Go `spool` binary for those 56 rows.
 
 ## 4. First wave
 
@@ -318,7 +320,7 @@ shrinks, the pattern the repo already uses; none is built by this lane):
    suite.
 
 Strict mode for what stays in Bash (decision D1): standalone scripts use
-`set -Eeuo pipefail`, `IFS=$'\n\t'` and an `EXIT` trap; sourced actions keep
+`set -Eeuo pipefail`, `IFS` (written here as `IFS=$'\n\t'`, the analysis's choice) and an `EXIT` trap; sourced actions keep
 `set -uo pipefail`.
 
 ## 6. How the next refactor rounds use it
@@ -346,7 +348,7 @@ round's base sha (6.4); a port that lands drops its row.
    every Perl port uses them.
 2. Go `spool` subcommands (`spool send`, `spool lane map`, `spool gc`,
    `spool ask`, `spool desk ...`, `spool hub ...`, `spool channel ...`) for the
-   55 D5 rows (16 in wave 1) land in `csi-spl-api/src/go/spool-hub-api` with
+   56 D5 rows (16 in wave 1) land in `csi-spl-api/src/go/spool-hub-api` with
    `go test` before their Bash wrappers become thin stubs.
 3. Leaf libraries before the actions that source them (e.g.
    `spl-rotate-lib.func.sh` before the rotate actions).
@@ -369,8 +371,9 @@ Answered by HUM-10 in t1 `61260ef8` on `2026-12-19 10:47Z` (msg
   scripts; sourced actions keep `set -uo pipefail`.
 - **D2:** `B` — the repo's `*.tst.sh` style only (no `bats-core`, no `.bats`).
 - **D3:** `A` — Keep in Bash, fold the 4 copies into 1.
-- **D4:** `B` — Port them with their subjects (the 1458 Bash test files are
-  ported with their subjects, not kept as characterization).
+- **D4:** `B` — Port them with their subjects (a test follows its subject's
+  verdict: ported when its subject is Perl or Go, kept in Bash when its subject
+  stays Bash).
 - **D5:** `B` — The Go `spool` binary (hub-HTTP / ask / desk JSON actions go to
   `spool`, not Perl).
 - **D6:** `A` — Install `YAML::XS` on every box and CI runner.

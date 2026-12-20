@@ -1779,11 +1779,13 @@ jobs:
   # the delivery flow in csi-spl-orc/lib/python/delivery-graph. Modeled on
   # cnf-suite: the runner's python3 and a throwaway venv for poetry, the lock
   # installed as it is. pytest fails under 100% branch coverage; the export
-  # must leave the committed delivery_flow.dot unchanged, and graphviz renders
-  # it. run_orc is true on every csi-spl-orc/** path (ci-doc-only.sh part_of).
+  # must leave the committed delivery_flow.dot and AGENTS_WORKFLOW.md (spec 211
+  # section 2) unchanged, and graphviz renders the DOT. run_orc is true on
+  # every csi-spl-orc/** path and on csi-spl-doc/doc/md/AGENTS_WORKFLOW.md
+  # (ci-doc-only.sh part_of).
   # ===========================================================================
   delivery-graph:
-    name: "orc: delivery-graph module (pytest 100% branch, ruff, mypy, dot drift)"
+    name: "orc: delivery-graph module (pytest 100% branch, ruff, mypy, dot + AGENTS_WORKFLOW.md drift)"
     needs: classify
     if: ${{ !cancelled() && needs.classify.outputs.run_orc != 'false' }}
     runs-on: ${{ inputs.runner && fromJSON(inputs.runner) || vars.SPOOL_CI_RUNNER && fromJSON(vars.SPOOL_CI_RUNNER) || github.repository == 'csitea/csi-spl' && fromJSON('["self-hosted","spool-ci"]') || 'ubuntu-latest' }}
@@ -1830,11 +1832,13 @@ jobs:
           poetry run ruff format --check .
           poetry run mypy delivery_graph tests
 
-      - name: export delivery_flow.dot, no drift, and render it
+      - name: export delivery_flow.dot and AGENTS_WORKFLOW.md, no drift, and render it
         run: |
           set -euo pipefail
           poetry run python -m delivery_graph.export_dot
+          poetry run python -m delivery_graph.workflow_md
           git -C "$GITHUB_WORKSPACE" diff --exit-code -- csi-spl-orc/lib/python/delivery-graph/delivery_graph/delivery_flow.dot
+          git -C "$GITHUB_WORKSPACE" diff --exit-code -- csi-spl-doc/doc/md/AGENTS_WORKFLOW.md
           dot -Tsvg delivery_graph/delivery_flow.dot -o /dev/null
 
   # ===========================================================================

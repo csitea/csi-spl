@@ -5,7 +5,11 @@
 #
 #   make do-setup-delivery-graph       build and start the container, wait for its installed .venv
 #   make do-delivery-graph-test        pytest at 100% branch coverage, ruff, ruff format, mypy
-#   make do-delivery-graph-export-dot  rewrite delivery_flow.dot, then render it with dot -Tsvg
+#   make do-delivery-graph-export-dot  rewrite delivery_flow.dot and the generated parts of
+#                                      csi-spl-doc/doc/md/AGENTS_WORKFLOW.md, then render the DOT with dot -Tsvg
+#
+# The ./run wrappers: do_delivery_graph_export (the export) and
+# do_delivery_graph_check (the test target, which holds the drift tests).
 #
 # CON_DELIVERY_GRAPH names the container: a lane that runs its own copy from
 # its worktree passes CON_PREFIX=<unique> COMPOSE_PROJECT_NAME=<unique> on the
@@ -34,9 +38,10 @@ do-delivery-graph-test:
 	  poetry run ruff format --check .; \
 	  poetry run mypy delivery_graph tests'
 
-.PHONY: do-delivery-graph-export-dot  ## @-> 03.03 delivery-graph: write delivery_flow.dot and render it
+.PHONY: do-delivery-graph-export-dot  ## @-> 03.03 delivery-graph: write delivery_flow.dot and AGENTS_WORKFLOW.md, render the DOT
 do-delivery-graph-export-dot:
 	docker exec -w $(DELIVERY_GRAPH_DIR) $(CON_DELIVERY_GRAPH) /bin/bash -c 'set -euo pipefail; \
 	  poetry run python -m delivery_graph.export_dot; \
+	  poetry run python -m delivery_graph.workflow_md; \
 	  dot -Tsvg delivery_graph/delivery_flow.dot -o /dev/null; \
 	  echo "delivery-graph: delivery_graph/delivery_flow.dot renders"'

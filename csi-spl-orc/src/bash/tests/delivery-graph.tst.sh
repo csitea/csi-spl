@@ -25,6 +25,15 @@
 #             a success writes .venv/.installed = sha256 of poetry.lock; a
 #             second start with the same lock does not install again; a new
 #             lock installs again
+#          7. AGENTS_WORKFLOW.md (spec 211 section 2, SPL-8661), host side,
+#             no container: its version line names the GRAPH_VERSION of
+#             delivery_flow.dot and its ```dot block is delivery_flow.dot byte
+#             for byte; the table and the rest are pytest's (the container
+#             part, wf 10). CONTROL: a hand edit of the dot block fails.
+#          8. the actions do_delivery_graph_export / do_delivery_graph_check,
+#             with docker and make stubs: a container that does not run is
+#             refused before make; each runs its own make target in it; a
+#             make failure is rc != 0 with a FAIL line.
 #          6. the container part: when the container CON_DELIVERY_GRAPH
 #             (default con-csi-csi-spl-delivery-graph) runs, make
 #             do-delivery-graph-test and do-delivery-graph-export-dot pass in
@@ -55,8 +64,10 @@ trap 'rm -rf "$T"' EXIT
 for f in pyproject.toml poetry.lock poetry.toml README.md \
   delivery_graph/__init__.py delivery_graph/state.py delivery_graph/graph.py \
   delivery_graph/risk.py delivery_graph/runners.py delivery_graph/export_dot.py \
-  delivery_graph/delivery_flow.dot tests/test_graph_transitions.py \
-  tests/test_export_dot.py tests/test_units.py tests/conftest.py; do
+  delivery_graph/delivery_flow.dot delivery_graph/protocol.py \
+  delivery_graph/workflow_md.py tests/test_graph_transitions.py \
+  tests/test_export_dot.py tests/test_workflow_md.py tests/test_units.py \
+  tests/conftest.py; do
   [[ -f "$MOD/$f" ]] && pass "module file $f" || fail "module file $f is missing"
 done
 grep -q '^name = "langgraph"$' "$MOD/poetry.lock" && pass "poetry.lock pins langgraph" \
@@ -106,7 +117,8 @@ check_make() {  # <make file>
   done
   grep -q -- '--cov-branch' "$f" && grep -q -- '--cov-fail-under=100' "$f" \
     && grep -q 'ruff check' "$f" && grep -q 'ruff format --check' "$f" \
-    && grep -q 'mypy delivery_graph' "$f" && grep -q 'dot -Tsvg' "$f"
+    && grep -q 'mypy delivery_graph' "$f" && grep -q 'dot -Tsvg' "$f" \
+    && grep -q 'python -m delivery_graph.workflow_md' "$f"
 }
 check_make "$MK" && pass "make: the three targets, 100% branch coverage, ruff, mypy, dot" \
   || fail "make: a target or a check is missing"
@@ -124,13 +136,18 @@ check_wf() {  # <workflow file>
     && grep -q -- '--cov-fail-under=100' <<<"$block" \
     && grep -q 'python -m delivery_graph.export_dot' <<<"$block" \
     && grep -qF 'git -C "$GITHUB_WORKSPACE" diff --exit-code -- csi-spl-orc/lib/python/delivery-graph/delivery_graph/delivery_flow.dot' <<<"$block" \
-    && grep -q 'dot -Tsvg' <<<"$block"
+    && grep -q 'dot -Tsvg' <<<"$block" \
+    && grep -q 'python -m delivery_graph.workflow_md' <<<"$block" \
+    && grep -qF 'git -C "$GITHUB_WORKSPACE" diff --exit-code -- csi-spl-doc/doc/md/AGENTS_WORKFLOW.md' <<<"$block"
 }
 check_wf "$WF" && pass "wf 10: job delivery-graph with the drift check" \
   || fail "wf 10: job delivery-graph is missing or lacks a step"
 sed 's/diff --exit-code -- csi-spl-orc/diff -- csi-spl-orc/' "$WF" >"$T/no-drift.yml"
 check_wf "$T/no-drift.yml" && fail "CONTROL: wf 10 without the drift check passed" \
   || pass "CONTROL: wf 10 without the drift check is refused"
+sed 's/diff --exit-code -- csi-spl-doc/diff -- csi-spl-doc/' "$WF" >"$T/no-md-drift.yml"
+check_wf "$T/no-md-drift.yml" && fail "CONTROL: wf 10 without the AGENTS_WORKFLOW.md drift check passed" \
+  || pass "CONTROL: wf 10 without the AGENTS_WORKFLOW.md drift check is refused"
 
 # --- 5. the init script -------------------------------------------------------
 stub="$T/bin"
@@ -168,6 +185,60 @@ run_init && [[ "$(wc -l <"$T/home/poetry-runs")" -eq 2 ]] \
 env -i PATH="$stub:/usr/bin:/bin" HOME="$T/home" bash "$INIT" >"$T/out" 2>&1 \
   && fail "CONTROL: init ran with ORC_PROJ_PATH unset" \
   || pass "CONTROL: init refuses ORC_PROJ_PATH unset"
+
+# --- 7. AGENTS_WORKFLOW.md, host side ----------------------------------------
+AW="$REPO/csi-spl-doc/doc/md/AGENTS_WORKFLOW.md"
+DOT="$MOD/delivery_graph/delivery_flow.dot"
+# check_workflow_md <md> <dot>: rc 0 when the version line and the dot block
+# of <md> are those of <dot>
+check_workflow_md() {
+  local ver
+  ver=$(sed -n '1s|^// graph_version: ||p' "$2")
+  [[ -n "$ver" ]] && grep -qx "Graph version: \`$ver\` .*" "$1" || return 1
+  awk '$0 == "```dot" {on=1; next} on && $0 == "```" {exit} on {print}' "$1" | cmp -s - "$2"
+}
+[[ -f "$AW" ]] && pass "AGENTS_WORKFLOW.md is there" || fail "AGENTS_WORKFLOW.md is missing"
+check_workflow_md "$AW" "$DOT" \
+  && pass "AGENTS_WORKFLOW.md: version line and dot block are delivery_flow.dot's" \
+  || fail "AGENTS_WORKFLOW.md drifts from delivery_flow.dot: cd csi-spl-orc && ./run -a do_delivery_graph_export"
+sed 's/"validate_spec" -> "code_agent"/"validate_spec" -> "merge_queue"/' "$AW" >"$T/aw-edit.md"
+check_workflow_md "$T/aw-edit.md" "$DOT" && fail "CONTROL: a hand-edited dot block passed" \
+  || pass "CONTROL: a hand-edited dot block is refused"
+
+# --- 8. the two actions, docker and make stubbed --------------------------------
+act="$T/act"
+mkdir -p "$act/bin" "$act/orc"
+printf '%s\n' '#!/bin/bash' 'echo "$DOCKER_RUNNING"' >"$act/bin/docker"
+printf '%s\n' '#!/bin/bash' 'echo "make $*" >>"$MAKE_LOG"' 'exit "${MAKE_RC:-0}"' >"$act/bin/make"
+chmod +x "$act/bin/docker" "$act/bin/make"
+git -C "$act" init -q
+# run_action <action> <docker running> <make rc> -> rc; output in $act/out
+run_action() {
+  : >"$act/make.log"
+  env -i PATH="$act/bin:/usr/bin:/bin" HOME="$T/home" PROJ_PATH="$act/orc" \
+    DOCKER_RUNNING="$2" MAKE_RC="$3" MAKE_LOG="$act/make.log" CON_DELIVERY_GRAPH=c-x \
+    bash -c 'do_log() { echo "$*"; }; source "$1"; "$2"' _ \
+    "$ORC/src/bash/run/${1//_/-}.func.sh" "do_$1" >"$act/out" 2>&1
+}
+for a in delivery_graph_export delivery_graph_check; do
+  run_action "$a" false 0 && fail "$a: ran with no container" || {
+    grep -q 'FATAL container c-x does not run' "$act/out" && [[ ! -s "$act/make.log" ]] \
+      && pass "$a: a container that does not run is refused before make" \
+      || fail "$a: no FATAL, or make ran, with no container"
+  }
+  run_action "$a" true 1 && fail "$a: a make failure returned 0" || {
+    grep -q '^FAIL delivery-graph' "$act/out" && pass "$a: a make failure is rc != 0 with a FAIL line" \
+      || fail "$a: a make failure gave no FAIL line"
+  }
+done
+run_action delivery_graph_export true 0 \
+  && grep -qx 'make -s do-delivery-graph-export-dot CON_DELIVERY_GRAPH=c-x' "$act/make.log" \
+  && pass "do_delivery_graph_export: runs make do-delivery-graph-export-dot in the container" \
+  || fail "do_delivery_graph_export: did not run its make target"
+run_action delivery_graph_check true 0 \
+  && grep -qx 'make -s do-delivery-graph-test CON_DELIVERY_GRAPH=c-x' "$act/make.log" \
+  && pass "do_delivery_graph_check: runs make do-delivery-graph-test in the container" \
+  || fail "do_delivery_graph_check: did not run its make target"
 
 # --- 6. the container part ----------------------------------------------------
 con="${CON_DELIVERY_GRAPH:-con-csi-csi-spl-delivery-graph}"

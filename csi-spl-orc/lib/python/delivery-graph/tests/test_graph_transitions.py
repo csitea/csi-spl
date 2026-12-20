@@ -197,3 +197,14 @@ def test_nitpicks_alone_never_block(mock_factory: MockFactory) -> None:
     assert paused["review_nitpicks"] == ["N1 wording"]
     assert paused["review_retries"] == 0
     assert mock.resume({"approved": True, "feedback": ""})["status"] == "merged"
+
+
+def test_committed_agents_workflow_md_is_the_fresh_export() -> None:
+    """Spec 211 section 2: AGENTS_WORKFLOW.md (its version line, dot block and
+    node table) is generated from the graph; a hand edit there is drift."""
+    from delivery_graph import workflow_md
+
+    committed = workflow_md.WORKFLOW_PATH.read_text(encoding="utf-8")
+    assert committed == workflow_md.render(committed), (
+        "run: cd csi-spl-orc && ./run -a do_delivery_graph_export"
+    )

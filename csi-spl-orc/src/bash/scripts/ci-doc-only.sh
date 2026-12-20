@@ -51,7 +51,9 @@
 #     plus wui: wui runs whatever the list now says, and no hub job reads it
 #     (spec 133 round 6: 11 edits in 3 days, each one a full gate);
 #   - a *.md outside csi-spl-wui/ and .github/: nothing (the express lane),
-#     unless the wui unit tests read it (below);
+#     unless the wui unit tests read it (below); one exception,
+#     csi-spl-doc/doc/md/AGENTS_WORKFLOW.md -> orc: the wf 10 job
+#     delivery-graph fails a hand edit of it (spec 211 section 2, SPL-8661);
 #   - csi-spl-api, csi-spl-rdb -> hub orc iac  (orc builds the spool binary)
 #   - csi-spl-wui              -> wui iac orc
 #   - csi-spl-iac              -> iac orc cnf
@@ -163,6 +165,7 @@ part_of() {  # <path> <wui entry>...
   listed "$f" "$@" && echo wui
   case "$f" in
     csi-spl-wui/*)                 echo wui iac orc ;;
+    csi-spl-doc/doc/md/AGENTS_WORKFLOW.md) echo orc ;;
     *.md)                          ;;
     csi-spl-api/* | csi-spl-rdb/*) echo hub orc iac ;;
     csi-spl-iac/*)                 echo iac orc cnf ;;

@@ -1,6 +1,6 @@
 # Spec 211: Delivery Flow as a LangGraph State Machine
 
-Status: **v0.3 draft** (2026-12-18). Lanes `a-850` (`agy`, v0.1-v0.2) and `c-477` (`claude`, v0.3, R7 round 2 fixes and the owner's §4 answers), `specs_and_docs`. Docs only: this spec builds nothing ([specs README](../README.md) §2.4).
+Status: **v0.3 draft** (2026-12-18); section 3.6 added by the part 2 build (SPL-8661, 2026-12-20). Lanes `a-850` (`agy`, v0.1-v0.2) and `c-477` (`claude`, v0.3, R7 round 2 fixes and the owner's §4 answers), `specs_and_docs`. Docs only: this spec builds nothing ([specs README](../README.md) §2.4).
 Epic: **SPL-2398**. Issue: **SPL-8446**. Class: `feature`. Kind: `specs_and_docs`. Priority: 2.
 Discussion: `t1` topic `45fb0e6b-4c94-4de3-a844-9a0312198fb4` (task `dispatch-45fb0e6b-delivery-graph`).
 Builds on: [206 delivery throughput](../206-delivery-throughput/spec.md), [120 Qto doc tree](../120-qto-doc-tree/spec.md), [137 Qto as the only doc editor](../137-qto-only-doc-editor/spec.md), [190 media in Qto docs](../190-qto-doc-media/spec.md), [205 Qto doc versions](../205-qto-doc-versions/spec.md), [pre-push gate](../../doc/md/pre-push-gate.md), [rounds rulebook](../../doc/md/rounds-rulebook.md).
@@ -170,6 +170,18 @@ The build lane `c-565` took the narrowest reading where the spec makes no choice
 - **CI:** the job `delivery-graph` runs on `run_orc` (every `csi-spl-orc/**` path); it is not a required check of the ruleset.
 - **Container:** built from its own Dockerfile dir (it copies nothing), mounts no credential dir and needs no `GITHUB_TOKEN`; `do-setup-delivery-graph` passes a placeholder only so compose can read the other services. The init installs again when `poetry.lock` changes (`.venv/.installed` holds its sha256).
 
+### 3.6 Build notes, part 2 (SPL-8661)
+
+The build lane `c-598` (`claude`, `complex_coding`) built section 2 items 3 and 4; one line each where the spec left a choice:
+
+- **Where the prose columns live:** `delivery_graph/protocol.py` (`NODE_PROTOCOL`) holds who runs each node and its entry and exit criteria; the node, its class and its allowed transitions come from `graph.get_graph()`. `workflow_md.py` refuses a node with no protocol entry and an entry with no node. `graph.py` is unchanged (`GRAPH_VERSION` stays `v1.0.0`).
+- **What is generated:** `delivery_graph/workflow_md.py` writes three parts of `csi-spl-doc/doc/md/AGENTS_WORKFLOW.md`: the `Graph version:` line, the ` ```dot ` block (the text of `delivery_flow.dot`, byte for byte) and the node table. An export rewrites them in place and keeps the prose around them (the Qto doc's), and writes the whole file only when it does not exist. A file that lacks one of the three parts is refused.
+- **The actions** (`csi-spl-orc/src/bash/run/delivery-graph-{export,check}.func.sh`): `do_delivery_graph_export` wraps `make do-delivery-graph-export-dot` (which now also runs `workflow_md`) and lists the files that changed; `do_delivery_graph_check` wraps `make do-delivery-graph-test`. Both run in the container named by `CON_DELIVERY_GRAPH` and refuse, before `make`, a container that does not run.
+- **The drift test:** `tests/test_graph_transitions.py::test_committed_agents_workflow_md_is_the_fresh_export`. Red control, run on this lane's tree: one table cell edited by hand -> `do_delivery_graph_check` rc 1, that test FAILED; restored -> rc 0.
+- **The gates:** wf 10 job `delivery-graph` exports both files and runs `git diff --exit-code` on each; `ci-doc-only.sh` maps `AGENTS_WORKFLOW.md` to the `orc` part (every other `*.md` selects no part), so a hand edit of the md alone still runs that job; the orc wrapper `delivery-graph.tst.sh` checks host side, with no container, that the md's version line and dot block are `delivery_flow.dot`'s, and the two actions with docker and make stubs.
+- **The Qto doc (section 4 item 1):** the import `do_spl_doctree_import_md` (`QTO_FS=repo`, `DRY_RUN=0`, prd) needs a seat of a box desk, which a lane does not have; it runs after the land and adds the `qto-docs.tsv` row and the generated-from header. Its dry run on this tree: 3 sections. Until then the file has no map row, and `do_check_qto_doc_drift` does not read it.
+- **The fleet pointer (section 2 item 4):** one line in the repo `CLAUDE.md` (the repo `AGENTS.md` only points to `CLAUDE.md`) and source row 1.12 of `fleet-rules-index.md`, landed with the file so `do_check_fleet_rules_drift` finds it on the tree. The spool-install parts are not changed: they render every box's global file, read in every repo, and this flow is this repo's.
+
 ---
 
 ## 4. Setup Points, Decided by the Owner
@@ -181,4 +193,4 @@ The owner answered all four in poll `58f20b79` (msg `7b2c1be8`, HUM-10, `t1` `45
 3. **Graphviz (A):** `graphviz` is installed in the container and in the CI job, and `dot -Tsvg delivery_flow.dot -o /dev/null` renders the file on every export, test and CI run (§3.3, §3.4).
 4. **Docs/tests-only fast path (A):** a change that touches only docs and tests goes straight from `deterministic_gates` to `merge_queue`, skipping the code review (`parallel_review` / R7). This is F15 / R21 of spec 206 (`env.box.review_depth.docs_tests_no_r7`, poll `b329b9dc` msg `9743150a`), **not built today** (`git grep -c docs_tests_no_r7 origin/master -- csi-spl-cnf csi-spl-orc/src/bash/run` -> no match; today every change runs R7). The v1 graph models it (§1.2 edge `pass & docs/tests only`); the build lands it in the graph and in the review code together.
 
-<!-- version: 0.3.1 · updated: 2026-12-20 · last-edit: 2026-12-20T02:40:00Z -->
+<!-- version: 0.3.2 · updated: 2026-12-20 · last-edit: 2026-12-20T12:30:00Z -->

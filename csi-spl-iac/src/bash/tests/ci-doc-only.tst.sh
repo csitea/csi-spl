@@ -6,7 +6,7 @@
 #   1. the classifier csi-spl-orc/src/bash/scripts/ci-doc-only.sh on a
 #      throwaway repo, docs-only (parts= empty) vs code: doc-only, mixed, a .md
 #      under csi-spl-wui/ and under .github/, a renamed .md, a .md renamed to
-#      code, a deleted .md, an empty diff, a merge, a force-push base, an
+#      code, a deleted .md, AGENTS_WORKFLOW.md (orc), an empty diff, a merge, a force-push base, an
 #      all-zero base, an unreadable base -> each verdict asserted. Everything
 #      it cannot prove is parts=all (the full gate).
 #   2. the part map: a one-part push names that part's jobs and its readers
@@ -74,6 +74,9 @@ expect_parts "parts=iac orc wui" "renamed .md into csi-spl-wui/" "$base" "$h"
 g reset -q --hard "$base"
 g rm -q csi-spl-doc/x.md; h=$(commit del)
 expect_parts parts= "deleted .md"                          "$base" "$h"
+g reset -q --hard "$base"
+put csi-spl-doc/doc/md/AGENTS_WORKFLOW.md b; h=$(commit agents-workflow)
+expect_parts parts=orc "AGENTS_WORKFLOW.md (generated, spec 211)" "$base" "$h"
 g reset -q --hard "$base"
 h=$(commit empty)
 expect_parts parts=all "empty diff"                  "$base" "$h"

@@ -9,13 +9,18 @@
 // 3. The subsection list starts about 5 mm (~19 px) from the left edge for
 //    every row (both parent rows with subsections and leaf rows, aligned on
 //    the same icon column; parent chevrons sit at the trailing edge).
-// 4. Scrolling the Qto doc on mobile (both the subsection list and the open
-//    document) keeps the top bar and the section strip (Docs, Archive, Help,
-//    Settings, ...) visible.
+// 4. SPL-8659 (owner HUM-10, t1 dfa6d90c msg 2ea9d305) replaces SPL-7384's
+//    persistent bars: scrolling the Qto doc on mobile (the subsection list and
+//    the open document) slides the top bar and the section strip away like a
+//    topic does: hidden on a scroll down, back on a scroll up and at the top.
+//    The doc's own toolbar (Back, book, menu) stays, as a topic header does.
 // 5. Open doc body: left white space is twice the right white space (28 px vs
 //    14 px on the doc container and paragraph box, 36 px vs 18 px on the
 //    table/text inside), with the section dots still on screen and no
 //    horizontal overflow. Desktop (> 820 px) stays unchanged.
+//
+// SPL-8659 control on master 75c9c4de87 (persistent bars): the P4 lines FAIL
+// (the bars stay after a scroll down).
 //
 // Control on master 6622ff4769: all five points FAIL on mobile (the long title
 // wraps below Back, the Edit button is present, double-tap on a parent section
@@ -106,6 +111,7 @@ const readBars = (p) => p.evaluate(() => {
     stripHidden: shell?.getAttribute('data-mobile-strip-hidden') ?? null,
     barPainted: paints(bar),
     stripPainted: paints(strip),
+    headPainted: paints(document.querySelector('[data-test=ws-docs-page] .wsdocs-head')),
     stripTop: strip ? Math.round(strip.getBoundingClientRect().top) : null,
     scrollTop: sc ? Math.round(sc.scrollTop) : 0,
     scrollMax: sc ? Math.round(sc.scrollHeight - sc.clientHeight) : 0,
@@ -118,6 +124,36 @@ async function wheelDown(p, at, dy = 600) {
   for (let i = 0; i < 3; i++) { await p.mouse.wheel({ deltaY: dy / 3 }); await pause(60) }
   await p.waitForFunction(() => (document.querySelector('[data-test=ws-docs-page] .wsdocs-body')?.scrollTop ?? 0) > 80, { timeout: STEP }).catch(() => null)
   await pause(300)
+}
+
+/* SPL-8659: wheel the pane up by dy (or to its top) and wait out STRIP_QUIET_MS */
+async function wheelUp(p, at, dy) {
+  await p.mouse.move(at.x, at.y)
+  for (let i = 0; i < 3; i++) { await p.mouse.wheel({ deltaY: -dy / 3 }); await pause(60) }
+  await pause(600)
+}
+
+const barsShown = (b) => b.barsHidden === null && b.stripHidden === null && b.barPainted && b.stripPainted
+const barsAway = (b) => b.barsHidden === '1' && b.stripHidden === '1' && !b.barPainted && !b.stripPainted
+
+/* SPL-8659: down -> both bars away; up (not at the top) -> back; down, then up
+   to the top -> back. The doc toolbar (Back) stays painted throughout. */
+async function checkSlide(p, tag, screen, dy) {
+  const at = (await readBars(p)).scroller
+  if (!at) { ok(`${tag} [P4 ${screen}]: a scrolling pane exists`, false); return }
+  await wheelDown(p, at, dy)
+  await pause(300)
+  const down = await readBars(p)
+  ok(`${tag} [P4 ${screen}]: scrolling down slides the top bar and section strip away`, down.scrollTop > 80 && barsAway(down), down)
+  ok(`${tag} [P4 ${screen}]: the doc's own header (Back) stays while the bars are away`, down.headPainted, { headPainted: down.headPainted })
+  await wheelUp(p, at, 150)
+  const up = await readBars(p)
+  ok(`${tag} [P4 ${screen}]: scrolling up brings them back`, up.scrollTop > 0 && barsShown(up), up)
+  await wheelDown(p, at, dy)
+  await pause(300)
+  await wheelUp(p, at, 20000)
+  const top = await readBars(p)
+  ok(`${tag} [P4 ${screen}]: at the top they are shown`, top.scrollTop === 0 && barsShown(top), top)
 }
 
 async function doubleTapRow(p, name) {
@@ -204,12 +240,8 @@ async function checkPhone(browser, vp) {
     && drill.navFits,
     { navWidth: drill.navWidth, parentIconLeft: drill.parentIconLeft, leafIconLeft: drill.leafIconLeft, iconSpread: drill.iconSpread, parentChev: drill.parentChev, siblingIconLefts: drill.siblingIconLefts })
 
-  /* P4 on Screen A: scroll subsection list down -> top bar and section strip stay visible */
-  const b0 = await readBars(p)
-  if (b0.scroller) await wheelDown(p, b0.scroller, 600)
-  const b1 = await readBars(p)
-  ok(`${tag} [P4 drill]: scrolling subsection list keeps top bar and section strip visible`,
-    b1.scrollTop > 80 && b1.barsHidden === null && b1.stripHidden === null && b1.barPainted && b1.stripPainted, { before: b0, after: b1 })
+  /* P4 on Screen A (SPL-8659): the subsection list slides the bars like a topic */
+  await checkSlide(p, tag, 'drill', 600)
 
   /* P2 interaction: reload doc drill level at scrollTop 0, single tap drills; double-tap opens */
   await p.goto(`${server.base}/workspace/docs?in=d:${id}`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
@@ -295,13 +327,9 @@ async function checkPhone(browser, vp) {
     && docGeo.tblL !== null && docGeo.tblR > 0 && Math.abs(docGeo.tblL - 2 * docGeo.tblR) <= 2
     && docGeo.dotsL !== null && docGeo.dotsL >= 0 && docGeo.xOverflow <= 0, docGeo)
 
-  /* P4 on Screen B: scroll open doc down -> top bar and section strip stay visible */
-  const d0 = await readBars(p)
-  if (d0.scroller) await wheelDown(p, d0.scroller, 800)
-  const d1 = await readBars(p)
+  /* P4 on Screen B (SPL-8659): the open doc slides the bars like a topic */
+  await checkSlide(p, tag, 'doc', 800)
   await shot(p, `${vp.width}-doc-scrolled`)
-  ok(`${tag} [P4 doc]: scrolling open doc keeps top bar and section strip visible`,
-    d1.scrollTop > 80 && d1.barsHidden === null && d1.stripHidden === null && d1.barPainted && d1.stripPainted, { before: d0, after: d1 })
 
   await p.close()
 }

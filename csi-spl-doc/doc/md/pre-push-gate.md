@@ -353,9 +353,14 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   pid N` once a minute), up to `PRE_PUSH_FEATURES_LOCK_WAIT_MAX` (default
   `SPL_GATE_SLOT_WAIT_MAX`), then FAILs as SLOT-BUSY; a lock whose holder
   is gone is taken over, the holder is never killed; `PRE_PUSH_FEATURES_LOCK=0`
-  turns it off. Its tests run under `nice -n 19` and `ionice -c3` (nice
-  alone, said in one line, where there is no ionice). Test
-  `check-pre-push-features-lock.tst.sh`.
+  turns it off. The waiters keep the gate slots' line (SPL-8635: a land
+  turn waited 4404 s while four later gates took the lock first): a ticket
+  in `orc-features.q` in the same dir, first come first served, a land turn
+  ahead of every plain gate, only the head of the line tries the lock, and
+  the wait line names the place (`place 1 of 3 in line`); a land turn's wait
+  max counts from its last step up the line (SPL-8110). Its tests run under
+  `nice -n 19` and `ionice -c3` (nice alone, said in one line, where there
+  is no ionice). Test `check-pre-push-features-lock.tst.sh`.
 - **The test env**: the orc and orc-features parts run their tests without
   the caller's lane-only env, `SPOOL_*`, `REVIEW_READY_*`, `PRE_PUSH_*`,
   `PUSH_*`, `SPL_PUSH_MASTER_*` and `SPL_GATE_SLOT_PRIO`, as CI has none;

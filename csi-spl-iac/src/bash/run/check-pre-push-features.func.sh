@@ -213,7 +213,14 @@ _ppf_nice_argv() {
 # the part FAILs as SLOT-BUSY). It never kills the holder: a lock whose .who
 # names a gone or released holder (a leaked child keeps the fd) is taken over
 # by putting a fresh, already locked file at its path. Take and take-over run
-# under orc-features.guard, so two waiters never both take it. Off:
+# under orc-features.guard, so two waiters never both take it.
+# The waiters keep a line (SPL-8635): on one box a land turn waited 4404 s
+# while four later feature gates took the lock first (n=1), as every poller
+# raced for the guard. So the lock uses the gate slots' line (gate-slot's
+# _gs_q_join / _gs_q_place, SPL-7338 and SPL-7731) in its own dir
+# orc-features.q: first come, first served, a land turn (_gs_is_land) ahead
+# of every plain gate, only the head of the line tries the lock, and a land
+# waiter's wait max counts from its last step up the line (SPL-8110). Off:
 # PRE_PUSH_FEATURES_LOCK=0, CI (GITHUB_ACTIONS=true), no flock, an unusable
 # dir (a WARN), a run under a holder (SPL_PPF_LOCK_HELD), and a test on the
 # box's real dir (gate-slot's _gs_in_test rule).
@@ -227,37 +234,62 @@ _ppf_lock_take() {
   [[ -n "${SPL_PPF_LOCK_HELD:-}" ]] && return 0
   command -v flock >/dev/null 2>&1 || { echo "orc-features: WARN no flock -- runs without the box lock"; return 0; }
   # shellcheck source=../../../lib/bash/funcs/gate-slot.func.sh disable=SC1091
-  declare -F _gs_holder_live >/dev/null || . "$_PPF_GS_LIB" 2>/dev/null ||
+  declare -F _gs_q_place >/dev/null || . "$_PPF_GS_LIB" 2>/dev/null ||
     { echo "orc-features: WARN cannot read $_PPF_GS_LIB -- runs without the box lock"; return 0; }
   local real="${SPL_GATE_SLOT_REAL_DIR:-/var/tmp/csi-spl-gate-slots}" dir g t t0="$SECONDS" said=-1 max
+  local tk="" place="0 0" land=0 moved="$SECONDS" best=-1 _GS_LABEL="${1##*/}"
   dir="${SPL_GATE_SLOT_DIR:-$real}"
   [[ "${dir%/}" == "${real%/}" || "$dir" -ef "$real" ]] && _gs_in_test && return 0
   [[ -d "$dir" ]] || { mkdir -p "${dir%/*}" 2>/dev/null; mkdir -m 0777 "$dir" 2>/dev/null; } || true
+  [[ -d "$dir/orc-features.q" ]] || mkdir -m 0777 "$dir/orc-features.q" 2>/dev/null || true
   if [[ ! -e "$dir/orc-features.guard" ]]; then
     t="$(_gs_new_file "$dir/orc-features.guard")" && mv -n "$t" "$dir/orc-features.guard"; rm -f "${t:-}"
   fi
   exec {g}<"$dir/orc-features.guard" 2>/dev/null ||
     { echo "orc-features: WARN cannot open $dir/orc-features.guard -- runs without the box lock"; return 0; }
   max="${PRE_PUSH_FEATURES_LOCK_WAIT_MAX:-${SPL_GATE_SLOT_WAIT_MAX:-3600}}"
+  if _gs_is_land; then land=1 _GS_LABEL+=" [land turn]"; fi
   while :; do
     flock "$g"
-    if _ppf_lock_try "$dir/orc-features.lock" "${1##*/}"; then exec {g}<&-; break; fi
-    flock -u "$g"
-    if (( SECONDS - t0 >= max )); then
+    if _ppf_lock_poll "$dir"; then exec {g}<&-; break; fi
+    # a land waiter's cap counts from its last step up the line (SPL-8110)
+    if (( land )) && (( best < 0 || ${place%% *} < best )); then best="${place%% *}" moved="$SECONDS"; fi
+    if (( SECONDS - moved >= max )); then
+      [[ -n "$tk" ]] && rm -f "$tk"
       exec {g}<&-
       _PPF_LOCK_WAITED=$((SECONDS - t0))
-      echo "orc-features: REFUSED waited ${_PPF_LOCK_WAITED}s for orc-features held by $(_ppf_lock_holder "$dir/orc-features.lock") (PRE_PUSH_FEATURES_LOCK_WAIT_MAX, one orc-features run per box) -- not run"
+      echo "orc-features: REFUSED waited ${_PPF_LOCK_WAITED}s for orc-features held by $(_ppf_lock_holder "$dir/orc-features.lock") (PRE_PUSH_FEATURES_LOCK_WAIT_MAX, $((SECONDS - moved))s without moving up in line, one orc-features run per box) -- not run"
       return 3
     fi
+    flock -u "$g"
     if (( said < 0 || SECONDS - said >= 60 )); then
-      echo "orc-features: waiting for orc-features held by $(_ppf_lock_holder "$dir/orc-features.lock") -- one per box, $((SECONDS - t0))s so far"
+      echo "orc-features: waiting for orc-features held by $(_ppf_lock_holder "$dir/orc-features.lock") -- one per box, $_GS_LABEL at place $((${place%% *} + 1)) of ${place##* } in line, $((SECONDS - t0))s so far"
       said="$SECONDS"
     fi
     sleep "${SPL_GATE_SLOT_POLL:-3}"
   done
   _PPF_LOCK_WAITED=$((SECONDS - t0))
-  (( _PPF_LOCK_WAITED > 0 )) && echo "orc-features: got the box's orc-features lock after ${_PPF_LOCK_WAITED}s"
+  (( _PPF_LOCK_WAITED > 0 )) && echo "orc-features: got the box's orc-features lock after ${_PPF_LOCK_WAITED}s ($_GS_LABEL)"
   return 0
+}
+
+# _ppf_lock_poll <dir> - one poll under the guard: rc 0 when this waiter took
+# the lock. As gate-slot's _gs_poll: only the head of the line tries; a
+# newcomer with nobody ahead tries before it takes a ticket. Reads the
+# caller's land and _GS_LABEL, reads and sets its tk and place.
+_ppf_lock_poll() {
+  local q="$1/orc-features.q" me
+  place="$(_gs_q_place "$q" "$tk" "$land")"
+  if [[ "${place%% *}" == 0 ]] && _ppf_lock_try "$1/orc-features.lock" "$_GS_LABEL"; then
+    [[ -n "$tk" ]] && rm -f "$tk"; return 0
+  fi
+  if [[ -z "$tk" ]]; then
+    # $BASHPID read out here: inside $(...) it is the subshell's, gone at once
+    me="$BASHPID"
+    tk="$(_gs_q_join "$q" "$me" "$land")" || tk=""
+    place="$(_gs_q_place "$q" "$tk" "$land")"
+  fi
+  return 1
 }
 
 # _ppf_lock_holder <lock> - "pid N (<agent>, <user>, <s>s)" from its .who

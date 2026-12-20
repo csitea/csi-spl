@@ -18,8 +18,20 @@
 #   5. through the gate's own take (_pp_slot_take orc-features, gate slots
 #      on): the second run waits for the lock, without a gate slot, then
 #      runs; CONTROL: another slot part (iac) never waits for that lock
+#   6. SPL-8635, the line: holder H; waiter A (a feature gate) queues first,
+#      L (a land turn: SPL_GATE_SLOT_PRIO=land with its live push token)
+#      second, B (a feature gate) third; on the release the lock goes L, A, B
+#      (land turn first, then first come), and each wait line names its place
+#   7. SPL-8110 for the lock: a land waiter whose whole wait passes
+#      PRE_PUSH_FEATURES_LOCK_WAIT_MAX while the line moves up within it at
+#      each step keeps its place and takes the lock (rc 0, never REFUSED)
+#   8. control: a land waiter that does not move up for the cap is refused
+#      (rc 3), so a stuck holder never makes it wait for ever
+#   RED CONTROL: the func file before SPL-8635 -> 6, 7 FAIL (no line: the
+#   pollers race; no place in the wait line; the land cap counts from arrival)
 #------------------------------------------------------------------------------
 # shellcheck disable=SC1091,SC2015,SC2317 # sourced libs, pass/fail chains, the trap's cleanup
+# test-timeout: 180
 set -uo pipefail
 unset PRE_PUSH_FEATURES_LOCK PRE_PUSH_FEATURES_LOCK_WAIT_MAX SPL_PPF_LOCK_HELD SPL_GATE_SLOT_HELD \
   SPL_GATE_SLOT_PRIO SPL_PUSH_MASTER_TOKEN GITHUB_ACTIONS 2>/dev/null || true
@@ -119,6 +131,66 @@ grep -q "^orc-features: REFUSED waited [0-9]*s for orc-features held by pid $epi
   && pass "4. ... naming the holder" || fail "4. names the holder" "$out"
 kill -0 "$epid" 2>/dev/null && pass "4. the holder is never killed" || fail "4. holder alive" "$epid"
 : >"$ROOT/go-e"; wait
+
+# 6-8: the line (SPL-8635). w <case> <name> [VAR=value...]: a waiter that
+# takes the lock, appends "<name> rc=<rc>" to order-<case>, holds it until
+# go-<name>, then drops it
+mkdir -p "$ROOT/push"; echo tok-6 >"$ROOT/push/push.token"
+LAND=(SPL_GATE_SLOT_PRIO=land SPL_PUSH_MASTER_TOKEN=tok-6 SPL_PUSH_MASTER_STATE="$ROOT/push")
+w() {
+  local c="$1" n="$2"; shift 2
+  # shellcheck disable=SC2163 # "$@" are VAR=value words
+  ( (( $# )) && export "$@"
+    _ppf_lock_take "$ROOT/tree-$n" >"$ROOT/$c-$n.out"; echo "$n rc=$?" >>"$ROOT/order-$c"
+    wait_event 60 test -e "$ROOT/go-$n"; _ppf_lock_drop ) &
+  KIDS+=($!)
+}
+waits() { wait_event 20 grep -q '^orc-features: waiting for' "$ROOT/$1.out" || fail "$1 never waits" "$(cat "$ROOT/$1.out" 2>/dev/null)"; }
+rows() { [[ "$({ wc -l <"$ROOT/order-$1"; } 2>/dev/null)" -ge "$2" ]]; }
+now_ms() { date +%s%3N; }
+past() { (( $(now_ms) - $1 >= $2 )); }
+
+# 6
+w 6 H; wait_event 20 rows 6 1
+w 6 A; waits 6-A
+w 6 L "${LAND[@]}"; waits 6-L
+w 6 B; waits 6-B
+grep -q 'A at place 1 of 1 in line' "$ROOT/6-A.out" && pass "6. A waits at place 1 of 1" || fail "6. A's place" "$(cat "$ROOT/6-A.out")"
+grep -q 'L \[land turn\] at place 1 of 2 in line' "$ROOT/6-L.out" && pass "6. the land turn L goes ahead of A: place 1 of 2" \
+  || fail "6. L's place" "$(cat "$ROOT/6-L.out")"
+grep -q 'B at place 3 of 3 in line' "$ROOT/6-B.out" && pass "6. B waits behind L and A: place 3 of 3" || fail "6. B's place" "$(cat "$ROOT/6-B.out")"
+touch "$ROOT/go-H" "$ROOT/go-A" "$ROOT/go-L" "$ROOT/go-B"
+wait_event 30 rows 6 4 || fail "6. every waiter got the lock" "$(cat "$ROOT/order-6")"
+eq "6. on the release the lock goes L (land turn), then A, then B (first come)" \
+  "H rc=0,L rc=0,A rc=0,B rc=0" "$(paste -sd, "$ROOT/order-6")"
+wait
+
+# 7: H7 holds, land waiters L1 then L2 (cap 4 s); the line moves every ~2.5 s,
+# so L2 waits ~5 s in all but never 4 s without moving up
+w 7 H7; wait_event 20 rows 7 1
+w 7 L1 "${LAND[@]}"; waits 7-L1
+w 7 L2 "${LAND[@]}" PRE_PUSH_FEATURES_LOCK_WAIT_MAX=4; waits 7-L2
+grep -q 'L2 \[land turn\] at place 2 of 2 in line' "$ROOT/7-L2.out" && pass "7. L2 queued at place 2 as a land turn" \
+  || fail "7. L2's place" "$(cat "$ROOT/7-L2.out")"
+t7="$(now_ms)"
+for step in "H7 2" "L1 3"; do
+  read -r go n <<<"$step"
+  wait_event 20 past "$t7" 2500 || true
+  : >"$ROOT/go-$go"
+  wait_event 20 rows 7 "$n" || fail "7. the next waiter got the lock after $go" "$(cat "$ROOT/order-7")"
+  t7="$(now_ms)"
+done
+eq "7. a land waiter that moved up within the cap at each step took the lock past its whole cap" \
+  "H7 rc=0,L1 rc=0,L2 rc=0" "$(paste -sd, "$ROOT/order-7")"
+grep -q REFUSED "$ROOT/7-L2.out" && fail "7. L2 never REFUSED" "$(cat "$ROOT/7-L2.out")" || pass "7. L2 never REFUSED"
+: >"$ROOT/go-L2"; wait
+
+# 8: control, nothing moves: a land waiter's cap of 2 s refuses it
+w 8 H8; wait_event 20 rows 8 1
+out="$(export "${LAND[@]}" PRE_PUSH_FEATURES_LOCK_WAIT_MAX=2; _ppf_lock_take "$ROOT/tree-L8"; echo "rc=$?")"
+grep -qx 'rc=3' <<<"$out" && grep -q '^orc-features: REFUSED waited' <<<"$out" \
+  && pass "8. control: a land waiter that does not move up for the cap is refused (rc 3)" || fail "8. stuck land waiter refused" "$out"
+: >"$ROOT/go-H8"; wait
 
 # 5: the gate's own take, gate slots on (2 slots in its own dir)
 # shellcheck source=../run/check-pre-push.func.sh

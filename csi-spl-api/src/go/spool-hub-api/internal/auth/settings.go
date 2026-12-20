@@ -30,6 +30,9 @@ type HumanSettings struct {
 	// IssuesEpicsSort is the Issues left panel's epic sort (spec 039 FR-014),
 	// nil when never picked (the panel then keeps the manual drag order).
 	IssuesEpicsSort *IssuesSort
+	// IssuesColOrder is the Issues sheet's column order (SPL-8734), nil when
+	// never dragged (the sheet's own order). Per tenant only (rdb 0078).
+	IssuesColOrder []string
 	// PaneSizes is the two vertical dividers' widths as fractions of the
 	// window (CLE-35099, SPL-1182), flat or per view (spec 078 FR-007), kept
 	// as the WUI sent it; nil when never dragged.
@@ -89,9 +92,11 @@ type MembershipSettings struct {
 	Diagnostics      *bool          `json:"diagnostics_enabled,omitempty"`
 	IssuesSort       *IssuesSort    `json:"issues_sort,omitempty"`
 	// IssuesEpicsSort: the epic panel's sort (spec 039 FR-014), nil = manual.
-	IssuesEpicsSort *IssuesSort     `json:"issues_epics_sort,omitempty"`
-	PaneSizes       json.RawMessage `json:"pane_sizes,omitempty"`
-	TimeZone        *string         `json:"time_zone,omitempty"`
+	IssuesEpicsSort *IssuesSort `json:"issues_epics_sort,omitempty"`
+	// IssuesColOrder: the Issues sheet's column order (SPL-8734), nil = default.
+	IssuesColOrder []string        `json:"issues_col_order,omitempty"`
+	PaneSizes      json.RawMessage `json:"pane_sizes,omitempty"`
+	TimeZone       *string         `json:"time_zone,omitempty"`
 	// KeyboardShortcuts: HUM-10 ae2e5093, nil = on.
 	KeyboardShortcuts *bool `json:"keyboard_shortcuts,omitempty"`
 	// HoursReading: "Count my reading time" (spec 107 section 1.2), nil = on.
@@ -142,6 +147,9 @@ func (b HumanSettings) Overlay(o MembershipSettings) HumanSettings {
 	}
 	if o.IssuesEpicsSort != nil {
 		b.IssuesEpicsSort = o.IssuesEpicsSort
+	}
+	if o.IssuesColOrder != nil {
+		b.IssuesColOrder = o.IssuesColOrder
 	}
 	if o.PaneSizes != nil {
 		b.PaneSizes = o.PaneSizes

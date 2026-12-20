@@ -36,7 +36,9 @@ describe('MessageCard feed rendering (SPL-1750, SPL-1762)', () => {
   it('an idle card is content-visibility: auto with a remembered 72px size', () => {
     const b = block('.msg:not(.msg--swiping):not(.msg--swipe-settle):not(:focus-within) {')
     assert.match(b, /content-visibility:\s*auto;/)
-    assert.match(b, /contain-intrinsic-size:\s*auto 72px;/)
+    // SPL-8687: the size estimate sits on every card, focused too, so the
+    // remembered size is kept while the card holds the focus.
+    assert.match(block('.msg {'), /contain-intrinsic-size:\s*auto 72px;/)
     assert.equal((css.match(/content-visibility:/g) || []).length, 1, 'only the guarded rule sets it')
   })
   it('SPL-1762: the scroll anchor observes each row after every patch, and lets go of removed ones', () => {

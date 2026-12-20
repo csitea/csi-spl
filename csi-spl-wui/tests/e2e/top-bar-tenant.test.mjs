@@ -159,17 +159,28 @@ async function tapSwitch(p, base, width) {
     await p.tap('[data-testid=top-bar-tenant-box]')
     await p.waitForSelector('[data-testid=top-bar-tenant-option][data-tenant=t2]')
     await sleep(300)
-    const loaded = p.waitForNavigation({ waitUntil: 'load', timeout: 5000 }).then(() => true, () => false)
+    /* a document load, not a same-document history entry (the sheet's own) */
+    const loaded = p.waitForNavigation({ waitUntil: 'load', timeout: 5000, ignoreSameDocumentNavigation: true }).then((r) => r?.url() ?? '', () => '')
     await p.tap('[data-testid=top-bar-tenant-option][data-tenant=t2]')
     const nav = await loaded
     /* SPL-5070: the cold load of `/` drops the query while it hydrates and
        puts it back later (pages/index.vue); under Nuxt 4 the restore lands
        ~450..600 ms after the load starts (box, n=4), past a fixed 500 ms
-       sleep. Wait for the address to settle; a load that never carries
-       ?tenant=t2 still fails after 3 s. */
-    await p.waitForFunction(() => new URLSearchParams(window.location.search).get('tenant') === 't2', { timeout: 3000 }).catch(() => {})
-    const after = p.url()
-    check(`${tag}: a tap on the other workspace loads its page`, nav && new URL(after).searchParams.get('tenant') === 't2', { before, after, nav })
+       sleep. SPL-8743: right after the load event the address still holds
+       ?tenant=t2 from before the app even mounts (box, n=16: 12), and the
+       drop comes later, so a wait for ?tenant=t2 alone could pass there and
+       p.url() read the dropped `/` (wf 10 run 50661780650, 390px, twice).
+       Wait for hydration to end and the deferred restore to run (Nuxt's
+       isHydrating, ~restoreDeferredRoute), then read the address in the
+       page in that same check; a load that never carries ?tenant=t2 still
+       fails after 3 s. */
+    const after = await p.waitForFunction(() => {
+      const app = document.querySelector('#__nuxt')?.__vue_app__?.$nuxt
+      const settled = app && app.isHydrating === false && !app['~restoreDeferredRoute']
+      return settled && new URLSearchParams(window.location.search).get('tenant') === 't2' && window.location.href
+    }, { timeout: 3000 }).then((h) => h.jsonValue(), () => p.url())
+    check(`${tag}: a tap on the other workspace loads its page`,
+      new URL(nav || 'about:blank').searchParams.get('tenant') === 't2' && new URL(after).searchParams.get('tenant') === 't2', { before, after, nav })
   } finally {
     await p.evaluate(() => localStorage.removeItem('spool.mock.tenant-switch-loads')).catch(() => {})
   }

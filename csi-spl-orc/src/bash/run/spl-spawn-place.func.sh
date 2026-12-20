@@ -249,6 +249,17 @@
 # @description         held by a work window ("OPEN blocker") and is picked
 # @description         ahead of the bands (3b, before the review seats; one
 # @description         bypass log line, WHY blocker).
+# @description      LANDERS SKIP THE BAND (SPL-8653; owner HUM-10, t1 26fb2390,
+# @description         msg d08fb858, poll bdb504af = Y): a LAND row (slug ending
+# @description         -land or -land-r<N>, or a brief whose first heading starts
+# @description         "Lane brief: LAND" or "LAND SPL-"; any class) moves code
+# @description         that already passed R7 + GO, so the band pick takes the
+# @description         first one in line right after the review seats (3b,
+# @description         spl_spawn_place_lander; one bypass log line, WHY land),
+# @description         ahead of the resume pick, the tiers and the bands. The
+# @description         PRIO-01 hold and the priority barrier stay above it, the
+# @description         room hold (windows, gap, load, cordon) before it; it still
+# @description         counts in its class's band share.
 # @description      CATEGORY (spec 143 4.4, SPL-2790): before a launch (4a) the
 # @description         brief's "Kind:" and "Category: <path>" are recorded on
 # @description         the request (fleet_asks work_kind, category_path) for
@@ -491,7 +502,7 @@ spl_spawn_place_take_next() {  # HOLDER HEAD LINE
   local head="$2" rows="$3" n=1 rc
   while :; do
     rc=0
-    spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h, ._k, ._r)' <<<"$head")" || rc=$?
+    spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h, ._k, ._r, ._d)' <<<"$head")" || rc=$?
     (( rc == 10 && n < ${SPAWN_PLACE_HOLD_TRIES:-5} )) || return 0
     rows="$(jq -c --arg i "$(jq -r '.ask_id' <<<"$head")" '[.[] | select(._l and .ask_id != $i)]' <<<"$rows")"
     rows="$(spl_spawn_place_dark_hold "$rows")"
@@ -505,11 +516,12 @@ spl_spawn_place_take_next() {  # HOLDER HEAD LINE
 # 2. Marks each row: _l = the placer can launch it (a placement and its brief
 # file here), _k = that brief marks a blocker (spl_ww_blocker), _r = that
 # brief resumes a lane a priority 1 ask paused (its `Resume-Lane: <id>` line,
-# spec 150 3.4.1 row B16c), _h = it was handed to the holder (<asks dir>/.place.handed, one
+# spec 150 3.4.1 row B16c), _d = that brief is a LAND brief (its first heading
+# starts "Lane brief: LAND" or "LAND SPL-", SPL-8653), _h = it was handed to the holder (<asks dir>/.place.handed, one
 # ask_id per line, pruned to the rows still in line). The .place.wait lines of
 # asks no longer in the queue are pruned too (SPL-3138).
 spl_spawn_place_mark() {  # ROWS
-  local f id slug launchable=() handed=() blockers=() resumes=()
+  local f id slug launchable=() handed=() blockers=() resumes=() landers=()
   spl_spawn_place_wait_keep queued "$(jq -r '.[].ask_id' <<<"$1")"
   f="$(spool_asks_dir)/.place.handed"
   while IFS=$'\t' read -r id slug; do
@@ -517,12 +529,14 @@ spl_spawn_place_mark() {  # ROWS
     launchable+=("$id")
     grep -qE '^[*]*Resume-Lane[*]*: *[a-z]-[0-9]{3}' "$REPLY" 2>/dev/null && resumes+=("$id")
     spl_ww_blocker "$REPLY" && blockers+=("$id")
+    grep -qE '^# +(Lane brief: +LAND([[:space:]]|$)|LAND SPL-)' <<<"$(grep -m1 '^# ' "$REPLY" 2>/dev/null)" && landers+=("$id")
   done < <(jq -r '.[] | select((.placement // "") != "") | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))"' <<<"$1")
   [[ -r "$f" ]] && mapfile -t handed < <(grep -xF -f <(jq -r '.[].ask_id' <<<"$1") "$f" | sort -u)
   if { (( ${#handed[@]} == 0 )) || printf '%s\n' "${handed[@]}"; } >"$f.$$"; then mv -f "$f.$$" "$f"; else rm -f "$f.$$"; fi
   jq -c --argjson l "$(spl_spawn_place_json_ids "${launchable[@]}")" --argjson h "$(spl_spawn_place_json_ids "${handed[@]}")" \
     --argjson k "$(spl_spawn_place_json_ids "${blockers[@]}")" --argjson r "$(spl_spawn_place_json_ids "${resumes[@]}")" \
-    '[.[] | .ask_id as $i | . + {_l: ($l | index($i) != null), _h: ($h | index($i) != null), _k: ($k | index($i) != null), _r: ($r | index($i) != null)}]' <<<"$1"
+    --argjson d "$(spl_spawn_place_json_ids "${landers[@]}")" \
+    '[.[] | .ask_id as $i | . + {_l: ($l | index($i) != null), _h: ($h | index($i) != null), _k: ($k | index($i) != null), _r: ($r | index($i) != null), _d: ($d | index($i) != null)}]' <<<"$1"
 }
 
 # PRIO-01 FIRST, AND ALONE (SPL-8310; owner HUM-10, 2026-12-17: "DO NOT
@@ -906,7 +920,8 @@ spl_spawn_place_dispatch() {
 # or flagged or dragged
 # (a rank_by, spec 153 3.22.8), a blocker (its brief's `Blocker: <why>`,
 # _k, SPL-7709: "it gets prioritized") next, a review seat on the owner's
-# review-seat GO next, or HEAD when the share cannot be read (the hub's order holds). The hub
+# review-seat GO next, a LAND row (spl_spawn_place_lander, SPL-8653) next,
+# or HEAD when the share cannot be read (the hub's order holds). The hub
 # orders by priority first, so a ci row on an unset discussion sits behind
 # every priority 1 or 2 row. The share goes to jq as a file, never argv: its
 # bypass list is over one argument's 128 KiB (171 KB on sat 2026-10-29,
@@ -942,6 +957,12 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
     do_log "INFO review-seat pick: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "") \(.placement), queue position \(.position))"' <<<"$pick") on owner GO ${SPL_SPAWN_REVIEW_SEAT_GO:0:8}, ahead of the bands" >&2
     printf '%s' "$pick"; return 0
   fi
+  pick="$(spl_spawn_place_lander "$2")"
+  if [[ -n "$pick" ]]; then
+    do_log "INFO lander pick: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "") \(.placement), priority \(.priority // 3), queue position \(.position))"' <<<"$pick") lands code past R7 PASS + GO: after any review seat, ahead of the bands (SPL-8653, owner msg d08fb858)" >&2
+    spl_spawn_place_bypass_note land "$pick" "${3:-}"
+    printf '%s' "$pick"; return 0
+  fi
   pick="$(spl_spawn_place_resume_pick "$1" "$2")"
   if [[ -n "$pick" ]]; then
     do_log "INFO resume pick: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "") \(.placement), priority \(.priority // 3), queue position \(.position))"' <<<"$pick") resumes a lane a priority 1 ask paused: after any review seat, ahead of the bands of its priority (spec 150 3.4.1, row B16c)" >&2
@@ -961,6 +982,25 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
   [[ -n "$pick" ]] || { printf '%s' "$1"; return 0; }
   do_log "INFO band pick: ask $(jq -r '"\(.ask_id[0:8]) (\(._c) at \(._p)%, queue position \(.position))"' <<<"$pick") of $(spl_spawn_share_line "$share")" >&2
   jq -c 'del(._t, ._o, ._c, ._p, ._s)' <<<"$pick"
+}
+
+# 3b. LANDERS SKIP THE BAND (SPL-8653; owner HUM-10, t1 26fb2390, msg
+# d08fb858, poll bdb504af = Y: "LAND rows (PASS + GO) skip the night class
+# band"): the first queued launchable LAND row of ROWS by position, nothing
+# when none. A LAND row: its slug ends -land or -land-r<N>, or its brief's
+# first heading starts "Lane brief: LAND" or "LAND SPL-" (_d, set by
+# spl_spawn_place_mark), any class. It moves code that already passed R7 +
+# GO, so holding it behind a band finishes nothing. The band calls it after
+# the review-seat pick (a lander waits on no review, but a review seat is the
+# step before some other lander) and before the resume pick and the tiers.
+# ROWS went through the PRIO-01 hold and the priority barrier: a waiting
+# priority 1 row still holds every lander; a lander the barrier holds is not
+# in ROWS. The room hold (no_room: windows, gap, load, cordon) runs before the
+# band: a lander never passes it. It still counts in its class's band share.
+spl_spawn_place_lander() {  # ROWS
+  jq -c '[.[] | select(.state == "queued" and ._l != false
+    and (._d == true or ((.placement // "") | sub("^[^:]*:"; "") | test("-land(-r[0-9]+)?$"))))]
+    | sort_by(.position) | .[0] // empty' <<<"$1"
 }
 
 # 3b. The resume ask of a paused lane (spec 150 3.4.1 step 4, row B16c, Q11 =
@@ -1198,7 +1238,7 @@ spl_spawn_place_seat_take() {  # HOLDER ROWS WHY
   [[ "$3" == *"per-core lane cap"* && "$3" != *"overflow mark"* ]] && what="per-core lane cap"
   [[ "$3" == *"has free capacity"* ]] && what="no free capacity"
   do_log "INFO review seat past the $what hold: ask $(jq -r '.ask_id[0:8]' <<<"$seat") launches on the review seats' overflow mark $(spl_spawn_place_seat_overflow)% (pick $pick); every other row holds: $3"
-  spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h, ._k, ._r)' <<<"$seat")" || :
+  spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h, ._k, ._r, ._d)' <<<"$seat")" || :
   return 0
 }
 

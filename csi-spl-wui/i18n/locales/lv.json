@@ -278,7 +278,13 @@
       "clock": "Pulkstenis",
       "wave": "Vilnis"
     },
-    "calendar_google": "Google sinhronizācija"
+    "calendar_google": "Google sinhronizācija",
+    "pane_arrangement": {
+      "label": "Tēmas paneļa novietojums",
+      "side": "Blakus ziņām",
+      "stacked": "Zem ziņām",
+      "hint": "Planšetdatoros un datoros. Tēmas paneļa slēdzis maina skatu, kurā atrodaties; šeit izdarītā izvēle attiecas uz visiem skatiem. Tiek glabāts jūsu kontā."
+    }
   },
   "auth": {
     "error": {
@@ -1332,7 +1338,12 @@
     "expand_messages": "Izvērst ziņojumus",
     "collapse_thread": "Sakļaut pavedienu",
     "expand_thread": "Izvērst pavedienu",
-    "skip_to_msgs": "Pāriet uz ziņām"
+    "skip_to_msgs": "Pāriet uz ziņām",
+    "arrange": {
+      "to_stacked": "Rādīt tēmu zem saraksta",
+      "to_side": "Rādīt tēmu blakus sarakstam",
+      "resize": "Mainīt tēmas paneļa augstumu"
+    }
   },
   "pages": {
     "feed_label": "{target}, jaunākās vispirms",

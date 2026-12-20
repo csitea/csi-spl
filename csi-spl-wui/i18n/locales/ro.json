@@ -278,7 +278,13 @@
       "clock": "Ceas",
       "wave": "Val"
     },
-    "calendar_google": "Sincronizare Google"
+    "calendar_google": "Sincronizare Google",
+    "pane_arrangement": {
+      "label": "Poziția panoului temei",
+      "side": "Lângă mesaje",
+      "stacked": "Sub mesaje",
+      "hint": "Pe tablete și calculatoare. Comutatorul din panoul temei schimbă vizualizarea în care te afli; o alegere de aici se aplică tuturor vizualizărilor. Se păstrează în contul tău."
+    }
   },
   "auth": {
     "error": {
@@ -1332,7 +1338,12 @@
     "expand_messages": "Extinde mesajele",
     "collapse_thread": "Restrânge firul de discuție",
     "expand_thread": "Extinde firul de discuție",
-    "skip_to_msgs": "Salt la mesaje"
+    "skip_to_msgs": "Salt la mesaje",
+    "arrange": {
+      "to_stacked": "Afișează tema sub listă",
+      "to_side": "Afișează tema lângă listă",
+      "resize": "Modifică înălțimea panoului temei"
+    }
   },
   "pages": {
     "feed_label": "{target}, cele mai noi primele",

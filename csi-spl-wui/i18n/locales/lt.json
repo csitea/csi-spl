@@ -278,7 +278,13 @@
       "clock": "Laikrodis",
       "wave": "Banga"
     },
-    "calendar_google": "Google sinchronizavimas"
+    "calendar_google": "Google sinchronizavimas",
+    "pane_arrangement": {
+      "label": "Temos skydelio padėtis",
+      "side": "Šalia žinučių",
+      "stacked": "Po žinutėmis",
+      "hint": "Planšetėse ir kompiuteriuose. Temos skydelio jungiklis keičia rodinį, kuriame esate; čia pasirinkta reikšmė galioja visiems rodiniams. Saugoma jūsų paskyroje."
+    }
   },
   "auth": {
     "error": {
@@ -1332,7 +1338,12 @@
     "expand_messages": "Išskleisti žinutes",
     "collapse_thread": "Suskleisti giją",
     "expand_thread": "Išskleisti giją",
-    "skip_to_msgs": "Pereiti prie žinučių"
+    "skip_to_msgs": "Pereiti prie žinučių",
+    "arrange": {
+      "to_stacked": "Rodyti temą po sąrašu",
+      "to_side": "Rodyti temą šalia sąrašo",
+      "resize": "Keisti temos skydelio aukštį"
+    }
   },
   "pages": {
     "feed_label": "{target}, naujausi viršuje",

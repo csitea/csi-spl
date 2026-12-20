@@ -278,7 +278,13 @@
       "clock": "Hodiny",
       "wave": "Vlna"
     },
-    "calendar_google": "Synchronizácia Google"
+    "calendar_google": "Synchronizácia Google",
+    "pane_arrangement": {
+      "label": "Poloha panela témy",
+      "side": "Vedľa správ",
+      "stacked": "Pod správami",
+      "hint": "Na tabletoch a počítačoch. Prepínač v paneli témy mení zobrazenie, v ktorom ste; voľba tu platí pre všetky zobrazenia. Uchováva sa vo vašom účte."
+    }
   },
   "auth": {
     "error": {
@@ -1332,7 +1338,12 @@
     "expand_messages": "Rozbaliť správy",
     "collapse_thread": "Zbaliť vlákno",
     "expand_thread": "Rozbaliť vlákno",
-    "skip_to_msgs": "Prejsť na správy"
+    "skip_to_msgs": "Prejsť na správy",
+    "arrange": {
+      "to_stacked": "Zobraziť tému pod zoznamom",
+      "to_side": "Zobraziť tému vedľa zoznamu",
+      "resize": "Zmeniť výšku panela témy"
+    }
   },
   "pages": {
     "feed_label": "{target}, najnovšie prvé",

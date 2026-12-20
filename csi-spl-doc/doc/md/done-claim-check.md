@@ -53,9 +53,10 @@ reads and fetches, sends nothing, writes no ledger). Code:
    b6a112a6ae5d exit 0`, or an old->new pair of 12-hex tokens of which
    neither is an object, as in `resent a931cff2199e->66ff40af16d7`). A commit
    after `job`, or a rebase's `<old>-><new>` (its new side is a commit),
-   arms nothing, so a pre-rebase sha there is still read (since SPL-7639
-   round 2 it no longer alerts when the body also names a trunk sha,
-   section 1.4).
+   arms nothing, so a pre-rebase sha there is still read. It alerts unless
+   it is the pre-rebase head of a trunk sha the same result names
+   (SPL-7639 round 3, section 1.4): a body that marks it `<old> -> <trunk
+   sha>`, or a head on `origin/review/*` that git proves is that change.
    **The claim is the sha line** (SPL-2338): when a line of the body starts
    with the word `sha` or `shas`, after list marks and bold (`sha:`,
    `- **sha**:`, `- **Sha:**`, `SHA:`, `- sha \`<sha>\``), and such a line
@@ -64,7 +65,8 @@ reads and fetches, sends nothing, writes no ledger). Code:
    pasted log) is context, not a landing. With no sha line, or only
    `sha: none`, every sha of the body is checked, as before. So a lane makes
    its claim exact by writing its landing sha on a `sha:` line.
-   Why this rule, not "alert only when no sha of the body is on a trunk":
+   Why this rule, not "alert only when no sha of the body is on a trunk"
+   (the any-sha rule, also rejected in SPL-7639 round 3, section 1.4):
    that one clears a refused push whose result also quotes the trunk sha it
    rebased onto, m-595's failure plus one line. Measured on the satellite
    spool, 2026-10-17, DRY_RUN=1, empty ledger, one clock, repo csi-spl at
@@ -299,10 +301,29 @@ so the `pending` rule of section 1.1 did not hold them.
     body that says "not landed", so a READY whose shas are all on
     `origin/review/*` is verdict `review`, also after its lane retired. A
     READY whose head is on no branch still alerts.
-  - A result that names at least one sha on a trunk is verdict `landed`,
-    whatever other shas it quotes: c-845's LANDED named its landed sha
-    04156a4da0 and its pre-rebase review head 805faae2b0, and noted on the
-    review head. A result whose shas are all on no trunk still alerts.
+  - c-845's LANDED named its landed sha 04156a4da0 and its pre-rebase
+    review head 805faae2b0, and noted on the review head. Round 2 cleared
+    any result that names one trunk sha; its R7 (a-336@sat FAIL 82a6518a,
+    W1) showed that hides a real missed land ("rebased onto <trunk sha>,
+    landed <unlanded sha>"), the m-595 shape section 1 item 2 rejected the
+    any-sha rule for. Round 3 keeps only the narrow rule below.
+  - **The one rule** (SPL-7639 round 3): a sha on no trunk is dropped from
+    the judged set only when it is the pre-rebase head of a trunk sha the
+    same result names, proven either way:
+    - git: it is on an `origin/review/*` branch, and a trunk sha of the
+      result has its stable patch-id, or its subject and the same changed
+      paths. c-845's pair has the second shape: `git log -1 --format=%s`
+      equal, `git diff-tree --name-only -r` the same 5 paths, `git show
+      <sha> | git patch-id --stable` -> 58374e651c1e for 805faae2b0 and
+      a80384997985 for 04156a4da0 (a rebase changed a hunk's context), so
+      `git cherry` does not match it;
+    - the body marks it `<old> -> <trunk sha>` (`<old>-><trunk sha>`).
+
+    A body with a claim line (`landed:`, `trunk sha:` or `sha:`) keeps its
+    rule: every sha on it must be on a trunk, none is dropped. Every other
+    sha on no trunk still alerts, a trunk sha quoted beside it or not: a
+    `job <trunk sha>, old <sha>`, a head of another change on a review
+    branch, a sha on no branch.
 
 ### 1.5 Box-local clones and patch-ids (SPL-4085)
 
@@ -365,8 +386,9 @@ SPL-2953: run-on-box request ids (`gr-cmd-<hex>`, `.zip`, a labelled one) beside
 a landed sha are no shas: landed.
 SPL-6934: c-752's three run-on-box bodies (`box job <id> exit 0`, `VERIFIED (job
 <id>)`, a bare `<id>-><id>` resend list) name no sha; a pre-rebase sha beside a
-`job <commit>` or a rebase's `<old>-><new>` is still read (landed since
-SPL-7639 round 2: the body names a trunk sha too); a
+`job <commit>` or a rebase's `<old>-><new>` is still read (since SPL-7639
+round 3 `<old>-><trunk sha>` is landed, the one beside `job <commit>` still
+alerts); a
 commit after `job` is still read; `job` in prose (`did the job, <sha>`)
 arms nothing (red on the code before: the command ids
 alerted "not an object in any repository").
@@ -408,3 +430,9 @@ head is `review`, its LANDED naming its trunk sha and its pre-rebase review
 head (a rebase that changed the patch) is `landed`, neither notes; a LANDED
 whose only sha is on no trunk and a READY whose head is on no branch still
 note (red on the code before: r32 and l32 alerted).
+SPL-7639 round 3 (case 32, and cases 9, 23 and 29 back to their strict
+verdicts): the fixture's review head and its landed rebase share subject and
+paths, not the patch-id (`git cherry` no match), as c-845's pair did; a
+trunk sha beside a sha on no branch in prose (w1a) or on a sha line (w1b),
+beside another change's review head (w1c), and a sha line with a pre-rebase
+head (w1d) all note (red on round 2's code: all four were landed).

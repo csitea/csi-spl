@@ -623,7 +623,10 @@ and a direct run of the iac, orc or api `run-all-tests.sh` each take a slot
 (`csi-spl-iac/lib/bash/funcs/gate-slot.func.sh`, slot files in
 `/var/tmp/csi-spl-gate-slots`), and the rest wait. A waiting run prints
 `gate-slot: all <n> gate slots of this box are busy` and names each holder
-(agent, user, pid, part and tree, held seconds), again every minute. The
+(agent, user, pid, part and tree, held seconds), again every minute and
+whenever the line changes. Held back by the land slot reserve (below), it
+prints `<h> of <n> gate slots of this box are busy, <r> kept for land turns`
+instead (SPL-8648). The
 cheap parts never wait, a suite run under a part that holds a slot takes no
 second one, and the wait is not part time: the PART line carries it as
 `slot-wait=<s>`. A slot whose holder died or released while a process it
@@ -670,7 +673,12 @@ count of its own (1 to 3 above) runs
 
 checks at once, never more than `gate_slots_max`. CPUs is `nproc`, free RAM
 is `MemAvailable` of `/proc/meminfo`, read at each count, so a box short of
-RAM gets fewer slots while it is. The cnf (`env.prepush`): `gate_slots_auto`
+RAM gets fewer slots while it is. A waiter counts again at each poll
+(SPL-8648): its line names that poll's `<n>` and every holder, one in a slot
+above it too, and such a holder still takes one of the `<n>`. Before it, a
+waiter kept the count it arrived with: on one box (n=1) its line read "all 2"
+beside one holder with RAM for 1, and in a test it took a 2nd slot beside a
+live holder after the count fell to 1 (case 13 of `gate-slot.tst.sh`). The cnf (`env.prepush`): `gate_slots_auto`
 true, `cpus_per_check` 5, `ram_gb_per_check` 8, `gate_slots_max` 4. Why
 those: one full orc check used 3.6 to 6 CPUs and up to 19 GB RSS (an upper
 bound, shared pages counted per process; one box, 2026-12-16, n=3; PSS not

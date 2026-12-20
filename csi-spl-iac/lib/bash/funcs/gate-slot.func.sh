@@ -139,7 +139,9 @@ _gs_cnf_key() {
 # true: max(1, min(cpus / cpus_per_check, MemAvailable GB / ram_gb_per_check)),
 # never above gate_slots_max. cpus = nproc (SPL_GATE_SLOT_NPROC wins), RAM =
 # MemAvailable of /proc/meminfo (SPL_GATE_SLOT_MEMINFO wins). Read at each
-# count, so a box short of RAM gives fewer slots at once. Empty (the next
+# count, and a waiter counts at each poll (SPL-8648), so a box short of RAM
+# gives fewer slots at once and a waiter never takes one the box no longer
+# has. Empty (the next
 # source is read) when off, or with a WARN when an input is missing or bad.
 # <cnf>
 _gs_auto() {
@@ -315,25 +317,63 @@ _gs_land_reserve() {
   echo "$r"
 }
 
+# <dir> -> the highest slot number with a .who on disk, 0 when none. A count
+# that fell while a run held a slot leaves that slot above it (SPL-8648).
+_gs_top() {
+  local f i top=0
+  for f in "$1"/slot-[0-9]*.who; do
+    i="${f##*/slot-}"; i="${i%.who}"
+    [[ "$i" =~ ^[0-9]+$ ]] && (( i > top )) && top="$i"
+  done
+  echo "$top"
+}
+
+# <dir> -> "<live> <live non-land>": the holders that still run, in every slot
+# on disk, also one above the count, which still uses the box
+_gs_live() {
+  local i who live=0 nl=0 top
+  top="$(_gs_top "$1")"
+  for ((i = 1; i <= top; i++)); do
+    who="$(cat "$1/slot-$i.who" 2>/dev/null)"
+    _gs_holder_live "$who" || continue
+    live=$((live + 1))
+    [[ "$who" == *"[land turn]" ]] || nl=$((nl + 1))
+  done
+  echo "$live $nl"
+}
+
 # <dir> <n> <land 0|1> -> rc 0 when a non-land waiter must leave the slot to
 # the land turns: N > R and the live non-land holders are already N - R
 _gs_reserve_full() {
   (( $3 )) && return 1
-  local r i who held=0
+  local r nl _
   r="$(_gs_land_reserve)"
   (( r > 0 && $2 > r )) || return 1
-  for ((i = 1; i <= $2; i++)); do
-    who="$(cat "$1/slot-$i.who" 2>/dev/null)"
-    _gs_holder_live "$who" || continue
-    [[ "$who" == *"[land turn]" ]] || held=$((held + 1))
-  done
-  (( held >= $2 - r ))
+  read -r _ nl <<<"$(_gs_live "$1")"
+  (( nl >= $2 - r ))
+}
+
+# <dir> <n> <land 0|1> -> the head of the wait line: all <n> slots busy, or
+# how many are and that the free one is kept for land turns (SPL-8648)
+_gs_busy() {
+  local live _
+  read -r live _ <<<"$(_gs_live "$1")"
+  if (( live >= $2 )); then
+    echo "all $2 gate slots of this box are busy"
+  elif _gs_reserve_full "$1" "$2" "$3"; then
+    echo "$live of $2 gate slots of this box are busy, $(_gs_land_reserve) kept for land turns"
+  else
+    echo "$live of $2 gate slots of this box are busy"
+  fi
 }
 
 # One pass over the slots, under the guard. rc 0 when one is taken. Reads the
 # caller's land (gate_slot_acquire's local, 0 when unset) for the reserve.
 _gs_try() {  # <dir> <n>
-  local i f fd tmp who
+  local i f fd tmp who live _
+  # a live holder above the count still takes one of the <n> (SPL-8648)
+  read -r live _ <<<"$(_gs_live "$1")"
+  (( live < $2 )) || return 1
   _gs_reserve_full "$1" "$2" "${land:-0}" && return 1
   for ((i = 1; i <= $2; i++)); do
     f="$1/slot-$i"
@@ -362,9 +402,10 @@ _gs_is_land() {
   [[ -n "$tok" && -n "$st" && "$(cat "$st/push.token" 2>/dev/null)" == "$tok" ]]
 }
 
-_gs_holders() {  # <dir> <n> -> one "slot <i>: <agent> ... held <s>s" line each
-  local i pid st user agent since label now; now="$(date +%s)"
-  for ((i = 1; i <= $2; i++)); do
+_gs_holders() {  # <dir> <n> -> one "slot <i>: <agent> ... held <s>s" line each, above <n> too
+  local i pid st user agent since label now top; now="$(date +%s)"
+  top="$(_gs_top "$1")"; (( top > $2 )) || top="$2"
+  for ((i = 1; i <= top; i++)); do
     read -r pid st user agent since label <"$1/slot-$i.who" 2>/dev/null || continue
     [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
     echo "  slot $i: $agent ($user) pid $pid, ${label:-?}, held $((now - since))s"
@@ -427,7 +468,7 @@ _gs_poll() {  # <dir> <n>; reads the caller's land, reads and sets its tk, place
 gate_slot_acquire() {  # <label>
   GATE_SLOT_FD="" GATE_SLOT_FILE="" GATE_SLOT_WAITED=0
   local _GS_LABEL="${1:-gate}" n dir real g t t0="$SECONDS" said=-1 max tk="" place="0 0" land=0
-  local moved="$t0" best=-1
+  local moved="$t0" best=-1 c line last=""
   # a short pre-push part skipped its slot (SPL-7705): its own suite takes
   # none, and the marker ends here, so a run that suite starts queues again
   [[ "${SPL_GATE_SLOT_HELD:-}" == skip ]] && { unset SPL_GATE_SLOT_HELD; return 0; }
@@ -444,6 +485,8 @@ gate_slot_acquire() {  # <label>
   max="${SPL_GATE_SLOT_WAIT_MAX:-3600}"
   if _gs_is_land; then land=1 _GS_LABEL+=" [land turn]"; fi
   while :; do
+    # the count of this poll, not of the arrival (SPL-8648)
+    c="$(gate_slot_count 2>/dev/null)"; [[ "$c" =~ ^[1-9][0-9]*$ ]] && n="$c"
     flock "$g"
     if _gs_poll "$dir" "$n"; then exec {g}<&-; break; fi
     # a land waiter's cap counts from its last step up the line (SPL-8110)
@@ -463,9 +506,10 @@ gate_slot_acquire() {  # <label>
       return 0
     fi
     flock -u "$g"
-    if (( said < 0 || SECONDS - said >= 60 )); then
-      echo "gate-slot: all $n gate slots of this box are busy -- $_GS_LABEL waits ($((SECONDS - t0))s so far, place $((${place%% *} + 1)) of ${place##* } in line):"
-      _gs_holders "$dir" "$n"; said="$SECONDS"
+    line="$(_gs_busy "$dir" "$n" "$land")"
+    if (( said < 0 || SECONDS - said >= 60 )) || [[ "$line" != "$last" ]]; then
+      echo "gate-slot: $line -- $_GS_LABEL waits ($((SECONDS - t0))s so far, place $((${place%% *} + 1)) of ${place##* } in line):"
+      _gs_holders "$dir" "$n"; said="$SECONDS" last="$line"
     fi
     sleep "${SPL_GATE_SLOT_POLL:-3}"
   done

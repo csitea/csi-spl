@@ -323,5 +323,44 @@ touch "$T/ba2.go"; wait_event 20 has ba2.out || fail "12: gate ba2 never ended"
 two bn SPOOL_BOX_TAG=boxn SPL_GATE_SLOT_CNF="$T/box.yaml" SPL_GATE_SLOT_DIR="$T/slots-n"
 wait_event 20 has bn2.in && ! has bn1.out && pass "12: control: a box with no count runs two at once" || fail "12: control: gate bn2 waited: $(cat "$T/bn2.log")"
 touch "$T/bn1.go" "$T/bn2.go"; wait_event 20 has bn2.out || fail "12: gate bn2 never ended"
+
+# 13. SPL-8648: the count is read at each poll. A waiter that read 2 slots
+# printed "all 2 gate slots ... busy" next to one holder on a box whose RAM
+# gave 1 (c-557's push.out, n=1), and took a 2nd slot beside a live holder.
+printf 'env:\n  prepush:\n    gate_slots: 2\n    gate_slots_auto: true\n    cpus_per_check: 5\n    ram_gb_per_check: 8\n    gate_slots_max: 4\n' >"$T/auto.yaml"
+mem() { echo "MemAvailable: $1 kB" >"$T/mem13"; }  # 20000000 = 2 slots, 8388608 = 1
+A13=(SPL_GATE_SLOT_CNF="$T/auto.yaml" SPL_GATE_SLOT_MEMINFO="$T/mem13" SPL_GATE_SLOT_NPROC=20 SPL_GATE_SLOT_DIR="$T/slots-13")
+mem 20000000
+gate m1 "${A13[@]}"; wait_event 20 has m1.in || fail "13: gate m1 never started"
+gate m2 "${A13[@]}"; wait_event 20 has m2.in || fail "13: gate m2 never started"
+gate mw "${A13[@]}"
+wait_event 20 logs mw 'all 2 gate slots of this box are busy' || fail "13: control: mw never waited on 2 slots: $(cat "$T/mw.log")"
+mem 8388608
+wait_event 20 logs mw 'all 1 gate slots of this box are busy' && pass "13: the busy line names the count of that poll (2, then 1)" \
+  || fail "13: the busy line kept the count it read first: $(cat "$T/mw.log")"
+wait_event 20 logs mw 'slot 2: x-m2' && pass "13: it lists the holder of a slot above the new count" \
+  || fail "13: the holder of slot 2 is not listed: $(cat "$T/mw.log")"
+touch "$T/m2.go"; wait_event 20 has m2.out || fail "13: gate m2 never ended"
+wait_event 2 has mw.in && fail "13: mw took slot 2 beside m1 on a box of 1 slot" || pass "13: a freed slot above the count stays free while the box has 1"
+touch "$T/m1.go"
+wait_event 20 has mw.in && has m1.out && pass "13: mw starts once m1 is done" || fail "13: mw never started: $(cat "$T/mw.log")"
+touch "$T/mw.go"; wait_event 20 has mw.out || fail "13: gate mw never ended"
+# the count rises while one waits: the waiter takes the new slot at once
+mem 8388608
+gate u1 "${A13[@]}"; wait_event 20 has u1.in || fail "13: gate u1 never started"
+gate uw "${A13[@]}"
+wait_event 20 logs uw 'all 1 gate slots' || fail "13: control: uw never waited on 1 slot: $(cat "$T/uw.log")"
+mem 20000000
+wait_event 20 has uw.in && ! has u1.out && pass "13: a slot added while uw waits is taken at once" \
+  || fail "13: uw waited for u1 after the count rose to 2: $(cat "$T/uw.log")"
+touch "$T/u1.go" "$T/uw.go"; wait_event 20 has uw.out || fail "13: gate uw never ended"
+# a waiter held back by the land reserve (SPL-8230) says so, not "all busy"
+gate r1 SPL_GATE_SLOTS=2 SPL_GATE_SLOT_LAND_RESERVE=1 SPL_GATE_SLOT_DIR="$T/slots-13r"
+wait_event 20 has r1.in || fail "13: gate r1 never started"
+gate rw SPL_GATE_SLOTS=2 SPL_GATE_SLOT_LAND_RESERVE=1 SPL_GATE_SLOT_DIR="$T/slots-13r"
+wait_event 20 logs rw 'busy' || fail "13: control: rw never waited behind the reserve: $(cat "$T/rw.log")"
+logs rw '1 of 2 gate slots of this box are busy, 1 kept for land turns' && ! logs rw 'all 2' \
+  && pass "13: the reserve wait names 1 of 2 busy and 1 kept for land turns" || fail "13: the reserve wait line: $(cat "$T/rw.log")"
+touch "$T/r1.go" "$T/rw.go"; wait_event 20 has rw.out || fail "13: gate rw never ended"
 [[ "$fails" -eq 0 ]] || { echo "gate-slot: $fails failure(s)"; exit 1; }
 echo "gate-slot: all passed"

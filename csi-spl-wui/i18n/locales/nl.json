@@ -1890,6 +1890,8 @@
     "col_key": "Sleutel",
     "col_title": "Titel",
     "col_resize": "Breedte van kolom {col} aanpassen",
+    "col_move_hint": "Sleep om kolom {col} te verplaatsen (of Alt+Shift+pijl links/rechts)",
+    "col_order_reset": "Kolomvolgorde herstellen",
     "comment_hint": "Enter voor een nieuwe regel · Ctrl+Enter of Cmd+Enter om te versturen",
     "comment_hint_enter": "Enter verstuurt, Shift+Enter voegt een regel toe"
   },

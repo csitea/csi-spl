@@ -105,7 +105,7 @@ archived discussion is another lane's work and is not described here.
 | FR-AW-001 | a queued row whose discussion is archived is declined, not placed; its sender and the holder are told | Implemented — SPL-4955 |
 | FR-AW-002 | a lane bound to an archived topic by `Ask-Topic:`, `Task:`, `Topic:` or `Discussion:` is released, its open issue `onhold`; a seat that answers a whole workspace is never closed by one topic | Implemented — SPL-4955 |
 | FR-AW-003 | an archived topic with queue rows declined for the archive gets one new discussion in its channel, listing them (declined rows only; issues follow at archive time, FR-AW-004) | Implemented — SPL-4955; issue move superseded by FR-AW-004 — SPL-5284 |
-| FR-AW-004 | archiving a discussion closes its open issues (`diss`) in the same transaction; unarchiving puts each back to its previous status unless it was changed in between; deleting it deletes its open issues; any ONE linked discussion decides; a channel archive (its creator's, or an admin's from the workspace settings), unarchive or delete does the same for its topics | Implemented — SPL-5284 |
+| FR-AW-004 | archiving a discussion closes its open issues (`diss`) in the same transaction, except an issue that also links another live discussion ([spec.md section 8](spec.md#8-an-archive-leaves-open-an-issue-moved-to-a-live-discussion-spl-8715), SPL-8715); unarchiving puts each back to its previous status unless it was changed in between; deleting it deletes its open issues; any ONE linked discussion decides; a channel archive (its creator's, or an admin's from the workspace settings), unarchive or delete does the same for its topics | Implemented — SPL-5284 |
 | FR-AW-005 | each closed or reopened issue gets an `issue` update frame and one comment naming the discussion, on the topic, box and channel paths alike; a deleted one an `issue` delete frame | Implemented — SPL-5284 |
 
 ## An issue follows its discussion (SPL-5284)
@@ -121,7 +121,9 @@ The owner, HUM-10, t1 fcf09921, 2026-11-11:
 > related to it and which were in this status should be reopened and changed back to To Do or Work
 > in Progress (whatever the previous status was).
 
-Poll 063a4bdd (same topic): an issue linked to several discussions follows any ONE of them (1 B);
+Poll 063a4bdd (same topic): an issue linked to several discussions follows any ONE of them (1 B;
+since SPL-8715 an archive leaves open an issue that also links a live discussion, owner msg 3a74f48a,
+[spec.md section 8](spec.md#8-an-archive-leaves-open-an-issue-moved-to-a-live-discussion-spl-8715));
 a deleted discussion deletes its open issues, it no longer moves them to the backlog (2 A); a
 discussion undelete is its own lane (3 A).
 

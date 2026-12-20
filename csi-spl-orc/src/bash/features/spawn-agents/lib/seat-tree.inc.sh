@@ -107,10 +107,18 @@ seat_tree_end() {  # SNAPSHOT
 # once more when it ends on an error, so the tree is ended from its top: the
 # highest ancestor whose own argv names this id, as a launcher script with the
 # id as its first argument or as the relay's SPOOL_AGENT_ID='<id>' word.
+# The climb stops at the caller's own ancestors (SPL-8649): the walk below a
+# top skips only that chain, so a top inside it took the caller's siblings.
+# A CLI started under the caller (a test's fixture) whose id is the caller's
+# own lane matched the lane's real launcher (`spawn-claude.sh c-567`), and the
+# close ended the gate's tee and the feature runner's jobs: rc 141, n=5 on
+# one box, each lane's id a fixture id of test-tmux-close-window-windowless.
 seat_top_of() {  # PID ID
-  local p="$1" top="$1" a
+  local p="$1" top="$1" a self
   local rx="(^| |/)(spawn|restore)-[a-z-]+\.sh'? '?$2'?( |\$)|SPOOL_AGENT_ID='$2'"
+  self="$(seat_self_chain)"
   while p="$(proc_ppid_of "$p")" && [[ -n "$p" && "$p" != 0 && "$p" != 1 ]]; do
+    [[ "$self" == *" $p "* ]] && break
     # A tmux server keeps the argv that started it, maybe this seat's launcher:
     # it is never a seat's top, it holds other windows.
     [[ "$(cat "/proc/$p/comm" 2>/dev/null)" == tmux* ]] && break

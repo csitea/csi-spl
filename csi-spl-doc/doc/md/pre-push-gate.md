@@ -375,6 +375,15 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   `PUSH_*`, `SPL_PUSH_MASTER_*` and `SPL_GATE_SLOT_PRIO`, as CI has none;
   `SPL_GATE_SLOT_HELD` stays (`_pp_test_env_drop`, SPL-8504, test
   `check-pre-push-test-env.tst.sh`).
+- **A test never ends the gate around it** (SPL-8649): a seat close
+  (`seat_top_of`, `spawn-agents/lib/seat-tree.inc.sh`) climbs from a CLI to
+  its launcher, but never into the closer's own ancestors. Before, a
+  windowless-close test whose fixture id was the running lane's own id
+  climbed through the test and the gate to the lane's real
+  `spawn-claude.sh <id>`, and ended its siblings: the gate's tee (the gate
+  then died of SIGPIPE, rc 141, no `self-check:` line) and the feature
+  runner's other jobs (no `.rc` file, read as rc 99). n=5 on one box.
+  Test `spawn-agents/tests/test-seat-top-caller-chain.sh`.
 - **The iac-cross part** runs the csi-spl-iac tests that read files of
   other parts, when a push touches those files but not the iac part's own
   paths (the whole iac suite runs them then). Each test has a row in

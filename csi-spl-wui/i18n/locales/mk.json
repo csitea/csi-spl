@@ -4580,7 +4580,7 @@
       "kpi_deploys_value": "{dev} во dev, {prd} во prd",
       "filters_label": "Филтри на изданијата",
       "range_label": "Период",
-      "range_today": "Денес",
+      "range_24h": "Последните 24 часа",
       "range_7d": "Последните 7 дена",
       "range_30d": "Последните 30 дена",
       "range_90d": "Последните 90 дена",

@@ -1,5 +1,6 @@
 <!-- Spec 143 2.2 T023 (SPL-2787): the Releases tab's filter bar. The range
-     pills (Today, 7 days, 30 days, 90 days; one is always on), the kind and
+     pills (Last 24h, 7 days, 30 days, 90 days; one is always on; a click on
+     Last 24h while it is on emits it again, SPL-8658), the kind and
      area pills (any number on; none = all), and the search box. The kind and
      area pills are a label cloud (spec 143 2.2.1, SPL-3796): with the counts
      of the range, each pill's size step grows with its commits, the most

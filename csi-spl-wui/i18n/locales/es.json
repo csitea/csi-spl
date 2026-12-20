@@ -4580,7 +4580,7 @@
       "kpi_deploys_value": "{dev} en dev, {prd} en prd",
       "filters_label": "Filtros de versiones",
       "range_label": "Periodo",
-      "range_today": "Hoy",
+      "range_24h": "Últimas 24 horas",
       "range_7d": "Últimos 7 días",
       "range_30d": "Últimos 30 días",
       "range_90d": "Últimos 90 días",

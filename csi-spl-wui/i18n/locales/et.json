@@ -4580,7 +4580,7 @@
       "kpi_deploys_value": "{dev} dev-is, {prd} prd-s",
       "filters_label": "Väljalasete filtrid",
       "range_label": "Ajavahemik",
-      "range_today": "Täna",
+      "range_24h": "Viimased 24 tundi",
       "range_7d": "Viimased 7 päeva",
       "range_30d": "Viimased 30 päeva",
       "range_90d": "Viimased 90 päeva",

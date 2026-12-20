@@ -4580,7 +4580,7 @@
       "kpi_deploys_value": "{dev} na dev, {prd} na prd",
       "filters_label": "Filtre vydaní",
       "range_label": "Časové obdobie",
-      "range_today": "Dnes",
+      "range_24h": "Posledných 24 hodín",
       "range_7d": "Posledných 7 dní",
       "range_30d": "Posledných 30 dní",
       "range_90d": "Posledných 90 dní",

@@ -4580,7 +4580,7 @@
       "kpi_deploys_value": "{dev} pe dev, {prd} pe prd",
       "filters_label": "Filtre pentru versiuni",
       "range_label": "Interval de timp",
-      "range_today": "Astăzi",
+      "range_24h": "Ultimele 24 de ore",
       "range_7d": "Ultimele 7 zile",
       "range_30d": "Ultimele 30 de zile",
       "range_90d": "Ultimele 90 de zile",

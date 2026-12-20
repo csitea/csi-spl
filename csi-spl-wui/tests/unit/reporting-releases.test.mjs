@@ -125,12 +125,27 @@ async function mount(mod, props) {
 describe('reporting-releases helpers', () => {
   const NOW = Date.UTC(2026, 9, 21, 15, 30, 12)
 
-  it('a range pill is a window from the UTC midnight of its first day to now', () => {
-    assert.deepEqual(R.releaseWindow('today', NOW), { from: '2026-10-21T00:00:00Z', to: '2026-10-21T15:30:13Z', days: 1 })
+  it('a day pill is a window from the UTC midnight of its first day to now', () => {
     assert.equal(R.releaseWindow('7d', NOW).from, '2026-10-15T00:00:00Z')
     assert.equal(R.releaseWindow('90d', NOW).days, 90)
     assert.equal(R.releaseWindow('nonsense', NOW).days, 7, 'an unknown range is the default, 7 days')
     assert.equal(R.RELEASE_RANGE_DEFAULT, '7d')
+  })
+
+  it('SPL-8658: the first pill is Last 24h, the 24 hours before now (CONTROL: not since UTC midnight)', () => {
+    assert.deepEqual([...R.RELEASE_RANGES], ['24h', '7d', '30d', '90d'])
+    assert.equal(en.reporting.releases.range_24h, 'Last 24h')
+    assert.deepEqual(R.releaseWindow('24h', NOW), { from: '2026-10-20T15:30:12Z', to: '2026-10-21T15:30:13Z', days: 1 })
+    assert.notEqual(R.releaseWindow('24h', NOW).from, '2026-10-21T00:00:00Z', 'the window is not since the UTC midnight')
+    const later = NOW + 47 * 60000
+    assert.equal(R.releaseWindow('24h', later).from, '2026-10-20T16:17:12Z', 'a later click moves the window with it')
+    assert.deepEqual(R.releaseWindow('today', NOW), R.releaseWindow('24h', NOW), 'the old today id is the 24h pill')
+    assert.equal(R.releaseRangeOf('today'), '24h')
+    assert.equal(R.releaseRangeOf('30d'), '30d')
+    assert.equal(R.releaseRangeOf('nonsense'), '7d')
+    const d = R.mockReleaseReport('/v1/reporting/releases/daily' + R.releaseQuery(R.releaseWindow('24h', NOW)), NOW)
+    assert.equal(d.total_commits, 47, 'the mock commits every half hour from the hour: 47 since 15:30:12 yesterday')
+    assert.equal(R.releaseSummary(d, R.releaseWindow('24h', NOW).days).perDay, 47, 'per day divides by one day')
   })
 
   it('the query carries only what is set', () => {
@@ -342,6 +357,17 @@ describe('T023 ReleasesFilterBar', () => {
     assert.equal(byTest(root, 'releases-range-30d')[0].props['aria-pressed'], 'false')
     byTest(root, 'releases-range-30d')[0].props.onClick()
     assert.deepEqual(got, [['range', '30d']])
+    app.unmount()
+  })
+
+  it('SPL-8658: the first pill reads Last 24h; a click on it while it is on emits it again', async () => {
+    const { root, got, app } = await bar({ range: '24h' })
+    const pill = byTest(root, 'releases-range-24h')[0]
+    assert.equal(pill.props['aria-pressed'], 'true')
+    assert.equal(textOf(pill), 'Last 24h')
+    assert.equal(byTest(root, 'releases-range-today').length, 0)
+    pill.props.onClick()
+    assert.deepEqual(got, [['range', '24h']])
     app.unmount()
   })
 

@@ -4580,7 +4580,7 @@
       "kpi_deploys_value": "dev'de {dev}, prd'de {prd}",
       "filters_label": "Sürüm filtreleri",
       "range_label": "Zaman aralığı",
-      "range_today": "Bugün",
+      "range_24h": "Son 24 saat",
       "range_7d": "Son 7 gün",
       "range_30d": "Son 30 gün",
       "range_90d": "Son 90 gün",

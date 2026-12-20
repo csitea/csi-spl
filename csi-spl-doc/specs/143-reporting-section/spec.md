@@ -196,7 +196,8 @@ The Releases tab features three integrated UI sections:
    - Deploys count (`dev` vs `prd`).
    - SPL-4811 (owner HUM-10, t1 c7c44497, msg 60441a88: "one row only - aka first the value space space - space space - WHAT it is"): each card is one line, the value first, then `"  -  "` (`white-space: pre`, hidden from screen readers), then the label: `215  -  Releases`, `252 on dev, 252 on prd  -  Deploys`. A card is as wide as its line; the cards wrap as whole cards. A card wider than the page (a long locale on a narrow phone, e.g. Finnish at 320 px: `3 dev-ympäristössä, 3 prd-ympäristössä  -  Käyttöönotot`) wraps inside itself and keeps its label inside its border (R7 c-137 W1). The dash, like the title row's `>>`, is `user-select: none`, so a copy reads `3 on dev, 3 on prd Deploys` (R7 W2). (`ReportingReleasesSummary.vue`, e2e `reporting.test.mjs` T6, T6 `320px fi`). Monitoring -> Tokens has summary cards of this kind (`MonitoringTokensSummary.vue`, label above value, a sub line); they keep their shape.
 2. **Filter & Time Range Control Bar**:
-   - **Time Range Selector**: `Today`, `Last 7 Days` (default), `Last 30 Days`, `Last 90 Days`, `Custom Range`.
+   - **Time Range Selector**: `Last 24h`, `Last 7 Days` (default), `Last 30 Days`, `Last 90 Days`, `Custom Range`.
+   - SPL-8658 (owner HUM-10, t1 9905b668, msgs af8062e1, 07db6e7d, 5d652fa5: "It should read Last 24h", "it should fetch the readings for the last 24h from the click aka now"): the first pill, `Last 24h` (id `24h`; the old id `today` maps to it), is a rolling window, the 24 hours before the click, not the UTC day since 00:00Z. The window is taken at the click and read fresh from the hub; a click on the pill while it is on reads again with a new now. Commits per day divides by one day. The day pills keep their UTC-midnight start. (`releaseWindow` in `reporting-releases.ts`, `pickRange` in `pages/reporting/releases.vue`, `reporting-releases.test.mjs`.)
    - **Kind Selector**: Multi-select pills (`feat`, `fix`, `docs`, `chore`, `perf`, `refactor`, `ci`, `test`).
    - **Area Selector**: Multi-select pills (`orc`, `api`, `wui`, `iac`, `cnf`, `doc`, `rdb`).
    - **Search Input**: Live filter across commit subject, SHA, version tag, and Lay/Tech summaries.
@@ -947,8 +948,8 @@ Currency costs strictly follow the S3 paid-AI month read architecture (`cost_ai_
 ### 8.5 Label Cloud Presentation & Time Windows
 
 1. **Preset Time Ranges**:
-   The Releases tab supports four preset ranges (`RELEASE_RANGES = ['today', '7d', '30d', '90d']` in `reporting-releases.ts:35`):
-   - `Today` (current UTC day since 00:00Z; tokens live, currency unpriced until day close)
+   The Releases tab supports four preset ranges (`RELEASE_RANGES = ['24h', '7d', '30d', '90d']` in `reporting-releases.ts`):
+   - `Last 24h` (rolling, the 24 hours before the click, SPL-8658; it spans two UTC days: tokens live, the currency of the day not yet closed unpriced until day close)
    - `Last 7 Days` (default)
    - `Last 30 Days`
    - `Last 90 Days`

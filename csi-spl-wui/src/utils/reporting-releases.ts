@@ -54,11 +54,23 @@ export type ReleaseQuery = {
 export type DeployChip = { env: string, component: string, version: string, time: string, failed: boolean, repo: string }
 type ReportApi = Parameters<typeof withSessionRetry>[0] & { mock?: boolean, base?: string, token?: string, credentials?: RequestCredentials }
 
-/** The range pills in display order, and the default. */
-export const RELEASE_RANGES = Object.freeze(['today', '7d', '30d', '90d'] as const)
+/**
+ * The range pills in display order, and the default. '24h' (SPL-8658, owner
+ * t1 9905b668: "Last 24h", "from the click aka now") is a rolling window,
+ * the 24 hours before the click; the day pills start at a UTC midnight.
+ */
+export const RELEASE_RANGES = Object.freeze(['24h', '7d', '30d', '90d'] as const)
 export type ReleaseRange = typeof RELEASE_RANGES[number]
 export const RELEASE_RANGE_DEFAULT: ReleaseRange = '7d'
-const RANGE_DAYS: Record<ReleaseRange, number> = { today: 1, '7d': 7, '30d': 30, '90d': 90 }
+/** The rolling pill: a click on it while it is on reads again with a new now. */
+export const RELEASE_RANGE_ROLLING: ReleaseRange = '24h'
+const RANGE_DAYS: Record<ReleaseRange, number> = { '24h': 1, '7d': 7, '30d': 30, '90d': 90 }
+
+/** A range id as the pills know it: the old 'today' is the 24h pill now. */
+export function releaseRangeOf(range: unknown): ReleaseRange {
+  const r = range === 'today' ? RELEASE_RANGE_ROLLING : range
+  return (RELEASE_RANGES as readonly unknown[]).includes(r) ? r as ReleaseRange : RELEASE_RANGE_DEFAULT
+}
 
 /** The kind and area pills (spec 143 2.2). */
 export const RELEASE_KINDS = Object.freeze(['feat', 'fix', 'docs', 'chore', 'perf', 'refactor', 'ci', 'test'])
@@ -73,13 +85,15 @@ const DAY_MS = 86400000
 const isoS = (ms: number): string => isoSeconds(new Date(ms))
 
 /**
- * The window of a range pill: from the UTC midnight that starts its first
- * day to now (a second past, so a commit of this second is in). Today is one
- * day; 7d is today and the six days before it.
+ * The window of a range pill, to now (a second past, so a commit of this
+ * second is in). 24h is rolling: from now less 24 hours, one day for the
+ * per-day figure. A day pill starts at the UTC midnight of its first day:
+ * 7d is today and the six days before it.
  */
 export function releaseWindow(range: string, now: number): { from: string, to: string, days: number } {
-  const days = RANGE_DAYS[range as ReleaseRange] || RANGE_DAYS[RELEASE_RANGE_DEFAULT]
-  const start = Math.floor(now / DAY_MS) * DAY_MS - (days - 1) * DAY_MS
+  const r = releaseRangeOf(range)
+  const days = RANGE_DAYS[r]
+  const start = r === RELEASE_RANGE_ROLLING ? now - DAY_MS : Math.floor(now / DAY_MS) * DAY_MS - (days - 1) * DAY_MS
   return { from: isoS(start), to: isoS(now + 1000), days }
 }
 

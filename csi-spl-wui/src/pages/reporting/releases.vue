@@ -19,10 +19,10 @@
     <ReportingReleasesSummary :summary="summary" />
     <ReleasesFilterBar
       v-if="state !== 'unconfigured'"
-      v-model:range="range" v-model:kinds="kinds" v-model:areas="areas" v-model:search="search"
+      :range="range" v-model:kinds="kinds" v-model:areas="areas" v-model:search="search"
       :kind-counts="cloud?.kinds" :area-counts="cloud?.areas"
       :projects="projects?.projects" :project="project?.slug" :repo="pick.repo" :repo-counts="repoCounts"
-      @update:project="pickProject" @update:repo="pickRepo"
+      @update:range="pickRange" @update:project="pickProject" @update:repo="pickRepo"
     />
 
     <p v-if="state === 'unconfigured'" class="muted" data-test="releases-unconfigured">{{ t('reporting.releases.unconfigured') }}</p>
@@ -48,7 +48,7 @@ import ReportingReleasesSummary from '~/components/reporting/ReportingReleasesSu
 import ReleasesFilterBar from '~/components/reporting/ReleasesFilterBar.vue'
 import ReleasesDailyList from '~/components/reporting/ReleasesDailyList.vue'
 import {
-  labelCounts, mergeCommitPages, RELEASE_PAGE, RELEASE_RANGE_DEFAULT, releaseDayGroups, releasePickOf, releasePickQuery, releaseProjectOf,
+  labelCounts, mergeCommitPages, RELEASE_PAGE, RELEASE_RANGE_DEFAULT, RELEASE_RANGE_ROLLING, releaseDayGroups, releasePickOf, releasePickQuery, releaseProjectOf,
   releaseProjectsRead, releaseQuery, releaseReportRead, releaseSummary, releaseWindow,
   type ReleaseCommit, type ReleaseCommits, type ReleaseDaily, type ReleasePick, type ReleaseProjects,
 } from '~/utils/reporting-releases'
@@ -101,6 +101,12 @@ function pickProject(slug: string) {
   go({ project: slug === projects.value?.default ? '' : slug, repo: '' })
 }
 const pickRepo = (repo: string) => go({ project: pick.value.project, repo })
+/* SPL-8658: the window is taken at the click (load() reads Date.now()); a click
+   on the Last 24h pill while it is on reads again, the 24 h before this click */
+function pickRange(r: string) {
+  if (r === range.value && r === RELEASE_RANGE_ROLLING) void load()
+  else range.value = r
+}
 
 /* the URL's pick, checked against the list; a stale one is replaced by the default */
 function syncPick() {

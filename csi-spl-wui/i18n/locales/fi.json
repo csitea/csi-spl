@@ -4580,7 +4580,7 @@
       "kpi_deploys_value": "{dev} dev-ympäristössä, {prd} prd-ympäristössä",
       "filters_label": "Julkaisujen suodattimet",
       "range_label": "Aikaväli",
-      "range_today": "Tänään",
+      "range_24h": "Viimeiset 24 tuntia",
       "range_7d": "Viimeiset 7 päivää",
       "range_30d": "Viimeiset 30 päivää",
       "range_90d": "Viimeiset 90 päivää",

@@ -4580,7 +4580,7 @@
       "kpi_deploys_value": "{dev} на dev, {prd} на prd",
       "filters_label": "Фильтры релизов",
       "range_label": "Период",
-      "range_today": "Сегодня",
+      "range_24h": "Последние 24 часа",
       "range_7d": "Последние 7 дней",
       "range_30d": "Последние 30 дней",
       "range_90d": "Последние 90 дней",

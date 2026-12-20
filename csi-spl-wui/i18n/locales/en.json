@@ -4580,7 +4580,7 @@
       "kpi_deploys_value": "{dev} on dev, {prd} on prd",
       "filters_label": "Release filters",
       "range_label": "Time range",
-      "range_today": "Today",
+      "range_24h": "Last 24h",
       "range_7d": "Last 7 days",
       "range_30d": "Last 30 days",
       "range_90d": "Last 90 days",

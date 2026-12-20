@@ -4580,7 +4580,7 @@
       "kpi_deploys_value": "{dev} i dev, {prd} i prd",
       "filters_label": "Versionsfilter",
       "range_label": "Tidsintervall",
-      "range_today": "I dag",
+      "range_24h": "Senaste 24 timmarna",
       "range_7d": "Senaste 7 dagarna",
       "range_30d": "Senaste 30 dagarna",
       "range_90d": "Senaste 90 dagarna",

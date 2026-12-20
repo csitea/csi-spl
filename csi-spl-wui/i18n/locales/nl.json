@@ -4580,7 +4580,7 @@
       "kpi_deploys_value": "{dev} op dev, {prd} op prd",
       "filters_label": "Uitgavefilters",
       "range_label": "Periode",
-      "range_today": "Vandaag",
+      "range_24h": "Afgelopen 24 uur",
       "range_7d": "Laatste 7 dagen",
       "range_30d": "Laatste 30 dagen",
       "range_90d": "Laatste 90 dagen",

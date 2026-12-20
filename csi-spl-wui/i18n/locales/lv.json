@@ -4580,7 +4580,7 @@
       "kpi_deploys_value": "{dev} dev vidē, {prd} prd vidē",
       "filters_label": "Laidienu filtri",
       "range_label": "Laika posms",
-      "range_today": "Šodien",
+      "range_24h": "Pēdējās 24 stundas",
       "range_7d": "Pēdējās 7 dienas",
       "range_30d": "Pēdējās 30 dienas",
       "range_90d": "Pēdējās 90 dienas",

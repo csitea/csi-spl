@@ -11,7 +11,7 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
 
-// askBriefUpload handles a queue op's --brief (SPL-8520, rdb 0403): the file
+// askBriefUpload handles a queue op's --brief (SPL-8520, rdb 0406): the file
 // goes into the local blob store, up to the hub (POST /v1/files), and its
 // sha256 becomes BriefSHA. The hub then lets any box of the tenant read the
 // blob while an ask names it, so the placer on another box finds the brief.

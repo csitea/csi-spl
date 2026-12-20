@@ -116,7 +116,7 @@ type AskRow struct {
 	Gen         int64    `json:"gen,omitempty"`
 	DedupeKey   string   `json:"dedupe_key,omitempty"`
 	IssueKey    string   `json:"issue_key,omitempty"` // od enqueue; a queued spawn request's issue too (SPL-8520)
-	BriefSHA    string   `json:"brief_sha,omitempty"` // rdb 0403: a queued spawn request's brief blob, any box of the tenant reads it
+	BriefSHA    string   `json:"brief_sha,omitempty"` // rdb 0406: a queued spawn request's brief blob, any box of the tenant reads it
 	VendorAllow string   `json:"vendor_allow,omitempty"`
 	Needs       string   `json:"needs,omitempty"`
 	NotBy       []string `json:"not_by,omitempty"`
@@ -136,7 +136,7 @@ type askUpdate struct {
 	Flag      string `json:"flag"`      // queue: urgent | bypass
 	FlagMsg   string `json:"flag_msg"`  // queue, bypass: the owner message id
 	IssueKey  string `json:"issue_key"` // queue: the lane's issue, SPL-n (SPL-8520)
-	BriefSHA  string `json:"brief_sha"` // queue: the brief's sha256 hub blob (rdb 0403)
+	BriefSHA  string `json:"brief_sha"` // queue: the brief's sha256 hub blob (rdb 0406)
 	Role      string `json:"role"`
 	All       bool   `json:"all"`
 	Free      bool   `json:"free"`   // list, role od: only the jobs a seat could lock now

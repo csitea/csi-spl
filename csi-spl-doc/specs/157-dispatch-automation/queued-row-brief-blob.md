@@ -23,7 +23,7 @@ Measured on deb at origin/master c5e3c97a0, n=47
 
 | layer | change |
 |---|---|
-| rdb 0403 | `fleet_asks.brief_sha`: `""` or a sha256 file id (the 0183 `issue_key` column already existed) |
+| rdb 0406 | `fleet_asks.brief_sha`: `""` or a sha256 file id (the 0183 `issue_key` column already existed) |
 | hub, `ask_op queue` | takes `issue_key` and `brief_sha`; `""` keeps the stored value; refused on any other op; the list answer returns both |
 | hub, `GET /v1/files/{id}` | a box of the tenant may read a blob that a fleet ask names as its brief (`askBriefHeld`), whichever box queued it; box-wui still may not |
 | hub, retention | keeps a blob while an ask names it (`fileKept`); a closed ask is pruned 7 days after it closed |

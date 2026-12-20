@@ -17,7 +17,7 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
 
-// SPL-8520 (split from SPL-8503, rdb 0403): a queued spawn request carries
+// SPL-8520 (split from SPL-8503, rdb 0406): a queued spawn request carries
 // its issue key and its brief, and the brief is a hub blob ANY box of the
 // tenant reads. Measured before the fix (deb, n=47): every queued row had an
 // empty issue_key and its brief only in the enqueuing box's briefs dir, so a

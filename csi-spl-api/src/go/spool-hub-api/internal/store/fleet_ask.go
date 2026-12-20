@@ -86,7 +86,7 @@ type FleetAsk struct {
 	Gen         int64     // +1 on every lock and release: the fence renew, done, decline and release carry
 	DedupeKey   string    // one open row per (kind, dedupe_key)
 	IssueKey    string    // the spec 135 card, SPL-n; "" until filed (od enqueue; a queue op sets it too, SPL-8520)
-	BriefSHA    string    // a queued spawn request's brief, a sha256 hub blob any box of the tenant reads (rdb 0403); "" = none
+	BriefSHA    string    // a queued spawn request's brief, a sha256 hub blob any box of the tenant reads (rdb 0406); "" = none
 	VendorAllow string    // "" | claude | grok
 	Needs       string    // "" | box:<box> | prd
 	NotBy       []string  // the harnesses that refused it: lock-next skips them
@@ -127,7 +127,7 @@ type AskUpdate struct {
 	Fleet, AskID, Op, By, Reason string
 	Placement                    string // AskQueue: "<vendor>:<slug>", "" keeps the stored one
 	Class, Flag, FlagMsg         string // AskQueue: "" keeps the stored one (rdb 0195)
-	IssueKey, BriefSHA           string // AskQueue: "" keeps the stored one (SPL-8520, rdb 0403)
+	IssueKey, BriefSHA           string // AskQueue: "" keeps the stored one (SPL-8520, rdb 0406)
 	Gen                          int64  // role od: the holder's fence (renew, done, decline, release)
 	Refuse                       string // role od release: the holder's harness joins not_by
 }
@@ -137,7 +137,7 @@ var (
 	AskIDRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	// AskPlacementRe is 0180's placement: "" or <vendor>:<slug>.
 	AskPlacementRe = regexp.MustCompile(`^([a-z]{2,16}:[a-z0-9][a-z0-9._-]{0,63})?$`)
-	// AskBriefSHARe is 0403's brief_sha: "" or a sha256 file id.
+	// AskBriefSHARe is 0406's brief_sha: "" or a sha256 file id.
 	AskBriefSHARe = regexp.MustCompile(`^([0-9a-f]{64})?$`)
 )
 

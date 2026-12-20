@@ -6,7 +6,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// A queued spawn request's brief (SPL-8520, rdb 0403): the enqueuing box
+// A queued spawn request's brief (SPL-8520, rdb 0406): the enqueuing box
 // puts the brief as a hub blob and names its sha256 on the ask (ask_op queue
 // brief_sha). The placer moves between the fleet's boxes, so the blob is
 // readable by ANY box of the tenant while an ask names it, not only by the
@@ -41,7 +41,7 @@ func (s *Memory) AskBriefHeld(_ context.Context, tenant, fileID string) (bool, e
 }
 
 // AskBriefHeld is the Postgres driver's AskBriefs: one EXISTS in the tenant
-// scope over fleet_asks.brief_sha (rdb 0403, its partial index).
+// scope over fleet_asks.brief_sha (rdb 0406, its partial index).
 func (s *Postgres) AskBriefHeld(ctx context.Context, tenant, fileID string) (bool, error) {
 	if fileID == "" {
 		return false, nil

@@ -1,4 +1,4 @@
--- 0403_fleet_asks_brief_sha.sql - a queued spawn request names its brief
+-- 0406_fleet_asks_brief_sha.sql - a queued spawn request names its brief
 -- (SPL-8520, split from SPL-8503). Forward-only, additive, idempotent.
 --
 --   fleet_asks.brief_sha  the sha256 file id of the lane brief, put as a hub

@@ -84,7 +84,7 @@ type AskArgs struct {
 	Above    string
 	Below    string
 	OwnerMsg string
-	// queue (SPL-8520, rdb 0403): the brief as a hub blob any box of the
+	// queue (SPL-8520, rdb 0406): the brief as a hub blob any box of the
 	// fleet reads; BriefFile is blobbed and uploaded first and names BriefSHA
 	BriefSHA  string
 	BriefFile string

@@ -3,7 +3,7 @@
 #
 # do_spl_spawn_enqueue queues a SPAWN_PLACE ask with its brief's Issue: key
 # and the brief itself, put as a hub blob (`spool ask queue --issue SPL-n
-# --brief <file>`, rdb 0403: the row's brief_sha). The hub lets ANY box of the
+# --brief <file>`, rdb 0406: the row's brief_sha). The hub lets ANY box of the
 # fleet read that blob while an ask names it. The placer moves between boxes
 # about every 30 min, and before this every placer not on the enqueuing box
 # was blind to the row's brief (measured on deb, n=47: all 47 queued rows had

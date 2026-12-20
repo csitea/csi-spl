@@ -120,7 +120,7 @@ func askPositionFlags(fs *flag.FlagSet) (above, below, ownerMsg *string) {
 	return above, below, ownerMsg
 }
 
-// askBriefFlags declares the queue op's brief flags (SPL-8520, rdb 0403): a
+// askBriefFlags declares the queue op's brief flags (SPL-8520, rdb 0406): a
 // brief any box of the fleet reads from the hub, so a placer on another box
 // than the enqueuer's finds it.
 func askBriefFlags(fs *flag.FlagSet) (sha, file *string) {

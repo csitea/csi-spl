@@ -604,18 +604,44 @@ export function uniqSorted(vals) {
   return [...new Set(vals.filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
 }
 
-/** The workspaces in the answer, each once by id, shown by name (else the id), sorted by name (SPL-4705). */
-function laneWorkspaceChoices(lanes) {
-  const byId = new Map()
-  for (const l of lanes) if (l.workspace && !byId.has(l.workspace)) byId.set(l.workspace, l.workspaceName || l.workspace)
-  return [...byId].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+/**
+ * The Workspace select's choices: the workspaces in the answer plus every
+ * workspace of the viewer (`viewer`, the session's memberships, the list the
+ * top-left switcher shows; owner HUM-10, t1 593d3c3c msg 4d0cb15d, SPL-8706),
+ * each once by id (case ignored; a lane's spelling wins, the filter matches
+ * it), shown by name (else the id), sorted by name (SPL-4705). A workspace
+ * with no lane is offered and filters to an empty sheet.
+ * @param {{ workspace?: string, workspaceName?: string }[]} lanes
+ * @param {{ id?: string, name?: string, label?: string }[]} [viewer]
+ */
+function laneWorkspaceChoices(lanes, viewer = []) {
+  const byKey = new Map()
+  for (const l of lanes) {
+    const k = String(l.workspace || '').toLowerCase()
+    if (k && !byKey.has(k)) byKey.set(k, { id: l.workspace, name: l.workspaceName || l.workspace })
+  }
+  for (const w of Array.isArray(viewer) ? viewer : []) {
+    const id = w && typeof w.id === 'string' ? w.id.trim() : ''
+    const k = id.toLowerCase()
+    if (!k) continue
+    const name = (typeof w.name === 'string' && w.name.trim()) || (typeof w.label === 'string' && w.label.trim()) || ''
+    const hit = byKey.get(k)
+    if (!hit) byKey.set(k, { id, name: name || id })
+    else if (name && hit.name === hit.id) hit.name = name
+  }
+  return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
 }
 
-/** Each select's choices: the distinct non-empty values in the answer, sorted (prio 1 first). */
-export function laneFilterChoices(lanes) {
+/**
+ * Each select's choices: the distinct non-empty values in the answer, sorted
+ * (prio 1 first); the Workspace select adds every workspace of the viewer.
+ * @param {object[]} lanes
+ * @param {{ id?: string, name?: string, label?: string }[]} [viewerWorkspaces]
+ */
+export function laneFilterChoices(lanes, viewerWorkspaces = []) {
   const uniq = uniqSorted
   return { box: uniq(lanes.map((l) => l.box)), priority: uniq(lanes.map((l) => (l.priority ? String(l.priority) : ''))),
-    vendor: uniq(lanes.map((l) => l.vendor)), state: uniq(lanes.map(laneState)), workspace: laneWorkspaceChoices(lanes) }
+    vendor: uniq(lanes.map((l) => l.vendor)), state: uniq(lanes.map(laneState)), workspace: laneWorkspaceChoices(lanes, viewerWorkspaces) }
 }
 
 /**

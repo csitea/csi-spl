@@ -31,7 +31,9 @@
      shows a dash and sorts last.
      Workspace filter (SPL-4705; owner HUM-10, t1 0ea86216, msg c50a260f):
      a select under the Workspace column offering the answer's workspaces
-     by name and matching on the row's id. Column order (3.36, SPL-6996;
+     by name and matching on the row's id; it also offers every workspace
+     of the viewer, the top-left switcher's list (SPL-8706; owner HUM-10,
+     t1 593d3c3c, msg 4d0cb15d): one with no lane filters to an empty sheet. Column order (3.36, SPL-6996;
      owner HUM-10, t1 5b4dde68, msgs d9cca925 and 53805809): Workspace is
      the first column and Scope the last (it was 3.13's "stays last").
      Deep link (3.9, SPL-4206; owner HUM-10, t1 fb9b6e4b, msg 470ae116): a
@@ -299,6 +301,7 @@ import { LANE_AGE_COLUMNS, LANE_AGES, LANE_QUERY, LANE_SHEET_COLUMNS, LANES_DEFA
 import { lanesUrlSpec, plainQuery } from '~/utils/monitoring-lanes-url.mjs'
 import { useSheetListUrl } from '~/composables/useSheetListUrl'
 import { sheetSortLabel } from '~/utils/column-sheet.mjs'
+import { tenantSwitchOptions } from '~/utils/tenant-switcher.mjs'
 import { usePhone } from '~/composables/useTouchUi'
 import { useLaneLinks, type LaneLink } from '~/composables/useLaneLinks'
 import { useLaneHold } from '~/composables/useLaneHold'
@@ -386,7 +389,9 @@ function workspaceLabel(id: string) {
 function withSelectedChoice(list: { value: string, label: string }[], value: string, label: string) {
   return value && !list.some((o) => o.value === value) ? [{ value, label }, ...list] : list
 }
-const choices = computed(() => laneFilterChoices(view.value ? view.value.lanes : []))
+/* SPL-8706: every workspace of the viewer, the switcher's rows (session claims, no hub call) */
+const viewerWorkspaces = computed(() => tenantSwitchOptions(session.claims, api.tenant).options.filter((o) => o.id))
+const choices = computed(() => laneFilterChoices(view.value ? view.value.lanes : [], viewerWorkspaces.value))
 /** a choice column's options: the answer's values, in words where the page has them */
 function choicesOf(col: string): { value: string, label: string }[] {
   if (LANE_AGE_COLUMNS.includes(col)) return LANE_AGES.map((a) => ({ value: a, label: ageLabel(a) }))

@@ -1085,6 +1085,17 @@ The column existed (3.8), last. Two gaps kept it out of sight or wrong:
   filters and Clear filters resets it (`LANES_NO_FILTER.workspace`,
   `laneFilterChoices().workspace`, `filterLanes`). No new text key: it is
   labelled by the column's name, as the box select is.
+  SPL-8706 (owner HUM-10, t1 `593d3c3c`, msg `4d0cb15d`: "must add all of
+  the other workspaces in the drop down for the workspaces on the lanes"):
+  the select offers "All", then every workspace of the viewer, not only
+  the answer's: the answer's workspaces plus the viewer's memberships, the
+  rows of the top-left workspace switcher (`tenantSwitchOptions` over the
+  session claims, no hub call), each once by id (case ignored, a lane's
+  spelling wins), by name, sorted by name
+  (`laneFilterChoices(lanes, viewerWorkspaces).workspace`). A workspace
+  with no lane is offered and filters to an empty sheet; a `?workspace=`
+  pick of it is kept. The list is the viewer's own memberships, so it
+  never names a workspace the viewer is not in.
 
 Cases:
 
@@ -1100,6 +1111,9 @@ Cases:
   (`tests/unit/monitoring-lanes-sort-filter.test.mjs` "the Workspace
   filter", red on master: 5 fail; `tests/e2e/monitoring-costs.test.mjs`
   `lanesSortFilter` on the mock fleet's two workspaces.)
+  SPL-8706: a workspace of the viewer with no lane is offered, per caller
+  only that caller's memberships (`tests/unit/monitoring-lanes-ws-choices.test.mjs`,
+  red on origin/master `50d8c65ab`: 7 fail, 4 pass).
 
 ### 3.14 Every lane shows its prio, 3rd, and sorts by it (SPL-4727)
 
@@ -3382,7 +3396,8 @@ screenshot of `/monitoring/lanes?sort=priority&dir=asc&state=live`):
 
 This supersedes 3.13's "the column stays last" (SPL-4705) for the column
 order only; the Workspace filter (a select of the answer's workspaces by
-name, matching the row's id) is unchanged.
+name, matching the row's id; since SPL-8706 also every workspace of the
+viewer) is unchanged.
 
 - **Order** (`LANE_SHEET_COLUMNS`, `utils/monitoring-lanes.mjs`): Workspace,
   Agent lane, Box, prio, Agent type, State, pos, Discussion, Issues, Origin,

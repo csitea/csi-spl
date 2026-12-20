@@ -294,6 +294,9 @@ func setLevel(i *Issue, r treeRefs, want int) error {
 // patchLevel is the level a PATCH asks for, 0 when it names none. An explicit
 // level outside 1..3 (the old 0 "none" too) is refused.
 func patchLevel(p IssuePatch) (int, error) {
+	if p.DeadlineSet && p.Deadline == nil { // SPL-8737: every issue has a deadline
+		return 0, invalidIssue("deadline cannot be cleared: every issue has one, set another date instead")
+	}
 	if p.Level == nil {
 		return 0, nil
 	}
@@ -352,8 +355,25 @@ func ParseIssueRef(ref string) (int, bool) {
 	return n, true
 }
 
+// IssueDefaultDeadline is the deadline of an issue created without one: its
+// creation time plus 7 days (owner HUM-10, t1 202e6ac5, msg 53a21d8e,
+// SPL-8737: "each issue when created MUST get a deadline , if no deadline is
+// provided - the deadline should be 7 days after the creation of the issue").
+const IssueDefaultDeadline = 7 * 24 * time.Hour
+
+// defaultDeadline gives in the default deadline when it has none: its
+// created_at + 7 days, to the microsecond as every stored deadline (checkIssue).
+// Both drivers' CreateIssue call it, so every create door gets it.
+func defaultDeadline(in *Issue, now time.Time) {
+	if in.Deadline == nil {
+		d := now.UTC().Add(IssueDefaultDeadline).Truncate(time.Microsecond)
+		in.Deadline = &d
+	}
+}
+
 // IssuePatch is a partial update: nil leaves a field as it is. DeadlineSet
-// with a nil Deadline clears it; Parent 0 clears the parent.
+// with a nil Deadline is refused (SPL-8737: every issue has a deadline);
+// Parent 0 clears the parent.
 type IssuePatch struct {
 	Kind        *string
 	Title       *string
@@ -781,6 +801,7 @@ func (s *Memory) CreateIssue(_ context.Context, in Issue, now time.Time) (Issue,
 	in.Number = s.iss.last[in.TenantID]
 	in.Prefix = s.iss.prefixOf(in.TenantID)
 	in.CreatedAt, in.UpdatedAt = now, now
+	defaultDeadline(&in, now)
 	stampStatus(&in, now)
 	if s.iss.rows[in.TenantID] == nil {
 		s.iss.rows[in.TenantID] = map[int]Issue{}

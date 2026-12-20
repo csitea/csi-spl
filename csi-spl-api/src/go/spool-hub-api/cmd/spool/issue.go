@@ -88,7 +88,7 @@ func newIssueFlagSet(op string, f *issueFlags) *flag.FlagSet {
 		{&f.reviewer, "reviewer", "the R7 seat: agent id or <ID>@<box> (\"\" clears); list: comma list, none = no reviewer"},
 		{&f.labels, "labels", "label ids, comma separated"},
 		{&f.label, "label", "list: label ids, comma separated"},
-		{&f.deadline, "deadline", "RFC 3339 with a zone; empty clears on update"},
+		{&f.deadline, "deadline", "RFC 3339 with a zone; none on create = created + 7 days, empty is refused on update"},
 		{&f.parent, "parent", "the parent: an epic / feature, or a level-2 issue (the new one is its subtask); list: comma list"},
 		{&f.epic, "epic", "the parent epic's key (optional since W16: an issue may stand alone); list: comma list"},
 		{&f.kind, "kind", "epic | feature | issue (create / update); list: epic,feature,issue,subtask"},

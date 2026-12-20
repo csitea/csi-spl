@@ -121,7 +121,7 @@ func TestCalendarDeadlineOnlyToAssigneeAndCreator(t *testing.T) {
 	e := rbacEnv(t)
 	tid, _ := e.tenant()
 	creator, assignee, other := seat(t, e, tid, rbac.Developer), seat(t, e, tid, rbac.Developer), seat(t, e, tid, rbac.Developer)
-	if code, out := call(t, e, tid, http.MethodPost, "/v1/issues", creator, map[string]any{"title": "Auth", "kind": "epic"}); code != http.StatusCreated {
+	if code, out := call(t, e, tid, http.MethodPost, "/v1/issues", creator, map[string]any{"title": "Auth", "kind": "epic", "deadline": epicOutOfRange}); code != http.StatusCreated {
 		t.Fatalf("epic: %d %v", code, out)
 	}
 	if code, out := call(t, e, tid, http.MethodPost, "/v1/issues", creator, map[string]any{"epic": "SPL-1",

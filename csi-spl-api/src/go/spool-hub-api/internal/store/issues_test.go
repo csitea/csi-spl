@@ -115,9 +115,9 @@ func TestIssues(t *testing.T) {
 			// Update: status clocks, clears.
 			later := now.Add(time.Minute)
 			up, err := is.UpdateIssue(ctx, a, one.Number, IssuePatch{Status: ptr(IssueCanceled), Priority: ptrInt(0), Assignee: ptr(""),
-				Labels: &[]string{}, DeadlineSet: true}, "HUM-3", later)
+				Labels: &[]string{}}, "HUM-3", later)
 			if err != nil || up.Status != IssueCanceled || up.CanceledAt == nil || !up.CanceledAt.Equal(later) || up.Priority != IssuePriorityDefault ||
-				up.Assignee != "" || len(up.Labels) != 0 || up.Deadline != nil || up.UpdatedBy != "HUM-3" || !up.UpdatedAt.Equal(later) ||
+				up.Assignee != "" || len(up.Labels) != 0 || up.Deadline == nil || !up.Deadline.Equal(dl) || up.UpdatedBy != "HUM-3" || !up.UpdatedAt.Equal(later) ||
 				up.Title != "First" || up.Level != 2 || up.Parent != ea {
 				t.Fatalf("update: %+v %v", up, err)
 			}
@@ -345,6 +345,56 @@ func TestParseIssueRef(t *testing.T) {
 
 func ptr(s string) *string { return &s }
 func ptrInt(n int) *int    { return &n }
+
+// SPL-8737 (owner HUM-10, t1 202e6ac5, msg 53a21d8e): "each issue when
+// created MUST get a deadline , if no deadline is provided - the deadline
+// should be 7 days after the creation of the issue". Every kind gets it; a
+// given deadline is kept; a clear is refused and leaves the deadline as it was.
+func TestIssueDefaultDeadline(t *testing.T) {
+	for name, s := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			now := time.Now().UTC().Truncate(time.Microsecond)
+			is := s.(Issues)
+			a := uid("dd-")
+			if err := s.CreateTenant(ctx, Tenant{ID: a, RootPubKey: pubkey()}); err != nil {
+				t.Fatal(err)
+			}
+			want := now.Add(7 * 24 * time.Hour)
+			ea := testEpic(t, is, a, now)
+			epic, err := is.GetIssue(ctx, a, ea)
+			if err != nil || epic.Deadline == nil || !epic.Deadline.Equal(want) {
+				t.Fatalf("epic without a deadline: %v %v want %v", epic.Deadline, err, want)
+			}
+			bare, err := is.CreateIssue(ctx, Issue{Discussions: []string{uuid4()}, TenantID: a, Title: "no deadline", TaskID: uuid4(), CreatedBy: "HUM-1", Parent: ea}, now)
+			if err != nil || bare.Deadline == nil || !bare.Deadline.Equal(want) || !bare.Deadline.Equal(bare.CreatedAt.Add(IssueDefaultDeadline)) {
+				t.Fatalf("issue without a deadline: %v %v want %v", bare.Deadline, err, want)
+			}
+			if got, err := is.GetIssue(ctx, a, bare.Number); err != nil || got.Deadline == nil || !got.Deadline.Equal(want) {
+				t.Fatalf("stored default: %v %v", got.Deadline, err)
+			}
+			sub, err := is.CreateIssue(ctx, Issue{Discussions: []string{uuid4()}, TenantID: a, Title: "a subtask", TaskID: uuid4(), CreatedBy: "HUM-1", Parent: bare.Number}, now)
+			if err != nil || sub.Deadline == nil || !sub.Deadline.Equal(want) {
+				t.Fatalf("subtask without a deadline: %v %v", sub.Deadline, err)
+			}
+			given := now.Add(2 * time.Hour)
+			kept, err := is.CreateIssue(ctx, Issue{Discussions: []string{uuid4()}, TenantID: a, Title: "given", TaskID: uuid4(), CreatedBy: "HUM-1", Parent: ea, Deadline: &given}, now)
+			if err != nil || kept.Deadline == nil || !kept.Deadline.Equal(given) {
+				t.Fatalf("a given deadline: %v %v want %v", kept.Deadline, err, given)
+			}
+			if _, err := is.UpdateIssue(ctx, a, kept.Number, IssuePatch{DeadlineSet: true}, "HUM-1", now); !errors.Is(err, ErrInvalidIssue) {
+				t.Fatalf("clear: %v, want ErrInvalidIssue", err)
+			}
+			if got, _ := is.GetIssue(ctx, a, kept.Number); got.Deadline == nil || !got.Deadline.Equal(given) {
+				t.Fatalf("a refused clear changed it: %v", got.Deadline)
+			}
+			moved := now.Add(3 * time.Hour)
+			if got, err := is.UpdateIssue(ctx, a, kept.Number, IssuePatch{DeadlineSet: true, Deadline: &moved}, "HUM-1", now); err != nil || !got.Deadline.Equal(moved) {
+				t.Fatalf("move: %v %v", got.Deadline, err)
+			}
+		})
+	}
+}
 
 // rdb 0084 (SPL-1226): archiving or deleting a whole epic / feature takes its
 // descendants with it in one call; the control is that WITHOUT cascade a live

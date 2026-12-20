@@ -174,8 +174,10 @@ of either is `discussion_required`. The list answer's `default_discussion`
 is the workspace's default (§2.2): the WUI starts a new issue linked to it.
 A PATCH ignores
 `discussions` (§1 add / remove change them). `epic` (or `parent`) is optional since W16 (spec 047): an issue
-without one stands alone at level 2 and may take subtasks. In a PATCH an absent (or null) field is left alone; `deadline ""`,
-`parent ""`, `reviewer ""`, `labels []` clear. An issue always has an assignee
+without one stands alone at level 2 and may take subtasks. In a PATCH an absent (or null) field is left alone;
+`parent ""`, `reviewer ""`, `labels []` clear. An issue always has a deadline
+(SPL-8737, owner msg 53a21d8e): a create with none (or `""`) gets its creation
+time + 7 days; a PATCH `deadline ""` is `bad_issue` 400 and changes nothing. An issue always has an assignee
 (SPL-7967, owner msgs fa1c4990, 5eed8c23): a create with none (or `""`) gets
 its reporter, when `created_by` is an assignee id (rdb 0395's insert trigger;
 a `hub` reporter stays unassigned); a

@@ -23,6 +23,10 @@ import (
 
 const calWeekQuery = "/v1/calendar/events?start=2026-10-05T00:00:00Z&end=2026-10-12T00:00:00Z"
 
+// epicOutOfRange is the test epics' deadline: SPL-8737 gives an issue filed
+// without one created + 7 days, so they name one outside the 2026 marks.
+const epicOutOfRange = "2030-01-01T00:00:00Z"
+
 func calBody(title string, extra map[string]any) map[string]any {
 	b := map[string]any{"title": title, "starts_at": "2026-10-06T09:00:00Z", "ends_at": "2026-10-06T10:00:00+00:00"}
 	for k, v := range extra {
@@ -196,7 +200,7 @@ func TestCalendarMergesIssueDeadlines(t *testing.T) {
 	e := rbacEnv(t)
 	tid, _ := e.tenant()
 	dev := seat(t, e, tid, rbac.Developer)
-	if code, out := call(t, e, tid, http.MethodPost, "/v1/issues", dev, map[string]any{"title": "Auth", "kind": "epic"}); code != http.StatusCreated {
+	if code, out := call(t, e, tid, http.MethodPost, "/v1/issues", dev, map[string]any{"title": "Auth", "kind": "epic", "deadline": epicOutOfRange}); code != http.StatusCreated {
 		t.Fatalf("epic: %d %v", code, out)
 	}
 	for k, dl := range []string{"2026-10-07T15:00:00Z", "2026-11-20T15:00:00Z"} {
@@ -234,7 +238,7 @@ func TestCalendarHidesClosedDeadlines(t *testing.T) {
 	e := rbacEnv(t)
 	tid, _ := e.tenant()
 	dev := seat(t, e, tid, rbac.Developer)
-	if code, out := call(t, e, tid, http.MethodPost, "/v1/issues", dev, map[string]any{"title": "Auth", "kind": "epic"}); code != http.StatusCreated {
+	if code, out := call(t, e, tid, http.MethodPost, "/v1/issues", dev, map[string]any{"title": "Auth", "kind": "epic", "deadline": epicOutOfRange}); code != http.StatusCreated {
 		t.Fatalf("epic: %d %v", code, out)
 	}
 	mk := func(title, status, dl string) {

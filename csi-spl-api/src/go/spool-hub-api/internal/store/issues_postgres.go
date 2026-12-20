@@ -149,6 +149,7 @@ func (s *Postgres) CreateIssue(ctx context.Context, in Issue, now time.Time) (Is
 	}
 	in.Discussions = ds
 	now = now.UTC().Truncate(time.Microsecond)
+	defaultDeadline(&in, now)
 	stampStatus(&in, now)
 	if err := checkTenant(in.TenantID); err != nil {
 		return Issue{}, err

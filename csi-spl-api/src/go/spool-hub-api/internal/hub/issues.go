@@ -154,7 +154,8 @@ func toLabelJSON(l store.IssueLabel) issueLabelJSON {
 }
 
 // issueRequest is the body of a create and of a PATCH: an absent (or null)
-// field is left alone; deadline "" and parent "" clear.
+// field is left alone; parent "" clears. deadline "" on a create takes the
+// default (created + 7 days) and on an update is refused (SPL-8737).
 type issueRequest struct {
 	Title       *string   `json:"title"`
 	Description *string   `json:"description"`

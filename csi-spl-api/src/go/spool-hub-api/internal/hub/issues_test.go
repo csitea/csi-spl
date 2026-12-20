@@ -34,6 +34,16 @@ func issueKeys(body map[string]any) []string {
 	return out
 }
 
+// parseRFC reads a wire time (rfc).
+func parseRFC(t *testing.T, v any) time.Time {
+	t.Helper()
+	at, err := time.Parse(time.RFC3339Nano, fmt.Sprint(v))
+	if err != nil {
+		t.Fatalf("time %v: %v", v, err)
+	}
+	return at
+}
+
 func sameKeys(got []string, want ...string) bool {
 	if len(got) != len(want) {
 		return false
@@ -90,7 +100,7 @@ func TestIssuesCreateReadPatchLive(t *testing.T) {
 		t.Fatalf("create frame %v", f)
 	}
 	code, out = call(t, e, tid, http.MethodPost, "/v1/issues", tester, map[string]any{"title": "Urgent thing", "priority": 1,
-		"assignee": dev, "status": "todo", "parent": "SPL-1"})
+		"assignee": dev, "status": "todo", "parent": "SPL-1", "deadline": "2026-10-20T00:00:00Z"})
 	if code != http.StatusCreated || issueOf(t, out)["parent"] != "SPL-1" || issueOf(t, out)["epic"] != "SPL-1" || issueOf(t, out)["kind"] != "issue" {
 		t.Fatalf("create 2: %d %v", code, out)
 	}
@@ -98,6 +108,11 @@ func TestIssuesCreateReadPatchLive(t *testing.T) {
 	code, out = call(t, e, tid, http.MethodPost, "/v1/issues", tester, map[string]any{"title": "Someday", "epic": "SPL-1"})
 	if code != http.StatusCreated {
 		t.Fatalf("create 3: %d %v", code, out)
+	}
+	// SPL-8737 (owner, t1 202e6ac5 msg 53a21d8e): created with no deadline,
+	// the issue gets one, its creation time + 7 days.
+	if c := issueOf(t, out); c["deadline"] != parseRFC(t, c["created_at"]).Truncate(time.Microsecond).Add(7*24*time.Hour).UTC().Format(time.RFC3339Nano) {
+		t.Fatalf("default deadline: %v, created %v", c["deadline"], c["created_at"])
 	}
 	readType(t, watcher, "issue")
 
@@ -155,7 +170,7 @@ func TestIssuesCreateReadPatchLive(t *testing.T) {
 	}
 	for q, want := range map[string][]string{
 		"?sort=level":                           {"SPL-4", "SPL-3", "SPL-2"}, // all level 2: newest first
-		"?sort=deadline":                        {"SPL-2", "SPL-4", "SPL-3"},
+		"?sort=deadline":                        {"SPL-2", "SPL-3", "SPL-4"}, // SPL-4's is the default, created + 7 days
 		"?status=todo":                          {"SPL-3"},
 		"?priority=5":                           {"SPL-4"},
 		"?level=2":                              {"SPL-3", "SPL-2", "SPL-4"},
@@ -166,7 +181,7 @@ func TestIssuesCreateReadPatchLive(t *testing.T) {
 		"?assignee=CLE-07":                      {"SPL-2"},
 		"?label=bug":                            {"SPL-2"},
 		"?deadline_before=2026-10-02T00:00:00Z": {"SPL-2"},
-		"?deadline_after=2026-10-02T00:00:00Z":  {},
+		"?deadline_after=2026-10-02T00:00:00Z":  {"SPL-3", "SPL-4"},
 	} {
 		code, out := call(t, e, tid, http.MethodGet, "/v1/view/issues?kind=issue&"+q[1:], dev, nil)
 		if code != http.StatusOK || !sameKeys(issueKeys(out), want...) {
@@ -194,10 +209,15 @@ func TestIssuesCreateReadPatchLive(t *testing.T) {
 	readType(t, watcher, "issue")
 
 	// Patch: status into done stamps completed_at; clears; the frame follows.
+	// SPL-8737: every issue has a deadline, so deadline "" is refused (400)
+	// and changes nothing.
+	if code, out := call(t, e, tid, http.MethodPatch, "/v1/issues/spl-2", tester, map[string]any{"status": "done", "deadline": ""}); code != http.StatusBadRequest || out["error"] != "bad_issue" {
+		t.Fatalf("clear deadline: %d %v", code, out)
+	}
 	code, out = call(t, e, tid, http.MethodPatch, "/v1/issues/spl-2", tester, map[string]any{
-		"status": "done", "assignee": tester, "deadline": "", "labels": []string{}})
+		"status": "done", "assignee": tester, "labels": []string{}})
 	up := issueOf(t, out)
-	if code != http.StatusOK || up["status"] != "done" || up["completed_at"] == "" || up["assignee"] != tester || up["deadline"] != "" ||
+	if code != http.StatusOK || up["status"] != "done" || up["completed_at"] == "" || up["assignee"] != tester || up["deadline"] == "" ||
 		up["updated_by"] != tester || up["title"] != "Login breaks" || up["level"] != float64(2) {
 		t.Fatalf("patch: %d %v", code, out)
 	}

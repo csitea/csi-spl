@@ -1,0 +1,20 @@
+# seat-wakes.list - one-shot wakes for a seat that may not schedule its own
+# (src/bash/scripts/seat-wake-cron.sh, SPL-8759). The box-crons.manifest rows
+# `seat-wake-*` only trigger the script; this file says what is sent and when.
+#
+# One row per wake, fields separated by `|` (blanks around a field trimmed):
+#   at   - the UTC instant, YYYY-MM-DDTHH:MMZ, year included: the wake is sent
+#          once, by the first trigger in [at, at + SEAT_WAKE_WINDOW_S) (3 h),
+#          and never again (a later year is far past its window)
+#   to   - the seat's id on the box that runs the row; the script sends to
+#          <id>@<that box's SPOOL_BOX_TAG> (a box name never goes in this repo)
+#   task - the spool task id the wake is sent on
+#   body - the message, no `|`
+#
+# Owner HUM-10, csitea bd1eb943, msg 5ee0d47d: the gig replies CSI-225..230
+# turn FAILED when they pass 10 days unanswered (their seat's task 3a2fc7b5).
+# at                | to    | task                                 | body
+2026-12-22T18:55Z   | c-115 | 3a2fc7b5-c6c7-5e41-928a-5b767bf02287 | WAKE CSI-229: deadline passed; check for an answer, move to diss (FAILED) or answered
+2026-12-24T15:53Z   | c-115 | 3a2fc7b5-c6c7-5e41-928a-5b767bf02287 | WAKE CSI-230: deadline passed; check for an answer, move to diss (FAILED) or answered
+2026-12-26T12:15Z   | c-115 | 3a2fc7b5-c6c7-5e41-928a-5b767bf02287 | WAKE CSI-226 CSI-227 CSI-228: deadline passed; check for an answer, move to diss (FAILED) or answered
+2026-12-27T06:37Z   | c-115 | 3a2fc7b5-c6c7-5e41-928a-5b767bf02287 | WAKE CSI-225: deadline passed; check for an answer, move to diss (FAILED) or answered

@@ -77,7 +77,7 @@ inst() { SNIPPET="PROJ_PATH=$O; do_install_box_crons" in_orc BOX_CRONS_CRONTAB="
 V="$(SNIPPET='spl_run_paths && printf %s "$SPL_VAR_APP_DIR"' in_orc 2>/dev/null)"
 [ -n "$V" ] || fail "1. cannot derive SPL_VAR_APP_DIR for the real-manifest case"
 out="$(SNIPPET='do_install_box_crons' in_orc BOX_CRONS_CRONTAB="$T/fake-crontab" BOX_CRONS_ALLOW_WORKTREE=1 2>&1)"; rc=$?
-[ "$rc" -eq 0 ] && [ "$(grep -c '^  +.* # csi-spl:box-cron:[a-z0-9-]*$' <<<"$out")" = 66 ] \
+[ "$rc" -eq 0 ] && [ "$(grep -c '^  +.* # csi-spl:box-cron:[a-z0-9-]*$' <<<"$out")" = 70 ] \
   && grep -q "^  +2-59/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/claude-account-moves/claude-account-moves.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/claude-account-moves-cron.sh' >> '$V/claude-account-moves/cron.log' 2>&1 # csi-spl:box-cron:claude-account-moves$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/claude-account-moves-cron.sh" ] \
   && grep -q "^  +\* \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/agy-cred-sync/agy-cred-sync.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/agy-cred-sync-cron.sh' >> '$V/agy-cred-sync/cron.log' 2>&1 # csi-spl:box-cron:agy-cred-sync$" <<<"$out" \
@@ -160,12 +160,12 @@ out="$(SNIPPET='do_install_box_crons' in_orc BOX_CRONS_CRONTAB="$T/fake-crontab"
   && pass "1. the real manifest plans C1..C4, the daily msg-unreadable run, the nightly box state backup, the CI red note, the login self-heal, the every-agent rotation, the uplink probe, the hourly qas CI accept, the hourly owner digest, the hourly landed-fix close, the weekly issue key rate, the GC agent start, the reverse tunnel, the token burn collector, the 5-min topic status card, the daily exchange rates fetch and the weekly tax index sync (spec 143 S5, SPL-6899) and the every-minute push orphan check, the half-hourly restore drill red note and the 5-min second login sync and the every-minute box file follower (spec 160 B1) and the 5-min weekly limit alert (SPL-3849) and the 5-min archived-discussion seat free (SPL-3983) and the every-minute paused-discussion seat free (spec 179 B5) and the 2-min lane self-check (spec 179 11, SPL-7331) and the 15-min night zombie-topic sweep (spec 166 B6) and the 15-min night reflection (spec 166 B8) and the every-minute agent steps log (SPL-4693) and the every-minute box link 7-min watcher (SPL-4816) and the half-hourly Outlook sync tick (SPL-5784) and the 5-min discussion priority sync (SPL-4813) and the hourly event-log reader (spec 162 T7, SPL-5882) and the hourly prompts-sys export tick (SPL-7088) and the daily box OS check (SPL-7330) and the every-minute CPU guard (SPL-7426) and the daily agent model audit (SPL-7759) and the 5-min review-line verifier (spec 206 R05, SPL-7812) and the every-minute agy login push (SPL-7877) and the every-minute grok login push (SPL-8611) and the two 5-min Auth Replicator rows (SPL-7854) and the 5-min Claude account moves (SPL-8389) and the 5-min main checkout fast-forward (SPL-8010) and the every-minute lane rebase tick (SPL-8237) from this checkout (the reliability round rows: reliability-checks-cron.tst.sh)" || fail "1. real manifest (rc $rc: $out)"
 
 out="$(inst)"; rc=$?
-[ "$rc" -eq 0 ] && [ "$(grep -c '^  +' <<<"$out")" = 67 ] && [ "$(grep -c "^  -.*$E" <<<"$out")" = 6 ] \
-  && pass "2. the dry run prints the diff: +66 tagged, -6 engine lines" || fail "2. dry-run diff (rc $rc: $out)"
+[ "$rc" -eq 0 ] && [ "$(grep -c '^  +' <<<"$out")" = 71 ] && [ "$(grep -c "^  -.*$E" <<<"$out")" = 6 ] \
+  && pass "2. the dry run prints the diff: +70 tagged, -6 engine lines" || fail "2. dry-run diff (rc $rc: $out)"
 cmp -s "$CT" "$T/crontab.orig" && pass "2. ...and changes nothing" || fail "2. the dry run wrote the crontab"
 
 out="$(inst DRY_RUN=0)"; rc=$?
-[ "$rc" -eq 0 ] && [ "$(grep -c ' # csi-spl:box-cron:[a-z0-9-]*$' "$CT")" = 66 ] && pass "3. DRY_RUN=0 adds sixty-six tagged lines" || fail "3. tagged ($out; $(cat "$CT"))"
+[ "$rc" -eq 0 ] && [ "$(grep -c ' # csi-spl:box-cron:[a-z0-9-]*$' "$CT")" = 70 ] && pass "3. DRY_RUN=0 adds seventy tagged lines" || fail "3. tagged ($out; $(cat "$CT"))"
 [ "$(grep -v ' # csi-spl:box-cron:[a-z0-9-]*$' "$CT" | grep -c "$E/" )" = 1 ] && grep -q 'dotfiles/scripts/wifi-up.sh' "$CT" \
   && pass "3. ...no engine job left but the unlisted one" || fail "3. engine lines left: $(grep "$E/" "$CT")"
 cmp -s <(grep -v ' # csi-spl:box-cron:[a-z0-9-]*$' "$CT") "$T/crontab.kept" && pass "3. ...every other line kept, in order" || fail "3. other lines changed"
@@ -386,7 +386,7 @@ want_11h=$'desk#1|a # b|tag#1|desk#1|a # b|desk#1|paused-seats-free|\ndesk#1|a #
 # none of the role rows and says SKIP for each, keeps a line of one already
 # there, and check does not call them missing; BOX_CRONS_ONLY still installs
 # cpu-guard (SPL-7524); box.env BOX_CRONS_ROLES=finance takes tax-sync only.
-ROLE_ROWS="graft-index-refresh graft-index-final box-state-backup topic-prio-sync issue-key-rate reverse-tunnel tax-sync outlook-import cpu-guard agent-steps-log evlog-read orch-watch"
+ROLE_ROWS="graft-index-refresh graft-index-final box-state-backup topic-prio-sync issue-key-rate reverse-tunnel tax-sync outlook-import cpu-guard agent-steps-log evlog-read orch-watch seat-wake-3a2fc7b5-csi229 seat-wake-3a2fc7b5-csi230 seat-wake-3a2fc7b5-csi226-228 seat-wake-3a2fc7b5-csi225"
 cp "$T/crontab.orig" "$CT"
 out="$(inst BOX_CRONS_ROLES=)"; rc=$?
 bad=""; for r in $ROLE_ROWS; do
@@ -394,7 +394,7 @@ bad=""; for r in $ROLE_ROWS; do
   grep -q "^SKIP box-cron:$r (roles [a-z-]*; this box's BOX_CRONS_ROLES: none): not this box's row" <<<"$out" || bad+=" noskip:$r"
 done
 [ "$rc" -eq 0 ] && [ -z "$bad" ] && grep -q '^  +.* # csi-spl:box-cron:ci-red-note$' <<<"$out" \
-  && pass "12a. a box with no roles: a plain install plans none of the 12 role rows (one SKIP each), the plain rows still" \
+  && pass "12a. a box with no roles: a plain install plans none of the 16 role rows (one SKIP each), the plain rows still" \
   || fail "12a. roles install (rc $rc:$bad)"
 cp "$T/crontab.orig" "$CT"; echo "43 5 * * 3 /bin/bash '/x/tax-sync-cron.sh' >> '/x/cron.log' 2>&1 # csi-spl:box-cron:tax-sync" >>"$CT"
 out="$(inst BOX_CRONS_ROLES= DRY_RUN=0)"; rc=$?
@@ -418,6 +418,82 @@ printf 'x | * * * * * | src/bash/scripts/gc-cron.sh | x.log | | | Bad_Role\n' >"
 out="$(inst BOX_CRONS_MANIFEST="$T/bad12.manifest")"; rc=$?
 [ "$rc" -ne 0 ] && grep -q 'FATAL manifest line 1: roles must be' <<<"$out" \
   && pass "12f. a malformed roles field refuses the manifest" || fail "12f. bad roles (rc $rc: $out)"
+
+
+# 13. SPL-8759: the four seat-wake rows (role home: the owner's home box only,
+# 12a) wake seat c-115 once at each gig-reply deadline (owner HUM-10, csitea
+# bd1eb943, msg 5ee0d47d). The rows: their names carry the task id, each runs
+# seat-wake-cron.sh, and its hours span the UTC instant of the list's wake at
+# a box clock of UTC+0..+2. The script, on a stub send and a fixture box:
+# before the instant nothing; at it ONE send, exactly the brief's command; a
+# re-run nothing (the sent mark); past the window or a LATER YEAR nothing (one
+# SKIP line each: the one-shot guard); a failed send no mark (rc 1), retried;
+# a malformed list or no box tag refused (rc 2), nothing sent.
+WAKE_TASK=3a2fc7b5-c6c7-5e41-928a-5b767bf02287
+WAKE_TAIL="deadline passed; check for an answer, move to diss (FAILED) or answered"
+MAN="$PROJ_ROOT/cnf/box-crons/box-crons.manifest" WL="$PROJ_ROOT/cnf/box-crons/seat-wakes.list"
+rows13="$(awk -F'|' '!/^[[:space:]]*(#|$)/ {for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i); if ($1 ~ /^seat-wake-/) print $1 "|" $2 "|" $3 "|" $4 "|" $7}' "$MAN")"
+want13="seat-wake-3a2fc7b5-csi229|55 18-20 22 12 *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|home
+seat-wake-3a2fc7b5-csi230|53 15-17 24 12 *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|home
+seat-wake-3a2fc7b5-csi226-228|15 12-14 26 12 *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|home
+seat-wake-3a2fc7b5-csi225|37 6-8 27 12 *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|home"
+[ "$rows13" = "$want13" ] && [ -x "$PROJ_ROOT/src/bash/scripts/seat-wake-cron.sh" ] \
+  && pass "13a. the four seat-wake rows: the schedules, the script, role home only" || fail "13a. rows (got: $rows13)"
+ats13="$(awk -F'|' '!/^[[:space:]]*(#|$)/ {gsub(/[[:space:]]/, "", $1); print $1}' "$WL")"
+bad=""; n=0
+while IFS='|' read -r _ sched _; do
+  n=$((n + 1)); at="$(sed -n "${n}p" <<<"$ats13")"
+  read -r m h dom mon _ <<<"$sched"
+  for off in 0 1 2; do
+    read -r lm lh ld lmo < <(TZ="Etc/GMT-$off" date -d "$at" '+%-M %-H %-d %-m')
+    [ "$lm" = "$m" ] && [ "$ld" = "$dom" ] && [ "$lmo" = "$mon" ] && ((lh >= ${h%-*} && lh <= ${h#*-})) || bad+=" $at@UTC+$off"
+  done
+done <<<"$rows13"
+[ "$n" = 4 ] && [ -z "$bad" ] && pass "13b. each row fires at its list wake's UTC instant on a box clock of UTC+0, +1 or +2" || fail "13b. schedule misses:$bad (n=$n)"
+[ "$(grep -c "| c-115 | $WAKE_TASK | WAKE CSI-2[0-9 CSI-]*: $WAKE_TAIL\$" "$WL")" = 4 ] \
+  && pass "13c. the list holds the four wakes to c-115 on task 3a2fc7b5" || fail "13c. list ($(cat "$WL"))"
+
+SB="$T/wake13"; mkdir -p "$SB/spool/dispatch"
+printf 'LEASE_ORCH=c-001\n' >"$SB/spool/dispatch/lease.conf"
+printf 'SPOOL_BOX_TAG=box-a # box-local\n' >"$SB/box.env"
+printf '#!/bin/bash\necho call >>%q\nprintf "%%s\\n" "$@" >>%q\nexit "${SEND_RC:-0}"\n' "$SB/calls" "$SB/args" >"$SB/send"
+wake() { SEAT_WAKE_NOW="$1" SEAT_WAKE_ALLOW_WORKTREE=1 SEAT_WAKE_STATE_DIR="$SB/state" SEAT_WAKE_SEND_BIN="$SB/send" \
+  SPOOL_ROOT="$SB/spool" SPOOL_BOX_ENV="${BOXENV13:-$SB/box.env}" SEAT_WAKE_LIST="${LIST13:-$WL}" bash "$PROJ_ROOT/src/bash/scripts/seat-wake-cron.sh" 2>&1; }
+calls() { grep -c call "$SB/calls" 2>/dev/null || echo 0; }
+T229="$(date -u -d 2026-12-22T18:55Z +%s)"
+out="$(wake $((T229 - 3600)))"; rc=$?
+[ "$rc" = 0 ] && [ "$(calls)" = 0 ] && grep -q 'OK no wake due' <<<"$out" \
+  && pass "13d. an hour before the instant (the row's first hour on a UTC box): nothing sent" || fail "13d. early (rc $rc: $out)"
+out="$(wake "$T229")"; rc=$?
+printf '%s\n' --from c-001 --to c-115@box-a --kind task --task "$WAKE_TASK" --body "WAKE CSI-229: $WAKE_TAIL" >"$SB/want"
+[ "$rc" = 0 ] && [ "$(calls)" = 1 ] && cmp -s "$SB/args" "$SB/want" \
+  && pass "13e. at the instant ONE send: --from role seat 1 --to c-115@<this box> --kind task --task 3a2fc7b5-... --body WAKE CSI-229: ..." \
+  || fail "13e. send (rc $rc: $out; args: $(cat "$SB/args" 2>/dev/null))"
+out="$(wake $((T229 + 3600)))"; rc=$?
+[ "$rc" = 0 ] && [ "$(calls)" = 1 ] && pass "13f. the row's next hour: not sent again (the mark)" || fail "13f. resend (rc $rc: $out)"
+for at in 2026-12-24T15:53Z 2026-12-26T12:15Z 2026-12-27T06:37Z; do wake "$(date -u -d "$at" +%s)" >/dev/null; done
+[ "$(calls)" = 4 ] && [ "$(grep -c '^WAKE CSI-' "$SB/args")" = 4 ] \
+  && grep -qx "WAKE CSI-226 CSI-227 CSI-228: $WAKE_TAIL" "$SB/args" && grep -qx "WAKE CSI-225: $WAKE_TAIL" "$SB/args" \
+  && pass "13g. the other three instants: one send each (CSI-230, CSI-226..228, CSI-225)" || fail "13g. four ($(cat "$SB/args"))"
+rm -rf "$SB/state" "$SB/calls" "$SB/args"
+out="$(wake $((T229 + 365 * 86400)))"; rc=$?
+[ "$rc" = 0 ] && [ "$(calls)" = 0 ] && [ "$(grep -c 'SKIP .*past its window, never sent' <<<"$out")" = 4 ] \
+  && pass "13h. 2027-12-22 18:55Z with no mark (cron has no year): nothing sent, one SKIP per wake" || fail "13h. next year (rc $rc: $out)"
+out="$(wake $((T229 + 10800)))"; rc=$?
+[ "$rc" = 0 ] && [ "$(calls)" = 0 ] && grep -q 'SKIP 2026-12-22T18:55Z c-115: past its window' <<<"$out" \
+  && pass "13i. 3 h past the instant, never sent: SKIP, nothing sent" || fail "13i. late (rc $rc: $out)"
+out="$(SEND_RC=13 wake "$T229")"; rc=$?
+[ "$rc" = 1 ] && grep -q 'FAIL 2026-12-22T18:55Z' <<<"$out" && [ ! -e "$SB/state/2026-12-22T18:55Z-c-115-3a2fc7b5.sent" ] \
+  && out="$(wake $((T229 + 60)))" && [ "$(calls)" = 2 ] \
+  && pass "13j. a failed send leaves no mark (rc 1); the next trigger sends it" || fail "13j. retry (rc $rc: $out)"
+printf '2026-12-22 18:55 | c-115 | %s | WAKE x\n' "$WAKE_TASK" >"$SB/bad.list"
+out="$(LIST13="$SB/bad.list" wake "$T229")"; rc=$?
+[ "$rc" = 2 ] && [ "$(calls)" = 2 ] && grep -q 'FATAL .*line 1: at must be YYYY-MM-DDTHH:MMZ' <<<"$out" \
+  && pass "13k. a malformed list is refused (rc 2), nothing sent" || fail "13k. bad list (rc $rc: $out)"
+rm -rf "$SB/state"; : >"$SB/nobox.env"
+out="$(BOXENV13="$SB/nobox.env" wake "$T229")"; rc=$?
+[ "$rc" = 2 ] && [ "$(calls)" = 2 ] && grep -q 'FATAL no SPOOL_BOX_TAG' <<<"$out" \
+  && pass "13l. no SPOOL_BOX_TAG in box.env: refused (rc 2), nothing sent" || fail "13l. no tag (rc $rc: $out)"
 
 echo "install-box-crons: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

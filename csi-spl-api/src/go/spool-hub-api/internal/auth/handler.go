@@ -1034,11 +1034,13 @@ func IsViewPref(key, value string) bool {
 // (owner HUM-10, t1 dbf2f39b; SPL-1990), Reporting (spec 143 1.1; SPL-2587),
 // Notes (spec 155 B1; SPL-3223; the WUI's default order draws it after
 // Calendar, spec 155 D5) and Expenses last (spec 143 costs-redesign.md 3.8;
-// SPL-4382) (the admin-only Users tab stays last and is not one of them). The
+// SPL-4382) and Views second, after channels (spec 209 section 2, row A1;
+// SPL-8638) (the admin-only Users tab stays last and is not one of them). The
 // DB check humans_rail_order_check (rdb 0063, 0064, 0087, 0090, 0133, 0151,
-// 0198, 0209, 0224, 0268) admits their permutations and the legacy ones of the
-// first six, seven, nine, ten, eleven, twelve, thirteen or fourteen.
-var RailTabs = []string{"channels", "dm", "issues", "topics", "flow", "archive", "events", "people", "agents", "boxes", "calendar", "monitoring", "reporting", "notes", "expenses"}
+// 0198, 0209, 0224, 0268, 0404) admits their permutations and the legacy ones
+// of the first six, seven, nine, ten, eleven, twelve, thirteen, fourteen or
+// fifteen; 0404 admits views only in the full sixteen, and so does this.
+var RailTabs = []string{"channels", "views", "dm", "issues", "topics", "flow", "archive", "events", "people", "agents", "boxes", "calendar", "monitoring", "reporting", "notes", "expenses"}
 
 // legacyRailTabs6 is RailTabs before SPL-983 added archive: an order stored
 // then (or sent by a WUI still cached from then) holds exactly these six.
@@ -1083,10 +1085,16 @@ var legacyRailTabs13 = []string{"channels", "dm", "issues", "topics", "flow", "a
 // (parseRailOrder), so a save carries all fifteen.
 var legacyRailTabs14 = []string{"channels", "dm", "issues", "topics", "flow", "archive", "events", "people", "agents", "boxes", "calendar", "monitoring", "reporting", "notes"}
 
+// legacyRailTabs15 is RailTabs before SPL-8638 added Views: the fourteen plus
+// Expenses. Every order stored before it holds exactly these fifteen (or a
+// legacy set above), and stays valid (rdb 0404); the WUI draws Views after
+// Channels (spec 209 section 2, row W1), so a save carries all sixteen.
+var legacyRailTabs15 = []string{"channels", "dm", "issues", "topics", "flow", "archive", "events", "people", "agents", "boxes", "calendar", "monitoring", "reporting", "notes", "expenses"}
+
 // IsRailOrder reports whether order holds every RailTabs id exactly once, or
 // every legacy set once (the WUI appends the tabs added since to it).
 func IsRailOrder(order []string) bool {
-	return isPermutation(order, RailTabs) || isPermutation(order, legacyRailTabs6) || isPermutation(order, legacyRailTabs7) || isPermutation(order, legacyRailTabs9) || isPermutation(order, legacyRailTabs10) || isPermutation(order, legacyRailTabs11) || isPermutation(order, legacyRailTabs12) || isPermutation(order, legacyRailTabs13) || isPermutation(order, legacyRailTabs14)
+	return isPermutation(order, RailTabs) || isPermutation(order, legacyRailTabs6) || isPermutation(order, legacyRailTabs7) || isPermutation(order, legacyRailTabs9) || isPermutation(order, legacyRailTabs10) || isPermutation(order, legacyRailTabs11) || isPermutation(order, legacyRailTabs12) || isPermutation(order, legacyRailTabs13) || isPermutation(order, legacyRailTabs14) || isPermutation(order, legacyRailTabs15)
 }
 
 func isPermutation(order, of []string) bool {

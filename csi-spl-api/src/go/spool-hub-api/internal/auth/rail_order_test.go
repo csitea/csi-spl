@@ -26,8 +26,8 @@ func TestIsRailOrderMonitoring(t *testing.T) {
 			t.Errorf("%s: IsRailOrder = %v, want %v", c.name, got, c.want)
 		}
 	}
-	if !isPermutation(append([]string{"expenses", "notes", "reporting", "monitoring"}, eleven...), RailTabs) {
-		t.Errorf("RailTabs = %v, want the eleven plus monitoring, reporting, notes and expenses", RailTabs)
+	if !isPermutation(append([]string{"views", "expenses", "notes", "reporting", "monitoring"}, eleven...), RailTabs) {
+		t.Errorf("RailTabs = %v, want the eleven plus monitoring, reporting, notes, expenses and views", RailTabs)
 	}
 }
 
@@ -54,8 +54,8 @@ func TestIsRailOrderReporting(t *testing.T) {
 			t.Errorf("%s: IsRailOrder = %v, want %v", c.name, got, c.want)
 		}
 	}
-	if !isPermutation(append([]string{"expenses", "notes", "reporting"}, twelve...), RailTabs) {
-		t.Errorf("RailTabs = %v, want the twelve plus reporting, notes and expenses", RailTabs)
+	if !isPermutation(append([]string{"views", "expenses", "notes", "reporting"}, twelve...), RailTabs) {
+		t.Errorf("RailTabs = %v, want the twelve plus reporting, notes, expenses and views", RailTabs)
 	}
 }
 
@@ -82,8 +82,8 @@ func TestIsRailOrderNotes(t *testing.T) {
 			t.Errorf("%s: IsRailOrder = %v, want %v", c.name, got, c.want)
 		}
 	}
-	if !isPermutation(append([]string{"expenses", "notes"}, thirteen...), RailTabs) {
-		t.Errorf("RailTabs = %v, want the thirteen plus notes and expenses", RailTabs)
+	if !isPermutation(append([]string{"views", "expenses", "notes"}, thirteen...), RailTabs) {
+		t.Errorf("RailTabs = %v, want the thirteen plus notes, expenses and views", RailTabs)
 	}
 }
 
@@ -112,5 +112,37 @@ func TestIsRailOrderExpenses(t *testing.T) {
 	}
 	if RailTabs[len(RailTabs)-1] != "expenses" {
 		t.Errorf("RailTabs ends with %q, want expenses last", RailTabs[len(RailTabs)-1])
+	}
+}
+
+// SPL-8638 (spec 209 section 9.1, row A1): Views is a rail entry. The full
+// sixteen (the fifteen plus views) is admitted, the fifteen stored before it
+// still are, and every set rdb 0404 refuses is refused here too: views added
+// to an older set, an unknown id, a duplicate. Red control: on the RailTabs
+// before SPL-8638 the "sixteen with views" row fails.
+func TestIsRailOrderViews(t *testing.T) {
+	fifteen := []string{"expenses", "notes", "reporting", "monitoring", "calendar", "boxes", "agents", "people", "events", "archive", "flow", "topics", "issues", "dm", "channels"}
+	six := []string{"events", "flow", "topics", "issues", "dm", "channels"}
+	for _, c := range []struct {
+		name  string
+		order []string
+		want  bool
+	}{
+		{"sixteen with views", append([]string{"views"}, fifteen...), true},
+		{"fifteen, stored before views", fifteen, true},
+		{"fourteen, stored before expenses", fifteen[1:], true},
+		{"the legacy six", six, true},
+		{"views added to the six", append([]string{"views"}, six...), false},
+		{"views added to the fourteen", append([]string{"views"}, fifteen[1:]...), false},
+		{"views twice", append([]string{"views", "views"}, fifteen...), false},
+		{"sixteen with an unknown", append([]string{"gauges"}, fifteen...), false},
+		{"seventeen with views and an unknown", append([]string{"gauges", "views"}, fifteen...), false},
+	} {
+		if got := IsRailOrder(c.order); got != c.want {
+			t.Errorf("%s: IsRailOrder = %v, want %v", c.name, got, c.want)
+		}
+	}
+	if len(RailTabs) != 16 || RailTabs[0] != "channels" || RailTabs[1] != "views" {
+		t.Errorf("RailTabs = %v, want sixteen with views second, after channels", RailTabs)
 	}
 }

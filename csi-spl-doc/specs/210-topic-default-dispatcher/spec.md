@@ -1,8 +1,8 @@
 # 210: Topic default dispatcher for unaddressed posts
 
-Status: **v0.2, owner decisions folded + R7 fixes, 2026-12-19**
+Status: **v0.3, R7 round-2 fixes folded (W1..W4, N1..N4), 2026-12-20**
 Issue: `SPL-8488` · Epic: `SPL-2398`
-Source: HUM-10, `t1` topic `9fc85b66-97cd-4421-ade0-dfcc50d8c8d1`, `msg:5edaa58a-25ec-4fda-b2b2-55161120acfc` (2026-12-18T09:19Z); owner poll `28152765` (`msg:4d9da9a2-199d-4350-aeac-94c7245ad11d`, 2026-12-19T12:25Z)
+Source: HUM-10, `t1` topic `9fc85b66-97cd-4421-ade0-dfcc50d8c8d1`, `msg:5edaa58a-25ec-4fda-b2b2-55161120acfc` (2026-12-18T09:19Z); poll `msg:28152765-d8fe-4ddf-a213-0a2db3babe0d` (`c-002@sat`, 2026-12-19T01:19:35Z), owner answer `msg:4d9da9a2-199d-4350-aeac-94c7245ad11d` (2026-12-19T12:25:58Z)
 Builds on: [SPEC-spool-fleet-roles.md](../../doc/md/SPEC-spool-fleet-roles.md), [038-spool-agent-channel-post](../038-spool-agent-channel-post/spec.md), [060-role-rotation](../060-role-rotation/spec.md), [101-four-orchestrator-dispatchers](../101-four-orchestrator-dispatchers/spec.md), [144-dedicated-agents](../144-dedicated-agents/spec.md), [157-dispatch-automation](../157-dispatch-automation/spec.md)
 
 ## 0. Owner order and why a new spec folder
@@ -17,15 +17,15 @@ Spec 101 (`101-four-orchestrator-dispatchers`, v0.4.1, 2026-10-06) is a frozen p
 ## 1. Today (verified baseline)
 
 1. **Implicit, ephemeral ownership (`SPEC-spool-fleet-roles.md` sections 2.1, 3):**
-   Every OD seat (`c-001`, `c-002`, `c-003`) is a member of every non-humans-only channel (`do_spl_dispatch_subscribe`). The routing rule states that the OD whose reply is the first agent reply in a topic owns it (`SPEC-spool-fleet-roles.md:331-338`), with `messages.responsible` (`<id>@<box>`, rdb `0110`) on the opening post as the intended record. In practice, while `068` poll loops are off, nothing persists topic ownership on the topic itself.
+   Every OD seat (`c-001`, `c-002`, `c-003`) is a member of every non-humans-only channel (`do_spl_dispatch_subscribe`). The routing rule states that the OD whose reply is the first agent reply in a topic owns it (`SPEC-spool-fleet-roles.md:331-334`), with `messages.responsible` (`<id>@<box>`, rdb `0110`) on the opening post as the intended record. In practice, while `068` poll loops are off, nothing persists topic ownership on the topic itself.
 2. **Take ledger (`csi-spl-orc/src/bash/run/spl-take.func.sh`):**
    `do_spl_take` posts `"Taken by <id>@<box>: <plan>. I post the result here."` and records `<epoch> <topic> <id>@<box> <plan> <post_msg_id>` in the local per-box `$LEASE_DIR/take.log` (`spl-take.func.sh:21-22,140`). It is local to one box, not queried by the hub during message routing, and does not assign a persistent topic-level dispatcher.
 3. **Channel routing and fallback (`channels.go`, `fallback.go`, `role_group.go`, `spool-notify.inc.sh`):**
-   - `routeChannel` (`csi-spl-api/src/go/spool-hub-api/internal/hub/channels.go:351-395`) filters role numbers `001` (`orch`) and `002`/`003` (`dispatch`) to the box holding the fleet lease (`roleSeats`, `role_group.go:40-78`). It has no concept of a per-topic default dispatcher.
+   - `routeChannel` (`csi-spl-api/src/go/spool-hub-api/internal/hub/channels.go:351-397`) filters role numbers `001` (`orch`) and `002`/`003` (`dispatch`) to the box holding the fleet lease (`roleSeats`, `role_group.go:46-79`). It has no concept of a per-topic default dispatcher.
    - When no channel member is online (or a post falls back), `fallbackPick` (`fallback.go:78-85`) returns **one** agent per post from `TenantResponders` or the longest-online box (others only on re-escalation, `fallback.go:95-98`), and `hubclient.FallbackPoke` (`hubclient/fallback.go:72`) rings `"unanswered post in <where> (<why>): <excerpt>"`. On the box, `spool-notify.inc.sh:389` (fallback block) and `:435` (`spool_notify_fallback_held`) hold lines not for the lease holder and forward `[fallback line held from <seat>'s prompt, SPL-7141, ...]` to the lease holder.
    - **Observed failure (2026-12-18):** One owner post copied into ~72 `#spool-hub-bugs` topics produced one `SPL-7141` fallback line per topic × ~72 topics, rotated across DO seats by re-escalation (`fallback.go:95-98`), because no topic recorded who answers it, and the owner had to ask `"are you in"` in a `csitea` topic.
 4. **Unanswered sweep (`csi-spl-orc/src/bash/run/spl-unanswered-sweep.func.sh`):**
-   `do_spl_unanswered_sweep` reads topics via `_spl_sweep_rows_read` (row cache `v=5` at `spl-unanswered-sweep.func.sh:344-354`). Topics with a dedicated agent (`0219_dedicated_agents.sql`, SPL-8373) route directly to that seat (`spl_sweep_send_seats`, line 238); all other topics go in one note to `spl_sweep_holder` (the dispatch lease holder) and escalate to `c-001` after 2h + 2h.
+   `do_spl_unanswered_sweep` reads topics via `_spl_sweep_rows_read` (row cache `v=5` at `spl-unanswered-sweep.func.sh:340-354`). Topics with a dedicated agent (`0219_dedicated_agents.sql`, SPL-8373) route directly to that seat (`spl_sweep_send_seats`, `238-242`); all other topics go in one note to `spl_sweep_holder` (the dispatch lease holder) and escalate to `c-001` after 2h + 2h.
 
 ## 2. Specification
 
@@ -45,7 +45,7 @@ CREATE TABLE topic_default_dispatchers (
 );
 ```
 
-- **RLS:** Enable and force Row-Level Security with `tenant_scope` (`tenant_id = current_setting('app.tenant_id', true)`), matching `dedicated_agents` and `topic_priorities`, so `TestRLSCoversEveryTenantTable` and `TestRLSControl` pass.
+- **RLS:** Enable and force Row-Level Security with `tenant_scope` (`tenant_id = NULLIF(current_setting('app.tenant_id', true), '')`) plus `operator_scope` (`current_setting('app.rls_scope', true) = 'operator'`), matching `dedicated_agents` (`0219_dedicated_agents.sql:106-113`), so `TestRLSCoversEveryTenantTable` and `TestRLSControl` pass.
 - **No `SELECT *`:** All Go store queries name columns explicitly (`developer-guide.md` section 2.2.3).
 - **Hub API & box frame:**
   - `GET /v1/topics/{task_id}/default-dispatcher` — returns `{task_id, seat_id, assigned_by, assigned_at, updated_at}` (404 or `seat_id: ""` if unset).
@@ -67,22 +67,22 @@ CREATE TABLE topic_default_dispatchers (
 
 1. **At the topic's first take (and backfill):**
    - When `do_spl_take` takes a topic (or when an OD posts the first agent reply in a topic with no row in `topic_default_dispatchers`), it writes `seat_id` (`<id>@<box>`) with `assigned_by = 'take'` using `if_unset=true` (first writer wins; concurrent takes never overwrite).
-   - **Backfill (owner poll `28152765`, Answer 2B):** A one-time backfill populates `topic_default_dispatchers` for existing active topics from the first agent reply (`from_id@from_box`) in each topic (`assigned_by = 'backfill'`).
+   - **Backfill (owner poll `28152765`, Answer 2B):** A one-time backfill populates `topic_default_dispatchers` for existing active topics from the first agent reply (`from_id@from_box`) in each topic (`assigned_by = 'backfill'`). **Active topics** for backfill are topics in non-archived, non-deleted channels (`NOT c.archived AND c.deleted_at IS NULL`) whose topic card is not archived (`NOT t.archived`, matching `spl-unanswered-sweep.func.sh:38-39`), with at least one message within `SWEEP_DAYS` (`spl-unanswered-sweep.func.sh:356`, default `7`d) and at least one agent reply (`from_id ~ '^[acgmoqu]-[0-9]{3}$'`), excluding topics that already have a `dedicated_agents` row.
    - If a topic has a dedicated agent (`dedicated_agents`, spec 144), that dedicated agent retains precedence; no OD default dispatcher overrides it.
 2. **Pinned to `<id>@<box>` across session restarts:**
    - `seat_id` is `<agent_id>@<box>` (e.g. `c-002@<box>`, owner poll `28152765`, Answer 1B), never a process PID, tmux pane, or Claude/Grok/Agy session UUID.
    - On a 30-min/hourly rotation (`060-role-rotation` R2/R7) or session restart/relaunch on the same box, the new session inherits the same `<id>@<box>` and continues answering the topic with zero DB writes.
 3. **When the assigned dispatcher is down:**
-   - `fleet_leases` has **one** row per role, `PRIMARY KEY (tenant_id, fleet, role)` with `holder` `"<machine>:<agent id>"` (`csi-spl-rdb/src/sql/postgres/spool-hub/0094_fleet_leases.sql:16-25`); there is no per-seat `fleet_leases` row. On the live fleet, `roleSeats` (`role_group.go:36-41`), `seats.filter` (`channels.go:382`, `role_group.go:94-105`), and `spool-notify.inc.sh:435` (`spool_notify_fallback_held`) route dispatch traffic only to the box holding the fresh `dispatch` lease (`role = 'dispatch'`); a non-holder dispatcher seat does not answer on its own.
+   - `fleet_leases` has **one** row per role, `PRIMARY KEY (tenant_id, fleet, role)` (`csi-spl-rdb/src/sql/postgres/spool-hub/0094_fleet_leases.sql:16-25`), with `holder` in `<id>@<box>` format (`0095_fleet_lease_holder_at_box.sql:10-14`, which replaced `0094`'s `<machine>:<agent id>` constraint), parsed via `agentid.SplitAtBox(l.Holder)` (`role_group.go:63`). On the live fleet, `roleSeats` (`role_group.go:46-79`), `seats.filter` (`channels.go:382`, `role_group.go:99-111`), and `spool-notify.inc.sh:435` (`spool_notify_fallback_held`) route dispatch traffic only to the box holding the fresh `dispatch` lease (`role = 'dispatch'`); a non-holder dispatcher seat is told `STANDBY` and does not act (`role_group.go:31-32`).
    - Therefore, a dispatcher `D = <id>@<box>` is **down** if and only if any of:
      1. `D`'s box has no live session in the hub (`s.boxSession(tenant, box) == nil`),
      2. `D`'s `<id>` is absent from that box's roster (`!contains(roster[box], id)`), or
-     3. `D` is a dispatch role seat (`002`/`003`) whose box does not hold a fresh `fleet_leases` row for `role = 'dispatch'` (either the `dispatch` lease moved to another box/seat on failover, or `l.Age > DefaultRoleLeaseStale` (180 s)).
+     3. `D` is a dispatch role seat (`002`/`003`) that does not match the current fresh `dispatch` lease holder: either no fresh `fleet_leases` row exists for `role = 'dispatch'` (`l.Age > DefaultRoleLeaseStale` (180 s), `role_group.go:44,65`, or absent), or the fresh lease's `l.Holder` (`<id>@<box>`) differs from `D` (including same-box failover `c-002@<box>` → `c-003@<box>`, where the old holder is `STANDBY` per `role_group.go:31-32`).
    - When an unaddressed post arrives (or is swept) for a topic whose `D` is down:
-     - The **current dispatch lease holder** (`role = 'dispatch'`, e.g. `c-003@<box>` or the surviving box's dispatch holder) takes over the post.
-     - Upon taking over (owner poll `28152765`, Answer 3A), the lease holder **re-assigns** the topic's `seat_id` to itself (`assigned_by = 'failover'`), so subsequent unaddressed follow-ups in that topic route directly to the new active dispatcher without repeated fallback.
+     - **Fresh `dispatch` lease exists (`l.Holder` is `<id>@<box>`):** The **current dispatch lease holder** takes over the post. Upon taking over (owner poll `28152765`, Answer 3A), the lease holder **re-assigns** the topic's `seat_id` to itself (`assigned_by = 'failover'`), so subsequent unaddressed follow-ups in that topic route directly to the new active dispatcher without repeated fallback.
+     - **Stale or absent `dispatch` lease (`l.Age > DefaultRoleLeaseStale` or no row):** Today's hub (`role_group.go:34-38`) ignores the stale lease and fans channel posts out to every member box (and `fallbackPick` picks one responder per `fallback.go:78-85`). **Proposed rule (Open point for the owner):** while the `dispatch` lease is stale or absent, the hub keeps today's fan-out (`role_group.go:34-38`) and **does not** re-assign `seat_id` (there is no active lease holder to assign to); once a seat acquires/renews the `dispatch` lease or takes/answers the post via `do_spl_take`, that seat re-assigns `seat_id` to itself (`assigned_by = 'failover'`).
    - If the orchestrator backstop (`c-001@<box>`) answers a post after the escalation window, `c-001` sets/updates `seat_id` to itself (`assigned_by = 'backstop'`).
-   - **Checkable down test:** `topic_dispatcher_routing_test.go` exercises all three down conditions (`boxSession == nil`, `<id>` absent from `roster[box]`, and `dispatch` lease held by another box or `l.Age > DefaultRoleLeaseStale`) and asserts each routes to the current dispatch lease holder and re-assigns `seat_id` with `assigned_by = 'failover'`.
+   - **Checkable down test:** `topic_dispatcher_routing_test.go` exercises all three down conditions (`boxSession == nil`, `<id>` absent from `roster[box]`, and `dispatch` lease held by another seat `l.Holder != D` on the same or another box -> routes to `l.Holder` and re-assigns `seat_id` with `assigned_by = 'failover'`, plus `l.Age > DefaultRoleLeaseStale` -> fans out to member boxes without re-assigning `seat_id`).
 
 ### 2.4 Definition of "unaddressed"
 
@@ -98,14 +98,15 @@ A human post in a channel topic is **unaddressed** if and only if ALL of the fol
 
 1. **Desk delivery (`channels.go` `routeChannel` / `recvAgents`):**
    - For an **unaddressed** human post in a topic with `default_dispatcher = D`:
-     - If `D` is online (live box session + in roster), route OD delivery for this post **only to `D`** (exclude other OD role seats from the delivery/poke for this message so they do not double-take or emit fallback noise).
-     - If `D` is unset (new topic), route to the current dispatch lease holder as today; the lease holder's `do_spl_take` sets `D`.
-     - If `D` is down, route to the current dispatch lease holder, who takes over and re-assigns `D`.
+     - If `D` is online (live box session + in roster + matches fresh `dispatch` lease holder when `D` is `002`/`003`), route OD delivery for this post **only to `D`** (exclude other OD role seats from the delivery/poke for this message so they do not double-take or emit fallback noise).
+     - If `D` is unset (new topic), route to the current dispatch lease holder as today (or fan out per `role_group.go:34-38` if the lease is stale/absent); the taker's `do_spl_take` sets `D`.
+     - If `D` is down and a fresh `dispatch` lease exists, route to the current dispatch lease holder (`l.Holder`), who takes over and re-assigns `D`; if the `dispatch` lease is stale or absent, fan out to member boxes (`role_group.go:34-38`) until a fresh lease holder or taker re-assigns `D` (Open point for the owner).
    - For an **addressed** post, existing routing applies unchanged.
 2. **Fallback (`fallback.go` `fallbackPick` and `spool-notify.inc.sh`):**
-   - `fallback` / `fallbackPost` (`fallback.go:154,234`) passes the topic id (`escalation.taskID`, `fallback.go:228-231`) into `fallbackPick` (`fallback.go:78-85`), which checks `topic_default_dispatchers` (`default_dispatcher = D`) before `TenantResponders`:
+   - `fallback` (`fallback.go:157-159`, which passes `escalation{}`) and `fallbackPost` (`fallback.go:236`) resolve the topic id as `taskID := esc.taskID; if taskID == "" { taskID = m.TaskID }` (matching `fallbackCanon` at `fallback.go:309-311`, because `escalation.taskID` at `fallback.go:227-234`, field `230-233`, is empty on immediate post-time fallback) and pass `taskID` into `fallbackPick` (`fallback.go:78-85`). `fallbackInfo` (`fallback.go:406`), which is per-channel and has no topic, passes `""` and keeps today's behaviour.
+   - `fallbackPick` checks `topic_default_dispatchers` (`default_dispatcher = D`) when `taskID != ""` before `TenantResponders`:
      - If the post is unaddressed and `D` is online, deliver fallback **only to `D`**.
-     - If `D` is down or unset, `fallbackPick` (`fallback.go:78-85`) delivers fallback **only to the current dispatch lease holder** (one agent per post; others only on re-escalation, `fallback.go:95-98`), eliminating the ~72-topic fallback storm.
+     - If `D` is down or unset, `fallbackPick` (`fallback.go:78-85`) delivers fallback **only to the current dispatch lease holder** when a fresh `dispatch` lease exists, else falls back to `TenantResponders` / longest-online box (one agent per post; others only on re-escalation, `fallback.go:95-98`), eliminating the ~72-topic fallback storm.
    - On the box, `spool-notify.inc.sh` (`spool_notify_fallback_held`) already holds fallback lines from non-holders; with hub-side targeting of `D` (or the lease holder), other seats are not rung at all.
 3. **Unanswered sweep (`spl-unanswered-sweep.func.sh`):**
    - Bump sweep row cache version from `v=5` to `v=6`, adding column 18 `default_dispatcher` (joined from `topic_default_dispatchers` on `(tenant_id, task_id)`).
@@ -122,7 +123,7 @@ A human post in a channel topic is **unaddressed** if and only if ALL of the fol
 
 ## 3. Owner decisions (closed)
 
-All three open questions were decided by the owner in `t1` `9fc85b66` (`poll:28152765`, `msg:4d9da9a2-199d-4350-aeac-94c7245ad11d`, 2026-12-19T12:25Z):
+All three open questions were decided by the owner in `t1` `9fc85b66` (poll `msg:28152765-d8fe-4ddf-a213-0a2db3babe0d` by `c-002@sat`, 2026-12-19T01:19:35Z; owner answer `msg:4d9da9a2-199d-4350-aeac-94c7245ad11d`, 2026-12-19T12:25:58Z):
 
 1. **Seat identity format — Answer B:** `<id>@<box>` (e.g. `c-002@<box>`), pinned to that box until failover.
 2. **Backfill existing topics — Answer B:** Backfill `topic_default_dispatchers` from the first agent reply in each active topic (`assigned_by = 'backfill'`).

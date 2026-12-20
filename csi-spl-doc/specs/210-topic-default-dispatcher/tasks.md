@@ -8,7 +8,7 @@ Spec: [spec.md](spec.md) · Issue: `SPL-8488` · Epic: `SPL-2398`
 - **T1.1 — Migration `NNNN_topic_default_dispatcher.sql`, backfill & RLS test**
   - **After:** none
   - Claim migration number with `DRY_RUN=0 ./run -a do_rdb_migration_next`.
-  - Create `topic_default_dispatchers (tenant_id, task_id, seat_id, assigned_by, assigned_at, updated_at)` with `PRIMARY KEY (tenant_id, task_id)`, `FK` to `tenants`, `CHECK` on `assigned_by` (`'take', 'backfill', 'backstop', 'failover', 'manual'`), and `tenant_scope` RLS (`ENABLE` + `FORCE`); backfill active topics from their first agent reply (`assigned_by = 'backfill'`).
+  - Create `topic_default_dispatchers (tenant_id, task_id, seat_id, assigned_by, assigned_at, updated_at)` with `PRIMARY KEY (tenant_id, task_id)`, `FK` to `tenants`, `CHECK` on `assigned_by` (`'take', 'backfill', 'backstop', 'failover', 'manual'`), `tenant_scope` RLS (`tenant_id = NULLIF(current_setting('app.tenant_id', true), '')`) and `operator_scope` RLS (`current_setting('app.rls_scope', true) = 'operator'`, matching `0219_dedicated_agents.sql:106-113`); backfill active topics (non-archived topic card, non-archived/non-deleted channel, activity within `SWEEP_DAYS` per `spl-unanswered-sweep.func.sh:356`, at least one agent reply, no `dedicated_agents` row) from their first agent reply (`assigned_by = 'backfill'`).
   - **Tests:** `csi-spl-rdb/src/bash/tests/topic-default-dispatcher-rls.tst.sh` (verify PK, FK, RLS enforcement under runtime role), plus existing `TestRLSCoversEveryTenantTable` and `TestRLSControl` (`csi-spl-api/src/go/spool-hub-api/internal/store/rls_test.go`).
 
 ## 2. `csi-spl-api` (Store, API, Routing, Fallback, CLI)
@@ -25,7 +25,7 @@ Spec: [spec.md](spec.md) · Issue: `SPL-8488` · Epic: `SPL-2398`
   - **Tests:** `internal/msg/unaddressed_test.go` (table-driven boundary cases: `@c-001`, bare `c-002`, code blocks, `@HUM-1`, plain text), `internal/hub/topic_dispatcher_routing_test.go` (addressed vs unaddressed, `D` online vs down vs unset).
 - **T2.3 — Fallback targeting (`fallback.go`)**
   - **After:** T2.1
-  - Pass the topic id (`escalation.taskID`, `fallback.go:228-231`) from `fallback` / `fallbackPost` (`fallback.go:154,234`) into `fallbackPick` (`fallback.go:85`, which currently takes no task id) so an unaddressed post checks `topic_default_dispatchers` first (delivering only to `D` if online), else the current dispatch lease holder, eliminating ~72-topic `SPL-7141` fallback storms.
+  - Resolve `taskID := esc.taskID; if taskID == "" { taskID = m.TaskID }` (matching `fallbackCanon` at `fallback.go:309-311`, since `escalation.taskID` at `fallback.go:227-234`, field `230-233`, is empty on immediate post-time fallback at `fallback()` `157-159`) and pass `taskID` from `fallbackPost` (`fallback.go:236`) into `fallbackPick` (`fallback.go:78-85`) so an unaddressed post checks `topic_default_dispatchers` first (delivering only to `D` if online), else the current dispatch lease holder, eliminating ~72-topic `SPL-7141` fallback storms. `fallbackInfo` (`fallback.go:406`), which is per-channel with no topic, passes `""` and keeps today's behaviour.
   - **Tests:** `internal/hub/fallback_topic_dispatcher_test.go` (unaddressed post with `D` online, `D` offline -> lease holder, addressed post unchanged).
 
 ## 3. `csi-spl-orc` (Take, Sweep, Failover re-assign)

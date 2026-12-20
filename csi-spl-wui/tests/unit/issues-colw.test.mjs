@@ -90,7 +90,8 @@ describe('issues column widths', () => {
     assert.match(vue, /:class="colWidthClasses\(colWidths\)" :style="colWidthVars\(colWidths\)"/)
     for (const col of ISSUES_COLW_COLS) {
       assert.match(vue, new RegExp(`\\.issues-table\\.issues-w-${col} \\[data-col="${col}"\\] \\{ width: var\\(--iw-${col}\\)`), col)
-      assert.ok((vue.match(new RegExp(`<th data-col="${col}"|<th class="issues-c-key" data-col="${col}"`, 'g')) || []).length >= 1 || col === 'key', 'filter row ' + col)
+      /* SPL-8734: the filter row's cells sit in the column-order loop, each behind its v-if */
+      assert.ok((vue.match(new RegExp(`<th (v-(else-)?if="col === '${col}'" )?data-col="${col}"|<th class="issues-c-key" data-col="${col}"`, 'g')) || []).length >= 1 || col === 'key', 'filter row ' + col)
     }
   })
 

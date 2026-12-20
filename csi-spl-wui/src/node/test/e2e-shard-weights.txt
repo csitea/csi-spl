@@ -152,6 +152,8 @@
 # collapsed-strip-visible (SPL-6894) is new: 80 s, an estimate from its 38 page loads at the
 # ~1.6 s per load of right-pane-open-collapsed above plus 84 probe rounds of ~0.25 s, until a
 # refresh measures CI.
+# issues-col-order (SPL-8734) is new: 9 s, its one runner line on a generated mock bundle
+# (local, n=1, 2026-12-20), until a refresh measures CI.
 # Refresh: the same lines of >= 5 green runs that hold the same e2e files
 # (perf round 17 row 01, p17-01, 2026-11-18; earlier: L5 spec 133 action 6,
 # rounds 22..47, 2026-10-16).
@@ -350,6 +352,7 @@ tests/e2e/issue-parent-search.test.mjs 7
 tests/e2e/issues-bulk-shift.test.mjs 6
 tests/e2e/issues-checkbox-header.test.mjs 4
 tests/e2e/issues-col-resize.test.mjs 8
+tests/e2e/issues-col-order.test.mjs 9
 tests/e2e/issues-crud-modal.test.mjs 24
 tests/e2e/issues-ctxmenu.test.mjs 9
 tests/e2e/issues-detail-buttons.test.mjs 10

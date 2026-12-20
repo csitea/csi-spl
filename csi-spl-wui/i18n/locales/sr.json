@@ -1890,6 +1890,8 @@
     "col_key": "Кључ",
     "col_title": "Наслов",
     "col_resize": "Промени ширину колоне {col}",
+    "col_move_hint": "Превуците да померите колону {col} (или Alt+Shift+стрелица лево/десно)",
+    "col_order_reset": "Ресетуј редослед колона",
     "comment_hint": "Enter за нови ред · Ctrl+Enter или Cmd+Enter за слање",
     "comment_hint_enter": "Enter шаље, Схифт+Enter додаје ред"
   },

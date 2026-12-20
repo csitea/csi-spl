@@ -1890,6 +1890,8 @@
     "col_key": "Clave",
     "col_title": "Título",
     "col_resize": "Cambiar el ancho de la columna {col}",
+    "col_move_hint": "Arrastre para mover la columna {col} (o Alt+Mayús+flecha izquierda/derecha)",
+    "col_order_reset": "Restablecer el orden de las columnas",
     "comment_hint": "Enter para una línea nueva · Ctrl+Enter o Cmd+Enter para enviar",
     "comment_hint_enter": "Enter envía, Shift+Enter añade una línea"
   },

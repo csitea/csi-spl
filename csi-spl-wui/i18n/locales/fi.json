@@ -1890,6 +1890,8 @@
     "col_key": "Tunnus",
     "col_title": "Otsikko",
     "col_resize": "Muuta sarakkeen {col} leveyttä",
+    "col_move_hint": "Siirrä saraketta {col} vetämällä (tai Alt+Shift+vasen/oikea nuoli)",
+    "col_order_reset": "Palauta sarakkeiden järjestys",
     "comment_hint": "Enter lisää rivin · Ctrl+Enter tai Cmd+Enter lähettää",
     "comment_hint_enter": "Enter lähettää, Shift+Enter lisää rivin"
   },

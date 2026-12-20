@@ -357,7 +357,9 @@ describe('filter row labels', () => {
     const src = readFileSync(new URL('../../src/pages/issues.vue', import.meta.url), 'utf8')
     const head = src.slice(src.indexOf('data-test="issues-filters"'), src.indexOf('</thead>'))
     const names = head.slice(0, head.indexOf('issues-frow'))
-    assert.match(names, /v-for="c in sheetColumns"/)
+    /* SPL-8734: the names row draws sheetColumns in the person's column order */
+    assert.match(names, /v-for="c in shownColumns"/)
+    assert.match(src, /const shownColumns = orderedColumns\(sheetColumns\)/)
     assert.match(names, /:aria-sort=/)
     /* r15-01: the columns live in composables/useIssueFilters.ts */
     const filt = readFileSync(new URL('../../src/composables/useIssueFilters.ts', import.meta.url), 'utf8')

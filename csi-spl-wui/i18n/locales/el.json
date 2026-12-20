@@ -1890,6 +1890,8 @@
     "col_key": "Κλειδί",
     "col_title": "Τίτλος",
     "col_resize": "Αλλαγή πλάτους της στήλης {col}",
+    "col_move_hint": "Σύρετε για να μετακινήσετε τη στήλη {col} (ή Alt+Shift+αριστερό/δεξί βέλος)",
+    "col_order_reset": "Επαναφορά της σειράς των στηλών",
     "comment_hint": "Enter για νέα γραμμή · Ctrl+Enter ή Cmd+Enter για αποστολή",
     "comment_hint_enter": "Το Enter στέλνει, το Shift+Enter προσθέτει γραμμή"
   },

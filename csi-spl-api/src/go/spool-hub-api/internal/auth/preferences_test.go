@@ -1329,3 +1329,45 @@ func TestPreferencesIssuesEpicsSortNativeLogin(t *testing.T) {
 		t.Fatalf("login answer must carry issues_epics_sort null: %s", got.raw)
 	}
 }
+
+// SPL-8708 (owner HUM-10 t1 5cf02e4f, spec 078 section 3.6): pane_arrangement
+// is the person's default for where the topic pane sits on a desktop, beside
+// the list (side) or below it (stacked). Kept on the account like the other
+// layout keys: only its listed values, null clears; GET /session and the
+// native login answer carry it. Never picked = null = side.
+func TestPreferencesPaneArrangement(t *testing.T) {
+	if got := auth.ViewPrefs[auth.PrefPaneArrangement]; len(got) != 2 || got[0] != "side" || got[1] != "stacked" {
+		t.Fatalf("values drifted: %v", got)
+	}
+	r, _ := newPRig(t, "", true)
+	c := browser(t)
+	r.signedIn(t, c, "person@example.com")
+	got := r.call(t, c, http.MethodGet, "session", "")
+	if v, ok := got.body["pane_arrangement"]; !ok || v != nil {
+		t.Fatalf("session must answer pane_arrangement null: %s", got.raw)
+	}
+	got = r.call(t, c, http.MethodPut, "preferences", `{"pane_arrangement":"stacked"}`)
+	if got.code != http.StatusOK || len(got.body) != 1 || got.body["pane_arrangement"] != "stacked" {
+		t.Fatalf("put: %d %s", got.code, got.raw)
+	}
+	if got = r.call(t, c, http.MethodGet, "session", ""); got.body["pane_arrangement"] != "stacked" || got.body["composer_position"] != nil {
+		t.Fatalf("session after: %s", got.raw)
+	}
+	if got := r.post(t, browser(t), "login", map[string]string{"email": "person@example.com", "password": pwA, "tenant": "acme"}); got.code != http.StatusOK ||
+		got.body["pane_arrangement"] != "stacked" {
+		t.Fatalf("login answer: %d %s", got.code, got.raw)
+	}
+	for _, v := range []string{`"Stacked"`, `"bottom"`, `"right"`, `""`, `true`, `1`} {
+		body := `{"pane_arrangement":` + v + `}`
+		if got := r.call(t, c, http.MethodPut, "preferences", body); got.code != http.StatusBadRequest || got.body["error"] != "unsupported_pane_arrangement" {
+			t.Errorf("%s: %d %s", body, got.code, got.raw)
+		}
+	}
+	got = r.call(t, c, http.MethodPut, "preferences", `{"pane_arrangement":null}`)
+	if got.code != http.StatusOK || got.body["pane_arrangement"] != nil || len(got.body) != 1 {
+		t.Fatalf("clear: %d %s", got.code, got.raw)
+	}
+	if got = r.call(t, c, http.MethodGet, "session", ""); got.body["pane_arrangement"] != nil {
+		t.Fatalf("session after clear: %s", got.raw)
+	}
+}

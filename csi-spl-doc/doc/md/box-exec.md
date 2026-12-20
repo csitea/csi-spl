@@ -15,6 +15,12 @@ No new key, no bucket, and never a free shell.
 | `do_spl_box_exec_install_cron` | the receiver | installs, checks or removes that cron line (dry run unless `DRY_RUN=0`) |
 | cnf `env.box.exec_allow` | `csi-spl-cnf/csi-spl/all.env.yaml` | the allow-list; absent or empty = every request is refused |
 
+A request's task id is a v5 uuid (`new_task`, the form of spawn-remote.sh,
+SPL-8593): spool-send.sh moves a random v4 task it cannot tell from an owner
+topic to `dispatch-<8hex>` when it goes over the hub (SPL-8521), and the
+sender then waited for a reply on a task it never came back on (exit 5,
+SPL-8629). `--wait 0` prints that v5 id, the one the receiver answers on.
+
 Code: `csi-spl-orc/src/bash/features/spawn-agents/scripts/box-exec.sh` (its
 header is the full contract) and
 `csi-spl-orc/src/bash/run/spl-box-exec-install-cron.func.sh`.

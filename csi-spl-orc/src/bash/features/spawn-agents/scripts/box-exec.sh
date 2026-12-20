@@ -71,7 +71,12 @@ send() {  # spool-send.sh args...
   fi
 }
 local_orch() { local id; id="$(_spool_fleet_conf LEASE_ORCH)"; printf '%s' "${id:-$SPOOL_ORCHESTRATOR_ID}"; }
-new_uuid() { python3 -c 'import uuid; print(uuid.uuid4())'; }
+# A request's task id: a v5 uuid (a hashed name, never an owner topic), the
+# SPL-8593 form of spawn-remote.sh new_task. A random v4 was moved by
+# spool-send to dispatch-<8hex> when this box could not tell it from an owner
+# topic (SPL-8521); the far box answered on the relay's hash of that name and
+# await polled the v4 until it exited 5 (SPL-8629).
+new_task() { python3 -c 'import uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "spool-task:box-exec:" + str(uuid.uuid4())))'; }
 
 # The ONE check of a name and a VAR=value pair, used by both sides.
 valid_name() { [[ "$1" =~ ^[a-z][a-z0-9_-]{0,63}$ ]] || { say "bad name '$1' ([a-z][a-z0-9_-], up to 64)"; return 1; }; }
@@ -105,7 +110,7 @@ request() {
   expires=$(( $(date +%s) + ( wait > 0 ? wait : ttl ) ))
   tmp="$(mktemp)" || exit 3
   printf '%s\n' "$MAGIC_REQ" "$NOTE" "action: $name" "expires: $expires" ${pairs[@]+"${pairs[@]}"} "---" >"$tmp"
-  task="$(new_uuid)" || { rm -f "$tmp"; exit 3; }
+  task="$(new_task)" || { rm -f "$tmp"; exit 3; }
   out="$(send --from "$from" --to "$to@$box" --kind task --task "$task" --no-ask --no-poke --body-file "$tmp" 2>&1)"; rc=$?
   rm -f "$tmp"
   # 5 = delivered, no pane rang (the serve tick needs none)

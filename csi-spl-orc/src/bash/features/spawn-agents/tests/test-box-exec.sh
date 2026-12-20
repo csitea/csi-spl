@@ -30,6 +30,9 @@ while [ "\$#" -gt 0 ]; do
   shift 2
 done
 case "\$tobox" in home) root="$A" ;; sat) root="$B" ;; *) echo "cannot resolve to_box" >&2; exit 3 ;; esac
+# a task that is no uuid is hashed to one, as spool-fleet-relay.sh does
+[ -z "\$task" ] || [[ "\$task" =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}\$ ]] ||
+  task="\$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "spool-task:" + sys.argv[1]))' "\$task")"
 id="\$(python3 -c 'import uuid; print(uuid.uuid4())')"
 jq -n --arg m "\$id" --arg t "\${task:-\$id}" --arg f "\$from@\$FAKE_FROM_BOX" --arg to "\$to" \
   --arg k "\$kind" --arg b "\$body" '{v:1, msg_id:\$m, task_id:\$t, ts:"x", from:\$f, to:\$to, kind:\$k, body:\$b, files:[]}' \
@@ -169,5 +172,26 @@ eq "7. no row lets a request set DRY_RUN" "" "$(yq -r '.env.box.exec_allow // {}
 ( export DRY_RUN=0; req_b "$T_TMP/r11" say-hello TAG=dry )
 eq "8. a serve tick with DRY_RUN=0 exported: exit 0" 0 "$(cat "$T_TMP/r11.rc")"
 eq "8. ... the action saw DRY_RUN unset" "DRY_RUN=unset" "$(sort -u "$T_TMP/run.dry")"
+
+# ---- 9. the reply comes back on the task the send really used (SPL-8629) ------
+# spool-send moves a uuid task this box cannot tell from an owner topic to
+# dispatch-<8hex> when it goes over the hub (SPL-8521), the relay hashes that
+# name to a v5 uuid, and the far box answers on the hash. A random v4 request
+# task was moved, and the requester polled the v4 until it exited 5 (same
+# class as SPL-8593). The topic probe below answers "unknown", as a box that
+# relayed only its own rows.
+printf '#!/usr/bin/env bash\necho unknown\n' >"$T_TMP/kind-unknown"; chmod +x "$T_TMP/kind-unknown"
+n="$(calls)"
+( export SPOOL_OWNER_TOPIC_CMD="$T_TMP/kind-unknown" SPOOL_TOPIC_KIND_INDEX=0
+  ( on "$B" sat bash "$BX" --box home --wait "${T_WAIT9:-20}" say-hello TAG=moved >"$T_TMP/r12" 2>"$T_TMP/r12.err"; echo $? >"$T_TMP/r12.rc" ) &
+  for _ in $(seq 1 30); do serve_a; [ -f "$T_TMP/r12.rc" ] && break; sleep 1; done
+  wait )
+eq "9. a request over a hub that cannot tell the topic: exit 0" 0 "$(cat "$T_TMP/r12.rc")"
+eq "9. ... the action ran once" "$((n + 1))" "$(calls)"
+has "9. ... stdout carries its output" "hello from do_say_hello" "$(cat "$T_TMP/r12")"
+t9="$(SPOOL_OWNER_TOPIC_CMD="$T_TMP/kind-unknown" SPOOL_TOPIC_KIND_INDEX=0 on "$B" sat bash "$BX" --box home --wait 0 say-hello TAG=nowait 2>/dev/null | sed -n 's/^task //p')"
+req9="$(grep -l 'arg: TAG=nowait' "$A"/c-001/inbox/*.json | sed -n 1p)"
+eq "9. --wait 0 prints the task the far box received" "$(jq -r .task_id "$req9" 2>/dev/null)" "$t9"
+eq "9. ... a v5 uuid, which spool-send leaves as it is" 5 "${t9:14:1}"
 
 t_done

@@ -1299,10 +1299,20 @@ onMounted(() => {
    drawn once, then the browser keeps its real size (`auto`). Paint
    containment clips at the card's edge, so a card that is swiping (its strip
    sits just outside) or holds the focus (the edit box's mention list, the
-   open menu) draws normally. */
+   open menu) draws normally.
+   SPL-8687 (owner HUM-10, t1 a246789e: "I have selected the E option, but
+   it does not show in the UI after I have selected it"): the size estimate
+   holds on EVERY card, focused or not, so the browser keeps recording a
+   focused card's real size. Off the estimate while it held the focus, a card
+   that grew there (a poll form that took its answer) came back at its old
+   size for one frame when the focus left: the topic pane lost up to 186 px
+   under the pointer between press and release, the release landed on
+   another element and the click on the next poll's option was lost. */
+.msg {
+  contain-intrinsic-size: auto 72px;
+}
 .msg:not(.msg--swiping):not(.msg--swipe-settle):not(:focus-within) {
   content-visibility: auto;
-  contain-intrinsic-size: auto 72px;
 }
 /* SPL-1750 (item 5, desktop): Open topic, an empty "0 >>", the smile and the
    menu show on hover or keyboard focus only, so a quiet feed has no column of

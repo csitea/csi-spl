@@ -368,6 +368,30 @@ delivers again; a non-owner member is refused. Each gate removed turns it red.
   msg 834974be) is not an answer today. Proof:
   `csi-spl-wui/tests/unit/poll-control.test.mjs` (SPL-5954 cases),
   `csi-spl-wui/tests/e2e/poll-state-shared.test.mjs`.
+- **FR-049** A click on a poll option is kept: it shows picked and its
+  answer is posted, also on the next poll of a topic whose earlier poll was
+  just answered (SPL-8687, owner HUM-10 2026-12-20, t1 a246789e msgs
+  1a579934 "on the other than the t1 workspace , the selection of the polls
+  is lost" and fabf093c "I have selected the E option , but it does not show
+  in the UI after I have selected it"; a workspace other than t1, poll
+  9306ea7a: no answer row on prd). Cause: a message card off screen is sized
+  from its remembered size (`contain-intrinsic-size: auto 72px` with
+  `content-visibility: auto`), and both were switched off on a card holding
+  the focus, so the browser stopped recording its size. The answered poll's
+  card grew while it held the focus; when the press on the next poll's
+  option moved the focus away, that card came back for one frame at its old
+  size (274 px drawn as 88 px), the topic pane's scroll clamped to 0, and
+  the release landed on another element: no click, no change, no answer.
+  The estimate now holds on every card; only `content-visibility` is
+  switched off for a focused or swiping card (`MessageCard.vue`). Not
+  workspace-bound: it hits any pane scrolled near its end (reproduced on
+  the mock tenant). Measured in Chrome on the generated mock bundle, E
+  clicked 1.5 s and 3 s after C's answer: origin/master 8c7ae57b2 red 2/2
+  runs (poll 2: nothing picked, 0 answers; poll 1 always kept), the fix
+  green 3/3. Open: E pressed while the first answer's row is still landing
+  above it can still move under the press (red 1/3 in a run with no pause).
+  Proof: `csi-spl-wui/tests/e2e/poll-answer-kept-topic.test.mjs` (a real
+  mouse press and release), `csi-spl-wui/tests/unit/card-size-estimate.test.mjs`.
 
 ## Security note
 

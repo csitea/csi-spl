@@ -548,3 +548,16 @@
 :root[data-theme^="light"] {
   --color-row-alt: rgba(12, 22, 38, 0.06);
 }
+
+/* SPL-8739 (owner HUM-10, t1 a9b43eff msg 5fa61b0c: "the issues in the
+   issues listing whould have reddish backround if they have by-passed their
+   deadline"): the opaque fill of an issue row or card past its deadline,
+   a tint of --color-danger. --color-fg and --color-muted clear 4.5:1 on it
+   in every theme (tests/unit/issue-overdue.test.mjs); every light-* theme
+   shares one value. */
+:root {
+  --color-overdue-row: #4a1a1f;
+}
+:root[data-theme^="light"] {
+  --color-overdue-row: #f6ccc8;
+}

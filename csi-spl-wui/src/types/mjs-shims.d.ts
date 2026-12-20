@@ -1980,6 +1980,7 @@ declare module '~/utils/issues.mjs' {
   export const MOCK_ISSUES_AGENT_KEY: string
   export const MOCK_ISSUES_SHAPED_KEY: string
   export function issueByAgent(issue: { created_by?: string } | null | undefined): boolean
+  export function issueOverdue(issue: { deadline?: string, status?: string, archived_at?: string | null } | null | undefined, nowMs?: number): boolean
 }
 
 declare module '~/utils/issues-view.mjs' {

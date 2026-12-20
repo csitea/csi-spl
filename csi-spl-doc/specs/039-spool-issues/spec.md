@@ -73,7 +73,7 @@ Refined the same morning (binding where it differs from the first request):
 | assignee | a member `HUM-*` or a roster agent, or nobody | an id nobody in the tenant can act on is refused. A bare agent id that two boxes announce is refused as ambiguous, so the WUI picker lists such an agent once per box as `<id>@<box>` and saves the box picked; an agent on one box stays its bare id, the form lanes store and the exact list filter matches (SPL-7244). A lane's issue is assigned to the lane; a lane the roster does not announce (only an agent seated on its box's desk is on it) is filed with no assignee, never the placing desk, and is assigned when `do_spl_desk_up` seats it (`lifetime/issue-assignee-pending`, `LANE_ISSUE_OP=assign`, SPL-7172) |
 | reviewer | one agent id, bare or `<ID>@<box>`, or nobody | the R7 seat that reviews the issue's lane (SPL-7177, rdb 0347): [Reviewer](#reviewer-spl-7177) |
 | labels | the tenant's label catalogue (name + colour), <= 20 per issue | |
-| deadline | date AND time; stored UTC, shown in local time | a calendar + time control |
+| deadline | date AND time; stored UTC, shown in local time | a calendar + time control . Past it and still open (not done, diss or archived), the list row and the phone card are tinted red, `--color-overdue-row`, with `data-overdue="true"`; checked, hover and selected paint over it, and the page's clock re-reads it once a minute (SPL-8739, owner HUM-10, t1 a9b43eff msg 5fa61b0c: "the issues in the issues listing whould have reddish backround if they have by-passed their deadline") |
 | parent | another issue of the tenant | sub-issues; no cycles. UI next |
 | created by / at, updated by / at | | stamped by the hub |
 | completed at / canceled at | | set when the status enters done / diss, cleared when it leaves |
@@ -763,4 +763,4 @@ Only the planned keys change; every other byte stays. A plan holding a key
 above the workspace's `last_number` is refused whole (exit 2, SPL-5073). Dry run unless
 `DRY_RUN=0`. Test: `csi-spl-orc/src/bash/tests/spl-issue-ref-rewrite.tst.sh`.
 
-<!-- version: 0.12.0 · updated: 2026-12-03 · last-edit: 2026-12-03T12:40:00Z -->
+<!-- version: 0.13.0 · updated: 2026-12-20 · last-edit: 2026-12-20T15:00:00Z -->

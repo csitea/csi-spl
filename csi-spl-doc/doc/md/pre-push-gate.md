@@ -365,7 +365,9 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   in `orc-features.q` in the same dir, first come first served, a land turn
   ahead of every plain gate, only the head of the line tries the lock, and
   the wait line names the place (`place 1 of 3 in line`); a land turn's wait
-  max counts from its last step up the line (SPL-8110). Its tests run under
+  max counts from its last step up the line (SPL-8110), in microseconds, so
+  a cap of N s never refuses before N s have passed (SPL-8743: on whole
+  seconds a 4 s cap refused after 3.2 s). Its tests run under
   `nice -n 19` and `ionice -c3` (nice alone, said in one line, where there
   is no ionice). Test `check-pre-push-features-lock.tst.sh`.
 - **The test env**: the orc and orc-features parts run their tests without

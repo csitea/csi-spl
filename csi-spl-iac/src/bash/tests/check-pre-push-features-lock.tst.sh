@@ -26,7 +26,9 @@
 #      PRE_PUSH_FEATURES_LOCK_WAIT_MAX while the line moves up within it at
 #      each step keeps its place and takes the lock (rc 0, never REFUSED)
 #   8. control: a land waiter that does not move up for the cap is refused
-#      (rc 3), so a stuck holder never makes it wait for ever
+#      (rc 3), so a stuck holder never makes it wait for ever; and not before
+#      the whole cap has passed (SPL-8743: on whole seconds a 4 s cap refused
+#      after 3.2 s, and 7 went red on CI)
 #   RED CONTROL: the func file before SPL-8635 -> 6, 7 FAIL (no line: the
 #   pollers race; no place in the wait line; the land cap counts from arrival)
 #------------------------------------------------------------------------------
@@ -187,9 +189,12 @@ grep -q REFUSED "$ROOT/7-L2.out" && fail "7. L2 never REFUSED" "$(cat "$ROOT/7-L
 
 # 8: control, nothing moves: a land waiter's cap of 2 s refuses it
 w 8 H8; wait_event 20 rows 8 1
+t8="$(now_ms)"
 out="$(export "${LAND[@]}" PRE_PUSH_FEATURES_LOCK_WAIT_MAX=2; _ppf_lock_take "$ROOT/tree-L8"; echo "rc=$?")"
+t8=$(( $(now_ms) - t8 ))
 grep -qx 'rc=3' <<<"$out" && grep -q '^orc-features: REFUSED waited' <<<"$out" \
   && pass "8. control: a land waiter that does not move up for the cap is refused (rc 3)" || fail "8. stuck land waiter refused" "$out"
+(( t8 >= 2000 )) && pass "8. ... not before its whole 2 s cap (${t8} ms)" || fail "8. refused before its whole 2 s cap" "${t8} ms"
 : >"$ROOT/go-H8"; wait
 
 # 5: the gate's own take, gate slots on (2 slots in its own dir)

@@ -241,7 +241,10 @@ _ppf_nice_argv() {
 # _gs_q_join / _gs_q_place, SPL-7338 and SPL-7731) in its own dir
 # orc-features.q: first come, first served, a land turn (_gs_is_land) ahead
 # of every plain gate, only the head of the line tries the lock, and a land
-# waiter's wait max counts from its last step up the line (SPL-8110). Off:
+# waiter's wait max counts from its last step up the line (SPL-8110), on the
+# microsecond clock (EPOCHREALTIME, SPL-8743): on whole $SECONDS a cap of 4 s
+# refused after 3207..4034 ms (n=15), and the line test's 2.5 s steps went red
+# on CI (wf 10 run 50661780650). Off:
 # PRE_PUSH_FEATURES_LOCK=0, CI (GITHUB_ACTIONS=true), no flock, an unusable
 # dir (a WARN), a run under a holder (SPL_PPF_LOCK_HELD), and a test on the
 # box's real dir (gate-slot's _gs_in_test rule).
@@ -258,7 +261,7 @@ _ppf_lock_take() {
   declare -F _gs_q_place >/dev/null || . "$_PPF_GS_LIB" 2>/dev/null ||
     { echo "orc-features: WARN cannot read $_PPF_GS_LIB -- runs without the box lock"; return 0; }
   local real="${SPL_GATE_SLOT_REAL_DIR:-/var/tmp/csi-spl-gate-slots}" dir g t t0="$SECONDS" said=-1 max
-  local tk="" place="0 0" land=0 moved="$SECONDS" best=-1 _GS_LABEL="${1##*/}"
+  local tk="" place="0 0" land=0 moved="${EPOCHREALTIME//[!0-9]/}" now best=-1 _GS_LABEL="${1##*/}"
   dir="${SPL_GATE_SLOT_DIR:-$real}"
   [[ "${dir%/}" == "${real%/}" || "$dir" -ef "$real" ]] && _gs_in_test && return 0
   [[ -d "$dir" ]] || { mkdir -p "${dir%/*}" 2>/dev/null; mkdir -m 0777 "$dir" 2>/dev/null; } || true
@@ -274,12 +277,13 @@ _ppf_lock_take() {
     flock "$g"
     if _ppf_lock_poll "$dir"; then exec {g}<&-; break; fi
     # a land waiter's cap counts from its last step up the line (SPL-8110)
-    if (( land )) && (( best < 0 || ${place%% *} < best )); then best="${place%% *}" moved="$SECONDS"; fi
-    if (( SECONDS - moved >= max )); then
+    now="${EPOCHREALTIME//[!0-9]/}"
+    if (( land )) && (( best < 0 || ${place%% *} < best )); then best="${place%% *}" moved="$now"; fi
+    if (( now - moved >= max * 1000000 )); then
       [[ -n "$tk" ]] && rm -f "$tk"
       exec {g}<&-
       _PPF_LOCK_WAITED=$((SECONDS - t0))
-      echo "orc-features: REFUSED waited ${_PPF_LOCK_WAITED}s for orc-features held by $(_ppf_lock_holder "$dir/orc-features.lock") (PRE_PUSH_FEATURES_LOCK_WAIT_MAX, $((SECONDS - moved))s without moving up in line, one orc-features run per box) -- not run"
+      echo "orc-features: REFUSED waited ${_PPF_LOCK_WAITED}s for orc-features held by $(_ppf_lock_holder "$dir/orc-features.lock") (PRE_PUSH_FEATURES_LOCK_WAIT_MAX, $(( (now - moved) / 1000000 ))s without moving up in line, one orc-features run per box) -- not run"
       return 3
     fi
     flock -u "$g"

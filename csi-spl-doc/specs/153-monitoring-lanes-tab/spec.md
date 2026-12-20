@@ -2840,6 +2840,13 @@ this section renders no empty or placeholder cell for them.
 `prio_set` grants nothing: the control calls the PUT that exists and the PUT
 decides; a refused save shows its reason. The service account sets nothing.
 
+**Another workspace's discussion (SPL-8677, owner HUM-10, t1 `5f8f3c32`, msg
+`801c58c3`).** For an admin of the operator workspace a queued row that would
+lock `other_workspace` gets `prio_set` and `prio_via: "ask"`: its Prio select
+writes the ask's own priority, `PUT /v1/operator/fleet-asks/{ask_id}/priority`
+(3.22.6), not the discussion's, and the table is read again. Any other reader
+keeps the lock and its title; a live row keeps its lock. C207, C208. The row keeps reading the operator workspace's own discussion row (3.22.6, SPL-5905 / C417): the ask's own priority is how the admin overrides it.
+
 **WUI, Monitoring -> Lanes** (`utils/monitoring-lanes.mjs`,
 `pages/monitoring/lanes/index.vue`):
 
@@ -2863,8 +2870,10 @@ decides; a refused save shows its reason. The service account sets nothing.
 |---|---|---|---|
 | C156 | Go, four queued orch asks (a bug with no discussion, two features on two operator topics, one on a uuid that is no operator topic): the lanes route and `GET /v1/operator/fleet-queue` | the same four asks in the same order at the same `n/total` | base `bcce387c8`: no `ask_id`, no position on the lanes route |
 | C157 | Go, the same seed: the operator admin PUTs prio 1 on the third row's discussion | that row reads `1/4`, prio 1, source `discussion`, still equal to the queue route | base: no position; the prio is the issues' |
-| C158 | Go: `prio_set` / `prio_lock` per row as the operator admin; a product owner under policy `admins` | admin: set on the two operator topics, `no_discussion`, `other_workspace`; product owner `not_allowed`, and the PUT refuses them too | base: no field |
+| C158 | Go: `prio_set` / `prio_lock` per row as the operator admin; a product owner under policy `admins` | admin: set on the two operator topics and (SPL-8677) on the topic elsewhere, `no_discussion`; product owner `not_allowed`, the topic elsewhere `other_workspace`, and the PUT refuses them too | base: no field |
 | C159 | Go: the queued row's `discussion` and `class` | as queued | base: absent |
+| C207 | Go hub (SPL-8677): that row on the lanes route as the operator admin, then the PUT of the ask's priority; as a product owner | admin: the operator workspace's own row 5 from `discussion` (SPL-5905 / C417 unchanged: a home workspace's 1 is not read), `prio_set`, `prio_via` `ask`, after the PUT the ask's 4 from `own`; product owner: `other_workspace`, the PUT 403 | base: `other_workspace` for the admin, no control |
+| C208 | e2e, mock `queueask` mode, 1440 and 390 px (SPL-8677): the other workspace's queued row | a select, its title the ask door; set to 1, the PUT of the ask's priority, the row reads 1 from `own` | base: no control on that row |
 | C160 | unit: `fleetLanesOf` on a queued row with no agent and an ask id | kept, keyed `ask:<id>`, `2/5`, settable, its source in the title | base: the row is dropped |
 | C161 | unit: read-only rows | the lock's words; an unknown lock dropped; a lane has no position | base: no helper |
 | C162 | unit: sort and filter by Position on the mock queue | `1/3, 2/3, 3/3` first ascending, reversed descending, lanes last both ways; the text `2/3` keeps one row | base: no column |

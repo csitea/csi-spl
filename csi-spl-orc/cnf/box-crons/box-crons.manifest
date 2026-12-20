@@ -147,3 +147,11 @@ orch-prompt-tick   | 13 */2 * * *       | src/bash/scripts/orch-prompt-tick-cron
 # SPL-7088 step 2 (owner t1 24e0e5f1, poll 8d367ac8 S, poll 095bb496 3=2): hourly tick; the action runs every cnf
 # env.box.prompts_sys_export.interval_hours (default 2) on the dispatch holder's box and pushes a prompts-sys/<stamp> review branch
 prompts-sys-export | 37 * * * *         | src/bash/scripts/prompts-sys-export-cron.sh | prompts-sys-export/cron.log | | desk
+# SPL-8759 (owner HUM-10, csitea bd1eb943, msg 5ee0d47d): one-shot wakes of seat c-115 at the gig-reply deadlines (CSI-225..230
+# FAILED after 10 days unanswered). The script sends what cnf/box-crons/seat-wakes.list holds, each wake once, by its UTC
+# instant (year included, so a later year sends nothing). Cron reads the box clock: each row's hours span the UTC instant at
+# a box offset of UTC+0..+2. The rows can be dropped after 2026-12-27.
+seat-wake-3a2fc7b5-csi229     | 55 18-20 22 12 * | src/bash/scripts/seat-wake-cron.sh | seat-wake/cron.log | | | home
+seat-wake-3a2fc7b5-csi230     | 53 15-17 24 12 * | src/bash/scripts/seat-wake-cron.sh | seat-wake/cron.log | | | home
+seat-wake-3a2fc7b5-csi226-228 | 15 12-14 26 12 * | src/bash/scripts/seat-wake-cron.sh | seat-wake/cron.log | | | home
+seat-wake-3a2fc7b5-csi225     | 37 6-8 27 12 *   | src/bash/scripts/seat-wake-cron.sh | seat-wake/cron.log | | | home

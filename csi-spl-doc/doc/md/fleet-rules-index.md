@@ -24,6 +24,7 @@ mention is a one-line pointer.
 | 1.9 | `csi-spl-doc/doc/md/workspace-rules.md` | a dispatcher writing a brief for a workspace's lane, and that lane | rules the owner set for one workspace, one section per workspace id (`ws-b`: every doc in English and Bulgarian) |
 | 1.10 | `csi-spl-doc/doc/md/guides/devops-guide.md` | operator / DevOps | the GCP estate and the pipelines, test runs in production (the opt-in rule) |
 | 1.11 | `csi-spl-doc/doc/md/rounds-rulebook.md` | planners, reviewers, dispatchers, row lanes | rules for creating bug-fix, refactoring and perf rounds (at most 10 items, pushes per item, standing rules R1-R16, the cadence of section 5: 2 to 3 rows, close fast, the next number, 01 after 99, bugs priority 2) |
+| 1.12 | `csi-spl-doc/doc/md/AGENTS_WORKFLOW.md` | every lane, the dispatch holder, reviewers | the delivery flow as a state machine: each node, who runs it, its entry and exit criteria and its only allowed transitions; its version line, dot block and node table are generated from `csi-spl-orc/lib/python/delivery-graph/` (`do_delivery_graph_export`; `do_delivery_graph_check` and wf 10 job `delivery-graph` fail on a hand edit; spec 211, SPL-8661) |
 
 <a id="ws-doc-e75e7140-6790-45a5-a12a-3d185f4bac43"></a>
 ## 2. One home per rule

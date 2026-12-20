@@ -147,6 +147,11 @@ standards](csi-spl-doc/doc/md/developer-guide.md#ws-doc-5396f07f-c552-4cc4-a2e1-
   `csi-spl-orc/src/bash/features/spool-install/assets/claude/claude-md/20-spawn-an-agent.md`
   (the count command is there and in each launcher's section 1.1). Agent ids:
   [spec 061 section 0](csi-spl-doc/specs/061-agent-id-rename/spec.md#0-the-marker-the-old-form-ends-2026-10-03).
+- **The delivery flow every lane follows** (each node, who runs it, entry and
+  exit criteria, the only allowed transitions):
+  [AGENTS_WORKFLOW.md](csi-spl-doc/doc/md/AGENTS_WORKFLOW.md), generated from
+  the delivery graph (spec 211); never edit its version line, dot block or
+  table by hand: `cd csi-spl-orc && ./run -a do_delivery_graph_export`.
 - **Every fleet rule source and its one home:**
   [fleet-rules-index.md](csi-spl-doc/doc/md/fleet-rules-index.md). A rule lives
   in one place, the others point to it; `./run -a do_check_fleet_rules_drift`

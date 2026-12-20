@@ -42,6 +42,7 @@ identical across every tenant a person belonged to:
 | issues view | `issues_view` | rdb 0072, SPL-1028 |
 | issues columns | `issues_columns` | rdb 0076, SPL-1132 |
 | close buttons | `close_buttons` | rdb 0077, SPL-1133 |
+| topic pane position | `pane_arrangement` | rdb 0408, SPL-8708 |
 | diagnostics (Debug pane) | `diagnostics_enabled` | rdb 0038 |
 
 Those are the genuine leak the owner saw.

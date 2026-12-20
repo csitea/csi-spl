@@ -48,16 +48,19 @@ import { useAuthCopy } from '~/composables/useAuthCopy'
 import { useViewPrefs } from '~/composables/useViewPrefs'
 import { CLOSE_BUTTONS, COMPOSER_POSITIONS, MESSAGE_ORDERS, type ViewPrefKey } from '~/utils/view-prefs.mjs'
 import { EMAIL_CLIENTS, PHONE_APPS, parseEmailClient, parsePhoneApp } from '~/utils/contact-links.mjs'
+import { PANE_ARRANGEMENTS, parseArrangement } from '~/utils/pane-arrange'
+import { usePaneArrange } from '~/composables/usePaneArrange'
 
 const { t } = useI18n({ useScope: 'global' })
 const session = useSessionStore()
 const copy = useAuthCopy()
 const prefs = useViewPrefs()
+const arrange = usePaneArrange()
 
 const uid = useId()
 const signedIn = computed(() => session.state === 'in')
 const saving = ref(false)
-const status = reactive<Record<ViewPrefKey, string>>({ message_order: '', composer_position: '', issues_view: '', close_buttons: '', email_client: '', phone_app: '' })
+const status = reactive<Record<ViewPrefKey, string>>({ message_order: '', composer_position: '', issues_view: '', close_buttons: '', email_client: '', phone_app: '', pane_arrangement: '' })
 
 const groups = computed(() => [
   { key: 'message_order' as const, values: MESSAGE_ORDERS as readonly string[], current: prefs.messageOrder.value as string },
@@ -67,6 +70,9 @@ const groups = computed(() => [
   /* SPL-1609: the app an email address / a phone number in a message opens */
   { key: 'email_client' as const, values: EMAIL_CLIENTS, current: parseEmailClient(session.claims?.email_client) },
   { key: 'phone_app' as const, values: PHONE_APPS, current: parsePhoneApp(session.claims?.phone_app) },
+  /* SPL-8708 (spec 078 3.6): the topic pane beside the list or below it, by
+     default; picking it sets every view (the per-view switches are cleared) */
+  { key: 'pane_arrangement' as const, values: PANE_ARRANGEMENTS, current: parseArrangement(session.claims?.pane_arrangement) as string },
 ])
 
 async function pick(key: ViewPrefKey, want: string, values: readonly string[]) {
@@ -79,6 +85,7 @@ async function pick(key: ViewPrefKey, want: string, values: readonly string[]) {
   } finally {
     saving.value = false
   }
+  if (res.ok && key === 'pane_arrangement') arrange.clearSwitches()
   if (!res.ok) {
     status[key] = copy.nativeError(((res as { out?: unknown }).out ?? null) as Parameters<typeof copy.nativeError>[0]) || t('settings.language.failed')
   }

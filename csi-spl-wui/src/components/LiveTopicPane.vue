@@ -37,6 +37,8 @@
         <div v-if="pane.taskId" class="prio-slot"><LazyTopicPriorityChooser :task-id="pane.taskId" /></div>
         <!-- SPL-7707: on a phone Pause agents sits here, the slot Discussion loops left (SPL-7643) -->
         <TopicPauseControl v-if="phone && pane.taskId && !paused" :task-id="pane.taskId" :card="openingCard" :archived-at="pane.archivedAt" />
+        <!-- SPL-8708 (spec 078 3.6): beside / below the list, this view; desktop only -->
+        <PaneArrangeToggle v-if="!phone" />
         <span class="clip-slot"><LazyCardClipControl pane="thread" /></span>
       </div>
     </header>

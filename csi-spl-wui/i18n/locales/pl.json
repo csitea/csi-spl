@@ -278,7 +278,13 @@
       "clock": "Zegar",
       "wave": "Fala"
     },
-    "calendar_google": "Synchronizacja Google"
+    "calendar_google": "Synchronizacja Google",
+    "pane_arrangement": {
+      "label": "Położenie panelu tematu",
+      "side": "Obok wiadomości",
+      "stacked": "Pod wiadomościami",
+      "hint": "Na tabletach i komputerach. Przełącznik w panelu tematu zmienia widok, w którym jesteś; wybór tutaj dotyczy wszystkich widoków. Zapisywane na Twoim koncie."
+    }
   },
   "auth": {
     "error": {
@@ -1332,7 +1338,12 @@
     "expand_messages": "Rozwiń wiadomości",
     "collapse_thread": "Zwiń wątek",
     "expand_thread": "Rozwiń wątek",
-    "skip_to_msgs": "Przejdź do wiadomości"
+    "skip_to_msgs": "Przejdź do wiadomości",
+    "arrange": {
+      "to_stacked": "Pokaż temat pod listą",
+      "to_side": "Pokaż temat obok listy",
+      "resize": "Zmień wysokość panelu tematu"
+    }
   },
   "pages": {
     "feed_label": "{target}, od najnowszych",

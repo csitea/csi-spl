@@ -412,7 +412,7 @@ spl_spawn_place_home_rows() {  # BY ROWS
 # gate (spl_spawn_place_p1_hold): a priority-1 row on any box holds this
 # box's lower rows too.
 spl_spawn_place_tick() {  # HOLDER [home]
-  local holder="$1" home="${2:-}" all rows head why
+  local holder="$1" home="${2:-}" all rows marked head why
   spl_ww_state
   [[ -n "$home" ]] || spl_spawn_group_feed "$holder"
   all="$(spl_spawn_q_rows)" || { do_log "WARN the hub did not answer: nothing placed this tick"; return 0; }
@@ -435,6 +435,7 @@ spl_spawn_place_tick() {  # HOLDER [home]
     do_log "INFO placing $(jq -r '[.[] | select(.state == "acked") | .ask_id[0:8]] | join(" ")' <<<"$rows"): one at a time, $(jq '[.[] | select(.state == "queued")] | length' <<<"$rows") queued"
     return 0
   fi
+  marked="$rows"
   rows="$(spl_spawn_place_p1_hold "$all" "$rows")"
   rows="$(spl_spawn_place_paused_hold "$rows")"
   rows="$(spl_spawn_place_work_window_hold "$rows")"
@@ -444,20 +445,33 @@ spl_spawn_place_tick() {  # HOLDER [home]
   rows="$(spl_spawn_place_pin_hold "$rows")"
   rows="$(spl_spawn_place_agy_box_hold "$rows")"
   rows="$(spl_spawn_place_dark_hold "$rows")"
-  rows="$(spl_spawn_place_after_hold "$rows")"
+  rows="$(spl_spawn_place_after_hold "$rows" "$marked")"
   rows="$(spl_spawn_place_line "$rows")"
   rows="$(spl_spawn_place_tier_line "$holder" "$rows" "$all" "$home")"
   [[ -n "$home" ]] || spl_spawn_place_band_sample
   head="$(jq -c '.[0] // empty' <<<"$rows")"
   [[ -n "$head" ]] || { do_log "INFO the spawn queue is empty, or holds only asks for the holder while one is with it, or only asks the priority barrier holds"; return 0; }
   if why="$(spl_spawn_place_no_room)"; then
+    spl_spawn_place_room_wait "$(jq -r '.ask_id' <<<"$head")" "$why"
     spl_spawn_place_seat_take "$holder" "$rows" "$why" && return 0
     [[ -z "$home" ]] && spl_spawn_place_preempt_take "$holder" "$head" "$rows" "$why" && return 0
     do_log "INFO hold: $why; ask $(jq -r '.ask_id[0:8]' <<<"$head") stays position $(jq -r '"\(.position) of \(.queue_len)"' <<<"$head")"
     return 0
   fi
+  spl_spawn_place_room_wait "" ""
   head="$(spl_spawn_place_band "$head" "$rows" "$holder")"
   spl_spawn_place_take_next "$holder" "$head" "$rows"
+}
+
+# 3. SPL-8402 gap 4: the room hold (spl_spawn_place_no_room: windows, the
+# gap, the load target) writes "no room: <why>" to the head ASK_ID's
+# .place.wait line, so the queue view, the fleet-stopped alarm and the hub's
+# hold_reason say why the head waits; every other "no room: " line goes.
+# Before, the room hold set no reason (hold_reason ""). ASK_ID "": there is
+# room, every such line goes.
+spl_spawn_place_room_wait() {  # ASK_ID WHY
+  [[ -z "$1" ]] || spl_spawn_place_wait "$1" "no room: $2"
+  spl_spawn_place_wait_keep held "$1" "^no room: "
 }
 
 # 4. Takes HEAD; while the launcher answers HOLD (10), the next row of LINE
@@ -530,7 +544,7 @@ spl_spawn_place_p1_hold() {  # ALL MARKED_ROWS
     spl_spawn_q_p1_holds "$row" || continue
     held+=("$id")
     spl_spawn_place_wait "$id" "PRIO-01 first: priority-1 row(s) not started: $ahead (SPL-8310)"
-  done < <(jq -r '.[] | select(.state == "queued" and (.priority // 3) != 1) | "\(.ask_id)\t\(tojson)"' <<<"$2")
+  done < <(jq -r "$(spl_spawn_place_prio_jq)"' .[] | select(.state == "queued" and eprio != 1) | "\(.ask_id)\t\(tojson)"' <<<"$2")
   spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "^PRIO-01 first: "
   (( ${#held[@]} == 0 )) ||
     do_log "INFO PRIO-01 first (SPL-8310): ${#held[@]} row(s) below priority 1 hold ($(printf '%s\n' "${held[@]}" | cut -c1-8 | paste -sd' ')): priority-1 row(s) not started: $ahead" >&2
@@ -567,7 +581,9 @@ spl_spawn_place_line() {  # MARKED ROWS
 }
 
 # The effective priority of a row, as jq: a ci row is 1 (trunk red never
-# waits), a row with no priority 3 (spec 150 section 3.4.1).
+# waits), a row with no priority 3 (spec 150 section 3.4.1). The one eprio
+# of every priority rule: the barrier, the preempt and PRIO-01
+# (spl_spawn_q_eprio_jq, SPL-8402 gap 1).
 spl_spawn_place_prio_jq() { printf '%s' 'def eprio: if (.class // "") == "ci" then 1 else (.priority // 3) end;'; }
 # 2c. held($b): the barrier $b holds this row (priority 4 or 5 above $b;
 # priority 3 too while $b is 1, owner HUM-10 2026-12-17). One rule for the
@@ -645,7 +661,7 @@ spl_spawn_place_unblock_grace_min() {
 # a brief on another box, box health, disk and capacity never qualify.
 spl_spawn_place_prio_hold_class() {  # WHY
   case "$1" in
-    *"placed after its"*|*"agy program"*) return 0 ;;
+    *"placed after its"*|*"agy program"*|"no room: "*) return 0 ;;
     "held: waiting on "*) echo "After: prerequisite" ;;
     *CORDONED*) echo "box cordoned" ;;
     *"no reply from"*) echo "silent box" ;;
@@ -1252,6 +1268,7 @@ spl_spawn_place_seat_alarm() {  # HOLDER MARKED_ROWS
   while IFS=$'	' read -r id place min; do
     spl_spawn_after_held "$place" && continue
     why="$(awk -F'	' -v i="$id" '$1 == i { print $3; exit }' "$d/.place.wait" 2>/dev/null)"
+    [[ "$why" != "no room: "* ]] || why=""  # the room hold's own line (gap 4): judged afresh, without the gap
     if [[ -z "$why" ]]; then
       [[ -n "$room" ]] || room="$(SPAWN_PLACE_GAP_MIN=0 spl_spawn_place_no_room)" || room="-"
       [[ "$room" != - ]] || continue
@@ -3214,6 +3231,11 @@ spl_spawn_place_wait() {  # ASK_ID WHY
   mv -f "$tmp" "$f" 2>/dev/null || rm -f "$tmp"
 }
 
+# The why of ASK_ID's .place.wait line, "" when it has none.
+spl_spawn_place_wait_why() {  # ASK_ID
+  awk -F'\t' -v a="$1" '$1 == a { sub(/^[^\t]*\t[^\t]*\t/, ""); print; exit }' "$(spool_asks_dir)/.place.wait" 2>/dev/null
+}
+
 # Prunes <asks dir>/.place.wait. queued IDS: keeps only the lines of IDS
 # (ask_ids, one per line). held IDS [WHY_RX]: drops every line whose reason
 # matches WHY_RX (default "agy is out of quota") and whose ask is not in IDS,
@@ -3288,8 +3310,8 @@ spl_spawn_place_home_p1_send() {  # ME
   mine="$(spl_spawn_place_home_rows "$1" "$rows" | jq -c '[.[] | select(.state == "queued") | .ask_id]')" || mine='[]'
   own="$(jq -R -s -c '[split("\n")[] | split("\t") | select(length >= 2) | {key: .[0], value: (.[1:] | join(" ") | .[0:240])}] | from_entries' <<<"$own")"
   keep="$(spl_spawn_place_p1_still_held "$rows" "$own" "${mine:-[]}")"
-  map="$(jq -c -S --argjson own "$own" --argjson mine "${mine:-[]}" --arg box "$ASKS_BOX" --arg ex "$ex" --arg keep "$keep" '($ex | split("\n")) as $x | ($keep | split("\n")) as $k
-    | [.[] | .ask_id as $i | select(((.priority // 3) == 1 or ($x | index($i)) != null) and .state == "queued" and (.writer_box // "") == $box and $own[$i] != null
+  map="$(jq -c -S --argjson own "$own" --argjson mine "${mine:-[]}" --arg box "$ASKS_BOX" --arg ex "$ex" --arg keep "$keep" "$(spl_spawn_place_prio_jq)"' ($ex | split("\n")) as $x | ($keep | split("\n")) as $k
+    | [.[] | .ask_id as $i | select((eprio == 1 or ($x | index($i)) != null) and .state == "queued" and (.writer_box // "") == $box and $own[$i] != null
       and ((.hold_reason // "") | contains($own[$i]) | not))] as $send
     | [.[] | .ask_id as $i | select(($mine | index($i)) != null and $own[$i] == null and ($k | index($i)) == null
       and ((.hold_reason // "") | contains("held: waiting on")))] as $drop

@@ -357,23 +357,39 @@ spl_spawn_after_fetch() {
 # Holds every queued row the placer can launch whose prerequisite is not
 # free: it stays queued, out of this tick's line, never acked or closed (so
 # no close of another row drops it), its reason in .place.wait ("held: ...").
+# SPL-8402 gap 2 (first hold wins, held-markers.md section 3): a row an
+# earlier hold of the tick took out of the line (paused, pinned, PRIO-01,
+# agy, a silent box; the rows of MARKED, the tick's rows before its holds,
+# that are not in ROWS) is tested too: held on its After:, its .place.wait
+# line becomes "held: <state>; <the earlier hold's why>", the After: part
+# first so the hub's 240-character cut keeps it. Before, such a row never
+# reached this hold and the hub got no "held: waiting on" reason, so the
+# PRIO-01 gate did not exempt a far priority-1 row's prerequisite
+# (spl_spawn_q_p1_pre) nor see that row could not start (spl_spawn_q_p1_stuck).
 # Prints ROWS minus the held ones.
-spl_spawn_place_after_hold() {  # MARKED ROWS
-  local id slug prio brief st held=() fetched=0
-  while IFS=$'\t' read -r id slug prio; do
+spl_spawn_place_after_hold() {  # ROWS [MARKED]
+  local id slug prio brief st why early held=() fetched=0
+  while IFS=$'\t' read -r id slug prio early; do
     spl_spawn_place_brief_r "$slug"; brief="$REPLY"
     spl_spawn_after_of_r "$brief"; [[ -n "$REPLY" ]] || continue
     (( fetched )) || { spl_spawn_after_fetch; fetched=1; }
     spl_spawn_after_li  # here, not once per $(...) below (SPL-7555)
     st="$(spl_spawn_after_state "$brief")"
     if [[ "$st" == held$'\t'* ]]; then
-      spl_spawn_place_wait "$id" "held: ${st#held$'\t'}$(spl_spawn_place_p1_note "$prio")"
+      why="held: ${st#held$'\t'}$(spl_spawn_place_p1_note "$prio")"
+      if [[ "$early" == 1 ]]; then
+        early="$(spl_spawn_place_wait_why "$id")"
+        [[ -z "$early" || "$early" == "held: waiting on "* ]] || why+="; $early"
+      fi
+      spl_spawn_place_wait "$id" "$why"
       do_log "INFO hold: ask ${id:0:8} ($slug) is ${st#held$'\t'}; it stays queued" >&2
       held+=("$id")
-    else
+    elif [[ "$early" != 1 ]]; then
       do_log "INFO ask ${id:0:8} ($slug): ${st#free$'\t'}: released to the line" >&2
     fi
-  done < <(jq -r '.[] | select(.state == "queued" and ._l) | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))\t\(.priority // 3)"' <<<"$1")
+  done < <(jq -r --argjson m "${2:-[]}" '([.[].ask_id]) as $in
+    | ([.[] | select(.state == "queued" and ._l) | . + {_e: 0}] + [$m[] | select(.state == "queued" and ._l and (.ask_id as $i | $in | index($i) | not)) | . + {_e: 1}])[]
+    | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))\t\(.priority // 3)\t\(._e)"' <<<"$1")
   spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "^held: waiting on "
   jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" '[.[] | select(.ask_id as $i | $h | index($i) | not)]' <<<"$1"
 }

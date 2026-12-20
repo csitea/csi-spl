@@ -30,7 +30,6 @@ SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
 BOX_ENV="${SPOOL_BOX_ENV:-$SPOOL_ROOT/box.env}"
 # fail-open: a missing box.env is no peers (exit 0 below) or no tag (FATAL below)
 here="$(sed -n 's/^SPOOL_BOX_TAG=//p' "$BOX_ENV" 2>/dev/null | tail -1 | tr -d "\"' ")"
-# fail-open: a missing box.env is no peers (exit 0 below) or no tag (FATAL below)
 peers="$(sed -n 's/^SPOOL_LOGIN_PEERS=//p' "$BOX_ENV" 2>/dev/null | tail -1 | tr -d "\"'")"
 [ -n "$peers" ] || exit 0
 [ -n "$here" ] || { say "FATAL no SPOOL_BOX_TAG in $BOX_ENV"; exit 2; }

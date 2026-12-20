@@ -338,7 +338,11 @@ out="$(gcronrun SPOOL_BOX_TAG=box-a 'SPOOL_LOGIN_PEERS=box-b=peer-b,box-c=peer-c
 [[ $rc == 1 && "$out" == *"cred-sync[stub]: up to date"* && "$out" == *"FATAL stub"* && "$(grep -c grok "$GCLOG")" == 2 ]] &&
   pass "17. the cron, one peer fails: exit 1, the other peer still logged" || fail "17e. rc=$rc out=$out calls=$(cat "$GCLOG")"
 : > "$GCLOG"
-out="$(env -u SPOOL_BOX_TAG -u SPOOL_LOGIN_PEERS -u GROK_SYNC_ALLOW_WORKTREE SPOOL_BOX_ENV="$T/grok-box.env" GROK_SYNC_RUN_CMD="$T/grok-sync-stub" bash "$GCRON" 2>&1)"; rc=$?
+# 17f runs a copy under a "<x>-wt/" tree with a stub run, so it holds from any
+# checkout (a CI runner, the shared one, a temp clone), not only an agent worktree.
+GWT="$T/lane-wt/csi-spl-orc"; mkdir -p "$GWT/src/bash/scripts"
+cp "$GCRON" "$GWT/src/bash/scripts/grok-cred-sync-cron.sh"; printf '#!/bin/sh\nexit 0\n' > "$GWT/run"; chmod +x "$GWT/run" "$GWT/src/bash/scripts/grok-cred-sync-cron.sh"
+out="$(env -u SPOOL_BOX_TAG -u SPOOL_LOGIN_PEERS -u GROK_SYNC_ALLOW_WORKTREE SPOOL_BOX_ENV="$T/grok-box.env" GROK_SYNC_RUN_CMD="$T/grok-sync-stub" bash "$GWT/src/bash/scripts/grok-cred-sync-cron.sh" 2>&1)"; rc=$?
 [[ $rc == 2 && "$out" == *"FATAL"*"worktree"* && ! -s "$GCLOG" ]] && pass "17. the cron in a worktree without the allow: exit 2, nothing run" || fail "17f. rc=$rc out=$out"
 : > "$GCLOG"
 mkdir -p "$T/plain/src/bash/scripts"; cp "$GCRON" "$T/plain/src/bash/scripts/grok-cred-sync-cron.sh"; chmod +x "$T/plain/src/bash/scripts/grok-cred-sync-cron.sh"

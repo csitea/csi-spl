@@ -84,6 +84,8 @@ case "$1 $2" in
   shift 2; box="" n=0 top=""
   while [ $# -gt 0 ]; do case "$1" in --box) box="$2";; --agents-live) n="$2";; --top-dirs) top="$2";; esac; shift 2; done
   echo "$top" >"$HUB_DIR/sample.top-dirs"
+  echo "${SPL_BOX_CPU_STATE-unset}" >"$HUB_DIR/sample.cpu-state"
+  echo "box sample: cpu_pct 12.5 since the previous sample (5m0s), over all 8 cores" >&2
   jq -n -c --arg b "$box" --argjson n "$n" --argjson l "$l1" '{box: $b, at: "0001-01-01T00:00:00Z", load1: $l, load5: 1.75, load15: 0.47,
     cpus: 8, mem_total_kb: 16000000, mem_avail_kb: 6000000, swap_used_kb: 600, agents_live: $n,
     disks: [{mount: "/", total_kb: 100, avail_kb: 40, used_kb: 55, fstype: "ext4"}, {mount: "/mnt/my data", total_kb: 900, avail_kb: 500, fstype: "xfs"}],
@@ -124,8 +126,9 @@ V2='{"box":"sat","at":"0001-01-01T00:00:00Z","load1":2.5,"load5":1.75,"load15":0
 V1='{"box":"sat","load1":2.5,"load5":1.75,"load15":0.47,"cpus":8,"mem_total_kb":16000000,"mem_avail_kb":6000000,"swap_used_kb":600,"agents_live":2,"disks":[{"mount":"/","total_kb":100,"avail_kb":40,"used_kb":55},{"mount":"/mnt/my data","total_kb":900,"avail_kb":500}]}'
 order() { sed 's/ nice=.*//' "$T/hub/order" | paste -sd' '; }
 
-# 1.1 the order: sample, put, then du (spec 071 8.4.1 step 3, row T12b)
-out="$(post)"; rc=$?
+# 1.1 the order: sample, put, then du (spec 071 8.4.1 step 3, row T12b);
+# stderr too, for the cpu_pct source line (SPL-8700)
+out="$(post 2>&1)"; rc=$?
 [[ $rc -eq 0 && "$out" == *"OK box stats of sat recorded"* && "$out" == *"OK du cache of sat: walked"* ]] &&
   jq -s -e --argjson w "$V2" '. == [$w]' "$T/hub/stats.jsonl" >/dev/null &&
   pass "one v2 sample from spool box-stats sample: htop scalars, fstype, snapshot, 2 live agents (a dead pane, a shell: not)" || fail "post (rc=$rc): $out / $(cat "$T/hub/stats.jsonl" 2>&1)"
@@ -136,6 +139,11 @@ out="$(post)"; rc=$?
 [[ "$(cat "$T/hub/du.args")" == "--lock-nonblock --lock $DU/du.lock --out $DU/top-dirs.json --cursor $DU/du-cursor.json --max-age 900s --timeout 30s --bucket-timeout 5s" ]] &&
   pass "du-cache: --lock-nonblock, --max-age 900s (BOX_DU_EVERY_S), 30 s / 5 s caps, files in \$SPL_VAR_APP_DIR/box-stats" || fail "du args: $(cat "$T/hub/du.args")"
 want_io=idle; ionice -c 3 true 2>/dev/null || want_io=none
+# SPL-8700: the cpu delta's state file is the box-stats dir's, and the
+# collector's source line reaches the log (stderr), never the sample (stdout)
+[[ "$(cat "$T/hub/sample.cpu-state")" == "$DU/cpu-state.json" && "$out" == *"INFO box sample: cpu_pct 12.5 since the previous sample (5m0s), over all 8 cores"* ]] &&
+  pass "sample gets SPL_BOX_CPU_STATE=\$SPL_VAR_APP_DIR/box-stats/cpu-state.json and its cpu_pct source line is logged" ||
+  fail "cpu state: $(cat "$T/hub/sample.cpu-state") / $out"
 [[ "$(grep '^du-cache' "$T/hub/order")" == "du-cache nice=19 io=$want_io" && "$(grep '^sample' "$T/hub/order")" == "sample nice=0 io="* ]] &&
   pass "du-cache runs under nice 19 and the idle IO class ($want_io here); sample at normal priority" || fail "priority: $(cat "$T/hub/order")"
 
@@ -168,6 +176,8 @@ rm -rf "$T/avar"; : >"$T/hub/order"
 out="$(post SPL_VAR_APP_DIR= POST_PRE='spl_run_paths() { return 1; }')"; rc=$?
 [[ $rc -eq 0 && "$(order)" == "sample put" && "$(cat "$T/hub/sample.top-dirs")" == "" && ! -e "$T/avar" ]] &&
   pass "no \$SPL_VAR_APP_DIR: the sample goes without --top-dirs, no du-cache" || fail "no var (rc=$rc): $(order) / $out"
+[[ "$(cat "$T/hub/sample.cpu-state")" == "" ]] &&
+  pass "no \$SPL_VAR_APP_DIR: SPL_BOX_CPU_STATE is empty (the 250 ms window)" || fail "no var cpu state: $(cat "$T/hub/sample.cpu-state")"
 
 # 1.3 the legacy fallbacks
 : >"$T/hub/calls"

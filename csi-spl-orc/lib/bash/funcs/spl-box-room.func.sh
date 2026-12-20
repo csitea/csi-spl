@@ -10,12 +10,15 @@
 #   psi_cpu_some_max  its PSI cpu "some" avg60 at most this (0 = not judged);
 #   psi_mem_some_max  the same for memory. Judged only when the sample carries
 #                     psi_cpu_some_avg60 / psi_mem_some_avg60 (none does yet)
-# The idle is the lesser of 100 - cpu_pct and 100 - load5 * 100 / cpus: cpu_pct
-# is taken over every core of /proc/stat, cpus is the sampler's own count, so on
-# a box whose agents are capped to fewer cores (32 capped to 25) cpu_pct alone
-# tops out near 78 and reads 22 points too idle; load5 over the sample's cpus
-# does not (deb blocker 174f5e35). A box past its overflow mark is never the
-# room pick, as it is never a band pick.
+# The idle is 100 - cpu_pct (SPL-8700). cpu_pct is the CPU busy share since
+# the box's previous box-stats sample (hubclient box_cpu_state.go), over the
+# cores the sampler may run on, the same cores its cpus counts: on a box whose
+# agents are capped to fewer cores (32 capped to 25) the 7 others are not
+# counted (deb blocker 174f5e35). Until SPL-8700 the idle was also capped by
+# 100 - load5 * 100 / cpus; load5 counts runnable and D-state tasks, not CPU
+# time, and read a box with 46-56 % live idle as 0 % (load5 15.93 on 16).
+# A box past its overflow mark is never the room pick, as it is never a band
+# pick.
 # Of the boxes with room the one with the most CPU idle is picked; for a box
 # whose sample has a cpu_pct the per-core lane cap (lanes_per_core) is not the
 # limit any more, and its hard cap is room max_lanes (per box, else fleet),
@@ -79,10 +82,10 @@ spl_box_room_jq() {
       else lane_cap($lc + {lpc: 0}; $b; $r.cpus; ((($rm.per_box[$b] // {}).max_lanes) // $rm.max_lanes // $max)) end;
     def room_mark($rm; $seat; $b; $r; $o):
       if $rm == null or .miss then . else
-        (if $r.cpu_pct == null then null else [100 - $r.cpu_pct, 100 - .pct] | min end) as $i
-        | . + {idle: $i, iload: ($i != null and 100 - .pct < 100 - $r.cpu_pct), gb: (if $r.mem_avail_kb == null then null else $r.mem_avail_kb / 1048576 end)}
+        (if $r.cpu_pct == null then null else 100 - $r.cpu_pct end) as $i
+        | . + {idle: $i, gb: (if $r.mem_avail_kb == null then null else $r.mem_avail_kb / 1048576 end)}
       | . as $x | ($rm + ($rm.per_box[$b] // {}) + ($o | if type == "object" and has("min_idle_pct") then {min_idle_pct} else {} end)) as $f
-      | (if $x.idle != null and $x.idle < $f.min_idle_pct then ["idle \($x.idle | ipct)%\(if $x.iload then " (load5 \($x.load5) on \($x.cpus) cpus)" else "" end) < \($f.min_idle_pct)%"] else [] end
+      | (if $x.idle != null and $x.idle < $f.min_idle_pct then ["idle \($x.idle | ipct)% < \($f.min_idle_pct)%"] else [] end
         + if $x.gb != null and $x.gb < $f.min_avail_gb then ["mem \($x.gb | gbs) < \($f.min_avail_gb) GB"] else [] end
         + if $f.psi_cpu_some_max > 0 and $r.psi_cpu_some_avg60 != null and $r.psi_cpu_some_avg60 > $f.psi_cpu_some_max then ["psi cpu \($r.psi_cpu_some_avg60) > \($f.psi_cpu_some_max)"] else [] end
         + if $f.psi_mem_some_max > 0 and $r.psi_mem_some_avg60 != null and $r.psi_mem_some_avg60 > $f.psi_mem_some_max then ["psi mem \($r.psi_mem_some_avg60) > \($f.psi_mem_some_max)"] else [] end) as $w

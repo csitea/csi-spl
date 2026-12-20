@@ -60,13 +60,25 @@ spl_box_spool_argv() {  # TIMEOUT
 }
 
 # Step A's sample from the Go collector (BoxSampler.Collect), with the cached
-# top dirs of DIR when there is one. Fails when `sample` fails or prints no
-# JSON object (a binary from before row T12a).
+# top dirs of DIR when there is one, and DIR/cpu-state.json as
+# $SPL_BOX_CPU_STATE: the previous tick's /proc/stat read, so cpu_pct is the
+# CPU busy share since that tick, not a 250 ms window (SPL-8700; a binary
+# from before it ignores the variable). The collector's stderr (the line
+# saying where cpu_pct came from, or why the window) goes to the log, on
+# stderr: stdout is the sample. Fails when `sample` fails or prints no JSON
+# object (a binary from before row T12a).
 spl_box_stats_sample() {  # AGENTS_LIVE DIR
-  local out
+  local out err rc line
   local -a BOX_SPOOL
   spl_box_spool_argv 20
-  out="$("${BOX_SPOOL[@]}" box-stats sample --box "$LANE_BOX" --agents-live "${1:-0}" ${2:+--top-dirs "$2/top-dirs.json"} 2>/dev/null)" || return 1
+  err="$(mktemp 2>/dev/null)" || err=/dev/null
+  out="$(SPL_BOX_CPU_STATE="${2:+$2/cpu-state.json}" "${BOX_SPOOL[@]}" box-stats sample --box "$LANE_BOX" --agents-live "${1:-0}" \
+    ${2:+--top-dirs "$2/top-dirs.json"} 2>"$err")"; rc=$?
+  if [[ "$err" != /dev/null ]]; then
+    while IFS= read -r line; do [[ -n "$line" ]] && do_log "INFO $line" >&2; done < <(head -5 "$err")
+    rm -f "$err"
+  fi
+  (( rc == 0 )) || return 1
   jq -e -c 'select(type == "object")' <<<"$out" 2>/dev/null
 }
 

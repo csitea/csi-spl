@@ -72,6 +72,12 @@ type BoxSampler struct {
 	CPUWindow time.Duration                                    // default boxSampleCPUWindow
 	CPUWait   func(ctx context.Context, d time.Duration) error // default: a timer; tests rewrite Stat here
 
+	// The CPU delta since the previous sample (SPL-8700, box_cpu_state.go).
+	CPUState string            // the previous read's state file; "" = none, the 250 ms window
+	Status   string            // default /proc/self/status (its Cpus_allowed_list)
+	Now      func() time.Time  // default time.Now
+	Log      func(line string) // where the CPU source line goes; nil = nowhere
+
 	// The df mount rule (row T11, box_df.go).
 	AgentRoots []string                         // default $SPOOL_ROOT, $SPL_WT_ROOT, $SPL_VAR_APP_DIR
 	TmpDir     string                           // default /tmp

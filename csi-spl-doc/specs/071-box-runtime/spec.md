@@ -972,7 +972,19 @@ All collected directly from `/proc` in Go (zero subprocesses, zero
   `BoxCPUCoresMax = 256`) twice across a **250 ms** window
   (`boxSampleCPUWindow = 250 * time.Millisecond`). For each line, sum
   `user + nice + system + idle + iowait + irq + softirq + steal`; active delta =
-  `totalDelta - (idleDelta + iowaitDelta)`. Output:
+  `totalDelta - (idleDelta + iowaitDelta)`. Since SPL-8700 the 5-minute
+  box-stats cron (`do_post_box_stats`) passes a state file,
+  `$SPL_VAR_APP_DIR/box-stats/cpu-state.json` (`SPL_BOX_CPU_STATE`, `spool
+  box-stats sample --cpu-state`): the first read is the previous tick's,
+  so the delta is the whole 5 minutes, not the cron's own busiest 250 ms
+  (sat: seconds 1-7 of a minute read ~96 % busy, 55-59 ~89 %, c-630
+  SPL-8682). No state, one older than 15 min, one from another boot
+  (`btime`), one younger than 250 ms or an unreadable one: the 250 ms
+  window, and the log line says which (`internal/hubclient/box_cpu_state.go`).
+  The aggregate counts only the cores in the sampler's `Cpus_allowed_list`
+  (`/proc/self/status`), the cores its `cpus` counts; the aggregate line
+  when that list names every core, none, or cannot be read. The Refresh-now
+  sample (`spool hub-run`) passes no state: its window stays 250 ms. Output:
   - `cpu_pct`: total CPU % (`0.0..100.0`, 1 decimal) on `BoxStat`;
   - `cpu_user_pct`, `cpu_sys_pct`, `cpu_iowait_pct`: breakdown on `BoxSnapshot`;
   - `cpu_cores_pct[]`: per-core CPU % (`0.0..100.0`, length `cpus`) on `BoxSnapshot`.

@@ -16,8 +16,7 @@
 #          8. a review seat keeps its bypass; 9. no cpu_pct -> judged as before;
 #          10. a cordoned box with room is never picked; 11. PSI when the sample
 #          carries it; 12. a bad floor is FATAL; 13. the live cnf reads;
-#          14. idle is also judged by load5 over the sample's cpus (32 cores
-#          capped to 25); 15. a box past its overflow mark is never the pick;
+#          14. idle is 100 - cpu_pct only, load5 is not judged (SPL-8700); 15. a box past its overflow mark is never the pick;
 #          16. no cpu_pct keeps the old caps (R7 W1); 17. a box's own
 #          min_idle_pct from the private overlay; 18. a pin to a NO ROOM box
 #          is held (R7 W2); 19. a logged review seat passes the real room
@@ -158,15 +157,17 @@ cnf '{enabled: true, per_box: {box-a: {min_idel_pct: 2}}}'; out="$(run)"
 grep -q 'FATAL cnf env.box.pick.room' <<<"$out" && pass "12. an unknown per-box key is FATAL" || fail "12. key: $out"
 cnf "$ON"; out="$(run BOX_PICK_ROOM=yes)"; grep -q 'FATAL BOX_PICK_ROOM must be 1 or 0' <<<"$out" && pass "12. BOX_PICK_ROOM=yes is FATAL" || fail "12. env: $out"
 
-# 14. deb blocker 174f5e35: 32 cores capped to 25, cpu_pct taken over all 32
-# tops out near 78 (22 % "idle"); load5 over the sample's 25 cpus says full
-cnf "$ON"; lanes 0 0; stats 25 78 60000000 10 70 60000000 '{"cpus": 25}'; out="$(run)"
-want "14. cpus 25, cpu_pct 78, load5 25: box-a is NO ROOM by its load, box-b takes it" box-b \
-  '^BOX box-a .*  idle 0% mem 57\.2 GB  NO ROOM \(idle 0% \(load5 25 on 25 cpus\) < 15%\): not picked'
-stats 25 78 60000000 31 95 60000000 '{"cpus": 25}'; out="$(run)"
-want "14. and with no other box with room: hold, never box-a" hold 'box-a idle 0% \(load5 25 on 25 cpus\) < 15%'
-stats 5 78 60000000 10 95 60000000 '{"cpus": 25}'; out="$(run)"
-want "14. CONTROL the same box at load5 5 on 25 cpus has its 22% idle: room" box-a 'idle 22% >= 15%'
+# 14. SPL-8700: the idle is 100 - cpu_pct alone. cpu_pct is taken over the
+# sampler's own cores (deb: 25 of 32, hubclient box_cpu_state.go), so load5 no
+# longer guards the capped box; load5 counts D-state tasks, not CPU time (one
+# box: load5 15.93 on 16 cpus read idle 0% at a live 46-56% idle).
+# RED CONTROL: on origin/master box-a reads idle 0% (load5 25 on 25 cpus) and
+# box-b takes the lane.
+cnf "$ON"; lanes 0 0; stats 25 40 60000000 10 70 60000000 '{"cpus": 25}'; out="$(run)"
+want "14. cpus 25, cpu_pct 40, load5 25: box-a has its 60% idle, load5 does not hold it" box-a 'idle 60% >= 15%'
+grep -q 'load5 25 on 25 cpus' <<<"$out" && fail "14. load5 still named in the room line: $out" || pass "14. no room line names load5"
+stats 2 90 60000000 10 95 60000000 '{"cpus": 25}'; out="$(run)"
+want "14. CONTROL cpu_pct 90 at load5 2: idle 10% is NO ROOM, by cpu_pct alone" hold 'box-a idle 10% < 15%'
 
 # 15. a box past its overflow mark is never the room pick (BOX_PICK_OVERFLOW=100:
 # the mark is its high, 75 %): box-a 25 % idle at 75 % load, box-b 15 % idle

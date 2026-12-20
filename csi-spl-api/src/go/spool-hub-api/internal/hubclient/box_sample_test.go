@@ -60,7 +60,7 @@ func boxFixtures(t *testing.T) (dir string, s BoxSampler) {
 	return dir, BoxSampler{Box: "sat", Loadavg: write("loadavg", boxFixLoadavg), Meminfo: write("meminfo", boxFixMeminfo),
 		CPUs: func() int { return 8 }, DF: func(context.Context) ([]byte, error) { return []byte(boxFixDF), nil },
 		Stat: write("stat", boxFixStat1), Uptime: write("uptime", "12345.67 99.00\n"), Proc: proc,
-		CPUWait: func(context.Context, time.Duration) error { return nil }}
+		Status: filepath.Join(dir, "no-status"), CPUWait: func(context.Context, time.Duration) error { return nil }}
 }
 
 // boxFixStat1 is a /proc/stat; read twice unchanged it is 0 % busy.

@@ -134,18 +134,24 @@ func boxStatsDir(name string) string {
 }
 
 // boxStatsSample collects one sample on this box (BoxSampler.Collect) with
-// the du cache attached, and prints it as `put` takes it.
+// the du cache attached, and prints it as `put` takes it. With --cpu-state
+// (the box-stats cron passes $SPL_BOX_CPU_STATE) cpu_pct is the delta since
+// the previous sample (SPL-8700); the line saying where cpu_pct came from
+// goes to stderr.
 func boxStatsSample(cfg *config.Config, args []string) int {
 	fs := flag.NewFlagSet("box-stats sample", flag.ContinueOnError)
 	box := fs.String("box", cfg.BoxID, "the sample's box (the hub rewrites it from the session)")
 	top := fs.String("top-dirs", boxStatsDir("top-dirs.json"), "the du cache (missing or broken: no top dirs)")
 	agents := fs.Int("agents-live", 0, "the live agents the caller counted")
+	state := fs.String("cpu-state", os.Getenv("SPL_BOX_CPU_STATE"),
+		"the previous sample's /proc/stat read: cpu_pct is the delta since it (\"\" = a 250 ms window)")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
 	ctx, stop := interruptible()
 	defer stop()
-	s, err := hubclient.BoxSampler{Box: *box}.Collect(ctx)
+	s, err := hubclient.BoxSampler{Box: *box, CPUState: *state,
+		Log: func(line string) { fmt.Fprintln(os.Stderr, line) }}.Collect(ctx)
 	if err != nil {
 		return fail(err)
 	}

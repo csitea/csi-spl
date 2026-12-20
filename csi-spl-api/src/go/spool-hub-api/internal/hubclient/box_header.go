@@ -14,8 +14,9 @@ import (
 )
 
 // The htop header of a box sample (spec 071 8.3.3, SPL-6318 row T11): CPU %
-// (total, per core, user / sys / iowait) from two /proc/stat reads 250 ms
-// apart, the memory meter's buffers and cache plus the swap total from
+// (total, per core, user / sys / iowait) from two /proc/stat reads, the
+// previous box-stats sample's and this one (SPL-8700; with none usable, two
+// reads 250 ms apart), the memory meter's buffers and cache plus the swap total from
 // /proc/meminfo, the tasks from /proc/loadavg field 4 and the numeric
 // entries of /proc, and the uptime from /proc/uptime. No subprocess and no
 // per-process read. The breakdown, where 8.3.3 names no formula (recorded
@@ -23,16 +24,18 @@ import (
 // htop's non-detailed meter groups them; the guest columns are left out,
 // the kernel already counts them in user and nice.
 
-// boxSampleCPUWindow is the time between the two /proc/stat reads.
+// boxSampleCPUWindow is the time between the two /proc/stat reads of the
+// fallback, when there is no usable previous read.
 const boxSampleCPUWindow = 250 * time.Millisecond
 
 // boxCPUTimes is one /proc/stat cpu line: user, nice, system, idle, iowait,
 // irq, softirq, steal (a missing trailing column reads 0).
 type boxCPUTimes [8]uint64
 
-// boxCPUStat is one read of /proc/stat: the aggregate line and the per-core
-// lines in file order.
+// boxCPUStat is one read of /proc/stat: the aggregate line, the per-core
+// lines in file order and the boot time (btime, 0 when absent).
 type boxCPUStat struct {
+	btime int64
 	all   boxCPUTimes
 	cores []string
 	core  map[string]boxCPUTimes
@@ -75,15 +78,48 @@ func (s BoxSampler) header(ctx context.Context, out *BoxSample, mem boxMemInfo, 
 	return nil
 }
 
-// cpu reads /proc/stat, waits the window, reads it again and turns the
-// deltas into percentages: the aggregate line, and each core found in both
-// reads, at most store.BoxCPUCoresMax.
+// cpu turns two reads of /proc/stat into percentages: the previous
+// box-stats sample's read (CPUState, box_cpu_state.go) and this one, so
+// cpu_pct is the box's busy share since the last sample; with no usable
+// previous read (none, stale, from another boot, CPUState unset) it reads,
+// waits the window and reads again, as before (SPL-8700). The aggregate is
+// taken over the cores this process may run on (boxCPUAllowed), the same
+// cores its `cpus` counts; each core found in both reads is listed, at most
+// store.BoxCPUCoresMax. Where the percentages came from goes to Log.
 func (s BoxSampler) cpu(ctx context.Context) (boxCPU, error) {
 	path := orDefault(s.Stat, "/proc/stat")
-	a, err := readBoxCPUStat(path)
+	b, err := readBoxCPUStat(path)
 	if err != nil {
 		return boxCPU{}, err
 	}
+	now := s.now()
+	a, src, ok := s.cpuPrev(b, now)
+	if !ok {
+		if a, b, err = s.cpuWindow(ctx, path, b); err != nil {
+			return boxCPU{}, err
+		}
+		now = s.now()
+	}
+	s.cpuSave(b, now)
+	allowed := s.cpuAllowed()
+	out := boxCPU{cores: []float64{}}
+	da, db, n := boxCPUAgg(a, b, allowed)
+	out.pct, out.user, out.sys, out.iowait = boxCPUPct(da, db)
+	for _, name := range b.cores {
+		prev, ok := a.core[name]
+		if !ok || len(out.cores) == store.BoxCPUCoresMax {
+			continue
+		}
+		pct, _, _, _ := boxCPUPct(prev, b.core[name])
+		out.cores = append(out.cores, pct)
+	}
+	s.logf("box sample: cpu_pct %.1f %s, over %s", out.pct, src, boxCPUCoresSaid(n, len(b.cores)))
+	return out, nil
+}
+
+// cpuWindow is the fallback: first is the read already taken; it waits the
+// window and reads again.
+func (s BoxSampler) cpuWindow(ctx context.Context, path string, first boxCPUStat) (boxCPUStat, boxCPUStat, error) {
 	window := s.CPUWindow
 	if window <= 0 {
 		window = boxSampleCPUWindow
@@ -93,23 +129,13 @@ func (s BoxSampler) cpu(ctx context.Context) (boxCPU, error) {
 		wait = boxSleep
 	}
 	if err := wait(ctx, window); err != nil {
-		return boxCPU{}, err
+		return boxCPUStat{}, boxCPUStat{}, err
 	}
 	b, err := readBoxCPUStat(path)
 	if err != nil {
-		return boxCPU{}, err
+		return boxCPUStat{}, boxCPUStat{}, err
 	}
-	out := boxCPU{cores: []float64{}}
-	out.pct, out.user, out.sys, out.iowait = boxCPUPct(a.all, b.all)
-	for _, name := range b.cores {
-		prev, ok := a.core[name]
-		if !ok || len(out.cores) == store.BoxCPUCoresMax {
-			continue
-		}
-		pct, _, _, _ := boxCPUPct(prev, b.core[name])
-		out.cores = append(out.cores, pct)
-	}
-	return out, nil
+	return first, b, nil
 }
 
 // boxSleep waits d, or until ctx ends.
@@ -135,6 +161,10 @@ func readBoxCPUStat(path string) (boxCPUStat, error) {
 	found := false
 	for _, line := range strings.Split(string(raw), "\n") {
 		f := strings.Fields(line)
+		if len(f) == 2 && f[0] == "btime" {
+			out.btime, _ = strconv.ParseInt(f[1], 10, 64)
+			continue
+		}
 		if len(f) < 5 || !strings.HasPrefix(f[0], "cpu") {
 			continue
 		}

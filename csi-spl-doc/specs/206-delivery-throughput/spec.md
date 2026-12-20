@@ -465,14 +465,15 @@ room floors; a value outside 0..100 holds that box (test 17).
 (`spl_spawn_place_pin_full`) holds a row pinned to a box whose line says
 `NO ROOM (...)`, as it does one at its lane cap (test 18).
 
-**Idle counts the load too** (blocker 174f5e35). The idle judged is the lesser
-of `100 - cpu_pct` and `100 - load5 * 100 / cpus`. `cpu_pct` is taken over
-every core in `/proc/stat`, while `cpus` is the sampler's own count. So on a
-box with 32 cores whose agents are capped to 25, `cpu_pct` alone tops out near
-78 and reads about 22 points too idle; load5 over the 25 does not. A box past
-its overflow mark is never the room pick, just as it is never a band pick
-(test 14: cpus 25, cpu_pct 78, load5 25 is `NO ROOM`; test 15: the overflow
-mark).
+**Idle is 100 - cpu_pct** (SPL-8700; until then also capped by load5, blocker
+174f5e35). `cpu_pct` is the busy share since the box's previous box-stats
+sample (spec 071 section 8.3.3), over the cores the sampler may run on, the
+same cores `cpus` counts: on a box with 32 cores whose agents are capped to
+25 the 7 others are not counted, which was the reason for the load5 term.
+load5 counts runnable and D-state tasks, not CPU time: load5 15.93 on 16
+cpus, read idle 0 % on a box whose live idle was 46-56 %. A box past its overflow
+mark is never the room pick, just as it is never a band pick (test 14: cpus
+25, cpu_pct 40, load5 25 has its 60 % idle; test 15: the overflow mark).
 
 **Undo.** `enabled: false` (or no key): the pick before SPL-8333, byte for
 byte (`orc/src/bash/tests/spl-box-pick-room.tst.sh` test 1, 48 cases per form).

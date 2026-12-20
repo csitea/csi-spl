@@ -391,6 +391,7 @@
                 :data-level="issue.level"
                 :data-selected="cursorKey === issue.key ? 'true' : 'false'"
                 :data-checked="selSet.has(issue.key) ? 'true' : undefined"
+                :data-overdue="overdueAttr(issue)"
                 @click="onRowActivate(issue)"
                 @keydown.enter.self.prevent="choose(issue)"
                 @contextmenu="onRowContext(issue, $event)"
@@ -576,6 +577,7 @@
               :data-unopened="issue.unopened ? 'true' : undefined"
               :data-priority="issue.priority"
               :data-selected="cursorKey === issue.key ? 'true' : 'false'"
+              :data-overdue="overdueAttr(issue)"
               @click="onCardActivate(issue)"
               @contextmenu="onRowContext(issue, $event)"
               @pointerdown="onCardPointerDown(issue, $event)"
@@ -1276,7 +1278,8 @@ import { TALK_TABS, useIssueTalkTabs } from '~/composables/useIssueTalkTabs'
 import { useIssueDisplay } from '~/composables/useIssueDisplay'
 import { useIssueUnopened } from '~/composables/useIssueUnopened'
 import { COLW_MAX, colMin, colWidthClasses, colWidthVars } from '~/utils/issues-colw.mjs'
-import { ISSUE_STATUS_ARCHIVED, createMockIssues, isTopKind, issueByAgent, normalizeIssue, normalizeLabel } from '~/utils/issues.mjs'
+import { ISSUE_STATUS_ARCHIVED, createMockIssues, isTopKind, issueByAgent, issueOverdue, normalizeIssue, normalizeLabel } from '~/utils/issues.mjs'
+import { useMinuteNow } from '~/composables/useMinuteNow'
 import { isNewIssue } from '~/utils/my-issues-count.mjs'
 import { epicCloseOpenCount, epicClosedKeys } from '~/utils/issue-epic-close.mjs'
 import { CALENDAR_CHANGED_EVENT } from '~/utils/calendar-reminders.mjs'
@@ -1360,6 +1363,11 @@ const defaultDiscussion = ref('')
 /* SPL-18: the epics of the tenant (the hub's summary), shared with the
    Issues tab's left-most panel (ChannelSidebar reads the same state). */
 const epics = useState<EpicSummary[]>('issue-epics', () => [])
+/* SPL-8739 (owner HUM-10, t1 a9b43eff msg 5fa61b0c): a row or card past its
+   deadline, still open, is tinted red; the clock ticks once a minute so a
+   row turns red while the page stays open */
+const minuteNow = useMinuteNow()
+const overdueAttr = (issue: Issue) => (issueOverdue(issue, minuteNow.value) ? 'true' : undefined)
 
 /* who a row names, labels, times, levels, refused words: composables/useIssueDisplay */
 const { boxOf, person, revId, revBox, labelText, dotStyle, when, levelShort, meId, errorKey, failKey, refusedText } = useIssueDisplay({
@@ -1945,6 +1953,10 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
 .issues-bulk-host { display: contents; }
 .issues-keycell { display: inline-flex; align-items: center; gap: 6px; }
 .issues-check { width: 16px; height: 16px; margin: 0; flex: 0 0 auto; vertical-align: middle; accent-color: var(--color-accent); cursor: pointer; }
+/* SPL-8739: past its deadline and still open: the reddish tint (opaque, so
+   the sticky key cell takes it too); checked, hover and selected come later
+   in this sheet and paint over it */
+.issues-row[data-overdue='true'] > td { background: var(--color-overdue-row); }
 .issues-row[data-checked='true'] > td, .issues-table .issues-row[data-checked='true'] > .issues-c-key { background: var(--color-selected); }
 /* SPL-6646 (t1 11d7836d, "they should not be shown be default"): as a topic
    card's (spec 186 4.1 item 2), a row's box shows on hover and focus, and on
@@ -2481,6 +2493,8 @@ select.issues-pctl { appearance: auto; }
   }
   /* SPL-2120: the cards alternate like the table's rows (SPL-2173: no agent bar) */
   .issues-card-li:where(:nth-child(even of .issues-card-li)) > .issues-card { background: var(--color-row-alt); }
+  /* SPL-8739: the card past its deadline, still open; selected and checked paint over it */
+  .issues-card[data-overdue='true'] { background: var(--color-overdue-row); }
   .issues-card[data-selected="true"] { background: var(--color-selected); box-shadow: inset var(--select-bar-w) 0 0 var(--focus-ring); }
   /* HUM-10 (t1 aedca86a): the swipe, MessageCard's look (.msg--swipe) */
   .issues-card-li { position: relative; overflow: hidden; }

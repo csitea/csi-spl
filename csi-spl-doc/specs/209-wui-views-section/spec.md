@@ -1,8 +1,8 @@
 # Spec 209: The Views section (Favorites = saved searches, Tags = global tags)
 
-Status: **Draft v0.7** (2026-12-20; v0.2 folds R7 `c-400` FAIL, v0.3 folds R7 round 2 `c-405` FAIL, v0.4 folds the owner's answers to Q1..Q6, v0.5 his answer to Q7, v0.6 his answer to the Q5 follow-up, section 11, v0.7 adds the default first Favorites view **Unanswered polls** and its `has:poll is:unanswered` search terms, sections 4.9–4.10, SPL-8654). Editor seat `c-852` (claude, doc only;
+Status: **Draft v0.8** (2026-12-20; v0.2 folds R7 `c-400` FAIL, v0.3 folds R7 round 2 `c-405` FAIL, v0.4 folds the owner's answers to Q1..Q6, v0.5 his answer to Q7, v0.6 his answer to the Q5 follow-up, section 11, v0.7 adds the default first Favorites view **Unanswered polls** and its `has:poll is:unanswered` search terms, sections 4.9–4.10, SPL-8654, v0.8 folds the owner's answers Q8 = B and Q9 = A, poll `a66ea28f`, msg `fae0b258`). Editor seat `c-852` (claude, doc only;
 the owner's go for claude, HUM-10 poll `58e78fe3`, answer `b4396cc1`: agy,
-the main vendor for specs, is out until 2026-12-20T03:01Z); v0.7 amendment seat `a-579` (agy, SPL-8654).
+the main vendor for specs, is out until 2026-12-20T03:01Z); v0.7 amendment seat `a-579` (agy, SPL-8654); v0.8 fold seat `a-619` (agy, SPL-8654).
 Epic: **SPL-23** (the issue row of SPL-8447: `epic` and `parent` are SPL-23). Issue: **SPL-8447**. Class: `feature`. Kind: `specs_and_docs`.
 Discussion: `topic:3d9033fa-8bbe-48ec-a816-8910e573ea55` (`t1`, the owner's).
 Builds on: [196 topic tags](../196-topic-tags/spec.md) (the global tag
@@ -65,6 +65,7 @@ Line 13 supersedes line 12's Q7 = B: **Q7 = A plus cycling**.
 2026-12-20 10:10Z (HUM-10, t1 `3d9033fa`, msg `8564b6b6-6db7-4b5a-9ad2-8d44967a1273`):
 
 14. "The first facvorite saved search should be the list of unanswered polls"
+15. msg `fae0b258-3fcc-46dd-817c-5e47d40fd808` (poll `a66ea28f`, Q8 and Q9): "Answer 1: B — Built-in view (not stored): always pinned at position 1, cannot be renamed, moved, or deleted, and does not count toward the 100-view cap" / "Answer 2: A — Any non-archived poll to you (DM, @mention, or channel poll) with no later post or poll answer from you in that topic"
 
 ### 0.1 What this spec decides (the owner's words mapped)
 
@@ -78,7 +79,7 @@ Line 13 supersedes line 12's Q7 = B: **Q7 = A plus cycling**.
 | D6 | Any search (the `/s` panel, a tag filter, the calendar search) can be saved as a view | 7 |
 | D7 | Clicking a view runs its saved query live, under the clicker's own rights. **Q7 = A plus cycling (answered, line 13)**: the hits are listed in column 2, "Open in search" opens the same query in the search panel, and column 2 cycles like the search panel (section 6.1) | 8, 9, 11, 13 |
 | D8 | One tag store: the Tags tab reads spec 196's table; nothing new is stored for tags | 4 |
-| D9 | Every person's Favorites list starts with one default view, **Unanswered polls**, at position 1, running `has:poll is:unanswered` live (sections 4.9–4.10) | 14 |
+| D9 | Every person's Favorites list starts with one built-in virtual view (not stored), **Unanswered polls**, always pinned at position 1 (cannot be renamed, moved, or deleted; outside the 100-view cap), running `has:poll is:unanswered` live (sections 4.9–4.10) | 14, 15 |
 
 ---
 
@@ -276,14 +277,16 @@ the search panel (lines 11 and 13; section 6.1).
 
 ### 4.5 Rename, delete, reorder
 
-- Each row has a `⋯` menu button, always visible (no hover-only control,
-  spec 043 FR-006): Rename, Edit search, Move up, Move down, Delete.
+- Each row of a stored view has a `⋯` menu button, always visible (no hover-only control,
+  spec 043 FR-006): Rename, Edit search, Move up, Move down, Delete. The built-in
+  **Unanswered polls** view (4.9) is pinned at position 1 and cannot be renamed,
+  moved, edited, or deleted (no `⋯` menu actions and not draggable).
 - Delete asks once (`views.delete_confirm`), then removes the view; the
   route `/views/v/<id>` of a deleted view shows `views.not_found` with a
   link back to `/views`.
-- Reorder: drag a row (desktop), Move up / Move down (keyboard and phone),
-  or `Alt`+`ArrowUp` / `Alt`+`ArrowDown` on a focused row. One `PUT` with
-  the full new order.
+- Reorder: drag a stored row (desktop), Move up / Move down (keyboard and phone),
+  or `Alt`+`ArrowUp` / `Alt`+`ArrowDown` on a focused stored row. One `PUT` with
+  the full new order of stored `view_id`s (the built-in view stays pinned at position 1).
 - Order: the person's own (`position`), not the newest-first setting; a new
   view goes to the end.
 
@@ -394,10 +397,10 @@ workspace, **Q5 = B**, line 12; a demo visitor reads an empty list and every
 write gets the demo door's refusal):
 
 ```
-GET    /v1/views                -> {"views":[{view_id,name,q,sort,types,position,updated_at}]}  (own, by position)
+GET    /v1/views                -> {"views":[{view_id,name,q,sort,types,position,builtin?,updated_at}]}  (own, by position; built-in first for people)
 POST   /v1/views                {name,q,sort?,types?} -> 201 {view}
 PATCH  /v1/views/{view_id}      {name?,q?,sort?,types?} -> 200 {view}
-PUT    /v1/views/order          {"view_ids":[...]} (every own id, once) -> 200 {"views":[...]}
+PUT    /v1/views/order          {"view_ids":[...]} (every own stored id, once) -> 200 {"views":[...]}
 DELETE /v1/views/{view_id}      -> 204
 ```
 
@@ -406,10 +409,11 @@ DELETE /v1/views/{view_id}      -> 204
 | `400 bad_view_name` | name empty after trim, or over 80 |
 | `400 bad_query` | `q` empty, over 512 UTF-16 units or 32 terms, or a parse error of the grammar (the search's own answer and `detail`) |
 | `400 bad_sort` | `sort` not `newest` or `relevance` |
-| `400 bad_order` | the order is not exactly the caller's ids |
+| `400 bad_order` | the order is not exactly the caller's stored ids (including if the built-in `view_id` is passed) |
 | `404 not_found` | no such view of the caller in this workspace |
+| `409 built_in_view` | `PATCH` or `DELETE` called on the built-in **Unanswered polls** `view_id` |
 | `409 view_name_taken` | `name_key` taken by another of the caller's views |
-| `409 views_cap` | the caller already has 100 views in this workspace |
+| `409 views_cap` | the caller already has 100 stored views in this workspace (the built-in view does not count) |
 
 - Store: `store.SavedViewStore` (Memory and Postgres, the same answers; the
   Memory twin enforces the cap, the name key and the order).
@@ -456,38 +460,36 @@ DELETE /v1/views/{view_id}      -> 204
 and reconnect of 4.7. Loaded on the first open of the Views section or the
 first Save as view, never on the home page.
 
-### 4.9 Default first view: "Unanswered polls" (D9, owner line 14)
+### 4.9 Default first view: "Unanswered polls" (D9, owner lines 14–15, Q8 = B)
 
-Every person's Favorites list starts with one default view, **Unanswered
-polls**, at position 1 (`q` = `has:poll is:unanswered`, `sort` = `newest`,
-`types` = `null`).
+**Decided Q8 = B** (owner msg `fae0b258-3fcc-46dd-817c-5e47d40fd808`, poll
+`a66ea28f`): *"Built-in view (not stored): always pinned at position 1,
+cannot be renamed, moved, or deleted, and does not count toward the
+100-view cap"*.
 
-- **Recommended (Q8 = A): seeded row per person on first read.**
-  - When a person (`HUM-n`) calls `GET /v1/views` and has not been seeded
-    yet in that workspace, the store atomically seeds **Unanswered polls**
-    at `position` 1 (`INSERT ... ON CONFLICT DO NOTHING` under the same
-    per-`(tenant_id, owner_id)` advisory lock of 4.6) and marks that
-    `(tenant_id, owner_id)` as seeded (e.g. a `saved_views_seeded` table
-    keyed by `(tenant_id, owner_id)`).
-  - Recording the seeded flag separately from `saved_views` ensures that
-    if the person later deletes **Unanswered polls**, it does **not**
-    reappear on the next `GET /v1/views`.
-  - **Rename, move, edit, delete**: allowed, like any other saved view
-    (4.5), because it is a real `saved_views` row with no special-case API
-    or WUI path.
-  - **100-view cap**: counts as 1 of the person's 100 views in that
-    workspace.
-  - **Boxes (`box:<box>`)**: not seeded by default (owner line 14 asks for
-    each person's Favorites; an agent box starts with an empty list unless
-    it saves a view).
-- **Alternative (Q8 = B): built-in virtual view (not stored).**
-  - The hub or WUI prepends a synthetic read-only view (`view_id` =
-    well-known constant, `position` 0) that cannot be renamed, moved,
-    edited or deleted, and does not count toward the 100-view cap.
-- **Alternative (Q8 = C): seeded row, locked.**
-  - Seeded on first read like Q8 = A and counts toward the 100-view cap,
-    but `PATCH` and `DELETE` refuse to rename or delete it (`409` or
-    hidden menu actions).
+- **Built-in virtual view (not stored)**: **Unanswered polls** is not a
+  `saved_views` row and requires no seeding or `saved_views_seeded` flag.
+  For every authenticated person (`HUM-n`), `GET /v1/views` synthesizes it
+  at the front of the returned list (position 1 in Favorites, `position: 0`
+  before stored views) with a well-known constant UUID `view_id`
+  (`00000000-0000-4000-8000-000000000001`), `q` = `has:poll is:unanswered`,
+  `sort` = `newest`, `types` = `null`, and `builtin: true`.
+- **Pinned at position 1, immutable**:
+  - In the WUI, it is always first in Favorites, not draggable, has no
+    Rename / Edit search / Move up / Move down / Delete actions, and
+    column 2's header omits the **Edit** button (keeping **Open in search**
+    and **Refresh**).
+  - In the API, `PATCH /v1/views/{builtin_id}` and
+    `DELETE /v1/views/{builtin_id}` refuse with `409 built_in_view`.
+    `PUT /v1/views/order` orders only the caller's stored views (passing
+    the built-in `view_id` returns `400 bad_order`), and the built-in view
+    remains pinned at position 1.
+- **Outside the 100-view cap**: it does not count toward the person's 100
+  stored views per workspace (a person with 100 stored views sees 101 items
+  in `GET /v1/views`).
+- **Boxes (`box:<box>`)**: not included by default (owner lines 14–15 ask
+  for each person's Favorites and polls "to you"; an agent box starts with
+  an empty list unless it saves a view).
 
 ### 4.10 Search terms for unanswered polls (`search-v1` extension)
 
@@ -510,10 +512,11 @@ apply only to `TypeMessage`) and matches a message `m` for viewer `V`
 when all of the following hold:
 
 1. **It is a poll**: `m.has_poll = true`.
-2. **Addressed to `V` (Q9 = A, recommended)**: `m.from_id <> V`, and
-   either `m.to_id = V`, `m.body` mentions `@` + `V`, or `m` is in a
-   channel topic with `m.to_id IN (V, '', 'ALL-0')` (Q9 = B restricts
-   this to explicit `m.to_id = V` or `@` + `V` mention only).
+2. **Addressed to `V` (Q9 = A, decided, owner msg `fae0b258-3fcc-46dd-817c-5e47d40fd808`, poll `a66ea28f`)**:
+   *"Any non-archived poll to you (DM, `@mention`, or channel poll) with no
+   later post or poll answer from you in that topic"* — `m.from_id <> V`,
+   and either `m.to_id = V` (DM or direct), `m.body` mentions `@` + `V`, or
+   `m` is in a channel topic with `m.to_id IN (V, '', 'ALL-0')`.
 3. **Not archived and in retention**: `m.expires_at > now()` and the
    topic is not archived (`archivedScopeSQL` in
    `internal/store/search_postgres.go:218` already excludes archived
@@ -742,13 +745,13 @@ socket). Row C1 adds:
 | **W3** | wui | column 2 `ViewHitList.vue` for a view and a tag, the kinds of section 6 (column 3 or jump), the cycling of 6.1 (`SideHitList` in `mode="search"`, `useHitCycle.ts` shared with `SearchSidePanel.vue`), Open in search, Refresh, the `?hit=` back state; the Tags tab with the link-base prop | W1 (W2 for views, A3 for all-kind tags) | `ViewHitList.vue`, `composables/useHitCycle.ts`, `SearchSidePanel.vue` (calls the composable), `pages/views/**`, `SidebarTopicTags.vue` (the prop) |
 | **W4** | wui | phone (7.1): the stack levels, 44 px, Move up / down | W2, W3 | the Views components' phone CSS and stack calls |
 | **C1** | api | the CLI verbs `spool view ...` and the MCP tool `spool_view` (section 8) | A2 | the spool CLI and MCP server sources in `api/` |
-| **R3** | rdb | `messages.has_poll` generated column + `messages_with_polls` partial index (0075 pattern); `saved_views_seeded` table if Q8 = A (4.9–4.10) | R2 | `rdb/<NNNN>_messages_has_poll.sql` |
-| **A4** | api | `has:poll` and `is:unanswered` in `internal/search` (`grammar.go`, `values.go`) and `internal/store/search*.go` (Memory + Postgres), with viewer door & RLS; update `search-v1.md` | R3 | `api/internal/search/*`, `api/internal/store/search*.go`, `search-v1.md` |
-| **A5** | api | Default first Favorites view **Unanswered polls** (`q = "has:poll is:unanswered"`, `position = 1`) on `GET /v1/views` (seeded per Q8 = A, or virtual per Q8 = B) | R3, A2, A4 | `api/internal/store/saved_views*.go`, `api/internal/hub/views*.go`, `contracts/views-v1.md` |
+| **R3** | rdb | `messages.has_poll` generated column + `messages_with_polls` partial index (0075 pattern) (4.10) | none | `rdb/<NNNN>_messages_has_poll.sql` |
+| **A4** | api | `has:poll` and `is:unanswered` in `internal/search` (`grammar.go`, `values.go`) and `internal/store/search*.go` (Memory + Postgres), with viewer door & RLS (Q9 = A: DM, `@mention`, or channel poll); update `search-v1.md` | R3 | `api/internal/search/*`, `api/internal/store/search*.go`, `search-v1.md` |
+| **A5** | api | Built-in virtual first Favorites view **Unanswered polls** (`q = "has:poll is:unanswered"`, pinned at position 1, not stored, not renamable/movable/deletable, outside 100-view cap) on `GET /v1/views`, plus `409 built_in_view` on `PATCH`/`DELETE` and `400 bad_order` in `PUT /v1/views/order` (4.9, Q8 = B) | A2, A4 | `api/internal/store/saved_views*.go`, `api/internal/hub/views*.go`, `contracts/views-v1.md` |
 | **E1** | e2e | browser tests at 1440 and 390 | W1..W4 | `tests/e2e/views-*.test.mjs` |
-| **E2** | e2e | browser test: a new person's Favorites starts with **Unanswered polls** at position 1, clicking it lists an unanswered poll to that person, and replying in that topic removes it on Refresh | A5, W2, W3 | `tests/e2e/views-default-unanswered-polls.test.mjs` |
+| **E2** | e2e | browser test: a person's Favorites starts with built-in **Unanswered polls** pinned at position 1 (no rename/move/delete controls), clicking it lists an unanswered poll to them (DM, `@mention`, or channel poll), and replying in that topic removes it on Refresh | A5, W2, W3 | `tests/e2e/views-default-unanswered-polls.test.mjs` |
 
-Order: R1, R2 and A3 in parallel; then A1, A2, R3; then A4, A5; then W1; then W2 and W3;
+Order: R1, R2, R3 and A3 in parallel; then A1, A2, A4; then A5; then W1; then W2 and W3;
 then W4; E1, E2 last. Each W row lands its own unit tests.
 
 A3 note (SPL-8627, the narrowest reading where the spec is silent): `kinds` takes only `all` (anything else is `400 bad_kinds`); `all` adds the issues as `GET /v1/issues` lists them (live, unarchived, every member) and the Qto documents as the search's doc section opens them (`docs.read`, rdb 0256 lock), calendar entries are not counted, and the box owner lock and moderation recount stays on the topic part only.
@@ -768,10 +771,10 @@ A3 note (SPL-8627, the narrowest reading where the spec is silent): `kinds` take
 | W3 | e2e: a view `tag:billing` lists a topic, an issue and a Qto doc, each with its icon; the topic opens in column 3; the doc jumps to `/workspace/docs?doc=` and Back returns to the view. **Cycling** (6.1): focus column 2, ArrowDown previews the next hit in column 3 with column 2 kept, ArrowUp from the first wraps to the last, Enter on the doc jumps; `search-panel.test.mjs` and `search-left.test.mjs` stay green on the shared composable | mixed kinds, jumps, Q7 (line 11) | a topics-only list fails the issue and doc rows; `ViewHitList` with `mode="list"` (no preview on a key): the ArrowDown step fails |
 | W4 | e2e at 390x844: level 1 -> 2 -> 3 and Back; no control under 44 px | phone | a hover-only `⋯` fails |
 | E1 | `views-section.test.mjs`: Views after Channels on the rail, the three columns with their own widths, clicking a view re-runs it (a hit made after the save appears), Open in search opens the panel with the saved line; Views is dragged below Issues and stays there after a reload; ArrowDown in column 2 previews the second hit | owner lines 1-9 end to end | each step's assertion red on `origin/master` (no Views section) |
-| R3 | migration test: `messages.has_poll` is `true` for a ```` ```poll ```` body and `false` otherwise; `EXPLAIN` shows `messages_with_polls` index scan; `saved_views_seeded` is idempotent | partial index and seeded flag | drop `messages_with_polls` or insert a non-poll: `has_poll` is false |
-| A4 | `search` + `store/search_test.go` (Memory + Postgres): `has:poll is:unanswered` returns an unanswered poll to the viewer, excludes polls answered with `Poll: <id>` or a later reply in that topic, excludes archived topics, and never leaks a poll in a DM or private channel the viewer cannot read | 4.10 predicate, index, and RLS/door | remove the `NOT EXISTS` reply check: the answered poll reappears; remove the DM/channel door: the foreign DM poll leaks |
-| A5 | `hub/views_test.go` (Memory + Postgres): first `GET /v1/views` for a person returns **Unanswered polls** at position 1 with `q = "has:poll is:unanswered"`; deleting it and calling `GET /v1/views` again does not re-seed it (Q8 = A); a box's `GET /v1/views` starts empty | default first view (4.9) | omit the `saved_views_seeded` check: deleting it re-seeds on the next `GET` |
-| E2 | `views-default-unanswered-polls.test.mjs`: a fresh member opens Views -> Favorites shows **Unanswered polls** first; clicking it lists an unanswered poll to them; replying in that topic and clicking Refresh clears it | end-to-end owner line 14 | skip seeding: Favorites is empty |
+| R3 | migration test: `messages.has_poll` is `true` for a ```` ```poll ```` body and `false` otherwise; `EXPLAIN` shows `messages_with_polls` index scan | partial index | drop `messages_with_polls` or insert a non-poll: `has_poll` is false |
+| A4 | `search` + `store/search_test.go` (Memory + Postgres): `has:poll is:unanswered` returns an unanswered poll to the viewer (DM, `@mention`, or channel poll), excludes polls answered with `Poll: <id>` or a later reply in that topic, excludes archived topics, and never leaks a poll in a DM or private channel the viewer cannot read | 4.10 predicate, index, and RLS/door (Q9 = A) | remove the `NOT EXISTS` reply check: the answered poll reappears; remove the DM/channel door: the foreign DM poll leaks |
+| A5 | `hub/views_test.go` (Memory + Postgres): `GET /v1/views` for a person returns built-in **Unanswered polls** first with `q = "has:poll is:unanswered"` even with 0 stored rows; a person with 100 stored views gets 101 items (built-in excluded from the 100-view cap); `PATCH` and `DELETE` on its well-known `view_id` return `409 built_in_view` and `PUT /v1/views/order` rejects it (`400 bad_order`); a box's `GET /v1/views` starts empty | built-in virtual first view (4.9, Q8 = B) | count the built-in view against the 100-view cap or omit the `PATCH`/`DELETE` refusal: the 100-view test or refusal test fails |
+| E2 | `views-default-unanswered-polls.test.mjs`: a fresh member opens Views -> Favorites shows built-in **Unanswered polls** pinned first with no rename/move/delete controls; clicking it lists an unanswered poll to them; replying in that topic and clicking Refresh clears it | end-to-end owner lines 14–15 | skip built-in view or offer rename/delete on it: Favorites is empty or mutating controls appear |
 
 R1 note (SPL-8625, narrowest reading): `rdb/0404_human_rail_order_views.sql` admits `views` only in the full sixteen (the fifteen of 0268 plus `views`), never added to an older set, as 0268 did for `expenses`.
 
@@ -791,16 +794,16 @@ answer changes:
 | Q5 (no agents) | **answered B** (line 12), folded: `owner_id` (a person or `box:<box>`), `app.view_owner`, agent tokens on `/v1/views` (4.6, section 8), row C1, the R2 / A2 / C1 tests |
 | Q6 (cap 100) | **answered A** (line 12); no change |
 | Q7 (column 2 for a view) | **answered A plus cycling** (line 13, superseding line 12's B); as written: 4.4, 6.1, W3, E1 |
-| Q8 (default "Unanswered polls" behaviour) | **pending**: if B (virtual view, not stored), A5 synthesizes a read-only view without `saved_views_seeded`, rename/move/delete are disallowed, and it does not count toward the 100-view cap; if C (seeded, locked), A5 seeds it and `PATCH`/`DELETE` refuse edits/deletes |
-| Q9 (which polls count as unanswered) | **pending**: if B (explicit `@mention` or `to=you` only), A4 drops the `to_id IN ('', 'ALL-0')` channel-wide clause |
+| Q8 (default "Unanswered polls" behaviour) | **answered B** (line 15, owner msg `fae0b258`, poll `a66ea28f`): built-in virtual view, not stored, pinned at position 1, cannot be renamed/moved/deleted, outside the 100-view cap (4.9, A5, E2; no `saved_views_seeded` in R3) |
+| Q9 (which polls count as unanswered) | **answered A** (line 15, owner msg `fae0b258`, poll `a66ea28f`): any non-archived poll to you (DM, `@mention`, or channel poll) with no later post or poll answer in that topic (4.10, A4) |
 
 **The one rule**: a row starts on the spec's PASS when no open question
-changes it; a row that a question changes waits for that answer. Q1..Q7
-are answered, so R1, R2, A1, A2, A3, C1, W1, W2, W3, W4 and E1 wait only on their
-dependencies (plus R3 for `has_poll` alone). A4, A5 and E2 wait on Q8 and Q9.
+changes it; a row that a question changes waits for that answer. Q1..Q9
+are all answered, so every row (R1..R3, A1..A5, C1, W1..W4, E1..E2) waits
+only on its dependencies.
 
 **Issues**: SPL-8447 is this spec alone, and closes when it lands. SPL-8654 is
-this v0.7 amendment. Each build row gets its own issue (epic SPL-23, spec
+this v0.7–v0.8 amendment. Each build row gets its own issue (epic SPL-23, spec
 209) when the dispatch holder places it.
 
 ---
@@ -839,12 +842,20 @@ this v0.7 amendment. Each build row gets its own issue (epic SPL-23, spec
      100-view cap.
    - **C**: Seeded row on first read, but locked: cannot be deleted or
      renamed, counts toward the 100-view cap.
+   **Answered B** (line 15, owner msg `fae0b258-3fcc-46dd-817c-5e47d40fd808`,
+   poll `a66ea28f`): *"Answer 1: B — Built-in view (not stored): always
+   pinned at position 1, cannot be renamed, moved, or deleted, and does not
+   count toward the 100-view cap"*.
 9. **Q9** What counts as an unanswered poll in **Unanswered polls**?
    - **A (recommended)**: Any non-archived poll to you (DM, `@mention`, or
      channel poll) with no later post or poll answer from you in that
      topic.
    - **B**: Only polls with an explicit `@mention` or `to=you` (skip
      general channel polls without `@mention`).
+   **Answered A** (line 15, owner msg `fae0b258-3fcc-46dd-817c-5e47d40fd808`,
+   poll `a66ea28f`): *"Answer 2: A — Any non-archived poll to you (DM,
+   @mention, or channel poll) with no later post or poll answer from you in
+   that topic"*.
 
 ---
 
@@ -927,4 +938,12 @@ this v0.7 amendment. Each build row gets its own issue (epic SPL-23, spec
   `messages_with_polls`, RLS/door, Q9), build rows R3, A4, A5, E2, and
   open questions Q8–Q9.
 
-<!-- version: 0.7.0 · updated: 2026-12-20 · last-edit: 2026-12-20T10:18:30Z -->
+- v0.8 (2026-12-20, `a-619`, SPL-8654): folds the owner's answers to Q8 (B)
+  and Q9 (A) (poll `a66ea28f`, msg `fae0b258-3fcc-46dd-817c-5e47d40fd808`,
+  line 15). Section 4.9 now specifies the built-in virtual **Unanswered
+  polls** view (not stored, pinned at position 1, immutable, outside the
+  100-view cap; drops `saved_views_seeded` and seed-on-first-read); section
+  4.10 locks `is:unanswered` to answer A; sections 4.5, 4.6, 9, 9.1, 9.2,
+  and 10 are updated to match, with Q1..Q9 all answered.
+
+<!-- version: 0.8.0 · updated: 2026-12-20 · last-edit: 2026-12-20T10:52:00Z -->

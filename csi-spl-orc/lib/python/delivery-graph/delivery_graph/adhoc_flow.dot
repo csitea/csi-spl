@@ -16,15 +16,13 @@ digraph adhoc_flow {
   // Real fleet actions
   "do_spl_take_auto" [shape=box, style=filled, fillcolor="#dbeafe", label="do_spl_take_auto\n+ do_spl_take (defer 300s)"];
   "do_spl_desk_reply" [shape=box, style=filled, fillcolor="#dbeafe", label="do_spl_desk_reply\n(answer in topic)"];
-  "do_spl_spawn_enqueue_bypass" [shape=box, style=filled, fillcolor="#dbeafe", label="do_spl_spawn_enqueue\n(SPAWN_BYPASS) + spl_spawn_place_pick"];
+  "do_spl_spawn_enqueue" [shape=box, style=filled, fillcolor="#dbeafe", label="do_spl_spawn_enqueue\n(SPAWN_BYPASS, flag=bypass)"];
+  "spl_spawn_place_band" [shape=box, style=filled, fillcolor="#dbeafe", label="spl_spawn_place_band\n(flagged head returns at :943;\np1_hold runs first)"];
   "spl_spawn_place_p1_hold" [shape=box, style=filled, fillcolor="#dbeafe", label="spl_spawn_place_p1_hold\n+ spl_spawn_claim_p1 + do_spl_lane_preempt"];
-  "do_spl_push_master" [shape=box, style=filled, fillcolor="#dbeafe", label="do_spl_push_master\n(direct land)"];
-  "spawn_window_claim" [shape=box, style=filled, fillcolor="#dbeafe", label="spawn-window.sh\n+ do_spl_spawn_claim"];
-  "do_spl_desk_poll_ack" [shape=box, style=filled, fillcolor="#dbeafe", label="do_spl_desk_poll_ack\n+ do_spl_issue_needs_owner"];
+  "do_spl_spawn_claim" [shape=box, style=filled, fillcolor="#dbeafe", label="spawn-window.sh\n+ do_spl_spawn_claim"];
+  "do_spl_desk_poll_ack" [shape=box, style=filled, fillcolor="#dbeafe", label="do_spl_desk_poll_ack\n(defers desk_ack_defer_s,\nwakes holder)"];
 
   // Skipped gates (visible bypass markers)
-  "skipped_bands" [shape=box, style="filled,dashed", fillcolor="#f3f4f6", color="#9ca3af", label="spl_spawn_place_band\n(skipped)"];
-  "skipped_review_go" [shape=box, style="filled,dashed", fillcolor="#f3f4f6", color="#9ca3af", label="do_spl_review_go / parallel_review\n(skipped)"];
   "skipped_placer" [shape=box, style="filled,dashed", fillcolor="#f3f4f6", color="#9ca3af", label="do_spl_spawn_place\n(skipped)"];
 
   // Join points in delivery_flow.dot
@@ -40,34 +38,31 @@ digraph adhoc_flow {
 
   // Edges: new post in a topic
   "owner_topic_post" -> "do_spl_take_auto";
-  "do_spl_take_auto" -> "do_spl_desk_reply" [label="answered directly"];
+  "do_spl_take_auto" -> "do_spl_desk_reply" [label="dispatcher: answered directly"];
   "do_spl_desk_reply" -> "__end__";
-  "do_spl_take_auto" -> "validate_spec" [label="do_spl_spawn_enqueue"];
+  "do_spl_take_auto" -> "validate_spec" [label="dispatcher: do_spl_spawn_enqueue"];
 
   // Edges: owner order bypass
-  "owner_order_bypass" -> "do_spl_spawn_enqueue_bypass";
-  "do_spl_spawn_enqueue_bypass" -> "skipped_bands" [style=dotted, arrowhead=none, color="#9ca3af", label="bypasses"];
-  "do_spl_spawn_enqueue_bypass" -> "validate_spec" [label="skips class bands", style=dashed, color="#dc2626"];
+  "owner_order_bypass" -> "do_spl_spawn_enqueue";
+  "do_spl_spawn_enqueue" -> "spl_spawn_place_band" [style=dotted, arrowhead=none, label="placer still calls;\np1_hold runs first"];
+  "do_spl_spawn_enqueue" -> "validate_spec" [label="skips class-share sort", style=dashed, color="#dc2626"];
 
   // Edges: PRIO-01
   "owner_prio_01" -> "spl_spawn_place_p1_hold" [label="holds priority > 1"];
-  "spl_spawn_place_p1_hold" -> "validate_spec" [label="enqueued"];
-  "spl_spawn_place_p1_hold" -> "code_agent" [label="placed / preempted"];
+  "spl_spawn_place_p1_hold" -> "code_agent" [label="placed priority-1 row"];
 
-  // Edges: hand GO (skips automatic review-go / review)
-  "owner_hand_go" -> "do_spl_push_master" [label="skips do_spl_review_go", style=dashed, color="#dc2626"];
-  "do_spl_push_master" -> "skipped_review_go" [style=dotted, arrowhead=none, color="#9ca3af", label="skips"];
-  "do_spl_push_master" -> "merge_queue" [label="PUSH_BRANCH=master"];
+  // Edges: hand GO (joins human_review; land still requires R7 PASS)
+  "owner_hand_go" -> "human_review" [label="Owner-go / hand GO"];
+  "human_review" -> "merge_queue" [label="approved\n(only after R7 PASS)"];
 
   // Edges: hand placement (skips placer)
-  "owner_hand_placement" -> "spawn_window_claim" [label="skips do_spl_spawn_place", style=dashed, color="#dc2626"];
-  "spawn_window_claim" -> "skipped_placer" [style=dotted, arrowhead=none, color="#9ca3af", label="skips"];
-  "spawn_window_claim" -> "code_agent" [label="PRIO-01 check passes"];
+  "owner_hand_placement" -> "do_spl_spawn_claim" [label="skips do_spl_spawn_place", style=dashed, color="#dc2626"];
+  "do_spl_spawn_claim" -> "skipped_placer" [style=dotted, arrowhead=none, color="#9ca3af", label="skips"];
+  "do_spl_spawn_claim" -> "code_agent" [label="PRIO-01 check passes"];
 
   // Edges: poll answer
   "owner_poll_answer" -> "do_spl_desk_poll_ack";
   "do_spl_desk_poll_ack" -> "human_review" [label="unblocks Owner-go / GO poll"];
-  "do_spl_desk_poll_ack" -> "validate_spec" [label="unblocks needs-owner issue"];
 
   subgraph cluster_legend {
     label="legend";

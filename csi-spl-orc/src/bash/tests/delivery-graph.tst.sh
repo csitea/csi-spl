@@ -64,7 +64,8 @@ trap 'rm -rf "$T"' EXIT
 for f in pyproject.toml poetry.lock poetry.toml README.md \
   delivery_graph/__init__.py delivery_graph/state.py delivery_graph/graph.py \
   delivery_graph/risk.py delivery_graph/runners.py delivery_graph/export_dot.py \
-  delivery_graph/delivery_flow.dot delivery_graph/protocol.py \
+  delivery_graph/delivery_flow.dot delivery_graph/adhoc_flow.dot \
+  delivery_graph/protocol.py \
   delivery_graph/workflow_md.py tests/test_graph_transitions.py \
   tests/test_export_dot.py tests/test_workflow_md.py tests/test_units.py \
   tests/conftest.py; do

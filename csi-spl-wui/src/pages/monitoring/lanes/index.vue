@@ -73,6 +73,10 @@
      prio_set; the call is PUT /v1/topics/{discussion}/priority, as the
      topic's own chooser), and after the save the table is read again, so the
      row shows its new place. A read-only queued prio says why in its title.
+     A queued row whose discussion is another workspace's topic is the same
+     control for an admin of the operator workspace (SPL-8677, prio_via ask):
+     it sets the request's own priority, PUT
+     /v1/operator/fleet-asks/{ask_id}/priority.
      A live row's Prio is the same control (3.34, SPL-6994; owner HUM-10, t1
      202514b9, msgs c25f5951 and 9053d274): its topic's priority, which the
      hub follows to the lane's issues; when another issue keeps the lane
@@ -173,7 +177,7 @@
                   :class="'ln-prio--' + l.priority"
                   :value="l.priority || 3"
                   :disabled="!!prioSaving"
-                  :aria-label="t('monitoring.lanes.prio_set_label', { summary: l.scope })"
+                  :aria-label="t(lanePrioViaAsk(l) ? 'monitoring.lanes.prio_set_label_ask' : 'monitoring.lanes.prio_set_label', { summary: l.scope })"
                   data-test="lanes-prio-set"
                   @change="setRowPrio(l, $event.target as HTMLSelectElement)"
                 >
@@ -291,7 +295,7 @@ import { useAccessStore } from '~/stores/access'
 import { useSessionStore } from '~/stores/session'
 import { gateMe, lanesReadPlan } from '~/utils/read-gates.mjs'
 import { lagSeconds } from '~/utils/monitoring-tokens.mjs'
-import { LANE_AGE_COLUMNS, LANE_AGES, LANE_QUERY, LANE_SHEET_COLUMNS, LANES_DEFAULT_SORT, LANES_ENDED_CHOICES, filterLanes, fleetLanesOf, laneFilterChoices, laneIssueRef, laneIssueText, laneLandedPath, laneName, lanePositionText, lanePrioHeld, lanePrioSettable, lanePrioTitleKey, LANE_SET_STATES, laneOpen, laneStateSettable, laneReleasePath, laneRowKey, laneSortShown, laneTopicRef, lanesDefaultFilters, lanesEndedOf, lanesEndedQuery, lanesFiltered, lanesFiltersCustomized, lanesStaleLevel, minutesAgo, nextLaneSort, readLanes, sortLanes, startLanesPoll } from '~/utils/monitoring-lanes.mjs'
+import { LANE_AGE_COLUMNS, LANE_AGES, LANE_QUERY, LANE_SHEET_COLUMNS, LANES_DEFAULT_SORT, LANES_ENDED_CHOICES, filterLanes, fleetLanesOf, laneFilterChoices, laneIssueRef, laneIssueText, laneLandedPath, laneName, lanePositionText, lanePrioHeld, lanePrioSettable, lanePrioTitleKey, lanePrioViaAsk, LANE_SET_STATES, laneOpen, laneStateSettable, laneReleasePath, laneRowKey, laneSortShown, laneTopicRef, lanesDefaultFilters, lanesEndedOf, lanesEndedQuery, lanesFiltered, lanesFiltersCustomized, lanesStaleLevel, minutesAgo, nextLaneSort, readLanes, sortLanes, startLanesPoll } from '~/utils/monitoring-lanes.mjs'
 import { lanesUrlSpec, plainQuery } from '~/utils/monitoring-lanes-url.mjs'
 import { useSheetListUrl } from '~/composables/useSheetListUrl'
 import { sheetSortLabel } from '~/utils/column-sheet.mjs'
@@ -301,7 +305,7 @@ import { useLaneHold } from '~/composables/useLaneHold'
 import { useLaneState } from '~/composables/useLaneState'
 import { statusLabel } from '~/utils/issues-view.mjs'
 
-type LanesApi = { getFleetLanes: (own?: boolean, ended?: string) => Promise<unknown>, setTopicPriority: (taskId: string, priority: number) => Promise<unknown>, setTopicPaused: (taskId: string, paused: boolean) => Promise<unknown> }
+type LanesApi = { getFleetLanes: (own?: boolean, ended?: string) => Promise<unknown>, setTopicPriority: (taskId: string, priority: number) => Promise<unknown>, setFleetAskPriority: (askId: string, priority: number) => Promise<unknown>, setTopicPaused: (taskId: string, paused: boolean) => Promise<unknown> }
 type LanesView = ReturnType<typeof fleetLanesOf>
 
 const DASH = '—'
@@ -452,7 +456,9 @@ async function setRowPrio(l: LanesView['lanes'][number], el: HTMLSelectElement) 
   if (!lanePrioSettable(l) || n === l.priority || prioSaving.value) return
   prioSaving.value = laneRowKey(l)
   try {
-    await (useSpoolApi() as unknown as LanesApi).setTopicPriority(l.discussion, n)
+    const api = useSpoolApi() as unknown as LanesApi
+    /* SPL-8677: another workspace's discussion: the request's own priority */
+    await (lanePrioViaAsk(l) ? api.setFleetAskPriority(l.askId, n) : api.setTopicPriority(l.discussion, n))
     prioFailed.value = false
     prioNote.value = t('monitoring.lanes.prio_saved', { n })
     prioPending.value = { key: laneRowKey(l), n }

@@ -1305,6 +1305,21 @@ async function setTopicPriority(ctx, taskId, priority) {
   return out
 }
 
+/**
+ * Spec 153 3.31 (SPL-8677): PUT /v1/operator/fleet-asks/{ask_id}/priority, a
+ * queued request's own priority, for a Lanes row whose discussion is another
+ * workspace's topic (prio_via ask): an admin of the operator workspace only,
+ * else 403; 409 not_queued once placed. The mock keeps it among its
+ * priorities as `ask:<id>` (spool-client-mock.mjs mockSetFleetAskPriority).
+ */
+async function setFleetAskPriority(ctx, askId, priority) {
+  const id = String(askId || '')
+  if (!id) throw Object.assign(new Error('ask_id required'), { status: 400, token: 'bad_json' })
+  return ctx.mock
+    ? (await ctx.answers()).mockSetFleetAskPriority(ctx.state, id, priority)
+    : ctx.live(`/v1/operator/fleet-asks/${encodeURIComponent(id)}/priority`, { method: 'PUT', headers: JSON_HEAD, body: JSON.stringify({ priority }) })
+}
+
 /*
  * Spec 196 row T4 (SPL-6898): the workspace's topic tags (GET
  * /v1/view/topic-tags: the visible channel topics' counts, most used first)
@@ -3201,6 +3216,7 @@ export const lazySpoolMethods = {
   archiveTopic: archiveTopicAndTell,
   setTopicPaused,
   setTopicPriority,
+  setFleetAskPriority,
   setTopicFree,
   closeTopic,
   listTopicLoops,

@@ -76,3 +76,35 @@ describe('spec 153 3.31: the queue in the Lanes table', () => {
     assert.equal(lanesOnTopics, v.lanes.filter((l) => l.agentId).length)
   })
 })
+
+// SPL-8677 (owner HUM-10, t1 5f8f3c32, msg 801c58c3): a queued row whose
+// discussion is another workspace's topic, opened to the operator admin by
+// the hub with prio_via "ask": its control sets the ask's own priority.
+// RED CONTROL (origin/master 75c9c4de87): fleetLanesOf has no prioVia and
+// lanePrioViaAsk does not exist; the mock has no queueask mode, so C208u
+// finds the row locked other_workspace.
+describe('SPL-8677: a queued row of another workspace\'s discussion, set through its ask', () => {
+  it('C207u: prio_via ask is kept, the row is settable through its ask, its title says so; anything else is no door', () => {
+    const v = fleetLanesOf({ lanes: [
+      { ask_id: 'a1', state: 'queued', discussion: 'far', priority: 2, priority_source: 'discussion', prio_set: true, prio_via: 'ask' },
+      { ask_id: 'a2', state: 'queued', discussion: 'far', prio_set: true, prio_via: 'topic' },
+      { ask_id: 'a3', state: 'queued', discussion: 'far', prio_lock: 'other_workspace' },
+    ] })
+    const [via, odd, locked] = v.lanes
+    assert.deepEqual([via.prioVia, odd.prioVia, locked.prioVia], ['ask', '', ''])
+    assert.deepEqual([ml.lanePrioViaAsk(via), ml.lanePrioViaAsk(odd), ml.lanePrioViaAsk(locked)], [true, false, false])
+    assert.deepEqual([ml.lanePrioSettable(via), ml.lanePrioSettable(locked)], [true, false])
+    assert.equal(ml.lanePrioTitleKey(via), 'monitoring.lanes.prio_via_ask')
+    assert.equal(ml.lanePrioTitleKey(locked), 'monitoring.lanes.prio_lock_other_workspace')
+  })
+
+  it('C208u: the queueask mock opens that row through its ask and reads the ask\'s own priority once set', () => {
+    const QA = { [LANES_MOCK_OPERATOR_KEY]: '1', [LANES_MOCK_KEY]: 'queueask' }
+    const far = (rows) => rows.find((l) => l.askId === '6a1e0c55-0000-4000-8000-000000000002')
+    const before = far(queued(fleetLanesOf(mockFleetLanes(store(QA), AT))))
+    assert.deepEqual([before.prioSet, before.prioLock, before.prioVia, before.priority, before.prioritySource], [true, '', 'ask', 2, 'discussion'])
+    const after = queued(fleetLanesOf(mockFleetLanes(store(QA), AT, { 'ask:6a1e0c55-0000-4000-8000-000000000002': 1 })))
+    assert.deepEqual([far(after).priority, far(after).prioritySource], [1, 'own'])
+    assert.equal(far(queued(fleetLanesOf(mockFleetLanes(store(QUEUE), AT)))).prioLock, 'other_workspace', 'the queue mode keeps the lock')
+  })
+})

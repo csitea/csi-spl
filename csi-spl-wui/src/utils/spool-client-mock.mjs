@@ -420,6 +420,18 @@ export function mockSetTopicPriority(state, id, priority) {
   return out
 }
 
+/**
+ * Spec 153 3.31 (SPL-8677), the mock twin of PUT
+ * /v1/operator/fleet-asks/{ask_id}/priority: 400 outside 1..5; the value is
+ * kept as `ask:<id>` among the priorities the Lanes mock reads.
+ */
+export function mockSetFleetAskPriority(state, id, priority) {
+  const n = Number(priority)
+  if (!Number.isInteger(n) || n < 1 || n > 5) throw Object.assign(new Error('priority must be 1..5'), { status: 400, token: 'bad_json' })
+  state.priorities = { ...(state.priorities || {}), ['ask:' + id]: n }
+  return { ask: { ask_id: id, priority: n, priority_source: 'own', state: 'queued' } }
+}
+
 /** The receiving side: fn(task_id, priority) for each frame another tab sends. */
 export function mockOnTopicPriority(fn) {
   const bc = mockLive()

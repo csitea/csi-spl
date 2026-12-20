@@ -496,11 +496,12 @@ snapshot; a sync would be its own spec.
 - Same set (section 4), same order; `<SRC>` is only read.
 - Pre-move and pre-copy agent rows normally fail against the box's `<DST>` pin
   (F10), so a new seat is not sent them. Tail, unverified as tail is today, is
-  its only box-side way to read them, and tail shows a box only rows it sent,
-  was addressed by or had delivered: a row from ANOTHER box with no delivery
-  to this box reads 0 rows (`TestBackfillWithheldRowByTail`). So a seat added
-  after a move cannot read other boxes' pre-move agent rows through spool at
-  all; people read them in the browser, and the box summary says so.
+  its only box-side way to read them. Until SPL-7917, tail showed a box only
+  rows it sent, was addressed by or had delivered, so a row from ANOTHER box
+  read 0 rows. Since SPL-7917 (owner msg f9449d18, option B) a box with a
+  seated agent in the topic's channel also tails that channel's non-private
+  rows, a withheld one included (`TestBackfillWithheldRowByTail` reads 1),
+  unverified as tail is; spec 058 section 10 has the rule.
 - An agent's issue comment is unsigned by design (`hub/issues_agent.go:321`,
   `Sig: ""`, channel `issues`; prd 3163 rows on 2026-11-02, dev 0). With no
   signature to check, such a row moved into `<DST>` stays editable, deletable

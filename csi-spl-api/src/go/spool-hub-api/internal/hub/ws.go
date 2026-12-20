@@ -1205,12 +1205,17 @@ func (s *Server) onTail(ctx context.Context, x *session, f wire.Frame) {
 		x.follows[f.TaskID] = true
 		s.mu.Unlock()
 	}
-	envs, err := s.o.Store.BoxTaskEnvelopes(ctx, x.tenant, f.TaskID, x.box, s.o.Now())
+	count := (f.RSPCount || f.AgentCount) && !f.Follow
+	rctx := ctx
+	if !count { // SPL-7917: a seated member's box reads the channel's rows; a count keeps the held-only door
+		rctx = store.WithTailChannel(ctx, s.tailChannelDoor(ctx, x, f.TaskID))
+	}
+	envs, err := s.o.Store.BoxTaskEnvelopes(rctx, x.tenant, f.TaskID, x.box, s.o.Now())
 	if err != nil {
 		x.fail(ctx, "", "internal", http.StatusInternalServerError, "tail read failed")
 		return
 	}
-	if (f.RSPCount || f.AgentCount) && !f.Follow {
+	if count {
 		s.onTailCount(ctx, x, f, len(envs) > 0)
 		return
 	}

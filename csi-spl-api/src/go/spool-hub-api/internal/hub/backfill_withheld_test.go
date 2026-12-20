@@ -205,7 +205,10 @@ func TestBackfillSameKeyMovedRowIsDelivered(t *testing.T) {
 }
 
 // What tail can read of a withheld row: BoxTaskEnvelopes shows a box what it
-// sent, what is addressed to it, and what was delivered to it.
+// sent, what is addressed to it, and what was delivered to it - and, since
+// SPL-7917 (owner msg f9449d18, option B), every non-private row of a topic
+// in a channel where one of its agents is seated: box-desk seats CLE-35 in
+// #mobile, so it reads box-x's #mobile row too, though back-fill withheld it.
 func TestBackfillWithheldRowByTail(t *testing.T) {
 	g := newWithheldRig(t)
 	own := putSignedRow(t, g.e, g.tid, foreignKey(t), "box-desk", "CLE-36", hub.WUIBox, "mobile")
@@ -226,7 +229,7 @@ func TestBackfillWithheldRowByTail(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("MEASURED tail from box-desk: own box row %d, other box row %d", nOwn, nOther)
-	if nOwn != 1 || nOther != 0 {
-		t.Fatalf("tail own %d other %d, want 1 and 0", nOwn, nOther)
+	if nOwn != 1 || nOther != 1 {
+		t.Fatalf("tail own %d other %d, want 1 and 1", nOwn, nOther)
 	}
 }

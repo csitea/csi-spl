@@ -552,7 +552,7 @@ func (s *Memory) BoxTaskEnvelopes(ctx context.Context, tenant, taskID, box strin
 		if k[0] != tenant || m.TaskID != taskID || !m.ExpiresAt.After(now) || !s.dedicatedTailOKLocked(tenant, box, TailAgent(ctx), m) {
 			continue
 		}
-		if _, got := s.deliveries[[3]string{tenant, m.MsgID, box}]; m.FromBox == box || m.ToBox == box || got {
+		if _, got := s.deliveries[[3]string{tenant, m.MsgID, box}]; m.FromBox == box || m.ToBox == box || got || tailChannelOK(ctx, m.Channel) {
 			ms = append(ms, m)
 		}
 	}

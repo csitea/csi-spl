@@ -339,6 +339,9 @@ estate, establishing actionable hardening requirements to elevate `csi-spl` to a
   *Status:* Implemented (`0966c4d2`, 0.6.3).
 - **FR-SEC-035 (WS tail reads what the box holds):** `tail` and its follow return only unexpired envelopes the box
   sent, was addressed or was delivered (`store.BoxTaskEnvelopes`). *Status:* Implemented (`85be9cd5`, 0.6.3).
+  *Widened 2026-12-20, SPL-7917* (owner HUM-10 msg f9449d18, option B): a plain `tail` (not its follow, not a
+  count) also returns the topic's non-private rows in its channel when one of the box's agents is a seated member
+  there. The rule and its controls: spec 058 section 10.
 - **FR-SEC-036 (Per-message door in lists and search):** the Postgres topic-list summary, `SearchTopics`,
   `SearchMessages` and `SearchFiles` apply the per-message rule (a DM by its two ends), as `ViewTopic` does; the
   memory store agrees. *Status:* Implemented (`3a377549`, 0.6.4).

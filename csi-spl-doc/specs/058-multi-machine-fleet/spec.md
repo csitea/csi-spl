@@ -510,3 +510,74 @@ expiry, although the new file had landed at 01:00:09Z (n=1).
     writes nothing, warns, and is tried once.
 - `spl-agent-cred-sync.tst.sh` case 16 (SPL-8037): the grok slot copies a
   newer `auth.json` and refuses an older one.
+
+## 10. A desk reads its channel's topics (SPL-7917)
+
+Owner HUM-10, t1 topic d50ef410, msg f9449d18 (poll 64e3817b), verbatim:
+
+> "B — A desk may read every non-private message of a topic in a channel
+> where one of its agents is a seated member (role seats included). This
+> widens the CLE-34986 security fix"
+
+### 10.1 What broke
+
+The WS `tail` returned a box only what it sent, was sent or was delivered
+(CLE-34986, spec 017 FR-SEC-035). A channel post reaches a box only by
+fan-out to the member boxes, a role seat counts only on the box holding its
+lease (spec 059 S5), and older posts come back only by invite back-fill. So
+the deb desk read 5 of 46 messages of t1 topic `1ae1ecaf`.
+
+### 10.2 The rule
+
+A plain `tail` of a task (`hub/ws.go` `onTail`) returns a row when either:
+
+- the box sent it, was addressed by it or was delivered it (unchanged), or
+- the box may read the topic's channel, and the row is non-private.
+
+The box may read the topic's channel (`tailChannelDoor`,
+`hub/tail_count_door.go`) when:
+
+- one of its agents is a seated member there (`channel_subscriptions`, not
+  removed), a role seat (c-001..003) included, whichever box holds the
+  role's lease;
+- the topic is a channel topic: not a DM, not a hidden channel (#issues,
+  #tasks);
+- the channel's agents hear (SPL-1684, SPL-2423);
+- its box pins admit the box (spec 164);
+- the topic is not in a private scope (spec 144).
+
+These are the agent_count door's checks (SPL-8216) plus the seated member.
+
+A row is **non-private** (`store.WithTailChannel`) when its own channel is the
+topic's channel and it is outside a private scope. A DM row (channel NULL)
+is private, also inside a channel topic, and so is a row of another channel
+in the same task. A channel post addressed to one agent or person is not
+private: the channel's members read it in the browser too. A private-scope
+row stays out as before (`boxTaskDedicatedSQL`).
+
+Unchanged:
+
+- delivery, channel fan-out and role-seat routing;
+- the tail follow, which streams only what the box holds;
+- rsp_count and agent_count;
+- every other workspace: the read runs inside the tenant scope (RLS).
+
+### 10.3 Tests
+
+- `internal/store/tail_channel_test.go` `TestBoxTailReadsItsChannelRows`,
+  memory and Postgres:
+  - With the channel, the box reads the owner post, another box's reply and
+    its own row.
+  - Not read: the DM, the row of another channel and the other tenant's row
+    of the same task id.
+  - A private-scope channel reads none.
+  - CONTROL: without the channel, the box reads only its own row.
+- `internal/hub/tail_channel_door_test.go`
+  `TestTailSeatedMemberBoxReadsChannelTopic`, memory and Postgres. c-001 is
+  seated after the posts, the 1ae1ecaf case:
+  - box-x reads both channel posts and not the DM.
+  - CONTROLS: a box with no member reads none; a private-scope topic reads
+    none; the DM's end reads all 3.
+  - Red on origin/master `3a16b99c13` (box-x read `[]`).
+- `TestTailReadsOnlyWhatTheBoxHolds` (CLE-34986) stays green.
+- `TestBackfillWithheldRowByTail` now reads the other box's row: 1, was 0.

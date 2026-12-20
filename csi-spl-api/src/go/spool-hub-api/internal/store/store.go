@@ -289,7 +289,9 @@ type Store interface {
 	// CLE-34986): only unexpired envelopes the box sent (from_box), was
 	// addressed (to_box) or was delivered (a deliveries row) - what it
 	// already holds. A task with none of those reads as an empty tail, the
-	// same answer as an unknown task_id.
+	// same answer as an unknown task_id. SPL-7917: a ctx from
+	// WithTailChannel also opens the task's rows posted in that channel
+	// (tail_channel.go); the private-scope rule still applies to every row.
 	BoxTaskEnvelopes(ctx context.Context, tenantID, taskID, box string, now time.Time) ([][]byte, error)
 
 	// Read-only viewer queries (view.go, contracts/view-v1.md). They never write.

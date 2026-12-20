@@ -281,8 +281,8 @@
     "calendar_google": "Google sinhronizācija",
     "pane_arrangement": {
       "label": "Tēmas paneļa novietojums",
-      "side": "Blakus ziņām",
-      "stacked": "Zem ziņām",
+      "side": "Blakus ziņojumiem",
+      "stacked": "Zem ziņojumiem",
       "hint": "Planšetdatoros un datoros. Tēmas paneļa slēdzis maina skatu, kurā atrodaties; šeit izdarītā izvēle attiecas uz visiem skatiem. Tiek glabāts jūsu kontā."
     }
   },

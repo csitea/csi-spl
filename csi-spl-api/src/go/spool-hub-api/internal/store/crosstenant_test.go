@@ -779,6 +779,14 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 	if _, err := pg.TaxIngest(ctx, s.tenant, taxSnap(now, s.marker)); err != nil {
 		t.Fatal(err)
 	}
+	// saved_views (rdb 0407, spec 209 R2, SPL-8626): one view of svOwner. No
+	// store API yet (row A2), so a raw row in the owner's scope.
+	if err := crossScope(ctx, pg, "saved_views", s.tenant, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, svInsert, s.tenant, svOwner, uuid4(), s.marker)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	// tenant_agent_model and agent_model_reading (rdb 0309, spec 184 row H1):
 	// one default-model cell and one box reading per tenant.
 	if err := pg.SetAgentModels(ctx, s.tenant, AgentModelPatch{By: "HUM-1",
@@ -968,6 +976,11 @@ var ownerScopedTables = map[string]bool{"netvisor_settings": true, "netvisor_sna
 // alone read 0, so the census reads and writes them in the ingest scope.
 var taxTables = map[string]bool{"tax_snapshots": true, "tax_documents": true}
 
+// viewOwnerTables show a row to its owner alone (rdb 0407, spec 209 R2):
+// the operator and the tenant alone read 0, so the census reads and writes
+// them in the scope of svOwner, the owner seedTenantAll files them under.
+var viewOwnerTables = map[string]bool{"saved_views": true}
+
 // nvsOwnerOf is tenant's Netvisor owner, read in the ingest scope.
 func nvsOwnerOf(ctx context.Context, pg *Postgres, tenant string) (owner string, err error) {
 	err = pg.inNetvisorIngest(ctx, tenant, func(tx pgx.Tx) error {
@@ -981,6 +994,14 @@ func nvsOwnerOf(ctx context.Context, pg *Postgres, tenant string) (owner string,
 func crossScope(ctx context.Context, pg *Postgres, tb, tenant string, fn func(pgx.Tx) error) error {
 	if taxTables[tb] {
 		return pg.inTaxIngest(ctx, tenant, fn)
+	}
+	if viewOwnerTables[tb] {
+		return pgx.BeginFunc(ctx, pg.pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, svScopeOwner, tenant, svOwner); err != nil {
+				return err
+			}
+			return fn(tx)
+		})
 	}
 	if !ownerScopedTables[tb] {
 		return pg.inTenant(ctx, tenant, fn)
@@ -998,7 +1019,7 @@ func countOf(t *testing.T, pg *Postgres, tb, tenant string) int {
 	t.Helper()
 	var n int
 	run := pg.asOperator
-	if operatorBlindTables[tb] || ownerScopedTables[tb] || taxTables[tb] {
+	if operatorBlindTables[tb] || ownerScopedTables[tb] || taxTables[tb] || viewOwnerTables[tb] {
 		run = func(ctx context.Context, fn func(pgx.Tx) error) error { return crossScope(ctx, pg, tb, tenant, fn) }
 	}
 	if err := run(context.Background(), func(tx pgx.Tx) error {

@@ -112,6 +112,8 @@ var rlsTables = []string{
 	"topic_labels", "message_labels",
 	// rdb 0391, spec 205 V1 (SPL-7671): a Qto doc's versions and their section snapshots
 	"workspace_doc_version", "workspace_doc_item_snap",
+	// rdb 0407, spec 209 R2 (SPL-8626): saved views, owner only (saved_views_rls_test.go)
+	"saved_views",
 }
 
 // TestRLSCoversEveryTenantTable: a table that gains a tenant_id column must

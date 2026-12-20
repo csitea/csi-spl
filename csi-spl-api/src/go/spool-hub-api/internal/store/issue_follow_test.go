@@ -11,7 +11,9 @@ import (
 // discussion. Archive closes the open issues the topic links (diss, the
 // previous status kept); unarchive puts each back unless it was changed by
 // hand in between; delete soft-deletes them. Any ONE linked discussion
-// decides (owner poll 063a4bdd, 1 B). Done, qas and epics are left alone.
+// decides (owner poll 063a4bdd, 1 B), except that an archive leaves open an
+// issue that also links a live discussion (SPL-8715, owner answer A, msg
+// 3a74f48a). Done, qas and epics are left alone.
 func TestIssueFollowsDiscussion(t *testing.T) {
 	for name, s := range drivers(t) {
 		t.Run(name, func(t *testing.T) {
@@ -76,26 +78,46 @@ func TestIssueFollowsDiscussion(t *testing.T) {
 				return true
 			}
 
-			// archive T: a and b close (b by T alone, 1 B); the rest stay.
+			// archive T: a closes; b stays, it also links U, which is live
+			// (SPL-8715, owner answer A, msg 3a74f48a); the rest stay.
 			st, err := s.SetArchived(ctx, tid, cT.MsgID, "HUM-1", now.Add(time.Minute), true)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !same(nums(st.Followed), []int{a, b}) {
-				t.Fatalf("archive followed %v, want [%d %d]", nums(st.Followed), a, b)
+			if !same(nums(st.Followed), []int{a}) {
+				t.Fatalf("archive followed %v, want [%d] (b links live U)", nums(st.Followed), a)
 			}
 			for _, x := range st.Followed {
 				if x.TaskID != T || x.To != IssueDiss || x.Op != IssueFollowArchive {
 					t.Errorf("archive follow %+v", x)
 				}
 			}
-			if status(a) != IssueDiss || status(b) != IssueDiss {
-				t.Fatalf("after archive a=%s b=%s, want diss", status(a), status(b))
+			if status(a) != IssueDiss || status(b) != IssueWIP {
+				t.Fatalf("after archive a=%s (want diss) b=%s (want wip)", status(a), status(b))
 			}
 			for n, want := range map[int]string{done: IssueDone, qas: IssueQAS, epic: IssueWIP, f: IssueEval} {
 				if got := status(n); got != want {
 					t.Errorf("issue %d is %s after the archive, want %s (untouched)", n, got, want)
 				}
+			}
+
+			// archive U while T is archived: U is b's last live link, so b
+			// closes with U, and f with it; unarchive U reopens both.
+			st, err = s.SetArchived(ctx, tid, cU.MsgID, "HUM-1", now.Add(90*time.Second), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !same(nums(st.Followed), []int{b, f}) || st.Followed[0].TaskID != U {
+				t.Fatalf("archive of U followed %+v, want [%d %d] by U", st.Followed, b, f)
+			}
+			if status(b) != IssueDiss || status(f) != IssueDiss {
+				t.Fatalf("after archiving U b=%s f=%s, want diss", status(b), status(f))
+			}
+			if st, err = s.SetArchived(ctx, tid, cU.MsgID, "HUM-1", now.Add(100*time.Second), false); err != nil {
+				t.Fatal(err)
+			}
+			if !same(nums(st.Followed), []int{b, f}) || status(b) != IssueWIP || status(f) != IssueEval {
+				t.Fatalf("unarchive of U followed %v, b=%s f=%s, want [%d %d] wip eval", nums(st.Followed), status(b), status(f), b, f)
 			}
 
 			// a is changed by hand while T is archived: the unarchive leaves it.
@@ -110,11 +132,8 @@ func TestIssueFollowsDiscussion(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !same(nums(st.Followed), []int{b}) {
-				t.Fatalf("unarchive followed %v, want [%d] (a was changed by hand)", nums(st.Followed), b)
-			}
-			if st.Followed[0].From != IssueDiss || st.Followed[0].To != IssueWIP {
-				t.Errorf("unarchive follow %+v, want diss -> wip", st.Followed[0])
+			if len(st.Followed) != 0 {
+				t.Fatalf("unarchive followed %v, want none (a was changed by hand, b was never closed by T)", nums(st.Followed))
 			}
 			if status(a) != IssueDiss || status(b) != IssueWIP {
 				t.Fatalf("after unarchive a=%s (hand-set diss stays) b=%s (want wip)", status(a), status(b))

@@ -18,7 +18,11 @@ import (
 //     issue was changed in between (no longer diss with the same canceled_at);
 //   - delete it: every open issue it links is soft-deleted (deleted_at), its
 //     status and link kept, for a discussion undelete (its own lane);
-//   - any ONE linked discussion decides (1 B).
+//   - any ONE linked discussion decides (1 B), with one exception for an
+//     archive (owner HUM-10, t1 6f373e63, msg 3a74f48a, answer A; SPL-8715):
+//     an issue that also links another LIVE discussion (not archived, not
+//     deleted, of this workspace) stays open; it was moved there. The last
+//     live link's archive closes it. Delete keeps 1 B as it was.
 //
 // It runs in the same transaction as the discussion's own change, so the two
 // never disagree. Open is IssueFollowOpen; an epic or feature is never
@@ -46,15 +50,44 @@ type IssueFollow struct {
 	To     string
 }
 
-// issueFollowHit is the open, live, non-epic issues that link one of $2,
-// one row per issue with the first such discussion ($1 tenant, $2 tasks,
-// $3 open statuses).
-const issueFollowHit = `SELECT i.number, i.status, min(d.task_id::text) AS task
-		FROM issues i JOIN issue_discussions d ON d.tenant_id = i.tenant_id AND d.number = i.number
+// issueFollowCand is the open, live, non-epic issues that link one of $2
+// ($1 tenant, $2 tasks, $3 open statuses), alias i.
+const issueFollowCand = `FROM issues i JOIN issue_discussions d ON d.tenant_id = i.tenant_id AND d.number = i.number
 		WHERE i.tenant_id = $1 AND d.task_id = ANY($2::uuid[]) AND d.origin_tenant IS NULL
 			AND i.deleted_at IS NULL AND i.archived_at IS NULL
-			AND i.status = ANY($3::text[]) AND i.kind NOT IN ('epic', 'feature')
+			AND i.status = ANY($3::text[]) AND i.kind NOT IN ('epic', 'feature')`
+
+// issueFollowHit is issueFollowCand, one row per issue with the first such
+// discussion.
+const issueFollowHit = `SELECT i.number, i.status, min(d.task_id::text) AS task
+		` + issueFollowCand + `
 		GROUP BY i.number, i.status`
+
+// issueFollowLiveElsewhere keeps out an issue that links a live discussion
+// other than $2 (SPL-8715, owner answer A, msg 3a74f48a): a discussion of
+// this workspace with a message left and none archived, the test of
+// DiscussionStates (the WUI's "live").
+const issueFollowLiveElsewhere = `
+			AND NOT EXISTS (SELECT 1 FROM issue_discussions o
+				WHERE o.tenant_id = i.tenant_id AND o.number = i.number AND o.origin_tenant IS NULL
+					AND o.task_id <> ALL($2::uuid[])
+					AND EXISTS (SELECT 1 FROM messages m WHERE m.tenant_id = $1 AND (m.task_id = o.task_id OR m.msg_id = o.task_id))
+					AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
+						AND (z.msg_id = o.task_id OR z.task_id = o.task_id)))`
+
+// issueFollowArchiveHit is issueFollowHit without the issues a live
+// discussion elsewhere keeps open.
+const issueFollowArchiveHit = `SELECT i.number, i.status, min(d.task_id::text) AS task
+		` + issueFollowCand + issueFollowLiveElsewhere + `
+		GROUP BY i.number, i.status`
+
+// issueFollowLock locks the archive's candidate issues, in number order, in a
+// statement of its own: two archives of two discussions one issue links
+// would otherwise each read the other's discussion as live (neither has
+// committed) and both leave the issue open. The second waits here, and its
+// next statement reads the first one's archive.
+const issueFollowLock = `SELECT i.number FROM issues i WHERE i.tenant_id = $1 AND i.number IN (SELECT i.number ` + issueFollowCand + `)
+		ORDER BY i.number FOR UPDATE`
 
 // issueFollowRecord keeps each hit issue's status ($4 op, $5 at, $6 by);
 // a stale row of the same issue is overwritten.
@@ -65,7 +98,13 @@ const issueFollowRecord = `INSERT INTO issue_discussion_closes (tenant_id, numbe
 
 // followArchiveTx closes the open issues of tasks (archive).
 func followArchiveTx(ctx context.Context, tx pgx.Tx, tenant string, tasks []string, by string, at time.Time) ([]IssueFollow, error) {
-	return followQuery(ctx, tx, IssueFollowArchive, `WITH hit AS (`+issueFollowHit+`), rec AS (`+issueFollowRecord+`)
+	if tasks = followTasks(tasks); len(tasks) == 0 {
+		return nil, nil
+	}
+	if _, err := tx.Exec(ctx, issueFollowLock, tenant, tasks, IssueFollowOpen); err != nil {
+		return nil, err
+	}
+	return followQuery(ctx, tx, IssueFollowArchive, `WITH hit AS (`+issueFollowArchiveHit+`), rec AS (`+issueFollowRecord+`)
 		UPDATE issues i SET status = 'diss', canceled_at = $5, updated_at = $5, updated_by = left($6, 64)
 		FROM hit WHERE i.tenant_id = $1 AND i.number = hit.number
 		RETURNING i.number, hit.task, hit.status, 'diss'`,
@@ -211,6 +250,9 @@ func (s *Memory) followLocked(tenant string, tasks []string, op, by string, at t
 		if task == "" || !followOpen(i.Status) || i.IsEpic() {
 			continue
 		}
+		if op == IssueFollowArchive && s.followLiveElsewhereLocked(tenant, n, want) { // SPL-8715
+			continue
+		}
 		f := IssueFollow{Number: n, TaskID: task, Op: op, From: i.Status}
 		if s.iss.closes == nil {
 			s.iss.closes = map[string]map[int]issueFollowClose{}
@@ -247,6 +289,22 @@ func (s *Memory) followTaskLocked(tenant string, n int, want map[string]bool) st
 		}
 	}
 	return first
+}
+
+// followLiveElsewhereLocked is the Memory twin of issueFollowLiveElsewhere:
+// issue n links a live discussion of this workspace that want does not hold.
+func (s *Memory) followLiveElsewhereLocked(tenant string, n int, want map[string]bool) bool {
+	for _, l := range s.iss.linksOf(tenant, n) {
+		if want[l.TaskID] || l.OriginTenant != "" || s.topicArchivedLocked(tenant, l.TaskID, "") {
+			continue
+		}
+		for k, m := range s.messages {
+			if k[0] == tenant && (m.TaskID == l.TaskID || m.MsgID == l.TaskID) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // unfollowLocked is the Memory twin of followUnarchiveTx.

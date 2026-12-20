@@ -340,4 +340,46 @@ latest line, not the card), `TestZombieTopicsOpenScope`
 `order` or `scope` is 400) in
 `csi-spl-api/src/go/spool-hub-api/internal/hub/zombie_topics_test.go`.
 
-<!-- version: 0.3.4 · updated: 2026-12-20 · last-edit: 2026-12-20T14:23:57Z -->
+## 8. An archive leaves open an issue moved to a live discussion (SPL-8715)
+
+The owner, HUM-10, t1 6f373e63, msg `3a74f48a` (poll `77b8c40c`), answer A:
+"Yes: restore all 49 (these 17 + g-546's 32) and file the archive side effect
+as a bug". The side effect: the move of the open issues of the old
+#spool-hub-bugs topics into 6f373e63 (SPL-8487) linked each issue to 6f373e63
+first, then archived its old topic, and that archive set it to `diss`
+(SPL-8668: 17 of 18 in one pass, 32 in another). The code did what poll
+`063a4bdd` answer 1 B said ("any ONE linked discussion decides",
+[archive-releases-work.md](archive-releases-work.md#an-issue-follows-its-discussion-spl-5284)).
+
+The rule since SPL-8715 keeps 1 B with one exception, for an archive only:
+
+- **An issue that also links another live discussion stays open.** Live: a
+  discussion of this workspace (not a link from another workspace) with a
+  message left and none archived, the test behind `DiscussionStates` and the
+  WUI's `live`. It was moved there; its work goes on there.
+- **Every other case is 1 B as before.** An issue whose other links are all
+  archived or deleted closes with the archive; so does one whose links are
+  all archived by the same channel archive. The last live link's archive
+  closes it, and that link's unarchive reopens it.
+- **Delete is unchanged**: a discussion delete soft-deletes every open issue
+  it links, whatever else it links (1 B, 2 A).
+- **Two archives at once.** The archive locks its candidate issues
+  (`SELECT ... FOR UPDATE`, in number order) in a statement of its own before
+  it reads which other discussions are live, so of two concurrent archives of
+  an issue's two discussions the second waits and then reads the first one's
+  archive: the issue closes once, never stays open with every discussion
+  archived.
+
+Why SPL-7966 stayed `todo` in that pass: it is an `epic`, and an epic or a
+feature is never closed by one discussion (`kind NOT IN ('epic', 'feature')`
+in `issueFollowCand`). Its other link (58819329) played no part
+(`spool issue get --ref SPL-7966` -> `"kind":"epic"`, read 2026-12-20).
+
+Code: `csi-spl-api/src/go/spool-hub-api/internal/store/issue_follow.go`
+(`issueFollowLiveElsewhere`, `issueFollowLock`, the Memory twin
+`followLiveElsewhereLocked`). Tests: `TestIssueFollowArchiveKeepsMoved`
+(both drivers), `TestIssueFollowArchiveTwoWriters` (Postgres) in
+`issue_follow_moved_test.go`, and `TestIssueFollowsDiscussion`, whose issue
+`b` on T and a live U now stays open when T is archived.
+
+<!-- version: 0.3.5 · updated: 2026-12-21 · last-edit: 2026-12-21T00:36:06Z -->

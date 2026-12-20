@@ -60,7 +60,7 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   | `iac` | iac code, tests, terraform, `.github`, root scanner configs | `_pp_paths iac` | `csi-spl-iac/README.md` alone ran the whole iac suite; a cnf env yaml + an orc `.sh` ran it too | a `.md` no iac file (a doc aside) names selects nothing; a `.md` only iac tests name runs only those tests (`IAC_TEST_ONLY`, plan line `PRE_PUSH_IAC_ONLY`); `csi-spl-cnf/csi-spl/**` selects the `cnf` part and, through `iac-cross`, the fast iac tests that read the cnf (below), in a mixed push as on a cnf-only one; conf-validator code (`csi-spl-cnf/src`) still selects iac. A doc counts as read when a file under `csi-spl-iac`, `csi-spl-cnf` or `.github` names it |
   | `api` | hub Go, migrations, `.version` | `csi-spl-api csi-spl-rdb .version` | `csi-spl-rdb/README.md` ran the api suite | a `.md` no api/rdb file names selects nothing; a `.md` under `testdata/` or `fixtures/` still does (test input) |
   | `orc` | orc shell code and its tests | `csi-spl-orc` + the map's outside paths | `csi-spl-orc/README.md` ran the always-run list + bash-cleancode; a step-030 `.tf` ran them too | a `.md` no orc file names selects nothing; with no orc code changed (outside paths or a named doc) only the mapped tests run, no always-run list, no bash-cleancode |
-  | `orc-features` | feature tests | the touched features | none: a `.md` never selected it | unchanged |
+  | `orc-features` | feature tests | the touched features | none: a `.md` never selected it | a `.md` under `features/<f>/` (an asset, a template, a fixture) selects `<f>`, except `<f>/README.md` and `<f>/doc/**` (SPL-8650) |
   | `cnf` | the tpl-gen render + entry check | `csi-spl-cnf/csi-spl/**` | none | unchanged |
   | `blog` | post files | `csi-spl-doc/blog` + its check | none | unchanged |
   | `iac-cross` | iac tests that read other parts | its map, `.` rows on every push, plus the cnf readers | repo-wide by design (`gcloud-account-pinned`, `domain-single-source`, `no-key-material-in-tree`, ~2 s each); a cnf-only push ran none of the iac tests that read the cnf | a `csi-spl-cnf/csi-spl/**` path also selects every fast-tier iac test that reads the cnf (`_ppx_cnf_readers`: a path under it or an env file name, or the real tree handed to an action with an env, `APP_PATH="$APP_ROOT"` + `ENV=dev|prd`, which merges the cnf without naming it; 78 + 10 of 293 on 2026-12-17; the second form missed `gcp-hub-restart` and `spl-secret-version-disable-old`, R7 c-660, W1). Budget row `iac_cross` (470 s, load-scaled to 1550 s). The first cut of SPL-8306 (27a82d35bb) let a mixed push skip them: `SPOOL_HUB_VIEW_TIMEOUT: "0s"` + an orc `.sh` passed the gate while `hub-view-timeout-030` fails it (R7 c-655, W1). Cost: cnf + an orc `.sh` selects 82 files, 69 s at load 25.6 on 16 cores (n=1) |
@@ -329,7 +329,14 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   to: a file under `features/<f>/` selects `<f>`, a file directly under
   `features/` selects all of them, and any other orc file selects the
   features whose `tests/test-*.sh` name its basename or stem as a whole
-  word. Before it, a change there made the orc map fall back to `full`,
+  word. A `.md` under `features/<f>/` is that feature's test input and
+  selects `<f>` too; only `<f>/README.md` and `<f>/doc/**` select nothing,
+  as does any other orc `.md` (SPL-8650: before, every `.md` selected
+  nothing, so `0dabc0563` changed
+  `spool-install/assets/claude/claude-md/20-spawn-an-agent.md` without
+  `spool-install/tests/claude-md-today.fixture.md`, the part ran only
+  spawn-agents, and master went red (reported 4.5 h) until `3441931fb`; the
+  same red as [bug round 46](bug-round-46-plan.md)). Before it, a change there made the orc map fall back to `full`,
   which the fast tier leaves to CI. The orc map
   (`csi-spl-orc/src/bash/tests/changed-tests.sh`) therefore ignores a
   feature test file no orc test names (`features/<f>/tests/...`) instead

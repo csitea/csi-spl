@@ -8,7 +8,10 @@
 # @description feature red was first seen on trunk (22 red job rows in 125 red
 # @description wf 10 runs, 2026-10-08T23:51Z..10-12T08:29Z).
 # @description THE MAP (change -> feature), read from the tree:
-# @description   a file under features/<f>/            <f> (when it has tests/)
+# @description   a file under features/<f>/            <f> (when it has tests/),
+# @description                                          a .md too (test input:
+# @description                                          assets, templates), but
+# @description                                          <f>/README.md, <f>/doc/**
 # @description   a file directly under features/        every feature (the runner,
 # @description                                          ci-skip.txt, ci-serial.txt)
 # @description   any other csi-spl-orc file (not .md)   the features whose
@@ -68,8 +71,9 @@ _ppf_select() {
   local -a tests=("$feat"/*/tests/test-*.sh)
   [[ -e "${tests[0]}" ]] || tests=()
   { while IFS= read -r f; do
-    [[ "$f" == csi-spl-orc/* && "$f" != *.md ]] || continue
+    [[ "$f" == csi-spl-orc/* ]] || continue
     rel="${f#csi-spl-orc/src/bash/features/}"
+    if [[ "$f" == *.md ]]; then _ppf_md_input "$feat" "$f" "$rel"; continue; fi
     if [[ "$rel" != "$f" && "$rel" != */* ]]; then _ppf_all "$tree"; continue; fi
     [[ "$rel" != "$f" && -d "$feat/${rel%%/*}/tests" ]] && echo "${rel%%/*}"
     (( ${#tests[@]} )) || continue
@@ -79,6 +83,23 @@ _ppf_select() {
     (( PIPESTATUS[0] < 2 )) || { echo "ERROR orc-features: cannot read every feature test for $f" >&2; bad=1; }
   done <<<"$2"; (( bad == 0 )); } | sort -u
   return "${PIPESTATUS[0]}"
+}
+
+# _ppf_md_input <features-dir> <path> <rel> - a .md under features/<f>/ is
+# test input of <f> (assets/claude/claude-md/*.md is rendered into a pinned
+# fixture by spool-install's test-claude-config.sh; a *.tpl.md brief, a
+# prompt): it selects <f>, like any file there. Only the feature's own docs
+# select nothing: <f>/README.md and <f>/doc/**. Before (SPL-8650) every .md
+# selected nothing, so 0dabc0563 changed a claude-md asset without its
+# fixture, the gate ran only spawn-agents and master was red 4.5 h.
+# A .md outside features/<f>/ still selects nothing.
+_ppf_md_input() {
+  local feat="$1" f="$2" rel="$3" in
+  [[ "$rel" != "$f" && "$rel" == */* ]] || return 0
+  in="${rel#*/}"
+  [[ "$in" == README.md || "$in" == doc/* ]] && return 0
+  [[ -d "$feat/${rel%%/*}/tests" ]] && echo "${rel%%/*}"
+  return 0
 }
 
 # _ppf_parts <changed-list> <tree> - do_check_pre_push's `parts` gets

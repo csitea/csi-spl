@@ -8,7 +8,9 @@
 #   1. a file under features/<f>/ selects <f>; a file directly under
 #      features/ (the runner, ci-skip.txt) selects every feature
 #   2. another orc file selects the features whose tests name its basename
-#      or its stem; CONTROL: a .md, a file outside csi-spl-orc, and a name
+#      or its stem; a .md under features/<f>/ (an asset, a template, a
+#      fixture) selects <f> (SPL-8650); CONTROL: a feature's README.md or
+#      doc/, any other .md, a file outside csi-spl-orc, and a name
 #      that only appears inside a longer word select nothing; a path that
 #      selects nothing, even the last one, is no error (exit 0), an
 #      undiffable FEATURES_RANGE or an unreadable feature test still is
@@ -75,6 +77,16 @@ eq "ci-skip.txt selects every feature" "alpha beta" "$(sel csi-spl-orc/src/bash/
 eq "a file the alpha tests name selects alpha" "alpha" "$(sel csi-spl-orc/src/bash/run/lane-thing.func.sh)"
 eq "its stem alone selects alpha too" "alpha" "$(sel csi-spl-orc/src/bash/lib/lane-thing.sh)"
 eq "CONTROL: a .md selects nothing" "" "$(sel csi-spl-orc/src/bash/features/alpha/README.md)"
+# 2c (SPL-8650): a .md under features/<f>/ is test input of <f> (0dabc0563
+# changed spool-install/assets/claude/claude-md/20-spawn-an-agent.md without
+# its pinned fixture; the gate ran only spawn-agents, master red 4.5 h)
+eq "a .md asset under features/alpha selects alpha" "alpha" "$(sel csi-spl-orc/src/bash/features/alpha/assets/claude/claude-md/20-x.md)"
+eq "a .md template under features/beta selects beta" "beta" "$(sel csi-spl-orc/src/bash/features/beta/brief.tpl.md)"
+eq "a .md fixture under features/alpha/tests selects alpha" "alpha" "$(sel csi-spl-orc/src/bash/features/alpha/tests/today.fixture.md)"
+eq "CONTROL: a feature doc (doc/) selects nothing" "" "$(sel csi-spl-orc/src/bash/features/alpha/doc/guide.md)"
+eq "CONTROL: a .md directly under features/ selects nothing" "" "$(sel csi-spl-orc/src/bash/features/NOTES.md)"
+eq "CONTROL: a .md under a feature without tests/ selects nothing" "" "$(sel csi-spl-orc/src/bash/features/gamma/assets/x.md)"
+eq "CONTROL: an orc .md outside features/ selects nothing" "" "$(sel csi-spl-orc/src/bash/run/lane-thing.md)"
 eq "CONTROL: a file outside csi-spl-orc selects nothing" "" "$(sel csi-spl-wui/src/lane-thing.sh)"
 eq "CONTROL: a stem only inside a longer word (do_spl_other) selects nothing" "" "$(sel csi-spl-orc/src/bash/run/other.sh)"
 eq "a feature dir without tests/ selects by name only" "" "$(sel csi-spl-orc/src/bash/features/gamma/x.sh)"

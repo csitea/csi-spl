@@ -65,8 +65,12 @@ describe('rail ids', () => {
     /* SPL-1991: a pending id (RAIL_HUB_PENDING) may be missing from the hub
        until its lane lands; any other drawn id must be there */
     const lagging = RAIL_HUB_PENDING.filter((id) => !hub.includes(id))
+    /* spec 209 section 9 (SPL-8638, row A1): the hub admits an id before the
+       rail draws it. W1 removes 'views' from HUB_AHEAD when the rail draws it;
+       any other id the hub holds and the WUI does not draw stays red */
+    const HUB_AHEAD = ['views']
     /* spec 155 B1 (SPL-3223) admitted notes first; B5 (SPL-4123) draws it */
-    assert.deepEqual([...hub].sort(), [...RAIL_IDS.filter((id) => !lagging.includes(id)), ...RAIL_RETIRED].sort())
+    assert.deepEqual([...hub].sort(), [...RAIL_IDS.filter((id) => !lagging.includes(id)), ...RAIL_RETIRED, ...HUB_AHEAD].sort())
     assert.match(go, /\blegacyRailTabs10 = \[\]string\{"channels", "dm", "issues", "topics", "flow", "archive", "events", "people", "agents", "boxes"\}/)
     const sql = read('../csi-spl-rdb/src/sql/postgres/spool-hub/0133_human_rail_order_calendar.sql')
     assert.match(sql, /ARRAY\['dm','channels','issues','topics','flow','events','archive','people','agents','boxes'\]/)

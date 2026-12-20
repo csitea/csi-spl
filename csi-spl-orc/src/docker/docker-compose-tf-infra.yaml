@@ -71,6 +71,43 @@ services:
       ]
     networks:
       - all_lcl_docker
+  # THE DELIVERY GRAPH (spec 211 section 3.3): the delivery_graph module
+  # (csi-spl-orc/lib/python/delivery-graph), its tests and the graphviz render
+  # of delivery_flow.dot. Make: do-setup-delivery-graph, do-delivery-graph-test,
+  # do-delivery-graph-export-dot (src/make/delivery-graph.func.mk). It needs no
+  # token and mounts no credential dir; the build context is its own Dockerfile
+  # dir, as the image copies nothing.
+  delivery-graph:
+    image: img-${ORG_APP}-delivery-graph
+    container_name: "${CON_PREFIX:-con-${ORG}-${APP}}-delivery-graph"
+    user: "${UID:?unset - run via make (the Makefile exports UID)}:${GID:?unset - run via make (the Makefile exports GID)}"
+    pull_policy: never
+    restart: unless-stopped
+    env_file: "tf-infra.env"
+    build:
+      context: ./delivery-graph
+      dockerfile: Dockerfile
+      args:
+        GID: ${GID}
+        UID: ${UID}
+        APP_PATH: ${APP_PATH}
+        APPUSR: ${APPUSR}
+        APPGRP: ${APPGRP}
+        DOCKER_HOME: ${DOCKER_HOME}
+        ORC_PROJ_PATH: ${ORC_PROJ_PATH}
+        HOME_ORC_PROJ_PATH: ${HOME_ORC_PROJ_PATH}
+        ORG_APP: ${ORG_APP}
+    environment:
+      APP_PATH: ${APP_PATH}
+      ORC_PROJ_PATH: ${ORC_PROJ_PATH}
+    volumes:
+      - "../../..:${APP_PATH}"
+      # the module's poetry venv, so the container and the host never share one
+      - "delivery-graph-venv:${ORC_PROJ_PATH}/lib/python/delivery-graph/.venv"
+    command:
+      ["bash", "${ORC_PROJ_PATH}/src/bash/scripts/docker-init-delivery-graph.sh"]
+    networks:
+      - all_lcl_docker
   # THE TEMPLATE GENERATOR
   tpl-gen:
     image: img-${ORG_APP}-tpl-gen
@@ -214,6 +251,7 @@ services:
 volumes:
   tpl-gen-venv: {}
   conf-validator-venv: {}
+  delivery-graph-venv: {}
 # Use the shared external network (created by: make do-create-network)
 networks:
   all_lcl_docker:

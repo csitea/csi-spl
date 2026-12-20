@@ -1775,6 +1775,69 @@ jobs:
         run: bash csi-spl-cnf/src/bash/tests/env-schema.tst.sh
 
   # ===========================================================================
+  # The delivery-graph module (spec 211 section 3.4): the LangGraph model of
+  # the delivery flow in csi-spl-orc/lib/python/delivery-graph. Modeled on
+  # cnf-suite: the runner's python3 and a throwaway venv for poetry, the lock
+  # installed as it is. pytest fails under 100% branch coverage; the export
+  # must leave the committed delivery_flow.dot unchanged, and graphviz renders
+  # it. run_orc is true on every csi-spl-orc/** path (ci-doc-only.sh part_of).
+  # ===========================================================================
+  delivery-graph:
+    name: "orc: delivery-graph module (pytest 100% branch, ruff, mypy, dot drift)"
+    needs: classify
+    if: ${{ !cancelled() && needs.classify.outputs.run_orc != 'false' }}
+    runs-on: ${{ inputs.runner && fromJSON(inputs.runner) || vars.SPOOL_CI_RUNNER && fromJSON(vars.SPOOL_CI_RUNNER) || github.repository == 'csitea/csi-spl' && fromJSON('["self-hosted","spool-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: csi-spl-orc/lib/python/delivery-graph
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # Temp on the job's disk, not the box's shared /tmp tmpfs (see hub-suite).
+      - name: Temp files on the runner's disk, not the shared /tmp tmpfs
+        run: echo "TMPDIR=$RUNNER_TEMP" >>"$GITHUB_ENV"
+
+      # owner, spec 211 section 4 item 3: graphviz renders delivery_flow.dot
+      - name: graphviz (dot)
+        run: |
+          set -euo pipefail
+          command -v dot >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y graphviz; }
+          dot -V
+
+      # as cnf-suite: no actions/setup-python build for the runner's Debian 13
+      - name: Set up Python (the runner's python3 + a venv for poetry)
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 -m venv "$RUNNER_TEMP/poetry-venv"
+          "$RUNNER_TEMP/poetry-venv/bin/pip" install -q poetry==2.3.2
+          echo "$RUNNER_TEMP/poetry-venv/bin" >>"$GITHUB_PATH"
+
+      - name: poetry install (delivery-graph, from its lock)
+        run: |
+          set -euo pipefail
+          poetry env use "$(command -v python3)"
+          poetry install --no-root --no-interaction
+
+      - name: pytest (100% branch coverage or fail)
+        run: poetry run pytest --cov=delivery_graph --cov-branch --cov-report=term-missing --cov-fail-under=100
+
+      - name: ruff, ruff format --check, mypy
+        run: |
+          set -euo pipefail
+          poetry run ruff check .
+          poetry run ruff format --check .
+          poetry run mypy delivery_graph tests
+
+      - name: export delivery_flow.dot, no drift, and render it
+        run: |
+          set -euo pipefail
+          poetry run python -m delivery_graph.export_dot
+          git -C "$GITHUB_WORKSPACE" diff --exit-code -- csi-spl-orc/lib/python/delivery-graph/delivery_graph/delivery_flow.dot
+          dot -Tsvg delivery_graph/delivery_flow.dot -o /dev/null
+
+  # ===========================================================================
   # Reference-hygiene gate (spec 002 T003): the spool Go source never
   # references ysg-box. Also part of run-all-tests.sh; its own job so a
   # failure is named on the run page.
@@ -1909,7 +1972,7 @@ jobs:
   # ===========================================================================
   gate-health:
     name: "gate health: what else has been failing"
-    needs: [hub-suite, hub-pg, hub-live, wui-suite, wui-generate, wui-e2e, iac-suite, orc-suite, orc-features, cnf-suite, no-ysg-box-ref, distribution-hygiene, pr-sec-scan]
+    needs: [hub-suite, hub-pg, hub-live, wui-suite, wui-generate, wui-e2e, iac-suite, orc-suite, orc-features, cnf-suite, delivery-graph, no-ysg-box-ref, distribution-hygiene, pr-sec-scan]
     if: failure()
     runs-on: ${{ inputs.runner && fromJSON(inputs.runner) || vars.SPOOL_CI_RUNNER && fromJSON(vars.SPOOL_CI_RUNNER) || github.repository == 'csitea/csi-spl' && fromJSON('["self-hosted","spool-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 5

@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: the orc wrapper of the delivery-graph module (spec 211 section 3.4).
+#          The module's own tests (pytest at 100% branch coverage, ruff, mypy,
+#          the DOT drift check) run in its container and in the wf 10 job
+#          `delivery-graph`; this file checks what joins the module to orc:
+#          1. the module's files: lib/python/delivery-graph/{pyproject.toml,
+#             poetry.lock, poetry.toml, README.md}, delivery_graph/{state.py,
+#             graph.py, risk.py, runners.py, export_dot.py, delivery_flow.dot}
+#             and tests/test_graph_transitions.py are there; the lock pins
+#             langgraph; pytest fails under 100% (fail_under = 100)
+#          2. docker-compose-tf-infra.yaml: service delivery-graph next to
+#             conf-validator, its Dockerfile (src/docker/delivery-graph/
+#             Dockerfile, with graphviz), the named volume delivery-graph-venv
+#             on the module's .venv; no credential dir and no GITHUB_TOKEN
+#          3. src/make/delivery-graph.func.mk: the three targets, the 100%
+#             branch coverage flag, ruff, ruff format --check, mypy, dot -Tsvg
+#          4. wf 10 job delivery-graph: graphviz, the poetry lock install,
+#             --cov-fail-under=100, the export and `git diff --exit-code` on
+#             delivery_flow.dot from the repo root (the job's working dir is
+#             the module: a relative pathspec there matches nothing and passes),
+#             dot -Tsvg
+#          5. docker-init-delivery-graph.sh, with stubs for poetry and sleep:
+#             a poetry failure exits before the keep-alive (FATAL, no marker);
+#             a success writes .venv/.installed = sha256 of poetry.lock; a
+#             second start with the same lock does not install again; a new
+#             lock installs again
+#          6. the container part: when the container CON_DELIVERY_GRAPH
+#             (default con-csi-csi-spl-delivery-graph) runs, make
+#             do-delivery-graph-test and do-delivery-graph-export-dot pass in
+#             it and leave delivery_flow.dot unchanged. When it does not run
+#             the part is SKIP, and FAIL with DELIVERY_GRAPH_REQUIRE=1.
+#          CONTROLS: a compose file without the service, a make file without
+#          --cov-fail-under=100 and a workflow without the drift check fail
+#          the same checks; ORC_PROJ_PATH unset stops the init.
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+ORC=$(cd "$TEST_DIR/../../.." && pwd)
+REPO=$(cd "$ORC/.." && pwd)
+MOD="$ORC/lib/python/delivery-graph"
+COMPOSE="$ORC/src/docker/docker-compose-tf-infra.yaml"
+MK="$ORC/src/make/delivery-graph.func.mk"
+WF="$REPO/.github/workflows/10_ci-quality.yml"
+INIT="$ORC/src/bash/scripts/docker-init-delivery-graph.sh"
+fails=0
+pass() { echo "PASS: $1"; }
+fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+
+# --- 1. the module's files ---------------------------------------------------
+for f in pyproject.toml poetry.lock poetry.toml README.md \
+  delivery_graph/__init__.py delivery_graph/state.py delivery_graph/graph.py \
+  delivery_graph/risk.py delivery_graph/runners.py delivery_graph/export_dot.py \
+  delivery_graph/delivery_flow.dot tests/test_graph_transitions.py \
+  tests/test_export_dot.py tests/test_units.py tests/conftest.py; do
+  [[ -f "$MOD/$f" ]] && pass "module file $f" || fail "module file $f is missing"
+done
+grep -q '^name = "langgraph"$' "$MOD/poetry.lock" && pass "poetry.lock pins langgraph" \
+  || fail "poetry.lock has no langgraph"
+grep -q '^fail_under = 100$' "$MOD/pyproject.toml" && pass "pyproject: fail_under = 100" \
+  || fail "pyproject: no fail_under = 100"
+first_line=$(sed -n 1p "$MOD/delivery_graph/delivery_flow.dot")
+grep -qE '^// graph_version: v[0-9]+\.[0-9]+\.[0-9]+$' <<<"$first_line" \
+  && pass "delivery_flow.dot opens with its graph_version" \
+  || fail "delivery_flow.dot: no graph_version first line"
+
+# --- 2. compose ---------------------------------------------------------------
+# service_block <compose file> <service>: the lines of that service
+service_block() {
+  awk -v s="  $2:" '$0 == s {on=1; print; next} on && /^  [a-z#]/ && $0 !~ /^    / {exit} on {print}' "$1"
+}
+check_compose() {  # <compose file> -> rc 0 when every compose check holds
+  local f=$1 block ok=0
+  block=$(service_block "$f" delivery-graph)
+  [[ -n "$block" ]] || return 1
+  grep -q 'dockerfile: Dockerfile' <<<"$block" || ok=1
+  grep -q 'context: ./delivery-graph' <<<"$block" || ok=1
+  grep -q 'delivery-graph-venv:${ORC_PROJ_PATH}/lib/python/delivery-graph/.venv' <<<"$block" || ok=1
+  grep -q 'docker-init-delivery-graph.sh' <<<"$block" || ok=1
+  grep -qE '[~]/\.(ssh|config|aws|gcp)|GITHUB_TOKEN' <<<"$block" && ok=1
+  grep -q '^  delivery-graph-venv: {}$' "$f" || ok=1
+  return "$ok"
+}
+check_compose "$COMPOSE" && pass "compose: service delivery-graph, its volume, no credential" \
+  || fail "compose: the delivery-graph service or its volume is wrong"
+awk '/^  conf-validator:$/ {c=NR} /^  delivery-graph:$/ {d=NR} END {exit !(c && d && d > c)}' "$COMPOSE" \
+  && pass "compose: delivery-graph sits beside conf-validator" \
+  || fail "compose: delivery-graph is not after conf-validator"
+grep -v '^  delivery-graph:' "$COMPOSE" | sed '/^  # THE DELIVERY GRAPH/,/^  # THE TEMPLATE GENERATOR/{/THE TEMPLATE/!d}' >"$T/no-svc.yaml"
+check_compose "$T/no-svc.yaml" && fail "CONTROL: compose without the service passed" \
+  || pass "CONTROL: compose without the service is refused"
+grep -q 'graphviz' "$ORC/src/docker/delivery-graph/Dockerfile" \
+  && pass "Dockerfile installs graphviz" || fail "Dockerfile: no graphviz"
+grep -q '^FROM python:3.10-slim-bookworm$' "$ORC/src/docker/delivery-graph/Dockerfile" \
+  && pass "Dockerfile: python 3.10 slim bookworm" || fail "Dockerfile: wrong base image"
+
+# --- 3. make ------------------------------------------------------------------
+check_make() {  # <make file>
+  local f=$1 t
+  for t in do-setup-delivery-graph do-delivery-graph-test do-delivery-graph-export-dot; do
+    grep -q "^$t:" "$f" || return 1
+  done
+  grep -q -- '--cov-branch' "$f" && grep -q -- '--cov-fail-under=100' "$f" \
+    && grep -q 'ruff check' "$f" && grep -q 'ruff format --check' "$f" \
+    && grep -q 'mypy delivery_graph' "$f" && grep -q 'dot -Tsvg' "$f"
+}
+check_make "$MK" && pass "make: the three targets, 100% branch coverage, ruff, mypy, dot" \
+  || fail "make: a target or a check is missing"
+sed 's/--cov-fail-under=100//' "$MK" >"$T/no-cov.mk"
+check_make "$T/no-cov.mk" && fail "CONTROL: make without --cov-fail-under=100 passed" \
+  || pass "CONTROL: make without --cov-fail-under=100 is refused"
+
+# --- 4. wf 10 -----------------------------------------------------------------
+check_wf() {  # <workflow file>
+  local block
+  block=$(service_block "$1" delivery-graph)
+  [[ -n "$block" ]] || return 1
+  grep -q 'apt-get install -y graphviz' <<<"$block" \
+    && grep -q 'poetry install --no-root --no-interaction' <<<"$block" \
+    && grep -q -- '--cov-fail-under=100' <<<"$block" \
+    && grep -q 'python -m delivery_graph.export_dot' <<<"$block" \
+    && grep -qF 'git -C "$GITHUB_WORKSPACE" diff --exit-code -- csi-spl-orc/lib/python/delivery-graph/delivery_graph/delivery_flow.dot' <<<"$block" \
+    && grep -q 'dot -Tsvg' <<<"$block"
+}
+check_wf "$WF" && pass "wf 10: job delivery-graph with the drift check" \
+  || fail "wf 10: job delivery-graph is missing or lacks a step"
+sed 's/diff --exit-code -- csi-spl-orc/diff -- csi-spl-orc/' "$WF" >"$T/no-drift.yml"
+check_wf "$T/no-drift.yml" && fail "CONTROL: wf 10 without the drift check passed" \
+  || pass "CONTROL: wf 10 without the drift check is refused"
+
+# --- 5. the init script -------------------------------------------------------
+stub="$T/bin"
+mkdir -p "$stub"
+printf '%s\n' '#!/bin/bash' 'exit 0' >"$stub/sleep"
+write_poetry() {  # <rc>
+  printf '%s\n' '#!/bin/bash' 'echo run >>"$HOME/poetry-runs"' "exit $1" >"$stub/poetry"
+  chmod +x "$stub/poetry" "$stub/sleep"
+}
+orc="$T/orc"
+mkdir -p "$orc/lib/python/delivery-graph/.venv" "$T/home"
+echo 'lock-1' >"$orc/lib/python/delivery-graph/poetry.lock"
+run_init() {  # -> rc
+  env -i PATH="$stub:/usr/bin:/bin" HOME="$T/home" ORC_PROJ_PATH="$orc" bash "$INIT" >"$T/out" 2>&1
+}
+marker="$orc/lib/python/delivery-graph/.venv/.installed"
+write_poetry 1
+run_init && fail "init: a poetry failure returned 0" || {
+  grep -q 'FATAL poetry install' "$T/out" && [[ ! -e "$marker" ]] \
+    && pass "init: a poetry failure stops before the keep-alive, no marker" \
+    || fail "init: a poetry failure left a marker or no FATAL line"
+}
+write_poetry 0
+rm -f "$T/home/poetry-runs"
+run_init && [[ "$(cat "$marker")" == "$(sha256sum "$orc/lib/python/delivery-graph/poetry.lock" | cut -d' ' -f1)" ]] \
+  && pass "init: a success writes the lock's sha256 to .venv/.installed" \
+  || fail "init: no marker with the lock's sha256 after a success"
+grep -q "cd $orc/lib/python/delivery-graph" "$T/home/.bashrc" \
+  && pass "init: ~/.bashrc enters the module dir" || fail "init: ~/.bashrc has no cd line"
+run_init && [[ "$(wc -l <"$T/home/poetry-runs")" -eq 1 ]] \
+  && pass "init: the same lock does not install again" || fail "init: the same lock installed again"
+echo 'lock-2' >"$orc/lib/python/delivery-graph/poetry.lock"
+run_init && [[ "$(wc -l <"$T/home/poetry-runs")" -eq 2 ]] \
+  && pass "init: a new lock installs again" || fail "init: a new lock did not install"
+env -i PATH="$stub:/usr/bin:/bin" HOME="$T/home" bash "$INIT" >"$T/out" 2>&1 \
+  && fail "CONTROL: init ran with ORC_PROJ_PATH unset" \
+  || pass "CONTROL: init refuses ORC_PROJ_PATH unset"
+
+# --- 6. the container part ----------------------------------------------------
+con="${CON_DELIVERY_GRAPH:-con-csi-csi-spl-delivery-graph}"
+if command -v docker >/dev/null 2>&1 \
+  && [[ "$(docker inspect -f '{{.State.Running}}' "$con" 2>/dev/null)" == true ]]; then
+  dot_file="$MOD/delivery_graph/delivery_flow.dot"
+  before=$(sha256sum "$dot_file")
+  (cd "$ORC" && make -s do-delivery-graph-test CON_DELIVERY_GRAPH="$con") >"$T/test.out" 2>&1 \
+    && pass "container $con: make do-delivery-graph-test" \
+    || { fail "container $con: make do-delivery-graph-test"; tail -30 "$T/test.out"; }
+  (cd "$ORC" && make -s do-delivery-graph-export-dot CON_DELIVERY_GRAPH="$con") >"$T/dot.out" 2>&1 \
+    && [[ "$(sha256sum "$dot_file")" == "$before" ]] \
+    && pass "container $con: the export renders and leaves delivery_flow.dot unchanged" \
+    || { fail "container $con: export failed or delivery_flow.dot drifted"; tail -10 "$T/dot.out"; }
+elif [[ "${DELIVERY_GRAPH_REQUIRE:-0}" == 1 ]]; then
+  fail "container $con is not running and DELIVERY_GRAPH_REQUIRE=1 (make do-setup-delivery-graph)"
+else
+  echo "SKIP: container $con is not running (the wf 10 job delivery-graph runs the module's tests)"
+fi
+
+echo "delivery-graph.tst.sh: $fails failure(s)"
+[[ $fails -eq 0 ]]

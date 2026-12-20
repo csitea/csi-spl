@@ -152,6 +152,24 @@ csi-spl-orc/lib/python/delivery-graph/
 - **Pre-push gate (`do_check_pre_push`):** Touching `csi-spl-orc/lib/python/delivery-graph/**` triggers the `orc` part (`iac/run/check-pre-push.func.sh:40-41`, running mapped `orc` tests via `run-all-tests.sh --changed`) and the `iac-cross` part (`iac/run/check-pre-push-cross.func.sh:76`, running `"py-cleancode.tst.sh *.py"`). An `orc` test wrapper (e.g. `delivery-graph.tst.sh`) invokes the container target when Docker is available (or fails closed in CI).
 - **CI (`.github/workflows/10_ci-quality.yml`):** Modeled on `cnf-suite` (`wf10:1724-1775`): uses runner `python3` + throwaway Poetry venv, runs `poetry install --no-root --no-interaction` from `poetry.lock`, then executes `pytest --cov=delivery_graph --cov-branch --cov-fail-under=100` (the step fails under 100%), `ruff`, `mypy`, and `export_dot.py` + `git diff --exit-code` on `delivery_flow.dot`; it installs `graphviz` (`apt-get install -y graphviz`) and renders the file with `dot -Tsvg delivery_flow.dot -o /dev/null` (owner §4.3 **A**).
 
+### 3.5 Build notes: choices the spec left open (SPL-8628, part 1)
+
+The build lane `c-565` took the narrowest reading where the spec makes no choice; one line each:
+
+- **Retry count:** checked before it rises, as the labels say: `fail (ci_retries < max_retries)` -> `code_agent`, which then raises the count of the loop that sent it back; `max_retries = 3` gives 3 retries per loop, the 4th failure escalates.
+- **Human rejection:** the feedback goes into `review_blockers` as `human: <feedback>` and counts as a review send-back (`review_retries`), so the review breaker also bounds reject loops.
+- **`validate_spec` result:** its problems go into `deterministic_errors`; any problem routes `fail/ambiguous`.
+- **`escalate_human`:** sets `status = "escalated"` and ends; it calls no `interrupt()` (only `human_review` does).
+- **`parallel_review`:** a no-op fan-out node, drawn as a point inside `cluster_parallel_review`; `security_contract_agent` runs on every review, its runner decides by path.
+- **`classify_risk`:** `REVIEW_HIGH_RISK_RX` (its bash default, kept in step by a test) -> `high`; docs/tests only -> `low`; else `medium`. `Owner-go:` is a message, not a path, and is not modeled.
+- **Docs/tests-only fast path:** `build_graph(docs_tests_fast_path=True)` models the F15 R21 switch; off, such a change is reviewed and triage merges it as `low`.
+- **Layout:** `delivery_graph/risk.py` (path rules) and `delivery_graph/runners.py` (the node runners, none wired: `unwired_runners()` refuse to run) join the files of section 3.1; the tests are four files.
+- **DOT:** `start`/`end` are grey circles; a loop back to `code_agent` carries `constraint=false`, so the flow reads top to bottom.
+- **Version:** `GRAPH_VERSION = "v1.0.0"`; `tests/test_export_dot.py` holds the topology hash per version, so a topology change without a new version fails. The actions `do_delivery_graph_export` / `do_delivery_graph_check` and `AGENTS_WORKFLOW.md` are part 2 (section 2).
+- **orc wrapper** (`csi-spl-orc/src/bash/tests/delivery-graph.tst.sh`): static checks always; the container part runs when the container runs, else SKIP, and FAIL only with `DELIVERY_GRAPH_REQUIRE=1` (orc-suite has no container; the wf 10 job `delivery-graph` runs the module).
+- **CI:** the job `delivery-graph` runs on `run_orc` (every `csi-spl-orc/**` path); it is not a required check of the ruleset.
+- **Container:** built from its own Dockerfile dir (it copies nothing), mounts no credential dir and needs no `GITHUB_TOKEN`; `do-setup-delivery-graph` passes a placeholder only so compose can read the other services. The init installs again when `poetry.lock` changes (`.venv/.installed` holds its sha256).
+
 ---
 
 ## 4. Setup Points, Decided by the Owner
@@ -163,4 +181,4 @@ The owner answered all four in poll `58f20b79` (msg `7b2c1be8`, HUM-10, `t1` `45
 3. **Graphviz (A):** `graphviz` is installed in the container and in the CI job, and `dot -Tsvg delivery_flow.dot -o /dev/null` renders the file on every export, test and CI run (§3.3, §3.4).
 4. **Docs/tests-only fast path (A):** a change that touches only docs and tests goes straight from `deterministic_gates` to `merge_queue`, skipping the code review (`parallel_review` / R7). This is F15 / R21 of spec 206 (`env.box.review_depth.docs_tests_no_r7`, poll `b329b9dc` msg `9743150a`), **not built today** (`git grep -c docs_tests_no_r7 origin/master -- csi-spl-cnf csi-spl-orc/src/bash/run` -> no match; today every change runs R7). The v1 graph models it (§1.2 edge `pass & docs/tests only`); the build lands it in the graph and in the review code together.
 
-<!-- version: 0.3.0 · updated: 2026-12-18 · last-edit: 2026-12-18T17:45:00Z -->
+<!-- version: 0.3.1 · updated: 2026-12-20 · last-edit: 2026-12-20T02:40:00Z -->

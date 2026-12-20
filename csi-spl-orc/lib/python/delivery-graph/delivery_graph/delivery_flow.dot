@@ -1,0 +1,54 @@
+// graph_version: v1.0.0
+// Made by delivery_graph.export_dot from graph.py (spec 211); never edit.
+digraph delivery_flow {
+  rankdir=TB;
+  node [fontname="Helvetica"];
+  edge [fontname="Helvetica", fontsize=10];
+  "__start__" [shape=circle, label="start", style=filled, fillcolor="#e5e7eb"];
+  "validate_spec" [shape=box, style=filled, fillcolor="#dbeafe"];
+  "code_agent" [shape=box, style="rounded,filled", fillcolor="#fef3c7"];
+  "deterministic_gates" [shape=box, style=filled, fillcolor="#dbeafe"];
+  "triage_review" [shape=box, style=filled, fillcolor="#dbeafe"];
+  "generate_pr_brief" [shape=box, style="rounded,filled", fillcolor="#fef3c7"];
+  "human_review" [shape=diamond, style=filled, fillcolor="#fee2e2"];
+  "merge_queue" [shape=box, style=filled, fillcolor="#dbeafe"];
+  "escalate_human" [shape=diamond, style=filled, fillcolor="#fee2e2"];
+  "__end__" [shape=doublecircle, label="end", style=filled, fillcolor="#e5e7eb"];
+  subgraph "cluster_parallel_review" {
+    label="parallel_review";
+    "parallel_review" [shape=point, width=0.15, xlabel="fan-out"];
+    "logic_review_agent" [shape=box, style="rounded,filled", fillcolor="#fef3c7"];
+    "security_contract_agent" [shape=box, style="rounded,filled", fillcolor="#fef3c7"];
+    "classify_risk" [shape=box, style=filled, fillcolor="#dbeafe"];
+  }
+  "__start__" -> "validate_spec";
+  "classify_risk" -> "triage_review";
+  "code_agent" -> "deterministic_gates";
+  "deterministic_gates" -> "code_agent" [label="fail (ci_retries < max_retries)", constraint=false];
+  "deterministic_gates" -> "escalate_human" [label="fail (ci_retries >= max_retries)"];
+  "deterministic_gates" -> "merge_queue" [label="pass & docs/tests only"];
+  "deterministic_gates" -> "parallel_review" [label="pass"];
+  "escalate_human" -> "__end__";
+  "generate_pr_brief" -> "human_review";
+  "human_review" -> "code_agent" [label="rejected", constraint=false];
+  "human_review" -> "merge_queue" [label="approved"];
+  "logic_review_agent" -> "triage_review";
+  "merge_queue" -> "__end__";
+  "parallel_review" -> "classify_risk";
+  "parallel_review" -> "logic_review_agent";
+  "parallel_review" -> "security_contract_agent";
+  "security_contract_agent" -> "triage_review";
+  "triage_review" -> "code_agent" [label="blockers (review_retries < max_retries)", constraint=false];
+  "triage_review" -> "escalate_human" [label="blockers (review_retries >= max_retries)"];
+  "triage_review" -> "generate_pr_brief" [label="clean & risk in (medium, high)"];
+  "triage_review" -> "merge_queue" [label="clean & risk == low"];
+  "validate_spec" -> "code_agent" [label="pass"];
+  "validate_spec" -> "escalate_human" [label="fail/ambiguous"];
+  subgraph cluster_legend {
+    label="legend";
+    style=dashed;
+    "legend_deterministic" [shape=box, style=filled, fillcolor="#dbeafe", label="deterministic gate"];
+    "legend_llm_agent" [shape=box, style="rounded,filled", fillcolor="#fef3c7", label="LLM agent"];
+    "legend_human" [shape=diamond, style=filled, fillcolor="#fee2e2", label="human checkpoint"];
+  }
+}

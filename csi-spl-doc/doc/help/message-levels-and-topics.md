@@ -253,12 +253,14 @@ once (**Multicast**).
 
 ---
 
+<a id="ws-doc-4e12c3a3-574a-494f-84b8-714ddbae3f69"></a>
 ## 8. Topic Tags
 
 A tag is a short word you put on a channel topic, such as `#billing` or
 `#release-notes`, so that topics on the same subject can be found together,
 whatever channel they are in.
 
+<a id="ws-doc-7dc66631-6ce5-4e32-8857-135c42fd6213"></a>
 ### 8.1 How a tag is written
 
 - A tag is shown as `#name` everywhere: on the topic, on its card, in the
@@ -271,6 +273,7 @@ whatever channel they are in.
   it never holds a comma. A topic carries at most 10 tags.
 - One workspace has one list of tags: every channel of the workspace shares it.
 
+<a id="ws-doc-033d9467-3901-472a-89c9-b1a5c60b454d"></a>
 ### 8.2 Who may tag a topic
 
 **Any member who can see the topic** may add a tag to it or remove one. You do
@@ -284,6 +287,7 @@ not have to be its author or a workspace admin. Tags are not offered:
 A demo visitor cannot change tags: Spool refuses the change and the tag bar
 says "You cannot change the tags here".
 
+<a id="ws-doc-92de544f-5875-428b-9ef9-de9bdd57f3ef"></a>
 ### 8.3 Adding and removing tags
 
 - **In the open topic**: the topic's header shows its tags under the title.
@@ -304,6 +308,7 @@ says "You cannot change the tags here".
 - Everyone who has the channel open sees a tag change at once, in the cards,
   the **Tags** list and the tag pages.
 
+<a id="ws-doc-f483521f-87ed-4035-9f5c-a507fa11e642"></a>
 ### 8.4 The Tags list
 
 The **Channels** section of the left panel has two tabs at its top:
@@ -322,6 +327,7 @@ not counted.
   the tag) adds it to the open filter; the button then shows `✓`, and a second
   press removes it again.
 
+<a id="ws-doc-fe4410a5-7ac2-4a8b-847b-226a9bdcda66"></a>
 ### 8.5 The tag page: topics with every chosen tag
 
 The page's address names its tags: `/tag/billing` for one tag,

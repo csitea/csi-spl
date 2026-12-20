@@ -586,6 +586,7 @@ Query fleet lane allocations or register an agent's active workspace assignment.
 | `--origin-issue <key>` | none | Write: the issue the lane came from, e.g. `SPL-12` |
 | `--topic <uuid>` | none | Assigned topic task UUID; with `--archived` or `--paused`: the topic to read (full or 8-hex id) |
 | `--state <state>` | `live` | Lane lifecycle state: `live` or `done`. On a list (no `--agent`) only the rows in that state; without it every row (SPL-4630) |
+| `--phase <p>` | none | `spool lane put` only: the lane's phase, one of `build`, `wait-review`, `wait-go`, `wait-land` (rdb 0374, spec 206 R13). Omitted: the hub keeps the stored phase; a new row reads `build`. Any other value is refused by the client and by the hub (400). The state stays `live`, so the lane map still shows a waiting lane's files. Nothing reads the phase until R14a (box pick count) |
 | `--archived` | `false` | List the live rows whose topic is archived (with `--box`: that box's only); with `--topic`: only that topic's archive stamp. Writes nothing |
 | `--paused` | `false` | List the live rows whose topic is paused (with `--box`: that box's only), each with `topic_paused_at`, `topic_paused_by`, `topic_pause_reason` and `issue_held` (the lane's issue is one the pause put on hold); with `--topic`: only that topic's pause. Writes nothing; `--archived` and `--paused` are two reads, give one (spec 179) |
 

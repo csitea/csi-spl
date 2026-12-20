@@ -172,7 +172,7 @@ func (s *Postgres) ListFleetAsks(ctx context.Context, tenant, fleet, role string
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		return askListPriorities(ctx, tx, tenant, out)
+		return s.askListPriorities(ctx, tx, tenant, out)
 	})
 	sortAsks(out)
 	askPositions(out)
@@ -181,32 +181,44 @@ func (s *Postgres) ListFleetAsks(ctx context.Context, tenant, fleet, role string
 
 // askListPriorities fills each ask's effective Priority from its own and
 // its discussion's topic_priorities row (rdb 0214, 0323; spec 153 3.22.6),
-// one primary-key probe for the list's distinct discussions, in the list's
-// own transaction.
-func askListPriorities(ctx context.Context, tx pgx.Tx, tenant string, as []FleetAsk) error {
+// one read for the list's distinct discussions, in the list's own
+// transaction. A discussion's row is its home workspace's (askHomePrioSQL),
+// read in the operator scope for that statement alone (asOperatorInTx).
+func (s *Postgres) askListPriorities(ctx context.Context, tx pgx.Tx, tenant string, as []FleetAsk) error {
 	prio := map[string]TopicPriority{}
 	if ds := askDiscussions(as); len(ds) > 0 {
-		rows, err := tx.Query(ctx, `SELECT task_id::text, priority, set_at FROM topic_priorities
-			WHERE tenant_id = $1 AND task_id = ANY ($2::uuid[])`, tenant, ds)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
+		err := s.asOperatorInTx(ctx, tx, askHomePrioSQL, []any{tenant, ds}, func(r pgx.Rows) error {
 			var p TopicPriority
-			if err := rows.Scan(&p.TaskID, &p.Priority, &p.SetAt); err != nil {
+			if err := r.Scan(&p.TaskID, &p.Priority, &p.SetAt); err != nil {
 				return err
 			}
 			p.SetAt = p.SetAt.UTC()
 			prio[p.TaskID] = p
-		}
-		if err := rows.Err(); err != nil {
+			return nil
+		})
+		if err != nil {
 			return err
 		}
 	}
 	askFillPriorities(as, prio)
 	return nil
 }
+
+// askHomePrioSQL is each discussion's priority row in its home workspace
+// (SPL-8677; owner HUM-10, t1 5f8f3c32, msg 801c58c3): the ask's own
+// workspace ($1) when it holds the topic, else the other workspace that
+// does (lowest id first), else $1. A row another workspace keeps for that
+// uuid is never read: a discussion set to 1 in its own workspace is 1 in
+// the queue, whatever stale row the ask's workspace holds. A topic is held
+// where a message names it (discussionStatesSQL's test), one probe per
+// workspace on messages_task or the primary key.
+const askHomePrioSQL = `SELECT p.task_id::text, p.priority, p.set_at
+	FROM unnest($2::uuid[]) AS d (task)
+	CROSS JOIN LATERAL (SELECT coalesce((SELECT t.tenant_id FROM tenants t
+		WHERE EXISTS (SELECT 1 FROM messages m WHERE m.tenant_id = t.tenant_id AND m.task_id = d.task)
+			OR EXISTS (SELECT 1 FROM messages m WHERE m.tenant_id = t.tenant_id AND m.msg_id = d.task)
+		ORDER BY t.tenant_id <> $1, t.tenant_id LIMIT 1), $1) AS home) h
+	JOIN topic_priorities p ON p.tenant_id = h.home AND p.task_id = d.task`
 
 // The order ops (spec 153 3.22.6-3.22.7, rdb 0323). A move locks the role's
 // queued rows FOR UPDATE in ask_id order (two moves at once serialise and
@@ -243,7 +255,7 @@ func (s *Postgres) MoveFleetAsk(ctx context.Context, tenant string, m AskMove, n
 		if a, err = pgAskQueued(ctx, tx, tenant, m.Fleet, m.AskID, false, now); err != nil {
 			return err
 		}
-		queue, err := pgAskLockQueue(ctx, tx, tenant, m.Fleet, a.Role, now)
+		queue, err := s.pgAskLockQueue(ctx, tx, tenant, m.Fleet, a.Role, now)
 		if err != nil {
 			return err
 		}
@@ -287,7 +299,7 @@ func pgAskQueued(ctx context.Context, tx pgx.Tx, tenant, fleet, askID string, lo
 // pgAskLockQueue locks the role's queued rows and answers them filled and in
 // queue order. A row that left the queue before the lock is not among them,
 // so a move naming it is stale.
-func pgAskLockQueue(ctx context.Context, tx pgx.Tx, tenant, fleet, role string, now time.Time) ([]FleetAsk, error) {
+func (s *Postgres) pgAskLockQueue(ctx context.Context, tx pgx.Tx, tenant, fleet, role string, now time.Time) ([]FleetAsk, error) {
 	rows, err := tx.Query(ctx, `SELECT `+askCols+` FROM fleet_asks
 		WHERE tenant_id = $1 AND fleet = $2 AND role = $3 AND state = 'queued'
 		ORDER BY ask_id FOR UPDATE`, tenant, fleet, role)
@@ -307,7 +319,7 @@ func pgAskLockQueue(ctx context.Context, tx pgx.Tx, tenant, fleet, role string, 
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if err := askListPriorities(ctx, tx, tenant, queue); err != nil {
+	if err := s.askListPriorities(ctx, tx, tenant, queue); err != nil {
 		return nil, err
 	}
 	askPositions(queue)

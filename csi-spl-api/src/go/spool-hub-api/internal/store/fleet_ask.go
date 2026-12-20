@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"regexp"
@@ -627,11 +628,30 @@ func (s *Memory) ListFleetAsks(_ context.Context, tenant, fleet, role string, al
 func (s *Memory) memAskFill(tenant string, out []FleetAsk) {
 	prio := map[string]TopicPriority{}
 	for _, d := range askDiscussions(out) {
-		if p, ok := s.topicPrio[[2]string{tenant, d}]; ok {
+		if p, ok := s.topicPrio[[2]string{s.memTopicHome(tenant, d), d}]; ok {
 			prio[d] = p
 		}
 	}
 	askFillPriorities(out, prio)
+}
+
+// memTopicHome is askHomePrioSQL's home workspace on the memory store:
+// tenant when a message of tenant names task, else the lowest other
+// workspace id that holds one, else tenant; s.mu is held.
+func (s *Memory) memTopicHome(tenant, task string) string {
+	home := ""
+	for k, m := range s.messages {
+		if m.TaskID != task && m.MsgID != task {
+			continue
+		}
+		if k[0] == tenant {
+			return tenant
+		}
+		if home == "" || k[0] < home {
+			home = k[0]
+		}
+	}
+	return cmp.Or(home, tenant)
 }
 
 // The order ops of a queued spawn request (spec 153 3.22.6-3.22.7, row Q2,

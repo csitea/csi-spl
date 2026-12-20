@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/billing"
@@ -27,6 +28,9 @@ const (
 	queuedPrioLockOperator = "operator_queue"
 	// spec 153 3.34: a live role seat's prio is always 1 (lanePrio)
 	livePrioLockRoleSeat = "role_seat"
+	// prio_via of a row whose control writes the ask's own priority
+	// (queuedPrioViaAsk), not its discussion's
+	queuedPrioViaAskDoor = "ask"
 )
 
 // queuedPrioSettable opens the prio of every queued row of tenant (the
@@ -38,6 +42,7 @@ const (
 // form reads the topic's opening card. The service account sets nothing.
 func (s *Server) queuedPrioSettable(r *http.Request, tenant, reader string, ls []fleetLaneViewJSON) error {
 	ctx := r.Context()
+	s.queuedPrioViaAsk(ctx, tenant, reader, ls)
 	idx := []int{}
 	for i, v := range ls {
 		if v.PrioLock == queuedPrioLockOperator { // queued (3.31) or live (3.34)
@@ -91,4 +96,32 @@ func (s *Server) queuedPrioCaller(r *http.Request, tenant, reader string) (bool,
 	may := ok && billing.AllowsWrite(t.BillingStatus) && !s.isDemoVisitor(ctx, tenant, reader) &&
 		s.allowed(ctx, reader, tenant, rbac.NotesSend)
 	return may, s.archivePolicy(t), from, nil
+}
+
+// queuedPrioViaAsk opens the queued rows locked queuedPrioLockElsewhere to
+// an admin of the operator workspace (SPL-8677; owner HUM-10, t1 5f8f3c32,
+// msg 801c58c3: "the ui does not let me to change the prio ( which IS a
+// bug"). A set of their discussion's priority on this host would not reach
+// the workspace that holds the topic, so the control writes the ASK's own
+// priority through PUT /v1/operator/fleet-asks/{ask_id}/priority
+// (fleet_ask_order.go), whose gate (operatorActor: an admin of the operator
+// workspace, never an act-as clone, which this route never serves) this
+// mirrors; the PUT still decides. Every other reader, the service account
+// included, keeps the lock and its title. A live row keeps its lock.
+func (s *Server) queuedPrioViaAsk(ctx context.Context, tenant, reader string, ls []fleetLaneViewJSON) {
+	idx := []int{}
+	for i, v := range ls {
+		if v.State == laneStateQueued && v.AskID != "" && v.PrioLock == queuedPrioLockElsewhere {
+			idx = append(idx, i)
+		}
+	}
+	if _, order := s.o.Store.(store.FleetAskOrder); len(idx) == 0 || reader == "" || !order {
+		return
+	}
+	if a, err := s.access(ctx, reader, tenant); err != nil || a.Role != rbac.Admin {
+		return // not an admin here: the lock stays
+	}
+	for _, i := range idx {
+		ls[i].PrioSet, ls[i].PrioLock, ls[i].PrioVia = true, "", queuedPrioViaAskDoor
+	}
 }

@@ -120,7 +120,12 @@ async function phone(p, base, width) {
   check(`${tag}: no horizontal scroll`, await noXScroll(p))
 
   await p.click('[data-testid=top-bar-tenant-box]')
-  await sleep(300)
+  /* SPL-8751: the sheet is a lazy chunk (SPL-2268); a fixed 300 ms sleep
+     lost to its load on CI ({"sheet":null}, run 50659701381 job
+     156320391914). Wait for the sheet itself, shown; a sheet that never
+     shows throws after 5 s and fails the file. No transition moves it, so
+     its place is final once shown. */
+  await p.waitForSelector('[data-testid=top-bar-tenant-sheet]', { visible: true, timeout: 5000 })
   const s = await probe(p, ['[data-testid=top-bar-tenant-sheet]', '[data-testid=top-bar-tenant-scrim]'])
   const vp = await p.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }))
   const sheet = s['[data-testid=top-bar-tenant-sheet]']

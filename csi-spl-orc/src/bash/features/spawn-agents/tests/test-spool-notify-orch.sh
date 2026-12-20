@@ -143,4 +143,24 @@ out="$(notify c-004 HUM-10 f0000004 'not a role zz13')"
 eq "CONTROL: c-004 with no window: exit 5" 5 "$?"
 hasnt "CONTROL: ...g-004 is not typed it" "zz13" "$(screen "$G4")"
 
+# ---- a role id with an inbox of its own (SPL-8642) --------------------------
+# 2026-12-19: a-001 kept a real dir after c-001 took the orch back; 68 reports
+# sat in a-001/inbox while their doorbells rang c-001, which reads its own.
+# 10. a-001 and the holder g-001 each a real dir: nothing is rung, exit 5.
+printf 'LEASE_MASTER=g-002\nLEASE_FAILOVER=g-003\nLEASE_ORCH=g-001\n' >"$D/lease.conf"
+echo 'g-001@sat 1791399727' >"$D/lease.orch"
+mkdir -p "$SPOOL_ROOT/g-001/inbox"
+msg a-001 f0000005 a-001 c-002 'retire report zz14'
+out="$(notify a-001 c-002 f0000005 'retire report zz14')"
+eq "a-001 with its own inbox apart from g-001's: exit 5" 5 "$?"
+has "...the poke says no window carries a-001" "poke: none - no live window carries a-001" "$out"
+hasnt "...and g-001's pane is not typed it" "zz14" "$(screen "$G1")"
+
+# 11. CONTROL: a-001 a link to the holder's dir (one inbox): g-001 is rung.
+rm -rf "${SPOOL_ROOT:?}/a-001"; ln -s g-001 "$SPOOL_ROOT/a-001"
+msg a-001 f0000006 a-001 c-002 'linked seat zz15'
+out="$(notify a-001 c-002 f0000006 'linked seat zz15')"
+eq "CONTROL: a-001 linked to g-001's dir: exit 0" 0 "$?"
+has "...the post is TYPED into g-001's pane" "zz15" "$(screen "$G1")"
+
 t_done

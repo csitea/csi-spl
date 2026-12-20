@@ -274,6 +274,16 @@ spool_notify_role_seat_var() {  # VAR TO
   return 1
 }
 
+# 0 when SEAT reads TO's inbox: either has no spool entry (the spool resolves
+# a role seat letter with no entry to its live sibling, liveRoleSeat), or
+# both resolve to one dir. Two real dirs are two inboxes (SPL-8642: a-001
+# kept its own after c-001 took the orch back, and its doorbells rang c-001).
+spool_notify_one_inbox() {  # TO SEAT
+  local r="${SPOOL_ROOT%/}"
+  { [ -e "$r/$1" ] || [ -L "$r/$1" ]; } && { [ -e "$r/$2" ] || [ -L "$r/$2" ]; } || return 0
+  [ "$(readlink -f "$r/$1")" = "$(readlink -f "$r/$2")" ]
+}
+
 # 0 when TO is this machine's orchestrator seat AND not the acting dispatcher:
 # lease.conf LEASE_ORCH or the orch lease holder (dispatch/lease.orch), never
 # the holder of the dispatch lease (dispatch/lease), which takes new posts
@@ -936,10 +946,15 @@ spool_notify_poke_ring() {  # TO LINE [BODY] [FROM]
 
   # _var, not $( ): the subshell would fork and would lose SPOOL_PANE_TTY.
   spool_pane_of_var pane "$to"
-  # No window for a role id: ring the seat that holds the role now (SPL-1692).
+  # No window for a role id: ring the seat that holds the role now (SPL-1692),
+  # only when that seat reads TO's inbox (SPL-8642).
   if [ -z "$pane" ] && spool_notify_role_seat_var seat "$to"; then
-    echo "poke: role seat ${to} -> ${seat} (lease holder)"
-    to="$seat"; pane="$SPOOL_ROLE_PANE"
+    if spool_notify_one_inbox "$to" "$seat"; then
+      echo "poke: role seat ${to} -> ${seat} (lease holder)"
+      to="$seat"; pane="$SPOOL_ROLE_PANE"
+    else
+      echo "poke: role seat ${to}: ${seat} holds the role but reads its own inbox, not ${to}'s - not rung"
+    fi
   fi
   if [ -z "$pane" ]; then
     # Nothing was typed, so nothing is left in SPOOL_POKE_LINE: the mirror's

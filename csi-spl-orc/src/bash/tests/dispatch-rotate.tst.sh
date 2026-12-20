@@ -133,6 +133,10 @@
 #      limit menu records it (lane-rotate/limit.claude): the failover logs
 #      STANDBY SKIP, no spawn, no second ask. Controls: a spent record names
 #      nothing and goes; a Settings Warning records nothing, F is refreshed
+#  34. SPL-8642: a brief rendered with a stale orchestrator (a-900): the seed
+#      names the live one (lease.orch holder, <ID>@<box> on another box, else
+#      LEASE_ORCH) and sends reports --to orchestrator. Control: a brief that
+#      names the live orchestrator is kept
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -1696,6 +1700,30 @@ act DRY_RUN=0 >"$T/o" 2>&1; rc=$?
   fail "33. control rc=$rc: $(cat "$T/o")"
 rm -rf "$D/lane-rotate"
 ! grep -q ERRTRAP "$T/o" && pass "33. no stray failing command under the ERR trap" || fail "33. ERRTRAP: $(grep ERRTRAP "$T/o")"
+
+# --- 34. the seed names the live orchestrator (SPL-8642) -------------------------------------
+# A brief rendered while a-900 held the orch kept "a-900 = orchestrator"; the
+# seat's retire reports went to a-900's unread inbox once c-900 held it again.
+cp "$D/briefs/brief-dispatcher-c-902.md" "$T/brief.keep"
+printf '%s\n' '- **a-900 = orchestrator**: decides. A post naming a-900 is a-900'"'"'s.' 'Post one line to a-900: "taken".' \
+  >"$D/briefs/brief-dispatcher-c-902.md"
+seed34() { cat "$D/handoff/$(rid1)-c-902.seed.md" 2>&1; }
+world; echo "c-900@box-desk $(date +%s)" >"$D/lease.orch"; act DRY_RUN=0 >"$T/o" 2>&1; s34="$(seed34)"
+! grep -q 'a-900' <<<"$s34" && grep -q '^- \*\*c-900 = orchestrator\*\*' <<<"$s34" && grep -q 'Post one line to c-900' <<<"$s34" &&
+  grep -q '^`spool-send.sh --to orchestrator` (today c-900)\.$' <<<"$s34" &&
+  pass "34. a brief rendered with a-900: the seed names the live holder c-900, the stale id nowhere" || fail "34. local holder: $s34"
+world; echo "c-900@sat $(date +%s)" >"$D/lease.orch"; act DRY_RUN=0 >"$T/o" 2>&1; s34="$(seed34)"
+! grep -q 'a-900' <<<"$s34" && grep -q '^- \*\*c-900@sat = orchestrator\*\*' <<<"$s34" &&
+  pass "34. the holder on another box: the seed names c-900@sat" || fail "34. remote holder: $s34"
+world; act DRY_RUN=0 >"$T/o" 2>&1; s34="$(seed34)"
+! grep -q 'a-900' <<<"$s34" && grep -q '^- \*\*c-900 = orchestrator\*\*' <<<"$s34" &&
+  pass "34. no lease.orch: LEASE_ORCH (c-900) in the seed" || fail "34. lease.conf: $s34"
+printf '%s\n' '- **c-900 = orchestrator**: decides.' >"$D/briefs/brief-dispatcher-c-902.md"
+world; act DRY_RUN=0 >"$T/o" 2>&1; s34="$(seed34)"
+grep -q '^- \*\*c-900 = orchestrator\*\*: decides\.$' <<<"$s34" &&
+  pass "34. CONTROL: a brief naming the live orchestrator is kept as it is" || fail "34. control: $s34"
+cp "$T/brief.keep" "$D/briefs/brief-dispatcher-c-902.md"
+! grep -q ERRTRAP "$T/o" && pass "34. no stray failing command under the ERR trap" || fail "34. ERRTRAP: $(grep ERRTRAP "$T/o")"
 
 echo
 (( fails == 0 )) && { echo "dispatch-rotate: all passed"; exit 0; }

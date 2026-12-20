@@ -1040,13 +1040,38 @@ spl_disp_seed_workspaces() {
   printf '%s\n' "$brief" | sed -E "s/(in every workspace: )[^.]*\./\1$ws./"
 }
 
+# The orchestrator now: the fleet lease's orch holder (lease.orch, <ID>@<box>
+# for a holder on another box, the bare id on this one), else LEASE_ORCH.
+spl_disp_live_orch() {
+  local h=""
+  [[ -r "$LEASE_FILE.orch" ]] && read -r h _ <"$LEASE_FILE.orch"
+  case "$h" in
+    [acgmq]-[0-9][0-9][0-9]@*) if [[ "${h##*@}" == "$ROTATE_BOX" ]]; then echo "${h%@*}"; else echo "$h"; fi ;;
+    [acgmq]-[0-9][0-9][0-9]) echo "$h" ;;
+    *) echo "${LEASE_ORCH:-}" ;;
+  esac
+}
+
+# The brief names the orchestrator it was rendered with ("- **<ID> =
+# orchestrator**"); the seed names the live one in its place (SPL-8642: a
+# c-002 brief rendered while a-001 held the orch sent 68 retire reports to
+# a-001's unread inbox after c-001 took the orch back).
+spl_disp_seed_orch() {
+  local brief old new
+  brief="$(cat)"
+  old="$(printf '%s\n' "$brief" | sed -nE 's/^- \*\*([acgmq]-[0-9]{3}) = orchestrator\*\*.*/\1/p' | sed -n 1p)"
+  new="$(spl_disp_live_orch)"
+  if [[ -z "$old" || -z "$new" || "$old" == "$new" ]]; then printf '%s\n' "$brief"; return 0; fi
+  printf '%s\n' "$brief" | sed "s/\b$old\b/$new/g"
+}
+
 # The seed (FR-040): the role's brief (do_spl_dispatch_setup renders it) with
-# the live workspace list, the rotation line with the ack command, the
-# standing rules.
+# the live workspace list and orchestrator, the rotation line with the ack
+# command, the standing rules.
 spl_disp_seed() {
   local brief
   brief="$(spl_disp_seed_brief "$1")" || return 1
-  printf '%s\n' "$brief" | spl_disp_seed_workspaces
+  printf '%s\n' "$brief" | spl_disp_seed_workspaces | spl_disp_seed_orch
   spl_disp_seed_tail "$1"
 }
 
@@ -1106,7 +1131,8 @@ $(spl_rotate_open_takes_seed)
 Standing rules: agents run as the agent user only; one agent = one small
 task. Real lane work is spawned by the dispatcher that took it
 (SPEC-spool-fleet-roles.md section 3: /spawn-an-agent), not asked of the
-orchestrator.
+orchestrator. Your reports, the retire report included, go
+\`spool-send.sh --to orchestrator\` (today $(spl_disp_live_orch)).
 EOF
 }
 

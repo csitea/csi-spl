@@ -396,6 +396,10 @@ is never rewritten to swap `LEASE_MASTER` and `LEASE_FAILOVER`:
 - **FR-040** The seed of a new session is generated, never written by a model:
   1. the role text: `SPEC-spool-fleet-roles.md` section 1 for orch, or the
      dispatcher brief `do_spl_dispatch_setup` renders for master / failover;
+     the brief's orchestrator id (`- **<ID> = orchestrator**`) is replaced by
+     the live one, the orch lease holder (`<ID>@<box>` on another box), else
+     `LEASE_ORCH`, and the standing rules send every report, the retire
+     report too, `--to orchestrator` (SPL-8642);
   2. the rotation line. For orch it is printed in the seed:
      `You are the new <ID>@<box>, rotated at <rid>. Read <handoff path>, then run <inbox command>, then run <ack command>. Do not greet; post nothing about the rotation.`
      For a dispatcher it arrives as the inbox task of FR-026;
@@ -1077,5 +1081,6 @@ seconds as SPAWN.
 | 1.8 | 2026-12-14 | FR-065 (SPL-7886): one test for a signed-in agy, the unified and the legacy form; four readers knew only the legacy token file, so a box signed in with agy 1.5.30 got no agy lane |
 | 1.9 | 2026-12-18 | SPL-8378 (C6): `spl_rotate_claude_out` and `spl_rotate_limit_since` match `S2 kind=login`; active/live Claude hits are not masked by an idle seat's clean `out.s2` |
 | 1.10 | 2026-12-18 | SPL-8390 (C7, FR-044): the standby swap counts `S2 kind=login` out once login-check could not restore the seat, and a claude seat out goes to the grok standby, not to claude on the same login |
+| 1.11 | 2026-12-20 | SPL-8642 (FR-040): the dispatcher seed names the live orchestrator, not the one its brief was rendered with; a c-002 brief rendered while a-001 held the orch sent its retire reports to a-001's unread inbox |
 
 <!-- last-edit: 2026-10-02T04:40:00Z — CLE-77941 -->

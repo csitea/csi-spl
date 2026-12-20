@@ -125,7 +125,7 @@ case for the one- and two-line messages agents actually send.
 | code | meaning | the message |
 |---|---|---|
 | `0` | typed into the pane | delivered and visible |
-| `5` | no live window carries `<TO>` | delivered; read on the next `spool recv` |
+| `5` | no live window carries `<TO>`; a role seat id (`[acgmq]-00[1-3]`) with no window rings the seat its leases name for that number only when that seat reads `<TO>`'s inbox (no spool entry of its own, or one dir with `<TO>`); two real dirs are two inboxes, so nothing is rung (SPL-1692, SPL-8642) | delivered; read on the next `spool recv` |
 | `6` | REFUSED: the pane holds unsent typed text, or HELD: its poke lock stayed busy (§3.1) | delivered; never clobbered; it waits in the inbox. `spool-notify.sh` (the desk sidecar) and `spool-poke-retry.sh` queue the line for a retry; `spool-send.sh` does not, it logs `refused-<kind>` in `lifetime/input.log` and exits 6 |
 | `7` | the pane runs only shells, or sits at a bare shell prompt (the agent has exited) | delivered |
 

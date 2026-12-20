@@ -148,6 +148,15 @@
 #      with a Revert "x" commit, a revert(wui, SPL-1): x commit and a feat
 #      whose body has a "Reverted:" line lists exactly the first two. Red
 #      control: master's awk '$4 ~ /^Revert/' lists only the first
+#  23. section 8 (SPL-8745): earlier nights' reflection issues still wip
+#      with no live lane are ended diss "no reflection page reported": a
+#      store of 8 wip issues (2 stale, one named by a live lane's branch slug,
+#      one by a live lane's issue_key, one by a live ask, tonight's, a plain
+#      one, an epic). DRY_RUN=1 names the 2 and writes nothing; DRY_RUN=0
+#      comments then sets diss on exactly the 2; an unread lane map ends
+#      nothing; two gathers at once end each once (the flock). Red controls:
+#      the same two gathers without the flock comment SPL-7977 twice;
+#      origin/master's gather (no section 8) ends none (commit body)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -453,7 +462,7 @@ got="$(sed 's/"next_cursor": ""/"next_cursor": "c2"/' "$T/diss-arc.json" | fn sp
 ! grep -q 'page full' <<<"$got" && pass "15b. a full page that reaches past the window says nothing" || fail "15b. page past window: $got"
 
 # --- 16. section 7: the stalled wip issues (SPL-5825) ------------------------------
-s7() { sed -n '/^## 7\. Stalled wip issues/,$p' "$GF" 2>/dev/null | grep -v '^#\|^$'; }
+s7() { sed -n '/^## 7\. Stalled wip issues/,/^## 8\. /p' "$GF" 2>/dev/null | grep -v '^#\|^$'; }
 reset; run "$NIGHT_NOW"
 want="- SPL-70: a shorter key (last commit none)
 - SPL-701: ${LONG_TITLE:0:80} (last commit none)
@@ -938,6 +947,77 @@ SQL
     grep -q '^- msg 30000000-0000-4000-8000-000000000007,' <<<"$got" && grep -q '(generated, not listed: 1 mention notice(s))' <<<"$got" &&
     pass "13b. red control: the /t/-only mention marker lists the issue mention as typed" || fail "13b. red control W1: '$got' $(cat "$T/pgerr")"
 fi
+
+# --- 23. section 8: an earlier night's reflection issue still wip with no live
+# lane is ended diss, once, under the flock (SPL-8745) ------------------------
+RT() { printf "Lane brief: the night's reflection, night of %s (one small task, refactor, from do_spl_reflection_gather)" "$1"; }
+cat >"$T/store0.json" <<EOF
+{"op": "list", "result": {"issues": [
+ {"key": "SPL-7977", "title": "$(RT 2026-01-10)", "status": "wip"},
+ {"key": "SPL-7970", "title": "$(RT 2026-01-09)", "status": "wip"},
+ {"key": "SPL-7990", "title": "$(RT 2026-01-12)", "status": "wip"},
+ {"key": "SPL-7995", "title": "$(RT 2026-01-13)", "status": "wip"},
+ {"key": "SPL-7996", "title": "$(RT 2026-01-14)", "status": "wip"},
+ {"key": "SPL-8000", "title": "$(RT 2026-01-15)", "status": "wip"},
+ {"key": "SPL-7985", "title": "a plain lane, not a reflection", "status": "wip"},
+ {"key": "SPL-7960", "title": "$(RT 2026-01-08)", "status": "wip", "kind": "epic"}]}}
+EOF
+cat >"$T/lanes23.json" <<'EOF'
+{"hub": "ok", "lanes": [
+ {"agent_id": "c-5", "agent_box": "box-b", "branch": "c-5-reflection-2026-01-12", "scope": "x", "issue_key": "", "state": "live"},
+ {"agent_id": "c-6", "agent_box": "box-a", "branch": "c-6-y", "scope": "y", "issue_key": "SPL-7995", "state": "live"},
+ {"agent_id": "c-4", "agent_box": "box-a", "branch": "c-4-reflection-2026-01-09", "scope": "z", "issue_key": "SPL-7970", "state": "done"}]}
+EOF
+cat >"$T/asks23.json" <<'EOF'
+{"hub": "ok", "asks": [
+ {"ask_id": "a9", "state": "placing", "summary": "REFLECTION night of 2026-01-14", "topic": "reflection-2026-01-14", "placement": "claude:reflection-2026-01-14"}]}
+EOF
+STUBS23="${STUBS%do_spl_reflection_gather}"'
+spl_reflection_wip_read() { jq ".result.issues |= map(select(.status == \"wip\"))" "$T/store.json"; [[ -z "${STORE_SLOW:-}" ]] || sleep "$STORE_SLOW"; }
+spl_reflection_asks_read() { cat "$T/asks23.json"; }
+spl_desk_issue_run() {
+  echo "$1 $3" >>"$T/writes.log"
+  [[ "$1" == update ]] || return 0
+  jq --arg k "$3" "(.result.issues[] | select(.key == \$k)).status = \"diss\"" "$T/store.json" >"$T/store.$$" && mv "$T/store.$$" "$T/store.json"
+}
+do_spl_reflection_gather'
+run23() { local pre="$1"; shift; STUBS_SAVE="$STUBS"; STUBS="$pre$STUBS23"; run "$NIGHT_NOW" LANES_JSON="$T/lanes23.json" "$@"; STUBS="$STUBS_SAVE"; }
+reset23() { reset; cp "$T/store0.json" "$T/store.json"; : >"$T/writes.log"; }
+wip_of() { jq -r '.result.issues[] | select(.status == "wip") | .key' "$T/store.json" | sort | tr '\n' ' '; }
+KEEP="SPL-7960 SPL-7985 SPL-7990 SPL-7995 SPL-7996 SPL-8000 "
+
+reset23; run23 "" DRY_RUN=1
+grep -q '^- SPL-7970 (night of 2026-01-09) would end diss (DRY_RUN=1): no reflection page reported' "$GF" 2>/dev/null &&
+  grep -q '^- SPL-7977 (night of 2026-01-10) would end diss (DRY_RUN=1)' "$GF" && [[ "$(grep -c '^- SPL-79[0-9][0-9] (night of' "$GF")" == 2 ]] &&
+  [[ ! -s "$T/writes.log" && "$(wip_of)" == "SPL-7960 SPL-7970 SPL-7977 SPL-7985 SPL-7990 SPL-7995 SPL-7996 SPL-8000 " ]] &&
+  pass "23a. DRY_RUN=1 names the two stale earlier reflection issues in the gathered file and writes no issue" ||
+  fail "23a. rc=$rc writes='$(cat "$T/writes.log")' $(sed -n '/^## 8/,$p' "$GF" 2>/dev/null) $(tail -5 "$T/out")"
+
+reset23; run23 "" DRY_RUN=0
+[[ $rc == 0 && "$(sort "$T/writes.log" | tr '\n' ' ')" == "comment SPL-7970 comment SPL-7977 update SPL-7970 update SPL-7977 " && "$(wip_of)" == "$KEEP" ]] &&
+  grep -q '^- SPL-7977 (night of 2026-01-10) ended diss: no reflection page reported' "$GF" &&
+  pass "23b. DRY_RUN=0 ends only the stale ones (comment, then diss); a live lane's (key or slug), a live ask's, tonight's, a plain and an epic issue stay wip" ||
+  fail "23b. rc=$rc writes='$(cat "$T/writes.log")' wip='$(wip_of)' $(sed -n '/^## 8/,$p' "$GF" 2>/dev/null)"
+
+reset23; run23 "" DRY_RUN=0 LANES_JSON="$T/no-such.json"
+[[ ! -s "$T/writes.log" ]] && grep -q '^(not read: the fleet lane map .*: nothing ended)$' "$GF" &&
+  pass "23c. the lane map not read: one (not read line, nothing ended" || fail "23c. writes='$(cat "$T/writes.log")' $(sed -n '/^## 8/,$p' "$GF" 2>/dev/null)"
+
+# two gathers at once: each stale issue gets one comment and one diss
+two23() {
+  reset23
+  ( run23 "$1" DRY_RUN=0 REFLECTION_FORCE=1 STORE_SLOW=2 ) & local p1=$!
+  ( run23 "$1" DRY_RUN=0 REFLECTION_FORCE=1 STORE_SLOW=2 ) & local p2=$!
+  wait "$p1" "$p2"
+  sort "$T/writes.log" | tr '\n' ' '
+}
+got="$(two23 "")"
+[[ "$got" == "comment SPL-7970 comment SPL-7977 update SPL-7970 update SPL-7977 " && "$(wip_of)" == "$KEEP" ]] &&
+  pass "23d. two gathers at once: each stale issue is commented and ended once (the flock)" || fail "23d. writes='$got' wip='$(wip_of)'"
+sed 's|^    flock -w .*$|    :|' "$PROJ_ROOT/src/bash/run/spl-reflection-gather.func.sh" >"$T/nolock.func.sh"
+got="$(two23 "source $T/nolock.func.sh;")"
+! grep -q 'flock -w' "$T/nolock.func.sh" && [[ "$(grep -c '^comment SPL-7977$' "$T/writes.log")" == 2 ]] &&
+  pass "23d. red control: without the flock both gathers comment and end SPL-7977" || fail "23d. red control: writes='$got'"
 
 echo "---"
 [[ $fails == 0 ]] && echo "spl-reflection-gather: all passed" || echo "spl-reflection-gather: $fails FAILED"

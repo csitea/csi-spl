@@ -49,6 +49,15 @@
 # @description is one "(not read: <its last stderr line>)" line, never a stop. Nothing is written
 # @description to git. The vendor is do_spl_lane_mix with LANE_MIX_SENSITIVE=1:
 # @description the owner's messages may carry private matter (data rule).
+# @description Section 8 (SPL-8745; owner, 19d08a0d msg c6c1f9b9: no old issues
+# @description flowing around; SPL-7977 sat wip 6 days): an earlier night's
+# @description reflection issue (title "... the night's reflection, night of
+# @description <date> ...", date before this night) still wip that no live
+# @description lane and no live ask names (key or slug reflection-<date>) is
+# @description ended diss with the reason "no reflection page reported" and
+# @description named there; DRY_RUN=1 only names it. Read, judge and end run
+# @description under one flock (<REFLECTION_DIR>/.stale-end.lock), so two
+# @description gathers at once end an issue once. A read that fails ends nothing.
 # @description It acts only (section 4.4) in phase night (do_spl_rhythm_phase,
 # @description no hour arithmetic here), only on the box of the dispatch lease
 # @description holder, and once a night (a stamp holding the night's date, as
@@ -69,6 +78,7 @@
 # @param REFLECTION_TPL (optional) - the brief template, default features/dispatch/brief-reflection.tpl.md
 # @param REFLECTION_BRIEF_GATHER_BYTES (optional) - the most of the gathered file the brief pastes whole, default 24000 B; over it the paste is bounded (spl_reflection_paste, SPL-6633)
 # @param REFLECTION_CNF (optional) - the cnf holding env.rhythm.reflection_discussion, default <checkout>/<org>-<app>-cnf/<org>-<app>/all.env.yaml
+# @param REFLECTION_STALE_LOCK_WAIT (optional) - seconds section 8 waits for its flock, default 300
 # @param REFLECTION_MIX_CMD (optional, tests) - prints the lane mix (gets LANE_MIX_KIND, LANE_MIX_SENSITIVE)
 # @param SPAWN_PLACE_BRIEF_DIR (optional) - where the brief goes, default <spool root>/dispatch/briefs
 # @param RHYTHM_NOW RHYTHM_CNF (optional) - as do_spl_rhythm_phase (tests: the moment judged, the window's end)
@@ -103,7 +113,8 @@ do_spl_reflection_gather() {
   since=$((until - 86400))
   dir="${REFLECTION_DIR:-$root/dispatch/reflection}"
   gather="$dir/$night.md"
-  mkdir -p "$dir" && spl_reflection_gather_md "$since" "$until" "$night" >"$gather" ||
+  mkdir -p "$dir" && spl_reflection_gather_md "$since" "$until" "$night" >"$gather" &&
+    spl_reflection_stale "$night" "$dry" "$dir" >>"$gather" ||
     { do_log "FATAL reflection: the gathered file $gather was not written"; return 1; }
   echo "OK reflection: gathered $gather ($(grep -c '^- ' "$gather") item line(s))"
   brief="$(mktemp)" || return 1
@@ -278,6 +289,89 @@ spl_reflection_stalled() {
     echo "(not read: the judge failed: $(spl_reflection_why "$err"))"
   fi
   rm -rf "$w"
+}
+
+# spl_reflection_stale <night> <dry> <dir>: section 8 (SPL-8745), the
+# earlier nights' reflection issues still wip with no live lane: read, judge
+# and end under one flock, so a second gather at once re-reads after the
+# first one's ends and finds them diss. Every line names the key; a reader or
+# the lock that fails is one "(not read: ...)" line and nothing is ended.
+spl_reflection_stale() {
+  local night="$1" dry="$2" w why="" err key d title verb
+  printf '\n## 8. Earlier reflection issues still wip with no live lane (ended diss: no reflection page reported)\n\n'
+  w="$(mktemp -d)" || { echo "(not read: no temp dir)"; return 0; }
+  err="$w/err"
+  (
+    flock -w "${REFLECTION_STALE_LOCK_WAIT:-300}" 9 || { echo "(not read: the lock $3/.stale-end.lock was not taken: nothing ended)"; exit 0; }
+    if ! spl_reflection_wip_read >"$w/issues.json" 2>"$err" ||
+      ! jq -e '((.result // .).issues // null) | type == "array"' "$w/issues.json" >/dev/null 2>&1; then
+      why="the wip issues were not listed: $(spl_reflection_why "$err")"
+    elif ! spl_reflection_lanes_read >"$w/lanes.json" 2>"$err" ||
+      ! jq -e '(.lanes | type == "array") and .hub == "ok"' "$w/lanes.json" >/dev/null 2>&1; then
+      why="the fleet lane map (do_spl_lane_map; LOCAL-ONLY is not read)"
+    elif ! spl_reflection_asks_read >"$w/asks.json" 2>"$err" ||
+      ! jq -e '(.asks | type == "array") and (.hub == "ok" or .hub == "partial")' "$w/asks.json" >/dev/null 2>&1; then
+      why="the ask book (do_spl_asks_open)"
+    fi
+    [[ -z "$why" ]] || { echo "(not read: $why: nothing ended)"; exit 0; }
+    spl_reflection_stale_judge "$w" "$night" >"$w/stale.tsv" 2>"$err" ||
+      { echo "(not read: the judge failed: $(spl_reflection_why "$err")): nothing ended"; exit 0; }
+    [[ -s "$w/stale.tsv" ]] || echo "(none)"
+    while IFS=$'\t' read -r key d title; do
+      if ((dry)); then verb="would end diss (DRY_RUN=1)"
+      elif spl_reflection_stale_end "$key" "$d"; then verb="ended diss"
+      else verb="NOT ended (the write failed, left wip)"; fi
+      echo "- $key (night of $d) $verb: no reflection page reported: $title"
+    done <"$w/stale.tsv"
+  ) 9>"$3/.stale-end.lock"
+  rm -rf "$w"
+  return 0
+}
+
+# spl_reflection_stale_judge <work dir> <night>: "<key>\t<date>\t<title>",
+# lowest key first, for each wip issue (not an epic) titled "... the night's
+# reflection, night of <date> ..." whose date is before <night> and that no
+# live lane (issue_key, origin_issue, scope, topic, branch) and no live ask
+# (summary, topic, placement) names by its key or its slug reflection-<date>.
+spl_reflection_stale_judge() {
+  python3 - "$1" "$2" <<'EOF_JUDGE'
+import json, re, sys
+w, night = sys.argv[1], sys.argv[2]
+load = lambda n: json.load(open(f"{w}/{n}.json", encoding="utf-8"))
+iss = load("issues"); iss = iss.get("result", iss) if isinstance(iss, dict) else {}
+lanes = [l for l in load("lanes").get("lanes") or [] if l.get("state", "live") == "live"]
+live = {"open", "acked", "queued", "placing", "needs_owner"}
+asks = [a for a in load("asks").get("asks") or [] if a.get("state") in live]
+text = [" ".join(l.get(f) or "" for f in ("issue_key", "origin_issue", "scope", "topic", "branch")) for l in lanes]
+text += [" ".join(a.get(f) or "" for f in ("summary", "topic", "placement")) for a in asks]
+title_rx = re.compile(r"\bthe night's reflection, night of (\d{4}-\d{2}-\d{2})(?![0-9])")
+def named(key, slug):
+    p, _, n = key.partition("-")
+    k = re.compile(r"(?<![A-Za-z0-9])" + re.escape(p) + r"-?" + re.escape(n) + r"(?![0-9])", re.I)
+    s = re.compile(r"(?<![A-Za-z0-9])" + re.escape(slug) + r"(?![0-9])")
+    return any(k.search(t) or s.search(t) for t in text)
+num = lambda k: int(re.sub(r"\D", "", k) or 0)
+for i in sorted((i for i in iss.get("issues") or [] if i.get("key")), key=lambda i: num(i["key"])):
+    m = title_rx.search(i.get("title") or "")
+    if i.get("status", "wip") != "wip" or i.get("kind", "issue") == "epic" or not m or m.group(1) >= night:
+        continue
+    if named(i["key"], f"reflection-{m.group(1)}"):
+        continue
+    t = re.sub(r"\s+", " ", i.get("title") or "")[:80]
+    print(f"{i['key']}\t{m.group(1)}\t{t}")
+EOF_JUDGE
+}
+
+# spl_reflection_stale_end <key> <date>: the reason comment, then diss (the
+# comment first, as do_spl_issue_stale_sweep: an epic's last close archives
+# its issues, SPL-3064). rc 1 when either write fails.
+spl_reflection_stale_end() {
+  local out
+  out="$(spl_desk_issue_run comment --ref "$1" \
+    --body "Ended as diss by do_spl_reflection_gather (spec 166 row B8, SPL-8745): no reflection page reported for the night of $2, and no live lane or ask names it. Reversible: set the status back to wip." 2>&1)" ||
+    { do_log "WARN reflection: comment on $1 failed, left wip: $(tail -1 <<<"$out")" >&2; return 1; }
+  out="$(spl_desk_issue_run update --ref "$1" --status diss 2>&1)" ||
+    { do_log "WARN reflection: diss of $1 failed: $(tail -1 <<<"$out")" >&2; return 1; }
 }
 
 # spl_reflection_wip_read: every wip issue (all pages), as spl_desk_issue prints them.

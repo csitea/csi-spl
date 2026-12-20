@@ -1,0 +1,172 @@
+#!/bin/bash
+#------------------------------------------------------------------------------
+# The auto lander (spec 206 section 2.17, SPL-8655; owner HUM-10, t1 b3bde931
+# msg 95ae7945, and order 67117faf: "the land train lands a PASS + GO"). The
+# author of a reviewed change has exited by the time its GO is sent (READY,
+# then /exit-clean), so a GO with no lander row waited for a dispatcher to
+# write a `*-land.md` brief and queue it by hand (SPL-8608: GO 12-19 22:15Z,
+# landed 12-20 08:38Z). do_spl_review_go calls spl_review_go_lander right after
+# a GO it sent (its PASS row written), and it queues ONE lander row:
+#   - a brief <slug>.md under SPAWN_PLACE_BRIEF_DIR (default <spool root>/
+#     dispatch/briefs) from the author brief (Issue, Epic, Spec, Class,
+#     Priority, Topic, Discussion) and the review (reviewer, review msg, the
+#     GO'd branch and sha, its merge base, commit count and stable patch-id);
+#     slug <holder, no dash>-<issue, lower, no dash>-land-<sha 8>;
+#   - a spawn ask (do_spl_ask_put, kind task, id uuid5 of the sha) queued
+#     with do_spl_spawn_enqueue (SPAWN_PLACE=<vendor>:<slug>, the author's
+#     class): the placer keeps PRIO-01, cordon, STOP, After: and its bands;
+#   - one row `LANDER <ts> <review msg> <task> <author> <sha> <issue>
+#     <patch-id> <slug> <ask id>` in automation.log, and a note to the holder.
+# It queues nothing (one `<ts> review-go <msg> action=lander-skip why=...` row)
+# when the sha's commits are on origin/master (the sha is an ancestor, or each
+# commit's patch-id or subject and files is there: _spl_review_go_landed_match),
+# when a LANDER row names the sha or the patch-id, when a LANDER row of the
+# same issue names a sha not yet on origin/master (a live or queued lander),
+# or when a lander brief of the issue (`*<issue>-land*.md`, a hand-written one
+# too) names the sha or a sha not on master (or none). A brief with no Issue:
+# or Class: line, a branch not on origin, or a failed put or enqueue: one hold
+# note to the holder (queue it by hand) and `action=lander-failed`, never a
+# second GO. REVIEW_GO_LANDER=0 turns it off. A dry run prints PLAN LANDER.
+#------------------------------------------------------------------------------
+
+# spl_review_go_lander <holder> <msg> <task> <author> <abox> <reviewer> <sha>
+# <branch> <author brief> <log> <dry>: queue the lander of one GO, see above.
+# Always 0: a lander that is not queued never undoes or repeats the GO.
+spl_review_go_lander() {
+  [[ "${REVIEW_GO_LANDER:-1}" == 0 ]] && return 0
+  local holder="$1" mid="$2" task="$3" author="$4" abox="$5" rid="$6" sha="$7" branch="$8" abrief="$9" log="${10}" dry="${11}"
+  local repo issue cls base k pid why slug ask dir
+  repo="$(_spl_review_go_repo)"
+  issue="$(_spl_lander_field "$abrief" Issue 'SPL-[0-9]+')"
+  cls="$(_spl_lander_field "$abrief" Class '(ci|refactor|bug|feature)')"
+  [[ -n "$issue" && -n "$cls" ]] ||
+    { _spl_lander_fail "$holder" "$mid" "$log" "$dry" "the author brief ${abrief##*/} has no Issue: SPL-<n> or no Class: line"; return 0; }
+  timeout 120 git -C "$repo" fetch --quiet origin master >/dev/null 2>&1
+  git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null || timeout 120 git -C "$repo" fetch --quiet origin "$branch" >/dev/null 2>&1
+  base="$(git -C "$repo" merge-base refs/remotes/origin/master "$sha" 2>/dev/null)" ||
+    { _spl_lander_fail "$holder" "$mid" "$log" "$dry" "${sha:0:12} is no commit here (branch ${branch:-none} not fetched)"; return 0; }
+  k="$(git -C "$repo" rev-list --count "$base..$sha")"
+  pid="$(git -C "$repo" diff "$base" "$sha" | git patch-id --stable | awk 'NR == 1 {print $1}')"
+  why="$(_spl_lander_skip "$repo" "$sha" "$k" "$issue" "${pid:--}" "$log")" &&
+    { _spl_lander_skip_row "$mid" "$log" "$dry" "$sha" "$why"; return 0; }
+  slug="${holder//-/}-$(tr '[:upper:]' '[:lower:]' <<<"${issue//-/}")-land-${sha:0:8}"
+  ask="$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "spl-review-go-lander:" + sys.argv[1]))' "$sha")" || return 0
+  dir="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}"
+  if [[ "$dry" == 1 ]]; then
+    echo "PLAN LANDER $issue ${sha:0:12} (${k} commit(s), patch-id ${pid:0:16}): brief $dir/$slug.md, ask $ask, SPAWN_PLACE=${REVIEW_GO_LANDER_VENDOR:-claude}:$slug class $cls"
+    return 0
+  fi
+  if ! { mkdir -p "$dir" && _spl_lander_brief "$abrief" "$issue" "$task" "$author" "$abox" "$rid" "$mid" "$sha" "$branch" "$base" "$k" "$pid" "$slug" "$holder" >"$dir/$slug.md.tmp.$$" &&
+    mv -f "$dir/$slug.md.tmp.$$" "$dir/$slug.md"; }; then
+    rm -f "$dir/$slug.md.tmp.$$"; _spl_lander_fail "$holder" "$mid" "$log" "$dry" "cannot write $dir/$slug.md"; return 0
+  fi
+  _spl_lander_queue "$abrief" "$ask" "$slug" "$cls" "$issue" "$sha" "$task" "$holder" ||
+    { _spl_lander_fail "$holder" "$mid" "$log" "$dry" "the lander $slug was not queued (ask $ask): queue it by hand"; return 0; }
+  printf 'LANDER %s %s %s %s %s %s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$mid" "$task" "$author" "$sha" "$issue" "${pid:--}" "$slug" "$ask" >>"$log"
+  _spl_lander_note "$holder" "LANDER queued for $issue ${sha:0:12} (GO by review msg $mid): brief $dir/$slug.md, ask $ask. Nothing to hand-queue."
+  do_log "OK msg $mid: lander $slug queued for $issue ${sha:0:12} (ask $ask)"
+}
+
+# _spl_lander_field <brief> <Name> <value regex>: the first `Name: <value>`
+# line's value, empty when none.
+_spl_lander_field() {
+  sed -nE "s/^$2:[[:space:]]*($3)([^A-Za-z0-9_-].*)?\$/\\1/p" "$1" 2>/dev/null | sed -n 1p
+}
+
+# _spl_lander_landed <repo> <sha> <k>: 0 when the sha's k commits are on
+# origin/master: an ancestor, or each by patch-id or subject and files.
+_spl_lander_landed() {
+  git -C "$1" merge-base --is-ancestor "$2" refs/remotes/origin/master 2>/dev/null && return 0
+  (( $3 > 0 )) && _spl_review_go_landed_match "$1" "$2" "$3" >/dev/null 2>&1
+}
+
+# _spl_lander_skip <repo> <sha> <k> <issue> <patch-id> <log>: 0 and the why
+# on stdout when no lander may be queued (see the file header).
+_spl_lander_skip() {
+  local repo="$1" sha="$2" k="$3" issue="$4" pid="$5" log="$6" rs f s
+  _spl_lander_landed "$repo" "$sha" "$k" && { echo "on-master"; return 0; }
+  if grep -qE "^LANDER ([^ ]+ ){4}$sha " "$log" 2>/dev/null; then echo "lander-row-sha"; return 0; fi
+  if [[ "$pid" != - ]] && grep -qE "^LANDER ([^ ]+ ){6}$pid " "$log" 2>/dev/null; then echo "lander-row-patch-id"; return 0; fi
+  while read -r rs; do
+    [[ -n "$rs" ]] && ! _spl_lander_landed "$repo" "$rs" 1 && { echo "live-lander-row:${rs:0:12}"; return 0; }
+  done < <(awk -v i="$issue" '$1 == "LANDER" && $7 == i {print $6}' "$log" 2>/dev/null)
+  for f in "${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}"/*"$(tr '[:upper:]' '[:lower:]' <<<"${issue//-/}")"-land*.md; do
+    [[ -f "$f" ]] || continue
+    grep -q "$sha" "$f" && { echo "lander-brief:${f##*/}"; return 0; }
+    s="$(grep -oE '\b[0-9a-f]{40}\b' "$f" | sed -n 1p)"
+    [[ -z "$s" ]] && { echo "lander-brief-no-sha:${f##*/}"; return 0; }
+    if git -C "$repo" cat-file -e "$s^{commit}" 2>/dev/null && _spl_lander_landed "$repo" "$s" 1; then continue; fi
+    echo "lander-brief:${f##*/}"; return 0
+  done
+  return 1
+}
+
+# _spl_lander_skip_row <msg> <log> <dry> <sha> <why>: the skip, recorded once.
+_spl_lander_skip_row() {
+  if [[ "$3" == 1 ]]; then echo "PLAN LANDER SKIP ${4:0:12} ($5)"; return 0; fi
+  printf '%s review-go %s action=lander-skip sha=%s why=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$4" "$5" >>"$2"
+  do_log "INFO msg $1: no lander queued for ${4:0:12} ($5)"
+}
+
+# _spl_lander_fail <holder> <msg> <log> <dry> <why>: one hold note and its row.
+_spl_lander_fail() {
+  if [[ "$4" == 1 ]]; then echo "PLAN LANDER HOLD msg $2: $5"; return 0; fi
+  _spl_lander_note "$1" "LANDER HOLD (SPL-8655): review msg $2: $5. The GO was sent; queue its lander by hand."
+  printf '%s review-go %s action=lander-failed why=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" "$5" >>"$3"
+  do_log "WARN msg $2: lander not queued: $5"
+}
+
+# _spl_lander_note <holder> <body>: a note to the holder on task review-go.
+_spl_lander_note() {
+  local who="${REVIEW_GO_FROM:-${LEASE_ORCH:-$(spl_role_seat 1)}}" send="${REVIEW_GO_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
+  SPOOL_ROOT="$SPOOL_ROOT" bash "$send" --from "$who" --to "$1" --kind note --task review-go --body "$2" \
+    >/dev/null 2>&1 7>&- 8>&- 9>&- || do_log "WARN the lander note to $1 failed"
+}
+
+# _spl_lander_queue <author brief> <ask> <slug> <class> <issue> <sha> <task>
+# <holder>: put the ask (idempotent: its id is the sha's uuid5) and queue it.
+_spl_lander_queue() {
+  local disc
+  disc="$(_spl_lander_field "$1" Discussion '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')"
+  ASK_ID="$2" ASK_KIND=task ASK_FROM="$8@$(_spl_review_go_here)" ASK_TOPIC="$7-land" ASK_DISCUSSION="$disc" \
+    ASK_SUMMARY="LAND $5 ${6:0:12} (auto lander after R7 PASS + GO, SPL-8655)" do_spl_ask_put || return 1
+  ASK_ID="$2" SPAWN_CLASS="$4" SPAWN_PLACE="${REVIEW_GO_LANDER_VENDOR:-claude}:$3" ASK_DISCUSSION="$disc" do_spl_spawn_enqueue
+}
+
+# _spl_lander_brief <author brief> <issue> <task> <author> <abox> <reviewer>
+# <msg> <sha> <branch> <base> <k> <patch-id> <slug> <holder>: the lander
+# brief on stdout, the hand-written lander's pattern (c003-spl8491-land).
+_spl_lander_brief() {
+  local ab="$1" issue="$2" task="$3" sha="$8" branch="$9" base="${10}" k="${11}" pid="${12}" slug="${13}" holder="${14}"
+  local f v n="${issue#SPL-}" lt="${3}-land" files abn="$1"
+  [[ "$ab" == "${VN_FILE:-}" ]] && abn="the review-verified note of review msg $7 (author on another box)"
+  files="$(git -C "$(_spl_review_go_repo)" diff --name-only "$base" "$sha" 2>/dev/null | sed -n 1,20p | paste -sd' ')"
+  printf '# Lane brief: LAND %s (auto lander, SPL-8655), R7 PASS by %s, GO given; author %s%s exited\n\n' "$issue" "$6" "$4" "${5:+@$5}"
+  printf 'Issue: %s\nIssue-Role: shared\n' "$issue"
+  for f in Epic Spec Class; do
+    v="$(sed -nE "s/^$f:[[:space:]]*(.*)\$/\\1/p" "$ab" | sed -n 1p)"
+    [[ -n "$v" ]] && printf '%s: %s\n' "$f" "$v"
+  done
+  printf 'Kind: simple_coding\n'
+  for f in Priority Topic Discussion; do
+    v="$(sed -nE "s/^$f:[[:space:]]*(.*)\$/\\1/p" "$ab" | sed -n 1p)"
+    [[ -n "$v" ]] && printf '%s: %s\n' "$f" "$v"
+  done
+  printf 'Task: %s\n' "$lt"
+  printf 'Report to: the CURRENT dispatch lease holder (`LEASE_CMD=show ./run -a do_spl_dispatch_lease`, send to `<id>@<box>`), kind result, on task %s.\n\n' "$lt"
+  printf 'Placement slug `%s`, queued by do_spl_review_go on the GO (no hand step, SPL-8655). Author brief: %s. Review msg: %s.\n\n' "$slug" "$abn" "$7"
+  printf '## What exists\n'
+  printf -- '- Branch `%s`, head `%s`: %s commit(s) on merge-base %s. Patch-id (stable) %s. Files: %s.\n' "$branch" "$sha" "$k" "${base:0:10}" "$pid" "${files:-?}"
+  printf -- '- R7: %s PASS on %s, review msg %s; do_spl_review_go logged its PASS row and sent `GO %s` to %s, who has exited.\n' "$6" "${sha:0:12}" "$7" "$sha" "$4"
+  printf -- '- CONDITION (the GO for this lander, from %s): land exactly %s or a pure rebase (patch-id %s unchanged, range-diff no change); anything else comes back to the holder.\n' "$holder" "${sha:0:10}" "${pid:0:16}"
+  printf -- '- If the land gate refuses on a test OUTSIDE these files that is red on origin/master too: send the holder `BLOCKED BY <test> IN %s, BECAUSE red on origin/master <sha> too` and WAIT; never SPL_PREPUSH_OVERRIDE.\n\n' "$lt"
+  printf '## Do\n'
+  printf '1. STEP 0 of your seed. FETCH. `git ls-remote origin refs/heads/%s` must print the head above; if not, STOP and report. `git log origin/master --oneline -600 | grep -c %s` must print 0; if not, STOP and send the holder the sha (one lander per issue: no duplicate land).\n' "$branch" "$issue"
+  printf '2. Make `review/<your-id>-spl%s-land` from that head and rebase it onto origin/master with the seed identity. A conflict: `git rebase --abort`, STOP, send the holder `BLOCKED BY rebase conflict with <sha> IN %s, BECAUSE <files>`.\n' "$n" "$lt"
+  printf '3. Rebase delta: `git diff $(git merge-base origin/master HEAD) HEAD | git patch-id --stable` must give %s, and `git range-diff %s..%s origin/master..HEAD` shows no change. Anything else: push your branch, send the holder the range-diff and WAIT.\n' "$pid" "${base:0:10}" "${sha:0:10}"
+  printf '4. Before landing, on your head: `cd csi-spl-iac && ./run -a do_check_dist_hygiene`, `cd csi-spl-iac && ./run -a do_check_pre_push_lint`, and the tests the author brief names.\n'
+  printf '5. Land: `cd csi-spl-orc && env AGENT_ID=<you> PUSH_BRANCH=master ./run -a do_spl_push_master`, poll PUSH_CMD=status; landed only when FETCH --landed exits 0. Then `SHA=<sha> ./run -a do_ci_wait_sha`, and send LANDED (landed sha, patch-id equal yes/no, CI result per job, release-note links per seed (7)).\n\n'
+  printf '## Do NOT\n'
+  printf 'Change any patch beyond a mechanical rebase; force-push; touch spl-land-queue files, a live push worker run or any other review ref; post in any topic; edit any Qto doc; change any box config or the live spawn queue.\n\n'
+  printf 'Source-Msg: %s\n' "$7"
+}

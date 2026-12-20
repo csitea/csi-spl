@@ -5,7 +5,9 @@
 #          sandbox: its own SPOOL_ROOT (lease, lease.conf, briefs, spools), a
 #          bare origin with the review branch, a reviewer session log; the
 #          sender is a stub that logs its args. do_spl_review_line_check runs
-#          for real. No network, no hub, no live spool.
+#          for real. No network, no hub, no live spool. run() pins
+#          REVIEW_GO_LANDER=0: the lander of a GO (SPL-8655) is counted in
+#          spl-review-go-lander.tst.sh.
 #     1. RED CONTROL a FAIL verdict -> rc 1, no GO, one hold note, refused
 #     2. RED CONTROL reviewer and author share the vendor -> rc 2, no GO
 #     3. RED CONTROL the reviewer's brief does not assign the author -> rc 3
@@ -447,7 +449,7 @@ run() {
   # shellcheck disable=SC2016 # the script is single-quoted on purpose
   env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPOOL_ROOT="$S" SPL_STATE_DIR="$T/s/state" \
     REVIEW_GO_NOW="$NOW" REVIEW_GO_SEND="$T/send.sh" SEND_LOG="$T/s/sent.log" REVIEW_GO_REPO="$T/repo" \
-    REVIEW_LINE_BOX=boxa DRY_RUN=0 REVIEW_GO_REMOTE_VERIFY=0 REVIEW_DEPTH_DOCS=full "$@" bash -c '
+    REVIEW_LINE_BOX=boxa DRY_RUN=0 REVIEW_GO_REMOTE_VERIFY=0 REVIEW_DEPTH_DOCS=full REVIEW_GO_LANDER=0 "$@" bash -c '
     set -uo pipefail
     # the real do_log (run.sh) writes these globals; a caller local of the same name takes the write (b27-01)
     do_log() { read -r type_of_msg action rest_of_msg <<<"$*"; msg=" [$type_of_msg] $*"; echo "$*"; }

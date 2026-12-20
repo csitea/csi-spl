@@ -235,6 +235,12 @@
 # @description another box. Lease files (spl-dispatch-lease*) are never
 # @description written. Dry run unless DRY_RUN=0: it prints PLAN lines.
 # @description The cron line: do_spl_review_go_install_cron.
+# @description After a GO it sent, it queues ONE lander row (SPL-8655,
+# @description spec 206 section 2.17, spl-review-go-lander.func.sh): a brief
+# @description <holder>-spl<n>-land-<sha8>.md from the author brief and the
+# @description review, an ask put and queued (do_spl_spawn_enqueue), a LANDER
+# @description row; none when the sha is on master or a lander row or brief
+# @description of the issue or the patch-id is live. REVIEW_GO_LANDER=0: off.
 # @param REVIEW_GO_MAX_AGE (optional) - minutes; older messages are not read, default 60
 # @param REVIEW_GO_REPORT (optional) - postland: print the weekly post-land verdict count and return, nothing sent
 # @param REVIEW_GO_MSG (optional) - one message file: check it alone, return its exit code (0 when already logged)
@@ -246,6 +252,9 @@
 # @param REVIEW_DEPTH_CNF (optional) - the cnf file read for it, default csi-spl-cnf/csi-spl/all.env.yaml (tests)
 # @param REVIEW_GO_SEND (optional) - the sender script, default spawn-agents/scripts/spool-send.sh (tests)
 # @param REVIEW_GO_SUDO (optional) - how the lane map is read as the user that holds the desk pin when the running user has none (SPL-4563), default `sudo -n`
+# @param REVIEW_GO_LANDER (optional) - 1 (default) queues the lander row of each GO sent; 0 queues none
+# @param REVIEW_GO_LANDER_VENDOR (optional) - the lander's vendor in its SPAWN_PLACE, default claude
+# @param SPAWN_PLACE_BRIEF_DIR (optional) - where the lander brief is written, default <spool root>/dispatch/briefs
 # @param SPOOL_ROOT (optional) - the spool root, default /var/spool-hub (the cron line sets none)
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ./run -a do_spl_review_go
@@ -1638,7 +1647,9 @@ _spl_review_go_one() {
   [[ -z "$fails" ]] || why="${why:+$why; }FAIL from $fails on this sha: a FAIL from either seat of a two-seat review sends it back (SPL-8408)"
   [[ -z "$why" ]] || { _spl_review_go_wait "$@" "$author" "$rid" "$sha" "$own_slug" "$why"; return 10; }
   _spl_review_go_postland "$author" "$sha" "$log" && { _spl_review_go_postland_pass "$mid" "$task" "$author" "$rid" "$sha" "$log" "$dry"; return 0; }
-  _spl_review_go_send "$holder" "$mid" "$task" "$author" "$abox" "$rid" "$sha" "$log" "$dry" "${rtask:-$task}" "$where"
+  _spl_review_go_send "$holder" "$mid" "$task" "$author" "$abox" "$rid" "$sha" "$log" "$dry" "${rtask:-$task}" "$where" || return $?
+  declare -F spl_review_go_lander >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-go-lander.func.sh"
+  spl_review_go_lander "$holder" "$mid" "${rtask:-$task}" "$author" "$abox" "$rid" "$sha" "$branch" "$abrief" "$log" "$dry"
 }
 
 # _spl_review_go_docs <holder> <msg> <task> <line> <log> <dry> <from>: a

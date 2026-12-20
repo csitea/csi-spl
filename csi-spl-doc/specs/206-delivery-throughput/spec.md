@@ -1647,6 +1647,63 @@ rollback trigger on latency and error SLOs after the canary window". Read
      on the hub's error rate, on client error reports, or keep the WUI to
      row G's pre-promote window only?
 
+### 2.17 F17: every PASS + GO gets its lander without a hand step (SPL-8655)
+
+Owner HUM-10, t1 b3bde931, msg 95ae7945: "One of them must be addressed.
+Create separate issues" (finding 1 of c-003's post c2b01458). Order 67117faf
+says the land train lands a PASS + GO, but the author has exited by the GO
+(READY, then `/exit-clean`), and until now no lander row existed until a
+dispatcher wrote a `*-land.md` brief and queued it by hand.
+
+- **Today (measured).** This box's spool, 2026-12-18 12:45Z..2026-12-20
+  12:45Z: n = 9 `GO <sha>` task messages to this box's authors (the holder's
+  own `automation.log` is on its box, not read here). 0 of them have a
+  lander brief naming the sha under `spawn-remote/briefs/` here. The
+  issues of 5 of the 9 GOs have a commit on master since 2026-12-18; 2 of
+  those are post-land reviews, whose commit is older than the GO. The
+  issues of the other 4 had none 3.5..5.6 h after their GO.
+  SPL-8608: GO 2026-12-19 22:15Z, landed 2026-12-20 08:38Z, about 10.4 h.
+- **Target.** A GO that `do_spl_review_go` sends queues exactly ONE lander
+  row in the same tick. Nobody queues it by hand.
+- **The rule (code: `csi-spl-orc/src/bash/run/spl-review-go-lander.func.sh`,
+  called by `_spl_review_go_one` after a GO send that returned 0).** The
+  brief `<holder>-spl<n>-land-<sha 8>.md` under `dispatch/briefs` is made
+  from the author brief and the review: the Issue, Epic, Spec, Class,
+  Priority, Topic and Discussion lines; the branch, head sha, merge base,
+  commit count, stable patch-id and files; the reviewer, the review msg and
+  the GO line. It has the hand lander's steps: land exactly the sha or a
+  pure rebase. Then an ask (`do_spl_ask_put`, id uuid5 of the sha) is put
+  and queued (`do_spl_spawn_enqueue`, `claude:<slug>`, the author's class),
+  and a `LANDER <ts> <review msg> <task> <author> <sha> <issue> <patch-id>
+  <slug> <ask>` row goes into `automation.log`, with one note to the holder.
+  The placer then applies PRIO-01 first and alone, cordon, STOP, `After:`
+  and its bands as for any row. This path never sets or skips them.
+- **No duplicate land.** Nothing is queued, and one `action=lander-skip
+  why=<reason>` row is written, when one of these holds:
+  - the sha's commits are on origin/master (an ancestor, or each by
+    patch-id or subject and files);
+  - a LANDER row names the sha or its patch-id (one lander per patch-id);
+  - a LANDER row of the same issue names a sha not yet on master (a live
+    or queued lander);
+  - a lander brief of the issue (`*spl<n>-land*.md`, a hand-written one
+    too) names the sha, a sha not on master, or no sha.
+- **Holds.** An author brief with no `Issue:` or `Class:` line, a sha that
+  is no commit here, or a failed put or enqueue: one `LANDER HOLD` note to
+  the holder and an `action=lander-failed` row. The GO is never undone or
+  sent again.
+- **Not the land queue.** The lander lands through `do_spl_push_master`, as a
+  hand lander does. It never writes a `GO <sha>` message or a PASS row for
+  `do_spl_land_queue`.
+- **Measure.** `grep -c '^LANDER ' automation.log` against the PASS rows of
+  the same window, and the hours from a PASS row to its LANDER row (target:
+  the same tick).
+- **Test.** `csi-spl-orc/src/bash/tests/spl-review-go-lander.tst.sh`: a
+  PASS + GO with no lander row gives 1 row; a rerun gives 0; a live lander,
+  a hand brief, a landed sha, a relanded patch or the same patch-id on a
+  second branch gives 0. Red on origin/master.
+- **Undo.** `REVIEW_GO_LANDER=0` in the review-go cron's env: GOs are sent
+  as before and no lander is queued.
+
 ## 3. Interactions
 
 1. **F1 x F6.** F1's "quick tests before review" and F6's "full module suite

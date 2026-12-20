@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: spl_review_go_lander (SPL-8655, spec 206 section 2.17): a GO that
+#          do_spl_review_go sent queues exactly ONE lander row, never a second.
+#          A sandbox: its own SPOOL_ROOT and briefs dir, a bare origin with a
+#          review branch, the sender, do_spl_ask_put and do_spl_spawn_enqueue
+#          stubbed (they log their env). No network, no hub, no live spool.
+#     1. COUNT a PASS + GO with no lander row -> exactly 1 lander row: one
+#        brief <holder>-spl<n>-land-<sha8>.md (issue, branch, head sha,
+#        patch-id, review msg, GO line, the author brief's Epic / Spec /
+#        Class / Priority), 1 ask put, 1 enqueue (claude:<slug>, the author's
+#        class), 1 LANDER row, 1 note to the holder
+#     2. COUNT a rerun (a second GO of the same sha) -> 0 new rows
+#     3. COUNT a live lander: a LANDER row of the same issue on a sha not on
+#        master -> 0; a hand-written lander brief of the issue naming the
+#        sha -> 0, naming a sha already on master -> 1 (that lander is done)
+#     4. COUNT the sha already on origin/master -> 0; the same patch
+#        rebased and landed under another sha -> 0; the same patch-id on a
+#        second branch with a LANDER row -> 0
+#     5. a dry run -> PLAN LANDER, nothing written or queued
+#     6. no Class: line -> 0 rows, one hold note, action=lander-failed;
+#        a failed enqueue -> no LANDER row, one hold note
+#     7. REVIEW_GO_LANDER=0 -> nothing at all
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=test-lib.inc.sh
+source "$TEST_DIR/test-lib.inc.sh"
+fails=0
+LANDER="${REVIEW_GO_LANDER_FUNC:-$PROJ_ROOT/src/bash/run/spl-review-go-lander.func.sh}"
+GOF="$PROJ_ROOT/src/bash/run/spl-review-go.func.sh"
+G=(git -c user.name=t -c user.email=t@example.com -c init.defaultBranch=master)
+
+"${G[@]}" init -q --bare "$T/origin.git"
+"${G[@]}" clone -q "$T/origin.git" "$T/repo" 2>/dev/null
+seq 1 20 >"$T/repo/a.txt" && "${G[@]}" -C "$T/repo" add a.txt && "${G[@]}" -C "$T/repo" commit -qm base
+"${G[@]}" -C "$T/repo" push -q origin HEAD:master
+# branch_of <name> <file> <subject>: one commit off origin/master on origin/review/<name>; prints its sha
+branch_of() {
+  "${G[@]}" -C "$T/repo" checkout -q -B "$1" origin/master
+  echo "$1" >"$T/repo/$2" && "${G[@]}" -C "$T/repo" add "$2" && "${G[@]}" -C "$T/repo" commit -qm "$3"
+  "${G[@]}" -C "$T/repo" push -q origin "HEAD:refs/heads/review/$1"
+  "${G[@]}" -C "$T/repo" rev-parse HEAD
+}
+S1=$(branch_of c-222-feat b.txt "feat(orc, SPL-77): b")
+"${G[@]}" -C "$T/repo" checkout -q master
+AB="$T/author-brief.md"
+printf '# Lane brief: feat b\n\nIssue: SPL-77\nEpic: SPL-2398\nSpec: csi-spl-doc/specs/206-delivery-throughput\nClass: feature\nKind: simple_coding\nPriority: 2\nTopic: t-1\nDiscussion: b3bde931-773e-4a19-ad66-6b8a1306e7e7\n' >"$AB"
+
+# reset: a fresh spool root (automation.log, briefs, call and send logs)
+reset() { rm -rf "$T/s" && mkdir -p "$T/s/dispatch/briefs" && : >"$T/s/dispatch/automation.log"; }
+# run <sha> <branch> [VAR=value]...: the lander of one GO; output in $T/out
+run() {
+  local sha="$1" br="$2"; shift 2
+  # shellcheck disable=SC2016 # the script is single-quoted on purpose
+  env PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$T/s" REVIEW_GO_REPO="$T/repo" REVIEW_GO_SEND="$T/send.sh" \
+    SEND_LOG="$T/s/sent.log" CALLS="$T/s/calls" LEASE_MACHINE=boxa REVIEW_GO_FROM=c-001 "$@" bash -c '
+    set -uo pipefail
+    do_log() { echo "$*"; }
+    spl_role_seat() { echo c-001; }
+    do_spl_ask_put() { echo "put ask=$ASK_ID kind=$ASK_KIND from=$ASK_FROM topic=$ASK_TOPIC disc=$ASK_DISCUSSION" >>"$CALLS"; }
+    do_spl_spawn_enqueue() { echo "enqueue ask=$ASK_ID place=$SPAWN_PLACE class=$SPAWN_CLASS" >>"$CALLS"; [[ -z "${FAIL_ENQUEUE:-}" ]]; }
+    source "$0" && source "$1" || exit 97
+    spl_review_go_lander c-003 09000000-0000-4000-8000-000000000009 dispatch-x c-222 boxa a-111 "$2" "$3" "$4" "$SPOOL_ROOT/dispatch/automation.log" "${DRY:-0}"' \
+    "$GOF" "$LANDER" "$sha" "$br" "$AB" >"$T/out" 2>&1
+}
+printf '#!/usr/bin/env bash\necho "SEND $*" >>"$SEND_LOG"\n' >"$T/send.sh"
+count() { local n; n=$(grep -c -- "${2:-.}" "$1" 2>/dev/null); echo "${n:-0}"; }
+rows() { count "$T/s/dispatch/automation.log" '^LANDER '; }
+enq() { count "$T/s/calls" '^enqueue '; }
+briefs() { find "$T/s/dispatch/briefs" -name '*-land-*.md' | wc -l; }
+
+# --- 1. a PASS + GO with no lander row: exactly one ----------------------------
+reset
+run "$S1" review/c-222-feat; rc=$?
+BF="$T/s/dispatch/briefs/c003-spl77-land-${S1:0:8}.md"
+PID=$("${G[@]}" -C "$T/repo" diff "$("${G[@]}" -C "$T/repo" merge-base origin/master "$S1")" "$S1" | git patch-id --stable | awk '{print $1}')
+if (( rc == 0 )) && [[ $(rows) == 1 && $(enq) == 1 && $(count "$T/s/calls" '^put ') == 1 && $(briefs) == 1 ]] &&
+  grep -q "^enqueue ask=.* place=claude:c003-spl77-land-${S1:0:8} class=feature$" "$T/s/calls" &&
+  grep -q "^put .* topic=dispatch-x-land disc=b3bde931-773e-4a19-ad66-6b8a1306e7e7$" "$T/s/calls" &&
+  grep -q "^LANDER [^ ]* 09000000-0000-4000-8000-000000000009 dispatch-x c-222 $S1 SPL-77 $PID c003-spl77-land-${S1:0:8} " "$T/s/dispatch/automation.log" &&
+  grep -qx 'Issue: SPL-77' "$BF" && grep -qx 'Class: feature' "$BF" && grep -qx 'Priority: 2' "$BF" &&
+  grep -qx 'Epic: SPL-2398' "$BF" && grep -qx 'Task: dispatch-x-land' "$BF" && grep -q "head \`$S1\`" "$BF" &&
+  grep -q "Patch-id (stable) $PID" "$BF" && grep -q "GO $S1" "$BF" && grep -q 'review/c-222-feat' "$BF" &&
+  [[ $(count "$T/s/sent.log" '--to c-003 --kind note --task review-go --body LANDER queued') == 1 ]]; then
+  pass "1. COUNT: a PASS + GO with no lander row -> exactly 1 lander row (brief, put, enqueue, LANDER row, note)"
+else fail "1. rc=$rc rows=$(rows) enq=$(enq) briefs=$(briefs) calls=$(cat "$T/s/calls" 2>/dev/null) out=$(cat "$T/out")"; fi
+
+# --- 2. a rerun: 0 new -----------------------------------------------------------
+run "$S1" review/c-222-feat; rc=$?
+if (( rc == 0 )) && [[ $(rows) == 1 && $(enq) == 1 && $(briefs) == 1 ]] &&
+  grep -q "action=lander-skip sha=$S1 why=lander-row-sha" "$T/s/dispatch/automation.log"; then
+  pass "2. COUNT: a rerun (second GO of the sha) -> 0 new lander rows"
+else fail "2. rc=$rc rows=$(rows) enq=$(enq) out=$(cat "$T/out")"; fi
+
+# --- 3. a live lander: 0 ---------------------------------------------------------
+S2=$(branch_of c-222-feat-r2 c.txt "feat(orc, SPL-77): c")
+"${G[@]}" -C "$T/repo" checkout -q master
+run "$S2" review/c-222-feat-r2
+if [[ $(rows) == 1 && $(enq) == 1 ]] && grep -q "action=lander-skip sha=$S2 why=live-lander-row:${S1:0:12}" "$T/s/dispatch/automation.log"; then
+  pass "3. COUNT: a live LANDER row of the same issue (sha not on master) -> 0 new"
+else fail "3. live row rows=$(rows) enq=$(enq) log=$(cat "$T/s/dispatch/automation.log") out=$(cat "$T/out")"; fi
+reset
+printf '# Lane brief: LAND SPL-77\n\n- Branch `review/c-222-feat`, head `%s`\n' "$S1" >"$T/s/dispatch/briefs/c002-spl77-land.md"
+run "$S1" review/c-222-feat
+if [[ $(rows) == 0 && $(enq) == 0 ]] && grep -q "why=lander-brief:c002-spl77-land.md" "$T/s/dispatch/automation.log"; then
+  pass "3. COUNT: a hand-written lander brief naming the sha -> 0"
+else fail "3. hand brief rows=$(rows) enq=$(enq) out=$(cat "$T/out")"; fi
+BASE=$("${G[@]}" -C "$T/repo" rev-parse origin/master)
+printf '# Lane brief: LAND SPL-77 (earlier round)\n\n- head `%s`\n' "$BASE" >"$T/s/dispatch/briefs/c002-spl77-land.md"
+run "$S1" review/c-222-feat
+[[ $(rows) == 1 && $(enq) == 1 ]] && pass "3. control: a lander brief of the issue whose sha is on master (done) -> 1" ||
+  fail "3. done brief rows=$(rows) enq=$(enq) out=$(cat "$T/out")"
+
+# --- 4. already landed, or the same patch elsewhere: 0 ---------------------------
+reset
+S3=$(branch_of c-222-landed d.txt "feat(orc, SPL-78): d")
+"${G[@]}" -C "$T/repo" push -q origin "$S3:refs/heads/master" && "${G[@]}" -C "$T/repo" fetch -q origin
+"${G[@]}" -C "$T/repo" checkout -q master
+run "$S3" review/c-222-landed
+if [[ $(rows) == 0 && $(enq) == 0 ]] && grep -q "sha=$S3 why=on-master" "$T/s/dispatch/automation.log"; then
+  pass "4. COUNT: the sha already on origin/master -> 0"
+else fail "4. on master rows=$(rows) enq=$(enq) out=$(cat "$T/out")"; fi
+# the same change as S1, landed under another sha (rebased onto the new master)
+"${G[@]}" -C "$T/repo" checkout -q -B relanded origin/master
+"${G[@]}" -C "$T/repo" cherry-pick "$S1" >/dev/null && "${G[@]}" -C "$T/repo" push -q origin HEAD:refs/heads/master && "${G[@]}" -C "$T/repo" fetch -q origin
+"${G[@]}" -C "$T/repo" checkout -q master
+run "$S1" review/c-222-feat
+if [[ $(rows) == 0 && $(enq) == 0 ]] && grep -q "sha=$S1 why=on-master" "$T/s/dispatch/automation.log"; then
+  pass "4. COUNT: the same patch landed under another sha -> 0"
+else fail "4. relanded rows=$(rows) enq=$(enq) out=$(cat "$T/out")"; fi
+# the same patch-id on a second branch, its first lander queued: 0
+reset
+S4=$(branch_of c-222-p e.txt "feat(orc, SPL-79): e")
+"${G[@]}" -C "$T/repo" checkout -q -B c-333-p origin/master
+"${G[@]}" -C "$T/repo" cherry-pick "$S4" >/dev/null && "${G[@]}" -C "$T/repo" commit -q --amend -m "feat(orc, SPL-80): e again" &&
+  "${G[@]}" -C "$T/repo" push -q origin HEAD:refs/heads/review/c-333-p
+S5=$("${G[@]}" -C "$T/repo" rev-parse HEAD); "${G[@]}" -C "$T/repo" checkout -q master
+sed 's/SPL-77/SPL-79/' "$AB" >"$T/ab79" && cp "$AB" "$T/ab77" && cp "$T/ab79" "$AB"
+run "$S4" review/c-222-p
+sed 's/SPL-79/SPL-80/' "$T/ab77" | sed 's/SPL-77/SPL-80/' >"$AB"
+run "$S5" review/c-333-p
+cp "$T/ab77" "$AB"
+if [[ "$S4" != "$S5" && $(rows) == 1 && $(enq) == 1 ]] && grep -q "sha=$S5 why=lander-row-patch-id" "$T/s/dispatch/automation.log"; then
+  pass "4. COUNT: the same patch-id on a second branch (another issue key) -> 0 new"
+else fail "4. patch-id rows=$(rows) enq=$(enq) log=$(cat "$T/s/dispatch/automation.log") out=$(cat "$T/out")"; fi
+
+# --- 5. dry run --------------------------------------------------------------------
+reset
+S6=$(branch_of c-222-dry f.txt "feat(orc, SPL-77): f"); "${G[@]}" -C "$T/repo" checkout -q master
+run "$S6" review/c-222-dry DRY=1
+if [[ $(rows) == 0 && $(enq) == 0 && $(briefs) == 0 && ! -s "$T/s/dispatch/automation.log" && ! -e "$T/s/sent.log" ]] &&
+  grep -q "^PLAN LANDER SPL-77 ${S6:0:12} " "$T/out"; then
+  pass "5. a dry run -> PLAN LANDER, nothing written or queued"
+else fail "5. dry rows=$(rows) enq=$(enq) out=$(cat "$T/out")"; fi
+
+# --- 6. holds --------------------------------------------------------------------
+reset
+grep -v '^Class:' "$T/ab77" >"$AB"
+run "$S6" review/c-222-dry
+cp "$T/ab77" "$AB"
+if [[ $(rows) == 0 && $(enq) == 0 && $(count "$T/s/sent.log" 'LANDER HOLD') == 1 ]] && grep -q 'action=lander-failed' "$T/s/dispatch/automation.log"; then
+  pass "6. no Class: line -> 0 rows, one hold note, lander-failed"
+else fail "6. no class rows=$(rows) enq=$(enq) out=$(cat "$T/out")"; fi
+reset
+run "$S6" review/c-222-dry FAIL_ENQUEUE=1
+if [[ $(rows) == 0 && $(enq) == 1 && $(count "$T/s/sent.log" 'LANDER HOLD') == 1 ]] && grep -q 'action=lander-failed' "$T/s/dispatch/automation.log"; then
+  pass "6. a failed enqueue -> no LANDER row, one hold note"
+else fail "6. enqueue fail rows=$(rows) enq=$(enq) out=$(cat "$T/out")"; fi
+
+# --- 7. off ----------------------------------------------------------------------
+reset
+run "$S6" review/c-222-dry REVIEW_GO_LANDER=0
+if [[ $(rows) == 0 && $(enq) == 0 && $(briefs) == 0 && ! -s "$T/s/dispatch/automation.log" && ! -e "$T/s/sent.log" ]]; then
+  pass "7. REVIEW_GO_LANDER=0 -> nothing"
+else fail "7. off rows=$(rows) enq=$(enq) out=$(cat "$T/out")"; fi
+
+# --- 8. the wiring ---------------------------------------------------------------
+BODY=$(bash -c 'source "$1" && declare -f _spl_review_go_one' _ "${REVIEW_GO_FUNC:-$GOF}" 2>/dev/null)
+if grep -A3 '_spl_review_go_send "$holder"' <<<"$BODY" | grep '|| return $?' >/dev/null &&
+  grep -A3 '_spl_review_go_send "$holder"' <<<"$BODY" | grep 'spl_review_go_lander "$holder" "$mid"' >/dev/null; then
+  pass "8. _spl_review_go_one calls the lander after a GO send that returned 0"
+else fail "8. no lander call after the GO send in _spl_review_go_one"; fi
+
+echo "spl-review-go-lander: ${fails} failure(s)"
+[ "$fails" -eq 0 ]

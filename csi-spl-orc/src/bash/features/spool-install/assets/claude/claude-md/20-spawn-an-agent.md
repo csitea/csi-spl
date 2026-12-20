@@ -23,6 +23,15 @@ kind and let the per-kind main and backup vendors decide:
 
 The backup vendor takes over after 2 failed tries of the main on the same task.
 
+**Vendor-out fallback chain** (owner order, 2026-12-17, t1 `45c362c9`, msgs
+`27448ba2` and `257dda42`, "for 1000 time"; also in the settings): **when grok
+is out, use agy; when agy is out, use claude.** Never place, re-place or let
+a spawn go to a vendor that is out of quota or switched off. Before placing any
+seat, check the vendor is live (its quota line in a pane, the settings'
+kinds-off / paused lists); a grok placement while grok is out is re-placed on
+agy, an agy placement while agy is out on claude. The data rule still holds: a
+`secret`-class seat never goes to agy, so for it grok-out falls to claude.
+
 **PRIO-01 means first, and alone** (owner order, 2026-12-17: "DO NOT ENTER
 INTO THE QUEUE live anything which is not 1 IF THERE ARE PRIO-01 Not
 started"). While ANY prio-01 row is not started (queued on any box, held

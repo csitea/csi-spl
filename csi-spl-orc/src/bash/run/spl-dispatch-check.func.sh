@@ -306,7 +306,7 @@ spl_dispatch_check_tenant() {
   for fb in $boxes; do
     for a in $(spl_dispatch_od_ids); do
       spl_dispatch_seat_on "$data" "$fb" "$a" >/dev/null && continue
-      if spl_dispatch_box_runs "$fb" "$a"; then unseated+=" $a@$fb"; else notrun+=" $a@$fb"; fi
+      if (( ${SPL_DISPATCH_READ_PARTIAL:-0} )) || spl_dispatch_box_runs "$fb" "$a"; then unseated+=" $a@$fb"; else notrun+=" $a@$fb"; fi
     done
   done
   for ch in $(sed -n 's/^hon|//p' <<<"$data"); do
@@ -349,11 +349,17 @@ spl_dispatch_check_tenant() {
 # do_spl_dispatch_check's tenant rows: every workspace's channels and roster
 # are read first (the ONE read spl_dispatch_with_subs makes), then each
 # workspace is judged in order, so spl_dispatch_box_runs sees every roster.
+# A workspace that failed to read (no file) makes the read partial: then no
+# missing OD id is judged "not run", it stays unseated, a GAP (SPL-8630; the
+# twin of SPL-8597 W1 in subscribe). The flag is local to this call.
 spl_dispatch_check_tenants() {
-  local t rc=0 dir
+  local t rc=0 dir SPL_DISPATCH_READ_PARTIAL=0
   dir="$(mktemp -d)" || return 1
   SPL_DISPATCH_SEEN_DIR="$dir"
   spl_dispatch_with_subs spl_dispatch_seen_tenant || rc=1
+  for t in $DISPATCH_TENANTS; do
+    [[ -f "$dir/$t.txt" ]] || SPL_DISPATCH_READ_PARTIAL=1
+  done
   for t in $DISPATCH_TENANTS; do
     [[ -f "$dir/$t.txt" ]] || continue
     spl_dispatch_check_tenant "$t" "$(cat "$dir/$t.txt")" || rc=1

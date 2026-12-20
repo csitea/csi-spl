@@ -85,7 +85,8 @@ export function fleetLanesOf(body) {
     /* 3.31 (SPL-6817): a queued row's ask, its place in the placer's line
        (n of queueLen, the numbers do_spl_spawn_queue prints), its class, its
        discussion; prioSet = this reader may set that discussion's priority,
-       else prioLock says why not */
+       else prioLock says why not; prioVia 'ask' (SPL-8677): the control
+       sets the ask's own priority instead */
     askId: str(l.ask_id),
     position: int(l.position),
     queueLen: int(l.queue_len),
@@ -93,6 +94,7 @@ export function fleetLanesOf(body) {
     discussion: str(l.discussion),
     prioSet: l.prio_set === true,
     prioLock: QUEUE_PRIO_LOCKS.includes(str(l.prio_lock)) ? str(l.prio_lock) : '',
+    prioVia: str(l.prio_via) === 'ask' ? 'ask' : '',
     /* 3.32 (SPL-6827): an ended lane's landed commit (done, feature) and the
        release that carries it (feature); '' for none */
     landedSha: SHA_RE.test(str(l.landed_sha)) ? str(l.landed_sha) : '',
@@ -145,7 +147,18 @@ export function lanePositionText(lane) {
 
 /** Whether the row's prio is a control for this reader: a queued or open row the hub opened, never a role seat. */
 export function lanePrioSettable(lane) {
-  return (laneState(lane) === 'queued' || laneOpen(lane)) && !lane.roleSeat && lane.prioSet === true && !!lane.discussion
+  return (laneState(lane) === 'queued' || laneOpen(lane)) && !lane.roleSeat && lane.prioSet === true && (!!lane.discussion || lanePrioViaAsk(lane))
+}
+
+/**
+ * SPL-8677 (owner HUM-10, t1 5f8f3c32, msg 801c58c3): a queued row whose
+ * discussion is another workspace's topic, opened to an admin of the
+ * operator workspace (prio_via ask): its control sets the request's own
+ * priority, PUT /v1/operator/fleet-asks/{ask_id}/priority, not its
+ * discussion's.
+ */
+export function lanePrioViaAsk(lane) {
+  return laneState(lane) === 'queued' && lane.prioVia === 'ask' && !!lane.askId
 }
 
 /* ---- spec 179 3.4 (SPL-7196; owner HUM-10, t1 8ed88c16: "the status
@@ -203,6 +216,7 @@ export function lanePrioHeld(lane, n) {
 export function lanePrioTitleKey(lane) {
   if (laneState(lane) === 'queued') {
     if (!lane.prioSet && lane.prioLock) return 'monitoring.lanes.prio_lock_' + lane.prioLock
+    if (lanePrioViaAsk(lane)) return 'monitoring.lanes.prio_via_ask'
     return QUEUE_PRIO_SOURCES.includes(str(lane.prioritySource)) ? 'monitoring.lanes.prio_source_' + lane.prioritySource : null
   }
   if (laneOpen(lane) && !lane.prioSet && lane.prioLock) {
@@ -774,7 +788,7 @@ export function mockFleetLanes(store = mockStore(), now = new Date(), prios = {}
   if (mode === 'prio') {
     for (const l of out.lanes) Object.assign(l, l.priority ? { priority_source: 'issue' } : { priority: 3, priority_source: 'owner_default' })
   }
-  if (mode === 'queue') out.lanes.push(...mockQueuedRows(ago, prios))
+  if (mode === 'queue' || mode === 'queueask') out.lanes.push(...mockQueuedRows(ago, prios, mode === 'queueask'))
   if (mode === 'pipeline') out.lanes.push(...mockEndedRows(ago, Number(ended)))
   if (mode === 'liveprio') out.lanes = mockLivePrioRows(ago, prios)
   /* spec 179 3.4: the hub stores paused on an open lane of a paused discussion */
@@ -810,6 +824,8 @@ function mockLivePrioRows(ago, prios) {
 
 /** The queue mode's other workspace's topic (a uuid the mock workspace does not hold). */
 const LANES_MOCK_FAR_TOPIC = '0b0c0d0e-1111-4222-8333-444455556666'
+/** The queue mode's ask on that topic. */
+const LANES_MOCK_FAR_ASK = '6a1e0c55-0000-4000-8000-000000000002'
 
 /**
  * 3.31 (SPL-6817): the queue mode's three queued asks as the hub sends them,
@@ -817,19 +833,25 @@ const LANES_MOCK_FAR_TOPIC = '0b0c0d0e-1111-4222-8333-444455556666'
  * longest wait): one on the mock topic the admin may set (its discussion's
  * prio from `prios`, the mock's set priorities, else the default 3), one on
  * another workspace's topic at 2, one with no discussion at its own 1.
+ * `viaAsk` (the queueask mode, SPL-8677): the other workspace's row is open
+ * to the admin through its ask (prio_via ask), at its own priority once set.
  * @param {(s: number) => string} ago
  * @param {Record<string, number>} prios
+ * @param {boolean} [viaAsk]
  */
-function mockQueuedRows(ago, prios) {
+function mockQueuedRows(ago, prios, viaAsk = false) {
   const set = Number(prios && prios[LANES_MOCK_TOPIC])
   const mine = set >= 1 && set <= 5 ? { priority: set, priority_source: 'discussion' } : { priority: 3, priority_source: 'default' }
+  const farOwn = Number(prios && prios['ask:' + LANES_MOCK_FAR_ASK])
+  const far = !viaAsk ? { priority: 2, priority_source: 'discussion', prio_lock: 'other_workspace' }
+    : { ...(farOwn >= 1 && farOwn <= 5 ? { priority: farOwn, priority_source: 'own' } : { priority: 2, priority_source: 'discussion' }), prio_set: true, prio_via: 'ask' }
   const row = (o) => ({ agent_id: '', agent_box: '', state: 'queued', topic_title: '', issues: [], last_active: '', workspace: 'mock', workspace_name: LANES_MOCK_WORKSPACE, ...o })
   const rows = [
     row({ ask_id: '6a1e0c55-0000-4000-8000-000000000001', vendor: 'claude', scope: 'Lanes: queued requests with their position', class: 'feature',
       topic_id: LANES_MOCK_TOPIC, topic_title: LANES_MOCK_TOPIC_TITLE, topic_channel: 'monitoring', discussion: LANES_MOCK_TOPIC,
       issues: [{ key: 'SPL-6817', status: 'wip', priority: 3 }], ...mine, prio_set: true, updated_at: ago(3000), age_s: 3000 }),
-    row({ ask_id: '6a1e0c55-0000-4000-8000-000000000002', vendor: 'agy', scope: 'Review the locale text of another workspace', class: 'bug',
-      topic_id: LANES_MOCK_FAR_TOPIC, discussion: LANES_MOCK_FAR_TOPIC, priority: 2, priority_source: 'discussion', prio_lock: 'other_workspace',
+    row({ ask_id: LANES_MOCK_FAR_ASK, vendor: 'agy', scope: 'Review the locale text of another workspace', class: 'bug',
+      topic_id: LANES_MOCK_FAR_TOPIC, discussion: LANES_MOCK_FAR_TOPIC, ...far,
       workspace: 'w2', workspace_name: 'Other workspace', updated_at: ago(2400), age_s: 2400 }),
     row({ ask_id: '6a1e0c55-0000-4000-8000-000000000003', vendor: 'claude', scope: 'CI: the e2e job reads the generated bundle', class: 'ci',
       topic_id: '', discussion: '', priority: 1, priority_source: 'own', prio_lock: 'no_discussion', updated_at: ago(600), age_s: 600, wait: 'grok weekly limit' }),

@@ -102,6 +102,8 @@ declare module '~/utils/spool-client.mjs' {
     removeTopicTag(taskId: string, slug: string): Promise<import('./spool').TopicTagsChange>
     /** spec 150 B7: PUT /v1/topics/{task_id}/priority */
     setTopicPriority(taskId: string, priority: number): Promise<{ task_id: string, priority: number, set_by: string, set_at: string }>
+    /** spec 153 3.31 (SPL-8677): PUT /v1/operator/fleet-asks/{ask_id}/priority */
+    setFleetAskPriority(askId: string, priority: number): Promise<{ ask: Record<string, unknown> }>
     me(): Promise<Record<string, unknown> | null>
     mockChannelOrder(): string[] | null
     setChannelOrder(ids: string[]): Promise<{ channel_order: string[] | null }>

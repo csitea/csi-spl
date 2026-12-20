@@ -1,0 +1,205 @@
+# Spec 212: Message-Level Tags and Issue-ID Auto-Tagging
+
+**Status**: Draft for owner review
+**Issue**: `SPL-8760` (Epic: `SPL-23`)
+**Spec number**: `212` (claimed via `do_spl_numbered_id_check NUMBERED_ID_CMD=next`)
+**Builds on**: [196 topic tags](../196-topic-tags/spec.md) (`topic_tags`, `topic_tag_links`, `topic_tag_stamps`, `NormalizeTopicTag`, tag-chip UX, `tag:` search), [039 spool issues](../039-spool-issues/spec.md) (workspace issue keys, issue modal Discussion tab), [197 universal search](../197-universal-search-results/spec.md), [209 Views](../209-wui-views-section/spec.md).
+
+---
+
+## 0. Decision: New spec `212-message-tags` vs amending `196-topic-tags`
+
+This work is placed in a **new spec folder (`212-message-tags`)** rather than amending `196-topic-tags`:
+
+1. Spec 196 already covers `T1..T9` plus two deltas (`v0.5`, `v0.6`), and its decided rows must remain untouched:
+   `wc -l csi-spl-doc/specs/196-topic-tags/spec.md` -> 863
+2. Message-level tags introduce a new object unit (`msg_id`), automatic content-derived tagging on message write and edit with strict parse-boundary and cross-workspace isolation rules, cross-topic message-card filtering inside the discussion view, and mirrored comment entries in the issue modal's Discussion tab (spec 039).
+3. Spec 212 reuses spec 196's tag tables (`topic_tags`, `topic_tag_links`, `topic_tag_stamps`), normalisation (`NormalizeTopicTag`), chip styling, and `tag:` search infrastructure without duplicating them.
+
+---
+
+## 1. Owner's words (HUM-10, t1 `6e0c6a0c`, verbatim) and scope
+
+- msg `124324d7-be5e-4b1e-93b0-af840c282a8f`: *"tags filtering in the topics's msgs"*
+- msg `f9e9d3d0-fe47-4cb8-8ea7-ab1d0596ddff`: *"from now one each msg card when mentioning an workspace issue-id should add this msg ID as a msg card tag"*
+- msg `a14da2d7-0142-4aa8-a99c-05f69e5a87d4` (form `a96d7a2e`): *"Answer: C — Something else: I describe it here"*
+- msg `1f35bf82-1566-46ee-9957-17e740a87387`: *"we have to add the capability to add tags on the msg level as well , but the ui for this later on , the first way to add the tags will be to add them automatically when the issues-id is in the content of the msg card"*
+- msg `e0410b8d-36f6-4763-a8fd-5fe41e395084`: *"And the tags will be show on the current tags place , but when one clicks on that tag ONLY the msg cards having this tag will be shown in the discussion , all of the rest of the tags which do not have will not be shown , and if there are multiple topics sharing the same issue id in their content all of them should be shown"*
+- msg `ee338bf5-d3b0-4e12-84e5-6bafc2ed2aed`: *"so in a way those issues-id based tags should work almost the same as the current tags of the topics , but will filter all of the msg catds which do not have them in their content"*
+- msg `a30f3118-d2b2-44cc-91e9-adb5d262635d`: *"in this way the users will be able to filter only card msgs for certain issues only by iltering them"*
+- msg `9b37ec8e-948c-4f88-a2d7-d0de1613c86b`: *"also eahc card msg having the issue-id will be shown in the same chronological order in the issues discussion place"*
+- msg `82052619-6b1a-4b77-953c-3a13865682b6`: *"as comments in the issues modal diaglog here"* (screenshot of the `SPL-8760` issue dialog, Discussion tab showing `"No comments yet."` above the Comment box).
+
+### Scope and readings
+
+1. **General message-level tags (base)**: Storage and API support arbitrary normalised tags on any single message (`msg_id`), not only issue keys.
+2. **Manual message-tag UI comes later**: Adding or editing tags on a message by hand in the UI is deferred to a later build row (`M5`), not built now.
+3. **First tag source built now**: Automatic tagging when a valid workspace issue id appears in a message card's content.
+4. **Reading of *"this msg ID"* (`f9e9d3d0`)**: Read as **the mentioned workspace issue id** (e.g. `SPL-8760` -> tag slug `#spl-8760`), not the message's own UUID. This matches `ee338bf5` (*"those issues-id based tags"*) and `a30f3118` (*"filter only card msgs for certain issues"*). The alternative is placed in Section 7 (Q1).
+5. **Reading of *"all of the rest of the tags which do not have"* (`e0410b8d`)**: Read as **all of the rest of the message cards that do not carry that tag** are hidden; only the matching cards remain shown.
+
+---
+
+## 2. What exists today
+
+- **Global tag tables** (`csi-spl-rdb/src/sql/postgres/spool-hub/0328_topic_tags.sql` and `0383_global_tags_docs_events.sql`): `topic_tags` holds the workspace's canonical NFC lowercase slugs; `topic_tag_links` links `(tenant_id, task_id, tag_id)` with `kind IN ('topic', 'doc', 'event')`; `topic_tag_stamps` holds per-object lock and delta timestamps.
+  `grep -c "topic_tag_links" csi-spl-rdb/src/sql/postgres/spool-hub/0383_global_tags_docs_events.sql` -> 11
+- **Topic tag UI**: `TopicTagsBar.vue` sits in `.topic-head__row2` of `csi-spl-wui/src/components/TopicPane.vue` and `csi-spl-wui/src/components/LiveTopicPane.vue`. `csi-spl-wui/src/components/MessageCard.vue` renders read-only tag chips (`data-testid="topic-tag-chips"`) on topic cards (`is_parent !== 0`).
+  `grep -c "topic-tag-chips" csi-spl-wui/src/components/MessageCard.vue` -> 1
+- **Issue-key linkification in WUI**: `csi-spl-wui/src/utils/issue-key-links.mjs` (`keyRe` at line 38, `PROTECT_RE` at line 30, `linkifyIssueText` at line 82) already converts `<PREFIX>-<n>` in message bodies into `/issues?issue=<KEY>` links while leaving fenced code blocks, markdown links, bare URLs, another workspace's prefix, and keys past `last_number` as plain text.
+  `grep -c "export function linkifyIssueText" csi-spl-wui/src/utils/issue-key-links.mjs` -> 1
+- **Issue modal Discussion tab**: `csi-spl-wui/src/pages/issues.vue` (`#issues-talk-panel-discussion`) renders `comments` as `MessageCard` components above the Comment box (`data-test="issues-comment-input"`).
+  `grep -c "issues-comment-empty" csi-spl-wui/src/pages/issues.vue` -> 1
+- **Views (spec 209)**: `csi-spl-doc/specs/209-wui-views-section/spec.md` reads `topic_tags` via `GET /v1/view/topic-tags?kinds=all` and runs `tag:<slug>` searches. Message-level tags reuse the same `topic_tags` and `topic_tag_links` store, so Views requires no second tag store.
+
+---
+
+## 3. Store, RLS, and lifecycle
+
+### 3.1 Schema extension (forward-only migration)
+
+Claim the next migration number with `do_rdb_migration_next`:
+
+1. Widen `topic_tag_links_kind` on `topic_tag_links`:
+   `kind IN ('topic', 'doc', 'event', 'message')`.
+   For `kind = 'message'`, `task_id` holds `messages.msg_id`.
+2. Widen `topic_tag_links` primary key to `(tenant_id, task_id, tag_id, kind)` (from `(tenant_id, task_id, tag_id)` in `0328_topic_tags.sql`), and add `kind text NOT NULL DEFAULT 'topic' CHECK (kind IN ('topic', 'doc', 'event', 'message'))` to `topic_tag_stamps` with primary key `(tenant_id, task_id, kind)` (from `(tenant_id, task_id)`).
+   Why: cards stored with `msg_id = task_id` (`public_notice.go`, `issue_backlog.go`, `fleet_tokens.go`, and message-rooted topics in `live.ts`) must be able to hold the same slug as both a `kind = 'topic'` tag and a `kind = 'message'` tag in either order without PK collision, and a `kind = 'message'` stamp lock must not contend with or delete the `kind = 'topic'` stamp row.
+3. Add a `source` column on `topic_tag_links` with a constant default (catalogue-only, zero table rewrite):
+   `source text NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'auto_issue'))`.
+   Why: when a message is edited and an issue key is removed from its body, only `source = 'auto_issue'` links for that `msg_id` are reconciled; any `source = 'manual'` link added via the API or future `M5` UI is untouched.
+4. Add a partial/composite index on `topic_tag_links (tenant_id, kind, tag_id, task_id)` so message-tag lookups and issue-comment mirrors do not scan topic/doc/event rows.
+5. Keep existing `topic_tags`, `topic_tag_links`, and `topic_tag_stamps` `FORCE ROW LEVEL SECURITY` policies (`tenant_scope` + `operator_scope`) and `change_stamp` triggers unchanged. Every topic/doc/event query continues to filter `kind = 'topic'` (or its own kind), and `topicTagLinkTx` / stamp locks pass `kind` explicitly.
+
+### 3.2 Normalisation, cap, and lock order
+
+- **Normalisation**: All message tags (manual and auto-extracted) pass through `store.NormalizeTopicTag` (spec 196 2.3: NFC, trimmed, leading `#` stripped, lowercase, whitespace/dash runs collapsed to `-`). An issue key `SPL-8760` becomes slug `spl-8760`.
+- **Cap**: At most 10 tags per message (`kind = 'message'`), matching spec 196 2.3. Auto-extraction takes distinct valid issue keys in first-appearance order up to the remaining capacity after any `manual` tags on that message.
+- **Lock order**: All tag writes, edit reconciliations, and orphan prunes follow spec 196 2.3 lock order (`topic_tag_stamps` row for `(tenant_id, msg_id, 'message')` locked first—isolated from `(tenant_id, task_id, 'topic')` even when `msg_id = task_id`—then `topic_tags` rows in `tag_id` order with `FOR UPDATE` before orphan deletion).
+
+### 3.3 Write, edit, delete, and who sees the tag
+
+- **New messages ("from now on")**: On message insert (human WUI post, `spool send`, MCP `spool_send`, or hub `POST /v1/messages` — **agents' messages too**), the hub extracts valid workspace issue keys from `body` and writes `kind = 'message', source = 'auto_issue'` links in the same transaction under `(tenant_id, msg_id, 'message')`. Because both `topic_tag_links` and `topic_tag_stamps` key on `kind`, a `msg_id = task_id` card that already holds `kind = 'topic'` tag `spl-N` succeeds and keeps both links (and the reverse order also succeeds). Historical messages are not back-filled unless Q2 decides otherwise.
+- **Edits**: On `ApplyEdit`, the hub re-extracts issue keys from the new `body`, adds newly mentioned keys (`source = 'auto_issue'`), deletes `source = 'auto_issue'` links whose key is no longer present, updates `topic_tag_stamps`, and prunes orphaned `topic_tags`.
+- **Deletes / Archives / Channel moves**: Deleting a message (`DeleteMessage`) removes its `kind = 'message'` links and `(tenant_id, msg_id, 'message')` stamp row and prunes orphan `topic_tags`; `DeleteTopic` removes `kind = 'topic'` for `task_id` and `kind = 'message'` for the topic's messages. Channel move (`csi-spl-api/src/go/spool-hub-api/internal/channelmove/catalogue.go`) includes `@msgs` in `topic_tag_links` `rewrittenTables` so reply/message tags are relinked to `<DST>` rather than left behind in `<SRC>`. Archived topics/messages keep their links in DB but are excluded from live views unless archived views are explicitly requested.
+- **Visibility & RLS (who sees the tag)**: A caller (human or agent) sees a message's tags, filtered message cards, and mirrored issue-dialog comments **only** if they pass the read door (`canReadTopic` / `readerDoor`) for that message's topic (`messages.task_id`) in that `tenant_id`. Messages in private channels the caller is not a member of, DMs the caller is not a party to, or box-locked / demo-moderated topics are never returned and never counted.
+
+---
+
+## 4. Issue-key extraction and parse boundary rules
+
+### 4.1 Which keys count
+
+A token in a message body produces an `auto_issue` tag **if and only if** all of the following hold:
+
+1. **Workspace prefix match**: The prefix matches the workspace's own configured issue prefix (from `issue_counters` for `tenant_id`, case-insensitive on input, stored as lowercase slug).
+2. **Exists in this workspace & not deleted**: A row exists in `issues` with the same `tenant_id`, matching key, and `deleted_at IS NULL`.
+   - An issue key belonging to **another workspace** (even with the same prefix, or a foreign prefix like `CSI-35` in `t1`) is **never** tagged and **never** leaked.
+   - A **deleted issue** (`deleted_at IS NOT NULL`) is **never** tagged. If an issue is soft-deleted later, its `auto_issue` links are removed and orphan tags pruned.
+   - An uncreated or out-of-range number (e.g. `SPL-999999`) is **never** tagged.
+3. **Not inside protected ranges**: Fenced code blocks (```` ```...``` ````), markdown links (`[text](url)`), and bare URLs (`https://...`, `http://...`, `www....`, e.g. `https://spool-hub.ai/issues?issue=SPL-12`) are skipped. Inline code spans are skipped *unless* the entire inline span is a single issue key (e.g. `` `SPL-12` `` counts, matching `csi-spl-wui/src/utils/issue-key-links.mjs:115`, whereas `` `git commit -m "SPL-12"` `` does not).
+
+### 4.2 Boundary regex and test table
+
+Because extraction finds tokens inside prose rather than matching a whole string, the pattern is not `^...$` anchored; instead it enforces strict left/right boundary assertions (matching `keyRe` in `csi-spl-wui/src/utils/issue-key-links.mjs:38`):
+
+```text
+(?<![0-9A-Za-z_\-/.#@])<PREFIX>-[1-9][0-9]{0,8}(?![0-9A-Za-z_\-/@]|\.[0-9A-Za-z])
+```
+
+Note the `[1-9][0-9]{0,8}` rule: leading-zero numbers like `SPL-012` do not match, and `SPL-12` never partially matches `SPL-123`.
+
+| Case | Input | Expected extracted keys (workspace prefix `SPL`, `SPL-12` & `SPL-123` exist) |
+|---|---|---|
+| Exact key | `See SPL-12 for details` | `["spl-12"]` |
+| Boundary `SPL-12` vs `SPL-123` | `SPL-123 and SPL-12` | `["spl-123", "spl-12"]` |
+| Prefix neighbours | `XSPL-12 1SPL-12 foo/SPL-12 @SPL-12` | `[]` |
+| Suffix neighbours | `SPL-12a SPL-12_bar SPL-12.js SPL-12-foo` | `[]` |
+| Trailing punctuation | `Done (SPL-12). Also SPL-12, SPL-12:` | `["spl-12"]` |
+| Digits / leading zero | `SPL-012 SPL-12abc` | `[]` |
+| Empty body | `""` | `[]` |
+| Quotes inside quotes | `"see \"SPL-12\"" and 'SPL-123'` | `["spl-12", "spl-123"]` |
+| Trailing newline | `"SPL-12\n"` and `"SPL-12\r\n"` | `["spl-12"]` |
+| Code fence / URL | ```` ```\nSPL-12\n``` https://x/SPL-12 ```` | `[]` |
+| Standalone inline code | `` `SPL-12` `` vs `` `fix SPL-12 now` `` | `["spl-12"]` vs `[]` |
+
+---
+
+## 5. Hub API, search, and WUI behaviour
+
+### 5.1 Hub API & live frames
+
+- **Message tags CRUD (base capability)**:
+  - `GET /v1/messages/{msg_id}/tags` returns `{"tags": [{"slug": "...", "source": "auto_issue|manual"}]}` (read door on message's topic; `404` otherwise).
+  - `POST /v1/messages/{msg_id}/tags` `{"tag": "..."}` and `DELETE /v1/messages/{msg_id}/tags/{slug}` (session + `notes.send` + billing + demo check + read door; `400 bad_tag`, `404 not_found`, `409` if attempting to delete an `auto_issue` tag directly).
+- **Filtered message reads**:
+  - `GET /v1/topics/{task_id}/messages?tag=a,b` (optional filter on topic messages) and `GET /v1/view/messages?tag=a,b` (cross-topic filtered message cards across all readable topics in the workspace, ordered chronologically `ts ASC, msg_id ASC`, AND-combined by default, max 10 tags).
+  - Each returned message carries `tags: [...]` (slugs) and, on cross-topic reads, `topic_title` and `channel` so the WUI can label its source topic.
+- **Issue Discussion tab feed (new route)**:
+  - `GET /v1/issues/{ref}/comments` (new hub route, replacing `getTopic(issue.task_id)` in `useIssueComments.ts`) returns the issue's own comments merged in chronological order (`ts ASC, msg_id ASC`) with all readable `kind = 'message'` cards tagged with `lower(issue.key)`, deduplicated by `msg_id` so one message never appears twice (an issue-topic comment that mentions its own issue key is kept once as a native comment, not duplicated as a mirror).
+  - Mirrored entries carry `mirrored: true`, `source_task_id`, `source_topic_title`, `source_channel`. They are **read-only mirrored entries** (not copied as real comment rows), so edits/deletes on the source message update the feed automatically and private-channel RLS is never bypassed.
+- **Live WS frame**:
+  - `message_tags` `{ tenant_id, task_id, msg_id, tags }` fanned out through `fanoutTopic` (only to sockets allowed to read `task_id`).
+- **Search (`tag:` and `issue:` in `/search`)**:
+  - Extend `search.OpTag` (`tag:`) to also apply to `TypeMessage`, joining `topic_tag_links` (`kind = 'message'`) under the message read door.
+  - Add `issue:<KEY>` operator in `search` grammar matching messages (and topics/issues) carrying that issue key tag/key, normalised and checked against the workspace.
+
+### 5.2 WUI behaviour
+
+- **Where tags show (`e0410b8d`, `ee338bf5`)**:
+  - Message cards render their `#slug` chips in the card's existing tag-chips slot (`MessageCard.vue` `data-testid="topic-tag-chips"`), reusing spec 196's chip styling. Lift the `is_parent !== 0` gate for message tags and key message tag chips by `msg_id` (while topic tags remain keyed by `task_id` on `is_parent !== 0` cards).
+- **Click behaviour**:
+  - Clicking a message tag chip (e.g. `#spl-8760`) activates the **message-tag filter**:
+    - In the open discussion, **only** message cards carrying that tag are shown; all other cards are hidden.
+    - When multiple topics in the workspace have readable message cards carrying that tag, the filtered view displays the matching cards from **all** of those topics in chronological order, each showing a source-topic pill (`#channel · Topic title`) that navigates to that card in its topic.
+    - A filter bar at the top of the message list shows the active tag chip(s), a **Clear filter** button (and `Escape` shortcut) to restore the normal topic view, and an **"Open issue"** link when the tag corresponds to a workspace issue.
+  - Clicking an inline `SPL-8760` link in the message body (`issue-key-links.mjs`) continues to open `/issues?issue=SPL-8760`.
+- **Issue modal Discussion tab (`9b37ec8e`, `82052619`)**:
+  - `csi-spl-wui/src/composables/useIssueComments.ts` loads the Discussion tab from `GET /v1/issues/{ref}/comments` (instead of `getTopic(issue.task_id)`), keeping `subscribe(issue.task_id)` and posting to `issue.task_id` unchanged; `csi-spl-wui/src/pages/issues.vue` (`#issues-talk-panel-discussion`) renders the merged, `msg_id`-deduplicated chronological list above the Comment box.
+  - Each mirrored card shows its source topic pill (`#channel · Topic title`, linking to `/t/<task_id>#<msg_id>`) and omits edit/delete controls (editing/deleting happens at the source message).
+  - `IssueDiscussions` (linked topics panel) remains unchanged: it links whole topics to an issue, whereas mirrored comments surface individual message cards mentioning the issue key from *any* topic.
+- **Manual message-tag UI (`M5`, later)**:
+  - Not built in `M1..M4`. Later adds "Edit tags" to `MessageCard` menu (`msg-menu.mjs`) and an inline tag editor for `kind = 'message', source = 'manual'` tags.
+
+---
+
+## 6. Build rows (`M1..M5`, one small lane each)
+
+All rows follow the repo's clean-code limits (`csi-spl-doc/doc/md/developer-guide.md` section 2.2) and land with red-then-green tests (`PRE_PUSH_TIER=full` for store/hub, unit + e2e + 19-locale GCT for WUI).
+
+| Row | Scope | Key files | Depends on | Done test & Red control |
+|---|---|---|---|---|
+| **M1** | **Message-level tag storage + general API**: `rdb` migration (widen `topic_tag_links` PK to `(tenant_id, task_id, tag_id, kind)` and `topic_tag_stamps` PK to `(tenant_id, task_id, kind)`, add `'message'` kind, `source` column, index), `store` CRUD + RLS + lock order + `DeleteMessage`/`DeleteTopic` cleanup + `channelmove/catalogue.go` (`@msgs` in `topic_tag_links` `rewrittenTables` so channel moves carry reply/message tags), `GET/POST/DELETE /v1/messages/{msg_id}/tags`, `message_tags` WS frame | `rdb/<NNNN>_message_tags.sql`, `api/internal/store/topic_tags*.go`, `api/internal/channelmove/catalogue.go`, `api/internal/hub/message_tags.go`, `openapi.json` | — | `PRE_PUSH_TIER=full`: add/remove/cap-10/RLS/cross-tenant/`fanoutTopic` read-door, plus `msg_id = task_id` card holding both `topic` tag `spl-N` and `message` tag `spl-N` in either order + stamp isolation + channel move; **Red**: keep PK without `kind` so the second write fails, or drop `canReadTopic` so private-channel `GET` returns 200 instead of 404 |
+| **M2** | **Auto-tagging from workspace issue ids on write & edit**: anchored extractor (`4.2`), workspace-only & `deleted_at IS NULL` check, code/URL protection, write + `ApplyEdit` reconciliation (preserving `manual` tags), agent messages | `api/internal/store/message_issue_tags.go`, `messages_postgres.go`, `message_edit_postgres.go`, `message_issue_tags_test.go` | M1 | `PRE_PUSH_TIER=full`: parse-boundary table (`4.2`), foreign-workspace key, deleted issue, edit add/remove preserving manual tags, agent send; **Red**: unanchor `SPL-12` vs `SPL-123` or drop `deleted_at IS NULL` so boundary/deleted test fails |
+| **M3** | **WUI message tag chips + discussion & cross-topic filter**: lift `is_parent !== 0` gate for message tags & key chips by `msg_id` (`MessageCard.vue`), click-to-filter hiding non-matching cards and showing matching cards across all readable topics with source-topic pill & clear bar, `GET /v1/view/messages?tag=...`, i18n (19 locales + GCT) | `api/internal/hub/message_tags.go`, `wui/components/MessageCard.vue`, `TopicPane.vue`, `LiveTopicPane.vue`, `stores/topic-tags.ts`, `i18n/locales/*.json`, `tests/e2e/message-tags-filter.test.mjs` | M2 | `typecheck` + `do_spl_lang_review_gct` + e2e (1440 px & 390 px: click `#spl-8760`, non-matching cards hidden, cross-topic cards shown, clear restores topic); **Red**: omit cross-topic merge so second topic's card is missing |
+| **M4** | **Issue modal mirrored comments + `/search` (`tag:` & `issue:`)**: new `GET /v1/issues/{ref}/comments` with `msg_id` dedupe and chronological merge, `useIssueComments.ts` + read-only mirrored cards in `pages/issues.vue`, `OpTag` on `TypeMessage` + `issue:` operator in `search` + WUI omnibox | `api/internal/hub/issues.go`, `api/internal/search/*`, `wui/composables/useIssueComments.ts`, `wui/pages/issues.vue`, `wui/utils/search.mjs`, `tests/e2e/issue-mirrored-comments.test.mjs` | M2 | `PRE_PUSH_TIER=full` + e2e: mirrored card appears in chronological order in issue Discussion tab, an issue-topic comment whose body is `SPL-N` appears once, updates on edit/delete, private-channel card hidden from non-member; `tag:` / `issue:` search hits; **Red**: omit `msg_id` dedupe so self-referencing comment appears twice, or drop read door so private-channel card leaks |
+| **M5** *(later)* | **Manual message-tag UI**: "Edit tags" in `MessageCard` menu (`msg-menu.mjs`) and inline tag editor for `source = 'manual'` tags | `wui/components/MessageCard.vue`, `wui/utils/msg-menu.mjs`, `i18n/locales/*.json` | M3 | `typecheck` + GCT + e2e add/remove manual tag |
+
+---
+
+## 7. Owner questions (ready-to-post `poll` blocks)
+
+### Q1 — Tag value when a message mentions an issue id (recommend **A**)
+
+```poll
+When a message mentions an issue id (e.g. SPL-8760), what tag should be added to the message card?
+(A) The mentioned issue id (#spl-8760)
+(B) The message's own UUID
+(C) A prefixed tag (#issue-spl-8760)
+```
+
+### Q2 — Historical messages vs new messages only (recommend **A**)
+
+```poll
+Should existing historical messages also be tagged for issue ids, or only new and edited messages from deploy forward?
+(A) New and edited messages from deploy forward only ("from now on")
+(B) Back-fill all existing historical messages too
+```
+
+### Q3 — Combining multiple issue tags in the filter (recommend **A**)
+
+```poll
+When filtering message cards by more than one issue tag, how should multiple tags combine?
+(A) AND — show only cards carrying every selected tag (same as topic tags)
+(B) OR — show cards carrying any of the selected tags
+```

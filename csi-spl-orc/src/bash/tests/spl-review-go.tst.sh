@@ -390,6 +390,15 @@
 #        a real test-column or Do test in the same brief missing from
 #        ran:/read: -> rc 12, and a test after the sentence's `. ` or `; `
 #        or beside a parenthesized `(out-of-scope: ...)` -> rc 12.
+#    61. a held message is checked again until its condition clears
+#        (SPL-8755; SPL-8655's GO went by hand): RED CONTROLS rc 6 held past
+#        REVIEW_GO_VERIFY_WAIT, then the review-verified note -> the next
+#        tick sends the one GO; rc 10 (WAIT), then the awaited seat retires
+#        with no line -> the one GO; the SPL-8655 pair (CODE rc 6, TESTS rc
+#        10), then CODE's note -> one GO, TESTS deduplicated; a re-check
+#        that still holds sends no second note and logs no second line;
+#        controls: rc 8, rc 6 under REVIEW_GO_REMOTE_VERIFY=0 and a FAIL
+#        stay seen
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -3130,6 +3139,61 @@ r37 c4 ctrl_paren_and_after_holds 1 "$B39"$'- Check A (out-of-scope: skip.tst.sh
 r37 c4 ctrl_out_of_scope_adj_no_colon_holds 1 "$B39"$'- Do not skip out-of-scope checks; run `real.tst.sh`.' "real.tst.sh"
 L37="$L60_SAVED"
 unset R37_CASE
+
+# --- 61. a held message is checked again until its condition clears (SPL-8755) ------------------------------
+# sixtyone <case> <rc> <gos> <holds> [extra test]: the tick's rc 0, the GO count and the holder's note count
+sixtyone() {
+  if (( $2 == 0 )) && [[ $(gos) == "$3" && $(holds) == "$4" ]] && eval "${5:-true}"; then pass "$1"
+  else fail "$1: rc=$2 gos=$(gos) (want $3) holds=$(holds) (want $4) log=$(cat "$LOG" 2>/dev/null) out=$(tail -4 "$T/out")"; fi
+}
+# (a) rc 6: the review-verified note of boxb arrives after the hold (SPL-8655 CODE msg 0cf30b87)
+M=61000000-0000-4000-8000-000000000001
+reset; rm -rf "$T/s/logs"; msg 20261028T115900Z g-111@boxa "$(xline)" $M >/dev/null
+run50 REVIEW_GO_NOW=$LATE; run50 REVIEW_GO_NOW=$LATE
+sixtyone "61. rc 6 held past the verify wait, a later tick still held: the holder told once, one refused line" $? 0 1 \
+  '[[ $(count "$LOG" "review-go $M action=refused rc=6 ") == 1 ]]'
+vnote 20261028T122000Z c-001@boxb $M ok
+run50 REVIEW_GO_NOW=$LATE; run50 REVIEW_GO_NOW=$LATE
+sixtyone "61. RED CONTROL the note arrives after the rc 6 hold -> the next tick sends the one GO, the tick after it nothing" $? 1 1 \
+  '[[ $(count "$LOG" "^PASS ") == 1 ]] && grep -qE "^PASS [^ ]+ $M $TASK c-222 g-111 $SHA$" "$LOG"'
+# (b) rc 10: the seat it waits for retires with no review line (re-placed, case 17) after the WAIT
+M=61000000-0000-4000-8000-000000000002
+reset16; live a-333 c002-x-agy-strings
+msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" $M >/dev/null
+run; run
+sixtyone "61. rc 10 WAIT, a later tick still waits: one WAIT line, the holder told once" $? 0 1 '[[ $(waits) == 1 ]]'
+rm -f "$S/agents/a-333.json"
+run; run
+sixtyone "61. RED CONTROL the awaited seat retires with no line after the WAIT -> the next tick sends the one GO" $? 1 1 \
+  'grep -qE "^PASS [^ ]+ $M $TASK c-222 g-111 $SHA$" "$LOG" && [[ $(waits) == 1 ]]'
+# (c) the SPL-8655 pair: CODE held rc 6 (its log on boxb), TESTS then rc 10 waiting for CODE; the note comes
+M1=61000000-0000-4000-8000-000000000003 M2=61000000-0000-4000-8000-000000000004
+reset16; live a-333 c002-x-agy-strings
+msg 20261028T115800Z a-333@boxa "$(line a-333 agy PASS 'bash csi-spl-orc/src/bash/tests/foo.tst.sh' boxb | sed 's/^review: a-333@boxa /review: a-333@boxb /')" $M1 >/dev/null
+msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" $M2 >/dev/null
+run50 REVIEW_GO_NOW=$LATE; run50 REVIEW_GO_NOW=$LATE
+sixtyone "61. the pair: CODE held rc 6, TESTS rc 10, a later tick: no GO, each told once" $? 0 2 \
+  '[[ $(count "$LOG" "review-go $M1 action=refused rc=6 ") == 1 && $(waits) == 1 ]]'
+vnote 20261028T122000Z c-001@boxb $M1 ok
+run50 REVIEW_GO_NOW=$LATE; run50 REVIEW_GO_NOW=$LATE; run50 REVIEW_GO_NOW=$LATE
+sixtyone "61. RED CONTROL the pair: CODE's note arrives -> one GO, one PASS row, TESTS deduplicated" $? 1 2 \
+  '[[ $(count "$LOG" "^PASS ") == 1 && $(count "$LOG" "review-go $M2 action=dedup ") == 1 ]]'
+# (d) controls: a final verdict stays seen
+M=61000000-0000-4000-8000-000000000005
+reset; rm -rf "$T/s/logs"; msg 20261028T115900Z g-111@boxa "$(xline)" $M >/dev/null
+vnote 20261028T120100Z c-001@boxb $M rc1
+run50 REVIEW_GO_NOW=$LATE; vnote 20261028T122000Z c-001@boxb $M ok; run50 REVIEW_GO_NOW=$LATE
+sixtyone "61. control: rc 8 (line=rc1 from boxb) is final: a later line=ok note sends no GO" $? 0 1 \
+  '[[ $(count "$LOG" "review-go $M action=refused rc=8 ") == 1 ]]'
+M=61000000-0000-4000-8000-000000000006
+reset; rm -rf "$T/s/logs"; msg 20261028T115900Z g-111@boxa "$(xline)" $M >/dev/null
+run50 REVIEW_GO_REMOTE_VERIFY=0; vnote 20261028T120100Z c-001@boxb $M ok; run50
+sixtyone "61. control: REVIEW_GO_REMOTE_VERIFY=0 holds rc 6 as before, never checked again" $? 0 1 \
+  '[[ $(count "$LOG" "review-go $M action=refused rc=6 ") == 1 ]]'
+M=61000000-0000-4000-8000-000000000007
+reset; msg 20261028T115900Z g-111@boxa "$(line g-111 grok FAIL)" $M >/dev/null
+run; run
+sixtyone "61. control: a FAIL (rc 1) is final: one hold note over two ticks" $? 0 1
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

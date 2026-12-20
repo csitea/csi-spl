@@ -34,6 +34,11 @@
 #      c-003's window sends --from c-003; spool-send refuses any other), a
 #      cron job (no proven id) as the recipient; a refused send logs
 #      spool-send's own error lines, not a bare WARN
+#  16. SPL-8731 R7 W1: an alias row is dropped only while its (workspace, box)
+#      rosters another id of that number that is a member of the channel: a
+#      sole g-003@box-b (another box) or a sole a-001@box-a (this box, no
+#      c-001 row) missing #lobby is reported or repaired; both ids of a
+#      number missing it are both reported
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -267,6 +272,36 @@ reset
 drift DRY_RUN=0 TENANT_ID=op WORKSPACE_DRIFT_ROWS_FILE="$T/seatrow" >"$T/o" 2>&1
 grep -qxF '| channel | ws-a | c-001@box-b | not a member of #lobby |' "$T/sent" 2>/dev/null &&
   pass "14. control: the role seat's own row (c-001 on another box) is still reported" || fail "14. control: $(cat "$T/o")"
+
+# --- 16. a sole alias missing a channel is reported (SPL-8731 R7 W1) ---------------------
+# the brief's own rows: g-003 is the only seat 003 on box-b, no c-003 there
+reset
+{ tab ws ws-a t t t; tab fbox box-a; tab fbox box-b; tab pin ws-a box-a; tab pin ws-a box-b
+  tab seat ws-a box-a c-001; tab seat ws-a box-a c-002; tab seat ws-a box-b g-003
+  tab nosub ws-a lobby g-003 box-b; tab ver box-a 1.1.3; tab ver box-b 1.1.3; } >"$T/sole3"
+drift DRY_RUN=0 TENANT_ID=op WORKSPACE_DRIFT_ROWS_FILE="$T/sole3" >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 ]] && grep -qxF '| channel | ws-a | g-003@box-b | not a member of #lobby |' "$T/sent" 2>/dev/null &&
+  pass "16. a sole g-003@box-b (no c-003 there) missing #lobby is reported" || fail "16. sole g-003: rc=$rc $(cat "$T/o")"
+# this box: the workspace rosters a-001 only (no c-001 row) -> repaired here
+reset
+{ cat "$T/green"; tab seat ws-c box-a a-001; tab seat ws-c box-a c-002; tab seat ws-c box-b g-003
+  tab ws ws-c t t t; tab pin ws-c box-a; tab pin ws-c box-b; tab nosub ws-c lobby a-001 box-a; } >"$T/sole1"
+drift WORKSPACE_DRIFT_ROWS_FILE="$T/sole1" >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 ]] && grep -qxF 'PLAN repair channel ws-c a-001@box-a: not a member of #lobby' "$T/o" &&
+  pass "16. a sole a-001@box-a (no c-001 row) missing #lobby is planned for repair" || fail "16. sole a-001: rc=$rc $(cat "$T/o")"
+# both ids of seat 003 on box-b miss #lobby: neither covers the other
+reset
+{ cat "$T/green"; tab seat ws-a box-b c-003; tab nosub ws-a lobby g-003 box-b; tab nosub ws-a lobby c-003 box-b; } >"$T/both3"
+drift DRY_RUN=0 TENANT_ID=op WORKSPACE_DRIFT_ROWS_FILE="$T/both3" >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 ]] && grep -qxF '| channel | ws-a | g-003@box-b | not a member of #lobby |' "$T/sent" 2>/dev/null &&
+  grep -qxF '| channel | ws-a | c-003@box-b | not a member of #lobby |' "$T/sent" 2>/dev/null &&
+  pass "16. c-003 and g-003 on box-b both missing #lobby: both reported" || fail "16. both 003: rc=$rc $(cat "$T/o")"
+# control: covered, c-003 on box-b IS a member of #lobby -> g-003's row stays dropped
+reset
+{ cat "$T/green"; tab seat ws-a box-b c-003; tab nosub ws-a lobby g-003 box-b; } >"$T/cov3"
+drift DRY_RUN=0 TENANT_ID=op WORKSPACE_DRIFT_ROWS_FILE="$T/cov3" >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 && ! -e "$T/sent" && ! -e "$T/repairs" ]] && grep -q '^none$' "$T/o" &&
+  pass "16. control: g-003@box-b covered by a subscribed c-003@box-b stays dropped" || fail "16. covered: rc=$rc $(cat "$T/o")"
 
 # --- 15. the sender, and a refused send (SPL-8731) -------------------------------------
 reset

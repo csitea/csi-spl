@@ -32,7 +32,7 @@
 # @param BOX_OS_CHECK_GIT_TREES (optional) - space-separated trees the shallow
 # @param   step reads; unset: the shared checkout (the parent of this tree's
 # @param   git common dir), its <shared>-desk-cron sibling when it exists, and
-# @param   every `cd <dir> && flock ... desk-cron-checkout.lock` tree of the
+# @param   every `cd <dir> && [d=... &&] flock ... desk-cron-checkout.lock` tree of the
 # @param   running user's crontab; set empty: the step reads none
 # @param BOX_OS_CHECK_TIMEOUT (optional) - seconds per check, default 120
 # @param BOX_OS_CHECK_STATE_DIR (optional) - default <SPL_STATE_DIR or

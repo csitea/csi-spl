@@ -22,7 +22,9 @@
 #      a full one -> OK; red control: the shallow fixture reads shallow
 #  15. SPL-8481: a path git cannot read -> ERROR (not measured)
 #  16. SPL-8481: the default trees: the shared checkout, its -desk-cron
-#      sibling and the crontab's self-updating checkouts, each once
+#      sibling and the crontab's self-updating checkouts, each once, in both
+#      line forms: the new `cd <dir> && d="$(git rev-parse ...)" && flock`
+#      (SPL-8698) and the old `cd <dir> && flock`
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -174,6 +176,7 @@ out="$(run_check DRY_RUN=1 BOX_OS_CHECK_GIT_TREES="$T/nope")"; rc=$?
 mkdir -p "$T/bin" "$T/full-desk-cron"
 {
   echo '#!/bin/sh'
+  echo "echo '*/5 * * * * cd $T/dcnew && d=\"\$(git rev-parse --absolute-git-dir)\" && flock -w 300 \"\$d/desk-cron-checkout.lock\" bash -c x \"\$d\"; y # csi-spl:n'"
   echo "echo '*/5 * * * * cd $T/dc && flock -w 300 \"\$(git rev-parse --absolute-git-dir)/desk-cron-checkout.lock\" sh -c x; y # csi-spl:a'"
   echo "echo '*/5 * * * * cd $T/full-desk-cron && flock -w 300 \"\$(git rev-parse --absolute-git-dir)/desk-cron-checkout.lock\" sh -c x; y # csi-spl:b'"
   echo "echo '# */5 * * * * cd $T/commented && flock -w 300 \"x/desk-cron-checkout.lock\" # csi-spl:c'"
@@ -181,8 +184,10 @@ mkdir -p "$T/bin" "$T/full-desk-cron"
 } >"$T/bin/crontab"
 chmod +x "$T/bin/crontab"
 got="$(env -u BOX_OS_CHECK_GIT_TREES PATH="$T/bin:$PATH" bash -c 'source "$1"; box_os_check_git_trees "$2"' _ "$FUNC_SH" "$T/full")"
-want="$(printf '%s\n' "$T/full" "$T/full-desk-cron" "$T/dc")"
+want="$(printf '%s\n' "$T/full" "$T/full-desk-cron" "$T/dcnew" "$T/dc")"
 [[ "$got" == "$want" ]] && pass "16. default: shared checkout, its -desk-cron, the crontab trees, each once" || fail "16. default trees: [$got]"
+grep -qx "$T/dcnew" <<<"$got" && pass "16. a new-form line (cd && d=... && flock) is among the trees" || fail "16. new-form tree $T/dcnew missing: [$got]"
+grep -qx "$T/dc" <<<"$got" && pass "16. an old-form line (cd && flock) is among the trees" || fail "16. old-form tree $T/dc missing: [$got]"
 got="$(BOX_OS_CHECK_GIT_TREES='' PATH="$T/bin:$PATH" bash -c 'source "$1"; box_os_check_git_trees "$2"' _ "$FUNC_SH" "$T/full")"
 [[ -z "$got" ]] && pass "16. set empty: no tree" || fail "16. empty: [$got]"
 echo "box-os-daily-check: ${fails} failure(s)"

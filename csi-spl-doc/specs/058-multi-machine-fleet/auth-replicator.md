@@ -742,6 +742,15 @@ On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'acct-[0-9a-f]{8}' csi-s
 
 On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'account: .claude.json' csi-spl-cnf/csi-spl/all.env.yaml` -> 1
 
+A third hub-side pin sits in Go, not in the store: the hub audits every
+enroll, trust and revoke under the constant `authReplicaAuditKind`, which
+is `claude`. Trust is per box, the audit table is per kind, so a grok or
+agy box's enroll, trust or revoke is audited as claude today.
+
+On `50d8c65ab32c6bde52f2bd85066809dee6802078` `grep -nF 'const authReplicaAuditKind = ' csi-spl-api/src/go/spool-hub-api/internal/hub/auth_replica.go` -> 53:const authReplicaAuditKind = "claude"
+
+On `50d8c65ab32c6bde52f2bd85066809dee6802078` `grep -cF 'Kind: authReplicaAuditKind' csi-spl-api/src/go/spool-hub-api/internal/hub/auth_replica.go` -> 3
+
 **claude.** Registry slot `env.box.agent_cred_sync.claude.main`. One login
 file. The expiry path is `.claudeAiOauth.expiresAt`. The proof command is
 `claude`. A second slot, `"2"`, is another directory of the same program,
@@ -847,6 +856,11 @@ widens both kind checks. The number comes from `do_rdb_migration_next`.
 Migration 0386 is not edited. The Go test that sets the kind to `other`
 and expects a refusal has to use a malformed token instead: `other`
 matches the pattern, so that test would stay green for the wrong reason.
+The factory row also handles the third pin, `authReplicaAuditKind`: a
+trust row has no kind, so the row decides what a second kind's enroll,
+trust and revoke audit under (one audit row per kind the box holds, or a
+kind-neutral value that the same migration allows). Until then the audit
+names claude for every box. This lane changes no Go.
 
 **Qto.** The operator doc `66359115-0814-4979-a1f3-1681cb22c204` (workspace
 t1) section 1 still says Claude only. That line is the doc lane's. This

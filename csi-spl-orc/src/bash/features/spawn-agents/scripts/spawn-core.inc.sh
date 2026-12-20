@@ -564,12 +564,15 @@ _spawn_lane_issue_topic() {
 # the agent user holds the push credential, the git, ack, review-ready, push
 # and ff-merge commands of _spawn_seed_blocks name that user; the first push
 # no longer fails as the box user. Unset, the text names the box user as
-# before. Guard: tests/test-seed-dev-guide.sh.
+# before. A value that is no user name stops the spawn (spool_git_user,
+# SPL-8515). Guards: tests/test-seed-dev-guide.sh, tests/test-seed-git-user.sh.
 _spawn_seed_git_user() {
-  [ -n "${SPOOL_GIT_USER:-}" ] && [ "$SPOOL_GIT_USER" != "$SPOOL_BOX_USER" ] || return 0
-  INTEGRATION="${INTEGRATION//"sudo -u ${SPOOL_BOX_USER}"/"sudo -u ${SPOOL_GIT_USER}"}"
-  DEV_GUIDE="${DEV_GUIDE//"sudo -u ${SPOOL_BOX_USER}"/"sudo -u ${SPOOL_GIT_USER}"}"
-  DEPLOY_GATE="${DEPLOY_GATE//"sudo -u ${SPOOL_BOX_USER}"/"sudo -u ${SPOOL_GIT_USER}"}"
+  local gu
+  gu="$(spool_git_user)" || return 1
+  [ "$gu" != "$SPOOL_BOX_USER" ] || return 0
+  INTEGRATION="${INTEGRATION//"sudo -u ${SPOOL_BOX_USER}"/"sudo -u ${gu}"}"
+  DEV_GUIDE="${DEV_GUIDE//"sudo -u ${SPOOL_BOX_USER}"/"sudo -u ${gu}"}"
+  DEPLOY_GATE="${DEPLOY_GATE//"sudo -u ${SPOOL_BOX_USER}"/"sudo -u ${gu}"}"
 }
 
 # SCOPE INTEGRATION SPOOL_PROTO — the seed-prompt blocks every kind receives.
@@ -889,6 +892,8 @@ spawn_guards_env() {
   # shellcheck source=../lib/agent-dir.inc.sh
   . "${_SP_DIR}/../lib/agent-dir.inc.sh" || _sp_fail "cannot load ${_SP_DIR}/../lib/agent-dir.inc.sh"
   spool_env_resolve
+  # SPL-8515: a SPOOL_GIT_USER that is no user name stops before any side effect.
+  spool_git_user >/dev/null || exit 2
   # An agent runs only in a tmux window (SPL-8341): no pane, no launch.
   if _sp_live; then
     # shellcheck source=../lib/seat-tree.inc.sh
@@ -963,7 +968,7 @@ spawn_init_dirs() {
   _spawn_worktree
   _spawn_lane_put
   _spawn_seed_blocks
-  _spawn_seed_git_user
+  _spawn_seed_git_user || exit 2
   _spawn_channel_rules
 
   PROMPT=""

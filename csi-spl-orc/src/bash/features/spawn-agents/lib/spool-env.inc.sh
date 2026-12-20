@@ -361,6 +361,21 @@ spool_desk_user() {
   printf '%s' "${SPOOL_DESK_USER:-$SPOOL_BOX_USER}"
 }
 
+# spool_git_user: the OS user a seed's git, push, dev-guide ack and
+# review-ready run as (SPL-8469): SPOOL_GIT_USER (environment, else the box
+# config), else SPOOL_BOX_USER. The value lands in `sudo -u` lines, so
+# anything but a POSIX user name fails non-zero, prints nothing and says why
+# on one stderr line (SPL-8515). After spool_env_resolve.
+spool_git_user() {
+  local u="${SPOOL_GIT_USER:-}"
+  [ -n "$u" ] || { printf '%s' "${SPOOL_BOX_USER:-}"; return 0; }
+  if ! [[ "$u" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+    printf 'spool-env: SPOOL_GIT_USER=%q is not an OS user name (want ^[a-z_][a-z0-9_-]{0,31}$)\n' "$u" >&2
+    return 1
+  fi
+  printf '%s' "$u"
+}
+
 # spool_desk_state ENV: the desk user's cloud state root for ENV,
 # <home from getent>/.local/share/<org>-<app>/cloud/<env>; the desks are
 # <root>/desk/<workspace>/<desk id>. <org>-<app> is this checkout's orc dir

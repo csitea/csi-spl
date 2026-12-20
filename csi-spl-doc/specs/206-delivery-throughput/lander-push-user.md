@@ -18,6 +18,12 @@ that user for all git, the developer-guide ack, `do_spl_review_ready`,
 `do_spl_push_master` and the ff-merge of the main checkout. The lease show
 stays the box user's. Unset, the seed text is as before.
 
+The task seeds of `spawn-claude-task.sh` and `spawn-grok-task.sh` name the
+same user (SPL-8515). The value lands in `sudo -u` lines, so `spool_git_user`
+(`csi-spl-orc/src/bash/features/spawn-agents/lib/spool-env.inc.sh`) refuses
+anything but an OS user name (`^[a-z_][a-z0-9_-]{0,31}$`): the spawn stops
+before any side effect, with one stderr line naming the key.
+
 ## 2. One ack per seat on a box
 
 `do_dev_guide_ack` by an agent id also writes the line to the box store
@@ -29,4 +35,4 @@ box pushes. An ack keyed by `$USER` stays per user; an explicit
 
 Guards: `csi-spl-orc/src/bash/tests/dev-guide-ack.tst.sh` section 8,
 `csi-spl-orc/src/bash/features/spawn-agents/tests/test-seed-dev-guide.sh`
-(the deb-shaped rows).
+(the deb-shaped rows), `.../tests/test-seed-git-user.sh` (the check and the task seeds).

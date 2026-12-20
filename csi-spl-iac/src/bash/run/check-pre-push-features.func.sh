@@ -217,6 +217,13 @@ _ppf_nice_argv() {
 # PRE_PUSH_FEATURES_LOCK=0, CI (GITHUB_ACTIONS=true), no flock, an unusable
 # dir (a WARN), a run under a holder (SPL_PPF_LOCK_HELD), and a test on the
 # box's real dir (gate-slot's _gs_in_test rule).
+# Land turn first (SPL-8545, the gate slots' SPL-7731 rule): a waiter that is
+# the land turn (_gs_is_land: SPL_GATE_SLOT_PRIO=land with the push worker's
+# live token) leaves a mark, orc-features.land-<pid> (its who-line), while it
+# waits; any other run does not take the lock, free or taken over, while a
+# live land mark is there, and its waiting line names that land turn. A mark
+# whose waiter is gone is dropped by the next reader. A lock already held is
+# never taken back.
 _PPF_GS_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/lib/bash/funcs/gate-slot.func.sh"
 _PPF_LOCK_FD="" _PPF_LOCK_FILE="" _PPF_LOCK_WAITED=0
 
@@ -230,6 +237,8 @@ _ppf_lock_take() {
   declare -F _gs_holder_live >/dev/null || . "$_PPF_GS_LIB" 2>/dev/null ||
     { echo "orc-features: WARN cannot read $_PPF_GS_LIB -- runs without the box lock"; return 0; }
   local real="${SPL_GATE_SLOT_REAL_DIR:-/var/tmp/csi-spl-gate-slots}" dir g t t0="$SECONDS" said=-1 max
+  local land=0 mark="" me="$BASHPID" ahead=""
+  _gs_is_land && land=1
   dir="${SPL_GATE_SLOT_DIR:-$real}"
   [[ "${dir%/}" == "${real%/}" || "$dir" -ef "$real" ]] && _gs_in_test && return 0
   [[ -d "$dir" ]] || { mkdir -p "${dir%/*}" 2>/dev/null; mkdir -m 0777 "$dir" 2>/dev/null; } || true
@@ -241,22 +250,45 @@ _ppf_lock_take() {
   max="${PRE_PUSH_FEATURES_LOCK_WAIT_MAX:-${SPL_GATE_SLOT_WAIT_MAX:-3600}}"
   while :; do
     flock "$g"
-    if _ppf_lock_try "$dir/orc-features.lock" "${1##*/}"; then exec {g}<&-; break; fi
+    ahead="$(_ppf_land_ahead "$dir" "$land")"
+    if [[ -z "$ahead" ]] && _ppf_lock_try "$dir/orc-features.lock" "${1##*/}"; then
+      rm -f "$mark"; exec {g}<&-; break
+    fi
+    if (( land )) && [[ -z "$mark" ]]; then
+      mark="$dir/orc-features.land-$me"
+      _gs_who_write "$mark" "$me $(_gs_starttime "$me") ${SPOOL_AGENT_ID:-${AGENT_ID:--}} ${1##*/}" && mv -f "$mark.who" "$mark"
+    fi
     flock -u "$g"
     if (( SECONDS - t0 >= max )); then
-      exec {g}<&-
+      rm -f "$mark"; exec {g}<&-
       _PPF_LOCK_WAITED=$((SECONDS - t0))
       echo "orc-features: REFUSED waited ${_PPF_LOCK_WAITED}s for orc-features held by $(_ppf_lock_holder "$dir/orc-features.lock") (PRE_PUSH_FEATURES_LOCK_WAIT_MAX, one orc-features run per box) -- not run"
       return 3
     fi
     if (( said < 0 || SECONDS - said >= 60 )); then
-      echo "orc-features: waiting for orc-features held by $(_ppf_lock_holder "$dir/orc-features.lock") -- one per box, $((SECONDS - t0))s so far"
+      echo "orc-features: waiting for orc-features held by $(_ppf_lock_holder "$dir/orc-features.lock") -- one per box, $((SECONDS - t0))s so far${ahead:+; the land turn of $ahead goes first}"
       said="$SECONDS"
     fi
     sleep "${SPL_GATE_SLOT_POLL:-3}"
   done
   _PPF_LOCK_WAITED=$((SECONDS - t0))
   (( _PPF_LOCK_WAITED > 0 )) && echo "orc-features: got the box's orc-features lock after ${_PPF_LOCK_WAITED}s"
+  return 0
+}
+
+# _ppf_land_ahead <dir> <land 0|1> - for a waiter that is not the land turn,
+# the agent of a live land waiter's mark (empty: none, or this is the land
+# turn); drops the marks whose waiter is gone.
+_ppf_land_ahead() {
+  (( $2 )) && return 0
+  local f who agent
+  for f in "$1"/orc-features.land-*; do
+    [[ -e "$f" ]] || continue
+    who="$(cat "$f" 2>/dev/null)"
+    if ! _gs_holder_live "$who"; then rm -f "$f"; continue; fi
+    read -r _ _ agent _ <<<"$who"
+    echo "${agent:--}"; return 0
+  done
   return 0
 }
 

@@ -18,6 +18,11 @@
 #   5. through the gate's own take (_pp_slot_take orc-features, gate slots
 #      on): the second run waits for the lock, without a gate slot, then
 #      runs; CONTROL: another slot part (iac) never waits for that lock
+#   6. land turn first (SPL-8545): a land waiter (the push worker's live
+#      token) and a non-land one wait for one holder; the land waiter gets
+#      the lock first although it polls 50 times slower, the other's waiting
+#      line names it, and its mark is gone after; CONTROL: a mark whose
+#      waiter is gone blocks nobody and is dropped
 #------------------------------------------------------------------------------
 # shellcheck disable=SC1091,SC2015,SC2317 # sourced libs, pass/fail chains, the trap's cleanup
 set -uo pipefail
@@ -145,6 +150,35 @@ wait_event 20 test -s "$ROOT/h.held"
 grep -qE '^rc=0 wait=[0-9]+$' "$ROOT/h.held" && pass "5. run H takes its turn once run G dropped the lock" \
   || fail "5. run H runs after G" "$(cat "$ROOT/h.held" 2>/dev/null)"
 wait
+
+# 6: holder J (not land); land waiter L polls every 5 s, waiter N every 0.1 s
+unset SPL_GATE_SLOTS
+mkdir -p "$ROOT/pm"; echo tok-6 >"$ROOT/pm/push.token"; : >"$ROOT/order"
+( _ppf_lock_take "$ROOT/tree-j" >/dev/null; echo "$BASHPID" >"$ROOT/j.held"; wait_event 60 test -e "$ROOT/go-j"; _ppf_lock_drop ) &
+KIDS+=($!)
+wait_event 20 test -s "$ROOT/j.held"; jpid="$(cat "$ROOT/j.held")"
+( SPL_GATE_SLOT_PRIO=land SPL_PUSH_MASTER_TOKEN=tok-6 SPL_PUSH_MASTER_STATE="$ROOT/pm" SPOOL_AGENT_ID=c-land \
+  SPL_GATE_SLOT_POLL=5 _ppf_lock_take "$ROOT/tree-l" >"$ROOT/l.out"; echo "L rc=$?" >>"$ROOT/order"; _ppf_lock_drop ) &
+KIDS+=($!)
+wait_event 20 grep -q "^orc-features: waiting for orc-features held by pid $jpid " "$ROOT/l.out" \
+  || fail "6. the land waiter waits for run J" "$(cat "$ROOT/l.out" 2>/dev/null)"
+( _ppf_lock_take "$ROOT/tree-n" >"$ROOT/n.out"; echo "N rc=$?" >>"$ROOT/order"; _ppf_lock_drop ) &
+KIDS+=($!)
+wait_event 20 grep -q "^orc-features: waiting for orc-features held by pid $jpid " "$ROOT/n.out" \
+  || fail "6. run N waits for run J" "$(cat "$ROOT/n.out" 2>/dev/null)"
+grep -q "; the land turn of c-land goes first$" "$ROOT/n.out" \
+  && pass "6. run N's waiting line names the land turn ahead of it" || fail "6. run N names the land turn" "$(cat "$ROOT/n.out")"
+: >"$ROOT/go-j"
+wait_event 30 test "$(wc -l <"$ROOT/order")" -ge 2
+eq "6. the land waiter gets the lock before run N" "L rc=0|N rc=0" "$(paste -sd'|' "$ROOT/order")"
+eq "6. no land mark is left once the land waiter took the lock" 0 "$(find "$ROOT/slots" -name 'orc-features.land-*' | wc -l)"
+wait
+echo "999999 0 c-gone tree-gone" >"$ROOT/slots/orc-features.land-999999"
+out="$(PRE_PUSH_FEATURES_LOCK_WAIT_MAX=5 _ppf_lock_take "$ROOT/tree-o"; echo "rc=$?"; _ppf_lock_drop)"
+grep -qx 'rc=0' <<<"$out" && ! grep -q 'land turn' <<<"$out" \
+  && pass "6. CONTROL: a gone land waiter's mark blocks nobody" || fail "6. CONTROL: gone mark" "$out"
+[[ -e "$ROOT/slots/orc-features.land-999999" ]] && fail "6. CONTROL: the gone mark is dropped" \
+  || pass "6. CONTROL: the gone mark is dropped"
 
 echo "-- check-pre-push-features-lock.tst.sh: $fails failed"
 [[ "$fails" -eq 0 ]]

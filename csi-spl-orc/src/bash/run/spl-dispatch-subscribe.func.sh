@@ -274,7 +274,7 @@ spl_dispatch_subscribe_tenant() {
     dead=""
     for a in $(sed -n "s/^sub|$ch|$box|\([^|]*\)|.*/\1/p" <<<"$data"); do
       spl_dispatch_is_od "$a" && continue
-      [[ "$SPL_DISPATCH_LIVE_IDS" == *" $a "* ]] || dead+="${dead:+ }$a"
+      [[ "$SPL_DISPATCH_LIVE_IDS" == *" $a "* ]] || spl_role_alias_live "$a" "$SPL_DISPATCH_LIVE_IDS" || dead+="${dead:+ }$a"
     done
     [[ -n "$dead" ]] && { n_dead=$((n_dead + 1)); echo "DEAD $t #$ch $dead (no live process on this box; report only)"; }
   done
@@ -307,6 +307,19 @@ spl_dispatch_role_rx() {
 # The OD seats: the orchestrator, the master and the failover dispatcher.
 spl_dispatch_od_ids() {
   echo "$DISPATCH_ORCH $DISPATCH_MASTER $DISPATCH_FAILOVER"
+}
+
+# spl_role_alias_live <id> <" live ids ">: 0 when <id> is another vendor
+# letter's id of a role seat (a-001 for c-001, spl_role_seat_ids) and that
+# seat (spl_role_seat) is live: the alias row is the seat, never DEAD
+# (SPL-8731; the a-/g- standby seats were retired in SPL-2544).
+spl_role_alias_live() {
+  local num seat
+  declare -F spl_role_seat_ids >/dev/null ||
+    source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../features/spawn-agents/lib/spool-env.inc.sh" || return 1
+  num="$(spl_role_seat_num "$1" 2>/dev/null)" || return 1
+  seat="$(spl_role_seat "$num" 2>/dev/null)" || return 1
+  [[ "$seat" != "${1%%@*}" && $'\n'"$(spl_role_seat_ids "$seat")"$'\n' == *$'\n'"${1%%@*}"$'\n'* && "$2" == *" $seat "* ]]
 }
 
 # 0 when <agent> is an OD seat, or the legacy id of one.

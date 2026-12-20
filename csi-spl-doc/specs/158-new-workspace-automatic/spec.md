@@ -273,7 +273,12 @@ workspace from `GET /v1/fleet/workspaces`, and each baseline item:
 Reports work as in row B (section 5): one spool blocker per run to the
 orchestrator (task `workspace-drift`), each row repeated only when it is
 new or after an hour, sent only from the lease holder's machine,
-`DRY_RUN=1` by default.
+`DRY_RUN=1` by default. The blocker goes out as the caller's proven id
+(its agent window's; a cron job as the orchestrator itself), since
+spool-send refuses any other sender, and a refused send logs spool-send's
+own error line (SPL-8731). A role seat's row under another vendor letter
+(`a-001` for `c-001`, `spl_role_seat_ids`) counts as that seat: neither
+this check nor the dispatch subscribe reports it while the seat is live.
 
 ## 8. Rollout
 

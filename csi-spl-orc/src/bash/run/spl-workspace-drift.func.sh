@@ -45,7 +45,7 @@
 # @param WORKSPACE_DRIFT_REALERT (optional) - seconds before a row still off the baseline is reported again, default 3600
 # @param WORKSPACE_DRIFT_RELEASES (optional) - the spool versions that count as current, space separated; default the .version and the newest v-tag of origin/master
 # @param WORKSPACE_DRIFT_TO (optional) - who gets the blocker, default LEASE_ORCH (lease.conf), else the orchestrator seat
-# @param WORKSPACE_DRIFT_FROM (optional) - the sender, default WORKSPACE_DRIFT_TO
+# @param WORKSPACE_DRIFT_FROM (optional) - the sender, default the agent id this caller's process chain proves (spool-send.sh sends only as the caller, SPL-7850), else WORKSPACE_DRIFT_TO (a cron job)
 # @param WORKSPACE_DRIFT_ROWS_FILE (optional) - read the facts from this file, not the hub DB (tests)
 # @param WORKSPACE_DRIFT_SEND (optional) - the spool sender script (tests)
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
@@ -66,7 +66,8 @@ do_spl_workspace_drift() {
   spl_lease_init ro || return 1
   spl_lease_conf
   WSD_TO="${WORKSPACE_DRIFT_TO:-${LEASE_ORCH:-$(spl_role_seat 1)}}"
-  WSD_FROM="${WORKSPACE_DRIFT_FROM:-$WSD_TO}"
+  WSD_FROM="${WORKSPACE_DRIFT_FROM:-$(spl_wsd_proven_id)}"
+  WSD_FROM="${WSD_FROM:-$WSD_TO}"
   WSD_BOX="${DESK_BOX:-$(spl_desk_box_default)}"
   for v in "$WSD_TO" "$WSD_FROM"; do
     [[ "$v" =~ ^[A-Za-z0-9][A-Za-z0-9._@-]*$ ]] || { do_log "FATAL '$v' is not an agent id"; return 1; }
@@ -179,6 +180,16 @@ spl_wsd_role_seats() {
   for n in 1 2 3; do spl_role_seat "$n" && echo; done | awk 'NF && !seen[$0]++'
 }
 
+# spl_wsd_role_aliases: the other vendor letters' ids of the role seats
+# (spl_role_seat_ids: c-001 -> a-001 g-001 m-001 q-001), one per line. A row
+# of one is that role seat (its roster row already counts for item seat), so
+# its channel membership is not judged apart: the seat's own row is
+# (SPL-8731: 36 a-001 / a-003 rows on prd were reported off the baseline).
+spl_wsd_role_aliases() {
+  local s
+  while read -r s; do spl_role_seat_ids "$s" | grep -vxF -- "$s"; done < <(spl_wsd_role_seats)
+}
+
 # spl_wsd_role_rx: a roster agent id holding one of the role seats under any
 # vendor letter (c-001 -> [a-z]-001), as the dispatch subscribe counts them.
 spl_wsd_role_rx() {
@@ -218,7 +229,7 @@ spl_wsd_eval() {
   spl_wsd_dispatch "$tmp/dispatch" || { : >"$tmp/dispatch"; do_log "INFO item dispatch (7.1.4) not checked: do_spl_dispatch_tenants is absent, failed or printed nothing" >&2; }
   [[ -n "${rel// /}" ]] || do_log "WARN item spool_version (7.1.5) not checked: no .version or v-tag on origin/master" >&2
   awk -F'\t' -v OFS='\t' -v box="$WSD_BOX" -v ids="$(spl_wsd_role_seats | tr '\n' ' ')" -v here="$here" \
-    -v rel="$rel" -v skip="$skip" -v lim="${HOST_WAIT_LIMIT:-30}" -v dispf="$tmp/dispatch" -v basef="$tmp/baseline" -f <(spl_wsd_eval_awk) "$facts" | sort
+    -v rel="$rel" -v skip="$skip" -v alias="$(spl_wsd_role_aliases | tr '\n' ' ')" -v lim="${HOST_WAIT_LIMIT:-30}" -v dispf="$tmp/dispatch" -v basef="$tmp/baseline" -f <(spl_wsd_eval_awk) "$facts" | sort
 }
 
 spl_wsd_eval_awk() {
@@ -231,13 +242,13 @@ BEGIN { nk = split("fleet_seating notice pin seat channel dispatch spool_version
   while ((getline l < basef) > 0) { split(l, a, "\t"); if (a[1] == "") continue; on[a[1]] = 1; who[a[1]] = a[3]
     if (!(a[1] in chk)) print "baseline", "-", a[1], "item on spl_workspace_baseline with no check in do_spl_workspace_drift", 0 }
   n = split(ids, I, " "); split(rel, R, " "); for (k in R) okv[R[k]] = 1
-  split(skip, S, " "); for (k in S) sk[S[k]] = 1; split(here, H, " "); for (k in H) hr[H[k]] = 1
+  split(skip, S, " "); for (k in S) sk[S[k]] = 1; split(alias, AA, " "); for (k in AA) al[AA[k]] = 1; split(here, H, " "); for (k in H) hr[H[k]] = 1
   while ((getline l < dispf) > 0) { dchk = 1; dp[l] = 1 } }
 $1 == "ws" && !($2 in sk) { W[++nw] = $2; fl[$2] = $3; no[$2] = $4; wp[$2] = $5 }
 $1 == "fbox" { B[++nb] = $2 }
 $1 == "pin" { P[$2, $3] = 1 }
 $1 == "seat" { s = $4; sub(/^[a-z]-/, "", s); SN[$2, s] = 1 }
-$1 == "nosub" && !($2 in sk) { k = $2 SUBSEP $4 "@" $5; if (!(k in NS)) NK[++nn] = k; NS[k] = NS[k] " #" $3 }
+$1 == "nosub" && !($2 in sk) && !($4 in al) { k = $2 SUBSEP $4 "@" $5; if (!(k in NS)) NK[++nn] = k; NS[k] = NS[k] " #" $3 }
 $1 == "host" { HS[$2] = $3; HA[$2] = $4 }
 $1 == "ver" { V[$2] = $3 }
 END {
@@ -323,11 +334,33 @@ spl_wsd_body() {
   echo "Who fixes what: \`fleet_seating\` the backfill (\`do_spl_fleet_seating_switch\`, owner's go on prd); another box's \`pin\`, \`seat\` or \`channel\` that box's desk cron; \`spool_version\` a rebuild of that box's spool from master; \`wui_pin\` the hub's \`box_wui_pin_sweep\` (row P2); \`host\` wf 40 (\`do_spl_tenant_host_reconcile\`). Check: \`ENV=$ENV ./run -a do_spl_workspace_drift\`."
 }
 
-# spl_wsd_send <body file>: one spool blocker on task workspace-drift.
+# spl_wsd_proven_id: the agent id this caller's process chain proves (its
+# tmux window's), or nothing (a cron job, a shell outside any agent window).
+# spool-send.sh's send_from_guard sends only as that id (SPL-7850), so a
+# check run by hand from c-003's window that sent --from c-001 was refused,
+# and the refusal was thrown away (SPL-8731). The one reader of the proof is
+# spl_asks_proven_id (spl-asks-open.func.sh).
+spl_wsd_proven_id() {
+  declare -F spl_asks_proven_id >/dev/null ||
+    source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-asks-open.func.sh" 2>/dev/null || return 0
+  spl_asks_proven_id
+}
+
+# spl_wsd_send <body file>: one spool blocker on task workspace-drift. A
+# refused send logs spool-send's own lines (SPL-8731: it was a bare WARN).
 spl_wsd_send() {
-  local send="${WORKSPACE_DRIFT_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
+  local send="${WORKSPACE_DRIFT_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}" err rc l
+  err="$(mktemp)" || return 1
   SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" bash "$send" --from "$WSD_FROM" --to "$WSD_TO" \
-    --kind blocker --task workspace-drift --body-file "$1" >/dev/null 2>&1 8>&- 9>&- ||
-    { do_log "WARN could not send the drift report to $WSD_TO"; return 1; }
+    --kind blocker --task workspace-drift --body-file "$1" >/dev/null 2>"$err" 8>&- 9>&-
+  rc=$?
+  if (( rc != 0 )); then
+    do_log "WARN could not send the drift report from $WSD_FROM to $WSD_TO: spool-send exit $rc"
+    while IFS= read -r l; do [[ -n "$l" ]] && do_log "WARN spool-send: $l"; done <"$err"
+    [[ -s "$err" ]] || do_log "WARN spool-send: (no error line)"
+    rm -f "$err"
+    return 1
+  fi
+  rm -f "$err"
   echo "SENT $WSD_TO: $(head -1 "$1" | cut -c1-120)"
 }

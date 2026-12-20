@@ -434,6 +434,23 @@ export function issueByAgent(issue) {
   return isAiMessage({ from: issue ? issue.created_by : '' })
 }
 
+/** statuses whose deadline no longer counts: the work ended (SPL-8739) */
+const OVERDUE_ENDED = new Set(['done', 'diss'])
+
+/**
+ * SPL-8739 (owner HUM-10, t1 a9b43eff msg 5fa61b0c): an issue that has
+ * passed its deadline at `nowMs` and is still open: not done, not diss,
+ * not archived. No deadline, or one that does not parse, is never overdue.
+ * @param {{ deadline?: string, status?: string, archived_at?: string | null } | null | undefined} issue
+ * @param {number} [nowMs]
+ * @returns {boolean}
+ */
+export function issueOverdue(issue, nowMs = Date.now()) {
+  if (!issue || issue.archived_at || OVERDUE_ENDED.has(String(issue.status || ''))) return false
+  const at = Date.parse(issue.deadline || '')
+  return !Number.isNaN(at) && at < nowMs
+}
+
 /** a localStorage count, 0..max; 0 without storage */
 function mockStoredCount(key, max) {
   try { return Math.min(max, Number(globalThis.localStorage?.getItem(key)) || 0) } catch { return 0 }

@@ -79,6 +79,14 @@ Refined the same morning (binding where it differs from the first request):
 | completed at / canceled at | | set when the status enters done / diss, cleared when it leaves |
 | discussion | an ordinary spool topic on the issue's `task_id` under the reserved channel id `issues` (§Discussion space) | comments are reply-level messages (033 level 2), so edit, emoji, files and agents work unchanged, and they never become cards in any feed. In the open issue the comment box sits right under the comments with a visible "Comment" label, above the linked discussions (SPL-5710) |
 
+**Past its deadline (SPL-8739).** Owner HUM-10, t1 a9b43eff msg 5fa61b0c:
+"the issues in the issues listing whould have reddish backround if they have
+by-passed their deadline". An issue past its deadline and still open (not
+done, diss or archived) has its list row and its phone card tinted red,
+`--color-overdue-row`, with `data-overdue="true"`; checked, hover and
+selected paint over it, and the page re-reads the clock once a minute.
+Tests: `tests/unit/issue-overdue.test.mjs`, `tests/e2e/issues-overdue-row.test.mjs`.
+
 ## Behaviour
 
 - **FR-002** List grouped by status in workflow order, with counts per group.

@@ -41,11 +41,13 @@ import (
 // of the workspace, which the 5-min cron calls (do_spl_topic_prio_sync): the
 // safety net for a priority set before this rule or a failed apply.
 //
-// The last prio change wins, both ways (spec 150 3.4 item 4 v1.3, SPL-5223;
-// owner HUM-10, t1 20da7236, msgs 76af2576 and 01c1f25e): an issue whose own
-// change (issues.priority_set_at, rdb 0273) is as new as every set row of its
-// discussions or newer is never moved by them; it sets them instead
-// (topic_priority_spread.go), and their other issues follow.
+// An issue's own change sets the issue only (spec 150 3.4 item 4 v2.2,
+// SPL-8702; owner HUM-10, csitea 79158414, msg f5d2dc24: "the changing of
+// the prio of the issue MUST not reflect to a change of the prio of the
+// discussoin"): it moves none of its discussions, their other issues or
+// their lanes (v1.3's spread, SPL-5223, is gone). An issue whose own change
+// (issues.priority_set_at, rdb 0273) is as new as every set row of its
+// discussions that may order it, or newer, is never moved by them.
 
 // prioChangeJSON is one issue moved (or, on a dry run, to move): its
 // workspace and key, the discussion whose priority it takes, the old and the
@@ -58,13 +60,12 @@ type prioChangeJSON struct {
 	To        int    `json:"to"`
 }
 
-// prioFollow is one run's answer: the workspaces swept, the changes, the
-// discussions set by a newer issue change (spread) and the open issues that
-// link no set discussion (they keep their own priority).
+// prioFollow is one run's answer: the workspaces swept, the changes and
+// the open issues that link no set discussion (they keep their own
+// priority).
 type prioFollow struct {
 	Workspaces []string         `json:"workspaces"`
 	Changes    []prioChangeJSON `json:"changes"`
-	Spread     []prioSpreadJSON `json:"spread"`
 	Unset      int              `json:"unset"`
 	Applied    bool             `json:"applied"`
 }
@@ -72,38 +73,28 @@ type prioFollow struct {
 // prioRun is one apply: the issues of tenant to follow (numbers nil: every
 // one), the workspaces whose topics' priorities count besides tenant's own
 // (lookIn), who writes, and whether it writes (apply false only computes).
-// spread lets an issue's newer own change set its discussions: the update
-// path and the sweep, never the follow a spread starts (no loop).
 type prioRun struct {
 	tenant  string
 	numbers []int
 	lookIn  []string
 	by      string
 	apply   bool
-	spread  bool
 }
 
 // prioView is what one run reads: its issues, their links, the set rows of
-// the linked discussions (the newest per topic), those of them that order
-// the run's issues (order: SPL-5933) and the issues' own stamps.
+// the linked discussions that order the run's issues (the newest per topic;
+// order: SPL-5933) and the issues' own stamps.
 type prioView struct {
 	links  map[int][]store.IssueDiscussion
-	set    map[string]store.TopicPriority
 	order  map[string]store.TopicPriority
 	issues []store.Issue
 	own    map[int]time.Time
 }
 
-// ownNewer: issue n's own change is as new as every set row of its
-// discussions or newer, so they never move it (a tie goes to the issue: its
-// spread writes the topics at its own time).
-func (v prioView) ownNewer(n int) bool {
-	return v.ownNewerThan(n, v.set)
-}
-
-// ownNewerThan is ownNewer against rows only: the follow weighs v.order, so
-// a row that may not order the issue never reopens an older one over its
-// own change (SPL-5933, R7 W1).
+// ownNewerThan: issue n's own change is as new as every row of rows on its
+// discussions or newer, so they never move it (a tie goes to the issue).
+// The follow weighs v.order, so a row that may not order the issue never
+// reopens an older one over its own change (SPL-5933, R7 W1).
 func (v prioView) ownNewerThan(n int, rows map[string]store.TopicPriority) bool {
 	at, ok := v.own[n]
 	if !ok {
@@ -134,7 +125,7 @@ func (s *Server) readPrioView(ctx context.Context, run prioRun) (prioView, error
 	if err = s.addLaneTopicLinks(ctx, run, v.links); err != nil {
 		return v, err
 	}
-	if v.set, v.order, err = s.linkedSetPriorities(ctx, ps, run, v.links); err != nil {
+	if v.order, err = s.linkedSetPriorities(ctx, ps, run, v.links); err != nil {
 		return v, err
 	}
 	if v.issues, err = followIssues(ctx, is, run.tenant, run.numbers); err != nil {
@@ -151,9 +142,7 @@ const laneTopicLink = "lane"
 // its open lanes (rdb 0390, SPL-8085): a lane's issue follows the lane's
 // topic as the trigger topic_priority_chain moves it, so the sweep weighs
 // the same topics and never moves the issue back. A lane topic the issue
-// also links is there once. It is a link for the follow only: a spread
-// never writes a lane's topic (spreadTopics), so an agent's change of its
-// issue never sets the owner's discussion through its lane.
+// also links is there once. It is a link for the follow only.
 func (s *Server) addLaneTopicLinks(ctx context.Context, run prioRun, links map[int][]store.IssueDiscussion) error {
 	lt, ok := s.o.Store.(store.LaneTopicLinks)
 	if !ok {
@@ -173,26 +162,15 @@ func (s *Server) addLaneTopicLinks(ctx context.Context, run prioRun, links map[i
 	return nil
 }
 
-// followDiscussionPriority applies the rule to one run: first the spreads
-// of the newer issue changes (run.spread), then every other open issue
-// follows its discussions.
+// followDiscussionPriority applies the rule to one run: every open issue
+// whose own change is not newer follows its discussions.
 func (s *Server) followDiscussionPriority(ctx context.Context, run prioRun) (prioFollow, error) {
 	tenant, apply := run.tenant, run.apply
-	out := prioFollow{Workspaces: []string{tenant}, Changes: []prioChangeJSON{}, Spread: []prioSpreadJSON{}, Applied: apply}
+	out := prioFollow{Workspaces: []string{tenant}, Changes: []prioChangeJSON{}, Applied: apply}
 	is, ie := s.issueStore()
 	v, err := s.readPrioView(ctx, run)
 	if err != nil || ie != nil {
 		return out, err
-	}
-	if run.spread {
-		if out.Spread, err = s.spreadNewerIssues(ctx, run, v); err != nil {
-			return out, err
-		}
-		if apply && len(out.Spread) > 0 {
-			if v, err = s.readPrioView(ctx, run); err != nil {
-				return out, err
-			}
-		}
 	}
 	for _, i := range v.issues {
 		if issueResolved(i.Status) || v.ownNewerThan(i.Number, v.order) {
@@ -218,11 +196,10 @@ func (s *Server) followDiscussionPriority(ctx context.Context, run prioRun) (pri
 
 // linkedSetPriorities is the set row of every discussion links names, read
 // in run.tenant and in each of run.lookIn (the newest where two answer: the
-// last change wins), the default discussion left out; absent = not set. set
-// is every row (an issue's own change is weighed against it); order leaves
-// out a row of run.lookIn whose setter does not own run.tenant, the
+// last change wins), the default discussion left out; absent = not set. It
+// leaves out a row of run.lookIn whose setter does not own run.tenant, the
 // operator workspace, the only one with a lookIn (SPL-5933).
-func (s *Server) linkedSetPriorities(ctx context.Context, ps store.TopicPriorityStore, run prioRun, links map[int][]store.IssueDiscussion) (set, order map[string]store.TopicPriority, err error) {
+func (s *Server) linkedSetPriorities(ctx context.Context, ps store.TopicPriorityStore, run prioRun, links map[int][]store.IssueDiscussion) (map[string]store.TopicPriority, error) {
 	def := strings.ToLower(store.IssueDiscussionDefault(run.tenant))
 	seen := map[string]bool{}
 	tasks := []string{}
@@ -235,24 +212,23 @@ func (s *Server) linkedSetPriorities(ctx context.Context, ps store.TopicPriority
 			}
 		}
 	}
-	set, order = map[string]store.TopicPriority{}, map[string]store.TopicPriority{}
+	order := map[string]store.TopicPriority{}
 	if len(tasks) == 0 {
-		return set, order, nil
+		return order, nil
 	}
 	owner := map[string]bool{}
 	for n, t := range append([]string{run.tenant}, run.lookIn...) {
 		got, err := ps.SetTopicPriorityRows(ctx, t, tasks)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		for k, p := range got {
-			newestInto(set, k, p)
 			if n == 0 || s.opOwnerCached(ctx, owner, run.tenant, p.SetBy) {
 				newestInto(order, k, p)
 			}
 		}
 	}
-	return set, order, nil
+	return order, nil
 }
 
 // newestInto keeps p as m[k] when m has none or an older one.
@@ -429,19 +405,18 @@ func (s *Server) agentPrioSync(ctx context.Context, tenant, as, query string) (a
 	}
 	apply := q.Get("dry_run") == "0"
 	tenants, err := s.prioSyncWorkspaces(ctx, tenant)
-	all := prioFollow{Workspaces: tenants, Changes: []prioChangeJSON{}, Spread: []prioSpreadJSON{}, Applied: apply}
+	all := prioFollow{Workspaces: tenants, Changes: []prioChangeJSON{}, Applied: apply}
 	for _, t := range tenants {
 		if err != nil {
 			break
 		}
-		run := prioRun{tenant: t, by: as, apply: apply, spread: true}
+		run := prioRun{tenant: t, by: as, apply: apply}
 		if t == tenant && len(tenants) > 1 { // the operator workspace: every workspace's topics count
 			run.lookIn = tenants[1:]
 		}
 		var res prioFollow
 		res, err = s.followDiscussionPriority(ctx, run)
 		all.Changes, all.Unset = append(all.Changes, res.Changes...), all.Unset+res.Unset
-		all.Spread = append(all.Spread, res.Spread...)
 	}
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("tenant", tenant).Msg("issue priority sync")

@@ -385,7 +385,7 @@ func TestTopicPriorityRejectedSetKeepsOwnChange(t *testing.T) {
 	for n := range 3 {
 		res := prioSyncIn(t, e, op, "dry_run=0")
 		if got := issuePrio(t, e, op, "HUM-7", k); got != 3 {
-			t.Errorf("op's lane issue after sweep %d: priority %d, want 3 (changes %v, spread %v)", n, got, res["changes"], res["spread"])
+			t.Errorf("op's lane issue after sweep %d: priority %d, want 3 (changes %v)", n, got, res["changes"])
 		}
 	}
 }

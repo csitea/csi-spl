@@ -483,9 +483,6 @@ func (s *Server) updateIssue(ctx context.Context, tenant, actor string, number i
 	if p.Status != nil && issueResolved(out.Status) {
 		s.clearBlockerMark(ctx, tenant, actor, out) // blocker_issue.go: resolving the issue clears the mark
 	}
-	if p.Priority != nil {
-		s.spreadIssuePriority(ctx, tenant, number, actor) // topic_priority_spread.go: its discussions, their issues, the lanes
-	}
 	s.topicLoopIssue(ctx, tenant, actor, out, loopBefore) // spec 182 4.2 step 12, topic_loop_fire.go
 	s.taskEventIssue(ctx, tenant, "issue_changed", out)   // spec 187 4.2, scheduled_task_events.go
 	return out, nil

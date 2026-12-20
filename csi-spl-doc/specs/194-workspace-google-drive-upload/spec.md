@@ -1,12 +1,12 @@
 # 194 Workspace Google Drive upload
 
-Version v0.1 (2026-11-24), the first draft for the owner and the
-cross-vendor review. Doc only: nothing is built, no GCP resource or key was
-made, no Google API was called.
+Version v0.2 (2026-12-20), owner decisions recorded from poll `b9a1142c` (msg
+`327915c1-fe4b-44ba-9287-2c3baabfa553`). Doc only: nothing is built, no GCP
+resource or key was made, no Google API was called.
 
 Source: the owner's topic in the csitea workspace, channel `#csi-legal`,
-`topic:32f85fd8-ed3f-4cc2-95f6-431b2bfbcd0d`. Issue: SPL-6398, epic
-SPL-2750. Sibling: [149 Google Calendar connect](../149-google-calendar-connect/spec.md)
+`topic:32f85fd8-ed3f-4cc2-95f6-431b2bfbcd0d`. Issue: SPL-6398 (v0.1), SPL-8695
+(v0.2), epic SPL-2750. Sibling: [149 Google Calendar connect](../149-google-calendar-connect/spec.md)
 (the only Google integration on master; it is per-member OAuth, this one is a
 per-workspace service account).
 
@@ -50,7 +50,13 @@ c733355a; it lives in the workspace settings, never in git), `<SA_EMAIL>`
   everywhere else.** Decided; this spec builds both triggers.
 
 The topic was re-read from prd (`do_spl_db_query`, messages where task_id =
-the topic: 8 rows, the last at 13:20Z): no later owner post.
+the topic: 8 rows, the last at 13:20Z): no later owner post in v0.1.
+
+In v0.2 (2026-12-20), the owner answered the 6 open questions of section 9 in
+poll `b9a1142c`, final answer msg `327915c1-fe4b-44ba-9287-2c3baabfa553`
+(two earlier sends of the same poll had Q6 = A; this final answer holds):
+
+> "Answer 1: A — In a Shared Drive of the csitea Google Workspace: add the service account as Content manager (recommended) Answer 2: A — A new dedicated one for this workspace, with no GCP roles (recommended) Answer 3: A — A new revision of the same Drive file (recommended) Answer 4: A — Ask me with a form and hold the upload (recommended) Answer 5: A — Rename to YYYY-MM-DD_type_counterparty (recommended) Answer 6: B — Every member who may read the file"
 
 ## 1. What exists today
 
@@ -145,11 +151,12 @@ shared with it; this lane did not check which folders are shared with each):
 | utility "rclone backup" SA | a utility project outside this repo | a key on box 2 that no cron uses | possible, not advised: kept in a personal home, not made by a repo action, scope unknown |
 | sheets-sync SA | the release satellite project | edits the owner's sheets and invoice files in Drive (box 2 note, unchecked here) | possible, not advised: already shared into other Drive files, so its key reaches more than this folder |
 
-**Recommendation: a new, dedicated SA** (section 3). Reusing any of the
-above adds every holder of that key to the readers of the legal folder; a
-dedicated SA with **no GCP IAM role at all** reaches exactly the folders
-shared with it and nothing in GCP. The one argument for reuse, "no console
-step", does not hold: any SA needs the folder shared with it once.
+**Decision (Q2 = A, poll `b9a1142c`): a new, dedicated SA** (section 3).
+Reusing any of the above adds every holder of that key to the readers of the
+legal folder; a dedicated SA with **no GCP IAM role at all** reaches exactly
+the Shared Drive shared with it and nothing in GCP. The one argument for
+reuse, "no console step", does not hold: any SA needs the Shared Drive shared
+with it once.
 
 ## 3. Identity
 
@@ -174,16 +181,14 @@ step", does not hold: any SA needs the folder shared with it once.
   159's per-workspace OS user without sudo (159 rows L19, L21, T3; not
   built). Until then the key's reach is bounded by the share (section 7),
   not by the box.
-- **The owner's one manual step** depends on the Drive kind (Q1):
-  - a **Shared Drive** (Google Workspace): add `<SA_EMAIL>` as a member with
-    the role Content manager. Files the SA uploads belong to the Shared
-    Drive and use its storage. Recommended.
-  - a folder in a **personal My Drive**: share it with `<SA_EMAIL>` as
-    Editor. Unchecked, I believe: Google refuses a service account's upload
-    into a My Drive folder, because a service account has no storage quota
-    of its own (`storageQuotaExceeded`); the ways around it are domain-wide
-    delegation (Workspace only) or a person's OAuth token, and the owner
-    rule "no owner account" excludes the second. Row B8 proves which holds.
+- **The owner's one manual step (Q1 = A, poll `b9a1142c`)**: `<DRIVE_ROOT_FOLDER_ID>`
+  is in a **Shared Drive** of the `csitea` Google Workspace. Add `<SA_EMAIL>`
+  as a member of that Shared Drive with the role **Content manager**. Files
+  the SA uploads belong to the Shared Drive and use its storage (no personal
+  My Drive storage quota issue). Unchecked, I believe: Drive API v3 calls
+  against a Shared Drive must pass `supportsAllDrives=true` (and
+  `includeItemsFromAllDrives=true` on list/search requests) so folders and
+  files inside the Shared Drive are visible and writable by the SA.
 - No owner account and no member OAuth token is used for an upload.
 
 ## 4. Routing: "the correct folders"
@@ -199,16 +204,21 @@ step", does not hold: any SA needs the folder shared with it once.
   `{match: {channel?, doc_type?, name_glob?}, folder_path, folder_id}`.
   `doc_type` is read from the file by the desk agent (invoice, contract,
   insurance, tax letter, bank statement, other), with the date and the
-  counterparty, which name the file `YYYY-MM-DD_<type>_<counterparty>.<ext>`
-  unless the owner keeps the posted name (Q5).
+  counterparty. **Rename rule (Q5 = A, poll `b9a1142c`)**: every uploaded file
+  is renamed in Drive to `YYYY-MM-DD_<type>_<counterparty>.<ext>` (the
+  original posted filename stays in `drive_uploads` and the topic reply).
 - **Investigation once**: a named action `do_spl_drive_tree` lists the
-  folder tree under the root (folder names and ids, read only). The desk
+  folder tree under the root (folder names and ids, read only, with
+  `supportsAllDrives=true` and `includeItemsFromAllDrives=true`). The desk
   agent proposes a map from it and from the channel's past files; the
   dispatcher asks the owner **one poll form** to confirm it. Only a
   confirmed map is written to the settings.
-- **Unknown case**: a file no rule matches with confidence is **not**
-  uploaded; the agent asks the owner in the topic with a poll form (the
-  likely folders as options), then adds the answer as a rule (Q4).
+- **Unknown case (Q4 = A, poll `b9a1142c`)**: a file no rule matches with
+  confidence is **not** uploaded (`drive_uploads.state = 'asked'`). The desk
+  agent asks the owner in the topic with a `poll` form
+  (`csi-spl-doc/doc/help/how-to-post.md` section 7) offering the likely
+  folders as options and holds the upload until the owner answers; once
+  answered, the answer is added as a rule and the held upload proceeds.
 - **Dry run first**: `do_spl_drive_upload` with `DRY_RUN=1` (the default)
   prints, per queued file, the target path and name and writes nothing. The
   first real run waits for the owner's go on that listing.
@@ -219,22 +229,29 @@ step", does not hold: any SA needs the folder shared with it once.
   for `csitea`): every message with a blob attachment queues one upload per
   file.
 - **The action** everywhere else: "Save to Drive" on a file of a message
-  card (`csi-spl-wui/src/components/FileAttachment.vue`), shown only when
-  the workspace has Drive on and the viewer may read the file
-  (`mayReadFile`) and may save (Q6). It queues the same row with
-  `trigger = 'action'`.
+  card (`csi-spl-wui/src/components/FileAttachment.vue`), shown when the
+  workspace has Drive on and the viewer may read the file (`mayReadFile`).
+  **Access rule (Q6 = B, poll `b9a1142c`)**: **every workspace member who
+  may read the file** may press "Save to Drive" (no admin-only gate; guests
+  or callers failing `mayReadFile` receive 403 and do not see the button).
+  It queues the same row with `trigger = 'action'`.
 - One queue, one worker: the hub writes a `drive_uploads` row (section 7)
   in state `queued`; the desk's worker (`do_spl_drive_upload`, run on a poke
   and every 5 minutes) claims it, gets the bytes with `spool get-file`,
-  routes, uploads and reports the result back to the hub.
+  routes, renames per Q5 = A, uploads and reports the result back to the
+  hub.
 - **Idempotence by sha256**: unique `(tenant_id, file_id, folder_id)`. A
   re-post of the same bytes is a no-op that answers the existing Drive link;
   before an upload the worker also looks in Drive for
   `appProperties.spool_sha256 = <sha256>`, so a lost report never makes a
   duplicate.
-- **A new version** (the same name, other bytes, the same folder): a new
-  revision of the existing Drive file (Q3), so Drive keeps the history; the
-  row records both sha256.
+- **A new version (Q3 = A, poll `b9a1142c`)**: when a file resolves to the
+  same target Drive name (`YYYY-MM-DD_<type>_<counterparty>.<ext>`) in the
+  same `folder_id` with different `sha256` bytes, the worker updates the
+  existing Drive file's content (`files.update` with `supportsAllDrives=true`)
+  to create a **new revision** of that same Drive file, preserving Drive
+  history and the existing Drive file id/link; the `drive_uploads` row
+  records the new `sha256` and `revision`.
 - **A delete in spool-hub** (a message or attachment removed, or retention):
   **Drive is untouched**. Drive is the archive; a removal there is the
   owner's, by hand.
@@ -242,10 +259,13 @@ step", does not hold: any SA needs the folder shared with it once.
 ## 6. What the poster sees
 
 The desk agent replies in the topic, once per message, a markdown table
-(`csi-spl-doc/doc/help/how-to-post.md`): file name, Drive path (e.g.
-`<root>/Legal/Contracts/2026`) and the Drive link, or the error in plain
-words (no access, too large, unknown folder -> the poll of section 4). A
-no-op re-post answers "already in Drive" with the link.
+(`csi-spl-doc/doc/help/how-to-post.md`): renamed Drive file name
+(`YYYY-MM-DD_<type>_<counterparty>.<ext>`), Drive path (e.g.
+`<root>/Legal/Contracts/2026`) and the Drive link (noting "new revision"
+when Q3 = A updates an existing Drive file), or the error in plain words (no
+access, too large, or unknown folder -> upload held in `asked` state and
+the poll form of section 4). A no-op re-post answers "already in Drive" with
+the link.
 
 ## 7. Security
 
@@ -275,39 +295,51 @@ no-op re-post answers "already in Drive" with the link.
 
 ## 8. Build rows
 
-| row | what | where | kind | vendor |
-|---|---|---|---|---|
-| B1 | terraform step `072-gcp-drive-sa` (the SA, no IAM) + the Drive API line in cnf 001 + tpl-gen + its test | `tf/072-gcp-drive-sa/`, `cnf/`, `csi-spl-iac/src/bash/tests/` | secret | claude |
-| B2 | `do_gcp_drive_sa_key` (mint, rotate, `.prev` guard) + its test with a fake gcloud | `csi-spl-iac/src/bash/run/` | secret | claude |
-| B3 | rdb `drive_uploads` + RLS + store + tests on Postgres | `rdb/`, `api/internal/store/` | complex_coding | claude |
-| B4 | hub: queue on a post in an auto channel, `POST /v1/files/{id}/drive` for the action, the worker's claim and report routes, the `drive_map` settings key | `hub/` | complex_coding | claude |
-| B5 | WUI: "Save to Drive" on `FileAttachment.vue`, i18n keys in every locale, e2e | `csi-spl-wui/` | simple_coding | claude, language review last |
-| B6 | orc: `do_spl_drive_tree`, `do_spl_drive_upload` (dry run by default), tested against a fake Drive server | `csi-spl-orc/src/bash/run/` | secret | claude |
-| B7 | desk agent: the routing prompt, the reply of section 6, the unknown-case poll | the desk seat brief | orchestration | claude |
-| B8 | **acceptance**: the PDF of msg 9fca2272 (file_id `e5a0537e...3889`) lands in the confirmed folder, a re-post is a no-op, the reply names the path and link | prd, the owner's go | secret | claude |
-| B9 | docs: the help page "Save files to Google Drive", the operations page (key, rotation, leak) | `csi-spl-doc/` | specs_and_docs | agy |
+Each row is small and lands with a red/green test (seen red on the planted
+defect, then green).
+
+| row | what | where | red/green test | kind | vendor |
+|---|---|---|---|---|---|
+| B1 | terraform step `072-gcp-drive-sa` (dedicated SA `drv-<WS>`, no GCP IAM roles) + Drive API line in cnf 001 + tpl-gen | `tf/072-gcp-drive-sa/`, `cnf/`, `csi-spl-iac/src/bash/tests/` | `do_tpl_gen` parity + tf config test (red: unintended IAM binding or missing SA fails; green: SA only, no IAM) | secret | claude |
+| B2 | `do_gcp_drive_sa_key` (mint, rotate, `.prev` guard) | `csi-spl-iac/src/bash/run/` | bash test with fake `gcloud` (red: missing `.prev` or non-0600 mode fails; green: mode 0600 and `.prev` kept) | secret | claude |
+| B3 | rdb `drive_uploads` + RLS (`tenant_scope` + `operator_scope`) + store | `rdb/`, `api/internal/store/` | Go Postgres RLS + store test (red: cross-tenant read or duplicate `(tenant_id, file_id, folder_id)` fails; green: RLS isolates and upsert/idempotence holds) | complex_coding | claude |
+| B4 | hub: queue on post in `drive.auto_channels`, `POST /v1/files/{id}/drive` (every member who may read the file, Q6 = B), worker claim/report routes, `drive_map` settings key | `hub/` | Go route authz matrix + Postgres integration test (red: non-reader gets 403, non-auto channel queues nothing; green: any `mayReadFile` member queues, claim/report transitions work) | complex_coding | claude |
+| B5 | WUI: "Save to Drive" on `FileAttachment.vue` (Q6 = B), i18n keys in every locale | `csi-spl-wui/` | Vitest unit + Playwright e2e on generated bundle (red: hidden when Drive off or unreadable; green: visible to any `mayReadFile` member and queues on click, 3x repeat) | simple_coding | claude, language review last |
+| B6 | orc: `do_spl_drive_tree`, `do_spl_drive_upload` (dry run default; Shared Drive `supportsAllDrives=true`, Q1 = A; rename `YYYY-MM-DD_<type>_<counterparty>.<ext>`, Q5 = A; new revision on same name/folder, Q3 = A; hold on unknown folder, Q4 = A) | `csi-spl-orc/src/bash/run/` | bash test against fake Drive HTTP server (red: missing `supportsAllDrives`, wrong rename, duplicate file instead of revision, or uploading unknown folder fails; green: all 4 behaviours pass) | secret | claude |
+| B7 | desk agent: routing prompt, markdown reply of section 6, unknown-folder `poll` form + hold (Q4 = A) | the desk seat brief | fixture routing + poll-form check (red: unknown folder without poll form or uploading unconfirmed rule fails; green: poll posted, state `asked`) | orchestration | claude |
+| B8 | **acceptance**: PDF of msg `9fca2272` (file_id `e5a0537e...3889`) lands in confirmed Shared Drive folder renamed per Q5 = A, re-post is a no-op, changed-bytes re-upload creates a new revision (Q3 = A), reply names path and link | prd, the owner's go | dry-run listing before real run (red: unconfirmed map or dry-run mismatch blocks; green: file lands in Shared Drive, re-post no-op, reply has path and link) | secret | claude |
+| B9 | docs: help page "Save files to Google Drive", operations page (key, rotation, leak) | `csi-spl-doc/` | `do_check_dist_hygiene`, `do_check_fleet_rules_drift`, `do_spl_claim_reruns_check` (red: dist hygiene or claim diff fails; green: all 3 exit 0) | specs_and_docs | agy |
 
 Owner steps, never a lane: S1 the go for the 072 apply; S2 the go for the
-key mint; S3 share the root folder with `<SA_EMAIL>` (section 3); S4
-confirm the map (poll); S5 the go on the first dry-run listing.
+key mint; S3 add `<SA_EMAIL>` to the Shared Drive as Content manager
+(section 3); S4 confirm the map (poll); S5 the go on the first dry-run
+listing.
 
-## 9. Open questions for the owner
+## 9. Decisions (owner answers, poll `b9a1142c`)
 
-- **Q1 Drive kind.** Is `<DRIVE_ROOT_FOLDER_ID>` in a Shared Drive of the
-  csitea Google Workspace, or in a personal My Drive? (A) a Shared Drive: add
-  the SA as Content manager - **recommended**; (B) My Drive, and I move the
-  folder into a Shared Drive; (C) My Drive and it must stay there (then the
-  SA likely cannot upload, section 3).
-- **Q2 Reuse or new SA.** (A) a new dedicated SA per workspace with no GCP
-  roles - **recommended**; (B) reuse the sheets-sync SA that already edits
-  Drive files; (C) reuse the utility rclone-backup SA.
-- **Q3 A changed file with the same name.** (A) a new revision of the same
-  Drive file - **recommended**; (B) a new file with a suffix; (C) ask each
-  time.
-- **Q4 Unknown folder.** (A) ask me with a form and hold the upload -
-  **recommended**; (B) upload to an `_Inbox` folder under the root and tell
-  me.
-- **Q5 File names in Drive.** (A) rename to `YYYY-MM-DD_<type>_<counterparty>`
-  - **recommended**; (B) keep the posted name.
-- **Q6 Who may press "Save to Drive".** (A) workspace admins and biz owners
-  only - **recommended**; (B) every member who may read the file.
+Owner final answer in topic `32f85fd8-ed3f-4cc2-95f6-431b2bfbcd0d`, poll
+`b9a1142c`, msg `327915c1-fe4b-44ba-9287-2c3baabfa553` (two earlier sends of
+the same poll had Q6 = A; this final answer holds; no seventh item):
+
+> "Answer 1: A — In a Shared Drive of the csitea Google Workspace: add the service account as Content manager (recommended) Answer 2: A — A new dedicated one for this workspace, with no GCP roles (recommended) Answer 3: A — A new revision of the same Drive file (recommended) Answer 4: A — Ask me with a form and hold the upload (recommended) Answer 5: A — Rename to YYYY-MM-DD_type_counterparty (recommended) Answer 6: B — Every member who may read the file"
+
+- **Q1 Drive kind — Decided: A.** `<DRIVE_ROOT_FOLDER_ID>` is in a Shared
+  Drive of the `csitea` Google Workspace; add `<SA_EMAIL>` as Content
+  manager (section 3).
+- **Q2 Reuse or new SA — Decided: A.** A new dedicated SA per workspace
+  (`drv-<WS>`) with no GCP IAM roles (sections 2, 3, 7).
+- **Q3 A changed file with the same name — Decided: A.** A new revision of
+  the same Drive file (section 5).
+- **Q4 Unknown folder — Decided: A.** Ask the owner with a `poll` form and
+  hold the upload (`state = 'asked'`, section 4).
+- **Q5 File names in Drive — Decided: A.** Rename to
+  `YYYY-MM-DD_<type>_<counterparty>.<ext>` (section 4).
+- **Q6 Who may press "Save to Drive" — Decided: B.** Every member who may
+  read the file (`mayReadFile`, section 5).
+
+## Changelog
+
+| version | date | issue | summary |
+|---|---|---|---|
+| v0.1 | 2026-11-24 | SPL-6398 | First draft for owner and cross-vendor review; 6 open questions in section 9. |
+| v0.2 | 2026-12-20 | SPL-8695 | Recorded owner's 6 answers from poll `b9a1142c` (msg `327915c1-fe4b-44ba-9287-2c3baabfa553`) as decisions in section 9; updated sections 2, 3, 4, 5, 6, 7, 8 to match; added red/green test column to build rows. |

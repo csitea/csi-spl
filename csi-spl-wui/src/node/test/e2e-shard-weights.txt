@@ -355,6 +355,7 @@ tests/e2e/issues-col-resize.test.mjs 8
 tests/e2e/issues-crud-modal.test.mjs 24
 tests/e2e/issues-ctxmenu.test.mjs 9
 tests/e2e/issues-detail-buttons.test.mjs 10
+tests/e2e/issues-drag-to-epic.test.mjs 5
 tests/e2e/issues-epic-close.test.mjs 2
 tests/e2e/issues-epic-edit.test.mjs 4
 tests/e2e/issues-epic-menu.test.mjs 6

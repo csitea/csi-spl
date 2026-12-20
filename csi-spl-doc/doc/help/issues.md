@@ -86,6 +86,10 @@ ticked, and **Reverse** to flip the direction.
   sheet, ready to fill.
 - **Edit**: every cell edits in place — change a priority, status, assignee or
   deadline right in the row. Changes save to the hub as you make them.
+- **Move to an epic**: on a computer, drag an issue row onto an epic or feature
+  in the **Epics and features** panel on the left; the row is outlined while it
+  can take the drop, and the issue joins it. Dropping on the epic it already has
+  does nothing. The **Epic** picker in the row or the issue's detail does the same.
 - **Open**: opening an issue shows its full detail, including the description — a
   modal on tablets and computers, a full screen on a phone.
 - **Delete**: remove a row you own from its row menu.

@@ -381,7 +381,7 @@
                 :class="{ 'issues-row--ai': issueByAgent(issue), 'issues-row--archived': Boolean(issue.archived_at) }"
                 role="button"
                 tabindex="0"
-                :draggable="viewBy === 'status' && !issue.archived_at ? 'true' : undefined"
+                :draggable="(viewBy === 'status' && !issue.archived_at) || canDragToEpic(issue) ? 'true' : undefined"
                 data-test="issues-row"
                 :data-key="issue.key"
                 :data-archived="issue.archived_at ? 'true' : undefined"
@@ -398,8 +398,8 @@
                 @pointermove="rowPress.move($event)"
                 @pointerup="rowPress.up()"
                 @pointercancel="rowPress.cancel()"
-                @dragstart="onRowDragStart($event, issue)"
-                @dragend="onRowDragEnd"
+                @dragstart="onIssueDragStart($event, issue)"
+                @dragend="onIssueDragEnd"
               >
                 <!-- HUM-10 (Gmail): the row's box; shift-click checks the run from the last box clicked -->
                 <td class="issues-c-key" v-bind="cellAttrs(issue, 'key')">
@@ -1261,6 +1261,8 @@ import { useMobileStack } from '~/composables/useMobileStack'
 import { ISSUES_VIEWS } from '~/utils/view-prefs.mjs'
 import { useIssueColumnGrips } from '~/composables/useIssueColumnGrips'
 import { useIssueGroupDrag } from '~/composables/useIssueGroupDrag'
+import { useIssueEpicDrop } from '~/composables/useIssueEpicDrop'
+import { canDragToEpic, epicDropPatch } from '~/utils/issue-epic-drop'
 import { useIssueOpen } from '~/composables/useIssueOpen'
 import { useIssuePicker } from '~/composables/useIssuePicker'
 import { useIssueCells } from '~/composables/useIssueCells'
@@ -1400,6 +1402,23 @@ const { dropStatus, onRowDragStart, onRowDragEnd, onGroupDragOver, onGroupDragLe
     const issue = issues.value.find((i) => i.key === key)
     if (issue && !issue.archived_at && status !== ISSUE_STATUS_ARCHIVED && issue.status !== status) void save(issue.key, { status })
   },
+})
+/* SPL-8738: the same row also drags onto an epic / feature of the Epics panel
+   (any view); the panel asks, the page saves the picker's own body */
+const epicDrag = useIssueEpicDrop()
+function onIssueDragStart(ev: DragEvent, issue: Issue) {
+  onRowDragStart(ev, issue)
+  if (canDragToEpic(issue)) epicDrag.start(ev, issue)
+}
+function onIssueDragEnd() {
+  onRowDragEnd()
+  epicDrag.end()
+}
+watch(epicDrag.dropRequest, (req) => {
+  if (!req) return
+  const issue = issues.value.find((i) => i.key === req.key)
+  const body = epicDropPatch(issue, req.epic)
+  if (issue && body) void save(issue.key, body)
 })
 /* resizable columns: composables/useIssueColumnGrips (owner, topic beb4024f) */
 const { issueCols, colWidths, onGripDown, onGripKey } = useIssueColumnGrips({

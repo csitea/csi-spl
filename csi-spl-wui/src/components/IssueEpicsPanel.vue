@@ -3,7 +3,8 @@
      done / open count and a progress bar; a click filters the list to one
      (/issues?epic=SPL-17). The Issues page fills the shared state from the
      hub summary. Its own component, loaded only on the Issues tab, so the
-     initial script does not carry it (perf-budget ci_initial_gzip_kb). -->
+     initial script does not carry it (perf-budget ci_initial_gzip_kb).
+     SPL-8738: an issue row dropped on an epic / feature row joins it. -->
 <template>
   <div class="issue-epics">
     <h2 v-if="issueEpics.length" data-testid="sidebar-epics-h">{{ t('sidebar.epics') }}</h2>
@@ -14,9 +15,10 @@
       v-for="e in issueEpics"
       :key="e.key"
       class="nav-item epic-row"
-      :class="{ active: epicQuery === e.key, 'epic-row--closed': e.status === 'done' || e.status === 'diss' }"
+      :class="{ active: epicQuery === e.key, 'epic-row--closed': e.status === 'done' || e.status === 'diss', 'epic-row--drop': dropEpic === e.key }"
       data-testid="sidebar-epic"
       :data-key="e.key"
+      :data-drop="dropEpic === e.key ? 'true' : undefined"
       :title="`${e.key} ${e.title}`"
       :to="localePath({ path: '/issues', query: { epic: e.key } })"
       @contextmenu="onEpicContext(e, $event)"
@@ -26,6 +28,9 @@
       @pointercancel="epicPress.cancel()"
       @click="onEpicClick($event)"
       @dblclick="onEpicEdit(e, $event)"
+      @dragover="onEpicDragOver($event, e.key)"
+      @dragleave="onEpicDragLeave($event, e.key)"
+      @drop="onEpicDrop($event, e.key)"
     >
       <!-- SPL-6685: the key is a muted prefix; the title drops a leading
            "Spec NNN - " (display only: the tooltip keeps the full title);
@@ -50,6 +55,7 @@
 import { createLongPress } from '~/utils/touch-ui'
 import { epicDisplayTitle, epicProgress } from '~/utils/issues-view.mjs'
 import { useIssueMenu, type IssueMenuTarget } from '~/composables/useIssueMenu'
+import { useIssueEpicDrop } from '~/composables/useIssueEpicDrop'
 
 type EpicRow = { key: string, kind?: string, title: string, status: string, total: number, done: number, canceled: number }
 
@@ -57,6 +63,9 @@ const { t } = useI18n({ useScope: 'global' })
 const route = useRoute()
 const localePath = useLocalePath()
 const issueEpics = useState<EpicRow[]>('issue-epics', () => [])
+/* SPL-8738: an issue row dragged from the Issues list drops on an epic /
+   feature row here = it joins that epic; the Issues page saves it */
+const { dropEpic, onEpicDragOver, onEpicDragLeave, onEpicDrop } = useIssueEpicDrop()
 
 /* SPL-1226: right-click / long-press an epic or feature to archive or delete it
    (with its whole subtree). The Issues page renders the shared menu; this panel
@@ -103,6 +112,8 @@ const epicQuery = computed(() => {
 .epic-row__bar { grid-column: 1 / -1; height: 4px; border-radius: var(--radius-pill); background: var(--color-border); overflow: hidden; }
 .epic-row__bar > span { display: block; height: 100%; background: var(--color-accent); }
 .epic-row__bar--full > span { background: var(--color-ok); }
+/* SPL-8738: the row an issue is dragged over, ready to take it */
+.epic-row--drop, .epic-row--drop:not(.active):not(:focus-visible) { box-shadow: inset 0 0 0 2px var(--color-accent); }
 /* a closed row mutes its title only, so its bar stays readable */
 .epic-row--closed .epic-row__title { color: var(--color-muted); }
 .epic-row__kind { display: inline-block; width: 0.5rem; height: 0.5rem; margin-inline-end: 6px; border-radius: var(--radius-pill); background: var(--color-kind-epic); vertical-align: middle; }

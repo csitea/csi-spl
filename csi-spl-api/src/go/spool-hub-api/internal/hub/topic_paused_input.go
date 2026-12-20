@@ -32,7 +32,7 @@ func (s *Server) sendTopicRefusal(ctx context.Context, x *session, env *wire.Env
 	if rf := s.sendChannelBoxRefusal(ctx, x, env, m); rf != nil {
 		return rf
 	}
-	if rf := s.archivedPollRefusal(ctx, x.tenant, m, f.RefTaskID); rf != nil {
+	if rf := s.archivedPollRefusal(ctx, x.tenant, m, env.ParentTaskID, f.RefTaskID); rf != nil {
 		return rf
 	}
 	return s.topicPausedRefusal(ctx, x, env, m, f)

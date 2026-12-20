@@ -65,16 +65,16 @@ func (s *Server) wuiArchivedRefusal(ctx context.Context, tenant string, m *msg.M
 }
 
 // archivedPollRefusal refuses a box send whose body asks a ```poll in an
-// archived topic, a card or its thread, or anything under one, or in a DM
-// whose --ref is one (SPL-8651): a person is asked nothing from a closed
-// discussion. A plain report, result or note passes (spec 041 §3.1), and so
+// archived topic, a card or its thread, or anything under one, on a new task
+// whose envelope names one as its parent, or in a DM whose --ref is one
+// (SPL-8651): a person is asked nothing from a closed discussion. A plain report, result or note passes (spec 041 §3.1), and so
 // does the resend of a msg_id already stored. Only a body with a poll fence
 // reads the stamp.
-func (s *Server) archivedPollRefusal(ctx context.Context, tenant string, m *msg.Message, ref string) *frameRefusal {
+func (s *Server) archivedPollRefusal(ctx context.Context, tenant string, m *msg.Message, parent, ref string) *frameRefusal {
 	if !pollform.Has(m.Body) {
 		return nil
 	}
-	closed, err := s.topicClosed(ctx, tenant, m.TaskID, ref)
+	closed, err := s.topicClosed(ctx, tenant, m.TaskID, parent, ref)
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("task_id", m.TaskID).Msg("box poll archive check")
 		return &frameRefusal{"internal", http.StatusInternalServerError, "topic unavailable"}

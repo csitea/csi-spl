@@ -68,12 +68,14 @@ Two additions the same evening (relayed by CLE-001):
   owner msgs 7d64e662 and 7975f38d: "ignore this discussion it was arhived", "this
   discussion is closed"). A box send whose body carries a ```poll fence (outside any
   other fence; grammar `csi-spl-wui/src/utils/poll.mjs`, hub port `internal/pollform`
-  `Has`) into an archived topic, a card or its thread, anything under one at any depth,
-  or a DM whose `--ref` is one, is refused with `409 topic_archived` before anything is
+  `Has`) into an archived topic, a card or its thread, anything under one at any depth
+  (a new task whose envelope names one as its `parent_task_id` included), or a DM whose
+  `--ref` is one, is refused with `409 topic_archived` before anything is
   claimed, stored or delivered (`hub/topic_archived_input.go` `archivedPollRefusal`, the
   topic step of `ws.go` `onSend`). The plain report, result or note of the point above
   still lands; a resend of a msg_id already stored passes. Test:
-  `hub/topic_archived_poll_test.go` `TestBoxPollToArchivedTopicIsRefused`.
+  `hub/topic_archived_poll_test.go` `TestBoxPollToArchivedTopicIsRefused` and
+  `TestBoxPollUnderArchivedParentIsRefused`.
 - **Found again**: the **Archive** entry in the left rail (icon: Material "archive", the
   Gmail glyph) opens `/archive`: every archived card of the tenant the viewer may read,
   newest archived first, each with **Unarchive**. There is no **Delete** here: the owner's
@@ -338,4 +340,4 @@ latest line, not the card), `TestZombieTopicsOpenScope`
 `order` or `scope` is 400) in
 `csi-spl-api/src/go/spool-hub-api/internal/hub/zombie_topics_test.go`.
 
-<!-- version: 0.3.3 · updated: 2026-12-20 · last-edit: 2026-12-20T09:42:03Z -->
+<!-- version: 0.3.4 · updated: 2026-12-20 · last-edit: 2026-12-20T14:23:57Z -->

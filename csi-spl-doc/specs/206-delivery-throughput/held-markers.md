@@ -59,12 +59,12 @@ vendor quota, cordon or silent box, `q_p1_hold_r`: this box's `.place.wait`, els
 gap 3) holds nothing; its prerequisites stay exempt. A hub `paused` P1 row is outside the set 
 (`q_p1_r` `q:242` selects `queued`/`acked`). A P1 head may preempt.
 ## 5. Gaps (SPL-8402)
-1. `ci` = eprio 1 (barrier, preempt `p:570`); PRIO-01 read `.priority` (`q:242`). Done in a58df7efb.
+1. `ci` = eprio 1 (barrier, preempt `p:570`); PRIO-01 read `.priority` (`q:242`). Done in eb3c9dedf.
 2. First hold wins: a row also paused or pinned never reached `after_hold`; the hub got no `held: 
-waiting on`, so a far P1's prerequisite stayed held. Done in a58df7efb.
+waiting on`, so a far P1's prerequisite stayed held. Done in eb3c9dedf.
 3. A P1 on an agy, quota, cordon or silent-box hold counted as startable. Owner ruled A (poll 
-cc00cd61, msg 7e64bbe7): not startable. Done in a58df7efb.
-4. The room hold set no reason. Done in a58df7efb.
+cc00cd61, msg 7e64bbe7): not startable. Done in eb3c9dedf.
+4. The room hold set no reason. Done in eb3c9dedf.
 5. `home_p1_send` sends a whole snapshot map, racing `holds_send` (`p:3289`). OPEN: the hub's 
 `holds` op replaces the whole map (`askPlanHolds`) and no other op writes `hold_reason`, so per-ask 
 needs a hub op and deploy first; its own issue (dispatch holder, STOP-5).

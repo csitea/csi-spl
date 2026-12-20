@@ -1997,6 +1997,8 @@ declare module '~/utils/issues-view.mjs' {
   export function applyLabelFrame(labels: import('~/utils/issues.mjs').IssueLabel[], frame: unknown): import('~/utils/issues.mjs').IssueLabel[]
   export function deadlineToLocalInput(iso: string, offsetMin?: number): string
   export function localInputToDeadline(value: string, offsetMin?: number): string | null
+  export const ISSUE_DEFAULT_DEADLINE_MS: number
+  export function defaultDeadlineLocal(now?: number, offsetMin?: number): string
   export function isOverdue(issue: import('~/utils/issues.mjs').Issue, now?: number): boolean
   export const ISSUE_PANE_DEFAULT: number
   export const ISSUE_PANE_MIN: number

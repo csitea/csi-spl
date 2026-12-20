@@ -10,7 +10,7 @@
     <!-- SPL-1147 (owner, topic f9b6c844): "the length of the white space
          after the date in the control should be 2 mm" - the field is as wide
          as what it shows (this hidden copy, measured) plus DLP_TRAIL_PX -->
-    <span ref="measure" class="dlp__text dlp__measure" aria-hidden="true">{{ draft || 'YYYY-MM-DD HH:MM' }}</span>
+    <span ref="measure" class="dlp__text dlp__measure" aria-hidden="true">{{ draft || placeholder }}</span>
     <input
       ref="field"
       type="text"
@@ -19,7 +19,7 @@
       inputmode="numeric"
       maxlength="16"
       spellcheck="false"
-      placeholder="YYYY-MM-DD HH:MM"
+      :placeholder="placeholder"
       autocomplete="off"
       :data-test="testId"
       :aria-label="label"
@@ -116,9 +116,14 @@ const props = withDefaults(defineProps<{
   testId: string
   timeTestId?: string
   defaultTime?: string
-}>(), { timeTestId: 'deadline-picker-time', defaultTime: DEADLINE_DEFAULT_TIME })
+  /* SPL-8737: a new issue's default deadline (local 'YYYY-MM-DDTHH:MM'),
+     shown as the empty field's hint: the hub sets it when none is given */
+  hint?: string
+}>(), { timeTestId: 'deadline-picker-time', defaultTime: DEADLINE_DEFAULT_TIME, hint: '' })
 
 const emit = defineEmits<{ 'update:modelValue': [local: string] }>()
+/* the empty field's hint: the default deadline when given, else the format */
+const placeholder = computed(() => props.hint ? props.hint.replace('T', ' ') : 'YYYY-MM-DD HH:MM')
 
 const { t } = useI18n({ useScope: 'global' })
 const root = ref<HTMLElement | null>(null)

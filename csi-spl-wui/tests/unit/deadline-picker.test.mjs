@@ -70,11 +70,17 @@ describe('the issues page uses the picker, not a native date input', () => {
     assert.match(filter, /<DeadlinePicker[^>]*test-id="issues-filter-deadline-date"/)
     assert.match(page, /<DeadlinePicker[^>]*test-id="issues-deadline"/)
   })
+  it('a new issue shows the hub default deadline, created + 7 days, as the hint (SPL-8737)', () => {
+    assert.match(picker, /hint\?: string/)
+    assert.match(page, /<DeadlinePicker[^>]*:hint="defaultDeadlineLocal\(\)"[^>]*test-id="issues-newrow-deadline"/)
+    assert.match(page, /<DeadlinePicker[^>]*:hint="creating \? defaultDeadlineLocal\(\) : ''"[^>]*test-id="issues-deadline"/)
+  })
   it('no type=date / datetime-local anywhere in the WUI source', () => {
     assert.doesNotMatch(page + picker + filter, /type="(date|datetime-local)"/)
   })
   it('the picker shows YYYY-MM-DD HH:MM and has a month grid and a time list', () => {
-    assert.match(picker, /placeholder="YYYY-MM-DD HH:MM"/)
+    assert.match(picker, /:placeholder="placeholder"/)
+    assert.match(picker, /: 'YYYY-MM-DD HH:MM'\)/)
     assert.match(picker, /role="grid"/)
     assert.match(picker, /deadlineTimes\(/)
   })

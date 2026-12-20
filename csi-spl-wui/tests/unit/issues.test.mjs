@@ -12,7 +12,7 @@ import { MOCK_DEFAULT_TOPIC } from '../../src/utils/issue-discussions.mjs'
 /* SPL-1593 (rdb 0194): the mock hub, like the hub, refuses an issue with no discussion */
 const LINK = { discussions: [MOCK_DEFAULT_TOPIC] }
 import {
-  applyIssueFrame, applyLabelFrame, clampIssuePane, deadlineToLocalInput, groupIssues, isOverdue,
+  applyIssueFrame, applyLabelFrame, clampIssuePane, deadlineToLocalInput, defaultDeadlineLocal, groupIssues, isOverdue,
   controlLabel, loadIssuePane, localInputToDeadline, saveIssuePane, stepKey, visibleOrder,
 } from '../../src/utils/issues-view.mjs'
 
@@ -111,6 +111,12 @@ describe('deadline: calendar + time in local time, stored UTC', () => {
     assert.equal(deadlineToLocalInput('2026-10-01T12:30:00Z', 180), '2026-10-01T15:30')
     assert.equal(localInputToDeadline('2026-10-01T15:30', 180), '2026-10-01T12:30:00Z')
     assert.equal(localInputToDeadline('2026-10-01T00:15', -300), '2026-10-01T05:15:00Z')
+  })
+  it('a new issue is pre-filled with the hub default, creation + 7 days (SPL-8737)', () => {
+    const now = Date.parse('2026-12-20T13:35:00Z')
+    assert.equal(defaultDeadlineLocal(now, 0), '2026-12-27T13:35')
+    assert.equal(defaultDeadlineLocal(now, 120), '2026-12-27T15:35')
+    assert.equal(localInputToDeadline(defaultDeadlineLocal(now, 120), 120), '2026-12-27T13:35:00Z')
   })
   it('clears and refuses', () => {
     assert.equal(deadlineToLocalInput(''), '')

@@ -310,7 +310,7 @@
                 </span>
               </td>
               <td data-col="deadline">
-                <DeadlinePicker v-model="draft.deadlineLocal" :label="t('issues.field_deadline')" test-id="issues-newrow-deadline" time-test-id="issues-newrow-deadline-time" />
+                <DeadlinePicker v-model="draft.deadlineLocal" :label="t('issues.field_deadline')" :hint="defaultDeadlineLocal()" test-id="issues-newrow-deadline" time-test-id="issues-newrow-deadline-time" />
               </td>
               <td data-col="updated" />
               <td class="issues-c-act">
@@ -866,6 +866,7 @@
                   class="issues-deadline"
                   :model-value="form.deadline"
                   :label="t('issues.field_deadline')"
+                  :hint="creating ? defaultDeadlineLocal() : ''"
                   test-id="issues-deadline"
                   time-test-id="issues-deadline-time"
                   @update:model-value="applyDeadline"
@@ -1283,7 +1284,7 @@ import { isNewIssue } from '~/utils/my-issues-count.mjs'
 import { epicCloseOpenCount, epicClosedKeys } from '~/utils/issue-epic-close.mjs'
 import { CALENDAR_CHANGED_EVENT } from '~/utils/calendar-reminders.mjs'
 import {
-  ISSUE_LEVELS, ISSUE_PRIORITIES, applyIssueFrame, applyLabelFrame, deadlineToLocalInput, levelKey, statusHintKey, statusLabel, stepKey,
+  ISSUE_LEVELS, ISSUE_PRIORITIES, applyIssueFrame, applyLabelFrame, deadlineToLocalInput, defaultDeadlineLocal, levelKey, statusHintKey, statusLabel, stepKey,
 } from '~/utils/issues-view.mjs'
 
 const STATUS_ICON: Record<string, string> = {

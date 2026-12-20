@@ -253,6 +253,18 @@ export function deadlineToLocalInput(iso, offsetMin) {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`
 }
 
+/** SPL-8737: the hub's default deadline, creation + 7 days (store.IssueDefaultDeadline) */
+export const ISSUE_DEFAULT_DEADLINE_MS = 7 * 24 * 60 * 60 * 1000
+
+/**
+ * The new-issue form's pre-filled deadline: `now` + 7 days in the viewer's
+ * local time, the value the hub would set when none is given (owner, t1
+ * 202e6ac5 msg 53a21d8e, SPL-8737). `offsetMin` overrides the zone (tests).
+ */
+export function defaultDeadlineLocal(now = Date.now(), offsetMin) {
+  return deadlineToLocalInput(new Date(now + ISSUE_DEFAULT_DEADLINE_MS).toISOString(), offsetMin)
+}
+
 /**
  * The datetime-local value back to the RFC 3339 UTC string the hub stores.
  * '' clears. null when the value is not a date-time.

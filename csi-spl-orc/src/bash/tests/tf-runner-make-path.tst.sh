@@ -11,8 +11,9 @@
 #          3. the compose project and image names are csi-spl's own, so
 #             `make do-setup-app-inf` (down --rmi all) cannot reach another
 #             app's stack or its img-tf-runner tag.
-#          4. tpl-gen and conf-validator keep their poetry venvs in named
-#             volumes, not in the host trees they mount.
+#          4. tpl-gen, conf-validator and delivery-graph (spec 211, SPL-8628)
+#             keep their poetry venvs in named volumes, not in the host trees
+#             they mount.
 #          CONTROLS: a compose config with the csi-rel image name planted, and
 #          one without the venv volume, are refused by the same check.
 #          Needs make + docker compose v2 (config only); FAILS without them.
@@ -46,11 +47,12 @@ check_cfg() {  # <compose config> -> problems, one per line
   for img in $(awk '/^    image:/{print $2}' <<<"$c"); do
     [[ "$img" == img-csi-spl-* ]] || echo "image $img is not csi-spl's own"
   done
-  [[ $(grep -c '^    image:' <<<"$c") -eq 3 ]] || echo "expected 3 images (tf-runner, tpl-gen, conf-validator)"
+  [[ $(grep -c '^    image:' <<<"$c") -eq 4 ]] || echo "expected 4 images (tf-runner, tpl-gen, conf-validator, delivery-graph)"
   # the tpl-gen init rm -r's + poetry-installs its in-project .venv; on the
   # bind mount that is the HOST venv of do_tpl_gen and the iac tests
   grep -q 'source: tpl-gen-venv' <<<"$c" || echo "tpl-gen .venv is not a named volume (the container would clobber the host venv)"
   grep -q 'source: conf-validator-venv' <<<"$c" || echo "conf-validator .venv is not a named volume (the container would share the host venv)"
+  grep -q 'source: delivery-graph-venv' <<<"$c" || echo "delivery-graph .venv is not a named volume (the container would share the host venv)"
 }
 if [[ -z "$cfg" || "$cfg" != *services:* ]]; then
   fail "docker compose config did not render (make + docker compose v2 needed): $(head -2 <<<"$cfg")"
@@ -64,6 +66,9 @@ else
   novol=$(sed 's/source: conf-validator-venv/source: gone/' <<<"$cfg")
   [[ "$(check_cfg "$novol")" == *"conf-validator .venv is not"* ]] && pass "control: a conf-validator without its venv volume is refused" \
     || fail "control: a conf-validator sharing the host venv passed"
+  novol=$(sed 's/source: delivery-graph-venv/source: gone/' <<<"$cfg")
+  [[ "$(check_cfg "$novol")" == *"delivery-graph .venv is not"* ]] && pass "control: a delivery-graph without its venv volume is refused" \
+    || fail "control: a delivery-graph sharing the host venv passed"
   bad=$(sed 's/image: img-csi-spl-tf-runner/image: img-tf-runner/' <<<"$cfg")
   [[ "$(check_cfg "$bad")" == *"img-tf-runner is not"* ]] && pass "control: a shared img-tf-runner tag is refused" \
     || fail "control: a planted img-tf-runner passed"

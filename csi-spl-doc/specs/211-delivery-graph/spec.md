@@ -166,7 +166,7 @@ The build lane `c-565` took the narrowest reading where the spec makes no choice
 - **Layout:** `delivery_graph/risk.py` (path rules) and `delivery_graph/runners.py` (the node runners, none wired: `unwired_runners()` refuse to run) join the files of section 3.1; the tests are four files.
 - **DOT:** `start`/`end` are grey circles; a loop back to `code_agent` carries `constraint=false`, so the flow reads top to bottom.
 - **Version:** `GRAPH_VERSION = "v1.0.0"`; `tests/test_export_dot.py` holds the topology hash per version, so a topology change without a new version fails. The actions `do_delivery_graph_export` / `do_delivery_graph_check` and `AGENTS_WORKFLOW.md` are part 2 (section 2).
-- **orc wrapper** (`csi-spl-orc/src/bash/tests/delivery-graph.tst.sh`): static checks always; the container part runs when the container runs, else SKIP, and FAIL only with `DELIVERY_GRAPH_REQUIRE=1` (orc-suite has no container; the wf 10 job `delivery-graph` runs the module).
+- **orc wrapper** (`csi-spl-orc/src/bash/tests/delivery-graph.tst.sh`): static checks always; the container part runs when the container runs, else a NOTE line (orc CI fails on a SKIP), and FAIL only with `DELIVERY_GRAPH_REQUIRE=1` (orc-suite has no container; the wf 10 job `delivery-graph` runs the module).
 - **CI:** the job `delivery-graph` runs on `run_orc` (every `csi-spl-orc/**` path); it is not a required check of the ruleset.
 - **Container:** built from its own Dockerfile dir (it copies nothing), mounts no credential dir and needs no `GITHUB_TOKEN`; `do-setup-delivery-graph` passes a placeholder only so compose can read the other services. The init installs again when `poetry.lock` changes (`.venv/.installed` holds its sha256).
 

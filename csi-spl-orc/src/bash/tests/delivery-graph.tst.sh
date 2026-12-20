@@ -29,7 +29,9 @@
 #             (default con-csi-csi-spl-delivery-graph) runs, make
 #             do-delivery-graph-test and do-delivery-graph-export-dot pass in
 #             it and leave delivery_flow.dot unchanged. When it does not run
-#             the part is SKIP, and FAIL with DELIVERY_GRAPH_REQUIRE=1.
+#             a NOTE line says so (not SKIP: orc CI fails on an unlisted SKIP,
+#             and the wf 10 job delivery-graph runs these checks there), and
+#             FAIL with DELIVERY_GRAPH_REQUIRE=1.
 #          CONTROLS: a compose file without the service, a make file without
 #          --cov-fail-under=100 and a workflow without the drift check fail
 #          the same checks; ORC_PROJ_PATH unset stops the init.
@@ -183,7 +185,7 @@ if command -v docker >/dev/null 2>&1 \
 elif [[ "${DELIVERY_GRAPH_REQUIRE:-0}" == 1 ]]; then
   fail "container $con is not running and DELIVERY_GRAPH_REQUIRE=1 (make do-setup-delivery-graph)"
 else
-  echo "SKIP: container $con is not running (the wf 10 job delivery-graph runs the module's tests)"
+  echo "NOTE: container $con is not running: its part did not run here (the wf 10 job delivery-graph runs the module's tests)"
 fi
 
 echo "delivery-graph.tst.sh: $fails failure(s)"

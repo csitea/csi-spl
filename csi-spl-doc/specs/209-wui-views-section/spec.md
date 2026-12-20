@@ -780,6 +780,8 @@ A3 note (SPL-8627, the narrowest reading where the spec is silent): `kinds` take
 
 R1 note (SPL-8625, narrowest reading): `rdb/0404_human_rail_order_views.sql` admits `views` only in the full sixteen (the fifteen of 0268 plus `views`), never added to an older set, as 0268 did for `expenses`.
 
+Build note R2 (SPL-8626): rdb `0407_saved_views.sql`; its test is `store/saved_views_rls_test.go` at the SQL level (no A2 store yet), named apart so `saved_views_test.go` stays free for A2's store test.
+
 ### 9.2 The rows wait on the owner's answers
 
 The rows and tests above are written for the **recommended** answer (A) to

@@ -734,7 +734,8 @@ EOF_PY
 # _spl_review_go_asks_slug <id> <box> [author] [sha]: the placement slug of
 # <id>@<box> from done `placed: <id>@<box>` asks (local $SPOOL_ROOT/asks/*.json
 # and hub spl_asks_hub_list), newest first, preferring one whose brief in
-# dispatch/briefs/ names <sha> (and <author>). Empty when none matches.
+# dispatch/briefs/ names <sha> (and <author>); a hand-<box>- slug's known box
+# is cut whole, longest first (SPL-8603). Empty when none matches.
 _spl_review_go_asks_slug() {
   local hf asks=""
   hf="$(mktemp)" || return 0
@@ -743,9 +744,16 @@ _spl_review_go_asks_slug() {
     asks="$(spl_asks_init >/dev/null 2>&1 && spl_asks_hub_list 2>/dev/null)" || asks=""
   fi
   printf '%s' "${asks:-[]}" >"$hf"
-  python3 - "$1" "$2" "$3" "$4" "$SPOOL_ROOT/asks" "$SPOOL_ROOT/dispatch/briefs" "$hf" <<'EOF_PY'
+  _spl_review_go_pin_lib && spl_spawn_place_boxes_load
+  python3 - "$1" "$2" "$3" "$4" "$SPOOL_ROOT/asks" "$SPOOL_ROOT/dispatch/briefs" "$hf" "${SPL_SPAWN_PLACE_BOXES[*]}" <<'EOF_PY'
 import glob, json, os, re, sys
 rid, box, author, sha, adir, bdir, hf = sys.argv[1:8]
+boxes = sys.argv[8].split()
+def cut(sl):
+    for b in boxes:
+        if sl.startswith("hand-" + b + "-") and len(sl) > len(b) + 6:
+            return sl[len(b) + 6:]
+    return re.sub(r"^hand-[A-Za-z0-9._]+-", "", sl)
 rows = []
 for f in glob.glob(os.path.join(adir, "*.json")):
     try:
@@ -770,7 +778,7 @@ for r in rows:
 cands.sort(key=lambda x: x[0], reverse=True)
 if sha and len(sha) >= 7:
     for _, sl in cands:
-        bare = re.sub(r"^hand-[A-Za-z0-9._]+-", "", sl)
+        bare = cut(sl)
         paths = [os.path.join(bdir, sl + ".md"), os.path.join(bdir, bare + ".md")] + glob.glob(os.path.join(bdir, "hand-*-" + bare + ".md"))
         for p in paths:
             try:
@@ -901,16 +909,19 @@ _spl_review_go_pin_lib() {
 # a seat with no record and no lane branch is gone only when it was never
 # placed (_spl_review_go_never_placed, `unplaced: ...` on stdout, SPL-8024).
 # A claude or agy record's title is "" (SPL-6810), so a seat is also the id
-# of a lane branch <id>-<slug> (`[hand-<box>-]`, `-<n>` allowed), which the
-# spawn makes for every vendor and a rotation keeps: from the branch's reflog
+# of a lane branch <id>-<slug> (`[hand-<box>-]`, `-<n>` allowed; a known box
+# is cut whole, longest first, SPL-8603), which the spawn makes for every
+# vendor and a rotation keeps: from the branch's reflog
 # (its creation), with a retired record of that id spawned no earlier (an
 # older one is an earlier lane; the id is then still spawning) and no live one.
 _spl_review_go_gone() {
   local gd rc
   gd="$(git -C "$(_spl_review_go_repo)" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
-  python3 - "$SPOOL_ROOT" "$1" "$2" "$3" "$gd" <<'EOF_PY'
+  _spl_review_go_pin_lib && spl_spawn_place_boxes_load
+  python3 - "$SPOOL_ROOT" "$1" "$2" "$3" "$gd" "${SPL_SPAWN_PLACE_BOXES[*]}" <<'EOF_PY'
 import calendar, glob, json, os, re, sys, time
 root, slug, sha, holder, gd = sys.argv[1:6]
+boxes = sys.argv[6].split()
 ID = r"[acgmq]-[0-9]{3,}"
 def recs(pat):
     for f in glob.glob(os.path.join(root, "agents", pat)):
@@ -931,19 +942,29 @@ def spawned(f, r):
     m = re.match(r"[^.]+\.([0-9]{8}T[0-9]{4}(?:[0-9]{2})?)Z", os.path.basename(f))
     g = utc(m.group(1), "%Y%m%dT%H%M%S" if len(m.group(1)) == 15 else "%Y%m%dT%H%M") if m else 0
     return max(g, utc(str(r.get("updated_at") or ""), "%Y-%m-%dT%H:%M:%SZ"))
+def lane(name, want):
+    m = re.fullmatch(r"(%s)-(.+)" % ID, name)
+    if not m:
+        return None
+    rest = m.group(2)
+    if rest.startswith("hand-"):
+        b = next((b for b in boxes if rest.startswith("hand-" + b + "-")), None)
+        if want.fullmatch(rest[len(b) + 6:] if b else re.sub(r"^hand-[a-z0-9]+-", "", rest)):
+            return m.group(1)
+    return m.group(1) if want.fullmatch(rest) else None
 def branched():
     s = re.sub(r"-+", "-", re.sub(r"[^a-z0-9-]", "", re.sub(r"[ _/]", "-", slug.lower()))).strip("-")
-    want = re.compile(r"(%s)-(?:hand-[a-z0-9]+-)?%s(?:-[0-9]+)?" % (ID, re.escape(s)))
+    want = re.compile(r"%s(?:-[0-9]+)?" % re.escape(s))
     out = {}
     for f in glob.glob(os.path.join(gd, "logs", "refs", "heads", "*")) if s and gd else ():
-        m = want.fullmatch(os.path.basename(f))
+        i = lane(os.path.basename(f), want)
         try:
             with open(f) as fh:
                 ts = int(fh.readline().split("\t")[0].split()[-2])
         except (OSError, ValueError, IndexError):
             continue
-        if m:
-            out[m.group(1)] = max(out.get(m.group(1), 0), ts)
+        if i:
+            out[i] = max(out.get(i, 0), ts)
     return out
 live = {r["id"] for _, r in recs("*.json")}
 br = branched()

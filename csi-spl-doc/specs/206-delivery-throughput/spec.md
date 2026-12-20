@@ -1064,7 +1064,8 @@ seat row.
    review-seat tests take `[A-Za-z0-9._-]+`, and the launched seat's
    `hand-<box>-` is cut by the placer's known-box parse (`spl_spawn_place_pin_r`).
    `do_spl_review_go` cuts a seat's `hand-<box>-` (its brief, WAIT line,
-   sibling and never-placed ask) by the same parse (SPL-8603).
+   sibling, never-placed ask, the sibling-gone lane branch and the asks
+   slug) by the same parse (SPL-8603).
 2. The placer hands a review to a standing seat of the row's vendor (the
    dispatcher's cross-vendor pick is kept; a seat whose id letter is an
    author's is never taken): a seat that holds an unreleased round of one of

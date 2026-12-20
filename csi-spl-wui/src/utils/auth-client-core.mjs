@@ -394,6 +394,12 @@ function pageSizeMethods(post) {
     savePageSize(size) {
       return post('/preferences', { page_size: Number.isInteger(size) ? size : null }, 'PUT')
     },
+    // SPL-8734: the Issues sheet's column order, per tenant (rdb 0078): the
+    // movable columns in order, or null (the sheet's own order). Sends ONLY
+    // that key; 400 unsupported_issues_col_order.
+    saveIssueColOrder(order) {
+      return post('/preferences', { issues_col_order: Array.isArray(order) && order.length ? order.map(String) : null }, 'PUT')
+    },
   }
 }
 

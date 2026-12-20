@@ -1890,6 +1890,8 @@
     "col_key": "מפתח",
     "col_title": "כותרת",
     "col_resize": "שינוי רוחב העמודה {col}",
+    "col_move_hint": "גררו כדי להזיז את העמודה {col} (או Alt+Shift+חץ שמאלה/ימינה)",
+    "col_order_reset": "איפוס סדר העמודות",
     "comment_hint": "Enter לשורה חדשה · Ctrl+Enter או Cmd+Enter לשליחה",
     "comment_hint_enter": "Enter שולח, Shift+Enter מוסיף שורה"
   },

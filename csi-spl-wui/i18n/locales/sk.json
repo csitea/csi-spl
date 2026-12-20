@@ -1890,6 +1890,8 @@
     "col_key": "Kľúč",
     "col_title": "Názov",
     "col_resize": "Zmeniť šírku stĺpca {col}",
+    "col_move_hint": "Potiahnutím presuniete stĺpec {col} (alebo Alt+Shift+šípka doľava/doprava)",
+    "col_order_reset": "Obnoviť poradie stĺpcov",
     "comment_hint": "Enter pridá riadok · Ctrl+Enter alebo Cmd+Enter odošle",
     "comment_hint_enter": "Enter odošle, Shift+Enter pridá riadok"
   },

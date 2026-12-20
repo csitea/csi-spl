@@ -1890,6 +1890,8 @@
     "col_key": "Key",
     "col_title": "Title",
     "col_resize": "Resize the {col} column",
+    "col_move_hint": "Drag to move the {col} column (or Alt+Shift+Left/Right arrow)",
+    "col_order_reset": "Reset column order",
     "comment_hint": "Enter for a new line · Ctrl+Enter or Cmd+Enter to send",
     "comment_hint_enter": "Enter sends, Shift+Enter adds a line"
   },

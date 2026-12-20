@@ -68,6 +68,8 @@
              filter by unread issues" - exactly the rows the Issues tab counts -->
         <button v-if="!phone" type="button" class="btn ghost issues-head__clear" data-test="issues-filter-unread" :aria-pressed="unreadF ? 'true' : 'false'" :title="t('issues.filter_unread_hint')" @click="unreadF = !unreadF">{{ t('issues.filter_unread') }}</button>
         <button v-if="!phone" type="button" class="btn ghost issues-head__clear" data-test="issues-filter-clear" @click="clearFilters">{{ t('issues.filter_clear') }}</button>
+        <!-- SPL-8734: a moved column order comes back to the sheet's own -->
+        <button v-if="!phone && !colOrderDefault" type="button" class="btn ghost issues-head__clear" data-test="issues-col-order-reset" @click="resetColOrder">{{ t('issues_view.col_order_reset') }}</button>
         <!-- SPL-6646 (owner HUM-10, t1 11d7836d: "make the selection for the
              issues work and behave as the selections for the topics", "they
              should not be shown be default"): no box by default; this select
@@ -158,14 +160,18 @@
           <thead ref="theadEl" class="issues-filters" data-test="issues-filters">
             <tr class="issues-names">
               <th
-                v-for="c in sheetColumns"
+                v-for="c in shownColumns"
                 :key="c.col"
                 scope="col"
                 :class="c.cls"
                 :data-col="c.col"
+                :data-col-moving="colMoving === c.col ? 'true' : undefined"
+                :data-col-drop="colDropMark(c.col)"
+                :title="c.col === 'key' ? undefined : t('issues_view.col_move_hint', { col: c.name })"
+                @pointerdown="onColDown($event, c.col)"
                 :aria-sort="c.plain ? undefined : sheetSort.col === c.col ? (sheetSort.dir === 'asc' ? 'ascending' : 'descending') : 'none'"
               >
-                <span v-if="c.plain" class="issues-colname" :data-test="'issues-colname-' + c.col">{{ c.name }}</span>
+                <span v-if="c.plain" class="issues-colname" tabindex="0" :data-test="'issues-colname-' + c.col" @keydown="onColKey($event, c.col)">{{ c.name }}</span>
                 <SheetSortButton
                   v-if="!c.plain"
                   :col="c.col"
@@ -173,6 +179,8 @@
                   :sort="sheetSort"
                   :test="'issues-sort-' + c.col"
                   @sort="toggleSort"
+                  @keydown.alt.shift.left="onColKey($event, c.col)"
+                  @keydown.alt.shift.right="onColKey($event, c.col)"
                   @keydown.alt.left="onGripKey($event, c.col)"
                   @keydown.alt.right="onGripKey($event, c.col)"
                 />
@@ -198,57 +206,59 @@
               <th scope="col" class="issues-c-act" :aria-label="t('issues_crud.delete')" />
             </tr>
             <tr class="issues-frow">
-              <th data-col="key" class="issues-c-key">
-                <!-- HUM-10 (Gmail): every row shown checked, or none; a dash when some.
-                     SPL-6646: only in the select phase (no box by default) -->
-                <input
-                  v-if="bulkOn"
-                  ref="pageBoxEl"
-                  type="checkbox"
-                  class="issues-check"
-                  data-test="issues-select-page"
-                  :checked="bulkPage === 'all'"
-                  :disabled="!rowCount"
-                  :aria-label="t('issues_bulk.select_page')"
-                  :title="t('issues_bulk.select_page')"
-                  @click="togglePage"
-                >
-              </th>
-              <th data-col="title" />
-              <th data-col="status">
-                <IssueFilterStatus :status="statusF" mode="row" :per-epic="perEpicMode" :open="statusOpen" @toggle="statusOpen = !statusOpen" @pick="pickStatus" />
-              </th>
-              <th data-col="priority">
-                <IssueFilterPriority v-model="priorityF" />
-              </th>
-              <th data-col="level">
-                <select v-model="levelF" data-test="issues-filter-level" :aria-label="t('issues.filter_level')">
-                  <option value="">{{ t('issues.filter_all') }}</option>
-                  <option v-for="n in ISSUE_LEVELS" :key="'lv' + n" :value="String(n)" :title="t(levelKey(n))">{{ n }}</option>
-                </select>
-              </th>
-              <th data-col="assignee">
-                <IssueFilterAssignee v-model="assigneeF" mode="row" :people="assigneeOptions" :title="assigneeTitle" />
-              </th>
-              <!-- SPL-7177: the R7 seat that reviews the issue -->
-              <th data-col="reviewer">
-                <PersonPicker
-                  v-model="reviewerF"
-                  input-class="issues-filter-reviewer"
-                  test="issues-filter-reviewer"
-                  option-test="issues-filter-reviewer-opt"
-                  :label="t('issues.filter_reviewer')"
-                  :options="[{ id: '', label: t('issues.filter_all') }, { id: 'none', label: t('issues.no_reviewer') }, ...reviewerOptions]"
-                />
-              </th>
-              <th data-col="label">
-                <IssueFilterLabel v-model="labelF" :labels="labels" />
-              </th>
-              <!-- owner, topic 778ad161: the calendar control, YYYY-MM-DD HH:MM; due on or before that minute -->
-              <th data-col="deadline" role="group" :aria-label="t('issues.field_deadline')" data-test="issues-filter-deadline">
-                <IssueFilterDeadline v-model="dueF" />
-              </th>
-              <th data-col="updated" />
+              <template v-for="col in colOrder" :key="'f-' + col">
+                <th v-if="col === 'key'" data-col="key" class="issues-c-key">
+                  <!-- HUM-10 (Gmail): every row shown checked, or none; a dash when some.
+                       SPL-6646: only in the select phase (no box by default) -->
+                  <input
+                    v-if="bulkOn"
+                    :ref="setPageBox"
+                    type="checkbox"
+                    class="issues-check"
+                    data-test="issues-select-page"
+                    :checked="bulkPage === 'all'"
+                    :disabled="!rowCount"
+                    :aria-label="t('issues_bulk.select_page')"
+                    :title="t('issues_bulk.select_page')"
+                    @click="togglePage"
+                  >
+                </th>
+                <th v-else-if="col === 'title'" data-col="title" />
+                <th v-else-if="col === 'status'" data-col="status">
+                  <IssueFilterStatus :status="statusF" mode="row" :per-epic="perEpicMode" :open="statusOpen" @toggle="statusOpen = !statusOpen" @pick="pickStatus" />
+                </th>
+                <th v-else-if="col === 'priority'" data-col="priority">
+                  <IssueFilterPriority v-model="priorityF" />
+                </th>
+                <th v-else-if="col === 'level'" data-col="level">
+                  <select v-model="levelF" data-test="issues-filter-level" :aria-label="t('issues.filter_level')">
+                    <option value="">{{ t('issues.filter_all') }}</option>
+                    <option v-for="n in ISSUE_LEVELS" :key="'lv' + n" :value="String(n)" :title="t(levelKey(n))">{{ n }}</option>
+                  </select>
+                </th>
+                <th v-else-if="col === 'assignee'" data-col="assignee">
+                  <IssueFilterAssignee v-model="assigneeF" mode="row" :people="assigneeOptions" :title="assigneeTitle" />
+                </th>
+                <!-- SPL-7177: the R7 seat that reviews the issue -->
+                <th v-else-if="col === 'reviewer'" data-col="reviewer">
+                  <PersonPicker
+                    v-model="reviewerF"
+                    input-class="issues-filter-reviewer"
+                    test="issues-filter-reviewer"
+                    option-test="issues-filter-reviewer-opt"
+                    :label="t('issues.filter_reviewer')"
+                    :options="[{ id: '', label: t('issues.filter_all') }, { id: 'none', label: t('issues.no_reviewer') }, ...reviewerOptions]"
+                  />
+                </th>
+                <th v-else-if="col === 'label'" data-col="label">
+                  <IssueFilterLabel v-model="labelF" :labels="labels" />
+                </th>
+                <!-- owner, topic 778ad161: the calendar control, YYYY-MM-DD HH:MM; due on or before that minute -->
+                <th v-else-if="col === 'deadline'" data-col="deadline" role="group" :aria-label="t('issues.field_deadline')" data-test="issues-filter-deadline">
+                  <IssueFilterDeadline v-model="dueF" />
+                </th>
+                <th v-else-if="col === 'updated'" data-col="updated" />
+              </template>
               <th class="issues-c-act" />
             </tr>
           </thead>
@@ -256,63 +266,65 @@
                place - the title, then any cell; Enter stores it, Esc drops it -->
           <tbody v-if="creating && !phone" class="issues-newbody">
             <tr class="issues-row issues-newrow" data-test="issues-newrow" :data-kind="draft.kind">
-              <td data-col="key" class="issues-c-key">
-                <button type="button" class="issues-pill issues-newrow__kind" data-test="issues-kind" :data-kind="draft.kind" @click="toggleKind">{{ t('issues.kind_' + draft.kind) }}</button>
-              </td>
-              <td data-col="title" class="issues-c-title">
-                <span class="issues-title-cell">
-                  <input
-                    ref="newTitleEl"
-                    v-model="draft.title"
-                    class="issues-cell-input"
-                    data-test="issues-newrow-title"
-                    :placeholder="t('issues.title_placeholder')"
-                    :aria-label="t('issues.title_placeholder')"
-                    @keydown.enter.prevent="createIssue"
-                    @keydown.esc.stop.prevent="cancelCreate"
-                  >
-                  <button v-if="!isTopKind(draft.kind)" type="button" class="issues-pill issues-epic-tag" data-test="issues-epic" :title="draft.epic ? epicLabel(draft.epic) : t('issues.no_epic')" @click="openMenu('epic', detailOrDraft(), $event)">{{ draft.epic ? epicTitleOf(draft.epic) : t('issues.no_epic') }}</button>
-                </span>
-              </td>
-              <td data-col="status">
-                <button type="button" class="issues-iconbtn issues-row-status" data-test="issues-newrow-status" :data-status="draft.status" :aria-label="t('issues.filter_status')" :title="t(statusHintKey(draft.status))" @click="openMenu('status', detailOrDraft(), $event)">
-                  <IssueGlyph :name="statusIcon(draft.status)" :size="14" :class="'issues-st issues-st--' + draft.status" />
-                  <span class="issues-status-code">{{ statusLabel(draft.status) }}</span>
-                </button>
-              </td>
-              <td data-col="priority">
-                <select class="issues-cell-select issues-prio" :class="'issues-prio--' + draft.priority" data-test="issues-newrow-priority" :aria-label="t('issues.field_priority')" :value="String(draft.priority)" @keydown.stop @change="onDetailPriority">
-                  <option v-for="n in ISSUE_PRIORITIES" :key="'np' + n" :value="String(n)">{{ n }}</option>
-                </select>
-              </td>
-              <td data-col="level"><span class="issues-level" data-test="issues-newrow-level" :title="t(levelKey(isTopKind(draft.kind) ? 1 : 2))">{{ isTopKind(draft.kind) ? 1 : 2 }}</span></td>
-              <td data-col="assignee">
-                <button type="button" class="issues-person" data-test="issues-newrow-assignee" :aria-label="t('issues.field_assignee')" @click="openMenu('assign', detailOrDraft(), $event)">
-                  <SpoolAvatar v-if="draft.assignee" :id="draft.assignee" :box="boxOf(draft.assignee)" :size="20" />
-                  <HumanName v-if="draft.assignee" :id="draft.assignee" :box="boxOf(draft.assignee)" />
-                  <span v-else class="muted">{{ t('issues.no_assignee') }}</span>
-                </button>
-              </td>
-              <td data-col="reviewer">
-                <button type="button" class="issues-person" data-test="issues-newrow-reviewer" :aria-label="t('issues.field_reviewer')" @click="openMenu('review', detailOrDraft(), $event)">
-                  <HumanName v-if="draft.reviewer" :id="revId(draft.reviewer)" :box="revBox(draft.reviewer)" />
-                  <span v-else class="muted">{{ t('issues.no_reviewer') }}</span>
-                </button>
-              </td>
-              <td data-col="label">
-                <span class="issues-pills">
-                  <button v-for="id in draft.labels" :key="id" type="button" class="issues-pill" data-test="issues-newrow-label" @click="openMenu('label', detailOrDraft(), $event)">
-                    <i class="issues-dot" :style="dotStyle(id)" />{{ labelText(id) }}
+              <template v-for="col in colOrder" :key="'n-' + col">
+                <td v-if="col === 'key'" data-col="key" class="issues-c-key">
+                  <button type="button" class="issues-pill issues-newrow__kind" data-test="issues-kind" :data-kind="draft.kind" @click="toggleKind">{{ t('issues.kind_' + draft.kind) }}</button>
+                </td>
+                <td v-else-if="col === 'title'" data-col="title" class="issues-c-title">
+                  <span class="issues-title-cell">
+                    <input
+                      :ref="setNewTitle"
+                      v-model="draft.title"
+                      class="issues-cell-input"
+                      data-test="issues-newrow-title"
+                      :placeholder="t('issues.title_placeholder')"
+                      :aria-label="t('issues.title_placeholder')"
+                      @keydown.enter.prevent="createIssue"
+                      @keydown.esc.stop.prevent="cancelCreate"
+                    >
+                    <button v-if="!isTopKind(draft.kind)" type="button" class="issues-pill issues-epic-tag" data-test="issues-epic" :title="draft.epic ? epicLabel(draft.epic) : t('issues.no_epic')" @click="openMenu('epic', detailOrDraft(), $event)">{{ draft.epic ? epicTitleOf(draft.epic) : t('issues.no_epic') }}</button>
+                  </span>
+                </td>
+                <td v-else-if="col === 'status'" data-col="status">
+                  <button type="button" class="issues-iconbtn issues-row-status" data-test="issues-newrow-status" :data-status="draft.status" :aria-label="t('issues.filter_status')" :title="t(statusHintKey(draft.status))" @click="openMenu('status', detailOrDraft(), $event)">
+                    <IssueGlyph :name="statusIcon(draft.status)" :size="14" :class="'issues-st issues-st--' + draft.status" />
+                    <span class="issues-status-code">{{ statusLabel(draft.status) }}</span>
                   </button>
-                  <button v-if="!draft.labels.length" type="button" class="issues-cellbtn" data-test="issues-newrow-label-add" :aria-label="t('issues.add_label')" :title="t('issues.add_label')" @click="openMenu('label', detailOrDraft(), $event)">
-                    <UiIcon name="plus" :size="14" />
+                </td>
+                <td v-else-if="col === 'priority'" data-col="priority">
+                  <select class="issues-cell-select issues-prio" :class="'issues-prio--' + draft.priority" data-test="issues-newrow-priority" :aria-label="t('issues.field_priority')" :value="String(draft.priority)" @keydown.stop @change="onDetailPriority">
+                    <option v-for="n in ISSUE_PRIORITIES" :key="'np' + n" :value="String(n)">{{ n }}</option>
+                  </select>
+                </td>
+                <td v-else-if="col === 'level'" data-col="level"><span class="issues-level" data-test="issues-newrow-level" :title="t(levelKey(isTopKind(draft.kind) ? 1 : 2))">{{ isTopKind(draft.kind) ? 1 : 2 }}</span></td>
+                <td v-else-if="col === 'assignee'" data-col="assignee">
+                  <button type="button" class="issues-person" data-test="issues-newrow-assignee" :aria-label="t('issues.field_assignee')" @click="openMenu('assign', detailOrDraft(), $event)">
+                    <SpoolAvatar v-if="draft.assignee" :id="draft.assignee" :box="boxOf(draft.assignee)" :size="20" />
+                    <HumanName v-if="draft.assignee" :id="draft.assignee" :box="boxOf(draft.assignee)" />
+                    <span v-else class="muted">{{ t('issues.no_assignee') }}</span>
                   </button>
-                </span>
-              </td>
-              <td data-col="deadline">
-                <DeadlinePicker v-model="draft.deadlineLocal" :label="t('issues.field_deadline')" test-id="issues-newrow-deadline" time-test-id="issues-newrow-deadline-time" />
-              </td>
-              <td data-col="updated" />
+                </td>
+                <td v-else-if="col === 'reviewer'" data-col="reviewer">
+                  <button type="button" class="issues-person" data-test="issues-newrow-reviewer" :aria-label="t('issues.field_reviewer')" @click="openMenu('review', detailOrDraft(), $event)">
+                    <HumanName v-if="draft.reviewer" :id="revId(draft.reviewer)" :box="revBox(draft.reviewer)" />
+                    <span v-else class="muted">{{ t('issues.no_reviewer') }}</span>
+                  </button>
+                </td>
+                <td v-else-if="col === 'label'" data-col="label">
+                  <span class="issues-pills">
+                    <button v-for="id in draft.labels" :key="id" type="button" class="issues-pill" data-test="issues-newrow-label" @click="openMenu('label', detailOrDraft(), $event)">
+                      <i class="issues-dot" :style="dotStyle(id)" />{{ labelText(id) }}
+                    </button>
+                    <button v-if="!draft.labels.length" type="button" class="issues-cellbtn" data-test="issues-newrow-label-add" :aria-label="t('issues.add_label')" :title="t('issues.add_label')" @click="openMenu('label', detailOrDraft(), $event)">
+                      <UiIcon name="plus" :size="14" />
+                    </button>
+                  </span>
+                </td>
+                <td v-else-if="col === 'deadline'" data-col="deadline">
+                  <DeadlinePicker v-model="draft.deadlineLocal" :label="t('issues.field_deadline')" test-id="issues-newrow-deadline" time-test-id="issues-newrow-deadline-time" />
+                </td>
+                <td v-else-if="col === 'updated'" data-col="updated" />
+              </template>
               <td class="issues-c-act">
                 <span class="issues-newrow__acts">
                   <button type="button" class="issues-iconbtn" data-test="issues-create" :disabled="busy || !draft.title.trim()" :aria-label="t('issues.create')" :title="t('issues.create')" @click="createIssue">
@@ -401,125 +413,127 @@
                 @dragstart="onIssueDragStart($event, issue)"
                 @dragend="onIssueDragEnd"
               >
-                <!-- HUM-10 (Gmail): the row's box; shift-click checks the run from the last box clicked -->
-                <td class="issues-c-key" v-bind="cellAttrs(issue, 'key')">
-                  <span class="issues-keycell">
+                <template v-for="col in colOrder" :key="'r-' + col">
+                  <!-- HUM-10 (Gmail): the row's box; shift-click checks the run from the last box clicked -->
+                  <td v-if="col === 'key'" class="issues-c-key" v-bind="cellAttrs(issue, 'key')">
+                    <span class="issues-keycell">
+                      <input
+                        type="checkbox"
+                        class="issues-check"
+                        tabindex="-1"
+                        data-test="issues-row-check"
+                        :checked="selSet.has(issue.key)"
+                        :aria-label="t('issues_bulk.select_row', { key: issue.key })"
+                        @pointerdown.stop
+                        @click.stop="onCheck(issue, $event)"
+                      >
+                      <span class="issues-key">{{ issue.key }}</span>
+                    </span>
+                  </td>
+                  <!-- SPL-1027 UPDATE: the title is edited in place (the pencil, or
+                       Enter on the cell); Enter or leaving saves, Esc cancels -->
+                  <td v-else-if="col === 'title'" class="issues-c-title" v-bind="cellAttrs(issue, 'title')">
                     <input
-                      type="checkbox"
-                      class="issues-check"
-                      tabindex="-1"
-                      data-test="issues-row-check"
-                      :checked="selSet.has(issue.key)"
-                      :aria-label="t('issues_bulk.select_row', { key: issue.key })"
-                      @pointerdown.stop
-                      @click.stop="onCheck(issue, $event)"
+                      v-if="titleEdit.key === issue.key"
+                      v-model="titleEdit.text"
+                      class="issues-cell-input"
+                      data-test="issues-row-title-input"
+                      :aria-label="t('issues_crud.edit_title')"
+                      @click.stop
+                      @keydown.stop="onRowTitleKey($event, issue)"
+                      @blur="commitRowTitle(issue)"
                     >
-                    <span class="issues-key">{{ issue.key }}</span>
-                  </span>
-                </td>
-                <!-- SPL-1027 UPDATE: the title is edited in place (the pencil, or
-                     Enter on the cell); Enter or leaving saves, Esc cancels -->
-                <td class="issues-c-title" v-bind="cellAttrs(issue, 'title')">
-                  <input
-                    v-if="titleEdit.key === issue.key"
-                    v-model="titleEdit.text"
-                    class="issues-cell-input"
-                    data-test="issues-row-title-input"
-                    :aria-label="t('issues_crud.edit_title')"
-                    @click.stop
-                    @keydown.stop="onRowTitleKey($event, issue)"
-                    @blur="commitRowTitle(issue)"
-                  >
-                  <span v-else class="issues-title-cell issues-title-cell--edit">
-                    <!-- SPL-1559: a new issue I have not opened carries the unread row's mark -->
-                    <span class="issues-title" :title="issue.title"><span v-if="issue.unopened" class="unread-dot issues-unopened-dot" data-test="issues-row-unopened" aria-hidden="true" />{{ issue.title }}</span>
-                    <span v-if="issue.archived_at" class="issues-pill issues-archived-pill" data-test="issues-row-archived">{{ t('issues.archived_badge') }}</span>
-                    <button v-if="!issue.archived_at" type="button" class="issues-title-edit" data-test="issues-row-title-edit" :aria-label="t('issues_crud.edit_title')" :title="t('issues_crud.edit_title')" @click.stop="startTitleEdit(issue)">
-                      <UiIcon name="pencil" :size="14" />
+                    <span v-else class="issues-title-cell issues-title-cell--edit">
+                      <!-- SPL-1559: a new issue I have not opened carries the unread row's mark -->
+                      <span class="issues-title" :title="issue.title"><span v-if="issue.unopened" class="unread-dot issues-unopened-dot" data-test="issues-row-unopened" aria-hidden="true" />{{ issue.title }}</span>
+                      <span v-if="issue.archived_at" class="issues-pill issues-archived-pill" data-test="issues-row-archived">{{ t('issues.archived_badge') }}</span>
+                      <button v-if="!issue.archived_at" type="button" class="issues-title-edit" data-test="issues-row-title-edit" :aria-label="t('issues_crud.edit_title')" :title="t('issues_crud.edit_title')" @click.stop="startTitleEdit(issue)">
+                        <UiIcon name="pencil" :size="14" />
+                      </button>
+                      <button v-if="!epicF && issue.epic" type="button" class="issues-pill issues-epic-tag" data-test="issues-row-epic" :title="epicTitleOf(issue.epic)" @click.stop="openMenu('epic', issue, $event)">{{ epicTitleOf(issue.epic) }}</button>
+                    </span>
+                  </td>
+                  <td v-else-if="col === 'status'" v-bind="cellAttrs(issue, 'status')">
+                    <span v-if="issue.archived_at" class="issues-row-status issues-row-status--archived" data-test="issues-row-status" data-status="archived" :title="t(statusHintKey(ISSUE_STATUS_ARCHIVED))">
+                      <UiIcon name="archive" :size="14" class="issues-st issues-st--archived" />
+                      <span class="issues-status-code">{{ statusLabel(ISSUE_STATUS_ARCHIVED) }}</span>
+                    </span>
+                    <button v-else type="button" class="issues-iconbtn issues-row-status" data-test="issues-row-status" :data-status="issue.status" :aria-label="t('issues.filter_status')" :title="t(statusHintKey(issue.status))" @click.stop="openMenu('status', issue, $event)">
+                      <IssueGlyph :name="statusIcon(issue.status)" :size="14" :class="'issues-st issues-st--' + issue.status" />
+                      <span class="issues-status-code">{{ statusLabel(issue.status) }}</span>
                     </button>
-                    <button v-if="!epicF && issue.epic" type="button" class="issues-pill issues-epic-tag" data-test="issues-row-epic" :title="epicTitleOf(issue.epic)" @click.stop="openMenu('epic', issue, $event)">{{ epicTitleOf(issue.epic) }}</button>
-                  </span>
-                </td>
-                <td v-bind="cellAttrs(issue, 'status')">
-                  <span v-if="issue.archived_at" class="issues-row-status issues-row-status--archived" data-test="issues-row-status" data-status="archived" :title="t(statusHintKey(ISSUE_STATUS_ARCHIVED))">
-                    <UiIcon name="archive" :size="14" class="issues-st issues-st--archived" />
-                    <span class="issues-status-code">{{ statusLabel(ISSUE_STATUS_ARCHIVED) }}</span>
-                  </span>
-                  <button v-else type="button" class="issues-iconbtn issues-row-status" data-test="issues-row-status" :data-status="issue.status" :aria-label="t('issues.filter_status')" :title="t(statusHintKey(issue.status))" @click.stop="openMenu('status', issue, $event)">
-                    <IssueGlyph :name="statusIcon(issue.status)" :size="14" :class="'issues-st issues-st--' + issue.status" />
-                    <span class="issues-status-code">{{ statusLabel(issue.status) }}</span>
-                  </button>
-                </td>
-                <!-- owner, topic e0f6f074 (SPL-972): prio and level are select boxes in the sheet -->
-                <td v-bind="cellAttrs(issue, 'priority')" @click.stop>
-                  <select
-                    class="issues-cell-select issues-prio"
-                    :class="'issues-prio--' + issue.priority"
-                    data-test="issues-row-priority"
-                    :data-priority="issue.priority"
-                    :disabled="Boolean(issue.archived_at)"
-                    :aria-label="t('issues.field_priority')"
-                    :value="String(issue.priority)"
-                    @keydown.stop
-                    @change="onRowPriority(issue, $event)"
-                  >
-                    <option v-for="n in ISSUE_PRIORITIES" :key="n" :value="String(n)">{{ n }}</option>
-                  </select>
-                </td>
-                <td v-bind="cellAttrs(issue, 'level')" @click.stop>
-                  <select
-                    class="issues-cell-select"
-                    data-test="issues-row-level"
-                    :data-level="issue.level"
-                    :disabled="Boolean(issue.archived_at)"
-                    :aria-label="t('issues.field_level')"
-                    :title="t(levelKey(issue.level))"
-                    :value="String(issue.level)"
-                    @keydown.stop
-                    @change="onRowLevel(issue, $event)"
-                  >
-                    <option v-for="n in ISSUE_LEVELS" :key="'rl' + n" :value="String(n)" :title="t(levelKey(n))">{{ n }}</option>
-                  </select>
-                </td>
-                <td v-bind="cellAttrs(issue, 'assignee')">
-                  <button type="button" class="issues-person" data-test="issues-row-assignee" :data-assignee="issue.assignee" :disabled="Boolean(issue.archived_at)" :aria-label="t('issues.field_assignee')" @click.stop="!issue.archived_at && openMenu('assign', issue, $event)">
-                    <SpoolAvatar v-if="issue.assignee" :id="issue.assignee" :box="boxOf(issue.assignee)" :size="20" />
-                    <HumanName v-if="issue.assignee" :id="issue.assignee" :box="boxOf(issue.assignee)" />
-                    <span v-else class="muted">{{ t('issues.no_assignee') }}</span>
-                  </button>
-                </td>
-                <td v-bind="cellAttrs(issue, 'reviewer')">
-                  <button type="button" class="issues-person" data-test="issues-row-reviewer" :data-reviewer="issue.reviewer" :aria-label="t('issues.field_reviewer')" @click.stop="openMenu('review', issue, $event)">
-                    <HumanName v-if="issue.reviewer" :id="revId(issue.reviewer)" :box="revBox(issue.reviewer)" />
-                    <span v-else class="muted">{{ t('issues.no_reviewer') }}</span>
-                  </button>
-                </td>
-                <td v-bind="cellAttrs(issue, 'label')">
-                  <span class="issues-pills">
-                    <button v-for="id in issue.labels" :key="id" type="button" class="issues-pill" data-test="issues-row-label" :disabled="Boolean(issue.archived_at)" @click.stop="!issue.archived_at && openMenu('label', issue, $event)">
-                      <i class="issues-dot" :style="dotStyle(id)" />{{ labelText(id) }}
+                  </td>
+                  <!-- owner, topic e0f6f074 (SPL-972): prio and level are select boxes in the sheet -->
+                  <td v-else-if="col === 'priority'" v-bind="cellAttrs(issue, 'priority')" @click.stop>
+                    <select
+                      class="issues-cell-select issues-prio"
+                      :class="'issues-prio--' + issue.priority"
+                      data-test="issues-row-priority"
+                      :data-priority="issue.priority"
+                      :disabled="Boolean(issue.archived_at)"
+                      :aria-label="t('issues.field_priority')"
+                      :value="String(issue.priority)"
+                      @keydown.stop
+                      @change="onRowPriority(issue, $event)"
+                    >
+                      <option v-for="n in ISSUE_PRIORITIES" :key="n" :value="String(n)">{{ n }}</option>
+                    </select>
+                  </td>
+                  <td v-else-if="col === 'level'" v-bind="cellAttrs(issue, 'level')" @click.stop>
+                    <select
+                      class="issues-cell-select"
+                      data-test="issues-row-level"
+                      :data-level="issue.level"
+                      :disabled="Boolean(issue.archived_at)"
+                      :aria-label="t('issues.field_level')"
+                      :title="t(levelKey(issue.level))"
+                      :value="String(issue.level)"
+                      @keydown.stop
+                      @change="onRowLevel(issue, $event)"
+                    >
+                      <option v-for="n in ISSUE_LEVELS" :key="'rl' + n" :value="String(n)" :title="t(levelKey(n))">{{ n }}</option>
+                    </select>
+                  </td>
+                  <td v-else-if="col === 'assignee'" v-bind="cellAttrs(issue, 'assignee')">
+                    <button type="button" class="issues-person" data-test="issues-row-assignee" :data-assignee="issue.assignee" :disabled="Boolean(issue.archived_at)" :aria-label="t('issues.field_assignee')" @click.stop="!issue.archived_at && openMenu('assign', issue, $event)">
+                      <SpoolAvatar v-if="issue.assignee" :id="issue.assignee" :box="boxOf(issue.assignee)" :size="20" />
+                      <HumanName v-if="issue.assignee" :id="issue.assignee" :box="boxOf(issue.assignee)" />
+                      <span v-else class="muted">{{ t('issues.no_assignee') }}</span>
                     </button>
-                    <!-- an empty Labels cell still opens the picker -->
-                    <button v-if="!issue.labels.length && !issue.archived_at" type="button" class="issues-cellbtn" data-test="issues-row-label-add" :aria-label="t('issues.add_label')" :title="t('issues.add_label')" @click.stop="openMenu('label', issue, $event)">
-                      <UiIcon name="plus" :size="14" />
+                  </td>
+                  <td v-else-if="col === 'reviewer'" v-bind="cellAttrs(issue, 'reviewer')">
+                    <button type="button" class="issues-person" data-test="issues-row-reviewer" :data-reviewer="issue.reviewer" :aria-label="t('issues.field_reviewer')" @click.stop="openMenu('review', issue, $event)">
+                      <HumanName v-if="issue.reviewer" :id="revId(issue.reviewer)" :box="revBox(issue.reviewer)" />
+                      <span v-else class="muted">{{ t('issues.no_reviewer') }}</span>
                     </button>
-                  </span>
-                </td>
-                <td v-bind="cellAttrs(issue, 'deadline')" :data-deadline-edit="deadlineEditKey === issue.key ? 'true' : undefined" @click.stop>
-                  <DeadlinePicker
-                    v-if="deadlineEditKey === issue.key"
-                    :model-value="deadlineToLocalInput(issue.deadline)"
-                    :label="t('issues.field_deadline')"
-                    test-id="issues-row-deadline-input"
-                    time-test-id="issues-row-deadline-time"
-                    @update:model-value="onRowDeadline(issue, $event)"
-                  />
-                  <button v-else type="button" class="issues-cellbtn issues-cellbtn--when" data-test="issues-row-deadline" :disabled="Boolean(issue.archived_at)" :aria-label="t('issues_crud.set_deadline')" :title="t('issues_crud.set_deadline')" @click="!issue.archived_at && startDeadlineEdit(issue)">
-                    <time v-if="issue.deadline" class="issues-when" :datetime="issue.deadline">{{ when(issue.deadline) }}</time>
-                    <UiIcon v-else name="calendar" :size="14" />
-                  </button>
-                </td>
-                <td v-bind="cellAttrs(issue, 'updated')"><time v-if="issue.updated_at" class="issues-when issues-updated" :datetime="issue.updated_at">{{ when(issue.updated_at) }}</time></td>
+                  </td>
+                  <td v-else-if="col === 'label'" v-bind="cellAttrs(issue, 'label')">
+                    <span class="issues-pills">
+                      <button v-for="id in issue.labels" :key="id" type="button" class="issues-pill" data-test="issues-row-label" :disabled="Boolean(issue.archived_at)" @click.stop="!issue.archived_at && openMenu('label', issue, $event)">
+                        <i class="issues-dot" :style="dotStyle(id)" />{{ labelText(id) }}
+                      </button>
+                      <!-- an empty Labels cell still opens the picker -->
+                      <button v-if="!issue.labels.length && !issue.archived_at" type="button" class="issues-cellbtn" data-test="issues-row-label-add" :aria-label="t('issues.add_label')" :title="t('issues.add_label')" @click.stop="openMenu('label', issue, $event)">
+                        <UiIcon name="plus" :size="14" />
+                      </button>
+                    </span>
+                  </td>
+                  <td v-else-if="col === 'deadline'" v-bind="cellAttrs(issue, 'deadline')" :data-deadline-edit="deadlineEditKey === issue.key ? 'true' : undefined" @click.stop>
+                    <DeadlinePicker
+                      v-if="deadlineEditKey === issue.key"
+                      :model-value="deadlineToLocalInput(issue.deadline)"
+                      :label="t('issues.field_deadline')"
+                      test-id="issues-row-deadline-input"
+                      time-test-id="issues-row-deadline-time"
+                      @update:model-value="onRowDeadline(issue, $event)"
+                    />
+                    <button v-else type="button" class="issues-cellbtn issues-cellbtn--when" data-test="issues-row-deadline" :disabled="Boolean(issue.archived_at)" :aria-label="t('issues_crud.set_deadline')" :title="t('issues_crud.set_deadline')" @click="!issue.archived_at && startDeadlineEdit(issue)">
+                      <time v-if="issue.deadline" class="issues-when" :datetime="issue.deadline">{{ when(issue.deadline) }}</time>
+                      <UiIcon v-else name="calendar" :size="14" />
+                    </button>
+                  </td>
+                  <td v-else-if="col === 'updated'" v-bind="cellAttrs(issue, 'updated')"><time v-if="issue.updated_at" class="issues-when issues-updated" :datetime="issue.updated_at">{{ when(issue.updated_at) }}</time></td>
+                </template>
                 <!-- SPL-1027 DELETE: a row action and the one destructive confirm (SPL-1001) -->
                 <td class="issues-c-act" v-bind="cellAttrs(issue, 'actions')">
                   <button v-if="!issue.archived_at" type="button" class="issues-iconbtn issues-row-delete" data-test="issues-row-delete" :aria-label="t('issues_crud.delete')" :title="t('issues_crud.delete')" @click.stop="askDelete(issue)">
@@ -1260,6 +1274,7 @@ import { useCopyText } from '~/composables/useCopyText'
 import { useMobileStack } from '~/composables/useMobileStack'
 import { ISSUES_VIEWS } from '~/utils/view-prefs.mjs'
 import { useIssueColumnGrips } from '~/composables/useIssueColumnGrips'
+import { useIssueColumnOrder } from '~/composables/useIssueColumnOrder'
 import { useIssueGroupDrag } from '~/composables/useIssueGroupDrag'
 import { useIssueEpicDrop } from '~/composables/useIssueEpicDrop'
 import { canDragToEpic, epicDropPatch } from '~/utils/issue-epic-drop'
@@ -1348,6 +1363,9 @@ const { talkTab, onTalkTabKey } = useIssueTalkTabs(openKey)
 const historyStamp = computed(() => `${detail.value?.updated_at || ''}|${comments.value.length}|${comments.value.map((c) => c.edited_at || '').join()}`)
 const titleEl = ref<HTMLInputElement | null>(null)
 const newTitleEl = ref<HTMLInputElement | null>(null)
+/* SPL-8734: both sit in a cell of the column loop, where a plain ref is an array */
+const setPageBox = (el: unknown) => { pageBoxEl.value = (el as HTMLInputElement | null) || null }
+const setNewTitle = (el: unknown) => { newTitleEl.value = (el as HTMLInputElement | null) || null }
 const descEl = ref<{ edit: () => Promise<void> } | null>(null)
 const scrollerEl = ref<HTMLElement | null>(null)
 const theadEl = ref<HTMLElement | null>(null)
@@ -1424,6 +1442,9 @@ watch(epicDrag.dropRequest, (req) => {
 const { issueCols, colWidths, onGripDown, onGripKey } = useIssueColumnGrips({
   table: () => pageEl.value?.querySelector<HTMLElement>('.issues-table'),
 })
+/* SPL-8734 the column order (drag a header, Alt+Shift+arrows): composables/useIssueColumnOrder */
+const { colOrder, colOrderDefault, colMoving, colDropMark, onColDown, onColKey, resetColOrder, orderedColumns } = useIssueColumnOrder()
+const shownColumns = orderedColumns(sheetColumns)
 
 /* the one picker (status, priority, assignee, label, epic, level): composables/useIssuePicker */
 const { menu, menuIndex, menuPos, labelName, menuOptions, parentMenu, parentOptions, parentCurrent, menuStyle, openMenu, clampMenuIntoView, onRowLevel, applyMenu, labelSet, onLabelNameBackspace, addLabel } = useIssuePicker({
@@ -1617,7 +1638,7 @@ const { swipe, rowPress, onRowContext, onRowPointerDown, onRowActivate, onCardPo
 })
 /* SPL-1027: the sheet's cells, in place: composables/useIssueCells */
 const { cursorCol, cellAttrs, cellEl, focusCell, stepCol, editCell, titleEdit, deadlineEditKey, startTitleEdit, commitRowTitle, onRowTitleKey, startDeadlineEdit, onRowDeadline } = useIssueCells({
-  pageEl, cursorKey, flat, menu, save, openMenu, askDelete, choose,
+  pageEl, cursorKey, flat, menu, save, openMenu, askDelete, choose, cols: () => colOrder.value,
 })
 /* Gmail-style checkboxes and the bulk bar: composables/useIssueBulk */
 const {
@@ -1941,6 +1962,13 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
 }
 .issues-table thead th { position: sticky; z-index: 2; background: var(--color-bg); }
 .issues-names th { top: 0; height: 1.75rem; font-size: 0.75rem; font-weight: 600; color: var(--color-muted); }
+/* SPL-8734: a header drags to a new place (Key stays first); the dragged one
+   dims and a bar marks where it lands */
+.issues-names th:not(.issues-c-key) { cursor: grab; user-select: none; }
+.issues-names th[data-col-moving='true'] { opacity: 0.55; cursor: grabbing; }
+.issues-names th[data-col-drop]::before { content: ''; position: absolute; inset-block: 0; width: 2px; background: var(--focus-ring); pointer-events: none; }
+.issues-names th[data-col-drop='before']::before { inset-inline-start: 0; }
+.issues-names th[data-col-drop='after']::before { inset-inline-end: 0; }
 .issues-frow th { top: 1.75rem; font-weight: normal; }
 /* row 07 (plan issues-multiselect-panel-plan.md 3.6, t1 0f67a177): every
    filter control is one 36 px box - it was 34 px x5, the deadline field 24

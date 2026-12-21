@@ -17,6 +17,11 @@
  *   editable fields, script and style. Inline `code` and a link's visible text
  *   are text the reader sees, so they are marked.
  *
+ * - Bounded (SPL-8860 W1): a scan stops at MARK_LIMITS - at most `maxSpans`
+ *   spans per root, `maxNodes` nodes walked and `budgetMs` of wall time - and
+ *   says so (`spans.truncated`), so a very long document or a broad query
+ *   (`a*`) marks the first hits and never freezes the page.
+ *
  * Nothing here changes the DOM: the caller paints the spans with the CSS
  * Custom Highlight API, so markup in a body stays text and the nodes stay the
  * renderer's (composables/useSearchContentMarks.ts).
@@ -89,15 +94,41 @@ export function compileTerms(terms) {
   return { compiled: true, rxs: list.map(termRx) }
 }
 
-/** [start, end) offsets of every match of the terms in `text`, sorted and merged */
-export function termRanges(text, terms) {
+/**
+ * The scan's caps: spans per root (the composable caps the page total too),
+ * nodes walked per root and wall time per root scan. Past one, the scan stops
+ * and the spans found so far are kept.
+ */
+export const MARK_LIMITS = Object.freeze({ maxSpans: 500, maxNodes: 20000, budgetMs: 25 })
+/** the page's cap: ranges painted across every mounted body */
+export const MARK_MAX_TOTAL = 2000
+
+/** the first `max` items of the lists, in order: the page-wide paint cap */
+export function firstOf(lists, max = MARK_MAX_TOTAL) {
+  const out = []
+  for (const list of lists) {
+    for (const x of list) {
+      if (out.length >= max) return out
+      out.push(x)
+    }
+  }
+  return out
+}
+
+/**
+ * [start, end) offsets of the first `max` matches of the terms in `text`
+ * (every match when `max` is not given), sorted and merged
+ */
+export function termRanges(text, terms, max = Infinity) {
   const s = String(text ?? '')
   const { rxs } = compileTerms(terms)
   const spans = []
   for (const rx of rxs) {
     rx.lastIndex = 0
+    let n = 0
     for (const m of s.matchAll(rx)) {
-      if (m[0].length) spans.push([m.index, m.index + m[0].length])
+      if (n >= max) break
+      if (m[0].length) { spans.push([m.index, m.index + m[0].length]); n++ }
     }
   }
   spans.sort((a, b) => a[0] - b[0])
@@ -107,7 +138,7 @@ export function termRanges(text, terms) {
     if (last && a <= last[1]) last[1] = Math.max(last[1], b)
     else merged.push([a, b])
   }
-  return merged
+  return merged.length > max ? merged.slice(0, max) : merged
 }
 
 const SKIP_TAGS = new Set(['PRE', 'SCRIPT', 'STYLE', 'TEXTAREA', 'INPUT', 'SELECT', 'NOSCRIPT', 'TEMPLATE'])
@@ -122,20 +153,36 @@ export function skipsElement(el) {
   return ce !== null && ce !== undefined && ce !== 'false'
 }
 
-/** every match under `root`, in document order: [{ node, start, end }] */
-export function contentMarkSpans(root, terms) {
+/**
+ * the matches under `root`, in document order: [{ node, start, end }], at most
+ * `limits.maxSpans`; the walk stops after `limits.maxNodes` nodes or
+ * `limits.budgetMs` ms (`limits.now`, default performance.now). A scan that
+ * reached a cap sets `truncated` (not enumerable) on the array it returns.
+ */
+export function contentMarkSpans(root, terms, limits = {}) {
+  const { maxSpans, maxNodes, budgetMs } = { ...MARK_LIMITS, ...limits }
+  const now = limits.now || (() => globalThis.performance?.now?.() ?? Date.now())
   const compiled = compileTerms(terms)
   const out = []
+  Object.defineProperty(out, 'truncated', { value: false, writable: true, enumerable: false })
   if (!root || !compiled.rxs.length) return out
-  const walk = (node) => {
-    for (const child of Array.from(node.childNodes || [])) {
-      if (child.nodeType === 3) {
-        for (const [start, end] of termRanges(child.nodeValue, compiled)) out.push({ node: child, start, end })
-      } else if (child.nodeType === 1 && !skipsElement(child)) {
-        walk(child)
-      }
+  const deadline = now() + budgetMs
+  const stack = Array.from(root.childNodes || []).reverse()
+  let seen = 0
+  while (stack.length) {
+    if (out.length >= maxSpans || seen >= maxNodes || ((seen & 63) === 0 && now() > deadline)) {
+      out.truncated = true
+      break
+    }
+    const child = stack.pop()
+    seen++
+    if (child.nodeType === 3) {
+      for (const [start, end] of termRanges(child.nodeValue, compiled, maxSpans - out.length)) out.push({ node: child, start, end })
+    } else if (child.nodeType === 1 && !skipsElement(child)) {
+      const kids = Array.from(child.childNodes || [])
+      for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i])
     }
   }
-  walk(root)
+  if (out.length >= maxSpans) out.truncated = true /* the cap reached: more may follow */
   return out
 }

@@ -17,10 +17,15 @@
  * The walk (utils/search-content-marks.mjs) reads text nodes only: never an
  * attribute, never fenced code or an editable field. A MutationObserver
  * re-scans, once per frame, when the content under `root` changes.
+ *
+ * Bounded (SPL-8860 W1): each root's scan stops at MARK_LIMITS (spans, nodes
+ * walked, ms) and the page paints at most MARK_MAX_TOTAL ranges in all
+ * (firstOf), both in utils/search-content-marks.mjs, so a long document or a
+ * broad query (`a*`) marks the first hits and never freezes the page.
  */
 import type { Ref } from 'vue'
 import { useSearchStore } from '~/stores/search'
-import { compileTerms, contentMarkSpans, searchMarkTerms } from '~/utils/search-content-marks.mjs'
+import { compileTerms, firstOf, contentMarkSpans, searchMarkTerms } from '~/utils/search-content-marks.mjs'
 import '~/assets/css/search-content-marks.css'
 
 const SEARCH_HIGHLIGHT = 'spl-search'
@@ -43,7 +48,7 @@ function paint() {
   paintFrame = 0
   const api = registry()
   if (!api) return
-  const all = [...owned.values()].flat()
+  const all: Range[] = firstOf(owned.values())
   if (all.length) api.reg.set(SEARCH_HIGHLIGHT, new api.Ctor(...all))
   else api.reg.delete(SEARCH_HIGHLIGHT)
 }

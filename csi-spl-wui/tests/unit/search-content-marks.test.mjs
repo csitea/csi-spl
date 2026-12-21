@@ -3,7 +3,7 @@
 // Run: node tests/unit/search-content-marks.test.mjs
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { contentMarkSpans, searchMarkTerms, skipsElement, termRanges } from '../../src/utils/search-content-marks.mjs'
+import { MARK_LIMITS, MARK_MAX_TOTAL, contentMarkSpans, firstOf, searchMarkTerms, skipsElement, termRanges } from '../../src/utils/search-content-marks.mjs'
 
 /* a tiny DOM: what the walker reads (nodeType, nodeName, nodeValue, childNodes, getAttribute) */
 const txt = (s) => ({ nodeType: 3, nodeName: '#text', nodeValue: s })
@@ -97,5 +97,56 @@ describe('contentMarkSpans: text nodes only', () => {
     assert.deepEqual(marked(root, 'versions'), [])
     assert.deepEqual(marked(root, ''), [])
     assert.deepEqual(contentMarkSpans(null, searchMarkTerms('x')), [])
+  })
+})
+
+/* SPL-8860 W1 (a-791 FAIL 0ebec1be): a very long document or a broad query stops cleanly */
+describe('the caps: a long document or a broad query never walks or marks without bound', () => {
+  it('a huge text node with 100 000 hits of a* gives at most maxSpans spans, flagged truncated', () => {
+    const root = el('div', null, 'a '.repeat(100000))
+    const spans = contentMarkSpans(root, searchMarkTerms('a*'))
+    assert.equal(spans.length, MARK_LIMITS.maxSpans)
+    assert.equal(spans.truncated, true)
+    assert.deepEqual([spans[0].start, spans[1].start], [0, 2], 'the first hits, in order')
+  })
+  it('termRanges(text, terms, max) keeps the first max matches of every term, merged', () => {
+    const terms = searchMarkTerms('a b')
+    assert.deepEqual(termRanges('b a b a', terms, 2), [[0, 1], [2, 3]])
+    assert.equal(termRanges('a '.repeat(1000), terms).length, 1000, 'no max: every match')
+  })
+  it('50 000 paragraphs with one hit each: stops at maxSpans, not at the last node', () => {
+    const root = el('div', null, ...Array.from({ length: 50000 }, (_, i) => el('p', null, `line ${i} versions`)))
+    const spans = contentMarkSpans(root, searchMarkTerms('versions'))
+    assert.equal(spans.length, MARK_LIMITS.maxSpans)
+    assert.equal(spans.truncated, true)
+  })
+  it('the node budget: a document of nodes with no hit stops after maxNodes', () => {
+    let walked = 0
+    const quiet = () => ({ nodeType: 3, nodeName: '#text', get nodeValue() { walked++; return 'nothing' } })
+    const root = { nodeType: 1, nodeName: 'DIV', childNodes: Array.from({ length: 30000 }, quiet), getAttribute: () => null }
+    const spans = contentMarkSpans(root, searchMarkTerms('versions'), { maxNodes: 1000 })
+    assert.equal(walked, 1000)
+    assert.equal(spans.truncated, true)
+  })
+  it('the time budget: a scan past budgetMs stops, with the spans found so far', () => {
+    let clock = 0
+    const now = () => clock
+    const ticking = (i) => ({ nodeType: 3, nodeName: '#text', get nodeValue() { clock += 1; return `hit ${i}` } })
+    const root = { nodeType: 1, nodeName: 'DIV', childNodes: Array.from({ length: 10000 }, (_, i) => ticking(i)), getAttribute: () => null }
+    const spans = contentMarkSpans(root, searchMarkTerms('hit'), { budgetMs: 100, maxSpans: 100000, now })
+    assert.equal(spans.truncated, true)
+    assert.ok(spans.length > 0 && spans.length < 200, `stopped near the budget: ${spans.length}`)
+  })
+  it('a small document is not truncated', () => {
+    const spans = contentMarkSpans(el('p', null, 'versions and versions'), searchMarkTerms('versions'))
+    assert.equal(spans.length, 2)
+    assert.equal(spans.truncated, false)
+  })
+  it('firstOf: the page paints at most MARK_MAX_TOTAL ranges across every body, in order', () => {
+    const bodies = Array.from({ length: 10 }, (_, b) => Array.from({ length: MARK_LIMITS.maxSpans }, (_, i) => `${b}:${i}`))
+    const all = firstOf(bodies)
+    assert.equal(all.length, MARK_MAX_TOTAL)
+    assert.equal(all[0], '0:0')
+    assert.deepEqual(firstOf([[1, 2], [3]], 10), [1, 2, 3])
   })
 })

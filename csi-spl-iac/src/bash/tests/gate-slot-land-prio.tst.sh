@@ -18,7 +18,9 @@
 #      SPL_GATE_SLOT_WAIT_MAX, while the line moves up within the cap at each
 #      step, keeps its place and takes the slot (rc 0, never REFUSED)
 #   7. control: a land waiter that does not move up for the cap is still
-#      refused (rc 3), so a stuck holder never makes it wait for ever
+#      refused (rc 3), so a stuck holder never makes it wait for ever;
+#      7b (SPL-8853): a 2 s cap refuses no sooner than 2000 ms (the cap on
+#      EPOCHREALTIME; on whole $SECONDS it refused after 1000..2000 ms)
 #   8. SPL-8230, the land slot reserve, N=3, R=1 (the repo's cnf), 2 review
 #      holders: (a) a review waiter r waits while the 3rd slot is free;
 #      (b) land waiters L1 then L2 arriving after r each take that slot at
@@ -33,6 +35,7 @@
 #   (the land waiter waits behind the three earlier tickets);
 #   GATE_SLOT_LIB=<the lib before SPL-8110> -> 6 FAILs (REFUSED at the cap).
 #   GATE_SLOT_LIB=<the lib before SPL-8230> -> 8 FAILs (r takes the free slot).
+#   GATE_SLOT_LIB=<the lib before SPL-8853> -> 7b FAILs (refused early).
 #------------------------------------------------------------------------------
 # test-timeout: 180
 set -uo pipefail
@@ -202,6 +205,22 @@ held 7 L4 "${LAND[@]}" SPL_GATE_SLOT_WAIT_MAX=2 SPL_GATE_SLOT_ON_MAX=refuse
 wait_event 20 logs 7-L4 'rc=' || fail "7: L4 never returned: $(cat "$T/7-L4.log")"
 logs 7-L4 'rc=3' && logs 7-L4 REFUSED && pass "7: control: a land waiter that does not move up for the cap is refused (rc 3)" \
   || fail "7: a stuck land waiter was not refused: $(cat "$T/7-L4.log")"
+# 7b. SPL-8853: the cap is the whole cap. On whole $SECONDS it fired as soon
+# as the clock crossed its 2nd second boundary, after 1000..2000 ms; on
+# EPOCHREALTIME it fires no sooner than 2000 ms. $SECONDS ticks on the wall
+# clock's second boundary, so L5 starts half way into a second: the old
+# count then refuses at ~1500 ms every time, not only by chance
+env "${LAND[@]}" LIB="$LIB" SPL_GATE_SLOT_WAIT_MAX=2 SPL_GATE_SLOT_ON_MAX=refuse SPOOL_AGENT_ID=x-L5 bash -c '
+  . "$LIB"
+  until [[ "${EPOCHREALTIME#*[.,]}" == [56]* ]]; do sleep 0.02; done
+  a="${EPOCHREALTIME/[.,]/}"
+  gate_slot_acquire "fake L5"; rc=$?; b="${EPOCHREALTIME/[.,]/}"
+  echo "rc=$rc ms=$(( (b - a) / 1000 ))"' >"$T/7-L5.log" 2>&1 &
+pids+=("$!")
+wait_event 20 logs 7-L5 'rc=' || fail "7b: L5 never returned: $(cat "$T/7-L5.log")"
+ms7="$(sed -n 's/^rc=3 ms=\([0-9]*\)$/\1/p' "$T/7-L5.log")"
+[[ -n "$ms7" ]] && (( ms7 >= 2000 && ms7 < 4000 )) && pass "7b: a 2 s cap refused after its whole cap (${ms7} ms)" \
+  || fail "7b: refused before its whole 2 s cap (or not at all): $(grep -E 'rc=' "$T/7-L5.log")"
 touch "$T/h7.go" "$T/L4.go"
 
 # 8. SPL-8230: the land slot reserve, N=3 and the repo cnf's R=1

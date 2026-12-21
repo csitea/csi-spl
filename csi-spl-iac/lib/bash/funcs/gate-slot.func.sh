@@ -468,7 +468,7 @@ _gs_poll() {  # <dir> <n>; reads the caller's land, reads and sets its tk, place
 gate_slot_acquire() {  # <label>
   GATE_SLOT_FD="" GATE_SLOT_FILE="" GATE_SLOT_WAITED=0
   local _GS_LABEL="${1:-gate}" n dir real g t t0="$SECONDS" said=-1 max tk="" place="0 0" land=0
-  local moved="$t0" best=-1 c line last=""
+  local moved="${EPOCHREALTIME//[!0-9]/}" now best=-1 c line last=""
   # a short pre-push part skipped its slot (SPL-7705): its own suite takes
   # none, and the marker ends here, so a run that suite starts queues again
   [[ "${SPL_GATE_SLOT_HELD:-}" == skip ]] && { unset SPL_GATE_SLOT_HELD; return 0; }
@@ -489,14 +489,18 @@ gate_slot_acquire() {  # <label>
     c="$(gate_slot_count 2>/dev/null)"; [[ "$c" =~ ^[1-9][0-9]*$ ]] && n="$c"
     flock "$g"
     if _gs_poll "$dir" "$n"; then exec {g}<&-; break; fi
-    # a land waiter's cap counts from its last step up the line (SPL-8110)
-    if (( land )) && (( best < 0 || ${place%% *} < best )); then best="${place%% *}" moved="$SECONDS"; fi
-    if (( SECONDS - moved >= max )); then
+    # a land waiter's cap counts from its last step up the line (SPL-8110),
+    # on the microsecond clock (EPOCHREALTIME, SPL-8853): on whole $SECONDS
+    # the cap fired as soon as the clock crossed its Nth second boundary,
+    # up to ~1 s early (the SPL-8743 pattern of _ppf_lock_take)
+    now="${EPOCHREALTIME//[!0-9]/}"
+    if (( land )) && (( best < 0 || ${place%% *} < best )); then best="${place%% *}" moved="$now"; fi
+    if (( now - moved >= max * 1000000 )); then
       [[ -n "$tk" ]] && rm -f "$tk"
       exec {g}<&-
       GATE_SLOT_WAITED=$((SECONDS - t0))
       if [[ "${SPL_GATE_SLOT_ON_MAX:-run}" == refuse ]]; then
-        echo "gate-slot: REFUSED $_GS_LABEL waited ${GATE_SLOT_WAITED}s ($((SECONDS - moved))s without moving up) for one of $n gate slots (SPL_GATE_SLOT_WAIT_MAX) -- not run; re-run it when a slot is free. Holders:"
+        echo "gate-slot: REFUSED $_GS_LABEL waited ${GATE_SLOT_WAITED}s ($(( (now - moved) / 1000000 ))s without moving up) for one of $n gate slots (SPL_GATE_SLOT_WAIT_MAX) -- not run; re-run it when a slot is free. Holders:"
         _gs_holders "$dir" "$n"
         return 3
       fi

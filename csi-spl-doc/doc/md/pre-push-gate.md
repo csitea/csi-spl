@@ -783,7 +783,10 @@ waits for the first part to end. A waiter from a tree that still has the old
 it is still served before the land turn. Several land tickets can wait at
 once, so a non-land waiter's wait is bounded only by
 `SPL_GATE_SLOT_WAIT_MAX` (3600 s), after which the rule above applies
-(`SLOT-BUSY` for a pre-push part, no slot for a direct suite run). Before
+(`SLOT-BUSY` for a pre-push part, no slot for a direct suite run). That
+wait max counts in microseconds (EPOCHREALTIME, SPL-8853), so a cap of N s
+never refuses before N s have passed: on whole seconds a 2 s cap refused
+after ~1.6 s (case 7b, n=5). Before
 SPL-7731, the lane holding the land SLOT
 queued its `orc-features` part 11th of 12 behind pre-gates of lanes that
 land later, and nothing landed for 2.5 h (2026-12-11, n=1). The waiting line

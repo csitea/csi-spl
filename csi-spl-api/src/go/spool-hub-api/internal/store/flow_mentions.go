@@ -41,6 +41,30 @@ func MentionedIDs(body string) []string {
 	return out
 }
 
+// MentionedIDBoxes is MentionedIDs with each mention's @box ("" when the
+// mention names none), in order, repeats kept: {id, box} pairs.
+func MentionedIDBoxes(body string) [][2]string {
+	var out [][2]string
+	for i := 0; i < len(body); {
+		if body[i] != '@' {
+			i++
+			continue
+		}
+		id, end, ok := mentionAt(body, i)
+		if !ok {
+			i++
+			continue
+		}
+		box := ""
+		if idEnd := i + 1 + len(id); end > idEnd {
+			box = body[idEnd+1 : end]
+		}
+		out = append(out, [2]string{id, box})
+		i = end
+	}
+	return out
+}
+
 // mentionAt matches MENTION_RE at s[i] == '@': the id, and where the match
 // (the optional @box included) ends.
 func mentionAt(s string, i int) (string, int, bool) {

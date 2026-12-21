@@ -589,6 +589,22 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 		if err := seedDocVersion(ctx, tx, s.tenant, doc); err != nil {
 			return err
 		}
+		// workspace_doc_translation (rdb 0410, spec 202 L1): a Finnish
+		// translation of the doc, itself a node-less doc. Raw rows, as the
+		// store call needs doc_locales and a human session.
+		var tr string
+		if err := tx.QueryRow(ctx, `INSERT INTO workspace_doc (tenant_id, namespace_id, title, rev, lang) VALUES ($1, $2, 'seed fi', 1, 'fi') RETURNING id::text`,
+			s.tenant, ns).Scan(&tr); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO workspace_doc_item (tenant_id, doc_id, parent_id, ord) VALUES ($1, $2, NULL, 1)`,
+			s.tenant, tr); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO workspace_doc_translation (tenant_id, source_doc_id, lang, doc_id, source_rev, source_item_rev, made_by)
+			VALUES ($1, $2, 'fi', $3, 1, 0, 'gct')`, s.tenant, doc, tr); err != nil {
+			return err
+		}
 		// workspace_doc_namespace (rdb 0349, spec 137 namespaces.md): the doc
 		// insert above made the default namespace; one old-slug redirect to it.
 		_, err := tx.Exec(ctx, `INSERT INTO workspace_doc_namespace_alias (tenant_id, old_path, namespace_id)
@@ -1036,7 +1052,8 @@ func countOf(t *testing.T, pg *Postgres, tb, tenant string) int {
 var systemReadTables = map[string]bool{"workspace_doc": true, "workspace_doc_item": true, "workspace_doc_node": true,
 	"workspace_doc_rev_log": true, "workspace_doc_acl": true,
 	"workspace_doc_namespace": true, "workspace_doc_namespace_alias": true, // rdb 0349
-	"workspace_doc_version": true, "workspace_doc_item_snap": true} // rdb 0391
+	"workspace_doc_version": true, "workspace_doc_item_snap": true, // rdb 0391
+	"workspace_doc_translation": true} // rdb 0410
 
 // appendOnlyTables refuse every UPDATE and DELETE outside their purge
 // (rdb 0131 demo_post_audit), a tenant delete (rdb 0171 usage_events,

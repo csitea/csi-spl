@@ -201,6 +201,8 @@
 # mock bundle (`date +%s` around it, n=1, 2026-12-10), until a refresh measures CI.
 # multicast-leftover (SPL-7796) is new: 24 s, the median of its three runs (27, 22, 24 s wall)
 # on a generated mock bundle (n=3, 2026-12-15), until a refresh measures CI.
+# titles-inline-markdown (SPL-8870) is new: 8 s, the median of its three runs
+# (8, 8, 8 s) on a generated mock bundle (n=3, 2026-12-21), until a refresh measures CI.
 # prompt-markdown (SPL-8580) is new: 5 s, its runner line on a generated mock
 # bundle (5 s on each of its two first runs, n=2, 2026-12-19), until a refresh measures CI.
 # msg-link-issue-topic (SPL-8717) is new: 10 s, its one runner line on a generated mock
@@ -632,6 +634,7 @@ tests/e2e/thread-arrow-autoscroll.test.mjs 20
 tests/e2e/thread-dock-target.test.mjs 21
 tests/e2e/thread-jump-edit.test.mjs 3
 tests/e2e/thread-jump.test.mjs 7
+tests/e2e/titles-inline-markdown.test.mjs 8
 tests/e2e/titles-no-moved-note.test.mjs 11
 tests/e2e/top-bar-mobile.test.mjs 14
 tests/e2e/top-bar-tenant.test.mjs 11

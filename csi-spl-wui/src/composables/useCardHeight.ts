@@ -9,20 +9,23 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import {
   CARD_GRIP_STEP_ROWS,
+  CARD_TITLE_CHARS,
   cardClipPx,
   cardClipStyle,
   cardDragPx,
   cardIsClipped,
   cardTitle,
 } from '~/utils/card-clip.mjs'
+import { titleInlineParts } from '~/utils/code-blocks.mjs'
 import { onViewportResize } from '~/utils/viewport-resize'
 import type { CardClipMode } from '~/composables/useCardClip'
 import { useLinkPreviewRefs } from '~/composables/useLinkPreviewRefs'
 import type { FileRef, SpoolMessage } from '~/types/spool'
 
 type ClipProps = { msg: SpoolMessage, clipMode?: CardClipMode }
+type TitlePart = { type: string, text: string, href?: string, code?: boolean }
 
-/** The card's one-line title, and the link cards its body carries. */
+/** The card's one-line title, its inline-markdown runs, and the link cards its body carries. */
 export function useCardTitle(props: ClipProps, editing: Ref<boolean>, files: Ref<FileRef[]>) {
   const titleOnly = computed(() => props.clipMode === 'titles' && !editing.value)
   /* topic e1f8f797: the body's internal links, as preview cards inside the clip (t1 c7ddbf83) */
@@ -34,7 +37,15 @@ export function useCardTitle(props: ClipProps, editing: Ref<boolean>, files: Ref
     if (own) return own
     return cardTitle(files.value.map((f) => String(f.name || '')).filter(Boolean).join(', '))
   })
-  return { titleOnly, linkPreviews, title }
+  const titleParts = computed<TitlePart[]>(() => {
+    if (!titleOnly.value) return []
+    const own = titleInlineParts(String(props.msg.body || ''), CARD_TITLE_CHARS) as TitlePart[]
+    if (own.length) return own
+    const names = cardTitle(files.value.map((f) => String(f.name || '')).filter(Boolean).join(', '))
+    return names ? [{ type: 'text', text: names }] : []
+  })
+  const titleText = computed(() => titleParts.value.map((p) => p.text).join('') || title.value)
+  return { titleOnly, linkPreviews, title, titleParts, titleText }
 }
 
 /** What measure() reads off the rendered card, px. */

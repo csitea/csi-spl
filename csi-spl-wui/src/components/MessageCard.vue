@@ -370,7 +370,7 @@
         class="msg-title"
         data-testid="card-title"
       >
-        <span class="msg-title__text" :title="title">{{ title }}</span>
+        <span class="msg-title__text" :title="titleText"><MessageRuns :parts="titleParts" /></span>
         <FileAttachment
           v-for="(f, i) in files"
           :key="'title-' + String(f.file_id || f.path || i)"
@@ -620,6 +620,8 @@ import { isAiMessage, typedByAuthor } from '~/utils/typed-by.mjs'
 import { canMakeTask as mayMakeTask, canSetKind } from '~/utils/msg-kind.mjs'
 import { ownerAllows } from '~/utils/access.mjs'
 import { POLL_HOST } from '~/utils/poll-fence.mjs'
+import { BODY_TIME_AT } from '~/utils/body-times.mjs'
+import MessageRuns from '~/components/MessageRuns.vue'
 import type { CardClipMode } from '~/composables/useCardClip'
 import { LinkPreviewsLazy } from '~/composables/useLinkPreviewRefs'
 import { useCardReactions } from '~/composables/useCardReactions'
@@ -707,6 +709,7 @@ function openReplies() {
 /* SPL-1637: the form in the body answers THIS message; its "Chat about this"
    opens the topic as Reply does (a thread line is already in it) */
 provide(POLL_HOST, { msg: () => props.msg, open: () => { if (props.clickable) openReplies() } })
+provide(BODY_TIME_AT, () => props.msg.ts)
 
 const { t, te } = useI18n({ useScope: 'global' })
 const people = useHumanNames()
@@ -873,7 +876,7 @@ const canMakeIssue = computed(() => ownerAllows(access.me) && String(props.msg.k
 /* SPL-3344 (HUM-10 t1 2a9e18c7): a blocker becomes a task in one step, where Kind -> Task is offered */
 const canMakeTask = computed(() => mayMakeTask(props.msg, editorId.value, access.me?.role ?? null))
 
-const { titleOnly, linkPreviews, title } = useCardTitle(props, editing, files)
+const { titleOnly, linkPreviews, title, titleParts, titleText } = useCardTitle(props, editing, files)
 const { clipOn, userPx, clipped, clipStyle, startGrip, onGripClick, onGripKey } = useCardHeight(props, editing, clipEl, clipInner)
 const busyState = { removing, editError }
 const { topicDeleteOpen, topicDeleteMsgId, msgDeleteOpen, onMenuArchive, onMenuDeleteTopic, onTopicDeleted, onMenuDelete } = useCardTopicActions({ props, emit, rowEl }, busyState, menu, msgEdit)
@@ -1340,6 +1343,10 @@ onMounted(() => {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg-title__text :deep(.code-inline),
+.msg-title__text :deep(.msg-link) {
   white-space: nowrap;
 }
 /* SPL-991 phone (<= 820 px): the card is full width and the header is one

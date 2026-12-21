@@ -1282,6 +1282,7 @@ declare module '~/utils/code-blocks.mjs' {
     | { type: 'text' | 'inline', text: string, lang?: undefined, closed?: undefined }
     | { type: 'code', text: string, lang: string, closed: boolean }
   )[]
+  export function titleInlineParts(body: string, max?: number): BodyPart[]
 }
 
 declare module '~/utils/code-view.mjs' {

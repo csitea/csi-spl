@@ -107,9 +107,10 @@ function splitRuns(s, re, part) {
   for (const m of s.matchAll(re)) {
     const p = part(m)
     if (!p) continue
+    const len = p.len ?? (p.type === 'link' ? p.text.length : m[0].length)
     if (m.index > last) parts.push({ type: 'text', text: s.slice(last, m.index) })
-    parts.push(p)
-    last = m.index + (p.type === 'link' ? p.text.length : m[0].length)
+    parts.push(p.len !== undefined ? { type: p.type, text: p.text, href: p.href } : p)
+    last = m.index + len
   }
   if (last < s.length) parts.push({ type: 'text', text: s.slice(last) })
   return parts
@@ -147,8 +148,10 @@ function trimPara(p) {
  *         or { type: 'link', text, href }
  * Every `text` is a raw string for text interpolation — never HTML.
  */
+/* Matches inline markdown inside a line (not full-string anchored because
+   plain text, mentions and URLs sit side by side on the same line). */
 const WIKI_RE = new RegExp(
-  String.raw`\[([^\]\n]{1,200})\]\(([^)\s]+)\)|\*\*([^*\n]+)\*\*|(?<![\w*])\*([^*\n]+)\*(?!\*)|(?<![\w])_([^_\n]+)_(?![\w])|@(${MENTION_ID_SRC})|` + `(${URL_SRC})|(${EMAIL_SRC})`,
+  String.raw`\[([^\]\n]{1,200})\]\(([^)\s]+)\)|\*\*([^*\n]+)\*\*|(?<![\w*\\])\*(?![\s*])([^*\n]*[^\s*\\]|[^\s*])\*(?![\w*])|(?<![\w_\\])__(?![\s_])([^_\n]*[^\s_\\]|[^\s_])__(?![\w_])|(?<![\w_\\])_(?![\s_])([^_\n]*[^\s_\\]|[^\s_])_(?![\w_])|@(${MENTION_ID_SRC})|` + `(${URL_SRC})|(${EMAIL_SRC})`,
   'g',
 )
 
@@ -166,15 +169,19 @@ function mdLink(label, href) {
   return { type: 'link', text, href: c.href }
 }
 
-/** Emphasis and markdown links, only inside a wiki region. */
+/** Emphasis and markdown links, only inside a wiki region or inline title. */
 function wikiRich(text) {
   return splitRuns(String(text), WIKI_RE, (m) => {
-    if (m[1] !== undefined) return mdLink(m[1], m[2])
+    if (m[1] !== undefined) {
+      const link = mdLink(m[1], m[2])
+      return link && { ...link, len: m[0].length }
+    }
     if (m[3] !== undefined) return { type: 'strong', text: m[3] }
     if (m[4] !== undefined) return { type: 'em', text: m[4] }
-    if (m[5] !== undefined) return { type: 'em', text: m[5] }
-    if (m[6] !== undefined) return { type: 'mention', text: '@' + m[6] }
-    return toLink(m[7], m[8])
+    if (m[5] !== undefined) return { type: 'strong', text: m[5] }
+    if (m[6] !== undefined) return { type: 'em', text: m[6] }
+    if (m[7] !== undefined) return { type: 'mention', text: '@' + m[7] }
+    return toLink(m[8], m[9])
   })
 }
 
@@ -281,11 +288,7 @@ function idTokenOf(index) {
   }
 }
 
-export function parseBody(src) {
-  const blocks = []
-  for (const region of wikiRegions(src)) {
-    blocks.push(...(region.type === 'wiki' ? wikiBlocks(region.text) : plainBlocks(region.text)))
-  }
+function enrichBlocks(src, blocks) {
   // Ids link from the catalog the front layer registered. Empty in a unit
   // test, so this returns the same tree it always did.
   const index = activeIdIndex()
@@ -302,6 +305,78 @@ export function parseBody(src) {
   // Issue keys last (issue-key-links.mjs): null until the prefix is known.
   const issues = activeIssueLinker()
   return issues ? issues.blocks(pathed) : pathed
+}
+
+export function parseBody(src) {
+  const blocks = []
+  for (const region of wikiRegions(src)) {
+    blocks.push(...(region.type === 'wiki' ? wikiBlocks(region.text) : plainBlocks(region.text)))
+  }
+  return enrichBlocks(src, blocks)
+}
+
+function flattenTitleLine(body) {
+  const head = normalizeNewlines(String(body ?? '')).slice(0, 4096)
+  return head
+    .split('\n')
+    .map((line) => {
+      if (/^\s*(```|~~~)/.test(line)) return ''
+      if (/^\s*\{\{\/?wiki\}\}\s*$/.test(line)) return ''
+      return line
+        .replace(/```[^\s`]*/g, ' ')
+        .replace(/^\s*(>\s?)+/, '')
+        .replace(/^\s{0,3}#{1,6}[ \t]+/, '')
+        .replace(/[ \t]+#+\s*$/, '')
+        .replace(/^\s*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/, '')
+    })
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function truncateParts(parts, max) {
+  if (!(max > 0)) return parts
+  const total = parts.reduce((n, p) => n + Array.from(String(p.text || '')).length, 0)
+  if (total <= max) return parts
+  const out = []
+  let left = max
+  for (const p of parts) {
+    if (left <= 0) break
+    const chars = Array.from(String(p.text || ''))
+    if (chars.length <= left) {
+      out.push(p)
+      left -= chars.length
+    } else {
+      out.push({ ...p, text: chars.slice(0, left).join('') })
+      break
+    }
+  }
+  while (out.length) {
+    const last = out[out.length - 1]
+    const trimmed = String(last.text || '').replace(/\s+$/, '')
+    if (trimmed) { out[out.length - 1] = { ...last, text: trimmed }; break }
+    out.pop()
+  }
+  if (out.length && out[out.length - 1].type === 'text') {
+    out[out.length - 1] = { ...out[out.length - 1], text: out[out.length - 1].text + '…' }
+  } else {
+    out.push({ type: 'text', text: '…' })
+  }
+  return out
+}
+
+/**
+ * Inline-only parts for a collapsed topic title (MessageRuns): strips block
+ * markers, parses inline bold/italic/code/links/mentions, and cuts visible
+ * text at `max` code points (90) plus an ellipsis.
+ */
+export function titleInlineParts(body, max = 90) {
+  const flat = flattenTitleLine(body)
+  if (!flat) return []
+  const parts = wikiParts(flat)
+  if (!parts.length) return []
+  const enriched = enrichBlocks(flat, [{ type: 'para', parts }])
+  return truncateParts(enriched[0]?.parts || [], max)
 }
 
 /**

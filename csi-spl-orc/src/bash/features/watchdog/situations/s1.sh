@@ -84,9 +84,10 @@ s1_idle_wait() {
 # 0 when inbox job $1 (kind $2) is a copy of one broadcast: a kind=task whose
 # same message (from, kind, task_id, body, files, accepts, ref_task_id) is in
 # the inbox or archive of 5 or more agents of this box, this one included,
-# each sent within 900 s of this copy, by the stamp in the file name
-# (<stamp>--<from>--<slug>-<frag8>.json). Anything unreadable is no copy, so
-# the job hits.
+# all sent within 900 s of each other, this copy among them, by the stamp in
+# the file name (<stamp>--<from>--<slug>-<frag8>.json): some window
+# [t0, t0 + 900] that holds this copy holds copies of 5 agents. Anything
+# unreadable is no copy, so the job hits.
 s1_wave() {
   local re='^[0-9]{8}T[0-9]{6}Z(--.+-)[0-9a-f]{8}\.json$' me="${SPOOL_ROOT:-}/$WD_ID/inbox/$1" n
   local -a fs
@@ -99,8 +100,19 @@ s1_wave() {
     def sent: .[0:16] | strptime("%Y%m%dT%H%M%SZ") | mktime;
     def msg: [.from, .kind, .task_id, .body, .files, .accepts, .ref_task_id];
     (input_filename | split("/")) as $p
-    | select(msg == ($me[0] | msg) and (($p[-1] | sent) - ($f | sent) | fabs) <= 900)
-    | $p[-3]' "${fs[@]}" 2>/dev/null | sort -u | wc -l)"
+    | select(msg == ($me[0] | msg))
+    | "\($p[-1] | sent) \($p[-3]) \($f | sent)"' "${fs[@]}" 2>/dev/null | awk '
+    { s[NR] = $1; a[NR] = $2; t = $3 }
+    END {
+      for (i = 1; i <= NR; i++) {
+        if (s[i] < t - 900 || s[i] > t) continue
+        split("", seen); c = 0
+        for (j = 1; j <= NR; j++)
+          if (s[j] >= s[i] && s[j] <= s[i] + 900 && !(a[j] in seen)) { seen[a[j]] = 1; c++ }
+        if (c > m) m = c
+      }
+      print m + 0
+    }')"
   (( n >= 5 ))
 }
 p="$(wd_progress)"

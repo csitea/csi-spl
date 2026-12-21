@@ -106,8 +106,10 @@
 #      copy beside it: HIT on that task; (3) 4 copies: HIT; (4) one opening
 #      and task_id, 5 bodies: HIT; (5) the other 4 got it as a note: HIT;
 #      (6) 5 different files: HIT on each lane; (7) the 5 sends on 5 days:
-#      HIT, control: 480 s apart at most: no HIT. Red on origin/master: (1),
-#      (2) beside a wave copy, (7) control
+#      HIT, control: 480 s apart at most: no HIT; 1750 s in total, each send
+#      within 900 s of this lane's copy: HIT, control: 900 s in total: no HIT.
+#      Red on origin/master: (1), (2) beside a wave copy, (7) control; red on
+#      82bc787b9: (7) 1750 s in total
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -1671,6 +1673,10 @@ lane15 0; for n in 1 2 3 4; do put15 "$n" inbox $((250 + 86400 * n)) "$W15"; don
 is_hit15 0 250 "$F15" && pass "15 (7) the same task sent singly on 5 days: HIT" || fail "15 (7) days: $out"
 lane15 0; for n in 1 2 3 4; do put15 "$n" inbox $((250 + 120 * n)) "$W15"; done; put15 0 inbox 250 "$W15"; out="$(DRY=1 wd)"
 no_hit15 0 && pass "15 (7) control: the 5 sends 480 s apart at most: no HIT" || fail "15 (7) control: $out"
+lane15 0; a15=(0 1900 1850 200 150); for n in 1 2 3 4; do put15 "$n" inbox "${a15[$n]}" "$W15"; done; put15 0 inbox 1000 "$W15"; out="$(DRY=1 wd)"
+is_hit15 0 1000 "$F15" && pass "15 (7) the 5 sends 1750 s apart, each within 900 s of this copy: HIT" || fail "15 (7) span: $out"
+lane15 0; a15=(0 1000 700 300 100); for n in 1 2 3 4; do put15 "$n" inbox "${a15[$n]}" "$W15"; done; put15 0 inbox 1000 "$W15"; out="$(DRY=1 wd)"
+no_hit15 0 && pass "15 (7) control: the 5 sends 900 s apart in total: no HIT" || fail "15 (7) 900 s span: $out"
 
 grep -q ERR-TRAP "$T/all.out" && fail "no tick may fire ./run's ERR trap: $(grep -m3 ERR-TRAP "$T/all.out")" || pass "no tick fired ./run's ERR trap"
 

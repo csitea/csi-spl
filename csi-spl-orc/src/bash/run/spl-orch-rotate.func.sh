@@ -680,6 +680,7 @@ ack you are closed instead and it keeps the role.
    it was stopped (its screen, open asks, last hour of outbox, unread inbox,
    lanes, hold notes, the tail of its transcript). Pick up what it left.
    $(spl_rotate_screen_rule)
+   $(spl_rotate_stop_rule)
 3. The inbox: $inbox
 4. The ack, exactly:
 ACK-COMMAND: $ack

@@ -239,6 +239,8 @@ case "$cmd" in
   send-keys) k="${args[0]}"; echo "keys $tgt $k" >>"$L"
     if [ "$lit" = 1 ]; then printf '%s' "$k" >>"$T/tmux/typed.$tgt"
     elif [ "$k" = C-c ]; then : >"$T/tmux/typed.$tgt"
+    elif [ "$k" = Escape ]; then
+      [ -f "$T/tmux/escape-stops.$tgt" ] && printf 'working on the lane task\n  ⎿  Interrupted · What should Claude do instead?\n❯ \n' >"$T/tmux/screen.$tgt"
     elif [ "$k" = Enter ]; then
       b="$(cat "$T/tmux/typed.$tgt" 2>/dev/null)"; echo "submit $tgt $b" >>"$L"
       if [ -f "$T/tmux/picker.$tgt" ]; then echo "picker $tgt" >>"$L"; rm -rf "$T/proc/$(field 2)"
@@ -1093,6 +1095,21 @@ check "40d. past the cap (cnf rotate_defer_max_s): rotated" 'grep -q "lane-c-405
 check "40d. no orphan: the old session's run and its child stopped, its ticket removed" '[ ! -d "$T/proc/4405" ] && [ ! -d "$T/proc/4505" ] && [ ! -e "$T/slots/q-000000000010" ] && grep -q "RETIRE WAIT gate run pid 4405" "$D/rotate.log"'
 check "40d. never another lane's: c-498's slot and run untouched" '[ -d "$T/proc/4498" ] && [ -e "$T/slots/slot-2.who" ] && ! grep -q "kill -TERM 4498" "$T/kill.log"'
 check "40. no ERR trap" '! grep -q ERRTRAP "$T/tick.out"'
+
+# --- 41. SPL-8842: lane quiesce Escape marks the pane and handoff; no stamp names no rotation ----
+reset; lane c-411 70
+printf 'working on the lane task\n✻ Cogitating (12s · esc to interrupt)\n' >"$T/tmux/screen.%411"
+touch "$T/tmux/escape-stops.%411"
+tick
+hf41="$(find "$D/handoff" -maxdepth 1 -name '*-lane-c-411.md' 2>/dev/null | sed -n 1p)"
+mark41=": 'ROTATION $(basename "$hf41" .md): Escape by the rotation script, not by a human'"
+check "41. lane quiesce interrupt writes the rotation marker in the pane" 'grep -qxF "submit %411 $mark41" "$T/tmux/log"'
+check "41. lane handoff header + section 1 carry quiesce: interrupted by rotation <run>, at <utc>" 'grep -qE "^- old session: .*; quiesce: interrupted by rotation .*-lane-c-411, at [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" "$hf41" && sed -n "/^## 1\. In flight/,/^## 2\./p" "$hf41" | grep -qE "^quiesce: interrupted by rotation .*-lane-c-411, at [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"'
+check "41. lane seed carries the owner-stop vs rotation-Escape rule" 'grep -q "owner stop" "$T/seed.c-411" && grep -q "interrupted by rotation" "$T/seed.c-411"'
+env ROTATE_QUIESCE=interrupted ROTATE_OLD_PID=2411 ROTATE_OLD_PANE=%411 ROTATE_RID=20261221T0705Z-lane-c-411 ROTATE_STATE_DIR="$D/lane-rotate" \
+  bash -c 'do_log() { :; }; source "$1/src/bash/run/spl-lane-rotate.func.sh"; spl_lane_rotate_conf >/dev/null; spl_lane_rotate_handoff c-411 20261221T0705Z-lane-c-411 "$2"' _ "$PROJ_ROOT" "$T/handoff41-nostamp.md" >/dev/null 2>&1
+check "41. control: lane handoff with interrupted and no rotation stamp names no rotation" 'grep -q "; quiesce: interrupted$" "$T/handoff41-nostamp.md" && ! grep -q "by rotation" "$T/handoff41-nostamp.md"'
+check "41. no ERR trap" '! grep -q ERRTRAP "$T/tick.out"'
 
 # --- 12. the cron row ----------------------------------------------------------------------------
 M="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"

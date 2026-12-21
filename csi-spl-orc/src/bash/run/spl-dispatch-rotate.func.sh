@@ -1125,6 +1125,7 @@ run the ack below. Do not greet; post nothing about the rotation. Without the
 ack in ${ROTATE_ACK_TIMEOUT}s you are closed and the previous session keeps
 the role.
 $(spl_rotate_screen_rule)
+$(spl_rotate_stop_rule)
 ACK-COMMAND: $ack
 
 $(spl_rotate_open_takes_seed)

@@ -1415,6 +1415,44 @@ act ROTATE_CMD=standby DRY_RUN=0 "${SBV[@]}" >"$T/o" 2>&1; rc=$?
 ! grep -q ERRTRAP "$T/o" && pass "26. no stray failing command under the ERR trap" || fail "26. ERRTRAP: $(grep ERRTRAP "$T/o")"
 export OLD_ID=c-900; unset DESK_STATE_ROOT; rm -rf "$D/wd" "$D/lease.orch"
 printf 'LEASE_ORCH=c-900\nLEASE_ENV=prd\nLEASE_TENANT=t1\nASKS_OWNER=HUM-10\n' >"$D/lease.conf"
+# --- 27. SPL-8842: quiesce Escape marks the pane and handoff; no stamp names no rotation ---
+world; touch "$T/tmux/escape-stops.%2"
+act DRY_RUN=0 >"$T/o" 2>&1; rc=$?; rid="$(ctx ROTATE_RID)"
+hf="$D/handoff/$rid-c-900.md"
+[[ $rc -eq 0 && "$(ctx ROTATE_PHASE)" == DONE ]] &&
+  grep -qx "submit %2 : 'ROTATION $rid: Escape by the rotation script, not by a human'" "$T/tmux/log" &&
+  grep -qE "^- old session: .*; quiesce: interrupted by rotation $rid, at [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" "$hf" &&
+  grep -qE "^quiesce: interrupted by rotation $rid, at [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" <<<"$(sed -n '/^## 2\. In flight/,/^## 3\./p' "$hf")" &&
+  pass "27. quiesce interrupt writes the rotation marker in the pane and in handoff header + section 2" ||
+  fail "27. interrupt marker rc=$rc: $(grep 'submit %2' "$T/tmux/log") | $(grep -E 'quiesce:' "$hf" 2>/dev/null)"
+grep -q 'owner stop' "$D/handoff/$rid-c-900.seed.md" && grep -q 'interrupted by rotation' "$D/handoff/$rid-c-900.seed.md" &&
+  pass "27. the rotation seed carries the owner-stop vs rotation-Escape rule" || fail "27. seed rule missing"
+
+# A handoff written with "interrupted" and NO rotation Escape stamp names no rotation
+world; printf 'working on the satellite drill\n  ⎿  Interrupted · What should Claude do instead?\n❯ \n' >"$T/tmux/screen.%2"
+env ROTATE_QUIESCE=interrupted ROTATE_OLD_PID=1001 ROTATE_OLD_PANE=%2 ROTATE_RID=20261221T0705Z-orch \
+  bash -c 'do_log() { :; }; do_require_bin() { return 0; }; source "$1/src/bash/run/spl-rotate-lib.func.sh"; spl_rotate_conf >/dev/null; spl_rotate_handoff orch c-900 20261221T0705Z-orch "$2"' _ "$PROJ_ROOT" "$T/handoff-nostamp.md" >/dev/null 2>&1
+grep -q "; quiesce: interrupted$" "$T/handoff-nostamp.md" &&
+  ! grep -q "by rotation" "$T/handoff-nostamp.md" &&
+  ! grep -q "quiesce:" <<<"$(sed -n '/^## 2\. In flight/,/^## 3\./p' "$T/handoff-nostamp.md")" &&
+  pass "27. control: a handoff with interrupted and no rotation stamp names no rotation" ||
+  fail "27. nostamp: $(grep 'quiesce:' "$T/handoff-nostamp.md" 2>/dev/null)"
+
+# An already-interrupted idle pane sends no Escape, types no marker, names no rotation
+world; printf 'working on the satellite drill\n  ⎿  Interrupted · What should Claude do instead?\n❯ \n' >"$T/tmux/screen.%2"
+act DRY_RUN=0 >"$T/o" 2>&1; rc=$?; rid="$(ctx ROTATE_RID)"
+[[ $rc -eq 0 ]] && ! grep -q "keys %2 Escape" "$T/tmux/log" &&
+  ! grep -q "ROTATION .*Escape by the rotation script" "$T/tmux/log" &&
+  grep -q "; quiesce: idle$" "$D/handoff/$rid-c-900.md" && ! grep -q "by rotation" "$D/handoff/$rid-c-900.md" &&
+  pass "27. control: an already-interrupted idle pane sends no Escape and stays a human stop" ||
+  fail "27. idle human stop rc=$rc: $(grep 'Escape' "$T/tmux/log") | $(grep 'quiesce:' "$D/handoff/$rid-c-900.md" 2>/dev/null)"
+
+for fn in spl-lane-rotate:spl_lane_rotate_seed spl-dispatch-rotate:spl_disp_seed_tail spl-orch-rotate:spl_orch_rotate_seed spl-role-failover:spl_role_failover_seed; do
+  body="$(awk -v fn="${fn#*:}" '$0 ~ "^" fn "\(\)" {on = 1} on {print} on && /^}/ {exit}' "$PROJ_ROOT/src/bash/run/${fn%%:*}.func.sh")"
+  grep -q 'spl_rotate_stop_rule' <<<"$body" && pass "27. ${fn#*:} carries spl_rotate_stop_rule" || fail "27. ${fn#*:} lacks spl_rotate_stop_rule"
+done
+! grep -q ERRTRAP "$T/o" && pass "27. no stray failing command under the ERR trap" || fail "27. ERRTRAP: $(grep ERRTRAP "$T/o")"
+
 echo
 (( fails == 0 )) && { echo "orch-rotate: all passed"; exit 0; }
 echo "orch-rotate: $fails failure(s)"; exit 1

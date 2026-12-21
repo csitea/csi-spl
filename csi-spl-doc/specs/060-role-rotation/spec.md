@@ -182,7 +182,19 @@ it cannot act during the overlap.
     `QUIESCE WAIT busy-rotated`.
 
   QUIESCE runs BEFORE the handoff is written. The handoff therefore captures
-  the screen where the turn stopped.
+  the screen where the turn stopped. When QUIESCE sends `Escape`, it records
+  the UTC second for the run (`quiesce-esc.<rid>`) and, once the pane turns
+  idle with an empty composer (never over unsent text or a dialog), types
+  `: 'ROTATION <rid>: Escape by the rotation script, not by a human'` and
+  `Enter` into the pane so the interrupted session sees it too. Both handoff
+  writers (`spl_rotate_handoff` section 2 and `spl_lane_rotate_handoff`
+  section 1) write `quiesce: interrupted by rotation <rid>, at <utc>` (or
+  `busy-rotated, Escape by rotation <rid>, at <utc>`) only when that stamp
+  matches the run; an interrupt with no rotation Escape stamp names no
+  rotation and stays a human stop, and every rotation seed carries
+  `spl_rotate_stop_rule` (an "owner stop" in a retire or handoff report
+  needs an owner msg id or the owner's typed words). Test: `orch-rotate.tst.sh`
+  case 27, `lane-rotate.tst.sh` case 41 (SPL-8842).
 - **FR-012** HANDOFF: the script writes the handoff (section 6) before
   anything is spawned. A source that fails shows
   `UNAVAILABLE: <why>` and never blocks the rotation.

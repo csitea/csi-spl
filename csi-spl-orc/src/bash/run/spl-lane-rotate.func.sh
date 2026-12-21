@@ -1133,14 +1133,17 @@ spl_lane_rotate_results() {
 }
 
 spl_lane_rotate_handoff_body() {
+  local qline
+  qline="$(spl_rotate_quiesce_line "$rid" "$pane")"
   echo "# $id@$ROTATE_BOX handoff, rotation $rid ($ROTATE_KIND lane)"
   echo
   echo "Written by the rotation script from files, /proc and tmux (spec 060 section 6); no model wrote it."
-  echo "- old session: pid ${pid:-?}, $(( $(spl_rotate_age "$pid" | grep . || echo 0) / 60 )) min old, pane ${pane:-?}; quiesce: ${ROTATE_QUIESCE:-not run}"
+  echo "- old session: pid ${pid:-?}, $(( $(spl_rotate_age "$pid" | grep . || echo 0) / 60 )) min old, pane ${pane:-?}; quiesce: $qline"
   [[ "${LANE_ROTATE_FORCED:-0}" == 1 ]] && echo "- rotated at its 60-min deadline while: ${LANE_ROTATE_WHY:-?}"
   echo "- task brief: $SPOOL_ROOT/$id/lifetime/brief.md; worktree: ${wt:-?}"
   echo
   echo "## 1. In flight: the old pane's last terminal lines (after quiesce)"
+  if [[ "$qline" == *"by rotation "* ]]; then echo "quiesce: $qline"; fi
   if [[ -n "$pane" ]]; then
     echo '```text'
     spl_rotate_handoff_screen "$pane"
@@ -1205,7 +1208,7 @@ ${files}
 You are the new $id@$ROTATE_BOX session: same id, same inbox, same worktree and branch, same task. The hourly rotation (owner HUM-10: no session runs past 60 min) replaced the previous session with you. Do not greet; post nothing about the rotation.
 
 1. Your task brief, unchanged: $brief. Its steps you already did stay done (the git log, your outbox and the handoff show which).
-2. The handoff: $ROTATE_HANDOFF - what the previous session was doing when it was stopped (its screen, git state, outbox, unread inbox, transcript tail). $(spl_rotate_screen_rule)
+2. The handoff: $ROTATE_HANDOFF - what the previous session was doing when it was stopped (its screen, git state, outbox, unread inbox, transcript tail). $(spl_rotate_screen_rule) $(spl_rotate_stop_rule)
 3. Run the ack, exactly, before anything else:
 ACK-COMMAND: $ack
    Without the ack within $((ROTATE_ACK_TIMEOUT / 60)) min you are closed and the previous session keeps the task.

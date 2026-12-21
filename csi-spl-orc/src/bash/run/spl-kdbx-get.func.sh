@@ -20,7 +20,9 @@
 # @example KDBX_FPATH=<db> KDBX_KEY_FILE=<key> KDBX_ENTRY=<group>/<title> KDBX_FIELD=totp KDBX_OUT_FD=3 ./run -a do_spl_kdbx_get 3>"$f"
 #------------------------------------------------------------------------------
 do_spl_kdbx_get() {
-  do_require_bin keepassxc-cli || return 2
+  # only a box that holds a .kdbx needs the cli: not in every box's required
+  # tools (do_require_bin, satellite verify)
+  command -v keepassxc-cli >/dev/null || { do_log "FATAL keepassxc-cli is not on PATH (package keepassxc)"; return 2; }
   local field="${KDBX_FIELD:-password}" out="${KDBX_OUT_FILE:-}" fd="${KDBX_OUT_FD:-}" v
   local -a sel
   for v in KDBX_FPATH KDBX_KEY_FILE KDBX_ENTRY; do

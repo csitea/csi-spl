@@ -5,7 +5,7 @@
 # bare temp remote with the hook as core.hooksPath; the scratch repo carries
 # the real spl-push-master.func.sh (the hook sources it from the tree) and a
 # STUB gate (csi-spl-iac/run) that records that it ran.
-#   1. a lane worktree (c-999) hand-pushes master    -> REFUSED < 2 s, gate not run
+#   1. a lane worktree (c-999) hand-pushes master    -> REFUSED at the block, gate not run
 #   2. ... with SPL_PREPUSH_OVERRIDE=1                -> still REFUSED
 #   3. ... the worker's marked push (lock held)       -> the gate runs, pushed
 #   4. ... the token copied, no worker holds the lock -> REFUSED
@@ -54,13 +54,19 @@ push() {  # <tree> <hooksdir> [env...] -- <push args...>
 }
 redo() { git -C "$1" reset -q --hard origin/master; }
 
-# 1. a lane's hand push to master: refused fast, before the gate
-before="$(rtip master)"; t0=$(date +%s%N)
-push "$L" "$NEW" -- HEAD:master; rc=$?; ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+# 1. a lane's hand push to master: refused fast, before the gate. "Fast" is
+# proven by what the hook did, not by a wall clock (SPL-8813): a 2 s cap on
+# the fetch + rebase + commit + push around it read 4019 ms at load ~58 on a
+# green tree. The hook's log for this push is its REFS line and then the lane
+# REFUSE, nothing after it: it stopped at the block, before the gate and
+# everything that leads to it.
+before="$(rtip master)"; logn="$({ wc -l <"$SPL_PREPUSH_LOG_DIR/pre-push.log"; } 2>/dev/null || echo 0)"
+push "$L" "$NEW" -- HEAD:master; rc=$?
 eq "1. lane hand push to master -> refused" 1 "$(( rc != 0 ))"
 grep -q 'pre-push: REFUSED -- push master only via: cd csi-spl-orc && sudo -u .* env AGENT_ID=c-999 ./run -a do_spl_push_master (returns at once; poll PUSH_CMD=status)' "$ROOT/err" \
   && pass "1. ... with the one line naming do_spl_push_master" || fail "1. ... the line" "$(cat "$ROOT/err")"
-[ "$ms" -lt 2000 ] && pass "1. ... in ${ms} ms (< 2 s)" || fail "1. ... in < 2 s" "${ms} ms"
+hooklog="$(tail -n +"$((logn + 1))" "$SPL_PREPUSH_LOG_DIR/pre-push.log" 2>/dev/null | awk '{print $3}' | paste -sd ' ' -)"
+eq "1. ... the hook stopped at the block: its log is REFS then REFUSE, nothing after" "REFS REFUSE" "$hooklog"
 eq "1. ... the gate never ran" 0 "$(gate)"
 eq "1. ... remote unchanged" "$before" "$(rtip master)"
 grep -q 'REFUSE .*lane=c-999 .*not via do_spl_push_master' "$SPL_PREPUSH_LOG_DIR/pre-push.log" && pass "1. ... logged" || fail "1. ... logged"

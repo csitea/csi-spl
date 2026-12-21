@@ -45,13 +45,25 @@ for c in awk cat cut date dirname find flock git grep head id mv ps readlink sed
   printf '#!/bin/sh\necho %s >>"%s"\nexec %s "$@"\n' "$c" "$LOG" "$real" >"$SHIM/$c"
   chmod +x "$SHIM/$c"
 done
+cache="$SPOOL_TMUX_SOCKET.agent-top-status"
+# The rebuild holds the cache lock on an fd its process substitutions inherit
+# (`read ... < <(grep . | count_states)`), and bash does not wait for those:
+# under load one outlives its call, and the next call finds the lock held,
+# prints the stale line and rebuilds nothing (1 start, "flock"). That is the
+# design for concurrent tmux clients, not what 1 and 3 count (SPL-8813: 10
+# TTL-0 calls read 1274 = 8 x 159 + 2 x 1 at load ~58). So each call starts
+# once no earlier call holds the lock: the calls are one after another, as
+# the counts assume.
+lock_free() { flock -n "$cache.lock" true; }
 starts() {  # N [ENV=VAL ...] -> process starts of N status-line calls
   local n="$1" i; shift
   : >"$LOG"
-  for ((i = 0; i < n; i++)); do env "$@" PATH="$SHIM:$PATH" TMUX="$TMUX_JOB" bash "$TOP" --status-line >/dev/null 2>&1; done
+  for ((i = 0; i < n; i++)); do
+    wait_event 30 lock_free || echo "# cache lock still held before call $i" >&2
+    env "$@" PATH="$SHIM:$PATH" TMUX="$TMUX_JOB" bash "$TOP" --status-line >/dev/null 2>&1
+  done
   wc -l <"$LOG" | tr -d ' '
 }
-cache="$SPOOL_TMUX_SOCKET.agent-top-status"
 
 # --- 1 ------------------------------------------------------------------------------
 rm -f "$cache"; one="$(starts 1 AGENT_TOP_STATUS_TTL=3600)"

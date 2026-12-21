@@ -3635,6 +3635,7 @@
     "edit_body": "Redigera texten",
     "body_placeholder": "Stycketext",
     "default_doc_title": "Namnlöst dokument",
+    "read_only_prompt": "Instruktionsdokument: bara en administratör för arbetsytan kan ändra det. Du kan läsa det.",
     "heading_placeholder": "Rubrik {n}",
     "col_level": "Nivå",
     "col_meta": "Metadata",

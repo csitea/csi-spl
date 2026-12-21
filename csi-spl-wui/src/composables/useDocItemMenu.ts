@@ -15,7 +15,7 @@ type Translate = (key: string, named?: Record<string, unknown>) => string
 type Figs = Map<string, { first: number, image: number }>
 
 type ItemMenuView = {
-  props: { session: DocSession, title: string }
+  props: { session: DocSession, title: string, readOnly?: boolean }
   onList: (outline: string) => void
   onPrint: (it: DocItem) => void
   menu: Ref<{ x: number, y: number, item: DocItem } | null>
@@ -38,6 +38,9 @@ type ItemMenuView = {
   editTitle: (id: string) => Promise<void>
 }
 
+/** the entries that change nothing: all a read-only doc's menu offers (SPL-8920) */
+const VIEW_ENTRIES = ['copy_link', 'open_branch', 'open_list', 'export_md', 'export_csv', 'print']
+
 /** the section's entries, in the owner's order (msg dd291fb8): add paragraph, promote, demote, delete, and so on */
 function menuList(it: DocItem, sh: DocShape, has: { para: boolean, code: boolean, image: boolean }): PointMenuItem[] {
   const can = (k: 'indent' | 'outdent' | 'up' | 'down') => Boolean(moveTarget(k, it, sh.prev, sh.parent, sh.count))
@@ -57,7 +60,7 @@ function menuList(it: DocItem, sh: DocShape, has: { para: boolean, code: boolean
   ]
   for (const m of more) ops.set(m.id, m)
   const order = ['add_paragraph', 'add_code', 'add_image', 'outdent', 'indent', 'delete', 'add_sibling', 'add_child', 'add_parent', 'up', 'down', 'numbered',
-    'copy_link', 'open_branch', 'open_list', 'export_md', 'export_csv', 'print']
+    ...VIEW_ENTRIES]
   return order.filter((id) => (id !== 'add_paragraph' || !has.para) && (id !== 'add_code' || !has.code)).map((id) => ops.get(id)).filter((m): m is PointMenuItem => Boolean(m))
 }
 
@@ -127,7 +130,8 @@ export function useDocItemMenu(v: ItemMenuView) {
     const it = menu.value?.item
     if (!it) return []
     const code = Boolean(v.attr(it, 'src')) || v.codeOpen.has(it.id)
-    return menuList(it, shapeOf(it), { para: v.paraShown(it), code, image: Boolean(v.attr(it, 'img_http_path')) })
+    const all = menuList(it, shapeOf(it), { para: v.paraShown(it), code, image: Boolean(v.attr(it, 'img_http_path')) })
+    return props.readOnly ? all.filter((m) => VIEW_ENTRIES.includes(m.id)) : all
   })
 
   function openMenu(item: DocItem, x: number, y: number) {
@@ -143,6 +147,7 @@ export function useDocItemMenu(v: ItemMenuView) {
     menu.value = null
     if (!it) return
     if (await viewOp(v, t, id, it)) return
+    if (props.readOnly && !VIEW_ENTRIES.includes(id)) return
     const op = id as DocMenuId
     if (op === 'print') return v.onPrint(it)
     if (op === 'delete') {

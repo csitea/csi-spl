@@ -76,6 +76,29 @@ function subtree(d: Doc, id: string): Item[] {
   return out
 }
 
+/* SPL-8920, the hub's prompt docs guard (wsdoc_prompt_guard.go): a document under
+   /prompts/sys reads read_only on its head and refuses a write, 403
+   prompt_docs_admin_only, to a reader who is no admin. The mock's reader is an
+   admin unless a test sets sessionStorage[MOCK_NOT_ADMIN] = '1' */
+export const MOCK_NOT_ADMIN = 'wsdoc-mock-not-admin'
+function mockNotAdmin(): boolean {
+  try {
+    return sessionStorage.getItem(MOCK_NOT_ADMIN) === '1'
+  } catch {
+    return false
+  }
+}
+function folderPath(id: string): string[] {
+  const out: string[] = []
+  for (let f = folders.get(id); f; f = folders.get(f.parent)) out.unshift(f.name.toLowerCase())
+  return out
+}
+function promptReadOnly(doc: string): boolean {
+  if (!docs.has(doc) || !mockNotAdmin()) return false
+  const p = folderPath(docIn.get(doc) ?? '')
+  return p[0] === 'prompts' && p[1] === 'sys'
+}
+
 function head(d: Doc) {
   const root = d.items.get(d.root)
   return { id: d.id, title: d.title, description: d.description, rev: d.rev, items: d.items.size - 1, root: d.root, topic_id: String(root?.attrs.topic_id ?? ''), updated_at: d.updated }
@@ -542,7 +565,7 @@ function grid(d: Doc, q: URLSearchParams): MockReply {
 }
 
 function reads(d: Doc, sub: string, q: URLSearchParams): MockReply {
-  if (!sub) return { status: 200, body: head(d) }
+  if (!sub) return { status: 200, body: promptReadOnly(d.id) ? { ...head(d), read_only: true } : head(d) }
   if (sub === 'children') {
     const parent = d.items.get(q.get('parent') || d.root)
     if (!parent) return GONE()
@@ -572,6 +595,9 @@ export function mockDocTree(method: string, path: string, body: Body = {}): Mock
 function route(method: string, path: string, body: Body): MockReply {
   const url = new URL(path || '/', 'http://mock.invalid')
   const [docId, sub = '', id = '', verb = ''] = url.pathname.split('/').filter(Boolean)
+  if (method !== 'GET' && promptReadOnly(docId)) {
+    return fail(403, 'prompt_docs_admin_only', "the prompt documents (folder /prompts/sys) are written by this workspace's admins only; you can read them")
+  }
   if (!docId && method === 'GET') return { status: 200, body: { docs: listed().map(head) } }
   if (docId === 'nodes' && method === 'GET') return nodes(url.searchParams.get('parent') || '')
   if (docId === 'nodes' && method === 'POST' && sub && id === 'move') return moveNode(sub, body)

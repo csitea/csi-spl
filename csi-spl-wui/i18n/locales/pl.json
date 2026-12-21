@@ -3635,6 +3635,7 @@
     "edit_body": "Edytuj tekst",
     "body_placeholder": "Tekst akapitu",
     "default_doc_title": "Dokument bez tytułu",
+    "read_only_prompt": "Dokument polecenia: tylko administrator obszaru roboczego może go zmieniać. Możesz go czytać.",
     "heading_placeholder": "Nagłówek {n}",
     "col_level": "Poziom",
     "col_meta": "Metadane",

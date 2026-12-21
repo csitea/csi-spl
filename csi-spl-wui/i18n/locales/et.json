@@ -3635,6 +3635,7 @@
     "edit_body": "Muuda teksti",
     "body_placeholder": "Lõigu tekst",
     "default_doc_title": "Nimeta dokument",
+    "read_only_prompt": "Viiba dokument: seda saab muuta ainult tööruumi administraator. Saate seda lugeda.",
     "heading_placeholder": "Pealkiri {n}",
     "col_level": "Tase",
     "col_meta": "Metaandmed",

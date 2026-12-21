@@ -3635,6 +3635,7 @@
     "edit_body": "Editar el texto",
     "body_placeholder": "Texto del párrafo",
     "default_doc_title": "Documento sin título",
+    "read_only_prompt": "Documento de instrucción: solo un administrador del espacio de trabajo puede cambiarlo. Puede leerlo.",
     "heading_placeholder": "Encabezado {n}",
     "col_level": "Nivel",
     "col_meta": "Metadatos",

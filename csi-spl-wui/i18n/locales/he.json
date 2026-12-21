@@ -3635,6 +3635,7 @@
     "edit_body": "עריכת הטקסט",
     "body_placeholder": "טקסט של פסקה",
     "default_doc_title": "מסמך ללא כותרת",
+    "read_only_prompt": "מסמך הנחיה: רק מנהל של סביבת העבודה יכול לשנות אותו. אפשר לקרוא אותו.",
     "heading_placeholder": "כותרת {n}",
     "col_level": "רמה",
     "col_meta": "מטא",

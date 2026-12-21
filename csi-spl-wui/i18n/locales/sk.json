@@ -3635,6 +3635,7 @@
     "edit_body": "Upraviť text",
     "body_placeholder": "Text odseku",
     "default_doc_title": "Dokument bez názvu",
+    "read_only_prompt": "Dokument s pokynom: meniť ho môže iba správca pracovného priestoru. Môžete si ho prečítať.",
     "heading_placeholder": "Nadpis {n}",
     "col_level": "Úroveň",
     "col_meta": "Metadáta",

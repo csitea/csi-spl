@@ -3635,6 +3635,7 @@
     "edit_body": "Redaguoti tekstą",
     "body_placeholder": "Pastraipos tekstas",
     "default_doc_title": "Dokumentas be pavadinimo",
+    "read_only_prompt": "Užklausos dokumentas: jį keisti gali tik darbo srities administratorius. Galite jį skaityti.",
     "heading_placeholder": "Antraštė {n}",
     "col_level": "Lygis",
     "col_meta": "Metaduomenys",

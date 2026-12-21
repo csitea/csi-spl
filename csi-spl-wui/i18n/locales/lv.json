@@ -3635,6 +3635,7 @@
     "edit_body": "Rediģēt tekstu",
     "body_placeholder": "Rindkopas teksts",
     "default_doc_title": "Dokuments bez virsraksta",
+    "read_only_prompt": "Uzvednes dokuments: to var mainīt tikai darbvietas administrators. Varat to lasīt.",
     "heading_placeholder": "Virsraksts {n}",
     "col_level": "Līmenis",
     "col_meta": "Metadati",

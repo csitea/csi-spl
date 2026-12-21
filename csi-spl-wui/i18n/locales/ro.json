@@ -3635,6 +3635,7 @@
     "edit_body": "Editează textul",
     "body_placeholder": "Textul paragrafului",
     "default_doc_title": "Document fără titlu",
+    "read_only_prompt": "Document de instrucțiune: doar un administrator al spațiului de lucru îl poate modifica. Îl puteți citi.",
     "heading_placeholder": "Titlu {n}",
     "col_level": "Nivel",
     "col_meta": "Metadate",

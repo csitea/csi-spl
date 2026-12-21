@@ -61,11 +61,13 @@
       <span>{{ t('ws_doctree.branch_showing', { n: branchItem.outline, title: branchItem.title || t('ws_doctree.untitled') }) }}</span>
       <button type="button" class="btn ghost" data-test="ws-doc-branch-clear" @click="branch = ''">{{ t('ws_doctree.branch_all') }}</button>
     </div>
+    <!-- SPL-8920: a prompt doc (/prompts/sys) the reader may not write (the hub's head says read_only): read only, no edit fields -->
+    <p v-if="readOnly" class="wsdoc__readonly" role="note" data-test="ws-doc-read-only">{{ t('ws_doctree.read_only_prompt') }}</p>
     <p v-if="state === 'loading'" class="wsdoc__note muted">{{ t('ws_doctree.loading') }}</p>
     <p v-else-if="state === 'failed'" class="wsdoc__note" role="alert">{{ t('ws_doctree.load_failed') }}</p>
     <div v-else-if="!items.length" class="wsdoc__empty" data-test="ws-doc-empty">
       <p class="muted">{{ t('ws_doctree.empty_doc') }}</p>
-      <button type="button" class="btn" data-test="ws-doc-add-first" :disabled="busy" @click="addFirst">
+      <button v-if="!readOnly" type="button" class="btn" data-test="ws-doc-add-first" :disabled="busy" @click="addFirst">
         <UiIcon name="plus" :size="16" /><span>{{ t('ws_doctree.add_first') }}</span>
       </button>
     </div>
@@ -75,9 +77,10 @@
           ref="docTitleEl"
           class="wsdoc__doctitle"
           data-test="ws-doc-doctitle"
-          contenteditable="plaintext-only"
+          :contenteditable="readOnly ? 'false' : 'plaintext-only'"
           spellcheck="false"
           role="textbox"
+          :aria-readonly="readOnly ? 'true' : undefined"
           :aria-label="t('ws_doctree.edit_doc_title')"
           @keydown.enter.prevent="($event.target as HTMLElement).blur()"
           @keydown.esc.prevent="revertDocTitle"
@@ -128,6 +131,7 @@
               class="wsdoc__title"
               data-test="ws-doc-title"
               rows="1"
+              :readonly="readOnly"
               maxlength="1000"
               :value="it.title"
               :placeholder="t('ws_doctree.heading_placeholder', { n: it.outline })"
@@ -176,6 +180,7 @@
                     class="wsdoc__caption"
                     data-test="ws-doc-pic-caption"
                     maxlength="500"
+                    :readonly="readOnly"
                     :value="r.caption"
                     :placeholder="t('ws_doctree.picture_caption')"
                     :aria-label="t('ws_doctree.figure', { n: r.n })"
@@ -192,6 +197,7 @@
             :class="{ 'wsdoc__body--closed': !paraShown(it) }"
             data-test="ws-doc-text"
             rows="1"
+            :readonly="readOnly"
             :value="it.body"
             :placeholder="paraEditing.has(it.id) ? t('ws_doctree.body_placeholder') : ''"
             @focus="paraOpen.add(it.id); paraEditing.add(it.id); paraFocus = it.id"
@@ -266,6 +272,7 @@
             class="wsdoc__src"
             data-test="ws-doc-src"
             rows="2"
+            :readonly="readOnly"
             spellcheck="false"
             :value="attr(it, 'src')"
             :placeholder="t('ws_doctree.code_placeholder')"
@@ -282,13 +289,14 @@
                 class="wsdoc__caption"
                 data-test="ws-doc-img-name"
                 maxlength="1000"
+                :readonly="readOnly"
                 :value="attr(it, 'img_name')"
                 :placeholder="t('ws_doctree.image_caption')"
                 :aria-label="t('ws_doctree.image_caption') + ' ' + it.outline"
                 @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"
                 @blur="commitAttrs(it, { img_name: ($event.target as HTMLInputElement).value.trim() })"
               >
-              <button type="button" class="icon-btn" data-test="ws-doc-img-remove" :aria-label="t('ws_doctree.image_remove')" :disabled="busy" @click="commitAttrs(it, { img_http_path: '', img_name: '' })">
+              <button v-if="!readOnly" type="button" class="icon-btn" data-test="ws-doc-img-remove" :aria-label="t('ws_doctree.image_remove')" :disabled="busy" @click="commitAttrs(it, { img_http_path: '', img_name: '' })">
                 <UiIcon name="x" :size="16" />
               </button>
             </figcaption>
@@ -397,7 +405,8 @@ import { useDocItemMenu } from '~/composables/useDocItemMenu'
 import { fenceOf, useDocZoom } from '~/composables/useDocZoom'
 
 /* changed: the page counts a structural change made elsewhere (the tree's section drag, SPL-1892); each one reads the document again */
-const props = defineProps<{ session: DocSession, root: string, title: string, docs: DocHead[], changed?: number, background?: DocBg }>()
+/* readOnly (SPL-8920): the hub's head said read_only, a prompt doc this reader may not write */
+const props = defineProps<{ session: DocSession, root: string, title: string, docs: DocHead[], changed?: number, background?: DocBg, readOnly?: boolean }>()
 const emit = defineEmits<{ print: [item: DocItem | null], list: [outline: string], open: [doc: string, item: string], renamed: [title: string] }>()
 const { t } = useI18n({ useScope: 'global' })
 
@@ -423,7 +432,10 @@ const tocOpen = ref(true)
 const menu = ref<{ x: number, y: number, item: DocItem } | null>(null)
 /* the paragraph in focus (its Insert picture control shows) */
 const paraFocus = ref('')
-const { fieldSizing, paraOpen, codeOpen, paraEditing, codeEditing, grow, growAll, textOf, revert, editPara, editCode, openField, insertTable, insertQuote } = useDocInsert(rootEl)
+const { fieldSizing, paraOpen, codeOpen, paraEditing, codeEditing, grow, growAll, textOf, revert, editPara: editParaField, editCode: editCodeField, openField, insertTable, insertQuote } = useDocInsert(rootEl)
+/* a read-only doc (SPL-8920) opens no paragraph or code field */
+const editPara = (id: string) => (props.readOnly ? undefined : editParaField(id))
+const editCode = (id: string) => (props.readOnly ? undefined : editCodeField(id))
 /* a finger reads a paragraph or code block; a double tap edits it (SPL-7706) */
 const tapEdit = useTapToEdit()
 const doomed = ref<DocItem | null>(null)
@@ -521,7 +533,7 @@ const { imgUrl, resolveImages, onImageFile, pickCancel, pickImage, pickPic, past
 })
 
 async function commit(it: DocItem, field: 'title' | 'body', value: string) {
-  if (it[field] === value) return
+  if (props.readOnly || it[field] === value) return
   if (await editDocItem(props.session, it, field, value)) {
     if (it === preamble.value) triggerRef(preamble)
     else items.value = [...items.value]
@@ -531,6 +543,7 @@ async function commit(it: DocItem, field: 'title' | 'body', value: string) {
 
 /** a code block or image edit: one attrs edit under the item's rev */
 async function commitAttrs(it: DocItem, set: Record<string, string>) {
+  if (props.readOnly) return
   if (await editDocAttrs(props.session, it, set)) {
     if ('src' in set && !set.src) codeOpen.delete(it.id)
     items.value = [...items.value]
@@ -556,7 +569,7 @@ function revertDocTitle() {
 /** the document's title, renamed in place under the doc rev; cleared, the hub gives the default */
 async function renameDoc() {
   const el = docTitleEl.value
-  if (!el) return
+  if (!el || props.readOnly) return
   const typed = (el.textContent || '').replace(/\s+/g, ' ').trim()
   /* SPL-7215: the field shows the default when the title is unknown; that text left as it was is no rename */
   if (typed === (props.title || t('ws_doctree.default_doc_title'))) return
@@ -718,6 +731,8 @@ defineExpose({ exportDoc, empty, say })
 }
 .wsdoc__tool:hover:not(:disabled) { background: var(--color-surface-hover); border-color: var(--color-border); }
 .wsdoc__tool:disabled { opacity: 0.5; cursor: default; }
+/* SPL-8920: the read-only notice of a prompt doc the reader may not write */
+.wsdoc__readonly { margin: 8px 12px 0; padding: 8px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-2); font-size: 0.875rem; overflow-wrap: anywhere; }
 .wsdoc__status { flex: 1 1 auto; min-width: 0; margin-inline-start: 8px; color: var(--color-muted); font-size: 0.875rem; overflow-wrap: anywhere; }
 .wsdoc__status:empty { display: none; }
 /* its status line left of the buttons */

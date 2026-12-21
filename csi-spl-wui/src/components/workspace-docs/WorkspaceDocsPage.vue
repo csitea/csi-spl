@@ -89,7 +89,7 @@
         <div v-if="view === 'doc'" class="wsdocs-tags" data-test="ws-docs-tags-slot">
           <DocTagsBar :doc="session.doc" :client="client" />
         </div>
-        <WorkspaceDocView v-if="view === 'doc'" ref="docView" :key="'doc' + mount" :changed="changed" :session="session" :root="root" :title="docTitle" :docs="docs" :background="docBg" @print="printBranch" @list="openList" @open="openAt" @renamed="renamed" />
+        <WorkspaceDocView v-if="view === 'doc'" ref="docView" :key="'doc' + mount" :changed="changed" :session="session" :root="root" :title="docTitle" :docs="docs" :background="docBg" :read-only="docReadOnly" @print="printBranch" @list="openList" @open="openAt" @renamed="renamed" />
         <WorkspaceGridView v-else :key="'grid' + mount" :session="session" :filter="String(route.query.q || '')" @print="printBranch" />
       </template>
     </div>
@@ -156,8 +156,10 @@ const view = computed<View>(() => (route.query.view === 'grid' ? 'grid' : 'doc')
 /* SPL-7215: the open document's title is its head's, read on open: the list is the
    hub's 200 most recently changed (docTreeListMax), so an older document is not
    in it and its title read "Untitled document" (prd csitea: 411 docs) */
-const openHead = ref<{ id: string, title: string }>({ id: '', title: '' })
+/* readOnly (SPL-8920): the hub's head said read_only, a prompt doc this reader may not write */
+const openHead = ref<{ id: string, title: string, readOnly?: boolean }>({ id: '', title: '' })
 const docTitle = computed(() => (openHead.value.id === docId.value ? openHead.value.title : ''))
+const docReadOnly = computed(() => openHead.value.id === docId.value && openHead.value.readOnly === true)
 /* SPL-6083: a document on screen (not the phone's list): the header is its bar alone */
 const docOpen = computed(() => Boolean(docId.value) && !phoneList.value)
 /* the + makes a document from the list (a phone) or when there is none yet; with one open, the tree's menus do */
@@ -236,7 +238,7 @@ async function openDoc(id: string) {
   const h = await s.run(() => client.head(id))
   if (!h || id !== docId.value) return
   s.rev.value = h.rev
-  openHead.value = { id, title: h.title }
+  openHead.value = { id, title: h.title, readOnly: h.read_only === true }
   root.value = h.root
   session.value = s
   mount.value++
@@ -266,7 +268,7 @@ function renamed(title: string) {
     SPL-7215 W1: a document past the 200-doc list is not in it, so the list is read again: the
     rename made it the newest (updated_at), it joins the list and the tree's folders read again */
 function retitle(doc: string, title: string, rev?: number) {
-  if (openHead.value.id === doc) openHead.value = { id: doc, title }
+  if (openHead.value.id === doc) openHead.value = { ...openHead.value, title }
   if (!docs.value.some((d) => d.id === doc)) {
     void client.list().then((l) => { docs.value = l }).catch(() => undefined)
     return

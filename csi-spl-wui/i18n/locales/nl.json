@@ -3635,6 +3635,7 @@
     "edit_body": "Tekst bewerken",
     "body_placeholder": "Alineatekst",
     "default_doc_title": "Naamloos document",
+    "read_only_prompt": "Opdrachtdocument: alleen een beheerder van de werkruimte kan het wijzigen. U kunt het lezen.",
     "heading_placeholder": "Kop {n}",
     "col_level": "Niveau",
     "col_meta": "Metadata",

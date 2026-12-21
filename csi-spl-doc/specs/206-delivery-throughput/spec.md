@@ -287,7 +287,10 @@ box idle behind one 27-min push.
    instead of pushing: `refs/land-queue/<NNNNNN>` on origin, an empty-tree
    commit naming lane, sha, GO msg id (the same create-once, never-moved ref
    scheme as the land slot, so the remote is the lock and either box reads
-   it). The lane then waits (F4).
+   it). The pre-push hook also refuses a delete of an entry or of its
+   `-done` release (SPL-8288): deleting one would drop a lane's place in
+   line, and the top entry's number would be taken again. The lane then
+   waits (F4).
 2. **Only a GO enqueues.** The entry is refused, at the enqueue and again by
    the train, unless (a) the GO msg id it names is a `GO <sha>` message to
    that lane from the lease holder, in the holder's spool (the same agent

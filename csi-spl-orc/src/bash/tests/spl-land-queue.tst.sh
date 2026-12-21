@@ -25,8 +25,9 @@
 #   5. RED: a moved ref (a forced push over 000001) -> refused by the hook;
 #      a malformed entry (not empty-tree) and a misnamed ref -> refused
 #   6. show lists the queued entries; release is a dry run unless DRY_RUN=0,
-#      writes 000001-done through the hook, show drops it; a hand delete of
-#      an entry passes (it lands nothing)
+#      writes 000001-done through the hook, show drops it; RED: a hand
+#      delete of an entry (000003) or of a release (000001-done) -> refused,
+#      both stay on the origin (SPL-8288)
 # Every case runs on an awk without {n} regex intervals (make_trad_awk), as on
 # Debian 12's mawk: with one in the claim's pick, case 4 is RED (SPL-8323).
 #------------------------------------------------------------------------------
@@ -216,7 +217,12 @@ has "6. release writes 000001-done" "OK released land queue entry 000001 (hand)"
 remote_has refs/land-queue/000001-done && pass "6. 000001-done is on the origin (through the real hook)" || fail "6. no 000001-done on the origin"
 lacks "6. show drops a released entry" "land queue 000001" "$(q lane-a)"
 out="$(handpush lane-a ":refs/land-queue/000003")"; rc=$?
-[[ "$rc" == 0 ]] && ! remote_has refs/land-queue/000003 && pass "6. a hand delete of an entry passes" || fail "6. the delete was refused: $out"
+[[ "$rc" != 0 ]] && pass "6. a hand delete of an entry fails" || fail "6. a hand delete of an entry exited 0"
+has "6. the hook refuses a hand delete of an entry" "land-queue: REFUSED refs/land-queue/000003: refs/land-queue/000003 is deleted" "$out"
+remote_has refs/land-queue/000003 && pass "6. 000003 stays on the origin" || fail "6. 000003 was deleted"
+out="$(handpush lane-a ":refs/land-queue/000001-done")"
+has "6. the hook refuses a hand delete of a release" "land-queue: REFUSED refs/land-queue/000001-done: refs/land-queue/000001-done is deleted" "$out"
+remote_has refs/land-queue/000001-done && pass "6. 000001-done stays on the origin" || fail "6. 000001-done was deleted"
 
 echo "spl-land-queue: $fails failure(s)"
 [[ "$fails" == 0 ]]

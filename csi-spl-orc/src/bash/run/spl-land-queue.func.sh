@@ -17,7 +17,9 @@
 # @description WAIT row, an owner-go hold (no GO, no PASS row) and a post-land
 # @description PASS of a landed docs-only sha are therefore refused. The
 # @description pre-push hook runs the same check on every refs/land-queue/*
-# @description push (spl_land_queue_hook) and refuses a moved entry.
+# @description push (spl_land_queue_hook) and refuses a moved or deleted entry
+# @description (SPL-8288: a delete would drop another lane's place in line, and
+# @description the top entry's number would be taken again).
 # @description LAND_QUEUE_CMD=show (default) lists the entries; enqueue and
 # @description release are dry runs unless DRY_RUN=0; check runs (a)..(d) for
 # @description LAND_QUEUE_LANE / _SHA / _GO and writes nothing. A lane is
@@ -282,7 +284,8 @@ nonce: $$-$RANDOM$RANDOM")" || { echo "FATAL LAND-QUEUE: cannot make the release
 
 # spl_land_queue_hook <dir> <remote> - the pre-push hook's check (stdin: git's
 # ref lines). Every refs/land-queue/* line: a NNNNNN or NNNNNN-done name, a
-# new ref (a moved one is refused, a delete passes: it lands nothing), the
+# new ref (a moved one and a delete are refused: nothing deletes an entry or
+# a release, SPL-8288), the
 # entry's form, and for an entry (a) to (d) on its own lane, sha and go.
 # 0 when every such line passes (or there is none); 1 with the refusals.
 spl_land_queue_hook() {
@@ -291,7 +294,7 @@ spl_land_queue_hook() {
   while read -r _ ls r rs; do
     [[ "${r:-}" == refs/land-queue/* ]] || continue
     seq="${r#refs/land-queue/}"
-    if [[ "${ls:-0}" != *[!0]* ]]; then continue
+    if [[ "${ls:-0}" != *[!0]* ]]; then why="$r is deleted: an entry or a release is never deleted, a lane's place in line is not taken by hand"
     elif [[ ! "$seq" =~ ^[0-9]{6}(-done)?$ ]]; then why="$r is not refs/land-queue/NNNNNN[-done]"
     elif [[ "${rs:-0}" == *[!0]* ]]; then why="$r exists on $remote (${rs:0:12}): an entry is created once, never moved"
     elif [[ "$seq" == *-done ]]; then

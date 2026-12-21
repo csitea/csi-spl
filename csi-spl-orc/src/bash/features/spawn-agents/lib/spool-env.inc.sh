@@ -104,13 +104,67 @@ _SPOOL_ENV_LIB_DIR="$(cd "${BASH_SOURCE[0]%/*}" && pwd)"
 
 # spool_truth_rule: the truth rule, the FIRST sentence of every agent's seed
 # (owner HUM-10, t1 04d9c246 msg 3e1eb819: "a special mention at the very
-# beginning of the instruction to the agents"). Its one home is
-# assets/seed-truth-rule.txt; spawn-core, spawn-chain-core and both rotations
-# read it here. Prints it with no trailing newline.
+# beginning of the instruction to the agents"). Its master is a Qto doc (spec
+# 200 section 6.3, SPL-8819): spawn-core, spawn-chain-core, both rotations and
+# the role seat restore read it here, from the box's cache of that doc, which
+# do_spl_seed_cache_refresh writes from cron; no hub call. No good cache: the
+# git file, assets/seed-truth-rule.txt. Prints it with no trailing newline.
 spool_truth_rule() {
   local r=""
-  r="$(cat "${_SPOOL_ENV_LIB_DIR}/../assets/seed-truth-rule.txt" 2>/dev/null)" || true
+  _spool_seed_cache_read r "$(spool_truth_rule_cache)" ||
+    r="$(cat "${_SPOOL_ENV_LIB_DIR}/../assets/seed-truth-rule.txt" 2>/dev/null)" || true
   printf '%s' "$r"
+}
+
+# The oldest a cached seed text may be, in seconds: the one place it is set.
+# The cron refreshes hourly, so an older file means the refresh is broken.
+SPOOL_SEED_CACHE_STALE_S=86400
+# The longest seed text, in bytes: it is in every seed (test-seed-truth-first.sh).
+SPOOL_TRUTH_RULE_MAX=500
+
+# The cache file's path; empty with no SPOOL_ROOT (then the git file is read).
+spool_truth_rule_cache() { printf '%s' "${SPOOL_ROOT:+$SPOOL_ROOT/dispatch/prompt-cache/seed-truth-rule.txt}"; }
+
+# spool_truth_rule_ok FILE: 0 when FILE holds a usable truth rule: exactly one
+# line WITH its newline (a half-written file has none), at most
+# SPOOL_TRUTH_RULE_MAX bytes, opening with TRUTH FIRST, and only characters
+# that mean nothing to a shell (no quote ", $, backtick, \, <, >, |, &): more
+# people may edit the doc than the git file, and seeds reach command lines.
+spool_truth_rule_ok() {
+  local LC_ALL=C t="" n rx="^TRUTH FIRST[][A-Za-z0-9 .,:;()%/'!?_+-]+\$"
+  n="$(stat -c %s -- "$1" 2>/dev/null)" || return 1
+  [ "$n" -le $((SPOOL_TRUTH_RULE_MAX + 1)) ] || return 1
+  { IFS= read -r t <"$1"; } 2>/dev/null || return 1
+  [ "$((${#t} + 1))" -eq "$n" ] && [[ "$t" =~ $rx ]]
+}
+
+# _spool_seed_cache_read VAR FILE: FILE's text into VAR, else 1 with VAR as it
+# was. Nothing on stdout or stderr. No file: 1, no log line. A file that is
+# there but refused (a symlink, unreadable, stale, not a truth rule) logs one
+# line, once per state of the file, in $SPOOL_ROOT/dispatch/prompt-cache.log.
+_spool_seed_cache_read() {
+  local _sc_f="$2" _sc_m _sc_now _sc_t="" _sc_why=""
+  [ -n "$_sc_f" ] || return 1
+  [ -e "$_sc_f" ] || [ -L "$_sc_f" ] || return 1
+  _sc_m="$(stat -c %Y -- "$_sc_f" 2>/dev/null)" || _sc_m=0
+  printf -v _sc_now '%(%s)T' -1
+  if [ -L "$_sc_f" ] || [ -L "${_sc_f%/*}" ] || [ ! -f "$_sc_f" ]; then _sc_why="not a regular file"
+  elif [ ! -r "$_sc_f" ]; then _sc_why="not readable by $(id -un)"
+  elif [ "$_sc_m" -gt "$_sc_now" ] || [ $((_sc_now - _sc_m)) -gt "$SPOOL_SEED_CACHE_STALE_S" ]; then _sc_why="stale (limit ${SPOOL_SEED_CACHE_STALE_S}s)"
+  elif ! spool_truth_rule_ok "$_sc_f"; then _sc_why="not a valid text"
+  else IFS= read -r _sc_t <"$_sc_f" 2>/dev/null || _sc_why="changed while read"
+  fi
+  [ -n "$_sc_why" ] || { printf -v "$1" '%s' "$_sc_t"; return 0; }
+  _spool_seed_cache_log "${_sc_f%/*}.log" "${_sc_f##*/} written $(date -u -d "@$_sc_m" +%FT%TZ 2>/dev/null): $_sc_why, the git file is used"
+  return 1
+}
+
+# _spool_seed_cache_log LOG TEXT: append "<utc> TEXT" unless the last line
+# already says TEXT. Best effort: a log that cannot be written is no error.
+_spool_seed_cache_log() {
+  local last=""
+  last="$(tail -n 1 -- "$1" 2>/dev/null)" || true
+  [ "${last#* }" = "$2" ] || { printf '%s %s\n' "$(date -u +%FT%TZ)" "$2" >>"$1"; } 2>/dev/null || true
 }
 
 # specs/061 §0: the instant the legacy agent ids (CLE-/AGY-/GRK-/QWN-) stop

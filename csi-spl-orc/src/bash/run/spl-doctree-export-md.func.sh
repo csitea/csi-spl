@@ -25,7 +25,10 @@
 # @description section (SPL-7774), each heading after its
 # @description section anchor line `<a id="ws-doc-<item id>"></a>` (spec 138 G4:
 # @description the WUI's section link lands in the md too; the import drops
-# @description it). The doc's pictures (its root's attrs.assets, spec 137
+# @description it). A row whose path is a .txt file (spec 200 section 6.3, SPL-8819:
+# @description a seed text under csi-spl-orc features/<name>/assets/) gets only
+# @description the one code block of the doc's Prompt section, no title and no
+# @description generated-from line. The doc's pictures (its root's attrs.assets, spec 137
 # @description unified-fs.md section 7, SPL-2201) are written back next to the
 # @description md, each to its relative path <page>.assets/NN-name.ext, byte
 # @description for byte (spool doctree asset-get). Any repo-relative .md path (spec 137 T017). Byte-stable: an unchanged doc leaves the file as it
@@ -98,14 +101,19 @@ do_spl_doctree_export_md() {
 # a file that differs returns 3.
 _spl_doctree_export_one() {
   local doc="$1" rel="$2" tmp root rc=0
-  _spl_doctree_md_path "$rel" || return 1
+  _spl_doctree_is_txt "$rel" || _spl_doctree_md_path "$rel" || return 1
   tmp="$(mktemp -d /tmp/doctree-export.XXXXXX)" || return 1
-  _spl_doctree_call "head $doc" >"$tmp/head.json" &&
-    root="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["root"])' "$tmp/head.json")" &&
-    _spl_doctree_call "read $doc --item $root" >"$tmp/root.json" &&
-    _spl_doctree_call "export $doc" >"$tmp/export.md" &&
-    python3 "$PROJ_PATH/src/bash/run/spl-doctree-md.py" compose \
-      "$tmp/head.json" "$tmp/root.json" "$tmp/export.md" "$doc" "${QTO_WS:?}" >"$tmp/out.md" || rc=1
+  if _spl_doctree_is_txt "$rel"; then
+    printf '{}\n' >"$tmp/root.json"
+    _spl_doctree_prompt "$doc" "$tmp" >"$tmp/out.md" || rc=1
+  else
+    _spl_doctree_call "head $doc" >"$tmp/head.json" &&
+      root="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["root"])' "$tmp/head.json")" &&
+      _spl_doctree_call "read $doc --item $root" >"$tmp/root.json" &&
+      _spl_doctree_call "export $doc" >"$tmp/export.md" &&
+      python3 "$PROJ_PATH/src/bash/run/spl-doctree-md.py" compose \
+        "$tmp/head.json" "$tmp/root.json" "$tmp/export.md" "$doc" "${QTO_WS:?}" >"$tmp/out.md" || rc=1
+  fi
   if (( rc )); then
     do_log "FATAL qto doc $doc was not exported: $(cat "$tmp"/*.json "$tmp/export.md" 2>/dev/null | tail -3)"
   elif cmp -s "$tmp/out.md" "$QTO_ROOT/$rel"; then
@@ -123,6 +131,18 @@ _spl_doctree_export_one() {
   (( rc )) || [[ "${QTO_CHECK:-0}" == 1 ]] || _spl_doctree_export_assets "$doc" "$rel" "$tmp" || rc=1
   rm -rf "$tmp"
   return "$rc"
+}
+
+# _spl_doctree_is_txt <rel>: 0 for a .txt row, a seed text of an orc feature.
+_spl_doctree_is_txt() {
+  [[ "$1" =~ ^csi-spl-orc/src/bash/features/[a-z0-9-]+/assets/[a-z0-9-]+\.txt$ ]]
+}
+
+# _spl_doctree_prompt <doc id> <tmp dir>: the one code block of the doc's
+# Prompt section on stdout; 1 when the export fails or has no such block.
+_spl_doctree_prompt() {
+  _spl_doctree_call "export $1" >"$2/export.md" &&
+    python3 "$PROJ_PATH/src/bash/run/spl-doctree-md.py" prompt "$2/export.md" 2>>"$2/export.md"
 }
 
 # _spl_doctree_drift_sections <doc id> <md path> <tmp dir>: QTO_CHECK=1, after

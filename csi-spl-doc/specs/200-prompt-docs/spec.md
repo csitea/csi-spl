@@ -329,6 +329,14 @@ Recommended default rules on `/prompts` (`namespaces.md` §4):
 | 11 | **GC agent pass prompt** | `orc/src/bash/features/gc/gc-prompt.md` — already mastered in `t1 /prompts/sys/briefs` as doc `16fb2470-1bd5-4aa6-93fd-1740bbfbe953` (`qto-docs.tsv:256`) | Whole-file export via `do_spl_prompts_sys_export` | Remains a fleet system prompt in `t1 /prompts/sys/briefs` (not wrapped in a `Prompt` fence unless GC switches to hub-side read). |
 | 12 | **46 other fleet prompt `.md` files (`rules` 10, `skills` 22, `commands` 9, `briefs` 2, `agy` 3)** | `csi-spl-doc/doc/md/qto-docs.tsv` (`awk -F'\t' '$3=="t1"' qto-docs.tsv \| wc -l` -> 50 rows: 3 guides + 47 fleet prompt files including GC above); `orc/src/bash/run/spl-prompts-sys-export.func.sh:210-217` | Whole-file export every 2 h to `prompts-sys/*` review branch (`SPL-7088`) | Remain in `t1 /prompts/sys` (`spec 137 §10.7–10.8`); not converted to single-block prompt docs. |
 
+### 6.3 Templates read from their Qto doc
+
+Owner (HUM-10, `t1` topic `f00d2b75`): the templates move to Qto one by one, the control flow stays as it is. One row per template that is live.
+
+| template (git fallback) | Qto doc | reader |
+|---|---|---|
+| Truth rule, `orc/src/bash/features/spawn-agents/assets/seed-truth-rule.txt` | `3541a7ca-0a4b-4233-ab88-4aeab1fee5d1`, `t1` `/prompts/sys`, the block under `Prompt` | `spool_truth_rule` (`spawn-agents/lib/spool-env.inc.sh`), from the box cache `$SPOOL_ROOT/dispatch/prompt-cache/seed-truth-rule.txt`, never the hub. `do_spl_seed_cache_refresh` writes the cache hourly (cron row `prompts-sys-export`). A cache that is missing, older than `SPOOL_SEED_CACHE_STALE_S`, or not a valid text: the git file; a refused cache logs one line in `$SPOOL_ROOT/dispatch/prompt-cache.log` (SPL-8819). |
+
 ---
 
 ## 7. Build Rows (Disjoint, One Lane Each)

@@ -2,7 +2,7 @@
 """The Markdown side of the qto doc <-> md file round trip.
 
 Helper of do_spl_doctree_import_md and do_spl_doctree_export_md; run by them,
-never by hand. Five verbs:
+never by hand. Six verbs:
 
   split <md> <out dir>
       An md page (an optional YAML front matter, one '# ' title, a preamble,
@@ -66,6 +66,12 @@ never by hand. Five verbs:
       no final newline (attrs.tight_end), come from the read, since the
       export reaches compose with its trailing newlines cut; one newline
       otherwise. Byte-stable.
+
+  prompt <export.md>
+      The text of a .txt map row (spec 200 section 6.3, SPL-8819): the lines
+      of the one fenced code block in the one section titled Prompt, numbered
+      or not. Refused (exit 1): no or two such sections, no or two blocks, a
+      fence left open. A sub-section's blocks are not read.
 
   assets <root read.json>
       The picture paths the doc's root names (attrs.assets), one per line,
@@ -511,6 +517,31 @@ def sections(md_path, export_path):
                 print(f"{side}\t{n}\t{line}")
 
 
+PROMPT = re.compile(r"^#+ +(?:\d+(?:\.\d+)*\.? +)?prompt *$", re.I)
+
+
+def prompt(export_path):
+    """See the module text: the one block of the one Prompt section."""
+    lines = open(export_path, encoding="utf-8").read().split("\n")
+    heads = headings(export_path)
+    at = [n for n, line in heads if PROMPT.match(line)]
+    if len(at) != 1:
+        sys.exit(f"FATAL the doc has {len(at)} sections titled Prompt, not 1")
+    end = min([n - 1 for n, _ in heads if n > at[0]] + [len(lines)])
+    fences, blocks = Fences(), []
+    for line in lines[at[0] : end]:
+        was = fences.open
+        if fences.inside(line):
+            if not was:
+                blocks.append([])
+            elif fences.open:
+                blocks[-1].append(line)
+    if fences.open or len(blocks) != 1:
+        why = "an open code fence" if fences.open else f"{len(blocks)} code blocks"
+        sys.exit(f"FATAL the Prompt section has {why}, not 1 closed code block")
+    sys.stdout.write("".join(line + "\n" for line in blocks[0]))
+
+
 def assets(root_path):
     items = json.load(open(root_path, encoding="utf-8")).get("items") or []
     root = items[0] if items and not items[0].get("parent") else {}
@@ -546,6 +577,8 @@ if __name__ == "__main__":
         compose(*sys.argv[2:])
     elif len(sys.argv) == 4 and sys.argv[1] == "sections":
         sections(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) == 3 and sys.argv[1] == "prompt":
+        prompt(sys.argv[2])
     elif len(sys.argv) == 3 and sys.argv[1] == "assets":
         assets(sys.argv[2])
     elif len(sys.argv) == 4 and sys.argv[1] == "asset-write":

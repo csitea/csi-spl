@@ -28,6 +28,11 @@
 #   9. a test fixture (SPL-7088 N3): a stamped */tests/*.fixture.md with no
 #      map row passes rule 4; CONTROLS, each red: the same stamped file not
 #      named *.fixture.md, and a *.fixture.md outside a tests dir
+#  10. a .txt row (SPL-8819), a seed text under csi-spl-orc features/<name>/
+#      assets/: it passes without a stamp, the export writes only the code
+#      block of the doc's Prompt section, the live compare is OK when equal;
+#      CONTROLS, each red: a missing file, a .txt path elsewhere, a hand edit
+#      in the live compare, a doc with no Prompt block (the file is untouched)
 #   Nothing outside the throwaway trees is written.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -231,6 +236,29 @@ mv "$F/sub/tests/today.fixture.md" "$F/sub/tests/today.md"
 expect "9b CONTROL the same stamped file, not a fixture, is still red" 1 "FAIL sub/tests/today.md: says generated from qto doc $A, but no map row names it" -- QTO_DRIFT_TREE="$F"
 mv "$F/sub/tests/today.md" "$F/sub/today.fixture.md"
 expect "9c CONTROL a *.fixture.md outside a tests dir is still red" 1 "FAIL sub/today.fixture.md: says generated from qto doc $A, but no map row names it" -- QTO_DRIFT_TREE="$F"
+
+# 10. a .txt row: a seed text
+TXT=csi-spl-orc/src/bash/features/spawn-agents/assets/seed-x.txt
+printf '# About\n\nprose\n\n# Prompt\n\n```text\nThe rule.\n```\n' >"$HUB/$C.export"
+mk_txt_tree() { mk_export_tree; mkdir -p "$E/${TXT%/*}"; printf 'The rule.\n' >"$E/$TXT"; printf '%s\t%s\tt1\n' "$C" "$TXT" >>"$E/$MAPREL"; }
+mk_txt_tree
+expect "10a a .txt row passes with no stamp in its file" 0 "OK qto doc map: 3 rows, 2 exported md files" -- QTO_DRIFT_TREE="$E"
+rc=0; out="$(run_export QTO_CHECK=1 QTO_DOC="$C")" || rc=$?
+(( rc == 0 )) && [[ "$out" == *"OK $TXT unchanged"* ]] && pass "10b the live compare: equal is OK" || fail "10b rc=$rc $out"
+printf 'By hand.\n' >"$E/$TXT"
+rc=0; out="$(run_export QTO_CHECK=1 QTO_DOC="$C")" || rc=$?
+(( rc == 1 )) && [[ "$out" == *"FAIL $TXT differs from qto doc $C"* && "$(cat "$E/$TXT")" == "By hand." ]] &&
+  pass "10c CONTROL the live compare: a hand edit is red, not rewritten" || fail "10c rc=$rc $out"
+rc=0; out="$(run_export QTO_DOC="$C")" || rc=$?
+(( rc == 0 )) && printf 'The rule.\n' | cmp -s - "$E/$TXT" && pass "10d the export writes the Prompt block only" || fail "10d rc=$rc $out"
+printf '# About\n\nno block\n' >"$HUB/$C.export"
+rc=0; out="$(run_export QTO_DOC="$C")" || rc=$?
+(( rc == 1 )) && [[ "$out" == *"has 0 sections titled Prompt"* && "$(cat "$E/$TXT")" == "The rule." ]] &&
+  pass "10e CONTROL a doc with no Prompt section is refused, the file untouched" || fail "10e rc=$rc $out"
+rm "$E/$TXT"
+expect "10f CONTROL a missing .txt file is red" 1 "FAIL $TXT: mapped to qto doc $C, but the file does not exist" -- QTO_DRIFT_TREE="$E"
+mk_export_tree; printf '%s\tsub/x.txt\tt1\n' "$C" >>"$E/$MAPREL"
+expect "10g CONTROL a .txt path elsewhere is red" 1 "FAIL sub/x.txt: qto-docs.tsv:3: a row is <uuid> TAB <repo-relative .md>" -- QTO_DRIFT_TREE="$E"
 
 echo "check-qto-doc-drift: $passes passed, $fails failed"
 (( fails == 0 ))

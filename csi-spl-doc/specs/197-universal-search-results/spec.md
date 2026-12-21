@@ -321,6 +321,10 @@ Audited via `git ls-tree -r --name-only origin/master csi-spl-wui/src/pages`. Ev
 
 ---
 
+### 3.10 The Searched Words Marked in the Opened Content (`SPL-8860`)
+
+HUM-10, `t1` `81589015` `msg:bde25cb7` (verbatim): *"when searching the searched words should be not only hightlighted in the search results pane , but also on the right where the actual content is"*. While the search panel is open with a query, every match of its free-text terms is marked in the content opened beside it (a message body in the channel list and in the topic pane, both `MessageBody.vue`, and an opened workspace document, `WorkspaceDocView.vue`), in the results pane's mark colour (`--color-glow`, so light and dark themes each keep their own). A word matches as the search matches it (search-v1 section 2.2): a whole word, case-insensitively, `word*` as a prefix, a `"phrase"` as its words in order; operators, `-x`, `NOT x`, `OR` and `AND` mark nothing. Only the text nodes are read: a link's visible text and inline code are marked, a link's `href`, fenced code (`pre`, `.code-block`), and editable fields are not, and markdown is never re-rendered. The marks are CSS Custom Highlight ranges (`::highlight(spl-search)`), not `<mark>` elements, so no node Vue owns is split and markup stays text; a browser without that API shows no marks and changes nothing else. Closing or clearing the search takes every mark away. A hit's row is already pinned to the top of its pane by the message jump, so no second scroll is added. Code: `csi-spl-wui/src/utils/search-content-marks.mjs` (terms and the text-node walk), `csi-spl-wui/src/composables/useSearchContentMarks.ts`. Tests: `csi-spl-wui/tests/unit/search-content-marks.test.mjs`, `csi-spl-wui/tests/e2e/search-content-marks.test.mjs`.
+
 ## 4. Out of Scope (v1)
 
 - **Any separate `/us` page or route (`pages/us.vue`), `/us` Omnibox prefix, `env.wui.universal_search` dark-launch off switch, or separate `/search` results page UI (`HC1–HC3`, `msg:b996a06b`, `msg:06a64b3a`).**

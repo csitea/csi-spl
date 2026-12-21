@@ -1,0 +1,8 @@
+/* SPL-8860: the searched words in the opened content, while the search panel
+   is open (composables/useSearchContentMarks.ts imports this file). The
+   results pane's mark colour (SideHitList `.side-hit mark`); --color-glow
+   follows the theme, light and dark. */
+::highlight(spl-search) {
+  background-color: var(--color-glow);
+  color: inherit;
+}

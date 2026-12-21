@@ -187,6 +187,12 @@ var refuseTables = []Entry{
 		Reason: "spec 179 B1: plan refuses while a topic in the channel is paused; resume it first"},
 	{Table: "topic_pause_issues", Class: Refuse, Set: `task_id = ANY(@tasks) OR number = ANY(@numbers)`,
 		Reason: "spec 179 B1: plan refuses while a pause holds an issue of the channel onhold; resume it first (Resume restores it by number, F6 renumbers it)"},
+	// spec 202 row L1 (rdb 0410): a translation is its own document with no
+	// tree node, so @docs never holds it, and deleting the moved source in
+	// <SRC> would delete it (trigger _drop_doc). Moving translations with
+	// their source (Moved) is a spec 169 follow-up.
+	{Table: "workspace_doc_translation", Class: Refuse, Set: `source_doc_id = ANY(@docs) OR doc_id = ANY(@docs)`,
+		Reason: "spec 202 L1: plan refuses while a document of the channel has a translation; delete the translation first"},
 }
 
 var notChannelTables = concat(

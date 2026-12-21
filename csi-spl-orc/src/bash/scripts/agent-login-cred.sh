@@ -33,13 +33,18 @@
 #
 #   agent-login-cred.sh usage   one GET of this slot's weekly usage with the
 #                               slot's current access token: no refresh, no
-#                               login, no write. On 200 prints
-#                               "<status> <seven_day utilization> <resets_at>";
-#                               any other status prints "<status> - -" and
-#                               exits 1. A missing login file or access token
-#                               is FATAL on stderr, exit 1. Never prints the
-#                               token, its length or a prefix. LOGIN_SLOT is
-#                               1 or 2 when set, else the second argument,
+#                               login, no write. On 200 prints "<status>
+#                               <slot> <account prefix> <utilization>
+#                               <resets_at>". The prefix is 12 hex of the
+#                               sha256 of oauthAccount.accountUuid, or "-"
+#                               when that id is missing; never the token.
+#                               A 401 or a 403 also prints one stderr line,
+#                               "slot <n> needs the owner to sign in again",
+#                               and makes no second request. Any other
+#                               status prints "<status> - -" and exits 1.
+#                               A missing login file or access token is
+#                               FATAL on stderr, exit 1. LOGIN_SLOT is 1
+#                               or 2 when set, else the second argument,
 #                               else 1.
 #
 # Every op takes an optional SLOT, the second argument (SPL-5695, spec 060
@@ -96,7 +101,8 @@
 # acct, acctget, acctput and usage are claude's only. Slot 2 is refused with
 # LOGIN_TENANT or another kind.
 # It never prints credential content: a sha256 prefix (12 chars) at most.
-# usage is stricter: it prints no token and no prefix.
+# usage's 200 line carries that 12-char prefix of the account id, never a
+# token or a token prefix.
 # Settings: SPOOL_ROOT or LOGIN_BOX_ENV (box.env: SPOOL_AGENT_USER,
 # SPOOL_FLEET_TENANT),
 # LOGIN_AGENT_USER, LOGIN_CLAUDE_BIN, LOGIN_KIND, LOGIN_TENANT,
@@ -461,11 +467,24 @@ lc_usage_fields() {
   printf '%s %s\n' "$util" "$reset"
 }
 
+# lc_usage_acct: 12 hex of the sha256 of this slot's account id, or "-".
+# The id is oauthAccount.accountUuid in the slot's login json. Never the token.
+lc_usage_acct() {
+  local u=""
+  u="$(lc_as jq -r '.oauthAccount.accountUuid // empty' "$LC_JSON" 2>/dev/null)" || u=""
+  if [ -n "$u" ]; then
+    printf '%s' "$u" | sha256sum | cut -c1-12
+  else
+    printf '%s' '-'
+  fi
+}
+
 # lc_usage: one GET of this slot's weekly usage. No refresh, no login, no write.
-# 200 prints "<status> <utilization> <resets_at>". Any other status prints
-# "<status> - -" and exits 1. The token is never printed.
+# 200 prints "<status> <slot> <account prefix> <utilization> <resets_at>".
+# A 401 or a 403 also names the slot on stderr and asks for a fresh sign-in.
+# Any other status prints "<status> - -" and exits 1. The token is never printed.
 lc_usage() {
-  local url t out code body fields
+  local url t out code body fields acct
   [ "$LC_KIND" = claude ] || { echo "usage: usage is claude's only, LOGIN_KIND=$LC_KIND" >&2; exit 2; }
   lc_as test -f "$LC_FILE" || { echo "FATAL: slot $LC_SLOT has no login file" >&2; exit 1; }
   url="$(lc_usage_url)" || exit 1
@@ -490,10 +509,17 @@ lc_usage() {
   body="$(sed '$d' <<<"$out")"
   unset out
   [[ "$code" =~ ^[0-9]{3}$ ]] || { echo "FATAL: the usage endpoint did not answer" >&2; exit 1; }
-  if [ "$code" != 200 ]; then echo "$code - -"; exit 1; fi
+  if [ "$code" != 200 ]; then
+    if [ "$code" = 401 ] || [ "$code" = 403 ]; then
+      echo "slot $LC_SLOT needs the owner to sign in again" >&2
+    fi
+    echo "$code - -"
+    exit 1
+  fi
   fields="$(lc_usage_fields "$body")" || { unset body; echo "200 - -"; exit 1; }
   unset body
-  echo "200 $fields"
+  acct="$(lc_usage_acct)"
+  echo "200 $LC_SLOT $acct $fields"
 }
 
 case "${1:-}" in

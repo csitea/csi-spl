@@ -26,6 +26,10 @@
 #                                 remote holder because the role ids 001-003
 #                                 exist on EVERY machine: a bare CLE-001 is
 #                                 ambiguous on the hub
+#   spool_fleet_role_holder NNN   the current holder of role seat NNN (001 the
+#                                 orch lease, 002/003 the dispatch lease), as
+#                                 <ID> (this box) or <ID>@<box>; rc 1 when the
+#                                 mirror names none (SPL-8894)
 #   spool_fleet_has_seats [root]  0 when <root>/peer/seats holds a seat line
 #                                 (the one parser; spool_fleet_peers_on and
 #                                 do_spl_unanswered_sweep's spl_sweep_seated)
@@ -95,6 +99,25 @@ spool_fleet_orchestrator() {
     [[ "$id" =~ $SPOOL_ID_RE ]] || id="$SPOOL_ORCHESTRATOR_ID"
   fi
   printf '%s' "$id"
+}
+
+# The current holder of role seat NNN as a --to (SPL-8894): 001 reads
+# lease.orch, 002 / 003 the dispatch lease (dispatch/lease), each "<ID>@<box>
+# <epoch>". A holder on another box prints <ID>@<box>, one on this box the
+# bare id. rc 1, nothing printed, when the mirror names no holder (no file,
+# none@unreachable, unknown:, a bare id with no box): the caller decides.
+spool_fleet_role_holder() {  # NNN
+  local f h="" id box
+  case "${1:-}" in
+    001) f="$SPOOL_ROOT/dispatch/lease.orch" ;;
+    002|003) f="$SPOOL_ROOT/dispatch/lease" ;;
+    *) return 1 ;;
+  esac
+  [ -r "$f" ] && read -r h _ <"$f"
+  case "$h" in none@*|unknown:*|*@*@*) return 1 ;; *@?*) ;; *) return 1 ;; esac
+  id="${h%@*}" box="${h##*@}"
+  [[ "$id" =~ $SPOOL_ID_RE ]] && [[ "$box" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || return 1
+  if [ "$box" = "$(spool_fleet_box)" ]; then printf '%s' "$id"; else printf '%s@%s' "$id" "$box"; fi
 }
 
 # spool_fleet_has_seats [root]: 0 when <root>/peer/seats holds a seat line

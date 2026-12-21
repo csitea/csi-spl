@@ -33,6 +33,9 @@
 # lib/spool-send-box-guard.inc.sh).
 # `--to orchestrator` is whoever holds the fleet lease's orch role
 # (lib/spool-fleet.inc.sh), not a fixed id on this machine.
+# A bare role id (c-001, c-002, c-003, any vendor letter) sent by a sender
+# that is not a role seat is its role's CURRENT holder, any box: 001 the orch
+# lease, 002 / 003 the dispatch lease (send_role_route, SPL-8894).
 #
 # Peers (spec 068 4.1, lane L4), behind a switch that is OFF until this
 # machine has a seat: with a seat line in $SPOOL_ROOT/peer/seats (L3's gate,
@@ -447,6 +450,29 @@ send_owner_orders() {
   echo "owner-orders: ${OO_COUNT} copied into the task body" >&2
 }
 
+# ---- a lane's bare role id follows the lease (SPL-8894) ----------------------
+# The role ids 001-003 exist on EVERY box. A bare `--to c-002` from a lane
+# went to THIS box's own seat even when it stood by and the lease was on
+# another box: 2026-12-21 14:51Z an R7 PASS (msg 239e0ac8) sat in a standby
+# c-002, do_spl_review_go on the holder's box never saw it, the row stalled
+# ~30 min (n=1). Now a sender that is not a role seat has a bare role id
+# resolved to that role's CURRENT holder, any box: 001 -> the orch lease,
+# 002 / 003 -> the dispatch lease. Unchanged: <ID>@<box>, a role seat's own
+# send (seats address their same-box siblings on purpose), a --poke-only, and
+# a lease mirror that names no holder (sent locally as before, ONE WARN).
+send_role_route() {  # FROM TO -> the --to to use
+  local from="$1" to="$2" n h
+  if [ -z "$from" ] || [[ "$to" == *@* ]] || ! n="$(spl_role_seat_num "$to")" || send_role_seat "${from%%@*}"; then
+    printf '%s' "$to"; return 0
+  fi
+  if ! h="$(spool_fleet_role_holder "$n")"; then
+    echo "to: WARN ${to}: no lease mirror names the current holder of role seat ${n}; sent to this box's ${to}" >&2
+    printf '%s' "$to"; return 0
+  fi
+  [ "$h" = "$to" ] || echo "to: ${to} = ${h} (the current holder of role seat ${n}, by the lease; SPL-8894)" >&2
+  printf '%s' "$h"
+}
+
 FROM=""; TO=""; KIND=""; TASK=""; MSGID=""; BODY=""; BODY_SET=0; POKE=1; POKE_ONLY=0; RELAY=0
 ASK_KIND=""; NO_ASK=0; ASK_DEADLINE=""; ACCEPT=""
 EXTRA=()
@@ -479,6 +505,7 @@ done
 [ -n "$TO" ] || { echo "ERROR: --to is required" >&2; usage; }
 send_watcher_guard "$FROM" "$TO" "$KIND" "$POKE_ONLY" || exit 10
 send_lane_ask_warn "$FROM" "$TO" "$KIND" "$BODY"
+[ "$POKE_ONLY" -eq 1 ] || TO="$(send_role_route "$FROM" "$TO")"
 PEERS=0
 if [ "$TO" = orchestrator ] || [ "$TO" = peers ]; then
   if spool_fleet_peers_on; then

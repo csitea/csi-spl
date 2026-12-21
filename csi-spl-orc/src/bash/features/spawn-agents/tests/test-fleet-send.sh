@@ -79,9 +79,9 @@ check "2. ... and writes nothing" test ! -e "$A/CLE-100004"
 # ---- 3. reports follow the fleet lease (orch role, holder <ID>@<box>) -------------------
 printf 'LEASE_ORCH=CLE-001\n' >"$A/dispatch/lease.conf"
 printf 'LEASE_ORCH=CLE-001\n' >"$B/dispatch/lease.conf"
-printf 'CLE-001@box-desk 100\n' | tee "$A/dispatch/lease.orch" >"$B/dispatch/lease.orch"
 on "$B" bash "$SS" --from CLE-100004 --to CLE-001 --kind note --body 'bare id' --no-poke >/dev/null 2>&1
-eq "3. a bare role id is THIS machine's (B's standby CLE-001)" 1 "$(n_in "$B/CLE-001/inbox")"
+eq "3. no lease mirror: a bare role id is THIS machine's (B's CLE-001; SPL-8894 routes it once a lease names a holder)" 1 "$(n_in "$B/CLE-001/inbox")"
+printf 'CLE-001@box-desk 100\n' | tee "$A/dispatch/lease.orch" >"$B/dispatch/lease.orch"
 on "$B" bash "$SS" --from CLE-100004 --to orchestrator --kind result --body 'report 1' >/dev/null 2>&1
 eq "3. lease on A: B's report reaches A's CLE-001 (after 1.'s local one)" 2 "$(n_in "$A/CLE-001/inbox")"
 eq "3. ... not B's standby CLE-001" 1 "$(n_in "$B/CLE-001/inbox")"

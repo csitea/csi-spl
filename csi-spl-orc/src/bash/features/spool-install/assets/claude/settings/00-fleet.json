@@ -10,6 +10,6 @@
   "permissions": {
     "defaultMode": "bypassPermissions",
     "disableAutoMode": "disable",
-    "deny": ["AskUserQuestion"]
+    "deny": ["AskUserQuestion(*)"]
   }
 }

@@ -252,7 +252,22 @@ except json.JSONDecodeError as x:
     sys.exit(
         "spool-install: claude-config: %s is not valid JSON (%s): left alone" % (st, x)
     )
-new_s = merge(json.loads(json.dumps(cur_s)), ours)
+# A deny entry an older 00-fleet.json wrote and a newer one spells another
+# way: dropped before the merge, so the old spelling is not kept beside the
+# new one. The bare word "AskUserQuestion" is read by grok (which applies
+# ~/.claude deny rules) as a file rule, and under always-approve a file rule
+# holds every shell command with a variable redirect (`> "$f"`) for a person
+# nobody is: the seat waits until the watchdog's S4 restart (SPL-8863).
+# "AskUserQuestion(*)" is a tool rule to both CLIs.
+RETIRED_DENY = ("AskUserQuestion",)
+prev = json.loads(json.dumps(cur_s))
+if isinstance(prev.get("permissions"), dict) and isinstance(
+    prev["permissions"].get("deny"), list
+):
+    prev["permissions"]["deny"] = [
+        x for x in prev["permissions"]["deny"] if x not in RETIRED_DENY
+    ]
+new_s = merge(prev, ours)
 if new_s == cur_s:
     say("%s: already current" % st)
 else:

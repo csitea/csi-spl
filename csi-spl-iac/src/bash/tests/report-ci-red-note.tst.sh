@@ -101,6 +101,15 @@
 #  CONTROL h. _crn_exited planted to 1: no re-open line, so 33 FAILS without it
 #  CONTROL i. the pushes.log removed: no re-open line, so 34 and
 #             35 FAIL without it
+#  LIVE LANE PUSHES.LOG (SPL-8351)
+#  36. a live lane whose branch reflog lacks the landed sha (a land-train or
+#      rebase land wrote a new sha) is found from its live pushes.log and gets
+#      its lane note (no re-open line)
+#  37. the live lane's branch is gone: still found from its live pushes.log
+#  38. a live lane whose landed sha is in BOTH its branch reflog and its
+#      pushes.log gets ONE lane note with the commit listed once (no duplicate)
+#  CONTROL j. the live lane's pushes.log removed: 0 lane notes, so 36 and 37
+#             FAIL without reading live pushes.log
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -682,6 +691,76 @@ TO=c-900@other t5
 [[ "$(reopen)" == 0 ]] \
   && pass "CONTROL i. no pushes.log: no re-open note, so 34 and 35 FAIL without it" \
   || fail "CONTROL i. a re-open note without the pushes.log: 34 and 35 prove less"
+
+# --- 36..38. live lane found from its pushes.log (SPL-8351) ------------------
+# R6: c-802 commits on c-802-fix, then lands via rebase/land-train onto M6 as
+# H6 so c-802-fix's reflog holds only the pre-rebase sha and H6 is only in
+# c-802/lifetime/push-master/pushes.log. c-803 lands H7 in both reflog and log.
+R6="$T/repo6"; mkdir -p "$R6/csi-spl-orc"
+g6() { git -c user.name=t -c user.email=t@example.com -C "$R6" "$@"; }
+g6 init -q -b master
+echo 0 >"$R6/csi-spl-orc/a"; g6 add -A; g6 commit -qm "base"
+G6=$(g6 rev-parse HEAD)
+g6 checkout -qb c-802-fix; echo 1 >"$R6/csi-spl-orc/a"; g6 commit -qam "fix(orc, SPL-9201): train land"
+P6=$(g6 rev-parse HEAD)
+g6 checkout -q master; echo 1 >"$R6/README"; g6 add -A; g6 commit -qm "docs: moved master"
+M6=$(g6 rev-parse HEAD)
+g6 cherry-pick "$P6" >/dev/null
+H6=$(g6 rev-parse HEAD)
+g6 checkout -qb c-803-both; echo 1 >"$R6/csi-spl-orc/b"; g6 add -A; g6 commit -qam "fix(orc, SPL-9202): both reflog and log"
+g6 checkout -q master; g6 merge -q --ff-only c-803-both
+H7=$(g6 rev-parse HEAD)
+jobs 1000 "$(job 10000 "$ORC" success)"
+jobs 1001 "$(job 10010 "$ORC" failure)"
+jobs 1002 "$(job 10020 "$ORC" failure)"
+printf '2026-01-05T10:00:02Z FAIL: live pushes.log case broke\n' >"$T/api/log-10010.txt"
+printf '2026-01-05T10:00:02Z FAIL: both reflog and pushes.log broke\n' >"$T/api/log-10020.txt"
+echo '{"html_url":"https://ci.example.org/run/1001/job/10010"}' >"$T/api/job-10010.json"
+echo '{"html_url":"https://ci.example.org/run/1002/job/10020"}' >"$T/api/job-10020.json"
+: >"$RET"
+printf 'b1: c-802@b1\tclaude\nb1: c-803@b1\tclaude\n' >"$T/spool/registry.tsv"
+mkdir -p "$T/spool/c-802/lifetime/push-master" "$T/spool/c-803/lifetime/push-master"
+echo "2026-01-05T10:00:00Z $M6..$H6" >"$T/spool/c-802/lifetime/push-master/pushes.log"
+echo "2026-01-05T10:05:00Z $H6..$H7" >"$T/spool/c-803/lifetime/push-master/pushes.log"
+t6() {
+  runs "$(row "$1" failure 10 "$2")" "$(row 1000 success 0 "$3")"
+  : >"$STATE"; : >"$T/hwm"; : >"$CRN_SENT"; : >"$T/lane6.tsv"; TREE="$R6" LSTATE="$T/lane6.tsv" tick
+}
+t6 1001 "$H6" "$G6"
+block 1 c-802 >"$T/b1"; block 2 c-802 >"$T/b2"
+if [[ "$(lanes)" == 1 && "$(reopen)" == 0 ]] && grep -qx 'SEND from=c-900 to=c-802 kind=note task=dispatch-ci-red' "$CRN_SENT" \
+   && [[ "$(g6 log -g --format=%H c-802-fix --)" != *"$H6"* ]] \
+   && grep -q -- "- ${H6:0:7} fix(orc, SPL-9201): train land" "$CRN_SENT" \
+   && grep -qx 'FAIL: live pushes.log case broke' "$T/b1" && grep -q 'csi-spl-orc/a' "$T/b2"; then
+  pass "36. live lane whose branch reflog lacks the landed sha: found from its live pushes.log, gets 1 lane note and no re-open"
+else
+  fail "36. live pushes.log (branch kept): $(lanes) lane notes, $(reopen) re-open"; head -c 2500 "$CRN_SENT" | sed 's/^/    | /'; sed 's/^/    | /' "$T/out"
+fi
+g6 branch -qD c-802-fix
+t6 1001 "$H6" "$G6"
+if [[ "$(lanes)" == 1 && "$(reopen)" == 0 ]] && grep -qx 'SEND from=c-900 to=c-802 kind=note task=dispatch-ci-red' "$CRN_SENT" \
+   && grep -q -- "- ${H6:0:7} fix(orc, SPL-9201): train land" "$CRN_SENT"; then
+  pass "37. live lane whose branch is gone: still found from its live pushes.log, gets 1 lane note"
+else
+  fail "37. live pushes.log (branch gone): $(lanes) lane notes, $(reopen) re-open"; head -c 2000 "$CRN_SENT" | sed 's/^/    | /'; sed 's/^/    | /' "$T/out"
+fi
+jobs 1001 "$(job 10010 "$ORC" success)"
+t6 1002 "$H7" "$H6"
+awk '/^SEND .*to=c-803 /{on=1;next} /^SEND /{on=0} on{print}' "$CRN_SENT" >"$T/note38"
+if [[ "$(lanes)" == 1 && "$(reopen)" == 0 ]] && grep -qx 'SEND from=c-900 to=c-803 kind=note task=dispatch-ci-red' "$CRN_SENT" \
+   && [[ "$(grep -c -- "- ${H7:0:7} fix(orc, SPL-9202): both reflog and log" "$T/note38")" == 1 ]] \
+   && [[ "$(grep -c -- "^${H7:0:7} fix(orc, SPL-9202): both reflog and log\$" "$T/note38")" == 1 ]]; then
+  pass "38. both reflog and live pushes.log match: 1 lane note, commit listed once (no duplicate)"
+else
+  fail "38. both match: $(lanes) lane notes"; head -c 2500 "$CRN_SENT" | sed 's/^/    | /'; sed 's/^/    | /' "$T/out"
+fi
+jobs 1001 "$(job 10010 "$ORC" failure)"
+rm "$T/spool/c-802/lifetime/push-master/pushes.log"
+t6 1001 "$H6" "$G6"
+[[ "$(lanes)" == 0 ]] \
+  && pass "CONTROL j. no live pushes.log: 0 lane notes, so 36 and 37 FAIL without reading live pushes.log" \
+  || { fail "CONTROL j. got $(lanes) lane notes without live pushes.log: 36 and 37 prove less"; sed 's/^/    | /' "$CRN_SENT"; }
+rm -f "$T/spool/registry.tsv"
 
 if [[ $fails -eq 0 ]]; then
   echo "PASS: all report-ci-red-note.tst.sh assertions"

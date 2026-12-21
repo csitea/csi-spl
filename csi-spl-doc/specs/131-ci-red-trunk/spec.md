@@ -133,9 +133,13 @@ ONE more blocker per red, with the same excerpt and diff and one line per
 exited lane: `- Re-open: lane <id>@<box> (exited), issue <key>, brief <path>`
 (from its retired spool dir). The holder places a fix lane on the same issue
 with `do_spl_spawn_enqueue`; the cron spawns nothing, and no action re-places
-an exited lane (`do_spl_agent_restart` refuses a retired id). An exited
-lane is also found from the `pushes.log` in that dir: its branch may be gone,
-or kept (24 h) with a reflog that lacks the sha its commit landed under.
+an exited lane (`do_spl_agent_restart` refuses a retired id). A suspect lane
+(live or exited) is also found from the `pushes.log` in its live or retired
+spool dir (`<SPOOL_ROOT>/<id>/lifetime/push-master/pushes.log` or
+`.retired/<id>.<utc>/...`, SPL-8351): its branch may be gone, or kept with
+a reflog that lacks the sha its commit landed under (e.g. a land-train or
+rebase land). Duplicate matches across reflog and `pushes.log` are
+deduplicated so the lane gets one note with each commit listed once.
 
 - Files: `csi-spl-iac/src/bash/run/report-ci-red-note.func.sh` and its test;
   the box cron row `ci-red-note` (`csi-spl-orc/cnf/box-crons/box-crons.manifest`,

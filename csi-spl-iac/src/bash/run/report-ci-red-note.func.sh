@@ -18,11 +18,13 @@
 # @description THE LANE NOTE (spec 133 action 7, L6): every box ALSO tells the
 # @description lanes it hosts. A suspect commit of a red job (the commits of
 # @description the job's tree in <last green>..<first red>, else the whole
-# @description range) that one of this box's lane branches (<id>-<topic>)
-# @description made - a `commit` entry of its reflog, or one of the commits a
-# @description `rebase (finish) ... onto <base>` entry put on it - sends that
-# @description lane ONE note: the job, the first FAIL line, the run link, its
-# @description commits in the range, an excerpt of the failing job's log (the
+# @description range) that one of this box's lanes made - a `commit` entry of
+# @description its branch (<id>-<topic>) reflog, one of the commits a
+# @description `rebase (finish) ... onto <base>` entry put on it, or one in
+# @description its lifetime/push-master/pushes.log (live or retired, SPL-8351:
+# @description a land-train or rebase land writes a new sha that the branch
+# @description reflog lacks) - sends that lane ONE note: the job, the first
+# @description FAIL line, the run link, its commits in the range, an excerpt of the failing job's log (the
 # @description lines around the first FAIL line; its end when there is none)
 # @description and the `git show --stat` plus the diff of those commits. Caps:
 # @description cnf env.ops_alarms.ci_red_note (excerpt_lines, excerpt_bytes,
@@ -434,27 +436,41 @@ _crn_hits() {
   git -C "$top" log --format=%H -n 30 "${range[@]}" -- "$dir" .github >"$tmp/suspects" 2>/dev/null
   [[ -s "$tmp/suspects" ]] || git -C "$top" log --format=%H -n 30 "${range[@]}" -- >"$tmp/suspects" 2>/dev/null
   [[ -f "$tmp/lane-shas" ]] || _crn_lane_shas "$top" >"$tmp/lane-shas"
-  [[ -f "$tmp/gone-shas" ]] || _crn_gone_shas "$top" >"$tmp/gone-shas"
+  [[ -f "$tmp/push-shas" ]] || _crn_push_shas "$top" >"$tmp/push-shas"
   awk -F'\t' 'FILENAME == ARGV[1] { s[$1] = 1; next } ($1 in s) { print $2 "\t" $1 }' \
-    "$tmp/suspects" "$tmp/lane-shas" "$tmp/gone-shas" | sort -u
+    "$tmp/suspects" "$tmp/lane-shas" "$tmp/push-shas" | sort -u
 }
 
-# _crn_gone_shas <top> - "<sha>\t<agent id>" for every commit an exited lane
-# put on master: the ranges of lifetime/push-master/pushes.log in its retired
-# spool dir (do_spl_push_master writes one per landed push). Read with its
-# branch gone or kept: a push that rebases outside the branch lands a sha that
-# is not in the branch's reflog. For the notes only, never the revert branch.
-_crn_gone_shas() {
-  local f id range
-  for f in "${SPOOL_ROOT:-/var/spool-hub}"/.retired/*/lifetime/push-master/pushes.log; do
+# _crn_pushes_log <top> <lane id> <pushes.log> - "<sha>\t<lane id>" for every
+# commit in each recorded <base>..<sha> range.
+_crn_pushes_log() {
+  local range
+  while read -r _ range || [[ -n "${range:-}" ]]; do
+    [[ "$range" =~ ^[0-9a-f]{40}\.\.[0-9a-f]{40}$ ]] || continue
+    git -C "$1" rev-list "$range" -- 2>/dev/null | sed "s/\$/\t$2/"
+  done <"$3"
+}
+
+# _crn_push_shas <top> - "<sha>\t<agent id>" for every commit a lane (live or
+# exited) put on master: the ranges of lifetime/push-master/pushes.log in its
+# live spool dir or its retired spool dir (do_spl_push_master and
+# do_spl_land_train write one per landed push). Read with its branch gone or
+# kept: a land-train or rebase land writes a new sha that the branch reflog
+# lacks. For the notes only, never the revert branch.
+_crn_push_shas() {
+  local sr="${SPOOL_ROOT:-/var/spool-hub}" f id
+  for f in "$sr"/*/lifetime/push-master/pushes.log; do
+    [[ -r "$f" ]] || continue
+    id="${f%/lifetime/*}"; id="${id##*/}"
+    [[ "$id" =~ ^[a-z]-[0-9]{3,}$ ]] || continue
+    _crn_pushes_log "$1" "$id" "$f"
+  done
+  for f in "$sr"/.retired/*/lifetime/push-master/pushes.log; do
     [[ -r "$f" ]] || continue
     id="${f%/lifetime/*}"; id="${id##*/}"; id="${id%%.*}"
     [[ "$id" =~ ^[a-z]-[0-9]{3,}$ ]] || continue
     _crn_exited "$id" || continue
-    while read -r _ range; do
-      [[ "$range" =~ ^[0-9a-f]{40}\.\.[0-9a-f]{40}$ ]] || continue
-      git -C "$1" rev-list "$range" -- 2>/dev/null | sed "s/\$/\t$id/"
-    done <"$f"
+    _crn_pushes_log "$1" "$id" "$f"
   done
 }
 

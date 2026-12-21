@@ -16,7 +16,7 @@
 # @description prompts-sys-export runs it hourly. No spawn calls it.
 # @description Dry run unless DRY_RUN=0: it reads the doc and writes nothing.
 # @param SEED_CACHE_ENV (optional) - the hub env of the doc, default prd
-# @param SEED_CACHE_AGENT (optional) - the desk seat that reads the doc, default c-001
+# @param SEED_CACHE_AGENT (optional) - the desk seat that reads the doc, default the orchestrator role seat (spl_role_seat 1)
 # @param SEED_CACHE_EXPORT_CMD (optional, tests) - run as <cmd> <doc id>, prints the export
 # @param QTO_MAP (optional) - default <repo>/csi-spl-doc/doc/md/qto-docs.tsv
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
@@ -58,7 +58,7 @@ _spl_seed_cache_text() {
     $SEED_CACHE_EXPORT_CMD "$1" >"$3/export.md" 2>"$3/err" || return 1
   else
     [[ "$ws" != repo ]] || { fs=repo; ws=t1; }  # the repo tree is read from the operator workspace's desk
-    ENV="${SEED_CACHE_ENV:-prd}" TENANT_ID="$ws" DESK_AGENT="${SEED_CACHE_AGENT:-c-001}" DOCTREE_FS="$fs" \
+    ENV="${SEED_CACHE_ENV:-prd}" TENANT_ID="$ws" DESK_AGENT="${SEED_CACHE_AGENT:-$(spl_role_seat 1)}" DOCTREE_FS="$fs" \
       DOCTREE_IN="" DOCTREE_ARGS="export $1" do_spl_desk_doctree >"$3/export.md" 2>"$3/err" ||
       { cat "$3/export.md" >>"$3/err"; return 1; }
   fi

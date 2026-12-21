@@ -547,6 +547,7 @@
     "tenant_hint_switch": "Pick another workspace here to switch to it.",
     "tenant_switch_failed": "Could not switch the workspace. Try again.",
     "channels": "Channels",
+    "views": "Views",
     "channels_tabs_label": "Channels or tags",
     "topic_tags": "Tags",
     "direct_messages": "Direct messages",
@@ -5651,5 +5652,13 @@
     "success": "When it worked, the terminal says that the box is seated and that {app} got the {tool} tools. If it fails, paste the same line again; after that time, make a new line.",
     "disconnect": "Disconnect",
     "failed": "The line could not be made. Try again."
+  },
+  "views": {
+    "tabs_label": "Favorites or tags",
+    "tab_favorites": "Favorites",
+    "tab_tags": "Tags",
+    "empty": "No views yet.",
+    "tags_elsewhere": "For now, find your tags in Channels, on the Tags tab.",
+    "landing": "The results of a view or a tag are listed here."
   }
 }

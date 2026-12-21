@@ -547,6 +547,7 @@
     "tenant_hint_switch": "Izvēlieties šeit citu darbvietu, lai pārslēgtos uz to.",
     "tenant_switch_failed": "Neizdevās nomainīt darbvietu. Mēģiniet vēlreiz.",
     "channels": "Kanāli",
+    "views": "Skati",
     "channels_tabs_label": "Kanāli vai birkas",
     "topic_tags": "Birkas",
     "direct_messages": "Tiešās ziņas",
@@ -5651,5 +5652,13 @@
     "success": "Kad tas darbojās, terminālis ziņo, ka lodziņš ir ievietots un ka {app} ieguva {tool} rīkus. Ja tas neizdodas, vēlreiz ielīmējiet to pašu rindu; pēc tam izveidojiet jaunu rindu.",
     "disconnect": "Atvienot",
     "failed": "Līniju nevarēja izveidot. Mēģiniet vēlreiz."
+  },
+  "views": {
+    "tabs_label": "Izlase vai birkas",
+    "tab_favorites": "Izlase",
+    "tab_tags": "Birkas",
+    "empty": "Skatu vēl nav.",
+    "tags_elsewhere": "Pagaidām birkas atradīsiet sadaļā “Kanāli”, cilnē “Birkas”.",
+    "landing": "Šeit ir redzami skata vai birkas rezultāti."
   }
 }

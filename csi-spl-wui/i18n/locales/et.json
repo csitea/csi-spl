@@ -547,6 +547,7 @@
     "tenant_hint_switch": "Valige siin teine tööruum, et sellele üle minna.",
     "tenant_switch_failed": "Tööruumi ei õnnestunud vahetada. Proovige uuesti.",
     "channels": "Kanalid",
+    "views": "Vaated",
     "channels_tabs_label": "Kanalid või sildid",
     "topic_tags": "Sildid",
     "direct_messages": "Otsesõnumid",
@@ -5651,5 +5652,13 @@
     "success": "Kui see töötas, ütleb terminal, et kast on paigas ja {app} sai {tool} tööriistad. Kui see ebaõnnestub, kleebi sama rida uuesti; pärast seda loo uus rida.",
     "disconnect": "Katkesta ühendus",
     "failed": "Liini ei õnnestunud luua. Proovige uuesti."
+  },
+  "views": {
+    "tabs_label": "Lemmikud või sildid",
+    "tab_favorites": "Lemmikud",
+    "tab_tags": "Sildid",
+    "empty": "Vaateid veel pole.",
+    "tags_elsewhere": "Praegu leiad sildid jaotisest Kanalid, vahekaardilt Sildid.",
+    "landing": "Siin kuvatakse vaate või sildi tulemused."
   }
 }

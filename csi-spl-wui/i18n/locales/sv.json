@@ -547,6 +547,7 @@
     "tenant_hint_switch": "Välj en annan arbetsyta här för att byta till den.",
     "tenant_switch_failed": "Det gick inte att byta arbetsyta. Försök igen.",
     "channels": "Kanaler",
+    "views": "Vyer",
     "channels_tabs_label": "Kanaler eller taggar",
     "topic_tags": "Taggar",
     "direct_messages": "Direktmeddelanden",
@@ -5651,5 +5652,13 @@
     "success": "När det fungerade, säger terminalen att lådan är installerad och att {app} hämtade verktygen för {tool}. Om det misslyckas, klistra in samma rad igen; efter den tiden, skapa en ny rad.",
     "disconnect": "Koppla från",
     "failed": "Linjen kunde inte skapas. Försök igen."
+  },
+  "views": {
+    "tabs_label": "Favoriter eller taggar",
+    "tab_favorites": "Favoriter",
+    "tab_tags": "Taggar",
+    "empty": "Inga vyer ännu.",
+    "tags_elsewhere": "Tills vidare hittar du taggarna under Kanaler, på fliken Taggar.",
+    "landing": "Här visas resultaten för en vy eller en tagg."
   }
 }

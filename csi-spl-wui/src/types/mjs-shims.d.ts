@@ -406,7 +406,7 @@ declare module '~/utils/live-ws.mjs' {
 }
 
 declare module '~/utils/sidebar-tabs.mjs' {
-  export const SIDE_TABS: readonly ['dm', 'channels', 'flow']
+  export const SIDE_TABS: readonly ['dm', 'channels', 'views', 'flow']
   export const USERS_TAB: 'users'
   export const ISSUES_TAB: 'issues'
   export const ARCHIVE_TAB: 'archive'
@@ -416,7 +416,8 @@ declare module '~/utils/sidebar-tabs.mjs' {
   export const REPORTING_TAB: 'reporting'
   export const NOTES_TAB: 'notes'
   export const EXPENSES_TAB: 'expenses'
-  export function tabForPath(path: string): 'dm' | 'channels' | 'flow' | 'users' | 'issues' | 'archive' | 'people' | 'calendar' | 'monitoring' | 'reporting' | 'notes' | 'expenses' | null
+  export const VIEWS_TAB: 'views'
+  export function tabForPath(path: string): 'dm' | 'channels' | 'flow' | 'users' | 'issues' | 'archive' | 'people' | 'calendar' | 'monitoring' | 'reporting' | 'notes' | 'expenses' | 'views' | null
   export function isSearchPage(path: string): boolean
   export function switchPaneOf(text: string): 'dm' | 'channels' | 'flow' | '' | null
 }
@@ -2362,7 +2363,7 @@ declare module '~/utils/unread-model.mjs' {
 
 // 081 T003: the forward of tabForPath (merges with its first declare block).
 declare module '~/utils/sidebar-tabs.mjs' {
-  export function routeForTab(id: string): '/issues' | '/users' | '/archive' | '/people' | '/calendar' | '/monitoring' | '/reporting' | '/notes' | '/expenses' | null
+  export function routeForTab(id: string): '/issues' | '/users' | '/archive' | '/people' | '/calendar' | '/monitoring' | '/reporting' | '/notes' | '/expenses' | '/views' | null
 }
 
 // 078 T004: the proportional topic default (merges with its first declare block).
@@ -2373,7 +2374,7 @@ declare module '~/utils/pane-widths.mjs' {
   export function loadStoredTopic(store?: unknown, view?: string): number | null
   export function savePaneWidths(widths: { sidebar: number, topic: number | null }, store?: unknown, view?: string): boolean
   // 078 T005: per-view widths.
-  export type PaneView = 'default' | 'channel' | 'dm' | 'flow' | 'issues' | 'archive' | 'people' | 'calendar'
+  export type PaneView = 'default' | 'channel' | 'views' | 'dm' | 'flow' | 'issues' | 'archive' | 'people' | 'calendar'
     | 'monitoring' | 'reporting' | 'notes' | 'expenses' | 'users' | 'help' | 'docs' | 'settings'
   export type PaneSet = { sidebar?: number, topic?: number }
   export const PANE_VIEWS: PaneView[]

@@ -547,6 +547,7 @@
     "tenant_hint_switch": "Valitse tästä toinen työtila vaihtaaksesi siihen.",
     "tenant_switch_failed": "Työtilan vaihto epäonnistui. Yritä uudelleen.",
     "channels": "Kanavat",
+    "views": "Näkymät",
     "channels_tabs_label": "Kanavat tai tunnisteet",
     "topic_tags": "Tunnisteet",
     "direct_messages": "Yksityisviestit",
@@ -5651,5 +5652,13 @@
     "success": "Kun se toimi, pääte ilmoittaa, että laatikko on paikallaan ja että {app} on saanut {tool} -työkalut. Jos se epäonnistuu, liitä sama rivi uudelleen; sen jälkeen kirjoita uusi rivi.",
     "disconnect": "Katkaise yhteys",
     "failed": "Linjan muodostaminen epäonnistui. Yritä uudelleen."
+  },
+  "views": {
+    "tabs_label": "Suosikit tai tunnisteet",
+    "tab_favorites": "Suosikit",
+    "tab_tags": "Tunnisteet",
+    "empty": "Ei vielä näkymiä.",
+    "tags_elsewhere": "Toistaiseksi löydät tunnisteet Kanavat-osiosta, Tunnisteet-välilehdeltä.",
+    "landing": "Näkymän tai tunnisteen tulokset näkyvät tässä."
   }
 }

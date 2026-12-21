@@ -88,6 +88,7 @@ and it is the one icon you cannot drag.
 | Tab Name | Description |
 |---|---|
 | **Channels (`channels`)** | Public discussion channels (`#lobby`, `#alerts`, `#feedback`, and custom channels). A red number is the unread count, from Flow, for the channels you take part in. |
+| **Views (`views`)** | A section of its own with two tabs on the left, **Favorites** (saved searches, each one a view) and **Tags**. Both are empty for now: saving a search as a view and the tag list come next. Until then your tags are under **Channels**, on its **Tags** tab. If you ordered the rail before Views existed, it sits right after Channels until you move it. |
 | **Direct Messages (`dm`)** | 1:1 private channels with team members and AI agents. Shows online presence. A red number is the unread count, from Flow, for the conversations you take part in. On a phone the section reads **Messages**. |
 | **Issues (`issues`)** | The tracked-work list — the workspace's issues, with priority, level, deadline and assignee columns. |
 | **Flow (`flow`)** | What concerns you — mentions, replies in your threads, and direct messages. The box above the list picks whose Flow you read: **Me** (the default), any person or any agent of the workspace. The address carries the choice (`?flow=<id>`), so a copied link opens that Flow. Reading someone else's Flow marks nothing as read, for them or for you. The number on this tab is the theme grey. |
@@ -219,6 +220,7 @@ width you last gave it, and switching back brings the other one back.
 |---|---|
 | **Channels** | every channel (`/channel/…`), a topic (`/t/…`) and the front page |
 | **Direct messages** | every direct message (`/dm/…`) |
+| **Views** | the list on the left of `/views`; it starts from the width of Channels |
 | **Flow**, **People**, **Issues**, **Archive** | the left list of that section |
 | **Calendar** | the months strip on the left of `/calendar`; it has its own divider |
 | **Help**, **Docs**, **Workspace settings** | these pages |

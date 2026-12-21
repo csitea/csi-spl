@@ -39,7 +39,14 @@
 #     ask_user_question). Checked 2026-11-25 on 2.1.311, two hermetic panes
 #     under bypass: without the entry the dialog opened, with it the tool
 #     was absent. A list merges as a union (theirs first, ours once), so
-#     y13's deny globs and ours survive each other's re-run.
+#     y13's deny globs and ours survive each other's re-run. It is spelled
+#     "AskUserQuestion(*)", never the bare word (SPL-8863): grok applies
+#     ~/.claude deny rules and reads a bare word as a FILE rule, and under
+#     always-approve a file rule holds every shell command with a variable
+#     redirect (`> "$f"`) for a person, so a bypass grok seat waited until
+#     the watchdog's S4 restart. claude 2.1.323 drops a `Tool(*)` deny from
+#     the tool list as it does the bare name. The step removes the bare
+#     word an older run wrote (RETIRED_DENY in y4-claude-config.py).
 #   the BOX_USER's settings.json (the human's, when it is another file):
 #     ONLY permissions.defaultMode, permissions.disableAutoMode,
 #     skipDangerousModePermissionPrompt, skillOverrides.auto-mode-setup and

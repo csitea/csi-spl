@@ -26,10 +26,15 @@
 #      are left alone and the step still exits 0; the box path equal to the
 #      agent's is the agent merge only; the marker exported in the
 #      environment (a seat does that) does not move the path
-#   9. permissions.deny carries AskUserQuestion once (SPL-6499: an unattended
-#      seat never parks in its pane dialog); y13's deny globs already there
-#      are kept, first, and y13 run after it keeps ours; a re-run of either
-#      rewrites nothing; the box user's file gets no deny
+#   9. permissions.deny carries AskUserQuestion(*) once (SPL-6499: an
+#      unattended seat never parks in its pane dialog); y13's deny globs
+#      already there are kept, first, and y13 run after it keeps ours; a
+#      re-run of either rewrites nothing; the box user's file gets no deny
+#  10. no fleet deny entry is a bare word (SPL-8863: grok reads ~/.claude
+#      deny rules and takes a bare word for a file rule, which holds every
+#      variable-redirect shell command of a bypass seat for a person); a file
+#      an older run wrote with the bare "AskUserQuestion" gets
+#      "AskUserQuestion(*)" in its place, once, y13's globs kept
 #   7. the diff against a CLAUDE.md of today = only the personal fragments:
 #      the control (an asset changed by one word) FAILS it; with
 #      SPOOL_CLAUDE_MD_LIVE=<an agent's live CLAUDE.md> it runs against that
@@ -169,7 +174,7 @@ assert "spool-mirror.py" in json.dumps(s["hooks"]["Stop"]), s
 assert s["skipDangerousModePermissionPrompt"] is True and "SPOOL_INSTALL_SETTINGS" in s["env"], s
 assert s["skillOverrides"]["auto-mode-setup"] == "off", s
 assert s["permissions"] == {"defaultMode": "bypassPermissions", "disableAutoMode": "disable",
-                            "deny": ["AskUserQuestion"]}, s
+                            "deny": ["AskUserQuestion(*)"]}, s
 EOF
 H=$(fresh h4b); echo '{not json' >"$H/.claude/settings.json"
 step "$H" 2>"$T/err4"; rc=$?
@@ -316,9 +321,9 @@ step "$H" 2>/dev/null
 deny9() {
   python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["permissions"].get("deny", [])))' "$1"
 }
-[ "$(deny9 "$H/.claude/settings.json")" = "Bash(git push --force*) Bash(git push -f*) AskUserQuestion" ] &&
+[ "$(deny9 "$H/.claude/settings.json")" = "Bash(git push --force*) Bash(git push -f*) AskUserQuestion(*)" ] &&
   grep -q '"Bash(ls\*)"' "$H/.claude/settings.json" &&
-  pass "9: deny = the existing globs first, AskUserQuestion once; allow kept" || fail "9: deny $(deny9 "$H/.claude/settings.json")"
+  pass "9: deny = the existing globs first, AskUserQuestion(*) once; allow kept" || fail "9: deny $(deny9 "$H/.claude/settings.json")"
 cp "$H/.claude/settings.json" "$T/s9"; step "$H" 2>"$T/err9"
 cmp -s "$T/s9" "$H/.claude/settings.json" && grep -q 'already current' "$T/err9" &&
   pass "9: a re-run rewrites nothing" || fail "9: a re-run changed settings.json"
@@ -326,7 +331,7 @@ cmp -s "$T/s9" "$H/.claude/settings.json" && grep -q 'already current' "$T/err9"
 ( source "$TEST_DIR/../steps/y13-force-push-guard.sh" &&
   HOME="$H" spool_install_force_push_guard "$H" "$T/d9" 0 1 ) >/dev/null 2>&1
 d=$(deny9 "$H/.claude/settings.json")
-[ "$(grep -o AskUserQuestion <<<"$d" | wc -l)" = 1 ] && grep -qF 'Bash(git push * --mirror*)' <<<"$d" &&
+[ "$(grep -oF 'AskUserQuestion(*)' <<<"$d" | wc -l)" = 1 ] && grep -qF 'Bash(git push * --mirror*)' <<<"$d" &&
   pass "9: y13 after y4 keeps AskUserQuestion and adds its globs" || fail "9: after y13: $d"
 cp "$H/.claude/settings.json" "$T/s9b"; step "$H" 2>"$T/err9b"
 cmp -s "$T/s9b" "$H/.claude/settings.json" && grep -q 'already current' "$T/err9b" &&
@@ -335,6 +340,26 @@ B9="$T/box9/.claude"; mkdir -p "$B9"; cp "$TEST_DIR/box-settings.fixture.json" "
 step "$(fresh h9b)" SPOOL_INSTALL_BOX_SETTINGS_FILE="$B9/settings.json" 2>/dev/null
 ! grep -q AskUserQuestion "$B9/settings.json" && grep -q SPOOL_INSTALL_BOX_SETTINGS "$B9/settings.json" &&
   pass "9: the box user's file gets no deny entry" || fail "9: the box user's file carries AskUserQuestion"
+
+# ── 10. no bare-word deny (grok reads it as a file rule); the old one retired ──
+python3 - "$ASSETS/settings" <<'EOF' && pass "10: every fleet deny entry is Tool(...), none a bare word" || fail "10: a fleet deny entry is a bare word"
+import glob, json, re, sys
+bad = [(p, d) for p in sorted(glob.glob(sys.argv[1] + "/*.json"))
+       for d in json.load(open(p)).get("permissions", {}).get("deny", [])
+       if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\(.*\)", d)]
+for p, d in bad:
+    print("  bare deny %r in %s" % (d, p), file=sys.stderr)
+sys.exit(1 if bad else 0)
+EOF
+H=$(fresh h10)
+cat >"$H/.claude/settings.json" <<'EOF'
+{"permissions": {"defaultMode": "bypassPermissions",
+ "deny": ["Bash(git push --force*)", "AskUserQuestion", "Bash(git push -f*)"]}}
+EOF
+step "$H" 2>/dev/null
+[ "$(deny9 "$H/.claude/settings.json")" = "Bash(git push --force*) Bash(git push -f*) AskUserQuestion(*)" ] &&
+  pass "10: an older run's bare AskUserQuestion is replaced by AskUserQuestion(*), globs kept" ||
+  fail "10: deny $(deny9 "$H/.claude/settings.json")"
 
 echo "== $((n - fails))/$n passed"
 [ "$fails" = 0 ]

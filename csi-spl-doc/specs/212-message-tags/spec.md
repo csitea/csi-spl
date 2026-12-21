@@ -66,8 +66,8 @@ Claim the next migration number with `do_rdb_migration_next`:
 2. Widen `topic_tag_links` primary key to `(tenant_id, task_id, tag_id, kind)` (from `(tenant_id, task_id, tag_id)` in `0328_topic_tags.sql`), and add `kind text NOT NULL DEFAULT 'topic' CHECK (kind IN ('topic', 'doc', 'event', 'message'))` to `topic_tag_stamps` with primary key `(tenant_id, task_id, kind)` (from `(tenant_id, task_id)`).
    Why: cards stored with `msg_id = task_id` (`public_notice.go`, `issue_backlog.go`, `fleet_tokens.go`, and message-rooted topics in `live.ts`) must be able to hold the same slug as both a `kind = 'topic'` tag and a `kind = 'message'` tag in either order without PK collision, and a `kind = 'message'` stamp lock must not contend with or delete the `kind = 'topic'` stamp row.
 3. Add a `source` column on `topic_tag_links` with a constant default (catalogue-only, zero table rewrite):
-   `source text NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'auto_issue'))`.
-   Why: when a message is edited and an issue key is removed from its body, only `source = 'auto_issue'` links for that `msg_id` are reconciled; any `source = 'manual'` link added via the API or future `M5` UI is untouched.
+   `source text NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'auto_issue', 'auto_issue_backfill'))`.
+   Why: when a message is edited and an issue key is removed from its body, only `source IN ('auto_issue', 'auto_issue_backfill')` links for that `msg_id` are reconciled; any `source = 'manual'` link added via the API or future `M5` UI is untouched.
 4. Add a partial/composite index on `topic_tag_links (tenant_id, kind, tag_id, task_id)` so message-tag lookups and issue-comment mirrors do not scan topic/doc/event rows.
 5. Keep existing `topic_tags`, `topic_tag_links`, and `topic_tag_stamps` `FORCE ROW LEVEL SECURITY` policies (`tenant_scope` + `operator_scope`) and `change_stamp` triggers unchanged. Every topic/doc/event query continues to filter `kind = 'topic'` (or its own kind), and `topicTagLinkTx` / stamp locks pass `kind` explicitly.
 
@@ -80,7 +80,7 @@ Claim the next migration number with `do_rdb_migration_next`:
 ### 3.3 Write, edit, delete, and who sees the tag
 
 - **New messages ("from now on")**: On message insert (human WUI post, `spool send`, MCP `spool_send`, or hub `POST /v1/messages` — **agents' messages too**), the hub extracts valid workspace issue keys from `body` and writes `kind = 'message', source = 'auto_issue'` links in the same transaction under `(tenant_id, msg_id, 'message')`. Because both `topic_tag_links` and `topic_tag_stamps` key on `kind`, a `msg_id = task_id` card that already holds `kind = 'topic'` tag `spl-N` succeeds and keeps both links (and the reverse order also succeeds). Existing messages written before the deploy are tagged once by the back-fill of row `M2b` (section 7, D2): every non-archived message, archived ones skipped.
-- **Edits**: On `ApplyEdit`, the hub re-extracts issue keys from the new `body`, adds newly mentioned keys (`source = 'auto_issue'`), deletes `source = 'auto_issue'` links whose key is no longer present, updates `topic_tag_stamps`, and prunes orphaned `topic_tags`.
+- **Edits**: On `ApplyEdit`, the hub re-extracts issue keys from the new `body`, adds newly mentioned keys (`source = 'auto_issue'`), deletes `source IN ('auto_issue', 'auto_issue_backfill')` links whose key is no longer present (keeping `source = 'manual'`), updates `topic_tag_stamps`, and prunes orphaned `topic_tags`.
 - **Deletes / Archives / Channel moves**: Deleting a message (`DeleteMessage`) removes its `kind = 'message'` links and `(tenant_id, msg_id, 'message')` stamp row and prunes orphan `topic_tags`; `DeleteTopic` removes `kind = 'topic'` for `task_id` and `kind = 'message'` for the topic's messages. Channel move (`csi-spl-api/src/go/spool-hub-api/internal/channelmove/catalogue.go`) includes `@msgs` in `topic_tag_links` `rewrittenTables` so reply/message tags are relinked to `<DST>` rather than left behind in `<SRC>`. Archived topics/messages keep their links in DB but are excluded from live views unless archived views are explicitly requested; the `M2b` back-fill writes no links for them (section 7, D2).
 - **Visibility & RLS (who sees the tag)**: A caller (human or agent) sees a message's tags, filtered message cards, and mirrored issue-dialog comments **only** if they pass the read door (`canReadTopic` / `readerDoor`) for that message's topic (`messages.task_id`) in that `tenant_id`. Messages in private channels the caller is not a member of, DMs the caller is not a party to, or box-locked / demo-moderated topics are never returned and never counted.
 
@@ -95,7 +95,7 @@ A token in a message body produces an `auto_issue` tag **if and only if** all of
 1. **Workspace prefix match**: The prefix matches the workspace's own configured issue prefix (from `issue_counters` for `tenant_id`, case-insensitive on input, stored as lowercase slug).
 2. **Exists in this workspace & not deleted**: A row exists in `issues` with the same `tenant_id`, matching key, and `deleted_at IS NULL`.
    - An issue key belonging to **another workspace** (even with the same prefix, or a foreign prefix like `CSI-35` in `t1`) is **never** tagged and **never** leaked.
-   - A **deleted issue** (`deleted_at IS NOT NULL`) is **never** tagged. If an issue is soft-deleted later, its `auto_issue` links are removed and orphan tags pruned.
+   - A **deleted issue** (`deleted_at IS NOT NULL`) is **never** tagged. If an issue is soft-deleted later, its `source IN ('auto_issue', 'auto_issue_backfill')` links are removed (keeping `source = 'manual'`) and orphan tags pruned.
    - An uncreated or out-of-range number (e.g. `SPL-999999`) is **never** tagged.
 3. **Not inside protected ranges**: Fenced code blocks (```` ```...``` ````), markdown links (`[text](url)`), and bare URLs (`https://...`, `http://...`, `www....`, e.g. `https://spool-hub.ai/issues?issue=SPL-12`) are skipped. Inline code spans are skipped *unless* the entire inline span is a single issue key (e.g. `` `SPL-12` `` counts, matching `csi-spl-wui/src/utils/issue-key-links.mjs:115`, whereas `` `git commit -m "SPL-12"` `` does not).
 
@@ -130,7 +130,7 @@ Note the `[1-9][0-9]{0,8}` rule: leading-zero numbers like `SPL-012` do not matc
 ### 5.1 Hub API & live frames
 
 - **Message tags CRUD (base capability)**:
-  - `GET /v1/messages/{msg_id}/tags` returns `{"tags": [{"slug": "...", "source": "auto_issue|manual"}]}` (read door on message's topic; `404` otherwise).
+  - `GET /v1/messages/{msg_id}/tags` returns `{"tags": [{"slug": "...", "source": "auto_issue|auto_issue_backfill|manual"}]}` (read door on message's topic; `404` otherwise).
   - `POST /v1/messages/{msg_id}/tags` `{"tag": "..."}` and `DELETE /v1/messages/{msg_id}/tags/{slug}` (session + `notes.send` + billing + demo check + read door; `400 bad_tag`, `404 not_found`, `409` if attempting to delete an `auto_issue` tag directly).
 - **Filtered message reads**:
   - `GET /v1/topics/{task_id}/messages?tag=a,b` (optional filter on topic messages) and `GET /v1/view/messages?tag=a,b` (cross-topic filtered message cards across all readable topics in the workspace, ordered chronologically `ts ASC, msg_id ASC`, OR-combined: a card is returned when it carries any of the given tags (section 7, D3), max 10 tags).

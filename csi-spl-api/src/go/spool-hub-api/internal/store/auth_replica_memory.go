@@ -148,6 +148,18 @@ func (s *Memory) GetAuthReplicaBlob(_ context.Context, tenant, kind string) (Aut
 	return b, nil
 }
 
+// ListAuthReplicaKinds is the kinds of the stored copies (AuthReplica).
+func (s *Memory) ListAuthReplicaKinds(_ context.Context, tenant string) ([]string, error) {
+	memAuthReplicaMu.Lock()
+	defer memAuthReplicaMu.Unlock()
+	out := []string{}
+	for k := range s.memAR(tenant).blobs {
+		out = append(out, k)
+	}
+	SortAuthReplicaKinds(out)
+	return out, nil
+}
+
 // AddAuthReplicaAudit appends one audit row (AuthReplica).
 func (s *Memory) AddAuthReplicaAudit(_ context.Context, tenant string, a AuthReplicaAudit) error {
 	if !a.valid() {

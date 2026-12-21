@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -72,8 +71,8 @@ func (in AuthReplicaArgs) check(cfg *config.Config) error {
 	if cfg.HubURL == "" {
 		return errors.New("the auth replica needs hub mode ($SPOOL_HUB_URL is not set)")
 	}
-	if !slices.Contains(store.AuthReplicaKinds, in.Kind) {
-		return fmt.Errorf("--kind must be one of %v", store.AuthReplicaKinds)
+	if !store.ValidAuthReplicaKind(in.Kind) {
+		return fmt.Errorf("--kind must match %s", store.AuthReplicaKindRe)
 	}
 	return nil
 }

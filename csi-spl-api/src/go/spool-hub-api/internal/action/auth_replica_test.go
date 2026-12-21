@@ -66,7 +66,7 @@ func (h *arHub) answer(f wire.Frame) wire.Frame {
 	}
 	raw, _ := json.Marshal(v)
 	if f.LaneOp == h.bad {
-		raw = json.RawMessage(`{"kind":"other"}`)
+		raw = json.RawMessage(`{"kind":"Other!"}`)
 	}
 	return wire.Frame{Type: wire.TLane, MsgID: f.MsgID, Lane: raw}
 }
@@ -218,9 +218,12 @@ func TestAuthReplicaRefusals(t *testing.T) {
 		t.Error("publish without a hub")
 	}
 	bad := ok
-	bad.Kind = "other"
-	if _, err := AuthReplicaRecipients(ctx, cfg, bad); err == nil {
-		t.Error("an unknown kind")
+	// a malformed kind token: "other" matches ^[a-z][a-z0-9-]{0,15}$ (SPL-8611)
+	for _, k := range []string{"Other!", "9x", "a" + strings.Repeat("b", 16)} {
+		bad.Kind = k
+		if _, err := AuthReplicaRecipients(ctx, cfg, bad); err == nil {
+			t.Errorf("a malformed kind %q", k)
+		}
 	}
 	bad = ok
 	bad.AccountLabel = "x"
@@ -322,7 +325,7 @@ func TestAuthReplicaRefusals(t *testing.T) {
 		t.Error("a desk identity that does not parse")
 	}
 	// a sealed copy that is not a bundle, or of another kind
-	for _, plain := range []string{`junk`, `{"v":1,"kind":"other","files":{"a":"YQ=="}}`} {
+	for _, plain := range []string{`junk`, `{"v":1,"kind":"9x","files":{"a":"YQ=="}}`} {
 		s, _, err := sealAuthReplica([]byte(plain), good)
 		if err != nil {
 			t.Fatal(err)

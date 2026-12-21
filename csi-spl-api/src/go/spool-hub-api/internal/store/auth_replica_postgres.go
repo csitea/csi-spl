@@ -176,6 +176,22 @@ func (s *Postgres) GetAuthReplicaBlob(ctx context.Context, tenant, kind string) 
 	return b, err
 }
 
+// ListAuthReplicaKinds is the kinds of the stored copies (AuthReplica).
+func (s *Postgres) ListAuthReplicaKinds(ctx context.Context, tenant string) ([]string, error) {
+	out := []string{}
+	err := s.queryTenant(ctx, tenant, `SELECT kind FROM auth_replica_blobs WHERE tenant_id = $1`,
+		[]any{tenant}, func(rows pgx.Rows) error {
+			var k string
+			if err := rows.Scan(&k); err != nil {
+				return err
+			}
+			out = append(out, k)
+			return nil
+		})
+	SortAuthReplicaKinds(out)
+	return out, err
+}
+
 // AddAuthReplicaAudit appends one audit row (AuthReplica).
 func (s *Postgres) AddAuthReplicaAudit(ctx context.Context, tenant string, a AuthReplicaAudit) error {
 	if !a.valid() {

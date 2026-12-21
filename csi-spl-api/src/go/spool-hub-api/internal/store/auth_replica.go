@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 )
@@ -15,8 +17,27 @@ import (
 // sign-in in the clear: Sealed is age ciphertext the source box sealed to
 // the trusted boxes' desk recipients (pins.box_x25519) before it sent it.
 
-// AuthReplicaKinds are the CLIs whose sign-in replicates.
-var AuthReplicaKinds = []string{"claude"}
+// AuthReplicaKindRe is the shape of a kind token, the CLI whose sign-in
+// replicates (rdb 0411, SPL-8611, spec 058 auth-replicator.md section 6).
+// The hub does not read the box registry; a box refuses a kind its own
+// registry does not hold.
+var AuthReplicaKindRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
+
+// AuthReplicaKindFirst leads every kinds list: the kind the boxes publish.
+const AuthReplicaKindFirst = "claude"
+
+// ValidAuthReplicaKind reports whether kind is a well-formed kind token.
+func ValidAuthReplicaKind(kind string) bool { return AuthReplicaKindRe.MatchString(kind) }
+
+// SortAuthReplicaKinds orders kinds claude first, then by name.
+func SortAuthReplicaKinds(kinds []string) {
+	sort.Slice(kinds, func(i, j int) bool {
+		if (kinds[i] == AuthReplicaKindFirst) != (kinds[j] == AuthReplicaKindFirst) {
+			return kinds[i] == AuthReplicaKindFirst
+		}
+		return kinds[i] < kinds[j]
+	})
+}
 
 // The roles of a trusted box.
 const (
@@ -176,7 +197,7 @@ type AuthReplicaBlob struct {
 }
 
 func (b AuthReplicaBlob) valid() bool {
-	if !slices.Contains(AuthReplicaKinds, b.Kind) || len(b.Sealed) == 0 || len(b.Sealed) > AuthReplicaSealedMax ||
+	if !ValidAuthReplicaKind(b.Kind) || len(b.Sealed) == 0 || len(b.Sealed) > AuthReplicaSealedMax ||
 		!strings.HasPrefix(b.Sealed, AuthReplicaArmor) || !ValidAccountLabel(b.AccountLabel) ||
 		!loginBoxRe.MatchString(b.PublishedBy) || b.ExpiresAt.IsZero() ||
 		len(b.Recipients) == 0 || len(b.Recipients) > AuthReplicaRecipientsMax {
@@ -198,7 +219,7 @@ type AuthReplicaAudit struct {
 }
 
 func (a AuthReplicaAudit) valid() bool {
-	return slices.Contains(AuthReplicaKinds, a.Kind) && loginBoxRe.MatchString(a.Box) &&
+	return ValidAuthReplicaKind(a.Kind) && loginBoxRe.MatchString(a.Box) &&
 		slices.Contains(AuthReplicaAuditOps, a.Op) && (loginActorRe.MatchString(a.Actor) || loginBoxRe.MatchString(a.Actor)) &&
 		ValidLoginResult(a.Result) && (a.AccountLabel == "" || ValidAccountLabel(a.AccountLabel))
 }
@@ -225,6 +246,9 @@ type AuthReplica interface {
 	PutAuthReplicaBlob(ctx context.Context, tenant string, b AuthReplicaBlob, g AuthReplicaGuard) (int64, error)
 	// GetAuthReplicaBlob is kind's sealed copy. ErrNotFound: none published.
 	GetAuthReplicaBlob(ctx context.Context, tenant, kind string) (AuthReplicaBlob, error)
+	// ListAuthReplicaKinds is the kinds tenant holds a sealed copy of,
+	// claude first, then by name (SPL-8611).
+	ListAuthReplicaKinds(ctx context.Context, tenant string) ([]string, error)
 	// AddAuthReplicaAudit appends one audit row.
 	AddAuthReplicaAudit(ctx context.Context, tenant string, a AuthReplicaAudit) error
 	// ListAuthReplicaAudit is the newest rows first, at most limit.

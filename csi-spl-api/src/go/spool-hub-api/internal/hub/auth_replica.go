@@ -101,7 +101,7 @@ func arKind(lane json.RawMessage) (string, *issueErr) {
 	if err := json.Unmarshal(lane, &in); err != nil {
 		return "", &issueErr{http.StatusBadRequest, "bad_frame", "lane must be {kind}"}
 	}
-	if !slices.Contains(store.AuthReplicaKinds, in.Kind) {
+	if !store.ValidAuthReplicaKind(in.Kind) {
 		return "", &issueErr{http.StatusBadRequest, "bad_kind", "not an auth replica kind"}
 	}
 	return in.Kind, nil
@@ -260,7 +260,7 @@ func arPutIn(lane json.RawMessage, box string, now time.Time) (store.AuthReplica
 		return bad("base_gen comes with signed_in_at")
 	}
 	switch {
-	case !slices.Contains(store.AuthReplicaKinds, in.Kind):
+	case !store.ValidAuthReplicaKind(in.Kind):
 		return store.AuthReplicaBlob{}, &issueErr{http.StatusBadRequest, "bad_kind", "not an auth replica kind"}
 	case err != nil:
 		return bad("expires_at must be an RFC 3339 time")
@@ -464,7 +464,8 @@ func (s *Server) handleAuthReplica(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	boxes, err := st.ListAuthReplicaBoxes(ctx, tenant)
 	audit, aerr := st.ListAuthReplicaAudit(ctx, tenant, 50)
-	if err != nil || aerr != nil {
+	kinds, kerr := st.ListAuthReplicaKinds(ctx, tenant)
+	if err != nil || aerr != nil || kerr != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "auth replica unavailable")
 		return
 	}
@@ -479,7 +480,7 @@ func (s *Server) handleAuthReplica(w http.ResponseWriter, r *http.Request) {
 		bv = append(bv, v)
 	}
 	blobs := []authReplicaBlobView{}
-	for _, k := range store.AuthReplicaKinds {
+	for _, k := range kinds {
 		if b, err := st.GetAuthReplicaBlob(ctx, tenant, k); err == nil {
 			blobs = append(blobs, authReplicaBlobView{Kind: k, AccountLabel: b.AccountLabel, ExpiresAt: b.ExpiresAt.Format(time.RFC3339),
 				PublishedBy: b.PublishedBy, PublishedAt: b.PublishedAt.Format(time.RFC3339), SealedTo: len(b.Recipients),
@@ -492,7 +493,7 @@ func (s *Server) handleAuthReplica(w http.ResponseWriter, r *http.Request) {
 		av = append(av, map[string]string{"kind": a.Kind, "box": a.Box, "op": a.Op, "actor": a.Actor,
 			"result": a.Result, "account_label": a.AccountLabel, "at": a.At.Format(time.RFC3339)})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"kinds": store.AuthReplicaKinds, "boxes": bv, "copies": blobs, "audit": av})
+	writeJSON(w, http.StatusOK, map[string]any{"kinds": kinds, "boxes": bv, "copies": blobs, "audit": av})
 }
 
 // arPinnedBox checks the {box} of a route: a live pin of tenant.

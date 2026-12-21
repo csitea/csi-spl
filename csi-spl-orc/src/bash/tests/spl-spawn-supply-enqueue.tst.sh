@@ -24,6 +24,11 @@
 #      note only, naming that it is off
 #   7. order: priority 1 before 3 before none, then the oldest
 #   8. bug under its floor: the bug note only, as before; no enqueue
+#   9. the stamp: after a successful enqueue the placer touches
+#      .share.refactor.last; a second call inside SPAWN_SHARE_SUPPLY_MIN (stamp
+#      kept, no queued row) writes no ENQ line; the stamp aged past the gap ->
+#      2 enqueues again (R7 g-748 W1; red with the touch after
+#      spl_spawn_supply_enqueue deleted)
 # Red control: SPAWN_PLACE_FUNC=<origin/master's spl-spawn-place.func.sh>.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -59,10 +64,12 @@ iss() {
 issues() { printf '%s\n' "$@" | jq -s -c '{result: {issues: .}}' >"$T/issues.json"; }
 asks() { printf '%s' "${1:-[]}" | jq -c '{asks: .}' >"$T/asks.json"; }
 # tick NOW [ENV...]: one supply check; notes -> send.log, enqueues ->
-# enq.log, ask puts -> put.log, log lines -> out.
+# enq.log, ask puts -> put.log, log lines -> out. KEEP_STAMP=1 keeps the
+# .share.* stamps of the call before (case 9).
 tick() {
   local now="$1"; shift
-  : >"$T/send.log"; : >"$T/enq.log"; : >"$T/put.log"; rm -f "$T/asks"/.share.* "$T/briefs"/supply-*
+  : >"$T/send.log"; : >"$T/enq.log"; : >"$T/put.log"; rm -f "$T/briefs"/supply-*
+  [[ -n "${KEEP_STAMP:-}" ]] || rm -f "$T/asks"/.share.*
   env SPOOL_ROOT="$T/spool" SPOOL_ASKS_DIR="$T/asks" PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" SPAWN_SHARE_DISPATCH=c-002@sat \
     WORK_WINDOW_FORCE="${WW:-open}" RHYTHM_NOW="$now" SHARE="$T/share.json" SEND_LOG="$T/send.log" PLACE_FUNC="$PLACE_FUNC" \
     SPAWN_SUPPLY_ISSUES_CMD="cat $T/issues.json" SPAWN_FILL_MIX_CMD="echo pick=claude" SPAWN_PLACE_BRIEF_DIR="$T/briefs" \
@@ -158,6 +165,19 @@ tick "$NOON" SPAWN_SUPPLY_ENQUEUE_MAX=4
 share 20 10; tick "$NOON"
 [[ "$(nenq)" == 0 && "$(nsend)" == 1 ]] && grep -q 'note spawn-share \*\*SPAWN SHARE: bug share 10% < 20%' "$T/send.log" &&
   ! grep -q 'refactor supply' "$T/send.log" && pass "8 bug under its floor: the bug note only, no enqueue" || fail "8 bug: $(seen)"
+
+# 9. the stamp holds the next check for SPAWN_SHARE_SUPPLY_MIN -------------------------------------
+share 10; rows; asks
+issues "$(iss SPL-31 3 2026-12-01T00:00:00Z)" "$(iss SPL-32 3 2026-12-02T00:00:00Z)"
+tick "$NOON"
+if [[ "$(nenq)" == 2 && -e "$T/asks/.share.refactor.last" ]]; then
+  pass "9 a successful enqueue stamps .share.refactor.last"
+else fail "9 first call: stamp $(ls -a "$T/asks" | paste -sd' ') | $(seen)"; fi
+rows; KEEP_STAMP=1 tick "$NOON"
+[[ "$(nenq)" == 0 && "$(nsend)" == 0 ]] &&
+  pass "9 a second call inside SPAWN_SHARE_SUPPLY_MIN, stamp kept, no queued row: no ENQ line" || fail "9 second call: $(seen)"
+touch -d '-2 hours' "$T/asks/.share.refactor.last"; rows; KEEP_STAMP=1 tick "$NOON"
+[[ "$(nenq)" == 2 ]] && pass "9 the stamp aged past the gap: 2 queued again" || fail "9 aged stamp: $(seen)"
 
 echo
 ((fails == 0)) && { echo "spl-spawn-supply-enqueue: all passed"; exit 0; }

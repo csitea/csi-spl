@@ -505,13 +505,16 @@ spl_reflection_ci_reds() {
 # on 2026-12-13: the old $4 ~ /^Revert/ read one word of the subject.
 # git log --grep reads every line of the message, so a body line such as
 # "Reverted: postgres PASS" listed a feat commit (2026-11-26, 6a8907804).
+# The time is UTC with a Z, as the window is: %cI keeps the committer's own
+# offset, and writes UTC as Z or +00:00 by the git version (SPL-8811).
 spl_reflection_reverts() {
   local repo="${REFLECTION_REPO:-${APP_PATH:-.}}" ref="${REFLECTION_REF:-origin/master}" out
   if [[ "${REFLECTION_FETCH:-1}" != 0 && "$ref" == origin/* ]]; then
     timeout 120 git -c safe.directory='*' -C "$repo" fetch -q origin "${ref#origin/}" </dev/null >/dev/null 2>&1 ||
       echo "(fetch failed: $ref as of the last fetch)"
   fi
-  out="$(git -c safe.directory='*' -C "$repo" log "$ref" --since="$1" --until="$2" --format='- %h %cI %s' 2>&1)" ||
+  out="$(TZ=UTC0 git -c safe.directory='*' -C "$repo" log "$ref" --date=format-local:%Y-%m-%dT%H:%M:%SZ \
+    --since="$1" --until="$2" --format='- %h %cd %s' 2>&1)" ||
     { echo "(not read: git log $ref: $(tail -1 <<<"$out" | cut -c1-200))"; return 0; }
   out="$(awk '{ s = $0; sub(/^- [^ ]+ [^ ]+ /, "", s) } s ~ /^(Revert([^A-Za-z0-9_]|$)|revert(\([^)]*\))?!?:)/' <<<"$out")"
   echo "${out:-(none)}"

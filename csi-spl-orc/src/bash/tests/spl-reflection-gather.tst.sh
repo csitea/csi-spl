@@ -138,6 +138,10 @@
 #      a fixture repo with one real revert and one feat commit whose body has
 #      a "Reverted: postgres PASS" line lists exactly the revert. Red control:
 #      master's git log --grep='^Revert' (any message line) lists both
+#  20b. section 2 prints the commit time in UTC with a Z (SPL-8811): a revert
+#      committed at 13:30+02:00 is listed at 11:30:00Z. Red control: the old
+#      %cI prints 13:30:00+02:00 (and UTC itself as +00:00 on git 2.39.5, Z
+#      on 2.56.1, so cases 20 and 22 were red on one box and green in CI)
 #  21. section 4 lists only the posts the owner typed (SPL-7311; 2026-12-03:
 #      127 of 227 owner posts generated, 9 of 18 origin topics held only
 #      those): one row of each generated kind and one typed row, six
@@ -792,6 +796,16 @@ sed -e "s|--until=\"\$2\" --format=|--until=\"\$2\" --grep='^Revert' --format=|"
 got="$(s2 "$T/reverts-old.func.sh")"
 grep -q -- "--grep='^Revert'" "$T/reverts-old.func.sh" && grep -q "^- $BODY_REV " <<<"$got" && grep -q "^- $REAL_REV " <<<"$got" &&
   pass "20. red control: master's --grep='^Revert' lists both, the body line too" || fail "20. red control: $got"
+# 20b. the time is UTC whatever the committer's offset and the git version (SPL-8811)
+at2 2026-01-15T13:30:00+02:00 'Revert "feat(y): an offset"' 'This reverts commit 0000000.'
+OFF_REV="$(git -C "$R2" rev-parse --short HEAD)"
+got="$(s2 "$FUNC" | grep "^- $OFF_REV ")"
+[[ "$got" == "- $OFF_REV 2026-01-15T11:30:00Z Revert \"feat(y): an offset\"" ]] &&
+  pass "20b. a revert committed at 13:30+02:00 is listed at 11:30:00Z" || fail "20b. offset: $got"
+sed -e "s|--format='- %h %cd %s'|--format='- %h %cI %s'|" "$FUNC" >"$T/reverts-ci.func.sh"
+got="$(s2 "$T/reverts-ci.func.sh" | grep "^- $OFF_REV ")"
+grep -q -- "--format='- %h %cI %s'" "$T/reverts-ci.func.sh" && [[ "$got" == "- $OFF_REV 2026-01-15T13:30:00+02:00 "* ]] &&
+  pass "20b. red control: the old %cI keeps the committer's offset" || fail "20b. red control: $got"
 
 # --- 22. section 2: a conventional revert(<scope>): is a revert too (SPL-7897) ----------
 R3="$T/repo-rev3"

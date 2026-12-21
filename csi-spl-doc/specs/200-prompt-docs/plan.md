@@ -79,7 +79,7 @@ Every code line below was verified on `origin/master` with the `grep -n` command
 Once Qto is the master store, an unreviewed edit in Qto changes how every agent behaves without a code review or test run. Therefore:
 
 1. **Protected docs:** All `system` prompt docs and `t1` `/prompts/sys` docs mapped in `csi-spl-doc/doc/md/qto-docs.tsv` (seeds, role briefs, git templates, `CLAUDE.md` fragments).
-2. **Who may edit:** Unset until the owner answers form `c47b0aa8` (no writers are named or decided here).
+2. **Who may edit:** Only the admins of the workspace may change the prompt texts in Qto (owner HUM-10, deb terminal, 2026-12-21, form `c47b0aa8`).
 3. **Review gate before git export lands:** `do_spl_prompts_sys_export` (`spl-prompts-sys-export.func.sh`) exports Qto changes to a `prompts-sys/*` review branch (`SPL-7088`), never directly to `master`, requiring R7 review and owner approval before landing.
 4. **How an edit is undone:**
    - Revert in Qto (restore from `workspace_doc_rev_log` / previous content), **or**

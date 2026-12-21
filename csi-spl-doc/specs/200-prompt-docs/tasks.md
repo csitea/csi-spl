@@ -40,12 +40,12 @@ Executes [plan.md](plan.md) and [spec.md](spec.md) §0.1 without a big bang. Eac
 
 ## Phase B — Owner Gate, ACLs & `spool doctree prompt` (Before Any Switch)
 
-### `QM-9` — Enable `do_spl_prompts_sys_export` & owner-gate protections for new `system` prompt docs
+### `QM-9` — Enable `do_spl_prompts_sys_export` & enforce admin-only prompt-doc write rights (`SPL-8920`)
 - **Parallelizable with:** —
 - **Depends on:** `QM-1`, `QM-2`, `QM-3`, `QM-4`
-- **Files:** `csi-spl-orc/src/bash/run/spl-prompts-sys-export.func.sh`, `csi-spl-doc/doc/md/qto-docs.tsv`, `csi-spl-orc/src/bash/tests/check-qto-doc-drift.tst.sh`
-- **Action:** Include the newly mapped `system` seed/template docs in `do_spl_prompts_sys_export` (review-branch `prompts-sys/*` export) and `do_check_qto_doc_drift` (`QTO_CHECK=1`), and wire the prompt-doc edit gate once who may edit the texts is set (**unset until the owner answers form `c47b0aa8`**) **before any template switch goes live**.
-- **Test & Done check:** `QTO_CHECK=1 ./run -a do_check_qto_doc_drift` exits `0`; `check-qto-doc-drift.tst.sh` passes.
+- **Files:** `csi-spl-api/src/go/spool-hub-api/internal/hub/wsdoc_tree.go` (no per-document prompt-doc write check exists yet on `origin/master`; add it there, building on the existing `rbac.Admin` role check in `repoDocsWriter` at `wsdoc_tree.go:214, 223` and `docTreeCaller` at `wsdoc_tree.go:182` / `handleDocTreeEdit` at `wsdoc_tree.go:1014`), `csi-spl-api/src/go/spool-hub-api/internal/hub/wsdoc_tree_test.go`, `csi-spl-orc/src/bash/run/spl-prompts-sys-export.func.sh`, `csi-spl-doc/doc/md/qto-docs.tsv`, `csi-spl-orc/src/bash/tests/check-qto-doc-drift.tst.sh`
+- **Action:** Include the newly mapped `system` seed/template docs in `do_spl_prompts_sys_export` (review-branch `prompts-sys/*` export) and `do_check_qto_doc_drift` (`QTO_CHECK=1`), and land **SPL-8920** (discussion `t1` `21746643`, per-document write rights in the hub: only workspace admins may write the prompt docs, every other role and every box token gets `403`) **before any template switch goes live** (owner HUM-10, form `89e427db`: build per-document write rights first, then land `SPL-8819`; `SPL-8819` lands only after `SPL-8920` has landed).
+- **Test & Done check:** A non-admin edit (any non-admin role or any box token) of a prompt doc is refused with `403` while a workspace admin edit succeeds, proved by unit/integration tests in `csi-spl-api/src/go/spool-hub-api/internal/hub/wsdoc_tree_test.go`; `QTO_CHECK=1 ./run -a do_check_qto_doc_drift` exits `0`; `check-qto-doc-drift.tst.sh` passes.
 
 ### `PD-4` — CLI `spool doctree prompt <doc>` + `do_spl_orch_prompt_tick`
 - **Parallelizable with:** `PD-2`

@@ -142,6 +142,10 @@
 #      the hub as feature + bypass, one INFO line names the class change
 #      (RED CONTROL: the old unflagged queue of the seat); a feature seat
 #      logs its bypass as before (CONTROL)
+#      SPL-8893 (19g, trunk red goes first, owner form 53e2a77c): a review
+#      seat queued SPAWN_CLASS=ci stays ci, no bypass, position 1 ahead of a
+#      feature + bypass seat (RED CONTROL: before, feature + bypass at its
+#      place); a bug seat is still feature + bypass (CONTROL)
 #  22. spec 153 3.22.9 C125 (row Q9): SPAWN_PARENT_LANE at the allowance of
 #      cnf env.box.prio_helpers is refused with a named reason; one under is
 #      queued with the parent's discussion and a Parent-Lane: line; a lane
@@ -2455,6 +2459,33 @@ out="$(on pc do_spl_spawn_enqueue ASK_ID="$R3" SPAWN_CLASS=feature SPAWN_PLACE=g
   pass "19f. control: a feature review seat logs its bypass as before, no class change" ||
   fail "19f. feature seat: rc=$rc $out | $(hubrow "$R3")"
 jq --arg a "$R1" --arg b "$R2" --arg c "$R3" '(.[] | select(.ask_id == $a or .ask_id == $b or .ask_id == $c)) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+
+# 19g. SPL-8893, trunk red goes first (owner HUM-10, form 53e2a77c, 2026-12-21: "A — Yes:
+# trunk red goes first, now and in the future"): a review seat queued SPAWN_CLASS=ci keeps
+# class ci, no bypass, at the head ahead of a feature + bypass seat queued before it
+# (measured before: ask 090b9f87, ci -> "queued (feature, bypass): position 20 of 23")
+K1=88930001-0000-4000-8000-000000000001; K2=88930002-0000-4000-8000-000000000002; K3=88930003-0000-4000-8000-000000000003
+jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+for b in seat8-reviewer ci-red-r7-reviewer ci-red2-reviewer; do printf 'Class: bug\n%s\n' "$ES" >"$T/briefs/$b.md"; done
+for i in "$K1" "$K2" "$K3"; do put "$i" c-002@box-desk "dispatch-enqueue-trunkred-seat" "SPAWN REQUEST ${i:0:8}"; done
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$K1" SPAWN_CLASS=bug SPAWN_PLACE=grok:seat8-reviewer 2>&1)"; rc=$?
+[[ $rc -eq 0 && "$(jq -r '"\(.class) \(.flag // "")"' <<<"$(hubrow "$K1")")" == "feature bypass" ]] &&
+  grep -q "ask ${K1:0:8} is a bug review seat (grok:seat8-reviewer): queued as feature + bypass" <<<"$out" &&
+  pass "19g. control: a bug review seat is still queued as feature + bypass (SPL-5638)" ||
+  fail "19g. control bug seat: rc=$rc $out | $(hubrow "$K1")"
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$K2" SPAWN_CLASS=ci SPAWN_PLACE=agy:ci-red-r7-reviewer 2>&1)"; rc=$?
+[[ $rc -eq 0 && "$(jq -r '"\(.class) \(.flag // "") \(.flag_msg // "")"' <<<"$(hubrow "$K2")")" == "ci  " ]] &&
+  [[ "$(jq -r '"\(.position) \(.queue_len)"' <<<"$(listrow "$K2")")" == "1 2" && "$(jq -r .position <<<"$(listrow "$K1")")" == 2 ]] &&
+  grep -q "INFO ask ${K2:0:8} is a ci review seat (agy:ci-red-r7-reviewer): queued as ci at the head, no bypass" <<<"$out" &&
+  grep -q "OK ask ${K2:0:8} queued (ci): position 1 of 2" <<<"$out" && ! grep -q "queued as feature + bypass" <<<"$out" &&
+  ! grep -q "$K2" "$T/pc/spool/asks/bypass.tsv" &&
+  pass "19g. a ci review seat (trunk red) stays class ci, no bypass, position 1 ahead of the feature + bypass seat" ||
+  fail "19g. ci seat: rc=$rc $out | $(hubrow "$K2") | $(listrow "$K1")"
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$K3" SPAWN_CLASS=ci SPAWN_BYPASS=$SEAT_GO SPAWN_PLACE=claude:ci-red2-reviewer 2>&1)"; rc=$?
+[[ $rc -eq 0 && "$(jq -r '"\(.class) \(.flag // "")"' <<<"$(hubrow "$K3")")" == "ci " ]] && ! grep -q "$K3" "$T/pc/spool/asks/bypass.tsv" &&
+  pass "19g. a ci review seat given the review-seat GO by hand also stays ci, the GO dropped" ||
+  fail "19g. ci seat + GO: rc=$rc $out | $(hubrow "$K3")"
+jq --arg a "$K1" --arg b "$K2" --arg c "$K3" '(.[] | select(.ask_id == $a or .ask_id == $b or .ask_id == $c)) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 
 # 20. spec 150 C405: the PRIO column ------------------------------------------------
 # The hub's list carries each ask's discussion priority (1..5, 3 without one,

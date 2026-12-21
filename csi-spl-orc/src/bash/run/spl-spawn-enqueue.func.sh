@@ -320,7 +320,8 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
   declare -F spl_spawn_after_enqueue >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-after.func.sh"
   [[ -n "$place" ]] || spl_spawn_after_enqueue "$id" "" "" || return 1
   [[ "$5" == 1 ]] && flag=urgent
-  if [[ -z "$bymsg" && "$5" != 1 ]] && spl_spawn_q_review_seat_go "$place" "$SPL_SPAWN_REVIEW_SEAT_GO" "${SPAWN_KIND:-}"; then
+  local ciseat=""; spl_spawn_q_ci_seat "$id" "$place" "$class" "$bymsg" && { ciseat=1; bymsg=""; }  # SPL-8893
+  if [[ -z "$ciseat" && -z "$bymsg" && "$5" != 1 ]] && spl_spawn_q_review_seat_go "$place" "$SPL_SPAWN_REVIEW_SEAT_GO" "${SPAWN_KIND:-}"; then
     bymsg="$SPL_SPAWN_REVIEW_SEAT_GO"  # SPL-3762: the standing GO, as SPAWN_BYPASS=<GO> would record it
     do_log "INFO ask ${id:0:8} is a review seat ($place) with no SPAWN_BYPASS: the standing review-seat GO ${bymsg:0:8} applies" >&2
   fi
@@ -586,6 +587,23 @@ spl_spawn_q_enqueue_paused() {  # ID
 # class's queue place (SPL-5638, n = 4). The placer also takes a logged seat
 # first (spl_spawn_place_band).
 SPL_SPAWN_REVIEW_SEAT_GO=994f2257-8ad1-4010-88c8-4f0a16230937
+# Trunk red goes first (owner HUM-10, form 53e2a77c, 2026-12-21: "A — Yes:
+# trunk red goes first, now and in the future"; SPL-8893): a review seat of a
+# trunk-red fix keeps class ci, the head of the queue (the hub ranks ci 0,
+# ahead of a feature + bypass row, askClassRank). It is recognised by the
+# class the holder gives it, SPAWN_CLASS=ci on a review-seat slug: ci means
+# "a CI-red fix on trunk" (fleet-rules-index.md section 2), so the holder who
+# classified the fix lane ci classifies its seats the same way; no slug or
+# brief convention is needed, and a slug ending -reviewer keeps the hub's
+# reviewer record and the R7 first-line rule. No bypass is needed or kept: the
+# hub flags bypass on a feature only (rdb 0195). Every other seat keeps the
+# SPL-5638 rewrite to feature + bypass. -> 0 (one INFO line): a ci review seat.
+spl_spawn_q_ci_seat() {  # ID PLACE CLASS BYPASS_MSG
+  [[ "$3" == ci && ( -z "$4" || "$4" == "$SPL_SPAWN_REVIEW_SEAT_GO" ) ]] || return 1
+  spl_spawn_q_review_seat_go "$2" "$SPL_SPAWN_REVIEW_SEAT_GO" "${SPAWN_KIND:-}" || return 1
+  do_log "INFO ask ${1:0:8} is a ci review seat ($2): queued as ci at the head, no bypass (trunk red goes first, owner form 53e2a77c, SPL-8893)" >&2
+}
+
 spl_spawn_q_review_seat_go() {  # PLACE MSG [KIND] -> 0: the review-seat GO on a review seat
   [[ "$2" == "$SPL_SPAWN_REVIEW_SEAT_GO" && -n "$1" ]] || return 1
   declare -F spl_spawn_place_seat_slug >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place.func.sh"

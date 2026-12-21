@@ -230,7 +230,7 @@ spl_spawn_group_feed() {  # HOLDER
 # ask of an ended row out of the queue, queue an open row again and feed
 # the next waiting rows into the free slots.
 spl_spawn_group_tick() {  # HOLDER FILE ASKS
-  local g st epic poll full=0 id n=0 held
+  local g st epic poll full=0 id n=0 held row
   g="$(jq -c 'select(.epic and .width and (.rows | type) == "array")' "$2" 2>/dev/null)"
   [[ -n "$g" ]] || { do_log "WARN ${2##*/} is not a work group file: skipped"; return 1; }
   epic="$(jq -r .epic <<<"$g")"
@@ -242,9 +242,12 @@ spl_spawn_group_tick() {  # HOLDER FILE ASKS
     st="$(spl_spawn_group_read "$g" "$3" 1)" || return 1
   fi
   spl_spawn_group_keep_ends "$2" "$st"
+  # a row dropped before placement ends its enqueue-filed issue, diss (SPL-8780
+  # R7 W1: spl_spawn_q_issue_drop through do_spl_lane_issue LANE_ISSUE_OP=drop)
   while IFS=$'\t' read -r id why; do
-    spl_spawn_q_op decline "$id" "$1" "work group $epic: $why" >/dev/null &&
-      do_log "INFO work group $epic: ask ${id:0:8} taken out of the queue ($why)"
+    row="$(spl_spawn_q_op decline "$id" "$1" "work group $epic: $why")" || continue
+    do_log "INFO work group $epic: ask ${id:0:8} taken out of the queue ($why)"
+    spl_spawn_group_drop_issue "$row" "$1" "work group $epic: $why"
   done < <(jq -r '.rows[] | select((.state == "done" or .state == "closed") and (.ask_state == "open" or .ask_state == "queued")) | [.ask_id, .why] | @tsv' <<<"$st")
   while IFS= read -r id; do
     spl_spawn_group_enqueue "$1" "$st" "$id" >/dev/null && do_log "INFO work group $epic: open ask ${id:0:8} queued again"
@@ -258,6 +261,14 @@ spl_spawn_group_tick() {  # HOLDER FILE ASKS
     '.free as $f | [.rows[] | select(.state == "waiting" and (.ask_id as $i | $h | index($i) | not))][0:$f][] | .ask_id' <<<"$st")
   (( n > 0 )) && do_log "OK work group $epic: $n row(s) queued, $(jq -r --argjson n "$n" '"\(.inflight + $n) of width \(.width) in flight, \(.counts.waiting - $n) waiting"' <<<"$st")$([[ $full == 1 ]] || echo " (lanes not re-read this tick)")"
   return 0
+}
+
+# The decline's ROW (the hub's answer) of a work group row dropped before
+# placement ends the issue its enqueue filed (spl_spawn_q_issue_drop). Never
+# fails the tick.
+spl_spawn_group_drop_issue() {  # ROW BY REASON
+  declare -F spl_spawn_q_issue_drop >/dev/null || source "$SPL_SPAWN_GROUP_RUN_DIR/spl-spawn-queue-issue.func.sh" || return 0
+  spl_spawn_q_issue_drop "$1" "$2" "$3"
 }
 
 # Spec 179 5.2 row 5 (row B4): the ask ids (a JSON array) of STATE's waiting

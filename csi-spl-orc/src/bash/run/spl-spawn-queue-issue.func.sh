@@ -153,3 +153,43 @@ spl_spawn_q_issue_topic() {  # ROW BRIEF
   li_discussion_named_in_brief "$2" && return 0
   if [[ -n "${ASK_DISCUSSION:-}" ]]; then printf '%s' "$ASK_DISCUSSION"; else spl_spawn_place_row_topic "$1"; fi
 }
+
+# A queued ROW declined or dropped before placement by BY for REASON
+# (SPL-8780 R7 W1): the issue filed for it at the enqueue ends, diss, through
+# do_spl_lane_issue LANE_ISSUE_OP=drop as the desk user, as
+# spl_spawn_q_issue_file files it. Callers: do_spl_ask_close
+# ASK_STATE=declined and a work group's decline (spl_spawn_group_tick); never
+# a park (spl_park_decline), which a restore queues again. Only a row with a
+# brief here (else the hub's copy) that says `Issue-Filed: at the enqueue`;
+# the action ends the key only while it is todo. Never fails the decline: one
+# WARN line. The test seam SPAWN_Q_ISSUE_DROP_CMD stands in for the action;
+# under SPOOL_TEST=1 without it nothing is ended.
+spl_spawn_q_issue_drop() {  # ROW BY REASON
+  local place brief="" sha tmp="" out rc=0
+  local -a where=() hop=()
+  place="$(jq -r '.placement // ""' <<<"$1" 2>/dev/null)"
+  [[ -n "$place" ]] || return 0
+  spl_spawn_q_issue_load 2>/dev/null || return 0
+  brief="$(spl_spawn_place_brief "${place#*:}")"
+  if [[ -z "$brief" ]]; then
+    sha="$(jq -r '.brief_sha // ""' <<<"$1")"
+    [[ "$sha" =~ ^[0-9a-f]{64}$ ]] && tmp="$(mktemp -d)" || return 0
+    chmod 755 "$tmp"; brief="$tmp/${place#*:}.md"
+    spl_spawn_brief_fetch_one "$sha" "$brief" >/dev/null && chmod 644 "$brief" || brief=""
+  fi
+  if [[ -n "$brief" ]] && li_filed_at_enqueue "$brief" && li_key_from_brief "$brief" >/dev/null; then
+    if [[ -n "${SPAWN_Q_ISSUE_DROP_CMD:-}" ]]; then
+      out="$(AGENT_ID="${2%@*}" BRIEF="$brief" LANE_ISSUE_PLACEMENT="$place" LANE_ISSUE_REASON="$3" "$SPAWN_Q_ISSUE_DROP_CMD" 2>&1 </dev/null)" || rc=$?
+    elif [[ "${SPOOL_TEST:-}" != 1 ]]; then
+      read -r -a where <<<"$(li_desk_where "$brief")"
+      li_desk_hop hop "${where[@]}"
+      out="$(timeout "${SPAWN_ISSUE_TIMEOUT:-120}" "${hop[@]}" env SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" AGENT_ID="${2%@*}" BRIEF="$brief" \
+        LANE_ISSUE_OP=drop LANE_ISSUE_PLACEMENT="$place" LANE_ISSUE_REASON="$3" LANE_ISSUE_KEY='' DRY_RUN=0 \
+        bash "$PROJ_PATH/run" -a do_spl_lane_issue 2>&1 </dev/null 6>&- 9<&-)" || rc=$?
+    fi
+    if (( rc )); then do_log "WARN $place: its enqueue-filed issue was not ended (diss): $(grep -E 'FATAL|WARN' <<<"$out" | tail -1 | cut -c1-300)" >&2
+    else [[ -z "$out" ]] || do_log "INFO $place dropped: $(grep -E '^OK|OK ' <<<"$out" | tail -1 | cut -c1-300)" >&2; fi
+  fi
+  [[ -z "$tmp" ]] || rm -rf "$tmp"
+  return 0
+}

@@ -1266,5 +1266,25 @@ grep -q '^post|5ea2e615-ca23-451f-9fea-e1b87c369476|0|\*\*In progress\*\* (lane 
 run AGENT_ID=c-123 BRIEF="$S/c-123/lifetime/brief.md" ISSUE_GET="${unstarted/todo/wip}" DRY_RUN=0
 [[ $rc -eq 0 ]] && no_assignee_write && pass "... CONTROL: the same issue in work (wip) stays with its live holder" || fail "placement control (rc=$rc): $(cat "$T/calls.log")"
 
+# SPL-8780 R7 W1: LANE_ISSUE_OP=drop ends the issue a queued row's enqueue
+# filed, when the row is declined before placement: diss, with the reason;
+# a key the brief brought, or one a lane took (wip), is left as it is.
+eq_brief "$T/eq.md" simple_coding "Lane brief: make the widget red" $'Issue: SPL-42\nIssue-Filed: at the enqueue, topic 5ea2e615-ca23-451f-9fea-e1b87c369476'
+dr_run() { run AGENT_ID=c-002 LANE_ISSUE_OP=drop LANE_ISSUE_PLACEMENT=claude:red-widget BRIEF="$T/eq.md" LANE_ISSUE_REASON='duplicate of 39451306' "$@"; }
+dr_run DRY_RUN=0 ISSUE_GET="$unstarted"
+[[ $rc -eq 0 ]] && grep -q '^comment|--ref|SPL-42|--body|Queued row claude:red-widget dropped before placement by c-002: duplicate of 39451306' "$T/calls.log" &&
+  grep -q '^update|--ref|SPL-42|--status|diss|' "$T/calls.log" && grep -q 'OK SPL-42 -> diss: its queued row was dropped before placement' "$T/o" &&
+  pass "drop: a declined row's enqueue-filed todo issue ends diss, with the reason" || fail "drop (rc=$rc): $(cat "$T/o" "$T/calls.log")"
+dr_run DRY_RUN=0 ISSUE_GET="${unstarted/todo/wip}"
+[[ $rc -eq 0 ]] && ! grep -qE '^(comment|update)\|' "$T/calls.log" && grep -q 'OK SPL-42 is wip, not todo: a lane took it' "$T/o" &&
+  pass "drop: CONTROL: the same issue taken by a lane (wip) is left as it is" || fail "drop wip (rc=$rc): $(cat "$T/o" "$T/calls.log")"
+eq_brief "$T/eq.md" simple_coding "Lane brief: make the widget red" 'Issue: SPL-42'
+dr_run DRY_RUN=0 ISSUE_GET="$unstarted"
+[[ $rc -eq 0 ]] && ! grep -qE '^(get|comment|update)\|' "$T/calls.log" && grep -q 'names no issue filed at its enqueue: nothing to end' "$T/o" &&
+  pass "drop: CONTROL: a key the brief brought (not filed at the enqueue) is never ended" || fail "drop brought key (rc=$rc): $(cat "$T/o" "$T/calls.log")"
+dr_run DRY_RUN=0 LANE_ISSUE_REASON=''
+[[ $rc -ne 0 ]] && ! grep -qE '^(comment|update)\|' "$T/calls.log" && grep -q 'FATAL LANE_ISSUE_REASON must say why the queued row was dropped' "$T/o" &&
+  pass "drop: no reason is refused, nothing written" || fail "drop no reason (rc=$rc): $(cat "$T/o")"
+
 echo "spl-lane-issue: $fails failure(s)"
 exit "$fails"

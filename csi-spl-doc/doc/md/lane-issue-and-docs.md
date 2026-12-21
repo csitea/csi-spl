@@ -202,6 +202,16 @@ its other checks and before the hub's queue op:
 - **The placer** files none for a row with a key: it writes the row's key into
   a brief that lacks it before the launch. Only a row queued before this rule
   is still filed at its placement (1.1).
+- **Dropped before placement**: a row declined for good
+  (`do_spl_ask_close ASK_STATE=declined`, or a work group's decline of a row
+  whose lane ended) ends the issue its enqueue filed, `diss`, with a comment
+  naming the row, who declined it and the decline's reason
+  (`LANE_ISSUE_OP=drop ./run -a do_spl_lane_issue`, through the desk as the
+  filing). Only a key with the `Issue-Filed: at the enqueue` line, and only
+  while it is still `todo`: a key the brief brought, or one a placed lane
+  took (`wip` and on), is left as it is. A park (`do_spl_archived_queue_park`,
+  `spl_park_decline`) ends nothing: a restore queues the row again with its
+  key. A failed end is one `WARN` line; the decline stands.
 
 Rows queued before the rule: `./run -a do_spl_spawn_queue_issue_backfill` prints
 one line per row (`WOULD FILE`, `WOULD RECORD`, `CANNOT` with the reason);

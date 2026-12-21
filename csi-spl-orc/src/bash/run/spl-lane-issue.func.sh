@@ -121,6 +121,11 @@
 # @description     never the caller's; a LANE_ISSUE_KEY that differs from it
 # @description     is refused in one FATAL line, nothing read from or written
 # @description     to the hub: another issue moves with do_spl_issue_update.
+# @description   LANE_ISSUE_OP=drop (SPL-8780): the queued row of BRIEF was
+# @description     declined or dropped before placement: the issue filed at
+# @description     its enqueue (`Issue-Filed: at the enqueue`), still todo,
+# @description     ends diss with LANE_ISSUE_REASON; any other key, or one a
+# @description     lane took, is left (spl-lane-issue-enqueue.func.sh).
 # @description   LANE_ISSUE_OP=seat (SPL-8490; spawn-window.sh runs it once the
 # @description     lane's window is up, on every spawn path): a pending
 # @description     assignee seats the lane on this box's pinned desk
@@ -131,11 +136,11 @@
 # @description Landing moves the issue on (the landed-fix rule: a commit on
 # @description master that cites the key). Dry run unless DRY_RUN=0.
 # @param AGENT_ID (required) - the lane's spool id, e.g. c-123
-# @param LANE_ISSUE_OP (optional) - place (default) | enqueue | discussion | end | assign | seat
+# @param LANE_ISSUE_OP (optional) - place (default) | enqueue | drop | discussion | end | assign | seat
 # @param LANE_ISSUE_SEAT_TRIES (optional, seat) - assign tries on a desk that scans the fleet root, default 4
 # @param LANE_ISSUE_SEAT_WAIT (optional, seat) - seconds between those tries, default 8
-# @param LANE_ISSUE_PLACEMENT (needed, enqueue) - the queued row's <vendor>:<slug>
-# @param BRIEF (optional, place; needed, enqueue) - the brief file; default <spool root>/<id>/lifetime/brief.md
+# @param LANE_ISSUE_PLACEMENT (needed, enqueue; optional, drop) - the queued row's <vendor>:<slug>
+# @param BRIEF (optional, place; needed, enqueue and drop) - the brief file; default <spool root>/<id>/lifetime/brief.md
 # @param LANE_ISSUE_KEY (optional) - place: an existing key to link, e.g. SPL-123; default the brief's Issue: line. end and assign take the lane's own key only: a different key is refused, nothing changed (SPL-8479; another issue: do_spl_issue_update ISSUE_REF=<key>)
 # @param LANE_ISSUE_SPEC (place: default the brief's; needed, discussion) - the spec folder, csi-spl-doc/specs/NNN-<slug>, on origin/master
 # @param LANE_ISSUE_EPIC (optional, place/discussion) - the level-1 epic key; default the brief's Epic: line, the spec's pin, the hub's "Spec NNN - ..." epic
@@ -147,7 +152,7 @@
 # @param LANE_ISSUE_TEXT (optional, discussion) - the owner's words that ask for it
 # @param LANE_ISSUE_CONTEXT (optional) - the issue's `Context / Why:` value (SPL-8203); default the brief's own line, else its heading and topic (place) or the title and topic (discussion)
 # @param LANE_ISSUE_STATUS (optional, end) - diss (default) | onhold (alias paused) | blocked | done (landed in another repo, or applied)
-# @param LANE_ISSUE_REASON (needed, end; optional with done) - why the lane ends without landing
+# @param LANE_ISSUE_REASON (needed, end and drop; optional with done) - why the lane ends without landing, or why its queued row was dropped
 # @param LANE_LANDED_REPO (needed, end done in another repo) - the repo's cnf name, e.g. csi-rel or dvn-web
 # @param LANE_LANDED_SHA (needed, end done in another repo) - the landed commit, 7-40 hex
 # @param LANE_APPLIED_EVIDENCE (needed, end done applied) - "owner=<owner msg uuid> accepted=<ACCEPTED msg uuid>"
@@ -169,7 +174,7 @@ do_spl_lane_issue() {
   . "$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh" || return 1
   local root="${SPOOL_ROOT:-/var/spool-hub}" id="${AGENT_ID:-}" op="${LANE_ISSUE_OP:-place}" dry=1
   [[ "$id" =~ ^[A-Za-z]{1,3}-[0-9]{2,5}$ ]] || { do_log "FATAL AGENT_ID must be a lane's spool id like c-123, got: '$id'"; return 1; }
-  [[ "$op" =~ ^(place|enqueue|discussion|end|assign|seat)$ ]] || { do_log "FATAL LANE_ISSUE_OP must be place, enqueue, discussion, end, assign or seat, got: '$op'"; return 1; }
+  [[ "$op" =~ ^(place|enqueue|drop|discussion|end|assign|seat)$ ]] || { do_log "FATAL LANE_ISSUE_OP must be place, enqueue, drop, discussion, end, assign or seat, got: '$op'"; return 1; }
   [[ "${LANE_ISSUE_STATUS:-}" == paused ]] && LANE_ISSUE_STATUS=onhold # SPL-6895: paused is onhold's alias, local and remote ends alike
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   SLI_LIFE="$(spl_lane_issue_life "$root" "$id")"
@@ -259,7 +264,7 @@ spl_lane_issue_ws() {
   local root="$1" id="$2" op="$3" t="" row rc=0
   SLI_WS="" SLI_WS_ROW=""
   case "$op" in
-    place|enqueue) t="$(wr_tenant_of_brief "${BRIEF:-$root/$id/lifetime/brief.md}")" ;;
+    place|enqueue|drop) t="$(wr_tenant_of_brief "${BRIEF:-$root/$id/lifetime/brief.md}")" ;;
     end|assign|seat) [[ -s "$SLI_LIFE/issue-tenant" ]] && t="$(cut -f1 "$SLI_LIFE/issue-tenant" | sed -n 1p)" ;;
   esac
   [[ -n "$t" ]] || return 0

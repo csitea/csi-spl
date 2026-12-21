@@ -56,6 +56,31 @@ spl_lane_issue_enqueue() {
   do_log "OK the queued row $SLI_ROW carries issue $key (todo)"
 }
 
+# spl_lane_issue_drop ROOT ID DRY (LANE_ISSUE_OP=drop; SPL-8780 R7 W1): the
+# queued row of BRIEF was declined or dropped before any lane took it
+# (do_spl_ask_close ASK_STATE=declined, a work group's decline), so the issue
+# filed for it at the enqueue ends: diss, a comment naming the row, ID and
+# LANE_ISSUE_REASON. Only a key the enqueue filed (`Issue-Filed: at the
+# enqueue`) and only while that issue is still todo: a key the brief brought,
+# or one a placed lane took (wip and on), is not the row's to end. A park
+# (spl_park_decline) never comes here: a restore queues the row again.
+spl_lane_issue_drop() {
+  local id="$2" brief="${BRIEF:-}" key why cur
+  SLI_DRY="$3" SLI_BY=""
+  why="$(printf '%s' "${LANE_ISSUE_REASON:-}" | tr '\t\n\r' '   ' | sed 's/^ *//; s/ *$//')"
+  [[ -n "$why" ]] || { do_log "FATAL LANE_ISSUE_REASON must say why the queued row was dropped"; return 1; }
+  [[ -s "$brief" && -r "$brief" ]] || { do_log "FATAL no readable BRIEF of the dropped row: '$brief'"; return 1; }
+  key="$(li_key_from_brief "$brief")" && li_filed_at_enqueue "$brief" ||
+    { do_log "OK brief $brief names no issue filed at its enqueue: nothing to end"; return 0; }
+  cur="$(spl_lane_issue_status "$key")"
+  if (( ! SLI_DRY )) && [[ "${cur%% *}" != todo ]]; then
+    do_log "OK $key is ${cur:-unread on the hub}, not todo: a lane took it or it ended, left as it is"; return 0
+  fi
+  spl_lane_issue_close "$key" diss "Queued row ${LANE_ISSUE_PLACEMENT:-of $brief} dropped before placement by $id: $why" || return 1
+  if (( SLI_DRY )); then do_log "OK DRY_RUN $key -> diss (its queued row was dropped); nothing written"; return 0; fi
+  do_log "OK $key -> diss: its queued row was dropped before placement: $why"
+}
+
 # spl_lane_issue_title BRIEF -> the title of the issue filed from it, at most
 # 200 characters: the text its `Issue-Note: ... ("<title>")` line quotes, else
 # its first heading without "Brief:". A specs_and_docs brief

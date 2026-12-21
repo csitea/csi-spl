@@ -51,8 +51,20 @@ spl_ask_update() {
     fi
   fi
   do_log "OK ask ${id:0:8} $state by $by${reason:+ ($reason)}"
+  [[ "$op" != decline ]] || spl_ask_drop_issue "$cur" "$by" "$reason"
   [[ "$op" == ack ]] || spl_asks_archive_msg "$id"
   return 0
+}
+
+# A declined ask that was a queued spawn row (it has a placement) ends the
+# issue filed for it at its enqueue: diss, with the decline's reason
+# (SPL-8780 R7 W1; spl_spawn_q_issue_drop, do_spl_lane_issue
+# LANE_ISSUE_OP=drop). A dropped row leaves no open issue behind. Never fails
+# the close.
+spl_ask_drop_issue() {  # ROW BY REASON
+  [[ -n "$(jq -r '.placement // ""' <<<"$1" 2>/dev/null)" ]] || return 0
+  declare -F spl_spawn_q_issue_drop >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-queue-issue.func.sh" || return 0
+  spl_spawn_q_issue_drop "$1" "$2" "$3"
 }
 
 # A closed ask's carrying message leaves the orchestrator's inbox for its

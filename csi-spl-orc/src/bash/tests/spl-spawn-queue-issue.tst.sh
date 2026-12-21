@@ -27,6 +27,13 @@
 #      nothing; DRY_RUN=0 files each once, records it, keeps the place in line;
 #      again: nothing left; a refused filing is one CANNOT line and exit 1
 #  12. a work group's row passes its issue: nothing filed
+#  13. SPL-8780 R7 W1: a row whose issue the enqueue filed, declined before
+#      placement (do_spl_ask_close ASK_STATE=declined), ends that issue: the
+#      drop (LANE_ISSUE_OP=drop) gets its brief, placement and reason (RED on
+#      origin/master before it: nothing ended); the hub's copy of the brief
+#      when there is none here; CONTROLS: a row whose brief brought its key,
+#      and a park (spl_park_decline), end nothing; a work group's decline
+#      ends it too
 # The idle filler's read of issue_key: spl-spawn-fill.tst.sh case 14.
 #   PLACE_PROJ_ROOT=<csi-spl-orc of another tree> runs it on that code.
 #------------------------------------------------------------------------------
@@ -168,6 +175,14 @@ n=$(( 9000 + $(grep -c '^call' "$FILE_LOG") ))
 echo "INFO filing"; printf 'issue-filed\tSPL-%s\t%s\n' "$n" "${LANE_ISSUE_TOPIC:-}"
 STUB
 chmod +x "$T/bin/file-issue"
+# the drop stub: do_spl_lane_issue LANE_ISSUE_OP=drop. One line per call in
+# $DROP_LOG: "<by> <placement> <key of the brief> <reason>".
+cat >"$T/bin/drop-issue" <<'STUB'
+#!/usr/bin/env bash
+echo "$AGENT_ID $LANE_ISSUE_PLACEMENT $(sed -n 's/^Issue: //p' "$BRIEF" | head -1) $LANE_ISSUE_REASON" >>"$DROP_LOG"
+echo "OK $(sed -n 's/^Issue: //p' "$BRIEF" | head -1) -> diss"
+STUB
+chmod +x "$T/bin/drop-issue"
 for b in box-a box-b; do
   mkdir -p "$T/$b/spool/c-001/inbox" "$T/$b/spool/dispatch"
   printf 'LEASE_ORCH=c-001\nLEASE_FLEET=main\n' >"$T/$b/spool/dispatch/lease.conf"
@@ -183,7 +198,7 @@ menv() {  # BOX
     "SPAWN_SHARE_BANDS={\"refactor\": [20, 30], \"bug\": [20, 30], \"feature\": [40, 100]}" "RHYTHM_NOW=2026-01-15T12:00Z" \
     "TOKEN_BURN_STATE_DIR=$T/burn" "SPAWN_PLACE_ARCHIVED_CMD=$T/bin/live" "SPAWN_PLACE_PAUSED_CMD=$T/bin/live" \
     "LI_HUB_STATUS_CMD=$T/bin/istatus" "SPAWN_GROUP_DIR=$T/groups" "HOLDS_LOG=$T/holds.log" "SPAWN_BRIEF_FETCH_CMD=$T/bin/fetch" \
-    "SPAWN_Q_ISSUE_CMD=$T/bin/file-issue" "FILE_LOG=$T/file.log"
+    "SPAWN_Q_ISSUE_CMD=$T/bin/file-issue" "FILE_LOG=$T/file.log" "SPAWN_Q_ISSUE_DROP_CMD=$T/bin/drop-issue" "DROP_LOG=$T/drop.log"
 }
 on() {  # BOX ACTION [env...]
   local b="$1" a="$2"; shift 2
@@ -192,7 +207,7 @@ on() {  # BOX ACTION [env...]
   env "${e[@]}" PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" SPOOL_VENDOR_CLIS_CMD="echo claude,grok,agy,qwen,mistral" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
-    for f in spl-lane-map spl-asks-open spl-ask-ack spl-asks-tick spl-spawn-queue spl-spawn-share spl-spawn-enqueue spl-spawn-placed spl-spawn-place spl-spawn-brief-fetch spl-spawn-queue-issue spl-spawn-queue-issue-backfill; do
+    for f in spl-lane-map spl-asks-open spl-ask-ack spl-ask-close spl-asks-tick spl-spawn-queue spl-spawn-share spl-spawn-enqueue spl-spawn-placed spl-spawn-place spl-spawn-brief-fetch spl-spawn-queue-issue spl-spawn-queue-issue-backfill; do
       [[ ! -e "'"$PROJ_ROOT"'/src/bash/run/$f.func.sh" ]] || source "'"$PROJ_ROOT"'/src/bash/run/$f.func.sh"
     done
     [[ -z "${SHARE_JSON:-}" ]] || spl_spawn_share() { printf "%s" "$SHARE_JSON"; }
@@ -335,6 +350,32 @@ out="$(on box-a do_spl_spawn_queue_issue_backfill DRY_RUN=0 FILE_FAIL=1 2>&1)"; 
 enq "$(id 16)" grouped SPAWN_Q_ROW_KEY=SPL-55; rc=$?
 [[ $rc == 0 && "$(filed)" == 0 && "$(field "$(id 16)" issue_key)" == SPL-55 ]] && ! grep -q '^Issue-Filed' "$B/grouped.md" &&
   pass "12. a work group's row brings its own issue: nothing filed" || fail "12. rc=$rc filed=$(filed) $(hubrow "$(id 16)") $(cat "$T/enq.out")"
+
+# 13. a declined row ends its enqueue-filed issue (R7 W1) -------------------------------------------------
+echo '[]' >"$T/hub/main.json"; : >"$T/file.log"; : >"$T/drop.log"
+decl() { on box-a do_spl_ask_close ASK_ID="$1" ASK_STATE=declined ASK_REASON="$2" ASK_BY=c-002@box-a >"$T/decl.out" 2>&1; }
+brief box-a dropped; ask "$(id 17)" dropped; enq "$(id 17)" dropped; key="$(field "$(id 17)" issue_key)"
+decl "$(id 17)" 'duplicate of 39451306'; rc=$?
+[[ $rc == 0 && "$(filed)" == 1 && "$key" == SPL-9001 && "$(field "$(id 17)" state)" == declined ]] &&
+  [[ "$(cat "$T/drop.log")" == "c-002 claude:dropped SPL-9001 duplicate of 39451306" ]] &&
+  pass "13. a row whose issue was filed at its enqueue, declined before placement: SPL-9001 is ended with the reason" ||
+  fail "13. rc=$rc key=$key drop=$(cat "$T/drop.log") $(hubrow "$(id 17)") $(cat "$T/decl.out" "$T/enq.out")"
+: >"$T/drop.log"; brief box-a far; ask "$(id 18)" far; enq "$(id 18)" far; rm -f "$B/far.md"
+decl "$(id 18)" 'not needed'; rc=$?
+[[ $rc == 0 && "$(cat "$T/drop.log")" == "c-002 claude:far SPL-9002 not needed" ]] &&
+  pass "13. ... no brief here: the hub's copy of the brief names the key, it is ended" || fail "13b. rc=$rc drop=$(cat "$T/drop.log") $(cat "$T/decl.out")"
+: >"$T/drop.log"; brief box-a brought "Issue: SPL-77"; ask "$(id 19)" brought; enq "$(id 19)" brought
+decl "$(id 19)" 'not needed'; rc=$?
+[[ $rc == 0 && ! -s "$T/drop.log" && "$(field "$(id 19)" state)" == declined ]] &&
+  pass "13. CONTROL: a row whose brief brought its key (SPL-77): declined, nothing ended" || fail "13c. rc=$rc drop=$(cat "$T/drop.log")"
+: >"$T/drop.log"; brief box-a parked; ask "$(id 20)" parked; enq "$(id 20)" parked
+on box-a 'source "$PROJ_PATH/src/bash/run/spl-archived-queue-park.func.sh"; spl_asks_init || exit 9; spl_park_decline c-001@box-a "$(spl_asks_load; jq -c --arg i "$ROW" ".[] | select(.ask_id == \$i)" <<<"$ASKS_ROWS")" "topic archived" topic' ROW="$(id 20)" >"$T/park.out" 2>&1; rc=$?
+[[ $rc == 0 && ! -s "$T/drop.log" && "$(field "$(id 20)" state)" == declined ]] &&
+  pass "13. CONTROL: a park (spl_park_decline) declines the row and ends nothing: a restore queues it again" || fail "13d. rc=$rc drop=$(cat "$T/drop.log") $(cat "$T/park.out")"
+: >"$T/drop.log"; brief box-a grp; ask "$(id 21)" grp; enq "$(id 21)" grp
+on box-a 'source "$PROJ_PATH/src/bash/run/spl-spawn-group-put.func.sh"; spl_asks_init || exit 9; spl_spawn_group_drop_issue "$(spl_spawn_q_op decline "$ROW" c-001@box-a "work group SPL-8: done")" c-001@box-a "work group SPL-8: done"' ROW="$(id 21)" >"$T/grp.out" 2>&1
+[[ "$(cat "$T/drop.log")" == "c-001 claude:grp SPL-9004 work group SPL-8: done" ]] &&
+  pass "13. a work group's decline (the hub's answer row) ends the row's enqueue-filed issue too" || fail "13e. drop=$(cat "$T/drop.log") $(cat "$T/grp.out")"
 
 echo "spl-spawn-queue-issue: $fails failure(s)"
 (( fails == 0 ))

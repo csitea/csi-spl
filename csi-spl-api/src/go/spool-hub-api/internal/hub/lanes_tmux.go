@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 	"strings"
@@ -148,10 +149,11 @@ func laneWindowsOnly(ls []store.FleetLane, wins map[string]boxWindows, now time.
 }
 
 // windowOnlyRow is a window with no lane row as a view row (3.41): no topic,
-// no issue, its prio read only. Its workspace is the caller's to place.
-func windowOnlyRow(l store.FleetLane, burn map[[2]string]store.FleetTokenBucket, tenant string) fleetLaneViewJSON {
+// no issue, its prio read only, in the operator workspace under its name.
+func windowOnlyRow(l store.FleetLane, burn map[[2]string]store.FleetTokenBucket, tenant string, names map[string]string) fleetLaneViewJSON {
 	v := fleetLaneRow(l, burn)
 	v.NoLaneRow, v.prioHome = true, tenant
+	v.Workspace, v.WorkspaceName = tenant, cmp.Or(names[tenant], tenant)
 	v.PrioLock = queuedPrioLockNoDiscussion
 	if agentid.IsRoleSeat(v.AgentID) {
 		v.PrioLock = livePrioLockRoleSeat

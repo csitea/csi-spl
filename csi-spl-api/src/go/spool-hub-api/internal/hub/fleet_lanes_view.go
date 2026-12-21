@@ -208,9 +208,7 @@ func (s *Server) fleetLanesView(ctx context.Context, tenant, fleet, reader strin
 		out.Lanes = append(out.Lanes, v)
 	}
 	for _, l := range windows { // 3.41: a window with no lane row
-		v := windowOnlyRow(l, burn, tenant)
-		place(&v, "")
-		out.Lanes = append(out.Lanes, v)
+		out.Lanes = append(out.Lanes, windowOnlyRow(l, burn, tenant, names))
 	}
 	others, err := s.otherWorkspacesOwnLanes(ctx, tenant, fleet, burn, names)
 	if err != nil {

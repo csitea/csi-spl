@@ -4,7 +4,9 @@
 # sessions in a mktemp home; no live session, tmux or hub is touched.
 #   1. one bucket per agent and UTC minute from the per-turn counters (input
 #      less cache reads), the agents named as the live collector names them
-#      (g-NNN, GRK-NNN, "<id> (grok)", "unattributed (cwd <dir>)")
+#      (g-NNN, GRK-NNN, "<id> (grok)"; SPL-8922: a /opt session whose
+#      history names g-904 is g-904, one with no id "unattributed (cwd <dir>,
+#      session <id>, user <OS user>)")
 #   2. a turn older than TOKEN_BURN_BACKFILL_DAYS and a session that moved
 #      inside the live window are skipped and counted, never pushed
 #   3. DRY_RUN=1 (default) writes the frames and pushes nothing
@@ -49,6 +51,8 @@ gsess "%2Fopt%2Fx-rel-wt%2FCLE-2-wt%2FGRK-05" s3 $((M + 5)) "$((M + 5)):4:0:1"
 gsess "%2Fopt%2Fx-wt%2Fc-101" s4 $((M + 5)) "$((M + 5)):3:0:1"
 gsess "%2Fopt" s5 $((M + 5)) "$((M + 5)):2:0:1"
 gsess "%2Ftmp%2Ftmp.Q1" s6 $((M + 5)) "$((M + 5)):2:0:1"
+gsess "%2Fopt" s7 $((M + 5)) "$((M + 5)):6:0:1"
+printf '%s\n' '{"role":"system","content":"made-up"}' '{"role":"user","content":"spool recv --as g-904"}' >"$H/.grok/sessions/%2Fopt/s7/chat_history.jsonl"
 gsess "%2Fopt%2Fx-wt%2Fg-402" old $((M + 5)) "$((NOW - 40 * 86400)):500:0:5" "$((M + 5)):8:0:2"
 gsess "%2Fopt%2Fx-wt%2Fg-403" live $((NOW - 120)) "$((NOW - 120)):700:0:7"
 
@@ -65,9 +69,10 @@ out="$(run)"; rc=$?
 # g-401: the turns at M+5 and M+20 share minute M, s2's at M+30 too: one bucket
 [[ "$rc" == 0 && "$(b g-401)" == "0 1080 20 70 0;60 9 1 0 0" ]] &&
   pass "1. per agent and minute: g-401's three minute-M turns of two sessions are one bucket, input less cache reads" || fail "1. g-401: $(b g-401) | $out"
-[[ "$(b GRK-05)" == "0 4 1 0 0" && "$(b 'c-101 (grok)')" == "0 3 1 0 0" && "$(b 'unattributed (cwd /opt)')" == "0 2 1 0 0" &&
-   "$(b 'unattributed (cwd /tmp)')" == "0 2 1 0 0" ]] &&
-  pass "1. named as the live collector names them (GRK-05, c-101 (grok), unattributed (cwd /opt|/tmp))" || fail "1. names: $(jq -r '.samples[].agent_id' "$S"/backfill/frame-*.json | sort -u | paste -sd,)"
+me="$(id -un)"
+[[ "$(b GRK-05)" == "0 4 1 0 0" && "$(b 'c-101 (grok)')" == "0 3 1 0 0" && "$(b "unattributed (cwd /opt, session s5, user $me)")" == "0 2 1 0 0" &&
+   "$(b "unattributed (cwd /tmp, session s6, user $me)")" == "0 2 1 0 0" && "$(b g-904)" == "0 6 1 0 0" ]] &&
+  pass "1. named as the live collector names them (GRK-05, c-101 (grok), g-904 from its history, unattributed (cwd /opt|/tmp, session, user))" || fail "1. names: $(jq -r '.samples[].agent_id' "$S"/backfill/frame-*.json | sort -u | paste -sd,)"
 [[ "$(jq -r '[.samples[] | .vendor == "grok" and .is_metered and .model == "grok-x"] | all' "$S"/backfill/frame-*.json)" == true ]] &&
   pass "1. every sample is vendor grok, metered, its model" || fail "1. vendor/model"
 [[ "$(b g-402)" == "0 8 2 0 0" && -z "$(b g-403)" && "$out" == *"skipped_old=1 skipped_live=1"* ]] &&

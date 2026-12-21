@@ -27,7 +27,9 @@
 #      summed per agent and model (input less cache reads), named as the
 #      live collector names them; a turn of another day is not counted and
 #      the lane gets no "unmetered" row. Control: without COST_GROK_HOMES
-#      g-201 is unmetered
+#      g-201 is unmetered. SPL-8922: a /opt session whose history names its
+#      seat (the seed path /spool-hub/g-901, "--as g-901") is g-901; one with
+#      no id is "unattributed (cwd /opt, session <id>, user <OS user>)"
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -139,15 +141,18 @@ rm -f "$E/box.env"
 [[ "$(users9)" == "$(id -un)" ]] && pass "9. control: no box.env, no env: the current user" || fail "9. control: $(users9)"
 
 G="$T/ghome/.grok/sessions"
-mkdir -p "$G/%2Fopt%2Fx-wt%2Fg-201/s1" "$G/%2Fopt/s2"
+mkdir -p "$G/%2Fopt%2Fx-wt%2Fg-201/s1" "$G/%2Fopt/s2" "$G/%2Fopt/s3"
 gt() { printf '{"endedAt":"%s.123456789+00:00","inputTokens":%s,"cachedReadTokens":%s,"outputTokens":%s,"cacheCreationTokens":0,"primaryModelId":"grok-x"}' "$1" "$2" "$3" "$4"; }
 printf '{"sessionId":"s1","updatedAt":"%s","session":{"primaryModelId":"grok-x"},"turns":[%s,%s,%s]}\n' "2026-10-10T00:30:00Z" \
   "$(gt 2026-10-08T23:00:00 999 0 9)" "$(gt "${DAY}T10:00:00" 500 300 20)" "$(gt "${DAY}T22:00:00" 70 10 5)" >"$G/%2Fopt%2Fx-wt%2Fg-201/s1/usage.json"
 printf '{"sessionId":"s2","updatedAt":"%sT08:00:00Z","session":{"primaryModelId":"grok-x"},"turns":[%s]}\n' "$DAY" "$(gt "${DAY}T08:00:00" 4 0 1)" >"$G/%2Fopt/s2/usage.json"
+printf '{"sessionId":"s3","updatedAt":"%sT09:00:00Z","session":{"primaryModelId":"grok-x"},"turns":[%s]}\n' "$DAY" "$(gt "${DAY}T09:00:00" 6 0 2)" >"$G/%2Fopt/s3/usage.json"
+printf '%s\n' '{"role":"system","content":"made-up"}' '{"role":"user","content":"read /var/x/spool-hub/g-901/lifetime/prompt.txt then spool recv --as g-901"}' >"$G/%2Fopt/s3/chat_history.jsonl"
+me="$(id -un)"
 out="$(run_read "$F" COST_GROK_HOMES="$T/ghome")"; rc=$?
 g="$(awk -F'\t' '$3 == "grok" { print $2 "|" $4 "|" $6 "=" $7 }' "$OUT" | sort | paste -sd' ')"
-[[ "$rc" == 0 && "$g" == "g-201|grok-x|cache_read=310 g-201|grok-x|input=260 g-201|grok-x|output=25 unattributed (cwd /opt)|grok-x|input=4 unattributed (cwd /opt)|grok-x|output=1" ]] &&
-  pass "10. grok: the turns of DAY per agent and model, input less cache reads, named apart" || fail "10. grok rows: $g | $out"
+[[ "$rc" == 0 && "$g" == "g-201|grok-x|cache_read=310 g-201|grok-x|input=260 g-201|grok-x|output=25 g-901|grok-x|input=6 g-901|grok-x|output=2 unattributed (cwd /opt, session s2, user $me)|grok-x|input=4 unattributed (cwd /opt, session s2, user $me)|grok-x|output=1" ]] &&
+  pass "10. grok: the turns of DAY per agent and model, input less cache reads, named apart; a /opt seat by the id its history names, else session + user" || fail "10. grok rows: $g | $out"
 [[ -z "$(awk -F'\t' '$2 == "g-201" && $7 == "unmetered"' "$OUT")" ]] && pass "10. a grok lane with rows gets no unmetered row" || fail "10. g-201 still unmetered"
 run_read "$F" >/dev/null
 [[ -n "$(awk -F'\t' '$2 == "g-201" && $7 == "unmetered"' "$OUT")" && -z "$(awk -F'\t' '$3 == "grok" && $7 != "unmetered"' "$OUT")" ]] &&

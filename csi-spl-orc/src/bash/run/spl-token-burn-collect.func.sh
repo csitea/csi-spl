@@ -166,7 +166,7 @@ spl_token_burn_reader_py() {
   spl_token_burn_reader_py_grokup
   spl_token_burn_reader_py_read
   spl_token_burn_reader_py_models
-  TOKEN_BURN_PY="$a$g$b$c"
+  TOKEN_BURN_PY="$a$TOKEN_BURN_GROK_WHO_PY$g$b$c"
 }
 
 # The reader's first half: the state in, the candidate transcripts found.
@@ -293,7 +293,7 @@ def grok(f, st):
         except (OSError, ValueError):
             pass
     emit("F", "grok", f, ino, mt)
-vibe, todo = set(), list(cand.items())
+vibe, todo, gwho = set(), list(cand.items()), {}
 for f, vendor in todo:
     try:
         st = os.stat(f)
@@ -301,6 +301,10 @@ for f, vendor in todo:
         continue
     if st.st_mtime < cutoff:
         continue
+    if vendor in ("grok", "grokup") and os.path.dirname(f) not in gwho:
+        gwho[os.path.dirname(f)] = w = grok_who(os.path.dirname(f))
+        if w is not None:
+            emit("G", "grok", os.path.dirname(f), w[0], w[1])
     if vendor == "grok":
         grok(f, st)
     elif vendor == "grokup":
@@ -448,20 +452,27 @@ spl_token_burn_live() {
 # session's cwd (the url-encoded dir under .grok/sessions): a <x>-wt/<id>
 # worktree, or a claude scratch dir naming <x>-wt-<id>. A grok id (g-NNN,
 # legacy GRK-NNN) is the agent; another vendor's lane running grok is
-# "<id> (grok)", and a cwd with no lane id is "unattributed (cwd <dir>)",
-# every /tmp dir as /tmp. The buckets key on (agent, minute), here and on
+# "<id> (grok)". A cwd with no lane id (a role seat runs from /opt) takes
+# the id its reader found in the session's history ("G" row,
+# TOKEN_BURN_GROK_WHO_PY, SPL-8922), else it is "unattributed (cwd <dir>,
+# session <session id>, user <OS user>)", every /tmp dir as /tmp, cut to
+# the hub's 100 characters. The buckets key on (agent, minute), here and on
 # the hub, and the daily rollup on (day, agent): a grok bucket named like a
 # claude one was summed into it, its vendor lost (SPL-2461).
 TOKEN_BURN_GROK_AWK='
-    function grok_agent(p,   c, i, id) {
-      c = p; i = index(c, "/.grok/sessions/"); if (i) c = substr(c, i + 16); sub(/\/.*/, "", c)
+    function grok_agent(p,   c, i, id, s, w, u, t) {
+      c = p; i = index(c, "/.grok/sessions/"); if (i) c = substr(c, i + 16)
+      s = c; sub(/^[^\/]*\//, "", s); sub(/\/.*/, "", s); sub(/\/.*/, "", c)
       gsub(/%2[Ff]/, "/", c); gsub(/%20/, " ", c); gsub(/%25/, "%", c)
       if (match(c "/", /-wt[0-9]*[-\/][A-Za-z]+-[0-9]+\//)) {
         id = substr(c "/", RSTART, RLENGTH - 1); sub(/^-wt[0-9]*[-\/]/, "", id)
         return id ~ /^(g|GRK)-[0-9]+$/ ? id : id " (grok)"
       }
+      w = p; sub(/\/[^\/]*$/, "", w)
+      if (gid[w] != "") return gid[w] ~ /^(g|GRK)-[0-9]+$/ ? gid[w] : gid[w] " (grok)"
       if (c ~ /^\/tmp(\/|$)/) c = "/tmp"
-      return "unattributed (cwd " substr(c, 1, 81) ")"
+      u = substr(guser[w], 1, 20); t = ", session " substr(s, 1, 36) (u != "" ? ", user " u : "") ")"
+      return "unattributed (cwd " substr(c, 1, 100 - 18 - length(t)) t
     }
     function agy_agent(a) {
       if (a == "") a = "unattributed"
@@ -470,7 +481,37 @@ TOKEN_BURN_GROK_AWK='
     function claude_agent(a) {
       if (a == "") a = "unattributed"
       return (a ~ /^(c|CLE)-[0-9]+$/ || a == "unattributed" || index(a, " (claude)") > 0) ? a : a " (claude)"
-    }'
+    }
+    $1 == "G" && $2 == "grok" && NF == 5 { gid[$3] = $4; guser[$3] = $5; next }'
+
+# TOKEN_BURN_GROK_WHO_PY: who runs a grok session whose cwd names no lane
+# (SPL-8922: the grok role seat runs from /opt and was "unattributed (cwd
+# /opt)"). grok_who(DIR) of a session dir: None for a lane cwd (its name is
+# the cwd's), else (the agent id its history names, its OS user). The id is
+# the first "/spool-hub/<id>" (the seed path) or "--as <id>" in the first
+# MiB of chat_history.jsonl, "" when none; the user owns the dir. The id and
+# the user leave the reader, no history text does.
+TOKEN_BURN_GROK_WHO_PY='
+import pwd as _pwd, re as _re
+_GROK_LANE = _re.compile(r"-wt[0-9]*[-/][A-Za-z]+-[0-9]+(/|$)")
+_GROK_ID = _re.compile(rb"(?:/spool-hub/|--as )((?:[acgmq]-[0-9]{3,}|(?:CLE|GRK|AGY|QWN)-[0-9]+))(?![A-Za-z0-9_-])")
+def grok_who(d):
+    c = os.path.basename(os.path.dirname(d))
+    c = c.replace("%2F", "/").replace("%2f", "/").replace("%20", " ").replace("%25", "%")
+    if _GROK_LANE.search(c):
+        return None
+    try:
+        u = _pwd.getpwuid(os.stat(d).st_uid).pw_name
+    except (OSError, KeyError):
+        u = ""
+    try:
+        with open(d + "/chat_history.jsonl", "rb") as fh:
+            m = _GROK_ID.search(fh.read(1 << 20))
+        i = m.group(1).decode() if m else ""
+    except OSError:
+        i = ""
+    return (i, u)
+'
 
 # TOKEN_BURN_SUM_AWK: the sum's awk functions. minute: a row's bucket
 # minute, clamped into the window; agent_of: a vibe session's lane id from

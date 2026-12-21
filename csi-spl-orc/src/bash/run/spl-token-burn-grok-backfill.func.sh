@@ -5,8 +5,9 @@
 # @description ~/.grok/sessions, one bucket per agent and UTC minute from the
 # @description per-turn counters (each turn carries its own; they sum to the
 # @description session's), the agent named as the live collector names it
-# @description (TOKEN_BURN_GROK_AWK: g-NNN / GRK-NNN, "<id> (grok)",
-# @description "unattributed (cwd <dir>)"). Idempotent: the hub replaces a
+# @description (TOKEN_BURN_GROK_AWK: g-NNN / GRK-NNN, "<id> (grok)", the id
+# @description a no-lane session's history names, else "unattributed (cwd
+# @description <dir>, session <id>, user <user>)"). Idempotent: the hub replaces a
 # @description bucket on its natural key (box, agent, minute), so a re-run
 # @description writes the same rows. The hub refuses a minute older than 30
 # @description days; turns older than TOKEN_BURN_BACKFILL_DAYS are counted and
@@ -135,7 +136,10 @@ spl_token_burn_grok_homes() {
 # The reader: counts and ids only, no prompt text leaves it.
 spl_token_burn_grok_py() {
   cat <<'EOF_PY'
-import datetime, glob, json, re, sys
+import datetime, glob, json, os, re, sys
+EOF_PY
+  printf '%s\n' "$TOKEN_BURN_GROK_WHO_PY"
+  cat <<'EOF_PY'
 home, now, frm, cut, skip = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), sys.argv[5] == "1"
 def epoch(s):
     if not isinstance(s, str) or not s:
@@ -172,6 +176,9 @@ for f in sorted(glob.glob(glob.escape(home) + "/.grok/sessions/*/*/usage.json"))
     if not t or not all(isinstance(x, dict) and "inputTokens" in x for x in t):
         t = [dict(s, endedAt=j.get("updatedAt"))]
     sessions += 1
+    w = grok_who(os.path.dirname(f))
+    if w is not None:
+        out.write("G\tgrok\t%s\t%s\t%s\n" % (os.path.dirname(f), w[0], w[1]))
     for x in t:
         e = epoch(x.get("endedAt")) or up
         c = (n(x.get("inputTokens")) - n(x.get("cachedReadTokens")), n(x.get("outputTokens")), n(x.get("cachedReadTokens")), n(x.get("cacheCreationTokens")))

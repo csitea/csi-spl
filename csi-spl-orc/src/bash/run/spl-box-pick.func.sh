@@ -143,6 +143,13 @@
 # @description ("has the most free CPU"); for a box with a cpu_pct reading the
 # @description per-core lane cap is off and room max_lanes (else max_lanes)
 # @description is its hard cap; a box with no cpu_pct keeps the old caps.
+# @description NEVER A WORKSPACE (SPL-8884, owner rule c-001 ruling f90ad39b):
+# @description a box's own never_workspaces (the per-box limits above) lists
+# @description the workspaces whose lanes never run on it. With
+# @description BOX_PICK_WORKSPACES naming one, that box is held like one under
+# @description its memory floor, review seats and the degraded fallback
+# @description included: "WORKSPACE <slug> never runs here: not picked"; every
+# @description box held -> pick=hold. Without BOX_PICK_WORKSPACES: as before.
 # @description Every box without room -> pick=hold naming each. Review seats keep their bypass. Off: today's pick.
 # @param BOX_PICK_OVERFLOW (optional) - the overflow mark as % of each box's high mark, default 200 (100 = hold at high)
 # @param BOX_PICK_LANES_PER_CORE (optional) - overrides cnf env.box.lanes_per_core (default 1.0; 0 disables the per-core lane cap)
@@ -154,6 +161,7 @@
 # @param BOX_QUOTA_REVIEW_SEAT_MAX_PCT (optional) - overrides cnf env.box.quota.review_seat_max_pct; unset everywhere = weekly_max_pct, no pass
 # @param LANE_QUOTA_LAPSE_S (optional) - s a kept reading with a reset stands with no re-read, default 36000 (0 = until its reset)
 # @param LANE_QUOTA_REREAD_S (optional) - no reading for this box: its one re-read asks claude's usage endpoint if not asked this many s, default 60
+# @param BOX_PICK_WORKSPACES (optional) - the workspace slugs the lane works for, comma or space separated (spawn-window reads them from the brief, spl_brief_workspaces); a box whose own never_workspaces lists one is not picked
 # @param BOX_PICK_CNF (optional) - default <checkout>/csi-spl-cnf/csi-spl/all.env.yaml
 # @param BOX_PICK_DISK_MOUNTS (optional) - the agent data mount candidates, first listed wins, default "/mnt/data /"
 # @param DISK_HEADROOM_BLOCK_PCT (optional) - the disk mark, as the headroom guard reads it, default 85
@@ -288,12 +296,16 @@ spl_box_pick_lane_cap() {
 }
 
 # spl_box_pick_held STATS OWN -> {"<box>": why} for the boxes their own limits
-# (spl_box_limits) keep out whatever the lane is: a limit that does not read, or
-# the latest sample's mem_avail_kb under min_free_gb or missing (SPL-7875).
+# (spl_box_limits) keep out: a limit that does not read, the latest sample's
+# mem_avail_kb under min_free_gb or missing (SPL-7875), or a never_workspaces
+# entry the lane's BOX_PICK_WORKSPACES names (SPL-8884).
 spl_box_pick_held() {
-  jq -c --argjson own "$2" '
-    [.rows | group_by(.box)[] | max_by(.at) | .box as $b | .mem_avail_kb as $m | ($own[$b] // {}) as $o
-      | {key: $b, value: (if $o.bad != null then "LIMITS \($o.bad)" elif ($o.min_free_gb // 0) == 0 then null
+  jq -c --argjson own "$2" --arg ws "${BOX_PICK_WORKSPACES:-}" '
+    [$ws | splits("[ ,]+") | select(length > 0)] as $lw
+    | [.rows | group_by(.box)[] | max_by(.at) | .box as $b | .mem_avail_kb as $m | ($own[$b] // {}) as $o
+      | (first(($o.never_workspaces // [])[] | select(. as $n | $lw | index([$n]))) // null) as $nw
+      | {key: $b, value: (if $o.bad != null then "LIMITS \($o.bad)" elif $nw != null then "WORKSPACE \($nw) never runs here"
+          elif ($o.min_free_gb // 0) == 0 then null
           elif $m == null then "MEM unknown, floor \($o.min_free_gb) GB"
           elif $m < $o.min_free_gb * 1048576 then "MEM \($m / 104857.6 | floor / 10) GB free < \($o.min_free_gb) GB" else null end)}]
     | from_entries' <<<"$1"

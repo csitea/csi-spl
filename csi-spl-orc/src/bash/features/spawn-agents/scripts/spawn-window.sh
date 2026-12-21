@@ -64,7 +64,8 @@
 # `spawn` mutex with its fence held; do_spl_peer_gate says why), 8 the
 # remote spawn on an explicit SPAWN_BOX did not start (PLACEMENT below),
 # 9 the requester is a lane, 10 HOLD: every fleet box is at or above the
-# load target's high mark (LOAD TARGET below), so queue the lane, 11 the
+# load target's high mark (LOAD TARGET below), or the lane's box never runs
+# its brief's workspace (NEVER A WORKSPACE below), so queue the lane, 11 the
 # new session is stopped on a dialog (START CHECK above), 12 the lane has
 # no issue (LANE ISSUE below), 13 the box has no <kind> CLI (VENDOR CLI
 # below; codex: or no login, CODEX OFF), 14 this box cannot resolve the hub
@@ -445,6 +446,42 @@ sw_place_by_busy() {  # HERE
   esac
   printf '%s' "$best"
 }
+# NEVER A WORKSPACE (SPL-8884, owner rule c-001 ruling f90ad39b: no csitea
+# row runs on one named box). A box's own never_workspaces (cnf
+# env.box.pick.per_box.<box>, or the private overlay's box_pick item for a box
+# id the repo may not name; spl-box-limits.func.sh) lists the workspaces whose
+# lanes never run on it. The brief's workspaces (spl_brief_workspaces: its
+# Channel:, Workspace:, Topic:, Discussion: and Ask-Topic: lines) go to the
+# load pick as BOX_PICK_WORKSPACES, so the pick leaves that box out; and the
+# box the lane would start on, whichever path chose it (a SPAWN_BOX pin, the
+# pick, the busy count, here), is checked once more: listed -> exit 10, HOLD,
+# nothing claimed, the placer keeps the ask queued with the reason. Limits
+# that do not read hold too (fail closed); a brief with no workspace, or a
+# respawn (SPAWN_REUSE_ID=1, it keeps its box): as before.
+sw_ws_load() {  # BRIEF
+  local d
+  [ -z "${SW_WS_LIB:-}" ] || return 0
+  d="$HERE/../../../../../lib/bash/funcs/spl-box-limits.func.sh"
+  # shellcheck source=../../../../../lib/bash/funcs/spl-box-limits.func.sh
+  . "$d" || return 1
+  SW_WS_LIB=1
+  BOX_PICK_WORKSPACES="${BOX_PICK_WORKSPACES:-$(spl_brief_workspaces "${1:-}" | paste -sd, -)}"
+  [ -z "$BOX_PICK_WORKSPACES" ] || export BOX_PICK_WORKSPACES
+}
+sw_ws_check() {  # BOX
+  local cnf own w orc
+  [ -n "${BOX_PICK_WORKSPACES:-}" ] && [ "${SPAWN_REUSE_ID:-0}" != 1 ] || return 0
+  orc="$(cd "$HERE/../../../../.." && pwd)"
+  cnf="${BOX_PICK_CNF:-$orc/../$(basename "$orc" | sed 's/-orc$//')-cnf/$(basename "$orc" | sed 's/-orc$//')/all.env.yaml}"
+  declare -F do_log >/dev/null || do_log() { echo "$*"; }
+  if ! own="$(SPL_PRIVATE_WARN=0 spl_box_limits "$cnf" 2>&1)"; then
+    echo "spawn-window: HOLD ${TITLE}: the per-box limits do not read ($(tail -1 <<<"$own" | cut -c1-160)), so box $1 cannot be cleared for workspace ${BOX_PICK_WORKSPACES}. Queue it; nothing was spawned." >&2
+    return 10
+  fi
+  w="$(spl_box_ws_never "$own" "$1" "$BOX_PICK_WORKSPACES")" || return 0
+  echo "spawn-window: HOLD ${TITLE}: workspace $w never runs on $1 (its never_workspaces; SPL-8884). Queue it; nothing was spawned." >&2
+  return 10
+}
 # The box this lane starts on; "" = here.
 place_box() {
   local want="${SPAWN_BOX:-}" here holder="" fleet
@@ -479,7 +516,7 @@ place_box() {
     if [ "$(id -un)" != "$desk_user" ]; then
       # shellcheck disable=SC2206 # a command prefix, split on purpose
       pick_hop=(${SPAWN_PICK_HOP_CMD:-sudo -n -u} "$desk_user" env HOME="$(_spool_home_of "$desk_user")" "SPOOL_ROOT=$SPOOL_ROOT")
-      for k in ENV BOX_PICK_SINCE BOX_PICK_OVERFLOW BOX_PICK_CNF BOX_PICK_KIND BOX_PICK_REVIEW_SEAT BOX_PICK_LANES_PER_CORE BOX_PICK_ROOM LANE_FLEET LANE_ENV LANE_TENANT LANE_DESK_BOX LANE_BOX SPOOL_DESK_BOX SPOOL_BOX_ENV; do
+      for k in ENV BOX_PICK_SINCE BOX_PICK_OVERFLOW BOX_PICK_CNF BOX_PICK_KIND BOX_PICK_REVIEW_SEAT BOX_PICK_LANES_PER_CORE BOX_PICK_ROOM BOX_PICK_WORKSPACES LANE_FLEET LANE_ENV LANE_TENANT LANE_DESK_BOX LANE_BOX SPOOL_DESK_BOX SPOOL_BOX_ENV; do
         [ -n "${!k:-}" ] && pick_hop+=("$k=${!k}")
       done
       # The weekly stop knobs beat cnf weekly_max_pct (spl_box_quota_max,
@@ -671,7 +708,9 @@ sw_resume_lane() {  # BRIEF
 sw_resume_lane "${4:-}"
 SW_FIXED_CARRY=""
 sw_fixed_resolve "${4:-}" || exit $?
+sw_ws_load "${4:-}" || { echo "spawn-window: REFUSED ${TITLE}: spl-box-limits.func.sh does not load" >&2; exit 2; }
 TARGET="$(place_box)" || exit $?
+sw_ws_check "${TARGET:-$(spool_fleet_box)}" || exit $?
 # codex: its own check below (CODEX OFF) names it, login included.
 if [ -z "$TARGET" ] && [ "$KIND" != codex ] && sw_lacks_kind "$(spool_fleet_box)"; then
   sw_refuse_kind "$(spool_fleet_box)" "the lane would start here and this box has no ${KIND} CLI for the agent user"; exit 13

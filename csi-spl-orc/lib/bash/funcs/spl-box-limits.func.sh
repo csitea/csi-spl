@@ -18,18 +18,24 @@
 #   min_idle_pct              its own CPU idle floor of the free-capacity rule
 #                             (spl-box-room.func.sh, SPL-8333), over the room
 #                             floors; judged only while that rule is on
+#   never_workspaces          the workspace slugs whose lanes never run on
+#                             this box (SPL-8884): a pick for a lane whose
+#                             brief names one (BOX_PICK_WORKSPACES,
+#                             spl_brief_workspaces) leaves the box out, and
+#                             spawn-window holds a launch on it
 # TWO SOURCES, the second wins per key:
 #   - the cnf, env.box.pick.per_box.<box>.<key> (disk_mounts: a list);
 #   - the private overlay's list section box_pick, for a box id the public repo
-#     may not name: one item per box, "<box> <key>=<value> ..." (disk_mounts:
-#     comma separated), put there by do_spl_private_overlay_merge.
+#     may not name: one item per box, "<box> <key>=<value> ..." (disk_mounts,
+#     never_workspaces: comma separated), put there by do_spl_private_overlay_merge.
 # A BAD VALUE NEVER READS AS NO LIMIT: that box is {"bad": "<why>"} and is not
 # picked. What cannot be tied to a box (per_box not a map, a section that does
 # not parse, an item with no box id) is FATAL; no message prints an overlay item.
 #------------------------------------------------------------------------------
 
 # spl_box_limits CNF -> {"<box>": {max_lanes, min_free_gb, disk_mounts,
-# review_seat_overflow_pct, min_idle_pct} | {bad}}, {} when no box has any.
+# review_seat_overflow_pct, min_idle_pct, never_workspaces} | {bad}}, {} when
+# no box has any.
 spl_box_limits() {
   # in here, not at top level: the run loader then stubs this file (run-eager-files.tst.sh)
   declare -F spl_private_cnf_path >/dev/null ||
@@ -45,15 +51,16 @@ spl_box_limits() {
   fi
   jq -nc --argjson pub "$pub" --arg items "$items" '
     def whole: type == "number" and . >= 0 and . == floor;
-    def val($k): if $k == "disk_mounts" then split(",") else (tonumber? // .) end;
+    def val($k): if $k == "disk_mounts" or $k == "never_workspaces" then split(",") else (tonumber? // .) end;
     def why:
       if type != "object" then "not a map"
-      elif (keys - ["max_lanes", "min_free_gb", "disk_mounts", "review_seat_overflow_pct", "min_idle_pct"] | length) > 0 then "unknown key"
+      elif (keys - ["max_lanes", "min_free_gb", "disk_mounts", "review_seat_overflow_pct", "min_idle_pct", "never_workspaces"] | length) > 0 then "unknown key"
       elif has("max_lanes") and (.max_lanes | whole | not) then "max_lanes is not a whole number"
       elif has("min_free_gb") and (.min_free_gb | type == "number" and . >= 0 | not) then "min_free_gb is not a number"
       elif has("min_idle_pct") and (.min_idle_pct | type == "number" and . >= 0 and . <= 100 | not) then "min_idle_pct is not a number 0..100"
       elif has("review_seat_overflow_pct") and (.review_seat_overflow_pct | whole | not) then "review_seat_overflow_pct is not a whole number"
       elif has("disk_mounts") and (.disk_mounts | type == "array" and length > 0 and all(.[]; type == "string" and test("^/[^ ]*$")) | not) then "disk_mounts is not a list of mounts"
+      elif has("never_workspaces") and (.never_workspaces | type == "array" and length > 0 and all(.[]; type == "string" and test("^[a-z0-9][a-z0-9-]{0,31}$")) | not) then "never_workspaces is not a list of workspace slugs"
       else null end;
     [$items | split("\n")[] | select(test("[^ ]")) | [splits(" +") | select(length > 0)]
       | {(.[0]): ([.[1:][] | capture("^(?<k>[^=]*)(=(?<v>.*))?$") | {key: .k, value: ((.v // "") as $v | .k as $k | $v | val($k))}] | from_entries)}] as $priv
@@ -61,4 +68,50 @@ spl_box_limits() {
     | if all(keys[]; test("^[a-z0-9][a-z0-9-]{0,31}$")) then . else error("box id") end
     | map_values(why as $w | if $w == null then . else {bad: $w} end)' 2>/dev/null ||
     { do_log "FATAL a per-box limit names no valid box id (cnf env.box.pick.per_box, the private overlay's box_pick)" >&2; return 1; }
+}
+
+# spl_box_ws_never OWN BOX WORKSPACES -> the first of WORKSPACES (comma or
+# space separated) that BOX's never_workspaces lists (OWN: spl_box_limits'
+# object), rc 0; rc 1 when none does or WORKSPACES is empty (SPL-8884). A box
+# whose limits do not read ({bad}) is not judged here: the pick holds it.
+spl_box_ws_never() {  # OWN BOX WORKSPACES
+  local w
+  [[ -n "${3//[ ,]/}" ]] || return 1
+  w="$(jq -r --arg b "$2" --arg ws "$3" '
+    (.[$b].never_workspaces // []) as $n
+    | first($ws | splits("[ ,]+") | select(length > 0) | select(. as $w | $n | index([$w]))) // empty' <<<"$1" 2>/dev/null)"
+  [[ -n "$w" ]] || return 1
+  printf '%s\n' "$w"
+}
+
+# spl_brief_workspaces BRIEF -> the workspace slugs BRIEF names, one per line,
+# each once (SPL-8884): the tenant of its `Channel: <tenant> #<channel>` line,
+# the first word of a `Workspace:` line, and on each Topic:, Discussion: or
+# Ask-Topic: line (bare or bold), as the dispatch briefs write it:
+#   - the word after "workspace"          (owner HUM-10, workspace csitea)
+#   - every "<slug> #<channel>"            csitea #laskut <uuid>; (t1 #bugs; ...)
+#   - the word before the topic id         Discussion: csitea <uuid>
+#   - the first word of the bracket after  <uuid> (csitea, the owner's; ...),
+#     the id, past "owner <who>," and a   <id8> (prd csitea; ...),
+#     prd / dev                            (owner HUM-10, csitea)
+# It reads more words than workspaces on purpose: a word is only matched
+# against a box's never_workspaces, so an extra one keeps a lane off a box
+# that refuses it and changes nothing else, while a missed one is the bug
+# (a-769, c-774, c-800 on 2026-12-21). No file: none.
+spl_brief_workspaces() {  # BRIEF
+  local l id='([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{8}|dispatch-[0-9a-f]{8})' w='[a-z0-9][a-z0-9-]{0,31}'
+  local hd='^[*]{0,2}(Topic|Discussion|Ask-Topic)([*]{0,2}:|:[*]{0,2})[[:space:]]*`?'
+  [[ -n "${1:-}" && -r "$1" ]] || return 0
+  {
+    sed -nE \
+      -e "s/^[*]{0,2}Channel([*]{0,2}:|:[*]{0,2})[[:space:]]*($w)[[:space:]]+#.*\$/\\2/p" \
+      -e "s/^[*]{0,2}Workspace([*]{0,2}:|:[*]{0,2})[[:space:]]*\`?($w)([^a-z0-9-].*)?\$/\\2/p" "$1" 2>/dev/null
+    while IFS= read -r l; do
+      l="${l%$'\r'}"
+      grep -oE "(^|[^a-z0-9-])workspace[[:space:]]+\`?$w" <<<"$l" | sed -E 's/.*workspace[[:space:]]+`?//'
+      grep -oE "(^|[[:space:](,;:])${w}[[:space:]]+#[a-z0-9]" <<<"$l" | sed -E 's/^[[:space:](,;:]//; s/[[:space:]]+#.*$//'
+      [[ "$l" =~ ${hd}(${w})[[:space:]]+\`?${id} ]] && printf '%s\n' "${BASH_REMATCH[3]}"
+      [[ "$l" =~ ${hd}${id}\`?[[:space:]]+\((owner[[:space:]]+[A-Za-z0-9-]+,[[:space:]]+)?((prd|dev)[[:space:]]+)?(${w})([[:space:],;#\)]|$) ]] && printf '%s\n' "${BASH_REMATCH[8]}"
+    done < <(grep -E "$hd" "$1" 2>/dev/null)
+  } | awk 'NF && !seen[$0]++'
 }

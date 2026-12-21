@@ -23,7 +23,9 @@
 #   7. high-risk: two seats get the two briefs (the -p2 copy), both carry
 #      `Pair:` with the sha; one seat: the pair's second is queued; a
 #      low-risk change gets one seat; the -p2 brief names its seat, so
-#      review-go's real sibling lookup waits for the other seat (R7 W1)
+#      review-go's real sibling lookup waits for the other seat (R7 W1);
+#      a CODE or TESTS half of the SPL-8408 split (Review-Half:) on a
+#      high-risk sha gets no pair: the split is the two seats (SPL-8830)
 #   8. the merged send-back: one FAIL of two sends each author one message
 #      with both lines, once; two PASS send nothing
 #   9. review-go finds a standing seat's per-round brief by the sha
@@ -196,6 +198,18 @@ f="$(brief c003-lo-reviewer a-301 a-301-lo)"
 take claude c003-lo-reviewer "$f"; rc=$?
 (( rc == 0 )) && [[ ! -e "$B/c003-lo-p2-reviewer.md" && "$(grep -c -- '--to' "$SEND_LOG")" == 1 ]] && ! grep -q '^Pair:' "$f" &&
   pass "7 a low-risk change (docs) gets one seat, no pair" || fail "7 low: rc=$rc"
+# SPL-8830: a brief of the SPL-8408 split (Review-Half: / Review-Pair:) IS the
+# change's two seats; on a high-risk sha the F12 pair adds none to either half
+# (SPL-8761 got four R7 seats: a CODE and a TESTS half, each with a -p2)
+for h in "CODE c003-hr-tests-reviewer" "TESTS c003-hr-reviewer"; do
+  fresh; seats 'c-900@boxa claude' 'c-902@boxa claude'; : >"$T/enq.log"
+  s="c003-hr-${h%% *}-half-reviewer"; f="$(brief "$s" a-300 a-300-hr)"
+  printf 'Review-Half: %s\nReview-Pair: %s\nReview-Vendor: claude\n' "${h%% *}" "${h#* }" >>"$f"
+  REVIEW_PAIR_ENQUEUE_CMD="$T/enq.sh" take claude "$s" "$f"; rc=$?
+  (( rc == 0 )) && [[ ! -e "$B/c003-hr-${h%% *}-half-p2-reviewer.md" && "$(grep -c -- '--to' "$SEND_LOG")" == 1 && ! -s "$T/enq.log" && ! -e "$D/review-pairs.tsv" ]] && ! grep -q '^Pair:' "$f" &&
+    pass "7 SPL-8830: the ${h%% *} half of a split on a high-risk sha gets one seat, no -p2 brief, no pair row, nothing queued (the split is the pair)" ||
+    fail "7 SPL-8830 ${h%% *} half: rc=$rc p2=$(ls "$B" | paste -sd,) sends=$(grep -c -- '--to' "$SEND_LOG") enq=$(cat "$T/enq.log")"
+done
 
 # --- 8. merged send-back -----------------------------------------------------
 fresh

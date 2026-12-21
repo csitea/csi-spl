@@ -1097,6 +1097,11 @@ seat row.
    (the first plus a `This brief: <slug>-p2...` line: review-go skips a
    byte-equal brief as the reviewer's own), for a second standing seat or a
    queued overflow row. A head that cannot be read is one seat, with a WARN.
+   A brief that is one half of the SPL-8408 two-seat split (a `Review-Half:
+   CODE|TESTS` line, `do_spl_review_split`) gets no pair: the split already
+   is the change's two seats, so a high-risk change over the split's
+   threshold has two R7 seats, not four (SPL-8830; SPL-8761 had four). A
+   high-risk change under the threshold, not split, still gets the pair.
    Review-go's sibling
    WAIT (rc 10) already needs both PASS. Each seat sends its line to the
    author and the holder at once (item 6); `spl_review_pair_merge` (run by

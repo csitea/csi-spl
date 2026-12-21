@@ -72,6 +72,11 @@ How the holder runs it:
   rule once, a one-seat review none.
 - `csi-spl-orc/src/bash/tests/spl-review-line-check.tst.sh` case 24 and
   `spl-review-go.tst.sh` case 56b: section 5.
+- `csi-spl-orc/src/bash/tests/spl-review-standing.tst.sh` case 7 (SPL-8830):
+  the split counts as the F12 high-risk pair (spec 206 section 2.12 item 5).
+  A CODE or TESTS half (`Review-Half:`) on a high-risk sha gets one seat,
+  no `-p2` brief, pair row or queued row (`spl_review_split_half` in
+  `spl-review-standing.func.sh`); before it, SPL-8761 had four R7 seats.
 
 ## 5. Who runs the e2e files of a web UI change (SPL-8794)
 

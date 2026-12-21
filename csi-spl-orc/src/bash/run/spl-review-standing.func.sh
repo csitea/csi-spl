@@ -27,6 +27,8 @@
 # @description      seats: both briefs get a `Pair:` section naming the sha,
 # @description      the second is dispatch/briefs/<slug>-p2[-reviewer].md,
 # @description      read by a second standing seat or a queued overflow row.
+# @description      A half of the SPL-8408 split (a `Review-Half:` line) gets
+# @description      no pair: the split already is its two seats (SPL-8830).
 # @description      review-go's sibling WAIT (rc 10) then needs both PASS.
 # @description      Each seat sends its line to the author and the holder at
 # @description      once (owner msg 0ef12839); do_spl_review_go runs
@@ -247,6 +249,14 @@ spl_review_high_risk() {  # SHA
   grep -qE "$rx" <<<"$files"
 }
 
+# 0 when BRIEF is one half of the SPL-8408 two-seat split (a `Review-Half:
+# CODE|TESTS` line, written by do_spl_review_split): the split already is the
+# change's two seats, so the F12 pair adds none to it (SPL-8830: SPL-8761 got
+# four R7 seats, a -p2 on each half).
+spl_review_split_half() {  # BRIEF
+  grep -qE '^Review-Half:[[:space:]]*(CODE|TESTS)([^A-Za-z]|$)' "$1" 2>/dev/null
+}
+
 # The pair's second slug: <base>-p2-reviewer for a -reviewer slug, else <slug>-p2.
 spl_review_pair_slug() {  # SLUG
   if [[ "$1" == *-reviewer ]]; then printf '%s-p2-reviewer' "${1%-reviewer}"; else printf '%s-p2' "$1"; fi
@@ -423,7 +433,9 @@ spl_review_standing_take() {  # HOLDER ROW VENDOR SLUG BRIEF
   authors="$(spl_review_standing_authors "$5")"
   sha="$(spl_review_standing_sha "$5")"
   [[ -n "$sha" || "$pair" != on ]] || do_log "WARN review $4: no head sha (no review/ branch to fetch, no 40-hex sha in $5): the high-risk check cannot run, one seat (R7 N2)"
-  if [[ "$pair" == on && "$4" != *-p2-reviewer && "$4" != *-p2 ]] && spl_review_high_risk "$sha"; then
+  if [[ "$pair" == on ]] && spl_review_split_half "$5"; then
+    do_log "INFO review $4 is one half of the SPL-8408 split: the split is its pair, no F12 -p2 seat"
+  elif [[ "$pair" == on && "$4" != *-p2-reviewer && "$4" != *-p2 ]] && spl_review_high_risk "$sha"; then
     need=2; p2="$(spl_review_pair_slug "$4")"
     p2b="$(spl_review_pair_briefs "$4" "$5" "$sha" "$authors")" || { do_log "WARN ask of $4: the pair brief was not written: one seat"; need=1; }
     do_log "INFO review $4 touches the high-risk paths at ${sha:0:12}: two parallel reviewers ($4 + $p2)"

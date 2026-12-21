@@ -1,5 +1,5 @@
 <template>
-  <div class="msg-body">
+  <div ref="bodyEl" class="msg-body">
     <MarkdownBlock v-if="mdSource !== null" v-show="mdOn" :text="mdSource" bare @rendered="mdOn = $event" />
     <PollBody v-else-if="poll" :body="body" :at="at" />
     <template v-for="(b, i) in (mdOn || poll ? [] : blocks)" :key="i">
@@ -27,6 +27,7 @@ import MessageRuns from '~/components/MessageRuns.vue'
 import { BODY_TIME_AT } from '~/utils/body-times.mjs'
 import { LinkPreviewsLazy, useLinkPreviewRefs } from '~/composables/useLinkPreviewRefs'
 import { mayHavePoll } from '~/utils/poll-fence.mjs'
+import { useSearchContentMarks } from '~/composables/useSearchContentMarks'
 
 /* Slack-style ``` blocks and `inline code`; every string is text-interpolated,
    never markup. A fenced block is CodeBlock.vue (preview, highlighting, the
@@ -65,6 +66,11 @@ watch(mdSource, (v) => { if (v === null) mdOn.value = false })
    host that draws them itself (MessageCard, under its 5-row clip) passes
    no-previews. */
 const previews = useLinkPreviewRefs(() => props.body, { blocks: () => blocks.value })
+
+/* SPL-8860: while the search panel is open, its words are marked in this
+   body too (the channel list and the topic pane both render it) */
+const bodyEl = ref<HTMLElement | null>(null)
+useSearchContentMarks(bodyEl)
 </script>
 
 <style scoped>

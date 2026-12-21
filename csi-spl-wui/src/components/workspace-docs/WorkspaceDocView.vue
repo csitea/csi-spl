@@ -395,6 +395,7 @@ import { useDocLanding } from '~/composables/useDocLanding'
 import { useDocPermalink } from '~/composables/useDocPermalink'
 import { useDocItemMenu } from '~/composables/useDocItemMenu'
 import { fenceOf, useDocZoom } from '~/composables/useDocZoom'
+import { useSearchContentMarks } from '~/composables/useSearchContentMarks'
 
 /* changed: the page counts a structural change made elsewhere (the tree's section drag, SPL-1892); each one reads the document again */
 const props = defineProps<{ session: DocSession, root: string, title: string, docs: DocHead[], changed?: number, background?: DocBg }>()
@@ -405,6 +406,8 @@ const { t } = useI18n({ useScope: 'global' })
 const NARROW = 760
 
 const rootEl = ref<HTMLElement | null>(null)
+/* SPL-8860: a doc opened from the search panel marks the searched words too */
+useSearchContentMarks(rootEl)
 const { barEl, tocTop, markTocTop } = useDocHeadBar()
 const items = shallowRef<DocItem[]>([])
 /* the hidden root: its body is the preamble, the text before section 1 (SPL-1612) */

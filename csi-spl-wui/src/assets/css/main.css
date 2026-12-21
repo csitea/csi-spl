@@ -843,6 +843,16 @@ html.pane-dragging * {
 /* SPL-8708 (spec 078 3.6): the beside / below switcher sits just left of
    the replies' height control, both at the row's right end */
 .topic-head__row2 > .pane-arrange-btn { order: 2; margin-inline-start: auto; }
+/* row 2 is 18 px tall on a desktop (topic-pane-title-fits, T011): the
+   switcher takes the clip cells' size there, not the 32 px .icon-btn box */
+.topic-head__row2 > .pane-arrange-btn {
+  width: 26px;
+  min-width: 26px;
+  height: 18px;
+  min-height: 18px;
+  padding: 0;
+}
+.topic-head__row2 > .pane-arrange-btn > svg { width: 14px; height: 14px; }
 .topic-head__row2 > .pane-arrange-btn + .clip-slot { margin-inline-start: 0; }
 .topic-head__row2 > .prio-slot { order: 1; display: flex; align-items: center; min-width: 0; }
 /* SPL-7707: on a phone Pause agents follows the priority on row 2 */

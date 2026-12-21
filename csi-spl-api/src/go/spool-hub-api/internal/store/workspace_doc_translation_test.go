@@ -200,7 +200,7 @@ func TestDocTranslationRefusals(t *testing.T) {
 	if _, err := pg.DocTranslationCreate(ctx, tid, DocTranslationNew{Source: src, Lang: "fi", MadeBy: "human"}); !errors.Is(err, ErrDocTranslationExists) {
 		t.Errorf("second fi: %v, want exists", err)
 	}
-	if n := trCount(t, pg, tid, `SELECT count(*) FROM workspace_doc`); n != 2 {
+	if n := trCount(t, pg, tid, `SELECT count(*) FROM workspace_doc WHERE tenant_id = $1`, tid); n != 2 {
 		t.Errorf("%d documents after the refused second fi, want 2 (its copy rolled back)", n)
 	}
 }

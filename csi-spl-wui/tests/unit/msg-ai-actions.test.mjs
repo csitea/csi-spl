@@ -472,7 +472,7 @@ describe('Re-incarnate discussion (SPL-8900)', () => {
     assert.equal(reincarnateTitle('  ', NOW), 'Discussion 2026-12-21')
     assert.equal(reincarnateTitle('x', Date.parse('2026-12-31T23:30:00-05:00')), 'x 2027-01-01')
   })
-  it('the post asks the desk for the seat: title, the five steps, the move command, no-secret rule, the source', () => {
+  it('the post asks the desk for the seat: title, the six steps, the move command, no-secret rule, the source', () => {
     const text = reincarnatePost(opener, where, NOW)
     assert.match(text, /^\*\*AI action: Re-incarnate discussion\*\* \(ai-action=reincarnate\): /)
     assert.match(text, /titled \*\*Ship the export 2026-12-21\*\*/)
@@ -481,6 +481,9 @@ describe('Re-incarnate discussion (SPL-8900)', () => {
     assert.match(text, new RegExp(`spool issue move-open --as <you> --from ${TASK} --to <new topic id>`))
     assert.match(text, /Copy no secret .* and no line of a direct message/)
     assert.match(text, /^5\. Post one line in the old topic pointing to the new one\.$/m)
+    /* owner poll 75fe30e5: the loops move with the issues, the old topic is archived after the pointer */
+    assert.match(text, /^4\. Move the old topic's open issues and its loops: /m)
+    assert.match(text, new RegExp(`^6\\. Then archive the old topic: \`spool archive --as <you> --task ${TASK}\`\\.$`, 'm'))
     assert.match(text, /Source: workspace \*\*acme\*\*/)
     assert.match(aiActionPost(opener, 'ai-reincarnate', where), /ai-action=reincarnate/)
   })

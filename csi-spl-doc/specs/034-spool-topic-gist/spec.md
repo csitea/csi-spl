@@ -123,9 +123,10 @@ opening post of the new topic. It answers OQ-1 and OQ-2 for this action only
 >
 > meaning that the orchestrator agent promt another agent to copy the same title + the current date at end wit hthe yyyy-mm-dd format of the discussion and create the gist of that has happened in it + the lnks to the old discussion and create a new discussion out of it , if there are opened discussions in the old discussions they should be moved to the new discussion so that we could start fresh
 
-Reading (INFERRED, OQ-R1): "opened discussions in the old discussion" are
-the old topic's **open issues**: every issue that links the old topic and
-is not `done` or `diss`.
+Reading (OWNER-STATED, OQ-R1 A, below): "opened discussions in the old
+discussion" are the old topic's **open issues**: every issue that links the
+old topic and is not `done` or `diss`. Its loops move too (OQ-R3 B) and the
+old topic is archived at the end (OQ-R4 B).
 
 ### What it does
 
@@ -150,9 +151,12 @@ is not `done` or `diss`.
    3. posts there the gist: what was asked, decided, done and is still
       open, each point linking its message in the old topic (`/t/<old>`
       links), and a link to the old topic itself;
-   4. moves the old topic's open issues with
-      `POST /v1/topics/{old}/issues/move` `{"to": "<new>"}` (below);
-   5. posts in the old topic one pointer line to the new topic.
+   4. moves the old topic's open issues and its loops with
+      `spool issue move-open --from <old> --to <new>` (the agent door of
+      `POST /v1/topics/{old}/issues/move`, below);
+   5. posts in the old topic one pointer line to the new topic;
+   6. then archives the old topic: `spool archive --task <old>` (OQ-R4 B:
+      the pointer is posted before the archive).
 4. **Privacy of the gist.** The seat copies no secret (a key, a token, a
    password, a credential path) and no line of a direct message into the
    new topic; such a point is named ("a credential was exchanged, see the
@@ -179,27 +183,37 @@ is not `done` or `diss`.
   an unrelated topic.
 - **Agents**: the seat has no browser session; it calls the same rule as the
   agent issue op `move-open`: `spool issue move-open --as <id> --from <old> --to <new>`.
-- **Answer**: 200 `{"moved": ["SPL-12", ...], "to": "<new>"}`; an issue
+- **Loops** (OQ-R3 B): after the issues, every loop of the old topic, on or
+  paused, takes the new topic and goes after the new topic's own loops, its
+  order kept; an armed idle wait and an awaited agent of the old topic are
+  dropped, the time keys kept (`store.MoveTopicLoops`,
+  `internal/store/topic_loop_move.go`). The route does not archive the old
+  topic: the seat does, last.
+- **Answer**: 200 `{"moved": ["SPL-12", ...], "loops_moved": 2, "to": "<new>"}`; an issue
   frame is fanned out for each moved issue. `to` equal to the old topic is
   400 `same_topic`.
 
-### Open questions for the owner (re-incarnate)
+### Open questions for the owner (re-incarnate): answered
 
-| id | question | proposed |
+Asked as one form (poll 75fe30e5, t1 35d083a3); the owner (HUM-10) answered
+A/A/B/B/A (msg 72b18601-e44b-41a3-a137-132a6cd455a8, relayed by the dispatch
+holder). Built as answered.
+
+| id | question | answer |
 |---|---|---|
-| OQ-R1 | "opened discussions in the old discussion" = the old topic's open issues? | A: yes, every issue not `done` / `diss` (built) |
-| OQ-R2 | Does a moved issue keep its link to the old topic as well? | A: no, it moves (built); B: keep both |
-| OQ-R3 | Topic loops (spec 182) also hang on a topic: move them to the new topic? | A: no, the gist names them and a member re-creates them (built); B: move them too |
-| OQ-R4 | The old topic after the re-incarnation | A: stays open with the pointer line (built); B: archived |
-| OQ-R5 | Who may pick the action | A: anyone who may post in the topic, as the other AI actions; the move itself needs an issue writer (built) |
+| OQ-R1 | "opened discussions in the old discussion" = the old topic's open issues? | A: the old topic's open issues (not done, not dismissed) |
+| OQ-R2 | Does a moved issue keep its link to the old topic as well? | A: no, it moves |
+| OQ-R3 | Topic loops (spec 182) also hang on a topic: move them to the new topic? | B: move them |
+| OQ-R4 | The old topic after the re-incarnation | B: it is archived (after the pointer line) |
+| OQ-R5 | Who may pick the action | A: anyone who may post in the topic; moving the issues needs issue-write rights |
 
 ### Requirements
 
 | id | requirement | status |
 |---|---|---|
 | FR-RI-001 | A topic row and a topic's opening card offer "Re-incarnate discussion" in the AI actions group; a level-2 line and an issue do not. The selection bar's AI actions menu lists it too (it runs on each ticked topic's opening card) | Implemented (SPL-8900): `isTopicLevel`, `aiMenuItems` in `csi-spl-wui/src/utils/msg-ai-actions.mjs`; unit `tests/unit/msg-ai-actions.test.mjs`, e2e `tests/e2e/msg-ai-actions.test.mjs` and `topic-select-bulk.test.mjs` |
-| FR-RI-002 | The pick posts the desk instruction with the new title `<old title> <yyyy-mm-dd UTC>` and the seat's steps | Implemented (SPL-8900): `reincarnateTitle`, `reincarnatePost` (same file); unit + e2e as above |
-| FR-RI-003 | `POST /v1/topics/{task_id}/issues/move` moves the open issues of the old topic to the new one in one transaction, issue writers only; the agent op `move-open` (`spool issue move-open --from <old> --to <new>`) is the seat's door to the same rule | Implemented (SPL-8900): `internal/hub/topic_issue_move.go`, `internal/store/issue_discussion_move.go`; contract `../039-spool-issues/contracts/issues-v1.md` section 2.3; tests `topic_issue_move_test.go`, `issue_discussion_move_test.go` (Postgres, two writers) |
+| FR-RI-002 | The pick posts the desk instruction with the new title `<old title> <yyyy-mm-dd UTC>` and the seat's six steps (the last: archive the old topic) | Implemented (SPL-8900): `reincarnateTitle`, `reincarnatePost` (same file); unit + e2e as above |
+| FR-RI-003 | `POST /v1/topics/{task_id}/issues/move` moves the open issues of the old topic to the new one in one transaction, then its loops, issue writers only; the agent op `move-open` (`spool issue move-open --from <old> --to <new>`) is the seat's door to the same rule | Implemented (SPL-8900): `internal/hub/topic_issue_move.go`, `internal/store/issue_discussion_move.go`; contract `../039-spool-issues/contracts/issues-v1.md` section 2.3; tests `topic_issue_move_test.go`, `issue_discussion_move_test.go` (Postgres, two writers), `topic_loop_move_test.go` |
 | FR-RI-004 | The gist links the old topic and copies no secret and no DM line | Partial (SPL-8900): stated in the seat's prompt (`reincarnatePost` step 3, unit-tested); what a seat writes is review only. The move itself checks that the new topic's opening post links `/t/<old>` |
 
-<!-- version: 0.3.0 · updated: 2026-12-21 · last-edit: 2026-12-21T16:10:00Z -->
+<!-- version: 0.4.0 · updated: 2026-12-21 · last-edit: 2026-12-21T16:30:00Z -->

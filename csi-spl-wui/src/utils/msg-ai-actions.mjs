@@ -35,7 +35,8 @@ import { HUB_WRITE_TIMEOUT_MS } from './fetch-timeouts.mjs'
  * topic's opening card (is_parent 1), never on a reply or an issue. Its post
  * asks the desk for a seat that opens the new topic, titled by
  * reincarnateTitle, with the gist and the links, moves the open issues and
- * leaves a pointer in the old topic (reincarnatePost).
+ * the loops, leaves a pointer in the old topic and archives it
+ * (reincarnatePost; owner poll 75fe30e5: loops move, the old topic is archived).
  */
 export const AI_ACTIONS = [
   { id: 'ai-debate', icon: 'users', key: 'debate', mode: 'post', name: 'Debate', instruction: 'run an agent panel debate on this message' },
@@ -281,7 +282,7 @@ export function reincarnateTitle(title, nowMs = Date.now()) {
 
 /**
  * The desk instruction of "Re-incarnate discussion": the new title and the
- * seat's five steps (spec 034). English on purpose: the desk reads it.
+ * seat's six steps (spec 034). English on purpose: the desk reads it.
  * @param {Record<string, any>} m the topic row or its opening card
  * @param {{ workspace?: string, link?: string }} [where]
  * @param {number} [nowMs]
@@ -296,8 +297,9 @@ export function reincarnatePost(m, where = {}, nowMs = Date.now()) {
       `1. Read topic \`${old}\` as an agent of this workspace.`,
       `2. Create a NEW topic${channel ? ` in #${channel}` : ' in the same channel'}; its first line is the title above.`,
       `3. Post there the gist of the old topic: what was asked, decided, done and is still open, each point linking its message (/t/${old}#<msg id>), and a link to the old topic /t/${old}. Copy no secret (key, token, password, credential path) and no line of a direct message: name it, never quote it.`,
-      `4. Move the old topic's open issues: \`spool issue move-open --as <you> --from ${old} --to <new topic id>\`.`,
+      `4. Move the old topic's open issues and its loops: \`spool issue move-open --as <you> --from ${old} --to <new topic id>\`.`,
       '5. Post one line in the old topic pointing to the new one.',
+      `6. Then archive the old topic: \`spool archive --as <you> --task ${old}\`.`,
     ].join('\n'),
     sourceLine(m, where),
   ].join('\n\n')

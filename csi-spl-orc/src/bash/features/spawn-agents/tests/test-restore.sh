@@ -11,6 +11,8 @@
 #   4. refusals: a non-id title, a missing dir, no session id
 #   5. agent-top counts a restored pane (restore-<kind>.sh <ID> in its argv) as
 #      a live agent of that kind, not as ended
+#   7. (SPL-8862) RESTORE_CAUSE puts the real cause in claude's kick (worker
+#      and neutral), never "the box tmux server restarted"; unset: unchanged
 #   6. mistral (specs/110 T007): vibe --auto-approve --resume <id> under
 #      spawn-mistral.sh's own exec prefix and --max-price; the control, an m-
 #      id with no session, plans --continue; a non-dollar cap is refused
@@ -60,6 +62,16 @@ hasnt "2. restore-claude-plain adds no kick" "SESSION RESTORED" "$out"
 has "2. ... and still resumes the session" "--resume sid-e" "$out"
 has "2. restore-claude-plain starts through the mirror, resume + auto kept" "spool-harness.sh' --as 'CLE-13' --mirror -- 'claude' --name 'CLE-13' --dangerously-skip-permissions --resume sid-e" "$out"
 SPOOL_BOX_TAG=tbx has "2. the claude session name is <ID>@<box> (specs/058)" "--name 'CLE-13@tbx'" "$(SPOOL_BOX_TAG=tbx r claude-plain CLE-13 "$D" sid-e)"
+
+# --- 7. the real cause in claude's kick (SPL-8862) ----------------------------------------
+out="$(RESTORE_CAUSE="the Auth Replicator, which resumed every claude seat of the box after a login renewal" r claude CLE-10 "$T_TMP/wt" sid-a "$T_TMP/brief.md")"
+has "7. RESTORE_CAUSE: the worker kick names the real cause" "this session was stopped mid-flight by the Auth Replicator, which resumed every claude seat of the box after a login renewal (the box tmux server did NOT restart)" "$out"
+has "7. ... still re-pointing at the brief" "Re-read your task brief at $T_TMP/brief.md" "$out"
+hasnt "7. ... never 'the box tmux server restarted'" "when the box tmux server restarted" "$out"
+out="$(RESTORE_CAUSE="login-check" r claude CLE-00 "$T_TMP/wt" sid-c)"
+has "7. RESTORE_CAUSE: the neutral kick names it too, no git step" "this session was stopped by login-check (the box tmux server did NOT restart)" "$out"
+has "7. ... no git step" "implies NO git step" "$out"
+has "7. control: no RESTORE_CAUSE keeps the tmux-restart text" "killed mid-flight when the box tmux server restarted" "$(r claude CLE-10 "$T_TMP/wt" sid-a "$T_TMP/brief.md")"
 
 # --- 4. refusals --------------------------------------------------------------------------
 r grok "not an id" "$D" s >/dev/null; eq "4. a non-id title is refused" 1 "$?"

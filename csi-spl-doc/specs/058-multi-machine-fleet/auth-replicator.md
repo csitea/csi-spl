@@ -210,19 +210,35 @@ keeps the copy under `CRED_ALWAYS`; `expired` or `unknown` still puts the old
 files back. Every run logs one line, sha prefixes and the expiry only:
 `auth-replicator: login <sha12 before> -> <sha12 after> (id <id12 before> -> <id12 after>), expires <UTC>, changed=yes|no`.
 
-**The change rule (SPL-8374).** `changed` compares the login's
-renewal-blind id, never the file sha: `agent-login-cred.sh ident` hashes the
-login's sorted JSON without `claudeAiOauth.refreshToken` and
-`refreshTokenExpiresAt`. A box where only another box renews removes the
+**The change rule (SPL-8374, SPL-8862).** `changed` compares the login's
+renewal-blind id, never the file sha: `agent-login-cred.sh ident` hashes
+only what decides a renewal, `claudeAiOauth.accessToken` and
+`claudeAiOauth.expiresAt` (SPL-8862). Every other key is left out: the
+renewal token (`refreshToken`, `refreshTokenExpiresAt`) and every metadata
+key (`accountUuid`, `organizationUuid`, `scopes`, `subscriptionType`, ...).
+Before SPL-8862 the id was the sorted JSON without the renewal token, so on
+deb at 2026-12-20T23:55Z a login whose earlier copy had got `accountUuid`
+and `organizationUuid` from a direct `do_spl_agent_cred_sync` push (23:27Z)
+moved its id (`54cb4930796f -> 117a152dd2c3`) with the same access token
+and expiry, and the resume stopped and restarted all 15 healthy claude
+seats (00:00:12Z..00:03:50Z), two of them mid-gate.
+**The same expiry is no renewal (SPL-8862).** A login installed with the
+same live `expiresAt` as the login before it is `changed=no` whatever its
+id, with the line `the login installed has the same expiry as the one
+before (<UTC>): no renewal, no sweep of healthy seats`; the shell resume of
+stuck seats still runs. A dead login before (`expiresAt` 0 or none) is
+never a match. A box where only another box renews removes the
 renewal token from its copy; the hub copy carries it. Counted by file sha,
 the same account with the same access token and expiry read as a new login
 on every run, and every claude seat of the box restarted about every 35
 minutes (one replica, 2026-12-17/18: waves of 5 to 19 seats). With the id, the two
-forms are one login (`changed=no`); a new access token, a new expiry or
-another account still is `changed=yes`. When the id cannot be read (jq
+forms are one login (`changed=no`); a new expiry (with its new access
+token) still is `changed=yes`. When the id cannot be read (jq
 missing or failing; `ident` exits 1), `changed` falls back to the file sha
-with a WARN line, never to two equal "none"s. Test: `spl-auth-replica.tst.sh`
-cases 11h to 11l.
+with a WARN line, never to two equal "none"s; the same-expiry rule applies
+there too. Test: `spl-auth-replica.tst.sh` cases 11a, 11h to 11l, and 11q
+to 11s (with and without the two metadata keys, the ident over metadata
+keys, the same expiry with a new access token).
 
 **A box that does not renew strips before it installs (SPL-8436).** Only
 one box renews the claude login; the others must never hold its renewal
@@ -268,8 +284,8 @@ sync exit 0):
   answers `RESUME-DONE`, the replicator logs a WARN and runs the same action
   itself: no model is needed for the restart, so a spent limit still heals.
   `RESUME-DONE 0` (it ran, also when no seat needed it) and `1` (it ran, a
-  seat failed) are done; `75` is not, see the next point; any other number
-  counts as no answer.
+  seat failed) are done; `75` and `76` are not, see the next points; any
+  other number counts as no answer.
 - **A resume is done only when it ran to its end** (SPL-8361), exit 0 or 1.
   Exit 75 of the action means: stopped before the first seat, nothing
   restarted. The replicator writes `<state>/resume.pending` (the epoch of
@@ -283,8 +299,41 @@ sync exit 0):
   that the cron's 240 s limit cuts off goes on at the next tick where it
   stopped, and restarts no seat twice. A newer renewal moves the epoch, so
   every seat restarts for it. A dry run prints the pending resume as a plan.
-- `changed=no` (the same login, with or without its renewal token, or
-  nothing taken): the shell action alone,
+- **A seat's own gate is never cut (SPL-8862).** A seat whose own gate runs
+  is left until the gate ends: a process under its claude whose command line
+  matches `spl_wd_gate_re` (`spl-gate-re.func.sh`: the pre-push gate, a
+  push, a module suite run, the review-ready self-check), or a live gate
+  ticket (`q-*`) or slot (`slot-*.who`) naming it in the box's gate slot dir
+  (`AUTH_REPLICA_GATE_SLOT_DIR`, else `SPL_GATE_SLOT_DIR`; the land worker
+  of `do_spl_push_master` runs outside the seat's process tree and is seen
+  there). A gate older than cnf `env.prepush.rotate_defer_max_s` (14400 s,
+  the lane rotation's cap; `AUTH_REPLICA_GATE_MAX_AGE` overrides it) holds
+  nothing. The note line is `<id> left alone until its gate ends: <the
+  gate>`, the last line counts `gated=<n>`. After a renewal the action then
+  exits 76: it ran, but a seat waits. The replicator keeps
+  `resume.pending` on 76 (line `a seat's own gate runs: it is left until the
+  gate ends, the next tick resumes it`, no WARN), so the next tick's retry
+  resumes that seat once its gate ended, and leaves the seats resumed since.
+  A stuck seat (`changed=0`) with a running gate is left too, exit 0.
+- **The restore note names the real cause (SPL-8862).** The seat's
+  `<spool root>/<id>/lifetime/kick.txt` said "this session was killed
+  mid-flight when the box tmux server restarted" for every restore, also
+  after this resume and login-check's (deb, 2026-12-21: the tmux server had
+  been up 7 days). The resume passes `IDENTITY_RESTORE_CAUSE` to
+  `do_spl_agent_identity_restore`, which hands it to the adapter as
+  `RESTORE_CAUSE` (letters, digits, spaces and `.,:;'()_-` only, shell
+  quoted), and `restore-core.inc.sh` writes "this session was stopped
+  mid-flight by <cause> (the box tmux server did NOT restart)". The causes:
+  "the Auth Replicator, which resumed every claude seat of the box after a
+  login renewal"; "the Auth Replicator's resume of this seat, stuck on the
+  login|limit screen"; login-check's own restore: "login-check, which
+  restarted this seat stuck on the login or usage-limit screen". A restore
+  with no cause (a box restart, a restore by hand) keeps the old text.
+  Tests: `spl-auth-replica-resume.tst.sh` cases 15 and 16,
+  `spawn-agents/tests/test-restore.sh` case 7,
+  `test-agent-identity-restore.sh` case 9, `spl-auth-replica.tst.sh` 12j.
+- `changed=no` (the same login, with or without its renewal token or a
+  metadata key, the same expiry, or nothing taken): the shell action alone,
   with `AUTH_REPLICA_CHANGED=0`. It restarts only seats stuck on the login
   or the usage-limit screen, so an unchanged login with healthy seats
   restarts nothing.

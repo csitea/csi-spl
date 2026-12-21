@@ -544,8 +544,9 @@ _lc_kill() {  # SIG PID - as the pid's owner when that is another user
 
 _lc_restore() {
   local ids="$1" out rc
-  if [[ -n "${LOGIN_RESTORE_CMD:-}" ]]; then out="$(IDENTITY_RESTORE_IDS="$ids" DRY_RUN=0 bash -c "$LOGIN_RESTORE_CMD" 2>&1)"; rc=$?
-  else out="$(IDENTITY_RESTORE_IDS="$ids" DRY_RUN=0 IDENTITY_RESTORE_PAUSE="${LOGIN_RESTORE_PAUSE:-3}" do_spl_agent_identity_restore 2>&1)"; rc=$?; fi
+  local cause="login-check, which restarted this seat stuck on the login or usage-limit screen"
+  if [[ -n "${LOGIN_RESTORE_CMD:-}" ]]; then out="$(IDENTITY_RESTORE_IDS="$ids" IDENTITY_RESTORE_CAUSE="$cause" DRY_RUN=0 bash -c "$LOGIN_RESTORE_CMD" 2>&1)"; rc=$?
+  else out="$(IDENTITY_RESTORE_IDS="$ids" IDENTITY_RESTORE_CAUSE="$cause" DRY_RUN=0 IDENTITY_RESTORE_PAUSE="${LOGIN_RESTORE_PAUSE:-3}" do_spl_agent_identity_restore 2>&1)"; rc=$?; fi
   printf '%s\n' "$out" | sed 's/^/  restore: /'
   LC_RESTORED=$((LC_RESTORED + $(grep -c '^STARTED ' <<<"$out")))
   (( rc == 0 )) || { LC_FAILED=$((LC_FAILED + 1)); LC_NOTE+=("the restore of $ids exited $rc"); }

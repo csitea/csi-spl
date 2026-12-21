@@ -24336,6 +24336,99 @@
         ]
       }
     },
+    "/v1/topics/{task_id}/issues/move": {
+      "post": {
+        "operationId": "postTopicsByTaskIdIssuesMove",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "description": "the old topic (the one re-incarnated)",
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "The new topic. Contract: csi-spl-doc/specs/039-spool-issues/contracts/issues-v1.md §2.3.",
+                "properties": {
+                  "to": {
+                    "description": "the new topic's task id, or a /t/<id> link to it; its opening post must link /t/<old>",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "to"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Each moved issue also goes out as an issue update frame. Contract: csi-spl-doc/specs/039-spool-issues/contracts/issues-v1.md §2.3; spec 034 re-incarnate (SPL-8900).",
+                  "properties": {
+                    "loops_moved": {
+                      "description": "the old topic's loops moved to the new topic",
+                      "type": "integer"
+                    },
+                    "moved": {
+                      "description": "the moved issues' keys",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "to": {
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "moved",
+                    "loops_moved",
+                    "to"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK: the old topic's open issues (not done, not diss) now link the new topic in place of the old one, then its loops moved after the new topic's own; a second move answers moved []"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Conflict: target_not_live (the new topic is archived) or not_reincarnation (its opening post does not link /t/<old>)"
+          }
+        },
+        "summary": "Move a topic's open issues and its loops to its re-incarnation (spec 034, SPL-8900); issue writers (notes.send + topics.manage) who may read both topics; same_topic 400",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
     "/v1/topics/{task_id}/labels": {
       "get": {
         "description": "A member session and the topic's read door; no issues.edit needed (a role that cannot change a label still reads it). 404 as for a missing id when there is no member session or the caller cannot read the topic. Contract: csi-spl-doc/specs/187-scheduled-tasks-activities/spec.md §4.3.1 (SPL-7560).",

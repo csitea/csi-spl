@@ -85,8 +85,8 @@ describe('issues column widths', () => {
     const grips = readFileSync(join(SRC, 'composables/useIssueColumnGrips.ts'), 'utf8')
     assert.match(vue, /useIssueColumnGrips\(/)
     assert.match(grips, /lastGripDown\.col === col && now - lastGripDown\.at < 400\)[\s\S]{0,80}void fitColumn\(col\)/)
-    assert.match(vue, /@keydown\.alt\.left="onGripKey\(\$event, c\.col\)"/)
-    assert.match(vue, /@keydown\.alt\.right="onGripKey\(\$event, c\.col\)"/)
+    assert.match(vue, /@keydown\.alt\.exact\.left="onGripKey\(\$event, c\.col\)"/)
+    assert.match(vue, /@keydown\.alt\.exact\.right="onGripKey\(\$event, c\.col\)"/)
     assert.match(vue, /:class="colWidthClasses\(colWidths\)" :style="colWidthVars\(colWidths\)"/)
     for (const col of ISSUES_COLW_COLS) {
       assert.match(vue, new RegExp(`\\.issues-table\\.issues-w-${col} \\[data-col="${col}"\\] \\{ width: var\\(--iw-${col}\\)`), col)

@@ -279,7 +279,7 @@ last order whould be the current one".
 - **Reset.** "Reset column order", on the title row beside Clear filters,
   shows only while the order is not the default one; it stores null (the
   sheet's own order). Clear filters does not touch the order.
-- Code: `utils/issues-colorder.mjs`, `composables/useIssueColumnOrder.ts`,
+- Code: `utils/issues-colorder.ts`, `composables/useIssueColumnOrder.ts`,
   `pages/issues.vue`; hub `internal/auth/issues_col_order.go`. Tests:
   `tests/unit/issues-colorder.test.mjs`, `tests/e2e/issues-col-order.test.mjs`
   (O0..O7), `internal/auth/issues_col_order_test.go`.

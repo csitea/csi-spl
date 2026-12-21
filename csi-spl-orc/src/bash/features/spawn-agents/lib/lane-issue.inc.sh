@@ -38,6 +38,16 @@ li_key_from_brief() {
   wr_first_capture "$1" "^[-*_ >]*Issue[*_ ]*:[*_\` ]*(${LI_KEY_RE})([^0-9].*)?\$"
 }
 
+# The line do_spl_spawn_enqueue writes under the `Issue: <KEY>` it filed for a
+# queued row (SPL-8780): `Issue-Filed: at the enqueue[, topic <uuid>]`. The key
+# is then the lane's own issue, as if the placement had filed it, not another
+# lane's it was placed on. li_filed_at_enqueue FILE: 0 when it is there;
+# li_filed_topic FILE -> the topic the issue links (none: the default one).
+li_filed_at_enqueue() { grep -qE '^Issue-Filed: at the enqueue(,|$)' "${1:-/dev/null}" 2>/dev/null; }
+li_filed_topic() {
+  sed -nE 's/^Issue-Filed: at the enqueue, topic ([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$/\1/p' "${1:-/dev/null}" 2>/dev/null | sed -n 1p
+}
+
 # li_discussion_from_brief FILE -> the discussion the brief names (spec 153
 # 3.20, SPL-4797; owner HUM-10, t1 0c2d08a2 msg e7009f10): a `Discussion:` line
 # wherever it is in the file (a full uuid anywhere on it, or 8 hex right after

@@ -68,6 +68,9 @@ card. Then the filing desk posts the key in the topic
   announces. That note names the lane's box and the dispatcher who asked
   (SPL-7922), so it does not read as a post of that box's own role seat:
   `**In progress** (lane <id>@<box>, asked by <id>@<box>, since <HH:MM>Z): tracked as **SPL-n**: <title>.`
+- a row's issue filed at its enqueue (0.3.1), where no lane exists yet:
+  `**Planned, not built yet.** Tracked as **SPL-n**: <title> (queued; its lane starts when a box has room).`
+  Its placement then posts the first form.
 - a discussion's first answer (0), where nothing is built yet:
   `**Planned, not built yet.** Tracked as **SPL-n**: <title> (lane <id>).`
 
@@ -168,6 +171,44 @@ lane, owner msg 52da8fbb). Code: `li_epic_spec`, `li_brief_epic_spec`,
 `li_epic_closed`, `li_brief_epic_closed` in
 `spawn-agents/lib/lane-issue.inc.sh`; `spl_lane_issue_guard`;
 `spl_issue_create_epic_spec`.
+
+### 0.3.1 A queued row has its issue from the enqueue on (SPL-8780)
+
+Owner HUM-10, t1 topic 2d3c710f, msg e46258bd ("there are quite a lot of lanes
+without issues") and msg 03e81620 ("and this is unacceptable , a lane should
+not start without an issue , which should be at least spec creation issue").
+Before, the placement filed the issue, so a row had none for as long as it
+waited in line. Now `do_spl_spawn_enqueue` with `SPAWN_PLACE` files it, after
+its other checks and before the hub's queue op:
+
+- **A brief with an `Issue: <KEY>` line** keeps it; nothing is filed.
+- **A brief with none** gets one issue (`LANE_ISSUE_OP=enqueue ./run -a
+  do_spl_lane_issue`): status `todo`, the title its `Issue-Note: ... ("<title>")`
+  line quotes, else its heading; its epic, spec, `Class:`, `Priority:` and
+  discussion. A `specs_and_docs` brief whose title says it writes a spec is
+  titled `Spec creation: ...`. No lane exists yet, so no assignee is sent and
+  the hub gives the issue its reporter, the filing desk, until the placement
+  hands it to the lane.
+- **The key is recorded** on the hub row (`issue_key`, what the Lanes page
+  reads) and in the brief, as `Issue: <KEY>` and
+  `Issue-Filed: at the enqueue, topic <uuid>`. The second line says the key is
+  the lane's own issue, not one it reviews or shares.
+- **It cannot be filed** (no epic or spec, the hub refuses, no brief on this
+  box): one line `FATAL ask not queued: no queued row without an issue ...`,
+  nothing is queued and the brief is as it was.
+- **Queued again**: the ask keeps its key, also when its brief was written
+  again without it. Two enqueues at once file one issue (a lock on the briefs
+  dir, `.issue.lock`).
+- **The placer** files none for a row with a key: it writes the row's key into
+  a brief that lacks it before the launch. Only a row queued before this rule
+  is still filed at its placement (1.1).
+
+Rows queued before the rule: `./run -a do_spl_spawn_queue_issue_backfill` prints
+one line per row (`WOULD FILE`, `WOULD RECORD`, `CANNOT` with the reason);
+`DRY_RUN=0` files them, on the box of the dispatch holder. The rows keep their
+place in line. Code: `spl-spawn-queue-issue.func.sh`,
+`spl-spawn-queue-issue-backfill.func.sh`, `spl-lane-issue-enqueue.func.sh`; tests `spl-spawn-queue-issue.tst.sh`,
+`spl-lane-issue.tst.sh`.
 
 <a id="ws-doc-52d5f8b6-62a6-4b1e-9fb5-d42ddd9cf96f"></a>
 ### 0.4 A signed plan files its rows (spec 153 3.22.5, row Q12)

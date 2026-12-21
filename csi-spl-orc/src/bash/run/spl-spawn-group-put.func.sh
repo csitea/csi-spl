@@ -308,7 +308,7 @@ spl_spawn_group_put_ask() {  # HOLDER STATE ASK_ID
 spl_spawn_group_enqueue() {  # HOLDER STATE ASK_ID
   local r
   r="$(jq -c --arg i "$3" '.rows[] | select(.ask_id == $i)' <<<"$2")"
-  spl_spawn_q_enqueue "$3" "$1" "$(jq -r .place <<<"$r")" "$(jq -r .class <<<"$r")" "$(jq -r '.urgent // 0' <<<"$r")" "$(jq -r '.bypass // ""' <<<"$r")"
+  SPAWN_Q_ROW_KEY="$(jq -r '.issue // ""' <<<"$r")" spl_spawn_q_enqueue "$3" "$1" "$(jq -r .place <<<"$r")" "$(jq -r .class <<<"$r")" "$(jq -r '.urgent // 0' <<<"$r")" "$(jq -r '.bypass // ""' <<<"$r")"
 }
 
 # The backstop (do_spl_epic_stall_check): a group with waiting rows and fewer

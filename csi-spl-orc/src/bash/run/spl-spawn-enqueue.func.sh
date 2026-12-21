@@ -13,10 +13,20 @@
 # @description queue places by class and the placer keeps the bands of the live
 # @description lanes; the rule's one home is
 # @description csi-spl-doc/doc/md/fleet-rules-index.md.
+# @description No queued row without an issue (SPL-8780; owner HUM-10, t1
+# @description 2d3c710f msg 03e81620): a SPAWN_PLACE brief with no `Issue:` key
+# @description gets its issue filed here, before the row is queued (status todo,
+# @description held by the filing desk until the lane is placed; title from its
+# @description `Issue-Note: ("...")`, else its heading; its epic, spec, class,
+# @description priority and discussion), and the key is written into the brief
+# @description and onto the row; the placement links it and files none. An issue
+# @description that cannot be filed refuses the ask (one FATAL line, nothing
+# @description queued, the brief as it was). An ask queued again keeps its key.
+# @description Rows queued before this: do_spl_spawn_queue_issue_backfill.
 # @description A SPAWN_PLACE brief with no `Issue:` key names a spec folder on
 # @description origin/master (`Spec:` line) and its epic (`Epic: SPL-<n>`, or
 # @description the spec's pin), or the ask is not queued (one FATAL line): the
-# @description placer would file its issue, and there is no issue without an
+# @description enqueue files its issue, and there is no issue without an
 # @description epic and a git spec (owner HUM-10, t1 7a98c2d1 msg 5863d0d6).
 # @description An epic that is done, diss or archived on the hub refuses the
 # @description ask the same way (SPL-2508): the hub would refuse the lane's
@@ -289,6 +299,11 @@ spl_spawn_q_enqueue_op() {  # ID BY PLACE CLASS FLAG BYPASS_MSG [BRIEF]
   [[ -n "${7:-}" ]] || { spl_spawn_q_op queue "$1" "$2" "" "$3" "$4" "$5" "$6"; return; }
   spl_spawn_q_op queue "$1" "$2" "" "$3" "$4" "$5" "$6" "$key" "$7" || rc=$?
   (( rc == 1 )) || return "$rc"
+  if [[ -n "$key" ]]; then  # SPL-8780: a refused blob must not cost the row its issue
+    do_log "WARN ask ${1:0:8}: the hub did not take its issue key with its brief blob: trying the key alone" >&2
+    rc=0; spl_spawn_q_op queue "$1" "$2" "" "$3" "$4" "$5" "$6" "$key" || rc=$?
+    (( rc == 1 )) || return "$rc"
+  fi
   do_log "WARN ask ${1:0:8}: the hub did not take its issue key and brief blob: queued without them (a placer on another box cannot read the brief)" >&2
   spl_spawn_q_op queue "$1" "$2" "" "$3" "$4" "$5" "$6"
 }
@@ -323,7 +338,7 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
     do_log "INFO ask ${id:0:8} is a $class review seat ($place): queued as feature + bypass on the review-seat GO ${bymsg:0:8} (SPL-5638)" >&2
     class=feature
   fi
-  if [[ -n "$place" ]]; then  # the placer files the lane's issue from this brief: refuse it here, not at placement
+  if [[ -n "$place" ]]; then  # the lane's issue is filed from this brief, below (SPL-8780)
     . "$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh" >&2 || return 1
     declare -F spl_spawn_place_brief >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
     local unpin; unpin="$(SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" spl_spawn_place_pin_unknown "$place")" &&
@@ -336,8 +351,9 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
     [[ "$closed" != *$'\t'auto-closed ]] || { spl_spawn_q_enqueue_reopen "$brief" "${place#*:}" "${closed%$'\t'auto-closed}"; closed=""; }
     [[ -z "$closed" ]] || { do_log "FATAL ask not queued: $closed" >&2; return 1; }
     [[ -z "$brief" ]] || spl_spawn_q_enqueue_links "$id" "$brief" || return 1
-    spl_spawn_q_enqueue_after "$id" "$place" "$brief" || return 1  # spec 157 4.2: the dependent row
-    [[ -z "$brief" ]] || spl_spawn_q_enqueue_shared "$id" "$brief"  # SPL-6167
+    # After:, Issue-Role: and the row's issue (SPL-8780), under one lock, all or nothing
+    declare -F spl_spawn_q_enqueue_brief >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-queue-issue.func.sh"
+    spl_spawn_q_issue_load && spl_spawn_q_issue_locked spl_spawn_q_enqueue_brief "$id" "$by" "$place" "$brief" || return 1
   fi
   if (( ${SPL_SPAWN_Q_DRY:-0} )); then  # before the queue op: no row, no issue key, no brief blob (SPL-8520) on the hub
     spl_spawn_q_enqueue_dry "$id" "$by" "$place" "$class" "$flag" "$bymsg"
@@ -391,8 +407,8 @@ spl_spawn_q_enqueue_dry() {  # ID BY PLACE CLASS FLAG BYPASS_MSG
 # kinds (SPAWN_PLACE_CNF, as the mistral check reads them). SPAWN_HEADER_CHECK
 # =refuse refuses the ask with its one FATAL line naming every missing field;
 # warn, the default until the dispatcher's GO (on 2026-12-02 28 of the 48
-# queued briefs lacked a field, 27 of them only Issue:, whose issue the placer
-# files), logs one WARN and queues; off skips it.
+# queued briefs lacked a field, 27 of them only Issue:, whose issue the enqueue
+# files since SPL-8780), logs one WARN and queues; off skips it.
 spl_spawn_q_enqueue_header() {  # BRIEF
   local mode="${SPAWN_HEADER_CHECK:-warn}" cnf out
   [[ "$mode" =~ ^(warn|refuse|off)$ ]] || { do_log "FATAL SPAWN_HEADER_CHECK must be warn, refuse or off, got '$mode'" >&2; return 1; }
@@ -441,7 +457,7 @@ spl_spawn_q_enqueue_shared() {  # ID BRIEF
   declare -F spl_lane_mix_brief_kind >/dev/null || source "$PROJ_PATH/src/bash/run/spl-lane-mix.func.sh"
   [[ -n "$kind" ]] || kind="$(spl_lane_mix_brief_kind "$brief")"
   [[ "$kind" == specs_and_docs ]] || return 0
-  key="$(li_key_from_brief "$brief")" || return 0
+  key="$(li_key_from_brief "$brief")" && ! li_filed_at_enqueue "$brief" || return 0  # SPL-8780: a key filed for this row is its own
   ! grep -qiE '^[-*_ >]*Issue[- ]Role[*_ ]*:' "$brief" || return 0
   if (( ${SPL_SPAWN_Q_DRY:-0} )); then
     do_log "DRY_RUN ask ${1:0:8}: would read the card of $key and write Issue-Role: shared into $brief (SPL-6167)" >&2

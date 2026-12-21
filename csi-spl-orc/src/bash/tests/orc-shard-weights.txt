@@ -524,6 +524,7 @@ spl-spawn-fill.tst.sh 10
 spl-spawn-group.tst.sh 50
 spl-spawn-place-argmax.tst.sh 2
 spl-spawn-place-supply.tst.sh 1
+spl-spawn-queue-issue.tst.sh 16
 spl-spawn-queue.tst.sh 246
 spl-spawn-review-notify.tst.sh 12
 spl-spawn-share.tst.sh 1

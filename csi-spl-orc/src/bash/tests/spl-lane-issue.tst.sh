@@ -1221,5 +1221,50 @@ else
   fail "spec 195 T9 control (rc=$rc): $(head -6 "$T/sm3.md.create" 2>&1)"
 fi
 
+# SPL-8780: LANE_ISSUE_OP=enqueue files a queued row's issue before any lane
+# exists; the placement then takes that issue as if it had filed it.
+eq_brief() {  # FILE KIND HEADING [extra line]
+  printf '# %s\n\nOwner HUM-10, t1 topic 5ea2e615-ca23-451f-9fea-e1b87c369476: "make it red".\nClass: bug\nKind: %s\nPriority: 2\nSpec: csi-spl-doc/specs/135-work-process\nEpic: SPL-1\n%s\n## Task\nPaint it.\n' \
+    "$3" "$2" "${4:+$4$'\n'}" >"$1"
+}
+eq_run() { run AGENT_ID=c-002 LANE_ISSUE_OP=enqueue LANE_ISSUE_PLACEMENT=claude:red-widget BRIEF="$T/eq.md" "$@"; }
+eq_brief "$T/eq.md" simple_coding "Lane brief: make the widget red"; cp "$T/eq.md" "$T/eq.before"
+eq_run
+[[ $rc -eq 0 && ! -s "$T/calls.log" ]] && grep -q "OK DRY_RUN the queued row red-widget -> a new issue (todo)" "$T/o" &&
+  pass "enqueue: a dry run plans the issue, no hub call" || fail "enqueue dry (rc=$rc): $(cat "$T/o" "$T/calls.log")"
+eq_run DRY_RUN=0 DESC_COPY="$T/eqd"
+line="$(grep '^create|' "$T/calls.log")"
+[[ $rc -eq 0 && "$line" == "create|--title|Lane brief: make the widget red|--description-file|"*"|--status|todo|--labels|bug|--priority|2|--epic|SPL-1|" ]] &&
+  pass "enqueue: files one todo issue under the brief's epic, class and priority, no lane assigned" || fail "enqueue create (rc=$rc): $line $(cat "$T/o")"
+grep -qx $'issue-filed\tSPL-42\t5ea2e615-ca23-451f-9fea-e1b87c369476' "$T/o" && pass "... prints issue-filed, the key and its topic for the enqueue" || fail "enqueue result: $(cat "$T/o")"
+grep -q '^post|5ea2e615-ca23-451f-9fea-e1b87c369476|0|\*\*Planned, not built yet.\*\* Tracked as \*\*SPL-42\*\*' "$T/calls.log" && ! grep -q 'In progress' "$T/calls.log" &&
+  pass "... its topic is told Planned, never In progress" || fail "enqueue post: $(cat "$T/calls.log")"
+grep -qx -- '- Queued as: claude:red-widget, by c-002' "$T/eqd.create" && ! grep -q 'Lane: c-' "$T/eqd.create" && cmp -s "$T/eq.md" "$T/eq.before" && [[ ! -e "$S/c-002/lifetime/issue" ]] &&
+  pass "... the description names the row, not a lane; the brief and the dispatcher's own files are untouched" || fail "enqueue desc: $(cat "$T/eqd.create")"
+eq_brief "$T/eq.md" simple_coding "Lane brief: x" 'Issue-Note: the spawn files it ("red widget (again)"); cite the new key'
+eq_run DRY_RUN=0
+grep -q '^create|--title|red widget (again)|' "$T/calls.log" && pass "enqueue: the title is the one Issue-Note: quotes" || fail "enqueue note title: $(head -1 "$T/calls.log")"
+eq_brief "$T/eq.md" specs_and_docs "Lane brief: write a spec for red widgets"
+eq_run DRY_RUN=0
+grep -q '^create|--title|Spec creation: Lane brief: write a spec for red widgets|' "$T/calls.log" &&
+  pass "enqueue: a brief that writes a spec gets a spec creation issue" || fail "enqueue spec title: $(head -1 "$T/calls.log")"
+eq_brief "$T/eq.md" simple_coding "Lane brief: x"; sed -i '/^Epic:/d' "$T/eq.md"
+eq_run DRY_RUN=0
+[[ $rc -ne 0 ]] && ! grep -q '^create' "$T/calls.log" && grep -q FATAL "$T/o" && ! grep -q '^issue-filed' "$T/o" &&
+  pass "enqueue: no epic is refused, nothing filed" || fail "enqueue no epic (rc=$rc): $(cat "$T/o" "$T/calls.log")"
+
+# the placement of that row: the key was filed for it, by the desk c-002
+eq_brief "$T/eq.md" simple_coding "Lane brief: make the widget red" $'Issue: SPL-42\nIssue-Filed: at the enqueue, topic 5ea2e615-ca23-451f-9fea-e1b87c369476'
+rm -rf "$S/c-123/lifetime"; mkdir -p "$S/c-123/lifetime"; cp "$T/eq.md" "$S/c-123/lifetime/brief.md"
+unstarted='{"op": "get", "result": {"issue": {"key": "SPL-42", "status": "todo", "assignee": "c-002@box-a", "created_by": "c-002"}}}'
+runrep c-002  # the desk is live: any other issue it holds stays with it
+run AGENT_ID=c-123 BRIEF="$S/c-123/lifetime/brief.md" ISSUE_GET="$unstarted" DRY_RUN=0
+[[ $rc -eq 0 && "$(cat "$S/c-123/lifetime/issue" 2>/dev/null)" == SPL-42 ]] && ! grep -q '^create' "$T/calls.log" && grep -q '^update|.*--assignee|c-123|' "$T/calls.log" &&
+  pass "placement of a row filed at the enqueue: no second issue, the lane takes SPL-42 from the desk" || fail "placement (rc=$rc): $(cat "$T/o" "$T/calls.log")"
+grep -q '^post|5ea2e615-ca23-451f-9fea-e1b87c369476|0|\*\*In progress\*\* (lane c-123' "$T/calls.log" &&
+  pass "... and its topic is told In progress" || fail "placement post: $(cat "$T/calls.log")"
+run AGENT_ID=c-123 BRIEF="$S/c-123/lifetime/brief.md" ISSUE_GET="${unstarted/todo/wip}" DRY_RUN=0
+[[ $rc -eq 0 ]] && no_assignee_write && pass "... CONTROL: the same issue in work (wip) stays with its live holder" || fail "placement control (rc=$rc): $(cat "$T/calls.log")"
+
 echo "spl-lane-issue: $fails failure(s)"
 exit "$fails"

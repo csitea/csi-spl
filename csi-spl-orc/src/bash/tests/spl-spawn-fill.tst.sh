@@ -357,6 +357,13 @@ out="$(hub10 SPOOL_MIRROR_LOCAL=1)"
 [[ "$out" == "open=0 link=0" && "$(tr '\n' ' ' <"$T/hub10.log")" == "send mirror=1 issue mirror=unset " ]] &&
   pass "topic: a caller's SPOOL_MIRROR_LOCAL=1 does not reach the link" || fail "inherited mirror: $out | $(cat "$T/hub10.log")"
 
+# 14. SPL-8780: an issue filed at an enqueue is on its row's issue_key, not in the summary
+mkdir -p "$T/hub-14"
+jq -c '[.[] | select(.state == "done")] | .[0].issue_key = "SPL-3"' "$T/hub/main.json" >"$T/hub-14/main.json"
+out="$(fill SPAWN_FILL_MAX=10 HUB_DIR="$T/hub-14" LANES="$LANES_BUG_OVER")"
+grep -q '^PLAN would queue SPL-2 ' <<<"$out" && ! grep -q '^PLAN would queue SPL-3 ' <<<"$out" &&
+  pass "14. an issue only an ask's issue_key names is not queued a second time (CONTROL: SPL-2 is planned)" || fail "14. issue_key: $out"
+
 # 13. a set plan passes the queue gate (spec 153 Q8, owner H4 A) --------------------
 # A queued row is in the hub. Only an issue a person set to priority 1 or 2
 # passes; a bug at its class default 2 (issue_prio_default.go) does not.

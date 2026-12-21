@@ -57,8 +57,9 @@ spl_spawn_reviewer_set() {  # ID PLACEMENT VALUE
   local place="$2" val="$3" brief key out rc=0
   spl_spawn_reviewer_seat "$place" || return 0
   declare -F spl_spawn_place_brief >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
-  declare -F li_key_from_brief >/dev/null || . "$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh" >&2
+  declare -F li_filed_at_enqueue >/dev/null || . "$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh" >&2
   brief="$(SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" spl_spawn_place_brief "${place#*:}")"
+  ! li_filed_at_enqueue "$brief" || return 0  # SPL-8780: the seat's own issue, not the one it reviews
   key="$(li_key_from_brief "$brief" 2>/dev/null)" ||
     { do_log "WARN ask ${1:0:8}: R7 seat $place has no brief with an Issue: line here: no reviewer set" >&2; return 0; }
   out="$(spl_spawn_reviewer_write "$key" "$val" 2>&1)" || rc=$?

@@ -253,7 +253,7 @@ spl_reflection_wip_read() { cat "$T/wip.json"; }
 spl_reflection_lanes_read() { cat "${LANES_JSON:-$T/lanes.json}"; }
 spl_reflection_asks_read() { cat "$T/asks.json"; }
 spl_spawn_q_init() { LANE_FLEET=main ASKS_BOX=box-a; }
-spl_asks_hub() { echo "hub $*" >>"$STUB_LOG"; }
+spl_asks_hub() { echo "hub $*" >>"$STUB_LOG"; [[ "$1" != list ]] || echo "{\"asks\": []}"; }
 spl_asks_discussion_ok() { :; }
 spl_asks_by() { echo c-001@box-a; }
 spl_asks_holder() { echo c-001@box-a; }

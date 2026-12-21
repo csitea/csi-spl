@@ -18,7 +18,8 @@
 #      launches the row
 #   4. a blob whose bytes do not hash to the row's brief_sha is refused: one
 #      WARN line, no file written, the row held as before
-#   5. a brief already here is never overwritten by the fetch
+#   5. a brief already here is never overwritten by the fetch; one that names
+#      no issue gains the row's key (SPL-8780)
 #   6. a hub or desk binary without --issue/--brief: the enqueue WARNs and
 #      queues the row without them (never a lost row)
 #------------------------------------------------------------------------------
@@ -251,8 +252,9 @@ brief box-b near-row
 queue box-b "$B3" near-row 3600
 echo "box-a's own copy" >"$T/box-a/briefs/near-row.md"
 out="$(tick box-a LAUNCH_ID=c-904 2>&1)"
-[[ "$(cat "$T/box-a/briefs/near-row.md")" == "box-a's own copy" ]] && ! grep -q "near-row.md came from the hub" <<<"$out" &&
-  pass "5. a brief already in box-a's briefs dir is left as it is" || fail "5. overwrite: $(cat "$T/box-a/briefs/near-row.md")"
+# (SPL-8780: the placer adds the row's Issue: key to a copy that names none, so the row launches)
+[[ "$(head -2 "$T/box-a/briefs/near-row.md")" == "box-a's own copy"$'\nIssue: SPL-8520' ]] && ! grep -q "near-row.md came from the hub" <<<"$out" &&
+  pass "5. a brief already in box-a's briefs dir is kept; it only gains the row's Issue: key" || fail "5. overwrite: $(cat "$T/box-a/briefs/near-row.md")"
 
 # 6. an old hub or desk binary: queued without the two fields ---------------
 brief box-b old-row

@@ -1743,6 +1743,8 @@ spl_spawn_place_take() {  # HOLDER HEAD
   place="$(jq -r '.placement // ""' <<<"$2")"
   mapfile -t ps < <(spl_spawn_place_slug "${place#*:}")
   spl_spawn_place_brief_r "${place#*:}"; brief="$REPLY"
+  declare -F spl_spawn_q_issue_reuse >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-queue-issue.func.sh"
+  [[ -z "$place" || -z "$brief" ]] || spl_spawn_q_issue_reuse "$2" "$brief"  # SPL-8780: the row's issue, never a second one
   [[ -z "$place" || -z "$brief" ]] || closed="$(spl_spawn_place_epic_closed "$brief")"
   [[ "$closed" != *$'\t'auto-closed ]] || closed="$(spl_spawn_place_reopen "$brief" "${place#*:}" "${closed%$'\t'auto-closed}")"
   [[ -n "$closed" || -z "$place" || -z "$brief" ]] || closed="$(spl_spawn_place_origin_closed "$brief")"

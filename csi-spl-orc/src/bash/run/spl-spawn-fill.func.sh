@@ -209,7 +209,7 @@ spl_spawn_fill_classes() {  # SHARE PHASE
 
 # What is held already, as JSON {lanes: [ids], keys: [keys]}: the live lanes
 # (the share's lane list), the keys of this box's live lanes (li_key_of_agent)
-# and every key an ask summary names (open, queued, or closed this week).
+# and every key an ask summary names or an ask carries (SPL-8780) (open, queued, or closed this week).
 spl_spawn_fill_held() {  # SHARE
   local ids keys='' id asks
   ids="$(jq -c '[.lanes[].id | sub("@.*"; "")]' <<<"$1")"
@@ -217,7 +217,7 @@ spl_spawn_fill_held() {  # SHARE
   while IFS= read -r id; do
     keys+="$(li_key_of_agent "$SPOOL_ROOT" "$id" 2>/dev/null) "
   done < <(jq -r --arg b "$ASKS_BOX" '.lanes[].id | select(endswith("@" + $b)) | sub("@.*"; "")' <<<"$1")
-  asks="$(spl_asks_hub list --fleet "$LANE_FLEET" --role orch --all 2>/dev/null | jq -r '[.asks[]? | .summary // ""] | join("\n")' 2>/dev/null)"
+  asks="$(spl_asks_hub list --fleet "$LANE_FLEET" --role orch --all 2>/dev/null | jq -r '[.asks[]? | (.summary // "") + " " + (.issue_key // "")] | join("\n")' 2>/dev/null)"
   keys+="$(grep -oE '\b[A-Z]{2,10}-[0-9]+\b' <<<"$asks" | tr '\n' ' ')"
   jq -n -c --argjson l "$ids" --arg k "$keys" '{lanes: $l, keys: ($k | split(" ") | map(select(length > 0)) | unique)}'
 }

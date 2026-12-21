@@ -31,6 +31,11 @@
 # @description     topic); the hub will refuse a new issue without them (step 2).
 # @description     A brief line `Kind: answer` (or LANE_ISSUE_ANSWER=1) labels
 # @description     a filed issue `answer`: an evaluation or an answer to the owner.
+# @description   LANE_ISSUE_OP=enqueue (do_spl_spawn_enqueue, SPL-8780): files
+# @description     the issue of a queued row's BRIEF before any lane exists:
+# @description     status todo, held by the filing desk until the lane is
+# @description     placed (spl-lane-issue-enqueue.func.sh). AGENT_ID is the
+# @description     dispatcher who queues it.
 # @description   LANE_ISSUE_OP=discussion (whoever takes a discussion, at its
 # @description     first answer; owner Q1A, spec 135 section 9): files the
 # @description     discussion's issue, status eval, assignee AGENT_ID, title
@@ -126,10 +131,11 @@
 # @description Landing moves the issue on (the landed-fix rule: a commit on
 # @description master that cites the key). Dry run unless DRY_RUN=0.
 # @param AGENT_ID (required) - the lane's spool id, e.g. c-123
-# @param LANE_ISSUE_OP (optional) - place (default) | discussion | end | assign | seat
+# @param LANE_ISSUE_OP (optional) - place (default) | enqueue | discussion | end | assign | seat
 # @param LANE_ISSUE_SEAT_TRIES (optional, seat) - assign tries on a desk that scans the fleet root, default 4
 # @param LANE_ISSUE_SEAT_WAIT (optional, seat) - seconds between those tries, default 8
-# @param BRIEF (optional, place) - the brief file; default <spool root>/<id>/lifetime/brief.md
+# @param LANE_ISSUE_PLACEMENT (needed, enqueue) - the queued row's <vendor>:<slug>
+# @param BRIEF (optional, place; needed, enqueue) - the brief file; default <spool root>/<id>/lifetime/brief.md
 # @param LANE_ISSUE_KEY (optional) - place: an existing key to link, e.g. SPL-123; default the brief's Issue: line. end and assign take the lane's own key only: a different key is refused, nothing changed (SPL-8479; another issue: do_spl_issue_update ISSUE_REF=<key>)
 # @param LANE_ISSUE_SPEC (place: default the brief's; needed, discussion) - the spec folder, csi-spl-doc/specs/NNN-<slug>, on origin/master
 # @param LANE_ISSUE_EPIC (optional, place/discussion) - the level-1 epic key; default the brief's Epic: line, the spec's pin, the hub's "Spec NNN - ..." epic
@@ -158,11 +164,12 @@
 # @example AGENT_ID=c-123 LANE_ISSUE_OP=end LANE_ISSUE_STATUS=done LANE_APPLIED_EVIDENCE='owner=<uuid> accepted=<uuid>' DRY_RUN=0 ./run -a do_spl_lane_issue
 #------------------------------------------------------------------------------
 do_spl_lane_issue() {
+  declare -F spl_lane_issue_title >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-issue-enqueue.func.sh"
   # shellcheck source=../features/spawn-agents/lib/lane-issue.inc.sh
   . "$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh" || return 1
   local root="${SPOOL_ROOT:-/var/spool-hub}" id="${AGENT_ID:-}" op="${LANE_ISSUE_OP:-place}" dry=1
   [[ "$id" =~ ^[A-Za-z]{1,3}-[0-9]{2,5}$ ]] || { do_log "FATAL AGENT_ID must be a lane's spool id like c-123, got: '$id'"; return 1; }
-  [[ "$op" =~ ^(place|discussion|end|assign|seat)$ ]] || { do_log "FATAL LANE_ISSUE_OP must be place, discussion, end, assign or seat, got: '$op'"; return 1; }
+  [[ "$op" =~ ^(place|enqueue|discussion|end|assign|seat)$ ]] || { do_log "FATAL LANE_ISSUE_OP must be place, enqueue, discussion, end, assign or seat, got: '$op'"; return 1; }
   [[ "${LANE_ISSUE_STATUS:-}" == paused ]] && LANE_ISSUE_STATUS=onhold # SPL-6895: paused is onhold's alias, local and remote ends alike
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   SLI_LIFE="$(spl_lane_issue_life "$root" "$id")"
@@ -252,7 +259,7 @@ spl_lane_issue_ws() {
   local root="$1" id="$2" op="$3" t="" row rc=0
   SLI_WS="" SLI_WS_ROW=""
   case "$op" in
-    place) t="$(wr_tenant_of_brief "${BRIEF:-$root/$id/lifetime/brief.md}")" ;;
+    place|enqueue) t="$(wr_tenant_of_brief "${BRIEF:-$root/$id/lifetime/brief.md}")" ;;
     end|assign|seat) [[ -s "$SLI_LIFE/issue-tenant" ]] && t="$(cut -f1 "$SLI_LIFE/issue-tenant" | sed -n 1p)" ;;
   esac
   [[ -n "$t" ]] || return 0
@@ -354,6 +361,10 @@ spl_lane_issue_hub() {
 # comment.
 spl_lane_issue_assign() {
   local out rc=0
+  if [[ -n "${SLI_ROW:-}" ]]; then  # SPL-8780: a queued row has no lane yet: the hub's reporter holds the issue
+    out="$(RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub "$@" 2>&1)" || { do_log "FATAL spool issue $1 for the queued row $SLI_ROW: $out" >&2; return 1; }
+    printf '%s\n' "$out"; return 0
+  fi
   (( SLI_DRY )) && { spl_lane_issue_hub "$@" --assignee "$id"; return; }
   out="$(RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub "$@" --assignee "$id" 2>&1)" || rc=$?
   if (( rc != 0 )) && [[ "$out" == *bad_assignee* ]]; then
@@ -392,17 +403,23 @@ spl_lane_issue_assign_pending() {
   rm -f "$p"; do_log "OK $key is assigned to $2"
 }
 
-# spl_lane_issue_assignee_of: the assignee of the issue in a spool issue
-# answer on stdin (its last JSON line); "" when there is none or it does not parse.
+# spl_lane_issue_assignee_of [unstarted]: the assignee of the issue in a spool
+# issue answer on stdin (its last JSON line); "" when there is none or it does
+# not parse. `unstarted`: also "" for an issue still todo with its reporter,
+# which nobody has started (filed at the enqueue, SPL-8780).
 spl_lane_issue_assignee_of() {
   python3 -c '
 import json, sys
 j = [l for l in sys.stdin.read().splitlines() if l.startswith("{")]
 try:
     r = json.loads(j[-1]).get("result") or {}
-    print((r.get("issue", r) or {}).get("assignee") or "")
+    i = r.get("issue", r) or {}
+    a = i.get("assignee") or ""
+    if sys.argv[1:] == ["unstarted"] and i.get("status") == "todo" and a.split("@")[0] == (i.get("created_by") or "").split("@")[0]:
+        a = ""
+    print(a)
 except Exception:
-    pass' 2>/dev/null
+    pass' "$@" 2>/dev/null
 }
 
 # spl_lane_issue_keeper ROOT KEY ID BRIEF [PLACEHOLDER] -> why the placed key KEY keeps its
@@ -412,7 +429,8 @@ except Exception:
 # lane's issue), or the hub names another agent as the assignee and that agent
 # is live (spl_lane_issue_holder_live). Taken: no assignee, the lane itself, a
 # member (HUM-*), a gone agent, the PLACEHOLDER (optional 5th arg: who held it
-# for the lane while the hub did not announce it, SPL-7967), or an unreadable
+# for the lane while the hub did not announce it, SPL-7967), an issue still
+# todo with its reporter (SPL-8780: filed at the enqueue), or an unreadable
 # issue. A dry run reads nothing.
 spl_lane_issue_keeper() {
   local a
@@ -420,7 +438,7 @@ spl_lane_issue_keeper() {
     printf '%s\n' 'the brief says Issue-Role: shared'; return 0
   fi
   (( SLI_DRY )) && return 1
-  a="$(RUN_STDOUT_IS_DATA=1 spl_desk_issue_run get --ref "$2" 2>/dev/null | spl_lane_issue_assignee_of)"
+  a="$(RUN_STDOUT_IS_DATA=1 spl_desk_issue_run get --ref "$2" 2>/dev/null | spl_lane_issue_assignee_of unstarted)"
   [[ -n "$a" && "${a%%@*}" != "$3" && "$a" != HUM-* && "$a" != "${5:-}" ]] || return 1
   spl_lane_issue_holder_live "$1" "$a" || return 1
   printf '%s\n' "$a holds it, a live agent"
@@ -460,13 +478,14 @@ spl_lane_issue_reviews() {
 }
 
 spl_lane_issue_place() {
-  local root="$1" id="$2" life="$1/$2/lifetime" brief key topic topic0 title desc out rc=0 st=wip keep
+  local root="$1" id="$2" life="$1/$2/lifetime" brief key topic topic0 title desc out rc=0 st=wip keep filed=""
   SLI_DRY="$3"
   rm -f "$life/issue-assignee-pending.new"
   brief="${BRIEF:-$life/brief.md}"
   key="${LANE_ISSUE_KEY:-$(li_key_from_brief "$brief")}"
   topic="${LANE_ISSUE_TOPIC:-$(spl_lane_issue_topic "$brief")}"; topic0="$topic"
-  SLI_ORIGIN="$(li_origin_from_brief "$brief" "$key")"
+  ! li_filed_at_enqueue "$brief" || filed=1  # SPL-8780: the lane's own issue, never its origin
+  SLI_ORIGIN="$(li_origin_from_brief "$brief" "$([[ -n "$filed" ]] || printf %s "$key")")"
   if [[ -n "$key" ]]; then
     [[ "$key" =~ ^${LI_KEY_RE}$ ]] || { do_log "FATAL LANE_ISSUE_KEY must be an issue key like SPL-12, got: '$key'"; return 1; }
     if spl_lane_issue_reviews "$id" "$key" "$brief"; then st='status and assignee left as they are'
@@ -479,6 +498,7 @@ spl_lane_issue_place() {
       spl_lane_issue_hub comment --ref "$key" --body "Lane $id placed on $key, status wip.${topic:+ Topic: $(spl_lane_issue_link "$topic")}" >/dev/null || return 1
     fi
     spl_lane_issue_source_links "$key" "$topic" "$brief"
+    [[ -z "$filed" ]] || spl_lane_issue_post "$key" "$(li_filed_topic "$brief")" "$(spl_lane_issue_title "$brief")" progress
   else
     [[ -r "$brief" ]] || { do_log "FATAL no issue key and no readable brief to file one from ($brief): pass LANE_ISSUE_KEY=<KEY> or BRIEF=<file>"; return 1; }
     if [[ -n "${SLI_WS:-}" ]]; then
@@ -486,7 +506,7 @@ spl_lane_issue_place() {
     else
       spl_lane_issue_guard "${LANE_ISSUE_SPEC:-$(li_spec_from_file "$brief")}" "${LANE_ISSUE_EPIC:-$(li_epic_from_brief "$brief")}" || return 1
     fi
-    title="$(grep -m1 -E '^#+ ' "$brief" | sed -E 's/^#+ +//; s/^Brief: *//' | cut -c1-200)"
+    title="$(spl_lane_issue_title "$brief")"
     [[ -n "$title" ]] || { do_log "FATAL the brief $brief has no heading to title the issue with"; return 1; }
     [[ -n "$topic" ]] || {
       topic="$(spl_lane_issue_default_topic)"
@@ -544,6 +564,7 @@ spl_lane_issue_file() {
   if (( ${#names[@]} )); then lab+=(--labels "$(IFS=,; printf '%s' "${names[*]}")"); fi
   # A workspace issue may stand alone (no epic in that workspace yet).
   [[ -n "${SLI_EPIC:-}" || -z "${SLI_WS:-}" ]] && ep=(--epic "${SLI_EPIC:-}")
+  [[ -z "${SLI_PRIO:-}" ]] || lab+=(--priority "$SLI_PRIO")
   err="$(mktemp)"
   out="$(spl_lane_issue_assign create --title "$2" --description-file "$3" --status "$1" "${lab[@]}" "${ep[@]}" 2>"$err")" || rc=$?
   if (( rc != 0 )) && [[ -n "${SLI_WS:-}" && ${#ep[@]} -gt 0 ]] && grep -q unknown_parent "$err"; then
@@ -582,7 +603,7 @@ print(r.get("key", "") + "\t" + (ds[0] if ds else ""))' 2>/dev/null)" || rc=$?
 spl_lane_issue_attrs() {
   local brief="$1" topic="$2" title="$3" link="none" why
   [[ "$topic" =~ ^[0-9a-f]{8}(-[0-9a-f-]{27})?$ ]] && link="$TENANT_ID /t/$topic"
-  if [[ -r "$brief" ]]; then why="$title. The why: the brief of lane $id and discussion $link."
+  if [[ -r "$brief" ]]; then why="$title. The why: the brief of ${SLI_ROW:+the queued row }${SLI_ROW:-lane $id} and discussion $link."
   else why="discussion $link asks: $title"; fi
   spl_lane_issue_attr "$brief" 'Context / Why' "${LANE_ISSUE_CONTEXT:-}" "$why"
   printf '\n'
@@ -1175,7 +1196,7 @@ else:
 spl_lane_issue_card() {
   local spec="" avoid="" scope="the topic"
   if [[ -r "$3" ]]; then
-    scope="the brief of lane $id"
+    scope="the brief of ${SLI_ROW:+the queued row }${SLI_ROW:-lane $id}"
     spec="${SLI_SPEC:-$(li_spec_from_file "$3")}"
     avoid="$(grep -m1 -iE 'not touch' "$3" | sed -E 's/^[-* ]+//' | cut -c1-200)"
   fi
@@ -1208,7 +1229,9 @@ spl_lane_issue_keyed() {
 # STATE (how-to-post.md rule 15) is the caller's: `progress` for a placed lane,
 # which is building now (**In progress**, SPL-6912: t1 78f0138c msg d4ebf6f8
 # read a placement's "Planned, not built yet" as a plan that never runs),
-# `planned` for a discussion's first answer, where nothing is built yet.
+# `planned` for a discussion's first answer, where nothing is built yet,
+# `queued` for a row's issue filed at its enqueue (SPL-8780): the placement
+# then posts `progress`.
 # A failed post warns: the issue stands and the key is printed.
 # LANE_ISSUE_ASKED_BY (SPL-7922): the spawn came from another box. The hub
 # takes a post only from an agent the posting box announces, so this desk
@@ -1222,6 +1245,7 @@ spl_lane_issue_post() {
   local body="**Planned, not built yet.** Tracked as **$1**: $3 (lane $id)."
   local who="lane $id"
   [[ "${LANE_ISSUE_ASKED_BY:-}" =~ ^[A-Za-z]{1,3}-[0-9]{1,5}@[a-z0-9][a-z0-9-]*$ ]] && who="lane $id@$SLI_BOX, asked by $LANE_ISSUE_ASKED_BY"
+  [[ "${4:-planned}" != queued ]] || body="**Planned, not built yet.** Tracked as **$1**: $3 (queued; its lane starts when a box has room)."
   [[ "${4:-planned}" == progress ]] && body="**In progress** ($who, since $(date -u +%H:%M)Z): tracked as **$1**: $3."
   if (( SLI_DRY )); then do_log "INFO DRY_RUN would: post '$body' in topic $2 (as $DESK_AGENT)" >&2; return 0; fi
   # the filing post names its issue, not an ask: DESK_PLANNED_CHECK=0 (SPL-3525)

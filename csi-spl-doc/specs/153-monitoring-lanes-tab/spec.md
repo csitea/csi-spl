@@ -805,11 +805,11 @@ rule below (10 in a `topic` form, 5 only as a `dispatch-<topic8>` task),
   set 0. So 34 rows had no topic, 29 of them although they name their
   discussion, and no row had an id. Now:
   - **topic**: the ask's topic as above, else its `discussion`: linked,
-    titled and placed in its workspace like a live row's (C210);
+    titled and placed in its workspace like a live row's (C213);
   - **id**: a queued row has no agent; the id cell shows its brief slug,
     the placement after `<vendor>:` (`brief`, on the operator route only:
     a box's name for its work, never on the workspace route, C40), and
-    the id column sorts and filters by it (C211);
+    the id column sorts and filters by it (C214);
   - **scope**: the ask's summary, else the brief slug;
   - **issue**: the ask's own `issue_key`, linked as a live row's. The
     hub holds none for any queued ask today: `do_spl_spawn_enqueue` sends
@@ -3889,8 +3889,8 @@ rule" twin, named in its control column.
 | C46 | B10 | the Topics page on the mock fleet with a fourth lane on c-085's topic | page absent | 3 rows for 4 lanes, newest activity first; the shared topic lists c-085@box-a and c-733@box-a (Live), SPL-3075, SPL-3215 and SPL-4421 each once, `#monitoring`, its workspace, "1 min ago"; the no-topic lane in a "No discussion" row | e2e `topicsTab` on the mock bundle + unit `topicsOf`; control: another workspace's topic links nothing and shows no channel |
 | C47 | B10 | initial JS budget | n/a | not raised: no Topics code in the initial download | e2e chunk check + `perf-budget.py` |
 | C48 | B10 | `topic_channel` on both lanes routes | absent | the channel where the title is set; `""` for another workspace's topic and no topic | Go `TestLanesTopicChannel`; red on master (every channel `""`) |
-| C210 | SPL-8006 | asks queued on `dispatch-<word>` with an operator discussion, with a w1 discussion, and `gc-sat` with no discussion and no summary: `GET /v1/operator/fleet-lanes`, then `GET /v1/view/lanes` as w1's admin | `topic_id ""`, no `brief` | `topic_id` = the discussion with its title and workspace (op, w1), `brief` = the slug, scope = the summary else the slug; `gc-sat` no topic; w1 lists its row with no slug | Go test (`TestLanesQueuedLinkedObjects`) |
-| C211 | SPL-8006 | a queued row with `brief`, topic and issue in the Lanes table | `brief` dropped, the id cell a dash | the id cell shows the slug (no brief: a dash), the topic and issue are links, the id column sorts and filters by the slug | WUI unit (`monitoring-lanes-queued-links.test.mjs`) + e2e (`monitoring-lanes-queue.test.mjs`) |
+| C213 | SPL-8006 | asks queued on `dispatch-<word>` with an operator discussion, with a w1 discussion, and `gc-sat` with no discussion and no summary: `GET /v1/operator/fleet-lanes`, then `GET /v1/view/lanes` as w1's admin | `topic_id ""`, no `brief` | `topic_id` = the discussion with its title and workspace (op, w1), `brief` = the slug, scope = the summary else the slug; `gc-sat` no topic; w1 lists its row with no slug | Go test (`TestLanesQueuedLinkedObjects`) |
+| C214 | SPL-8006 | a queued row with `brief`, topic and issue in the Lanes table | `brief` dropped, the id cell a dash | the id cell shows the slug (no brief: a dash), the topic and issue are links, the id column sorts and filters by the slug | WUI unit (`monitoring-lanes-queued-links.test.mjs`) + e2e (`monitoring-lanes-queue.test.mjs`) |
 
 ## 5. Build rows
 

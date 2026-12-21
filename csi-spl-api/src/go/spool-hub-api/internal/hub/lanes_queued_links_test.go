@@ -12,7 +12,7 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/uid"
 )
 
-// Spec 153 section 3.8, case C210 (SPL-8006; owner HUM-10, t1 aab86a9a, msg
+// Spec 153 section 3.8, case C213 (SPL-8006; owner HUM-10, t1 aab86a9a, msg
 // cb7082d5: "the queue must also show all of the linked objects the same way
 // the live lanes do it"): a queued row links what the hub holds for its ask
 // as a live row links its own. Measured on prd 2026-12-14: 44 queued asks,
@@ -36,7 +36,7 @@ func queueAskDisc(t *testing.T, r *wsLanesRig, topic, disc, summary, placement s
 	}
 }
 
-// queuedLinkRow is the part of a lanes row C210 reads.
+// queuedLinkRow is the part of a lanes row C213 reads.
 type queuedLinkRow struct {
 	State      string `json:"state"`
 	Brief      string `json:"brief"`
@@ -64,7 +64,7 @@ func queuedLinkRows(t *testing.T, raw []byte) map[string]queuedLinkRow {
 	return out
 }
 
-// C210.
+// C213.
 func TestLanesQueuedLinkedObjects(t *testing.T) {
 	r := newWSLanesRig(t)
 	queueAskDisc(t, r, "dispatch-spec206-r08", r.opTopic, "QUEUE op row", "claude:c003-spec206-r08")
@@ -88,14 +88,14 @@ func TestLanesQueuedLinkedObjects(t *testing.T) {
 	for _, w := range want {
 		g, ok := got[w.Brief+"|"+w.Scope]
 		if !ok {
-			t.Errorf("C210: no queued row %s|%s in %s", w.Brief, w.Scope, raw)
+			t.Errorf("C213: no queued row %s|%s in %s", w.Brief, w.Scope, raw)
 			continue
 		}
 		if g.TopicTitle != "" && w.TopicTitle == "" {
 			w.TopicTitle = g.TopicTitle // another workspace's title: the door decides, not this case
 		}
 		if g != w {
-			t.Errorf("C210 row %s:\n got %+v\nwant %+v", w.Brief, g, w)
+			t.Errorf("C213 row %s:\n got %+v\nwant %+v", w.Brief, g, w)
 		}
 	}
 
@@ -106,16 +106,16 @@ func TestLanesQueuedLinkedObjects(t *testing.T) {
 		if l.State == "queued" {
 			n++
 			if l.TopicID != r.t1 || l.Scope != "QUEUE w1 row" {
-				t.Errorf("C210 w1 queued row: %+v", l)
+				t.Errorf("C213 w1 queued row: %+v", l)
 			}
 		}
 	}
 	if n != 1 {
-		t.Errorf("C210: w1 sees %d queued rows, want 1: %s", n, wraw)
+		t.Errorf("C213: w1 sees %d queued rows, want 1: %s", n, wraw)
 	}
 	for _, leak := range []string{"c003-w1-row", "c003-spec206-r08", "Operator only"} {
 		if strings.Contains(wraw, leak) {
-			t.Errorf("C210: %q in w1's answer: %s", leak, wraw)
+			t.Errorf("C213: %q in w1's answer: %s", leak, wraw)
 		}
 	}
 }

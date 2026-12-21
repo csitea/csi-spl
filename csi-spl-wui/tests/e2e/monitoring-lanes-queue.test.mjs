@@ -12,7 +12,7 @@
 //   C167  a read-only queued prio has no control and names its reason
 //   C168  sorting by Position puts the queue first in its order, the URL keeps it
 //   C169  no page error
-//   C211  (spec 153 3.8, SPL-8006) a queued row's id cell names its brief, its
+//   C214  (spec 153 3.8, SPL-8006) a queued row's id cell names its brief, its
 //         topic is a link and its issue a link, as a live row's; no brief: a dash
 //
 //   BASE_URL=<generated mock bundle> pnpm run test:e2e monitoring-lanes-queue
@@ -114,7 +114,7 @@ try {
       topic: !!e.querySelector('[data-test=lanes-topic-link]'),
       issue: !!e.querySelector('[data-test=lanes-issue-link]'),
     }))).catch(() => [])
-    ok(`C211 ${tag}: a queued row names its brief and links its topic and issue; no brief, no topic: dashes`, linked.length === 2
+    ok(`C214 ${tag}: a queued row names its brief and links its topic and issue; no brief, no topic: dashes`, linked.length === 2
       && linked[0].brief === 'c003-lanes-queue-position' && linked[0].topic && linked[0].issue
       && linked[1].brief === '' && linked[1].id === '—' && !linked[1].topic, linked)
     ok(`C169 ${tag}: no page error`, s.errors.length === 0, s.errors)

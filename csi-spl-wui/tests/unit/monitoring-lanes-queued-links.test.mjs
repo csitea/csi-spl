@@ -1,4 +1,4 @@
-// Spec 153 3.8, case C211 (SPL-8006; owner HUM-10, t1 aab86a9a, msg
+// Spec 153 3.8, case C214 (SPL-8006; owner HUM-10, t1 aab86a9a, msg
 // cb7082d5: "the queue must also show all of the linked objects the same way
 // the live lanes do it"): a queued row keeps every linked object the hub
 // sends, as a live row does: its topic (a link), its issue, its brief slug
@@ -18,7 +18,7 @@ const queued = {
 const live = { agent_id: 'c-096', agent_box: 'deb', state: 'live', scope: 'live lane', topic_id: TOPIC, topic_title: 'Spec 206', workspace: 't1', issues: [] }
 
 describe('spec 153 3.8 (SPL-8006): a queued row shows its linked objects', () => {
-  it('C211: brief, topic, issue and scope survive fleetLanesOf; the id cell names the brief', () => {
+  it('C214: brief, topic, issue and scope survive fleetLanesOf; the id cell names the brief', () => {
     const v = ml.fleetLanesOf({ lanes: [live, queued, { ask_id: 'a2', state: 'queued' }] })
     const [l, q, bare] = v.lanes
     assert.deepEqual([q.brief, q.scope, q.topicId, q.topicTitle], ['c003-spec206-r08', 'QUEUE spec 206 row R08', TOPIC, 'Spec 206'])
@@ -31,7 +31,7 @@ describe('spec 153 3.8 (SPL-8006): a queued row shows its linked objects', () =>
     assert.equal(ml.laneName(q), '', 'the agent name (selection, console) stays empty for a queued row')
   })
 
-  it('C211: the id column sorts and filters a queued row by its brief', () => {
+  it('C214: the id column sorts and filters a queued row by its brief', () => {
     const v = ml.fleetLanesOf({ lanes: [live, queued] })
     const asc = ml.sortLanes(v.lanes, { col: 'agent', dir: 'asc' }).map(ml.laneIdText)
     assert.deepEqual(asc, ['c-096@deb', 'c003-spec206-r08'])

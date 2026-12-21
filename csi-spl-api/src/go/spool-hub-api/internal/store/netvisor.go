@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"time"
 	"unicode/utf8"
+
+	"github.com/csitea/csi-spl/spool-hub-api/internal/msg"
 )
 
 // The Netvisor finance store (spec 125 v0.1 sections 3, 4, 5.2, build row
@@ -15,14 +17,19 @@ import (
 // request. Since rdb 0260 (C7 as rewritten, SPL-4792; owner msg cfa78746:
 // every member of the workspace) a person seated in the workspace READS the
 // owner's rows too. Every read and write runs in the caller's scope
-// (inNetvisorOwner: the tenant plus that human id); an agent seat, an act-as
-// clone, a channel guest, another workspace, the tenant alone and the
-// operator scope read 0 rows.
+// (inNetvisorOwner: the tenant plus that human id). Since rdb 0409 (spec 125
+// C7 / C8 as rewritten, SPL-8827; owner msg fd8ed4f5: "all of the agents
+// should be able to see everything") a pure_agent seat reads too, and so
+// does an agent box that holds an agent seat in the workspace
+// (inNetvisorAgent: the tenant plus that box id). An act-as clone, a time
+// accountant, a channel guest, another workspace, a box with no seat there,
+// the tenant alone and the operator scope read 0 rows; only the owner writes.
 // The operator ingest (B5) runs in inNetvisorIngest, which reaches
 // netvisor_settings alone, learns the owner there and then writes the
 // snapshot in that owner's scope. The hub (B5) passes as human only the id
-// of an authenticated human session, never an act-as clone, an agent, a box
-// or a value from a path, query, header or body.
+// of an authenticated human session, and as box only the box its upload
+// token proved; never an act-as clone or a value from a path, query, header
+// or body.
 
 // NetvisorEnvs is rdb 0255's env CHECK: the Netvisor test company first,
 // production after the owner's go (spec 125 sections 7 and 9).
@@ -128,8 +135,9 @@ type Netvisor interface {
 	// Netvisor data (the operator's call; it creates the settings row).
 	NetvisorSetOwner(ctx context.Context, tenant, human, by string, now time.Time) error
 	// NetvisorSettings reads the settings as human: ErrNotFound unless
-	// human is the owner or a person seated in tenant (rdb 0260); the hub
-	// answers the settings route to the owner alone.
+	// human is the owner or a member seated in tenant, a pure_agent seat
+	// included (rdb 0260, 0409); the hub answers the settings route to the
+	// owner alone.
 	NetvisorSettings(ctx context.Context, tenant, human string) (NetvisorSettings, error)
 	// NetvisorPutSettings writes env, accounts and exclusions as human
 	// (never the owner): ErrNotFound unless human is the owner.
@@ -139,6 +147,12 @@ type Netvisor interface {
 	// NetvisorLatest reads the current owner's newest snapshot of env as
 	// human: ErrNotFound when there is none human may read.
 	NetvisorLatest(ctx context.Context, tenant, human, env string) (NetvisorSnapshot, error)
+	// NetvisorAgentSettings reads the settings as box, an agent box whose
+	// upload token the hub proved for tenant: ErrNotFound unless box holds
+	// an agent seat in tenant (rdb 0409). It writes nothing.
+	NetvisorAgentSettings(ctx context.Context, tenant, box string) (NetvisorSettings, error)
+	// NetvisorAgentLatest is NetvisorLatest read as box (rdb 0409).
+	NetvisorAgentLatest(ctx context.Context, tenant, box, env string) (NetvisorSnapshot, error)
 	// NetvisorRequestRefresh opens human's "Refresh now" (rdb 0257) and
 	// answers its time: ErrNotFound unless human is the owner.
 	NetvisorRequestRefresh(ctx context.Context, tenant, human string, now time.Time) (time.Time, error)
@@ -153,6 +167,19 @@ var (
 	nvsCurrencyRe = regexp.MustCompile(`^[A-Z]{3}$`)
 	nvsUUIDRe     = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
+
+// ErrNoBox: an agent-scoped statement without a valid box id (msg's box
+// form). Refused before Postgres sees it; rdb 0409's NULLIF is the
+// database half.
+var ErrNoBox = errors.New("store: netvisor statement without a valid box")
+
+// checkBox is the store half of the agent scope's fail-closed.
+func checkBox(box string) error {
+	if !msg.ValidBoxID(box) {
+		return ErrNoBox
+	}
+	return nil
+}
 
 // checkHuman is the store half of the owner scope's fail-closed.
 func checkHuman(human string) error {

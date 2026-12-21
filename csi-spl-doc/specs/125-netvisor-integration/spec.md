@@ -1,5 +1,15 @@
 # 125 Netvisor integration: test company first, then production
 
+Version v0.5 (2026-12-21, `SPL-8827`): every agent of the `csitea`
+workspace reads the figures. The owner (`HUM-10`, `csitea` topic
+`2405a5ac`): "no no all of the agents should be able to see everything"
+(`msg:fd8ed4f5`), "overrule my previous msg" (`msg:56039a86`), and poll
+`d5579d1b`, answer `msg:c3ddb331`: "A — \"Agents see everything\"
+(fd8ed4f5) overrules the old rule \"agents never see the figures\"
+(91a1bc9a): read Netvisor via the API now". C7, C8 (section 1.2), 1.4, D1
+(section 1.5) and the gates of 5.1 / 5.2 are rewritten; built by rdb
+`0409_netvisor_agent_read.sql` and the hub's `netvisorReader` door.
+
 Version v0.4 (2026-11-24, `SPL-6409`, `csitea` `CSI-102`): section 11,
 the monthly personnel cost read automatically from the production company
 (owner `msg:0f7db291`, rows in `csitea/csi-int-nvs`) and, after the owner's
@@ -86,8 +96,8 @@ In `topic:fc0119cd-f4ea-4b9f-ada8-4c65d41a82cd` (`HUM-10`, `msg:7c8e6ced`,
 | C4 | "Almost everything is paid via" Netvisor (fc0119cd, msg c45c7cb0) | outgoing payments = Netvisor purchase invoices (section 4.4) |
 | C5 | card payments and "the cost of their structures" (fc0119cd, msg 2a339876) | use case 2 (section 5) |
 | C6 | "Keys and secrets should stay only on the [main] box, not on [the satellite]." (fc0119cd, msg 072a9990); scoped by msg c0bcb7b1: only the financial keys (bank and Netvisor) stay on the [main] box, "The Google keys could go on the SAT box as well." | the Netvisor and bank keys live only in a 0600 file on the main box, read by the main-box fetch action; not on the satellite and not in GCP Secret Manager; GCP keys are not affected; option B (section 6) |
-| C7 | no access to the keys or the information for "any other member other than me" (fc0119cd, msg 42924894) | **rewritten for reading on 2026-11-04 (section 1.4)**: every person seated in the `csitea` workspace READS the figures and reports (cash forecast and card costs now, the B9 balance sheet / P&L later); no agent seat, act-as clone, token, operator service account or other workspace ever reads them. Still for `HUM-10`, the workspace's Netvisor owner, alone: the keys (main box, C6), the settings (bookkeeping accounts, vendor exclusions) and "Refresh now". Enforced at the hub and in PostgreSQL RLS, never by UI hiding. Red controls: an agent seat gets 403; reverting rdb 0260 hides the figures from a member |
-| C8 | "We should strive to build a simple UI which will answer my questions and not actually give too much information to the agents (because the aim is to have the available data and create the analysis after the data exists in our database ...)" (fc0119cd, msg 9a9e0802) | the fetched data is stored in the hub DB first; a simple WUI screen for HUM-10 answers the questions by code; agents never receive figures, so option C (MCP for agents) is out (section 6) |
+| C7 | no access to the keys or the information for "any other member other than me" (fc0119cd, msg 42924894) | **rewritten for reading on 2026-11-04 and again on 2026-12-21 (section 1.4)**: every member seated in the `csitea` workspace READS the figures and reports (cash forecast and card costs now, the B9 balance sheet / P&L later), and so does every agent of it: a `pure_agent` seat and a box with an agent seated there, by its upload token (owner `msg:fd8ed4f5`: "no no all of the agents should be able to see everything"; `SPL-8827`, rdb `0409`). No act-as clone, time accountant, channel guest, operator service account, other token or other workspace reads them. Still for `HUM-10`, the workspace's Netvisor owner, alone: the keys (main box, C6), the settings (bookkeeping accounts, vendor exclusions) and "Refresh now". Enforced at the hub and in PostgreSQL RLS, never by UI hiding. Red controls: on rdb `0260` an agent seat and a seated box read nothing (403); reverting rdb 0260 hides the figures from a member |
+| C8 | "We should strive to build a simple UI which will answer my questions and not actually give too much information to the agents (because the aim is to have the available data and create the analysis after the data exists in our database ...)" (fc0119cd, msg 9a9e0802) | the fetched data is stored in the hub DB first; a simple WUI screen answers the questions by code. **Rewritten on 2026-12-21 (section 1.4)**: the owner overruled "not actually give too much information to the agents" (`msg:fd8ed4f5`, `msg:56039a86`, poll `d5579d1b` answer `msg:c3ddb331`: "read Netvisor via the API now"); an agent of the workspace reads the figures on the hub's view routes with its box token. The hub still pushes no figure into an MCP tool or a spool message on its own (section 6) |
 | C9 | "Also, I would like to enable the usage of the QTRO docs as a balance sheet statement because of its hierarchical structure capabilities." (fc0119cd, msg adc2981c; QTRO = the Qto workspace docs, specs 113/114/120) | option D: balance sheet and P&L generated by code as a hierarchical Qto document on each fetch, after a per-person, no-agent doc lock is built (section 6.1) |
 
 ### 1.3 Owner poll decisions (2026-10-16, poll `d19c1e1d`, `msg:125a5387`, `msg:11ca00a3`)
@@ -114,10 +124,24 @@ In `topic:fc0119cd-f4ea-4b9f-ada8-4c65d41a82cd` (`HUM-10`, `msg:7c8e6ced`,
   Every member of the csitea workspace". In the same post (`msg:91a1bc9a`):
   "this is ok to be visible only for the csitea workspace, no need to
   restrict it for me only for now"; "agents never see the figures" still
-  holds. C7 is rewritten for reading (section 1.2); built by `SPL-4792`: rdb
+  held then (overruled on 2026-12-21, below). C7 is rewritten for reading (section 1.2); built by `SPL-4792`: rdb
   `0260_netvisor_member_read.sql`, the hub's `netvisorReader` door and the
   Finance tab for every person of the workspace
   (`csi-spl-doc/doc/md/netvisor-finance-store.md`).
+- **Agents see everything (2026-12-21, `csitea` topic `2405a5ac`)**: "no no
+  all of the agents should be able to see everything" (`msg:fd8ed4f5`),
+  "overrule my previous msg" (`msg:56039a86`); poll `d5579d1b`, answer
+  `msg:c3ddb331`: "A — \"Agents see everything\" (fd8ed4f5) overrules the
+  old rule \"agents never see the figures\" (91a1bc9a): read Netvisor via
+  the API now"; "couldn't this info be fetched via the NetVisor api - now
+  that we have the integration ?!" (`msg:5e63487b`), "use the api , it
+  should be much faster" (`msg:b30b7c27`). The sentence "agents never see
+  the figures" of `msg:91a1bc9a` no longer holds: C7 and C8 (section 1.2)
+  and D1 (section 1.5) are rewritten; built by `SPL-8827`: rdb
+  `0409_netvisor_agent_read.sql` (a `pure_agent` seat and a box with an
+  agent seated in the workspace read) and the hub's `netvisorReader` door
+  (a box's upload token reads the view routes). Agents still never write:
+  the settings and "Refresh now" stay the owner's.
 - **Cards**: "We have both debig cards , and credit cards ( several of them )"
   (section 4).
 - **Costs already in spec 123**: "you have to be able to identify wheather a
@@ -135,7 +159,7 @@ The owner answered the questions of [research.md](research.md) inline in
 
 | # | decision | owner's words | source | where in this spec |
 |---|---|---|---|---|
-| D1 | **Design B**: a job on the main box alone fetches the Netvisor data into the hub database; agents never see the figures | "agents never see the figures" | `msg:91a1bc9a` | 5.1, 5.2 |
+| D1 | **Design B**: a job on the main box alone fetches the Netvisor data into the hub database. **Rewritten 2026-12-21**: every agent of the workspace reads the figures from the hub (`SPL-8827`); "agents never see the figures" is overruled | "agents never see the figures"; overruled by "no no all of the agents should be able to see everything" and "overrule my previous msg" | `msg:91a1bc9a`; `msg:fd8ed4f5`, `msg:56039a86`, poll `d5579d1b` answer `msg:c3ddb331` | 1.4, 5.1, 5.2 |
 | D2 | The screen (cash today, cash at month end, card costs by vendor and type) is read by **every person of the `csitea` workspace**, "for now" | "this is ok to be visible only for the csitea workspace, no need to restrict it for me only for now" | `msg:91a1bc9a`; poll `2a767008`, answer `msg:cfa78746` ("WS — Every member of the csitea workspace") | 1.2 C7, 5.2 |
 | D3 | **Design D**: the balance sheet and the P&L are written by code as a Qto document tree after each fetch, read by every person of `csitea`, no agent | the same sentence, given again under the Qto gap | `msg:91a1bc9a`, `msg:cfa78746` | 5.3, B9, B11 |
 | D4 | Build order: 1 month-end cash forecast, 2 card costs, 3 monthly P&L, 4 balance sheet, 5 open invoice lists | "this one first", "this one second", "3rd", "4th", "5th" | `msg:91a1bc9a` | 7, [tasks.md](tasks.md) |
@@ -280,8 +304,9 @@ booked voucher date so the user knows the cutoff.
 2. **Privacy boundary with spec 123 (C7, C8)**:
    - Spec 123's `cost_lines` table is visible to any workspace member holding
      `costs.read`, and its rows can be read by a seated agent. Netvisor rows
-     stay in spec 125's own tables (rdb `0255`, read rule rdb `0260`: persons
-     of the workspace only, never an agent) and are never written into
+     stay in spec 125's own tables (rdb `0255`, read rule rdb `0260`, `0409`:
+     the members and agents of the workspace only, never another
+     workspace) and are never written into
      shared `cost_lines` rows ([research.md](research.md) 5.3).
 3. **Double-count guard with spec 123**:
    - Cloud and AI vendor bills already ingested by spec 123 (GCP billing
@@ -410,10 +435,10 @@ Consequences:
         |     Structured JSON snapshot (no raw XML, no keys, no logs with figures)
         v
 [Spool Hub API (csi-spl-api) -> PostgreSQL (csi-spl-rdb)]
-        |  FORCE RLS tenant_scope + person-seat read / owner write (C7, rdb 0260)
+        |  FORCE RLS tenant_scope + member/agent read / owner write (C7, rdb 0260, 0409)
         |
-        |  3. GET /v1/view/netvisor/* (any person's session in csitea; 403 for act-as
-        |     clones, operator SA, agent seats and all agent/desk sessions; no MCP tool, C8)
+        |  3. GET /v1/view/netvisor/* (any member's session in csitea, a pure_agent seat,
+        |     a seated box's upload token; 403 for act-as clones, operator SA, other tokens, C8)
         |     POST /v1/netvisor/refresh, GET|PUT /v1/netvisor/settings: HUM-10 only
         v
 [Spool WUI (csi-spl-wui): Finance screen of every person of csitea]
@@ -427,7 +452,7 @@ Consequences:
      the main box, separate per environment (`test` vs `prd`). The
      configured bookkeeping account numbers live in that file, or in
      `netvisor_settings` when `HUM-10` types them into the settings form
-     (read by the persons of the workspace, never an agent, rdb `0260`);
+     (read by the members and agents of the workspace, rdb `0260`, `0409`);
      never in git, cnf or Secret Manager.
    - The file path and contents are never committed to git, never placed in
      `csi-spl-cnf`, never uploaded to GCP Secret Manager, and never copied to
@@ -435,13 +460,15 @@ Consequences:
 2. **Hub gates (C7 as rewritten, section 1.4)**:
    - The view routes (`GET /v1/view/netvisor/forecast`,
      `GET /v1/view/netvisor/card-costs`) check:
-     1. caller has an authenticated human member session in the target
-        workspace (`csitea`; every other workspace `404`),
-     2. caller is **not** an act-as clone (`readerIsActAsClone` -> `403`),
-     3. caller is **not** an operator service account, box session or agent
-        desk session (any `Authorization` header -> `403`),
-     4. caller's seat in the workspace is a person's: not an agent's, a time
-        accountant's or a channel guest's (`403`).
+     1. with an `Authorization` header: the caller is a box whose upload
+        token proves the target workspace (`csitea`; every other workspace
+        `404`) and that holds an agent seat there (else `403`); any other
+        token (the operator service account, the WUI's own) `403`,
+     2. without one: the caller has an authenticated human member session in
+        the target workspace (every other workspace `404`),
+     3. caller is **not** an act-as clone (`403`),
+     4. caller's seat in the workspace is not only a time accountant's or a
+        channel guest's (`403`); a `pure_agent` seat reads (`SPL-8827`).
    - The owner routes (`POST /v1/netvisor/refresh`, `GET` / `PUT
      /v1/netvisor/settings`) check the same, plus: caller's authenticated
      `human_id` equals the workspace's Netvisor owner (`HUM-10`, data in
@@ -450,14 +477,17 @@ Consequences:
    - At the PostgreSQL layer (`csi-spl-rdb`), every `netvisor_*` table enables
      `FORCE ROW LEVEL SECURITY` with `tenant_scope` and RESTRICTIVE policies:
      writes only by the owner (`app.human_id` = `owner_human_id`) or the
-     operator-ingest scope; reads by the owner or a person seated in the
-     workspace (rdb `0260` `member_read`), never by the operator scope or a
-     statement without a person.
-3. **No agent access to figures (C8)**:
-   - No MCP tool, no `spool` CLI read subcommand, and no spool message payload
-     ever returns Netvisor figures. A refresh notification to `HUM-10` may state
-     only that a new snapshot is ready and link to the WUI screen, with zero
-     numbers ([research.md](research.md) section 6).
+     operator-ingest scope; reads by the owner, a member seated in the
+     workspace (a `pure_agent` seat included) or a box with an agent seated
+     there (rdb `0409` `member_read`, `netvisor_reader_seat()`), never by the
+     operator scope or a statement without a reader.
+3. **Agents read through the hub (C8 as rewritten, `SPL-8827`)**:
+   - An agent reads the figures on the view routes with its box's upload
+     token. No MCP tool and no spool message payload carries Netvisor figures
+     on the hub's own initiative, and nothing logs them (C2). A refresh
+     notification to `HUM-10` may state only that a new snapshot is ready and
+     link to the WUI screen, with zero numbers ([research.md](research.md)
+     section 6).
 
 ### 5.3 Option D: hierarchical balance sheet and P&L in Qto docs (C9)
 
@@ -519,6 +549,7 @@ fails when the gate or logic is defective.
 | C-NVS-6 | B6 | `do_nvs_sync --env test` on the main box fetches the test-company forecast and card costs and ingests them into `dev` hub; a modes check refuses a credentials file whose mode is not `0600` | `chmod 0644` on a temporary test credentials file: `do_nvs_sync` refuses with exit non-zero before any HTTP call |
 | C-NVS-7 | B7 | WUI e2e in Chrome: `HUM-10` opens the Finance screen, sees the forecast breakdown, newest voucher date, card costs by vendor/type/cost centre, and triggers "Refresh now"; a non-`HUM-10` admin sees `403` / no figures; all i18n keys pass `i18n-parity` and `i18n-no-raw-text` | omit a key in one non-English locale or render a raw label: `i18n-parity.test.mjs` / `i18n-no-raw-text.test.mjs` fails |
 | C-NVS-5b | B5 (SPL-4792) | a person seated in `csitea` who is not `HUM-10` reads the view routes `200` with the figures; an agent seat, an act-as clone, a token and another workspace get `403` / `404`; the owner routes stay `403` for that person (`TestNetvisorHubRBAC`, `TestNetvisorStoreMemberRead`) | rdb `0255`'s `owner_scope` put back in place of `0260`'s policies: the member's read is empty and the test fails |
+| C-NVS-5c | B5 (SPL-8827) | per view route, a `pure_agent` seat of `csitea` and a box with an agent seated there (by its upload token) read `200` with the figures and get `403` on the owner routes; a box of `csitea` with no agent seated gets `403`, a `pure_agent` seat and a box of another workspace `404`; no agent writes (`TestNetvisorAgentsRead`, `TestNetvisorStoreAgentRead`) | origin/master before `SPL-8827` (rdb `0260`, the old door): every agent read is `403 person_only` and the store's agent reads are empty |
 | C-NVS-8 | B8 | A `workspace_doc` row with `restricted_to_human = 'HUM-10'` is readable (`200`) by `HUM-10` and invisible (`403` / `0` rows in list, tree, node read and global `/s` search) to another `csitea` admin, an act-as clone of `HUM-10`, and any agent session | drop the `restricted_to_human` predicate in the control: the other admin or agent sees the document in list/search |
 | C-NVS-9 | B9 | The balance-sheet & P&L generator creates/updates the hierarchical Qto doc from test-company `accountbalance.nv` (`intervaltype=3`) + `accountlist.nv` only into a document in B11's `persons` mode (v0.3; was `restricted_to_human = 'HUM-10'` before D2/D3); refuses to write into any other document | stub the mode check to return "workspace": generator aborts with fatal error and writes no node |
 | C-NVS-11 | B11 | A `workspace_doc` in `persons` mode is readable by every person seated in `csitea` (admins and non-admins) and invisible (`403` / `0` rows in list, tree, node read, rev log and `/s` search) to an agent seat, a time accountant, an act-as clone, a channel guest and another workspace | drop the persons predicate from one read path (search): the agent seat finds the document and the test fails |

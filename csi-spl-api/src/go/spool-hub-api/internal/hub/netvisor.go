@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/csitea/csi-spl/spool-hub-api/internal/auth"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
@@ -17,10 +18,14 @@ import (
 // B5, SPL-4732, case C-NVS-5; owner HUM-10, topic fc0119cd). Bodies:
 // internal/wire/netvisor.go. Store: store.Netvisor (B4, rdb 0255, 0257).
 //
-// The view routes, from the browser session of any PERSON seated in the
+// The view routes, from the browser session of any member seated in the
 // Netvisor workspace (C7 as rewritten, SPL-4792; owner HUM-10, csitea topic
 // 67c25538, poll 2a767008, msg cfa78746: "WS - Every member of the csitea
-// workspace"; msg 91a1bc9a: agents never see the figures):
+// workspace"), a pure_agent seat included, and from the upload token of any
+// agent box seated in it (C7 / C8 as rewritten, SPL-8827; owner HUM-10,
+// csitea topic 2405a5ac, msg fd8ed4f5: "no no all of the agents should be
+// able to see everything", which overrules msg 91a1bc9a, "agents never see
+// the figures"):
 //
 //	GET  /v1/view/netvisor/forecast    the month-end cash forecast
 //	GET  /v1/view/netvisor/card-costs  the card cost lines
@@ -33,19 +38,23 @@ import (
 //	PUT  /v1/netvisor/settings         the same, written
 //
 // netvisorReader is the view routes' door, netvisorOwner (the reader door
-// plus the owner check) the owner routes'. 403 for any Authorization header
-// (a box, an agent desk or CLI token, the operator service account: the data
-// is read from a person's own browser, never by a credential a machine
-// holds), for an act-as clone, a session that is not a person (realmRefuses)
-// and a seat in the workspace that is not a person's (an agent's, a time
-// accountant's, a channel guest's). On an owner route also 403 for every
-// reader who is not netvisor_settings.owner_human_id, admins included: the
+// plus the owner check) the owner routes'. With an Authorization header the
+// caller is an agent box: its upload token (bearerAny, not the WUI's own)
+// must prove the Netvisor workspace, and the box must hold an agent seat
+// there (rdb 0107 agent_seats, read through rdb 0409's RLS); any other
+// token (the WUI's, the operator service account's, a forged one) is 403.
+// Without one it is a browser session: 403 for an act-as clone, a session
+// with no HUM-* id and a seat in the workspace that is only a time
+// accountant's or a channel guest's; a pure_agent seat reads. On an owner
+// route also 403 for every reader who is not
+// netvisor_settings.owner_human_id, admins and agents included: the
 // check is the session's human id against the owner the STORE holds (data,
 // never a literal), not a role. 404 in every workspace but the Netvisor
 // workspace (Options.NetvisorWorkspace, cnf: csitea), the operator workspace
-// included: no other workspace has Netvisor data. Behind the doors
-// rdb 0255 / 0260's RLS is the second wall: the store reads as that human,
-// so a wrong door would still read 0 rows.
+// included, for a session and a box token alike: no other workspace has
+// Netvisor data. Behind the doors rdb 0255 / 0260 / 0409's RLS is the second
+// wall: the store reads as that human or that box, so a wrong door would
+// still read 0 rows.
 //
 // The operator's routes, the main-box sync (B6) as the env's service account
 // (operatorAuth), into the Netvisor workspace only (never the operator
@@ -55,8 +64,10 @@ import (
 //	POST /v1/operator/netvisor/snapshots  files one fetch: counts back
 //	GET  /v1/operator/netvisor/refresh    the open "Refresh now", or null
 //
-// No MCP tool and no spool message carries a figure (C8). Logs carry ids,
-// counts and outcomes, never an amount, an account number or a label (C2).
+// The hub pushes no figure into an MCP tool or a spool message on its own
+// (C8 as rewritten): an agent reads them on the view routes with its box
+// token. Logs carry ids, counts and outcomes, never an amount, an account
+// number or a label (C2).
 
 const (
 	// permNetvisor names the grant in a 403 body: a rule on data (the
@@ -92,6 +103,7 @@ func (s *Server) routeOperatorNetvisor(mux *http.ServeMux) {
 // Netvisor owner.
 type nvsCaller struct {
 	tenant, hum string
+	box         string // an agent box's id when the caller is one, else ""
 	nv          store.Netvisor
 	settings    store.NetvisorSettings
 	isOwner     bool
@@ -99,7 +111,7 @@ type nvsCaller struct {
 
 func writeNetvisorNotPerson(w http.ResponseWriter) {
 	writeErr(w, http.StatusForbidden, "person_only",
-		"the Netvisor data is read only from a member's own browser session: no token, act-as or agent seat")
+		"the Netvisor data is read from a member's own browser session or a seated agent box's token: no other token, act-as clone, time accountant or guest seat")
 }
 
 // netvisorOwner is the owner routes' door (see the file comment); false =
@@ -119,8 +131,7 @@ func (s *Server) netvisorReader(w http.ResponseWriter, r *http.Request) (nvsCall
 	s.allowOrigin(w, r)
 	w.Header().Set("Cache-Control", "no-store")
 	if strings.TrimSpace(r.Header.Get("Authorization")) != "" {
-		writeNetvisorNotPerson(w)
-		return nvsCaller{}, false
+		return s.netvisorAgentReader(w, r)
 	}
 	t, hum, ok := s.humanTenant(w, r)
 	if !ok {
@@ -133,7 +144,7 @@ func (s *Server) netvisorReader(w http.ResponseWriter, r *http.Request) (nvsCall
 		writeErr(w, http.StatusNotFound, "not_found", "this workspace keeps no Netvisor data")
 		return nvsCaller{}, false
 	}
-	if !s.netvisorPersonSeat(w, r, t.ID, hum) {
+	if !s.netvisorReaderSeat(w, r, t.ID, hum) {
 		return nvsCaller{}, false
 	}
 	nv, has := s.o.Store.(store.Netvisor)
@@ -148,18 +159,51 @@ func (s *Server) netvisorReader(w http.ResponseWriter, r *http.Request) (nvsCall
 		return nvsCaller{}, false
 	}
 	if !readable {
-		writeForbidden(w, permNetvisor, "only the people of the Netvisor workspace see the Netvisor data")
+		writeForbidden(w, permNetvisor, "only the members and agents of the Netvisor workspace see the Netvisor data")
 		return nvsCaller{}, false
 	}
 	return nvsCaller{tenant: t.ID, hum: hum, nv: nv, settings: st,
 		isOwner: st.OwnerHumanID != "" && st.OwnerHumanID == hum}, true
 }
 
-// netvisorPersonSeat answers whether hum's seat in tenant is a person's: at
-// least one role of its set is neither an agent's nor a time accountant's
-// (realmNotPerson), and it is not a channel guest's. rdb 0260's member_read
-// holds the same rule in the database. false = answered 403.
-func (s *Server) netvisorPersonSeat(w http.ResponseWriter, r *http.Request, tenant, hum string) bool {
+// netvisorAgentReader is the view routes' door for an agent box's upload
+// token (see the file comment); false = answered.
+func (s *Server) netvisorAgentReader(w http.ResponseWriter, r *http.Request) (nvsCaller, bool) {
+	if _, box, _, ok := s.bearerAny(r); !ok || box == WUIBox {
+		writeNetvisorNotPerson(w)
+		return nvsCaller{}, false
+	}
+	t, box, ok := s.tokenTenant(w, r)
+	if !ok {
+		return nvsCaller{}, false
+	}
+	if nw := s.o.NetvisorWorkspace; nw == "" || t.ID != nw {
+		writeErr(w, http.StatusNotFound, "not_found", "this workspace keeps no Netvisor data")
+		return nvsCaller{}, false
+	}
+	nv, has := s.o.Store.(store.Netvisor)
+	if !has {
+		writeErr(w, http.StatusNotImplemented, "unsupported", "this hub's store keeps no Netvisor data")
+		return nvsCaller{}, false
+	}
+	st, err := nv.NetvisorAgentSettings(r.Context(), t.ID, box)
+	switch {
+	case errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrNoBox):
+		writeForbidden(w, permNetvisor, "only a box with an agent seated in the Netvisor workspace sees the Netvisor data")
+		return nvsCaller{}, false
+	case err != nil:
+		s.o.Log.Error().Err(err).Str("tenant", t.ID).Str("box", box).Msg("netvisor.agent_settings_read_failed")
+		writeErr(w, http.StatusServiceUnavailable, "unavailable", "the Netvisor settings were not read")
+		return nvsCaller{}, false
+	}
+	return nvsCaller{tenant: t.ID, box: box, nv: nv, settings: st}, true
+}
+
+// netvisorReaderSeat answers whether hum's seat in tenant may read: at
+// least one role of its set is not a time accountant's (a pure_agent seat
+// reads since SPL-8827), and it is not a channel guest's. rdb 0409's
+// member_read holds the same rule in the database. false = answered 403.
+func (s *Server) netvisorReaderSeat(w http.ResponseWriter, r *http.Request, tenant, hum string) bool {
 	a, err := s.access(r.Context(), hum, tenant)
 	if err != nil {
 		writeNetvisorNotPerson(w)
@@ -170,7 +214,7 @@ func (s *Server) netvisorPersonSeat(w http.ResponseWriter, r *http.Request, tena
 		roles = []string{a.Role}
 	}
 	for _, role := range roles {
-		if role != "" && role != rbac.ChannelGuest && !realmNotPerson[role] {
+		if role != "" && role != rbac.ChannelGuest && role != realmTimeAccountant {
 			return true
 		}
 	}
@@ -178,8 +222,9 @@ func (s *Server) netvisorPersonSeat(w http.ResponseWriter, r *http.Request, tena
 	return false
 }
 
-// netvisorPerson answers whether the session is a person's own browser
-// session (not an act-as clone, not an agent seat); false = answered 403.
+// netvisorPerson answers whether the session is a member's own browser
+// session: a HUM-* id, not an act-as clone (its provider or a live clone
+// row); false = answered 403. Its seat is netvisorReaderSeat's.
 func (s *Server) netvisorPerson(w http.ResponseWriter, r *http.Request, tenant, hum string) bool {
 	if hum == "" || s.o.Auth == nil {
 		writeNetvisorNotPerson(w)
@@ -190,14 +235,14 @@ func (s *Server) netvisorPerson(w http.ResponseWriter, r *http.Request, tenant, 
 		writeNetvisorNotPerson(w)
 		return false
 	}
-	sess.Tenant = tenant
-	refuse, err := s.realmRefuses(r.Context(), sess)
+	refuse := sess.Provider == auth.ProviderActAs || !realmPersonRe.MatchString(sess.HumanID)
+	clone, err := s.actAsCloneState(r.Context(), tenant, sess.HumanID)
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("tenant", tenant).Msg("netvisor.person_check_failed")
 		writeErr(w, http.StatusServiceUnavailable, "unavailable", "the session was not checked")
 		return false
 	}
-	if refuse {
+	if refuse || clone {
 		writeNetvisorNotPerson(w)
 		return false
 	}
@@ -223,7 +268,13 @@ func (s *Server) netvisorReadSettings(ctx context.Context, nv store.Netvisor, te
 // netvisorLatest is the owner's newest snapshot of the settings' env, read
 // as the caller; nil with no snapshot yet; false = answered.
 func (s *Server) netvisorLatest(w http.ResponseWriter, r *http.Request, c nvsCaller) (*store.NetvisorSnapshot, bool) {
-	snap, err := c.nv.NetvisorLatest(r.Context(), c.tenant, c.hum, c.settings.Env)
+	var snap store.NetvisorSnapshot
+	var err error
+	if c.box != "" {
+		snap, err = c.nv.NetvisorAgentLatest(r.Context(), c.tenant, c.box, c.settings.Env)
+	} else {
+		snap, err = c.nv.NetvisorLatest(r.Context(), c.tenant, c.hum, c.settings.Env)
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, true
 	}

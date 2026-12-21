@@ -202,9 +202,9 @@ func nvsSeatTechnical(t *testing.T, pg *Postgres, tenant, role string) string {
 
 // TestNetvisorStoreMemberRead (rdb 0260, C7 as rewritten, SPL-4792): a
 // person seated in the workspace reads the owner's settings and newest
-// snapshot but writes nothing; an agent seat, a time accountant, a
-// technical (act-as clone) human, a suspended seat and a person of another
-// workspace read 0 rows. After an owner move the former owner, still
+// snapshot but writes nothing; a time accountant, a technical (act-as
+// clone) human, a suspended seat and a person of another workspace read 0
+// rows (an agent seat reads since rdb 0409: TestNetvisorStoreAgentRead). After an owner move the former owner, still
 // seated, reads the new owner's figures only. CONTROL: the red control
 // TestNetvisorStoreRLSControl drops member_read; reverting 0260 to 0255's
 // owner_scope turns the member's reads here to ErrNotFound.
@@ -251,7 +251,6 @@ func TestNetvisorStoreMemberRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	blind := map[string]string{
-		"agent seat":                     seatMember(t, pg, a, "pure_agent"),
 		"time accountant":                seatMember(t, pg, a, "time_accountant"),
 		"technical human (act-as clone)": nvsSeatTechnical(t, pg, a, "developer"),
 		"suspended seat":                 suspended,
@@ -446,5 +445,97 @@ func TestNetvisorStoreCardLineNoAccount(t *testing.T) {
 	}
 	if !strings.Contains(def, `^([0-9]{1,12})?$`) {
 		t.Errorf("account_number CHECK = %s, want rdb 0258's", def)
+	}
+}
+
+// nvsSeatBox registers box in tenant with agent seated in it (rdb 0107),
+// as a box's hello does; no agent leaves a box with no seat.
+func nvsSeatBox(t *testing.T, pg *Postgres, tenant, box, agent string) {
+	t.Helper()
+	ctx := context.Background()
+	if err := pg.inTenant(ctx, tenant, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO boxes (tenant_id, box_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, tenant, box); err != nil {
+			return err
+		}
+		if agent == "" {
+			return nil
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO agent_seats (tenant_id, box_id, agent_id, seated_at) VALUES ($1, $2, $3, now())`, tenant, box, agent)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestNetvisorStoreAgentRead (rdb 0409, spec 125 C7 / C8 as rewritten,
+// SPL-8827; owner msg fd8ed4f5: "all of the agents should be able to see
+// everything"): a pure_agent seat and a box holding an agent seat in the
+// workspace read the owner's settings and newest snapshot; neither writes
+// (42501 / ErrNotFound); a box with no seat there, a box seated only in
+// another workspace and a bad box id read nothing. RED CONTROL: on rdb 0260
+// (before 0409) the agent seat's and the seated box's reads are
+// ErrNotFound, and TestNetvisorStoreRLSControl's dropped member_read lets
+// the unseated box read.
+func TestNetvisorStoreAgentRead(t *testing.T) {
+	pg := rlsStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	a, b := newTenant(t, pg), newTenant(t, pg)
+	owner := seatMember(t, pg, a, "developer")
+	want := nvsSeed(t, pg, a, owner)
+	agent := seatMember(t, pg, a, "pure_agent")
+	nvsSeatBox(t, pg, a, "box-seated", "c-101")
+	nvsSeatBox(t, pg, a, "box-empty", "")
+	nvsSeatBox(t, pg, b, "box-other", "c-102")
+
+	if got, err := pg.NetvisorLatest(ctx, a, agent, "test"); err != nil || got.SnapshotID != want.SnapshotID || len(got.Items) != 2 {
+		t.Errorf("agent seat's latest = %+v %v, want the owner's %s", got, err, want.SnapshotID)
+	}
+	if st, err := pg.NetvisorSettings(ctx, a, agent); err != nil || st.OwnerHumanID != owner {
+		t.Errorf("agent seat's settings = %+v %v, want owner %s", st, err, owner)
+	}
+	got, err := pg.NetvisorAgentLatest(ctx, a, "box-seated", "test")
+	if err != nil || got.SnapshotID != want.SnapshotID || len(got.Items) != 2 || len(got.CardLines) != 1 {
+		t.Fatalf("seated box's latest = %+v %v, want the owner's %s", got, err, want.SnapshotID)
+	}
+	if st, err := pg.NetvisorAgentSettings(ctx, a, "box-seated"); err != nil || st.OwnerHumanID != owner {
+		t.Errorf("seated box's settings = %+v %v, want owner %s", st, err, owner)
+	}
+	if n := nvsCounts(t, pg, "", pgScopeNetvisorAgent, a, "box-seated"); n["netvisor_forecast_items"] != 2 || n["netvisor_card_cost_lines"] != 1 {
+		t.Errorf("seated box counts = %v, want the owner's rows", n)
+	}
+	if _, err := pg.NetvisorPutSettings(ctx, a, agent, NetvisorSettings{Env: "test"}, now); !errors.Is(err, ErrNotFound) {
+		t.Errorf("PutSettings(agent seat) = %v, want ErrNotFound", err)
+	}
+	var pe *pgconn.PgError
+	err = pg.inNetvisorAgent(ctx, a, "box-seated", func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO netvisor_snapshots (tenant_id, snapshot_id, owner_human_id, env, as_of, month_end, fetched_at)
+			VALUES ($1, $2::uuid, $3, 'test', current_date, current_date, now())`, a, uuid4(), owner)
+		return err
+	})
+	if !errors.As(err, &pe) || pe.Code != "42501" {
+		t.Errorf("seated box's snapshot insert under the owner's id = %v, want 42501", err)
+	}
+	for name, c := range map[string]struct{ tenant, box string }{
+		"box with no seat":             {a, "box-empty"},
+		"box seated in another tenant": {a, "box-other"},
+		"unknown box":                  {a, "box-none"},
+		"seated box, its own tenant b": {b, "box-other"},
+	} {
+		if n := nvsCounts(t, pg, "", pgScopeNetvisorAgent, a, c.box); n["netvisor_settings"]+n["netvisor_snapshots"]+n["netvisor_forecast_items"]+n["netvisor_card_cost_lines"] != 0 {
+			t.Errorf("%s reads %v in a, want 0 rows", name, n)
+		}
+		if _, err := pg.NetvisorAgentLatest(ctx, c.tenant, c.box, "test"); !errors.Is(err, ErrNotFound) {
+			t.Errorf("NetvisorAgentLatest(%s) = %v, want ErrNotFound", name, err)
+		}
+	}
+	for _, box := range []string{"", "Box-Upper", "c 101", strings.Repeat("b", 40)} {
+		if _, err := pg.NetvisorAgentSettings(ctx, a, box); !errors.Is(err, ErrNoBox) {
+			t.Errorf("NetvisorAgentSettings(box %q) = %v, want ErrNoBox", box, err)
+		}
+	}
+	leaked := nvsCounts(t, pg, `DROP POLICY member_read ON netvisor_forecast_items`, pgScopeNetvisorAgent, a, "box-empty")
+	if leaked["netvisor_forecast_items"] == 0 {
+		t.Error("control is void: without member_read the unseated box should read the forecast items")
 	}
 }

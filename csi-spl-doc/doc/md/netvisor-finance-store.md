@@ -1,4 +1,4 @@
-# Netvisor finance store: hub tables the workspace's people read, the owner writes
+# Netvisor finance store: hub tables the workspace's people and agents read, the owner writes
 
 Spec 125 rows B4 and B5 ([spec](../../specs/125-netvisor-integration/spec.md)
 sections 5.2 and 7, cases C-NVS-4 and C-NVS-5), issues SPL-4721 (schema and
@@ -7,8 +7,11 @@ the Netvisor workspace and made a card line's account optional (rdb
 `0258`). SPL-4792 (rdb `0260`) opened READING to every person seated in the
 Netvisor workspace: C7 as rewritten, owner HUM-10, csitea topic 67c25538,
 poll 2a767008, answer msg cfa78746 ("WS - Every member of the csitea
-workspace"); msg 91a1bc9a: agents never see the figures. The WUI screen is
-B7 (SPL-4741, section 6), the main-box sync B6.
+workspace"). SPL-8827 (rdb `0409`) opened READING to the workspace's
+agents too: owner HUM-10, csitea topic 2405a5ac, msg fd8ed4f5 ("no no all
+of the agents should be able to see everything"), poll d5579d1b answer
+c3ddb331 (A), which overrules msg 91a1bc9a ("agents never see the
+figures"). The WUI screen is B7 (SPL-4741, section 6), the main-box sync B6.
 
 ## 1. Tables (rdb `0255_netvisor_finance.sql`)
 
@@ -37,14 +40,17 @@ split by rdb `0260` into RESTRICTIVE policies per command:
   `app.human_id` AND that human is the workspace's owner in
   `netvisor_settings` now; the settings row only by the owner or the ingest
   scope.
-- `member_read` (SELECT): the owner rule OR a person seat: a live
+- `member_read` (SELECT, recreated by rdb `0409`): the owner rule OR a
+  reader seat, the SQL function `netvisor_reader_seat()`: either a live
   membership of `app.human_id` in the transaction's workspace (not
   disabled, not past `access_until`, its human not disabled and not
   `technical`, i.e. no act-as clone, not a `channel_guest`, and with at least
-  one role that is neither `pure_agent` nor `time_accountant`). A data row
-  still passes only when it is filed under the CURRENT owner, so nobody
-  reads a former owner's snapshots. The person test is the SQL function
-  `netvisor_person_seat()` (the rdb `0219` `spool_agent_scope_ok` pattern):
+  one role that is not `time_accountant`: a `pure_agent` seat reads), or
+  `app.netvisor_box` naming a box that holds an agent seat (rdb `0107`
+  `agent_seats`) in the workspace. A data row still passes only when it is
+  filed under the CURRENT owner, so nobody reads a former owner's
+  snapshots. rdb `0260`'s `netvisor_person_seat()` is no longer used by a
+  policy. The test is a function (the rdb `0219` `spool_agent_scope_ok` pattern):
   an inline policy subquery would pin `tenant_memberships.access_until`
   as a dependency and refuse the column drop that
   `TestMemberAccessUntilBeforeMigration` plays.
@@ -56,8 +62,9 @@ split by rdb `0260` into RESTRICTIVE policies per command:
 | caller (scope) | settings | snapshots, items, lines |
 |---|---|---|
 | owner human (`inNetvisorOwner`) | read, update | read, write |
-| a person seated in the workspace, admins included (`inNetvisorOwner` with its id) | read; update 0 rows | the current owner's rows; insert refused |
-| an agent seat, a time accountant, an act-as clone, a suspended seat, a human seated elsewhere | 0 rows | 0 rows, insert refused |
+| a member seated in the workspace, admins and `pure_agent` seats included (`inNetvisorOwner` with its id) | read; update 0 rows | the current owner's rows; insert refused |
+| an agent box with an agent seated in the workspace (`inNetvisorAgent` with its box id) | read; update 0 rows | the current owner's rows; insert refused |
+| a time accountant, an act-as clone, a suspended seat, a human seated elsewhere, a box with no agent seat in the workspace | 0 rows | 0 rows, insert refused |
 | the tenant alone (`inTenant`) | 0 rows | 0 rows |
 | operator (`asOperator`) | 0 rows | 0 rows |
 | operator ingest (`inNetvisorIngest`) | read, set owner | 0 rows |
@@ -74,10 +81,12 @@ assertion.
 | method | scope | errors |
 |---|---|---|
 | `NetvisorSetOwner(tenant, human, by)` | ingest | `ErrNoHuman`, `ErrNotFound` (no workspace) |
-| `NetvisorSettings(tenant, human)` | human's | `ErrNotFound` unless human is the owner or a person seated in the workspace |
+| `NetvisorSettings(tenant, human)` | human's | `ErrNotFound` unless human is the owner or a member seated in the workspace (a `pure_agent` seat included) |
+| `NetvisorAgentSettings(tenant, box)` | box's (rdb `0409`) | `ErrNoBox` (not a box id), `ErrNotFound` unless box holds an agent seat in the workspace |
 | `NetvisorPutSettings(tenant, human, s)` | owner; never moves the owner | `ErrNotFound`, `ErrBadNetvisor` |
 | `NetvisorIngest(tenant, snap)` | ingest, then the owner's | `ErrNetvisorNoOwner`, `ErrNetvisorEnv`, `ErrBadNetvisor` |
 | `NetvisorLatest(tenant, human, env)` | human's: the current owner's newest snapshot | `ErrNotFound` |
+| `NetvisorAgentLatest(tenant, box, env)` | box's: the same snapshot | `ErrNoBox`, `ErrNotFound` |
 | `NetvisorRequestRefresh(tenant, human)` | owner; an open request keeps its first time | `ErrNotFound` unless human is the owner |
 | `NetvisorRefreshRequested(tenant)` | ingest | `ErrNetvisorNoOwner` |
 
@@ -85,10 +94,12 @@ assertion.
 `fetched_at` is at or after it (rdb `0257`).
 
 The `human` argument must be the id of an authenticated human session
-(`HUM-<digits>`; anything else is `ErrNoHuman`). The hub never passes an
-act-as clone, an agent, a box, or a value from a path, query, header or body
-(B5). `app.human_id` is set in `netvisor_postgres.go` alone
-(`TestNetvisorHumanScopeCallers`).
+(`HUM-<digits>`; anything else is `ErrNoHuman`); the `box` argument only the
+box whose upload token the hub proved for that workspace. The hub never
+passes an act-as clone or a value from a path, query, header or body (B5).
+`app.human_id` and `app.netvisor_box` are set in `netvisor_postgres.go`
+alone (`TestNetvisorHumanScopeCallers` for the first). Neither scope writes
+for a reader that is not the owner.
 
 ## 4. Tests
 
@@ -102,12 +113,18 @@ In `csi-spl-api/src/go/spool-hub-api/internal/store`, on Postgres
   and the tenant alone read the owner's rows.
 - `TestNetvisorStoreMemberRead` (rdb `0260`): a person seated in the
   workspace reads the owner's settings and newest snapshot, and cannot put
-  the settings, request a refresh or insert a snapshot (42501); an agent
-  seat, a time accountant, a technical human (act-as clone), a suspended
+  the settings, request a refresh or insert a snapshot (42501); a time accountant, a technical human (act-as clone), a suspended
   seat and a person of another workspace read 0 rows; after an owner move
   the former owner reads the new owner's snapshot only. Red control, run for
   SPL-4792: 0255's `owner_scope` put back in place of 0260's policies turns
   the member's read into `ErrNotFound`.
+- `TestNetvisorStoreAgentRead` (rdb `0409`, SPL-8827): a `pure_agent` seat
+  and a box with an agent seated in the workspace read the owner's settings
+  and newest snapshot and write nothing (42501); a box with no seat, a box
+  seated only in another workspace and an unknown box read 0 rows; a bad box
+  id is `ErrNoBox`. Red control: on rdb `0260` (without `0409`) the agent
+  seat's and the seated box's reads are `ErrNotFound`; with `member_read`
+  dropped the unseated box reads.
 - `TestNetvisorStoreWrites`: only the owner writes. Another human cannot
   file a snapshot even under its own id (42501). An owner move hides the old
   snapshots.
@@ -123,8 +140,10 @@ In `csi-spl-api/src/go/spool-hub-api/internal/store`, on Postgres
 ## 5. Hub routes (B5, `internal/hub/netvisor.go`)
 
 Bodies: `internal/wire/netvisor.go`; operations: `internal/hub/openapi.json`
-(tag `netvisor`, and `operator`). No MCP tool, no `spool` CLI read and no
-spool message carries a figure (C8).
+(tag `netvisor`, and `operator`). An agent reads the figures on the view
+routes with its box's upload token (C8 as rewritten, SPL-8827); the hub
+pushes no figure into an MCP tool, a `spool` CLI read or a spool message on
+its own.
 
 Every route serves ONE workspace, the Netvisor workspace: cnf
 `env.hub.env.SPOOL_HUB_NETVISOR_WORKSPACE` in `csi-spl-cnf/csi-spl/all.env.yaml`
@@ -137,8 +156,8 @@ other. Unset, every Netvisor route is `404`.
 
 | route | who | answer |
 |---|---|---|
-| `GET /v1/view/netvisor/forecast` | every person of the workspace | `{env, snapshot, items, refresh_requested_at, reader_is_owner}`: the owner's newest snapshot of the settings' env; `snapshot` is null before the first fetch |
-| `GET /v1/view/netvisor/card-costs` | every person of the workspace | `{env, snapshot, lines, vendor_exclusions, refresh_requested_at, reader_is_owner}`: `vendor_exclusions` is the settings' spec-123 vendor list, so a member's screen leaves out the same lines as the owner's |
+| `GET /v1/view/netvisor/forecast` | every member and agent of the workspace | `{env, snapshot, items, refresh_requested_at, reader_is_owner}`: the owner's newest snapshot of the settings' env; `snapshot` is null before the first fetch |
+| `GET /v1/view/netvisor/card-costs` | every member and agent of the workspace | `{env, snapshot, lines, vendor_exclusions, refresh_requested_at, reader_is_owner}`: `vendor_exclusions` is the settings' spec-123 vendor list, so a member's screen leaves out the same lines as the owner's |
 | `POST /v1/netvisor/refresh` | the owner | `202 {refresh_requested_at}`: "Refresh now"; a second press keeps the first time |
 | `GET /v1/netvisor/settings` | the owner | the settings |
 | `PUT /v1/netvisor/settings` | the owner | `{env, bank_account, vat_accounts, tax_accounts, vendor_exclusions}` replaced; the owner is never written here |
@@ -150,16 +169,19 @@ settings form. Two doors: `netvisorReader` for the view routes,
 | caller | view routes | owner routes |
 |---|---|---|
 | the workspace's Netvisor owner, own browser session | 2xx | 2xx |
-| another person seated in the workspace, admins included | `200` | `403 forbidden` (`netvisor.owner`) |
-| any request with an `Authorization` header: a box or agent desk token, a CLI token, the operator service account | `403 person_only` | `403 person_only` |
-| an act-as clone (of the owner too), a session that is not a person (`realmRefuses`), a seat in the workspace that is not a person's (agent, time accountant, channel guest: `netvisorPersonSeat`) | `403 person_only` | `403 person_only` |
-| a member of another workspace (the operator workspace too), the owner signed in to another workspace | `404 not_found` | `404 not_found` |
+| another member seated in the workspace, admins and `pure_agent` seats included | `200` | `403 forbidden` (`netvisor.owner`) |
+| a box's upload token (`Authorization: Bearer`), the box with an agent seated in the workspace (`netvisorAgentReader`; the token decides, a cookie beside it is ignored) | `200` | `403 forbidden` (`netvisor.owner`) |
+| a box's upload token, the box with no agent seated in the workspace | `403 forbidden` (`netvisor.owner`) | `403 forbidden` |
+| any other `Authorization` header: the WUI's own token, the operator service account, a forged token | `403 person_only` | `403 person_only` |
+| an act-as clone (of the owner too), a session with no `HUM-*` id, a seat in the workspace that is only a time accountant's or a channel guest's (`netvisorReaderSeat`) | `403 person_only` | `403 person_only` |
+| a member or a box of another workspace (the operator workspace too), the owner signed in to another workspace | `404 not_found` | `404 not_found` |
+| a box of another workspace whose token names the Netvisor workspace (`X-Spool-Tenant`) | `403 tenant_mismatch` | `403 tenant_mismatch` |
 | no session | `401` | `401` |
 
 The owner check is the session's human id against the `owner_human_id`
 the store answers: data, never a code literal or a role. Behind the door the
-store reads as that human, so rdb `0260`'s RLS is a second wall: a seat the
-door let through by mistake that is not a person's reads 0 rows.
+store reads as that human or that box, so rdb `0409`'s RLS is a second
+wall: a seat or a box the door let through by mistake reads 0 rows.
 
 Why the settings and Refresh now stay the owner's (SPL-4792): opening
 "Refresh now" to members would widen the UPDATE policy on the row that also
@@ -192,9 +214,16 @@ act-as):
   the figures (`reader_is_owner` true); a developer and an admin of the
   workspace read the figures on the view routes (`reader_is_owner` false) and
   get `403` with no figure or account on the owner routes; an act-as clone of
-  the owner, an agent seat, the operator service account, a box (agent desk)
-  token and the owner's cookie plus a box token get `403` and no figure; no
-  session `401`.
+  the owner, the operator service account and a forged bearer get `403` and
+  no figure; no session `401`.
+- `TestNetvisorAgentsRead` (SPL-8827), per route: a `pure_agent` seat's
+  browser, a seated box's upload token and that token beside the owner's
+  cookie read the figures on the view routes (`reader_is_owner` false) and
+  get `403` on the owner routes; a box of the workspace with no agent
+  seated `403`; a `pure_agent` seat and a box of another workspace `404`,
+  that box naming the Netvisor workspace `403`; no refusal carries a figure.
+  Red control: on origin/master before SPL-8827 every reader got
+  `403 person_only`.
 - `TestNetvisorCrossTenant`: an admin of another workspace and the owner
   signed in to another workspace get `404`; the operator routes refuse
   another workspace (`403`).
@@ -232,7 +261,7 @@ Authorization header (the hub would answer `403 person_only`).
 The tab has no role rule. The Reporting bar sends `GET
 /v1/view/netvisor/forecast` once per page load and hub base, in any
 workspace: the hub alone knows which workspace keeps Netvisor data and
-answers `404` in the others, `403` to an agent seat or an act-as clone. The
+answers `404` in the others, `403` to an act-as clone. The
 tab is drawn when that read answered 2xx. Any refusal or failure hides it.
 Hiding is not the control: the page opened by its path reads the two views
 first, and on the hub's `403` (`401`, `404`) it shows the refusal line.

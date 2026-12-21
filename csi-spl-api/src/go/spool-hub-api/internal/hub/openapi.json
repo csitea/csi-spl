@@ -13976,7 +13976,7 @@
     },
     "/v1/netvisor/refresh": {
       "post": {
-        "description": "Spec 125 B5 (C7): the browser session of the workspace's Netvisor owner ONLY (netvisor_settings.owner_human_id). 403 person_only for any Authorization header (box, agent desk or CLI token, operator service account), an act-as clone and a seat that is not a person's; 403 forbidden for every other member, admins included (they read the view routes only, SPL-4792); 404 not_found in every workspace but the Netvisor workspace (cnf SPOOL_HUB_NETVISOR_WORKSPACE: csitea), the operator workspace included. No MCP tool (C8).",
+        "description": "Spec 125 B5 (C7): the browser session of the workspace's Netvisor owner ONLY (netvisor_settings.owner_human_id). 403 person_only for an Authorization header that is not a seated box's upload token (the operator service account, the WUI's own token), an act-as clone and a seat that is only a time accountant's or a channel guest's; 403 forbidden for every other member and agent, admins, pure_agent seats and seated boxes included (they read the view routes only, SPL-4792, SPL-8827); 404 not_found in every workspace but the Netvisor workspace (cnf SPOOL_HUB_NETVISOR_WORKSPACE: csitea), the operator workspace included. No MCP tool (C8).",
         "operationId": "postNetvisorRefresh",
         "parameters": [
           {
@@ -14010,7 +14010,7 @@
     },
     "/v1/netvisor/settings": {
       "get": {
-        "description": "Spec 125 B5 (C7): the browser session of the workspace's Netvisor owner ONLY (netvisor_settings.owner_human_id). 403 person_only for any Authorization header (box, agent desk or CLI token, operator service account), an act-as clone and a seat that is not a person's; 403 forbidden for every other member, admins included (they read the view routes only, SPL-4792); 404 not_found in every workspace but the Netvisor workspace (cnf SPOOL_HUB_NETVISOR_WORKSPACE: csitea), the operator workspace included. No MCP tool (C8).",
+        "description": "Spec 125 B5 (C7): the browser session of the workspace's Netvisor owner ONLY (netvisor_settings.owner_human_id). 403 person_only for an Authorization header that is not a seated box's upload token (the operator service account, the WUI's own token), an act-as clone and a seat that is only a time accountant's or a channel guest's; 403 forbidden for every other member and agent, admins, pure_agent seats and seated boxes included (they read the view routes only, SPL-4792, SPL-8827); 404 not_found in every workspace but the Netvisor workspace (cnf SPOOL_HUB_NETVISOR_WORKSPACE: csitea), the operator workspace included. No MCP tool (C8).",
         "operationId": "getNetvisorSettings",
         "parameters": [
           {
@@ -14042,7 +14042,7 @@
         ]
       },
       "put": {
-        "description": "Spec 125 B5 (C7): the browser session of the workspace's Netvisor owner ONLY (netvisor_settings.owner_human_id). 403 person_only for any Authorization header (box, agent desk or CLI token, operator service account), an act-as clone and a seat that is not a person's; 403 forbidden for every other member, admins included (they read the view routes only, SPL-4792); 404 not_found in every workspace but the Netvisor workspace (cnf SPOOL_HUB_NETVISOR_WORKSPACE: csitea), the operator workspace included. No MCP tool (C8).",
+        "description": "Spec 125 B5 (C7): the browser session of the workspace's Netvisor owner ONLY (netvisor_settings.owner_human_id). 403 person_only for an Authorization header that is not a seated box's upload token (the operator service account, the WUI's own token), an act-as clone and a seat that is only a time accountant's or a channel guest's; 403 forbidden for every other member and agent, admins, pure_agent seats and seated boxes included (they read the view routes only, SPL-4792, SPL-8827); 404 not_found in every workspace but the Netvisor workspace (cnf SPOOL_HUB_NETVISOR_WORKSPACE: csitea), the operator workspace included. No MCP tool (C8).",
         "operationId": "putNetvisorSettings",
         "parameters": [
           {
@@ -28024,7 +28024,7 @@
     },
     "/v1/view/netvisor/card-costs": {
       "get": {
-        "description": "Spec 125 B5, C7 as rewritten (SPL-4792; owner msg cfa78746): the browser session of any PERSON seated in the Netvisor workspace, the owner included; the figures are the Netvisor owner's newest snapshot. 403 person_only for any Authorization header (box, agent desk or CLI token, operator service account), an act-as clone, and a seat that is not a person's (agent, time accountant, channel guest); 404 not_found in every workspace but the Netvisor workspace (cnf SPOOL_HUB_NETVISOR_WORKSPACE: csitea), the operator workspace included. No MCP tool (C8).",
+        "description": "Spec 125 B5, C7 / C8 as rewritten (SPL-4792, owner msg cfa78746; SPL-8827, owner msg fd8ed4f5: every agent reads): the browser session of any member seated in the Netvisor workspace, the owner and pure_agent seats included, or the upload token (Bearer) of a box with an agent seated there; the figures are the Netvisor owner's newest snapshot. 403 forbidden for a box with no agent seated there; 403 person_only for any other Authorization header (the WUI's own token, the operator service account, a forged one), an act-as clone, and a seat that is only a time accountant's or a channel guest's; 404 not_found in every workspace but the Netvisor workspace (cnf SPOOL_HUB_NETVISOR_WORKSPACE: csitea), the operator workspace included. No MCP tool (C8).",
         "operationId": "getNetvisorCardCosts",
         "parameters": [
           {
@@ -28058,7 +28058,7 @@
     },
     "/v1/view/netvisor/forecast": {
       "get": {
-        "description": "Spec 125 B5, C7 as rewritten (SPL-4792; owner msg cfa78746): the browser session of any PERSON seated in the Netvisor workspace, the owner included; the figures are the Netvisor owner's newest snapshot. 403 person_only for any Authorization header (box, agent desk or CLI token, operator service account), an act-as clone, and a seat that is not a person's (agent, time accountant, channel guest); 404 not_found in every workspace but the Netvisor workspace (cnf SPOOL_HUB_NETVISOR_WORKSPACE: csitea), the operator workspace included. No MCP tool (C8).",
+        "description": "Spec 125 B5, C7 / C8 as rewritten (SPL-4792, owner msg cfa78746; SPL-8827, owner msg fd8ed4f5: every agent reads): the browser session of any member seated in the Netvisor workspace, the owner and pure_agent seats included, or the upload token (Bearer) of a box with an agent seated there; the figures are the Netvisor owner's newest snapshot. 403 forbidden for a box with no agent seated there; 403 person_only for any other Authorization header (the WUI's own token, the operator service account, a forged one), an act-as clone, and a seat that is only a time accountant's or a channel guest's; 404 not_found in every workspace but the Netvisor workspace (cnf SPOOL_HUB_NETVISOR_WORKSPACE: csitea), the operator workspace included. No MCP tool (C8).",
         "operationId": "getNetvisorForecast",
         "parameters": [
           {

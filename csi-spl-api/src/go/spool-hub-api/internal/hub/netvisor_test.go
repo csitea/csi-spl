@@ -187,14 +187,15 @@ func (n *nvsRig) actAs(t *testing.T, b *http.Client, target string) {
 }
 
 // TestNetvisorHubRBAC is C-NVS-5 under C7 as rewritten (SPL-4792; owner
-// msg cfa78746): the owner gets 2xx on every route and reads the figures; a
-// developer and an admin seated in the workspace who are not the owner read
-// the figures on the view routes (reader_is_owner false) and get 403 with no
-// figure or account on the owner routes; an act-as clone of the owner, an
-// agent seat, the operator service account, a box session and an agent's
-// desk get 403 everywhere with no figure; no session is 401. CONTROL: the
-// owner's own answers carry the marker, so each refusal is the door's, not
-// an empty store.
+// msg cfa78746; SPL-8827, owner msg fd8ed4f5): the owner gets 2xx on every
+// route and reads the figures; a developer and an admin seated in the
+// workspace who are not the owner read the figures on the view routes
+// (reader_is_owner false) and get 403 with no figure or account on the
+// owner routes; an act-as clone of the owner and the operator service
+// account get 403 everywhere with no figure; no session is 401. The agents
+// (a pure_agent seat, a seated box's token): TestNetvisorAgentsRead.
+// CONTROL: the owner's own answers carry the marker, so each refusal is the
+// door's, not an empty store.
 func TestNetvisorHubRBAC(t *testing.T) {
 	n := newNvsRig(t)
 	for _, rt := range nvsRoutes {
@@ -210,22 +211,8 @@ func TestNetvisorHubRBAC(t *testing.T) {
 	devB, dev := n.as(t, n.fin, rbac.Developer)
 	cloneB, _ := n.as(t, n.fin, rbac.Admin)
 	n.actAs(t, cloneB, n.owner)
-	agentB, _ := n.as(t, n.fin, rbac.PureAgent)
-	desk := n.r.e.box(n.fin, "box-nv1", "c-101")
-	n.r.e.pin(n.fin, desk)
-	deskTok := n.r.e.uploadToken(n.fin, desk)
 	for name, b := range map[string]*http.Client{"a developer " + dev: devB, "an admin " + admin: adminB} {
-		for _, rt := range nvsRoutes {
-			code, body := n.nvsDo(t, b, rt.method, rt.path, "", rt.body)
-			switch {
-			case rt.view && (code != http.StatusOK || !strings.Contains(body, nvsMarker) || !strings.Contains(body, `"reader_is_owner":false`)):
-				t.Errorf("member %s: %s %s = %d %s, want 200, the figures and reader_is_owner false", name, rt.method, rt.path, code, body)
-			case !rt.view && (code != http.StatusForbidden || strings.Contains(body, "1910") || strings.Contains(body, nvsMarker)):
-				t.Errorf("member %s: owner route %s %s = %d %s, want 403 and no account or figure", name, rt.method, rt.path, code, body)
-			case strings.HasSuffix(rt.path, "/card-costs") && !strings.Contains(body, `"vendor_exclusions":["vendor-y"]`):
-				t.Errorf("member %s: card costs carry not the owner's vendor exclusions (put above): %s", name, body)
-			}
-		}
+		n.nvsReads(t, "member "+name, b, "")
 	}
 	callers := []struct {
 		name   string
@@ -234,21 +221,94 @@ func TestNetvisorHubRBAC(t *testing.T) {
 		want   int
 	}{
 		{"act-as clone of the owner", cloneB, "", http.StatusForbidden},
-		{"agent seat", agentB, "", http.StatusForbidden},
 		{"operator service account", nil, "good", http.StatusForbidden},
-		{"agent desk (box) session", nil, deskTok, http.StatusForbidden},
-		{"the owner's cookie plus a box token", n.ownerB, deskTok, http.StatusForbidden},
+		{"a forged bearer", nil, "forged", http.StatusForbidden},
 		{"no session", nil, "", http.StatusUnauthorized},
 	}
 	for _, c := range callers {
-		for _, rt := range nvsRoutes {
-			code, body := n.nvsDo(t, c.b, rt.method, rt.path, c.bearer, rt.body)
-			if code != c.want {
-				t.Errorf("%s: %s %s = %d %s, want %d", c.name, rt.method, rt.path, code, body, c.want)
-			}
-			if strings.Contains(body, nvsMarker) || strings.Contains(body, "1910") {
-				t.Errorf("%s: %s %s leaked a figure: %s", c.name, rt.method, rt.path, body)
-			}
+		n.nvsRefused(t, c.name, c.b, c.bearer, c.want)
+	}
+}
+
+// nvsReads: b (with bearer, "" = none) reads the figures on every view
+// route (200, the marker, reader_is_owner false, the owner's vendor
+// exclusions put by TestNetvisorHubRBAC's owner, when it ran first) and gets
+// 403 with no figure or account on every owner route.
+func (n *nvsRig) nvsReads(t *testing.T, name string, b *http.Client, bearer string) {
+	t.Helper()
+	for _, rt := range nvsRoutes {
+		code, body := n.nvsDo(t, b, rt.method, rt.path, bearer, rt.body)
+		switch {
+		case rt.view && (code != http.StatusOK || !strings.Contains(body, nvsMarker) || !strings.Contains(body, `"reader_is_owner":false`)):
+			t.Errorf("%s: %s %s = %d %s, want 200, the figures and reader_is_owner false", name, rt.method, rt.path, code, body)
+		case !rt.view && (code != http.StatusForbidden || strings.Contains(body, "1910") || strings.Contains(body, nvsMarker)):
+			t.Errorf("%s: owner route %s %s = %d %s, want 403 and no account or figure", name, rt.method, rt.path, code, body)
+		case strings.HasSuffix(rt.path, "/card-costs") && !strings.Contains(body, `"vendor_exclusions":["vendor-y"]`):
+			t.Errorf("%s: card costs carry not the owner's vendor exclusions (put above): %s", name, body)
+		}
+	}
+}
+
+// nvsRefused: b (with bearer) gets want on every route and no figure.
+func (n *nvsRig) nvsRefused(t *testing.T, name string, b *http.Client, bearer string, want int) {
+	t.Helper()
+	for _, rt := range nvsRoutes {
+		code, body := n.nvsDo(t, b, rt.method, rt.path, bearer, rt.body)
+		if code != want {
+			t.Errorf("%s: %s %s = %d %s, want %d", name, rt.method, rt.path, code, body, want)
+		}
+		if strings.Contains(body, nvsMarker) || strings.Contains(body, "1910") {
+			t.Errorf("%s: %s %s leaked a figure: %s", name, rt.method, rt.path, body)
+		}
+	}
+}
+
+// TestNetvisorAgentsRead (spec 125 C7 / C8 as rewritten, SPL-8827; owner
+// HUM-10, csitea 2405a5ac, msg fd8ed4f5: "no no all of the agents should be
+// able to see everything"; poll d5579d1b answer c3ddb331), per route: an
+// agent of the Netvisor workspace reads the figures on the view routes and
+// gets 403 on the owner routes (a pure_agent seat's browser, a seated box's
+// upload token, that token beside the owner's cookie); an agent of ANOTHER
+// workspace is refused (404, or 403 when its token names the Netvisor
+// workspace), and so is a box of the Netvisor workspace with no agent
+// seated in it (403); none carries a figure. RED CONTROL: on origin/master
+// before SPL-8827 every reader here got 403 person_only.
+func TestNetvisorAgentsRead(t *testing.T) {
+	n := newNvsRig(t)
+	if code, body := n.nvsDo(t, n.ownerB, http.MethodPut, "/v1/netvisor/settings", "", nvsRoutes[4].body); code != http.StatusOK {
+		t.Fatalf("CONTROL: owner settings put = %d %s", code, body)
+	}
+	agentB, _ := n.as(t, n.fin, rbac.PureAgent)
+	desk := n.r.e.box(n.fin, "box-nv1", "c-101")
+	n.r.e.pin(n.fin, desk)
+	deskTok := n.r.e.uploadToken(n.fin, desk)
+	n.nvsReads(t, "pure_agent seat", agentB, "")
+	n.nvsReads(t, "seated agent box token", nil, deskTok)
+	n.nvsReads(t, "seated agent box token beside the owner's cookie", n.ownerB, deskTok)
+
+	empty := n.r.e.box(n.fin, "box-nv2")
+	n.r.e.pin(n.fin, empty)
+	n.nvsRefused(t, "box of the Netvisor workspace with no agent seat", nil, n.r.e.uploadToken(n.fin, empty), http.StatusForbidden)
+
+	otherAgentB, _ := n.as(t, n.other, rbac.PureAgent)
+	n.nvsRefused(t, "pure_agent seat of another workspace", otherAgentB, "", http.StatusNotFound)
+	far := n.r.e.box(n.other, "box-nv3", "c-102")
+	n.r.e.pin(n.other, far)
+	farTok := n.r.e.uploadToken(n.other, far)
+	n.nvsRefused(t, "agent box of another workspace", nil, farTok, http.StatusNotFound)
+	for _, rt := range nvsRoutes {
+		req, _ := http.NewRequest(rt.method, "http://api"+domain+rt.path, nil)
+		req.Header.Set("Authorization", "Bearer "+farTok)
+		req.Header.Set(hub.TenantHeader, n.fin)
+		req.Header.Set("Origin", wuiOrigin)
+		resp, err := (&http.Client{Transport: n.r.browser.Transport}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden || strings.Contains(string(raw), nvsMarker) {
+			t.Errorf("another workspace's box naming the Netvisor workspace: %s %s = %d %s, want 403 and no figure", rt.method, rt.path, resp.StatusCode, raw)
 		}
 	}
 }

@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// The Postgres side of netvisor.go (rdb 0255). Only the two scopes below
+// The Postgres side of netvisor.go (rdb 0255). Only the three scopes below
 // open these tables; inTenant alone, asOperator and the Reporting SQL tab
 // read 0 of their rows.
 
@@ -21,6 +21,11 @@ const pgScopeNetvisorOwner = `SELECT set_config('app.tenant_id', $1, true), set_
 // pgScopeNetvisorIngest is the tenant scope plus rdb 0255's ingest scope,
 // which reaches netvisor_settings alone.
 const pgScopeNetvisorIngest = `SELECT set_config('app.tenant_id', $1, true), set_config('app.rls_scope', 'netvisor_ingest', true)`
+
+// pgScopeNetvisorAgent is the tenant scope plus rdb 0409's agent box: it
+// reads the owner's rows when the box holds an agent seat in the tenant,
+// and writes nothing (no app.human_id).
+const pgScopeNetvisorAgent = `SELECT set_config('app.tenant_id', $1, true), set_config('app.netvisor_box', $2, true)`
 
 // pgNetvisorIngestAsOwner leaves the ingest scope for the owner's, inside
 // the ingest transaction.
@@ -44,6 +49,41 @@ func (s *Postgres) inNetvisorOwner(ctx context.Context, tenant, human string, fn
 		}
 		return fn(tx)
 	})
+}
+
+// inNetvisorAgent runs fn in one transaction scoped to tenant AND box, an
+// agent box the hub proved by its upload token: rdb 0409's member_read
+// shows it the owner's rows when box holds an agent seat in tenant; the
+// write policies refuse it (no human).
+func (s *Postgres) inNetvisorAgent(ctx context.Context, tenant, box string, fn func(pgx.Tx) error) error {
+	if err := checkTenant(tenant); err != nil {
+		return err
+	}
+	if err := checkBox(box); err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, budgeted(ctx, pgScopeNetvisorAgent), tenant, box); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
+}
+
+// nvsScope is a reader's scope: inNetvisorOwner for a human, inNetvisorAgent
+// for an agent box, bound to its id.
+type nvsScope func(ctx context.Context, tenant string, fn func(pgx.Tx) error) error
+
+func (s *Postgres) nvsAsHuman(human string) nvsScope {
+	return func(ctx context.Context, tenant string, fn func(pgx.Tx) error) error {
+		return s.inNetvisorOwner(ctx, tenant, human, fn)
+	}
+}
+
+func (s *Postgres) nvsAsAgent(box string) nvsScope {
+	return func(ctx context.Context, tenant string, fn func(pgx.Tx) error) error {
+		return s.inNetvisorAgent(ctx, tenant, box, fn)
+	}
 }
 
 // inNetvisorIngest runs fn in one transaction in tenant's ingest scope:
@@ -95,8 +135,18 @@ func (s *Postgres) NetvisorSetOwner(ctx context.Context, tenant, human, by strin
 
 // NetvisorSettings is Netvisor.NetvisorSettings.
 func (s *Postgres) NetvisorSettings(ctx context.Context, tenant, human string) (NetvisorSettings, error) {
+	return nvsReadSettings(ctx, s.nvsAsHuman(human), tenant)
+}
+
+// NetvisorAgentSettings is Netvisor.NetvisorAgentSettings.
+func (s *Postgres) NetvisorAgentSettings(ctx context.Context, tenant, box string) (NetvisorSettings, error) {
+	return nvsReadSettings(ctx, s.nvsAsAgent(box), tenant)
+}
+
+// nvsReadSettings reads tenant's settings row in scope.
+func nvsReadSettings(ctx context.Context, scope nvsScope, tenant string) (NetvisorSettings, error) {
 	var st NetvisorSettings
-	err := s.inNetvisorOwner(ctx, tenant, human, func(tx pgx.Tx) (err error) {
+	err := scope(ctx, tenant, func(tx pgx.Tx) (err error) {
 		st, err = scanNetvisorSettings(tx.QueryRow(ctx, `SELECT `+nvsSettingsCols+` FROM netvisor_settings WHERE tenant_id = $1`, tenant), tenant)
 		return err
 	})
@@ -263,15 +313,27 @@ func nvsInsertCardLines(ctx context.Context, tx pgx.Tx, snap NetvisorSnapshot) e
 }
 
 // NetvisorLatest is Netvisor.NetvisorLatest: the newest snapshot of the
-// workspace's current owner, read in human's scope, where rdb 0260's
-// member_read shows it to the owner and to a person seated in the
-// workspace, and 0 rows to anyone else.
+// workspace's current owner, read in human's scope, where rdb 0409's
+// member_read shows it to the owner and to a member seated in the
+// workspace (a pure_agent seat included), and 0 rows to anyone else.
 func (s *Postgres) NetvisorLatest(ctx context.Context, tenant, human, env string) (NetvisorSnapshot, error) {
+	return nvsReadLatest(ctx, s.nvsAsHuman(human), tenant, env)
+}
+
+// NetvisorAgentLatest is Netvisor.NetvisorAgentLatest: NetvisorLatest in
+// box's scope, where rdb 0409's member_read shows the owner's rows to a box
+// holding an agent seat in the workspace, and 0 rows to any other box.
+func (s *Postgres) NetvisorAgentLatest(ctx context.Context, tenant, box, env string) (NetvisorSnapshot, error) {
+	return nvsReadLatest(ctx, s.nvsAsAgent(box), tenant, env)
+}
+
+// nvsReadLatest reads the current owner's newest snapshot of env in scope.
+func nvsReadLatest(ctx context.Context, scope nvsScope, tenant, env string) (NetvisorSnapshot, error) {
 	if !nvsOneOf(env, NetvisorEnvs) {
 		return NetvisorSnapshot{}, nvsBad("env")
 	}
 	var snap NetvisorSnapshot
-	err := s.inNetvisorOwner(ctx, tenant, human, func(tx pgx.Tx) error {
+	err := scope(ctx, tenant, func(tx pgx.Tx) error {
 		var voucher *time.Time
 		err := tx.QueryRow(ctx, `SELECT snapshot_id::text, owner_human_id, env, as_of, month_end, newest_bank_voucher_date, fetched_at
 			FROM netvisor_snapshots WHERE tenant_id = $1 AND env = $2

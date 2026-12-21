@@ -165,48 +165,59 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		if err := readFrame(ctx, conn, x, &f); err != nil {
 			return
 		}
-		switch f.Type {
-		case wire.TSend:
-			s.onSend(ctx, x, f)
-		case wire.TAnnounce:
-			s.onAnnounce(ctx, x, f.Agents, f.Channels, f.AgentRun)
-		case wire.TTail:
-			s.onTail(ctx, x, f)
-		case wire.TIssue, wire.TFlowRead, wire.TTopicList, wire.TNoteAdd:
-			s.onAgentOp(ctx, x, f)
-		case wire.TEdit: // specs/032 §10: a box edits its own message
-			s.onEdit(ctx, x, f)
-		case wire.TDelete:
-			s.onDelete(ctx, x, f)
-		case wire.TArchive, wire.TTopicPause: // CLE-77869: a box agent archives a topic; spec 179 3.2 layer B2: relays a person's pause
-			s.onTopicState(ctx, x, f)
-		case wire.TMove: // a box agent moves a topic to another channel
-			s.onMove(ctx, x, f)
-		case wire.TReact: // CLE-77895: a box agent adds / removes an emoji
-			s.onReact(ctx, x, f)
-		case wire.TLease: // CLE-77911: the fleet-wide lease, compare-and-set
-			s.onLease(ctx, x, f)
-		case wire.TEvlog: // spec 162 10.4.4: the box reader's error groups, cursor compare-and-set
-			s.onEvlog(ctx, x, f)
-		case wire.TLane: // CLE-77920: the fleet-wide lane map
-			s.onLane(ctx, x, f)
-		case wire.TAsk: // CLE-77929: asks to the orchestrator, tracked until closed
-			s.onAsk(ctx, x, f)
-		case wire.TClaim: // spec 068 4.1: a peer seat's claim on messages
-			s.onClaim(ctx, x, f)
-		case wire.TCommit: // spec 059 S2: the box wrote a delivery's inbox copy
-			s.onCommit(ctx, x, f)
-		case wire.TAck: // spec 053 S1: the poke outcome of one delivery to one agent
-			s.onAck(ctx, x, f)
-		case wire.TBoxSamplePut, wire.TSigninRelayOut: // spec 071 7.6.2 box sample, spec 181 B11 sign-in relay
-			s.onBoxAnswer(ctx, x, f)
-		case wire.TToken:
-			tok, exp := s.sessionToken(x)
-			x.write(ctx, wire.Frame{Type: wire.TToken, UploadToken: tok, UploadTokenExpiresAt: exp.UTC().Format(time.RFC3339)}) //nolint:errcheck
-		default:
-			x.fail(ctx, f.MsgID, "bad_frame", http.StatusBadRequest, "unknown frame type")
-		}
+		s.dispatchFrame(ctx, x, f)
 	}
+}
+
+// dispatchFrame routes one frame read from x to its handler; a frame type
+// the hub does not know is refused with bad_frame and the session stays up.
+func (s *Server) dispatchFrame(ctx context.Context, x *session, f wire.Frame) {
+	switch f.Type {
+	case wire.TSend:
+		s.onSend(ctx, x, f)
+	case wire.TAnnounce:
+		s.onAnnounce(ctx, x, f.Agents, f.Channels, f.AgentRun)
+	case wire.TTail:
+		s.onTail(ctx, x, f)
+	case wire.TIssue, wire.TFlowRead, wire.TTopicList, wire.TNoteAdd:
+		s.onAgentOp(ctx, x, f)
+	case wire.TEdit: // specs/032 §10: a box edits its own message
+		s.onEdit(ctx, x, f)
+	case wire.TDelete:
+		s.onDelete(ctx, x, f)
+	case wire.TArchive, wire.TTopicPause: // CLE-77869: a box agent archives a topic; spec 179 3.2 layer B2: relays a person's pause
+		s.onTopicState(ctx, x, f)
+	case wire.TMove: // a box agent moves a topic to another channel
+		s.onMove(ctx, x, f)
+	case wire.TReact: // CLE-77895: a box agent adds / removes an emoji
+		s.onReact(ctx, x, f)
+	case wire.TLease: // CLE-77911: the fleet-wide lease, compare-and-set
+		s.onLease(ctx, x, f)
+	case wire.TEvlog: // spec 162 10.4.4: the box reader's error groups, cursor compare-and-set
+		s.onEvlog(ctx, x, f)
+	case wire.TLane: // CLE-77920: the fleet-wide lane map
+		s.onLane(ctx, x, f)
+	case wire.TAsk: // CLE-77929: asks to the orchestrator, tracked until closed
+		s.onAsk(ctx, x, f)
+	case wire.TClaim: // spec 068 4.1: a peer seat's claim on messages
+		s.onClaim(ctx, x, f)
+	case wire.TCommit: // spec 059 S2: the box wrote a delivery's inbox copy
+		s.onCommit(ctx, x, f)
+	case wire.TAck: // spec 053 S1: the poke outcome of one delivery to one agent
+		s.onAck(ctx, x, f)
+	case wire.TBoxSamplePut, wire.TSigninRelayOut: // spec 071 7.6.2 box sample, spec 181 B11 sign-in relay
+		s.onBoxAnswer(ctx, x, f)
+	case wire.TToken:
+		s.onToken(ctx, x)
+	default:
+		x.fail(ctx, f.MsgID, "bad_frame", http.StatusBadRequest, "unknown frame type")
+	}
+}
+
+// onToken answers a token frame with a fresh upload token for x's session.
+func (s *Server) onToken(ctx context.Context, x *session) {
+	tok, exp := s.sessionToken(x)
+	x.write(ctx, wire.Frame{Type: wire.TToken, UploadToken: tok, UploadTokenExpiresAt: exp.UTC().Format(time.RFC3339)}) //nolint:errcheck
 }
 
 // readFrame reads the next frame of x. A box that closes 1012 has swapped to

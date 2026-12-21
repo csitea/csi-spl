@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: SPL-8926 (owner flow order 2026-12-18, msg 67117faf: the dispatch
+#          holder places review seats and takeover lanes AHEAD of every new
+#          author lane). The band took only -reviewer / -panel-seat rows on the
+#          review-seat GO and -land / -land-r<N> rows, so do_spl_review_split's
+#          -r7 / -tests-r7 seats, -takeover-r<N> lanes and -land-<sha8> rows
+#          waited behind new bug author rows of the same priority.
+#   1. spl_spawn_place_band, a priority 3 plain bug head: a -r7, a -tests-r7,
+#      a -takeover-r2 and a -land-<sha8> row behind it -> that row is picked
+#   2. several review rows -> the first by queue position
+#   3. CONTROL: a priority 1 row and a ci row still come first; a priority 4
+#      -r7 row never jumps a priority 3 head; near slugs (-r7x, -takeover-redo,
+#      -land-notes, -panel-seat-no-ui-swap) are no review rows; a row the
+#      placer cannot launch (_l false) is skipped
+#   4. spl_spawn_place_review_row_jq is the one slug rule: the lander uses it
+# RED control: PLACE_FUNC=<origin/master's spl-spawn-place.func.sh, copied into
+# src/bash/run so its siblings load> fails 8 of 13 (1, 2 and the _l case 3);
+# the other controls pass.
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+PROJ_ROOT=$(cd "$TEST_DIR/../../.." && pwd)
+PLACE_FUNC="${PLACE_FUNC:-$PROJ_ROOT/src/bash/run/spl-spawn-place.func.sh}"
+fails=0
+pass() { echo "PASS: $1"; }
+fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
+command -v jq >/dev/null || { echo "FAIL: jq is required"; exit 1; }
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+export SPOOL_TEST=1
+GO=994f2257-8ad1-4010-88c8-4f0a16230937
+mkdir -p "$T/asks" "$T/spool" "$T/briefs"
+: >"$T/asks/bypass.tsv"
+jq -n -c '{known: 20, unknown: 0, lanes: [], bypasses: [],
+  by: {refactor: {n: 5, pct: 25, lo: 20, hi: 30, verdict: "ok"}, bug: {n: 9, pct: 45, lo: 20, hi: 30, verdict: "OVER"},
+       feature: {n: 6, pct: 30, lo: 40, hi: 100, verdict: "UNDER"}}}' >"$T/share.json"
+
+# row ID PRIO [CLASS] [PLACEMENT]: one queue row.
+row() {
+  jq -n -c --arg i "$1" --argjson p "$2" --arg c "${3:-bug}" --arg pl "${4:-claude:lane-$1}" \
+    '{ask_id: $i, state: "queued", class: $c, priority: $p, placement: $pl, position: 0, queue_len: 0}'
+}
+q() { printf '%s\n' "$@" | jq -s -c 'to_entries | map(.value + {position: (.key + 1), queue_len: length}) | map(.value // .)'; }
+
+run() {
+  env SPOOL_ROOT="$T/spool" SPOOL_ASKS_DIR="$T/asks" PROJ_PATH="$PROJ_ROOT" SPAWN_SHARE_DISPATCH=c-002@sat RHYTHM_NOW=2026-01-15T12:00Z \
+    SPL_SPAWN_REVIEW_SEAT_GO="$GO" SHARE="$T/share.json" PLACE_FUNC="$PLACE_FUNC" SPAWN_PLACE_BRIEF_DIR="$T/briefs" T="$T" bash -c '
+    do_log() { printf "%s\n" "$*"; }
+    source "$1/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
+    source "$1/src/bash/run/spl-spawn-share.func.sh"
+    source "$PLACE_FUNC"
+    spl_spawn_share() { cat "$SHARE"; }
+    spl_spawn_place_seat_slug() { [[ "$1" != *-no-ui-swap ]]; }
+    spl_ww_blocker() { return 1; }
+    shift; "$@"' _ "$PROJ_ROOT" "$@" >"$T/out" 2>"$T/err"
+}
+picked() { jq -r '.ask_id // ""' "$T/out" 2>/dev/null; }
+band() { run spl_spawn_place_band "$(jq -c '.[0]' <<<"$1")" "$1" c-001@sat; }
+B="$(row b1 3)"
+
+# 1. each review row kind behind a plain priority 3 bug head
+for s in grok:c003-spl8868-r7 grok:c003-spl8867-tests-r7 claude:c003-spl8916-takeover-r2 claude:c003-spl8640-land-fe236be4; do
+  band "$(q "$B" "$(row b2 3)" "$(row R 3 bug "$s")")"
+  [[ "$(picked)" == R ]] && pass "1 $s behind a plain bug row -> picked" || fail "1 $s: $(cat "$T/out") | $(tail -c 300 "$T/err")"
+done
+grep -q "lander pick: ask R" "$T/err" && pass "1 the -land-<sha8> row is a LAND row" || fail "1 land-sha log: $(tail -c 300 "$T/err")"
+band "$(q "$B" "$(row R 3 bug grok:c003-spl8868-r7)")"
+grep -q "INFO review-row pick: ask R" "$T/err" && pass "1 one review-row log line" || fail "1 log: $(tail -c 300 "$T/err")"
+
+# 2. the first review row by queue position
+band "$(q "$B" "$(row t1 3 bug claude:c003-x-takeover-r1)" "$(row r1 3 bug agy:c003-y-r7)")"
+[[ "$(picked)" == t1 ]] && pass "2 two review rows -> the first by position" || fail "2 order: $(cat "$T/out")"
+
+# 3. controls
+band "$(q "$B" "$(row R 3 bug grok:c003-spl8868-r7)" "$(row P1 1)")"
+[[ "$(picked)" == P1 ]] && pass "3 CONTROL a priority 1 row still comes first" || fail "3 p1: $(cat "$T/out")"
+band "$(q "$B" "$(row R 3 bug grok:c003-spl8868-r7)" "$(row C1 3 ci)")"
+[[ "$(picked)" == C1 ]] && pass "3 CONTROL a ci row still comes first" || fail "3 ci: $(cat "$T/out")"
+band "$(q "$B" "$(row R 4 bug grok:c003-spl8868-r7)")"
+[[ "$(picked)" == b1 ]] && pass "3 CONTROL a priority 4 -r7 row never jumps a priority 3 head" || fail "3 prio: $(cat "$T/out")"
+band "$(q "$B" "$(row n1 3 bug claude:c003-r7x)" "$(row n2 3 bug claude:c003-takeover-redo)" "$(row n3 3 bug claude:c003-land-notes)" "$(row n4 3 bug claude:c003-panel-seat-no-ui-swap)")"
+[[ "$(picked)" == b1 ]] && ! grep -q "review-row pick\|lander pick" "$T/err" && pass "3 CONTROL near slugs are no review rows" || fail "3 near: $(cat "$T/out") | $(tail -c 300 "$T/err")"
+band "$(q "$B" "$(row R 3 bug grok:c003-a-r7 | jq -c '._l = false')" "$(row R2 3 bug grok:c003-b-tests-r7)")"
+[[ "$(picked)" == R2 ]] && pass "3 a review row the placer cannot launch is skipped" || fail "3 _l: $(cat "$T/out")"
+
+# 4. the one slug rule
+n="$(grep -c 'test("-land(' "$PLACE_FUNC")"
+[[ "$n" == 1 ]] && pass "4 the LAND slug pattern lives once ($n)" || fail "4 land pattern count $n"
+
+echo
+(( fails == 0 )) && { echo "PASS: all"; exit 0; }
+echo "FAIL: $fails"
+exit 1

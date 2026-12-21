@@ -973,6 +973,8 @@ spl_spawn_place_dispatch() {
 # (a rank_by, spec 153 3.22.8), a blocker (its brief's `Blocker: <why>`,
 # _k, SPL-7709: "it gets prioritized") next, a review seat on the owner's
 # review-seat GO next, a LAND row (spl_spawn_place_lander, SPL-8653) next,
+# a review seat, takeover or land row of HEAD's priority without a GO
+# (spl_spawn_place_review_row_pick, SPL-8926) next,
 # or HEAD when the share cannot be read (the hub's order holds). The hub
 # orders by priority first, so a ci row on an unset discussion sits behind
 # every priority 1 or 2 row. The share goes to jq as a file, never argv: its
@@ -1015,6 +1017,11 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
     spl_spawn_place_bypass_note land "$pick" "${3:-}"
     printf '%s' "$pick"; return 0
   fi
+  pick="$(spl_spawn_place_review_row_pick "$1" "$2")"
+  if [[ -n "$pick" ]]; then
+    do_log "INFO review-row pick: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "") \(.placement), priority \(.priority // 3), queue position \(.position))"' <<<"$pick") is a review seat, takeover or land row: ahead of the other rows of its priority (SPL-8926, owner msg 67117faf)" >&2
+    printf '%s' "$pick"; return 0
+  fi
   pick="$(spl_spawn_place_resume_pick "$1" "$2")"
   if [[ -n "$pick" ]]; then
     do_log "INFO resume pick: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "") \(.placement), priority \(.priority // 3), queue position \(.position))"' <<<"$pick") resumes a lane a priority 1 ask paused: after any review seat, ahead of the bands of its priority (spec 150 3.4.1, row B16c)" >&2
@@ -1050,9 +1057,52 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
 # in ROWS. The room hold (no_room: windows, gap, load, cordon) runs before the
 # band: a lander never passes it. It still counts in its class's band share.
 spl_spawn_place_lander() {  # ROWS
-  jq -c '[.[] | select(.state == "queued" and ._l != false
-    and (._d == true or ((.placement // "") | sub("^[^:]*:"; "") | test("-land(-r[0-9]+)?$"))))]
+  jq -c "$(spl_spawn_place_review_row_jq)"'[.[] | select(.state == "queued" and ._l != false and landrow)]
     | sort_by(.position) | .[0] // empty' <<<"$1"
+}
+
+# 3b. THE ONE SLUG RULE of the rows the owner's review flow puts at the head
+# (SPL-8926; global CLAUDE.md "Review flow", owner msg 67117faf: "place review
+# seats and takeover lanes AHEAD of every new author lane"), as jq defs on a
+# queue row:
+#   landrow: a LAND row, its slug ends -land, -land-r<N> or -land-<hex 7..40>
+#            (a land of one sha, e.g. -land-fe236be4), or _d (its brief's
+#            LAND heading, spl_spawn_place_mark);
+#   seatrow: a review seat, its slug ends -reviewer, -r7 (so -tests-r7,
+#            do_spl_review_split's two seats), is a standing reviewer seat
+#            (hand-<box>-review-standing), or holds -panel-seat (the caller
+#            then asks spl_spawn_place_seat_slug, the panel pattern's home);
+#   takerow: a takeover lane, its slug ends -takeover-r<N>;
+#   revrow:  any of the three.
+# The slug is the placement's part after "<vendor>:".
+spl_spawn_place_review_row_jq() {
+  printf '%s' 'def rslug: (.placement // "") | sub("^[^:]*:"; "");
+    def landrow: ._d == true or (rslug | test("-land(-r[0-9]+|-[0-9a-f]{7,40})?$"));
+    def seatrow: rslug | test("(-reviewer|-r7)$|^hand-[A-Za-z0-9._-]+-review-standing$|-panel-seat");
+    def takerow: rslug | test("-takeover-r[0-9]+$");
+    def revrow: landrow or seatrow or takerow;'
+}
+
+# 3b. REVIEW ROWS FIRST (SPL-8926): the first queued launchable row of ROWS
+# by position at HEAD's effective priority that is a review seat, a takeover
+# or a LAND row (spl_spawn_place_review_row_jq), nothing when none. It needs
+# no review-seat GO: in the 17:2xZ queue of 2026-12-21 (all priority 3) the
+# R7 seats (-r7, -tests-r7), the takeovers (-takeover-rN) and the lands
+# (-land-<sha8>) sat behind six new bug author rows. The band calls it after
+# the P1 head, ci, drag, blocker, GO seat and lander picks, before the resume
+# pick and the tiers. A -panel-seat candidate is kept only when
+# spl_spawn_place_seat_slug calls it a panel seat (not -panel-seat-no-ui-swap).
+spl_spawn_place_review_row_pick() {  # HEAD ROWS
+  local r
+  while IFS= read -r r; do
+    [[ -n "$r" ]] || continue
+    [[ "$(jq -r '.placement // ""' <<<"$r")" != *-panel-seat* ]] ||
+      jq -e "$(spl_spawn_place_review_row_jq)"'landrow or takerow' >/dev/null <<<"$r" ||
+      spl_spawn_place_seat_slug "$(jq -r '.placement // ""' <<<"$r")" || continue
+    printf '%s' "$r"; return 0
+  done < <(jq -c --argjson hp "$(jq "$(spl_spawn_place_prio_jq) eprio" <<<"$1")" "$(spl_spawn_place_prio_jq) $(spl_spawn_place_review_row_jq)"'
+    [.[] | select(.state == "queued" and ._l != false and eprio == $hp and revrow)] | sort_by(.position) | .[]' <<<"$2")
+  return 0
 }
 
 # 3b. The resume ask of a paused lane (spec 150 3.4.1 step 4, row B16c, Q11 =

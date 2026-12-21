@@ -13,7 +13,8 @@
 #      order tier) -> the LAND row is picked
 #   3. CONTROL: a non-LAND bug row behind the features keeps the band
 #      behaviour (the feature is picked); a slug like -landing or
-#      -land-reviewer is no LAND row
+#      -land-review-notes is no LAND row (a -reviewer slug is a review
+#      row since SPL-8926, spl-spawn-place-review-rows.tst.sh)
 #   4. a logged review seat goes before a LAND row
 #   5. spl_spawn_place_mark: _d is set from the brief's first heading
 #      ("Lane brief: LAND", "LAND SPL-"), not for "POST-LAND R7 REVIEW"
@@ -85,8 +86,8 @@ band "$(q "$(row f3 3)" "$(row L6 3 bug claude:c003-spl8635-land)")"
 # 3. CONTROL: non-LAND rows keep the band behaviour
 band "$(q "$(row f1 4)" "$(row b1 4 bug claude:c003-spl8000-fix)")"
 [[ "$(picked)" == f1 ]] && grep -q "INFO band pick: ask f1" "$T/err" && pass "3 CONTROL a non-LAND bug row behind a feature, bug OVER -> the band picks the feature" || fail "3 control: $(cat "$T/out") | $(tail -c 300 "$T/err")"
-band "$(q "$(row f1 4)" "$(row x1 4 bug claude:c003-landing-page)" "$(row x2 4 bug claude:c003-spl1-land-reviewer)" "$(row x3 4 bug claude:c003-island)")"
-[[ "$(picked)" == f1 ]] && ! grep -q "lander pick" "$T/err" && pass "3 -landing-page, -land-reviewer and -island are no LAND rows" || fail "3 near slugs: $(cat "$T/out") | $(tail -c 300 "$T/err")"
+band "$(q "$(row f1 4)" "$(row x1 4 bug claude:c003-landing-page)" "$(row x2 4 bug claude:c003-spl1-land-review-notes)" "$(row x3 4 bug claude:c003-island)")"
+[[ "$(picked)" == f1 ]] && ! grep -q "lander pick" "$T/err" && pass "3 -landing-page, -land-review-notes and -island are no LAND rows" || fail "3 near slugs: $(cat "$T/out") | $(tail -c 300 "$T/err")"
 
 # 4. a review seat goes first, then the lander
 band "$(q "$(row f1 4)" "$(row L1 4 bug claude:c003-spl8635-land)" "$(row $SEAT4 4 bug agy:s4-reviewer)")"

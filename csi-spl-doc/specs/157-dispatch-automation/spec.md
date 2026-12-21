@@ -700,6 +700,14 @@ A queued row's brief lives only in the briefs dir of the box that queued it, the
 
 Built since, by SPL-8520 (`csi-spl-orc/src/bash/run/spl-spawn-brief-fetch.func.sh`): the enqueue puts the brief on the queue row as a hub blob (`brief_sha`) with its `Issue:` key (`issue_key`), and the placer's tick fetches a missing brief first (`spl_spawn_brief_fetch`). The 2p exemption (`spl_spawn_q_p1_pre`) already matched a prerequisite by the row's `issue_key` (SPL-8310 W1), so a row queued with its key is matched on any box. The guard therefore runs right after that fetch and names only what the fetch could not bring: a row queued before SPL-8520 (no `brief_sha`), or a blob that did not come or did not hash to `brief_sha`. **Test**: `csi-spl-orc/src/bash/tests/spl-spawn-brief-missing.tst.sh` (cases 1-4 red on origin/master `c5e3c97a0`: rc 1, 6 FAILED; whole file red on origin/master `50d8c65ab`: rc 1, 7 FAILED, 3 PASS; case 5 red with the fetch and the guard lines swapped: rc 1, 1 FAILED; green on the lane's tree: rc 0, 10 PASS, `ALL PASS`).
 
+### 4.5 Review seats, takeovers and lands go before author rows of their priority (SPL-8926)
+
+The owner's review flow (global CLAUDE.md "Review flow", msg `67117faf`, 2026-12-18) has the dispatch holder place review seats and takeover lanes ahead of every new author lane. The band took a review seat only on the review-seat GO and only for a `-reviewer` or `-panel-seat` slug, and a LAND row only for `-land` / `-land-r<N>`, so in the 17:2xZ queue of 2026-12-21 (all priority 3, n=1) `do_spl_review_split`'s seats (`-r7`, `-tests-r7`), three `-takeover-r<N>` lanes and four `-land-<sha8>` rows sat behind six new bug author rows.
+
+- **Placement order** (`spl_spawn_place_band`, `csi-spl-orc/src/bash/run/spl-spawn-place.func.sh`): priority 1 head, ci row, ci / flagged / dragged head, blocker, review seat on the GO, LAND row, then **a review row of HEAD's priority** (`spl_spawn_place_review_row_pick`, log `INFO review-row pick`), then the resume pick, the tiers and the class bands. The first such row by queue position that the placer can launch is taken; a review row of a lower priority never jumps a higher head.
+- **The one slug rule** (`spl_spawn_place_review_row_jq`): a review seat ends `-reviewer` or `-r7` (so `-tests-r7`), is `hand-<box>-review-standing`, or is a panel seat (`spl_spawn_place_seat_slug`); a takeover ends `-takeover-r<N>`; a LAND row ends `-land`, `-land-r<N>` or `-land-<hex 7..40>`, or its brief heading says LAND. The lander pick reads the same rule.
+- **Tests**: `csi-spl-orc/src/bash/tests/spl-spawn-place-review-rows.tst.sh` (red on origin/master's placer: 8 of 13), `spl-spawn-place-landers.tst.sh`.
+
 ---
 
 ## 5. Boundary Matrix: Deterministic Script vs. Model Intelligence

@@ -713,7 +713,9 @@ lane):
 
 ## 6. Every kind, one registry (SPL-8611)
 
-The grok peer cron of this section is built. The factory is not. Each
+The grok peer cron of this section is built. The hub part of "Hub after
+that change" is built (SPL-8611 narrowed, owner HUM-10 t1 26fb2390 msg
+8b133524: "A - Narrow the scope"). The factory is not. Each
 claim line names the tree it was read on. The ssh peer rows stay the
 fallback until that kind's hub path is on.
 
@@ -724,11 +726,38 @@ copy, same trust), and a grok cron row meanwhile". The factory order, msg
 considreation , aka use factory design pattern to be able to add 1 or more
 kinds of ai agents in every possible functoin where this will be used".
 
-**Hub kind today.** The store names one kind. Both kind checks, on the
-blob and on the audit, name that same kind. Migrations 0392 and 0402 leave
-the kind check alone. The account-label check is the same shape on both
-tables. The agy slot and the grok slot have no account key; only the
-claude slots do.
+**Hub kind today.** Built: the hub, the store and both table checks take
+any kind token that matches `^[a-z][a-z0-9-]{0,15}$`; migration 0411
+widens the two kind checks of 0386, which stays as it was. The status
+view (`GET /v1/auth-replica`) lists the kinds the store holds a copy of,
+claude first, then by name. Not built: the boxes still send `--kind
+claude` only, so in practice the store holds claude alone until the
+factory lands.
+
+On `78116aa80c54f3626af1166e9a74c65984e10a46` `grep -nF 'AuthReplicaKindRe = ' csi-spl-api/src/go/spool-hub-api/internal/store/auth_replica.go` -> 24:var AuthReplicaKindRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
+
+On `78116aa80c54f3626af1166e9a74c65984e10a46` `git grep -cw AuthReplicaKinds -- csi-spl-api/` -> no match (exit 1)
+
+On `78116aa80c54f3626af1166e9a74c65984e10a46` `grep -cF "kind ~ '^[a-z][a-z0-9-]{0,15}$'" csi-spl-rdb/src/sql/postgres/spool-hub/0411_auth_replica_kind_token.sql` -> 2
+
+On `78116aa80c54f3626af1166e9a74c65984e10a46` `grep -cF 'store.ValidAuthReplicaKind(in.Kind)' csi-spl-api/src/go/spool-hub-api/internal/hub/auth_replica.go` -> 2
+
+On `78116aa80c54f3626af1166e9a74c65984e10a46` `grep -cF '"kinds": kinds' csi-spl-api/src/go/spool-hub-api/internal/hub/auth_replica.go` -> 1
+
+On `78116aa80c54f3626af1166e9a74c65984e10a46` `grep -cF -- '--kind claude' csi-spl-orc/src/bash/run/spl-auth-replicator.func.sh` -> 3
+
+The tests: `TestAuthReplicaKindToken` and `TestAuthReplicaKindTableCheck`
+(`internal/store/auth_replica_kind_test.go`) and `TestAuthReplicaKindGrok`
+(`internal/hub/auth_replica_kind_test.go`): a grok copy goes publish ->
+fetch beside the claude one, and `Other!`, `9x`, a 17-character token, an
+empty one and `-grok` are refused by the Go check and by both table checks
+(SQLSTATE 23514).
+
+Before that change (read on `915d3b9b535403f95258e1050ded75ca44914df8`):
+the store named one kind. Both kind checks, on the blob and on the audit,
+named that same kind. Migrations 0392 and 0402 leave the kind check alone.
+The account-label check is the same shape on both tables. The agy slot and
+the grok slot have no account key; only the claude slots do.
 
 On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -nF 'AuthReplicaKinds = ' csi-spl-api/src/go/spool-hub-api/internal/store/auth_replica.go` -> var AuthReplicaKinds = []string{"claude"}
 
@@ -860,7 +889,10 @@ The factory row also handles the third pin, `authReplicaAuditKind`: a
 trust row has no kind, so the row decides what a second kind's enroll,
 trust and revoke audit under (one audit row per kind the box holds, or a
 kind-neutral value that the same migration allows). Until then the audit
-names claude for every box. This lane changes no Go.
+names claude for every box. Built (SPL-8611 narrowed): the token
+pattern, migration 0411 and the malformed-token tests; see "Hub kind
+today". Not built: the factory, the registry flags, the per-kind state
+directory, the label publisher and the third pin, which stays `claude`.
 
 **Qto.** The operator doc `66359115-0814-4979-a1f3-1681cb22c204` (workspace
 t1) section 1 still says Claude only. That line is the doc lane's. This

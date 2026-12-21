@@ -1457,6 +1457,20 @@ print("\n".join(out))
 '
 }
 
+# _spl_review_go_not_test: stdin to stdout, each sentence (cut as in
+# _spl_review_go_not_task) that names a test made a space (SPL-8911; rc 4 held
+# SPL-8862 r2 on `RED first: a case in x.tst.sh ... DRY_RUN=0: expect rc
+# 76`): a `*.tst.sh` or `tests/` path, `expect rc`, `RED first`, `red on` or
+# `a case in`. A sentence that names no test keeps its keywords.
+_spl_review_go_not_test() {
+  python3 -c '
+import re, sys
+TEST = re.compile(r"(?i)\.tst\.sh\b|(?:^|[\s`(\x27\x22/])tests/|\bexpect(?:s|ed)?\s+rc\b|\bred\s+first\b|\bred\s+on\b|\ba\s+case\s+in\b")
+for l in sys.stdin.read().split("\n"):
+    print("".join(" " if TEST.search(s) else s for s in re.split(r"(?<=[.!?])(?=\s|[A-Z`(\[])", l)))
+'
+}
+
 # _spl_review_go_owner_go <author brief> <holder>: 0 when the brief's
 # instruction text (_spl_review_go_instr) names no owner-go keyword, or its
 # `Owner-go: <msg id>` names a message from HUM-<n> found in the holder's
@@ -1474,7 +1488,7 @@ _spl_review_go_owner_go() {
   local kw id text b='(^|[^-_./[:alnum:]]|(^|[^_[:alnum:]])[-./])' a='([^-_./[:alnum:]]|$|[-./]([^_[:alnum:]]|$))'
   local fixed='do-provision|do_provision|do-tf-apply|do_tf_apply|do_spl_desk_up|PROBE_PRD_GO|DRY_RUN=0|ENV=prd|service account key|/etc/'
   text="$(_spl_review_go_instr "$1")" || text="$(cat "$1")"
-  text="$(_spl_review_go_not_said <<<"$text" | _spl_review_go_not_task | _spl_review_go_prose_slash)"
+  text="$(_spl_review_go_not_said <<<"$text" | _spl_review_go_not_test | _spl_review_go_not_task | _spl_review_go_prose_slash)"
   kw="$(grep -oiE "${b}apply${a}" <<<"$text" | grep -oiE 'apply')"
   [[ -n "$kw" ]] || kw="$(grep -oE "${fixed}|${b}(IAM|billing)${a}" <<<"$text" | grep -oE "${fixed}|IAM|billing")"
   [[ -n "$kw" ]] || return 0
@@ -1520,8 +1534,11 @@ EOF_PY
 # finding line starts: at the start of a clause, or after `, `, `; `, `: `
 # or `. ` (markup `*`, a backtick, `>` or `-` may come first), as the first
 # ref list there; a W<n> inside free text (`3 fail (the W1 cases) with
-# <sha> funcs`, a red-control count) is no finding (SPL-8492). A false hold
-# is the safe side (a hand GO). rc 1 when none is open.
+# <sha> funcs`, a red-control count) is no finding (SPL-8492). A ref list
+# that leads `control:` and whose sentence (up to `;` or `. `) then says
+# `green on head`, with no negation, is closed: its red control proved it
+# fixed (SPL-8911). A false hold is the safe side (a hand GO). rc 1 when none
+# is open.
 _spl_review_go_open_w() {
   [[ "$1" == *" | read: "* ]] || return 1
   python3 - "$1" <<'EOF_PY'
@@ -1535,9 +1552,11 @@ CLOSE = re.compile(r"\b(" + GROUP + r") (?:" + FILL + r" )*(?:closed|folded|fixe
 NEG = re.compile(r"\b(?:not|no|never|cannot|nor|without)\b|n't\b")
 W = re.compile(r"\bw ?([0-9]+)\b")
 LEAD = re.compile(r"(?:^|[,;:.] )[ *`>-]*(" + GROUP + r")")
+CTL = re.compile(r"(?:^|[,;:.] )[ *`>-]*(" + GROUP + r") controls?: (?:(?!\. |;).)*?\bgreen on head\b")
+done = {n for m in CTL.finditer(r) if not NEG.search(m.group(0)) for n in W.findall(m.group(1))}
 out = []
 for c in re.split(r";|\.(?: |$)|,(?! ?" + REF + ")", r):
-    shut = set()
+    shut = set(done)
     for m in CLOSE.finditer(c):
         if not NEG.search(c[:m.end()]):
             shut.update(W.findall(m.group(1)))

@@ -2697,6 +2697,40 @@ r13 "RED CONTROL SPL-8492 a W1 inside a test-count phrase GOs" 'section 53 alone
 r13 "SPL-8492 an open W1 after a count still holds" 'section 53 alone 0 fail head, W1 csi-spl-orc/x.sh:12 drops the lock' 13
 r13 "SPL-8492 an open bold W1 after a label still holds" 'blocking: **W1** x.sh:12 drops the lock; 5 PASS' 13
 
+# --- 63. a test sentence's keyword is no owner go; a W<n> a red control proved fixed is closed (SPL-8911) -----
+# rc 4 held SPL-8862 r2 (hold 4700b24d): its takeover brief names DRY_RUN=0 in
+# a RED-first test case only; rc 13 held it too (hold 9170f847): c-143's PASS
+# cd7590ef reads `W1 control: ... green on head`. Both lines are verbatim.
+B63="$T/b63" && rm -rf "$B63" && mkdir -p "$B63"
+b63() { printf '%s\n' "$3" >"$B63/$2-$1.md"; }
+b63 red_8862_test_case 0 $'## Do\n2. RED first: a case in `spl-auth-replica-resume.tst.sh` with one seat on a live gate and another whose restore exits 1, AUTH_REPLICA_CHANGED=1 DRY_RUN=0: expect rc 76 and resume.pending kept.'
+b63 red_tests_dir 0 $'## Do\n1. Add a case to csi-spl-orc/src/bash/tests/x.tst.sh run with ENV=prd.'
+b63 ctrl_prd_run 1 $'## Do\n1. run `ENV=prd DRY_RUN=0 ./run -a do_x`'
+b63 ctrl_test_then_run 1 $'## Do\n1. Add the case in x.tst.sh. Then run `DRY_RUN=0 ./run -a do_x` on deb.'
+# shellcheck disable=SC2016 # the script is single-quoted on purpose
+env SPOOL_ROOT="$S" bash -c 'source "$1" || exit 97
+  for b in "$2"/*.md; do _spl_review_go_owner_go "$b" c-002 >/dev/null; r=$?; echo "$(basename "$b" .md) $r"; done' _ "$FUNC" "$B63" >"$T/b63.out" 2>&1
+bad=$(awk '{ split($1, w, "-"); if (w[1] != $2) print }' "$T/b63.out")
+n=$(wc -l <"$T/b63.out")
+[[ -z "$bad" && $n == 4 ]] &&
+  pass "63. RED CONTROL: the 2 test-sentence keywords pass the owner-go scan, the 2 run steps hold" ||
+  fail "63. scan n=$n (want 4), wrong: ${bad:-none} out=$(head -c 600 "$T/b63.out")"
+t63="bash csi-spl-orc/src/bash/tests/spl-auth-replica-resume.tst.sh"
+reset; abrief c-222 "$(cat "$B63/0-red_8862_test_case.md")"; rlog g-111 "$t63"
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS "$t63")" 63000000-0000-4000-8000-000000000001)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 && $(gos) == 1 )) && pass "63. RED CONTROL: the SPL-8862 test-case line passes [4] -> GO" ||
+  fail "63. 8862 test case rc=$rc out=$(tail -2 "$T/out")"
+reset; abrief c-222 "$(cat "$B63/1-ctrl_prd_run.md")"
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 63000000-0000-4000-8000-000000000002)
+run REVIEW_GO_MSG="$f"; refused "63. control: a run step with ENV=prd and no test word still holds" $? 4 "owner-go keyword 'ENV=prd'"
+M=63000000-0000-4000-8000-000000000003
+r13 "RED CONTROL SPL-8911 c-143's W1 control green on head is closed" 'W1 control: head with the 76e9e4647 spl-auth-replica-resume.func.sh: 1 failure (15 gated+failed rc=1 pending=gone), green on head.' 0
+r13 "SPL-8911 W1 open stays open" 'W1 open; 5 PASS' 13
+r13 "SPL-8911 W1 at a file:line stays open" 'W1 csi-spl-orc/x.sh:12 drops the lock; 5 PASS' 13
+r13 "SPL-8911 a control not green on head stays open" 'W1 control: red on base, not green on head; 5 PASS' 13
+r13 "SPL-8911 green on head in the next clause closes nothing" 'W1 control: red on base; green on head; 5 PASS' 13
+
 # --- 54. a revert land request: a pure inverse GOs without an R7 (spec 206 F5, row R08) ---------------
 "${G[@]}" -C "$T/repo2" fetch -q origin master && "${G[@]}" -C "$T/repo2" checkout -q --detach origin/master
 G54=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)

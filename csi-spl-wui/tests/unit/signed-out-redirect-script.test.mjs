@@ -51,10 +51,17 @@ for (const p of ['/lobby', '/', '/fi/t/abc', '/settings/profile', '/dm/x', '/sea
 const PATHS = [
   '/', '/lobby', '/search', '/channel', '/channel/abc', '/dm', '/dm/x', '/t', '/t/1/2', '/settings', '/settings/a', '/docs', '/docs/a/b.md', '/docsx',
   '/login', '/login/x', '/reset-password', '/verify-email', '/checkout', '/checkout/done',
-  '/issues', '/people', '/help', '/events', '/archive', '/users', '/tenant-settings', '/agents', '/boxes', '/m/x',
+  '/issues', '/people', '/help', '/events', '/archive', '/users', '/tenant-settings', '/agents', '/boxes', '/m/x', '/views', '/views/v/x', '/viewsx',
   '/fi', '/fi/lobby', '/fi/login', '/he/t/x', '/fi/issues', '/channelx', '/tt', '/lobby/x', '/dmx',
 ]
 for (const p of PATHS) eq(Boolean(href(p)), isProductScreen(p), `parity with isProductScreen: ${p}`)
+
+// the sign-in pages stay put (no loop) only because `roots` does not name them.
+// RED CONTROL: '/login' in roots fails its rows here.
+for (const root of ['/login', '/reset-password', '/verify-email', '/checkout']) {
+  for (const p of [root, `${root}/`, `${root}/sub`, `/fi${root}`, `/fi${root}/sub`]) eq(href(p), '', `stays put: ${p}`)
+  eq(href(root, HINT, '?redirect=%2Flobby', '#y'), '', `stays put: ${root} with a query`)
+}
 
 // 4. the inline script in a fake browser
 function browse(path, cookie, extra = {}) {

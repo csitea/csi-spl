@@ -91,13 +91,17 @@ func TestIssueVerb(t *testing.T) {
 		{"archive", []string{"archive", "--as", "c-007", "--ref", "SPL-3", "--cascade"}, 0, `"op":"archive"`},
 		{"link", []string{"link", "--as", "c-007", "--ref", "SPL-3", "--discussion", "t3"}, 0, `"op":"link"`},
 		{"inherit-priority", []string{"inherit-priority", "--as", "c-007", "--from", "t1", "--to", "t2"}, 0, `"op":"inherit-priority"`},
+		{"move-open", []string{"move-open", "--as", "c-007", "--from", "t1", "--to", "t2"}, 0, `"op":"move-open"`},
 	})
 	fr := h.Frames()
-	if len(fr) != 9 {
-		t.Fatalf("hub read %d frames, want 9", len(fr))
+	if len(fr) != 10 {
+		t.Fatalf("hub read %d frames, want 10", len(fr))
 	}
 	if fr[8].IssueOp != "inherit-priority" {
 		t.Errorf("inherit-priority frame op %q", fr[8].IssueOp)
+	}
+	if fr[9].IssueOp != "move-open" || fr[9].Query != "from=t1&to=t2" { // SPL-8900
+		t.Errorf("move-open frame op %q query %q", fr[9].IssueOp, fr[9].Query)
 	}
 	if fr[0].IssueOp != "list" || fr[0].Query != "limit=5&status=wip%2Ctodo" {
 		t.Errorf("list frame op %q query %q", fr[0].IssueOp, fr[0].Query)

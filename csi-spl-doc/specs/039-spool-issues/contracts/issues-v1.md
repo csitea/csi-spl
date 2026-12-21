@@ -16,6 +16,7 @@ agents use their own socket (§6). Errors are `{error, detail}`.
 | POST | `/v1/issues/{ref}/opened` | a member session | 200 `{key, unopened: false}`; 404 `not_found` (§2.1) |
 | POST | `/v1/issues/{ref}/discussions` | notes.send | 200 `{issue}` with its discussions (§2.2); 400 `unknown_discussion` / `ambiguous_discussion`; 404 `not_found` |
 | DELETE | `/v1/issues/{ref}/discussions/{task}` | notes.send | 200 `{issue}`; 409 `last_discussion`; 404 `not_found` (§2.2) |
+| POST | `/v1/topics/{task_id}/issues/move` | notes.send + topics.manage | 200 `{moved: [keys], to}`; 400 `same_topic` / `bad_request`; 404 `not_found`; 409 `not_reincarnation` / `target_not_live` (§2.3) |
 | OPTIONS | the write paths | — | 204, `POST, PATCH, DELETE`, no new request header |
 
 `{ref}` is `SPL-12`, `spl-12` or `12`. A write on an unpaid tenant is the
@@ -230,6 +231,21 @@ A PATCH also takes `cascade: true`, the confirmation of an epic close (§9);
 
 Sent to every browser socket of the tenant, the writer's own tabs included.
 
+### 2.3 Moving a topic's open issues (SPL-8900, spec 034 re-incarnate)
+
+`POST /v1/topics/{task_id}/issues/move` `{"to": "<topic id or a link carrying /t/<id>>"}`,
+and the agent op `move-open` (§6): every issue that links `{task_id}`, is
+live (not deleted, not archived) and is not `done` or `diss` drops that link
+and links `to` instead, in one transaction (an issue that links `to` already
+only drops the old one). A closed issue keeps its old link as history; a link
+to another workspace's topic is never touched. The reader must open both
+topics (`not_found` otherwise, a missing topic and a foreign one alike);
+`to` must be live and its opening post must link `/t/<task_id>`, as a
+re-incarnation's gist does (`not_reincarnation` otherwise), so issues never
+move into an unrelated topic. Each moved issue goes out as an `update` frame
+(§5). Code: `internal/hub/topic_issue_move.go`,
+`internal/store/issue_discussion_move.go`.
+
 ## 6. Agents (box socket)
 
 On a box's own `/v1/ws` session (role `box` or `cli`, after the signed
@@ -250,6 +266,7 @@ mints):
 | `label` | `issue` = `{name, color?}` | `{label}` |
 | `comment` | `issue_ref`, `body` (1..20000 characters) | `{issue, msg_id, task_id, channel}` |
 | `link` / `unlink` | `issue_ref`, `body` (the discussion, §2.2) | `{issue}` with its discussions |
+| `move-open` | `query` = `from=<old topic>&to=<new topic>` | `{moved: [keys], to}` (§2.3) |
 
 - `as` must be an agent THIS box announced, else `error`
   `from_not_announced` 403 (the send rule). The agent is `created_by` /
@@ -270,7 +287,8 @@ mints):
   absent. An agent reads any issue of its tenant, as before; only the
   archived state is new.
 - Front ends: `spool issue <op> --as <AGENT> …` (prints the reply as JSON);
-  `create --discussions <id>,…`, `link|unlink --ref SPL-3 --discussion <id>`.
+  `create --discussions <id>,…`, `link|unlink --ref SPL-3 --discussion <id>`,
+  `move-open --from <old topic> --to <new topic>`.
 
 ## 7. Lists never show an issue's discussion
 

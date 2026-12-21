@@ -82,8 +82,10 @@ func (s *Server) agentIssueOp(ctx context.Context, x *session, f wire.Frame) (an
 		return s.agentArchiveIssue(ctx, x.tenant, f.As, f.IssueRef, f.IssueOp == "archive", f.Query)
 	case "link", "unlink": // SPL-1593: body is the discussion (topic id or /t/<id> link)
 		return s.agentLinkDiscussion(ctx, x.tenant, f.As, f.IssueRef, f.Body, f.IssueOp == "link")
+	case "move-open": // SPL-8900: a re-incarnation takes the old topic's open issues
+		return s.agentMoveOpenIssues(ctx, x.tenant, f.As, f.Query)
 	}
-	return nil, &issueErr{http.StatusBadRequest, "bad_frame", "issue_op must be create, update, get, list, moved, prio-sync, inherit-priority, label, comment, delete, archive, unarchive, link or unlink"}
+	return nil, &issueErr{http.StatusBadRequest, "bad_frame", "issue_op must be create, update, get, list, moved, prio-sync, inherit-priority, label, comment, delete, archive, unarchive, link, unlink or move-open"}
 }
 
 // issueWriteAllowed refuses a write while the tenant's billing is unpaid.

@@ -993,6 +993,7 @@ func (s *Server) routeIssues(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/issues/{ref}/opened", s.handleIssueOpened)
 	mux.HandleFunc("POST /v1/issues/{ref}/discussions", s.handleIssueDiscussionAdd)
 	mux.HandleFunc("DELETE /v1/issues/{ref}/discussions/{task}", s.handleIssueDiscussionRemove)
+	mux.HandleFunc("POST /v1/topics/{task_id}/issues/move", s.handleTopicIssueMove) // SPL-8900, spec 034 re-incarnate
 	mux.HandleFunc("POST /v1/issue-labels", s.handleCreateIssueLabel)
 	mux.HandleFunc("OPTIONS /v1/issues", s.issuesPreflight)
 	mux.HandleFunc("OPTIONS /v1/issues/{ref}", s.issuesPreflight)
@@ -1001,6 +1002,7 @@ func (s *Server) routeIssues(mux *http.ServeMux) {
 	mux.HandleFunc("OPTIONS /v1/issues/{ref}/opened", s.issuesPreflight)
 	mux.HandleFunc("OPTIONS /v1/issues/{ref}/discussions", s.issuesPreflight)
 	mux.HandleFunc("OPTIONS /v1/issues/{ref}/discussions/{task}", s.issuesPreflight)
+	mux.HandleFunc("OPTIONS /v1/topics/{task_id}/issues/move", s.issuesPreflight)
 	mux.HandleFunc("OPTIONS /v1/issue-labels", s.issuesPreflight)
 }
 

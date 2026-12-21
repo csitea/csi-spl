@@ -15,7 +15,7 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
-const issueUsage = `usage: spool issue <list|get|moved|prio-sync|inherit-priority|create|update|comment|label|delete|archive|unarchive|link|unlink> --as <AGENT> [flags]
+const issueUsage = `usage: spool issue <list|get|moved|prio-sync|inherit-priority|move-open|create|update|comment|label|delete|archive|unarchive|link|unlink> --as <AGENT> [flags]
   list      [--epic SPL-1,..] [--kind epic|issue] [--status s,..] [--priority n,..] [--level n,..] [--assignee id|me|none,..] [--reviewer id|none,..]
             [--label l,..] [--deadline-before T] [--deadline-after T] [--sort priority|level|deadline|updated|created] [--limit N] [--cursor C]
             [--discussion <topic id>] (only the issues that topic links)
@@ -23,6 +23,7 @@ const issueUsage = `usage: spool issue <list|get|moved|prio-sync|inherit-priorit
   moved     the issue keys a channel move took from this workspace: old_key, dst, new_key, expires_at, live
   prio-sync [--apply] every open issue takes the highest priority set on its discussions, unless its own change is newer; it sets no discussion (spec 150 3.4); a dry run without --apply
   inherit-priority --from <archived topic> --to <live topic>  the target takes the source's stored priority; never overwrites one
+  move-open --from <old topic> --to <new topic>  the old topic's open issues (not done or diss) move to the new one; its opening post must link /t/<old> (re-incarnate, spec 034)
   create    --title T  --discussions <topic id or /t/ link>,..  --epic SPL-1 | --parent SPL-3 (subtask) | --kind epic|feature
             [--description D | --description-file F] [--status S]
             [--priority 1-5] [--level 1-3] [--assignee ID] [--reviewer ID] [--labels a,b] [--deadline 2026-10-01T15:00:00Z]
@@ -103,8 +104,8 @@ func newIssueFlagSet(op string, f *issueFlags) *flag.FlagSet {
 		{&f.cursor, "cursor", "list: the next_cursor of the page before"},
 		{&f.discussions, "discussions", "create: the discussions it links, topic ids or /t/<id> links, comma separated (at least one)"},
 		{&f.discussion, "discussion", "link / unlink: one topic id or /t/<id> link; list: a topic id, only the issues it links"},
-		{&f.from, "from", "inherit-priority: the archived topic id"},
-		{&f.to, "to", "inherit-priority: the live topic id"},
+		{&f.from, "from", "inherit-priority: the archived topic id; move-open: the old topic id"},
+		{&f.to, "to", "inherit-priority: the live topic id; move-open: the new topic id"},
 	} {
 		fs.StringVar(d.p, d.name, "", d.help)
 	}
@@ -133,7 +134,7 @@ func parseIssueArgs(op string, args []string) (action.IssueArgs, error) {
 		if f.apply {
 			in.Query = "dry_run=0"
 		}
-	case "inherit-priority":
+	case "inherit-priority", "move-open":
 		in.Query = url.Values{"from": {f.from}, "to": {f.to}}.Encode()
 	case "create", "update":
 		in.Issue, err = f.issueObject(op == "update" && f.cascade)

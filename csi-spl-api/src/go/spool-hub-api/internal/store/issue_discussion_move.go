@@ -101,8 +101,9 @@ func (s *Postgres) MoveOpenIssueDiscussions(ctx context.Context, tenant, from, t
 		if err != nil {
 			return err
 		}
+		mv := issueLinkMove{tenant: tenant, from: from, to: to, by: by, now: now}
 		for _, n := range nums {
-			ok, err := moveOneIssueLink(ctx, tx, tenant, n, from, to, by, now)
+			ok, err := mv.one(ctx, tx, n)
 			if err != nil {
 				return err
 			}
@@ -118,16 +119,22 @@ func (s *Postgres) MoveOpenIssueDiscussions(ctx context.Context, tenant, from, t
 	return moved, nil
 }
 
-// moveOneIssueLink drops issue n's link to from and links to; false when the
-// old link was already gone (another move took it first).
-func moveOneIssueLink(ctx context.Context, tx pgx.Tx, tenant string, n int, from, to, by string, now time.Time) (bool, error) {
+// issueLinkMove is one move: tenant's links to from go to to, by at now.
+type issueLinkMove struct {
+	tenant, from, to, by string
+	now                  time.Time
+}
+
+// one drops issue n's link to from and links to; false when the old link
+// was already gone (another move took it first).
+func (m issueLinkMove) one(ctx context.Context, tx pgx.Tx, n int) (bool, error) {
 	tag, err := tx.Exec(ctx, `DELETE FROM issue_discussions WHERE tenant_id = $1 AND number = $2 AND task_id = $3 AND origin_tenant IS NULL`,
-		tenant, n, from)
+		m.tenant, n, m.from)
 	if err != nil || tag.RowsAffected() == 0 {
 		return false, err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO issue_discussions (tenant_id, number, task_id, linked_by, linked_at)
 		VALUES ($1, $2, $3, $4, $5) ON CONFLICT (tenant_id, number, task_id) DO NOTHING`,
-		tenant, n, to, by, now.UTC().Truncate(time.Microsecond))
+		m.tenant, n, m.to, m.by, m.now.UTC().Truncate(time.Microsecond))
 	return err == nil, err
 }

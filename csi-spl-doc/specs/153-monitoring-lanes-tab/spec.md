@@ -803,7 +803,15 @@ rule below (10 in a `topic` form, 5 only as a `dispatch-<topic8>` task),
   `dispatch-<topic8>` 9, a `dispatch-<word>` 32, another task 2
   (`spawn-share`, `deb-gate-slots-held`); `discussion` set 39; `issue_key`
   set 0. So 34 rows had no topic, 29 of them although they name their
-  discussion, and no row had an id. Now:
+  discussion, and no row had an id. Re-measured 2026-12-21 21:2xZ, the same
+  read, n = 1 (SPL-8006 re-land): 34 queued; topic a full uuid 12, a
+  `dispatch-<topic8>` 6, another 16, 15 of those with a uuid `discussion`;
+  `issue_key` set 33. The first 5 by position (SPL-8909, SPL-8827,
+  SPL-8863, SPL-7597, SPL-8928): one topic a task name with a uuid
+  discussion, four a uuid; all 5 carry their `issue_key` and a
+  `<vendor>:<slug>` placement. So 15 rows
+  still had no topic though they name their discussion, and no row an id.
+  Now:
   - **topic**: the ask's topic as above, else its `discussion`: linked,
     titled and placed in its workspace like a live row's (C213);
   - **id**: a queued row has no agent; the id cell shows its brief slug,
@@ -811,11 +819,10 @@ rule below (10 in a `topic` form, 5 only as a `dispatch-<topic8>` task),
     a box's name for its work, never on the workspace route, C40), and
     the id column sorts and filters by it (C214);
   - **scope**: the ask's summary, else the brief slug;
-  - **issue**: the ask's own `issue_key`, linked as a live row's. The
-    hub holds none for any queued ask today: `do_spl_spawn_enqueue` sends
-    no `Issue:` of the brief, and most briefs have none (the placer files
-    the issue at launch). The cell stays a dash until the enqueue sends
-    the key (another lane's file, named here, not built);
+  - **issue**: the ask's own `issue_key`, linked as a live row's (3.39,
+    `fleet_lanes_view.go`, already on master before this change). On
+    2026-12-14 the hub held none; on 2026-12-21 33 of 34 queued asks carry
+    one, so this change adds nothing for the issue;
   - epic and spec: a live row shows neither, so a queued row neither.
 - **Workspace column, last.** Every row on both routes carries
   `workspace` (id) and `workspace_name`: the workspace holding the row's

@@ -1,6 +1,6 @@
 # Spec 200: Prompt Docs (Qto Document Links for Loops, Scheduled Tasks, and Reusable Prompts)
 
-Status: **Draft v0.1** (2026-12-04). Lane `a-690` (`agy`, `specs_and_docs`). Docs only: this spec builds nothing (`../README.md` §2.4).
+Status: **Draft v0.2** (2026-12-21). Lane `a-690` (`agy`, `specs_and_docs`) wrote v0.1 (docs only). v0.2: §6.3, the prompt docs' write right, is built (SPL-8920, lane `c-833`), and OQ6, OQ7 are added.
 Epic: **SPL-2398**. Issue: **SPL-7227**. Class: `feature`. Kind: `specs_and_docs`.
 Discussion: `topic:e42442ee-1240-4adc-b729-8bc05c068bbb` (`t1`).
 Builds on: [182 topic loop prompt](../182-topic-loop-prompt/spec.md) (topic and channel loops), [187 scheduled tasks and activities](../187-scheduled-tasks-activities/spec.md) (scheduled tasks and `orch-prompt-tick.md`), [137 Qto-only doc editor](../137-qto-only-doc-editor/spec.md) (§10.7–10.8 `t1 /prompts/sys` and [namespaces.md](../137-qto-only-doc-editor/namespaces.md) v0.5), [113 workspace docs (Qto)](../113-workspace-docs-qto/spec.md), and [138 Qto section links](../138-qto-section-links/spec.md).
@@ -329,6 +329,22 @@ Recommended default rules on `/prompts` (`namespaces.md` §4):
 | 11 | **GC agent pass prompt** | `orc/src/bash/features/gc/gc-prompt.md` — already mastered in `t1 /prompts/sys/briefs` as doc `16fb2470-1bd5-4aa6-93fd-1740bbfbe953` (`qto-docs.tsv:256`) | Whole-file export via `do_spl_prompts_sys_export` | Remains a fleet system prompt in `t1 /prompts/sys/briefs` (not wrapped in a `Prompt` fence unless GC switches to hub-side read). |
 | 12 | **46 other fleet prompt `.md` files (`rules` 10, `skills` 22, `commands` 9, `briefs` 2, `agy` 3)** | `csi-spl-doc/doc/md/qto-docs.tsv` (`awk -F'\t' '$3=="t1"' qto-docs.tsv \| wc -l` -> 50 rows: 3 guides + 47 fleet prompt files including GC above); `orc/src/bash/run/spl-prompts-sys-export.func.sh:210-217` | Whole-file export every 2 h to `prompts-sys/*` review branch (`SPL-7088`) | Remain in `t1 /prompts/sys` (`spec 137 §10.7–10.8`); not converted to single-block prompt docs. |
 
+### 6.3 Who writes the prompt docs: the workspace's admins only (SPL-8920)
+
+Owner HUM-10 (forms `c47b0aa8` "Who may change the prompt texts in Qto? Only the admins" and `89e427db` "B — Properly: first build per-document write rights (only admins may write the prompt docs), then land SPL-8819"; topic `21746643`, post `cb8ccbab`). Before this rule `docs.write` was granted to all 8 roles (`api/internal/rbac/lifecycle.go`, `DocsWrite: {lettersAll, ...}`) and to every agent token, with no per-document check, so anyone could rewrite the text an agent seed reads.
+
+The rule, built in the hub (`api/internal/hub/wsdoc_prompt_guard.go`, the place lookup `api/internal/store/workspace_doc_node_place.go`):
+
+- **Guarded:** the Qto folder `/prompts/sys` of a workspace and everything under it (folder names compared case-insensitively, as the sibling name index does). A document there, a folder there, and the folder `/prompts` itself (its rename, move or delete would carry `/prompts/sys` out of the guard). A destination too: a new or moved document whose folder would be guarded, and a new, moved or renamed folder whose path would be `/prompts`, `/prompts/sys` or below.
+- **Who writes there:** a signed-in member of the document's own workspace who is its owner (`biz_owner`, `TenantOwner`) or holds the `admin` role, and is not an act-as clone.
+- **Everyone else gets `403 prompt_docs_admin_only`** on every write route of the doc tree: create (document or folder), add, edit, move or delete a section, rename, delete, move a node, rename or delete a folder, lock, tag, picture, media, asset and goal writes (every route that calls `docTreeCaller` with `docs.write` and names a `{doc}`, `{folder}` or `{node}`, plus the body-borne destinations of create, folder create, node move and folder rename). That covers every other role, an act-as clone and every agent (box) token, the fleet's import as an agent included. Another workspace's admin never reaches the document (RLS, `404`).
+- **Reading is unchanged:** `docs.read` as before; the head read (`GET /v1/workspace/doctree/{doc}`) answers `read_only: true` to a caller who may not write a guarded document, and the editor (`WorkspaceDocView.vue`) shows it read-only: a notice, no edit fields, a section menu of view entries only.
+- **Fail closed:** a failed place lookup refuses the write (`500 prompt_docs_guard_failed`, or `prompt_docs_guard_off` for a store without the lookup) and reads as `read_only` on the head; a node that does not exist goes on to the write's own `404`.
+- **Not covered:** the repo docs (`fs=repo`, the system workspace) keep their own rule (`repoDocsWriter`, spec 137 T030a). Folders other than `/prompts/sys` keep `docs.write`, `/prompts` itself included (`/prompts/loops` and a document directly in `/prompts` stay writable by every `docs.write` holder).
+- **Tests:** `api/internal/hub/wsdoc_prompt_guard_test.go` (`TestPromptDocsAdminOnly`, Postgres: 8 refused callers x 14 writes, the escapes, the admin and owner writes, the reads) and `wsdoc_prompt_guard_internal_test.go` (the places' boundary cases and the fail-closed lookups).
+
+The narrowest reading of two open owner questions (OQ6, OQ7 below) is what is built; an answer that widens either is a follow-up row.
+
 ---
 
 ## 7. Build Rows (Disjoint, One Lane Each)
@@ -370,7 +386,9 @@ Every row is small enough for one lane, has strictly disjoint file ownership acr
 5. **OQ5 — Behaviour when a linked prompt doc becomes invalid (deleted, locked, or edited to 0 or 2+ blocks) after a loop was saved:**
    - **(A, Recommended)** Skip firing without burning the hourly cap, log the structured error, and show the exact error inline on the loop row in the dialog (while Spec 187 scheduled tasks record a `failed` run and pause `failing` after 5 consecutive failures).
    - **(B)** Also auto-pause the loop after 5 consecutive prompt-doc failures and send one notice to the loop's author.
+6. **OQ6 — Which documents count as prompt docs (§6.3, SPL-8920)?** Built: the folder `/prompts/sys` and all under it, which holds every `t1` doc a seed reads (the `qto-docs.tsv` rows of spec 137 §10.7 and doc `3541a7ca` of SPL-8819). Wider choices: the whole `/prompts` folder, or every document a seed, loop or scheduled task links.
+7. **OQ7 — May a workspace's own admins change its system prompts, or only `t1`'s admins?** Built: the admins of the document's own workspace (for the fleet prompts, the admins of `t1`).
 
 ---
 
-<!-- version: 0.1.0 · updated: 2026-12-04 · last-edit: 2026-12-04T00:15:05Z -->
+<!-- version: 0.2.0 · updated: 2026-12-21 · last-edit: 2026-12-21T19:30:00Z -->

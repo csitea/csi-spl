@@ -173,6 +173,7 @@ type docTreeCall struct {
 	tenant string
 	who    string
 	human  string
+	agent  bool
 	st     docTreeStore
 }
 
@@ -205,7 +206,11 @@ func (s *Server) docTreeCaller(w http.ResponseWriter, r *http.Request, perm stri
 		}
 		tenant = store.SystemTenant
 	}
-	return docTreeCall{tenant: tenant, who: who, human: human, st: st}, true
+	c := docTreeCall{tenant: tenant, who: who, human: human, agent: agent, st: st}
+	if perm == rbac.DocsWrite && !s.promptDocsGuardPath(w, r, c) { // SPL-8920, wsdoc_prompt_guard.go
+		return docTreeCall{}, false
+	}
+	return c, true
 }
 
 // repoDocsWriter reports whether the caller may write the repo docs (spec
@@ -309,6 +314,9 @@ type docTreeHead struct {
 	// Restricted is the one human who reads it (spec 125 B8), "" = the
 	// workspace's. Only that human ever receives a non-empty value.
 	Restricted string `json:"restricted_to_human"`
+	// ReadOnly (the head read only, SPL-8920): a prompt doc the caller may
+	// not write (wsdoc_prompt_guard.go); the editor shows it read-only.
+	ReadOnly bool `json:"read_only,omitempty"`
 }
 
 func docTreeHeadOf(h store.DocHead) docTreeHead {
@@ -360,6 +368,9 @@ func (s *Server) handleDocTreeCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		create = c.st.DocCreateRestricted
+	}
+	if !s.promptDocsGuardDest(w, r, c, in.Parent, "") {
+		return
 	}
 	in.Title = store.DocTitle(in.Title)
 	in.Description = strings.TrimSpace(in.Description)
@@ -447,7 +458,9 @@ func (s *Server) handleDocTreeHead(w http.ResponseWriter, r *http.Request) {
 		docTreeFail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, docTreeHeadOf(h))
+	out := docTreeHeadOf(h)
+	out.ReadOnly = s.promptDocsReadOnly(r.Context(), c, h.ID) // SPL-8920: the editor's read-only state
+	writeJSON(w, http.StatusOK, out)
 }
 
 // handleDocTreeChildren is the lazy unit (spec 6): one node's children and

@@ -860,6 +860,7 @@ Owner order (HUM-10, `t1` topic `24e0e5f1`, msg `3a030019`, poll `8d367ac8` answ
   `<doc-uuid>\t<repo-relative-path>\tt1`
   The third column is `t1` (listed in `env.docs.repo_export_tenants` of `csi-spl-cnf/csi-spl/all.env.yaml`), and each exported `.md` file carries ``Workspace `t1` `` in its generated-from stamp (`grep -cE '[[:space:]]t1$' csi-spl-doc/doc/md/qto-docs.tsv` -> 50; `grep -c '^[^#]' csi-spl-doc/doc/md/qto-docs.tsv` -> 340).
 - **Out of scope for git map rows**: seed text assembled inside code and Qto-only prompt docs already stored directly under `t1 /prompts/sys`.
+- **Who writes them**: only the workspace's admins (owner or `admin` role, no act-as clone); every other role and every agent token gets `403 prompt_docs_admin_only` on a write under `/prompts/sys` (SPL-8920; the rule and its edges: [spec 200 §6.3](../200-prompt-docs/spec.md)).
 - **Export delivery**: `do_spl_doctree_export_md` regenerates the `.md` files from `t1 /prompts/sys`; periodic regeneration (two-hour cadence, step 2) reaches the repository on a review branch through the standard gates and push flow.
 
 ### 10.8 The periodic export: a review branch every `interval_hours` (SPL-7088 step 2)

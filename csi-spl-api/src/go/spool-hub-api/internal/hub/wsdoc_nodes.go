@@ -71,6 +71,9 @@ func (s *Server) handleDocTreeFolderCreate(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
+	if !s.promptDocsGuardDest(w, r, c, f.Parent, f.Name) { // SPL-8920
+		return
+	}
 	id, err := c.st.DocFolderCreate(r.Context(), c.tenant, f)
 	if err != nil {
 		docTreeFail(w, err)
@@ -105,6 +108,9 @@ func (s *Server) handleDocTreeNodeMove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	node := r.PathValue("node")
+	if !s.promptDocsGuardMove(w, r, c, node, in.Parent) { // SPL-8920: where it lands
+		return
+	}
 	out := map[string]any{"id": node, "parent": in.Parent}
 	mv, placed := c.st.(docNodeMoverAt)
 	var err error
@@ -150,6 +156,9 @@ func (s *Server) handleDocTreeFolderEdit(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	folder := r.PathValue("folder")
+	if p.Name != nil && !s.promptDocsGuardRename(w, r, c, folder, *p.Name) { // SPL-8920: the new path
+		return
+	}
 	if err := c.st.DocFolderEdit(r.Context(), c.tenant, folder, p); err != nil {
 		docTreeFail(w, err)
 		return

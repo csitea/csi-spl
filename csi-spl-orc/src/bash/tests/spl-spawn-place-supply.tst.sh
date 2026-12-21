@@ -110,6 +110,9 @@ if git -C "$PROJ_ROOT" cat-file -e origin/master:csi-spl-orc/src/bash/run/spl-sp
   PLACE_FUNC="$T/master/spl-spawn-place.func.sh" tick 2026-01-15T12:00Z
   # the kind is not the bytes compared: a master before SPL-4869 sent it as a blocker
   sed -i 's/ blocker spawn-share / note spawn-share /' "$T/send.log"
+  # since SPL-8808 master's send carries the supply's reason too: strip it the
+  # same way as HEAD's, so the bytes before it are what is compared
+  sed -i 's/ The refactor supply queued nothing: .*$//' "$T/send.log"
   cmp -s "$T/send.log" "$T/noon.mine" && pass "2 noon: the same bytes as origin/master's placer sends" ||
     fail "2 noon differs from origin/master: mine $(cat "$T/noon.mine") | master $(cat "$T/send.log")"
 else echo "SKIP: 2 no origin/master to compare the noon bytes with"; fi

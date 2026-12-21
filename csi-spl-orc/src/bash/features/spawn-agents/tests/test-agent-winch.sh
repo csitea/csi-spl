@@ -38,15 +38,29 @@ fi
 T="$(mktemp -d /tmp/winch.XXXXXX)"; T="$(cd "$T" && pwd -P)"; chmod 755 "$T"
 mkdir "$T/log"; chmod 1777 "$T/log"
 SRV="winch-$$"
-trap 'tmux -L "$SRV" kill-server 2>/dev/null; rm -rf "$T"' EXIT
+# Killing the server does not end a su-dash probe: su --pty blocks the SIGHUP
+# of its lost terminal and never passes it on (SPL-8786). Removing $T does: the
+# probe loop ends once its own script is gone. Then wait for the last process
+# of the hop, so the suite leaves none behind.
+probes_gone() { ! pgrep -f "$T/probe.sh" >/dev/null; }
+cleanup() {
+  local i
+  tmux -L "$SRV" kill-server 2>/dev/null; rm -rf "$T"
+  for ((i = 0; i < 100; i++)); do probes_gone && return 0; sleep 0.1; done
+  echo "WARN - a probe of $T still runs after 10 s" >&2
+}
+trap cleanup EXIT
 unset TMUX TMUX_PANE
 
 # The probe stands where the CLI stands: it logs its size on start and on
-# every SIGWINCH, reading the size from its own stdin, as a TUI does.
-cat > "$T/probe.sh" <<'EOF'
+# every SIGWINCH, reading the size from its own stdin, as a TUI does. It ends
+# by itself when its script is gone (cleanup), when the suite's process is gone
+# (a SIGKILL runs no trap), or after 120 s, whatever else happens.
+printf 'suite=%s\n' "$$" > "$T/probe.sh"
+cat >> "$T/probe.sh" <<'EOF'
 f="$1"; trap 'echo "WINCH $(stty size 2>/dev/null)" >> "$f"' WINCH
 echo "start $(stty size 2>/dev/null)" >> "$f"
-while :; do sleep 0.1; done
+while [ -e "$0" ] && [ -d "/proc/$suite" ] && [ "$SECONDS" -lt 120 ]; do sleep 0.1; done
 EOF
 chmod 644 "$T/probe.sh"
 

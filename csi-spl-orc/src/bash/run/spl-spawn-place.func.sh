@@ -346,6 +346,9 @@
 # @param SPAWN_SHARE_SUPPLY_MIN (optional) - minutes between two supply blockers of one class, default 60
 # @param SPAWN_SHARE_HELD_REPEAT_MIN (optional) - minutes between two supply blockers of one class naming the same held rows (After:), default 360
 # @param SPAWN_SUPPLY_LEAD_MIN (optional) - minutes before the night the supply lead asks for its refactor rows, default 120; 0 = no lead
+# @param SPAWN_SUPPLY_ENQUEUE_MAX (optional) - refactor rows the supply check queues itself from todo refactor issues when the refactor 24 h share is under its floor (SPL-8808), 0..10, default 2; 0 = off (the note only)
+# @param SPAWN_SUPPLY_KIND (optional) - the do_spl_lane_mix kind of those rows, default complex_coding
+# @param SPAWN_SUPPLY_ISSUES_CMD (optional, tests) - prints the todo refactor issue list JSON instead of reading the hub
 # @param SPAWN_SHARE_DISPATCH (optional) - the dispatch lease holder <ID>@<box>; default the lease file <spool root>/dispatch/lease
 # @param SPAWN_SHARE_LANES_CMD (optional, tests) - as do_spl_spawn_share
 # @param SPAWN_PLACE_LOAD_CMD (optional, tests) - prints the lane map's JSON ({load: [...]}) the per-box agy state reads the live boxes and their CLIs from, instead of do_spl_lane_map
@@ -835,8 +838,12 @@ spl_spawn_place_tier_line() {  # HOLDER LINE ALL [HOME]
 # line ("no unheld <c> row is queued; held: <ask8> after <target>, ..."), and
 # while the held set equals the one the last blocker named (<asks dir>/.share.<c>.held)
 # it repeats only every SPAWN_SHARE_HELD_REPEAT_MIN (SPL-7372).
+# Refactor under its floor (outside the lead and the work window hold) first
+# queues up to SPAWN_SUPPLY_ENQUEUE_MAX rows from the backlog's todo refactor
+# issues itself (spl_spawn_supply_enqueue, SPL-8808): rows queued = no note;
+# none = the note, naming why. Bug: the note only, as before.
 spl_spawn_place_supply() {  # HOLDER ROWS
-  local d c due=() gap=$(( ${SPAWN_SHARE_SUPPLY_MIN:-60} * 60 )) now share to line night rows held ids
+  local d c due=() gap=$(( ${SPAWN_SHARE_SUPPLY_MIN:-60} * 60 )) now share to line night rows held ids why
   d="$(spool_asks_dir)"; now="$(date +%s)"
   for c in refactor bug; do
     (( now - $(stat -c %Y "$d/.share.$c.last" 2>/dev/null || echo 0) >= gap )) && due+=("$c")
@@ -860,13 +867,23 @@ spl_spawn_place_supply() {  # HOLDER ROWS
       | "\($c) share \($b.pct)% < \($lo)% (\($b.n) of \(.known) live lanes with a class) and "
         + if $h == "" then "no \($c) row is queued" else "no unheld \($c) row is queued; held: \($h)" end' <<<"$share")"
     [[ -n "$line" ]] || continue
+    why=""
+    if [[ "$c" == refactor ]]; then
+      # SPL-8808: queue refactor rows from the backlog's issues first; none -> the note, naming why
+      declare -F spl_spawn_supply_enqueue >/dev/null || source "${BASH_SOURCE[0]%/*}/spl-spawn-supply-enqueue.func.sh"
+      if spl_spawn_supply_enqueue "$1" "$2" "$share"; then
+        touch "$d/.share.$c.last"
+        do_log "OK supply: $line; queued $SPAWN_SUPPLY_N refactor row(s) ($SPAWN_SUPPLY_KEYS): no note"; continue
+      fi
+      why=" The refactor supply queued nothing: $SPAWN_SUPPLY_WHY."
+    fi
     if spl_spawn_place_supply_quiet "$d" "$c" "$ids" "$now"; then
       touch "$d/.share.$c.last"  # the next check waits SPAWN_SHARE_SUPPLY_MIN (R7 W1)
       do_log "INFO supply: $line; told within SPAWN_SHARE_HELD_REPEAT_MIN, same held set: not repeated"; continue
     fi
     to="$(spl_spawn_place_dispatch)"
     [[ -n "$to" ]] || { do_log "WARN $line, and nobody holds the dispatch lease: not told"; continue; }
-    if spl_spawn_q_send "$1" "$to" note spawn-share "**SPAWN SHARE: $line.** Request the next $c rows (a $c round / its rows) and queue them with \`SPAWN_CLASS=$c ./run -a do_spl_spawn_enqueue\`. The bands: fleet-rules-index.md (owner msg 8cb6cc7d); the report: \`./run -a do_spl_spawn_share\`."; then
+    if spl_spawn_q_send "$1" "$to" note spawn-share "**SPAWN SHARE: $line.** Request the next $c rows (a $c round / its rows) and queue them with \`SPAWN_CLASS=$c ./run -a do_spl_spawn_enqueue\`. The bands: fleet-rules-index.md (owner msg 8cb6cc7d); the report: \`./run -a do_spl_spawn_share\`.$why"; then
       touch "$d/.share.$c.last"
       if [[ -n "$ids" ]]; then printf '%s\n' "$ids" >"$d/.share.$c.held"; else rm -f "$d/.share.$c.held"; fi
       do_log "OK supply: $line; $to told"

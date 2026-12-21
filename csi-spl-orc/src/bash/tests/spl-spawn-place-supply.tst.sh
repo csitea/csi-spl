@@ -27,6 +27,9 @@
 #   8. cnf env.rhythm.night_start 21: 17:30Z is no lead (19:30Z is 20:30
 #      CET, day): the window is do_spl_rhythm_phase's
 # Red control: SPAWN_PLACE_FUNC=<origin/master's spl-spawn-place.func.sh>.
+# The backlog has no refactor issue here (SPAWN_SUPPLY_ISSUES_CMD, SPL-8808), so
+# the hourly note is today's with the supply's reason appended; case 2 compares
+# the bytes before it. The supply's own rows: spl-spawn-supply-enqueue.tst.sh.
 # The work windows (spec 166 rows B9 and B10) are pinned open here
 # (WORK_WINDOW_FORCE=open): these are weekday daytime cases of the lead and the
 # hourly blocker outside the hold; the hold itself: spl-work-windows.tst.sh.
@@ -64,7 +67,8 @@ tick() {
   local now="$1"; shift
   : >"$T/send.log"; [[ "${KEEP:-0}" == 1 ]] || rm -f "$T/asks"/.share.*
   env SPOOL_ROOT="$T/spool" SPOOL_ASKS_DIR="$T/asks" PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" SPAWN_SHARE_DISPATCH=c-002@sat \
-    WORK_WINDOW_FORCE=open RHYTHM_NOW="$now" SHARE="$T/share.json" SEND_LOG="$T/send.log" PLACE_FUNC="$PLACE_FUNC" "$@" bash -c '
+    WORK_WINDOW_FORCE=open RHYTHM_NOW="$now" SHARE="$T/share.json" SEND_LOG="$T/send.log" PLACE_FUNC="$PLACE_FUNC" \
+    SPAWN_SUPPLY_ISSUES_CMD="echo {}" "$@" bash -c '
     do_log() { printf "%s\n" "$*"; }
     source "$1/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
     source "$1/src/bash/run/spl-spawn-share.func.sh"
@@ -91,7 +95,9 @@ else fail "1 lead before the night: $(seen)"; fi
 
 # 2. noon: today's hourly one, byte for byte -----------------------------------------
 tick 2026-01-15T12:00Z
-cp "$T/send.log" "$T/noon.mine"
+grep -q 'The refactor supply queued nothing: the backlog has no refactor issue to queue' "$T/send.log" &&
+  pass "2 noon: the note names that the backlog has no refactor issue (SPL-8808)" || fail "2 noon, no reason: $(seen)"
+sed 's/ The refactor supply queued nothing: .*$//' "$T/send.log" >"$T/noon.mine"
 if [[ "$(nsend)" == 1 && "$(hourly)" == 1 && "$(lead 2026-01-15)" == 0 ]]; then
   pass "2 noon, the same queue: only today's hourly refactor blocker"
 else fail "2 noon: $(seen)"; fi

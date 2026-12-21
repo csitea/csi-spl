@@ -28,6 +28,12 @@
 #      session's bucket carries none; a spool binary or hub that refuses the
 #      field gets the same frame once more without it. Control: without the
 #      reader's "N" row no bucket names a session start
+#  10. SPL-8864: a subagent transcript first seen after the first tick is
+#      read but names no session start (a subagent is not a new session).
+#      Control: without the reader's "/subagents/" clause its bucket does
+#  11. SPL-8864: a transcript timestamp parses to the epoch `date -u` gives
+#      under a zone with summer time, for a summer and a winter date (jq 1.6's
+#      fromdateiso8601 is an hour off in summer when TZ is not UTC)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -212,6 +218,42 @@ tick10 COLLECT_FUNC="$T/ctl10/spl-token-burn-collect.func.sh" >/dev/null
 tick10 COLLECT_FUNC="$T/ctl10/spl-token-burn-collect.func.sh" >/dev/null
 [[ "$(ss10 $((M0 + 60)))" == 0 && "$(grep -c session_start "$T/pushed10")" == 0 ]] &&
   pass "9. control: without the reader's N row no bucket names a session start" || fail "9. control: ss=$(ss10 $((M0 + 60))) | $(cat "$T/pushed10")"
+
+# 10. SPL-8864: a subagent transcript first seen after the first tick
+H11="$T/home11" S11="$T/state11" D11="$T/home11/.claude/projects/-opt-x-wt-c-202"
+SES11="$D11/cccccccc-cccc-cccc-cccc-cccccccccccc.jsonl" SUB11="$D11/cccccccc-cccc-cccc-cccc-cccccccccccc/subagents/agent-a3.jsonl"
+mkdir -p "$D11"; crow $((M0 - 600)) msg_s0 1 >"$SES11"
+tick11() { tick TOKEN_BURN_STATE_DIR="$S11" TOKEN_BURN_HOMES="$H11" PUSH_LOG="$T/pushed11" "$@"; }
+sub11() {
+  rm -rf "$S11" "$T/pushed11" "$(dirname "$SUB11")"; tick11 "$@" >/dev/null
+  crow $((M0 + 1)) msg_s1 3 >>"$SES11"; mkdir -p "$(dirname "$SUB11")"
+  { crow $((M0 + 70)) msg_a1 40; crow $((M0 + 125)) msg_a2 50; } >"$SUB11"; tick11 "$@"
+}
+out="$(sub11)"
+[[ "$(awk -F'\t' '$1 == "c-202" { o += $6 } END { print o + 0 }' "$S11/buckets.tsv")" == 93 &&
+  "$(awk -F'\t' '$1 == "c-202" && $11 != 0' "$S11/buckets.tsv" | wc -l)" == 0 && "$(grep -c session_start "$T/pushed11")" == 0 ]] &&
+  pass "10. a subagent transcript first seen after the first tick is read (93 tokens out) and names no session start" ||
+  fail "10. subagent: $(cat "$S11/buckets.tsv") | $(cat "$T/pushed11") | $out"
+mkdir -p "$T/ctl11"; cp "$PROJ_ROOT/src/bash/run/spl-cost-tokens-read.func.sh" "$T/ctl11/"
+python3 - "$PROJ_ROOT/src/bash/run/spl-token-burn-collect.func.sh" "$T/ctl11/spl-token-burn-collect.func.sh" <<'EOF_CTL'
+import sys; s = open(sys.argv[1]).read()
+old = 'vendor == "claude" and "/subagents/" not in f:'
+assert s.count(old) == 1; open(sys.argv[2], 'w').write(s.replace(old, 'vendor == "claude":'))
+EOF_CTL
+sub11 COLLECT_FUNC="$T/ctl11/spl-token-burn-collect.func.sh" >/dev/null
+[[ "$(awk -F'\t' '$1 == "c-202" && $4 == m && $11 == m' m=$((M0 + 60)) "$S11/buckets.tsv" | wc -l)" == 1 ]] &&
+  pass "10. control: without the reader's /subagents/ clause the subagent names a session start" ||
+  fail "10. control: $(cat "$S11/buckets.tsv")"
+
+# 11. SPL-8864: the timestamp parse is UTC whatever TZ says
+for d in 2026-10-15T15:59:10 2026-07-15T12:00:00 2026-12-21T12:00:00 2026-01-15T12:00:00; do
+  r="$(printf '{"type":"assistant","timestamp":"%s.000Z","message":{"id":"m","model":"m-x","usage":{"input_tokens":1,"output_tokens":1}}}' "$d")"
+  want="$(date -u -d "${d}Z" +%s)"
+  got="$(printf 'R\tclaude\t/p\t%s\n' "$r" | TZ=Europe/Helsinki COLLECT_FUNC="$PROJ_ROOT/src/bash/run/spl-token-burn-collect.func.sh" \
+    bash -c 'source "$COLLECT_FUNC"; spl_token_burn_events "$1"' _ $((want + 60)) | awk -F'\t' '$1 == "C" { print $4 }')"
+  [[ "$got" == "$want" ]] && pass "11. ${d}Z under TZ=Europe/Helsinki parses to $want, as date -u ($(jq --version))" ||
+    fail "11. ${d}Z under TZ=Europe/Helsinki: got=$got want=$want ($(jq --version))"
+done
 
 echo "spl-token-burn-collect: $fails failure(s)"
 exit "$fails"

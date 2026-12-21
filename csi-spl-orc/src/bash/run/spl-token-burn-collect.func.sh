@@ -366,8 +366,14 @@ EOF_PY
 # lacks them.
 spl_token_burn_events() {
   jq -R -r --argjson now "$1" --argjson win "$TOKEN_BURN_WINDOW_S" "$(spl_cost_tokens_jq_def)"'
+    def utcepoch: [capture("^(?<y>[0-9]{4})-(?<mo>[0-9]{2})-(?<d>[0-9]{2})T(?<h>[0-9]{2}):(?<mi>[0-9]{2}):(?<s>[0-9]{2})Z$")] |
+      if length == 0 then error("not an ISO 8601 UTC time") else .[0] | map_values(tonumber) |
+        (if .mo > 2 then .y else .y - 1 end) as $y | ($y / 400 | floor) as $era | ($y - $era * 400) as $yoe |
+        (((153 * (if .mo > 2 then .mo - 3 else .mo + 9 end) + 2) / 5 | floor) + .d - 1) as $doy |
+        ($yoe * 365 + ($yoe / 4 | floor) - ($yoe / 100 | floor) + $doy) as $doe |
+        ($era * 146097 + $doe - 719468) * 86400 + .h * 3600 + .mi * 60 + .s end;
     def epoch: if type == "number" then (if . > 1e11 then ./1000 else . end | floor)
-      elif type == "string" then (sub("\\.[0-9]+"; "") | sub("(\\+00:00|Z)$"; "Z") | try fromdateiso8601 catch $now)
+      elif type == "string" then (sub("\\.[0-9]+"; "") | sub("(\\+00:00|Z)$"; "Z") | try utcepoch catch $now)
       else $now end;
     def nz: if type == "number" and . > 0 then floor else 0 end;
     split("\t") as $f |

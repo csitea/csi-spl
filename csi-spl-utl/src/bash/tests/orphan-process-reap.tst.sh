@@ -109,14 +109,14 @@ T=$(mktemp -d /tmp/opr.XXXXXX)
 chmod 777 "$T"
 BIN="$T/bin" STATE="$T/state" PROC="$T/proc" CNF="$T/cnf" LOGS="$T/log"
 SENT="$T/sent.log" LIVE_LOG="$T/live-calls.log" SENTINEL_LOG="$T/sentinel.log"
-TMUX_CALLS="$T/tmux-calls.log" TMUX_WINDOWS="$T/tmux-windows.txt"
+TMUX_CALLS="$T/tmux-calls.log" TMUX_WINDOWS="$T/tmux-windows.txt" TMUX_PANES="$T/tmux-panes.txt"
 RETIRED_TSV="$CNF/registry.retired.tsv"
 ACTIVE_TSV="$CNF/registry.tsv"
 STAMP="$STATE/alert.stamp"
 
 mkdir -p "$BIN" "$STATE" "$PROC" "$CNF" "$LOGS"
 chmod -R 777 "$T"
-: >"$SENT"; : >"$LIVE_LOG"; : >"$SENTINEL_LOG"; : >"$TMUX_CALLS"; : >"$TMUX_WINDOWS"
+: >"$SENT"; : >"$LIVE_LOG"; : >"$SENTINEL_LOG"; : >"$TMUX_CALLS"; : >"$TMUX_WINDOWS"; : >"$TMUX_PANES"
 
 cleanup() {
   if [[ -n "${T:-}" && -d "$T" ]]; then
@@ -168,6 +168,7 @@ cat >"$BIN/tmux" <<BEOF
 #!/bin/bash
 printf 'tmux %s\n' "\$*" >>"$TMUX_CALLS"
 [[ " \$* " == *" list-windows "* && -f "$TMUX_WINDOWS" ]] && cat "$TMUX_WINDOWS"
+[[ " \$* " == *" list-panes "* && -f "$TMUX_PANES" ]] && cat "$TMUX_PANES"
 exit 0
 BEOF
 
@@ -1159,6 +1160,83 @@ if ((rc == 1)) && [[ "$out" == *"SPARED owner-ui tree root=1902 profile=$UI_PROF
   pass "52. Rule 5 ON: the owner browser's crashpad handler and twin are still SPARED as its tree; the other uid's unnamed handler is listed and killed"
 else
   fail "52. Owner UI crashpad, rule 5 on (rc=$rc kills=$kills out=$out)"
+fi
+
+# ---- 53-55. Live seat notice strips, spool-dir args, and tmux panes (SPL-7818)
+# 53: notice strips (spool-notice-pane.sh, subshell, tail -F, helper) of live
+# seat c-500 with cwd in retired worktree c-004 (both /var/spool-hub and a
+# desk sidecar log path) are never orphans or killed; a real leftover (fake
+# claude under python hold-pty.py) and a retired seat's strip in c-004 are.
+clear_procs
+plant_proc 2001 "bash" "bash /opt/csi/csi-spl-orc/src/bash/features/spawn-agents/scripts/spool-notice-pane.sh --log /var/spool-hub/c-500/.pokes/notices.log --max 50" "" "$UI_WT" 1
+plant_proc 2002 "tail" "tail -n +1 -F /var/spool-hub/c-500/.pokes/notices.log" "" "$UI_WT" 2001
+plant_proc 2003 "bash" "bash /opt/csi/csi-spl-orc/src/bash/features/spawn-agents/scripts/spool-notice-pane.sh --log /var/spool-hub/c-500/.pokes/notices.log --max 50" "" "$UI_WT" 2001
+plant_proc 2004 "sort" "sort -s -k1,1g" "" "$UI_WT" 2001
+plant_proc 2005 "bash" "bash /opt/csi/csi-spl-orc/src/bash/features/spawn-agents/scripts/spool-notice-pane.sh --log /var/lib/csi-spl/cloud/dev/desk/pc/spool/c-500/.pokes/notices.log --max 50" "" "$UI_WT (deleted)" 1
+plant_proc 2006 "tail" "tail -n +1 -F /var/lib/csi-spl/cloud/dev/desk/pc/spool/c-500/.pokes/notices.log" "" "$UI_WT (deleted)" 2005
+plant_proc 2007 "python3" "python3 hold-pty.py" "" "$UI_WT" 1
+plant_proc 2008 "claude" "claude --dangerously-skip-permissions" "" "$UI_WT" 2007
+plant_proc 2009 "bash" "bash /opt/csi/csi-spl-orc/src/bash/features/spawn-agents/scripts/spool-notice-pane.sh --log /var/spool-hub/c-004/.pokes/notices.log --max 50" "" "$UI_WT" 1
+owner_ui_started 2001 2002 2003 2004 2005 2006 2007 2008 2009
+: >"$KILL_LOG"; rm -f "$STAMP"
+out=$(ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" run_check 0 2>&1); rc=$?
+kills=$(sort "$KILL_LOG" | tr '\n' ' ')
+if ((rc == 1)) && [[ "$out" != *"orphan pid=2001"* && "$out" != *"orphan pid=2002"* &&
+  "$out" != *"orphan pid=2003"* && "$out" != *"orphan pid=2004"* &&
+  "$out" != *"orphan pid=2005"* && "$out" != *"orphan pid=2006"* &&
+  "$out" == *"orphan pid=2007"* && "$out" == *"orphan pid=2008"* && "$out" == *"orphan pid=2009"* &&
+  "$kills" == "KILL 2007 KILL 2008 KILL 2009 " ]]; then
+  pass "53. Live seat notice strips (spool-hub and desk sidecar, cwd in retired worktree): not flagged or killed; fake claude leftover and retired seat strip are"
+else
+  fail "53. Live seat notice strips (rc=$rc kills=$kills out=$out)"
+fi
+
+# 54: args naming a live agent's spool dir (/var/spool-hub/<live id>/...),
+# boundary near-misses, retired spool dir, and test fixture guard.
+clear_procs
+plant_proc 2101 "cat" "cat /var/spool-hub/c-500/inbox/msg.json" "" "$UI_WT" 1
+plant_proc 2102 "cat" "cat --path=/var/spool-hub/c-500/inbox/msg.json" "" "$UI_WT" 1
+plant_proc 2103 "cat" "cat /tmp/var/spool-hub/c-500/inbox/msg.json" "" "$UI_WT" 1
+plant_proc 2104 "cat" "cat /var/spool-hub/xc-500/inbox/msg.json" "" "$UI_WT" 1
+plant_proc 2105 "cat" "cat /var/spool-hub/c-500x/inbox/msg.json" "" "$UI_WT" 1
+plant_proc 2106 "cat" "cat /var/spool-hub/c-5001/inbox/msg.json" "" "$UI_WT" 1
+plant_proc 2107 "cat" "cat /var/spool-hub/c-004/inbox/msg.json" "" "$UI_WT" 1
+plant_proc 2108 "bash" "bash /opt/csi/csi-spl-orc/src/bash/features/spawn-agents/scripts/spool-notice-pane.sh --log /var/spool-hub/c-500/.pokes/notices.log" "" "$UI_WT" 1
+printf 'SPOOL_TEST=1\0PATH=/bin\0' >"$PROC/2108/environ"
+owner_ui_started 2101 2102 2103 2104 2105 2106 2107 2108
+: >"$KILL_LOG"; rm -f "$STAMP"
+out=$(ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" run_check 0 2>&1); rc=$?
+kills=$(sort "$KILL_LOG" | tr '\n' ' ')
+if ((rc == 1)) && [[ "$out" != *"orphan pid=2101"* && "$out" != *"orphan pid=2102"* &&
+  "$out" == *"orphan pid=2103"* && "$out" == *"orphan pid=2104"* && "$out" == *"orphan pid=2105"* &&
+  "$out" == *"orphan pid=2106"* && "$out" == *"orphan pid=2107"* &&
+  "$out" == *"orphan pid=2108"*"kind=test-fixture"* &&
+  "$kills" == "KILL 2103 KILL 2104 KILL 2105 KILL 2106 KILL 2107 KILL 2108 " ]]; then
+  pass "54. Live spool-dir args spared (exact and =path); boundary near-misses, retired dir, and SPOOL_TEST=1 fixture stay flagged"
+else
+  fail "54. Spool-dir args and boundaries (rc=$rc kills=$kills out=$out)"
+fi
+
+# 55: a process (or its ancestor) whose tmux pane belongs to a live window
+# is never an orphan, whatever its cwd; retiring or dead panes stay flagged.
+clear_procs
+plant_proc 2201 "bash" "bash -c 'sleep 600'" "" "$UI_WT" 1
+plant_proc 2202 "tail" "tail -n +1 -F /tmp/some.log" "" "$UI_WT" 2201
+plant_proc 2203 "node" "node helper.mjs" "" "$UI_WT" 1
+plant_proc 2204 "bash" "bash -c 'sleep 600'" "" "$UI_WT" 1
+plant_proc 2205 "bash" "bash -c 'sleep 600'" "" "$UI_WT" 1
+owner_ui_started 2201 2202 2203 2204 2205
+printf '2201\t0\t=c-500\t=c-500@PC\n2203\t0\t=\t=c-500@PC\n2204\t0\t=\t=c-004-1200Z-retiring\n2205\t1\t=c-500\t=c-500@PC\n' >"$TMUX_PANES"
+: >"$KILL_LOG"; rm -f "$STAMP"
+out=$(ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" run_check 0 2>&1); rc=$?
+: >"$TMUX_PANES"
+kills=$(sort "$KILL_LOG" | tr '\n' ' ')
+if ((rc == 1)) && [[ "$out" != *"orphan pid=2201"* && "$out" != *"orphan pid=2202"* &&
+  "$out" != *"orphan pid=2203"* && "$out" == *"orphan pid=2204"* && "$out" == *"orphan pid=2205"* &&
+  "$kills" == "KILL 2204 KILL 2205 " ]]; then
+  pass "55. Live tmux pane and its child spared despite retired cwd; retiring window and dead pane stay flagged"
+else
+  fail "55. Live tmux pane (rc=$rc kills=$kills out=$out)"
 fi
 
 rm -f "$STAMP"; unset KILL_LOG_FILE

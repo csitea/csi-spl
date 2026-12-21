@@ -31,6 +31,12 @@
 # @description      not start after that id's latest retire (SPL-7680), AND
 # @description   An environ whose AGENT_ID or SPOOL_AGENT_ID names an active
 # @description   id keeps the pid out of every provenance (SPL-7680), AND
+# @description   A non-test-fixture process belonging to a live seat — its
+# @description   tmux pane (or an ancestor's) is in a live seat window, its
+# @description   cmdline (or an ancestor's) names a live agent's spool dir
+# @description   (<spool_root>/<live id>/...), or it is a notice strip
+# @description   (spool-notice-pane.sh or tail) for a live seat's
+# @description   notices.log — is never an orphan, whatever its cwd (SPL-7818), AND
 # @description   3. Process is NOT on the explicit never-list:
 # @description      - tmux (server daemon and client panes, matched on comm/argv0)
 # @description      - systemd (system and user daemons, sd-pam)
@@ -94,6 +100,7 @@
 # @param ORPHAN_PROC_DIR (optional) - procfs root, default /proc
 # @param ORPHAN_ACTIVE_REGISTRY (optional) - default $SPOOL_ROOT/registry.tsv
 # @param ORPHAN_RETIRED_REGISTRY (optional) - default $SPOOL_ROOT/registry.retired.tsv
+# @param ORPHAN_SPOOL_ROOT (optional) - spool root for live-seat arg check, default SPOOL_ROOT, else /var/spool-hub
 # @param ORPHAN_WT_ROOT (optional) - worktree root, default SPOOL_WT_ROOT, else SPL_WT_ROOT (<main checkout>-wt, spl_run_paths)
 # @param ORPHAN_TMP_ROOTS (optional) - space list of clone roots, default "/tmp /var/tmp"
 # @param ORPHAN_PROCESS_KILL (optional) - 1 signals the orphans (SIGTERM by pid) under DRY_RUN=0; default 0
@@ -392,8 +399,55 @@ orphan_process_alert() {
   return 0
 }
 
+# Extract an agent id from a tmux window name, matching spool_id_of_window_var
+# so "<id>-<hhmm>Z-retiring" is never treated as a live seat window.
+orphan_process_window_agent_id() {
+  local n="${1:-}" pre
+  case "$n" in
+    *": "*) pre="${n%%: *}"
+            [[ "$pre" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && n="${n#*: }" ;;
+  esac
+  n="${n%% *}"
+  n="${n%%@*}"
+  [[ "$n" =~ ^([acgmoqu]-[0-9]+|[A-Z]{2,4}-[0-9]+)$ ]] || return 1
+  printf '%s' "$n"
+}
+
+# Discover live agent IDs and live seat tmux pane PIDs from the box tmux server.
+# Fills the caller's active_agents and live_tmux_pane_pids sets.
+orphan_process_tmux_active() {
+  local active_tsv="$1" tmux_sock="${SPOOL_TMUX_SOCKET:-}" w_name p_pid p_dead p_notice p_win w_id
+  if [[ -z "$tmux_sock" && -f "$active_tsv" ]]; then
+    local reg_uid
+    reg_uid="$(stat -c %u "$active_tsv" 2>/dev/null || true)"
+    [[ -n "$reg_uid" && -S "/tmp/tmux-$reg_uid/default" ]] && tmux_sock="/tmp/tmux-$reg_uid/default"
+  fi
+  local -a tmux_cmd=()
+  if [[ -n "$tmux_sock" ]]; then
+    tmux_cmd=(tmux -S "$tmux_sock")
+  elif command -v tmux &>/dev/null; then
+    tmux_cmd=(tmux)
+  fi
+  ((${#tmux_cmd[@]})) || return 0
+  while IFS= read -r w_name; do
+    [[ -z "$w_name" ]] && continue
+    if [[ "$w_name" =~ (^|[^a-zA-Z0-9_-])([acgmoqu]-[0-9]+) ]]; then
+      active_agents["${BASH_REMATCH[2]}"]=1
+    fi
+  done < <("${tmux_cmd[@]}" list-windows -a -F '#{window_name}' 2>/dev/null || true)
+  while IFS=$'\t' read -r p_pid p_dead p_notice p_win; do
+    p_notice="${p_notice#=}"; p_win="${p_win#=}"
+    [[ "$p_pid" =~ ^[0-9]+$ && "$p_dead" != 1 ]] || continue
+    if [[ -n "$p_notice" && -n "${active_agents[$p_notice]:-}" ]]; then
+      live_tmux_pane_pids["$p_pid"]=1; continue
+    fi
+    w_id="$(orphan_process_window_agent_id "$p_win" || true)"
+    [[ -n "$w_id" && -n "${active_agents[$w_id]:-}" ]] && live_tmux_pane_pids["$p_pid"]=1
+  done < <("${tmux_cmd[@]}" list-panes -a -F $'#{pane_pid}\t#{pane_dead}\t=#{@spool_notices}\t=#{window_name}' 2>/dev/null || true)
+}
+
 # 1. Discover currently active agent IDs from registry.tsv and live tmux windows
-# Fills the caller's active_agents set.
+# Fills the caller's active_agents and live_tmux_pane_pids sets.
 orphan_process_active_ids() {
   local active_tsv="$1"
   if [[ -f "$active_tsv" ]]; then
@@ -406,28 +460,7 @@ orphan_process_active_ids() {
       active_agents["$a_row_id"]=1
     done < "$active_tsv"
   fi
-
-  local tmux_sock="${SPOOL_TMUX_SOCKET:-}"
-  if [[ -z "$tmux_sock" && -f "$active_tsv" ]]; then
-    local reg_uid
-    reg_uid="$(stat -c %u "$active_tsv" 2>/dev/null || true)"
-    [[ -n "$reg_uid" && -S "/tmp/tmux-$reg_uid/default" ]] && tmux_sock="/tmp/tmux-$reg_uid/default"
-  fi
-  local -a tmux_cmd=()
-  if [[ -n "$tmux_sock" ]]; then
-    tmux_cmd=(tmux -S "$tmux_sock")
-  elif command -v tmux &>/dev/null; then
-    tmux_cmd=(tmux)
-  fi
-  if ((${#tmux_cmd[@]})); then
-    local w_name
-    while IFS= read -r w_name; do
-      [[ -z "$w_name" ]] && continue
-      if [[ "$w_name" =~ (^|[^a-zA-Z0-9_-])([acgmoqu]-[0-9]+) ]]; then
-        active_agents["${BASH_REMATCH[2]}"]=1
-      fi
-    done < <("${tmux_cmd[@]}" list-windows -a -F '#{window_name}' 2>/dev/null || true)
-  fi
+  orphan_process_tmux_active "$active_tsv"
 }
 
 # 2. Load retired agent IDs into hash set (excluding currently active lanes)
@@ -652,6 +685,57 @@ orphan_process_dirs() {
   done
 }
 
+# True when comm/cmdline matches a live seat's spool dir (<spool_root>/<live id>/...)
+# or notice strip (spool-notice-pane.sh or tail of .../<live id>/.pokes/notices.log).
+# Regexes match inside a cmdline because arguments follow flags or paths.
+orphan_process_cmdline_live_seat() {
+  local comm="$1" cmd="$2" root="$3" rest id
+  local argv0="${cmd%% *}"
+  local q_pre=$'(^|[[:space:]=:\'"`])' q_post=$'(/|[[:space:]\'"`]|$)'
+  local id_rx='([acgmoqu]-[0-9]+|[A-Z]{2,4}-[0-9]+)'
+  if [[ -n "$root" ]]; then
+    rest="$cmd"
+    while [[ "$rest" =~ $q_pre"$root"/$id_rx$q_post ]]; do
+      id="${BASH_REMATCH[2]}"
+      [[ -n "${active_agents[$id]:-}" ]] && return 0
+      rest="${rest#*"$root/$id"}"
+    done
+  fi
+  if [[ "$cmd" =~ (^|[[:space:]/])spool-notice-pane\.sh([[:space:]]|$) ]] ||
+     [[ "$comm" == tail || "${argv0##*/}" == tail ]]; then
+    rest="$cmd"
+    while [[ "$rest" =~ /$id_rx/\.pokes/notices\.log([[:space:]\'\"]|$) ]]; do
+      id="${BASH_REMATCH[1]}"
+      [[ -n "${active_agents[$id]:-}" ]] && return 0
+      rest="${rest#*"/$id/.pokes/notices.log"}"
+    done
+  fi
+  return 1
+}
+
+# True when pid (not a leaked test fixture) belongs to a live seat via its
+# tmux pane or cmdline (walking up to 64 parent steps).
+orphan_process_is_live_seat() {
+  local proc_dir="$1" pid="$2" cur="$2" steps=0 comm cmd stat_content _st ppid
+  orphan_process_test_fixture "$proc_dir" "$pid" >/dev/null && return 1
+  while [[ "$cur" =~ ^[0-9]+$ ]] && ((cur > 1 && steps < 64)); do
+    steps=$((steps + 1))
+    [[ -n "${live_tmux_pane_pids[$cur]:-}" ]] && return 0
+    comm="" cmd=""
+    [[ -r "$proc_dir/$cur/comm" ]] && comm="$(<"$proc_dir/$cur/comm")" 2>/dev/null || true
+    [[ -r "$proc_dir/$cur/cmdline" ]] && cmd="$(tr '\0' ' ' <"$proc_dir/$cur/cmdline" 2>/dev/null)" || true
+    if [[ -n "$cmd" ]] && orphan_process_cmdline_live_seat "$comm" "$cmd" "$spool_root"; then
+      return 0
+    fi
+    [[ -r "$proc_dir/$cur/stat" ]] || break
+    stat_content="$(<"$proc_dir/$cur/stat")" 2>/dev/null || break
+    read -r _st ppid _ <<<"${stat_content##*)}"
+    [[ "$ppid" != "$cur" ]] || break
+    cur="$ppid"
+  done
+  return 1
+}
+
 # 4. Filter candidates through active agent preservation, never-list, and self protection
 # Reads candidate_*; fills orphan_pids and the orphan_* maps.
 orphan_process_filter() {
@@ -692,6 +776,9 @@ orphan_process_filter() {
 
     # The owner's UI: its browser tree (SPL-8455) or its user (SPL-8509), never listed
     orphan_process_spare_owner_ui "$proc_dir" "$cand_pid" && continue
+
+    # Live seat notice strips, spool-dir args, and live tmux panes (SPL-7818)
+    orphan_process_is_live_seat "$proc_dir" "$cand_pid" && continue
 
     # Fallback to extract agent ID from cwd path if environ lacked AGENT_ID
     if [[ -z "${candidate_agent[$cand_pid]:-}" ]]; then
@@ -865,6 +952,8 @@ do_fleet_orphan_process_reap() {
   local proc_dir="${ORPHAN_PROC_DIR:-/proc}"
   local active_tsv="${ORPHAN_ACTIVE_REGISTRY:-${SPOOL_ROOT:-/var/spool-hub}/registry.tsv}"
   local retired_tsv="${ORPHAN_RETIRED_REGISTRY:-${SPOOL_ROOT:-/var/spool-hub}/registry.retired.tsv}"
+  local spool_root="${ORPHAN_SPOOL_ROOT:-${SPOOL_ROOT:-/var/spool-hub}}"
+  spool_root="${spool_root%/}"
   spl_run_paths >/dev/null 2>&1 || true
   local wt_root="${ORPHAN_WT_ROOT:-${SPOOL_WT_ROOT:-${SPL_WT_ROOT:-}}}"
   [[ -n "$wt_root" ]] || { echo "FATAL orphan-process-reap: no worktree root (set ORPHAN_WT_ROOT; no APP_PATH to derive it)"; return 1; }
@@ -892,7 +981,7 @@ do_fleet_orphan_process_reap() {
   #   ui_uid / ui_user, spared_user_pids   the owner's UI user and its pids left alone (step 4, SPL-8509)
   #   ui_crashpad / ui_crashpad_twin    owner UI crashpad handlers, built on first use (step 4, SPL-8509 W1)
   #   scanned_pids                      the pid count (step 3)
-  local -A active_agents=() retired_agents=()
+  local -A active_agents=() retired_agents=() live_tmux_pane_pids=()
   local -A candidate_provenance=() candidate_agent=() candidate_cwd=() active_env_pids=()
   local -a orphan_pids=()
   local -A orphan_comm=() orphan_cmdline=() orphan_ppid=() orphan_prov=() orphan_start=()

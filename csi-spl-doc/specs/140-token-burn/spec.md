@@ -558,7 +558,13 @@ from the url-encoded cwd under `~/.grok/sessions/`:
 |---|---|
 | a `<x>-wt/<id>` worktree (or a claude scratch dir naming `<x>-wt-<id>`), `<id>` a grok id `g-NNN` or legacy `GRK-NNN` | `<id>` |
 | the same, `<id>` another vendor's lane (`c-296`) | `c-296 (grok)` |
-| no lane id (`/opt`, the main checkout, a home) | `unattributed (cwd <dir>)`, every `/tmp` dir as `/tmp` |
+| no lane id (`/opt`, the main checkout, a home), the session's history names its seat (`/spool-hub/<id>`, the seed path, or `--as <id>` in the first MiB of `chat_history.jsonl`) | `<id>` (a grok role seat `g-001` runs from `/opt`), another vendor's id as `<id> (grok)` |
+| no lane id, no id in the history | `unattributed (cwd <dir>, session <session id>, user <OS user>)`, every `/tmp` dir as `/tmp`, cut to the hub's 100 characters |
+
+The history is read by the reader that runs as the home's user
+(`TOKEN_BURN_GROK_WHO_PY`): only the id and the OS user leave it, as a
+`G grok <session dir> <id> <user>` row, never history text (SPL-8922: the
+Fleet Token Surge alert SPL-8877 named the seat g-001 `unattributed (cwd /opt)`).
 
 **Per turn.** Each `usage.json` turn carries its own counters, and they sum
 to the session's (717 of 717 sessions on one box, 2026-10-18). A session first

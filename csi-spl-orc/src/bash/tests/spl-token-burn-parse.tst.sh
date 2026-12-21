@@ -20,8 +20,10 @@
 #      agy sample reported metered with 0 tokens
 #   6. no prompt or completion text reaches the state dir or the frame
 #   7. grok, named apart (SPL-2461): a claude lane's grok session is
-#      "c-101 (grok)", a cwd with no lane id "unattributed (cwd <dir>)" (every
-#      /tmp dir as /tmp), never summed into the claude bucket of the same
+#      "c-101 (grok)", a cwd with no lane id the seat id its history names
+#      (SPL-8922: a /opt session whose chat_history has the seed path
+#      /spool-hub/g-903 is g-903), else "unattributed (cwd <dir>, session
+#      <id>, user <OS user>)" (every /tmp dir as /tmp), never summed into the claude bucket of the same
 #      minute; a g- session first seen with a turn that ended before the
 #      window counts its new turn only. Controls: named by the claude rule
 #      the grok tokens vanish into c-101's claude bucket; with the session
@@ -107,6 +109,8 @@ gusage() {
 gusage "%2Fopt%2Fx-wt%2Fc-101" g7a "$((M0 + 8)):70:20:5"
 gusage "%2Fopt" g7b "$((M0 + 9)):11:0:1"
 gusage "%2Ftmp%2Ftmp.Ab12" g7c "$((M0 + 9)):3:0:1"
+gusage "%2Fopt" g7e "$((M0 + 9)):13:0:2"
+printf '%s\n' '{"role":"system","content":"made-up"}' '{"role":"user","content":"read /var/x/spool-hub/g-903/lifetime/prompt.txt"}' >"$H/.grok/sessions/%2Fopt/g7e/chat_history.jsonl"
 gusage "%2Fopt%2Fx-wt%2Fg-302" g7d "$((NOW - 7200)):5000:4000:300" "$((M0 + 10)):900:600:40"
 cp -a "$S" "$T/s7" # the state before this tick, for the controls of 7
 out="$(tick)"
@@ -147,9 +151,10 @@ agy="$(jq -c '[.samples[] | select(.is_metered == false) | [.agent_id, .vendor]]
 bad="$(jq -c '.samples |= map(if .vendor == "agy" then .is_metered = true else . end)' <<<"$frame")"
 agy_ok "$bad" && fail "5. control: an agy sample reported metered passed" || pass "5. control: an agy sample reported metered with 0 tokens is refused"
 
-[[ "$(bucket 'c-101 (grok)')" == "grok grok-x 50 5 20 0 1" && "$(bucket 'unattributed (cwd /opt)')" == "grok grok-x 11 1 0 0 1" &&
-   "$(bucket 'unattributed (cwd /tmp)')" == "grok grok-x 3 1 0 0 1" ]] &&
-  pass "7. grok in a claude lane's cwd or none: its own bucket, never the claude one" || fail "7. named: $(cut -f1,2 "$S/buckets.tsv" | sort -u | tr '\n' ' ')"
+me="$(id -un)"
+[[ "$(bucket 'c-101 (grok)')" == "grok grok-x 50 5 20 0 1" && "$(bucket "unattributed (cwd /opt, session g7b, user $me)")" == "grok grok-x 11 1 0 0 1" &&
+   "$(bucket "unattributed (cwd /tmp, session g7c, user $me)")" == "grok grok-x 3 1 0 0 1" && "$(bucket g-903)" == "grok grok-x 13 2 0 0 1" ]] &&
+  pass "7. grok in a claude lane's cwd or none: its own bucket, never the claude one; a /opt seat by its history's id, else session + user" || fail "7. named: $(cut -f1,2 "$S/buckets.tsv" | sort -u | tr '\n' ' ')"
 [[ "$(bucket g-302)" == "grok grok-x 300 40 600 0 1" ]] &&
   pass "7. a g- session first seen: the turn before the window is the baseline, the new one burn" || fail "7. g-302: $(bucket g-302)"
 python3 - "$PROJ_ROOT/src/bash/run/spl-token-burn-collect.func.sh" "$T/ctl7.func.sh" <<'EOF_PY'

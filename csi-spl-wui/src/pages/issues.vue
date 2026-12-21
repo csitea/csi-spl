@@ -181,8 +181,8 @@
                   @sort="toggleSort"
                   @keydown.alt.shift.left="onColKey($event, c.col)"
                   @keydown.alt.shift.right="onColKey($event, c.col)"
-                  @keydown.alt.left="onGripKey($event, c.col)"
-                  @keydown.alt.right="onGripKey($event, c.col)"
+                  @keydown.alt.exact.left="onGripKey($event, c.col)"
+                  @keydown.alt.exact.right="onGripKey($event, c.col)"
                 />
                 <!-- owner, topic beb4024f: drag the edge to resize; arrows on focus; double-click = automatic -->
                 <span

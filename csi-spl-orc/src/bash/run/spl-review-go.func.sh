@@ -2342,7 +2342,10 @@ print("\n".join(src[:1] + [TEST.sub(cut, l) for l in src[1:]] + ["Scope as narro
 # `x.tst.sh./y`) it is none. A ( ) sentence is conditional only on a
 # standalone if / when / unless, not one inside `when-ready` or
 # `--only-if-changed` (SPL-6857). The
-# narrative and never sections it skips are the same as _spl_review_go_instr's.
+# narrative and never sections it skips match _spl_review_go_instr's, plus
+# `(not in scope | out-of-scope)` headings and inline labels (SPL-8619:
+# PAREN/SCOPE_LBL strips `(...)` or `<label>[, note]: ...` up to `;`, a
+# sentence-ending `.`, or `)`).
 # A fenced block is dropped only with the section it stands in; elsewhere its
 # lines are read like prose (b55-02, as b54-02 made it for owner-go: a test
 # the brief names only in a fenced block under `## Do` is required).
@@ -2360,7 +2363,7 @@ if not lines:
     sys.exit(1)
 own = tuple(lines.pop(0).split()) or None
 NARR = re.compile(r"(?i)^(why|what happened|symptoms?|evidence|background|history|trace|observed|measured|at (?:queue|brief) time|lane-map clearance)\b")
-NEVER = re.compile(r"(?i)^(?:(?:never|don['’]t|do not|out of scope|files\s+(?:you\s+)?(?:must\s+)?not\s+(?:to\s+)?touch|must not touch|owned elsewhere)\b|not\s+your(?:s|\s+files)\s*(?:\(|$))")
+NEVER = re.compile(r"(?i)^(?:(?:never|don['’]t|do not|out[\s-]+of[\s-]+scope|not\s+in\s+scope|files\s+(?:you\s+)?(?:must\s+)?not\s+(?:to\s+)?touch|must not touch|owned elsewhere)\b|not\s+your(?:s|\s+files)\s*(?:\(|$))")
 # a NOT / never / except / excluding / stay off word drops the name run right
 # after it, or a files / scope object (an optional touch / edit / modify /
 # change, up to 3 of the / its / row / 02 / <x>'s words, then files / tests /
@@ -2373,6 +2376,7 @@ NEG = r"(?i)\b(?:not|never|except|excluding|stay off)\s+"
 SCOPE = r"(?:(?:touch|edit|modify|change)\s+)?(?:(?:the|its|their|this|that|row|lane|sibling|other|another|\d+|[\w-]+['\u2019]s)\s+){0,3}(?:files?|tests?|paths?|scripts?)"
 NOT_OBJ = re.compile(NEG + SCOPE + r"(?:\s*\([^)]*\)|:\s*" + RUN + ")")
 NOT_LIST = re.compile(NEG + RUN)
+SCOPE_LBL = re.compile(r"(?i)\(\s*(?:not\s+in\s+scope|out[\s-]+of[\s-]+scope)\b[^)]*\)|\b(?:not\s+in\s+scope|out[\s-]+of[\s-]+scope)\b(?:\s*\([^)]*\))?(?:\s*,[^:.;\n]*)?(?::\s*(?:\([^)]*\)|[^.;(\n]|\((?![^)]*\))|\.(?=\S))*|\s*\([^)]*\))")
 # a sentence in ( ) holding if / when / unless (`(PRE_PUSH_TIER=full if it touches
 # the store)`) names no required test; the ( )'s other sentences do (SPL-6843, N3);
 # only a standalone word, not `when-ready` or `--only-if-changed` (SPL-6857)
@@ -2393,7 +2397,7 @@ for l in lines:
             continue
     elif skip or re.match(r"\s*>", l):
         continue
-    l = NOT_LIST.sub("", NOT_OBJ.sub("", re.sub(r"\([^()]*\)", COND, l)))
+    l = NOT_LIST.sub("", NOT_OBJ.sub("", SCOPE_LBL.sub("", re.sub(r"\([^()]*\)", COND, l))))
     out.append(re.sub(r"(?i)\b(?:sibling|other row|another row)\b[^.;\n]*\brc[0-9]{2}[A-Za-z0-9._-]*\.sh\b", "", l))
 txt = "\n".join(out)
 # a name ends before `.` `,` `;` `:` `)`, never in `x.tst.sh.bak` (SPL-6857)

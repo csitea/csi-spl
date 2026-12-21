@@ -383,6 +383,13 @@
 #        scan; controls: a step that runs it holds, also a quote after
 #        "then run" or a clause break, and a `# Defect` comment in a fence;
 #        C4 reads the holder's `Scope as narrowed` section.
+#    60. C4 ignores a `(NOT|not) in scope` / `out-of-scope` / `out of scope`
+#        label (SPL-8619): RED CONTROL the c003-bug-tmux-reap-check4-load
+#        line `- NOT in scope: test-spawn-window-dead-tmux.sh 'took 11 s'.`
+#        and the other label / heading forms -> GO (0 C4 miss); controls:
+#        a real test-column or Do test in the same brief missing from
+#        ran:/read: -> rc 12, and a test after the sentence's `. ` or `; `
+#        or beside a parenthesized `(out-of-scope: ...)` -> rc 12.
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -3071,6 +3078,58 @@ run REVIEW_GO_MSG="$f"; rc=$?
   ! grep -q 'c003-x-land' "$T/s/sent.log" &&
   pass "58. control: a real second seat still waits at rc 10 for the seat alone, never the land brief" ||
   fail "58. pair rc=$rc gos=$(gos) waits=$(waits) sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"
+
+# --- 60. C4 ignores a (NOT|not) in scope / out-of-scope label (SPL-8619) --------------------------------
+L60='- NOT in scope: test-spawn-window-dead-tmux.sh '\''took 11 s'\''. On origin/master its "< 10 s" bound is already replaced by a poll count (SPL-8400, ~:87-103); the fails were on a stale tree.'
+B60=$'## The finding\n'"$L60"$'\n\n## Do\n1. Run `bash csi-spl-orc/src/bash/tests/test-tmux-server-reap.sh`.'
+reset
+abrief c-222 "$B60"
+rlog g-111 "bash csi-spl-orc/src/bash/tests/test-tmux-server-reap.sh"
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS "bash csi-spl-orc/src/bash/tests/test-tmux-server-reap.sh")" 60000000-0000-4000-8000-000000000001)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 && $(gos) == 1 )) &&
+  pass "60. RED CONTROL: exact NOT in scope brief line -> no C4 miss, GO" ||
+  fail "60. exact brief line rc=$rc gos=$(gos) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"
+
+reset
+abrief c-222 "$B60"
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS "bash csi-spl-orc/src/bash/tests/foo.tst.sh")" 60000000-0000-4000-8000-000000000002)
+run REVIEW_GO_MSG="$f"; refused "60. control: same brief missing real Do test -> rc 12" $? 12 "misses brief-named test(s) (C4): test-tmux-server-reap.sh$"
+
+B60_TBL=$'# Lane brief: b60-01-orc-x\n\n| row | scope | test or red control |\n|---|---|---|\n| 01 | fix | `bash real-col.tst.sh` |\n\n## Files: ONLY\n'"$L60"
+reset
+abrief c-222 "$B60_TBL"
+rlog g-111 "bash real-col.tst.sh"
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS "bash real-col.tst.sh")" 60000000-0000-4000-8000-000000000003)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 && $(gos) == 1 )) &&
+  pass "60. RED CONTROL: round-row brief with test-column + NOT in scope line -> GO" ||
+  fail "60. round-row rc=$rc gos=$(gos) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"
+
+reset
+abrief c-222 "$B60_TBL"
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS "bash csi-spl-orc/src/bash/tests/foo.tst.sh")" 60000000-0000-4000-8000-000000000004)
+run REVIEW_GO_MSG="$f"; refused "60. control: round-row brief missing real test-column item -> rc 12" $? 12 "misses brief-named test(s) (C4): real-col.tst.sh$"
+
+R37_CASE=60
+L60_SAVED="$L37"
+L37="$L42"
+r37 c4 red_not_in_scope_exact 0 "$B39$L60"
+r37 c4 red_not_in_scope_lower 0 "$B39"$'- not in scope: `skip.tst.sh` (took 11 s).'
+r37 c4 red_out_of_scope_hyphen 0 "$B39"$'- out-of-scope: `skip.tst.sh`, `skip2.test.mjs`.'
+r37 c4 red_out_of_scope_label 0 "$B39"$'- Out of scope: `skip.tst.sh`.'
+r37 c4 red_out_of_scope_note_label 0 "$B39"$'- Out of scope, note only: `skip.tst.sh`.'
+r37 c4 red_not_in_scope_paren 0 "$B39"$'- NOT in scope (`skip.tst.sh`).'
+r37 c4 red_heading_not_in_scope 0 "$B39"$'## NOT in scope\n- `skip.tst.sh`'
+r37 c4 red_heading_out_of_scope_hyphen 0 "$B39"$'## Out-of-scope\n- `skip.tst.sh`'
+# shellcheck disable=SC2016 # backticks in single quotes are literal markdown
+r37 c4 ctrl_after_sentence_dot_holds 1 "$B39"$'- NOT in scope: test-spawn-window-dead-tmux.sh '\''took 11 s'\''. Run `real.tst.sh`.' "real.tst.sh"
+r37 c4 ctrl_after_semicolon_holds 1 "$B39"$'- Out-of-scope: skip.tst.sh; run `real.tst.sh`.' "real.tst.sh"
+r37 c4 ctrl_paren_beside_real_holds 1 "$B39"$'- Run `real.tst.sh` (out-of-scope: skip.tst.sh).' "real.tst.sh"
+r37 c4 ctrl_paren_and_after_holds 1 "$B39"$'- Check A (out-of-scope: skip.tst.sh) and run `real.tst.sh`.' "real.tst.sh"
+r37 c4 ctrl_out_of_scope_adj_no_colon_holds 1 "$B39"$'- Do not skip out-of-scope checks; run `real.tst.sh`.' "real.tst.sh"
+L37="$L60_SAVED"
+unset R37_CASE
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

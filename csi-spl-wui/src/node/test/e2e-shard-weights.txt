@@ -31,8 +31,9 @@
 # bundle (n=1, 2026-12-10), until a refresh measures CI.
 # my-computer (SPL-7851) is new: 12 s, NOT measured on a bundle: agent-keys' weight (the
 # same /settings/keys page at 1280 and 390), until a refresh measures CI.
-# search-content-marks (spec 197, SPL-8860) is new: 5 s, its wall time on a generated mock
-# bundle (incl. the mock serve start, n=4, 2026-12-21), until a refresh measures CI.
+# search-content-marks (spec 197, SPL-8860) is new: 8 s, its wall time on a generated mock
+# bundle with the workspace-document case (incl. the mock serve start, 7.5 and 8.1 s, n=2,
+# 2026-12-21), until a refresh measures CI.
 # search-archive-panel (spec 022 section 12, SPL-7280) is new: 15 s, NOT measured on a bundle:
 # search-panel's weight (the same panel, fewer steps), until a refresh measures CI.
 # ai-vendors (spec 192 row L6, SPL-7060) is new: 13 s, its one runner line on a
@@ -593,7 +594,7 @@ tests/e2e/scheduled-tasks.test.mjs 8
 tests/e2e/search-archive-panel.test.mjs 15
 tests/e2e/search-budget-message.test.mjs 8
 tests/e2e/search-channel-name.test.mjs 10
-tests/e2e/search-content-marks.test.mjs 5
+tests/e2e/search-content-marks.test.mjs 8
 tests/e2e/search-help-start.test.mjs 3
 tests/e2e/search-in-contacts.test.mjs 9
 tests/e2e/search-is-archived.test.mjs 23

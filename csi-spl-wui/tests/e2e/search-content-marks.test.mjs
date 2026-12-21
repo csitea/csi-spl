@@ -28,6 +28,10 @@ const Q = 'applying'
 const HIT = '[data-test=search-results] [data-test=search-row][data-type=messages]'
 const PANEL = '[data-testid=search-panel]'
 const LINE = `aside.live-pane [data-msg-id="${REPLY}"]`
+/* the mock doctree's seeded Handbook, section "In scope": "... the on-call rota." */
+const DOC_Q = 'rota'
+const DOC_HIT = '[data-test=search-results] [data-test=search-row][data-type=docs]'
+const DOC_VIEW = '[data-test=ws-doc-view]'
 
 const results = []
 const ok = (name, pass, ev) => {
@@ -141,6 +145,24 @@ try {
   const scrollX = await m.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
   ok('5 phone: the tapped hit shows the word marked, no horizontal scroll', phone.length > 0 && scrollX <= 0, { phone, scrollX })
   await m.screenshot({ path: `${SHOTS}/3-marked-phone.png` })
+
+  /* 5b, 5c: a workspace document opened from a docs hit is marked; closing the search unmarks it */
+  const d = await browser.newPage()
+  d.on('pageerror', (e) => errors.push(String(e && e.message)))
+  await d.goto(server.base + '/search?q=' + DOC_Q, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await d.waitForSelector(DOC_HIT, { visible: true, timeout: NAV_TIMEOUT })
+  await d.click(DOC_HIT)
+  await d.waitForSelector(DOC_VIEW, { visible: true, timeout: NAV_TIMEOUT })
+  const docOpen = Boolean(await d.$(PANEL))
+  const docWords = (await marksUntil(d, DOC_VIEW, (x) => x.length > 0)).map((k) => k.text)
+  ok('5b a workspace document opened from a docs hit: the panel stays and the word is marked in the document',
+    docOpen && docWords.length > 0 && docWords.every((w) => w.toLowerCase() === DOC_Q), { docOpen, docWords })
+  await d.screenshot({ path: `${SHOTS}/4-marked-doc.png` })
+  await d.click(`${PANEL} [data-testid=side-search-close]`)
+  await d.waitForSelector(PANEL, { hidden: true, timeout: 10000 })
+  const docAfter = await marksUntil(d, 'body', (x) => x.length === 0)
+  const docStill = Boolean(await d.$(DOC_VIEW))
+  ok('5c closing the search unmarks the document, which stays open', docAfter.length === 0 && docStill, { docAfter, docStill })
 
   console.log(`  screenshots ${SHOTS}`)
   const mine = errors.filter((e) => !/Failed to fetch dynamically imported module/.test(e))

@@ -2,7 +2,8 @@
 # The truth rule is the FIRST sentence of every agent's seed (SPL-2097; owner
 # HUM-10, t1 04d9c246 msg 3e1eb819: "a special mention at the very beginning
 # of the instruction to the agents ... Verify their statements empirically").
-# Its one home is assets/seed-truth-rule.txt, read by spool_truth_rule. The
+# Its master is a Qto doc; spool_truth_rule reads the box's cache of it, else
+# the git file assets/seed-truth-rule.txt (SPL-8819, case 6). The
 # five seed builders, each rendered for real:
 #   1. spawn-core       every vendor's lane seed (SPAWN_DRY_RUN, SPAWN_PLAN_DIR)
 #   2. spawn-chain-core chain and task prompts (CHAIN_PRINT=1)
@@ -10,6 +11,10 @@
 #   4. role rotation    spl_rotate_prompt_head
 #   5. restore          _rs_fresh_kick, a role seat's NEW session (SPL-7809);
 #                       _rs_kick resumes a session that already has its seed
+#   6. the cache (SPL-8819): a good one is the text of every builder; the same
+#      text renders every seed byte-equal; no, empty, stale or wrong cache =
+#      the git text, silently, with one log line for a file that was refused.
+#      RED CONTROLS: a broken cache read, no validity check, no stale check
 # Control: the same builders with the rule's uses removed (the source before
 # SPL-2097) -> no output starts with the rule.
 set -uo pipefail
@@ -123,5 +128,89 @@ hasnt "5. resume kick: no second copy (the resumed session has its seed)" "$RULE
 k="$(kicks "$CTL/features/spawn-agents")"
 has "5. control renders the fresh kick" "FRESH START: " "$k"
 hasnt "5. control (old source): no rule -> FAIL" "$RULE" "$k"
+
+# --- 6. the box's cache of the Qto doc --------------------------------------
+CACHE="$SPOOL_ROOT/dispatch/prompt-cache/seed-truth-rule.txt"; CLOG="$SPOOL_ROOT/dispatch/prompt-cache.log"
+mkdir -p "${CACHE%/*}"
+NEW='TRUTH FIRST (owner order): the text of the Qto doc.'
+# rule [LIB]: what spool_truth_rule prints, stdout and stderr together
+rule() { bash -c '. "$1" && spool_truth_rule' _ "${1:-$T_FEAT/lib/spool-env.inc.sh}" 2>&1; }
+put() { rm -rf "$CACHE"; printf "$@" >"$CACHE"; }
+# every builder's text, one file each, in DIR
+render_all() {  # DIR
+  local d="$1" k id v a
+  mkdir -p "$d"
+  for k in claude:c grok:g agy:a qwen:q mistral:m; do
+    id="${k#*:}-079"; k="${k%:*}"
+    seed "$T_FEAT" "$k" "$id" "$T_TMP/repo" "$T_TMP/plan-all" >"$d/lane-$k"
+  done
+  for v in claude-chain grok-chain claude-task grok-task; do
+    case "$v" in *chain) a=(- "$T_TMP/repo" /b/one.md) ;; claude-task) a=(c-007 "$T_TMP/repo" /b/t.md) ;; *) a=(g-008 "$T_TMP/repo" /b/t.md) ;; esac
+    chain "$T_FEAT" "$v" "${a[@]}" >"$d/$v"
+  done
+  heads "$T_RUN" >"$d/rotation-heads"
+  kicks "$T_FEAT" >"$d/restore-kicks"
+}
+rm -f "$CACHE"; render_all "$T_TMP/all-git"
+put '%s\n' "$RULE"; render_all "$T_TMP/all-cache"
+put '%s\n' "$NEW"; render_all "$T_TMP/all-new"
+eq "6. eleven builders rendered" 11 "$(find "$T_TMP/all-git" -type f -size +100c | wc -l)"
+for f in "$T_TMP"/all-git/*; do
+  b="${f##*/}"
+  check "6. $b: byte-equal with the cache and with the git file" cmp "$f" "$T_TMP/all-cache/$b"
+  has "6. $b: a new cached text is in it" "$NEW" "$(cat "$T_TMP/all-new/$b")"
+  hasnt "6. $b: ... and the git text is not" "$RULE" "$(cat "$T_TMP/all-new/$b")"
+done
+eq "6. a good cache: its text" "$NEW" "$(rule)"
+check "6. a good cache logs nothing" [ ! -e "$CLOG" ]
+rm -f "$CACHE"
+eq "6. no cache: the git text, silently" "$RULE" "$(rule)"
+check "6. no cache logs nothing" [ ! -e "$CLOG" ]
+
+# refused DESC REASON [LIB]: the git text, nothing else printed, one log line
+# for two reads
+refused() {
+  rm -f "$CLOG"
+  eq "6. $1: the git text, silently" "$RULE" "$(rule)"; rule >/dev/null
+  eq "6. $1: one log line for two reads" 1 "$(wc -l <"$CLOG" 2>/dev/null)"
+  has "6. $1: ... saying why" "$2" "$(cat "$CLOG" 2>/dev/null)"
+}
+put '';                                   refused "an empty cache" "not a valid text"
+put '   \n';                              refused "a blank cache" "not a valid text"
+put '%s' "$NEW";                          refused "a half-written cache (no newline)" "not a valid text"
+put '%s\n%s\n' "$NEW" "$NEW";             refused "a two-line cache" "not a valid text"
+put 'TRUTH FIRST %0600d\n' 0;             refused "a far too long cache" "not a valid text"
+put 'Hello.\n';                           refused "another text" "not a valid text"
+put 'TRUTH FIRST $(id) `id`\n';           refused "a text with shell characters" "not a valid text"
+put 'TRUTH FIRST a\0b\n';                 refused "a text with a NUL byte" "not a valid text"
+put '%s\n' "$NEW"; chmod 000 "$CACHE";    refused "an unreadable cache" "not readable by"
+put '%s\n' "$NEW"; mv "$CACHE" "$T_TMP/elsewhere"; ln -s "$T_TMP/elsewhere" "$CACHE"
+refused "a symlink" "not a regular file"
+rm -f "$CACHE"; mkdir "$CACHE";           refused "a directory" "not a regular file"
+LIMIT="$(sed -n 's/^SPOOL_SEED_CACHE_STALE_S=//p' "$T_FEAT/lib/spool-env.inc.sh")"
+put '%s\n' "$NEW"; touch -d "@$(($(date +%s) - LIMIT - 60))" "$CACHE"
+refused "a stale cache" "stale (limit ${LIMIT}s)"
+touch -d "@$(($(date +%s) - LIMIT + 60))" "$CACHE"
+eq "6. a cache just inside the limit: its text" "$NEW" "$(rule)"
+touch -d "@$(($(date +%s) + 3600))" "$CACHE"; refused "a cache from the future" "stale"
+rm -f "$CLOG"; put 'bad\n'; chmod a-w "$SPOOL_ROOT/dispatch"
+eq "6. a log that cannot be written: still the git text, silently" "$RULE" "$(rule)"
+chmod u+w "$SPOOL_ROOT/dispatch"
+eq "6. the stale limit is set in one place" 1 "$(grep -rhE '^[[:space:]]*(export )?SPOOL_SEED_CACHE_STALE_S=' "$T_FEAT/lib" "$T_SCRIPTS" "$T_RUN" | wc -l)"
+
+# red controls: each a copy of the tree with one piece broken
+BROKEN="$T_TMP/broken"; mkdir -p "$BROKEN"; cp -r "$T_FEAT/lib" "$T_FEAT/assets" "$BROKEN/"
+broken() {  # SED -> the rule by a lib with SED applied
+  sed "$1" "$T_FEAT/lib/spool-env.inc.sh" >"$BROKEN/lib/spool-env.inc.sh"
+  cmp -s "$T_FEAT/lib/spool-env.inc.sh" "$BROKEN/lib/spool-env.inc.sh" && { echo "the sed changed nothing"; return; }
+  rule "$BROKEN/lib/spool-env.inc.sh"
+}
+put '%s\n' "$NEW"
+eq "6. control (a broken cache read): the cached text is lost -> FAIL" "$RULE" "$(broken 's/else IFS= read -r _sc_t .*/else _sc_why=x/')"
+put 'Hello.\n'
+eq "6. control (no validity check): a wrong text gets through -> FAIL" "Hello." "$(broken 's/elif ! spool_truth_rule_ok .*/elif false; then :/')"
+put '%s\n' "$NEW"; touch -d "@$(($(date +%s) - LIMIT - 60))" "$CACHE"
+eq "6. control (no stale check): a stale text gets through -> FAIL" "$NEW" "$(broken 's/^SPOOL_SEED_CACHE_STALE_S=.*/SPOOL_SEED_CACHE_STALE_S=999999999/')"
+rm -rf "$CACHE"
 
 t_done

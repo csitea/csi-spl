@@ -11,7 +11,9 @@
 #     2 no doc id and no path is mapped twice
 #     3 each mapped file exists and carries exactly one generated-from line
 #       ("> Generated from qto doc `<id>`; edit it there. Workspace `<ws>`."),
-#       naming ITS map id and ITS row's workspace
+#       naming ITS map id and ITS row's workspace; a .txt row (a seed text
+#       under csi-spl-orc features/<name>/assets/, SPL-8819) must exist and
+#       carries no such line: only the live check compares it
 #     4 no md file carries a generated-from line without a map row; in a
 #       git checkout only TRACKED md files are read, so a git-ignored
 #       generated one (a terraform modules/README.md) is not (SPL-2307);

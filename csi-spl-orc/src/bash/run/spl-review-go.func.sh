@@ -1459,7 +1459,7 @@ print("\n".join(out))
 
 # _spl_review_go_not_test: stdin to stdout, each sentence (cut as in
 # _spl_review_go_not_task) that names a test made a space (SPL-8911; rc 4 held
-# SPL-8862 r2 on `RED first: a case in x.tst.sh ... DRY_RUN=0: expect rc
+# SPL-8862 r2 on a RED-first test case: `a case in <name>.tst.sh ... DRY_RUN=0: expect rc
 # 76`): a `*.tst.sh` or `tests/` path, `expect rc`, `RED first`, `red on` or
 # `a case in`. A sentence that names no test keeps its keywords.
 _spl_review_go_not_test() {

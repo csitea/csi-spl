@@ -1,6 +1,6 @@
 # Spec 187: Scheduled Tasks and Activities
 
-Status: **Decided v0.13** (2026-12-21). Lanes `c-150` (v0.1, v0.2),
+Status: **Decided v0.14** (2026-12-21). Lanes `c-150` (v0.1, v0.2),
 `c-660` (v0.3) and `c-074` (v0.4 the build plan's form, v0.5 its review,
 v0.6 the owner's answer to Q1b, v0.7 to Q1c), `claude`, backup for
 `specs_and_docs` (agy held by the placer). Questions answered: 1.1.2 to
@@ -1420,3 +1420,36 @@ and D24. No question is open.
 - v0.13 (2026-12-21, lane `c-123`, SPL-8820): 4.4.1 says how an operator
   switches one topic loop off from a box (`do_spl_topic_loop_set`) and why
   not through the member-session loops route. No contract of 9.1 changes.
+- v0.14 (2026-12-21, lane `c-907`, SPL-8814): section 14 added, the
+  delivery rule of a fire's prompt mention (14.1), built for spec 182's
+  topic loops. No contract of 9.1 changes.
+
+## 14. Delivery rules
+
+### 14.1 A fire goes to the agent its prompt @-mentions (SPL-8814)
+
+Found on prd 2026-12-21: the owner's 120-minute topic loop "what are the
+top 3 actions ... report to the @c-001@<box>" fired by its timer to the
+topic's newest agent, not to c-001 on its box (topic `3d25fd24`, prompt
+`437e971d` at 04:49Z: `to` c-002, who posted the topic's last card); the
+dispatch holder counted 28 such fires from 02:47Z, relayed by hand. The cause:
+`loopTarget` (`csi-spl-api/src/go/spool-hub-api/internal/hub/topic_loop_fire.go`)
+read only the event's agent and the topic's agents, never the prompt.
+
+The rule, in this order:
+
+1. The agent the event names (a box send's poster, the target of a
+   browser post routed to an agent) takes the fire, as before.
+2. Else (a timer, an idle, an issue or a human post fire) the first agent
+   the prompt @-mentions that passes the dispatch checks takes it, on the
+   box its `@<box>` names (`@c-001@<box>` = c-001 on that box; no box = the one
+   box that announces it). The mention grammar is spec 062 FR-014's
+   (`store.MentionedIDBoxes`); a person or `ALL-0` is no target.
+3. Else, or when no mentioned agent passes (not announced on that box,
+   announced on two boxes with no `@<box>`, a box lock), the topic's
+   newest announced agent takes it, as before.
+
+Tests: `internal/hub/topic_loop_mention_test.go` (red on `origin/master`
+`3d94d7121`: the fire went to the topic's agent), `internal/store/flow_mentions_box_test.go`.
+A scheduled task's agent run (4.3, not built) follows the same rule when
+it lands.

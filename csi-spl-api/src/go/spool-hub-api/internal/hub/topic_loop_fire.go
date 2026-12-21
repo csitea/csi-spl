@@ -451,13 +451,15 @@ func (s *Server) loopSend(ctx context.Context, ls store.TopicLoopStore, l store.
 }
 
 // loopTarget is the agent the prompt goes to, its box and the box-wui pin
-// (4.3 steps 1 and 4): the agent the event names, else the topic's newest
-// agent announced now. The checks are a dispatch's, with the loop's author
-// as the commanding member (box locks, channel pins, announced, pinned).
+// (4.3 steps 1 and 4): the agent the event names, else the first agent the
+// prompt @-mentions that the checks pass (spec 187 section 14.1), else the
+// topic's newest agent announced now. The checks are a dispatch's, with the
+// loop's author as the commanding member (box locks, channel pins,
+// announced, pinned).
 func (s *Server) loopTarget(ctx context.Context, l store.TopicLoop, ev loopEvent, envs [][]byte) (wuiSigning, bool) {
 	from := s.loopFrom(l)
 	c := &wuiConn{tenant: l.TenantID, from: from, member: l.SetBy}
-	cands := topicAgents(envs)
+	cands := append(loopPromptAgents(l.Prompt), topicAgents(envs)...) // SPL-8814: the prompt's @mention first
 	if ev.agent != "" {
 		cands = [][2]string{{ev.agent, ev.box}}
 	}
@@ -472,6 +474,21 @@ func (s *Server) loopTarget(ctx context.Context, l store.TopicLoop, ev loopEvent
 		}
 	}
 	return wuiSigning{}, false
+}
+
+// loopPromptAgents are the agents prompt @-mentions, each with the box its
+// mention names ("" = any box that announces it), in order (spec 187
+// section 14.1, SPL-8814): "report to the @c-001@<box>" addresses that seat.
+// A person or ALL-0 is no target; a mention no box announces fails
+// dispatchCheckIn and the next candidate is tried.
+func loopPromptAgents(prompt string) [][2]string {
+	var out [][2]string
+	for _, p := range store.MentionedIDBoxes(prompt) {
+		if isAgent(p[0]) && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // loopFireCause is what a fire quotes and seeds its id on (7.1.1 table).

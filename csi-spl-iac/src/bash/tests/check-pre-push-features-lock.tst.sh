@@ -29,6 +29,9 @@
 #      (rc 3), so a stuck holder never makes it wait for ever; and not before
 #      the whole cap has passed (SPL-8743: on whole seconds a 4 s cap refused
 #      after 3.2 s, and 7 went red on CI)
+#   0. the test's own ms clock (now_ms, for 7 and 8) is the shell's
+#      EPOCHREALTIME, never date(1) (SPL-8805: uutils date 0.9..0.12 drops
+#      the leading zeros of %3N, and 8 read a 2 s wait as 1429 ms on CI)
 #   RED CONTROL: the func file before SPL-8635 -> 6, 7 FAIL (no line: the
 #   pollers race; no place in the wait line; the land cap counts from arrival)
 #------------------------------------------------------------------------------
@@ -149,8 +152,18 @@ w() {
 }
 waits() { wait_event 20 grep -q '^orc-features: waiting for' "$ROOT/$1.out" || fail "$1 never waits" "$(cat "$ROOT/$1.out" 2>/dev/null)"; }
 rows() { [[ "$({ wc -l <"$ROOT/order-$1"; } 2>/dev/null)" -ge "$2" ]]; }
-now_ms() { date +%s%3N; }
+# the test's ms clock is the shell's own, never date(1): uutils date 0.9..0.12
+# prints %3N of .045123456 s as 451, not 045 (0.13 and GNU: 045), so a wait
+# that starts in the first 100 ms of a second reads short. 8 read 1429 ms
+# for its 2 s cap on CI (wf 10 run 50718902012, an Ubuntu 26.04 runner, its
+# date unchecked; SPL-8805); here, uutils 0.12 as date: 8 red 2 of 12
+now_ms() { local t="${EPOCHREALTIME//[!0-9]/}"; echo "$((t / 1000))"; }
 past() { (( $(now_ms) - $1 >= $2 )); }
+# 0: the clock above never calls date: a stub date on PATH that prints 0
+mkdir -p "$ROOT/bad-date"; printf '#!/bin/sh\necho 0\n' >"$ROOT/bad-date/date"; chmod +x "$ROOT/bad-date/date"
+ms0="$(PATH="$ROOT/bad-date:$PATH" now_ms)"
+(( ms0 / 1000 == EPOCHSECONDS || ms0 / 1000 + 1 == EPOCHSECONDS )) \
+  && pass "0. the test's ms clock reads the shell's clock, never date(1)" || fail "0. the test's ms clock ignores date(1)" "$ms0 ms vs $EPOCHSECONDS s"
 
 # 6
 w 6 H; wait_event 20 rows 6 1

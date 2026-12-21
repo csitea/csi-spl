@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ type tmuxLaneRow struct {
 	NoLaneRow bool   `json:"no_lane_row"`
 	Issues    []any  `json:"issues"`
 	Workspace string `json:"workspace"`
+	WsName    string `json:"workspace_name"`
 	PrioLock  string `json:"prio_lock"`
 	UpdatedAt string `json:"updated_at"`
 }
@@ -85,11 +87,15 @@ func hasKey(keys []string, k string) bool {
 	return false
 }
 
-// C206-C210: a full fresh report.
+// C206-C210: a full fresh report. Every row carries the workspace's display
+// name, a window row too.
 func TestFleetLanesTmuxFullReport(t *testing.T) {
 	r := newFleetTokensRig(t)
 	now := time.Now()
-	box := r.opBox.id
+	box, name := r.opBox.id, "Operator Name"
+	if err := r.e.st.(store.TenantSettings).SetTenantConfig(context.Background(), r.op, store.TenantConfigPatch{DisplayName: &name}); err != nil {
+		t.Fatal(err)
+	}
 	laneAt(t, r, "c-401", box, "", "", now.Add(-3*time.Hour))   // C206: window, old, no burn
 	laneAt(t, r, "c-402", box, "", "", now.Add(-4*time.Minute)) // C207: no window, written before the report
 	laneDoneAt(t, r, "c-405", box, now.Add(-10*time.Minute))    // C209: done before the report, window open
@@ -102,23 +108,23 @@ func TestFleetLanesTmuxFullReport(t *testing.T) {
 	}
 
 	by, keys := tmuxLanes(t, r, box)
-	for _, want := range []string{"c-401 live", "c-402 no_window", "c-403 live", "c-404 live norow", "c-405 live norow", "c-405 ended"} {
-		if !hasKey(keys, want) {
-			t.Errorf("row %q missing from %v", want, keys)
-		}
+	// The exact rows: C210's c-406 (done after the report) is its ended row
+	// only, and the BOX-0 load row is no lane.
+	want := []string{"c-401 live", "c-402 no_window", "c-403 live", "c-404 live norow", "c-405 ended", "c-405 live norow", "c-406 ended"}
+	if got := slices.Sorted(slices.Values(keys)); !slices.Equal(got, want) {
+		t.Errorf("rows %v, want exactly %v", got, want)
 	}
-	for _, l := range by["c-406"] {
-		if l.NoLaneRow || l.State != "ended" {
-			t.Errorf("C210 c-406 (done after the report): %+v, want its ended row only", l)
+	for id, rows := range by {
+		for _, l := range rows {
+			if l.Workspace != r.op || l.WsName != name {
+				t.Errorf("%s %s: workspace %q named %q, want %q named %q", id, l.State, l.Workspace, l.WsName, r.op, name)
+			}
 		}
 	}
 	for _, l := range by["c-404"] {
-		if len(l.Issues) != 0 || l.Workspace != r.op || l.PrioLock != "no_discussion" || l.UpdatedAt == "" {
+		if len(l.Issues) != 0 || l.PrioLock != "no_discussion" || l.UpdatedAt == "" {
 			t.Errorf("C209 window row: %+v", l)
 		}
-	}
-	if strings.Contains(strings.Join(keys, ","), "BOX-0") {
-		t.Errorf("the load row is no lane: %v", keys)
 	}
 }
 

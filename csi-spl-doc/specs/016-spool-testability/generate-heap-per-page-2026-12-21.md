@@ -66,4 +66,21 @@ The heap limit in `package.json` is unchanged (6144 MB).
 
 ## 4. Full generate, before and after
 
-Pending: n=2 each at the default 6144 MB heap, filled in by the next commit.
+Full `pnpm run generate` (837 routes queued, 834 prerendered), default
+`--max-old-space-size=6144` plus `--expose-gc`, probe every 100 routes, same
+box and node as section 1, tree eacf49ea1f; "before" swaps in the
+`useLive.ts` of abfeb0bf7b (byte-identical, `diff` empty), n=2 each, run
+interleaved after/before/after/before.
+
+| run | result | wall | live heap at 400 / 800 / end | renders held at end |
+|---|---|---|---|---|
+| before 1 | rc 0, 834 pages | 1837 s (prerender 1699 s) | 3538 / 5931 / 5923 MB | 832 |
+| before 2 | rc 134, heap out of memory after 800 pages | 397 s | 3604 / 5924 MB / died | 832 at 800 |
+| after 1 | rc 0, 834 pages | 208 s (prerender 109 s) | 839 / 503 / 500 MB | 1 |
+| after 2 | rc 0, 834 pages | 265 s (prerender 145 s) | 711 / 535 / 497 MB | 1 |
+
+Before: about 6.5 MB more live heap per page, linear (1558 MB at 100 pages,
+5931 MB at 800), every render held; run 1 passed only by GC-thrashing at the
+limit for 28 min, run 2 died. After: the live heap stays flat at 0.5..0.93 GB
+over the whole run (the held count goes up and down as renders finish and
+are collected), so master has about 5 GB of room at 6144 MB.

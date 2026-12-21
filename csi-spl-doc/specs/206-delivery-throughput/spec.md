@@ -1928,7 +1928,8 @@ is placed.
 Owner HUM-10, t1 b3bde931, msg d70c98be (poll c8026d95): "A — Fix the remote
 progress proof only; keep one launch at a time". The gap
 (`spl_spawn_place_gap_hold`) keeps its 3 min floor, its 10 min cap and one
-launch at a time; only the proof a remote lane gives changes.
+launch at a time; only the proof a remote lane gives changes. (Since SPL-8828
+a shorter cordon on the placed lane's box is the floor: section 4d.)
 
 Measured on the placing box's `spawn-place/cron.out` (copy of 2026-12-19 20:58Z, 187801
 lines, n = 1 log; the lines had no time yet, so the counts are per code era,
@@ -1945,6 +1946,34 @@ from 20:40:22Z).
 | row | F | what | files (only these) | test (RED first) | kind | vendor | After |
 |---|---|---|---|---|---|---|---|
 | R26 | F4 | the box's token-burn collector sends one unmetered grok sample for each minute a g- session logged a model answer (`updates.jsonl`, `_meta.totalTokens`) and has no metered bucket yet, never a token (cost unchanged: only `usage.json` counts); the placer takes a remote grok lane's row, metered or not, as progress (agy and qwen unmetered rows stay pane-only, no proof); each room hold line ends `; at <UTC time>` and the floor line names the placed lane; `do_spl_spawn_place_gap_report` prints the gap minutes per window, floor or cap, local or remote, and per vendor | `orc/run/spl-token-burn-collect.func.sh`, `orc/run/spl-spawn-place.func.sh` (`spl_spawn_place_gap_hold`, `spl_spawn_place_progress`, the room hold line), `orc/run/spl-spawn-place-gap-report.func.sh` (new), `orc/tests/spl-token-burn-grok-answers.tst.sh` (new), `orc/tests/spl-spawn-place-gap-report.tst.sh` (new), `orc/tests/spl-spawn-queue.tst.sh` (section 5) | RED on origin/master: a g- session with model answers and no `usage.json` yet gives no sample; counting one tick a minute, a remote grok lane with answers is held 10 minutes (GREEN: 3, free at the floor); controls held 10 on both trees: no row, an agy pane-only row, the same id on another box | `complex_coding` | claude / agy | none |
+
+## 4d. The gap floor follows the placed lane's box cordon (SPL-8828)
+
+The owner set the wait between two spawns on a box to 2 min (SPL-8696,
+t1 869a4f49, poll 7e32770e = C: one box 5 -> 2 min, the placing box the same). That wait is
+the cordon the orch writes on the box after each spawn there
+(`do_spl_box_cordon`, `<spool root>/dispatch/cordon/<box>`, `min=2`). The
+placer's floor (`SPAWN_PLACE_GAP_FLOOR_MIN`, 3) came from SDLC row 06
+(SPL-2495), not from the owner, and it is fleet-wide: every placement held
+the next one at least 3 min, so the 2 min wait never set the pace (the far box: 4 to
+8 min between its last 5 spawn-requests, each started within about 1 min of
+arriving; the orchestrator, n = 1).
+
+The rule (`spl_spawn_place_cordon_floor`, called by
+`spl_spawn_place_gap_hold`): when the cordon on the placed lane's box (its
+`@<box>`, else this box) was written at or after the launch and its `min=` is
+shorter than the floor, that is the floor. The floor line then reads
+`under <N> min ago (the floor) of the cordon on <box>, its lane <id>`, which
+`do_spl_spawn_place_gap_report` still counts as a floor minute. Unchanged: the
+10 min cap, the progress proof (no heartbeat or token-burn progress holds to
+the cap), one launch at a time, and a cordon never lengthens the floor (a
+longer cordon keeps its own box out of the pick). An old cordon (written
+before the launch), one on another box, or none keeps the 3 min floor.
+
+Tests: `orc/tests/spl-spawn-queue.tst.sh` section 5 (SPL-8828 cases: RED on
+origin/master "3 3", GREEN "2 2"; controls: no cordon, an old cordon, a 5 min
+cordon, a cordon on another box, no progress -> the 10 min cap);
+`orc/tests/spl-spawn-place-gap-report.tst.sh` case 8.
 
 ## 5. Open points for the panel and the owner
 

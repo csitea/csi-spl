@@ -711,6 +711,40 @@ out="$(gapcount)"
 rm -f "$HB/heartbeat.json"
 out="$(gapcount)"
 [[ "$out" == "10 10" ]] && pass "SPL-8608: a local lane with no heartbeat is unchanged: held the full 10 minutes" || fail "SPL-8608 local none: held/free $out"
+# SPL-8828: the owner's wait between spawns on a box (SPL-8696, poll
+# 7e32770e: 2 min) is the cordon the orch sets on that box after each spawn
+# there (<spool root>/dispatch/cordon/<box>, min=2). The 3 min floor held
+# every remote placement past it: the far box measured 4 to 8 min between spawns.
+# A cordon on the placed lane's box written since the launch, shorter than
+# the floor, is the floor. RED on origin/master: "3 3".
+CD="$T/pc/spool/dispatch/cordon"; mkdir -p "$CD"
+cordon() {  # BOX MIN AT: written AT seconds after "now" (the launch at minute 0)
+  printf 'until=%s at=%s by=c-001 min=%s\n' "$(( $(date +%s) + $2 * 60 ))" "$(date -u -d "@$(( $(date +%s) + $3 ))" +%FT%TZ)" "$2" >"$CD/$1"
+}
+echo c-394@sat >"$GQ/.place.agent"
+jq -n --arg t "$(iso 0)" '{by_agent: [{agent_id: "c-394", box: "sat", vendor: "claude", is_metered: true, last_active: $t}]}' >"$T/burn.json"
+out="$(gapcount)"
+[[ "$out" == "3 3" ]] && pass "SPL-8828 CONTROL: a remote lane with progress, no cordon on its box: free at the 3 min floor" || fail "SPL-8828 no cordon: held/free $out"
+cordon sat 2 0
+out="$(gapcount)"
+[[ "$out" == "2 2" ]] && pass "SPL-8828: its box cordoned 2 min at the launch (the owner's wait between spawns): free at 2 min, not the 3 min floor" ||
+  fail "SPL-8828 2 min cordon: held/free $out"
+out="$(gap 1)"
+[[ "$out" == "hold: the last placement started under 2 min ago (the floor) of the cordon on sat, its lane c-394@sat" ]] &&
+  pass "SPL-8828: the floor line names the cordon it follows" || fail "SPL-8828 floor line: $out"
+cordon sat 2 -$(( 20 * 60 ))
+out="$(gapcount)"
+[[ "$out" == "3 3" ]] && pass "SPL-8828 CONTROL: a cordon written long before the launch (an old one): the 3 min floor" || fail "SPL-8828 old cordon: held/free $out"
+cordon sat 5 0
+out="$(gapcount)"
+[[ "$out" == "3 3" ]] && pass "SPL-8828 CONTROL: a cordon longer than the floor does not lengthen the gap (the cordon holds its box itself)" || fail "SPL-8828 long cordon: held/free $out"
+rm -f "$CD/sat"; cordon box-desk 2 0
+out="$(gapcount)"
+[[ "$out" == "3 3" ]] && pass "SPL-8828 CONTROL: a 2 min cordon on another box than the placed lane's: the 3 min floor" || fail "SPL-8828 other box: held/free $out"
+rm -f "$CD/box-desk"; cordon sat 2 0; rm -f "$T/burn.json"
+out="$(gapcount)"
+[[ "$out" == "10 10" ]] && pass "SPL-8828 CONTROL: 2 min cordon, the lane shows no progress: still held to the 10 min cap" || fail "SPL-8828 cap: held/free $out"
+rm -rf "$CD"; echo c-281@box-desk >"$GQ/.place.agent"
 out="$(gap 11)"
 [[ "$out" == room ]] && pass "11 min after the launch, no heartbeat: the ceiling ends the gap" || fail "ceiling: $out"
 rm -rf "$HB"

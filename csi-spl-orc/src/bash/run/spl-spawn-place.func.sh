@@ -27,7 +27,10 @@
 # @description      launch (its heartbeat's progress_ts, else a metered token
 # @description      burn bucket: this box's collector, or the hub's for a lane
 # @description      on another box, SPL-3574), else SPAWN_PLACE_GAP_MIN (10)
-# @description      after it (no signal = the ceiling). No room: it stays
+# @description      after it (no signal = the ceiling). A cordon on the placed
+# @description      lane's box written since the launch and shorter than the
+# @description      floor (the owner's wait between spawns, SPL-8696) is the
+# @description      floor (SPL-8828). No room: it stays
 # @description      queued, one INFO line says why
 # @description   0b. WORK GROUPS (SPL-2370) - each group (do_spl_spawn_group_put)
 # @description      with fewer than its width N of rows in flight (queued,
@@ -328,7 +331,7 @@
 # @param SPAWN_PLACE_HOME (optional) - 0: a box that does not hold the orch role places nothing (before SPL-7310); default 1, it places the rows queued from it whose brief is only there (the home placer)
 # @param SPAWN_PLACE_HOME_MIN (optional) - minutes a row queued from this box waits in line before this box, not holding the orch role, places it (the holder's first), default 10
 # @param SPAWN_PLACE_P1_RECHECK_MIN (optional) - minutes after which a home placer with no priority-1 hold of its own reads the hub again for a stale "held: waiting on" reason of its rows (SPL-8402), default 15
-# @param SPAWN_PLACE_GAP_FLOOR_MIN (optional) - minutes between two placements at least, when the placed lane shows progress, default 3
+# @param SPAWN_PLACE_GAP_FLOOR_MIN (optional) - minutes between two placements at least, when the placed lane shows progress, default 3; a shorter cordon on the placed lane's box written since the launch takes its place (SPL-8828)
 # @param TOKEN_BURN_STATE_DIR (optional) - the token burn collector's state dir, whose buckets.tsv shows a lane's progress on this box, default <SPL_VAR_APP_DIR>/token-burn (spl_token_burn_state_dir)
 # @param SPAWN_PLACE_ARCHIVED_CMD (optional, tests) - gets a topic id, prints the hub's `lane --archived --topic` answer
 # @param SPAWN_PLACE_PAUSED_CMD (optional, tests) - gets a topic id, prints the hub's `lane --paused --topic` answer (spec 179)
@@ -1488,9 +1491,11 @@ spl_spawn_place_preempt() {  # HEAD WHY [HOLDER]
 # (10). No progress signal at all, or a failed launch (no .place.agent newer
 # than .place.last), holds to the ceiling. The floor line names the placed
 # lane too (SPL-8608), so do_spl_spawn_place_gap_report splits every gap
-# minute by the box the lane went to.
+# minute by the box the lane went to. The floor follows the placed lane's box
+# cordon when that is shorter (SPL-8828, spl_spawn_place_cordon_floor).
 spl_spawn_place_gap_hold() {
   local d last now agent="" ceil=$(( ${SPAWN_PLACE_GAP_MIN:-10} * 60 )) floor=$(( ${SPAWN_PLACE_GAP_FLOOR_MIN:-3} * 60 ))
+  local fmin="${SPAWN_PLACE_GAP_FLOOR_MIN:-3}" fwhy="" cmin
   d="$(spool_asks_dir)"; now="$(date +%s)"
   last="$(stat -c %Y "$d/.place.last" 2>/dev/null || echo 0)"
   (( now - last >= ceil )) && return 1
@@ -1499,10 +1504,35 @@ spl_spawn_place_gap_hold() {
     agent="$(head -1 "$d/.place.agent" 2>/dev/null)"
     [[ "$agent" =~ ^${SPOOL_AGENT_ID_NEW_RX}(@[a-z0-9-]+)?$ ]] || agent=""
   fi
-  (( now - last < floor )) && { printf 'the last placement started under %s min ago (the floor), its lane %s' "${SPAWN_PLACE_GAP_FLOOR_MIN:-3}" "${agent:-unknown}"; return 0; }
+  if [[ -n "$agent" ]] && cmin="$(spl_spawn_place_cordon_floor "$agent" "$last")" && (( cmin * 60 < floor )); then
+    floor=$(( cmin * 60 )); fmin="$cmin"; fwhy=" of the cordon on ${agent#*@}"
+  fi
+  (( now - last < floor )) && { printf 'the last placement started under %s min ago (the floor)%s, its lane %s' "$fmin" "$fwhy" "${agent:-unknown}"; return 0; }
   [[ -n "$agent" ]] && spl_spawn_place_progress "$agent" "$last" && return 1
   printf 'the last placement started under %s min ago and %s has no heartbeat or token-burn progress since' "${SPAWN_PLACE_GAP_MIN:-10}" "${agent:-its lane}"
   return 0
+}
+
+# SPL-8828: the minutes of the cordon on the placed lane's box, when one was
+# written at or after the launch LAST (min= of <spool root>/dispatch/cordon/<box>,
+# do_spl_box_cordon); 1 when there is none. The orch cordons a box for the
+# owner's wait between spawns right after each spawn there (SPL-8696, poll
+# 7e32770e: 2 min); a floor longer than that wait held every
+# placement past it (the far box: 4 to 8 min between spawns). The caller takes it
+# only when it is shorter than SPAWN_PLACE_GAP_FLOOR_MIN: the cordon itself
+# keeps its box out of the pick, and the 10 min cap and the progress check
+# stay as they are. A lane with no @<box> is on this box (ASKS_BOX).
+spl_spawn_place_cordon_floor() {  # AGENT LAST
+  local box="${ASKS_BOX:-}" f line at min
+  [[ "$1" == *@* ]] && box="${1#*@}"
+  [[ "$box" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || return 1
+  declare -F spl_box_cordon_dir >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-box-cordon.func.sh"
+  f="$(spl_box_cordon_dir)/$box"
+  line="$(head -1 "$f" 2>/dev/null)" || return 1
+  [[ "$line" =~ (^| )at=([0-9T:.-]+Z)( |$) ]] && at="${BASH_REMATCH[2]}" || return 1
+  [[ "$line" =~ (^| )min=([0-9]{1,5})( |$) ]] && min="${BASH_REMATCH[2]}" || return 1
+  (( min >= 1 && $(spl_spawn_place_epoch "$at") >= $2 )) || return 1
+  echo "$min"
 }
 
 # 0 when the lane AGENT (<ID>[@<box>]) shows progress since the epoch LAST,

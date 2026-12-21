@@ -1,6 +1,6 @@
 # Spec 187: Scheduled Tasks and Activities
 
-Status: **Decided v0.12** (2026-12-19). Lanes `c-150` (v0.1, v0.2),
+Status: **Decided v0.13** (2026-12-21). Lanes `c-150` (v0.1, v0.2),
 `c-660` (v0.3) and `c-074` (v0.4 the build plan's form, v0.5 its review,
 v0.6 the owner's answer to Q1b, v0.7 to Q1c), `claude`, backup for
 `specs_and_docs` (agy held by the placer). Questions answered: 1.1.2 to
@@ -478,6 +478,23 @@ matches now (one read-only search): a count, not an approval step.
   `in:contacts` / `in:file-streams` stay: they pick a section, not a channel.
 - Delete is soft: the row and its runs are kept 30 days, then a new chore in
   `RunSweeper`'s sweep removes them.
+
+#### 4.4.1 A topic loop switched off by an operator (SPL-8820)
+
+A spec 182 topic loop is paused by a box with
+`cd csi-spl-orc && ENV=<dev|prd> TENANT_ID=<ws> TOPIC=<task uuid> LOOP_ID=<uuid> ./run -a do_spl_topic_loop_set`
+(dry run, the same write rolled back, unless `DRY_RUN=0` with `AGENT_ID`,
+`ORDERED_BY` and `OWNER_MSG_ID`; owner HUM-10 t1 3d25fd24, vote
+`8a51085e`). Not through the hub API: `PUT /v1/topics/{task_id}/loops/{loop_id}`
+takes only a signed-in member session (`loopWriter` -> `topicCaller`,
+`internal/hub/topic_loop.go:300`), and no box frame edits a loop. So the
+action runs the hub's own `PauseTopicLoops` statement for that one loop,
+through the Cloud SQL proxy as the env's service account in the
+workspace's RLS scope: `state = 'paused'`, the due times cleared, `set_by`
+kept. A loop of another topic is refused (exit 3). `LOOP_STATE=on` is
+refused: a resume recomputes the due times in the hub, so a loop is resumed
+in the web UI. Open views see the change on their next read (no
+`topic_loops` frame). Test: `csi-spl-orc/src/bash/tests/spl-topic-loop-set.tst.sh`.
 
 ### 4.5 Who may create and edit (D3, D17, D24)
 
@@ -1400,3 +1417,6 @@ and D24. No question is open.
   account, and the 5.1 limits with `settings` / `set-settings`), and says
   how an instance task differs from a member's task. No contract of 9.1
   changes.
+- v0.13 (2026-12-21, lane `c-123`, SPL-8820): 4.4.1 says how an operator
+  switches one topic loop off from a box (`do_spl_topic_loop_set`) and why
+  not through the member-session loops route. No contract of 9.1 changes.

@@ -1143,11 +1143,31 @@ row's vendor, and never an author's id letter); every review-go hold (rc
 dispatch dir, which a seat on another box cannot read. So "any box" holds
 per placer: the orch placer hands its box's seats, a home placer its own;
 a review row whose box has no free seat launches a fresh seat, which the
-placer may start on any box as before. The merge runs where the pair table
+orch placer may start on any box as before and a home placer only on its own
+box (next paragraph). The merge runs where the pair table
 and the holder's spool are: a pair placed on a box that is not the dispatch
 lease box gets no merged send-back (each FAIL reaches the holder as today).
 Copying a brief to another box's seat is a
 follow-up.
+
+**The home placer places only on its own box** (SPL-8809). A home placer is
+the placer of a box that does not hold the orch role (SPL-7310). Every other
+box starts a lane for the `lease.orch` holder only, so a home placer's launch
+there was always refused (`spawn-window` exit 8) and tried again every 10 min
+(ask e6e8a601, 2026-12-20, placed by hand after). Now, for every row and not
+only review seats:
+
+- a row with no pin is judged and started as one pinned to the home placer's
+  box (`SPAWN_PLACE_ONLY_BOX`, read by `spl_spawn_place_pin_r`): room, cordon,
+  disk, the vendor's weekly mark and agy's quota are that box's;
+- no room there: the row stays queued, its reason in the queue view, for the
+  next tick or the `lease.orch` holder; nothing is sent to another box, and a
+  review seat never falls over to one (`spl_spawn_place_pin_fallover`);
+- a row pinned to another box holds and waits for the holder
+  (`spl_spawn_place_home_hold`); the rows behind it go on.
+
+The holder's own placing is unchanged. Test:
+`csi-spl-orc/src/bash/tests/spl-spawn-place-cross-box.tst.sh` case 15.
 
 **Measure.** The step-1 query again for the 24 h after the switch, against
 the 24 h before: round time (ask -> verdict), rounds per change, FAIL share

@@ -92,6 +92,19 @@
 #      head with such a reply is closed the same way, never launched again
 #      (RED: launched a second seat); CONTROL: an open head, no reply, and a
 #      reply that is not "ok" or names another request: launched
+#  15. SPL-8809: a home placer starts lanes only on its own box (any other
+#      box refuses it, spawn-window exit 8; ask e6e8a601 bounced every 10 min
+#      on 2026-12-20). The launcher stub refuses box-b's launch on another
+#      box as the serve does. (a) an agy row, agy out on a third box, the box
+#      pick names box-a: box-b launches it with SPAWN_BOX=box-b (RED on
+#      2ca0f8b8b4: SPAWN_BOX=box-a, exit 8, the retry blocker sent); (b) box-b
+#      past its overflow mark or CORDONED: nothing launched, no ack, the row
+#      queued, two ticks (RED: launched on box-a twice); (c) a row pinned to box-a:
+#      held on box-b with its reason, never launched there, and the row behind
+#      it goes in the same tick; box-a, the holder, places it; (d) a logged
+#      review seat with box-b past the seats' mark never falls over to box-a;
+#      (e) CONTROL: the holder still launches the agy row of (a), queued on
+#      box-a, on the picked box-b, and a row pinned to box-b there
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -609,6 +622,80 @@ for how in none failed other; do
     pass "14 CONTROL an open head, reply $how: launched and closed 'placed: c-118@box-a'" ||
     fail "14 control $how: $out | $(hubrow "$S1") | $(cat "$T/launch.log")"
 done
+
+# 15. SPL-8809: a home placer starts lanes only on its own box --------------------
+# The launcher: "<placer box> <SPAWN_BOX or -> <slug>" per launch; a launch by
+# box-b on another box is refused as spawn-window reports the serve's refusal.
+cat >"$T/bin/launch15" <<'STUB'
+#!/usr/bin/env bash
+echo "$SPOOL_DESK_BOX ${SPAWN_BOX:--} ${*: -1}" >>"$LAUNCH_LOG"
+if [[ "$SPOOL_DESK_BOX" == box-b && -n "${SPAWN_BOX:-}" && "$SPAWN_BOX" != box-b ]]; then
+  echo "spawn-window: the spawn on SPAWN_BOX=$SPAWN_BOX did not start (spawn-remote exit 4)" >&2; exit 8
+fi
+echo "a-281${SPAWN_BOX:+@$SPAWN_BOX} %42"
+STUB
+# the pick PICK15 names, box-b's BOX line B15 (default: room), box-a with room
+cat >"$T/bin/pick15" <<'STUB'
+#!/usr/bin/env bash
+echo "BOX box-a  10%  band 50..75  lanes 1/40"
+echo "BOX box-b  ${B15:-10%  band 50..75  lanes 1/40}"
+echo "pick=${PICK15:-box-a} reason=below its low mark"
+STUB
+printf '#!/usr/bin/env bash\necho '"'"'{"load":[{"box":"box-a","live":true,"clis":["claude","agy"]},{"box":"box-b","live":true,"clis":["claude","agy"]},{"box":"box-c","live":true,"clis":["claude"]}]}'"'"'\n' >"$T/bin/load15"
+chmod +x "$T/bin/launch15" "$T/bin/pick15" "$T/bin/load15"
+ENV15=(SPAWN_PLACE_LAUNCH_CMD="$T/bin/launch15" SPAWN_PLACE_PICK_CMD="$T/bin/pick15" SPAWN_PLACE_LOAD_CMD="$T/bin/load15" "SPAWN_PLACE_BOXES=box-a box-b box-c" LANE_MIX_INSTANCE=0)
+G1=73100015-0000-4000-8000-000000000001 G2=73100015-0000-4000-8000-000000000002
+fresh15() { echo '[]' >"$T/hub/main.json"; : >"$T/launch.log"; : >"$T/send.log"; rm -f "$T"/box-?/spool/asks/.place.*; }
+queue15() {  # BOX ID VENDOR SLUG
+  brief "$1" "$4"
+  HUB_DIR="$T/hub" SPOOL_DESK_BOX="$1" HUB_SKEW=-3600 "$T/bin/hub" ask put --fleet main --id "$2" --kind task --role orch \
+    --from "c-002@$1" --topic dispatch-7c0de153 --summary "SPAWN REQUEST $4" >/dev/null
+  on "$1" do_spl_spawn_enqueue ASK_ID="$2" SPAWN_CLASS=bug SPAWN_PLACE="$3:$4" HUB_SKEW=-3600 "${ENV15[@]}" >/dev/null 2>&1
+  [[ "$(field "$2" state)" == queued ]] || fail "15 setup: $4 is not queued: $(hubrow "$2")"
+}
+waits15() { grep -F "$2" "$T/$1/spool/asks/.place.wait" 2>/dev/null; }
+blocks15() { grep -c " blocker " "$T/send.log"; }
+
+fresh15; queue15 box-b "$G1" agy agy-row
+out="$(tick box-b "${ENV15[@]}" 2>&1)"
+[[ "$(cat "$T/launch.log")" == "box-b box-b agy-row" && "$(field "$G1" reason)" == "placed: a-281@box-b" && "$(blocks15)" == 0 ]] &&
+  pass "15a an agy row, the box pick names box-a: the home placer launches it on box-b, its own box" ||
+  fail "15a home agy: $out | $(hubrow "$G1") | $(cat "$T/launch.log" "$T/send.log")"
+
+for b15 in "400%  band 50..75  lanes 1/40" "10%  band 50..75  CORDONED until 12:00Z"; do
+  fresh15; queue15 box-b "$G1" agy agy-row
+  tick box-b "${ENV15[@]}" B15="$b15" >/dev/null 2>&1
+  out="$(tick box-b "${ENV15[@]}" B15="$b15" 2>&1)"
+  [[ ! -s "$T/launch.log" && "$(blocks15)" == 0 && "$(field "$G1" state)" == queued && "$(field "$G1" acked_by)" == "" ]] &&
+    [[ -n "$(waits15 box-b "pinned to box-b: box box-b ")" ]] &&
+    pass "15b box-b has no room (${b15%%  lanes*}): two ticks launch nothing, the row stays queued, no blocker" ||
+    fail "15b no room ($b15): $out | $(hubrow "$G1") | $(cat "$T/launch.log" "$T/send.log")"
+done
+
+fresh15; queue15 box-b "$G1" claude hand-box-a-pin-row; queue15 box-b "$G2" claude next-row
+out="$(tick box-b "${ENV15[@]}" 2>&1)"
+[[ "$(cat "$T/launch.log")" == "box-b box-b next-row" && "$(field "$G1" state)" == queued && "$(blocks15)" == 0 ]] &&
+  [[ -n "$(waits15 box-b "home placer: it is pinned to box-a")" ]] &&
+  pass "15c a row pinned to box-a holds on the home placer, the row behind it goes in the same tick" ||
+  fail "15c pinned: $out | $(hubrow "$G1") | $(cat "$T/launch.log" "$T/send.log")"
+brief box-a hand-box-a-pin-row; : >"$T/launch.log"
+out="$(tick box-a "${ENV15[@]}" 2>&1)"
+[[ "$(cat "$T/launch.log")" == "box-a box-a pin-row" && "$(field "$G1" state)" == "done" ]] &&
+  pass "15c the holder, with the brief, places that row on box-a" || fail "15c holder: $out | $(hubrow "$G1") | $(cat "$T/launch.log")"
+
+fall="$(on box-b 'spl_asks_init; SPAWN_PLACE_ONLY_BOX=$ONLY15; spl_spawn_place_pin_fallover claude box-b 200 some-row' "${ENV15[@]}" ONLY15=box-b 2>/dev/null)"
+ctl="$(on box-b 'spl_asks_init; SPAWN_PLACE_ONLY_BOX=$ONLY15; spl_spawn_place_pin_fallover claude box-b 200 some-row' "${ENV15[@]}" ONLY15= 2>/dev/null)"
+[[ -z "$fall" && "$ctl" == box-a ]] && pass "15d a review seat never falls over from a home placer's box (CONTROL: the holder's falls over to box-a)" ||
+  fail "15d fall-over: home '$fall' holder '$ctl'"
+
+fresh15; queue15 box-a "$G1" agy agy-row
+out="$(tick box-a "${ENV15[@]}" PICK15=box-b 2>&1)"
+[[ "$(cat "$T/launch.log")" == "box-a box-b agy-row" && "$(field "$G1" reason)" == "placed: a-281@box-b" ]] &&
+  pass "15e CONTROL the holder still launches an agy row on the picked box-b" || fail "15e agy: $out | $(hubrow "$G1") | $(cat "$T/launch.log")"
+fresh15; queue15 box-a "$G2" claude hand-box-b-far-row
+out="$(tick box-a "${ENV15[@]}" 2>&1)"
+[[ "$(cat "$T/launch.log")" == "box-a box-b far-row" && "$(field "$G2" state)" == "done" ]] &&
+  pass "15e CONTROL the holder still launches a row pinned to box-b there" || fail "15e pin: $out | $(hubrow "$G2") | $(cat "$T/launch.log")"
 
 echo "spl-spawn-place-cross-box: $fails failure(s)"
 (( fails == 0 ))

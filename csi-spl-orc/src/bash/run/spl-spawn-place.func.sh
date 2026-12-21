@@ -7,7 +7,8 @@
 # @description machine whose agent holds the orch role places (the same rule as
 # @description the asks tick), and every other machine places only the rows
 # @description queued from it whose brief is there, past SPAWN_PLACE_HOME_MIN
-# @description (the home placer, SPL-7310; spl_spawn_place_home_by). Each tick, in order:
+# @description (the home placer, SPL-7310; spl_spawn_place_home_by), only on
+# @description itself, never on another box (SPL-8809). Each tick, in order:
 # @description   1. STALLED - a request the placer took (acked, "placing") and
 # @description      not closed within SPAWN_PLACE_LOCK_MIN goes back in line at
 # @description      its old place (enqueued_at is set once), before the asks
@@ -423,6 +424,32 @@ spl_spawn_place_home_rows() {  # BY ROWS
     '[.[] | select((.state == "acked" and (.acked_by // "") == $by) or (.ask_id as $i | $m | index($i) != null))]' <<<"$2"
 }
 
+# ONLY ON ITS OWN BOX (SPL-8809). A box starts a lane for the orch lease
+# holder only (spawn-remote.sh serve), so a home placer's launch on another
+# box is always refused (spawn-window exit 8): before, an agy row whose box
+# pick named another box, a review seat's fall-over or a pin to another box
+# was sent there and refused every 10 min (ask e6e8a601, 2026-12-20). So a
+# home tick sets SPAWN_PLACE_ONLY_BOX to this box: a row with no pin is judged
+# and launched as one pinned here (spl_spawn_place_pin_r), nothing falls over
+# (spl_spawn_place_pin_fallover), and a row pinned to another box HOLDS here,
+# queued, for the holder. "" in the holder's tick: nothing changes.
+# Prints ROWS minus the held ones.
+spl_spawn_place_home_hold() {  # MARKED ROWS
+  local id slug held=()
+  if [[ -n "${SPAWN_PLACE_ONLY_BOX:-}" ]]; then
+    while IFS=$'\t' read -r id slug; do
+      spl_spawn_place_pin_r "$slug"
+      [[ "$REPLY" != "$SPAWN_PLACE_ONLY_BOX" ]] || continue
+      spl_spawn_place_wait "$id" "home placer: it is pinned to $REPLY, and $SPAWN_PLACE_ONLY_BOX does not hold the orch role: the holder places it"
+      held+=("$id")
+    done < <(jq -r '.[] | select(.state == "queued" and ._l) | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))"' <<<"$1")
+    (( ${#held[@]} == 0 )) ||
+      do_log "INFO hold: ${#held[@]} row(s) pinned to another box ($(printf '%s\n' "${held[@]}" | cut -c1-8 | paste -sd' ')) stay queued for the orch holder: a home placer starts lanes only on $SPAWN_PLACE_ONLY_BOX (SPL-8809)" >&2
+  fi
+  spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "^home placer: "
+  jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" '[.[] | select(.ask_id as $i | $h | index($i) | not)]' <<<"$1"
+}
+
 # 1-8. One tick under the lock, as the holder HOLDER, or as the home placer
 # (HOME, spl_spawn_place_home_by) on its own rows (spl_spawn_place_home_rows)
 # with no holder-only step. ALL is every row of the fleet, for the PRIO-01
@@ -430,6 +457,7 @@ spl_spawn_place_home_rows() {  # BY ROWS
 # box's lower rows too.
 spl_spawn_place_tick() {  # HOLDER [home]
   local holder="$1" home="${2:-}" all rows marked head why
+  SPAWN_PLACE_ONLY_BOX="${home:+$ASKS_BOX}"  # SPL-8809
   spl_ww_state
   [[ -n "$home" ]] || spl_spawn_group_feed "$holder"
   all="$(spl_spawn_q_rows)" || { do_log "WARN the hub did not answer: nothing placed this tick"; return 0; }
@@ -461,6 +489,7 @@ spl_spawn_place_tick() {  # HOLDER [home]
   rows="$(spl_spawn_place_p1_hold "$all" "$rows")"
   rows="$(spl_spawn_place_paused_hold "$rows")"
   rows="$(spl_spawn_place_work_window_hold "$rows")"
+  rows="$(spl_spawn_place_home_hold "$rows")"
   rows="$(spl_spawn_place_review_vendor "$rows")"
   rows="$(spl_spawn_place_agy_hold "$rows")"
   rows="$(spl_spawn_place_away_hold "$rows")"
@@ -1187,7 +1216,7 @@ spl_spawn_place_pin_seat_full() {  # BOX VENDOR OVF [PICK_OUT]
 # keeps it on its box (spl_spawn_place_pin_stays, SPL-7239) never falls over.
 spl_spawn_place_pin_fallover() {  # VENDOR BOX OVF [SLUG]
   local pick st
-  [[ -n "$1" ]] || return 1
+  [[ -n "$1" && -z "${SPAWN_PLACE_ONLY_BOX:-}" ]] || return 1  # a home placer: no other box (SPL-8809)
   st="$(spl_spawn_place_pin_stays "${4:-}")"
   [[ -z "$st" ]] || { do_log "INFO no fall-over from $2 for a review seat: $st, so it holds on its pin" >&2; return 1; }
   pick="$(BOX_PICK_KIND="$1" BOX_PICK_REVIEW_SEAT=1 BOX_PICK_OVERFLOW="$3" spl_spawn_place_pick)"
@@ -1582,11 +1611,12 @@ spl_spawn_place_slug() {  # SLUG
 # dashes pins whole: hand-lab-deb-box-x was box "lab" before, and the hub
 # refused the launch (unpinned_box, ask d53af3bb). A pin no known box names
 # keeps the old cut, letters and digits only (a row queued before the enqueue
-# refused it, spl_spawn_place_pin_unknown). No pin: REPLY "", PIN_SLUG SLUG.
+# refused it, spl_spawn_place_pin_unknown). No pin: REPLY "" (in a home
+# placer's tick this box, SPAWN_PLACE_ONLY_BOX, SPL-8809), PIN_SLUG SLUG.
 # Builtins only: the per-row loops of a tick call it.
 spl_spawn_place_pin_r() {  # SLUG
   local b s="$1"
-  REPLY="" PIN_SLUG="$1" PIN_KNOWN=0
+  REPLY="${SPAWN_PLACE_ONLY_BOX:-}" PIN_SLUG="$1" PIN_KNOWN=0
   [[ "$s" == *hand-* ]] || return 0
   spl_spawn_place_boxes_load
   for b in "${SPL_SPAWN_PLACE_BOXES[@]}"; do
@@ -3024,6 +3054,7 @@ spl_spawn_place_pin_hold() {  # MARKED ROWS
         continue
       fi
     fi
+    [[ -z "${SPAWN_PLACE_ONLY_BOX:-}" ]] || why+=" (a home placer starts lanes only here, SPL-8809)"
     spl_spawn_place_wait "$id" "pinned to $box: $why"
     do_log "INFO hold: ask ${id:0:8} is pinned to $box: $why; it stays queued" >&2
     held+=("$id")

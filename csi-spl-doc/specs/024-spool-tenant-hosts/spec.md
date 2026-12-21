@@ -214,7 +214,7 @@ owner or the dispatch holder on the box, never in the repo:
   start with `~/` (the user's `$HOME`). Any other key is refused.
 
   ```
-  KDBX_BOX=<box short host name, or its SPOOL_BOX_TAG>
+  KDBX_BOX=<the box name: SPOOL_DESK_BOX or SPOOL_BOX_TAG of its box.env>
   KDBX_FPATH=~/<dir>/<vault>.kdbx
   KDBX_KEY_FILE=~/<dir>/<vault>.keyx
   ```
@@ -223,7 +223,8 @@ owner or the dispatch holder on the box, never in the repo:
   `0400`); any group or other bit is refused.
 - Use: read only when `KDBX_FPATH` or `KDBX_KEY_FILE` is unset; each unset
   one takes the conf's value, a set one wins. Then the run is refused on any
-  box but `KDBX_BOX` with one line, `the vault is on box '<box>', not on this
+  box whose configured name (`spl_box_name`, never the OS hostname) is not
+  `KDBX_BOX`, with one line, `the vault is on box '<box>', not on this
   one: run it there (ssh <box>)`, which names no path.
 - From the env or the conf, the vault and the key file must be readable
   regular files: a symlink or a directory is refused (rc 2).

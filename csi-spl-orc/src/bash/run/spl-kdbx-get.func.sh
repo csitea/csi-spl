@@ -16,7 +16,7 @@
 # @description KDBX_FPATH, KDBX_KEY_FILE; a regular file of the caller, mode
 # @description 0600 or 0400, else refused. It is read only when KDBX_FPATH or
 # @description KDBX_KEY_FILE is unset (env wins), and then the run is refused
-# @description on any box but KDBX_BOX (one line naming that box, no path).
+# @description on any box but KDBX_BOX (spl_box_name; one line naming it, no path).
 # @param KDBX_FPATH (optional) - the .kdbx database; default: the conf's KDBX_FPATH
 # @param KDBX_KEY_FILE (optional) - its key file (no master password is asked); default: the conf's KDBX_KEY_FILE
 # @param KDBX_CONF (optional) - the box-local conf; default $HOME/.config/csi-spl/kdbx.conf (missing default = no conf)
@@ -88,12 +88,10 @@ _spl_kdbx_conf() {
   [[ -n "${KDBX_KEY_FILE:-}" ]] || KDBX_KEY_FILE="$kf"
 }
 
-# _spl_kdbx_this_box <box>: rc 0 when <box> is this box's short or full host
-# name or its SPOOL_BOX_TAG
+# _spl_kdbx_this_box <box>: rc 0 when <box> is this box's configured name
+# (spl_box_name: SPOOL_DESK_BOX, SPOOL_BOX_TAG, box.env, SPL-4201)
 _spl_kdbx_this_box() {
-  local b="$1"
-  [[ "$b" == "$(hostname -s 2>/dev/null)" || "$b" == "$(hostname 2>/dev/null)" ]] && return 0
-  [[ -n "${SPOOL_BOX_TAG:-}" && "$b" == "$SPOOL_BOX_TAG" ]]
+  [[ -n "$1" && "$1" == "$(spl_box_name)" ]]
 }
 
 # _spl_kdbx_out_check <out file> <fd>: exactly one sink, and never one that

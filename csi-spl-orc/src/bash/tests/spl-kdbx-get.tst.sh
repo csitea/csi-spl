@@ -9,7 +9,7 @@
 #      entry without the asked field is rc 3 on both sinks, 0 bytes written.
 #      Values are compared as bytes (cmp), so a trailing newline is seen.
 #   1b. the box-local conf (SPL-8938), a throwaway one under $T: its paths
-#      are the defaults (at KDBX_CONF and at $HOME/.config/csi-spl/kdbx.conf,
+#      are the defaults on the box spl_box_name names (at KDBX_CONF and at $HOME/.config/csi-spl/kdbx.conf,
 #      ~/ expanded); env beats it, whole or one key; refused (rc 2, cli never
 #      called, no path printed): mode 0644 / 0640, a symlink conf, an unknown
 #      line, no KDBX_BOX, another box (the line names it), a named
@@ -120,18 +120,18 @@ refused "KDBX_FPATH unset" KDBX_FPATH= KDBX_OUT_FILE="$OUT/x"
 same "$PW" "$OUT/pw" && pass "1. ...the symlink's target is untouched" || fail "1. symlink target changed"
 
 # --- 1b. the box-local conf (SPL-8938) -------------------------------------------
-HERE="$(hostname -s)" ELSE=kdbx-vault-elsewhere
+HERE=kdbx-vault-here ELSE=kdbx-vault-elsewhere
 C="$T/conf" && mkdir -p "$C" "$T/h/.config/csi-spl" "$T/h/v"
 mkconf() {  # <file> <mode> <box> [fpath] [key] [extra line]
   printf 'KDBX_BOX=%s\nKDBX_FPATH=%s\nKDBX_KEY_FILE=%s\n%s' "$3" "${4:-$T/db.tsv}" "${5:-$T/k.key}" "${6:-}" >"$1"
   chmod "$2" "$1"
 }
-kc() { SNIPPET='do_spl_kdbx_get' in_orc HOME="$T/nohome" SPOOL_BOX_TAG= KDBX_FPATH= KDBX_KEY_FILE= KDBX_ENTRY=T/E1 "$@" 2>&1; }
+kc() { SNIPPET='do_spl_kdbx_get' in_orc HOME="$T/nohome" SPOOL_DESK_BOX="$HERE" KDBX_FPATH= KDBX_KEY_FILE= KDBX_ENTRY=T/E1 "$@" 2>&1; }
 nopath() { ! grep -qF -e "$T/db.tsv" -e "$T/k.key" -e "$C/" -e "$T/h/" <<<"$1"; }
 mkconf "$C/ok.conf" 600 "$HERE"
 out="$(kc KDBX_CONF="$C/ok.conf" KDBX_OUT_FILE="$OUT/c1")"; rc=$?
 [ "$rc" = 0 ] && same "$PW" "$OUT/c1" && ! leak "$out" \
-  && pass "1b. KDBX_CONF's vault and key are the defaults (box = this host)" || fail "1b. conf defaults (rc $rc: $out)"
+  && pass "1b. KDBX_CONF's vault and key are the defaults (box = spl_box_name)" || fail "1b. conf defaults (rc $rc: $out)"
 cp "$T/db.tsv" "$T/h/v/db.tsv" && cp "$T/k.key" "$T/h/v/k.key"
 # shellcheck disable=SC2088 # the conf carries a literal ~/, the action expands it
 mkconf "$T/h/.config/csi-spl/kdbx.conf" 600 "$HERE" '~/v/db.tsv' '~/v/k.key'

@@ -29,6 +29,12 @@
 # A broadcast copy is passed over (SPL-8281; 2026-12-16 19:22Z, one kind=task
 # sent to 69 lanes, 11 of one box restarted for it): s1_wave. The next oldest
 # job is judged instead, so a task to this lane alone still hits.
+# A spawn-remote request is passed over the same way (SPL-8883; deb
+# 2026-12-13, c-001's inbox held a kind=task "spawn-request v1" 610 s+ and
+# S1 said takeover every tick): s1_served. Its body's first line (after a
+# relayed "from_agent:" line) is the magic that spawn-remote.sh --serve
+# handles from the inbox, not the agent: spawn-request, spawn-cancel,
+# issue-request or restore-request v1. A body that only names one is a job.
 # Usage: s1.sh ID PID PANE (WD_CTX set; see lib.inc.sh)
 # the scripts dir with no dirname fork (SPL-7550); "." for a bare name, as dirname
 if [[ "$0" == */* ]]; then WD_SDIR="${0%/*}"; else WD_SDIR=.; fi
@@ -137,6 +143,16 @@ s1_wave() {
     }')"
   (( n >= 5 ))
 }
+# 0 when inbox job $1 is a spawn-remote request (the magics of spawn-remote.sh
+# --serve and spawn-remote-restore.inc.sh, by their first body line, after a
+# relayed "from_agent: " line, exactly as the serve reads it). Unreadable: a job.
+s1_served() {
+  local f="${SPOOL_ROOT:-}/$WD_ID/inbox/$1"
+  [[ -r "$f" ]] || return 1
+  jq -e '(.body // "") | tostring | split("\n")
+    | (if (.[0] // "") | startswith("from_agent: ") then .[1:] else . end) | (.[0] // "")
+    | IN("spawn-request v1", "spawn-cancel v1", "issue-request v1", "restore-request v1")' "$f" >/dev/null 2>&1
+}
 p="$(wd_progress)"
 p="${p:-0}"
 unk=""
@@ -152,10 +168,10 @@ s1_turn_err
 wd_has seat && exit 0
 t=""
 while read -r t f; do
-  # a job still young, or no broadcast copy, is the one judged
+  # a job still young, or no broadcast copy and no spawn-remote request, is the one judged
   [[ "$t" =~ ^[0-9]+$ ]] && (( WD_NOW - t > wait_max )) || break
   read -r name kind _ <<<"$f" || true
-  s1_wave "$name" "${kind:-}" || break
+  s1_wave "$name" "${kind:-}" || s1_served "$name" || break
   t=""
 done < <(s1_jobs "$p" | sort -n)
 if ! [[ "${t:-}" =~ ^[0-9]+$ ]] || (( WD_NOW - t <= wait_max )); then s1_plan; exit 0; fi

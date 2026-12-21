@@ -110,6 +110,15 @@
 #      within 900 s of this lane's copy: HIT, control: 900 s in total: no HIT.
 #      Red on origin/master: (1), (2) beside a wave copy, (7) control; red on
 #      82bc787b9: (7) 1750 s in total
+#  16. a spawn-remote request (SPL-8883; deb 2026-12-13, c-001's inbox held a
+#      kind=task "spawn-request v1" for spawn-remote.sh --serve, and S1 said
+#      takeover every tick from age 610 s on): one dry tick on a lane whose
+#      last progress is 3600 s old. (1) a spawn-request alone, 610 s unread:
+#      no HIT; (2) the same behind a relayed "from_agent:" line, and each of
+#      spawn-cancel, issue-request and restore-request v1: no HIT; (3) a task
+#      to the lane beside an older spawn-request: HIT on the task; control:
+#      a task whose body names "spawn-request v1" on its second line: HIT.
+#      Red on origin/master: (1), (2), (3)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -1677,6 +1686,21 @@ lane15 0; a15=(0 1900 1850 200 150); for n in 1 2 3 4; do put15 "$n" inbox "${a1
 is_hit15 0 1000 "$F15" && pass "15 (7) the 5 sends 1750 s apart, each within 900 s of this copy: HIT" || fail "15 (7) span: $out"
 lane15 0; a15=(0 1000 700 300 100); for n in 1 2 3 4; do put15 "$n" inbox "${a15[$n]}" "$W15"; done; put15 0 inbox 1000 "$W15"; out="$(DRY=1 wd)"
 no_hit15 0 && pass "15 (7) control: the 5 sends 900 s apart in total: no HIT" || fail "15 (7) 900 s span: $out"
+
+# 16. SPL-8883: a spawn-remote request is for spawn-remote.sh --serve, not the agent.
+R16=$'spawn-request v1\n(For spawn-remote.sh --serve on this machine, not for the agent reading it: do not act on it, ack it.)\nkind: grok\ntitle: auto\nworkdir: /srv/x\nslug: c003-spl7877-grok-review'
+lane15 0; put15 0 inbox 610 "$R16"; out="$(DRY=1 wd)"
+no_hit15 0 && pass "16 (1) a spawn-request alone, 610 s unread: no HIT" || fail "16 (1) spawn-request: $out"
+k=0
+for b in $'from_agent: c-001@box2\n'"$R16" $'spawn-cancel v1\ntask: x' $'issue-request v1\nid: c-940' $'restore-request v1\nid: c-940'; do
+  lane15 0; put15 0 inbox 610 "$b"; out="$(DRY=1 wd)"
+  no_hit15 0 && k=$((k + 1)) || echo "16 (2) HIT on: ${b%%$'\n'*}: $out"
+done
+[[ "$k" == 4 ]] && pass "16 (2) relayed spawn-request, spawn-cancel, issue-request, restore-request: no HIT" || fail "16 (2) $k of 4"
+lane15 0; put15 0 inbox 900 "$R16"; put15 0 inbox 610 'c-003@box2: QUEUE one row for you'; out="$(DRY=1 wd)"
+is_hit15 0 610 "$F15" && pass "16 (3) a task beside an older spawn-request: HIT on the task" || fail "16 (3) beside: $out"
+lane15 0; put15 0 inbox 610 $'c-003@box2: please re-send\nspawn-request v1 for c003-x'; out="$(DRY=1 wd)"
+is_hit15 0 610 "$F15" && pass "16 control: a task that names spawn-request v1 on line 2: HIT" || fail "16 control: $out"
 
 grep -q ERR-TRAP "$T/all.out" && fail "no tick may fire ./run's ERR trap: $(grep -m3 ERR-TRAP "$T/all.out")" || pass "no tick fired ./run's ERR trap"
 

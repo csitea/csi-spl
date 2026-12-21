@@ -44,6 +44,17 @@
 #        nothing written; the cnf key short / full / missing read the same
 #        way; an author on another box -> SKIP; a line sent by another
 #        agent than its author -> not read
+#    14. one note per reviewer + sha + verdict (SPL-8831): the reviewer's
+#        copies to the author, to c-001 and to the holder (3 msg_ids) -> ONE
+#        note naming the holder's copy, the other two logged dup-of, never
+#        sent on a later run (RED on the per-message code: 3 notes); two
+#        reviewers on one sha -> 2 notes; a FAIL then a PASS of one reviewer
+#        -> 1 (a FAIL is never verified), a PASS on a new sha (new round) -> 2;
+#        the holder's copy seen only after a note named another copy -> its
+#        own note, a later copy -> none; a failed send of the holder's copy
+#        sends no other copy that run; the dry run plans the dups; review-go's
+#        note reader (_spl_review_go_vnote) takes the note for the holder's
+#        msg_id
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -55,7 +66,7 @@ TASK=1c120227-ce10-5ffd-895a-2168872fce83
 S="$T/s/spool"
 VLOG="$S/dispatch/review-verify.log"
 G=(git -c user.name=t -c user.email=t@example.com -c init.defaultBranch=master)
-printf '#!/bin/sh\necho "SEND $*" >>"$SEND_LOG"\nexit "${SEND_RC:-0}"\n' >"$T/send.sh"
+printf '#!/bin/bash\necho "SEND $*" >>"$SEND_LOG"\nwhile [ $# -gt 0 ]; do [ "$1" = --body ] && printf "%%s" "$2" >"$SEND_LOG.body"; shift; done\nexit "${SEND_RC:-0}"\n' >"$T/send.sh"
 "${G[@]}" init -q "$T/repo"
 echo a >"$T/repo/a.txt" && "${G[@]}" -C "$T/repo" add a.txt && "${G[@]}" -C "$T/repo" commit -qm base
 SHA=$("${G[@]}" -C "$T/repo" rev-parse HEAD)
@@ -83,13 +94,13 @@ line() {
   printf 'review: %s@%s grok %s %s ran: bash csi-spl-orc/src/bash/tests/foo.tst.sh | read: 1 PASS 0 failures | log: %s@%s:%s' \
     "$1" "${2:-boxb}" "${3:-PASS}" "$SHA" "$1" "${2:-boxb}" "$T/s/logs/-opt-csi-csi-spl-wt-$1/s.jsonl"
 }
-# msg <stamp> <from> <body> <msg_id> <mailbox dir> [kind]
+# msg <stamp> <from> <body> <msg_id> <mailbox dir> [kind] [to]
 msg() {
   mkdir -p "$S/$5"
   local f="$S/$5/$1--${2%@*}--review-${4:0:8}.json"
   python3 -c 'import json,sys; print(json.dumps({"body":sys.argv[1],"files":[],"from":sys.argv[2],"kind":sys.argv[5],
-    "msg_id":sys.argv[3],"task_id":sys.argv[4],"to":"c-002@boxa","ts":sys.argv[6],"v":1}))' \
-    "$3" "$2" "$4" "$TASK" "${6:-result}" "${1:0:4}-${1:4:2}-${1:6:2}T${1:9:2}:${1:11:2}:${1:13:2}Z" >"$f"
+    "msg_id":sys.argv[3],"task_id":sys.argv[4],"to":sys.argv[7],"ts":sys.argv[6],"v":1}))' \
+    "$3" "$2" "$4" "$TASK" "${6:-result}" "${1:0:4}-${1:4:2}-${1:6:2}T${1:9:2}:${1:11:2}:${1:13:2}Z" "${7:-c-002@boxa}" >"$f"
   echo "$f"
 }
 run() {
@@ -120,7 +131,7 @@ if (( rc == 0 )) && [[ $(notes) == 1 ]] && grep -qF -- "SEND --from c-001 --to c
   grep -qF 'Do: a small orc fix. Tests green.' "$T/s/sent.log"; then
   pass "1. GREEN: one review-verified note from role seat 1 to the holder, line=ok, the brief hash and text"
 else fail "1. rc=$rc sent=$(cat "$T/s/sent.log") out=$(tail -4 "$T/out")"; fi
-grep -qE "^VERIFIED [^ ]+ $M1 $SHA line=ok author-brief=[0-9a-f]{64} to=c-002@boxa$" "$VLOG" &&
+grep -qE "^VERIFIED [^ ]+ $M1 $SHA line=ok author-brief=[0-9a-f]{64} to=c-002@boxa key=g-111@boxb:$SHA:PASS copy=holder$" "$VLOG" &&
   pass "1. the VERIFIED row" || fail "1. log=$(cat "$VLOG" 2>/dev/null)"
 run; [[ $(notes) == 1 ]] && pass "1. the next run sends nothing more" || fail "1. resent: $(cat "$T/s/sent.log")"
 
@@ -345,6 +356,86 @@ run REVIEW_DEPTH_DOCS=short
 [[ $(notes) == 0 && $(count "$VLOG" "^SKIP [^ ]* $M11 reviewer=- author=c-222@boxb") == 1 ]] &&
   pass "13. RED CONTROL: a docs-only line naming this box, sent from another box: no note, one SKIP row" ||
   fail "13. box mismatch sent=$(cat "$T/s/sent.log") log=$(cat "$VLOG" 2>/dev/null)"
+
+# --- 14. one note per reviewer + sha + verdict (SPL-8831) ---------------------
+CA=14000000-0000-4000-8000-00000000000a CO=14000000-0000-4000-8000-00000000000b CH=14000000-0000-4000-8000-00000000000c
+copies() {
+  msg 20261212T115900Z g-111 "$(line g-111)" "$CA" g-111/outbox result c-222 >/dev/null
+  msg 20261212T115901Z g-111 "$(line g-111)" "$CO" g-111/outbox result c-001 >/dev/null
+  msg 20261212T115902Z g-111 "$(line g-111)" "$CH" g-111/outbox result c-002@boxa >/dev/null
+}
+reset; copies
+msg 20261212T115903Z g-111 "$(line g-111)" "$CA" c-222/inbox result c-222 >/dev/null
+run; rc=$?
+if (( rc == 0 )) && [[ $(notes) == 1 ]] && grep -qF "review-verified: $CH $SHA line=ok " "$T/s/sent.log" &&
+  [[ $(count "$VLOG" "^VERIFIED [^ ]* $CH $SHA line=ok .* key=g-111@boxb:$SHA:PASS copy=holder$") == 1 &&
+    $(count "$VLOG" "^VERIFIED [^ ]* \($CA\|$CO\) $SHA dup-of=$CH key=g-111@boxb:$SHA:PASS$") == 2 ]]; then
+  pass "14. 3 copies of one verdict (author, c-001, holder): ONE note, naming the holder's copy; the others logged dup-of"
+else fail "14. copies rc=$rc sent=$(grep -c . "$T/s/sent.log") log=$(cat "$VLOG" 2>/dev/null) out=$(tail -3 "$T/out")"; fi
+run; [[ $(notes) == 1 && $(count "$VLOG") == 3 ]] && pass "14. the next run sends nothing more" || fail "14. resent: $(cat "$VLOG")"
+
+reset; copies
+run DRY_RUN=1
+[[ $(notes) == 0 && ! -s "$VLOG" && $(count "$T/out" "^PLAN NOTE .*review-verified: $CH ") == 1 && $(count "$T/out" "^PLAN DUP msg ") == 2 ]] &&
+  pass "14. dry run: one PLAN NOTE for the holder's copy, two PLAN DUP" || fail "14. dry out=$(cat "$T/out")"
+
+reset; copies
+run SEND_RC=1
+[[ $(notes) == 1 && ! -s "$VLOG" ]] && grep -qF "review-verified: $CH " "$T/s/sent.log" &&
+  pass "14. the holder copy's send failed: no other copy is sent that run, nothing logged" || fail "14. failed send sent=$(grep -c . "$T/s/sent.log") log=$(cat "$VLOG" 2>/dev/null)"
+run; [[ $(notes) == 2 && $(count "$VLOG" " copy=holder$") == 1 && $(count "$VLOG" " dup-of=$CH ") == 2 ]] &&
+  pass "14. the next run sends the holder's copy once" || fail "14. retry log=$(cat "$VLOG")"
+
+reset
+rbrief g-112 "c-222@boxb (claude), SPL-1"
+rlog g-112 "bash csi-spl-orc/src/bash/tests/foo.tst.sh"
+msg 20261212T115900Z g-111 "$(line g-111)" "$CA" g-111/outbox result c-002@boxa >/dev/null
+msg 20261212T115901Z g-112 "$(line g-112)" "$CO" g-112/outbox result c-002@boxa >/dev/null
+run
+[[ $(notes) == 2 ]] && grep -qF "review-verified: $CA " "$T/s/sent.log" && grep -qF "review-verified: $CO " "$T/s/sent.log" &&
+  pass "14. two reviewers on one sha: two notes" || fail "14. two reviewers sent=$(grep -c . "$T/s/sent.log") log=$(cat "$VLOG" 2>/dev/null)"
+
+reset
+msg 20261212T115800Z g-111 "$(line g-111 boxb FAIL)" "$CA" g-111/outbox result c-002@boxa >/dev/null
+msg 20261212T115900Z g-111 "$(line g-111)" "$CH" g-111/outbox result c-002@boxa >/dev/null
+run; n1=$(notes)
+echo b >"$T/repo/b.txt" && "${G[@]}" -C "$T/repo" add b.txt && "${G[@]}" -C "$T/repo" commit -qm round2
+SHA1="$SHA"; SHA=$("${G[@]}" -C "$T/repo" rev-parse HEAD)
+msg 20261212T115930Z g-111 "$(line g-111)" "$CO" g-111/outbox result c-002@boxa >/dev/null
+run
+[[ "$n1" == 1 && $(notes) == 2 ]] && grep -qF "review-verified: $CH $SHA1 " "$T/s/sent.log" && grep -qF "review-verified: $CO $SHA " "$T/s/sent.log" &&
+  pass "14. one reviewer: a FAIL then a PASS -> 1 note (a FAIL is not verified); a PASS on the next round's sha -> a 2nd note" ||
+  fail "14. rounds n1=$n1 sent=$(grep -c . "$T/s/sent.log") log=$(cat "$VLOG" 2>/dev/null)"
+"${G[@]}" -C "$T/repo" reset -q --hard HEAD~1; SHA="$SHA1"
+
+reset
+msg 20261212T115900Z g-111 "$(line g-111)" "$CA" g-111/outbox result c-222 >/dev/null
+run; n1=$(notes)
+msg 20261212T115902Z g-111 "$(line g-111)" "$CH" g-111/outbox result c-002@boxa >/dev/null
+run; n2=$(notes)
+msg 20261212T115904Z g-111 "$(line g-111)" "$CO" g-111/outbox result c-001 >/dev/null
+run
+[[ "$n1" == 1 && "$n2" == 2 && $(notes) == 2 ]] && grep -qF "review-verified: $CH " "$T/s/sent.log" &&
+  [[ $(count "$VLOG" "^VERIFIED [^ ]* $CO $SHA dup-of=$CH ") == 1 ]] &&
+  pass "14. across runs: the author copy noted first, the holder's copy later gets its own note, a later copy none" ||
+  fail "14. across runs n1=$n1 n2=$n2 log=$(cat "$VLOG" 2>/dev/null)"
+
+# review-go's reader takes the note of the holder's copy (no review-go code changed)
+reset; copies
+run
+mkdir -p "$S/c-002/inbox"
+python3 -c 'import json,sys; print(json.dumps({"body":open(sys.argv[1]).read(),"files":[],"from":"c-001@boxb","kind":"note",
+  "msg_id":"14000000-0000-4000-8000-0000000000ff","task_id":"review-verify","to":"c-002","ts":"2026-12-12T11:59:30Z","v":1}))' \
+  "$T/s/sent.log.body" >"$S/c-002/inbox/20261212T115930Z--c-001--rv.json"
+# shellcheck disable=SC2016 # the script is single-quoted on purpose
+vn() { env PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" REVIEW_GO_NOW="$NOW" bash -c '
+  do_log() { :; }
+  for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+  _spl_review_go_vnote c-002 "$1" "$2" boxb "$3" && echo "VN $VN_FROM $VN_LINE $VN_BRIEF $VN_AUTHOR"' _ "$@" 2>/dev/null; }
+out_h=$(vn "$CH" "$SHA" "$TASK"); out_a=$(vn "$CA" "$SHA" "$TASK")
+[[ "$out_h" == "VN c-001@boxb ok ok c-222@boxb" && -z "$out_a" ]] &&
+  pass "14. review-go's note reader takes the note for the holder's copy (line=ok, brief ok, author), none for a copy it never received" ||
+  fail "14. vnote holder='$out_h' author-copy='$out_a'"
 
 echo "spl-review-verify: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

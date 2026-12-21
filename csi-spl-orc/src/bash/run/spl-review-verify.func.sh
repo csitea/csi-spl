@@ -33,9 +33,16 @@
 # @description check [4] on it. Review-go accepts the note (spec 206 row R06)
 # @description only from <role seat 1 of B>@B, B the box the line names.
 # @description A sent note is logged `VERIFIED <ts> <msg_id> <sha> line=..
-# @description author-brief=.. to=<holder>` in $SPOOL_ROOT/dispatch/
+# @description author-brief=.. to=<holder> key=<reviewer>@<box>:<sha>:
+# @description <verdict> copy=holder|other` in $SPOOL_ROOT/dispatch/
 # @description review-verify.log and never sent again; a failed send logs
-# @description nothing (the next run tries again). Nothing happens (rc 0)
+# @description nothing (the next run tries again). One note per key
+# @description (SPL-8831): a reviewer copies its verdict to the holder, the
+# @description author and c-001, one msg_id each; the note names the copy
+# @description whose `to` is the holder (else the oldest copy), the other
+# @description copies are logged `VERIFIED <ts> <msg_id> <sha> dup-of=
+# @description <noted msg_id> key=<key>` and send none. Every copy whose
+# @description `to` is the holder (a resend too) still gets its own note. Nothing happens (rc 0)
 # @description when the lease is none, stale or held on this box (review-go
 # @description reads this box itself). Dry run unless DRY_RUN=0: PLAN lines.
 # @description Review depth `short` (cnf env.box.review_depth.docs_only, spec
@@ -58,7 +65,7 @@
 #------------------------------------------------------------------------------
 do_spl_review_verify() {
   do_require_bin python3 || return 1
-  local max="${REVIEW_VERIFY_MAX_AGE:-60}" dry="${DRY_RUN:-1}" log rows mid task from line n=0 rc
+  local max="${REVIEW_VERIFY_MAX_AGE:-60}" dry="${DRY_RUN:-1}" log rows mid task from line hold key n=0 rc
   [[ "$max" =~ ^[1-9][0-9]*$ ]] || { do_log "FATAL REVIEW_VERIFY_MAX_AGE must be minutes (a positive integer), got: '$max'"; return 1; }
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1"; return 1; }
   SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
@@ -71,12 +78,15 @@ do_spl_review_verify() {
     exec 7>"$LEASE_DIR/review-verify.lock"
     flock -n 7 || { do_log "INFO another review verify run holds $LEASE_DIR/review-verify.lock - skipped"; return 0; }
   fi
-  rows="$(_spl_review_verify_scan "$max" "${REVIEW_VERIFY_MSG:-}")" || { do_log "WARN could not read the mailboxes of $SPOOL_ROOT"; return 1; }
-  while IFS=$'\t' read -r mid task from line; do
+  rows="$(_spl_review_verify_scan "$max" "${REVIEW_VERIFY_MSG:-}" "$LH")" || { do_log "WARN could not read the mailboxes of $SPOOL_ROOT"; return 1; }
+  local -A RV_DONE=()
+  while IFS=$'\t' read -r mid task from line hold key; do
     [[ -n "$mid" ]] || continue
     grep -qE "^(VERIFIED|SKIP) [^ ]+ $mid " "$log" 2>/dev/null && continue
-    rc=0; _spl_review_verify_one "$mid" "$task" "$from" "$line" "$log" "$dry" || rc=$?
+    _spl_review_verify_dup "$mid" "$hold" "$key" "$log" "$dry" && continue
+    rc=0; RV_KEY="$key" RV_COPY="$hold" _spl_review_verify_one "$mid" "$task" "$from" "$line" "$log" "$dry" || rc=$?
     (( rc == 0 )) && n=$((n + 1))
+    if (( rc == 0 )); then RV_DONE[$key]="$hold $mid"; elif (( rc != 1 )); then RV_DONE[$key]=fail; fi
   done <<<"$rows"
   do_log "OK review verify: holder $LH, $n note(s) sent$([[ "$dry" == 1 ]] && echo ' (DRY_RUN: planned, nothing sent)')"
 }
@@ -93,13 +103,42 @@ _spl_review_verify_holder() {
   spl_lease_remote || { do_log "INFO the dispatch lease is held on this box ($LH): review-go verifies this box itself"; return 1; }
 }
 
-# _spl_review_verify_scan <max minutes> [message file]: one TSV row per
-# result / note message whose body holds a `review: <id>@<box> <vendor> PASS
-# <40-hex>` line sent by the reviewer it names: msg_id task_id from line,
-# oldest first, one row per msg_id (a message is in its sender's outbox and
-# its receiver's inbox). Read: every agent dir's outbox, inbox and archive,
-# then every retired agent's outbox (agent-id-retire.sh moves the whole dir to
-# .retired/; listed last, so a dir moved during the scan is still read), by
+# _spl_review_verify_dup <msg> <hold> <key> <log> <dry>: rc 0 when this copy
+# of a verdict sends no note (SPL-8831: a reviewer copies its verdict to the
+# holder, the author and c-001, one msg_id each). <key> is
+# <reviewer>@<box>:<sha>:<verdict>; <hold> is holder when the copy's `to` is
+# the lease holder, else other. A copy to the holder is never a dup:
+# review-go matches the msg_id it received, a resend to it included. Any
+# other copy is a dup once a note for its key was sent, read from this run
+# (RV_DONE) and the log's `key=` / `copy=` fields (the holder's copy first);
+# a dup is logged `VERIFIED <ts> <msg> <sha> dup-of=<msg> key=<key>`, no
+# note. A key whose note failed this run: rc 0, nothing logged (the next
+# run tries the holder's copy again first).
+_spl_review_verify_dup() {
+  local prev="${RV_DONE[$3]:-}" sha
+  [[ "$prev" == fail ]] && return 0
+  [[ "$2" == holder ]] && return 1
+  [[ -n "$prev" ]] || prev="$(awk -v k="key=$3" '$1 == "VERIFIED" && $NF ~ /^copy=/ && $(NF-1) == k {
+      if ($NF == "copy=holder") h = $3; else if (o == "") o = $3 }
+    END { if (h != "") print "holder " h; else if (o != "") print "other " o }' "$4" 2>/dev/null)"
+  [[ -n "$prev" ]] || return 1
+  sha="${3#*:}" sha="${sha%%:*}"
+  if [[ "$5" == 1 ]]; then echo "PLAN DUP msg $1: a copy of the verdict noted as msg ${prev#* } ($3): no note"; return 0; fi
+  printf 'VERIFIED %s %s %s dup-of=%s key=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$sha" "${prev#* }" "$3" >>"$4"
+  do_log "INFO msg $1: a copy of the verdict already noted as msg ${prev#* } ($3): no second note"
+}
+
+# _spl_review_verify_scan <max minutes> [message file] [holder]: one TSV row
+# per result / note message whose body holds a `review: <id>@<box> <vendor>
+# PASS <40-hex>` line sent by the reviewer it names: msg_id task_id from line
+# hold key (hold: holder when the message's `to` is <holder>, else other;
+# key: the line's <id>@<box>:<sha>:<verdict>, PASS or docs-only), one row
+# per msg_id (a message is in its sender's outbox and its receiver's inbox);
+# the copies of one key together, the key of the oldest copy first, the
+# holder's copy first within a key, then oldest first. Read: every agent
+# dir's outbox, inbox and archive, then every retired agent's outbox
+# (agent-id-retire.sh moves the whole dir to .retired/; listed last, so a dir
+# moved during the scan is still read), by
 # the delivery time its file names open with; REVIEW_VERIFY_NOW pins the clock
 # (tests). A message file: that file alone.
 # Review depth short (_spl_review_go_depth_on): also a `docs-only: <id>@<box>
@@ -108,10 +147,10 @@ _spl_review_verify_scan() {
   local docs=0
   { [[ -n "${SPOOL_NOTE_KINDS:-}" ]] && declare -F spool_kind_in >/dev/null; } || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
   _spl_review_go_depth_on && docs=1
-  python3 - "$1" "$SPOOL_ROOT" "${2:-}" "${REVIEW_VERIFY_NOW:-}" "result|$SPOOL_NOTE_KINDS" "$docs" <<'EOF_PY'
+  python3 - "$1" "$SPOOL_ROOT" "${2:-}" "${REVIEW_VERIFY_NOW:-}" "result|$SPOOL_NOTE_KINDS" "$docs" "${3:-}" <<'EOF_PY'
 import datetime as dt, json, os, re, sys
 mins, root, one, now = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
-kinds, docs = set(sys.argv[5].split("|")), sys.argv[6] == "1"
+kinds, docs, holder = set(sys.argv[5].split("|")), sys.argv[6] == "1", sys.argv[7]
 now = dt.datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") if now else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
 cut = (now - dt.timedelta(minutes=mins)).strftime("%Y%m%dT%H%M%SZ")
 files = [one] if one else []
@@ -131,8 +170,8 @@ gone = os.path.join(root, ".retired")
 for a in (sorted(os.listdir(gone)) if not one and os.path.isdir(gone) else []):
     if GONE.fullmatch(a):
         take(gone, a, ("outbox",))
-LINE = re.compile(r"^review: ([acgmq]-[0-9]{3,})@\S+ [a-z]+ PASS [0-9a-f]{40} ")
-DOCS = re.compile(r"^docs-only: ([acgmq]-[0-9]{3,})@[A-Za-z0-9._-]+ [0-9a-f]{40} review/[A-Za-z0-9._/-]+$")
+LINE = re.compile(r"^review: (([acgmq]-[0-9]{3,})@\S+) [a-z]+ (PASS) ([0-9a-f]{40}) ")
+DOCS = re.compile(r"^docs-only: (([acgmq]-[0-9]{3,})@[A-Za-z0-9._-]+) ([0-9a-f]{40}) review/[A-Za-z0-9._/-]+$")
 rows = {}
 for f in files:
     try:
@@ -145,11 +184,16 @@ for f in files:
     line = next((l.strip() for l in str(m.get("body", "")).split("\n") if l.startswith("review: ") or (docs and l.startswith("docs-only: "))), "")
     who, frm, mid = (DOCS if line.startswith("docs-only: ") else LINE).match(line), str(m.get("from", "")), str(m.get("msg_id", ""))
     task = str(m.get("task_id", ""))
-    if not (who and frm.split("@")[0] == who.group(1) and "\t" not in line):
+    if not (who and frm.split("@")[0] == who.group(2) and "\t" not in line):
         continue
+    key = ":".join((who.group(1), who.group(4), "PASS") if who.re is LINE else (who.group(1), who.group(3), "docs-only"))
+    hold = "holder" if holder and str(m.get("to", "")) == holder else "other"
     if re.fullmatch(r"[0-9a-f-]{8,36}", mid) and re.fullmatch(r"[A-Za-z0-9._-]+", task):
-        rows.setdefault(mid, (str(m.get("ts", "")), mid, task, frm, line))
-for r in sorted(rows.values()):
+        rows.setdefault(mid, (str(m.get("ts", "")), mid, task, frm, line, hold, key))
+first = {}
+for r in rows.values():
+    first[r[6]] = min(first.get(r[6], r[0]), r[0])
+for r in sorted(rows.values(), key=lambda r: (first[r[6]], r[6], r[5] != "holder", r[0], r[1])):
     print("\t".join(r[1:]))
 EOF_PY
 }
@@ -248,6 +292,7 @@ _spl_review_verify_send() {
     0 | 5 | 6 | 7) ;;
     *) do_log "WARN msg $1: the review-verified note to $LH failed (rc $src); the next run tries again"; return 9 ;;
   esac
-  printf 'VERIFIED %s %s %s line=%s author-brief=%s to=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$3" "$4" "$LH" >>"$6"
+  printf 'VERIFIED %s %s %s line=%s author-brief=%s to=%s%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$3" "$4" "$LH" \
+    "${RV_KEY:+ key=$RV_KEY copy=${RV_COPY:-other}}" >>"$6"
   do_log "OK msg $1: $head sent to $LH as $seat"
 }

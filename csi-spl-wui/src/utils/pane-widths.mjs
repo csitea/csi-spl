@@ -199,15 +199,16 @@ export function pointerDelta(pane, startWidth, startX, clientX) {
  * keeps its own left pane width. channel is the Channels tab (the key it had
  * when it also held DMs); default is any page outside a section.
  */
-export const PANE_VIEWS = ['default', 'channel', 'dm', 'flow', 'issues', 'archive', 'people', 'calendar',
+export const PANE_VIEWS = ['default', 'channel', 'views', 'dm', 'flow', 'issues', 'archive', 'people', 'calendar',
   'monitoring', 'reporting', 'notes', 'expenses', 'users', 'help', 'docs', 'settings']
 
 /* the rail tab (sidebar-tabs.mjs) -> its view; every other tab is its own name */
 const TAB_VIEW = { channels: 'channel' }
 
 /* SPL-6821: a view never resized starts from the set it shared before it had
-   its own: DMs shared Channels'; every other one falls back to default. */
-const SEED_VIEW = { dm: 'channel' }
+   its own: DMs shared Channels'; every other one falls back to default.
+   Spec 209 section 3: Views starts from Channels' widths too. */
+const SEED_VIEW = { dm: 'channel', views: 'channel' }
 
 /**
  * The view a route (or a path) keeps its widths under. The rail tab wins

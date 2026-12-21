@@ -67,7 +67,7 @@ export function earlyLoginHref(input) {
   // no /calendar, no /goals: each has its own signed-out path (SPL-4937);
   // the same roots as PRODUCT_ROOTS in signed-out-redirect.mjs (SPL-4513)
   var roots = ['/channel', '/dm', '/t', '/settings', '/monitoring', '/reporting', '/notes', '/issues',
-    '/archive', '/workspace/docs', '/agents', '/boxes', '/events', '/people', '/users', '/tenant-settings']
+    '/archive', '/workspace/docs', '/agents', '/boxes', '/events', '/people', '/users', '/tenant-settings', '/views']
   for (var r = 0; r < roots.length; r++) {
     if (p === roots[r] || p.indexOf(roots[r] + '/') === 0) product = true
   }

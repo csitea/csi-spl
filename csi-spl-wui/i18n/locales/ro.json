@@ -541,6 +541,7 @@
     "tenant_hint_switch": "Alege aici alt spațiu de lucru ca să treci la el.",
     "tenant_switch_failed": "Spațiul de lucru nu a putut fi schimbat. Încercați din nou.",
     "channels": "Canale",
+    "views": "Vizualizări",
     "channels_tabs_label": "Canale sau etichete",
     "topic_tags": "Etichete",
     "direct_messages": "Mesaje directe",
@@ -5640,5 +5641,13 @@
     "success": "Când a funcționat, terminalul spunea că box-ul este instalat și că {app} a primit instrumentele {tool}. Dacă eșuează, lipiți din nou aceeași linie; după acest timp, creați o linie nouă.",
     "disconnect": "Deconecta",
     "failed": "Linia nu a putut fi creată. Încercați din nou."
+  },
+  "views": {
+    "tabs_label": "Favorite sau etichete",
+    "tab_favorites": "Favorite",
+    "tab_tags": "Etichete",
+    "empty": "Nu există încă vizualizări.",
+    "tags_elsewhere": "Deocamdată, găsești etichetele la Canale, în fila Etichete.",
+    "landing": "Aici apar rezultatele unei vizualizări sau ale unei etichete."
   }
 }

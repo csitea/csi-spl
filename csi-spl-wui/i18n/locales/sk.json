@@ -541,6 +541,7 @@
     "tenant_hint_switch": "Tu vyberte iný pracovný priestor a prepnite sa naň.",
     "tenant_switch_failed": "Pracovný priestor sa nepodarilo zmeniť. Skúste to znova.",
     "channels": "Kanály",
+    "views": "Zobrazenia",
     "channels_tabs_label": "Kanály alebo štítky",
     "topic_tags": "Štítky",
     "direct_messages": "Priame správy",
@@ -5640,5 +5641,13 @@
     "success": "Keď to fungovalo, terminál hlási, že zariadenie je nainštalované a že {app} má k dispozícii nástroje {tool}. Ak to zlyhá, vložte ten istý riadok znova; po uplynutí tejto doby vytvorte nový riadok.",
     "disconnect": "Odpojiť sa",
     "failed": "Linku sa nepodarilo vytvoriť. Skúste to znova."
+  },
+  "views": {
+    "tabs_label": "Obľúbené alebo štítky",
+    "tab_favorites": "Obľúbené",
+    "tab_tags": "Štítky",
+    "empty": "Zatiaľ žiadne zobrazenia.",
+    "tags_elsewhere": "Štítky zatiaľ nájdete v sekcii Kanály, na karte Štítky.",
+    "landing": "Tu sa zobrazujú výsledky zobrazenia alebo štítka."
   }
 }

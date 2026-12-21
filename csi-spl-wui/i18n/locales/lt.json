@@ -541,6 +541,7 @@
     "tenant_hint_switch": "Pasirinkite čia kitą darbo sritį, kad pereitumėte prie jos.",
     "tenant_switch_failed": "Nepavyko pakeisti darbo srities. Bandykite dar kartą.",
     "channels": "Kanalai",
+    "views": "Rodiniai",
     "channels_tabs_label": "Kanalai arba žymos",
     "topic_tags": "Žymos",
     "direct_messages": "Tiesioginės žinutės",
@@ -5640,5 +5641,13 @@
     "success": "Kai tai suveikė, terminalas praneša, kad dėžutė įdėta ir kad {app} gavo {tool} įrankius. Jei nepavyksta, įklijuokite tą pačią eilutę dar kartą; po to parašykite naują eilutę.",
     "disconnect": "Atjungti",
     "failed": "Nepavyko užmegzti linijos. Bandykite dar kartą."
+  },
+  "views": {
+    "tabs_label": "Mėgstami arba žymos",
+    "tab_favorites": "Mėgstami",
+    "tab_tags": "Žymos",
+    "empty": "Rodinių dar nėra.",
+    "tags_elsewhere": "Kol kas žymas rasite skiltyje „Kanalai“, kortelėje „Žymos“.",
+    "landing": "Čia rodomi rodinio arba žymos rezultatai."
   }
 }

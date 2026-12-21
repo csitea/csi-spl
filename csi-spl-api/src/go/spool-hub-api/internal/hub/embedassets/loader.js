@@ -60,7 +60,7 @@
     "&o=" + encodeURIComponent(window.location.origin) +
     (relink ? "#spool-relink=" + relink : "");
   frame.setAttribute("allow", "");
-  frame.style.cssText = "position:fixed;right:16px;bottom:88px;width:360px;max-width:calc(100vw - 32px);" +
+  frame.style.cssText = "position:fixed;right:16px;bottom:76px;width:360px;max-width:calc(100vw - 32px);" +
     "height:520px;max-height:calc(100vh - 120px);border:0;border-radius:12px;" +
     "box-shadow:0 8px 32px rgba(0,0,0,.25);z-index:2147483646;background:#fff;display:none";
 
@@ -68,8 +68,8 @@
   button.type = "button";
   button.setAttribute("aria-label", "Open chat");
   button.setAttribute("aria-expanded", "false");
-  button.style.cssText = "position:fixed;right:16px;bottom:16px;width:56px;height:56px;border:0;" +
-    "border-radius:50%;background:#2563eb;color:#fff;font:600 24px/56px sans-serif;cursor:pointer;" +
+  button.style.cssText = "position:fixed;right:16px;bottom:16px;width:44px;height:44px;border:0;" +
+    "border-radius:50%;background:#2563eb;color:#fff;font:600 19px/44px sans-serif;cursor:pointer;" +
     "box-shadow:0 4px 16px rgba(0,0,0,.25);z-index:2147483647;padding:0";
   button.textContent = "?";
   var badge = document.createElement("span");

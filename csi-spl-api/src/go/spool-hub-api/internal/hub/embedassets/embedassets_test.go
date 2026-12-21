@@ -134,3 +134,28 @@ func TestHarnessRedControls(t *testing.T) {
 		})
 	}
 }
+
+// TestButtonSize pins the chat button at 44x44 px (owner, SPL-8858: "the icon
+// could be slightly smaller"), its glyph line-height to match, and the frame
+// right above it: bottom = 16 (button offset) + 44 + 16 = 76 px.
+func TestButtonSize(t *testing.T) {
+	b, err := fs.ReadFile(FS, "loader.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	for _, want := range []string{
+		"bottom:16px;width:44px;height:44px;",
+		"font:600 19px/44px sans-serif",
+		"right:16px;bottom:76px;width:360px",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("loader.js: missing %q", want)
+		}
+	}
+	for _, old := range []string{"width:56px", "/56px", "bottom:88px"} {
+		if strings.Contains(src, old) {
+			t.Errorf("loader.js: still has the old size %q", old)
+		}
+	}
+}

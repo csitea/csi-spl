@@ -123,13 +123,21 @@ mark() { before=$(nlines "$T/hits"); : >"$T/auth"; }
 grew() { after=$(nlines "$T/hits"); [ $((after - before)) = "$1" ]; }
 last_hit() { tail -n 1 "$T/hits"; }
 one_get() { grew 1 && [ "$(last_hit)" = "GET /api/oauth/usage" ]; }
+# The login files a read must leave alone. snap() records each one's bytes,
+# inode and mtime in ns, so a rewrite with the same bytes (temp copy, then
+# cat back, or a mv over it) still changes the snap. The mtimes are set in
+# the past first: a write during the run cannot land on the same ns.
+SNAP_FILES=(
+  "$T/home/.claude/.credentials.json"
+  "$T/home/.claude-2/.credentials.json"
+  "$T/home/.claude.json"
+  "$T/home/.claude-2/.claude.json"
+  "$T/slot1.json"
+)
+touch -d '2026-01-01' "${SNAP_FILES[@]}"
 snap() {
-  sha256sum \
-    "$T/home/.claude/.credentials.json" \
-    "$T/home/.claude-2/.credentials.json" \
-    "$T/home/.claude.json" \
-    "$T/home/.claude-2/.claude.json" \
-    "$T/slot1.json" | sha256sum | cut -c1-64
+  { sha256sum "${SNAP_FILES[@]}"; stat -c '%n %i %.9Y' "${SNAP_FILES[@]}"; } \
+    | sha256sum | cut -c1-64
 }
 H0=$(snap)
 run_cap() {
@@ -212,7 +220,7 @@ mark
 cred_split LOGIN_CRED_FILE="$T/slot1.json" LOGIN_USAGE_URL="$URL" || true
 one_get && [ "$out" = "401 - -" ] && [ "$err" = "slot 1 needs the owner to sign in again" ] \
   && [ "$rc" = 1 ] && [ "$(snap)" = "$H0" ] \
-  && pass "3. 401 prints the status, says to sign in again, and exits non-zero" \
+  && pass "3. 401 prints the status, says to sign in again, exits non-zero and writes no login file" \
   || fail "3. 401 (rc $rc)"
 
 # 4. missing login file
@@ -220,6 +228,20 @@ mark
 cred_env LOGIN_CRED_FILE="$T/missing.json" LOGIN_USAGE_URL="$URL" || true
 grew 0 && [ "$rc" = 1 ] && [ "$out" = "FATAL: slot 1 has no login file" ] \
   && pass "4. a missing login file is FATAL and makes no request" || fail "4. missing (rc $rc)"
+
+# 4b. unreadable login file (present, mode 000): FATAL, named line, no request
+write_cred "$T/unreadable.json" "$TOK1"
+chmod 000 "$T/unreadable.json"
+mark
+cred_env LOGIN_CRED_FILE="$T/unreadable.json" LOGIN_USAGE_URL="$URL" || true
+if [ "$(id -u)" = 0 ]; then
+  pass "4b. unreadable: skipped as root (root reads a mode-000 file)"
+else
+  grew 0 && [ "$rc" = 1 ] && [ "$out" = "FATAL: slot 1 login has no access token" ] \
+    && pass "4b. an unreadable login file is FATAL with a named line and makes no request" \
+    || fail "4b. unreadable (rc $rc grew $(( $(nlines "$T/hits") - before )))"
+fi
+chmod 600 "$T/unreadable.json"
 
 # 5. no access token
 printf '%s\n' '{}' >"$T/empty.json"
@@ -349,8 +371,8 @@ set_body '{"error":"forbidden"}' 403
 mark
 cred_split LOGIN_CRED_FILE="$T/slot1.json" LOGIN_USAGE_URL="$URL" || true
 one_get && [ "$out" = "403 - -" ] && [ "$err" = "slot 1 needs the owner to sign in again" ] \
-  && [ "$rc" = 1 ] \
-  && pass "19. 403 prints the status, says to sign in again, and makes one request" \
+  && [ "$rc" = 1 ] && [ "$(snap)" = "$H0" ] \
+  && pass "19. 403 prints the status, says to sign in again, makes one request and writes no login file" \
   || fail "19. 403 (rc $rc)"
 
 # 20. SPL_CNF unset: the fixture config is found and the stub gets one GET

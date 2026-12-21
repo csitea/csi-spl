@@ -53,7 +53,9 @@
 #      live gate slot (slot-*.who) or ticket (q-*) naming it, or a gate
 #      process (do_check_pre_push) under its claude; changed=1: the others
 #      resumed, exit 76 (the replicator keeps the resume pending), gated=1;
-#      changed=0, a stuck seat with a gate: left, exit 0; a slot of a dead pid,
+#      changed=0, a stuck seat with a gate: left, exit 0; changed=1, a
+#      gated seat and another seat's restore exits 1: 76 wins over 1, the
+#      failure named, resume.pending kept (R7 g-787 W1); a slot of a dead pid,
 #      of another id (c-7020) or older than AUTH_REPLICA_GATE_MAX_AGE holds
 #      nothing
 #  16. the restore gets the real cause for the seat's restore note
@@ -86,6 +88,7 @@ cat >"$T/bin/restore" <<EOF_RESTORE
 #!/bin/sh
 for i in \$IDENTITY_RESTORE_IDS; do
   [ -f "$T/block/\$i" ] && { touch "$T/blocked"; while [ -f "$T/block/\$i" ]; do sleep 0.1; done; exit 1; }
+  [ -f "$T/rfail/\$i" ] && { echo "restore-failed \$i" >>"$T/calls"; exit 1; }
   echo "restore \$i sid=\$(jq -r .session_id "$T/spool/agents/\$i.json") dry=\$DRY_RUN" >>"$T/calls"
   echo "\$i \${IDENTITY_RESTORE_CAUSE:-none}" >>"$T/causes"
   p="%1\${i#c-70}"
@@ -126,7 +129,7 @@ rec() {
   printf '{\n "id": "%s",\n "kind": "claude",\n "session_id": "s-%s",\n "worktree": "%s"\n}\n' "$1" "$1" "$wt" >"$T/spool/agents/$1.json"
 }
 reset() {
-  rm -rf "$T/spool" "$T/state" "$T/calls" "$T/causes" "$T/slots" "$T/after" "$T/nopane" "$T/frozen" "$T/enterstuck" "$T/sent" "$T/panes/"* "$T/turn/"* "${T:?}/wt" "${T:?}/home"
+  rm -rf "$T/spool" "$T/state" "$T/rfail" "$T/arst" "$T/calls" "$T/causes" "$T/slots" "$T/after" "$T/nopane" "$T/frozen" "$T/enterstuck" "$T/sent" "$T/panes/"* "$T/turn/"* "${T:?}/wt" "${T:?}/home"
   mkdir -p "$T/spool" "$T/state" "$T/after" "$T/slots"; touch "$T/calls" "$T/sent" "$T/causes"
   rec c-701; rec c-702; rec c-703
   printf 'c-701 999999701 %%11\nc-702 999999702 %%12\nc-703 999999703 %%13\n' >"$T/agents"
@@ -344,6 +347,14 @@ out="$(run DRY_RUN=0 LOGIN_COOLDOWN_MIN=0)"; rc=$?
 [[ $rc == 0 && ! "$(grep '^restore' "$T/calls")" && "$out" == *"c-701 left alone until its gate ends"* && "$out" == *"gated=1"* ]] \
   && pass "15 changed=0, a stuck seat with a gate: left, exit 0" || { fail "15 stuck gated rc=$rc"; echo "$out"; cat "$T/calls"; }
 kp="$(pgrep -P "$cp")"; kill "$kp" "$cp" 2>/dev/null; wait "$cp" 2>/dev/null
+# a renewal that leaves a gated seat AND fails another seat's restore: 76 wins
+# over the seat-failure 1, so _ar_settle keeps resume.pending (R7 g-787 W1)
+reset; mkdir -p "$T/rfail" "$T/arst"; touch "$T/rfail/c-701"; echo 1 >"$T/arst/resume.pending"
+printf '%s %s %s c-702 2026-12-21T00:00:00Z pre-push orc c-702\n' "$gp" "$(pstart "$gp")" "$(id -un)" >"$T/slots/slot-1.who"
+out="$(RUN_SN='do_spl_auth_replica_resume; r=$?; _ar_settle "'"$T/arst"'" "$r" 1; echo "RC=$r"; exit "$r"' run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"; rc=$?
+[[ $rc == 76 && "$out" == *"RC=76"* && -e "$T/arst/resume.pending" && "$(grep -c '^restore-failed c-701' "$T/calls")" == 1 \
+  && "$out" == *"c-702 left alone until its gate ends: gate slot-1.who"* && "$out" == *"the resume of c-701 did not start it in a pane (exit 1)"* && "$out" == *"failed=1 parked=0 gated=1"* ]] \
+  && pass "15 a gated seat plus a failed restore: exit 76, the failure named, resume.pending kept" || { fail "15 gated+failed rc=$rc pending=$(cat "$T/arst/resume.pending" 2>/dev/null || echo gone)"; echo "$out"; cat "$T/calls"; }
 bad=0
 for v in dead other old; do reset
   case $v in

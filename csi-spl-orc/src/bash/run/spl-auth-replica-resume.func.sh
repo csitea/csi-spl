@@ -57,7 +57,8 @@
 # @description exit 75, its own code for "did NOT run, nothing restarted, try
 # @description again" (SPL-8361), with what has the lock open when this user
 # @description can read it. Exit 0 = it ran, 1 = it ran and a seat failed,
-# @description 76 = it ran after a renewal and left a seat whose gate runs.
+# @description 76 = it ran after a renewal and left a seat whose gate runs
+# @description (76 wins over 1: another seat that failed is retried with it).
 # @description Last line: "auth-replica-resume@<tag>: changed=.. seats=..
 # @description stuck=.. stopped=.. restored=.. failed=.. parked=.. gated=..". Dry run unless DRY_RUN=0.
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -107,8 +108,10 @@ do_spl_auth_replica_resume() {
   local n; for n in "${LC_NOTE[@]}" "${LC_WARN[@]}"; do echo "  $n"; done
   echo "auth-replica-resume@${LC_TAG:-box}: changed=$changed seats=$(grep -c . <<<"$seats") stuck=$(grep -c . <<<"$stuck") stopped=$LC_STOPPED restored=$LC_RESTORED failed=$LC_FAILED parked=$ARR_PARKED gated=$ARR_GATED$([[ "$dry" == 1 ]] && echo ' (DRY_RUN)')"
   exec 8>&-
-  ((LC_FAILED == 0)) || return 1
+  # 76 wins over a seat's failure: the replicator must keep resume.pending
+  # for the gated seat (R7 g-787 W1); the failure lines are printed above
   [[ "$changed" == 1 && "$dry" == 0 && "$ARR_GATED" -gt 0 ]] && return 76
+  ((LC_FAILED == 0)) || return 1
   return 0
 }
 

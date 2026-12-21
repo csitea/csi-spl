@@ -310,7 +310,11 @@ sync exit 0):
   the lane rotation's cap; `AUTH_REPLICA_GATE_MAX_AGE` overrides it) holds
   nothing. The note line is `<id> left alone until its gate ends: <the
   gate>`, the last line counts `gated=<n>`. After a renewal the action then
-  exits 76: it ran, but a seat waits. The replicator keeps
+  exits 76: it ran, but a seat waits. 76 wins over the seat-failure exit
+  1: when another seat of the same run failed (its restore exited 1, a
+  dialog not answered), the action still exits 76 and prints that failure's
+  line, so the mark stays and the next tick retries the failed seat with the
+  gated one (R7 g-787 W1). The replicator keeps
   `resume.pending` on 76 (line `a seat's own gate runs: it is left until the
   gate ends, the next tick resumes it`, no WARN), so the next tick's retry
   resumes that seat once its gate ended, and leaves the seats resumed since.

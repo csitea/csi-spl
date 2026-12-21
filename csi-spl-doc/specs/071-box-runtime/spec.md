@@ -1650,10 +1650,7 @@ poll `74d5cfa5`, answers 1-4 = A). Rows 1-4 are the poll's rows.
 2. **T17 / T8 live measurement**: **follow-up SPL-7314** (status todo). It
    waits until a dev box reports box stats to dev, then runs the 10 timed
    Refresh clicks and the `df` / `htop` / `du` parity.
-3. **5.3 live run**: **follow-up SPL-7315** (status todo): an ops row that
-   runs the deploy check (`POOL_CMD=status`, with `BOX_DEPLOY_CMD=check`) on
-   each dev box and records the result. Today it would not pass on the
-   measured box (2 dev desks stopped).
+3. **5.3 live run**: **recorded in [9.2](#92-53-live-run-2026-12-21)** (SPL-7315, 2026-12-21, `n=3` boxes): 1 pass (no dev desks on the box) and 2 fail (pinned dev desks `stopped`).
 4. **4.3 prd go**: **dropped as code; a rule reviews enforce**. The rule is
    written in 4.3 (its `prd` bullet) and in every agent seed; no guard is
    added to `do_spl_pool_ctl`.
@@ -1666,6 +1663,20 @@ Every row is now built, dropped, moved or tracked by a follow-up. Epic
 SPL-6238 stays open while its follow-ups SPL-7314 and SPL-7315 are open:
 a lane brief that names a closed epic is refused
 ([lane issue and docs](../../doc/md/lane-issue-and-docs.md) section 0.3).
+
+### 9.2 5.3 live run, 2026-12-21
+
+Measured 2026-12-21 (`n=3` live fleet boxes, `n=1` run per box) on
+`origin/master` @ `e2a7be9a2b`, read-only (`ENV=dev POOL_CMD=status ./run -a do_spl_pool_ctl`
+and `ENV=dev BOX_DEPLOY_CMD=check ./run -a do_spl_box_deploy`, `DRY_RUN=1`;
+`sat` and `<pc box> (1)` run by their box orchestrators from the cron
+checkout, `<pc box> (2)` run locally from the lane worktree).
+
+| box | `POOL_CMD=status` rows not running (with why) | `BOX_DEPLOY_CMD=check` missing items | verdict |
+|---|---|---|---|
+| `sat` (`<cloud box>`, 2026-12-21, `n=1`) | 4 `desk` rows `stopped` (`no live hub-run`: 2 unpinned stubs not counted, 2 pinned desks stopped now); `peer` `missing` (`no seat in <spool root>/peer/seats`); `pool-serve` `missing` (`not built yet (spec 070 L3)`) | `PREREQ checkout missing` (cron linked worktree; installers require the main checkout); `PREREQ root-key todo` (`ROOT_KEY_JSON` unset, needed on a desk's first seat only) | **fail** (2 pinned dev desks `stopped`) |
+| `<pc box> (1)` (2026-12-21, `n=1`) | 7 `desk` rows `stopped` (`no live hub-run`: 2 unpinned stubs not counted, 2 retired desks left stopped, 3 pinned desks stopped now; 2 other `desk` rows `running`); `peer` `missing` (`no seat in <spool root>/peer/seats`); `pool-serve` `missing` (`not built yet (spec 070 L3)`) | `PREREQ checkout missing` (cron linked worktree; installers require the main checkout); `PREREQ root-key todo` (`ROOT_KEY_JSON` unset, needed on a desk's first seat only) | **fail** (3 pinned dev desks `stopped`) |
+| `<pc box> (2)` (2026-12-21, `n=1`) | `desk` `missing` (`no desk under <state dir>/dev/desk`); `peer` `missing` (`no seat in <spool root>/peer/seats`); `pool-serve` `missing` (`not built yet (spec 070 L3)`) | `PREREQ checkout missing` (lane linked worktree; installers require the main checkout); `PREREQ key missing` (dev GCP key not present); `PREREQ root-key todo` (`ROOT_KEY_JSON` unset, needed on a desk's first seat only) | **pass** (`OK pool status: every row the box runs is running`; 0 dev desks configured) |
 
 ## 10. Box gate slots: waiters are served in arrival order (SPL-7125, SPL-7338)
 

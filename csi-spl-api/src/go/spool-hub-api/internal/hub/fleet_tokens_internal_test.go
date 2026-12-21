@@ -129,6 +129,14 @@ func TestFleetSurgeRotationGrace(t *testing.T) {
 	if sg, ok := latestFleetSurge(rotated, m0.Add(10*time.Minute)); !ok || !sg.minutes[2].Minute.Equal(m0.Add(2*time.Minute)) {
 		t.Errorf("a surge that ended before the newest session began: %v %+v, want it to alert", ok, sg)
 	}
+	// A restart does not hide an older surge: the newer run, in the new
+	// session's grace, is skipped and the search goes on to the old
+	// session's completed surge at minutes -10..-8, which alerts. RED
+	// CONTROL: an in-grace run that ends the search hides it.
+	restarted := []store.FleetTokenBucket{b(-60, 5000), b(-10, 90000), b(-9, 90000), b(-8, 90000), b(0, 95000), b(1, 110000), b(2, 70000)}
+	if sg, ok := latestFleetSurge(restarted, m0); !ok || !sg.minutes[0].Minute.Equal(m0.Add(-10*time.Minute)) {
+		t.Errorf("an older surge behind a newer in-grace run: %v %+v, want the one starting at minute -10", ok, sg)
+	}
 	long := append(rotated, b(3, 90000), b(4, 90000), b(5, 90000), b(6, 90000), b(7, 90000))
 	if sg, ok := latestFleetSurge(long, m0); !ok || !sg.minutes[0].Minute.Equal(m0.Add(5*time.Minute)) {
 		t.Errorf("a surge past the new session's grace: %v %+v, want one starting at minute 5", ok, sg)

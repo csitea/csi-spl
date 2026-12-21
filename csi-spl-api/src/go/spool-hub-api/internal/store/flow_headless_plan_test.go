@@ -118,8 +118,13 @@ func TestFlowHeadlessProbeKeysOnTopic(t *testing.T) {
 	tn := newTenant(t, pg)
 	const topics, replies = 400, 10
 	seedBusyChannel(t, pg, tn, "devel", topics, replies, now)
+	// The other tenants hold 3x the probe tenant's rows, as on prd, where
+	// the probe tenant is a small part of messages. SPL-8953: with only
+	// 7 x 15 of them (4 505 rows) on a fresh database the planner hashed the
+	// whole NOT EXISTS (one Seq Scan of h, 3/3 red alone); from ~9 k rows it
+	// probes per line, so the plan no longer hangs on what other tests left.
 	for i := 0; i < 7; i++ {
-		seedBusyChannel(t, pg, newTenant(t, pg), "devel", 5, 2, now)
+		seedBusyChannel(t, pg, newTenant(t, pg), "devel", 200, 8, now)
 	}
 	args := []any{tn, now, uuid4()}
 	scans, removed := probeScans(t, pg, tn, headlessProbe("devel"), args)

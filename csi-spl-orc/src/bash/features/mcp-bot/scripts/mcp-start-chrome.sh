@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # mcp-start-chrome.sh — stdio entrypoint for a Playwright MCP server driving
-# Google Chrome / Chromium, with ONE BROWSER PROFILE PER AGENT.
+# Chromium (never Google Chrome), with ONE BROWSER PROFILE PER AGENT.
 #
 # Ported from the box engine's mcp-bot feature (the engine is frozen for
 # harness work; this copy is canonical). Design points:
@@ -38,8 +38,12 @@
 #                                  this server exits.
 #   MCP_BOT_AGENT_ID=base selects $MCP_BOT_HOME/cr-profile itself.
 #
-# Browser selection: the base config's launchOptions.channel (default
-# "chrome" → the distro google-chrome).
+# Browser: Chromium only, never Google Chrome (owner msg 80caa015, 2026-12-21:
+# "YOU MUST USE ONLY CHROMIUM MCP INSTANCES NOT CHROME"). The per-agent config
+# runs $MCP_BOT_CHROMIUM_BIN (default /usr/bin/chromium): a Google Chrome
+# channel or path in the base config is replaced (scripts/chromium-only.py),
+# and a Chromium binary that is missing or is Google Chrome refuses the start
+# (exit 9 or 8) instead of falling back.
 set -euo pipefail
 MCP_BOT_HOME="${MCP_BOT_HOME:-$HOME/.local/mcp-bot}"
 BASE_PROFILE="${MCP_BOT_CHROME_BASE_PROFILE:-$MCP_BOT_HOME/cr-profile}"
@@ -47,6 +51,7 @@ BASE_CONFIG="${MCP_BOT_CHROME_CONFIG:-$MCP_BOT_HOME/mcp-config-chrome.json}"
 RUN_DIR="$MCP_BOT_HOME/run"
 PLAYWRIGHT_MCP_VERSION="${PLAYWRIGHT_MCP_VERSION:-0.0.79}"
 TTL_DAYS="${MCP_BOT_CHROME_TTL_DAYS:-14}"
+CHROMIUM_BIN="${MCP_BOT_CHROMIUM_BIN:-/usr/bin/chromium}"
 
 # stdout is the MCP stdio channel — nothing may be echoed to it. Diagnostics go
 # to stderr (Claude shows them in the MCP server log).
@@ -170,6 +175,12 @@ lo = b.setdefault("launchOptions", {})
 lo["headless"] = headless == "1"
 json.dump(cfg, open(dst, "w"), indent=2)
 PY
+# Chromium only (owner msg 80caa015): a refusal starts no server
+rc=0
+out=$(python3 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/chromium-only.py" \
+      --apply --require-bin --bin "$CHROMIUM_BIN" "$CONFIG") || rc=$?
+[ -z "$out" ] || log "$out"
+[ "$rc" = 0 ] || exit "$rc"
 
 # ── 7. session env, then run the server ─────────────────────────────────────
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"

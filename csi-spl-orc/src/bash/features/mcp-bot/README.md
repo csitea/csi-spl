@@ -19,6 +19,7 @@ copy is canonical.
 | `scripts/mcp-start-chrome.sh` | the entrypoint: picks the profile, writes the per-agent config, runs the server behind the idle relay |
 | `scripts/mcp-start.sh` | the Firefox entrypoint: clones the base profile `ff-profile` per agent, runs the server under the desktop session |
 | `scripts/mcp-start-chromium-ext.sh` | the owner's browser seat: drives tabs of his running Chromium through the Playwright extension; refuses without `MCP_BOT_OWNER_BROWSER=1` (section 3) |
+| `scripts/chromium-only.py` | makes a seat config run Chromium, never Google Chrome; run by `mcp-start-chrome.sh` and the install step y1 (section 3) |
 | `scripts/seat-headless.py` | rewrites the live configs headless and drops owner-browser entries from agent seat configs; run by `do_spl_mcp_seat_headless` (section 3) |
 | `lib/headless.inc.sh` | `_mcp_bot_headless`, the one headless decision both launchers make |
 | `scripts/reap-profiles.sh` | removes retired `ff-profile-<ID>` clones; run by `mcp-start.sh` on every start (`MCP_BOT_REAP=0` turns it off) |
@@ -73,6 +74,20 @@ else an ephemeral `cr-profile-pid<PID>` removed when the server exits.
 Profiles start empty (no base-profile clone unless `cr-profile/` exists).
 Every start removes `cr-profile-*` dirs unused for `MCP_BOT_CHROME_TTL_DAYS`
 (default 14) that no live browser holds.
+
+Every agent seat's browser is Chromium, never Google Chrome (owner HUM-10
+msg 80caa015, 2026-12-21: "YOU MUST USE ONLY CHROMIUM MCP INSTANCES NOT
+CHROME"; the rule's home: `csi-spl-doc/doc/md/fleet-rules-index.md` section
+2). `scripts/chromium-only.py` makes every seat config run
+`MCP_BOT_CHROMIUM_BIN` (default `/usr/bin/chromium`, the shipped base
+config's `executablePath`): a Google Chrome or Edge `launchOptions.channel`
+is dropped and an `executablePath` that is missing or names Google Chrome is
+replaced, so a live base config still on `channel chrome` yields a Chromium
+seat. `mcp-start-chrome.sh` runs it on every start and refuses to start the
+server when the Chromium binary is Google Chrome (exit 8) or missing (exit
+9); never a fallback to Google Chrome. The install step y1 rewrites a live
+base config the same way (DRY=1 plans it) and refuses a Google Chrome
+`MCP_BOT_CHROMIUM_BIN` (rc 8).
 
 Every agent seat's browser is headless and never drives the owner's browser
 (SPL-8422, owner 2026-12-18: "WHY YOU KEEP STEALING MY FOCUS"). Both
@@ -138,6 +153,11 @@ window or starts the extension launcher, and the dry run and the write of
 `do_spl_mcp_seat_headless`. The install half, the spool-install step
 `y21-agent-browser-mcp.sh`, is gated by
 `../spool-install/tests/test-y21-agent-browser-mcp.sh`.
+
+`tests/test-chromium-only.sh` proves the shipped config and every seat
+config run Chromium, that a base config on Google Chrome is rewritten, that a
+config already on Chromium is left byte for byte, and the refusals of the
+launcher and of y1.
 
 `tests/test-chrome-idle.sh` needs no browser: a fake `npx` records the bytes
 the server is sent, and sleeping processes carrying `--user-data-dir` stand in

@@ -3,7 +3,7 @@
     "browserName": "chromium",
     "userDataDir": "__MCP_BOT_HOME__/cr-profile",
     "launchOptions": {
-      "channel": "chrome",
+      "executablePath": "/usr/bin/chromium",
       "headless": true,
       "args": [
         "--no-sandbox",

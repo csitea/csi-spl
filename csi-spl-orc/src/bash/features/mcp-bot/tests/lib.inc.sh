@@ -33,8 +33,14 @@ t_sandbox() {
   T_TMP="$(mktemp -d)"
   export MCP_BOT_HOME="$T_TMP/home"
   mkdir -p "$MCP_BOT_HOME"
-  sed "s|__MCP_BOT_HOME__|$MCP_BOT_HOME|g" "$T_FEAT/assets/mcp-config-chrome.json" \
-    > "$MCP_BOT_HOME/mcp-config-chrome.json"
+  # a stand-in Chromium in place of /usr/bin/chromium: the launcher refuses a
+  # missing one (owner msg 80caa015)
+  mkdir -p "$T_TMP/chromium-bin"
+  printf '#!/bin/sh\n' > "$T_TMP/chromium-bin/chromium"
+  chmod +x "$T_TMP/chromium-bin/chromium"
+  export MCP_BOT_CHROMIUM_BIN="$T_TMP/chromium-bin/chromium"
+  sed -e "s|__MCP_BOT_HOME__|$MCP_BOT_HOME|g" -e "s|/usr/bin/chromium|$MCP_BOT_CHROMIUM_BIN|g" \
+    "$T_FEAT/assets/mcp-config-chrome.json" > "$MCP_BOT_HOME/mcp-config-chrome.json"
   trap 't_cleanup' EXIT
 }
 t_cleanup() {

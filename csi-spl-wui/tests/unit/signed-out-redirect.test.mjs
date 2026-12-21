@@ -76,6 +76,17 @@ describe('signedOutLoginTarget', () => {
     }
   })
 
+  /* PRODUCT_ROOTS is the only thing that keeps them out (isExemptScreen went
+     with SPL-8766). RED CONTROL: '/login' in PRODUCT_ROOTS fails the first. */
+  for (const root of ['/login', '/reset-password', '/verify-email', '/checkout']) {
+    it(`${root} stays put: bare, below it, with a locale, with a query`, () => {
+      for (const path of [root, `${root}/`, `${root}/sub`, `/fi${root}`, `/fi${root}/sub`, `${root}?redirect=%2Flobby`, `/fi${root}?x=1#y`]) {
+        assert.equal(isProductScreen(path), false, path)
+        assert.equal(signedOutLoginTarget(path, 'out'), null, path)
+      }
+    })
+  }
+
   it('a /dm path is a product screen, not a locale prefix', () => {
     assert.equal(productPath('/dm/GRK-1@box'), '/dm/GRK-1@box')
     assert.equal(isProductScreen('/dm/GRK-1@box'), true)

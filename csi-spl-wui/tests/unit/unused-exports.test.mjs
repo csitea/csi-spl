@@ -60,7 +60,6 @@ const ALLOW = new Map([
   ['src/utils/read-sync.mjs', ['PUSH_MS']],
   ['src/utils/roadmap-rows.mjs', ['ROADMAP_WHEN']],
   ['src/utils/sidebar-row-menu.mjs', ['HIDDEN_PEERS_KEY']],
-  ['src/utils/signed-out-redirect.mjs', ['isExemptScreen']],
   ['src/utils/spool-client.mjs', ['PER_TOPIC_MAX']],
   ['src/utils/spool-client-mock.mjs', ['mockPersonName']],
   ['src/utils/tenant-host-boot.mjs', ['PENDING_POLL_MS']],
@@ -68,7 +67,7 @@ const ALLOW = new Map([
   ['src/utils/topic-open.mjs', ['TOPIC_PANE_OWN_CLICK']],
   ['src/utils/tree-drag.ts', ['TREE_DROP_EDGE']],
 ])
-const ALLOW_CAP = 33
+const ALLOW_CAP = 32
 
 function walk(dir, out = []) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {

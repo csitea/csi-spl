@@ -35,19 +35,6 @@ export function productPath(input) {
   return path || '/'
 }
 
-const EXEMPT = [
-  /^\/login(?:\/|$)/,
-  /^\/reset-password(?:\/|$)/,
-  /^\/verify-email(?:\/|$)/,
-  /^\/checkout(?:\/|$)/,
-]
-
-/** @param {string} input */
-export function isExemptScreen(input) {
-  const p = productPath(input)
-  return EXEMPT.some((re) => re.test(p))
-}
-
 /**
  * Roots of the product screens, each with everything below it. The member-only
  * pages (SPL-4513) used to mount for a visitor and read member endpoints (401
@@ -65,10 +52,13 @@ export const PRODUCT_ROOTS = Object.freeze([
   '/agents', '/boxes', '/events', '/people', '/users', '/tenant-settings', '/views',
 ])
 
-/** Product screens that replace themselves with /login once the session is 'out'. */
+/**
+ * Product screens that replace themselves with /login once the session is 'out'.
+ * A list of what redirects, so login, reset, verify and checkout stay put (no
+ * loop) by not being in it: never add one of them to PRODUCT_ROOTS.
+ */
 export function isProductScreen(input) {
   const p = productPath(input)
-  if (isExemptScreen(p)) return false
   if (p === '/' || p === '/lobby' || p === '/search') return true
   return PRODUCT_ROOTS.some((root) => p === root || p.startsWith(`${root}/`))
 }

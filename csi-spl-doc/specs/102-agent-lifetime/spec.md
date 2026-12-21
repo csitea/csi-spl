@@ -918,6 +918,12 @@ automatic paths are the R-b race again). 093 6.2's suspend guard stays.
     `resume.<inst>`, `heartbeat.<inst>.json`.
   - Under no circumstances may an instance delete or touch another instance's
     scratch directories.
+  - The agents' read-only context files (heartbeat, inbox, lifetime, the
+    tick's ps and pane facts) are written into `ctx.<inst>/` by ONE
+    `spool watchdog gather` call per tick (SPL-8806, spec 206 Go port slice
+    1); the pane, the input box and every per-agent state file are still
+    read and written per agent under its judge lock. With no such binary
+    (or an older one) the instance reads them in bash, as before.
 - **Arbitration via T003 per-agent id lock**:
   - The watchdog evaluation loop does **not** hold the T003 per-agent id lock
     (`spl_agent_id_lock <id>`, `<spool root>/<id>/lifetime/restart.lock`) during

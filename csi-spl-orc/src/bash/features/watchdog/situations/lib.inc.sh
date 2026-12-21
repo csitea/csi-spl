@@ -31,6 +31,8 @@
 #   gate         "<pid> <command line>" of a gate run under that pid (spl_wd_gate_run:
 #                the pre-push gate, a module suite, review-ready, a push; SPL-7950)
 #   (the ps dump names mistral's vibe `vibe`: it renames itself "Vibe CLI")
+#   .go, .rundir_check, .started   the watchdog's own (SPL-8806: the Go gather's
+#                tick stamp and its two hand-backs to bash); no script reads them
 # It prints one line `HIT <code> <evidence>` or nothing, and exits 0.
 #------------------------------------------------------------------------------
 # shellcheck disable=SC2034 # WD_ID is read by the scripts

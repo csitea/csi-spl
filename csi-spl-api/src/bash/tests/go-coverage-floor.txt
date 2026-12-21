@@ -149,6 +149,9 @@ internal/testkit/fakehub 83.5
 internal/trace 95.0
 internal/uid 100.0
 internal/vendorkey 82.4
+# internal/wdgather (SPL-8806): go test -count=1 -cover ./internal/wdgather/,
+# go1.26.12, n=3 read 95.4 each.
+internal/wdgather 95.4
 internal/wire 91.3
 internal/xlsx 91.2
 internal/auth 82.9 pg

@@ -174,6 +174,7 @@ on a box (an agent's machine):
   key-exec            start a seat's CLI on its workspace's own vendor key (spec 127 X2)
   key-helper          claude's apiKeyHelper: the key from the desk socket
   lock                box owner lock: seal, unlock, serve, status, reseal, rotate-recovery, rebind, sign, create (spec 025)
+  watchdog            the box watchdog's file reads of one tick: gather, probe (SPL-8806)
   pin                 pin a box key locally; with --root-key also at the hub
   join                seat this box with a join token ($SPOOL_JOIN_TOKEN or - = stdin)
   send                send a message (hub mode: --channel posts a new topic)
@@ -306,6 +307,8 @@ func run(args []string) int {
 		return cmdRootKeygen(rest)
 	case "mcp-gcp-alerts": // SPL-2887: no box config, the iac actions read the keys
 		return cmdMCPGCPAlerts(rest)
+	case "watchdog": // SPL-8806: no box config, it reads the tick's files
+		return cmdWatchdog(rest)
 	}
 	if cmd == "agent-models" && os.Getenv("SPOOL_HUB_URL") != "" && os.Getenv("SPOOL_BOX_ID") == "" {
 		// Spec 184 row H2: a box with no box id is not in hub mode for this

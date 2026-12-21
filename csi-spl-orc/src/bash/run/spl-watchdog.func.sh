@@ -95,6 +95,8 @@ declare -F spl_wd_orch_outcome >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-wd-orch-outcome.func.sh"
 declare -F spl_gate_re >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-gate-re.func.sh"
+declare -F spl_wd_go_gather >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/spl-wd-go-gather.func.sh"
 
 # _spl_wd_deps: SPL_WD_RUN_DIR and spl_role_seat, the role seat ids in their
 # live vendor letter (SPL-1695), set on the first call, not at source time,
@@ -225,6 +227,8 @@ spl_wd_tick() {
   spl_wd_boot "$now" "$tick"; spl_wd_step boot
   # SPL-1717: the orchestrator role judged by its output (spl-wd-orch-outcome.func.sh)
   spl_wd_orch_outcome "$now"; spl_wd_step orch
+  # SPL-8806: the agents' file reads, one Go call for the tick (spl-wd-go-gather.func.sh)
+  spl_wd_go_gather "$now" "$tick"; spl_wd_step gather
   spl_wd_heartbeat agents
   # named pids only: a bare `wait` also waits for ./run's tee process substitutions
   local -a jp=()
@@ -918,7 +922,7 @@ spl_wd_one() {
     if [[ "$jt" =~ ^[0-9]+$ && "$ji" != "${WD_INST:-0}" ]] && (( now - jt < WD_TICK - 5 )) && ! spl_wd_upd_force "$id"; then return 0; fi
   fi
   ctx="$WD_DIR/ctx$WD_SFX/$id"
-  rm -rf "$ctx" && mkdir -p "$ctx"
+  spl_wd_go_ready "$ctx" "$now" || { rm -rf "$ctx" && mkdir -p "$ctx"; }
   [[ "$pid" == - ]] && pid=""
   [[ "$pane" == - ]] && pane=""
   spl_wd_gather "$id" "$pid" "$pane" "$now" "$tick" "$ctx"
@@ -969,8 +973,18 @@ spl_wd_tmux_lists() {
   spl_wd_tmux list-clients -F '#{session_id} #{client_activity} #{window_id}' > "$1/clients" 2>/dev/null || true
 }
 
-# The context dir of one agent (situations/lib.inc.sh names the files).
+# The context dir of one agent (situations/lib.inc.sh names the files): its
+# file reads, done by the tick's Go call when it prepared CTX (SPL-8806,
+# spl-wd-go-gather.func.sh), else here; then the live reads.
 spl_wd_gather() {
+  if spl_wd_go_ready "$6" "$4"; then spl_wd_go_fix "$6"; else spl_wd_gather_files "$@"; fi
+  spl_wd_gather_live "$@"
+}
+
+# The file reads of spl_wd_gather: no tmux, no other user (but the rundir
+# check), no state file. `spool watchdog gather` (internal/wdgather) is their
+# Go twin; a change here is made there too (wd-go-gather.tst.sh compares them).
+spl_wd_gather_files() {
   local id="$1" pid="$2" pane="$3" now="$4" tick="$5" ctx="$6" ppid sess win act rundir
   echo "$now" > "$ctx/now"
   # SPL-4015 (orch panel row B2): the heartbeat and its log are read only when
@@ -991,17 +1005,38 @@ spl_wd_gather() {
   # a dir in the agent user's closed home is not gone: asked as that user (SPL-7926)
   if [[ "$rundir" == /* && ! -d "$rundir" ]] && ! spl_rotate_as_agent test -d "$rundir" 2>/dev/null; then echo "$rundir" > "$ctx/rundir_gone"; fi
   spl_wd_lifetime "$id" "$ctx"
-  spl_wd_idle_wait "$id" "$ctx"
   if [[ -n "$pid" ]]; then
     awk -v p="$pid" '$1 == p {print $3}' "$tick/ps" > "$ctx/proc_age"
     awk -v p="$pid" '$1 == p {print $4}' "$tick/ps" > "$ctx/proc_comm"
     spl_wd_pid_pane "$pid" "$tick" > "$ctx/proc_pane"
+    spl_wd_gate_run "$pid" "$tick/ps" > "$ctx/gate"
+  fi
+  [[ -n "$pane" ]] || return 0
+  IFS=$'\t' read -r ppid sess win < <(awk -F'\t' -v p="$pane" '$1 == p {print $2 "\t" $3 "\t" $6}' "$tick/panes") || true
+  awk -F'\t' -v p="$pane" '$1 == p {print $5}' "$tick/panes" > "$ctx/fg"
+  [[ -n "${ppid:-}" ]] && spl_wd_tree "$ppid" "$tick/ps" > "$ctx/tree"
+  # the human guard: only a client showing THIS window counts, not one
+  # anywhere in its session (a box whose fleet windows share the owner's session).
+  # A line without a window id (an older capture) counts on its session.
+  act="$(awk -v s="${sess:-none}" -v w="${win:-}" '$1 == s && (w == "" || $3 == "" || $3 == w) && $2 > m {m = $2} END {print m + 0}' "$tick/clients")"
+  if (( act > 0 )); then echo $(( now - act )) > "$ctx/client_age"; fi
+  # S6 (SPL-7645): per-pane last-poke stamp so s6.sh can prove a folded paste is ours
+  cp "$SPOOL_ROOT/.poke-lock/pane-${pane//[^A-Za-z0-9._-]/_}.last" "$ctx/last_poke" 2>/dev/null || true
+  return 0
+}
+
+# The live reads of spl_wd_gather, after its file reads, under the agent's
+# judge lock: the idle wait, the transcript, the OS user, the grok prompt,
+# the pane, the input box and the since files (per-agent state, 10.4.1).
+spl_wd_gather_live() {
+  local id="$1" pid="$2" pane="$3" now="$4" ctx="$6" comm=""
+  spl_wd_idle_wait "$id" "$ctx"
+  if [[ -n "$pid" ]]; then
     spl_wd_transcript "$pid" > "$ctx/transcript"
     spl_rotate_user "$pid" > "$ctx/user" 2>/dev/null || true
-    spl_wd_gate_run "$pid" "$tick/ps" > "$ctx/gate"
     # S4's grok permission prompt (SPL-8612): "<epoch> <tool>" of an open
     # one; the comm read above, no extra fork for any other harness
-    local comm=""; read -r comm < "$ctx/proc_comm" 2>/dev/null || true
+    read -r comm < "$ctx/proc_comm" 2>/dev/null || true
     if [[ "$comm" == grok ]]; then
       declare -F spl_wd_grok_perm >/dev/null || source "${BASH_SOURCE[0]%/*}/spl-wd-grok-perm.func.sh"
       comm="$(spl_wd_grok_perm "$pid")"
@@ -1014,21 +1049,11 @@ spl_wd_gather() {
   if [[ -s "$ctx/pane" ]]; then
     spl_wd_since "$id" s9pane "$(timeout -k 1 "$WD_SCRIPT_TIMEOUT" bash "$WD_SITUATIONS/s9.sh" --norm 2>/dev/null < "$ctx/pane" 6>&- 7>&- 9>&- || true)" "$now" "$ctx/pane_age"
   fi
-  IFS=$'\t' read -r ppid sess win < <(awk -F'\t' -v p="$pane" '$1 == p {print $2 "\t" $3 "\t" $6}' "$tick/panes") || true
-  awk -F'\t' -v p="$pane" '$1 == p {print $5}' "$tick/panes" > "$ctx/fg"
-  [[ -n "${ppid:-}" ]] && spl_wd_tree "$ppid" "$tick/ps" > "$ctx/tree"
-  # the human guard: only a client showing THIS window counts, not one
-  # anywhere in its session (a box whose fleet windows share the owner's session).
-  # A line without a window id (an older capture) counts on its session.
-  act="$(awk -v s="${sess:-none}" -v w="${win:-}" '$1 == s && (w == "" || $3 == "" || $3 == w) && $2 > m {m = $2} END {print m + 0}' "$tick/clients")"
-  if (( act > 0 )); then echo $(( now - act )) > "$ctx/client_age"; fi
   spl_wd_since "$id" spin "$(grep -v '^[[:space:]]*$' "$ctx/pane" 2>/dev/null | tail -n 12 |
     grep -oE -- '…[[:space:]]*\([0-9][^)]*\)' | tail -1 | grep -oE '\(.*\)' || true)" "$now" "$ctx/spin_age"
   # shellcheck disable=SC2317 # called by spl_rotate_input
   ( spl_rotate_tmux() { spl_wd_tmux "$@"; }; spl_rotate_input "$pane" ) > "$ctx/input" 2>/dev/null || : > "$ctx/input"
   spl_wd_since "$id" input "$(cat "$ctx/input")" "$now" "$ctx/input_age"
-  # S6 (SPL-7645): per-pane last-poke stamp so s6.sh can prove a folded paste is ours
-  cp "$SPOOL_ROOT/.poke-lock/pane-${pane//[^A-Za-z0-9._-]/_}.last" "$ctx/last_poke" 2>/dev/null || true
   return 0
 }
 

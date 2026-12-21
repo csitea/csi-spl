@@ -23,7 +23,7 @@ import { useSearchStore } from '~/stores/search'
 import { compileTerms, contentMarkSpans, searchMarkTerms } from '~/utils/search-content-marks.mjs'
 import '~/assets/css/search-content-marks.css'
 
-export const SEARCH_HIGHLIGHT = 'spl-search'
+const SEARCH_HIGHLIGHT = 'spl-search'
 
 type HighlightCtor = new (...ranges: Range[]) => unknown
 type HighlightRegistry = { set: (name: string, h: unknown) => void, delete: (name: string) => void }

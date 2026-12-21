@@ -33,8 +33,9 @@ Usage: agent-identity.py --dir DIR [--proc-root ROOT] CMD [ARGS]
   hash            the hash of the records as they are on disk
   rename OLD NEW  move OLD's record to NEW.json with id NEW and re-hash
                   index.json (specs/061 FR-011); exit 1 no record, 3 NEW has one
-  retire ID GEN   move ID's record to retired/<ID>.<GEN>.json and re-hash
-                  index.json (specs/061 3.6); exit 1 when there is no record
+  retire ID GEN   move ID's record to retired/<ID>.<GEN>.json, stamp its
+                  retired_at, and re-hash index.json (specs/061 3.6); exit 1
+                  when there is no record
   alive ID        print the pid and exit 0 when ID's record names a live process
                   that still IS that agent: the pid exists with the recorded start
                   time, is that agent's CLI (argv, else comm), and carries
@@ -590,34 +591,54 @@ def load(d):
 
 
 def retired_procs(d):
-    """{(id, pid, proc_start)} of the records retire moved to retired/."""
-    out = set()
+    """({(id, pid, proc_start)}, {id: newest retired_at epoch}) of the records
+    retire moved to retired/."""
+    out, when = set(), {}
     rdir = os.path.join(d, "retired")
     try:
         names = os.listdir(rdir)
     except OSError:
-        return out
+        return out, when
     for n in names:
         try:
             with open(os.path.join(rdir, n)) as fh:
                 r = json.load(fh)
         except (OSError, ValueError):
             continue
-        if isinstance(r, dict) and r.get("pid") and r.get("proc_start"):
-            out.add((str(r.get("id")), str(r["pid"]), str(r["proc_start"])))
-    return out
+        if not isinstance(r, dict):
+            continue
+        aid = str(r.get("id"))
+        if r.get("pid") and r.get("proc_start"):
+            out.add((aid, str(r["pid"]), str(r["proc_start"])))
+        at = iso_epoch(r.get("retired_at"))
+        if at is not None and at > when.get(aid, -1):
+            when[aid] = at
+    return out, when
 
 
-def drop_retired(live, skipped, d):
-    """A retired id's own process, still running, is never recorded again
-    (SPL-7931): c-018 was retired at 01:37Z, its process outlived the window,
-    and the next pass wrote it back alive=true at 01:38Z for the boot restore
-    to start again. Matched by id, pid AND start time, so a new seat that
-    reuses the id is recorded as ever."""
-    gone = retired_procs(d)
+def retired_old(f, gone, when, proc):
+    """True when live fact f is a retired id's old process: the very pid and
+    start time of its retired record (SPL-7931), or any process carrying the
+    id that started before the id's latest retire (SPL-8882: the record named
+    the outer CLI, a helper under it with the same id outlived the close and,
+    now outermost, came back alive=true under its own pid)."""
+    if (f["id"], str(f["pid"]), str(f["proc_start"])) in gone:
+        return True
+    at = when.get(f["id"])
+    began = proc.started(f["proc_start"]) if at is not None else None
+    return began is not None and began < at
+
+
+def drop_retired(live, skipped, d, proc):
+    """A retired id's old process, still running, is never recorded again
+    (SPL-7931, SPL-8882): c-018 was retired at 01:37Z, its process outlived
+    the window, and the next pass wrote it back alive=true at 01:38Z for the
+    boot restore to start again. A seat that started on the id after its
+    retire (the id reused) is recorded as ever."""
+    gone, when = retired_procs(d)
     kept = []
     for f in live:
-        if (f["id"], str(f["pid"]), str(f["proc_start"])) in gone:
+        if retired_old(f, gone, when, proc):
             skipped.append(
                 (
                     f["pid"],
@@ -876,7 +897,7 @@ def merge(recs, live, held=()):
 
 def cmd_record(args, proc):
     live, skipped = facts(proc, read_panes(sys.stdin))
-    live = drop_retired(live, skipped, args.dir)
+    live = drop_retired(live, skipped, args.dir, proc)
     recs = load(args.dir)
     live, held = drop_intruders(
         live, skipped, recs, proc, args.dir if args.apply else None
@@ -1011,7 +1032,7 @@ def cmd_reconcile(args, proc):
     owns it). Prints one RENAME<TAB>pane<TAB>old<TAB>new per window to fix;
     the caller performs it (compare-and-set)."""
     live, skipped = facts(proc, read_panes(sys.stdin))
-    live = drop_retired(live, skipped, args.dir)
+    live = drop_retired(live, skipped, args.dir, proc)
     recs = load(args.dir)
     live, held = drop_intruders(
         live, skipped, recs, proc, args.dir if args.apply else None
@@ -1448,6 +1469,16 @@ def cmd_retire(args, proc):
         n += 1
         dst = os.path.join(rdir, "%s.%s.%d.json" % (args.id, args.gen, n))
     os.replace(src, dst)
+    # When the id was retired: any process carrying it that started before
+    # this is the old seat's, never recorded again (drop_retired).
+    try:
+        with open(dst) as fh:
+            r = json.load(fh)
+        if isinstance(r, dict):
+            r["retired_at"] = now_utc()
+            write_json(dst, r)
+    except (OSError, ValueError):
+        pass
     recs = load(args.dir)
     write_json(
         os.path.join(args.dir, "index.json"),

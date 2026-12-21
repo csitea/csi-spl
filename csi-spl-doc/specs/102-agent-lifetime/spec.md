@@ -411,6 +411,18 @@ after the agent is done.
   back `alive=true` at 01:38Z). A new seat on the same id is recorded as
   ever. Tests: `test-tmux-close-window-tree.sh` (a stub seat per vendor:
   claude, grok, agy), `test-agent-identity.sh` section 10.
+- **Every process that carries a retired id and started before its retire
+  is the old seat's** (SPL-8882, 2026-12-21): the match above needs the
+  record's own pid, but the record names the OUTERMOST agent process; when
+  that one is gone and a helper under it (same argv[0], same id in its
+  environment) lives on, the helper becomes the outermost process under its
+  own pid and the next pass wrote the id back `alive=true`. Now
+  `agent-identity.py retire` stamps `retired_at` on the moved record, and
+  `record` / `reconcile` skip, with the reason, any live process carrying
+  the id whose start time is before that id's latest `retired_at`. A seat
+  that starts on the id after the retire (a reused id) is recorded as ever.
+  A retired record with no `retired_at` (written before this) keeps the
+  pid-and-start match only. Test: `test-agent-identity.sh` section 11.
 - **A retired lane's dirty tree is salvaged, locally** (SPL-2514, 2026-10-18):
   the worktree sweep never removed a dirty tree, and nothing resolved one,
   so on sat 66 dirty trees stayed for good, 55 of them retired lanes (most

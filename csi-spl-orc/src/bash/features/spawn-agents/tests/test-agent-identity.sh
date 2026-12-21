@@ -36,6 +36,11 @@
 #      again by record or reconcile (c-018: retired 01:37Z, written back
 #      alive=true at 01:38Z for the boot restore to start again); a NEW
 #      process carrying the same id (another start time) is recorded as ever
+#  11. SPL-8882: retire stamps retired_at; a helper of the retired seat that
+#      carries its id, started before the retire and outlived its parent (a
+#      new pid, now the outermost agent process) is never recorded again by
+#      record or reconcile; a seat started on the id after the retire is
+#      recorded as ever
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -267,5 +272,26 @@ proc 960 1 961 /usr/bin/claude "$W/c-960" c-960 --session-id s-960b
 act do_spl_agent_identity_record DRY_RUN=0 >/dev/null
 eq "10. a new process on that id (another start) is recorded alive" "True|961" "$(rec c-960 alive)|$(rec c-960 proc_start)"
 rm -rf "$P/960"
+
+# --- 11 -------------------------------------------------------------------------
+# A fake boot time one hour back, so start ticks map to wall clock.
+hz="$(getconf CLK_TCK)"; printf 'btime %s\n' "$(( $(date +%s) - 3600 ))" > "$P/stat"
+proc 970 1 $(( 60 * hz )) /usr/bin/claude "$W/c-970" c-970 --session-id s-970
+proc 971 970 $(( 61 * hz )) /usr/bin/claude "$W/c-970" c-970 --session-id s-970
+act do_spl_agent_identity_record DRY_RUN=0 >/dev/null
+eq "11. c-970 is recorded alive on its outer pid" "True|970" "$(rec c-970 alive)|$(rec c-970 pid)"
+ai_py retire c-970 20261221T0100Z >/dev/null </dev/null
+has "11. retire stamps retired_at on the moved record" '"retired_at": "20' "$(cat "$MAP"/retired/c-970.*.json)"
+rm -rf "$P/970"   # the outer CLI is gone; its helper (same id) lives on
+out="$(act do_spl_agent_identity_record DRY_RUN=0)"
+has "11. record skips the surviving helper (another pid), with the reason" "SKIP pid 971 (claude): c-970 is retired; this is its old process" "$out"
+check "11. ... and writes no record of it" test ! -e "$MAP/c-970.json"
+ai_reconcile --apply >/dev/null 2>&1
+check "11. reconcile writes none either" test ! -e "$MAP/c-970.json"
+rm -rf "$P/971"
+proc 972 1 $(( 3700 * hz )) /usr/bin/claude "$W/c-970" c-970 --session-id s-970c
+act do_spl_agent_identity_record DRY_RUN=0 >/dev/null
+eq "11. control: a seat started on the id after the retire is recorded alive" "True|972" "$(rec c-970 alive)|$(rec c-970 pid)"
+rm -rf "$P/972" "$P/stat"
 
 t_done

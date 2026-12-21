@@ -345,6 +345,14 @@ The rule, built in the hub (`api/internal/hub/wsdoc_prompt_guard.go`, the place 
 
 The narrowest reading of two open owner questions (OQ6, OQ7 below) is what is built; an answer that widens either is a follow-up row.
 
+### 6.4 Templates read from their Qto doc
+
+Owner (HUM-10, `t1` topic `f00d2b75`): the templates move to Qto one by one, the control flow stays as it is. One row per template that is live.
+
+| template (git fallback) | Qto doc | reader |
+|---|---|---|
+| Truth rule, `orc/src/bash/features/spawn-agents/assets/seed-truth-rule.txt` | `3541a7ca-0a4b-4233-ab88-4aeab1fee5d1`, `t1` `/prompts/sys`, the block under `Prompt` | `spool_truth_rule` (`spawn-agents/lib/spool-env.inc.sh`), from the box cache `$SPOOL_ROOT/dispatch/prompt-cache/seed-truth-rule.txt`, never the hub. `do_spl_seed_cache_refresh` writes the cache hourly (cron row `prompts-sys-export`). A cache that is missing, older than `SPOOL_SEED_CACHE_STALE_S`, or not a valid text: the git file; a refused cache logs one line in `$SPOOL_ROOT/dispatch/prompt-cache.log` (SPL-8819). |
+
 ---
 
 ## 7. Build Rows (Disjoint, One Lane Each)

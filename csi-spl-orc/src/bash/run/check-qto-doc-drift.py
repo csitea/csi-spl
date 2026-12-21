@@ -22,7 +22,15 @@ SKIP = {".git", "node_modules", "tpl-gen", ".output", ".nuxt"}
 FIXTURE = re.compile(r"(^|/)tests/(.*/)?[^/]*\.fixture\.md$")
 
 
+# A .txt row (spec 200 section 6.3, SPL-8819): a seed text, the one code block
+# of its doc's Prompt section. Its text goes into every seed as it is, so it
+# carries no generated-from line; the live compare still checks it.
+TXT = re.compile(r"^csi-spl-orc/src/bash/features/[a-z0-9-]+/assets/[a-z0-9-]+\.txt$")
+
+
 def bad_path(rel):
+    if TXT.match(rel):
+        return False
     p = f"/{rel}/"
     return (
         not rel.endswith(".md")
@@ -190,7 +198,7 @@ def main(tree, mapf, knownf, cnf=None):
                     f"its generated-from line names workspace {ws}, its map row {ws_of[rel]}",
                 )
     for rel, doc in by_path.items():
-        ids = stamped.get(rel)
+        ids = [(doc, None)] if TXT.match(rel) else stamped.get(rel)
         if not os.path.isfile(os.path.join(tree, rel)):
             fail(rel, f"mapped to qto doc {doc}, but the file does not exist")
         elif not ids:

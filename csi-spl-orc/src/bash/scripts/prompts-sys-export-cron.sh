@@ -6,6 +6,9 @@
 # prompts-sys/<stamp> branch for review, never to master. Installed by
 # do_install_box_crons as the row prompts-sys-export of
 # cnf/box-crons/box-crons.manifest (`# csi-spl:box-cron:prompts-sys-export`).
+# First it refreshes this box's cache of the seed text docs
+# (do_spl_seed_cache_refresh, SPL-8819), on every box: spawns read that cache,
+# never the hub. A failed refresh is one WARN and does not stop the export.
 # A cron job reads no profile: the PATH is set here. The timeout (default
 # 1500 s) stays under cron-no-stack.sh's stuck age (1800 s), so a slow run
 # ends before the next tick reads it as a stuck holder (R7 N2).
@@ -25,6 +28,13 @@ esac
 [ -x "$ORC/run" ] || { say "FATAL $ORC/run not found or not executable"; exit 2; }
 
 cd "$ORC" || exit 2
+out="$(env DRY_RUN=0 timeout 120 nice -n 10 ./run -a do_spl_seed_cache_refresh 2>&1)"
+rc=$?
+while IFS= read -r line; do
+  case "$line" in *seed-cache*|*FATAL*) say "$line" ;; esac
+done <<<"$out"
+[ "$rc" = 0 ] || say "WARN do_spl_seed_cache_refresh rc=$rc"
+
 out="$(env DRY_RUN=0 timeout "${PROMPTS_SYS_CRON_TIMEOUT_S:-1500}" nice -n 10 ./run -a do_spl_prompts_sys_export 2>&1)"
 rc=$?
 while IFS= read -r line; do

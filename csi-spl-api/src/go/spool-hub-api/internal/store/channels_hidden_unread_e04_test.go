@@ -159,15 +159,33 @@ func leftPad(n int) string {
 }
 
 // hiddenUnreadBufferBudget is the shared-buffer ceiling of one hidden-unread
-// read over hiddenUnreadTopics archived topics (16 lines each). On an
-// analyzed postgres:16 of this seed the one-pass read touched 3900 shared
-// buffers; the planted primary-key rejoin touched 8750 and fails the budget
-// (n=1). The planner did not choose messages_pkey for either shape at this
-// size; the shape test is what fails that plant when the rejoin text returns.
+// read over hiddenUnreadTopics archived topics (16 lines each), spread over
+// hiddenUnreadChannels channels, next to another tenant hiddenUnreadOtherShare
+// times its size, with the plan pinned to index probes (probePlan).
+// The planner's statistics are table-wide, so an unpinned count depended on
+// what else was in messages (SPL-8941, testkit postgres:16, idle and 3
+// copies at once):
+//   - one channel only: ndistinct 1 made the "not a marked channel" filter
+//     estimate rows=1; a nested loop over 64 M join-filter rows ran 37 s and
+//     hit the 20 s statement_timeout (57014), idle as well as loaded (n=15);
+//   - this tenant alone in the table: three seq scans of the shared table, so
+//     the count grew with every other tenant's and every dead row (4 446 ->
+//     21 011 over 6 runs on one database, 30 959..42 274 with 3 copies, n=15):
+//     the 6 023 / 6 542 > 6 000 reds on master;
+//   - next to a larger tenant, unpinned: two plans of near-equal cost, 11 373..
+//     11 483 or 27 218..27 366 buffers (n=27), and the planted rejoin chose a
+//     hash join, 12 541 buffers, inside that band (n=2).
+//
+// Pinned: 31 207..31 222 idle, 31 305..35 267 with 3 copies, 2 000 pkey
+// probes (n=12). The planted primary-key rejoin (perf E04, fc89bc720): 34 000
+// probes, 155 216..159 214 buffers (n=2). The budget is ~1.7x the loaded
+// maximum and under 0.4x the plant.
 const (
 	hiddenUnreadTopics        = 2000
 	hiddenUnreadLinesPerTopic = 16
-	hiddenUnreadBufferBudget  = 6000
+	hiddenUnreadChannels      = 8
+	hiddenUnreadOtherShare    = 2
+	hiddenUnreadBufferBudget  = 60000
 )
 
 // TestHiddenUnreadBufferBudget (Postgres): building the archived set and
@@ -176,29 +194,17 @@ const (
 func TestHiddenUnreadBufferBudget(t *testing.T) {
 	pg := perfStore(t, "")
 	ctx := context.Background()
-	tid := perfTenant(t, pg)
+	tid, other := perfTenant(t, pg), perfTenant(t, pg)
 	t.Cleanup(func() {
 		_ = pg.asOperator(ctx, func(tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, `DELETE FROM tenants WHERE tenant_id = $1`, tid)
+			_, err := tx.Exec(ctx, `DELETE FROM tenants WHERE tenant_id = ANY($1)`, []string{tid, other})
 			return err
 		})
 	})
 	now := time.Now().UTC().Truncate(time.Second)
 	n := hiddenUnreadTopics * hiddenUnreadLinesPerTopic
-	if err := pg.asOperator(ctx, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO messages (tenant_id, msg_id, task_id, channel, ts, from_box, from_id,
-			to_box, to_id, kind, body, msg, env_sig, env, received_at, expires_at, archived_at)
-			SELECT $1,
-				('10000000-0000-4000-8000-' || lpad(to_hex(g), 12, '0'))::uuid,
-				('10000000-0000-4000-8000-' || lpad(to_hex(((g - 1) / $5) * $5 + 1), 12, '0'))::uuid,
-				'devel', $2::timestamptz, 'box-a', 'CLE-01', 'box-b', 'HUM-2', 'note', 'b', '{"v":1}', 'sig',
-				convert_to('x', 'UTF8'), $2::timestamptz - (g || ' seconds')::interval, $3::timestamptz,
-				CASE WHEN (g - 1) % $5 = 0 THEN $2::timestamptz ELSE NULL::timestamptz END
-			FROM generate_series(1, $4) g`, tid, now, now.Add(30*24*time.Hour), n, hiddenUnreadLinesPerTopic)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	seedHiddenUnread(t, pg, other, now, hiddenUnreadOtherShare*n)
+	seedHiddenUnread(t, pg, tid, now, n)
 	if _, err := pg.pool.Exec(ctx, `ANALYZE messages`); err != nil {
 		t.Fatal(err)
 	}
@@ -211,29 +217,58 @@ func TestHiddenUnreadBufferBudget(t *testing.T) {
 		if err := rows.Scan(&ch, &n); err != nil {
 			return err
 		}
-		if ch == "devel" {
-			sum = n
-		}
+		sum += n
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if sum != n {
-		t.Fatalf("hidden lines in devel = %d, want %d", sum, n)
+		t.Fatalf("hidden lines = %d, want %d", sum, n)
 	}
-	indexes, buffers, ms := explainUnread(t, pg, tid, r.sql, r.args)
-	pkeys := 0
-	for _, name := range indexes {
-		if name == "messages_pkey" {
-			pkeys++
+	indexes, buffers, ms := explainPlan(t, pg, tid, r.sql, r.args, probePlan...)
+	probes := 0
+	for _, ix := range indexes {
+		if ix.name == "messages_pkey" {
+			probes += ix.loops
 		}
 	}
-	t.Logf("PERF hidden unread: topics=%d lines=%d shared buffers=%d pkey lookups=%d exec=%.2f ms indexes=%v", hiddenUnreadTopics, n, buffers, pkeys, ms, indexes)
-	if pkeys > 1 {
-		t.Fatalf("plan looks hidden lines up on messages_pkey %d times; the archived pass must carry the line", pkeys)
+	t.Logf("PERF hidden unread: topics=%d lines=%d shared buffers=%d pkey probes=%d exec=%.2f ms indexes=%v", hiddenUnreadTopics, n, buffers, probes, ms, indexes)
+	// One probe per archived card is the card itself (the msg_id branch); one
+	// per hidden line is the rejoin E04 removed.
+	if probes > hiddenUnreadTopics {
+		t.Fatalf("plan probes messages_pkey %d times for %d archived cards; the archived pass must carry the line", probes, hiddenUnreadTopics)
 	}
 	if buffers > hiddenUnreadBufferBudget {
 		t.Fatalf("hidden unread touched %d shared buffers, budget %d", buffers, hiddenUnreadBufferBudget)
+	}
+}
+
+// probePlan pins a measured read to index probes: no seq scan of the shared
+// table, no hash or merge join. The planner's statistics are table-wide, so
+// without it the plan, and the buffer count, follow whatever other tenants and
+// dead rows are in messages (SPL-8941). Every join then shows as probes: a
+// rejoin of the hidden lines costs one messages_pkey probe per line.
+var probePlan = []string{"SET LOCAL enable_seqscan = off", "SET LOCAL enable_hashjoin = off", "SET LOCAL enable_mergejoin = off"}
+
+// seedHiddenUnread writes lines messages for tenant: topics of
+// hiddenUnreadLinesPerTopic lines spread over hiddenUnreadChannels channels,
+// each topic's first line archived.
+func seedHiddenUnread(t *testing.T, pg *Postgres, tenant string, now time.Time, lines int) {
+	t.Helper()
+	ctx := context.Background()
+	if err := pg.asOperator(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO messages (tenant_id, msg_id, task_id, channel, ts, from_box, from_id,
+			to_box, to_id, kind, body, msg, env_sig, env, received_at, expires_at, archived_at)
+			SELECT $1,
+				('10000000-0000-4000-8000-' || lpad(to_hex(g), 12, '0'))::uuid,
+				('10000000-0000-4000-8000-' || lpad(to_hex(((g - 1) / $5) * $5 + 1), 12, '0'))::uuid,
+				'hu-' || (((g - 1) / $5) % $6), $2::timestamptz, 'box-a', 'CLE-01', 'box-b', 'HUM-2', 'note', 'b', '{"v":1}', 'sig',
+				convert_to('x', 'UTF8'), $2::timestamptz - (g || ' seconds')::interval, $3::timestamptz,
+				CASE WHEN (g - 1) % $5 = 0 THEN $2::timestamptz ELSE NULL::timestamptz END
+			FROM generate_series(1, $4) g`, tenant, now, now.Add(30*24*time.Hour), lines, hiddenUnreadLinesPerTopic, hiddenUnreadChannels)
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -241,11 +276,31 @@ func TestHiddenUnreadBufferBudget(t *testing.T) {
 // returns every index the plan uses plus the root shared-buffer total.
 func explainUnread(t *testing.T, pg *Postgres, tenant, sql string, args []any) ([]string, int, float64) {
 	t.Helper()
+	used, buffers, ms := explainPlan(t, pg, tenant, sql, args)
+	names := make([]string, 0, len(used))
+	for _, ix := range used {
+		names = append(names, ix.name)
+	}
+	return names, buffers, ms
+}
+
+// planIndex is one plan node's index and how many times it ran.
+type planIndex struct {
+	name  string
+	loops int
+}
+
+// explainPlan is explainUnread with each index node's actual loops, after
+// the SET LOCAL settings given.
+func explainPlan(t *testing.T, pg *Postgres, tenant, sql string, args []any, settings ...string) ([]planIndex, int, float64) {
+	t.Helper()
 	ctx := context.Background()
 	var raw []byte
 	if err := pg.inTenant(ctx, tenant, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = '20s'`); err != nil {
-			return err
+		for _, set := range append([]string{`SET LOCAL statement_timeout = '20s'`}, settings...) {
+			if _, err := tx.Exec(ctx, set); err != nil {
+				return err
+			}
 		}
 		return tx.QueryRow(ctx, `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) `+sql, args...).Scan(&raw)
 	}); err != nil {
@@ -257,24 +312,26 @@ func explainUnread(t *testing.T, pg *Postgres, tenant, sql string, args []any) (
 			SharedRead int               `json:"Shared Read Blocks"`
 			Plans      []json.RawMessage `json:"Plans"`
 			IndexName  string            `json:"Index Name"`
+			Loops      int               `json:"Actual Loops"`
 		} `json:"Plan"`
 		ExecutionTime float64 `json:"Execution Time"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatal(err)
 	}
-	var indexes []string
+	var indexes []planIndex
 	var walk func(node json.RawMessage)
 	walk = func(node json.RawMessage) {
 		var n struct {
 			IndexName string            `json:"Index Name"`
+			Loops     int               `json:"Actual Loops"`
 			Plans     []json.RawMessage `json:"Plans"`
 		}
 		if err := json.Unmarshal(node, &n); err != nil {
 			t.Fatal(err)
 		}
 		if n.IndexName != "" {
-			indexes = append(indexes, n.IndexName)
+			indexes = append(indexes, planIndex{n.IndexName, n.Loops})
 		}
 		for _, c := range n.Plans {
 			walk(c)

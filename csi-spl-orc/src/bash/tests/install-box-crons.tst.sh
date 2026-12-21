@@ -77,7 +77,7 @@ inst() { SNIPPET="PROJ_PATH=$O; do_install_box_crons" in_orc BOX_CRONS_CRONTAB="
 V="$(SNIPPET='spl_run_paths && printf %s "$SPL_VAR_APP_DIR"' in_orc 2>/dev/null)"
 [ -n "$V" ] || fail "1. cannot derive SPL_VAR_APP_DIR for the real-manifest case"
 out="$(SNIPPET='do_install_box_crons' in_orc BOX_CRONS_CRONTAB="$T/fake-crontab" BOX_CRONS_ALLOW_WORKTREE=1 2>&1)"; rc=$?
-[ "$rc" -eq 0 ] && [ "$(grep -c '^  +.* # csi-spl:box-cron:[a-z0-9-]*$' <<<"$out")" = 70 ] \
+[ "$rc" -eq 0 ] && [ "$(grep -c '^  +.* # csi-spl:box-cron:[a-z0-9-]*$' <<<"$out")" = 71 ] \
   && grep -q "^  +2-59/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/claude-account-moves/claude-account-moves.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/claude-account-moves-cron.sh' >> '$V/claude-account-moves/cron.log' 2>&1 # csi-spl:box-cron:claude-account-moves$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/claude-account-moves-cron.sh" ] \
   && grep -q "^  +\* \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/agy-cred-sync/agy-cred-sync.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/agy-cred-sync-cron.sh' >> '$V/agy-cred-sync/cron.log' 2>&1 # csi-spl:box-cron:agy-cred-sync$" <<<"$out" \
@@ -157,15 +157,15 @@ out="$(SNIPPET='do_install_box_crons' in_orc BOX_CRONS_CRONTAB="$T/fake-crontab"
   && [ -x "$PROJ_ROOT/src/bash/scripts/topic-prio-sync-cron.sh" ] \
   && grep -q "^  +\*/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/review-verify/review-verify.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/review-verify-cron.sh' >> '$V/review-verify/cron.log' 2>&1 # csi-spl:box-cron:review-verify$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/review-verify-cron.sh" ] \
-  && pass "1. the real manifest plans C1..C4, the daily msg-unreadable run, the nightly box state backup, the CI red note, the login self-heal, the every-agent rotation, the uplink probe, the hourly qas CI accept, the hourly owner digest, the hourly landed-fix close, the weekly issue key rate, the GC agent start, the reverse tunnel, the token burn collector, the 5-min topic status card, the daily exchange rates fetch and the weekly tax index sync (spec 143 S5, SPL-6899) and the every-minute push orphan check, the half-hourly restore drill red note and the 5-min second login sync and the every-minute box file follower (spec 160 B1) and the 5-min weekly limit alert (SPL-3849) and the 5-min archived-discussion seat free (SPL-3983) and the every-minute paused-discussion seat free (spec 179 B5) and the 2-min lane self-check (spec 179 11, SPL-7331) and the 15-min night zombie-topic sweep (spec 166 B6) and the 15-min night reflection (spec 166 B8) and the every-minute agent steps log (SPL-4693) and the every-minute box link 7-min watcher (SPL-4816) and the half-hourly Outlook sync tick (SPL-5784) and the 5-min discussion priority sync (SPL-4813) and the hourly event-log reader (spec 162 T7, SPL-5882) and the hourly prompts-sys export tick (SPL-7088) and the daily box OS check (SPL-7330) and the every-minute CPU guard (SPL-7426) and the daily agent model audit (SPL-7759) and the 5-min review-line verifier (spec 206 R05, SPL-7812) and the every-minute agy login push (SPL-7877) and the every-minute grok login push (SPL-8611) and the two 5-min Auth Replicator rows (SPL-7854) and the 5-min Claude account moves (SPL-8389) and the 5-min main checkout fast-forward (SPL-8010) and the every-minute lane rebase tick (SPL-8237) from this checkout (the reliability round rows: reliability-checks-cron.tst.sh)" || fail "1. real manifest (rc $rc: $out)"
+  && pass "1. the real manifest plans C1..C4, the daily msg-unreadable run, the nightly box state backup, the CI red note, the login self-heal, the every-agent rotation, the uplink probe, the hourly qas CI accept, the hourly owner digest, the hourly landed-fix close, the weekly issue key rate, the GC agent start, the reverse tunnel, the token burn collector, the 5-min topic status card, the daily exchange rates fetch and the weekly tax index sync (spec 143 S5, SPL-6899) and the every-minute push orphan check, the half-hourly restore drill red note and the 5-min second login sync and the every-minute box file follower (spec 160 B1) and the 5-min weekly limit alert (SPL-3849) and the 5-min archived-discussion seat free (SPL-3983) and the every-minute paused-discussion seat free (spec 179 B5) and the 2-min lane self-check (spec 179 11, SPL-7331) and the 15-min night zombie-topic sweep (spec 166 B6) and the 15-min night reflection (spec 166 B8) and the every-minute agent steps log (SPL-4693) and the every-minute box link 7-min watcher (SPL-4816) and the half-hourly Outlook sync tick (SPL-5784) and the 5-min discussion priority sync (SPL-4813) and the hourly event-log reader (spec 162 T7, SPL-5882) and the hourly prompts-sys export tick (SPL-7088) and the daily box OS check (SPL-7330) and the every-minute CPU guard (SPL-7426) and the daily agent model audit (SPL-7759) and the 5-min review-line verifier (spec 206 R05, SPL-7812) and the every-minute agy login push (SPL-7877) and the every-minute grok login push (SPL-8611) and the two 5-min Auth Replicator rows (SPL-7854) and the 5-min Claude account moves (SPL-8389) and the 5-min main checkout fast-forward (SPL-8010) and the every-minute lane rebase tick (SPL-8237) and the Monday cost check poke (SPL-8833) from this checkout (the reliability round rows: reliability-checks-cron.tst.sh)" || fail "1. real manifest (rc $rc: $out)"
 
 out="$(inst)"; rc=$?
-[ "$rc" -eq 0 ] && [ "$(grep -c '^  +' <<<"$out")" = 71 ] && [ "$(grep -c "^  -.*$E" <<<"$out")" = 6 ] \
-  && pass "2. the dry run prints the diff: +70 tagged, -6 engine lines" || fail "2. dry-run diff (rc $rc: $out)"
+[ "$rc" -eq 0 ] && [ "$(grep -c '^  +' <<<"$out")" = 72 ] && [ "$(grep -c "^  -.*$E" <<<"$out")" = 6 ] \
+  && pass "2. the dry run prints the diff: +71 tagged, -6 engine lines" || fail "2. dry-run diff (rc $rc: $out)"
 cmp -s "$CT" "$T/crontab.orig" && pass "2. ...and changes nothing" || fail "2. the dry run wrote the crontab"
 
 out="$(inst DRY_RUN=0)"; rc=$?
-[ "$rc" -eq 0 ] && [ "$(grep -c ' # csi-spl:box-cron:[a-z0-9-]*$' "$CT")" = 70 ] && pass "3. DRY_RUN=0 adds seventy tagged lines" || fail "3. tagged ($out; $(cat "$CT"))"
+[ "$rc" -eq 0 ] && [ "$(grep -c ' # csi-spl:box-cron:[a-z0-9-]*$' "$CT")" = 71 ] && pass "3. DRY_RUN=0 adds seventy-one tagged lines" || fail "3. tagged ($out; $(cat "$CT"))"
 [ "$(grep -v ' # csi-spl:box-cron:[a-z0-9-]*$' "$CT" | grep -c "$E/" )" = 1 ] && grep -q 'dotfiles/scripts/wifi-up.sh' "$CT" \
   && pass "3. ...no engine job left but the unlisted one" || fail "3. engine lines left: $(grep "$E/" "$CT")"
 cmp -s <(grep -v ' # csi-spl:box-cron:[a-z0-9-]*$' "$CT") "$T/crontab.kept" && pass "3. ...every other line kept, in order" || fail "3. other lines changed"
@@ -386,7 +386,7 @@ want_11h=$'desk#1|a # b|tag#1|desk#1|a # b|desk#1|paused-seats-free|\ndesk#1|a #
 # none of the role rows and says SKIP for each, keeps a line of one already
 # there, and check does not call them missing; BOX_CRONS_ONLY still installs
 # cpu-guard (SPL-7524); box.env BOX_CRONS_ROLES=finance takes tax-sync only.
-ROLE_ROWS="graft-index-refresh graft-index-final box-state-backup topic-prio-sync issue-key-rate reverse-tunnel tax-sync outlook-import cpu-guard agent-steps-log evlog-read orch-watch seat-wake-3a2fc7b5-csi229 seat-wake-3a2fc7b5-csi230 seat-wake-3a2fc7b5-csi226-228 seat-wake-3a2fc7b5-csi225"
+ROLE_ROWS="graft-index-refresh graft-index-final box-state-backup topic-prio-sync issue-key-rate reverse-tunnel tax-sync outlook-import cpu-guard agent-steps-log evlog-read orch-watch seat-wake-3a2fc7b5-csi229 seat-wake-3a2fc7b5-csi230 seat-wake-3a2fc7b5-csi226-228 seat-wake-3a2fc7b5-csi225 cost-check-poke"
 cp "$T/crontab.orig" "$CT"
 out="$(inst BOX_CRONS_ROLES=)"; rc=$?
 bad=""; for r in $ROLE_ROWS; do
@@ -394,7 +394,7 @@ bad=""; for r in $ROLE_ROWS; do
   grep -q "^SKIP box-cron:$r (roles [a-z-]*; this box's BOX_CRONS_ROLES: none): not this box's row" <<<"$out" || bad+=" noskip:$r"
 done
 [ "$rc" -eq 0 ] && [ -z "$bad" ] && grep -q '^  +.* # csi-spl:box-cron:ci-red-note$' <<<"$out" \
-  && pass "12a. a box with no roles: a plain install plans none of the 16 role rows (one SKIP each), the plain rows still" \
+  && pass "12a. a box with no roles: a plain install plans none of the 17 role rows (one SKIP each), the plain rows still" \
   || fail "12a. roles install (rc $rc:$bad)"
 cp "$T/crontab.orig" "$CT"; echo "43 5 * * 3 /bin/bash '/x/tax-sync-cron.sh' >> '/x/cron.log' 2>&1 # csi-spl:box-cron:tax-sync" >>"$CT"
 out="$(inst BOX_CRONS_ROLES= DRY_RUN=0)"; rc=$?
@@ -500,6 +500,58 @@ out="$(SEND_RC=6 wake "$T229")"; rc=$?
 [ "$rc" = 0 ] && grep -q 'SENT 2026-12-22T18:55Z .*(send rc 6)' <<<"$out" && [ -e "$SB/state/2026-12-22T18:55Z-c-115-3a2fc7b5.sent" ] \
   && out="$(SEND_RC=6 wake $((T229 + 3600)))" && [ "$(calls)" = 3 ] \
   && pass "13m. spool-send.sh rc 6 (delivered, poke refused) marks it (rc 0); the next hour sends no duplicate" || fail "13m. rc 6 (rc $rc: calls $(calls): $out)"
+
+
+# 14. SPL-8833: the cost-check-poke row (role finance: the box that keeps the
+# owner's books, 12e) wakes seat c-077 every Monday 05:00Z to run the weekly
+# cost check C1 (owner HUM-10, csitea #laskut 76bdacd9, answer 4a9dbf8a). The
+# row: its schedule spans 05:00Z on a Monday at a box clock of UTC+0..+2, a
+# finance box plans the exact crontab line. The script, on a stub send and a
+# fixture box: Monday 05:00Z ONE send, exactly the brief's command; the other
+# triggers (06Z, 07Z) and another weekday nothing; a failed send rc 1,
+# spool-send.sh 5/6/7 (delivered, poke skipped) rc 0; no box tag refused.
+rows14="$(awk -F'|' '!/^[[:space:]]*(#|$)/ {for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i); if ($1 == "cost-check-poke") print $1 "|" $2 "|" $3 "|" $4 "|" $5 "|" $6 "|" $7}' "$MAN")"
+[ "$rows14" = "cost-check-poke|0 5-7 * * 1|src/bash/scripts/cost-check-poke-cron.sh|cost-check-poke/cron.log|||finance" ] \
+  && [ -x "$PROJ_ROOT/src/bash/scripts/cost-check-poke-cron.sh" ] \
+  && pass "14a. the cost-check-poke row: Mondays 0 5-7, the script, role finance only" || fail "14a. row (got: $rows14)"
+bad=""
+for at in 2026-12-28T05:00Z 2027-06-28T05:00Z; do
+  for off in 0 1 2; do
+    read -r lm lh lw < <(TZ="Etc/GMT-$off" date -d "$at" '+%-M %-H %u')
+    [ "$lm" = 0 ] && [ "$lw" = 1 ] && ((lh >= 5 && lh <= 7)) || bad+=" $at@UTC+$off"
+  done
+done
+[ -z "$bad" ] && pass "14b. the row fires at Monday 05:00Z on a box clock of UTC+0, +1 or +2 (winter and summer)" || fail "14b. schedule misses:$bad"
+cp "$T/crontab.orig" "$CT"
+out="$(inst BOX_CRONS_ROLES=finance)"; rc=$?
+[ "$rc" = 0 ] && grep -qxF "  +0 5-7 * * 1 $O/src/bash/scripts/cron-no-stack.sh $T/state/cost-check-poke/cost-check-poke.cron.lock /bin/bash '$O/src/bash/scripts/cost-check-poke-cron.sh' >> '$T/state/cost-check-poke/cron.log' 2>&1 # csi-spl:box-cron:cost-check-poke" <<<"$out" \
+  && pass "14c. a finance box plans the exact cost-check-poke crontab line" || fail "14c. plan (rc $rc: $(grep cost-check-poke <<<"$out"))"
+
+SB="$T/poke14"; mkdir -p "$SB/spool/dispatch"
+printf 'LEASE_ORCH=c-001\n' >"$SB/spool/dispatch/lease.conf"
+printf 'SPOOL_BOX_TAG=box-a # box-local\n' >"$SB/box.env"
+printf '#!/bin/bash\necho call >>%q\nprintf "%%s\\n" "$@" >>%q\nexit "${SEND_RC:-0}"\n' "$SB/calls" "$SB/args" >"$SB/send"
+poke() { env -u SPOOL_BOX_TAG -u COST_CHECK_POKE_FROM COST_CHECK_POKE_NOW="$(date -u -d "$1" +%s)" COST_CHECK_POKE_ALLOW_WORKTREE=1 COST_CHECK_POKE_SEND_BIN="$SB/send" \
+  SPOOL_ROOT="$SB/spool" SPOOL_BOX_ENV="${BOXENV14:-$SB/box.env}" bash "$PROJ_ROOT/src/bash/scripts/cost-check-poke-cron.sh" 2>&1; }
+pcalls() { grep -c call "$SB/calls" 2>/dev/null || echo 0; }
+out="$(poke 2026-12-28T05:00Z)"; rc=$?
+printf '%s\n' --from c-001 --to c-077@box-a --kind task --task dd708965-794a-582e-a45b-ac995f5364b8 --body "run C1 for last week per doc fc2f4260" >"$SB/want"
+[ "$rc" = 0 ] && [ "$(pcalls)" = 1 ] && cmp -s "$SB/args" "$SB/want" \
+  && pass "14d. Monday 05:00Z: ONE send, --from role seat 1 --to c-077@<this box> --kind task --task dd708965-... --body run C1 for last week per doc fc2f4260" \
+  || fail "14d. send (rc $rc: $out; args: $(cat "$SB/args" 2>/dev/null))"
+for at in 2026-12-28T06:00Z 2026-12-28T07:00Z 2026-12-29T05:00Z; do out+="$(poke "$at")"$'\n'; done
+[ "$(pcalls)" = 1 ] && [ "$(grep -c 'OK not Monday 05Z' <<<"$out")" = 3 ] \
+  && pass "14e. the row's other triggers (06Z, 07Z) and a Tuesday 05Z: nothing sent" || fail "14e. extra sends (calls $(pcalls): $out)"
+out="$(SEND_RC=13 poke 2026-12-28T05:00Z)"; rc=$?
+[ "$rc" = 1 ] && grep -q 'FAIL --to c-077@box-a: spool-send.sh rc 13' <<<"$out" \
+  && pass "14f. a failed send: FAIL line, rc 1" || fail "14f. fail (rc $rc: $out)"
+out="$(SEND_RC=6 poke 2026-12-28T05:00Z)"; rc=$?
+[ "$rc" = 0 ] && grep -q 'SENT .*(send rc 6)' <<<"$out" \
+  && pass "14g. spool-send.sh rc 6 (delivered, poke refused): SENT, rc 0" || fail "14g. rc 6 (rc $rc: $out)"
+: >"$SB/nobox.env"
+out="$(BOXENV14="$SB/nobox.env" poke 2026-12-28T05:00Z)"; rc=$?
+[ "$rc" = 2 ] && [ "$(pcalls)" = 3 ] && grep -q 'FATAL no SPOOL_BOX_TAG' <<<"$out" \
+  && pass "14h. no SPOOL_BOX_TAG in box.env: refused (rc 2), nothing sent" || fail "14h. no tag (rc $rc: $out)"
 
 echo "install-box-crons: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

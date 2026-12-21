@@ -162,3 +162,7 @@ seat-wake-3a2fc7b5-csi229     | 55 18-20 22 12 * | src/bash/scripts/seat-wake-cr
 seat-wake-3a2fc7b5-csi230     | 53 15-17 24 12 * | src/bash/scripts/seat-wake-cron.sh | seat-wake/cron.log | | | home
 seat-wake-3a2fc7b5-csi226-228 | 15 12-14 26 12 * | src/bash/scripts/seat-wake-cron.sh | seat-wake/cron.log | | | home
 seat-wake-3a2fc7b5-csi225     | 37 6-8 27 12 *   | src/bash/scripts/seat-wake-cron.sh | seat-wake/cron.log | | | home
+# SPL-8833 (owner HUM-10, csitea #laskut 76bdacd9, answer 4a9dbf8a): every Monday 05:00Z wake seat c-077 to run the weekly
+# cost check C1 (doc fc2f4260). Cron reads the box clock: the hours span 05:00Z at a box offset of UTC+0..+2 and the
+# script sends only in the UTC hour 05. Role finance: the box whose seat keeps the owner's books.
+cost-check-poke    | 0 5-7 * * 1        | src/bash/scripts/cost-check-poke-cron.sh | cost-check-poke/cron.log | | | finance

@@ -56,7 +56,8 @@ How the holder runs it:
   follow-up.
 - The review line check still refuses a `ran:` with no test, so the CODE
   seat runs at least one test; the other brief-named tests go in `read:` as
-  `NOT RUN <test>: TESTS half` (check [12] reads that form).
+  `NOT RUN <test>: TESTS half, <pair slug>` (check [12] reads that form; for
+  e2e files see section 5).
 
 ## 4. Tests
 
@@ -69,3 +70,35 @@ How the holder runs it:
 - `csi-spl-orc/src/bash/features/spawn-agents/tests/test-seed-review-scope.sh`
   case 6: the CODE and TESTS seeds of claude, grok and agy carry the split
   rule once, a one-seat review none.
+- `csi-spl-orc/src/bash/tests/spl-review-line-check.tst.sh` case 24 and
+  `spl-review-go.tst.sh` case 56b: section 5.
+
+## 5. Who runs the e2e files of a web UI change (SPL-8794)
+
+`do_spl_review_line_check` asks for every e2e file the pre-push map selects
+for the sha. Until SPL-8794 it asked the CODE seat too, so a clean CODE PASS
+was refused (rc 3) and `do_spl_review_go` held it (rc 8): a-658 on SPL-8658
+(msg f594c62c), a-709 on SPL-8739.
+
+1. **The CODE half may leave a selected file to the TESTS half.** Its `read:`
+   says so per file: `NOT RUN tests/e2e/<file>: TESTS half, <pair slug>`; a
+   comma list before the colon is fine. The check prints `E2E-HALF <file>`
+   and passes. A file with no such entry is still `MISSING e2e`, rc 3.
+2. **Who is the CODE half.** The reviewer's brief on this box
+   (`<spool root>/<id>/lifetime/brief.md`, when it names the sha) decides:
+   only `Review-Half: CODE`, with the line's slug as its `Review-Pair:`, may
+   leave a file out. A one-seat brief or a TESTS half may not: rc 3. With no
+   such brief here (another box, a reused id) the line's own word is taken,
+   with a `NOTE`; point 4 still guards the GO.
+3. **Everything else is unchanged in both halves.** `ran:` names at least one
+   test, and a name in `ran:` that no command in the log ran is `MISSING`: a
+   `NOT RUN` entry never excuses a run the line claims. Other brief-named
+   tests are read by check [12], which already took the `NOT RUN` form.
+4. **The GO proves that the pair together ran every selected file.** Check
+   [10] of `do_spl_review_go` waits (rc 10) on a PASS that left e2e files
+   out until another verified PASS for the same author and sha, one that left
+   none out, is logged. That seat's own line check saw every selected file in
+   its log. Each PASS that left files out is logged as `E2E-HALF <ts> <msg_id>
+   <sha>`, so two CODE halves never prove each other. The TESTS PASS that
+   comes second sends the GO. The FAIL rule and the wait for a second seat
+   (section 2) are unchanged.

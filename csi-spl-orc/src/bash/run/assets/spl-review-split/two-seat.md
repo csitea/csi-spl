@@ -12,9 +12,12 @@ two cross-vendor R7 seats at once, and the work is split. This change:
   within the issue's scope: correctness, the scope, the docs, the commit
   rules. `ran:` names at least one test you ran on head (the review line
   check refuses a `ran:` with none); each other test the author brief names
-  goes in `read:` as `NOT RUN <test>: TESTS half, {{OTHER_SLUG}}`.
+  goes in `read:` as `NOT RUN <test>: TESTS half, {{OTHER_SLUG}}`. On a web
+  UI change do the same for each e2e file the line check selects, by its path
+  (`NOT RUN tests/e2e/<file>: TESTS half, {{OTHER_SLUG}}`).
 - TESTS: run every test the author brief names and the module suites of the
-  touched files on head, and each red control twice: red on origin/master,
+  touched files on head, every e2e file the line check selects (the GO waits
+  for that run), and each red control twice: red on origin/master,
   green on head. Judge whether the tests cover the change. `read:` gives
   each run's counts.
 - The GO: each seat sends its own R7 line. GO when one seat's PASS stands

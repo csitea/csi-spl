@@ -363,6 +363,12 @@
 #        FAIL) -> GO; the FAIL seat's later PASS on the sha -> GO; controls:
 #        a one-seat brief (no Review-Half:) with another seat's FAIL -> GO,
 #        today's rule; a FAIL on another sha holds nothing
+#    56b. the pair TOGETHER ran every selected e2e file (SPL-8794), on a WUI
+#        sha: RED CONTROL the CODE half leaving the file to the TESTS seat,
+#        after that seat's verified PASS that ran it -> GO (master: rc 8);
+#        CODE first -> rc 10 and an E2E-HALF row (master: rc 8), the TESTS
+#        PASS then GOes; two CODE halves never prove each other -> rc 10;
+#        a TESTS half or a ONE-seat review missing the file -> rc 8
 #    57. cross-box reviewer's own slug (SPL-8592): a reviewer on another box
 #        (no local lifetime brief, identity or worktree) whose PASS is for a
 #        one-seat brief in dispatch/briefs/: RED CONTROL (rc 10 naming its
@@ -2948,6 +2954,50 @@ for c in "a one-seat brief (no Review-Half:), today's rule|reset; other 20261028
   run REVIEW_GO_MSG="$f"; rc=$?
   (( rc == 0 && $(gos) == 1 )) && pass "56. control: ${c%%|*} with another seat's FAIL -> GO" || fail "56. ${c%%|*} rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
 done
+
+# --- 56b. the pair together ran every selected e2e file (SPL-8794) ------------------------------------------
+W56="$T/w56"; "${G[@]}" clone -q "$T/origin.git" "$W56" 2>/dev/null
+mkdir -p "$W56/csi-spl-wui/src/components" "$W56/csi-spl-wui/tests/e2e"
+printf '<template><div data-testid="foo-pane-root"/></template>\n' >"$W56/csi-spl-wui/src/components/FooPane.vue"
+printf "await page.waitForSelector('[data-testid=\"foo-pane-root\"]')\n" >"$W56/csi-spl-wui/tests/e2e/foo-pane.test.mjs"
+"${G[@]}" -C "$W56" add csi-spl-wui; "${G[@]}" -C "$W56" commit -qm wui
+"${G[@]}" -C "$W56" push -q origin HEAD:refs/heads/review/w56
+SHA0="$SHA"; SHA="$("${G[@]}" -C "$W56" rev-parse HEAD)"
+E56="node run-e2e-tests.mjs tests/e2e/foo-pane.test.mjs" U56="bash csi-spl-orc/src/bash/tests/foo.tst.sh"
+# seat56 <id> <HALF or -> <pair slug> <command>: a placed seat of the WUI sha and its log
+seat56() {
+  rbrief "$1" "c-222@boxa (claude), SPL-1" "${SHA:0:12}"; sed -i 's#review/c002-x#review/w56#' "$S/$1/lifetime/brief.md"
+  [[ "$2" == - ]] || half "$1" "$2" "$3"
+  rlog "$1" "$4"
+}
+code56() { line "$1" "$2" PASS "$U56" | sed 's#0 failures |#0 failures; NOT RUN tests/e2e/foo-pane.test.mjs: TESTS half, c003-x-tests-r7 |#'; }
+go56() { f=$(msg "$1" "$2@boxa" "$3" "$4"); run REVIEW_GO_MSG="$f" REVIEW_GO_REPO="$W56"; rc=$?; }
+reset; seat56 g-111 CODE c003-x-tests-r7 "$U56"; seat56 a-333 TESTS c003-x-r7 "$E56"
+go56 20261028T115800Z g-111 "$(code56 g-111 grok)" 56b00000-0000-4000-8000-000000000001
+(( rc == 10 && $(gos) == 0 && $(waits) == 1 )) && grep -q "^E2E-HALF [^ ]* 56b00000-0000-4000-8000-000000000001 $SHA$" "$LOG" &&
+  grep -q 'no verified PASS that ran them is in' "$T/s/sent.log" &&
+  pass "56b. RED CONTROL: the CODE half first, nobody ran the e2e yet -> rc 10, no GO (was rc 8)" ||
+  fail "56b. code first rc=$rc gos=$(gos) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"
+go56 20261028T115900Z a-333 "$(line a-333 agy PASS "$E56")" 56b00000-0000-4000-8000-000000000002
+(( rc == 0 && $(gos) == 1 )) && pass "56b. then the TESTS half's PASS that ran the file -> the one GO" ||
+  fail "56b. tests second rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+reset; seat56 g-111 CODE c003-x-tests-r7 "$U56"
+printf 'WAIT 2026-10-28T11:58:00Z 56b00000-0000-4000-8000-000000000003 %s c-222 a-333 %s c003-x-tests-r7\n' "$TASK" "$SHA" >>"$LOG"
+go56 20261028T115900Z g-111 "$(code56 g-111 grok)" 56b00000-0000-4000-8000-000000000004
+(( rc == 0 && $(gos) == 1 )) && pass "56b. RED CONTROL: the CODE half after the TESTS seat's verified PASS -> GO (was rc 8)" ||
+  fail "56b. code second rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+reset; seat56 g-111 CODE c003-x-tests-r7 "$U56"; seat56 a-333 CODE c003-x-tests-r7 "$U56"
+go56 20261028T115800Z g-111 "$(code56 g-111 grok)" 56b00000-0000-4000-8000-000000000005
+go56 20261028T115900Z a-333 "$(code56 a-333 agy)" 56b00000-0000-4000-8000-000000000006
+(( rc == 10 && $(gos) == 0 && $(waits) == 2 )) && pass "56b. RED CONTROL: two halves that both left the file out never prove each other -> rc 10, no GO" ||
+  fail "56b. two code rc=$rc gos=$(gos) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"
+for c in "a TESTS half|TESTS" "a ONE-seat review|-"; do
+  reset; seat56 g-111 "${c#*|}" c003-x-r7 "$U56"
+  go56 20261028T115900Z g-111 "$(code56 g-111 grok)" 56b00000-0000-4000-8000-000000000007
+  (( rc == 8 && $(gos) == 0 )) && pass "56b. control: ${c%%|*} missing the e2e file -> rc 8, no GO" ||
+    fail "56b. ${c%%|*} rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+done
+SHA="$SHA0"
 
 # --- 57. cross-box reviewer's own slug: its own brief is never its sibling (SPL-8592) --------------------
 # a-333@boxb reviewed $SHA for c-222@boxa; boxa holds dispatch/briefs/a003-spl8475-agy-reviewer.md,

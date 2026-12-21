@@ -142,6 +142,15 @@
 #      System or Human turn, the Assistant's prose, a Function output, or a
 #      quoted turn header out of sequence inside an output -> MISSING each,
 #      exit 3; a `compaction/` beside another vendor's journal is not read
+#  24. the CODE seat of a two-seat review leaves the e2e files to the TESTS
+#      seat (SPL-8794; a-709's PASS on SPL-8739 was held). Red controls (old:
+#      MISSING e2e, exit 3): `NOT RUN tests/e2e/<f>: TESTS half, <slug>` in
+#      read:, alone and in a-709's comma list, with a `Review-Half: CODE`
+#      brief -> E2E-HALF, exit 0; no brief of this sha, and box-b's syntax
+#      check -> exit 0 with a NOTE. Controls, all still exit 3: no NOT RUN
+#      entry, no slug, a tests/unit/ path, one of two files left out, a
+#      ONE-seat brief, a TESTS-half brief, a slug that is not the brief's
+#      Review-Pair:; a ran: name the log lacks stays MISSING
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -826,6 +835,53 @@ printf '%s\n' '{"input":{"command":"spool recv"}}' >"$O23/j.jsonl"
 out="$(chk REVIEW_LINE="$(line "bash $TST" "$O23/j.jsonl")")"; rc=$?
 [[ $rc -eq 3 && "$out" == *"MISSING git-prune-round-branches.tst.sh"* ]] \
   && pass "23. control: compaction/ beside another vendor's journal is not read -> MISSING" || fail "23. other vendor (rc $rc: $out)"
+
+# 24. the CODE half of a two-seat review (SPL-8794) ------------------------------
+J24="$T/j24.jsonl"; B24="$T/m-159/lifetime"; mkdir -p "$B24"
+printf '%s\n' '{"input":{"command":"node --test tests/unit/bar.test.mjs"}}' >"$J24"
+# b24 <sha> [header lines]: the reviewer's brief; l24 <read: tail> [box] [ran:]: its line on the WUI commit
+b24() { printf '# Lane brief: R7\nHead: %s (branch origin/review/x)\n%b' "$1" "${2:-}" >"$B24/brief.md"; }
+l24() { echo "review: m-159@${2:-box-a} mistral PASS $W12 ran: ${3:-node --test tests/unit/bar.test.mjs} | read: 9 PASS; $1 | log: m-159@${2:-box-a}:$J24"; }
+c24() { out="$(chk REVIEW_LINE_REPO="$R" "$@")"; rc=$?; }
+CODE24='Review-Half: CODE\nReview-Pair: x-tests-r7\n' N24='NOT RUN tests/e2e/foo-pane.test.mjs: TESTS half, x-tests-r7'
+b24 "$W12" "$CODE24"
+for r24 in "$N24" "NOT RUN tests/e2e/foo-pane.test.mjs, pnpm run typecheck, red controls: TESTS half, x-tests-r7" \
+           "NOT RUN bar.tst.sh: TESTS half, x-tests-r7; NOT RUN csi-spl-wui/tests/e2e/foo-pane.test.mjs: TESTS half, x-tests-r7."; do
+  c24 REVIEW_LINE="$(l24 "$r24")"
+  [[ $rc -eq 0 && "$out" == *"E2E-HALF foo-pane.test.mjs"*"x-tests-r7"* && "$out" == *"OK 1 of 1"* && "$out" != *MISSING* ]] \
+    && pass "24. RED CONTROL: a CODE half, read: '${r24:0:60}...' -> E2E-HALF, exit 0 (was MISSING e2e, exit 3)" || fail "24. code half '$r24' (rc $rc: $out)"
+done
+for r24 in "no entry|clean" "no slug|NOT RUN tests/e2e/foo-pane.test.mjs: TESTS half" "another reason|NOT RUN tests/e2e/foo-pane.test.mjs: no Chrome here" \
+           "a tests/unit/ path|NOT RUN tests/unit/foo-pane.test.mjs: TESTS half, x-tests-r7" "another e2e file|NOT RUN tests/e2e/other.test.mjs: TESTS half, x-tests-r7" \
+           "a slug that is not the Review-Pair:|NOT RUN tests/e2e/foo-pane.test.mjs: TESTS half, y-tests-r7"; do
+  c24 REVIEW_LINE="$(l24 "${r24#*|}")"
+  [[ $rc -eq 3 && "$out" == *"MISSING e2e foo-pane.test.mjs"* ]] \
+    && pass "24. control: a CODE half with ${r24%%|*} -> MISSING e2e, exit 3" || fail "24. ${r24%%|*} (rc $rc: $out)"
+done
+for r24 in "a ONE-seat brief|" "a TESTS-half brief|Review-Half: TESTS\nReview-Pair: x-tests-r7\n"; do
+  b24 "$W12" "${r24#*|}"; c24 REVIEW_LINE="$(l24 "$N24")"
+  [[ $rc -eq 3 && "$out" == *"MISSING e2e foo-pane.test.mjs"* && "$out" == *"'TESTS half' is refused"* ]] \
+    && pass "24. control: ${r24%%|*} cannot leave an e2e file out -> MISSING e2e, exit 3" || fail "24. ${r24%%|*} (rc $rc: $out)"
+done
+b24 0123456789abcdef; c24 REVIEW_LINE="$(l24 "$N24")"
+[[ $rc -eq 0 && "$out" == *"NOTE no brief of the reviewer naming"* && "$out" == *"E2E-HALF foo-pane.test.mjs"* ]] \
+  && pass "24. RED CONTROL: the id's brief is another review's: the line's word, with a NOTE -> exit 0" || fail "24. other brief (rc $rc: $out)"
+c24 REVIEW_LINE_SYNTAX=1 REVIEW_LINE="$(l24 "$N24" box-b)"
+[[ $rc -eq 0 && "$out" == *"SYNTAX OK"* && "$out" == *"E2E-HALF foo-pane.test.mjs"* ]] \
+  && pass "24. RED CONTROL: the same from box-b, REVIEW_LINE_SYNTAX=1 -> SYNTAX OK" || fail "24. syntax (rc $rc: $out)"
+c24 REVIEW_LINE_SYNTAX=1 REVIEW_LINE="$(l24 clean box-b)"
+[[ $rc -eq 1 && "$out" == "SYNTAX FAIL"*"MISSING e2e foo-pane.test.mjs"* ]] \
+  && pass "24. control: box-b with no NOT RUN entry -> SYNTAX FAIL" || fail "24. syntax control (rc $rc: $out)"
+b24 "$W12" "$CODE24"; c24 REVIEW_LINE="$(l24 "$N24" box-a "node --test tests/unit/bar.test.mjs; bash qux.tst.sh")"
+[[ $rc -eq 3 && "$out" == *"MISSING qux.tst.sh"* ]] \
+  && pass "24. control: a ran: name the CODE seat's log lacks -> MISSING, exit 3" || fail "24. false ran (rc $rc: $out)"
+g checkout -qb two24 "$W12"; sed -i 's/other-root/foo-pane-root/' "$R/csi-spl-wui/tests/e2e/other.test.mjs"
+sed -i 's/class="b"/class="c"/' "$R/csi-spl-wui/src/components/FooPane.vue"; g commit -qam two
+S24="$(git -C "$R" rev-parse HEAD)"; b24 "$S24" "$CODE24"
+L24="$(l24 "NOT RUN tests/e2e/other.test.mjs: TESTS half, x-tests-r7")"; c24 REVIEW_LINE="${L24/ $W12 / $S24 }"
+[[ $rc -eq 3 && "$out" == *"E2E-HALF other.test.mjs"* && "$out" == *"MISSING e2e foo-pane.test.mjs"* ]] \
+  && pass "24. control: two files selected, one entry -> the other is MISSING e2e, exit 3" || fail "24. per file (rc $rc: $out)"
+rm -rf "${T:?}/m-159"
 
 echo "spl-review-line-check: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

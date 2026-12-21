@@ -105,7 +105,17 @@
 # @description (`SYNTAX FAIL` with REVIEW_LINE_SYNTAX=1 for a log elsewhere); the
 # @description path is a whole word (SPL-7010: not `.test.mjs.bak`, `.mjsx`,
 # @description `my.tests/e2e/`), and the log must hold that path, not only its
-# @description basename (a bare-basename ran: entry keeps the basename rule). A
+# @description basename (a bare-basename ran: entry keeps the basename rule). The
+# @description CODE seat of a two-seat review (SPL-8794, spec 206
+# @description two-reviewer-split.md section 5) leaves them to the TESTS seat: a
+# @description selected file its read: names as `NOT RUN tests/e2e/<file>: TESTS
+# @description half, <pair slug>` (or in a comma list before that colon) is
+# @description printed as `E2E-HALF <file> ...`, not MISSING. The reviewer's
+# @description brief here decides the half when it names the sha: only
+# @description `Review-Half: CODE` with that slug as its Review-Pair: is let
+# @description through. No such brief: the line's word is taken, with a NOTE;
+# @description do_spl_review_go still wants the pair's full run. A name in ran:
+# @description that no command ran is MISSING in either half. A
 # @description sha that is no commit in the repo is void (rulebook 2.7.4):
 # @description FATAL, exit 1 (`SYNTAX FAIL` on the syntax path).
 # @description <master> is origin's master as `git ls-remote origin` reads it
@@ -149,7 +159,7 @@ do_spl_review_line_check() {
   names="$(_spl_review_line_names "$ran")"
   local e2e=0
   if [[ -n "$(_spl_review_line_tests "$names")" ]]; then
-    _spl_review_line_e2e "$line"
+    _spl_review_line_e2e "$line" "${SPOOL_ROOT:-/var/spool-hub}/$rid/lifetime/brief.md"
     case $? in 0) ;; 1) e2e=3 ;; *) return 1 ;; esac
   else
     _spl_review_line_docs_only "$line" ||
@@ -206,9 +216,11 @@ _spl_review_line_read() {
 # name by a `tests/e2e/<file>` path (SPL-6978: a bare basename let
 # tests/unit/<file> stand in for the e2e file); rc 1 when one is missing, rc 2
 # with a FATAL when the sha is no commit in the repo (or the map is gone),
-# else 0 (no WUI change, no sha in the line: nothing asked).
+# else 0 (no WUI change, no sha in the line: nothing asked). A file left to the
+# TESTS seat (_spl_review_line_half_ok, given the [reviewer's brief]) is
+# printed as E2E-HALF instead.
 _spl_review_line_e2e() {
-  local sha want f miss=0 ran ranE2e
+  local sha want f miss=0 ran ranE2e half slug
   [[ "$1" =~ \ (PASS|FAIL)\ ([0-9a-f]{7,40})\  ]] || return 0
   sha="${BASH_REMATCH[2]}"
   want="$(_spl_review_line_e2e_files "$sha")" || { echo "$want"; return 2; }
@@ -216,12 +228,53 @@ _spl_review_line_e2e() {
   echo "E2E ${sha:0:12} selects: $(paste -sd' ' <<<"$want")"
   ran="${1#* ran: }" ran="${ran%% | read: *}" ran="${ran%% | log: *}"
   ranE2e="$(_spl_review_line_e2e_paths "$ran" | sed 's#.*/##')"
+  half="$(_spl_review_line_half "$1")"
+  if [[ -n "$half" ]]; then _spl_review_line_half_ok "$half" "$sha" "${2:-}" || half=''; fi
   while IFS= read -r f; do
     grep -qxF "$f" <<<"$ranE2e" && continue
-    echo "MISSING e2e $f: the e2e map selects it for ${sha:0:12}; run it and name it in ran:"
+    slug="$(awk -F'\t' -v f="$f" '$1 == f {print $2; exit}' <<<"$half")"
+    [[ -z "$slug" ]] || { echo "E2E-HALF $f not run by this CODE seat: left to the TESTS seat $slug"; continue; }
+    echo "MISSING e2e $f: the e2e map selects it for ${sha:0:12}; run it and name it in ran: (only a CODE half may say in read: 'NOT RUN tests/e2e/$f: TESTS half, <pair slug>')"
     miss=1
   done <<<"$want"
   return "$miss"
+}
+
+# _spl_review_line_half <line> - one `<file>\t<pair slug>` per e2e path the
+# read: part leaves to the other seat of a two-seat review: `NOT RUN
+# <names>: TESTS half, <pair slug>` (SPL-8794). No slug, no `TESTS half` or a
+# name that is no tests/e2e/ path: nothing.
+_spl_review_line_half() {
+  local rest="${1%%$'\n'*}" slug f
+  local rx='NOT RUN ([^:;|]+): TESTS half, ([A-Za-z0-9][A-Za-z0-9._-]*)(.*)$'
+  [[ "$rest" == *" | read: "* ]] || return 0
+  rest="${rest#* | read: }" rest="${rest%% | log: *}"
+  # leftmost entry first: the greedy (.*) keeps the ones after it
+  while [[ "$rest" =~ $rx ]]; do
+    rest="${BASH_REMATCH[3]}" slug="${BASH_REMATCH[2]%.}"
+    while IFS= read -r f; do
+      [[ -z "$f" ]] || printf '%s\t%s\n' "${f##*/}" "$slug"
+    done < <(_spl_review_line_e2e_paths "${BASH_REMATCH[1]}")
+  done
+}
+
+# _spl_review_line_half_ok <half rows> <sha> <reviewer's brief> - rc 0 when the
+# line may leave e2e files to a TESTS seat: the brief, when it is readable and
+# names the sha (an id is reused, so another seat's brief is not it), says
+# `Review-Half: CODE` and its Review-Pair: is each row's slug; without such a
+# brief the line's word, with a NOTE. Else rc 1 with a NOTE saying why.
+_spl_review_line_half_ok() {
+  local half pair
+  if [[ -z "$3" || ! -r "$3" ]] || ! grep -qF -- "${2:0:12}" "$3"; then
+    echo "NOTE no brief of the reviewer naming ${2:0:12} here: the CODE half is the line's own word; do_spl_review_go waits for the TESTS seat's run"
+    return 0
+  fi
+  half="$(sed -nE 's/^Review-Half:[[:space:]]*(CODE|TESTS)([^A-Za-z].*)?$/\1/p' "$3" | sed -n 1p)"
+  pair="$(sed -nE 's/^Review-Pair:[[:space:]]*([A-Za-z0-9._-]+).*$/\1/p' "$3" | sed -n 1p)"
+  [[ "$half" == CODE ]] ||
+    { echo "NOTE 'TESTS half' is refused: the reviewer's brief says Review-Half: ${half:-none (a one-seat review)}"; return 1; }
+  [[ "$(cut -f2 <<<"$1" | sort -u)" == "$pair" ]] ||
+    { echo "NOTE 'TESTS half' is refused: the brief's Review-Pair: is ${pair:-missing}, not the slug the line names"; return 1; }
 }
 
 # _spl_review_line_e2e_paths <text> - one `tests/e2e/<file>.test.mjs` per

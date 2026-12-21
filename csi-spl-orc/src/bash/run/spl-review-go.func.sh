@@ -122,7 +122,12 @@
 # @description       sha in the holder's spool is a FAIL: a FAIL from either
 # @description       seat sends it back, so this PASS is logged as a WAIT
 # @description       naming that FAIL (its seat's later PASS on the sha
-# @description       still sends the GO); a one-seat review: as before
+# @description       still sends the GO); a one-seat review: as before; and
+# @description       a line that leaves e2e files to the TESTS seat (`NOT RUN
+# @description       tests/e2e/<f>: TESTS half, <slug>`, SPL-8794) waits until
+# @description       another verified PASS for the sha, one that left none, is
+# @description       logged: that seat's line check saw every selected file run.
+# @description       Such a line is logged as `E2E-HALF <ts> <msg_id> <sha>`
 # @description A check held only because it is on another box B is done there
 # @description (spec 206 F2, rows R05 / R06, SPL-7833): [3] when the reviewer's
 # @description box (the message's from) is B, [7] when the row's author box is
@@ -877,6 +882,23 @@ for f in sys.stdin.read().split("\n"):
                 new[k] = (ts, r.group(3))
 print(" ".join(sorted(k for k, v in new.items() if v[1] == "FAIL")))
 ' "$2" "$4"
+}
+
+# _spl_review_go_e2e_half <msg> <line> <author> <sha> <log> <dry>: when the
+# line leaves e2e files to the TESTS seat (_spl_review_line_half, SPL-8794),
+# why the GO waits: no WAIT row (a PASS whose line check held, [8]) of another
+# message for the author and sha that left none itself, so nobody is proven to
+# have run them. Nothing when such a row exists or the line leaves none. Live,
+# the line gets its own E2E-HALF row, so it never proves another one.
+_spl_review_go_e2e_half() {
+  local files
+  files="$(_spl_review_line_half "$2" | cut -f1 | sort -u | paste -sd' ')"
+  [[ -n "$files" ]] || return 0
+  [[ "$6" == 1 ]] || printf 'E2E-HALF %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$4" >>"$5"
+  awk -v m="$1" -v a="$3" -v s="$4" '$1 == "E2E-HALF" { half[$3] = 1 }
+    $1 == "WAIT" && NF == 8 && $5 == a && $7 == s && $3 != m { row[$3] = 1 }
+    END { for (i in row) if (!(i in half)) exit 0; exit 1 }' "$5" 2>/dev/null && return 0
+  echo "this CODE half left e2e to the TESTS seat ($files) and no verified PASS that ran them is in (SPL-8794)"
 }
 
 # _spl_review_go_waited <author> <sha> <slug> <log>: 0 when <log> holds a
@@ -1714,6 +1736,8 @@ _spl_review_go_one() {
   why="$(_spl_review_go_siblings "$rid" "$brief" "$author" "$sha" "$log" "$holder" "$mbox" "$task" "$own_slug")"
   fails="$(_spl_review_go_pair_fail "$holder" "$rid" "$p_brief" "$sha")"
   [[ -z "$fails" ]] || why="${why:+$why; }FAIL from $fails on this sha: a FAIL from either seat of a two-seat review sends it back (SPL-8408)"
+  fails="$(_spl_review_go_e2e_half "$mid" "$line" "$author" "$sha" "$log" "$dry")"
+  [[ -z "$fails" ]] || why="${why:+$why; }$fails"
   [[ -z "$why" ]] || { _spl_review_go_wait "$@" "$author" "$rid" "$sha" "$own_slug" "$why"; return 10; }
   _spl_review_go_postland "$author" "$sha" "$log" && { _spl_review_go_postland_pass "$mid" "$task" "$author" "$rid" "$sha" "$log" "$dry"; return 0; }
   _spl_review_go_send "$holder" "$mid" "$task" "$author" "$abox" "$rid" "$sha" "$log" "$dry" "${rtask:-$task}" "$where" || return $?

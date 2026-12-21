@@ -541,6 +541,7 @@
     "tenant_hint_switch": "Buradan başka bir çalışma alanı seçerek ona geçin.",
     "tenant_switch_failed": "Çalışma alanı değiştirilemedi. Tekrar deneyin.",
     "channels": "Kanallar",
+    "views": "Görünümler",
     "channels_tabs_label": "Kanallar veya etiketler",
     "topic_tags": "Etiketler",
     "direct_messages": "Doğrudan mesajlar",
@@ -5640,5 +5641,13 @@
     "success": "İşlem başarılı olduğunda, terminalde kutunun yerleştirildiği ve {app} uygulamasının {tool} araçlarını aldığı belirtilir. Başarısız olursa, aynı satırı tekrar yapıştırın; ardından yeni bir satır oluşturun.",
     "disconnect": "Bağlantıyı kes",
     "failed": "Bağlantı kurulamadı. Tekrar deneyin."
+  },
+  "views": {
+    "tabs_label": "Favoriler veya etiketler",
+    "tab_favorites": "Favoriler",
+    "tab_tags": "Etiketler",
+    "empty": "Henüz görünüm yok.",
+    "tags_elsewhere": "Şimdilik etiketleri Kanallar bölümündeki Etiketler sekmesinde bulabilirsiniz.",
+    "landing": "Bir görünümün veya etiketin sonuçları burada listelenir."
   }
 }

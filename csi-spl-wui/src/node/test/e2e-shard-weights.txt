@@ -676,6 +676,7 @@ tests/e2e/user-menu-lazy-mount.test.mjs 7
 tests/e2e/users-admin.test.mjs 17
 tests/e2e/version-pop.test.mjs 11
 tests/e2e/version-v-prefix.test.mjs 2
+tests/e2e/views-rail.test.mjs 90
 tests/e2e/workspace-doc-author-outline.test.mjs 2
 tests/e2e/workspace-doc-file-card.test.mjs 4
 tests/e2e/workspace-doc-media-access.test.mjs 1

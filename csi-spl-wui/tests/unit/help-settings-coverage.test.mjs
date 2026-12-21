@@ -31,6 +31,7 @@ const { SUBMIT_KEYS } = await importTs('src/utils/submit-key.ts')
    Several tabs share one page (channels/dm/flow → channels-and-direct-messages). */
 const RAIL_HELP = {
   channels: { slug: 'channels-and-direct-messages', word: 'channel' },
+  views: { slug: 'interface-overview', word: '**views (`views`)**' },
   dm: { slug: 'channels-and-direct-messages', word: 'direct message' },
   issues: { slug: 'issues', word: 'issue' },
   flow: { slug: 'channels-and-direct-messages', word: 'flow' },

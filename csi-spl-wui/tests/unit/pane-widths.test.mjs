@@ -327,13 +327,13 @@ describe('pane-widths per view (spec 078 FR-007, AC7)', () => {
 
 describe('pane-widths per section (SPL-6821, owner t1 e4fea77d)', () => {
   it('every left rail section has its own view', () => {
-    assert.deepEqual(PANE_VIEWS, ['default', 'channel', 'dm', 'flow', 'issues', 'archive', 'people', 'calendar',
+    assert.deepEqual(PANE_VIEWS, ['default', 'channel', 'views', 'dm', 'flow', 'issues', 'archive', 'people', 'calendar',
       'monitoring', 'reporting', 'notes', 'expenses', 'users', 'help', 'docs', 'settings'])
     const byPath = {
       '/': 'channel', '/t/abc': 'channel', '/channel/x': 'channel', '/dm/p': 'dm', '/issues': 'issues',
       '/archive': 'archive', '/people': 'people', '/people/h-1': 'people', '/calendar': 'calendar',
       '/monitoring/agents': 'monitoring', '/boxes': 'monitoring', '/reporting/releases': 'reporting',
-      '/notes': 'notes', '/expenses/ai': 'expenses', '/users': 'users', '/help/x': 'help',
+      '/notes': 'notes', '/expenses/ai': 'expenses', '/views': 'views', '/views/v/x': 'views', '/views/t/a,b': 'views', '/users': 'users', '/help/x': 'help',
       '/workspace/docs': 'docs', '/tenant-settings/members': 'settings',
     }
     for (const [p, v] of Object.entries(byPath)) assert.equal(viewOf(p), v, p)

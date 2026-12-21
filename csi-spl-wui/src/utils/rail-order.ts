@@ -13,7 +13,7 @@
 
 import type { UiIconName } from '~/utils/uiIcons'
 
-export type RailId = 'dm' | 'channels' | 'issues' | 'flow' | 'archive' | 'people' | 'calendar' | 'monitoring' | 'reporting' | 'notes' | 'expenses'
+export type RailId = 'dm' | 'channels' | 'views' | 'issues' | 'flow' | 'archive' | 'people' | 'calendar' | 'monitoring' | 'reporting' | 'notes' | 'expenses'
 type RailTab = { readonly id: RailId, readonly icon: UiIconName, readonly labelKey: string, readonly phoneLabelKey?: string }
 
 /**
@@ -63,6 +63,12 @@ export const RAIL_TABS: readonly RailTab[] = Object.freeze([
      owner did not name, goes last. A stored order (humans.rail_order) is kept
      as it is; only never-reordered people follow this one. */
   Object.freeze({ id: 'channels', icon: 'hash', labelKey: 'sidebar.channels' }),
+  /* spec 209 section 2 (SPL-8766; owner HUM-10, t1 3d9033fa: "just after the
+     channels button by default"): Views opens /views, its list in the left
+     pane like Channels. An older stored order is drawn with it right after
+     Channels, not appended (parseRailOrder). The hub admits it since SPL-8638
+     (auth.RailTabs, rdb 0404). */
+  Object.freeze({ id: 'views', icon: 'bookmark', labelKey: 'sidebar.views' }),
   /* CLE-77904 (owner, t1 topic cb12574f): on a phone the section reads
      "Messages"; desktop keeps "Direct messages" (railLabelKey) */
   Object.freeze({ id: 'dm', icon: 'messages', labelKey: 'sidebar.direct_messages', phoneLabelKey: 'sidebar.messages' }),
@@ -144,6 +150,7 @@ export const RAIL_RETIRED: readonly string[] = Object.freeze(['topics', 'agents'
  * SPL-2351 (spec 143 1.1): reporting waited here until SPL-2587 (auth.RailTabs,
  * rdb 0209) admitted it, so none.
  * Spec 155 B5: notes needs no wait, the hub admitted it first (B1), so none.
+ * Spec 209 W1: nor does views, A1 (SPL-8638) was served on dev and prd first.
  */
 export const RAIL_HUB_PENDING: readonly string[] = Object.freeze([])
 
@@ -215,13 +222,17 @@ export function isRailOrder(raw: unknown): boolean {
  * and gets the new tab appended). Unknown and repeated ids are dropped; no
  * stored order at all is the default order. Archive is always last
  * (CLE-77916), so an order stored with it elsewhere is drawn repaired.
+ * Views is the one tab not appended: it goes right after Channels (spec 209
+ * section 2, "just after the channels button by default").
  */
 export function parseRailOrder(raw: unknown): RailId[] {
   if (!Array.isArray(raw)) return [...DEFAULT_RAIL_ORDER]
   const out: RailId[] = []
   for (const id of raw) if (RAIL_IDS.includes(id) && !out.includes(id)) out.push(id)
   if (out.length === 0) return [...DEFAULT_RAIL_ORDER]
-  for (const id of RAIL_IDS) if (!out.includes(id)) out.push(id)
+  const noViews = !out.includes('views')
+  for (const id of RAIL_IDS) if (id !== 'views' && !out.includes(id)) out.push(id)
+  if (noViews) out.splice(out.indexOf('channels') + 1, 0, 'views')
   return pinRailOrder(out)
 }
 

@@ -4,7 +4,9 @@ import { productPath } from './signed-out-redirect.mjs'
 
 /* owner HUM-10 (t1 e4bfddb1, msg a78e06c8): no Topics tab; a topic opens in
    its channel (or its DM) */
-export const SIDE_TABS = ['dm', 'channels', 'flow']
+/* spec 209 section 3: Views' list is drawn in the left pane too; unlike the
+   other three it has a page of its own (VIEWS_TAB, /views) */
+export const SIDE_TABS = ['dm', 'channels', 'views', 'flow']
 
 /** The admin's Users tab: after flow, only for members.invite
  *  (tenant-users.mjs usersEntryVisible), so it is not in SIDE_TABS. */
@@ -49,6 +51,11 @@ export const NOTES_TAB = 'notes'
  *  where costs are entered. A page, so not one of the sidebar lists. */
 export const EXPENSES_TAB = 'expenses'
 
+/** Views (spec 209, SPL-8766): /views, a saved view /views/v/<id>, a tag
+ *  (or an AND of tags) /views/t/<slug>[,<slug>]. Its list, the tabs
+ *  Favorites and Tags, is in the left pane like Channels'. */
+export const VIEWS_TAB = 'views'
+
 /** Names accepted after `/switch-pane:`. `messages` is the direct-message pane.
  *  `topic` and `topics` still parse (the Topics pane is gone, t1 e4bfddb1)
  *  and open Channels. */
@@ -65,7 +72,7 @@ const SWITCH_PANE_NAMES = {
  * Search and settings return null so the reader's own choice stays.
  * The call site starts on direct messages.
  * @param {string} path vue-router path, no query
- * @returns {'dm' | 'channels' | 'flow' | 'users' | 'issues' | 'archive' | 'people' | 'calendar' | 'monitoring' | 'reporting' | 'notes' | 'expenses' | null}
+ * @returns {'dm' | 'channels' | 'flow' | 'users' | 'issues' | 'archive' | 'people' | 'calendar' | 'monitoring' | 'reporting' | 'notes' | 'expenses' | 'views' | null}
  */
 export function tabForPath(path) {
   const p = productPath(path)
@@ -89,6 +96,7 @@ export function tabForPath(path) {
   if (p === '/reporting' || p.startsWith('/reporting/')) return REPORTING_TAB
   if (p === '/notes') return NOTES_TAB
   if (p === '/expenses' || p.startsWith('/expenses/')) return EXPENSES_TAB
+  if (p === '/views' || p.startsWith('/views/')) return VIEWS_TAB
   return null
 }
 
@@ -103,6 +111,7 @@ const TAB_ROUTES = {
   [REPORTING_TAB]: '/reporting',
   [NOTES_TAB]: '/notes',
   [EXPENSES_TAB]: '/expenses',
+  [VIEWS_TAB]: '/views',
 }
 
 /** SPL-3785: the pages the page-backed tabs open (isSectionPage reads them). */

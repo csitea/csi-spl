@@ -11,10 +11,10 @@ import { useLiveFeed } from '~/stores/live'
 import { useTopicStore } from '~/stores/topic'
 import { useSearchStore } from '~/stores/search'
 import { chatKind, isSectionPage, railLinkSection } from '~/utils/section-strip.mjs'
-import { ARCHIVE_TAB, CALENDAR_TAB, EXPENSES_TAB, ISSUES_TAB, MONITORING_TAB, NOTES_TAB, PEOPLE_TAB, REPORTING_TAB, tabForPath } from '~/utils/sidebar-tabs.mjs'
+import { ARCHIVE_TAB, CALENDAR_TAB, EXPENSES_TAB, ISSUES_TAB, MONITORING_TAB, NOTES_TAB, PEOPLE_TAB, REPORTING_TAB, VIEWS_TAB, tabForPath } from '~/utils/sidebar-tabs.mjs'
 import { productPath } from '~/utils/signed-out-redirect.mjs'
 
-const PHONE_LIST_TABS = new Set<string>(['dm', 'channels', 'flow', 'people'])
+const PHONE_LIST_TABS = new Set<string>(['dm', 'channels', 'flow', 'people', 'views'])
 const withoutQuery = (path: string) => path.split(/[?#]/)[0]
 function railSwitchPath(next: string, kind: string, sectionExit: ReturnType<typeof useSectionExit>, localePath: ReturnType<typeof useLocalePath>) {
   if (next === 'dm' && kind === 'channel') return withoutQuery(sectionExit.target('dm')) || localePath('/dm')
@@ -35,6 +35,8 @@ async function openSectionPage(next: string, phoneList: boolean, query: Record<s
   if (next === REPORTING_TAB && tabForPath(route.path) !== REPORTING_TAB) await navigateTo(localePath('/reporting'))
   if (next === NOTES_TAB && tabForPath(route.path) !== NOTES_TAB) await navigateTo(localePath('/notes'))
   if (next === EXPENSES_TAB && tabForPath(route.path) !== EXPENSES_TAB) await navigateTo(localePath('/expenses'))
+  /* spec 209: like People, its list is the phone's level 1 */
+  if (next === VIEWS_TAB && !phoneList && tabForPath(route.path) !== VIEWS_TAB) await navigateTo(localePath('/views'))
 }
 
 /* CLE-77886 (HUM-24, csitea 7930dfbf: no exit from Issues): on a desktop
@@ -90,7 +92,7 @@ export function useSidebarRailNav<T extends string>(opts: {
     holdFlow.value = next === 'flow'
     tab.value = next
     /* CLE-77886: on a phone a section whose content is this sidebar's list
-       (Channels, DMs, Flow, People, Agents, Boxes) shows it at level 1 under
+       (Channels, Views, DMs, Flow, People) shows it at level 1 under
        the strip - from a section page's strip too - instead of a bare page */
     const phoneList = mobileStack.isMobile.value && PHONE_LIST_TABS.has(next)
     if (phoneList && mobileStack.level.value > 1) mobileStack.home()

@@ -75,8 +75,9 @@
 # @description       docs-only line names none: refused)
 # @description  [12] unless that check says DOCS-ONLY, every test the author
 # @description       brief's instruction text names (*.tst.sh, test-*.sh but
-# @description       not *.inc.sh, *.test.mjs, rc<NN>*.sh, do_check_pre_push,
-# @description       an unconditional PRE_PUSH_TIER=full, shellcheck) is in
+# @description       not *.inc.sh, *.test.mjs, rc<NN>*.sh, shellcheck; not
+# @description       the author's own gate step, do_check_pre_push or
+# @description       PRE_PUSH_TIER=full, SPL-8797) is in
 # @description       ran:, or in read: as `NOT RUN <item>: <why>` (rulebook
 # @description       C4, b52-02); not read from a Why / Never / Files you
 # @description       must NOT touch / At brief time / Lane-map clearance
@@ -84,8 +85,7 @@
 # @description       block is read, b55-02), a `>` quote, a NOT / never /
 # @description       except / excluding / stay off name or name run, nor
 # @description       the ( ) or : list after its object (`NOT row 02's
-# @description       files (`a.test.mjs`, ...)`, SPL-6838), an If / When /
-# @description       Unless line's PRE_PUSH_TIER=full, nor a sibling row's
+# @description       files (`a.test.mjs`, ...)`, SPL-6838), nor a sibling row's
 # @description       rc<NN>-<round>.sh (the brief's own round, another row;
 # @description       another round's red control still counts)
 # @description       ; a round row brief (a plan table with a `test or red
@@ -2370,6 +2370,11 @@ print("\n".join(src[:1] + [TEST.sub(cut, l) for l in src[1:]] + ["Scope as narro
 # `(not in scope | out-of-scope)` headings and inline labels (SPL-8619:
 # PAREN/SCOPE_LBL strips `(...)` or `<label>[, note]: ...` up to `;`, a
 # sentence-ending `.`, or `)`).
+# The pre-push gate (do_check_pre_push, PRE_PUSH_TIER=full) is the author's
+# step, never a reviewer's (owner SPL-8240): it is required only of a
+# `self-check:` line (do_spl_review_ready reads its C4 list and its gate tier
+# that way), never of a `review:` line; a test file named beside it is still
+# required (SPL-8797).
 # A fenced block is dropped only with the section it stands in; elsewhere its
 # lines are read like prose (b55-02, as b54-02 made it for owner-go: a test
 # the brief names only in a fenced block under `## Do` is required).
@@ -2432,9 +2437,9 @@ for m in re.findall(r"(?<![\w/.-])(?:[A-Za-z0-9._-]+/)*([A-Za-z0-9._-]+\.(?:tst\
     if m.endswith(".inc.sh") or m in req or (rc and own and rc.group(1) != own[1] and rc.group(2) in (None, own[0])):
         continue
     req.append(m)
-if re.search(r"(?<!\w)do_check_pre_push(?!\w)", txt):
+if line.startswith("self-check:") and re.search(r"(?<!\w)do_check_pre_push(?!\w)", txt):
     req.append("do_check_pre_push")
-if any("PRE_PUSH_TIER=full" in l and not re.search(IFW + r".*PRE_PUSH_TIER=full", l) for l in out):
+if line.startswith("self-check:") and any("PRE_PUSH_TIER=full" in l and not re.search(IFW + r".*PRE_PUSH_TIER=full", l) for l in out):
     req.append("PRE_PUSH_TIER=full")
 if re.search(r"(?<![\w.-])shellcheck(?![\w.-])", txt):
     req.append("shellcheck")

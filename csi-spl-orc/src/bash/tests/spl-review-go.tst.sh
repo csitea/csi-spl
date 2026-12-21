@@ -396,6 +396,14 @@
 #        a real test-column or Do test in the same brief missing from
 #        ran:/read: -> rc 12, and a test after the sentence's `. ` or `; `
 #        or beside a parenthesized `(out-of-scope: ...)` -> rc 12.
+#    61. the pre-push gate is the author's step (SPL-8797; owner SPL-8240:
+#        reviewers never run it): RED CONTROL the SPL-8627 brief's gate item
+#        (`PRE_PUSH_TIER=full ./run -a do_check_pre_push`), the author's
+#        self-check line on the sha, a review line without it -> GO (was rc
+#        12); controls: a real test on the gate's own line, or in its test
+#        column cell, missing from ran: -> rc 12 naming only it; the
+#        author's `self-check:` probe (do_spl_review_ready's C4 list) still
+#        lists the gate and its tier.
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -1730,12 +1738,10 @@ c36() {
   run REVIEW_GO_MSG="$f"
 }
 for p in \
-  "a-099: do_check_pre_push_lint only|do_check_pre_push|"$'## Do\n1. Run `node --test foo.test.mjs` and `cd csi-spl-iac && ./run -a do_check_pre_push`.'"|node --test foo.test.mjs ; do_check_pre_push_lint ; do_check_dist_hygiene|" \
-  "a-113: no PRE_PUSH_TIER=full|PRE_PUSH_TIER=full|"$'## Do\n1. `bash own.tst.sh`.\n2. `cd csi-spl-iac && ./run -a do_check_pre_push`; this row touches the store/hub: run it with PRE_PUSH_TIER=full.'"|bash own.tst.sh; cd csi-spl-iac && ./run -a do_check_pre_push|" \
   "round row: rc / tst / shellcheck|rc01-b52.sh, bar.tst.sh, shellcheck|"$'## Do\n1. Run `bash rc01-b52.sh <sha>`, `foo.tst.sh`, `bar.tst.sh`, `shellcheck -S warning a.sh` and `do_check_pre_push`.'"|bash foo.tst.sh; ./run -a do_check_pre_push|" \
   "test-*.sh named, *.inc.sh not|test-y1.sh|${C36_DO}"$'2. Run `bash test-y1.sh`; it sources `spool-env.inc.sh`.'"|bash own.tst.sh; ./run -a do_check_pre_push|" \
-  "a plain read: mention|do_check_pre_push|${C36_DO}|bash own.tst.sh|checked the brief naming do_check_pre_push" \
-  "NOT RUN with no why|do_check_pre_push|${C36_DO}|bash own.tst.sh|NOT RUN do_check_pre_push" \
+  "a plain read: mention|own.tst.sh|${C36_DO}|bash foo.tst.sh|checked the brief naming own.tst.sh" \
+  "NOT RUN with no why|own.tst.sh|${C36_DO}|bash foo.tst.sh|NOT RUN own.tst.sh" \
   "N6: another round's rc01-b51.sh on a b52-02 brief|rc01-b51.sh|"$'# Lane brief: b52-02-orc-x\n## Do\n1. Run `bash rc02-b52.sh <sha>`, the other round\'s red control `bash rc01-b51.sh <sha>` and `bash own.tst.sh`.'"|bash own.tst.sh; bash rc02-b52.sh|"; do
   rd="${p##*|}" rest="${p%|*}" ran="${rest##*|}" rest="${rest%|*}"
   lbl="${rest%%|*}" rest="${rest#*|}" miss="${rest%%|*}" brief="${rest#*|}"
@@ -1743,7 +1749,9 @@ for p in \
 done
 for p in \
   "all present|"$'## Do\n1. Run `bash rc01-b52.sh <sha>`, `foo.tst.sh`, `bar.tst.sh`, `shellcheck -S warning a.sh` and `PRE_PUSH_TIER=full ./run -a do_check_pre_push`.'"|bash rc01-b52.sh; bash foo.tst.sh; bash bar.tst.sh; shellcheck -S warning a.sh; PRE_PUSH_TIER=full ./run -a do_check_pre_push|" \
-  "NOT RUN <item>: <why> in read:|${C36_DO}|bash own.tst.sh|NOT RUN do_check_pre_push: reviewer box lacks local pg" \
+  "NOT RUN <item>: <why> in read:|${C36_DO}|bash foo.tst.sh|NOT RUN own.tst.sh: reviewer box lacks local pg" \
+  "a-099: the author's gate, do_check_pre_push_lint only (SPL-8797)|"$'## Do\n1. Run `node --test foo.test.mjs` and `cd csi-spl-iac && ./run -a do_check_pre_push`.'"|node --test foo.test.mjs ; do_check_pre_push_lint ; do_check_dist_hygiene|" \
+  "a-113: the author's gate, no PRE_PUSH_TIER=full (SPL-8797)|"$'## Do\n1. `bash own.tst.sh`.\n2. `cd csi-spl-iac && ./run -a do_check_pre_push`; this row touches the store/hub: run it with PRE_PUSH_TIER=full.'"|bash own.tst.sh; cd csi-spl-iac && ./run -a do_check_pre_push|" \
   "a sibling row's rc02-b52.sh on a b52-01 brief|"$'# Lane brief: b52-01-wui-x\n## Do\n1. Run `bash rc01-b52.sh <sha>`, `bash own.tst.sh` and `do_check_pre_push`. Plan also has b52-02 (`rc02-b52.sh`).'"|bash rc01-b52.sh; bash own.tst.sh; ./run -a do_check_pre_push|" \
   "a name after NOT|${C36_DO}"$'2. Edit a.sh, NOT `bar.tst.sh`.'"|bash own.tst.sh; ./run -a do_check_pre_push|" \
   "a name under Never|${C36_DO}"$'## Never\n- `bar.tst.sh` on the live spool root.'"|bash own.tst.sh; ./run -a do_check_pre_push|" \
@@ -1842,7 +1850,7 @@ L40='5. Gates: `bash csi-spl-api/src/bash/tests/run-all-tests.sh` (PRE_PUSH_TIER
 R37_CASE=40
 r37 c4 red_cond_paren_pre_push_tier 0 "$B39$L40"
 r37 c4 red_cond_paren_only_when_test 0 "$B39"$'- Gates: `bash own.tst.sh` (`bash x.tst.sh` only when it touches the store).'
-r37 c4 ctrl_paren_pre_push_tier_unconditional 1 "$B39${L40/ if it touches the store/}" "PRE_PUSH_TIER=full"
+r37 c4 ctrl_paren_pre_push_tier_is_the_authors 0 "$B39${L40/ if it touches the store/}"
 r37 c4 ctrl_same_test_unconditional_paren 1 "$B39"$'- Gates: `bash own.tst.sh` (`bash x.tst.sh` for the store).' "x.tst.sh"
 r37 c4 ctrl_same_test_unconditional_bare 1 "$B39"$'- Gates: `bash own.tst.sh`, `bash x.tst.sh`.' "x.tst.sh"
 r37 c4 ctrl_condition_outside_paren 1 "$B39"$'- If it touches the store, run (`bash x.tst.sh`).' "x.tst.sh"
@@ -2282,7 +2290,7 @@ c49() {
 R37_CASE=49
 c49 red_fence_do 1 'bash own.tst.sh' ok $'## Do\n1. Run the tests:\n```bash\nbash csi-spl-orc/src/bash/tests/foo.tst.sh\n```' foo.tst.sh
 c49 red_tilde_test 1 'bash own.tst.sh' ok $'## Test\n~~~\nnode --test csi-spl-wui/tests/unit/bar.test.mjs\n~~~' bar.test.mjs
-c49 red_fence_pre_push 1 'bash own.tst.sh' ok $'## Do\n```\ncd csi-spl-iac && ./run -a do_check_pre_push\n```' do_check_pre_push
+c49 ctrl_fence_pre_push_is_the_authors 0 'bash own.tst.sh' ok $'## Do\n```\ncd csi-spl-iac && ./run -a do_check_pre_push\n```'
 c49 red_fence_plan_row 1 'bash own.tst.sh' ok $'## Plan row (verbatim)\n```\n| 02 | b55-02 | ... | `bash csi-spl-orc/src/bash/tests/foo.tst.sh` | ... |\n```' foo.tst.sh
 c49 ctrl_fence_in_evidence 0 'bash own.tst.sh' ok $'## Evidence\n```\nbash foo.tst.sh -> 3 FAIL\n```\n## Do\n1. Run `bash own.tst.sh`.'
 c49 ctrl_fence_in_never 0 'bash own.tst.sh' ok $'## Never\n```\nbash foo.tst.sh on the live spool root\n```\n## Do\n1. Run `bash own.tst.sh`.'
@@ -2311,7 +2319,7 @@ c50 red_files_only_beside_never 0 'bash own.tst.sh' "$B50"$'\n## Files: ONLY\n- 
 c50 ctrl_test_column_missing 1 'go test ./...' "$B50" own.tst.sh
 c50 ctrl_own_row_missing 1 'bash other.tst.sh' "$B50M" own.tst.sh
 c50 ctrl_files_only_test_missing 1 'bash own.tst.sh' "$B50"$'\n## Files: ONLY\n- `csi-spl-orc/src/bash/tests/f.tst.sh` (new)' f.tst.sh
-c50 ctrl_pre_push_in_column 1 'bash own.tst.sh' "${B50/red control C/\`do_check_pre_push\`}" do_check_pre_push
+c50 ctrl_pre_push_in_column_is_the_authors 0 'bash own.tst.sh' "${B50/red control C/\`do_check_pre_push\`}"
 # R7 W1 (a-062, 0a92fb5ba): a blank own cell, a short row and a table with no
 # rows printed nothing, so `## Do`'s test was dropped (rc 0); now the brief is
 # read whole. An unreadable brief held nothing (rc 0); now it holds. N1: a
@@ -3178,6 +3186,32 @@ r37 c4 ctrl_after_semicolon_holds 1 "$B39"$'- Out-of-scope: skip.tst.sh; run `re
 r37 c4 ctrl_paren_beside_real_holds 1 "$B39"$'- Run `real.tst.sh` (out-of-scope: skip.tst.sh).' "real.tst.sh"
 r37 c4 ctrl_paren_and_after_holds 1 "$B39"$'- Check A (out-of-scope: skip.tst.sh) and run `real.tst.sh`.' "real.tst.sh"
 r37 c4 ctrl_out_of_scope_adj_no_colon_holds 1 "$B39"$'- Do not skip out-of-scope checks; run `real.tst.sh`.' "real.tst.sh"
+
+# --- 61. the pre-push gate is the author's step, never a reviewer's C4 item (SPL-8797) -------------------
+# a-424's PASS 26bd2deb (SPL-8627) held at rc 12 on the author brief's gate item.
+# shellcheck disable=SC2016 # backticks in single quotes are literal markdown
+L61='3. Gate: `cd csi-spl-iac && ./run -a do_check_pre_push_lint`. A store or migration change: `PRE_PUSH_TIER=full ./run -a do_check_pre_push`.'
+B61=$'## Do\n1. Fix it.\n2. Run `bash csi-spl-orc/src/bash/tests/foo.tst.sh`.\n'"$L61"
+F61="bash csi-spl-orc/src/bash/tests/foo.tst.sh"
+reset; abrief c-222 "$B61"
+msg 20261028T115800Z c-222@boxa "self-check: $SHA PASS ran: do_check_pre_push PRE_PUSH_TIER=full parts=hygiene,orc | read: gate tier=full rc 0 | log: ~/x.log" 61000000-0000-4000-8000-000000000001 >/dev/null
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS "$F61")" 61000000-0000-4000-8000-000000000002)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 && $(gos) == 1 )) && pass "61. RED CONTROL: the author's own gate step -> no C4 miss, GO" ||
+  fail "61. gate step rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+reset; abrief c-222 "$B61 Then \`bash real.tst.sh\`."
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS "$F61")" 61000000-0000-4000-8000-000000000003)
+run REVIEW_GO_MSG="$f"; refused "61. control: a real test on the gate's own line -> rc 12, naming only it" $? 12 "misses brief-named test(s) (C4): real.tst.sh$"
+R37_CASE=61
+for g in './run -a do_check_pre_push' 'PRE_PUSH_TIER=full ./run -a do_check_pre_push' 'PRE_PUSH_TIER=fast ./run -a do_check_pre_push' './run -a do_check_pre_push_lint'; do
+  n="${g//[^A-Za-z_=]/_}"
+  r37 c4 "gate_alone_$n" 0 "$B39- Gate: \`$g\`."
+  r37 c4 "ctrl_test_before_$n" 1 "$B39- Gate: \`bash real.tst.sh\` and \`$g\`." "real.tst.sh"
+  r37 c4 "ctrl_test_after_$n" 1 "$B39- Gate: \`$g && bash real.tst.sh\`." "real.tst.sh"
+done
+c50 ctrl_gate_and_test_in_column 1 'bash own.tst.sh' "${B50/red control C/\`PRE_PUSH_TIER=full ./run -a do_check_pre_push\`, \`bash real.tst.sh\`}" real.tst.sh
+L37="self-check: - ran: none | log: -"
+r37 c4 ctrl_self_check_probe_lists_gate 1 "$B61" "foo.tst.sh, do_check_pre_push, PRE_PUSH_TIER=full"
 L37="$L60_SAVED"
 unset R37_CASE
 

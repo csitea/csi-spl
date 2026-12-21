@@ -62,7 +62,7 @@ export function isExemptScreen(input) {
 export const PRODUCT_ROOTS = Object.freeze([
   '/channel', '/dm', '/t', '/settings',
   '/monitoring', '/reporting', '/notes', '/issues', '/archive', '/workspace/docs',
-  '/agents', '/boxes', '/events', '/people', '/users', '/tenant-settings',
+  '/agents', '/boxes', '/events', '/people', '/users', '/tenant-settings', '/views',
 ])
 
 /** Product screens that replace themselves with /login once the session is 'out'. */

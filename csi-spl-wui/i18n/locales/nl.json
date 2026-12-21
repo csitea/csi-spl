@@ -541,6 +541,7 @@
     "tenant_hint_switch": "Kies hier een andere werkruimte om daarnaar te wisselen.",
     "tenant_switch_failed": "Wisselen van werkruimte is mislukt. Probeer het opnieuw.",
     "channels": "Kanalen",
+    "views": "Weergaven",
     "channels_tabs_label": "Kanalen of labels",
     "topic_tags": "Labels",
     "direct_messages": "Directe berichten",
@@ -5640,5 +5641,13 @@
     "success": "Als het werkt, geeft de terminal aan dat de box is geplaatst en dat {app} de {tool} tools heeft gekregen. Als het mislukt, plak dan dezelfde regel opnieuw; maak daarna een nieuwe regel.",
     "disconnect": "Verbinding verbreken",
     "failed": "De verbinding kon niet tot stand worden gebracht. Probeer het opnieuw."
+  },
+  "views": {
+    "tabs_label": "Favorieten of labels",
+    "tab_favorites": "Favorieten",
+    "tab_tags": "Labels",
+    "empty": "Nog geen weergaven.",
+    "tags_elsewhere": "Voorlopig vind je de labels bij Kanalen, op het tabblad Labels.",
+    "landing": "Hier staan de resultaten van een weergave of label."
   }
 }

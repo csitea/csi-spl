@@ -541,6 +541,7 @@
     "tenant_hint_switch": "Wybierz tutaj inny obszar roboczy, aby się na niego przełączyć.",
     "tenant_switch_failed": "Nie udało się zmienić obszaru roboczego. Spróbuj ponownie.",
     "channels": "Kanały",
+    "views": "Widoki",
     "channels_tabs_label": "Kanały lub tagi",
     "topic_tags": "Tagi",
     "direct_messages": "Wiadomości bezpośrednie",
@@ -5640,5 +5641,13 @@
     "success": "Gdy to zadziałało, terminal informuje, że urządzenie jest zainstalowane i że {app} otrzymała narzędzia {tool}. Jeśli to nie zadziała, wklej ten sam wiersz jeszcze raz; po tym czasie wpisz nowy.",
     "disconnect": "Odłączyć",
     "failed": "Nie udało się utworzyć linii. Spróbuj ponownie."
+  },
+  "views": {
+    "tabs_label": "Ulubione lub tagi",
+    "tab_favorites": "Ulubione",
+    "tab_tags": "Tagi",
+    "empty": "Nie ma jeszcze widoków.",
+    "tags_elsewhere": "Na razie tagi znajdziesz w sekcji Kanały, na karcie Tagi.",
+    "landing": "Tutaj pojawiają się wyniki widoku lub tagu."
   }
 }

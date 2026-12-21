@@ -47,13 +47,13 @@ const read = (rel) => readFileSync(join(WUI, rel), 'utf8')
 describe('rail ids', () => {
   /* owner HUM-10 (t1 e4bfddb1, msg a78e06c8): "Remove the whole topics view" -
      the rail draws ten tabs; the hub still stores 'topics' (RAIL_RETIRED) */
-  it('ten drawn tabs in the new-member order, no Topics, Agents, Boxes or Events tab', () => {
+  it('the drawn tabs in the new-member order, Views second, no Topics, Agents, Boxes or Events tab', () => {
     /* SPL-1991: Monitoring; SPL-2075 (owner fd5a2bf4): Agents and Boxes went
        into it; spec 143 1.1 (SPL-2351): Reporting beside Monitoring; SPL-3250
        (t1 463d7692): the Event log is Monitoring -> Events, its id retired;
        spec 155 B5 (SPL-4123): Notes, last so an old order gets it before Archive */
-    assert.deepEqual([...RAIL_IDS], ['channels', 'dm', 'issues', 'flow', 'archive', 'people', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses'])
-    assert.deepEqual(RAIL_TABS.map((t) => t.icon), ['hash', 'messages', 'issues', 'waves', 'archive', 'users', 'calendar', 'activity', 'chart-column', 'notes', 'receipt'])
+    assert.deepEqual([...RAIL_IDS], ['channels', 'views', 'dm', 'issues', 'flow', 'archive', 'people', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses'])
+    assert.deepEqual(RAIL_TABS.map((t) => t.icon), ['hash', 'bookmark', 'messages', 'issues', 'waves', 'archive', 'users', 'calendar', 'activity', 'chart-column', 'notes', 'receipt'])
     assert.equal(RAIL_IDS.includes('topics'), false)
     assert.equal(RAIL_TABS.some((t) => t.labelKey === 'nav.topics'), false)
     assert.deepEqual([...RAIL_RETIRED], ['topics', 'agents', 'boxes', 'events'])
@@ -65,46 +65,42 @@ describe('rail ids', () => {
     /* SPL-1991: a pending id (RAIL_HUB_PENDING) may be missing from the hub
        until its lane lands; any other drawn id must be there */
     const lagging = RAIL_HUB_PENDING.filter((id) => !hub.includes(id))
-    /* spec 209 section 9 (SPL-8638, row A1): the hub admits an id before the
-       rail draws it. W1 removes 'views' from HUB_AHEAD when the rail draws it;
-       any other id the hub holds and the WUI does not draw stays red */
-    const HUB_AHEAD = ['views']
     /* spec 155 B1 (SPL-3223) admitted notes first; B5 (SPL-4123) draws it */
-    assert.deepEqual([...hub].sort(), [...RAIL_IDS.filter((id) => !lagging.includes(id)), ...RAIL_RETIRED, ...HUB_AHEAD].sort())
+    assert.deepEqual([...hub].sort(), [...RAIL_IDS.filter((id) => !lagging.includes(id)), ...RAIL_RETIRED].sort())
     assert.match(go, /\blegacyRailTabs10 = \[\]string\{"channels", "dm", "issues", "topics", "flow", "archive", "events", "people", "agents", "boxes"\}/)
     const sql = read('../csi-spl-rdb/src/sql/postgres/spool-hub/0133_human_rail_order_calendar.sql')
     assert.match(sql, /ARRAY\['dm','channels','issues','topics','flow','events','archive','people','agents','boxes'\]/)
     assert.match(sql, /ARRAY\['dm','channels','issues','topics','flow','events','archive','people','agents','boxes','calendar'\]/)
   })
-  it('only a permutation of the nine drawn tabs is accepted; the drawn order is tolerant', () => {
-    assert.ok(isRailOrder(['expenses', 'notes', 'reporting', 'monitoring', 'calendar', 'people', 'archive', 'flow', 'issues', 'channels', 'dm']))
-    assert.equal(isRailOrder(['expenses', 'notes', 'reporting', 'monitoring', 'calendar', 'people', 'archive', 'flow', 'topics', 'issues', 'channels', 'dm']), false, 'a drawn order never holds topics')
-    assert.equal(isRailOrder(['expenses', 'notes', 'reporting', 'monitoring', 'calendar', 'boxes', 'agents', 'people', 'archive', 'flow', 'issues', 'channels', 'dm']), false, 'nor agents and boxes (SPL-2075)')
+  it('only a permutation of the drawn tabs is accepted; the drawn order is tolerant', () => {
+    assert.ok(isRailOrder(['expenses', 'notes', 'reporting', 'monitoring', 'calendar', 'people', 'archive', 'flow', 'issues', 'views', 'channels', 'dm']))
+    assert.equal(isRailOrder(['expenses', 'notes', 'reporting', 'monitoring', 'calendar', 'people', 'archive', 'flow', 'topics', 'issues', 'views', 'channels', 'dm']), false, 'a drawn order never holds topics')
+    assert.equal(isRailOrder(['expenses', 'notes', 'reporting', 'monitoring', 'calendar', 'boxes', 'agents', 'people', 'archive', 'flow', 'issues', 'views', 'channels', 'dm']), false, 'nor agents and boxes (SPL-2075)')
     for (const bad of [null, [], ['dm'], ['events', 'flow', 'topics', 'issues', 'channels', 'dm'], ['agents', 'people', 'archive', 'events', 'flow', 'issues', 'channels', 'dm'], [...RAIL_IDS, 'users'], 'dm']) {
       assert.equal(isRailOrder(bad), false, JSON.stringify(bad))
     }
     for (const none of [null, [], 'dm', ['users'], ['topics'], ['agents', 'boxes']]) assert.deepEqual(parseRailOrder(none), [...DEFAULT_RAIL_ORDER])
     /* a stored 'topics' (every order the hub holds) is dropped when it is drawn;
        the tabs added since (archive, people, calendar, monitoring, reporting, notes) are appended */
-    assert.deepEqual(parseRailOrder(['topics', 'dm', 'channels', 'issues', 'flow', 'events']), ['dm', 'channels', 'issues', 'flow', 'people', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses', 'archive'])
-    assert.deepEqual(parseRailOrder(['dm', 'dm', 'users', 'flow']), ['dm', 'flow', 'channels', 'issues', 'people', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses', 'archive'])
+    assert.deepEqual(parseRailOrder(['topics', 'dm', 'channels', 'issues', 'flow', 'events']), ['dm', 'channels', 'views', 'issues', 'flow', 'people', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses', 'archive'])
+    assert.deepEqual(parseRailOrder(['dm', 'dm', 'users', 'flow']), ['dm', 'flow', 'channels', 'views', 'issues', 'people', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses', 'archive'])
     /* a legacy nine-tab order (before Boxes) keeps its place, agents dropped, Calendar, Monitoring and Reporting appended */
-    assert.deepEqual(parseRailOrder(['channels', 'dm', 'issues', 'topics', 'flow', 'archive', 'people', 'agents']), ['channels', 'dm', 'issues', 'flow', 'people', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses', 'archive'])
+    assert.deepEqual(parseRailOrder(['channels', 'dm', 'issues', 'topics', 'flow', 'archive', 'people', 'agents']), ['channels', 'views', 'dm', 'issues', 'flow', 'people', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses', 'archive'])
     /* a legacy ten-tab order (before Calendar) keeps its place, Calendar, Monitoring and Reporting appended before Archive */
     assert.deepEqual(parseRailOrder(['boxes', 'agents', 'people', 'events', 'flow', 'topics', 'issues', 'channels', 'dm', 'archive']),
-      ['people', 'flow', 'issues', 'channels', 'dm', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses', 'archive'])
+      ['people', 'flow', 'issues', 'channels', 'views', 'dm', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses', 'archive'])
     /* a stored order is kept exactly, whatever the default is (owner 2026-09-27) - but for Archive and the retired ids */
-    const owners = ['channels', 'topics', 'issues', 'dm', 'events', 'flow', 'agents', 'reporting', 'monitoring', 'people', 'calendar', 'notes', 'expenses', 'boxes', 'archive']
+    const owners = ['channels', 'topics', 'views', 'issues', 'dm', 'events', 'flow', 'agents', 'reporting', 'monitoring', 'people', 'calendar', 'notes', 'expenses', 'boxes', 'archive']
     assert.deepEqual(parseRailOrder(owners), owners.filter((id) => !RAIL_RETIRED.includes(id)))
   })
   it('wireRailOrder: a drawn order goes to the hub with the retired ids back in, Archive last', () => {
-    const drawn = ['calendar', 'people', 'flow', 'issues', 'channels', 'dm', 'monitoring', 'reporting', 'notes', 'expenses', 'archive']
+    const drawn = ['calendar', 'people', 'flow', 'issues', 'channels', 'dm', 'views', 'monitoring', 'reporting', 'notes', 'expenses', 'archive']
     const wire = wireRailOrder(drawn)
     /* SPL-1990: the hub admits Monitoring (rdb 0198); SPL-2587: and Reporting
        (rdb 0209), and spec 155 B1 notes, so the saved order keeps them */
     assert.deepEqual([...RAIL_HUB_PENDING], [])
-    assert.deepEqual(wire, ['calendar', 'people', 'flow', 'issues', 'channels', 'dm', 'monitoring', 'reporting', 'notes', 'expenses', 'topics', 'agents', 'boxes', 'events', 'archive'])
-    assert.equal(wire.length, 15, 'the hub CHECK (rdb 0268, SPL-4382) admits fifteen ids')
+    assert.deepEqual(wire, ['calendar', 'people', 'flow', 'issues', 'channels', 'dm', 'views', 'monitoring', 'reporting', 'notes', 'expenses', 'topics', 'agents', 'boxes', 'events', 'archive'])
+    assert.equal(wire.length, 16, 'the hub CHECK (rdb 0404, SPL-8625) admits sixteen ids')
     assert.deepEqual(wireRailOrder(wire), wire, 'idempotent: each retired id once, never twice')
     assert.deepEqual(parseRailOrder(wire), drawn, 'read back, it draws the same order (Reporting appended before Archive)')
     assert.ok(isRailOrder(parseRailOrder(wire)))
@@ -124,7 +120,7 @@ describe('Archive is always last and never moves', () => {
     assert.equal(DEFAULT_RAIL_ORDER.at(-1), 'archive')
     /* owner HUM-10 (t1 2b61230c, "A"): Calendar sits with the talk tabs */
     /* spec 155 D5 (B5): Notes right after Calendar */
-    assert.deepEqual([...DEFAULT_RAIL_ORDER], ['channels', 'dm', 'issues', 'flow', 'calendar', 'notes', 'people', 'monitoring', 'reporting', 'expenses', 'archive'])
+    assert.deepEqual([...DEFAULT_RAIL_ORDER], ['channels', 'views', 'dm', 'issues', 'flow', 'calendar', 'notes', 'people', 'monitoring', 'reporting', 'expenses', 'archive'])
     assert.ok(isRailOrder([...DEFAULT_RAIL_ORDER]), 'the hub still admits the default (a permutation)')
     assert.equal(isRailMovable('archive'), false)
     for (const id of RAIL_IDS.filter((x) => x !== 'archive')) assert.equal(isRailMovable(id), true, id)
@@ -132,14 +128,14 @@ describe('Archive is always last and never moves', () => {
   it('a stored order with Archive first or in the middle is drawn with it last, the rest untouched', () => {
     /* the two stored orders on prd, measured 2026-10-01 (humans.rail_order) */
     assert.deepEqual(parseRailOrder(['channels', 'issues', 'topics', 'people', 'agents', 'events', 'boxes', 'dm', 'archive', 'flow']),
-      ['channels', 'issues', 'people', 'dm', 'flow', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses', 'archive'])
+      ['channels', 'views', 'issues', 'people', 'dm', 'flow', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses', 'archive'])
     assert.deepEqual(parseRailOrder(['dm', 'issues', 'topics', 'events', 'archive', 'people', 'agents', 'boxes', 'channels', 'flow']),
-      ['dm', 'issues', 'people', 'channels', 'flow', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses', 'archive'])
+      ['dm', 'issues', 'people', 'channels', 'views', 'flow', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses', 'archive'])
     assert.deepEqual(parseRailOrder(['archive', 'dm', 'channels']).at(-1), 'archive')
     assert.deepEqual(parseRailOrder(['archive', 'dm', 'channels']).slice(0, 2), ['dm', 'channels'])
   })
   it('an old saved order plus a tab added since: the new tab is appended, Archive stays after it', () => {
-    assert.deepEqual(parseRailOrder(['flow', 'archive', 'dm']), ['flow', 'dm', 'channels', 'issues', 'people', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses', 'archive'])
+    assert.deepEqual(parseRailOrder(['flow', 'archive', 'dm']), ['flow', 'dm', 'channels', 'views', 'issues', 'people', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses', 'archive'])
   })
   it('pinRailOrder moves only Archive and never invents it', () => {
     assert.deepEqual(pinRailOrder(['archive', 'dm', 'flow']), ['dm', 'flow', 'archive'])
@@ -147,7 +143,7 @@ describe('Archive is always last and never moves', () => {
   })
   it('a drag or a save that puts Archive anywhere else is saved with it last', async () => {
     const log = []
-    const want = ['archive', 'channels', 'dm', 'issues', 'flow', 'people', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses']
+    const want = ['archive', 'channels', 'views', 'dm', 'issues', 'flow', 'people', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses']
     const out = await applyRailOrder(want, { current: null, apply: (o) => log.push(o), save: async () => ({ ok: true }) })
     assert.equal(out.value.at(-1), 'archive')
     assert.equal(out.value[0], 'channels')
@@ -192,10 +188,10 @@ describe('dragAxis', () => {
 
 describe('moves', () => {
   it('moveTo / moveBy clamp at both ends and never lose a tab', () => {
-    assert.deepEqual(moveTo(RAIL_IDS, 'people', 0), ['people', 'channels', 'dm', 'issues', 'flow', 'archive', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses'])
-    assert.deepEqual(moveTo(RAIL_IDS, 'channels', 99), ['dm', 'issues', 'flow', 'archive', 'people', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses', 'channels'])
+    assert.deepEqual(moveTo(RAIL_IDS, 'people', 0), ['people', 'channels', 'views', 'dm', 'issues', 'flow', 'archive', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses'])
+    assert.deepEqual(moveTo(RAIL_IDS, 'channels', 99), ['views', 'dm', 'issues', 'flow', 'archive', 'people', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses', 'channels'])
     assert.deepEqual(moveBy(RAIL_IDS, 'channels', -1), [...RAIL_IDS])
-    assert.deepEqual(moveBy(RAIL_IDS, 'issues', -1), ['channels', 'issues', 'dm', 'flow', 'archive', 'people', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses'])
+    assert.deepEqual(moveBy(RAIL_IDS, 'issues', -1), ['channels', 'views', 'issues', 'dm', 'flow', 'archive', 'people', 'calendar', 'monitoring', 'reporting', 'notes', 'expenses'])
     assert.deepEqual(moveBy(RAIL_IDS, 'expenses', 1), [...RAIL_IDS])
     assert.ok(isRailOrder(moveBy(RAIL_IDS, 'flow', 1)))
     assert.deepEqual(moveTo(RAIL_IDS, 'users', 0), [...RAIL_IDS])
@@ -230,8 +226,8 @@ describe('applyRailOrder', () => {
     }
   }
   /* a drawn order (no topics) and the same order as the hub stores it */
-  const rev = ['calendar', 'people', 'flow', 'issues', 'channels', 'dm', 'monitoring', 'reporting', 'notes', 'expenses', 'archive']
-  const revWire = ['calendar', 'people', 'flow', 'issues', 'channels', 'dm', 'monitoring', 'reporting', 'notes', 'expenses', 'topics', 'agents', 'boxes', 'events', 'archive']
+  const rev = ['calendar', 'people', 'flow', 'issues', 'channels', 'dm', 'views', 'monitoring', 'reporting', 'notes', 'expenses', 'archive']
+  const revWire = ['calendar', 'people', 'flow', 'issues', 'channels', 'dm', 'views', 'monitoring', 'reporting', 'notes', 'expenses', 'topics', 'agents', 'boxes', 'events', 'archive']
   it('mirrors at once, then saves, with the retired ids the hub still wants', async () => {
     const r = rig(true)
     assert.deepEqual(await applyRailOrder(rev, r.io(null)), { ok: true, value: revWire })
@@ -277,7 +273,7 @@ describe('spec 155 B5: the Notes tab', () => {
   it('C18: an order saved before B5 is drawn with Notes before Archive; the hub admits it, so the save keeps it', () => {
     const before = ['channels', 'dm', 'issues', 'flow', 'calendar', 'people', 'monitoring', 'reporting', 'topics', 'agents', 'boxes', 'events', 'archive']
     const drawn = parseRailOrder(before)
-    assert.deepEqual(drawn, ['channels', 'dm', 'issues', 'flow', 'calendar', 'people', 'monitoring', 'reporting', 'notes', 'expenses', 'archive'])
+    assert.deepEqual(drawn, ['channels', 'views', 'dm', 'issues', 'flow', 'calendar', 'people', 'monitoring', 'reporting', 'notes', 'expenses', 'archive'])
     /* B1 is live (auth.RailTabs holds notes): nothing waits in RAIL_HUB_PENDING */
     assert.equal(RAIL_HUB_PENDING.includes('notes'), false)
     const wire = wireRailOrder(drawn)
@@ -306,7 +302,7 @@ describe('spec 155: the Notes rail tab, on as shipped (msg b75fb3d3), and the on
     assert.equal(stored.includes('expenses'), true, 'the stored order is not changed')
     const saved = wireRailOrder(parseRailOrder(hidden))
     assert.equal(saved.filter((id) => id === 'expenses').length, 1, 'the hub CHECK needs every id back')
-    assert.equal(saved.length, 15)
+    assert.equal(saved.length, 16)
     assert.equal(saved.at(-1), 'archive')
     /* CONTROL: the shipped composable passes the operator probe, so a rail drawn without it fails here */
     assert.match(read('src/composables/useRailOrder.ts'), /railOrderDrawn\([^\n]*, expensesReader\.value \|\| costWriter\.value\)/)
@@ -319,24 +315,24 @@ describe('spec 155: the Notes rail tab, on as shipped (msg b75fb3d3), and the on
     assert.equal(hidden.at(-1), 'archive')
     assert.equal(stored.includes('notes'), true, 'the stored order is not changed')
     const saved = wireRailOrder(parseRailOrder(hidden))
-    assert.equal(saved.length, 15, 'the hub CHECK (rdb 0268) admits fifteen ids')
+    assert.equal(saved.length, 16, 'the hub CHECK (rdb 0404) admits sixteen ids')
     assert.equal(saved.filter((id) => id === 'notes').length, 1)
     assert.equal(saved.at(-1), 'archive')
   })
   it('no rail tab, no default place and no Settings row for Notes', () => {
     assert.equal(off.RAIL_IDS.includes('notes'), false)
     assert.equal(off.RAIL_TABS.some((t) => t.id === 'notes'), false)
-    assert.deepEqual([...off.DEFAULT_RAIL_ORDER], ['channels', 'dm', 'issues', 'flow', 'calendar', 'people', 'monitoring', 'reporting', 'expenses', 'archive'])
+    assert.deepEqual([...off.DEFAULT_RAIL_ORDER], ['channels', 'views', 'dm', 'issues', 'flow', 'calendar', 'people', 'monitoring', 'reporting', 'expenses', 'archive'])
   })
   it('a stored order that lists Notes is drawn without it', () => {
     const stored = ['channels', 'dm', 'issues', 'flow', 'calendar', 'notes', 'people', 'monitoring', 'reporting', 'topics', 'agents', 'boxes', 'events', 'archive']
-    assert.deepEqual(off.parseRailOrder(stored), ['channels', 'dm', 'issues', 'flow', 'calendar', 'people', 'monitoring', 'reporting', 'expenses', 'archive'])
+    assert.deepEqual(off.parseRailOrder(stored), ['channels', 'views', 'dm', 'issues', 'flow', 'calendar', 'people', 'monitoring', 'reporting', 'expenses', 'archive'])
     assert.deepEqual(off.parseRailOrder(['notes']), [...off.DEFAULT_RAIL_ORDER])
   })
-  it('a save still carries Notes for the hub (fifteen ids with Expenses), once, and reads back without it', async () => {
-    const drawn = ['calendar', 'people', 'flow', 'issues', 'channels', 'dm', 'monitoring', 'reporting', 'expenses', 'archive']
+  it('a save still carries Notes for the hub (sixteen ids with Views), once, and reads back without it', async () => {
+    const drawn = ['calendar', 'people', 'flow', 'issues', 'channels', 'views', 'dm', 'monitoring', 'reporting', 'expenses', 'archive']
     const wire = off.wireRailOrder(drawn)
-    assert.equal(wire.length, 15, 'the hub CHECK (rdb 0268) admits fifteen ids')
+    assert.equal(wire.length, 16, 'the hub CHECK (rdb 0404) admits sixteen ids')
     assert.equal(wire.filter((id) => id === 'notes').length, 1)
     assert.equal(wire.at(-1), 'archive')
     assert.deepEqual(off.wireRailOrder(wire), wire, 'idempotent')
@@ -387,7 +383,7 @@ describe('wiring', () => {
     assert.equal(tabForPath('/fi/archive'), 'archive')
     const src = channelSidebarSrc()
     assert.match(src, /next === ARCHIVE_TAB && tabForPath\(route\.path\) !== ARCHIVE_TAB\) await navigateTo\(localePath\('\/archive'\)\)/)
-    assert.match(src, /id !== ARCHIVE_TAB && id !== PEOPLE_TAB && id !== CALENDAR_TAB && id !== MONITORING_TAB && id !== REPORTING_TAB && id !== NOTES_TAB && id !== EXPENSES_TAB\) sidePane\.setCurrent\(id\)/)
+    assert.match(src, /id !== ARCHIVE_TAB && id !== PEOPLE_TAB && id !== CALENDAR_TAB && id !== MONITORING_TAB && id !== REPORTING_TAB && id !== NOTES_TAB && id !== EXPENSES_TAB && id !== VIEWS_TAB\) sidePane\.setCurrent\(id\)/)
     assert.ok(read('src/pages/archive.vue').length > 0)
   })
   it('Calendar (spec 089 T007) is a page tab: /calendar picks it, a click opens /calendar, the sidebar keeps the rail only', async () => {

@@ -19,8 +19,8 @@ const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const src = (rel) => readFileSync(join(WUI, rel), 'utf8')
 
 describe('tabForPath', () => {
-  it('the strip order is direct messages, channels, flow: no Topics tab', () => {
-    assert.deepEqual([...SIDE_TABS], ['dm', 'channels', 'flow'])
+  it('the left pane lists are direct messages, channels, views, flow: no Topics tab', () => {
+    assert.deepEqual([...SIDE_TABS], ['dm', 'channels', 'views', 'flow'])
     assert.equal(SIDE_TABS.includes('topics'), false)
   })
 

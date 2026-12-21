@@ -57,6 +57,10 @@ export const ON_DEMAND_COMPONENTS = {
   // spec 196 T6: the topic tag bar mounts once te('topic_tags.placeholder') holds
   // (TopicPane, LiveTopicPane); its editor text stays off ci_home_gzip_kb
   "components/TopicTagsBar.vue": "idle",
+  // spec 209 W1 (SPL-8766): the Views section's list opens on a rail click or
+  // on /views (a page the loader awaits) and renders once te() of its own key
+  // holds; its text stays off ci_home_gzip_kb
+  "components/SidebarViews.vue": "idle",
   // SPL-1833: a failed search's plain sentence + Try again; it says the core
   // "Something went wrong" until its own keys are merged
   "components/SearchErrorNotice.vue": "idle",

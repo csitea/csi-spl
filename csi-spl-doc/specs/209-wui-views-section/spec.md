@@ -782,6 +782,8 @@ R1 note (SPL-8625, narrowest reading): `rdb/0404_human_rail_order_views.sql` adm
 
 Build note R2 (SPL-8626): rdb `0407_saved_views.sql`; its test is `store/saved_views_rls_test.go` at the SQL level (no A2 store yet), named apart so `saved_views_test.go` stays free for A2's store test.
 
+Build note W1 (SPL-8766): A1 was served on dev and prd before W1, so `views` never entered `RAIL_HUB_PENDING` and a dragged Views is saved at once. Saving a view (W2) and the tag list (W3) are not built yet, so two texts say only what is true today: `views.empty` reads "No views yet." (W2 adds "Run a search and choose Save as view." with its button) and the Tags tab shows `views.tags_elsewhere`, which points to Channels -> Tags (W3 replaces it with the list and drops the key). The three routes show `views.landing` until W3 lists the hits. The other keys of 7.2 land with the rows that show them.
+
 ### 9.2 The rows wait on the owner's answers
 
 The rows and tests above are written for the **recommended** answer (A) to

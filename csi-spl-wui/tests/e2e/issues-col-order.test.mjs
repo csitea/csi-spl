@@ -8,7 +8,9 @@
 //   O2  By status keeps the same order
 //   O3  a reload keeps the order (signed out: per browser)
 //   O4  keyboard: Alt+Shift+ArrowLeft on the focused header moves it one
-//       place left and keeps the focus; Alt+ArrowLeft alone still resizes
+//       place left, keeps the focus and leaves its width alone (both
+//       arrows); on Key, which never moves, it does nothing at all;
+//       Alt+ArrowLeft alone still resizes
 //   O5  Key never moves: a drag of a column before Key lands after it
 //   O6  "Reset column order" brings the sheet's order back and goes away
 //   O7  signed in, the order is the person's: the issues_col_order claim
@@ -135,6 +137,11 @@ try {
   ok('O3 a reload keeps the order', same(o3, want1), { o3, stored: await p.evaluate(() => localStorage.getItem('spool.issues.colorder')) })
 
   /* O4 */
+  const width4 = (col = 'status') => p.evaluate((c) => ({
+    px: Math.round(document.querySelector(`.issues-names th[data-col="${c}"]`).getBoundingClientRect().width),
+    resized: document.querySelector(`[data-test="issues-col-grip-${c}"]`).getAttribute('data-resized') === 'true',
+  }), col)
+  const wBefore = await width4()
   await p.focus('[data-test="issues-sort-status"]')
   await p.keyboard.down('Alt')
   await p.keyboard.down('Shift')
@@ -146,6 +153,29 @@ try {
   const o4 = await orders(p)
   const focus4 = await p.evaluate(() => document.activeElement?.getAttribute('data-test'))
   ok('O4 Alt+Shift+ArrowLeft moves Status one place left; the focus stays on it', same(o4, want4) && focus4 === 'issues-sort-status', { o4: o4.names, focus4 })
+  const wLeft = await width4()
+  await p.keyboard.down('Alt')
+  await p.keyboard.down('Shift')
+  await p.keyboard.press('ArrowRight')
+  const wRight = await width4()
+  const o4r = await orders(p)
+  await p.keyboard.press('ArrowLeft')
+  await p.keyboard.up('Shift')
+  await p.keyboard.up('Alt')
+  await sleep(150)
+  ok('O4 Alt+Shift+ArrowLeft and ArrowRight only move: Status keeps its width, no width is set',
+    same(o4r, want1) && same(await orders(p), want4) && [wBefore, wLeft, wRight].every((w) => w.px === wBefore.px && !w.resized), { wBefore, wLeft, wRight })
+  const k0 = await width4('key')
+  await p.focus('[data-test="issues-sort-key"]')
+  await p.keyboard.down('Alt')
+  await p.keyboard.down('Shift')
+  await p.keyboard.press('ArrowRight')
+  await p.keyboard.up('Shift')
+  await p.keyboard.up('Alt')
+  await sleep(150)
+  const k1 = await width4('key')
+  ok('O4 Alt+Shift+ArrowRight on Key neither moves nor resizes it', same(await orders(p), want4) && k1.px === k0.px && !k1.resized, { k0, k1 })
+  await p.focus('[data-test="issues-sort-status"]')
   const w0 = await p.$eval('.issues-names th[data-col="status"]', (th) => Math.round(th.getBoundingClientRect().width))
   await p.keyboard.down('Alt')
   await p.keyboard.press('ArrowLeft')

@@ -21,6 +21,7 @@ import { STATIC_PUBLIC_PAGES, buildRobotsTxt, buildSitemapXml, injectPublicHead,
 import { plainStatics, writeSplitCatalogues } from "./src/node/i18n/split-catalogue.mjs"
 import { writePublicCalendar } from "./src/node/pubcal/public-calendar-data.mjs"
 import { blogExtraLocales } from "./src/node/blog/sync-blog.mjs"
+import { prerenderHeapProbeModule } from "./src/node/heap/prerender-heap-probe.mjs"
 import {
   addFirstScreenHints, deferDocumentPrefetch, firstScreenChunkGraph, firstScreenFiles, firstScreenPageLayout,
   firstScreenRoutePage,
@@ -736,7 +737,7 @@ export default defineNuxtConfig({
 
   css: ["@/assets/css/main.css", "@/assets/css/tap-anim.css"],
 
-  modules: ["@nuxtjs/i18n", "@pinia/nuxt", localeRouteCopiesModule, i18nClientLoaderRowsModule, i18nSplitModule, firstScreenHintsModule, entitiesBrowserModule, blogDocumentsModule, publicCalendarModule, publicSeoModule, asyncErrorComponentModule, directAppImportsModule],
+  modules: ["@nuxtjs/i18n", "@pinia/nuxt", localeRouteCopiesModule, i18nClientLoaderRowsModule, i18nSplitModule, firstScreenHintsModule, entitiesBrowserModule, blogDocumentsModule, publicCalendarModule, publicSeoModule, asyncErrorComponentModule, directAppImportsModule, prerenderHeapProbeModule],
 
   hooks: {
     // Nuxt hints EVERY lazy chunk as <link rel="prefetch">, and Chrome fetches

@@ -143,8 +143,16 @@ function dial(api: ReturnType<typeof useSpoolApi>, authBase: string) {
   }) as LiveClient
 }
 
-/** A listener set's `onX(fn)`: adds fn, and returns the call that removes it again. */
+/**
+ * A listener set's `onX(fn)`: adds fn, and returns the call that removes it again.
+ * SPL-8854: on the server it adds nothing. The server never dials (ensure()
+ * returns null), so no frame can reach a listener there, and these sets live
+ * as long as the server bundle: a listener a store adds during a render
+ * (roster.ts, human-status.ts) kept that render's whole app alive - its
+ * pinia, router and i18n messages - about 6.5 MB per prerendered page.
+ */
 function subscriber<T>(set: Set<T>) {
+  if (!import.meta.client) return (_fn: T) => () => false
   return (fn: T) => {
     set.add(fn)
     return () => set.delete(fn)

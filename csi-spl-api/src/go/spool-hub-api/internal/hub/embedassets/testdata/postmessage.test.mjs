@@ -6,8 +6,10 @@
 // Authorization: Bearer. T202b: a relink code (#spool-relink=) goes from the
 // page's fragment to the iframe's, is redeemed in a request body only, and
 // never crosses postMessage, a URL, the storage or a log; the 410 and 409
-// answers are shown plainly. Usage: node postmessage.test.mjs <assets dir>
+// answers are shown plainly. T105: a 428 is solved as embed_pow.go checks it
+// and sent once more with its pow; a second 428 fails plainly. Usage: node postmessage.test.mjs <assets dir>
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
@@ -26,6 +28,24 @@ const TOKEN_NEW = "tok-1";
 const GONE = "This link has expired or was already used. Ask for a new one below.";
 const NO_ANSWER = "You can leave your e-mail after our first answer.";
 const CLOSED = "This conversation is closed.";
+const FAILED = "Not sent. Please try again.";
+const POW_BITS = 8;
+
+// powOK is embed_pow.go's check of one proof.
+function powOK(pow, challenge, body, bits) {
+  if (!pow || pow.challenge !== challenge || typeof pow.nonce !== "string" || pow.nonce === "" || pow.nonce.length > 64) return false;
+  const sum = (s) => crypto.createHash("sha256").update(s, "utf8").digest();
+  const h = sum(`${challenge}.${sum(body).toString("hex")}.${pow.nonce}`);
+  let n = 0;
+  for (const c of h) { if (c !== 0) { n += Math.clz32(c) - 24; break; } n += 8; }
+  return n >= bits;
+}
+
+// until flushes until done() holds: solving a proof takes many hash rounds.
+async function until(done, what) {
+  for (let i = 0; i < 500 && !done(); i++) await new Promise((r) => setTimeout(r, 2));
+  assert.ok(done(), `timed out waiting for ${what}`);
+}
 
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
 
@@ -99,6 +119,10 @@ function chatWindow(search, ancestor, opts = {}) {
     }
     if (url.endsWith("/messages") && init.method === "POST") {
       if (opts.closed) return ok(409, { error: "topic_archived" });
+      const line = JSON.parse(init.body);
+      if (opts.pow && (opts.powAlways || !powOK(line.pow, "v1.v.1", line.body, POW_BITS))) {
+        return ok(428, { error: "embed_challenge", challenge: "v1.v.1", bits: POW_BITS });
+      }
       staff.push({ msg_id: "m" + n, body: JSON.parse(init.body).body, mine: true, received_at: `2026-10-11T00:00:${String(n++).padStart(2, "0")}Z` });
       return ok(201, { msg_id: "m", received_at: "x" });
     }
@@ -112,7 +136,7 @@ function chatWindow(search, ancestor, opts = {}) {
   const hist = history(loc);
   const log = logger();
   const win = {
-    location: loc, history: hist, console: log,
+    location: loc, history: hist, console: log, crypto: globalThis.crypto, TextEncoder,
     parent, localStorage: ls, fetch, URL, URLSearchParams, setInterval: (f) => intervals.push(f),
     addEventListener: (t, f) => t === "message" && listeners.push(f),
     document: { documentElement: { lang: "en" }, getElementById: (id) => els[id], createElement: (t) => new El(t) },
@@ -341,6 +365,33 @@ function loaderScenario(hash = "") {
   return framePosts.length;
 }
 
+// chatPow (T105): the first post's 428 is solved and sent once more with a
+// proof the hub's check takes; a second 428 says "not sent" once and keeps
+// the text in the box, after exactly two posts.
+async function chatPow() {
+  const c = chatWindow(`?e=shop&o=${encodeURIComponent(SHOP)}`, SHOP, { pow: true });
+  await flush();
+  c.els.text.value = TEXT_MINE;
+  c.els.form.fire("submit");
+  await until(() => c.els.text.value === "", "the solved post");
+  const posts = c.reqs.filter((r) => r.url === "/v1/embed/shop/messages" && r.method === "POST").map((r) => JSON.parse(r.body));
+  assert.equal(posts.length, 2, "want the bare post and one solved post");
+  assert.deepEqual(posts[0], { body: TEXT_MINE }, "first post carried a proof");
+  assert.ok(powOK(posts[1].pow, "v1.v.1", TEXT_MINE, POW_BITS), `bad proof ${JSON.stringify(posts[1])}`);
+  assert.equal(c.els.status.textContent, "");
+  checkPosts(c.parentPosts, SHOP, "chat pow");
+
+  const d = chatWindow(`?e=shop&o=${encodeURIComponent(SHOP)}`, SHOP, { pow: true, powAlways: true });
+  await flush();
+  d.els.text.value = TEXT_MINE;
+  d.els.form.fire("submit");
+  await until(() => d.els.status.textContent === FAILED, "the refused proof");
+  await flush();
+  const tries = d.reqs.filter((r) => r.url === "/v1/embed/shop/messages" && r.method === "POST");
+  assert.equal(tries.length, 2, `a second 428 sent ${tries.length} posts, want 2`);
+  assert.equal(d.els.text.value, TEXT_MINE, "a refused line left the box");
+}
+
 const chatPosts = await chatScenario();
 await chatRefusesBadOrigin();
 const loaderPosts = loaderScenario();
@@ -350,4 +401,5 @@ await chatRelinkGone();
 await chatEmail();
 await chatAsk();
 await chatClosed();
-console.log(`ok chat posts=${chatPosts} loader posts=${loaderPosts} relink email ask`);
+await chatPow();
+console.log(`ok chat posts=${chatPosts} loader posts=${loaderPosts} relink email ask pow`);

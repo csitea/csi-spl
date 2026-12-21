@@ -229,11 +229,62 @@
     }).catch(function () { /* offline: the next poll retries */ });
   }
 
-  function post(body, retry) {
+  // T105: the hub wants a proof of work on a visitor's first post (and on
+  // every post of a repeat offender) and answers 428 with a challenge and
+  // its bits. solve finds a nonce such that
+  // sha256(challenge + "." + hex(sha256(body)) + "." + nonce) starts with
+  // bits zero bits (embed_pow.go). crypto.subtle hashes off the main thread,
+  // POW_BATCH tries at a time, so the page stays live while it works.
+  var POW_BATCH = 256;
+  var POW_MAX = 1 << 26;
+  var utf8 = new TextEncoder();
+  function sha256(s) { return window.crypto.subtle.digest("SHA-256", utf8.encode(s)); }
+  function hex(buf) {
+    var b = new Uint8Array(buf), s = "";
+    for (var i = 0; i < b.length; i++) s += (b[i] < 16 ? "0" : "") + b[i].toString(16);
+    return s;
+  }
+  function zeroBits(buf) {
+    var b = new Uint8Array(buf), n = 0;
+    for (var i = 0; i < b.length; i++) {
+      if (b[i] !== 0) return n + Math.clz32(b[i]) - 24;
+      n += 8;
+    }
+    return n;
+  }
+  function solve(challenge, bits, body) {
+    if (typeof challenge !== "string" || !(bits >= 0 && bits <= 26)) return Promise.reject(new Error("pow challenge"));
+    return sha256(body).then(function (sum) {
+      var prefix = challenge + "." + hex(sum) + ".";
+      function batch(from) {
+        if (from >= POW_MAX) throw new Error("pow not found");
+        var tries = [];
+        for (var i = from; i < from + POW_BATCH; i++) tries.push(sha256(prefix + i));
+        return Promise.all(tries).then(function (sums) {
+          for (var j = 0; j < sums.length; j++) if (zeroBits(sums[j]) >= bits) return String(from + j);
+          return batch(from + POW_BATCH);
+        });
+      }
+      return batch(0);
+    });
+  }
+
+  // post sends one line; a 428 is solved and sent once more with its pow,
+  // and a second 428 fails like any other refusal.
+  function post(body, retry, pow) {
     var first = store.get(TOKEN) ? Promise.resolve() : mint();
-    return first.then(function () { return call("POST", "/messages", { body: body }); }).then(function (r) {
+    var line = { body: body };
+    if (pow) line.pow = pow;
+    return first.then(function () { return call("POST", "/messages", line); }).then(function (r) {
       if (r.status === 401 && retry) { store.del(TOKEN); return post(body, false); }
       if (r.status === 409) { say(T.closed); return false; }
+      if (r.status === 428 && !pow) {
+        return r.json().then(function (c) {
+          return solve(c.challenge, c.bits, body).then(function (nonce) {
+            return post(body, retry, { challenge: c.challenge, nonce: nonce });
+          });
+        });
+      }
       if (r.status !== 201) throw new Error("post " + r.status);
     });
   }

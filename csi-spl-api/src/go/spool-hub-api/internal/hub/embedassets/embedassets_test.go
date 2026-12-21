@@ -15,7 +15,8 @@ import (
 // is not exact, a message from another origin or window is taken, or the
 // token leaves the frame's localStorage / Bearer header; and (T202b) when
 // the relink code reaches a postMessage, a URL, the storage or a log, or the
-// 410 / 409 answers are not shown plainly.
+// 410 / 409 answers are not shown plainly; and (T105) when a 428 is not
+// solved as embed_pow.go checks it, or is retried more than once.
 const harness = "testdata/postmessage.test.mjs"
 
 func TestFSHoldsTheServedNames(t *testing.T) {
@@ -105,6 +106,11 @@ func TestHarnessRedControls(t *testing.T) {
 		{"chat closed topic empties the box", "chat.html", `if (sent === false) return;`, ``},
 		{"chat offers e-mail before an answer", "chat.html", `var answered = latest.some(function (m) { return !m.mine; });`, `var answered = true;`},
 		{"chat ask without locale", "chat.html", `email: askEmail.value.trim(), locale: locale }`, `email: askEmail.value.trim() }`},
+		// T105: the proof of work.
+		{"chat ignores the 428", "chat.html", `if (r.status === 428 && !pow) {`, `if (false) {`},
+		{"chat retries a 428 forever", "chat.html", `if (r.status === 428 && !pow) {`, `if (r.status === 428) {`},
+		{"chat hashes the raw body", "chat.html", `var prefix = challenge + "." + hex(sum) + ".";`, `var prefix = challenge + "." + body + ".";`},
+		{"chat solves too few bits", "chat.html", `if (zeroBits(sums[j]) >= bits)`, `if (zeroBits(sums[j]) >= bits - 4)`},
 	}
 	for _, c := range controls {
 		t.Run(c.name, func(t *testing.T) {

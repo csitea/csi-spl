@@ -254,6 +254,14 @@ prd before T302..T304. T306 (the sales agent) needs T104 and T304.
   `postMessage`; the Safari third-party storage lifetime measured (n
   stated) and reported before any token lifetime is promised (`spec.md`
   4.1).
+  Fix SPL-8846: the chat page shipped without the T105 proof of work, so
+  every visitor's first post was 428 and showed "Not sent". On a 428 it now
+  solves the challenge of the 428 answer as `embed_pow.go` checks it
+  (`crypto.subtle`, 256 hashes a batch, no dependency) and sends the line
+  once more with `pow`; a second 428 shows the error once. Tests:
+  `GO/hub/embed_chat_pow_test.go` runs the page's script in node against the
+  hub at the default 16 bits (428 then 201; red on the old page), and the
+  node harness's pow scenario with 4 more red controls.
 - [x] T203 **hub embed admin API** (claude; needs T102). The workspace
   owner sets `allowed_origins` and makes the per-embed JWT key; the private
   part is shown once and never stored, logged or committed. Files:

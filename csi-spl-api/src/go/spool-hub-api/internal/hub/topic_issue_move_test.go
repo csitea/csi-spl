@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/action"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/uid"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
@@ -41,6 +43,10 @@ func newReincFix(t *testing.T, e *env, tid, dev string) reincFix {
 		return issueOf(t, out)["key"].(string)
 	}
 	f.open, f.done = mk("open one"), mk("done one")
+	if _, err := e.st.(store.TopicLoopStore).AddTopicLoop(context.Background(), tid, store.TopicLoop{TaskID: f.old, Prompt: "watch the build",
+		Triggers: []string{store.LoopAfterAgentReply}, SetBy: dev, SetAt: time.Now().UTC()}); err != nil {
+		t.Fatalf("loop: %v", err)
+	}
 	if code, out := call(t, e, tid, http.MethodPatch, "/v1/issues/"+f.done, dev, map[string]any{"status": "done"}); code != http.StatusOK {
 		t.Fatalf("close: %d %v", code, out)
 	}
@@ -103,6 +109,14 @@ func TestTopicIssueMoveRoute(t *testing.T) {
 	}
 	if got := reincLinks(t, e, tid, dev, f.open); got != f.nu {
 		t.Fatalf("open issue links %s, want %s", got, f.nu)
+	}
+	/* owner poll 75fe30e5 answer 3 B: the loops move with the topic */
+	if out["loops_moved"] != float64(1) {
+		t.Fatalf("loops_moved %v, want 1", out["loops_moved"])
+	}
+	ls := e.st.(store.TopicLoopStore)
+	if on, err := ls.TopicLoops(context.Background(), tid, f.nu); err != nil || len(on) != 1 || on[0].Prompt != "watch the build" {
+		t.Fatalf("new topic loops %+v %v", on, err)
 	}
 	if got := reincLinks(t, e, tid, dev, f.done); got != f.old {
 		t.Fatalf("done issue links %s, want %s (a closed issue stays)", got, f.old)

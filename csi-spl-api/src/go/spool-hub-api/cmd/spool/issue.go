@@ -23,7 +23,7 @@ const issueUsage = `usage: spool issue <list|get|moved|prio-sync|inherit-priorit
   moved     the issue keys a channel move took from this workspace: old_key, dst, new_key, expires_at, live
   prio-sync [--apply] every open issue takes the highest priority set on its discussions, unless its own change is newer; it sets no discussion (spec 150 3.4); a dry run without --apply
   inherit-priority --from <archived topic> --to <live topic>  the target takes the source's stored priority; never overwrites one
-  move-open --from <old topic> --to <new topic>  the old topic's open issues (not done or diss) move to the new one; its opening post must link /t/<old> (re-incarnate, spec 034)
+  move-open --from <old topic> --to <new topic>  the old topic's open issues (not done or diss) and its loops move to the new one; its opening post must link /t/<old> (re-incarnate, spec 034)
   create    --title T  --discussions <topic id or /t/ link>,..  --epic SPL-1 | --parent SPL-3 (subtask) | --kind epic|feature
             [--description D | --description-file F] [--status S]
             [--priority 1-5] [--level 1-3] [--assignee ID] [--reviewer ID] [--labels a,b] [--deadline 2026-10-01T15:00:00Z]

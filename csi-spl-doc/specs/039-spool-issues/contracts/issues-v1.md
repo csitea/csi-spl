@@ -16,7 +16,7 @@ agents use their own socket (§6). Errors are `{error, detail}`.
 | POST | `/v1/issues/{ref}/opened` | a member session | 200 `{key, unopened: false}`; 404 `not_found` (§2.1) |
 | POST | `/v1/issues/{ref}/discussions` | notes.send | 200 `{issue}` with its discussions (§2.2); 400 `unknown_discussion` / `ambiguous_discussion`; 404 `not_found` |
 | DELETE | `/v1/issues/{ref}/discussions/{task}` | notes.send | 200 `{issue}`; 409 `last_discussion`; 404 `not_found` (§2.2) |
-| POST | `/v1/topics/{task_id}/issues/move` | notes.send + topics.manage | 200 `{moved: [keys], to}`; 400 `same_topic` / `bad_request`; 404 `not_found`; 409 `not_reincarnation` / `target_not_live` (§2.3) |
+| POST | `/v1/topics/{task_id}/issues/move` | notes.send + topics.manage | 200 `{moved: [keys], loops_moved, to}`; 400 `same_topic` / `bad_request`; 404 `not_found`; 409 `not_reincarnation` / `target_not_live` (§2.3) |
 | OPTIONS | the write paths | — | 204, `POST, PATCH, DELETE`, no new request header |
 
 `{ref}` is `SPL-12`, `spl-12` or `12`. A write on an unpaid tenant is the
@@ -243,8 +243,12 @@ topics (`not_found` otherwise, a missing topic and a foreign one alike);
 `to` must be live and its opening post must link `/t/<task_id>`, as a
 re-incarnation's gist does (`not_reincarnation` otherwise), so issues never
 move into an unrelated topic. Each moved issue goes out as an `update` frame
-(§5). Code: `internal/hub/topic_issue_move.go`,
-`internal/store/issue_discussion_move.go`.
+(§5). Then the old topic's loops (spec 182), on or paused, move to `to`
+after its own loops, their armed idle wait and awaited agent dropped
+(`loops_moved` counts them; owner poll 75fe30e5 answer 3 B). The route never
+archives the old topic; the re-incarnation seat does that last. Code:
+`internal/hub/topic_issue_move.go`, `internal/store/issue_discussion_move.go`,
+`internal/store/topic_loop_move.go`.
 
 ## 6. Agents (box socket)
 
@@ -266,7 +270,7 @@ mints):
 | `label` | `issue` = `{name, color?}` | `{label}` |
 | `comment` | `issue_ref`, `body` (1..20000 characters) | `{issue, msg_id, task_id, channel}` |
 | `link` / `unlink` | `issue_ref`, `body` (the discussion, §2.2) | `{issue}` with its discussions |
-| `move-open` | `query` = `from=<old topic>&to=<new topic>` | `{moved: [keys], to}` (§2.3) |
+| `move-open` | `query` = `from=<old topic>&to=<new topic>` | `{moved: [keys], loops_moved, to}` (§2.3) |
 
 - `as` must be an agent THIS box announced, else `error`
   `from_not_announced` 403 (the send rule). The agent is `created_by` /

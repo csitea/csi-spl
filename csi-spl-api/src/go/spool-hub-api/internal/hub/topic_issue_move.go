@@ -23,6 +23,11 @@ import (
 // The reader must open both topics; the target must be live and its opening
 // post must link the old topic (/t/<old>), as a re-incarnation's gist does,
 // so issues never move into an unrelated topic.
+//
+// The owner's answers (poll 75fe30e5, msg 72b18601): the old topic's loops
+// move too (answer 3 B), after its issues, in a second statement; the old
+// topic is then archived by the seat (answer 4 B, `spool archive`), never by
+// this route.
 
 // moveOpenIssues moves tenant's open issues of topic from to topic to for
 // actor (a HUM-* or an agent id) and answers {moved: [keys], to}.
@@ -47,8 +52,14 @@ func (s *Server) moveOpenIssues(ctx context.Context, tenant, actor, from, to str
 			keys = append(keys, key)
 		}
 	}
-	s.o.Log.Info().Str("tenant", tenant).Str("from", from).Str("to", to).Str("by", actor).Int("moved", len(nums)).Msg("topic open issues moved")
-	return map[string]any{"moved": keys, "to": to}, nil
+	loops := 0
+	if lm, ok := s.o.Store.(store.TopicLoopMover); ok {
+		if loops, err = lm.MoveTopicLoops(ctx, tenant, from, to); err != nil {
+			return nil, s.moveFailed(err, from)
+		}
+	}
+	s.o.Log.Info().Str("tenant", tenant).Str("from", from).Str("to", to).Str("by", actor).Int("moved", len(nums)).Int("loops", loops).Msg("topic open issues and loops moved")
+	return map[string]any{"moved": keys, "loops_moved": loops, "to": to}, nil
 }
 
 // moveDoor: from is a topic the reader may read (else 404, as a missing

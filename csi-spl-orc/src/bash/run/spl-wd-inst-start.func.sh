@@ -14,7 +14,8 @@
 # @description verified snapshot <wd dir>/code/good/<org>-<app>-orc/run when
 # @description it exists (10.4.4), else from this checkout's ./run.
 # @param WD_INSTANCES (optional) - the instances to keep running, default "1 2 3"
-# @param WD_INST_DRY (optional) - DRY_RUN handed to the started loops, default 0 (they act)
+# @param WD_INST_DRY (optional) - DRY_RUN handed to the started loops, default 0 (they act); 1 = observe: no ring, poke, note or takeover, but the self-update still rolls out (spec 093 section 6.6)
+# @param WD_UPD_DRY (optional) - handed to the started loops, default 0: the self-update acts even under WD_INST_DRY=1; 1 makes it only say "would"
 # @param WD_INST_START_WAIT (optional) - seconds to wait for a started loop to hold its lock, default 5
 # @param WD_STATE_DIR (optional) - the watchdog dir, default <spool root>/dispatch/wd
 # @param WD_RUN (optional) - the ./run a loop is started with when there is no code/good (tests)
@@ -94,7 +95,7 @@ spl_wd_inst_start_locked() {
   old="$(cat "$dir/run.$inst.pid" 2>/dev/null || true)"
   [[ -n "$run" ]] || { do_log "FATAL watchdog runner is missing or not executable: ${WD_RUN:-${PROJ_PATH:-<none>}/run}"; return 1; }
   (
-    export WD_INST="$inst" INSTANCE="$inst" DRY_RUN="${WD_INST_DRY:-0}" WD_TICKS="" WD_INST_START=""
+    export WD_INST="$inst" INSTANCE="$inst" DRY_RUN="${WD_INST_DRY:-0}" WD_UPD_DRY="${WD_UPD_DRY:-0}" WD_TICKS="" WD_INST_START=""
     spl_lease_detach "$dir/run.$inst.out" "$run" -a do_spl_watchdog
   )
   for (( i = 0; i < ${WD_INST_START_WAIT:-5} * 10; i++ )); do

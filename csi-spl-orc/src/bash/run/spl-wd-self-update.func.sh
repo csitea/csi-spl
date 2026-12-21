@@ -38,6 +38,7 @@
 # @description under WD_UPD_CHECK_MAX (spl_wd_upd_check_limit). Every step is an UPDATE
 # @description line in wd.log. The action prints the state, read-only.
 # @param WD_SELF_UPDATE (optional) - 1 rolls out new desk-cron code; default 1, and 0 under SPOOL_TEST=1
+# @param WD_UPD_DRY (optional) - 1: the update part only logs "would roll out"; unset: follows DRY_RUN; the instance starter sets 0, so a dry (WD_INST_DRY=1) loop still updates (spec 093 section 6.6)
 # @param WD_UPD_SRC (optional) - the desk-cron checkout; default DESK_CRON_SRC, then <wd dir>/starter.src
 # @param WD_UPD_SLICE (optional) - seconds per sleep slice of a waiting instance, default 5
 # @param WD_UPD_CHECK_MAX (optional) - seconds for the pre-flight proof tick on an idle box (the base, scaled by the load per cpu), default 20
@@ -203,6 +204,15 @@ spl_wd_upd_load() {
   echo "load ${l1:-?}/${np:-?} cpus"
 }
 
+# spl_wd_upd_dry: true when the update part only says "would". Its own
+# switch, not DRY_RUN: an observe-only instance (WD_INST_DRY=1, so DRY_RUN=1:
+# no ring, poke, note or takeover) still rolls out new desk-cron code, or
+# its dry log speaks for code master left behind (a desk box, 2026-12-14..21:
+# 3 dry loops stuck on one sha for a week). spl_wd_inst_start exports
+# WD_UPD_DRY=0; unset (a hand run, a unit test) it follows DRY_RUN.
+# WD_SELF_UPDATE=0 still turns the whole update part off (spl_wd_self_update).
+spl_wd_upd_dry() { [[ "${WD_UPD_DRY:-${DRY_RUN:-1}}" == 1 ]]; }
+
 spl_wd_upd_log() {
   echo "UPDATE $*"
   spl_wd_log "UPDATE instance ${WD_INST:-0}: $*" 2>/dev/null || true
@@ -303,7 +313,7 @@ spl_wd_upd_detect() {
     good="$(spl_wd_upd_first_good "$src" "$head")" || return 0
   fi
   [[ "$head" != "$good" && ! -f "$WD_DIR/code/$head.bad" ]] || return 0
-  if [[ "${DRY_RUN:-1}" == 1 ]]; then
+  if spl_wd_upd_dry; then
     [[ "${WD_UPD_DRY_SEEN:-}" == "$head" ]] || spl_wd_upd_log "DRY_RUN would roll out ${head:0:9} (good ${good:0:9})"
     WD_UPD_DRY_SEEN="$head"
     return 0
@@ -460,7 +470,7 @@ spl_wd_upd_exec() {
     return 0
   fi
   spl_wd_upd_log "EXEC $role into ${sha:0:9} ($why; was ${WD_CODE_SHA:0:9})"
-  if [[ "${DRY_RUN:-1}" == 1 ]]; then return 0; fi
+  if spl_wd_upd_dry; then return 0; fi
   # T0 is the exec itself: the self-check times its own tick, not the work before
   WD_UPD_T0="$(spl_lease_now)"
   export WD_UPD_EXEC="$sha" WD_UPD_ROLE="$role" WD_UPD_T0 WD_INST INSTANCE="$WD_INST"

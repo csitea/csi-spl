@@ -52,6 +52,14 @@
 #   7. a commit that crashes instance 1 right after its exec -> a peer
 #      starts instance 1 again from good, which ends the rollout
 #      (quarantine + alert); 2 and 3 never run it; all 3 end on good
+#   8. observe with update (spec 093 section 6.6, SPL-8917): the 3 loops
+#      started dry (WD_INST_DRY=1) roll out a commit that makes c-901 hit S3
+#      (DONE, same pids, good moves, never "would roll out"; red on
+#      origin/master 9ea6a44ce, where they only said "would"), then judge
+#      it under the new code with "would takeover (dry run)": no send, no
+#      ring, no key, no takeover. Units: WD_UPD_DRY=0 under DRY_RUN=1 goes
+#      past "would" (red on master); WD_SELF_UPDATE=0 still blocks it; the
+#      act path a dry gate stops does call the takeover (control).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -83,6 +91,7 @@ while [ $# -gt 0 ]; do case "$1" in -t) tgt="$2"; shift 2 ;; -F) shift 2 ;; *) s
 case "$cmd" in
   list-panes) cat "$T/tmux/panes" ;;
   capture-pane) cat "$T/tmux/screen.$tgt" 2>/dev/null || exit 1 ;;
+  send-keys) echo "keys $tgt" >> "$T/keys" ;;
 esac
 exit 0
 EOF
@@ -267,6 +276,21 @@ out="$(lib "WD_CODE_SHA=$SHA_A; "'spl_wd_self_update "$(date +%s)"; echo "rc=$?"
 out="$(lib "WD_CODE_SHA=$SHA_A; "'spl_wd_self_update "$(date +%s)"; spl_wd_self_update "$(date +%s)"' WD_INST=1 DRY_RUN=0)"
 [[ "$(cnt "DEFER ${SHA_B:0:9}" "$LOG")" -ge 1 && "$(cnt 'waits: instance 2' "$T/sent")" == 1 && ! -e "$W/update.state" && "$out" != *EXEC* ]] &&
   pass "1 quorum: dead peers -> deferred, ONE alert (debounced), no exec" || fail "1 quorum: $out / $(cat "$T/sent")"
+# spec 093 section 6.6 (SPL-8917): the update part's own dry switch. (a) a
+# dry loop (DRY_RUN=1) as the starter starts it (WD_UPD_DRY=0) goes past
+# "would": here the rollout is deferred on the dead peers, and the alert of
+# that defer stays a "would" (no send). Red on origin/master 9ea6a44ce: it
+# only said "would roll out".
+: > "$T/sent"; rm -f "$W"/alert.update_quorum*
+out="$(lib "WD_CODE_SHA=$SHA_A; "'spl_wd_self_update "$(date +%s)"' WD_INST=1 DRY_RUN=1 WD_UPD_DRY=0)"
+[[ "$out" == *"DEFER ${SHA_B:0:9}"* && "$out" != *"would roll out"* && ! -s "$T/sent" ]] &&
+  pass "1 observe+update: DRY_RUN=1 with WD_UPD_DRY=0 rolls out (deferred here), the defer alert not sent" || fail "1 observe+update: $out / $(cat "$T/sent")"
+# (c) WD_SELF_UPDATE=0 still blocks it: nothing at all, not even "would"
+n0="$(cnt "UPDATE" "$LOG")"
+out="$(lib "WD_CODE_SHA=$SHA_A; "'spl_wd_self_update "$(date +%s)"' WD_INST=1 DRY_RUN=1 WD_UPD_DRY=0 WD_SELF_UPDATE=0)"
+[[ -z "$out" && "$(cnt "UPDATE" "$LOG")" == "$n0" ]] &&
+  pass "1 observe+update: WD_SELF_UPDATE=0 still blocks the roll-out (no UPDATE line)" || fail "1 self-update off: $out"
+rm -f "$W"/alert.update_quorum*
 # a dead instance starts from code/good while a candidate is out
 mkdir -p "$W/code/$SHA_B/csi-spl-orc"; ln -sfn "$SHA_B" "$W/code/candidate"
 out="$(lib 'spl_wd_inst_runner "$WD_DIR"')"
@@ -529,6 +553,33 @@ wait_for "FAILED ${SHA_G:0:9}: instance 1 died during its self-check" $(( 3 * WT
 on_good $(( 2 * WT + 10 )) && alive 3 10 && [[ -f "$W/code/$SHA_G.bad" ]] && sent_once "commit ${SHA_G:0:9} failed" &&
   pass "7 all 3 alive on good code, ${SHA_G:0:9} quarantined, ONE alert" || fail "7 after: $(hb_sha 1) $(hb_sha 2) $(hb_sha 3) pids $(pids); $(cat "$T/sent")"
 [[ "$(cnt "instance [23]: EXEC forward into ${SHA_G:0:9}" "$LOG")" == 0 ]] && pass "7 instances 2 and 3 never ran it" || fail "7 others ran it"
+
+# ---- 8. observe with update: dry loops roll out, still never act -----------------
+# spec 093 section 6.6 (SPL-8917). Control first: the act path a dry gate
+# stops does reach the takeover (else "no takeover" below proves nothing).
+out="$(lib 'spl_wd_once c-901 S3 takeover "$(date +%s)" "$WD_DIR" echo TOOK; rm -f "$WD_DIR/c-901.ep.S3.takeover"' DRY_RUN=0)"
+[[ "$out" == TOOK* || "$out" == takeover ]] && pass "8 control: DRY_RUN=0, an S3 reaches its takeover ($out)" || fail "8 act control: $out"
+stop_all
+: > "$T/sent"; : > "$T/keys"
+sed -i '/&& exit 4$/d' "$O/run"
+WD_INST_DRY=1 starter >/dev/null
+for i in 1 2 3; do wait_event "$WAIT_S" held "$W/run.$i.lock"; done
+alive 3 10 && on_good $(( 2 * WT + 10 )) && pass "8 the starter runs 3 dry loops (WD_INST_DRY=1) on good" || fail "8 dry start: $(pids); $(hb_sha 1) $(hb_sha 2) $(hb_sha 3)"
+P8="$(pids)"
+# the new code makes c-901 a stuck agent (S3): an acting loop would take it over
+printf '#!/usr/bin/env bash\n[ "$1" = c-901 ] && echo "HIT S3 test stuck"\nexit 0\n' > "$O/sit/s3.sh"; SHA_H="$(commit H)"
+wait_for "DONE instances 1 2 3 on ${SHA_H:0:9}" "$ROLL_WAIT" && all_on "$SHA_H" 10 && [[ "$(pids)" == "$P8" && "$(link good)" == "$SHA_H" ]] &&
+  pass "8 (a) dry loops roll out ${SHA_H:0:9}: DONE, all 3 on it, the same pids, good moves" || fail "8 dry rollout: $(grep UPDATE "$LOG" | tail -n 6)"
+[[ "$(cnt "would roll out ${SHA_H:0:9}" "$LOG")" == 0 && "$(cnt "EXEC forward into ${SHA_H:0:9}" "$LOG")" == 3 ]] &&
+  pass "8 (a) three EXECs, never a 'would roll out'" || fail "8 would: $(grep "${SHA_H:0:9}" "$LOG" | tail -n 4)"
+judged() { grep -qE "c-901 HIT S3 .*would takeover \(dry run\)" "$LOG" "$W"/run.*.out 2>/dev/null; }
+b="$(seqs)"
+# shellcheck disable=SC2086 # one seq per word
+wait_event "$UPD_WAIT" ticked 3 $b && judged &&
+  pass "8 (b) the new code judges c-901 S3 and only says 'would takeover (dry run)'" || fail "8 judge: $(grep -h c-901 "$LOG" "$W"/run.*.out 2>/dev/null | tail -n 3)"
+[[ ! -s "$T/sent" && ! -s "$T/keys" ]] && ! grep -qE "c-901 HIT S3 .*-> takeover" "$LOG" "$W"/run.*.out 2>/dev/null &&
+  pass "8 (b) dry loops on new code: no send, no ring, no key, no takeover" || fail "8 acted: sent $(cat "$T/sent"); keys $(cat "$T/keys")"
+! grep -q 'ERR-TRAP' "$W"/run.*.out 2>/dev/null && pass "8 no loop hit the ERR trap" || fail "8 ERR: $(grep -h ERR-TRAP "$W"/run.*.out | sed -n 1,3p)"
 
 echo "wd-self-update: $fails failure(s)"
 [[ $fails -eq 0 ]]

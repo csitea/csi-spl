@@ -441,6 +441,39 @@ script, and changes none of them.
   blocker it would send.
 - **Test**: `csi-spl-orc/src/bash/tests/wd-orch-outcome.tst.sh`.
 
+### 6.6 Observe with update (SPL-8917)
+
+A box can run its three watchdog instances observe-only:
+`WD_INST_DRY=1` on the crontab starter line
+(`WD_ENSURE_WATCH_DRY=1 DRY_RUN=0 ./run -a do_spl_wd_ensure_install_cron`).
+The loops then run with `DRY_RUN=1`: no ring, poke, note, alert or takeover,
+only `would ...` lines in `wd.log`. A desk box ran this way from
+2026-12-14 (orchestrator decision 7a24438e). Its self-update (spec 102
+10.4.4) was dry too, so the loops stayed on one sha for a week while master
+moved, and their dry lines said little about the current code.
+
+The self-update now has its own dry switch, `WD_UPD_DRY`, independent of
+`DRY_RUN` (`spl_wd_upd_dry`, `csi-spl-orc/src/bash/run/spl-wd-self-update.func.sh`):
+
+| setting | the loops act (ring, poke, takeover) | the self-update rolls out |
+|---|---|---|
+| `WD_INST_DRY=0` (default) | yes | yes |
+| `WD_INST_DRY=1` | no | yes: observe with update |
+| `WD_INST_DRY=1`, `WD_UPD_DRY=1` | no | no, only `would roll out` |
+| `WD_SELF_UPDATE=0` | as `WD_INST_DRY` says | no, not even `would` |
+
+- **Who sets it**: `do_spl_wd_inst_start` exports `WD_UPD_DRY=0` to every loop
+  it starts unless the caller set it. Unset (a hand run of
+  `do_spl_watchdog`, a unit test) it follows `DRY_RUN`, as before.
+- **What stays dry**: everything but the rollout. The self-check tick after
+  an exec runs the new code under `DRY_RUN=1`, and a failed rollout's
+  quarantine alert is a `would alert` line.
+- **Act mode later**: the decision of 2026-12-21 keeps such a box
+  observe-only until the S1 spawn-request and gc-leak fixes have landed and a
+  day of clean dry lines has passed on current code.
+- **Test**: `csi-spl-orc/src/bash/tests/wd-self-update.tst.sh`, case 8 and
+  the `observe+update` units.
+
 ## 7. The hooks, and the inbox-inject hook
 
 ### 7.1 Events (Claude Code first)

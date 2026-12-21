@@ -547,6 +547,7 @@
     "tenant_hint_switch": "Elige otro espacio de trabajo aquí para cambiar a él.",
     "tenant_switch_failed": "No se pudo cambiar de espacio de trabajo. Inténtelo de nuevo.",
     "channels": "Canales",
+    "views": "Vistas",
     "channels_tabs_label": "Canales o etiquetas",
     "topic_tags": "Etiquetas",
     "direct_messages": "Mensajes directos",
@@ -5703,5 +5704,13 @@
     "topic_link": "Conversación",
     "topic_link_aria": "Abrir la conversación de {key} en #issues",
     "composer_new": "Escribe un título para abrir una nueva incidencia"
+  },
+  "views": {
+    "tabs_label": "Favoritos o etiquetas",
+    "tab_favorites": "Favoritos",
+    "tab_tags": "Etiquetas",
+    "empty": "Todavía no hay vistas.",
+    "tags_elsewhere": "Por ahora, encontrarás las etiquetas en Canales, en la pestaña Etiquetas.",
+    "landing": "Aquí aparecen los resultados de una vista o de una etiqueta."
   }
 }

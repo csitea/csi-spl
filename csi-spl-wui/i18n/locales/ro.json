@@ -547,6 +547,7 @@
     "tenant_hint_switch": "Alege aici alt spațiu de lucru ca să treci la el.",
     "tenant_switch_failed": "Spațiul de lucru nu a putut fi schimbat. Încercați din nou.",
     "channels": "Canale",
+    "views": "Vizualizări",
     "channels_tabs_label": "Canale sau etichete",
     "topic_tags": "Etichete",
     "direct_messages": "Mesaje directe",
@@ -5703,5 +5704,13 @@
     "topic_link": "Discuție",
     "topic_link_aria": "Deschide discuția pentru {key} în #issues",
     "composer_new": "Scrie un titlu pentru a deschide o problemă nouă"
+  },
+  "views": {
+    "tabs_label": "Favorite sau etichete",
+    "tab_favorites": "Favorite",
+    "tab_tags": "Etichete",
+    "empty": "Nu există încă vizualizări.",
+    "tags_elsewhere": "Deocamdată, găsești etichetele la Canale, în fila Etichete.",
+    "landing": "Aici apar rezultatele unei vizualizări sau ale unei etichete."
   }
 }

@@ -547,6 +547,7 @@
     "tenant_hint_switch": "Pick another workspace here to switch to it.",
     "tenant_switch_failed": "Could not switch the workspace. Try again.",
     "channels": "Channels",
+    "views": "Views",
     "channels_tabs_label": "Channels or tags",
     "topic_tags": "Tags",
     "direct_messages": "Direct messages",
@@ -5703,5 +5704,13 @@
     "topic_link": "Discussion",
     "topic_link_aria": "Open the discussion of {key} in #issues",
     "composer_new": "Type a title to open a new issue"
+  },
+  "views": {
+    "tabs_label": "Favorites or tags",
+    "tab_favorites": "Favorites",
+    "tab_tags": "Tags",
+    "empty": "No views yet.",
+    "tags_elsewhere": "For now, find your tags in Channels, on the Tags tab.",
+    "landing": "The results of a view or a tag are listed here."
   }
 }

@@ -548,6 +548,19 @@
              features" is the panel's only section, at the top. -->
         <LazyIssueEpicsPanel v-if="tab === 'issues'" />
       </div>
+      <!-- spec 209 section 3 (SPL-8766): Views, the tabs Favorites and Tags;
+           its own chunk, so / and /lobby load no Views code -->
+      <div
+        v-if="tab === 'views' || (tabsBuilt.views && !phone)"
+        v-show="tab === 'views'"
+        id="sidebar-panel-views"
+        class="sidebar-panel"
+        role="tabpanel"
+        aria-labelledby="sidebar-tab-views"
+        data-testid="sidebar-panel-views"
+      >
+        <LazySidebarViews />
+      </div>
       <!-- CLE-77794: People - every tenant member. The list is here; the chosen
            person's card (avatar, role, last seen, interests) opens in the
            middle pane at /people/<id>, like a DM feed. -->
@@ -727,7 +740,7 @@ import { useMobileStack } from '~/composables/useMobileStack'
 import { useLoopStrip } from '~/composables/useLoopStrip'
 import { useSectionExit } from '~/composables/useSectionExit'
 import { railLinkSection } from '~/utils/section-strip.mjs'
-import { ARCHIVE_TAB, CALENDAR_TAB, EXPENSES_TAB, ISSUES_TAB, MONITORING_TAB, NOTES_TAB, PEOPLE_TAB, REPORTING_TAB, USERS_TAB, tabForPath } from '~/utils/sidebar-tabs.mjs'
+import { ARCHIVE_TAB, CALENDAR_TAB, EXPENSES_TAB, ISSUES_TAB, MONITORING_TAB, NOTES_TAB, PEOPLE_TAB, REPORTING_TAB, USERS_TAB, VIEWS_TAB, tabForPath } from '~/utils/sidebar-tabs.mjs'
 import { setLinkOpenHook } from '~/utils/msg-jump.mjs'
 import { productPath } from '~/utils/signed-out-redirect.mjs'
 import { isHumanId } from '~/utils/agent-kind.mjs'
@@ -756,7 +769,7 @@ import { useFlowMemberRoute } from '~/composables/useFlowMemberRoute'
 import { useSidebarVersion } from '~/composables/useSidebarVersion'
 import type { UiIconName } from '~/utils/uiIcons'
 
-type SideTab = 'dm' | 'channels' | 'flow' | 'issues' | 'archive' | 'users' | 'people' | 'calendar' | 'monitoring' | 'reporting' | 'notes' | 'expenses'
+type SideTab = 'dm' | 'channels' | 'views' | 'flow' | 'issues' | 'archive' | 'users' | 'people' | 'calendar' | 'monitoring' | 'reporting' | 'notes' | 'expenses'
 /* The six rail tabs (utils/rail-order.ts RAIL_TABS) in the person's order
    (SPL-979). A matching route follows the page; search and settings keep the
    reader's choice. */
@@ -999,7 +1012,7 @@ watch(() => sidePane.requested.value, (req) => {
 })
 watch(tab, (id) => {
   rowMenu.value = ''
-  if (id !== USERS_TAB && id !== ISSUES_TAB && id !== ARCHIVE_TAB && id !== PEOPLE_TAB && id !== CALENDAR_TAB && id !== MONITORING_TAB && id !== REPORTING_TAB && id !== NOTES_TAB && id !== EXPENSES_TAB) sidePane.setCurrent(id)
+  if (id !== USERS_TAB && id !== ISSUES_TAB && id !== ARCHIVE_TAB && id !== PEOPLE_TAB && id !== CALENDAR_TAB && id !== MONITORING_TAB && id !== REPORTING_TAB && id !== NOTES_TAB && id !== EXPENSES_TAB && id !== VIEWS_TAB) sidePane.setCurrent(id)
 }, { immediate: true })
 /** Socket state token (open, reconnecting, …) in words; an unknown token (a config error) shows as is. */
 const stateLabel = (s: string) => (te('feed.live_state.' + s) ? t('feed.live_state.' + s) : s)

@@ -547,6 +547,7 @@
     "tenant_hint_switch": "Valige siin teine tööruum, et sellele üle minna.",
     "tenant_switch_failed": "Tööruumi ei õnnestunud vahetada. Proovige uuesti.",
     "channels": "Kanalid",
+    "views": "Vaated",
     "channels_tabs_label": "Kanalid või sildid",
     "topic_tags": "Sildid",
     "direct_messages": "Otsesõnumid",
@@ -5703,5 +5704,13 @@
     "topic_link": "Arutelu",
     "topic_link_aria": "Ava probleemi {key} arutelu kanalis #issues",
     "composer_new": "Uue probleemi avamiseks kirjuta pealkiri"
+  },
+  "views": {
+    "tabs_label": "Lemmikud või sildid",
+    "tab_favorites": "Lemmikud",
+    "tab_tags": "Sildid",
+    "empty": "Vaateid veel pole.",
+    "tags_elsewhere": "Praegu leiad sildid jaotisest Kanalid, vahekaardilt Sildid.",
+    "landing": "Siin kuvatakse vaate või sildi tulemused."
   }
 }

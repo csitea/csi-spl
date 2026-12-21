@@ -547,6 +547,7 @@
     "tenant_hint_switch": "Buradan başka bir çalışma alanı seçerek ona geçin.",
     "tenant_switch_failed": "Çalışma alanı değiştirilemedi. Tekrar deneyin.",
     "channels": "Kanallar",
+    "views": "Görünümler",
     "channels_tabs_label": "Kanallar veya etiketler",
     "topic_tags": "Etiketler",
     "direct_messages": "Doğrudan mesajlar",
@@ -5703,5 +5704,13 @@
     "topic_link": "Tartışma",
     "topic_link_aria": "#issues kanalında {key} tartışmasını aç",
     "composer_new": "Yeni bir konu açmak için bir başlık yazın"
+  },
+  "views": {
+    "tabs_label": "Favoriler veya etiketler",
+    "tab_favorites": "Favoriler",
+    "tab_tags": "Etiketler",
+    "empty": "Henüz görünüm yok.",
+    "tags_elsewhere": "Şimdilik etiketleri Kanallar bölümündeki Etiketler sekmesinde bulabilirsiniz.",
+    "landing": "Bir görünümün veya etiketin sonuçları burada listelenir."
   }
 }

@@ -547,6 +547,7 @@
     "tenant_hint_switch": "בחר כאן סביבת עבודה אחרת כדי לעבור אליה.",
     "tenant_switch_failed": "לא ניתן היה להחליף סביבת עבודה. נסו שוב.",
     "channels": "ערוצים",
+    "views": "תצוגות",
     "channels_tabs_label": "ערוצים או תגיות",
     "topic_tags": "תגיות",
     "direct_messages": "הודעות ישירות",
@@ -5703,5 +5704,13 @@
     "topic_link": "דיון",
     "topic_link_aria": "פתיחת הדיון של {key} ב-#issues",
     "composer_new": "הקלידו כותרת כדי לפתוח סוגיה חדשה"
+  },
+  "views": {
+    "tabs_label": "מועדפים או תגיות",
+    "tab_favorites": "מועדפים",
+    "tab_tags": "תגיות",
+    "empty": "אין עדיין תצוגות.",
+    "tags_elsewhere": "בינתיים התגיות נמצאות תחת ערוצים, בלשונית תגיות.",
+    "landing": "כאן מוצגות התוצאות של תצוגה או תגית."
   }
 }

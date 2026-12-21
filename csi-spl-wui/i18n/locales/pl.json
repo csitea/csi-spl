@@ -547,6 +547,7 @@
     "tenant_hint_switch": "Wybierz tutaj inny obszar roboczy, aby się na niego przełączyć.",
     "tenant_switch_failed": "Nie udało się zmienić obszaru roboczego. Spróbuj ponownie.",
     "channels": "Kanały",
+    "views": "Widoki",
     "channels_tabs_label": "Kanały lub tagi",
     "topic_tags": "Tagi",
     "direct_messages": "Wiadomości bezpośrednie",
@@ -5703,5 +5704,13 @@
     "topic_link": "Dyskusja",
     "topic_link_aria": "Otwórz dyskusję zgłoszenia {key} w #issues",
     "composer_new": "Wpisz tytuł, aby otworzyć nowe zgłoszenie"
+  },
+  "views": {
+    "tabs_label": "Ulubione lub tagi",
+    "tab_favorites": "Ulubione",
+    "tab_tags": "Tagi",
+    "empty": "Nie ma jeszcze widoków.",
+    "tags_elsewhere": "Na razie tagi znajdziesz w sekcji Kanały, na karcie Tagi.",
+    "landing": "Tutaj pojawiają się wyniki widoku lub tagu."
   }
 }

@@ -547,6 +547,7 @@
     "tenant_hint_switch": "Välj en annan arbetsyta här för att byta till den.",
     "tenant_switch_failed": "Det gick inte att byta arbetsyta. Försök igen.",
     "channels": "Kanaler",
+    "views": "Vyer",
     "channels_tabs_label": "Kanaler eller taggar",
     "topic_tags": "Taggar",
     "direct_messages": "Direktmeddelanden",
@@ -5703,5 +5704,13 @@
     "topic_link": "Diskussion",
     "topic_link_aria": "Öppna diskussionen om {key} i #issues",
     "composer_new": "Skriv en rubrik för att öppna ett nytt ärende"
+  },
+  "views": {
+    "tabs_label": "Favoriter eller taggar",
+    "tab_favorites": "Favoriter",
+    "tab_tags": "Taggar",
+    "empty": "Inga vyer ännu.",
+    "tags_elsewhere": "Tills vidare hittar du taggarna under Kanaler, på fliken Taggar.",
+    "landing": "Här visas resultaten för en vy eller en tagg."
   }
 }

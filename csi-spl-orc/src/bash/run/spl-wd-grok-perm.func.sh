@@ -22,9 +22,22 @@
 # same tool_name (parallel calls queue per tool); a turn_ended closes them
 # all. Read through the owner when the agent user's 0700 home is closed.
 # LEASE_PROC_ROOT (tests) replaces /proc; WD_GROK_PERM_TAIL (400) lines read.
+#
+# spl_wd_grok_turn_err PID (S1, SPL-8850): the epoch of the FIRST turn_ended
+# with outcome "error" of the trailing run of them (no turn_ended of another
+# outcome after it), "none" when the session was read and its last turn did
+# not end on an error, nothing when unreadable. grok writes that event when a
+# model call fails after its own retries ("Retry failed: resource-exhausted,
+# model at capacity", g-745 and g-748 on one box 2026-12-21 ~06:06Z) and then
+# sits at its prompt; the first of the run, so a wake whose turn fails again
+# does not restart S1's clock. spl_wd_grok_read PID: both in one read,
+# "<perm>\t<err>" (the gather writes grok_perm and grok_turn_err from it).
 #------------------------------------------------------------------------------
 
-spl_wd_grok_perm() {
+spl_wd_grok_perm() { local r; r="$(spl_wd_grok_read "$1")"; [[ -n "$r" ]] && echo "${r%%$'\t'*}"; return 0; }
+spl_wd_grok_turn_err() { local r; r="$(spl_wd_grok_read "$1")"; [[ -n "$r" ]] && echo "${r#*$'\t'}"; return 0; }
+
+spl_wd_grok_read() {
   local pid="$1" root="${LEASE_PROC_ROOT:-/proc}" n="${WD_GROK_PERM_TAIL:-400}" home cwd out=""
   [[ "$pid" =~ ^[0-9]+$ ]] || return 0
   [[ "$(cat "$root/$pid/comm" 2>/dev/null)" == grok ]] || return 0
@@ -50,13 +63,15 @@ spl_wd_grok_perm() {
     [ -n "$f" ] && [ -r "$f" ] || exit 0
     tail -n "$4" "$f" | jq -Rrn "
       def ep: (.ts // \"\") | sub(\"\\\\.[0-9]+\"; \"\") | (try fromdateiso8601 catch null);
-      reduce (inputs | fromjson? // empty | select(type == \"object\")) as \$e ([];
-        if \$e.type == \"permission_requested\" then . + [{t: (\$e | ep), tool: (\$e.tool_name // \"-\")}]
+      reduce (inputs | fromjson? // empty | select(type == \"object\")) as \$e ({p: [], e: null};
+        if \$e.type == \"permission_requested\" then .p += [{t: (\$e | ep), tool: (\$e.tool_name // \"-\")}]
         elif \$e.type == \"permission_resolved\" then
-          ((map(.tool) | index(\$e.tool_name // \"-\")) as \$i | if \$i == null then . else del(.[\$i]) end)
-        elif \$e.type == \"turn_ended\" then []
+          ((.p | map(.tool) | index(\$e.tool_name // \"-\")) as \$i | if \$i == null then . else del(.p[\$i]) end)
+        elif \$e.type == \"turn_ended\" then .p = []
+          | if \$e.outcome != \"error\" then .e = null elif .e == null then .e = (\$e | ep) else . end
         else . end)
-      | map(select(.t != null)) | if length == 0 then \"none\" else (.[0] | \"\(.t | floor) \(.tool)\") end" 2>/dev/null' \
+      | (.p | map(select(.t != null)) | if length == 0 then \"none\" else (.[0] | \"\(.t | floor) \(.tool)\") end)
+        + \"\\t\" + (if .e == null then \"none\" else \"\(.e | floor)\" end)" 2>/dev/null' \
     _ "$home" "$cwd" "$pid" "$n")
   out="$("${q[@]}" 2>/dev/null)"
   [[ -n "$out" ]] || { declare -F spool_proc_as_owner >/dev/null && out="$(spool_proc_as_owner "$root" "$pid" "${q[@]}")"; }

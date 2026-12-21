@@ -56,6 +56,28 @@ s1_plan() {
   echo "HIT S1 age=$((WD_NOW - base))$unk plan $(sed -E 's/^[[:space:]]*//' <<<"$line" | wd_short 80) open at an idle prompt, last progress $( (( p > 0 )) && echo "$((WD_NOW - p))s ago" || echo unknown)"
   exit 0
 }
+# A grok turn that ended on an error (SPL-8850): the gathered grok_turn_err,
+# the epoch of the first turn_ended outcome=error of the trailing run in its
+# events.jsonl (spl_wd_grok_read). grok writes it when a model call fails
+# after its own retries ("Retry failed: resource-exhausted, model at
+# capacity") and then sits at its prompt with its job read: no inbox file
+# waits, nothing was typed, so neither S1's job nor S9 fired (g-745 and g-748,
+# two R7 seats, dead 30 min on one box, 2026-12-21). No progress after it for
+# WD_TURN_ERR_WAIT s (WD_JOB_WAIT, 120) and no moving spinner: a HIT, its age
+# counted from the error, so the watchdog rings at once and takes over at
+# 2 x WD_JOB_WAIT (240 s) if the wake does not take. Progress after the error
+# (a retry or a wake that took) is no hit. A HIT and exit, or nothing.
+s1_turn_err() {
+  local e="" w="${WD_TURN_ERR_WAIT:-$wait_max}"
+  wd_has grok_turn_err || return 0
+  read -r e < "$WD_CTX/grok_turn_err" || true
+  [[ "$e" =~ ^[0-9]+$ && "$w" =~ ^[0-9]+$ ]] || return 0
+  (( p > e || WD_NOW - e <= w )) && return 0
+  wd_spin_moving && return 0
+  s1_held
+  echo "HIT S1 age=$((WD_NOW - e))$unk turn_error: its grok turn ended on an error $((WD_NOW - e))s ago (events.jsonl turn_ended outcome=error), last progress $( (( p > 0 )) && echo "$((WD_NOW - p))s ago" || echo unknown)"
+  exit 0
+}
 # The inbox jobs that arrived after epoch $1 (0: all), one line each. A kind
 # in SPOOL_NOTE_KINDS (exported by spool-env.inc.sh, spec 033 K.3) is a note;
 # unset, only note is.
@@ -125,6 +147,7 @@ if wd_has held; then
   echo "HIT S1 age=$((WD_NOW - p))$unk holds $n job(s), last progress $( (( p > 0 )) && echo "$((WD_NOW - p))s ago" || echo unknown)"
   exit 0
 fi
+s1_turn_err
 # a seat's inbox holds stubs, reconciled by its poll loop (spec 4.5): never aged
 wd_has seat && exit 0
 t=""

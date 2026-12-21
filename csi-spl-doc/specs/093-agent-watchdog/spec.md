@@ -325,6 +325,31 @@ fixture (owner af3a33cc: "a script with really simple programming handling").
 | S7 | **a modal dialog** | `spl_lease_modal_hit` (fleet-roles 4: trust, onboarding, the auto-mode offer; claude's autocompact offer "We recommend compacting earlier", SPL-5427: Escape is its "not now", never Enter, whose option order is random) | 1 tick | Escape once (the existing `spl_lease_dismiss_modal`); still there: not able, one note to the peers. Claude's AskUserQuestion dialog never opens on a fleet seat: spool-install's `assets/claude/settings/00-fleet.json` denies the tool (SPL-6499; vibe's `ask_user_question` is disabled the same way), so no seat waits on it until S9 |
 | S8 | **hook silent** | the harness process lives and its transcript grew in the last 5 min with non-error assistant entries, but `heartbeat.json` is absent or older than 5 min | 2 ticks | not a stuck agent: a broken or missing hook. The watchdog derives `progress_ts` for that agent from the transcript (non-error entries only) and reports a GAP to the peers once. Also the path for a harness whose hooks are not proven (7.3) |
 
+**S1, a grok turn that ended on an error** (SPL-8850). g-745 and g-748, two
+R7 seats on one box, sat dead 30 min from about 06:06Z on 2026-12-21 after
+grok answered "Retry failed: resource-exhausted, model at capacity"; a
+human woke both, and g-745 held a GO meanwhile. No situation fired: their
+job was already read, so no inbox file waited (S1 judges a job, and a
+grok session has no `held` set); nothing was typed after the error, so
+S9's condition 5 failed; S2's transcript read leaves grok entries out
+(`wd_last_turn`), no heartbeat `api_error` was set and that text matches
+no `WD_STALL_RE` banner. grok records the failure in its `events.jsonl`
+as `{"type":"turn_ended","outcome":"error"}`. The gather reads it in the
+same pass as S4's permission prompt (`spl_wd_grok_read` in
+`csi-spl-orc/src/bash/run/spl-wd-grok-perm.func.sh`) and writes
+`grok_turn_err`: the epoch of the first error turn of the trailing run of
+them, so a wake whose own turn fails again does not reset the clock. A
+`turn_ended` of any other outcome clears it. S1 (`s1_turn_err`) hits when
+there has been no progress since that error for `WD_TURN_ERR_WAIT` s
+(default `WD_JOB_WAIT`, 120) and the spinner does not move, a seat
+included. The hit reads `age=<s since the error> turn_error`, so S1's own
+action applies: a ring at once (the wake), then a **takeover** at
+2 x `WD_JOB_WAIT` (240 s) if the wake did not take. Progress after the
+error (grok's own retry, or a wake that took) is no hit. A running tool
+holds it as any S1 hit (`S1 HELD`). Test:
+`csi-spl-orc/src/bash/tests/wd-grok-turn-err.tst.sh` (red on the tree
+before it: 9 of 19 checks).
+
 ### 6.2 False positives: what is never stuck
 
 | case | why it would look stuck | the guard |

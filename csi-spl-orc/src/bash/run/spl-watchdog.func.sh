@@ -66,6 +66,7 @@
 # @param WD_LIMIT_BACKOFF (optional) - seconds a usage limit with no readable reset time is waited out before that wake, default 3600
 # @param WD_JOBS (optional) - agents checked at once, default 8
 # @param WD_S1_TOOL_CAP (optional) - seconds a running tool call (heartbeat tool + tool_since) holds S1, default 900
+# @param WD_TURN_ERR_WAIT (optional) - seconds with no progress after a grok turn that ended on an error (events.jsonl turn_ended outcome error) before S1 hits; it rings, and takes over at 2 x WD_JOB_WAIT, default WD_JOB_WAIT
 # @param WD_GROK_PERM_MAX (optional) - seconds a grok permission prompt may stay open before S4 hits, default cnf env.box.grok_cli.permission_prompt_max_sec, else 180
 # @param WD_SITUATIONS (optional) - the situation scripts dir (tests)
 # @param WD_ONLY (optional) - space-separated ids: check only these (a drill on scratch ids next to the live loop)
@@ -169,9 +170,9 @@ spl_wd_init() {
   WD_SHA="${WD_CODE_SHA:0:9}"
   WD_TICK_SEQ=0 WD_PROGRESS_SEQ=0
   : "${WD_TICKS:=0}" "${WD_TICK:=30}" "${WD_SCRIPT_TIMEOUT:=5}" "${WD_START_GRACE:=180}"
-  : "${WD_TAKEOVER_MAX:=2}" "${WD_JOBS:=8}" "${WD_JOB_WAIT:=120}" "${WD_LOOP_N:=5}" "${RESTART_MAX_PER_HOUR:=3}" "${WD_S1_TOOL_CAP:=900}"
+  : "${WD_TAKEOVER_MAX:=2}" "${WD_JOBS:=8}" "${WD_JOB_WAIT:=120}" "${WD_LOOP_N:=5}" "${RESTART_MAX_PER_HOUR:=3}" "${WD_S1_TOOL_CAP:=900}" "${WD_TURN_ERR_WAIT:=$WD_JOB_WAIT}"
   local k
-  for k in WD_TICKS WD_TICK WD_SCRIPT_TIMEOUT WD_START_GRACE WD_TAKEOVER_MAX WD_JOBS WD_JOB_WAIT WD_LOOP_N RESTART_MAX_PER_HOUR WD_S1_TOOL_CAP; do
+  for k in WD_TICKS WD_TICK WD_SCRIPT_TIMEOUT WD_START_GRACE WD_TAKEOVER_MAX WD_JOBS WD_JOB_WAIT WD_LOOP_N RESTART_MAX_PER_HOUR WD_S1_TOOL_CAP WD_TURN_ERR_WAIT; do
     [[ "${!k}" =~ ^[0-9]+$ ]] || { do_log "FATAL $k must be a whole number, got: '${!k}'"; return 1; }
   done
   k="${WD_START_WAIT:-120}"; [[ "$k" =~ ^[0-9]+$ ]] || k=120
@@ -185,7 +186,7 @@ spl_wd_init() {
   WD_BOX="${ROTATE_BOX:-}"
   declare -F spl_wd_grok_perm_max >/dev/null || source "$SPL_WD_RUN_DIR/spl-wd-grok-perm.func.sh"
   WD_GROK_PERM_MAX="$(spl_wd_grok_perm_max)"
-  export WD_JOB_WAIT WD_LOOP_N WD_BOX WD_S1_TOOL_CAP WD_GROK_PERM_MAX
+  export WD_JOB_WAIT WD_LOOP_N WD_BOX WD_S1_TOOL_CAP WD_GROK_PERM_MAX WD_TURN_ERR_WAIT
   mkdir -p "$WD_DIR/ctx$WD_SFX" || { do_log "FATAL cannot create $WD_DIR"; return 1; }
   spl_wd_peers_conf || return 1
   spl_wd_upd_conf || return 1
@@ -1025,6 +1026,17 @@ spl_wd_gather_files() {
   return 0
 }
 
+# spl_wd_grok_files "<perm>\t<err>" CTX: grok_perm and grok_turn_err, each
+# empty for "none" or an unread session (no "none" line).
+spl_wd_grok_files() {
+  local p="${1%%$'\t'*}" e=""
+  [[ "$1" == *$'\t'* ]] && e="${1#*$'\t'}"
+  [[ "$p" == none ]] && p=""
+  [[ "$e" == none ]] && e=""
+  printf '%s' "${p:+$p$'\n'}" > "$2/grok_perm"
+  printf '%s' "${e:+$e$'\n'}" > "$2/grok_turn_err"
+}
+
 # The live reads of spl_wd_gather, after its file reads, under the agent's
 # judge lock: the idle wait, the transcript, the OS user, the grok prompt,
 # the pane, the input box and the since files (per-agent state, 10.4.1).
@@ -1035,13 +1047,13 @@ spl_wd_gather_live() {
     spl_wd_transcript "$pid" > "$ctx/transcript"
     spl_rotate_user "$pid" > "$ctx/user" 2>/dev/null || true
     # S4's grok permission prompt (SPL-8612): "<epoch> <tool>" of an open
-    # one; the comm read above, no extra fork for any other harness
+    # one; S1's error-ended turn (SPL-8850): the epoch its run began. One
+    # read; the comm read above, no extra fork for any other harness
     read -r comm < "$ctx/proc_comm" 2>/dev/null || true
     if [[ "$comm" == grok ]]; then
-      declare -F spl_wd_grok_perm >/dev/null || source "${BASH_SOURCE[0]%/*}/spl-wd-grok-perm.func.sh"
-      comm="$(spl_wd_grok_perm "$pid")"
-      [[ "$comm" == none ]] && comm=""
-      printf '%s' "${comm:+$comm$'\n'}" > "$ctx/grok_perm"
+      declare -F spl_wd_grok_read >/dev/null || source "${BASH_SOURCE[0]%/*}/spl-wd-grok-perm.func.sh"
+      comm="$(spl_wd_grok_read "$pid")"
+      spl_wd_grok_files "$comm" "$ctx"
     fi
   fi
   [[ -n "$pane" ]] || return 0

@@ -9,7 +9,8 @@
 # @description file come from the env (SPL-8916, port of csi-rel's
 # @description do_keepassxc_get_val, which echoed the value).
 # @description Exit 0 written, 2 bad input, 3 keepassxc-cli failed (no such
-# @description entry, no TOTP set up on it, wrong key file).
+# @description entry, no TOTP set up on it, wrong key file) or the field is
+# @description empty (either sink: nothing is written).
 # @param KDBX_FPATH (required) - the .kdbx database
 # @param KDBX_KEY_FILE (required) - its key file (no master password is asked)
 # @param KDBX_ENTRY (required) - the entry path inside the db, e.g. <group>/<title>
@@ -73,8 +74,10 @@ _spl_kdbx_write() {
   local out="$1" fd="$2" tmp rc; shift 2
   if [[ -n "$fd" ]]; then
     keepassxc-cli show --quiet --no-password --key-file "$KDBX_KEY_FILE" "$@" "$KDBX_FPATH" "$KDBX_ENTRY" </dev/null \
-      | head -c -1 >&"$fd"  # sigpipe-ok: head -c -1 reads all input to drop the last byte, never exits early
-    return "${PIPESTATUS[0]}"
+      | head -c -1 | _spl_kdbx_nonempty >&"$fd"  # sigpipe-ok: head -c -1 and the check read all input, never exit early
+    local -a ps=("${PIPESTATUS[@]}")
+    (( ps[0] == 0 && ps[2] == 0 )) || return 3
+    return 0
   fi
   tmp="$(umask 077 && mktemp "$(dirname "$out")/.kdbx-get.XXXXXX")" || return 3
   keepassxc-cli show --quiet --no-password --key-file "$KDBX_KEY_FILE" "$@" "$KDBX_FPATH" "$KDBX_ENTRY" </dev/null \
@@ -82,4 +85,13 @@ _spl_kdbx_write() {
   rc="${PIPESTATUS[0]}"
   if (( rc != 0 )) || [[ ! -s "$tmp" ]]; then rm -f "$tmp"; return 3; fi
   chmod 600 "$tmp" && mv -f "$tmp" "$out"
+}
+
+# _spl_kdbx_nonempty: stdin to stdout unchanged; rc 3 when stdin is empty (an
+# entry without the asked field), so the fd sink fails closed like the file
+# sink. Only the first byte passes through a shell variable, never the value.
+_spl_kdbx_nonempty() {
+  local b
+  LC_ALL=C IFS= read -r -N 1 b || return 3
+  printf '%s' "$b" && cat
 }

@@ -196,8 +196,10 @@ opens the db with a key file and no master password (`KDBX_FPATH`,
 `KDBX_KEY_FILE`, `KDBX_ENTRY`, `KDBX_FIELD=password|username|totp`; no
 default path, so no box path is in git) and writes the value only to the
 sink the caller names: a 0600 `KDBX_OUT_FILE` or an open `KDBX_OUT_FD`.
-Never stdout, a log or the spool: it refuses stdout, stderr, a terminal fd
-or a symlink as the sink. The TOTP code comes from the entry's own seed
+Never stdout, a log or the spool: it refuses fds 0..2, a dup of stdout or
+stderr, a terminal fd or a symlink as the sink. The value is written as its
+exact bytes, no trailing newline. An entry without the asked field (an empty
+value) fails closed on both sinks: rc 3 and nothing written. The TOTP code comes from the entry's own seed
 (`keepassxc-cli show --totp`), so the owner is not asked for it. Test:
 `csi-spl-orc/src/bash/tests/spl-kdbx-get.tst.sh`.
 

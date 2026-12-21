@@ -6,7 +6,9 @@
 // Authorization: Bearer. T202b: a relink code (#spool-relink=) goes from the
 // page's fragment to the iframe's, is redeemed in a request body only, and
 // never crosses postMessage, a URL, the storage or a log; the 410 and 409
-// answers are shown plainly. Usage: node postmessage.test.mjs <assets dir>
+// answers are shown plainly. SPL-8836: Escape closes the open chat and
+// returns focus to the launcher; closed, it does nothing.
+// Usage: node postmessage.test.mjs <assets dir>
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -36,7 +38,7 @@ class El {
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   addEventListener(t, f) { (this.on[t] ||= []).push(f); }
   fire(t, e = {}) { for (const f of this.on[t] || []) f({ preventDefault() {}, ...e }); }
-  focus() {}
+  focus() { El.focused = this; }
   requestSubmit() { this.fire("submit"); }
 }
 
@@ -286,13 +288,14 @@ function loaderScenario(hash = "") {
   const created = [];
   const body = new El("body");
   const listeners = [];
+  const keydown = [];
   const script = new El("script");
   script.src = `${HUB}/embed/v1/loader.js`;
   script.setAttribute("data-embed", "shop");
   const doc = {
     currentScript: script, body,
     getElementById: () => null,
-    addEventListener() {},
+    addEventListener: (t, f) => t === "keydown" && keydown.push(f),
     createElement: (t) => {
       const e = new El(t);
       if (t === "iframe") e.contentWindow = { postMessage: (data, target) => framePosts.push({ data: JSON.parse(JSON.stringify(data)), target }) };
@@ -334,8 +337,22 @@ function loaderScenario(hash = "") {
   assert.equal(frame.style.display, "none");
   button.fire("click");
   button.fire("click");
+  // Escape: closed, it does nothing; open, it closes the chat, tells the
+  // frame and puts focus back on the launcher.
+  const key = (k) => keydown.forEach((f) => f({ key: k, preventDefault() {} }));
+  key("Escape");
+  assert.equal(frame.style.display, "none");
+  button.fire("click");
+  El.focused = null;
+  key("Enter");
+  assert.equal(frame.style.display, "block", "a key other than Escape closed the chat");
+  key("Escape");
+  assert.equal(frame.style.display, "none", "Escape did not close the open chat");
+  assert.equal(button.getAttribute("aria-expanded"), "false");
+  assert.equal(El.focused, button, "Escape did not return focus to the launcher");
+  key("Escape");
   checkPosts(framePosts, HUB, "loader");
-  assert.deepEqual(framePosts.map((p) => p.data.ev), ["open", "open", "close"]);
+  assert.deepEqual(framePosts.map((p) => p.data.ev), ["open", "open", "close", "open", "close"]);
   const leak = JSON.stringify(framePosts) + log.lines.join("\n") + loc.search + loc.hash;
   assert.ok(!leak.includes("CODEMARK"), `loader: relink code in a postMessage, log or the page address: ${leak}`);
   return framePosts.length;

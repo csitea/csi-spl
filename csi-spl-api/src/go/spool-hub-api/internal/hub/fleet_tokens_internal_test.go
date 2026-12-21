@@ -44,7 +44,7 @@ func TestLatestFleetSurge(t *testing.T) {
 		{"the newest of two runs", old(b(0, 61000, 0), b(1, 61000, 0), b(2, 61000, 0), b(3, 61000, 0)), 3},
 	}
 	for _, c := range cases {
-		sg, ok := latestFleetSurge(c.rs)
+		sg, ok := latestFleetSurge(c.rs, time.Time{})
 		switch {
 		case c.end < 0 && ok:
 			t.Errorf("%s: surge %+v, want none", c.name, sg)
@@ -52,7 +52,7 @@ func TestLatestFleetSurge(t *testing.T) {
 			t.Errorf("%s: %v %+v, want a surge ending at minute %d", c.name, ok, sg, c.end)
 		}
 	}
-	sg, _ := latestFleetSurge(cases[0].rs)
+	sg, _ := latestFleetSurge(cases[0].rs, time.Time{})
 	sg.minutes[0].CostMicros, sg.minutes[0].Priced, sg.minutes[0].Currency = 480000, true, "USD"
 	body := fleetSurgeBody(sg)
 	for _, want := range []string{":warning: **Fleet Token Surge Alert**", "Agent `c-1` (`claude` / `claude-opus-5-5`) on box `sat`",
@@ -81,26 +81,59 @@ func TestFleetSurgeColdStartGrace(t *testing.T) {
 			TokensIn: fresh, IsMetered: true}
 	}
 	cold := []store.FleetTokenBucket{b(0, 90000), b(1, 120000), b(2, 80000)}
-	if sg, ok := latestFleetSurge(cold); ok {
+	if sg, ok := latestFleetSurge(cold, time.Time{}); ok {
 		t.Errorf("a lane's first 3 minutes alerted: %+v", sg)
 	}
-	if sg, ok := latestFleetSurge(append([]store.FleetTokenBucket{b(-2, 1000)}, cold...)); ok {
+	if sg, ok := latestFleetSurge(append([]store.FleetTokenBucket{b(-2, 1000)}, cold...), time.Time{}); ok {
 		t.Errorf("a surge 2 minutes into the lane alerted: %+v", sg)
 	}
 	// Still surging past the grace: minutes 5..7 start 5 minutes after the
 	// first row, so they alert.
 	long := append(cold, b(3, 90000), b(4, 90000), b(5, 90000), b(6, 90000), b(7, 90000))
-	if sg, ok := latestFleetSurge(long); !ok || !sg.minutes[0].Minute.Equal(m0.Add(5*time.Minute)) {
+	if sg, ok := latestFleetSurge(long, time.Time{}); !ok || !sg.minutes[0].Minute.Equal(m0.Add(5*time.Minute)) {
 		t.Errorf("a surge past the grace: %v %+v, want one starting at minute 5", ok, sg)
 	}
 	warm := append([]store.FleetTokenBucket{b(-10, 8000)}, cold...)
 	n := 0
 	for i := range warm {
-		if sg, ok := latestFleetSurge(warm[:i+1]); ok && sg.minutes[2].Minute.Equal(m0.Add(2*time.Minute)) {
+		if sg, ok := latestFleetSurge(warm[:i+1], time.Time{}); ok && sg.minutes[2].Minute.Equal(m0.Add(2*time.Minute)) {
 			n++
 		}
 	}
 	if n != 1 {
 		t.Errorf("after a quiet row the surge was found %d times over the pushes, want 1", n)
+	}
+}
+
+// SPL-8864: an hourly orch rotation keeps the lane's id and rows, so the
+// lane's first row is an hour old when its new session reads seed, brief and
+// docs uncached. A surge in the first fleetTokenSurgeColdStart of the newest
+// session start a sample names does not alert; with no session start (an
+// older collector) it alerts as before; a surge of the old session, ended
+// before the new one began, still alerts; one past the new session's grace
+// alerts. RED CONTROL: without the session start the rotation's 3 minutes
+// alert.
+func TestFleetSurgeRotationGrace(t *testing.T) {
+	m0 := time.Date(2026, 12, 18, 10, 5, 0, 0, time.UTC)
+	b := func(min int, fresh int64) store.FleetTokenBucket {
+		return store.FleetTokenBucket{BoxTag: "box-2", AgentID: "c-001", Vendor: "claude", Minute: m0.Add(time.Duration(min) * time.Minute),
+			TokensIn: fresh, IsMetered: true}
+	}
+	rotated := []store.FleetTokenBucket{b(-60, 5000), b(-30, 8000), b(0, 95000), b(1, 110000), b(2, 70000)}
+	if sg, ok := latestFleetSurge(rotated, m0); ok {
+		t.Errorf("the rotation's first 3 minutes alerted: %+v", sg)
+	}
+	if _, ok := latestFleetSurge(rotated, time.Time{}); !ok {
+		t.Error("RED CONTROL: with no session start (an older collector) the surge does not alert as before")
+	}
+	if sg, ok := latestFleetSurge(rotated, m0.Add(10*time.Minute)); !ok || !sg.minutes[2].Minute.Equal(m0.Add(2*time.Minute)) {
+		t.Errorf("a surge that ended before the newest session began: %v %+v, want it to alert", ok, sg)
+	}
+	long := append(rotated, b(3, 90000), b(4, 90000), b(5, 90000), b(6, 90000), b(7, 90000))
+	if sg, ok := latestFleetSurge(long, m0); !ok || !sg.minutes[0].Minute.Equal(m0.Add(5*time.Minute)) {
+		t.Errorf("a surge past the new session's grace: %v %+v, want one starting at minute 5", ok, sg)
+	}
+	if got := fleetSurgeStart(m0, m0.Add(-time.Hour), m0.Add(2*time.Minute)); !got.Equal(m0) {
+		t.Errorf("a session start before the lane's first row: %v, want the first row", got)
 	}
 }

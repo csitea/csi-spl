@@ -22,6 +22,12 @@
 #      transcript and an active session's new subagent are read the next
 #      tick, an idle session's on its dir's slice. Control: without the
 #      active-session listing that subagent waits
+#   9. SPL-8864: a claude session transcript first seen after the first tick
+#      (an orch rotation's new session) names its first minute: each bucket
+#      holding its rows is sent with session_start, kept over ticks; the old
+#      session's bucket carries none; a spool binary or hub that refuses the
+#      field gets the same frame once more without it. Control: without the
+#      reader's "N" row no bucket names a session start
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -37,6 +43,7 @@ cat >"$T/push" <<'EOF'
 #!/usr/bin/env bash
 cat >>"$PUSH_LOG"; echo >>"$PUSH_LOG"
 [ "${PUSH_FAIL:-0}" = 1 ] && { echo 'unknown command "fleet-tokens"' >&2; exit 1; }
+[ "${PUSH_STRICT:-0}" = 1 ] && tail -2 "$PUSH_LOG" | grep -q '"session_start"' && { echo 'fleet-tokens push: bad_samples: lane must be {samples: [...]}: json: unknown field "session_start"' >&2; exit 1; }
 echo '{"type":"ack","lane_op":"fleet_tokens_push","inserted":1}'
 EOF
 chmod +x "$T/push"
@@ -167,6 +174,44 @@ touch "$P9/-opt-x-wt-c-113/55555555-5555-5555-5555-555555555555.jsonl"
 touch -d '-1 hour' "$P9/-opt-x-wt-c-113/55555555-5555-5555-5555-555555555555/subagents" "$P9/-opt-x-wt-c-113"
 out="$(tick9 TOKEN_BURN_ACTIVE_S=0)"
 [[ "$out" != *"scan=slice$(slice -opt-x-wt-c-113) "* && "$(burn9 c-113)" == 0 ]] && pass "8. control: without the active-session listing that subagent waits for its slice" || fail "8. control: c-113=$(burn9 c-113) | $out"
+
+# 9. SPL-8864: the session start of a rotated lane's new transcript
+H10="$T/home10" S10="$T/state10" D10="$T/home10/.claude/projects/-opt-x-wt-c-201"
+OLD10="$D10/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jsonl" NEW10="$D10/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jsonl"
+mkdir -p "$D10"; crow $((M0 - 600)) msg_o0 1 >"$OLD10"
+tick10() { tick TOKEN_BURN_STATE_DIR="$S10" TOKEN_BURN_HOMES="$H10" PUSH_LOG="$T/pushed10" "$@"; }
+ss10() { awk -F'\t' -v m="$1" '$1 == "c-201" && $4 == m { print $11 }' "$S10/buckets.tsv"; }
+rm -rf "$S10" "$T/pushed10"; tick10 >/dev/null
+crow $((M0 + 1)) msg_o1 50 >>"$OLD10"; tick10 >/dev/null
+crow $((M0 + 62)) msg_o2 3 >>"$OLD10"
+{ crow $((M0 + 70)) msg_n1 80; crow $((M0 + 125)) msg_n2 90; } >"$NEW10"
+out="$(tick10)"
+f="$(grep . "$T/pushed10" | tail -1)"
+want="$(date -u -d "@$((M0 + 60))" +%Y-%m-%dT%H:%M:%SZ)"
+ok="$(jq -r --arg w "$want" '[.samples[] | select(.agent_id == "c-201")] | (length == 2 and all(.session_start == $w))' <<<"$f" 2>/dev/null)"
+[[ "$(ss10 "$M0")" == 0 && "$(ss10 $((M0 + 60)))" == $((M0 + 60)) && "$(ss10 $((M0 + 120)))" == $((M0 + 60)) && "$ok" == true ]] &&
+  pass "9. the new session's buckets (the rotation minute summed with the old session's row, and the next) carry its start $want; the old session's bucket none" ||
+  fail "9. ss M0=$(ss10 "$M0") M0+60=$(ss10 $((M0 + 60))) M0+120=$(ss10 $((M0 + 120))) ok=$ok | $f | $out"
+crow $((M0 + 126)) msg_n3 4 >>"$NEW10"; out="$(tick10)"
+f="$(grep . "$T/pushed10" | tail -1)"
+[[ "$(jq -r '.samples | length == 1 and .[0].session_start != null' <<<"$f" 2>/dev/null)" == true ]] && grep -q "$NEW10" "$S10/starts.tsv" &&
+  pass "9. a later tick still names the session start (DIR/starts.tsv)" || fail "9. later: $f | $out"
+crow $((M0 + 127)) msg_n4 5 >>"$NEW10"; out="$(tick10 PUSH_STRICT=1)"
+f="$(grep . "$T/pushed10" | tail -1)"
+[[ "$out" == *"session_start=dropped"* && "$out" == *"pushed=1"* && "$f" != *session_start* && "$(awk -F'\t' '$10 == 1' "$S10/buckets.tsv" | wc -l)" == 0 ]] &&
+  pass "9. a spool or hub that refuses session_start: the frame is pushed again without it and acked" || fail "9. strict: $f | $out"
+mkdir -p "$T/ctl10"; cp "$PROJ_ROOT/src/bash/run/spl-cost-tokens-read.func.sh" "$T/ctl10/"
+python3 - "$PROJ_ROOT/src/bash/run/spl-token-burn-collect.func.sh" "$T/ctl10/spl-token-burn-collect.func.sh" <<'EOF_CTL'
+import sys; s = open(sys.argv[1]).read()
+old = 'emit("N", vendor, f)'
+assert old in s; open(sys.argv[2], 'w').write(s.replace(old, 'pass'))
+EOF_CTL
+rm -rf "$S10" "$T/pushed10"; crow $((M0 - 600)) msg_o0 1 >"$OLD10"; rm -f "$NEW10"
+tick10 COLLECT_FUNC="$T/ctl10/spl-token-burn-collect.func.sh" >/dev/null
+{ crow $((M0 + 70)) msg_n1 80; crow $((M0 + 125)) msg_n2 90; } >"$NEW10"
+tick10 COLLECT_FUNC="$T/ctl10/spl-token-burn-collect.func.sh" >/dev/null
+[[ "$(ss10 $((M0 + 60)))" == 0 && "$(grep -c session_start "$T/pushed10")" == 0 ]] &&
+  pass "9. control: without the reader's N row no bucket names a session start" || fail "9. control: ss=$(ss10 $((M0 + 60))) | $(cat "$T/pushed10")"
 
 echo "spl-token-burn-collect: $fails failure(s)"
 exit "$fails"

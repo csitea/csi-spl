@@ -17,8 +17,11 @@
 # @description metered bucket yet: one unmetered grok sample (SPL-8608: grok
 # @description counts its tokens only at turn end). A bucket carries the
 # @description minute's full totals (the hub replaces on its natural key), and
-# @description stays queued until a push is acked. Stdout carries counts and
-# @description the tick's milliseconds, never a token total.
+# @description stays queued until a push is acked. A claude bucket that holds
+# @description rows of a session first read from its start names that
+# @description session's first minute (session_start, SPL-8864: the hub's
+# @description surge cold-start grace survives an orch rotation). Stdout
+# @description carries counts and the tick's milliseconds, never a token total.
 # @param TOKEN_BURN_STATE_DIR (optional) - default <SPL_VAR_APP_DIR>/token-burn
 # @param   (SPL_VAR_APP_DIR, spl_run_paths); the tick fails when neither is known
 # @param TOKEN_BURN_HOMES (optional) - space-separated homes read as the
@@ -80,7 +83,7 @@ do_spl_token_burn_collect() {
 # tick, lost state) the tick lists every dir.
 spl_token_burn_tick() {
   local dir="$1" now="$2" mode="$3" raw="$1/tick.raw" ev="$1/tick.events" live="$1/tick.live" src s since=0 last slot=-1 rc
-  for s in files ids sessions buckets agents; do [[ -e "$dir/$s.tsv" ]] || : >"$dir/$s.tsv" || return 1; done
+  for s in files ids sessions buckets agents starts; do [[ -e "$dir/$s.tsv" ]] || : >"$dir/$s.tsv" || return 1; done
   if [[ "$mode" == next ]] && read -r last s 2>/dev/null <"$dir/scan.since" && [[ "$last" =~ ^[0-9]+$ && "$s" =~ ^[0-9]+$ ]]; then
     since=$((last - 2)) slot=$(( (s + 1) % TOKEN_BURN_SLICES ))
   fi
@@ -105,7 +108,8 @@ spl_token_burn_tick() {
 # over every home, each as its user (transcripts are mode 600), on
 # DIR/files.tsv. Its "F" rows are the next files.tsv, "L" the dirs it
 # listed; "R" rows carry a new transcript line, "M" a vibe session's start
-# dir, "V" the vibe model. Exit 3: some home had "R" rows, 0: none.
+# dir, "V" the vibe model, "N" a claude session transcript read from its
+# start (first seen after the first tick; never a subagent's). Exit 3: some home had "R" rows, 0: none.
 spl_token_burn_read() {
   local dir="$1" row u h rc=0 r TOKEN_BURN_PY
   local -a homes=() args=("$2" "$TOKEN_BURN_FILE_MMIN" "" "$3" "$4" "$TOKEN_BURN_SLICES" "$TOKEN_BURN_ACTIVE_S")
@@ -265,6 +269,8 @@ def tail(vendor, f, st, needles):
     else:
         off = old[1] if old[0] == ino and size >= old[1] else 0
     start = off
+    if old is None and mode != "first" and vendor == "claude" and "/subagents/" not in f:
+        emit("N", vendor, f)
     if off < size:
         with open(f, "rb") as fh:
             fh.seek(off)
@@ -460,19 +466,13 @@ TOKEN_BURN_GROK_AWK='
       return (a ~ /^(c|CLE)-[0-9]+$/ || a == "unattributed" || index(a, " (claude)") > 0) ? a : a " (claude)"
     }'
 
-# spl_token_burn_sum DIR NOW MODE ROWS LIVE: the per-id MAX (claude) and the
-# session counter deltas (mistral, grok) added to the agent's minute bucket.
-# A row older than the window is counted late and dropped: its bucket is
-# gone, and the hub replaces a bucket with what it is sent. A session seen
-# for the first time counts from 0 when it began inside the window, else its
-# counters are the baseline; a grok session's baseline is the turns that
-# ended before the window (its new turns count, however old the session). LIVE: the live lane ids, one per line; an agy
-# or qwen lane is an unmetered sample. Writes the next state files into
-# DIR/next and moves them in with one mv, then tick.stats.
-spl_token_burn_sum() {
-  local dir="$1" n="$1/next" s
-  for s in files ids sessions buckets; do : >"$n/$s.tsv" || return 1; done
-  awk -F'\t' -v OFS='\t' -v now="$2" -v mode="$3" -v win="$TOKEN_BURN_WINDOW_S" -v ttl="$TOKEN_BURN_ID_TTL_S" -v d="$dir" -v nx="$n" -v live="$5" "$TOKEN_BURN_GROK_AWK"'
+# TOKEN_BURN_SUM_AWK: the sum's awk functions. minute: a row's bucket
+# minute, clamped into the window; agent_of: a vibe session's lane id from
+# its origin dir; add: counts into the agent's minute bucket. SPL-8864:
+# starts_first sets each new claude session's start (fst) to its first row
+# in the window, start_mark lifts a bucket's session start (bss) to it,
+# starts_write keeps the starts for the next tick.
+TOKEN_BURN_SUM_AWK='
     function minute(t) { if (t > now) t = now; if (t < now - win) t = now; return t - t % 60 }
     function agent_of(p,   i) {
       gsub(/%2[Ff]/, "/", p)
@@ -487,21 +487,54 @@ spl_token_burn_sum() {
       if (m != "") bm[k] = m
       if (x1 + x2 + x3 + x4 > 0) { b1[k] += x1; b2[k] += x2; b3[k] += x3; b4[k] += x4; dirty[k] = 1; bmet[k] = 1 }
     }
+    function starts_first(   e, g) {
+      for (e = 1; e <= n; e++) {
+        split(ev[e], g, "\t")
+        if (g[1] == "C" && (g[2] in newf) && g[4] >= now - win && (!(g[2] in fst) || g[4] < fst[g[2]])) fst[g[2]] = g[4]
+      }
+    }
+    function start_mark(a, p, t,   k, m) {
+      k = a SUBSEP minute(t)
+      if (!(p in fst) || !(k in bv)) return
+      m = minute(fst[p]); if (m > bss[k]) { bss[k] = m; dirty[k] = 1 }
+    }
+    function starts_write(   p) { for (p in fst) if (fst[p] >= now - win) print p, fst[p] > (nx "/starts.tsv") }'
+
+# spl_token_burn_sum DIR NOW MODE ROWS LIVE: the per-id MAX (claude) and the
+# session counter deltas (mistral, grok) added to the agent's minute bucket.
+# A row older than the window is counted late and dropped: its bucket is
+# gone, and the hub replaces a bucket with what it is sent. A session seen
+# for the first time counts from 0 when it began inside the window, else its
+# counters are the baseline; a grok session's baseline is the turns that
+# ended before the window (its new turns count, however old the session). LIVE: the live lane ids, one per line; an agy
+# or qwen lane is an unmetered sample. A claude session read from its start
+# ("N" row) starts at its first row in the window, kept in DIR/starts.tsv
+# for the window; each bucket holds the newest start of the sessions whose
+# rows it counts (column 11, 0 = none), sent as session_start (SPL-8864).
+# Writes the next state files into
+# DIR/next and moves them in with one mv, then tick.stats.
+spl_token_burn_sum() {
+  local dir="$1" n="$1/next" s
+  for s in files ids sessions buckets starts; do : >"$n/$s.tsv" || return 1; done
+  awk -F'\t' -v OFS='\t' -v now="$2" -v mode="$3" -v win="$TOKEN_BURN_WINDOW_S" -v ttl="$TOKEN_BURN_ID_TTL_S" -v d="$dir" -v nx="$n" -v live="$5" "$TOKEN_BURN_GROK_AWK$TOKEN_BURN_SUM_AWK"'
     FILENAME == d "/ids.tsv" { if ($2 >= now - ttl) { iseen[$1] = $2; for (j = 1; j <= 4; j++) im[$1, j] = $(j + 2) }; next }
     FILENAME == d "/sessions.tsv" { if ($7 >= now - 172800) { k = $1 SUBSEP $2; sseen[k] = $7; for (j = 1; j <= 4; j++) sc[k, j] = $(j + 2) }; next }
     FILENAME == d "/agents.tsv" { agent[$1] = $2; next }
-    FILENAME == d "/buckets.tsv" { if ($4 >= now - win) { k = $1 SUBSEP $4; bv[k] = $2; bm[k] = $3; b1[k] = $5; b2[k] = $6; b3[k] = $7; b4[k] = $8; bmet[k] = ($5 + $6 + $7 + $8 > 0 ? 1 : $9); dirty[k] = $10; if (bmet[k] == 1) metered_agents[$1] = 1 }; next }
+    FILENAME == d "/starts.tsv" { if ($2 >= now - win) fst[$1] = $2; next }
+    FILENAME == d "/buckets.tsv" { if ($4 >= now - win) { k = $1 SUBSEP $4; bv[k] = $2; bm[k] = $3; b1[k] = $5; b2[k] = $6; b3[k] = $7; b4[k] = $8; bmet[k] = ($5 + $6 + $7 + $8 > 0 ? 1 : $9); dirty[k] = $10; bss[k] = $11 + 0; if (bmet[k] == 1) metered_agents[$1] = 1 }; next }
     FILENAME == live { id = $1; sub(/@.*/, "", id)
       if (id ~ /^(a-[0-9]+|AGY-[0-9]+)$/) ev[++n] = "U\tagy\t" id
       else if (id ~ /^(q-[0-9]+|QWN-[0-9]+)$/) ev[++n] = "U\tqwen\t" id
       next }
     $1 == "F" { print $2, $3, $4, $5 > (nx "/files.tsv"); files++; next }
     $1 == "L" { listed += $2; next }
+    $1 == "N" { newf[$3] = 1; delete fst[$3]; next }
     $1 == "M" { origin[$3] = $4; next }
     $1 == "V" { if ($2 == "mistral") vmodel = $3; else if ($2 == "agy") agymodel = $3; else vmodel = $3; next }
     $1 == "P" { if ($4 >= now - win) gp[++np] = $3 "\t" $4; else late++; next }
     { ev[++n] = $0 }
     END {
+      starts_first()
       for (e = 1; e <= n; e++) {
         split(ev[e], f, "\t")
         if (f[1] == "A") {
@@ -516,7 +549,7 @@ spl_token_burn_sum() {
           id = f[3]; iseen[id] = now
           for (j = 1; j <= 4; j++) { x[j] = f[j + 5] - im[id, j]; if (x[j] < 0) x[j] = 0; else im[id, j] = f[j + 5] }
           a = claude_agent((f[2] in agent) ? agent[f[2]] : "")
-          add(a, "claude", f[5], f[4], x[1], x[2], x[3], x[4], 1); metered_agents[a] = 1; claude++; continue
+          add(a, "claude", f[5], f[4], x[1], x[2], x[3], x[4], 1); start_mark(a, f[2], f[4]); metered_agents[a] = 1; claude++; continue
         }
         if (f[1] == "S") {
           k = f[2] SUBSEP f[3]
@@ -535,29 +568,35 @@ spl_token_burn_sum() {
         }
       }
       for (e = 1; e <= np; e++) { split(gp[e], f, "\t"); a = grok_agent(f[1]); if (a ~ /^(g|GRK)-[0-9]+$/) { add(a, "grok", "", f[2], 0, 0, 0, 0, 0); gprog++ } }
+      starts_write()
       for (id in iseen) print id, iseen[id], im[id, 1] + 0, im[id, 2] + 0, im[id, 3] + 0, im[id, 4] + 0 > (nx "/ids.tsv")
       for (k in sseen) { split(k, p, SUBSEP); print p[1], p[2], sc[k, 1] + 0, sc[k, 2] + 0, sc[k, 3] + 0, sc[k, 4] + 0, sseen[k] > (nx "/sessions.tsv") }
       for (k in bv) { split(k, p, SUBSEP); q += dirty[k]; nb++
-        print p[1], bv[k], bm[k], p[2], b1[k] + 0, b2[k] + 0, b3[k] + 0, b4[k] + 0, bmet[k], dirty[k] + 0 > (nx "/buckets.tsv") }
+        print p[1], bv[k], bm[k], p[2], b1[k] + 0, b2[k] + 0, b3[k] + 0, b4[k] + 0, bmet[k], dirty[k] + 0, bss[k] + 0 > (nx "/buckets.tsv") }
       printf "token-burn tick mode=%s files=%d listed=%d claude_rows=%d agy_rows=%d session_rows=%d unmetered=%d grok_answers=%d late=%d buckets=%d queued=%d",
         mode, files, listed, claude, agy, sessions, unm, gprog, late, nb, q > (d "/tick.stats")
-    }' "$dir/ids.tsv" "$dir/sessions.tsv" "$dir/agents.tsv" "$dir/buckets.tsv" "$4" "$5" || return 1
-  mv -f -t "$dir" "$n/files.tsv" "$n/ids.tsv" "$n/sessions.tsv" "$n/buckets.tsv" || return 1
+    }' "$dir/ids.tsv" "$dir/sessions.tsv" "$dir/agents.tsv" "$dir/starts.tsv" "$dir/buckets.tsv" "$4" "$5" || return 1
+  mv -f -t "$dir" "$n/files.tsv" "$n/ids.tsv" "$n/sessions.tsv" "$n/buckets.tsv" "$n/starts.tsv" || return 1
 }
 
 # spl_token_burn_frame DIR: the queued buckets as one fleet_tokens_push frame
-# (spec 140 section 3.4). An unmetered sample has a null model.
+# (spec 140 section 3.4). An unmetered sample has a null model; a bucket with
+# a session start (column 11, not 0) carries session_start (SPL-8864).
 spl_token_burn_frame() {
   awk -F'\t' '$10 == 1' "$1/buckets.tsv" | jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") |
     {agent_id: .[0], vendor: .[1], model: (if .[2] == "" then null else .[2] end),
      minute: (.[3] | tonumber | todate), tokens_in: (.[4] | tonumber), tokens_out: (.[5] | tonumber),
      cache_read: (.[6] | tonumber), cache_write: (.[7] | tonumber),
-     is_metered: (.[8] == "1" or ((.[4] | tonumber) + (.[5] | tonumber) + (.[6] | tonumber) + (.[7] | tonumber) > 0))}) |
+     is_metered: (.[8] == "1" or ((.[4] | tonumber) + (.[5] | tonumber) + (.[6] | tonumber) + (.[7] | tonumber) > 0))} +
+    (if ((.[10] // "0") | tonumber? // 0) > 0 then {session_start: (.[10] | tonumber | todate)} else {} end)) |
     {type: "lane", lane_op: "fleet_tokens_push", samples: .}'
 }
 
 # spl_token_burn_push DIR: push the queued buckets; an ack unqueues them,
 # anything else keeps them queued for the next tick (still inside the window).
+# A spool binary or hub older than session_start refuses the field (strict
+# decode): the same frame is pushed once more without it (named fail-open,
+# SPL-8864: the hub then measures the cold-start grace as before).
 spl_token_burn_push() {
   local dir="$1" frame out rc n=0 stats
   read -r stats <"$dir/tick.stats"
@@ -567,6 +606,13 @@ spl_token_burn_push() {
   printf '%s\n' "$frame" >"$dir/last-frame.json"
   if [[ -n "${TOKEN_BURN_PUSH_CMD:-}" ]]; then out="$($TOKEN_BURN_PUSH_CMD <<<"$frame" 2>&1)"; rc=$?
   else out="$(spl_token_burn_spool <<<"$frame" 2>&1)"; rc=$?
+  fi
+  if (( rc != 0 )) && [[ "$out" == *'unknown field "session_start"'* ]]; then
+    frame="$(jq -c 'del(.samples[].session_start)' <<<"$frame")" || return 1
+    if [[ -n "${TOKEN_BURN_PUSH_CMD:-}" ]]; then out="$($TOKEN_BURN_PUSH_CMD <<<"$frame" 2>&1)"; rc=$?
+    else out="$(spl_token_burn_spool <<<"$frame" 2>&1)"; rc=$?
+    fi
+    printf ' session_start=dropped' >>"$dir/tick.stats"
   fi
   if (( rc == 0 )) && jq -e '.inserted | numbers' >/dev/null 2>&1 <<<"$out"; then
     awk -F'\t' -v OFS='\t' '{ $10 = 0; print }' "$dir/buckets.tsv" >"$dir/buckets.tsv.new" && mv -f "$dir/buckets.tsv.new" "$dir/buckets.tsv"

@@ -63,6 +63,7 @@ type tokSample struct {
 	minute               time.Time
 	in, out, cr, cw      int64
 	unmetered            bool
+	start                time.Time // session_start, zero = not sent
 }
 
 func (s tokSample) json() string {
@@ -70,8 +71,12 @@ func (s tokSample) json() string {
 	if s.model != "" {
 		model = fmt.Sprintf("%q", s.model)
 	}
-	return fmt.Sprintf(`{"agent_id":%q,"vendor":%q,"model":%s,"minute":%q,"tokens_in":%d,"tokens_out":%d,"cache_read":%d,"cache_write":%d,"is_metered":%t}`,
-		s.agent, s.vendor, model, s.minute.UTC().Format(time.RFC3339), s.in, s.out, s.cr, s.cw, !s.unmetered)
+	start := ""
+	if !s.start.IsZero() {
+		start = fmt.Sprintf(`,"session_start":%q`, s.start.UTC().Format(time.RFC3339))
+	}
+	return fmt.Sprintf(`{"agent_id":%q,"vendor":%q,"model":%s,"minute":%q,"tokens_in":%d,"tokens_out":%d,"cache_read":%d,"cache_write":%d,"is_metered":%t%s}`,
+		s.agent, s.vendor, model, s.minute.UTC().Format(time.RFC3339), s.in, s.out, s.cr, s.cw, !s.unmetered, start)
 }
 
 func pushBody(ss ...tokSample) json.RawMessage {
@@ -351,6 +356,32 @@ func TestFleetTokenSurgeAlert(t *testing.T) {
 	}
 	if !posted("c-rearm", 62) || !posted("c-rearm", 66) {
 		t.Fatalf("rearm: first %v, second %v, want both", posted("c-rearm", 62), posted("c-rearm", 66))
+	}
+
+	// SPL-8864: c-rot has rows before its orch session rotates at minute
+	// 90: the rotation's 3 minutes name the new session's start and post
+	// nothing; c-norot, the same rows from an older collector (no
+	// session_start), alerts as before.
+	for _, agent := range []string{"c-rot", "c-norot"} {
+		surge(agent, 70, 1000)
+	}
+	for n := 90; n <= 92; n++ {
+		for _, agent := range []string{"c-rot", "c-norot"} {
+			clockAt(n)
+			s := tokSample{agent: agent, vendor: "claude", minute: min(n), in: 95000}
+			if agent == "c-rot" {
+				s.start = min(90)
+			}
+			if _, err := r.push(t, r.opBox, s); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if posted("c-rot", 92) {
+		t.Fatal("an alert on an orch rotation's first 3 minutes (session_start minute 90)")
+	}
+	if !posted("c-norot", 92) {
+		t.Fatal("RED CONTROL: without session_start the same rows did not alert")
 	}
 
 	// SPL-6461: a fresh workspace with only the default channels (prd t1 has

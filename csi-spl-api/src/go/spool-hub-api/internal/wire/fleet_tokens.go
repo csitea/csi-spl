@@ -56,6 +56,14 @@ type FleetTokenSample struct {
 	CacheRead  int64     `json:"cache_read"`
 	CacheWrite int64     `json:"cache_write"`
 	IsMetered  bool      `json:"is_metered"`
+	// SessionStart is the minute the newest agent session counted in this
+	// sample began, nil when the collector does not know it (an older
+	// collector, a session it first saw mid-life). The hub measures the
+	// surge alert's cold-start grace from it (spec 140 4.4.2, SPL-8864): a
+	// rotated lane keeps its id and rows, so its first row says nothing.
+	// It is never stored. Truncated to the minute; a start after the
+	// sample's minute reads as that minute.
+	SessionStart *time.Time `json:"session_start,omitempty"`
 	// WorkTenant is the workspace the sample's lane works for, "" = the
 	// operator workspace's own work (spec 140 3.10, rdb 0229). The hub sets
 	// it from its lane map before it stores the push; a box never sends it
@@ -104,6 +112,8 @@ type rawFleetTokenSample struct {
 	CacheRead  int64      `json:"cache_read"`
 	CacheWrite int64      `json:"cache_write"`
 	IsMetered  *bool      `json:"is_metered"`
+	// SessionStart is optional: an older collector sends none.
+	SessionStart *time.Time `json:"session_start"`
 }
 
 // DecodeFleetTokensPush reads and checks a push's lane payload: every
@@ -153,6 +163,13 @@ func (r rawFleetTokenSample) check() (FleetTokenSample, string) {
 	}
 	s := FleetTokenSample{AgentID: *r.AgentID, Vendor: *r.Vendor, Model: r.Model, Minute: r.Minute.UTC().Truncate(time.Minute),
 		TokensIn: r.TokensIn, TokensOut: r.TokensOut, CacheRead: r.CacheRead, CacheWrite: r.CacheWrite, IsMetered: r.IsMetered == nil || *r.IsMetered}
+	if r.SessionStart != nil && !r.SessionStart.IsZero() {
+		ss := r.SessionStart.UTC().Truncate(time.Minute)
+		if ss.After(s.Minute) {
+			ss = s.Minute
+		}
+		s.SessionStart = &ss
+	}
 	bad := func(n int64) bool { return n < 0 || n > fleetTokenCountMax }
 	switch {
 	case s.AgentID == "" || len(s.AgentID) > 100 || hasCtl(s.AgentID):

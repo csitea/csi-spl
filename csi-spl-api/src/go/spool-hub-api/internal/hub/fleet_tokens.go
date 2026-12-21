@@ -40,7 +40,9 @@ import (
 // of fleetTokenSurgeMinutes consecutive minutes posts one alert into the
 // operator workspace's #alerts, then that lane is quiet for
 // fleetTokenSurgeCoolOff unless it first drops below fleetTokenSurgeRearm.
-// A surge in a lane's first fleetTokenSurgeColdStart does not alert.
+// A surge in a lane's first fleetTokenSurgeColdStart does not alert, nor
+// one in the first fleetTokenSurgeColdStart of the lane's newest agent
+// session (a rotated lane keeps its id and rows; SPL-8864).
 // The hub never creates the channel: without it the alert is logged only.
 
 // Surge alert thresholds (spec 140 4.4.2, owner decision 3 = B).
@@ -54,7 +56,9 @@ const (
 	// not alert. A starting lane reads its seed, brief and docs uncached
 	// (all 4 alerts of the 30 days to 2026-12-02 were a lane's first 3
 	// minutes); a mid-life surge looks the same, only lane age tells them
-	// apart.
+	// apart. The grace is also measured from the newest session start a
+	// pushed sample names (SPL-8864): an hourly orch rotation keeps the
+	// lane's id, and its new session starts as cold.
 	fleetTokenSurgeColdStart = 5 * time.Minute
 	// fleetTokenSurgeHistory is how far before a surge the check reads to
 	// find the lane's first row: a lane with no row in it is starting.
@@ -214,12 +218,16 @@ type fleetTokenSurge struct {
 // alert for each lane that sustained a surge, outside its cool-off.
 func (s *Server) checkFleetTokenSurge(ctx context.Context, ft store.FleetTokenStore, op, box string, samples []wire.FleetTokenSample) {
 	lanes := map[string]bool{}
+	starts := map[string]time.Time{}
 	var from time.Time
 	for _, x := range samples {
 		if !x.IsMetered {
 			continue
 		}
 		lanes[x.AgentID] = true
+		if x.SessionStart != nil && x.SessionStart.After(starts[x.AgentID]) {
+			starts[x.AgentID] = *x.SessionStart
+		}
 		if from.IsZero() || x.Minute.Before(from) {
 			from = x.Minute
 		}
@@ -239,7 +247,7 @@ func (s *Server) checkFleetTokenSurge(ctx context.Context, ft store.FleetTokenSt
 		}
 	}
 	for agent, rs := range byLane {
-		if sg, ok := s.fleetSurgeDue(box, agent, rs); ok {
+		if sg, ok := s.fleetSurgeDue(box, agent, rs, starts[agent]); ok {
 			s.postFleetSurge(ctx, op, sg)
 		}
 	}
@@ -247,8 +255,9 @@ func (s *Server) checkFleetTokenSurge(ctx context.Context, ft store.FleetTokenSt
 
 // fleetSurgeDue finds the lane's latest sustained surge in rs (oldest
 // first) and says whether it alerts now, recording it when it does.
-func (s *Server) fleetSurgeDue(box, agent string, rs []store.FleetTokenBucket) (fleetTokenSurge, bool) {
-	sg, found := latestFleetSurge(rs)
+// sessionStart is the newest session start the push named, zero for none.
+func (s *Server) fleetSurgeDue(box, agent string, rs []store.FleetTokenBucket, sessionStart time.Time) (fleetTokenSurge, bool) {
+	sg, found := latestFleetSurge(rs, sessionStart)
 	surges.mu.Lock()
 	defer surges.mu.Unlock()
 	st := surges.by[s]
@@ -279,10 +288,12 @@ func (s *Server) fleetSurgeDue(box, agent string, rs []store.FleetTokenBucket) (
 }
 
 // latestFleetSurge is the newest run of fleetTokenSurgeMinutes consecutive
-// minutes in rs (one lane, oldest first) each above fleetTokenSurgePerMin,
-// unless it starts within fleetTokenSurgeColdStart of the lane's first row
-// rs[0] (then every older run does too).
-func latestFleetSurge(rs []store.FleetTokenBucket) (fleetTokenSurge, bool) {
+// minutes in rs (one lane, oldest first) each above fleetTokenSurgePerMin
+// that does not start within fleetTokenSurgeColdStart of the lane's start:
+// its first row rs[0], or sessionStart (the newest session's first minute,
+// zero when unknown) when that is later and not after the run's end (a run
+// that ended before the session began is the old session's).
+func latestFleetSurge(rs []store.FleetTokenBucket, sessionStart time.Time) (fleetTokenSurge, bool) {
 	for i := len(rs) - 1; i >= fleetTokenSurgeMinutes-1; i-- {
 		var sg fleetTokenSurge
 		ok := true
@@ -295,8 +306,8 @@ func latestFleetSurge(rs []store.FleetTokenBucket) (fleetTokenSurge, bool) {
 			}
 			sg.minutes[j] = r
 		}
-		if ok && sg.minutes[0].Minute.Sub(rs[0].Minute) < fleetTokenSurgeColdStart {
-			return fleetTokenSurge{}, false
+		if ok && sg.minutes[0].Minute.Sub(fleetSurgeStart(rs[0].Minute, sessionStart, rs[i].Minute)) < fleetTokenSurgeColdStart {
+			continue
 		}
 		if ok {
 			l := rs[i]
@@ -305,6 +316,16 @@ func latestFleetSurge(rs []store.FleetTokenBucket) (fleetTokenSurge, bool) {
 		}
 	}
 	return fleetTokenSurge{}, false
+}
+
+// fleetSurgeStart is what a run ending at end measures its cold-start grace
+// from: the lane's first row, or the session start when it is later and not
+// after end.
+func fleetSurgeStart(first, sessionStart, end time.Time) time.Time {
+	if sessionStart.After(first) && !sessionStart.After(end) {
+		return sessionStart
+	}
+	return first
 }
 
 // fleetSurgeBody is the alert (spec 140 4.4.2).

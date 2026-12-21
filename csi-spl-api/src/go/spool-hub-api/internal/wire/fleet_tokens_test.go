@@ -85,3 +85,34 @@ func TestFleetTokensPushStrict(t *testing.T) {
 		t.Fatalf("metered agy: %v", err)
 	}
 }
+
+// SPL-8864: session_start is optional. Sent, it is truncated to the UTC
+// minute and round-trips; a start after the sample's minute reads as that
+// minute; absent (an older collector) it is nil and is not encoded.
+func TestFleetTokensPushSessionStart(t *testing.T) {
+	p, err := DecodeFleetTokensPush(json.RawMessage(`{"samples":[
+		{"agent_id":"c-001","vendor":"claude","minute":"2026-12-18T10:07:00Z","tokens_in":9,"session_start":"2026-12-18T12:05:41+02:00"},
+		{"agent_id":"c-002","vendor":"claude","minute":"2026-12-18T10:07:00Z","tokens_in":9,"session_start":"2026-12-18T10:09:00Z"},
+		{"agent_id":"c-003","vendor":"claude","minute":"2026-12-18T10:07:00Z","tokens_in":9}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2026, 12, 18, 10, 5, 0, 0, time.UTC)
+	if s := p.Samples[0].SessionStart; s == nil || !s.Equal(want) {
+		t.Fatalf("session_start %v, want %v", s, want)
+	}
+	if s := p.Samples[1].SessionStart; s == nil || !s.Equal(p.Samples[1].Minute) {
+		t.Fatalf("a start after the minute: %v, want the minute", s)
+	}
+	if p.Samples[2].SessionStart != nil {
+		t.Fatalf("absent session_start: %v, want nil", p.Samples[2].SessionStart)
+	}
+	enc, _ := json.Marshal(p)
+	if strings.Count(string(enc), `"session_start"`) != 2 {
+		t.Fatalf("encoded %s, want session_start on the two samples that carry one", enc)
+	}
+	back, err := DecodeFleetTokensPush(enc)
+	if err != nil || back.Samples[0].SessionStart == nil || !back.Samples[0].SessionStart.Equal(want) {
+		t.Fatalf("round trip %s: %+v %v", enc, back, err)
+	}
+}

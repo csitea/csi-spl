@@ -10,8 +10,10 @@
 #      Values are compared as bytes (cmp), so a trailing newline is seen.
 #   1b. the box-local conf (SPL-8938), a throwaway one under $T: its paths
 #      are the defaults on the box spl_box_name names (at KDBX_CONF and at $HOME/.config/csi-spl/kdbx.conf,
-#      ~/ expanded); env beats it, whole or one key; refused (rc 2, cli never
-#      called, no path printed): mode 0644 / 0640, a symlink conf, an unknown
+#      ~/ expanded), mode 0600 or 0400; env beats it, whole or one key; refused (rc 2, cli never
+#      called, no path printed): mode 0644 / 0640, a conf of another user
+#      (a sudo -n chown'd throwaway, else a root-owned 0600/0400 file in /etc,
+#      else a named SKIP), a symlink conf, an unknown
 #      line, no KDBX_BOX, another box (the line names it), a named
 #      KDBX_CONF that is missing, a vault or key that is a symlink or a dir;
 #      no conf + no env = the old FATAL.
@@ -146,6 +148,10 @@ mkconf "$C/half.conf" 600 "$HERE" "$C/no-such.tsv"
 out="$(kc KDBX_CONF="$C/half.conf" KDBX_FPATH="$T/db.tsv" KDBX_OUT_FILE="$OUT/c4")"; rc=$?
 [ "$rc" = 0 ] && same "$PW" "$OUT/c4" \
   && pass "1b. ...one key: env KDBX_FPATH wins, the key file comes from the conf" || fail "1b. env beats one key (rc $rc: $out)"
+mkconf "$C/400.conf" 400 "$HERE"
+out="$(kc KDBX_CONF="$C/400.conf" KDBX_OUT_FILE="$OUT/c5")"; rc=$?
+[ "$rc" = 0 ] && same "$PW" "$OUT/c5" && ! leak "$out" \
+  && pass "1b. a conf of mode 0400 is accepted" || fail "1b. conf mode 0400 (rc $rc: $out)"
 : >"$T/calls.log"
 crefused() {  # <label> <grep for the line> <args>...
   local label="$1" want="$2" o r; shift 2
@@ -156,6 +162,18 @@ crefused() {  # <label> <grep for the line> <args>...
 mkconf "$C/644.conf" 644 "$HERE"; mkconf "$C/640.conf" 640 "$HERE"
 crefused "conf mode 0644" 'mode 0600' KDBX_CONF="$C/644.conf" KDBX_OUT_FILE="$OUT/x"
 crefused "conf mode 0640" 'mode 0600' KDBX_CONF="$C/640.conf" KDBX_OUT_FILE="$OUT/x"
+# a conf of another user (mode 0600 / 0400, a regular file): a throwaway file
+# chowned with sudo -n, else a root-owned 0600/0400 file in /etc (never read:
+# the owner check refuses it first), else a named SKIP
+other=root; [ "$(id -u)" = 0 ] && other=nobody
+mkconf "$C/other.conf" 600 "$HERE"
+if sudo -n chown "$other" "$C/other.conf" 2>/dev/null; then oconf="$C/other.conf"
+elif [ "$(id -u)" != 0 ]; then
+  oconf="$(find /etc -maxdepth 1 -type f -user root \( -perm 600 -o -perm 400 \) -print -quit 2>/dev/null)"
+else oconf=""; fi
+if [ -n "$oconf" ]; then
+  crefused "a conf owned by another user ($other)" 'owned by' KDBX_CONF="$oconf" KDBX_OUT_FILE="$OUT/x"
+else echo "SKIP 1b. a conf owned by another user: no sudo -n chown and no root-owned 0600/0400 file in /etc"; fi
 ln -s "$C/ok.conf" "$C/link.conf"
 crefused "a symlink conf" 'not a link' KDBX_CONF="$C/link.conf" KDBX_OUT_FILE="$OUT/x"
 crefused "another box: the line names it" "the vault is on box '$ELSE'" KDBX_CONF="$C/far.conf" KDBX_OUT_FILE="$OUT/x"

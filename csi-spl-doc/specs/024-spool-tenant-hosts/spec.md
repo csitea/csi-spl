@@ -194,7 +194,7 @@ the admin pages) reads that account's password, username or current TOTP
 code from a KeePassXC database with `do_spl_kdbx_get` (csi-spl-orc). It
 opens the db with a key file and no master password (`KDBX_FPATH`,
 `KDBX_KEY_FILE`, `KDBX_ENTRY`, `KDBX_FIELD=password|username|totp`; no
-default path, so no box path is in git) and writes the value only to the
+default path in git) and writes the value only to the
 sink the caller names: a 0600 `KDBX_OUT_FILE` or an open `KDBX_OUT_FD`.
 Never stdout, a log or the spool: it refuses fds 0..2, a dup of stdout or
 stderr, a terminal fd or a symlink as the sink. The value is written as its
@@ -202,6 +202,31 @@ exact bytes, no trailing newline. An entry without the asked field (an empty
 value) fails closed on both sinks: rc 3 and nothing written. The TOTP code comes from the entry's own seed
 (`keepassxc-cli show --totp`), so the owner is not asked for it. Test:
 `csi-spl-orc/src/bash/tests/spl-kdbx-get.tst.sh`.
+
+**Where the vault is: a box-local conf (SPL-8938).** The vault path, its key
+file and the box that holds them live in one conf outside git, written by the
+owner or the dispatch holder on the box, never in the repo:
+
+- Where: `$KDBX_CONF`, default `$HOME/.config/csi-spl/kdbx.conf` of the user
+  who runs the action. No file at the default path = no conf; a `KDBX_CONF`
+  that names no file is refused.
+- Form: `KEY=value` lines, `#` comments; parsed, never sourced. A value may
+  start with `~/` (the user's `$HOME`). Any other key is refused.
+
+  ```
+  KDBX_BOX=<box short host name, or its SPOOL_BOX_TAG>
+  KDBX_FPATH=~/<dir>/<vault>.kdbx
+  KDBX_KEY_FILE=~/<dir>/<vault>.keyx
+  ```
+
+- Guard: a regular file (not a link) owned by the caller, mode `0600` (or
+  `0400`); any group or other bit is refused.
+- Use: read only when `KDBX_FPATH` or `KDBX_KEY_FILE` is unset; each unset
+  one takes the conf's value, a set one wins. Then the run is refused on any
+  box but `KDBX_BOX` with one line, `the vault is on box '<box>', not on this
+  one: run it there (ssh <box>)`, which names no path.
+- From the env or the conf, the vault and the key file must be readable
+  regular files: a symlink or a directory is refused (rc 2).
 
 ## 4. Checks and controls
 

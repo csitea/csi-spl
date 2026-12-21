@@ -8,6 +8,13 @@
 #      is replaced, still 0600; a failed read leaves no file (rc 3); an
 #      entry without the asked field is rc 3 on both sinks, 0 bytes written.
 #      Values are compared as bytes (cmp), so a trailing newline is seen.
+#   1b. the box-local conf (SPL-8938), a throwaway one under $T: its paths
+#      are the defaults (at KDBX_CONF and at $HOME/.config/csi-spl/kdbx.conf,
+#      ~/ expanded); env beats it, whole or one key; refused (rc 2, cli never
+#      called, no path printed): mode 0644 / 0640, a symlink conf, an unknown
+#      line, no KDBX_BOX, another box (the line names it), a named
+#      KDBX_CONF that is missing, a vault or key that is a symlink or a dir;
+#      no conf + no env = the old FATAL.
 #      Refusals (rc 2, cli never called): no sink, both sinks, fd 0, fd 1, an
 #      fd dup of the action's stdout, a pty on fd 3, a symlink out file, a bad
 #      field, KDBX_FPATH unset.
@@ -48,7 +55,8 @@ awk -F'\t' -v e="$2" '$1==e {f=1} END {exit !f}' "$1" || { echo "Could not find 
 printf '%s\n' "$v"
 EOF
 chmod +x "$T/stub/keepassxc-cli"
-kg() { SNIPPET='do_spl_kdbx_get' in_orc KDBX_FPATH="$T/db.tsv" KDBX_KEY_FILE="$T/k.key" KDBX_ENTRY=T/E1 "$@" 2>&1; }
+# HOME and KDBX_CONF of the test's own: a box's real conf is never read
+kg() { SNIPPET='do_spl_kdbx_get' in_orc HOME="$T/nohome" KDBX_CONF= KDBX_FPATH="$T/db.tsv" KDBX_KEY_FILE="$T/k.key" KDBX_ENTRY=T/E1 "$@" 2>&1; }
 leak() { grep -qF -e "$PW" -e "$USR" <<<"$1"; }
 same() { cmp -s <(printf %s "$1") "$2"; }  # <value> <file>: the exact bytes, no trailing newline
 
@@ -111,6 +119,59 @@ refused "KDBX_FPATH unset" KDBX_FPATH= KDBX_OUT_FILE="$OUT/x"
 [ ! -s "$T/calls.log" ] && pass "1. ...the cli was never called on a refusal" || fail "1. refusals called the cli: $(cat "$T/calls.log")"
 same "$PW" "$OUT/pw" && pass "1. ...the symlink's target is untouched" || fail "1. symlink target changed"
 
+# --- 1b. the box-local conf (SPL-8938) -------------------------------------------
+HERE="$(hostname -s)" ELSE=kdbx-vault-elsewhere
+C="$T/conf" && mkdir -p "$C" "$T/h/.config/csi-spl" "$T/h/v"
+mkconf() {  # <file> <mode> <box> [fpath] [key] [extra line]
+  printf 'KDBX_BOX=%s\nKDBX_FPATH=%s\nKDBX_KEY_FILE=%s\n%s' "$3" "${4:-$T/db.tsv}" "${5:-$T/k.key}" "${6:-}" >"$1"
+  chmod "$2" "$1"
+}
+kc() { SNIPPET='do_spl_kdbx_get' in_orc HOME="$T/nohome" SPOOL_BOX_TAG= KDBX_FPATH= KDBX_KEY_FILE= KDBX_ENTRY=T/E1 "$@" 2>&1; }
+nopath() { ! grep -qF -e "$T/db.tsv" -e "$T/k.key" -e "$C/" -e "$T/h/" <<<"$1"; }
+mkconf "$C/ok.conf" 600 "$HERE"
+out="$(kc KDBX_CONF="$C/ok.conf" KDBX_OUT_FILE="$OUT/c1")"; rc=$?
+[ "$rc" = 0 ] && same "$PW" "$OUT/c1" && ! leak "$out" \
+  && pass "1b. KDBX_CONF's vault and key are the defaults (box = this host)" || fail "1b. conf defaults (rc $rc: $out)"
+cp "$T/db.tsv" "$T/h/v/db.tsv" && cp "$T/k.key" "$T/h/v/k.key"
+# shellcheck disable=SC2088 # the conf carries a literal ~/, the action expands it
+mkconf "$T/h/.config/csi-spl/kdbx.conf" 600 "$HERE" '~/v/db.tsv' '~/v/k.key'
+out="$(kc HOME="$T/h" KDBX_CONF= KDBX_OUT_FILE="$OUT/c2")"; rc=$?
+[ "$rc" = 0 ] && same "$PW" "$OUT/c2" \
+  && pass "1b. ...and at \$HOME/.config/csi-spl/kdbx.conf, ~/ expanded" || fail "1b. home conf (rc $rc: $out)"
+mkconf "$C/far.conf" 600 "$ELSE" "$C/no-such.tsv" "$C/no-such.key"
+out="$(kc KDBX_CONF="$C/far.conf" KDBX_FPATH="$T/db.tsv" KDBX_KEY_FILE="$T/k.key" KDBX_OUT_FILE="$OUT/c3")"; rc=$?
+[ "$rc" = 0 ] && same "$PW" "$OUT/c3" \
+  && pass "1b. env beats the conf: both set, the conf is not read" || fail "1b. env beats conf (rc $rc: $out)"
+mkconf "$C/half.conf" 600 "$HERE" "$C/no-such.tsv"
+out="$(kc KDBX_CONF="$C/half.conf" KDBX_FPATH="$T/db.tsv" KDBX_OUT_FILE="$OUT/c4")"; rc=$?
+[ "$rc" = 0 ] && same "$PW" "$OUT/c4" \
+  && pass "1b. ...one key: env KDBX_FPATH wins, the key file comes from the conf" || fail "1b. env beats one key (rc $rc: $out)"
+: >"$T/calls.log"
+crefused() {  # <label> <grep for the line> <args>...
+  local label="$1" want="$2" o r; shift 2
+  o="$(kc "$@")"; r=$?
+  [ "$r" = 2 ] && grep -q -- "$want" <<<"$o" && nopath "$o" && ! leak "$o" \
+    && pass "1b. refused (rc 2, no path printed): $label" || fail "1b. $label (rc $r: $o)"
+}
+mkconf "$C/644.conf" 644 "$HERE"; mkconf "$C/640.conf" 640 "$HERE"
+crefused "conf mode 0644" 'mode 0600' KDBX_CONF="$C/644.conf" KDBX_OUT_FILE="$OUT/x"
+crefused "conf mode 0640" 'mode 0600' KDBX_CONF="$C/640.conf" KDBX_OUT_FILE="$OUT/x"
+ln -s "$C/ok.conf" "$C/link.conf"
+crefused "a symlink conf" 'not a link' KDBX_CONF="$C/link.conf" KDBX_OUT_FILE="$OUT/x"
+crefused "another box: the line names it" "the vault is on box '$ELSE'" KDBX_CONF="$C/far.conf" KDBX_OUT_FILE="$OUT/x"
+mkconf "$C/junk.conf" 600 "$HERE" "" "" 'PATH=/x'
+crefused "an unknown conf line" 'not KDBX_BOX=' KDBX_CONF="$C/junk.conf" KDBX_OUT_FILE="$OUT/x"
+printf 'KDBX_FPATH=%s\n' "$T/db.tsv" >"$C/nobox.conf" && chmod 600 "$C/nobox.conf"
+crefused "a conf with no KDBX_BOX" 'no KDBX_BOX=' KDBX_CONF="$C/nobox.conf" KDBX_OUT_FILE="$OUT/x"
+crefused "a named KDBX_CONF that is missing" 'KDBX_CONF names no file' KDBX_CONF="$C/missing.conf" KDBX_OUT_FILE="$OUT/x"
+ln -s "$T/db.tsv" "$C/db-link.tsv" && mkdir -p "$C/key-dir"
+mkconf "$C/vlink.conf" 600 "$HERE" "$C/db-link.tsv"; mkconf "$C/kdir.conf" 600 "$HERE" "" "$C/key-dir"
+crefused "a vault path that is a symlink" 'KDBX_FPATH is not a readable regular file' KDBX_CONF="$C/vlink.conf" KDBX_OUT_FILE="$OUT/x"
+crefused "a key path that is a directory" 'KDBX_KEY_FILE is not a readable regular file' KDBX_CONF="$C/kdir.conf" KDBX_OUT_FILE="$OUT/x"
+crefused "no conf and no env: the old FATAL" 'FATAL KDBX_FPATH must be set (no default)' KDBX_CONF= KDBX_OUT_FILE="$OUT/x"
+[ ! -s "$T/calls.log" ] && pass "1b. ...the cli was never called on a conf refusal" || fail "1b. conf refusals called the cli: $(cat "$T/calls.log")"
+[ ! -e "$OUT/x" ] && pass "1b. ...and nothing was written" || fail "1b. a refusal wrote $OUT/x"
+
 # RED CONTROL: the ported-from way echoes the value; the leak check sees it
 ctl="$(PATH="$T/stub:$PATH" STUB_LOG="$T/ctl.log" keepassxc-cli show --quiet --no-password --key-file "$T/k.key" --attributes Password "$T/db.tsv" T/E1 2>&1)"
 leak "$ctl" && pass "1. RED CONTROL: printing to stdout is caught by the leak check" || fail "1. control: the leak check is blind ($ctl)"
@@ -144,7 +205,7 @@ else
 </Entry></Group></Group></Root></KeePassFile>
 EOF
   "$real" import -q --set-key-file "$R/k.key" "$R/db.xml" "$R/t.kdbx" </dev/null >/dev/null 2>&1
-  rk() { SNIPPET='do_spl_kdbx_get' in_orc PATH="$R/bin:$PATH" KDBX_FPATH="$R/t.kdbx" KDBX_KEY_FILE="$R/k.key" KDBX_ENTRY=T/E1 "$@" 2>&1; }
+  rk() { SNIPPET='do_spl_kdbx_get' in_orc HOME="$T/nohome" KDBX_CONF= PATH="$R/bin:$PATH" KDBX_FPATH="$R/t.kdbx" KDBX_KEY_FILE="$R/k.key" KDBX_ENTRY=T/E1 "$@" 2>&1; }
   totp_at() {  # <unix time>: RFC 6238, sha1, 30 s, 6 digits
     python3 -c 'import base64,hmac,hashlib,struct,sys
 k=base64.b32decode(sys.argv[1]); c=int(sys.argv[2])//30

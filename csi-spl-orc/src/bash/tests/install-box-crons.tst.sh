@@ -427,7 +427,8 @@ out="$(inst BOX_CRONS_MANIFEST="$T/bad12.manifest")"; rc=$?
 # a box clock of UTC+0..+2. The script, on a stub send and a fixture box:
 # before the instant nothing; at it ONE send, exactly the brief's command; a
 # re-run nothing (the sent mark); past the window or a LATER YEAR nothing (one
-# SKIP line each: the one-shot guard); a failed send no mark (rc 1), retried;
+# SKIP line each: the one-shot guard); a failed send no mark (rc 1), retried,
+# but spool-send.sh 5/6/7 (delivered, poke skipped) marked, never resent;
 # a malformed list or no box tag refused (rc 2), nothing sent.
 WAKE_TASK=3a2fc7b5-c6c7-5e41-928a-5b767bf02287
 WAKE_TAIL="deadline passed; check for an answer, move to diss (FAILED) or answered"
@@ -457,7 +458,7 @@ SB="$T/wake13"; mkdir -p "$SB/spool/dispatch"
 printf 'LEASE_ORCH=c-001\n' >"$SB/spool/dispatch/lease.conf"
 printf 'SPOOL_BOX_TAG=box-a # box-local\n' >"$SB/box.env"
 printf '#!/bin/bash\necho call >>%q\nprintf "%%s\\n" "$@" >>%q\nexit "${SEND_RC:-0}"\n' "$SB/calls" "$SB/args" >"$SB/send"
-wake() { SEAT_WAKE_NOW="$1" SEAT_WAKE_ALLOW_WORKTREE=1 SEAT_WAKE_STATE_DIR="$SB/state" SEAT_WAKE_SEND_BIN="$SB/send" \
+wake() { env -u SPOOL_BOX_TAG -u SEAT_WAKE_FROM SEAT_WAKE_NOW="$1" SEAT_WAKE_ALLOW_WORKTREE=1 SEAT_WAKE_STATE_DIR="$SB/state" SEAT_WAKE_SEND_BIN="$SB/send" \
   SPOOL_ROOT="$SB/spool" SPOOL_BOX_ENV="${BOXENV13:-$SB/box.env}" SEAT_WAKE_LIST="${LIST13:-$WL}" bash "$PROJ_ROOT/src/bash/scripts/seat-wake-cron.sh" 2>&1; }
 calls() { grep -c call "$SB/calls" 2>/dev/null || echo 0; }
 T229="$(date -u -d 2026-12-22T18:55Z +%s)"
@@ -494,6 +495,11 @@ rm -rf "$SB/state"; : >"$SB/nobox.env"
 out="$(BOXENV13="$SB/nobox.env" wake "$T229")"; rc=$?
 [ "$rc" = 2 ] && [ "$(calls)" = 2 ] && grep -q 'FATAL no SPOOL_BOX_TAG' <<<"$out" \
   && pass "13l. no SPOOL_BOX_TAG in box.env: refused (rc 2), nothing sent" || fail "13l. no tag (rc $rc: $out)"
+rm -rf "$SB/state"
+out="$(SEND_RC=6 wake "$T229")"; rc=$?
+[ "$rc" = 0 ] && grep -q 'SENT 2026-12-22T18:55Z .*(send rc 6)' <<<"$out" && [ -e "$SB/state/2026-12-22T18:55Z-c-115-3a2fc7b5.sent" ] \
+  && out="$(SEND_RC=6 wake $((T229 + 3600)))" && [ "$(calls)" = 3 ] \
+  && pass "13m. spool-send.sh rc 6 (delivered, poke refused) marks it (rc 0); the next hour sends no duplicate" || fail "13m. rc 6 (rc $rc: calls $(calls): $out)"
 
 echo "install-box-crons: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

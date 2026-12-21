@@ -26,7 +26,8 @@
 # $SPOOL_ROOT/box.env), SEAT_WAKE_ALLOW_WORKTREE=1 (tests).
 #
 # Exit: 0 every due wake sent (or none due, or another run held the lock),
-# 1 a send failed (no mark: the next trigger in the window retries),
+# 1 a send failed (no mark: the next trigger in the window retries; spool-send.sh
+# 5, 6 and 7 are delivered, only the pane poke skipped, so they mark),
 # 2 a refusal (worktree, unreadable or malformed list, no box tag; nothing sent).
 declare -F spl_role_seat >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../features/spawn-agents/lib/spool-env.inc.sh"
 set -uo pipefail
@@ -89,13 +90,17 @@ for i in "${!ats[@]}"; do
   due=$((due + 1))
   [ -n "$here" ] || { say "FATAL no SPOOL_BOX_TAG in $BOX_ENV: ${ats[$i]} ${tos[$i]} not sent"; exit 2; }
   from="${SEAT_WAKE_FROM:-$(spl_role_seat 1)}"
-  if out="$(bash "$SEND" --from "$from" --to "${tos[$i]}@$here" --kind task --task "${tasks[$i]}" --body "${bodies[$i]}" 2>&1)"; then
-    : >"$mark"
-    say "SENT ${ats[$i]} --from $from --to ${tos[$i]}@$here --task ${tasks[$i]}: ${bodies[$i]}"
-  else
-    rc=1
-    say "FAIL ${ats[$i]} --to ${tos[$i]}@$here: spool-send.sh failed (${out:0:300}); the next trigger in the window retries"
-  fi
+  out="$(bash "$SEND" --from "$from" --to "${tos[$i]}@$here" --kind task --task "${tasks[$i]}" --body "${bodies[$i]}" 2>&1)"
+  send_rc=$?
+  # spool-send.sh 5/6/7: in the inbox, only the tmux poke skipped - delivered
+  case "$send_rc" in
+    0 | 5 | 6 | 7)
+      : >"$mark"
+      say "SENT ${ats[$i]} --from $from --to ${tos[$i]}@$here --task ${tasks[$i]} (send rc $send_rc): ${bodies[$i]}" ;;
+    *)
+      rc=1
+      say "FAIL ${ats[$i]} --to ${tos[$i]}@$here: spool-send.sh rc $send_rc (${out:0:300}); the next trigger in the window retries" ;;
+  esac
 done
 (( due == 0 )) && say "OK no wake due"
 exit "$rc"

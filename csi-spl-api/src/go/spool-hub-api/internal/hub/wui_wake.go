@@ -57,6 +57,10 @@ func (s *Server) wuiWakeWorker(ctx context.Context, ww store.WUIWaker, kick <-ch
 			return
 		case k = <-kick:
 		}
+		if human, ok := viewsWake(k[1]); ok { // spec 209 4.7: a person's views changed
+			s.pushViewsChanged(ctx, k[0], human)
+			continue
+		}
 		if member, ok := flowMarkWake(k[1]); ok { // spec 062: a member's marks moved
 			s.pushFlowCounts(ctx, k[0], member)
 			continue

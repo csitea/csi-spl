@@ -1012,6 +1012,44 @@
         },
         "type": "object"
       },
+      "SavedView": {
+        "description": "A saved search of the caller (spec 209 4.1). Contract: csi-spl-doc/specs/209-wui-views-section/contracts/views-v1.md.",
+        "properties": {
+          "name": {
+            "maxLength": 80,
+            "type": "string"
+          },
+          "position": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "q": {
+            "description": "a search line (search-v1.md), at most 512 UTF-16 units and 32 terms",
+            "type": "string"
+          },
+          "sort": {
+            "enum": [
+              "newest",
+              "relevance"
+            ],
+            "type": "string"
+          },
+          "types": {
+            "description": "a comma list of search kinds, or null; never with a type: term in q",
+            "nullable": true,
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "view_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "ScheduledTask": {
         "description": "A workspace scheduled task, the 8.1 columns in snake_case (spec 187 9.1.5). Contract: csi-spl-doc/specs/187-scheduled-tasks-activities/spec.md 4 and 9.1.1.",
         "properties": {
@@ -28866,6 +28904,325 @@
         "summary": "Read view topics children",
         "tags": [
           "view"
+        ]
+      }
+    },
+    "/v1/views": {
+      "get": {
+        "operationId": "getViews",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "views": {
+                      "items": {
+                        "$ref": "#/components/schemas/SavedView"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "501": {
+            "description": "Not implemented: the hub's store keeps no views"
+          }
+        },
+        "summary": "List the caller's saved views, by position (a person's, or an agent token's box's)",
+        "tags": [
+          "views"
+        ]
+      },
+      "post": {
+        "operationId": "postViews",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "maxLength": 80,
+                    "type": "string"
+                  },
+                  "q": {
+                    "type": "string"
+                  },
+                  "sort": {
+                    "enum": [
+                      "newest",
+                      "relevance"
+                    ],
+                    "type": "string"
+                  },
+                  "types": {
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "q"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "view": {
+                      "$ref": "#/components/schemas/SavedView"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "view_name_taken or views_cap"
+          },
+          "501": {
+            "description": "Not implemented: the hub's store keeps no views"
+          }
+        },
+        "summary": "Save a search as a view at the end of the caller's list",
+        "tags": [
+          "views"
+        ]
+      }
+    },
+    "/v1/views/order": {
+      "put": {
+        "operationId": "putViewsOrder",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "view_ids": {
+                    "items": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "view_ids"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "views": {
+                      "items": {
+                        "$ref": "#/components/schemas/SavedView"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "501": {
+            "description": "Not implemented: the hub's store keeps no views"
+          }
+        },
+        "summary": "Reorder the caller's views: every one of its view ids, each once",
+        "tags": [
+          "views"
+        ]
+      }
+    },
+    "/v1/views/{id}": {
+      "delete": {
+        "operationId": "deleteView",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "description": "the view_id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "501": {
+            "description": "Not implemented: the hub's store keeps no views"
+          }
+        },
+        "summary": "Delete one of the caller's views",
+        "tags": [
+          "views"
+        ]
+      },
+      "patch": {
+        "operationId": "patchView",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "description": "the view_id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "maxLength": 80,
+                    "type": "string"
+                  },
+                  "q": {
+                    "type": "string"
+                  },
+                  "sort": {
+                    "enum": [
+                      "newest",
+                      "relevance"
+                    ],
+                    "type": "string"
+                  },
+                  "types": {
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "view": {
+                      "$ref": "#/components/schemas/SavedView"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "view_name_taken"
+          },
+          "501": {
+            "description": "Not implemented: the hub's store keeps no views"
+          }
+        },
+        "summary": "Rename or edit one of the caller's views; types null clears it",
+        "tags": [
+          "views"
         ]
       }
     },

@@ -252,6 +252,8 @@ func removeMemberTx(ctx context.Context, tx pgx.Tx, tenant, humanID string) erro
 	if err := lastAdminTx(ctx, tx, tenant, humanID, nil); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `DELETE FROM tenant_memberships WHERE tenant_id = $1 AND human_id = $2`, tenant, humanID)
-	return err
+	if _, err = tx.Exec(ctx, `DELETE FROM tenant_memberships WHERE tenant_id = $1 AND human_id = $2`, tenant, humanID); err != nil {
+		return err
+	}
+	return deleteMemberViewsTx(ctx, tx, tenant, humanID) // spec 209 4.6: their views go with the membership
 }

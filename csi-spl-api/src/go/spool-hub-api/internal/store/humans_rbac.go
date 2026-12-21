@@ -197,5 +197,6 @@ func (s *Memory) removeMemberLocked(tenant, humanID string) error {
 		return err
 	}
 	delete(s.hum.members, k)
+	s.dropMemberViews(tenant, humanID) // spec 209 4.6: their views go with the membership
 	return nil
 }

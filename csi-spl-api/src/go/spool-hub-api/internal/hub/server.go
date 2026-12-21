@@ -686,6 +686,7 @@ func (s *Server) routeSections(mux *http.ServeMux) {
 	s.routeTasks(mux)            // spec 187 S7: /v1/tasks, the workspace scheduled tasks, tasks_routes.go
 	s.routeOperatorTasks(mux)    // spec 187 S6: /v1/operator/task*, the instance level, operator_tasks.go
 	s.routeObjectLabels(mux)     // spec 187 S11: PUT/DELETE /v1/{topics,messages}/{id}/labels/{label_id}, object_labels.go
+	s.routeViews(mux)            // spec 209 A2: /v1/views, the saved searches, views.go
 }
 
 // handleVersion is public, like /healthz: the deploy acceptance check (T037),

@@ -256,7 +256,10 @@ spool_show_colour() {
 # records across logs; a v7 renderer would print it after the body, which is
 # why PANE_V moves. RECORD_V does NOT: every existing <head>TAB<body> line
 # still reads correctly, and rotating would blank the strip for nothing.
-SPOOL_NOTICE_PANE_V=8
+# v9 (2026-12-21, SPL-7818): start and respawn the strip in the seat's spool
+# dir (-c) so its cwd never stays in a retired lane's worktree; RECORD_V
+# stays 1 so live logs keep their history without rotation.
+SPOOL_NOTICE_PANE_V=9
 SPOOL_NOTICE_RECORD_V=1
 
 spool_notice_pane_cmd() {  # LOG [LOG ...]
@@ -349,10 +352,11 @@ spool_strip_is_right() {  # PANE
 # strip whose set lacks this delivery's log is respawned in place with the
 # union, so the second env's first message is what switches it over.
 spool_show_notice_pane() {  # ID AGENT_PANE
-  local id="$1" agent_pane="$2" p mark ver rver marked start pane cols win log cmd lset=""
+  local id="$1" agent_pane="$2" p mark ver rver marked start pane cols win log cmd lset="" seat_dir
   local -a logs=()
   spool_tmux_argv
   log="$(spool_poke_queue_dir "$id")/notices.log"
+  seat_dir="${log%/.pokes/notices.log}"
   mkdir -p "$(dirname "$log")" 2>/dev/null || return 1
   : >>"$log" || return 1
   lset="$log"
@@ -394,7 +398,7 @@ spool_show_notice_pane() {  # ID AGENT_PANE
         : >>"$log" 2>/dev/null
       fi
       IFS=':' read -r -a logs <<<"$lset"
-      "${SPOOL_TM[@]}" respawn-pane -k -t "$p" "$(spool_notice_pane_cmd "${logs[@]}")" 2>/dev/null &&
+      "${SPOOL_TM[@]}" respawn-pane -k -c "$seat_dir" -t "$p" "$(spool_notice_pane_cmd "${logs[@]}")" 2>/dev/null &&
         "${SPOOL_TM[@]}" set-option -p -t "$p" @spool_notices_v "$SPOOL_NOTICE_PANE_V" 2>/dev/null &&
         "${SPOOL_TM[@]}" set-option -p -t "$p" @spool_notices_rv "$SPOOL_NOTICE_RECORD_V" 2>/dev/null &&
         "${SPOOL_TM[@]}" set-option -p -t "$p" @spool_notices_logs "$lset" 2>/dev/null
@@ -408,7 +412,7 @@ spool_show_notice_pane() {  # ID AGENT_PANE
   cols="$(spool_strip_cols "$win")"
   # -h puts the new pane to the RIGHT of the target (owner, 2026-09-22), and
   # -d means it never takes focus, so the agent keeps the keyboard.
-  pane="$("${SPOOL_TM[@]}" split-window -d -h -l "$cols" -t "$agent_pane" -P -F '#{pane_id}' \
+  pane="$("${SPOOL_TM[@]}" split-window -d -h -l "$cols" -c "$seat_dir" -t "$agent_pane" -P -F '#{pane_id}' \
             "$cmd" 2>/dev/null)" || return 1
   [ -n "$pane" ] || return 1
   "${SPOOL_TM[@]}" set-option -p -t "$pane" @spool_notices "$id" 2>/dev/null

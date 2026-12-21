@@ -290,6 +290,18 @@ it cannot act during the overlap.
 
   Then `DONE`, and a `result` note to the new session on task
   `orch-rotate-<rid>` with the `rid`, the handoff path and the counts.
+  - **Notice strips and orphan detection (SPL-7818)**:
+    `spool_show_notice_pane` (`csi-spl-orc/src/bash/features/spawn-agents/lib/spool-poke-queue.inc.sh`)
+    starts (`split-window -c`) and respawns (`respawn-pane -k -c`) every
+    `spool-notice-pane.sh` strip in the seat's own spool dir
+    (`$SPOOL_ROOT/<id>`), never inheriting a caller or agent worktree cwd
+    (`SPOOL_NOTICE_PANE_V=9`; `SPOOL_NOTICE_RECORD_V` stays `1` so live logs
+    are not rotated). In `csi-spl-utl/src/bash/run/orphan-process-reap.func.sh`,
+    a non-test-fixture process (or its child) belonging to a live seat — via
+    its live tmux pane (`list-panes` in a live seat window or `@spool_notices`
+    pane), its cmdline naming a live agent's spool dir (`<spool_root>/<live id>/...`),
+    or a notice strip (`spool-notice-pane.sh` / `tail`) for a live seat's
+    `.pokes/notices.log` — is never listed or signalled, whatever its cwd.
 - **FR-018** After SPAWN the old session gets no new input: pokes resolve to
   the new window (FR-006, FR-007), and nothing is typed into the old pane
   except FR-014's failure line and FR-015's `/exit-clean`.
@@ -1125,5 +1137,6 @@ seconds as SPAWN.
 | 1.9 | 2026-12-18 | SPL-8378 (C6): `spl_rotate_claude_out` and `spl_rotate_limit_since` match `S2 kind=login`; active/live Claude hits are not masked by an idle seat's clean `out.s2` |
 | 1.10 | 2026-12-18 | SPL-8390 (C7, FR-044): the standby swap counts `S2 kind=login` out once login-check could not restore the seat, and a claude seat out goes to the grok standby, not to claude on the same login |
 | 1.11 | 2026-12-20 | SPL-8642 (FR-040): the dispatcher seed names the live orchestrator, not the one its brief was rendered with; a c-002 brief rendered while a-001 held the orch sent its retire reports to a-001's unread inbox |
+| 1.12 | 2026-12-21 | SPL-7818 (FR-017): notice strips start and respawn in the seat spool dir (`-c`, `SPOOL_NOTICE_PANE_V=9`); `orphan-process-reap.func.sh` spares non-test-fixture processes of a live seat by live tmux pane, live spool-dir args, or live `.pokes/notices.log` strip command line |
 
 <!-- last-edit: 2026-10-02T04:40:00Z — CLE-77941 -->

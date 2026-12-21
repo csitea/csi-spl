@@ -464,4 +464,30 @@ eq "acceptance 4: nothing was queued, so nothing can replay" 0 \
   "$(ls -1 "$(spool_poke_queue_dir CLE-95)"/*.poke 2>/dev/null | wc -l)"
 check "acceptance 4: no retry daemon was started" test ! -e "$(spool_poke_queue_dir CLE-95)/retry.pid"
 
+# ---- neutral cwd for notice strip (SPL-7818) -------------------------------
+# A seat whose own pane started in a worktree (e.g. a retired lane's) must
+# still get its notice strip started (and respawned) in its neutral spool dir.
+wt_dir="$T_TMP/wt/c-249"
+mkdir -p "$wt_dir"
+P99="$(tmux -S "$SPOOL_TMUX_SOCKET" new-window -d -t t: -n CLE-99 -c "$wt_dir" -P -F '#{pane_id}' 'sleep 600')"
+SPOOL_SHOW_PANE=1 SPOOL_SHOW_PANE_COLS=40 SPOOL_POKE=0 \
+  spool_poke_show CLE-99 note HUM-9 T-99 M-99 'neutral cwd check' >/dev/null
+sleep 0.5
+np99="$(tmux -S "$SPOOL_TMUX_SOCKET" list-panes -a -F '#{pane_id} #{@spool_notices}' | awk '$2 == "CLE-99" {print $1; exit}')"
+eq "agent pane itself kept the worktree cwd" "$wt_dir" \
+  "$(tmux -S "$SPOOL_TMUX_SOCKET" display-message -p -t "$P99" '#{pane_current_path}')"
+check "strip starts in seat spool dir, not agent worktree" \
+  test "$(tmux -S "$SPOOL_TMUX_SOCKET" display-message -p -t "$np99" '#{pane_current_path}')" = "$SPOOL_ROOT/CLE-99"
+np99_pid="$(tmux -S "$SPOOL_TMUX_SOCKET" display-message -p -t "$np99" '#{pane_pid}')"
+eq "strip process /proc cwd is seat spool dir" "$SPOOL_ROOT/CLE-99" "$(readlink -f "/proc/$np99_pid/cwd")"
+# Respawn path also moves a stale strip from wt_dir to the seat's spool dir.
+tmux -S "$SPOOL_TMUX_SOCKET" respawn-pane -k -c "$wt_dir" -t "$np99" \
+  "$(spool_notice_pane_cmd "$(spool_poke_queue_dir CLE-99)/notices.log")"
+tmux -S "$SPOOL_TMUX_SOCKET" set-option -p -t "$np99" @spool_notices_v 1
+SPOOL_SHOW_PANE=1 SPOOL_SHOW_PANE_COLS=40 SPOOL_POKE=0 \
+  spool_poke_show CLE-99 note HUM-9 T-100 M-100 'respawn neutral cwd' >/dev/null
+sleep 0.5
+np99_pid2="$(tmux -S "$SPOOL_TMUX_SOCKET" display-message -p -t "$np99" '#{pane_pid}')"
+eq "respawned strip process /proc cwd moves to seat spool dir" "$SPOOL_ROOT/CLE-99" "$(readlink -f "/proc/$np99_pid2/cwd")"
+
 t_done

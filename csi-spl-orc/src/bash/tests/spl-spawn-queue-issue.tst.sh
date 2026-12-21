@@ -13,8 +13,10 @@
 #      the discussion
 #   3. the filing refused: the enqueue refuses the row in one FATAL line, no
 #      hub row, the brief byte for byte as it was (the After: line too)
-#   4. the same ask queued again files no second issue, keeps its key and is
-#      not marked Issue-Role: shared; so does a brief written again without it
+#   4. the same ask queued again files no second issue, keeps its key; so
+#      does a brief written again without it; a specs_and_docs brief whose
+#      issue the enqueue filed is not marked Issue-Role: shared (R7 W2: RED
+#      with the guard of spl_spawn_q_enqueue_shared deleted)
 #   5. the hub refuses the queue op after the filing: the retry reuses the key
 #   6. the hub refuses the brief blob: the row still carries its key
 #   7. DRY_RUN=1 says it would file, writes nothing (no lock file either)
@@ -267,6 +269,15 @@ brief box-a fresh
 enq "$(id 2)" fresh; rc=$?
 [[ $rc == 0 && "$(filed)" == 0 && "$(field "$(id 2)" issue_key)" == SPL-9001 ]] && cmp -s "$T/before" "$B/fresh.md" &&
   pass "4. ... its brief written again without the key: the row's key goes back into it, nothing filed" || fail "4b. rc=$rc filed=$(filed) $(cat "$B/fresh.md") $(cat "$T/enq.out")"
+# R7 W2: a specs_and_docs brief reaches the Issue-Role guard; the key its own
+# enqueue filed is the row's own issue, never marked shared (the card stub
+# answers, so without the guard it would be)
+printf '#!/usr/bin/env bash\necho "- scope: another lane"\n' >"$T/bin/card"; chmod +x "$T/bin/card"
+: >"$T/file.log"; brief box-a docs; sed -i 's/^Kind: simple_coding/Kind: specs_and_docs/' "$B/docs.md"; ask "$(id 4)" docs
+enq "$(id 4)" docs LI_HUB_CARD_CMD="$T/bin/card"; rc=$?
+enq "$(id 4)" docs LI_HUB_CARD_CMD="$T/bin/card"; rc2=$?
+[[ $rc == 0 && $rc2 == 0 && "$(filed)" == 1 ]] && grep -q '^Issue-Filed: at the enqueue' "$B/docs.md" && ! grep -q '^Issue-Role' "$B/docs.md" &&
+  pass "4. ... a specs_and_docs brief, its issue filed at its enqueue and queued twice: no Issue-Role: shared line" || fail "4c. rc=$rc/$rc2 filed=$(filed) $(cat "$B/docs.md") $(cat "$T/enq.out")"
 
 # 5. the queue op fails after the filing ----------------------------------------------
 : >"$T/file.log"; brief box-a late; ask "$(id 5)" late

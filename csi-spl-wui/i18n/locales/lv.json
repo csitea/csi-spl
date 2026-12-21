@@ -863,6 +863,7 @@
         "issue": "Pārvērst par problēmu (issue)",
         "risks": "Atrast riskus",
         "calendar": "Pievienot kalendāram",
+        "reincarnate": "Atdzīvināt diskusiju",
         "failed": "MI darbība neizdevās. Mēģiniet vēlreiz."
       },
       "ai_prompt_missing": "Statusa pārbaudes uzvedni neizdevās nolasīt no tās Qto dokumenta. Nekas netika publicēts.",

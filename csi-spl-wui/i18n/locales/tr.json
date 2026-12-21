@@ -863,6 +863,7 @@
         "issue": "Kayda (issue) dönüştür",
         "risks": "Riskleri bul",
         "calendar": "Takvime ekle",
+        "reincarnate": "Tartışmayı yeniden başlat",
         "failed": "Yapay zekâ işlemi tamamlanamadı. Yeniden deneyin."
       },
       "ai_prompt_missing": "Durum kontrolü istemi Qto belgesinden okunamadı. Hiçbir şey gönderilmedi.",

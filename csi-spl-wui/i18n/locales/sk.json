@@ -863,6 +863,7 @@
         "issue": "Premeniť na úlohu (issue)",
         "risks": "Nájsť riziká",
         "calendar": "Pridať do kalendára",
+        "reincarnate": "Znovu oživiť diskusiu",
         "failed": "Akcia AI sa nepodarila. Skúste to znova."
       },
       "ai_prompt_missing": "Výzvu na kontrolu stavu sa nepodarilo načítať z jej dokumentu Qto. Nič nebolo uverejnené.",

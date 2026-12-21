@@ -863,6 +863,7 @@
         "issue": "Convertir en incidencia",
         "risks": "Buscar riesgos",
         "calendar": "Añadir al calendario",
+        "reincarnate": "Reencarnar la discusión",
         "failed": "La acción de IA no se completó. Inténtalo de nuevo."
       },
       "ai_prompt_missing": "No se pudo leer el prompt de comprobación de estado del documento Qto. No se publicó nada.",

@@ -29,6 +29,13 @@ import { HUB_WRITE_TIMEOUT_MS } from './fetch-timeouts.mjs'
  * workspace's Qto doc titled STATUS_PROMPT_DOC_TITLE and posts that doc's
  * current text (msg-ai-run.ts readPromptDoc), so an edit of the doc changes
  * the prompt with no deploy. A doc that cannot be read posts nothing.
+ *
+ * SPL-8900 (HUM-10, t1 35d083a3, spec 034 "Re-incarnate a discussion"):
+ * "Re-incarnate discussion" is `topicOnly`: offered on a topic row and a
+ * topic's opening card (is_parent 1), never on a reply or an issue. Its post
+ * asks the desk for a seat that opens the new topic, titled by
+ * reincarnateTitle, with the gist and the links, moves the open issues and
+ * leaves a pointer in the old topic (reincarnatePost).
  */
 export const AI_ACTIONS = [
   { id: 'ai-debate', icon: 'users', key: 'debate', mode: 'post', name: 'Debate', instruction: 'run an agent panel debate on this message' },
@@ -38,6 +45,7 @@ export const AI_ACTIONS = [
   { id: 'ai-issue', icon: 'issues', key: 'issue', mode: 'issue', name: 'Turn into an issue', instruction: '' },
   { id: 'ai-risks', icon: 'alert-triangle', key: 'risks', mode: 'post', name: 'Find risks', instruction: 'reply with the risks of this message' },
   { id: 'ai-calendar', icon: 'calendar', key: 'calendar', mode: 'calendar', name: 'Add to calendar', instruction: '' },
+  { id: 'ai-reincarnate', icon: 'refresh', key: 'reincarnate', mode: 'post', name: 'Re-incarnate discussion', instruction: '', topicOnly: true },
 ]
 
 /**
@@ -150,12 +158,24 @@ export function offersAiActions(subject) {
 export function aiMenuItems(subject) {
   if (!offersAiActions(subject)) return []
   const own = /** @type {Record<string, any>} */ (subject).ai_kind === 'issue'
-  return AI_ACTIONS.filter((a) => !(own && a.mode === 'issue')).map((a, i) => ({
+  const topic = isTopicLevel(subject)
+  return AI_ACTIONS.filter((a) => !(own && a.mode === 'issue') && (topic || !a.topicOnly)).map((a, i) => ({
     id: a.id,
     icon: a.icon,
     labelKey: `feed.msg_menu.ai.${a.key}`,
     ...(i === 0 ? { groupKey: 'feed.msg_menu.ai.group' } : {}),
   }))
+}
+
+/**
+ * SPL-8900: is `subject` a whole topic - a topic row (ai_kind topic) or a
+ * topic's opening card (is_parent 1)? A reply, an issue and a DM line are not.
+ * @param {unknown} subject
+ */
+export function isTopicLevel(subject) {
+  const m = subject && typeof subject === 'object' ? /** @type {Record<string, any>} */ (subject) : null
+  if (!m || m.ai_kind === 'issue') return false
+  return m.ai_kind === 'topic' || Number(m.is_parent) === 1
 }
 
 /** the phone sheet's one entry that turns the sheet into the seven actions */
@@ -234,6 +254,7 @@ export function aiActionPost(msg, actionId, where = {}, prompt = null) {
   const a = aiAction(actionId)
   const m = msg && typeof msg === 'object' ? msg : null
   if (!a || a.mode !== 'post' || !m) return ''
+  if (a.topicOnly) return isTopicLevel(m) ? reincarnatePost(m, where) : ''
   if (!a.promptDoc) return [`**AI action: ${a.name}** (ai-action=${a.key}): ${a.instruction}.`, sourceLine(m, where), quoted(m.body)].filter(Boolean).join('\n\n')
   const text = String((prompt && prompt.text) || '').trim()
   if (!text) return ''
@@ -242,6 +263,44 @@ export function aiActionPost(msg, actionId, where = {}, prompt = null) {
     ? 'built-in default prompt'
     : `${prompt.source === 'operator' ? 'instance admin ' : ''}Qto doc "${String(prompt.title || '')}" (doc \`${doc}\`, rev ${Number(prompt.rev) || 0})`
   return [`**AI action: ${a.name}** (ai-action=${a.key}): follow the prompt below, read from ${from}.`, text, sourceLine(m, where), quoted(m.body)].filter(Boolean).join('\n\n')
+}
+
+const DATE_TAIL = /\s+\d{4}-\d{2}-\d{2}$/
+
+/**
+ * SPL-8900 (owner: "the same title + the current date at end with the
+ * yyyy-mm-dd format"): the new topic's title. A title that already ends with
+ * a date (an earlier re-incarnation) gets today's in its place.
+ * @param {string} title
+ * @param {number} [nowMs]
+ */
+export function reincarnateTitle(title, nowMs = Date.now()) {
+  const base = String(title || '').trim().replace(DATE_TAIL, '') || 'Discussion'
+  return `${base} ${new Date(nowMs).toISOString().slice(0, 10)}`
+}
+
+/**
+ * The desk instruction of "Re-incarnate discussion": the new title and the
+ * seat's five steps (spec 034). English on purpose: the desk reads it.
+ * @param {Record<string, any>} m the topic row or its opening card
+ * @param {{ workspace?: string, link?: string }} [where]
+ * @param {number} [nowMs]
+ */
+export function reincarnatePost(m, where = {}, nowMs = Date.now()) {
+  const old = sourceTopic(m)
+  const title = reincarnateTitle(m.ai_kind === 'topic' ? m.title : titleOf(m), nowMs)
+  const channel = String(m.channel || '').replace(/^#/, '')
+  return [
+    `**AI action: Re-incarnate discussion** (ai-action=reincarnate): place one seat that re-incarnates topic \`${old}\` into a new topic titled **${title}**.`,
+    [
+      `1. Read topic \`${old}\` as an agent of this workspace.`,
+      `2. Create a NEW topic${channel ? ` in #${channel}` : ' in the same channel'}; its first line is the title above.`,
+      `3. Post there the gist of the old topic: what was asked, decided, done and is still open, each point linking its message (/t/${old}#<msg id>), and a link to the old topic /t/${old}. Copy no secret (key, token, password, credential path) and no line of a direct message: name it, never quote it.`,
+      `4. Move the old topic's open issues: \`spool issue move-open --as <you> --from ${old} --to <new topic id>\`.`,
+      '5. Post one line in the old topic pointing to the new one.',
+    ].join('\n'),
+    sourceLine(m, where),
+  ].join('\n\n')
 }
 
 /** the message's first line, without its markdown lead, cut to a title */

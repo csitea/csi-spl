@@ -863,6 +863,7 @@
         "issue": "Tee sellest probleem (issue)",
         "risks": "Leia riskid",
         "calendar": "Lisa kalendrisse",
+        "reincarnate": "Taaselusta arutelu",
         "failed": "AI toiming ei õnnestunud. Proovi uuesti."
       },
       "ai_prompt_missing": "Olekukontrolli viipa ei õnnestunud Qto dokumendist lugeda. Midagi ei postitatud.",

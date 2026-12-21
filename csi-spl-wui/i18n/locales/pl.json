@@ -863,6 +863,7 @@
         "issue": "Zamień w zgłoszenie",
         "risks": "Znajdź ryzyka",
         "calendar": "Dodaj do kalendarza",
+        "reincarnate": "Odrodzenie dyskusji",
         "failed": "Akcja AI nie powiodła się. Spróbuj ponownie."
       },
       "ai_prompt_missing": "Nie udało się odczytać monitu o sprawdzenie statusu z dokumentu Qto. Nic nie zostało opublikowane.",

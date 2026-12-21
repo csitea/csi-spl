@@ -17,6 +17,9 @@
 //     refusal and posts nothing; with the doc (seeded in the tab's mock
 //     doctree) it posts the doc's text
 //   - Add to calendar lands on /calendar with an item titled from the reply
+//   - SPL-8900: the topic starter (is_parent 1) ends with Re-incarnate
+//     discussion, a reply never has it; the pick posts the desk instruction
+//     with the new title "<title> <yyyy-mm-dd>" and the move-open step
 //   - a 390 px phone sheet has one AI actions entry (Delete stays last);
 //     picking it turns the sheet into the seven actions
 //
@@ -49,7 +52,7 @@
 //   BASE_URL=<generated bundle> node tests/e2e/msg-ai-actions.test.mjs
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
-import { pinClock } from './lib/clock.mjs'
+import { e2eNow, pinClock } from './lib/clock.mjs'
 import { startServer } from './lib/server.mjs'
 import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
 
@@ -243,6 +246,26 @@ try {
   const agentGroup = await p.$eval('[data-testid=msg-menu-group-ai-debate]', (el) => el.textContent.trim()).catch(() => '')
   ok('and the AI actions heading', agentGroup === 'AI actions', agentGroup)
   await closeMenu(p)
+
+  /* SPL-8900 (HUM-10, t1 35d083a3): Re-incarnate discussion is topic level -
+     the starter card has it, last; a reply (person's or agent's) does not */
+  ok('SPL-8900: a reply has no Re-incarnate discussion', Array.isArray(human) && Array.isArray(agent)
+    && !human.includes('ai-reincarnate') && !agent.includes('ai-reincarnate'), { human, agent })
+  const starter = await menuItems(p, `${card(TASK)} .msg-body`)
+  ok('SPL-8900: the topic starter lists the 7, then Re-incarnate discussion', Array.isArray(starter)
+    && JSON.stringify(starter.slice(-8)) === JSON.stringify([...AI_IDS, 'ai-reincarnate']), starter)
+  const reLabel = await p.$eval('[data-testid=msg-menu-ai-reincarnate]', (el) => el.textContent.trim()).catch(() => '')
+  ok('SPL-8900: it reads Re-incarnate discussion', reLabel === 'Re-incarnate discussion', reLabel)
+  await p.click('[data-testid=msg-menu-ai-reincarnate]')
+  const today = new Date(e2eNow()).toISOString().slice(0, 10)
+  const rePosted = await until(p, (day) => [...document.querySelectorAll('article.msg')].some((e) => e.getClientRects().length
+    && /AI action: Re-incarnate discussion/.test(e.textContent) && e.textContent.includes(`ai-actions topic starter ${day}`)), today, 8000)
+  const rePost = await p.evaluate(() => {
+    const el = [...document.querySelectorAll('article.msg')].find((e) => /AI action: Re-incarnate discussion/.test(e.textContent))
+    return el ? el.textContent.replace(/\s+/g, ' ').slice(0, 900) : ''
+  })
+  ok('SPL-8900: the pick posts the desk instruction with the new title and the move step', rePosted
+    && rePost.includes(`spool issue move-open --as <you> --from ${TASK} --to <new topic id>`), { today, rePost })
 
   /* control: a still-pending (unsent) row - the card shows it is sending - has none */
   const pendingShown = await until(p, (s) => Boolean(document.querySelector(s)), `${card(PENDING)} [data-test=msg-sending]`, 6000)

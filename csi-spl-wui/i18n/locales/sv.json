@@ -863,6 +863,7 @@
         "issue": "Gör om till ärende",
         "risks": "Hitta risker",
         "calendar": "Lägg till i kalendern",
+        "reincarnate": "Återuppliva diskussionen",
         "failed": "AI-åtgärden gick inte igenom. Försök igen."
       },
       "ai_prompt_missing": "Prompten för statuskontroll kunde inte läsas från sitt Qto-dokument. Inget publicerades.",

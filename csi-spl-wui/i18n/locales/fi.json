@@ -863,6 +863,7 @@
         "issue": "Muuta tiketiksi",
         "risks": "Etsi riskit",
         "calendar": "Lisää kalenteriin",
+        "reincarnate": "Herätä keskustelu uudelleen",
         "failed": "AI-toiminto ei onnistunut. Yritä uudelleen."
       },
       "ai_prompt_missing": "Tilan tarkistuskehotetta ei voitu lukea sen Qto-dokumentista. Mitään ei lähetetty.",

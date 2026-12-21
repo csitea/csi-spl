@@ -174,6 +174,11 @@ is not `done` or `diss`.
   removed. An issue that already links the new topic only loses the old
   link. A closed issue keeps its old link. The issue rows are locked
   (`FOR UPDATE`), so two moves at once move each issue once.
+- **Target**: `to` must be live (409 `target_not_live`) and its opening post
+  must link `/t/<old>` (409 `not_reincarnation`), so issues never move into
+  an unrelated topic.
+- **Agents**: the seat has no browser session; it calls the same rule as the
+  agent issue op `move-open`: `spool issue move-open --as <id> --from <old> --to <new>`.
 - **Answer**: 200 `{"moved": ["SPL-12", ...], "to": "<new>"}`; an issue
   frame is fanned out for each moved issue. `to` equal to the old topic is
   400 `same_topic`.
@@ -192,9 +197,9 @@ is not `done` or `diss`.
 
 | id | requirement | status |
 |---|---|---|
-| FR-RI-001 | A topic row and a topic's opening card offer "Re-incarnate discussion" in the AI actions group; a level-2 line and an issue do not | Planned (SPL-8900) |
-| FR-RI-002 | The pick posts the desk instruction with the new title `<old title> <yyyy-mm-dd UTC>` and the seat's steps | Planned (SPL-8900) |
-| FR-RI-003 | `POST /v1/topics/{task_id}/issues/move` moves the open issues of the old topic to the new one in one transaction, issue writers only | Planned (SPL-8900) |
-| FR-RI-004 | The gist links the old topic and copies no secret and no DM line | Planned (SPL-8900), held by the seat's prompt (review only) |
+| FR-RI-001 | A topic row and a topic's opening card offer "Re-incarnate discussion" in the AI actions group; a level-2 line and an issue do not. The selection bar's AI actions menu lists it too (it runs on each ticked topic's opening card) | Implemented (SPL-8900): `isTopicLevel`, `aiMenuItems` in `csi-spl-wui/src/utils/msg-ai-actions.mjs`; unit `tests/unit/msg-ai-actions.test.mjs`, e2e `tests/e2e/msg-ai-actions.test.mjs` and `topic-select-bulk.test.mjs` |
+| FR-RI-002 | The pick posts the desk instruction with the new title `<old title> <yyyy-mm-dd UTC>` and the seat's steps | Implemented (SPL-8900): `reincarnateTitle`, `reincarnatePost` (same file); unit + e2e as above |
+| FR-RI-003 | `POST /v1/topics/{task_id}/issues/move` moves the open issues of the old topic to the new one in one transaction, issue writers only; the agent op `move-open` (`spool issue move-open --from <old> --to <new>`) is the seat's door to the same rule | Implemented (SPL-8900): `internal/hub/topic_issue_move.go`, `internal/store/issue_discussion_move.go`; contract `../039-spool-issues/contracts/issues-v1.md` section 2.3; tests `topic_issue_move_test.go`, `issue_discussion_move_test.go` (Postgres, two writers) |
+| FR-RI-004 | The gist links the old topic and copies no secret and no DM line | Partial (SPL-8900): stated in the seat's prompt (`reincarnatePost` step 3, unit-tested); what a seat writes is review only. The move itself checks that the new topic's opening post links `/t/<old>` |
 
-<!-- version: 0.2.0 · updated: 2026-12-21 · last-edit: 2026-12-21T15:30:00Z -->
+<!-- version: 0.3.0 · updated: 2026-12-21 · last-edit: 2026-12-21T16:10:00Z -->

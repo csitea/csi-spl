@@ -13,7 +13,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  AI_ACTIONS, AI_SUBJECT_KINDS, STATUS_PROMPT_DOC_TITLE, aiActionPost, aiCalendarRoute, aiEventBody, aiIssueBody, aiIssueRoute, aiMenuItems, aiPostTarget, aiSubject, createCalendarEvent, offersAiActions, pickPromptDoc, withAiItems,
+  AI_ACTIONS, AI_SUBJECT_KINDS, STATUS_PROMPT_DOC_TITLE, aiActionPost, isTopicLevel, reincarnatePost, reincarnateTitle, aiCalendarRoute, aiEventBody, aiIssueBody, aiIssueRoute, aiMenuItems, aiPostTarget, aiSubject, createCalendarEvent, offersAiActions, pickPromptDoc, withAiItems,
 } from '../../src/utils/msg-ai-actions.mjs'
 import { setTimeZoneSource } from '../../src/utils/date-iso.mjs'
 import { calEventDay } from '../../src/utils/calendar-drag.mjs'
@@ -291,11 +291,11 @@ describe('every card with a right-click menu, one adapter per kind (HUM-10 643c3
     assert.equal(aiSubject('issue', { title: 'no key' }), null)
     assert.equal(aiSubject('topic', { title: 'no id' }), null)
   })
-  it('topic: a topic row gets the seven, its opener is read on the pick', () => {
+  it('topic: a topic row gets the seven and Re-incarnate (SPL-8900), its opener is read on the pick', () => {
     const t = aiSubject('topic', { task_id: TASK, title: 'Release plan' })
     assert.deepEqual(t, { ai_kind: 'topic', task_id: TASK, title: 'Release plan' })
     assert.equal(offersAiActions(t), true)
-    assert.deepEqual(ids(aiMenuItems(t)), SEVEN)
+    assert.deepEqual(ids(aiMenuItems(t)), [...SEVEN, 'ai-reincarnate'])
     assert.equal(aiMenuItems(t)[0].groupKey, 'feed.msg_menu.ai.group')
   })
   it('issue: six actions - an issue is not turned into an issue', () => {
@@ -445,5 +445,51 @@ describe('Check report status fallback (SPL-7642)', () => {
     } finally {
       globalThis.fetch = prev
     }
+  })
+})
+
+/* SPL-8900 (HUM-10, t1 35d083a3; spec 034 "Re-incarnate a discussion"):
+   "Re-incarnate discussion" is a topic-level action. RED CONTROL: without the
+   topicOnly filter in aiMenuItems a reply lists it (case 1 fails). */
+describe('Re-incarnate discussion (SPL-8900)', () => {
+  const ids = (list) => list.map((i) => i.id)
+  const opener = { ...person, msg_id: TASK, body: '## Ship the export\nby Friday', is_parent: 1 }
+  const NOW = Date.parse('2026-12-21T23:59:59Z')
+  it('offered on a topic row and a topic\'s opening card, never on a reply or an issue', () => {
+    assert.equal(ids(aiMenuItems(person)).includes('ai-reincarnate'), false)
+    assert.equal(ids(aiMenuItems(agent)).includes('ai-reincarnate'), false)
+    assert.equal(ids(aiMenuItems(opener)).at(-1), 'ai-reincarnate')
+    assert.equal(ids(aiMenuItems({ ai_kind: 'topic', task_id: TASK, title: 'x' })).at(-1), 'ai-reincarnate')
+    const issue = aiSubject('issue', { kind: 'issue', key: 'SPL-12', title: 'T', task_id: TASK, created_by: 'c-007' })
+    assert.equal(ids(aiMenuItems(issue)).includes('ai-reincarnate'), false)
+    assert.equal(isTopicLevel({ ...opener, is_parent: '1' }), true)
+    assert.equal(isTopicLevel(null), false)
+  })
+  it('the new title is the old one plus today (UTC) as yyyy-mm-dd, one date only', () => {
+    assert.equal(reincarnateTitle('Release plan', NOW), 'Release plan 2026-12-21')
+    assert.equal(reincarnateTitle('Release plan 2026-11-02', NOW), 'Release plan 2026-12-21')
+    assert.equal(reincarnateTitle('Plan for 2026-11-02 launch', NOW), 'Plan for 2026-11-02 launch 2026-12-21')
+    assert.equal(reincarnateTitle('  ', NOW), 'Discussion 2026-12-21')
+    assert.equal(reincarnateTitle('x', Date.parse('2026-12-31T23:30:00-05:00')), 'x 2027-01-01')
+  })
+  it('the post asks the desk for the seat: title, the five steps, the move command, no-secret rule, the source', () => {
+    const text = reincarnatePost(opener, where, NOW)
+    assert.match(text, /^\*\*AI action: Re-incarnate discussion\*\* \(ai-action=reincarnate\): /)
+    assert.match(text, /titled \*\*Ship the export 2026-12-21\*\*/)
+    assert.match(text, /Create a NEW topic in #general/)
+    assert.match(text, new RegExp(`/t/${TASK}`))
+    assert.match(text, new RegExp(`spool issue move-open --as <you> --from ${TASK} --to <new topic id>`))
+    assert.match(text, /Copy no secret .* and no line of a direct message/)
+    assert.match(text, /^5\. Post one line in the old topic pointing to the new one\.$/m)
+    assert.match(text, /Source: workspace \*\*acme\*\*/)
+    assert.match(aiActionPost(opener, 'ai-reincarnate', where), /ai-action=reincarnate/)
+  })
+  it('posts nothing for a reply, even when called directly', () => {
+    assert.equal(aiActionPost(person, 'ai-reincarnate', where), '')
+  })
+  it('a topic row is titled by the row, its channel unknown: "the same channel"', () => {
+    const text = reincarnatePost({ ai_kind: 'topic', task_id: TASK, title: 'Release plan' }, {}, NOW)
+    assert.match(text, /titled \*\*Release plan 2026-12-21\*\*/)
+    assert.match(text, /Create a NEW topic in the same channel/)
   })
 })

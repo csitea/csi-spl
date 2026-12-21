@@ -863,6 +863,7 @@
         "issue": "Transformă în tichet (issue)",
         "risks": "Găsește riscuri",
         "calendar": "Adaugă în calendar",
+        "reincarnate": "Reîncarnează discuția",
         "failed": "Acțiunea AI nu a reușit. Încercați din nou."
       },
       "ai_prompt_missing": "Promptul de verificare a stării nu a putut fi citit din documentul său Qto. Nu s-a publicat nimic.",

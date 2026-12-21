@@ -281,10 +281,15 @@ to the web UI.
 `agent-login-cred.sh usage` reads one login slot's weekly usage: `LOGIN_SLOT`
 1 (the main login folder) or 2 (the second folder). It makes one GET of the
 vendor usage endpoint with that slot's current access token. It does not
-refresh, sign in, or write. On HTTP 200 it prints the status, the seven-day
-utilization and the reset time. Any other status prints the status and exits
-non-zero. A missing login file is FATAL and exits non-zero. The token is
-never printed. The wrapper is `./run -a do_spl_agent_login_usage`.
+refresh, sign in, or write. On HTTP 200 it prints the status, the slot, a 12-character prefix of the
+hash of the account key (never the token; "-" when the account id is missing),
+the seven-day utilization and the reset time. A 401 or a 403 prints the status
+and exits non-zero, and one line on the error stream says that slot needs the
+owner to sign in again; no second request is made. Any other status prints the
+status and exits non-zero. A missing login file is FATAL and exits non-zero.
+The token is never printed. When the wrapper's config path is unset it reads
+the repo config for the usage host, and a host it cannot resolve is FATAL
+before any request. The wrapper is `./run -a do_spl_agent_login_usage`.
 
 ## 7. One login, every box (N4)
 
@@ -525,3 +530,5 @@ Follow-up, outside rows L0-L8:
   no confirm; every box asks first) and the Grok gap.
 - v0.6 (2026-12-21, g-976, SPL-8843): section 6.3 names agent-login-cred.sh
   usage and do_spl_agent_login_usage.
+- v0.7 (2026-12-21, g-083, SPL-8843): section 6.3 records the 401 and 403
+  sign-in line and the 200 account-key prefix.

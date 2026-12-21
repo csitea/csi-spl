@@ -33,7 +33,9 @@
 # @description      Each seat sends its line to the author and the holder at
 # @description      once (owner msg 0ef12839); do_spl_review_go runs
 # @description      spl_review_pair_merge, which sends each author ONE
-# @description      send-back with both lines once both are in and one is FAIL
+# @description      send-back with both lines once both are in and one is FAIL;
+# @description      an author it cannot reach (retired, gone) is tried once
+# @description      and the holder gets the lines to re-staff (SPL-8896)
 # @description   4. a handed review is one task message to the seat (the
 # @description      brief's path, the authors, the sha, its earlier rounds)
 # @description      and one busy row in $SPOOL_ROOT/dispatch/review-standing.tsv;
@@ -666,11 +668,23 @@ spl_review_standing_list() {
 # Each open pair whose two verdict lines are in the holder's spool: one FAIL
 # or more sends each author ONE send-back with both lines (kind result, task
 # review-pair-<slug>); two PASS leave the GO to review-go. Marks the row
-# merged / passed. Dry run unless DRY_RUN=0.
+# merged / passed / undeliverable. Dry run unless DRY_RUN=0.
+# Each author gets the send-back once (SPL-8896: a refused send to a retired
+# author was re-sent every review-go tick, ~1 bounce a minute). The ledger
+# <pairs tsv>.sends keeps one row per sha, slug and author: `sent`;
+# `refused`, never tried again (spool-send.sh exit 14: retired on this box,
+# 8: not live on the box named, 13: no box holds it, 2: a bad id); `retry`,
+# any other exit, tried again after REVIEW_PAIR_RETRY_MIN minutes (10), at
+# most REVIEW_PAIR_RETRY_MAX tries (3), then `refused`. Every author sent:
+# the row is `merged`. One refused (and none waiting): the row is
+# `undeliverable`, one WARN line names the author, and the holder gets one
+# note with both lines (task review-pair-<slug>) to re-staff a takeover.
+# One merge at a time: a run that finds <pairs tsv>.lock held skips.
 spl_review_pair_merge() {  # HOLDER
-  local pf send="${SPAWN_QUEUE_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
-  local authors sha s1 s2 st lines a rc rows row
+  local pf authors sha s1 s2 st lines rows row out
   pf="$(spl_review_pairs_tsv)"; [[ -s "$pf" ]] || return 0
+  exec 8>>"$pf.lock" || return 1
+  flock -n 8 || { do_log "INFO another pair merge holds $pf.lock: skipped"; exec 8>&-; return 0; }
   mapfile -t rows <"$pf"  # a snapshot: spl_review_pair_mark rewrites the file
   for row in "${rows[@]}"; do
     IFS=$'\t' read -r _ authors sha s1 s2 st <<<"$row"
@@ -679,16 +693,57 @@ spl_review_pair_merge() {  # HOLDER
     (( $(grep -c . <<<"$lines") >= 2 )) || continue
     if ! grep -q ' FAIL ' <<<"$lines"; then spl_review_pair_mark "$sha" "$s1" passed; continue; fi
     if [[ "${DRY_RUN:-1}" != 0 ]]; then do_log "PLAN would send ${authors//,/ } one merged send-back for ${sha:0:12} ($s1 + $s2)"; continue; fi
-    rc=0
-    for a in ${authors//,/ }; do
-      [[ "$a" == - ]] && continue
-      bash "$send" --from "${1%@*}" --to "$a" --kind result --task "review-pair-$s1" \
-        --body "SEND-BACK ${sha} (two parallel reviewers, $s1 + $s2, merged; spec 206 F12): both verdicts are in; fix every finding of both, then READY again.
-$lines" >/dev/null 2>&1 || rc=$?
-    done
-    (( rc == 0 )) && spl_review_pair_mark "$sha" "$s1" merged
-    do_log "INFO pair $s1 + $s2 on ${sha:0:12}: merged send-back to ${authors//,/ } (rc $rc)"
+    out="$(_spl_review_pair_send_all "$1" "$authors" "$sha" "$s1" "$s2" "$lines")"
+    case "$out" in
+      wait*) do_log "INFO pair $s1 + $s2 on ${sha:0:12}: a send-back waits for a retry (${out#wait})" ;;
+      refused*) spl_review_pair_mark "$sha" "$s1" undeliverable
+        do_log "WARN pair $s1 + $s2 on ${sha:0:12}: the send-back cannot reach${out#refused} (retired or gone): holder ${1%@*} must re-staff a takeover with both lines"
+        _spl_review_pair_send "$1" "${1%@*}" note "$s1" "RE-STAFF ${sha}: the merged send-back of $s1 + $s2 could not reach${out#refused} (retired or gone; spl_review_pair_merge, SPL-8896). Place a takeover lane on that branch with both lines:
+$lines" || do_log "WARN pair $s1 on ${sha:0:12}: the re-staff note to ${1%@*} was not sent either" ;;
+      *) spl_review_pair_mark "$sha" "$s1" merged
+        do_log "INFO pair $s1 + $s2 on ${sha:0:12}: merged send-back to ${authors//,/ }" ;;
+    esac
   done
+  exec 8>&-
+}
+
+# _spl_review_pair_send_all HOLDER AUTHORS SHA S1 S2 LINES: one send-back to
+# each author the ledger has not settled; prints `sent`, `wait <authors>`
+# (a retry is due later) or `refused <authors>` (refused and none waiting).
+_spl_review_pair_send_all() {
+  local a lst ltries lat rc tries now bad="" wt="" led
+  local min="${REVIEW_PAIR_RETRY_MIN:-10}" max="${REVIEW_PAIR_RETRY_MAX:-3}"
+  led="$(spl_review_pairs_tsv).sends"; now="$(date +%s)"
+  for a in ${2//,/ }; do
+    [[ "$a" == - ]] && continue
+    read -r lst ltries lat < <(awk -F'\t' -v s="$3" -v l="$4" -v a="$a" '$1 == s && $2 == l && $3 == a { r = $4 " " $5 " " $6 } END { print (r == "" ? "none 0 0" : r) }' "$led" 2>/dev/null || echo none 0 0)
+    case "$lst" in
+      sent) continue ;;
+      refused) bad+=" $a"; continue ;;
+      retry) (( now - lat < min * 60 )) && { wt+=" $a"; continue; } ;;
+    esac
+    rc=0; _spl_review_pair_send "$1" "$a" result "$4" "SEND-BACK ${3} (two parallel reviewers, $4 + $5, merged; spec 206 F12): both verdicts are in; fix every finding of both, then READY again.
+$6" || rc=$?
+    tries=$(( ${ltries:-0} + 1 ))
+    if (( rc == 0 )); then _spl_review_pair_ledger "$led" "$3" "$4" "$a" sent "$tries" "$now"
+    elif [[ " 2 8 13 14 " == *" $rc "* ]] || (( tries >= max )); then
+      _spl_review_pair_ledger "$led" "$3" "$4" "$a" refused "$tries" "$now"; bad+=" $a(exit $rc)"
+    else _spl_review_pair_ledger "$led" "$3" "$4" "$a" retry "$tries" "$now"; wt+=" $a(exit $rc)"; fi
+  done
+  if [[ -n "$wt" ]]; then echo "wait$wt"; elif [[ -n "$bad" ]]; then echo "refused$bad"; else echo sent; fi
+}
+
+# _spl_review_pair_send HOLDER TO KIND SLUG BODY: one spool-send.sh; its exit.
+_spl_review_pair_send() {
+  local send="${SPAWN_QUEUE_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
+  bash "$send" --from "${1%@*}" --to "$2" --kind "$3" --task "review-pair-$4" --body "$5" >/dev/null 2>&1
+}
+
+# _spl_review_pair_ledger FILE SHA SLUG AUTHOR STATE TRIES EPOCH: one row per
+# sha, slug and author (the caller holds the merge lock).
+_spl_review_pair_ledger() {
+  { awk -F'\t' -v s="$2" -v l="$3" -v a="$4" '!($1 == s && $2 == l && $3 == a)' "$1" 2>/dev/null
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$2" "$3" "$4" "$5" "$6" "$7"; } >"$1.new" && mv -f "$1.new" "$1"
 }
 
 # One review line per reviewer for SHA, from the holder's inbox and archive:

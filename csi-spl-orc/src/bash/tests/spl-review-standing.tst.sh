@@ -28,6 +28,11 @@
 #      high-risk sha gets no pair: the split is the two seats (SPL-8830)
 #   8. the merged send-back: one FAIL of two sends each author one message
 #      with both lines, once; two PASS send nothing
+#  8b. SPL-8896: an author the send-back cannot reach (retired, exit 14; gone,
+#      exit 8) is tried once over two ticks, the row closes undeliverable and
+#      the holder gets one re-staff note; a transient failure retries within
+#      REVIEW_PAIR_RETRY_MIN / _MAX; a live author: merged as before; two
+#      merge runs at once send one send-back
 #   9. review-go finds a standing seat's per-round brief by the sha
 #  10. accepted-close: a standing reviewer gets RELEASED (not ACCEPTED) and
 #      its rows are freed; a single-use reviewer still gets ACCEPTED
@@ -230,6 +235,57 @@ msg a-610@boxa "review: a-610@boxa agy PASS $HR ran: x" 2026-12-17T10:00:00Z m1
 msg g-611@boxa "review: g-611@boxa grok PASS $HR ran: y" 2026-12-17T10:05:00Z m2
 DRY_RUN=0 spl_review_pair_merge c-002@boxa 2>/dev/null
 [[ ! -s "$SEND_LOG" && "$(cut -f6 "$D/review-pairs.tsv")" == passed ]] && pass "8 two PASS: no send-back (the GO is review-go's)" || fail "8 pass: $(cat "$SEND_LOG")"
+
+# --- 8b. a send-back the author cannot take (SPL-8896) ------------------------
+# The stub exits with $T/rc.<to> when that file exists: 14 = retired on this
+# box, 8 = not live on the box named, 11 = a transient binary failure. Two
+# merge runs (two review-go ticks) per case; each counts the sends to c-500.
+# shellcheck disable=SC2016 # the stub expands $1 and $to itself
+printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = --to ] && to=$2; shift; done\necho "SEND --to $to" >>"$SEND_LOG"\n[ -f "%s/rc.$to" ] && exit "$(cat "%s/rc.$to")"\nexit 0\n' "$T" "$T" >"$T/send-rc.sh"
+pair_fail() {  # a fresh pair of c-500 with one PASS and one FAIL in
+  fresh; rm -f "$T"/rc.*
+  printf '%s\tc-500\t%s\tc003-hr-reviewer\tc003-hr-p2-reviewer\topen\n' "$(date +%s)" "$HR" >"$D/review-pairs.tsv"
+  msg a-610@boxa "review: a-610@boxa agy PASS $HR ran: x" 2026-12-17T10:00:00Z m1
+  msg g-611@boxa "review: g-611@boxa grok FAIL $HR ran: y | read: W1 open" 2026-12-17T10:05:00Z m2
+}
+two_ticks() { local _t; for _t in 1 2; do SPAWN_QUEUE_SEND="$T/send-rc.sh" DRY_RUN=0 spl_review_pair_merge c-002@boxa 2>>"$T/merge.err"; done; }
+#  case    rc-of-c-500  sends-to-c-500  row state      holder notes
+for c in "live - 1 merged 0" "retired 14 1 undeliverable 1" "gone 8 1 undeliverable 1" "transient 11 1 open 0"; do
+  read -r name rc want st notes <<<"$c"
+  pair_fail; : >"$T/merge.err"; [[ "$rc" == - ]] || echo "$rc" >"$T/rc.c-500"
+  two_ticks
+  got="$(grep -c -- '--to c-500$' "$SEND_LOG")"; gst="$(cut -f6 "$D/review-pairs.tsv")"; gn="$(grep -c -- '--to c-002$' "$SEND_LOG")"
+  if [[ "$got" == "$want" && "$gst" == "$st" && "$gn" == "$notes" ]] && { [[ "$notes" == 0 ]] || grep -q 'WARN pair .*cannot reach c-500(exit '"$rc"').*must re-staff' "$T/merge.err"; }; then
+    pass "8b author $name (exit $rc): $got send over two ticks, row $gst, $gn re-staff note(s) to the holder"
+  else fail "8b author $name: sends=$got/$want state=$gst/$st notes=$gn/$notes err=$(paste -sd'|' "$T/merge.err")"; fi
+done
+# a transient failure is retried after REVIEW_PAIR_RETRY_MIN, at most
+# REVIEW_PAIR_RETRY_MAX tries, then the row closes undeliverable
+pair_fail; echo 11 >"$T/rc.c-500"
+for _ in 1 2 3 4 5; do REVIEW_PAIR_RETRY_MIN=0 REVIEW_PAIR_RETRY_MAX=3 SPAWN_QUEUE_SEND="$T/send-rc.sh" DRY_RUN=0 spl_review_pair_merge c-002@boxa 2>/dev/null; done
+[[ "$(grep -c -- '--to c-500$' "$SEND_LOG")" == 3 && "$(cut -f6 "$D/review-pairs.tsv")" == undeliverable && "$(grep -c -- '--to c-002$' "$SEND_LOG")" == 1 ]] &&
+  pass "8b a transient failure: 3 tries (the max) over 5 ticks, then undeliverable and one re-staff note" ||
+  fail "8b retry bound: sends=$(grep -c -- '--to c-500$' "$SEND_LOG") state=$(cut -f6 "$D/review-pairs.tsv")"
+# two authors, one retired: the live one gets its send-back once, the
+# retired one is tried once, the holder gets the lines
+fresh; rm -f "$T"/rc.*; echo 14 >"$T/rc.c-501"
+printf '%s\tc-500,c-501\t%s\tc003-hr-reviewer\tc003-hr-p2-reviewer\topen\n' "$(date +%s)" "$HR" >"$D/review-pairs.tsv"
+msg a-610@boxa "review: a-610@boxa agy PASS $HR ran: x" 2026-12-17T10:00:00Z m1
+msg g-611@boxa "review: g-611@boxa grok FAIL $HR ran: y | read: W1 open" 2026-12-17T10:05:00Z m2
+two_ticks
+[[ "$(grep -c -- '--to c-500$' "$SEND_LOG")" == 1 && "$(grep -c -- '--to c-501$' "$SEND_LOG")" == 1 && "$(cut -f6 "$D/review-pairs.tsv")" == undeliverable ]] &&
+  pass "8b two authors, one retired: one send each over two ticks, the row closes undeliverable" || fail "8b two authors: $(paste -sd'|' "$SEND_LOG")"
+# two merge runs at once (a hand run beside the review-go tick): the lock
+# lets one send; the stub holds the send until the second run has ended
+pair_fail
+# (only the first send is held, at most ~10 s, so a broken lock fails, never hangs)
+# shellcheck disable=SC2016 # the stub expands $i itself
+printf '#!/bin/sh\necho "SEND $*" >>"$SEND_LOG"\nmkdir "%s/first" 2>/dev/null || exit 0\ni=0; while [ ! -e "%s/go" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i + 1)); done\n' "$T" "$T" >"$T/send-slow.sh"; rm -rf "$T/go" "$T/first"
+( SPAWN_QUEUE_SEND="$T/send-slow.sh" DRY_RUN=0 spl_review_pair_merge c-002@boxa 2>/dev/null ) & p1=$!
+wait_event 10 test -s "$SEND_LOG"
+SPAWN_QUEUE_SEND="$T/send-slow.sh" DRY_RUN=0 spl_review_pair_merge c-002@boxa 2>/dev/null; touch "$T/go"; wait "$p1"
+[[ "$(grep -c -- '--to c-500' "$SEND_LOG")" == 1 && "$(cut -f6 "$D/review-pairs.tsv")" == merged ]] &&
+  pass "8b two merge runs at once: one send-back (the merge lock)" || fail "8b two writers: $(grep -c -- '--to c-500' "$SEND_LOG") sends"
 
 # --- 9. review-go lookup ------------------------------------------------------
 fresh; export REVIEW_STANDING=on REVIEW_PAIR=off; seats 'c-900@boxa claude'

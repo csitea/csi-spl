@@ -1109,7 +1109,15 @@ seat row.
    WAIT (rc 10) already needs both PASS. Each seat sends its line to the
    author and the holder at once (item 6); `spl_review_pair_merge` (run by
    `do_spl_review_go`) then sends each author ONE send-back that holds both
-   lines once both are in and one is FAIL.
+   lines once both are in and one is FAIL. An author it cannot reach is
+   tried once, never every tick (SPL-8896: a retired author got ~1 bounce a
+   minute): spool-send.sh exit 14 (retired), 8 (not on the box named), 13
+   (no box holds it) or 2 closes the pair row `undeliverable`, one WARN line
+   names the author and the holder gets one note with both lines to re-staff
+   a takeover; any other exit retries after `REVIEW_PAIR_RETRY_MIN` (10) min,
+   at most `REVIEW_PAIR_RETRY_MAX` (3) tries. The ledger is
+   `<review-pairs.tsv>.sends`, one row per sha, slug and author; one merge
+   runs at a time (`<review-pairs.tsv>.lock`).
 6. A FAIL reaches the author lane at the same moment as the holder (owner
    HUM-10 msg 0ef12839, poll 08a5f122 answer A; the holder still decides the
    GO). Measured before the change (prd db, 12-10..12-17): 40 of 40 FAIL

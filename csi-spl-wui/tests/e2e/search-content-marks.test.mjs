@@ -73,6 +73,33 @@ const marksIn = (pg, sel) => pg.evaluate((s) => {
   return out
 }, sel)
 
+/** the background the browser paints for the spl-search highlight on the first mark under `sel`:
+ *  getComputedStyle(<the marked text's parent>, '::highlight(spl-search)') where this Chrome serves it
+ *  (via 'pseudo'), else the `::highlight(spl-search)` rule of document.styleSheets, its background-color
+ *  resolved on a probe inside that parent (via 'rule'); via 'none' when there is no mark */
+const markPaint = (pg, sel) => pg.evaluate((s) => {
+  const h = globalThis.CSS && CSS.highlights && CSS.highlights.get('spl-search')
+  const r = [...(h || [])].find((x) => x.startContainer && x.startContainer.parentElement && x.startContainer.parentElement.closest(s))
+  if (!r) return { via: 'none', colour: '' }
+  const host = r.startContainer.parentElement
+  const pseudo = getComputedStyle(host, '::highlight(spl-search)').backgroundColor
+  if (pseudo) return { via: 'pseudo', colour: pseudo }
+  let rule = ''
+  for (const sheet of document.styleSheets) {
+    let list = []
+    try { list = [...sheet.cssRules] } catch { continue }
+    for (const x of list) {
+      if (x.selectorText && x.selectorText.includes('::highlight(spl-search)')) rule = x.style.getPropertyValue('background-color') || rule
+    }
+  }
+  const probe = document.createElement('span')
+  probe.style.backgroundColor = rule
+  host.append(probe)
+  const colour = getComputedStyle(probe).backgroundColor
+  probe.remove()
+  return { via: 'rule', rule, colour }
+}, sel)
+
 /** wait until marksIn(sel) satisfies `want`, at most `ms`; the last value either way */
 async function marksUntil(pg, sel, want, ms = 10000) {
   const t0 = Date.now()
@@ -83,6 +110,10 @@ async function marksUntil(pg, sel, want, ms = 10000) {
   }
   return last
 }
+
+/* every mark reads `word`: a text node Vue replaces collapses its range to "" until the
+   composable's MutationObserver re-scans on the next frame, so wait that out, not just for a mark */
+const allRead = (word) => (m) => m.length > 0 && m.every((k) => k.text.toLowerCase() === word)
 
 const server = await startServer()
 const browser = await launch()
@@ -100,7 +131,7 @@ try {
   await p.click(HIT)
   await p.waitForSelector(LINE, { visible: true, timeout: NAV_TIMEOUT })
   const open = Boolean(await p.$(PANEL))
-  const marks = await marksUntil(p, LINE, (m) => m.length > 0)
+  const marks = await marksUntil(p, LINE, allRead(Q))
   const words = marks.map((m) => m.text)
   ok('1 a previewed hit: the panel stays and the query word is marked in the topic pane',
     open && words.length > 0 && words.every((w) => w.toLowerCase() === Q), { open, words })
@@ -115,13 +146,17 @@ try {
     return c
   })
   const dark = await glow()
-  ok('3 the mark colour is the theme\'s --color-glow (the results pane\'s mark)', /rgba?\(/.test(dark), dark)
+  const paintDark = await markPaint(p, LINE)
+  ok('3 the mark colour is the theme\'s --color-glow (the results pane\'s mark)',
+    /rgba?\(/.test(dark) && paintDark.colour === dark, { glow: dark, paint: paintDark })
   await p.screenshot({ path: `${SHOTS}/1-marked-desktop.png` })
   const theme0 = await p.evaluate(() => document.documentElement.getAttribute('data-theme'))
   await p.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'))
   const light = await glow()
   const still = await marksIn(p, LINE)
-  ok('3b light theme: the marks stay, in the light theme\'s glow', still.length > 0 && /rgba?\(/.test(light) && light !== dark, { theme0, dark, light })
+  const paintLight = await markPaint(p, LINE)
+  ok('3b light theme: the marks stay, in the light theme\'s glow',
+    still.length > 0 && /rgba?\(/.test(light) && light !== dark && paintLight.colour === light, { theme0, dark, light, paint: paintLight })
   await p.screenshot({ path: `${SHOTS}/1b-marked-desktop-light.png` })
   await p.evaluate((t) => (t === null ? document.documentElement.removeAttribute('data-theme') : document.documentElement.setAttribute('data-theme', t)), theme0)
 
@@ -154,7 +189,7 @@ try {
   await d.click(DOC_HIT)
   await d.waitForSelector(DOC_VIEW, { visible: true, timeout: NAV_TIMEOUT })
   const docOpen = Boolean(await d.$(PANEL))
-  const docWords = (await marksUntil(d, DOC_VIEW, (x) => x.length > 0)).map((k) => k.text)
+  const docWords = (await marksUntil(d, DOC_VIEW, allRead(DOC_Q))).map((k) => k.text)
   ok('5b a workspace document opened from a docs hit: the panel stays and the word is marked in the document',
     docOpen && docWords.length > 0 && docWords.every((w) => w.toLowerCase() === DOC_Q), { docOpen, docWords })
   await d.screenshot({ path: `${SHOTS}/4-marked-doc.png` })
@@ -162,7 +197,8 @@ try {
   await d.waitForSelector(PANEL, { hidden: true, timeout: 10000 })
   const docAfter = await marksUntil(d, 'body', (x) => x.length === 0)
   const docStill = Boolean(await d.$(DOC_VIEW))
-  ok('5c closing the search unmarks the document, which stays open', docAfter.length === 0 && docStill, { docAfter, docStill })
+  ok('5c closing the search unmarks the document, which stays open',
+    docWords.length > 0 && docAfter.length === 0 && docStill, { before: docWords.length, docAfter, docStill })
 
   console.log(`  screenshots ${SHOTS}`)
   const mine = errors.filter((e) => !/Failed to fetch dynamically imported module/.test(e))

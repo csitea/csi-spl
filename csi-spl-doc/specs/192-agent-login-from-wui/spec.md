@@ -276,6 +276,16 @@ sense: a person signs in, in the vendor's own page, and the code relays the
 person's input. The place the owner swaps accounts moves from the terminal
 to the web UI.
 
+### 6.3 Read one slot's week
+
+`agent-login-cred.sh usage` reads one login slot's weekly usage: `LOGIN_SLOT`
+1 (the main login folder) or 2 (the second folder). It makes one GET of the
+vendor usage endpoint with that slot's current access token. It does not
+refresh, sign in, or write. On HTTP 200 it prints the status, the seven-day
+utilization and the reset time. Any other status prints the status and exits
+non-zero. A missing login file is FATAL and exits non-zero. The token is
+never printed. The wrapper is `./run -a do_spl_agent_login_usage`.
+
 ## 7. One login, every box (N4)
 
 ### 7.1 How each box gets it [Q-2 B]
@@ -513,3 +523,5 @@ Follow-up, outside rows L0-L8:
   the panel, the hub refuses an empty input) as follow-up F1 in section
   12; the help page documents the real Log out (one row logs out at once,
   no confirm; every box asks first) and the Grok gap.
+- v0.6 (2026-12-21, g-976, SPL-8843): section 6.3 names agent-login-cred.sh
+  usage and do_spl_agent_login_usage.

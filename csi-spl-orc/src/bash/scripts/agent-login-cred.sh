@@ -31,6 +31,17 @@
 #                               login's .claude.json (temp + mv, 600); nothing
 #                               else of the file changes; prints the new label
 #
+#   agent-login-cred.sh usage   one GET of this slot's weekly usage with the
+#                               slot's current access token: no refresh, no
+#                               login, no write. On 200 prints
+#                               "<status> <seven_day utilization> <resets_at>";
+#                               any other status prints "<status> - -" and
+#                               exits 1. A missing login file or access token
+#                               is FATAL on stderr, exit 1. Never prints the
+#                               token, its length or a prefix. LOGIN_SLOT is
+#                               1 or 2 when set, else the second argument,
+#                               else 1.
+#
 # Every op takes an optional SLOT, the second argument (SPL-5695, spec 060
 # add-on claude-account-failover.md): 1 (default) is the agent user's main
 # login (~/.claude/.credentials.json, ~/.claude.json), 2 its second folder
@@ -82,9 +93,10 @@
 # CLI for the probe. agy has two login forms (SPL-7886): stat reads the one in
 # use (LC_AGY_LOGIN_SH); get and put carry the legacy form only, and get
 # refuses a unified login (its copy is do_spl_agent_cred_sync's, SPL-7877).
-# acct, acctget and acctput are claude's only. Slot 2 is refused with
+# acct, acctget, acctput and usage are claude's only. Slot 2 is refused with
 # LOGIN_TENANT or another kind.
 # It never prints credential content: a sha256 prefix (12 chars) at most.
+# usage is stricter: it prints no token and no prefix.
 # Settings: SPOOL_ROOT or LOGIN_BOX_ENV (box.env: SPOOL_AGENT_USER,
 # SPOOL_FLEET_TENANT),
 # LOGIN_AGENT_USER, LOGIN_CLAUDE_BIN, LOGIN_KIND, LOGIN_TENANT,
@@ -94,6 +106,9 @@
 # user's home), LOGIN_SUDO (the prefix, "" = none), LOGIN_PROBE_CMD (the
 # probe command line; it sees LOGIN_PROBE_SLOT). With LOGIN_TENANT these,
 # LOGIN_WS_USER and LOGIN_WS_RUNTIME count only under SPOOL_TEST=1.
+# usage also reads LOGIN_SLOT (1 or 2), LOGIN_USAGE_URL (a test stub),
+# LOGIN_USAGE_HOST (a hostname; the wrapper sets it) and
+# LOGIN_USAGE_TIMEOUT (seconds, default 15).
 # Exit: 0 done, 1 failed, 2 usage.
 set -uo pipefail
 PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
@@ -167,8 +182,11 @@ elif [ "$LC_USER" = "$(id -un)" ]; then LC_SU=""
 else LC_SU="sudo -n -u $LC_USER"; fi
 [ -n "$LC_HOME" ] || LC_HOME="${LOGIN_AGENT_HOME:-$(getent passwd "$LC_USER" | cut -d: -f6)}"
 [ -n "$LC_HOME" ] || { echo "no home for the agent user $LC_USER" >&2; exit 1; }
-# an f-op's second argument is a file, not a slot
-if [[ "${1:-}" == f* ]]; then LC_SLOT=1; else LC_SLOT="${2:-1}"; fi
+# an f-op's second argument is a file, not a slot. usage reads LOGIN_SLOT
+# when it is set, else the second argument, else 1.
+if [[ "${1:-}" == f* ]]; then LC_SLOT=1
+elif [[ "${1:-}" == usage && -n "${LOGIN_SLOT:-}" ]]; then LC_SLOT="$LOGIN_SLOT"
+else LC_SLOT="${2:-1}"; fi
 if [ "$LC_SLOT" != 1 ] && { [ -n "${LOGIN_TENANT:-}" ] || [ "$LC_KIND" != claude ]; }; then
   echo "usage: slot 2 is the fleet's claude only, got slot '$LC_SLOT' with LOGIN_TENANT or LOGIN_KIND=$LC_KIND" >&2; exit 2
 fi
@@ -412,6 +430,72 @@ lc_fprobe() {
   lc_probe
 }
 
+# lc_usage_url: the one usage GET. LOGIN_USAGE_URL (a test stub) or
+# https://$LOGIN_USAGE_HOST/api/oauth/usage. No userinfo and no query.
+lc_usage_url() {
+  local u="${LOGIN_USAGE_URL:-}" h="${LOGIN_USAGE_HOST:-}"
+  if [ -n "$u" ]; then
+    if [[ "$u" =~ ^https?://[A-Za-z0-9.:-]+/api/oauth/usage$ ]]; then
+      printf '%s\n' "$u"
+      return 0
+    fi
+    echo "usage: LOGIN_USAGE_URL must be the usage endpoint" >&2
+    return 1
+  fi
+  if [[ "$h" =~ ^[A-Za-z0-9.-]+$ ]]; then
+    printf 'https://%s/api/oauth/usage\n' "$h"
+    return 0
+  fi
+  echo "FATAL: no usage host" >&2
+  return 1
+}
+
+# lc_usage_fields BODY: "util reset" when seven_day utilization is a
+# non-negative number and resets_at is an ISO time, else failure.
+lc_usage_fields() {
+  local util reset
+  util="$(printf '%s\n' "$1" | jq -er '.seven_day.utilization | numbers' 2>/dev/null)" || return 1
+  reset="$(printf '%s\n' "$1" | jq -er '.seven_day.resets_at | strings' 2>/dev/null)" || return 1
+  [[ "$util" =~ ^[0-9]+([.][0-9]+)?$ ]] || return 1
+  [[ "$reset" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$ ]] || return 1
+  printf '%s %s\n' "$util" "$reset"
+}
+
+# lc_usage: one GET of this slot's weekly usage. No refresh, no login, no write.
+# 200 prints "<status> <utilization> <resets_at>". Any other status prints
+# "<status> - -" and exits 1. The token is never printed.
+lc_usage() {
+  local url t out code body fields
+  [ "$LC_KIND" = claude ] || { echo "usage: usage is claude's only, LOGIN_KIND=$LC_KIND" >&2; exit 2; }
+  lc_as test -f "$LC_FILE" || { echo "FATAL: slot $LC_SLOT has no login file" >&2; exit 1; }
+  url="$(lc_usage_url)" || exit 1
+  if [ "${SPOOL_TEST:-}" = 1 ]; then
+    case "$url" in
+      http://127.0.0.1:*) ;;
+      *) echo "FATAL: a test must name a local usage URL" >&2; exit 1 ;;
+    esac
+  fi
+  t="$(lc_as jq -er '.claudeAiOauth.accessToken | strings | select(length > 0)' "$LC_FILE" 2>/dev/null)" || {
+    echo "FATAL: slot $LC_SLOT login has no access token" >&2
+    exit 1
+  }
+  out="$(printf 'Authorization: Bearer %s\nanthropic-beta: oauth-2025-04-20\n' "$t" |
+    curl -s -m "${LOGIN_USAGE_TIMEOUT:-15}" -H @- -w '\n%{http_code}' "$url" 2>/dev/null)" || {
+    unset t
+    echo "FATAL: the usage endpoint did not answer" >&2
+    exit 1
+  }
+  unset t
+  code="$(tail -n 1 <<<"$out")"
+  body="$(sed '$d' <<<"$out")"
+  unset out
+  [[ "$code" =~ ^[0-9]{3}$ ]] || { echo "FATAL: the usage endpoint did not answer" >&2; exit 1; }
+  if [ "$code" != 200 ]; then echo "$code - -"; exit 1; fi
+  fields="$(lc_usage_fields "$body")" || { unset body; echo "200 - -"; exit 1; }
+  unset body
+  echo "200 $fields"
+}
+
 case "${1:-}" in
   fstat) lc_fstat "$(lc_rel "${2:-}")" "${3:-}" ;;
   fget)  lc_as cat "$(lc_rel "${2:-}")" ;;
@@ -432,6 +516,7 @@ case "${1:-}" in
   get)   lc_get ;;
   put)   lc_put ;;
   renew) lc_renew ;;
+  usage) lc_usage ;;
   acct | acctget | acctput)
     [ "$LC_KIND" = claude ] || { echo "usage: $1 is claude's only, LOGIN_KIND=$LC_KIND" >&2; exit 2; }
     case "$1" in
@@ -439,5 +524,5 @@ case "${1:-}" in
       acctget) lc_as jq -c '{oauthAccount, hasCompletedOnboarding}' "$LC_JSON" ;;
       *) lc_acctput ;;
     esac ;;
-  *) echo "usage: agent-login-cred.sh stat|ident|probe|get|put|renew|acct|acctget|acctput [1|2], or an f-op (see the header)" >&2; exit 2 ;;
+  *) echo "usage: agent-login-cred.sh stat|ident|probe|get|put|renew|acct|acctget|acctput|usage [1|2], or an f-op (see the header)" >&2; exit 2 ;;
 esac

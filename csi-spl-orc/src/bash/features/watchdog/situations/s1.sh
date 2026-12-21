@@ -26,6 +26,9 @@
 # (the gathered `result_wait`) is not hit on its plan while its inbox holds no
 # job; it prints "S1 IDLE <why>" instead, which is no HIT. A job in its inbox
 # hits as before.
+# A broadcast copy is passed over (SPL-8281; 2026-12-16 19:22Z, one kind=task
+# sent to 69 lanes, 11 of one box restarted for it): s1_wave. The next oldest
+# job is judged instead, so a task to this lane alone still hits.
 # Usage: s1.sh ID PID PANE (WD_CTX set; see lib.inc.sh)
 # the scripts dir with no dirname fork (SPL-7550); "." for a bare name, as dirname
 if [[ "$0" == */* ]]; then WD_SDIR="${0%/*}"; else WD_SDIR=.; fi
@@ -78,6 +81,28 @@ s1_idle_wait() {
   echo "S1 IDLE result sent $((WD_NOW - t))s ago on $task to $to, no job since: plan $step"
   exit 0
 }
+# 0 when inbox job $1 (kind $2) is a copy of one broadcast: a kind=task whose
+# same message (from, kind, task_id, body, files, accepts, ref_task_id) is in
+# the inbox or archive of 5 or more agents of this box, this one included,
+# each sent within 900 s of this copy, by the stamp in the file name
+# (<stamp>--<from>--<slug>-<frag8>.json). Anything unreadable is no copy, so
+# the job hits.
+s1_wave() {
+  local re='^[0-9]{8}T[0-9]{6}Z(--.+-)[0-9a-f]{8}\.json$' me="${SPOOL_ROOT:-}/$WD_ID/inbox/$1" n
+  local -a fs
+  [[ "$2" == task && "$1" =~ $re && -r "$me" ]] || return 1
+  shopt -s nullglob
+  fs=("$SPOOL_ROOT"/*/inbox/*"${BASH_REMATCH[1]}"????????.json "$SPOOL_ROOT"/*/archive/*"${BASH_REMATCH[1]}"????????.json)
+  shopt -u nullglob
+  (( ${#fs[@]} >= 5 )) || return 1
+  n="$(jq -r --slurpfile me "$me" --arg f "$1" '
+    def sent: .[0:16] | strptime("%Y%m%dT%H%M%SZ") | mktime;
+    def msg: [.from, .kind, .task_id, .body, .files, .accepts, .ref_task_id];
+    (input_filename | split("/")) as $p
+    | select(msg == ($me[0] | msg) and (($p[-1] | sent) - ($f | sent) | fabs) <= 900)
+    | $p[-3]' "${fs[@]}" 2>/dev/null | sort -u | wc -l)"
+  (( n >= 5 ))
+}
 p="$(wd_progress)"
 p="${p:-0}"
 unk=""
@@ -91,7 +116,13 @@ fi
 # a seat's inbox holds stubs, reconciled by its poll loop (spec 4.5): never aged
 wd_has seat && exit 0
 t=""
-read -r t f < <(s1_jobs "$p" | sort -n | sed -n 1p) || true
+while read -r t f; do
+  # a job still young, or no broadcast copy, is the one judged
+  [[ "$t" =~ ^[0-9]+$ ]] && (( WD_NOW - t > wait_max )) || break
+  read -r name kind _ <<<"$f" || true
+  s1_wave "$name" "${kind:-}" || break
+  t=""
+done < <(s1_jobs "$p" | sort -n)
 if ! [[ "${t:-}" =~ ^[0-9]+$ ]] || (( WD_NOW - t <= wait_max )); then s1_plan; exit 0; fi
 s1_held
 echo "HIT S1 age=$((WD_NOW - t))$unk inbox $f unread $((WD_NOW - t))s, last progress $( (( p > 0 )) && echo "$((WD_NOW - p))s ago" || echo unknown)"

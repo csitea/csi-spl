@@ -99,6 +99,15 @@
 #      nothing; control: a stamp of this process, probe limited, excuses;
 #      (d) the lease reads no limit from a stamp the probe said ok after;
 #      control: probe limited. Red on origin/master: (a), (b), (c), (d)
+#  15. the broadcast wave (SPL-8281, 2026-12-16 19:22Z: one kind=task sent to
+#      69 lanes, S1 restarted 11 of one box): the owner's 7 cases, each a real
+#      tick on a lane whose last progress is 3600 s old. (1) the wave copy
+#      alone: no HIT; (2) a task to this lane alone, with and without a wave
+#      copy beside it: HIT on that task; (3) 4 copies: HIT; (4) one opening
+#      and task_id, 5 bodies: HIT; (5) the other 4 got it as a note: HIT;
+#      (6) 5 different files: HIT on each lane; (7) the 5 sends on 5 days:
+#      HIT, control: 480 s apart at most: no HIT. Red on origin/master: (1),
+#      (2) beside a wave copy, (7) control
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -1609,6 +1618,59 @@ out="$(at $((T0 + 150)))"
 grep -q '^c-992 HIT S6 poke=0 .*-> not poke-shaped: left alone$' <<<"$out" && ! grep -q 'keys %2 C-c' "$T/tmux/log" 2>/dev/null && [[ "$(wakes c-992)" == 0 ]] &&
   pass "14 SPL-7645 control: human folded paste (no last_poke) is left alone, no C-c, no wake" || fail "14 human folded: $out / $(cat "$T/tmux/log" 2>/dev/null)"
 rm -rf "$S/.poke-lock" "$T/tmux/input."*
+
+# 15. SPL-8281: S1 and a broadcast wave, the 7 cases agreed with the owner
+# (t1 db3b180a, msg d5d194a7). Every lane of a case is judged in one dry tick.
+W15='c-001@box2: the owner orders a freeze, read R09 and hold your pushes'
+lane15() {  # lane15 <n>...: lanes c-94<n>, idle, their last progress 3600 s ago
+  local n
+  reset_box
+  for n in "$@"; do
+    agent "c-94$n" "%$n" "409$n"
+    echo '{"type":"assistant","timestamp":"2027-01-15T07:00:00Z","message":{"content":[{"type":"text","text":"done"}]}}' > "$T/tr.409$n"
+  done
+}
+put15() {  # put15 <n> <inbox|archive> <age s> <body> [jq extra]: one copy in c-94<n>, named as msg.Filename does
+  local d="$S/c-94$1/$2" at15=$((T0 - $3)) slug f
+  slug="$(tr '[:upper:]' '[:lower:]' <<<"$4" | tr -cs 'a-z0-9' '-' | cut -c1-32)"
+  N15=$((N15 + 1)); mkdir -p "$d"
+  f="$(date -u -d "@$at15" +%Y%m%dT%H%M%SZ)--c-001@box2--$slug-$(printf '%08x' "$N15").json"
+  jq -n --arg to "c-94$1" --arg b "$4" --arg ts "$(iso "$at15")" --arg id "id-$N15" \
+    "{v: 1, msg_id: \$id, kind: \"task\", from: \"c-001@box2\", to: \$to, task_id: \"0ed4ee43-b483-5346-8872-04324ae7d2a4\", ts: \$ts, body: \$b, files: []} ${5:-}" > "$d/$f"
+  touch -d "@$at15" "$d/$f"
+  F15="$f"
+}
+N15=0
+is_hit15() { grep -q "^c-94$1 HIT S1 age=$2 inbox ${3:-} *" <<<"$out"; }  # <n> <age> [file]
+no_hit15() { grep -q "^c-94$1 OK" <<<"$out"; }
+wave15() { local n; for n in 1 2 3 4; do put15 "$n" "$([[ $n == 1 ]] && echo archive || echo inbox)" $((${1:-250} + 60 * n)) "$W15"; done; put15 0 inbox "${1:-250}" "$W15"; }
+
+lane15 0; wave15; out="$(DRY=1 wd)"
+no_hit15 0 && pass "15 (1) the wave: one task on 5 lanes within 4 min, 250 s unread: no HIT" || fail "15 (1) wave: $out"
+
+lane15 0; put15 0 inbox 250 'c-003@box2: QUEUE one row for you'; out="$(DRY=1 wd)"
+is_hit15 0 250 "$F15" && pass "15 (2) a task to this lane alone, 250 s unread: HIT" || fail "15 (2) alone: $out"
+lane15 0; wave15 400; put15 0 inbox 250 'c-003@box2: QUEUE one row for you'; out="$(DRY=1 wd)"
+is_hit15 0 250 "$F15" && pass "15 (2) the same beside an older wave copy: HIT, naming the task, not the copy" || fail "15 (2) beside: $out"
+
+lane15 0; for n in 1 2 3; do put15 "$n" inbox 300 "$W15"; done; put15 0 inbox 250 "$W15"; out="$(DRY=1 wd)"
+is_hit15 0 250 "$F15" && pass "15 (3) 4 copies, one below the threshold: HIT" || fail "15 (3) 4 copies: $out"
+
+lane15 0; for n in 1 2 3 4 0; do put15 "$n" inbox 1800 "c-002@box2 (dispatch holder): owner order for c-94$n only"; done; out="$(DRY=1 wd)"
+[[ "$(find "$S" -name '*--c-001@box2--c-002-box2-dispatch-holder-owner*.json' | wc -l)" == 5 ]] || fail "15 (4) fixture: the 5 files must share one slug"
+is_hit15 0 1800 "$F15" && pass "15 (4) one sender, task_id and opening, 5 bodies: HIT" || fail "15 (4) bodies: $out"
+
+lane15 0; for n in 1 2 3 4; do put15 "$n" inbox 250 "$W15" '| .kind = "note"'; done; put15 0 inbox 250 "$W15"; out="$(DRY=1 wd)"
+is_hit15 0 250 "$F15" && pass "15 (5) a task here, the same text as a note to 4 others: HIT" || fail "15 (5) notes: $out"
+
+lane15 0 1 2 3 4; for n in 0 1 2 3 4; do put15 "$n" inbox 250 "$W15" "| .files = [{name: \"f$n.md\"}]"; done; out="$(DRY=1 wd)"
+k=0; for n in 0 1 2 3 4; do is_hit15 "$n" 250 && k=$((k + 1)); done
+[[ "$k" == 5 ]] && pass "15 (6) one body with 5 different files: HIT on each of the 5 lanes" || fail "15 (6) files: $k of 5: $out"
+
+lane15 0; for n in 1 2 3 4; do put15 "$n" inbox $((250 + 86400 * n)) "$W15"; done; put15 0 inbox 250 "$W15"; out="$(DRY=1 wd)"
+is_hit15 0 250 "$F15" && pass "15 (7) the same task sent singly on 5 days: HIT" || fail "15 (7) days: $out"
+lane15 0; for n in 1 2 3 4; do put15 "$n" inbox $((250 + 120 * n)) "$W15"; done; put15 0 inbox 250 "$W15"; out="$(DRY=1 wd)"
+no_hit15 0 && pass "15 (7) control: the 5 sends 480 s apart at most: no HIT" || fail "15 (7) control: $out"
 
 grep -q ERR-TRAP "$T/all.out" && fail "no tick may fire ./run's ERR trap: $(grep -m3 ERR-TRAP "$T/all.out")" || pass "no tick fired ./run's ERR trap"
 

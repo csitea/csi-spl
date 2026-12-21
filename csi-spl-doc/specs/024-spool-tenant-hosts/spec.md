@@ -187,6 +187,20 @@ Why this trigger (the owner picked it from three options):
 Rejected: (1) a systemd timer on the operator box, which depends on that box
 being up; (3) a human go per tenant, where latency is a human.
 
+### 3.4 Member sign-in secrets for a tenant e2e: `do_spl_kdbx_get` (SPL-8916)
+
+A tenant e2e that signs in as a real account (a member who must be refused
+the admin pages) reads that account's password, username or current TOTP
+code from a KeePassXC database with `do_spl_kdbx_get` (csi-spl-orc). It
+opens the db with a key file and no master password (`KDBX_FPATH`,
+`KDBX_KEY_FILE`, `KDBX_ENTRY`, `KDBX_FIELD=password|username|totp`; no
+default path, so no box path is in git) and writes the value only to the
+sink the caller names: a 0600 `KDBX_OUT_FILE` or an open `KDBX_OUT_FD`.
+Never stdout, a log or the spool: it refuses stdout, stderr, a terminal fd
+or a symlink as the sink. The TOTP code comes from the entry's own seed
+(`keepassxc-cli show --totp`), so the owner is not asked for it. Test:
+`csi-spl-orc/src/bash/tests/spl-kdbx-get.tst.sh`.
+
 ## 4. Checks and controls
 
 - `csi-spl-orc/src/bash/tests/tenant-host.tst.sh`. **CONTROL (brief)**: a
@@ -221,4 +235,4 @@ being up; (3) a human go per tenant, where latency is a human.
 - The M2 claim mail still says "Tenant URL" with no "being prepared" note
   (the mail lane can add one; the page covers the buyer meanwhile).
 
-<!-- version: 1.0.3 · updated: 2026-11-07 · last-edit: 2026-11-07T18:23:05Z -->
+<!-- version: 1.0.4 · updated: 2026-12-21 · last-edit: 2026-12-21T17:20:00Z -->

@@ -60,6 +60,13 @@ describe('the Views section', () => {
     for (const p of ['/viewsx', '/view', '/v/x']) assert.notEqual(tabForPath(p), 'views', p)
     assert.ok(existsSync(join(WUI, 'src/pages/views/[[kind]]/[[ref]].vue')))
   })
+  it('its page holds only the address check; the pane is a lazy chunk', () => {
+    /* the first-load JS (ci_initial_gzip_kb) lists every chunk a page imports */
+    const page = read('src/pages/views/[[kind]]/[[ref]].vue')
+    assert.match(page, /<LazyViewsPane :kind="kind" :target="target" \/>/)
+    assert.doesNotMatch(page, /^\s*import |useI18n|<style|<MobileBack/m)
+    assert.match(read('src/components/ViewsPane.vue'), /t\('views\.landing'\)/)
+  })
   it('a signed-out visitor is sent to sign in', () => {
     for (const p of ['/views', '/views/v/x', '/fi/views/t/a']) assert.equal(isProductScreen(p), true, p)
   })

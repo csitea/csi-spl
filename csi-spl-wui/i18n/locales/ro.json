@@ -1343,7 +1343,9 @@
     "arrange": {
       "to_stacked": "Afișează tema sub listă",
       "to_side": "Afișează tema lângă listă",
-      "resize": "Modifică înălțimea panoului temei"
+      "resize": "Modifică înălțimea panoului temei",
+      "to_topic_top": "Afișează tema deasupra listei",
+      "to_list_top": "Afișează lista deasupra temei"
     }
   },
   "pages": {

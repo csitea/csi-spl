@@ -1343,7 +1343,9 @@
     "arrange": {
       "to_stacked": "Mostrar el tema debajo de la lista",
       "to_side": "Mostrar el tema junto a la lista",
-      "resize": "Cambiar la altura del panel del tema"
+      "resize": "Cambiar la altura del panel del tema",
+      "to_topic_top": "Mostrar el tema encima de la lista",
+      "to_list_top": "Mostrar la lista encima del tema"
     }
   },
   "pages": {

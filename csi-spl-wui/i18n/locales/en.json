@@ -1343,7 +1343,9 @@
     "arrange": {
       "to_stacked": "Show the topic below the list",
       "to_side": "Show the topic beside the list",
-      "resize": "Resize topic pane height"
+      "resize": "Resize topic pane height",
+      "to_topic_top": "Show the topic above the list",
+      "to_list_top": "Show the list above the topic"
     }
   },
   "pages": {

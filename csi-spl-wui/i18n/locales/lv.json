@@ -1343,7 +1343,9 @@
     "arrange": {
       "to_stacked": "Rādīt tēmu zem saraksta",
       "to_side": "Rādīt tēmu blakus sarakstam",
-      "resize": "Mainīt tēmas paneļa augstumu"
+      "resize": "Mainīt tēmas paneļa augstumu",
+      "to_topic_top": "Rādīt tēmu virs saraksta",
+      "to_list_top": "Rādīt sarakstu virs tēmas"
     }
   },
   "pages": {

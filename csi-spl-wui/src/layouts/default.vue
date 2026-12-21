@@ -32,6 +32,7 @@
         style="max-width:100%;min-width:0"
         :style="[shellStyle, stackStyle]"
         :data-pane-arrange="stack.isMobile.value ? undefined : arrange.arrangement.value"
+        :data-pane-stack="stackedOn ? arrange.order.value : undefined"
         :data-mobile-level="stack.level.value"
         :data-mobile-topic="topicPaneOpen ? '1' : undefined"
         :data-topic-browse="topicPage ? '1' : undefined"
@@ -92,12 +93,14 @@
           <PaneCollapseToggle v-if="!docsTreePage" pane="topic" />
         </main>
         </template>
-        <!-- SPL-8708 (spec 078 3.6): stacked, pane 3 sits below pane 2 and
-             this divider is horizontal: its value is pane 3's height -->
+        <!-- SPL-8708 (spec 078 3.6): stacked, pane 3 sits below pane 2 (or
+             above it, SPL-8867 data-pane-stack="topic-top") and this divider
+             is horizontal: its value is pane 3's height -->
         <PaneDivider
           v-if="topicPaneOpen && stackedOn && !collapse.collapsed.threads && !mainCollapsed"
           pane="topic"
           orientation="horizontal"
+          :topic-top="arrange.topicTop.value"
           :value="arrange.topicH.value"
           :min="arrange.bounds.value.min"
           :max="arrange.bounds.value.max"

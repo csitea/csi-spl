@@ -1343,7 +1343,9 @@
     "arrange": {
       "to_stacked": "Näita teemat loendi all",
       "to_side": "Näita teemat loendi kõrval",
-      "resize": "Muuda teemapaneeli kõrgust"
+      "resize": "Muuda teemapaneeli kõrgust",
+      "to_topic_top": "Näita teemat loendi kohal",
+      "to_list_top": "Näita loendit teema kohal"
     }
   },
   "pages": {

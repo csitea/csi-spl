@@ -1343,7 +1343,9 @@
     "arrange": {
       "to_stacked": "Näytä aihe luettelon alla",
       "to_side": "Näytä aihe luettelon vieressä",
-      "resize": "Muuta aihepaneelin korkeutta"
+      "resize": "Muuta aihepaneelin korkeutta",
+      "to_topic_top": "Näytä aihe luettelon yläpuolella",
+      "to_list_top": "Näytä luettelo aiheen yläpuolella"
     }
   },
   "pages": {

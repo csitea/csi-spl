@@ -40,6 +40,8 @@
         <TopicPauseControl v-if="phone && topic.parentTaskId && !paused" :task-id="topic.parentTaskId" :card="openingCard" :archived-at="archivedAt" />
         <!-- SPL-8708 (spec 078 3.6): beside / below the list, this view; desktop only -->
         <PaneArrangeToggle v-if="!phone" />
+        <!-- SPL-8867: stacked only, the topic above or below the list, this view -->
+        <PaneStackSwap v-if="!phone" />
         <span class="clip-slot"><LazyCardClipControl pane="thread" /></span>
       </div>
     </header>

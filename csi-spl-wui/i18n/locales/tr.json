@@ -1343,7 +1343,9 @@
     "arrange": {
       "to_stacked": "Konuyu listenin altında göster",
       "to_side": "Konuyu listenin yanında göster",
-      "resize": "Konu panelinin yüksekliğini değiştir"
+      "resize": "Konu panelinin yüksekliğini değiştir",
+      "to_topic_top": "Konuyu listenin üstünde göster",
+      "to_list_top": "Listeyi konunun üstünde göster"
     }
   },
   "pages": {

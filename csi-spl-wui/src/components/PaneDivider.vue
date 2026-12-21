@@ -34,6 +34,9 @@ const props = defineProps<{
   /* SPL-8708 (spec 078 3.6): the stacked arrangement's divider between pane 2
      (above) and pane 3 (below); value is pane 3's height, it grows upward */
   orientation?: 'vertical' | 'horizontal'
+  /* SPL-8867: stacked with pane 3 on top: the divider is under pane 3, so
+     moving it down grows pane 3 */
+  topicTop?: boolean
 }>()
 const horizontal = computed(() => props.orientation === 'horizontal')
 
@@ -76,7 +79,7 @@ function onMove(e: PointerEvent) {
     moved.value = true
     document.documentElement.classList.add(horizontal.value ? 'pane-dragging-h' : 'pane-dragging')
   }
-  emit('input', horizontal.value ? stackDrag(startW.value, startX.value, at(e)) : pointerDelta(props.pane, startW.value, startX.value, at(e)))
+  emit('input', horizontal.value ? stackDrag(startW.value, startX.value, at(e), props.topicTop) : pointerDelta(props.pane, startW.value, startX.value, at(e)))
 }
 
 const lastTapAt = ref(0)
@@ -110,7 +113,7 @@ function onKey(e: KeyboardEvent) {
   if (horizontal.value) {
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return
     e.preventDefault()
-    emit('input', stackKey(e.key, props.value, props.min, props.max))
+    emit('input', stackKey(e.key, props.value, props.min, props.max, props.topicTop))
     return
   }
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return

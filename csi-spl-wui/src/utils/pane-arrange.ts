@@ -16,11 +16,20 @@
 // A stacked pane 3's height is a fraction of the shell's height, per view,
 // under PANE_ARRANGE_KEY.h. The phone (<= 820 px) ignores all of it.
 //
+// SPL-8867 (owner HUM-10, t1 5cf02e4f, msgs 5b961e39, 0871962b): in stacked
+// the two panes come in one of two orders, per view, under
+// PANE_ARRANGE_KEY.order:
+//   list-top   pane 2 above pane 3 (the topics list on top)
+//   topic-top  pane 3 above pane 2 (the topic on top)
+// A view never swapped follows the "Message order" setting: newest first
+// (the default, null included) = topic-top, newest last = list-top.
+//
 // The hub lists the same values in the same order (auth.ViewPrefs
 // pane_arrangement); tests/unit/pane-arrange.test.mjs pins them.
 
 export type PaneArrangement = 'side' | 'stacked'
-export type ArrangeState = { views: Record<string, PaneArrangement>, h: Record<string, number> }
+export type StackOrder = 'list-top' | 'topic-top'
+export type ArrangeState = { views: Record<string, PaneArrangement>, h: Record<string, number>, order?: Record<string, StackOrder> }
 type MaybeState = Partial<ArrangeState> | null | undefined
 
 export const PANE_ARRANGEMENTS: readonly PaneArrangement[] = Object.freeze(['side', 'stacked'] as const)
@@ -31,25 +40,48 @@ export const STACK_MIN = 160
 /* a stacked pane 3 starts at half the shell's height */
 export const STACK_DEFAULT_RATIO = 0.5
 export const STACK_STEP = 16
+export const STACK_ORDERS: readonly StackOrder[] = Object.freeze(['list-top', 'topic-top'] as const)
 
 /** One of PANE_ARRANGEMENTS exactly, else side. */
 export function parseArrangement(raw: unknown): PaneArrangement {
   return PANE_ARRANGEMENTS.includes(raw as PaneArrangement) ? (raw as PaneArrangement) : DEFAULT_PANE_ARRANGEMENT
 }
 
+const objOf = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {}) as Record<string, unknown>
+
 /**
- * The stored state, cleaned: views -> arrangement, h -> fraction (0, 1).
- * Anything else in the stored value is dropped.
+ * The stored state, cleaned: views -> arrangement, h -> fraction (0, 1),
+ * order -> stack order (present only once a view was swapped). Anything else
+ * in the stored value is dropped.
  */
 export function arrangeState(raw: unknown): ArrangeState {
-  const obj = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as { views?: unknown, h?: unknown }
+  const obj = objOf(raw)
   const views: Record<string, PaneArrangement> = {}
   const h: Record<string, number> = {}
-  const rv = (obj.views && typeof obj.views === 'object' ? obj.views : {}) as Record<string, unknown>
-  const rh = (obj.h && typeof obj.h === 'object' ? obj.h : {}) as Record<string, unknown>
-  for (const [k, v] of Object.entries(rv)) if (PANE_ARRANGEMENTS.includes(v as PaneArrangement)) views[k] = v as PaneArrangement
-  for (const [k, v] of Object.entries(rh)) if (typeof v === 'number' && v > 0 && v < 1) h[k] = v
-  return { views, h }
+  const order: Record<string, StackOrder> = {}
+  for (const [k, v] of Object.entries(objOf(obj.views))) if (PANE_ARRANGEMENTS.includes(v as PaneArrangement)) views[k] = v as PaneArrangement
+  for (const [k, v] of Object.entries(objOf(obj.h))) if (typeof v === 'number' && v > 0 && v < 1) h[k] = v
+  for (const [k, v] of Object.entries(objOf(obj.order))) if (STACK_ORDERS.includes(v as StackOrder)) order[k] = v as StackOrder
+  return Object.keys(order).length ? { views, h, order } : { views, h }
+}
+
+/** The stack order of a view never swapped: newest first (the default, null included) = topic-top. */
+export function defaultStackOrder(messageOrder: unknown): StackOrder {
+  return messageOrder === 'newest-last' ? 'list-top' : 'topic-top'
+}
+
+/** The stack order in force for `view`: its own swap, else the message order's default. */
+export function stackOrderFor(state: MaybeState, view: string, messageOrder: unknown): StackOrder {
+  const own = state && state.order ? state.order[view] : undefined
+  if (own && STACK_ORDERS.includes(own)) return own
+  return defaultStackOrder(messageOrder)
+}
+
+/** The state with `view`'s stack order set to `value` (a new object; a bad value = list-top). */
+export function withStackOrder(state: unknown, view: string, value: unknown): ArrangeState {
+  const s = arrangeState(state)
+  s.order = { ...s.order, [view]: STACK_ORDERS.includes(value as StackOrder) ? (value as StackOrder) : 'list-top' }
+  return s
 }
 
 /**
@@ -68,9 +100,10 @@ export function withArrangement(state: unknown, view: string, value: unknown): A
   return s
 }
 
-/** The state with every view's switch cleared (Settings picked a default); heights stay. */
+/** The state with every view's switch cleared (Settings picked a default); heights and stack orders stay. */
 export function withoutSwitches(state: unknown): ArrangeState {
-  return { views: {}, h: { ...arrangeState(state).h } }
+  const { h, order } = arrangeState(state)
+  return order ? { views: {}, h: { ...h }, order: { ...order } } : { views: {}, h: { ...h } }
 }
 
 /** Pane 3's px bounds in a shell `shellH` px high: [min, max]. */
@@ -103,19 +136,23 @@ export function withStackHeight(state: unknown, view: string, px: number | null,
 }
 
 /**
- * The horizontal divider's keys: ArrowUp grows pane 3 (the divider moves up),
- * ArrowDown shrinks it, Home = tallest pane 3, End = shortest.
+ * The horizontal divider's keys move the divider: with pane 3 below
+ * (list-top) ArrowUp grows pane 3 and ArrowDown shrinks it; with pane 3 on
+ * top (topicTop) ArrowDown grows it. Home = tallest pane 3, End = shortest.
  */
-export function stackKey(key: string, current: number, min: number, max: number): number {
+export function stackKey(key: string, current: number, min: number, max: number, topicTop = false): number {
   const n = Number.isFinite(current) ? current : min
-  if (key === 'ArrowUp') return Math.min(max, Math.round(n + STACK_STEP))
-  if (key === 'ArrowDown') return Math.max(min, Math.round(n - STACK_STEP))
+  const grow = topicTop ? 'ArrowDown' : 'ArrowUp'
+  const shrink = topicTop ? 'ArrowUp' : 'ArrowDown'
+  if (key === grow) return Math.min(max, Math.round(n + STACK_STEP))
+  if (key === shrink) return Math.max(min, Math.round(n - STACK_STEP))
   if (key === 'Home') return max
   if (key === 'End') return min
   return Math.min(max, Math.max(min, Math.round(n)))
 }
 
-/** Pane 3's height after a pointer drag: it grows as the pointer moves up. */
-export function stackDrag(startH: number, startY: number, clientY: number): number {
-  return Number(startH) - (Number(clientY) - Number(startY))
+/** Pane 3's height after a pointer drag: it grows as the pointer moves up, or down when pane 3 is on top. */
+export function stackDrag(startH: number, startY: number, clientY: number, topicTop = false): number {
+  const d = Number(clientY) - Number(startY)
+  return Number(startH) + (topicTop ? d : -d)
 }

@@ -854,6 +854,18 @@ html.pane-dragging * {
 }
 .topic-head__row2 > .pane-arrange-btn > svg { width: 14px; height: 14px; }
 .topic-head__row2 > .pane-arrange-btn + .clip-slot { margin-inline-start: 0; }
+/* SPL-8867: the stacked swap button sits right of the arrangement toggle,
+   same size, then the replies' height control */
+.topic-head__row2 > .pane-stack-btn {
+  order: 2;
+  width: 26px;
+  min-width: 26px;
+  height: 18px;
+  min-height: 18px;
+  padding: 0;
+}
+.topic-head__row2 > .pane-stack-btn > svg { width: 14px; height: 14px; }
+.topic-head__row2 > .pane-stack-btn + .clip-slot { margin-inline-start: 0; }
 .topic-head__row2 > .prio-slot { order: 1; display: flex; align-items: center; min-width: 0; }
 /* SPL-7707: on a phone Pause agents follows the priority on row 2 */
 .topic-head__row2 > .topic-pause { order: 1; flex-shrink: 0; }
@@ -1935,6 +1947,20 @@ form.composer.omnibox--called .omnibox-field { animation: omnibox-called-field 1
   .spool-shell[data-pane-arrange="stacked"][data-collapse-topic="1"] > .spool-main { min-width: 0; margin-inline-start: 0; }
   .spool-shell[data-pane-arrange="stacked"] > .topic > .pane-collapse--collapsed,
   .spool-shell[data-pane-arrange="stacked"] > .spool-main > .pane-collapse--collapsed { inset-block-end: 1px; }
+  /* SPL-8867 (owner HUM-10, t1 5cf02e4f, msgs 5b961e39, 0871962b): the topic
+     on top, the list below: the rows turn over, pane 3 takes row 1 at its
+     stored height and pane 2 fills row 3. With no pane 3 rows 1 and 2 are
+     empty and pane 2 fills the column, as in list-top. */
+  .spool-shell[data-pane-arrange="stacked"][data-pane-stack="topic-top"] { grid-template-rows: auto auto minmax(0, 1fr); }
+  .spool-shell[data-pane-arrange="stacked"][data-pane-stack="topic-top"] > .spool-main { grid-row: 3; }
+  .spool-shell[data-pane-arrange="stacked"][data-pane-stack="topic-top"] > .topic {
+    grid-row: 1;
+    border-top: 0;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .spool-shell[data-pane-arrange="stacked"][data-pane-stack="topic-top"][data-collapse-topic="1"] {
+    grid-template-rows: minmax(0, 1fr) auto var(--pane-strip-w);
+  }
 }
 html.pane-dragging-h,
 html.pane-dragging-h * {

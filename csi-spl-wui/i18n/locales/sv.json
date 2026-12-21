@@ -1343,7 +1343,9 @@
     "arrange": {
       "to_stacked": "Visa ämnet under listan",
       "to_side": "Visa ämnet bredvid listan",
-      "resize": "Ändra höjden på ämnespanelen"
+      "resize": "Ändra höjden på ämnespanelen",
+      "to_topic_top": "Visa ämnet ovanför listan",
+      "to_list_top": "Visa listan ovanför ämnet"
     }
   },
   "pages": {

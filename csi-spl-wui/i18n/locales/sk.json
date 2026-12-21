@@ -1343,7 +1343,9 @@
     "arrange": {
       "to_stacked": "Zobraziť tému pod zoznamom",
       "to_side": "Zobraziť tému vedľa zoznamu",
-      "resize": "Zmeniť výšku panela témy"
+      "resize": "Zmeniť výšku panela témy",
+      "to_topic_top": "Zobraziť tému nad zoznamom",
+      "to_list_top": "Zobraziť zoznam nad témou"
     }
   },
   "pages": {

@@ -15,6 +15,7 @@ const {
   PANE_ARRANGEMENTS, DEFAULT_PANE_ARRANGEMENT, STACK_MIN, STACK_STEP, STACK_DEFAULT_RATIO,
   parseArrangement, arrangeState, arrangementFor, withArrangement, withoutSwitches,
   stackRange, clampStack, stackHeightFor, withStackHeight, stackKey, stackDrag,
+  STACK_ORDERS, defaultStackOrder, stackOrderFor, withStackOrder,
 } = await importTs('src/utils/pane-arrange.ts')
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -59,12 +60,48 @@ describe('arrangementFor: the view\'s switch, else the claim, else side', () => 
   })
 })
 
+// SPL-8867 (owner HUM-10, t1 5cf02e4f, msgs 5b961e39, 0871962b): in stacked
+// the topic goes on top or below the list; a view never swapped follows the
+// message order (newest first = topic on top).
+describe('the stack order: the view\'s swap, else the message order', () => {
+  it('list-top | topic-top', () => {
+    assert.deepEqual([...STACK_ORDERS], ['list-top', 'topic-top'])
+  })
+  it('default: newest first (the default, null, a bad value) = topic-top; newest last = list-top', () => {
+    for (const mo of ['newest-first', null, undefined, '', 'x']) assert.equal(defaultStackOrder(mo), 'topic-top', String(mo))
+    assert.equal(defaultStackOrder('newest-last'), 'list-top')
+  })
+  it('a view\'s own swap wins over the message order, per view', () => {
+    const st = withStackOrder({}, 'channel', 'list-top')
+    assert.equal(stackOrderFor(st, 'channel', 'newest-first'), 'list-top')
+    assert.equal(stackOrderFor(st, 'issues', 'newest-first'), 'topic-top', 'another view keeps the default')
+    assert.equal(stackOrderFor(withStackOrder(st, 'issues', 'topic-top'), 'issues', 'newest-last'), 'topic-top')
+    assert.equal(stackOrderFor(null, 'dm', 'newest-last'), 'list-top')
+  })
+  it('withStackOrder leaves the input, the switches and the heights alone; a bad value = list-top', () => {
+    const st = { views: { channel: 'stacked' }, h: { channel: 0.3 } }
+    const a = withStackOrder(st, 'channel', 'topic-top')
+    assert.deepEqual(a, { views: { channel: 'stacked' }, h: { channel: 0.3 }, order: { channel: 'topic-top' } })
+    assert.equal(st.order, undefined, 'the input is not changed')
+    assert.equal(withStackOrder(a, 'channel', 'up').order.channel, 'list-top')
+  })
+  it('Settings clearing the switches keeps the stack orders', () => {
+    const a = withStackOrder({ views: { channel: 'stacked' }, h: {} }, 'channel', 'list-top')
+    assert.deepEqual(withoutSwitches(a), { views: {}, h: {}, order: { channel: 'list-top' } })
+  })
+})
+
 describe('the stored shape', () => {
   it('round-trips through JSON and drops what is not ours', () => {
     const s = withStackHeight(withArrangement({}, 'channel', 'stacked'), 'channel', 300, 800)
     assert.deepEqual(arrangeState(JSON.parse(JSON.stringify(s))), s)
     assert.deepEqual(arrangeState({ views: { a: 'up', b: 'stacked' }, h: { a: 2, b: 0.3, c: '0.4' }, x: 1 }), { views: { b: 'stacked' }, h: { b: 0.3 } })
     for (const bad of [null, 'x', [], 3]) assert.deepEqual(arrangeState(bad), { views: {}, h: {} })
+  })
+  it('SPL-8867: the stack order round-trips in the same record; a bad one is dropped', () => {
+    const s = withStackOrder(withArrangement({}, 'channel', 'stacked'), 'channel', 'topic-top')
+    assert.deepEqual(arrangeState(JSON.parse(JSON.stringify(s))), s)
+    assert.deepEqual(arrangeState({ views: {}, h: {}, order: { a: 'topic-top', b: 'top', c: 1 } }), { views: {}, h: {}, order: { a: 'topic-top' } })
   })
 })
 
@@ -102,6 +139,14 @@ describe('the stacked height', () => {
     assert.equal(stackDrag(300, 500, 450), 350)
     assert.equal(stackDrag(300, 500, 560), 240)
   })
+  it('SPL-8867 topic on top: the divider is under pane 3, so down grows it (keys and drag)', () => {
+    assert.equal(stackKey('ArrowDown', 300, 160, 640, true), 300 + STACK_STEP)
+    assert.equal(stackKey('ArrowUp', 300, 160, 640, true), 300 - STACK_STEP)
+    assert.equal(stackKey('Home', 300, 160, 640, true), 640)
+    assert.equal(stackKey('End', 300, 160, 640, true), 160)
+    assert.equal(stackDrag(300, 500, 560, true), 360)
+    assert.equal(stackDrag(300, 500, 450, true), 250)
+  })
 })
 
 describe('wiring (spec 078 3.6)', () => {
@@ -128,6 +173,26 @@ describe('wiring (spec 078 3.6)', () => {
     assert.match(c, /pane\.arrange\.to_side/)
     assert.match(c, /pane\.arrange\.to_stacked/)
   })
+  it('SPL-8867: the swap button is in both topic panes, stacked only, icon only, labelled from i18n', () => {
+    for (const f of ['src/components/TopicPane.vue', 'src/components/LiveTopicPane.vue']) {
+      assert.match(read(f), /<PaneStackSwap v-if="!phone" \/>/, f)
+    }
+    const c = read('src/components/PaneStackSwap.vue')
+    assert.match(c, /v-if="arr\.stacked\.value"/)
+    assert.match(c, /data-test="pane-stack-swap"/)
+    assert.match(c, /:aria-label="label"/)
+    assert.match(c, /pane\.arrange\.to_list_top/)
+    assert.match(c, /pane\.arrange\.to_topic_top/)
+    assert.doesNotMatch(c.replace(/<!--[\s\S]*?-->/g, '').split('<script')[0], />\s*[A-Za-z{][^<]*<\/button>/, 'no text label in the button')
+  })
+  it('SPL-8867: the shell says the stack order and the topic-top grid turns the rows over', () => {
+    const l = read('src/layouts/default.vue')
+    assert.match(l, /:data-pane-stack="stackedOn \? arrange\.order\.value : undefined"/)
+    assert.match(l, /:topic-top="arrange\.topicTop\.value"/)
+    const css = read('src/assets/css/main.css')
+    assert.match(css, /\[data-pane-stack="topic-top"\] \{ grid-template-rows: auto auto minmax\(0, 1fr\); \}/)
+    assert.match(css, /\[data-pane-stack="topic-top"\] > \.spool-main \{ grid-row: 3; \}/)
+  })
   it('Settings -> Behaviour lists pane_arrangement and a pick clears the per-view switches', () => {
     const c = read('src/components/ViewPrefsSetting.vue')
     assert.match(c, /key: 'pane_arrangement' as const, values: PANE_ARRANGEMENTS/)
@@ -135,7 +200,7 @@ describe('wiring (spec 078 3.6)', () => {
   })
   it('every locale has the switcher and the setting words', () => {
     const en = JSON.parse(read('i18n/locales/en.json'))
-    assert.deepEqual(Object.keys(en.pane.arrange).sort(), ['resize', 'to_side', 'to_stacked'])
+    assert.deepEqual(Object.keys(en.pane.arrange).sort(), ['resize', 'to_list_top', 'to_side', 'to_stacked', 'to_topic_top'])
     assert.deepEqual(Object.keys(en.settings.pane_arrangement).sort(), ['hint', 'label', 'side', 'stacked'])
   })
 })

@@ -1343,7 +1343,9 @@
     "arrange": {
       "to_stacked": "Rodyti temą po sąrašu",
       "to_side": "Rodyti temą šalia sąrašo",
-      "resize": "Keisti temos skydelio aukštį"
+      "resize": "Keisti temos skydelio aukštį",
+      "to_topic_top": "Rodyti temą virš sąrašo",
+      "to_list_top": "Rodyti sąrašą virš temos"
     }
   },
   "pages": {

@@ -19,10 +19,20 @@
 //        are cleared
 //     P1 at 390 px (the phone) the shell carries no data-pane-arrange and
 //        the topic pane has no switcher
+//   S0..S3 and D1 sign in with message_order newest-last, the list on top.
+//   SPL-8867 (owner HUM-10, t1 5cf02e4f, msgs 5b961e39, 0871962b): the topic
+//   on top or below the list in stacked, a swap button, the default from
+//   the message order:
+//     O1 newest first (the default) + stacked: pane 3 ABOVE pane 2, the swap
+//        button says topic-top
+//     O2 topic on top: ArrowDown on the divider grows pane 3
+//     O3 the swap button -> pane 3 below pane 2; it survives a reload
+//     O4 newest last + stacked, never swapped: the list on top
 //
 // Run:
 //   BASE_URL=<generated bundle> pnpm run test:e2e pane-arrange
-//   OUT=<dir> adds the screenshots (side.png, stacked.png)
+//   OUT=<dir> adds the screenshots (side.png, stacked.png,
+//   stacked-topic-top.png, stacked-list-top.png)
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { mkdirSync } from 'node:fs'
@@ -34,6 +44,8 @@ const OUT = process.env.OUT || ''
 const TASK = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const TOGGLE = '[data-test=topic-section] [data-test=pane-arrange-toggle]'
 const H_BAR = '.spool-shell > [data-testid=pane-divider-topic][data-orientation=horizontal]'
+const SWAP = '[data-test=topic-section] [data-test=pane-stack-swap]'
+const LIST_TOP = { message_order: 'newest-last' }
 if (OUT) mkdirSync(OUT, { recursive: true })
 
 const results = []
@@ -106,11 +118,17 @@ const geo = (p) => p.evaluate(() => {
     p3: box(document.querySelector('.spool-shell > .topic')),
     pressed: document.querySelector('[data-test=pane-arrange-toggle]')?.getAttribute('aria-pressed') ?? null,
     hbar: Boolean(document.querySelector('.spool-shell > [data-testid=pane-divider-topic][data-orientation=horizontal]')),
+    order: shell.getAttribute('data-pane-stack'),
+    swap: document.querySelector('[data-test=pane-stack-swap]')?.getAttribute('data-stack-order') ?? null,
   }
 })
 const isSide = (g) => g.arr === 'side' && g.p3 && g.p2 && g.p3.l >= g.p2.r - 1 && Math.abs(g.p3.t - g.p2.t) <= 2 && !g.hbar && g.pressed === 'false'
 const isStacked = (g) => g.arr === 'stacked' && g.p3 && g.p2 && g.p3.t >= g.p2.b - 1 && Math.abs(g.p3.l - g.p2.l) <= 2 &&
   Math.abs(g.p3.w - g.p2.w) <= 2 && g.p3.h >= 160 && g.p2.h >= 160 && g.hbar && g.pressed === 'true'
+/* SPL-8867: stacked, pane 3 ABOVE pane 2 */
+const isStackedTop = (g) => g.arr === 'stacked' && g.order === 'topic-top' && g.swap === 'topic-top' && g.p3 && g.p2 &&
+  g.p3.t < g.p2.t && g.p3.b <= g.p2.t + 1 && Math.abs(g.p3.l - g.p2.l) <= 2 && Math.abs(g.p3.w - g.p2.w) <= 2 &&
+  g.p3.h >= 160 && g.p2.h >= 160 && g.hbar && g.pressed === 'true'
 const sameP1 = (a, b) => a.p1 && b.p1 && a.p1.l === b.p1.l && Math.abs(a.p1.w - b.p1.w) <= 1
 
 async function toggle(p, want) {
@@ -128,6 +146,37 @@ async function sideStackedSide(p, label, shotName) {
   ok(`${label}: pane 1 did not move or resize`, sameP1(g0, g1), { before: g0.p1, after: g1.p1 })
   if (shotName && OUT) await p.screenshot({ path: `${OUT}/stacked.png` })
   return { g0, g1 }
+}
+
+/* SPL-8867: newest first (no message_order claim) puts the topic on top;
+   the swap button turns it over and the choice survives a reload; newest
+   last puts the list on top */
+async function stackOrderCases(p, base) {
+  await p.evaluate(() => localStorage.removeItem('spool.pane-arrange'))
+  await signIn(p, base, '/channel/feedback', {})
+  await openTopic(p)
+  const g0 = await toggle(p, 'stacked')
+  ok('O1 newest first + stacked: pane 3 above pane 2, same left edge, full width', isStackedTop(g0), g0)
+  if (OUT) await p.screenshot({ path: `${OUT}/stacked-topic-top.png` })
+  await p.focus(H_BAR)
+  await p.keyboard.press('ArrowDown')
+  await p.keyboard.press('ArrowDown')
+  ok('O2 topic on top: ArrowDown x2 on the divider grows pane 3 by 32 px', await until(p, (h) => Math.abs(document.querySelector('.spool-shell > .topic').getBoundingClientRect().height - (h + 32)) <= 1, g0.p3.h), { h0: g0.p3.h, h1: (await geo(p)).p3.h })
+  await p.click(SWAP)
+  must('O3 the shell says list-top', await until(p, () => document.querySelector('.spool-shell').getAttribute('data-pane-stack') === 'list-top'))
+  const g1 = await geo(p)
+  ok('O3 swapped: pane 3 below pane 2', isStacked(g1) && g1.order === 'list-top' && g1.swap === 'list-top', g1)
+  if (OUT) await p.screenshot({ path: `${OUT}/stacked-list-top.png` })
+  await signIn(p, base, '/channel/feedback', {})
+  await openTopic(p)
+  const g2 = await geo(p)
+  const st = await p.evaluate(() => JSON.parse(localStorage.getItem('spool.pane-arrange') || '{}'))
+  ok('O3 after a reload: still the list on top, stored per view', isStacked(g2) && g2.order === 'list-top' && st.order?.channel === 'list-top', { g2, st })
+  await p.evaluate(() => localStorage.setItem('spool.pane-arrange', JSON.stringify({ views: { channel: 'stacked' }, h: {} })))
+  await signIn(p, base, '/channel/feedback', LIST_TOP)
+  await openTopic(p)
+  const g3 = await geo(p)
+  ok('O4 newest last + stacked, never swapped: the list on top', isStacked(g3) && g3.order === 'list-top', g3)
 }
 
 const srv = await startServer()
@@ -149,7 +198,7 @@ try {
   await p.setViewport({ width: 1440, height: 900 })
   await nav(p, srv.base + '/channel/feedback')
   await p.evaluate(() => localStorage.removeItem('spool.pane-arrange'))
-  await signIn(p, srv.base, '/channel/feedback', {})
+  await signIn(p, srv.base, '/channel/feedback', LIST_TOP)
 
   /* S0 + S1: #feedback */
   await openTopic(p)
@@ -174,9 +223,12 @@ try {
   const stored = await p.evaluate(() => JSON.parse(localStorage.getItem('spool.pane-arrange') || '{}'))
   ok('S2 the switches are per view: channel stacked, issues side', stored.views?.channel === 'stacked' && stored.views?.issues === 'side', stored)
 
+  /* O1..O4 (SPL-8867): the stack order */
+  await stackOrderCases(p, srv.base)
+
   /* D1: the Settings default applies after a reload, in a view never switched */
   await p.evaluate(() => localStorage.removeItem('spool.pane-arrange'))
-  await signIn(p, srv.base, '/issues', { pane_arrangement: 'stacked' })
+  await signIn(p, srv.base, '/issues', { pane_arrangement: 'stacked', ...LIST_TOP })
   await openTopic(p)
   const d1 = await geo(p)
   ok('D1 claim stacked, no switch, after reload: pane 3 below pane 2', isStacked(d1), d1)

@@ -1343,7 +1343,9 @@
     "arrange": {
       "to_stacked": "Toon het onderwerp onder de lijst",
       "to_side": "Toon het onderwerp naast de lijst",
-      "resize": "Hoogte van onderwerppaneel wijzigen"
+      "resize": "Hoogte van onderwerppaneel wijzigen",
+      "to_topic_top": "Toon het onderwerp boven de lijst",
+      "to_list_top": "Toon de lijst boven het onderwerp"
     }
   },
   "pages": {

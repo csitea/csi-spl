@@ -194,3 +194,66 @@ func TestIssueFollowArchiveTwoWriters(t *testing.T) {
 		t.Fatalf("issue after both archives: %v %v, want diss", got.Status, err)
 	}
 }
+
+// SPL-8715, spec 041 section 8: a live discussion that keeps an issue open is
+// one of THIS workspace. An issue whose only other link is to a live
+// discussion of another workspace (LinkIssueOriginDiscussion) closes with its
+// own discussion's archive. Two shapes: the foreign task has messages only in
+// its own workspace, and the same task id also has a live message here; only
+// the second can tell the origin check from the tenant-scoped message lookup.
+// The control is a link without origin to that same live task: it stays open.
+func TestIssueFollowArchiveForeignLink(t *testing.T) {
+	for name, s := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			now := time.Now().UTC().Truncate(time.Microsecond)
+			tid, origin := newTenant(t, s), newTenant(t, s)
+			is, d := s.(Issues), s.(IssueDiscussions)
+			card := func(tenant, task string) Message {
+				t.Helper()
+				m := msgFor(tenant, task, "box-b", now, now, `{"n":"`+uuid4()+`"}`)
+				if _, err := s.InsertMessage(ctx, m); err != nil {
+					t.Fatal(err)
+				}
+				return m
+			}
+			Old, There, Both := uuid4(), uuid4(), uuid4()
+			cOld := card(tid, Old)
+			card(origin, There)
+			card(origin, Both)
+			card(tid, Both)
+			mk := func(title, from, task string) int {
+				t.Helper()
+				i, err := is.CreateIssue(ctx, Issue{TenantID: tid, Title: title, TaskID: uuid4(), Discussions: []string{Old}, CreatedBy: "HUM-1"}, now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if added, err := d.LinkIssueOriginDiscussion(ctx, tid, i.Number, from, task, "HUM-1", now); err != nil || !added {
+					t.Fatalf("link %s: %v %v", title, added, err)
+				}
+				st := IssueTodo
+				if _, err := is.UpdateIssue(ctx, tid, i.Number, IssuePatch{Status: &st}, "HUM-1", now); err != nil {
+					t.Fatal(err)
+				}
+				return i.Number
+			}
+			want := map[int]string{
+				mk("foreign, messages there only", origin, There):  IssueDiss,
+				mk("foreign, task id live here too", origin, Both): IssueDiss,
+				mk("own live discussion", "", Both):                IssueTodo,
+			}
+			if _, err := s.SetArchived(ctx, tid, cOld.MsgID, "HUM-1", now.Add(time.Minute), true); err != nil {
+				t.Fatal(err)
+			}
+			for n, st := range want {
+				i, err := is.GetIssue(ctx, tid, n)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if i.Status != st {
+					t.Errorf("issue %d (%s) is %s after the archive of its own discussion, want %s", n, i.Title, i.Status, st)
+				}
+			}
+		})
+	}
+}

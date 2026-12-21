@@ -349,13 +349,14 @@ _spl_review_go_holder() {
 # no review-verified note came within REVIEW_GO_VERIFY_WAIT (rc 3, 6 or 7,
 # the check of another box, _spl_review_go_xbox).
 _spl_review_go_seen() {
-  awk -v m="$1" -v w="$SPL_REVIEW_GO_NOTE_WAIT" '
+  awk -v m="$1" -v w="$(_spl_review_go_note_wait)" '
     ($1 == "PASS" || $1 == "POSTLAND") && $3 == m { f = 1 }
     $2 == "review-go" && $3 == m && !($4 == "action=refused" && index($0, w)) { f = 1 }
     END { exit !f }' "$2" 2>/dev/null
 }
-# the why of a hold that waits for the other box's review-verified note
-SPL_REVIEW_GO_NOTE_WAIT="no review-verified note for this msg and sha"
+# _spl_review_go_note_wait: the why of a hold that waits for the other
+# box's review-verified note (a function: a top-level value makes the file eager)
+_spl_review_go_note_wait() { printf '%s' "no review-verified note for this msg and sha"; }
 
 # _spl_review_go_postland <author|regex> <sha> <log>: 0 when automation.log
 # holds a POSTLAND row (`POSTLAND <ts> <msg_id> <task_id> <author_id> <sha>
@@ -1568,7 +1569,7 @@ _spl_review_go_xbox() {
       do_log "INFO msg $mid: rc $rc waits for a review-verified note from role seat 1 of $b (${age} of ${wait} min): $why" >&2
       return 11
     fi
-    _spl_review_go_hold "$@" "$rc" "$why; $SPL_REVIEW_GO_NOTE_WAIT from role seat 1 of $b (<x>-001@$b) within $wait min"
+    _spl_review_go_hold "$@" "$rc" "$why; $(_spl_review_go_note_wait) from role seat 1 of $b (<x>-001@$b) within $wait min"
     return "$rc"
   fi
   case "$rc" in
@@ -2564,7 +2565,7 @@ _spl_review_go_hold() {
     return 0
   fi
   # a waiting hold checked again (SPL-8755) is told and logged once
-  if [[ "$why" == *"$SPL_REVIEW_GO_NOTE_WAIT"* ]] && grep -qF " review-go $mid action=refused rc=$rc " "$log" 2>/dev/null; then
+  if [[ "$why" == *"$(_spl_review_go_note_wait)"* ]] && grep -qF " review-go $mid action=refused rc=$rc " "$log" 2>/dev/null; then
     do_log "INFO msg $mid: still held (rc $rc), logged and told before: $why"; return 0
   fi
   SPOOL_ROOT="$SPOOL_ROOT" bash "$send" --from "$who" --to "$holder" --kind note --task review-go \

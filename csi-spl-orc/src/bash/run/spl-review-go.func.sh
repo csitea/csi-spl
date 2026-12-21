@@ -845,6 +845,10 @@ _spl_review_go_siblings() {
     _spl_review_go_is_seat "$f" || continue
     [[ "$(_spl_review_go_row "$f" "$4" '@@no-task@@' | cut -f1)" == "$3" ]] || continue
     _spl_review_go_waited "$3" "$4" "$base" "$5" && continue
+    if gone="$(_spl_review_go_half_covered "$f" "$2" "$own" "$3" "$4" "$5")"; then
+      do_log "INFO review seat $slug: its half is re-placed as $gone, whose PASS counts for it (SPL-8918): not waited for" >&2
+      continue
+    fi
     if gone="$(_spl_review_go_gone "$base" "$4" "$6")"; then
       if [[ "$gone" == unplaced:* ]]; then do_log "INFO review seat $slug was never placed (${gone#unplaced: }, no identity record): not waited for" >&2
       else do_log "INFO review seat $slug ($gone) retired with no review line for ${4:0:12}: re-placed, not waited for" >&2; fi
@@ -853,6 +857,39 @@ _spl_review_go_siblings() {
     miss+=("$slug")
   done < <(grep -lF -- "${4:0:7}" "$SPOOL_ROOT"/dispatch/briefs/*.md 2>/dev/null)
   echo "${miss[*]}"
+}
+
+# _spl_review_go_half <brief>: CODE or TESTS from its `Review-Half:` line
+# (SPL-8408, as do_spl_review_split writes it); nothing for a one-seat brief.
+_spl_review_go_half() {
+  sed -nE 's/^Review-Half:[[:space:]]*(CODE|TESTS)([^A-Za-z].*)?$/\1/p' "$1" 2>/dev/null | sed -n 1p
+}
+
+# _spl_review_go_half_covered <sibling brief> <own brief> <own slug> <author>
+# <sha> <log>: 0, the covering slug on stdout, when the sibling is one half of
+# a two-seat review (SPL-8408) and that half was re-placed (SPL-8918: SPL-8827's
+# TESTS half re-placed as c003-spl8827-r2b-grok-tests-reviewer while the CODE
+# brief's Review-Pair: still named the first slug, so review-go WAITed rc 10
+# forever): the reviewer's own brief carries the same Review-Half: (its PASS is
+# in hand), or another review seat's brief for the same author and sha does
+# and that seat's PASS is in (its WAIT line, _spl_review_go_waited). The other
+# half is never covered this way: a half with no seat of its own still waits,
+# and a FAIL from any seat still holds (_spl_review_go_pair_fail).
+_spl_review_go_half_covered() {
+  local h oh g gs
+  h="$(_spl_review_go_half "$1")"
+  [[ -n "$h" ]] || return 1
+  oh="$(_spl_review_go_half "$2")"
+  [[ -n "$oh" || "$3" == - ]] || oh="$(_spl_review_go_half "$(_spl_review_go_slug_brief "$3")")"
+  [[ "$oh" == "$h" ]] && { echo "$3"; return 0; }
+  while IFS= read -r g; do
+    gs="${g##*/}" && gs="$(_spl_review_go_bare "${gs%.md}")"
+    [[ "$g" != "$1" && "$gs" != "$3" && "$(_spl_review_go_half "$g")" == "$h" ]] || continue
+    _spl_review_go_is_seat "$g" || continue
+    [[ "$(_spl_review_go_row "$g" "$5" '@@no-task@@' | cut -f1)" == "$4" ]] || continue
+    _spl_review_go_waited "$4" "$5" "$gs" "$6" && { echo "$gs"; return 0; }
+  done < <(grep -lF -- "${5:0:7}" "$SPOOL_ROOT"/dispatch/briefs/*.md 2>/dev/null)
+  return 1
 }
 
 # _spl_review_go_is_seat <brief>: 0 when the brief places a review seat

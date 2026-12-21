@@ -250,8 +250,9 @@ func (s *Server) netvisorPerson(w http.ResponseWriter, r *http.Request, tenant, 
 }
 
 // netvisorReadSettings reads tenant's settings as hum. The store answers
-// them only to the owner and a person seated in tenant (rdb 0260;
-// ErrNotFound otherwise, also with no settings row): false then. Whether
+// them only to the owner, a person seated in tenant (rdb 0260) and a
+// pure_agent seat of it (rdb 0409, SPL-8827); ErrNotFound otherwise, also
+// with no settings row: false then. Whether
 // hum is the owner is the caller's check of the id the store answers, never
 // a role: an admin who is not the owner gets no owner route.
 func (s *Server) netvisorReadSettings(ctx context.Context, nv store.Netvisor, tenant, hum string) (store.NetvisorSettings, bool, error) {

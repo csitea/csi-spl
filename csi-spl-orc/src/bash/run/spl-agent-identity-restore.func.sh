@@ -76,6 +76,7 @@
 # @param IDENTITY_RESTORE_COMING_UP_S (optional) - a pane with no harness younger than this many seconds is a start still coming up (SKIP), default 60
 # @param IDENTITY_LEGACY_REGISTRY (optional) - a second registry.tsv to append the new rows to
 # @param IDENTITY_RESTORE_ADAPTER_DIR (optional) - where restore-<kind>.sh live (tests only)
+# @param IDENTITY_RESTORE_CAUSE (optional) - why the seats are restored, for their restore note (kick.txt); default the box tmux server restarted
 # @param IDENTITY_RESTORE_USER (optional) - the user to start agents as, default the box's SPOOL_AGENT_USER
 # @param IDENTITY_COPY_OWNER (optional) - the owner a copied transcript gets, default that user (tests only)
 # @param IDENTITY_COPY_SUDO (optional) - the prefix that runs the copy, default "sudo -n" unless root (tests only)
@@ -112,7 +113,8 @@ do_spl_agent_identity_restore() {
   [[ -n "$since" ]] || since="$(_ai_boot_time)"
   until="$(date -u -d "$since + $win minutes" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
   local plan line kind id user sid wt sess title from adapter brief pane dead rid why reg="${SPOOL_ROOT:-/var/spool-hub}/registry.tsv"
-  local n=0 refused=0 failed=0 now started=() tag keep=1; local -A AI_STARTED_PANE=()
+  local n=0 refused=0 failed=0 now started=() tag keep=1 cause; local -A AI_STARTED_PANE=()
+  cause="$(_ai_restore_cause)"
   # Ids named by hand are the admin's restart (spec 102 6.1): the adapter
   # clears their hold. The automatic pass (the boot) keeps every hold.
   [[ -n "${IDENTITY_RESTORE_IDS:-}" ]] && keep=""
@@ -149,7 +151,7 @@ do_spl_agent_identity_restore() {
         [[ -x "$adapter" || -r "$adapter" ]] || { echo "FAILED  $id: no adapter $adapter"; failed=$((failed + 1)); continue; }
         _ai_rlog "$rid" RESTORE START "$kind session $sid in $wt"
         pane="$(_ai_restore_window "$sess" "$(SPOOL_BOX_TAG="$tag" spool_decorate "$id")${title:+ $title}" "$dead" \
-          "env ${user:+SPOOL_AGENT_USER=$user }${tag:+SPOOL_BOX_TAG=$tag }${keep:+RESTORE_KEEP_HOLD=1 }bash '$adapter' '$id' '$wt' '$sid'${brief:+ '$brief'}")"
+          "env ${user:+SPOOL_AGENT_USER=$user }${tag:+SPOOL_BOX_TAG=$tag }${keep:+RESTORE_KEEP_HOLD=1 }${cause:+RESTORE_CAUSE=$cause }bash '$adapter' '$id' '$wt' '$sid'${brief:+ '$brief'}")"
         [[ -n "$pane" ]] || { echo "FAILED  $id: tmux printed no pane"; failed=$((failed + 1)); _ai_rlog "$rid" FAIL FAIL "tmux printed no pane"; continue; }
         now="$(date -u +%Y%m%dT%H%M%SZ)"
         printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$kind" "$pane" "$wt" "$now" >> "$reg" 2>/dev/null
@@ -342,6 +344,19 @@ _ai_restore_window() {  # SESSION NAME DEAD CMD
   ai_tmux has-session -t "=$1" 2>/dev/null || ai_tmux_new_session -d -s "$1" 2>/dev/null ||
     { [[ -z "$TMUX_SERVER_NOTE" ]] || echo "$1: $TMUX_SERVER_NOTE" >&2; }
   ai_tmux new-window -d -t "=$1:" -n "$2" -P -F '#{pane_id}' "$4" 2>/dev/null | grep -xE '%[0-9]+' | sed -n 1p
+}
+
+# _ai_restore_cause: IDENTITY_RESTORE_CAUSE, the real reason of this restore
+# for the seat's restore note (SPL-8862: every note said "the box tmux server
+# restarted", also after the Auth Replicator's or login-check's restart),
+# shell-quoted for the window's command line; letters, digits, spaces and
+# .,:;'()_- only, at most 200, anything else dropped. Unset: nothing, and the
+# note keeps its tmux-restart text.
+_ai_restore_cause() {
+  local c="${IDENTITY_RESTORE_CAUSE:-}"
+  c="$(LC_ALL=C tr -cd "A-Za-z0-9 .,:;'()_-" <<<"$c" | cut -c1-200)"
+  [[ -n "${c// /}" ]] || return 0
+  printf '%q' "$c"
 }
 
 # The re-check's one line: a gone worktree is a REFUSE (1, counted), the

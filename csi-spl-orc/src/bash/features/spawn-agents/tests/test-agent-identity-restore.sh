@@ -32,6 +32,9 @@
 #      start a NEW session (no --resume) kicked to the handoff, and an empty
 #      session id is still refused; red control: the code before the fix
 #      refuses the sessionless g- role seat
+#   9. (SPL-8862) IDENTITY_RESTORE_CAUSE reaches the adapter as RESTORE_CAUSE
+#      (the restore note's cause), $ and backticks dropped, nothing run;
+#      unset = no RESTORE_CAUSE (the note keeps its tmux-restart text)
 #   8. (SPL-3378, 2026-10-25: a restore by id on a box with no record of the
 #      id printed only the since-window line and "0 started") a restore by id
 #      prints one line per requested id it did not start, with the reason (no
@@ -53,6 +56,7 @@ cat > "$A/restore-claude.sh" <<EOF
 #!/usr/bin/env bash
 printf '%s|%s|%s\n' "\$1" "\$2" "\$3" >> "$T_TMP/started"
 printf '%s keep=%s\n' "\$1" "\${RESTORE_KEEP_HOLD:-}" >> "$T_TMP/keep"
+printf '%s cause=%s\n' "\$1" "\${RESTORE_CAUSE:-}" >> "$T_TMP/cause"
 cd "\$2" || exit 1
 export HOME="$H" SPOOL_AGENT_ID="\$1"
 st=\$(sed 's/^.*) //' /proc/\$\$/stat | cut -d' ' -f20)
@@ -115,7 +119,7 @@ has "2. a session already running is refused" "REFUSE  CLE-89: session s-89 is a
 has "2. no transcript is refused" "REFUSE  CLE-90: the transcript of s-90 is not under the project dir of $W/CLE-90" "$out"
 
 # --- 3 + 4 + 5 ----------------------------------------------------------------------
-out="$(act DRY_RUN=0)"; rc=$?
+out="$(act DRY_RUN=0 IDENTITY_RESTORE_CAUSE="the Auth Replicator's resume (a renewal) \$(touch $T_TMP/pwn) \`touch $T_TMP/pwn\`")"; rc=$?
 eq "3. DRY_RUN=0 exits 0" 0 "$rc"
 eq "3. exactly CLE-81 and CLE-82 were started, each with its own session + worktree" \
   "CLE-81|$W/CLE-81|s-81 CLE-82|$W/CLE-82|s-82" "$(sort "$T_TMP/started" | tr '\n' ' ' | sed 's/ $//')"
@@ -129,6 +133,10 @@ for i in CLE-81 CLE-82; do
 done
 
 eq "6. the automatic pass keeps every hold (RESTORE_KEEP_HOLD=1)" "CLE-81 keep=1 CLE-82 keep=1" "$(sort "$T_TMP/keep" | tr '\n' ' ' | sed 's/ $//')"
+c9="the Auth Replicator's resume (a renewal) (touch $(tr -d / <<<"$T_TMP")pwn) touch $(tr -d / <<<"$T_TMP")pwn"
+eq "9. IDENTITY_RESTORE_CAUSE reaches each adapter as RESTORE_CAUSE, \$ and backticks dropped (SPL-8862)" \
+  "CLE-81 cause=$c9|CLE-82 cause=$c9" "$(sort "$T_TMP/cause" | paste -sd'|')"
+check "9. ... and nothing in it ran" test ! -e "$T_TMP/pwn"
 
 # --- 7 a sessionless role seat starts fresh from its role handoff ------------------
 recordk() {  # ID KIND WORKTREE

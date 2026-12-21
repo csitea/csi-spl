@@ -49,7 +49,19 @@
 #      one, a new claude pid does; an Enter that leaves the dialog: failed,
 #      reported; a quoted dialog above an input box: no keys; DRY_RUN=1: a
 #      plan, no keys
-#   RED control: RESUME_RED=nosince replays a retry that starts over (case 13
+#  15. a seat whose own gate runs (SPL-8862) is left until the gate ends: a
+#      live gate slot (slot-*.who) or ticket (q-*) naming it, or a gate
+#      process (do_check_pre_push) under its claude; changed=1: the others
+#      resumed, exit 76 (the replicator keeps the resume pending), gated=1;
+#      changed=0, a stuck seat with a gate: left, exit 0; a slot of a dead pid,
+#      of another id (c-7020) or older than AUTH_REPLICA_GATE_MAX_AGE holds
+#      nothing
+#  16. the restore gets the real cause for the seat's restore note
+#      (IDENTITY_RESTORE_CAUSE): a renewal, or the seat stuck on the login
+#      screen; never empty (SPL-8862)
+#   RED control: RESUME_RED=nogate replays "no gate check" (15 fails;
+#   origin/master is the same), RESUME_RED=nocause a restore with no cause
+#   (16 fails). RESUME_RED=nosince replays a retry that starts over (case 13
 #   fails), RESUME_RED=all replays "restart every seat whatever"
 #   (case 2 fails, 1 and 3 with it), RESUME_RED=nolock replays "no box lock"
 #   (case 4 fails), RESUME_RED=noanswer leaves the dialog as is (8 fails),
@@ -75,6 +87,7 @@ cat >"$T/bin/restore" <<EOF_RESTORE
 for i in \$IDENTITY_RESTORE_IDS; do
   [ -f "$T/block/\$i" ] && { touch "$T/blocked"; while [ -f "$T/block/\$i" ]; do sleep 0.1; done; exit 1; }
   echo "restore \$i sid=\$(jq -r .session_id "$T/spool/agents/\$i.json") dry=\$DRY_RUN" >>"$T/calls"
+  echo "\$i \${IDENTITY_RESTORE_CAUSE:-none}" >>"$T/causes"
   p="%1\${i#c-70}"
   if [ -f "$T/after/\$i" ]; then cp "$T/after/\$i" "$T/panes/\$p"; else cp "$T/box" "$T/panes/\$p"; fi
   [ -f "$T/nopane" ] && { echo "STARTED \$i: claude session s in /w"; continue; }
@@ -113,8 +126,8 @@ rec() {
   printf '{\n "id": "%s",\n "kind": "claude",\n "session_id": "s-%s",\n "worktree": "%s"\n}\n' "$1" "$1" "$wt" >"$T/spool/agents/$1.json"
 }
 reset() {
-  rm -rf "$T/spool" "$T/state" "$T/calls" "$T/after" "$T/nopane" "$T/frozen" "$T/enterstuck" "$T/sent" "$T/panes/"* "$T/turn/"* "${T:?}/wt" "${T:?}/home"
-  mkdir -p "$T/spool" "$T/state" "$T/after"; touch "$T/calls" "$T/sent"
+  rm -rf "$T/spool" "$T/state" "$T/calls" "$T/causes" "$T/slots" "$T/after" "$T/nopane" "$T/frozen" "$T/enterstuck" "$T/sent" "$T/panes/"* "$T/turn/"* "${T:?}/wt" "${T:?}/home"
+  mkdir -p "$T/spool" "$T/state" "$T/after" "$T/slots"; touch "$T/calls" "$T/sent" "$T/causes"
   rec c-701; rec c-702; rec c-703
   printf 'c-701 999999701 %%11\nc-702 999999702 %%12\nc-703 999999703 %%13\n' >"$T/agents"
   for p in %11 %12 %13; do printf 'working on it\n  * Thinking (3s)\n' >"$T/panes/$p"; done
@@ -131,12 +144,14 @@ run() {
     loose) sn='_arr_capture() { if _lc_capture "$1" | grep -q "belongs to another account"; then echo ARR-ACCOUNT-DIALOG; else _lc_capture "$1"; fi; }; do_spl_auth_replica_resume' ;;
     notrust) sn='_arr_trusted() { return 0; }; do_spl_auth_replica_resume' ;;
     noparked) sn="_arr_parked() { :; }; $sn" ;;
+    nogate) sn="_arr_gate() { return 1; }; $sn" ;;
+    nocause) sn="_arr_cause() { :; }; $sn" ;;
   esac
   SNIPPET="$sn" in_orc SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/spool/box.env" SPOOL_BOX_TAG=box1 SPOOL_AGENT_USER="$(id -un)" \
     LOGIN_STATE_DIR="$T/state" LOGIN_AGENTS_CMD="cat '$T/agents'" LOGIN_CAPTURE_CMD="$T/bin/capture" LOGIN_TURN_CMD="$T/bin/turn" \
     LOGIN_KILL_CMD="$T/bin/kill" LOGIN_RESTORE_CMD="$T/bin/restore" LOGIN_AGENT_HOME="$T/home" LOGIN_COOLDOWN_MIN=10 \
     AUTH_REPLICA_KEYS_CMD="$T/bin/keys" LOGIN_SEND="$T/bin/send" LOGIN_ALERT_TO=c-001 LOGIN_FROM=c-009 \
-    AUTH_REPLICA_CNF="$T/cnf.yaml" SPL_PRIVATE_CNF="$T/overlay.yaml" AUTH_REPLICA_READY_WAIT=3 START_CHECK_POLL=0.1 "$@" 2>&1
+    AUTH_REPLICA_CNF="$T/cnf.yaml" AUTH_REPLICA_GATE_SLOT_DIR="$T/slots" SPL_PRIVATE_CNF="$T/overlay.yaml" AUTH_REPLICA_READY_WAIT=3 START_CHECK_POLL=0.1 "$@" 2>&1
 }
 n() { grep -c "$1" "$T/calls"; }
 
@@ -302,8 +317,53 @@ reset; { dialog user1@example.com user2@example.com; cat "$T/box"; } >"$T/panes/
 [[ $rc == 0 && -z "$(keys)" && ! -s "$T/sent" && "$out" == *"parked=0"* ]] \
   && pass "14 the dialog quoted above a drawn input box: not parked, no keys" || { fail "14 quoted rc=$rc"; echo "$out"; cat "$T/calls"; }
 reset; dialog user1@example.com user2@example.com >"$T/panes/%12"; out="$(run DRY_RUN=1)"
-[[ ! -s "$T/calls" && ! -s "$T/sent" && "$out" == *"PLAN answer Claude's account dialog c-702 is parked on (pane %12)"* && "$out" == *"parked=1 (DRY_RUN)"* ]] \
+[[ ! -s "$T/calls" && ! -s "$T/sent" && "$out" == *"PLAN answer Claude's account dialog c-702 is parked on (pane %12)"* && "$out" == *"parked=1 gated=0 (DRY_RUN)"* ]] \
   && pass "14 DRY_RUN=1: the parked seat planned, no keys" || { fail "14 dry"; echo "$out"; cat "$T/calls"; }
+
+# 15: gates. pstart <pid> = its start as gate-slot.func.sh writes it
+pstart() { awk '{sub(/^.*\) /, ""); print $20}' "/proc/$1/stat"; }
+sleep 300 & gp=$!
+reset; printf '%s %s %s c-702 2026-12-21T00:00:00Z pre-push orc c-702\n' "$gp" "$(pstart "$gp")" "$(id -un)" >"$T/slots/slot-1.who"
+out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"; rc=$?
+[[ $rc == 76 && "$(grep '^restore' "$T/calls" | cut -d' ' -f2 | paste -sd,)" == c-701,c-703 && ! "$(grep '999999702\|%12' "$T/calls")" \
+  && "$out" == *"c-702 left alone until its gate ends: gate slot-1.who (pid $gp,"* && "$out" == *"restored=2 failed=0 parked=0 gated=1"* ]] \
+  && pass "15 a seat holding a gate slot: left until the gate ends, the others resumed, exit 76" || { fail "15 slot rc=$rc"; echo "$out"; cat "$T/calls"; }
+reset; printf '%s %s - pre-push api c-703\n' "$gp" "$(pstart "$gp")" >"$T/slots/q-17"
+out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"; rc=$?
+[[ $rc == 76 && "$(grep '^restore' "$T/calls" | cut -d' ' -f2 | paste -sd,)" == c-701,c-702 && "$out" == *"c-703 left alone until its gate ends: gate q-17"* ]] \
+  && pass "15 a seat waiting for a gate slot (ticket, agent read from the label): left" || { fail "15 ticket rc=$rc"; echo "$out"; cat "$T/calls"; }
+# a gate process under the seat's claude (a live parent with the gate as its child)
+bash -c 'bash -c "exec -a \"bash ./run -a do_check_pre_push\" sleep 300" & wait' & cp=$!
+wait_event 20 pgrep -P "$cp" >/dev/null
+reset; printf 'c-701 %s %%11\nc-702 999999702 %%12\nc-703 999999703 %%13\n' "$cp" >"$T/agents"
+out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 LOGIN_COOLDOWN_MIN=0)"; rc=$?
+[[ $rc == 76 && "$(grep '^restore' "$T/calls" | cut -d' ' -f2 | paste -sd,)" == c-702,c-703 && "$out" == *"c-701 left alone until its gate ends: pid "*"do_check_pre_push"* ]] \
+  && pass "15 a gate process under the seat's claude: left until it ends" || { fail "15 process rc=$rc"; echo "$out"; cat "$T/calls"; }
+reset; printf 'c-701 %s %%11\nc-702 999999702 %%12\nc-703 999999703 %%13\n' "$cp" >"$T/agents"; stuck %11 "$cp" 'Login expired · Please run /login'
+out="$(run DRY_RUN=0 LOGIN_COOLDOWN_MIN=0)"; rc=$?
+[[ $rc == 0 && ! "$(grep '^restore' "$T/calls")" && "$out" == *"c-701 left alone until its gate ends"* && "$out" == *"gated=1"* ]] \
+  && pass "15 changed=0, a stuck seat with a gate: left, exit 0" || { fail "15 stuck gated rc=$rc"; echo "$out"; cat "$T/calls"; }
+kp="$(pgrep -P "$cp")"; kill "$kp" "$cp" 2>/dev/null; wait "$cp" 2>/dev/null
+bad=0
+for v in dead other old; do reset
+  case $v in
+    dead) printf '999999 1 %s c-702 x pre-push\n' "$(id -un)" >"$T/slots/slot-1.who"; ex=() ;;
+    other) printf '%s %s %s c-7020 x pre-push\n' "$gp" "$(pstart "$gp")" "$(id -un)" >"$T/slots/slot-1.who"; ex=() ;;
+    old) printf '%s %s %s c-702 x pre-push\n' "$gp" "$(pstart "$gp")" "$(id -un)" >"$T/slots/slot-1.who"; ex=(AUTH_REPLICA_GATE_MAX_AGE=0) ;;
+  esac
+  out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 "${ex[@]}")"; rc=$?
+  [[ $rc == 0 && "$(grep -c '^restore' "$T/calls")" == 3 && "$out" == *"gated=0"* ]] || { bad=1; echo "  $v rc=$rc"; echo "$out"; }
+done
+kill "$gp" 2>/dev/null; wait "$gp" 2>/dev/null
+((bad == 0)) && pass "15 a slot of a dead pid, of another id (c-7020) or past the cap holds nothing" || fail "15 no gate"
+
+# 16: the cause reaches the restore
+reset; run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 >/dev/null
+c1="$(grep '^c-701 ' "$T/causes")"
+reset; stuck %12 999999702 'Login expired · Please run /login'; run DRY_RUN=0 >/dev/null; c2="$(grep '^c-702 ' "$T/causes")"
+[[ "$c1" == "c-701 the Auth Replicator, which resumed every claude seat of the box after a login renewal" \
+  && "$c2" == "c-702 the Auth Replicator's resume of this seat, stuck on the login screen" ]] \
+  && pass "16 the restore gets the real cause: a renewal, or the seat stuck on the login screen" || fail "16 cause '$c1' '$c2'"
 
 echo "=== spl-auth-replica-resume${RESUME_RED:+ (RED control $RESUME_RED)}: $fails failure(s) ==="
 ((fails == 0))

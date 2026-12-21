@@ -68,11 +68,21 @@
 #  12. a resume that did not run (SPL-8361): exit 75 through the checker or
 #      the shell = pending, retried by each next tick (skipped or failed
 #      fetch too) until one ran; RESUME-DONE 0 and 1 are done
+#      12j (SPL-8862): 76 (a seat left until its gate ends) is pending too,
+#      with no WARN
 #   11h-k (SPL-8374): changed= compares the renewal-blind id: the same login
 #      with or without refreshToken (+ refreshTokenExpiresAt) is changed=no,
 #      no checker; a later expiry is changed=yes; the helper's ident op;
 #      11l: jq failing = ident exits 1 (named), the replicator falls back to
 #      the file sha (R7 c-339 W1).
+#   11q-s (SPL-8862): the same login file with and without accountUuid and
+#      organizationUuid (in claudeAiOauth or at the top) has one ident and is
+#      changed=no, no checker, no sweep (deb 2026-12-20T23:55Z: a cred-sync
+#      push added both keys and all 15 seats restarted); the ident ignores
+#      every key but the access token and expiresAt; a renewal (a later
+#      expiry with a new access token) is still changed=yes. AR_RED=sameexp
+#      replays "no same-expiry rule" (11a and 11s fail); origin/master's
+#      ident fails 11q and 11r.
 #   11m-p (SPL-8436): box.env <cnf login_renew.box_env_key>=0 (a box that does
 #      not renew) installs the login without refreshToken/refreshTokenExpiresAt,
 #      changed=no; =1 or no key (cnf default) keeps both; a bad value = FATAL,
@@ -339,6 +349,7 @@ printf '#!/usr/bin/env bash\necho "resume changed=$AUTH_REPLICA_CHANGED dry=$DRY
 chmod +x "$T/checker" "$T/resume"
 r11() { : >"$T/ar.log"; local sn=do_spl_auth_replicator
   [[ "${AR_RED:-}" == noalways ]] && sn='cs0() { CRED_ALWAYS=0 do_spl_agent_cred_sync; }; AUTH_REPLICA_SYNC_CMD=cs0 do_spl_auth_replicator'
+  [[ "${AR_RED:-}" == sameexp ]] && sn='_ar_same_expiry() { return 1; }; do_spl_auth_replicator'
   SNIPPET="$sn" in_orc "${common[@]}" AUTH_REPLICA_CRED_CMD="$T/cred" CRED_HOME="$HH" CRED_AGENT_HOME="$HH" CRED_SUDO= CRED_SYNC_CNF="$CNF" FETCH_HOME="$SH" \
     AUTH_REPLICA_CHECKER_CMD="$T/checker" AUTH_REPLICA_RESUME_CMD="$T/resume" AUTH_REPLICA_FORCE=1 DRY_RUN=0 "$@" 2>&1; }
 alog() { paste -sd, "$T/ar.log"; }
@@ -346,8 +357,8 @@ alog() { paste -sd, "$T/ar.log"; }
 reset; rm -f "$T/checker.fail"; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1900000000000 u-1
 printf '{"claudeAiOauth":{"accessToken":"%s-other","expiresAt":1900000000000}}\n' "$SECRET" >"$HH/.claude/.credentials.json"
 o="$(r11)"; rc=$?; ALL+="$o"
-[[ $rc == 0 && "$o" == *"of the same expiry"*"proof is ok"* && "$o" == *"changed=yes"* && "$(alog)" == checker ]] && cmp -s "$SH/.claude/.credentials.json" "$HH/.claude/.credentials.json" \
-  && pass "11a the same expiry, other bytes: copied, proof ok, changed=yes, ONE checker claude, no shell resume" || { fail "11a equal expiry rc=$rc log=$(alog)"; echo "$o"; }
+[[ $rc == 0 && "$o" == *"of the same expiry"*"proof is ok"* && "$o" == *"the same expiry as the one before"*"no sweep of healthy seats"* && "$o" == *"changed=no"* && "$(alog)" == "resume changed=0 dry=0" ]] && cmp -s "$SH/.claude/.credentials.json" "$HH/.claude/.credentials.json" \
+  && pass "11a the same expiry, other bytes: copied, proof ok, changed=no (SPL-8862: no renewal, no sweep), the shell resume for stuck seats only" || { fail "11a equal expiry rc=$rc log=$(alog)"; echo "$o"; }
 # 11b older
 reset; mkclaude "$SH" 1800000000000 u-1; mkclaude "$HH" 1900000000000 u-1; cp "$HH/.claude/.credentials.json" "$T/before"
 o="$(r11)"; rc=$?; ALL+="$o"
@@ -438,6 +449,15 @@ wait_event 60 test -f "$T/hung"; kill -TERM -- "-$pg"; wait "$pg" 2>/dev/null; r
 p1="$(cat "$PEND" 2>/dev/null)"; o="$(t12)"; ALL+="$o"
 [[ "$p1" =~ ^[0-9]+$ && "$o" == *"skip: the last fetch was"*"pending since"* && "$(alog)" == "resume changed=1 dry=0" && "$(cat "$T/since")" == "$p1" && ! -e "$PEND" ]] \
   && pass "12i the first try killed by the cron: pending, the next tick runs it" || { fail "12i killed first try pending=$p1 log=$(alog)"; cat "$T/out12i"; echo "$o"; }
+# 12j (SPL-8862): 76 = the resume ran but left a seat whose gate runs: pending,
+# no WARN; the next tick retries with the mark's epoch (seats resumed since stay)
+new12; echo 76 >"$T/checker.rc"; o1="$(r11)"; l1="$(alog)"; p1="$(cat "$PEND" 2>/dev/null)"
+new12; touch "$T/checker.fail"; echo 76 >"$T/resume.rc"; o2="$(r11)"; l2="$(alog)"; p2="$(cat "$PEND" 2>/dev/null)"; rm -f "$T/checker.fail" "$T/resume.rc"
+o3="$(t12)"; l3="$(alog)"; ALL+="$o1$o2$o3"
+[[ "$l1" == checker && "$p1" =~ ^[0-9]+$ && "$o1" == *"a seat's own gate runs: it is left until the gate ends"* && "$o1" != *WARN* \
+  && "$l2" == "checker,resume changed=1 dry=0" && "$p2" =~ ^[0-9]+$ && "$o2" != *"WARN the resume exited"* \
+  && "$l3" == "resume changed=1 dry=0" && "$(cat "$T/since")" == "$p2" && ! -e "$PEND" ]] \
+  && pass "12j a resume that left a gated seat (76): pending, no WARN, the next tick resumes it" || { fail "12j 76 log=$l1/$l2/$l3 pending=$p1/$p2"; echo "$o1"; echo "$o2"; echo "$o3"; }
 rm -f "$T/checker.rc" "$T/resume.rc" "$T/checker.fail"
 # 11h (SPL-8374): one login in two byte forms - the hub copy with the renewal
 # token, the box's without it (a box where only another one renews strips it).
@@ -466,6 +486,31 @@ jq -c '.claudeAiOauth.expiresAt = 1900000000001' "$HH/.claude/.credentials.json"
 rm -f "$HH/.claude/.credentials.json"; i5="$(idof)"
 [[ "$i1" =~ ^[0-9a-f]{12}\ 1900000000000$ && "$i1" == "$i2" && "$i3" != "$i2" && "$i4" != "$i3" && "$i4" == *" 1900000000001" && "$i5" == none ]] \
   && pass "11k ident: the renewal token does not change the id, the access token and the expiry do, no file = none" || fail "11k ident '$i1' '$i2' '$i3' '$i4' '$i5'"
+
+# 11q-s (SPL-8862): two metadata keys a direct cred-sync push adds
+meta() { jq -c --arg w "$2" '
+  if $w == "top" then . + {accountUuid: "11111111-aaaa", organizationUuid: "22222222-bbbb"}
+  else .claudeAiOauth += {accountUuid: "11111111-aaaa", organizationUuid: "22222222-bbbb"} end' "$1" >"$1.t" && mv "$1.t" "$1" && chmod 600 "$1"; }
+bad=0
+for w in oauth top; do
+  reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1900000000000 u-1; meta "$HH/.claude/.credentials.json" "$w"
+  o="$(r11)"; rc=$?; ALL+="$o"
+  [[ $rc == 0 && "$o" == *"changed=no"* && "$(alog)" == "resume changed=0 dry=0" ]] || { bad=1; echo "  $w (keys before, none after) rc=$rc log=$(alog)"; echo "$o"; }
+  reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1900000000000 u-1; meta "$SH/.claude/.credentials.json" "$w"
+  o="$(r11)"; rc=$?; ALL+="$o"
+  [[ $rc == 0 && "$o" == *"changed=no"* && "$o" == *"(id "*" -> "* && "$(alog)" == "resume changed=0 dry=0" ]] || { bad=1; echo "  $w (none before, keys after) rc=$rc log=$(alog)"; echo "$o"; }
+done
+((bad == 0)) && pass "11q the same login with and without accountUuid + organizationUuid: changed=no, no checker, no sweep" || fail "11q metadata keys"
+reset; mkclaude "$HH" 1900000000000 u-1; i1="$(idof)"; meta "$HH/.claude/.credentials.json" oauth; i2="$(idof)"; meta "$HH/.claude/.credentials.json" top; i3="$(idof)"
+jq -c '.claudeAiOauth.scopes = ["a","b"] | .claudeAiOauth.subscriptionType = "max"' "$HH/.claude/.credentials.json" >"$T/c" && cp "$T/c" "$HH/.claude/.credentials.json"; i4="$(idof)"
+[[ "$i1" =~ ^[0-9a-f]{12}\ 1900000000000$ && "$i2" == "$i1" && "$i3" == "$i1" && "$i4" == "$i1" ]] \
+  && pass "11r ident: only the access token and expiresAt count, no metadata key (accountUuid, organizationUuid, scopes, subscriptionType)" || fail "11r ident '$i1' '$i2' '$i3' '$i4'"
+# 11s: the same expiry with a new access token (the ident moves): installed, no sweep; a renewal still sweeps
+reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1900000000000 u-1
+jq -c '.claudeAiOauth.accessToken += "-new"' "$SH/.claude/.credentials.json" >"$T/c" && cp "$T/c" "$SH/.claude/.credentials.json"
+o="$(r11)"; rc=$?; ALL+="$o"
+[[ $rc == 0 && "$o" == *"no sweep of healthy seats"* && "$o" == *"changed=no"* && "$(alog)" == "resume changed=0 dry=0" ]] \
+  && pass "11s the same expiry, a new access token: installed, changed=no, no sweep" || { fail "11s same expiry rc=$rc log=$(alog)"; echo "$o"; }
 
 # 11l (R7 c-339 W1): jq missing or failing for the helper. ident: a named
 # error and exit 1, never "none"; the replicator then compares the file sha,

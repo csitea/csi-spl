@@ -9,10 +9,11 @@
 #   agent-login-cred.sh ident   claude only: "<id12> <expiresAt ms>", "none" (no
 #                               or an empty file); a file it cannot read as JSON
 #                               (jq missing or failing) = a line on stderr, exit 1;
-#                               id12 = sha256 of the login's sorted JSON without
-#                               the renewal token (refreshToken and
-#                               refreshTokenExpiresAt): the same login with or
-#                               without it has one id (SPL-8374)
+#                               id12 = sha256 of what decides a renewal, the
+#                               access token and expiresAt, nothing else: the
+#                               same login with or without the renewal token
+#                               (SPL-8374) or a metadata key (accountUuid,
+#                               organizationUuid, scopes, ...) has one id (SPL-8862)
 #   agent-login-cred.sh probe   "<ok|expired|limited|unknown> <one short line>"
 #   agent-login-cred.sh get     the credential on stdout (only ever into a pipe)
 #   agent-login-cred.sh put     the credential from stdin: checked, the old one
@@ -208,17 +209,20 @@ lc_stat() {
   printf '%s %s %s\n' "$sha" "$exp" "$mt"
 }
 
-# lc_ident: the renewal-blind id of the claude login (SPL-8374): a box that
-# strips the renewal token (only one box renews) and the hub copy that
-# carries it are the same login; any other field (access token, expiry,
-# account) changes the id.
+# lc_ident: the renewal-blind id of the claude login: the sha of what
+# decides a renewal, [access token, expiresAt], and nothing else. A box that
+# strips the renewal token (only one box renews, SPL-8374) and the hub copy
+# that carries it are the same login; so are two copies that differ only in
+# a metadata key (SPL-8862: a direct cred-sync push added accountUuid and
+# organizationUuid, the id moved, and every healthy seat of the box was
+# restarted). A new access token or another expiry changes the id.
 lc_ident() {
   local j id exp
   lc_as test -s "$LC_FILE" || { echo none; return 0; }
-  j="$(lc_as jq -S -c 'del(.claudeAiOauth.refreshToken, .claudeAiOauth.refreshTokenExpiresAt)' "$LC_FILE" 2>/dev/null)" && [[ -n "$j" ]] ||
+  j="$(lc_as jq -c '{t: (.claudeAiOauth.accessToken // ""), expiresAt: (.claudeAiOauth.expiresAt // 0)}' "$LC_FILE" 2>/dev/null)" && [[ -n "$j" ]] ||
     { echo "ident: the login file cannot be read as JSON (jq missing or failing)" >&2; return 1; }
   id="$(printf '%s' "$j" | sha256sum | cut -c1-12)"
-  exp="$(jq -r '.claudeAiOauth.expiresAt // 0' <<<"$j" 2>/dev/null)"
+  exp="$(jq -r '.expiresAt' <<<"$j" 2>/dev/null)"
   [[ "$exp" =~ ^[0-9]+$ ]] || exp=0
   printf '%s %s\n' "$id" "$exp"
 }

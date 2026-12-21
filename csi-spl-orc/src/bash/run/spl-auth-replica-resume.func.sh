@@ -12,6 +12,13 @@
 # @description   screen, by do_spl_agent_login_check's two signals (the pane
 # @description   footer AND the transcript's last answer an API error), so an
 # @description   unchanged login with healthy seats restarts nothing.
+# @description A seat whose own gate runs (SPL-8862: a pre-push or push gate,
+# @description a module suite or the review-ready self-check under its claude,
+# @description or a gate ticket or slot naming it in the box's gate slot dir)
+# @description is left until the gate ends, for at most cnf
+# @description env.prepush.rotate_defer_max_s (14400 s) of it; after a renewal
+# @description the run then exits 76, so the replicator keeps the resume
+# @description pending and a later tick resumes that seat.
 # @description Each one, one at a time: left alone while it cools down (this
 # @description check or login-check restored it, or its claude started, under
 # @description cnf env.box.login_check.cooldown_min ago); not stopped when the
@@ -20,7 +27,10 @@
 # @description left alone; else its pane and ITS OWN claude pid are stopped and
 # @description do_spl_agent_identity_restore resumes ITS OWN session (--resume
 # @description <sid>, its worktree, its tmux window, the launcher's flags, as
-# @description the agent user). Then the seat must reach its input box in the
+# @description the agent user), its restore note naming the real cause: the
+# @description Auth Replicator's resume after a login renewal, or of a seat
+# @description stuck on the login or limit screen (IDENTITY_RESTORE_CAUSE).
+# @description Then the seat must reach its input box in the
 # @description pane the restore names (start-check.inc.sh, AUTH_REPLICA_READY_WAIT
 # @description s): Claude's "This session belongs to another account" dialog
 # @description is answered in code with "Continue, and don't ask again" ONLY
@@ -46,9 +56,10 @@
 # @description directory, the lock file, a library, a bad parameter or cnf value):
 # @description exit 75, its own code for "did NOT run, nothing restarted, try
 # @description again" (SPL-8361), with what has the lock open when this user
-# @description can read it. Exit 0 = it ran, 1 = it ran and a seat failed.
+# @description can read it. Exit 0 = it ran, 1 = it ran and a seat failed,
+# @description 76 = it ran after a renewal and left a seat whose gate runs.
 # @description Last line: "auth-replica-resume@<tag>: changed=.. seats=..
-# @description stuck=.. stopped=.. restored=.. failed=.. parked=..". Dry run unless DRY_RUN=0.
+# @description stuck=.. stopped=.. restored=.. failed=.. parked=.. gated=..". Dry run unless DRY_RUN=0.
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param AUTH_REPLICA_CHANGED (optional) - 1: the login's bytes changed, every running claude seat is restarted; default 0, the stuck ones only
 # @param AUTH_REPLICA_SINCE (optional) - epoch; with AUTH_REPLICA_CHANGED=1 a seat restarted or started at or after it already runs on the new login and is left alone (a retry goes on where the last one stopped)
@@ -59,6 +70,8 @@
 # @param AUTH_REPLICA_CNF (optional) - the cnf that holds trusted_accounts, default <checkout>/<org>-<app>-cnf/<org>-<app>/all.env.yaml
 # @param LOGIN_SEND (optional, tests) - stands in for spool-send.sh
 # @param LOGIN_STOP_WAIT (optional) - s a stopped claude gets before KILL, default 15
+# @param AUTH_REPLICA_GATE_SLOT_DIR (optional) - the box's gate slot dir, default SPL_GATE_SLOT_DIR, else /var/tmp/csi-spl-gate-slots
+# @param AUTH_REPLICA_GATE_MAX_AGE (optional) - s a seat's gate holds its resume, default cnf env.prepush.rotate_defer_max_s, else 14400
 # @param LOGIN_STATE_DIR (optional) - login-check's state dir (its lock and cool-down marks), default <SPL_VAR_APP_DIR>/agent-login-check
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
 # @example ./run -a do_spl_auth_replica_resume
@@ -86,15 +99,17 @@ do_spl_auth_replica_resume() {
   { exec 8>>"$LC_STATE/tick.lock"; } 2>/dev/null || { _arr_norun "cannot open $LC_STATE/tick.lock"; return; }
   flock -w "$lw" 8 || { exec 8>&-; _arr_norun "another tick holds $LC_STATE/tick.lock after a wait of $lw s ($(_arr_holder "$LC_STATE/tick.lock"))"; return; }
   [[ -n "${SPOOL_AGENT_USER:-}" ]] || SPOOL_AGENT_USER="$(SPOOL_AGENT_USER=''; _spool_box_env_load; printf '%s' "${SPOOL_AGENT_USER:-}")"
-  LC_NOTE=(); LC_WARN=(); LC_STOPPED=0; LC_RESTORED=0; LC_FAILED=0; ARR_DONE=" "; ARR_PARKED=0; ARR_ONCE=""
+  LC_NOTE=(); LC_WARN=(); LC_STOPPED=0; LC_RESTORED=0; LC_FAILED=0; ARR_DONE=" "; ARR_PARKED=0; ARR_ONCE=""; ARR_GATED=0
   seats="$(_lc_agents)"; stuck="$(_lc_scan)"
   if [[ "$changed" == 1 ]]; then todo="$(awk 'NF >= 3 { print $1, $2, $3, "changed" }' <<<"$seats")"; else todo="$stuck"; fi
   [[ -n "$todo" ]] && _arr_each "$todo" "$wait"
   _arr_parked "$seats"
   local n; for n in "${LC_NOTE[@]}" "${LC_WARN[@]}"; do echo "  $n"; done
-  echo "auth-replica-resume@${LC_TAG:-box}: changed=$changed seats=$(grep -c . <<<"$seats") stuck=$(grep -c . <<<"$stuck") stopped=$LC_STOPPED restored=$LC_RESTORED failed=$LC_FAILED parked=$ARR_PARKED$([[ "$dry" == 1 ]] && echo ' (DRY_RUN)')"
+  echo "auth-replica-resume@${LC_TAG:-box}: changed=$changed seats=$(grep -c . <<<"$seats") stuck=$(grep -c . <<<"$stuck") stopped=$LC_STOPPED restored=$LC_RESTORED failed=$LC_FAILED parked=$ARR_PARKED gated=$ARR_GATED$([[ "$dry" == 1 ]] && echo ' (DRY_RUN)')"
   exec 8>&-
-  ((LC_FAILED == 0))
+  ((LC_FAILED == 0)) || return 1
+  [[ "$changed" == 1 && "$dry" == 0 && "$ARR_GATED" -gt 0 ]] && return 76
+  return 0
 }
 
 # _arr_norun <why>: the action stopped before the first seat. Exit 75, never
@@ -124,6 +139,7 @@ _arr_each() {
     [[ -n "$pane" ]] || continue
     if w="$(_lc_cooling "$id" "$pid")"; then LC_NOTE+=("$id left alone: $w"); continue; fi
     if [[ "$why" == changed ]] && w="$(_arr_since "$id" "$pid")"; then LC_NOTE+=("$id left alone: $w"); continue; fi
+    if w="$(_arr_gate "$id" "$pid")"; then ARR_GATED=$((ARR_GATED + 1)); LC_NOTE+=("$id left alone until its gate ends: $w"); continue; fi
     if ! w="$(_lc_restorable "$id")"; then LC_WARN+=("$id ($why) cannot be restored: $w; not stopped"); continue; fi
     if [[ "$LC_DRY" == 1 ]]; then LC_NOTE+=("PLAN stop $id (pane $pane, pid $pid, $why) and resume its own session"); continue; fi
     if [[ "$why" != changed ]] && ! _lc_stuck_now "$pid" "$pane" >/dev/null; then
@@ -131,9 +147,92 @@ _arr_each() {
       else LC_NOTE+=("$id recovered before the stop; left alone"); continue; fi
     elif _lc_stop "$id" "$pid" "$pane" "$wait"; then LC_STOPPED=$((LC_STOPPED + 1))
     else LC_FAILED=$((LC_FAILED + 1)); LC_NOTE+=("FAILED to stop $id (pid $pid)"); continue; fi
-    _arr_restore "$id"
+    _arr_restore "$id" "$why"
     date +%s >"$LC_STATE/restored.$id" 2>/dev/null || true
   done <<<"$1"
+}
+
+# _arr_cause <why>: the cause the seat's restore note names (SPL-8862),
+# never "the box tmux server restarted": why changed = a renewal, login or
+# limit = the seat was stuck on that screen.
+_arr_cause() {
+  if [[ "$1" == changed ]]; then echo "the Auth Replicator, which resumed every claude seat of the box after a login renewal"
+  else echo "the Auth Replicator's resume of this seat, stuck on the $1 screen"; fi
+}
+
+# _arr_gate <id> <pid>: why the seat's own gate runs, exit 0; exit 1 when
+# none runs (SPL-8862: c-703's ~70 min land gate and c-710's gate died with
+# the sweep at 00:00Z 2026-12-21). A gate = a process under its claude whose
+# command line matches spl_wd_gate_re (the pre-push gate, a push, a module
+# suite, the review-ready self-check), or a live gate ticket or slot naming
+# it in the box's gate slot dir (do_spl_push_master's worker runs out of
+# that tree; the rows as the lane rotation reads them, SPL-7829). One older
+# than AUTH_REPLICA_GATE_MAX_AGE (cnf env.prepush.rotate_defer_max_s, 14400
+# s) holds nothing, so a hung gate cannot keep a seat on an old login.
+_arr_gate() {
+  local dir="${AUTH_REPLICA_GATE_SLOT_DIR:-${SPL_GATE_SLOT_DIR:-/var/tmp/csi-spl-gate-slots}}" cap f gp st a b c rest who age m
+  cap="${AUTH_REPLICA_GATE_MAX_AGE:-$(_arr_gate_cap)}"; [[ "$cap" =~ ^[0-9]+$ ]] || cap=14400
+  for f in "$dir"/q-[0-9]* "$dir"/slot-*.who; do
+    [[ -f "$f" ]] || continue
+    read -r gp st a b c rest <"$f" 2>/dev/null || true
+    [[ "$gp" =~ ^[1-9][0-9]*$ && -n "$st" && "$(_arr_pstart "$gp")" == "$st" ]] || continue
+    if [[ "${f##*/}" == q-* ]]; then who="$a" rest="$b${c:+ $c}${rest:+ $rest}"; else who="$b"; fi
+    [[ "$who" == - ]] && who="${rest##* }"
+    [[ "$who" == "$1" ]] || continue
+    age="$(_arr_page "$gp")"; [[ "$age" =~ ^[0-9]+$ ]] && ((age < cap)) || continue
+    echo "gate ${f##*/} (pid $gp, $((age / 60)) min)"; return 0
+  done
+  [[ "$2" =~ ^[1-9][0-9]*$ ]] || return 1
+  while read -r gp m; do
+    age="$(_arr_page "$gp")"; [[ "$age" =~ ^[0-9]+$ ]] && ((age < cap)) || continue
+    echo "pid $gp runs '$(cut -c1-80 <<<"$m")' ($((age / 60)) min)"; return 0
+  done < <(_arr_gate_kids "$2")
+  return 1
+}
+
+# _arr_gate_kids <pid>: "<pid> <command line>" of each descendant of pid
+# whose command line matches spl_wd_gate_re; a match's own subtree is not
+# searched.
+_arr_gate_kids() {
+  local root="${AUTH_REPLICA_PROC_ROOT:-/proc}" re p d pp cl
+  declare -F spl_wd_gate_re >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-gate-re.func.sh"
+  re="$(spl_wd_gate_re)"
+  local -A kids=()
+  while read -r d pp; do [[ "$pp" =~ ^[0-9]+$ ]] && kids[$pp]+=" $d"; done < <(
+    find "$root" -maxdepth 2 -path "$root/[0-9]*/stat" -print0 2>/dev/null | { xargs -0 -r cat 2>/dev/null || true; } |
+      awk '/^[0-9]+ \(/ {p = $1; sub(/^.*\) /, ""); print p, $2}')
+  local -a q=("$1")
+  while ((${#q[@]})); do
+    p="${q[0]}"; q=("${q[@]:1}")
+    for d in ${kids[$p]:-}; do
+      cl="$(tr '\0\n\r' '   ' 2>/dev/null <"$root/$d/cmdline" || true)"
+      if grep -qE -- "$re" <<<"$cl"; then echo "$d $cl"; continue; fi
+      q+=("$d")
+    done
+  done
+}
+
+# _arr_pstart <pid>: its start in clock ticks since boot (field 22 of stat),
+# as gate-slot.func.sh writes it; empty when it is gone.
+_arr_pstart() { awk '{sub(/^.*\) /, ""); print $20}' "${AUTH_REPLICA_PROC_ROOT:-/proc}/$1/stat" 2>/dev/null || true; }
+
+# _arr_page <pid>: its age in seconds; empty when it is gone.
+_arr_page() {
+  local st up
+  st="$(_arr_pstart "$1")"; [[ "$st" =~ ^[0-9]+$ ]] || return 0
+  up="$(awk '{print int($1)}' /proc/uptime)"
+  echo $((up - st / $(getconf CLK_TCK)))
+}
+
+# _arr_gate_cap: cnf env.prepush.rotate_defer_max_s (the lane rotation's cap
+# on a gate's hold), else 14400.
+_arr_gate_cap() {
+  local cnf="${AUTH_REPLICA_CNF:-}" v=""
+  if [[ -z "$cnf" && "$(basename "${PROJ_PATH:-}")" =~ ^([a-z]+-[a-z]+)-orc$ ]]; then
+    cnf="$APP_PATH/${BASH_REMATCH[1]}-cnf/${BASH_REMATCH[1]}/all.env.yaml"
+  fi
+  v="$(yq -r '.env.prepush.rotate_defer_max_s // ""' "$cnf" 2>/dev/null)"
+  [[ "$v" =~ ^[0-9]+$ ]] && echo "$v" || echo 14400
 }
 
 # _arr_since <id> <pid>: why the seat already runs on the new login, when it
@@ -147,15 +246,16 @@ _arr_since() {
   [[ "$age" =~ ^[0-9]+$ ]] && (($(date +%s) - age >= since)) && echo "its claude started after the new login"
 }
 
-# _arr_restore <id>: do_spl_agent_identity_restore of ONE seat (its own
+# _arr_restore <id> [why]: do_spl_agent_identity_restore of ONE seat, its
+# restore note naming the cause (why: changed, login or limit) (its own
 # session, LOGIN_RESTORE_CMD in the tests), then the seat must reach its
 # input box (_arr_ready) in the pane the restore names ("STARTED <id>: ...
 # [%N]"). Not started, or no pane named = failed.
 _arr_restore() {
-  local id="$1" out rc pane
-  ARR_DONE+="$id "
-  if [[ -n "${LOGIN_RESTORE_CMD:-}" ]]; then out="$(IDENTITY_RESTORE_IDS="$id" DRY_RUN=0 bash -c "$LOGIN_RESTORE_CMD" 2>&1)"; rc=$?
-  else out="$(IDENTITY_RESTORE_IDS="$id" DRY_RUN=0 IDENTITY_RESTORE_PAUSE="${LOGIN_RESTORE_PAUSE:-3}" do_spl_agent_identity_restore 2>&1)"; rc=$?; fi
+  local id="$1" out rc pane cause
+  ARR_DONE+="$id "; cause="$(_arr_cause "${2:-changed}")"
+  if [[ -n "${LOGIN_RESTORE_CMD:-}" ]]; then out="$(IDENTITY_RESTORE_IDS="$id" IDENTITY_RESTORE_CAUSE="$cause" DRY_RUN=0 bash -c "$LOGIN_RESTORE_CMD" 2>&1)"; rc=$?
+  else out="$(IDENTITY_RESTORE_IDS="$id" IDENTITY_RESTORE_CAUSE="$cause" DRY_RUN=0 IDENTITY_RESTORE_PAUSE="${LOGIN_RESTORE_PAUSE:-3}" do_spl_agent_identity_restore 2>&1)"; rc=$?; fi
   printf '%s\n' "$out" | sed 's/^/  restore: /'
   pane="$(sed -n "s/^STARTED $id: .*\[\(%[0-9][0-9]*\)\].*/\1/p" <<<"$out" | tail -n 1)"
   if ((rc != 0)) || [[ -z "$pane" ]]; then

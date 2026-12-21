@@ -38,6 +38,9 @@
 #                       seat's record <spool root>/<id>/lifetime/launch/extra-flags,
 #                       which its spawn wrote (claude: --mcp-config <file>, SPL-7686)
 #   RESTORE_UMASK       the CLI's umask, passed as spool-harness --umask (qwen: 077)
+#   RESTORE_CAUSE       what stopped the session, for a brief-mode kick (SPL-8862:
+#                       the Auth Replicator's or login-check's restart); unset =
+#                       the box tmux server restarted, the kick byte-identical
 #   RESTORE_NOBRIEF_CLAUSE the brief sentence of a brief-mode kick given no
 #                       brief file (mistral: re-read the session's first message)
 #
@@ -87,7 +90,14 @@ _rs_kick() {  # TITLE RUNDIR BRANCH BRIEF
     elif [ "$gd" = "$cd" ]; then case "$branch" in ""|HEAD|master|main) kind=neutral ;; esac
     fi
   fi
-  if [ "$kind" = worker ]; then
+  if [ -n "${RESTORE_CAUSE:-}" ]; then
+    # SPL-8862: the real cause, never "the tmux server restarted" when it did not
+    if [ "$kind" = worker ]; then
+      printf '%s' "SESSION RESTORED: this session was stopped mid-flight by ${RESTORE_CAUSE} (the box tmux server did NOT restart), and has just been resumed in the same worktree (${rundir}, branch ${branch}). Before doing anything else, re-establish ground truth: run git status and git log --oneline -12 here, and re-check any file you were in the middle of editing; if you had started a gate or test run, it was cut: run it again. ${clause}Then read your spool inbox (spool recv). Then state a 3-line status (what is committed, what is still open, next step) and continue the work from there, all the way through the integration and closing steps you were originally given. Keep working autonomously; do not ask for confirmation to continue."
+    else
+      printf '%s' "SESSION RESTORED: this session was stopped by ${RESTORE_CAUSE} (the box tmux server did NOT restart), and has just been resumed in ${rundir}. This is not an agent worktree, so this restore implies NO git step. Re-check the state you were working with (your spool inbox, anything you were waiting on, the files you last touched), state a 3-line status (what is done, what is open, what you are waiting for), then continue only what was already in progress."
+    fi
+  elif [ "$kind" = worker ]; then
     printf '%s' "SESSION RESTORED: this session was killed mid-flight when the box tmux server restarted, and has just been resumed in the same worktree (${rundir}, branch ${branch}). Before doing anything else, re-establish ground truth, because your last in-context belief about the tree may be one step ahead of what actually landed on disk: run git status and git log --oneline -12 here, and re-check any file you were in the middle of editing. ${clause}Then read your spool inbox (spool recv). Then state a 3-line status (what is committed, what is still open, next step) and continue the work from there, all the way through the integration and closing steps you were originally given: rebase onto the trunk, re-run the module tests, fast-forward push, leak-gate the commit identity, then tear down this worktree. Keep working autonomously; do not ask for confirmation to continue."
   else
     printf '%s' "SESSION RESTORED: this session was killed when the box tmux server restarted, and has just been resumed in ${rundir}. This is not an agent worktree, so this restore implies NO git step: no rebase, no push, no worktree teardown. Before acting, re-check the state you were working with (your spool inbox, anything you were waiting on, the files you last touched) because your last in-context belief may be ahead of what actually happened. State a 3-line status (what is done, what is open, what you are waiting for), then continue only what was already in progress."

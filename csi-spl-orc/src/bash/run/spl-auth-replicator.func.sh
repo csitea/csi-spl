@@ -42,10 +42,13 @@
 # @description logs one line and exits 0. One line per real run: "login
 # @description <sha12 before> -> <sha12 after>, expires <UTC>, changed=yes|no".
 # @description changed compares the login's renewal-blind id (agent-login-cred.sh
-# @description ident: the sorted JSON without refreshToken and
-# @description refreshTokenExpiresAt), never the file sha (SPL-8374: a box that
-# @description strips the renewal token and the hub copy that carries it are
-# @description one login; counted as a change, every seat restarted each run).
+# @description ident: the sha of the access token and expiresAt only), never
+# @description the file sha (SPL-8374: a box that strips the renewal token and
+# @description the hub copy that carries it are one login; counted as a
+# @description change, every seat restarted each run; SPL-8862: nor does a
+# @description metadata key such as accountUuid or organizationUuid count).
+# @description A login installed with the same expiry as the one before is
+# @description changed=no whatever its id (SPL-8862): no renewal, no sweep.
 # @description On a box whose box.env says it does not renew the login (cnf
 # @description login_renew.box_env_key, SPOOL_LOGIN_RENEW=0; unset = cnf
 # @description login_renew.default, 1) the fetched login loses refreshToken and
@@ -64,7 +67,8 @@
 # @description a spent limit still heals). changed=no runs the shell action
 # @description alone: only seats stuck on the login or limit screen restart.
 # @description A resume after a renewal is done only when it ran to its end
-# @description (exit 0 or 1, SPL-8361). <state>/resume.pending, the epoch of
+# @description (exit 0 or 1, SPL-8361; 76 = it ran but left a seat whose own
+# @description gate runs, SPL-8862: still pending, so a later tick resumes it). <state>/resume.pending, the epoch of
 # @description the try, is written BEFORE the first try and removed only by
 # @description such an end; any other end (75: the tick lock still held or not
 # @description openable; another checker running; the tick killed) keeps it, and every later
@@ -116,7 +120,7 @@ _ar_run() {
 # _ar_tick: one tick, the fetch to the resume. AR_TRIED=1 = the resume after
 # a renewal was tried in it.
 _ar_tick() {
-  local dry="${DRY_RUN:-1}" here st every last now d out rc fsha user before after aexp bid aid ch sw go tr
+  local dry="${DRY_RUN:-1}" here st every last now d out rc fsha user before bexp after aexp bid aid ch sw go tr
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   user="$(spl_auth_replica_agent_user 2>&1)" || { _ar_say "$user"; return 2; }
   here="$(spl_box_key SPOOL_BOX_TAG)"
@@ -135,7 +139,7 @@ _ar_tick() {
   if ((rc != 0)); then rm -rf -- "$d"; _ar_refused "$out" "$now" "$st" "$dry"; return; fi
   _ar_say "fetched $(jq -r '"\(.account_label) expires \(.expires_at), published \(.published_at)"' <<<"$out" 2>/dev/null)"
   _ar_strip_renewal "$d" || { rm -rf -- "$d"; return 1; }
-  before="$(spl_auth_replica_cred "$user" stat 2>/dev/null | cut -d' ' -f1)"; bid="$(_ar_ident "$user")"
+  read -r before bexp _ < <(spl_auth_replica_cred "$user" stat 2>/dev/null); bid="$(_ar_ident "$user")"
   fsha="$(sha256sum "$d/$(spl_auth_replica_files files | sed -n 1p)" 2>/dev/null | cut -c1-12)"
   sw="$(_arn_switch "$st" "$user" "$out" "$dry")"
   go=""; tr=""; ((sw)) && { go="$(_ar_go)"; tr="$(_ar_trusted)"; }
@@ -155,9 +159,20 @@ _ar_tick() {
     _ar_say "WARN the login's id cannot be read (jq missing or failing): changed= falls back to the file sha"
     ch=no; [[ "${before:-none}" != "${after:-none}" ]] && ch=yes
   fi
+  [[ "$ch" == yes ]] && _ar_same_expiry "$bexp" "$aexp" && ch=no
   _ar_say "login ${before:-none} -> ${after:-none} (id $bid -> $aid), expires $(_ar_utc "$aexp"), changed=$ch"
   if [[ "$ch" == yes ]]; then _ar_checker "$st" "$user" "$here"; else _ar_resume 0; fi
   return 0
+}
+
+# _ar_same_expiry <expiresAt before> <expiresAt after>: 0 (one line) when
+# both are the same live expiry: no renewal happened, so no sweep of healthy
+# seats (SPL-8862: an id that moved on two metadata keys restarted every seat
+# of a box; the shell resume for stuck seats still runs). A dead login before
+# (expiresAt 0, none or unreadable) is no match: its replacement resumes.
+_ar_same_expiry() {
+  [[ "$1" =~ ^[1-9][0-9]*$ && "$1" == "$2" ]] || return 1
+  _ar_say "the login installed has the same expiry as the one before ($(_ar_utc "$1")): no renewal, no sweep of healthy seats"
 }
 
 # _ar_ident <user>: the login's renewal-blind id (agent-login-cred.sh ident);
@@ -204,15 +219,18 @@ _ar_resume() {
   [[ -n "${AUTH_REPLICA_RESUME_CMD:-}" ]] || declare -F do_spl_auth_replica_resume >/dev/null ||
     source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-auth-replica-resume.func.sh"
   AUTH_REPLICA_CHANGED="$1" AUTH_REPLICA_SINCE="${3:-}" DRY_RUN=0 ${AUTH_REPLICA_RESUME_CMD:-do_spl_auth_replica_resume} 2>&1 | sed 's/^/  /'
-  rc="${PIPESTATUS[0]}"; ((rc == 0)) || _ar_say "WARN the resume exited $rc"
+  rc="${PIPESTATUS[0]}"
+  case "$rc" in 0 | 76) ;; *) _ar_say "WARN the resume exited $rc" ;; esac
   [[ "$1" != 1 ]] || _ar_settle "$2" "$rc" "$3"
   return 0
 }
 
 # _ar_settle <state dir> <rc> <since>: the one owner of <state>/resume.pending.
 # 0 or 1 = the resume ran to its end: the mark goes, unless it is of a later
-# renewal than this try. Anything else = it did not: the mark stays, or is
-# made with <since>, for the next tick.
+# renewal than this try. 76 = it ran, but a seat whose own gate runs was left
+# (SPL-8862): the mark stays, so a later tick resumes that seat once its gate
+# ended. Anything else = it did not: the mark stays, or is made with <since>,
+# for the next tick.
 _ar_settle() {
   local f="$1/resume.pending" at
   at="$(cat "$f" 2>/dev/null)"
@@ -221,6 +239,7 @@ _ar_settle() {
     return 0
   fi
   [[ -n "$at" ]] || { echo "$3" >"$f"; } 2>/dev/null || { _ar_say "WARN cannot write $f: no tick retries the resume"; return 0; }
+  if [[ "$2" == 76 ]]; then _ar_say "a seat's own gate runs: it is left until the gate ends, the next tick resumes it"; return 0; fi
   _ar_say "WARN the resume did not run to its end (exit $2): the next tick tries it again"
 }
 
@@ -240,7 +259,7 @@ _ar_retry() {
 
 # _ar_checker <state dir> <user> <tag>: ONE plain claude after a renewal
 # (owner 3daa84d5). RESUME-DONE 0 or 1 in its answer = the resume ran; 75 =
-# it did not run, pending for the next tick; any other number or no such line
+# it did not run, 76 = a seat waits for its gate, both pending for the next tick; any other number or no such line
 # = the shell resume runs here. Another checker running = skipped, pending.
 # The mark is written first, with this renewal's epoch (an earlier renewal's
 # mark moves to it), so a tick killed during the try (the cron's timeout 240)
@@ -257,7 +276,7 @@ _ar_checker() {
   if ((rc == 0)); then
     case "$n" in
       0 | 1) _ar_say "checker: claude ran the resume, RESUME-DONE $n"; _ar_settle "$1" "$n" "$at"; return 0 ;;
-      75) _ar_settle "$1" 75 "$at"; return 0 ;;
+      75 | 76) _ar_settle "$1" "$n" "$at"; return 0 ;;
     esac
   fi
   _ar_say "WARN checker: the claude did not finish (exit $rc: $(tail -n 1 <<<"$out" | cut -c1-160)); the shell resume runs instead"

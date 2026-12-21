@@ -21,6 +21,9 @@
 #     6. no Class: line -> 0 rows, one hold note, action=lander-failed;
 #        a failed enqueue -> no LANDER row, one hold note
 #     7. REVIEW_GO_LANDER=0 -> nothing at all
+#     9. the brief's step-1 duplicate check, run as written: an issue with
+#        earlier commits on master and a new head -> 0; the head cherry-picked
+#        onto master -> 1; the head itself an ancestor of master -> 1 (SPL-8899)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -181,6 +184,29 @@ if grep -A3 '_spl_review_go_send "$holder"' <<<"$BODY" | grep '|| return $?' >/d
   grep -A3 '_spl_review_go_send "$holder"' <<<"$BODY" | grep 'spl_review_go_lander "$holder" "$mid"' >/dev/null; then
   pass "8. _spl_review_go_one calls the lander after a GO send that returned 0"
 else fail "8. no lander call after the GO send in _spl_review_go_one"; fi
+
+# --- 9. the brief's duplicate check (SPL-8899) -------------------------------------
+# master already holds SPL-77 (the cherry-picked S1 of 4); a NEW head of the issue
+dup_check() { sed -nE '/^1\. /s/.*`([^`]*)` must print 0.*/\1/p' "$1"; }
+reset
+S7=$(branch_of c-222-next g.txt "fix(orc, SPL-77): g"); "${G[@]}" -C "$T/repo" checkout -q master
+run "$S7" review/c-222-next
+BF="$T/s/dispatch/briefs/c003-spl77-land-${S7:0:8}.md"
+CHK=$(dup_check "$BF")
+N=$(cd "$T/repo" && bash -c "$CHK" 2>&1)
+if [[ -n "$CHK" && "$N" == 0 ]]; then
+  pass "9. the brief's duplicate check: an issue with earlier commits on master, a new head -> 0 (go on)"
+else fail "9. new head: check=[$CHK] printed=[$N] brief=$(cat "$BF" 2>/dev/null)"; fi
+"${G[@]}" -C "$T/repo" checkout -q -B picked origin/master
+"${G[@]}" -C "$T/repo" cherry-pick "$S7" >/dev/null && "${G[@]}" -C "$T/repo" push -q origin HEAD:refs/heads/master && "${G[@]}" -C "$T/repo" fetch -q origin
+"${G[@]}" -C "$T/repo" checkout -q master
+N=$(cd "$T/repo" && bash -c "$CHK" 2>&1)
+[[ -n "$CHK" && "$N" == 1 ]] && pass "9. control: the same head cherry-picked onto master -> 1 (STOP)" ||
+  fail "9. picked: check=[$CHK] printed=[$N]"
+"${G[@]}" -C "$T/repo" push -q origin "$S7:refs/heads/ff" && "${G[@]}" -C "$T/repo" fetch -q origin
+N=$(cd "$T/repo" && bash -c "${CHK//origin\/master/origin/ff}" 2>&1)
+[[ -n "$CHK" && "$N" == 1 ]] && pass "9. control: the head itself on master (an ancestor) -> 1 (STOP)" ||
+  fail "9. ancestor: printed=[$N]"
 
 echo "spl-review-go-lander: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

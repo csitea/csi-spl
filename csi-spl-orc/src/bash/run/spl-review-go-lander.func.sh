@@ -136,6 +136,10 @@ _spl_lander_queue() {
 # _spl_lander_brief <author brief> <issue> <task> <author> <abox> <reviewer>
 # <msg> <sha> <branch> <base> <k> <patch-id> <slug> <holder>: the lander
 # brief on stdout, the hand-written lander's pattern (c003-spl8491-land).
+# Step 1's duplicate check asks whether THIS head is on master (an ancestor,
+# or `git cherry`: a commit of base..sha whose patch-id master already has),
+# never the issue key: an issue with earlier commits on master is no
+# duplicate (SPL-8899, c-003 msg 079ee973).
 _spl_lander_brief() {
   local ab="$1" issue="$2" task="$3" sha="$8" branch="$9" base="${10}" k="${11}" pid="${12}" slug="${13}" holder="${14}"
   local f v n="${issue#SPL-}" lt="${3}-land" files abn="$1"
@@ -161,7 +165,7 @@ _spl_lander_brief() {
   printf -- '- CONDITION (the GO for this lander, from %s): land exactly %s or a pure rebase (patch-id %s unchanged, range-diff no change); anything else comes back to the holder.\n' "$holder" "${sha:0:10}" "${pid:0:16}"
   printf -- '- If the land gate refuses on a test OUTSIDE these files that is red on origin/master too: send the holder `BLOCKED BY <test> IN %s, BECAUSE red on origin/master <sha> too` and WAIT; never SPL_PREPUSH_OVERRIDE.\n\n' "$lt"
   printf '## Do\n'
-  printf '1. STEP 0 of your seed. FETCH. `git ls-remote origin refs/heads/%s` must print the head above; if not, STOP and report. `git log origin/master --oneline -600 | grep -c %s` must print 0; if not, STOP and send the holder the sha (one lander per issue: no duplicate land).\n' "$branch" "$issue"
+  printf '1. STEP 0 of your seed. FETCH. `git ls-remote origin refs/heads/%s` must print the head above; if not, STOP and report. `{ git merge-base --is-ancestor %s origin/master && echo on-master; git cherry origin/master %s %s | grep "^-"; } | grep -c .` must print 0; if not, STOP and send the holder the sha (this head, or a commit of the same patch-id, is already on master: no duplicate land).\n' "$branch" "$sha" "$sha" "$base"
   printf '2. Make `review/<your-id>-spl%s-land` from that head and rebase it onto origin/master with the seed identity. A conflict: `git rebase --abort`, STOP, send the holder `BLOCKED BY rebase conflict with <sha> IN %s, BECAUSE <files>`.\n' "$n" "$lt"
   printf '3. Rebase delta: `git diff $(git merge-base origin/master HEAD) HEAD | git patch-id --stable` must give %s, and `git range-diff %s..%s origin/master..HEAD` shows no change. Anything else: push your branch, send the holder the range-diff and WAIT.\n' "$pid" "${base:0:10}" "${sha:0:10}"
   printf '4. Before landing, on your head: `cd csi-spl-iac && ./run -a do_check_dist_hygiene`, `cd csi-spl-iac && ./run -a do_check_pre_push_lint`, and the tests the author brief names.\n'

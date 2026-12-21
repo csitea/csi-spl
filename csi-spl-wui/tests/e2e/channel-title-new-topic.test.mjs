@@ -6,8 +6,9 @@
 //      - the plus is on the title row: its box overlaps the channel name's
 //        line, it starts 12 px (+-3) right of the name's end, and it is above
 //        the filter / sort / select row (row 2), not in it
-//      - it is half the round + of the Issues page (.issues-fab), +-1 px,
-//        round, and its fill is lighter than that +'s
+//      - it is half the 2.5rem round + of the Calendar page (.cal-main__new;
+//        the Issues + is 2rem since SPL-8729), +-1 px, round, and its fill is
+//        lighter than that +'s
 //      - a click opens a dialog the multicast prompt's size (UiDialog md)
 //      - Esc closes it and no topic was created; so does its close cross
 //      - a send creates exactly one new topic in this channel whose first
@@ -33,6 +34,7 @@ const CH_D = 'spl6883-new-topic-desk'
 const CH_P = 'spl6883-new-topic-phone'
 const PLUS = '[data-test=feed-header-new-topic]'
 const DLG = '[data-test=new-topic-dialog]'
+const CAL_NEW = '[data-test=calendar-new]'
 const FIELD = '[data-test=new-topic-composer] textarea'
 const SEND = '[data-test=new-topic-composer] [data-testid=send]'
 
@@ -175,14 +177,15 @@ async function placement(d) {
 }
 
 async function sizeAndColour(d, base, plus) {
-  await d.goto(`${base}/issues`, { waitUntil: 'networkidle2' })
-  await d.waitForSelector('[data-test=issues-new]', { visible: true, timeout: 15000 }).catch(() => {})
-  const fab = await facts(d, '[data-test=issues-new]')
-  ok('D desktop: the Issues page round + is there to compare with', Boolean(fab), fab)
+  const resp = await d.goto(`${base}/calendar`, { waitUntil: 'networkidle2' })
+  if (!resp?.ok()) throw new Error(`/calendar answered ${resp?.status()}`)
+  await d.waitForSelector(CAL_NEW, { visible: true, timeout: 15000 })
+  const fab = await facts(d, CAL_NEW)
+  ok('D desktop: the Calendar page round + is there to compare with', Boolean(fab), fab)
   const half = Boolean(plus && fab && Math.abs(plus.w - fab.w / 2) <= 1 && Math.abs(plus.h - fab.h / 2) <= 1)
-  ok('D desktop: the plus is half the Issues + (w and h, +-1 px)', half, { plus: plus && [plus.w, plus.h], fab: fab && [fab.w, fab.h] })
+  ok('D desktop: the plus is half the Calendar + (w and h, +-1 px)', half, { plus: plus && [plus.w, plus.h], fab: fab && [fab.w, fab.h] })
   ok('D desktop: same round shape (border-radius 50%)', Boolean(plus && /50%|9999|px/.test(plus.radius) && plus.radius === fab?.radius), { plus: plus?.radius, fab: fab?.radius })
-  ok('D desktop: a lighter fill than the Issues +', Boolean(plus && fab && lum(plus.bg) > lum(fab.bg)), { plus: plus?.bg, fab: fab?.bg })
+  ok('D desktop: a lighter fill than the Calendar +', Boolean(plus && fab && lum(plus.bg) > lum(fab.bg)), { plus: plus?.bg, fab: fab?.bg })
 }
 
 async function cancelPaths(d, before) {

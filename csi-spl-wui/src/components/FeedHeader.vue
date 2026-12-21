@@ -36,8 +36,8 @@
      both are one 44 px row, so the first tick moves nothing, and Back and
      the channel name stay.
      SPL-6883 (owner HUM-10, t1 0dc58c29, msgs 75b2dbf3 and 9365018d): on a
-     channel page a plus half the size of the round + of Issues, Notes,
-     People, Docs and Calendar (issues.vue .issues-fab: 2.5rem, icon 22),
+     channel page a plus half the size of the round + of Notes, People,
+     Docs and Calendar (CalendarMainView.vue .cal-main__new: 2.5rem, icon 22),
      the same round shape in a lighter accent, sits ~3 mm (12 px) right of
      the channel name's end on row 1, above the filter / sort / select row;
      it opens the new-topic dialog (spec 189 section 9). -->
@@ -181,7 +181,7 @@ onBeforeUnmount(() => {
     min-height: 32px;
   }
 }
-/* SPL-6883: half the round + of issues.vue (.issues-fab, 2.5rem; icon 22 -> 11),
+/* SPL-6883: half the round + of CalendarMainView.vue (.cal-main__new, 2.5rem; icon 22 -> 11),
    the same round shape and elevation, a lighter accent fill; ~3 mm (12 px)
    right of the name's end (the .feed-header__who gap is 10 px, + 2 px); centred
    on the name's line. A phone keeps the 20 px look and a 44 px tap box.

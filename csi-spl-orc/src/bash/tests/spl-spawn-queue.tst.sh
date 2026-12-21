@@ -192,6 +192,8 @@
 #      language -review seat writes nothing; 45g the live write is bounded
 #      (rc 124 on every one of 40 quick timeouts, its children gone), a call
 #      in time keeps its output and rc, and so under the caller's set -e
+#      45h SPL-8780 R7 W3: an R7 seat whose Issue: key its own enqueue filed
+#      (Issue-Filed:) writes no reviewer, queued or placed
 #  46. SPL-8031: a row pinned to a CORDONED, DEGRADED or RECOVERING box with
 #      a dashed id holds for every vendor, agy included; once the cordon is
 #      gone it launches, and a failed launch (exit 8, back in line) leaves no
@@ -3670,6 +3672,16 @@ out="$(on pc do_spl_spawn_placed ASK_ID="$K1" PLACED_AS=a-348@sat LI_HUB_REVIEWE
 [[ ! -s "$RV" && "$(jq -r .reason <<<"$(hubrow "$K1")")" == "placed: a-348@sat" ]] && ! grep -q 'reviewer' <<<"$out" &&
   pass "45f. a language -review seat (agy-i18n-review), queued and placed, writes no reviewer" ||
   fail "45f. i18n review: $(cat "$RV") | $(hubrow "$K1") | $out"
+# 45h. SPL-8780 R7 W3: an R7 seat whose brief's Issue: key was filed at its own
+# enqueue (Issue-Filed:) holds the seat's own issue, not the one it reviews:
+# neither the enqueue nor the placement writes a reviewer (RED with the
+# li_filed_at_enqueue return of spl_spawn_reviewer_set deleted)
+seat_clear; : >"$RV"
+out="$(rv45_q "$K1" r45-own-r7 $'Issue: SPL-81\nIssue-Filed: at the enqueue')"
+out+="$(on pc do_spl_spawn_placed ASK_ID="$K1" PLACED_AS=a-349@sat LI_HUB_REVIEWER_CMD="$T/bin/reviewer" 2>&1)"
+[[ ! -s "$RV" && "$(jq -r .reason <<<"$(hubrow "$K1")")" == "placed: a-349@sat" ]] && ! grep -q 'reviewer' <<<"$out" &&
+  pass "45h. an -r7 seat whose Issue: key was filed at its enqueue (Issue-Filed:), queued and placed, writes no reviewer" ||
+  fail "45h. own issue: $(cat "$RV") | $(hubrow "$K1") | $out"
 # 45g. (W2): the live write is bounded: a stalled hub call is killed with its children
 # (delta R7 of dd41cf994c): the watchdog exiting while we kill its group made
 # 3 in 150 timeouts rc 143 with no line; 40 quick ones here, every one 124

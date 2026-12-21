@@ -366,6 +366,12 @@
 #        FAIL) -> GO; the FAIL seat's later PASS on the sha -> GO; controls:
 #        a one-seat brief (no Review-Half:) with another seat's FAIL -> GO,
 #        today's rule; a FAIL on another sha holds nothing
+#    56c. a re-placed half (SPL-8918): the CODE brief's Review-Pair: names the
+#        first TESTS slug (its seat silent), the TESTS half re-placed under a
+#        new slug: RED CONTROL the CODE PASS after the re-placed seat's PASS
+#        -> GO (master: rc 10 on the old slug); the re-placed seat's PASS
+#        waits for the CODE seat only; controls: no re-placed seat, or one
+#        with no PASS yet -> rc 10; a FAIL from any seat still holds
 #    56b. the pair TOGETHER ran every selected e2e file (SPL-8794), on a WUI
 #        sha: RED CONTROL the CODE half leaving the file to the TESTS seat,
 #        after that seat's verified PASS that ran it -> GO (master: rc 8);
@@ -3006,6 +3012,56 @@ for c in "a one-seat brief (no Review-Half:), today's rule|reset; other 20261028
   run REVIEW_GO_MSG="$f"; rc=$?
   (( rc == 0 && $(gos) == 1 )) && pass "56. control: ${c%%|*} with another seat's FAIL -> GO" || fail "56. ${c%%|*} rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
 done
+
+# --- 56c. a re-placed half: its PASS counts for that half (SPL-8918) ------------------------------------------
+# The SPL-8827 case: the CODE brief's Review-Pair: names the first TESTS slug, whose seat (c-555) never answers;
+# the TESTS half was re-placed as c003-x-r2b-grok-tests-reviewer (g-111). All three seats are live, read by title.
+# split56c <slug> <HALF> <pair slug>: a placed half in dispatch/briefs (prose row, as a hand placement writes it)
+split56c() { pbrief "$1" "$(prose)"; printf 'Review-Half: %s\nReview-Pair: %s\n' "$2" "$3" >>"$S/dispatch/briefs/$1.md"; }
+# reset56c [no-replacement]: CODE a-333 + the first TESTS seat c-555 (+ the re-placed TESTS seat g-111)
+reset56c() {
+  reset; rm -rf "${S:?}/g-111" "${S:?}/c-222"; mkdir -p "$S/dispatch/briefs"
+  pbrief c002-x "Do: a small orc fix. Tests green."
+  split56c hand-sat-c003-x-r2-reviewer CODE hand-sat-c003-x-r2-tests-reviewer; live a-333 c003-x-r2-reviewer
+  split56c hand-sat-c003-x-r2-tests-reviewer TESTS hand-sat-c003-x-r2-reviewer; live c-555 c003-x-r2-tests-reviewer
+  rlog a-333 "bash csi-spl-orc/src/bash/tests/foo.tst.sh"
+  [[ -n "${1:-}" ]] && return 0
+  split56c c003-x-r2b-grok-tests-reviewer TESTS hand-sat-c003-x-r2-reviewer; live g-111 c003-x-r2b-grok-tests-reviewer
+}
+reset56c
+f=$(msg 20261028T115800Z g-111@boxa "$(line g-111 grok PASS)" 56c00000-0000-4000-8000-000000000001)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 10 && $(gos) == 0 && $(waits) == 1 )) &&
+  grep -qE "^WAIT [^ ]+ 56c00000-0000-4000-8000-000000000001 $TASK c-222 g-111 $SHA c003-x-r2b-grok-tests-reviewer$" "$LOG" &&
+  grep -q 'hand-sat-c003-x-r2-reviewer' "$T/s/sent.log" && ! grep -q 'r2-tests-reviewer' "$T/s/sent.log" &&
+  pass "56c. the re-placed TESTS seat's PASS waits for the CODE seat only, not for the half it replaced" ||
+  fail "56c. tests first rc=$rc gos=$(gos) log=$(cat "$LOG" 2>/dev/null) sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"
+mv "$f" "$S/c-002/archive/"
+f=$(msg 20261028T115900Z a-333@boxa "$(line a-333 agy PASS)" 56c00000-0000-4000-8000-000000000002)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 && $(gos) == 1 )) && grep -qE "^PASS [^ ]+ 56c00000-0000-4000-8000-000000000002 $TASK c-222 a-333 $SHA$" "$LOG" &&
+  pass "56c. RED CONTROL: the CODE PASS after the re-placed TESTS seat's PASS -> the one GO (was rc 10 on the old Review-Pair: slug)" ||
+  fail "56c. code second rc=$rc gos=$(gos) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"
+reset56c no-replacement
+f=$(msg 20261028T115900Z a-333@boxa "$(line a-333 agy PASS)" 56c00000-0000-4000-8000-000000000003)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 10 && $(gos) == 0 )) && grep -q 'hand-sat-c003-x-r2-tests-reviewer' "$T/s/sent.log" &&
+  pass "56c. control: the TESTS half truly missing (no re-placed seat) -> rc 10, no GO" ||
+  fail "56c. missing half rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+reset56c
+f=$(msg 20261028T115900Z a-333@boxa "$(line a-333 agy PASS)" 56c00000-0000-4000-8000-000000000004)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 10 && $(gos) == 0 )) && grep -q 'hand-sat-c003-x-r2-tests-reviewer' "$T/s/sent.log" && grep -q 'c003-x-r2b-grok-tests-reviewer' "$T/s/sent.log" &&
+  pass "56c. control: the re-placed TESTS seat with no PASS yet covers nothing -> rc 10, both TESTS seats waited for" ||
+  fail "56c. no tests pass rc=$rc gos=$(gos) sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"
+reset56c
+msg 20261028T115700Z g-444@boxb "$(line g-444 grok FAIL | sed 's/^review: g-444@boxa/review: g-444@boxb/')" 56c00000-0000-4000-8000-0000000000f1 result archive >/dev/null
+printf 'WAIT 2026-10-28T11:58:00Z 56c00000-0000-4000-8000-0000000000f9 %s c-222 g-111 %s c003-x-r2b-grok-tests-reviewer\n' "$TASK" "$SHA" >>"$LOG"
+f=$(msg 20261028T115900Z a-333@boxa "$(line a-333 agy PASS)" 56c00000-0000-4000-8000-000000000005)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 10 && $(gos) == 0 )) && grep -q 'FAIL from g-444@boxb on this sha' "$T/s/sent.log" &&
+  pass "56c. control: a re-placed half covered, another seat's FAIL on the sha still holds -> rc 10" ||
+  fail "56c. fail holds rc=$rc gos=$(gos) sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"
 
 # --- 56b. the pair together ran every selected e2e file (SPL-8794) ------------------------------------------
 W56="$T/w56"; "${G[@]}" clone -q "$T/origin.git" "$W56" 2>/dev/null

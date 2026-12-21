@@ -113,7 +113,8 @@
 # @description printed as `E2E-HALF <file> ...`, not MISSING. The reviewer's
 # @description brief here decides the half when it names the sha: only
 # @description `Review-Half: CODE` with that slug as its Review-Pair: is let
-# @description through. No such brief: the line's word is taken, with a NOTE;
+# @description through, or a slug whose dispatch brief says `Review-Half:
+# @description TESTS` and names the sha (a re-placed TESTS half, SPL-8918). No such brief: the line's word is taken, with a NOTE;
 # @description do_spl_review_go still wants the pair's full run. A name in ran:
 # @description that no command ran is MISSING in either half. A
 # @description sha that is no commit in the repo is void (rulebook 2.7.4):
@@ -273,8 +274,25 @@ _spl_review_line_half_ok() {
   pair="$(sed -nE 's/^Review-Pair:[[:space:]]*([A-Za-z0-9._-]+).*$/\1/p' "$3" | sed -n 1p)"
   [[ "$half" == CODE ]] ||
     { echo "NOTE 'TESTS half' is refused: the reviewer's brief says Review-Half: ${half:-none (a one-seat review)}"; return 1; }
-  [[ "$(cut -f2 <<<"$1" | sort -u)" == "$pair" ]] ||
-    { echo "NOTE 'TESTS half' is refused: the brief's Review-Pair: is ${pair:-missing}, not the slug the line names"; return 1; }
+  local s
+  while IFS= read -r s; do
+    [[ "$s" == "$pair" ]] || _spl_review_line_tests_half "$s" "$2" ||
+      { echo "NOTE 'TESTS half' is refused: the brief's Review-Pair: is ${pair:-missing}, not the slug the line names, and no TESTS-half brief $s names ${2:0:12}"; return 1; }
+  done < <(cut -f2 <<<"$1" | sort -u)
+}
+
+# _spl_review_line_tests_half <slug> <sha> - rc 0 when the dispatch brief of
+# <slug> (<spool root>/dispatch/briefs/<slug>.md or hand-<box>-<slug>.md) says
+# `Review-Half: TESTS` and names the sha: the TESTS half was re-placed under a
+# new slug while the CODE brief's Review-Pair: kept the first one (SPL-8918).
+_spl_review_line_tests_half() {
+  local f d="${SPOOL_ROOT:-/var/spool-hub}/dispatch/briefs"
+  [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
+  for f in "$d/$1.md" "$d"/hand-*-"$1".md; do
+    [[ -f "$f" ]] && grep -qF -- "${2:0:12}" "$f" &&
+      grep -qE '^Review-Half:[[:space:]]*TESTS([^A-Za-z]|$)' "$f" && return 0
+  done
+  return 1
 }
 
 # _spl_review_line_e2e_paths <text> - one `tests/e2e/<file>.test.mjs` per

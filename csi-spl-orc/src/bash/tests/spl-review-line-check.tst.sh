@@ -150,7 +150,11 @@
 #      check -> exit 0 with a NOTE. Controls, all still exit 3: no NOT RUN
 #      entry, no slug, a tests/unit/ path, one of two files left out, a
 #      ONE-seat brief, a TESTS-half brief, a slug that is not the brief's
-#      Review-Pair:; a ran: name the log lacks stays MISSING
+#      Review-Pair:; a ran: name the log lacks stays MISSING. SPL-8918: a
+#      slug that is not the Review-Pair: but whose dispatch brief (<slug>.md
+#      or hand-<box>-<slug>.md) is a TESTS half naming the sha (the half
+#      re-placed) -> E2E-HALF, exit 0; that brief a CODE half or of another
+#      sha -> MISSING, exit 3
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -858,6 +862,21 @@ for r24 in "no entry|clean" "no slug|NOT RUN tests/e2e/foo-pane.test.mjs: TESTS 
   [[ $rc -eq 3 && "$out" == *"MISSING e2e foo-pane.test.mjs"* ]] \
     && pass "24. control: a CODE half with ${r24%%|*} -> MISSING e2e, exit 3" || fail "24. ${r24%%|*} (rc $rc: $out)"
 done
+# SPL-8918: the TESTS half re-placed as y-tests-r7 while the CODE brief's Review-Pair: kept x-tests-r7
+D24="$T/dispatch/briefs"; mkdir -p "$D24"; N24Y='NOT RUN tests/e2e/foo-pane.test.mjs: TESTS half, y-tests-r7'
+for r24 in "y-tests-r7|TESTS|$W12" "hand-sat-y-tests-r7|TESTS|$W12"; do
+  IFS='|' read -r n24 h24 s24 <<<"$r24"; rm -f "$D24"/*.md
+  printf 'Head: %s\nReview-Half: %s\nReview-Pair: x-r7\n' "$s24" "$h24" >"$D24/$n24.md"; c24 REVIEW_LINE="$(l24 "$N24Y")"
+  [[ $rc -eq 0 && "$out" == *"E2E-HALF foo-pane.test.mjs"*"y-tests-r7"* && "$out" != *MISSING* ]] \
+    && pass "24. RED CONTROL: the line names the re-placed TESTS half ($n24.md) -> E2E-HALF, exit 0 (was MISSING e2e, exit 3)" || fail "24. re-placed $n24 (rc $rc: $out)"
+done
+for r24 in "a CODE half|CODE|$W12" "another sha|TESTS|0123456789abcdef0123"; do
+  IFS='|' read -r n24 h24 s24 <<<"${r24#*|}"; rm -f "$D24"/*.md
+  printf 'Head: %s\nReview-Half: %s\nReview-Pair: x-r7\n' "$s24" "$h24" >"$D24/y-tests-r7.md"; c24 REVIEW_LINE="$(l24 "$N24Y")"
+  [[ $rc -eq 3 && "$out" == *"MISSING e2e foo-pane.test.mjs"* && "$out" == *"no TESTS-half brief y-tests-r7"* ]] \
+    && pass "24. control: y-tests-r7.md is ${r24%%|*} -> MISSING e2e, exit 3" || fail "24. re-placed ${r24%%|*} (rc $rc: $out)"
+done
+rm -rf "$D24"
 for r24 in "a ONE-seat brief|" "a TESTS-half brief|Review-Half: TESTS\nReview-Pair: x-tests-r7\n"; do
   b24 "$W12" "${r24#*|}"; c24 REVIEW_LINE="$(l24 "$N24")"
   [[ $rc -eq 3 && "$out" == *"MISSING e2e foo-pane.test.mjs"* && "$out" == *"'TESTS half' is refused"* ]] \

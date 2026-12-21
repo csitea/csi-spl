@@ -129,6 +129,10 @@
       "title": "Notes"
     },
     {
+      "slug": "scheduled-tasks",
+      "title": "Scheduled Tasks"
+    },
+    {
       "slug": "windows-wsl-agent",
       "title": "Windows guide: WSL with Debian and a spool-hub agent"
     },

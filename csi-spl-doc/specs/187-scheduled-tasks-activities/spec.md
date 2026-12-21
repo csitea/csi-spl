@@ -1,10 +1,12 @@
 # Spec 187: Scheduled Tasks and Activities
 
-Status: **Decided v0.15** (2026-12-23). Lanes `c-150` (v0.1, v0.2),
+Status: **Decided v0.16** (2026-12-26). Lanes `c-150` (v0.1, v0.2),
 `c-660` (v0.3) and `c-074` (v0.4 the build plan's form, v0.5 its review,
 v0.6 the owner's answer to Q1b, v0.7 to Q1c), `claude`, backup for
 `specs_and_docs` (agy held by the placer). Questions answered: 1.1.2 to
-1.1.5; none is open (1.2). Nothing below is built.
+1.1.5; none is open (1.2). Built on `origin/master`: rows S1-S9, S11 and
+S12 (tasks.md); S10 is the user help page
+[`doc/help/scheduled-tasks.md`](../../doc/help/scheduled-tasks.md) (SPL-8871).
 Epic: **SPL-2398**. Issue: **SPL-6067**. Class: `feature`. Kind: `specs_and_docs`.
 Discussion: `topic:91992830-ca2f-4711-b04e-e4c333d7294d` (`t1`), task
 `dispatch-91992830`.
@@ -417,7 +419,7 @@ topics and messages. The store change, built by row S11:
   the hub's largest table and its rows are written once; a column would
   rewrite no row but put a GIN index on the hot insert path. Rows touch
   only the labelled objects.
-- **Grammar 1.7** (with `idle:` and `changed:`, row S2): `label:` applies to
+- **Grammar 1.9** (after row S2's 1.8 with `idle:` and `changed:`): `label:` applies to
   `TypeMessage`, `TypeTopic` and `TypeIssue`; the Postgres compile reads the
   two tables with `EXISTS`; `MatchMsg` and `MatchTopic` take the object's
   labels from the hook's object.
@@ -832,12 +834,12 @@ A template fills the editor; the person changes anything before saving.
 The grammar has no "idle for" operator (the operators are listed in section
 2). Row S2 adds `idle:<duration>` (no message since, for a topic; no change
 since, for an issue) and `changed:<duration>` (its inverse), grammar
-version 1.7; `after:` and `before:` stay as they are. Row S11 adds to the
-same 1.7 `label:` on topics and messages (4.3.1).
+version 1.8; `after:` and `before:` stay as they are. Row S11 adds in 1.9
+`label:` on topics and messages (4.3.1).
 
 The grammar has no operator for one issue or for an epic's issues either
 (`OpName` "an issue's key and title" is a contains match,
-`api/search/grammar.go:205`). For D23 row S2 adds to 1.7, on `issue`
+`api/search/grammar.go:205`). For D23 row S2 adds to 1.8, on `issue`
 only: `key:<KEY>` (exactly that issue, case-insensitive) and `epic:<KEY>`
 (the issues and subtasks whose level-1 row is KEY; not the epic row
 itself, which `key:` reaches). Issue search is not compiled in Postgres:
@@ -1009,7 +1011,7 @@ task once (row S4, `api/hub/scheduled_task_events.go`).
 | **S7 workspace routes** | S1, S2 (D23's `key:` / `epic:` leaves), S3 | `simple_coding` | `api/hub/tasks_routes.go`: `GET` (with D21's `?channel=` and `?topic=`, D23's `?issue=` and `?epic=`) / `POST /v1/tasks`, `PUT` / `DELETE /v1/tasks/{id}`, `POST /v1/tasks/{id}/run`, `GET /v1/tasks/{id}/runs`, `GET /v1/tasks/preview` (the live count) | the D3 table (admin: any task; member: own objects per D17; member on another's objects: 403; member with `object = channel`: 403; member with an unbound scope, D24: 403); a refused query answers the grammar's error; the preview counts and writes nothing | save a member's task without narrowing its scope, and the D3 test passes on another member's objects |
 | **S8 wui** | S7, S11, S12 | `simple_coding`, then `i18n` (agy has the last word) | `wui/components/ScheduledTasks*.vue` (list, editor with the Advanced cron field and the agent pick, history), the Settings section and `t1`'s Instance section, the one `ScheduledTasksDialog.vue` and its "Scheduled tasks" item in `SidebarRowMenu.vue` and `MessageMenu.vue` (D21), in `useIssueCtxMenu.ts` `menuItemsFor` (issue and epic) and `IssueDetailActions.vue` (D23), the four templates, the topic and message label chips, `wui/utils/spool-client*.mjs`, `csi-spl-wui/i18n/locales/*.json` | `pnpm run typecheck`; `test:unit` (i18n parity, untranslated and raw-text gates, cleancode; the editor's required fields per trigger and action kind; the summary sentence per trigger kind, cron included); the Instance section is absent for a non-`t1` admin; `issue-detail-buttons.test.mjs` names the new header button; the issue and epic menus carry the item and "New task" binds `key:` / `epic:`; a developer still sees no Settings entry (`csi-spl-wui/tests/unit/tenant-settings.test.mjs:31` unchanged) | a raw string in the editor, and `i18n-no-raw-text` fails |
 | **S9 e2e** | S8 | `tests` | `csi-spl-wui/tests/e2e/scheduled-tasks.test.mjs` | on the mock: create from each template, edit, pause, resume, run now, read the history, see the result as a reply in the task's topic in `#scheduled-runs`; save a cron task and read its next three times; open the dialog from a channel, a topic, an issue and an epic, each listing only its own tasks | skip the template fill, and the template test finds an empty editor |
-| **S10 docs** | S3-S8, S11, S12 | `specs_and_docs` | this spec's row status; a help page under `csi-spl-doc/doc/help/` | `do_check_dist_hygiene`, `do_check_fleet_rules_drift` | — |
+| **S10 docs** | S3-S8, S11, S12 | `specs_and_docs` | this spec's row status; a help page under `csi-spl-doc/doc/help/` (built: `scheduled-tasks.md` and its copy in `csi-spl-wui/src/public/help-md/`, SPL-8871) | `do_check_dist_hygiene`, `do_check_fleet_rules_drift` | — |
 | **S11 labels on topics and messages** | S2 | `complex_coding` | `rdb/<NNNN>_topic_message_labels.sql` (8.1 row S11); `api/store/{object_labels.go,object_labels_postgres.go,object_labels_memory.go,object_labels_test.go}`; `rls_test.go`; `api/channelmove/catalogue.go`; `api/search/{grammar.go,match.go,grammar_test.go}` (`label:` applies to message and topic), the stores' compile; `api/hub/object_labels.go` (the 4.3.1 routes); `search-v1.md` (1.7) | `PRE_PUSH_TIER=full`: Postgres and Memory parity; a label not in the catalogue is refused; the 21st label on one object is refused; deleting a catalogue label removes it from topics and messages; `label:urgent` finds a labelled topic and message in the Postgres compile and in `MatchTopic` / `MatchMsg`; RLS covers both tables; a moved channel carries its labels | leave `TypeMessage` out of `label:`'s `Applies`, and the message search for `label:urgent` is refused |
 | **S12 cron trigger** | S3 | `simple_coding` | `api/taskcron/{cron.go,cron_test.go}` (new, no module added); the `cron` kind in `api/store/scheduled_task.go` validation and in S3's next-time function | the 4.2.1 grammar: each field's range, lists, ranges and steps; `0`/`7` both Sunday; the either-day rule; `*/30 8-18 * * 1-5` in `Europe/Helsinki` gives the right next times across a DST change; `*/15 * * * *` saves, `*/5 * * * *` and `0,10 * * * *` are refused `floor`, `0 0 30 2 *` refused `never`, `MON` and `@hourly` refused `syntax`, a 6-field string refused `fields` | drop the floor walk, and the `*/5 * * * *` test saves |
 
@@ -1426,6 +1428,10 @@ and D24. No question is open.
 - v0.15 (2026-12-23, lane `c-157`, SPL-8980): 14.1 gains step 2, the
   topic's own seat keeps the fire; the old steps 2 and 3 are now 3 and 4.
   No contract of 9.1 changes.
+- v0.16 (2026-12-26, lane `c-797`, SPL-8871): row S10. The status line
+  names the built rows; 4.3.1 and 7 give the grammar versions the rows
+  took (S2 1.8, S11 1.9; the build plan's 2.4 N2); the user help page
+  `doc/help/scheduled-tasks.md` and its WUI copy. No contract of 9.1 changes.
 
 ## 14. Delivery rules
 

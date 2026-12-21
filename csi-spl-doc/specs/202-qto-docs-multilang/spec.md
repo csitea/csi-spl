@@ -558,3 +558,11 @@ Q1 and Q2 are 9014384f's two questions, verbatim, with the keys it used.
   conditional form left; N10 rows S1 and W2 name their files; N11
   `wsdoc_hub.go:55` namespace filter named; N12 no change (the owner's
   words stay verbatim); N13 T2 names `spl-lang-review-gct.tst.sh`.
+- Row L1 built (2026-12-21, c-325, SPL-8868; owner msg dfbfb823): rdb
+  `0410_workspace_doc_translation.sql` and
+  `internal/store/workspace_doc_translation.go` (create, list, get, by doc,
+  state, check, confirm, delete, `DocLocales`). Built beyond the section 3.1
+  sketch: an AFTER DELETE trigger drops the translation's document with its
+  row, so deleting the source deletes its translations; `human_lock` on the
+  source (0256); the copy leaves out the root's operational attrs. Red
+  controls in `workspace_doc_translation_test.go`.

@@ -20,6 +20,17 @@ Verbatim from `topic:e42442ee-1240-4adc-b729-8bc05c068bbb` (`t1`):
 - 20:02Z, poll `1314ae37`: **Answer A — "Yes, as proposed"** (the dispatch holder's 19:07Z proposal in that topic).
 - 20:0xZ, msg `d330bd57`: *"Make also the loop bigger than 8000 chars at least 20 000"*
 
+### 0.1 Governing order: Qto docs as master store of every agent prompt and template (HUM-10, `t1` topic `f00d2b75`, 2026-12-21)
+
+Verbatim from `topic:f00d2b75-af27-45f4-97ef-80deee1b32c3` (`t1`), after the SPL-8733 prompt-source audit (`/var/spool-hub/dispatch/reports/f00d2b75-prompt-source.md`):
+
+- msg `975abe49-b271-42de-83eb-bbe81c16996a`: *"well they must , but now that the sysem works well , the first time we have to do the update from system -> qto and THAN start using the qto doc store as the major one - that is the part for the prompts , which is not written in code"*
+- msg `ba2f0114-5194-43ad-b669-f009800d41f8`: *"so the aim is to have also the templates etc in qto"*
+- msg `a70493ad-102f-4659-99c6-9ff751a1bee2`: *"and tan the software to fill in the templates from the qto docs and continue trough the current execution / control flow"*
+- msg `4c3465af-fc20-43cf-a652-c4f0a1bdec06`: *"aka I do not want ANY big bank now that the control flow is working and we are getting the speed up to the 130 - 140 commits per day where it MUST be"*
+
+Execution plan and numbered lane-sized task list for this governing order: [plan.md](plan.md) and [tasks.md](tasks.md).
+
 ---
 
 ## 1. Today, measured on `origin/master` (`9852bd972`)

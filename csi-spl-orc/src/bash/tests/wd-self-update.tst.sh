@@ -562,9 +562,18 @@ out="$(lib 'spl_wd_once c-901 S3 takeover "$(date +%s)" "$WD_DIR" echo TOOK; rm 
 stop_all
 : > "$T/sent"; : > "$T/keys"
 sed -i '/&& exit 4$/d' "$O/run"
-WD_INST_DRY=1 starter >/dev/null
-for i in 1 2 3; do wait_event "$WAIT_S" held "$W/run.$i.lock"; done
-alive 3 10 && on_good $(( 2 * WT + 10 )) && pass "8 the starter runs 3 dry loops (WD_INST_DRY=1) on good" || fail "8 dry start: $(pids); $(hb_sha 1) $(hb_sha 2) $(hb_sha 3)"
+# The test plays the crontab starter (every minute on a box): it runs it
+# until all 3 loops hold their lock under a new pid. A loop whose start
+# lands in a peer's lock probe exits "already runs"; an acting peer restarts
+# it, a dry one only logs "would restart", so cron is what brings it back
+# (the gate run of a30f82e9e: instance 2 lost its start, the rollout waited
+# on "instance 2: dead" for good). No held() probe here: it is one more.
+dry_up() { WD_INST_DRY=1 starter >/dev/null; alive_n 3; }
+wait_event "$WAIT_S" dry_up
+b="$(seqs)"
+# shellcheck disable=SC2086 # one seq per word
+alive_n 3 && wait_event "$UPD_WAIT" ticked 2 $b && good_all &&
+  pass "8 the starter runs 3 dry loops (WD_INST_DRY=1) on good, each ticks" || fail "8 dry start: $(pids); seqs $b -> $(seqs); $(hb_sha 1) $(hb_sha 2) $(hb_sha 3); $(tail -n 3 "$W/run.2.out" 2>/dev/null)"
 P8="$(pids)"
 # the new code makes c-901 a stuck agent (S3): an acting loop would take it over
 printf '#!/usr/bin/env bash\n[ "$1" = c-901 ] && echo "HIT S3 test stuck"\nexit 0\n' > "$O/sit/s3.sh"; SHA_H="$(commit H)"

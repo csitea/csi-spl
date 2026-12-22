@@ -688,6 +688,11 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 	if err := seedWorkspaceCancel(ctx, pg, s.tenant); err != nil {
 		t.Fatal(err)
 	}
+	// workspace_deletion_journal (rdb 0414, spec 203 3.5): one journal row,
+	// raw in the operator scope, the only scope that reads or writes it.
+	if err := seedDeletionJournal(ctx, pg, s.tenant); err != nil {
+		t.Fatal(err)
+	}
 	// workspace_vendor_keys, _boxes, _audit (rdb 0174, spec 127 D1): one fake
 	// key, one approved box, one audit row. No store API yet (H1, H2), so raw
 	// rows under inTenant (vendor_keys_rls_test.go).
@@ -1076,6 +1081,11 @@ var appendOnlyTables = map[string]bool{"demo_post_audit": true, "usage_events": 
 var tenantReadOnlyTables = map[string]bool{"tenant_agent_caps": true, "software_projects": true, "workspace_repos": true,
 	"release_notes": true, "estate_deploys": true, "commit_human_time": true, "workspace_cancellations": true}
 
+// operatorOnlyTables have an operator_scope policy and no tenant_scope one
+// (rdb 0414 workspace_deletion_journal, spec 203 3.5): A's scope reads none
+// of its own rows either, and its unscoped writes reach none.
+var operatorOnlyTables = map[string]bool{"workspace_deletion_journal": true}
+
 // TestCrossTenantEveryTable: with A and B seeded in every tenant table, A's
 // scope sees none of B's rows in any of them, and A's unscoped UPDATE /
 // DELETE / a B-stamped INSERT change none of them. CONTROL: B's rows are
@@ -1110,7 +1120,11 @@ func TestCrossTenantEveryTable(t *testing.T) {
 			if other != 0 {
 				t.Errorf("%s: A's scope reads %d row(s) of other tenants", tb, other)
 			}
-			if own == 0 {
+			if operatorOnlyTables[tb] {
+				if own != 0 {
+					t.Errorf("%s: A's scope reads %d of its own row(s), want 0 (operator-only table)", tb, own)
+				}
+			} else if own == 0 {
 				t.Errorf("%s: A's scope reads none of its own rows (control)", tb)
 			}
 			return nil
@@ -1151,7 +1165,7 @@ func TestCrossTenantEveryTable(t *testing.T) {
 				t.Errorf("%s: %s: %v", tb, w, err)
 				continue
 			}
-			if tenantReadOnlyTables[tb] {
+			if tenantReadOnlyTables[tb] || operatorOnlyTables[tb] {
 				if reached != 0 {
 					t.Errorf("%s: %s from A's scope reached %d row(s), want 0 (operator-written table)", tb, w, reached)
 				}
@@ -1171,7 +1185,7 @@ func TestCrossTenantEveryTable(t *testing.T) {
 			restamped = tag.RowsAffected()
 			return err
 		})
-		if tenantReadOnlyTables[tb] && err == nil && restamped == 0 {
+		if (tenantReadOnlyTables[tb] || operatorOnlyTables[tb]) && err == nil && restamped == 0 {
 			continue // no tenant write reaches the table at all
 		}
 		if err == nil {

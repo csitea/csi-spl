@@ -219,11 +219,24 @@ sandbox_pids() { grep -lzxF -- "SPOOL_ROOT=$S" /proc/[0-9]*/environ 2>/dev/null 
 # "ERR-TRAP: sleep \"$s\"" into the run.<inst>.out that case 8 greps (CI
 # 2026-12-22, wf 10 runs 50960731895 and 50988777183). A stopped loop runs no
 # trap. No product path kills a loop child-first: a peer TERMs the group.
+# STOP until a fresh list names no new pid (SPL-9104): a loop not yet stopped
+# forks its "$(date +%s)" subshell after the list was read; the KILL then
+# ends the loop, that subshell's date gets SIGPIPE on the dead reader, and the
+# orphan's ERR trap writes "ERR-TRAP: date +%s" (CI 2026-12-22, wf 10 run
+# 51151807564). A stopped process forks nothing, so a stable list is all of
+# the sandbox, and every pid is stopped before the first KILL.
 kill_round() {
-  local p
+  local p q
   p="$(sandbox_pids)"
+  while [[ -n "$p" ]]; do
+    # shellcheck disable=SC2086 # one pid per word
+    kill -STOP $p 2>/dev/null
+    q="$(sandbox_pids)"
+    [[ "$q" == "$p" ]] && break
+    p="$q"
+  done
   # shellcheck disable=SC2086 # one pid per word
-  [[ -n "$p" ]] && { kill -STOP $p 2>/dev/null; kill -KILL $p 2>/dev/null; }
+  [[ -n "$p" ]] && kill -KILL $p 2>/dev/null
   [[ -z "$p" ]] && ! held "$W/run.1.lock" && ! held "$W/run.2.lock" && ! held "$W/run.3.lock"
 }
 stop_all() { wait_event "$WAIT_S" kill_round; }

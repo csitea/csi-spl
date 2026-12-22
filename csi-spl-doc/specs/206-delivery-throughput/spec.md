@@ -2060,6 +2060,22 @@ a P2 row is placed before an older unrelated P3 row; RED without the call:
 `TestAskInheritPriorities` (`internal/store/fleet_ask_inherit_test.go`);
 `orc/tests/spl-spawn-queue.tst.sh` section 20 (the `blocks: 2` cell).
 
+## 4f. A non-ff refused lander carries its gate PASS (SPL-9020)
+
+Owner HUM-10, t1 26fb2390, msg 9fcf0821 (poll 67e55ac8, answer B): "the land
+train rebases and pushes inside its land turn (SPL-8956)". Measured by
+c-934@deb (speed-up pass SPL-9015, n=1, not re-measured here): SPL-8956 had 6
+non-fast-forward refusals over 2 push runs, every gate PASS, each refusal a
+new ~45 min gated run; at 12:1xZ the land queue was empty and no crontab ran
+the train, so landers land through `do_spl_push_master`.
+
+| row | F | what | files | test | kind | vendor | after |
+|---|---|---|---|---|---|---|---|
+| R27 | F3 | the push worker, on a retry after a moved-master refusal of a gated (or carried) sha: rebase, then push with no new gate when the rebase is clean, the range's `git patch-id --verbatim` is unchanged and no commit new on master touches a path of the range, at most `PUSH_CARRY_MAX` (3) per run, each carry logged with the master sha it rebased onto; else the gate as before, the reason (`no-carry:`) in the status file; the hook passes only the worker's marked push of the carried sha | `orc/run/spl-push-master.func.sh` (`_spl_push_master_carry_why`, `_spl_push_master_gate_or_carry`, `_spl_push_master_carried`), `orc/features/spawn-agents/hooks/pre-push` (one check before the main gate), `orc/tests/spl-push-master-carry.tst.sh` (new), `csi-spl-doc/doc/md/pre-push-gate.md` | RED on origin/master: a disjoint master move costs a second gate run (`full=2`); a shared path or a changed patch gives no `no-carry:` reason | `complex_coding` | claude / agy | none |
+
+The land train itself (`do_spl_land_train`) is not changed: it already
+rebases its entries (S1) and gates the stack once per tree.
+
 ## 5. Open points for the panel and the owner
 
 1. F2's rc 2 (57 holds a week on one box, a reviewer of the author's vendor)

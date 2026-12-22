@@ -23,7 +23,9 @@
 # @description <sha>:<branch>`, the sha it logged, never HEAD (a lane rotation switched
 # @description c-462's tree mid-push: HEAD was origin's head, read PUSHED; SPL-2574);
 # @description a push refused because the branch moved is retried
-# @description up to PUSH_RETRIES times. It ends by writing ONE status file:
+# @description up to PUSH_RETRIES times; a retry of a master push keeps the earlier gate PASS (no new gate, at most
+# @description PUSH_CARRY_MAX times) when the rebase is clean, the range's patch-id is unchanged and no commit new on
+# @description master touches a path of the range, else gates again and the status file says why (`carried=` / `no-carry:`, SPL-9020). It ends by writing ONE status file:
 # @description `PUSHED <sha>` only when <sha> is on <remote>/<branch> after a fresh
 # @description fetch (+ `landed_rc=` of `git-fetch-fresh.sh --landed`), else GAVE-UP;
 # @description a HEAD that moved during the push is logged whatever the verdict;
@@ -90,6 +92,7 @@
 # @param PUSH_REMOTE (optional) - default origin
 # @param PUSH_BRANCH (optional) - default master; a review/* branch skips the R7 review-line check, and when it is already on origin it is never rebased onto: the local (rebased) head is pushed on top of it, or, when it is not an ancestor of HEAD, REFUSED (a force-with-lease push the dispatch holder decides, or a new review/ name; SPL-8526); unset or master is refused when the AGENT_ID's brief says "to the branch `review/<x>` only"
 # @param PUSH_RETRIES (optional) - pushes refused because the branch moved, retried; default 4
+# @param PUSH_CARRY_MAX (optional) - after a refusal by a moved master, at most this many tries per run push the rebased sha on the earlier gate PASS (same patch, master's new commits share no path with the range, SPL-9020); default 3
 # @param PUSH_GIT_NAME, PUSH_GIT_EMAIL (optional) - the identity for the rebase and the check; default HEAD's author
 # @param PUSH_PHASE_CMD (optional) - the phase writer, run as `<cmd> <agent> landed|build`; default ./run -a do_spl_lane_phase of this orc (LANE_PHASE_OFF=1 writes nothing)
 # @param LAND_CONCURRENCY (optional) - 1 = the land lock, 0 = off; default cnf env.prepush.land_concurrency of <remote>/master, else 0
@@ -301,6 +304,7 @@ _spl_push_master_end() {
   [[ -z "${2:-}" || -e "$2" ]] || set -- "$1" "$PUSH_STATE/${2##*/}"
   {
     echo "$1"
+    [[ -n "${PUSH_CARRY_NOTE:-}" ]] && printf '%s\n' "$PUSH_CARRY_NOTE"
     echo "finished=$(date -u +%FT%TZ)"
     if [[ -n "${2:-}" && -s "$2" ]]; then echo "--- tail ---"; tail -n 30 "$2"; fi
   } >"$PUSH_STATE/status.tmp" && mv -f "$PUSH_STATE/status.tmp" "$PUSH_STATE/status"
@@ -444,7 +448,7 @@ _spl_push_master_git_push() {
   env -u LAND_SLOT -u LAND_SLOT_AFTER -u LAND_SLOT_CAP_S -u LAND_SLOT_CAP_MIN -u LAND_SLOT_POLL_S \
     -u LAND_SLOT_WAIT_MAX_S -u LAND_SLOT_FETCH_FAILS -u LAND_SLOT_NOW -u PUSH_LANE -u LAND_CONCURRENCY -u PUSH_LAND_CONC -u LAND_SLOT_BOX_CAPS \
     SPL_GATE_SLOT_PRIO="$prio" SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" git push "$1" "${4:-HEAD}:refs/heads/${2#refs/heads/}" >"$3" 2>&1; rc=$?
-  rm -f "$PUSH_STATE/push.token"
+  rm -f "$PUSH_STATE/push.token" "$PUSH_STATE/carry"
   return "$rc"
 }
 
@@ -561,6 +565,81 @@ _spl_push_master_pregate() {
   _spl_push_master_end "REFUSED HEAD moved during the pre-push gate: $2 is not the tree it passed; nothing pushed (SPL-7697)" "$out"; return 1
 }
 
+# The carried gate pass (SPL-9020, spec 206 section 4f): a push to master
+# refused non-fast-forward after a PASSed gate cost a whole new gated run
+# (~45 min) per refusal; SPL-8956 took 6 refusals over 2 push runs, every
+# gate PASS. On the next try the worker carries that pass onto the rebased
+# sha, with no new gate, only when (a) the rebase was clean (a conflict
+# still ends REFUSED), (b) the rebased range is the same patch (git patch-id
+# --verbatim of the whole range, before and after) and (c) no commit new on
+# master since the gated base touches a path of the range; at most
+# PUSH_CARRY_MAX (3) carries per turn. Any miss: the gate runs as before and
+# the status file says why. The hook honours a carry only for the worker's
+# own marked push of exactly that sha (_spl_push_master_carried).
+
+# _spl_push_master_carry_why <old base> <old sha> <new base> <new sha> -
+# prints why the pass of <old base>..<old sha> does NOT carry onto
+# <new base>..<new sha>; nothing (exit 0) when it does.
+_spl_push_master_carry_why() {
+  local p1 p2 shared
+  git merge-base --is-ancestor "$1" "$3" 2>/dev/null ||
+    { echo "the gated base ${1:0:12} is not an ancestor of ${3:0:12}"; return 1; }
+  p1="$(git diff "$1" "$2" 2>/dev/null | git patch-id --verbatim | awk '{ print $1; exit }')"
+  p2="$(git diff "$3" "$4" 2>/dev/null | git patch-id --verbatim | awk '{ print $1; exit }')"
+  [[ -n "$p1" && "$p1" == "$p2" ]] ||
+    { echo "the rebased range is another patch (patch-id ${p1:0:12} -> ${p2:0:12})"; return 1; }
+  shared="$(comm -12 <(git diff --name-only --no-renames "$1" "$2" | sort -u) \
+    <({ git log --no-merges --format= --name-only --no-renames "$1..$3"; git diff --name-only --no-renames "$1" "$3"; } | sed '/^$/d' | sort -u))"
+  [[ -z "$shared" ]] ||
+    { echo "master's new commits ${1:0:12}..${3:0:12} touch a path of the range: $(head -n 3 <<<"$shared" | paste -sd, -)"; return 1; }
+}
+
+# _spl_push_master_gate_or_carry <branch> <sha> <onto> - the gate before the
+# push (_spl_push_master_pregate), or, after a moved-master refusal of a
+# gated sha (PUSH_CARRY_FROM="<base> <sha>"), that pass carried onto <sha>
+# when _carry_why says nothing and fewer than PUSH_CARRY_MAX carries ran.
+# A carry writes <state>/carry (<sha>) for the hook; the push removes it.
+_spl_push_master_gate_or_carry() {
+  local from_base from_sha new_base why max="${PUSH_CARRY_MAX:-3}"
+  rm -f "$PUSH_STATE/carry"
+  read -r from_base from_sha <<<"${PUSH_CARRY_FROM:-}"
+  PUSH_CARRY_FROM=""
+  if [[ -n "$from_sha" && "${1#refs/heads/}" =~ ^(master|main)$ ]]; then
+    new_base="$(git rev-parse "$3")"
+    if (( ${PUSH_CARRIES:-0} >= max )); then why="$max carries this turn already (PUSH_CARRY_MAX)"
+    else why="$(_spl_push_master_carry_why "$from_base" "$from_sha" "$new_base" "$2")" && why=""; fi
+    if [[ -z "$why" ]]; then
+      PUSH_CARRIES=$(( ${PUSH_CARRIES:-0} + 1 ))
+      printf '%s\n' "$2" >"$PUSH_STATE/carry"
+      echo "$(date -u +%TZ) carry $PUSH_CARRIES/$max: the gate pass of ${from_sha:0:12} carried onto $2 (rebased onto $new_base; same patch, master's new commits share no path with the range); no new gate (SPL-9020)"
+      PUSH_CARRY_NOTE="carried=$PUSH_CARRIES last onto=$new_base"
+      return 0
+    fi
+    echo "$(date -u +%TZ) no carry onto $new_base: $why; a new gated run (SPL-9020)"
+    PUSH_CARRY_NOTE="no-carry: $why (onto $new_base)"
+  fi
+  _spl_push_master_pregate "$1" "$2"
+}
+
+# _spl_push_master_carried <refs> - for the pre-push hook: 0 when this push
+# is the worker's own marked push (_spl_push_master_marked) of the sha its
+# <state>/carry names, HEAD is that sha, and every master or main ref line
+# of <refs> (git's stdin) pushes exactly it. Anything else: the gate runs.
+_spl_push_master_carried() {
+  local c head l r n=0
+  _spl_push_master_marked || return 1
+  c="$(head -n 1 "${SPL_PUSH_MASTER_STATE:-/nonexistent}/carry" 2>/dev/null)"
+  [[ "$c" =~ ^[0-9a-f]{40}$ ]] || return 1
+  head="$(git rev-parse -q --verify HEAD 2>/dev/null)"
+  [[ "$head" == "$c" ]] || return 1
+  while read -r _ l r _; do
+    [[ "$r" =~ ^refs/heads/(master|main)$ ]] || continue
+    [[ "$l" == "$c" ]] || return 1
+    n=$((n + 1))
+  done <<<"$1"
+  (( n > 0 ))
+}
+
 # _spl_push_master_hold - the worker's <state>/lock, held by a HOLDER process
 # (flock -o ... tail --pid=<worker>), never by an fd of the worker (SPL-8514):
 # an fd lock is inherited by the rebase, the hook, the gate and whatever they
@@ -599,7 +678,8 @@ _spl_push_master_worker() {
   # tests in the hook to review/<x> on their temp origins (12 FAILs), and a
   # PUSH_GIT_EMAIL reached their identity check (29 FAILs, SPL-4437).
   unset SPL_PREPUSH_OVERRIDE AGENT_ID PUSH_REMOTE PUSH_BRANCH PUSH_RETRIES \
-    PUSH_CMD PUSH_WORKTREE PUSH_STATE_DIR PUSH_GIT_NAME PUSH_GIT_EMAIL PUSH_FETCH_SCRIPT PUSH_PHASE_AGENT PUSH_PHASE_CMD
+    PUSH_CMD PUSH_WORKTREE PUSH_STATE_DIR PUSH_GIT_NAME PUSH_GIT_EMAIL PUSH_FETCH_SCRIPT PUSH_PHASE_AGENT PUSH_PHASE_CMD \
+    PUSH_CARRY_FROM PUSH_CARRIES PUSH_CARRY_NOTE
   _spl_push_master_hold || { echo "another worker holds the lock"; return 0; }
   exec 8<"$PUSH_STATE"; _spl_push_master_recount "$lane" "$phase_cmd"
   cd "$PUSH_WT" || { _spl_push_master_end "REFUSED cannot enter $PUSH_WT"; return 1; }
@@ -632,7 +712,7 @@ _spl_push_master_worker() {
       _spl_push_master_end "NOTHING-TO-PUSH $sha
 0 commits ahead of $onto after the rebase: nothing landed (SPL-2312). Are your commits on this branch, in this worktree?"; return 0
     fi
-    _spl_push_master_pregate "$branch" "$sha" || return 1
+    _spl_push_master_gate_or_carry "$branch" "$sha" "$onto" || return 1
     echo "$(date -u +%TZ) try $try/$max: push $sha -> $remote $branch"
     base="$(git rev-parse "$onto")"
     rc=0; _spl_push_master_git_push "$remote" "$branch" "$out" "$sha" || rc=$?
@@ -656,6 +736,7 @@ tries=$try"
     _spl_push_master_head_moved "$sha"
     _spl_push_master_moved "$out" || { _spl_push_master_end "$(_spl_push_master_failed "$sha" "$rc" "$out")" "$out"; return 1; }
     echo "$(date -u +%TZ) try $try/$max: $remote/$branch moved during the push; rebase and retry"
+    PUSH_CARRY_FROM="$base $sha"
     _spl_push_master_slot_moved "$remote" "$branch" "$sha" && max=$((max + PUSH_SLOT_AFTER)); _spl_push_master_lock_retries "$remote" "$try"
   done
   _spl_push_master_end "GAVE-UP $remote/$branch moved during each of $max pushes" "$out"; return 1

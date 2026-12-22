@@ -299,6 +299,10 @@ ok "8. an overrule files ONE issue under the lane's epic and spec, linked to the
 [[ "$(grep -o 'Context / Why: ' "$T/issues.log" | wc -l)" == 1 ]] &&
   grep -q "|Context / Why: HUM-10 overruled the end of lane c-908 (SPL-18) in discussion $TOPIC, so the work SPL-18 tracked is not finished; " "$T/issues.log"
 ok "8. SPL-8203: the follow-up's description carries one Context / Why line" $?
+# SPL-8204: and ONE Scope & Non-Goals line. RED without it in _spl_lane_end_file.
+[[ "$(grep -o 'Scope & Non-Goals: ' "$T/issues.log" | wc -l)" == 1 ]] &&
+  grep -q "Scope & Non-Goals: in scope: what HUM-10 says must change in the work of SPL-18; " "$T/issues.log"
+ok "8. SPL-8204: the follow-up's description carries one Scope & Non-Goals line" $?
 [[ -e "$T/issues.log.flags" && ! -s "$T/issues.log.flags" ]]; ok "8. no empty --parent or --description-file goes to the hub" $?
 [[ "$(posts)" == 2 ]] && grep -q '^\*\*Planned, not built yet.\*\* .*\[SPL-9001\](https://wui.invalid/issues?issue=SPL-9001)\. ' "$T/posts/002"
 ok "8. one line in the topic names the follow-up" $?

@@ -33,7 +33,8 @@ import (
 // IssueAttrLines are the `Name: value` lines every new issue's description
 // carries, in the order the WUI template and the agents write them.
 var IssueAttrLines = []string{
-	"Context / Why", // SPL-8203
+	"Context / Why",     // SPL-8203
+	"Scope & Non-Goals", // SPL-8204; for a bug: reproduction, expected vs actual
 }
 
 // issueAttrCheck looks at a create beyond its lines: the field to name in

@@ -454,8 +454,25 @@ it allowed; the value must be on the same line and not empty.
   the selection bar no longer offers it in bulk. Test:
   `csi-spl-wui/tests/e2e/msg-ai-issue-draft.test.mjs`.
 
+### 12.2 Scope & Non-Goals (SPL-8204)
+
+`Scope & Non-Goals: <what is in, what is left out>`, the second line of
+`IssueAttrLines`, matched as 12.1. For a bug the value is its reproduction
+and its expected vs actual result.
+
+- **WUI:** the new-issue template's second line, `Scope & Non-Goals: `.
+- **Agents:** `do_spl_lane_issue` writes it from `LANE_ISSUE_SCOPE`, else
+  the brief's own `Scope & Non-Goals:` line, else a pointer to the brief's
+  scope (a `Class: bug` brief: to its reproduction and expected vs actual)
+  or, with no brief, to what the discussion decides; `do_spl_issue_create`
+  appends `ISSUE_SCOPE` after `ISSUE_CONTEXT`; the spec import sets it on
+  each created task row. The alert issue tick writes a bug's value
+  (reproduction: the alert's source and fingerprint; expected no alert,
+  actual its count); the vendor terms check, the lane-end overrule
+  follow-up and the epic close probe write their own.
+
 Tests: `api/internal/hub/issue_required_attrs_internal_test.go` (the line
-rule's cases, the shared check with a second line and two checks),
+rule's cases, `TestIssueRequiredAttrsScope`, the shared check with a second line and two checks),
 `issue_required_attrs_test.go` (both doors, with the second push: refused,
 created, epic and subtask exempt, update not checked, `optional` control);
 `csi-spl-wui/tests/unit/issue-attrs-template.test.mjs`;
@@ -464,4 +481,4 @@ created, epic and subtask exempt, update not checked, `optional` control);
 `spl-vendor-terms-check.tst.sh`, `spl-lane-end-post.tst.sh` (the attrs
 cases).
 
-<!-- version: 1.1.0 · updated: 2026-12-16 · last-edit: 2026-12-16T16:40:00Z -->
+<!-- version: 1.2.0 · updated: 2026-12-22 · last-edit: 2026-12-22T04:00:00Z -->

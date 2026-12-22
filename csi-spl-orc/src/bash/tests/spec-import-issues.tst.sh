@@ -834,6 +834,12 @@ _spl_spec_apply_row "$ATTR_WORK" 0 "$(attr_row create '' epic)" >/dev/null 2>&1
   pass "SPL-8203: a created task row carries ISSUE_CONTEXT (its Context / Why line)" || fail "attrs create: $(cat "$ATTR_WORK/calls")"
 [[ "$(sed -n 2p "$ATTR_WORK/calls")" == 'update|<none>' && "$(sed -n 3p "$ATTR_WORK/calls")" == 'create|<none>' ]] &&
   pass "SPL-8203: an update and an epic carry none (nothing already filed is rewritten)" || fail "attrs update/epic: $(cat "$ATTR_WORK/calls")"
+# SPL-8204: the created task row carries ISSUE_SCOPE too. RED without it in _spl_spec_attrs_env.
+do_spl_issue_create() { printf 'create|%s\n' "${ISSUE_SCOPE:-<none>}" >>"$ATTR_WORK/scope"; printf '{"op":"create","result":{"issue":{"key":"SPL-91"}}}\n'; }
+: >"$ATTR_WORK/scope"
+_spl_spec_apply_row "$ATTR_WORK" 0 "$(attr_row create '' task)" >/dev/null 2>&1
+[[ "$(sed -n 1p "$ATTR_WORK/scope")" == 'create|in scope: this task'"'"'s line of 135-work-process/tasks.md; out of scope: the spec'"'"'s other tasks, each its own issue' ]] &&
+  pass "SPL-8204: a created task row carries ISSUE_SCOPE (its Scope & Non-Goals line)" || fail "scope create: $(cat "$ATTR_WORK/scope")"
 
 echo "=== $([[ $fails -eq 0 ]] && echo 'spec-import-issues: ALL PASS' || echo "$fails FAILED")"
 [[ $fails -eq 0 ]]

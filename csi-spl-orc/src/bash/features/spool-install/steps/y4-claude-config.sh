@@ -69,6 +69,18 @@
 #   BOX_TAG       SPOOL_BOX_TAG (env, else the spool-agent config), else <tag>
 #   AGENT_CEILING SPOOL_AGENT_CEILING, else 40
 #
+# Settings-only mode (SPL-8965): SPOOL_INSTALL_Y4_ONLY=settings writes ONLY
+#   the running agent user's ~/.claude/settings.json (HOME's: the fleet merge
+#   and the retired bare deny above). CLAUDE.md is not read or written, the
+#   BOX_USER's settings.json is not touched (no sudo), skills are never this
+#   step's. For a box that takes a settings fix without a CLAUDE.md render.
+#   DRY=1 (as the rest of y4) writes nothing and prints the one file it would
+#   change and its unified diff. Unset = the full step, as before; any other
+#   value refuses the step (rc 2), nothing written. Alone, as the agent user:
+#     cd csi-spl-orc/src/bash/features/spool-install
+#     DRY=1 SPOOL_INSTALL_Y4_ONLY=settings bash -c '. steps/y4-claude-config.sh && spool_install_claude_config'
+#   then the same without DRY=1.
+#
 # Env: SPOOL_INSTALL_CLAUDE_CONFIG=0 skips the step;
 #      SPOOL_INSTALL_SUDO overrides the sudo of that retry (tests);
 #      SPOOL_INSTALL_BOX_SETTINGS_FILE overrides the BOX_USER's settings.json path
@@ -80,6 +92,12 @@
 
 spool_install_claude_config() {
   [ "${SPOOL_INSTALL_CLAUDE_CONFIG:-1}" = 0 ] && return 0
+  local only="${SPOOL_INSTALL_Y4_ONLY:-}"
+  case "$only" in
+    '' | settings) ;;
+    *) echo "spool-install: claude-config: SPOOL_INSTALL_Y4_ONLY=$only: only 'settings' is known: nothing written" >&2
+       return 2 ;;
+  esac
   local here assets root agent_user box_user box_tag box_home
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   assets="${SPOOL_INSTALL_CLAUDE_ASSETS:-$here/../assets/claude}"
@@ -98,5 +116,6 @@ spool_install_claude_config() {
     "SUDO=${SPOOL_INSTALL_SUDO:-sudo}" \
     "TMUX_SOCKET=${SPOOL_TMUX_SOCKET:-/tmp/tmux-$(id -u "$box_user" 2>/dev/null)/default}" \
     "BOX_TAG=${box_tag:-<tag>}" \
-    "AGENT_CEILING=${SPOOL_AGENT_CEILING:-40}"
+    "AGENT_CEILING=${SPOOL_AGENT_CEILING:-40}" \
+    ${only:+"ONLY=$only"}
 }

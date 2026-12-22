@@ -49,6 +49,10 @@
 #      one, a new claude pid does; an Enter that leaves the dialog: failed,
 #      reported; a quoted dialog above an input box: no keys; DRY_RUN=1: a
 #      plan, no keys
+#  15. the checker claude cut off at its time limit (timeout, the whole
+#      process group) between a seat's stop and its restore (SPL-8361 N3):
+#      the stopped seat, gone from the box's list, is brought back by the
+#      shell resume that follows; no seat stopped or restored twice
 #   RED control: RESUME_RED=nosince replays a retry that starts over (case 13
 #   fails), RESUME_RED=all replays "restart every seat whatever"
 #   (case 2 fails, 1 and 3 with it), RESUME_RED=nolock replays "no box lock"
@@ -56,7 +60,9 @@
 #   RESUME_RED=loose replays the match on the quoted title (11 fails),
 #   RESUME_RED=notrust answers whatever the accounts are (12 fails),
 #   RESUME_RED=noparked replays "only the seats this run resumed" (14 fails;
-#   origin/master before SPL-8461 is the same).
+#   origin/master before SPL-8461 is the same), RESUME_RED=nostopped replays
+#   "a seat stopped by a cut-off run is forgotten" (15 fails; origin/master
+#   before SPL-8361 N3 is the same).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -131,6 +137,7 @@ run() {
     loose) sn='_arr_capture() { if _lc_capture "$1" | grep -q "belongs to another account"; then echo ARR-ACCOUNT-DIALOG; else _lc_capture "$1"; fi; }; do_spl_auth_replica_resume' ;;
     notrust) sn='_arr_trusted() { return 0; }; do_spl_auth_replica_resume' ;;
     noparked) sn="_arr_parked() { :; }; $sn" ;;
+    nostopped) sn="_arr_stopped() { :; }; $sn" ;;
   esac
   SNIPPET="$sn" in_orc SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/spool/box.env" SPOOL_BOX_TAG=box1 SPOOL_AGENT_USER="$(id -un)" \
     LOGIN_STATE_DIR="$T/state" LOGIN_AGENTS_CMD="cat '$T/agents'" LOGIN_CAPTURE_CMD="$T/bin/capture" LOGIN_TURN_CMD="$T/bin/turn" \
@@ -304,6 +311,51 @@ reset; { dialog user1@example.com user2@example.com; cat "$T/box"; } >"$T/panes/
 reset; dialog user1@example.com user2@example.com >"$T/panes/%12"; out="$(run DRY_RUN=1)"
 [[ ! -s "$T/calls" && ! -s "$T/sent" && "$out" == *"PLAN answer Claude's account dialog c-702 is parked on (pane %12)"* && "$out" == *"parked=1 (DRY_RUN)"* ]] \
   && pass "14 DRY_RUN=1: the parked seat planned, no keys" || { fail "14 dry"; echo "$out"; cat "$T/calls"; }
+
+# 15 (SPL-8361 N3): the checker claude cut off at its time limit (timeout
+# kills its whole process group) between a seat's stop and its restore. The
+# stopped seat runs no claude and has no pane, so the box lists it no more;
+# the shell resume that follows must still bring it back, once, and restart
+# no seat twice. A stand-in claude runs the resume as the real one does
+# (its own process, the action, RESUME-DONE); the agent list drops a killed
+# pid and the restore gives the seat a new one. The cut is timeout's own
+# expiry, on the event: c-702's restore sends timeout SIGALRM, which timeout
+# handles as its limit reached (exit 124, TERM to its group); 600 s is a cap.
+cat >"$T/bin/claude15" <<EOF_C15
+#!/usr/bin/env bash
+echo "\$PPID" >"$T/timeout15.pid"
+do_log() { echo "\$*"; }
+for f in "\$PROJ_PATH"/lib/bash/funcs/*.func.sh; do source "\$f"; done
+for f in \$IN_ORC_RUN; do source "\$PROJ_PATH/src/bash/run/\$f.func.sh"; done
+AUTH_REPLICA_CHANGED=1 DRY_RUN=0 do_spl_auth_replica_resume; echo "RESUME-DONE \$?"
+EOF_C15
+cat >"$T/bin/kill15" <<EOF_K15
+#!/bin/sh
+echo "kill \$*" >>"$T/calls"; [ "\$1" = TERM ] && touch "$T/dead/\$2"; exit 0
+EOF_K15
+cat >"$T/bin/agents15" <<EOF_A15
+#!/bin/sh
+while read -r i p w; do [ -e "$T/dead/\$p" ] || echo "\$i \$p \$w"; done <"$T/agents"
+EOF_A15
+cat >"$T/bin/restore15" <<EOF_R15
+#!/bin/sh
+for i in \$IDENTITY_RESTORE_IDS; do
+  [ -f "$T/hang15/\$i" ] && { rm -f "$T/hang15/\$i"; touch "$T/hung15"; kill -ALRM "\$(cat "$T/timeout15.pid")"; exec sleep 300; }
+  sed -i "s/^\$i [0-9]*/\$i 88888\${i#c-}/" "$T/agents"
+done
+exec "$T/bin/restore"
+EOF_R15
+chmod +x "$T/bin/"*15
+reset; mkdir -p "$T/dead" "$T/hang15" "$T/arst"; touch "$T/hang15/c-702"; rm -f "$T/hung15"
+out="$(RUN_SN='_ar_checker "$AUTH_REPLICA_STATE_DIR" "$(id -un)" box1' run DRY_RUN=0 LOGIN_COOLDOWN_MIN=0 AUTH_REPLICA_STATE_DIR="$T/arst" \
+  AUTH_REPLICA_CHECKER_CMD="timeout 600 $T/bin/claude15" LOGIN_KILL_CMD="$T/bin/kill15" LOGIN_AGENTS_CMD="$T/bin/agents15" LOGIN_RESTORE_CMD="$T/bin/restore15")"
+r15="$(for i in 1 2 3; do grep -c "^restore c-70$i " "$T/calls"; done | paste -sd,)"
+k15="$(for i in 1 2 3; do grep -c "^kill TERM 99999970$i$" "$T/calls"; done | paste -sd,)"
+[[ -e "$T/hung15" && "$out" == *"WARN checker: the claude did not finish (exit 124"* && "$r15" == 1,1,1 && "$k15" == 1,1,1 ]] \
+  && [[ "$out" == *"c-701 left alone: already restored since the new login"* && "$out" == *"c-702: an earlier run stopped it and did not bring it back; resumed now"* ]] \
+  && [[ ! -e "$T/arst/resume.pending" && ! -e "$T/state/stopped.c-702" && "$(cut -d' ' -f1-2 "$T/agents" | tr '\n' '|')" == "c-701 88888701|c-702 88888702|c-703 88888703|" ]] \
+  && pass "15 the checker cut off at its time limit between a stop and its restore: the stopped seat brought back, no seat restarted twice" \
+  || { fail "15 checker cut hung=$([[ -e "$T/hung15" ]] && echo y) restores=$r15 kills=$k15"; echo "$out"; cat "$T/calls"; }
 
 echo "=== spl-auth-replica-resume${RESUME_RED:+ (RED control $RESUME_RED)}: $fails failure(s) ==="
 ((fails == 0))

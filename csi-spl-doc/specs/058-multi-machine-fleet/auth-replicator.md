@@ -283,6 +283,17 @@ sync exit 0):
   that the cron's 240 s limit cuts off goes on at the next tick where it
   stopped, and restarts no seat twice. A newer renewal moves the epoch, so
   every seat restarts for it. A dry run prints the pending resume as a plan.
+- **A seat stopped by a try that was cut off is brought back** (SPL-8361
+  N3). The action marks a seat (`stopped.<id>` in login-check's state
+  directory) right before its stop and removes the mark once the restore
+  has started it. A try cut off between the two (the checker claude at its
+  900 s limit: `timeout` kills its whole process group, the action with it;
+  or the tick killed) leaves that seat with no claude and no pane, so no
+  list of running seats holds it any more. Every later run of the action
+  first restores each marked seat that is not running, without a stop,
+  whatever `AUTH_REPLICA_CHANGED` says; a marked seat that runs again loses
+  its mark. Test: `spl-auth-replica-resume.tst.sh` case 15 (red control
+  `RESUME_RED=nostopped`).
 - `changed=no` (the same login, with or without its renewal token, or
   nothing taken): the shell action alone,
   with `AUTH_REPLICA_CHANGED=0`. It restarts only seats stuck on the login
@@ -334,6 +345,17 @@ stays empty, because the repo is public. To set the section: on the overlay's
 master box `OVERLAY_SECTION_FILE=<file> DRY_RUN=0 ./run -a
 do_spl_private_overlay_merge`, then `do_spl_private_overlay_pull` on the other
 boxes (`csi-spl-doc/doc/md/private-overlay.md`).
+
+The section is one part of the box's overlay file, never an overlay of its
+own (SPL-8361 N1). A file that holds ONLY `claude_trusted_accounts` has no
+`workspaces:` map, so the cnf's hidden workspace placeholders cannot be
+resolved: `do_spl_cloud_cnf`, and every action that reads the cnf through
+it, stops with `FATAL ... names placeholder(s) the private overlay does not
+map` and `FATAL cannot resolve the hidden workspaces of the <env> cnf`.
+Never write the section to a new file or copy it over
+`csi-spl-private.yaml`; merge it with the action above, which keeps the
+other sections. Checked 2026-12-22: `spl_cnf_private_resolve` over the dev
+cnf with an overlay of only this section -> exit 1 and those two lines.
 
 An account outside the list (started as or logged in as), an empty or
 unreadable list, a wrapped or unknown option row: no Enter is sent, the seat

@@ -39,6 +39,12 @@
 # @description trusted = answered; else no keys, the seat failed, and one
 # @description blocker per seat and claude pid (<state>/parked.<id>.<pid>),
 # @description not one per run. A dry run plans it, no keys.
+# @description A seat is marked (<state>/stopped.<id>) right before its stop
+# @description and unmarked once its restore starts it; a run cut off in
+# @description between (the checker claude at its time limit, the tick
+# @description killed) leaves the seat stopped with no claude and no pane,
+# @description so the next run restores every marked seat that is not
+# @description running, without a stop (SPL-8361 N3).
 # @description It holds login-check's tick lock (one per box), so two ticks
 # @description never restart at once. Held: it waits up to cnf
 # @description env.box.auth_replicator.resume_lock_wait_s (60) s. Still held,
@@ -89,6 +95,7 @@ do_spl_auth_replica_resume() {
   LC_NOTE=(); LC_WARN=(); LC_STOPPED=0; LC_RESTORED=0; LC_FAILED=0; ARR_DONE=" "; ARR_PARKED=0; ARR_ONCE=""
   seats="$(_lc_agents)"; stuck="$(_lc_scan)"
   if [[ "$changed" == 1 ]]; then todo="$(awk 'NF >= 3 { print $1, $2, $3, "changed" }' <<<"$seats")"; else todo="$stuck"; fi
+  _arr_stopped "$seats"
   [[ -n "$todo" ]] && _arr_each "$todo" "$wait"
   _arr_parked "$seats"
   local n; for n in "${LC_NOTE[@]}" "${LC_WARN[@]}"; do echo "  $n"; done
@@ -129,11 +136,38 @@ _arr_each() {
     if [[ "$why" != changed ]] && ! _lc_stuck_now "$pid" "$pane" >/dev/null; then
       if _lc_bare "$pid" "$pane"; then LC_NOTE+=("$id: its claude exited, pane $pane is a bare shell; resumed without a stop")
       else LC_NOTE+=("$id recovered before the stop; left alone"); continue; fi
-    elif _lc_stop "$id" "$pid" "$pane" "$wait"; then LC_STOPPED=$((LC_STOPPED + 1))
+      _arr_mark "$id"
+    elif _arr_mark "$id"; _lc_stop "$id" "$pid" "$pane" "$wait"; then LC_STOPPED=$((LC_STOPPED + 1))
     else LC_FAILED=$((LC_FAILED + 1)); LC_NOTE+=("FAILED to stop $id (pid $pid)"); continue; fi
     _arr_restore "$id"
     date +%s >"$LC_STATE/restored.$id" 2>/dev/null || true
   done <<<"$1"
+}
+
+# _arr_mark <id>: <state>/stopped.<id>, written right before the seat is
+# stopped and removed once its restore starts it (_arr_restore), so a run cut
+# off in between (the checker claude at its time limit, the tick killed)
+# leaves a mark for _arr_stopped (SPL-8361 N3).
+_arr_mark() { date +%s >"$LC_STATE/stopped.$1" 2>/dev/null || LC_WARN+=("cannot write $LC_STATE/stopped.$1: a run cut off now leaves $1 stopped"); return 0; }
+
+# _arr_stopped <"id pid pane" lines>: the seats an earlier run stopped and
+# never brought back (their stopped.<id> mark, _arr_mark). Such a seat runs
+# no claude and has no pane, so no list of this run holds it: it is restored
+# here, without a stop, whatever AUTH_REPLICA_CHANGED says. A seat that runs
+# again (on the list) loses its mark; one that can no longer be restored too,
+# named.
+_arr_stopped() {
+  local f id w
+  for f in "$LC_STATE"/stopped.*; do
+    [[ -e "$f" ]] || continue
+    id="${f##*/stopped.}"
+    if ! [[ "$id" =~ ^[A-Za-z0-9._-]+$ ]] || [[ $'\n'"$1" == *$'\n'"$id "* ]]; then rm -f -- "$f"; continue; fi
+    if ! w="$(_lc_restorable "$id")"; then LC_WARN+=("$id was stopped by an earlier run and cannot be restored: $w"); rm -f -- "$f"; continue; fi
+    if [[ "$LC_DRY" == 1 ]]; then LC_NOTE+=("PLAN resume $id: an earlier run stopped it and did not bring it back"); continue; fi
+    LC_NOTE+=("$id: an earlier run stopped it and did not bring it back; resumed now")
+    _arr_restore "$id"
+    date +%s >"$LC_STATE/restored.$id" 2>/dev/null || true
+  done
 }
 
 # _arr_since <id> <pid>: why the seat already runs on the new login, when it
@@ -161,7 +195,7 @@ _arr_restore() {
   if ((rc != 0)) || [[ -z "$pane" ]]; then
     LC_FAILED=$((LC_FAILED + 1)); LC_WARN+=("the resume of $id did not start it in a pane (exit $rc)"); return 1
   fi
-  LC_RESTORED=$((LC_RESTORED + 1))
+  LC_RESTORED=$((LC_RESTORED + 1)); rm -f -- "$LC_STATE/stopped.$id"
   _arr_ready "$id" "$pane"
 }
 

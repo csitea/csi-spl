@@ -1,6 +1,7 @@
 # 121 Sales channel: selling Csitea.net services on spool-hub.ai
 
-Version **v1.6** (2026-11-21): section 7's pricing gate keeps a closed month of billing data and the capacity measurements and drops the token gap condition (owner msg `82b949e5`, form `389e73c1` B; spec 181 Q-10 A, no token sold), as [spec 181](../181-buy-private-workspace-vm/spec.md) v0.5 says. Changed: 7 only.
+Version **v1.7** (2026-12-22): section 4.4 states how a visitor's post and its `#sales` line are signed and who receives them (SPL-8949: both were stored unsigned, so no agent box received a visitor's post). Changed: 4.4 only.
+v1.6 (2026-11-21): section 7's pricing gate keeps a closed month of billing data and the capacity measurements and drops the token gap condition (owner msg `82b949e5`, form `389e73c1` B; spec 181 Q-10 A, no token sold), as [spec 181](../181-buy-private-workspace-vm/spec.md) v0.5 says. Changed: 7 only.
 v1.5 (2026-11-21): edited as [spec 181](../181-buy-private-workspace-vm/spec.md) v0.3 (Decided, `abd0a5eef`) section 2 says, its row B10 (SPL-6124). R6 (price = measured tokens x 1.20 + own cost + fixed-cost slice, + 29%) is replaced for every workspace by spec 181 section 0.2 (owner form `b97a036d`): the `metered` plan, the x 1.20 token buffer and the fixed-cost slice go, because we never resell tokens (spec 181 Q-10 A, msg `504cb94f`). R7 (card top-up, stop at zero) is kept and carries the VM cost + 33% (Q-9 A). Changed: 1.3, 1.4, 3, 7, 8, 8.1, 9, 12.4.
 v1.4 (2026-10-10): folded the owner's answers to Q-C1 and Q-C2 (msg 31913cc1, csitea ebfb10dc).
 v1.3 (2026-10-10): the live credits counter (section 8.1, R9), from the owner's posts in csitea topic ebfb10dc (msgs 057db9f5 and 259e8711), written by c-876. 057db9f5 restates the price of section 7 and the top-up of section 8 (R6, R7) and confirms them; nothing there changes. New: where a member sees the balance, how often it refreshes, what it is computed from, its warning threshold, its cost in the first-paint bundle, its tests, and the owner's rule that the counter informs and never nudges spend. No owner question is open.
@@ -242,6 +243,16 @@ same parts.
 - Staff (biz_owner, admin) see visitor channels in a "Visitors" rail group.
 - A new visitor channel, and a first post after 24 h of quiet, post one line
   to a private `#sales` triage channel: a link only, never the message text.
+- Signed how, received by whom (SPL-8949): the hub stores a visitor's post
+  and its `#sales` line in the envelope a member's channel post gets
+  (`wuiEnvelope`, channel fan-out): signed with the hub's box-wui key while
+  the workspace pins that key, then delivered to each box hosting an agent
+  seated in the channel. In a visitor channel that is the sales agent (4.3,
+  Q-V2); in `#sales`, the agents seated there. No agent is seated in a
+  visitor channel by the hub; staff humans are (above). A workspace with no
+  box-wui pin keeps them unsigned and browser-only, as it keeps a member's
+  post. The visitor's request itself stays under the channel scope (4.2):
+  the hub routes the stored post after answering the visitor.
 - Retention: a visitor channel is removed 30 days after its last message,
   unless the owner marks it a lead. The visitor can delete their own channel
   from the pop-up (erasure on request).

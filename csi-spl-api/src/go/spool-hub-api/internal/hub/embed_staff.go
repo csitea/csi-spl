@@ -10,7 +10,6 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/uid"
-	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
 
 // The staff side of the visitor channels (specs/121 4.4, 6; T106). Staff
@@ -178,20 +177,21 @@ func (s *Server) embedTriageErr(v store.EmbedVisitor, err error) {
 	}
 }
 
-// embedTriageLine stores body in #sales as a browser-only note of the
-// visitor's HUM (the event is the visitor's), its own topic, delivered to no
-// box.
+// embedTriageLine stores body in #sales as a note of the visitor's HUM (the
+// event is the visitor's), its own topic, in a member post's envelope
+// (embedEnvelope): box-wui signed while the tenant pins the hub's key, so
+// commitRow routes it to the boxes of the agents seated in #sales (SPL-8949:
+// it was always unsigned, and no box got it).
 func (s *Server) embedTriageLine(ctx context.Context, v store.EmbedVisitor, body string, now time.Time) error {
 	m := &msg.Message{V: s.writeVersion(), MsgID: uid.New(), TaskID: uid.New(), TS: now.Format(time.RFC3339),
 		From: v.HumanID, To: BroadcastID, Kind: "note", Body: body, Files: []msg.Attachment{}}
 	if err := m.Validate(); err != nil {
 		return err
 	}
-	inner, err := msg.Canonical(m)
+	env, _, err := s.embedEnvelope(ctx, v.TenantID, store.EmbedSalesChannel, m)
 	if err != nil {
 		return err
 	}
-	env := &wire.Envelope{FromBox: WUIBox, ToBox: WUIBox, Channel: store.EmbedSalesChannel, Msg: inner}
 	_, err = s.commitRow(ctx, v.TenantID, env, m, 1)
 	return err
 }

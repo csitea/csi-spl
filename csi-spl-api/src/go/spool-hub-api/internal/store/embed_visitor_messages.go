@@ -63,25 +63,28 @@ func (s *Postgres) EmbedVisitorMessages(ctx context.Context, v EmbedVisitor, lim
 
 // EmbedPost is the hub-built row of one visitor post (hub/embed_visitor.go):
 // a note from the visitor's HUM to the whole channel (to ALL-0, the hub's
-// BroadcastID), box-wui to box-wui,
-// unsigned like a browser-only post. The channel, sender and tenant are the
-// visitor row's, never the caller's.
+// BroadcastID), box-wui to box-wui, signed like a member's channel post
+// while the workspace pins the hub's box-wui key (Sig, SPL-8949), else
+// unsigned (Sig ""). The channel, sender and tenant are the visitor row's,
+// never the caller's.
 type EmbedPost struct {
 	MsgID, TaskID string
 	TS            time.Time
 	Body          string
 	Inner, Canon  []byte // the v:1 message and the canonical envelope
+	Sig           string // the envelope's box-wui signature, "" = unsigned
 	At, Expires   time.Time
 }
 
-// pgEmbedPost stores one visitor post: no delivery row (no box reads a
-// visitor channel yet), no hours minute (a visitor is not a member), and the
-// browsers' wake (pg_notify) as every insert. ErrConflict when the msg id is
-// taken; the channel scope's WITH CHECK refuses any other channel.
+// pgEmbedPost stores one visitor post: no delivery row here (the hub routes a
+// signed post to the boxes seated in the channel after the store, as
+// routeChannel; SPL-8949), no hours minute (a visitor is not a member), and
+// the browsers' wake (pg_notify) as every insert. ErrConflict when the msg id
+// is taken; the channel scope's WITH CHECK refuses any other channel.
 const pgEmbedPost = `WITH ins AS (
 		INSERT INTO messages (tenant_id, msg_id, task_id, channel, ts, from_box, from_id, to_box, to_id, kind, body,
 			files, msg, env_sig, env, received_at, expires_at, is_parent)
-		VALUES ($1, $2, $3, $4, $5, 'box-wui', $6, 'box-wui', 'ALL-0', 'note', $7, '[]', $8, '', $9, $10, $11, 1)
+		VALUES ($1, $2, $3, $4, $5, 'box-wui', $6, 'box-wui', 'ALL-0', 'note', $7, '[]', $8, $12, $9, $10, $11, 1)
 		ON CONFLICT (tenant_id, msg_id) DO NOTHING
 		RETURNING 1),
 	nfy AS (SELECT pg_notify('` + WUIWakeChannel + `', $1 || '|' || $2::text) FROM ins)
@@ -94,7 +97,7 @@ func (s *Postgres) PostEmbedVisitorMessage(ctx context.Context, v EmbedVisitor, 
 		var inserted bool
 		var notified int64
 		if err := tx.QueryRow(ctx, pgEmbedPost, v.TenantID, p.MsgID, p.TaskID, v.ChannelID, p.TS, v.HumanID, p.Body,
-			string(p.Inner), p.Canon, p.At, p.Expires).Scan(&inserted, &notified); err != nil {
+			string(p.Inner), p.Canon, p.At, p.Expires, p.Sig).Scan(&inserted, &notified); err != nil {
 			return err
 		}
 		if !inserted {

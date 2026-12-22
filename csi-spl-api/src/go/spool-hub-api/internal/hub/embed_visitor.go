@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"regexp"
@@ -217,7 +218,7 @@ func (s *Server) handleEmbedPost(w http.ResponseWriter, r *http.Request) {
 	if !s.topicOpenDoor(w, r, v.TenantID, v.VisitorID) {
 		return
 	}
-	p, err := s.embedPost(v, in.Body)
+	p, env, m, err := s.embedPost(r.Context(), v, in.Body)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_json", err.Error())
 		return
@@ -227,31 +228,49 @@ func (s *Server) handleEmbedPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"msg_id": p.MsgID, "received_at": rfc(p.At)})
+	// SPL-8949: after the answer, as the hub (the visitor's own request stays
+	// under its channel scope): one delivery per box hosting an agent seated
+	// in the visitor channel, the sales agent (spec 121 4.3, Q-V2 A).
+	s.routeChannel(r.Context(), v.TenantID, v.ChannelID, env, m, p.Canon)
 	s.embedTriage(r.Context(), v, p.MsgID) // T106: a first post after a quiet day
 }
 
 // embedPost is the stored form of a visitor's line: a v:1 note from its HUM
-// to the channel, in the browser-only envelope (box-wui to box-wui,
-// unsigned), one topic per visitor (task_id = visitor_id).
-func (s *Server) embedPost(v store.EmbedVisitor, body string) (store.EmbedPost, error) {
+// to the channel, one topic per visitor (task_id = visitor_id), in the
+// envelope a member's channel post gets (embedEnvelope): signed with the
+// hub's box-wui key while the workspace pins it, so a box seated in the
+// channel verifies it (SPL-8949: it was always unsigned, and no box got it);
+// the unsigned browser-only envelope otherwise.
+func (s *Server) embedPost(ctx context.Context, v store.EmbedVisitor, body string) (store.EmbedPost, *wire.Envelope, *msg.Message, error) {
 	now := s.o.Now().UTC().Truncate(time.Microsecond) // Postgres keeps µs
 	m := &msg.Message{V: s.writeVersion(), MsgID: uid.New(), TaskID: v.VisitorID, TS: now.Format(time.RFC3339),
 		From: v.HumanID, To: BroadcastID, Kind: "note", Body: body, Files: []msg.Attachment{}}
 	if err := m.Validate(); err != nil {
-		return store.EmbedPost{}, err
+		return store.EmbedPost{}, nil, nil, err
 	}
-	inner, err := msg.Canonical(m)
+	env, canon, err := s.embedEnvelope(ctx, v.TenantID, v.ChannelID, m)
 	if err != nil {
-		return store.EmbedPost{}, err
-	}
-	env := &wire.Envelope{FromBox: WUIBox, ToBox: WUIBox, Channel: v.ChannelID, Msg: inner}
-	canon, err := env.Marshal()
-	if err != nil {
-		return store.EmbedPost{}, err
+		return store.EmbedPost{}, nil, nil, err
 	}
 	ts, _ := time.Parse(time.RFC3339, m.TS)
-	return store.EmbedPost{MsgID: m.MsgID, TaskID: m.TaskID, TS: ts, Body: body, Inner: inner, Canon: canon,
-		At: now, Expires: now.Add(s.retention(v.ChannelID))}, nil
+	return store.EmbedPost{MsgID: m.MsgID, TaskID: m.TaskID, TS: ts, Body: body, Inner: env.Msg, Canon: canon, Sig: env.Sig,
+		At: now, Expires: now.Add(s.retention(v.ChannelID))}, env, m, nil
+}
+
+// embedEnvelope wraps a hub-built visitor line (its post, its #sales triage
+// line) for channel exactly as wuiEnvelope wraps a member's channel post:
+// box-wui signed when the tenant pins the hub's key, else unsigned. It
+// returns the envelope and its canonical bytes.
+func (s *Server) embedEnvelope(ctx context.Context, tenant, channel string, m *msg.Message) (*wire.Envelope, []byte, error) {
+	env, tok, _, detail := s.wuiEnvelope(ctx, tenant, m, wuiSigning{fanOut: true}, channel, "")
+	if tok != "" {
+		return nil, nil, errors.New(detail)
+	}
+	canon, err := env.Marshal()
+	if err != nil {
+		return nil, nil, err
+	}
+	return env, canon, nil
 }
 
 // handleEmbedErase deletes the visitor's channel, its lines, its token and

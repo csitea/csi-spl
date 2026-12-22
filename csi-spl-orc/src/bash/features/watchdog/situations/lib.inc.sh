@@ -144,19 +144,32 @@ wd_transcript_progress() {
   return 0
 }
 
-# 1 when a claude transcript shows NO open call: every tool_use in its tail
-# has its tool_result. 0 when one is open, or when that is unknown (no
-# transcript, none of its entries a claude assistant one). A PreToolUse with
-# no PostToolUse and no tool_use behind it leaves an idle session in-tool
-# (spec 6.2 S4, c-486 2026-10-07: one 3 s after a Stop, at the prompt).
-wd_open_tool() {
+# S4's clock (SPL-8956): "<epoch> <tool>" of the OLDEST open claude tool_use
+# in the transcript tail (a tool_use with no tool_result yet); "none" when
+# every call there has its result; nothing when that is unknown (no
+# transcript, none of its entries a claude assistant one, or an open call's
+# time unreadable), and the heartbeat's tool_since is then S4's fallback.
+# "none": a PreToolUse with no PostToolUse and no tool_use behind it leaves
+# an idle session in-tool (spec 6.2 S4, c-486 2026-10-07: one 3 s after a
+# Stop, at the prompt). The open call's own time, not tool_since: with every
+# hook cancelled the heartbeat froze "in-tool since 22:59:15Z" for 35 min of
+# idle, and a fresh foreground Bash at 23:32:32Z was timed from 22:59
+# (c-269@sat 2026-12-21, wd.log: heartbeat 2076 s old, progress 79 s ago).
+wd_open_tool_since() {
   wd_has transcript || return 0
-  [[ "$(jq -Rrn '
+  jq -Rrn '
+    def ts: (.timestamp // "") | sub("\\.[0-9]+"; "") | (try fromdateiso8601 catch null);
     [inputs | fromjson? // empty | select(type == "object" and (.message.content | type) == "array")] as $e
-    | if any($e[]; .type == "assistant") | not then "unknown"
-      else ([$e[] | select(.type == "assistant") | .message.content[] | select(type == "object" and .type == "tool_use") | .id]
-            - [$e[] | select(.type == "user") | .message.content[] | select(type == "object" and .type == "tool_result") | .tool_use_id])
-           | if length > 0 then "open" else "none" end end' "$WD_CTX/transcript" 2>/dev/null)" != none ]]
+    | [$e[] | select(.type == "user") | .message.content[] | select(type == "object" and .type == "tool_result") | .tool_use_id] as $done
+    | if any($e[]; .type == "assistant") | not then empty
+      else [$e[] | select(.type == "assistant") | ts as $t | .message.content[]
+             | select(type == "object" and .type == "tool_use")
+             | select(.id as $i | $done | index([$i]) | not)
+             | {t: $t, n: (.name // "?")}]
+           | if length == 0 then "none"
+             elif any(.[]; .t == null) then empty
+             else min_by(.t) | "\(.t | floor) \(.n)" end end' "$WD_CTX/transcript" 2>/dev/null
+  return 0
 }
 
 # The last progress epoch: the heartbeat's progress_ts or the transcript's,

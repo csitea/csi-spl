@@ -70,6 +70,14 @@ json.dump({"v": 1, "id": "c-771", "kind": "claude", "session_id": "s-771", "work
            "alive": False, "updated_at": "2026-10-01T02:00:00Z"}, open(f, "w"), indent=1, sort_keys=True)
 PY
 
+# SPL-9013: c-771 is a lane with an issue and a discussion, and a stub
+# lane-map.sh takes its row (this test runs with no SPOOL_TEST, so the
+# sandbox's IDENTITY_RESTORE_LANE_ROW=0 is not read).
+mkdir -p "$SPOOL_ROOT/c-771/lifetime" "$T_TMP/lanemap/scripts"
+echo SPL-1 > "$SPOOL_ROOT/c-771/lifetime/issue"
+printf '# Lane brief: x\nTopic: b4b264a7-95e9-40aa-a863-529c8637c181\nIssue: SPL-1\n' > "$SPOOL_ROOT/c-771/lifetime/brief.md"
+ln -s "$T_FEAT/lib" "$T_TMP/lanemap/lib"
+printf '#!/usr/bin/env bash\necho "[OK] lane put"\n' > "$T_TMP/lanemap/scripts/lane-map.sh"
 FUNC="$T_REPO/csi-spl-orc/src/bash/run/spl-agent-identity-restore.func.sh"
 # Unsets SPOOL_TEST on purpose: its guard pins a no-server socket, which would
 # hide the default this test is about. The fakes on PATH keep it hermetic.
@@ -78,7 +86,7 @@ act() {  # FUNC-FILE [ENV=VAL]...
   : > "$LOG"
   env -u SPOOL_TEST -u SPOOL_TMUX_SOCKET PATH="$BIN:$PATH" PROJ_PATH="$T_REPO/csi-spl-orc" SPOOL_BOX_USER="$BOX" SPOOL_AGENT_USER="$ME" \
     AI_PANES_FILE="$T_TMP/panes" AI_OWNER_HOP=0 AI_TRANSCRIPT_HOME_MAP="$ME:$H" IDENTITY_RESTORE_ADAPTER_DIR="$A" \
-    IDENTITY_RESTORE_PAUSE=0 IDENTITY_RESTORE_SETTLE=0 IDENTITY_RESTORE_IDS=c-771 FUNC_FILE="$f" "$@" bash -c '
+    IDENTITY_RESTORE_PAUSE=0 IDENTITY_RESTORE_SETTLE=0 IDENTITY_RESTORE_IDS=c-771 IDENTITY_RESTORE_LANE_DIR="$T_TMP/lanemap/scripts" FUNC_FILE="$f" "$@" bash -c '
     set -uo pipefail; do_log() { echo "$*"; }
     source "$PROJ_PATH/src/bash/run/spl-rotate-lib.func.sh"
     source "$FUNC_FILE"; do_spl_agent_identity_restore' 2>&1

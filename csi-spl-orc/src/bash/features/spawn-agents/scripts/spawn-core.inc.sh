@@ -424,6 +424,34 @@ _spawn_lane_unlinked_warn() {  # SCOPE TOPIC ISSUE
   return 0
 }
 
+# _spawn_lane_fields: the lane row's topic, issue and origin issue, read as
+# _spawn_lane_put describes below, into _SL_TOPIC, _SL_ISSUE and _SL_ORIGIN
+# (a key the hub would refuse is left out). The one read of the spawn's put
+# and of the restore's (do_spl_agent_identity_restore, SPL-9013), which
+# refuses a lane with no issue or no topic. Needs TITLE, BRIEF, SPOOL_ROOT
+# and _SP_DIR.
+_spawn_lane_fields() {
+  local topic="${SPAWN_LANE_TOPIC:-${LANE_ISSUE_TOPIC:-}}" issue="" origin="" asked_hash
+  if [[ "$topic" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+    asked_hash="$topic"
+    topic="$(_spawn_lane_named_topic "$BRIEF")"
+    [ -n "$topic" ] || topic="$(_spawn_lane_named_topic "${SPOOL_ROOT:-}/${TITLE:-}/lifetime/brief.md")"
+    [ -n "$topic" ] || topic="$asked_hash"
+  fi
+  [ -n "$topic" ] || topic="$(_spawn_lane_topic "$BRIEF")"
+  [ -n "$topic" ] || topic="$(_spawn_lane_topic "${SPOOL_ROOT:-}/${TITLE:-}/lifetime/brief.md")"
+  [ -n "$topic" ] || topic="$(_spawn_lane_relay_hash "$BRIEF")"
+  [ -n "$topic" ] || topic="$(_spawn_lane_relay_hash "${SPOOL_ROOT:-}/${TITLE:-}/lifetime/brief.md")"
+  if [ -n "$BRIEF" ] && . "${_SP_DIR}/../lib/lane-issue.inc.sh" 2>/dev/null; then
+    issue="$(li_key_of_agent "$SPOOL_ROOT" "$TITLE")"
+    [ -n "$issue" ] || issue="${SPAWN_ISSUE:-$(li_key_from_brief "$BRIEF")}"
+    origin="$(li_origin_of_agent "$SPOOL_ROOT" "$TITLE")"
+  fi
+  [[ "$issue" =~ ^[A-Z][A-Z0-9]{1,9}-[0-9]{1,9}$ ]] || issue=""
+  [[ "$origin" =~ ^[A-Z][A-Z0-9]{1,9}-[0-9]{1,9}$ ]] || origin=""
+  _SL_TOPIC="$topic" _SL_ISSUE="$issue" _SL_ORIGIN="$origin"
+}
+
 # The agent's row in the fleet-wide lane map (CLE-77920, specs/058 N2):
 # <TITLE>@<box>, repo, branch, scope, files, topic, state live. Best effort and
 # in the background: a spawn never waits on, or fails for, the hub. Without a
@@ -447,26 +475,12 @@ _spawn_lane_unlinked_warn() {  # SCOPE TOPIC ISSUE
 # a stray `dispatch-<8hex>` or a report task.
 # The origin issue is
 # lifetime/origin-issue (spec 153 3.12, do_spl_lane_issue wrote it).
+# SPAWN_LANE_PUT_WAIT=1 runs the live put in the foreground and returns its
+# code (the restore, SPL-9013: a failed put is reported, never silent).
 _spawn_lane_put() {
-  local scope="${SPAWN_LANE_SCOPE:-}" repo="" log
-  local topic="${SPAWN_LANE_TOPIC:-${LANE_ISSUE_TOPIC:-}}" issue="" origin="" asked_hash
-  if [[ "$topic" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
-    asked_hash="$topic"
-    topic="$(_spawn_lane_named_topic "$BRIEF")"
-    [ -n "$topic" ] || topic="$(_spawn_lane_named_topic "${SPOOL_ROOT:-}/${TITLE:-}/lifetime/brief.md")"
-    [ -n "$topic" ] || topic="$asked_hash"
-  fi
-  [ -n "$topic" ] || topic="$(_spawn_lane_topic "$BRIEF")"
-  [ -n "$topic" ] || topic="$(_spawn_lane_topic "${SPOOL_ROOT:-}/${TITLE:-}/lifetime/brief.md")"
-  [ -n "$topic" ] || topic="$(_spawn_lane_relay_hash "$BRIEF")"
-  [ -n "$topic" ] || topic="$(_spawn_lane_relay_hash "${SPOOL_ROOT:-}/${TITLE:-}/lifetime/brief.md")"
-  if [ -n "$BRIEF" ] && . "${_SP_DIR}/../lib/lane-issue.inc.sh" 2>/dev/null; then
-    issue="$(li_key_of_agent "$SPOOL_ROOT" "$TITLE")"
-    [ -n "$issue" ] || issue="${SPAWN_ISSUE:-$(li_key_from_brief "$BRIEF")}"
-    origin="$(li_origin_of_agent "$SPOOL_ROOT" "$TITLE")"
-  fi
-  [[ "$issue" =~ ^[A-Z][A-Z0-9]{1,9}-[0-9]{1,9}$ ]] || issue=""
-  [[ "$origin" =~ ^[A-Z][A-Z0-9]{1,9}-[0-9]{1,9}$ ]] || origin=""
+  local scope="${SPAWN_LANE_SCOPE:-}" repo="" log topic issue origin
+  _spawn_lane_fields
+  topic="$_SL_TOPIC" issue="$_SL_ISSUE" origin="$_SL_ORIGIN"
   if [ -z "$scope" ] && [ -n "$BRIEF" ] && [ -r "$BRIEF" ]; then
     scope="$(grep -m1 -E '^#+ ' "$BRIEF" 2>/dev/null | sed -E 's/^#+ +//; s/^Brief: *//')"
   fi
@@ -483,6 +497,10 @@ _spawn_lane_put() {
   _sp_plan lane "lane-map.sh put --agent ${TITLE} --repo ${repo:-<none>} --branch ${BRANCH:-<none>} --scope '${scope}' --files '${SPAWN_LANE_FILES:-}' --topic '${topic}' --issue '${issue}' --origin-issue '${origin}'"
   _sp_live || return 0
   log="${SPOOL_ROOT}/${TITLE}/lane.log"
+  if [ "${SPAWN_LANE_PUT_WAIT:-0}" = 1 ]; then
+    _spawn_lane_put_live "$repo" "$scope" "$topic" "$issue" "$origin" "$log" </dev/null >/dev/null 2>&1
+    return
+  fi
   ( _spawn_lane_put_live "$repo" "$scope" "$topic" "$issue" "$origin" "$log" </dev/null >/dev/null 2>&1 & ) 2>/dev/null
 }
 
@@ -492,23 +510,56 @@ _spawn_lane_put() {
 # the hub refuses the row (rdb 0264, SPL-5353). A put the hub refused for its
 # topic (_SPAWN_LANE_TOPIC_REFUSED in its output) is tried once more with the
 # discussion of the issue's other lane (_spawn_lane_issue_topic), never an
-# archived one (SPL-8774); a hub that
+# archived one (SPL-8774); still refused (or no such lane), once more with
+# the issue's own discussion (_spawn_lane_own_topic, SPL-9013); a hub that
 # did not answer, or answered after the timeout, refused nothing, so its topic
-# is never replaced (R7 c-053 B1). A row still not written is ONE WARN line in
+# is never replaced (R7 c-053 B1). 1 when no row was written (the restore's
+# SPAWN_LANE_PUT_WAIT=1 reads it). A row still not written is ONE WARN line in
 # <ID>/lane-unlinked.log, not only lane.log; spawn-remote relays it when the
 # put ended before the launcher returned (spec 153 3.26), else it stays there.
 _SPAWN_LANE_TOPIC_REFUSED='names no single discussion|needs its discussion|topic is required'
 _spawn_lane_put_live() {
-  local repo="$1" scope="$2" topic="$3" issue="$4" origin="$5" log="$6" alt=""
+  local repo="$1" scope="$2" topic="$3" issue="$4" origin="$5" log="$6" alt="" own="" out
   _spawn_role_seat_discussion "$repo" "$scope" "$topic" "$log" && return 0
   _spawn_lane_put_once "$repo" "$scope" "$topic" "$issue" "$origin" >"$log" 2>&1 && return 0
-  grep -qE "$_SPAWN_LANE_TOPIC_REFUSED" "$log" 2>/dev/null && alt="$(_spawn_lane_issue_topic "$issue" "$topic" 2>>"$log")"
+  grep -qE "$_SPAWN_LANE_TOPIC_REFUSED" "$log" 2>/dev/null || { _spawn_lane_put_warn "$topic" "" "$log"; return 1; }
+  alt="$(_spawn_lane_issue_topic "$issue" "$topic" 2>>"$log")"
   if [ -n "$alt" ]; then
     echo "lane row of ${TITLE}: topic ${topic:-<none>} refused; again with ${alt}, the discussion of ${issue}'s other lane" >>"$log"
-    _spawn_lane_put_once "$repo" "$scope" "$alt" "$issue" "$origin" >>"$log" 2>&1 && return 0
+    out="$(_spawn_lane_put_once "$repo" "$scope" "$alt" "$issue" "$origin" 2>&1)" && { printf '%s\n' "$out" >>"$log"; return 0; }
+    printf '%s\n' "$out" >>"$log"
+    grep -qE "$_SPAWN_LANE_TOPIC_REFUSED" <<<"$out" || { _spawn_lane_put_warn "$topic" "$alt" "$log"; return 1; }
   fi
-  echo "WARN: LANE ROW REFUSED: ${TITLE}: the hub did not write its lane-map row with topic ${topic:-<none>}${alt:+, nor with ${alt}} (${log}: $(tail -1 "$log" 2>/dev/null | cut -c1-200)), so lane-map --check will not see this lane. Name its discussion: SPAWN_LANE_TOPIC=<discussion uuid>." \
+  own="$(_spawn_lane_own_topic "$issue" "$topic" "$alt")"
+  if [ -n "$own" ]; then
+    echo "lane row of ${TITLE}: topic ${topic:-<none>}${alt:+ and ${alt}} refused; again with ${own}, ${issue}'s own discussion" >>"$log"
+    _spawn_lane_put_once "$repo" "$scope" "$own" "$issue" "$origin" >>"$log" 2>&1 && return 0
+    alt="${alt:+$alt, nor with }$own"
+  fi
+  _spawn_lane_put_warn "$topic" "$alt" "$log"
+  return 1
+}
+
+# The put's one WARN line in <ID>/lane-unlinked.log: the row is not written.
+_spawn_lane_put_warn() {  # TOPIC TRIED LOG
+  echo "WARN: LANE ROW REFUSED: ${TITLE}: the hub did not write its lane-map row with topic ${1:-<none>}${2:+, nor with ${2}} (${3}: $(tail -1 "$3" 2>/dev/null | cut -c1-200)), so lane-map --check will not see this lane. Name its discussion: SPAWN_LANE_TOPIC=<discussion uuid>." \
     >>"${SPOOL_ROOT}/${TITLE}/lane-unlinked.log" 2>/dev/null || true
+}
+
+# _spawn_lane_own_topic ISSUE TRIED...: ISSUE's own discussion (its task_id in
+# #issues, li_issue_topic), the last topic a refused put tries (SPL-9013: 5 of
+# 7 restored lanes named a spool task id the hub refuses; c-001 put them there
+# by hand). Nothing for no issue, no answer, or a topic already tried.
+# SPAWN_ISSUE_TOPIC_CMD (tests) answers in place of the hub: KEY -> uuid.
+_spawn_lane_own_topic() {  # ISSUE TRIED...
+  local issue="$1" t; shift
+  [ -n "$issue" ] || return 0
+  if [ -n "${SPAWN_ISSUE_TOPIC_CMD:-}" ]; then t="$(timeout 60 "$SPAWN_ISSUE_TOPIC_CMD" "$issue" 2>/dev/null | sed -n 1p)"
+  else t="$(. "${_SP_DIR}/../lib/lane-issue.inc.sh" 2>/dev/null && li_issue_topic "$issue")"
+  fi
+  [[ "$t" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || return 0
+  case " $* " in *" $t "*) return 0 ;; esac
+  printf '%s\n' "$t"
 }
 
 # _spawn_role_seat_discussion REPO SCOPE TOPIC LOG: a role seat whose put

@@ -66,7 +66,15 @@
 # @description (SPL-8341, the fleet rule "an agent runs only in a tmux
 # @description window"): one whose pane is gone has what it left running ended
 # @description (pid and start time) and counts as FAILED.
-# @description Dry run unless DRY_RUN=0: prints the socket and the plan (RESTORE / REFUSE / SKIP / FALLBACK).
+# @description A lane (not a role seat 001..003) comes back with its hub lane
+# @description row (SPL-9013): one whose task brief and lifetime/issue name no
+# @description issue, or no discussion while its issue has none of its own,
+# @description is REFUSED and not resumed, and the orchestrator is told; after
+# @description a start the spawn's own put writes the row (issue, topic,
+# @description branch), a topic the hub refuses retried with the issue's other
+# @description lane, then the issue's own discussion; a row not written is a
+# @description FAILED line, told to the orchestrator.
+# @description Dry run unless DRY_RUN=0: prints the socket and the plan (RESTORE / REFUSE / SKIP / FALLBACK), and each lane's row (LANE).
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param IDENTITY_RESTORE_IDS (optional) - only these ids ("CLE-07 CLE-12"); the since rule is not applied, and each id not started is named with why (SKIP: no record on this box, already running (pid N); REFUSE ...)
 # @param IDENTITY_RESTORE_SINCE (optional) - UTC (2026-10-01T03:33:00Z); default the boot time
@@ -137,11 +145,12 @@ do_spl_agent_identity_restore() {
         fi
         why="$(_ai_restore_recheck "$id" "$wt" "${started[*]}")"; [[ -z "$why" ]] || { _ai_restore_skip "$id" "$wt" "$why" || refused=$((refused + 1)); continue; }
         if [[ "$kind" == grok ]] && _ai_grok_fallback "$id" "${user:-$agent_user}" "$dry" "$rid"; then refused=$((refused + 1)); continue; fi
+        why="$(_ai_restore_lane check "$id" "$wt")" || { _ai_restore_unlinked "$id" "$why" "$dry"; refused=$((refused + 1)); continue; }
         dead="$(_ai_dead_pane "$id")"
         if [[ "$dry" == 1 ]]; then
           [[ -n "$from" ]] && echo "COPY    $id: transcript $sid from $from's home to $user's"
           echo "RESTORE $id: $kind session $sid in $wt, as ${user:-the agent user}, $([[ -n "$dead" ]] || echo "new ")window '$(SPOOL_BOX_TAG="$tag" spool_decorate "$id")${title:+ $title}' $([[ -n "$dead" ]] && echo "in place of its dead pane $dead" || echo "in '$sess'")"
-          continue
+          _ai_restore_lane put-dry "$id" "$wt"; continue
         fi
         if [[ -n "$from" ]] && ! _ai_copy_transcript "$from" "$user" "$wt" "$sid"; then
           echo "FAILED  $id: cannot copy transcript $sid from $from's home to $user's"; failed=$((failed + 1)); continue
@@ -156,12 +165,98 @@ do_spl_agent_identity_restore() {
         [[ -n "${IDENTITY_LEGACY_REGISTRY:-}" ]] && printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$kind" "$pane" "$wt" "$now" >> "$IDENTITY_LEGACY_REGISTRY" 2>/dev/null
         echo "STARTED $id: $kind session $sid in $wt [$pane]${dead:+ in place}"; started+=("$id"); AI_STARTED_PANE[$id]="$pane"
         _ai_rlog "$rid" DONE OK "$kind session $sid in $wt [$pane]"
+        _ai_restore_lane_row "$id" "$wt" || failed=$((failed + 1))
         n=$((n + 1))
         (( pause > 0 )) && sleep "$pause"
         ;;
     esac
   done <<< "$plan"
   _ai_restore_finish "$dry" "$n" "$refused" "$failed" "$box_user" "$agent_user" "${started[@]}"
+}
+
+# The hub lane row of a restored lane (SPL-9013; owner HUM-10, t1 09da753a
+# msg 0936b49f: "A lane without a discussion link or id and issue MUST NOT
+# EXIST"). The spawn's own read and put (spawn-core.inc.sh _spawn_lane_fields,
+# _spawn_lane_put), on the lane's task brief (<id>/lifetime/brief.md, else
+# <id>/brief.md), lifetime/issue, its worktree's branch and repo. A role seat
+# (001..003) and BOX-<n> are no lane: nothing to check, no put.
+#   check    before the start: rc 1 and the reason when the lane names no
+#            issue, or no discussion and its issue has none of its own
+#   put-dry  the row a real run would put, one LANE line
+#   put      the put, in the foreground (SPAWN_LANE_PUT_WAIT=1): the brief's
+#            topic, a refused one retried with the issue's other lane and then
+#            its own discussion; rc 1 and the hub's last line when no row was
+#            written
+# IDENTITY_RESTORE_LANE_DIR (tests) is the scripts dir whose lane-map.sh puts;
+# IDENTITY_RESTORE_LANE_ROW=0 (read only under SPOOL_TEST=1) skips it all.
+_ai_restore_lane() {  # MODE ID WORKTREE
+  local mode="$1" id="$2" wt="$3"
+  spl_is_role_seat "$id" && return 0
+  [[ "$id" == BOX-* ]] && return 0
+  [[ "${SPOOL_TEST:-}" == 1 && "${IDENTITY_RESTORE_LANE_ROW:-1}" == 0 ]] && return 0
+  # shellcheck disable=SC2034 # TITLE BRIEF BRANCH REPO SLUG SPAWN_LANE_TOPIC: spawn-core's globals, read by its put
+  (
+    # shellcheck source=../features/spawn-agents/scripts/spawn-core.inc.sh
+    . "$feat/scripts/spawn-core.inc.sh" || { echo "cannot read spawn-core.inc.sh"; exit 1; }
+    local root="${SPOOL_ROOT:-/var/spool-hub}" own="" gcd
+    TITLE="$id" BRIEF="$root/$id/lifetime/brief.md" _SP_DIR="${IDENTITY_RESTORE_LANE_DIR:-$feat/scripts}"
+    [[ -r "$BRIEF" || ! -r "$root/$id/brief.md" ]] || BRIEF="$root/$id/brief.md"
+    unset SPAWN_LANE_TOPIC LANE_ISSUE_TOPIC SPAWN_ISSUE SPAWN_LANE_SCOPE SPAWN_LANE_FILES
+    _spawn_lane_fields
+    [[ -n "$_SL_ISSUE" ]] || { echo "names no issue (lifetime/issue, the brief's Issue: line; $BRIEF)"; exit 1; }
+    [[ -n "$_SL_TOPIC" ]] || own="$(_spawn_lane_own_topic "$_SL_ISSUE")"
+    [[ -n "$_SL_TOPIC" || -n "$own" ]] || { echo "names no discussion (the brief's Topic:/Discussion: line; $BRIEF), and its issue $_SL_ISSUE has none of its own"; exit 1; }
+    [[ "$mode" == check ]] && exit 0
+    BRANCH="$(_ai_wt_git "$wt" rev-parse --abbrev-ref HEAD)" gcd="$(_ai_wt_git "$wt" rev-parse --path-format=absolute --git-common-dir)"
+    REPO="${gcd%/.git}" SLUG="${BRANCH#"$id"-}"
+    [[ -n "$own" ]] && SPAWN_LANE_TOPIC="$own"
+    if [[ "$mode" == put-dry ]]; then
+      SPAWN_DRY_RUN=1 _spawn_lane_put 2>/dev/null | sed -nE "s/^PLAN lane +/LANE    $id: /p"; exit 0
+    fi
+    SPAWN_DRY_RUN=0 SPAWN_LANE_PUT_WAIT=1 _spawn_lane_put 2>/dev/null && exit 0
+    tail -1 "$root/$id/lane-unlinked.log" 2>/dev/null | cut -c1-300; exit 1
+  )
+}
+
+# The put after a start: nothing when its row landed, else rc 1, one FAILED
+# line and the orchestrator told; the lane keeps its pane.
+_ai_restore_lane_row() {  # ID WORKTREE
+  local why
+  why="$(_ai_restore_lane put "$1" "$2")" && return 0
+  echo "FAILED  $1: its hub lane row is not written: $why"
+  _ai_restore_tell "$1" "restore of $1 on $(_ai_box): its pane is up but its hub lane row is not written ($why). Put it by hand (lane-map.sh put, with the issue's own discussion)."
+  return 1
+}
+
+# This box's configured name (spl_box_name, SPL-4201), not the OS one.
+_ai_box() {
+  declare -F spl_box_name >/dev/null || . "$PROJ_PATH/lib/bash/funcs/spl-desk-box.func.sh" 2>/dev/null || { echo "this box"; return 0; }
+  spl_box_name
+}
+
+# git in a lane worktree as the box user, else as the agent user (a worktree
+# closed to the box user, SPL-7926); nothing when neither can read it.
+_ai_wt_git() {  # WORKTREE GIT-ARGS...
+  local wt="$1"; shift
+  git -c safe.directory='*' -C "$wt" "$@" 2>/dev/null && return 0
+  [[ -n "${agent_user:-}" && "$(id -un)" != "$agent_user" ]] || return 0
+  sudo -n -u "$agent_user" git -c safe.directory='*' -C "$wt" "$@" 2>/dev/null </dev/null || true
+}
+
+# A lane the check refused: one REFUSE line naming it and why; a real run also
+# tells the orchestrator (the owner's rule: such a lane must not exist).
+_ai_restore_unlinked() {  # ID WHY DRY
+  echo "REFUSE  $1: a lane with no discussion and issue is not resumed (SPL-9013): it $2"
+  [[ "$3" == 1 ]] || _ai_restore_tell "$1" "restore of $1 on $(_ai_box) REFUSED: it $2. A lane without a discussion and an issue is not resumed; give it both (lifetime/issue, the brief's Topic: line) and restore it by id, or end it."
+}
+
+# One blocker to the orchestrator; a send that fails is one WARN line.
+# IDENTITY_RESTORE_SEND (tests) replaces spool-send.sh.
+_ai_restore_tell() {  # ID BODY
+  local send="${IDENTITY_RESTORE_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
+  SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" bash "$send" --from "$(spl_role_seat 1)" --to orchestrator --kind blocker \
+    --task "restore-lane-row-$1" --body "$2" </dev/null >/dev/null 2>&1 ||
+    echo "WARN    $1: the line to the orchestrator was not sent"
 }
 
 # The run's last step: its count line; after a real run that started any,

@@ -42,6 +42,9 @@
 #        carried none, so a P1 split queued its TESTS half at P3); no hub
 #        discussion, the brief's Discussion: line -> that one; NEGATIVE
 #        CONTROL none anywhere -> one WARN, both seats queued as before
+#    12. RED CONTROL (SPL-8942 R7 W1) REVIEW_SPLIT_ASK an ambiguous prefix:
+#        two hub rows match it -> neither one's discussion; the brief's
+#        Discussion: line instead (on e9b01dfe36 the first row's won)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -232,6 +235,16 @@ mapfile -t calls <"$T/calls"; mapfile -t discs <"$T/calls.disc"
   [[ "$(grep -c '^WARN no discussion on ask 8a70dfd7' "$T/out")" == 1 ]] &&
   pass "11. NEGATIVE CONTROL: no discussion anywhere -> one WARN, both seats queued as before" ||
   fail "11. none rc=$rc discs=${discs[*]} calls=${calls[*]} out=$(cat "$T/out")"
+
+# --- 12. an ambiguous ask prefix reads no hub discussion (SPL-8942 R7 W1) ---------------------------
+D3=0d3c1f00-2222-4333-8444-555566667777
+ROWS='[{"ask_id":"8a70dfd7-0000-0000-0000-000000000001","discussion":"'$D'"},{"ask_id":"8a70dfd7-0000-0000-0000-000000000002","discussion":"'$D2'"}]'
+rm -rf "$B"; brief c001-spl1-r7 1 "$S10" s10; sed -i "s/^Task:.*/&\nDiscussion: $D3/" "$B/c001-spl1-r7.md"; : >"$T/calls"; : >"$T/calls.disc"
+run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_ASK=8a70dfd7 SPAWN_CLASS=feature ASKS_ROWS="$ROWS"; rc=$?
+mapfile -t discs <"$T/calls.disc"
+(( rc == 0 )) && [[ "${discs[*]}" == "enqueue disc= put disc=$D3 enqueue disc=$D3" ]] &&
+  pass "12. RED CONTROL: an ask prefix two hub rows match -> neither's discussion, the brief's Discussion: line" ||
+  fail "12. ambiguous rc=$rc discs=${discs[*]} out=$(tail -3 "$T/out")"
 
 echo "spl-review-split: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

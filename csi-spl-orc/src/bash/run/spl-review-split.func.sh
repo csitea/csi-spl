@@ -194,13 +194,14 @@ _spl_review_split_enqueue() {
 # _spl_review_split_discussion <brief>: the discussion of the R7 ask
 # REVIEW_SPLIT_ASK (a full id or a prefix), so the TESTS ask ranks at its
 # CODE half's priority (SPL-8942): the hub's row (the book spl_asks_load
-# reads; the CODE enqueue read it in a subshell), else this machine's journal
-# copy, else the brief's Discussion: or Topic: line (a full lowercase UUID).
-# Nothing when none has it.
+# reads; the CODE enqueue read it in a subshell) when exactly one ask id
+# matches (an ambiguous prefix reads none, as spl_asks_resolve refuses it),
+# else this machine's journal copy, else the brief's Discussion: or Topic:
+# line (a full lowercase UUID). Nothing when none has it.
 _spl_review_split_discussion() {
   local u='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' d=""
   [[ -n "${ASKS_ROWS:-}" ]] || ! declare -F spl_asks_load >/dev/null || spl_asks_load >/dev/null 2>&1 || true
-  d="$(jq -r --arg i "$REVIEW_SPLIT_ASK" 'first(.[]? | select(.ask_id | tostring | startswith($i))) | .discussion // ""' <<<"${ASKS_ROWS:-[]}" 2>/dev/null)"
+  d="$(jq -r --arg i "$REVIEW_SPLIT_ASK" '[.[]? | select(.ask_id | tostring | startswith($i))] | unique_by(.ask_id) | if length == 1 then .[0].discussion // "" else "" end' <<<"${ASKS_ROWS:-[]}" 2>/dev/null)"
   [[ "$d" =~ ^$u$ ]] || { ! declare -F spool_ask_journal_get >/dev/null ||
     d="$(spool_ask_journal_get "$REVIEW_SPLIT_ASK" 2>/dev/null | jq -r '.discussion // ""' 2>/dev/null)"; }
   [[ "$d" =~ ^$u$ ]] || d="$(_spl_review_split_field "$1" Discussion "$u")"

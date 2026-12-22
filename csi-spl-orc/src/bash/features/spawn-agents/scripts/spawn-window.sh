@@ -461,7 +461,10 @@ sw_place_by_busy() {  # HERE
 sw_ws_load() {  # BRIEF
   local d
   [ -z "${SW_WS_LIB:-}" ] || return 0
-  d="$HERE/../../../../../lib/bash/funcs/spl-box-limits.func.sh"
+  # Through run/ (a link in the tests' script copies, SPL-8518), resolved
+  # physically, so a copy of scripts/ finds the tree's orc root as well.
+  SW_WS_ORC="$(cd -P "$HERE/../../../run/../../.." 2>/dev/null && pwd)" || return 1
+  d="$SW_WS_ORC/lib/bash/funcs/spl-box-limits.func.sh"
   # shellcheck source=../../../../../lib/bash/funcs/spl-box-limits.func.sh
   . "$d" || return 1
   SW_WS_LIB=1
@@ -471,7 +474,7 @@ sw_ws_load() {  # BRIEF
 sw_ws_check() {  # BOX
   local cnf own w orc
   [ -n "${BOX_PICK_WORKSPACES:-}" ] && [ "${SPAWN_REUSE_ID:-0}" != 1 ] || return 0
-  orc="$(cd "$HERE/../../../../.." && pwd)"
+  orc="$SW_WS_ORC"
   cnf="${BOX_PICK_CNF:-$orc/../$(basename "$orc" | sed 's/-orc$//')-cnf/$(basename "$orc" | sed 's/-orc$//')/all.env.yaml}"
   declare -F do_log >/dev/null || do_log() { echo "$*"; }
   if ! own="$(SPL_PRIVATE_WARN=0 spl_box_limits "$cnf" 2>&1)"; then

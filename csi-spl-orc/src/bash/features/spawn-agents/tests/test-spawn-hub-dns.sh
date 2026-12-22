@@ -53,8 +53,12 @@ printf '#!/bin/sh\nexit 0\n' >"$B/claude"
 chmod +x "$B"/*
 export CLAUDE_BIN="$B/claude"
 
-CTL="$T_TMP/ctl/spawn-agents"; mkdir -p "$CTL"
+# The copy sits at the real depth beside run/ and scripts/ links, so
+# spawn-window.sh's ../../../run paths (spl-box-cordon, SPL-4318; the orc root
+# for spl-box-limits, SPL-8884) resolve in the copy as in the tree (SPL-8518).
+CTL="$T_TMP/ctl/features/spawn-agents"; mkdir -p "$CTL"
 cp -r "$T_FEAT/scripts" "$T_FEAT/lib" "$CTL/"
+for d in run scripts; do ln -s "$(cd "$T_FEAT/../../$d" && pwd)" "$T_TMP/ctl/$d"; done
 sed -i 's/^sw_hub_dns || exit \$?$/:/' "$CTL/scripts/spawn-window.sh"
 check "control: the copy has no hub DNS check" sh -c "! grep -q '^sw_hub_dns ' '$CTL/scripts/spawn-window.sh'"
 

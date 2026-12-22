@@ -1006,6 +1006,35 @@ file says why (`no-carry: <reason> (onto <master sha>)`; a carry:
 `carried=<n> last onto=<master sha>`). Test:
 `csi-spl-orc/src/bash/tests/spl-push-master-carry.tst.sh`.
 
+The land gate re-uses the review run's green orc and orc-features verdicts
+(SPL-9086, spec 206). Before, a change that `do_spl_review_ready` had gated
+green ran both parts again at its land, on the same patch: on one box over
+7 days, 74 orc and 53 orc-features land runs (37.1 h) repeated a review
+PASS, and the content cache re-used none of them because the rebase had
+brought in other lanes' orc files. Now a review run's PASS of a part in
+`PRE_PUSH_CARRY_PARTS` (default `orc orc-features`) writes a record to
+`PRE_PUSH_CARRY` (default `<PRE_PUSH_CACHE>.carry`): the part, tier, orc
+scope, gate code, merge-base, head, and the `git patch-id --verbatim` of
+each commit. The land run (`PRE_PUSH_REF=master`) logs the part
+`PASS-cached carry=<review head>[,...] base=<its base>[,...]`, with no gate
+slot and no run, only when all of these hold:
+
+- the working tree is clean and its commits, in order, are covered by records
+  end to end, each one review run's exact commits (one lane, or each entry of
+  a land train stack);
+- the gate code and the tier are the same (or the record's tier is full);
+- each record's merge-base is an ancestor of the land's;
+- the other changes touch none of that entry's inputs. The other changes are
+  master's new commits since the record's base and the stack's other entries.
+  The inputs are a file of the entry under the part's paths, a test
+  (`*.tst.sh`, `test-*.sh`) that names a non-`.md` file of the entry by its
+  basename, its stem or a function it defines, and any other file of a
+  `tests/` dir or directly under `features/`.
+
+Anything else runs the part as before. `PRE_PUSH_CARRY_PARTS=` turns it off.
+CI workflow 10 still runs the mapped orc tests and the feature tests on the
+landed sha. Test: `csi-spl-iac/src/bash/tests/check-pre-push-carry.tst.sh`.
+
 <a id="ws-doc-2a614fe9-783d-4d85-bc3f-8d6843822bcf"></a>
 ## 2. Lint parts
 

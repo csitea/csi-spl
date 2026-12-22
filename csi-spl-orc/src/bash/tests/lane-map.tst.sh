@@ -78,8 +78,9 @@
 #      another box stays beside the local row. The rows that count are this
 #      box's: done here or no row here, with the same id live on another box, is
 #      still the local row and exit 3 (R7 W1); CONTROL live here, done there
-#      stays hub+local. Known limit, pinned: another box reads only the done row
-#      and still says free
+#      stays hub+local. Another box reads only the done row, but this box's
+#      BOX-0 row names the live pane: unknown, exit 4, not free (SPL-7785,
+#      the known limit pinned here before)
 #  18. what failed (SPL-4626, SPL-4631): a hub stub that prints an error and
 #      exits 124 every try: each try's rc and error are in the log, and the
 #      alert names them ("no complete answer ... in N s", last try timed out,
@@ -456,7 +457,9 @@ out="$(on pc do_spl_lane_map "${F[@]}" LANE_FORMAT=json LANE_ALL=1 | tail -1)"
 [[ "$(jq -c '[.lanes[] | select(.agent_id == "BOX-0")] | length' <<<"$out")" == 0 && "$(jq -r '.load[] | select(.box == "sat") | .src' <<<"$out")" == box ]] &&
   pass "...nor in the json lanes; the load says src box" || fail "json BOX-0: $out"
 out="$(on pc 'LANE_CHECK=mem_kb=8388608 do_spl_lane_map' "${F[@]}" LANE_AGENT=c-921)"; rc=$?
-[[ $rc -eq 0 ]] && pass "the collision check never reads a BOX-0 row" || fail "check BOX-0 (rc=$rc): $out"
+# c-150 has a live pane in sat's BOX-0 row and no lane row: unknown (SPL-7785)
+[[ $rc -eq 4 && "$out" != *BOX-0* && "$(grep '^unknown: ' <<<"$out" | cut -d' ' -f2 | paste -sd,)" == c-150@sat ]] &&
+  pass "the collision check never reads a BOX-0 row (only c-150@sat, a pane with no row, is unknown)" || fail "check BOX-0 (rc=$rc): $out"
 [[ ! -e "$T/hub/stats.calls" ]] && pass "the BOX-0 tick posts no box stats sample (the box-stats cron does, every 5 min)" ||
   fail "the lane map posted a sample: $(cat "$T/hub/stats.calls")"
 
@@ -524,7 +527,9 @@ out="$(chk csi-web/pages/login.vue c-703)"; rc=$?
 [[ $rc -eq 3 && "$(head -1 <<<"$out")" == "csi-web/pages/login.vue owned by c-701@sat c-701-has-files" && "$out" != *unknown:* ]] &&
   pass "an owned path is still exit 3, '<path> owned by c-701@sat', no unknown line" || fail "owned with unknown (rc=$rc): $out"
 out="$(chk csi-web/specs/005/spec.md c-702)"; rc=$?
-[[ $rc -eq 0 && "$(head -1 <<<"$out")" == free ]] && pass "the empty lane checking for itself: free, exit 0" || fail "self unknown (rc=$rc): $out"
+# c-703 has a live pane and no lane row: unknown (SPL-7785); c-702 is not
+[[ $rc -eq 4 && "$out" != *c-702@* && "$(grep '^unknown: ' <<<"$out" | cut -d' ' -f2 | paste -sd,)" == c-703@sat ]] &&
+  pass "the empty lane checking for itself is not unknown to itself" || fail "self unknown (rc=$rc): $out"
 out="$(chk csi-web/specs/005/spec.md c-703 -dead)"; rc=$?
 [[ $rc -eq 0 && "$(head -1 <<<"$out")" == free && "$out" != *unknown:* ]] &&
   pass "control: the same rows with c-702's pane dead read free, exit 0 (the verdict before this check)" || fail "control dead pane (rc=$rc): $out"
@@ -599,8 +604,9 @@ out="$(on pc 'LANE_CHECK=z/nobody-owns-this do_spl_lane_map' "${F[@]}" "${A[@]}"
   "$out" == *"no second one until it clears"* ]] &&
   pass "the check inside 15 min: LOCAL-ONLY, exit 5, never 'free'; no second alert" || fail "local check (rc=$rc, alerts=$(grep -c '^\*\*ALERT' "$T/alerts")): $out"
 out="$(on pc 'LANE_CHECK=z/nobody-owns-this do_spl_lane_map' "${F[@]}" "${A[@]}" LANE_AGENT=c-921)"; rc=$?
-[[ $rc -eq 0 && "$(grep -cx free <<<"$out")" -eq 1 && "$(grep -c '^LOCAL-ONLY' <<<"$out")" -eq 0 && "$(grep -c '^Cleared' "$T/alerts")" -eq 1 ]] &&
-  pass "control: the same check with the hub up is free, exit 0, and clears the open alert" || fail "control check hub up (rc=$rc): $out"
+# c-150@sat: a live pane in sat's BOX-0 row, no lane row: unknown (SPL-7785)
+[[ $rc -eq 4 && "$(grep '^unknown: ' <<<"$out" | cut -d' ' -f2 | paste -sd,)" == c-150@sat && "$(grep -c '^LOCAL-ONLY' <<<"$out")" -eq 0 && "$(grep -c '^Cleared' "$T/alerts")" -eq 1 ]] &&
+  pass "control: the same check with the hub up reads the fleet (no LOCAL-ONLY, c-150@sat unknown) and clears the open alert" || fail "control check hub up (rc=$rc): $out"
 # one open alert per outage (SPL-5685): 15 min later the same outage raises
 # no second note; the hub's next answer edits that post to Cleared; the next
 # outage is a new note. RED on the action before it: 2 notes after 15 min
@@ -802,12 +808,15 @@ out="$(dchk pc w/no-row-here.txt "cat $T/panes-d")"; rc=$?
 [[ $rc -eq 3 && "$(head -1 <<<"$out")" == "w/no-row-here.txt owned by c-749@box-desk c-749-dn (changed in its worktree; no files recorded)" ]] &&
   pass "--check with no row here, live on another box: exit 3, not free" || fail "check no row here (rc=$rc): $out"
 out="$(dchk pc e/landed.txt "cat $T/panes-d")"; rc=$?
-[[ $rc -eq 0 && "$(head -1 <<<"$out")" == free ]] &&
-  pass "--check on a file only the done row names: free, the worktree is what is measured" || fail "check done files (rc=$rc): $out"
+# the live read has no done row: c-745's live pane with no live row is unknown (SPL-7785)
+[[ $rc -eq 4 && "$out" != *"owned by"* && "$(grep '^unknown: ' <<<"$out" | cut -d' ' -f2 | paste -sd,)" == c-745@box-desk ]] &&
+  pass "--check on a file only the done row names: not owned, the worktree is what is measured (c-745, a pane with no live row, unknown)" || fail "check done files (rc=$rc): $out"
 out="$(dchk pc d/z.txt false LANE_ALL=1)"; rc=$?
 [[ $rc -eq 0 && "$(head -1 <<<"$out")" == free ]] && pass "control: no pane read, every row read, the same path reads free" || fail "check no panes (rc=$rc): $out"
 out="$(dchk sat d/z.txt)"; rc=$?
-[[ $rc -eq 0 && "$(head -1 <<<"$out")" == free ]] && pass "known limit: another box has only the done row and says free" || fail "check other box (rc=$rc): $out"
+# SPL-7785 lifts the known limit: box-desk's BOX-0 row names c-742's pane
+[[ $rc -eq 4 && "$(grep -cx free <<<"$out")" -eq 0 && "$out" == *"unknown: c-742@box-desk "* ]] &&
+  pass "another box with only the done row no longer says free: c-742's pane is in box-desk's report, unknown" || fail "check other box (rc=$rc): $out"
 
 # 18. what failed: each try's rc and error reach the log and the alert. The
 # harness runs with LANE_HUB_BACKOFF=0, so a try's cut is 24 s / 3 = 8 s
@@ -905,8 +914,11 @@ out="$(dn_row c-751 LANE_PANES_CMD="cat $T/panes-n")"
 [[ "$out" == '["box-desk live local"]' ]] && pass "control: LANE_ALL=1 shows it, src local" || fail "no row, dead pane, every row: $out"
 out="$(dchk pc n/no-row.txt "cat $T/panes-n")"; rc=$?
 out2="$(dchk pc n/no-row.txt "cat $T/panes-n" LANE_ALL=1)"; rc2=$?
-[[ $rc -eq 0 && "$(head -1 <<<"$out")" == free && $rc2 -eq 0 && "$(head -1 <<<"$out2")" == free ]] &&
-  pass "--check on its changed path: free with the live read and with every row, as before SPL-4630" || fail "check parity (rc=$rc/$rc2): $out / $out2"
+# the live read also names c-745 (live pane, its done row not read: SPL-7785);
+# every row read sees that done row, younger than LANE_DONE_GRACE_S: free
+[[ $rc -eq 4 && "$out" != *c-751* && "$(grep '^unknown: ' <<<"$out" | cut -d' ' -f2 | paste -sd,)" == c-745@box-desk &&
+   $rc2 -eq 0 && "$(head -1 <<<"$out2")" == free ]] &&
+  pass "--check on its changed path: c-751 owns nothing with the live read and with every row, as before SPL-4630" || fail "check parity (rc=$rc/$rc2): $out / $out2"
 
 # 21. one jq for the local rows (perf p7-02)
 machine many

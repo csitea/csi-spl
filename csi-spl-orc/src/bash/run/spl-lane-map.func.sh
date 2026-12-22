@@ -93,6 +93,7 @@ do_spl_lane_map() {
   live_here="$(spl_lane_live_here)"
   rows="$(spl_lane_merge "${hub_json:-{\"lanes\":[]\}}" "$(spl_lane_local_rows)" "$live_here")" || { do_log "FATAL cannot merge the lane rows"; return 1; }
   load="$(spl_lane_load "$rows" "$live_here" "$(spl_lane_clis_here)")"
+  rows="$(spl_lane_window_rows "$rows" "$load")"
   spl_lane_box_report "$rows" "$live_here" "$load"
   # the box rows feed the load only: they are no lane
   rows="$(jq -c --arg b "$LANE_BOX_ROW_ID" '[.[] | select(.agent_id != $b)]' <<<"$rows")"
@@ -559,11 +560,40 @@ spl_lane_table_recent() {
     '[.[] | select(
         (.state == "live" and (.agent_id | test($seat)))
         or .pane_here == true
+        or .src == "window"
         or (.age_s >= 0 and .age_s < $max)
         or (.age_s < 0 and $h != "ok"))]' <<<"$1")"
   spl_lane_table "$shown"
   hidden=$(( $(jq length <<<"$1") - $(jq length <<<"$shown") ))
   (( hidden == 0 )) || echo "$hidden older rows hidden (--all)"
+}
+
+# A live seat the box's window report names keeps a live row (SPL-7785). The
+# hub row is keyed <id>@<box> and ids are reused, so a seat can run with no
+# live row of its own: its put never reached the hub, or an older lane of that
+# id on that box wrote done over it. Its pane was still on the box's report
+# (this box: its tmux panes; another box: its fresh BOX-0 row), yet no box's
+# map had a row, and --check read its files as nobody's (SPL-7785: one seat,
+# 2026-12-12, n=2 boxes; two more seats, 2026-12-22, n=1). So every
+# build lane in busy_ids of a load read from panes or a BOX-0 row (spl_lane_load;
+# not src rows: those ids come from the rows already) with no live row of
+# <id>@<box> gets one, src window, files [] (the check then calls it unknown,
+# or reads its worktree here), as the hub's lanes view does (spec 153 3.41,
+# laneWindowsOnly). Seats are not in busy_ids: they are no lane. A done row of
+# <id>@<box> younger than LANE_DONE_GRACE_S (900 s, the hub's window
+# freshness) holds it off: that window is the closed lane's, its deferred close
+# not done yet. An older done row is an earlier lane of the reused id.
+spl_lane_window_rows() {  # ROWS LOAD (spl_lane_load)
+  local grace="${LANE_DONE_GRACE_S:-900}"
+  [[ "$grace" =~ ^[0-9]+$ ]] || grace=900
+  jq -c --argjson load "$2" --argjson grace "$grace" '
+    . as $rows
+    | ([$rows[] | select(.state == "live" or (.state == "done" and .age_s >= 0 and .age_s < $grace))
+        | "\(.agent_id)@\(.agent_box)"]) as $have
+    | $rows + [ $load[] | select(.src == "panes" or .src == "box") | . as $b
+        | ($b.busy_ids // [])[] | select(("\(.)@\($b.box)") as $k | $have | index($k) == null)
+        | {agent_id: ., agent_box: $b.box, repo: "", branch: "-", scope: "window only: no live lane row", files: [], topic: "",
+           state: "live", age_s: -1, src: "window"} + (if $b.here then {pane_here: true} else {} end) ]' <<<"$1"
 }
 
 # A live role seat row with nothing running it reads state gone (SPL-5091). The

@@ -30,6 +30,13 @@
 #      AGENT_ID, on a FAIL writes nothing; review-go's PASS record writes
 #      wait-go for the author and its REVIEW FAIL hold writes build (the
 #      call lines, read in the two files)
+#  11. wait-gate (SPL-8958): LANE_PHASE_SAVE gets the replaced phase; a
+#      write with LANE_PHASE_IF happens only while the row reads that phase
+#      (a row already past it keeps its phase, no put); a bad LANE_PHASE_IF
+#      is exit 1. RED on master: FATAL LANE_PHASE, nothing put
+#  12. COUNTING (SPL-8958 step 2): a lane whose review-ready gate waits for a
+#      slot (gate-slot's _gs_phase, the real writer) ends in wait-review, not
+#      build: the hub got wait-gate, build, wait-review in that order, 3 puts
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -42,6 +49,8 @@ T=$(mktemp -d)
 export REVIEW_READY_LAST="$T/review-ready-last"  # never the live per-agent record
 export LOGIN_STATE_DIR="$T/login-state"
 trap 'rm -rf "$T"' EXIT
+# the running agent's own id never reaches a case (gate-slot reads it first)
+unset SPOOL_AGENT_ID
 mkdir -p "$T/bin" "$T/hub" "$T/spool"
 
 cat >"$T/bin/hub" <<'STUB'
@@ -142,7 +151,7 @@ out="$(on do_spl_lane_phase "${F[@]}" LANE_AGENT=c-101 LANE_PHASE=wait-go LANE_P
 # 6. bad input
 seed "[$ROW101]"
 out="$(on do_spl_lane_phase "${F[@]}" LANE_AGENT=c-101 LANE_PHASE=waiting)"; rc=$?
-[[ $rc == 1 && "$out" == *"FATAL LANE_PHASE"* && ! -s "$T/hub/calls" ]] && pass "6a. a phase not in the five: exit 1, no hub call" || fail "6a. rc=$rc out=$out"
+[[ $rc == 1 && "$out" == *"FATAL LANE_PHASE"* && ! -s "$T/hub/calls" ]] && pass "6a. a phase not in the six: exit 1, no hub call" || fail "6a. rc=$rc out=$out"
 seed "[$ROW101]"
 out="$(on do_spl_lane_phase "${F[@]}" LANE_AGENT=c-101 LANE_PHASE=landed)"; rc=$?
 [[ $rc == 0 && "$(grep -c -- '--state live --phase landed' "$T/hub/calls")" == 1 && "$(jq -c '{state,phase}' <<<"$(row c-101 sat)")" == '{"state":"live","phase":"landed"}' ]] &&
@@ -210,6 +219,47 @@ grep -q 'spl_lane_phase_set "\$4" wait-go "\$5"' <<<"$pre" &&
 pre="$(grep -B1 '\[\[ "\$verdict" == PASS \]\] || { _spl_review_go_hold' <<<"$one_body")"
 grep -q 'spl_lane_phase_set "\$author" build' <<<"$pre" &&
   pass "10d. review-go: the REVIEW FAIL hold is preceded by the author's build" || fail "10d. no build call before the FAIL hold in _spl_review_go_one"
+
+# 11. wait-gate, LANE_PHASE_SAVE, LANE_PHASE_IF
+seed "[$ROW101]"
+out="$(on do_spl_lane_phase "${F[@]}" LANE_AGENT=c-101 LANE_PHASE=wait-gate LANE_PHASE_SAVE="$T/prev")"; rc=$?
+[[ $rc == 0 && "$(jq -r .phase <<<"$(row c-101 sat)")" == wait-gate && "$(cat "$T/prev")" == build && "$out" == *"(was build)"* ]] &&
+  pass "11a. wait-gate written; LANE_PHASE_SAVE holds the replaced phase (build)" || fail "11a. rc=$rc prev=$(cat "$T/prev" 2>/dev/null) out=$out"
+rm -f "$T/prev"
+out="$(on do_spl_lane_phase "${F[@]}" LANE_AGENT=c-101 LANE_PHASE=wait-gate LANE_PHASE_SAVE="$T/prev")"; rc=$?
+[[ $rc == 0 && "$(puts)" == 1 && ! -e "$T/prev" ]] && pass "11b. already wait-gate: no put, nothing saved" || fail "11b. rc=$rc puts=$(puts) out=$out"
+out="$(on do_spl_lane_phase "${F[@]}" LANE_AGENT=c-101 LANE_PHASE=build LANE_PHASE_IF=wait-gate)"; rc=$?
+[[ $rc == 0 && "$(puts)" == 2 && "$(jq -r .phase <<<"$(row c-101 sat)")" == build ]] &&
+  pass "11c. LANE_PHASE_IF=wait-gate on a wait-gate row: build put back" || fail "11c. rc=$rc out=$out"
+seed "[$(jq -c '.phase = "wait-review"' <<<"$ROW101")]"
+out="$(on do_spl_lane_phase "${F[@]}" LANE_AGENT=c-101 LANE_PHASE=build LANE_PHASE_IF=wait-gate)"; rc=$?
+[[ $rc == 0 && "$(puts)" == 0 && "$(jq -r .phase <<<"$(row c-101 sat)")" == wait-review && "$out" == *"is wait-review, not wait-gate"* ]] &&
+  pass "11d. LANE_PHASE_IF=wait-gate on a wait-review row: no put, wait-review kept" || fail "11d. rc=$rc puts=$(puts) out=$out"
+: >"$T/hub/calls"
+out="$(on do_spl_lane_phase "${F[@]}" LANE_AGENT=c-101 LANE_PHASE=build LANE_PHASE_IF=waiting)"; rc=$?
+[[ $rc == 1 && "$out" == *"FATAL LANE_PHASE_IF"* && ! -s "$T/hub/calls" ]] && pass "11e. a bad LANE_PHASE_IF: exit 1, no hub call" || fail "11e. rc=$rc out=$out"
+
+# 12. COUNTING: the gate waited, the lane still ends in wait-review
+cat >"$T/writer" <<WRITER
+#!/usr/bin/env bash
+bash -c 'do_log() { echo "\$*"; }; source "$PROJ_ROOT/src/bash/run/spl-lane-map.func.sh"; source "$PROJ_ROOT/src/bash/run/spl-lane-phase.func.sh"; do_spl_lane_phase'
+WRITER
+chmod +x "$T/writer"
+GS="$PROJ_ROOT/../csi-spl-iac/lib/bash/funcs/gate-slot.func.sh"
+cat >"$T/gate-wait.sh" <<GATE
+#!/usr/bin/env bash
+. "$GS"
+mkdir -p "$T/gs"
+_gs_phase wait "$T/gs"
+_gs_phase back "$T/gs"
+echo "PRE_PUSH_PLAN mode=fast tier=\$PRE_PUSH_TIER parts=hygiene"
+GATE
+seed "[$ROW101]"
+out="$(rr REVIEW_READY_GATE="bash $T/gate-wait.sh" SPL_GATE_SLOT_PHASE_CMD="$T/writer")"; rc=$?
+seq="$(grep -o -- '--phase [a-z-]*' "$T/hub/calls" | awk '{print $2}' | paste -sd' ')"
+[[ $rc == 0 && "$seq" == "wait-gate build wait-review" && "$(puts)" == 3 && "$(jq -r .phase <<<"$(row c-101 sat)")" == wait-review ]] &&
+  pass "12. COUNTING: the gate waited (wait-gate, build) and the READY lane ends in wait-review: 3 puts" ||
+  fail "12. rc=$rc seq='$seq' puts=$(puts) row=$(row c-101 sat) out=$(tail -5 <<<"$out")"
 
 echo
 if (( fails == 0 )); then echo "ALL PASS"; exit 0; fi

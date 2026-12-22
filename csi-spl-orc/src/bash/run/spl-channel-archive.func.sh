@@ -40,28 +40,34 @@ do_spl_channel_archive() {
 
 # The topic cards of the channel that are not archived: the earliest
 # is_parent=1 row of each task (the hub's ArchiveChannel predicate).
-_SPL_CHANNEL_ARCHIVE_CARDS="m.tenant_id = :'tenant' AND m.channel = :'channel' AND m.archived_at IS NULL AND m.is_parent = 1
+# Functions, not top-level variables, so run.sh loads this file lazily.
+_spl_channel_archive_cards_sql() {
+  printf '%s' "m.tenant_id = :'tenant' AND m.channel = :'channel' AND m.archived_at IS NULL AND m.is_parent = 1
   AND NOT EXISTS (SELECT 1 FROM messages e WHERE e.tenant_id = m.tenant_id AND e.task_id = m.task_id
     AND e.is_parent = 1 AND (e.received_at, e.msg_id) < (m.received_at, m.msg_id))"
+}
 # The open, live, non-epic issues one of the channel's topics links
 # (store/issue_follow.go issueFollowHit).
-_SPL_CHANNEL_ARCHIVE_OPEN_ISSUES="SELECT 1 FROM issues i JOIN issue_discussions d ON d.tenant_id = i.tenant_id AND d.number = i.number
+_spl_channel_archive_open_issues_sql() {
+  printf '%s' "SELECT 1 FROM issues i JOIN issue_discussions d ON d.tenant_id = i.tenant_id AND d.number = i.number
   JOIN messages t ON t.tenant_id = d.tenant_id AND t.task_id = d.task_id
   WHERE i.tenant_id = :'tenant' AND t.channel = :'channel' AND t.is_parent = 1 AND d.origin_tenant IS NULL
     AND i.deleted_at IS NULL AND i.archived_at IS NULL
     AND i.status IN ('eval', 'todo', 'wip', 'blocked', 'onhold') AND i.kind NOT IN ('epic', 'feature')"
+}
 
 # _spl_channel_archive_run <tenant> <channel> <by> <dry>: read the row, refuse
 # what the hub refuses, then (dry=0) stamp it in one transaction.
 _spl_channel_archive_run() {
-  local tenant="$1" channel="$2" by="$3" dry="$4" row
+  local tenant="$1" channel="$2" by="$3" dry="$4" row cards open_issues
+  cards="$(_spl_channel_archive_cards_sql)"; open_issues="$(_spl_channel_archive_open_issues_sql)"
   row="$(_spl_channel_archive_psql "$tenant" "$channel" "$by" <<SQL
 BEGIN READ ONLY;
 SET LOCAL app.tenant_id = :'tenant';
 SELECT format('row | %s | %s | %s | archived_at=%s | cards=%s | open_issues=%s', c.tenant_id, c.channel_id, c.created_by,
   coalesce(c.archived_at::text, '-'),
-  (SELECT count(*) FROM messages m WHERE $_SPL_CHANNEL_ARCHIVE_CARDS),
-  (SELECT count(*) FROM ($_SPL_CHANNEL_ARCHIVE_OPEN_ISSUES) o))
+  (SELECT count(*) FROM messages m WHERE $cards),
+  (SELECT count(*) FROM ($open_issues) o))
 FROM channels c WHERE c.tenant_id = :'tenant' AND c.channel_id = :'channel';
 COMMIT;
 SQL
@@ -82,18 +88,19 @@ SQL
 # _spl_channel_archive_write: the guarded stamp; every refusal is repeated in
 # the WHERE, so a change between the read and the write archives nothing.
 _spl_channel_archive_write() {
-  local out
+  local out cards open_issues
+  cards="$(_spl_channel_archive_cards_sql)"; open_issues="$(_spl_channel_archive_open_issues_sql)"
   out="$(_spl_channel_archive_psql "$1" "$2" "$3" <<SQL
 BEGIN;
 SET LOCAL app.tenant_id = :'tenant';
 WITH ch AS (
   UPDATE channels SET archived_at = now(), archived_by = :'by'
   WHERE tenant_id = :'tenant' AND channel_id = :'channel' AND archived_at IS NULL AND created_by LIKE 'HUM-%'
-    AND NOT EXISTS ($_SPL_CHANNEL_ARCHIVE_OPEN_ISSUES)
+    AND NOT EXISTS ($open_issues)
   RETURNING archived_at),
 cards AS (
   UPDATE messages m SET archived_at = now(), archived_by = :'by'
-  WHERE EXISTS (SELECT 1 FROM ch) AND $_SPL_CHANNEL_ARCHIVE_CARDS
+  WHERE EXISTS (SELECT 1 FROM ch) AND $cards
   RETURNING 1)
 SELECT format('archived | channels=%s | cards=%s', (SELECT count(*) FROM ch), (SELECT count(*) FROM cards));
 COMMIT;

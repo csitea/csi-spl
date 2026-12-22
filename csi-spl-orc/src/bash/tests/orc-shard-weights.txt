@@ -178,7 +178,8 @@ fleet-lease-dead-holder.tst.sh 135
 fleet-lease-last-rank.tst.sh 200
 fleet-lease-mirror-moved.tst.sh 4
 fleet-lease-slow-tick.tst.sh 85
-fleet-lease.tst.sh 308
+fleet-lease-bench.tst.sh 84
+fleet-lease.tst.sh 125
 fleet-lease-vendor-failover.tst.sh 158
 fleet-stopped-alarm.tst.sh 115
 fleet-ws-host.tst.sh 20

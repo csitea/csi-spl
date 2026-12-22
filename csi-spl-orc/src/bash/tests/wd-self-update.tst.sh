@@ -213,12 +213,17 @@ sent_once() { wait_event 10 sent_at_least "$1"; [[ "$(cnt "$1" "$T/sent")" == 1 
 on_sha() { [[ "$(hb_sha 1)" == "${1:0:9}" && "$(hb_sha 2)" == "${1:0:9}" && "$(hb_sha 3)" == "${1:0:9}" ]]; }
 all_on() { wait_event "$2" on_sha "$1"; }
 sandbox_pids() { grep -lzxF -- "SPOOL_ROOT=$S" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3; }
-# kill_round: one round of kills; true once none is left
+# kill_round: one round of kills; true once none is left. STOP the whole
+# round before KILL (SPL-8983): one KILL list reaches a loop's sleep or date
+# child before the loop itself, and the loop's ERR trap then writes
+# "ERR-TRAP: sleep \"$s\"" into the run.<inst>.out that case 8 greps (CI
+# 2026-12-22, wf 10 runs 50960731895 and 50988777183). A stopped loop runs no
+# trap. No product path kills a loop child-first: a peer TERMs the group.
 kill_round() {
   local p
   p="$(sandbox_pids)"
   # shellcheck disable=SC2086 # one pid per word
-  [[ -n "$p" ]] && kill -KILL $p 2>/dev/null
+  [[ -n "$p" ]] && { kill -STOP $p 2>/dev/null; kill -KILL $p 2>/dev/null; }
   [[ -z "$p" ]] && ! held "$W/run.1.lock" && ! held "$W/run.2.lock" && ! held "$W/run.3.lock"
 }
 stop_all() { wait_event "$WAIT_S" kill_round; }
@@ -559,7 +564,7 @@ on_good $(( 2 * WT + 10 )) && alive 3 10 && [[ -f "$W/code/$SHA_G.bad" ]] && sen
 # stops does reach the takeover (else "no takeover" below proves nothing).
 out="$(lib 'spl_wd_once c-901 S3 takeover "$(date +%s)" "$WD_DIR" echo TOOK; rm -f "$WD_DIR/c-901.ep.S3.takeover"' DRY_RUN=0)"
 [[ "$out" == TOOK* || "$out" == takeover ]] && pass "8 control: DRY_RUN=0, an S3 reaches its takeover ($out)" || fail "8 act control: $out"
-stop_all
+stop_all || fail "8 the loops of cases 2..7 still run after ${WAIT_S}s of kills: $(sandbox_pids | tr '\n' ' ')"
 : > "$T/sent"; : > "$T/keys"
 sed -i '/&& exit 4$/d' "$O/run"
 # ONE starter run brings all 3 dry loops up: a loop whose start meets a

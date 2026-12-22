@@ -2,7 +2,9 @@
 # S4 (spec 093 6.1): one tool call over its limit. The heartbeat is in-tool
 # and the call has run longer than its cap (wd_tool_cap: 15 min, Agent /
 # Monitor / Workflow / grok's get_command_or_subagent_output 60 min,
-# WebFetch / WebSearch 5 min). Not when the
+# WebFetch / WebSearch 5 min), timed from the oldest open claude transcript
+# tool_use (SPL-8956), the heartbeat's tool_since only when no transcript
+# says (a heartbeat frozen by cancelled hooks is not the call). Not when the
 # claude transcript shows no open tool_use: a PreToolUse whose PostToolUse
 # never came leaves an idle session in-tool (6.2, c-486 2026-10-07: one
 # with no tool_use, 3 s after a Stop, got an Escape into the idle prompt).
@@ -38,11 +40,18 @@ fi
 [[ -n "$WD_PID" && "$(wd_hb state)" == in-tool ]] || exit 0
 tool="$(wd_hb tool)"
 [[ "$tool" != self.sleep ]] || exit 0
-since="$(wd_epoch "$(wd_hb tool_since)")"
+# The clock is the oldest OPEN transcript tool_use (SPL-8956), the
+# heartbeat's tool_since only when the transcript cannot say.
+open="$(wd_open_tool_since)"
+[[ "$open" != none ]] || exit 0
+if [[ "$open" =~ ^([0-9]+)\ (.+)$ ]]; then
+  since="${BASH_REMATCH[1]}" tool="${BASH_REMATCH[2]}"
+else
+  since="$(wd_epoch "$(wd_hb tool_since)")"
+fi
 [[ -n "$since" ]] || exit 0
 cap="$(wd_tool_cap "$tool")"
 (( WD_NOW - since > cap )) || exit 0
-wd_open_tool || exit 0
 gate="$(wd_gate)"
 if [[ -n "$gate" ]]; then
   echo "S4 HELD tool=$tool ran $(( (WD_NOW - since) / 60 )) min > cap $((cap / 60)) min, gate pid ${gate%% *} runs: $(wd_short 120 <<<"${gate#* }")"

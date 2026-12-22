@@ -101,6 +101,8 @@ describe('contentMarkSpans: text nodes only', () => {
 })
 
 /* SPL-8860 W1 (a-791 FAIL 0ebec1be): a very long document or a broad query stops cleanly */
+/* a clock that never moves: only the cap under test can stop the scan, not a loaded box's wall clock (c-304 R7 W1 bc15fc3c) */
+const NO_TIME_BUDGET = Object.freeze({ now: () => 0 })
 describe('the caps: a long document or a broad query never walks or marks without bound', () => {
   it('a huge text node with 100 000 hits of a* gives at most maxSpans spans, flagged truncated', () => {
     const root = el('div', null, 'a '.repeat(100000))
@@ -116,7 +118,7 @@ describe('the caps: a long document or a broad query never walks or marks withou
   })
   it('50 000 paragraphs with one hit each: stops at maxSpans, not at the last node', () => {
     const root = el('div', null, ...Array.from({ length: 50000 }, (_, i) => el('p', null, `line ${i} versions`)))
-    const spans = contentMarkSpans(root, searchMarkTerms('versions'))
+    const spans = contentMarkSpans(root, searchMarkTerms('versions'), NO_TIME_BUDGET)
     assert.equal(spans.length, MARK_LIMITS.maxSpans)
     assert.equal(spans.truncated, true)
   })
@@ -124,7 +126,7 @@ describe('the caps: a long document or a broad query never walks or marks withou
     let walked = 0
     const quiet = () => ({ nodeType: 3, nodeName: '#text', get nodeValue() { walked++; return 'nothing' } })
     const root = { nodeType: 1, nodeName: 'DIV', childNodes: Array.from({ length: 30000 }, quiet), getAttribute: () => null }
-    const spans = contentMarkSpans(root, searchMarkTerms('versions'), { maxNodes: 1000 })
+    const spans = contentMarkSpans(root, searchMarkTerms('versions'), { ...NO_TIME_BUDGET, maxNodes: 1000 })
     assert.equal(walked, 1000)
     assert.equal(spans.truncated, true)
   })

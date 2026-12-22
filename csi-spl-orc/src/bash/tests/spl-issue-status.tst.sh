@@ -19,6 +19,7 @@ spl_desk_issue_run() {
     nested) printf "{\"result\":{\"issue\":{\"key\":\"%s\",\"status\":\"done\"}}}\n" "$3" ;;
     flat) printf "{\"result\":{\"key\":\"%s\",\"status\":\"wip\"}}\n" "$3" ;;
     auto) printf "{\"result\":{\"issue\":{\"key\":\"%s\",\"status\":\"done\",\"archived\":true,\"auto_closed\":true}}}\n" "$3" ;;
+    topic) printf "{\"result\":{\"issue\":{\"key\":\"%s\",\"status\":\"wip\",\"task_id\":\"0c2d08a2-b1c1-4bb7-983d-3237203a77ec\"}}}\n" "$3" ;;
     human) printf "{\"result\":{\"issue\":{\"key\":\"%s\",\"status\":\"done\",\"archived\":true,\"auto_closed\":false}}}\n" "$3" ;;
     *) echo "{\"result\":{\"issue\":{}}}" ;;
   esac
@@ -52,5 +53,15 @@ run ISSUE_REF=SPL-12 ANSWER=empty
 run ISSUE_REF='SPL-12; x' ANSWER=nested
 [[ $RC -eq 1 && ! -s "$T/desk.log" ]] &&
   pass "a bad key: refused before any desk call" || fail "bad key (rc=$RC): $(cat "$T/o") / $(cat "$T/desk.log")"
+# SPL-9013: ISSUE_STATUS_TOPIC=1 adds the issue's own discussion (its task_id)
+run ISSUE_REF=SPL-12 ANSWER=topic ISSUE_STATUS_TOPIC=1
+[[ $RC -eq 0 ]] && grep -qxP 'issue-status\tSPL-12\twip' "$T/o" && grep -qxP 'issue-topic\tSPL-12\t0c2d08a2-b1c1-4bb7-983d-3237203a77ec' "$T/o" &&
+  pass "ISSUE_STATUS_TOPIC=1: the issue-topic line names its task_id" || fail "topic (rc=$RC): $(cat "$T/o")"
+run ISSUE_REF=SPL-12 ANSWER=topic
+[[ $RC -eq 0 ]] && ! grep -q '^issue-topic' "$T/o" &&
+  pass "without ISSUE_STATUS_TOPIC: no issue-topic line" || fail "no topic flag (rc=$RC): $(cat "$T/o")"
+run ISSUE_REF=SPL-12 ANSWER=nested ISSUE_STATUS_TOPIC=1
+[[ $RC -eq 0 ]] && ! grep -q '^issue-topic' "$T/o" &&
+  pass "an answer with no task_id: no issue-topic line" || fail "no task_id (rc=$RC): $(cat "$T/o")"
 
 exit $fails

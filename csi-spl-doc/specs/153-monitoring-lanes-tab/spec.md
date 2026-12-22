@@ -1,5 +1,11 @@
 # 153 Monitoring: the tab row beside the heading, and a live Lanes tab
 
+Addendum (2026-12-22, SPL-9013): section 3.42 "A restored lane writes its
+row": `do_spl_agent_identity_restore` refuses a lane with no issue or no
+discussion, and puts the hub lane row of each lane it resumes, falling back
+to the issue's own discussion when the hub refuses the brief's topic. Owner
+HUM-10, t1 `09da753a`, msg `0936b49f`. Cases C215-C216.
+
 Addendum (2026-12-20, SPL-8683): section 3.41 "Live means a tmux window":
 on a box whose own tmux report is fresh, the operator view marks a lane Live
 only when its agent window exists, shows a live row with no window as
@@ -3575,8 +3581,9 @@ stays `unknown` (the issues cell still reads "Role seat").
   the action with the spawn's repo, branch, scope and files instead of the
   plain put; if that run fails (the hub down), the plain put follows and
   one `WARN: ROLE SEAT DISCUSSION` line goes to `<ID>/lane-unlinked.log`, so
-  the next seating tries again. A restart or an identity restore writes no
-  lane row (the row it had, with its topic, stays).
+  the next seating tries again. A restart writes no lane row (the row it
+  had, with its topic, stays); an identity restore of a lane writes it
+  (3.42).
 - **The page** needs no change: a stored topic with its title already links
   (3.11 `laneTopicRef`); a seat still without one keeps reading `unknown`.
 - **The live seats** get theirs once this lands: the action with
@@ -3824,6 +3831,38 @@ burn and the write alone.
 | C210 | the report names `c-406`, whose `done` row was written after the report | no window row | same | none (C) |
 | C211 | a box whose `BOX-0` row is 20 min old, or has no `live=` field | 3.2's rule for every row of it, no window row | same, and C13 of `fleet_lanes_view_test.go` unchanged | none (C) |
 | C212 | a partial report (500 characters, ending in `live=`) on a box with `c-407` live 3 h old not in it | `c-407` absent (3.2's rule), never `no_window` | same | the full-report twin lists it `no_window` |
+
+### 3.42 A restored lane writes its row (SPL-9013)
+
+Owner HUM-10, t1 `09da753a`, 2026-12-22, msg `0936b49f`: "A lane without a
+discussion link or id and issue MUST NOT EXIST". That morning
+`do_spl_agent_identity_restore` resumed 7 lanes on one box with a tmux
+window and no hub row, so the page listed them empty; 5 of their briefs
+named a spool task id (a version-5 uuid) as their topic, which the hub
+refuses (`bad_frame`, rdb 0264). c-001 put the 7 rows by hand, the 5 with
+their issue's own discussion.
+
+- **Before the start.** A lane (not a role seat 001..003, not `BOX-<n>`)
+  whose task brief (`<id>/lifetime/brief.md`, else `<id>/brief.md`) and
+  `lifetime/issue` name no issue, or no discussion while its issue has none
+  of its own, is not resumed: one `REFUSE` line names it and why, and a real
+  run sends the same to the orchestrator (kind blocker, task
+  `restore-lane-row-<id>`).
+- **After the start.** The spawn's own read and put
+  (`_spawn_lane_fields`, `_spawn_lane_put`, spawn-core.inc.sh), in the
+  foreground: issue, topic, the worktree's branch and repo. A topic the hub
+  refuses is tried again with the discussion of the issue's other lane
+  (3.26), then with the issue's own discussion (its `task_id` in
+  `#issues`, `do_spl_issue_status ISSUE_STATUS_TOPIC=1`); the spawn's put
+  takes the same last step. A row still not written is a `FAILED` line, the
+  orchestrator told, and a non-zero exit; the lane keeps its window.
+- **Dry run.** One `LANE <id>: lane-map.sh put ...` line per lane, the row a
+  real run would put; nothing is put or sent.
+
+| # | case | expected | where | red control |
+|---|---|---|---|---|
+| C215 | restore of a lane with `Issue:` and `Topic:`; one whose `Discussion:` is a task id the hub refuses; one whose `Topic:` is only a task id; a role seat | one put with topic, issue, branch, repo; refused, then put with the issue's own discussion; put with the issue's own discussion; no put | `csi-spl-orc/src/bash/features/spawn-agents/tests/test-agent-identity-restore-lane-row.sh` | master `1f30f2044`: 14 of 19 checks fail |
+| C216 | a lane with no issue; a lane with no topic whose issue has none; a put refused for every topic | REFUSE, not started, one blocker each; FAILED, the orchestrator told, exit non-zero | same | same run |
 
 ## 4. Cases
 

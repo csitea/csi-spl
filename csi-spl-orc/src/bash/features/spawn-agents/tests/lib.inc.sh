@@ -73,6 +73,9 @@ t_sandbox() {
   # next-agent-id.sh rule 7); a walk under test must not skip the real list.
   # test-spawn-fixed-id.sh sets its own.
   export SPOOL_FIXED_ID_CNF="$T_TMP/no-fixed-ids.yaml"
+  # SPL-9013: a restore checks and puts each lane's hub row; a restore test's
+  # fixture lanes have no brief, issue or hub. test-agent-identity-restore-lane-row.sh sets its own.
+  export IDENTITY_RESTORE_LANE_ROW=0
   unset SPOOL_FIXED_AGENT_IDS SPAWN_ID_FIXED SPAWN_ID_REUSE
   mkdir -p "$SPOOL_ROOT"
   # t_cleanup on EXIT, after an EXIT trap this same shell set before the call.

@@ -413,6 +413,17 @@ li_desk_where() {
   return 0
 }
 
+# li_issue_topic KEY -> the issue's own discussion, its task_id in #issues
+# (do_spl_issue_status ISSUE_STATUS_TOPIC=1, its `issue-topic` line); nothing
+# when the hub did not answer or names none. The lane row's last topic
+# (SPL-9013: c-001 put 5 restored lanes there by hand, the hub having refused
+# their brief's Topic, a spool task id).
+li_issue_topic() {
+  [ -n "${1:-}" ] || return 0
+  ISSUE_STATUS_TOPIC=1 li_hub_read "$1" |
+    awk -F'\t' -v k="$1" '$1 == "issue-topic" && $2 == k && $3 ~ /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/ { print $3; exit }'
+}
+
 # li_status_of KEY < ANSWER -> the status on its `issue-status` line, or nothing.
 li_status_of() {
   awk -F'\t' -v k="$1" '$1 == "issue-status" && $2 == k && $3 ~ /^[a-z_]+$/ { s = $3 } END { if (s != "") print s }'
@@ -434,7 +445,7 @@ li_hub_read() {
   fi
   [ "${SPOOL_TEST:-}" != 1 ] && [ -x "$LI_ORC/run" ] || return 0
   li_desk_hop cmd
-  (cd "$LI_ORC" && timeout "${LI_HUB_TIMEOUT:-20}" "${cmd[@]}" env "${ws[@]}" ISSUE_REF="$key" \
+  (cd "$LI_ORC" && timeout "${LI_HUB_TIMEOUT:-20}" "${cmd[@]}" env "${ws[@]}" ISSUE_REF="$key" ${ISSUE_STATUS_TOPIC:+ISSUE_STATUS_TOPIC=1} \
     SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" ./run -a do_spl_issue_status 2>&1 </dev/null)
   return 0
 }

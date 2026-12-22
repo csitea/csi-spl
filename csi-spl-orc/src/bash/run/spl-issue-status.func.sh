@@ -11,7 +11,12 @@
 # @description it, else `archived` (SPL-2558: the placer reopens only the
 # @description first); exit 1 when the hub read fails or has no status.
 # @description A read, so it calls the hub without DRY_RUN=0.
+# @description With ISSUE_STATUS_TOPIC=1 a 2nd line `issue-topic<TAB><key><TAB>
+# @description <uuid>` names the issue's own discussion (its task_id in
+# @description #issues), when the answer has one (SPL-9013: the lane row of a
+# @description restored lane falls back to it when the hub refuses its topic).
 # @param ISSUE_REF (required) - the issue key, e.g. SPL-12
+# @param ISSUE_STATUS_TOPIC (optional) - 1 adds the issue-topic line
 # @param ENV TENANT_ID (optional) - default LEASE_ENV / LEASE_TENANT of <spool root>/dispatch/lease.conf
 # @param DESK_AGENT (optional) - default the lease's first seated desk on this box
 # @param DESK_BOX (optional) - default this box's desk box
@@ -28,4 +33,9 @@ do_spl_issue_status() {
   [[ "$st" =~ ^[a-z_]+$ ]] || { do_log "FATAL no status for $ISSUE_REF in the hub answer"; return 1; }
   arch="$(tail -n 1 <<<"$out" | jq -r '(.result.issue // .result) as $i | if ($i.archived // false) != true then "" elif $i.auto_closed == true then "\tauto-closed" else "\tarchived" end' 2>/dev/null)"
   printf 'issue-status\t%s\t%s%s\n' "$ISSUE_REF" "$st" "$arch"
+  [[ "${ISSUE_STATUS_TOPIC:-}" == 1 ]] || return 0
+  local t
+  t="$(tail -n 1 <<<"$out" | jq -r '(.result.issue // .result).task_id // ""' 2>/dev/null)"
+  [[ "$t" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && printf 'issue-topic\t%s\t%s\n' "$ISSUE_REF" "$t"
+  return 0
 }

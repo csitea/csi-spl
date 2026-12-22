@@ -12,6 +12,7 @@
 #   7. cron_refuse_linked_worktree and wave-1 delegation (r06-02)
 #   8. cron_refuse_linked_worktree wave-2 delegation (r07-01)
 #   9. cron_refuse_linked_worktree optional wording and plural callers (r08-01)
+#  10. the box disk sweep's installed line turns the seatscratch step on (SPL-8954)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -243,5 +244,32 @@ out="$(env -u IDENTITY_ALLOW_WORKTREE PROJ_PATH="$T/wt-linked/csi-spl-orc" SPOOL
   "$PROJ_ROOT/src/bash/run/spl-agent-identity-install.func.sh" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && grep -qxF "WARN $T/wt-linked/csi-spl-orc is a linked worktree: the paths below would vanish with it; install from the main checkout" <<<"$out" \
   && pass "9. spl-agent-identity-install uninstall warns instead of refusing when DRY_RUN=0" || fail "9. identity uninstall ($rc: $out)"
+
+# 10. the box disk sweep's installed line turns the seatscratch step on (SPL-8954):
+# a box's line as installed before it (no switch) gets BOX_SWEEP_SEAT_SCRATCH=1,
+# its other per-box values kept, when the scratch root is a dir on the box;
+# a line set to 0 by hand stays 0; no scratch root: the line stays off
+mkdir -p "$T/seat-scratch-root"
+bds() {
+  env -u BOX_SWEEP_CRON_SEAT_SCRATCH PROJ_PATH="$PROJ_ROOT" BOX_SWEEP_CRON_SEAT_SCRATCH_ROOT="$T/seat-scratch-root" BOX_SWEEP_ALLOW_WORKTREE=1 BOX_SWEEP_CRONTAB="$T/fake-crontab" BOX_SWEEP_CRON_LOG_DIR="$T/log" "$@" \
+    bash -c 'set -uo pipefail; do_log() { echo "$*"; }; source "$1"; source "$2"; do_box_disk_sweep_install_cron' _ \
+    "$PROJ_ROOT/lib/bash/funcs/cron-tagged-line.func.sh" "$PROJ_ROOT/src/bash/run/box-disk-sweep-install-cron.func.sh" 2>&1
+}
+printf '%s\n' '0 8 * * * /opt/other/run-me.sh # other:job' \
+  '11-59/15 * * * * DRY_RUN=0 BOX_SWEEP_GATE=1 BOX_SWEEP_JOURNAL_MAX=2G BOX_SWEEP_LOCK=/x/box-disk-sweep.lock bash /x/box-disk-sweep.sh >> /x/box-disk-sweep.log 2>&1 # csi-spl:box-disk-sweep' >"$CT"
+out="$(bds DRY_RUN=0)"; rc=$?
+line="$(grep ' # csi-spl:box-disk-sweep$' "$CT")"
+[ "$rc" = 0 ] && grep -q ' BOX_SWEEP_SEAT_SCRATCH=1 ' <<<"$line" && grep -q ' BOX_SWEEP_JOURNAL_MAX=2G ' <<<"$line" && grep -q 'seat scratch=1,' <<<"$out" \
+  && grep -q '# other:job$' "$CT" && pass "10. an install over a line with no switch writes BOX_SWEEP_SEAT_SCRATCH=1, the journal size kept" || fail "10. seat scratch on ($rc: $out / $(cat "$CT"))"
+out="$(bds DRY_RUN=0)"
+grep -q 'OK cron: nothing to change' <<<"$out" && pass "10. ...and a second install is a no-op" || fail "10. second install ($out)"
+sed -i 's/BOX_SWEEP_SEAT_SCRATCH=1/BOX_SWEEP_SEAT_SCRATCH=0/' "$CT"
+out="$(bds DRY_RUN=0)"
+grep -q ' BOX_SWEEP_SEAT_SCRATCH=0 ' "$CT" && ! grep -q 'SEAT_SCRATCH=1' "$CT" && grep -q 'OK cron: nothing to change' <<<"$out" \
+  && pass "10. CONTROL: a line set to BOX_SWEEP_SEAT_SCRATCH=0 keeps it" || fail "10. opt-out lost ($out / $(cat "$CT"))"
+sed -i 's/ BOX_SWEEP_SEAT_SCRATCH=0 / /' "$CT"
+out="$(bds DRY_RUN=0 BOX_SWEEP_CRON_SEAT_SCRATCH_ROOT="$T/no-such-root")"
+! grep -q BOX_SWEEP_SEAT_SCRATCH "$CT" && grep -q 'seat scratch stays off: no scratch root dir' <<<"$out" \
+  && pass "10. CONTROL: no scratch root dir on the box: the line stays off (the step would exit 2 each tick)" || fail "10. no root ($out / $(cat "$CT"))"
 
 [ "$fails" -eq 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

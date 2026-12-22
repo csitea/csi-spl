@@ -417,9 +417,10 @@ CT="$T/crontab"
 printf '%s\n' '*/5 * * * * bash /x/a.sh # csi-spl:desk-reconcile-prd' '* * * * * bash /x/b.sh # csi-spl:box-disk-sweep-other' '@reboot /usr/bin/true' >"$CT"
 cp "$CT" "$T/crontab.orig"
 printf '#!/bin/sh\nif [ "$1" = -l ]; then cat %q; else cp "$1" %q; fi\n' "$CT" "$CT" >"$T/fake-crontab"; chmod +x "$T/fake-crontab"
-inst() { SNIPPET='do_box_disk_sweep_install_cron' in_orc BOX_SWEEP_CRONTAB="$T/fake-crontab" BOX_SWEEP_CRON_LOG_DIR="$T/log" BOX_SWEEP_ALLOW_WORKTREE=1 "$@" 2>&1; }
+mkdir -p "$T/seat-scratch-root"
+inst() { SNIPPET='do_box_disk_sweep_install_cron' in_orc BOX_SWEEP_CRONTAB="$T/fake-crontab" BOX_SWEEP_CRON_LOG_DIR="$T/log" BOX_SWEEP_ALLOW_WORKTREE=1 BOX_SWEEP_CRON_SEAT_SCRATCH_ROOT="$T/seat-scratch-root" "$@" 2>&1; }
 out="$(inst)"
-grep -q '^  +11-59/15 \* \* \* \* DRY_RUN=0 BOX_SWEEP_RUNLOG_APPLY=1 BOX_SWEEP_GATE=1 BOX_SWEEP_LOCK='"$T"'/log/box-disk-sweep.lock bash .*/box-disk-sweep.sh >> '"$T"'/log/box-disk-sweep.log 2>&1 # csi-spl:box-disk-sweep$' <<<"$out" \
+grep -q '^  +11-59/15 \* \* \* \* DRY_RUN=0 BOX_SWEEP_RUNLOG_APPLY=1 BOX_SWEEP_SEAT_SCRATCH=1 BOX_SWEEP_GATE=1 BOX_SWEEP_LOCK='"$T"'/log/box-disk-sweep.lock bash .*/box-disk-sweep.sh >> '"$T"'/log/box-disk-sweep.log 2>&1 # csi-spl:box-disk-sweep$' <<<"$out" \
   && pass "4. the dry run prints the 15-min gated line" || fail "4. dry-run diff ($out)"
 cmp -s "$CT" "$T/crontab.orig" && pass "4. ...and changes nothing" || fail "4. the dry run wrote the crontab"
 out="$(inst BOX_SWEEP_CRON_LOG_DIR= SPL_VAR_APP_DIR="$T/var")"
@@ -448,12 +449,17 @@ inst DRY_RUN=0 >/dev/null
 printf '%s\n' '11-59/15 * * * * BOX_SWEEP_JOURNAL_MAX=$(id) bash /old/box-disk-sweep.sh # csi-spl:box-disk-sweep' >"$CT"
 inst DRY_RUN=0 >/dev/null
 ! grep -q 'BOX_SWEEP_JOURNAL_MAX' "$CT" && pass "4. CONTROL: a value that is no size is not carried over" || fail "4. bad value carried ($(cat "$CT"))"
-# the seat scratch switch on the tagged line (SPL-6812): set, kept, turned off, refused
+# the seat scratch switch on the tagged line (SPL-6812): on by default (SPL-8954), kept, turned off, refused
 : >"$CT"
 inst DRY_RUN=0 >/dev/null
-! grep -q BOX_SWEEP_SEAT_SCRATCH "$CT" && pass "4. no BOX_SWEEP_CRON_SEAT_SCRATCH: the line has no switch (the step is off)" || fail "4. seat scratch invented ($(cat "$CT"))"
+grep -q ' BOX_SWEEP_SEAT_SCRATCH=1 BOX_SWEEP_GATE=1 ' "$CT" && pass "4. no BOX_SWEEP_CRON_SEAT_SCRATCH, no switch on the line: the step is on (SPL-8954)" || fail "4. seat scratch default ($(cat "$CT"))"
+: >"$CT"
+out="$(inst DRY_RUN=0 BOX_SWEEP_CRON_SEAT_SCRATCH_ROOT="$T/no-such-root")"
+! grep -q BOX_SWEEP_SEAT_SCRATCH "$CT" && grep -q "seat scratch stays off: no scratch root dir $T/no-such-root" <<<"$out" \
+  && pass "4. CONTROL: no scratch root dir on the box: no switch, the step stays off" || fail "4. seat scratch without root ($out / $(cat "$CT"))"
+: >"$CT"; inst DRY_RUN=0 >/dev/null
 out="$(inst DRY_RUN=0 BOX_SWEEP_CRON_SEAT_SCRATCH=1)"
-grep -q ' BOX_SWEEP_SEAT_SCRATCH=1 BOX_SWEEP_GATE=1 ' "$CT" && grep -q 'seat scratch=1,' <<<"$out" && pass "4. BOX_SWEEP_CRON_SEAT_SCRATCH=1 puts BOX_SWEEP_SEAT_SCRATCH=1 on the line" || fail "4. seat scratch on ($out / $(cat "$CT"))"
+grep -q ' BOX_SWEEP_SEAT_SCRATCH=1 BOX_SWEEP_GATE=1 ' "$CT" && grep -q 'OK cron: nothing to change' <<<"$out" && pass "4. BOX_SWEEP_CRON_SEAT_SCRATCH=1 keeps BOX_SWEEP_SEAT_SCRATCH=1 on the line" || fail "4. seat scratch on ($out / $(cat "$CT"))"
 out="$(inst DRY_RUN=0)"
 grep -q 'OK cron: nothing to change' <<<"$out" && grep -q ' BOX_SWEEP_SEAT_SCRATCH=1 ' "$CT" && pass "4. ...an install without it keeps it" || fail "4. seat scratch kept ($out / $(cat "$CT"))"
 inst DRY_RUN=0 BOX_SWEEP_CRON_SEAT_SCRATCH=0 >/dev/null

@@ -355,10 +355,15 @@ one `PLAN remove <dir> (<size>, idle <h> h)` or `KEEP <dir>: <reason>` line
 each, then the summary line with the count and the total. Exit 0 nothing
 failed, 1 a removal failed, 2 a bad setting or a refusal.
 
-The box disk sweep (4.3.3) runs it as its `seatscratch` step, OFF by default
-(`SKIP step seatscratch: off`). Turn it on in the cron line with
-`cd csi-spl-orc && BOX_SWEEP_CRON_SEAT_SCRATCH=1 DRY_RUN=0 ./run -a do_box_disk_sweep_install_cron`
-(`=0` turns it off; an install without the variable keeps the line's value).
+The box disk sweep (4.3.3) runs it as its `seatscratch` step. The script
+skips it unless `BOX_SWEEP_SEAT_SCRATCH=1` (`SKIP step seatscratch: off`);
+the installed cron line sets it (SPL-8954). An install
+(`cd csi-spl-orc && DRY_RUN=0 ./run -a do_box_disk_sweep_install_cron`)
+keeps the line's value, and a line with none gets `1` when the scratch root
+(`BOX_SWEEP_CRON_SEAT_SCRATCH_ROOT`, default `/mnt/data/tmp`) is a dir on
+the box; with no such dir it stays off (`INFO seat scratch stays off`), since
+the step would exit 2 on every tick. `BOX_SWEEP_CRON_SEAT_SCRATCH=0` or `=1`
+on the install sets it either way.
 Test: `csi-spl-utl/src/bash/tests/seat-scratch-sweep.tst.sh`.
 
 ### 4.4 CI red on trunk

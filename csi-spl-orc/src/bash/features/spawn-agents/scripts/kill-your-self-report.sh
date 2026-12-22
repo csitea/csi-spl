@@ -59,8 +59,10 @@
 # A paused discussion is a third way out (spec 179 3.3.2 step 4): a message
 # whose body starts with PAUSED, from the senders an ACCEPTED counts from (the
 # role seats, do_spl_paused_seats_free's sender, among them), when the
-# lane's lifetime/issue-end records onhold and its push is not RUNNING; the
-# issue gate (li_gate) still runs. do_spl_paused_seats_free sends that note.
+# lane's lifetime/issue-end records onhold (or the lane only shares its issue,
+# li_review_lane, e.g. `Issue-Role: shared`: do_spl_lane_issue refuses it an
+# end, SPL-9008) and its push is not RUNNING; the issue gate (li_gate) still
+# runs. do_spl_paused_seats_free sends that note.
 # A FREED note (Free up resources / Close lane, SPL-7064) counts the same way.
 # The ways out with no ACCEPTED (c-767 cd0d55925; READY is SPL-8535):
 #   - the rotation: it retires only role seats, and a role seat's id passes;
@@ -188,12 +190,24 @@ ksr_is_bounce() {  # body
     [[ "$1" == *"(msg "* ]]
 }
 
+# ksr_shared_owner -> the lane that owns this lane's issue, rc 0, when this
+# lane only shares or reviews it: the test do_spl_lane_issue's
+# spl_lane_issue_shared refuses an end with (li_review_lane on the placed key,
+# e.g. `Issue-Role: shared`). rc 1 for a lane that owns its issue.
+ksr_shared_owner() {
+  local key
+  key="$(li_key_of_agent "$SPOOL_ROOT" "$ID")"
+  [ -n "$key" ] && li_review_lane "$SPOOL_ROOT" "$ID" "$key" 2>/dev/null
+}
+
 # ksr_paused_why: nothing when a PAUSED may close the lane, else why not:
-# its issue-end is not onhold, or its push is RUNNING.
+# its issue-end is not onhold, or its push is RUNNING. A lane that shares its
+# issue (ksr_shared_owner) needs no end: do_spl_lane_issue refuses it one, and
+# the owner lane keeps the issue (SPL-9008, c-862 closed by hand).
 ksr_paused_why() {
   local life="$SPOOL_ROOT/$ID/lifetime" end gd f
   end="$(sed -n 1p "$life/issue-end" 2>/dev/null)"
-  [ "${end%%$'\t'*}" = onhold ] || { echo "its issue is not ended onhold (lifetime/issue-end: ${end:-none}); run LANE_ISSUE_OP=end LANE_ISSUE_STATUS=onhold first"; return 0; }
+  [ "${end%%$'\t'*}" = onhold ] || ksr_shared_owner >/dev/null || { echo "its issue is not ended onhold (lifetime/issue-end: ${end:-none}); run LANE_ISSUE_OP=end LANE_ISSUE_STATUS=onhold first"; return 0; }
   gd="$(git -C "$WORKDIR" rev-parse --absolute-git-dir 2>/dev/null)"
   for f in "$life/push-master/status" ${gd:+"$gd/spl-push-master/status"}; do
     if [ -r "$f" ] && [ "$(sed -n 1p "$f")" = RUNNING ]; then echo "its push is RUNNING ($f); poll PUSH_CMD=status until it ends"; return 0; fi
@@ -380,7 +394,11 @@ ksr_gate() {
     fi
   fi
   if [ -n "$pau_ts" ]; then
-    echo "exit gate: PAUSED $pau_id from $pau_from at $pau_ts: the discussion is paused, the issue is ended onhold (spec 179)" >&2
+    if why="$(ksr_shared_owner)" && [ "$(sed -n '1s/\t.*//p' "$SPOOL_ROOT/$ID/lifetime/issue-end" 2>/dev/null)" != onhold ]; then
+      echo "exit gate: PAUSED $pau_id from $pau_from at $pau_ts: the discussion is paused, the issue is $why's, this lane shares it (spec 179, SPL-9008)" >&2
+    else
+      echo "exit gate: PAUSED $pau_id from $pau_from at $pau_ts: the discussion is paused, the issue is ended onhold (spec 179)" >&2
+    fi
   elif [ -n "$acc_ts" ] && { [ -z "$rej_ts" ] || [[ "$acc_ts" > "$rej_ts" ]]; }; then
     echo "exit gate: ACCEPTED $acc_id at $acc_ts on task $acc_task" >&2
   elif ksr_review_landed_ok "$rej_ts"; then

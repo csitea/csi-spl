@@ -75,4 +75,44 @@ for s in exit-clean kill-your-self; do
   hasnt "$s: no report send without --task (agent-send.sh takes none)" 'agent-send.sh' "$send"
   hasnt "$s: no send straight to {{ORCHESTRATOR_ID}}" 'agent-send.sh --from <YOUR-ID> {{ORCHESTRATOR_ID}}' "$(cat "$f")"
 done
+# SPL-9008: a PAUSED closes a lane that only shares its issue (Issue-Role:
+# shared, li_review_lane, as do_spl_lane_issue's spl_lane_issue_shared reads
+# it) with no lifetime/issue-end: that action refuses it an end, and the
+# owning lane keeps the issue. An owning lane still needs its onhold end, and
+# a RUNNING push still refuses every lane.
+pmsg() {  # ID
+  mkdir -p "$SPOOL_ROOT/$1/archive"
+  jq -n --arg id "$1" '{v: 1, msg_id: "p0000001-0000-4000-8000-000000000000", ts: "2026-12-01T10:01:00Z", from: "c-001@sat", to: $id, kind: "note", task_id: "dispatch-aaaaaaaa", body: "PAUSED: discussion aaaaaaaa was paused by HUM-10 at 2026-12-01T10:00:00Z.", files: []}' >"$SPOOL_ROOT/$1/archive/p.json"
+}
+plane() {  # ID SHARED(0|1)
+  local d="$SPOOL_ROOT/$1/lifetime"
+  mkdir -p "$d" && echo SPL-9301 >"$d/issue" && echo SPL-9301 >"$d/origin-issue"
+  printf '# Lane brief: land the change\n\nSpawner: c-928\nIssue: SPL-9301\n' >"$d/brief.md"
+  [ "$2" = 1 ] && printf 'Issue-Role: shared\n' >>"$d/brief.md"
+  pmsg "$1"
+}
+pgate() {  # SCRIPT ID -> "rc|stderr"
+  local e rc
+  e="$(SPOOL_AGENT_ID="$2" SPOOL_TEST=1 bash "$1" --gate "$W" 2>&1 >/dev/null)"; rc=$?
+  printf '%s|%s' "$rc" "$e"
+}
+plane c-971 1
+g="$(pgate "$R" c-971)"
+eq "SPL-9008: a shared lane + PAUSED + no issue-end: the gate passes" 0 "${g%%|*}"
+has "SPL-9008: ... and says whose issue it is" "the issue is the owning lane's, this lane shares it" "$g"
+plane c-972 0
+g="$(pgate "$R" c-972)"
+eq "SPL-9008: an owning lane + PAUSED + no issue-end: still refused" 3 "${g%%|*}"
+has "SPL-9008: ... as an issue not ended onhold" "its issue is not ended onhold" "$g"
+plane c-973 1
+mkdir -p "$SPOOL_ROOT/c-973/lifetime/push-master" && printf 'RUNNING\n' >"$SPOOL_ROOT/c-973/lifetime/push-master/status"
+g="$(pgate "$R" c-973)"
+eq "SPL-9008: a shared lane with a RUNNING push: refused" 3 "${g%%|*}"
+has "SPL-9008: ... naming the running push" "its push is RUNNING" "$g"
+# RED CONTROL: the shared check spliced out of ksr_paused_why -> the shared
+# lane is refused again (origin/master before SPL-9008 refused it the same way)
+mkdir -p "$T_TMP/red/scripts" && ln -sfn "$T_FEAT/lib" "$T_TMP/red/lib"
+sed 's/ || ksr_shared_owner >\/dev\/null || / || /' "$R" >"$T_TMP/red/scripts/ksr.sh"
+hasnt "SPL-9008 control: the shared check is spliced out" "|| ksr_shared_owner" "$(cat "$T_TMP/red/scripts/ksr.sh")"
+eq "SPL-9008 control: without it the shared lane is refused" 3 "$(pgate "$T_TMP/red/scripts/ksr.sh" c-971 | cut -d'|' -f1)"
 t_done

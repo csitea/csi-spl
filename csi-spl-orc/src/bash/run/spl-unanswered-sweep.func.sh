@@ -124,7 +124,7 @@
 # @param SWEEP_SKIP_RE (optional) - a workspace id or name matching this ERE is a test one, default (^|[-_ ])(e2e|test|proof)([-_ ]|$)
 # @param SWEEP_SKIP_CHANNELS (optional) - default "issues tasks probe" (probe: wf 30's live proof posts, SPL-1632)
 # @param SWEEP_SKIP_HUMANS (optional) - posters left out; default HUM-1 on prd (the e2e probe owner), none on dev
-# @param SWEEP_MAX_ITEMS (optional) - rows per delivered note, default 40
+# @param SWEEP_MAX_ITEMS (optional) - rows per delivered note, default 40; an item cut from a note is due again in the next sweep (SPL-8963)
 # @param SWEEP_FULL_EVERY (optional) - seconds between full reads of a delivering sweep, default 3600
 # @param SWEEP_OVERLAP (optional) - seconds a delta read reaches back before the last read, default 300
 # @param SWEEP_FORMAT (optional) - markdown (default) or metadata-json: body-free JSON on stdout, report only (DELIVER=0)

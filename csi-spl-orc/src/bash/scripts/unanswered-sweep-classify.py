@@ -295,7 +295,7 @@ except OSError:  # no state yet (no file, or no dispatch dir on a report-only bo
 
 new_state, send_new, send_again, escalate = {}, [], [], []
 for r in items:
-    k = "%s|%s|%s" % (r["tenant"], r["task"], r["first_msg"])
+    k = r["key"] = "%s|%s|%s" % (r["tenant"], r["task"], r["first_msg"])
     st = state.get(k)
     if st is None:
         send_new.append(r)
@@ -336,7 +336,7 @@ def table(rows, tag, limit=None):
         )
     if limit is not None and len(rows) > limit:
         s += (
-            "\n... and %d more (the full list: ENV=%s ./run -a do_spl_unanswered_sweep)\n"
+            "\n... and %d more, due again in the next sweep (the full list: ENV=%s ./run -a do_spl_unanswered_sweep)\n"
             % (len(rows) - limit, envn)
         )
     return s
@@ -538,6 +538,20 @@ if escalate:
     )
     esc += HDR + table(escalate, "ESC", max_items)
 open(os.path.join(out, "orch.md"), "w").write(esc)
+
+# SPL-8963: a note shows at most MAX_ITEMS rows ("... and N more"). An item
+# cut from a note it was due in was never sent, so it keeps its old state and
+# is due again on the next sweep. Recorded as sent, it was never listed again:
+# prd 2026-12-20 23:55Z, "94 new", 40 rows, "... and 54 more"; t1 a2e64d82
+# (a multicast owner post, then a later owner post) was in no note.
+cut = set()
+for rows in [send_new_h + send_again_h, escalate] + list(seat_rows.values()):
+    cut.update(r["key"] for r in rows[max_items:])
+for k in cut:
+    if k in state:
+        new_state[k] = state[k]
+    else:
+        new_state.pop(k, None)
 
 with open(os.path.join(out, "state.new"), "w") as fh:
     for k in sorted(new_state):

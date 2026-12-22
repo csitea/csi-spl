@@ -143,7 +143,11 @@ func TestBoxFleetLaneListState(t *testing.T) {
 //     spawn path or the map never resets a wait);
 //   - landed (rdb 0400, SPL-8319: the lane's sha is on master, it waits
 //     for its ACCEPTED) is stored like the waits, on Postgres too (the CHECK);
-//   - a put of build turns it back; a phase outside the five is refused.
+//   - wait-gate (rdb 0412, SPL-8958: the lane's gate waits for a box slot)
+//     is stored like the waits, on Postgres too (the CHECK);
+//   - every answer carries phase_since (rdb 0412) and phase_age_s: kept by
+//     a re-put with no phase, stamped again by a change;
+//   - a put of build turns it back; a phase outside the six is refused.
 //
 // Raw frames, as an older box or the R14a writer sends them, then the action
 // (spool lane --phase). Memory, and
@@ -192,10 +196,14 @@ func TestBoxFleetLanePhase(t *testing.T) {
 			t.Fatalf("listed: phase %v state %v, want wait-land live (S7: a waiting lane stays on the live map)", got["phase"], got["state"])
 		}
 	}
-	if got := put(row + `}`); got["phase"] != "wait-land" {
-		t.Fatalf("a re-put with no phase reset the wait: phase %v", got["phase"])
+	since := listed(home, "c-201")["phase_since"]
+	if s, _ := since.(string); s == "" {
+		t.Fatalf("a listed row has no phase_since: %v", listed(home, "c-201"))
 	}
-	for _, p := range []string{"wait-review", "wait-go", "landed", "build"} {
+	if got := put(row + `}`); got["phase"] != "wait-land" || got["phase_since"] != since {
+		t.Fatalf("a re-put with no phase reset the wait: phase %v since %v, want wait-land since %v", got["phase"], got["phase_since"], since)
+	}
+	for _, p := range []string{"wait-gate", "wait-review", "wait-go", "landed", "build"} {
 		if got := put(row + `,"phase":"` + p + `"}`); got["phase"] != p {
 			t.Fatalf("a put of %s: phase %v", p, got["phase"])
 		}

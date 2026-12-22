@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""profile-to-basic.py - re-seal a Chromium profile's keyring (v11) secrets
+with Chromium's built-in key (v10), so the profile opens with
+--password-store=basic and keeps its sign-ins (SPL-9074).
+
+Usage: profile-to-basic.py <profile dir> [--apply]
+Without --apply it only counts. Prints one line of counts, never a value,
+a cookie name or a host:
+  hosts=<n> basic_hosts=<n> v10=<n> v11=<n> migrated=<n> failed=<n> store=<basic|libsecret|empty>
+(hosts: cookie hosts; basic_hosts: those a basic start can read, i.e. with
+a cookie not sealed v11; v10 / v11 count the cookies; migrated and failed
+count every sealed row.)
+Exit 0 done (or nothing to do); 2 bad argument or the profile's browser runs;
+3 a store cannot be read; 4 v11 rows and the login keyring is locked or has
+no session bus; 5 a v11 row did not unseal with the keyring's key (nothing
+written for that file).
+
+Why: the owner runs every agent profile without the keyring (HUM-10, t1
+a5cb0407, msgs ae09d7c9, 600288e5; poll 592e7bbb answer A). A v11 profile
+opened with basic DELETES the cookies it cannot unseal (measured 2026-12-22,
+n=2). Chromium's Linux seal: AES-128-CBC, IV 16 spaces, key
+PBKDF2-HMAC-SHA1(password, "saltysalt", 1 iteration, 16 bytes); v10's
+password is the built-in "peanuts", v11's is the keyring item
+application=chromium. Re-sealing keeps the plaintext as it is (the 32-byte
+host hash Chromium puts in front of a cookie included).
+
+Each file is changed in one sqlite transaction, only after every v11 row of
+it unsealed; no copy of a value is written anywhere else. Run as the desktop
+user, with DBUS_SESSION_BUS_ADDRESS pointing at the session bus.
+"""
+
+import hashlib
+import os
+import sqlite3
+import sys
+
+# file under <profile>/Default -> (table, column) holding sealed values
+SEALED = (
+    ("Cookies", "cookies", "encrypted_value"),
+    ("Login Data", "logins", "password_value"),
+    ("Login Data For Account", "logins", "password_value"),
+)
+IV = b" " * 16
+
+
+def _key(password):
+    return hashlib.pbkdf2_hmac("sha1", password, b"saltysalt", 1, 16)
+
+
+def _keyring_password():
+    """The keyring's Chromium password, or None when locked / no bus."""
+    try:
+        import secretstorage
+
+        bus = secretstorage.dbus_init()
+        col = secretstorage.get_default_collection(bus)
+        if col.is_locked():
+            return None
+        for item in col.search_items({"application": "chromium"}):
+            return item.get_secret()
+    except Exception:  # noqa: BLE001 - no bus, no service: same answer
+        return None
+    return None
+
+
+def _cipher(key):
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+    return Cipher(algorithms.AES(key), modes.CBC(IV))
+
+
+def _unseal(key, blob):
+    d = _cipher(key).decryptor()
+    raw = d.update(blob[3:]) + d.finalize()
+    pad = raw[-1] if raw else 0
+    if not 1 <= pad <= 16 or raw[-pad:] != bytes([pad]) * pad:
+        raise ValueError("bad padding")
+    return raw[:-pad]
+
+
+def _seal(key, plain):
+    pad = 16 - len(plain) % 16
+    e = _cipher(key).encryptor()
+    return b"v10" + e.update(plain + bytes([pad]) * pad) + e.finalize()
+
+
+def _browser_runs(profile):
+    try:
+        pid = os.readlink(os.path.join(profile, "SingletonLock")).rsplit("-", 1)[1]
+        with open("/proc/%s/cmdline" % pid, "rb") as f:
+            return ("--user-data-dir=" + profile).encode() in f.read().split(b"\0")
+    except (OSError, IndexError):
+        return False
+
+
+def _ro(db):
+    return sqlite3.connect("file:%s?immutable=1" % db, uri=True)
+
+
+def _count(con, table, col):
+    rows = con.execute(
+        "SELECT substr(%s, 1, 3), count(*) FROM %s GROUP BY 1" % (col, table)
+    ).fetchall()
+    by = {bytes(p or b""): n for p, n in rows}
+    return by.get(b"v10", 0), by.get(b"v11", 0)
+
+
+def _migrate_file(db, table, col, v11_key):
+    """-> (migrated, failed) for one store file; writes only when all unseal."""
+    con = sqlite3.connect(db)
+    try:
+        basic, new = _key(b"peanuts"), []
+        sel = "SELECT rowid, %s FROM %s WHERE substr(%s, 1, 3) = X'763131'" % (
+            col,
+            table,
+            col,
+        )
+        for rowid, blob in con.execute(sel).fetchall():
+            try:
+                new.append((_seal(basic, _unseal(v11_key, bytes(blob))), rowid))
+            except ValueError:
+                return 0, 1
+        with con:
+            con.executemany("UPDATE %s SET %s = ? WHERE rowid = ?" % (table, col), new)
+        return len(new), 0
+    finally:
+        con.close()
+
+
+def _files(profile):
+    out = [(os.path.join(profile, "Default", f), t, col) for f, t, col in SEALED]
+    return [x for x in out if os.path.exists(x[0])]
+
+
+def _cookie_counts(profile):
+    db = os.path.join(profile, "Default", "Cookies")
+    if not os.path.exists(db):
+        return 0, 0, 0, 0
+    con = _ro(db)
+    try:
+        hosts = con.execute("SELECT count(DISTINCT host_key) FROM cookies").fetchone()[
+            0
+        ]
+        basic = con.execute(
+            "SELECT count(DISTINCT host_key) FROM cookies"
+            " WHERE substr(encrypted_value, 1, 3) <> X'763131'"
+        ).fetchone()[0]
+        return (hosts, basic) + _count(con, "cookies", "encrypted_value")
+    finally:
+        con.close()
+
+
+def migrate(profile, apply):
+    """-> (exit code, counts dict)."""
+    c = {"migrated": 0, "failed": 0}
+    todo = []
+    for db, t, col in _files(profile):
+        con = _ro(db)
+        try:
+            if _count(con, t, col)[1]:
+                todo.append((db, t, col))
+        finally:
+            con.close()
+    rc = 0
+    if todo and apply:
+        pw = _keyring_password()
+        if pw is None:
+            rc = 4
+        else:
+            for db, t, col in todo:
+                done, failed = _migrate_file(db, t, col, _key(pw))
+                c["migrated"] += done
+                c["failed"] += failed
+                rc = 5 if failed else rc
+    c["hosts"], c["basic_hosts"], c["v10"], c["v11"] = _cookie_counts(profile)
+    return rc, c
+
+
+def main(argv):
+    args = [a for a in argv[1:] if a != "--apply"]
+    if len(args) != 1 or not os.path.isdir(args[0]):
+        print("usage: profile-to-basic.py <profile dir> [--apply]", file=sys.stderr)
+        return 2
+    profile = os.path.abspath(args[0])
+    if "--apply" in argv and _browser_runs(profile):
+        print("profile-to-basic: its browser runs: stop it first", file=sys.stderr)
+        return 2
+    try:
+        rc, c = migrate(profile, "--apply" in argv)
+    except sqlite3.Error as e:
+        print("profile-to-basic: cannot read a store: %s" % e, file=sys.stderr)
+        return 3
+    store = "libsecret" if c["v11"] else ("basic" if c["v10"] else "empty")
+    print(
+        "hosts=%d basic_hosts=%d v10=%d v11=%d migrated=%d failed=%d store=%s"
+        % (
+            c["hosts"],
+            c["basic_hosts"],
+            c["v10"],
+            c["v11"],
+            c["migrated"],
+            c["failed"],
+            store,
+        )
+    )
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -7,9 +7,13 @@
 # `# csi-spl:box-cron:browser-profiles-boot`. It starts browsers only; no agent
 # CLI (the agents come back in tmux through box-sessions-boot).
 #
-# A box with no registry (MCP_BOT_HOME/profiles.tsv) does nothing. A profile
-# whose cookies are sealed with the login keyring waits for the owner's
-# desktop login (the keyring unlocks then), up to BROWSER_PROFILES_BOOT_WAIT_SEC.
+# A box with no registry (MCP_BOT_HOME/profiles.tsv) does nothing. Every
+# profile starts with the built-in key, no keyring (owner ae09d7c9). Only a
+# profile that still holds keyring-sealed rows (none once
+# do_spl_browser_profiles_to_basic ran) waits for the owner's desktop login,
+# which unlocks the keyring for its one re-seal, up to
+# BROWSER_PROFILES_BOOT_WAIT_SEC. Install the row as the desktop user who
+# owns the profiles: another user's crontab reads an empty MCP_BOT_HOME.
 #
 #   BROWSER_PROFILES_BOOT_WAIT_SEC   default 14400 (4 h)
 #
@@ -32,7 +36,7 @@ esac
 wait_sec="${BROWSER_PROFILES_BOOT_WAIT_SEC:-14400}"
 [[ "$wait_sec" =~ ^[0-9]+$ ]] || { say "FATAL BROWSER_PROFILES_BOOT_WAIT_SEC: '$wait_sec' is not whole seconds"; exit 2; }
 
-say "START browser profiles relaunch (wait up to ${wait_sec}s for the keyring)"
+say "START browser profiles relaunch (wait up to ${wait_sec}s for a profile that still needs the keyring to re-seal)"
 ( cd "$ORC" && env DRY_RUN=0 PROFILES_WAIT_SEC="$wait_sec" ./run -a do_spl_browser_profiles_relaunch ); rc=$?
 say "STOP browser profiles relaunch rc=$rc"
 exit $rc

@@ -581,7 +581,7 @@ spl_lane_seat_gone() {  # ROWS LOAD (spl_lane_load)
 }
 
 # The reserved id of a box's LOAD row in the lane map: one row per box,
-# BOX-0@<box>, scope `mem_kb=<MemAvailable> [ci=<n>] [cli=<kind>,...] [wk=<kind>:<pct>[@<reset epoch>],...] [wkr=...] [wka=claude:<account key>] [cordon=<box>:<until>,...] live=<id>,...`: the agents
+# BOX-0@<box>, scope `mem_kb=<MemAvailable> [ci=<n>] [cli=<kind>,...] [wk=<kind>:<pct>[@<reset epoch>],...] [wkr=...] [wka=claude:<account key>] [cordon=<box>:<until>,...] [hw=<ACTION>:<pct>@<at>] live=<id>,...`: the agents
 # with a live tmux pane on that box and its free memory, as that box itself
 # read them. The hub stores it like any lane (no field of its own, no hub
 # change); this action writes it (spl_lane_box_report) and the map never
@@ -719,17 +719,23 @@ _lane_lm_key() { local k; k="$(xargs <<<"$1" | tr ' ' '+')"; echo "${k:--}"; }
 
 spl_lane_box_report() {  # ROWS LIVE_HERE LOAD
   [[ "$LANE_MODE" == hub && "$LANE_HUB_STATE" == ok && "${2:-null}" != null ]] || return 0
-  local age was ci scope out id wk wkr wka="" b cordon wascordon lm waslm
+  local age was ci scope out id wk wkr wka="" b cordon wascordon lm waslm hw washw
   ci="$(spl_box_ci_jobs)"
   declare -F spl_claude_login_wk >/dev/null ||
     source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-claude-login.func.sh"
   # acct=<own label> [lm=backup] (SPL-5695): the peer finds its backup's % by label
   lm="$(spl_claude_login_scope)"
   cordon="$(jq -r --arg b "$LANE_BOX" '.[] | select(.box == $b) | .cordon // {} | to_entries | map("\(.key):\(.value)") | join(",")' <<<"$3")"
-  read -r age was wascordon waslm < <(jq -r --arg id "$LANE_BOX_ROW_ID" --arg b "$LANE_BOX" \
+  # hw=<ACTION>:<pct>@<at> (SPL-9075): the cached governor reading, published
+  # at once when its ACTION changed (spl-box-hwload.func.sh)
+  declare -F spl_box_hwload_scope >/dev/null ||
+    source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-box-hwload.func.sh"
+  hw="$(spl_box_hwload_scope)"
+  read -r age was wascordon waslm washw < <(jq -r --arg id "$LANE_BOX_ROW_ID" --arg b "$LANE_BOX" \
     '[.[] | select(.agent_id == $id and .agent_box == $b and .state == "live")] | min_by(.age_s)
-     | if . == null then "-1 - - -" else "\(.age_s) \((.scope // "") | [capture("(^| )ci=(?<n>[0-9]+)")][0].n // "0") \((.scope // "") | [capture("(^| )cordon=(?<v>[^ ]*)")][0].v // "-") \((.scope // "") | [scan("(?:^| )((?:acct|lm)=[^ ]*)")] | map(.[0]) | join("+") | if . == "" then "-" else . end)" end' <<<"$1")
-  [[ "$age" =~ ^[0-9]+$ ]] && (( age < ${LANE_BOX_ROW_S:-300} )) && [[ "$was" == "$ci" && "$wascordon" == "${cordon:--}" && "$waslm" == "$(_lane_lm_key "$lm")" ]] && return 0
+     | if . == null then "-1 - - - -" else "\(.age_s) \((.scope // "") | [capture("(^| )ci=(?<n>[0-9]+)")][0].n // "0") \((.scope // "") | [capture("(^| )cordon=(?<v>[^ ]*)")][0].v // "-") \((.scope // "") | [scan("(?:^| )((?:acct|lm)=[^ ]*)")] | map(.[0]) | join("+") | if . == "" then "-" else . end) \((.scope // "") | [capture("(^| )hw=(?<v>[A-Z_]+)")][0].v // "-")" end' <<<"$1")
+  [[ "$age" =~ ^[0-9]+$ ]] && (( age < ${LANE_BOX_ROW_S:-300} )) && [[ "$was" == "$ci" && "$wascordon" == "${cordon:--}" && "$waslm" == "$(_lane_lm_key "$lm")" ]] &&
+    [[ "$washw" == "$(sed -E 's/^ hw=([A-Z_]+):.*/\1/; s/^$/-/' <<<"$hw")" ]] && return 0
   declare -F spl_box_quota_here >/dev/null ||
     source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-box-quota.func.sh"
   # on a backup Claude login (SPL-5695) wk= carries the ACTIVE login's %
@@ -746,11 +752,11 @@ spl_lane_box_report() {  # ROWS LIVE_HERE LOAD
   # wk=<kind>:<pct>[@<reset>],... (left out when never measured) and cordon=<box>:<until>,...
   # (left out when none), wkr=<kind>:<source>:<read at>,... with wk=,
   # wka=claude:<account key> with a claude wk= (SPL-7104), before live=: the cut below never drops them
-  scope="$(jq -r --arg b "$LANE_BOX" --argjson ids "$2" --arg ci "$ci" --arg wk "$wk" --arg wkr "$wkr" --arg wka "$wka" --arg cordon "$cordon" --arg lm "$lm" \
+  scope="$(jq -r --arg b "$LANE_BOX" --argjson ids "$2" --arg ci "$ci" --arg wk "$wk" --arg wkr "$wkr" --arg wka "$wka" --arg cordon "$cordon" --arg lm "$lm" --arg hw "$hw" \
     '.[] | select(.box == $b) | "mem_kb=\(.mem_kb // "?")\(if $ci == "0" then "" else " ci=\($ci)" end)\(
       if .clis == null then "" elif (.clis | length) == 0 then " cli=-" else " cli=\(.clis | join(","))" end)\(
       if $wk == "" then "" else " wk=\($wk)" end)\(if $wk == "" or $wkr == "" then "" else " wkr=\($wkr)" end)\(
-      if $wka == "" then "" else " wka=\($wka)" end)\(if $cordon == "" then "" else " cordon=\($cordon)" end)\($lm) live=\($ids | join(","))"' <<<"$3")"
+      if $wka == "" then "" else " wka=\($wka)" end)\(if $cordon == "" then "" else " cordon=\($cordon)" end)\($lm)\($hw) live=\($ids | join(","))"' <<<"$3")"
   scope="${scope:0:500}"
   # whole ids only: a cut one could name a shorter id that is not clean
   for id in $(spl_lane_clean_here "$1" "$2"); do

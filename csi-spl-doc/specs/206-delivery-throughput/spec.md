@@ -488,6 +488,13 @@ mark is never the room pick, just as it is never a band pick (test 14: cpus
 **Undo.** `enabled: false` (or no key): the pick before SPL-8333, byte for
 byte (`orc/src/bash/tests/spl-box-pick-room.tst.sh` test 1, 48 cases per form).
 
+**On top: the hardware governor** (SPL-9075, [spec 122](../122-capacity-scale-out/spec.md)
+section 15.6). The reads above are one host sample each (load5, the host
+`cpu_pct` delta, host MemAvailable); none reads the cgroup limits or PSI.
+Since slice 2 the pick also holds a box whose `hwload` governor says
+`THROTTLE` (review seats too) or `HOLD` (new lanes), cnf `env.box.hwload`;
+the room rule is unchanged and still decides among the admitted boxes.
+
 ### 2.6 F5: master red for at most one hour
 
 **Today.** `do_report_ci_red_note` (`iac/run/report-ci-red-note.func.sh`,

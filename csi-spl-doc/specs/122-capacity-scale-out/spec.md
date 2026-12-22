@@ -686,11 +686,67 @@ action was `THROTTLE` with `hw_load_pct` 86 on every line. stress-ng was not
 installed, so the `SCALE_UP -> HOLD -> THROTTLE` walk is proven by the fixture
 tests, not on the box.
 
-### 15.5 Open for slice 2
+### 15.5 Decided for slice 2, and what stays open
 
-- With the owner's 5.0 memory PSI threshold, that box stays in `THROTTLE` at
-  its usual memory stall (section 15.4). Slice 2 needs the owner's word: keep
-  5.0, or another threshold for that box class.
+- **Decided: the memory PSI threshold stays 5.0 for every box class** (owner
+  HUM-10, t1 e9310604, msg e02fe93a, poll 094eb6dd answer A: "Queue it now,
+  keep 5.0"). A box at its usual memory stall over 5.0 (section 15.4) is
+  `THROTTLE`: it takes no new lane until its stall falls under the mark. The
+  cpu mark stays 15.0. Both are cnf values (section 15.6), not literals.
 - `/proc/stat` counts every host CPU; a slice limited by `cpuset.cpus`
   (AllowedCPUs) and not by `cpu.max` is read against all of them. The owner's
   rules name `cpu.max` only, so this slice does not read `cpuset`.
+
+### 15.6 Slice 2: spawn admission reads the governor (SPL-9075)
+
+`do_spl_box_pick` (the pick every placement asks) takes each box's governor
+action as a hold, the way it takes a box's own limits
+(`csi-spl-orc/lib/bash/funcs/spl-box-hwload.func.sh`):
+
+| action | the box |
+|---|---|
+| `THROTTLE` | not picked, review seats too: "HW THROTTLE (hw_load N%, psi mem M cpu C): not picked" |
+| `HOLD` | not picked for a new lane (no lane beyond the running count); a logged review seat passes, as it passes the lane caps; a rotation or restore with its own id never asks the pick |
+| `SCALE_UP` | admitted: the other rules of the pick decide, unchanged |
+
+Every box held -> `pick=hold`, naming each box and its reason.
+
+- **This box**: `hwload -n <n> -every <every_s>s -psi-mem-max <m>
+  -psi-cpu-max <c>`, the last line (one governor across the n readings),
+  cached in `<spool root>/.hwload/hwload.json` for `max_age_s` (beside the
+  cpu-guard's `.cpu-guard`; a test on its own `SPOOL_ROOT` never reads it).
+- **Another box**: the `hw=<ACTION>:<pct>@<epoch>` of its BOX-0 row, used
+  while younger than `remote_max_age_s`. The box-stats cron
+  (`do_post_box_stats`, every 5 min) takes a fresh reading before it writes
+  the row; the row is republished at once when the action changes.
+- **No reading** (no binary, a failing one, an unknown action, no or an old
+  `hw=`): one `WARN hwload: <reason>` line and that box is judged by the rule
+  before this slice. Never a silent fallback, never a blind admit.
+- **The binary** is `$SPL_STATE_DIR/bin/hwload`, kept or built from the
+  checkout exactly as the spool binary is (`spl_host_spool_verdict` /
+  `spl_host_spool_build`: only a commit on origin/master, from source, never a
+  snapshot), with `SPOOL_BUILD_PKG=./cmd/hwload bash csi-spl-api/src/bash/build.sh`.
+  `HWLOAD_BIN` names another one.
+- **cnf** `env.box.hwload` (`all.env.yaml`): `enabled` (true), `n` (3),
+  `every_s` (2), `max_age_s` (60), `remote_max_age_s` (900), `psi_mem_max`
+  (5.0), `psi_cpu_max` (15.0). `HWLOAD_ENABLED=0`, or `enabled: false`, is the
+  pick before this slice, byte for byte. hwload takes the marks as
+  `-psi-mem-max` / `-psi-cpu-max` (defaults 5 / 15, the governor's).
+- Test: `csi-spl-orc/src/bash/tests/spl-box-pick-hwload.tst.sh` (red on
+  1efd561692: 25 of 32 fail; green on the slice's head: 32 of 32).
+
+The CPU and RAM reads admission used before this slice (origin/master
+1efd561692), all still in place; the governor holds a box on top of them:
+
+| where | what it reads |
+|---|---|
+| `spl-box-pick.func.sh` decide (`$r.load5 * 100 / $r.cpus`) | the band: load5 / cpus of the box's latest `box_stats` sample; load5 counts runnable and D-state tasks, not CPU time |
+| `spl-box-room.func.sh` `room_mark` | idle = 100 - `cpu_pct`, the host `/proc/stat` busy share since the previous 5-min sample (`hubclient/box_cpu_state.go`), over the cores the sampler may use; `mem_avail_kb` (MemAvailable, host, not the cgroup); PSI avg60 only if a sample carried it (none does) |
+| `spl-box-pick.func.sh` `spl_box_pick_held` | `mem_avail_kb` of the latest sample against a box's `min_free_gb` |
+| `spl-lane-map.func.sh` `spl_lane_load` | MemAvailable from `/proc/meminfo` (this box) or the BOX-0 `mem_kb=` (another): the map and `spawn-window.sh` placement rank (fewest busy, then most MemAvailable, floor `SPAWN_MEM_FLOOR_MB`) |
+| `spl-lane-map.func.sh` `spl_lane_box_sample` | the bash fallback sample: `/proc/loadavg`, `nproc`, MemTotal / MemAvailable; no `cpu_pct` |
+| `cpu-guard-cron.sh` | one host `/proc/stat` delta per minute (us+sy), no cgroup, no memory: it sheds cron jobs and cordons, it does not admit |
+
+None of them reads `MemFree`; each is one host snapshot or one host delta,
+none reads the cgroup limits or PSI avg10. The governor reads both
+(section 15.1).

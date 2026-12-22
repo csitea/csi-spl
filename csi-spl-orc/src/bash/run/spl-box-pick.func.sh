@@ -151,6 +151,18 @@
 # @description included: "WORKSPACE <slug> never runs here: not picked"; every
 # @description box held -> pick=hold. Without BOX_PICK_WORKSPACES: as before.
 # @description Every box without room -> pick=hold naming each. Review seats keep their bypass. Off: today's pick.
+# @description HARDWARE LOAD (SPL-9075, spec 122 section 15.6, cnf env.box.hwload,
+# @description the rule in lib/bash/funcs/spl-box-hwload.func.sh): with the switch
+# @description on, the governor's action of each box (this box: `hwload -n N
+# @description -every Ss`, cached max_age_s; another box: the hw= of its BOX-0
+# @description row) holds it like its own limits do: THROTTLE "HW THROTTLE
+# @description (...): not picked", review seats too; HOLD "HW HOLD (...)" for a
+# @description new lane, a logged review seat passes; SCALE_UP the other rules
+# @description decide. No reading: one WARN line naming why, that box by today's
+# @description rule. Off: today's pick.
+# @param HWLOAD_ENABLED (optional) - 1|0: overrides cnf env.box.hwload.enabled (no key = 0)
+# @param HWLOAD_BIN (optional) - the hwload binary to run, default $SPL_STATE_DIR/bin/hwload built from this checkout
+# @param HWLOAD_CACHE (optional) - this box's reading, default <SPOOL_ROOT>/.hwload/hwload.json
 # @param BOX_PICK_OVERFLOW (optional) - the overflow mark as % of each box's high mark, default 200 (100 = hold at high)
 # @param BOX_PICK_LANES_PER_CORE (optional) - overrides cnf env.box.lanes_per_core (default 1.0; 0 disables the per-core lane cap)
 # @param BOX_PICK_ROOM (optional) - 1|0: overrides cnf env.box.pick.room.enabled (the free-capacity rule; no key = 0)
@@ -189,6 +201,8 @@ declare -F spl_box_limits >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-box-limits.func.sh"
 declare -F spl_box_room >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-box-room.func.sh"
+declare -F spl_box_hwload_pick_held >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-box-hwload.func.sh"
 
 do_spl_box_pick() {
   do_require_bin yq || return 1
@@ -225,7 +239,7 @@ do_spl_box_pick() {
     "$(jq -r .max_age_s <<<"$cicnf")" "$LANE_BOX" "$(spl_box_ci_jobs)")"
   own="$(spl_box_limits "$cnf")" || return 1
   room="$(spl_box_room "$cnf")" || return 1
-  lcap="$(spl_box_pick_lane_cap "$cnf" "$rows")" && lcap="$(jq -c --argjson o "$own" --argjson h "$(spl_box_pick_held "$stats" "$own")" '. + {own: $o, held: $h}' <<<"$lcap")" || return 1
+  lcap="$(spl_box_pick_lane_cap "$cnf" "$rows")" && lcap="$(jq -c --argjson o "$own" --argjson h "$(spl_box_hwload_pick_held "$cnf" "$stats" "$rows" "$(spl_box_pick_held "$stats" "$own")")" '. + {own: $o, held: $h}' <<<"$lcap")" || return 1
   spl_box_pick_decide "$target" "$stats" "$seed" "$since" "$overflow" "$health" "$ci" "$cicnf" \
     "$(spl_box_pick_nokind "$rows" "${BOX_PICK_KIND:-}")" "${BOX_PICK_KIND:-}" \
     "$(spl_box_pick_quota "$rows" "${BOX_PICK_KIND:-}")" \

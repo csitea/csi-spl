@@ -794,28 +794,32 @@ _pp_review_cut() {
 # unslotted run) and _pp_run FAILs the part as SLOT-BUSY; every later slot
 # part of the same run is refused at once instead of waiting again.
 _PP_SLOT_PARTS="api iac iac-cross orc orc-features wui wui-e2e lint-gosec"
-# orc-features first takes the box's orc-features lock (SPL-8572,
-# check-pre-push-features.func.sh: one orc-features run per box at a time),
-# then its slot, so a run waiting for the lock holds no slot; the lock wait
-# counts as slot wait, and a lock refused past its wait max FAILs the part as
-# SLOT-BUSY like a refused slot (later parts still queue for theirs).
+# orc-features takes its gate slot FIRST, then the box's orc-features lock
+# (SPL-8572, check-pre-push-features.func.sh: one orc-features run per box at
+# a time). The other order inverted the priorities (SPL-8972, n=1): a plain
+# run took the lock, then waited hours for a plain slot, and two land turns
+# queued behind it on the lock while the land-reserve slot stood free. Slot
+# first, the lock holder always holds a slot and is running, so a lock wait
+# is at most one orc-features run, a land turn takes its reserve slot and then
+# leads the lock's line, and nothing deadlocks (the holder waits for nothing).
+# The cost: a run waiting for the lock holds its slot meanwhile. The lock wait
+# counts as slot wait; a lock refused past its wait max gives the slot back
+# and FAILs the part as SLOT-BUSY like a refused slot (later parts still
+# queue for theirs).
 _pp_slot_take() {  # <part> <tree>; rc 3 = refused, no slot, do not run
-  local rc=0
+  local rc=0 sw
   _PPF_LOCK_REFUSED=""
-  if [[ "$1" == orc-features ]] && declare -F _ppf_lock_take >/dev/null; then
-    _ppf_lock_take "$2" || rc=$?
-    if (( rc == 3 )); then
-      _PP_SLOT_WAIT="$_PPF_LOCK_WAITED" _PP_SLOT_SKIP="" _PPF_LOCK_REFUSED=1
-      _PP_WAIT_SUM=$(( ${_PP_WAIT_SUM:-0} + _PP_SLOT_WAIT ))
-      return 3
-    fi
+  _pp_slot_take_gs "$@" || return $?
+  [[ "$1" == orc-features ]] || return 0
+  declare -F _ppf_lock_take >/dev/null || return 0
+  sw="${_PP_SLOT_WAIT:-0}"
+  _ppf_lock_take "$2" || rc=$?
+  _PP_WAIT_SUM=$(( ${_PP_WAIT_SUM:-0} + ${_PPF_LOCK_WAITED:-0} ))
+  if (( rc == 3 )); then
+    _pp_slot_drop
+    _PPF_LOCK_REFUSED=1
   fi
-  _pp_slot_take_gs "$@" || rc=$?
-  if [[ "$1" == orc-features ]]; then
-    _PP_SLOT_WAIT=$(( ${_PP_SLOT_WAIT:-0} + ${_PPF_LOCK_WAITED:-0} ))
-    _PP_WAIT_SUM=$(( ${_PP_WAIT_SUM:-0} + ${_PPF_LOCK_WAITED:-0} ))
-    (( rc == 3 )) && declare -F _ppf_lock_drop >/dev/null && _ppf_lock_drop
-  fi
+  _PP_SLOT_WAIT=$(( sw + ${_PPF_LOCK_WAITED:-0} ))
   return "$rc"
 }
 _pp_slot_take_gs() {  # <part> <tree>; the gate-slot take (SPL-7125)

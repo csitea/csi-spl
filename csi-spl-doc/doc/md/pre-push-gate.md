@@ -356,10 +356,15 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   (SPL-5669); a path no test names still selects nothing.
 - **One orc-features run per box** (SPL-8572: on one box 6 gate STOPs at
   load5 >= 20 in one day, each with both gate slots on orc-features): the
-  part first waits for the box lock `orc-features.lock` in the gate-slot
-  dir (holding no slot while it waits; `waiting for orc-features held by
-  pid N` once a minute), up to `PRE_PUSH_FEATURES_LOCK_WAIT_MAX` (default
-  `SPL_GATE_SLOT_WAIT_MAX`), then FAILs as SLOT-BUSY; a lock whose holder
+  part first takes its gate slot, then waits for the box lock
+  `orc-features.lock` in the gate-slot dir (holding that slot while it
+  waits; `waiting for orc-features held by pid N` once a minute), up to
+  `PRE_PUSH_FEATURES_LOCK_WAIT_MAX` (default `SPL_GATE_SLOT_WAIT_MAX`),
+  then gives the slot back and FAILs as SLOT-BUSY. Slot first (SPL-8972):
+  the lock holder always runs, so a land turn takes its reserve slot and
+  leads the lock's line, never stuck behind a plain run that held the lock
+  while it waited hours for a plain slot (n=1, two land turns idle behind
+  it while the reserve slot stood free); a lock whose holder
   is gone is taken over, the holder is never killed; `PRE_PUSH_FEATURES_LOCK=0`
   turns it off. The waiters keep the gate slots' line (SPL-8635: a land
   turn waited 4404 s while four later gates took the lock first): a ticket

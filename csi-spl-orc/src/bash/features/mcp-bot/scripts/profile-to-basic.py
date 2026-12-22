@@ -24,7 +24,10 @@ n=2). Chromium's Linux seal: AES-128-CBC, IV 16 spaces, key
 PBKDF2-HMAC-SHA1(password, "saltysalt", 1 iteration, 16 bytes); v10's
 password is the built-in "peanuts", v11's is the keyring item
 application=chromium. Re-sealing keeps the plaintext as it is (the 32-byte
-host hash Chromium puts in front of a cookie included).
+host hash Chromium puts in front of a cookie included). A row counts as
+unsealed only when its padding is valid AND, in a Cookies store of meta
+version 24 or more, its plaintext starts with sha256(host_key): the padding
+check alone lets a wrong key through about 1 time in 256.
 
 Each file is changed in one sqlite transaction, only after every v11 row of
 it unsealed; no copy of a value is written anywhere else. Run as the desktop
@@ -125,19 +128,43 @@ def _count(con, table, col):
     return by.get(b"v10", 0), by.get(b"v11", 0)
 
 
+def _host_hashed(con, table):
+    """True when the store's plaintexts start with sha256(host_key): the
+    cookies table from meta version 24 on, as Chromium writes it."""
+    if table != "cookies":
+        return False
+    try:
+        row = con.execute("SELECT value FROM meta WHERE key = 'version'").fetchone()
+    except sqlite3.OperationalError:  # no meta table: an old or a test store
+        return False
+    return bool(row) and int(row[0]) >= 24
+
+
+def _unseal_row(key, blob, host, hashed):
+    """-> plaintext; ValueError on a wrong key. The padding check alone
+    passes a wrong-key block about 1 time in 256; the host hash does not."""
+    plain = _unseal(key, blob)
+    if hashed and plain[:32] != hashlib.sha256(host.encode()).digest():
+        raise ValueError("host hash")
+    return plain
+
+
 def _migrate_file(db, table, col, v11_key):
     """-> (migrated, failed) for one store file; writes only when all unseal."""
     con = sqlite3.connect(db)
     try:
         basic, new = _key(b"peanuts"), []
-        sel = "SELECT rowid, %s FROM %s WHERE substr(%s, 1, 3) = X'763131'" % (
+        hashed = _host_hashed(con, table)
+        sel = "SELECT rowid, %s, %s FROM %s WHERE substr(%s, 1, 3) = X'763131'" % (
             col,
+            "host_key" if hashed else "''",
             table,
             col,
         )
-        for rowid, blob in con.execute(sel).fetchall():
+        for rowid, blob, host in con.execute(sel).fetchall():
             try:
-                new.append((_seal(basic, _unseal(v11_key, bytes(blob))), rowid))
+                plain = _unseal_row(v11_key, bytes(blob), host, hashed)
+                new.append((_seal(basic, plain), rowid))
             except ValueError:
                 return 0, 1
         with con:

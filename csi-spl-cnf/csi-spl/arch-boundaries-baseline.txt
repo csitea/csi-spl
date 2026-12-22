@@ -1,0 +1,27 @@
+# Architecture boundary violations already on origin/master (spec 208
+# section 1.1, SPL-8347): one "<file> -> <import target>" per line, the rules
+# are arch-boundaries.yaml. This list ONLY SHRINKS: the arch part of
+# do_check_pre_push refuses a push that adds a line. Fix an edge, then drop
+# its line. Re-list: cd csi-spl-iac && ARCH_ALL=1 ARCH_LIST=1 ./run -a do_check_pre_push_arch
+csi-spl-api/src/go/spool-hub-api/internal/store/dm_mirror.go -> csi-spl-api/src/go/spool-hub-api/internal/wire
+csi-spl-api/src/go/spool-hub-api/internal/store/file_stream_globs.go -> csi-spl-api/src/go/spool-hub-api/internal/wire
+csi-spl-api/src/go/spool-hub-api/internal/store/file_stream_globs_memory.go -> csi-spl-api/src/go/spool-hub-api/internal/wire
+csi-spl-api/src/go/spool-hub-api/internal/store/file_stream_globs_postgres.go -> csi-spl-api/src/go/spool-hub-api/internal/wire
+csi-spl-api/src/go/spool-hub-api/internal/store/file_streams.go -> csi-spl-api/src/go/spool-hub-api/internal/wire
+csi-spl-api/src/go/spool-hub-api/internal/store/file_streams_memory.go -> csi-spl-api/src/go/spool-hub-api/internal/wire
+csi-spl-api/src/go/spool-hub-api/internal/store/file_streams_postgres.go -> csi-spl-api/src/go/spool-hub-api/internal/wire
+csi-spl-api/src/go/spool-hub-api/internal/store/file_streams_remove_memory.go -> csi-spl-api/src/go/spool-hub-api/internal/wire
+csi-spl-api/src/go/spool-hub-api/internal/store/fleet_token_paid.go -> csi-spl-api/src/go/spool-hub-api/internal/wire
+csi-spl-api/src/go/spool-hub-api/internal/store/fleet_tokens.go -> csi-spl-api/src/go/spool-hub-api/internal/wire
+csi-spl-api/src/go/spool-hub-api/internal/store/fleet_tokens_postgres.go -> csi-spl-api/src/go/spool-hub-api/internal/wire
+csi-spl-api/src/go/spool-hub-api/internal/store/fleet_tokens_reprice.go -> csi-spl-api/src/go/spool-hub-api/internal/wire
+csi-spl-orc/lib/bash/funcs/spl-box-quota.func.sh -> csi-spl-orc/src/bash/features/spawn-agents/lib/spool-env.inc.sh
+csi-spl-orc/lib/bash/funcs/spl-cloud-cnf.func.sh -> csi-spl-orc/src/bash/run/spl-secrets-check.func.sh
+csi-spl-orc/lib/bash/funcs/spl-db-roles.func.sh -> csi-spl-orc/src/bash/run/spl-secrets-check.func.sh
+csi-spl-orc/lib/bash/funcs/spl-ws-signin-kinds.func.sh -> csi-spl-orc/src/bash/features/spawn-agents/lib/agy-login.inc.sh
+csi-spl-wui/src/utils/ai-prompt-doc.ts -> csi-spl-wui/src/components/workspace-docs/-doctree-export
+csi-spl-wui/src/utils/ai-prompt-doc.ts -> csi-spl-wui/src/components/workspace-docs/-doctree-mock
+csi-spl-wui/src/utils/calendar-reminder-timer.ts -> csi-spl-wui/src/components/CalendarReminderPopup.vue
+csi-spl-wui/src/utils/msg-print-run.ts -> csi-spl-wui/src/components/MessagePrint.vue
+csi-spl-wui/src/utils/scheduled-tasks-mount.ts -> csi-spl-wui/src/components/ScheduledTasksDialog.vue
+csi-spl-wui/src/utils/search-results.mjs -> csi-spl-wui/src/components/workspace-docs/-doctree-mock

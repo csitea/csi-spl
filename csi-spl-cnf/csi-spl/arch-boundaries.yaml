@@ -1,0 +1,60 @@
+# Architecture boundaries: the import edges the push gate refuses (spec 208
+# section 1.1, SPL-8347). Read by the `arch` part of do_check_pre_push
+# (csi-spl-iac/src/bash/run/check-pre-push-arch.func.sh).
+#
+# One rule per layer. Every path is repo-relative and matches itself and
+# everything under it.
+#   from:   the files the rule governs (Go non-test files, WUI src files, Bash
+#           files), by path prefix
+#   forbid: the import targets those files may not reach (the forbidden edges)
+#   allow:  targets under a forbidden prefix that stay allowed (the allowed
+#           edges; optional)
+# An import target is resolved to a repo path before it is matched:
+#   Go    "github.com/csitea/csi-spl/spool-hub-api/internal/x"
+#           -> csi-spl-api/src/go/spool-hub-api/internal/x
+#   WUI   "~/x", "@/x" -> csi-spl-wui/src/x; "~~/x", "@@/x" -> csi-spl-wui/x;
+#         "./x", "../x" -> resolved against the importing file
+#   Bash  source / . lines: the src/bash/... or lib/... part of the path, in
+#         the csi-spl-* project the line names, else the file's own project
+# Violations already on master are listed in arch-boundaries-baseline.txt,
+# which only shrinks.
+rules:
+  # The store is the bottom of the hub: no HTTP layer, no wire format.
+  - id: go-store
+    from: [csi-spl-api/src/go/spool-hub-api/internal/store]
+    forbid:
+      - csi-spl-api/src/go/spool-hub-api/internal/hub
+      - csi-spl-api/src/go/spool-hub-api/internal/hubclient
+      - csi-spl-api/src/go/spool-hub-api/internal/mcp
+      - csi-spl-api/src/go/spool-hub-api/internal/wire
+  # The core packages the HTTP layer is built on never reach back up to it.
+  - id: go-core
+    from:
+      - csi-spl-api/src/go/spool-hub-api/internal/agentid
+      - csi-spl-api/src/go/spool-hub-api/internal/auth
+      - csi-spl-api/src/go/spool-hub-api/internal/msg
+      - csi-spl-api/src/go/spool-hub-api/internal/rbac
+      - csi-spl-api/src/go/spool-hub-api/internal/uid
+      - csi-spl-api/src/go/spool-hub-api/internal/wire
+    forbid:
+      - csi-spl-api/src/go/spool-hub-api/internal/hub
+      - csi-spl-api/src/go/spool-hub-api/internal/mcp
+  # Plain helpers and stores hold no view.
+  - id: wui-utils
+    from: [csi-spl-wui/src/utils, csi-spl-wui/src/stores]
+    forbid: [csi-spl-wui/src/components, csi-spl-wui/src/pages, csi-spl-wui/src/layouts]
+  # Composables and components never reach a page or a layout.
+  - id: wui-views
+    from: [csi-spl-wui/src/composables, csi-spl-wui/src/components]
+    forbid: [csi-spl-wui/src/pages, csi-spl-wui/src/layouts]
+  # lib/ is the bottom of a bash module: it never sources a run action or a
+  # feature.
+  - id: bash-lib
+    from: [csi-spl-iac/lib, csi-spl-orc/lib, csi-spl-utl/lib]
+    forbid:
+      - csi-spl-iac/src/bash/run
+      - csi-spl-iac/src/bash/features
+      - csi-spl-orc/src/bash/run
+      - csi-spl-orc/src/bash/features
+      - csi-spl-utl/src/bash/run
+      - csi-spl-utl/src/bash/features

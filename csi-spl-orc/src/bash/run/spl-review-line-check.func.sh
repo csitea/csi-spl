@@ -20,7 +20,9 @@
 # @description is `SYNTAX FAIL`, exit 1 (spec 157 Rule 1, SPL-4251).
 # @description Every test the `ran:` part names (`*.tst.sh`, `test-*.sh` but
 # @description not a `*.inc.sh` helper, a `run-all-tests.sh` suite, `*.test.mjs`,
-# @description `*_test.go` by basename, `go test <pkg>`, `pnpm run <script>`),
+# @description `*_test.go` by basename, `go test <pkg>`, `pnpm run <script>`,
+# @description a mocha `*.spec.js` by basename, `mocha <file or dir>` per
+# @description operand, also `npx mocha`; SPL-8961: csi-web's tests),
 # @description and every action (`./run -a do_<x>`, `--actions do_<x>`) and
 # @description other `*.py` / `*.sh` script it names (SPL-6852; checked, but no
 # @description test: a ran: of actions alone still names no test; plain git, gh,
@@ -564,6 +566,24 @@ _spl_review_line_vibe_session() {
   fi
 }
 
+# _spl_review_line_mocha_names <ran> - csi-web's mocha tests (SPL-8961):
+# `file <basename>` per `*.spec.js` (a whole word: not `.spec.js.bak`,
+# `.spec.jsx`), and `mocha <operand>` per file or dir a `mocha` (or `npx
+# mocha`) call names, up to the end of that call (`;`, `|`, `&`, `)`, `,` or
+# a ` + ` list joiner). Flags and the value of a value flag (`--reporter dot`,
+# `-g <pattern>`, `--timeout 5000`) are no operand; a bare `mocha` names none.
+_spl_review_line_mocha_names() {
+  grep -oE '[A-Za-z0-9._/-]+\.spec\.js([^A-Za-z0-9_.-]|$)' <<<"$1" | sed -E 's/[^A-Za-z0-9_]$//; s#.*/##; s/^/file /'
+  grep -oE '(^|[^A-Za-z0-9_.-])mocha( +[^ ;|&)+,]+)*' <<<"$1" | awk '
+    { sub(/^[^m]*mocha/, ""); skip = 0
+      for (i = 1; i <= NF; i++) {
+        if (skip) { skip = 0; continue }
+        if ($i ~ /^--?(R|reporter|t|timeout|g|grep|f|fgrep|r|require|u|ui|s|slow|config|reporter-option|O|ignore|extension|package|retries|j|jobs)$/) { skip = 1; continue }
+        if ($i ~ /^-/) continue
+        gsub(/^["\047]|["\047]$/, "", $i); if ($i != "") print "mocha " $i
+      } }'
+}
+
 # _spl_review_line_names <ran> - one `<kind> <name>` per name the ran: part
 # holds that the log must show as a command, deduplicated. Tests:
 # `file <basename>` (`*.tst.sh`, `*.test.mjs`, `*_test.go`, `test-*.sh`, a
@@ -589,6 +609,7 @@ _spl_review_line_names() {
       grep -oE 'do_[A-Za-z0-9_]+' | sed 's/^/cmd /'
     grep -oE '[A-Za-z0-9._/-]+\.(py|sh)([^A-Za-z0-9_]|$)' <<<"$1" | sed -E 's/[^A-Za-z0-9_]$//; s#.*/##' |
       grep -vE '(\.tst\.sh|\.inc\.sh)$|^(test-.*|run-all-tests)\.sh$' | sed 's/^/cmd /'
+    _spl_review_line_mocha_names "$1"
   } | awk '!seen[$0]++'
 }
 
@@ -818,6 +839,8 @@ REVIEW_VAR = r"\bREVIEW_LINE=(?:\x27[^\x27]*\x27|\"(?:\\[\s\S]|[^\"\\])*\"|\S+)"
 REVIEW_TEXT = r"\breview:\s+\S+\s+[a-z]+\s+(?:PASS|FAIL)\s[^\n]*?\bran:(?:[^\n]*?\|\s*log:\s*[^\s\x27\"\\]+|[^\x27\"\n]*)"
 runs = [no_log_reads(re.sub(REVIEW_VAR, "\0", re.sub(REVIEW_TEXT, "\0", c))) for c in cmds]
 def found(kind, name):
+    if kind == "mocha":
+        return mocha_found(name)
     n = re.escape(name)
     if kind in ("file", "cmd", "e2e"):
         rx = r"(?<![\w.-])" + n + r"(?![\w.-])"
@@ -826,6 +849,24 @@ def found(kind, name):
     else:
         rx = r"\bpnpm\b.*\brun\s+" + n + r"(?![\w:.-])"
     return any(re.search(rx, c, re.S) for c in runs)
+MOCHA_LEAD = {"npx", "pnpm", "yarn", "exec", "node"}
+def mocha_found(name):
+    # a mocha call (npx / pnpm exec / node <path>/mocha) whose operand is the
+    # name, a path ending in it, or that stem of a file (x -> x.spec.js)
+    rx = r"(?:^|/)" + re.escape(name.rstrip("/")) + r"(?:$|[./])"
+    for c in runs:
+        for part in re.split(r"[;&|()\n]+", c):
+            try:
+                ws = shlex.split(part)
+            except ValueError:
+                ws = part.split()
+            i = head(ws)
+            while i < len(ws) and ws[i] in MOCHA_LEAD:
+                i += 1
+            if i < len(ws) and os.path.basename(ws[i]) in ("mocha", "_mocha"):
+                if any(re.search(rx, w) for w in ws[i + 1:] if not w.startswith("-")):
+                    return True
+    return False
 label = {"go": "go test ", "pnpm": "pnpm run "}
 def show(k, n):
     return label.get(k, "") + (os.path.basename(n) if k == "e2e" else n)

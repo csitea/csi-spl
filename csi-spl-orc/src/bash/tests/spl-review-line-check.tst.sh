@@ -10,6 +10,14 @@
 #      the command in a JSON-encoded arguments string, grok arguments;
 #      go test <pkg> and pnpm run <script> are names too
 #   4. a name is matched whole: `xgit-prune-...` is not `git-prune-...`
+#  26. csi-web's mocha tests (SPL-8961, SPL-8930: a-681's PASS named `mocha
+#      test-110.spool-embed + test-111.offerings` -> MISSING names no test).
+#      Red controls (old: names no test, exit 3; SYNTAX FAIL on box-b): that
+#      ran: with `npx mocha test/test-110.spool-embed.spec.js` in the log, a
+#      `*.spec.js` by basename, `mocha test/` (a dir), flags and a value flag
+#      -> OK; REVIEW_LINE_SYNTAX=1 on box-b -> SYNTAX OK. Controls, exit 3:
+#      the same lines with no mocha call in the log, the name only in a grep
+#      or an echo of mocha, another spec file run, `x.spec.js.bak`
 #   5. refusals: no line, no log:, a ran: naming no test (on a commit that
 #      touches code), an unreadable log
 #   6. a vibe store compacted after the line was written (journal file gone,
@@ -217,6 +225,29 @@ X="$T/x.jsonl"
 printf '%s\n' '{"input":{"command":"bash xgit-prune-round-branches.tst.sh"}}' >"$X"
 out="$(chk REVIEW_LINE="$(line "bash $TST" "$X")")"; rc=$?
 [[ $rc -eq 3 ]] && pass "4. xgit-prune-... is not git-prune-..." || fail "4. whole name (rc $rc: $out)"
+
+# 26. csi-web mocha tests (SPL-8961) ---------------------------------------------
+J26="$T/j26.jsonl"
+printf '%s\n' '{"input":{"command":"cd /x/csi-web-wui && npx mocha --timeout 5000 test/test-110.spool-embed.spec.js"}}' \
+  '{"input":{"command":"cd /x && node_modules/.bin/mocha -R dot test/"}}' \
+  '{"input":{"command":"grep -rn mocha test/test-111.offerings.spec.js; echo mocha test/other.spec.js"}}' >"$J26"
+out="$(chk REVIEW_LINE="$(cline "mocha test-110.spool-embed + test-111.offerings" "$J26")")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"OK 1 of 1"*"test-110.spool-embed"* ]] \
+  && pass "26. RED CONTROL: a-681's ran: (mocha <stem> + ...) with npx mocha <stem>.spec.js in the log -> OK 1 of 1 (was names no test, exit 3)" || fail "26. a-681 line (rc $rc: $out)"
+out="$(chk REVIEW_LINE="$(cline "npx mocha --timeout 5000 test/test-110.spool-embed.spec.js; mocha -R dot test/" "$J26")")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"OK 3 of 3"* && "$out" != *5000* && "$out" != *"mocha dot"* ]] \
+  && pass "26. RED CONTROL: a *.spec.js by basename, a mocha file and a mocha dir, value flags skipped -> OK 3 of 3" || fail "26. spec.js (rc $rc: $out)"
+out="$(chk REVIEW_LINE_SYNTAX=1 REVIEW_LINE="$(cline "mocha test-110.spool-embed" "$J26" box-b)")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"SYNTAX OK"* ]] && pass "26. RED CONTROL: box-b, REVIEW_LINE_SYNTAX=1: a mocha ran: names a test -> SYNTAX OK" || fail "26. syntax (rc $rc: $out)"
+out="$(chk REVIEW_LINE="$(cline "mocha test-110.spool-embed" "$J")")"; rc=$?
+[[ $rc -eq 3 && "$out" == *"MISSING test-110.spool-embed"* ]] \
+  && pass "26. control: the same ran: with no mocha call in the log -> MISSING, exit 3" || fail "26. no call (rc $rc: $out)"
+out="$(chk REVIEW_LINE="$(cline "mocha test/test-111.offerings.spec.js; mocha test/other.spec.js; mocha test-110.spool-embedded" "$J26")")"; rc=$?
+[[ $rc -eq 3 && "$out" == *"MISSING test/test-111.offerings.spec.js"* \
+  && "$out" == *"MISSING test/other.spec.js"* && "$out" == *"MISSING test-110.spool-embedded"* ]] \
+  && pass "26. control: a name only in a grep or an echo of mocha, a longer stem -> MISSING, exit 3" || fail "26. not a run (rc $rc: $out)"
+out="$(chk REVIEW_LINE="$(cline "bash x.spec.js.bak; cat a.spec.jsx" "$J26")")"; rc=$?
+[[ $rc -eq 3 && "$out" == *"names no test"* ]] && pass "26. control: x.spec.js.bak and a.spec.jsx are no spec file -> names no test, exit 3" || fail "26. whole word (rc $rc: $out)"
 
 # 5. refusals -----------------------------------------------------------------
 out="$(chk REVIEW_LINE=)"; rc=$?

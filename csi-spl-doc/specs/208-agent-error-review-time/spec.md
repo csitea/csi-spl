@@ -109,6 +109,10 @@ Numbering: `do_spl_numbered_id_check` (`NUMBERED_ID_CMD=next NUMBERED_ID_KIND=sp
   - `do_spl_n_notes_queue` manages the TSV queue under `flock`.
 - **Test**: `csi-spl-orc/src/bash/tests/spl-n-notes-queue.tst.sh` + case in `spl-review-go.tst.sh` proving `PASS` with open `N1, N2` still sends `GO` (rc 0) and records `N1, N2` in `n-notes-queue.tsv`.
 - **Build lane**: `build-s208-p05-n-notes-cleanup-queue` (`simple_coding`, 1 task: `spl-n-notes-queue.func.sh` + `spl-review-go.func.sh` hook + tests).
+- **Built** (SPL-8345, lane c-747): `cd csi-spl-orc && N_NOTES_CMD=<add|list|take|done> ./run -a do_spl_n_notes_queue` (`csi-spl-orc/src/bash/run/spl-n-notes-queue.func.sh`).
+  - The queue is `$SPOOL_ROOT/dispatch/n-notes-queue.tsv`, every change under `flock` on `n-notes-queue.lock`; one row a note: `id state ts task reviewer sha ref taker text`, `id` = `<sha:0:12>-N<n>`, `state` = `open|taken|done`.
+  - `add` keeps a note already queued (same `id`), so a re-checked message adds nothing twice. `list` shows `N_NOTES_STATE` (default `open`, `all` = every row). `take` moves the oldest open row (or `N_NOTES_ID`) to `taken` by `N_NOTES_BY`. `done` moves `N_NOTES_ID` to `done`.
+  - `do_spl_review_go` calls `spl_n_notes_enqueue` once the reviewer is placed and of another vendor. It reads an `N<n>` where it reads a `W<n>` (a ref list at a clause start; `N1-N3` is N1 N2 N3) and skips a note its clause marks closed, folded, fixed or resolved. The note's text is its clause. It always returns 0: a queue it cannot write is a WARN, never a hold. A dry run prints `PLAN N-NOTE` lines.
 
 ### 2.2 Part 6: Circuit breaker: same error 2 times in one lane, stop and post a failure summary
 

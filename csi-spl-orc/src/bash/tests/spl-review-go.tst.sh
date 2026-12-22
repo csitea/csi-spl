@@ -419,6 +419,13 @@
 #        the TESTS half; TESTS PASS + no CODE line -> rc 10; both PASS ->
 #        the one GO and one lander; one FAIL -> no GO; control: an unsplit
 #        brief GOes on its one PASS as before
+#    64. an N<n> note never holds a land (spec 208 Part 5, SPL-8345): a PASS
+#        whose read: names open N1, N2 -> rc 0, the one GO, both notes open
+#        in dispatch/n-notes-queue.tsv (task, reviewer, sha, clause); the
+#        same message again adds no row; a closed N3 is not queued; the dry
+#        run prints PLAN N-NOTE and writes no queue. RED CONTROL the hook cut
+#        from the action (REVIEW_GO_FUNC) -> no row; an N1 made blocking ->
+#        rc 13
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -3323,6 +3330,36 @@ reset63; seat63 g-111 - -; go63 20261028T115800Z g-111 grok PASS 63000000-0000-4
 (( rc == 0 && $(gos) == 1 && $(landers) == 1 )) && ! grep -q 'SPL-8929' "$T/out" &&
   pass "63. control: an unsplit brief GOes on its one PASS, its lander queued, as before" ||
   fail "63. unsplit rc=$rc gos=$(gos) landers=$(landers) out=$(tail -3 "$T/out")"
+
+# --- 64. an N<n> note never holds a land; it goes to the cleanup queue (spec 208 Part 5, SPL-8345) ---
+NQ="$S/dispatch/n-notes-queue.tsv"
+nline() { line g-111 grok PASS | sed 's/ | read: 1 PASS 0 failures | / | read: 1 PASS 0 failures; N1 rename the helper; N2 the comment at foo.sh:12 is stale; N3 closed | /'; }
+reset; f=$(msg 20261028T115900Z g-111@boxa "$(nline)" 64000000-0000-4000-8000-000000000001)
+run REVIEW_GO_MSG="$f"; rc=$?
+goed "64. a PASS with open N1, N2 in read:" $rc 64000000-0000-4000-8000-000000000001
+if [[ $(count "$NQ") == 2 ]] && grep -qxF "${SHA:0:12}-N1	open	$(awk -F'\t' 'NR == 1 { print $3 }' "$NQ")	$TASK	g-111@boxa	$SHA	N1	-	N1 rename the helper" "$NQ" &&
+  grep -q "^${SHA:0:12}-N2	open	.*	N2	-	N2 the comment at foo.sh:12 is stale$" "$NQ" && ! grep -q -- '-N3	' "$NQ"; then
+  pass "64. N1, N2 open in n-notes-queue.tsv (task, reviewer, sha, clause); the closed N3 is not queued"
+else fail "64. queue=$(cat "$NQ" 2>/dev/null) out=$(tail -3 "$T/out")"; fi
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 )) && [[ $(gos) == 1 && $(count "$NQ") == 2 ]] && pass "64. the same message again: no second GO, no second row" ||
+  fail "64. again rc=$rc gos=$(gos) rows=$(count "$NQ")"
+reset; f=$(msg 20261028T115900Z g-111@boxa "$(nline)" 64000000-0000-4000-8000-000000000002)
+run REVIEW_GO_MSG="$f" DRY_RUN=1; rc=$?
+(( rc == 0 )) && [[ ! -e "$NQ" && $(gos) == 0 ]] && grep -q "^PLAN N-NOTE N1 ${SHA:0:12} g-111@boxa: N1 rename the helper$" "$T/out" &&
+  pass "64. the dry run prints PLAN N-NOTE, writes no queue" || fail "64. dry rc=$rc queue=$(cat "$NQ" 2>/dev/null) out=$(tail -3 "$T/out")"
+# mutant <out> <from> <to>: a copy of the action with one text replaced (it must be there)
+mutant() { python3 -c 'import sys; s=open(sys.argv[1]).read(); assert sys.argv[3] in s; open(sys.argv[2],"w").write(s.replace(sys.argv[3],sys.argv[4]))' "$FUNC" "$@"; }
+mutant "$T/nohook.func.sh" 'spl_n_notes_enqueue "$line"' ': "$line"'
+mutant "$T/nblock.func.sh" 'W = re.compile(r"\bw ?([0-9]+)\b")' 'W = re.compile(r"\b[wn] ?([0-9]+)\b")'
+FUNC0="$FUNC"; FUNC="$T/nohook.func.sh"; reset; f=$(msg 20261028T115900Z g-111@boxa "$(nline)" 64000000-0000-4000-8000-000000000003)
+run REVIEW_GO_MSG="$f"; rc=$?; FUNC="$FUNC0"
+(( rc == 0 )) && [[ ! -s "$NQ" ]] && pass "64. RED CONTROL the hook cut: GO, but no row (the queue assertion above sees it)" ||
+  fail "64. RED CONTROL no hook rc=$rc rows=$(count "$NQ")"
+FUNC0="$FUNC"; FUNC="$T/nblock.func.sh"; reset; f=$(msg 20261028T115900Z g-111@boxa "$(nline)" 64000000-0000-4000-8000-000000000004)
+run REVIEW_GO_MSG="$f"; rc=$?; FUNC="$FUNC0"
+(( rc == 13 && $(gos) == 0 )) && pass "64. RED CONTROL an N1 made blocking: rc 13, no GO (the GO assertion above sees it)" ||
+  fail "64. RED CONTROL N blocks rc=$rc gos=$(gos)"
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

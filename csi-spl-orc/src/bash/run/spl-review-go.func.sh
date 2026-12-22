@@ -19,6 +19,9 @@
 # @description       whose clause (cut at `;` and `. `) does not say closed,
 # @description       folded, fixed or resolved (spec 206 F2 target 4, row
 # @description       R06; the docs-only path's rc 13 is its own, below)
+# @description       An N<n> note never holds: once the reviewer is placed
+# @description       and of another vendor, each open N<n> goes to the
+# @description       cleanup queue (do_spl_n_notes_queue, spec 208 Part 5)
 # @description   [3] the reviewer was placed for it: its brief has a
 # @description       `| author | ... |` table row whose sha / head / commits
 # @description       cell abbreviates the reviewed sha, or whose task cell is
@@ -1754,6 +1757,10 @@ _spl_review_go_one() {
   }
   _spl_review_go_seen_pass "$author" "$sha" "$log" && { _spl_review_go_dedup "$mid" "$log" "$dry" "$author" "$sha"; return 11; }
   [[ "${author%%-*}" != "${rid%%-*}" ]] || { _spl_review_go_hold "$@" 2 "reviewer $rid ($rven) shares the vendor of author $author"; return 2; }
+  # An N<n> note never holds (only an open W<n> is rc 13, above): each open
+  # one goes to the cleanup queue, the GO goes on (spec 208 Part 5, SPL-8345).
+  declare -F spl_n_notes_enqueue >/dev/null || source "$PROJ_PATH/src/bash/run/spl-n-notes-queue.func.sh"
+  spl_n_notes_enqueue "$line" "$task" "$rid@$rbox" "$sha" "$6"
   abrief="$(_spl_review_go_abrief "$author" "${brief:-/dev/null}" "$abox" "$branch" "$sha")"; rc=$?
   if (( rc != 0 )); then
     why="author $author has no brief on this box $here (author box ${abox:-not named}), and the $abrief: not verified"

@@ -428,6 +428,12 @@ flowchart TD
 - **Start watermark, what a first install does (SPL-8423)**: a run over all lanes judges only the PASS rows at or after `$SPOOL_ROOT/dispatch/accepted-close/since`. The first live run on a box (no valid since file) writes the current UTC time there and judges no older review. Older rows are skipped silently: no refusal line, no note to the holder, no ACCEPTED. The dry run assumes that time without writing it. A one-lane run (`ACCEPT_AUTHOR`) is not cut. Why: the first install on a box (2026-12-17 23:59Z) judged every old review in `automation.log` and sent the holder 42 refusal notes (rc 9, lanes retired long before, no worktree). To judge an older review, run `ACCEPT_AUTHOR=<lane>`, or move `since` back by hand.
 - **Known limit (box-local)**: `pushes.log`, `registry.tsv` and the lane worktrees live on the lane's own box, and the action runs only on the box holding the dispatch lease. So only lanes on that box are judged. A lane on another box gets no automatic ACCEPTED (it fails closed: no worktree, exit 9), and its ACCEPTED stays with the dispatcher.
 
+#### 8. The landed-wait sweep (row B5b, SPL-8307)
+- Why: a lane whose reviewed work is already on master can sit idle for hours when B5 holds its row (a refusal, a defer, another box), and nobody looks (SPL-8240, part 2).
+- `do_spl_lane_landed_sweep` (`csi-spl-orc/src/bash/run/spl-lane-landed-sweep.func.sh`), test `csi-spl-orc/src/bash/tests/spl-lane-landed-sweep.tst.sh`. Read only: it judges nothing B5 judges and sends no ACCEPTED.
+- It reads B5's own open rows (`_spl_accepted_close_rows`: the newest PASS per task and author with no `action=accepted` line), keeps the authors that are a live lane of `LANE_FORMAT=json do_spl_lane_map` (any box), and prints `WAITING <id>@<box> task <task>: reviewed <sha> is on origin/master (ancestor|patch-id) ...` when the reviewed sha is an ancestor of `origin/master`, or `git cherry` finds its patch-id there (a rebased land). A sha the repo does not hold is an INFO line, not judged. An unreadable lane map or a failed fetch stops the run (rc 1).
+- A dry run unless `DRY_RUN=0`: then the dispatch lease holder gets one note per lane (kind note, the row's task), recorded as `<ts> landed-sweep <msg> action=noted ...` in `automation.log`, so the next run is quiet. No cron yet: a daily cron line is a later slice.
+
 ---
 
 ## Rule 3: Automated Reviewer Notification to Author Lanes

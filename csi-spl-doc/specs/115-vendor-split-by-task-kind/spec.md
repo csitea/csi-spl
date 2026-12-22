@@ -698,13 +698,20 @@ decides only who takes an out vendor's seat. Its default row (agy 100,
 backup claude, fallback off) leaves grok out and forbids the claude-on-claude
 last step, so R2 must reconcile the row with this owner order.
 
-The GO of the claude-on-claude last step is given by hand. Check [2] of
-`do_spl_review_go` (`spl-review-go.func.sh`, test `spl-review-go.tst.sh` 2)
-and rulebook 2.7.2 accept a same-vendor PASS only from an agy fallback seat,
-and stay so as the safety net: the dispatch holder sends that GO after
-ls-remote shows the reviewed head, with the reason in the GO line (decision
-of the dispatch holder, 2026-12-17, msg e8202a49).
+The GO of the claude-on-claude last step (SPL-8960; before it, given by
+hand, dispatch holder msg e8202a49). When a review seat launches as claude
+on a claude author and every earlier step of its order was out (tried and
+held by the launcher, or `spl_spawn_place_vendor_out`; agy is no step on
+secret-class work), the placer appends one row to
+`$SPOOL_ROOT/dispatch/review-fallthrough.tsv`
+(`spl_spawn_place_review_fallthrough`): time, seat `<id>@<box>`, slug, the
+claude authors, why each earlier step was out. Check [2] of
+`do_spl_review_go` (`_spl_review_go_fallthrough`) lets that seat's PASS on
+one of those authors go on to the other checks; every other same-vendor pair
+(claude without the row, grok on grok, agy on agy) is held rc 2 as before.
+The row is on the placer's box: a lease handed to another box reads none
+there, and the pair holds rc 2.
 
 Tests: `spl-spawn-queue.tst.sh` 42c (RED on origin/master 7d19071cb: the
-seat holds), 42d (pinned seats and the box of a seat moved to agy), 42 (the heir of an agy author and of a secret review is grok); `test-y14-agy-exit-rule.sh`
+seat holds), 42d (pinned seats and the box of a seat moved to agy), 42 (the heir of an agy author and of a secret review is grok), 42e (the fall-through row; RED on origin/master a7aa33766e: none written); `spl-review-go.tst.sh` 65 (the row lets the claude pair through; RED on a7aa33766e: rc 2); `test-y14-agy-exit-rule.sh`
 1c (the agy rule part).

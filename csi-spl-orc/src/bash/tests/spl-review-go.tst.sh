@@ -10,6 +10,8 @@
 #          spl-review-go-lander.tst.sh.
 #     1. RED CONTROL a FAIL verdict -> rc 1, no GO, one hold note, refused
 #     2. RED CONTROL reviewer and author share the vendor -> rc 2, no GO
+#        (SPL-8960, case 65: a claude reviewer of a claude author whose
+#        seat the placer recorded as the precedence fall-through -> GO)
 #     3. RED CONTROL the reviewer's brief does not assign the author -> rc 3
 #     4. RED CONTROL the author brief names owner-go keywords (APPLY,
 #        do-provision, ENV=prd) with no Owner-go line -> rc 4; an Owner-go
@@ -3380,6 +3382,37 @@ FUNC0="$FUNC"; FUNC="$T/nblock.func.sh"; reset; f=$(msg 20261028T115900Z g-111@b
 run REVIEW_GO_MSG="$f"; rc=$?; FUNC="$FUNC0"
 (( rc == 13 && $(gos) == 0 )) && pass "64. RED CONTROL an N1 made blocking: rc 13, no GO (the GO assertion above sees it)" ||
   fail "64. RED CONTROL N blocks rc=$rc gos=$(gos)"
+
+# --- 65. SPL-8960: claude, the last step of the review precedence -------------------
+# The owner's precedence agy -> grok -> claude lets claude review a claude
+# author when every earlier step was out at placement; the placer records that
+# seat in dispatch/review-fallthrough.tsv (spl_spawn_place_review_fallthrough).
+# GREEN a claude reviewer of a claude author with its row -> GO (RED on
+# origin/master a7aa33766e: rc 2, the SPL-8884 hold). RED CONTROLS -> rc 2: no
+# row, a row of another seat, a row naming another author, grok/grok and
+# agy/agy with a row.
+FT="$S/dispatch/review-fallthrough.tsv"
+same65() {  # REVIEWER VENDOR AUTHOR ROW_SEAT ROW_AUTHORS MSG_N: a same-vendor review, the row given (- none); runs it
+  reset; rbrief "$1" "$3@boxa ($2)" "${SHA:0:12}"; abrief "$3" "Do: a small orc fix. Tests green. Push only with do_spl_push_master."
+  rlog "$1" "bash csi-spl-orc/src/bash/tests/foo.tst.sh"
+  [[ "$4" == - ]] || printf '2026-10-28T11:00:00Z\t%s\tc003-x-reviewer\t%s\tagy is no step on secret-class work; grok out: the launcher'"'"'s answer\n' "$4" "$5" >"$FT"
+  f=$(msg 20261028T115900Z "$1@boxa" "$(line "$1" "$2" PASS)" "$(printf '65%06d-0000-4000-8000-000000000065' "$6")")
+  run REVIEW_GO_MSG="$f"
+}
+same65 c-333 claude c-222 c-333@boxa c-222 1; rc=$?
+(( rc == 0 )) && [[ $(gos) == 1 && $(holds) == 0 ]] && grep -q "^PASS .* c-222 c-333 $SHA$" "$LOG" &&
+  pass "65. GREEN a claude reviewer of a claude author with its recorded fall-through: GO, no rc 2" ||
+  fail "65. green rc=$rc gos=$(gos) holds=$(holds) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"
+same65 c-333 claude c-222 - - 2
+refused "65. RED CONTROL claude on claude with no record" $? 2 "shares the vendor of author c-222"
+same65 c-333 claude c-222 c-334@boxa c-222 3
+refused "65. RED CONTROL the record is another seat's" $? 2 "shares the vendor of author c-222"
+same65 c-333 claude c-222 c-333@boxa c-999,c-2220 4
+refused "65. RED CONTROL the seat's record names another author" $? 2 "shares the vendor of author c-222"
+same65 g-111 grok g-222 g-111@boxa g-222 5
+refused "65. RED CONTROL grok on grok with a row: no exception" $? 2 "shares the vendor of author g-222"
+same65 a-111 agy a-222 a-111@boxa a-222 6
+refused "65. RED CONTROL agy on agy with a row: no exception" $? 2 "shares the vendor of author a-222"
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

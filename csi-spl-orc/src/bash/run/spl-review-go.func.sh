@@ -45,7 +45,11 @@
 # @description       boxes. A brief that has one author but neither the sha
 # @description       nor the task (a delta re-review) is held on that reason
 # @description   [2] the reviewer's vendor differs from the author's
-# @description       (rounds-rulebook 2.7.2; the vendor is the id letter)
+# @description       (rounds-rulebook 2.7.2; the vendor is the id letter),
+# @description       except a claude reviewer whose placement the placer
+# @description       recorded as the review precedence's fall-through to
+# @description       its last step, claude (SPL-8960,
+# @description       _spl_review_go_fallthrough)
 # @description   [7] the author's own brief ($SPOOL_ROOT/<author>/lifetime/
 # @description       brief.md when the row's author box is this box or none,
 # @description       else the dispatch/briefs/<slug>.md the reviewer brief
@@ -274,6 +278,7 @@
 # @param REVIEW_GO_LANDER (optional) - 1 (default) queues the lander row of each GO sent; 0 queues none
 # @param REVIEW_GO_LANDER_VENDOR (optional) - the lander's vendor in its SPAWN_PLACE, default claude
 # @param SPAWN_PLACE_BRIEF_DIR (optional) - where the lander brief is written, default <spool root>/dispatch/briefs
+# @param REVIEW_FALLTHROUGH_TSV (optional) - the placer's record of claude review seats placed by the precedence fall-through, default <spool root>/dispatch/review-fallthrough.tsv
 # @param SPOOL_ROOT (optional) - the spool root, default /var/spool-hub (the cron line sets none)
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ./run -a do_spl_review_go
@@ -384,6 +389,20 @@ _spl_review_go_postland() {
 # (the row's review branch still points at the review sha) does not apply.
 _spl_review_go_landed_tip() {
   grep -qE "^LANDED [^ ]+ [^ ]+ [^ ]+ $1 [0-9a-f]+ ([0-9a-f]+,)*$2$" "$3" 2>/dev/null
+}
+
+# _spl_review_go_fallthrough <reviewer>@<box> <author>: 0 when the reviewer is
+# claude, the last step of the review precedence that may review a claude
+# author (owner HUM-10, t1 45c362c9, msgs 27448ba2 and 257dda42), AND the
+# placer recorded its seat as the fall-through to that step for this author:
+# the newest row of REVIEW_FALLTHROUGH_TSV for the seat
+# (spl_spawn_place_review_fallthrough: every earlier step out at placement)
+# lists the author. Any other same-vendor pair, or no row: 1 (SPL-8960).
+_spl_review_go_fallthrough() {
+  local tsv="${REVIEW_FALLTHROUGH_TSV:-$SPOOL_ROOT/dispatch/review-fallthrough.tsv}" au
+  [[ "${1%%-*}" == c && -s "$tsv" ]] || return 1
+  au="$(awk -F'\t' -v s="$1" '$2 == s { a = $4 } END { print a }' "$tsv")"
+  [[ ",$au," == *",${2%@*},"* ]]
 }
 
 # _spl_review_go_seen_pass <author> <sha> <log>: 0 when automation.log already
@@ -1761,7 +1780,8 @@ _spl_review_go_one() {
     author="${VN_AUTHOR%@*}" abox="${VN_AUTHOR#*@}" branch="$VN_BRANCH" rtask="" brief=""
   }
   _spl_review_go_seen_pass "$author" "$sha" "$log" && { _spl_review_go_dedup "$mid" "$log" "$dry" "$author" "$sha"; return 11; }
-  [[ "${author%%-*}" != "${rid%%-*}" ]] || { _spl_review_go_hold "$@" 2 "reviewer $rid ($rven) shares the vendor of author $author"; return 2; }
+  [[ "${author%%-*}" != "${rid%%-*}" ]] || _spl_review_go_fallthrough "$rid@$rbox" "$author" ||
+    { _spl_review_go_hold "$@" 2 "reviewer $rid ($rven) shares the vendor of author $author"; return 2; }
   # An N<n> note never holds (only an open W<n> is rc 13, above): each open
   # one goes to the cleanup queue, the GO goes on (spec 208 Part 5, SPL-8345).
   declare -F spl_n_notes_enqueue >/dev/null || source "$PROJ_PATH/src/bash/run/spl-n-notes-queue.func.sh"

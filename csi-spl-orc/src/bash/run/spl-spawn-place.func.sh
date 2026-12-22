@@ -2644,6 +2644,33 @@ spl_spawn_place_review_next() {  # BRIEF VENDOR RC OUT TRIED ROW BOX
   printf '%s\t%s\n' "$v" "$box"
 }
 
+# 4b. After a launch (SPL-8960): a review seat of BRIEF that launched as
+# VENDOR claude, the last step of the review precedence, on a claude author
+# (spl_spawn_place_authors), when every earlier step of its order
+# (spl_spawn_place_review_order: agy is no step on secret-class work) was out:
+# in TRIED (the launcher's answer) or spl_spawn_place_vendor_out (PIN kept).
+# Appends "<ts>\t<AGENT>\t<SLUG>\t<claude authors, comma>\t<why>" to
+# REVIEW_FALLTHROUGH_TSV ($SPOOL_ROOT/dispatch/review-fallthrough.tsv), the
+# record review-go reads before it holds a same-vendor pair rc 2
+# (_spl_review_go_fallthrough). Anything else writes nothing; never fails.
+spl_spawn_place_review_fallthrough() {  # BRIEF VENDOR TRIED AGENT SLUG [PIN]
+  local v o au why="" last tsv="${REVIEW_FALLTHROUGH_TSV:-$SPOOL_ROOT/dispatch/review-fallthrough.tsv}"
+  last="$(spl_spawn_place_review_precedence)"; last="${last##* }"
+  [[ "$2" == "$last" && -r "$1" ]] && spl_spawn_place_review_any "$1" || return 0
+  au="$(spl_spawn_place_authors "$1" | awk -F'\t' -v v="$2" '$1 == v { printf "%s%s", (n++ ? "," : ""), $2 }')"
+  [[ -n "$au" ]] || return 0
+  while read -r v; do
+    [[ -n "$v" && "$v" != "$2" ]] || continue
+    if [[ " $3 " == *" $v "* ]]; then o="$v out: the launcher's answer"
+    else o="$(spl_spawn_place_vendor_out "$v" "${6:-}" | tr '\t\n' '  ')"; fi
+    [[ -n "${o// /}" ]] || return 0
+    why+="${why:+; }${o% }"
+  done < <(spl_spawn_place_review_order "$1")
+  [[ "$(spl_spawn_place_review_order "$1")" == *agy* ]] || why="agy is no step on secret-class work${why:+; }$why"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$4" "$5" "$au" "$why" 2>/dev/null >>"$tsv" || return 0
+  do_log "INFO review seat $4 ($5) launched as $2 on its $2 author $au: every earlier step of the review precedence was out ($why); recorded for review-go (SPL-8960)" >&2
+}
+
 # A review seat (SPL-3776): its brief's file name, the placement slug, ends in
 # -reviewer (the review-seat GO's mechanical mark, spl_spawn_q_review_seat_go),
 # or its "Kind:" (KIND) is review or code_review, or it is a standing
@@ -3355,7 +3382,7 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
     spl_spawn_placed_close "$id" "$holder" "$agent"
     declare -F spl_review_notify_placed >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-review-notify.func.sh"
     spl_review_notify_placed "$holder" "$agent" "$4" "$5"
-    spl_spawn_after_launched "$4" "$agent" "$out"
+    spl_spawn_after_launched "$4" "$agent" "$out"; spl_spawn_place_review_fallthrough "$5" "$3" "${7:-}" "$agent" "$4" "${6:-}"
     return 0
   fi
   (( rc != 0 )) || { spl_spawn_place_unread "$holder" "$id" "$3" "$4" "$out"; return 0; }

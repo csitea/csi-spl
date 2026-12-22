@@ -283,7 +283,7 @@
 #------------------------------------------------------------------------------
 do_spl_review_go() {
   do_require_bin python3 || return 1
-  local max="${REVIEW_GO_MAX_AGE:-60}" dry="${DRY_RUN:-1}" holder log rows n=0 mid task from mts line rc
+  local max="${REVIEW_GO_MAX_AGE:-60}" dry="${DRY_RUN:-1}" holder log rows n=0 mid task from mts line rc vs=()
   [[ "$max" =~ ^[1-9][0-9]*$ ]] || { do_log "FATAL REVIEW_GO_MAX_AGE must be minutes (a positive integer), got: '$max'"; return 1; }
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1"; return 1; }
   [[ "${REVIEW_GO_REMOTE_VERIFY:-1}" =~ ^[01]$ ]] || { do_log "FATAL REVIEW_GO_REMOTE_VERIFY must be 0 or 1"; return 1; }
@@ -316,7 +316,10 @@ do_spl_review_go() {
     (( rc == 11 )) && return 0
     return "$rc"
   fi
-  rows="$(_spl_review_go_scan "$max" "$SPOOL_ROOT/$holder")" || { do_log "WARN could not read $SPOOL_ROOT/$holder"; return 1; }
+  # every dispatch seat's spool, not the holder's alone: a reviewer sent its
+  # verdict to the holder of that moment, and the lease moves (SPL-8971)
+  mapfile -t vs < <(_spl_review_go_vseats "$holder" | sed "s|^|$SPOOL_ROOT/|")
+  rows="$(_spl_review_go_scan "$max" "${vs[@]}")" || { do_log "WARN could not read ${vs[*]}"; return 1; }
   VN_FILE="$(mktemp)" || return 1
   while IFS=$'\t' read -r mid task from mts line; do
     [[ -n "$mid" ]] || continue
@@ -423,25 +426,26 @@ _spl_review_go_read_fail() {
   grep -qiE '\b(judgment|judgement|verdict|overall|review)\b[^a-z0-9]{0,3}fail(ed)?\b|\bfail(ed)?\b[^a-z0-9]{0,3}w[0-9]+\b' <<<"$r"
 }
 
-# _spl_review_go_scan <max minutes> <spool dir | message file>: one TSV row per
+# _spl_review_go_scan <max minutes> <spool dir | message file> [spool dir..]: one TSV row per
 # result message, or one of a kind that routes as a note (SPOOL_NOTE_KINDS,
 # spec 033 K.3), whose body holds a `review: ` line sent by the
 # reviewer it names, or a `docs-only: ` (SPL-6924) or `revert: ` (SPL-8186)
 # line sent by the author it names: msg_id task_id from ts line (ts: the message's own, `-` when
 # it is no UTC stamp; the review-verified wait reads it), oldest first. A spool dir is
 # read in inbox/ and archive/, by the delivery time its file names open with;
-# REVIEW_GO_NOW pins the clock (tests).
+# several spool dirs (the dispatch seats, SPL-8971) are read as one, each
+# msg_id once. REVIEW_GO_NOW pins the clock (tests).
 _spl_review_go_scan() {
   { [[ -n "${SPOOL_NOTE_KINDS:-}" ]] && declare -F spool_kind_in >/dev/null; } || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
-  python3 - "$1" "$2" "${REVIEW_GO_NOW:-}" "result|$SPOOL_NOTE_KINDS" <<'EOF_PY'
+  python3 - "$1" "$2" "${REVIEW_GO_NOW:-}" "result|$SPOOL_NOTE_KINDS" "${@:3}" <<'EOF_PY'
 import datetime as dt, json, os, re, sys
 mins, src, now = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 kinds = set(sys.argv[4].split("|"))
+srcs = [src] + sys.argv[5:]
 now = dt.datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") if now else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
 cut = (now - dt.timedelta(minutes=mins)).strftime("%Y%m%dT%H%M%SZ")
 files = [src] if os.path.isfile(src) else []
-for sub in ("inbox", "archive") if not files else ():
-    d = os.path.join(src, sub)
+for d in [os.path.join(s, sub) for s in srcs for sub in ("inbox", "archive")] if not files else ():
     try:
         files += [os.path.join(d, n) for n in os.listdir(d) if n.endswith(".json") and n[:16] >= cut]
     except OSError:
@@ -461,7 +465,11 @@ for f in files:
     frm = str(m.get("from", ""))
     if who and frm.split("@")[0] == who.group(1) and "\t" not in line:
         rows.append((str(m.get("ts", "")), str(m.get("msg_id", "")), str(m.get("task_id", "")), frm, line))
+done = set()
 for r in sorted(set(rows)):
+    if r[1] in done:
+        continue
+    done.add(r[1])
     if re.fullmatch(r"[0-9a-f-]{8,36}", r[1]) and re.fullmatch(r"[A-Za-z0-9._-]+", r[2]):
         ts = r[0] if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", r[0]) else "-"
         print("\t".join((r[1], r[2], r[3], ts, r[4])))
@@ -919,27 +927,31 @@ _spl_review_go_is_seat() {
 
 # _spl_review_go_pair_fail <holder> <reviewer> <its brief> <sha>: in a
 # two-seat review (SPL-8408: the brief has a `Review-Half: CODE|TESTS` line)
-# the OTHER reviewers whose newest R7 line for <sha> in the holder's spool
-# (inbox/, archive/; sent by the reviewer it names, as _spl_review_go_scan
+# the OTHER reviewers whose newest R7 line for <sha> in any dispatch seat's
+# spool (_spl_review_go_vseats, SPL-8971: the lease moves; inbox/, archive/,
+# each msg_id once; sent by the reviewer it names, as _spl_review_go_scan
 # reads it) is a FAIL, as <id>@<box>, space-separated. Nothing for a one-seat
 # review, an unreadable brief (a seat of another box) or no such FAIL.
 _spl_review_go_pair_fail() {
   [[ -n "$3" && -r "$3" ]] && grep -qE '^Review-Half: *(CODE|TESTS)\b' "$3" || return 0
-  find "$SPOOL_ROOT/$1/inbox" "$SPOOL_ROOT/$1/archive" -maxdepth 1 -name '*.json' -print0 2>/dev/null |
+  local s dirs=()
+  while IFS= read -r s; do dirs+=("$SPOOL_ROOT/$s/inbox" "$SPOOL_ROOT/$s/archive"); done < <(_spl_review_go_vseats "$1")
+  find "${dirs[@]}" -maxdepth 1 -name '*.json' -print0 2>/dev/null |
     xargs -0 -r grep -lF -- "$4" 2>/dev/null |
     python3 -c '
 import json, re, sys
 me, sha = sys.argv[1], sys.argv[2]
 RX = re.compile(r"^review: ([acgmq]-[0-9]{3,})@(\S+) [a-z]+ (PASS|FAIL) " + sha + " ")
-new = {}
+new, seen = {}, set()
 for f in sys.stdin.read().split("\n"):
     try:
         with open(f) as fh:
             m = json.load(fh)
     except (OSError, ValueError):
         continue
-    if not isinstance(m, dict):
+    if not isinstance(m, dict) or str(m.get("msg_id", f)) in seen:
         continue
+    seen.add(str(m.get("msg_id", f)))
     for l in str(m.get("body", "")).split("\n"):
         r = RX.match(l.strip())
         if r and r.group(1) != me and str(m.get("from", "")).split("@")[0] == r.group(1):
@@ -1032,7 +1044,8 @@ _spl_review_go_pin_lib() {
 # when the seat placed under <slug> is gone: every identity record titled
 # <slug> is a retired one (agents/retired/<id>.<spawned>.json, written by
 # agent-id-retire.sh), none is live (agents/<id>.json), and none of those ids
-# sent the holder (inbox/, archive/) a review line for <sha>. A seat not yet
+# sent a dispatch seat (_spl_review_go_vseats, SPL-8971: the holder of that
+# moment; inbox/, archive/) a review line for <sha>. A seat not yet
 # spawned (no record), live, or whose PASS or FAIL is in the spool: rc 1;
 # a seat with no record and no lane branch is gone only when it was never
 # placed (_spl_review_go_never_placed, `unplaced: ...` on stdout, SPL-8024).
@@ -1046,9 +1059,10 @@ _spl_review_go_gone() {
   local gd rc
   gd="$(git -C "$(_spl_review_go_repo)" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
   _spl_review_go_pin_lib && spl_spawn_place_boxes_load
-  python3 - "$SPOOL_ROOT" "$1" "$2" "$3" "$gd" "${SPL_SPAWN_PLACE_BOXES[*]}" <<'EOF_PY'
+  python3 - "$SPOOL_ROOT" "$1" "$2" "$(_spl_review_go_vseats "$3")" "$gd" "${SPL_SPAWN_PLACE_BOXES[*]}" <<'EOF_PY'
 import calendar, glob, json, os, re, sys, time
-root, slug, sha, holder, gd = sys.argv[1:6]
+root, slug, sha, seats, gd = sys.argv[1:6]
+seats = seats.split()
 boxes = sys.argv[6].split()
 ID = r"[acgmq]-[0-9]{3,}"
 def recs(pat):
@@ -1102,8 +1116,8 @@ gone = ids(os.path.join("retired", "*.json")) | {r["id"] for f, r in recs(os.pat
 if not gone:
     sys.exit(1 if br else 2)
 line = re.compile(r"review: (?:%s)@\S+ [a-z]+ [A-Z]+ %s" % ("|".join(map(re.escape, sorted(gone))), sha))
-for sub in ("inbox", "archive"):
-    for f in glob.glob(os.path.join(root, holder, sub, "*.json")):
+for sub in [os.path.join(s, x) for s in seats for x in ("inbox", "archive")]:
+    for f in glob.glob(os.path.join(root, sub, "*.json")):
         try:
             with open(f) as fh:
                 txt = fh.read()

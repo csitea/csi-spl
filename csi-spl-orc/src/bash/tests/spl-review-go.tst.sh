@@ -441,6 +441,14 @@
 #        another vendor (g-003) and a LEASE_MASTER c-004 -> GO; controls
 #        the note only in a non-dispatch agent's spool (c-513), no note at
 #        all, a forged sender in the old holder's archive -> held rc 6
+#    66. the R7 verdict went to the previous lease holder (SPL-8971): the
+#        verdict scan, the pair FAIL and the gone check read every dispatch
+#        seat's spool (as case 65 reads the note). RED CONTROL a PASS only in
+#        the archive of LEASE_MASTER c-003 -> the cron tick GOes, a copy in
+#        both seats -> one GO; the other split seat's FAIL only in c-003's
+#        archive -> rc 10, no GO; a retired sibling's FAIL only there -> rc
+#        10. Controls: each only in a non-dispatch agent's spool (c-513) ->
+#        not read (no GO, GO, GO)
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -3508,6 +3516,47 @@ run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "65. control: no review-ve
 reset; seats; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M)
 vnote_at c-003 20261028T120100Z c-513@boxb $M ok
 run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "65. control: a forged note (c-513@boxb) in the previous holder's archive -> held rc 6" $? 6 "no review-verified note"
+
+# --- 66. the R7 verdict went to the previous dispatch lease holder (SPL-8971) ------------------------------------
+# A reviewer sends its verdict to the holder of the moment; the lease then moves (c-002 <-> c-003 on sat
+# about every 30 min; a-991's SPL-8992 verdict went to c-002 while c-003 held it, c-001 msg 3b14808f).
+# The verdict scan, the other split seat's FAIL and the gone check read every dispatch seat, as case 65.
+# to66 <seat> <path>: the message moved from the holder's spool to <seat>'s archive/
+to66() { mkdir -p "$S/$1/archive" && mv "$2" "$S/$1/archive/"; }
+reset; seats
+to66 c-003 "$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 66000000-0000-4000-8000-000000000001)"
+run; goed "66. RED CONTROL: the PASS only in the previous holder's archive (LEASE_MASTER c-003): the cron tick" $? 66000000-0000-4000-8000-000000000001
+reset; seats
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 66000000-0000-4000-8000-000000000002 result archive)
+mkdir -p "$S/c-003/archive" && cp "$f" "$S/c-003/archive/"
+run; goed "66. the same PASS in both seats' archives (one msg id)" $? 66000000-0000-4000-8000-000000000002
+reset; seats
+to66 c-513 "$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 66000000-0000-4000-8000-000000000003)"
+run; rc=$?
+(( rc == 0 && $(gos) == 0 )) && [[ ! -s "$LOG" ]] && pass "66. control: the PASS only in a non-dispatch agent's archive (c-513) -> not read, no GO" ||
+  fail "66. c-513 PASS rc=$rc gos=$(gos) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"
+for c in "c-003|10|RED CONTROL: the other split seat's FAIL only in the previous holder's archive -> rc 10, no GO" \
+         "c-513|0|control: that FAIL only in a non-dispatch agent's archive (c-513) -> not read, GO"; do
+  IFS='|' read -r seat want what <<<"$c"
+  reset; seats; half g-111 TESTS c002-x-code-r7; paired 66000000-0000-4000-8000-0000000000f2
+  other 20261028T115000Z FAIL 66000000-0000-4000-8000-0000000000f1
+  to66 "$seat" "$(grep -l 66000000-0000-4000-8000-0000000000f1 "$S"/c-002/archive/*.json)"
+  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 66000000-0000-4000-8000-000000000004)
+  run REVIEW_GO_MSG="$f"; rc=$?
+  if (( rc == want )) && { (( want == 0 )) && [[ $(gos) == 1 ]] || { [[ $(gos) == 0 ]] && grep -q 'FAIL from a-333@boxb on this sha' "$T/s/sent.log"; }; }; then
+    pass "66. $what"
+  else fail "66. pair $seat rc=$rc (want $want) gos=$(gos) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"; fi
+done
+for c in "c-003|10|RED CONTROL: a retired sibling's FAIL only in the previous holder's archive -> the seat is not gone, rc 10" \
+         "c-513|0|control: that FAIL only in a non-dispatch agent's archive (c-513) -> the seat is gone, GO"; do
+  IFS='|' read -r seat want what <<<"$c"
+  reset17; seats
+  to66 "$seat" "$(msg 20261028T115800Z m-874@boxa "$(line m-874 mistral FAIL)" 66000000-0000-4000-8000-000000000011 result archive)"
+  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 66000000-0000-4000-8000-000000000005)
+  run REVIEW_GO_MSG="$f"; rc=$?
+  (( rc == want && $(gos) == (want == 0 ? 1 : 0) )) && pass "66. $what" ||
+    fail "66. gone $seat rc=$rc (want $want) gos=$(gos) out=$(tail -3 "$T/out")"
+done
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

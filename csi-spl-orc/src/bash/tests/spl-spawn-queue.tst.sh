@@ -2112,6 +2112,43 @@ p42c pr42c-code grok c-877 LAUNCH_HOLD_VENDORS=grok
   fail "42c.6 control: $(st42c) | launches: $(lv42c) | $out"
 jq '(.[] | select(.state == "queued")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 
+# 42e. SPL-8960: the placer records a claude review seat of a claude author
+# that the precedence fell through to (every earlier step out), the record
+# review-go reads before it holds a same-vendor pair rc 2. One row in
+# <spool>/dispatch/review-fallthrough.tsv:
+#   1. a code_review seat, grok and agy held -> claude: a row naming the seat,
+#      the slug, the author and both outs
+#   2. a secret-class (Kind: orchestration) seat, grok held -> claude: a row,
+#      agy named as no step on secret-class work (the SPL-8884 case)
+#   CONTROL 3: the same claude author placed as claude, every step in -> no row
+#   CONTROL 4: an agy author, grok held -> claude: no row (no claude author)
+# RED on origin/master a7aa33766e: 1 and 2 write no row (no record exists).
+FT42e="$T/pc/spool/dispatch/review-fallthrough.tsv"
+printf '# Lane brief: the R7 reviewer of c-881\nKind: orchestration\nAuthor: c-881@box-desk\nReview only.\n%s\n' "$ES" >"$T/briefs/pr42e-c881-reviewer.md"
+rm -f "$FT42e"
+p42c pr42c-c861-reviewer grok c-882 LAUNCH_HOLD_VENDORS="grok agy"
+[[ "$(st42c)" == "done placed: c-882@box-desk" && "$(lv42c)" == "grok agy claude" ]] &&
+  grep -qP "^[0-9T:-]+Z\tc-882@box-desk\tpr42c-c861-reviewer\tc-861\tagy out: the launcher's answer; grok out: the launcher's answer$" "$FT42e" 2>/dev/null &&
+  grep -q "review seat c-882@box-desk (pr42c-c861-reviewer) launched as claude on its claude author c-861: every earlier step .*(SPL-8960)" <<<"$out" &&
+  pass "42e.1 grok and agy held, claude on a claude author: the fall-through is recorded for review-go" ||
+  fail "42e.1 placed: $(st42c) | launches: $(lv42c) | tsv: $(cat "$FT42e" 2>/dev/null) | $out"
+rm -f "$FT42e"
+p42c pr42e-c881-reviewer grok c-883 LAUNCH_HOLD_VENDORS=grok
+[[ "$(st42c)" == "done placed: c-883@box-desk" && "$(lv42c)" == "grok claude" ]] &&
+  grep -qP "^[0-9T:-]+Z\tc-883@box-desk\tpr42e-c881-reviewer\tc-881\tagy is no step on secret-class work; grok out: the launcher's answer$" "$FT42e" 2>/dev/null &&
+  pass "42e.2 a secret-class seat, grok held -> claude: recorded, agy named as no step on secret-class work" ||
+  fail "42e.2 placed: $(st42c) | launches: $(lv42c) | tsv: $(cat "$FT42e" 2>/dev/null) | $out"
+rm -f "$FT42e"
+p42c pr42c-c861-reviewer claude c-884
+[[ "$(st42c)" == "done placed: c-884@box-desk" && "$(lv42c)" == "claude" && ! -e "$FT42e" ]] &&
+  pass "42e.3 control: placed as claude with every earlier step in: no fall-through row" ||
+  fail "42e.3 control: placed: $(st42c) | launches: $(lv42c) | tsv: $(cat "$FT42e" 2>/dev/null)"
+p42c pr42c-a862-reviewer grok c-885 LAUNCH_HOLD_VENDORS=grok
+[[ "$(st42c)" == "done placed: c-885@box-desk" && "$(lv42c)" == "grok claude" && ! -e "$FT42e" ]] &&
+  pass "42e.4 control: an agy author, grok held -> claude: no row (no claude author)" ||
+  fail "42e.4 control: placed: $(st42c) | launches: $(lv42c) | tsv: $(cat "$FT42e" 2>/dev/null)"
+jq '(.[] | select(.state == "queued")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+
 # 42d. SPL-8301 R7 (c-293, W1 and W2 on 14e8ec28c). The vendor of a review seat
 # is judged on the box it launches on, before the pin and the agy box holds:
 #   1. grok pinned to sat, sat at grok's weekly mark -> agy on sat (W1)

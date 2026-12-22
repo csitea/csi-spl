@@ -154,14 +154,20 @@ eq "keyring locked: rc 4" 4 "$rc"; has "keyring locked: WAIT" "WAIT    cr-lock-c
 eq "keyring locked: not started" "$n" "$(launches)"
 # a re-seal that crashed (1), saw the browser run (2), could not read a store
 # (3) or lacks a python module (6): FAIL, never a basic start that deletes the
-# rows (R7 W1 on b984ab332f); the sign-ins stay on disk
+# rows (R7 W1 on b984ab332f); the sign-ins stay on disk. One profile per rc,
+# so a start in one round cannot make the next round's profile UP (R7 N3 on
+# f7a5cf11f8)
 for m in 1 2 3 6; do
+  _cookies "cr-rc$m-c-003" v11
+  printf 'cr-rc%s-c-003 938%s headless\n' "$m" "$m" > "$MCP_BOT_PROFILES"
   echo "$m" > "$T_TMP/mig.rc"; n=$(launches)
   out=$(run DRY_RUN=0); rc=$?
-  eq "re-seal rc $m: rc 1" 1 "$rc"; has "re-seal rc $m: FAIL" "FAIL    cr-lock-c-003: the re-seal failed (rc $m)" "$out"
+  eq "re-seal rc $m: rc 1" 1 "$rc"; has "re-seal rc $m: FAIL" "FAIL    cr-rc$m-c-003: the re-seal failed (rc $m)" "$out"
   eq "re-seal rc $m: not started" "$n" "$(launches)"
-  eq "re-seal rc $m: its v11 rows kept" libsecret "$(python3 "$T_SCRIPTS/cookie-store.py" "$MCP_BOT_HOME/cr-lock-c-003")"
+  eq "re-seal rc $m: no browser holds it" "" "$(readlink "$MCP_BOT_HOME/cr-rc$m-c-003/SingletonLock" 2>/dev/null)"
+  eq "re-seal rc $m: its v11 rows kept" libsecret "$(python3 "$T_SCRIPTS/cookie-store.py" "$MCP_BOT_HOME/cr-rc$m-c-003")"
 done
+printf 'cr-lock-c-003 9363 headless\n' > "$MCP_BOT_PROFILES"
 # only a row that did not unseal with the keyring's key (5) is the owner's
 # "sign in once more" (poll 592e7bbb answer A): started basic anyway
 echo 5 > "$T_TMP/mig.rc"

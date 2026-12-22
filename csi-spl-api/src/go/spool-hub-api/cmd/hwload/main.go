@@ -9,7 +9,9 @@
 // -n > 1 it takes n readings -every apart and smooths them with the
 // governor's EMA (alpha 0.3), so the action carries the hysteresis. It only
 // reads /proc and /sys/fs/cgroup. Exit 0 with a line, 1 when a source cannot
-// be read, 2 on a bad flag.
+// be read, 2 on a bad flag. -psi-mem-max and -psi-cpu-max set the governor's
+// PSI override marks (default 5 and 15, spec 122 section 15.2); spawn
+// admission passes the cnf's (env.box.hwload, section 15.6).
 package main
 
 import (
@@ -40,11 +42,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	n := fl.Int("n", 1, "readings to take, one JSON line each")
 	every := fl.Duration("every", sysload.DefaultConfig().Interval, "time between readings when -n > 1")
 	window := fl.Duration("window", sysload.MinWindow, "time between the two samples of one reading (at least 1s)")
+	cfg := sysload.DefaultConfig()
+	fl.Float64Var(&cfg.PSIMemMax, "psi-mem-max", cfg.PSIMemMax, "memory PSI some avg10 over this: THROTTLE at once")
+	fl.Float64Var(&cfg.PSICPUMax, "psi-cpu-max", cfg.PSICPUMax, "cpu PSI some avg10 over this: THROTTLE at once")
 	if err := fl.Parse(args); err != nil {
 		return 2
 	}
-	if *n < 1 || fl.NArg() > 0 {
-		_, _ = fmt.Fprintln(stderr, "hwload: -n must be >= 1 and no arguments are taken")
+	if *n < 1 || fl.NArg() > 0 || cfg.PSIMemMax < 0 || cfg.PSICPUMax < 0 {
+		_, _ = fmt.Fprintln(stderr, "hwload: -n must be >= 1, -psi-mem-max and -psi-cpu-max >= 0, and no arguments are taken")
 		return 2
 	}
 	c, err := newCollector(sysload.Paths{Proc: *proc, CgroupRoot: *cgRoot, Cgroup: *cg})
@@ -55,7 +60,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if *window < sysload.MinWindow {
 		*window = sysload.MinWindow
 	}
-	cfg := sysload.DefaultConfig()
 	cfg.Interval = *every
 	p := plan{n: *n, window: *window, pause: *every - *window}
 	if err := readings(ctx, c, sysload.NewGovernor(cfg), p, stdout); err != nil {

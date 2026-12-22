@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Build the spool binary (spec 002). Offline-friendly: uses the module cache.
 # Usage: bash csi-spl-api/src/bash/build.sh [output-path]
+# SPOOL_BUILD_PKG=./cmd/hwload builds that command of the module the same way
+# (spec 122 section 15.6: spl_host_hwload installs it next to the spool binary).
 set -euo pipefail
 
 # The caller's proxy settings, for the warm-up below only (unset stays unset).
@@ -12,7 +14,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/use-go-toolchain.sh"
 spl_export_go_path
 MOD="$HERE/../go/spool-hub-api"
-OUT="${1:-$MOD/bin/spool}"
+PKG="${SPOOL_BUILD_PKG:-./cmd/spool}"
+[[ "$PKG" =~ ^\./cmd/[a-z][a-z0-9-]*$ ]] || { echo "FATAL build.sh: SPOOL_BUILD_PKG must be ./cmd/<name>, got '$PKG'" >&2; exit 2; }
+OUT="${1:-$MOD/bin/${PKG##*/}}"
 
 # SPL-1866: after a go.mod / go.sum bump, the box that did not build it has a
 # cache without the new modules, and the offline build below failed with
@@ -46,5 +50,5 @@ mkdir -p "$(dirname "$OUT")"
 # function names and lines (pclntab). NOT -trimpath: it keeps -ldflags out of
 # the build info, where spl_host_spool_bin_rev reads main.commit to decide
 # whether a host binary is current.
-( cd "$MOD" && go build -ldflags "-s -w -X main.version=$VERSION -X main.commit=$COMMIT -X main.builtAt=$BUILT_AT" -o "$OUT" ./cmd/spool )
+( cd "$MOD" && go build -ldflags "-s -w -X main.version=$VERSION -X main.commit=$COMMIT -X main.builtAt=$BUILT_AT" -o "$OUT" "$PKG" )
 echo "built $OUT ($VERSION, $COMMIT, $BUILT_AT)"

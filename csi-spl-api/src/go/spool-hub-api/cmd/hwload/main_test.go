@@ -125,7 +125,7 @@ func TestHwloadSeriesSmoothed(t *testing.T) {
 }
 
 func TestHwloadBadFlags(t *testing.T) {
-	for _, args := range [][]string{{"-n", "0"}, {"-bogus"}, {"extra"}} {
+	for _, args := range [][]string{{"-n", "0"}, {"-bogus"}, {"extra"}, {"-psi-mem-max", "-1"}, {"-psi-cpu-max", "x"}} {
 		var out, errb bytes.Buffer
 		if code := run(context.Background(), args, &out, &errb); code != 2 {
 			t.Errorf("%v: exit %d, want 2", args, code)
@@ -145,5 +145,30 @@ func TestHwloadUnreadableSource(t *testing.T) {
 	code = run(context.Background(), []string{"-proc", proc, "-cgroup-root", cg}, &out, &errb)
 	if code != 1 || !strings.Contains(errb.String(), "did not advance") {
 		t.Fatalf("exit %d stderr %q, want 1 and did-not-advance", code, errb.String())
+	}
+}
+
+// -psi-cpu-max: the same reading (psi cpu 1.24, cpu 30, ram 68.1) is SCALE_UP
+// under the default marks and THROTTLE at 86 once a mark is under its PSI
+// (spawn admission passes the cnf's marks, spec 122 section 15.6).
+func TestHwloadPSIMarksFromFlags(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{nil, `"hw_load_pct":68.1,"cpu_pct":30,"ram_pct":68.1,"psi_cpu_avg10":1.2,"psi_mem_avg10":0,"action":"SCALE_UP"`},
+		{[]string{"-psi-cpu-max", "1"}, `"hw_load_pct":86,"cpu_pct":30,"ram_pct":68.1,"psi_cpu_avg10":1.2,"psi_mem_avg10":0,"action":"THROTTLE"`},
+		{[]string{"-psi-mem-max", "5", "-psi-cpu-max", "15"}, `"action":"SCALE_UP"`},
+	} {
+		proc, cg, stat := tree(t)
+		fakeClock(t, stat, 30)
+		var out, errb bytes.Buffer
+		args := append([]string{"-proc", proc, "-cgroup-root", cg}, c.args...)
+		if code := run(context.Background(), args, &out, &errb); code != 0 {
+			t.Fatalf("%v: exit %d, stderr %s", c.args, code, errb.String())
+		}
+		if !strings.Contains(out.String(), c.want) {
+			t.Errorf("%v: got %s, want %s", c.args, out.String(), c.want)
+		}
 	}
 }

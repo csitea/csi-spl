@@ -26,6 +26,13 @@
 #   8. while it runs the tree holds its busy marker (SPL-8458, csi-spl-iac
 #      lib/bash/funcs/tree-busy.func.sh: "<pid> <start> review-ready
 #      self-check", the pid alive), read by the lane rebase tick; gone after
+#   9. another repo's tree (SPL-8961, a csi-web lane): a clean csi-web-wui
+#      checkout with a change and no csi-spl-iac -> rc 2, no gate call, one
+#      line naming the repo and the gate to run instead (csi-web-utl
+#      do_check_pre_push_lint). RED CONTROL (old: rc 2 "the gate in <tree>
+#      has no PRE_PUSH_REF=review ... rebase onto a master that has it");
+#      the same holds with a REVIEW_READY_GATE set (it would cd into a
+#      csi-spl-iac that is not there)
 #  RED on master: the action does not exist (every case fails).
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -179,6 +186,19 @@ busy="$(cat "$T/calls.busy" 2>/dev/null)"
   && pass "8. while it runs, the tree holds its live review-ready busy marker" || fail "8. rc=$rc busy='$busy' out=$out"
 left="$(find "$(git -C "$R" rev-parse --absolute-git-dir)/spl-busy" -type f 2>/dev/null)"
 [[ -z "$left" ]] && pass "8. ... and no marker is left after it" || fail "8. left: $left"
+
+# 9. another repo's tree (a csi-web lane)
+W="$T/csi-web/csi-web-wui"; mkdir -p "$W/src" "$T/csi-web/csi-web-utl"
+gw() { git -C "$W" -c user.name=t -c user.email=t@example.com "$@"; }
+git -C "$W" init -q -b master; git -C "$W" remote add origin "https://example.com/org/csi-web-wui.git"
+echo a >"$W/src/a.js"; gw add -A; gw commit -qm base; gw checkout -qb lane; echo b >"$W/src/a.js"; gw commit -qam lane
+for gate in "" "$GATE"; do
+  run "$gate" REVIEW_READY_TREE="$W"
+  [[ $rc == 2 && ! -s "$T/calls" && "$out" == *"FATAL review-ready: $W is repo csi-web-wui, not csi-spl (no csi-spl-iac)"* \
+     && "$out" == *"cd $T/csi-web/csi-web-utl && ./run -a do_check_pre_push_lint"* && "$out" != *PRE_PUSH_REF* && "$(grep -c . <<<"$out")" == 1 ]] \
+    && pass "9. RED CONTROL: a csi-web tree (gate '${gate:-default}') is refused, rc 2, one line naming the repo and its own gate" \
+    || fail "9. csi-web gate='$gate': rc=$rc out=$out"
+done
 
 echo
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }

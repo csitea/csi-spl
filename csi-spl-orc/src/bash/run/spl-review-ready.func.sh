@@ -46,8 +46,12 @@
 # @description While it runs the tree is marked busy (csi-spl-iac
 # @description lib/bash/funcs/tree-busy.func.sh, SPL-8458): the lane rebase
 # @description tick never moves the tree under the self-check.
-# @description Exit: 0 PASS, 1 FAIL, 2 not run (dirty tree, unknown base, no
-# @description change, a gate with no review ref).
+# @description Another repo's tree (no csi-spl-iac, e.g. a csi-web lane,
+# @description SPL-8961) is refused, rc 2, with one line naming the repo and the
+# @description gate to run there instead (`<app>-utl`'s `./run -a
+# @description do_check_pre_push_lint`); its READY carries that gate's result.
+# @description Exit: 0 PASS, 1 FAIL, 2 not run (another repo's tree, dirty
+# @description tree, unknown base, no change, a gate with no review ref).
 # @param REVIEW_READY_TREE (optional) - the lane checkout, default $APP_PATH
 # @param REVIEW_READY_BASE (optional) - the diff base, default origin/master
 # @param REVIEW_READY_BRIEF (optional) - the lane brief for the C4 list, default $SPOOL_ROOT/$AGENT_ID/lifetime/brief.md
@@ -116,6 +120,7 @@ _spl_review_ready_pre() {
   local tree="$1" base="$2"
   git -C "$tree" rev-parse --git-dir >/dev/null 2>&1 \
     || { do_log "FATAL review-ready: $tree is not a git checkout"; return 2; }
+  [[ -d "$tree/csi-spl-iac" ]] || { _spl_review_ready_other_repo "$tree"; return 2; }
   [[ -z "$(git -C "$tree" status --porcelain 2>/dev/null)" ]] \
     || { do_log "FATAL review-ready: $tree has uncommitted changes: commit them, the review is of a sha"; return 2; }
   git -C "$tree" rev-parse -q --verify "$base^{commit}" >/dev/null 2>&1 \
@@ -125,6 +130,19 @@ _spl_review_ready_pre() {
   [[ -n "${REVIEW_READY_GATE:-}" ]] && return 0
   grep -q 'PRE_PUSH_REVIEW_PARTS' "$tree/csi-spl-iac/src/bash/run/check-pre-push.func.sh" 2>/dev/null \
     || { do_log "FATAL review-ready: the gate in $tree has no PRE_PUSH_REF=review (spec 206 R01, SPL-7810): rebase onto a master that has it"; return 2; }
+}
+
+# _spl_review_ready_other_repo <tree>: the one refusal line for a tree that is
+# no csi-spl checkout (SPL-8961: a csi-web lane got rc 2 "the gate has no
+# PRE_PUSH_REF=review", which sent it to rebase): the repo, by its origin
+# name, and the gate it runs instead, in its sibling <app>-utl.
+_spl_review_ready_other_repo() {
+  local top repo app
+  top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)"; top="${top:-$1}"
+  repo="$(git -C "$1" remote get-url origin 2>/dev/null)"; repo="${repo##*/}"; repo="${repo%.git}"
+  repo="${repo:-$(basename "$top")}"
+  app="$repo"; [[ "$app" =~ ^(.+)-[a-z]{3}$ ]] && app="${BASH_REMATCH[1]}"
+  do_log "FATAL review-ready: $1 is repo $repo, not csi-spl (no csi-spl-iac): this self-check runs only the csi-spl gate; run $repo's own gate instead, cd $(dirname "$top")/$app-utl && ./run -a do_check_pre_push_lint, and put its result in READY"
 }
 
 # _spl_review_ready_gate <tree> <base> <tier> <parts|all> <log> [fix]: one gate run

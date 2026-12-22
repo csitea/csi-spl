@@ -170,6 +170,11 @@ issues). The analysis section 2: 32 of 196 keys needed 2+ review seats
 4. prints one `self-check: <sha> PASS|FAIL ran: ... | log: ...` line the lane
    puts in its ready-for-review result, so the reviewer sees what already ran.
 
+It checks a csi-spl tree only. Another repo's tree (no `csi-spl-iac`, e.g. a
+csi-web lane, SPL-8961) is refused, rc 2, with one line naming the repo and
+the gate to run there instead (`<app>-utl`'s `./run -a do_check_pre_push_lint`);
+that lane's READY carries that gate's result in place of a `self-check:` line.
+
 **Keeps.** The reviewer still runs (S1); F6 adds no waiver. S6: the action
 ships with a red control (a planted hygiene literal and a planted orc test
 red, each FAIL, then PASS).

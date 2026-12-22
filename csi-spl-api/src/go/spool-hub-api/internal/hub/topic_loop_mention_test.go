@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/csitea/csi-spl/spool-hub-api/internal/action"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/hub"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
@@ -19,6 +21,30 @@ import (
 // TestTopicLoopTimerFireGoesToMentionedAgentOnItsBox fails: the prompt goes
 // to CLE-07@box-a.
 
+// SPL-8980 (spec 187 section 14.1 step 2): a topic that has its own seat (a
+// non-role agent, the deb owner seats c-187 / c-361 on prd) keeps its fire;
+// the prompt's "report to the @c-001@<box>" names whom that seat reports to.
+// The prd case: from 2026-12-21 14:06Z every 120-min fire of t1 fe1786b9 and
+// db3b180a went to c-001@<box>, none to its deb seat.
+//
+// RED CONTROL: in loopTarget, drop ownSeats(agents) from the candidates and
+// TestTopicLoopTimerFireStaysWithTopicSeat fails: the prompt goes to
+// c-001@box-b.
+
+// roleTopic makes the rig's topic one that only role seat c-002@box-r has
+// posted in (the SPL-8814 prd topics: only dispatchers spoke there).
+func (r *loopRig) roleTopic(t *testing.T) {
+	t.Helper()
+	b := r.e.box(r.tid, "box-r", "c-002")
+	r.e.pin(r.tid, b)
+	res, err := action.SendCtx(context.Background(), b.cfg, action.SendArgs{
+		From: "c-002", To: "HUM-1", Kind: "note", Body: "the card is posted", ToBox: hub.WUIBox, Hub: b.c})
+	if err != nil {
+		t.Fatalf("role seat send: %v", err)
+	}
+	r.task = res.TaskID
+}
+
 // loopTickDue makes loop due and runs one tick; it fails unless 1 is claimed.
 func loopTickDue(t *testing.T, r *loopRig, loop string) store.Message {
 	t.Helper()
@@ -31,6 +57,7 @@ func loopTickDue(t *testing.T, r *loopRig, loop string) store.Message {
 
 func TestTopicLoopTimerFireGoesToMentionedAgentOnItsBox(t *testing.T) {
 	r := newLoopRig(t)
+	r.roleTopic(t)
 	// c-001 is announced on two boxes: only the @box of the mention picks one.
 	for _, id := range []string{"box-b", "box-c"} {
 		r.e.pin(r.tid, r.e.box(r.tid, id, "c-001"))
@@ -51,5 +78,16 @@ func TestTopicLoopTimerFireUnknownMentionFallsBackToTopicAgent(t *testing.T) {
 	p := loopTickDue(t, r, loop)
 	if p.ToID != "CLE-07" || p.ToBox != "box-a" {
 		t.Fatalf("timer fire went to %s@%s, want the topic's agent CLE-07@box-a", p.ToID, p.ToBox)
+	}
+}
+
+func TestTopicLoopTimerFireStaysWithTopicSeat(t *testing.T) {
+	r := newLoopRig(t)
+	r.e.pin(r.tid, r.e.box(r.tid, "box-b", "c-001"))
+	loop := r.addLoop(t, map[string]any{"prompt": "what are the top 3 actions - report to the @c-001@box-b.",
+		"triggers": []string{store.LoopEveryHour}})
+	p := loopTickDue(t, r, loop)
+	if p.ToID != "CLE-07" || p.ToBox != "box-a" {
+		t.Fatalf("timer fire went to %s@%s, want the topic's own seat CLE-07@box-a", p.ToID, p.ToBox)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/csitea/csi-spl/spool-hub-api/internal/agentid"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/msg"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/uid"
@@ -451,15 +452,17 @@ func (s *Server) loopSend(ctx context.Context, ls store.TopicLoopStore, l store.
 }
 
 // loopTarget is the agent the prompt goes to, its box and the box-wui pin
-// (4.3 steps 1 and 4): the agent the event names, else the first agent the
-// prompt @-mentions that the checks pass (spec 187 section 14.1), else the
-// topic's newest agent announced now. The checks are a dispatch's, with the
+// (4.3 steps 1 and 4): the agent the event names, else the topic's own seat
+// (its newest non-role agent, SPL-8980), else the first agent the prompt
+// @-mentions that the checks pass (spec 187 section 14.1), else the topic's
+// newest agent announced now. The checks are a dispatch's, with the
 // loop's author as the commanding member (box locks, channel pins,
 // announced, pinned).
 func (s *Server) loopTarget(ctx context.Context, l store.TopicLoop, ev loopEvent, envs [][]byte) (wuiSigning, bool) {
 	from := s.loopFrom(l)
 	c := &wuiConn{tenant: l.TenantID, from: from, member: l.SetBy}
-	cands := append(loopPromptAgents(l.Prompt), topicAgents(envs)...) // SPL-8814: the prompt's @mention first
+	agents := topicAgents(envs)
+	cands := append(append(ownSeats(agents), loopPromptAgents(l.Prompt)...), agents...) // SPL-8980, SPL-8814
 	if ev.agent != "" {
 		cands = [][2]string{{ev.agent, ev.box}}
 	}
@@ -474,6 +477,20 @@ func (s *Server) loopTarget(ctx context.Context, l store.TopicLoop, ev loopEvent
 		}
 	}
 	return wuiSigning{}, false
+}
+
+// ownSeats are the topic's agents that hold no role seat (001-003), newest
+// first: the seat that works the topic, such as an owner seat on its box.
+// Its "report to the @c-001@<box>" prompt names whom it reports to, not who
+// works it (spec 187 section 14.1 step 2, SPL-8980).
+func ownSeats(agents [][2]string) [][2]string {
+	var out [][2]string
+	for _, p := range agents {
+		if !agentid.IsRoleSeat(p[0]) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // loopPromptAgents are the agents prompt @-mentions, each with the box its

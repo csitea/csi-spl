@@ -160,7 +160,8 @@ dispatch-tick.tst.sh 11
 dns-ops.tst.sh 5
 docker-init-scripts.tst.sh 0
 docker-pull-mirror.tst.sh 0
-doctree-export-md.tst.sh 234
+doctree-export-md-fidelity.tst.sh 100
+doctree-export-md.tst.sh 120
 doctree-export-private-repo.tst.sh 1
 doctree-export-tenant-allow.tst.sh 1
 doctree-move-node-verb.tst.sh 2
@@ -476,7 +477,8 @@ spl-lane-handover.tst.sh 13
 spl-lane-handover-wip.tst.sh 10
 spl-lane-issue.tst.sh 130
 spl-lane-lifecycle-actions.tst.sh 34
-spl-lane-mix.tst.sh 324
+spl-lane-mix-rules.tst.sh 96
+spl-lane-mix.tst.sh 124
 spl-lease-rank.tst.sh 1
 spl-local-hub-backup.tst.sh 16
 spl-local-hub-harden.tst.sh 5

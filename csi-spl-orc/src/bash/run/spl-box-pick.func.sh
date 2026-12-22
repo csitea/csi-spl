@@ -243,7 +243,8 @@ do_spl_box_pick() {
 # ("role ", "seat ", "Seat brief:"), done rows and rows aged >= LANE_RECENT_S.
 # BOX_PICK_REVIEW_SEAT=1 bypasses the cap. Only the lanes that build count
 # (spec 206 F4, row R14a): a row whose phase (rdb 0374) is wait-review,
-# wait-go or wait-land waits and gives its place back; no phase reads build.
+# wait-go or wait-land waits and gives its place back; so does wait-gate (rdb
+# 0412, SPL-8958: its gate waits for a box slot); no phase reads build.
 # landed (rdb 0400, SPL-8319: its pushed sha is on master, it waits for its
 # ACCEPTED) gives it back too; so does any phase but build, in "now" as well.
 # BOX_PICK_COUNT_PHASE (build | all) overrides cnf env.box.lane_cap_counts

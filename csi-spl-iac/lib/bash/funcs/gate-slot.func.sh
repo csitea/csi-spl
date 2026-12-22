@@ -78,6 +78,19 @@
 # that points SPL_GATE_SLOT_DIR at its own dir still queues there. Guard:
 # tests/gate-slot-test-sandbox.tst.sh.
 #
+# The lane map shows the wait (SPL-8958): measured on one box 2026-12-22
+# 04:15Z (n=1, csi-spl-doc/specs/206-delivery-throughput/lane-phase-waits.md),
+# 4 lanes whose do_spl_review_ready had queued 7..52 min for a slot or the
+# orc-features lock read build on the fleet lane map. So a waiter that takes
+# a ticket writes its lane's phase wait-gate (_gs_phase wait: the agent is
+# SPOOL_AGENT_ID, else AGENT_ID; the replaced phase is saved in
+# phase-<agent>.prev in the slot dir), and when its gate starts (a slot, the
+# lock, or the cap) puts the saved phase back, only while the row still reads
+# wait-gate (_gs_phase back). The writer is orc's do_spl_lane_phase, bounded
+# by SPL_GATE_SLOT_PHASE_TIMEOUT (default 10 s), and never fails the gate.
+# Off: SPL_GATE_SLOT_PHASE=0, no agent id, or a test (_gs_in_test) without
+# its own writer (SPL_GATE_SLOT_PHASE_CMD): a test never writes a real lane.
+#
 # Callers: gate_slot_acquire <label>; ...; gate_slot_release. After the take
 # GATE_SLOT_WAITED holds the seconds spent waiting.
 
@@ -115,6 +128,41 @@ gate_slot_count() {
   ' "$cnf" 2>/dev/null)"
   [[ "$n" =~ ^[0-9]+$ ]] || n=2
   echo "$n"
+}
+
+# _gs_phase <wait|back> <dir>: the lane's phase while its gate waits (the
+# header's SPL-8958 paragraph). Always rc 0. wait writes wait-gate and saves
+# the replaced phase; back puts the saved one back while the row reads
+# wait-gate, and drops the file. A second waiter of the same lane finds the
+# row already wait-gate and saves nothing, so the first one's back restores
+# the phase from before the wait.
+_gs_phase() {
+  local agent="${SPOOL_AGENT_ID:-${AGENT_ID:-}}" f prev cmd="${SPL_GATE_SLOT_PHASE_CMD:-}" here rc=0
+  [[ "${SPL_GATE_SLOT_PHASE:-1}" == 0 ]] && return 0
+  [[ "$agent" =~ ^[a-z]-[0-9]{3,}$ ]] || return 0
+  if [[ -z "$cmd" ]]; then
+    _gs_in_test && return 0
+    here="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && cd ../../../.. && pwd)"
+    [[ -x "$here/csi-spl-orc/run" ]] || return 0
+    cmd="$here/csi-spl-orc/run -a do_spl_lane_phase"
+  fi
+  f="$2/phase-$agent.prev"
+  if [[ "$1" == wait ]]; then
+    # shellcheck disable=SC2086 # cmd is a command line: its words are meant
+    LANE_AGENT="$agent" LANE_PHASE=wait-gate LANE_PHASE_SAVE="$f" LANE_PHASE_IF="" \
+      LANE_TIMEOUT="${SPL_GATE_SLOT_PHASE_TIMEOUT:-10}" $cmd >/dev/null 2>&1 || rc=$?
+    [[ -s "$f" ]] && chmod 0666 "$f" 2>/dev/null
+    echo "gate-slot: lane $agent phase wait-gate (writer rc $rc)"
+    return 0
+  fi
+  [[ -s "$f" ]] || return 0
+  prev="$(head -1 "$f" 2>/dev/null)"; rm -f "$f"
+  [[ "$prev" =~ ^[a-z-]+$ && "$prev" != wait-gate ]] || return 0
+  # shellcheck disable=SC2086 # cmd is a command line: its words are meant
+  LANE_AGENT="$agent" LANE_PHASE="$prev" LANE_PHASE_IF=wait-gate LANE_PHASE_SAVE="" \
+    LANE_TIMEOUT="${SPL_GATE_SLOT_PHASE_TIMEOUT:-10}" $cmd >/dev/null 2>&1 || rc=$?
+  echo "gate-slot: lane $agent phase $prev again (writer rc $rc)"
+  return 0
 }
 
 _gs_bad() { echo "gate-slot: WARN $1 is '$2', not a whole number of slots -- ignored" >&2; }
@@ -468,7 +516,7 @@ _gs_poll() {  # <dir> <n>; reads the caller's land, reads and sets its tk, place
 gate_slot_acquire() {  # <label>
   GATE_SLOT_FD="" GATE_SLOT_FILE="" GATE_SLOT_WAITED=0
   local _GS_LABEL="${1:-gate}" n dir real g t t0="$SECONDS" said=-1 max tk="" place="0 0" land=0
-  local moved="${EPOCHREALTIME//[!0-9]/}" now best=-1 c line last=""
+  local moved="${EPOCHREALTIME//[!0-9]/}" now best=-1 c line last="" phased=""
   # a short pre-push part skipped its slot (SPL-7705): its own suite takes
   # none, and the marker ends here, so a run that suite starts queues again
   [[ "${SPL_GATE_SLOT_HELD:-}" == skip ]] && { unset SPL_GATE_SLOT_HELD; return 0; }
@@ -499,6 +547,7 @@ gate_slot_acquire() {  # <label>
       [[ -n "$tk" ]] && rm -f "$tk"
       exec {g}<&-
       GATE_SLOT_WAITED=$((SECONDS - t0))
+      [[ -n "$phased" ]] && _gs_phase back "$dir"
       if [[ "${SPL_GATE_SLOT_ON_MAX:-run}" == refuse ]]; then
         echo "gate-slot: REFUSED $_GS_LABEL waited ${GATE_SLOT_WAITED}s ($(( (now - moved) / 1000000 ))s without moving up) for one of $n gate slots (SPL_GATE_SLOT_WAIT_MAX) -- not run; re-run it when a slot is free. Holders:"
         _gs_holders "$dir" "$n"
@@ -510,6 +559,7 @@ gate_slot_acquire() {  # <label>
       return 0
     fi
     flock -u "$g"
+    [[ -n "$tk" && -z "$phased" ]] && { _gs_phase wait "$dir"; phased=1; }
     line="$(_gs_busy "$dir" "$n" "$land")"
     if (( said < 0 || SECONDS - said >= 60 )) || [[ "$line" != "$last" ]]; then
       echo "gate-slot: $line -- $_GS_LABEL waits ($((SECONDS - t0))s so far, place $((${place%% *} + 1)) of ${place##* } in line):"
@@ -518,6 +568,7 @@ gate_slot_acquire() {  # <label>
     sleep "${SPL_GATE_SLOT_POLL:-3}"
   done
   GATE_SLOT_WAITED=$((SECONDS - t0))
+  [[ -n "$phased" ]] && _gs_phase back "$dir"
   (( GATE_SLOT_WAITED > 0 )) && echo "gate-slot: $_GS_LABEL got ${GATE_SLOT_FILE##*/} after ${GATE_SLOT_WAITED}s"
   return 0
 }

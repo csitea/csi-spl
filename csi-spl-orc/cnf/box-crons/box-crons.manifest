@@ -43,7 +43,7 @@
 #
 # name              | schedule        | script                                                  | log                   | replaces | as | roles
 box-save-sessions   | * * * * *       | src/bash/features/box-sessions/scripts/save-sessions.sh | box-sessions/save.log | ysg-box-orc/src/bash/features/claude-sessions/scripts/claude-save-sessions.sh,src/bash/scripts/agent-save-sessions.sh
-box-sessions-boot   | @reboot         | src/bash/features/box-sessions/scripts/sessions-boot.sh | box-sessions/boot.log | ysg-box-orc/src/bash/features/claude-sessions/scripts/claude-sessions-boot.sh,src/bash/scripts/agent-tmux-boot.sh
+box-sessions-boot   | @reboot         | src/bash/features/box-sessions/scripts/sessions-boot.sh | box-sessions/boot.log | ysg-box-orc/src/bash/features/claude-sessions/scripts/claude-sessions-boot.sh,src/bash/scripts/agent-tmux-boot.sh | desk:any
 graft-index-refresh | */15 8-19 * * * | src/bash/features/graft/scripts/graft-cron.sh           | graft/cron.log        | ysg-box-orc/src/bash/features/graft/scripts/graft-cron.sh | | home
 graft-index-final   | 0 20 * * *      | src/bash/features/graft/scripts/graft-cron.sh           | graft/cron.log        | ysg-box-orc/src/bash/features/graft/scripts/graft-cron.sh | | home
 msg-unreadable      | 17 7 * * *      | src/bash/scripts/msg-unreadable-cron.sh                 | msg-unreadable/cron.log |

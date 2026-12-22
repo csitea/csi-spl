@@ -22,13 +22,16 @@
 #            started basic by do_spl_browser_profiles_relaunch with
 #            PROFILES_ONLY=<it> PROFILES_RESTART=1
 #   WAIT     the login keyring is locked or has no session bus
-#   SIGNIN   rows that did not re-seal: the owner signs in once more
+#   SIGNIN   rows that did not unseal with the keyring's key (rc 5): the
+#            owner signs in once more
+#   FAIL     any other re-seal failure (a crash, a store it cannot read, a
+#            missing python module): nothing re-sealed, run again once fixed
 # Counts and names only, never a cookie, a host or a key.
 #
 # Env: MCP_BOT_HOME (~/.local/mcp-bot), MCP_BOT_BUS (<XDG_RUNTIME_DIR>/bus),
 #   PROFILES_ONLY (comma list), DRY_RUN (1), MCP_BOT_TO_BASIC (the re-seal
 #   command, default profile-to-basic.py; the tests stub it).
-# Exit: 0 done (or planned), 1 a profile skipped or needs a sign-in, 2 usage,
+# Exit: 0 done (or planned), 1 a profile skipped, failed or needs a sign-in, 2 usage,
 #   4 the keyring was locked.
 set -uo pipefail
 
@@ -70,7 +73,9 @@ _one() {
   case $rc in
     0) say MIGRATE "$name before: $before | after: $after"; return 0 ;;
     4) say WAIT "$name: the login keyring is locked or has no session bus"; return 4 ;;
-    *) say SIGNIN "$name: rc $rc, nothing re-sealed; a basic start drops its keyring rows, the owner signs in once more ($after)"
+    5) say SIGNIN "$name: rc 5, nothing re-sealed; a basic start drops its keyring rows, the owner signs in once more ($after)"
+       return 1 ;;
+    *) say FAIL "$name: the re-seal failed (rc $rc), nothing re-sealed; fix it and run again, its sign-ins stay on disk ($(tail -n 1 <<< "$after"))"
        return 1 ;;
   esac
 }

@@ -29,9 +29,11 @@
 #            account (the doc, section 4b)
 #
 # One line per row: UP (already running), START, PLAN (dry run), STOP,
-# MIGRATE (v11 rows re-sealed as v10), SIGNIN (rows that could not be
-# re-sealed: started anyway, the owner signs in once more), WAIT (v11 rows and
-# the keyring locked, or a window asked for and no desktop yet), REFUSE, FAIL.
+# MIGRATE (v11 rows re-sealed as v10), SIGNIN (rows that did not unseal with
+# the keyring's key: started anyway, the owner signs in once more), WAIT (v11
+# rows and the keyring locked, or a window asked for and no desktop yet),
+# REFUSE, FAIL (also a re-seal that failed otherwise, or a cookie store that
+# cannot be read: never started, the sign-ins stay on disk).
 # Never a cookie, token or page.
 #
 # Env: MCP_BOT_HOME (~/.local/mcp-bot), MCP_BOT_PROFILES (<home>/profiles.tsv),
@@ -82,10 +84,28 @@ _running_pid() {
 # _listens PORT -> rc 0 when something listens on PORT (cdp-port.sh exit 2)
 _listens() { ! bash "$PR_HERE/cdp-port.sh" "$1" >/dev/null 2>&1; }
 
-# _has_v11 DIR -> rc 0 when the profile still holds keyring-sealed cookies
-_has_v11() { [ -d "$1" ] && [ "$(python3 "$PR_HERE/cookie-store.py" "$1" 2>/dev/null)" = libsecret ]; }
+# _v11 NAME DIR -> sets PR_V11 (1 when the profile still holds keyring-sealed
+# cookies); rc 1 + FAIL when its store cannot be read: that is not "no v11"
+# (cookie-store.py: libsecret, basic, empty; exit 3 unreadable)
+_v11() {
+  local st rc
+  PR_V11=0
+  [ -d "$2" ] || return 0
+  st=$(python3 "$PR_HERE/cookie-store.py" "$2" 2>/dev/null)
+  rc=$?
+  case $rc:$st in
+    0:libsecret) PR_V11=1 ;;
+    0:basic|0:empty) ;;
+    *) say FAIL "$1: its cookie store cannot be read (cookie-store.py rc $rc); not started, a basic start could delete its sign-ins"
+       return 1 ;;
+  esac
+}
 
-# _migrate NAME DIR -> rc 0 re-sealed (or SIGNIN), 10 keyring locked: WAIT
+# _migrate NAME DIR -> rc 0 re-sealed (or SIGNIN), 10 keyring locked: WAIT,
+# 1 any other failure: FAIL, no start. Only rc 5 (a v11 row did not unseal
+# with the keyring's key) is the owner's "sign in once more" (poll 592e7bbb
+# answer A); a crash, a store it cannot read (3), a browser it sees running
+# (2) or a missing python module (6) keeps the rows on disk for a retry.
 _migrate() {
   local name="$1" dir="$2" out rc
   out=$(DBUS_SESSION_BUS_ADDRESS="unix:path=$PR_BUS" "${MCP_BOT_TO_BASIC[@]}" "$dir" --apply 2>&1)
@@ -94,7 +114,9 @@ _migrate() {
     0) say MIGRATE "$name $out" ;;
     4) say WAIT "$name: it holds keyring-sealed cookies and the login keyring is locked or has no session bus; a basic start now would delete them"
        return 10 ;;
-    *) say SIGNIN "$name: rows that did not re-seal (rc $rc) are dropped by this start; the owner signs in once more ($out)" ;;
+    5) say SIGNIN "$name: rows that did not re-seal (rc 5) are dropped by this start; the owner signs in once more ($out)" ;;
+    *) say FAIL "$name: the re-seal failed (rc $rc); not started, its keyring-sealed sign-ins stay on disk ($(tail -n 1 <<< "$out"))"
+       return 1 ;;
   esac
   return 0
 }
@@ -162,7 +184,7 @@ _opts() {
 
 # _row LINE N -> rc 0 up, started or planned; 1 refused or failed; 10 waiting
 _row() {
-  local f name port mode dir pid msg headless=1 v11=0
+  local f name port mode dir pid msg headless=1
   read -r -a f <<< "$1"
   name="${f[0]:-}" port="${f[1]:-}" mode="${f[2]:-}"
   if ! [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || ! [[ "$port" =~ ^[0-9]{1,5}$ ]] ||
@@ -181,19 +203,19 @@ _row() {
     say REFUSE "$name: its browser runs (pid $pid) but nothing listens on port $port: started by hand on another port?"
     return 1
   fi
-  _has_v11 "$dir" && v11=1
+  _v11 "$name" "$dir" || return 1
   if [ "$headless" = 0 ] && [ ! -S "$PR_RUNDIR/$PR_WAYLAND" ]; then
     say WAIT "$name: a window was asked for and no desktop session runs yet"
     return 10
   fi
-  if [ -n "$pid" ]; then _stop "$name" "$dir" "$pid" || return 1; _has_v11 "$dir" && v11=1; fi
+  if [ -n "$pid" ]; then _stop "$name" "$dir" "$pid" || return 1; _v11 "$name" "$dir" || return 1; fi
   if [ "$PR_DRY" != 0 ]; then
-    msg=""; [ "$v11" = 1 ] && msg=" after re-sealing its v11 rows"
+    msg=""; [ "$PR_V11" = 1 ] && msg=" after re-sealing its v11 rows"
     say PLAN "$name: would start port=$port store=basic headless=$headless$msg${PR_ACCOUNT:+ account=$PR_ACCOUNT}"
     return 0
   fi
   msg=$(bash "$PR_HERE/cdp-port.sh" "$port" 2>&1 >/dev/null) || { say REFUSE "$name: ${msg#ERROR: cdp-port: }"; return 1; }
-  if [ "$v11" = 1 ]; then _migrate "$name" "$dir" || return $?; fi
+  if [ "$PR_V11" = 1 ]; then _migrate "$name" "$dir" || return $?; fi
   _launch "$name" "$dir" "$port" "$headless" ${PR_URLS[@]+"${PR_URLS[@]}"}
 }
 

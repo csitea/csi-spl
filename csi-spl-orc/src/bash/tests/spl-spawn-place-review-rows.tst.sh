@@ -119,7 +119,7 @@ R3="$(row R3 3 bug grok:c003-a-reviewer)"
 [[ "$(held "$(q "$(row p1 1)" "$R3")" "$R3")" == true ]] && pass "5g CONTROL a P3 review row is held behind a queued P1 row" || fail "5g p1 r3"
 
 # 4. the one slug rule
-n="$(grep -c 'test("-land(' "$PLACE_FUNC")"
+n="$(grep -c 'test("-land\[' "$PLACE_FUNC")"
 [[ "$n" == 1 ]] && pass "4 the LAND slug pattern lives once ($n)" || fail "4 land pattern count $n"
 
 echo

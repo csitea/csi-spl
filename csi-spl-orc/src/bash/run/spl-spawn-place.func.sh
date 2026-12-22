@@ -1054,9 +1054,12 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
 # 3b. LANDERS SKIP THE BAND (SPL-8653; owner HUM-10, t1 26fb2390, msg
 # d08fb858, poll bdb504af = Y: "LAND rows (PASS + GO) skip the night class
 # band"): the first queued launchable LAND row of ROWS by position, nothing
-# when none. A LAND row: its slug ends -land or -land-r<N>, or its brief's
-# first heading starts "Lane brief: LAND" or "LAND SPL-" (_d, set by
-# spl_spawn_place_mark), any class. It moves code that already passed R7 +
+# when none. A LAND row: its slug is a landrow (spl_spawn_place_review_row_jq),
+# or its brief's first heading starts "Lane brief: LAND" or "LAND SPL-" (_d,
+# set by spl_spawn_place_mark), any class and any priority: a priority 3 LAND
+# row its After: released (spl_spawn_place_after_hold) is taken right after the
+# priority 1 rows (the PRIO-01 hold) and the ci rows, before every priority 2
+# row (SPL-9110, owner poll d28be97a = B). It moves code that already passed R7 +
 # GO, so holding it behind a band finishes nothing. The band calls it after
 # the review-seat pick (a lander waits on no review, but a review seat is the
 # step before some other lander) and before the resume pick and the tiers.
@@ -1073,9 +1076,12 @@ spl_spawn_place_lander() {  # ROWS
 # (SPL-8926; global CLAUDE.md "Review flow", owner msg 67117faf: "place review
 # seats and takeover lanes AHEAD of every new author lane"), as jq defs on a
 # queue row:
-#   landrow: a LAND row, its slug ends -land, -land-r<N> or -land-<hex 7..40>
-#            (a land of one sha, e.g. -land-fe236be4), or _d (its brief's
-#            LAND heading, spl_spawn_place_mark);
+#   landrow: a LAND row, its slug ends -land, then an optional round digit
+#            (-land2), an optional -r<N> and an optional -<hex 7..40> (a land
+#            of one sha): -land, -land-r3, -land-fe236be4, -land-r4-ade3f296,
+#            -land2-2a44fb5b (SPL-9110); "-land" starts a word, so -island,
+#            -landing and -land-review-notes are no LAND rows; or _d (its
+#            brief's LAND heading, spl_spawn_place_mark);
 #   seatrow: a review seat, its slug ends -reviewer, -r7 (so -tests-r7,
 #            do_spl_review_split's two seats), is a standing reviewer seat
 #            (hand-<box>-review-standing), or holds -panel-seat (the caller
@@ -1085,7 +1091,7 @@ spl_spawn_place_lander() {  # ROWS
 # The slug is the placement's part after "<vendor>:".
 spl_spawn_place_review_row_jq() {
   printf '%s' 'def rslug: (.placement // "") | sub("^[^:]*:"; "");
-    def landrow: ._d == true or (rslug | test("-land(-r[0-9]+|-[0-9a-f]{7,40})?$"));
+    def landrow: ._d == true or (rslug | test("-land[0-9]*(-r[0-9]+)?(-[0-9a-f]{7,40})?$"));
     def seatrow: rslug | test("(-reviewer|-r7)$|^hand-[A-Za-z0-9._-]+-review-standing$|-panel-seat");
     def takerow: rslug | test("-takeover-r[0-9]+$");
     def revrow: landrow or seatrow or takerow;'

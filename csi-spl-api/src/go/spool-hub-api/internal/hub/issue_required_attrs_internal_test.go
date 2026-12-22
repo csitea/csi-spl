@@ -65,6 +65,34 @@ func TestMissingIssueAttrsContextWhy(t *testing.T) {
 	}
 }
 
+// SPL-8204: the live list carries Scope & Non-Goals right after Context /
+// Why, and a create with only the Context / Why line names it missing.
+func TestIssueRequiredAttrsScope(t *testing.T) {
+	if len(IssueAttrLines) < 2 || IssueAttrLines[1] != "Scope & Non-Goals" {
+		t.Fatalf("IssueAttrLines[1] must be Scope & Non-Goals: %q", IssueAttrLines)
+	}
+	q := func(desc string) issueRequest { return issueRequest{Title: sp("t"), Description: sp(desc)} }
+	scope := []string{"Scope & Non-Goals"}
+	cases := []struct {
+		name string
+		q    issueRequest
+		want []string
+	}{
+		{"the SPL-8203 reference has both", q(ctxDesc), nil},
+		{"only Context / Why", q("Context / Why: a"), scope},
+		{"an empty scope value", q("Context / Why: a\nScope & Non-Goals: \n"), scope},
+		{"a bug's reproduction as the value", q("Context / Why: a\n- **Scope & Non-Goals:** repro: open /t/x; expected: 200, actual: 500"), nil},
+		{"the name in another case", q("Context / Why: a\nscope & non-goals: x"), nil},
+		{"both missing, in order", q("Title: t"), []string{"Context / Why", "Scope & Non-Goals"}},
+	}
+	for _, c := range cases {
+		got := missingIssueAttrs(c.q, IssueAttrLines, nil)
+		if strings.Join(got, "|") != strings.Join(c.want, "|") {
+			t.Errorf("%s: missing %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 // The shared check the other attribute lanes plug into: every line and every
 // check that fails is named, in order, in one list.
 func TestMissingIssueAttrsSeam(t *testing.T) {

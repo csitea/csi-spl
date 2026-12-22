@@ -28,7 +28,9 @@
 # @description     The card is followed by the required attribute lines
 # @description     (spl_lane_issue_attrs, SPL-8203: `Context / Why:` from the
 # @description     brief's own line, LANE_ISSUE_CONTEXT, or its heading and
-# @description     topic); the hub will refuse a new issue without them (step 2).
+# @description     topic; SPL-8204: `Scope & Non-Goals:` from the brief's own
+# @description     line, LANE_ISSUE_SCOPE, or the brief's scope, a bug's
+# @description     reproduction); the hub will refuse a new issue without them (step 2).
 # @description     A brief line `Kind: answer` (or LANE_ISSUE_ANSWER=1) labels
 # @description     a filed issue `answer`: an evaluation or an answer to the owner.
 # @description   LANE_ISSUE_OP=enqueue (do_spl_spawn_enqueue, SPL-8780): files
@@ -151,6 +153,7 @@
 # @param LANE_ISSUE_TITLE (needed, discussion) - what the work is
 # @param LANE_ISSUE_TEXT (optional, discussion) - the owner's words that ask for it
 # @param LANE_ISSUE_CONTEXT (optional) - the issue's `Context / Why:` value (SPL-8203); default the brief's own line, else its heading and topic (place) or the title and topic (discussion)
+# @param LANE_ISSUE_SCOPE (optional) - the issue's `Scope & Non-Goals:` value (SPL-8204; a bug: its reproduction and expected vs actual); default the brief's own line, else a pointer to the brief's scope (place) or the discussion's decision (discussion)
 # @param LANE_ISSUE_STATUS (optional, end) - diss (default) | onhold (alias paused) | blocked | done (landed in another repo, or applied)
 # @param LANE_ISSUE_REASON (needed, end and drop; optional with done) - why the lane ends without landing, or why its queued row was dropped
 # @param LANE_LANDED_REPO (needed, end done in another repo) - the repo's cnf name, e.g. csi-rel or dvn-web
@@ -604,13 +607,24 @@ print(r.get("key", "") + "\t" + (ds[0] if ds else ""))' 2>/dev/null)" || rc=$?
 # LANE_ISSUE_<ATTR> when set, else the brief's own `Name: value` line, else
 # derived from the brief (its heading) or, with
 # no brief (LANE_ISSUE_OP=discussion), from the title; both name the topic.
-# SPL-8204..8207 add their line here, one spl_lane_issue_attr call each.
+# SPL-8204: Scope & Non-Goals (a bug's brief: where its reproduction and
+# expected vs actual are). SPL-8205..8207 add their line here, one
+# spl_lane_issue_attr call each.
 spl_lane_issue_attrs() {
-  local brief="$1" topic="$2" title="$3" link="none" why
+  local brief="$1" topic="$2" title="$3" link="none" why scope src
   [[ "$topic" =~ ^[0-9a-f]{8}(-[0-9a-f-]{27})?$ ]] && link="$TENANT_ID /t/$topic"
-  if [[ -r "$brief" ]]; then why="$title. The why: the brief of ${SLI_ROW:+the queued row }${SLI_ROW:-lane $id} and discussion $link."
-  else why="discussion $link asks: $title"; fi
+  if [[ -r "$brief" ]]; then
+    src="the brief of ${SLI_ROW:+the queued row }${SLI_ROW:-lane $id}"
+    why="$title. The why: $src and discussion $link."
+    scope="in scope: what $src names, its files not to touch excluded; out of scope: anything else, filed as its own issue."
+    [[ "$(spl_lane_issue_class "$brief")" == bug ]] &&
+      scope="a bug: its reproduction and expected vs actual result are in $src; in scope: that fix only."
+  else
+    why="discussion $link asks: $title"
+    scope="in scope: what discussion $link decides for: $title; out of scope: anything else it raises, filed as its own issue."
+  fi
   spl_lane_issue_attr "$brief" 'Context / Why' "${LANE_ISSUE_CONTEXT:-}" "$why"
+  spl_lane_issue_attr "$brief" 'Scope & Non-Goals' "${LANE_ISSUE_SCOPE:-}" "$scope"
   printf '\n'
 }
 

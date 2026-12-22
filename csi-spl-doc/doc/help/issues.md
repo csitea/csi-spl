@@ -103,18 +103,21 @@ ticked, and **Reverse** to flip the direction.
 <a id="ws-doc-d1b0c9f9-4172-46ca-b55d-065f70b3d593"></a>
 ## 7. Required attributes
 
-Every new issue says why it exists, so anyone who opens it understands it
-without asking. For now each required attribute is a line in the
+Every new issue says why it exists and what it covers, so anyone who opens
+it understands it without asking. For now each required attribute is a line in the
 **Description**, written `Name: value`:
 
 ```
 Context / Why: the owner cannot trace agents' work back to its discussion
+Scope & Non-Goals: in scope: the issue's own lines; out of scope: new fields
 ```
 
 - A new issue opens with the lines already in its Description; fill in each
   value after the colon.
-- Today the line is **Context / Why**; more attributes follow, each added
-  the same way. Later each moves into a field of its own.
+- Today the lines are **Context / Why** and **Scope & Non-Goals**: what is
+  in and what is left out. For a bug, Scope & Non-Goals says how to
+  reproduce it and the expected versus the actual result. More attributes
+  follow, each added the same way. Later each moves into a field of its own.
 - Epics and features, subtasks, and issues Spool files itself do not need
   the lines. Issues created before the rule, and edits, are not affected.
 - Create does not refuse a missing line yet; once it does, this page says so.

@@ -116,6 +116,7 @@ case "\$a" in
     [ -f "$T/create.fail" ] && { echo "FATAL hub down"; exit 1; }
     cat "\$ISSUE_DESCRIPTION_FILE" >>"$T/desc.log" 2>/dev/null
     echo "ctx=\${ISSUE_CONTEXT:-}" >>"$T/ctx.log"
+    echo "scope=\${ISSUE_SCOPE:-}" >>"$T/scope.log"
     n=\$(cat "$T/n" 2>/dev/null || echo 100); n=\$((n + 1)); echo \$n >"$T/n"
     echo "{\"result\":{\"issue\":{\"key\":\"SPL-\$n\"}}}"
     [ -f "$T/move.after.create" ] && echo "c-001@box-b 1" >"$SP/dispatch/lease.orch"
@@ -220,6 +221,10 @@ u='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
 # (ISSUE_CONTEXT, appended by do_spl_issue_create). RED without it in spl_ai_file.
 [[ "$(grep -c '^ctx=alert fp:[0-9a-f]* from .* fired [0-9]* time(s); an alert is a fault someone must fix: ' "$T/ctx.log")" -ge 1 ]] &&
   ! grep -qx 'ctx=' "$T/ctx.log" && pass "3. SPL-8203: every filed alert issue passes ISSUE_CONTEXT" || fail "3. ctx: $(cat "$T/ctx.log" 2>&1)"
+# SPL-8204: and its Scope & Non-Goals value, a bug's reproduction and
+# expected vs actual (ISSUE_SCOPE). RED without it in spl_ai_file.
+[[ "$(grep -c '^scope=a bug: reproduction: .* raises alert fp:[0-9a-f]*; expected: no alert, actual: it fired [0-9]* time(s); ' "$T/scope.log")" -ge 1 ]] &&
+  ! grep -qx 'scope=' "$T/scope.log" && pass "3. SPL-8204: every filed alert issue passes ISSUE_SCOPE" || fail "3. scope: $(cat "$T/scope.log" 2>&1)"
 [[ "$(grep -c "^alert-lane-at: $NOW\$" "$T/desc.log")" == 3 ]] && pass "3. the 3 lane issues record alert-lane-at in their description, the 4th none" ||
   fail "3. lane markers: $(grep -c alert-lane-at "$T/desc.log")"
 [[ "$(jq '[.fps[] | select(.key | test("^SPL-"))] | length' "$ST")" == 4 ]] && pass "3. the state maps 4 fingerprints to their keys" ||

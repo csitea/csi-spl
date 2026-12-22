@@ -8,20 +8,22 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Postgres side of rdb 0096 (phase: rdb 0374, "" keeps the stored one). Every statement runs in the tenant scope; the
+// Postgres side of rdb 0096 (phase: rdb 0374, "" keeps the stored one;
+// phase_since: rdb 0412, set when the phase changes). Every statement runs in the tenant scope; the
 // prune, the upsert and the read-back are one transaction.
 
-const laneCols = `agent_id, agent_box, repo, branch, scope, files, topic, issue_key, origin_issue, state, phase, writer_box, updated_at`
+const laneCols = `agent_id, agent_box, repo, branch, scope, files, topic, issue_key, origin_issue, state, phase, phase_since, writer_box, updated_at`
 
 func scanLane(row pgx.Row, fleet string, now time.Time) (FleetLane, error) {
 	l := FleetLane{Fleet: fleet}
-	if err := row.Scan(&l.AgentID, &l.AgentBox, &l.Repo, &l.Branch, &l.Scope, &l.Files, &l.Topic, &l.IssueKey, &l.OriginIssue, &l.State, &l.Phase, &l.WriterBox, &l.UpdatedAt); err != nil {
+	if err := row.Scan(&l.AgentID, &l.AgentBox, &l.Repo, &l.Branch, &l.Scope, &l.Files, &l.Topic, &l.IssueKey, &l.OriginIssue, &l.State, &l.Phase, &l.PhaseSince, &l.WriterBox, &l.UpdatedAt); err != nil {
 		return l, err
 	}
 	if l.Files == nil {
 		l.Files = []string{}
 	}
 	l.UpdatedAt = l.UpdatedAt.UTC()
+	l.PhaseSince = l.PhaseSince.UTC()
 	l.Age = now.Sub(l.UpdatedAt)
 	return l, nil
 }
@@ -43,14 +45,16 @@ func (s *Postgres) PutFleetLane(ctx context.Context, tenant string, l FleetLane,
 		}
 		var err error
 		out, err = scanLane(tx.QueryRow(ctx, `INSERT INTO fleet_lanes
-			(tenant_id, fleet, agent_id, agent_box, repo, branch, scope, files, topic, issue_key, origin_issue, state, writer_box, updated_at, phase)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, COALESCE(NULLIF($15, ''), 'build'))
+			(tenant_id, fleet, agent_id, agent_box, repo, branch, scope, files, topic, issue_key, origin_issue, state, writer_box, updated_at, phase, phase_since)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, COALESCE(NULLIF($15, ''), 'build'), $14)
 			ON CONFLICT (tenant_id, fleet, agent_id, agent_box) DO UPDATE SET
 				repo = EXCLUDED.repo, branch = EXCLUDED.branch,
 				scope = EXCLUDED.scope, files = EXCLUDED.files, topic = EXCLUDED.topic, issue_key = EXCLUDED.issue_key,
 				origin_issue = EXCLUDED.origin_issue,
 				state = EXCLUDED.state, writer_box = EXCLUDED.writer_box, updated_at = EXCLUDED.updated_at,
-				phase = COALESCE(NULLIF($15, ''), fleet_lanes.phase)
+				phase = COALESCE(NULLIF($15, ''), fleet_lanes.phase),
+				phase_since = CASE WHEN COALESCE(NULLIF($15, ''), fleet_lanes.phase) = fleet_lanes.phase
+					THEN fleet_lanes.phase_since ELSE EXCLUDED.phase_since END
 			RETURNING `+laneCols,
 			tenant, l.Fleet, l.AgentID, l.AgentBox, l.Repo, l.Branch, l.Scope, files, l.Topic, l.IssueKey, l.OriginIssue, l.State, box, now, l.Phase), l.Fleet, now)
 		return err

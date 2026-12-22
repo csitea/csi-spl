@@ -32,7 +32,7 @@ func cmdLane(cfg *config.Config, args []string) int {
 	issue := fs.String("issue", "", "write: its issue key, e.g. SPL-12")
 	origin := fs.String("origin-issue", "", "write: the issue it came from, e.g. SPL-12")
 	state := fs.String("state", "live", "write: live or done; list: only the rows in that state, live = open (live and paused; spec 179 3.4), paused, done (default every row)")
-	phase := fs.String("phase", "", "write: build, wait-review, wait-go, wait-land or landed (rdb 0374, 0400, spec 206 R13); omit to keep the stored phase")
+	phase := fs.String("phase", "", "write: build, wait-gate, wait-review, wait-go, wait-land or landed (rdb 0374, 0400, 0412, spec 206 R13); omit to keep the stored phase")
 	archived := fs.Bool("archived", false, "list the live rows whose topic is archived (with --box: that box's only)")
 	paused := fs.Bool("paused", false, "list the live rows whose topic is paused (with --box: that box's only)")
 	topics := fs.String("topics", "", "with --archived or --paused: the topics to read in one frame, comma-separated (1 to 200, full or 8-hex ids)")

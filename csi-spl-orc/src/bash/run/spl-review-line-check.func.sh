@@ -24,7 +24,10 @@
 # @description and every action (`./run -a do_<x>`, `--actions do_<x>`) and
 # @description other `*.py` / `*.sh` script it names (SPL-6852; checked, but no
 # @description test: a ran: of actions alone still names no test; plain git, gh,
-# @description ls reads stay unchecked),
+# @description ls reads stay unchecked; a name only inside a `( ... )` aside is
+# @description no claim, and a `go test` claim matches a log command by its
+# @description -run pattern, quotes stripped, and packages, whatever its other
+# @description flags and their order, SPL-8944),
 # @description needs a `"command"` value in the `log:` file that names it: a
 # @description claude `.jsonl`, a vibe journal file or session dir or a grok
 # @description `chat_history.jsonl` (with, once grok compacted the session, the
@@ -551,13 +554,18 @@ _spl_review_line_vibe_session() {
 # `file <basename>` (`*.tst.sh`, `*.test.mjs`, `*_test.go`, `test-*.sh`, a
 # `run-all-tests.sh` suite), `e2e tests/e2e/<file>` per e2e path (SPL-7010
 # N2: the log must hold that path, not only its basename; it prints as the
-# basename), `go <pkg>`, `pnpm <script>`. Commands checked
+# basename), `go <flags and pkgs>` (the text after `go test`, matched by
+# its -run pattern and packages, SPL-8944), `pnpm <script>`. A name only
+# inside a `( ... )` aside is no claim (SPL-8944: c-486 named hub-pg.tst.sh
+# as the source of a GRANT, never as a run). Commands checked
 # like a test but no test (SPL-6852: a docs-only line with an invented ran:
 # printed OK 0 of 0): `cmd <do_x>` per `./run -a do_x` / `--actions do_x`
 # action and `cmd <basename>` per other `*.py` / `*.sh` script. Plain reads
 # (git, gh, ls, grep ...) stay unchecked.
 _spl_review_line_names() {
-  local e2e; e2e="$(_spl_review_line_e2e_paths "$1")"
+  local e2e r; e2e="$(_spl_review_line_e2e_paths "$1")"
+  r="$(_spl_review_line_unparen "$1")"
+  set -- "$r"
   {
     sed '/^$/d; s/^/e2e /' <<<"$e2e"
     grep -oE '[A-Za-z0-9._/-]+(\.tst\.sh|\.test\.mjs|_test\.go)' <<<"$1" |
@@ -565,13 +573,20 @@ _spl_review_line_names() {
         match($0, /(^|\/)tests\/e2e\/[^\/]+$/) && (substr($0, RSTART + (substr($0, RSTART, 1) == "/")) in k) { next }
         { sub(/.*\//, ""); print "file " $0 }'
     grep -oE '[A-Za-z0-9._/-]+\.sh' <<<"$1" | sed -nE '/\.inc\.sh$/!s#^(.*/)?(test-[^/]*|run-all-tests\.sh)$#file \2#p'
-    grep -oE 'go test( +-[^ ]+)* +[^ ;|&)'\''"]+' <<<"$1" | awk '{print "go " $NF}'
+    grep -oE 'go test( +('\''[^'\'']*'\''|"[^"]*"|[^ ;|&)'\''"])+)+' <<<"$1" | sed -E 's/^go test +/go /'
     grep -oE 'pnpm( +[^ ;|&]+)* +run +[A-Za-z0-9:_.-]+' <<<"$1" | awk '{print "pnpm " $NF}'
     grep -oE '(^|[^A-Za-z0-9_-])(-a|--actions)[ =]+do_[A-Za-z0-9_]+(,do_[A-Za-z0-9_]+)*' <<<"$1" |
       grep -oE 'do_[A-Za-z0-9_]+' | sed 's/^/cmd /'
     grep -oE '[A-Za-z0-9._/-]+\.(py|sh)([^A-Za-z0-9_]|$)' <<<"$1" | sed -E 's/[^A-Za-z0-9_]$//; s#.*/##' |
       grep -vE '(\.tst\.sh|\.inc\.sh)$|^(test-.*|run-all-tests)\.sh$' | sed 's/^/cmd /'
   } | awk '!seen[$0]++'
+}
+
+# _spl_review_line_unparen <ran> - the ran: text with every `( ... )` aside
+# cut, innermost first (a `$( ... )` substitution stays): a test named only
+# there is no run claim (SPL-8944).
+_spl_review_line_unparen() {
+  sed -E ':a; s/(^|[^$])\([^()]*\)/\1/; ta' <<<"$1"
 }
 
 # _spl_review_line_tests <names> - the test names among them (every kind but
@@ -799,18 +814,70 @@ def no_log_reads(c):
 REVIEW_VAR = r"\bREVIEW_LINE=(?:\x27[^\x27]*\x27|\"(?:\\[\s\S]|[^\"\\])*\"|\S+)"
 REVIEW_TEXT = r"\breview:\s+\S+\s+[a-z]+\s+(?:PASS|FAIL)\s[^\n]*?\bran:(?:[^\n]*?\|\s*log:\s*[^\s\x27\"\\]+|[^\x27\"\n]*)"
 runs = [no_log_reads(re.sub(REVIEW_VAR, "\0", re.sub(REVIEW_TEXT, "\0", c))) for c in cmds]
+GOVAL = {"run", "skip", "count", "p", "timeout", "tags", "bench", "benchtime", "cpu", "parallel", "o", "exec", "list",
+         "shuffle", "coverprofile", "covermode", "coverpkg", "cpuprofile", "memprofile", "blockprofile", "mutexprofile",
+         "trace", "outputdir", "fuzz", "fuzztime", "ldflags", "gcflags", "mod", "vet"}
+def gowords(t):
+    for tail in ("", "\x27", "\""):
+        try:
+            lx = shlex.shlex(t + tail, posix=True, punctuation_chars=";&|()<>\n")
+            lx.whitespace, lx.whitespace_split, lx.commenters = " \t\r", True, ""
+            ws = list(lx)
+            break
+        except ValueError:
+            ws = t.split()
+    out = []
+    for w in ws:
+        if w and set(w) <= set(";&|()<>\n"):
+            break
+        out.append(w)
+    return out
+def goparse(ws):
+    run, pkgs, bare, i = None, [], None, 0
+    while i < len(ws) and ws[i] != "-args":
+        w = ws[i]
+        if w.startswith("-") and len(w) > 1:
+            k, eq, v = w.lstrip("-").partition("=")
+            if not eq and k in GOVAL:
+                i += 1
+                v = ws[i] if i < len(ws) else ""
+            run = v if k == "run" else run
+        elif re.search(r"/|^\.\.?$|\.\.\.$", w):
+            pkgs.append(w)
+        else:
+            bare = w if run is None and not pkgs else None
+            break
+        i += 1
+    return run, pkgs, bare
+def gopkg(p):
+    return p if p in ("/", "./", "../") else p.rstrip("/")
+def go_found(name):
+    run, pkgs, bare = goparse(gowords(name))
+    if bare is not None:
+        rx = r"\bgo\s+test\b.*(?<!\S)" + re.escape(bare) + r"(?!\S)"
+        return any(re.search(rx, c, re.S) for c in runs)
+    want = {gopkg(p) for p in pkgs}
+    for c in runs:
+        for m in re.finditer(r"\bgo\s+test\b", c):
+            r, ps, _ = goparse(gowords(c[m.end():]))
+            if (run is None or r == run) and want <= {gopkg(p) for p in ps}:
+                return True
+    return False
 def found(kind, name):
     n = re.escape(name)
     if kind in ("file", "cmd", "e2e"):
         rx = r"(?<![\w.-])" + n + r"(?![\w.-])"
     elif kind == "go":
-        rx = r"\bgo\s+test\b.*(?<!\S)" + n + r"(?!\S)"
+        return go_found(name)
     else:
         rx = r"\bpnpm\b.*\brun\s+" + n + r"(?![\w:.-])"
     return any(re.search(rx, c, re.S) for c in runs)
 label = {"go": "go test ", "pnpm": "pnpm run "}
+def goshow(n):
+    run, pkgs, bare = goparse(gowords(n))
+    return bare if bare is not None else " ".join((["-run", run] if run is not None else []) + pkgs)
 def show(k, n):
-    return label.get(k, "") + (os.path.basename(n) if k == "e2e" else n)
+    return label.get(k, "") + (os.path.basename(n) if k == "e2e" else goshow(n) if k == "go" else n)
 miss = [show(k, n) for k, n in names if not found(k, n)]
 for m in miss:
     print("MISSING %s" % m)

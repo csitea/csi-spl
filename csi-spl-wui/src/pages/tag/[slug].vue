@@ -81,6 +81,7 @@
         :loading-older="loadingOlder"
         @older="loadOlder"
         @open-topic="openRow"
+        @deleted="dropCard"
       >
         <template #empty>
           <p class="muted empty" data-testid="tag-page-empty">{{ t(slugs.length > 1 ? 'topic_tags.page_empty_multi' : 'topic_tags.page_empty', { tags: headerTitle }) }}</p>
@@ -217,6 +218,14 @@ function removeSlug(slug: string) {
   const next = slugs.value.filter((s) => s !== slug)
   if (!next.length) return void leaveFilter()
   void goTo(next)
+}
+
+/* SPL-8105: a card's own Archive or Delete takes it off this list at once,
+   as the bulk bar does (SPL-8048); the card says so only after the hub did
+   it, so a refused one stays, and the hub's frame then finds nothing left */
+function dropCard(msg: SpoolMessage) {
+  const task = String(msg.task_id || '')
+  if (task) store.dropTopic(task)
 }
 
 const { openRow } = useTopicRoute({

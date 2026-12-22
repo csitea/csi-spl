@@ -29,8 +29,9 @@
 #            account (the doc, section 4b)
 #
 # One line per row: UP (already running), START, PLAN (dry run), STOP,
-# MIGRATE (v11 rows re-sealed as v10), SIGNIN (rows that did not unseal with
-# the keyring's key: started anyway, the owner signs in once more), WAIT (v11
+# MIGRATE (v11 rows re-sealed as v10), SIGNIN (a row that did not unseal with
+# the keyring's key: its whole file stays v11, so the start drops every v11
+# row of that file; started anyway, the owner signs in once more), WAIT (v11
 # rows and the keyring locked, or a window asked for and no desktop yet),
 # REFUSE, FAIL (also a re-seal that failed otherwise, or a cookie store that
 # cannot be read: never started, the sign-ins stay on disk).
@@ -114,7 +115,7 @@ _migrate() {
     0) say MIGRATE "$name $out" ;;
     4) say WAIT "$name: it holds keyring-sealed cookies and the login keyring is locked or has no session bus; a basic start now would delete them"
        return 10 ;;
-    5) say SIGNIN "$name: rows that did not re-seal (rc 5) are dropped by this start; the owner signs in once more ($out)" ;;
+    5) say SIGNIN "$name: a v11 row did not unseal with the keyring's key (rc 5), so nothing in its file was re-sealed and this start drops every v11 row of that file; the owner signs in once more ($out)" ;;
     *) say FAIL "$name: the re-seal failed (rc $rc); not started, its keyring-sealed sign-ins stay on disk ($(tail -n 1 <<< "$out"))"
        return 1 ;;
   esac

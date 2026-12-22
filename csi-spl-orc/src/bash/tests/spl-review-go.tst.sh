@@ -158,7 +158,9 @@
 #        dispatch/briefs/<slug>.md, the slug of its worktree branch
 #        <id>-<slug>, is not a sibling -> GO (was rc 10, WAIT on itself);
 #        controls: a real second seat still waits (rc 10, WAIT names it,
-#        not the reviewer); a record with no worktree keeps today's rc 10
+#        not the reviewer); a record with no worktree takes the Placement
+#        slug of its lifetime brief -> GO (SPL-8981), without that line too
+#        it keeps today's rc 10
 #    33. one PASS under two msg ids (b48-01, a result and a note across a
 #        lease handoff): RED CONTROLS both copies in one tick -> one GO, no
 #        hold, one PASS row, one action=dedup line, `1 GO(s) sent`; the next
@@ -441,6 +443,14 @@
 #        another vendor (g-003) and a LEASE_MASTER c-004 -> GO; controls
 #        the note only in a non-dispatch agent's spool (c-513), no note at
 #        all, a forged sender in the old holder's archive -> held rc 6
+#    66. a reviewer whose title is no slug (SPL-8981, a-398@sat, title `R7
+#        SPL-8919`): RED CONTROLS its spool dir retired, the brief only in
+#        .retired/<id>.<gen>/lifetime/brief.md -> GO (was rc 3 on the gone
+#        lifetime path; DRY_RUN=1 plans it); its dir live -> GO (was rc 10
+#        on its own slug read as another seat); controls: no brief anywhere -> rc 3; a retired
+#        brief of another slug, of a slug whose dispatch brief names another
+#        author, of a slug that is not the seat's title -> rc 3; a live dir
+#        with a slug title -> GO as before
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -1623,8 +1633,13 @@ run REVIEW_GO_MSG="$f"; rc=$?
 reset32 ""
 f=$(msg 20261028T115900Z a-333@boxa "$(line a-333 agy PASS)" 32000000-0000-4000-8000-000000000003)
 run REVIEW_GO_MSG="$f"; rc=$?
-(( rc == 10 && $(gos) == 0 )) && pass "32. control: a record with no worktree keeps today's path (rc 10)" ||
-  fail "32. no worktree rc=$rc out=$(tail -3 "$T/out")"
+(( rc == 0 && $(gos) == 1 && $(waits) == 0 )) && pass "32. a record with no worktree: the Placement slug of its lifetime brief is its own (SPL-8981) -> GO" ||
+  fail "32. no worktree rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+reset32 ""; sed -i 's/Placement slug `c002-x-agy-reviewer`\. //' "$S/a-333/lifetime/brief.md"
+f=$(msg 20261028T115900Z a-333@boxa "$(line a-333 agy PASS)" 32000000-0000-4000-8000-000000000004)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 10 && $(gos) == 0 )) && pass "32. control: no worktree and no Placement slug line keeps today's path (rc 10)" ||
+  fail "32. no worktree, no slug line rc=$rc out=$(tail -3 "$T/out")"
 "${G[@]}" -C "$T/repo" worktree remove --force "$T/wt/a-333" 2>/dev/null
 
 # --- 33. one PASS under two msg ids sends one GO (b48-01) -----------------------------------------------
@@ -3508,6 +3523,52 @@ run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "65. control: no review-ve
 reset; seats; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M)
 vnote_at c-003 20261028T120100Z c-513@boxb $M ok
 run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "65. control: a forged note (c-513@boxb) in the previous holder's archive -> held rc 6" $? 6 "no review-verified note"
+
+# --- 66. a reviewer whose title is no slug: its own brief names the slug (SPL-8981) ----------------------
+# a-398@sat (title `R7 SPL-8919`) sent its PASS, then /exit-clean moved its spool dir to
+# .retired/a-398.<spawned>/ a minute later; the GO run read the gone lifetime path (rc 3) and, while
+# the dir was live, read its own dispatch brief as another seat's (rc 10).
+# reset66 <title> [slug]: g-111 retired, its brief (Placement slug <slug>) only in .retired/, with the
+# section the spawn appends to the lifetime copy (so it is not byte-equal to the dispatch brief)
+reset66() {
+  reset14; printf '{"id":"g-111","title":"%s","v":1}\n' "$1" >"$S/agents/retired/g-111.20261028T100000Z.json"
+  mkdir -p "$S/.retired/g-111.20261028T100000Z/lifetime"
+  cp "$S/dispatch/briefs/c002-x-grok-reviewer.md" "$S/.retired/g-111.20261028T100000Z/lifetime/brief.md"
+  [[ -z "${2:-}" ]] || sed -i "s/c002-x-grok-reviewer/$2/" "$S/.retired/g-111.20261028T100000Z/lifetime/brief.md"
+  printf '\n## Owner orders on these paths\n\n- none\n' >>"$S/.retired/g-111.20261028T100000Z/lifetime/brief.md"
+}
+# live66 <title>: the retired dir and record moved back live (the seat still runs)
+live66() {
+  mv "$S/.retired/g-111.20261028T100000Z" "$S/g-111" && rm -f "$S/agents/retired/"*.json
+  printf '{"id":"g-111","title":"%s","v":1}\n' "$1" >"$S/agents/g-111.json"
+}
+# go66 <case> <rc> <msg id>: one GO to c-222, its PASS line, no WAIT
+go66() {
+  if (( $2 == 0 && $(gos) == 1 )) && grep -qE "^PASS [^ ]+ $3 $TASK c-222 g-111 $SHA$" "$LOG" && ! grep -q WAIT "$LOG"; then
+    pass "$1: one GO, no WAIT"
+  else fail "$1: rc=$2 gos=$(gos) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"; fi
+}
+M=66000000-0000-4000-8000-0000000000
+reset66 "R7 SPL-1"; f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}01)
+run REVIEW_GO_MSG="$f"; go66 "66. RED CONTROL the spool dir retired, the brief only in .retired/ (title 'R7 SPL-1')" $? ${M}01
+reset66 "R7 SPL-1"; f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}08)
+run REVIEW_GO_MSG="$f" DRY_RUN=1; rc=$?
+(( rc == 0 )) && grep -q "^PLAN GO $SHA to c-222@boxa on task $TASK" "$T/out" && [[ ! -s "$T/s/sent.log" && ! -e "$LOG" ]] &&
+  pass "66. the same, DRY_RUN=1: GO planned, nothing sent or logged" || fail "66. dry run rc=$rc out=$(tail -3 "$T/out")"
+reset66 "R7 SPL-1"; live66 "R7 SPL-1"; f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}02)
+run REVIEW_GO_MSG="$f"; go66 "66. RED CONTROL the dir live, title 'R7 SPL-1': its own dispatch brief is not another seat" $? ${M}02
+reset66 "R7 SPL-1"; rm -f "$S/.retired/g-111.20261028T100000Z/lifetime/brief.md"
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}03)
+run REVIEW_GO_MSG="$f"; refused "66. control: no brief anywhere" $? 3 "author not assigned in $S/g-111/lifetime/brief.md"
+reset66 "R7 SPL-1" c002-y-grok-reviewer; f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}04)
+run REVIEW_GO_MSG="$f"; refused "66. control: a retired brief of another slug (no dispatch brief of it)" $? 3 "author not assigned in $S/g-111/lifetime/brief.md"
+reset66 "R7 SPL-1" c002-y-grok-reviewer; pbrief c002-y-grok-reviewer "$(prose | sed 's/c-222@boxa/c-333@boxa/')"
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}05)
+run REVIEW_GO_MSG="$f"; refused "66. control: a retired brief whose slug's dispatch brief names another author" $? 3 "author not assigned in $S/g-111/lifetime/brief.md"
+reset66 c002-z-grok-reviewer; f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}06)
+run REVIEW_GO_MSG="$f"; refused "66. control: a retired brief whose slug is not the seat's title" $? 3 "author not assigned in $S/dispatch/briefs/c002-z-grok-reviewer.md"
+reset66 c002-x-grok-reviewer; live66 c002-x-grok-reviewer; f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}07)
+run REVIEW_GO_MSG="$f"; go66 "66. control: a live dir with a slug title -> GO as before" $? ${M}07
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

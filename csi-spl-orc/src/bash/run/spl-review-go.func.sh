@@ -33,7 +33,12 @@
 # @description       The reviewer is <id>@<box> of the message's from (a bare
 # @description       from is this box: LEASE_MACHINE, else the desk box). On
 # @description       this box its brief is $SPOOL_ROOT/<reviewer>/lifetime/
-# @description       brief.md, else (the seat retired) dispatch/briefs/<title
+# @description       brief.md, else (the seat retired) the newest
+# @description       $SPOOL_ROOT/.retired/<reviewer>.<gen>/lifetime/brief.md
+# @description       when its row places the author for the sha or task and
+# @description       its `Placement slug` is the seat's title, or (a title
+# @description       that is no slug) a dispatch/briefs copy whose row names
+# @description       the same author (SPL-8981), else dispatch/briefs/<title
 # @description       of its identity record>.md; a seat of another box is
 # @description       never judged on this box's records of the same id (one
 # @description       id can be two seats, c-700@<box-a> and c-700@<box-b>, SPL-4427).
@@ -473,7 +478,8 @@ _spl_review_go_here() { echo "${LEASE_MACHINE:-$(spl_desk_box_default)}"; }
 
 # _spl_review_go_brief <reviewer> <its box> <sha> <task>: the path of the
 # reviewer's placed brief. On this box: its lifetime copy, else (a retired
-# seat's lifetime dir is gone) dispatch/briefs/<slug>.md, the slug being the
+# seat's lifetime dir is gone) its retired lifetime copy when it matches the
+# review (_spl_review_go_retired_brief), else dispatch/briefs/<slug>.md, the slug being the
 # title of its live identity record or of its newest retired one
 # (agents/retired/<id>.<spawned>.json), or its one hand-<box>-<slug>.md
 # (_spl_review_go_slug_brief). A seat of another box is never read
@@ -488,6 +494,7 @@ _spl_review_go_brief() {
   here="$(_spl_review_go_here)"
   if [[ "$2" == "$here" ]]; then
     [[ -s "$b" ]] && { echo "$b"; return 0; }
+    c="$(_spl_review_go_retired_brief "$1" "$3" "$4")" && { echo "$c"; return 0; }
     slug="$(_spl_review_go_title "$1")"
     [[ -n "$slug" ]] && { _spl_review_go_slug_brief "$slug"; return 0; }
   fi
@@ -516,6 +523,41 @@ _spl_review_go_standing_brief() {
     [[ -s "$f" ]] && _spl_review_go_row "$f" "$2" "$3" >/dev/null && { echo "$f"; return 0; }
   done < <(awk -F'\t' -v s="$1" '$2 == s { print $6 }' "$tsv" | tac | awk '!seen[$0]++')
   return 1
+}
+
+# _spl_review_go_retired_brief <reviewer> <sha> <task>: the lifetime brief of
+# the reviewer's newest retired generation, $SPOOL_ROOT/.retired/<id>.<gen>
+# [.<n>]/lifetime/brief.md (agent-id-retire.sh moves the whole spool dir there;
+# a seat's /exit-clean after its verdict retires it before the GO run reads
+# it, a-398@sat SPL-8981). Only when its row places an author for the sha or
+# task (_spl_review_go_row) and its `Placement slug` is the seat's: its
+# identity title (bare or hand-<box>-), or, a title that is no slug, the slug
+# of a dispatch/briefs copy (_spl_review_go_slug_brief) whose row names the
+# same author. Else nothing, rc 1.
+_spl_review_go_retired_brief() {
+  local g f slug a t
+  g="$(for g in "$SPOOL_ROOT/.retired/$1".*; do [[ -s "$g/lifetime/brief.md" ]] && printf '%s\n' "${g##*/}"; done |
+    LC_ALL=C sort -t. -k2,2 -k3,3n | tail -n1)"
+  [[ -n "$g" ]] || return 1
+  f="$SPOOL_ROOT/.retired/$g/lifetime/brief.md"
+  slug="$(_spl_review_go_placement_slug "$f")"
+  a="$(_spl_review_go_row "$f" "$2" "$3" | cut -f1)"
+  [[ -n "$slug" && -n "$a" ]] || return 1
+  t="$(_spl_review_go_title "$1")"
+  if [[ -n "$t" ]]; then
+    [[ "$(_spl_review_go_bare "$t")" == "$(_spl_review_go_bare "$slug")" ]] || return 1
+  else
+    t="$(_spl_review_go_slug_brief "$slug")"
+    [[ -s "$t" && "$(_spl_review_go_row "$t" "$2" "$3" | cut -f1)" == "$a" ]] || return 1
+  fi
+  echo "$f"
+}
+
+# _spl_review_go_placement_slug <brief>: the slug its first `Placement slug
+# `<slug>`` line names (the spawn writes it into every placement brief);
+# empty when none.
+_spl_review_go_placement_slug() {
+  sed -nE '/Placement slug `[A-Za-z0-9._-]+`/{s/.*Placement slug `([A-Za-z0-9._-]+)`.*/\1/p;q}' "$1" 2>/dev/null
 }
 
 # _spl_review_go_slug_brief <slug>: dispatch/briefs/<slug>.md; when it does
@@ -688,18 +730,23 @@ _spl_review_go_wt_slug() {
 
 # _spl_review_go_slug <reviewer[@box]> <its brief> [box] [author] [sha] [task]:
 # the reviewer's placement slug: the brief's name when it is a
-# dispatch/briefs copy; for a local seat (box empty or this box), its
-# identity title, else its worktree branch's slug (_spl_review_go_wt_slug);
+# dispatch/briefs copy, its `Placement slug` when it is a retired lifetime
+# copy (_spl_review_go_retired_brief checked it); for a local seat (box empty
+# or this box), its identity title, else its worktree branch's slug
+# (_spl_review_go_wt_slug), else the `Placement slug` of its lifetime brief
+# (SPL-8981: a title `R7 SPL-8919` read its own dispatch brief as another seat);
 # for a cross-box seat, _spl_review_go_remote_slug (never local records of
 # the same id); else `-` (no sibling brief is then ever matched to it).
 _spl_review_go_slug() {
   local id="$1" box="${3:-}" here t
   [[ "$id" == *@* ]] && box="${id#*@}" id="${id%@*}"
   if [[ "$2" == "$SPOOL_ROOT/dispatch/briefs/"*.md ]]; then t="${2##*/}"; echo "${t%.md}"; return 0; fi
+  [[ "$2" == "$SPOOL_ROOT/.retired/$id."*/lifetime/brief.md ]] && t="$(_spl_review_go_placement_slug "$2")" && [[ -n "$t" ]] && { echo "$t"; return 0; }
   here="$(_spl_review_go_here)"
   if [[ -z "$box" || "$box" == "$here" ]]; then
     t="$(_spl_review_go_title "$id")"
     [[ -n "$t" ]] || t="$(_spl_review_go_wt_slug "$id")"
+    [[ -n "$t" || "$2" != "$SPOOL_ROOT/$id/lifetime/brief.md" ]] || t="$(_spl_review_go_placement_slug "$2")"
   else
     t="$(_spl_review_go_remote_slug "$id" "$box" "${4:-}" "${5:-}" "${6:-}")"
   fi

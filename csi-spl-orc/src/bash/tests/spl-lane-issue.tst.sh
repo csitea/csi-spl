@@ -831,6 +831,21 @@ run AGENT_ID=c-123 BRIEF="$T/b-scope.md" DESC_COPY="$T/ds.md" LANE_ISSUE_POST=0 
 run AGENT_ID=c-123 BRIEF="$T/b-scope.md" DESC_COPY="$T/ds2.md" LANE_ISSUE_POST=0 LANE_ISSUE_SCOPE=$'env\nscope' DRY_RUN=0
 grep -qx 'Scope & Non-Goals: env scope' "$T/ds2.md.create" &&
   pass "attrs: LANE_ISSUE_SCOPE beats the brief, on one line (SPL-8204)" || fail "scope env: $(cat "$T/ds2.md.create")"
+# SPL-8205: the `Acceptance Criteria:` line, right after Scope & Non-Goals:
+# derived from the brief (a bug: its reproduction shows the expected result),
+# the brief's own line, or LANE_ISSUE_ACCEPTANCE. RED with its spl_lane_issue_attr call removed.
+grep -qx 'Acceptance Criteria: what the brief of lane c-123 asks for is on master, the tests it names pass and its files not to touch are unchanged.' "$T/dc.md.create" &&
+  [[ "$(grep -A1 '^Scope & Non-Goals:' "$T/dc.md.create" | sed -n 2p)" == 'Acceptance Criteria: '* ]] &&
+  pass "attrs: no line in the brief: Acceptance Criteria is derived, after Scope & Non-Goals (SPL-8205)" || fail "accept derived: $(cat "$T/dc.md.create")"
+grep -qx 'Acceptance Criteria: the reproduction in the brief of lane c-123 shows the expected result, not the actual one, and a test that was red on the bug is green.' "$T/db.md.create" &&
+  pass "attrs: a Class: bug brief: Acceptance Criteria is its reproduction showing the expected result (SPL-8205)" || fail "accept bug: $(cat "$T/db.md.create")"
+{ sed -n 1,2p "$T/brief.md"; printf -- '- **Acceptance Criteria:** the widget renders at 360 px\n'; sed -n '3,$p' "$T/brief.md"; } >"$T/b-acc.md"
+run AGENT_ID=c-123 BRIEF="$T/b-acc.md" DESC_COPY="$T/da.md" LANE_ISSUE_POST=0 DRY_RUN=0
+[[ $rc -eq 0 && "$(grep -c '^Acceptance Criteria:' "$T/da.md.create")" == 1 ]] && grep -qx 'Acceptance Criteria: the widget renders at 360 px' "$T/da.md.create" &&
+  pass "attrs: the brief's own Acceptance Criteria line wins, written once (SPL-8205)" || fail "accept brief (rc=$rc): $(cat "$T/da.md.create")"
+run AGENT_ID=c-123 BRIEF="$T/b-acc.md" DESC_COPY="$T/da2.md" LANE_ISSUE_POST=0 LANE_ISSUE_ACCEPTANCE=$'env\naccept' DRY_RUN=0
+grep -qx 'Acceptance Criteria: env accept' "$T/da2.md.create" &&
+  pass "attrs: LANE_ISSUE_ACCEPTANCE beats the brief, on one line (SPL-8205)" || fail "accept env: $(cat "$T/da2.md.create")"
 
 # discussion: the first answer files the discussion's issue (owner Q1A).
 run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=5ea2e615-ca23-451f-9fea-e1b87c369476 LANE_ISSUE_TITLE='Evaluate the runner' LANE_ISSUE_TEXT='"is the VM dead?"' LANE_ISSUE_ANSWER=1 LANE_ISSUE_SPEC=csi-spl-doc/specs/135-work-process LANE_ISSUE_EPIC=SPL-1 DESC_COPY="$T/d2.md" DRY_RUN=0
@@ -842,6 +857,8 @@ grep -qx 'Context / Why: discussion t1 /t/5ea2e615-ca23-451f-9fea-e1b87c369476 a
   pass "discussion: the issue carries a Context / Why line from the title and topic (SPL-8203)" || fail "discussion attrs: $(cat "$T/d2.md.create")"
 grep -qx 'Scope & Non-Goals: in scope: what discussion t1 /t/5ea2e615-ca23-451f-9fea-e1b87c369476 decides for: Evaluate the runner; out of scope: anything else it raises, filed as its own issue.' "$T/d2.md.create" &&
   pass "discussion: the issue carries a Scope & Non-Goals line from the title and topic (SPL-8204)" || fail "discussion scope: $(cat "$T/d2.md.create")"
+grep -qx 'Acceptance Criteria: what discussion t1 /t/5ea2e615-ca23-451f-9fea-e1b87c369476 decides for: Evaluate the runner is done, and the answer is posted back there.' "$T/d2.md.create" &&
+  pass "discussion: the issue carries an Acceptance Criteria line from the title and topic (SPL-8205)" || fail "discussion accept: $(cat "$T/d2.md.create")"
 ! grep -q '^post|.*In progress' "$T/calls.log" &&
   pass "... a discussion's first answer builds nothing: its post-back stays Planned, never In progress (SPL-6912)" || fail "discussion post says In progress: $(cat "$T/calls.log")"
 run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=5ea2e615-ca23-451f-9fea-e1b87c369476 DRY_RUN=0

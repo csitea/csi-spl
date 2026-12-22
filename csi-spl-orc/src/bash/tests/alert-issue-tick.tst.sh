@@ -117,6 +117,7 @@ case "\$a" in
     cat "\$ISSUE_DESCRIPTION_FILE" >>"$T/desc.log" 2>/dev/null
     echo "ctx=\${ISSUE_CONTEXT:-}" >>"$T/ctx.log"
     echo "scope=\${ISSUE_SCOPE:-}" >>"$T/scope.log"
+    echo "accept=\${ISSUE_ACCEPTANCE:-}" >>"$T/accept.log"
     n=\$(cat "$T/n" 2>/dev/null || echo 100); n=\$((n + 1)); echo \$n >"$T/n"
     echo "{\"result\":{\"issue\":{\"key\":\"SPL-\$n\"}}}"
     [ -f "$T/move.after.create" ] && echo "c-001@box-b 1" >"$SP/dispatch/lease.orch"
@@ -225,6 +226,10 @@ u='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
 # expected vs actual (ISSUE_SCOPE). RED without it in spl_ai_file.
 [[ "$(grep -c '^scope=a bug: reproduction: .* raises alert fp:[0-9a-f]*; expected: no alert, actual: it fired [0-9]* time(s); ' "$T/scope.log")" -ge 1 ]] &&
   ! grep -qx 'scope=' "$T/scope.log" && pass "3. SPL-8204: every filed alert issue passes ISSUE_SCOPE" || fail "3. scope: $(cat "$T/scope.log" 2>&1)"
+# SPL-8205: and its Acceptance Criteria value, the alert stops firing
+# (ISSUE_ACCEPTANCE). RED without it in spl_ai_file.
+[[ "$(grep -c '^accept=alert fp:[0-9a-f]* no longer fires from .* after the fix, and a test that reproduces the fault is green$' "$T/accept.log")" -ge 1 ]] &&
+  ! grep -qx 'accept=' "$T/accept.log" && pass "3. SPL-8205: every filed alert issue passes ISSUE_ACCEPTANCE" || fail "3. accept: $(cat "$T/accept.log" 2>&1)"
 [[ "$(grep -c "^alert-lane-at: $NOW\$" "$T/desc.log")" == 3 ]] && pass "3. the 3 lane issues record alert-lane-at in their description, the 4th none" ||
   fail "3. lane markers: $(grep -c alert-lane-at "$T/desc.log")"
 [[ "$(jq '[.fps[] | select(.key | test("^SPL-"))] | length' "$ST")" == 4 ]] && pass "3. the state maps 4 fingerprints to their keys" ||

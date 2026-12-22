@@ -471,8 +471,26 @@ and its expected vs actual result.
   actual its count); the vendor terms check, the lane-end overrule
   follow-up and the epic close probe write their own.
 
+### 12.3 Acceptance Criteria (SPL-8205)
+
+`Acceptance Criteria: <what must be true for the issue to be done>`, the
+third line of `IssueAttrLines`, matched as 12.1.
+
+- **WUI:** the new-issue template's third line, `Acceptance Criteria: `.
+- **Agents:** `do_spl_lane_issue` writes it from `LANE_ISSUE_ACCEPTANCE`,
+  else the brief's own `Acceptance Criteria:` line, else derived: the
+  brief's ask is on master, the tests it names pass and its files not to
+  touch are unchanged (a `Class: bug` brief: its reproduction shows the
+  expected result and a test that was red on the bug is green) or, with no
+  brief, what the discussion decides is done and answered there;
+  `do_spl_issue_create` appends `ISSUE_ACCEPTANCE` after `ISSUE_SCOPE`; the
+  spec import sets it on each created task row (its `tasks.md` line done
+  and ticked). The alert issue tick writes "the alert no longer fires after
+  the fix, and a test that reproduces it is green"; the vendor terms check,
+  the lane-end overrule follow-up and the epic close probe write their own.
+
 Tests: `api/internal/hub/issue_required_attrs_internal_test.go` (the line
-rule's cases, `TestIssueRequiredAttrsScope`, the shared check with a second line and two checks),
+rule's cases, `TestIssueRequiredAttrsScope`, `TestIssueRequiredAttrsAcceptance`, the shared check with a second line and two checks),
 `issue_required_attrs_test.go` (both doors, with the second push: refused,
 created, epic and subtask exempt, update not checked, `optional` control);
 `csi-spl-wui/tests/unit/issue-attrs-template.test.mjs`;
@@ -481,4 +499,4 @@ created, epic and subtask exempt, update not checked, `optional` control);
 `spl-vendor-terms-check.tst.sh`, `spl-lane-end-post.tst.sh` (the attrs
 cases).
 
-<!-- version: 1.2.0 · updated: 2026-12-22 · last-edit: 2026-12-22T04:00:00Z -->
+<!-- version: 1.3.0 · updated: 2026-12-22 · last-edit: 2026-12-22T09:00:00Z -->

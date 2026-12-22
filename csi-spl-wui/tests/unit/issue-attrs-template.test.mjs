@@ -1,5 +1,6 @@
 // SPL-8203, phase 1: the new-issue draft opens with the required attribute
-// lines (Context / Why; Scope & Non-Goals, SPL-8204; SPL-8205..8207 add theirs) as a template in
+// lines (Context / Why; Scope & Non-Goals, SPL-8204; Acceptance Criteria,
+// SPL-8205; SPL-8206..8207 add theirs) as a template in
 // Description, in the hub's order and
 // spelling (hub/issue_required_attrs.go IssueAttrLines), each value empty
 // for the person to fill in, and the issue form uses it.
@@ -25,6 +26,10 @@ describe('issueAttrsTemplate', () => {
   it('has Scope & Non-Goals as its second line (SPL-8204)', () => {
     assert.equal(ISSUE_ATTR_LINES[1], 'Scope & Non-Goals')
     assert.ok(issueAttrsTemplate().startsWith('Context / Why: \nScope & Non-Goals: \n'))
+  })
+  it('has Acceptance Criteria as its third line (SPL-8205)', () => {
+    assert.equal(ISSUE_ATTR_LINES[2], 'Acceptance Criteria')
+    assert.ok(issueAttrsTemplate().startsWith('Context / Why: \nScope & Non-Goals: \nAcceptance Criteria: \n'))
   })
   it('names exactly the hub\'s IssueAttrLines', () => {
     const go = readFileSync(`${root}../csi-spl-api/src/go/spool-hub-api/internal/hub/issue_required_attrs.go`, 'utf8')

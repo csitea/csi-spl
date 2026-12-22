@@ -20,6 +20,7 @@ func TestMain(m *testing.M) {
 const ctxDesc = "## Source\n/t/457d4cd2-7ab5-4bc4-915f-d6f13cafef69\n\n" +
 	"Context / Why: the owner cannot trace what agents do from the discussions to the issues.\n" +
 	"Scope & Non-Goals: in scope: a required Context / Why value.\n" +
+	"Acceptance Criteria: a create without the line is named missing.\n" +
 	"Type & Priority: feature, prio 2\n"
 
 func sp(v string) *string { return &v }
@@ -85,8 +86,40 @@ func TestIssueRequiredAttrsScope(t *testing.T) {
 		{"the name in another case", q("Context / Why: a\nscope & non-goals: x"), nil},
 		{"both missing, in order", q("Title: t"), []string{"Context / Why", "Scope & Non-Goals"}},
 	}
+	// Its own two lines: a line the later attribute lanes append changes nothing here.
 	for _, c := range cases {
-		got := missingIssueAttrs(c.q, IssueAttrLines, nil)
+		got := missingIssueAttrs(c.q, IssueAttrLines[:2], nil)
+		if strings.Join(got, "|") != strings.Join(c.want, "|") {
+			t.Errorf("%s: missing %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// SPL-8205: the live list carries Acceptance Criteria right after Scope &
+// Non-Goals, and a create with only the first two lines names it missing.
+func TestIssueRequiredAttrsAcceptance(t *testing.T) {
+	if len(IssueAttrLines) < 3 || IssueAttrLines[2] != "Acceptance Criteria" {
+		t.Fatalf("IssueAttrLines[2] must be Acceptance Criteria: %q", IssueAttrLines)
+	}
+	q := func(desc string) issueRequest { return issueRequest{Title: sp("t"), Description: sp(desc)} }
+	two := "Context / Why: a\nScope & Non-Goals: b\n"
+	ac := []string{"Acceptance Criteria"}
+	cases := []struct {
+		name string
+		q    issueRequest
+		want []string
+	}{
+		{"the SPL-8203 reference has all three", q(ctxDesc), nil},
+		{"only the first two lines", q(two), ac},
+		{"an empty criteria value", q(two + "Acceptance Criteria: \n"), ac},
+		{"the value on the next line is no value", q(two + "Acceptance Criteria:\n- it works"), ac},
+		{"a list marker and bold count", q(two + "- **Acceptance Criteria:** the test goes green"), nil},
+		{"the name in another case", q(two + "acceptance criteria: x"), nil},
+		{"a suffix word on the name is no line", q(two + "Acceptance Criterias: x"), ac},
+		{"all three missing, in order", q("Title: t"), []string{"Context / Why", "Scope & Non-Goals", "Acceptance Criteria"}},
+	}
+	for _, c := range cases {
+		got := missingIssueAttrs(c.q, IssueAttrLines[:3], nil)
 		if strings.Join(got, "|") != strings.Join(c.want, "|") {
 			t.Errorf("%s: missing %q, want %q", c.name, got, c.want)
 		}

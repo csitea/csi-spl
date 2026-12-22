@@ -28,6 +28,7 @@
 # @param ISSUE_OWNER_GO (optional) - the full lowercase uuid of the owner's (HUM-<n>) message that ordered this issue, in one of ISSUE_DISCUSSIONS (or a /t/<id> of the description): a level-2 issue then needs no git spec (SPL-4443); refused in t1 and with both ISSUE_DESCRIPTION and ISSUE_DESCRIPTION_FILE; an original post, never a spec 169 copy (its messages row, do_spl_db_message_show as the env SA, says copied_from null); read from the hub only when DRY_RUN=0
 # @param ISSUE_CONTEXT (optional) - the issue's Context / Why value (SPL-8203, csi-spl-doc/doc/help/issues.md section 7): appended to the description as its `Context / Why: <value>` line; a description that already carries that line needs none
 # @param ISSUE_SCOPE (optional) - the issue's Scope & Non-Goals value (SPL-8204; a bug: its reproduction and expected vs actual): appended as its `Scope & Non-Goals: <value>` line, after Context / Why; a description that already carries that line needs none
+# @param ISSUE_ACCEPTANCE (optional) - the issue's Acceptance Criteria value (SPL-8205; what must be true for it to be done): appended as its `Acceptance Criteria: <value>` line, after Scope & Non-Goals; a description that already carries that line needs none
 # @param ISSUE_PARENT (optional) - a level-2 issue's key: the new issue is its subtask (level 3)
 # @param ISSUE_KIND (optional) - issue (default) | epic | feature (epics and features are level 1)
 # @param ISSUE_DESCRIPTION (needed for a level-2 issue: it names the spec, `Spec: csi-spl-doc/specs/NNN-<slug>`) - markdown, no fence needed (csi-spl-doc/doc/help/how-to-post.md); or ISSUE_DESCRIPTION_FILE
@@ -60,14 +61,14 @@ do_spl_issue_create() {
 }
 
 # spl_issue_attrs_append: the required attribute lines (SPL-8203) of each
-# set ISSUE_CONTEXT, ISSUE_SCOPE (SPL-8204; SPL-8205..8207 add their pair
-# here), appended to the
+# set ISSUE_CONTEXT, ISSUE_SCOPE (SPL-8204), ISSUE_ACCEPTANCE (SPL-8205;
+# SPL-8206..8207 add their pair here), appended to the
 # description that is sent: the file when ISSUE_DESCRIPTION_FILE is set (a
 # copy, SPL_ISSUE_ATTR_TMP, removed by do_spl_issue_create; spool sends the
 # file over ISSUE_DESCRIPTION), else ISSUE_DESCRIPTION. None set: nothing.
 spl_issue_attrs_append() {
   local lines="" pair v
-  local -a pairs=('ISSUE_CONTEXT=Context / Why' 'ISSUE_SCOPE=Scope & Non-Goals')
+  local -a pairs=('ISSUE_CONTEXT=Context / Why' 'ISSUE_SCOPE=Scope & Non-Goals' 'ISSUE_ACCEPTANCE=Acceptance Criteria')
   for pair in "${pairs[@]}"; do
     v="${pair%%=*}"; v="${!v:-}"
     [[ -n "$v" ]] || continue

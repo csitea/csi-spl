@@ -840,6 +840,12 @@ do_spl_issue_create() { printf 'create|%s\n' "${ISSUE_SCOPE:-<none>}" >>"$ATTR_W
 _spl_spec_apply_row "$ATTR_WORK" 0 "$(attr_row create '' task)" >/dev/null 2>&1
 [[ "$(sed -n 1p "$ATTR_WORK/scope")" == 'create|in scope: this task'"'"'s line of 135-work-process/tasks.md; out of scope: the spec'"'"'s other tasks, each its own issue' ]] &&
   pass "SPL-8204: a created task row carries ISSUE_SCOPE (its Scope & Non-Goals line)" || fail "scope create: $(cat "$ATTR_WORK/scope")"
+# SPL-8205: and ISSUE_ACCEPTANCE. RED without it in _spl_spec_attrs_env.
+do_spl_issue_create() { printf 'create|%s\n' "${ISSUE_ACCEPTANCE:-<none>}" >>"$ATTR_WORK/accept"; printf '{"op":"create","result":{"issue":{"key":"SPL-92"}}}\n'; }
+: >"$ATTR_WORK/accept"
+_spl_spec_apply_row "$ATTR_WORK" 0 "$(attr_row create '' task)" >/dev/null 2>&1
+[[ "$(sed -n 1p "$ATTR_WORK/accept")" == 'create|this task'"'"'s line of 135-work-process/tasks.md is done as written there and ticked' ]] &&
+  pass "SPL-8205: a created task row carries ISSUE_ACCEPTANCE (its Acceptance Criteria line)" || fail "accept create: $(cat "$ATTR_WORK/accept")"
 
 echo "=== $([[ $fails -eq 0 ]] && echo 'spec-import-issues: ALL PASS' || echo "$fails FAILED")"
 [[ $fails -eq 0 ]]

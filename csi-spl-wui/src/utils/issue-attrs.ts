@@ -7,7 +7,8 @@
  */
 export const ISSUE_ATTR_LINES: readonly string[] = Object.freeze([
   'Context / Why', /* SPL-8203 */
-  'Scope & Non-Goals', /* SPL-8204; for a bug: reproduction, expected vs actual. SPL-8205..8207 append theirs, as the hub's list does */
+  'Scope & Non-Goals', /* SPL-8204; for a bug: reproduction, expected vs actual */
+  'Acceptance Criteria', /* SPL-8205; what must be true for it to be done. SPL-8206..8207 append theirs, as the hub's list does */
 ])
 
 /**

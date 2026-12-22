@@ -185,6 +185,12 @@ if grep -q "^Scope & Non-Goals: in scope: re-read that vendor's changed terms" "
 else
   fail "8. no Scope & Non-Goals line: $(cat "$T/issue.log")"
 fi
+# SPL-8205: and its Acceptance Criteria line. RED without it in _spl_vendor_terms_create_issue.
+if grep -q "^Acceptance Criteria: the vendor's current terms are read and recorded" "$T/issue.log"; then
+  pass "8. SPL-8205: the opened issue's description carries an Acceptance Criteria line"
+else
+  fail "8. no Acceptance Criteria line: $(cat "$T/issue.log")"
+fi
 
 # Test 8: Missing quote (quote removed completely) -> issue opened
 sed -i "/You are welcome to share/d" "$T/fixtures/grok-consumer.html"

@@ -30,7 +30,10 @@
 # @description     brief's own line, LANE_ISSUE_CONTEXT, or its heading and
 # @description     topic; SPL-8204: `Scope & Non-Goals:` from the brief's own
 # @description     line, LANE_ISSUE_SCOPE, or the brief's scope, a bug's
-# @description     reproduction); the hub will refuse a new issue without them (step 2).
+# @description     reproduction; SPL-8205: `Acceptance Criteria:` from the
+# @description     brief's own line, LANE_ISSUE_ACCEPTANCE, or the brief's
+# @description     tests, a bug's reproduction showing the expected result);
+# @description     the hub will refuse a new issue without them (step 2).
 # @description     A brief line `Kind: answer` (or LANE_ISSUE_ANSWER=1) labels
 # @description     a filed issue `answer`: an evaluation or an answer to the owner.
 # @description   LANE_ISSUE_OP=enqueue (do_spl_spawn_enqueue, SPL-8780): files
@@ -154,6 +157,7 @@
 # @param LANE_ISSUE_TEXT (optional, discussion) - the owner's words that ask for it
 # @param LANE_ISSUE_CONTEXT (optional) - the issue's `Context / Why:` value (SPL-8203); default the brief's own line, else its heading and topic (place) or the title and topic (discussion)
 # @param LANE_ISSUE_SCOPE (optional) - the issue's `Scope & Non-Goals:` value (SPL-8204; a bug: its reproduction and expected vs actual); default the brief's own line, else a pointer to the brief's scope (place) or the discussion's decision (discussion)
+# @param LANE_ISSUE_ACCEPTANCE (optional) - the issue's `Acceptance Criteria:` value (SPL-8205; what must be true for it to be done); default the brief's own line, else a pointer to the brief's tests (place) or the discussion's decision (discussion)
 # @param LANE_ISSUE_STATUS (optional, end) - diss (default) | onhold (alias paused) | blocked | done (landed in another repo, or applied)
 # @param LANE_ISSUE_REASON (needed, end and drop; optional with done) - why the lane ends without landing, or why its queued row was dropped
 # @param LANE_LANDED_REPO (needed, end done in another repo) - the repo's cnf name, e.g. csi-rel or dvn-web
@@ -608,23 +612,29 @@ print(r.get("key", "") + "\t" + (ds[0] if ds else ""))' 2>/dev/null)" || rc=$?
 # derived from the brief (its heading) or, with
 # no brief (LANE_ISSUE_OP=discussion), from the title; both name the topic.
 # SPL-8204: Scope & Non-Goals (a bug's brief: where its reproduction and
-# expected vs actual are). SPL-8205..8207 add their line here, one
-# spl_lane_issue_attr call each.
+# expected vs actual are). SPL-8205: Acceptance Criteria (a bug's brief:
+# its reproduction shows the expected result). SPL-8206..8207 add their line
+# here, one spl_lane_issue_attr call each.
 spl_lane_issue_attrs() {
-  local brief="$1" topic="$2" title="$3" link="none" why scope src
+  local brief="$1" topic="$2" title="$3" link="none" why scope accept src
   [[ "$topic" =~ ^[0-9a-f]{8}(-[0-9a-f-]{27})?$ ]] && link="$TENANT_ID /t/$topic"
   if [[ -r "$brief" ]]; then
     src="the brief of ${SLI_ROW:+the queued row }${SLI_ROW:-lane $id}"
     why="$title. The why: $src and discussion $link."
     scope="in scope: what $src names, its files not to touch excluded; out of scope: anything else, filed as its own issue."
-    [[ "$(spl_lane_issue_class "$brief")" == bug ]] &&
+    accept="what $src asks for is on master, the tests it names pass and its files not to touch are unchanged."
+    if [[ "$(spl_lane_issue_class "$brief")" == bug ]]; then
       scope="a bug: its reproduction and expected vs actual result are in $src; in scope: that fix only."
+      accept="the reproduction in $src shows the expected result, not the actual one, and a test that was red on the bug is green."
+    fi
   else
     why="discussion $link asks: $title"
     scope="in scope: what discussion $link decides for: $title; out of scope: anything else it raises, filed as its own issue."
+    accept="what discussion $link decides for: $title is done, and the answer is posted back there."
   fi
   spl_lane_issue_attr "$brief" 'Context / Why' "${LANE_ISSUE_CONTEXT:-}" "$why"
   spl_lane_issue_attr "$brief" 'Scope & Non-Goals' "${LANE_ISSUE_SCOPE:-}" "$scope"
+  spl_lane_issue_attr "$brief" 'Acceptance Criteria' "${LANE_ISSUE_ACCEPTANCE:-}" "$accept"
   printf '\n'
 }
 

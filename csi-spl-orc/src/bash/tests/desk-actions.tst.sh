@@ -798,6 +798,11 @@ grep -qF -- "|$SPEC_LINE|" "$T/issue.log" && ! grep -q 'Context / Why' "$T/issue
 es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION="$SPEC_LINE" ISSUE_CONTEXT='the relay key is old' ISSUE_SCOPE=$'the key\nonly'
 [[ "$(cat "$T/issue.log")" == *"|$SPEC_LINE"$'\n\nContext / Why: the relay key is old\nScope & Non-Goals: the key only\n|'* ]] &&
   pass "ISSUE_SCOPE: appended as the Scope & Non-Goals line after Context / Why (SPL-8204)" || fail "scope desc: $(cat "$T/issue.log")"
+# SPL-8205: ISSUE_ACCEPTANCE is appended as the `Acceptance Criteria:` line,
+# after Scope & Non-Goals, on one line. RED with its pair removed from spl_issue_attrs_append.
+es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION="$SPEC_LINE" ISSUE_CONTEXT='the relay key is old' ISSUE_SCOPE='the key only' ISSUE_ACCEPTANCE=$'the relay\nworks'
+[[ "$(cat "$T/issue.log")" == *"|$SPEC_LINE"$'\n\nContext / Why: the relay key is old\nScope & Non-Goals: the key only\nAcceptance Criteria: the relay works\n|'* ]] &&
+  pass "ISSUE_ACCEPTANCE: appended as the Acceptance Criteria line after Scope & Non-Goals (SPL-8205)" || fail "accept desc: $(cat "$T/issue.log")"
 # A workspace of the box map (its own repo, workspace-repo.inc.sh): the epic
 # is still needed, no csi-spl spec.
 printf 'acme\tdev\tacme-site\t/srv/acme\t-\thttps://site.example.com\tCLE-00\tbox-desk\n' >"$T/ws-map.tsv"

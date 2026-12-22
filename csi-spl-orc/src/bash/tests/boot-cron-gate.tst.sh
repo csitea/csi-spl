@@ -15,7 +15,8 @@
 #   2. the bound: a log dir that never comes -> the line gives up after
 #      BOOT_CRON_WAIT and says so in syslog (logger)
 #   3. the start line comes before the git step and the network wait; with
-#      systemd, the git step waits for network-online.target
+#      systemd, the git step waits for network-online.target (the boot
+#      restore's git step is the desk-cron-update.sh call, SPL-8957)
 #   4. the line's first path is still its script (spec 068 8.1, check)
 #   5. the wd starter install drops the hand-installed, ungated T023b pair
 #      (wd-inst-start, wd-inst-start-boot): no ungated @reboot line is left
@@ -37,6 +38,10 @@ for s in desk-reconcile-cron.sh agent-boot-restore-cron.sh; do
   printf '#!/bin/sh\necho "RAN %s $*"\n' "$s" > "$SRC/$OA-orc/src/bash/scripts/$s"
 done
 printf '#!/bin/sh\necho "RAN run $*"\n' > "$SRC/$OA-orc/run"
+# the self-update step of the boot restore line is a call of the real script (SPL-8957)
+mkdir -p "$SRC/$OA-orc/lib/bash/funcs"
+cp "$PROJ_ROOT/src/bash/scripts/desk-cron-update.sh" "$SRC/$OA-orc/src/bash/scripts/"
+cp "$PROJ_ROOT/lib/bash/funcs/spl-desk-cron-lock.func.sh" "$SRC/$OA-orc/lib/bash/funcs/"
 printf '#!/bin/sh\necho "RAN sessions-boot.sh $*"\n' > "$SRC/$OA-orc/src/bash/features/box-sessions/scripts/sessions-boot.sh"
 chmod +x "$SRC/$OA-orc/run" "$SRC/$OA-orc/src/bash/scripts/"*.sh "$SRC/$OA-orc/src/bash/features/box-sessions/scripts/"*.sh
 # stubs: logger to a file; git notes whether the network was up; systemctl
@@ -106,8 +111,8 @@ el=$(( $(date +%s) - s0 ))
 
 # --- 3. the start line first, then the network, then git -----------------------------------
 l="$(grep 'agent-boot-restore$' "$T/lines")"
-b="${l%%BOOT start*}"; g="${l%%git fetch*}"; n="${l%%network-online*}"
-(( ${#b} < ${#n} && ${#n} < ${#g} )) && pass "3. agent boot restore: BOOT start, then the network wait, then git fetch" ||
+b="${l%%BOOT start*}"; g="${l%%desk-cron-update.sh*}"; n="${l%%network-online*}"
+(( ${#b} < ${#n} && ${#n} < ${#g} && ${#g} < ${#l} )) && pass "3. agent boot restore: BOOT start, then the network wait, then the git step (desk-cron-update.sh)" ||
   fail "3. order: $l"
 if [[ -d /run/systemd/system ]]; then
   rm -f "$T/net" "$T/git"; rm -rf "$L"; mkdir -p "$L/agent-boot-restore"

@@ -58,6 +58,10 @@
 # @example BOX_CRONS_ONLY=graft-index-refresh,graft-index-final ./run -a do_install_box_crons
 # @example DRY_RUN=0 ./run -a do_install_box_crons
 #------------------------------------------------------------------------------
+# spl_cron_lines_fit: the 1000-char line guard of every crontab install (SPL-8957)
+declare -F spl_cron_lines_fit >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-desk-cron-lock.func.sh"
+
 do_install_box_crons() {
   local dry="${DRY_RUN:-1}" act="${BOX_CRONS_ACTION:-install}" only="${BOX_CRONS_ONLY:-}"
   local state="${BOX_CRONS_STATE_DIR:-}" ct="${BOX_CRONS_CRONTAB:-crontab}"
@@ -244,6 +248,7 @@ box_crons_apply() {
   fi
   box_crons_filter "${want[@]}" <"$before" >"$after"
   for l in "${want[@]}"; do grep -qxF -- "$l" "$after" || printf '%s\n' "$l" >>"$after"; done
+  spl_cron_lines_fit "$after" || { rm -f "$before" "$after"; return 1; }
   if cmp -s "$before" "$after"; then
     echo "OK cron$lbl: nothing to change"; rm -f "$before" "$after"; return 0
   fi

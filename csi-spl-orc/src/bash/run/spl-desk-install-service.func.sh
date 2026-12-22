@@ -154,7 +154,7 @@ do_spl_desk_install_service() {
   local dry=1
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   if (( dry )); then
-    _spl_desk_service_dry_plan "$act" "$installed" "$current" "$line" "$tag" "$src" "$logdir" "$btag" "$bline" "$bcurrent"
+    _spl_desk_service_dry_plan "$act" "$installed" "$current" "$line" "$tag" "$src" "$logdir" "$btag" "$bline" "$bcurrent" || return 1
     return 0
   fi
 
@@ -238,8 +238,8 @@ EOF_PY
 _spl_desk_service_dry_plan() {
   local act="$1" installed="$2" current="$3" line="$4" tag="$5" src="$6" logdir="$7"
   local btag="$8" bline="$9" bcurrent="${10}"
-  spl_desk_cron_diff "$tag" "$([[ "$act" == install ]] && printf '%s' "$line")"
-  spl_desk_cron_diff "$btag" "$([[ "$act" == install ]] && printf '%s' "$bline")"
+  spl_desk_cron_diff "$tag" "$([[ "$act" == install ]] && printf '%s' "$line")" || return 1
+  spl_desk_cron_diff "$btag" "$([[ "$act" == install ]] && printf '%s' "$bline")" || return 1
   if [[ "$act" == install ]]; then
     [[ "$SPL_DESK_CRON_CREATE" == 1 ]] &&
       do_log "INFO DRY_RUN would: git worktree add --detach $src origin/${DESK_CRON_TRUNK:-master} (the self-updating checkout)"
@@ -249,9 +249,9 @@ _spl_desk_service_dry_plan() {
     spl_desk_cron_say "$bline"
     (( installed )) && spl_desk_cron_say "replacing the line already there: $current"
     [[ -n "$bcurrent" ]] && spl_desk_cron_say "replacing the @reboot line already there: $bcurrent"
-    _spl_desk_cron_drop_caller_plan "$tag" "$btag"
+    _spl_desk_cron_drop_caller_plan "$tag" "$btag" || return 1
   else
-    _spl_desk_cron_drop_caller_plan "$tag" "$btag"
+    _spl_desk_cron_drop_caller_plan "$tag" "$btag" || return 1
     if (( installed )); then
       do_log "INFO DRY_RUN would: remove the tagged crontab line:"
       spl_desk_cron_say "$current"
@@ -356,11 +356,14 @@ spl_cron_boot_gate() {
 }
 
 # spl_desk_cron_diff <tag> <new line|"">: the crontab before and after, as a
-# unified diff, without writing anything.
+# unified diff, without writing anything. A crontab after with a line cron
+# would refuse for its length (spl_cron_lines_fit, SPL-8957) prints one FATAL
+# line and no diff, rc 1: the dry run catches it.
 spl_desk_cron_diff() {
   local tmp; tmp="$(mktemp -d)" || return 1
   spl_desk_crontab -l 2>/dev/null >"$tmp/before"
   spl_desk_cron_render "$1" "$2" <"$tmp/before" >"$tmp/after"
+  spl_cron_lines_fit "$tmp/after" || { rm -rf "$tmp"; return 1; }
   echo "    crontab ${SPL_DESK_CRON_USER:+of $SPL_DESK_CRON_USER }diff (before -> after):"
   diff -u --label before --label after "$tmp/before" "$tmp/after" | sed 's/^/    /'
   cmp -s "$tmp/before" "$tmp/after" && echo "    (no change)"
@@ -488,7 +491,7 @@ _spl_desk_cron_drop_caller_plan() {
   for t in "$@"; do
     [[ -n "$(SPL_DESK_CRON_USER="" spl_desk_cron_line "$t")" ]] || continue
     do_log "INFO DRY_RUN would also take the line tagged $t out of the crontab of $(id -un):"
-    SPL_DESK_CRON_USER="" spl_desk_cron_diff "$t" ""
+    SPL_DESK_CRON_USER="" spl_desk_cron_diff "$t" "" || return 1
   done
 }
 
@@ -508,6 +511,7 @@ spl_desk_cron_write() {
   local tag="$1" line="$2" tmp rc
   tmp="$(mktemp)" || return 1
   spl_desk_crontab -l 2>/dev/null | spl_desk_cron_render "$tag" "$line" >"$tmp"
+  spl_cron_lines_fit "$tmp" || { rm -f "$tmp"; return 1; }
   # the desk user cannot read the caller's temp file: it gets it on stdin
   if [[ -n "${SPL_DESK_CRON_USER:-}" ]]; then spl_desk_crontab - <"$tmp"; else crontab "$tmp"; fi; rc=$?
   rm -f "$tmp"

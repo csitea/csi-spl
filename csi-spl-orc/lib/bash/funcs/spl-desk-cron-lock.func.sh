@@ -52,6 +52,56 @@ spl_desk_cron_update_pre() {
 }
 
 #------------------------------------------------------------------------------
+# @description Print the SHORT form of the prefix above (SPL-8957): one call
+# @description of <src>/<org>-<app>-orc/src/bash/scripts/desk-cron-update.sh,
+# @description which runs the very same prefix text (spl_desk_cron_update_pre,
+# @description the lock wait and the fetch interval passed as they are now).
+# @description For a line that does not fit cron's 1000-char limit with the
+# @description prefix inlined: the @reboot agent boot restore (boot gate +
+# @description prefix + job was 1159 chars). Ends in "; " like the long form.
+# @param src (required) - the checkout path (SPL_DESK_CRON_SRC)
+# @param trunk (required) - the trunk branch, already checked as a branch name
+# @return 0
+# @example pre="$(spl_desk_cron_update_call "$src" "$trunk")"
+#------------------------------------------------------------------------------
+spl_desk_cron_update_call() {
+  local src="$1" trunk="$2" wait="${DESK_CRON_LOCK_WAIT:-300}" min="${DESK_CRON_FETCH_MIN_S:-50}"
+  [[ "$wait" =~ ^[0-9]+$ ]] || wait=300
+  [[ "$min" =~ ^[0-9]{1,5}$ ]] || min=50
+  printf '%s/%s-orc/src/bash/scripts/desk-cron-update.sh %s %s %s %s; ' \
+    "$src" "${SPL_ORG_APP:?SPL_ORG_APP unset}" "$src" "$trunk" "$wait" "$((10#$min))"
+}
+
+# The longest crontab line an install action writes (SPL-8957). Debian cron
+# refuses a command over 1000 characters ("command too long"), and with it the
+# WHOLE new crontab; the whole line is held to it, schedule included.
+SPL_CRON_LINE_MAX="${SPL_CRON_LINE_MAX:-1000}"
+
+#------------------------------------------------------------------------------
+# @description Refuse a crontab that cron would refuse for its length
+# @description (SPL-8957): a line that is not a comment and is longer than
+# @description SPL_CRON_LINE_MAX bytes (1000). One FATAL line (do_log, else
+# @description stderr) names the line number, its length and its tail (the
+# @description tag). Every desk-cron install action calls it on the crontab it
+# @description would write, in DRY_RUN=1 as well as DRY_RUN=0, before it
+# @description prints a diff or writes anything.
+# @param file (required) - the crontab as it would be written
+# @return 0 every line fits, 1 refused
+# @example spl_cron_lines_fit "$tmp/after" || return 1
+#------------------------------------------------------------------------------
+spl_cron_lines_fit() {
+  local max="${SPL_CRON_LINE_MAX:-1000}" bad msg
+  [[ "$max" =~ ^[0-9]+$ ]] || max=1000
+  bad="$(LC_ALL=C awk -v m="$max" '!/^[[:space:]]*(#|$)/ && length($0) > m {
+    printf "line %d is %d chars (...%s)", NR, length($0), substr($0, length($0) - 59); exit }' "$1")"
+  [[ -z "$bad" ]] && return 0
+  bad="${bad//\*/?}"   # do_log expands a glob (spl_desk_cron_say)
+  msg="FATAL crontab $bad: cron refuses a line over $max chars (command too long) - nothing was touched"
+  if declare -F do_log >/dev/null; then do_log "$msg"; else echo "$msg" >&2; fi
+  return 1
+}
+
+#------------------------------------------------------------------------------
 # @description Print the lock file path of the checkout at <root>; nothing and
 # @description rc 1 when <root> is not a git checkout.
 # @param root (required) - the checkout path

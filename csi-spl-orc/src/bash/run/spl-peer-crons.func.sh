@@ -60,6 +60,7 @@ do_spl_peer_crons() {
   for old in "${SPL_PEER_CRONS_OLD[@]}"; do
     spl_desk_cron_render "$SPL_ORG_APP:$old" "" < "$tmp/after" > "$tmp/next" && mv -f "$tmp/next" "$tmp/after"
   done
+  spl_cron_lines_fit "$tmp/after" || { rm -rf "$tmp"; return 1; }
   marker="$PEER_DIR/crons.applied"
 
   echo "$([[ "$apply" == 1 ]] && echo DO || echo PLAN) cron: the crontab before -> after"
@@ -165,7 +166,7 @@ spl_peer_cron_install() {
     return 0
   fi
   if [[ "${DRY_RUN:-1}" == 1 ]]; then
-    spl_desk_cron_diff "$SPL_PEER_CRON_TAG" "$([[ "$act" == install ]] && printf '%s' "$SPL_PEER_CRON_LINE")"
+    spl_desk_cron_diff "$SPL_PEER_CRON_TAG" "$([[ "$act" == install ]] && printf '%s' "$SPL_PEER_CRON_LINE")" || return 1
     do_log "OK DRY_RUN nothing was touched. Re-run with DRY_RUN=0."
     return 0
   fi

@@ -58,6 +58,7 @@ do_install_weekly_full_scan_cron() {
   # keep every line whose END is not exactly the tag
   awk -v t="$tag" '{ n=length($0); m=length(t); if (n >= m && substr($0, n-m+1) == t) next; print }' "$old" >"$new"
   [[ "$act" == install ]] && printf '%s\n' "$line" >>"$new"
+  spl_cron_lines_fit "$new" || { rm -f "$old" "$new"; return 1; }
 
   if cmp -s "$old" "$new"; then
     do_log "INFO weekly full scan cron: nothing to change ($act)"; rm -f "$old" "$new"; return 0

@@ -70,7 +70,7 @@ _spl_run_cron_apply() {
     return 0
   fi
   if [[ "${DRY_RUN:-1}" == 1 ]]; then
-    spl_desk_cron_diff "$tag" "$([[ "$act" == install ]] && printf '%s' "$line")"
+    spl_desk_cron_diff "$tag" "$([[ "$act" == install ]] && printf '%s' "$line")" || return 1
     [[ "$act" == install ]] && spl_desk_cron_checkout_dry "$src" "$trunk"
     do_log "OK DRY_RUN nothing was touched. Re-run with DRY_RUN=0."
     return 0

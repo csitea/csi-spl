@@ -84,6 +84,27 @@ installed; 0 = every line fetches); every line still checks out
 `origin/master`. 14 lines in one minute on a fixture: 142 processes before,
 63 after (`csi-spl-orc/src/bash/tests/desk-cron-fetch-once.tst.sh`: 1 fetch,
 was 14). A line takes the new form when its install action runs again.
+
+**The 1000-char line limit (SPL-8957).** Debian `cron` refuses a command over
+1000 characters ("command too long") and with it the whole new crontab. With
+the SPL-8698 prefix inlined (~440 chars) after the boot gate, the
+`agent-boot-restore` `@reboot` line was 1159 chars and its install failed on
+sat (2026-12-22 00:19Z; the old live line was 953). That line now calls the
+prefix as a script, `<desk checkout>/csi-spl-orc/src/bash/scripts/desk-cron-update.sh
+<checkout> <trunk> <lock wait> <fetch interval>` (`spl_desk_cron_update_call`),
+which runs exactly the text `spl_desk_cron_update_pre` prints: same lock,
+same fetch-once, same checkout, the job after it runs whatever its exit. 885
+chars with the live paths. The boot gate stays inline: it waits for the
+mounts that hold any script. The other lines keep the inline prefix.
+Every desk-cron install action checks the crontab it would write with
+`spl_cron_lines_fit` (`csi-spl-orc/lib/bash/funcs/spl-desk-cron-lock.func.sh`,
+`SPL_CRON_LINE_MAX`, default 1000; comment lines not counted) before it prints
+a diff or writes: a longer line is refused with one FATAL line and the
+crontab is untouched, with `DRY_RUN=1` as well as `DRY_RUN=0`. The check sits
+in `spl_desk_cron_diff` and `spl_desk_cron_write` and in the installers with
+their own write (`do_spl_peer_crons`, the wd starter, `do_install_box_crons`,
+`do_install_weekly_full_scan_cron`, `do_box_disk_guard_install`). Test:
+`csi-spl-orc/src/bash/tests/cron-line-length.tst.sh`.
 Every other line (the box-cron
 rows, the sweeps, the reaps, the identity and login checks)
 runs from the MAIN checkout (`$APP_PATH`, on `master`; 26 crontab lines of the two box users on one box, 2026-12-15), which until SPL-8010

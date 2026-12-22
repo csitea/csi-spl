@@ -50,7 +50,7 @@ do_spl_box_restart_install_cron() {
     return 0
   fi
   if [[ "$act" == remove ]]; then
-    [[ "${DRY_RUN:-1}" == 1 ]] && { spl_desk_cron_diff "$tag" ""; do_log "OK DRY_RUN nothing was touched. Re-run with DRY_RUN=0."; return 0; }
+    [[ "${DRY_RUN:-1}" == 1 ]] && { spl_desk_cron_diff "$tag" "" || return 1; do_log "OK DRY_RUN nothing was touched. Re-run with DRY_RUN=0."; return 0; }
     spl_desk_cron_write "$tag" "" || return 1
     do_log "OK the box restart is out of the crontab"
     return 0
@@ -58,7 +58,7 @@ do_spl_box_restart_install_cron() {
   spl_brx_cron_build "$tag" || return 1
   if [[ "${DRY_RUN:-1}" == 1 ]]; then
     do_log "INFO slot ${BOX_RESTART_SLOT}: ${SPL_BRX_CRON_AT} (cnf ${SPL_BRX_CRON_CNF})"
-    spl_desk_cron_diff "$tag" "$SPL_BRX_CRON_LINE"
+    spl_desk_cron_diff "$tag" "$SPL_BRX_CRON_LINE" || return 1
     do_log "OK DRY_RUN nothing was touched. Re-run with DRY_RUN=0."
     return 0
   fi

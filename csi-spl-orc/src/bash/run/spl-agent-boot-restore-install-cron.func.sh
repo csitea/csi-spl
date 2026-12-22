@@ -25,6 +25,9 @@
 # @description marker left by a failed drill refused the reinstall). `remove`
 # @description leaves <log dir>/removed (when, who, the calling command): a
 # @description line gone with no marker cannot be traced (a box, 2026-10-09).
+# @description The self-update step is the short call desk-cron-update.sh
+# @description (spl_desk_cron_update_call, SPL-8957): with it inlined the line
+# @description was 1159 chars and cron refused it (limit 1000).
 # @description Dry run unless DRY_RUN=0.
 # @param BOOT_CRON_ACTION (optional) - install (default) | remove | check | retire
 # @param BOOT_CRON_FORCE (optional) - 1: install even after a retire
@@ -60,8 +63,10 @@ do_spl_agent_boot_restore_install_cron() {
     spl_var_app_subdir logdir agent-boot-restore || { do_log "FATAL cannot derive the boot restore dir (no tree for spl_run_paths): set BOOT_CRON_LOG_DIR"; return 1; }
   fi
   [[ "$trunk" =~ ^[A-Za-z0-9._/-]+$ ]] || { do_log "FATAL DESK_CRON_TRUNK is not a branch name: '$trunk'"; return 1; }
+  # the short call of the self-update prefix (SPL-8957): inlined, the line
+  # was 1159 chars and cron refuses a command over 1000
   [[ "$SPL_DESK_CRON_SELF_UPDATE" == 1 ]] &&
-    pre="$(spl_desk_cron_update_pre "$src" "$trunk")"
+    pre="$(spl_desk_cron_update_call "$src" "$trunk")"
   local gate; gate="$(spl_cron_boot_gate "$logdir/cron.out" "$script" "$tag")" || return 1
   line="$(printf '@reboot %s%s%s >> %s/cron.out 2>&1 # %s' "$gate" "$pre" "$script" "$logdir" "$tag")"
   current="$(spl_desk_cron_line "$tag")"
@@ -87,7 +92,7 @@ do_spl_agent_boot_restore_install_cron() {
     return 0
   fi
   if [[ "${DRY_RUN:-1}" == 1 ]]; then
-    spl_desk_cron_diff "$tag" "$([[ "$act" == install ]] && printf '%s' "$line")"
+    spl_desk_cron_diff "$tag" "$([[ "$act" == install ]] && printf '%s' "$line")" || return 1
     [[ "$act" == install ]] && spl_desk_cron_checkout_dry "$src" "$trunk"
     do_log "OK DRY_RUN nothing was touched. Re-run with DRY_RUN=0."
     return 0
@@ -100,6 +105,7 @@ do_spl_agent_boot_restore_install_cron() {
   fi
   spl_desk_cron_checkout "$src" "$trunk" || return 1
   [[ -x "$script" ]] || { do_log "FATAL $script is missing or not executable in $src (is it on trunk yet?)"; return 1; }
+  [[ -z "$pre" || -x "${pre%% *}" ]] || { do_log "FATAL ${pre%% *} is missing or not executable in $src (is it on trunk yet?)"; return 1; }
   mkdir -p "$logdir" 2>/dev/null || { do_log "FATAL cannot create $logdir"; return 1; }
   spl_desk_cron_write "$tag" "$line" || return 1
   current="$(spl_desk_cron_line "$tag")"
@@ -163,7 +169,7 @@ spl_agent_boot_restore_retire() {
     return 1
   fi
   if [[ "${DRY_RUN:-1}" == 1 ]]; then
-    spl_desk_cron_diff "$tag" ""
+    spl_desk_cron_diff "$tag" "" || return 1
     do_log "INFO DRY_RUN would write $retired (install then skips)"
     do_log "OK DRY_RUN nothing was touched. Re-run with DRY_RUN=0."
     return 0

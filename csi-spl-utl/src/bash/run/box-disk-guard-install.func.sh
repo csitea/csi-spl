@@ -139,6 +139,7 @@ do_box_disk_guard_install() {
     do_log "OK nothing to change: the crontab already reads as wanted ($act)"
     return 0
   fi
+  spl_cron_lines_fit <(printf '%s' "$next") || return 1
   if [[ "${DRY_RUN:-1}" == 1 ]]; then
     diff <(printf '%s\n' "$cur") <(printf '%s' "$next") || true
     do_log "OK DRY_RUN nothing was touched. Re-run with DRY_RUN=0."

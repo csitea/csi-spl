@@ -182,6 +182,7 @@ spl_wd_cron_dry() {
   [[ "$act" == remove ]] && mode=empty
   tmp="$(mktemp -d)" || return 1
   spl_wd_cron_rendered "$tmp/after" "$mode"
+  spl_cron_lines_fit "$tmp/after" || { rm -rf "$tmp"; return 1; }
   spl_wd_cron_diff "$mode"
   spl_wd_cron_gate "$tmp/after" || rc=$?
   rm -rf "$tmp"
@@ -204,6 +205,7 @@ spl_wd_cron_install() {
   mkdir -p "$SPL_WD_CRON_LOGDIR" 2>/dev/null || { do_log "FATAL cannot create $SPL_WD_CRON_LOGDIR"; return 1; }
   tmp="$(mktemp)" || return 1
   spl_wd_cron_rendered "$tmp"
+  spl_cron_lines_fit "$tmp" || { rm -f "$tmp"; return 1; }
   if ! spl_wd_cron_gate "$tmp"; then
     rm -f "$tmp"
     do_log "FATAL the crontab after fails spec 068 8.1 - nothing written"

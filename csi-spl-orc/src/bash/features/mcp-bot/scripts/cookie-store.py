@@ -11,8 +11,10 @@ Why (SPL-9074, measured on the box 2026-12-22, n=2): a profile whose cookies
 are v11 and that is then opened with --password-store=basic (or with no
 desktop session, where Chromium falls back to basic on its own) cannot unseal
 them and DELETES them from disk: every sign-in is gone. A v10 cookie is read
-under both stores. So a profile holding any v11 cookie must be opened with
---password-store=gnome-libsecret and an unlocked keyring, else not at all.
+under both stores. So a profile holding any v11 cookie is first re-sealed as
+v10 (profile-to-basic.py, with the unlocked keyring), then opened with
+--password-store=basic; profiles-relaunch.sh starts none whose re-seal
+failed, and none whose store this script cannot read (exit 3).
 
 Reads only the 3-byte version prefix of each sealed value, opened read-only
 and immutable (a running browser is not disturbed); never a value, name or

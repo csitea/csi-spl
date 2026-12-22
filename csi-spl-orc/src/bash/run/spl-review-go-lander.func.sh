@@ -9,9 +9,13 @@
 # a GO it sent (its PASS row written), and it queues ONE lander row:
 #   - a brief <slug>.md under SPAWN_PLACE_BRIEF_DIR (default <spool root>/
 #     dispatch/briefs) from the author brief (Issue, Epic, Spec, Class,
-#     Priority, Topic, Discussion) and the review (reviewer, review msg, the
+#     Priority, Topic) and the review (reviewer, review msg, the
 #     GO'd branch and sha, its merge base, commit count and stable patch-id);
 #     slug <holder, no dash>-<issue, lower, no dash>-land-<sha 8>;
+#   - its Discussion: line and the ask's ASK_DISCUSSION, the first of: the
+#     author brief's `Discussion:`, the reviewer brief's `Discussion:` or
+#     `Ask-Topic:`, the review task when it is a bare uuid (SPL-8939: the
+#     enqueue refuses a lander whose `<task>-land` topic names no hub topic);
 #   - a spawn ask (do_spl_ask_put, kind task, id uuid5 of the sha) queued
 #     with do_spl_spawn_enqueue (SPAWN_PLACE=<vendor>:<slug>, the author's
 #     class): the placer keeps PRIO-01, cordon, STOP, After: and its bands;
@@ -24,18 +28,21 @@
 # same issue names a sha not yet on origin/master (a live or queued lander),
 # or when a lander brief of the issue (`*<issue>-land*.md`, a hand-written one
 # too) names the sha or a sha not on master (or none). A brief with no Issue:
-# or Class: line, a branch not on origin, or a failed put or enqueue: one hold
+# or Class: line, no discussion in any of the three (the hold names the
+# `Discussion: <uuid>` line to add), a branch not on origin, or a failed put
+# or enqueue: one hold
 # note to the holder (queue it by hand) and `action=lander-failed`, never a
 # second GO. REVIEW_GO_LANDER=0 turns it off. A dry run prints PLAN LANDER.
 #------------------------------------------------------------------------------
 
 # spl_review_go_lander <holder> <msg> <task> <author> <abox> <reviewer> <sha>
-# <branch> <author brief> <log> <dry>: queue the lander of one GO, see above.
+# <branch> <author brief> <log> <dry> [reviewer brief]: queue the lander of one
+# GO, see above.
 # Always 0: a lander that is not queued never undoes or repeats the GO.
 spl_review_go_lander() {
   [[ "${REVIEW_GO_LANDER:-1}" == 0 ]] && return 0
   local holder="$1" mid="$2" task="$3" author="$4" abox="$5" rid="$6" sha="$7" branch="$8" abrief="$9" log="${10}" dry="${11}"
-  local repo issue cls base k pid why slug ask dir
+  local repo issue cls base k pid why slug ask dir disc
   repo="$(_spl_review_go_repo)"
   issue="$(_spl_lander_field "$abrief" Issue 'SPL-[0-9]+')"
   cls="$(_spl_lander_field "$abrief" Class '(ci|refactor|bug|feature)')"
@@ -52,15 +59,17 @@ spl_review_go_lander() {
   slug="${holder//-/}-$(tr '[:upper:]' '[:lower:]' <<<"${issue//-/}")-land-${sha:0:8}"
   ask="$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "spl-review-go-lander:" + sys.argv[1]))' "$sha")" || return 0
   dir="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}"
+  disc="$(_spl_lander_disc "$abrief" "${12:-}" "$task")" ||
+    { _spl_lander_fail "$holder" "$mid" "$log" "$dry" "no discussion for the lander of $issue: add a 'Discussion: <uuid>' line (the hub topic) to the author brief $abrief, then queue it by hand (the reviewer brief ${12:-none} names none, review task $task is no uuid)"; return 0; }
   if [[ "$dry" == 1 ]]; then
-    echo "PLAN LANDER $issue ${sha:0:12} (${k} commit(s), patch-id ${pid:0:16}): brief $dir/$slug.md, ask $ask, SPAWN_PLACE=${REVIEW_GO_LANDER_VENDOR:-claude}:$slug class $cls"
+    echo "PLAN LANDER $issue ${sha:0:12} (${k} commit(s), patch-id ${pid:0:16}): brief $dir/$slug.md, ask $ask, SPAWN_PLACE=${REVIEW_GO_LANDER_VENDOR:-claude}:$slug class $cls, discussion $disc"
     return 0
   fi
-  if ! { mkdir -p "$dir" && _spl_lander_brief "$abrief" "$issue" "$task" "$author" "$abox" "$rid" "$mid" "$sha" "$branch" "$base" "$k" "$pid" "$slug" "$holder" >"$dir/$slug.md.tmp.$$" &&
+  if ! { mkdir -p "$dir" && _spl_lander_brief "$abrief" "$issue" "$task" "$author" "$abox" "$rid" "$mid" "$sha" "$branch" "$base" "$k" "$pid" "$slug" "$holder" "$disc" >"$dir/$slug.md.tmp.$$" &&
     mv -f "$dir/$slug.md.tmp.$$" "$dir/$slug.md"; }; then
     rm -f "$dir/$slug.md.tmp.$$"; _spl_lander_fail "$holder" "$mid" "$log" "$dry" "cannot write $dir/$slug.md"; return 0
   fi
-  _spl_lander_queue "$abrief" "$ask" "$slug" "$cls" "$issue" "$sha" "$task" "$holder" ||
+  _spl_lander_queue "$disc" "$ask" "$slug" "$cls" "$issue" "$sha" "$task" "$holder" ||
     { _spl_lander_fail "$holder" "$mid" "$log" "$dry" "the lander $slug was not queued (ask $ask): queue it by hand"; return 0; }
   printf 'LANDER %s %s %s %s %s %s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$mid" "$task" "$author" "$sha" "$issue" "${pid:--}" "$slug" "$ask" >>"$log"
   _spl_lander_note "$holder" "LANDER queued for $issue ${sha:0:12} (GO by review msg $mid): brief $dir/$slug.md, ask $ask. Nothing to hand-queue."
@@ -71,6 +80,19 @@ spl_review_go_lander() {
 # line's value, empty when none.
 _spl_lander_field() {
   sed -nE "s/^$2:[[:space:]]*($3)([^A-Za-z0-9_-].*)?\$/\\1/p" "$1" 2>/dev/null | sed -n 1p
+}
+
+# _spl_lander_disc <author brief> <reviewer brief> <task>: the lander's hub
+# discussion, the first of: the author brief's `Discussion:` (a uuid or its
+# 8-hex prefix), the reviewer brief's `Discussion:` or `Ask-Topic:`, the task
+# when it is a bare uuid. rc 1 and nothing when none names one.
+_spl_lander_disc() {
+  local id='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{8}' d
+  d="$(_spl_lander_field "$1" Discussion "$id")"
+  [[ -n "$d" || -z "$2" ]] || d="$(_spl_lander_field "$2" Discussion "$id")"
+  [[ -n "$d" || -z "$2" ]] || d="$(_spl_lander_field "$2" Ask-Topic "$id")"
+  [[ -n "$d" || ! "$3" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || d="$3"
+  [[ -n "$d" ]] && printf '%s\n' "$d"
 }
 
 # _spl_lander_landed <repo> <sha> <k>: 0 when the sha's k commits are on
@@ -123,25 +145,25 @@ _spl_lander_note() {
     >/dev/null 2>&1 7>&- 8>&- 9>&- || do_log "WARN the lander note to $1 failed"
 }
 
-# _spl_lander_queue <author brief> <ask> <slug> <class> <issue> <sha> <task>
+# _spl_lander_queue <discussion> <ask> <slug> <class> <issue> <sha> <task>
 # <holder>: put the ask (idempotent: its id is the sha's uuid5) and queue it.
 _spl_lander_queue() {
-  local disc
-  disc="$(_spl_lander_field "$1" Discussion '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')"
+  local disc="$1"
   ASK_ID="$2" ASK_KIND=task ASK_FROM="$8@$(_spl_review_go_here)" ASK_TOPIC="$7-land" ASK_DISCUSSION="$disc" \
     ASK_SUMMARY="LAND $5 ${6:0:12} (auto lander after R7 PASS + GO, SPL-8655)" do_spl_ask_put || return 1
   ASK_ID="$2" SPAWN_CLASS="$4" SPAWN_PLACE="${REVIEW_GO_LANDER_VENDOR:-claude}:$3" ASK_DISCUSSION="$disc" do_spl_spawn_enqueue
 }
 
 # _spl_lander_brief <author brief> <issue> <task> <author> <abox> <reviewer>
-# <msg> <sha> <branch> <base> <k> <patch-id> <slug> <holder>: the lander
+# <msg> <sha> <branch> <base> <k> <patch-id> <slug> <holder> <discussion>:
+# the lander
 # brief on stdout, the hand-written lander's pattern (c003-spl8491-land).
 # Step 1's duplicate check asks whether THIS head is on master (an ancestor,
 # or `git cherry`: a commit of base..sha whose patch-id master already has),
 # never the issue key: an issue with earlier commits on master is no
 # duplicate (SPL-8899, c-003 msg 079ee973).
 _spl_lander_brief() {
-  local ab="$1" issue="$2" task="$3" sha="$8" branch="$9" base="${10}" k="${11}" pid="${12}" slug="${13}" holder="${14}"
+  local ab="$1" issue="$2" task="$3" sha="$8" branch="$9" base="${10}" k="${11}" pid="${12}" slug="${13}" holder="${14}" disc="${15}"
   local f v n="${issue#SPL-}" lt="${3}-land" files abn="$1"
   [[ "$ab" == "${VN_FILE:-}" ]] && abn="the review-verified note of review msg $7 (author on another box)"
   files="$(git -C "$(_spl_review_go_repo)" diff --name-only "$base" "$sha" 2>/dev/null | sed -n 1,20p | paste -sd' ')"
@@ -152,10 +174,11 @@ _spl_lander_brief() {
     [[ -n "$v" ]] && printf '%s: %s\n' "$f" "$v"
   done
   printf 'Kind: simple_coding\n'
-  for f in Priority Topic Discussion; do
+  for f in Priority Topic; do
     v="$(sed -nE "s/^$f:[[:space:]]*(.*)\$/\\1/p" "$ab" | sed -n 1p)"
     [[ -n "$v" ]] && printf '%s: %s\n' "$f" "$v"
   done
+  printf 'Discussion: %s\n' "$disc"
   printf 'Task: %s\n' "$lt"
   printf 'Report to: the CURRENT dispatch lease holder (`LEASE_CMD=show ./run -a do_spl_dispatch_lease`, send to `<id>@<box>`), kind result, on task %s.\n\n' "$lt"
   printf 'Placement slug `%s`, queued by do_spl_review_go on the GO (no hand step, SPL-8655). Author brief: %s. Review msg: %s.\n\n' "$slug" "$abn" "$7"

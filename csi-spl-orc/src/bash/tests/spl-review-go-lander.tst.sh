@@ -24,6 +24,13 @@
 #     9. the brief's step-1 duplicate check, run as written: an issue with
 #        earlier commits on master and a new head -> 0; the head cherry-picked
 #        onto master -> 1; the head itself an ancestor of master -> 1 (SPL-8899)
+#    10. the lander's discussion (SPL-8939): an author brief with no
+#        Discussion: + a reviewer brief `Ask-Topic: <uuid>` + review task
+#        <uuid> -> the lander brief's `Discussion: <uuid>`, ASK_DISCUSSION
+#        set, and the placer's links rule (spl_spawn_place_no_links) does not
+#        refuse it; no reviewer brief -> the task uuid; control: an author
+#        brief WITH Discussion: keeps it; none anywhere -> one WARN hold
+#        naming the `Discussion: <uuid>` line to add, nothing queued
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -64,7 +71,7 @@ run() {
     do_spl_ask_put() { echo "put ask=$ASK_ID kind=$ASK_KIND from=$ASK_FROM topic=$ASK_TOPIC disc=$ASK_DISCUSSION" >>"$CALLS"; }
     do_spl_spawn_enqueue() { echo "enqueue ask=$ASK_ID place=$SPAWN_PLACE class=$SPAWN_CLASS" >>"$CALLS"; [[ -z "${FAIL_ENQUEUE:-}" ]]; }
     source "$0" && source "$1" || exit 97
-    spl_review_go_lander c-003 09000000-0000-4000-8000-000000000009 dispatch-x c-222 boxa a-111 "$2" "$3" "$4" "$SPOOL_ROOT/dispatch/automation.log" "${DRY:-0}"' \
+    spl_review_go_lander c-003 09000000-0000-4000-8000-000000000009 "${TASK_ID:-dispatch-x}" c-222 boxa a-111 "$2" "$3" "$4" "$SPOOL_ROOT/dispatch/automation.log" "${DRY:-0}" "${RB:-}"' \
     "$GOF" "$LANDER" "$sha" "$br" "$AB" >"$T/out" 2>&1
 }
 printf '#!/usr/bin/env bash\necho "SEND $*" >>"$SEND_LOG"\n' >"$T/send.sh"
@@ -207,6 +214,46 @@ N=$(cd "$T/repo" && bash -c "$CHK" 2>&1)
 N=$(cd "$T/repo" && bash -c "${CHK//origin\/master/origin/ff}" 2>&1)
 [[ -n "$CHK" && "$N" == 1 ]] && pass "9. control: the head itself on master (an ancestor) -> 1 (STOP)" ||
   fail "9. ancestor: printed=[$N]"
+
+# --- 10. the lander's discussion (SPL-8939) ---------------------------------------
+U=4388468f-3cf0-563b-a5b7-3a6bf3b7310a TK=0e942bd4-2ec8-5793-b291-66ab151ae70c RB="$T/reviewer-brief.md"
+printf '# Lane brief: R7 review of SPL-77\n\nIssue: SPL-77\nAsk-Topic: %s\n' "$U" >"$RB"
+# no_links <task> <brief>: the placer's links rule on the lander's ask row; prints its refusal, empty = placed
+no_links() {
+  local row; row=$(jq -nc --arg t "$1-land" --arg d "$(sed -nE 's/^put .* disc=([^ ]*)$/\1/p' "$T/s/calls")" '{topic: $t, discussion: $d}')
+  PROJ_PATH="$PROJ_ROOT" bash -c 'do_log() { :; }; source "$0" && spl_spawn_place_no_links "$1" "$2"' \
+    "$PROJ_ROOT/src/bash/run/spl-spawn-place.func.sh" "$row" "$2" 2>/dev/null
+}
+grep -v '^Discussion:' "$T/ab77" >"$AB"
+reset
+run "$S6" review/c-222-dry TASK_ID="$TK" RB="$RB"
+BF="$T/s/dispatch/briefs/c003-spl77-land-${S6:0:8}.md" NL=$(no_links "$TK" "$BF")
+if [[ $(rows) == 1 && $(enq) == 1 && -z "$NL" ]] && grep -qx "Discussion: $U" "$BF" && grep -q "^put .* topic=$TK-land disc=$U$" "$T/s/calls"; then
+  pass "10. no author Discussion: + reviewer Ask-Topic: + uuid task -> lander Discussion: <Ask-Topic uuid>, not refused for no discussion"
+else fail "10. ask-topic rows=$(rows) enq=$(enq) no_links=[$NL] calls=$(cat "$T/s/calls" 2>/dev/null) brief=$(grep -i discussion "$BF" 2>/dev/null) out=$(cat "$T/out")"; fi
+reset
+run "$S6" review/c-222-dry TASK_ID="$TK"
+NL=$(no_links "$TK" "$BF")
+if [[ $(rows) == 1 && $(enq) == 1 && -z "$NL" ]] && grep -qx "Discussion: $TK" "$BF" && grep -q "^put .* disc=$TK$" "$T/s/calls"; then
+  pass "10. no author Discussion:, no reviewer brief -> the review task uuid"
+else fail "10. task rows=$(rows) enq=$(enq) no_links=[$NL] calls=$(cat "$T/s/calls" 2>/dev/null) out=$(cat "$T/out")"; fi
+cp "$T/ab77" "$AB"
+reset
+run "$S6" review/c-222-dry TASK_ID="$TK" RB="$RB"
+if [[ $(rows) == 1 && $(enq) == 1 ]] && grep -qx 'Discussion: b3bde931-773e-4a19-ad66-6b8a1306e7e7' "$BF" &&
+  grep -q '^put .* disc=b3bde931-773e-4a19-ad66-6b8a1306e7e7$' "$T/s/calls"; then
+  pass "10. control: an author brief WITH Discussion: keeps it"
+else fail "10. control rows=$(rows) enq=$(enq) calls=$(cat "$T/s/calls" 2>/dev/null) out=$(cat "$T/out")"; fi
+grep -v '^Discussion:' "$T/ab77" >"$AB"
+printf '# Lane brief: R7 review of SPL-77\n\nIssue: SPL-77\n' >"$RB"
+reset
+run "$S6" review/c-222-dry RB="$RB"
+cp "$T/ab77" "$AB"
+if [[ $(rows) == 0 && $(enq) == 0 && $(briefs) == 0 && $(count "$T/out" '^WARN ') == 1 && $(count "$T/s/sent.log" 'LANDER HOLD') == 1 ]] &&
+  grep -q "^WARN .*add a 'Discussion: <uuid>' line .* to the author brief $AB" "$T/out" && ! grep -q FATAL "$T/out" &&
+  grep -q 'action=lander-failed why=no discussion' "$T/s/dispatch/automation.log"; then
+  pass "10. no discussion anywhere -> one WARN naming the author brief and the Discussion: line, nothing queued"
+else fail "10. none rows=$(rows) enq=$(enq) briefs=$(briefs) out=$(cat "$T/out")"; fi
 
 echo "spl-review-go-lander: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

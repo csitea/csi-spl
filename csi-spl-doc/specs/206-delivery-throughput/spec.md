@@ -1706,7 +1706,7 @@ dispatcher wrote a `*-land.md` brief and queued it by hand.
   called by `_spl_review_go_one` after a GO send that returned 0).** The
   brief `<holder>-spl<n>-land-<sha 8>.md` under `dispatch/briefs` is made
   from the author brief and the review: the Issue, Epic, Spec, Class,
-  Priority, Topic and Discussion lines; the branch, head sha, merge base,
+  Priority and Topic lines; the branch, head sha, merge base,
   commit count, stable patch-id and files; the reviewer, the review msg and
   the GO line. It has the hand lander's steps: land exactly the sha or a
   pure rebase. Then an ask (`do_spl_ask_put`, id uuid5 of the sha) is put
@@ -1715,6 +1715,14 @@ dispatcher wrote a `*-land.md` brief and queued it by hand.
   <slug> <ask>` row goes into `automation.log`, with one note to the holder.
   The placer then applies PRIO-01 first and alone, cordon, STOP, `After:`
   and its bands as for any row. This path never sets or skips them.
+- **The lander's discussion (SPL-8939).** The brief's `Discussion:` line
+  and the ask's `ASK_DISCUSSION` are the first of: the author brief's
+  `Discussion:`, the reviewer brief's `Discussion:` or `Ask-Topic:`, the
+  review task when it is a bare uuid. The ask's topic `<task>-land` names no
+  hub topic, so without one the enqueue refuses the lander "no discussion"
+  (n = 4, 2026-12-21..22: SPL-8893, SPL-8896, SPL-8898, SPL-8931, each
+  queued by hand). None of the three: a `LANDER HOLD` naming the author
+  brief and the `Discussion: <uuid>` line to add, nothing queued.
 - **No duplicate land.** Nothing is queued, and one `action=lander-skip
   why=<reason>` row is written, when one of these holds:
   - the sha's commits are on origin/master (an ancestor, or each by
@@ -1724,7 +1732,8 @@ dispatcher wrote a `*-land.md` brief and queued it by hand.
     or queued lander);
   - a lander brief of the issue (`*spl<n>-land*.md`, a hand-written one
     too) names the sha, a sha not on master, or no sha.
-- **Holds.** An author brief with no `Issue:` or `Class:` line, a sha that
+- **Holds.** An author brief with no `Issue:` or `Class:` line, no
+  discussion (above), a sha that
   is no commit here, or a failed put or enqueue: one `LANDER HOLD` note to
   the holder and an `action=lander-failed` row. The GO is never undone or
   sent again.

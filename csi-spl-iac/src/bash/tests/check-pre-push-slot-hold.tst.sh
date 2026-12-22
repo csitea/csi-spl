@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: SPL-9019 -- one gate run takes ONE gate slot and holds it across
+#          all its parts. Measured before it (c-934, one box, 24 h): 37 of 141
+#          gate runs waited for a slot, 11.3 h in all; 13 of them waited at
+#          2..3 parts, as each part freed its slot and queued again.
+#   Fake 2-slot box (SPL_GATE_SLOTS=2, no land reserve), both slots held; a
+#   run of parts c1 (cached) p1 c2 (cached) p2 p3 tail (tail: no slot part)
+#   queues, a second waiter W queues behind it, then one slot frees:
+#   1. the 3-part run waits at most once: one ticket for the whole run
+#   2. a cached part never waits: c1 PASSes before the run's first ticket,
+#      and the run's one ticket is p1's
+#   3. the slot is held across parts: p2's and p3's suites see the run's
+#      slot, and its .who names the part that runs (gate_slot_relabel)
+#   4. the run frees it after its last slot part: tail runs with no slot of
+#      the run, and W gets the slot
+#   5. a killed run frees its slot: kill -9 of a run in its part (its part's
+#      child still holds the fd), a new waiter gets the slot at once
+#   6. orc-features with its box lock busy: the run frees its slot before it
+#      waits for the lock (no deadlock with a lock holder that waits for a
+#      slot), so another waiter gets the slot meanwhile
+#   7. orc-features with its box lock free runs under the run's slot: a run
+#      of p1 orc-features with a waiter behind it still takes one ticket
+#   RED CONTROL: against origin/master before SPL-9019 (PP_ROOT=<a tree of its
+#   csi-spl-iac>, 90355be0b9) 1 and 7 FAIL (2 tickets: the next part queues
+#   again behind W); 2..6 are controls and pass on both (3 too: W frees the
+#   same slot-2).
+#------------------------------------------------------------------------------
+# test-timeout: 120
+set -uo pipefail
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_COMMON_DIR GIT_PREFIX 2>/dev/null || true
+unset SPL_GATE_SLOT_HELD GITHUB_ACTIONS SPL_GATE_SLOT_CNF SPL_GATE_SLOT_ON_MAX SPL_GATE_SLOT_PRIO
+unset PRE_PUSH_SLOT_ON_MAX PRE_PUSH_PART_TIMEOUT PRE_PUSH_BUDGET_CNF PRE_PUSH_SLOT_SKIP_P50
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+source "$TEST_DIR/test-lib.inc.sh"
+source "$APP_ROOT/csi-spl-orc/src/bash/tests/wait-event.inc.sh"
+PP_ROOT="${PP_ROOT:-$PROJ_ROOT}"
+FUNC="$PP_ROOT/src/bash/run/check-pre-push.func.sh"
+LIB="$PP_ROOT/lib/bash/funcs/gate-slot.func.sh"
+fails=0
+pids=()
+tmp_dir
+# every process this test starts is stopped by its recorded pid, never a pattern
+trap 'kill "${pids[@]}" 2>/dev/null; [[ -s "$T/k.child" ]] && kill "$(cat "$T/k.child")" 2>/dev/null; rm -rf "$T"' EXIT
+export SPL_GATE_SLOT_DIR="$T/slots" SPL_GATE_SLOT_POLL=0.1 SPL_GATE_SLOTS=2 SPL_GATE_SLOT_WAIT_MAX=30
+export SPL_GATE_SLOT_LAND_RESERVE=0 PRE_PUSH_LANE_SHARES=off PRE_PUSH_RUN_BUDGET=0 PRE_PUSH_LINT=0 SPOOL_TEST=1
+export PRE_PUSH_SLOT_PARTS="c1 c2 p1 p2 p3 k1"
+has() { [[ -e "$T/$1" ]]; }
+check() { [[ "$3" == *"$2"* ]] && pass "$1" || fail "$1 -- want '$2' in: $3"; }
+tickets() { local f n=0; for f in "$1"/q-[0-9]*; do [[ -e "$f" ]] && n=$((n + 1)); done; echo "$n"; }
+
+do_log() { echo "LOG $*"; }
+# shellcheck source=../run/check-pre-push.func.sh
+. "$FUNC"
+# shellcheck source=../../../lib/bash/funcs/gate-slot.func.sh
+. "$LIB"
+# the run's parts are stubs: no cache but c1/c2, no tools, no baseline, no pidfile
+_pp_key() { echo "key-$2"; }
+_pp_cache_has() { [[ "$1" == key-c* ]]; }
+_pp_cache_add() { :; }; _pp_missing_tools() { :; }; _pp_paths() { echo x; }
+_pp_baseline_tree() { return 1; }; _pp_baseline_reap() { :; }; _pp_baseline_cleanup() { :; }
+_pp_busy_mark() { :; }
+_pp_label() { echo "$1"; }; _pp_fn() { echo "_p_${1//-/_}"; }
+eval "$(declare -f _pp_verdict | sed '1s/^_pp_verdict/_pp_verdict_real/')"
+_pp_verdict() { echo "VERDICT $*" >>"$T/run.events"; _pp_verdict_real "$@"; }
+# every ticket the run takes is one wait (only a waiter that finds no free slot joins)
+eval "$(declare -f _gs_q_join | sed '1s/^_gs_q_join/_gs_q_join_real/')"
+_gs_q_join() { echo "JOIN $_GS_LABEL" >>"$T/run.events"; _gs_q_join_real "$@"; }
+_PP_LOG="$T/pre-push.log" _PP_TOP="$T/tree" _PP_HEAD=deadbeef _PP_TIER=fast
+export PRE_PUSH_PIDFILE="$T/pp.pid"
+mkdir -p "$T/tree"
+
+# a part body: what slot its suite sees, and the label on the run's slot
+_body() {
+  local who=""
+  [[ -n "${SPL_GATE_SLOT_HELD:-}" && -e "${SPL_GATE_SLOT_HELD}.who" ]] && who="$(cat "$SPL_GATE_SLOT_HELD.who")"
+  echo "BODY $1 held=${SPL_GATE_SLOT_HELD:-none} who=$who" >>"$T/run.events"
+}
+_p_p1() { _body p1; }; _p_p2() { _body p2; }; _p_p3() { _body p3; }
+_p_c1() { _body c1; }; _p_c2() { _body c2; }
+# tail: a later part that takes no slot -- the run must hold none by now
+_p_tail() {
+  local f mine=0
+  for f in "$T"/slots/slot-[0-9]*.who; do
+    read -r pid _ <"$f" 2>/dev/null && [[ "$pid" == "$BASHPID" ]] && mine=$((mine + 1))
+  done
+  echo "TAIL run-held=$mine" >>"$T/run.events"
+}
+
+# <name>: a holder of one slot until $T/<name>.go appears
+holder() {
+  LIB="$LIB" D="$T" N="$1" SPOOL_AGENT_ID="x-$1" bash -c '
+    . "$LIB"; gate_slot_acquire "$N"; touch "$D/$N.in"
+    while [[ ! -e "$D/$N.go" ]]; do sleep 0.1; done; gate_slot_release' >"$T/$1.log" 2>&1 &
+  pids+=("$!")
+}
+holder h; holder x
+wait_event 20 has h.in && wait_event 20 has x.in || fail "setup: the two holders never got the slots"
+
+# the run, in the background: both slots are busy
+(
+  local_all="c1 p1 c2 p2 p3 tail"
+  all="$local_all" parts="$local_all" mode=fast
+  _PP_NAMES=() _PP_STAT=() _PP_SECS=() _PP_FAILED=0 _PP_BASE_WT=""
+  _pp_run_parts "$T/tree" nobase "" ""
+  touch "$T/r.done"
+) >"$T/run.log" 2>&1 &
+rpid=$!; pids+=("$rpid")
+wait_event 20 eval '[[ "$(tickets "$T/slots")" -ge 1 ]]' || fail "setup: the run never queued"
+# W queues behind the run, and holds its slot 1 s once it has it
+LIB="$LIB" D="$T" SPOOL_AGENT_ID=x-w bash -c '
+  . "$LIB"; gate_slot_acquire w; touch "$D/w.in"; sleep 1; gate_slot_release' >"$T/w.log" 2>&1 &
+pids+=("$!")
+wait_event 20 eval '[[ "$(tickets "$T/slots")" -ge 2 ]]' || fail "setup: W never queued"
+touch "$T/x.go"
+wait_event 60 has r.done || fail "setup: the run never ended: $(cat "$T/run.log")"
+wait_event 20 has w.in || fail "4: W never got a slot after the run"
+ev="$(cat "$T/run.events" 2>/dev/null)"
+
+# 1. one wait for the whole run
+joins="$(grep -c '^JOIN ' <<<"$ev")"
+[[ "$joins" == 1 ]] && pass "1: the 3-part run waited once (1 ticket)" || fail "1: the run took $joins tickets: $(grep '^JOIN' <<<"$ev" | paste -sd, -)"
+for p in p1 p2 p3; do check "1: $p PASSes" "VERDICT $p PASS " "$ev"; done
+
+# 2. a cached part never waits
+first="$(grep -nm1 '^JOIN ' <<<"$ev" | cut -d: -f1)"
+c1="$(grep -nm1 '^VERDICT c1 PASS-cached' <<<"$ev" | cut -d: -f1)"
+[[ -n "$c1" && -n "$first" && "$c1" -lt "$first" ]] && pass "2: c1 PASSed cached before the run's first ticket" || fail "2: c1 line ${c1:-none}, first ticket line ${first:-none}"
+check "2: the run's ticket is p1's" "JOIN pre-push p1 " "$ev"
+check "2: c2 PASSes cached" "VERDICT c2 PASS-cached" "$ev"
+[[ "$ev" != *"BODY c"* ]] && pass "2: no cached part ran" || fail "2: a cached part ran"
+
+# 3. the slot is held across the parts, and names the part that runs
+p1h="$(sed -n 's/^BODY p1 held=\([^ ]*\) .*/\1/p' <<<"$ev")"
+p3h="$(sed -n 's/^BODY p3 held=\([^ ]*\) .*/\1/p' <<<"$ev")"
+[[ "$p1h" == "$T/slots/slot-"* && "$p1h" == "$p3h" ]] && pass "3: p1 and p3 run in the same slot ($p1h)" || fail "3: p1 held=$p1h, p3 held=$p3h"
+check "3: p2's slot names p2" "BODY p2 held=$p1h who=" "$ev"
+grep -q '^BODY p2 .* pre-push p2 ' <<<"$ev" && pass "3: its .who reads pre-push p2" || fail "3: p2 line: $(grep '^BODY p2' <<<"$ev")"
+
+# 4. freed after the last slot part
+check "4: the no-slot tail part runs with no slot of the run" "TAIL run-held=0" "$ev"
+
+# 5. a killed run frees its slot: 1 slot, a run whose part leaves a child
+export SPL_GATE_SLOT_DIR="$T/slots5" SPL_GATE_SLOTS=1
+_p_k1() { sleep 30 & echo "$!" >"$T/k.child"; touch "$T/k.in"; wait; }
+(
+  all="k1" parts="k1" mode=fast
+  _PP_NAMES=() _PP_STAT=() _PP_SECS=() _PP_FAILED=0 _PP_BASE_WT=""
+  _pp_run_parts "$T/tree" nobase "" ""
+) >"$T/k.log" 2>&1 &
+kpid=$!; pids+=("$kpid")
+wait_event 20 has k.in || fail "5: setup: the run never reached its part"
+kill -9 "$kpid" 2>/dev/null
+wait "$kpid" 2>/dev/null
+out="$(LIB="$LIB" SPL_GATE_SLOT_WAIT_MAX=5 SPL_GATE_SLOT_ON_MAX=refuse bash -c '. "$LIB"; gate_slot_acquire after; echo "RC=$? waited=$GATE_SLOT_WAITED"; gate_slot_release' 2>&1)"
+check "5: a new waiter gets the slot of the killed run" "RC=0 waited=0" "$out"
+kill "$(cat "$T/k.child")" 2>/dev/null
+touch "$T/h.go"
+
+# 6 + 7: orc-features and its box lock (check-pre-push-features.func.sh)
+FEAT="$PP_ROOT/src/bash/run/check-pre-push-features.func.sh"
+export SPL_GATE_SLOT_DIR="$T/slots6" SPL_GATE_SLOTS=1 PRE_PUSH_SLOT_PARTS="p1 orc-features"
+_p_orc_features() { _body orc-features; }
+# <tag>: the run of p1 orc-features in the background, with the lock code
+feat_run() {
+  (
+    # shellcheck source=../run/check-pre-push-features.func.sh
+    . "$FEAT"
+    # shellcheck disable=SC2034 # read by _pp_run_parts
+    all="p1 orc-features" parts="p1 orc-features" mode=fast
+    _PP_NAMES=() _PP_STAT=() _PP_SECS=() _PP_FAILED=0 _PP_BASE_WT=""
+    _pp_run_parts "$T/tree" nobase "" ""
+    touch "$T/$1.done"
+  ) >"$T/$1.log" 2>&1 &
+  pids+=("$!")
+}
+# the lock holder L until $T/l.go appears
+# shellcheck source=../run/check-pre-push-features.func.sh
+( . "$FEAT"; _ppf_lock_take "$T/tree-l" >/dev/null; touch "$T/l.in"
+  while [[ ! -e "$T/l.go" ]]; do sleep 0.1; done; _ppf_lock_drop ) >"$T/l.log" 2>&1 &
+pids+=("$!")
+wait_event 20 has l.in || fail "6: setup: L never took the lock"
+: >"$T/run.events"
+feat_run r6
+wait_event 20 eval '[[ "$(tickets "$T/slots6/orc-features.q")" -ge 1 ]]' || fail "6: setup: the run never queued for the lock: $(cat "$T/r6.log")"
+out="$(LIB="$LIB" SPL_GATE_SLOT_WAIT_MAX=5 SPL_GATE_SLOT_ON_MAX=refuse bash -c '. "$LIB"; gate_slot_acquire probe; echo "RC=$? waited=$GATE_SLOT_WAITED"; gate_slot_release' 2>&1)"
+check "6: the run waiting for the lock holds no slot: a waiter gets it at once" "RC=0 waited=0" "$out"
+touch "$T/l.go"
+wait_event 30 has r6.done || fail "6: the run never ended: $(cat "$T/r6.log")"
+check "6: orc-features runs once it has the lock" "VERDICT orc-features PASS " "$(cat "$T/run.events")"
+
+# 7: the lock is free; a holder h7 keeps the only slot until the run queued
+# and W7 queued behind it
+: >"$T/run.events"
+holder h7
+wait_event 20 has h7.in || fail "7: setup: h7 never got the slot"
+feat_run r7
+wait_event 20 eval '[[ "$(tickets "$T/slots6")" -ge 1 ]]' || fail "7: setup: the run never queued"
+LIB="$LIB" D="$T" SPOOL_AGENT_ID=x-w7 bash -c '
+  . "$LIB"; gate_slot_acquire w7; touch "$D/w7.in"; sleep 1; gate_slot_release' >"$T/w7.log" 2>&1 &
+pids+=("$!")
+wait_event 20 eval '[[ "$(tickets "$T/slots6")" -ge 2 ]]' || fail "7: setup: W7 never queued"
+touch "$T/h7.go"
+wait_event 60 has r7.done || fail "7: the run never ended: $(cat "$T/r7.log")"
+ev="$(cat "$T/run.events")"
+joins="$(grep -c '^JOIN ' <<<"$ev")"
+[[ "$joins" == 1 ]] && pass "7: p1 + orc-features (lock free) waited once (1 ticket)" || fail "7: the run took $joins tickets: $(grep '^JOIN' <<<"$ev" | paste -sd, -)"
+check "7: orc-features PASSes" "VERDICT orc-features PASS " "$ev"
+
+[[ "$fails" -eq 0 ]] || { echo "check-pre-push-slot-hold: $fails failure(s)"; exit 1; }
+echo "check-pre-push-slot-hold: all passed"

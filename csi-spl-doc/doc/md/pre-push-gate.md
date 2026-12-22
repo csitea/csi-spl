@@ -657,6 +657,24 @@ and 95% of that time (473 of 496 30-second samples) held a part that had
 waited the 3600 s and run without a slot. Test:
 `csi-spl-iac/src/bash/tests/gate-slot.tst.sh`.
 
+One gate run takes one slot (SPL-9019): a `do_check_pre_push` run takes its
+slot at its first slot part that runs, keeps it for every later part, and
+frees it after its last slot part, at the end of the run, or when it is
+stopped (INT, TERM, HUP); a killed run's slot is freed by the kernel or
+reclaimed from its dead holder, as above. Before it each part freed its slot
+and queued again behind later arrivals: on one box in 24 h, 37 of 141 gate
+runs waited for a slot, 11.3 h in all, and 13 of them waited at 2 or 3
+parts (c-934, SPL-9015). A cached, SKIP or short (`slot=skip-p50`) part
+never waits: before the run has its slot it runs without one, after it under
+the run's slot. The held slot's `.who` names the part that runs, so a
+waiter's holder line reads that part. `orc-features` under the run's slot
+takes the box's `orc-features.lock` only when it is free at once; else the
+run frees its slot, waits for the lock, then queues for a slot as before (a
+slot held while waiting for the lock could deadlock with a lock holder that
+waits for a slot). The slot count, the land slot reserve, the land waiter's
+cap and the per-poll count are unchanged. Test:
+`csi-spl-iac/src/bash/tests/check-pre-push-slot-hold.tst.sh`.
+
 A box may have its own slot count (SPL-7913), so a small or crowded box runs
 fewer full gates at once. The place to set it is the box's `box.env`
 (`/var/spool-hub/box.env`): one line, `SPOOL_BOX_GATE_SLOTS=1`. The order,

@@ -154,6 +154,18 @@ GRANT EXECUTE ON FUNCTION public.spool_doc_asset_held(text) TO rt;
 EOF_DOOR
   o=$(live)
   [[ "$o" == "rc=0 "*"liftable=0"* ]] && pass "7. SPL-6180: public.spool_doc_asset_held (rdb 0307) is allow-listed: not liftable" || fail "7. doc asset door: $o"
+  # SPL-8979 (rdb 0414): the workspace delete's counting door, owned by a NOLOGIN role, EXECUTE granted to the runtime
+  su_sql <<'EOF_COUNT'
+CREATE ROLE spool_workspace_counter NOLOGIN NOBYPASSRLS;
+GRANT CREATE ON SCHEMA public TO spool_workspace_counter;
+SET ROLE spool_workspace_counter;
+CREATE FUNCTION public.spool_workspace_table_counts(p_tenant text) RETURNS TABLE (schema_name text, table_name text, row_count bigint)
+  LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS 'SELECT NULL::text, NULL::text, 0::bigint WHERE false';
+REVOKE ALL ON FUNCTION public.spool_workspace_table_counts(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.spool_workspace_table_counts(text) TO rt;
+EOF_COUNT
+  o=$(live)
+  [[ "$o" == "rc=0 "*"liftable=0"* ]] && pass "7. SPL-8979: public.spool_workspace_table_counts (rdb 0414) is allow-listed: not liftable" || fail "7. workspace counter door: $o"
   su_sql <<<"SET ROLE own; CREATE SCHEMA other_door; CREATE FUNCTION other_door.spool_doc_asset_held() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'; GRANT USAGE ON SCHEMA other_door TO rt;"
   o=$(live)
   [[ "$o" == "rc=5 "*"other_door.spool_doc_asset_held"* ]] && pass "7. CONTROL: the door's allow-list is schema-exact too" || fail "7. other_door: $o"

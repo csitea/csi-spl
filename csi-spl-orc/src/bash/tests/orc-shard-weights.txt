@@ -635,7 +635,9 @@ wd-preflight-timeout.tst.sh 24
 wd-reboot.tst.sh 62
 wd-reload-leak.tst.sh 1
 wd-self-update.tst.sh 115
-wd-situations.tst.sh 228
+wd-situations-limits.tst.sh 62
+wd-situations-stuck.tst.sh 86
+wd-situations.tst.sh 100
 wd-snapshot-cnf.tst.sh 2
 wd-takeover.tst.sh 30
 weekly-limit-alert.tst.sh 43

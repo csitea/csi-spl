@@ -167,6 +167,7 @@ done
 echo 5 > "$T_TMP/mig.rc"
 out=$(run DRY_RUN=0); rc=$?
 eq "no re-seal: rc 0" 0 "$rc"; has "no re-seal: SIGNIN" "SIGNIN  cr-lock-c-003" "$out"
+has "no re-seal: says the whole file's v11 rows go" "this start drops every v11 row of that file" "$out"
 has "no re-seal: started" "START   cr-lock-c-003" "$out"
 echo 0 > "$T_TMP/mig.rc"
 

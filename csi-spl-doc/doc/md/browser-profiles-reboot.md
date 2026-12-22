@@ -117,7 +117,9 @@ re-sealed this way opened its inbox under basic (n=1, two starts).
    waits.
 3. A row whose v11 rows did not unseal with the keyring's key (the re-seal's
    rc 5) is started anyway (`SIGNIN`): the owner signs in once more (answer
-   A). Any other re-seal failure (a crash, a store it cannot read, a browser
+   A). One such row is enough: `profile-to-basic.py` writes a store file
+   only when every v11 row in it unsealed, so that file keeps all its v11
+   rows and the basic start drops every one of them, not only the bad one. Any other re-seal failure (a crash, a store it cannot read, a browser
    it sees running, a missing python module) is `FAIL` and the profile is
    NOT started: a basic start would delete the rows, and they stay on disk
    for a retry. So is a cookie store that `cookie-store.py` cannot read: it
@@ -244,7 +246,7 @@ cd csi-spl-orc && DRY_RUN=0 ./run -a do_spl_browser_profiles_relaunch
 |---|---|
 | the profile dir: cookies, local storage, saved settings | open tabs and page state (the start opens the row's urls only) |
 | persistent sign-ins (a cookie with an expiry): most webmail, portals with "stay signed in" | session-only sign-ins: a site that logs out when the browser closes (many banks, some admin consoles) signs in again after every reboot |
-| sign-ins sealed with the built-in key | a v11 row that did not re-seal (`SIGNIN`): sign in once more |
+| sign-ins sealed with the built-in key | every v11 row of a file in which one row did not re-seal (`SIGNIN`): sign in once more |
 | web sign-ins (cookies) and saved passwords, re-sealed | the browser's own Google account sign-in (Sync), see below |
 | | a site's own idle or maximum session length |
 

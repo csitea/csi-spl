@@ -9,10 +9,10 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
-// TestLaneRowPhaseAge (rdb 0412, SPL-8958): a lane row on the wire carries
+// TestLaneRowPhaseAge (rdb 0415, SPL-8958): a lane row on the wire carries
 // phase_since and phase_age_s, the time in its phase on the hub's clock
 // (age since the last write plus the time from phase_since to that write);
-// a row with no phase_since (a store before 0412) carries neither.
+// a row with no phase_since (a store before 0415) carries neither.
 func TestLaneRowPhaseAge(t *testing.T) {
 	up := time.Date(2026, 12, 22, 4, 10, 0, 0, time.UTC)
 	l := store.FleetLane{AgentID: "c-301", AgentBox: "box-a", State: store.LaneLive, Phase: store.LanePhaseWaitGate,

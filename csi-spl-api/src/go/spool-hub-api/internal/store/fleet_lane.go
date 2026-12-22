@@ -34,7 +34,7 @@ type FleetLane struct {
 	// or it waits for a gate slot, its review, its GO or its land turn. On a
 	// put, "" keeps the stored phase (a new row: build).
 	Phase string
-	// PhaseSince is when the row entered Phase (rdb 0412, SPL-8958), on the
+	// PhaseSince is when the row entered Phase (rdb 0415, SPL-8958), on the
 	// hub's clock: a put stamps it when the phase changes (a new row: its
 	// first put) and keeps it on a put with the same phase or none.
 	PhaseSince time.Time
@@ -55,7 +55,7 @@ const (
 )
 
 // The lane phases (rdb 0374, spec 206 section 2.5, F4): build is the
-// default; a lane that only waits writes wait-gate (rdb 0412, SPL-8958: its
+// default; a lane that only waits writes wait-gate (rdb 0415, SPL-8958: its
 // pre-push or land gate waits for a box gate slot), wait-review (its review-ready
 // pass), wait-go (review-go's PASS record) or wait-land (the land queue);
 // landed (rdb 0400, SPL-8319) once its pushed sha is on master and it only
@@ -70,7 +70,7 @@ const (
 	LanePhaseLanded     = "landed"
 )
 
-// LanePhases is every phase the CHECK accepts (rdb 0374, 0400, 0412).
+// LanePhases is every phase the CHECK accepts (rdb 0374, 0400, 0415).
 var LanePhases = []string{LanePhaseBuild, LanePhaseWaitGate, LanePhaseWaitReview, LanePhaseWaitGo, LanePhaseWaitLand, LanePhaseLanded}
 
 // LaneOpen is a state of a lane not yet closed: live or paused.

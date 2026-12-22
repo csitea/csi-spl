@@ -2,7 +2,7 @@
 #------------------------------------------------------------------------------
 # Purpose: do_spl_lane_phase_report (SPL-8958, spec 206 F4): per phase of the
 #          fleet lane map, the count of open lanes and the p50 / max time in
-#          phase (phase_age_s, rdb 0412). Read-only. The hub is a stub that
+#          phase (phase_age_s, rdb 0415). Read-only. The hub is a stub that
 #          answers a lane list with fixture rows and logs each call.
 #   1. the counts and times: 3 build (60, 600, 1200 s), 2 wait-gate (300,
 #      3120 s), 1 wait-review (no phase_age_s: an older hub), 1 landed; a

@@ -9,7 +9,7 @@ import (
 )
 
 // Postgres side of rdb 0096 (phase: rdb 0374, "" keeps the stored one;
-// phase_since: rdb 0412, set when the phase changes). Every statement runs in the tenant scope; the
+// phase_since: rdb 0415, set when the phase changes). Every statement runs in the tenant scope; the
 // prune, the upsert and the read-back are one transaction.
 
 const laneCols = `agent_id, agent_box, repo, branch, scope, files, topic, issue_key, origin_issue, state, phase, phase_since, writer_box, updated_at`

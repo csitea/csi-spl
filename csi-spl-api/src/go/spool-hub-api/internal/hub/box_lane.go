@@ -20,7 +20,7 @@ import (
 // session:
 //
 //	lane_op put  - upsert the row of lane.agent_id (spawn: live, exit: done);
-//	               its phase (rdb 0374, 0412, spec 206 R13) build | wait-gate | wait-review |
+//	               its phase (rdb 0374, 0415, spec 206 R13) build | wait-gate | wait-review |
 //	               wait-go | wait-land | landed (rdb 0400), none = keep the
 //	               stored one
 //	lane_op list - every row of the fleet, open first; a lane {"state": "live"}
@@ -56,14 +56,14 @@ type LaneRow struct {
 	State       string `json:"state"`      // live | done: a paused lane is live here (laneRow)
 	LaneState   string `json:"lane_state"` // live | paused | done, as stored (rdb 0354)
 	// Phase is build | wait-gate | wait-review | wait-go | wait-land | landed
-	// (rdb 0374, 0400, 0412, spec 206 R13). A put without it keeps the stored
+	// (rdb 0374, 0400, 0415, spec 206 R13). A put without it keeps the stored
 	// phase; a new row reads build.
 	Phase string `json:"phase,omitempty"`
 	// PhaseSince is when the row entered its phase, and PhaseAgeS how long
-	// ago on the hub's clock (rdb 0412, SPL-8958); answers only, a put's is
+	// ago on the hub's clock (rdb 0415, SPL-8958); answers only, a put's is
 	// ignored. PhaseAgeS is a pointer so a row 0 s into its phase still
 	// carries phase_age_s 0 on the wire; it is nil (absent) only when the
-	// row has no phase_since (a store before 0412).
+	// row has no phase_since (a store before 0415).
 	PhaseSince string `json:"phase_since,omitempty"`
 	PhaseAgeS  *int64 `json:"phase_age_s,omitempty"`
 	WriterBox  string `json:"writer_box,omitempty"`

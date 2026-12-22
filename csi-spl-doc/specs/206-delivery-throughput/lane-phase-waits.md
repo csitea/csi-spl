@@ -63,14 +63,14 @@ min per lane, 4 lanes at once) reads `build`.
 
 ## 2 The fix
 
-- `wait-gate` (rdb 0412): written by the gate-slot lib when a gate takes a
+- `wait-gate` (rdb 0415): written by the gate-slot lib when a gate takes a
   ticket in the slot line or the orc-features line (`_gs_phase wait`,
   `csi-spl-iac/lib/bash/funcs/gate-slot.func.sh`); the phase it replaced is
   saved and put back, only while the row still reads `wait-gate`, when the
   gate starts or is refused (`_gs_phase back`). The writer is
   `do_spl_lane_phase` with `LANE_PHASE_SAVE` and `LANE_PHASE_IF`. The box
   pick's lane cap counts it as not building, like every phase but `build`.
-- `phase_since` (rdb 0412): the hub stamps it when a put changes the phase
+- `phase_since` (rdb 0415): the hub stamps it when a put changes the phase
   and keeps it on a put with the same phase (or none), so time in phase can
   be read per row.
 - `do_spl_lane_phase_report`: per phase, the count and the p50 and max time

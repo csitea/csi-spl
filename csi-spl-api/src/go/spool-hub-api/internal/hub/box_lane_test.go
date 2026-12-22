@@ -143,9 +143,9 @@ func TestBoxFleetLaneListState(t *testing.T) {
 //     spawn path or the map never resets a wait);
 //   - landed (rdb 0400, SPL-8319: the lane's sha is on master, it waits
 //     for its ACCEPTED) is stored like the waits, on Postgres too (the CHECK);
-//   - wait-gate (rdb 0412, SPL-8958: the lane's gate waits for a box slot)
+//   - wait-gate (rdb 0415, SPL-8958: the lane's gate waits for a box slot)
 //     is stored like the waits, on Postgres too (the CHECK);
-//   - every answer carries phase_since (rdb 0412) and phase_age_s: kept by
+//   - every answer carries phase_since (rdb 0415) and phase_age_s: kept by
 //     a re-put with no phase, stamped again by a change;
 //   - a put of build turns it back; a phase outside the six is refused.
 //

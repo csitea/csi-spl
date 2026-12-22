@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// TestFleetLanePhaseSince (rdb 0412, SPL-8958): a lane row says since when
+// TestFleetLanePhaseSince (rdb 0415, SPL-8958): a lane row says since when
 // it is in its phase, on the hub's clock, so time in phase can be measured
 // (csi-spl-doc/specs/206-delivery-throughput/lane-phase-waits.md):
 //   - a new row's phase_since is its first put;

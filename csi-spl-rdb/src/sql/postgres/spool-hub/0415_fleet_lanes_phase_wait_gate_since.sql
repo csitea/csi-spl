@@ -1,4 +1,4 @@
--- 0412_fleet_lanes_phase_wait_gate_since.sql - a lane row's phase may read
+-- 0415_fleet_lanes_phase_wait_gate_since.sql - a lane row's phase may read
 -- wait-gate, and the row says since when it is in its phase (spec 206
 -- section 2.5, F4; SPL-8958). Forward-only, additive, idempotent.
 --

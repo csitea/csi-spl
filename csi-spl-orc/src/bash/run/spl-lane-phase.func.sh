@@ -17,7 +17,7 @@
 # @description (build); R14b adds wait-land and the train's send-backs;
 # @description do_spl_push_master's worker at its PUSHED on master (landed). They
 # @description call spl_lane_phase_set, which never fails them.
-# @description wait-gate (SPL-8958, rdb 0412): the lane's pre-push or land gate waits
+# @description wait-gate (SPL-8958, rdb 0415): the lane's pre-push or land gate waits
 # @description for a box gate slot or the orc-features lock; the gate-slot lib
 # @description (csi-spl-iac gate-slot.func.sh, _gs_phase) writes it with
 # @description LANE_PHASE_SAVE and puts the saved phase back with LANE_PHASE_IF=wait-gate

@@ -4,11 +4,11 @@
 # @description spec 206 F4; csi-spl-doc/specs/206-delivery-throughput/lane-phase-waits.md):
 # @description per phase of the fleet lane map (build, wait-gate, wait-review,
 # @description wait-go, wait-land, landed), the count of open lanes and the
-# @description p50 and max time in that phase (the hub's phase_age_s, rdb 0412).
+# @description p50 and max time in that phase (the hub's phase_age_s, rdb 0415).
 # @description The holder and the orchestrator read it for the hourly
 # @description measurement. Counts lane rows only: a box's load row (BOX-<n>),
 # @description a role seat (<letter>-001..003) and a role-rotation row ("role "
-# @description scope) are left out. A row from a hub before rdb 0412 has no
+# @description scope) are left out. A row from a hub before rdb 0415 has no
 # @description phase_age_s: it is counted, and its time reads "-" when no row of
 # @description that phase has one. Writes nothing.
 # @description Exit: 0 printed (or no fleet: nothing to read); 1 bad input;

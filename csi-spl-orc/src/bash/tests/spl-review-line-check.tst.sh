@@ -179,6 +179,13 @@
 #      exit 3 when it touches one. Controls: a box test the log lacks stays
 #      MISSING beside a good cite; a line that cites nothing never calls gh;
 #      each suite name the check knows is a job name of wf 10
+#  25. c-486's TESTS line (SPL-8944, SPL-8611): a go test claim matches a log
+#      command by its -run pattern (quotes stripped) and packages, whatever
+#      the other flags and their order; a name only inside a ( ... ) aside of
+#      ran: is no claim. Red control (old: MISSING hub-pg.tst.sh, MISSING go
+#      test AuthReplica, exit 3) -> OK 1 of 1; controls: a script named outside
+#      the aside and never run, another -run pattern, a package not run ->
+#      MISSING, exit 3
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -1020,6 +1027,25 @@ wf27="$(sed -nE 's/^    name: "(.*)"$/\1/p' "$APP_ROOT/.github/workflows/10_ci-q
 for w27 in "hub: gofmt" "hub: Postgres gate" "hub: live tests" "wui: unit tests" "wui: browser e2e" "iac: tfvars" "orc: hermetic action" "orc: feature" "orc: delivery-graph" "rust: " "cnf: "; do
   grep -qF "$w27" <<<"$(grep -E "$suites27" <<<"$wf27")" && pass "27. '$w27' is a job of wf 10 the check knows" || fail "27. '$w27' names no job of wf 10, or not a known suite"
 done
+# 25. go test flag spellings and ( ... ) asides (SPL-8944, c-486's line) --------
+J25="$T/j25.jsonl" H25="csi-spl-api/src/bash/tests/hub-pg.tst.sh"
+printf '%s\n' '{"input":{"command":"cd api && go test -count=1 -run '\''AuthReplica'\'' ./internal/store/ ./internal/hub/ ./internal/action/"}}' \
+  '{"input":{"command":"docker exec pg psql -c \"GRANT SET ON PARAMETER temp_file_limit TO hub\""}}' \
+  '{"input":{"command":"sudo -u u bash -c '\''cd api && go test ./internal/wire -v -run=TestWire -p 1'\''"}}' >"$J25"
+R25="go test -run AuthReplica ./internal/store/ ./internal/hub/ ./internal/action/ on head with PostgreSQL 16 (ok ok ok, 27 AuthReplica tests PASS); store 1224 tests 2 FAIL TestSQLExecutorTempSpace (my DB lacked the $H25 GRANT SET ON PARAMETER temp_file_limit; ok after the grant)"
+out="$(chk REVIEW_LINE="$(cline "$R25" "$J25")")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"OK 1 of 1"*"go test -run AuthReplica ./internal/store/ ./internal/hub/ ./internal/action/"* && "$out" != *hub-pg* ]] \
+  && pass "25. RED CONTROL: c-486's line (-count=1 and quotes in the log, hub-pg.tst.sh only in an aside) -> OK 1 of 1 (was MISSING both, exit 3)" || fail "25. c-486 line (rc $rc: $out)"
+out="$(chk REVIEW_LINE="$(cline "go test -count=1 -run 'TestWire' ./internal/wire/; go test -run TestWire" "$J25")")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"OK 2 of 2"* ]] \
+  && pass "25. flags in another order, -run=, inside bash -c, a -run alone -> OK 2 of 2" || fail "25. flag order (rc $rc: $out)"
+out="$(chk REVIEW_LINE="$(cline "${R25%% (*}; bash $H25 (twice)" "$J25")")"; rc=$?
+[[ $rc -eq 3 && "$out" == *"MISSING hub-pg.tst.sh"* && "$out" == *"1 of 2"* ]] \
+  && pass "25. control: a script named outside the aside and never run -> MISSING hub-pg.tst.sh, exit 3" || fail "25. missing script (rc $rc: $out)"
+out="$(chk REVIEW_LINE="$(cline "go test -run AuthReplicaX ./internal/store/; go test -run AuthReplica ./internal/nope/; go test -run TestWire ./internal/store/" "$J25")")"; rc=$?
+[[ $rc -eq 3 && "$out" == *"MISSING go test -run AuthReplicaX ./internal/store/"* && "$out" == *"MISSING go test -run AuthReplica ./internal/nope/"* \
+  && "$out" == *"MISSING go test -run TestWire ./internal/store/"* && "$out" == *"0 of 3"* ]] \
+  && pass "25. control: another -run pattern, a package not run, a pattern run on another package -> MISSING each, exit 3" || fail "25. missing go test (rc $rc: $out)"
 
 echo "spl-review-line-check: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

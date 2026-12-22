@@ -52,6 +52,15 @@
 #        messages, logs no refusal and writes the watermark; a second run
 #        too; a review after the watermark is judged as before -> ACCEPTED,
 #        the old row of the lane with no worktree stays skipped
+#   A takeover's original lane (SPL-8307):
+#    15. the author's brief says `Takeover-Of: c-595@boxa` and c-595 has a
+#        registry.tsv row -> the same ACCEPTED goes to c-595 too, once, on
+#        the task of c-595's own brief, after the author and the reviewer;
+#        the log line and the audit note name it (RED on origin/master
+#        before SPL-8307: 2 ACCEPTED, none to c-595). CONTROLS: no link ->
+#        2 sends, the log line unchanged; c-595 gone (no registry row) ->
+#        rc 0, no send to it, takeover_rc=gone; c-595 on another box ->
+#        sent to c-595@boxb; the dry run plans it and sends nothing
 #   ACCEPT_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -451,6 +460,48 @@ acc ACCEPT_AUTHOR=; rc=$?
 (( rc == 0 )) && [[ "$(accepted)" == 2 ]] && grep -qF -- "--body ACCEPTED (auto, spec 157 rule 2, automation.log $M2)" "$T/sends.log" && ! grep -q "c-903" "$T/sends.log" &&
   pass "14. a review after the watermark is judged as before -> ACCEPTED; the old one stays skipped" ||
   fail "14. after watermark: rc=$rc sends=$(cat "$T/sends.log") out=$(tail -4 "$T/out")"
+
+# --- 15. a takeover's original lane gets ACCEPTED too (SPL-8307) --------------------------------
+# tk <Takeover-Of value or empty> [registry row: 1|0]: a landed, reviewed lane
+# c-901 whose brief names the lane it took over; c-595's own brief's task
+tk() {
+  fresh
+  lc 3 alpha "feat(orc, SPL-1): alpha"; review "$M1"; push || fail "15. push"
+  mkdir -p "$SP/c-595/lifetime"
+  printf '# Lane brief: TAKEOVER r1\n\nIssue: SPL-1\nTask: %s\n' "$TASK" >"$SP/c-901/lifetime/brief.md"
+  [[ -z "$1" ]] || printf 'Takeover-Of: %s\n' "$1" >>"$SP/c-901/lifetime/brief.md"
+  printf '# Lane brief: the original\n\nTask: dispatch-orig\n' >"$SP/c-595/lifetime/brief.md"
+  [[ "${2:-1}" == 0 ]] || printf 'c-595\tclaude\t%%3\t%s/o595\t20261028T000000Z\n' "$T" >>"$SP/registry.tsv"
+}
+tk c-595@boxa
+landed="$(git --git-dir="$B" rev-parse master)"
+acc; rc=$?
+want="SEND --from c-002 --to c-595 --kind result --task dispatch-orig --body ACCEPTED (auto, spec 157 rule 2, automation.log $M1): on master $landed"
+if (( rc == 0 )) && [[ "$(accepted)" == 3 ]] && grep -qxF "$want" "$T/sends.log" &&
+  [[ "$(grep -- '--kind result' "$T/sends.log" | grep -oE -- '--to [a-z]-[0-9]{3}' | paste -sd,)" == "--to c-901,--to g-901,--to c-595" ]]; then
+  pass "15. GREEN: Takeover-Of: c-595@boxa, c-595 live -> the same ACCEPTED to c-595 on its own task dispatch-orig, after the author and the reviewer"
+else fail "15. takeover: rc=$rc sends=$(cat "$T/sends.log") out=$(tail -4 "$T/out")"; fi
+grep -qE " accepted-close $M1 action=accepted .* audit_rc=0 takeover=c-595@boxa takeover_rc=0$" "$LOG" &&
+  grep -q -- "--kind note .*the taken-over lane c-595@boxa takeover_rc=0" "$T/sends.log" &&
+  pass "15. the log line and the audit note name the taken-over lane" || fail "15. log: $(cat "$LOG") sends=$(cat "$T/sends.log")"
+acc
+[[ "$(accepted)" == 3 ]] && pass "15. once: the next run sends nothing again" || fail "15. resent: $(cat "$T/sends.log")"
+tk ""
+acc; rc=$?
+(( rc == 0 )) && [[ "$(accepted)" == 2 ]] && ! grep -q 'c-595' "$T/sends.log" && grep -qE " accepted-close $M1 action=accepted .* audit_rc=0$" "$LOG" &&
+  pass "15. CONTROL: no Takeover-Of line -> 2 ACCEPTED as before, the log line unchanged" || fail "15. no link: rc=$rc sends=$(cat "$T/sends.log") log=$(cat "$LOG")"
+tk c-595@boxa 0
+acc; rc=$?
+(( rc == 0 )) && [[ "$(accepted)" == 2 ]] && ! grep -q -- '--to c-595' "$T/sends.log" && grep -qE " accepted-close $M1 action=accepted .* takeover=c-595@boxa takeover_rc=gone$" "$LOG" &&
+  pass "15. CONTROL: the original lane gone (no registry.tsv row) -> rc 0, no send to it, takeover_rc=gone" || fail "15. gone: rc=$rc sends=$(cat "$T/sends.log") log=$(cat "$LOG")"
+tk c-595@boxb 0
+acc; rc=$?
+(( rc == 0 )) && [[ "$(accepted)" == 3 ]] && grep -q -- '--to c-595@boxb --kind result --task dispatch-orig ' "$T/sends.log" &&
+  pass "15. the original lane on another box -> sent through the relay to c-595@boxb" || fail "15. remote: rc=$rc sends=$(cat "$T/sends.log")"
+tk c-595@boxa
+acc DRY_RUN=1; rc=$?
+(( rc == 0 )) && [[ ! -s "$T/sends.log" ]] && grep -q '^PLAN c-002 -> c-595, taken over by c-901 (task dispatch-orig, kind result): ACCEPTED (auto' "$T/out" &&
+  pass "15. the dry run plans the ACCEPTED to c-595 and sends nothing" || fail "15. dry: rc=$rc $(cat "$T/out")"
 
 echo "spl-accepted-close: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

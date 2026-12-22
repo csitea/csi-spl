@@ -153,6 +153,12 @@
 #      raised from 4 to 1 may then queue 3; a placed helper's live lane still
 #      counts; every failed read refuses (RED CONTROL: before Q9 no check, the
 #      helper at the allowance is queued; CONTROL: no SPAWN_PARENT_LANE queues)
+# 22b. SPL-8307: SPAWN_TAKEOVER_OF=c-595@box-desk writes `Takeover-Of:
+#      c-595@box-desk` into the takeover brief once (a re-queue adds no
+#      second line); the dry run writes nothing; a bad id, no SPAWN_PLACE or a
+#      brief naming another lane is refused, nothing queued (RED CONTROL:
+#      before SPL-8307 no line was written; CONTROL: no SPAWN_TAKEOVER_OF
+#      writes none)
 #  20. spec 150 C405: do_spl_spawn_queue prints PRIO, the hub's discussion
 #      priority 1..5 (3 without one), next to POS; the json view carries it
 #      (RED CONTROL: the column dropped)
@@ -2605,6 +2611,37 @@ out="$(on pc do_spl_spawn_enqueue ASK_ID=c1250005 SPAWN_CLASS=feature SPAWN_PLAC
 [[ "$(qst 5)" == queued/ && "$(plines 5)" == 0 ]] &&
   pass "22. C125 CONTROL: with no SPAWN_PARENT_LANE the same ask queues as before, unchecked, no Parent-Lane: line" || fail "22. C125 control: $(qst 5): $out"
 for n in 1 2 3 4 5; do HUB_DIR="$T/hub" "$T/bin/hub" ask dead --fleet main --id "c125000$n-0000-4000-8000-00000000000$n" --by c-001@box-desk --reason c125 >/dev/null 2>&1; done
+
+# 22b. SPL-8307: a takeover lane's brief records the lane it takes over --------------------
+for n in 1 2 3 4; do printf 'brief text\n%s\n' "$ES" >"$T/briefs/tko-$n.md"; put "c595000$n-0000-4000-8000-00000000000$n" c-001@box-desk dispatch-7c0de153 "SPAWN REQUEST tko-$n"; done
+tst() { jq -r --arg i "c595000$1-0000-4000-8000-00000000000$1" '.[] | select(.ask_id == $i) | .state' "$T/hub/main.json"; }
+tlines() { grep -ciE '^Takeover-Of: ' "$T/briefs/tko-$1.md"; }
+tko() {  # N [env...]
+  local n="$1"; shift
+  on pc do_spl_spawn_enqueue ASK_ID="c595000$n" SPAWN_CLASS=bug SPAWN_PLACE="claude:tko-$n" "$@" 2>&1
+}
+out="$(tko 1 DRY_RUN=1 SPAWN_TAKEOVER_OF=c-595@box-desk)"
+[[ "$(tlines 1)" == 0 && "$out" == *"would take over lane c-595@box-desk: Takeover-Of: c-595@box-desk not written"* ]] &&
+  pass "22b. SPL-8307: the dry run names the link and writes nothing" || fail "22b. dry: $(tlines 1): $out"
+out="$(tko 1 SPAWN_TAKEOVER_OF=c-595@box-desk)"
+[[ "$(tst 1)" == queued && "$(grep -cxE 'Takeover-Of: c-595@box-desk' "$T/briefs/tko-1.md")" == 1 && "$out" == *"INFO ask c5950001 takes over lane c-595@box-desk"* ]] &&
+  pass "22b. SPL-8307: SPAWN_TAKEOVER_OF writes Takeover-Of: c-595@box-desk into the queued brief" || fail "22b. write: $(tst 1) $(tlines 1): $out"
+out="$(tko 1 SPAWN_TAKEOVER_OF=c-595@box-desk)"
+[[ "$(tlines 1)" == 1 ]] && pass "22b. SPL-8307: a re-queue writes no second Takeover-Of: line" || fail "22b. requeue: $(tlines 1): $out"
+printf 'Takeover-Of: c-596\n' >>"$T/briefs/tko-2.md"
+for c in "SPAWN_TAKEOVER_OF=c-59|2|must be an agent id" "SPAWN_TAKEOVER_OF=c-595|2|names another lane (Takeover-Of: c-596)"; do
+  why="${c##*|}"; n="$(cut -d'|' -f2 <<<"$c")"; c="${c%%|*}"
+  rc=0; out="$(tko "$n" "$c")" || rc=$?
+  [[ $rc != 0 && "$out" == *"FATAL ask c595000$n not queued: takeover of"*"$why"* && "$(tst "$n")" == open ]] &&
+    pass "22b. SPL-8307: refused, nothing queued: $c ($why)" || fail "22b. refusal $c: rc $rc $(tst "$n"): $out"
+done
+rc=0; out="$(on pc do_spl_spawn_enqueue ASK_ID=c5950003 SPAWN_CLASS=bug SPAWN_TAKEOVER_OF=c-595 2>&1)" || rc=$?
+[[ $rc != 0 && "$out" == *"a takeover needs SPAWN_PLACE"* && "$(tst 3)" == open ]] &&
+  pass "22b. SPL-8307: a takeover with no SPAWN_PLACE is refused" || fail "22b. no place: rc $rc: $out"
+out="$(tko 4)"
+[[ "$(tst 4)" == queued && "$(tlines 4)" == 0 ]] &&
+  pass "22b. SPL-8307 CONTROL: no SPAWN_TAKEOVER_OF queues as before, no Takeover-Of: line" || fail "22b. control: $(tst 4) $(tlines 4): $out"
+for n in 1 2 3 4; do HUB_DIR="$T/hub" "$T/bin/hub" ask dead --fleet main --id "c595000$n-0000-4000-8000-00000000000$n" --by c-001@box-desk --reason tko >/dev/null 2>&1; done
 
 # 9. the cron line ----------------------------------------------------------------------
 cat >"$T/bin/crontab" <<'EOF'

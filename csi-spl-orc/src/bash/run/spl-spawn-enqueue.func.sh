@@ -108,6 +108,7 @@
 # @param SPAWN_KIND (optional) - the lane's task kind (spec 115); unset reads the "Kind:" of the brief <slug>.md. A mistral placement of any kind but specs_and_docs or i18n is refused (owner HUM-10, t1 b61851fb, msg 91bf8278: mistral does docs and reviews only) while cnf env.box.agent_split.mistral_coding_allowed is not true; a mistral placement of a review seat (Kind: review, reviews or code_review, or a -reviewer, -review or panel-seat slug) is refused while env.box.agent_split.mistral_review_allowed is not true (owner HUM-10, t1 91992830, msgs 65a45673 and 591ca574)
 # @param ASK_DISCUSSION (optional) - the owner topic the ask works for, a lowercase UUID (spec 150 row B10b): the queue ranks by its priority. The hub fills it while the ask has none, never overwrites; unset, the hub's resolve of a topic dispatch-<topic8> stands
 # @param SPAWN_PARENT_LANE (optional) - the agent id (<ID> or <ID>@<box>) of the live lane this is a helper of (spec 153 3.22.9, row Q9): needs SPAWN_PLACE; the parent's priority (its issue's, 1..5) allows cnf env.box.prio_helpers helpers at once (queued or live, counted by the `Parent-Lane:` line of their briefs); at the allowance the ask is refused (one FATAL line, nothing queued), under it the brief gets `Parent-Lane: <ID>` and the ask the parent's discussion
+# @param SPAWN_TAKEOVER_OF (optional) - the agent id (<ID> or <ID>@<box>) of the lane this one takes over (a -takeover or -takeover-r<N> lane, SPL-8307): needs SPAWN_PLACE; the brief gets `Takeover-Of: <ID>[@<box>]`, which travels to the lane's lifetime/brief.md, so do_spl_accepted_close also sends the original lane its ACCEPTED when the takeover lands. A brief that already names another lane is refused (one FATAL line, nothing queued)
 # @param SPAWN_PARENT_PRIO_CMD (optional) - test seam: <cmd> <issue key> prints that issue's priority; unset reads it from the hub through the desk
 # @param SPAWN_AFTER (optional) - an issue key (SPL-123) or a row slug the row waits on: placed only once it has landed on origin/master (an issue key: a commit closing it by the close rule; a slug: its lane's issue so); needs SPAWN_PLACE and its brief here
 # @param SPAWN_AFTER_DELAY (optional) - whole minutes after that landing before the row is placed, default 0 (none); the rounds rulebook R16 allows 30
@@ -141,6 +142,7 @@ do_spl_spawn_enqueue() {
   id="$(spl_spawn_q_resolve)" || return 1
   # before the archive read: a helper takes its parent's discussion (spec 153 3.22.9)
   spl_spawn_q_parent "$id" || return 1
+  spl_spawn_q_takeover "$id" || return 1
   spl_spawn_q_enqueue_archived "$id" || return 1
   spl_spawn_q_enqueue_paused "$id" || return 1
   # before the queue op: the position it answers ranks by this discussion's priority
@@ -156,6 +158,36 @@ do_spl_spawn_enqueue() {
     SPAWN_ENQUEUE_TOLD=0
     do_log "WARN ask ${id:0:8} is queued but its sender was not told"
   fi
+}
+
+# SPL-8307: SPAWN_TAKEOVER_OF=<ID>[@<box>] records which lane a takeover
+# lane takes over, as a `Takeover-Of:` line of its brief (the brief is the one
+# record that travels with the lane, to lifetime/brief.md on any box). The
+# original may be retired already (an R7 FAIL retires its author), so its
+# liveness is not checked here: do_spl_accepted_close checks it at the land.
+spl_spawn_q_takeover() {  # ID
+  [[ -n "${SPAWN_TAKEOVER_OF:-}" ]] || return 0
+  local id="$1" of="$SPAWN_TAKEOVER_OF" brief
+  [[ "$of" =~ ^[acgmoqu]-[0-9]{3}(@[A-Za-z0-9][A-Za-z0-9._-]*)?$ ]] || { spl_spawn_q_takeover_no "$id" "SPAWN_TAKEOVER_OF must be an agent id <ID> or <ID>@<box>"; return 1; }
+  [[ -n "${SPAWN_PLACE:-}" ]] || { spl_spawn_q_takeover_no "$id" "a takeover needs SPAWN_PLACE (its own brief carries the link)"; return 1; }
+  declare -F spl_spawn_place_brief >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
+  brief="$(SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" spl_spawn_place_brief "${SPAWN_PLACE#*:}")"
+  [[ -n "$brief" ]] || { spl_spawn_q_takeover_no "$id" "no brief for placement $SPAWN_PLACE"; return 1; }
+  ! grep -qiE '^Takeover-Of: *' "$brief" || grep -qixE "Takeover-Of: *$of *" "$brief" ||
+    { spl_spawn_q_takeover_no "$id" "brief $brief names another lane ($(grep -m1 -iE '^Takeover-Of:' "$brief"))"; return 1; }
+  if (( ${SPL_SPAWN_Q_DRY:-0} )); then
+    do_log "DRY_RUN ask ${id:0:8} would take over lane $of: Takeover-Of: $of not written into $brief" >&2
+    return 0
+  fi
+  grep -qixE "Takeover-Of: *$of *" "$brief" ||
+    { { [[ ! -s "$brief" || -z "$(tail -c1 "$brief")" ]] || printf '\n'; printf 'Takeover-Of: %s\n' "$of"; } >>"$brief"; } ||
+    { spl_spawn_q_takeover_no "$id" "cannot write Takeover-Of: $of into $brief"; return 1; }
+  do_log "INFO ask ${id:0:8} takes over lane $of: Takeover-Of: $of in $brief (do_spl_accepted_close also accepts $of on the land)" >&2
+}
+
+# One FATAL line: ask ID is not queued as a takeover, and WHY.
+spl_spawn_q_takeover_no() {  # ID WHY
+  do_log "FATAL ask ${1:0:8} not queued: takeover of $SPAWN_TAKEOVER_OF: $2 (SPL-8307)" >&2
 }
 
 # ASK_DISCUSSION onto an ask the hub already has (spec 150 row B10b): the put

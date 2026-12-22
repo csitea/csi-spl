@@ -51,7 +51,14 @@
 # @description rule 2, automation.log <msg_id>): on master <sha>` (kind result,
 # @description the row's task), then the same message to the row's reviewer,
 # @description who waits on it too (SPL-8240; a failed reviewer send is logged
-# @description as reviewer_rc, never re-sent), the holder gets an audit note naming msg,
+# @description as reviewer_rc, never re-sent), then, when the author's lane is
+# @description a takeover (SPL-8307: its lifetime/brief.md carries
+# @description `Takeover-Of: <ID>[@<box>]`, written by do_spl_spawn_enqueue
+# @description SPAWN_TAKEOVER_OF), to the original lane on the task of its
+# @description own brief (`Task:`, else the row's): on this machine only while
+# @description its registry.tsv row is there (gone: logged takeover_rc=gone,
+# @description no send), on another machine through the relay; once, a failed
+# @description send logged as takeover_rc, never re-sent. The holder gets an audit note naming msg,
 # @description task, author, reviewer and both shas, and one `accepted-close
 # @description <msg_id> action=accepted` line goes to automation.log. A
 # @description refusal (1-7, 9) is logged and sent to the holder once per msg
@@ -531,7 +538,11 @@ _spl_accepted_close_release() {
 _spl_accepted_close_accept() {
   local holder="$1" log="$2" dry="$3" msg="$4" task="$5" author="$6" reviewer="$7" sha="$8" body src rrc=0 arc=0
   body="ACCEPTED (auto, spec 157 rule 2, automation.log $msg): on master $ACC_LANDED"
-  if [[ "$dry" == 1 ]]; then echo "PLAN $holder -> $author and $reviewer (task $task, kind result): $body"; return 0; fi
+  if [[ "$dry" == 1 ]]; then
+    echo "PLAN $holder -> $author and $reviewer (task $task, kind result): $body"
+    _spl_accepted_close_takeover "$holder" "$author" "$reviewer" "$task" "$body" 1
+    return 0
+  fi
   _spl_accepted_close_send "$holder" "$author" result "$task" "$body"; src=$?
   (( src == 0 )) || { do_log "WARN the ACCEPTED to $author failed (rc $src); the next run tries again"; return 9; }
   if [[ "$reviewer" != "$author" ]] && _spl_accepted_close_standing "$reviewer"; then
@@ -539,10 +550,40 @@ _spl_accepted_close_accept() {
   elif [[ "$reviewer" != "$author" ]]; then
     _spl_accepted_close_send "$holder" "$reviewer" result "$task" "$body" || { rrc=$?; do_log "WARN the ACCEPTED to reviewer $reviewer failed (rc $rrc)"; }
   fi
+  local tko
+  tko="$(_spl_accepted_close_takeover "$holder" "$author" "$reviewer" "$task" "$body" 0)"
   _spl_accepted_close_send "${ACCEPT_FROM:-${LEASE_ORCH:-$(spl_role_seat 1)}}" "$holder" note "$task" \
-    "accepted-close audit (spec 157 rule 2): sent '$body' to $author and reviewer $reviewer (rc $rrc). msg $msg, task $task, author $author, reviewer $reviewer, reviewed $sha, landed $ACC_LANDED, ranges $(paste -sd' ' <<<"$ACC_RANGES")." || arc=$?
-  printf '%s accepted-close %s action=accepted actor=%s task=%s author=%s reviewer=%s reviewed=%s landed=%s ranges=%s send_rc=%s reviewer_rc=%s audit_rc=%s\n' \
+    "accepted-close audit (spec 157 rule 2): sent '$body' to $author and reviewer $reviewer (rc $rrc)${tko:+, the taken-over lane$tko}. msg $msg, task $task, author $author, reviewer $reviewer, reviewed $sha, landed $ACC_LANDED, ranges $(paste -sd' ' <<<"$ACC_RANGES")." || arc=$?
+  printf '%s accepted-close %s action=accepted actor=%s task=%s author=%s reviewer=%s reviewed=%s landed=%s ranges=%s send_rc=%s reviewer_rc=%s audit_rc=%s%s\n' \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$msg" "$holder" "$task" "$author" "$reviewer" "$sha" "$ACC_LANDED" \
-    "$(paste -sd, <<<"$ACC_RANGES")" "$src" "$rrc" "$arc" >>"$log"
+    "$(paste -sd, <<<"$ACC_RANGES")" "$src" "$rrc" "$arc" "${tko:+ takeover=${tko# }}" >>"$log"
   echo "ACCEPTED $author task $task: $body"
+}
+
+# _spl_accepted_close_takeover <holder> <author> <reviewer> <task> <body>
+# <dry>: SPL-8307. When the author's brief ($SPOOL_ROOT/<author>/lifetime/
+# brief.md) has a `Takeover-Of: <ID>[@<box>]` line, the original lane gets the
+# same ACCEPTED on its own brief's task (`Task:`, else <task>). On this machine
+# it is sent only while the original's registry.tsv row is there (a retired
+# lane has none); on another machine through the relay, whose box answers for
+# it. Prints ` <ID>[@<box>] takeover_rc=<rc|gone|self>` for the log line and
+# the audit note, nothing without a link; dry: a PLAN line, nothing sent.
+_spl_accepted_close_takeover() {
+  local holder="$1" author="$2" reviewer="$3" task="$4" body="$5" dry="$6" root="${SPOOL_ROOT:-/var/spool-hub}" of orig box to otask rc=0
+  of="$(sed -nE 's/^[*_]*Takeover-Of[*_]*:[*_[:space:]]*([acgmoqu]-[0-9]{3}(@[A-Za-z0-9][A-Za-z0-9._-]*)?)[*_[:space:]]*$/\1/p' "$root/$author/lifetime/brief.md" 2>/dev/null | sed -n 1p)"
+  [[ -n "$of" ]] || return 0
+  orig="${of%@*}" box="" to="$orig"
+  [[ "$of" != *@* ]] || box="${of#*@}"
+  if [[ "$orig" == "$author" || "$orig" == "$reviewer" ]]; then echo " $of takeover_rc=self"; return 0; fi
+  if [[ -z "$box" || "$box" == "${LEASE_MACHINE:-$(spl_desk_box_default 2>/dev/null)}" ]]; then
+    awk -F'\t' -v a="$orig" '$1 == a { f = 1 } END { exit !f }' "$root/registry.tsv" 2>/dev/null ||
+      { [[ "$dry" == 1 ]] && echo "PLAN no ACCEPTED to $orig (taken over by $author): no registry.tsv row, the lane is gone"
+        [[ "$dry" == 1 ]] || { do_log "INFO taken-over lane $orig is gone (no registry.tsv row): no ACCEPTED sent" >&2; echo " $of takeover_rc=gone"; }
+        return 0; }
+  else to="$of"; fi
+  otask="$(sed -nE 's/^[*_]*Task[*_]*:[*_[:space:]]*([A-Za-z0-9][A-Za-z0-9._-]*).*/\1/p' "$root/$orig/lifetime/brief.md" 2>/dev/null | sed -n 1p)"
+  otask="${otask:-$task}"
+  if [[ "$dry" == 1 ]]; then echo "PLAN $holder -> $to, taken over by $author (task $otask, kind result): $body"; return 0; fi
+  _spl_accepted_close_send "$holder" "$to" result "$otask" "$body" || { rc=$?; do_log "WARN the ACCEPTED to taken-over lane $to failed (rc $rc)" >&2; }
+  echo " $of takeover_rc=$rc"
 }

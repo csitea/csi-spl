@@ -1912,10 +1912,14 @@ form.composer.omnibox--called .omnibox-field { animation: omnibox-called-field 1
     cursor: row-resize;
   }
   .spool-shell[data-pane-arrange="stacked"] > .pane-divider[data-pane="topic"]::before { inset: -4px 0; }
+  /* SPL-8990 (owner HUM-10, t1 5cf02e4f, msgs a96a6713, 5403c5a7: "at least
+     as dark as while selecting and moving it"): at rest the line already has
+     its drag colour, in every theme */
   .spool-shell[data-pane-arrange="stacked"] > .pane-divider[data-pane="topic"]::after {
     inset: 2px 0 auto 0;
     width: auto;
     height: 2px;
+    background: var(--color-accent);
   }
   /* pane 3: the whole column's width, its stored height; never the
      <= 1100 px overlay of the side arrangement */
@@ -1960,6 +1964,15 @@ form.composer.omnibox--called .omnibox-field { animation: omnibox-called-field 1
   }
   .spool-shell[data-pane-arrange="stacked"][data-pane-stack="topic-top"][data-collapse-topic="1"] {
     grid-template-rows: minmax(0, 1fr) auto var(--pane-strip-w);
+  }
+  /* SPL-8990 (owner HUM-10, t1 5cf02e4f, msg a96a6713): the section the
+     reader is not in (data-pane-focus names the one they are in) is a bit
+     blurred. It stays clickable and selectable, and clears at once, with no
+     transition, under the pointer or the keyboard focus. */
+  .spool-shell[data-pane-arrange="stacked"][data-pane-focus="topic"] > .spool-main:not(:hover):not(:focus-within),
+  .spool-shell[data-pane-arrange="stacked"][data-pane-focus="list"] > .topic:not(:hover):not(:focus-within) {
+    filter: blur(1px);
+    opacity: 0.85;
   }
 }
 html.pane-dragging-h,

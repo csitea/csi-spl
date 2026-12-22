@@ -33,6 +33,7 @@
         :style="[shellStyle, stackStyle]"
         :data-pane-arrange="stack.isMobile.value ? undefined : arrange.arrangement.value"
         :data-pane-stack="stackedOn ? arrange.order.value : undefined"
+        :data-pane-focus="stackFocus"
         :data-mobile-level="stack.level.value"
         :data-mobile-topic="topicPaneOpen ? '1' : undefined"
         :data-topic-browse="topicPage ? '1' : undefined"
@@ -409,6 +410,16 @@ const shellEl = ref<HTMLElement | null>(null)
 const stackStyle = computed(() => (stackedOn.value ? { '--topic-h': `${arrange.topicH.value}px` } : {}))
 const measureShell = () => arrange.measureShell(shellEl.value)
 watch([stackedOn, topicPaneOpen], ([on, open]) => { if (on && open) void nextTick(measureShell) })
+/* SPL-8990 (spec 078 3.6, owner HUM-10, t1 5cf02e4f, msg a96a6713): stacked,
+   the section the reader chose last (stores/pane-focus: a click, a keyboard
+   move, a topic opened) is active and the other one is blurred (main.css).
+   A choice of pane 1 keeps the last section; nothing chosen yet blurs none. */
+const stackActive = ref<'' | 'list' | 'topic'>('')
+watch(() => paneFocus.last, (pane) => {
+  if (pane === 'middle') stackActive.value = 'list'
+  else if (pane === 'right') stackActive.value = 'topic'
+}, { immediate: true })
+const stackFocus = computed(() => (topicPaneOpen.value && stackedOn.value && !collapse.collapsed.threads && !mainCollapsed.value && stackActive.value) || undefined)
 onMounted(() => { window.addEventListener('resize', measureShell); if (stackedOn.value) measureShell() })
 onUnmounted(() => window.removeEventListener('resize', measureShell))
 stack.install({

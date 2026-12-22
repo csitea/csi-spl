@@ -28,11 +28,22 @@
 //     O2 topic on top: ArrowDown on the divider grows pane 3
 //     O3 the swap button -> pane 3 below pane 2; it survives a reload
 //     O4 newest last + stacked, never swapped: the list on top
+//   SPL-8990 (owner HUM-10, t1 5cf02e4f, msgs a96a6713, 5403c5a7): stacked,
+//   the section the reader is not in is a bit blurred, the divider darker:
+//     B1 a topic just opened: the topic is active, the list blurred (filter
+//        blur, opacity < 1, no transition), the topic not
+//     B2 a pointerdown in the list: the list active, the topic blurred
+//     B3 the pointer over the blurred topic clears it at once; off it, back
+//     B4 a pointerdown in the topic swaps it back
+//     B5 light and dark: the divider at rest has its drag colour, not
+//        transparent (red on master)
+//     B6 side by side: no data-pane-focus, nothing blurred
 //
 // Run:
 //   BASE_URL=<generated bundle> pnpm run test:e2e pane-arrange
 //   OUT=<dir> adds the screenshots (side.png, stacked.png,
-//   stacked-topic-top.png, stacked-list-top.png)
+//   stacked-topic-top.png, stacked-list-top.png, stacked-blur-topic.png,
+//   stacked-blur-light.png, stacked-blur-dark.png)
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { mkdirSync } from 'node:fs'
@@ -179,6 +190,68 @@ async function stackOrderCases(p, base) {
   ok('O4 newest last + stacked, never swapped: the list on top', isStacked(g3) && g3.order === 'list-top', g3)
 }
 
+/* SPL-8990: the stacked sections' blur and the divider's resting colour */
+const blurOf = (p) => p.evaluate(() => {
+  const look = (el) => { const cs = getComputedStyle(el); return { blur: /blur\(/.test(cs.filter), opacity: Number(cs.opacity), tr: cs.transitionDuration } }
+  return {
+    focus: document.querySelector('.spool-shell').getAttribute('data-pane-focus'),
+    list: look(document.querySelector('.spool-shell > .spool-main')),
+    topic: look(document.querySelector('.spool-shell > .topic')),
+  }
+})
+const blurred = (x) => x.blur && x.opacity < 1 && x.opacity >= 0.8 && /^0s(, 0s)*$/.test(x.tr)
+const sharp = (x) => !x.blur && x.opacity === 1
+/* the pointer on pane 1 and no focus, so neither :hover nor :focus-within clears a blur */
+async function rest(p) {
+  await p.mouse.move(4, 450)
+  await p.evaluate(() => document.activeElement && document.activeElement.blur && document.activeElement.blur())
+}
+const choose = (p, sel) => p.evaluate((s) => document.querySelector(s).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' })), sel)
+
+async function blurCases(p, base) {
+  await p.evaluate(() => localStorage.setItem('spool.pane-arrange', JSON.stringify({ views: { channel: 'stacked' }, h: {} })))
+  await signIn(p, base, '/channel/feedback', LIST_TOP)
+  await openTopic(p)
+  must('B stacked', isStacked(await geo(p)))
+  await rest(p)
+  const b1 = await blurOf(p)
+  ok('B1 a topic just opened: the topic is active, the list blurred, the topic not', b1.focus === 'topic' && blurred(b1.list) && sharp(b1.topic), b1)
+  await choose(p, '.spool-shell > .spool-main')
+  await rest(p)
+  must('B2 the shell says list', await until(p, () => document.querySelector('.spool-shell').getAttribute('data-pane-focus') === 'list'))
+  const b2 = await blurOf(p)
+  ok('B2 a pointerdown in the list: the list active, the topic blurred', blurred(b2.topic) && sharp(b2.list), b2)
+  if (OUT) await p.screenshot({ path: `${OUT}/stacked-blur-topic.png` })
+  const t = (await geo(p)).p3
+  await p.mouse.move(t.l + t.w / 2, t.t + t.h / 2)
+  const b3 = await blurOf(p)
+  await rest(p)
+  const b3b = await blurOf(p)
+  ok('B3 the pointer over the blurred topic clears it at once; off it, blurred again', sharp(b3.topic) && b3.focus === 'list' && blurred(b3b.topic), { b3, b3b })
+  await choose(p, '.spool-shell > .topic')
+  await rest(p)
+  must('B4 the shell says topic', await until(p, () => document.querySelector('.spool-shell').getAttribute('data-pane-focus') === 'topic'))
+  const b4 = await blurOf(p)
+  ok('B4 a pointerdown in the topic: the topic active, the list blurred', blurred(b4.list) && sharp(b4.topic), b4)
+  for (const theme of ['light', 'dark']) {
+    const c = await p.evaluate((th, sel) => {
+      document.documentElement.setAttribute('data-theme', th)
+      const bar = document.querySelector(sel)
+      const at = getComputedStyle(bar, '::after').backgroundColor
+      bar.setAttribute('data-dragging', '1')
+      const drag = getComputedStyle(bar, '::after').backgroundColor
+      bar.removeAttribute('data-dragging')
+      return { at, drag }
+    }, theme, H_BAR)
+    ok(`B5 ${theme}: the divider at rest has its drag colour`, c.at === c.drag && c.at !== 'rgba(0, 0, 0, 0)', c)
+    if (OUT) await p.screenshot({ path: `${OUT}/stacked-blur-${theme}.png` })
+  }
+  await toggle(p, 'side')
+  await rest(p)
+  const b6 = await blurOf(p)
+  ok('B6 side by side: no data-pane-focus, nothing blurred', b6.focus === null && sharp(b6.list) && sharp(b6.topic), b6)
+}
+
 const srv = await startServer()
 const browser = await launch()
 try {
@@ -225,6 +298,9 @@ try {
 
   /* O1..O4 (SPL-8867): the stack order */
   await stackOrderCases(p, srv.base)
+
+  /* B1..B6 (SPL-8990): the blurred section, the divider's colour */
+  await blurCases(p, srv.base)
 
   /* D1: the Settings default applies after a reload, in a view never switched */
   await p.evaluate(() => localStorage.removeItem('spool.pane-arrange'))

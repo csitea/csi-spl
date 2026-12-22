@@ -161,6 +161,25 @@ settable in the personal settings".
   same `spool.pane-arrange` record, key `order` (view -> `list-top` |
   `topic-top`), so it survives a reload. Settings' "Topic pane position"
   clears the per-view arrangement switches and keeps the stack orders.
+- **The active section is sharp, the other a bit blurred (SPL-8990).**
+  Owner HUM-10, t1 5cf02e4f, 2026-12-22, msgs a96a6713 and 5403c5a7,
+  verbatim: "Basically the non-active section shoud be a bit blurred and
+  the divider should be darker"; "the divider should be at least as darg as
+  while selecting and moving it". In `stacked`, with pane 3 open and
+  neither pane collapsed, the active section is the one the reader chose
+  last, as the pane focus store records it (`stores/pane-focus.ts`): a
+  pointerdown in it (not on its scrollbar), a keyboard move into it, or a
+  topic opened (pane 3). A choice of pane 1 keeps the section chosen
+  before; before any choice neither is blurred. The shell says which as
+  `data-pane-focus` on `.spool-shell` (`list` | `topic`). The other
+  section gets `filter: blur(1px)` and `opacity: 0.85`: readable, its text
+  still selectable and clickable. The blur clears at once, with no
+  transition (so nothing animates under `prefers-reduced-motion`), while
+  the pointer is over it or the keyboard focus is in it; a click there
+  makes it the active one. `side` never blurs.
+- **The stacked divider is dark at rest (SPL-8990).** Its 2 px line has,
+  at rest, the colour it has while grabbed and moved (`--color-accent`,
+  in every theme), not transparent. The `side` divider is unchanged.
 
 ## 4. User stories
 
@@ -193,6 +212,8 @@ settable in the personal settings".
 | **FR-013** | A switcher in pane 3's control row toggles the arrangement of the current view; keyboard reachable, `aria-label` from i18n, `aria-pressed` | Planned |
 | **FR-014** | Settings -> Behaviour "Topic pane position" stores `pane_arrangement` (`side` \| `stacked`) on the account; a view without its own switch follows it; picking it clears the per-view switches | Planned |
 | **FR-015** | In `stacked` the order is `list-top` or `topic-top` per view (`spool.pane-arrange` key `order`); a view never swapped takes `topic-top` when the message order is newest first (the default), else `list-top`; the divider grows pane 3 in the direction it is moved; each pane >= 160 px | Planned |
+| **FR-017** | In `stacked` with pane 3 open, the section the reader chose last (`stores/pane-focus.ts`) is active (`data-pane-focus` `list` \| `topic`); the other has `blur(1px)` and opacity 0.85, no transition, cleared under the pointer or the keyboard focus; `side` never blurs | Planned |
+| **FR-018** | The stacked divider's line has its drag colour (`--color-accent`) at rest, in every theme | Planned |
 | **FR-016** | A swap button (`pane-stack-swap`), icon only, shown in `stacked` at > 820 px beside the arrangement toggle, flips the current view's order; `aria-label` / `title` from i18n (`pane.arrange.to_topic_top`, `to_list_top`) | Planned |
 
 ## 6. Acceptance scenarios
@@ -213,6 +234,7 @@ settable in the personal settings".
 | **AC12** | e2e: with claim `pane_arrangement: stacked` and no switch, a reload shows pane 3 below pane 2 in a view never switched; the Settings radio PUTs `pane_arrangement` | FR-014 |
 | **AC14** | unit (`pane-arrange`): the default order is `topic-top` for newest first, null or a bad value and `list-top` for newest last; a view's swap wins, per view; `order` round-trips in the stored record and survives Settings' clear; with pane 3 on top ArrowDown and a drag down grow it | FR-015 |
 | **AC15** | e2e, 1440x900 (`pane-arrange` O1..O4): newest first + stacked -> pane 3's top < pane 2's top; ArrowDown on the divider grows pane 3; the swap button -> pane 3 below pane 2, still so after a reload; newest last + stacked, never swapped -> the list on top | FR-015, FR-016 |
+| **AC16** | e2e, 1440x900 (`pane-arrange` B1..B6): a topic just opened -> the list blurred, the topic not; a pointerdown in the list swaps it, the pointer over the blurred topic clears it, a pointerdown in the topic swaps back; light and dark: the divider's resting colour = its drag colour, not transparent (red on master); `side`: nothing blurred | FR-017, FR-018 |
 | **AC13** | Go (`preferences_test`): `pane_arrangement` admits `side`, `stacked`, null; refuses anything else with `unsupported_pane_arrangement`; GET /session and the native login answer carry it | FR-014 |
 
 ## 7. Overlaps
@@ -245,6 +267,7 @@ Split view (owner ea6330ff: not now; §3.6 is not split view: it moves pane 3, i
 |---|---|---|
 | v0.1 | First spec from the consensus (L1 + L2): Topics two panes, close on section change, proportional default, per-view widths, readable measure | c-245 |
 | v0.2 | §3.6 side or stacked panes 2 and 3, the switcher, the personal default (SPL-8708, owner 3bdb8c26, 6d26728c); FR-011..014, AC10..13, US6 | c-666 |
+| v0.4 | §3.6 the active stacked section sharp, the other a bit blurred; the stacked divider dark at rest (SPL-8990, owner a96a6713, 5403c5a7); FR-017..018, AC16 | c-833 |
 | v0.3 | §3.6 the stack order in `stacked` (topic on top or below), the swap button, the default from the message order (SPL-8867, owner 5b961e39, 0871962b, poll d2a776f4 C); FR-015..016, AC14..15, US7 | c-081 |
 
-<!-- version: 0.3.0 · updated: 2026-12-21 · last-edit: 2026-12-21T15:30:00Z -->
+<!-- version: 0.4.0 · updated: 2026-12-22 · last-edit: 2026-12-22T10:00:00Z -->

@@ -801,41 +801,46 @@ _pp_review_cut() {
 # as each part freed its slot and queued again behind later arrivals. A
 # cached, SKIP or skip-p50 part never waits: it runs before the run has its
 # slot without one, or after it under the run's slot. The held slot's .who
-# names the part it runs (gate_slot_relabel). orc-features under a held slot
-# takes the box's orc-features lock only when it is free at once; else the
-# run frees its slot first and queues for the lock, then for a slot, as
-# before: a slot held while waiting for the lock could deadlock with the lock
-# holder waiting for a slot. _pp_run alone (the part tests) frees its slot
-# after its part, as before.
+# names the part it runs (gate_slot_relabel). _pp_run alone (the part tests)
+# frees its slot after its part, as before.
 _PP_SLOT_PARTS="api iac iac-cross orc orc-features wui wui-e2e lint-gosec"
-# orc-features first takes the box's orc-features lock (SPL-8572,
-# check-pre-push-features.func.sh: one orc-features run per box at a time),
-# then its slot, so a run waiting for the lock holds no slot; the lock wait
-# counts as slot wait, and a lock refused past its wait max FAILs the part as
-# SLOT-BUSY like a refused slot (later parts still queue for theirs).
+# orc-features takes its gate slot FIRST, then the box's orc-features lock
+# (SPL-8572, check-pre-push-features.func.sh: one orc-features run per box at
+# a time). The other order inverted the priorities (SPL-8972, n=1): a plain
+# run took the lock, then waited hours for a plain slot, and two land turns
+# queued behind it on the lock while the land-reserve slot stood free. Slot
+# first, the lock holder always holds a slot and is running, so a lock wait
+# is at most one orc-features run, a land turn takes its reserve slot and then
+# leads the lock's line, and nothing deadlocks (the holder waits for nothing).
+# The cost: a run waiting for the lock holds its slot meanwhile. The lock wait
+# counts as slot wait; a lock refused past its wait max FAILs the part as
+# SLOT-BUSY like a refused slot.
+# Under the run's held slot (SPL-9019, _PP_HOLD_FD) the order is the same:
+# _pp_slot_take_gs returns at once on the held slot, then the part waits for
+# the lock while it holds that slot. That cannot deadlock either: every lock
+# holder took its slot before the lock and drops the lock after its part
+# (_pp_slot_drop in _pp_run), so it never waits for a slot. (The SPL-9019
+# take freed the held slot to queue for the lock, then queued for a slot
+# again: lock-then-slot, the inversion above.)
+# On lock rc 3 _pp_slot_drop runs, never _pp_slot_hold_end: _pp_slot_drop
+# frees a slot this part took for itself (_pp_run alone, or a run that holds
+# none) and keeps the run's held slot, as the refusal is the lock's, not the
+# slot's: the run's later slot parts go on in that slot without a new wait,
+# and _pp_run_parts ends the hold after its last slot part, as for any part.
 _pp_slot_take() {  # <part> <tree>; rc 3 = refused, no slot, do not run
-  local rc=0
+  local rc=0 sw
   _PPF_LOCK_REFUSED=""
-  if [[ "$1" == orc-features ]] && declare -F _ppf_lock_take >/dev/null; then
-    # under the run's slot only a free lock is taken; else free the slot first
-    if [[ -n "${_PP_HOLD_FD:-}" ]] && PRE_PUSH_FEATURES_LOCK_WAIT_MAX=0 _ppf_lock_take "$2" >/dev/null 2>&1; then
-      :
-    else
-      _pp_slot_hold_end
-      _ppf_lock_take "$2" || rc=$?
-    fi
-    if (( rc == 3 )); then
-      _PP_SLOT_WAIT="$_PPF_LOCK_WAITED" _PP_SLOT_SKIP="" _PPF_LOCK_REFUSED=1
-      _PP_WAIT_SUM=$(( ${_PP_WAIT_SUM:-0} + _PP_SLOT_WAIT ))
-      return 3
-    fi
+  _pp_slot_take_gs "$@" || return $?
+  [[ "$1" == orc-features ]] || return 0
+  declare -F _ppf_lock_take >/dev/null || return 0
+  sw="${_PP_SLOT_WAIT:-0}"
+  _ppf_lock_take "$2" || rc=$?
+  _PP_WAIT_SUM=$(( ${_PP_WAIT_SUM:-0} + ${_PPF_LOCK_WAITED:-0} ))
+  if (( rc == 3 )); then
+    _pp_slot_drop
+    _PPF_LOCK_REFUSED=1
   fi
-  _pp_slot_take_gs "$@" || rc=$?
-  if [[ "$1" == orc-features ]]; then
-    _PP_SLOT_WAIT=$(( ${_PP_SLOT_WAIT:-0} + ${_PPF_LOCK_WAITED:-0} ))
-    _PP_WAIT_SUM=$(( ${_PP_WAIT_SUM:-0} + ${_PPF_LOCK_WAITED:-0} ))
-    (( rc == 3 )) && declare -F _ppf_lock_drop >/dev/null && _ppf_lock_drop
-  fi
+  _PP_SLOT_WAIT=$(( sw + ${_PPF_LOCK_WAITED:-0} ))
   return "$rc"
 }
 _pp_slot_take_gs() {  # <part> <tree>; the gate-slot take (SPL-7125)

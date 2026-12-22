@@ -16,8 +16,10 @@
 #   4. a holder that stays: past PRE_PUSH_FEATURES_LOCK_WAIT_MAX the waiter
 #      is refused (rc 3) and names the holder
 #   5. through the gate's own take (_pp_slot_take orc-features, gate slots
-#      on): the second run waits for the lock, without a gate slot, then
-#      runs; CONTROL: another slot part (iac) never waits for that lock
+#      on): the second run takes its gate slot, then waits for the lock
+#      (slot first, SPL-8972), then runs only after the first: two plain
+#      runs still serialise on the lock; CONTROL: another slot part (iac)
+#      takes the third slot and never waits for that lock
 #   6. SPL-8635, the line: holder H; waiter A (a feature gate) queues first,
 #      L (a land turn: SPL_GATE_SLOT_PRIO=land with its live push token)
 #      second, B (a feature gate) third; on the release the lock goes L, A, B
@@ -29,6 +31,15 @@
 #      (rc 3), so a stuck holder never makes it wait for ever; and not before
 #      the whole cap has passed (SPL-8743: on whole seconds a 4 s cap refused
 #      after 3.2 s, and 7 went red on CI)
+#   9. SPL-8972, the priority inversion: 3 slots, land reserve 1, both
+#      plain slots held; plain run A queues for its orc-features part, then
+#      land run B arrives: B takes the reserve slot and the lock and runs
+#      while A still waits (A holds no lock while it waits for a slot); once
+#      a plain slot frees and B is done, A runs
+#      RED CONTROL: the func file of origin/master (lock, then slot) -> 9
+#      FAIL (A holds the lock while it waits for a plain slot, B waits behind
+#      it on the lock with the reserve slot free) and 5 FAIL (H waits for
+#      the lock before it takes a slot)
 #   0. the test's own ms clock (now_ms, for 7 and 8) is the shell's
 #      EPOCHREALTIME, never date(1) (SPL-8805: uutils date 0.9..0.12 drops
 #      the leading zeros of %3N, and 8 read a 2 s wait as 1429 ms on CI)
@@ -214,7 +225,7 @@ grep -qx 'rc=3' <<<"$out" && grep -q '^orc-features: REFUSED waited' <<<"$out" \
 # shellcheck source=../run/check-pre-push.func.sh
 . "$PROJ_ROOT/src/bash/run/check-pre-push.func.sh"
 do_log() { :; }
-export SPL_GATE_SLOTS=2 PRE_PUSH_SLOT_SKIP_P50=0 SPL_GATE_SLOT_LAND_RESERVE=0  # no land reserve: the CONTROL part takes the free slot
+export SPL_GATE_SLOTS=3 PRE_PUSH_SLOT_SKIP_P50=0 SPL_GATE_SLOT_LAND_RESERVE=0  # no land reserve: the CONTROL part takes the third slot
 ( _pp_slot_take orc-features "$ROOT/tree-g" >"$ROOT/g.out"; echo "$BASHPID $SPL_GATE_SLOT_HELD" >"$ROOT/g.held"
   wait_event 60 test -e "$ROOT/go-g"; _pp_slot_drop ) &
 KIDS+=($!)
@@ -224,7 +235,8 @@ wait_event 20 test -s "$ROOT/g.held"; read -r gpid gslot <"$ROOT/g.held"
 KIDS+=($!)
 wait_event 20 grep -q "^orc-features: waiting for orc-features held by pid $gpid " "$ROOT/h.out" \
   && pass "5. run H waits for orc-features held by run G" || fail "5. run H waits" "$(cat "$ROOT/h.out" 2>/dev/null)"
-eq "5. run H holds no gate slot while it waits" 1 "$(grep -l "^$gpid " "$ROOT"/slots/slot-*.who 2>/dev/null | wc -l)"
+eq "5. run H holds its gate slot while it waits for the lock (slot first, SPL-8972)" 2 \
+  "$(grep -Lx '0 0 released' "$ROOT"/slots/slot-*.who 2>/dev/null | wc -l)"
 out="$(_pp_slot_take iac "$ROOT/tree-i"; echo "rc=$?"; _pp_slot_drop)"
 grep -qx 'rc=0' <<<"$out" && ! grep -q 'waiting for orc-features' <<<"$out" \
   && pass "5. CONTROL: an iac part takes the free slot, no lock wait" || fail "5. CONTROL: iac" "$out"
@@ -234,6 +246,42 @@ grep -qx 'rc=0' <<<"$out" && ! grep -q 'waiting for orc-features' <<<"$out" \
 wait_event 20 test -s "$ROOT/h.held"
 grep -qE '^rc=0 wait=[0-9]+$' "$ROOT/h.held" && pass "5. run H takes its turn once run G dropped the lock" \
   || fail "5. run H runs after G" "$(cat "$ROOT/h.held" 2>/dev/null)"
+wait
+
+# 9: SPL-8972. Plain holders P1 P2 fill the 2 plain slots (3 slots, reserve 1)
+export SPL_GATE_SLOT_DIR="$ROOT/slots9" SPL_GATE_SLOTS=3 SPL_GATE_SLOT_LAND_RESERVE=1
+# shellcheck source=../../../lib/bash/funcs/gate-slot.func.sh
+. "$PROJ_ROOT/lib/bash/funcs/gate-slot.func.sh"
+for n in P1 P2; do
+  ( gate_slot_acquire "fake $n" >/dev/null; touch "$ROOT/$n.in"; wait_event 60 test -e "$ROOT/go-$n"; gate_slot_release ) &
+  KIDS+=($!)
+  wait_event 20 test -e "$ROOT/$n.in" || fail "9. holder $n got a plain slot"
+done
+# r9 <name> [VAR=value...]: the gate's take of orc-features; "rc=<rc>" to
+# <name>.held, holds slot and lock until go-<name>, then drops them
+r9() {
+  local n="$1"; shift
+  # shellcheck disable=SC2163 # "$@" are VAR=value words
+  ( (( $# )) && export "$@"
+    _pp_slot_take orc-features "$ROOT/tree-$n" >"$ROOT/$n.out"; echo "rc=$?" >"$ROOT/$n.held"
+    wait_event 60 test -e "$ROOT/go-$n"; _pp_slot_drop ) &
+  KIDS+=($!)
+}
+r9 A9
+wait_event 20 grep -q 'A9 waits' "$ROOT/A9.out" && pass "9. plain run A waits: both plain slots are held" \
+  || fail "9. plain run A waits for a plain slot" "$(cat "$ROOT/A9.out" 2>/dev/null)"
+r9 B9 "${LAND[@]}"
+if wait_event 20 test -s "$ROOT/B9.held"; then
+  eq "9. land run B takes the reserve slot and the lock while plain run A waits" rc=0 "$(cat "$ROOT/B9.held")"
+else
+  fail "9. land run B runs on the free reserve slot, never behind A on the lock" "$(tail -n 2 "$ROOT/B9.out" 2>/dev/null)"
+fi
+[[ -e "$ROOT/A9.held" ]] && fail "9. A still waits while P1 P2 hold the plain slots" "$(cat "$ROOT/A9.held")" \
+  || pass "9. A still waits while P1 P2 hold the plain slots"
+: >"$ROOT/go-B9"; : >"$ROOT/go-P1"
+wait_event 20 test -s "$ROOT/A9.held" && eq "9. A runs once a plain slot is free and B dropped the lock" rc=0 "$(cat "$ROOT/A9.held")" \
+  || fail "9. A runs once a plain slot is free" "$(tail -n 2 "$ROOT/A9.out" 2>/dev/null)"
+: >"$ROOT/go-A9"; : >"$ROOT/go-P2"
 wait
 
 echo "-- check-pre-push-features-lock.tst.sh: $fails failed"

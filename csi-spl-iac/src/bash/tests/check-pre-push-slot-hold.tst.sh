@@ -16,11 +16,18 @@
 #      the run, and W gets the slot
 #   5. a killed run frees its slot: kill -9 of a run in its part (its part's
 #      child still holds the fd), a new waiter gets the slot at once
-#   6. orc-features with its box lock busy: the run frees its slot before it
-#      waits for the lock (no deadlock with a lock holder that waits for a
-#      slot), so another waiter gets the slot meanwhile
+#   6. orc-features with its box lock busy: the run keeps its slot while it
+#      waits for the lock (SPL-8972: slot first, then the lock; the lock
+#      holder never waits for a slot, so no deadlock), a waiter gets no slot
+#      meanwhile, and orc-features runs in that same slot once the lock frees
 #   7. orc-features with its box lock free runs under the run's slot: a run
 #      of p1 orc-features with a waiter behind it still takes one ticket
+#   8. the lock refused while the run holds its slot (SPL-8972): orc-features
+#      FAILs SLOT-BUSY, the run keeps its slot (_pp_slot_drop, not
+#      _pp_slot_hold_end) while a waiter W8 queues for it, its next part p2
+#      runs in it with no second ticket, and W8 gets it only at the run's end
+#   RED CONTROL SPL-8972 (origin/master 1f30f2044's func): 6 and 8 FAIL (the
+#   run frees its slot to wait for the lock, then queues for a slot again).
 #   RED CONTROL: against origin/master before SPL-9019 (PP_ROOT=<a tree of its
 #   csi-spl-iac>, 90355be0b9) 1 and 7 FAIL (2 tickets: the next part queues
 #   again behind W); 2..6 are controls and pass on both (3 too: W frees the
@@ -183,11 +190,16 @@ wait_event 20 has l.in || fail "6: setup: L never took the lock"
 : >"$T/run.events"
 feat_run r6
 wait_event 20 eval '[[ "$(tickets "$T/slots6/orc-features.q")" -ge 1 ]]' || fail "6: setup: the run never queued for the lock: $(cat "$T/r6.log")"
-out="$(LIB="$LIB" SPL_GATE_SLOT_WAIT_MAX=5 SPL_GATE_SLOT_ON_MAX=refuse bash -c '. "$LIB"; gate_slot_acquire probe; echo "RC=$? waited=$GATE_SLOT_WAITED"; gate_slot_release' 2>&1)"
-check "6: the run waiting for the lock holds no slot: a waiter gets it at once" "RC=0 waited=0" "$out"
+out="$(LIB="$LIB" SPL_GATE_SLOT_WAIT_MAX=2 SPL_GATE_SLOT_ON_MAX=refuse bash -c '. "$LIB"; gate_slot_acquire probe; echo "RC=$? waited=$GATE_SLOT_WAITED"; gate_slot_release' 2>&1)"
+check "6: the run waiting for the lock keeps its slot: a waiter is refused" "RC=3 " "$out"
 touch "$T/l.go"
 wait_event 30 has r6.done || fail "6: the run never ended: $(cat "$T/r6.log")"
-check "6: orc-features runs once it has the lock" "VERDICT orc-features PASS " "$(cat "$T/run.events")"
+ev="$(cat "$T/run.events")"
+check "6: orc-features runs once it has the lock" "VERDICT orc-features PASS " "$ev"
+joins="$(grep -c '^JOIN pre-push' <<<"$ev")"
+[[ "$joins" == 0 ]] && pass "6: the run never queued for a slot (0 tickets)" || fail "6: the run took $joins slot tickets: $(grep '^JOIN' <<<"$ev" | paste -sd, -)"
+p1h="$(sed -n 's/^BODY p1 held=\([^ ]*\) .*/\1/p' <<<"$ev")"
+check "6: orc-features runs in p1's slot" "BODY orc-features held=$p1h " "$ev"
 
 # 7: the lock is free; a holder h7 keeps the only slot until the run queued
 # and W7 queued behind it
@@ -206,6 +218,45 @@ ev="$(cat "$T/run.events")"
 joins="$(grep -c '^JOIN ' <<<"$ev")"
 [[ "$joins" == 1 ]] && pass "7: p1 + orc-features (lock free) waited once (1 ticket)" || fail "7: the run took $joins tickets: $(grep '^JOIN' <<<"$ev" | paste -sd, -)"
 check "7: orc-features PASSes" "VERDICT orc-features PASS " "$ev"
+
+# 8: the lock busy past its wait max while the run holds its slot; parts
+# p1 orc-features p2: orc-features is refused, p2 still runs in the run's slot
+export SPL_GATE_SLOT_DIR="$T/slots8" PRE_PUSH_SLOT_PARTS="p1 orc-features p2"
+: >"$T/run.events"
+# shellcheck source=../run/check-pre-push-features.func.sh
+( . "$FEAT"; _ppf_lock_take "$T/tree-l8" >/dev/null; touch "$T/l8.in"
+  while [[ ! -e "$T/l8.go" ]]; do sleep 0.1; done; _ppf_lock_drop ) >"$T/l8.log" 2>&1 &
+pids+=("$!")
+wait_event 20 has l8.in || fail "8: setup: L8 never took the lock"
+(
+  # shellcheck source=../run/check-pre-push-features.func.sh
+  . "$FEAT"
+  # shellcheck disable=SC2034 # read by _pp_run_parts
+  all="p1 orc-features p2" parts="p1 orc-features p2" mode=fast
+  _PP_NAMES=() _PP_STAT=() _PP_SECS=() _PP_FAILED=0 _PP_BASE_WT=""
+  PRE_PUSH_FEATURES_LOCK_WAIT_MAX=3 _pp_run_parts "$T/tree" nobase "" ""
+  touch "$T/r8.done"
+) >"$T/r8.log" 2>&1 &
+pids+=("$!")
+wait_event 20 eval '[[ "$(tickets "$T/slots8/orc-features.q")" -ge 1 ]]' || fail "8: setup: the run never queued for the lock: $(cat "$T/r8.log")"
+# W8 queues for the only slot while the run waits for the lock, holds it 3 s;
+# it notes whether the run's last part p2 had its verdict when W8 got the slot
+LIB="$LIB" D="$T" SPOOL_AGENT_ID=x-w8 bash -c '
+  . "$LIB"; gate_slot_acquire w8; grep -q "^VERDICT p2 " "$D/run.events" && touch "$D/w8.after" || touch "$D/w8.before"
+  sleep 3; gate_slot_release' >"$T/w8.log" 2>&1 &
+pids+=("$!")
+wait_event 30 has r8.done || fail "8: the run never ended: $(cat "$T/r8.log")"
+wait_event 30 eval 'has w8.after || has w8.before' || fail "8: W8 never got the slot: $(cat "$T/w8.log")"
+has w8.after && pass "8: W8 got the slot only after the run's last part" || fail "8: W8 got the slot while the run was still going"
+ev="$(cat "$T/run.events")"
+check "8: orc-features FAILs SLOT-BUSY on the lock" "VERDICT orc-features SLOT-BUSY " "$ev"
+check "8: p2 still runs" "VERDICT p2 PASS " "$ev"
+p1h="$(sed -n 's/^BODY p1 held=\([^ ]*\) .*/\1/p' <<<"$ev")"
+p2h="$(sed -n 's/^BODY p2 held=\([^ ]*\) .*/\1/p' <<<"$ev")"
+[[ "$p1h" == "$T/slots8/slot-"* && "$p1h" == "$p2h" ]] && pass "8: p1 and p2 run in the same slot ($p1h)" || fail "8: p1 held=$p1h, p2 held=$p2h"
+joins="$(grep -c '^JOIN pre-push' <<<"$ev")"
+[[ "$joins" == 0 ]] && pass "8: the run never queued for a slot again (0 tickets)" || fail "8: the run took $joins slot tickets: $(grep '^JOIN' <<<"$ev" | paste -sd, -)"
+touch "$T/l8.go"
 
 [[ "$fails" -eq 0 ]] || { echo "check-pre-push-slot-hold: $fails failure(s)"; exit 1; }
 echo "check-pre-push-slot-hold: all passed"

@@ -29,12 +29,18 @@ CHROME_CHANNELS = ("chrome", "msedge")
 
 
 def is_google_chrome(path):
-    """True when path is, or resolves to, a Google Chrome binary."""
+    """True when path is, or resolves to, a Google Chrome binary.
+
+    Google Chrome lives under /opt/google/ or is named google-chrome*. A bare
+    "chrome" is NOT Google Chrome by its name alone: Chromium's own builds
+    name their binary chrome too (the GitHub runner's /usr/bin/chromium ->
+    /usr/local/share/chromium/chrome-linux/chrome, Playwright's
+    chromium-*/chrome-linux/chrome), so it counts only under /opt/google/.
+    """
     if not path:
         return False
     for p in (path, os.path.realpath(path)):
-        base = os.path.basename(p)
-        if "/opt/google/" in p or base.startswith("google-chrome") or base == "chrome":
+        if "/opt/google/" in p or os.path.basename(p).startswith("google-chrome"):
             return True
     return False
 

@@ -19,6 +19,10 @@ T_TMP="$(mktemp -d)"; trap 'rm -rf "$T_TMP"' EXIT
 export HOME="$T_TMP/home"
 MB="$HOME/.local/mcp-bot" ENG="$T_TMP/engine/mcp-bot/scripts"
 mkdir -p "$MB/run" "$ENG"
+# a stand-in Chromium, never the host's /usr/bin/chromium (owner msg 80caa015)
+mkdir -p "$T_TMP/chromium-bin"; printf '#!/bin/sh\n' >"$T_TMP/chromium-bin/chromium"
+chmod +x "$T_TMP/chromium-bin/chromium"
+export MCP_BOT_CHROMIUM_BIN="$T_TMP/chromium-bin/chromium"
 for n in mcp-start.sh mcp-start-chrome.sh; do
   printf '#!/bin/sh\n' >"$ENG/$n"; ln -s "$ENG/$n" "$MB/$n"
 done

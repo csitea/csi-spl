@@ -11,6 +11,11 @@
 #     refuses the start: no server runs
 #  6. the install step y1 rewrites a live channel-chrome base config (DRY=1
 #     plans it and writes nothing) and refuses a Google Chrome bin (rc 8)
+#  7. what counts as Google Chrome (no host browser: every path is a stub in
+#     T_TMP, or a name that is never run): a Chromium build whose binary is
+#     named chrome (the CI runner's and Playwright's chrome-linux/chrome) is
+#     accepted; /opt/google/chrome/chrome, a link to it and google-chrome-stable
+#     are refused (rc 8); a msedge or chrome channel is still dropped
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -75,7 +80,7 @@ eq "base on google-chrome-stable -> the seat runs Chromium" "$CR" \
 K="$T_TMP/keep.json"
 printf '{"browser": {"browserName": "chromium", "launchOptions": {"executablePath": "/usr/bin/chromium", "headless": true}}}' > "$K"
 cp "$K" "$K.orig"
-out=$(python3 "$T_SCRIPTS/chromium-only.py" --apply --bin /usr/bin/chromium "$K"); rc=$?
+out=$(python3 "$T_SCRIPTS/chromium-only.py" --apply --bin "$CR" "$K"); rc=$?
 eq "control: a Chromium config -> exit 0" 0 "$rc"
 check "  left byte for byte" cmp -s "$K" "$K.orig"
 eq "  and nothing reported" "" "$out"
@@ -119,4 +124,33 @@ eq "  keeps its other keys" 1 "$(python3 -c 'import json,sys; print(json.load(op
 has "  and reports it" "spool-install: mcp-bot: FIX $BASE drop channel chrome" "$(cat "$T_TMP/err")"
 y1_mcp_bot "$T_FEAT" 2>"$T_TMP/err"
 eq "a y1 re-run reports nothing" "" "$(cat "$T_TMP/err")"
+
+# ── 7. what counts as Google Chrome ─────────────────────────────────────────
+co() { python3 "$T_SCRIPTS/chromium-only.py" "$@"; }
+J="$T_TMP/seven.json"
+R="$T_TMP/runner"  # the CI runner: /usr/bin/chromium -> .../chrome-linux/chrome
+mkdir -p "$R/share/chrome-linux" "$R/bin"
+printf '#!/bin/sh\n' > "$R/share/chrome-linux/chrome"; chmod +x "$R/share/chrome-linux/chrome"
+ln -s "$R/share/chrome-linux/chrome" "$R/bin/chromium"
+printf '{"browser": {"browserName": "chromium", "launchOptions": {"executablePath": "%s"}}}' "$R/bin/chromium" > "$J"
+cp "$J" "$J.orig"
+out=$(co --apply --require-bin --bin "$R/bin/chromium" "$J"); rc=$?
+eq "a Chromium build named chrome-linux/chrome -> exit 0" 0 "$rc"
+eq "  nothing refused or changed" "" "$out"
+check "  the config is left byte for byte" cmp -s "$J" "$J.orig"
+printf '{"browser": {"browserName": "chromium", "launchOptions": {"executablePath": "%s"}}}' "$R/share/chrome-linux/chrome" > "$J"
+cp "$J" "$J.orig"
+co --apply --bin "$R/bin/chromium" "$J" >/dev/null
+check "  an executablePath on .../chrome-linux/chrome is kept" cmp -s "$J" "$J.orig"
+ln -s /opt/google/chrome/chrome "$R/bin/linked-chromium"
+for b in /opt/google/chrome/chrome "$R/bin/linked-chromium" "$T_TMP/bin/google-chrome-stable"; do
+  out=$(co --bin "$b" "$J"); rc=$?
+  eq "--bin $(basename "$b") -> REFUSED rc 8" 8 "$rc"
+  has "  says it is Google Chrome" "is Google Chrome" "$out"
+done
+for ch in msedge chrome; do
+  printf '{"browser": {"browserName": "chromium", "launchOptions": {"channel": "%s", "executablePath": "%s"}}}' "$ch" "$R/bin/chromium" > "$J"
+  co --apply --bin "$R/bin/chromium" "$J" >/dev/null
+  eq "channel $ch is still dropped" - "$(lo "$J" channel)"
+done
 t_done

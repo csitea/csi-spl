@@ -88,6 +88,13 @@ server when the Chromium binary is Google Chrome (exit 8) or missing (exit
 9); never a fallback to Google Chrome. The install step y1 rewrites a live
 base config the same way (DRY=1 plans it) and refuses a Google Chrome
 `MCP_BOT_CHROMIUM_BIN` (rc 8).
+"Google Chrome" is a path (or its link target) under `/opt/google/` or a
+binary named `google-chrome*`. A binary named just `chrome` elsewhere is a
+Chromium build (the GitHub runner's `/usr/bin/chromium` links to
+`/usr/local/share/chromium/chrome-linux/chrome`, Playwright ships
+`chromium-*/chrome-linux/chrome`) and is accepted (SPL-8898). Tests never
+reach a host browser: they set `MCP_BOT_CHROMIUM_BIN` to a stub in their tmp
+dir.
 
 Every agent seat's browser is headless and never drives the owner's browser
 (SPL-8422, owner 2026-12-18: "WHY YOU KEEP STEALING MY FOCUS"). Both

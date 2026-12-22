@@ -167,8 +167,16 @@ chmod +x "$T/stub/"* "$T/www/yq"
 mkdir -p "$T/sys"
 for d in /usr/bin /bin; do ln -s "$d"/* "$T/sys/" 2>/dev/null; done
 rm -f "$T/sys/go" "$T/sys/gofmt" "$T/sys/yq"
+# a stand-in Chromium for the y1 step, never the host's /usr/bin/chromium: on
+# the GitHub runner that is a Chromium snapshot named chrome-linux/chrome
+# (owner msg 80caa015, SPL-8898)
+mkdir -p "$T/chromium-bin"; printf '#!/bin/sh\n' >"$T/chromium-bin/chromium"
+chmod +x "$T/chromium-bin/chromium"
+# T_CHROMIUM_STUB: the red control points it at a Chromium build named chrome
+CHROMIUM_STUB="${T_CHROMIUM_STUB:-$T/chromium-bin/chromium}"
 inst() {  # run install.sh in the throwaway HOME; output in $T/o
   env -i HOME="$H" USER="$(id -un)" PATH="$T/stub:$T/sys" TERM=dumb GIT_CONFIG_SYSTEM="$T/gitconfig" SPOOL_INSTALL_BOX_SETTINGS_FILE="$T/box-settings.json" \
+    MCP_BOT_CHROMIUM_BIN="$CHROMIUM_STUB" \
     SPOOL_INSTALL_URL_CLAUDE=https://vendor.test/claude SPOOL_INSTALL_URL_GROK=https://vendor.test/grok \
     SPOOL_INSTALL_URL_AGY=https://vendor.test/agy SPOOL_INSTALL_URL_GO=https://go.test \
     SPOOL_INSTALL_URL_YQ=https://yq.test SPOOL_INSTALL_GO_ROOTS="" \
@@ -241,6 +249,7 @@ printf 'SPOOL_ORCHESTRATOR_ID=CLE-001\n' >>"$CFG"
 if cmp -s "$INSTALL" "$CTL"; then fail "3c. control: the sed found no ORCH_RETIRED line to disable"
 else
   env -i HOME="$H" USER="$(id -un)" PATH="$T/stub:$T/sys" TERM=dumb "$NOW" SPOOL_INSTALL_BOX_SETTINGS_FILE="$T/box-settings.json" \
+    MCP_BOT_CHROMIUM_BIN="$CHROMIUM_STUB" \
     SPOOL_INSTALL_URL_GO=https://go.test SPOOL_INSTALL_GO_ROOTS="" \
     SPOOL_INSTALL_REPO=example/spool SPOOL_INSTALL_URL_RELEASES=https://rel.test/releases SPOOL_INSTALL_URL_CLI=https://dl.test \
     SPOOL_INSTALL_BUILD="$T/stub/build.sh" SPOOL_INSTALL_RUN="$T/stub/run" bash "$CTL" "${ARGS[@]}" >"$T/o" 2>&1; rc=$?

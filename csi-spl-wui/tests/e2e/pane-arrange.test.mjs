@@ -318,6 +318,10 @@ try {
   await p.click('[data-test=pane_arrangement-side]')
   ok('D2 one PUT {pane_arrangement: side}', await until(p, () => document.querySelector('[data-test=pane_arrangement-side]').checked) &&
     account.puts.length === before + 1 && account.puts[before]?.pane_arrangement === 'side' && Object.keys(account.puts[before]).length === 1, account.puts.slice(before))
+  /* the radio turns checked with the claim, before the save resolves and
+     clears the switches: wait for the clear, then read both (SPL-8990: the
+     gate read the store in that gap, n=2 of 2 on a loaded box) */
+  await until(p, () => Object.keys(JSON.parse(localStorage.getItem('spool.pane-arrange') || '{}').views || {}).length === 0)
   const after = await p.evaluate(() => ({
     claim: document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s.get('session').claims?.pane_arrangement,
     store: JSON.parse(localStorage.getItem('spool.pane-arrange') || '{}'),

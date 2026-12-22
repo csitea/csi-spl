@@ -8,6 +8,9 @@
 // 3. issues.vue marks the row and the card with data-overdue from that
 //    predicate on a once-a-minute clock, paints the tint, and lets checked,
 //    hover and selected paint over it.
+// 4. SPL-9005 (owner HUM-10, t1 a9b43eff msg 13085324): hover, selected and
+//    checked keep a reddish fill of their own (--color-overdue-row-hover,
+//    --color-overdue-row-selected, 4.5:1 in all 8 themes) and a red bar.
 // Each block carries a control: the nearest input that must fail.
 // Run: node tests/unit/issue-overdue.test.mjs
 import { describe, it } from 'node:test'
@@ -90,8 +93,8 @@ function contrast(a, b) {
   return (hi + 0.05) / (lo + 0.05)
 }
 /** every text token under 4.5:1 on the overdue fill in `theme` */
-function lowPairs(blocks, theme) {
-  const fill = token(blocks, theme, '--color-overdue-row')
+function lowPairs(blocks, theme, name = '--color-overdue-row') {
+  const fill = token(blocks, theme, name)
   return ['--color-fg', '--color-muted']
     .map((t) => ({ theme: theme || 'default', t, ratio: +contrast(token(blocks, theme, t), fill).toFixed(2) }))
     .filter((r) => r.ratio < 4.5)
@@ -145,11 +148,53 @@ describe('issues.vue marks overdue rows and cards', () => {
   })
   it('the tint is drawn, and checked, hover and selected come after it', () => {
     const row = at(/\.issues-row\[data-overdue='true'\] > td \{ background: var\(--color-overdue-row\); \}/)
-    const card = at(/\.issues-card\[data-overdue='true'\] \{ background: var\(--color-overdue-row\); \}/)
+    const card = at(/\.issues-card\[data-overdue='true'\] \{ background: var\(--color-overdue-row\);/)
     assert.ok(row > -1 && card > -1, `${row} ${card}`)
     assert.ok(at(/\.issues-row\[data-checked='true'\] > td/) > row)
     assert.ok(at(/\.issues-row:hover td \{/) > row)
     assert.ok(at(/\.issues-row\[data-selected="true"\] td \{/) > row)
     assert.ok(at(/\.issues-card\[data-selected="true"\] \{/) > card)
+  })
+})
+
+/* ---- SPL-9005: the marker stays when hovered, selected or checked ---- */
+const STATE_FILLS = ['--color-overdue-row-hover', '--color-overdue-row-selected']
+
+describe('SPL-9005: hover and selected overdue fills, readable and reddish', () => {
+  for (const name of STATE_FILLS) {
+    for (const th of THEMES) {
+      it(`${th || 'default'}: ${name} is reddish, --color-fg and --color-muted >= 4.5:1 on it`, () => {
+        assert.ok(reddish(token(BLOCKS, th, name)), token(BLOCKS, th, name))
+        assert.deepEqual(lowPairs(BLOCKS, th, name), [])
+      })
+    }
+  }
+  it('control: a selected fill too deep for the light family fails 4.5:1', () => {
+    const bad = blocksOf(`${VARS}\n:root[data-theme^="light"] { --color-overdue-row-selected: #eeaba4; }`)
+    assert.ok(lowPairs(bad, 'light', '--color-overdue-row-selected').length > 0)
+  })
+  it('control: the plain --color-selected of a light theme is not reddish', () => {
+    assert.equal(reddish(token(BLOCKS, 'light', '--color-selected')), false)
+  })
+})
+
+describe('SPL-9005: issues.vue keeps the overdue look over hover, selected and checked', () => {
+  const sel = at(/\.issues-row\[data-selected="true"\] td \{/)
+  const hov = at(/\.issues-row:hover td \{/)
+  const chk = at(/\.issues-row\[data-checked='true'\] > td/)
+  it('the row: a red bar in every state, the state fills after the plain ones', () => {
+    assert.match(style, /\.issues-row\[data-overdue='true'\] > td:first-child \{ box-shadow: inset var\(--select-bar-w\) 0 0 var\(--color-danger\); \}/)
+    const h = at(/\.issues-row\[data-overdue='true'\]:hover > td \{ background: var\(--color-overdue-row-hover\); \}/)
+    const s = at(/\.issues-row\[data-overdue='true'\]\[data-selected="true"\] > td,\s*\.issues-row\[data-overdue='true'\]\[data-checked='true'\] > td,\s*\.issues-table \.issues-row\[data-overdue='true'\]\[data-checked='true'\] > \.issues-c-key \{ background: var\(--color-overdue-row-selected\); \}/)
+    assert.ok(h > hov && h > sel && h > chk, `${h} ${hov} ${sel} ${chk}`)
+    assert.ok(s > h, `${s} ${h}`)
+    assert.match(style, /\.issues-row\[data-overdue='true'\]\[data-selected="true"\] > td:first-child \{ box-shadow: inset var\(--select-bar-w\) 0 0 var\(--focus-ring\), inset calc\(2 \* var\(--select-bar-w\)\) 0 0 var\(--color-danger\); \}/)
+  })
+  it('the card: a red bar, the selected and checked overdue fill after the plain ones', () => {
+    const plain = at(/\.issues-card\[data-selected="true"\] \{/)
+    const s = at(/\.issues-card\[data-overdue='true'\]\[data-selected="true"\] \{ background: var\(--color-overdue-row-selected\);/)
+    const c = at(/\.issues-card-li\[data-checked='true'\] > \.issues-card\[data-overdue='true'\] \{ background: var\(--color-overdue-row-selected\); \}/)
+    assert.ok(s > plain && c > at(/\.issues-card-li\[data-checked='true'\] > \.issues-card \{/), `${s} ${plain} ${c}`)
+    assert.match(style, /\.issues-card\[data-overdue='true'\] \{ background: var\(--color-overdue-row\); box-shadow: inset var\(--select-bar-w\) 0 0 var\(--color-danger\); \}/)
   })
 })

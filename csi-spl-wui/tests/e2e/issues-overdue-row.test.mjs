@@ -5,7 +5,12 @@
 //     (412 px) carry data-overdue="true" and paint --color-overdue-row;
 //   - a future deadline, a done one and a diss one past it, and no deadline
 //     carry no data-overdue and no tint;
-//   - hover paints over the tint;
+//   - SPL-9005 (owner HUM-10, t1 a9b43eff msg 13085324: "cannot see any
+//     reddish backround on the issue with 21st of December deadline", the
+//     row was selected): hovered, the row paints --color-overdue-row-hover;
+//     selected (clicked), the row and the card paint
+//     --color-overdue-row-selected, both reddish, and keep a red bar
+//     (--color-danger in the first cell's / the card's box-shadow);
 //   - a row whose deadline passes while the page stays open turns red on the
 //     page's minute clock (the page's 60 s interval runs every 500 ms here).
 //
@@ -98,15 +103,52 @@ const marks = (p, sel, titleSel, cellSel) => p.evaluate((s, ts, cs, titles) => {
   return out
 }, sel, titleSel, cellSel, TITLES)
 
-/** --color-overdue-row as the browser paints it */
-const tint = (p) => p.evaluate(() => {
+/** a colour token (default --color-overdue-row) as the browser paints it */
+const tint = (p, name = '--color-overdue-row') => p.evaluate((n) => {
   const d = document.createElement('div')
-  d.style.background = 'var(--color-overdue-row)'
+  d.style.background = `var(${n})`
   document.body.appendChild(d)
   const c = getComputedStyle(d).backgroundColor
   d.remove()
   return c
-})
+}, name)
+
+/** reddish: red is the strongest channel of an rgb() value by more than 16 */
+function reddish(rgb) {
+  const m = String(rgb).match(/^rgba?\((\d+), (\d+), (\d+)/)
+  if (!m) return false
+  const [r, g, b] = m.slice(1, 4).map(Number)
+  return r > g + 16 && r > b + 16
+}
+
+/** SPL-9005: the overdue row stays red when selected (clicked) */
+async function deskSelected(p, theme, red) {
+  const danger = await p.evaluate(() => {
+    const d = document.createElement('div')
+    d.style.color = 'var(--color-danger)'
+    document.body.appendChild(d)
+    const c = getComputedStyle(d).color
+    d.remove()
+    return c
+  })
+  const sel = await tint(p, '--color-overdue-row-selected')
+  const title = await p.evaluateHandle((t) => [...document.querySelectorAll('[data-test=issues-row] .issues-title')].find((e) => e.textContent.trim() === t), TITLES.over)
+  await title.asElement().click()
+  await p.waitForFunction((t) => [...document.querySelectorAll('[data-test=issues-row]')].find((e) => e.querySelector('.issues-title')?.textContent.trim() === t)?.getAttribute('data-selected') === 'true', { timeout: 15000 }, TITLES.over)
+  /* the owner's view: the detail closed, the row still the selected one */
+  await p.waitForSelector('[data-test=issues-detail]', { visible: true, timeout: 15000 })
+  await p.keyboard.press('Escape')
+  await p.waitForFunction(() => !document.querySelector('[data-test=issues-detail]'), { timeout: 15000 })
+  await p.mouse.move(0, 0)
+  const got = await p.evaluate((t) => {
+    const row = [...document.querySelectorAll('[data-test=issues-row]')].find((e) => e.querySelector('.issues-title')?.textContent.trim() === t)
+    return { selected: row.getAttribute('data-selected'), bg: getComputedStyle(row.querySelector('td[data-col=deadline]')).backgroundColor, keyBg: getComputedStyle(row.firstElementChild).backgroundColor, bar: getComputedStyle(row.firstElementChild).boxShadow }
+  }, TITLES.over)
+  ok(`${theme}: SPL-9005 the row stays selected after the detail closes`, got.selected === 'true', got)
+  ok(`${theme}: SPL-9005 the selected overdue row paints the selected overdue fill ${sel}, reddish`, got.bg === sel && got.keyBg === sel && reddish(got.bg) && got.bg !== red, got)
+  ok(`${theme}: SPL-9005 the selected overdue row keeps a red bar ${danger}`, got.bar.includes(danger), { bar: got.bar, danger })
+  await shot(p, `table-selected-${theme}`)
+}
 
 async function desk(browser, theme) {
   console.log(`-- table 1280x900 ${theme}`)
@@ -126,8 +168,11 @@ async function desk(browser, theme) {
   const box = await row.asElement().$('td[data-col=deadline]')
   await box.hover()
   const hovered = await p.evaluate((el) => getComputedStyle(el).backgroundColor, box)
+  const hov = await tint(p, '--color-overdue-row-hover')
   ok(`${theme}: hover paints over the tint`, hovered !== red, { hovered, red })
+  ok(`${theme}: SPL-9005 the hovered overdue row paints the hover overdue fill ${hov}, reddish`, hovered === hov && reddish(hovered), { hovered, hov })
   await p.mouse.move(0, 0)
+  await deskSelected(p, theme, red)
   /* the row due in seconds turns red while the page stays open */
   let turned = false
   try {
@@ -149,6 +194,19 @@ async function phone(browser, theme) {
   ok(`${theme}: the done card past its deadline has neither`, Boolean(m.done) && m.done.overdue === null && m.done.bg !== red, m.done)
   ok(`${theme}: the future card has neither`, Boolean(m.future) && m.future.overdue === null && m.future.bg !== red, m.future)
   await shot(p, `cards-${theme}`)
+  /* SPL-9005: the tapped (selected) overdue card stays red */
+  const sel = await tint(p, '--color-overdue-row-selected')
+  const card = await p.evaluateHandle((t) => [...document.querySelectorAll('[data-test=issues-card]')].find((e) => e.textContent.includes(t)), TITLES.over)
+  await card.asElement().click()
+  let picked = null
+  try {
+    await p.waitForFunction((t) => [...document.querySelectorAll('[data-test=issues-card]')].find((e) => e.textContent.includes(t))?.getAttribute('data-selected') === 'true', { timeout: 15000 }, TITLES.over)
+    picked = await p.evaluate((t) => {
+      const c = [...document.querySelectorAll('[data-test=issues-card]')].find((e) => e.textContent.includes(t))
+      return { bg: getComputedStyle(c).backgroundColor, bar: getComputedStyle(c).boxShadow }
+    }, TITLES.over)
+  } catch (e) { console.log(`  wait: ${e.message}`) }
+  ok(`${theme}: SPL-9005 the selected overdue card paints the selected overdue fill ${sel}, reddish`, Boolean(picked) && picked.bg === sel && reddish(picked.bg), picked)
   await p.close()
 }
 

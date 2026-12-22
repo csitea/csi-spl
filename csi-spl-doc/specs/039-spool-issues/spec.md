@@ -83,8 +83,10 @@ Refined the same morning (binding where it differs from the first request):
 "the issues in the issues listing whould have reddish backround if they have
 by-passed their deadline". An issue past its deadline and still open (not
 done, diss or archived) has its list row and its phone card tinted red,
-`--color-overdue-row`, with `data-overdue="true"`; checked, hover and
-selected paint over it, and the page re-reads the clock once a minute.
+`--color-overdue-row`, with `data-overdue="true"`, and the page re-reads
+the clock once a minute. The marker stays when the row or card is selected,
+checked or hovered (SPL-9005, msg 13085324): a red bar at its start and a
+deeper red fill, `--color-overdue-row-hover` / `--color-overdue-row-selected`.
 Tests: `tests/unit/issue-overdue.test.mjs`, `tests/e2e/issues-overdue-row.test.mjs`.
 
 ## Behaviour

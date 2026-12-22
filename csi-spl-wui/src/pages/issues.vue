@@ -2028,7 +2028,7 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
 .issues-check { width: 16px; height: 16px; margin: 0; flex: 0 0 auto; vertical-align: middle; accent-color: var(--color-accent); cursor: pointer; }
 /* SPL-8739: past its deadline and still open: the reddish tint (opaque, so
    the sticky key cell takes it too); checked, hover and selected come later
-   in this sheet and paint over it */
+   in this sheet with their own overdue fills (SPL-9005, below them) */
 .issues-row[data-overdue='true'] > td { background: var(--color-overdue-row); }
 .issues-row[data-checked='true'] > td, .issues-table .issues-row[data-checked='true'] > .issues-c-key { background: var(--color-selected); }
 /* SPL-6646 (t1 11d7836d, "they should not be shown be default"): as a topic
@@ -2115,6 +2115,17 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
 .issues-row:hover td { background: var(--color-surface-hover); }
 .issues-row[data-selected="true"] td { background: var(--color-selected); }
 .issues-row[data-selected="true"] td:first-child { box-shadow: inset var(--select-bar-w) 0 0 var(--focus-ring); }
+/* SPL-9005 (owner HUM-10, t1 a9b43eff msg 13085324: "cannot see any reddish
+   backround on the issue with 21st of December deadline", the row was
+   selected): an overdue row stays red in every state - a red bar at its
+   start (inside the selection bar when selected) and a deeper red fill when
+   hovered, selected or checked */
+.issues-row[data-overdue='true'] > td:first-child { box-shadow: inset var(--select-bar-w) 0 0 var(--color-danger); }
+.issues-row[data-overdue='true']:hover > td { background: var(--color-overdue-row-hover); }
+.issues-row[data-overdue='true'][data-selected="true"] > td,
+.issues-row[data-overdue='true'][data-checked='true'] > td,
+.issues-table .issues-row[data-overdue='true'][data-checked='true'] > .issues-c-key { background: var(--color-overdue-row-selected); }
+.issues-row[data-overdue='true'][data-selected="true"] > td:first-child { box-shadow: inset var(--select-bar-w) 0 0 var(--focus-ring), inset calc(2 * var(--select-bar-w)) 0 0 var(--color-danger); }
 .issues-key { flex: 0 0 auto; color: var(--color-muted); font-variant-numeric: tabular-nums; }
 .issues-title {
   flex: 1 1 auto;
@@ -2567,9 +2578,11 @@ select.issues-pctl { appearance: auto; }
   }
   /* SPL-2120: the cards alternate like the table's rows (SPL-2173: no agent bar) */
   .issues-card-li:where(:nth-child(even of .issues-card-li)) > .issues-card { background: var(--color-row-alt); }
-  /* SPL-8739: the card past its deadline, still open; selected and checked paint over it */
-  .issues-card[data-overdue='true'] { background: var(--color-overdue-row); }
+  /* SPL-8739: the card past its deadline, still open; SPL-9005: it keeps a
+     red bar and a deeper red fill when selected or checked */
+  .issues-card[data-overdue='true'] { background: var(--color-overdue-row); box-shadow: inset var(--select-bar-w) 0 0 var(--color-danger); }
   .issues-card[data-selected="true"] { background: var(--color-selected); box-shadow: inset var(--select-bar-w) 0 0 var(--focus-ring); }
+  .issues-card[data-overdue='true'][data-selected="true"] { background: var(--color-overdue-row-selected); box-shadow: inset var(--select-bar-w) 0 0 var(--focus-ring), inset calc(2 * var(--select-bar-w)) 0 0 var(--color-danger); }
   /* HUM-10 (t1 aedca86a): the swipe, MessageCard's look (.msg--swipe) */
   .issues-card-li { position: relative; overflow: hidden; }
   .issues-card { touch-action: pan-y; }
@@ -2627,6 +2640,7 @@ select.issues-pctl { appearance: auto; }
   .issues-check--card input:focus-visible, .issues-check--page input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -8px; }
   .issues-cards--selecting .issues-card-li > .issues-card { padding-inline-start: var(--tap, 44px); }
   .issues-card-li[data-checked='true'] > .issues-card { background: var(--color-selected); }
+  .issues-card-li[data-checked='true'] > .issues-card[data-overdue='true'] { background: var(--color-overdue-row-selected); }
   .issues-check--page { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap, 44px); min-height: var(--tap, 44px); }
   .issues-bulk-done { padding: 0 12px 8px; }
   .issues-card--swiping, .issues-card--settle { transform: translateX(var(--swipe-dx, 0px)); }

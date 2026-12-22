@@ -561,3 +561,16 @@
 :root[data-theme^="light"] {
   --color-overdue-row: #f6ccc8;
 }
+
+/* SPL-9005 (owner HUM-10, t1 a9b43eff msg 13085324: "cannot see any reddish
+   backround on the issue with 21st of December deadline", the row was
+   selected): the overdue fill of a hovered row, and of a selected or checked
+   row or card, so those states stay red; same 4.5:1 test as above. */
+:root {
+  --color-overdue-row-hover: #5a1a22;
+  --color-overdue-row-selected: #6a2029;
+}
+:root[data-theme^="light"] {
+  --color-overdue-row-hover: #f5c7c2;
+  --color-overdue-row-selected: #f4c4bf;
+}

@@ -1061,8 +1061,7 @@ _spl_review_go_gone() {
   _spl_review_go_pin_lib && spl_spawn_place_boxes_load
   python3 - "$SPOOL_ROOT" "$1" "$2" "$(_spl_review_go_vseats "$3")" "$gd" "${SPL_SPAWN_PLACE_BOXES[*]}" <<'EOF_PY'
 import calendar, glob, json, os, re, sys, time
-root, slug, sha, seats, gd = sys.argv[1:6]
-seats = seats.split()
+root, slug, sha, seats, gd = sys.argv[1:4] + [sys.argv[4].split(), sys.argv[5]]
 boxes = sys.argv[6].split()
 ID = r"[acgmq]-[0-9]{3,}"
 def recs(pat):

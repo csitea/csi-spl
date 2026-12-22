@@ -61,9 +61,11 @@ type LaneRow struct {
 	Phase string `json:"phase,omitempty"`
 	// PhaseSince is when the row entered its phase, and PhaseAgeS how long
 	// ago on the hub's clock (rdb 0412, SPL-8958); answers only, a put's is
-	// ignored.
+	// ignored. PhaseAgeS is a pointer so a row 0 s into its phase still
+	// carries phase_age_s 0 on the wire; it is nil (absent) only when the
+	// row has no phase_since (a store before 0412).
 	PhaseSince string `json:"phase_since,omitempty"`
-	PhaseAgeS  int64  `json:"phase_age_s,omitempty"`
+	PhaseAgeS  *int64 `json:"phase_age_s,omitempty"`
 	WriterBox  string `json:"writer_box,omitempty"`
 	UpdatedAt  string `json:"updated_at,omitempty"`
 	AgeS       int64  `json:"age_s"`
@@ -118,7 +120,8 @@ func laneRow(l store.FleetLane) LaneRow {
 		Phase: l.Phase, WriterBox: l.WriterBox, UpdatedAt: l.UpdatedAt.UTC().Format(time.RFC3339), AgeS: int64(l.Age.Seconds())}
 	if !l.PhaseSince.IsZero() {
 		r.PhaseSince = l.PhaseSince.UTC().Format(time.RFC3339)
-		r.PhaseAgeS = int64((l.Age + l.UpdatedAt.Sub(l.PhaseSince)).Seconds())
+		age := int64((l.Age + l.UpdatedAt.Sub(l.PhaseSince)).Seconds())
+		r.PhaseAgeS = &age
 	}
 	return r
 }

@@ -562,14 +562,13 @@ out="$(lib 'spl_wd_once c-901 S3 takeover "$(date +%s)" "$WD_DIR" echo TOOK; rm 
 stop_all
 : > "$T/sent"; : > "$T/keys"
 sed -i '/&& exit 4$/d' "$O/run"
-# The test plays the crontab starter (every minute on a box): it runs it
-# until all 3 loops hold their lock under a new pid. A loop whose start
-# lands in a peer's lock probe exits "already runs"; an acting peer restarts
-# it, a dry one only logs "would restart", so cron is what brings it back
-# (the gate run of a30f82e9e: instance 2 lost its start, the rollout waited
-# on "instance 2: dead" for good). No held() probe here: it is one more.
-dry_up() { WD_INST_DRY=1 starter >/dev/null; alive_n 3; }
-wait_event "$WAIT_S" dry_up
+# ONE starter run brings all 3 dry loops up: a loop whose start meets a
+# peer's lock probe waits for it (WD_LOCK_WAIT, SPL-8936) instead of exiting
+# "already runs", which a dry peer only logged as "would restart" (the gate
+# run of a30f82e9e waited on "instance 2: dead" for good). The start itself:
+# wd-start-race.tst.sh.
+WD_INST_DRY=1 starter >/dev/null
+alive 3 "$WAIT_S"
 b="$(seqs)"
 # shellcheck disable=SC2086 # one seq per word
 alive_n 3 && wait_event "$UPD_WAIT" ticked 2 $b && good_all &&

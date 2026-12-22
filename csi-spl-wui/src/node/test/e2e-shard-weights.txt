@@ -220,6 +220,8 @@
 # on a generated mock bundle (n=3, 2026-12-20), until a refresh measures CI.
 # qto-prompt-doc-read-only (SPL-8920) is new: 9 s, the median of three local runs of the
 # runner on a generated mock bundle (9, 11, 9 s by `date +%s`, n=3, 2026-12-21), until a refresh measures CI.
+# issues-newrow-desc (SPL-8976) is new: 37 s, its one runner line on a generated mock
+# bundle (n=1, 2026-12-22, local, the box loaded), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -381,6 +383,7 @@ tests/e2e/issues-epic-menu.test.mjs 6
 tests/e2e/issues-frow-density.test.mjs 4
 tests/e2e/issues-list-url.test.mjs 53
 tests/e2e/issues-mobile.test.mjs 12
+tests/e2e/issues-newrow-desc.test.mjs 37
 tests/e2e/issues-open-description.test.mjs 20
 tests/e2e/issues-overdue-row.test.mjs 21
 tests/e2e/issues-paused-alias.test.mjs 19

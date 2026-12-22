@@ -47,13 +47,18 @@ describe('Issues rail tab', () => {
     assert.equal(tabs.includes("{ id: 'events'"), false)
   })
 
-  it('the description is only in the opened issue, and the list uses the shared helpers', () => {
+  it('the description is in the opened issue and the new-issue row only, and the list uses the shared helpers', () => {
     const src = read('src/pages/issues.vue')
     const listAt = src.indexOf('data-test="issues-list"')
     const detailAt = src.indexOf('data-test="issues-detail"')
     assert.ok(listAt > 0 && detailAt > listAt)
     const list = src.slice(listAt, detailAt)
-    assert.equal(list.includes('description'), false)
+    // SPL-8976: above 820 px the new issue's description is edited in its row, before Create
+    const newAt = list.indexOf('class="issues-newbody"')
+    const newEnd = list.indexOf('</tbody>', newAt)
+    assert.ok(newAt > 0 && newEnd > newAt)
+    assert.match(list.slice(newAt, newEnd), /<IssueDescription\b/)
+    assert.equal((list.slice(0, newAt) + list.slice(newEnd)).includes('description'), false)
     // SPL-975: the description is IssueDescription (rendered markdown, click or e edits)
     assert.match(src.slice(detailAt), /<IssueDescription\b/)
     assert.match(read('src/components/IssueDescription.vue'), /data-test="issues-detail-body"/)

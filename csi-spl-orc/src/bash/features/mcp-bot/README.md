@@ -21,6 +21,7 @@ copy is canonical.
 | `scripts/mcp-start-chromium-ext.sh` | the owner's browser seat: drives tabs of his running Chromium through the Playwright extension; refuses without `MCP_BOT_OWNER_BROWSER=1` (section 3) |
 | `scripts/chromium-only.py` | makes a seat config run Chromium, never Google Chrome; run by `mcp-start-chrome.sh` and the install step y1 (section 3) |
 | `scripts/cdp-port.sh` | picks a free CDP port for a browser started with `--remote-debugging-port`, or refuses a held one (section 6) |
+| `scripts/profiles-relaunch.sh`, `scripts/cookie-store.py` | start every registered named profile again on its CDP port with its sign-ins, e.g. after a reboot; run by `do_spl_browser_profiles_relaunch` and the `@reboot` row `browser-profiles-boot` (section 7) |
 | `scripts/seat-headless.py` | rewrites the live configs headless and drops owner-browser entries from agent seat configs; run by `do_spl_mcp_seat_headless` (section 3) |
 | `lib/headless.inc.sh` | `_mcp_bot_headless`, the one headless decision both launchers make |
 | `scripts/reap-profiles.sh` | removes retired `ff-profile-<ID>` clones; run by `mcp-start.sh` on every start (`MCP_BOT_REAP=0` turns it off) |
@@ -213,3 +214,15 @@ tables (`/proc/net/tcp`, `/proc/net/tcp6`): it never binds or connects to a
 port and needs neither `ss` nor `lsof`. With no `tcp6` table (IPv6 off)
 nothing can listen on [::1], so that half counts as free and it says so in
 one `INFO` line.
+
+## 7. Named profiles after a reboot
+
+A browser started by hand (section 6) is not relaunched by anything after a
+reboot, and a profile started again the wrong way loses its sign-ins:
+Chromium seals cookies with the desktop keyring's key or its built-in one,
+and deletes the ones it cannot unseal (measured 2026-12-22, SPL-9074). Register
+such a profile once in `MCP_BOT_HOME/profiles.tsv`; `do_spl_browser_profiles_relaunch`
+starts it again with the store it was signed in under, and the `@reboot` row
+`browser-profiles-boot` does it after every reboot. How to register a profile,
+how the owner signs in once, and what survives a reboot:
+[browser-profiles-reboot.md](../../../../../csi-spl-doc/doc/md/browser-profiles-reboot.md).

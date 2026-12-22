@@ -72,6 +72,10 @@
 # @description the paths that part reads (plus the tier), so a rebase over
 # @description commits that only touch OTHER parts re-uses it instead of
 # @description re-running; any change under the part's own paths re-runs it.
+# @description CARRIED REVIEW VERDICT (SPL-9086): a land run re-uses the green
+# @description orc / orc-features verdict of the review run of the same patch
+# @description when master's new commits touch none of that part's inputs
+# @description (_pp_carry_has); it is logged PASS-cached carry=<review head>.
 # @description NO SILENT SKIPS: a part's tools are checked up front; a missing
 # @description one is a FAIL that names the tool and the fix. A failure is
 # @description re-run on PRE_PUSH_BASE and WARNs (does not block) only when it is
@@ -95,6 +99,10 @@
 # @param PRE_PUSH_LOG (optional) - per-part verdict log, default ~/.cache/csi-spl/pre-push.log
 # @param PRE_PUSH_CACHE (optional) - per-part green cache, default ~/.cache/csi-spl/pre-push.parts.green
 # @param PRE_PUSH_PASS (optional) - whole-tree pass record, default pre-push.tree.pass beside PRE_PUSH_CACHE
+# @param PRE_PUSH_CARRY (optional) - review-verdict carry records (SPL-9086), default PRE_PUSH_CACHE.carry
+# @param PRE_PUSH_CARRY_PARTS (optional) - the parts whose green review verdict a land run (PRE_PUSH_REF=master)
+# @param        re-uses on the same patch when master's new commits touch none of its inputs, default "orc orc-features";
+# @param        empty = none (the undo)
 # @param PRE_PUSH_SKIP_PASSED (optional) - 1 = return PASS at once when this exact clean tree, parts set,
 # @param        tier, merge-base and gate code already passed whole (the pre-push hook sets it)
 # @param PRE_PUSH_NO_CACHE (optional) - 1 = ignore the green cache and the tree-pass record (always run)
@@ -716,6 +724,143 @@ _pp_tree_pass_add() {  # <key>
   [[ -n "$1" ]] || return 0
   local _PP_CACHE="$_PP_PASS"
   _pp_cache_add "$1"
+}
+
+# The CARRIED review verdict (SPL-9086, spec 206; SPL-9020 carries a land's
+# own pass across a refused push, this carries the REVIEW run's): a change
+# gated green on its review ref ran orc and orc-features (review-ready keeps
+# them), then the land gate ran them again on the rebased tree: 7 days on one
+# box, 74 orc + 53 orc-features land runs (37.1 h) re-ran a part already green
+# on the same patch. The content key (_pp_key) re-used none of them: the
+# rebase brought in other lanes' orc files. A review PASS of a part of
+# PRE_PUSH_CARRY_PARTS (default orc orc-features) writes one record beside
+# the part cache: part, tier, orc scope, gate code, merge-base, head and the
+# patch-id (git patch-id --verbatim) of each commit of the change. A land run
+# (PRE_PUSH_REF=master) re-uses them, as PASS-cached with carry=<review
+# head(s)>, only when
+#   (a) the working tree is clean and its commits, in order, are covered by
+#       records end to end, each the same commits (patch-ids) as one review
+#       run: one lane, or each entry of a land train stack,
+#   (b) the gate code is the same, the tier the same (or the record's full),
+#   (c) each record's merge-base is an ancestor of the land's, and
+#   (d) the other changes (master's new commits since that record's base,
+#       and the stack's other entries) touch none of that entry's part
+#       inputs (_pp_carry_shared): a file of the entry under the part's
+#       paths, a test that names one, or a test helper or runner.
+# Anything else runs the part as before. CI workflow 10 still runs the
+# mapped orc and the feature tests on the landed sha.
+_PP_CARRY_PARTS_DEFAULT="orc orc-features"
+_pp_carry_on() {  # <part>
+  [[ "${PRE_PUSH_NO_CACHE:-0}" != 1 && " ${PRE_PUSH_CARRY_PARTS-$_PP_CARRY_PARTS_DEFAULT} " == *" $1 "* ]]
+}
+_pp_carry_file() { printf '%s' "${PRE_PUSH_CARRY:-$_PP_CACHE.carry}"; }
+_pp_carry_scope() { if [[ "$1" == orc ]]; then printf '%s' "${_PP_ORC_SCOPE:--}"; else printf -- -; fi; }
+# <tree> <base> -> the merge-base, then "<patch-id> <sha>" per commit of a
+# clean tree's change, oldest first; rc 1 = not carryable (dirty, a merge,
+# an empty commit, no change)
+_pp_carry_pids() {
+  local mb n out
+  [[ -z "$(git -C "$1" status --porcelain 2>/dev/null)" ]] || return 1
+  mb="$(git -C "$1" merge-base "$2" HEAD 2>/dev/null)" || return 1
+  [[ -z "$(git -C "$1" rev-list --merges "$mb..HEAD" 2>/dev/null)" ]] || return 1
+  n="$(git -C "$1" rev-list --count "$mb..HEAD" 2>/dev/null)" || return 1
+  (( n > 0 )) || return 1
+  out="$(git -C "$1" log --reverse -p --format='commit %H' "$mb..HEAD" 2>/dev/null | git -C "$1" patch-id --verbatim 2>/dev/null)"
+  [[ "$(grep -c . <<<"$out")" == "$n" ]] || return 1
+  printf '%s\n%s\n' "$mb" "$out"
+}
+_pp_carry_add() {  # <tree> <base> <part>
+  [[ "${_PP_REF:-}" == review ]] && _pp_carry_on "$3" || return 0
+  local l f csv
+  l="$(_pp_carry_pids "$1" "$2")" || return 0
+  csv="$(sed 1d <<<"$l" | cut -d' ' -f1 | paste -sd, -)"
+  f="$(_pp_carry_file)"
+  local _PP_CACHE="$f"
+  _pp_cache_add "v1 $3 ${_PP_TIER:-fast} $(_pp_carry_scope "$3") $(_pp_gate_id) $(head -n1 <<<"$l") $(git -C "$1" rev-parse HEAD) $csv"
+}
+# <tree> <base> <part> -> "carry=<sha12>[,..] base=<sha12>[,..]", rc 0 when
+# review records carry onto this land run (the rules above)
+_pp_carry_has() {
+  [[ "${_PP_REF:-}" == master ]] && _pp_carry_on "$3" || return 1
+  local f l mb recs e i=0 heads="" bases="" from to k omb osha
+  f="$(_pp_carry_file)"; [[ -s "$f" ]] || return 1
+  l="$(_pp_carry_pids "$1" "$2")" || return 1
+  mb="$(head -n1 <<<"$l")"
+  local -a lp ls ent
+  mapfile -t lp < <(sed 1d <<<"$l" | cut -d' ' -f1)
+  mapfile -t ls < <(sed 1d <<<"$l" | cut -d' ' -f2)
+  recs="$(awk -v p="$3" -v t="${_PP_TIER:-fast}" -v s="$(_pp_carry_scope "$3")" -v g="$(_pp_gate_id)" \
+    '$1 == "v1" && $2 == p && ($3 == t || $3 == "full") && $4 == s && $5 == g && NF == 8' "$f" 2>/dev/null | tac)"
+  [[ -n "$recs" ]] || return 1
+  while (( i < ${#lp[@]} )); do
+    e="$(_pp_carry_match "$1" "$mb" "$i" "$recs")" || return 1
+    ent+=("$e"); i=$(( i + ${e%% *} ))
+  done
+  i=0
+  for e in "${ent[@]}"; do
+    read -r k omb osha <<<"$e"
+    if (( i == 0 )); then from="$mb"; else from="${ls[i-1]}"; fi
+    to="${ls[i+k-1]}"
+    [[ -z "$(_pp_carry_shared "$1" "$3" "$omb" "$mb" "$from" "$to")" ]] || return 1
+    heads+="${heads:+,}${osha:0:12}"; bases+="${bases:+,}${omb:0:12}"; i=$(( i + k ))
+  done
+  printf 'carry=%s base=%s' "$heads" "$bases"
+}
+# <tree> <land base> <index> <records> -> "<k> <record base> <record head>" of
+# the longest record whose commits are the land's lp[index..index+k-1] (the
+# caller's lp array) and whose base is an ancestor of the land's; rc 1 = none
+_pp_carry_match() {
+  local v p t s g omb osha csv k j best="" bk=0
+  local -a rp
+  while read -r v p t s g omb osha csv; do
+    IFS=, read -r -a rp <<<"$csv"; k=${#rp[@]}
+    (( k > bk && $3 + k <= ${#lp[@]} )) || continue
+    for (( j = 0; j < k; j++ )); do [[ "${rp[j]}" == "${lp[$3 + j]}" ]] || continue 2; done
+    git -C "$1" merge-base --is-ancestor "$omb" "$2" 2>/dev/null || continue
+    best="$k $omb $osha"; bk=$k
+  done <<<"$4"
+  [[ -n "$best" ]] && printf '%s' "$best"
+}
+# <tree> <part> <record base> <land base> <from> <to> -> the part's inputs of
+# the entry <from>..<to> that the other changes touch, one per line; nothing
+# = disjoint. The other changes: <record base>..<land base> (master's new
+# commits) and the stack around the entry, <land base>..<from> and
+# <to>..HEAD. Inputs: a file of the entry under the part's paths; a test file
+# (*.tst.sh, test-*.sh) that names a non-.md file of the entry by its
+# basename, its stem or a function it defines (5+ characters: the orc map's
+# and the feature map's keys); any other file of a tests/ dir or directly
+# under features/ (helpers, runners, maps: every test reads them).
+_pp_carry_shared() {
+  local tree="$1" mine theirs f r keys feat=csi-spl-orc/src/bash/features/
+  local -a paths; read -r -a paths <<<"$(_pp_paths "$2")"
+  (( ${#paths[@]} )) || return 0
+  mine="$(git -C "$tree" diff --name-only --no-renames "$5" "$6" -- "${paths[@]}" 2>/dev/null)"
+  theirs="$({ git -C "$tree" diff --name-only --no-renames "$3" "$4" -- "${paths[@]}"
+    for r in "$3..$4" "$4..$5" "$6..HEAD"; do
+      git -C "$tree" log --no-merges --format= --name-only --no-renames "$r" -- "${paths[@]}"
+    done; } 2>/dev/null | sed '/^$/d' | sort -u)"
+  [[ -n "$theirs" ]] || return 0
+  [[ -z "$mine" ]] || comm -12 <(sort -u <<<"$mine") <(printf '%s\n' "$theirs")
+  keys="$(_pp_carry_keys "$tree" "$5" "$6")"
+  while IFS= read -r f; do
+    case "${f##*/}" in
+      *.tst.sh|test-*.sh)
+        [[ -n "$keys" && -f "$tree/$f" ]] && grep -qwFf <(printf '%s\n' "$keys") "$tree/$f" 2>/dev/null && echo "$f" ;;
+      *) [[ "$f" == */tests/* || ( "$f" == "$feat"* && "${f#"$feat"}" != */* ) ]] && echo "$f" ;;
+    esac
+  done <<<"$theirs"
+  return 0
+}
+# <tree> <from> <to> -> the names a test would select the entry by, one per line
+_pp_carry_keys() {
+  local f b s
+  while IFS= read -r f; do
+    [[ -n "$f" && "$f" != *.md ]] || continue
+    b="${f##*/}"; s="${b%.func.sh}"; s="${s%.inc.sh}"; s="${s%.tst.sh}"; s="${s%.sh}"; s="${s%.*}"
+    printf '%s\n' "$b"; (( ${#s} >= 5 )) && printf '%s\n' "$s"
+    [[ "$b" == *.sh && -f "$1/$f" ]] && sed -nE 's/^[[:space:]]*(function[[:space:]]+)?([A-Za-z_][A-Za-z0-9_:-]{4,})[[:space:]]*\(\)[[:space:]]*\{?.*$/\2/p' "$1/$f"
+  done < <(git -C "$1" diff --name-only --no-renames "$2" "$3" 2>/dev/null)
+  return 0
 }
 
 # One verdict line per part, so an audit of a push answers itself.
@@ -1668,8 +1813,10 @@ _pp_run() {  # <label> <fn> <tree> <base> [<part>]
       _pp_record "$label (green verdict re-used: its paths are unchanged)" "PASS" 0
       _pp_verdict "$part" PASS-cached 0 "key=${key:0:12}"
       do_log "INFO pre-push: PASS $label (cached: nothing under $(_pp_paths "$part") changed since it was green)"
+      _pp_carry_add "$tree" "$base" "$part"
       return 0
     fi
+    _pp_run_carried "$label" "$tree" "$base" "$part" && return 0
     missing="$(_pp_missing_tools "$part" "$tree")"
     if [[ -n "$missing" ]]; then
       _pp_record "$label (MISSING TOOL: $(cut -d' ' -f1 <<<"$missing" | paste -sd, -))" "FAIL" 0
@@ -1701,6 +1848,15 @@ _pp_run() {  # <label> <fn> <tree> <base> [<part>]
   _pp_run_exec "$label" "$fn" "$tree" "$base" "$part" "$key" "$SECONDS"
   _pp_slot_drop
   _PP_RUN_LEFT=""
+}
+# A land run's part re-uses the review run's green (_pp_carry_has, SPL-9086):
+# no slot, no run, logged PASS-cached with carry=<review head> base=<its base>.
+_pp_run_carried() {  # <label> <tree> <base> <part>; rc 0 = carried
+  local c
+  c="$(_pp_carry_has "$2" "$3" "$4")" || return 1
+  _pp_record "$1 (green review verdict carried: same patch, master's new commits touch none of its inputs)" "PASS" 0
+  _pp_verdict "$4" PASS-cached 0 "$c"
+  do_log "INFO pre-push: PASS $1 (carried from the review run, $c: same patch, master's new commits touch none of its inputs, SPL-9086)"
 }
 # A part the run did not start (SPL-7428): FAIL, never cached, never compared
 # with trunk.
@@ -1744,7 +1900,7 @@ _pp_run_exec() {  # <label> <fn> <tree> <base> <part> <cache key> <start>
   if [[ "$rc" -eq 0 ]]; then
     rm -f "$out"
     _pp_record "$label" "PASS" "$el"
-    [[ -n "$part" ]] && { _pp_cache_add "$key"; _pp_verdict "$part" PASS "$el"; }
+    [[ -n "$part" ]] && { _pp_cache_add "$key"; _pp_carry_add "$tree" "$base" "$part"; _pp_verdict "$part" PASS "$el"; }
     do_log "INFO pre-push: PASS $label (${el}s)"
     return 0
   fi

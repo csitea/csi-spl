@@ -471,7 +471,22 @@ The self-update now has its own dry switch, `WD_UPD_DRY`, independent of
   quarantine alert is a `would alert` line.
 - **Act mode later**: the decision of 2026-12-21 keeps such a box
   observe-only until the S1 spawn-request and gc-leak fixes have landed and a
-  day of clean dry lines has passed on current code.
+  day of clean dry lines has passed on current code. The orchestrator's
+  decision 586edb1c names three conditions before such a box acts: (1) a
+  retired id's surviving helper is never written back alive by record or
+  reconcile (SPL-8882), (2) S1 passes over a spawn-remote request in the
+  inbox (SPL-8883), (3) a takeover starts a working session (SPL-8962).
+- **Condition 3, the test** (SPL-8962):
+  `csi-spl-orc/src/bash/tests/wd-takeover-starts-session.tst.sh`. A takeover
+  of a dead seat (no window, no process) on a box config whose agent user
+  is not the box user drives the real `spawn-window.sh`, `spawn-claude.sh`
+  and `spool-harness.sh` on a private tmux server, with `claude`, `sudo` and
+  `spool` stubbed. It proves the new session gets its own window
+  `<id>@<tag>`, starts through `sudo su - <agent user> -c` with
+  `--dangerously-skip-permissions` and no resume, carries its id in the
+  seat's workdir, and finds in its brief the command that drains its own
+  inbox. A red control breaks each step in a mirror tree. Only a live drill
+  on the box proves the uid switch and the real CLI obeying its seed.
 - **Test**: `csi-spl-orc/src/bash/tests/wd-self-update.tst.sh`, case 8 and
   the `observe+update` units.
 - **The start is not lost to a probe** (SPL-8936): a peer tests a lock with

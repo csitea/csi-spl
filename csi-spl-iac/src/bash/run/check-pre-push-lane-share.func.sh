@@ -117,7 +117,8 @@ _pp_ls_guard() {  # <part>
     (( said++ )) || echo "pre-push: $1 waits for memory: PSI memory full avg10 ${psi:-?} % (max $psi_max), MemAvailable ${avail:-?} GB (min $gb_min) -- cnf env.prepush.lane_share.guard_*"
     sleep "$poll"
   done
-  _PP_SLOT_WAIT=$(( SECONDS - t0 )); _PP_WAIT_SUM=$(( ${_PP_WAIT_SUM:-0} + _PP_SLOT_WAIT ))
+  # no sleep, no wait: SECONDS can tick over between t0 and here (SPL-9100)
+  _PP_SLOT_WAIT=0; (( said )) && _PP_SLOT_WAIT=$(( SECONDS - t0 )); _PP_WAIT_SUM=$(( ${_PP_WAIT_SUM:-0} + _PP_SLOT_WAIT ))
   return 0
 }
 
@@ -131,7 +132,10 @@ _pp_ls_wrap() {
 _pp_ls_enter() {  # <part>: moves this subshell ($BASHPID) into a new scope
   local pid="$BASHPID" ncpu mem unit i
   ncpu="$(nproc 2>/dev/null || echo 1)"
-  mem="$(awk '$1 == "MemTotal:" { print $2 * 1024 }' "${LANE_SHARE_MEMINFO:-/proc/meminfo}" 2>/dev/null)"
+  # kB from awk as printed, bytes in bash: mawk prints a product over 2^31 as
+  # 6.71089e+10 and its printf %d clamps it to 2147483647 (SPL-9100)
+  mem="$(awk '$1 == "MemTotal:" { print $2 }' "${LANE_SHARE_MEMINFO:-/proc/meminfo}" 2>/dev/null)"
+  [[ "$mem" =~ ^[0-9]+$ ]] && mem=$(( mem * 1024 )) || mem=0
   unit="spool-part-${1//[^a-z0-9-]/-}-$pid.scope"
   sudo -n busctl call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager \
     StartTransientUnit 'ssa(sv)a(sa(sv))' "$unit" fail 7 PIDs au 1 "$pid" Slice s spool-lanes.slice \

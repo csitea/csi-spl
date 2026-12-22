@@ -153,6 +153,28 @@ check "3: MemoryHigh 20 %, MemoryMax 30 % of RAM, IOWeight 100" "MemoryHigh t $(
 check "3: the slice gets its weight and memory cap" "systemctl set-property --runtime spool-lanes.slice CPUWeight=200 MemoryMax=70%" "$calls"
 check "2: a busctl that moved nothing: a WARN, the part still ran" "did not take this process" "$out"
 
+# 2c + 2d (SPL-9100): an awk like mawk 1.3.4 (prints an integer over 2^31 as
+# %.6g), then an awk slow enough that SECONDS ticks over inside a guard that
+# never waits; both deterministic, on $T/awk/bin ahead of the other stubs
+REAL_AWK="$(command -v awk)"; mkdir -p "$T/awk/bin"
+cat >"$T/awk/bin/awk" <<EOF_AWK
+#!/usr/bin/env bash
+[[ -e '$T/awk.slow' && "\$*" == *avg10=* ]] && sleep 1.1
+'$REAL_AWK' "\$@" | while IFS= read -r l; do
+  if [[ "\$l" =~ ^[0-9]{10,}\$ ]] && (( \${#l} > 10 || l > 2147483647 )); then printf '%.6g\n' "\$l"; else printf '%s\n' "\$l"; fi
+done
+EOF_AWK
+chmod +x "$T/awk/bin/awk"
+check "2c: the stub awk prints like mawk" "6.71089e+10" "$(PATH="$T/awk/bin:$PATH" awk 'BEGIN { print 65536000 * 1024 }')"
+fresh; out="$(PATH="$T/awk/bin:$PATH" PRE_PUSH_LANE_SHARES=on run b _p_b)"
+check "2c: under a mawk-style awk the part PASSes" "RESULT 0|PASS" "$out"
+lacks "2c: no bash arithmetic error" "syntax error" "$out"
+check "2c: MemoryHigh / MemoryMax in whole bytes" "MemoryHigh t $(( 65536000 * 1024 * 20 / 100 )) MemoryMax t $(( 65536000 * 1024 * 30 / 100 ))" "$(cat "$T/calls.log")"
+fresh; touch "$T/awk.slow"; out="$(PATH="$T/awk/bin:$PATH" PRE_PUSH_LANE_SHARES=on run b _p_b)"; rm -f "$T/awk.slow"
+check "2d: a guard read that crosses a second: the part PASSes" "RESULT 0|PASS" "$out"
+l2="$(grep ' PART heavy PASS ' "$T/pre-push.log" | tail -1)"
+[[ -n "$l2" && "$l2" != *slot-wait=* ]] && pass "2d: a guard that did not wait adds no slot-wait=" || fail "2d: PART line: ${l2:-<none>}"
+
 # 1b. OFF with a free slot: the part runs in the gate's own shell
 touch "$T/h.go"; wait_event 20 bash -c "! grep -q . '$T/slots/slot-1.who' || grep -q released '$T/slots/slot-1.who'" || true
 fresh; out="$(run c _p_c)"

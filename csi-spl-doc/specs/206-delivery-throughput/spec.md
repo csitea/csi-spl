@@ -823,6 +823,12 @@ day and measured against the other box (box ids are estate data).
 - **Rule it keeps**: no part starts while PSI memory full or MemAvailable
   is past its cnf floor (the box is never swapped to death); off is the gate
   as before; no test removed, the full tier and CI unchanged.
+- **Slot-wait in share mode** (SPL-9100): it is the guard's memory wait
+  only; a guard that never slept reports none, so a whole-second tick
+  between its reads no longer adds `slot-wait=1s`. The pilot result below
+  were taken before this and may count such 1 s ticks. The scope's memory
+  limits are computed in bash from the kB that awk prints, because mawk
+  prints a product over 2^31 as `6.71089e+10`.
 - **Measure**: `do_report_lane_shares` per box for the pilot day: slot-wait
   h, part p50/p90, part PASS %, PSI and swap; landings per hour; the
   control box unchanged.

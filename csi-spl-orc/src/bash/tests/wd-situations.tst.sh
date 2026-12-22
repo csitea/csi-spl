@@ -499,6 +499,21 @@ ctx s4l; s4hb 960; { s4tu $((T0 - 990)) toolu_d; s4tu $((T0 - 960)) toolu_e; s4t
 hit "6.2 control: two parallel calls, one answered and one still open" s4
 ctx s4u; s4hb 960; echo '{"type":"message","role":"assistant","ts":"2027-01-15T07:44:00Z"}' > "$C/transcript"
 hit "6.2 control: a transcript with no claude entries (another harness) falls back to the heartbeat" s4
+# SPL-8956, c-269@sat 2026-12-21: every hook cancelled from 22:58Z froze the
+# heartbeat "in-tool Bash since 22:59:15Z"; the seat went idle, was woken at
+# 23:30Z and a fresh foreground Bash at 23:32:32Z was timed from 22:59 (HIT at
+# "35 min"). S4 times the oldest OPEN transcript tool_use, not tool_since.
+s4bg() {  # a run_in_background Bash: its tool_result (the background id) comes at once
+  printf '{"type":"assistant","timestamp":"%s.231Z","message":{"content":[{"type":"tool_use","id":"toolu_bg","name":"Bash","input":{"command":"nuxt generate","run_in_background":true}}]}}\n' "$(iso $((T0 - 2085)) | tr -d Z)"
+  s4tr $((T0 - 2084)) toolu_bg "Command running in background with ID: b1"
+  s4txt $((T0 - 2000))
+}
+ctx s4f; s4hb 2085; { s4bg; s4tu $((T0 - 88)) toolu_f; } > "$C/transcript"
+nohit "SPL-8956: a heartbeat frozen in-tool 34 min, the open foreground Bash 88 s old, is not S4" s4
+ctx s4bgc; s4hb 2085; s4bg > "$C/transcript"
+nohit "SPL-8956: a run_in_background Bash whose result came back, then later turns, is not S4" s4
+ctx s4fc; s4hb 2085; { s4bg; s4tu $((T0 - 960)) toolu_f; } > "$C/transcript"
+hit "SPL-8956 control: the same frozen heartbeat, the open Bash 16 min old (cap 15)" s4
 
 # S5: the same call with the same result 5 times in the last 8
 calls() { jq -nc --argjson n "$1" --argjson m "$2" '[range(0; $m) | {sig: "aa11", res: "x1", ts: "2027-01-15T07:5\(.)"}] + [range(0; $n) | {sig: "bb22", res: "y2", ts: "2027-01-15T07:59:0\(.)"}]'; }

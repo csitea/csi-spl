@@ -1858,4 +1858,49 @@ and cgroup tree; the library, the four orc callers, and no other direct
 start), `csi-spl-utl/src/bash/tests/tmux-restart.tst.sh` case 8,
 `tmux-health-guard.tst.sh` cases 16 and 17.
 
-<!-- version: 0.11.0 · updated: 2026-12-17 -->
+## 12. Git gc on the shared main checkout (SPL-8694)
+
+Every lane worktree of a box shares the main checkout's `.git`. Lanes leave
+unreachable objects behind (rebased, amended or dropped work), and git keeps
+them loose for `gc.pruneExpire`, by default `2.weeks.ago`. Once the loose
+count passes `gc.auto` (6700), every fetch or commit starts another
+`git gc --auto` that can neither pack nor prune them: a loop.
+
+Measured, n=1 each:
+
+| box | git | sha | loose | older than 1 day | older than 14 days |
+|---|---|---|---|---|---|
+| sat (c-300, msg be2983fc, 900 s window, 16 cores) | 2.47.3 | `291798b55` | 7,618 | 4,354 | 0 |
+| deb (c-893, 2026-12-22, `count-objects -v`, `find -mmin`) | 2.39.5 | `291798b55` | 72,093 | 61,069 | 0 |
+
+On sat the gc loop took 722 CPU-s in 900 s, 5.01% of the box, more than any
+crontab line. On deb `.git/gc.log` held "too many unreachable loose objects",
+so git 2.39 backed off; git 2.47's `maintenance run --auto --detach` runs gc
+`--no-detach` and does not back off.
+
+**The setting.** `cd csi-spl-utl && DRY_RUN=0 ./run -a do_box_git_gc_tune`
+sets `gc.pruneExpire = 1.day.ago` in the main checkout's `.git/config` (the
+path from `spl_main_checkout`). It prints the value, `gc.auto`, the loose
+count and a `gc.log` before and after, runs no gc, and an equal value is
+not written again. `DRY_RUN=1` (default) prints the plan only.
+`gc.auto` and `gc.worktreePruneExpire` keep their defaults: the threshold
+is not the cause, and the worktree expiry only removes stale
+`.git/worktrees/<id>` dirs, not objects.
+
+**Why it is safe.** git-gc(1), NOTES: "Any object with modification time
+newer than the --prune date is kept, along with everything reachable from
+it", and gc keeps "objects referenced by the index, remote-tracking
+branches, reflogs ... and anything else in the refs/* namespace". A day is
+far longer than any write in flight. The test proves a linked worktree's
+staged blob, a commit only in its HEAD reflog, and a stash, all aged 2 days,
+survive the gc.
+
+**Tests:** `csi-spl-utl/src/bash/tests/box-git-gc-tune.tst.sh` (fixture
+repos only: 2560 unreachable blobs aged 2 days, `gc.auto=256`; without the
+action `gc --auto` leaves 2560 loose, with it 0, for `gc.cruftPacks` false
+and true; the failure paths: no git, not a main checkout, a read-only
+`.git`, a bad value).
+
+Running it on a box is a separate step, placed after the land.
+
+<!-- version: 0.12.0 · updated: 2026-12-22 -->

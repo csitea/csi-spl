@@ -83,7 +83,9 @@
 # 4 lanes whose do_spl_review_ready had queued 7..52 min for a slot or the
 # orc-features lock read build on the fleet lane map. So a waiter that takes
 # a ticket writes its lane's phase wait-gate (_gs_phase wait: the agent is
-# SPOOL_AGENT_ID, else AGENT_ID; the replaced phase is saved in
+# SPL_GATE_SLOT_AGENT, which do_spl_push_master's worker sets because it
+# unsets AGENT_ID for the hook, else SPOOL_AGENT_ID, else AGENT_ID; the
+# replaced phase is saved in
 # phase-<agent>.prev in the slot dir), and when its gate starts (a slot, the
 # lock, or the cap) puts the saved phase back, only while the row still reads
 # wait-gate (_gs_phase back). The writer is orc's do_spl_lane_phase, bounded
@@ -137,7 +139,7 @@ gate_slot_count() {
 # row already wait-gate and saves nothing, so the first one's back restores
 # the phase from before the wait.
 _gs_phase() {
-  local agent="${SPOOL_AGENT_ID:-${AGENT_ID:-}}" f prev cmd="${SPL_GATE_SLOT_PHASE_CMD:-}" here rc=0
+  local agent="${SPL_GATE_SLOT_AGENT:-${SPOOL_AGENT_ID:-${AGENT_ID:-}}}" f prev cmd="${SPL_GATE_SLOT_PHASE_CMD:-}" here rc=0
   [[ "${SPL_GATE_SLOT_PHASE:-1}" == 0 ]] && return 0
   [[ "$agent" =~ ^[a-z]-[0-9]{3,}$ ]] || return 0
   if [[ -z "$cmd" ]]; then

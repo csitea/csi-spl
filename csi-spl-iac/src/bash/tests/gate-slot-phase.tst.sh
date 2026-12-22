@@ -21,6 +21,10 @@
 #      writes wait-gate, and the saved phase comes back when it takes it
 #   7. a test with no writer of its own (_gs_in_test, no SPL_GATE_SLOT_PHASE_CMD)
 #      calls no writer: a test never writes a real lane
+#   8. SPL_GATE_SLOT_AGENT (do_spl_push_master's worker: it unsets AGENT_ID
+#      for the hook, R7 a-052 W2): the agent id from it alone, and it wins
+#      over AGENT_ID. RED: the lib of 29e4b88fec (no SPL_GATE_SLOT_AGENT) ->
+#      8 FAILs, no writer call.
 #   RED CONTROL: GATE_SLOT_LIB=<origin/master's lib> -> 1, 2, 4, 5 and 7 FAIL;
 #   PPF_FILE=<origin/master's check-pre-push-features.func.sh in a copy of
 #   the iac tree with this lib> -> 6 FAILs.
@@ -28,7 +32,7 @@
 # test-timeout: 120
 set -uo pipefail
 unset SPL_GATE_SLOT_HELD SPL_GATE_SLOTS GITHUB_ACTIONS SPL_GATE_SLOT_CNF SPL_GATE_SLOT_WAIT_MAX SPL_GATE_SLOT_ON_MAX
-unset SPOOL_DESK_BOX SPOOL_BOX_TAG SPOOL_TEST SPOOL_AGENT_ID AGENT_ID SPL_GATE_SLOT_PHASE
+unset SPOOL_DESK_BOX SPOOL_BOX_TAG SPOOL_TEST SPOOL_AGENT_ID AGENT_ID SPL_GATE_SLOT_PHASE SPL_GATE_SLOT_AGENT
 unset SPL_GATE_SLOT_PRIO SPL_PUSH_MASTER_TOKEN SPL_PUSH_MASTER_STATE SPL_PPF_LOCK_HELD PRE_PUSH_FEATURES_LOCK
 export SPL_GATE_SLOT_LAND_RESERVE=0 SPOOL_BOX_ENV=/dev/null
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -151,6 +155,20 @@ touch "$T/l2.go"
 out="$(env -u SPL_GATE_SLOT_PHASE_CMD SPOOL_AGENT_ID=c-108 LIB="$LIB" D="$T" bash -c '. "$LIB"; mkdir -p "$D/s7"; _gs_phase wait "$D/s7"; echo "rc=$?"' 2>&1)"
 [[ "$out" == "rc=0" && ! -e "$T/s7/phase-c-108.prev" ]] &&
   pass "7. in a test, no SPL_GATE_SLOT_PHASE_CMD: no writer runs" || fail "7. $out"
+
+# 8. SPL_GATE_SLOT_AGENT: alone, and over AGENT_ID
+for v in "SPL_GATE_SLOT_AGENT=c-109" "SPL_GATE_SLOT_AGENT=c-109 AGENT_ID=c-110"; do
+  rm -rf "$T/slots" "$T"/*.in "$T"/*.go "$T"/b8.calls
+  gate a8
+  wait_event 20 has a8.in || fail "8: no slot"
+  # shellcheck disable=SC2086
+  gate b8 $v
+  wait_event 20 grep -q 'waits' "$T/b8.log" || fail "8 ($v): the waiter never waited"
+  touch "$T/a8.go"; wait_event 20 has b8.in
+  want=$'c-109 wait-gate if= save=yes\nc-109 wait-land if=wait-gate save='
+  [[ "$(calls b8)" == "$want" ]] && pass "8. the agent id from SPL_GATE_SLOT_AGENT ($v)" || fail "8. ($v) calls=$(calls b8)"
+  touch "$T/b8.go"
+done
 
 echo
 if (( fails == 0 )); then echo "ALL PASS"; exit 0; fi

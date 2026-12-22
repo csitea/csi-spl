@@ -24,6 +24,14 @@ API = os.environ.get("PROBE_API", "").rstrip("/")
 AUTH = os.environ.get("PROBE_AUTH", "").rstrip("/") or API
 TENANT = os.environ.get("PROBE_TENANT", "")
 EMAIL = os.environ.get("PROBE_EMAIL", "")
+# SPL-8203, SPL-8204: a probe issue's required Context / Why and Scope &
+# Non-Goals lines (spec 135 section 12)
+PROBE_ISSUE_DESC = (
+    "Context / Why: a probe issue of the epic close cascade (SPL-1643); the"
+    " probe closes it with its epic.\n"
+    "Scope & Non-Goals: in scope: the probe's own run; out of scope: every"
+    " real issue."
+)
 PW_FILE = os.environ.get("PROBE_PW_FILE", "")
 
 RESULTS = []
@@ -115,12 +123,7 @@ def main():
             "/v1/issues",
             {
                 "title": f"SPL-1643 probe issue {i} {tag}",
-                # SPL-8203, SPL-8204: the required Context / Why and
-                # Scope & Non-Goals lines
-                "description": "Context / Why: a probe issue of the epic close"
-                " cascade (SPL-1643); the probe closes it with its epic.\n"
-                "Scope & Non-Goals: in scope: the probe's own run; out of"
-                " scope: every real issue.",
+                "description": PROBE_ISSUE_DESC,
                 "epic": epic,
                 "status": "todo",
             },

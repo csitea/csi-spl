@@ -20,7 +20,7 @@ import (
 // session:
 //
 //	lane_op put  - upsert the row of lane.agent_id (spawn: live, exit: done);
-//	               its phase (rdb 0374, spec 206 R13) build | wait-review |
+//	               its phase (rdb 0374, 0412, spec 206 R13) build | wait-gate | wait-review |
 //	               wait-go | wait-land | landed (rdb 0400), none = keep the
 //	               stored one
 //	lane_op list - every row of the fleet, open first; a lane {"state": "live"}
@@ -55,13 +55,18 @@ type LaneRow struct {
 	OriginIssue string `json:"origin_issue"`
 	State       string `json:"state"`      // live | done: a paused lane is live here (laneRow)
 	LaneState   string `json:"lane_state"` // live | paused | done, as stored (rdb 0354)
-	// Phase is build | wait-review | wait-go | wait-land | landed (rdb 0374,
-	// 0400, spec 206 R13). A put without it keeps the stored phase; a new row
-	// reads build.
-	Phase     string `json:"phase,omitempty"`
-	WriterBox string `json:"writer_box,omitempty"`
-	UpdatedAt string `json:"updated_at,omitempty"`
-	AgeS      int64  `json:"age_s"`
+	// Phase is build | wait-gate | wait-review | wait-go | wait-land | landed
+	// (rdb 0374, 0400, 0412, spec 206 R13). A put without it keeps the stored
+	// phase; a new row reads build.
+	Phase string `json:"phase,omitempty"`
+	// PhaseSince is when the row entered its phase, and PhaseAgeS how long
+	// ago on the hub's clock (rdb 0412, SPL-8958); answers only, a put's is
+	// ignored.
+	PhaseSince string `json:"phase_since,omitempty"`
+	PhaseAgeS  int64  `json:"phase_age_s,omitempty"`
+	WriterBox  string `json:"writer_box,omitempty"`
+	UpdatedAt  string `json:"updated_at,omitempty"`
+	AgeS       int64  `json:"age_s"`
 	// TopicArchivedAt is set on a lane_op archived answer only (SPL-3983).
 	TopicArchivedAt string `json:"topic_archived_at,omitempty"`
 	// The topic's pause and whether it holds the row's issue, on a lane_op
@@ -108,9 +113,14 @@ func laneRow(l store.FleetLane) LaneRow {
 	if store.LaneOpen(state) {
 		state = store.LaneLive
 	}
-	return LaneRow{AgentID: l.AgentID, AgentBox: l.AgentBox, Repo: l.Repo, Branch: l.Branch, Scope: l.Scope,
+	r := LaneRow{AgentID: l.AgentID, AgentBox: l.AgentBox, Repo: l.Repo, Branch: l.Branch, Scope: l.Scope,
 		Files: l.Files, Topic: l.Topic, IssueKey: l.IssueKey, OriginIssue: l.OriginIssue, State: state, LaneState: l.State,
 		Phase: l.Phase, WriterBox: l.WriterBox, UpdatedAt: l.UpdatedAt.UTC().Format(time.RFC3339), AgeS: int64(l.Age.Seconds())}
+	if !l.PhaseSince.IsZero() {
+		r.PhaseSince = l.PhaseSince.UTC().Format(time.RFC3339)
+		r.PhaseAgeS = int64((l.Age + l.UpdatedAt.Sub(l.PhaseSince)).Seconds())
+	}
+	return r
 }
 
 // onLane answers a lane frame.

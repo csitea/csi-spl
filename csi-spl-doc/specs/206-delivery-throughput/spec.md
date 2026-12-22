@@ -2023,6 +2023,43 @@ origin/master "3 3", GREEN "2 2"; controls: no cordon, an old cordon, a 5 min
 cordon, a cordon on another box, no progress -> the 10 min cap);
 `orc/tests/spl-spawn-place-gap-report.tst.sh` case 8.
 
+## 4e. An After: blocker inherits its waiters' priority (SPL-8996)
+
+Steering tick 2026-12-22 09:30Z (lane c-838, SPL-8993): the largest placer
+hold is `After:` ("held: waiting on SPL-n: not landed on origin/master"), and
+a row's place came only from its own or its discussion's priority. The
+re-land `c003-spl8919-r3-rebase` sat at P3, position 34, behind the two P2
+rows it unblocks (SPL-8971, SPL-8981). Measured on the placing box's
+`spawn-place/cron.out`, 24 h to 2026-12-22 09:56Z, each `waiting on` line
+stamped with the time of the last timed hold line before it (n = 1 log, so
+the minutes are approximate): 294 timed minutes held at least one row on
+`After:`; per dependency key, distinct minutes: SPL-8204 141, SPL-8205 141,
+SPL-8206 141 (one P2 chain), SPL-8929 122, SPL-8730 103, SPL-8919 69,
+SPL-8863 26 (743 key-minutes).
+
+The rule (`askInheritPriorities`,
+`csi-spl-api/src/go/spool-hub-api/internal/store/fleet_ask_inherit.go`, run by
+`askFillPriorities` on every list, both drivers): a queued row whose hold
+reason is `held: waiting on <target>` (an issue key, a row slug, or
+`<slug> (<key>)`) waits on each queued row of its role that is a land,
+rebase or takeover row (a slug word `land`, `reland`, `re-land`, `rebase` or
+`takeover`) and matches by slug, by issue key, or by the `spl<n>` word of its
+slug. Such a row takes the best effective priority of its waiters, never
+better than 2 (a priority-1 waiter's prerequisite is already exempt from the
+PRIO-01 hold, section 2.13, and the set of priority-1 rows stays the
+owner's), with `priority_source=inherited:<waiter ask id>`; a chain passes it
+on. `blocks` is the number of its waiters (the list's JSON); `do_spl_spawn_queue`
+prints it in the PRIO cell, `2 blocks: 1`. Unchanged: the PRIO-01 barrier,
+the work-window hold, box room and the pick rules, and the launch gap. A
+row held by another reason that tick (PRIO-01 first overwrites its hold
+reason) lends nothing until its `After:` hold is written again.
+
+Tests: `TestAskInheritCountingRebaseBeforeUnrelated` (a P3 rebase that blocks
+a P2 row is placed before an older unrelated P3 row; RED without the call:
+"rebase position 3, want before unrelated (position 2)") and
+`TestAskInheritPriorities` (`internal/store/fleet_ask_inherit_test.go`);
+`orc/tests/spl-spawn-queue.tst.sh` section 20 (the `blocks: 2` cell).
+
 ## 5. Open points for the panel and the owner
 
 1. F2's rc 2 (57 holds a week on one box, a reviewer of the author's vendor)

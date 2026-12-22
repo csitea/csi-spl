@@ -62,8 +62,12 @@ type FleetAsk struct {
 	FlagBy       string    // who set Flag
 	FlagAt       time.Time // when Flag was set
 	Priority     int       // the effective priority 1..5 (filled by ListFleetAsks, askFillPriorities)
-	// PrioritySource is where Priority came from: own | discussion | default.
+	// PrioritySource is where Priority came from: own | discussion | default,
+	// or inherited:<ask> from a waiter (askInheritPriorities, SPL-8996).
 	PrioritySource string
+	// Blocks is how many queued rows of its role wait on this land, rebase
+	// or takeover row through their After: line (filled with Priority).
+	Blocks int
 	// The ask's own priority and its dragged place (rdb 0323, spec 153
 	// 3.22.6-3.22.7): OwnPriority 0 = never set; QueueRank 0 = unranked (a
 	// list reads a rank older than the effective priority as 0: a priority
@@ -314,7 +318,9 @@ func validPrio(p int) bool { return p >= TopicPriorityMin && p <= TopicPriorityM
 // topic_priorities row) both set, the newer write wins, own on a tie; one
 // set, that one; neither, the default. A rank older than the winning write
 // is read as none (QueueRank 0, RankBy ""): a priority change clears the
-// rank (3.22.7). Both drivers call it on a list, before askPositions.
+// rank (3.22.7). Then a queued After: blocker inherits its waiters' best
+// priority (askInheritPriorities). Both drivers call it on a list, before
+// askPositions.
 func askFillPriorities(as []FleetAsk, prio map[string]TopicPriority) {
 	for i := range as {
 		a := &as[i]
@@ -333,6 +339,7 @@ func askFillPriorities(as []FleetAsk, prio map[string]TopicPriority) {
 			a.QueueRank, a.RankBy = 0, ""
 		}
 	}
+	askInheritPriorities(as)
 }
 
 // askDiscussions is the distinct discussions of the asks, the ids a list

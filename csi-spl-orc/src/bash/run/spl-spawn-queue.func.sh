@@ -14,7 +14,9 @@
 # @description One row per waiting request: POS (1 = placed next; "placing" =
 # @description the placer took it), PRIO (the priority 1..5 of the discussion
 # @description it works for, 3 without one; spec 150 B9, "-" from a hub that
-# @description sends none), its CLASS (rdb 0195, SPL-1817; "+urgent" /
+# @description sends none; "<p> blocks: <n>" on a land, rebase or takeover row
+# @description that n queued After: rows wait on, p their best priority it
+# @description inherits, never 1, SPL-8996), its CLASS (rdb 0195, SPL-1817; "+urgent" /
 # @description "+bypass" when flagged, "+blocker" when its brief says
 # @description `Blocker: <why>`, SPL-7709), the ask, the sender, its age, how long
 # @description it has been in line, the placement and the summary; then one
@@ -69,7 +71,8 @@ do_spl_spawn_queue() {
     def dur: if . == null then "-" elif . < 3600 then "\(. / 60 | floor)m" elif . < 172800 then "\(. / 3600 | floor)h" else "\(. / 86400 | floor)d" end;
     (["POS", "PRIO", "CLASS", "ASK", "FROM", "AGE", "IN LINE", "PLACEMENT", "TOPIC", "SUMMARY"] | @tsv),
     (.[] | [ (if .state == "acked" then "placing" else "\(.position)/\(.queue_len)" end),
-             (.priority // null | if type == "number" and . >= 1 and . <= 5 then tostring else "-" end),
+             ((.priority // null | if type == "number" and . >= 1 and . <= 5 then tostring else "-" end)
+              + (if (.blocks // 0) > 0 then " blocks: \(.blocks)" else "" end)),
              ((.class // "" | if . == "" then "?" else . end) + (if (.flag // "") != "" then "+" + .flag else "" end)
               + (.ask_id as $i | if $k | index($i) then "+blocker" else "" end)), .ask_id[0:8], .from,
              (.age_s | dur), (.wait_s | dur), (.placement // "" | if . == "" then "-" else . end),

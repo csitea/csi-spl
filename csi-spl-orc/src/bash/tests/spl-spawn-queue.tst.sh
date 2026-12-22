@@ -35,6 +35,7 @@
 #      closes it and tells the sender
 #   7. the launcher's HOLD (exit 10) puts it back at position 1
 #   8. do_spl_spawn_queue lists POS, PRIO, sender and summary
+#      (SPL-8996: a row the hub says After: rows wait on shows "<p> blocks: <n>")
 #      (SPL-7709: a row whose brief says Blocker: shows <class>+blocker)
 #  SPL-4955: a row of an archived topic is declined, not placed (near the end)
 #  SPL-5671: the enqueue refuses an ask whose topic or ASK_DISCUSSION is
@@ -2508,6 +2509,13 @@ qpos() { grep -E "^[0-9]+/[0-9]+ +$2 +$3 +${1:0:8} " <<<"$out" | cut -d/ -f1; }
   pass "20. C405: the PRIO column shows 1 (a feature), 3 (no discussion) and 5, priority ahead of class" || fail "20. C405 PRIO column: $out"
 [[ "$(on pc do_spl_spawn_queue SPAWN_QUEUE_FORMAT=json HUB_PRIOS="{\"$D1\": 1}" 2>/dev/null | jq -r --arg a "$P1" '.queue[] | select(.ask_id == $a) | .priority')" == 1 ]] &&
   pass "20. C405: the json view carries priority" || fail "20. C405 json priority"
+# SPL-8996: the hub's blocks (queued After: rows waiting on a land, rebase or
+# takeover row) shows in its PRIO cell, "<p> blocks: <n>"; a row without it
+# shows the bare priority (RED CONTROL: the blocks suffix dropped).
+jq --arg b "$P3" 'map(if .ask_id == $b then .blocks = 2 else . end)' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+out="$(on pc do_spl_spawn_queue SPAWN_QUEUE_SHARE=0 HUB_PRIOS="{\"$D1\": 1, \"$D5\": 5}" 2>&1)"
+grep -qE "^[0-9]+/[0-9]+ +3 blocks: 2 +bug +${P3:0:8} " <<<"$out" && grep -qE "^[0-9]+/[0-9]+ +5 +bug +${P5:0:8} " <<<"$out" &&
+  pass "SPL-8996: do_spl_spawn_queue shows blocks: 2 on the row two After: rows wait on, nothing on another" || fail "SPL-8996 blocks: $out"
 for id in "$P1" "$P3" "$P5"; do HUB_DIR="$T/hub" "$T/bin/hub" ask dead --fleet main --id "$id" --by c-001@box-desk --reason c405 >/dev/null; done
 
 # 21. spec 150 row B10b: ASK_DISCUSSION at enqueue, the ask already on the hub ----------

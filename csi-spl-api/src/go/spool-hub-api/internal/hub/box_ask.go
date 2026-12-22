@@ -102,6 +102,7 @@ type AskRow struct {
 	// the ask's own priority; its dragged rank (absent = none) and who dragged it
 	PrioritySource string `json:"priority_source,omitempty"`
 	PriorityBy     string `json:"priority_by,omitempty"`
+	Blocks         int    `json:"blocks,omitempty"` // queued rows waiting on this land / rebase / takeover row (SPL-8996)
 	QueueRank      int64  `json:"queue_rank,omitempty"`
 	RankBy         string `json:"rank_by,omitempty"`
 	// spec 153 3.22.8 (rdb 0323): why the placer passed it over on its last
@@ -201,7 +202,7 @@ func askRow(a store.FleetAsk) AskRow {
 		RaisedN: a.RaisedN, RaisedAt: askTime(a.RaisedAt), EscalatedAt: askTime(a.EscalatedAt),
 		EnqueuedAt: askTime(a.EnqueuedAt), Placement: a.Placement,
 		Class: a.Class, Flag: a.Flag, FlagMsg: a.FlagMsg, FlagBy: a.FlagBy, FlagAt: askTime(a.FlagAt), Priority: a.Priority,
-		PrioritySource: a.PrioritySource, PriorityBy: a.PriorityBy, QueueRank: a.QueueRank, RankBy: a.RankBy, HoldReason: a.HoldReason, Position: a.Position, QueueLen: a.QueueLen, WriterBox: a.WriterBox,
+		PrioritySource: a.PrioritySource, PriorityBy: a.PriorityBy, Blocks: a.Blocks, QueueRank: a.QueueRank, RankBy: a.RankBy, HoldReason: a.HoldReason, Position: a.Position, QueueLen: a.QueueLen, WriterBox: a.WriterBox,
 		LockUntil: askTime(a.LockUntil), LeaseS: a.LeaseS, Gen: a.Gen, DedupeKey: a.DedupeKey, IssueKey: a.IssueKey, BriefSHA: a.BriefSHA,
 		VendorAllow: a.VendorAllow, Needs: a.Needs, NotBy: a.NotBy,
 		CreatedAt: askTime(a.CreatedAt), UpdatedAt: askTime(a.UpdatedAt),

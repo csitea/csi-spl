@@ -44,6 +44,7 @@ type fleetQueueRowJSON struct {
 	Priority       int    `json:"priority"`
 	PrioritySource string `json:"priority_source"`
 	PriorityBy     string `json:"priority_by,omitempty"`
+	Blocks         int    `json:"blocks,omitempty"` // queued rows waiting on it (SPL-8996)
 	QueueRank      int64  `json:"queue_rank,omitempty"`
 	RankBy         string `json:"rank_by,omitempty"`
 	Class          string `json:"class"`
@@ -149,7 +150,7 @@ func fleetQueueRow(a store.FleetAsk, now time.Time) fleetQueueRowJSON {
 	}
 	vendor, _, _ := strings.Cut(a.Placement, ":")
 	row := fleetQueueRowJSON{AskID: a.AskID, State: state, Position: a.Position, QueueLen: a.QueueLen,
-		Priority: a.Priority, PrioritySource: a.PrioritySource, PriorityBy: a.PriorityBy, QueueRank: a.QueueRank, RankBy: a.RankBy,
+		Priority: a.Priority, PrioritySource: a.PrioritySource, PriorityBy: a.PriorityBy, Blocks: a.Blocks, QueueRank: a.QueueRank, RankBy: a.RankBy,
 		Class: a.Class, Flag: a.Flag, Summary: a.Summary, Discussion: a.Discussion, IssueKey: a.IssueKey,
 		Placement: a.Placement, Vendor: vendor, From: a.From, Topic: a.Topic, EnqueuedAt: askTime(a.EnqueuedAt),
 		HoldReason: a.HoldReason, Reason: a.Reason, Lane: fleetQueueLane(a)}

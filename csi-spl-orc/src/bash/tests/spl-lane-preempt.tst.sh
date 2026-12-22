@@ -373,7 +373,7 @@ got="$(band c3 "$(prow9 c3 3 bug 1)" "$(prow9 r4 4 feature 2 "$RSM")")"
 [[ "$got" == c3 ]] && pass "9c a priority 4 Resume-Lane: row never jumps a priority 3 head" || fail "9c tier: '$got'"
 got="$(band b4 "$(prow9 b4 4 bug 1)" "$(prow9 r4 4 feature 2 '{"_r":true,"_l":false}')")"
 [[ "$got" != r4 ]] && pass "9c a Resume-Lane: row this box cannot launch is not picked" || fail "9c _l: '$got'"
-# the barrier: a prio 4 resume waits behind a queued prio 3, a prio 5 review seat behind a queued prio 4 resume (Q13 = A)
+# the barrier: a prio 4 resume waits behind a queued prio 3, a prio 5 review seat no longer behind a queued prio 4 resume (SPL-9120 replaces Q13 = A for review rows)
 held9() {  # ALL-ROWS EXEMPT ROW -> true|false
   env PLACE_FUNC="$PLACE_FUNC" SPOOL_ROOT="$T/spool" bash -c 'source "$PLACE_FUNC"
     b="$(spl_spawn_place_barrier "$1" "$2")"; jq -r --argjson b "$b" "$(spl_spawn_place_held_jq) held(\$b)" <<<"$3"' _ "$1" "$2" "$3"
@@ -382,7 +382,9 @@ ALL="[$(prow9 c3 3 bug 1),$(prow9 r4 4 feature 2 "$RSM")]"
 [[ "$(held9 "$ALL" '[]' "$(prow9 r4 4 feature 2 "$RSM")")" == true ]] && pass "9c a priority 4 resume ask waits while a priority 3 ask is queued (Q9 = B)" || fail "9c barrier 3"
 [[ "$(held9 "$ALL" '["c3"]' "$(prow9 r4 4 feature 2 "$RSM")")" == false ]] && pass "9c ... and starts once that ask is past its grace (Q10 = C / Q12 = C exempt)" || fail "9c grace"
 ALL="[$(prow9 r4 4 feature 1 "$RSM"),$(prow9 v5 5 feature 2 '{"placement":"agy:s-v5-reviewer"}')]"
-[[ "$(held9 "$ALL" '[]' "$(prow9 v5 5 feature 2 '{"placement":"agy:s-v5-reviewer"}')")" == true ]] && pass "9c a priority 5 review seat waits behind a queued priority 4 Resume-Lane: ask (Q13 = A)" || fail "9c Q13"
+[[ "$(held9 "$ALL" '[]' "$(prow9 v5 5 feature 2 '{"placement":"agy:s-v5-reviewer"}')")" == false ]] && pass "9c a priority 5 review seat no longer waits behind a queued priority 4 Resume-Lane: ask (SPL-9120, owner msg 4209eb5f, replaces Q13 = A)" || fail "9c Q13"
+ALL="[$(prow9 r4 4 feature 1 "$RSM"),$(prow9 v5 5 feature 2 '{"placement":"agy:s-v5-feature"}')]"
+[[ "$(held9 "$ALL" '[]' "$(prow9 v5 5 feature 2 '{"placement":"agy:s-v5-feature"}')")" == true ]] && pass "9c CONTROL a priority 5 author row still waits behind a queued priority 4 Resume-Lane: ask (Q9 = B)" || fail "9c Q9 author"
 # the mark: a brief with a Resume-Lane: line is _r
 mkdir -p "$T/spool/dispatch/briefs"; printf 'Resume-Lane: c-123\n' >"$T/spool/dispatch/briefs/s-r1.md"; printf 'Issue: SPL-1\n' >"$T/spool/dispatch/briefs/s-n1.md"
 got="$(env SPOOL_ROOT="$T/spool" SPOOL_ASKS_DIR="$T/asks" ASKS_BOX=boxa PROJ_PATH="$PROJ_ROOT" PLACE_FUNC="$PLACE_FUNC" bash -c 'do_log() { :; }

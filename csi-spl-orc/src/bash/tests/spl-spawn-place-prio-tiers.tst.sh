@@ -10,9 +10,10 @@
 #   2. spl_spawn_place_barrier_line: a priority 4 row waits behind a priority
 #      2 ask a pin hold keeps out of the line; one INFO line names the
 #      waiting ask, the blocker and its .place.wait reason
-#   3. Q13 = A: a logged priority 5 review seat waits behind a held priority
-#      4 ask (zero priority 1..3 queued); spl_spawn_place_seat_take finds no
-#      seat to pass the CPU overflow hold
+#   3. Q13 = A, replaced for review rows by SPL-9120 (owner poll cb971404 =
+#      B): a logged priority 5 review seat stays in the line behind a held
+#      priority 4 ask; behind a queued priority 1 ask it waits and
+#      spl_spawn_place_seat_take finds no seat to pass the CPU overflow hold
 #   4. tiers 4 and 5: with only 4 and 5 queued, a logged priority 4 seat is
 #      picked first; the bands pick only among priority 4 rows (an under-band
 #      priority 5 bug does not jump them)
@@ -47,6 +48,7 @@ trap 'rm -rf "$T"' EXIT
 export SPOOL_TEST=1
 GO=994f2257-8ad1-4010-88c8-4f0a16230937
 SEAT5=55000000-0000-4000-8000-000000000005
+A1P=11110000-0000-4000-8000-000000000001
 SEAT4=44000000-0000-4000-8000-000000000004
 SEAT3=33000000-0000-4000-8000-000000000003
 mkdir -p "$T/asks" "$T/spool"
@@ -100,12 +102,18 @@ run spl_spawn_place_barrier_line "$(q "$(row $A4 4)" "$(row c 5)")" 4 "$(q "$(ro
 [[ "$(ids)" == "$A4" ]] && pass "2 queued 4 and 5: the 4 stays, the 5 waits" || fail "2 4/5: $(ids)"
 : >"$T/asks/.place.wait"
 
-# 3. Q13 = A: a priority 5 seat behind a held priority 4 ask
+# 3. Q13 = A, replaced for review rows by SPL-9120 (owner poll cb971404 = B,
+#    msg 4209eb5f): a priority 5 seat stays in the line behind a held
+#    priority 4 ask; behind a queued priority 1 ask it still waits
 all="$(q "$(row $A4 4)" "$(row $SEAT5 5 bug agy:s5-reviewer)")"
 run spl_spawn_place_barrier_line "$(q "$(row $SEAT5 5 bug agy:s5-reviewer)")" 4 "$all"
+[[ "$(ids)" == "$SEAT5" ]] && ! grep -q "ask 55000000 (priority 5) waits" "$T/err" &&
+  pass "3 a logged priority 5 review seat stays in the line behind a held priority 4 ask (SPL-9120)" || fail "3 seat 5: $(ids) | $(cat "$T/err")"
+all="$(q "$(row $A1P 1)" "$(row $SEAT5 5 bug agy:s5-reviewer)")"
+run spl_spawn_place_barrier_line "$(q "$(row $SEAT5 5 bug agy:s5-reviewer)")" 1 "$all"
 line="$(cat "$T/out")"
-[[ "$(ids)" == "" ]] && grep -q "ask 55000000 (priority 5) waits: a priority 1..4 ask is queued" "$T/err" &&
-  pass "3 a logged priority 5 review seat waits behind a held priority 4 ask (Q13 = A)" || fail "3 seat 5: $(ids) | $(cat "$T/err")"
+[[ "$(ids)" == "" ]] && grep -q "ask 55000000 (priority 5) waits: .*priority 3..5 wait behind priority 1" "$T/err" &&
+  pass "3 a logged priority 5 review seat waits behind a queued priority 1 ask" || fail "3 seat 5 p1: $(ids) | $(cat "$T/err")"
 run spl_spawn_place_seat_take c-001@sat "$line" "the fleet load target says hold: past the overflow mark"
 [[ ! -s "$T/out" ]] && ! grep -q "review seat past" "$T/err" && pass "3 no review seat passes the overflow hold while the barrier holds it" || fail "3 seat take: $(cat "$T/out" "$T/err")"
 
@@ -142,7 +150,9 @@ tick "$(q "$(row $A2 2)" "$(row $A4 4)")" "$A2"
 tick "$(q "$(row p3 3)" "$(row $A4 4)")" "" "p3"
 [[ "$(took)" == p3 ]] && pass "5 tick: a launcher HOLD on the priority 3 head never falls through to the priority 4 row" || fail "5 hold 10: took '$(took)' | $(tail -c 400 "$T/err")"
 tick "$(q "$(row $A4 4)" "$(row $SEAT5 5 bug agy:s5-reviewer)")" "$A4"
-[[ -z "$(took)" ]] && pass "5 tick: a held priority 4 ask keeps the priority 5 review seat out (Q13 = A)" || fail "5 seat 5: took '$(took)' | $(tail -c 400 "$T/err")"
+[[ "$(took)" == "$SEAT5" ]] && pass "5 tick: a held priority 4 ask no longer keeps the priority 5 review seat out (SPL-9120)" || fail "5 seat 5: took '$(took)' | $(tail -c 400 "$T/err")"
+tick "$(q "$(row $A1P 1)" "$(row $SEAT5 5 bug agy:s5-reviewer)")" "$A1P"
+[[ -z "$(took)" ]] && pass "5 tick: a held priority 1 ask keeps the priority 5 review seat out" || fail "5 seat 5 p1: took '$(took)' | $(tail -c 400 "$T/err")"
 tick "$(q "$(row $A4 4)" "$(row c5 5)")"
 [[ "$(took)" == "$A4" ]] && pass "5 CONTROL tick: only 4 and 5 queued -> the priority 4 row is placed" || fail "5 control: took '$(took)' | $(tail -c 400 "$T/err")"
 : >"$T/asks/.place.wait"
@@ -158,8 +168,10 @@ alarm() {
     spl_spawn_q_send() { echo "$5" >>"$T/sent"; }; spl_asks_alert_post() { echo post >>"$T/sent"; }
     spl_spawn_place_seat_alarm c-001@sat "$(cat "$T/a.json")"'
 }
+alarm 1 1
+[[ ! -s "$T/sent" ]] && pass "6 no review-seat alarm for a priority 5 seat waiting only on a priority 1 barrier (B15b)" || fail "6 alarm fired: $(head -c 300 "$T/sent")"
 alarm 4
-[[ ! -s "$T/sent" ]] && pass "6 no review-seat alarm for a priority 5 seat waiting only on the barrier (B15b)" || fail "6 alarm fired: $(head -c 300 "$T/sent")"
+grep -q "review seat(s) held" "$T/sent" 2>/dev/null && pass "6 barrier 4 no longer holds a priority 5 seat: its alarm fires (SPL-9120)" || fail "6 bar 4: $(cat "$T/sent" 2>/dev/null) | $(tail -c 300 "$T/err")"
 alarm 5
 grep -q "review seat(s) held" "$T/sent" 2>/dev/null && pass "6 CONTROL: barrier 5 -> the seat's alarm fires as before" || fail "6 control: $(cat "$T/sent" 2>/dev/null) | $(tail -c 300 "$T/err")"
 alarm 1 1 "$SEAT3" 3

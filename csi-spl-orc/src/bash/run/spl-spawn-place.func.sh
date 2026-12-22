@@ -651,10 +651,16 @@ spl_spawn_place_prio_jq() { printf '%s' 'def eprio: if (.class // "") == "ci" th
 # barrier line, the review-seat alarm and the grace notice.
 # A priority 1 row's prerequisite (SPAWN_PLACE_P1_EXEMPT, the tick's
 # spl_spawn_q_p1_r, SPL-8310) is never held: it starts before that row.
+# A review seat, takeover or LAND row (revrow, spl_spawn_place_review_row_jq)
+# of priority 4 or 5 is not held while $b is 2..5 (SPL-9120; owner HUM-10,
+# t1 26fb2390, poll cb971404 = B, msg 4209eb5f: "the placer takes a review,
+# takeover or land row of any priority 2..5 before any author row of 2..5";
+# it replaces Q13 = A for those rows); while $b is 1 it waits like any row.
 spl_spawn_place_held_jq() {
   spl_spawn_place_prio_jq
+  spl_spawn_place_review_row_jq
   # shellcheck disable=SC2086 # one ask id per word
-  printf ' def p1pre: %s; def held($b): eprio as $p | (.ask_id as $i | p1pre | index($i) | not) and (($p > 3 and $p > $b) or ($p == 3 and $b == 1));' \
+  printf ' def p1pre: %s; def held($b): eprio as $p | (.ask_id as $i | p1pre | index($i) | not) and (($p > 3 and $p > $b and ($b == 1 or (revrow | not))) or ($p == 3 and $b == 1));' \
     "$(spl_spawn_place_json_ids ${SPAWN_PLACE_P1_EXEMPT:-})"
 }
 
@@ -679,7 +685,8 @@ spl_spawn_place_barrier() {  # ALL [EXEMPT]
 # BAR; priority 3 too while BAR is 1: owner HUM-10 2026-12-17, relayed by
 # c-001 f8f86835, "You should not even start lanes with prio-03 and
 # prio-04 and prio-05 if YOU DO HAVE LANES which are queueing with prio-01"),
-# feature, bypass and review seat alike, so neither the band pick, a review seat (spl_spawn_place_seat, its
+# feature, bypass and review seat alike (a review seat, takeover or LAND row
+# only while BAR is 1, SPL-9120: see held($b)), so neither the band pick, a review seat (spl_spawn_place_seat, its
 # overflow pass spl_spawn_place_seat_take: Q11 = B, Q13 = A) nor a launcher
 # HOLD's fall-through (spl_spawn_place_take_next) reaches them. When it holds
 # a row: one INFO line naming them, the tier they wait on and the queued asks
@@ -973,8 +980,9 @@ spl_spawn_place_dispatch() {
 # (a rank_by, spec 153 3.22.8), a blocker (its brief's `Blocker: <why>`,
 # _k, SPL-7709: "it gets prioritized") next, a review seat on the owner's
 # review-seat GO next, a LAND row (spl_spawn_place_lander, SPL-8653) next,
-# a review seat, takeover or land row of HEAD's priority without a GO
-# (spl_spawn_place_review_row_pick, SPL-8926) next,
+# a review seat, takeover or land row without a GO, of any priority 2..5
+# when HEAD is 2..5 (spl_spawn_place_review_row_pick, SPL-8926; SPL-9120,
+# owner msg 4209eb5f) next,
 # or HEAD when the share cannot be read (the hub's order holds). The hub
 # orders by priority first, so a ci row on an unset discussion sits behind
 # every priority 1 or 2 row. The share goes to jq as a file, never argv: its
@@ -1019,7 +1027,7 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
   fi
   pick="$(spl_spawn_place_review_row_pick "$1" "$2")"
   if [[ -n "$pick" ]]; then
-    do_log "INFO review-row pick: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "") \(.placement), priority \(.priority // 3), queue position \(.position))"' <<<"$pick") is a review seat, takeover or land row: ahead of the other rows of its priority (SPL-8926, owner msg 67117faf)" >&2
+    do_log "INFO review-row pick: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "") \(.placement), priority \(.priority // 3), queue position \(.position))"' <<<"$pick") is a review seat, takeover or land row: ahead of every author row of priority 2..5 (SPL-8926, owner msg 67117faf; SPL-9120, owner msg 4209eb5f)" >&2
     printf '%s' "$pick"; return 0
   fi
   pick="$(spl_spawn_place_resume_pick "$1" "$2")"
@@ -1084,8 +1092,16 @@ spl_spawn_place_review_row_jq() {
 }
 
 # 3b. REVIEW ROWS FIRST (SPL-8926): the first queued launchable row of ROWS
-# by position at HEAD's effective priority that is a review seat, a takeover
-# or a LAND row (spl_spawn_place_review_row_jq), nothing when none. It needs
+# that is a review seat, a takeover or a LAND row
+# (spl_spawn_place_review_row_jq), by effective priority first, then by
+# position, nothing when none. When HEAD's effective priority is 2..5 it takes
+# such a row of ANY effective priority 2..5, not only HEAD's (SPL-9120; owner
+# HUM-10, t1 26fb2390, poll cb971404 = B, msg 4209eb5f: "the placer takes a
+# review, takeover or land row of any priority 2..5 before any author row of
+# 2..5"; before, a P3 R7 seat waited behind every P2 author row). Priority 1
+# and ci do not change: the P1 head pick and the ci pick run before it, and a
+# P1 or ci HEAD keeps only its own priority. The holds (load, quota, After:,
+# cross-vendor, PRIO-01) still apply: a row they keep out is not in ROWS. It needs
 # no review-seat GO: in the 17:2xZ queue of 2026-12-21 (all priority 3) the
 # R7 seats (-r7, -tests-r7), the takeovers (-takeover-rN) and the lands
 # (-land-<sha8>) sat behind six new bug author rows. The band calls it after
@@ -1101,7 +1117,9 @@ spl_spawn_place_review_row_pick() {  # HEAD ROWS
       spl_spawn_place_seat_slug "$(jq -r '.placement // ""' <<<"$r")" || continue
     printf '%s' "$r"; return 0
   done < <(jq -c --argjson hp "$(jq "$(spl_spawn_place_prio_jq) eprio" <<<"$1")" "$(spl_spawn_place_prio_jq) $(spl_spawn_place_review_row_jq)"'
-    [.[] | select(.state == "queued" and ._l != false and eprio == $hp and revrow)] | sort_by(.position) | .[]' <<<"$2")
+    [.[] | select(.state == "queued" and ._l != false and revrow)
+     | select(if $hp >= 2 and $hp <= 5 then (eprio >= 2 and eprio <= 5) else eprio == $hp end)]
+    | sort_by(eprio, .position) | .[]' <<<"$2")
   return 0
 }
 

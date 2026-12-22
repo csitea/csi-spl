@@ -8,9 +8,13 @@
 #          waited behind new bug author rows of the same priority.
 #   1. spl_spawn_place_band, a priority 3 plain bug head: a -r7, a -tests-r7,
 #      a -takeover-r2 and a -land-<sha8> row behind it -> that row is picked
+#   5. SPL-9120 (owner poll cb971404 = B, msg 4209eb5f): a review seat,
+#      takeover or land row of ANY priority 2..5 before every author row of
+#      2..5, by priority then position; P1 and ci still first; the barrier
+#      does not hold a P4/P5 review row behind a P2/P3 row, does behind P1
 #   2. several review rows -> the first by queue position
 #   3. CONTROL: a priority 1 row and a ci row still come first; a priority 4
-#      -r7 row never jumps a priority 3 head; near slugs (-r7x, -takeover-redo,
+#      -r7 row goes ahead of a priority 3 author head (SPL-9120); near slugs (-r7x, -takeover-redo,
 #      -land-notes, -panel-seat-no-ui-swap) are no review rows; a row the
 #      placer cannot launch (_l false) is skipped
 #   4. spl_spawn_place_review_row_jq is the one slug rule: the lander uses it
@@ -78,11 +82,41 @@ band "$(q "$B" "$(row R 3 bug grok:c003-spl8868-r7)" "$(row P1 1)")"
 band "$(q "$B" "$(row R 3 bug grok:c003-spl8868-r7)" "$(row C1 3 ci)")"
 [[ "$(picked)" == C1 ]] && pass "3 CONTROL a ci row still comes first" || fail "3 ci: $(cat "$T/out")"
 band "$(q "$B" "$(row R 4 bug grok:c003-spl8868-r7)")"
-[[ "$(picked)" == b1 ]] && pass "3 CONTROL a priority 4 -r7 row never jumps a priority 3 head" || fail "3 prio: $(cat "$T/out")"
+[[ "$(picked)" == R ]] && pass "3 a priority 4 -r7 row goes ahead of a priority 3 author head (SPL-9120)" || fail "3 prio: $(cat "$T/out")"
 band "$(q "$B" "$(row n1 3 bug claude:c003-r7x)" "$(row n2 3 bug claude:c003-takeover-redo)" "$(row n3 3 bug claude:c003-land-notes)" "$(row n4 3 bug claude:c003-panel-seat-no-ui-swap)")"
 [[ "$(picked)" == b1 ]] && ! grep -q "review-row pick\|lander pick" "$T/err" && pass "3 CONTROL near slugs are no review rows" || fail "3 near: $(cat "$T/out") | $(tail -c 300 "$T/err")"
 band "$(q "$B" "$(row R 3 bug grok:c003-a-r7 | jq -c '._l = false')" "$(row R2 3 bug grok:c003-b-tests-r7)")"
 [[ "$(picked)" == R2 ]] && pass "3 a review row the placer cannot launch is skipped" || fail "3 _l: $(cat "$T/out")"
+
+# 5. SPL-9120 (owner HUM-10, poll cb971404 = B, msg 4209eb5f): a review seat,
+#    takeover or land row of ANY priority 2..5 goes before every author row
+#    of priority 2..5; priority 1 and ci do not change
+H2="$(row a2 2)"
+band "$(q "$H2" "$(row a2b 2)" "$(row R3 3 bug grok:c003-spl8205-reviewer)" "$(row T4 4 bug claude:c003-x-takeover-r2)")"
+[[ "$(picked)" == R3 ]] && grep -q "INFO review-row pick: ask R3" "$T/err" && pass "5a P2 author head, a P3 -reviewer and a P4 -takeover-r2 row -> the P3 review row" || fail "5a: $(cat "$T/out") | $(tail -c 300 "$T/err")"
+band "$(q "$H2" "$(row L5 5 bug claude:c003-spl8640-land-fe236be4)")"
+[[ "$(picked)" == L5 ]] && pass "5b a P5 -land-<sha8> row beats a P2 author row" || fail "5b: $(cat "$T/out") | $(tail -c 300 "$T/err")"
+band "$(q "$(row p1 1)" "$(row R3 3 bug grok:c003-spl8205-reviewer)")"
+[[ "$(picked)" == p1 ]] && pass "5c CONTROL a P1 author row still wins over a P3 review row" || fail "5c: $(cat "$T/out")"
+band "$(q "$H2" "$(row R3 3 bug grok:c003-spl8205-reviewer)" "$(row C3 3 ci)")"
+[[ "$(picked)" == C3 ]] && pass "5d CONTROL a ci row still wins over a P3 review row" || fail "5d: $(cat "$T/out")"
+band "$(q "$H2" "$(row T4 4 bug claude:c003-x-takeover-r2)" "$(row R3 3 bug agy:c003-y-r7)")"
+[[ "$(picked)" == R3 ]] && pass "5e two review rows P4 (first by position) and P3 -> the P3 one" || fail "5e: $(cat "$T/out")"
+band "$(q "$H2" "$(row R3 3 bug agy:c003-y-r7 | jq -c '._l = false')" "$(row a3 3)")"
+[[ "$(picked)" == a2 ]] && pass "5f CONTROL no launchable review row: the P2 head stays" || fail "5f: $(cat "$T/out")"
+# the barrier (held($b)): a P4/P5 review row is not held behind a P2 or P3
+# author row; behind a queued P1 row it is; a P4 author row still is
+held() {  # ALL ROW -> true|false
+  env PLACE_FUNC="$PLACE_FUNC" SPOOL_ROOT="$T/spool" bash -c 'source "$PLACE_FUNC"
+    b="$(spl_spawn_place_barrier "$1")"; jq -r --argjson b "$b" "$(spl_spawn_place_held_jq) held(\$b)" <<<"$2"' _ "$1" "$2"
+}
+R4="$(row R4 4 bug grok:c003-spl8259-delta-r7)"; L5="$(row L5 5 bug claude:c003-x-land-fe236be4)"; A4="$(row a4 4)"
+[[ "$(held "$(q "$H2" "$R4")" "$R4")" == false ]] && pass "5g a P4 -r7 row is not held behind a queued P2 author row" || fail "5g barrier r7"
+[[ "$(held "$(q "$(row a3 3)" "$L5")" "$L5")" == false ]] && pass "5g a P5 land row is not held behind a queued P3 author row" || fail "5g barrier land"
+[[ "$(held "$(q "$H2" "$A4")" "$A4")" == true ]] && pass "5g CONTROL a P4 author row is still held behind a P2 row" || fail "5g author 4"
+[[ "$(held "$(q "$(row p1 1)" "$R4")" "$R4")" == true ]] && pass "5g CONTROL a P4 -r7 row is held behind a queued P1 row" || fail "5g p1 r7"
+R3="$(row R3 3 bug grok:c003-a-reviewer)"
+[[ "$(held "$(q "$(row p1 1)" "$R3")" "$R3")" == true ]] && pass "5g CONTROL a P3 review row is held behind a queued P1 row" || fail "5g p1 r3"
 
 # 4. the one slug rule
 n="$(grep -c 'test("-land(' "$PLACE_FUNC")"

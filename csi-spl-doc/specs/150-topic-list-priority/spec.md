@@ -1156,6 +1156,13 @@ stuck `After:` prerequisite:
   `effective_barrier_prio <= 3`, no priority 4 or 5 review seat may launch —
   neither via `spl_spawn_place_band:465-469` nor via
   `spl_spawn_place_seat_take:295,552-560` past CPU overflow.
+- **Replaced for review rows by SPL-9120** (owner HUM-10, t1 26fb2390, poll
+  `cb971404` = B, msg `4209eb5f`: "the placer takes a review, takeover or land
+  row of any priority 2..5 before any author row of 2..5"): a priority 4 or 5
+  review seat, takeover or LAND row is no longer held while the lowest queued
+  priority is 2..5; it still waits behind a queued priority 1 or ci row. The
+  Q11 = B bullet above and the Q13 = A bullet below hold for author rows
+  only. Home: spec 157 section 4.5.
 - **Priority 5 review seats wait behind queued priority 4 asks too (Q13 = A, msg `877622f3`)**:
   confirmed explicitly by the owner ("Yes, it waits behind priority 4 too";
   replaces v2.0's derived reading): when no priority 1–3 ask is queued, a

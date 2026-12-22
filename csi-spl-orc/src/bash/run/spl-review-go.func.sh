@@ -157,6 +157,12 @@
 # @description rc 8). No such note yet: the message waits, nothing logged, and
 # @description is checked again each run until it is REVIEW_GO_VERIFY_WAIT
 # @description minutes old (its ts), then held as before.
+# @description When [3] came from B's note and the author is on a third box C
+# @description with no brief here (retired, SPL-8969), [7] first reads the
+# @description reviewer's placed brief here (dispatch/briefs/<its placement
+# @description slug>.md, its row naming that author and box): the file its
+# @description `Author brief:` line names counts only when its sha256 is the
+# @description note's author-brief=; else [7] waits for C's note as above.
 # @description REVIEW_GO_REMOTE_VERIFY=0 reads no note (the holds as before).
 # @description A docs-only land request (rounds-rulebook 2.7.3, SPL-6924;
 # @description owner HUM-10, t1 d14b7820, poll c31f5a38 "A - Yes") is a line
@@ -1253,9 +1259,7 @@ _spl_review_go_abrief() {
   local b="$SPOOL_ROOT/$1/lifetime/brief.md" here p c
   here="$(_spl_review_go_here)"
   [[ ( -z "$3" || "$3" == "$here" ) && -s "$b" ]] && { echo "$b"; return 0; }
-  p="$(sed -nE "s/.*Author('s)? brief:[[:space:]]*\`?([^[:space:];,\`]+\.md).*/\2/p" "$2" 2>/dev/null)"
-  p="${p%%$'\n'*}"
-  if [[ "$p" == "$SPOOL_ROOT/dispatch/briefs/${p##*/}" && "${p##*/}" =~ ^[A-Za-z0-9._-]+\.md$ && -s "$p" ]]; then echo "$p"; return 0; fi
+  _spl_review_go_abrief_line "$2" && return 0
   c="$(_spl_review_go_lane_briefs "$1" "${3:-$here}" one)" || { [[ $? == 2 ]] && { echo "$c"; return 2; }; }
   while IFS= read -r p; do
     [[ -n "$p" ]] && _spl_review_go_tied "$p" "$4" "$5" && { echo "$p"; return 0; }
@@ -1263,6 +1267,43 @@ _spl_review_go_abrief() {
   [[ -n "$3" && "$3" != "$here" ]] || return 1
   p="$(_spl_review_go_lane_briefs "$1" "$3" own "$2")" && [[ -n "$p" ]] && { echo "$p"; return 0; }
   return 1
+}
+
+# _spl_review_go_abrief_line <reviewer brief>: the dispatch/briefs/<slug>.md
+# its first `Author brief:` (or `Author's brief:`) line names, backticked or
+# not, when that file is here; rc 1 else.
+_spl_review_go_abrief_line() {
+  local p
+  p="$(sed -nE "s/.*Author('s)? brief:[[:space:]]*\`?([^[:space:];,\`]+\.md).*/\2/p" "$1" 2>/dev/null)"
+  p="${p%%$'\n'*}"
+  [[ "$p" == "$SPOOL_ROOT/dispatch/briefs/${p##*/}" && "${p##*/}" =~ ^[A-Za-z0-9._-]+\.md$ && -s "$p" ]] || return 1
+  echo "$p"
+}
+
+# _spl_review_go_xbox_abrief <author> <author box> <reviewer> <its box> <sha>
+# <task> <hash>: a reviewer of another box whose role seat 1 sent the
+# review-verified note (check [3] by _spl_review_go_xbox, so no reviewer
+# brief was read) and an author on a third box with no brief here (retired,
+# SPL-8969): the author brief the reviewer's placed brief on this box names
+# on its `Author brief:` line. That brief is dispatch/briefs/<slug>.md of the
+# reviewer's placement slug (_spl_review_go_slug), its row names <author> on
+# <author box> for the sha or task, and the named file's sha256 is the note's
+# author-brief= <hash>. Anything else (no hash, no brief, another author, no
+# line, a mismatch): rc 1, and check [7] waits for the author box's note.
+_spl_review_go_xbox_abrief() {
+  local slug rb a ab p
+  [[ "$7" =~ ^[0-9a-f]{64}$ ]] || return 1
+  slug="$(_spl_review_go_slug "$3" "" "$4" "$1" "$5" "$6")"
+  [[ "$slug" != - ]] || return 1
+  rb="$(_spl_review_go_slug_brief "$slug")"
+  [[ -s "$rb" ]] || rb="$(_spl_review_go_slug_brief "$(_spl_review_go_bare "$slug")")"
+  [[ -s "$rb" ]] || return 1
+  IFS=$'\t' read -r a ab _ < <(_spl_review_go_row "$rb" "$5" "$6")
+  [[ "$a" == "$1" && "$ab" == "$2" ]] || return 1
+  p="$(_spl_review_go_abrief_line "$rb")" || return 1
+  [[ "$(sha256sum "$p" | cut -d' ' -f1)" == "$7" ]] || return 1
+  do_log "INFO the author brief of $1@$2 is $p, named by the reviewer brief $rb, sha256 = the review-verified note's author-brief=" >&2
+  echo "$p"
 }
 
 # _spl_review_go_tied <brief> <review branch> <sha>: 0 when the brief is the
@@ -1907,7 +1948,7 @@ _spl_review_go_vseats() {
 # `msg`: do_log writes the global msg, which a local msg here would take (b27-01).
 _spl_review_go_one() {
   local holder="$1" mid="$2" task="$3" line="$4" log="$5" dry="$6" from="${7:-}" mts="${8:--}" rx why rc here mbox
-  local rid rbox rven verdict sha author="" abox="" branch="" rtask="" brief="" abrief where="" fails
+  local rid rbox rven verdict sha author="" abox="" branch="" rtask="" brief="" abrief where="" fails xh=""
   [[ "$line" == "docs-only: "* ]] && { _spl_review_go_docs "$@"; return; }
   [[ "$line" == "revert: "* ]] && { _spl_review_go_revert "$@"; return; }
   set -- "${@:1:6}"
@@ -1925,7 +1966,7 @@ _spl_review_go_one() {
     { _spl_review_go_hold "$@" 13 "PASS from $rid@$rbox for ${sha:0:12} names open blocking finding(s) in read: ($why), not marked closed or folded"; return 13; }
   _spl_review_go_placed "$rid" "$mbox" "$sha" "$task" "$here" || {
     _spl_review_go_xbox 3 "$mbox" "$why" "$@" || return $?
-    author="${VN_AUTHOR%@*}" abox="${VN_AUTHOR#*@}" branch="$VN_BRANCH" rtask="" brief=""
+    author="${VN_AUTHOR%@*}" abox="${VN_AUTHOR#*@}" branch="$VN_BRANCH" rtask="" brief="" xh="$VN_HASH"
   }
   _spl_review_go_seen_pass "$author" "$sha" "$log" && ! _spl_review_go_own_fail "$log" "$sha" "$rid@$rbox" && { _spl_review_go_dedup "$mid" "$log" "$dry" "$author" "$sha"; return 11; }
   [[ "${author%%-*}" != "${rid%%-*}" ]] || { _spl_review_go_hold "$@" 2 "reviewer $rid ($rven) shares the vendor of author $author"; return 2; }
@@ -1937,8 +1978,8 @@ _spl_review_go_one() {
   if (( rc != 0 )); then
     why="author $author has no brief on this box $here (author box ${abox:-not named}), and the $abrief: not verified"
     (( rc == 2 )) || why="author $author has no brief on this box $here (author box ${abox:-not named}; not $SPOOL_ROOT/$author/lifetime/brief.md, an Author brief: or Author's brief: line in ${brief:-the review-verified note} or the lane map): not verified"
-    _spl_review_go_xbox 7 "$abox" "$why" "$@" || return $?
-    abrief="$VN_FILE"
+    abrief="$(_spl_review_go_xbox_abrief "$author" "$abox" "$rid" "$mbox" "$sha" "$task" "$xh")" ||
+      { _spl_review_go_xbox 7 "$abox" "$why" "$@" || return $?; abrief="$VN_FILE"; }
   fi
   why="$(_spl_review_go_owner_go "$abrief" "$holder")" ||
     { _spl_review_go_hold "$@" 4 "task touches owner-go scope: $why"; return 4; }

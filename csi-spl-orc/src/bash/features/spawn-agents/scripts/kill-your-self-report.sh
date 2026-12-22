@@ -13,8 +13,11 @@
 #
 # --result prints ONLY the final report body, at most RESULT_MAX (800) chars:
 # the one-line outcome, the numbers, the sha(s) and the path to the full
-# detail. With no --sha it names the lane's own commits, origin/<trunk>..HEAD
-# oldest first, else "none": a role seat on someone else's trunk commit named
+# detail. With no --sha it names the commits THIS SESSION made (SPL-8959:
+# origin/<trunk>..HEAD, committed at or after the pane process started, see
+# ksr_session_start), oldest first, else "none": c-002 named a 12-02 unlanded
+# commit its worktree sat on in every retire report; and a role seat on
+# someone else's trunk commit named
 # that commit as its own (c-002's d751a5070, SPL-5928). A lane whose commit
 # already landed (HEAD == origin/<trunk>) reads "none" too; it passes --sha. --detail copies a file (or stdin) to
 # ${REPORT_DIR:-$SPOOL_ROOT/reports}/<id>.md; --detail-path names a doc
@@ -429,15 +432,43 @@ if [ "$MODE" = reporter ]; then
   exit 0
 fi
 
+# The epoch this session started: KSR_SESSION_START, else the start of the
+# pane's process ($TMUX_PANE or the vendor's *_TMUX_PANE; a `su -` launch
+# drops TMUX_PANE). A rotation spawns the new session in a new window BEFORE
+# it retires the old one (spl-dispatch-rotate), so lifetime/prompt.txt's
+# mtime is the successor's start, never the retiring session's. Nothing on
+# stdout when neither resolves.
+ksr_session_start() {
+  local pane pid et
+  if [[ "${KSR_SESSION_START:-}" =~ ^[0-9]+$ ]]; then printf '%s\n' "$KSR_SESSION_START"; return 0; fi
+  pane="${TMUX_PANE:-${CLE_TMUX_PANE:-${GRK_TMUX_PANE:-${AGY_TMUX_PANE:-${QWN_TMUX_PANE:-${MISTRAL_TMUX_PANE:-}}}}}}"
+  [ -n "$pane" ] || return 1
+  spool_tmux_argv
+  pid="$("${SPOOL_TM[@]}" display-message -p -t "$pane" '#{pane_pid}' 2>/dev/null)"
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  et="$(ps -o etimes= -p "$pid" 2>/dev/null | tr -d ' ')"
+  [[ "$et" =~ ^[0-9]+$ ]] || return 1
+  printf '%s\n' "$(( $(date +%s) - et ))"
+}
+
+# The lane's own commits, origin/<trunk>..HEAD oldest first, kept only when
+# committed (committer date, which a rebase re-stamps) at or after the session
+# start: a role seat whose worktree sits on an old unlanded commit (c-002's
+# bad4d9d583, SPL-8959) named it in every retire report. No session start:
+# the whole range, as before.
+ksr_session_shas() {
+  local trunk start
+  trunk="$(git -C "$1" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/master)"
+  start="$(ksr_session_start)" || start=0
+  git -C "$1" log --reverse --format='%h %ct' "$trunk..HEAD" 2>/dev/null | awk -v s="${start:-0}" '$2 >= s { print $1 }'
+}
+
 # Practice 07 (agent-token-focus-plan): a short result, the detail in a file.
 if [ "$MODE" = result ]; then
   [ -n "$OUTCOME" ] || { echo "kill-your-self-report: --result needs --outcome" >&2; exit 2; }
   max="${RESULT_MAX:-800}"
-  if [ "${#SHAS[@]}" -eq 0 ]; then
-    trunk="$(git -C "$WORKDIR" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/master)"
-    mapfile -t SHAS < <(git -C "$WORKDIR" rev-list --reverse --abbrev-commit "$trunk..HEAD" 2>/dev/null)
-    [ "${#SHAS[@]}" -gt 0 ] || SHAS=(none)
-  fi
+  [ "${#SHAS[@]}" -gt 0 ] || mapfile -t SHAS < <(ksr_session_shas "$WORKDIR")
+  [ "${#SHAS[@]}" -gt 0 ] || SHAS=(none)
   out="${DETAIL_PATH:-${REPORT_DIR:-$SPOOL_ROOT/reports}/${ID:-unknown}.md}"
   if [ -z "$DETAIL_PATH" ]; then
     # Read first, write after: a failed read never truncates the report.

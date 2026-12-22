@@ -4,12 +4,14 @@
 #   detail goes to the report file, and text cut to fit is kept whole there.
 #   The report file is never empty (m-897's was 0 bytes, c-894 finding 3).
 #   With no --sha it names only the lane's own commits (origin/<trunk>..HEAD),
-#   never a trunk HEAD the seat did not make (c-002's d751a5070, SPL-5928).
+#   never a trunk HEAD the seat did not make (c-002's d751a5070, SPL-5928),
+#   and only those made since the session started (c-002's bad4d9d583, SPL-8959).
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
 R="$T_SCRIPTS/kill-your-self-report.sh"
 export REPORT_DIR="$T_TMP/reports" SPOOL_AGENT_ID=c-007
+unset TMUX_PANE CLE_TMUX_PANE GRK_TMUX_PANE AGY_TMUX_PANE QWN_TMUX_PANE MISTRAL_TMUX_PANE KSR_SESSION_START
 W="$T_TMP/wt" && git init -q "$W" && git -C "$W" -c user.name=FirstName\ LastName -c user.email=dev@example.com commit -q --allow-empty -m init
 
 out="$(bash "$R" --result --outcome "landed the fix" --numbers "n=3, 1563 -> 412 B" "$W")"; rc=$?
@@ -25,6 +27,33 @@ git -C "$C" -c user.name=FirstName\ LastName -c user.email=dev@example.com commi
 git -C "$C" -c user.name=FirstName\ LastName -c user.email=dev@example.com commit -q --allow-empty -m two
 own="$(git -C "$C" rev-list --reverse --abbrev-commit origin/HEAD..HEAD | tr '\n' ' ')"
 has "the lane's own commits are named, oldest first" "sha: ${own% }" "$(bash "$R" --result --outcome ok "$C")"
+
+# SPL-8959: c-002's worktree sat on bad4d9d583, an old commit ahead of trunk
+# the session never made; every retire report named it. Only commits made
+# since the session started count (KSR_SESSION_START, else the pane's
+# process start).
+O="$T_TMP/old" && git clone -q "$W" "$O" 2>/dev/null
+now="$(date +%s)"
+GIT_COMMITTER_DATE="@$(( now - 20 * 86400 )) +0000" git -C "$O" -c user.name=FirstName\ LastName -c user.email=dev@example.com commit -q --allow-empty -m stale
+stale="$(git -C "$O" rev-parse --short HEAD)"
+out="$(KSR_SESSION_START=$(( now - 60 )) bash "$R" --result --outcome ok "$O")"
+has "an old commit ahead of trunk, no session commit: sha none" "sha: none" "$out"
+hasnt "the old commit is not named" "$stale" "$out"
+git -C "$O" -c user.name=FirstName\ LastName -c user.email=dev@example.com commit -q --allow-empty -m mine
+mine="$(git -C "$O" rev-parse --short HEAD)"
+eq "a session commit is still named, the old one is not" "sha: $mine" \
+  "$(KSR_SESSION_START=$(( now - 60 )) bash "$R" --result --outcome ok "$O" | grep '^sha:')"
+has "no session start known: the whole range, as before" "sha: $stale $mine" "$(bash "$R" --result --outcome ok "$O")"
+
+# The session start from the pane (a `su -` launch keeps only CLE_TMUX_PANE):
+# the pane's process started after the old commit and before the new one.
+t_tmux
+pane="$(t_window c-007 'exec sleep 600')"
+git -C "$O" reset -q --hard "$stale"
+has "the pane started after the old commit: sha none" "sha: none" "$(CLE_TMUX_PANE="$pane" bash "$R" --result --outcome ok "$O")"
+GIT_COMMITTER_DATE="@$(( $(date +%s) + 5 )) +0000" git -C "$O" -c user.name=FirstName\ LastName -c user.email=dev@example.com commit -q --allow-empty -m mine2
+eq "a commit after the pane started is named" "sha: $(git -C "$O" rev-parse --short HEAD)" \
+  "$(CLE_TMUX_PANE="$pane" bash "$R" --result --outcome ok "$O" | grep '^sha:')"
 
 big="$(printf 'line %s of the long detail\n' $(seq 200))"
 out="$(printf '%s\n' "$big" | bash "$R" --result --outcome ok --sha a1 --sha b2 --detail - "$W")"

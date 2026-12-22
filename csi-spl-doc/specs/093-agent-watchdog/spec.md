@@ -474,6 +474,17 @@ The self-update now has its own dry switch, `WD_UPD_DRY`, independent of
   day of clean dry lines has passed on current code.
 - **Test**: `csi-spl-orc/src/bash/tests/wd-self-update.tst.sh`, case 8 and
   the `observe+update` units.
+- **The start is not lost to a probe** (SPL-8936): a peer tests a lock with
+  `flock -n` (the rollout's quorum every tick, `do_spl_wd_peers`), which holds
+  a free `run.<inst>.lock` for an instant. A loop starting in that instant
+  exited `already runs`; an acting peer restarted it, a dry one only logged
+  `would restart`, so it stayed dead until the next crontab starter run. A
+  starting loop now waits up to `WD_LOCK_WAIT` s (3) for its lock
+  (`do_spl_watchdog`), and the starter calls the instance running only when
+  the pid in `run.<inst>.pid` is alive, else it waits as long for the lock
+  first (`spl_wd_inst_runs`, `spl-wd-inst-start.func.sh`). A second loop of a
+  live instance still exits `already runs`, after that wait. Test:
+  `csi-spl-orc/src/bash/tests/wd-start-race.tst.sh`.
 
 ## 7. The hooks, and the inbox-inject hook
 

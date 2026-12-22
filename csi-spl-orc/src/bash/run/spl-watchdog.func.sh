@@ -55,6 +55,7 @@
 # @param WD_JUDGE_LOCK (optional) - 1 (default); 0 drops the judge lock (the tests' control only)
 # @param WD_TICKS (optional) - ticks to run, default 0 = forever (the loop); 1 = one proof tick
 # @param WD_TICK (optional) - seconds per tick, default 30
+# @param WD_LOCK_WAIT (optional) - seconds a starting loop waits for its run.<inst>.lock (a peer's probe holds it for an instant), default 3
 # @param DRY_RUN (optional) - 1 (default): no key, ring, note or takeover; 0: act
 # @param WD_SCRIPT_TIMEOUT (optional) - seconds per situation script, default 5
 # @param WD_START_GRACE (optional) - seconds after a session start or a box resume with no situation, default 180
@@ -123,7 +124,11 @@ do_spl_watchdog() {
   fi
   # an instance that self-updated (exec, 10.4.4) still holds its lock on fd 7
   [[ -n "${WD_UPD_EXEC:-}" ]] && flock -n 7 2>/dev/null || exec 7>>"$WD_DIR/run$WD_SFX.lock"
-  if ! flock -w "$(( WD_TICKS > 0 ? WD_TICK : 0 ))" 7; then
+  # SPL-8936: a forever loop waits WD_LOCK_WAIT s, not 0: a peer's probe
+  # (flock -n, spl_wd_peer_state) holds a free lock for an instant, and a
+  # loop that met it exited "already runs" and stayed dead under a dry peer.
+  # A live instance holds the lock for good, so a second loop still exits.
+  if ! flock -w "$(( WD_TICKS > 0 ? WD_TICK : WD_LOCK_WAIT ))" 7; then
     do_log "INFO watchdog${WD_INST:+ instance $WD_INST} already runs on this box ($WD_DIR/run$WD_SFX.lock)"
     return 0
   fi
@@ -169,10 +174,10 @@ spl_wd_init() {
   WD_CODE_SHA="$(spl_wd_code_sha "$SPL_WD_RUN_DIR")"
   WD_SHA="${WD_CODE_SHA:0:9}"
   WD_TICK_SEQ=0 WD_PROGRESS_SEQ=0
-  : "${WD_TICKS:=0}" "${WD_TICK:=30}" "${WD_SCRIPT_TIMEOUT:=5}" "${WD_START_GRACE:=180}"
+  : "${WD_TICKS:=0}" "${WD_TICK:=30}" "${WD_SCRIPT_TIMEOUT:=5}" "${WD_START_GRACE:=180}" "${WD_LOCK_WAIT:=3}"
   : "${WD_TAKEOVER_MAX:=2}" "${WD_JOBS:=8}" "${WD_JOB_WAIT:=120}" "${WD_LOOP_N:=5}" "${RESTART_MAX_PER_HOUR:=3}" "${WD_S1_TOOL_CAP:=900}" "${WD_TURN_ERR_WAIT:=$WD_JOB_WAIT}"
   local k
-  for k in WD_TICKS WD_TICK WD_SCRIPT_TIMEOUT WD_START_GRACE WD_TAKEOVER_MAX WD_JOBS WD_JOB_WAIT WD_LOOP_N RESTART_MAX_PER_HOUR WD_S1_TOOL_CAP WD_TURN_ERR_WAIT; do
+  for k in WD_TICKS WD_TICK WD_LOCK_WAIT WD_SCRIPT_TIMEOUT WD_START_GRACE WD_TAKEOVER_MAX WD_JOBS WD_JOB_WAIT WD_LOOP_N RESTART_MAX_PER_HOUR WD_S1_TOOL_CAP WD_TURN_ERR_WAIT; do
     [[ "${!k}" =~ ^[0-9]+$ ]] || { do_log "FATAL $k must be a whole number, got: '${!k}'"; return 1; }
   done
   k="${WD_START_WAIT:-120}"; [[ "$k" =~ ^[0-9]+$ ]] || k=120

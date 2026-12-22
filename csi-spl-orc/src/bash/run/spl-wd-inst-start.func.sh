@@ -17,6 +17,7 @@
 # @param WD_INST_DRY (optional) - DRY_RUN handed to the started loops, default 0 (they act); 1 = observe: no ring, poke, note or takeover, but the self-update still rolls out (spec 093 section 6.6)
 # @param WD_UPD_DRY (optional) - handed to the started loops, default 0: the self-update acts even under WD_INST_DRY=1; 1 makes it only say "would"
 # @param WD_INST_START_WAIT (optional) - seconds to wait for a started loop to hold its lock, default 5
+# @param WD_LOCK_WAIT (optional) - seconds the starter waits for a run.<inst>.lock held with no live pid in run.<inst>.pid (a peer's probe), default 3
 # @param WD_STATE_DIR (optional) - the watchdog dir, default <spool root>/dispatch/wd
 # @param WD_RUN (optional) - the ./run a loop is started with when there is no code/good (tests)
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
@@ -67,11 +68,27 @@ spl_wd_inst_start() {
   spl_rotate_conf || return 1
   dir="${WD_STATE_DIR:-$LEASE_DIR/wd}"
   mkdir -p "$dir" || { do_log "FATAL cannot create $dir"; return 1; }
+  type -P flock >/dev/null || { do_log "FATAL flock is required to start watchdog instance $inst"; return 1; }
   (
-    exec 8>>"$dir/run.$inst.start.lock"
+    exec 8>>"$dir/run.$inst.start.lock" || { do_log "FATAL cannot open $dir/run.$inst.start.lock"; exit 1; }
     flock -n 8 || { do_log "INFO watchdog instance $inst: another starter holds run.$inst.start.lock"; exit 0; }
     spl_wd_inst_start_locked "$inst" "$dir"
   )
+}
+
+# spl_wd_inst_runs INST DIR: run.<inst>.lock is held by a live instance.
+# Held while the pid in run.<inst>.pid is alive: it runs. Held with no live
+# pid: a peer's probe (flock -n) may hold it for an instant (SPL-8936), so
+# wait up to WD_LOCK_WAIT s (3) for it; still held then: it runs (a child of
+# a dead pid that kept the lock is the peers' dead-held case).
+spl_wd_inst_runs() {
+  local lk="$2/run.$1.lock" p w="${WD_LOCK_WAIT:-3}"
+  [[ "$w" =~ ^[0-9]+$ ]] || w=3
+  [[ -f "$lk" ]] || return 1
+  flock -n "$lk" true && return 1
+  p="$(cat "$2/run.$1.pid" 2>/dev/null || true)"
+  [[ "$p" =~ ^[0-9]+$ ]] && kill -0 "$p" 2>/dev/null && return 0
+  ! flock -w "$w" "$lk" true
 }
 
 # spl_wd_inst_start_locked INST DIR: the start itself, for a caller that
@@ -87,7 +104,7 @@ spl_wd_inst_start() {
 # start lock. 1 = no runner.
 spl_wd_inst_start_locked() {
   local inst="$1" dir="$2" run i old p
-  if [[ -f "$dir/run.$inst.lock" ]] && ! flock -n "$dir/run.$inst.lock" true; then
+  if spl_wd_inst_runs "$inst" "$dir"; then
     do_log "INFO watchdog instance $inst runs (pid $(cat "$dir/run.$inst.pid" 2>/dev/null || echo unknown))"
     return 0
   fi

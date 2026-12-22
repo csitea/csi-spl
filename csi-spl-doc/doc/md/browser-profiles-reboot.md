@@ -8,8 +8,28 @@ to quickly just login").
 
 The code: `csi-spl-orc/src/bash/features/mcp-bot/scripts/profiles-relaunch.sh`,
 run as `cd csi-spl-orc && ./run -a do_spl_browser_profiles_relaunch`; after a
-reboot by the box cron row `browser-profiles-boot`. The mcp-bot feature it
-belongs to: [mcp-bot README](../../../csi-spl-orc/src/bash/features/mcp-bot/README.md).
+reboot by the box cron row `browser-profiles-boot`. The one-shot switch of the
+existing profiles: `scripts/profiles-to-basic.sh`, run as
+`./run -a do_spl_browser_profiles_to_basic`. The mcp-bot feature they belong
+to: [mcp-bot README](../../../csi-spl-orc/src/bash/features/mcp-bot/README.md).
+
+## 0. The owner's choice: no keyring
+
+Every named profile runs with Chromium's built-in key
+(`--password-store=basic`), never the desktop login keyring. The owner's
+words (HUM-10, t1 a5cb0407, 2026-12-22):
+
+- msg ae09d7c9: "I do not like this whole keyring thingy - this Linux box is
+  mine - if somebody can hack the UI I am toast ANYWAY"
+- msg 600288e5: "I do not like the idea of constantly having to type
+  passwords, once I am in the ui desktop it MEANS I have authenticated"
+- msg e03945a6, poll 592e7bbb, answer A: "Yes: switch all of them now, I sign
+  in once more where asked"
+
+The trade-off is deliberate: the built-in key is the same on every Chromium,
+so anyone who can read the profile dir as the desktop user can read its
+cookies. The keyring adds nothing against someone already inside the owner's
+desktop session, which is the owner's point.
 
 ## 1. Why sign-ins were lost
 
@@ -22,7 +42,7 @@ Measured on the owner's desktop box after its reboot of 2026-12-22 17:02Z:
 | did the browsers come back | no: a browser started by hand on a CDP port is relaunched by nothing | the profile's seat found port 9355 empty after the reboot |
 | why was the relaunched profile signed out | the cookie key changed between starts, and Chromium deleted the cookies it could not unseal | the test below |
 
-Chromium seals each cookie with one of two keys:
+Chromium seals each cookie (and each saved password) with one of two keys:
 
 - **v11**, the desktop login keyring's key (`--password-store=gnome-libsecret`).
   Chromium picks it on its own when it starts inside the desktop session
@@ -42,40 +62,66 @@ cookie, headless, n=2 for the losing case, n=1 for the others):
 | basic | keyring | yes |
 | keyring | basic | **no, and the row is deleted from disk**: a later keyring start finds nothing |
 
-On the box at the time, 9 of the 13 named profiles held v11 cookies, 4 of
-them mixed with v10 (`cookie-store.py` below counts the prefixes): every such
-profile opened once the other way loses what it cannot read. The desktop
-user's systemd lingers, so the session bus exists at boot, before the owner
-logs in, while the login keyring is still locked: "the bus answers" is not
-enough, the keyring must also be unlocked.
+So a profile can move from the keyring to basic only if its v11 rows are
+re-sealed as v10 first (section 2).
 
-## 2. The rule the relaunch keeps
+## 2. Re-sealing v11 as v10 keeps the sign-ins
 
-1. Every start pins `--password-store`; nothing is left to Chromium's guess.
-2. The store is the profile's own: `libsecret` when it holds any v11 cookie
-   (v10 cookies are read under it too), else `basic`
-   (`scripts/cookie-store.py <profile dir>`, which reads only the 3-byte
-   prefixes, never a value).
-3. A `libsecret` profile starts only when the login keyring answers
-   `Locked=false` on the session bus; until then its row is `WAIT`. A start
-   now would delete its cookies.
-4. `basic` written in the registry for a profile with v11 cookies is refused.
-5. Headless, unless the row is `visible` AND the run carries
+Chromium's Linux seal is AES-128-CBC with an IV of 16 spaces and the key
+PBKDF2-HMAC-SHA1(password, `saltysalt`, 1 iteration, 16 bytes). The v10
+password is the built-in `peanuts`; the v11 password is the keyring item
+`application=chromium`, readable over the session bus while the desktop
+session is unlocked. `scripts/profile-to-basic.py <profile dir> --apply`
+reads that item once, unseals every v11 row of `Cookies`, `Login Data` and
+`Login Data For Account`, and seals the same plaintext again as v10, one
+sqlite transaction per file, and only once every v11 row of that file
+unsealed. It refuses a profile whose browser runs, prints counts only, and
+never writes a value anywhere else.
+
+Measured 2026-12-22 on scratch profiles (two persistent cookies each, set
+under the keyring, Chromium 156):
+
+| profile | re-sealed | cookies a basic start sees (twice) | store after |
+|---|---|---|---|
+| p1 | 2 of 2 | 2, 2 | basic |
+| p2 | 2 of 2 | 2, 2 | basic |
+| p3, the control, not re-sealed | - | 0, 0 | empty (deleted) |
+
+Then on the box's named profiles (none of the keyring ones had a running
+browser): 10 of 11 re-sealed with 0 failures, every cookie host kept; one
+throwaway profile (`cr-profile-g-301-headed`) did not unseal with the
+keyring's key and needs a sign-in once more. A Gmail mailbox profile
+re-sealed this way opened its inbox under basic (n=1, two starts).
+
+## 3. The rule the relaunch keeps
+
+1. Every start is `--password-store=basic`, with no session bus and no
+   desktop env in the browser's environment; nothing is left to Chromium's
+   guess. The `libsecret` store is dropped: a row that names it is refused.
+2. A profile that still holds v11 rows is re-sealed first, after its browser
+   stopped (`PROFILES_RESTART=1`) so the rows it held in memory are on disk.
+   The re-seal needs the unlocked keyring: until it answers, that row is
+   `WAIT`. A profile with only v10 rows (every one, after section 5) never
+   waits.
+3. A row that did not re-seal is started anyway (`SIGNIN`): the owner signs
+   in once more (answer A).
+4. Headless, unless the row is `visible` AND the run carries
    `MCP_BOT_OWNER_BROWSER=1` (SPL-8422: an agent never steals the owner's
    focus). The boot run never carries it.
-6. The CDP port listens on 127.0.0.1 only, and a port another process holds
+5. The CDP port listens on 127.0.0.1 only, and a port another process holds
    is refused (`scripts/cdp-port.sh`, SPL-8931).
-7. A profile whose browser already runs is left as it is (`UP`).
+6. A profile whose browser already runs AND listens on its registry port is
+   left as it is (`UP`); one that runs on another port is refused.
 
-## 3. Register a profile, once
+## 4. Register a profile, once
 
 The registry is box-local and never committed: `MCP_BOT_HOME/profiles.tsv`
 of the desktop user (`MCP_BOT_PROFILES` names another file). One row per
 profile, blank-separated, `#` starts a comment line:
 
 ```text
-# profile                     port  mode      store  urls
-cr-mail-example-c-001         9361  visible   auto   https://mail.google.com/mail/u/0/#inbox
+# profile                     port  mode      store account=<label>  urls
+cr-mail-example-c-001         9361  visible   basic account=mail     https://mail.google.com/mail/u/0/#inbox
 cr-portal-c-002               9362  headless
 ```
 
@@ -83,7 +129,9 @@ cr-portal-c-002               9362  headless
 - `port`: take a free one from `bash csi-spl-orc/src/bash/features/mcp-bot/scripts/cdp-port.sh`.
 - `mode`: `visible` for a profile the owner signs in to by hand, `headless`
   otherwise.
-- `store`: leave it `auto`.
+- `store`: `basic`, or leave it out (`auto` reads as `basic`).
+- `account=<label>`: the Google account the profile is signed in to, a short
+  label (not the address).
 
 Then check the plan, as the desktop user:
 
@@ -91,7 +139,47 @@ Then check the plan, as the desktop user:
 cd csi-spl-orc && ./run -a do_spl_browser_profiles_relaunch
 ```
 
-## 4. The owner signs in, once
+### 4.1 One profile per Google account
+
+The rule: **one profile per Google account**; the registry says which with
+`account=<label>`, one row per profile.
+
+The evidence, and its limit:
+
+- 2026-12-22 a second Google account added in the window of a profile already
+  signed in to one account failed, so that account got its own profile
+  (CDP 9356).
+- On the box, every profile that reached a Gmail inbox showed the same one
+  account at `mail/u/0`, `u/1` and `u/2` (a hash of the account compared,
+  n=2 starts): no profile held two accounts to measure.
+- Whether one basic-store profile keeps two Google accounts across a restart
+  is NOT measured: it needs the owner to sign a second account in to one
+  profile. Until it is, two accounts are two profiles.
+
+## 5. Switch the existing profiles to basic, once
+
+As the desktop user, inside the unlocked desktop session (the keyring must
+answer), after each profile's seat is idle:
+
+```bash
+cd csi-spl-orc && ./run -a do_spl_browser_profiles_to_basic
+```
+
+The dry run lists `PLAN` for each profile with v11 rows; then:
+
+```bash
+cd csi-spl-orc && DRY_RUN=0 ./run -a do_spl_browser_profiles_to_basic
+```
+
+One line per profile: `BASIC` (nothing to do), `MIGRATE` (counts before and
+after: cookie hosts, hosts a basic start reads, v10 and v11 rows), `SKIP`
+(its browser runs: stop it once its seat is idle and run again; a registered
+profile is restarted, re-sealed and started basic by
+`PROFILES_ONLY=<it> PROFILES_RESTART=1 DRY_RUN=0 ./run -a do_spl_browser_profiles_relaunch`),
+`WAIT` (keyring locked) or `SIGNIN` (did not re-seal: the owner signs in
+once more). A profile with no cookie prints no line; `DONE` counts it.
+
+## 6. The owner signs in, once
 
 The profile must run with a window for the sign-in. When a headless browser
 of it already runs, `PROFILES_RESTART=1` stops that one first:
@@ -101,21 +189,27 @@ cd csi-spl-orc && MCP_BOT_OWNER_BROWSER=1 PROFILES_ONLY=cr-mail-example-c-001 PR
 ```
 
 Sign in, tick "stay signed in" where the site offers it, and leave the
-window open or close it. The cookies are now sealed with the key this start
-pinned, and every later start pins the same one.
+window open or close it. The cookies are sealed with the built-in key, the
+same key every later start uses.
 
-## 5. After a reboot
+## 7. After a reboot
 
 Nothing to do. The `@reboot` row `browser-profiles-boot`
 (`csi-spl-orc/cnf/box-crons/box-crons.manifest`, installed by
 `do_install_box_crons`) runs `src/bash/scripts/browser-profiles-boot-cron.sh`:
 
-1. every `basic` profile starts headless at once;
-2. every `libsecret` profile waits, polling every 30 s, until the owner logs
-   in to the desktop (the login unlocks the keyring), then starts headless;
-   it gives up after `BROWSER_PROFILES_BOOT_WAIT_SEC` (default 4 h) with rc 4;
-3. the log is `<var>/browser-profiles/boot.log`, one `UP`, `START`, `WAIT`,
-   `REFUSE` or `FAIL` line per profile.
+1. every registered profile starts headless at once, with the basic store;
+2. a profile that still holds v11 rows (none, after section 5) waits,
+   polling every 30 s, until the owner logs in to the desktop (the login
+   unlocks the keyring), is re-sealed, then starts; it gives up after
+   `BROWSER_PROFILES_BOOT_WAIT_SEC` (default 4 h) with rc 4;
+3. the log is `<var>/browser-profiles/boot.log`, one `UP`, `START`,
+   `MIGRATE`, `SIGNIN`, `WAIT`, `REFUSE` or `FAIL` line per profile.
+
+**Install the cron row as the desktop user** (the user who owns
+`MCP_BOT_HOME` and the profiles): the row lands in the crontab of whoever
+runs `do_install_box_crons`, and run as another user it reads that user's
+empty `MCP_BOT_HOME` and does nothing (`NONE`, rc 0).
 
 The agents come back in tmux by their own boot path (`box-sessions-boot`) and
 reach their browser on its CDP port. To start the profiles again by hand, at
@@ -125,20 +219,25 @@ any time:
 cd csi-spl-orc && DRY_RUN=0 ./run -a do_spl_browser_profiles_relaunch
 ```
 
-## 6. What survives a reboot, and what does not
+## 8. What survives a reboot, and what does not
 
 | survives | does not |
 |---|---|
 | the profile dir: cookies, local storage, saved settings | open tabs and page state (the start opens the row's urls only) |
 | persistent sign-ins (a cookie with an expiry): most webmail, portals with "stay signed in" | session-only sign-ins: a site that logs out when the browser closes (many banks, some admin consoles) signs in again after every reboot |
-| sign-ins sealed with the key the profile is started with | cookies sealed with the other key, once the profile was opened the wrong way (section 1): they are gone, sign in once more |
+| sign-ins sealed with the built-in key | a v11 row that did not re-seal (`SIGNIN`): sign in once more |
 | | a site's own idle or maximum session length |
 
-## 7. Exit codes and lines
+## 9. Exit codes and lines
 
 `do_spl_browser_profiles_relaunch` exits 0 when every row is up (or planned,
 in a dry run), 1 when a row was refused or failed, 2 on a bad setting, 4 when
-rows still wait for the keyring or the desktop. Its settings: the action's
-header (`csi-spl-orc/src/bash/run/spl-browser-profiles-relaunch.func.sh`).
-Tests: `csi-spl-orc/src/bash/features/mcp-bot/tests/test-profiles-relaunch.sh`
-(a stub browser and a stub keyring, no real port).
+rows still wait. `do_spl_browser_profiles_to_basic` exits 0 when every
+profile is basic (or planned), 1 when one was skipped or needs a sign-in, 2
+on a bad setting, 4 when the keyring was locked. Their settings: the
+actions' headers (`csi-spl-orc/src/bash/run/spl-browser-profiles-relaunch.func.sh`,
+`spl-browser-profiles-to-basic.func.sh`). Tests:
+`csi-spl-orc/src/bash/features/mcp-bot/tests/test-profiles-relaunch.sh` (a
+stub browser and a stub re-seal, no real port) and `test-profile-to-basic.sh`
+(a real re-seal round trip on a fixture, the one-shot, the boot cron
+script).

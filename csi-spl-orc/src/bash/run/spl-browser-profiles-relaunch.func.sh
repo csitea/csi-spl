@@ -6,10 +6,10 @@
 # @description to be able to just prompt the agents and them to be able to
 # @description quickly just login"). The registry is box-local:
 # @description MCP_BOT_HOME/profiles.tsv, one row per profile:
-# @description   <profile> <port> <headless|visible> [auto|basic|libsecret] [url ...]
-# @description Every start pins --password-store: a profile whose cookies are
-# @description sealed with the login keyring waits until the keyring is
-# @description unlocked, because a start without it deletes those cookies
+# @description   <profile> <port> <headless|visible> [basic] [account=<label>] [url ...]
+# @description Every start is --password-store=basic, no keyring (owner
+# @description ae09d7c9, 600288e5); a profile still holding keyring-sealed
+# @description cookies is re-sealed first, since a basic start deletes them
 # @description (measured 2026-12-22, n=2). visible opens a window only with
 # @description MCP_BOT_OWNER_BROWSER=1 (SPL-8422). A running profile is left as
 # @description it is (UP). The code: features/mcp-bot/scripts/profiles-relaunch.sh;
@@ -20,7 +20,7 @@
 # @param MCP_BOT_OWNER_BROWSER (optional) - 1 lets a visible row open a window; default 0
 # @param PROFILES_ONLY (optional) - comma-separated profiles; default every row
 # @param PROFILES_RESTART (optional) - 1 stops the running browser of PROFILES_ONLY first; default 0
-# @param PROFILES_WAIT_SEC (optional) - how long to wait for a locked keyring or desktop; default 0
+# @param PROFILES_WAIT_SEC (optional) - how long to wait for a WAIT row (keyring needed to re-seal, or no desktop); default 0
 # @param PROFILES_POLL_SEC (optional) - the wait's poll; default 30
 # @param PROFILES_UP_SEC (optional) - how long one start may take; default 30
 # @param DRY_RUN (optional) - 1 (default) or 0

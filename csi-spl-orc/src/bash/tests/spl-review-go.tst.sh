@@ -10,6 +10,10 @@
 #          spl-review-go-lander.tst.sh.
 #     1. RED CONTROL a FAIL verdict -> rc 1, no GO, one hold note, refused
 #     2. RED CONTROL reviewer and author share the vendor -> rc 2, no GO
+#        (SPL-8960, case 72: a claude reviewer of a claude author whose
+#        seat the placer recorded as the precedence fall-through, no
+#        earlier than the seat's start -> GO; an older row or an unknown
+#        start -> rc 2)
 #     3. RED CONTROL the reviewer's brief does not assign the author -> rc 3
 #     4. RED CONTROL the author brief names owner-go keywords (APPLY,
 #        do-provision, ENV=prd) with no Owner-go line -> rc 4; an Owner-go
@@ -4002,6 +4006,80 @@ run "$HI"; n=$(n19); run "$HI"
   fail "70e. two in one run: gos=$(gos) notes=$n then $(n19) log=$(cat "$LOG")"
 owner70 $TASK go; run REVIEW_GO_MSG="$f" "$HI" REVIEW_GO_SIGNOFF=$OK70; run "$HI"
 [[ $(gos) == 1 ]] && pass "70e. and one GO on the sign-off" || fail "70e. one GO: gos=$(gos)"
+
+# --- 72. SPL-8960: claude, the last step of the review precedence -------------------
+# The owner's precedence agy -> grok -> claude lets claude review a claude
+# author when every earlier step was out at placement; the placer records that
+# seat in dispatch/review-fallthrough.tsv (spl_spawn_place_review_fallthrough).
+# GREEN a claude reviewer of a claude author with its row -> GO (RED on
+# origin/master a7aa33766e: rc 2, the SPL-8884 hold). RED CONTROLS -> rc 2: no
+# row, a row of another seat, a row naming another author, grok/grok and
+# agy/agy with a row. The row's time counts (R7 c-938 W1): ids are reused and
+# the file is never pruned, so a row older than the seat's start (this box's
+# registry, live or retired) is an earlier seat's -> rc 2 (RED on 56cc1f892b:
+# GO); so is an unknown start.
+FT="$S/dispatch/review-fallthrough.tsv"
+# reg72 <file> <id> <spawned-utc> [retired-utc]: one registry row
+reg72() { printf '%s\tclaude\t%%1\t/wt/%s\t%s\t%s\n' "$2" "$2" "$3" "${4:-c-002}" >>"$S/$1"; }
+# go72 <case> <rc>: the PASS got its GO
+go72() {
+  if (( $2 == 0 )) && [[ $(gos) == 1 && $(holds) == 0 ]] && grep -q "^PASS .* c-222 c-333 $SHA$" "$LOG"; then pass "$1: GO, no rc 2"
+  else fail "$1: rc=$2 gos=$(gos) holds=$(holds) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"; fi
+}
+same72() {  # REVIEWER VENDOR AUTHOR ROW_SEAT ROW_AUTHORS MSG_N [START]: a same-vendor review, the row of 11:00:00Z given (- none), the seat's live registry start (default 10:59:58Z, - no row); runs it
+  local st="${7:-20261028T105958Z}"
+  reset; rbrief "$1" "$3@boxa ($2)" "${SHA:0:12}"; abrief "$3" "Do: a small orc fix. Tests green. Push only with do_spl_push_master."
+  rlog "$1" "bash csi-spl-orc/src/bash/tests/foo.tst.sh"
+  [[ "$4" == - ]] || printf '2026-10-28T11:00:00Z\t%s\tc003-x-reviewer\t%s\tagy is no step on secret-class work; grok out: the launcher'"'"'s answer\n' "$4" "$5" >"$FT"
+  [[ "$st" == - ]] || reg72 registry.tsv "$1" "$st"
+  eval "${PRE72:-}"
+  f=$(msg 20261028T115900Z "$1@boxa" "$(line "$1" "$2" PASS)" "$(printf '72%06d-0000-4000-8000-000000000072' "$6")")
+  run REVIEW_GO_MSG="$f"
+}
+same72 c-333 claude c-222 c-333@boxa c-222 1
+go72 "72. GREEN a claude reviewer of a claude author with its recorded fall-through" $?
+same72 c-333 claude c-222 - - 2
+refused "72. RED CONTROL claude on claude with no record" $? 2 "shares the vendor of author c-222"
+same72 c-333 claude c-222 c-334@boxa c-222 3
+refused "72. RED CONTROL the record is another seat's" $? 2 "shares the vendor of author c-222"
+same72 c-333 claude c-222 c-333@boxa c-999,c-2220 4
+refused "72. RED CONTROL the seat's record names another author" $? 2 "shares the vendor of author c-222"
+same72 g-111 grok g-222 g-111@boxa g-222 5
+refused "72. RED CONTROL grok on grok with a row: no exception" $? 2 "shares the vendor of author g-222"
+same72 a-111 agy a-222 a-111@boxa a-222 6
+refused "72. RED CONTROL agy on agy with a row: no exception" $? 2 "shares the vendor of author a-222"
+same72 c-333 claude c-222 c-333@boxa c-222 7 20261028T110001Z
+refused "72. RED CONTROL row older than the seat (a reused id)" $? 2 "shares the vendor of author c-222"
+same72 c-333 claude c-222 c-333@boxa c-222 8 20261028T110000Z
+go72 "72. the row in the second the seat started" $?
+PRE72='reg72 registry.retired.tsv c-333 20261020T100000Z 20261020T110000Z'
+same72 c-333 claude c-222 c-333@boxa c-222 9 20261028T110001Z
+refused "72. RED CONTROL the live seat's start counts, not its id's retired one" $? 2 "shares the vendor of author c-222"
+same72 c-333 claude c-222 c-333@boxa c-222 10 -
+refused "72. RED CONTROL a live seat with no live registry row: start unknown" $? 2 "shares the vendor of author c-222"
+PRE72=""
+same72 c-333 claude c-222 c-333@boxa c-222 11 -
+refused "72. RED CONTROL no registry row at all: start unknown" $? 2 "shares the vendor of author c-222"
+same72 c-333 claude c-222 c-333@boxa c-222 12 yesterday
+refused "72. RED CONTROL a start that is no time: unknown" $? 2 "shares the vendor of author c-222"
+PRE72='sed -i "s/^2026-10-28T11:00:00Z/soon/" "$FT"'
+same72 c-333 claude c-222 c-333@boxa c-222 13
+refused "72. RED CONTROL a row whose time is no time" $? 2 "shares the vendor of author c-222"
+# the usual case: the reviewer exited after its verdict, so its rows are retired
+GONE72='retire c-333 20261028T105958Z c002-x-claude-reviewer; pbrief c002-x-claude-reviewer "$(prose)"; pbrief c002-x "Do: a small orc fix."
+  reg72 registry.retired.tsv c-333 20261020T100000Z 20261020T110000Z; reg72 registry.retired.tsv c-333'
+PRE72="$GONE72 20261028T105958Z 20261028T115930Z"; same72 c-333 claude c-222 c-333@boxa c-222 14 -
+go72 "72. GREEN a retired reviewer: the start is its last retired row" $?
+PRE72="$GONE72 20261028T110001Z 20261028T115930Z"; same72 c-333 claude c-222 c-333@boxa c-222 15 -
+refused "72. RED CONTROL a retired reviewer started after the row" $? 2 "shares the vendor of author c-222"
+PRE72=""
+# a seat of another box: this box's row of the id is another seat's, so its start is unknown
+same72 c-333 claude c-222 c-333@boxb c-222 16
+for b72 in boxa:0 boxb:1; do
+  printf '2026-10-28T11:00:00Z\tc-333@boxa\tx\tc-222\ty\n' >>"$FT"
+  LEASE_MACHINE=boxa RUN_PRE="_spl_review_go_fallthrough c-333@${b72%:*} c-222; echo FT=\$?; exit 0" run
+  grep -qx "FT=${b72#*:}" "$T/out" && pass "72. a fall-through row of a seat on ${b72%:*}, read on boxa: ${b72#*:}" || fail "72. ${b72%:*} on boxa: $(tail -3 "$T/out")"
+done
 
 rg_unlisted
 echo "spl-review-go: ${fails} failure(s)"

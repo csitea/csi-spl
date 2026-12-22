@@ -78,6 +78,15 @@ sqlite transaction per file, and only once every v11 row of that file
 unsealed. It refuses a profile whose browser runs, prints counts only, and
 never writes a value anywhere else.
 
+It needs two python modules on the box, the Debian packages
+`python3-secretstorage` (the keyring lookup) and `python3-cryptography`
+(AES). Check with `python3 -c 'import secretstorage, cryptography'`; install
+them with
+`cd csi-spl-iac && BOX_PKG="python3-secretstorage python3-cryptography" BOX_PKG_REASON="SPL-9074 re-seal" AGENT_ID=<id> DRY_RUN=0 ./run -a do_box_pkg_install`.
+Without one, the re-seal exits 6 and names the package: the relaunch and the
+one-shot print `FAIL` and start nothing, and never mistake it for a locked
+keyring (`WAIT`).
+
 Measured 2026-12-22 on scratch profiles (two persistent cookies each, set
 under the keyring, Chromium 156):
 

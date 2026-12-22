@@ -46,6 +46,7 @@ type issueCursor struct {
 	Status   string     `json:"st,omitempty"`
 	Assignee string     `json:"a,omitempty"`
 	Label    string     `json:"lb,omitempty"`
+	Archived bool       `json:"ar,omitempty"`
 }
 
 func encodeIssueCursor(by, dir string, i store.Issue) string {
@@ -55,7 +56,7 @@ func encodeIssueCursor(by, dir string, i store.Issue) string {
 	}
 	raw, _ := json.Marshal(issueCursor{Sort: by, Dir: dir, Number: i.Number, Priority: i.Priority, Level: i.Level,
 		Deadline: i.Deadline, Updated: i.UpdatedAt, Created: i.CreatedAt, Title: i.Title, Status: st,
-		Assignee: i.Assignee, Label: firstLabel(i)})
+		Assignee: i.Assignee, Label: firstLabel(i), Archived: i.ArchivedAt != nil})
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
@@ -69,6 +70,9 @@ func decodeIssueCursor(v string) (store.Issue, string, string, bool) {
 		CreatedAt: c.Created, Title: c.Title, Status: c.Status, Assignee: c.Assignee}
 	if c.Label != "" {
 		i.Labels = []string{c.Label}
+	}
+	if c.Archived {
+		i.ArchivedAt = &c.Updated // only its being set is read
 	}
 	return i, c.Sort, c.Dir, true
 }
@@ -185,15 +189,20 @@ func cmpCell(a, b issueCell, sign int) int {
 	return strings.Compare(a.s, b.s) * sign
 }
 
-// issueLess is the list order: the column in its direction, then (for
-// "default", the WUI's product order, SPL-1181) updated newest first, then
-// the newest number first, so no two rows tie and a cursor is exact.
+// issueLess is the list order: archived rows after every live one, whatever
+// the column and direction (SPL-8992, owner msg fa4319c9: active issues are
+// never buried behind archived ones), then the column in its direction, then
+// (for "default", the WUI's product order, SPL-1181) updated newest first,
+// then the newest number first, so no two rows tie and a cursor is exact.
 func issueLess(by, dir string) func(x, y store.Issue) bool {
 	sign := 1
 	if dir == "desc" {
 		sign = -1
 	}
 	return func(x, y store.Issue) bool {
+		if xa, ya := x.ArchivedAt != nil, y.ArchivedAt != nil; xa != ya {
+			return ya
+		}
 		if c := cmpCell(cellOf(x, by), cellOf(y, by), sign); c != 0 {
 			return c < 0
 		}

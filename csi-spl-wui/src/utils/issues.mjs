@@ -96,14 +96,21 @@ const ms = (s) => {
 }
 
 /**
- * The hub's order (hub.SortIssues): priority urgent first and none last;
+ * SPL-8992 (owner msg fa4319c9): archived rows after every live one, whatever
+ * the sort column and direction; the first key of every Issues list order.
+ */
+export const cmpArchivedLast = (x, y) => (x.archived_at ? 1 : 0) - (y.archived_at ? 1 : 0)
+
+/**
+ * The hub's order (hub.SortIssues): archived last (SPL-8992); priority urgent first and none last;
  * level top of the tree first (1 epic / feature, 2 issue, 3 subtask); deadline soonest first and none last; updated /
  * created newest first. Ties: the newest number first. Returns a new array.
  */
 export function sortIssues(list, by = 'priority') {
   const out = (list || []).slice()
   out.sort((x, y) => {
-    let c = 0
+    let c = cmpArchivedLast(x, y)
+    if (c) return c
     switch (by || 'priority') {
       case 'priority':
         c = prioRank(x.priority) - prioRank(y.priority)
@@ -153,7 +160,8 @@ function hubCell(i, by) {
 }
 
 /**
- * The hub's paged order (hub issueLess, issues_page.go): the column in its
+ * The hub's paged order (hub issueLess, issues_page.go): archived last
+ * (SPL-8992), then the column in its
  * direction, empty last; "default" then updated newest first; then the
  * newest number. Returns a new array.
  */
@@ -165,7 +173,7 @@ export function orderIssues(list, by = 'priority', dir = '') {
     return (a - b) * sign
   }
   return (list || []).slice().sort((x, y) => {
-    const c = cmp(hubCell(x, by), hubCell(y, by))
+    const c = cmpArchivedLast(x, y) || cmp(hubCell(x, by), hubCell(y, by))
     if (c) return c
     if (by === 'default') {
       const u = (ms(y.updated_at) || 0) - (ms(x.updated_at) || 0)

@@ -95,6 +95,19 @@ Tests: `tests/unit/issue-overdue.test.mjs`, `tests/e2e/issues-overdue-row.test.m
 - **FR-003** Sort by priority (default; urgent first, no priority last), level
   (largest first), deadline (soonest first, none last), updated, created
   (newest first). Ties: the newest number first.
+- **FR-003a** Archived issues always last (SPL-8992; owner HUM-10, t1
+  b53a052b, msg fa4319c9: "the archived issues MUST be shown always at the
+  end of the list, so that that active issues will not be buried behind
+  them ... REGARDLESS Of by which attribute is sorted"). Every sort key, both
+  directions (the sheet's column sort and the default order included), puts
+  every archived row after every live one; inside each part the order is the
+  sort's own. The hub ranks it before paging (`issueLess`,
+  `internal/hub/issues_page.go`; the keyset cursor carries the archived
+  flag), so Load more never shows an archived row before a live one; the WUI
+  orders do the same (`cmpArchivedLast` in `sortIssues`, `orderIssues`,
+  `sortSheet`, and so `groupIssues`). Which rows a filter returns is
+  unchanged. Tests: `internal/hub/issues_archived_last_test.go`,
+  `tests/unit/issues-archived-last.test.mjs`.
 - **FR-004** Filter by EVERY attribute: status, priority, level, assignee
   (incl. `me` and `none`), label, deadline range. The hub answers the same
   filters (`GET /v1/view/issues?...`) so an agent gets what a person sees.

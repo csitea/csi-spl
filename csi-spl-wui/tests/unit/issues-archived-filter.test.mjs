@@ -98,7 +98,8 @@ describe('SPL-7077: per-epic archived issues, 10-archived and non-archived', () 
     assert.equal(statusLabel('archived'), '10-archived')
     assert.equal(statusHintKey('archived'), 'issues.status_hint.archived')
     assert.deepEqual(sortSheet([arch, live], { col: 'status', dir: 'asc' }).map((i) => i.key), ['SPL-2', 'SPL-3'])
-    assert.deepEqual(sortSheet([live, arch], { col: 'status', dir: 'desc' }).map((i) => i.key), ['SPL-3', 'SPL-2'])
+    // SPL-8992 (owner msg fa4319c9): archived stays last in the descending sort too
+    assert.deepEqual(sortSheet([live, arch], { col: 'status', dir: 'desc' }).map((i) => i.key), ['SPL-2', 'SPL-3'])
   })
 
   it('applyIssueFrame keeps archived row marked when keepArchived is true, drops by default', () => {

@@ -3,7 +3,7 @@
  * the initial script does not carry it (the client only needs the mock and
  * the query string).
  */
-import { ISSUE_STATUSES, matchIssue, normalizeIssue, normalizeLabel, sortIssues } from './issues.mjs'
+import { ISSUE_STATUSES, cmpArchivedLast, matchIssue, normalizeIssue, normalizeLabel, sortIssues } from './issues.mjs'
 import { storageGetJson, storageSetJson } from './prefs.mjs'
 import { PANE_WIDTHS_KEY } from './pane-widths.mjs'
 import { cycleSort } from './sheet-sort.mjs'
@@ -122,13 +122,15 @@ export function hubOrder(s) {
 const keyNum = (k) => Number(String(k || '').replace(/^\D+-/, '')) || 0
 
 /**
- * The Issues list's default order (SPL-1181): priority ascending, ties broken
+ * The Issues list's default order (SPL-1181): archived last (SPL-8992), then priority ascending, ties broken
  * by updated newest-first, then the newest key. Kept separate from the
  * explicit-column sortSheet so a header sort is unchanged.
  */
 function defaultSort(rows) {
   const upd = (i) => Date.parse(i.updated_at || '') || 0
   return (rows || []).slice().sort((x, y) => {
+    const arch = cmpArchivedLast(x, y)
+    if (arch) return arch
     const a = Number(x.priority) || 99
     const b = Number(y.priority) || 99
     if (a !== b) return a - b
@@ -143,7 +145,8 @@ const SHEET_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity
 
 /**
  * The sheet's rows in a column's order. `name(id)` reads an assignee's shown
- * name, `labelName(id)` a label's. An empty cell sorts last either way; ties
+ * name, `labelName(id)` a label's. Archived rows come after every live one
+ * (SPL-8992), then an empty cell sorts last either way; ties
  * keep the newest key first. No column = the default order (priority
  * ascending, SPL-1181).
  */
@@ -167,6 +170,8 @@ export function sortSheet(list, s = { col: '', dir: '' }, { name = (x) => x, lab
     return ''
   }
   return rows.sort((x, y) => {
+    const arch = cmpArchivedLast(x, y)
+    if (arch) return arch
     const a = cell(x)
     const b = cell(y)
     if (a === '' && b !== '') return 1

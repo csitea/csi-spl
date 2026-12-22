@@ -85,7 +85,7 @@ band "$(q "$B" "$(row R 3 bug grok:c003-a-r7 | jq -c '._l = false')" "$(row R2 3
 [[ "$(picked)" == R2 ]] && pass "3 a review row the placer cannot launch is skipped" || fail "3 _l: $(cat "$T/out")"
 
 # 4. the one slug rule
-n="$(grep -c 'test("-land(' "$PLACE_FUNC")"
+n="$(grep -c 'test("-land\[' "$PLACE_FUNC")"
 [[ "$n" == 1 ]] && pass "4 the LAND slug pattern lives once ($n)" || fail "4 land pattern count $n"
 
 echo

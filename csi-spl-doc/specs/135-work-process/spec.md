@@ -438,9 +438,16 @@ it allowed; the value must be on the same line and not empty.
   the lane-end overrule follow-up (`_spl_lane_end_file`) and the epic close
   probe. Epics (the spec import's missing epics, the epic backfill) need
   none.
-- **Not yet:** the WUI "make an issue" action on a message sends no line;
-  once the doors refuse, it would be refused. SPL-8212 makes it open a
-  prefilled draft.
+- **WUI "Turn into an issue"** (SPL-8212), a message's AI action, creates
+  nothing: it opens the Issues page's new-issue draft prefilled, the
+  message's first line as the title, the lines of `ISSUE_ATTR_LINES`
+  (`Traceability anchor` carrying the message's link, once that line is
+  listed), then the message and its source, its topic as the discussion.
+  The member fills the lines in and presses Create, where the check runs.
+  The draft rides in memory to `/issues`, no query names it
+  (`utils/issue-draft-handoff.ts`, `composables/useIssueDraftEntry.ts`);
+  the selection bar no longer offers it in bulk. Test:
+  `csi-spl-wui/tests/e2e/msg-ai-issue-draft.test.mjs`.
 
 Tests: `api/internal/hub/issue_required_attrs_internal_test.go` (the line
 rule's cases, the shared check with a second line and two checks),

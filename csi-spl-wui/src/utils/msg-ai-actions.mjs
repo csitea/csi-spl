@@ -15,10 +15,11 @@ import { HUB_WRITE_TIMEOUT_MS } from './fetch-timeouts.mjs'
  * `post` actions write a reply in the SAME topic, by the clicking member, that
  * names the source message and carries the instruction: the dispatcher desk
  * reads every post and answers there. `issue` (HUM-10 ad5829e1: "turn into
- * issue"; e9d1f99a: "to point to the issues UI") makes an issue from the
- * message and opens it on /issues. `calendar` (HUM-10 f7d18dfb, 69224b39,
- * 6a855f5f) creates a calendar event from it through the calendar API
- * (POST /v1/calendar/events, spec 089 section 6.1) and opens its week on
+ * issue"; e9d1f99a: "to point to the issues UI") opens a new-issue draft
+ * prefilled from the message on /issues (SPL-8212: created only on
+ * Create). `calendar` (HUM-10 f7d18dfb, 69224b39, 6a855f5f) creates a
+ * calendar event from it through the calendar API (POST
+ * /v1/calendar/events, spec 089 section 6.1) and opens its week on
  * /calendar.
  *
  * The instruction is English on purpose: the desk reads it, it is not a
@@ -313,29 +314,41 @@ function titleOf(m) {
   return first.length > TITLE_MAX ? `${first.slice(0, TITLE_MAX - 1)}…` : first
 }
 
+/** SPL-8212: the attribute whose value is the message's link, when the list has it */
+export const TRACE_ATTR = 'Traceability anchor'
+
 /**
- * The issue an `issue` action creates: the message's first line as the
- * title, its text and its source as the description.
+ * SPL-8212: the new-issue draft an `issue` action opens on /issues, for the
+ * member to fill in and Create (nothing is created on the pick): the
+ * message's first line as the title; the required attribute lines
+ * (utils/issue-attrs.ts ISSUE_ATTR_LINES, passed in), `Traceability anchor`
+ * carrying the message's link; then the message's text and its source.
  * @param {unknown} msg
  * @param {{ workspace?: string, link?: string }} [where]
- * @returns {{ title: string, description: string }}
+ * @param {readonly string[]} [attrs] the attribute names, in their order
+ * @returns {{ title: string, description: string, discussions: string[] }}
  */
-export function aiIssueBody(msg, where = {}) {
+export function aiIssueDraft(msg, where = {}, attrs = []) {
   const m = msg && typeof msg === 'object' ? msg : {}
   const body = String(m.body || '').trim()
+  const link = String((where && where.link) || '')
+  const lines = (Array.isArray(attrs) ? attrs : []).map((n) => `${n}: ${n === TRACE_ATTR ? link : ''}`)
   /* SPL-1593: the issue links the topic the message is in */
   const topic = String(m.task_id || '')
-  return { title: titleOf(m), description: [body, '---', sourceLine(m, where)].filter(Boolean).join('\n\n'),
-    ...(topic ? { discussions: [topic] } : {}) }
+  return {
+    title: titleOf(m),
+    description: [lines.join('\n'), body, '---', sourceLine(m, where)].filter(Boolean).join('\n\n'),
+    discussions: topic ? [topic] : [],
+  }
 }
 
 /**
- * Where the issues UI opens the new issue.
- * @param {string} key the issue key, e.g. SPL-12
+ * Where the issues UI opens the draft: /issues, which takes the held draft
+ * (utils/issue-draft-handoff.ts); no query names it.
  * @returns {{ path: string, query: Record<string, string> }}
  */
-export function aiIssueRoute(key) {
-  return { path: '/issues', query: { issue: String(key || '') } }
+export function aiIssueDraftRoute() {
+  return { path: '/issues', query: {} }
 }
 
 /**

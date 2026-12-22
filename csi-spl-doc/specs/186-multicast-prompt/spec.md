@@ -972,14 +972,14 @@ list of all of the links whhich were selected into the clipboard" (msg
   in bulk, with Free up resources (msg `2f513dab`): section 7.1.9.
 - **AI actions** (poll `6b996ccc` answer 2, msg `1dc95ac8`: "Add them to
   the bulk bar"). One bar button, **AI actions**, last, opens the card
-  menu's seven (`TopicBulkAiMenu.vue`, `AI_ACTIONS`): seven more buttons
-  would not fit the phone's one-row bar. A pick runs on each topic's
+  menu's actions but Turn into an issue (`TopicBulkAiMenu.vue`,
+  `AI_ACTIONS`; SPL-8212: that one opens a single draft to Create, spec 135
+  section 12.1): more buttons would not fit the phone's one-row bar. A pick runs on each topic's
   opening message (`getTopic(task, {limit: 1})`, as a topic row's pick,
   `useAiListRun` `runTopic`) through `msg-ai-run.ts` `doAiAction`, the
   single action's work without its page open: Debate, Spec, Implement,
-  Check report status and Find risks post in each topic; Turn into an issue
-  and Add to calendar create one issue or event per topic and open nothing
-  (the snackbar counts them). A topic whose opener the single menu offers no
+  Check report status and Find risks post in each topic; Add to calendar
+  creates one event per topic and opens nothing (the snackbar counts them). A topic whose opener the single menu offers no
   AI actions on (`offersAiActions`) is refused.
 - **Check report status** (owner HUM-10, t1 `274e8b18`: msg `6aa1f2b4`
   "remove the right click analyse on the topic and card msg level, but add

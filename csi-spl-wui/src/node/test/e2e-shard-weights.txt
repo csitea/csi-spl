@@ -456,6 +456,7 @@ tests/e2e/move-agent-reply.test.mjs 4
 tests/e2e/move-by-drag.test.mjs 16
 tests/e2e/move-topic-all-channels.test.mjs 4
 tests/e2e/msg-ai-actions.test.mjs 29
+tests/e2e/msg-ai-issue-draft.test.mjs 10
 tests/e2e/msg-deep-links.test.mjs 42
 tests/e2e/msg-edit-empty.test.mjs 2
 tests/e2e/msg-edit.test.mjs 12

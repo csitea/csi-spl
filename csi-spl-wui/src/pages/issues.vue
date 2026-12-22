@@ -1292,6 +1292,7 @@ import { useIssueComments } from '~/composables/useIssueComments'
 import { useIssueKeys } from '~/composables/useIssueKeys'
 import { useIssueFilters } from '~/composables/useIssueFilters'
 import { useIssueDetailForm } from '~/composables/useIssueDetailForm'
+import { useIssueDraftEntry } from '~/composables/useIssueDraftEntry'
 import { TALK_TABS, useIssueTalkTabs } from '~/composables/useIssueTalkTabs'
 import { useIssueDisplay } from '~/composables/useIssueDisplay'
 import { useIssueUnopened } from '~/composables/useIssueUnopened'
@@ -1698,6 +1699,9 @@ function dropKeys(keys: string[]) {
   if (cursorKey.value && gone.has(cursorKey.value)) cursorKey.value = flat.value[0]?.key || ''
 }
 watch(() => session.state, () => { void load() }, { immediate: true })
+/* SPL-8212: "Turn into an issue" on a message opens its prefilled draft
+   here, after the list (and the epics) load */
+useIssueDraftEntry({ loading, draft, start: () => startCreate() })
 watch(detail, (issue) => {
   if (creating.value) return
   void loadComments(issue)

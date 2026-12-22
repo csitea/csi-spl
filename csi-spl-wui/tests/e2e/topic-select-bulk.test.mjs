@@ -11,7 +11,8 @@
 //   D  Delete asks first: "Delete the selected topics (3)?"; Cancel keeps the
 //      3 topics and the selection; Delete removes all 3, the selection empties
 //      and the snackbar reads "Deleted: 3 of 3"
-//   I  AI actions opens the menu of the card menu's seven, Check report
+//   I  AI actions opens the menu of the card menu's actions but Turn into an
+//      issue (SPL-8212), Check report
 //      status among them and no Analyse (HUM-10 274e8b18, msgs 3edb96f3,
 //      4fe9c3fe); Check report status on 2 topics posts "AI action: Check
 //      report status" with the text of the workspace's status check Qto doc
@@ -199,8 +200,9 @@ async function aiActions(d) {
   await d.waitForSelector(card(ts[1].msg_id), { visible: true, timeout: 10000 })
   ok('I: the header tick selects the 2 topics', await tickAll(d, 2), await bar(d))
   await act(d, 'ai').catch(() => {})
-  const menu = await until(d, () => document.querySelectorAll('[data-testid^=topic-bulk-ai-ai-]').length === 8, null, 4000)
-  ok('I: AI actions opens the menu of the eight (SPL-8900: Re-incarnate discussion)', menu, await d.evaluate(() => [...document.querySelectorAll('[data-testid^=topic-bulk-ai-]')].map((e) => e.getAttribute('data-testid'))))
+  const menu = await until(d, () => document.querySelectorAll('[data-testid^=topic-bulk-ai-ai-]').length === 7
+    && !document.querySelector('[data-testid=topic-bulk-ai-ai-issue]'), null, 4000)
+  ok('I: AI actions opens the menu of the seven (SPL-8900: Re-incarnate discussion; SPL-8212: no Turn into an issue)', menu, await d.evaluate(() => [...document.querySelectorAll('[data-testid^=topic-bulk-ai-]')].map((e) => e.getAttribute('data-testid'))))
   const ids = await d.evaluate(() => [...document.querySelectorAll('[data-testid^=topic-bulk-ai-ai-]')].map((e) => e.getAttribute('data-testid')))
   ok('I: the menu has Check report status and no Analyse', ids.includes('topic-bulk-ai-ai-status') && !ids.includes('topic-bulk-ai-ai-analyse'), ids)
   await d.click('[data-testid=topic-bulk-ai-ai-status]').catch(() => {})

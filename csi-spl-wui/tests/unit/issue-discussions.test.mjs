@@ -13,7 +13,7 @@ import {
   MOCK_GONE_TOPIC, discussionErrorKey, discussionPath, discussionRef, foreignDiscussionHref, normalizeDiscussions, shortTopic,
 } from '../../src/utils/issue-discussions.mjs'
 import { createMockIssues, issueQuery, normalizeIssue } from '../../src/utils/issues.mjs'
-import { aiIssueBody } from '../../src/utils/msg-ai-actions.mjs'
+import { aiIssueDraft } from '../../src/utils/msg-ai-actions.mjs'
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const src = (rel) => readFileSync(join(WUI, rel), 'utf8')
@@ -80,7 +80,7 @@ describe('the mock hub keeps the rule', () => {
 
 describe('the WUI sends discussions on every create', () => {
   it('"make an issue" from a message links its topic', () => {
-    assert.deepEqual(aiIssueBody({ msg_id: 'm-1', task_id: LIVE, body: 'Fix it', from: 'HUM-1' }).discussions, [LIVE])
+    assert.deepEqual(aiIssueDraft({ msg_id: 'm-1', task_id: LIVE, body: 'Fix it', from: 'HUM-1' }).discussions, [LIVE])
   })
   it('the issue view: the section below the comment box, the create forms, the subtask dialog', () => {
     const page = src('src/pages/issues.vue')

@@ -13,7 +13,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  AI_ACTIONS, AI_SUBJECT_KINDS, STATUS_PROMPT_DOC_TITLE, aiActionPost, isTopicLevel, reincarnatePost, reincarnateTitle, aiCalendarRoute, aiEventBody, aiIssueBody, aiIssueRoute, aiMenuItems, aiPostTarget, aiSubject, createCalendarEvent, offersAiActions, pickPromptDoc, withAiItems,
+  AI_ACTIONS, AI_SUBJECT_KINDS, STATUS_PROMPT_DOC_TITLE, aiActionPost, isTopicLevel, reincarnatePost, reincarnateTitle, aiCalendarRoute, aiEventBody, TRACE_ATTR, aiIssueDraft, aiIssueDraftRoute, aiMenuItems, aiPostTarget, aiSubject, createCalendarEvent, offersAiActions, pickPromptDoc, withAiItems,
 } from '../../src/utils/msg-ai-actions.mjs'
 import { setTimeZoneSource } from '../../src/utils/date-iso.mjs'
 import { calEventDay } from '../../src/utils/calendar-drag.mjs'
@@ -39,7 +39,7 @@ describe('a person\'s message and an agent\'s (HUM-10 643c30a8)', () => {
     assert.deepEqual(aiMenuItems(agent).map((i) => i.id), aiMenuItems(person).map((i) => i.id))
   })
   it('an agent\'s message, turned into an issue, credits the agent', () => {
-    assert.match(aiIssueBody(agent, where).description, /msg `m-2`, by c-002@box-a/)
+    assert.match(aiIssueDraft(agent, where).description, /msg `m-2`, by c-002@box-a/)
     assert.match(aiActionPost(agent, 'ai-risks', where), /by c-002@box-a/)
   })
   it('a pending agent row has none either', () => {
@@ -156,17 +156,30 @@ describe('Check report status (HUM-10 274e8b18)', () => {
     assert.match(bar, /run\.readPromptDoc\(api\)/)
     assert.match(bar, /prompt === null \? false : each\(/)
     /* the selection bar's AI actions menu lists AI_ACTIONS (spec 186 7.1.8) */
-    assert.match(src('src/components/TopicBulkAiMenu.vue'), /const items = AI_ACTIONS\.map\(/)
+    /* SPL-8212: but the issue action, which opens one draft to Create */
+    assert.match(src('src/components/TopicBulkAiMenu.vue'), /const items = AI_ACTIONS\.filter\(\(a\) => a\.mode !== 'issue'\)\.map\(/)
   })
 })
 
-describe('Turn into an issue', () => {
-  it('titles the issue with the first line and links the source', () => {
-    const b = aiIssueBody({ ...person, body: '## Ship the export\nby Friday' }, where)
+describe('Turn into an issue (SPL-8212: a prefilled draft)', () => {
+  it('titles the draft with the first line and links the source', () => {
+    const b = aiIssueDraft({ ...person, body: '## Ship the export\nby Friday' }, where)
     assert.equal(b.title, 'Ship the export')
     assert.match(b.description, /^## Ship the export\nby Friday\n\n---\n\nSource: workspace \*\*acme\*\*/)
-    assert.equal(aiIssueBody({ ...person, body: '' }).title, 'Message m-1')
-    assert.deepEqual(aiIssueRoute('SPL-12'), { path: '/issues', query: { issue: 'SPL-12' } })
+    assert.equal(aiIssueDraft({ ...person, body: '' }).title, 'Message m-1')
+    assert.deepEqual(aiIssueDraft(person, where).discussions, [TASK])
+  })
+  it('opens with the attribute lines, the message link under Traceability anchor', () => {
+    const lines = aiIssueDraft(person, where, ['Context / Why', TRACE_ATTR]).description.split('\n')
+    assert.equal(TRACE_ATTR, 'Traceability anchor')
+    assert.deepEqual(lines.slice(0, 3), ['Context / Why: ', `Traceability anchor: ${where.link}`, ''])
+    assert.equal(aiIssueDraft(person, where, ['Context / Why']).description.split('\n')[0], 'Context / Why: ')
+  })
+  it('opens /issues, never an issue key: nothing is created on the pick', () => {
+    assert.deepEqual(aiIssueDraftRoute(), { path: '/issues', query: {} })
+    const run = src('src/utils/msg-ai-run.ts')
+    assert.doesNotMatch(run, /createIssue/)
+    assert.match(run, /holdIssueDraft\(aiIssueDraft\(msg, where, ISSUE_ATTR_LINES\)\)/)
   })
 })
 

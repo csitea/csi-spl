@@ -25,7 +25,8 @@ import type { UiIconName } from '~/utils/uiIcons'
 
 const { t } = useI18n({ useScope: 'global' })
 const ask = useTopicBulkAiAsk()
-const items = AI_ACTIONS.map((a) => ({ id: a.id, icon: a.icon as UiIconName, labelKey: `feed.msg_menu.ai.${a.key}` }))
+/* SPL-8212: "Turn into an issue" opens one draft to Create, so it is not a bulk action */
+const items = AI_ACTIONS.filter((a) => a.mode !== 'issue').map((a) => ({ id: a.id, icon: a.icon as UiIconName, labelKey: `feed.msg_menu.ai.${a.key}` }))
 function answer(id: string | null) {
   ask.value?.answer(id)
 }

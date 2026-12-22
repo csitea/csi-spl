@@ -3,8 +3,8 @@
  * message's (a person's or an agent's), or a card's subject (aiSubject).
  * Only MessageMenu.vue imports this (and utils/msg-ai-actions.mjs), so both
  * ride in the menu's own lazy chunk: no extra request when the menu opens,
- * nothing in the initial JS. tenant-switcher and live-follow are imported
- * statically: they are in the entry already, and a dynamic import() of an
+ * nothing in the initial JS. tenant-switcher is imported statically: it
+ * is in the entry already, and a dynamic import() of an
  * entry module makes the entry keep every export of it (+0.4 KB gzip).
  *
  * Debate, Spec, Implement and Find risks post the instruction, quoting the
@@ -12,7 +12,8 @@
  * reads every post. Check report status (HUM-10 274e8b18) posts the same
  * way, its instruction the text of the workspace's status check Qto doc,
  * read at the pick (readPromptDoc); a doc that cannot be read posts nothing.
- * Turn into an issue creates an issue from it and opens it on /issues; Add
+ * Turn into an issue opens the new-issue draft prefilled from it on /issues
+ * (SPL-8212: the member presses Create; nothing is created here); Add
  * to calendar creates a calendar event from it (POST /v1/calendar/events)
  * and opens its week on /calendar.
  * doAiAction is the same work without the open (SPL-6983: the selection
@@ -20,11 +21,12 @@
  */
 import type { Router } from 'vue-router'
 import {
-  aiAction, aiActionPost, aiCalendarRoute, aiEventBody, aiIssueBody, aiIssueRoute, aiPostTarget, createCalendarEvent, offersAiActions,
+  aiAction, aiActionPost, aiCalendarRoute, aiEventBody, aiIssueDraft, aiIssueDraftRoute, aiPostTarget, createCalendarEvent, offersAiActions,
 } from '~/utils/msg-ai-actions.mjs'
+import { ISSUE_ATTR_LINES } from '~/utils/issue-attrs'
+import { holdIssueDraft } from '~/utils/issue-draft-handoff'
 import type { AiPrompt } from '~/utils/msg-ai-actions.mjs'
 import { fixedTenantOption } from '~/utils/tenant-switcher.mjs'
-import { withSessionRetry } from '~/utils/live-follow.mjs'
 import { messageLink } from '~/utils/msg-menu.mjs'
 import { useSessionStore } from '~/stores/session'
 import type { useSpoolApi } from '~/composables/useSpoolApi'
@@ -57,7 +59,8 @@ export async function readPromptDoc(api: AiRunDeps['api']): Promise<AiPrompt> {
 
 /**
  * SPL-6983 (spec 186 7.1.8): does action `id` on `msg` without opening
- * anything: posts the reply, or creates the issue or the calendar event.
+ * anything: posts the reply, holds the issue draft, or creates the
+ * calendar event.
  * Resolves the page that shows the result (null for a post); throws when
  * the action is not offered on `msg` or the hub refuses. The selection bar
  * runs it once per ticked topic; runAiAction runs it, then opens that page.
@@ -80,12 +83,10 @@ export async function doAiAction(id: string, msg: unknown, deps: Omit<AiRunDeps,
     await deps.send(text, to.taskId, [], to.channel || undefined, 0)
     return null
   }
-  const api = deps.api
-  if (action.mode === 'calendar') return aiCalendarRoute(await createCalendarEvent(api, aiEventBody(msg, where)))
-  const data = await withSessionRetry(api, () => api.createIssue(aiIssueBody(msg, where)))
-  const key = String(data?.issue?.key || '')
-  if (!key) throw new Error('no issue key')
-  return aiIssueRoute(key)
+  if (action.mode === 'calendar') return aiCalendarRoute(await createCalendarEvent(deps.api, aiEventBody(msg, where)))
+  /* SPL-8212: a draft for the member to Create, never a direct create */
+  holdIssueDraft(aiIssueDraft(msg, where, ISSUE_ATTR_LINES))
+  return aiIssueDraftRoute()
 }
 
 /** Runs the action; '' when done, else the i18n key of the failure to show. */

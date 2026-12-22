@@ -22,8 +22,9 @@
  * phone's one-row bar. A pick runs on each topic's opening message, as a
  * topic row's pick does (useAiListRun runTopic), but opens nothing
  * (msg-ai-run doAiAction): Debate, Spec, Implement, Check report status and
- * Find risks post in each topic; Turn into an issue and Add to calendar
- * create one issue or event per topic and the snackbar counts them. A
+ * Find risks post in each topic; Add to calendar creates one event per
+ * topic and the snackbar counts them. Turn into an issue is not offered
+ * (SPL-8212: it opens one draft to Create, TopicBulkAiMenu.vue). A
  * message the single menu offers no AI actions on (no known author) is
  * refused. Check report status reads its Qto doc once per run (HUM-10
  * 274e8b18, msg 3edb96f3); a doc that cannot be read posts in no topic and

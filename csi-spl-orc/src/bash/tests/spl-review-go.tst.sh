@@ -435,6 +435,12 @@
 #        run prints PLAN N-NOTE and writes no queue. RED CONTROL the hook cut
 #        from the action (REVIEW_GO_FUNC) -> no row; an N1 made blocking ->
 #        rc 13
+#    65. the review-verified note went to the previous lease holder
+#        (SPL-8919): RED CONTROL rc 6 with the note in the archive of the
+#        other dispatch seat (LEASE_MASTER c-003) -> GO; role seat 3 of
+#        another vendor (g-003) and a LEASE_MASTER c-004 -> GO; controls
+#        the note only in a non-dispatch agent's spool (c-513), no note at
+#        all, a forged sender in the old holder's archive -> held rc 6
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -3436,6 +3442,38 @@ FUNC0="$FUNC"; FUNC="$T/nblock.func.sh"; reset; f=$(msg 20261028T115900Z g-111@b
 run REVIEW_GO_MSG="$f"; rc=$?; FUNC="$FUNC0"
 (( rc == 13 && $(gos) == 0 )) && pass "64. RED CONTROL an N1 made blocking: rc 13, no GO (the GO assertion above sees it)" ||
   fail "64. RED CONTROL N blocks rc=$rc gos=$(gos)"
+
+# --- 65. the review-verified note went to the previous dispatch lease holder (SPL-8919) -------------------
+# The verifier sends the note to the holder of the moment; the lease then moves between the dispatch
+# seats (c-003 -> c-002 on sat, n=3, c-001 msg cf66bde2). The note is read in every dispatch seat's
+# spool: the holder, LEASE_MASTER and LEASE_FAILOVER of lease.conf, and role seats 2 and 3 of any
+# vendor; never in another agent's spool.
+# vnote_at <seat> <vnote args...>: the note, moved from the holder's inbox to <seat>'s archive/
+vnote_at() {
+  local seat="$1" p; shift
+  vnote "$@"; mkdir -p "$S/$seat/archive"
+  for p in "$S"/c-002/inbox/*.json; do grep -q 'review-verified: ' "$p" && mv "$p" "$S/$seat/archive/"; done
+}
+seats() { printf 'LEASE_MASTER=c-003\nLEASE_FAILOVER=c-002\n' >>"$S/dispatch/lease.conf"; }
+M=65000000-0000-4000-8000-000000000001
+reset; seats; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M)
+vnote_at c-003 20261028T120100Z c-001@boxb $M ok
+run50 REVIEW_GO_MSG="$f"; goed "65. RED CONTROL rc 6: the note in the previous holder's archive (LEASE_MASTER c-003) -> GO" $? $M
+reset; seats; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M)
+vnote_at g-003 20261028T120100Z c-001@boxb $M ok
+run50 REVIEW_GO_MSG="$f"; goed "65. rc 6: the note with role seat 3 under another vendor (g-003, not in lease.conf) -> GO" $? $M
+reset; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M)
+printf 'LEASE_MASTER=c-004\nLEASE_FAILOVER=c-002\n' >>"$S/dispatch/lease.conf"
+vnote_at c-004 20261028T120100Z c-001@boxb $M ok
+run50 REVIEW_GO_MSG="$f"; goed "65. rc 6: the note in the spool of LEASE_MASTER c-004 of lease.conf -> GO" $? $M
+reset; seats; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M)
+vnote_at c-513 20261028T120100Z c-001@boxb $M ok
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "65. control: the note only in a non-dispatch agent's archive (c-513) -> held rc 6" $? 6 "no review-verified note for this msg and sha"
+reset; seats; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M)
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "65. control: no review-verified note in any seat -> held rc 6" $? 6 "no review-verified note for this msg and sha"
+reset; seats; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M)
+vnote_at c-003 20261028T120100Z c-513@boxb $M ok
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "65. control: a forged note (c-513@boxb) in the previous holder's archive -> held rc 6" $? 6 "no review-verified note"
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

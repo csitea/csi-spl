@@ -245,7 +245,17 @@ cd csi-spl-orc && DRY_RUN=0 ./run -a do_spl_browser_profiles_relaunch
 | the profile dir: cookies, local storage, saved settings | open tabs and page state (the start opens the row's urls only) |
 | persistent sign-ins (a cookie with an expiry): most webmail, portals with "stay signed in" | session-only sign-ins: a site that logs out when the browser closes (many banks, some admin consoles) signs in again after every reboot |
 | sign-ins sealed with the built-in key | a v11 row that did not re-seal (`SIGNIN`): sign in once more |
+| web sign-ins (cookies) and saved passwords, re-sealed | the browser's own Google account sign-in (Sync), see below |
 | | a site's own idle or maximum session length |
+
+The re-seal covers `Cookies`, `Login Data` and `Login Data For Account`.
+It does not cover `Web Data`, whose `token_service.encrypted_token` (the
+browser-level Google account sign-in, the one Sync uses) is sealed with the
+same keyring key: under basic that token cannot be unsealed, so the browser
+may show its account as signed out and ask for it once more. The web
+sign-ins to Google sites are cookies and stay. Not measured on the box
+(which profiles hold such a token is not counted); a profile that loses it
+gets that one sign-in again by hand (section 6).
 
 ## 9. Exit codes and lines
 

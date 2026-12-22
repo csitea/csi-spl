@@ -17,27 +17,37 @@
 # @description (build); R14b adds wait-land and the train's send-backs;
 # @description do_spl_push_master's worker at its PUSHED on master (landed). They
 # @description call spl_lane_phase_set, which never fails them.
+# @description wait-gate (SPL-8958, rdb 0412): the lane's pre-push or land gate waits
+# @description for a box gate slot or the orc-features lock; the gate-slot lib
+# @description (csi-spl-iac gate-slot.func.sh, _gs_phase) writes it with
+# @description LANE_PHASE_SAVE and puts the saved phase back with LANE_PHASE_IF=wait-gate
+# @description when the gate starts.
 # @description Exit: 0 written, or already that phase, or no fleet (nothing to
-# @description write), or LANE_PHASE_OFF=1; 1 bad input, or several open rows
+# @description write), or LANE_PHASE_OFF=1, or the phase is not LANE_PHASE_IF; 1 bad input, or several open rows
 # @description and no box named; 2 the hub did not answer or refused the put
 # @description (a box spool binary built before --phase included); 6 no open row.
 # @param LANE_AGENT (required) - the lane's agent id, e.g. c-042
-# @param LANE_PHASE (required) - build, wait-review, wait-go, wait-land or landed
+# @param LANE_PHASE (required) - build, wait-gate, wait-review, wait-go, wait-land or landed
 # @param LANE_PHASE_BOX (optional) - the lane's box; default the agent's one open row on any box
+# @param LANE_PHASE_IF (optional) - write only while the row's phase is this one (else exit 0, nothing put); default any
+# @param LANE_PHASE_SAVE (optional) - a file: on a write, the phase it replaced is put there (the gate's way back)
 # @param LANE_PHASE_OFF (optional) - 1 = write nothing (the callers' switch), default 0
 # @param LANE_FLEET LANE_ENV LANE_TENANT LANE_DESK_BOX LANE_HUB_CMD (optional) - as do_spl_lane_map
 # @example LANE_AGENT=c-042 LANE_PHASE=wait-go ./run -a do_spl_lane_phase
 # @example LANE_AGENT=c-042 LANE_PHASE=build LANE_PHASE_BOX=box-a ./run -a do_spl_lane_phase
+# @example LANE_AGENT=c-042 LANE_PHASE=build LANE_PHASE_IF=wait-gate ./run -a do_spl_lane_phase
 #------------------------------------------------------------------------------
 
 declare -F spl_lane_init >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-map.func.sh"
 
 do_spl_lane_phase() {
-  local agent="${LANE_AGENT:-}" phase="${LANE_PHASE:-}" box="${LANE_PHASE_BOX:-}" rows row n out rc=0
+  local agent="${LANE_AGENT:-}" phase="${LANE_PHASE:-}" box="${LANE_PHASE_BOX:-}" if="${LANE_PHASE_IF:-}" rows row n out was rc=0
+  local rx='^(build|wait-gate|wait-review|wait-go|wait-land|landed)$'
   [[ "${LANE_PHASE_OFF:-0}" == 1 ]] && { do_log "INFO LANE_PHASE_OFF=1: lane $agent phase $phase not written"; return 0; }
-  [[ "$phase" =~ ^(build|wait-review|wait-go|wait-land|landed)$ ]] ||
-    { do_log "FATAL LANE_PHASE must be build, wait-review, wait-go, wait-land or landed, got '$phase'"; return 1; }
+  [[ "$phase" =~ $rx ]] ||
+    { do_log "FATAL LANE_PHASE must be build, wait-gate, wait-review, wait-go, wait-land or landed, got '$phase'"; return 1; }
+  [[ -z "$if" || "$if" =~ $rx ]] || { do_log "FATAL LANE_PHASE_IF must be a phase, got '$if'"; return 1; }
   [[ "$agent" =~ ^[a-z]-[0-9]{3,}$ ]] || { do_log "FATAL LANE_AGENT must be an agent id like c-042, got '$agent'"; return 1; }
   [[ -z "$box" || "$box" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { do_log "FATAL LANE_PHASE_BOX must be one box id, got '$box'"; return 1; }
   spl_lane_init || return 1
@@ -51,11 +61,15 @@ do_spl_lane_phase() {
   (( n > 0 )) || { do_log "INFO no open lane row of $agent${box:+@$box}: phase $phase not written"; return 6; }
   (( n == 1 )) || { do_log "WARN $agent has $n open rows ($(jq -r '[.[].agent_box] | join(", ")' <<<"$row")): name LANE_PHASE_BOX"; return 1; }
   row="$(jq -c '.[0]' <<<"$row")"
-  [[ "$(jq -r '.phase // "build"' <<<"$row")" == "$phase" ]] &&
-    { do_log "OK lane $agent@$(jq -r .agent_box <<<"$row") already $phase"; return 0; }
+  was="$(jq -r '.phase // "build"' <<<"$row")"
+  [[ "$was" == "$phase" ]] && { do_log "OK lane $agent@$(jq -r .agent_box <<<"$row") already $phase"; return 0; }
+  [[ -z "$if" || "$was" == "$if" ]] ||
+    { do_log "OK lane $agent@$(jq -r .agent_box <<<"$row") is $was, not $if: phase $phase not written"; return 0; }
   out="$(spl_lane_phase_put "$row" "$phase" 2>&1)" ||
     { out="$(tail -1 <<<"$out")"; do_log "WARN lane $agent phase $phase not written: ${out:0:200}"; return 2; }
-  do_log "OK lane $agent@$(jq -r .agent_box <<<"$row") phase $phase in fleet $LANE_FLEET"
+  [[ -z "${LANE_PHASE_SAVE:-}" ]] || printf '%s\n' "$was" >"$LANE_PHASE_SAVE" 2>/dev/null ||
+    do_log "WARN lane $agent: cannot save its phase $was in $LANE_PHASE_SAVE"
+  do_log "OK lane $agent@$(jq -r .agent_box <<<"$row") phase $phase (was $was) in fleet $LANE_FLEET"
 }
 
 # spl_lane_phase_put <row json> <phase>: the row put back as read, plus its

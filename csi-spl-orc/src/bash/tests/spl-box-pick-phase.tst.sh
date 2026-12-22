@@ -25,6 +25,10 @@
 #             row is landed or waiting: 4 running, 2 of them landed / wait-go,
 #             now = 2. On master it read 4 (every running id). With
 #             BOX_PICK_COUNT_PHASE=all it reads 4 again.
+#          8. wait-gate (SPL-8958: the lane's gate waits for a box slot)
+#             counts no more than the other waits: 2 build + 2 wait-gate on
+#             a cap of 4: box-a is not at its lane cap, pick=box-a. RED on
+#             master: 4/4 AT LANE CAP, pick=box-b.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -122,6 +126,13 @@ out="$(run_pick)"
 [[ "$(pick_of "$out")" == box-b ]] && grep -q '^BOX box-a .*lanes 4/4 (cap 1\.0/core), AT LANE CAP: not picked$' <<<"$out" &&
   pass "2c. 4 build lanes still hold box-a at 4/4 (the extra wait-go lane is not counted)" ||
   fail "2c. build lanes: $(boxa "$out") | $(grep '^pick=' <<<"$out")"
+
+# 8. wait-gate gives its place back like the other waits
+lanes build build wait-gate wait-gate
+out="$(run_pick)"
+[[ "$(pick_of "$out")" == box-a ]] && ! grep -q 'AT LANE CAP' <<<"$out" &&
+  pass "8. wait-gate (SPL-8958): 2 build + 2 wait-gate on a cap of 4: not at the lane cap, pick=box-a" ||
+  fail "8. a wait-gate lane counts against the cap: $(boxa "$out") | $(grep '^pick=' <<<"$out")"
 
 # 3. the undo: count every live lane again
 lanes build build wait-go wait-go

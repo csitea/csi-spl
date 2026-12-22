@@ -393,6 +393,12 @@ sees the lane's files. Who writes it:
   key no other row carries; prd `fleet_lanes` + `origin/master` `ffa2d4de34`):
   315.8 lane-h live after the last citing commit (per box 141.0, 131.2 and
   43.6), ~1.9 slots held across the fleet.
+- `wait-gate` (rdb 0412, SPL-8958): the gate-slot lib, while the lane's
+  pre-push or land gate waits for a box gate slot or the orc-features lock;
+  the phase from before the wait comes back when the gate starts. The row
+  also carries `phase_since`, and `do_spl_lane_phase_report` gives the count
+  and time per phase. Measurement and design:
+  [lane-phase-waits.md](lane-phase-waits.md).
 
 The pick counts `phase == build` only, in both caps: the per-core count
 (`counts`) and, since SPL-8319, the box's own `max_lanes` count (`now`, the

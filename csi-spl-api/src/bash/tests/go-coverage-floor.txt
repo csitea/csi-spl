@@ -20,6 +20,8 @@
 # Before: 74.3 with cli_verbs_test.go (r10-01), 69.1 without; go test -count=1
 # -cover ./cmd/spool/, go1.26.9, tree f007a54d6, n=3 read 74.3 each (r9-02's
 # cli_inspect_test.go took it 63.6 -> 68.5, r9-01's cli_fs_test.go 60.7 -> 63.6).
+# cmd/hwload, internal/sysload (SPL-9030, new): go test -count=1 -cover, go1.26.12, n=1.
+cmd/hwload 92.1
 cmd/spool 77.8
 # r48-09 (refactor round 22, SPL-4749): fourteen floors raised to the lowest
 # of n=3 readings, go test -count=1 -cover ./internal/<pkg>/, go1.26.10, on
@@ -140,6 +142,7 @@ internal/search 98.1
 internal/secretfile 100.0
 internal/sign 86.2
 internal/spool 93.2
+internal/sysload 89.1
 internal/testkit 78.6
 # fakehub: 84.5, deterministic since New's cleanup waits for its handlers
 # (SPL-2298). Before, a handler's exit ran after the profile was written on a

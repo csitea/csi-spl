@@ -617,3 +617,80 @@ spec 108's update (met 2026-10-10 by 5ced76397); lane 6 needs RQ-1. RQ-2 is need
     box's monthly list price.
   - **Recommended: A.** The money cap is the owner's guard in the manual
     phase, and no value for it exists in any answer so far.
+
+## 15. Box load: `sysload` and `hwload` (SPL-9030)
+
+Owner order (HUM-10, t1 e9310604, msgs c2b3516e and c4a92b80, PRIO-01):
+replace the fleet's false CPU and RAM readings with one Debian 13 (cgroup v2 +
+PSI) number, `hw_load_pct` (0-100), and an admission decision that keeps the
+fleet between 70 % and 85 %. Slice 1 (this section) is the Go package and the
+CLI; slice 2 wires `Governor.Decision()` into spawn admission
+(`spl-box-pick`, `post-box-stats`, the cpu-guard) as its own lane.
+
+Code: `csi-spl-api/src/go/spool-hub-api/internal/sysload/` (`collector.go`,
+`governor.go`, tests with mocked `/proc` and `/sys/fs/cgroup` trees) and
+`cmd/hwload/`. Host files are parsed with `github.com/prometheus/procfs`
+(the owner's choice over gopsutil: exact kernel numbers, one small
+dependency); the cgroup v2 files are read directly.
+
+### 15.1 Measurement rules
+
+| number | rule |
+|---|---|
+| host CPU % | `100 * (1 - delta_idle / delta_total)` between two `/proc/stat` reads at least 1 s apart, never one snapshot. Idle counts iowait; guest time is already in user. |
+| cgroup CPU % | only when a `cpu.max` quota applies: `usage_usec` delta of that cgroup's `cpu.stat` / elapsed wall time / quota cores. |
+| CPU % | `max(host, cgroup)` |
+| host RAM % | `100 * (MemTotal - MemAvailable) / MemTotal` from `/proc/meminfo`; `MemFree` is never read, and a meminfo with no `MemAvailable` is an error. |
+| cgroup RAM % | only when `memory.max` is not `max`: `100 * (memory.current - inactive_file) / memory.max`. |
+| RAM % | `max(host, cgroup)` |
+| PSI | `some avg10` of `/proc/pressure/cpu` and `/proc/pressure/memory`; a kernel without the files reads 0, a file that is there but has no `some` line is an error. |
+
+The limits are looked up from this process's cgroup (`/proc/self/cgroup`, the
+`0::` line) up to the root, and the tightest `cpu.max` and `memory.max` on
+that path win, with the counters of the cgroup that set them: a lane scope
+usually has no controller files of its own.
+
+### 15.2 The governor
+
+- `raw = max(cpu_pct, ram_pct)`: never their average (RAM 92 / CPU 30 is 92,
+  not 61).
+- `ema = 0.3 * raw + 0.7 * ema`, one reading every 5 s (`Governor.Run`); the
+  first reading primes it.
+- smoothed `< 70` `SCALE_UP`, `70..85` `HOLD`, `> 85` `THROTTLE`; a
+  `THROTTLE` holds until the smoothed load is `< 75`.
+- PSI override: `psi_mem_avg10 > 5.0` or `psi_cpu_avg10 > 15.0` answers
+  `THROTTLE` at once with `hw_load_pct = max(ema, 86)`. The 86 is not fed into
+  the EMA; the `THROTTLE` it sets is released by the same `< 75` rule.
+- Before its first reading a governor answers `THROTTLE`: nothing spawns on a
+  blind start.
+
+### 15.3 `hwload`
+
+`hwload [-n N] [-every 5s] [-window 1s] [-proc /proc] [-cgroup-root /sys/fs/cgroup] [-cgroup <path>]`
+prints one JSON line per reading (numbers rounded to 0.1):
+
+    {"hw_load_pct":76.4,"cpu_pct":76.4,"ram_pct":68.1,"psi_cpu_avg10":1.2,"psi_mem_avg10":0,"action":"HOLD"}
+
+With `-n > 1` the readings go through one governor, so later lines carry the
+EMA and the hysteresis. Exit 0 with output, 1 when a source cannot be read,
+2 on a bad flag. It only reads; it never writes a cgroup file.
+
+### 15.4 First measurement (2026-12-22, n=1)
+
+On the operator's 32-CPU fleet box, `hwload -n 3 -every 1s` next to
+`vmstat 1 4`: CPU 25.2 / 23.3 / 22.6 against vmstat `us+sy` 25 / 23 / 23,
+within 3 points; RAM 45.0..45.3 against
+`(MemTotal - MemAvailable) / MemTotal` = 45.2 (MemFree would read 84).
+`psi_mem_avg10` was 18.9..19.4 (avg300 20.9), over the 5.0 threshold, so the
+action was `THROTTLE` with `hw_load_pct` 86 on every line. stress-ng was not
+installed, so the `SCALE_UP -> HOLD -> THROTTLE` walk is proven by the fixture
+tests, not on the box.
+
+### 15.5 Open for slice 2
+
+- With the owner's 5.0 memory PSI threshold, that box stays in `THROTTLE` at
+  its usual memory stall (section 15.4). Slice 2 needs the owner's word: keep
+  5.0, or another threshold for that box class.
+- `/proc/stat` counts every host CPU; a slice limited by `cpuset.cpus`
+  (AllowedCPUs) and not by `cpu.max` is read against all of them. The owner's
+  rules name `cpu.max` only, so this slice does not read `cpuset`.

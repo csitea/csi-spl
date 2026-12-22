@@ -1229,10 +1229,18 @@ spl_wd_skip() {
 # rotate.log line whose run id ends in -<id>, when it is not final and is
 # younger than 15 min. Read under the judge lock: a restart one instance
 # started is seen by the next judge, which does not start another.
+# Only the last WD_ROTATE_TAIL lines (default 5000) are read (SPL-8964):
+# rotate.log is never rotated (35 MB on one box) and this runs once per lane
+# per tick. A line older than 15 min is ignored anyway, and 5000 lines in
+# 15 min is 5.5 lines/s, far above any measured rate (busiest hour on one
+# box: 63 lines). When the id's last line is in the window it is the same line
+# the whole-file read finds; when it is not, it is too old to count.
 spl_wd_rotating() {
-  local id="$1" now="$2" ts rid phase res t
+  local id="$1" now="$2" ts rid phase res t n="${WD_ROTATE_TAIL:-5000}"
   [[ -f "$ROTATE_LOG" ]] || return 0
-  read -r ts rid phase res _ < <(awk -v s="-$id" 'substr($2, length($2) - length(s) + 1) == s {l = $0} END {print l}' "$ROTATE_LOG") || return 0
+  [[ "$n" =~ ^[1-9][0-9]*$ ]] || n=5000
+  read -r ts rid phase res _ < <(tail -n "$n" "$ROTATE_LOG" 2>/dev/null |
+    awk -v s="-$id" 'substr($2, length($2) - length(s) + 1) == s {l = $0} END {print l}') || return 0
   [[ -n "${rid:-}" ]] || return 0
   case "$phase" in DONE|FAIL|ABORT|ALERT) return 0 ;; esac
   [[ "$res" == FAIL ]] && return 0

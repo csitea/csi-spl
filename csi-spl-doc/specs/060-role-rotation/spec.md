@@ -700,6 +700,9 @@ is never rewritten to swap `LEASE_MASTER` and `LEASE_FAILOVER`:
   - the next slot and the last skip reason;
   - the age of `rotate.hold`;
   - the switches.
+
+  It reads only the last `ROTATE_STATUS_TAIL` lines of `rotate.log`
+  (default 20000, SPL-8964): a role whose last line is older shows `-`.
 - **FR-072** `do_spl_dispatch_check` gains a `rotation` row. It is a GAP when
   all of these hold:
   - a role's last `DONE` is older than 3 h;

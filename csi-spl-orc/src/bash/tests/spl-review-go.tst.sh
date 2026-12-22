@@ -435,6 +435,16 @@
 #        run prints PLAN N-NOTE and writes no queue. RED CONTROL the hook cut
 #        from the action (REVIEW_GO_FUNC) -> no row; an N1 made blocking ->
 #        rc 13
+#    65. a cross-box PASS whose author retired on a third box (SPL-8969,
+#        SPL-8931: reviewer on boxb verified by c-001@boxb, author c-222@boxc
+#        with no brief here, the holder on boxa): RED CONTROL the reviewer's
+#        placed brief here (dispatch/briefs/<slug>.md, slug from the asks
+#        journal) names the author brief on its `Author brief:` line and that
+#        file's sha256 is the note's author-brief= -> PLAN GO (DRY_RUN=1; rc
+#        7 before the fix) and one GO; controls: a sha256 mismatch, no
+#        Author brief: line, author-brief=none, the row naming another
+#        author box -> rc 7; a local reviewer with the same line -> GO
+#        (today's path, no note)
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -3436,6 +3446,51 @@ FUNC0="$FUNC"; FUNC="$T/nblock.func.sh"; reset; f=$(msg 20261028T115900Z g-111@b
 run REVIEW_GO_MSG="$f"; rc=$?; FUNC="$FUNC0"
 (( rc == 13 && $(gos) == 0 )) && pass "64. RED CONTROL an N1 made blocking: rc 13, no GO (the GO assertion above sees it)" ||
   fail "64. RED CONTROL N blocks rc=$rc gos=$(gos)"
+
+# --- 65. a cross-box PASS whose author retired on a third box (SPL-8969) ---------------------------------
+# a-333@boxb reviewed $SHA for c-222@boxc (retired, no $S/c-222 here); boxa holds the reviewer's placed
+# brief dispatch/briefs/c003-spl8969-r7.md (its slug from the asks journal) and the author's
+# dispatch/briefs/c003-spl8969-author.md; c-001@boxb's note carries author-brief=<sha256 of that file>.
+M65=65000000-0000-4000-8000-000000000001
+AB65="Do: a small orc fix. Tests green."
+# reset65 [line|-|none] [author cell] [author brief text]: the fixture above (- the default Author brief: line, none: no line)
+reset65() {
+  reset; rm -rf "${S:?}/a-333" "$S/agents" "$S/c-222" "$S/asks"
+  dbrief c003-spl8969-r7 "${2:-c-222@boxc (claude)}" "Seat brief: R7 review of spl8969"
+  local l="${1:--}"
+  [[ "$l" == - ]] && l="Author brief: \`$S/dispatch/briefs/c003-spl8969-author.md\`"
+  [[ "$l" == none ]] || printf '%s\n' "$l" >>"$S/dispatch/briefs/c003-spl8969-r7.md"
+  printf '%s\n' "${3:-$AB65}" >"$S/dispatch/briefs/c003-spl8969-author.md"
+  : >"$T/s/lanes.json"
+  ask57 65000000-0000-4000-8000-0000000000a1 "placed: a-333@boxb" "agy:c003-spl8969-r7" "2026-10-28T11:50:00Z"
+  f=$(msg 20261028T115900Z a-333@boxb "$(line a-333 agy PASS "" boxb | sed 's/^review: a-333@boxa /review: a-333@boxb /')" $M65)
+  vnote 20261028T120100Z c-001@boxb $M65 ok "$AB65" "author=c-222@boxc branch=review/c002-x"
+}
+reset65
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE DRY_RUN=1; rc=$?
+(( rc == 0 && $(gos) == 0 && $(holds) == 0 )) && grep -q "^PLAN GO $SHA to c-222@boxc on task $TASK" "$T/out" && ! grep -q '^PLAN HOLD' "$T/out" &&
+  pass "65. RED CONTROL: cross-box reviewer, author retired on boxc, the reviewer brief's Author brief: hashes to the note's author-brief= -> PLAN GO (dry run)" ||
+  fail "65. dry rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+reset65
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; rc=$?
+(( rc == 0 && $(gos) == 1 && $(holds) == 0 )) && grep -qE "^PASS [^ ]+ $M65 $TASK c-222 a-333 $SHA$" "$LOG" &&
+  pass "65. the same, sent -> one GO, one PASS row" || fail "65. go rc=$rc gos=$(gos) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"
+reset65 - "" "Do: a small orc fix. Tests green. Then more."
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "65. control: the named file's sha256 is not the note's author-brief= -> rc 7" $? 7 "no review-verified note for this msg and sha from role seat 1 of boxc"
+reset65 none
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "65. control: the reviewer brief has no Author brief: line -> rc 7" $? 7 "no review-verified note for this msg and sha from role seat 1 of boxc"
+reset65; rm -f "$S"/c-002/inbox/*review-5*.json
+vnote 20261028T120100Z c-001@boxb $M65 ok - "author=c-222@boxc branch=review/c002-x"
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "65. control: the note's author-brief=none -> rc 7" $? 7 "no review-verified note for this msg and sha from role seat 1 of boxc"
+reset65 - "c-222@boxd (claude)"
+run50 REVIEW_GO_MSG="$f" REVIEW_GO_NOW=$LATE; refused "65. control: the reviewer brief's row names another author box -> rc 7" $? 7 "no review-verified note for this msg and sha from role seat 1 of boxc"
+reset65; rm -rf "${S:?}/c-222"; rbrief g-111 "c-222@boxc (claude), SPL-1" "${SHA:0:12}"
+printf 'Author brief: %s\n' "$S/dispatch/briefs/c003-spl8969-author.md" >>"$S/g-111/lifetime/brief.md"
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 65000000-0000-4000-8000-000000000002)
+run50 REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 && $(gos) == 1 && $(holds) == 0 )) && grep -qE "^PASS [^ ]+ 65000000-0000-4000-8000-000000000002 $TASK c-222 g-111 $SHA$" "$LOG" &&
+  pass "65. control: a local reviewer whose brief names the Author brief: -> GO, no note needed (today's path)" ||
+  fail "65. local rc=$rc gos=$(gos) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

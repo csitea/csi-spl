@@ -454,7 +454,9 @@ sw_place_by_busy() {  # HERE
 # Channel:, Workspace:, Topic:, Discussion: and Ask-Topic: lines) go to the
 # load pick as BOX_PICK_WORKSPACES, so the pick leaves that box out; and the
 # box the lane would start on, whichever path chose it (a SPAWN_BOX pin, the
-# pick, the busy count, here), is checked once more: listed -> exit 10, HOLD,
+# pick, the busy count, here, and this box again before the fallback that
+# starts here when the remote spawn did not start), is checked once more:
+# listed -> exit 10, HOLD,
 # nothing claimed, the placer keeps the ask queued with the reason. Limits
 # that do not read hold too (fail closed); a brief with no workspace, or a
 # respawn (SPAWN_REUSE_ID=1, it keeps its box): as before.
@@ -762,6 +764,9 @@ if [ -n "$TARGET" ]; then
   fi
   ! sw_lacks_kind "$(spool_fleet_box)" || { sw_refuse_kind "$(spool_fleet_box)" "the spawn on ${TARGET} did not start (spawn-remote exit ${rc}) and this box has no ${KIND} CLI"; exit 13; }
   ! sw_cordoned "$(spool_fleet_box)" || { sw_hold_cordon "$(spool_fleet_box)" "the spawn on ${TARGET} did not start (spawn-remote exit ${rc})"; exit 10; }
+  # NEVER A WORKSPACE on the fallback too (SPL-8884 R7 W1): the check above
+  # cleared TARGET, not this box, which the pick may have left out for it.
+  sw_ws_check "$(spool_fleet_box)" || exit $?
   echo "spawn-window: WARN the spawn on ${TARGET} did not start (spawn-remote exit ${rc}: 3 not sent, 4 refused, 5 no answer within ${SPAWN_REMOTE_WAIT:-300}s): starting here instead" >&2
 fi
 # CODEX OFF (spec 161, owner HUM-10 msg 9c70e4f7): a codex lane starts here

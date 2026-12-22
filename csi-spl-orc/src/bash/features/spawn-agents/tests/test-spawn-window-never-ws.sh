@@ -11,6 +11,12 @@
 #   4. CONTROL a brief of another workspace, or none, still goes to OTHER
 #   5. the private overlay's box_pick item works like the cnf
 #   6. limits that do not read hold a ws-x brief (fail closed), not a plain one
+#   7. R7 W1: THIS box refuses ws-x, the pick names OTHER, and the spawn there
+#      does not start (spawn-remote exit 3, 4 or 5): HOLD exit 10 naming this
+#      box, no "starting here instead", no local start; CONTROL an empty
+#      never_workspaces, or a t1 brief, still falls back here
+#   8. a respawn (SPAWN_REUSE_ID=1) keeps its box, even one that refuses
+#      ws-x: not held (the bypass in sw_ws_check)
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -30,6 +36,7 @@ STUB
 cat > "$T_TMP/bin/remote" <<STUB
 #!/usr/bin/env bash
 echo "\$*" >> "$T_TMP/remote.calls"
+[ "\${REMOTE_RC:-0}" = 0 ] || { echo "spawn-remote: no reply" >&2; exit "\$REMOTE_RC"; }
 echo "c-200@\$2 %9"
 STUB
 chmod +x "$T_TMP/bin/"*
@@ -87,4 +94,29 @@ spawn "$T_TMP/ws.md"
 [ "$RC" = 10 ] && [[ "$OUT" == *"HOLD auto: the per-box limits do not read"* ]] && [ ! -e "$T_TMP/remote.calls" ] &&
   ok "6a. limits that do not read hold a ws-x brief (fail closed)" || nok "6a. rc=$RC out=$OUT"
 spawn "$T_TMP/none.md"; went_there && ok "6b. CONTROL a brief naming no workspace is not judged" || nok "6b. rc=$RC out=$OUT"
+# 7.
+fell_back() {  # the fallback ran: asked OTHER, then went on to the local start
+  [[ "$OUT" == *"did not start (spawn-remote exit $1"*"starting here instead"* ]] && [ -e "$T_TMP/remote.calls" ]
+}
+held_here() {  # REMOTE-RC
+  [ "$RC" = 10 ] && [[ "$OUT" == *"HOLD auto: workspace ws-x never runs on $HERE_BOX (its never_workspaces; SPL-8884)"* ]] &&
+    [[ "$OUT" != *"starting here instead"* ]] && grep -q -- "--box $OTHER claude auto" "$T_TMP/remote.calls" 2>/dev/null
+}
+cnf "{$HERE_BOX: {never_workspaces: [ws-x]}}"
+for r in 5 4 3; do
+  REMOTE_RC=$r spawn "$T_TMP/ws.md"
+  held_here "$r" && ok "7a. this box refuses ws-x, the spawn on $OTHER did not start (exit $r): HOLD exit 10, no local start" ||
+    nok "7a. exit $r: rc=$RC out=$OUT"
+done
+REMOTE_RC=5 spawn "$T_TMP/t1.md"
+fell_back 5 && ok "7b. CONTROL a t1 brief still falls back here" || nok "7b. rc=$RC out=$OUT"
+cnf "{$HERE_BOX: {never_workspaces: []}}"
+REMOTE_RC=5 spawn "$T_TMP/ws.md"
+fell_back 5 && ok "7c. CONTROL an empty never_workspaces still falls back here" || nok "7c. rc=$RC out=$OUT"
+# 8.
+cnf "{$HERE_BOX: {never_workspaces: [ws-x]}}"
+rm -f "$T_TMP/remote.calls"; OUT="$(SPAWN_REUSE_ID=1 bash "$SW" claude c-200 "$T_TMP/wd" "$T_TMP/ws.md" 2>&1)"; RC=$?
+[ "$RC" != 10 ] && [[ "$OUT" != *"never runs on"* ]] && [[ "$OUT" == *"no tmux session"* ]] && [ ! -e "$T_TMP/remote.calls" ] &&
+  ok "8. a respawn (SPAWN_REUSE_ID=1) of a ws-x brief keeps this box, which refuses ws-x: not held, goes on to the local start" ||
+  nok "8. rc=$RC out=$OUT"
 t_done

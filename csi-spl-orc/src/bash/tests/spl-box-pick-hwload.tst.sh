@@ -19,6 +19,11 @@
 #          12. the BOX-0 row carries hw= from the cache.
 #          13. a bad cnf value is FATAL; 14. the live cnf reads 5.0 / 15.0.
 #          15. hwload builds from source with build.sh SPOOL_BUILD_PKG.
+#          16. the install path (HWLOAD_BIN unset, stubbed spl_host_spool_verdict
+#              / _build): build -> SPOOL_BUILD_PKG=./cmd/hwload into
+#              $SPL_STATE_DIR/bin/hwload; keep -> no build; refuse -> no build,
+#              one WARN naming the verdict; no SPL_STATE_DIR / no verdict
+#              function -> one WARN each.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -205,6 +210,44 @@ if command -v go >/dev/null 2>&1 || [[ -x /usr/local/go/bin/go ]]; then
 else echo "SKIP: 15. no go toolchain"; fi
 out="$(SPOOL_BUILD_PKG=../x bash "$REPO_ROOT/csi-spl-api/src/bash/build.sh" "$T/x" 2>&1)"; rc=$?
 ((rc == 2)) && grep -q 'SPOOL_BUILD_PKG must be ./cmd/<name>' <<<"$out" && pass "15. a package outside ./cmd is refused (rc 2)" || fail "15. rc $rc: $out"
+
+# 16. the install path: HWLOAD_BIN unset, spl_host_spool_verdict / _build
+# stubbed (VERDICT, the build logged and the stub copied in), the reading
+# through spl_box_hwload_read as the pick and the cron take it
+mkdir -p "$T/app/csi-spl-api/src/bash" && : >"$T/app/csi-spl-api/src/bash/build.sh"
+inst() {  # VERDICT [VAR=value ...] -> the output; the builds in $T/build.log
+  rm -rf "$T/state" "$T/build.log" "$T/inst.json"
+  env -u HWLOAD_BIN -u SPL_ORG_APP SPL_STATE_DIR="$T/state" APP_PATH="$T/app" PROJ_PATH="$T/app/csi-spl-orc" VERDICT="$1" \
+    HWLOAD_CACHE="$T/inst.json" HW_LOG="$T/hw.log" HW_LINES="$(line SCALE_UP 40)" LANE_BOX=box-a STUB="$T/bin/hwload" \
+    BUILD_LOG="$T/build.log" "${@:2}" bash -c '
+    set -uo pipefail
+    do_log() { echo "$*"; }
+    source "'"$PROJ_ROOT"'/lib/bash/funcs/spl-box-hwload.func.sh"
+    spl_host_spool_verdict() { echo "$VERDICT"; }
+    spl_host_spool_build() { echo "SPOOL_BUILD_PKG=${SPOOL_BUILD_PKG:-} $*" >>"$BUILD_LOG"; cp "$STUB" "$2"; }
+    eval "${PRE:-}"
+    spl_box_hwload_read "{\"n\":1,\"every_s\":1,\"max_age_s\":60,\"psi_mem_max\":5,\"psi_cpu_max\":15}"' 2>&1
+}
+out="$(inst "build no binary yet")"
+[[ "$(cat "$T/build.log" 2>/dev/null)" == "SPOOL_BUILD_PKG=./cmd/hwload $T/app/csi-spl-api/src/bash/build.sh $T/state/bin/hwload" ]] &&
+  jq -e '.action == "SCALE_UP"' >/dev/null 2>&1 <<<"$out" && [[ -x "$T/state/bin/hwload" ]] &&
+  pass "16a. verdict build: build.sh with SPOOL_BUILD_PKG=./cmd/hwload into \$SPL_STATE_DIR/bin/hwload, then read" ||
+  fail "16a. build: $(cat "$T/build.log" 2>&1) / $out"
+out="$(inst "keep built from abc123456789" PRE='mkdir -p "$SPL_STATE_DIR/bin" && cp "$STUB" "$SPL_STATE_DIR/bin/hwload"')"
+[[ ! -e "$T/build.log" ]] && jq -e '.action == "SCALE_UP"' >/dev/null 2>&1 <<<"$out" &&
+  pass "16b. verdict keep: no build, the kept binary reads" || fail "16b. keep: $(cat "$T/build.log" 2>&1) / $out"
+out="$(inst "refuse this tree's abc123456789 is not on origin/master (/x, a lane branch): it never replaces the shared binary")"
+[[ ! -e "$T/build.log" && "$(grep -c '^WARN' <<<"$out")" == 1 ]] &&
+  grep -qx "WARN hwload: no hwload at $T/state/bin/hwload (this tree's abc123456789 is not on origin/master (/x, a lane branch): it never replaces the shared binary; build rc 0): box box-a is judged by today's rule" <<<"$out" &&
+  pass "16c. verdict refuse: no build, one WARN naming the verdict" || fail "16c. refuse: $(cat "$T/build.log" 2>&1) / $out"
+out="$(inst "build no binary yet" SPL_STATE_DIR=)"
+[[ ! -e "$T/build.log" && "$(grep -c '^WARN' <<<"$out")" == 1 ]] &&
+  grep -qx "WARN hwload: no SPL_STATE_DIR to install hwload in: box box-a is judged by today's rule" <<<"$out" &&
+  pass "16d. no SPL_STATE_DIR: no build, one WARN" || fail "16d. no state dir: $(cat "$T/build.log" 2>&1) / $out"
+out="$(inst "build no binary yet" PRE='unset -f spl_host_spool_verdict')"
+[[ ! -e "$T/build.log" && "$(grep -c '^WARN' <<<"$out")" == 1 ]] &&
+  grep -qx "WARN hwload: spl_host_spool_verdict is not loaded: box box-a is judged by today's rule" <<<"$out" &&
+  pass "16d. spl_host_spool_verdict not loaded: no build, one WARN" || fail "16d. no verdict: $(cat "$T/build.log" 2>&1) / $out"
 
 echo "spl-box-pick-hwload: $fails failure(s)"
 exit $((fails > 0))

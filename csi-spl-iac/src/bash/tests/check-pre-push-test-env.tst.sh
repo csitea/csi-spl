@@ -4,7 +4,7 @@
 #          features: features/run-ci-tests.sh) drop the caller's lane-only env
 #          before the run, so no test the gate runs reads a lane's
 #          REVIEW_READY_* / PRE_PUSH_* / PUSH_* / SPL_PUSH_MASTER_* /
-#          SPL_GATE_SLOT_PRIO / SPOOL_* (SPL-8504, found in the SPL-8462 R7:
+#          SPL_GATE_SLOT_PRIO / SPL_GATE_SLOT_AGENT (SPL-8958) / SPOOL_* (SPL-8504, found in the SPL-8462 R7:
 #          only SPOOL_* was dropped, so test-spawn-remote.sh had to strip
 #          REVIEW_READY_* itself). CI has none of them.
 #   Hermetic: a throwaway tree whose runners are stubs that record every
@@ -13,7 +13,9 @@
 #        var; CONTROL: SPL_GATE_SLOT_HELD and an unrelated var still reach it
 #     2. the orc-features part (_pp_part_orc_features): the same
 #     3. _pp_test_env_drop keeps the vars that only share a word
-#        (MY_PRE_PUSH_X, SPL_GATE_SLOTS, REVIEW_READYX)
+#        (MY_PRE_PUSH_X, SPL_GATE_SLOTS, REVIEW_READYX, SPL_GATE_SLOT_AGENTX)
+#     4. SPL_GATE_SLOT_AGENT (the push worker's lane id, SPL-8958) is dropped
+#        by _pp_test_env_drop; RED on the regex before SPL-8958 round 2
 #   Red control: PP_FUNC_FROM=<check-pre-push.func.sh of bdc72d8c7b> and
 #   PPF_FUNC_FROM=<check-pre-push-features.func.sh of bdc72d8c7b>: 1 and 2
 #   FAIL (the runner sees every planted var but SPOOL_*); 3 guards the
@@ -53,7 +55,7 @@ printf 'exit 0\n' >"$T/csi-spl-iac/src/bash/tests/bash-cleancode.tst.sh"
 plant() {
   ( export REVIEW_READY_BRIEF=/x/brief.md REVIEW_READY_GATE=false \
       PRE_PUSH_CACHE=/x/parts.green PRE_PUSH_TIER=full PUSH_BRANCH=review/x \
-      SPL_PUSH_MASTER_TOKEN=tok SPL_PUSH_MASTER_STATE=/x SPL_GATE_SLOT_PRIO=land \
+      SPL_PUSH_MASTER_TOKEN=tok SPL_PUSH_MASTER_STATE=/x SPL_GATE_SLOT_PRIO=land SPL_GATE_SLOT_AGENT=c-999 \
       SPOOL_BOX_TAG=y SPL_GATE_SLOT_HELD=1 PPT_KEEP=1 SEEN="$2" PRE_PUSH_PART_TIMEOUT=60
     _PP_TIER=full _PPF_FEATS=alpha "$1" "$T" >/dev/null 2>&1 )
 }
@@ -74,6 +76,11 @@ eq "2 the feature runner sees no lane-only var, the controls survive" \
 got="$( export MY_PRE_PUSH_X=1 SPL_GATE_SLOTS=2 REVIEW_READYX=1 PUSH_CMD=status
   envv=(env); _pp_test_env_drop 2>/dev/null; printf '%s\n' "${envv[@]}" | grep -xE 'MY_PRE_PUSH_X|SPL_GATE_SLOTS|REVIEW_READYX|PUSH_CMD' | sort | paste -sd' ' - )"
 eq "3 only whole prefixes are dropped (PUSH_CMD), never a var that shares a word" "PUSH_CMD" "$got"
+
+# 4
+got="$( export SPL_GATE_SLOT_AGENT=c-999 SPL_GATE_SLOT_AGENTX=1
+  envv=(env); _pp_test_env_drop 2>/dev/null; printf '%s\n' "${envv[@]}" | grep -xE 'SPL_GATE_SLOT_AGENTX?' | sort | paste -sd' ' - )"
+eq "4 SPL_GATE_SLOT_AGENT is dropped, SPL_GATE_SLOT_AGENTX is not" "SPL_GATE_SLOT_AGENT" "$got"
 
 echo "check-pre-push-test-env: $fails failure(s)"
 exit $(( fails > 0 ))

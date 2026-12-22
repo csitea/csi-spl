@@ -36,7 +36,9 @@
 #      is exit 1. RED on master: FATAL LANE_PHASE, nothing put
 #  12. COUNTING (SPL-8958 step 2): a lane whose review-ready gate waits for a
 #      slot (gate-slot's _gs_phase, the real writer) ends in wait-review, not
-#      build: the hub got wait-gate, build, wait-review in that order, 3 puts
+#      build: the hub got wait-gate, build, wait-review in that order, 3 puts.
+#      The caller's SPL_GATE_SLOT_* (but HELD) is unset at the top, so a land
+#      gate's SPL_GATE_SLOT_AGENT=<lander> never names the lane
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -51,6 +53,12 @@ export LOGIN_STATE_DIR="$T/login-state"
 trap 'rm -rf "$T"' EXIT
 # the running agent's own id never reaches a case (gate-slot reads it first)
 unset SPOOL_AGENT_ID
+# nor the push worker's gate-slot env (SPL-8958 round 2: the land gate exports
+# SPL_GATE_SLOT_AGENT=<lander>, which gate-slot takes over the lane's id in 12).
+# SPL_GATE_SLOT_HELD stays: the suite never queues for a second slot.
+for _v in $(compgen -e); do
+  [[ "$_v" == SPL_GATE_SLOT_* && "$_v" != SPL_GATE_SLOT_HELD ]] && unset "$_v"
+done; unset _v
 mkdir -p "$T/bin" "$T/hub" "$T/spool"
 
 cat >"$T/bin/hub" <<'STUB'

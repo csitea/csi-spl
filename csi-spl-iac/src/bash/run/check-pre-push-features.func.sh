@@ -138,10 +138,13 @@ _ppf_parts() {
 #   SPL_PUSH_MASTER_*  the push worker's land token and state dir, and
 #   SPL_GATE_SLOT_PRIO its land turn (spl-push-master.func.sh); read by the
 #                      pre-push hook (test-pre-push-lane-push.sh) and gate-slot
+#   SPL_GATE_SLOT_AGENT the lane id the push worker hands its gate's slot
+#                      (SPL-8958); gate-slot takes it over SPOOL_AGENT_ID, so a
+#                      test that writes a lane phase named the lander
 # Kept: SPL_GATE_SLOT_HELD (the suite must not queue for a second slot under
 # the one the gate holds), PATH, HOME, TMPDIR and the ORC_TEST_* the part
 # itself adds after the drops.
-_PP_TEST_ENV_DROP_RX='^(SPOOL_|REVIEW_READY_|PRE_PUSH_|PUSH_|SPL_PUSH_MASTER_)|^SPL_GATE_SLOT_PRIO$'
+_PP_TEST_ENV_DROP_RX='^(SPOOL_|REVIEW_READY_|PRE_PUSH_|PUSH_|SPL_PUSH_MASTER_)|^SPL_GATE_SLOT_(PRIO|AGENT)$'
 _pp_test_env_drop() {
   local v
   for v in $(compgen -e); do [[ "$v" =~ $_PP_TEST_ENV_DROP_RX ]] && envv+=(-u "$v"); done

@@ -29,7 +29,9 @@
 # @description It prints one `enqueue:` line per seat. With REVIEW_SPLIT_ASK
 # @description and DRY_RUN=0 it queues them (one row per ask): the CODE seat
 # @description on that ask, the TESTS seat on a new ask (do_spl_ask_put, kind
-# @description task, topic the brief's Task:) through do_spl_spawn_enqueue,
+# @description task, topic the brief's Task:, discussion the R7 ask's, else
+# @description the brief's Discussion:/Topic:, so both halves rank at one
+# @description priority, SPL-8942; none: a WARN) through do_spl_spawn_enqueue,
 # @description SPAWN_CLASS from the caller, checked before any brief is
 # @description written. The TESTS ask id is a uuid5 of the R7 ask and the
 # @description TESTS slug, and both puts are idempotent, so a run that failed
@@ -176,13 +178,33 @@ _spl_review_split_write() {
 # per ask), both through do_spl_spawn_enqueue. The TESTS ask id is uuid5 of
 # the R7 ask and the TESTS slug: a re-run puts and queues the same ask.
 _spl_review_split_enqueue() {
-  local id task
+  local id task disc
   ASK_ID="$REVIEW_SPLIT_ASK" SPAWN_PLACE="$2" do_spl_spawn_enqueue || { do_log "FATAL the CODE seat $2 was not queued"; return 1; }
   id="$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "spl-review-split:" + sys.argv[1] + ":" + sys.argv[2]))' "$REVIEW_SPLIT_ASK" "${3#*:}")" || return 1
   task="$(_spl_review_split_field "$1" Task '[A-Za-z0-9._-]+')"
-  ASK_ID="$id" ASK_KIND=task ASK_FROM="${ASK_BY:-$(spl_role_seat 1)}" ASK_TOPIC="$task" \
+  disc="$(_spl_review_split_discussion "$1")"
+  [[ -n "$disc" ]] || do_log "WARN no discussion on ask $REVIEW_SPLIT_ASK nor a Discussion:/Topic: line in $1: the TESTS seat ${3#*:} is queued at its default priority, not its CODE half's"
+  ASK_ID="$id" ASK_KIND=task ASK_FROM="${ASK_BY:-$(spl_role_seat 1)}" ASK_TOPIC="$task" ASK_DISCUSSION="$disc" \
     ASK_SUMMARY="R7 TESTS half ${3#*:} (SPL-8408 two-seat review)" do_spl_ask_put ||
     { do_log "FATAL the TESTS seat's ask $id was not put: queue ${3} by hand"; return 1; }
-  ASK_ID="$id" SPAWN_PLACE="$3" do_spl_spawn_enqueue || { do_log "FATAL the TESTS seat $3 was not queued (ask $id)"; return 1; }
+  ASK_ID="$id" SPAWN_PLACE="$3" ASK_DISCUSSION="$disc" do_spl_spawn_enqueue || { do_log "FATAL the TESTS seat $3 was not queued (ask $id)"; return 1; }
   do_log "OK queued both seats: $2 on ask $REVIEW_SPLIT_ASK, $3 on ask $id"
+}
+
+# _spl_review_split_discussion <brief>: the discussion of the R7 ask
+# REVIEW_SPLIT_ASK (a full id or a prefix), so the TESTS ask ranks at its
+# CODE half's priority (SPL-8942): the hub's row (the book spl_asks_load
+# reads; the CODE enqueue read it in a subshell), else this machine's journal
+# copy, else the brief's Discussion: or Topic: line (a full lowercase UUID).
+# Nothing when none has it.
+_spl_review_split_discussion() {
+  local u='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' d=""
+  [[ -n "${ASKS_ROWS:-}" ]] || ! declare -F spl_asks_load >/dev/null || spl_asks_load >/dev/null 2>&1 || true
+  d="$(jq -r --arg i "$REVIEW_SPLIT_ASK" 'first(.[]? | select(.ask_id | tostring | startswith($i))) | .discussion // ""' <<<"${ASKS_ROWS:-[]}" 2>/dev/null)"
+  [[ "$d" =~ ^$u$ ]] || { ! declare -F spool_ask_journal_get >/dev/null ||
+    d="$(spool_ask_journal_get "$REVIEW_SPLIT_ASK" 2>/dev/null | jq -r '.discussion // ""' 2>/dev/null)"; }
+  [[ "$d" =~ ^$u$ ]] || d="$(_spl_review_split_field "$1" Discussion "$u")"
+  [[ "$d" =~ ^$u$ ]] || d="$(_spl_review_split_field "$1" Topic "$u")"
+  [[ "$d" =~ ^$u$ ]] && printf '%s' "$d"
+  return 0
 }

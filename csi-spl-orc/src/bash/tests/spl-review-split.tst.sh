@@ -36,6 +36,12 @@
 #        id); the TESTS half with REVIEW_SPLIT_ASK -> rc 1, nothing queued
 #    10. RED CONTROL (R7 c-376 W1) REVIEW_SPLIT_ASK + SPAWN_CLASS with
 #        DRY_RUN=1 -> rc 0, nothing queued, both enqueue: lines printed
+#    11. RED CONTROL (SPL-8942) the TESTS ask gets the R7 ask's discussion:
+#        the hub row of REVIEW_SPLIT_ASK (a prefix) with discussion D -> the
+#        TESTS put and enqueue carry ASK_DISCUSSION=D (on 46e00a21e9 both
+#        carried none, so a P1 split queued its TESTS half at P3); no hub
+#        discussion, the brief's Discussion: line -> that one; NEGATIVE
+#        CONTROL none anywhere -> one WARN, both seats queued as before
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -73,8 +79,8 @@ run() {
     set -uo pipefail
     do_log() { echo "$*"; }
     spl_role_seat() { echo c-001; }
-    do_spl_spawn_enqueue() { echo "enqueue ask=$ASK_ID place=$SPAWN_PLACE class=$SPAWN_CLASS" >>"$CALLS"; [[ "$SPAWN_PLACE" != "${FAIL_PLACE:-}" ]]; }
-    do_spl_ask_put() { echo "put ask=$ASK_ID kind=$ASK_KIND from=$ASK_FROM topic=$ASK_TOPIC" >>"$CALLS"; }
+    do_spl_spawn_enqueue() { echo "enqueue ask=$ASK_ID place=$SPAWN_PLACE class=$SPAWN_CLASS" >>"$CALLS"; echo "enqueue disc=${ASK_DISCUSSION:-}" >>"$CALLS.disc"; [[ "$SPAWN_PLACE" != "${FAIL_PLACE:-}" ]]; }
+    do_spl_ask_put() { echo "put ask=$ASK_ID kind=$ASK_KIND from=$ASK_FROM topic=$ASK_TOPIC" >>"$CALLS"; echo "put disc=${ASK_DISCUSSION:-}" >>"$CALLS.disc"; }
     source "$0" || { echo "FATAL cannot source $0"; exit 97; }
     do_spl_review_split' "$FUNC" >"$T/out" 2>&1
 }
@@ -203,6 +209,29 @@ run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_ASK=8a70dfd7 SPAWN_CLASS=feat
   grep -qx "enqueue: SPAWN_PLACE=grok:c001-spl1-tests-r7 (TESTS half, its own ask: one row per ask)" "$T/out" &&
   pass "10. RED CONTROL: REVIEW_SPLIT_ASK + SPAWN_CLASS in a dry run -> rc 0, nothing queued, both enqueue: lines" ||
   fail "10. dry ask rc=$rc calls=$(cat "$T/calls") out=$(cat "$T/out")"
+
+# --- 11. the TESTS ask carries the R7 ask's discussion (SPL-8942) -----------------------------------
+D=6bedcfb8-1111-4222-8333-444455556666 D2=59f725e4-08ca-4e6e-8490-1902a708eba3
+ROWS='[{"ask_id":"0000aaaa-0000-0000-0000-000000000000","discussion":"'$D2'"},{"ask_id":"8a70dfd7-0000-0000-0000-000000000001","discussion":"'$D'"}]'
+rm -rf "$B"; brief c001-spl1-r7 1 "$S10" s10; : >"$T/calls"; : >"$T/calls.disc"
+run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_ASK=8a70dfd7 SPAWN_CLASS=feature ASKS_ROWS="$ROWS"; rc=$?
+mapfile -t calls <"$T/calls"; mapfile -t discs <"$T/calls.disc"
+(( rc == 0 )) && [[ ${#calls[@]} == 3 && "${discs[*]}" == "enqueue disc= put disc=$D enqueue disc=$D" ]] && ! grep -q '^WARN no discussion' "$T/out" &&
+  pass "11. RED CONTROL: the R7 ask's hub discussion D -> the TESTS put and enqueue carry ASK_DISCUSSION=D" ||
+  fail "11. hub disc rc=$rc discs=${discs[*]} calls=${calls[*]} out=$(tail -3 "$T/out")"
+rm -rf "$B"; brief c001-spl1-r7 1 "$S10" s10; sed -i "s/^Task:.*/&\nDiscussion: $D2/" "$B/c001-spl1-r7.md"; : >"$T/calls"; : >"$T/calls.disc"
+run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_ASK=8a70dfd7 SPAWN_CLASS=feature ASKS_ROWS='[{"ask_id":"8a70dfd7-0000-0000-0000-000000000001","discussion":""}]'; rc=$?
+mapfile -t discs <"$T/calls.disc"
+(( rc == 0 )) && [[ "${discs[*]}" == "enqueue disc= put disc=$D2 enqueue disc=$D2" ]] &&
+  pass "11. no hub discussion: the brief's Discussion: line -> the TESTS ask's" || fail "11. brief disc rc=$rc discs=${discs[*]} out=$(tail -3 "$T/out")"
+rm -rf "$B"; brief c001-spl1-r7 1 "$S10" s10; : >"$T/calls"; : >"$T/calls.disc"
+run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_ASK=8a70dfd7 SPAWN_CLASS=feature; rc=$?
+mapfile -t calls <"$T/calls"; mapfile -t discs <"$T/calls.disc"
+(( rc == 0 )) && [[ ${#calls[@]} == 3 && "${calls[0]}" == "enqueue ask=8a70dfd7 place=agy:c001-spl1-r7 class=feature" &&
+  "${calls[2]}" =~ ^enqueue\ ask=[0-9a-f-]{36}\ place=grok:c001-spl1-tests-r7\ class=feature$ && "${discs[*]}" == "enqueue disc= put disc= enqueue disc=" ]] &&
+  [[ "$(grep -c '^WARN no discussion on ask 8a70dfd7' "$T/out")" == 1 ]] &&
+  pass "11. NEGATIVE CONTROL: no discussion anywhere -> one WARN, both seats queued as before" ||
+  fail "11. none rc=$rc discs=${discs[*]} calls=${calls[*]} out=$(cat "$T/out")"
 
 echo "spl-review-split: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

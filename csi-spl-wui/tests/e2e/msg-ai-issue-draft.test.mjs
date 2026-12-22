@@ -108,19 +108,21 @@ try {
     } catch { /* private mode */ }
   }, EXTRA)
   await p.setViewport({ width: 1280, height: 800, isMobile: false, hasTouch: false, deviceScaleFactor: 1 })
-  await p.goto(`${srv.base}/channel/lobby?topic=${TASK}`, { waitUntil: 'domcontentloaded' })
+  const resp = await p.goto(`${srv.base}/channel/lobby?topic=${TASK}`, { waitUntil: 'domcontentloaded' })
+  if (!resp?.ok()) throw new Error(`goto /channel/lobby: HTTP ${resp?.status() ?? 'no response'}`)
   await p.waitForSelector('.spool-shell', { timeout: NAV_TIMEOUT })
   ok('the topic opens with the message', await p.waitForSelector(card, { visible: true, timeout: 15000 }).then(() => true, () => false))
   await sleep(400)
 
   const opened = (await rightClick(p, `${card} .msg-body`)) && await p.waitForSelector(`${menu} [data-testid=msg-menu-ai-issue]`, { visible: true, timeout: 5000 }).then(() => true, () => false)
   ok('the message menu offers Turn into an issue', opened)
-  await p.click('[data-testid=msg-menu-ai-issue]').catch(() => {})
+  /* no menu, no pick: a click on a missing item throws and stops the run */
+  await p.click('[data-testid=msg-menu-ai-issue]')
 
   const onIssues = await until(p, () => location.pathname.endsWith('/issues'), null, 10000)
   const draftTitle = await until(p, (t) => document.querySelector('[data-test=issues-newrow-title]')?.value === t, TITLE, 10000)
   ok('the pick opens the new-issue draft on /issues, titled from the message', onIssues && draftTitle,
-    { path: await p.evaluate(() => location.pathname + location.search), title: await p.$eval('[data-test=issues-newrow-title]', (e) => e.value).catch(() => null) })
+    { path: await p.evaluate(() => location.pathname + location.search), title: await p.evaluate(() => document.querySelector('[data-test=issues-newrow-title]')?.value ?? '') })
   const addr = await until(p, () => !/[?&]issue=/.test(location.search), null, 4000)
   ok('the address names no issue', addr, await p.evaluate(() => location.search))
   const disc = await until(p, (task) => Boolean(document.querySelector(`[data-test=issues-newrow-discussions] [data-test=issue-discussion][data-task="${task}"]`)), TASK, 8000)
@@ -130,7 +132,7 @@ try {
   const before = await p.evaluate(rowsTitled, TITLE).catch(() => ['?'])
   ok('nothing is created before Create', before.length === 0, before)
 
-  await p.click('[data-test=issues-newrow] [data-test=issues-create]').catch(() => {})
+  await p.click('[data-test=issues-newrow] [data-test=issues-create]')
   const created = await until(p, (t) => [...document.querySelectorAll('[data-test=issues-row]')].some((r) => r.querySelector('.issues-title')?.textContent.trim() === t), TITLE, 10000)
   const keys = await p.evaluate(rowsTitled, TITLE).catch(() => [])
   const refused = await p.$eval('[data-test=issues-save-error], [data-test=issues-list-error]', (e) => e.textContent.trim()).catch(() => '')
@@ -141,7 +143,7 @@ try {
     path: location.pathname + location.search,
   }))
   ok('Create makes the one issue', created && keys.length === 1, { keys, refused, state })
-  if (keys[0]) await p.click(`[data-test=issues-row][data-key="${keys[0]}"] .issues-c-key`).catch(() => {})
+  if (keys[0]) await p.click(`[data-test=issues-row][data-key="${keys[0]}"] .issues-c-key`)
   const desc = await p.waitForSelector('[data-test=issues-detail-rendered]', { visible: true, timeout: 8000 })
     .then(() => p.$eval('[data-test=issues-detail-rendered]', (e) => e.textContent.replace(/\s+/g, ' ').trim()), () => '')
   ok('its description has the attribute lines, then the message and its source',

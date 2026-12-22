@@ -6,7 +6,8 @@
  * It draws a launcher button and frames /embed/v1/chat?e=<embed-id> from the
  * hub. The page never sees the visitor token or a message: the two sides
  * exchange UI events only (open, close, unread count) through postMessage,
- * each with an exact targetOrigin and an event.origin check.
+ * each with an exact targetOrigin and an event.origin check. Escape on the
+ * page closes the open chat and returns focus to the button.
  *
  * A relink mail (T206) opens this page with #spool-relink=<code>: the loader
  * takes the code out of the page's address and hands it to the iframe in the
@@ -94,6 +95,13 @@
     badge.style.display = n > 0 && !open ? "block" : "none";
   }
   button.addEventListener("click", function () { setOpen(!open, true); });
+  // Escape closes the open chat and puts focus back on the launcher; closed,
+  // it does nothing.
+  document.addEventListener("keydown", function (e) {
+    if (!open || (e.key !== "Escape" && e.key !== "Esc")) return;
+    setOpen(false, true);
+    button.focus();
+  });
 
   window.addEventListener("message", function (e) {
     if (e.origin !== hub || e.source !== frame.contentWindow) return;

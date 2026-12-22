@@ -264,6 +264,9 @@ same parts.
   `Cross-Origin-Resource-Policy: cross-origin`. Parent and iframe exchange
   `postMessage` with an exact `targetOrigin` and check `event.origin`: UI
   events only (open, close, unread count), never message text.
+- **Escape closes the open chat** (SPL-8836): while the chat is open, Escape
+  on the page closes it, tells the frame (`close`) and returns focus to the
+  launcher button; while it is closed, Escape does nothing.
 - **Embedded user who is signed in on the customer's site** (R3): the
   customer's server signs a short JWT (5 min, `sub` = their user id, `aud` =
   the embed id) with a per-embed key the customer makes on the embed admin

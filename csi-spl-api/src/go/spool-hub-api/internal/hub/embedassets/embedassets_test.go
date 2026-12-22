@@ -89,6 +89,10 @@ func TestHarnessRedControls(t *testing.T) {
 		{"loader targetOrigin *", "loader.js", `postMessage(uiEvent(ev), hub)`, `postMessage(uiEvent(ev), "*")`},
 		{"loader no origin check", "loader.js", `e.origin !== hub || `, ``},
 		{"loader no source check", "loader.js", ` || e.source !== frame.contentWindow`, ``},
+		// SPL-8836: Escape closes the open chat, focus back on the launcher.
+		{"loader Escape does not close", "loader.js", `document.addEventListener("keydown"`, `document.addEventListener("keyup"`},
+		{"loader Escape keeps focus in the page", "loader.js", `    button.focus();`, ``},
+		{"loader Escape acts while closed", "loader.js", `if (!open || (e.key`, `if ((e.key`},
 		// T202b: the relink code.
 		{"loader posts the relink code", "loader.js", `if (on) setUnread(0);`,
 			`if (on) setUnread(0); if (relink) frame.contentWindow.postMessage({ spl: 1, ev: "open", n: relink }, hub);`},

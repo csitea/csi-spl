@@ -27,6 +27,14 @@
 #      writes a plan only when all three lines are there; wui-e2e takes its
 #      matrix, E2E_SHARD, file list and name from the plan with the 8-shard
 #      default, and a mapped job is named "wui: mapped browser e2e"
+#   8. NO E2E FILE (SPL-9084): a push of paths outside every WUI input (a cnf
+#      env yaml, a .github workflow other than wf 10, orc/api code, an
+#      unmarked doc) plans files=- on 1 shard; a cnf file a WUI build module
+#      reads, unknown reads, a doc marked public at base or head, wf 10 and a
+#      WUI layout stay the full suite; a spec dir maps to the roadmap e2e
+#      files; a component + cnf stays mapped. The real _ppe_ci_reads names
+#      cnf all.env.yaml and spl-spec-progress.func.sh. wf 10 skips every
+#      step but one of its wui-e2e job on files=- and names that job apart.
 #   CONTROLS: a wf 10 whose matrix is the literal 1..8, one whose plan runs
 #      on every event, one that plans a dispatch without express_base, one
 #      that writes express_base unchecked, and
@@ -172,6 +180,12 @@ check_wiring() {  # <wf 10 file> - the first violation, or nothing
   [[ "$step" == *'E2E_SHARD: "${{ matrix.shard }}/${{ needs.wui-e2e-plan.outputs.n || 8 }}"'* \
      && "$step" == *'E2E_FILES: ${{ needs.wui-e2e-plan.outputs.files }}'* && "$step" == *'pnpm run test:e2e $E2E_FILES'* ]] \
     || { echo "the browser step does not shard by the plan's n (default 8) or does not pass E2E_FILES"; return; }
+  [[ "$(yq '.jobs.wui-e2e.name' "$f")" == *"needs.wui-e2e-plan.outputs.files == '-' && 'wui: no browser e2e needed' ||"* ]] \
+    || { echo "the wui-e2e name does not tell a files=- job apart"; return; }
+  [[ "$(yq '[.jobs.wui-e2e.steps[] | select(.if == "${{ needs.wui-e2e-plan.outputs.files == '"'-'"' }}")] | length' "$f")" == 1 ]] \
+    || { echo "wui-e2e has no single step for files=-"; return; }
+  [[ "$(yq '[.jobs.wui-e2e.steps[] | select(.if != "${{ needs.wui-e2e-plan.outputs.files == '"'-'"' }}" and .if != "${{ needs.wui-e2e-plan.outputs.files != '"'-'"' }}")] | length' "$f")" == 0 ]] \
+    || { echo "a wui-e2e step runs on files=- (each step but the one must carry files != '-')"; return; }
   [[ -n "$e2e" ]]
 }
 v=$(check_wiring "$W10"); [[ -z "$v" ]] && pass "7. wf 10: classify's wui_base -> wui-e2e-plan (push or dispatch with express_base, all-or-nothing) -> the wui-e2e matrix, 8 by default" \
@@ -192,7 +206,63 @@ mut every-event 'if [[ "$EVENT" == push || ( "$EVENT" == workflow_dispatch && -n
             # shellcheck disable=SC2016' 'if true; then
             # shellcheck disable=SC2016'
 mut base-unchecked 'if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]; then echo "wui_base=$BASE" >>"$GITHUB_OUTPUT"; fi' 'echo "wui_base=$BASE" >>"$GITHUB_OUTPUT"'
+mut browser-on-none "if: \${{ needs.wui-e2e-plan.outputs.files != '-' }}
+        env:
+          CI: \"1\"" "env:
+          CI: \"1\""
+mut name-no-none "needs.wui-e2e-plan.outputs.files == '-' && 'wui: no browser e2e needed' || " ""
 mut dispatch-no-base '( "$EVENT" == workflow_dispatch && -n "$BASE" )' '"$EVENT" == workflow_dispatch'
+
+# --- 8. NO E2E FILE (SPL-9084) ----------------------------------------------------
+g checkout -q -B nofile "$BASE"
+mkdir -p "$R/csi-spl-cnf/csi-spl" "$R/csi-spl-orc/lib" "$R/csi-spl-api/x" "$R/csi-spl-doc/doc/md" "$R/csi-spl-doc/specs/001-a"
+for p in csi-spl-cnf/csi-spl/dev.env.yaml csi-spl-cnf/csi-spl/all.env.yaml .github/workflows/20_hub.yml \
+         csi-spl-orc/lib/x.sh csi-spl-api/x/main.go csi-spl-doc/doc/md/plain.md csi-spl-doc/specs/001-a/spec.md; do echo x >"$R/$p"; done
+printf '# pub\n<!-- public: true -->\n' >"$R/csi-spl-doc/doc/md/pub.md"
+printf '# was\n<!-- public: true -->\n' >"$R/csi-spl-doc/doc/md/was.md"
+echo "await page.goto('/roadmap')" >"$W/tests/e2e/roadmap.test.mjs"
+g add -A; g commit -qm nofile; B3=$(g rev-parse HEAD)
+change3() { g checkout -q -B c3 "$B3"; local p; for p in "$@"; do echo "// $RANDOM" >>"$R/$p"; done; g add -A; g commit -qm c3; g rev-parse HEAD; }
+_ppe_ci_reads() { printf '%s\n' csi-spl-cnf/csi-spl/all.env.yaml 'csi-spl-doc/doc/help'; }
+NONE=$'n=1\nshards=[1]\nfiles=-'
+expect_none() {  # <case> <paths>...
+  local c="$1" h got; shift; h=$(change3 "$@"); got=$(plan "$B3" "$h")
+  [[ "$got" == "$NONE" ]] && grep -q 'no e2e file' "$T/why" && pass "8. $c: files=- on 1 shard ($(cat "$T/why"))" \
+    || fail "8. $c planned '$(tr '\n' ' ' <<<"$got")' ($(cat "$T/why")), want n=1 shards=[1] files=-"
+}
+expect_full8() {  # <case> <paths>...
+  local c="$1" h got; shift; h=$(change3 "$@"); got=$(plan "$B3" "$h")
+  [[ "$got" == "$FULL" ]] && pass "8. $c: the full suite ($(cat "$T/why"))" || fail "8. $c planned '$(tr '\n' ' ' <<<"$got")' ($(cat "$T/why")), want the full suite"
+}
+expect_none "a cnf env yaml alone (RED CONTROL: the full suite before SPL-9084)" csi-spl-cnf/csi-spl/dev.env.yaml
+expect_none "a .github workflow other than wf 10 alone (RED CONTROL: the full suite before SPL-9084)" .github/workflows/20_hub.yml
+expect_none "orc lib + api code + an unmarked doc" csi-spl-orc/lib/x.sh csi-spl-api/x/main.go csi-spl-doc/doc/md/plain.md
+expect_full8 "cnf all.env.yaml (a WUI build module reads it)" csi-spl-cnf/csi-spl/all.env.yaml
+expect_full8 "a doc marked public + a cnf env yaml" csi-spl-doc/doc/md/pub.md csi-spl-cnf/csi-spl/dev.env.yaml
+expect_full8 "wf 10 alone" .github/workflows/10_ci-quality.yml
+expect_full8 "a WUI layout + a cnf env yaml" csi-spl-wui/src/layouts/default.vue csi-spl-cnf/csi-spl/dev.env.yaml
+g checkout -q -B unmark "$B3"; printf '# was\n' >"$R/csi-spl-doc/doc/md/was.md"; g commit -qam unmark
+got=$(plan "$B3" "$(g rev-parse HEAD)")
+[[ "$got" == "$FULL" ]] && pass "8. a doc marked public at base, unmarked at head: the full suite" || fail "8. an unmarked-at-head doc planned '$(tr '\n' ' ' <<<"$got")'"
+h=$(change3 csi-spl-cnf/csi-spl/dev.env.yaml)
+got=$(_ppe_ci_reads() { return 1; }; plan "$B3" "$h")
+[[ "$got" == "$FULL" ]] && pass "8. the WUI build's reads unknown: a cnf env yaml runs the full suite" || fail "8. unknown reads planned '$(tr '\n' ' ' <<<"$got")'"
+h=$(change3 csi-spl-doc/specs/001-a/spec.md); got=$(plan "$B3" "$h")
+[[ "$(field files "$got")" == tests/e2e/roadmap.test.mjs && "$(field n "$got")" == 1 ]] \
+  && pass "8. a spec dir alone maps to the roadmap e2e file (RED CONTROL: the full suite before SPL-9084)" \
+  || fail "8. a spec dir planned '$(tr '\n' ' ' <<<"$got")' ($(cat "$T/why")), want tests/e2e/roadmap.test.mjs on 1 shard"
+h=$(change3 csi-spl-wui/src/components/FooBar.vue csi-spl-cnf/csi-spl/dev.env.yaml); got=$(plan "$B3" "$h")
+[[ "$(field files "$got")" == tests/e2e/foo.test.mjs ]] && pass "8. a component + a cnf env yaml stays mapped (not files=-)" \
+  || fail "8. component + cnf planned '$(tr '\n' ' ' <<<"$got")' ($(cat "$T/why"))"
+unset -f _ppe_ci_reads
+# shellcheck source=/dev/null
+source "$FUNC"
+reads=$(_ppe_ci_reads "$APP_ROOT")
+grep -qx csi-spl-cnf/csi-spl/all.env.yaml <<<"$reads" && grep -qx csi-spl-orc/src/bash/run/spl-spec-progress.func.sh <<<"$reads" \
+  && pass "8. the real _ppe_ci_reads names cnf all.env.yaml and spl-spec-progress.func.sh ($(grep -c . <<<"$reads") paths)" \
+  || fail "8. the real _ppe_ci_reads read '$(tr '\n' ' ' <<<"$reads")'"
+[[ -z "$(_ppe_ci_reads "$T/no-tree")" ]] && ! _ppe_ci_reads "$T/no-tree" >/dev/null && pass "8. _ppe_ci_reads of a tree without the pre-push map: rc 1, nothing" \
+  || fail "8. _ppe_ci_reads of no tree did not fail"
 
 if [[ $fails -eq 0 ]]; then
   echo "PASS: all ci-wui-e2e-plan.tst.sh assertions"

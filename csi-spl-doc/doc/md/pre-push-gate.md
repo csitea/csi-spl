@@ -190,11 +190,28 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   `error.vue`, `main.css`, `tests/e2e/lib`, `ci-skip.txt`, `src/node`
   (the runner and `e2e-shard-weights.txt`), `src/public`, a `.d.ts`,
   `nuxt.config.ts`, `package.json` or the lockfile, the blog, the e2e
-  scripts of `csi-spl-orc`, `.github/` or this file; also when nothing in
-  the push maps (a locale alone, or no WUI file at all), the map selects
-  nothing, or the plan errs or times out (`_ppe_ci_kind`). A locale
+  scripts of `csi-spl-orc`, wf 10 itself or this file; also when nothing in
+  the push maps and some path is a WUI input (a locale alone, a unit test,
+  a doc marked public, cnf `all.env.yaml`), the map selects nothing, or the
+  plan errs or times out (`_ppe_ci_kind`). A locale
   catalogue, the i18n baselines and language-review reports ride with the
-  component that changed beside them. Replayed on the 179 push gates of
+  component that changed beside them.
+  **No e2e file** (SPL-9084): a push whose every path is outside every WUI
+  input plans `files=-`, and its one `wui: no browser e2e needed` job skips
+  every step but one and ends green (a skipped job would stop classify's
+  `wui_base` from moving). Outside every WUI input means `_ppe_ci_kind out`:
+  `.github/` other than wf 10, `csi-spl-api`, `-rdb`, `-iac`, `-orc`,
+  `-utl`, `-cnf`, or a `*.md` outside `csi-spl-wui/` marked public neither
+  at the base nor at the head (`_ppe_ci_md`; `sync-public-docs.mjs`
+  publishes only a marked doc); and no WUI build module reads it
+  (`_ppe_ci_reads`: the outside paths `_pp_wui_external_map` names for
+  `csi-spl-wui/src/**`, today cnf `all.env.yaml`, the blog posts,
+  `csi-spl-doc/doc/help` and `spl-spec-progress.func.sh`; unknown reads are
+  the full suite). A path under `csi-spl-doc/specs/NNN-*/` (the roadmap
+  `sync-roadmap.mjs` renders) maps to the e2e files that name the roadmap
+  (`_ppe_ci_roadmap`). Replayed on the 4 full-suite push gates of 60 master
+  push runs (2026-12-22) whose plan said "no changed file maps": each
+  now plans 1 shard (5 roadmap files, 84 of 9332 CI s) instead of 8. Replayed on the 179 push gates of
   2026-11-21..27 that ran e2e, 18 map (1..2 shards each, 26 shard jobs
   instead of 144); 161 run the full suite, 52 of them touching no WUI file
   (a shared lib or the cnf, which the classifier sends to every part) and

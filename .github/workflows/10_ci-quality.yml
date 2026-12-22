@@ -881,7 +881,15 @@ jobs:
   # "wui: browser e2e" (spl-qas-ci-accept) sees only full runs. Runs parallel
   # to wui-generate, off the critical path. Accepted risk (report row A2,
   # C5): a harness or viewport fault in a test no mapping picks lands until
-  # the next full run. Gate: ci-wui-e2e-plan.tst.sh.
+  # the next full run. NO E2E FILE (SPL-9084): a push whose every path is
+  # outside every WUI input (_ppe_ci_kind out: .github other than this file,
+  # api, rdb, iac, orc, utl, cnf, an unmarked *.md outside csi-spl-wui/; and
+  # no WUI build module reads it, _ppe_ci_reads) plans files=-: one wui-e2e
+  # job, every step skipped but one, green. A csi-spl-doc/specs/NNN-*/ path
+  # maps to the e2e files that name the roadmap. Still the full suite: this
+  # file, cnf all.env.yaml and the other files a WUI build module reads
+  # (alone), any csi-spl-wui/ path _ppe_ci_kind calls full, a public *.md.
+  # Gate: ci-wui-e2e-plan.tst.sh.
   # ===========================================================================
   wui-e2e-plan:
     name: "wui: e2e plan (the files this push maps to)"
@@ -926,7 +934,11 @@ jobs:
           fi
           printf '%s\n' "$out" | grep . >>"$GITHUB_OUTPUT" || true
           files=$(sed -n 's/^files=//p' <<<"$out")
-          echo "**e2e plan** (${HEAD_SHA:0:12}): ${files:+mapped: $(wc -w <<<"$files") file(s) on $(sed -n 's/^n=//p' <<<"$out") shard(s): $files}${files:-the full suite on 8 shards}" >>"$GITHUB_STEP_SUMMARY"
+          if [[ "$files" == - ]]; then
+            echo "**e2e plan** (${HEAD_SHA:0:12}): no e2e file: no changed path is a WUI input" >>"$GITHUB_STEP_SUMMARY"
+          else
+            echo "**e2e plan** (${HEAD_SHA:0:12}): ${files:+mapped: $(wc -w <<<"$files") file(s) on $(sed -n 's/^n=//p' <<<"$out") shard(s): $files}${files:-the full suite on 8 shards}" >>"$GITHUB_STEP_SUMMARY"
+          fi
 
   # ===========================================================================
   # The WUI browser suite (016 T021): no-x-scroll, console-errors, and the
@@ -941,7 +953,7 @@ jobs:
   # tests/e2e/*.proof.mjs (live sites or credentials).
   # ===========================================================================
   wui-e2e:
-    name: "${{ needs.wui-e2e-plan.outputs.files && 'wui: mapped browser e2e' || 'wui: browser e2e' }} (mock, generated) ${{ matrix.shard }}/${{ needs.wui-e2e-plan.outputs.n || 8 }}"
+    name: "${{ needs.wui-e2e-plan.outputs.files == '-' && 'wui: no browser e2e needed' || needs.wui-e2e-plan.outputs.files && 'wui: mapped browser e2e' || 'wui: browser e2e' }} (mock, generated) ${{ matrix.shard }}/${{ needs.wui-e2e-plan.outputs.n || 8 }}"
     runs-on: ${{ inputs.runner && fromJSON(inputs.runner) || vars.SPOOL_CI_RUNNER && fromJSON(vars.SPOOL_CI_RUNNER) || github.repository == 'csitea/csi-spl' && fromJSON('["self-hosted","spool-ci"]') || 'ubuntu-latest' }}
     # the bundle exists even when its budget step failed (see wui-generate);
     # a failed or skipped wui-e2e-plan leaves its outputs empty: 8 shards
@@ -992,26 +1004,40 @@ jobs:
       run:
         working-directory: csi-spl-wui
     steps:
+      # SPL-9084: a plan of files=- (no changed path is a WUI input, see
+      # wui-e2e-plan) runs this one step and skips every other: the job ends
+      # green, so classify's wui base still moves (a skipped job would not).
+      - name: No changed path is a WUI input (plan files=-), no e2e file runs
+        if: ${{ needs.wui-e2e-plan.outputs.files == '-' }}
+        working-directory: .
+        run: |
+          echo "wui-e2e: the plan names no e2e file (files=-), nothing to run; the 3-hourly schedule runs the full suite"
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: ${{ needs.wui-e2e-plan.outputs.files != '-' }}
 
       # Each Chrome launch writes a ~80 MB profile and nuxt generate its build
       # scratch to TMPDIR: on the job's disk, not the box's shared /tmp tmpfs
       # (see hub-suite; bf696733: a browser launch hit /tmp full).
       - name: Temp files on the runner's disk, not the shared /tmp tmpfs
+        if: ${{ needs.wui-e2e-plan.outputs.files != '-' }}
         run: echo "TMPDIR=$RUNNER_TEMP" >>"$GITHUB_ENV"
 
       # SPL-4790: a full disk fails here with one line, not as a test red.
       - name: Disk guard (CI_DISK_NEED_GB free, else "disk full before tests")
+        if: ${{ needs.wui-e2e-plan.outputs.files != '-' }}
         run: bash ../csi-spl-orc/src/bash/scripts/ci-disk-guard.sh
 
       # Spec 133 round 30 (1): the same orc shard ran 587..915 s on the same
       # files (5 green master runs), every file ~1.6x slower, cpu and wall
       # alike. This line ties each job's wall to the runner's CPUs.
       - name: Runner CPUs (nproc, model), to tie the job wall to the runner
+        if: ${{ needs.wui-e2e-plan.outputs.files != '-' }}
         run: |
           echo "runner-cpus nproc=$(nproc) model=$(lscpu | sed -n 's/^Model name: *//p' | head -1)"
 
       - name: Set up pnpm (version from package.json packageManager)
+        if: ${{ needs.wui-e2e-plan.outputs.files != '-' }}
         uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
           package_json_file: csi-spl-wui/package.json
@@ -1023,17 +1049,21 @@ jobs:
       # re-downloaded all ~720 packages over the box's slow link (ETIMEDOUT,
       # job 108199695609). Keep it in the runner's tool cache, which persists.
       - name: pnpm store in the runner tool cache (persists across jobs)
+        if: ${{ needs.wui-e2e-plan.outputs.files != '-' }}
         run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/pnpm-store" >> "$GITHUB_ENV"
 
       - name: Set up Node
+        if: ${{ needs.wui-e2e-plan.outputs.files != '-' }}
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
 
       - name: pnpm install (frozen lockfile)
+        if: ${{ needs.wui-e2e-plan.outputs.files != '-' }}
         run: pnpm install --frozen-lockfile
 
       - name: Chrome is on the runner (a skip is a failure)
+        if: ${{ needs.wui-e2e-plan.outputs.files != '-' }}
         run: |
           set -euo pipefail
           if [[ -x /usr/bin/google-chrome ]]; then
@@ -1049,12 +1079,14 @@ jobs:
 
       # The bundle wui-generate built for this commit, not a generate per shard.
       - name: The generated bundle (mock tenant) from wui-generate
+        if: ${{ needs.wui-e2e-plan.outputs.files != '-' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: wui-mock-bundle
           path: csi-spl-wui/.output/public
 
       - name: Browser e2e (every tests/e2e/*.test.mjs minus ci-skip.txt, or the mapped files)
+        if: ${{ needs.wui-e2e-plan.outputs.files != '-' }}
         env:
           CI: "1"
           E2E_SHARD: "${{ matrix.shard }}/${{ needs.wui-e2e-plan.outputs.n || 8 }}"

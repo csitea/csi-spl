@@ -494,9 +494,18 @@ _pp_part_wui_e2e() {
 # FAILS SAFE to the full suite: no base, a base that is not an ancestor, a
 # merge in the range, a git error, a changed file every e2e file reads
 # (_ppe_ci_kind full: the shell, tests/e2e/lib, ci-skip.txt, the runner and
-# its weights, the bundle's build inputs, the workflow, this file), no mapped
+# its weights, the bundle's build inputs, wf 10, this file), no mapped
 # file, a selection that fails or selects nothing, or one that needs all 8
 # shards anyway.
+# NO E2E FILE (SPL-9084, spec 206 gate-savings-measure-2026-12-22.md rank 2):
+# a range whose EVERY path is `out` (_ppe_ci_kind: a tree the browser never
+# renders, .github other than wf 10, api, rdb, iac, orc, utl, cnf; or a *.md
+# outside csi-spl-wui/ that _ppe_ci_md finds unmarked at base and head) and
+# that no WUI build module reads (_ppe_ci_reads) plans `files=-`: one
+# wui-e2e job whose steps all skip, so the run's wui jobs stay green (a
+# skipped job would end classify's wui base). A spec dir path (`roadmap`:
+# sync-roadmap renders every csi-spl-doc/specs/NNN-*/) maps to the e2e files
+# that name the roadmap (_ppe_ci_roadmap) instead of all 8.
 # ---------------------------------------------------------------------------
 _PPE_CI_SHARDS=8
 
@@ -511,15 +520,18 @@ _ppe_ci_base() {
 }
 
 # _ppe_ci_kind <path> - how a changed path enters the plan: `full` (every file
-# runs), `map` (the selection reads it) or `none` (no e2e file reads it: the
-# other parts, the unit tests, the live proofs, docs outside the blog, the
-# i18n gates' baselines and language-review reports). A locale catalogue is
+# runs), `map` (the selection reads it), `roadmap` (a spec dir: the roadmap
+# e2e files), `out` (a tree the browser never renders: alone, it runs no e2e
+# file, see NO E2E FILE above), `md` (a *.md outside csi-spl-wui/:
+# _ppe_ci_md decides) or `none` (no e2e file reads it, yet alone it still
+# runs the full suite: the unit tests, the live proofs, the i18n gates'
+# baselines and language-review reports). A locale catalogue is
 # `none` too: its text rides with the component that renders it, which maps;
 # a push of catalogues alone maps nothing and so runs the full suite.
 _ppe_ci_kind() {
   case "$1" in
     csi-spl-wui/i18n/locales/*.json|csi-spl-wui/i18n/lang-review/*|csi-spl-wui/i18n/i18n-*.json) echo none ;;
-    .github/*|csi-spl-iac/src/bash/run/check-pre-push-e2e.func.sh|csi-spl-doc/blog/*) echo full ;;
+    .github/workflows/10_ci-quality.yml|csi-spl-iac/src/bash/run/check-pre-push-e2e.func.sh|csi-spl-doc/blog/*) echo full ;;
     csi-spl-orc/src/bash/scripts/wui-e2e-*|csi-spl-orc/src/bash/scripts/gate-fail-fast.sh) echo full ;;
     csi-spl-orc/src/bash/scripts/ci-disk-guard.sh|csi-spl-orc/src/bash/scripts/render*.sh) echo full ;;
     csi-spl-wui/tests/e2e/lib/*|csi-spl-wui/tests/e2e/ci-skip.txt) echo full ;;
@@ -530,8 +542,69 @@ _ppe_ci_kind() {
     csi-spl-wui/src/node/*|csi-spl-wui/src/python/*|csi-spl-wui/src/*.d.ts) echo full ;;
     csi-spl-wui/src/*.vue|csi-spl-wui/src/*.ts|csi-spl-wui/src/*.js|csi-spl-wui/src/*.mjs|csi-spl-wui/src/*.tsx|csi-spl-wui/src/*.css) echo map ;;
     csi-spl-wui/*) echo full ;;
+    csi-spl-doc/specs/[0-9][0-9][0-9]-*/*) echo roadmap ;;
+    *.md) echo md ;;
+    .github/*|csi-spl-api/*|csi-spl-rdb/*|csi-spl-iac/*|csi-spl-orc/*|csi-spl-utl/*|csi-spl-cnf/*) echo out ;;
     *) echo none ;;
   esac
+}
+
+# _ppe_ci_md <tree> <base> <head> <path> - `out` when the doc is no public
+# doc at <base> nor at <head> (sync-public-docs publishes only a marked one:
+# a `<!-- public: true -->` line or a `public: true` frontmatter key, read
+# here loosely so a near-miss counts as marked), else `none`. A side where
+# git lists the path but cannot show it is `none`.
+_ppe_ci_md() {
+  local r body
+  for r in "$2" "$3"; do
+    [[ -n "$(git -C "$1" ls-tree --name-only "$r" -- "$4" 2>/dev/null)" ]] || continue
+    body="$(git -C "$1" show "$r:$4" 2>/dev/null)" || { echo none; return 0; }
+    grep -qiE '<!--[[:space:]]*public:[[:space:]]*true|^public:[[:space:]]*true' <<<"$body" && { echo none; return 0; }
+  done
+  echo out
+}
+
+# _ppe_ci_roadmap <tree> - the CI e2e files that name the roadmap, as
+# csi-spl-wui/tests/e2e/... paths (the edited-test form _ppe_select pins);
+# rc 1 when there is none.
+_ppe_ci_roadmap() {
+  local t out=""
+  while IFS= read -r t; do
+    grep -qi roadmap "$1/csi-spl-wui/$t" 2>/dev/null && out+="csi-spl-wui/$t"$'\n'
+  done < <(_ppe_candidates "$1/csi-spl-wui")
+  [[ -n "$out" ]] || return 1
+  printf '%s' "$out"
+}
+
+# _ppe_ci_reads <tree> - the repo paths (globs allowed) outside csi-spl-wui/
+# that a WUI build module reads (csi-spl-wui/src/**: sync-blog and sync-help
+# read cnf all.env.yaml, sync-roadmap runs spl-spec-progress.func.sh), from
+# the pre-push map _pp_wui_external_map (one source of truth). rc 1 and
+# nothing when that map is unreadable or names no src module.
+_ppe_ci_reads() {
+  local pp="$1/csi-spl-iac/src/bash/run/check-pre-push.func.sh" reads
+  [[ -f "$pp" ]] || return 1
+  # shellcheck source=/dev/null
+  reads="$( (. "$pp" >/dev/null 2>&1 && _pp_wui_external_map "$1") 2>/dev/null |
+    awk -F'\t' '$1 ~ /^csi-spl-wui\/src\// && $2 != "" { print $2 }' | sort -u)"
+  [[ -n "$reads" ]] || return 1
+  printf '%s\n' "$reads"
+}
+
+# _ppe_ci_unread <tree> <paths> - rc 0 when no WUI build module reads any of
+# <paths> (one per line); rc 1, the reason on stdout, when one does or the
+# reads are unknown.
+_ppe_ci_unread() {
+  local reads f e
+  reads="$(_ppe_ci_reads "$1")" || { echo "the WUI build's outside inputs are unknown (_ppe_ci_reads)"; return 1; }
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    while IFS= read -r e; do
+      # shellcheck disable=SC2053 # an entry may be a glob
+      [[ "$f" == $e || "$f" == "$e"/* ]] && { echo "$f is read by the WUI build ($e)"; return 1; }
+    done <<<"$reads"
+  done <<<"$2"
+  return 0
 }
 
 # _ppe_ci_full <reason> - the full-suite plan: n=8, shards 1..8, no file list
@@ -541,11 +614,19 @@ _ppe_ci_full() {
   printf 'n=%s\nshards=[%s]\nfiles=\n' "$_PPE_CI_SHARDS" "$(seq -s, 1 "$_PPE_CI_SHARDS")"
 }
 
+# _ppe_ci_none <reason> - the no-e2e-file plan: n=1, shards=[1], files=- (wf
+# 10 then skips every step of its one wui-e2e job). The reason to stderr.
+_ppe_ci_none() {
+  echo "wui-e2e plan: no e2e file: $1" >&2
+  printf 'n=1\nshards=[1]\nfiles=-\n'
+}
+
 # _ppe_ci_changed <tree> <base> <head> - the changed paths of kind map, one per
 # line; rc 1, the reason on stdout, when the range or one of its paths needs
-# the full suite.
+# the full suite; rc 2, the reason on stdout, when every path is `out` and no
+# WUI build module reads one (no e2e file).
 _ppe_ci_changed() {
-  local tree="$1" base="$2" head="$3" merges changed f map=""
+  local tree="$1" base="$2" head="$3" merges changed f map="" outs="" rest="" rm=""
   [[ -n "$base" && ! "$base" =~ ^0+$ ]] || { echo "no green wui gate to diff from"; return 1; }
   git -C "$tree" merge-base --is-ancestor "$base" "$head" 2>/dev/null \
     || { echo "base ${base:0:12} is not an ancestor of ${head:0:12} (or unreadable)"; return 1; }
@@ -557,10 +638,21 @@ _ppe_ci_changed() {
     case "$(_ppe_ci_kind "$f")" in
       full) echo "$f is a path every e2e file may read (_ppe_ci_kind)"; return 1 ;;
       map) map+="$f"$'\n' ;;
+      out) outs+="$f"$'\n' ;;
+      roadmap) rm=1 ;;
+      md) if [[ "$(_ppe_ci_md "$tree" "$base" "$head" "$f")" == out ]]; then outs+="$f"$'\n'; else rest=1; fi ;;
+      *) rest=1 ;;
     esac
   done <<<"$changed"
-  [[ -n "$map" ]] || { echo "no changed file maps to an e2e file"; return 1; }
-  printf '%s' "$map"
+  if [[ -n "$rm" ]]; then
+    f="$(_ppe_ci_roadmap "$tree")" || { echo "a spec dir changed and no e2e file names the roadmap"; return 1; }
+    map+="$f"
+  fi
+  [[ -z "$map" ]] || { printf '%s' "$map"; return 0; }
+  [[ -z "$rest" && -n "$outs" ]] || { echo "no changed file maps to an e2e file"; return 1; }
+  _ppe_ci_unread "$tree" "$outs" || return 1
+  echo "${base:0:12}..${head:0:12}: $(grep -c . <<<"$outs") path(s), each outside every WUI input (_ppe_ci_kind out, no WUI build module reads it)"
+  return 2
 }
 
 # _ppe_ci_total <tree> - the CI seconds of every file the full run runs (the
@@ -573,14 +665,17 @@ _ppe_ci_total() {
 
 # _ppe_ci_plan <tree> <base> <head> - the wui-e2e matrix for <base>..<head> on
 # the checkout <tree> (at <head>): three lines for GITHUB_OUTPUT, n=<shards>,
-# shards=[1..n], files=<tests/e2e/... space-separated> (empty: the full suite).
+# shards=[1..n], files=<tests/e2e/... space-separated> (empty: the full suite;
+# `-`: no e2e file, see _ppe_ci_none).
 # The selection is _ppe_select's, under PRE_PUSH_E2E_CI_BUDGET CI seconds
 # (default: 2 full-run shards' worth), no count cap; a file it CUTs waits for
 # the next full run and is named on stderr. n = the selected seconds over one
 # full-run shard's, rounded up, at most the file count; 8 is the full suite.
 _ppe_ci_plan() {
-  local tree="$1" base="$2" head="$3" map sel files cut total per sum n k
-  map="$(_ppe_ci_changed "$tree" "$base" "$head")" || { _ppe_ci_full "$map"; return 0; }
+  local tree="$1" base="$2" head="$3" map sel files cut total per sum n k rc
+  map="$(_ppe_ci_changed "$tree" "$base" "$head")"; rc=$?
+  [[ "$rc" != 2 ]] || { _ppe_ci_none "$map"; return 0; }
+  [[ "$rc" == 0 ]] || { _ppe_ci_full "$map"; return 0; }
   total="$(_ppe_ci_total "$tree")"
   per=$(( (total + _PPE_CI_SHARDS - 1) / _PPE_CI_SHARDS ))
   (( per > 0 )) || { _ppe_ci_full "no e2e file to weigh"; return 0; }

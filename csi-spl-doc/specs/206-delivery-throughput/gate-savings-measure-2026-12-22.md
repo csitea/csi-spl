@@ -107,6 +107,23 @@ accounting for **`17.34h` (69.3%)**.
   8-shard `wui: browser e2e` suite (use mapped or unit-reader checks instead,
   leaving the full 8-shard sweep to the 3h scheduled run) and cache the mock
   Nuxt generate bundle across CI runs.
+- **Outcome (SPL-9084, lane c-042)**: re-measured on `origin/master`
+  `31a7ed046`: of the `n=60` newest completed master push runs of wf 10
+  (2026-12-22, `gh api .../workflows/10_ci-quality.yml/runs?branch=master&event=push&status=completed&per_page=60`,
+  then each run's jobs and its `wui: e2e plan` log), 12 ran the full 8
+  shards (median 168.5 runner-min each); 4 of the 12 only because "no
+  changed file maps to an e2e file" (orc/api/iac code, shared libs,
+  `go.mod`, spec and doc `.md`: 678.2 runner-min, 23.5..25.1 min max shard
+  wall). The other 8 changed a WUI input (6 `e2e-shard-weights.txt`, 1
+  `main.css`, 1 `help-md`) and keep the full suite. The rule and the files
+  that still force the full run: [pre-push-gate.md](../../doc/md/pre-push-gate.md)
+  "No e2e file". Replayed through the new `_ppe_ci_plan`, each of the 4
+  plans 1 shard (5 roadmap e2e files, 84 of 9332 CI s) instead of 8. A
+  push of only non-WUI paths (cnf env yaml, `.github/` other than wf 10)
+  plans `files=-`: one green job with every step skipped but one; none of
+  the 13 of the 60 that ran e2e was such a push, so that saving is not
+  counted here. The bundle
+  cache (lever 2) was not built: not measured.
 
 ### Rank 3 (SPL-9085) — Cache `lint-gosec` per package and scope `api` / `hub` CI runs
 

@@ -1615,7 +1615,9 @@ _spl_review_go_age() {
 # _spl_review_go_vnote <holder> <msg> <sha> <box B> <task>: the newest
 # `review-verified: <msg> <sha> line=ok|rc<n> author-brief=<sha256|none>
 # [author=<id>@<box>] [branch=<branch>] [task=<task>]` note (result or note
-# kind) in the holder's inbox / archive, newer than REVIEW_GO_MAX_AGE, whose
+# kind) in the inbox / archive of any dispatch seat (_spl_review_go_vseats:
+# the verifier sent it to the holder of that moment, and the lease moves
+# between the seats, SPL-8919), newer than REVIEW_GO_MAX_AGE, whose
 # spool `from` is role seat 1 of B, `[acgmq]-001@B`: never a box named in the
 # text, never another agent of B (spec 206 F2 target 2); and for the review
 # message's own task: its task= field (or, without one, its spool task_id)
@@ -1631,10 +1633,10 @@ _spl_review_go_vnote() {
   VN_FROM="" VN_LINE="" VN_HASH="" VN_AUTHOR="" VN_BRANCH="" VN_BRIEF=""
   kinds="$( { [[ -n "${SPOOL_NOTE_KINDS:-}" ]] && declare -F spool_kind_in >/dev/null; } ||
     source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh" >/dev/null 2>&1; echo "${SPOOL_NOTE_KINDS:-note}")"
-  out="$(python3 - "$SPOOL_ROOT/$1" "$2" "$3" "$4" "${VN_FILE:-/dev/null}" "${REVIEW_GO_MAX_AGE:-60}" "${REVIEW_GO_NOW:-}" "result|$kinds" "${5:-}" <<'EOF_PY'
+  out="$(python3 - "$SPOOL_ROOT" "$2" "$3" "$4" "${VN_FILE:-/dev/null}" "${REVIEW_GO_MAX_AGE:-60}" "${REVIEW_GO_NOW:-}" "result|$kinds" "${5:-}" "$(_spl_review_go_vseats "$1")" <<'EOF_PY'
 import datetime as dt, hashlib, json, os, re, sys, uuid
-src, mid, sha, box, outf, mins, now = sys.argv[1:8]
-kinds, task = set(sys.argv[8].split("|")), sys.argv[9]
+root, mid, sha, box, outf, mins, now = sys.argv[1:8]
+kinds, task, seats = set(sys.argv[8].split("|")), sys.argv[9], sys.argv[10].split()
 UUID_RE = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", re.I)
 def relay_uuid(t):
     return t.lower() if UUID_RE.fullmatch(t) else str(uuid.uuid5(uuid.NAMESPACE_URL, "spool-task:" + t))
@@ -1645,8 +1647,8 @@ cut = (now - dt.timedelta(minutes=int(mins))).strftime("%Y%m%dT%H%M%SZ")
 FROM = re.compile(r"[acgmq]-001@" + re.escape(box))
 HDR = re.compile(r"review-verified: (\S+) ([0-9a-f]{40}) line=(ok|rc[0-9]+) author-brief=([0-9a-f]{64}|none)((?: (?:author|branch|task)=\S+)*)")
 best = None
-for sub in ("inbox", "archive"):
-    d = os.path.join(src, sub)
+for sub in [os.path.join(seat, x) for seat in seats for x in ("inbox", "archive")]:
+    d = os.path.join(root, sub)
     try:
         names = [n for n in os.listdir(d) if n.endswith(".json") and n[:16] >= cut]
     except OSError:
@@ -1688,6 +1690,19 @@ print("\037".join((frm, h.group(3), hsh, author, branch, state)))
 EOF_PY
 )" || return 1
   IFS=$'\037' read -r VN_FROM VN_LINE VN_HASH VN_AUTHOR VN_BRANCH VN_BRIEF <<<"$out"
+}
+
+# _spl_review_go_vseats <holder>: the spool ids whose inbox / archive may hold
+# a review-verified note (SPL-8919): the holder, LEASE_MASTER and
+# LEASE_FAILOVER (env or lease.conf), and every role seat 2 or 3 of any vendor
+# with a spool dir here (a seat switched vendor in place, SPL-2544); one per
+# line, each once, the holder first. Never another agent's spool.
+_spl_review_go_vseats() {
+  local s d
+  {
+    printf '%s\n' "$1" "${LEASE_MASTER:-}" "${LEASE_FAILOVER:-}"
+    for d in "$SPOOL_ROOT"/[acgmq]-00[23]; do [[ -d "$d" ]] && printf '%s\n' "${d##*/}"; done
+  } | while IFS= read -r s; do if [[ "$s" =~ ^[A-Za-z0-9_-]+$ ]]; then echo "$s"; fi; done | awk '!seen[$0]++'
 }
 
 # _spl_review_go_one <holder> <msg> <task> <line> <log> <dry> <from>: every

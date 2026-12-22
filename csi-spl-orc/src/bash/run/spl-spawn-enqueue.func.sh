@@ -36,6 +36,12 @@
 # @description topic is no hub topic (a dispatch-<word> task), is refused the
 # @description same way, with the placer's "lane refused, no discussion" line
 # @description (SPL-5325; the placer's check, spl_spawn_place_no_links).
+# @description A SPAWN_PLACE brief whose Discussion:/Topic: line names an id
+# @description gets the lane's discussion resolved here (SPL-9039, spec 153
+# @description 3.21): the first the hub's lane put takes of those lines,
+# @description ASK_DISCUSSION and its Issue: key's discussions, written as the
+# @description brief's first Discussion: line; none is one FATAL line naming
+# @description the brief and the line, nothing queued.
 # @description An ask whose topic (its discussion, else a hub topic or a
 # @description dispatch-<topic8> task, plus the hub uuids on the SPAWN_PLACE
 # @description brief's Topic:, Discussion: and Ask-Topic: lines, SPL-7234) or
@@ -352,6 +358,7 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
     [[ "$closed" != *$'\t'auto-closed ]] || { spl_spawn_q_enqueue_reopen "$brief" "${place#*:}" "${closed%$'\t'auto-closed}"; closed=""; }
     [[ -z "$closed" ]] || { do_log "FATAL ask not queued: $closed" >&2; return 1; }
     [[ -z "$brief" ]] || spl_spawn_q_enqueue_links "$id" "$brief" || return 1
+    [[ -z "$brief" ]] || spl_spawn_q_enqueue_discussion "$id" "$brief" || return 1  # SPL-9039
     # After:, Issue-Role: and the row's issue (SPL-8780), under one lock, all or nothing
     declare -F spl_spawn_q_enqueue_brief >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-queue-issue.func.sh"
     spl_spawn_q_issue_load && spl_spawn_q_issue_locked spl_spawn_q_enqueue_brief "$id" "$by" "$place" "$brief" || return 1
@@ -514,6 +521,101 @@ spl_spawn_q_enqueue_links() {  # ID BRIEF
   [[ -n "$row" ]] || return 0
   why="$(spl_spawn_place_no_links "$row" "$2")"
   [[ -z "$why" ]] || { do_log "FATAL ask not queued: $why" >&2; return 1; }
+}
+
+# SPL-9039 (spec 153 3.21): a brief whose Discussion:/Topic: line names an id
+# the hub's lane put refuses (a spool task uuid, version 5: "topic X names no
+# single discussion", rdb 0264) placed a lane the lane map never saw (c-370,
+# c-372 on 2026-12-22). When BRIEF names one, the lane's discussion is
+# resolved here, the first that the hub takes of: the brief's Discussion: and
+# Topic: lines, ASK_DISCUSSION, the discussions linked to its Issue: key. It
+# is written into BRIEF as its first `Discussion:` line, where the spawn's
+# lane write reads it (li_discussion_named_in_brief), unless that already
+# reads it. None: one FATAL line naming BRIEF and the line, nothing queued.
+# A read the hub did not answer, with nothing resolved: one WARN line, queued
+# as before. A brief that names no discussion is the links check's above.
+spl_spawn_q_enqueue_discussion() {  # ID BRIEF
+  local named t full="" rc unread="" first key
+  named="$(spl_spawn_q_brief_topics "$2")"
+  [[ -n "$named" ]] || return 0
+  first="$(head -1 <<<"$named")"
+  key="$(li_key_from_brief "$2" 2>/dev/null)" || key=""
+  while IFS= read -r t; do
+    [[ -n "$t" ]] || continue
+    rc=0; full="$(spl_spawn_q_discussion_of "${t#*$'\t'}")" || rc=$?
+    (( rc == 0 )) && break
+    full=""; (( rc != 2 )) || unread+="${unread:+, }${t#*$'\t'}"
+  done < <(printf '%s\n' "$named"; [[ -z "${ASK_DISCUSSION:-}" ]] || printf 'ASK_DISCUSSION\t%s\n' "$ASK_DISCUSSION"
+    [[ -z "$key" ]] || spl_spawn_q_issue_discussions "$key")
+  if [[ -z "$full" && -n "$unread" ]]; then
+    do_log "WARN ask ${1:0:8}: the hub did not answer whether $unread is a discussion: queued as before (SPL-9039)" >&2; return 0
+  fi
+  [[ -n "$full" ]] || { do_log "FATAL ask ${1:0:8} not queued: brief $2 names ${first#*$'\t'} on its ${first%%$'\t'*} line, which is no hub discussion (a spool task uuid?), and neither ASK_DISCUSSION nor ${key:-an Issue: key}'s discussions name one: put the lane's discussion on a 'Discussion: <uuid>' line (SPL-9039, rdb 0264)" >&2; return 1; }
+  t="$(li_discussion_named_in_brief "$2" 2>/dev/null)"
+  [[ -z "$t" || "$full" != "$t"* ]] || return 0
+  if (( ${SPL_SPAWN_Q_DRY:-0} )); then
+    do_log "DRY_RUN would write 'Discussion: $full' into $2: the lane's discussion (SPL-9039)" >&2; return 0
+  fi
+  spl_spawn_q_brief_discussion_put "$2" "$full" || return 1
+  do_log "INFO ask ${1:0:8}: its lane's discussion is $full, written into $2 as its first Discussion: line (SPL-9039)" >&2
+}
+
+# The ids BRIEF names on its Discussion: lines, then its Topic: lines (bare
+# or bold, at a line start; Ask-Topic: is the placer's), one "<Field>:<TAB><id>"
+# per line, an id a full uuid or 8 hex. Nothing when it names none.
+spl_spawn_q_brief_topics() {  # BRIEF
+  local f
+  for f in Discussion Topic; do
+    sed -nE "s/^[-*_ >]*${f}[*_ ]*:[*_ ]*\`?([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{8})([^0-9A-Za-z-].*)?\$/${f}:\t\1/p" "$1" 2>/dev/null
+  done | awk -F'\t' '!seen[$2]++'
+}
+
+# The full id of the hub discussion T is, as the hub's lane put resolves it
+# (laneTopic, internal/hub/box_lane.go): a full uuid of another version is
+# taken as it is; a version-5 uuid or 8 hex is asked of the hub, through the
+# archive read that answers the resolved `.topic` (SPAWN_PLACE_ARCHIVED_CMD
+# is its seam, as spl_spawn_topic_archived). rc 1 none, 2 the hub did not
+# answer (or ignored --topic).
+spl_spawn_q_discussion_of() {  # T
+  local out
+  [[ "$1" =~ ^[0-9a-f]{8}((-[0-9a-f]{4}){3}-[0-9a-f]{12})?$ ]] || return 1
+  if [[ "$1" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-46-9a-f][0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then printf '%s\n' "$1"; return 0; fi
+  if [[ -n "${SPAWN_PLACE_ARCHIVED_CMD:-}" ]]; then
+    out="$($SPAWN_PLACE_ARCHIVED_CMD "$1" 2>&1)"
+  else
+    out="$(spl_lane_hub --fleet "$LANE_FLEET" --archived --topic "$1" 2>&1)"
+  fi
+  jq -e '(.lanes | type == "array") and (.lanes | length == 0)' >/dev/null 2>&1 <<<"$out" || return 2
+  out="$(jq -r '.topic // ""' <<<"$out")"
+  [[ "$out" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || return 1
+  printf '%s\n' "$out"
+}
+
+# The discussions linked to issue KEY, one "issue <KEY>:<TAB><id>" per line,
+# the tenant's default one left out; SPAWN_DISCUSSION_ISSUE_CMD <key> (tests)
+# else the hub's issue get. A failed read prints nothing.
+spl_spawn_q_issue_discussions() {  # KEY
+  local js
+  if [[ -n "${SPAWN_DISCUSSION_ISSUE_CMD:-}" ]]; then
+    js="$($SPAWN_DISCUSSION_ISSUE_CMD "$1" 2>/dev/null </dev/null)"
+  else
+    js="$(spl_spawn_q_issue_get "$1")"
+  fi
+  jq -r --arg k "$1" '(.default_discussion // "") as $d | (.discussions // [])[]
+    | (.task_id // "" | ascii_downcase) | select(. != "" and . != $d) | "issue \($k):\t\(.)"' <<<"$js" 2>/dev/null
+}
+
+# Writes `Discussion: ID` into BRIEF as its first Discussion: line: after its
+# first heading, else on top; the file keeps its inode and mode. 1 when it
+# cannot be written (one FATAL line).
+spl_spawn_q_brief_discussion_put() {  # BRIEF ID
+  local body
+  if body="$(awk -v l="Discussion: $2" 'NR == 1 && /^#/ { print; print ""; print l; next }
+      NR == 1 { print l; print "" } { print }' "$1")" && [[ -w "$1" ]] && printf '%s\n' "$body" >"$1"; then
+    return 0
+  fi
+  do_log "FATAL brief $1 takes no 'Discussion: $2' line: not queued, write it there by hand (SPL-9039)" >&2
+  return 1
 }
 
 # The row of ask ID: the journal's (the hub's mirror), else the loaded book's;

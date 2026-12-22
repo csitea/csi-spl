@@ -2750,6 +2750,65 @@ out="$(on pc do_spl_spawn_enqueue ASK_ID="$J7" SPAWN_CLASS=bug SPAWN_PLACE=claud
 (( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$J7")")" == queued ]] && ! grep -q 'archived' <<<"$out" &&
   pass "SPL-7234 CONTROL: Ask-Topic: dispatch-<t8> on the brief is a task id, not read: queued" || fail "SPL-7234 task id: rc $rc | $out | $(hubrow "$J7")"
 jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+# SPL-9039 (spec 153 3.21): a brief whose Topic:/Discussion: is a spool task
+# uuid (version 5) ran UNMAPPED: the hub refused its lane row (c-370, c-372 on
+# 2026-12-22). The enqueue resolves the lane's discussion through the hub's
+# lane-topic read (the archive read's .topic): the brief's lines, then
+# ASK_DISCUSSION, then its issue's discussions; it writes the one it found as
+# the brief's first Discussion: line, or refuses with ONE FATAL line.
+# RED CONTROL: on origin/master d84b2273f D1 queues and D2-D4 write no line.
+D1=90390001-0000-4000-8000-000000000001 D2=90390002-0000-4000-8000-000000000002 D3=90390003-0000-4000-8000-000000000003
+D4=90390004-0000-4000-8000-000000000004 D5=90390005-0000-4000-8000-000000000005 D6=90390006-0000-4000-8000-000000000006
+DV5=3c40ab10-1135-5e7b-bb89-a925a9cd25f4 DOK=7c0de153-9039-4000-8000-000000009039 DR5=5d5d5d5d-1135-5e7b-bb89-a925a9cd9039
+printf '#!/usr/bin/env bash\ncase "$1" in %s) echo "{\\"lanes\\":[],\\"topic\\":\\"%s\\"}";; *) echo "{\\"lanes\\":[]}";; esac\n' \
+  "$DR5" "$DR5" >"$T/bin/archived-d"; chmod +x "$T/bin/archived-d"
+DH=$'Spec: csi-spl-doc/specs/135-work-process\nEpic: SPL-1\n'"$RL"
+dbrief() { printf '# Lane brief: %s\n\n%s\n%s\n' "$1" "$DH" "$2" >"$T/briefs/$1.md"; }
+dput() { put "$1" c-002@box-desk "$DV5" "SPAWN REQUEST $2"; }  # the ask on the spool task, as c-370's and c-372's
+dline() { grep -m1 '^Discussion:' "$T/briefs/$1.md"; }
+dbrief d-v5 "Topic: $DV5 (spool task, context only)"; dput "$D1" "v5 topic, nothing else"
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$D1" SPAWN_CLASS=bug SPAWN_PLACE=claude:d-v5 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-d" 2>&1)"; rc=$?
+(( rc != 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$D1")")" == open ]] && [[ "$(grep -c '^FATAL' <<<"$out")" == 1 ]] &&
+  grep -q "^FATAL ask ${D1:0:8} not queued: brief $T/briefs/d-v5.md names $DV5 on its Topic: line, which is no hub discussion" <<<"$out" &&
+  [[ -z "$(dline d-v5)" ]] &&
+  pass "SPL-9039 a brief whose Topic: is a spool task uuid, with no ASK_DISCUSSION and no issue, is not queued: ONE FATAL line names the brief and the line" ||
+  fail "SPL-9039 D1: rc $rc | $out | $(hubrow "$D1")"
+dbrief d-v5-ask "Topic: $DV5"; dput "$D2" "v5 topic, ASK_DISCUSSION"
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$D2" SPAWN_CLASS=bug SPAWN_PLACE=claude:d-v5-ask ASK_DISCUSSION="$DOK" SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-d" 2>&1)"; rc=$?
+got="$(on pc '. "$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh"; li_discussion_named_in_brief "'"$T/briefs/d-v5-ask.md"'"' 2>&1)"
+(( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$D2")")" == queued && "$(dline d-v5-ask)" == "Discussion: $DOK" && "$got" == "$DOK" ]] &&
+  [[ "$(sed -n 3p "$T/briefs/d-v5-ask.md")" == "Discussion: $DOK" ]] &&
+  pass "SPL-9039 the v5 Topic: falls to ASK_DISCUSSION: queued, 'Discussion: <it>' written under the heading, the spawn's lane read (li_discussion_named_in_brief) now reads it" ||
+  fail "SPL-9039 D2: rc $rc | $out | $(hubrow "$D2") | read '$got' | $(cat "$T/briefs/d-v5-ask.md")"
+dbrief d-resolved "Topic: $DR5"; dput "$D3" "v5 topic the hub resolves (a dispatch-<topic8> relay hash)"
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$D3" SPAWN_CLASS=bug SPAWN_PLACE=claude:d-resolved SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-d" 2>&1)"; rc=$?
+(( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$D3")")" == queued && "$(dline d-resolved)" == "Discussion: $DR5" ]] &&
+  pass "SPL-9039 a version-5 Topic: the hub resolves is queued, the id it resolved to written as its Discussion: line" ||
+  fail "SPL-9039 D3: rc $rc | $out | $(cat "$T/briefs/d-resolved.md")"
+dbrief d-v4 "Topic: $DOK"; cp "$T/briefs/d-v4.md" "$T/d-v4.before"; dput "$D4" "v4 topic"
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$D4" SPAWN_CLASS=bug SPAWN_PLACE=claude:d-v4 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-d" 2>&1)"; rc=$?
+(( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$D4")")" == queued ]] && cmp -s "$T/briefs/d-v4.md" "$T/d-v4.before" &&
+  ! grep -q 'SPL-9039' <<<"$out" &&
+  pass "SPL-9039 CONTROL: a Topic: uuid of another version is taken as the hub takes it: queued, no SPL-9039 line, the brief unchanged" ||
+  fail "SPL-9039 D4: rc $rc | $out | $(cat "$T/briefs/d-v4.md")"
+dbrief d-unread "Topic: $DV5"; dput "$D5" "v5 topic, the hub does not answer"
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$D5" SPAWN_CLASS=bug SPAWN_PLACE=claude:d-unread SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-old" 2>&1)"; rc=$?
+(( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$D5")")" == queued ]] &&
+  [[ "$(grep -c "^WARN ask ${D5:0:8}: the hub did not answer whether $DV5 is a discussion: queued as before (SPL-9039)$" <<<"$out")" == 1 ]] &&
+  pass "SPL-9039 a read the hub did not answer queues as before, one WARN" || fail "SPL-9039 D5: rc $rc | $out"
+dbrief d-dry "Topic: $DV5"; cp "$T/briefs/d-dry.md" "$T/d-dry.before"; dput "$D6" "v5 topic, dry run"
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$D6" SPAWN_CLASS=bug SPAWN_PLACE=claude:d-dry ASK_DISCUSSION="$DOK" DRY_RUN=1 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-d" 2>&1)"; rc=$?
+(( rc == 0 )) && cmp -s "$T/briefs/d-dry.md" "$T/d-dry.before" && grep -q "^DRY_RUN would write 'Discussion: $DOK' into $T/briefs/d-dry.md" <<<"$out" &&
+  pass "SPL-9039 DRY_RUN=1 names the Discussion: line it would write and leaves the brief alone" || fail "SPL-9039 D6: rc $rc | $out"
+# the issue's discussions, last: the v5 one it links is skipped, the default one left out, the live one taken
+printf '#!/usr/bin/env bash\necho "{\\"key\\":\\"$1\\",\\"default_discussion\\":\\"%s\\",\\"discussions\\":[{\\"task_id\\":\\"%s\\"},{\\"task_id\\":\\"%s\\"},{\\"task_id\\":\\"%s\\"}]}"\n' \
+  "$DOK" "$DV5" "$DOK" "$DR5" >"$T/bin/issue-d"; chmod +x "$T/bin/issue-d"
+printf '%s\n' "$DH" "Issue: SPL-77" "Topic: $DV5" >"$T/briefs/d-issue.md"
+out="$(on pc '. "$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh"; spl_spawn_q_enqueue_discussion '"$D1"' "'"$T/briefs/d-issue.md"'"' SPAWN_DISCUSSION_ISSUE_CMD="$T/bin/issue-d" SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-d" 2>&1)"; rc=$?
+(( rc == 0 )) && [[ "$(dline d-issue)" == "Discussion: $DR5" && "$(head -1 "$T/briefs/d-issue.md")" == "Discussion: $DR5" ]] &&
+  pass "SPL-9039 the issue's discussions: its spool task uuid skipped, the default one left out, the one the hub takes written on top of a brief with no heading" ||
+  fail "SPL-9039 issue: rc $rc | $out | $(cat "$T/briefs/d-issue.md")"
+jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 # 40. SPL-4966 (spec 146, what-broke-20261106 section 7 item 3). A logged review
 # seat's launch carries the review-seat mark, any other row's does not; a seat
 # a hold stops 30 min alarms once, through both channels: the blocker names the

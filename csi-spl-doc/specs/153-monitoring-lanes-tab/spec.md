@@ -1761,6 +1761,23 @@ What changes:
   the lane would be missing from `lane-map --check` unseen. It never sends
   `unknown` for a lane: that would dodge the owner's rule. Rows that are no
   lane (below) are not named.
+- **The enqueue resolves the discussion** (SPL-9039): a placed brief
+  whose `Topic:` was a spool task uuid (version 5) ran unmapped, its put
+  refused "names no single discussion" in the background (c-370 SPL-8956,
+  c-372 SPL-8957, 2026-12-22). When a `SPAWN_PLACE` brief names a
+  `Discussion:` or `Topic:` id, `do_spl_spawn_enqueue`
+  (`spl_spawn_q_enqueue_discussion`, `spl-spawn-enqueue.func.sh`) takes the
+  first the hub's lane put would take, of: those lines, `ASK_DISCUSSION`,
+  the discussions linked to the brief's `Issue:` key (the default one left
+  out). A full uuid of another version is taken as the hub takes it; a
+  version-5 uuid or 8 hex is read through the hub's lane-topic resolve (the
+  archive read's `.topic`, as the lane put's `laneTopic`). It is written as
+  the brief's first `Discussion:` line, where the spawn's lane write reads
+  it (`li_discussion_named_in_brief`). None: ONE `FATAL` line naming the
+  brief and the line, nothing queued; a read the hub did not answer: one
+  `WARN`, queued as before. A brief that names none keeps the links check
+  of 3.20. Tests: `csi-spl-orc/src/bash/tests/spl-spawn-queue.tst.sh`, the
+  SPL-9039 cases.
 - **`unknown` is a value**, not a gap: an old row's done write carries it,
   and the issue-discussion fill of 3.12 (`laneTopicsFromIssues`) treats it
   like none.

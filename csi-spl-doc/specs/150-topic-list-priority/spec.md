@@ -1595,7 +1595,7 @@ before a row that depends on it starts.
 | B8 (Implemented, e0f2a6ff5) | 3 | the card badge; C312 | `wui/components/MessageCard.vue`, `csi-spl-wui/tests/e2e/topic-priority-badge.test.mjs`. The card reads `topicPriorityOf` (B7), else `channel.priorityFor` (B6), and re-reads on `onTopicPriority` | B3, B4 |
 | B9 (Implemented, 2ab66feb2) | 4 | `fleet_asks.discussion`, the hub resolve, priority in `askPositions`; C401-C404 | `rdb/0241_fleet_ask_discussion.sql` (planned as 0215), `store/fleet_ask.go` (it also holds the memory store), `store/fleet_ask_postgres.go`, `store/fleet_ask_queue_test.go`, `hub/box_ask.go`, `hub/box_ask_test.go` | B1, Q5 answered |
 | B10 (Implemented, 758cd4114, without the `ASK_DISCUSSION` pass-through: B10b) | 4 | the `PRIO` column, the rules-index row; C405 | `orc/spl-spawn-queue.func.sh`, `csi-spl-orc/src/bash/tests/spl-spawn-queue.tst.sh`, `csi-spl-doc/doc/md/fleet-rules-index.md` | B9 |
-| B10b | 4 | `ASK_DISCUSSION` from `do_spl_ask_put` and `do_spl_spawn_enqueue` through the journal and its sync to `spool ask put --discussion` | `api/cmd/spool/ask.go`, `api/internal/action/ask.go`, `csi-spl-orc/src/bash/features/spawn-agents/lib/spool-asks.inc.sh`, `orc/spl-asks-open.func.sh`, `orc/spl-ask-put.func.sh`, `orc/spl-spawn-enqueue.func.sh`, and their tests; widened by the dispatch holder (c-002 msg `e9ef352f`) so enqueue reaches an ask already on the hub: `store/fleet_ask.go`, `store/fleet_ask_postgres.go`, `store/fleet_ask_queue_test.go`. A put on an existing row fills `discussion` only while it is NULL, never overwrites, `created` stays false | B10 |
+| B10b | 4 | `ASK_DISCUSSION` from `do_spl_ask_put` and `do_spl_spawn_enqueue` through the journal and its sync to `spool ask put --discussion` | `api/cmd/spool/ask.go`, `api/internal/action/ask.go`, `csi-spl-orc/src/bash/features/spawn-agents/lib/spool-asks.inc.sh`, `orc/spl-asks-open.func.sh`, `orc/spl-ask-put.func.sh`, `orc/spl-spawn-enqueue.func.sh`, and their tests; widened by the dispatch holder (c-002 msg `e9ef352f`) so enqueue reaches an ask already on the hub: `store/fleet_ask.go`, `store/fleet_ask_postgres.go`, `store/fleet_ask_queue_test.go`. A put on an existing row fills `discussion` only while it is NULL, never overwrites, `created` stays false. Widened by SPL-8975 (c-001 decision 3c40ab10, msg 86e24d62, item 2): the brief's `Priority:` ranks the row, see "B10b, the brief's priority" below | B10 |
 | B11 | 2-3 | agy's language review of the 19 locales, the last step before the text ships | `csi-spl-wui/i18n/locales/*.json` (after B4, B6, B7 and B8 have landed) | B6, B7, B8 |
 | B12 (Implemented, store half, bfc006e10) | 4 | unanswered posts by priority; C406 | `store/fallback_postgres.go`, `store/fallback_memory.go`, `store/unanswered_test.go`, `csi-spl-orc/src/bash/tests/unanswered-sweep-pg.tst.sh` | B1 |
 | B13 (v1.2, SPL-4813) | 4 | issues and lanes follow the discussion's priority: at the PUT and by the 5-min `prio-sync` sweep; C407, C408 | `hub/topic_priority_follow.go`, `hub/topic_priority.go`, `hub/issues_agent.go`, `api/cmd/spool/issue.go`, `api/internal/action/issue.go`, `orc/spl-topic-prio-sync.func.sh`, `csi-spl-orc/src/bash/scripts/topic-prio-sync-cron.sh`, `csi-spl-orc/cnf/box-crons/box-crons.manifest`, and their tests | B1, B9 |
@@ -1644,6 +1644,28 @@ before a row that depends on it starts.
   (`spl-asks-open.func.sh`); it is row B10b. Until then an ask whose topic is
   `dispatch-<topic8>` already gets its discussion, and so its priority, from
   the hub's resolve (B9, C404); an ask with any other topic ranks at 3.
+- B10b, the brief's priority (SPL-8975, rdb 0413): a row whose brief said
+  `Priority: 2` and that had no discussion ranked at 3 (n=3: ask b9cb70e6,
+  SPL-8962 row 69370571, SPL-8972 row 8ec6b88c), and a `Priority: 2` brief in
+  a priority 1 discussion ranked at 1 and held every row (ask 94e5da68). Now
+  `spool ask queue --brief <file>` (the enqueue's queue op) reads the brief's
+  first `Priority: N` line (N 1..5, no digit after it, the form
+  `spl_lane_issue_enqueue` reads) and sends it as `brief_priority`; the hub
+  keeps it in `fleet_asks.brief_priority` (0 = none; a queue op without it
+  keeps the stored one; outside 1..5 or off a queue op is `bad_frame`).
+  `askFillPriorities` (`store/fleet_ask.go`): the operator's own priority
+  still wins when it is newer than the discussion's; otherwise the brief's
+  wins, `priority_source` `brief`, when the discussion has no priority or the
+  brief is less urgent than it; else the discussion's, else 3. So a brief is
+  never more urgent than its discussion, and never held at the discussion's
+  priority 1 when it says 2. No row already queued is re-ranked (the column's
+  default is 0). The hub side changed, the enqueue script only in its
+  `@description`. Tests: `TestFleetAskBriefPriority` (Memory and Postgres),
+  `TestCheckAskBriefPriority`, `TestBriefPriority`,
+  `TestAskBriefUploadPriority`, `TestBoxFleetAskQueueBriefPriority`. Open: the
+  WUI's queue title has no text for `priority_source` `brief` yet
+  (`QUEUE_PRIO_SOURCES` in `csi-spl-wui/src/utils/monitoring-lanes.mjs`), so
+  such a row shows its priority with no source tooltip.
 - B10b as built (SPL-4654): `ASK_DISCUSSION` on `do_spl_ask_put` goes into the
   journal record and, through the sync, to `spool ask put --discussion`; no
   discussion sends no flag, so a box with an older spool binary keeps syncing.

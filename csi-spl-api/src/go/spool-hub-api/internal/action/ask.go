@@ -88,7 +88,10 @@ type AskArgs struct {
 	// fleet reads; BriefFile is blobbed and uploaded first and names BriefSHA
 	BriefSHA  string
 	BriefFile string
-	Hub       *hubclient.Client // nil = hubclient.New(cfg)
+	// queue (SPL-8975, rdb 0413): the brief's Priority: line, 1..5, read
+	// from BriefFile by askBriefUpload; 0 = none (the hub keeps the stored one)
+	BriefPriority int
+	Hub           *hubclient.Client // nil = hubclient.New(cfg)
 }
 
 // Ask runs one op and returns the hub's answer {fleet, created, asks}. Hub
@@ -241,6 +244,9 @@ func askOpBody(in AskArgs) (map[string]any, error) {
 	if why := store.CheckAskBrief(in.Op, in.IssueKey, in.BriefSHA); why != "" {
 		return nil, fmt.Errorf("ask: %s", why)
 	}
+	if why := store.CheckAskBriefPriority(in.Op, in.BriefPriority); why != "" {
+		return nil, fmt.Errorf("ask: %s", why)
+	}
 	m := map[string]any{"ask_id": in.AskID, "by": in.By, "reason": in.Reason}
 	if in.Place != "" {
 		m["placement"] = in.Place
@@ -252,6 +258,9 @@ func askOpBody(in AskArgs) (map[string]any, error) {
 	}
 	if in.Gen != 0 {
 		m["gen"] = in.Gen
+	}
+	if in.BriefPriority != 0 {
+		m["brief_priority"] = in.BriefPriority
 	}
 	if in.Refuse != "" {
 		m["refuse"] = in.Refuse

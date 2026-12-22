@@ -85,19 +85,22 @@ type FleetAsk struct {
 	QueueLen   int    // the queued asks of its role (filled with Position)
 	WriterBox  string // the box that last wrote it (from the authenticated hello)
 	// The OD pool's columns (rdb 0183, spec 134 3.2), set on role 'od' rows.
-	LockUntil   time.Time // the lock's end on the hub clock; zero = no lease (a book ack holds until released)
-	LeaseS      int       // the lease lock-next and renew grant, seconds
-	Gen         int64     // +1 on every lock and release: the fence renew, done, decline and release carry
-	DedupeKey   string    // one open row per (kind, dedupe_key)
-	IssueKey    string    // the spec 135 card, SPL-n; "" until filed (od enqueue; a queue op sets it too, SPL-8520)
-	BriefSHA    string    // a queued spawn request's brief, a sha256 hub blob any box of the tenant reads (rdb 0406); "" = none
-	VendorAllow string    // "" | claude | grok
-	Needs       string    // "" | box:<box> | prd
-	NotBy       []string  // the harnesses that refused it: lock-next skips them
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-	Age         time.Duration
-	Quiet       time.Duration
+	LockUntil time.Time // the lock's end on the hub clock; zero = no lease (a book ack holds until released)
+	LeaseS    int       // the lease lock-next and renew grant, seconds
+	Gen       int64     // +1 on every lock and release: the fence renew, done, decline and release carry
+	DedupeKey string    // one open row per (kind, dedupe_key)
+	IssueKey  string    // the spec 135 card, SPL-n; "" until filed (od enqueue; a queue op sets it too, SPL-8520)
+	BriefSHA  string    // a queued spawn request's brief, a sha256 hub blob any box of the tenant reads (rdb 0406); "" = none
+	// BriefPriority is the `Priority:` line (1..5) of the brief the queue op
+	// carried (rdb 0413, SPL-8975); 0 = none. askFillPriorities ranks by it.
+	BriefPriority int
+	VendorAllow   string   // "" | claude | grok
+	Needs         string   // "" | box:<box> | prd
+	NotBy         []string // the harnesses that refused it: lock-next skips them
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	Age           time.Duration
+	Quiet         time.Duration
 }
 
 // Open reports whether the ask still waits on the orchestrator (an od job:
@@ -132,6 +135,7 @@ type AskUpdate struct {
 	Placement                    string // AskQueue: "<vendor>:<slug>", "" keeps the stored one
 	Class, Flag, FlagMsg         string // AskQueue: "" keeps the stored one (rdb 0195)
 	IssueKey, BriefSHA           string // AskQueue: "" keeps the stored one (SPL-8520, rdb 0406)
+	BriefPriority                int    // AskQueue: the brief's Priority: 1..5, 0 keeps the stored one (rdb 0413, SPL-8975)
 	Gen                          int64  // role od: the holder's fence (renew, done, decline, release)
 	Refuse                       string // role od release: the holder's harness joins not_by
 }
@@ -155,6 +159,18 @@ func CheckAskBrief(op, issueKey, briefSHA string) string {
 		return "brief_sha must be a sha256 file id (64 lowercase hex)"
 	case (issueKey != "" || briefSHA != "") && op != AskQueue:
 		return "issue_key and brief_sha go with a queue op only"
+	}
+	return ""
+}
+
+// CheckAskBriefPriority names what is wrong with a queue op's brief priority
+// as sent ("" = fine; 0 keeps the stored one).
+func CheckAskBriefPriority(op string, p int) string {
+	switch {
+	case p != 0 && !validPrio(p):
+		return "brief_priority must be 1..5 (0 = none)"
+	case p != 0 && op != AskQueue:
+		return "brief_priority goes with a queue op only"
 	}
 	return ""
 }
@@ -295,6 +311,9 @@ const (
 	AskPrioOwn        = "own"
 	AskPrioDiscussion = "discussion"
 	AskPrioDefault    = "default"
+	// AskPrioBrief: the brief's Priority: line (rdb 0413, SPL-8975), when
+	// the discussion has none or the brief is less urgent than it.
+	AskPrioBrief = "brief"
 )
 
 // askPrio is the priority the queue ranks by: the effective one, the default
@@ -316,7 +335,11 @@ func validPrio(p int) bool { return p >= TopicPriorityMin && p <= TopicPriorityM
 // askFillPriorities sets each ask's effective Priority and PrioritySource
 // (spec 153 3.22.6): its own and its discussion's (prio: discussion -> the
 // topic_priorities row) both set, the newer write wins, own on a tie; one
-// set, that one; neither, the default. A rank older than the winning write
+// set, that one; neither, the default. Where the discussion's (or the
+// default) would win, the brief's Priority: (BriefPriority, SPL-8975) takes
+// its place when the discussion has none, or when the brief is less urgent
+// than the discussion: a brief never ranks a row above its discussion, and a
+// P2 brief in a P1 discussion is not held as a P1. A rank older than the winning write
 // is read as none (QueueRank 0, RankBy ""): a priority change clears the
 // rank (3.22.7). Then a queued After: blocker inherits its waiters' best
 // priority (askInheritPriorities). Both drivers call it on a list, before
@@ -330,6 +353,11 @@ func askFillPriorities(as []FleetAsk, prio map[string]TopicPriority) {
 		switch {
 		case validPrio(a.OwnPriority) && (!dok || !d.SetAt.After(a.PriorityAt)):
 			a.Priority, a.PrioritySource, at = a.OwnPriority, AskPrioOwn, a.PriorityAt
+		case validPrio(a.BriefPriority) && (!dok || a.BriefPriority > d.Priority):
+			a.Priority, a.PrioritySource = a.BriefPriority, AskPrioBrief
+			if dok {
+				at = d.SetAt
+			}
 		case dok:
 			a.Priority, a.PrioritySource, at = d.Priority, AskPrioDiscussion, d.SetAt
 		default:
@@ -538,6 +566,9 @@ func applyAskOp(a *FleetAsk, u AskUpdate, box string, now time.Time) {
 		}
 		if u.BriefSHA != "" {
 			a.BriefSHA = u.BriefSHA
+		}
+		if u.BriefPriority != 0 {
+			a.BriefPriority = u.BriefPriority
 		}
 	case AskPause:
 		a.State, a.HoldReason, a.ClosedBy, a.Reason = "paused", "", "", ""

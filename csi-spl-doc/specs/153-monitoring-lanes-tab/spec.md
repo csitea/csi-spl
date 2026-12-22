@@ -2931,7 +2931,7 @@ this section renders no empty or placeholder cell for them.
 | `position`, `queue_len` | the store's `Position` and `QueueLen` of the orch role: the same numbers `do_spl_spawn_queue` and `GET /v1/operator/fleet-queue` show at that moment (one ordering, `askPositions`; no second sort). Another role's queued ask sends neither and lists after the orch line |
 | `class` | ci, refactor, bug, feature |
 | `discussion` | the ask's discussion, `""` for none |
-| `priority`, `priority_source` | the ask's effective prio and its source `own`, `discussion` or `default` (never the issues' prio of 3.14: a queued row's prio is the one its place ranks by) |
+| `priority`, `priority_source` | the ask's effective prio and its source `own`, `discussion`, `brief` (the brief's `Priority:`, spec 150 B10b, SPL-8975) or `default` (never the issues' prio of 3.14: a queued row's prio is the one its place ranks by) |
 | `prio_set` | true when this reader passes the PUT's gates for that discussion today |
 | `prio_lock` | when not: `no_discussion` (no topic priority orders it), `other_workspace` (the discussion is not a topic of the operator workspace this reader opens: a set here would not reach the row the queue reads), `not_allowed` (the role, the billing state, a demo visit or the archive policy refuses), `operator_queue` (on the workspace route, `GET /v1/view/lanes`: the queue's order is set on the operator's Lanes) |
 | `issues` | as a live lane's, plus the ask's own `issue_key` when it has one (an od ask; an orch ask carries none today) |

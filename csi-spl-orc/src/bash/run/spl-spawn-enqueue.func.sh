@@ -97,8 +97,12 @@
 # @description The queued priority is the discussion's (ASK_DISCUSSION, a
 # @description helper's parent's, else the hub's resolve of a dispatch-<topic8>
 # @description topic), else 3; the operator workspace's own priority of the
-# @description ask, newer write wins (spec 153 3.22.6). A brief's `Priority:`
-# @description line sets none: the hub has no agent door to an ask's priority.
+# @description ask, newer write wins (spec 153 3.22.6). The SPAWN_PLACE brief's
+# @description first `Priority: N` line (1..5) goes with the queue op (`spool
+# @description ask queue --brief`, rdb 0413, SPL-8975): the hub ranks by it
+# @description when the discussion has no priority, and by the less urgent of
+# @description the two when both are set, so a brief never ranks a row above
+# @description its discussion and a P2 brief in a P1 discussion is not a P1.
 # @param DRY_RUN (optional) - 1 prints what it would queue and writes nothing; unset (the default) or 0 queues
 # @param SPAWN_CLASS (required) - ci (a CI-red fix on trunk), refactor, bug or feature; no default, never guessed
 # @param SPAWN_URGENT (optional) - 1: a bug placed even over its band (owner-reported prd breakage; the dispatcher's call)

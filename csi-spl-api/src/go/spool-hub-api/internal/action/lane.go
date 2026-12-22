@@ -26,8 +26,8 @@ type LaneArgs struct {
 	// OriginIssue is the issue the lane came from, "" for none (spec 153 3.12)
 	OriginIssue string `json:"origin_issue,omitempty"`
 	State       string `json:"state,omitempty"`
-	// Phase is the row's phase (rdb 0374, 0400, spec 206 R13): build,
-	// wait-review, wait-go, wait-land or landed; "" sends none, so the hub
+	// Phase is the row's phase (rdb 0374, 0400, 0412, spec 206 R13): build,
+	// wait-gate, wait-review, wait-go, wait-land or landed; "" sends none, so the hub
 	// keeps the stored one.
 	Phase string            `json:"phase,omitempty"`
 	Hub   *hubclient.Client `json:"-"` // nil = hubclient.New(cfg)

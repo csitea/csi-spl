@@ -39,6 +39,12 @@ done
 mkdir -p "$dir"; ln -sfn "host-$$" "$dir/SingletonLock"
 printf '   0: 0100007F:%04X 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000 0 0 1\n' "$port" >> "$MCP_BOT_CDP_PROC_NET/tcp"
 _gone() {  # the kernel drops a listener when its process ends; the fixture table does too
+  # a profile marked .v11-on-exit gets one keyring-sealed row as the browser
+  # closes (a cookie written at shutdown); the mark is used up
+  if [ -e "$dir/.v11-on-exit" ]; then
+    python3 -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE IF NOT EXISTS cookies (host_key TEXT, encrypted_value BLOB)"); c.execute("INSERT INTO cookies VALUES (\"h\", CAST(\"v11xx\" AS BLOB))"); c.commit()' "$dir/Default/Cookies"
+    rm -f "$dir/.v11-on-exit"
+  fi
   grep -v "0100007F:$(printf '%04X' "$port") " "$MCP_BOT_CDP_PROC_NET/tcp" > "$MCP_BOT_CDP_PROC_NET/tcp.$$"
   mv "$MCP_BOT_CDP_PROC_NET/tcp.$$" "$MCP_BOT_CDP_PROC_NET/tcp"; exit 0
 }
@@ -123,6 +129,21 @@ out=$(run DRY_RUN=0 PROFILES_ONLY=cr-run-c-008 PROFILES_RESTART=1); rc=$?
 eq "restart v11: rc 0" 0 "$rc"
 has "restart v11: stopped first" "STOP    cr-run-c-008" "$out"
 eq "restart v11: re-sealed once, with its browser gone (c-995 N1)" "MIG cr-run-c-008 running=0" "$(grep '^MIG cr-run-c-008' "$T_LOG" | cut -d' ' -f1-3)"
+# restart of a running basic profile whose browser seals a v11 row as it
+# closes: the store is read again after the stop, so the re-seal still runs
+# before the start (R7 W1 on f7a5cf11f8)
+_cookies cr-late-c-012 v10
+printf 'cr-late-c-012 9370 headless\n' > "$MCP_BOT_PROFILES"
+setsid "$MCP_BOT_CHROMIUM_BIN" --user-data-dir="$MCP_BOT_HOME/cr-late-c-012" --remote-debugging-port=9370 >/dev/null 2>&1 &
+wait_event 10 test -L "$MCP_BOT_HOME/cr-late-c-012/SingletonLock"
+eq "late v11: basic before the stop" basic "$(python3 "$T_SCRIPTS/cookie-store.py" "$MCP_BOT_HOME/cr-late-c-012")"
+touch "$MCP_BOT_HOME/cr-late-c-012/.v11-on-exit"
+out=$(run DRY_RUN=0 PROFILES_ONLY=cr-late-c-012 PROFILES_RESTART=1); rc=$?
+eq "late v11: rc 0" 0 "$rc"
+check "late v11: the stub sealed a row as it closed" test ! -e "$MCP_BOT_HOME/cr-late-c-012/.v11-on-exit"
+eq "late v11: STOP, MIGRATE, START in that order" "STOP MIGRATE START" "$(awk '$2 ~ /^cr-late-c-012/ {print $1}' <<< "$out" | xargs)"
+eq "late v11: re-sealed with its browser gone" "MIG cr-late-c-012 running=0" "$(grep '^MIG cr-late-c-012' "$T_LOG" | cut -d' ' -f1-3)"
+eq "late v11: re-sealed on disk" basic "$(python3 "$T_SCRIPTS/cookie-store.py" "$MCP_BOT_HOME/cr-late-c-012")"
 
 # keyring locked: WAIT, never a start that deletes the cookies
 _cookies cr-lock-c-003 v11

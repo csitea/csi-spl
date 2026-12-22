@@ -131,12 +131,35 @@ echo 4 > "$T_TMP/mig.rc"; n=$(launches)
 out=$(run DRY_RUN=0); rc=$?
 eq "keyring locked: rc 4" 4 "$rc"; has "keyring locked: WAIT" "WAIT    cr-lock-c-003" "$out"
 eq "keyring locked: not started" "$n" "$(launches)"
-# a row that does not re-seal: started basic anyway, the owner signs in once more
+# a re-seal that crashed (1), saw the browser run (2), could not read a store
+# (3) or lacks a python module (6): FAIL, never a basic start that deletes the
+# rows (R7 W1 on b984ab332f); the sign-ins stay on disk
+for m in 1 2 3 6; do
+  echo "$m" > "$T_TMP/mig.rc"; n=$(launches)
+  out=$(run DRY_RUN=0); rc=$?
+  eq "re-seal rc $m: rc 1" 1 "$rc"; has "re-seal rc $m: FAIL" "FAIL    cr-lock-c-003: the re-seal failed (rc $m)" "$out"
+  eq "re-seal rc $m: not started" "$n" "$(launches)"
+  eq "re-seal rc $m: its v11 rows kept" libsecret "$(python3 "$T_SCRIPTS/cookie-store.py" "$MCP_BOT_HOME/cr-lock-c-003")"
+done
+# only a row that did not unseal with the keyring's key (5) is the owner's
+# "sign in once more" (poll 592e7bbb answer A): started basic anyway
 echo 5 > "$T_TMP/mig.rc"
 out=$(run DRY_RUN=0); rc=$?
 eq "no re-seal: rc 0" 0 "$rc"; has "no re-seal: SIGNIN" "SIGNIN  cr-lock-c-003" "$out"
 has "no re-seal: started" "START   cr-lock-c-003" "$out"
 echo 0 > "$T_TMP/mig.rc"
+
+# a cookie store that cannot be read is not "no v11": FAIL, no re-seal, no start
+_cookies cr-bad-c-011 v11
+echo 'not a sqlite file, padded past its 100-byte header so sqlite reads it....................................' > "$MCP_BOT_HOME/cr-bad-c-011/Default/Cookies"
+printf 'cr-bad-c-011 9366 headless\n' > "$MCP_BOT_PROFILES"
+n=$(launches)
+out=$(run); rc=$?
+eq "unreadable store, dry run: rc 1" 1 "$rc"; has "unreadable store, dry run: FAIL" "FAIL    cr-bad-c-011: its cookie store cannot be read" "$out"
+out=$(run DRY_RUN=0); rc=$?
+eq "unreadable store: rc 1" 1 "$rc"; has "unreadable store: FAIL" "FAIL    cr-bad-c-011: its cookie store cannot be read" "$out"
+eq "unreadable store: not started" "$n" "$(launches)"
+check "unreadable store: no re-seal tried" bash -c "! grep -q '^MIG cr-bad-c-011' '$T_LOG'"
 
 # ── refusals ───────────────────────────────────────────────────────────────
 printf 'cr-ks-c-009 9367 headless libsecret\n' > "$MCP_BOT_PROFILES"

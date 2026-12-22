@@ -793,6 +793,20 @@ _pp_review_cut() {
 # the take is refused (rc 3, PRE_PUSH_SLOT_ON_MAX=run restores the old
 # unslotted run) and _pp_run FAILs the part as SLOT-BUSY; every later slot
 # part of the same run is refused at once instead of waiting again.
+# One slot per run (SPL-9019): a gate run (_pp_run_parts) takes its slot at
+# its first slot part that runs and keeps it for every later part, then frees
+# it after its last slot part, at the end of the run, or on INT/TERM/HUP
+# (_pp_interrupted). Measured before it (c-934, one box, 24 h): 37 of 141 gate
+# runs waited for a slot, 11.3 h in all, and 13 of them waited at 2..3 parts,
+# as each part freed its slot and queued again behind later arrivals. A
+# cached, SKIP or skip-p50 part never waits: it runs before the run has its
+# slot without one, or after it under the run's slot. The held slot's .who
+# names the part it runs (gate_slot_relabel). orc-features under a held slot
+# takes the box's orc-features lock only when it is free at once; else the
+# run frees its slot first and queues for the lock, then for a slot, as
+# before: a slot held while waiting for the lock could deadlock with the lock
+# holder waiting for a slot. _pp_run alone (the part tests) frees its slot
+# after its part, as before.
 _PP_SLOT_PARTS="api iac iac-cross orc orc-features wui wui-e2e lint-gosec"
 # orc-features first takes the box's orc-features lock (SPL-8572,
 # check-pre-push-features.func.sh: one orc-features run per box at a time),
@@ -803,7 +817,13 @@ _pp_slot_take() {  # <part> <tree>; rc 3 = refused, no slot, do not run
   local rc=0
   _PPF_LOCK_REFUSED=""
   if [[ "$1" == orc-features ]] && declare -F _ppf_lock_take >/dev/null; then
-    _ppf_lock_take "$2" || rc=$?
+    # under the run's slot only a free lock is taken; else free the slot first
+    if [[ -n "${_PP_HOLD_FD:-}" ]] && PRE_PUSH_FEATURES_LOCK_WAIT_MAX=0 _ppf_lock_take "$2" >/dev/null 2>&1; then
+      :
+    else
+      _pp_slot_hold_end
+      _ppf_lock_take "$2" || rc=$?
+    fi
     if (( rc == 3 )); then
       _PP_SLOT_WAIT="$_PPF_LOCK_WAITED" _PP_SLOT_SKIP="" _PPF_LOCK_REFUSED=1
       _PP_WAIT_SUM=$(( ${_PP_WAIT_SUM:-0} + _PP_SLOT_WAIT ))
@@ -823,6 +843,11 @@ _pp_slot_take_gs() {  # <part> <tree>; the gate-slot take (SPL-7125)
   _PP_SLOT_WAIT=0
   _PP_SLOT_SKIP=""
   [[ -n "$1" && " ${PRE_PUSH_SLOT_PARTS-$_PP_SLOT_PARTS} " == *" $1 "* ]] || return 0
+  if [[ -n "${_PP_HOLD_FD:-}" ]]; then  # the run's slot (SPL-9019): no second wait
+    export SPL_GATE_SLOT_HELD="$_PP_HOLD_FILE"
+    declare -F gate_slot_relabel >/dev/null && gate_slot_relabel "$_PP_HOLD_FILE" "pre-push $1 ${2##*/}"
+    return 0
+  fi
   _pp_ls_take "$1"; rc=$?; (( rc == 1 )) || return "$rc"; rc=0  # lane shares ON: no slot (SPL-8315)
   _pp_slot_skip "$1" && return 0
   [[ -n "${_PP_SLOT_REFUSED:-}" ]] && return 3
@@ -834,12 +859,24 @@ _pp_slot_take_gs() {  # <part> <tree>; the gate-slot take (SPL-7125)
   _PP_SLOT_WAIT="${GATE_SLOT_WAITED:-0}"
   _PP_WAIT_SUM=$(( ${_PP_WAIT_SUM:-0} + _PP_SLOT_WAIT ))
   [[ "$rc" -eq 3 ]] && { _PP_SLOT_REFUSED=1; return 3; }
+  # a gate run keeps it for its next parts (SPL-9019); a capped run holds none
+  [[ -n "${_PP_SLOT_HOLD:-}" && -n "${GATE_SLOT_FD:-}" ]] && _PP_HOLD_FD="$GATE_SLOT_FD" _PP_HOLD_FILE="$GATE_SLOT_FILE"
+  return 0
+}
+# Frees the slot the gate run holds (SPL-9019); a no-op when it holds none.
+# The run's own fd and file, as a part run in this shell may have reset
+# GATE_SLOT_FD with an acquire of its own.
+_pp_slot_hold_end() {
+  [[ -n "${_PP_HOLD_FD:-}" ]] || return 0
+  GATE_SLOT_FD="$_PP_HOLD_FD" GATE_SLOT_FILE="$_PP_HOLD_FILE"
+  _PP_HOLD_FD="" _PP_HOLD_FILE=""
+  declare -F gate_slot_release >/dev/null && gate_slot_release
   return 0
 }
 _pp_slot_drop() {
   declare -F _ppf_lock_drop >/dev/null && _ppf_lock_drop
   _pp_ls_drop
-  declare -F gate_slot_release >/dev/null && gate_slot_release
+  [[ -n "${_PP_HOLD_FD:-}" ]] || { declare -F gate_slot_release >/dev/null && gate_slot_release; }
   _PP_SLOT_WAIT=0
   [[ -n "${_PP_SLOT_SKIP:-}" ]] && unset SPL_GATE_SLOT_HELD
   _PP_SLOT_SKIP=""
@@ -2099,6 +2136,11 @@ _pp_run_parts() {  # <tree> <base> <only> <changed>
   # behind, nor end the run with no verdict (_pp_interrupted)
   local _pp_old_traps; _pp_old_traps="$(trap -p INT TERM HUP)"
   local _PP_CUR="" _PP_CUR_T0="$SECONDS" _PP_T0="$SECONDS" _PP_WAIT_SUM=0 _PP_SLOT_REFUSED="" _PP_RUN_LEFT=""
+  # one gate slot for the whole run (SPL-9019): left = its planned slot parts
+  local _PP_SLOT_HOLD=1 _PP_HOLD_FD="" _PP_HOLD_FILE="" left=" "
+  for p in $all; do
+    [[ " $parts " == *" $p "* && " ${PRE_PUSH_SLOT_PARTS-$_PP_SLOT_PARTS} " == *" $p "* ]] && left+="$p "
+  done
   # shellcheck disable=SC2064
   trap "_pp_interrupted INT 130 '$tree'" INT
   # shellcheck disable=SC2064
@@ -2109,6 +2151,8 @@ _pp_run_parts() {  # <tree> <base> <only> <changed>
     if [[ " $parts " == *" $p "* ]]; then
       _PP_CUR="$p" _PP_CUR_T0="$SECONDS"
       _pp_run "$(_pp_label "$p")" "$(_pp_fn "$p")" "$tree" "$base" "$p"
+      left="${left/ $p / }"
+      [[ -n "${left// /}" ]] || _pp_slot_hold_end
     elif [[ " ${_PP_REVIEW_CUT:-} " == *" $p "* ]]; then
       _pp_verdict "$p" SKIP-review 0
     else
@@ -2116,6 +2160,7 @@ _pp_run_parts() {  # <tree> <base> <only> <changed>
     fi
   done
   _PP_CUR=""
+  _pp_slot_hold_end
 
   [[ -n "$changed" && "${PRE_PUSH_LINT:-1}" != 0 && "$only" != override ]] && _ppl_typos "$changed" "$tree"
   # spec 065 L11: every pushed commit carries its release note, or the push is
@@ -2174,6 +2219,7 @@ _pp_interrupted() {  # <INT|TERM|HUP> <rc> <tree>
     fi
   done
   _pp_verdict tree INTERRUPTED "$((SECONDS - _PP_T0))" "signal=$sig${_PP_CUR:+ part=$_PP_CUR}"
+  _pp_slot_hold_end
   _pp_baseline_cleanup "$3"
   _pp_pidfile_drop
   _pp_summary

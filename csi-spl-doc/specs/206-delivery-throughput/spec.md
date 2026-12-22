@@ -2065,6 +2065,32 @@ a P2 row is placed before an older unrelated P3 row; RED without the call:
 `TestAskInheritPriorities` (`internal/store/fleet_ask_inherit_test.go`);
 `orc/tests/spl-spawn-queue.tst.sh` section 20 (the `blocks: 2` cell).
 
+## 4f. One gate slot per gate run (SPL-9019)
+
+Owner HUM-10, t1 26fb2390, poll 67e55ac8 answer B (msg 9fcf0821): option A,
+"One slot per gate run, held across all parts", plus the land train's rebase
+and push inside its land turn (SPL-8956, its own row). Measured before it by
+c-934 (speed-up pass SPL-9015, not re-measured here): one box, 24 h, 37 of
+141 gate runs waited for a slot, 11.3 h in all, p50 12 min, p90 59 min, and
+13 of the 37 waited at 2..3 parts; the far box, 12-22 since 00:00Z, n = 50
+waits, 22.0 h, p90 60 min.
+
+The rule (`_pp_run_parts`, `_pp_slot_take_gs`, `_pp_slot_hold_end` in
+`csi-spl-iac/src/bash/run/check-pre-push.func.sh`; `gate_slot_relabel` in
+`csi-spl-iac/lib/bash/funcs/gate-slot.func.sh`): a gate run takes its slot
+once, at its first slot part that runs, and frees it after its last slot
+part, at the run's end, or on INT/TERM/HUP. A cached, SKIP or skip-p50 part
+never waits. `orc-features` with its box lock busy frees the run's slot
+before it waits for the lock. Unchanged: the slot count, the land waiter's
+cap (SPL-8853), the land slot reserve and the per-poll count (SPL-8648).
+
+Test: `iac/tests/check-pre-push-slot-hold.tst.sh` (a fake 2-slot box: a
+3-part run with a waiter behind it waits once, a cached part never waits,
+the run frees its slot after its last slot part, a killed run frees its
+slot, orc-features with the lock busy holds no slot, with it free waits no
+second time; RED on origin/master 90355be0b9: "the run took 2 tickets" in
+cases 1 and 7).
+
 ## 5. Open points for the panel and the owner
 
 1. F2's rc 2 (57 holds a week on one box, a reviewer of the author's vendor)

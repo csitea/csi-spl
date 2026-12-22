@@ -541,3 +541,19 @@ gate_slot_release() {
   unset SPL_GATE_SLOT_HELD
   return 0
 }
+
+# <slot file> <label>: the held slot's .who names <label> from now on, with
+# its holder, its since and its land mark kept. A gate run that holds one slot
+# across its parts (SPL-9019) names the part it runs, so a waiter's holder
+# line reads that part, not the run's first one.
+gate_slot_relabel() {
+  local pid st user agent since old g
+  read -r pid st user agent since old <"$1.who" 2>/dev/null || return 0
+  [[ "$pid" == "$BASHPID" ]] || return 0
+  [[ "$old" == *"[land turn]" && "$2" != *"[land turn]" ]] && set -- "$1" "$2 [land turn]"
+  exec {g}<"${1%/*}/.guard" 2>/dev/null || return 0
+  flock "$g"
+  _gs_who_write "$1" "$pid $st $user $agent $since $2" || true
+  exec {g}<&-
+  return 0
+}

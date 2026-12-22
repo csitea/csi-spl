@@ -41,6 +41,7 @@ _PPX_MAP=(
   "gate-slot-test-sandbox.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh"
   "check-pre-push-run-cap.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh"
   "check-pre-push-slot-skip.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh"
+  "check-pre-push-slot-hold.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh"
   "check-pre-push-lane-share.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh"
   "wine-box-actions.tst.sh csi-spl-orc/src/bash/tests/git-trust.inc.sh"
   "gcp-sa-key-email.tst.sh csi-spl-orc/lib/bash/funcs csi-spl-orc/src/bash/run/box-copy-gcp-key.func.sh"

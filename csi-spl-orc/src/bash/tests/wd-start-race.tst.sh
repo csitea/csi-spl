@@ -20,6 +20,12 @@
 #      same instance waits only WD_LOCK_WAIT, then exits "already runs"
 #   5. failure paths: no flock on PATH and a lock dir the starter cannot
 #      write -> FATAL, exit 1 (both said "another starter holds", exit 0)
+#   6. a peer's judge holds run.<inst>.start.lock (spl_wd_peer_check, every
+#      tick) as the starter reaches it: the starter waits WD_LOCK_WAIT and
+#      starts the instance (SPL-8983: it said "another starter holds" and a
+#      dry judge never starts it: wd-self-update case 8 red 3 of 11 on one
+#      box); control: a starter that holds it for good -> after WD_LOCK_WAIT
+#      "another starter holds", nothing started
 # Nothing real is touched: the state dir, the locks and ./run are this
 # test's own (a stub ./run that sources this tree's watchdog).
 #------------------------------------------------------------------------------
@@ -176,6 +182,28 @@ else
     pass "5 lock dir unwritable: FATAL, exit $rc (not 'another starter holds')" || fail "5 ro dir: rc $rc $out"
 fi
 chmod 755 "$ro"
+
+# ---- 6. a peer's judge holds the start lock -------------------------------------------
+reset_box
+: > "$W/run.2.start.lock"
+setsid flock "$W/run.2.start.lock" sleep 1 </dev/null >/dev/null 2>&1 &
+echo "$!" > "$T/probe.pid"
+wait_event "$WAIT_S" held "$W/run.2.start.lock"
+out="$(starter WD_INSTANCES=2)"
+wait_event "$WAIT_S" settled 2
+[[ "$out" == *"instance 2 started from"* ]] && live 2 &&
+  pass "6 a judge held run.2.start.lock at the starter's start: it waited and started instance 2" ||
+  fail "6 starter vs judge: $out"
+reset_box
+: > "$W/run.2.start.lock"
+setsid flock "$W/run.2.start.lock" sleep 600 </dev/null >/dev/null 2>&1 &
+echo "$!" > "$T/probe.pid"
+wait_event "$WAIT_S" held "$W/run.2.start.lock"
+out="$(ST_TO=15 starter WD_INSTANCES=2 WD_LOCK_WAIT=1)"; rc=$?
+[[ "$rc" == 0 && "$out" == *"another starter holds run.2.start.lock"* && ! -f "$W/run.2.pid" ]] &&
+  pass "6 control: another starter holds it past WD_LOCK_WAIT=1 -> 'another starter holds', nothing started" ||
+  fail "6 control: rc $rc $out"
+kill -KILL -- "-$(probe_pid)" 2>/dev/null
 
 echo "wd-start-race: $fails failure(s)"
 [[ $fails -eq 0 ]]

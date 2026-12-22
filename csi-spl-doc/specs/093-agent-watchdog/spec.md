@@ -485,6 +485,14 @@ The self-update now has its own dry switch, `WD_UPD_DRY`, independent of
   first (`spl_wd_inst_runs`, `spl-wd-inst-start.func.sh`). A second loop of a
   live instance still exits `already runs`, after that wait. Test:
   `csi-spl-orc/src/bash/tests/wd-start-race.tst.sh`.
+- **The start is not lost to a judge** (SPL-8983): every peer's judge
+  (`spl_wd_peer_check`) holds `run.<inst>.start.lock` for an instant each
+  tick, and a dry judge never starts the instance. A starter that met it
+  logged `another starter holds` and gave the start up (wd-self-update case 8:
+  instance 3 dead, red 3 of 11 on one box). The starter now waits up to
+  `WD_LOCK_WAIT` s (3) for the start lock (`spl_wd_inst_start`); a starter
+  that holds it longer still wins, and this one then says `another starter
+  holds`. Test: `wd-start-race.tst.sh` case 6.
 
 ## 7. The hooks, and the inbox-inject hook
 

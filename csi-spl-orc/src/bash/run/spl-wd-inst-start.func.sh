@@ -17,7 +17,7 @@
 # @param WD_INST_DRY (optional) - DRY_RUN handed to the started loops, default 0 (they act); 1 = observe: no ring, poke, note or takeover, but the self-update still rolls out (spec 093 section 6.6)
 # @param WD_UPD_DRY (optional) - handed to the started loops, default 0: the self-update acts even under WD_INST_DRY=1; 1 makes it only say "would"
 # @param WD_INST_START_WAIT (optional) - seconds to wait for a started loop to hold its lock, default 5
-# @param WD_LOCK_WAIT (optional) - seconds the starter waits for a run.<inst>.lock held with no live pid in run.<inst>.pid (a peer's probe), default 3
+# @param WD_LOCK_WAIT (optional) - seconds the starter waits for run.<inst>.start.lock (a peer's judge) and for a run.<inst>.lock held with no live pid in run.<inst>.pid (a peer's probe), default 3
 # @param WD_STATE_DIR (optional) - the watchdog dir, default <spool root>/dispatch/wd
 # @param WD_RUN (optional) - the ./run a loop is started with when there is no code/good (tests)
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
@@ -59,11 +59,16 @@ spl_wd_inst_runner() {
 
 # spl_wd_inst_start INST: start watchdog instance INST (1..3) detached
 # (setsid, as the caller: the box user) when its run.<inst>.lock is free.
-# One starter at a time per instance (run.<inst>.start.lock, flock -n). The
-# loop acts (DRY_RUN = WD_INST_DRY, default 0) and runs forever. Lock files
-# are never removed.
+# One starter at a time per instance (run.<inst>.start.lock), taken with a
+# WD_LOCK_WAIT s (3) wait: every peer's judge (spl_wd_peer_check) holds it
+# for an instant each tick, and a dry judge never starts the instance, so a
+# starter that gave way to it lost the start (SPL-8983). A starter that holds
+# it longer has started the instance: this one then says it runs. The loop
+# acts (DRY_RUN = WD_INST_DRY, default 0) and runs forever. Lock files are
+# never removed.
 spl_wd_inst_start() {
-  local inst="$1" dir
+  local inst="$1" dir w="${WD_LOCK_WAIT:-3}"
+  [[ "$w" =~ ^[0-9]+$ ]] || w=3
   [[ "$inst" =~ ^[1-3]$ ]] || { do_log "FATAL watchdog instance must be 1, 2 or 3, got: '$inst'"; return 1; }
   spl_rotate_conf || return 1
   dir="${WD_STATE_DIR:-$LEASE_DIR/wd}"
@@ -71,7 +76,7 @@ spl_wd_inst_start() {
   type -P flock >/dev/null || { do_log "FATAL flock is required to start watchdog instance $inst"; return 1; }
   (
     exec 8>>"$dir/run.$inst.start.lock" || { do_log "FATAL cannot open $dir/run.$inst.start.lock"; exit 1; }
-    flock -n 8 || { do_log "INFO watchdog instance $inst: another starter holds run.$inst.start.lock"; exit 0; }
+    flock -w "$w" 8 || { do_log "INFO watchdog instance $inst: another starter holds run.$inst.start.lock"; exit 0; }
     spl_wd_inst_start_locked "$inst" "$dir"
   )
 }

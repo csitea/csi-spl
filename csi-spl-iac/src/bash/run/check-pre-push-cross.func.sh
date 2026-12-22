@@ -39,6 +39,7 @@ _PPX_MAP=(
   "gate-slot.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh"
   "gate-slot-land-prio.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh csi-spl-orc/src/bash/run/spl-push-master.func.sh"
   "gate-slot-test-sandbox.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh"
+  "gate-slot-phase.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh"
   "check-pre-push-run-cap.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh"
   "check-pre-push-slot-skip.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh"
   "check-pre-push-slot-hold.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh"

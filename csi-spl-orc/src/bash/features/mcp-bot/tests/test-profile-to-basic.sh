@@ -120,6 +120,9 @@ eq "one-shot, keyring locked: rc 4" 4 "$rc"; has "one-shot, keyring locked: WAIT
 echo 5 > "$T_TMP/mig.rc"
 out=$(DRY_RUN=0 PROFILES_ONLY=cr-fx-c-001 bash "$OB"); rc=$?
 eq "one-shot, no re-seal: rc 1" 1 "$rc"; has "one-shot, no re-seal: SIGNIN" "SIGNIN  cr-fx-c-001" "$out"
+echo 1 > "$T_TMP/mig.rc"
+out=$(DRY_RUN=0 PROFILES_ONLY=cr-fx-c-001 bash "$OB"); rc=$?
+eq "one-shot, re-seal crashed: rc 1" 1 "$rc"; has "one-shot, re-seal crashed: FAIL, not SIGNIN" "FAIL    cr-fx-c-001: the re-seal failed (rc 1)" "$out"
 python3 -c 'import time; time.sleep(30)' "--user-data-dir=$P" & bpid=$!; export T_PIDS="$bpid"  # read by t_cleanup (lib.inc.sh)
 ln -sfn "host-$bpid" "$P/SingletonLock"; : > "$T_LOG"
 out=$(DRY_RUN=0 PROFILES_ONLY=cr-fx-c-001 bash "$OB"); rc=$?

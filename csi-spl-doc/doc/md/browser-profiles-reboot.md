@@ -103,8 +103,13 @@ re-sealed this way opened its inbox under basic (n=1, two starts).
    The re-seal needs the unlocked keyring: until it answers, that row is
    `WAIT`. A profile with only v10 rows (every one, after section 5) never
    waits.
-3. A row that did not re-seal is started anyway (`SIGNIN`): the owner signs
-   in once more (answer A).
+3. A row whose v11 rows did not unseal with the keyring's key (the re-seal's
+   rc 5) is started anyway (`SIGNIN`): the owner signs in once more (answer
+   A). Any other re-seal failure (a crash, a store it cannot read, a browser
+   it sees running, a missing python module) is `FAIL` and the profile is
+   NOT started: a basic start would delete the rows, and they stay on disk
+   for a retry. So is a cookie store that `cookie-store.py` cannot read: it
+   is not taken for "no v11 rows".
 4. Headless, unless the row is `visible` AND the run carries
    `MCP_BOT_OWNER_BROWSER=1` (SPL-8422: an agent never steals the owner's
    focus). The boot run never carries it.
@@ -176,8 +181,10 @@ after: cookie hosts, hosts a basic start reads, v10 and v11 rows), `SKIP`
 (its browser runs: stop it once its seat is idle and run again; a registered
 profile is restarted, re-sealed and started basic by
 `PROFILES_ONLY=<it> PROFILES_RESTART=1 DRY_RUN=0 ./run -a do_spl_browser_profiles_relaunch`),
-`WAIT` (keyring locked) or `SIGNIN` (did not re-seal: the owner signs in
-once more). A profile with no cookie prints no line; `DONE` counts it.
+`WAIT` (keyring locked), `SIGNIN` (did not unseal with the keyring's key:
+the owner signs in once more) or `FAIL` (the re-seal failed otherwise:
+nothing re-sealed, fix the cause and run again). A profile with no cookie
+prints no line; `DONE` counts it.
 
 ## 6. The owner signs in, once
 
@@ -233,7 +240,7 @@ cd csi-spl-orc && DRY_RUN=0 ./run -a do_spl_browser_profiles_relaunch
 `do_spl_browser_profiles_relaunch` exits 0 when every row is up (or planned,
 in a dry run), 1 when a row was refused or failed, 2 on a bad setting, 4 when
 rows still wait. `do_spl_browser_profiles_to_basic` exits 0 when every
-profile is basic (or planned), 1 when one was skipped or needs a sign-in, 2
+profile is basic (or planned), 1 when one was skipped, failed or needs a sign-in, 2
 on a bad setting, 4 when the keyring was locked. Their settings: the
 actions' headers (`csi-spl-orc/src/bash/run/spl-browser-profiles-relaunch.func.sh`,
 `spl-browser-profiles-to-basic.func.sh`). Tests:

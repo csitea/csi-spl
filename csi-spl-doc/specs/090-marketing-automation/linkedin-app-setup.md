@@ -50,10 +50,11 @@ The dev and prd slots were created empty by step 030 (T002, no version resource,
 The `chrome` / `firefox` MCP servers are headless, so a person cannot sign in through them. Start a visible Chrome on the owner's desktop with a debug port, as the owner's OS user. The owner logs in to LinkedIn with their own password and code; the agent never sees either.
 
 ```bash
-DISPLAY=:0 XAUTHORITY=$(ls -t /run/user/$(id -u)/.mutter-Xwaylandauth.* | head -1) XDG_RUNTIME_DIR=/run/user/$(id -u) nohup google-chrome --user-data-dir=/var/tmp/linkedin-090/chrome-profile --remote-debugging-address=127.0.0.1 --remote-debugging-port=9333 --no-first-run --new-window https://www.linkedin.com/developers/apps >/dev/null 2>&1 &
+PORT=$(bash csi-spl-orc/src/bash/features/mcp-bot/scripts/cdp-port.sh) || exit 1   # free on 127.0.0.1 AND [::1] (SPL-8931)
+DISPLAY=:0 XAUTHORITY=$(ls -t /run/user/$(id -u)/.mutter-Xwaylandauth.* | head -1) XDG_RUNTIME_DIR=/run/user/$(id -u) nohup google-chrome --user-data-dir=/var/tmp/linkedin-090/chrome-profile --remote-debugging-address=127.0.0.1 --remote-debugging-port="$PORT" --no-first-run --new-window https://www.linkedin.com/developers/apps >/dev/null 2>&1 &
 ```
 
-The agent then drives that window with playwright-core `chromium.connectOverCDP('http://127.0.0.1:9333')`.
+The agent then drives that window with playwright-core `chromium.connectOverCDP('http://127.0.0.1:<PORT>')`, with the port picked above. `cdp-port.sh` (SPL-8931) hands out a port only when nothing listens on it on 127.0.0.1 or [::1], so the agent never reaches another seat's browser on a shared port.
 
 ### 3.2 Create the app (LinkedIn Developers)
 

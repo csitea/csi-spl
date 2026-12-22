@@ -20,6 +20,7 @@ copy is canonical.
 | `scripts/mcp-start.sh` | the Firefox entrypoint: clones the base profile `ff-profile` per agent, runs the server under the desktop session |
 | `scripts/mcp-start-chromium-ext.sh` | the owner's browser seat: drives tabs of his running Chromium through the Playwright extension; refuses without `MCP_BOT_OWNER_BROWSER=1` (section 3) |
 | `scripts/chromium-only.py` | makes a seat config run Chromium, never Google Chrome; run by `mcp-start-chrome.sh` and the install step y1 (section 3) |
+| `scripts/cdp-port.sh` | picks a free CDP port for a browser started with `--remote-debugging-port`, or refuses a held one (section 6) |
 | `scripts/seat-headless.py` | rewrites the live configs headless and drops owner-browser entries from agent seat configs; run by `do_spl_mcp_seat_headless` (section 3) |
 | `lib/headless.inc.sh` | `_mcp_bot_headless`, the one headless decision both launchers make |
 | `scripts/reap-profiles.sh` | removes retired `ff-profile-<ID>` clones; run by `mcp-start.sh` on every start (`MCP_BOT_REAP=0` turns it off) |
@@ -166,6 +167,12 @@ config run Chromium, that a base config on Google Chrome is rewritten, that a
 config already on Chromium is left byte for byte, and the refusals of the
 launcher and of y1.
 
+`tests/test-cdp-port.sh` holds a port with its own listener on 127.0.0.1
+only and on [::1] only (ephemeral ports, stopped by pid at exit) and checks
+that `scripts/cdp-port.sh` refuses both, names the holder pid and accepts a
+free port; fixture tables cover the wildcard and v4-mapped listeners, IPv6
+off, an unreadable table and a PATH with no `ss` or `lsof`.
+
 `tests/test-chrome-idle.sh` needs no browser: a fake `npx` records the bytes
 the server is sent, and sleeping processes carrying `--user-data-dir` stand in
 for Chrome. It checks byte-exact relaying, activity keeping the browser up,
@@ -175,3 +182,34 @@ on stdin EOF and on SIGTERM, and that `IDLE_SEC=0` starts no watchdog.
 ```bash
 bash csi-spl-orc/src/bash/features/mcp-bot/tests/run-all-tests.sh
 ```
+
+## 6. A CDP port for a browser started by hand
+
+The MCP seats above talk to their browser over a pipe and open no port. A
+seat that starts Chromium itself with `--remote-debugging-port` (a visible
+browser the owner signs in to, then driven with `connectOverCDP`) takes its
+port from `scripts/cdp-port.sh`, never from a number it chose:
+
+```bash
+PORT=$(bash csi-spl-orc/src/bash/features/mcp-bot/scripts/cdp-port.sh) || exit 1
+chromium --user-data-dir=<its own profile> --remote-debugging-port="$PORT" ...
+```
+
+Why (SPL-8931, 2026-12-21, n=1): a seat started Chromium on port 9355 while
+another seat's Chromium already listened on 127.0.0.1:9355. The new browser
+bound only [::1]:9355, and the seat's `GET /json/list` on 127.0.0.1 read the
+other seat's tabs, so it could have driven that browser and its signed-in
+profile.
+
+A port is free only when nothing listens on it on 127.0.0.1 AND on [::1]; a
+wildcard (`0.0.0.0`, `[::]`) or v4-mapped (`::ffff:127.0.0.1`) listener holds
+it too. With no argument the helper prints the first free port of
+`MCP_BOT_CDP_PORT_MIN`..`MCP_BOT_CDP_PORT_MAX` (default 9300..9399); with a
+port it prints that port when free, else one `ERROR` line naming the address
+and the holder pid (when readable) and exits 2. Exit 3: no free port in the
+range; 4: a bad argument; 5: `/proc/net/tcp` is unreadable, so it refuses
+rather than hand out an unchecked port. It only reads the kernel's listen
+tables (`/proc/net/tcp`, `/proc/net/tcp6`): it never binds or connects to a
+port and needs neither `ss` nor `lsof`. With no `tcp6` table (IPv6 off)
+nothing can listen on [::1], so that half counts as free and it says so in
+one `INFO` line.

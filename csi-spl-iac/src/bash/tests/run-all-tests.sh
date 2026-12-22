@@ -36,12 +36,22 @@ export SPL_PRIVATE_CNF="${SPL_PRIVATE_CNF_FOR_TESTS:-/nonexistent/spl-private-cn
 # repo (2026-10-06: a shared .git/config got core.bare=true and a fixture origin).
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX
 dir=$(cd "$(dirname "$0")" && pwd)
+# SPL-8968: a run started by hand, not by the gate or CI, re-runs itself
+# under nice 19 + ionice -c3, one file at a time unless IAC_TEST_JOBS is set.
+# A copy of this file with no lib beside it (a test's fixture) runs as before.
+SUITE_HAND_RUN=0
+if [[ -f "$dir/../../../lib/bash/funcs/suite-hand-run.func.sh" ]]; then
+  # shellcheck source=../../../lib/bash/funcs/suite-hand-run.func.sh
+  . "$dir/../../../lib/bash/funcs/suite-hand-run.func.sh"
+  suite_hand_run_guard "$dir/run-all-tests.sh"
+fi
 to="${IAC_TEST_TIMEOUT:-120}"
 tier="${IAC_TEST_TIER:-full}"
 case "$tier" in full|fast) ;; *) echo "IAC_TEST_TIER must be full or fast (got '$tier')" >&2; exit 2 ;; esac
 njobs="${IAC_TEST_JOBS:-}"
 if [[ -z "$njobs" ]]; then
   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then njobs=6; else njobs=4; fi
+  (( SUITE_HAND_RUN )) && njobs=1
 fi
 [[ "$njobs" =~ ^[1-9][0-9]*$ ]] || { echo "IAC_TEST_JOBS must be a positive integer (got '$njobs')" >&2; exit 2; }
 # SPL-7125: the suite holds one of the box's gate slots (at most N heavy test

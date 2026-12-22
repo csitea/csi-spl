@@ -371,6 +371,19 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   seconds a 4 s cap refused after 3.2 s). Its tests run under
   `nice -n 19` and `ionice -c3` (nice alone, said in one line, where there
   is no ionice). Test `check-pre-push-features-lock.tst.sh`.
+- **A suite started by hand runs niced, one file at a time** (SPL-8968:
+  2026-12-22, n=2 in one hour, a hand api suite took one box to load5 20
+  and a STOP, a hand orc run at nice 0 held 23 of another box's 32 cores).
+  The api, iac and orc `run-all-tests.sh` started by hand re-run themselves,
+  same pid, under `nice -n 19 ionice -c3` and say so in one line; then the
+  iac and orc pools run one file at a time and the api suite sets
+  `SPL_API_TEST_JOBS=1` (go `-p=1`, `HUB_PG_GROUP_JOBS=1`), unless the
+  caller set `IAC_TEST_JOBS`, `ORC_TEST_JOBS` or `SPL_API_TEST_JOBS`. The
+  gate's own runs are unchanged: `do_check_pre_push` exports
+  `SPL_SUITE_CALLER=gate`, a gate slot exports `SPL_GATE_SLOT_HELD`, and CI
+  sets `GITHUB_ACTIONS`. Run single tests by hand; the gate runs the
+  suites. Code `csi-spl-iac/lib/bash/funcs/suite-hand-run.func.sh`, test
+  `suite-hand-run.tst.sh`.
 - **The test env**: the orc and orc-features parts run their tests without
   the caller's lane-only env, `SPOOL_*`, `REVIEW_READY_*`, `PRE_PUSH_*`,
   `PUSH_*`, `SPL_PUSH_MASTER_*` and `SPL_GATE_SLOT_PRIO`, as CI has none;

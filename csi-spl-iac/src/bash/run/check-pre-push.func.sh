@@ -2236,6 +2236,9 @@ do_check_pre_push() {
   local tree="${PRE_PUSH_TREE:-$APP_PATH}"
   local mode="${PRE_PUSH_MODE:-fast}" base="${PRE_PUSH_BASE:-origin/master}"
   local _PP_TIER="${PRE_PUSH_TIER:-fast}" _PP_REF _PP_LANE _PP_REVIEW_CUT=""
+  # the suites the parts start are the gate's own runs: no hand-run re-exec
+  # under nice 19, no one-file pool (SPL-8968, suite-hand-run.func.sh)
+  local -x SPL_SUITE_CALLER=gate
   case "$mode" in fast|full) ;; *) do_log "FATAL pre-push: PRE_PUSH_MODE must be fast or full (got '$mode')"; return 2 ;; esac
   git -C "$tree" rev-parse --git-dir >/dev/null 2>&1 \
     || { do_log "FATAL pre-push: $tree is not a git checkout"; return 2; }

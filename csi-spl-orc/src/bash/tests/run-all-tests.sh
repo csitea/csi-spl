@@ -52,7 +52,7 @@
 # push run, SPL-6385 A3); see below.
 set -uo pipefail
 dir=$(cd "$(dirname "$0")" && pwd)
-changed=0 bg="" print_jobs=0 wmode="" wtimes=""
+changed=0 bg="" print_jobs=0 wmode="" wtimes="" argv=("$@")
 while (( $# )); do
   case "$1" in
     --changed) changed=1 ;;
@@ -72,6 +72,17 @@ if [[ -n "$bg" ]]; then
     mv "$bg.tmp" "$bg" ) >/dev/null 2>&1 &
   echo "started pid $! log $bg.log result $bg (appears when done)"
   exit 0
+fi
+# SPL-8968: a run started by hand, not by the gate or CI, re-runs itself
+# under nice 19 + ionice -c3, one file at a time unless ORC_TEST_JOBS is set
+# (csi-spl-iac/lib/bash/funcs/suite-hand-run.func.sh). Not for the modes
+# that run no test, nor for a copy of this file with no lib beside it.
+hrlib="$dir/../../../../csi-spl-iac/lib/bash/funcs/suite-hand-run.func.sh"
+SUITE_HAND_RUN=0
+if (( ! print_jobs )) && [[ -z "$wmode" && -f "$hrlib" ]]; then
+  # shellcheck source=../../../../csi-spl-iac/lib/bash/funcs/suite-hand-run.func.sh
+  . "$hrlib"
+  suite_hand_run_guard "$dir/run-all-tests.sh" "${argv[@]}"
 fi
 # CLE-77923: no test may write the live spool root or ring a live pane. Under
 # SPOOL_TEST=1 spool-send.sh / agent-send.sh / spool-notify.sh refuse the live
@@ -112,6 +123,7 @@ if [[ -z "$njobs" ]]; then
   [[ "$ncpu" =~ ^[1-9][0-9]*$ ]] || { echo "ORC_TEST_NPROC must be a positive integer (got '$ncpu')" >&2; done_early 2; }
   (( njobs > ncpu )) && njobs=$ncpu
 fi
+(( SUITE_HAND_RUN )) && [[ -z "${ORC_TEST_JOBS:-}" ]] && njobs=1
 [[ "$njobs" =~ ^[1-9][0-9]*$ ]] || { echo "ORC_TEST_JOBS must be a positive integer (got '$njobs')" >&2; done_early 2; }
 (( print_jobs )) && { echo "$njobs"; done_early 0; }
 all=()

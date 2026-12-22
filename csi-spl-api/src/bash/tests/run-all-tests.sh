@@ -17,6 +17,9 @@
 # side by side: `pg` runs only the hub Postgres gate and its coverage floor
 # (~443 s, the longest part), `plain` runs everything else. The default `all`
 # runs both in the old order with the old output (pre-push, wf 20, local).
+#
+# SPL_API_TEST_JOBS=<n> (SPL-8968): go -p=<n> and HUB_PG_GROUP_JOBS=<n> (unless
+# set). Unset by the gate and CI; a hand run defaults it to 1 (see below).
 set -euo pipefail
 
 tier="${SPL_API_TEST_TIER:-full}"
@@ -84,6 +87,19 @@ export GOTOOLCHAIN=local
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MOD="$HERE/../../go/spool-hub-api"
+# SPL-8968: a run started by hand, not by the gate or CI, re-runs itself under
+# nice 19 + ionice -c3 with SPL_API_TEST_JOBS=1 unless it is set: go builds
+# and tests one package at a time (-p) and the hub Postgres gate runs one
+# group at a time (HUB_PG_GROUP_JOBS, unless set).
+SUITE_HAND_RUN=0
+HRLIB="$HERE/../../../../csi-spl-iac/lib/bash/funcs/suite-hand-run.func.sh"
+if [ -f "$HRLIB" ]; then
+  # shellcheck source=../../../../csi-spl-iac/lib/bash/funcs/suite-hand-run.func.sh
+  . "$HRLIB"
+  suite_hand_run_guard "$HERE/run-all-tests.sh" "$@"
+fi
+if [ "$SUITE_HAND_RUN" = 1 ] && [ -z "${SPL_API_TEST_JOBS:-}" ]; then SPL_API_TEST_JOBS=1; fi
+case "${SPL_API_TEST_JOBS:-}" in ''|[1-9]|[1-9][0-9]) ;; *) echo "SPL_API_TEST_JOBS must be 1..99 (got '$SPL_API_TEST_JOBS')" >&2; exit 2 ;; esac
 # SPL-7125: the suite holds one of the box's gate slots (at most N heavy test
 # runs at once on a box, the rest wait); none under a gate that already holds
 # one (the pre-push api part), none in CI, none with SPL_GATE_SLOTS=0.
@@ -107,6 +123,11 @@ spl_warm_go_mod_cache "$MOD"
 # build cache (sat 2026-10-24: 262 MB per hub-pg compile, 0.45 MB with it,
 # n=1); go-test-trimpath.tst.sh holds it. Never for build.sh (main.commit).
 export GOFLAGS="-mod=mod -trimpath" GOPROXY=off GOSUMDB=off
+if [ -n "${SPL_API_TEST_JOBS:-}" ]; then
+  GOFLAGS="$GOFLAGS -p=$SPL_API_TEST_JOBS"
+  export HUB_PG_GROUP_JOBS="${HUB_PG_GROUP_JOBS:-$SPL_API_TEST_JOBS}"
+  echo "SPL_API_TEST_JOBS=$SPL_API_TEST_JOBS: go -p=$SPL_API_TEST_JOBS, HUB_PG_GROUP_JOBS=$HUB_PG_GROUP_JOBS"
+fi
 
 COVER_DIR="$(mktemp -d)"
 trap 'rm -rf "$COVER_DIR"' EXIT

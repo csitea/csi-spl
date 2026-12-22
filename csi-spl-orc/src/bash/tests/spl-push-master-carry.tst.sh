@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: a push to master refused non-fast-forward after a PASSed gate keeps
+# that PASS on its next try, with no new gate, when the rebase is clean, the
+# range is the same patch and master's new commits share no path with the
+# range (SPL-9020, spec 206 section 4f). SPL-8956 took 6 refusals over 2 push
+# runs, every gate PASS, each refusal a new ~45 min gated run (c-934, n=1).
+# A temp bare origin, a lane clone with a stub gate at csi-spl-iac/run (one
+# `full` line per run that did not skip) and a stub hook that does what the
+# real one does: a carried push passes (_spl_push_master_carried of the
+# func file), else the gate with PRE_PUSH_SKIP_PASSED=1. The stub gate,
+# outside the hook, lands a commit on origin master from a second clone once
+# (MOVE), so the worker's first push is refused non-fast-forward.
+#   1. master moves by a commit on another path -> PUSHED after ONE gate run,
+#      the log names the carry and the master sha it rebased onto, the
+#      status says carried=1, the hook ran no gate. RED on origin/master: the
+#      gate ran twice
+#   2. master moves by a commit on a path of the range (far from the lane's
+#      line: a clean rebase, the same patch) -> a new gated run, PUSHED, the
+#      status says `no-carry: ... touch a path of the range: shared.txt`
+#   3. master moves next to the lane's line in that file (a clean rebase, a
+#      new patch) -> a new gated run, `no-carry: the rebased range is another
+#      patch`
+#   4. PUSH_CARRY_MAX=0 -> a disjoint move still gates again (the bound)
+#   5. _spl_push_master_carry_why on its own: a disjoint move -> nothing; a
+#      range whose content changed over a disjoint move -> another patch; a
+#      gated base that is not an ancestor -> named
+#   6. _spl_push_master_carried, the hook's check: true only for the marked
+#      push (token + held lock) of the carried sha with HEAD on it; false
+#      unmarked, for another sha on the master line, with no carry file
+#   7. the real hook asks _spl_push_master_carried before its main gate run
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+source "$TEST_DIR/test-lib.inc.sh"
+fails=0
+unset AGENT_ID PUSH_REMOTE PUSH_BRANCH PUSH_RETRIES PUSH_CMD PUSH_WORKTREE PUSH_STATE_DIR PUSH_CARRY_MAX \
+  PUSH_GIT_NAME PUSH_GIT_EMAIL PUSH_FETCH_SCRIPT SPL_PREPUSH_MODE SPL_PREPUSH_TIER PUSH_CARRY_FROM PUSH_CARRIES
+
+F="${CARRY_FUNC_FILE:-$PROJ_ROOT/src/bash/run/spl-push-master.func.sh}"
+H="${CARRY_HOOK_FILE:-$PROJ_ROOT/src/bash/features/spawn-agents/hooks/pre-push}"
+B="$T/origin.git" L="$T/lane" O="$T/other" S="$T/state" PP="$T/pp"
+EM=lane@example.com
+G=(-c user.name=lane -c "user.email=$EM" -c init.defaultBranch=master -c advice.detachedHead=false)
+git "${G[@]}" init -q --bare "$B"
+git "${G[@]}" clone -q "$B" "$L" 2>/dev/null
+git -C "$L" config user.name lane; git -C "$L" config user.email "$EM"
+mkdir -p "$L/csi-spl-iac" "$T/hooks"
+# MOVE: "<file> <line>" lands one commit that rewrites that line of <file> on
+# origin master from the other clone, once, while the worker's gate runs.
+cat >"$T/move.sh" <<MOVE
+#!/bin/bash
+read -r f n <"$T/move" || exit 0
+rm -f "$T/move"
+git -C "$O" pull -q --rebase origin master
+if [ -f "$O/\$f" ]; then sed -i "\${n}s/.*/master-\$n/" "$O/\$f"; else echo "master" >"$O/\$f"; fi
+git -C "$O" add "\$f" && git -C "$O" -c user.name=lane -c user.email=$EM commit -qm "master moves \$f" && git -C "$O" push -q origin HEAD:master
+git -C "$O" rev-parse HEAD >"$T/moved.sha"
+MOVE
+chmod +x "$T/move.sh"
+cat >"$L/csi-spl-iac/run" <<STUB
+#!/bin/bash
+tree="\$(git rev-parse 'HEAD^{tree}')"
+if [ "\${PRE_PUSH_SKIP_PASSED:-0}" = 1 ] && grep -qxF "\$tree" "\${PRE_PUSH_PASS:-/nonexistent}" 2>/dev/null; then
+  echo "INFO pre-push: PASS -- this exact tree already passed every part above"; exit 0
+fi
+echo "full in_hook=\${STUB_IN_HOOK:-0}" >>"$T/gate.calls"
+[ "\${STUB_IN_HOOK:-0}" = 0 ] && "$T/move.sh"
+echo "\$tree" >>"\$PRE_PUSH_PASS"; echo "INFO pre-push: all parts PASSED -- safe to push"
+STUB
+chmod +x "$L/csi-spl-iac/run"
+seq 1 30 | sed 's/^/line-/' >"$L/shared.txt"
+git -C "$L" add --chmod=+x csi-spl-iac/run && git -C "$L" add shared.txt && git -C "$L" "${G[@]}" commit -qm base && git -C "$L" push -q origin HEAD:master
+git "${G[@]}" clone -q "$B" "$O" 2>/dev/null
+git -C "$L" switch -q -c lane-branch
+# The stub hook, as the real one: the carried push passes, else the gate.
+cat >"$T/hooks/pre-push" <<HOOK
+#!/bin/bash
+refs="\$(cat)"
+. "$F"
+if declare -F _spl_push_master_carried >/dev/null && _spl_push_master_carried "\$refs"; then echo "hook carried" >>"$T/hook.calls"; exit 0; fi
+echo "hook gate" >>"$T/hook.calls"
+d="\${SPL_PREPUSH_LOG_DIR:-\${XDG_CACHE_HOME:-\$HOME/.cache}/csi-spl}"; mkdir -p "\$d"
+( cd "\$(git rev-parse --show-toplevel)/csi-spl-iac" && STUB_IN_HOOK=1 PRE_PUSH_PASS="\$d/pre-push.tree.pass" PRE_PUSH_SKIP_PASSED=1 ./run -a do_check_pre_push ) \
+  || { echo "pre-push: REFUSED -- the deploy-gate failed above."; exit 1; }
+HOOK
+chmod +x "$T/hooks/pre-push"
+git -C "$L" config core.hooksPath "$T/hooks"
+
+run() { SNIPPET='do_spl_push_master' in_orc PUSH_WORKTREE="$L" PUSH_STATE_DIR="$S" FETCH_FRESH_MAX_AGE=0 SPOOL_ROOT="$T/spool" \
+  SPL_PREPUSH_LOG_DIR="$PP" LAND_SLOT=0 LAND_CONCURRENCY=0 LAND_TRAIN=0 "$@" 2>&1; }
+verdict() {
+  local out rc
+  for _ in $(seq 1 120); do
+    out="$(run PUSH_CMD=status)"; rc=$?
+    [ "$rc" -ne 3 ] && { printf '%s\n' "$out"; return "$rc"; }
+    sleep 0.5
+  done
+  printf 'TIMEOUT\n%s\n' "$out"; return 9
+}
+on_master() { git --git-dir="$B" merge-base --is-ancestor "$1" master 2>/dev/null; }
+# round <move file> <move line> <lane line> [env...] - a new lane commit that
+# rewrites <lane line> of shared.txt (0: a new file of its own), then one push
+round() {
+  local mv="$1 $2" ll="$3"; shift 3
+  rm -f "$T/gate.calls" "$T/hook.calls" "$T/moved.sha" "$S/status" "$S/log"
+  echo "$mv" >"$T/move"
+  git -C "$L" pull -q --rebase origin master 2>/dev/null
+  if [ "$ll" = 0 ]; then R=$((R + 1)); echo "lane $R" >"$L/lane-$R.txt"; git -C "$L" add "lane-$R.txt"
+  else sed -i "${ll}s/.*/lane-$ll-$RANDOM/" "$L/shared.txt"; git -C "$L" add shared.txt; fi
+  git -C "$L" "${G[@]}" commit -qm "lane round"
+  run "$@" >/dev/null; V="$(verdict)"; VRC=$?
+  SHA="$(git -C "$L" rev-parse HEAD)"; FULL="$(grep -c '^full in_hook=0$' "$T/gate.calls" 2>/dev/null)"
+  HG="$(grep -c '^hook gate$' "$T/hook.calls" 2>/dev/null)"; MOVED="$(cat "$T/moved.sha" 2>/dev/null)"
+}
+R=0
+
+# 1
+round "other-1.txt" 1 0
+[ "$VRC" -eq 0 ] && grep -qx "PUSHED $SHA" <<<"$V" && on_master "$SHA" && [ "$FULL" = 1 ] && [ "$HG" = 1 ] \
+  && grep -q '^tries=2$' <<<"$V" && grep -qx "carried=1 last onto=$MOVED" <<<"$V" \
+  && grep -qE "carry 1/3: the gate pass of [0-9a-f]{12} carried onto $SHA \(rebased onto $MOVED" "$S/log" \
+  && grep -qx 'hook carried' "$T/hook.calls" && ! grep -q 'in_hook=1' "$T/gate.calls" \
+  && pass "1. master moved by a disjoint commit -> one rebase + push on the first gate's PASS: 1 gate run, carried onto $MOVED" \
+  || fail "1. disjoint move (rc $VRC: $V | full=$FULL hook-gates=$HG moved=$MOVED | log: $(grep -E 'carry|try' "$S/log" | tail -n 6 | tr '\n' ';'))"
+
+# 2
+round shared.txt 28 2
+[ "$VRC" -eq 0 ] && grep -qx "PUSHED $SHA" <<<"$V" && on_master "$SHA" && [ "$FULL" = 2 ] \
+  && grep -qx "no-carry: master's new commits [0-9a-f]\{12\}\.\.[0-9a-f]\{12\} touch a path of the range: shared.txt (onto $MOVED)" <<<"$V" \
+  && grep -q "no carry onto $MOVED: master's new commits" "$S/log" \
+  && pass "2. master moved by a commit on the range's path (clean rebase, same patch) -> a new gated run (2), the reason in the status" \
+  || fail "2. shared path (rc $VRC: $V | full=$FULL)"
+
+# 3
+round shared.txt 12 10
+[ "$VRC" -eq 0 ] && grep -qx "PUSHED $SHA" <<<"$V" && on_master "$SHA" && [ "$FULL" = 2 ] \
+  && grep -q "^no-carry: the rebased range is another patch (patch-id" <<<"$V" \
+  && pass "3. master moved next to the lane's line (clean rebase, another patch) -> a new gated run (2), 'another patch' in the status" \
+  || fail "3. patch changed (rc $VRC: $V | full=$FULL)"
+
+# 4
+round "other-4.txt" 1 0 PUSH_CARRY_MAX=0
+[ "$VRC" -eq 0 ] && grep -qx "PUSHED $SHA" <<<"$V" && [ "$FULL" = 2 ] \
+  && grep -q "^no-carry: 0 carries this turn already (PUSH_CARRY_MAX)" <<<"$V" \
+  && pass "4. PUSH_CARRY_MAX=0 -> a disjoint move gates again (the bound holds)" \
+  || fail "4. bound (rc $VRC: $V | full=$FULL)"
+
+# 5
+U="$T/u"; git "${G[@]}" init -q "$U"
+uc() { echo "$2" >"$U/$1"; git -C "$U" add "$1"; git -C "$U" "${G[@]}" commit -qm "$1"; git -C "$U" rev-parse HEAD; }
+b0="$(uc base.txt b)"; git -C "$U" switch -q -c lane
+a1="$(uc lane.txt one)"; git -C "$U" switch -q master; b1="$(uc master.txt m)"
+git -C "$U" switch -q -c lane2 "$b1"; a2="$(uc lane.txt one)"; a3="$(uc lane.txt two)"
+w_same="$(cd "$U" && bash -c '. "$1"; _spl_push_master_carry_why "$2" "$3" "$4" "$5"' _ "$F" "$b0" "$a1" "$b1" "$a2")"; r_same=$?
+w_patch="$(cd "$U" && bash -c '. "$1"; _spl_push_master_carry_why "$2" "$3" "$4" "$5"' _ "$F" "$b0" "$a1" "$b1" "$a3")"; r_patch=$?
+w_nonanc="$(cd "$U" && bash -c '. "$1"; _spl_push_master_carry_why "$2" "$3" "$4" "$5"' _ "$F" "$a1" "$a1" "$b1" "$a2")"; r_nonanc=$?
+[ "$r_same" -eq 0 ] && [ -z "$w_same" ] && [ "$r_patch" -ne 0 ] && grep -q '^the rebased range is another patch' <<<"$w_patch" \
+  && [ "$r_nonanc" -ne 0 ] && grep -q 'is not an ancestor of' <<<"$w_nonanc" \
+  && pass "5. carry_why: a disjoint move carries; a changed range over a disjoint move is another patch; a non-ancestor base is named" \
+  || fail "5. carry_why (same $r_same '$w_same' | patch $r_patch '$w_patch' | non-ancestor $r_nonanc '$w_nonanc')"
+
+# 6
+C="$T/c6"; mkdir -p "$C"; head6="$(git -C "$U" rev-parse HEAD)"; other6="$b1"
+z=0000000000000000000000000000000000000000
+carried() {  # <marked 0|1> <carry sha or ""> <sha on the master line>
+  rm -f "$C/carry" "$C/push.token" "$C/held"
+  [ -n "$2" ] && echo "$2" >"$C/carry"
+  (cd "$U" && bash -c '. "$1"; PUSH_STATE="$2"; _spl_push_master_hold || exit 9
+    if [ "$3" = 1 ]; then echo tok >"$2/push.token"; export SPL_PUSH_MASTER_TOKEN=tok SPL_PUSH_MASTER_STATE="$2"
+    else export SPL_PUSH_MASTER_TOKEN= SPL_PUSH_MASTER_STATE="$2"; fi
+    _spl_push_master_carried "$4 $5 refs/heads/master $6"; rc=$?; _spl_push_master_unhold; exit $rc' _ "$F" "$C" "$1" "$3" "$3" "$z")
+}
+carried 1 "$head6" "$head6"; c_ok=$?
+carried 0 "$head6" "$head6"; c_unmarked=$?
+carried 1 "$head6" "$other6"; c_other=$?
+carried 1 "" "$head6"; c_none=$?
+[ "$c_ok" -eq 0 ] && [ "$c_unmarked" -ne 0 ] && [ "$c_other" -ne 0 ] && [ "$c_none" -ne 0 ] \
+  && pass "6. the hook's check: only the marked push of the carried sha passes (unmarked, another sha, no carry file: the gate runs)" \
+  || fail "6. _spl_push_master_carried (ok $c_ok, unmarked $c_unmarked, other sha $c_other, no carry $c_none)"
+
+# 7
+cl="$(grep -n -m 1 '_spl_push_master_carried "\$_pp_refs"' "$H" | cut -d: -f1)"
+gl="$(grep -n -m 1 '^if _pp_gate "" 1; then' "$H" | cut -d: -f1)"
+[ -n "$cl" ] && [ -n "$gl" ] && [ "$cl" -lt "$gl" ] \
+  && pass "7. the real hook asks _spl_push_master_carried (line $cl) before its main gate run (line $gl)" \
+  || fail "7. the real hook has no carry check before its gate (carry line '${cl:-none}', gate line '${gl:-none}')"
+
+echo "spl-push-master-carry: $fails failure(s)"
+[ "$fails" -eq 0 ]

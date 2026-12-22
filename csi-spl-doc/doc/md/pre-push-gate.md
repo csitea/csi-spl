@@ -984,6 +984,23 @@ on fd 9 and every child did too: on 2026-12-19 a gate's leaked test stubs
 frees it too. Test: `csi-spl-orc/src/bash/tests/spl-push-master-pregate.tst.sh`
 cases 8 and 9.
 
+A push to master refused non-fast-forward after a PASSed gate keeps that
+PASS on its next try (SPL-9020, spec 206 section 4f). Before, every
+refusal cost a new gated run of about 45 min: SPL-8956 had 6 refusals over 2
+push runs, every gate PASS. The worker fetches, rebases and then pushes the
+rebased sha with no new gate only when (a) the rebase was clean (a conflict
+still ends `REFUSED`), (b) the range is the same patch (`git patch-id
+--verbatim` of the whole range, before and after) and (c) no commit new on
+master since the gated base touches a path of the range; at most
+`PUSH_CARRY_MAX` (3) carries per run. It logs `carry <n>/<max>: the gate pass
+of <sha> carried onto <sha> (rebased onto <master sha>)` and writes
+`<state>/carry`; the hook passes that push (`PASS-CARRIED` in its log) only
+when it is the worker's marked push of exactly that sha
+(`_spl_push_master_carried`). Any miss gates again as before, and the status
+file says why (`no-carry: <reason> (onto <master sha>)`; a carry:
+`carried=<n> last onto=<master sha>`). Test:
+`csi-spl-orc/src/bash/tests/spl-push-master-carry.tst.sh`.
+
 <a id="ws-doc-2a614fe9-783d-4d85-bc3f-8d6843822bcf"></a>
 ## 2. Lint parts
 

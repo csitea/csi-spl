@@ -385,6 +385,19 @@ if [ "$_pp_override" = 1 ]; then
   exit 1
 fi
 
+# A gate PASS the push worker carried onto this sha (SPL-9020): its earlier
+# push of the gated sha was refused by a moved master, the rebase was clean,
+# the patch is the same and master's new commits share no path with the
+# range. Only the worker's own marked push of exactly that sha, on a master
+# ref (_spl_push_master_carried in the pushing tree's spl-push-master.func.sh,
+# sourced above); anything else runs the gate below.
+if declare -F _spl_push_master_carried >/dev/null && grep -qE '^[^ ]+ [^ ]+ refs/heads/(master|main) ' <<<"$_pp_refs" \
+   && _spl_push_master_carried "$_pp_refs"; then
+  _pp_logline "PASS-CARRIED $top HEAD=$head secs=$(_pp_secs) -- the push worker carried its gate PASS onto this sha (SPL-9020)"
+  echo "pre-push: PASS -- the push worker carried its earlier gate PASS onto this rebased sha (same patch, no shared path with master's new commits; SPL-9020)" >&2
+  exit 0
+fi
+
 # A tree the gate already passed WHOLE (the lane's own `./run -a
 # do_check_pre_push` on this clean tree, same parts, tier, merge-base and gate
 # code) is not re-run: the gate checks its tree-pass record first

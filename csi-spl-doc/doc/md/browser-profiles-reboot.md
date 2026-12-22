@@ -75,7 +75,10 @@ session is unlocked. `scripts/profile-to-basic.py <profile dir> --apply`
 reads that item once, unseals every v11 row of `Cookies`, `Login Data` and
 `Login Data For Account`, and seals the same plaintext again as v10, one
 sqlite transaction per file, and only once every v11 row of that file
-unsealed. It refuses a profile whose browser runs, prints counts only, and
+unsealed. A row counts as unsealed when its padding is valid and, in a
+`Cookies` store of meta version 24 or more, its plaintext starts with
+sha256 of its `host_key`, as Chromium writes it: the padding alone lets a
+wrong key through about 1 time in 256, and would re-seal garbage. It refuses a profile whose browser runs, prints counts only, and
 never writes a value anywhere else.
 
 It needs two python modules on the box, the Debian packages

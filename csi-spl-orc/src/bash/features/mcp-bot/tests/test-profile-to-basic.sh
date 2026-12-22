@@ -15,8 +15,8 @@ PY="$T_SCRIPTS/profile-to-basic.py"
 P="$MCP_BOT_HOME/cr-fx-c-001"
 mkdir -p "$P/Default"
 
-# _py PASSWORD|-|= ARGS... -> runs profile-to-basic.py's main with the keyring
-# answering PASSWORD ('-' = locked, '=' = the real lookup, no keyring stub)
+# _py PASSWORD|-|real ARGS... -> runs profile-to-basic.py's main with the keyring
+# answering PASSWORD ('-' = locked, 'real' = the real lookup, no keyring stub)
 _py() {
   local pw="$1"; shift
   python3 - "$PY" "$pw" "$@" <<'EOF'
@@ -24,7 +24,7 @@ import importlib.util, sys
 spec = importlib.util.spec_from_file_location("ptb", sys.argv[1]); m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 pw = sys.argv[2]
-if pw != "=":
+if pw != "real":
     m._keyring_password = lambda: None if pw == "-" else pw.encode()
 sys.exit(m.main(["profile-to-basic.py"] + sys.argv[3:]))
 EOF
@@ -44,6 +44,24 @@ c.executemany("INSERT INTO cookies VALUES (?, ?)", [("a.example", v11(b"H" * 32 
 c.commit()
 c = sqlite3.connect(sys.argv[3] + "/Login Data"); c.execute("CREATE TABLE logins (password_value BLOB)")
 c.execute("INSERT INTO logins VALUES (?)", (v11(b"plain-pw"),)); c.commit()
+EOF
+}
+# _fixture24 PASSWORD GOOD|BAD -> a Cookies store of meta version 24 (its
+# plaintexts start with sha256(host_key)) with one v11 row: GOOD carries the
+# right host hash, BAD a block that passes the padding check but not the hash
+# (what a wrong key yields about 1 time in 256)
+_fixture24() {
+  rm -f "$P/Default/Cookies" "$P/Default/Login Data"
+  python3 - "$PY" "$1" "$P/Default" "$2" <<'EOF'
+import hashlib, importlib.util, sqlite3, sys
+spec = importlib.util.spec_from_file_location("ptb", sys.argv[1]); m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+k11 = m._key(sys.argv[2].encode())
+head = hashlib.sha256(b"a.example").digest() if sys.argv[4] == "GOOD" else b"G" * 32
+c = sqlite3.connect(sys.argv[3] + "/Cookies")
+c.execute("CREATE TABLE meta (key TEXT, value TEXT)"); c.execute("INSERT INTO meta VALUES ('version', '24')")
+c.execute("CREATE TABLE cookies (host_key TEXT, encrypted_value BLOB)")
+c.execute("INSERT INTO cookies VALUES ('a.example', ?)", (b"v11" + m._seal(k11, head + b"plain-24")[3:],)); c.commit()
 EOF
 }
 # _plain -> every sealed row unsealed with the built-in key, one per line
@@ -92,6 +110,17 @@ eq "browser runs: nothing written" "$before" "$(_sum)"
 kill "$bpid" 2>/dev/null; wait "$bpid" 2>/dev/null; rm -f "$P/SingletonLock"
 out=$(_py test-pass /nonexistent 2>&1); rc=$?
 eq "bad dir: rc 2" 2 "$rc"
+# a v11 block that passes the padding check but not sha256(host_key), in a
+# meta version 24 store, is a wrong key: rc 5, nothing written (R7 N3)
+_fixture24 test-pass BAD; before=$(sha256sum "$P/Default/Cookies")
+out=$(_py test-pass "$P" --apply); rc=$?
+eq "v24, host hash wrong: rc 5" 5 "$rc"; has "v24, host hash wrong: failed=1" "migrated=0 failed=1" "$out"
+eq "v24, host hash wrong: nothing written" "$before" "$(sha256sum "$P/Default/Cookies")"
+_fixture24 test-pass GOOD
+out=$(_py test-pass "$P" --apply); rc=$?
+eq "v24, host hash right: rc 0" 0 "$rc"; has "v24, host hash right: migrated=1" "migrated=1 failed=0 store=basic" "$out"
+_fixture test-pass
+
 # a missing python module: its own rc 6 and the package to install, never
 # "keyring locked" (rc 4, a 4 h boot wait for nothing) or a traceback (rc 1)
 # (R7 N2 on b984ab332f); a stub package that raises ImportError shadows each
@@ -105,7 +134,7 @@ eq "no cryptography: rc 6" 6 "$rc"; has "no cryptography: names the package" "in
 eq "no cryptography: nothing written" "$before" "$(_sum)"
 out=$(PYTHONPATH=$(_nomod cryptography) _py test-pass "$P" 2>&1); rc=$?
 eq "no cryptography, count only: rc 0" 0 "$rc"
-out=$(PYTHONPATH=$(_nomod secretstorage) _py = "$P" --apply 2>&1); rc=$?
+out=$(PYTHONPATH=$(_nomod secretstorage) _py real "$P" --apply 2>&1); rc=$?
 eq "no secretstorage: rc 6, not 4" 6 "$rc"; has "no secretstorage: names the package" "install python3-secretstorage" "$out"
 eq "no secretstorage: nothing written" "$before" "$(_sum)"
 

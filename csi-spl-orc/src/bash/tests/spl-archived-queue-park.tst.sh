@@ -125,11 +125,14 @@ print("hub refused: unknown_ask (404): no such ask in this fleet", file=sys.stde
 STUB
 chmod +x "$T/bin/hub"
 # the topic archive read: a topic listed in $T/archived.txt is archived, one in
-# $T/unreadable.txt answers no JSON
+# $T/unreadable.txt answers no JSON. Like the hub's, it answers the topic's full
+# id in .topic (an 8 hex id gets one), which the restore's enqueue resolves the
+# brief's Topic: line with (SPL-9039, spl_spawn_q_discussion_of).
 cat >"$T/bin/archived" <<'STUB'
 #!/usr/bin/env bash
 grep -qx "$1" "$ARCH_DIR/unreadable.txt" 2>/dev/null && { echo "dial tcp: i/o timeout"; exit 1; }
-if grep -qx "$1" "$ARCH_DIR/archived.txt" 2>/dev/null; then echo '{"lanes":[],"topic_archived_at":"2026-12-02T17:10:00Z"}'; else echo '{"lanes":[]}'; fi
+full="$1"; [[ "$1" =~ ^[0-9a-f]{8}$ ]] && full="$1-0000-4000-8000-000000009080"
+if grep -qx "$1" "$ARCH_DIR/archived.txt" 2>/dev/null; then echo '{"lanes":[],"topic":"'"$full"'","topic_archived_at":"2026-12-02T17:10:00Z"}'; else echo '{"lanes":[],"topic":"'"$full"'"}'; fi
 STUB
 chmod +x "$T/bin/archived"
 printf '#!/usr/bin/env bash\necho "{\\"lanes\\":[]}"\n' >"$T/bin/live"; chmod +x "$T/bin/live"

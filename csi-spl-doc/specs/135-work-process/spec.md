@@ -429,6 +429,11 @@ it allowed; the value must be on the same line and not empty.
 
 - **WUI:** the new-issue form opens with `Context / Why: ` in Description;
   once the doors refuse, the hub's refusal shows as the save error's reason.
+  Above 820 px the new issue is the sheet's top row, and its Description
+  editor sits in that row, under the cells (SPL-8976): the lines are seen
+  and filled before Create, and what Create sends is what the row shows. A
+  phone keeps the full-screen form. Test:
+  `csi-spl-wui/tests/e2e/issues-newrow-desc.test.mjs`.
 - **Agents:** `do_spl_lane_issue` writes the line from `LANE_ISSUE_CONTEXT`,
   else the brief's own `Context / Why:` line, else derived from the
   brief's heading and topic (place) or the title and topic (discussion);

@@ -2,8 +2,8 @@
      SPL-1027 (owner, prd t1 topic 89485c7a): the right pane is gone - above
      820 px an opened issue is a modal (IssueDetailFrame), and the sheet is
      fully CRUD in place (a new row on top, every cell edited, a row delete).
-     Phones keep the level-3 full screen (SPL-992). The description is only
-     in the opened issue.
+     Phones keep the level-3 full screen (SPL-992). A new issue's description
+     is edited in the new row (SPL-8976); an existing one's in the opened issue.
      Deadline is a calendar with a time, stored UTC. The hub contract is
      issues-v1: GET /v1/view/issues, POST /v1/issues, PATCH. -->
 <template>
@@ -334,6 +334,21 @@
                     <UiIcon name="x" :size="16" />
                   </button>
                 </span>
+              </td>
+            </tr>
+            <!-- SPL-8976: the description, with the required attribute lines
+                 (SPL-8203) or the "Turn into an issue" text (SPL-8212), is
+                 shown and edited here before Create; what is sent is what is seen -->
+            <tr class="issues-newrow issues-newrow--desc" data-test="issues-newrow-description">
+              <td colspan="11">
+                <IssueDescription
+                  :key="'new-' + newSeq"
+                  :text="draft.description"
+                  :save="saveDescription"
+                  keep-open
+                  @draft="onDescriptionDraft"
+                  @submit="onDescriptionSubmit"
+                />
               </td>
             </tr>
             <!-- SPL-1593: a new issue links at least one discussion -->
@@ -1356,6 +1371,8 @@ const saveError = ref('')
 const cursorKey = ref('')
 const openKey = ref('')
 const creating = ref(false)
+/* SPL-8976: a fresh new-row description editor for each new draft */
+const newSeq = ref(0)
 const detail = ref<Issue | null>(null)
 /* the comment box and its file input (useIssueComments), the bulk bar's page box (useIssueBulk) */
 const commentEl = ref<HTMLTextAreaElement | null>(null)
@@ -1532,6 +1549,7 @@ async function loadMore() {
 function startCreate(status = '') {
   cancelOpen()
   creating.value = true
+  newSeq.value++
   openKey.value = ''
   detail.value = null
   writeIssueQuery('')

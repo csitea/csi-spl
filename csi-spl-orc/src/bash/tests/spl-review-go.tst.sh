@@ -45,6 +45,9 @@
 #        a count labelled R<n> or control right before a W<n> label -> GO; bare
 #        and labelled FAIL W<n> and a count with no such label stay held
 #        (SPL-5148)
+#        planted red controls' `-> FAIL 3,19` / `-> 0 failed` results and
+#        their `W<n> plants:` labels -> GO; a JUDGMENT FAIL W1, a FAIL W2 or an
+#        open W2 beside them stay held (SPL-8943)
 #    16. a second review seat (spec 155 B5: grok R7 + agy strings, SPL-4251):
 #        RED CONTROL the grok PASS while another placed brief names the same
 #        author and sha -> rc 10, no GO, WAIT in automation.log; the agy PASS
@@ -842,6 +845,23 @@ for shape in '3 FAILED: W1 a.sh:3 drops the lock' '1 FAIL W1 a.sh:3 drops the lo
   f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS | sed "s/read: 1 PASS 0 failures/read: 9 PASS; $shape/")" "15000000-0000-4000-8000-00000000001$i")
   run REVIEW_GO_MSG="$f"; refused "15. RED CONTROL: a count with no red-control label is held: $shape" $? 1 "read: says FAIL"
 done
+# SPL-8943: c-854's SPL-8843 PASS (msg 733ee894) reported its planted red controls as
+# `W1 plants: ... -> FAIL 3,19` and `-> 0 failed; W3 plants:`; c-003 had to GO by hand
+plants='head usage 0 failed; origin/master tree 23 failed (no usage op, rc 2) both runs; W1 plants: 401 same-bytes cat-back -> FAIL 3,19; 401 cp -p+mv (inode only, mtime kept) -> FAIL 3,19; 200 same-bytes cat-back -> FAIL 1,3,19; previous test file (a60ea5a2b) vs the 401 plants -> 0 failed, so the new bytes+inode+mtime snap is what catches them; W2 plants: 403 jq expiresAt rewrite -> FAIL 19; 403 touch only -> FAIL 19; previous tests vs both -> 0 failed; W3 plants: no token -> request sent anyway -> FAIL 4b (grew 1), 5; unreadable -> other FATAL line -> FAIL 4b only; head green after each plant removed. Module suites on head 04e389a4f in a git worktree: agy-login-forms 32/0, spl-agent-cred-sync 62/0, spl-agent-login-check 74/0, spl-agent-login-proof 16/0, spl-agent-login-usage 24/0, spl-agent-login2-sync 31/0, spl-auth-replica-heal 5/0, spl-auth-replica-newest 19/0, spl-auth-replica 67/0, spl-laptop-box-login 11/0, ws-login-copy 35/0 (pass/fail). My error, reported: first run of spl-auth-replica and -newest from a git-archive export (no .git) was red 6 and 9 on head AND on origin/master alike; in git worktrees (origin/master 0300b45cb and head) both 0 failed. No WUI change, no e2e selected. Live usage endpoint not called; no token printed. NOT RUN CODE review of agent-login-cred.sh/func/spec: CODE half, c003-spl8843-r3-reviewer. N1: snap() covers the 5 known files only; a plant that writes a NEW sibling (cp -p $LC_FILE $LC_FILE.bak-cred-x on 401) stays green (0 failed); a dir listing in snap() would catch it; not a W, the code writes no such file. N2 (the known one, agent-login-cred.sh:498): a mode-000 login says "login has no access token", the wrong cause, and case 4b now pins that exact text, so a later message fix must change the test too; fails closed (rc 1, no request, no token out), so it should NOT block; file it as its own small fix. N3: case 4b counts as PASS when run as root (skip printed as pass); as non-root here it really ran.'
+pline() { local l; l="$(line g-111 grok PASS)"; echo "${l/read: 1 PASS 0 failures/read: $1}"; }
+reset
+f=$(msg 20261028T115900Z g-111@boxa "$(pline "$plants")" 15000000-0000-4000-8000-000000000021)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 && $(gos) == 1 )) && pass "15. planted red controls' -> FAIL results and W<n> plants: labels in read: still GO (SPL-8943)" || fail "15. plants rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+reset
+f=$(msg 20261028T115900Z g-111@boxa "$(pline "$plants; JUDGMENT FAIL W1 a.sh:3 drops the lock")" 15000000-0000-4000-8000-000000000022)
+run REVIEW_GO_MSG="$f"; refused "15. RED CONTROL: plants in read: and a JUDGMENT FAIL W1 is held" $? 1 "read: says FAIL"
+reset
+f=$(msg 20261028T115900Z g-111@boxa "$(pline "$plants; FAIL W2 a.sh:3 drops the lock")" 15000000-0000-4000-8000-000000000023)
+run REVIEW_GO_MSG="$f"; refused "15. RED CONTROL: plants in read: and a bare FAIL W2 is held" $? 1 "read: says FAIL"
+reset
+f=$(msg 20261028T115900Z g-111@boxa "$(pline "$plants; W2 a.sh:3 drops the lock")" 15000000-0000-4000-8000-000000000024)
+run REVIEW_GO_MSG="$f"; refused "15. RED CONTROL: plants in read: and an open W2 finding is held" $? 13 "open blocking finding(s) in read: (W2)"
 
 # --- 16. a second review seat for the same author and sha ----------------------------------------------------------
 waits() { count "$LOG" '^WAIT '; }

@@ -417,6 +417,9 @@ _spl_review_go_read_fail() {
   # only a count labelled R<n> or control is blanked: `R3 2 FAILED; W1 closed`.
   # Any other `3 FAILED: W1` may be a finding: a wrong hold costs a hand-sent GO
   r="$(sed -E 's/\b(R[0-9]+|controls?)[[:space:]]+[0-9]+[[:space:]]+fail(ed)?\b/count/Ig' <<<"$r")"
+  # a read: that names planted red controls reports each as `<plant> -> FAIL 3,19`
+  # or `-> 0 failed`: a result arrow's FAIL is the plant's, no verdict (SPL-8943)
+  grep -qiE '\bplant(s|ed)?\b' <<<"$r" && r="$(sed -E 's/->[[:space:]]*([0-9]+[[:space:]]+)?fail(ed)?\b/-> result/Ig' <<<"$r")"
   grep -qiE '\b(judgment|judgement|verdict|overall|review)\b[^a-z0-9]{0,3}fail(ed)?\b|\bfail(ed)?\b[^a-z0-9]{0,3}w[0-9]+\b' <<<"$r"
 }
 
@@ -1567,6 +1570,8 @@ _spl_review_go_open_w() {
 import re, sys
 r = sys.argv[1].split(" | read: ", 1)[1].split(" | log: ", 1)[0]
 r = re.sub(r"[\s​⁠﻿]+", " ", r.replace("’", "'").replace("‘", "'")).casefold()
+# `W1 plants: ...` labels the red controls planted for W1, no finding (SPL-8943)
+r = re.sub(r"\bw ?[0-9]+ (?=plant(?:s|ed)?\b)", "", r)
 REF = r"[a-z]{1,2} ?[0-9]+\b"
 GROUP = REF + r"(?:(?: ?(?:-|\.\.|/|&|\+|,) ?| and | )" + REF + r")*"
 FILL = r"(?:of [a-z0-9-]+|[^ ]+:[0-9]+|is|are|was|were|now|all|both|been|has|have|verified|repros?)"

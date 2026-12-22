@@ -16,6 +16,10 @@
 #      the other box; one tick later it reads live. CONTROL: the same tick
 #      without the refresh still reads `(no live row)`. At most one write per
 #      LANE_BOX_ROW_S; a lane read that fails, or no panes, keeps the sample
+#   1c. hw= (SPL-9075): a young BOX-0 row is rewritten at once when the
+#      cached governor ACTION changes (SCALE_UP -> THROTTLE), not when it is
+#      the same; with cnf env.box.hwload on, the tick takes a fresh hwload
+#      reading into the cache first and the posted row carries its hw=.
 #   2. box-stats-cron.sh runs `./run -a do_post_box_stats` in its checkout,
 #      exits 1 on a failed post, refuses an agent worktree, --check-tools
 #   3. do_setup_box_stats_cron: a dry run writes nothing; install writes ONE
@@ -111,8 +115,10 @@ printf '0 c-001@sat\n0 c-150@sat wip\n1 c-151@sat\n0 shell\n' >"$T/panes"
 printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 100 55 40 58%% /\n/dev/sdb1 900 400 500 45%% /mnt/my data\n/dev/sda1 100 55 40 58%% /\nsrv:/x - - - - /net\n' >"$T/df"
 DU="$T/avar/box-stats"
 
+# PROJ_PATH is unset (a case sets it): an inherited one would make the tick's
+# hwload refresh read this checkout's cnf and run a real hwload
 post() {
-  env SPOOL_ROOT="$T/spool" SPOOL_DESK_BOX=sat LANE_FLEET=main LANE_CI_CMD="${CI_JOBS_CMD:-echo 0}" LANE_HUB_CMD="$T/bin/hub" HUB_DIR="$T/hub" \
+  env -u PROJ_PATH SPOOL_ROOT="$T/spool" SPOOL_DESK_BOX=sat LANE_FLEET=main LANE_CI_CMD="${CI_JOBS_CMD:-echo 0}" LANE_HUB_CMD="$T/bin/hub" HUB_DIR="$T/hub" \
     LANE_BOX_SPOOL_CMD="$T/bin/boxspool" SPL_VAR_APP_DIR="$T/avar" \
     LANE_LOADAVG="$T/loadavg" LANE_MEMINFO="$T/meminfo" LANE_NPROC=8 LANE_PANES_CMD="cat $T/panes" LANE_DF_CMD="cat $T/df" SPOOL_VENDOR_CLIS_CMD=false "$@" bash -c '
     set -uo pipefail
@@ -236,6 +242,39 @@ row() { jq -r '.lanes[] | select(.agent_id == "BOX-0" and .agent_box == "sat") |
 : >"$T/hub/lane.calls"; post >/dev/null
 [[ "$(row)" == "live 0 mem_kb=6000000 live=c-001,c-150" && "$(grep -c -- '--agent BOX-0' "$T/hub/lane.calls")" == 1 ]] &&
   pass "the jobs end: rewritten at once, no ci= on an idle box" || fail "ci end: $(row) / $(cat "$T/hub/lane.calls")"
+# 1c. hw= (SPL-9075) ----------------------------------------------------------
+# the cache the row's hw= comes from: <spool root>/.hwload/hwload.json
+HWC="$T/spool/.hwload/hwload.json"; mkdir -p "${HWC%/*}"; HWNOW=$(date +%s)
+hwline() { printf '{"hw_load_pct":%s,"cpu_pct":%s,"ram_pct":10,"psi_cpu_avg10":0.5,"psi_mem_avg10":0,"action":"%s","at":%s}\n' "$2" "$2" "$1" "$HWNOW"; }
+hwline SCALE_UP 40 >"$HWC"; post >/dev/null
+[[ "$(row)" == "live 0 mem_kb=6000000 hw=SCALE_UP:40@$HWNOW live=c-001,c-150" ]] &&
+  pass "hw=: the row carries the cached SCALE_UP reading before live=" || fail "hw= SCALE_UP: $(row)"
+hwline THROTTLE 90 >"$HWC"; : >"$T/hub/lane.calls"; post >/dev/null
+[[ "$(row)" == "live 0 mem_kb=6000000 hw=THROTTLE:90@$HWNOW live=c-001,c-150" && "$(grep -c -- '--agent BOX-0' "$T/hub/lane.calls")" == 1 ]] &&
+  pass "hw=: the action changes to THROTTLE: the young row (age 0 < LANE_BOX_ROW_S) is rewritten at once" ||
+  fail "hw= republish: $(row) / $(cat "$T/hub/lane.calls")"
+: >"$T/hub/lane.calls"; post >/dev/null
+[[ "$(grep -c -- '--agent BOX-0' "$T/hub/lane.calls")" == 0 ]] &&
+  pass "control: the same THROTTLE on the next tick: no write" || fail "hw= same: $(cat "$T/hub/lane.calls")"
+# do_post_box_stats with cnf env.box.hwload on: a fresh reading first
+cat >"$T/bin/hwload" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >>"$HUB_DIR/hwload.calls"
+echo '{"hw_load_pct":81,"cpu_pct":81,"ram_pct":10,"psi_cpu_avg10":2.5,"psi_mem_avg10":0,"action":"HOLD"}'
+STUB
+chmod +x "$T/bin/hwload"
+printf 'env:\n  box:\n    hwload: {enabled: true, n: 1, every_s: 1}\n' >"$T/hwcnf.yaml"
+rm -f "$HWC" "$T/hub/hwload.calls"; : >"$T/hub/lane.calls"
+post PROJ_PATH=/x/csi-spl-orc APP_PATH=/x BOX_PICK_CNF="$T/hwcnf.yaml" HWLOAD_BIN="$T/bin/hwload" >/dev/null
+[[ "$(cat "$T/hub/hwload.calls" 2>/dev/null)" == "-n 1 -every 1s -psi-mem-max 5 -psi-cpu-max 15" ]] &&
+  jq -e '.action == "HOLD" and .hw_load_pct == 81 and (.at | type == "number")' "$HWC" >/dev/null 2>&1 &&
+  pass "hwload on: the tick runs hwload with the cnf's marks and writes the cache" ||
+  fail "hwload refresh: calls '$(cat "$T/hub/hwload.calls" 2>&1)' cache '$(cat "$HWC" 2>&1)'"
+[[ "$(row)" =~ ^live\ 0\ mem_kb=6000000\ hw=HOLD:81@[0-9]+\ live=c-001,c-150$ && "$(grep -c -- '--agent BOX-0' "$T/hub/lane.calls")" == 1 ]] &&
+  pass "hwload on: the posted BOX-0 row carries the fresh hw=HOLD:81 (THROTTLE before: rewritten at once)" || fail "hwload row: $(row) / $(cat "$T/hub/lane.calls")"
+# back to no reading: hw= leaves the row at once (the cases below read it)
+rm -f "$HWC"; post >/dev/null
+[[ "$(row)" == "live 0 mem_kb=6000000 live=c-001,c-150" ]] && pass "no reading: hw= leaves the row" || fail "hw= gone: $(row)"
 # the other box: pc, whose lease.conf ranks sat, so sat has a header line
 mkdir -p "$T/pc/dispatch"; printf 'LEASE_PRIORITY=pc,sat\n' >"$T/pc/dispatch/lease.conf"
 pcmap() {

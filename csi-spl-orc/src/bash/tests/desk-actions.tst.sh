@@ -793,6 +793,11 @@ es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION="$SPEC_LINE" ISSUE_CONTEXT='the rel
 es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION="$SPEC_LINE"
 grep -qF -- "|$SPEC_LINE|" "$T/issue.log" && ! grep -q 'Context / Why' "$T/issue.log" &&
   pass "control: no ISSUE_CONTEXT, the description is sent as given" || fail "ctx control: $(cat "$T/issue.log")"
+# SPL-8204: ISSUE_SCOPE is appended as the `Scope & Non-Goals:` line, after
+# Context / Why, on one line. RED with its pair removed from spl_issue_attrs_append.
+es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION="$SPEC_LINE" ISSUE_CONTEXT='the relay key is old' ISSUE_SCOPE=$'the key\nonly'
+[[ "$(cat "$T/issue.log")" == *"|$SPEC_LINE"$'\n\nContext / Why: the relay key is old\nScope & Non-Goals: the key only\n|'* ]] &&
+  pass "ISSUE_SCOPE: appended as the Scope & Non-Goals line after Context / Why (SPL-8204)" || fail "scope desc: $(cat "$T/issue.log")"
 # A workspace of the box map (its own repo, workspace-repo.inc.sh): the epic
 # is still needed, no csi-spl spec.
 printf 'acme\tdev\tacme-site\t/srv/acme\t-\thttps://site.example.com\tCLE-00\tbox-desk\n' >"$T/ws-map.tsv"

@@ -115,9 +115,12 @@ def main():
             "/v1/issues",
             {
                 "title": f"SPL-1643 probe issue {i} {tag}",
-                # SPL-8203: the required Context / Why line
+                # SPL-8203, SPL-8204: the required Context / Why and
+                # Scope & Non-Goals lines
                 "description": "Context / Why: a probe issue of the epic close"
-                " cascade (SPL-1643); the probe closes it with its epic.",
+                " cascade (SPL-1643); the probe closes it with its epic.\n"
+                "Scope & Non-Goals: in scope: the probe's own run; out of"
+                " scope: every real issue.",
                 "epic": epic,
                 "status": "todo",
             },

@@ -179,6 +179,12 @@ if grep -q "^Context / Why: a vendor's published terms changed or could not be r
 else
   fail "8. no Context / Why line: $(cat "$T/issue.log")"
 fi
+# SPL-8204: and its Scope & Non-Goals line. RED without it in _spl_vendor_terms_create_issue.
+if grep -q "^Scope & Non-Goals: in scope: re-read that vendor's changed terms" "$T/issue.log"; then
+  pass "8. SPL-8204: the opened issue's description carries a Scope & Non-Goals line"
+else
+  fail "8. no Scope & Non-Goals line: $(cat "$T/issue.log")"
+fi
 
 # Test 8: Missing quote (quote removed completely) -> issue opened
 sed -i "/You are welcome to share/d" "$T/fixtures/grok-consumer.html"

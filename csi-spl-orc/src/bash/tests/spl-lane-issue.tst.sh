@@ -813,6 +813,24 @@ run AGENT_ID=c-123 BRIEF="$T/b-why.md" DESC_COPY="$T/dw.md" LANE_ISSUE_POST=0 DR
 run AGENT_ID=c-123 BRIEF="$T/b-why.md" DESC_COPY="$T/dw2.md" LANE_ISSUE_POST=0 LANE_ISSUE_CONTEXT=$'the env\nwins' DRY_RUN=0
 grep -qx 'Context / Why: the env wins' "$T/dw2.md.create" &&
   pass "attrs: LANE_ISSUE_CONTEXT beats the brief, on one line" || fail "attrs env: $(cat "$T/dw2.md.create")"
+# SPL-8204: the `Scope & Non-Goals:` line, right after Context / Why: derived
+# from the brief (a bug: where its reproduction is), the brief's own line, or
+# LANE_ISSUE_SCOPE. RED with its spl_lane_issue_attr call removed.
+grep -qx 'Scope & Non-Goals: in scope: what the brief of lane c-123 names, its files not to touch excluded; out of scope: anything else, filed as its own issue.' "$T/dc.md.create" &&
+  [[ "$(grep -A1 '^Context / Why:' "$T/dc.md.create" | sed -n 2p)" == 'Scope & Non-Goals: '* ]] &&
+  pass "attrs: no line in the brief: Scope & Non-Goals is derived, after Context / Why (SPL-8204)" || fail "scope derived: $(cat "$T/dc.md.create")"
+{ sed -n 1,2p "$T/brief.md"; printf 'Class: bug
+'; sed -n '3,$p' "$T/brief.md"; } >"$T/b-bug.md"
+run AGENT_ID=c-123 BRIEF="$T/b-bug.md" DESC_COPY="$T/db.md" LANE_ISSUE_POST=0 DRY_RUN=0
+grep -qx 'Scope & Non-Goals: a bug: its reproduction and expected vs actual result are in the brief of lane c-123; in scope: that fix only.' "$T/db.md.create" &&
+  pass "attrs: a Class: bug brief: Scope & Non-Goals points at its reproduction and expected vs actual (SPL-8204)" || fail "scope bug: $(cat "$T/db.md.create")"
+{ sed -n 1,2p "$T/brief.md"; printf -- '- **Scope & Non-Goals:** the widget only, not the theme\n'; sed -n '3,$p' "$T/brief.md"; } >"$T/b-scope.md"
+run AGENT_ID=c-123 BRIEF="$T/b-scope.md" DESC_COPY="$T/ds.md" LANE_ISSUE_POST=0 DRY_RUN=0
+[[ $rc -eq 0 && "$(grep -c '^Scope & Non-Goals:' "$T/ds.md.create")" == 1 ]] && grep -qx 'Scope & Non-Goals: the widget only, not the theme' "$T/ds.md.create" &&
+  pass "attrs: the brief's own Scope & Non-Goals line wins, written once (SPL-8204)" || fail "scope brief (rc=$rc): $(cat "$T/ds.md.create")"
+run AGENT_ID=c-123 BRIEF="$T/b-scope.md" DESC_COPY="$T/ds2.md" LANE_ISSUE_POST=0 LANE_ISSUE_SCOPE=$'env\nscope' DRY_RUN=0
+grep -qx 'Scope & Non-Goals: env scope' "$T/ds2.md.create" &&
+  pass "attrs: LANE_ISSUE_SCOPE beats the brief, on one line (SPL-8204)" || fail "scope env: $(cat "$T/ds2.md.create")"
 
 # discussion: the first answer files the discussion's issue (owner Q1A).
 run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=5ea2e615-ca23-451f-9fea-e1b87c369476 LANE_ISSUE_TITLE='Evaluate the runner' LANE_ISSUE_TEXT='"is the VM dead?"' LANE_ISSUE_ANSWER=1 LANE_ISSUE_SPEC=csi-spl-doc/specs/135-work-process LANE_ISSUE_EPIC=SPL-1 DESC_COPY="$T/d2.md" DRY_RUN=0
@@ -822,6 +840,8 @@ run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=5ea2e615-ca23-451f-
   pass "discussion: eval, answer label, the taker assigned, the card, the key printed and posted back" || fail "discussion (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
 grep -qx 'Context / Why: discussion t1 /t/5ea2e615-ca23-451f-9fea-e1b87c369476 asks: Evaluate the runner' "$T/d2.md.create" &&
   pass "discussion: the issue carries a Context / Why line from the title and topic (SPL-8203)" || fail "discussion attrs: $(cat "$T/d2.md.create")"
+grep -qx 'Scope & Non-Goals: in scope: what discussion t1 /t/5ea2e615-ca23-451f-9fea-e1b87c369476 decides for: Evaluate the runner; out of scope: anything else it raises, filed as its own issue.' "$T/d2.md.create" &&
+  pass "discussion: the issue carries a Scope & Non-Goals line from the title and topic (SPL-8204)" || fail "discussion scope: $(cat "$T/d2.md.create")"
 ! grep -q '^post|.*In progress' "$T/calls.log" &&
   pass "... a discussion's first answer builds nothing: its post-back stays Planned, never In progress (SPL-6912)" || fail "discussion post says In progress: $(cat "$T/calls.log")"
 run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=5ea2e615-ca23-451f-9fea-e1b87c369476 DRY_RUN=0

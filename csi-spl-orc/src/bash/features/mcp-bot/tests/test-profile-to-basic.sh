@@ -180,11 +180,14 @@ eq "one-shot, bad name: rc 2" 2 "$rc"
 
 # ── browser-profiles-boot-cron.sh (the @reboot row) ────────────────────────
 BC="$T_FEAT/../../scripts/browser-profiles-boot-cron.sh"
-out=$(BROWSER_PROFILES_ALLOW_WORKTREE=0 bash "$BC" 2>&1); rc=$?
-case "$T_FEAT" in
-  *-wt/*) eq "boot cron in a worktree: rc 2" 2 "$rc"; has "boot cron in a worktree: refused" "agent worktree" "$out" ;;
-  *) ok "boot cron in a worktree: not a worktree checkout, skipped" ;;
-esac
+# a copy under a fixture worktree path (<x>-wt/<id>/csi-spl-orc/...), so the
+# refusal runs in every checkout, not only an agent's worktree; its ./run
+# exits 0, so a copy that is not refused does not exit 2 either
+WT="$T_TMP/x-wt/c-001/csi-spl-orc"
+mkdir -p "$WT/src/bash/scripts"; cp "$BC" "$WT/src/bash/scripts/"
+printf '#!/bin/sh\nexit 0\n' > "$WT/run"; chmod +x "$WT/run"
+out=$(BROWSER_PROFILES_ALLOW_WORKTREE=0 bash "$WT/src/bash/scripts/browser-profiles-boot-cron.sh" 2>&1); rc=$?
+eq "boot cron in a worktree: rc 2" 2 "$rc"; has "boot cron in a worktree: refused" "agent worktree" "$out"
 out=$(BROWSER_PROFILES_ALLOW_WORKTREE=1 BROWSER_PROFILES_BOOT_WAIT_SEC=4h bash "$BC" 2>&1); rc=$?
 eq "boot cron, bad wait: rc 2" 2 "$rc"; has "boot cron, bad wait: says so" "not whole seconds" "$out"
 out=$(BROWSER_PROFILES_ALLOW_WORKTREE=1 MCP_BOT_PROFILES="$T_TMP/none.tsv" bash "$BC" 2>&1); rc=$?

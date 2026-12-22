@@ -40,10 +40,11 @@ do_spl_lane_phase_report() {
 # 0 too), in the order of the delivery flow, then any phase the hub sent
 # that this list does not know. p50 is the lower median of the timed rows.
 spl_lane_phase_report_json() {
-  jq -c --arg fleet "${LANE_FLEET:-}" '
+  declare -F spl_is_role_seat >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
+  jq -c --arg fleet "${LANE_FLEET:-}" --arg seat "^${SPL_ROLE_SEAT_RX}$" '
     def order: ["build", "wait-gate", "wait-review", "wait-go", "wait-land", "landed"];
     def lane: (.agent_id | test("^BOX-") | not)
-      and (.agent_id | test("^[a-z]-00[1-3]$") | not)
+      and (.agent_id | test($seat) | not)
       and ((.scope // "") | startswith("role ") | not);
     [.lanes[] | select((.state // "live") != "done" and lane) | {phase: (.phase // "build"), age: .phase_age_s}] as $ls
     | ([$ls[].phase] | unique) as $seen

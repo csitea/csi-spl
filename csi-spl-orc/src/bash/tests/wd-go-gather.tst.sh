@@ -16,6 +16,12 @@
 #      verdicts, and wd.log names the failed call
 #   6. red control: a gather that writes one wrong file is caught by the
 #      comparison of case 1 (the diff is not blind)
+#   7. SPL-9023: run FROM a snapshot tree (wd/code/<sha>/, no csi-spl-api),
+#      SPOOL_BIN unset, an old spool on PATH and in ~/.local/bin: the
+#      watchdog takes the SOURCE checkout's build (WD_UPD_SRC), the Go path runs
+#   8. the same with no build in the source checkout: the bash path, and
+#      wd.log has ONE "GO off" line naming the old binary and why (no silent
+#      fallback); a second tick, same reason, adds none
 #------------------------------------------------------------------------------
 # shellcheck disable=SC2016 # the stubs and fakes read $SB when they run
 set -uo pipefail
@@ -156,6 +162,35 @@ wd "$T/bad" "$T0" "$T/bin/spool-bad" > /dev/null
 if d="$(same_ctx "$T/bad" "$T/sh")"; then fail "6 control: a wrong proc_comm passed the comparison: it is blind"
 else grep -q 'c-907/proc_comm' <<<"$d" && pass "6 control: a wrong c-907/proc_comm is caught by the comparison" ||
   fail "6 control: the diff did not name c-907/proc_comm: $d"; fi
+
+# 7 + 8. SPL-9023: the snapshot tree the watchdog really runs from (no
+# csi-spl-api), an old spool first on PATH and in HOME, SPOOL_BIN unset
+SNAP="$T/wd-code/0123456789abcdef0123456789abcdef01234567"
+mkdir -p "$SNAP/csi-spl-orc" "$SNAP/csi-spl-iac/lib" "$SNAP/csi-spl-cnf" "$T/oldpath" "$T/home/.local/bin" \
+  "$T/src7/csi-spl-api/src/go/spool-hub-api/bin" "$T/src8"
+cp -r "$PROJ_ROOT/src" "$SNAP/csi-spl-orc/"
+cp -r "$APP_ROOT/csi-spl-iac/lib/bash" "$SNAP/csi-spl-iac/lib/"
+cp -r "$APP_ROOT/csi-spl-cnf/csi-spl" "$SNAP/csi-spl-cnf/"
+printf '#!/bin/sh\necho "Error: unknown command \\"$1\\" for \\"spool\\"" >&2\nexit 1\n' > "$T/oldpath/spool"
+cp "$T/oldpath/spool" "$T/home/.local/bin/spool"
+cp "$T/bin/spool-count" "$T/src7/csi-spl-api/src/go/spool-hub-api/bin/spool"
+chmod +x "$T/oldpath/spool" "$T/home/.local/bin/spool" "$T/src7/csi-spl-api/src/go/spool-hub-api/bin/spool"
+[[ ! -e "$SNAP/csi-spl-api" ]] || fail "7 setup: the snapshot carries a csi-spl-api"
+for k in snap7 snap8; do sandbox "$T/$k"; done
+snap() { wd "$1" "$T0" "" PROJ_PATH="$SNAP/csi-spl-orc" PATH="$T/oldpath:$PATH" HOME="$T/home" WD_UPD_SRC="$2" WD_SELF_UPDATE=0 "${@:3}"; }
+v="$(snap "$T/snap7" "$T/src7")"
+g="$(gos "$T/snap7" "$T0")"; c="$(grep -c . "$T/snap7/gathers" 2>/dev/null)"
+[[ "$v" == "$v_sh" && "$g" == 9 && "$c" == 1 ]] &&
+  pass "7 from a snapshot (no csi-spl-api), old spool on PATH+HOME: the source checkout's build ran, .go on 9, ONE gather" ||
+  fail "7 snapshot: .go on $g of 9, $c gather call(s), log: $(grep GO "$T/snap7/spool/dispatch/wd.log" 2>/dev/null)"
+v="$(snap "$T/snap8" "$T/src8" WD_TICKS=2 WD_TICK=1 WD_GO_REPROBE=1)"
+l="$(grep -c 'GO off' "$T/snap8/spool/dispatch/wd.log" 2>/dev/null)"
+if [[ "$(gos "$T/snap8" "$T0")" == 0 && "$l" == 1 ]] &&
+  grep 'GO off' "$T/snap8/spool/dispatch/wd.log" | grep -F "$T/oldpath/spool" | grep -F "no build in the source checkout $T/src8" | grep 'unknown command' >/dev/null; then
+  pass "8 no build in the source checkout: the bash path, ONE wd.log line names the old binary, its source and its answer"
+else
+  fail "8 silent or noisy fallback: $l GO off line(s): $(grep GO "$T/snap8/spool/dispatch/wd.log" 2>/dev/null)"
+fi
 
 [[ $fails -eq 0 ]] && echo "PASS: all wd-go-gather.tst.sh assertions" || echo "FAIL: $fails wd-go-gather.tst.sh assertion(s)"
 exit $((fails > 0))

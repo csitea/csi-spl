@@ -164,6 +164,7 @@ spl_wd_keeper_lock() {
 
 spl_wd_init() {
   _spl_wd_deps
+  local env_bin="${SPOOL_BIN:-}"
   spl_rotate_conf || return 1
   WD_DIR="${WD_STATE_DIR:-$LEASE_DIR/wd}"
   WD_LOG="$LEASE_DIR/wd.log"
@@ -195,6 +196,7 @@ spl_wd_init() {
   mkdir -p "$WD_DIR/ctx$WD_SFX" || { do_log "FATAL cannot create $WD_DIR"; return 1; }
   spl_wd_peers_conf || return 1
   spl_wd_upd_conf || return 1
+  spl_wd_go_bin "$env_bin"
   return 0
 }
 

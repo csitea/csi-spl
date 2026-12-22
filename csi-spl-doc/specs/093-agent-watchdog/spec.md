@@ -508,6 +508,19 @@ The self-update now has its own dry switch, `WD_UPD_DRY`, independent of
   `WD_LOCK_WAIT` s (3) for the start lock (`spl_wd_inst_start`); a starter
   that holds it longer still wins, and this one then says `another starter
   holds`. Test: `wd-start-race.tst.sh` case 6.
+- **The spool binary comes from the source checkout** (SPL-9023): a loop
+  runs from its snapshot `<wd dir>/code/<sha>/`, which carries no
+  `csi-spl-api`, so `spool_env_resolve` there fell back to the spool on PATH
+  or `~/.local/bin/spool`. Where that one was old, `spool watchdog probe`
+  answered `unknown command "watchdog"` and the Go gather (SPL-8806) stayed
+  off with no line anywhere; a rebuild of the checkout's binary never reached
+  it. The loop now takes `SPOOL_BIN` in this order (`spl_wd_go_bin`,
+  `csi-spl-orc/src/bash/run/spl-wd-go-gather.func.sh`): the one it was
+  started with, else the source checkout's current build
+  (`WD_UPD_SRC`, `DESK_CRON_SRC`, `<wd dir>/starter.src`), else what
+  `spool_env_resolve` chose. When the Go path is off, `wd.log` gets ONE
+  `GO off` line with the binary, where it came from and its answer, again
+  only when that reason changes. Test: `wd-go-gather.tst.sh` cases 7 and 8.
 
 ## 7. The hooks, and the inbox-inject hook
 

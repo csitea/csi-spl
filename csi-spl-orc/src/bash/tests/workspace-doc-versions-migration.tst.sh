@@ -38,6 +38,10 @@ APP_ROOT=$(cd "$PROJ_ROOT/.." && pwd)
 SQL_DIR="$APP_ROOT/csi-spl-rdb/src/sql/postgres/spool-hub"
 migs=("$SQL_DIR"/[0-9][0-9][0-9][0-9]_workspace_doc_versions.sql)
 MIG="${migs[0]}"
+# rdb 0414 (SPL-8979) adds a leading term to this file's two human_lock
+# policies; re-applying this file alone re-creates them without it, so the
+# re-apply runs the later file after it, as a fresh database would.
+later=("$SQL_DIR"/[0-9][0-9][0-9][0-9]_workspace_delete.sql)
 GRANTS="$APP_ROOT/csi-spl-rdb/src/sql/postgres/spool-hub-roles/runtime-grants.sql"
 fails=0
 pass() { echo "PASS: $1"; }
@@ -134,9 +138,9 @@ schema_sig() {
 
 echo "--- 0. idempotent re-apply, FORCE RLS"
 before="$(schema_sig)"
-PGPASSWORD=spool psql -X -q -v ON_ERROR_STOP=1 -1 "$OWNER_DSN" -c "SET LOCAL app.rls_scope = 'operator'" -f "$MIG" >/dev/null 2>"$T/reapply" &&
+PGPASSWORD=spool psql -X -q -v ON_ERROR_STOP=1 -1 "$OWNER_DSN" -c "SET LOCAL app.rls_scope = 'operator'" -f "$MIG" -f "${later[0]}" >/dev/null 2>"$T/reapply" &&
   grants && [[ "$(schema_sig)" == "$before" && -n "$before" ]] &&
-  pass "$(basename "$MIG") and runtime-grants.sql re-apply, schema signature unchanged ($before)" ||
+  pass "$(basename "$MIG") (then $(basename "${later[0]}")) and runtime-grants.sql re-apply, schema signature unchanged ($before)" ||
   fail "re-apply: $(cat "$T/reapply") before=$before after=$(schema_sig)"
 [[ "$(q "SELECT string_agg(relname || '=' || relrowsecurity::int || relforcerowsecurity::int, ',' ORDER BY relname) FROM pg_class WHERE relname IN ('workspace_doc_version', 'workspace_doc_item_snap')")" == workspace_doc_item_snap=11,workspace_doc_version=11 ]] &&
   pass "ENABLE + FORCE row level security on both tables" || fail "rls flags"

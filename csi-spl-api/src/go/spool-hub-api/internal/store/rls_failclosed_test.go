@@ -225,6 +225,14 @@ func tenantPolicyGaps(ctx context.Context, dsn string, setup func(pgx.Tx) error)
 				}
 			}
 		}
+		if operatorOnlyTables[tb.name] {
+			// operator only (crosstenant_test.go, rdb 0414): no tenant policy
+			// lets a tenant read or write its rows
+			if reads || writes {
+				gaps = append(gaps, fmt.Sprintf("%s: operator-only table: tenant reads own=%v, writes own=%v (want false, false)", tb.name, reads, writes))
+			}
+			continue
+		}
 		if tenantReadOnlyTables[tb.name] {
 			// operator-written (crosstenant_test.go): the tenant reads its own
 			// rows and no tenant policy lets it write any

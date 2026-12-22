@@ -55,11 +55,14 @@ func seedVendorKeys(ctx context.Context, pg *Postgres, tenant string) error {
 // vendorKeysCatalogueGaps returns one line per violation of 4.2's RLS shape:
 // ENABLE + FORCE on all three tables, and their policies exactly
 // tenant_scope (keys) or operator_scope + tenant_scope (boxes, audit).
+// rdb 0414 (spec 203 2.3, SPL-8979) adds workspace_counter_read on the keys:
+// TO spool_workspace_counter only, the role of the count-only door, so the
+// workspace delete counts the keys; no login and no operator reads them.
 func vendorKeysCatalogueGaps(ctx context.Context, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }) []string {
 	want := map[string]string{
-		"workspace_vendor_keys":         "tenant_scope",
+		"workspace_vendor_keys":         "tenant_scope,workspace_counter_read",
 		"workspace_vendor_key_boxes":    "operator_scope,tenant_scope",
 		"workspace_vendor_key_audit":    "operator_scope,tenant_scope",
 		"workspace_vendor_key_settings": "operator_scope,tenant_scope",

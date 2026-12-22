@@ -264,6 +264,8 @@ var notChannelTables = concat(
 		"message_revocations", "box_revokes"),
 	notChannel("a person's or a box's saved searches (rdb 0407, spec 209 4.6), keyed by owner, name no channel; a view stays with its owner in <SRC>",
 		"saved_views"),
+	notChannel("the workspace delete's journal (rdb 0414, spec 203 3.5), counts only, operator scope only, outlives its workspace; names no channel",
+		"workspace_deletion_journal"),
 )
 
 // notChannel returns NotChannel entries that share one reason.

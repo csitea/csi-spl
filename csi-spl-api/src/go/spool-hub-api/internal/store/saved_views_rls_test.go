@@ -301,7 +301,10 @@ func TestSavedViewsRLSShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "owner_scope:RESTRICTIVE,tenant_scope:PERMISSIVE"; strings.Join(got, ",") != want {
+	// rdb 0414 (spec 203 2.3, SPL-8979): workspace_counter_read is TO
+	// spool_workspace_counter only, the role of the workspace delete's
+	// count-only door; owner_scope names that role too.
+	if want := "owner_scope:RESTRICTIVE,tenant_scope:PERMISSIVE,workspace_counter_read:PERMISSIVE"; strings.Join(got, ",") != want {
 		t.Errorf("saved_views policies = %v, want %s", got, want)
 	}
 }

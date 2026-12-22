@@ -28,6 +28,12 @@ GRANT EXECUTE ON FUNCTION public.spool_search_candidates(tsquery, int) TO :"runt
 -- Its owner is spool_doc_asset_reader and PUBLIC has no EXECUTE, so it is
 -- named here; the runtime login is never a member of spool_doc_asset_reader.
 GRANT EXECUTE ON FUNCTION public.spool_doc_asset_held(text) TO :"runtime_role";
+-- SPL-8979 (rdb 0414, spec 203 row B1): the workspace delete's counting
+-- door, (schema, table, count) rows only. Its owner is
+-- spool_workspace_counter and PUBLIC has no EXECUTE, so it is named here; it
+-- refuses unless the session is in the operator scope. The runtime login is
+-- never a member of spool_workspace_counter.
+GRANT EXECUTE ON FUNCTION public.spool_workspace_table_counts(text) TO :"runtime_role";
 -- SPL-1832 (rdb 0197): the channel rule on messages binds the members of
 -- spool_channel_scoped, never spool_search_reader; the runtime login is one,
 -- by inheritance, so a visitor session still reads its one channel only.

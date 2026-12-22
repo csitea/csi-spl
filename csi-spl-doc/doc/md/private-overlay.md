@@ -63,6 +63,8 @@ customer_ignore:       # what the customer check accepts as not a customer
   - domain:<domain>
 customer_channels:     # the channels the customer check reads
   - <workspace>/<channel>
+claude_trusted_accounts:  # the Claude accounts the Auth Replicator trusts
+  - <address>
 ```
 
 - **Hide a slug:** add its `ws-hidden-NN` line, write the placeholder in
@@ -81,10 +83,22 @@ customer_channels:     # the channels the customer check reads
   first (an ordinary word). It is not moved to `forms_only:` by itself: the
   word may be a hidden name that leaked into the tree.
 - **Make one visible:** the reverse: delete its line, write the slug back.
+- **The trusted Claude accounts** (`claude_trusted_accounts`, SPL-8156):
+  one `  - <address>` line per account, compared whole, in any letter case.
+  `do_spl_auth_replica_resume` answers Claude's "This session belongs to
+  another account" dialog only when both accounts it names are listed, and
+  `do_spl_auth_replicator` moves the main login to another account only
+  between two listed ones (spec 058 `auth-replicator.md` section 2.7). Set it
+  on the master box with `OVERLAY_SECTION_FILE=<file> DRY_RUN=0 ./run -a
+  do_spl_private_overlay_merge`, then `do_spl_private_overlay_pull` on the
+  other boxes. It is one section of this file, never a file of its own: an
+  overlay of only this section has no `workspaces:` map, and
+  `do_spl_cloud_cnf` stops with a FATAL (SPL-8361).
 - A `forms_only` slug (the product word `spool` is one) is refused only as a
   workspace: an entry of a list whose key names workspaces, tenants or fqdns,
   a DNS record name, a `<slug>.[dev.]<BASE_DOMAIN>` host. Any other slug is
   refused anywhere, as a word.
+
 
 <a id="ws-doc-5f12973d-cb05-4885-bd2e-5f30a2621597"></a>
 ## 3. The gate

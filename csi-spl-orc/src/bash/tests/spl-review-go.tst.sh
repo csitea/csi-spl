@@ -413,6 +413,12 @@
 #        that still holds sends no second note and logs no second line;
 #        controls: rc 8, rc 6 under REVIEW_GO_REMOTE_VERIFY=0 and a FAIL
 #        stay seen
+#    63. a split R7 GOes on BOTH halves' PASS (SPL-8929; SPL-8868's CODE
+#        PASS sent the GO and queued its lander alone): RED CONTROL CODE
+#        PASS + no TESTS line -> rc 10, no GO, no lander, one INFO naming
+#        the TESTS half; TESTS PASS + no CODE line -> rc 10; both PASS ->
+#        the one GO and one lander; one FAIL -> no GO; control: an unsplit
+#        brief GOes on its one PASS as before
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -2948,11 +2954,13 @@ f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 56000000-0000-4000
 run REVIEW_GO_MSG="$f"; rc=$?
 (( rc == 10 && $(gos) == 0 && $(waits) == 1 )) && pass "56. PASS + none from the live second seat -> rc 10, no GO" ||
   fail "56. PASS+none rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+# paired: the CODE seat's PASS verified on its box and logged (its WAIT row), SPL-8929: a half never GOes alone
+paired() { printf 'WAIT 2026-10-28T11:55:30Z %s %s c-222 a-333 %s c002-x-code-r7\n' "$1" "$TASK" "${2:-$SHA}" >>"$LOG"; }
 reset; half g-111 TESTS c002-x-code-r7
-other 20261028T115000Z FAIL 56000000-0000-4000-8000-0000000000f2; other 20261028T115500Z PASS 56000000-0000-4000-8000-0000000000f3
+other 20261028T115000Z FAIL 56000000-0000-4000-8000-0000000000f2; other 20261028T115500Z PASS 56000000-0000-4000-8000-0000000000f3; paired 56000000-0000-4000-8000-0000000000f3
 f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 56000000-0000-4000-8000-000000000003)
 run REVIEW_GO_MSG="$f"; rc=$?
-(( rc == 0 && $(gos) == 1 && $(waits) == 0 )) && pass "56. PASS + PASS (the other seat's newest line, after its FAIL) -> GO" ||
+(( rc == 0 && $(gos) == 1 && $(waits) == 1 )) && pass "56. PASS + PASS (the other seat's newest line, after its FAIL, verified) -> GO" ||
   fail "56. PASS+PASS rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
 reset; half g-111 TESTS c002-x-code-r7; other 20261028T115000Z FAIL 56000000-0000-4000-8000-0000000000f4
 f=$(msg 20261028T115800Z g-111@boxa "$(line g-111 grok PASS)" 56000000-0000-4000-8000-000000000004)
@@ -2965,7 +2973,7 @@ run REVIEW_GO_MSG="$f"; rc=$?
   pass "56. the FAIL seat's later PASS on the sha, the other seat's WAIT logged -> the one GO" ||
   fail "56. later PASS rc=$rc gos=$(gos) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"
 for c in "a one-seat brief (no Review-Half:), today's rule|reset; other 20261028T115000Z FAIL 56000000-0000-4000-8000-0000000000f6" \
-         "a FAIL on another sha|reset; half g-111 TESTS c002-x-code-r7; other 20261028T115000Z FAIL 56000000-0000-4000-8000-0000000000f7 0123456789abcdef0123456789abcdef01234567"; do
+         "a FAIL on another sha|reset; half g-111 TESTS c002-x-code-r7; other 20261028T115000Z FAIL 56000000-0000-4000-8000-0000000000f7 0123456789abcdef0123456789abcdef01234567; paired 56000000-0000-4000-8000-0000000000f8"; do
   eval "${c#*|}"
   f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 56000000-0000-4000-8000-000000000006)
   run REVIEW_GO_MSG="$f"; rc=$?
@@ -3104,7 +3112,7 @@ live g-111 a003-spl8475-grok-r7
 run50 REVIEW_GO_MSG="$f"; rc=$?
 if (( rc == 10 && $(gos) == 0 && $(waits) == 1 )) &&
   grep -qE "^WAIT [^ ]+ $M57 $TASK c-222 a-333 $SHA a003-spl8475-agy-reviewer$" "$LOG" &&
-  grep -q 'other review seat(s): a003-spl8475-grok-r7\.' "$T/s/sent.log" &&
+  grep -qE 'other review seat\(s\): a003-spl8475-grok-r7[.;]' "$T/s/sent.log" &&
   ! grep -q 'seat(s):.*a003-spl8475-agy-reviewer' "$T/s/sent.log"; then
   pass "57. two-seat pair: cross-box seat waits rc 10 for the other seat only, WAIT records its own slug"
 else fail "57. pair wait rc=$rc gos=$(gos) waits=$(waits) log=$(cat "$LOG" 2>/dev/null) sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"; fi
@@ -3278,6 +3286,43 @@ M=62000000-0000-4000-8000-000000000007
 reset; msg 20261028T115900Z g-111@boxa "$(line g-111 grok FAIL)" $M >/dev/null
 run; run
 sixtytwo "62. control: a FAIL (rc 1) is final: one hold note over two ticks" $? 0 1
+
+# --- 63. a split R7 GOes on BOTH halves' PASS (SPL-8929) ----------------------------------------------------
+# seat63 <id> <HALF or -> <pair slug>: a placed seat of the sha (its lifetime brief) and its log
+seat63() { rbrief "$1" "c-222@boxa (claude), SPL-1" "${SHA:0:12}"; [[ "$2" == - ]] || half "$1" "$2" "$3"; rlog "$1" "bash csi-spl-orc/src/bash/tests/foo.tst.sh"; }
+# go63 <file-ts> <reviewer> <vendor> <verdict> <msg id>: run its one message; the lander stubbed to a count
+go63() {
+  f=$(msg "$1" "$2@boxa" "$(line "$2" "$3" "$4")" "$5")
+  run REVIEW_GO_MSG="$f" REVIEW_GO_LANDER=1 RUN_PRE="spl_review_go_lander() { echo \"LANDER \$7\" >>'$T/lander63'; }"; rc=$?
+  mv "$f" "$S/c-002/archive/"
+}
+landers() { count "$T/lander63" '^LANDER '; }
+reset63() { reset; : >"$T/lander63"; seat63 g-111 CODE c003-x-tests-r7; seat63 a-333 TESTS c003-x-r7; }
+reset63; go63 20261028T115800Z g-111 grok PASS 63000000-0000-4000-8000-000000000001
+(( rc == 10 && $(gos) == 0 && $(landers) == 0 && $(waits) == 1 )) &&
+  grep -q 'INFO the CODE half.s PASS on .* waits for the TESTS half (c003-x-tests-r7)' "$T/out" &&
+  grep -q 'the TESTS half (c003-x-tests-r7) has no verified PASS on this sha' "$T/s/sent.log" &&
+  pass "63. RED CONTROL: CODE PASS, no TESTS line -> rc 10, no GO, no lander, one INFO names the TESTS half" ||
+  fail "63. CODE alone rc=$rc gos=$(gos) landers=$(landers) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"
+reset63; go63 20261028T115800Z a-333 agy PASS 63000000-0000-4000-8000-000000000002
+(( rc == 10 && $(gos) == 0 && $(landers) == 0 )) && grep -q 'waits for the CODE half (c003-x-r7)' "$T/out" &&
+  pass "63. TESTS PASS, no CODE line -> rc 10, no GO, no lander" ||
+  fail "63. TESTS alone rc=$rc gos=$(gos) landers=$(landers) out=$(tail -3 "$T/out")"
+reset63; go63 20261028T115800Z g-111 grok PASS 63000000-0000-4000-8000-000000000003
+go63 20261028T115900Z a-333 agy PASS 63000000-0000-4000-8000-000000000004
+r2=$rc; run REVIEW_GO_LANDER=1 RUN_PRE="spl_review_go_lander() { echo \"LANDER \$7\" >>'$T/lander63'; }"
+(( r2 == 0 && $(gos) == 1 && $(landers) == 1 && $(count "$LOG" '^PASS ') == 1 )) &&
+  pass "63. CODE PASS then TESTS PASS -> the one GO and one lander, a later tick sends no second" ||
+  fail "63. both rc=$r2 gos=$(gos) landers=$(landers) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"
+reset63; go63 20261028T115800Z a-333 agy FAIL 63000000-0000-4000-8000-000000000005
+go63 20261028T115900Z g-111 grok PASS 63000000-0000-4000-8000-000000000006
+(( rc == 10 && $(gos) == 0 && $(landers) == 0 )) && grep -q 'FAIL from a-333@boxa on this sha' "$T/s/sent.log" &&
+  pass "63. TESTS FAIL, CODE PASS -> rc 10, no GO, no lander" ||
+  fail "63. one FAIL rc=$rc gos=$(gos) landers=$(landers) out=$(tail -3 "$T/out")"
+reset63; seat63 g-111 - -; go63 20261028T115800Z g-111 grok PASS 63000000-0000-4000-8000-000000000007
+(( rc == 0 && $(gos) == 1 && $(landers) == 1 )) && ! grep -q 'SPL-8929' "$T/out" &&
+  pass "63. control: an unsplit brief GOes on its one PASS, its lander queued, as before" ||
+  fail "63. unsplit rc=$rc gos=$(gos) landers=$(landers) out=$(tail -3 "$T/out")"
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

@@ -122,7 +122,12 @@
 # @description       sha in the holder's spool is a FAIL: a FAIL from either
 # @description       seat sends it back, so this PASS is logged as a WAIT
 # @description       naming that FAIL (its seat's later PASS on the sha
-# @description       still sends the GO); a one-seat review: as before; and
+# @description       still sends the GO), and while no verified PASS of the
+# @description       OTHER half is logged (a WAIT row of the Review-Pair:
+# @description       seat or of a seat whose brief is the other half) this
+# @description       half's PASS is a WAIT too, one INFO naming the missing
+# @description       half: no GO, no lander on one half (SPL-8929); a
+# @description       one-seat review: as before; and
 # @description       a line that leaves e2e files to the TESTS seat (`NOT RUN
 # @description       tests/e2e/<f>: TESTS half, <slug>`, SPL-8794) waits until
 # @description       another verified PASS for the sha, one that left none, is
@@ -900,6 +905,37 @@ for f in sys.stdin.read().split("\n"):
                 new[k] = (ts, r.group(3))
 print(" ".join(sorted(k for k, v in new.items() if v[1] == "FAIL")))
 ' "$2" "$4"
+}
+
+# _spl_review_go_pair_missing <reviewer> <its brief> <author> <sha> <log>: in
+# a two-seat review (SPL-8408) why this half's PASS cannot GO alone (SPL-8929:
+# the SPL-8868 CODE PASS sent the GO and queued its lander while the TESTS
+# seat had no line): no verified PASS of the OTHER half is logged, i.e. no
+# WAIT row of another reviewer for the author and sha whose seat is the
+# brief's Review-Pair: slug, or whose seat's brief (dispatch/briefs/<seat>.md,
+# else that reviewer's lifetime brief) is the other half (a re-placed seat
+# keeps its half, not its slug). Nothing for a one-seat review or when the
+# other half's PASS is in; with a reason, one INFO line names the missing half.
+_spl_review_go_pair_missing() {
+  local half other pair rid seat f
+  [[ -n "$2" && -r "$2" ]] || return 0
+  half="$(grep -m1 -E '^Review-Half:' "$2" | sed -nE 's/^Review-Half: *(CODE|TESTS)\b.*/\1/p')"
+  [[ -n "$half" ]] || return 0
+  [[ "$half" == CODE ]] && other=TESTS || other=CODE
+  pair="$(grep -m1 -E '^Review-Pair:' "$2" | sed -nE 's/^Review-Pair: *([A-Za-z0-9._-]+).*/\1/p')"
+  [[ -z "$pair" ]] || pair="$(_spl_review_go_bare "$pair")"
+  while read -r rid seat; do
+    [[ "$rid" != "$1" ]] || continue
+    f="$SPOOL_ROOT/$rid/lifetime/brief.md"
+    if [[ "$seat" != - ]]; then
+      seat="$(_spl_review_go_bare "$seat")"
+      [[ -n "$pair" && "$seat" == "$pair" ]] && return 0
+      [[ -r "$(_spl_review_go_slug_brief "$seat")" ]] && f="$(_spl_review_go_slug_brief "$seat")"
+    fi
+    grep -qE "^Review-Half: *$other\b" "$f" 2>/dev/null && return 0
+  done < <(awk -v a="$3" -v s="$4" '$1 == "WAIT" && NF == 8 && $5 == a && $7 == s { print $6, $8 }' "$5" 2>/dev/null)
+  do_log "INFO the $half half's PASS on ${4:0:12} waits for the $other half (${pair:-no Review-Pair: line}): no verified PASS of it is in (SPL-8929)" >&2
+  echo "the $other half (${pair:-its seat}) has no verified PASS on this sha: a two-seat review GOes on both halves' PASS (SPL-8408)"
 }
 
 # _spl_review_go_e2e_half <msg> <line> <author> <sha> <log> <dry>: when the
@@ -1754,6 +1790,8 @@ _spl_review_go_one() {
   why="$(_spl_review_go_siblings "$rid" "$brief" "$author" "$sha" "$log" "$holder" "$mbox" "$task" "$own_slug")"
   fails="$(_spl_review_go_pair_fail "$holder" "$rid" "$p_brief" "$sha")"
   [[ -z "$fails" ]] || why="${why:+$why; }FAIL from $fails on this sha: a FAIL from either seat of a two-seat review sends it back (SPL-8408)"
+  fails="$(_spl_review_go_pair_missing "$rid" "$p_brief" "$author" "$sha" "$log")"
+  [[ -z "$fails" ]] || why="${why:+$why; }$fails"
   fails="$(_spl_review_go_e2e_half "$mid" "$line" "$author" "$sha" "$log" "$dry")"
   [[ -z "$fails" ]] || why="${why:+$why; }$fails"
   [[ -z "$why" ]] || { _spl_review_go_wait "$@" "$author" "$rid" "$sha" "$own_slug" "$why"; return 10; }

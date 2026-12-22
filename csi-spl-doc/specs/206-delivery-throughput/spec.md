@@ -54,7 +54,7 @@ Numbering: `ls csi-spl-doc/specs` on that tree ends at `205-qto-doc-versions`;
 | F6 | SPL-7814 | R04 (and R03's seed line) | Every lane runs the reviewer's checks on itself before the review (incl. the full module suite of every module it touches: the SPL-7775 / SPL-7654 hygiene misses of 12-12). |
 | F5 | SPL-7815 | R07, R08 | Master is never red for more than an hour: the cause fixes or reverts first. |
 | F7 | SPL-7816 | R15, R16 | Each instruction to an agent becomes one line in its issue, and each lane ends with one post the owner can keep or overrule. |
-| F10 | SPL-8315 | section 2.10 | Share the box, not the slots: each gate part runs in its own cgroup with a % of the CPU, RAM and IO, behind a cnf switch; pilot on one box for a day, the other box the control (owner HUM-10, poll 5594693f answer A). |
+| F10 | SPL-8315 | section 2.10 | Share the box, not the slots: each gate part runs in its own cgroup with a % of the CPU, RAM and IO, behind a cnf switch; pilot on one box for a day, the other box the control (owner HUM-10, poll 5594693f answer A). Pilot result: better on pilot box vs baseline (slot-wait 0.342 -> 0.040 h/h 24h, 0.019 h/h full); control box pending (down 2026-12-22). |
 | F11 | SPL-8330 | R18, R19 | Keep pre-push hooks sub-second (fast formatting and secret scanning only; heavier static analysis to parallel CI jobs) and use remote build/test caching across CI runners and agent sandboxes (owner HUM-10, t1 e0b0eb5c, msg 13c20a0f; poll cdf9f3a8 answer 0904e8be). |
 | F14 | SPL-8403 | section 2.14 | Unstuck the queue: one named operation demotes the priority-1 rows that cannot start, shifts every open priority n+1, pins the one fleet blocker to 1 and tells every live and paused lane (owner HUM-10, 2026-12-18 ~10:0xZ). |
 | F12 | SPL-8329 | section 2.12 | Standing reviewer seats (one per box) keep their lanes' re-reviews, and a change on the high-risk paths gets two parallel reviewers; two cnf switches (owner HUM-10, poll 66cf1766 answer A). |
@@ -819,6 +819,34 @@ day and measured against the other box (box ids are estate data).
 - **Measure**: `do_report_lane_shares` per box for the pilot day: slot-wait
   h, part p50/p90, part PASS %, PSI and swap; landings per hour; the
   control box unchanged.
+- **Pilot result (tree `1986118ce60934420a37e2b49a1b50dcf22760bf`, `do_report_lane_shares` from `91a88facfc`)**: pilot switch `SPOOL_BOX_LANE_SHARES=on` ran on the pilot box from `T0=2026-12-17T14:18:25Z` to `2026-12-21T22:58:38Z` (104.67 h).
+
+  | Window | Box | n (PART) | PASS % | Waited | Wait h | Wait h/h | Landings/h (repo) | cpu-guard SHED | CPU idle% (all/waited) | Avail GB (all/min) | PSI mem max% | Swap max% |
+  |---|---|---|---|---|---|---|---|---|---|---|---|---|
+  | 7d baseline (`2026-12-10T13:00Z..12-17T13:00Z`, 168h) | pilot box | 10889 | 95.2% | 331 | 57.50 | 0.342 | 2.74 | 25* | 31.9 / 14.6 | 37.2 / 9.5 | 43.57 | 63.22 |
+  | 7d baseline (`12-10..12-17`) | control box | 15217 | - | - | 690 | - | 2.74 | - | - / 8.6 | - / 45 (waited) | - | - |
+  | Pilot 24h (`2026-12-17T14:18:25Z..12-18T14:18:25Z`, 24h) | pilot box | 3347 | 94.9% | 26 | 0.95** | 0.040 | 6.42 | 2 | 37.5 / 21.2 | 40.9 / 30.5 | 39.16 | 14.45 |
+  | Pilot 24h | control box | not measured yet (control box down 2026-12-22 from 07:09:45Z) | - | - | - | - | - | - | - | - | - | - |
+  | Full pilot (`2026-12-17T14:18:25Z..12-21T22:58:38Z`, 104.67h) | pilot box | 10065 | 95.2% | 74 | 1.97 | 0.019 | 5.05 | 63 | 46.9 / 32.7 | 39.4 / 23.1 | 66.80 | 55.53 |
+  | Full pilot | control box | not measured yet (control box down 2026-12-22 from 07:09:45Z) | - | - | - | - | - | - | - | - | - | - |
+
+  `*` `cpu-guard` spool tail on the pilot box starts `2026-12-15T00:16:02Z` (~61 h of baseline). `**` 0.66 h (2376 s) of the 0.95 h was 4 pre-T0 queued lanes finishing at `14:25..14:35Z`.
+
+  Heavy gate parts on the pilot box (`runs / PASS% / wait_h / p50_s / p90_s`):
+
+  | Part | Baseline (168h) | Pilot 24h | Full pilot (104.67h) |
+  |---|---|---|---|
+  | `api` | 75 / 90.7% / 4.42h / 435 / 2431 | 10 / 80.0% / 0.20h / 299 / 1639 | 37 / 83.8% / 0.21h / 306 / 1390 |
+  | `iac` | 83 / 71.1% / 3.88h / 251 / 551 | 10 / 100.0% / 0.15h / 322 / 434 | 28 / 96.4% / 0.15h / 267 / 427 |
+  | `iac-cross` | 410 / 99.8% / 7.93h / 4 / 13 | 144 / 99.3% / 0.01h / 6 / 91 | 406 / 99.5% / 0.50h / 4 / 24 |
+  | `lint-gosec` | 36 / 97.2% / 3.38h / 449 / 925 | 4 / 100.0% / 0.16h / 299 / 586 | 15 / 100.0% / 0.17h / 299 / 540 |
+  | `orc` | 274 / 79.9% / 18.57h / 364 / 2804 | 126 / 91.3% / 0.00h / 111 / 715 | 296 / 93.6% / 0.00h / 178 / 722 |
+  | `orc-features` | 162 / 89.5% / 10.43h / 316 / 481 | 97 / 75.3% / 0.42h / 308 / 541 | 213 / 87.8% / 0.95h / 347 / 483 |
+  | `wui` | 126 / 94.4% / 6.90h / 109 / 238 | 33 / 100.0% / 0.00h / 4 / 96 | 60 / 100.0% / 0.00h / 10 / 96 |
+  | `wui-e2e` | 37 / 91.9% / 1.65h / 469 / 1028 | 5 / 100.0% / 0.00h / 10 / 617 | 23 / 100.0% / 0.00h / 403 / 505 |
+
+  - **Verdict**: **Better** on the pilot box vs its 7-day baseline (control box pending): slot-wait dropped ~18x per hour (`0.342` -> `0.040` h/h 24h, `0.019` h/h full pilot); gate PASS% held steady (`95.2%` -> `94.9%` / `95.2%`) while `orc` p50/p90 improved (`364s/2804s` -> `111s/715s` 24h, `178s/722s` full) and `api` p90 improved (`2431s` -> `1639s` / `1390s`); repo landings/h rose (`2.74/h` -> `6.42/h` 24h, `5.05/h` full); minimum available RAM stayed `23.1 GB` (`30.5 GB` 24h) vs `9.5 GB` in baseline, though peak PSI memory full reached `66.80%` (vs `43.57%`) and `cpu-guard` SHED fired `63` times over `104.67h`.
+  - **Not measured / confounds**: (1) control box 24h, full pilot, and `cpu-guard` SHEDs not measured yet (control box down 2026-12-22 from 07:09:45Z; separate re-ask once back); (2) `2026-12-21T22:40Z` and `22:52Z` SHEDs at 99% `us+sy` (UNDO `22:45Z` / `22:55Z`): no `PART` lines in `pre-push.log` for the two concurrent Postgres store gates (run outside `do_check_pre_push`, while another lane's `PART api PASS 279s` ended `22:55:27Z`); (3) `spool-part-` cgroup scope count (`sudo journalctl` returned 0 lines); (4) per-box landings (`git log origin/master` is repo-wide).
 - **Undo**: `SPOOL_BOX_LANE_SHARES=off` in the box's `box.env` (or remove
   the line); the next gate run takes slots again.
 - **Not in it**: placing lanes on the box with the most free share

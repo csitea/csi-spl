@@ -15,8 +15,8 @@ PY="$T_SCRIPTS/profile-to-basic.py"
 P="$MCP_BOT_HOME/cr-fx-c-001"
 mkdir -p "$P/Default"
 
-# _py PASSWORD|- ARGS... -> runs profile-to-basic.py's main with the keyring
-# answering PASSWORD ('-' = locked)
+# _py PASSWORD|-|= ARGS... -> runs profile-to-basic.py's main with the keyring
+# answering PASSWORD ('-' = locked, '=' = the real lookup, no keyring stub)
 _py() {
   local pw="$1"; shift
   python3 - "$PY" "$pw" "$@" <<'EOF'
@@ -24,7 +24,8 @@ import importlib.util, sys
 spec = importlib.util.spec_from_file_location("ptb", sys.argv[1]); m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 pw = sys.argv[2]
-m._keyring_password = lambda: None if pw == "-" else pw.encode()
+if pw != "=":
+    m._keyring_password = lambda: None if pw == "-" else pw.encode()
 sys.exit(m.main(["profile-to-basic.py"] + sys.argv[3:]))
 EOF
 }
@@ -91,6 +92,22 @@ eq "browser runs: nothing written" "$before" "$(_sum)"
 kill "$bpid" 2>/dev/null; wait "$bpid" 2>/dev/null; rm -f "$P/SingletonLock"
 out=$(_py test-pass /nonexistent 2>&1); rc=$?
 eq "bad dir: rc 2" 2 "$rc"
+# a missing python module: its own rc 6 and the package to install, never
+# "keyring locked" (rc 4, a 4 h boot wait for nothing) or a traceback (rc 1)
+# (R7 N2 on b984ab332f); a stub package that raises ImportError shadows each
+_nomod() {  # MODULE -> a PYTHONPATH dir where importing MODULE fails
+  mkdir -p "$T_TMP/nomod-$1/$1"; echo 'raise ImportError("stub: not installed")' > "$T_TMP/nomod-$1/$1/__init__.py"
+  echo "$T_TMP/nomod-$1"
+}
+_fixture test-pass; before=$(_sum)
+out=$(PYTHONPATH=$(_nomod cryptography) _py test-pass "$P" --apply 2>&1); rc=$?
+eq "no cryptography: rc 6" 6 "$rc"; has "no cryptography: names the package" "install python3-cryptography" "$out"
+eq "no cryptography: nothing written" "$before" "$(_sum)"
+out=$(PYTHONPATH=$(_nomod cryptography) _py test-pass "$P" 2>&1); rc=$?
+eq "no cryptography, count only: rc 0" 0 "$rc"
+out=$(PYTHONPATH=$(_nomod secretstorage) _py = "$P" --apply 2>&1); rc=$?
+eq "no secretstorage: rc 6, not 4" 6 "$rc"; has "no secretstorage: names the package" "install python3-secretstorage" "$out"
+eq "no secretstorage: nothing written" "$before" "$(_sum)"
 
 # ── profiles-to-basic.sh, the one-shot (stub re-seal) ──────────────────────
 export T_LOG="$T_TMP/mig.log"

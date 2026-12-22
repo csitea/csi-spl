@@ -13,7 +13,9 @@ count every sealed row.)
 Exit 0 done (or nothing to do); 2 bad argument or the profile's browser runs;
 3 a store cannot be read; 4 v11 rows and the login keyring is locked or has
 no session bus; 5 a v11 row did not unseal with the keyring's key (nothing
-written for that file).
+written for that file); 6 a python module it needs is missing (secretstorage
+for the keyring, cryptography for AES: the Debian packages
+python3-secretstorage and python3-cryptography); nothing written.
 
 Why: the owner runs every agent profile without the keyring (HUM-10, t1
 a5cb0407, msgs ae09d7c9, 600288e5; poll 592e7bbb answer A). A v11 profile
@@ -30,6 +32,7 @@ user, with DBUS_SESSION_BUS_ADDRESS pointing at the session bus.
 """
 
 import hashlib
+import importlib
 import os
 import sqlite3
 import sys
@@ -41,6 +44,23 @@ SEALED = (
     ("Login Data For Account", "logins", "password_value"),
 )
 IV = b" " * 16
+# module -> the Debian package that provides it
+MODULES = (
+    ("cryptography.hazmat.primitives.ciphers", "python3-cryptography"),
+    ("secretstorage", "python3-secretstorage"),
+)
+
+
+class MissingModule(Exception):
+    """A python module the re-seal needs is not installed (exit 6)."""
+
+
+def _need(module):
+    """Imports module; raises MissingModule naming its package."""
+    try:
+        return importlib.import_module(module)
+    except ImportError:
+        raise MissingModule(dict(MODULES)[module]) from None
 
 
 def _key(password):
@@ -48,10 +68,11 @@ def _key(password):
 
 
 def _keyring_password():
-    """The keyring's Chromium password, or None when locked / no bus."""
+    """The keyring's Chromium password, or None when locked / no bus;
+    MissingModule without secretstorage (else every v11 profile would read as
+    "keyring locked" and the boot run would wait 4 h for nothing)."""
+    secretstorage = _need("secretstorage")
     try:
-        import secretstorage
-
         bus = secretstorage.dbus_init()
         col = secretstorage.get_default_collection(bus)
         if col.is_locked():
@@ -64,9 +85,8 @@ def _keyring_password():
 
 
 def _cipher(key):
-    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-
-    return Cipher(algorithms.AES(key), modes.CBC(IV))
+    c = _need("cryptography.hazmat.primitives.ciphers")
+    return c.Cipher(c.algorithms.AES(key), c.modes.CBC(IV))
 
 
 def _unseal(key, blob):
@@ -163,6 +183,7 @@ def migrate(profile, apply):
             con.close()
     rc = 0
     if todo and apply:
+        _need("cryptography.hazmat.primitives.ciphers")
         pw = _keyring_password()
         if pw is None:
             rc = 4
@@ -190,6 +211,12 @@ def main(argv):
     except sqlite3.Error as e:
         print("profile-to-basic: cannot read a store: %s" % e, file=sys.stderr)
         return 3
+    except MissingModule as e:
+        print(
+            "profile-to-basic: a python module is missing: install %s" % e,
+            file=sys.stderr,
+        )
+        return 6
     store = "libsecret" if c["v11"] else ("basic" if c["v10"] else "empty")
     print(
         "hosts=%d basic_hosts=%d v10=%d v11=%d migrated=%d failed=%d store=%s"

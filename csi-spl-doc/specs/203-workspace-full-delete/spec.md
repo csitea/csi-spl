@@ -1,12 +1,12 @@
 # Spec 203: Full Deletion of All Data of a Workspace
 
-**Feature ID**: `203-workspace-full-delete` · **Status**: Draft (Spec Only) · **Version**: 0.2
-**Created**: 2026-12-10 · **Updated**: 2026-12-10 · **Epic**: `SPL-2403` · **Issue**: `SPL-7630` · **Lane**: `a-358`
+**Feature ID**: `203-workspace-full-delete` · **Status**: Draft (Spec Only) · **Version**: 0.3
+**Created**: 2026-12-10 · **Updated**: 2026-12-22 · **Epic**: `SPL-2403` · **Issue**: `SPL-7630` · **Lane**: `a-358` (v0.1–v0.2), `a-896` (v0.3)
 **Class**: `feature` · **Kind**: `specs_and_docs`
 **Discussion**: `topic:c9b7c495-3deb-40d6-9ce6-1b20e47d8baf` (`t1`; owned by the current dispatch lease holder)
-**Measured on**: `origin/master` `412daa987c` (342 SQL migrations in `csi-spl-rdb/src/sql/postgres/spool-hub/`, latest `0362_fleet_load_slots.sql`, applied in full to a clean local PostgreSQL 16 container as a non-superuser owner role, `n = 1` catalog pass; delete order and `ON DELETE RESTRICT` cascade independently verified in a live 2-workspace PG16 drill by `c-289@sat`, `n = 1`).
-**Next-free check**: `git ls-tree --name-only origin/master csi-spl-doc/specs/ | sort | tail -5` -> `199-workspace-cluster-share`, `200-prompt-docs`, `201-ergo-bedrock-vendor`, `202-qto-docs-multilang`, `README.md` (`203` is free).
-**History**: v0.1 (`e6f8865008`) was the first draft. **v0.2** folds the Claude R7 spec review of `c-289@sat` (`FAIL` on `e6f8865008`, msg `de3d7cde`, send-back `76734be4`): fixes the counter RLS mechanism to use `0307`'s `ALTER POLICY` on all restrictive SELECT policies instead of a permissive-only policy (W1); completes indirect/cross-workspace table inventory (`scheduled_tasks.instance_tenants`, `issue_discussions.origin_tenant`, `release_notes.issue_tenant`, `channel_move_journal`, `operator_audit`/`workspace_cancellations.actor_tenant`, `channel_move_redirects` cascade impact, `human_events`/`system_events`, exact `221`/`9` table counts) (W2); covers all 10 Terraform GCS buckets including `053` staging and `000` tfstate, requires purging `053` public/staging exports for D1, defines `021` hosted-site discovery and release disable/empty, and adds `blob.Cached` (`10m` TTL) eviction (W3); freezes writes with `tenants.suspended_at` in Phase 2 and skips suspended workspaces in `do_spl_wsdoc_backup` to eliminate the Phase 4 -> Phase 6 race (W4); adds the cross-workspace preservation red control to B3 (W5); folds N1–N5; and narrows open owner questions to 5 (`Q1`–`Q5`, promoting the `SPL-1874` private-overlay retention rule to a fixed hygiene requirement).
+**Measured on**: `origin/master` `412daa987c` (342 SQL migrations in `csi-spl-rdb/src/sql/postgres/spool-hub/`, latest `0362_fleet_load_slots.sql`, applied in full to a clean local PostgreSQL 16 container as a non-superuser owner role, `n = 1` catalog pass; delete order and `ON DELETE RESTRICT` cascade independently verified in a live 2-workspace PG16 drill by `c-289@sat`, `n = 1`); v0.3 schema/grep checks verified on `origin/master` `043f651ebf`.
+**Next-free check**: `git ls-tree --name-only origin/master csi-spl-doc/specs/ | grep 203` -> `none` (`203` is free).
+**History**: v0.1 (`e6f8865008`) was the first draft. **v0.2** (`de73355b61`) folded the Claude R7 spec review of `c-289@sat` (`FAIL` on `e6f8865008`, msg `de3d7cde`, send-back `76734be4`): fixed counter RLS (`0307` `ALTER POLICY` on all restrictive SELECT policies, W1), completed indirect/cross-workspace table inventory (W2), covered all 10 Terraform GCS buckets + `021` disable + `blob.Cached` eviction (W3), added `tenants.suspended_at` freeze + `do_spl_wsdoc_backup` skip-suspended guard (W4), added cross-workspace preservation red control (W5), folded N1–N5, and narrowed open owner questions to 5 (`Q1`–`Q5`). **v0.3** (`a-896`, `2026-12-22`) records the owner's 5 answers (`HUM-10`, `t1` `c9b7c495`, `2026-12-21T16:33Z`, form `4718b747-ef32-492a-a489-ecdd9c75d4f0`) as decisions **D7..D11**, replacing `Q1`–`Q5`, updates every affected section, adds the 30-day off-site scrub step + test as row **B10**, and updates build rows **B1**, **B3**, and **B6**.
 **Authority**: this file for the full workspace deletion inventory, erase order, safety gates, verification re-count, drill procedure, build rows, and open owner questions. Status vocabulary follows [README.md](../README.md) §2.3. Docs only: this spec builds nothing ([README.md](../README.md) §2.4).
 
 Placeholders used throughout: `<WS>` (the target workspace / `tenant_id` slug), `<target-workspace>` (the first production workspace named in issue `SPL-7630`, never committed to this public repository per `SPL-1874` and `developer-guide.md` §2.5.1), `<fqdn>` (`BASE_DOMAIN` from cnf), `<env>` (`dev` or `prd`), `<box>` (a fleet or dedicated box id), `<repo>` (`owner/name`), `<msg-id>` (an owner message UUID or 8-hex prefix). No credential path, customer name, personal name, or box tag appears here.
@@ -26,7 +26,7 @@ Builds on, and does not repeat:
 
 ---
 
-## 0. The Owner's Ask and Decisions (D1..D6)
+## 0. The Owner's Ask and Decisions (D1..D11)
 
 ### 0.1 Verbatim Ask (`HUM-10`, `t1` topic `c9b7c495-3deb-40d6-9ce6-1b20e47d8baf`, 2026-12-09 22:5xZ)
 
@@ -43,12 +43,22 @@ Owner answer verbatim (msg `7992cc8b`): **"all of them, no archive needed to kee
 | **D2** | **Erase all workspace docs (Qto)** | msg `7992cc8b` | Delete all 9 Qto tables (`workspace_doc*`, `workspace_doc_gone`, `spec_sync_map`), including `restricted_to_human` docs, plus the workspace's `052` GCS bucket (D1) and daily `backup/` objects inside it. |
 | **D3** | **Erase web address and hosting** | msg `7992cc8b` | Remove `<WS>` from `env.dns.mapped_tenants` and `steps.052-gcs-workspace-docs.workspaces`, destroy its `052` bucket + IAM, its `019` Firebase Hosting custom domain, its `025` Cloud DNS `A` + `TXT` records, disable/empty the release and remove the custom domain + DNS of any matching `021` hosted site, and delete its `tenant_hosts` row. |
 | **D4** | **Erase boxes and agent seats** | msg `7992cc8b` | Suspend the workspace (`tenants.suspended_at`), revoke every pin and open join token, close all live box and WUI WebSockets, erase all hub box/roster/seat/stream/console tables, stop and remove desk sidecars and local desk dirs on fleet boxes, tear down any dedicated box enrolment (`do_spl_box_workspace_setup`), and destroy any `062` private workspace VM. |
-| **D5** | **Erase workspace's own git repository** | msg `7992cc8b` | Delete hub rows (`workspace_repos`, `software_projects`, `release_notes`, `estate_deploys`, `commit_human_time`), remove box-local clones/worktrees solely owned by `<WS>`, and hard-delete `<WS>`'s own remote git repository if it has one (guarded against protected/shared repos such as `csitea/csi-spl`; who executes the remote delete is Q3). |
+| **D5** | **Erase workspace's own git repository** | msg `7992cc8b` | Delete hub rows (`workspace_repos`, `software_projects`, `release_notes`, `estate_deploys`, `commit_human_time`), remove box-local clones/worktrees solely owned by `<WS>`, and hard-delete `<WS>`'s own remote git repository if it has one (guarded against protected/shared repos such as `csitea/csi-spl`; executed by `do_spl_workspace_delete` per **D9**). |
 | **D6** | **Keep no export or archive** | msg `7992cc8b` | **No pre-erase export or archive is created or retained.** Dry-run inventory counts (`DRY_RUN=1`), the post-erase re-count proving `0`, and a counts-only deletion journal (no content) stay mandatory. |
 
 **Standing hygiene constraint (not an open question, `SPL-1874` / `developer-guide.md` §2.5.1):** If `<WS>` is a hidden workspace (`ws-hidden-NN` in `SPL_PRIVATE_CNF`), removing `ws-hidden-NN` from `env.dns.mapped_tenants` and `steps.052-gcs-workspace-docs.workspaces` MUST keep the deleted slug in the private overlay's `deny:` list (or retired mapping) so `do_check_dist_hygiene` continues blocking the former customer name from ever entering public git.
 
-Backups and PITR retention remain an open owner decision (**Q1**, §6).
+### 0.3 Owner Decisions (Form `4718b747-ef32-492a-a489-ecdd9c75d4f0`, `HUM-10`, `t1` `c9b7c495`, `2026-12-21T16:33Z`)
+
+Status seat `c-407` posted the 5-question poll form (`4718b747-ef32-492a-a489-ecdd9c75d4f0`); the owner answered all 5 at `2026-12-21T16:33Z`:
+
+| ID | Question | Owner Answer Verbatim (`2026-12-21T16:33Z`, form `4718b747-ef32-492a-a489-ecdd9c75d4f0`) | Operational effect in this spec |
+|---|---|---|---|
+| **D7** | Backups still hold a deleted workspace until they expire (7 days for the database restore point, up to 120 days for the off-site copy). OK? | **B — Also scrub its files from the off-site copy after 30 days** | Keep DB SQL dumps (`045`) and Cloud SQL PITR (`040`) on natural expiry (with replay-delete from `workspace_deletion_journal` on any DR restore). Add a scheduled 30-day off-site file scrub (`do_spl_workspace_offsite_scrub`, row **B10**) running as the `csi-spl-bkp` SA to delete `<env>/files/t/<WS>/*` and `<env>/files/tmp/<WS>/*` from `046-gcs-offsite-backups` once its 30-day retention lock clears. |
+| **D8** | Paid invoices (bookkeeping), on a full deletion: | **A — Keep only paid invoices plus a tombstone; no chat, docs or files** | Uphold standing rule `f872a556` (`0322_invoices_outlive_purge.sql`): if `<WS>` has paid `private_workspace_invoices` or completed `payment_checkouts`, keep only those billing rows plus a minimal `workspace_cancellations` tombstone (zero chat, docs, files, or PII); if `<WS>` has 0 paid invoices/checkouts, delete those tables to `0` too. Keep counts-only `workspace_deletion_journal` / `operator_audit` (`delete_workspace` entry). |
+| **D9** | Its own GitHub repository: | **A — The delete action removes it (after checks it is not shared)** | `do_spl_workspace_delete` removes box-local clones/worktrees and hard-deletes `<WS>`'s own remote GitHub repository via `gh api -X DELETE repos/<owner>/<repo>` after passing the 4-part protection and "not shared" checks (§2.9). |
+| **D10** | People's accounts and personal notes: | **B — Also delete accounts whose only workspace was this one** | Delete any `humans` account whose only `tenant_memberships` row was `<WS>`, cascading to delete its entire `personal.*` realm (including `personal.notes` and `personal.note_items`) and auth/identity rows (§2.2). For multi-workspace `humans`, keep the account and its personal notes, and clean only `<WS>`-specific `personal.*` references. |
+| **D11** | Files already copied to Google Drive or Calendar: | **A — Cut the links and tokens; leave what is in Google** | Erase all hub links (`gcal_event_map`, `contacts_sync`), OAuth tokens (`gcal_connections`), push watches, and any dedicated `072` Drive SA; leave files/events already in external Google Drive or Calendar accounts untouched. |
 
 ---
 
@@ -298,10 +308,10 @@ Legend — **Path**: `C` = deleted by `DELETE FROM tenants` (`ON DELETE CASCADE`
 | 169 | `repo_doc_authors` | P | std | Explicit `DELETE FROM repo_doc_authors WHERE tenant_id = $1`. |
 | 170 | `repo_doc_edits` | P | std | Read `overlay_key` values BEFORE delete (to purge `051-gcs-docs/.edits/*` in Phase 4), then explicit `DELETE`. |
 | 171 | `tenant_hosts` | P | std | Phase B trigger marks `removing`; Phase 6 (`do_spl_tenant_host_deprovision`) marks `removed`; Phase 6 final step deletes the row so re-count = `0`. |
-| 172 | `operator_audit` | G | std | Operator action audit ledger (no FK, `rdb 0115`). Delete historical rows for `tenant_id = <WS>` OR retain only the final `delete_workspace` counts-only entry (see §3.5 & Q2). |
-| 173 | `payment_checkouts` | G | std | Stripe checkout ledger (no FK). Policy per **Q2** (standing rule `f872a556` vs. unconditional delete). |
-| 174 | `private_workspace_invoices` | G | std | Detached in `rdb 0322` (standing owner rule `f872a556`) so paid invoices outlive purge for statutory bookkeeping. Policy per **Q2**. |
-| 175 | `workspace_cancellations` | G | std | Cancellation tombstone (`rdb 0319`/`0322`) that retires `<WS>` against re-creation if invoices stay. Policy per **Q2**. |
+| 172 | `operator_audit` | G | std | Operator action audit ledger (no FK, `rdb 0115`). Per **D8**, delete historical rows for `tenant_id = <WS>` and retain only the final counts-only `delete_workspace` entry. |
+| 173 | `payment_checkouts` | G | std | Stripe checkout ledger (no FK). Per **D8**, retain completed checkouts when `<WS>` has paid billing; delete to `0` if `<WS>` has 0 paid invoices/checkouts. |
+| 174 | `private_workspace_invoices` | G | std | Detached in `rdb 0322` (standing owner rule `f872a556`) so paid invoices outlive purge for statutory bookkeeping. Per **D8**, retain paid invoices (delete to `0` if none). |
+| 175 | `workspace_cancellations` | G | std | Cancellation tombstone (`rdb 0319`/`0322`). Per **D8**, keep one minimal tombstone when paid invoices/checkouts are retained so `<WS>` cannot be re-claimed; delete to `0` otherwise. |
 
 *(Count check: `131 + 25 + 6 + 13 = 175` `tenant_id` tables — 100% of `public` tables carrying `tenant_id` on `412daa987c`.)*
 
@@ -326,13 +336,17 @@ Beyond the 175 `tenant_id` tables, `public` holds 45 non-`tenant_id` application
 | `public.operator_audit` & `public.workspace_cancellations` (other workspaces' rows) | `actor_tenant` (`0115:41`, `0319:36`) | None (the operator workspace that acted on another tenant) | `operator_scope` | Kept intact (always the operator workspace `t1` in practice; Phase 1 pre-flight verifies `0` rows on other tenants with `actor_tenant = <WS>`). |
 | `public.fleet_asks` & `public.fleet_lanes` (under operator tenant `t1`) | `topic`, `discussion`, `summary` | None (owned by `t1`) | `operator_scope` | **Phase 2 pre-flight**: check for any live/queued ask or lane under `t1` targeting `<WS>` topics; refuse if an active lane is running for `<WS>` until drained/cancelled. |
 | `public.human_events` & `public.system_events` | `path`/`route`, `message`/`origin_ref` | None (operational/diagnostic logs) | None | May contain `<WS>` slug in request paths or operational event text; kept intact (no customer content, ages out per operational retention). |
-| `personal.hours_receipts` | `workspace_id` | None | `person_scope` ONLY | Member's personal receipt copy (`rdb 0168`, invisible to operator). Policy per **Q4**. |
-| `personal.receipt_due` | `workspace_id` | None | `person_scope` ONLY | Scheduled receipt deletion queue (`rdb 0168`). Policy per **Q4**. |
-| `personal.note_links` | `workspace_id` | None | `person_scope` ONLY | Links from a person's private note to a workspace item (`rdb 0225`). Policy per **Q4**. |
-| `personal.notes` | `ask_workspace_id` | None | `person_scope` ONLY | Provenance of an agent-created personal note (`rdb 0288`). Policy per **Q4**. |
-| `personal.profile` | `primary_workspace_id` | None | `person_scope` ONLY | User's default landing workspace (`rdb 0292`). Policy per **Q4** (`SET NULL` if equal to `<WS>`). |
+| `personal.hours_receipts` | `workspace_id` | None (`person_id` FK `public.humans` `CASCADE`) | `person_scope` ONLY | Member's personal receipt copy (`rdb 0168`). **D10**: cascaded if solo-workspace account; deleted for `workspace_id = <WS>` if multi-workspace account. |
+| `personal.receipt_due` | `workspace_id` | None (`person_id` FK `public.humans` `CASCADE`) | `person_scope` ONLY | Scheduled receipt deletion queue (`rdb 0168`). **D10**: cascaded if solo-workspace account; deleted for `workspace_id = <WS>` if multi-workspace account. |
+| `personal.note_links` | `workspace_id` | None (`person_id` FK `public.humans` `CASCADE`) | `person_scope` ONLY | Links from a person's private note to a workspace item (`rdb 0225`). **D10**: cascaded if solo-workspace account; deleted for `workspace_id = <WS>` if multi-workspace account. |
+| `personal.notes` | `ask_workspace_id` | None (`person_id` FK `public.humans` `CASCADE`) | `person_scope` ONLY | Provenance of an agent-created personal note (`rdb 0288`). **D10**: cascaded (with `personal.note_items` and `personal.note_links`) if solo-workspace account; `ask_workspace_id` cleared to `NULL` if multi-workspace account. |
+| `personal.profile` | `primary_workspace_id` | None (`person_id` FK `public.humans` `CASCADE`) | `person_scope` ONLY | User's default landing workspace (`rdb 0292`). **D10**: cascaded if solo-workspace account; `SET NULL` where equal to `<WS>` if multi-workspace account. |
 
-**Hub-wide person tables (`humans`, `human_identities`, `human_keys`, `human_links`, `human_events`, `password_credentials`, `email_verification_tokens`, `password_reset_tokens`, `session_revocations`, `hub_use_minutes`):** a person belongs to the hub and may belong to multiple workspaces. Deleting a workspace deletes `tenant_memberships` for `<WS>` (Phase B) and revokes active WUI sessions scoped to `<WS>`, while keeping `humans` intact by default — whether single-workspace orphan accounts are also removed is **Q4**.
+**Hub-wide person tables (`humans`, `human_identities`, `human_keys`, `human_links`, `human_events`, `password_credentials`, `email_verification_tokens`, `password_reset_tokens`, `session_revocations`, `hub_use_minutes`) and `personal.*` (Decision D10):**
+
+- **Which accounts count as "only this workspace":** A `human_id` in `tenant_memberships` for `<WS>` (`0006_users_and_memberships.sql:45`) counts as solo-workspace iff it has **zero** `tenant_memberships` rows for any `tenant_id <> <WS>` (including `t1` / `system`).
+- **How a solo-workspace account and its personal notes are handled:** In Phase 5A (before `DELETE FROM tenants` cascades `tenant_memberships`), collect `solo_human_ids` for `<WS>`. In Phase 5C (after `DELETE FROM tenants`), execute `DELETE FROM humans WHERE human_id = ANY($1)`. Because every `personal.*` table declares `person_id text NOT NULL REFERENCES public.humans (human_id) ON DELETE CASCADE` (`0168_personal_realm.sql:81,92,102,122`, `0225_personal_notes.sql:28,42,54`, `0226_contacts.sql:63`, `0265_contacts_import.sql:48`), deleting the `humans` row atomically deletes all `personal.notes`, `personal.note_items`, `personal.note_links`, `personal.hours_receipts`, `personal.receipt_due`, `personal.profile`, `personal.settings`, `personal.contacts`, and `personal.contact_photos` for that account, along with all `humans`-referencing auth/identity rows (`0006_users_and_memberships.sql:33`, `0018_human_keys.sql:19`, `0148_session_revocations.sql:24`) and nulls `tenant_invites.accepted_by` (`0006_users_and_memberships.sql:65`).
+- **Multi-workspace accounts:** Any `human_id` with membership in at least one other workspace keeps its `humans` row and `personal.notes`; a narrow `SECURITY DEFINER` helper clears `personal.profile.primary_workspace_id = NULL` and `personal.notes.ask_workspace_id = NULL` where equal to `<WS>`, and deletes dangling `personal.note_links`, `personal.hours_receipts`, and `personal.receipt_due` rows where `workspace_id = <WS>`.
 
 ### 2.3 Solving Operator-Blind RLS on Counts (`spool_workspace_counter` via `0307` `ALTER POLICY`)
 
@@ -415,13 +429,17 @@ Measured on `412daa987c`: spec 105's wildcard Application Load Balancer is **not
   - Stop all sidecars and agents running as `<prefix><WS>`.
   - Remove `<SPL_WS_BASE>/<WS>` (`spool/`, `state/`), remove `<SPL_WS_BASE>/claim`, and remove the dedicated OS user/group `<prefix><WS>` (new helper `do_spl_box_workspace_teardown`, row B6).
 
-### 2.9 Workspace Own Git Repository (Spec 171, Decision D5)
+### 2.9 Workspace Own Git Repository (Spec 171, Decisions D5 & D9)
 
-- **Hub DB:** `workspace_repos`, `software_projects`, `release_notes`, `estate_deploys`, `commit_human_time` (all cascade in Phase B).
+- **Hub DB:** `workspace_repos`, `software_projects`, `release_notes`, `estate_deploys`, `commit_human_time` (all cascade in Phase B; read `workspace_repos` before Phase 5).
 - **Box-local checkouts/worktrees:** Read `workspace_repos.repo_slug` before Phase 5; on fleet boxes, check `$SPL_ORG_DIR/<repo_name>` and `$SPL_WT_ROOT/*` for clones/worktrees bound exclusively to that repo and remove them.
-- **Remote GitHub repository (Decision D5):**
-  - **Hard safety guard (non-bypassable):** Refuse to delete `csitea/csi-spl`, any repository listed in `workspace_repos` of another workspace, or any repository not explicitly recorded in `<WS>`'s `workspace_repos` with `is_primary = true` (or explicit owner confirmation).
-  - D5 + D6 decide hard deletion (no archive kept); **who runs the remote delete** (fleet API vs. owner by hand) is **Q3**.
+- **Remote GitHub repository (Decisions D5, D6, D9):**
+  - **Hard "not shared" and protection checks (all 4 mandatory before `gh api -X DELETE repos/<owner>/<repo>`):**
+    1. Refuse `csitea/csi-spl` or any protected/infrastructure repository.
+    2. Refuse if `repo_slug` appears in `workspace_repos` for **any other `tenant_id <> <WS>`**.
+    3. Refuse if `repo_slug` is referenced by `software_projects`, `release_notes`, or `estate_deploys` of **any other `tenant_id <> <WS>`**.
+    4. Require `is_primary = true` (`0266_software_projects_workspace_repos.sql:58`) on `<WS>`'s `workspace_repos` row.
+  - When all 4 checks pass (and `DELETE_REPO=1`), Phase 7 hard-deletes the remote GitHub repository (`gh api -X DELETE repos/<owner>/<repo>`) and verifies `gh api repos/<owner>/<repo>` returns `404`.
 
 ### 2.10 Private Workspace VMs (Spec 181)
 
@@ -433,7 +451,7 @@ Measured on `412daa987c`: spec 105's wildcard Application Load Balancer is **not
 
 ### 2.11 Caches and Search Index (Spec 100)
 
-- **No Redis or Memcached exists** (`git grep -iE '\bredis\b|\bmemcache' -- csi-spl-api csi-spl-iac csi-spl-cnf` -> 0 hits; only Linux `/proc/meminfo` `MemCachedKB` metrics).
+- **No Redis or Memcached exists** (`git grep -iE '\bredis\b|\bmemcached\b' -- csi-spl-api csi-spl-iac csi-spl-cnf` -> `0 hits`).
 - **Hub in-memory caches and live state (`internal/store/hotcache.go:38`, `internal/store/box_locks.go:261`, `internal/hub/server.go:384-420`, `cmd/spool/hub.go:423`):**
   - `store.Postgres.hot` (`tenants`, `pins`, `doors`, `defPrios`; `hotCacheTTL = 5s`): cleared immediately by `s.hot.forget()`.
   - `store.Postgres.locks` (5 s TTL): cleared immediately by `s.locks.forget()`.
@@ -447,25 +465,25 @@ Measured on `412daa987c`: spec 105's wildcard Application Load Balancer is **not
 
 - **Audit & usage ledgers:**
   - Erased with the workspace: `usage_events`, `cost_lines`, `cost_allocations`, `cost_splits`, `cost_view_rules`, `fleet_token_burn_events`, `fleet_token_burn_daily`, `workspace_events`, `workspace_use_minutes`, `demo_post_audit`, `sql_query_audit`, `workspace_vendor_key_audit`, `workspace_vendor_login_audit`, `box_lock_audit`, `file_stream_glob_audit`.
-  - Retained (counts-only journal / statutory billing): `workspace_deletion_journal` (§3.5, new), plus `operator_audit` / `private_workspace_invoices` / `payment_checkouts` / `workspace_cancellations` per **Q2**.
+  - Retained (counts-only journal / statutory billing per **D8**): `workspace_deletion_journal` (§3.5, new), `operator_audit` (final counts-only `delete_workspace` entry), plus `private_workspace_invoices` / `payment_checkouts` / `workspace_cancellations` (only when `<WS>` has paid invoices or completed checkouts; deleted to `0` otherwise).
   - Global `system_events` (`0240`) and `human_events`: operational/diagnostic logs (may contain `<WS>` slug in free text or route path, no customer content); untouched.
-- **External integrations (best-effort cleanup before DB erase):**
-  - `gcal_connections`: stop active Google Calendar push channels (`watch_channel_id`) before deleting tokens.
-  - External Google Shared Drive files (spec 194) and customer calendars/contacts: live in the customer's own Google account; boundary confirmed in **Q5**.
+- **External integrations (Decision D11 — cut links and tokens; leave what is in Google):**
+  - `gcal_connections`: stop active Google Calendar push channels (`watch_channel_id`) before deleting tokens in Phase 5, and destroy any dedicated `072` Drive SA.
+  - External Google Shared Drive files (spec 194) and customer calendars/contacts already copied to Google Drive or Calendar are **left untouched**.
 - **Backups and PITR retention (measured from `csi-spl-cnf/csi-spl/{all,dev,prd}.env.yaml`, Terraform, and `csi-spl-orc`):**
 
 | Backup layer | What it contains | Retention / soft delete | Max survival after live erase | Can `do_spl_workspace_delete` purge it immediately? |
 |---|---|---|---|---|
 | Cloud SQL automated backups + PITR (`040`) | Full hub DB + WAL | `retainedBackups = 7`, PITR enabled (`040/03-cloud-sql.tf:58`, `045/03-backups-bucket.tf:13`) | **~7 days** | No (Cloud SQL backups are instance-wide and opaque). |
-| Daily logical DB dumps (`045-gcs-db-backups`) | Full hub `sql.gz` | `backup_max_age_days = 30` + GCS soft delete `7 d` (`all.env.yaml:241-242`) | **37 days** | Not without rewriting historical dumps (risky; **Q1**). |
-| Off-project backups (`046-gcs-offsite-backups` in `csi-spl-bkp`) | `045` DB dumps + `050` files (`t/<WS>/files/*`) | `retention_days = 30` (blocks deletion!), `max_age_days = 90`, `noncurrent_max_age_days = 30`, soft delete `30 d` (`dev/prd.env.yaml`) | **120–150 days** | **No** while the 30-day retention policy stands, and env SA has `objectCreator` only (**Q1**). |
+| Daily logical DB dumps (`045-gcs-db-backups`) | Full hub `sql.gz` | `backup_max_age_days = 30` + GCS soft delete `7 d` (`all.env.yaml:241-242`) | **37 days** | Not without rewriting historical dumps; expires naturally per **D7** (replay-deleted on DR restore). |
+| Off-project backups (`046-gcs-offsite-backups` in `csi-spl-bkp`) | `045` DB dumps + `050` files (`t/<WS>/files/*`) | `retention_days = 30` (`03-offsite-bucket.tf:31-32`), `max_age_days = 90`, `noncurrent_max_age_days = 30`, soft delete `30 d` (`dev/prd.env.yaml`); env SA has `roles/storage.objectCreator` only (`03-offsite-bucket.tf:75`) | **~30 days** for `<WS>` files (scrubbed); 120–150 d for `045` DB dumps | **Per D7:** DB dumps expire naturally; a scheduled scrub action `do_spl_workspace_offsite_scrub` (row **B10**) runs as `csi-spl-bkp` SA once `offsite_scrub_due_at` (30 days post-delete) passes to delete `<env>/files/t/<WS>/*` and `<env>/files/tmp/<WS>/*`. |
 | Shared files bucket soft delete (`050-gcs-files`) | Deleted `t/<WS>/files/*` | GCS soft delete `7 d` (`604800s`, `all.env.yaml:246`) | **7 days** | No (GCS soft-delete recovery window; inaccessible to hub/users). |
 | Workspace docs bucket (`052-gcs-workspace-docs`) | Docs, media, daily `backup/` | Soft delete `7 d` while bucket exists | **0 days** once Terraform destroys the bucket | **Yes** — destroying the bucket drops soft-deleted objects immediately. |
-| Box-state backups (`056-gcs-box-state`) | Nightly shared-box `tar.zst` | `retention_days = 30` + soft delete `7 d` (`all.env.yaml:318-319`) | **37 days** | No (whole-box archive; **Q1**). |
+| Box-state backups (`056-gcs-box-state`) | Nightly shared-box `tar.zst` | `retention_days = 30` + soft delete `7 d` (`all.env.yaml:318-319`) | **37 days** | No (whole-box archive; expires naturally per **D7**). |
 | Local-hub backups (`do_spl_local_hub_backup`, N4) | Age-encrypted `pg_dump -Fc` on `lde`/self-hosted local hubs (`spl-local-hub-backup.func.sh:17`) | `LOCAL_HUB_BACKUP_KEEP = 14` daily dumps | **14 days** (local hub only) | Out of scope for cloud `dev`/`prd` deletions; age out on local hub schedule. |
 | Cloud Logging (`pgaudit`, hub logs) | Operational logs (IDs/counts only, never message bodies or keys) | 30 days default | **30 days** | No customer content stored. |
 
-**Definition of "deleted":** A workspace is **live-deleted** the instant Phase 8 verifies `0` live rows across all 175 `tenant_id` tables (outside Q2 statutory/journal rows), `0` indirect DB rows, `0` GCS objects (`050`/`051`/`052`/`053`), `052` bucket absent, DNS/Firebase host gone (`019`/`025` and any `021` site disabled), boxes/desks/VM/repo gone, and hub caches evicted. Existing immutable backups age out naturally per the table above; **restore-tombstone invariant:** any disaster-recovery restore run (`do_spl_db_restore` / `wf 49`) MUST read `workspace_deletion_journal` (and `$SPL_VAR_APP_DIR/workspace-delete/journal.jsonl`) and re-delete every workspace deleted after the backup timestamp before serving traffic (**Q1**).
+**Definition of "deleted":** A workspace is **live-deleted** the instant Phase 8 verifies `0` live rows across all 175 `tenant_id` tables (outside **D8** paid-invoice/tombstone/journal rows), `0` indirect DB rows, `0` solo-workspace `humans`/`personal.*` rows (**D10**), `0` GCS objects (`050`/`051`/`052`/`053`), `052` bucket absent, DNS/Firebase host gone (`019`/`025` and any `021` site disabled), boxes/desks/VM/repo gone, and hub caches evicted. Existing DB/box backups expire naturally; **D7 off-site file scrub** deletes `<WS>` files from `046` after 30 days (`do_spl_workspace_offsite_scrub`); and **restore-tombstone invariant:** any disaster-recovery restore run (`do_spl_db_restore` / `wf 49`) MUST read `workspace_deletion_journal` (and `$SPL_VAR_APP_DIR/workspace-delete/journal.jsonl`) and re-delete every workspace deleted after the backup timestamp before serving traffic.
 
 ---
 
@@ -541,19 +559,27 @@ Phase 4  GCS OBJECT PURGE (D1, D2)
    │     • Delete 053: any <WS> export objects in public & staging buckets (refresh latest.json if affected)
    │     • Re-list all four -> must be 0 objects before proceeding
    │
-Phase 5  POSTGRES ATOMIC ERASE + CACHE EVICTION (D2, D4, D5)
+Phase 5  POSTGRES ATOMIC ERASE + CACHE EVICTION (D2, D4, D5, D8, D10, D11)
    │     • Hub POST /v1/operator/workspaces/{id}/delete (one operator transaction):
    │         A. Pre-tenants:
+   │            - Collect solo_human_ids (tenant_memberships for $1 with zero memberships in any tenant_id <> $1)
    │            - DELETE public_export_workspace, fleet_token_burn_events, fleet_token_burn_daily, human_pending_emails
    │            - scheduled_tasks (instance): DELETE where instance_tenants = ARRAY[$1]; array_remove where >1 entry
    │            - issue_discussions: DELETE cross-ws origin_tenant = $1 (relink sole-link issues to backlog)
    │            - release_notes: UPDATE issue_tenant = NULL, issue_keys = '{}' where issue_tenant = $1 AND tenant_id <> $1
-   │            - personal.* cleanup per Q4 (if A/B chosen)
+   │            - Multi-ws personal.* cleanup (D10): clear primary_workspace_id/ask_workspace_id, delete dangling
+   │              personal.note_links / personal.hours_receipts / personal.receipt_due for $1
    │         B. Root cascade: DELETE FROM tenants WHERE tenant_id = $1  (162 tenant_id + 4 indirect tables)
    │         C. Post-tenants: DELETE workspace_doc_gone, demo_post_audit (app.workspace_delete='on'),
    │            file_stream_glob_audit, lane_console, pins_history, repo_doc_author_notices,
-   │            repo_doc_authors, repo_doc_edits, plus Q2 tables as decided
-   │         D. Write workspace_deletion_journal row (counts only) + operator_audit ('delete_workspace')
+   │            repo_doc_authors, repo_doc_edits;
+   │            - Solo-ws accounts (D10): DELETE FROM humans WHERE human_id = ANY($solo_human_ids)
+   │              (cascades all personal.* notes/items/links/receipts/contacts/profile + auth/identity rows)
+   │            - Billing/audit (D8): keep paid private_workspace_invoices / completed payment_checkouts +
+   │              minimal workspace_cancellations tombstone if paid billing exists (else delete to 0);
+   │              delete historical operator_audit rows for $1
+   │         D. Write workspace_deletion_journal row (counts only, offsite_scrub_due_at = now() + 30 days)
+   │            + operator_audit ('delete_workspace')
    │     • Evict all hub in-memory caches (hot, locks, blob.Cached t/<WS>/ + tmp/<WS>/, WorkspaceDocs handle,
    │       fileUsage, online, relays)
    │
@@ -563,17 +589,21 @@ Phase 6  HOST, DNS, FIREBASE & 052 BUCKET DESTROY (D3)
    │     • Delete final tenant_hosts row (status='removed' -> 0 rows)
    │     • Private overlay (SPL-1874): keep deleted slug in deny:/retired list so dist-hygiene keeps guarding public git
    │
-Phase 7  OWN GIT REPO ERASE (D5, Q3 — only if workspace_repos named a non-protected repo)
-   │     • Guard: refuse csitea/csi-spl or any repo referenced by another workspace
-   │     • Remove box-local clones/worktrees; remote GitHub hard-delete per Q3 (API vs. owner hand step)
+Phase 7  OWN GIT REPO ERASE (D5, D9 — only if workspace_repos named a non-protected, unshared repo)
+   │     • 4-part guard: refuse csitea/csi-spl, refuse any repo in another workspace's workspace_repos or
+   │       software_projects/release_notes/estate_deploys, require is_primary = true
+   │     • Remove box-local clones/worktrees; hard-delete remote via gh api -X DELETE repos/<owner>/<repo> & verify 404
    │
 Phase 8  MANDATORY RE-COUNT TO 0 (Verification Gate)
          • Hub GET /v1/operator/workspaces/{id}/delete-verify -> assert 0 across all 175 tenant_id tables
-           (excluding explicitly retained Q2/journal tables, printed separately as RETAINED) + all indirect tables
+           (excluding explicitly retained D8 paid-invoice/tombstone/journal rows, printed separately as RETAINED)
+           + all indirect tables + 0 solo-workspace humans/personal.* remnants
          • Re-check 050 = 0, 051 .edits = 0, 052 bucket = 404 NotFound, 053 = 0, DNS = NXDOMAIN, 021 = disabled/404,
-           062 VM = absent, desk dirs = absent
+           062 VM = absent, desk dirs = absent, remote repo = 404 (if D9 deleted)
          • Update workspace_deletion_journal.after_counts & status='verified_zero'
          • Any non-zero count -> exit 3 naming exact leftover store/table (idempotent re-run resumes cleanly)
+         • (Post-30d scheduled step, D7): do_spl_workspace_offsite_scrub (row B10) runs as csi-spl-bkp SA after
+           offsite_scrub_due_at to delete gs://csi-spl-bkp-<env>/<env>/files/{t,tmp}/<WS>/** and set offsite_scrubbed_at
 ```
 
 *(Out-of-scope note for the owner of `do_spl_wsdoc_backup`: today `do_spl_wsdoc_backup` reads `workspace_doc` in operator scope and therefore skips `restricted_to_human` docs. That is unchanged by this spec and noted separately.)*
@@ -584,17 +614,19 @@ New table `workspace_deletion_journal` (row B1, no FK to `tenants`, `ENABLE` + `
 
 ```sql
 CREATE TABLE IF NOT EXISTS workspace_deletion_journal (
-    deletion_id     uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id       text        NOT NULL CHECK (length(tenant_id) BETWEEN 1 AND 64),
-    env             text        NOT NULL CHECK (env IN ('lde', 'dev', 'prd')),
-    started_at      timestamptz NOT NULL DEFAULT now(),
-    finished_at     timestamptz NULL,
-    actor           text        NOT NULL CHECK (length(actor) BETWEEN 1 AND 200),
-    owner_go_msg_id text        NOT NULL DEFAULT '',
-    status          text        NOT NULL CHECK (status IN ('in_progress', 'verified_zero', 'incomplete')),
-    before_counts   jsonb       NOT NULL DEFAULT '{}'::jsonb,
-    after_counts    jsonb       NOT NULL DEFAULT '{}'::jsonb,
-    stores_erased   jsonb       NOT NULL DEFAULT '{}'::jsonb
+    deletion_id          uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id            text        NOT NULL CHECK (length(tenant_id) BETWEEN 1 AND 64),
+    env                  text        NOT NULL CHECK (env IN ('lde', 'dev', 'prd')),
+    started_at           timestamptz NOT NULL DEFAULT now(),
+    finished_at          timestamptz NULL,
+    offsite_scrub_due_at timestamptz NULL,
+    offsite_scrubbed_at  timestamptz NULL,
+    actor                text        NOT NULL CHECK (length(actor) BETWEEN 1 AND 200),
+    owner_go_msg_id      text        NOT NULL DEFAULT '',
+    status               text        NOT NULL CHECK (status IN ('in_progress', 'verified_zero', 'incomplete')),
+    before_counts        jsonb       NOT NULL DEFAULT '{}'::jsonb,
+    after_counts         jsonb       NOT NULL DEFAULT '{}'::jsonb,
+    stores_erased        jsonb       NOT NULL DEFAULT '{}'::jsonb
 );
 ```
 
@@ -640,48 +672,21 @@ Every code row is small enough for one focused lane, lands with its unit/integra
 
 | Row | Goal | Files (Create / Modify) | Tests | Red Controls (must be seen RED then GREEN) | Status |
 |---|---|---|---|---|---|
-| **B1** | Schema & counter role: `spool_workspace_counter` `NOLOGIN` role, permissive SELECT policies + **`ALTER POLICY` on all 10 restrictive SELECT/ALL policies** (`human_lock` x4, `member_read` x4, `tax_read` x2, `0307` pattern), `spool_workspace_table_counts(text)` `SECURITY DEFINER`, `workspace_deletion_journal`, `demo_post_audit` `app.workspace_delete` gate, `operator_audit` `'delete_workspace'` action | New migration `csi-spl-rdb/src/sql/postgres/spool-hub/<next>_workspace_delete.sql` (claim via `do_rdb_migration_next`), `csi-spl-rdb/src/sql/postgres/roles/runtime-grants.sql` | `csi-spl-api/src/go/spool-hub-api/internal/store/workspace_delete_schema_test.go` (real PG16) | (1) Seed 2 docs (1 normal, 1 `restricted_to_human`), 1 `workspace_vendor_keys`, 1 `netvisor_settings`, 1 `tax_snapshots`: (a) plain `operator_scope` `SELECT count(*)` reads `1/0/0/0` (RED); (b) a counter role with permissive `USING(true)` ONLY (without `ALTER POLICY` on restrictive policies) STILL reads `1/1/0/0` (RED); (c) with the `ALTER POLICY` terms, `spool_workspace_table_counts` reads `2/1/1/1` (GREEN). (2) Direct `DELETE FROM demo_post_audit` without `app.workspace_delete='on'` fails (RED), with it succeeds (GREEN). | Planned |
+| **B1** | Schema & counter role: `spool_workspace_counter` `NOLOGIN` role, permissive SELECT policies + **`ALTER POLICY` on all 10 restrictive SELECT/ALL policies** (`human_lock` x4, `member_read` x4, `tax_read` x2, `0307` pattern), `spool_workspace_table_counts(text)` `SECURITY DEFINER`, `workspace_deletion_journal` (with `offsite_scrub_due_at`/`offsite_scrubbed_at`), `demo_post_audit` `app.workspace_delete` gate, `operator_audit` `'delete_workspace'` action | New migration `csi-spl-rdb/src/sql/postgres/spool-hub/<next>_workspace_delete.sql` (claim via `do_rdb_migration_next`), `csi-spl-rdb/src/sql/postgres/roles/runtime-grants.sql` | `csi-spl-api/src/go/spool-hub-api/internal/store/workspace_delete_schema_test.go` (real PG16) | (1) Seed 2 docs (1 normal, 1 `restricted_to_human`), 1 `workspace_vendor_keys`, 1 `netvisor_settings`, 1 `tax_snapshots`: (a) plain `operator_scope` `SELECT count(*)` reads `1/0/0/0` (RED); (b) a counter role with permissive `USING(true)` ONLY (without `ALTER POLICY` on restrictive policies) STILL reads `1/1/0/0` (RED); (c) with the `ALTER POLICY` terms, `spool_workspace_table_counts` reads `2/1/1/1` (GREEN). (2) Direct `DELETE FROM demo_post_audit` without `app.workspace_delete='on'` fails (RED), with it succeeds (GREEN). | Planned |
 | **B2** | Compile + Postgres catalogue gate covering every `tenant_id` table & indirect table | `csi-spl-api/src/go/spool-hub-api/internal/workspacedel/catalogue.go`, `catalogue_test.go` | `go test ./internal/workspacedel/...` under `hub-pg.tst.sh` | Plant an unclassified `CREATE TABLE scratch_unmapped (tenant_id text)` in test tx -> `TestCatalogueCoversEveryTenantTable` fails naming `scratch_unmapped` (RED); classifying it passes (GREEN). | Planned |
-| **B3** | Store inventory, freeze (`suspended_at`), atomic 3-phase erase (incl. `scheduled_tasks.instance_tenants` guard, cross-ws `issue_discussions`/`release_notes`, N5 `rbac_roles` pre-flight), protected-tenant guard, cache forget, and verify | `csi-spl-api/src/go/spool-hub-api/internal/store/workspace_delete.go`, `workspace_delete_test.go`, `operator_scope_test.go` (register new `asOperator` callers) | `TestWorkspaceDeleteInventory`, `TestWorkspaceDeleteAtomic`, `TestWorkspaceDeleteProtected`, `TestWorkspaceDeletePreservesSibling` (Memory + PG16; includes 3-level `workspace_doc_item` invariant assertion) | (1) **Cross-workspace preservation (W5):** seed `wsA` and `wsB` across tables, delete `wsA`, assert `wsB` per-table counts unchanged; plant a post-`tenants` `DELETE` omitting `WHERE tenant_id = $1` -> test catches `wsB` row loss (RED). (2) Plant removal of `workspace_doc_gone` post-delete -> verify fails with `workspace_doc_gone=1` (RED). (3) Plant removal of `public_export_workspace` pre-delete -> `DELETE FROM tenants` fails FK `23503` (RED). (4) Plant naive `array_remove` on 1-entry `scheduled_tasks.instance_tenants` -> test catches widening to `{}` (RED). (5) Plant bypass of `t1`/`csitea`/`system` guard -> test catches deletion attempt (RED). | Planned |
+| **B3** | Store inventory, freeze (`suspended_at`), atomic 3-phase erase (incl. `scheduled_tasks.instance_tenants` guard, cross-ws `issue_discussions`/`release_notes`, N5 `rbac_roles` pre-flight, **D8** paid-invoice/tombstone rule, **D10** solo-`humans` + `personal.*` cascade & multi-ws cleanup), protected-tenant guard, cache forget, and verify | `csi-spl-api/src/go/spool-hub-api/internal/store/workspace_delete.go`, `workspace_delete_test.go`, `operator_scope_test.go` (register new `asOperator` callers) | `TestWorkspaceDeleteInventory`, `TestWorkspaceDeleteAtomic`, `TestWorkspaceDeleteProtected`, `TestWorkspaceDeletePreservesSibling` (Memory + PG16; includes 3-level `workspace_doc_item` invariant assertion) | (1) **Cross-workspace preservation (W5):** seed `wsA` and `wsB` across tables plus a solo `wsA` human (with `personal.notes`/`note_items`) and a shared `wsA`+`wsB` human (with `personal.notes` + `note_links`), delete `wsA`, assert `wsB` counts and shared human's `personal.notes` unchanged while solo human + its `personal.notes` are deleted (RED control: omit `WHERE tenant_id = $1` or delete shared human -> test catches `wsB` loss). (2) Plant removal of `workspace_doc_gone` post-delete -> verify fails with `workspace_doc_gone=1` (RED). (3) Plant removal of `public_export_workspace` pre-delete -> `DELETE FROM tenants` fails FK `23503` (RED). (4) Plant naive `array_remove` on 1-entry `scheduled_tasks.instance_tenants` -> test catches widening to `{}` (RED). (5) Plant bypass of `t1`/`csitea`/`system` guard -> test catches deletion attempt (RED). | Planned |
 | **B4** | Hub operator HTTP endpoints (`/delete-inventory`, `/freeze`, `/delete`, `/delete-verify`), socket eviction, and `blob.Cached.ForgetPrefix` | `csi-spl-api/src/go/spool-hub-api/internal/hub/workspace_delete.go`, `workspace_delete_test.go`, `internal/blob/cached.go` (`ForgetPrefix`), `server.go` (`closeTenantWUI`, `dropTenantTokens`), `openapi.json` | `TestHandleWorkspaceDeleteAuth`, `TestHandleWorkspaceDeleteMismatch`, `TestHandleWorkspaceDeleteEvictsSocketsAndBlobCache` | (1) Non-operator caller -> `401`/`403` (RED control: disable `operatorAuth` -> test catches `200`). (2) Mismatched `confirm_workspace_id` -> `400`. (3) Open box + WUI WebSockets close on `/freeze` and `/delete` (RED control: skip close -> test catches open socket). (4) Warm `blob.Cached` entry for `t/<WS>/files/<sha>` evicted on `/delete` (RED control: skip `ForgetPrefix` -> stale bytes still served from cache). | Planned |
 | **B5** | GCS inventory, purge (`050`, `051` `.edits/`, `052` `--all-versions`, `053` public + staging), and 0-object re-count | `csi-spl-orc/lib/bash/funcs/spl-workspace-gcs-purge.func.sh`, `csi-spl-orc/src/bash/tests/spl-workspace-gcs-purge.tst.sh` | Stubbed `gcloud storage` suite covering `050`, `051`, `052` live + noncurrent versions, `053` public + staging | (1) Plant a foreign-tenant key (`t/other/files/abc`) in delete list -> guard refuses (RED). (2) Plant a lingering noncurrent object version in `052` -> re-count exits non-zero (RED). (3) Plant an unpurged `<WS>` object in `053` public/staging -> re-count exits non-zero (RED). | Planned |
-| **B6** | Box/desk cleanup, dedicated box teardown, `do_spl_wsdoc_backup` skip-suspended guard (W4), host deprovision wrap + `021` release disable/empty, `062` VM destroy reuse, guarded repo erase | `csi-spl-orc/src/bash/run/spl-box-workspace-teardown.func.sh`, `csi-spl-orc/lib/bash/funcs/spl-workspace-delete-stores.func.sh`, `csi-spl-orc/src/bash/run/spl-wsdoc-backup.func.sh` (`suspended_at IS NULL` filter), tests `spl-box-workspace-teardown.tst.sh`, `spl-workspace-delete-stores.tst.sh`, `spl-wsdoc-backup.tst.sh` | Stubbed `ssh`/`tf-runner`/`gh`/`firebase`/desk-dir tests | (1) Plant `csitea/csi-spl` in `workspace_repos` -> repo guard refuses (RED). (2) Plant another tenant's TF address in `062`/`052`/`019`/`025` plan -> plan gate refuses (RED). (3) Plant a suspended workspace into `do_spl_wsdoc_backup` -> backup skips it (RED control: drop `suspended_at IS NULL` -> backup writes into `052`). (4) Plant leftover `<state_root>/desk/<WS>` dir -> verify fails (RED). | Planned |
+| **B6** | Box/desk cleanup, dedicated box teardown, `do_spl_wsdoc_backup` skip-suspended guard (W4), host deprovision wrap + `021` release disable/empty, `062` VM destroy reuse, guarded remote GitHub repo erase (**D9** 4-part "not shared" check + `gh api -X DELETE`) | `csi-spl-orc/src/bash/run/spl-box-workspace-teardown.func.sh`, `csi-spl-orc/lib/bash/funcs/spl-workspace-delete-stores.func.sh`, `csi-spl-orc/src/bash/run/spl-wsdoc-backup.func.sh` (`suspended_at IS NULL` filter), tests `spl-box-workspace-teardown.tst.sh`, `spl-workspace-delete-stores.tst.sh`, `spl-wsdoc-backup.tst.sh` | Stubbed `ssh`/`tf-runner`/`gh`/`firebase`/desk-dir tests | (1) Plant `csitea/csi-spl` or a repo shared with another workspace in `workspace_repos` -> "not shared" guard refuses before `gh api -X DELETE` (RED). (2) Plant another tenant's TF address in `062`/`052`/`019`/`025` plan -> plan gate refuses (RED). (3) Plant a suspended workspace into `do_spl_wsdoc_backup` -> backup skips it (RED control: drop `suspended_at IS NULL` -> backup writes into `052`). (4) Plant leftover `<state_root>/desk/<WS>` dir -> verify fails (RED). | Planned |
 | **B7** | Main orchestrator action `do_spl_workspace_delete` | `csi-spl-orc/src/bash/run/spl-workspace-delete.func.sh`, `csi-spl-orc/src/bash/tests/spl-workspace-delete.tst.sh`, `csi-spl-doc/doc/md/` runbook update | Full end-to-end bash test suite with stubbed hub/gcloud/tf/boxes | (1) Plant mutation under `DRY_RUN=1` -> test catches call (RED). (2) Plant `ENV=prd DRY_RUN=0` without `OWNER_GO` -> refused (RED). (3) Plant `TENANT_ID=t1` / `csitea` / `system` -> refused (RED). (4) Plant non-zero re-count in Phase 8 -> exits `3` (RED). | Planned |
 | **B8** | Dev drill seeder & live `dev` drill execution (`e2e-del-*`) | `csi-spl-orc/src/bash/run/spl-workspace-delete-drill-seed.func.sh`, `spl-workspace-delete-drill-seed.tst.sh` | Live `dev` drill: seed -> `DRY_RUN=1` (>=1 everywhere) -> `DRY_RUN=0` -> re-count `0` everywhere + sibling intact + negative controls | Seeder refuses `ENV=prd` unconditionally (RED control: test calls with `ENV=prd` -> refused). | Planned |
 | **B9** | Production first target (`<target-workspace>`) — owner-gated ops execution | No code changes (ops runbook execution only) | `DRY_RUN=1` on `prd` -> owner explicit `GO` -> `DRY_RUN=0` -> Phase 8 `verified_zero` | No code red control (ops execution row); Phase 8 verification gate halts with exit `3` on any non-zero store count. | Planned |
+| **B10** | 30-day off-site `046` file scrub (**D7**): scheduled action running as `csi-spl-bkp` SA when `now() >= offsite_scrub_due_at`, deleting `gs://csi-spl-bkp-<env>/<env>/files/{t,tmp}/<WS>/**` and marking `offsite_scrubbed_at` | `csi-spl-orc/src/bash/run/spl-workspace-offsite-scrub.func.sh`, `csi-spl-orc/src/bash/tests/spl-workspace-offsite-scrub.tst.sh`, daily schedule in `csi-spl-orc` / workflow | Stubbed `gcloud storage` + journal fixture covering due (<30 d skipped, >=30 d scrubbed), `DRY_RUN=1`, and re-list to 0 | (1) Plant a workspace deleted <30 days ago (`offsite_scrub_due_at` in future) -> scrub skips it without `storage rm` (RED control: drop due-date check -> premature delete attempted). (2) Plant a lingering object in `046` after `storage rm` -> re-list fails non-zero and does NOT set `offsite_scrubbed_at` (RED). | Planned |
 
 ---
 
-## 6. Owner Questions (5 Questions for Poll Form — Do Not Post From This Lane)
+## 6. Resolved Owner Questions (Now Decisions D7..D11 in §0.3)
 
-Decisions D1..D6 are settled (msg `7992cc8b`), and private-overlay retention for hidden workspaces is required by distribution hygiene (`SPL-1874`). Five policy choices remain open before build rows B1–B7 lock them into code:
+All five open questions from v0.2 (`Q1`–`Q5`) were answered by the owner in poll form `4718b747-ef32-492a-a489-ecdd9c75d4f0` (`HUM-10`, `t1` `c9b7c495`, `2026-12-21T16:33Z`) and are recorded verbatim as **D7..D11** in §0.3. Zero open owner questions remain.
 
-1. **Q1 — Backups and PITR retention (how long a deleted workspace may survive in existing backups):**
-   Today Cloud SQL PITR keeps ~7 days, daily DB dumps (`045`) and box-state (`056`) keep up to 37 days, and off-project backups (`046`) keep up to 120 days with a 30-day retention policy that blocks early deletion.
-   - **(A) (Recommended)** Let existing backups expire naturally on their current schedules (7 d PITR, 37 d `045`/`056`, up to 120 d `046`), and record every deletion in `workspace_deletion_journal` so any disaster-recovery restore automatically re-deletes those workspaces before serving traffic.
-   - **(B)** Keep DB SQL dumps and PITR on natural expiry, and add a scheduled job (as the `csi-spl-bkp` SA) to scrub `<env>/files/t/<WS>/*` from `046` once its 30-day retention lock clears.
-   - **(C)** Lower `046` retention/max-age (requires Terraform apply) and rewrite historical DB dumps immediately to remove the workspace (high risk and operational cost).
-
-2. **Q2 — Statutory bookkeeping rows (`private_workspace_invoices`, `payment_checkouts`, `workspace_cancellations`) on explicit full deletion:**
-   Standing owner rule (`rdb 0322`, msg `f872a556`): paid invoices outlive a private-workspace purge for statutory bookkeeping, and `workspace_cancellations` retires the workspace ID so a future workspace cannot claim them. How should explicit full deletion interact with that standing rule?
-   - **(A) (Recommended)** Uphold `f872a556`: if `<WS>` has paid invoices or completed payment checkouts, keep only those billing rows plus a minimal ID-retirement tombstone (zero chat/docs/files/PII); if `<WS>` has 0 paid invoices/checkouts (e.g. unbilled/internal workspaces), delete those tables to 0 too. Keep one counts-only `workspace_deletion_journal` / `operator_audit` row.
-   - **(B)** Override `f872a556` on explicit full deletion: delete ALL `private_workspace_invoices`, `payment_checkouts`, `workspace_cancellations`, and historical `operator_audit` rows unconditionally (0 rows in every table; accounting records live outside spool-hub).
-   - **(C)** Refuse full deletion while any unpaid invoice exists, keep paid invoices forever, and permanently retire `<WS>`'s ID.
-
-3. **Q3 — Who runs the remote GitHub repository deletion (Decision D5 + D6 already decide hard delete, no archive):**
-   For a non-protected remote GitHub repository owned solely by `<WS>` (`workspace_repos`, never `csitea/csi-spl` or a shared repo):
-   - **(A) (Recommended)** `do_spl_workspace_delete` hard-deletes the remote GitHub repository via API (`gh api -X DELETE repos/<owner>/<repo>`) after non-protected/sole-owner checks, plus removes local clones/worktrees on fleet boxes.
-   - **(B)** `do_spl_workspace_delete` erases all hub DB rows and box-local clones only, and prints the exact GitHub Settings delete URL for the owner to delete by hand (keeps `delete_repo` GitHub admin scopes off fleet boxes).
-
-4. **Q4 — Hub-wide `humans` accounts and `personal.*` realm references:**
-   `humans` accounts and `personal.*` tables (`personal.notes`, `personal.note_links`, `personal.hours_receipts`, `personal.receipt_due`, `personal.profile`) belong to the person across the whole hub, not one workspace.
-   - **(A) (Recommended)** Keep `humans` accounts and personal notes intact; delete `<WS>` memberships, clear `personal.profile.primary_workspace_id` where it points to `<WS>`, and delete dangling `personal.note_links` / `personal.hours_receipts` / `personal.receipt_due` rows for `<WS>` via a narrow `SECURITY DEFINER` helper.
-   - **(B)** Also delete any `humans` account (and its entire `personal.*` realm) whose ONLY workspace membership was `<WS>`.
-   - **(C)** Keep `humans` accounts and leave the `personal` schema completely untouched (no operator access into `personal.*`; UI ignores dangling workspace IDs).
-
-5. **Q5 — External Google Drive / Calendar / Contacts data (specs 149, 154, 194):**
-   If `<WS>` uploaded files to a customer Shared Drive (spec 194) or synced events/contacts to members' Google accounts:
-   - **(A) (Recommended)** Erase all hub links, OAuth tokens, sync tables, push watches, and any dedicated `072` Drive SA, leaving files/events already inside external Google Drive/Calendar accounts untouched.
-   - **(B)** Also delete uploaded files from the Shared Drive before destroying the `072` Drive SA.
-
-<!-- version: 0.2.0 · updated: 2026-12-10 · last-edit: 2026-12-10T02:42:00Z -->
+<!-- version: 0.3.0 · updated: 2026-12-22 · last-edit: 2026-12-22T01:05:00Z -->

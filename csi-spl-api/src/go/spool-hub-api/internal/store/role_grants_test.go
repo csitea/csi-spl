@@ -40,7 +40,7 @@ func storedRows(t *testing.T, s Store, tenant string) []RoleGrant {
 }
 
 // TestListDefaultIsToday (spec 152 3.6, R12, store half): with no rows the
-// answers through TenantRoles equal rbac.Today() cell for cell, 312 of 312 (the
+// answers through TenantRoles equal rbac.Today() cell for cell, 390 of 390 (the
 // rbac test of this name pins Today() to the frozen table), and the whole table
 // equals the system grants. Red control: one row (developer, agents.start,
 // false) turns exactly one cell red.
@@ -55,7 +55,7 @@ func TestListDefaultIsToday(t *testing.T) {
 			}
 			got, today := rbac.CellsOf(roles), rbac.Today()
 			if d := rbac.Diff(today, got); len(d) != 0 {
-				t.Fatalf("no rows: %d of 312 equal: %v", 312-len(d), d)
+				t.Fatalf("no rows: %d of 390 equal: %v", 390-len(d), d)
 			}
 			if err := s.(RoleGrants).SetRoleCells(ctx, tid, "HUM-1", []RoleCell{cellOf(rbac.AgentsStart, rbac.Developer, false)}, now); err != nil {
 				t.Fatal(err)
@@ -135,7 +135,7 @@ func TestRoleCellsOverlay(t *testing.T) {
 // TenantRoles then answers exactly that preset.
 func TestRolePresetsStoreDifference(t *testing.T) {
 	ctx, now := context.Background(), time.Now()
-	wantRows := map[string]int{rbac.PresetStrict: 68, rbac.PresetCorporate: 43, rbac.PresetMoveFast: 35, rbac.PresetAgile: 0}
+	wantRows := map[string]int{rbac.PresetStrict: 80, rbac.PresetCorporate: 46, rbac.PresetMoveFast: 39, rbac.PresetAgile: 0}
 	for name, s := range drivers(t) {
 		t.Run(name, func(t *testing.T) {
 			h, g, tid := s.(Humans), s.(RoleGrants), newTenant(t, s)
@@ -242,7 +242,7 @@ func TestRoleGrantsTenantIsolation(t *testing.T) {
 			if err := g.ApplyRolePreset(ctx, a, "HUM-1", rbac.PresetStrict, now); err != nil {
 				t.Fatal(err)
 			}
-			if n := len(storedRows(t, s, a)); n != 68 {
+			if n := len(storedRows(t, s, a)); n != 80 {
 				t.Fatalf("control void: tenant a holds %d rows", n)
 			}
 			if rows := storedRows(t, s, b); len(rows) != 0 {
@@ -255,7 +255,7 @@ func TestRoleGrantsTenantIsolation(t *testing.T) {
 			if err := g.ApplyRolePreset(ctx, b, "HUM-2", rbac.PresetAgile, now); err != nil {
 				t.Fatal(err)
 			}
-			if n := len(storedRows(t, s, a)); n != 68 {
+			if n := len(storedRows(t, s, a)); n != 80 {
 				t.Fatalf("tenant b's preset dropped a's rows: %d left", n)
 			}
 		})
@@ -297,8 +297,8 @@ func TestRoleGrantsRLS(t *testing.T) {
 	err = pg.asOperator(ctx, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT count(*) FROM tenant_role_grants WHERE tenant_id = $1`, a).Scan(&n)
 	})
-	if err != nil || n != 68 {
-		t.Fatalf("control: operator sees %d rows of a (%v), want 68", n, err)
+	if err != nil || n != 80 {
+		t.Fatalf("control: operator sees %d rows of a (%v), want 80", n, err)
 	}
 }
 

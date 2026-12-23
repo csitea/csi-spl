@@ -1473,6 +1473,8 @@
     "pure_agent": "Чист агент",
     "biz_customer": "Бизнис клиент",
     "regular_user": "Обичен корисник",
+    "architect": "Архитект",
+    "visitor": "Посетител",
     "internal_accountant": "Внатрешен сметководител",
     "external_accountant": "Надворешен сметководител"
   },

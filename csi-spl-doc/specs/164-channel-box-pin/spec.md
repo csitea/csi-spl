@@ -1,7 +1,7 @@
 # 164 Channel Box Pin: Pin a Channel to Chosen Boxes (Default: Any Box of the Fleet)
 
-Version: v1.3.10 (2026-12-22).
-Status: **Draft v1.3**, rows B1 (SPL-4438), B2 (SPL-4866), B3 (SPL-4899), B4 (SPL-5559) and B6 (SPL-5560) built, B5, B7 and B8 planned (Placement slug `c003-channel-box-pin-spec`, Issue SPL-4171, Epic SPL-2398).
+Version: v1.4.0 (2026-12-23).
+Status: **Draft v1.3**, rows B1 (SPL-4438), B2 (SPL-4866), B3 (SPL-4899), B4 (SPL-5559) and B6 (SPL-5560) built, B5, B7 and B8 planned; section 11 (discussion pins, rows D1..D6, SPL-9040) planned (Placement slug `c003-channel-box-pin-spec`, Issue SPL-4171, Epic SPL-2398).
 Class: feature.
 Kind: specs_and_docs.
 
@@ -314,7 +314,125 @@ Decided in this spec, no owner question (each can be reversed by a later spec):
 
 ---
 
-## 11. Change Log
+## 11. Discussion Pins (SPL-9040)
+
+Owner HUM-10, prd t1 topic `5457039c-2f2a-4ceb-b71a-b5c388fb3b2d`, msg `7fa8874d` (2026-12-22 13:34:55Z), verbatim: *"add the right click and pin to box for a discussion"*.
+
+Status: **Planned**. No row of this section is built. Every `file:line` below was read on origin/master `b0ae8d6e5` (2026-12-23); a build row re-reads them before it edits.
+
+### 11.1 What a Discussion Pin Is
+- A discussion (a topic: `(tenant_id, task_id)`, where `task_id` is the topic's id, the `parent_task_id` of every message in it) may carry its own list of boxes, apart from its channel's (section 3).
+- **The effective list** of a message is worked out per topic, once, by one hub helper (11.3):
+  1. the topic has no rows -> the channel's list (section 3.3: no channel rows = any box);
+  2. the topic has rows and the channel has none -> the topic's rows;
+  3. both have rows -> decided by owner question QD2 (11.9): (A) the topic's rows replace the channel's, or (B) only the boxes in both lists; with (B), when the two lists share no box, the discussion runs on no box (fail closed) and the WUI says so (11.7).
+- **Fail closed, as 3.3**: an error reading either list is "pinned to nobody", never "unpinned".
+- A reply thread inside a topic uses its topic's list: the readers key on the envelope's `parent_task_id`, not on the reply's own id.
+- **Who may set it**: the same right as a channel pin, `rbac.TenantSettings` (`api/internal/rbac/rbac.go:27`), on a topic the setter can read (the topic's read door).
+- **Channel pins do not change**: the routes, refusals and readers of sections 3 to 6 stay as built.
+
+### 11.2 Data Model (row D1)
+A new forward-only migration, `rdb/<next>_topic_box_pins.sql`; the number is claimed with `cd csi-spl-orc && DRY_RUN=0 ./run -a do_rdb_migration_next` when D1 is built (the head on `b0ae8d6e5` is `rdb/0413_fleet_asks_brief_priority.sql`).
+
+```sql
+-- <next>_topic_box_pins.sql: discussion-level box pins (spec 164 section 11, SPL-9040).
+-- No row for a topic = the channel's pins (section 3.3).
+CREATE TABLE IF NOT EXISTS topic_box_pins (
+    tenant_id  text        NOT NULL REFERENCES tenants (tenant_id) ON DELETE CASCADE,
+    task_id    uuid        NOT NULL,
+    box_id     text        NOT NULL,
+    pinned_at  timestamptz NOT NULL DEFAULT now(),
+    pinned_by  text        NOT NULL CHECK (pinned_by <> '' AND length(pinned_by) <= 64),
+    PRIMARY KEY (tenant_id, task_id, box_id),
+    FOREIGN KEY (tenant_id, box_id) REFERENCES pins (tenant_id, box_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS topic_box_pins_box ON topic_box_pins (tenant_id, box_id);
+-- RLS: tenant_scope + operator_scope + FORCE, the block of section 3.1.
+-- change_stamp trigger (rdb 0103), as topic_pauses (rdb 0297): a pin moves the
+-- tenant's stamp, so a stamped topic-list read never answers 304 with the old badge.
+```
+
+- **No foreign key to a topic**: there is no topics table; `topic_heads` is a trigger projection of `messages` (rdb 0144). `topic_pauses` (`rdb/0297_topic_pauses.sql`) and `topic_priorities` (rdb 0214) are keyed the same way, with no topic foreign key.
+- **Store** (`store/store.go`, `store/topic_box_pins.go`, `store/memory.go`), the shape of 3.4:
+  ```go
+  GetTopicBoxPins(ctx context.Context, tenant, taskID string) ([]string, error)                // nil = no topic pin
+  SetTopicBoxPins(ctx context.Context, tenant, taskID string, boxes []string, by string) error  // [] clears
+  ListTopicBoxPins(ctx context.Context, tenant string, taskIDs []string) (map[string][]string, error) // the list badge
+  ```
+- **Spec 169 channel move**: one `internal/channelmove/catalogue.go` line, class `Rewritten` like `channel_box_pins` (`catalogue.go:164`): a pin names the source workspace's boxes, so it is not carried. The table has no channel column, so its set is `task_id = ANY(@tasks)`, as `topic_pauses` (`catalogue.go:186`). If `TestChannelCopyRulesMatchCatalogue` (`store/channel_copy_apply_postgres_test.go:465`) asks for a copy rule too, D1 adds it.
+- **Topic delete**: the path that deletes a topic's other per-topic rows deletes these too; D1 finds it (`git grep -n topic_pauses -- csi-spl-api` lists every reader of the sibling table) and a test proves a deleted topic leaves no `topic_box_pins` row.
+
+### 11.3 Hub: One Effective-Pins Helper (rows D2, D3)
+- **D3, the readers**: a new `s.boxPinsFor(ctx, tenant, channel, task)` in `hub/channels.go` answers the effective list of 11.1 and replaces `s.channelBoxPins` wherever a reader has the topic. On `b0ae8d6e5` the readers are (`git grep -n 'channelBoxPins(\|channelBoxAllowed(\|channelBoxRefusal(' -- csi-spl-api | grep -v _test`):
+  - `hub/channels.go:363` `routeChannel` (fan-out), from `env.ParentTaskID`;
+  - `hub/channels.go:416` `recvAgents` (receive drop), from the parsed envelope;
+  - `hub/channels.go:243` `agentInChannel` (posting), from the frame's topic;
+  - `hub/channels.go:305` `channelBoxRefusal`, called by `hub/ws.go:842` (box door) and `hub/dispatch.go:176` (browser door); the refusal stays `403 channel_box_mismatch` with the detail "this discussion runs only on <boxes>; box <box> is not one of them", so the WUI's SPL-7023 mapping (`utils/plain-error.mjs`) needs no new token;
+  - `hub/fallback.go:244` and `:403` (fallback boxes, `recipientOnline`);
+  - `hub/box_archive.go:253` and `hub/tail_count_door.go:49` (box reads of a topic).
+
+  A reader with no topic stays on the channel list. `channelBoxAllowed` and `channelBoxRefusal` take the topic as a new argument; `pinsAllow` (`hub/channels.go:271`) is unchanged, so the browser box is never filtered.
+- **D2, the routes** (human session, the WUI):
+  1. `GET /v1/topics/{task_id}/box-pins` -> `{"task_id": "<t>", "channel": "<c>", "box_pins": [...], "is_pinned": bool, "channel_box_pins": [...], "effective": [...]}`;
+  2. `PUT /v1/topics/{task_id}/box-pins`, body `{"box_pins": [...]}`; `[]` clears it (back to the channel's list). The PUT refuses, in this order: `404 unknown_topic` (no such topic, or the setter cannot read it), `403 forbidden` (no `TenantSettings`), `400 unknown_box` (`store.GetPin`, as 4.1), `400 channel_default_unpinnable` (only if QD1 = B), `400 topic_box_outside_channel` (only if QD2 = B and a box is not in a pinned channel's list);
+  3. every topic row the WUI lists (the Flow list and a channel's list of discussions) carries `box_pins` (`[]` = no topic pin), read with `ListTopicBoxPins` for the page's topics, so the badge needs no extra call;
+  4. `hub/openapi.json` names each new operation (`TestOpenAPIRoutes`, `hub/openapi_routes_test.go:314`).
+
+### 11.4 Box Read (row D4)
+`spool channel-pins --topic <task_id>` (the B4 verb, 4.3, gains a flag; `--channel` stays as built): lane op `topic_pins_get {task_id}` on the same box-signed cli session (`hub/box_channel_pins.go`), answered for the hello's workspace only, -> `{"task_id", "channel", "box_pins", "is_pinned"}` where `box_pins` is the effective list of 11.1. An unknown topic is `404 unknown_topic`, a lookup error `500 internal`; the CLI exits 1 on either and on no hub, and never prints an unpinned answer.
+
+### 11.5 Placer and Launcher (row D5, after B5)
+B5 (5.2) is planned, not built. D5 extends it: the brief's `Topic:` line names the discussion (the first uuid on the line, in the forms `spl_brief_workspaces` reads, `csi-spl-orc/lib/bash/funcs/spl-box-limits.func.sh:101`); the placer reads `spool channel-pins --topic <uuid>` with the desk keys of the topic's workspace (5.2.2) and holds or launches on that list exactly as B5 does on a channel's, and the launcher's exit 15 check (5.2.4) uses it too. A brief with both a `Topic:` and a `Channel:` line uses the topic read (it already answers the effective list). No `Topic:` line: B5 as specified.
+
+### 11.6 Holding Notice and Sweep
+Section 6.2 (row B7, planned) reads the effective list of the post's topic instead of its channel's, so a pinned discussion whose boxes are all offline gets the same one notice. B7 is not built; its brief takes this line, no separate row.
+
+### 11.7 WUI (row D6)
+- **Right-click a discussion** -> **Pin to box...**, and on a pinned one also **Unpin**. The same items in the places a discussion's menu opens today:
+  1. a topic line of the Flow list (`wui/components/FlowList.vue`, its menu from `wui/composables/useFlowLineMenu.ts`: right-click, a long press, the menu key, and on a phone the row's menu button, SPL-6937);
+  2. a topic's opening card in a channel's list of discussions (`wui/components/MessageCard.vue:32` `@contextmenu`, items from `msgMenuItems` in `wui/utils/msg-menu.mjs:143`, next to `move-topic` and `topic-loops`);
+  3. **touch**: the same card menu from its menu button (`MessageCard.vue:225`, `openMenuFromButton`), which is also how the open topic pane's header card is reached on a phone (`TopicPane.vue`, `LiveTopicPane.vue`).
+
+  The items show only with `TenantSettings` (the gate of the channel Properties Boxes choice, B6); without it, a pinned discussion shows its badge only.
+- **The dialog** (`wui/components/TopicBoxPinsDialog.vue`): "Same as the channel (default)" or "Only these boxes", with a checkbox per box of the workspace from B6's `listPins(uploadToken)` (`GET /v1/pins` with the WS upload token, never the view token, 4.4), plus a pinned box that left the workspace; it shows the channel's own list read-only above the boxes, and with QD2 = B greys out the boxes outside it. Save sends `PUT /v1/topics/{task_id}/box-pins`; a refusal shows its own line (`unknown_box`, `channel_default_unpinnable`, `topic_box_outside_channel`, `forbidden`). **Unpin** sends `[]` with no dialog.
+- **The badge**: a pinned discussion shows a small `server` icon (`UiIcon`) with the box ids in its title and aria-label, on its Flow line, on its row in the channel's list, and in the topic pane header next to the priority chooser (`TopicPane.vue:38`). With QD2 = B and no shared box it shows the warning form: "runs on no box: its boxes and the channel's share none".
+- **Client**: `getTopicBoxPins(taskId)` and `setTopicBoxPins(taskId, boxes)` in `wui/utils/spool-client-lazy.mjs` (stubs in `LAZY_METHODS`, `wui/utils/spool-client.mjs`), the mock in `wui/utils/spool-client-mock.mjs` keeping D2's refusals.
+- Every string is a translation key in every locale (`csi-spl-wui/i18n/locales/`), language-checked with `do_spl_lang_review_gct`.
+
+### 11.8 Build Rows
+Each row is one small lane with its own issue. Files are disjoint across rows; each row re-reads its `file:line` citations first.
+
+| Row | Status | Kind | What | Files (only these) | Needs | Tests and red control |
+|---|---|---|---|---|---|---|
+| **D1** | Planned | complex_coding | Table and store | `rdb/<next>_topic_box_pins.sql`<br>`store/store.go`<br>`store/topic_box_pins.go`<br>`store/memory.go`<br>`store/topic_box_pins_test.go`<br>`store/crosstenant_test.go` (the per-tenant seed)<br>`internal/channelmove/catalogue.go` (one `Rewritten` line)<br>the topic delete path's file (11.2) | none (no owner answer changes the table) | `TestTopicBoxPinsStore`, `TestRLSTopicBoxPins`, `TestRLSCoversEveryTenantTable`, `TestCrossTenantEveryTable`, on PostgreSQL (`PRE_PUSH_TIER=full`).<br>**Red**: pins written in tenant A, read through the runtime login in A's scope -> the same rows, in B's scope -> 0; a box with no `pins` row -> FK error; a deleted topic keeps a row; `[]` leaves a row. |
+| **D2** | Planned | complex_coding | Hub REST routes, list field | `hub/topic_box_pins.go`<br>`hub/topic_box_pins_test.go`<br>`hub/server.go` (route lines)<br>`hub/openapi.json`<br>the topic-list view file(s) that add `box_pins` | D1 on master; QD1 and QD2 answered | `TestTopicBoxPinsAPI`.<br>**Red**: a member without `TenantSettings` -> 403, not 200; a topic the caller cannot read -> 404; an unknown or revoked box -> 400; a topic list row without `box_pins`; the QD1 / QD2 refusal as answered. |
+| **D3** | Planned | complex_coding | Hub enforcement: `boxPinsFor` at every reader of 11.3 | `hub/channels.go`<br>`hub/ws.go`<br>`hub/dispatch.go`<br>`hub/fallback.go`<br>`hub/box_archive.go`<br>`hub/tail_count_door.go`<br>`hub/topic_box_pins_route_test.go` | D2 on master | `TestRouteTopicBoxPin`, `TestSendTopicBoxPin`, `TestDispatchTopicBoxPin`, `TestRecvTopicBoxPin`, `TestFallbackTopicBoxPin`, `TestAgentInTopicBoxPin`; every B3 test stays green (channel pins unchanged).<br>**Red**: a topic pinned to box-y in an unpinned channel is queued for a box-x member; a reply in that topic from box-x is accepted; a row queued for box-x before the topic pin reaches it; a fallback picks box-x; a topic-pin lookup error delivers or allows; a topic with no rows in a pinned channel stops obeying the channel's list. |
+| **D4** | Planned | simple_coding | Box read `--topic` | `api/cmd/spool/channel_pins.go`<br>`api/cmd/spool/channel_pins_test.go`<br>`api/internal/action/channel_pins.go`<br>`hub/box_channel_pins.go`<br>`hub/box_channel_pins_test.go`<br>`hub/box_lane.go` (one dispatch line) | D3 on master | `TestBoxTopicPins`, `TestChannelPinsCLI`.<br>**Red**: a box of tenant B reads tenant A's topic pins; the CLI exits 0 on no hub or on an unknown topic; the answer is the topic's rows, not the effective list. |
+| **D5** | Planned | complex_coding | Placer and launcher read the topic | `orc/run/spl-spawn-place.func.sh`<br>`orc/features/spawn-agents/scripts/spawn-window.sh`<br>`orc/tests/spl-spawn-place-topic-pin.tst.sh` | B5 built, D4 served | `spl-spawn-place-topic-pin.tst.sh` (a stub `spool channel-pins`).<br>**Red**: a brief whose `Topic:` is pinned to box-y launches on box-x; an unreadable topic pin launches; `spawn-window.sh` with `SPAWN_BOX` outside the topic's list exits 0 instead of 15. |
+| **D6** | Planned | complex_coding | WUI menu, dialog, badge | `wui/utils/msg-menu.mjs`<br>`wui/composables/useFlowLineMenu.ts`<br>`wui/utils/flow-fold.mjs` (the line's offered items, `flowLineOffered` :254)<br>`wui/components/MessageCard.vue`<br>`wui/components/FlowList.vue`<br>`wui/components/TopicPane.vue`<br>`wui/components/TopicBoxPinsDialog.vue`<br>`wui/utils/spool-client.mjs` (`LAZY_METHODS`)<br>`wui/utils/spool-client-lazy.mjs`<br>`wui/utils/spool-client-mock.mjs`<br>`csi-spl-wui/i18n/locales/*.json`<br>`csi-spl-wui/tests/unit/topic-box-pins.test.mjs`<br>`csi-spl-wui/tests/e2e/topic-box-pins.test.mjs` | D2 served | unit, e2e in Chrome, i18n parity, `pnpm run typecheck`, `do_spl_lang_review_gct`.<br>**Red**: the item shows without `TenantSettings`; Save sends no `box_pins`; Unpin sends anything but `[]`; `GET /v1/pins` goes out with the view token; a pinned topic shows no badge; the touch path (card menu button) has no item. |
+
+D1 was not built in the lane that wrote this section (SPL-9040): it is the B1 shape (a claimed migration number, eight files, the RLS, cross-tenant and channel-move gates, PostgreSQL tests), not a small change, so it goes to its own lane. It needs no owner answer and may be placed at once.
+
+### 11.9 Owner Questions (one form)
+Two questions. D1 does not wait on them; D2, D3 and D6 do. The form:
+
+```poll
+QD1. May a discussion in a default channel (#lobby, #alerts, #feedback, #public) be pinned to chosen boxes? (The channels themselves stay unpinnable, your Q1 = A.)
+(A) Yes: the channel stays on every box, but one discussion in it may be pinned
+(B) No: the hub refuses with channel_default_unpinnable, as for the channel
+QD2. A channel is pinned to some boxes and one of its discussions is pinned too. Which boxes does the discussion run on?
+(A) The discussion's own boxes, even ones outside the channel's list
+(B) Only boxes in both lists; a box outside the channel's list cannot be chosen
+```
+
+Decided here, no owner question (a later spec may reverse each):
+- **Who may pin**: `TenantSettings`, as for channel pins.
+- **A channel move to another workspace drops the discussion pins** (`Rewritten`): their boxes are the old workspace's.
+- **Unpin** clears the discussion's rows only; the channel's pins are untouched.
+
+---
+
+## 12. Change Log
 
 | Version | Change |
 |---|---|
@@ -334,5 +452,6 @@ Decided in this spec, no owner question (each can be reversed by a later spec):
 | v1.3.9 | Citation fix after the R7 review of SPL-8031 (a-364, N1): `spl_spawn_place_pin_hold` is at `:2219`, not `:861`; the case 46 red control base is `6f3492568` (the land's merge-base), not `70e242140`. `spl-spawn-place.func.sh` is the same in both, and the reviewer measured 46b red on `6f3492568`. No behaviour change. |
 | v1.3.10 | Section 5.5 (SPL-8884): a box's own limits take `never_workspaces`; the brief's workspaces go to the pick (`BOX_PICK_WORKSPACES`) and `spawn-window.sh` holds a launch on a box that lists one. Owner rule c-001 ruling `f90ad39b` (no csitea row on one named box), evidence a-769, c-774, c-800 on 2026-12-21. |
 | v1.3.11 | Section 5.5 items 4 and 5 (SPL-8884, R7 W1): the fallback that starts a lane here after the spawn on the picked box did not start checks this box's `never_workspaces` too. |
+| v1.4.0 | Section 11, discussion pins (SPL-9040, owner HUM-10 msg `7fa8874d`: "add the right click and pin to box for a discussion"): a topic's own box list and its effective list over the channel's, table `topic_box_pins`, one hub helper at every reader, `PUT /v1/topics/{task_id}/box-pins`, `spool channel-pins --topic`, the placer after B5, the WUI right-click / long-press / card-menu item, dialog and badge; build rows D1..D6, all planned; owner questions QD1 and QD2 in one form. The change log is now section 12. |
 
-<!-- version: 1.3.11 · updated: 2026-12-22 -->
+<!-- version: 1.4.0 · updated: 2026-12-23 -->
